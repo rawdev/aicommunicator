@@ -81,6 +81,7 @@ test('MCP 로 한 바퀴를 돈다. 새 연결이 앞 연결의 변경을 이어
     'read_selection',
     'rename_instance',
     'restore',
+    'save_output',
     'search_registry',
     'send_artifact',
     'settle_reports',

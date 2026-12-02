@@ -46,6 +46,14 @@ export const MAX_SELECTION_RECORDS = 200;
  * renderOutput 이 svg 를 내는 플러그인에만 있다(rendersSvg).
  */
 export const OUTPUT_MEDIA: Record<string, string> = { html: 'text/html; charset=utf-8', svg: 'image/svg+xml; charset=utf-8', png: 'image/png' };
+/** 출력 파일을 저장한 답. artifact 는 output 과 같은 id 다(호스트 화면의 saveOutput 이 돌려주는 칸). */
+export type SavedOutput = { ok: true; output: string; artifact: string; fileName: string; bytes: number; width?: number; height?: number; reduced?: number; summary: string };
+/**
+ * AI 가 저장한 출력(save_output)의 요약 끝에 붙는 한 줄. AI 가 사람에게 파일이 어디 있는지 말하게 한다. 목록의 이름은 사람 화면의 언어에 따라
+ * 다르므로 둘 다 적는다(lang-en.js 의 "Saved files", "Outputs").
+ */
+export const AI_SAVED_LINE =
+  'The file is in the Saved files list of the Outputs tab on the person\'s AIC screen ("저장한 파일" in the "결과물" tab on a Korean screen), where the person can download it, so tell the person it is there';
 /** AI 가 그림으로 읽을 때(read_image) 가장 긴 변의 기본값과 한도. 작을수록 AI 의 입력이 적다. */
 export const READ_IMAGE_SIDE = { default: 512, min: 16, max: 1024 } as const;
 /** 보기 조건(view)의 크기 한도. JSON 글의 바이트다. 어느 부분을 어떻게 볼지를 적는 작은 객체다. */
@@ -542,10 +550,44 @@ export class ConceptScreens {
    * 넘긴다. 파일 이름은 보기가 있어도 플러그인이 준 이름이다(보기를 알아볼 이름은 플러그인이 짓는다). 출력은 저장할 때마다 새 id 의
    * 줄이라 view 없는 저장이나 다른 view 의 저장을 덮어쓰지 않는다. view 를 빼면 지금까지와 같다.
    */
-  async saveOutput(ctx: RequestContext, instance: RecordId | null, input: SaveOutputInput): Promise<{ ok: true; output: string; artifact: string; fileName: string; bytes: number; width?: number; height?: number; reduced?: number; summary: string } | OperationFail> {
+  saveOutput(ctx: RequestContext, instance: RecordId | null, input: SaveOutputInput): Promise<SavedOutput | OperationFail> {
+    return this.writeOutput(ctx, instance, input, 'screen');
+  }
+
+  /**
+   * AI 가 출력을 파일로 보관한다(MCP save_output, rawdev 2026-12-02 "svg 파일 저장도 ai가 할수 있게 하면 좋겠어", "녹화기능 있는 것들 모두").
+   * 사람의 저장(saveOutput)과 같은 outputs 표에 같은 검사로 새 줄을 둔다. 다른 것은 셋이다. 화면이 그린 기준(base)을 받지 않고 같은 저장 작업
+   * 안의 지금 기준으로 낸다(그래서 STALE_BASE 가 없다). 인스턴스는 read_image 와 같이 고른다(빼면 편집 인스턴스이고, 편집 인스턴스가 아닌 화면도
+   * 된다). 답의 요약에 사람이 결과물 탭의 저장한 파일 목록에서 내려받는다는 한 줄을 붙인다. 코어는 사람의 디스크에 쓰지 않고, 호스트도 output
+   * 알림에는 목록만 다시 읽고 내려받지 않는다. 개념을 바꾸지 않으므로 커서를 쥐지도 요구하지도 않는다. 답에 artifact 를 싣지 않는 것은 AI 가
+   * 출력 id 를 글 결과물(read_artifact)로 읽지 않게 하려는 것이다.
+   */
+  async saveOutputByAi(
+    ctx: RequestContext,
+    instance: RecordId | null,
+    input: { format: string; scale?: unknown; size?: unknown; view?: unknown },
+  ): Promise<Omit<SavedOutput, 'artifact'> | OperationFail> {
+    const out = await this.writeOutput(ctx, instance, input, 'ai');
+    if (!out.ok) return out;
+    const { artifact: _artifact, ...rest } = out;
+    return { ...rest, summary: `${rest.summary}. ${AI_SAVED_LINE}` };
+  }
+
+  /**
+   * 출력 저장의 본체. by 가 screen 이면 사람의 화면이 부른 것이고(호스트의 POST .../outputs), 화면이 그린 기준이 지금 기준과 같아야 하며 편집
+   * 인스턴스의 화면만 된다. ai 면 MCP save_output 이고 기준을 받지 않고 지금 기준으로 내며 인스턴스는 read_image 와 같이 고른다. 호스트의 경로는
+   * 이 칸을 넘기지 않으므로 사람의 저장은 지금까지와 같다.
+   */
+  private async writeOutput(
+    ctx: RequestContext,
+    instance: RecordId | null,
+    input: { base?: unknown; format?: unknown; scale?: unknown; size?: unknown; view?: unknown },
+    by: 'screen' | 'ai',
+  ): Promise<SavedOutput | OperationFail> {
     let created: string | null = null;
+    const fromScreen = by === 'screen';
     try {
-      if (!isObject(input) || typeof input.base !== 'string' || input.base === '') throw new AicError('INVALID_INPUT', 'base must be the base revision the screen drew');
+      if (!isObject(input) || (fromScreen && (typeof input.base !== 'string' || input.base === ''))) throw new AicError('INVALID_INPUT', 'base must be the base revision the screen drew');
       const format = typeof input.format === 'string' ? input.format : '';
       const mediaType = OUTPUT_MEDIA[format];
       if (!mediaType) throw new AicError('UNSUPPORTED_CAPABILITY', `Output format ${format || '(none)'} cannot be saved. Formats that can be saved: ${Object.keys(OUTPUT_MEDIA).join(', ')}`);
@@ -553,10 +595,11 @@ export class ConceptScreens {
       if (!png && (input.scale !== undefined || input.size !== undefined)) throw new AicError('INVALID_INPUT', `scale and size are given only for png (format ${format})`);
       const size = png ? pngSize(input) : null;
       // 사람이 본 화면과 같은 상태로 낸다. 화면은 다른 참여자의 아직 합쳐지지 않은 변경까지 얹어 그린다
+      // AI 의 저장은 기준을 받지 않는다. 같은 저장 작업 안의 지금 기준으로 내고, 인스턴스는 read_image 와 같이 고른다
       const prepare = async (tx: DocTx) => {
-        const inst = await this.editingScreen(tx, instance);
+        const inst = fromScreen ? await this.editingScreen(tx, instance) : await this.engine.conceptInstance(tx, instance);
         const latest = (await tx.latestRevision())!;
-        if (input.base !== latest) throw new AicError('STALE_BASE', `Something changed after base ${input.base} that the screen drew (now ${latest}). Draw again, then save`);
+        if (fromScreen && input.base !== latest) throw new AicError('STALE_BASE', `Something changed after base ${String(input.base)} that the screen drew (now ${latest}). Draw again, then save`);
         const { plugin } = await this.reads.conceptPlugin(tx, inst);
         if (!this.engine.runner.has(plugin, 'renderOutput')) throw new AicError('UNSUPPORTED_CAPABILITY', `${plugin.manifest.id} does not output files`);
         if (png && !rendersSvg(this.engine, plugin)) throw new AicError('UNSUPPORTED_CAPABILITY', `${plugin.manifest.id} does not produce SVG, so it cannot be saved as PNG`);

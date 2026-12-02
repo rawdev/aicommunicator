@@ -6,14 +6,60 @@
 // AIC_CHECK_TMP(없으면 운영체제의 임시 폴더) 아래의 새 폴더에 두고 끝나면 지운다.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
 import { AI_ID, Auth, Engine, HUMAN_ID, openStorage, PluginRunner, Reads } from '../../core/src/index.ts';
 import { startCoreServer } from '../../core/src/host/server.ts';
 import { Generations } from '../../core/src/generation/generation.ts';
 import '../src/load.ts';
+
+/** 브라우저가 찍은 PNG(8비트 RGB 나 RGBA, 줄 엇갈림 없음)의 픽셀. 화면의 한 부분을 견줄 때 쓴다(마인드맵의 check 와 같다). */
+function screenPixels(png) {
+  let at = 8;
+  let width = 0;
+  let height = 0;
+  let channels = 0;
+  const parts = [];
+  while (at < png.length) {
+    const len = png.readUInt32BE(at);
+    const type = png.toString('latin1', at + 4, at + 8);
+    const body = png.subarray(at + 8, at + 8 + len);
+    if (type === 'IHDR') {
+      width = body.readUInt32BE(0);
+      height = body.readUInt32BE(4);
+      channels = body[9] === 2 ? 3 : body[9] === 6 ? 4 : 0;
+      if (body[8] !== 8 || !channels || body[12] !== 0) throw new Error(`읽지 못하는 PNG 다(bit ${body[8]}, color ${body[9]}, interlace ${body[12]})`);
+    } else if (type === 'IDAT') parts.push(body);
+    at += 12 + len;
+  }
+  const raw = zlib.inflateSync(Buffer.concat(parts));
+  const stride = width * channels;
+  const pixels = Buffer.alloc(stride * height);
+  for (let y = 0; y < height; y += 1) {
+    const filter = raw[y * (stride + 1)];
+    const line = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
+    for (let x = 0; x < stride; x += 1) {
+      const a = x >= channels ? pixels[y * stride + x - channels] : 0;
+      const b = y > 0 ? pixels[(y - 1) * stride + x] : 0;
+      const c = x >= channels && y > 0 ? pixels[(y - 1) * stride + x - channels] : 0;
+      let add = 0;
+      if (filter === 1) add = a;
+      else if (filter === 2) add = b;
+      else if (filter === 3) add = (a + b) >> 1;
+      else if (filter === 4) {
+        const p = a + b - c;
+        const [pa, pb, pc] = [Math.abs(p - a), Math.abs(p - b), Math.abs(p - c)];
+        add = pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+      }
+      pixels[y * stride + x] = (line[x] + add) & 255;
+    }
+  }
+  return { width, height, channels, pixels };
+}
 
 const pluginDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.AIC_PORT ?? 4631);
@@ -131,7 +177,8 @@ const framePos = () => main(`(() => { const b = document.getElementById('view').
 const mouse = (type, p) => send('Input.dispatchMouseEvent', { type, x: p.x, y: p.y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 });
 async function clickAt(q) { await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: q.x, y: q.y, buttons: 0 }); await mouse('mousePressed', q); await mouse('mouseReleased', q); await sleep(100); }
 async function pluginPoint(selectorExpr, what) {
-  const b = await waitFor(() => fcFrame(`(() => { const b = ${selectorExpr}; if (!b || b.disabled) return null; const r = b.getBoundingClientRect(); if (!r.width) return null; return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`), what);
+  // 옆 칸의 목록처럼 넘겨 보는 칸 안에 있으면 보이게 넘긴 뒤 잰다
+  const b = await waitFor(() => fcFrame(`(() => { const b = ${selectorExpr}; if (!b || b.disabled) return null; if (b.closest && b.closest('#panel')) b.scrollIntoView({ block: 'nearest' }); const r = b.getBoundingClientRect(); if (!r.width) return null; return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`), what);
   const f = await framePos();
   return { x: f.x + b.x, y: f.y + b.y };
 }
@@ -329,6 +376,206 @@ await step('PNG 로 저장하면 코어가 SVG 출력을 그려 PNG 파일을 �
   const png = fs.readFileSync(path.join(downloads, fs.readdirSync(downloads).find((f) => f.endsWith('.png'))));
   assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', 'PNG 파일의 머리');
   assert.equal(Math.max(png.readUInt32BE(16), png.readUInt32BE(20)), 2048);
+});
+
+// ---- 접기, 녹화와 재생 순서(설계 12절) ----
+const toggleAt = (id) => pluginPoint(`document.querySelector('[data-toggle="${id}"] circle')`, `${id} 의 접기 표시`);
+const sideText = () => fcFrame(`document.getElementById('picked').textContent + '\\n' + document.getElementById('playList').textContent`);
+let movingSvg = null;
+
+await step('판단의 접기 표시를 누르면 그 뒤의 흐름이 숨고 숨은 상자의 수가 보이며, 다른 길로 닿는 끝 상자는 남고, 다시 누르면 펴진다', async () => {
+  // 지금 그림(왼쪽에서 오른쪽): start 에서 ask, found 로 가고 found 에서 send, fail 로 갈라지며 fail 에서 lock 으로 간다. start 에서 done 으로 바로 가는 화살표도 있다
+  const toggles = await fcFrame(`[...document.querySelectorAll('[data-toggle]')].map((e) => e.getAttribute('data-toggle')).sort()`);
+  assert.deepEqual(toggles, [ids.start, ids.ask, ids.found, ids.send, ids.fail, ids.lock].sort(), '앞으로 가는 화살표가 나가는 상자에만 있다');
+  const before = await fcFrame(`Object.fromEntries([...document.querySelectorAll('[data-node]')].map((e) => [e.getAttribute('data-node'), e.querySelector('.box').getAttribute('d')]))`);
+  await clickAt(await toggleAt(ids.found));
+  await waitFor(async () => (await drawn('data-node')).length === 4, '접은 뒤 상자 넷');
+  assert.deepEqual((await drawn('data-node')).sort(), [ids.start, ids.ask, ids.found, ids.done].sort(), 'done 은 start 에서 바로 닿아 남는다');
+  assert.equal(await fcFrame(`document.querySelector('[data-toggle="${ids.found}"] text').textContent`), '3');
+  const after = await fcFrame(`Object.fromEntries([...document.querySelectorAll('[data-node]')].map((e) => [e.getAttribute('data-node'), e.querySelector('.box').getAttribute('d')]))`);
+  for (const id of Object.keys(after)) assert.equal(after[id], before[id], `${id} 는 움직이지 않는다`);
+  await photo('flowchart-folded.png');
+  await clickAt(await toggleAt(ids.found));
+  await waitFor(async () => (await drawn('data-node')).length === 7, '편 뒤 상자 일곱');
+});
+
+await step('녹화를 켜고 모두 접은 그림에서 차례로 펴고 다시 접고 확대한 뒤 끝내면 코어에 녹화가 남고, AI 에게 말할 칸이 그 녹화를 고른 채 열린다', async () => {
+  await clickButton('Fold all');
+  await waitFor(async () => (await drawn('data-node')).length === 1, '시작 상자 하나');
+  await clickButton('Record what you fold, unfold and zoom');
+  await waitFor(() => fcFrame(`!document.getElementById('recNote').hidden`), '녹화 중 표시');
+  assert.equal(await fcFrame(`document.getElementById('dirBtn').disabled`), true, '녹화 중에는 방향을 바꾸지 않는다');
+  await sleep(300);
+  await clickAt(await toggleAt(ids.start));
+  await sleep(700);
+  await clickAt(await toggleAt(ids.ask));
+  await sleep(600);
+  await photo('flowchart-recording.png');
+  await clickAt(await toggleAt(ids.found));
+  await sleep(600);
+  await clickAt(await toggleAt(ids.found));
+  await sleep(500);
+  await clickAt(await toggleAt(ids.found));
+  await sleep(600);
+  await clickButton('Zoom in');
+  await sleep(300);
+  await clickButton('Stop recording');
+  const rec = await waitFor(async () => (await screen()).recordings?.[0], '코어에 남은 녹화');
+  await waitDrawn(await latest());
+  assert.equal(rec.id, 'rec1');
+  assert.equal(rec.direction, 'LR');
+  const did = rec.recording.events.map((e) => `${e.do}${e.node ? ` ${e.node}` : ''}`);
+  assert.deepEqual(did.filter((x) => x !== 'view'), [`unfold ${ids.start}`, `unfold ${ids.ask}`, `unfold ${ids.found}`, `fold ${ids.found}`, `unfold ${ids.found}`], JSON.stringify(did));
+  assert.equal(did.at(-1), 'view', '마지막 확대가 보는 곳 바꾸기로 적힌다');
+  assert.equal(rec.recording.start.folded.length, 6, '모두 접은 그림에서 시작했다');
+  const ats = rec.recording.events.map((e) => e.at);
+  assert.ok(ats.every((a, i) => i === 0 || a >= ats[i - 1]) && ats.at(-1) > 2000 && ats.at(-1) < 30000, JSON.stringify(ats));
+  // 끝낸 녹화가 고른 것이 되어 말할 칸이 뜬다
+  assert.match(await fcFrame(`document.getElementById('picked').textContent`), /Recording \(rec1\) Recording 1/);
+  await waitFor(() => fcFrame(`!document.getElementById('quickTalk').hidden`), '말할 칸이 뜸');
+  await waitFor(() => fcFrame(`!document.getElementById('panelBtn').hidden`), '옆 칸 버튼이 보임');
+  await clickAt(await pluginPoint(`document.getElementById('quickSaid')`, '위쪽 말할 칸'));
+  await send('Input.insertText', { text: 'make this play smoothly' });
+  await key('Enter');
+  const sel = await waitFor(async () => { const s = await currentSelection(); return s && s.said === 'make this play smoothly' ? s : null; }, '코어에 보관된 선택');
+  assert.deepEqual(sel.records, ['rec1']);
+  const text = await readSelection();
+  assert.match(text, /Selected recordings \(1\)/);
+  assert.match(text, new RegExp(`at [\\d.]+s unfold ${ids.start} start \\(Start\\)`));
+  assert.match(text, new RegExp(`at [\\d.]+s fold ${ids.found} found`));
+});
+
+/** 미리보기 그림의 자리와 주소. 다 읽혔을 때만. */
+const imgBox = () => fcFrame(`(() => { const i = document.querySelector('#playerPic img'); if (!i || !i.complete || !i.naturalWidth) return null; const b = i.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height, nw: i.naturalWidth, nh: i.naturalHeight, src: i.getAttribute('src') }; })()`);
+/** 그림 부분만 잘라 찍으면 그 뒤 브라우저가 누르기를 받지 않는다(마인드맵에서 확인). 화면 전체를 찍고 그림 부분의 픽셀만 견준다. */
+const shoot = async (b) => {
+  const f = await framePos();
+  const raw = Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64');
+  const png = screenPixels(raw);
+  const [x0, y0, w, h] = [Math.round(f.x + b.x), Math.round(f.y + b.y), Math.floor(b.w), Math.floor(b.h)];
+  const n = png.channels;
+  const out = Buffer.alloc(w * h * n);
+  for (let y = 0; y < h; y += 1) png.pixels.copy(out, y * w * n, ((y0 + y) * png.width + x0) * n, ((y0 + y) * png.width + x0 + w) * n);
+  return { hash: createHash('sha256').update(out).digest('hex'), full: raw };
+};
+const svgOfSrc = (src) => decodeURIComponent(src.replace(/^data:image\/svg\+xml;run=\d+;charset=utf-8,/, ''));
+
+await step('AI 가 녹화를 그대로 재생 순서로 만들면, 옆 칸에서 골라 재생할 때 실제 브라우저의 <img> 안에서 움직이고 끝 모습에서 멈춘다', async () => {
+  const r = await aiApply([{ op: 'sequence.add', as: '$sq', input: { recording: 'rec1', name: 'As recorded' } }]);
+  assert.match(r.summary, /Wrote playback sequence \(sq1\) "As recorded", from recording rec1 as it is: /);
+  await waitDrawn(await latest());
+  await waitFor(() => fcFrame(`document.getElementById('toast').hidden`), '알림이 사라짐', 15000);
+  if (await fcFrame(`document.getElementById('panel').hidden`)) await clickButton('Recordings and playback');
+  await clickAt(await pluginPoint(`[...document.querySelectorAll('#playList .play-name')].find((b) => b.textContent.includes('(sq1)'))`, '목록의 재생 순서'));
+  await waitFor(async () => /Playback sequence \(sq1\) As recorded/.test(await fcFrame(`document.getElementById('picked').textContent`)), '재생 순서를 고름');
+  const steps = await fcFrame(`[...document.querySelectorAll('#playList [data-step] .step-text')].map((e) => e.textContent)`);
+  assert.ok(steps.includes('1. Unfold Start') && steps.some((s) => /Fold Does an account exist/.test(s)) && steps.some((s) => s.endsWith('Show a fixed area')), JSON.stringify(steps));
+  await clickButton('Play');
+  const box = await waitFor(imgBox, '미리보기 그림이 읽힘');
+  assert.deepEqual([box.nw, box.nh], [1280, 720]);
+  const first = await shoot(box);
+  const seconds = Number((await fcFrame(`document.getElementById('playerNote').textContent`)).split(' ')[0]);
+  assert.ok(seconds > 2 && seconds < 30, String(seconds));
+  await sleep(seconds * 1000 + 800);
+  const end = await shoot(box);
+  assert.notEqual(first.hash, end.hash, '처음 모습과 끝 모습이 다르다(움직였다)');
+  assert.equal((await shoot(box)).hash, end.hash, '끝난 뒤에는 마지막 모습에서 멈춘다');
+  if (shots) { fs.mkdirSync(shots, { recursive: true }); fs.writeFileSync(path.join(shots, 'flowchart-recorded-end.png'), end.full); }
+  movingSvg = svgOfSrc(box.src);
+  assert.match(movingSvg, /^<svg[^>]* width="1280" height="720"/);
+  assert.doesNotMatch(movingSvg, /<script/);
+  await key('Escape');
+  await waitFor(() => fcFrame(`document.getElementById('player').hidden`), '미리보기가 닫힘');
+});
+
+await step('움직이는 SVG 를 저장하면 saveOutput 의 view 로 코어가 만들고, 내려온 파일이 미리보기와 같은 글이며 스크립트가 없다. 투명 배경을 켜면 배경 네모만 빠진다', async () => {
+  const caps = await main('METHODS.capabilities()');
+  const disabled = () => fcFrame(`document.querySelector('#picked button[aria-label="Save the moving SVG"]').disabled`);
+  if (!caps.outputView) {
+    assert.equal(await disabled(), true, '받지 않는 호스트에서는 저장 버튼이 꺼져 있다');
+    results.push('알림: 이 코어는 저장 요청에 view 를 받지 않아(outputView 없음) 움직이는 SVG 저장은 눌러 보지 못했다');
+    return;
+  }
+  assert.equal(await disabled(), false);
+  const before = new Set(fs.readdirSync(downloads));
+  await clickButton('Save the moving SVG');
+  const name = await waitFor(() => fs.readdirSync(downloads).find((f) => !before.has(f) && f.endsWith('.svg') && fs.statSync(path.join(downloads, f)).size > 0), '내려받은 움직이는 SVG');
+  await sleep(300);
+  const saved = fs.readFileSync(path.join(downloads, name), 'utf8');
+  assert.equal(name, 'Password reset-As recorded.svg');
+  assert.equal(saved.replace(/\n<!--[^\n]*-->/, ''), movingSvg, '저장한 파일은 미리보기와 같은 글이다(버전을 적은 주석 한 줄만 더 있다)');
+  assert.match(saved, /<!-- aic\.flowchart 0\.2\.0; revision h\d+; sequence sq1 -->/);
+  assert.match(saved, /<animateTransform /);
+  assert.match(saved, /<marker id="fc-arrow" /);
+  assert.match(saved, /<rect class="aicsq-background" /);
+  assert.doesNotMatch(saved, /<script|javascript:/i);
+  // 코어가 보관한 것도 같은 바이트이고, 근거에 재생 순서와 방향이 있다
+  const outputs = await storage.transaction(doc, (tx) => tx.outputs());
+  const kept = outputs.find((o) => o.fileName === name);
+  assert.ok(kept, JSON.stringify(outputs.map((o) => o.fileName)));
+  assert.deepEqual([kept.basis.sequence, kept.basis.direction], ['sq1', 'LR']);
+  const res = await fetch(`${server.url}/api/documents/${doc}/outputs/${kept.id}/file`, { headers: { authorization: `Bearer ${humanKey}` } });
+  assert.equal(await res.text(), saved);
+  if (shots) fs.writeFileSync(path.join(shots, 'flowchart-moving.svg'), saved);
+  // 투명 배경
+  await clickAt(await pluginPoint(`document.querySelector('#picked .clear-bg input')`, '투명 배경 체크 상자'));
+  await waitFor(() => fcFrame(`document.querySelector('#picked .clear-bg input').checked`), '투명 배경이 켜짐');
+  await clickButton('Save the moving SVG');
+  const name2 = await waitFor(() => fs.readdirSync(downloads).find((f) => f.endsWith('.svg') && /As recorded/.test(f) && fs.statSync(path.join(downloads, f)).size > 0 && fs.readFileSync(path.join(downloads, f), 'utf8') !== saved), '내려받은 투명 배경의 움직이는 SVG');
+  await sleep(300);
+  const clear = fs.readFileSync(path.join(downloads, name2), 'utf8');
+  assert.equal(clear, saved.replace(/\n<rect class="aicsq-background" [^\n]*\/>/, ''), '배경 네모 한 줄만 빠진다');
+  await clickAt(await pluginPoint(`document.querySelector('#picked .clear-bg input')`, '투명 배경 체크 상자'));
+  await waitFor(async () => !(await fcFrame(`document.querySelector('#picked .clear-bg input').checked`)), '투명 배경이 꺼짐');
+});
+
+await step('AI 가 다듬은 재생 순서(처음에 1.5초 쉼)는 재생하면 처음 모습에서 끝 모습으로 움직이고, 다시 재생하면 처음부터 돈다', async () => {
+  const r = await aiApply([{
+    op: 'sequence.add',
+    as: '$sq',
+    input: {
+      name: 'Smooth',
+      start: { folded: ['start', 'ask', 'found', 'send', 'fail', 'lock'], view: 'all' },
+      steps: [
+        { do: 'wait', seconds: 1.5 },
+        { do: 'unfold', node: 'start' },
+        { do: 'wait', seconds: 0.5 },
+        { do: 'view', target: { node: 'ask' }, seconds: 0.8 },
+        { do: 'unfold', node: 'ask', together: true },
+        { do: 'wait', seconds: 0.5 },
+        { do: 'view', target: 'all', seconds: 0.8 },
+        { do: 'unfold', node: 'found', together: true },
+      ],
+    },
+  }]);
+  assert.match(r.summary, /Wrote playback sequence \(sq2\) "Smooth": 8 steps, 4\.7 s, plays once\./);
+  await waitDrawn(await latest());
+  await waitFor(() => fcFrame(`document.getElementById('toast').hidden`), '알림이 사라짐', 15000);
+  await clickAt(await pluginPoint(`[...document.querySelectorAll('#playList .play-name')].find((b) => b.textContent.includes('(sq2)'))`, '목록의 재생 순서'));
+  await waitFor(async () => /Playback sequence \(sq2\) Smooth/.test(await fcFrame(`document.getElementById('picked').textContent`)), '재생 순서를 고름');
+  await clickButton('Play');
+  const box = await waitFor(imgBox, '미리보기 그림이 읽힘');
+  const first = await shoot(box);
+  // 시작 상자를 펴는 중(1.5초에서 2.1초)쯤을 찍어 눈으로 본다
+  await sleep(1600);
+  const mid = await shoot(box);
+  await sleep(3800);
+  const end = await shoot(box);
+  assert.notEqual(first.hash, end.hash, '처음 모습과 끝 모습이 다르다');
+  assert.notEqual(mid.hash, end.hash, '가운데 모습과 끝 모습이 다르다');
+  await clickButton('Play again');
+  const again = await waitFor(async () => { const b = await imgBox(); return b && b.src !== box.src ? b : null; }, '새 그림으로 바뀜');
+  const againShot = await shoot(again);
+  assert.equal(againShot.hash, first.hash, '다시 재생하면 처음부터 돈다');
+  if (shots) {
+    fs.mkdirSync(shots, { recursive: true });
+    fs.writeFileSync(path.join(shots, 'flowchart-play-first.png'), first.full);
+    fs.writeFileSync(path.join(shots, 'flowchart-play-mid.png'), mid.full);
+    fs.writeFileSync(path.join(shots, 'flowchart-play-end.png'), end.full);
+    fs.writeFileSync(path.join(shots, 'flowchart-smooth.svg'), svgOfSrc(again.src));
+  }
+  await key('Escape');
+  await waitFor(() => fcFrame(`document.getElementById('player').hidden`), '미리보기가 닫힘');
 });
 
 if (shots) {

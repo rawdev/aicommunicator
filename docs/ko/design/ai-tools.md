@@ -61,6 +61,7 @@ AI 는 자기 대화창(Claude Code, Claude Desktop, Codex, Gemini CLI 등)에�
 | --- | --- |
 | `begin_generation` | 결과물(장면 본문 글) 만들기를 시작하고 재료 글을 준다. 이어지는 여러 장면은 `scope` 에 목록으로 한 번에 준다 |
 | `finish_generation` | AI 가 쓴 본문으로 결과물을 만든다. 장면마다 `<<scene id>>` 줄로 시작한다 |
+| `save_output` | 화면의 출력 파일(svg, png, html)을 사람의 저장 버튼과 같은 곳(결과물 탭의 저장한 파일 목록)에 저장한다. `view` 는 `read_image` 와 같고 재생 순서의 움직이는 SVG 는 `{ "sequence": "sq1" }` 이다. 지금 기준으로 그리고, 커서를 쥐지 않으며, 이 컴퓨터의 경로에는 쓰지 않는다([메모와 파일](memos-and-files.md) 9절) |
 
 ### 2.6 화면(인스턴스)
 

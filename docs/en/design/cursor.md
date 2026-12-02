@@ -45,7 +45,7 @@ Only writes that change the concept need the cursor.
 | Switching (the AI's `propose_switch`, a switch the person picks on the screen) | Generation (`begin_generation`, `finish_generation`) |
 | Updating and observing external links (`update_representation`, `observe_representation`, except `dry_run` of an update) | Adding and renaming instances |
 | The person's undo and redo (Ctrl+Z and Ctrl+Shift+Z on the screen) | Answers to open switch proposals (`answer_switch`, and [Switch], [Keep as is], [Stop waiting] and [Cancel] on the band) |
-| | Handling reports (`settle_reports`), adding work files (`add_file`) |
+| | Handling reports (`settle_reports`), adding work files (`add_file`), saving output files (`save_output`, including the save button on the screen) |
 | | Deleting and restoring screens, screen groups, moving to archived work (all done only by the person) |
 
 - An `apply_operation` with mixed operations needs the cursor if it has even one plugin operation.

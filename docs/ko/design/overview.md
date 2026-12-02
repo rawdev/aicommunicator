@@ -89,7 +89,7 @@ AI 는 자기 대화창에서 MCP 로 코어에 붙는다. MCP 는 127.0.0.1 의
 | 읽기 | `read_concept`, `read_changes`, `read_memos`, `read_history`, `read_selection`, `read_image`, `read_content` |
 | 쓰기 | `apply_operation`, `restore`, `add_file` |
 | 옮기기 | `propose_switch`, `answer_switch` |
-| 결과물 | `begin_generation`, `finish_generation`, `read_artifact` |
+| 결과물 | `begin_generation`, `finish_generation`, `read_artifact`, `save_output` |
 | 외부 연결 | `read_link`, `send_artifact`, `observe_representation`, `update_representation`, `read_reports`, `settle_reports` |
 
 - **안내문.** 코어가 AI 에게 주는 안내문(MCP 서버 안내와 도구 설명)은 영어다. AI 는 사람의 언어로 말하고, 작업에 적는 내용도 사람이 쓰는 언어를 따른다. 플러그인마다의 사용법은 안내문에 늘 싣지 않고 그 플러그인이 든 작업에서만 준다. 플러그인이 늘어도 안내문이 길어지지 않게 하려는 것이다.

@@ -12,6 +12,8 @@ An AIC concept screen where the AI draws the flow of a task or a program as boxe
 - You save the chart as an SVG or PNG file. The core makes the PNG by drawing the SVG output.
 - The AI also reads boxes and arrows that you selected but did not send, with `read_selection` (the host call `setPick`).
 - A full read ends with notices about a missing start or end, steps a start cannot reach, steps that never reach an end, and decisions without exits or with unnamed exits. They block nothing.
+- You fold the flow after a box with the small circle where the flow leaves it, or everything with Fold all. Boxes never move; folding only hides the arrows that leave the box and the boxes that can be reached only through it.
+- The chart can play by itself. You record what you fold, unfold and zoom with the red dot button, the AI turns the recording into a smooth playback sequence, and you (or the AI, with `save_output`) save it as a moving SVG file without scripts for a slide, with a white or a transparent background.
 
 You do not add boxes, join them or change their text on the screen. You point and tell the AI.
 
@@ -22,16 +24,18 @@ You do not add boxes, join them or change their text on the screen. You point an
 | chart | `chart` | `title`, `direction` (`TB`, `BT`, `LR` or `RL`). One per work, made when the work is made |
 | node | `n` | `key` (unique short name, the Mermaid node name), `kind`, `label` |
 | edge | `e` | `from`, `to` (node ids), `label`, `line` (`solid`, `dotted` or `thick`) |
+| sequence | `sq` | `name`, `width`, `height`, `play` (a playback sequence checked by `@aic/plugin-sdk/sequence`) |
+| recording | `rec` | `name`, `direction` (when it was saved), `recording` (what the screen wrote) |
 
-The operations are `flow.mermaid`, `chart.update`, `node.add`, `node.update`, `node.remove`, `edge.add`, `edge.update` and `edge.remove`. `renderOutput` makes the SVG file of the whole chart.
+The operations are `flow.mermaid`, `chart.update`, `node.add`, `node.update`, `node.remove`, `edge.add`, `edge.update`, `edge.remove`, `sequence.add`, `sequence.update`, `sequence.remove`, `recording.add` and `recording.remove`. `renderOutput` makes the SVG file of the whole chart, or with the view `{ "sequence": "sq1" }` the moving SVG of one playback sequence (`"transparent": true` leaves out the white background).
 
 ## Files
 
 - `src/logic.ts`: operations, validation, the check notices, the text the AI reads, selection description, SVG output.
 - `src/mermaid.ts`: reading and writing Mermaid flowchart text.
 - `src/rules.ts`: limits and the rules for keys and text, used by the logic and the Mermaid reader.
-- `src/layout.js`: the kind names and their common other names, box sizes and shapes, and the layered layout. It is plain JavaScript without types, and the logic and the screen use the same text. `build.mjs` puts this text between `layout:begin` and `layout:end` in `ui/index.html`. After you change it, run `node packages/plugin-flowchart/build.mjs`.
+- `src/layout.js`: the kind names and their common other names, box sizes and shapes, the layered layout, folding (`fcFold`) and the world and draw of the moving SVG (`fcSequenceParts`). It is plain JavaScript without types, and the logic and the screen use the same text. `build.mjs` puts this text between `layout:begin` and `layout:end` in `ui/index.html`, and the shared playback module (`packages/plugin-sdk/src/sequence.js`) between `sequence:begin` and `sequence:end`. After you change either, run `node packages/plugin-flowchart/build.mjs`.
 - `ui/index.html`: the screen.
 - `docs/manual.md`: the detailed manual that people and the AI read together. `manual` in the manifest points to it.
-- `src/logic.test.ts`, `src/screen.test.ts`: run by `npm test`.
+- `src/logic.test.ts`, `src/sequence.test.ts`, `src/screen.test.ts`: run by `npm test`.
 - `check/core.check.mjs`: clicks through the screen with the real core and a headless browser. Run it from the repository root with `node --import tsx packages/plugin-flowchart/check/core.check.mjs`.

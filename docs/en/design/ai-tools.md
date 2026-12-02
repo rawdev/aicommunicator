@@ -63,6 +63,7 @@ The tool list was taken from `packages/core/src/mcp/mcp.ts` (2026-12-02, 30 tool
 | --- | --- |
 | `begin_generation` | Starts making an output (scene body text) and gives the source text. Several consecutive scenes are given at once as a list in `scope` |
 | `finish_generation` | Makes the output from the body the AI wrote. Each scene starts with a `<<scene id>>` line |
+| `save_output` | Saves a screen's output file (svg, png, html) to the same place as the person's save button (the list of saved files in the Outputs tab). `view` is the same as for `read_image`; a moving SVG of a playback sequence is `{ "sequence": "sq1" }`. It draws from the current base, does not take the cursor, and does not write to a path on this computer ([Memos and files](memos-and-files.md) section 9) |
 
 ### 2.6 Screens (instances)
 

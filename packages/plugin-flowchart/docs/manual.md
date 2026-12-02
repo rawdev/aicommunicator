@@ -36,7 +36,7 @@ The position of a box is not saved. The screen places the boxes in layers by the
 
 ## What the screen can do
 
-The picture takes almost the whole screen. There is one row of icons at the top: Fit to screen, Zoom in, Zoom out, the direction switch, How to use, and at the right end Tell the AI and Save as a file. Hover over an icon to see its name. The words in [ ] below are those names.
+The picture takes almost the whole screen. There is one row of icons at the top: Fit to screen, Zoom in, Zoom out, the direction switch, Fold all, Unfold all, How to use, the Record button (a red dot in a white circle), and at the right end Tell the AI and Save as a file. When there are recordings or playback sequences, a side panel icon appears at the right end too. Hover over an icon to see its name. The words in [ ] below are those names.
 
 | Feature | What you do | What the AI does |
 | --- | --- | --- |
@@ -46,7 +46,15 @@ The picture takes almost the whole screen. There is one row of icons at the top:
 | Select without sending | Click a box or an arrow and do not send it. Say "this" in the chat window | It appears in `read_selection` as what is selected on the screen now. Selecting alone does not wake the AI |
 | Change the direction | Click the arrow icon. It switches between top to bottom and left to right | `chart.update` with `direction` |
 | Change the view | Drag empty space or a box to move the picture, and use the wheel to zoom. [Fit to screen], [Zoom in] and [Zoom out] are at the top | Nothing |
+| Fold and unfold | Click the small circle where the flow leaves a box (below it from top to bottom, to its right from left to right). The arrows that leave the box and the boxes that can be reached only through it are hidden, and the circle shows how many boxes are hidden. Click it again to unfold. With one box selected, Space does the same. [Fold all] and [Unfold all] are at the top. Boxes never move when you fold | Nothing. Folding is how your screen looks, and it is not saved |
 | Save as a file | Click [Save as a file] at the top, then [Save as SVG] or [Save as PNG] (longest side 2048 pixels, transparent background) | Nothing. You save on the screen |
+| Record | Click the [Record what you fold, unfold and zoom] button at the top (a red dot in a white circle; while it records the dot is a red square). Fold, unfold, drag and zoom as usual, then click the button again. The recording is saved and becomes the selection, so the box to tell the AI appears at the top left. The direction switch is off while you record | Reads the recording with `read_selection` or `read_concept` |
+| Make it play smoothly | With the recording selected, write words such as "make this play smoothly" in the box at the top left and press Enter | Writes a playback sequence with `sequence.add` |
+| Play | Select a recording or a playback sequence (in "Playback" in the side panel) and click [Play] in the tools. [Play again] starts it over and [Close] or Esc closes it. A recording plays as it was recorded | Nothing. The AI reads the steps as text |
+| Use a recording as it is | Select the recording and click [Make a playback sequence as it is] | Gives `recording` to `sequence.add` |
+| Change the steps | Select a playback sequence in "Playback" in the side panel. Each step has its length in seconds and the [Move step up], [Move step down] and [Remove step] icons. The button under the list switches between playing once and repeating | Gives `steps`, `loop` or `hold` to `sequence.update` |
+| Save the moving picture | Select a playback sequence and click [Save the moving SVG]. Check [Transparent background] next to it first to save without the white background. The screen remembers the choice in this browser | Can save it too, with `save_output` and the view `{ "sequence": id }` |
+| Delete a recording or a playback sequence | Select it and click [Delete] | Asks the person first, then `recording.remove` or `sequence.remove` |
 | Undo | Ctrl+Z (Cmd+Z), Ctrl+Shift+Z or Ctrl+Y while the picture has the focus. They undo or redo your own changes, such as the direction | Nothing |
 | Change text, add or remove boxes and arrows | Tell the AI | `node.update`, `node.add`, `node.remove`, `edge.add`, `edge.update`, `edge.remove`, or `flow.mermaid` |
 
@@ -80,6 +88,7 @@ Edges
 - The id is in parentheses, then the key when it differs from the id, the kind in square brackets, and the text. A line break in the text shows as `<br>`.
 - Give a node id or an edge id in `scope` to read that place with the nodes right before and after it and the edges that touch it.
 - Give `"mermaid"` in `scope` to get the whole chart as Mermaid text.
+- A full read lists the playback sequences and the recordings, if there are any, before the check. A narrowed read leaves them out.
 - A full read ends with **Check** when something looks wrong: no start node, no end node, nodes a start node cannot reach, nodes that never reach an end node, a decision with no edge going out, and a decision with two or more unnamed edges going out. Notes are left out of these checks. They block nothing; the AI fixes them when they are mistakes.
 
 ## Mermaid text
@@ -166,13 +175,127 @@ Rename an edge and make it dotted, then switch the direction.
 - **The screen does not edit.** You cannot add or join boxes or change text on the screen. Select the place and tell the AI.
 - **Text can be up to 500 characters in a box and 100 in an edge name.** A box shows at most 10 lines.
 - **A chart can hold up to 300 nodes and 600 edges.**
+- **Folding the first box and unfolding it shows everything at once.** To follow the flow step by step, click [Fold all] first, then unfold the boxes one by one.
+- **A box where two paths meet stays while one path is open.** It hides only when every path to it is folded.
+- **A recording is not yet a smooth picture.** It plays what you did, with your pauses cut to at most 3 seconds. Ask the AI to refine it, or fix the steps yourself.
+
+## A picture that plays by itself
+
+The flowchart can fold, unfold and move the view by itself, in an order you decide. You use it to put a flowchart that explains itself step by step into a slide.
+
+1. **You record.** Click [Fold all] so that only the first box shows, then click the red dot button at the top and show what should happen: unfold the start, zoom to a decision, unfold it, fold a branch you do not want to show. Click the button again to stop. The screen saves the recording with the time of each action.
+2. **The AI refines.** The finished recording is selected, so write "make this play smoothly" in the box at the top left and send it. The AI reads the recording and writes a playback sequence: it removes what you opened and closed again by mistake, sets how long each step takes and how long the picture rests, and makes a zoom and an unfold move together. You can also ask for a sequence in words alone, without recording.
+3. **You check and fix.** Click [Play] to see it. In "Playback" in the side panel you change the order of the steps, remove a step, change its length, and choose between playing once and repeating. You can also tell the AI what to change.
+4. **You save.** [Save the moving SVG] saves one SVG file without scripts. The AI can also save it for you; it then appears in the Saved files list of the Outputs tab. In HTML Slides, put it into a slide with [Insert file]; it starts over each time the slide shows. In any page, `<img src="...">` plays it.
+
+What to know:
+
+- Folding follows the flow. A box with an arrow going forward has a fold mark; a box whose arrows only go back to an earlier step has none. Folding a box hides the arrows that leave it and the boxes that can be reached only through it. A box that another open path still reaches stays, and an arrow between two boxes that are still shown stays unless it leaves a folded box.
+- Boxes never move. Every box keeps its place in the whole chart. When a box appears, it comes out of the box above it in the flow, and its arrow grows with it. Edge names appear and hide with their arrows.
+- "branch" in a view target means the box and the boxes that can be reached only through it.
+- A flowchart can hold several playback sequences (up to 30) and recordings (up to 20), each with a name. Ids look like `sq1` and `rec1`.
+- A recording stays after the AI makes a sequence from it. Delete it when you no longer need it.
+- The moving picture is 1280 by 720 pixels unless the AI sets `width` and `height`. It is drawn on a white background. With [Transparent background] checked, the file has no background and the slide or page shows through. Play shows the same choice.
+- The moving picture uses the direction of the chart when it is saved. If you switch the direction later, the next save plays in the new direction. Positions in a recording and in a box target are in layout units of the direction they were made in, with the top left of the whole chart at 0, 0, so after a direction change they no longer match; the AI replaces box targets with node targets.
+- By default it plays once and stays on the last picture. A program that cannot play it, such as a printed page or a PNG picture, shows the last picture.
+- When a box is deleted later, the steps that point to it are skipped, and the step list and the text the AI reads say so. The rest still plays.
+- Saving the moving SVG needs an AIC version whose screen accepts a view when it saves. On an older version the save icon is off.
+
+The text the AI reads lists them like this.
+
+```text
+Playback sequences (each plays by itself as a moving SVG file; times are seconds from the start)
+- (sq1) Step by step: 4 steps, 3.2 s, plays once, 1280x720 pixels
+  start: folded n1 start (Start), n2 ask (Enter email), n3 found (Account exists?), n4 send (Send reset link); view all
+  1. 0-1s wait 1 s
+  2. 1-1.6s unfold n1 start (Start)
+  3. 1.6-2.5s view branch n3 found (Account exists?)
+  4. 1.6-2.2s unfold n2 ask (Enter email), together with the step before
+
+Recordings (what the person did on the screen; boxes are in layout units with the top left of the whole chart at 0, 0)
+- (rec1) Recording 1: 2 actions over 3 s
+  start: folded n1 start (Start), n2 ask (Enter email), n3 found (Account exists?), n4 send (Send reset link); view all
+  at 0.8s unfold n1 start (Start)
+  at 3s view box x 0, y 150, w 600, h 400 (whole nodes inside: n3 found (Account exists?))
+```
+
+Write a playback sequence. Node ids and keys both work; keys are saved as node ids.
+
+```json
+[
+  {
+    "op": "sequence.add",
+    "input": {
+      "name": "Step by step",
+      "start": { "folded": ["start", "ask", "found", "send"], "view": "all" },
+      "steps": [
+        { "do": "wait", "seconds": 1 },
+        { "do": "unfold", "node": "start" },
+        { "do": "view", "target": { "node": "found", "with": "branch" } },
+        { "do": "unfold", "node": "ask", "together": true }
+      ]
+    }
+  }
+]
+```
+
+Change only what changes. Fields you leave out stay as they are, and `steps` replaces the whole list.
+
+```json
+[{ "op": "sequence.update", "input": { "sequence": "sq1", "loop": true, "hold": 3 } }]
+```
+
+The AI reads the moving picture as a still image with `read_image` and `view: { "sequence": "sq1" }`. That shows the last picture, because a still image cannot play.
+
+`"transparent": true` in the view leaves out the white background: `{ "sequence": "sq1", "transparent": true }` for a moving SVG, or `{ "transparent": true }` alone for the still SVG of the whole chart. Without it, or with `false`, the white background stays. A value that is not true or false is refused.
+
+### The shape of a playback sequence
+
+This is the guide the AI follows. It is the same text for every screen that plays by itself, so it speaks of nodes "under" a node; in a flowchart that means the flow after a box, as described above.
+
+```text
+Playback sequence: a mind map or tree that plays by itself, as a list of steps that run one after another.
+
+Shape:
+{ "start": { "folded": [ids folded at the start], "view": target },
+  "steps": [ step, ... ],
+  "loop": false,
+  "hold": 2 }
+"loop": true plays again from the start after resting "hold" seconds on the last picture. Without it the picture plays once and stays on the last picture.
+
+Steps:
+- { "do": "unfold", "node": id } shows what is under that node. The new nodes come out of it and fade in, and the lines grow with them.
+- { "do": "fold", "node": id } hides what is under that node. The nodes go back into it and fade out.
+- { "do": "view", "target": target } moves the view.
+- { "do": "wait", "seconds": n } keeps the picture still.
+Unfold, fold and view also take "seconds" (default 0.6 for unfold and fold, 0.9 for view), "ease" ("linear", "ease-in", "ease-out" or "ease-in-out", the default) and "together": true, which starts the step at the same time as the step before it instead of after it ends. Unfold and fold steps that start together move as one change, with the ease of the first and the longest of their lengths. Only one view step may run in such a group.
+
+Targets:
+- "all": everything shown at that moment.
+- { "node": id, "with": "node" }: that node alone.
+- { "node": id, "with": "branch" }: that node and everything shown under it. "branch" is the default.
+- { "box": { "x": n, "y": n, "w": n, "h": n } }: a fixed area in layout units, as a recording writes it.
+A node target and "all" keep fitting the view when later steps unfold or fold. A box stays where it is.
+
+Limits: at most 200 steps, 600 seconds in all (with "hold"), and 0.05 to 60 seconds for each step. Unknown fields are refused. A step whose node no longer exists is skipped and reported, not refused.
+
+When you turn a person's recording into a sequence:
+- Remove what the person opened and closed again right away, and view moves they undid. Keep what they meant to show, in their order.
+- Move the view to a node before you unfold it, or give the unfold "together": true right after the view step so the two move as one.
+- Replace box targets with node targets wherever a node or a branch covers the same area. A node target still fits after the work changes.
+- The more new text a step shows, the longer the wait after it: about one second for every three or four new nodes, so people can read them.
+- Most steps take 0.4 to 1.2 seconds. Keep waits between 0.5 and 3 seconds.
+- End on the picture that should stay. A printed copy or a still picture shows the last state.
+```
+
+In `sequence.add` and `sequence.update`, give `start`, `steps`, `loop` and `hold` as separate fields of `input`, next to `name`. When a sequence is wrong, the operation is rejected with one sentence that says which field is wrong and what it must be. An edge id or a chart id where a node belongs is refused.
 
 ## SVG file
 
-- The whole chart is saved as one file on a white background, in the current direction.
-- The file name is the title of the chart, or `flowchart` when there is no title.
+- The whole chart is saved as one file on a white background, in the current direction. Folded boxes are drawn unfolded in the file. A view of `{ "transparent": true }` gives the same picture without the background.
+- The file name is the title of the chart, or `flowchart` when there is no title. A moving SVG is named after the title and the playback sequence, such as `Password reset-Step by step.svg`.
 - You can save only from the screen being edited now. You cannot save from the view tab in the right panel.
 
 ## View only
 
-If you open the flowchart in the view tab in the right panel while you edit another screen, it is view only. You can select and zoom. The direction switch, the box to tell the AI and saving do not appear.
+If you open the flowchart in the view tab in the right panel while you edit another screen, it is view only. You can select, fold, zoom and play. The direction switch, the box to tell the AI and saving do not appear, and the Record button is off.

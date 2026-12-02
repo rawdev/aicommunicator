@@ -95,7 +95,7 @@
 
 ## 9. 출력 파일
 
-1. **저장하기.** 플러그인 화면이 `saveOutput({ base, format, scale?, size?, view? })` 를 부르면 호스트가 `POST /api/documents/:doc/outputs` 로 보낸다. 코어는 `base` 가 지금 기준과 같을 때만(아니면 `STALE_BASE`) 화면이 그리는 상태로 플러그인의 `renderOutput(state, { format, revision, view })` 을 부르고, 받은 것을 AI 를 거치지 않고 바이트 그대로 `outputs` 표에 둔다. id 는 `out1` 처럼 차례 번호다. 지금 기준과 같아야 저장한 파일이 사람이 본 화면과 같기 때문이다. 저장할 때마다 새 줄이라 서로 덮어쓰지 않는다.
+1. **저장하기.** 플러그인 화면이 `saveOutput({ base, format, scale?, size?, view? })` 를 부르면 호스트가 `POST /api/documents/:doc/outputs` 로 보낸다. 코어는 `base` 가 지금 기준과 같을 때만(아니면 `STALE_BASE`) 화면이 그리는 상태로 플러그인의 `renderOutput(state, { format, revision, view })` 을 부르고, 받은 것을 AI 를 거치지 않고 바이트 그대로 `outputs` 표에 둔다. id 는 `out1` 처럼 차례 번호다. 지금 기준과 같아야 저장한 파일이 사람이 본 화면과 같기 때문이다. 저장할 때마다 새 줄이라 서로 덮어쓰지 않는다. AI 는 MCP `save_output { document, instance?, format?, view?, scale?, size? }` 로 같은 표에 같은 검사를 거쳐 저장한다(rawdev 2026-12-02). AI 는 기준을 주지 않고, 코어가 같은 저장 작업 안의 지금 기준으로 AI 의 상태(화면과 같이 다른 참여자의 변경을 얹은 것)를 그려 내므로 `STALE_BASE` 가 없다. 인스턴스는 `read_image` 와 같이 고르고 빼면 편집 인스턴스다. 저장은 개념을 바꾸지 않으므로 커서를 쥐지도 요구하지도 않는다. AI 는 디스크의 경로를 고르지 못하고 코어도 사람의 파일 시스템에 쓰지 않는다. 사람은 결과물 탭의 "저장한 파일" 목록에서 내려받고, 호스트는 AI 의 저장이 보낸 `output` 알림에 목록만 다시 읽을 뿐 저절로 내려받지 않는다. 답은 사람의 저장과 같은 칸(`output`, `fileName`, `bytes`, png 면 `width`, `height`, `reduced`)이고, 요약 끝에 파일이 그 목록에 있다고 사람에게 말하라는 한 줄이 붙는다.
 2. **형식.** html, svg, png 다. PNG 는 플러그인이 만들지 않고 코어가 플러그인의 SVG 를 resvg 로 그린다. sandbox 화면은 내려받지 못하고 논리는 글만 내며, 사람 화면이 닫혀 있어도 AI 가 같은 그림을 받아야 하기 때문이다. `scale` 은 1, 2, 4, 8, `size` 는 가장 긴 변 16 에서 4096 픽셀이고 둘 가운데 하나만 준다. 저장 PNG 는 72MB, AI 가 읽는 그림은 8MB 까지다. 큰 원본도 조건이 맞으면(PNG, JPEG, GIF, 긴 변 4096 이하, 100MB 이하) 원본으로 그리고, 그리지 못한 수는 답의 `reduced` 에 싣는다. 그리기는 코어와 다른 프로세스에서 하고 저장 작업 밖에서 한다. 어떤 SVG 에서 resvg 가 멈추면 프로세스가 통째로 꺼지기 때문이다. 그때는 `renderer_crashed` 로 그 요청만 거절한다. 바깥 파일을 가리키는 SVG 는 그리지 않는다.
 3. **거절.** 형식이 셋이 아니거나 플러그인에 `renderOutput` 이 없으면 `UNSUPPORTED_CAPABILITY`, 형식과 media type 이 다르면 `PLUGIN_FAILURE`, 빠진 자료는 `INVALID_STATE`, 1MB 를 넘는 글은 `RESOURCE_LIMIT` 이다. 거절하면 아무것도 남지 않는다.
 4. **내려받기.** 호스트가 저장한 뒤 `GET .../outputs/:id/file` 로 받아 이 창에서 내려받고, 결과물 탭 위쪽 "저장한 파일" 목록에도 남긴다. 응답은 `attachment`, `nosniff`, sandbox CSP 이다. 뒤에 작업을 고쳐도 앞서 저장한 파일은 같은 바이트다.
@@ -114,7 +114,7 @@
 3. **데이터.** 재생 순서는 `{ start, steps: [{ do: "unfold" | "fold", node, seconds?, ease?, together? } | { do: "view", target, ... } | { do: "wait", seconds }], loop?, hold? }` 다. `together` 는 앞 단계와 함께 시작한다는 뜻이고, 기본은 한 번 재생하고 마지막 모습에서 멈춘다.
 4. **한도.** 단계 200개, 전체 600초, 한 단계 0.05초에서 60초다. 모르는 칸은 거절하고, 없는 노드를 가리키는 단계는 건너뛰며 그 목록을 돌려준다. `draw` 의 글에 스크립트나 이벤트 속성이 있으면 거절한다.
 5. **결과 SVG.** 움직임은 모두 SMIL(`animate`, `animateTransform`, `set`)로 적는다. 모든 움직임이 같은 시계로 돌게 하기 위해서다. 코어의 SVG 검사를 통과한다. 속성의 기본 값을 마지막 모습으로 두므로 움직임을 모르는 프로그램(코어의 PNG 그리기, 인쇄)에서는 마지막 모습이 보인다.
-6. **저장과 넣기.** 화면의 [움직이는 SVG 저장] 이 `saveOutput` 의 `view` 로 어느 재생 순서인지 넘겨 출력 파일로 저장한다(9절). 사람이 그 파일을 HTML 발표 자료의 [파일 넣기] 로 슬라이드에 넣으면, 발표 파일은 슬라이드가 나타날 때마다 그 안의 움직이는 SVG 를 처음부터 다시 재생한다. 지금 마인드맵, 트리, 작업 트리(plan)가 이 모듈을 쓴다. 움직이는 SVG 의 배경은 흰색이 기본이고 "투명 배경" 을 고를 수 있다.
+6. **저장과 넣기.** 화면의 [움직이는 SVG 저장] 이 `saveOutput` 의 `view` 로 어느 재생 순서인지 넘겨 출력 파일로 저장한다(9절). 사람이 시키면 AI 도 `save_output` 에 같은 `view`(`{ "sequence": "sq1" }`, 투명 배경이면 `"transparent": true` 를 더한다)를 주어 같은 파일을 저장한다. 같은 상태와 기준이면 사람이 저장한 것과 바이트까지 같다. 사람이 그 파일을 HTML 발표 자료의 [파일 넣기] 로 슬라이드에 넣으면, 발표 파일은 슬라이드가 나타날 때마다 그 안의 움직이는 SVG 를 처음부터 다시 재생한다. 지금 마인드맵, 트리, 작업 트리(plan)가 이 모듈을 쓴다. 움직이는 SVG 의 배경은 흰색이 기본이고 "투명 배경" 을 고를 수 있다.
 
 ## 11. 코드 위치
 

@@ -15,6 +15,7 @@ import { OUTSIDE_LIMITS } from '../link/outside.ts';
 import { Manuals } from '../manual/manual.ts';
 import { UPLOADER_NOTE } from '../manual/uploader.ts';
 import { MEMO_FULL_MAX, MEMO_PAGE_DEFAULT, MEMO_PAGE_MAX, type Reads } from '../reads/reads.ts';
+import { PNG_SCALES, PNG_SIDE_MAX, PNG_SIDE_MIN } from '../render/png.ts';
 import { localStorageLabel, type Language } from '../settings/language.ts';
 import { StorageUnavailableError, type StorageSlot } from '../store/routing.ts';
 import { StoreBusyError } from '../store/store.ts';
@@ -110,6 +111,7 @@ Outputs
 - Read an output you made again with read_artifact. Without artifact it gives the list. With artifact it gives the material, the body and what changed after the output was made.
 - unconfirmed: true in a generation response means the output was based on changes not yet in the shared history. When the person makes an operation, changes up to what that person saw are taken in. You do not need to do anything.
 - If you and the person decided to use an output as the basis for further writing, bring it in by attaching artifact to apply_operation when the plugin announces an operation that uses an output (usesArtifact). An output is not decided until it is brought in. For a record that was brought in, the plugin's read says its role (body, reference material, alternative).
+- When the person asks for a file of a screen (for example the moving SVG of a playback sequence), save it with save_output. It goes into the Saved files list of the Outputs tab on the person's screen, where the person downloads it.
 
 External connections
 - An external connection instance sends an output to an outside tool (image, design or document tool) to make a representation. Only the person makes connections, and only in a file on this computer. In add_instance's connection, use only a name listed in describe_document's connections.
@@ -833,6 +835,40 @@ export function buildMcpServer(
         const items = await concepts.readContent(await ctx(document, { tool: 'read_content', doing, done }), { revision: revision ?? null, instance: instance ?? null, size, view });
         return new ContentAnswer(items.map((c): ReplyContent => (c.type === 'text' ? c : { type: 'image', data: c.bytes.toString('base64'), mimeType: c.mimeType })));
       }),
+  );
+
+  // 화면의 출력 파일을 AI 가 저장한다(rawdev 2026-12-02 "svg 파일 저장도 ai가 할수 있게 하면 좋겠어", "녹화기능 있는 것들 모두"). 사람의 저장 버튼과
+  // 같은 outputs 표에 새 줄로 두고, 사람은 결과물 탭의 저장한 파일 목록에서 내려받는다. 이 컴퓨터의 경로에는 쓰지 않는다. 기준은 받지 않고 지금
+  // 기준으로 낸다. 개념을 바꾸지 않으므로 커서와 묶지 않는다(requireCursor 를 부르지 않는다). done 은 다른 도구처럼 쥔 커서를 돌려준다.
+  registerTool(
+    'save_output',
+    {
+      description: `Saves a screen's output as a file, the same as the save button on the person's screen. It works for a plugin whose renderOutput produces files (svg, png or html), for example the moving SVG of a playback sequence in a mind map, tree or task tree. Save only when the person wants a file. The core renders the output from your current state at the latest revision, so you do not give a base. Each save makes a new file and never overwrites an earlier one. The file goes into the Saved files list of the Outputs tab on the person's AIC screen, where the person downloads it (and can then put it into HTML Slides with Add file). It does not write to a path on this computer, and you cannot choose a path. view is the same as view of read_image: for the moving SVG of a playback sequence give { "sequence": "sq1" }, and views in describe_document has what each screen accepts. png is drawn by the core from the plugin's SVG. It does not take the cursor. A plugin without renderOutput, or a format it does not produce, gives UNSUPPORTED_CAPABILITY. A rejected save stores nothing.`,
+      inputSchema: {
+        document: documentParam,
+        instance: z.string().optional().describe('Screen instance id. Leave it out for the editing instance. Any screen of the work can be saved, not only the editing one'),
+        format: z.enum(['svg', 'png', 'html']).optional().describe('svg, png or html. If left out, svg'),
+        view: z
+          .record(z.string(), z.unknown())
+          .optional()
+          .describe(
+            'A JSON object that says what to save, the same as view of read_image (for example { "sequence": "sq1" } for the moving SVG of a playback sequence). The fields are in views of describe_document. Leave it out for the whole screen. An unknown field or a value that is not accepted saves nothing and is rejected with the list of accepted views (view_unknown_key, view_rejected, view_unsupported)',
+          ),
+        scale: z.number().optional().describe(`png only. ${PNG_SCALES.join(', ')} times the SVG size. Give scale or size, not both. If both are left out, the SVG size`),
+        size: z.number().int().optional().describe(`png only. Pixels on the longest side, from ${PNG_SIDE_MIN} to ${PNG_SIDE_MAX}`),
+        doing: doingParam,
+        done: doneParam,
+      },
+    },
+    async ({ document, instance, format, view, scale, size, doing, done }) =>
+      answered(async () =>
+        concepts.saveOutputByAi(await ctx(document, { tool: 'save_output', doing, done }), instance ?? null, {
+          format: format ?? 'svg',
+          ...(scale !== undefined ? { scale } : {}),
+          ...(size !== undefined ? { size } : {}),
+          ...(view !== undefined ? { view } : {}),
+        }),
+      ),
   );
 
   // 이 컴퓨터의 그림 파일을 경로로 작업에 넣는다(rawdev 2026-11-29, aic.png 가 그림을 작업의 파일로 받기로 함). AI 참여자만 쓰고 그림만 받는다

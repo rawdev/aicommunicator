@@ -5,9 +5,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { animatedSvg, sequenceFromRecording } from '@aic/plugin-sdk/sequence';
 import { ok, runner, world } from '../../../tests/conformance/helpers.ts';
 import { pluginSnapshot } from '../../core/src/index.ts';
-import type { FlowLayout } from './layout.js';
+import { fcLayout, fcSequenceParts, type FlowLayout } from './layout.js';
 import { flowchart } from './load.ts';
 
 const html = fs.readFileSync(new URL('../ui/index.html', import.meta.url), 'utf8');
@@ -66,11 +67,12 @@ const RESET = [
   '  send --> done([Done])',
 ].join('\n');
 
-interface Opts { caps?: Record<string, unknown>; empty?: boolean }
+// storage 는 화면이 보는 localStorage 다. 빼면 없는 것이고, 'throw' 면 읽기만 해도 던진다(막힌 iframe 처럼)
+interface Opts { caps?: Record<string, unknown>; empty?: boolean; text?: string; storage?: { getItem(k: string): string | null; setItem(k: string, v: string): void } | 'throw' }
 
 async function setup(opts: Opts = {}) {
   const w = await world('sqlite::memory:', [flowchart]);
-  if (!opts.empty) ok(await w.apply(w.human, await w.latest(), [{ op: 'flow.mermaid', input: { text: RESET } }]));
+  if (!opts.empty) ok(await w.apply(w.human, await w.latest(), [{ op: 'flow.mermaid', input: { text: opts.text ?? RESET } }]));
   const calls: Array<{ method: string; params: any }> = [];
   const posted: Array<Record<string, any>> = [];
   const tokens = new Map<string, string>();
@@ -94,7 +96,7 @@ async function setup(opts: Opts = {}) {
     redo: async () => ({ ok: true }),
     saveOutput: async (p) => {
       const snap = await w.tx(async (t) => pluginSnapshot(await w.engine.history.view(t, w.human.participant)));
-      const out = runner.call(flowchart, 'renderOutput' as 'describe', [snap, { format: p.format, revision: p.base }] as never) as any;
+      const out = runner.call(flowchart, 'renderOutput' as 'describe', [snap, { format: p.format, revision: p.base, ...(p.view ? { view: p.view } : {}) }] as never) as any;
       return out.ok ? { ok: true, artifact: 'out1', output: 'out1', fileName: out.fileName } : { ok: false, ...out };
     },
   };
@@ -109,7 +111,10 @@ async function setup(opts: Opts = {}) {
   };
   const els = new Map<string, FakeEl>();
   const docHandlers = new Map<string, (e: unknown) => unknown>();
-  const env = vm.createContext({
+  const globals: Record<string, unknown> = {};
+  if (opts.storage === 'throw') Object.defineProperty(globals, 'localStorage', { get: () => { throw new Error('SecurityError: storage is blocked'); } });
+  else if (opts.storage) globals.localStorage = opts.storage;
+  const env = vm.createContext(Object.assign(globals, {
     parent,
     Node: FakeNode,
     setTimeout: () => 0,
@@ -125,7 +130,7 @@ async function setup(opts: Opts = {}) {
       createElementNS: (_ns: string, tag: string) => new FakeEl(tag),
     },
     window: { addEventListener: (type: string, fn: (e: unknown) => void) => { if (type === 'message') listener = fn; } },
-  });
+  }));
   vm.runInContext(SCRIPT, env);
   const run = (code: string) => vm.runInContext(code, env);
   const get = (code: string) => clone(vm.runInContext(code, env));
@@ -160,8 +165,27 @@ async function setup(opts: Opts = {}) {
     canvas.handlers.get('pointerup')!({});
     await settle();
   };
+  /** 그 안의 버튼을 이름으로 찾아 누른다. */
+  const press = async (root: FakeEl, label: string) => {
+    const hit = findAll(root, (e) => e.tag === 'button' && (text(e) === label || e.attrs.get('aria-label') === label));
+    assert.ok(hit.length > 0, `${label} 버튼을 찾지 못함`);
+    assert.ok(!hit[0].attrs.has('disabled'), `${label} 버튼이 꺼져 있다`);
+    void hit[0].handlers.get('click')!({});
+    await settle();
+  };
+  const buttons = (root: FakeEl) => findAll(root, (e) => e.tag === 'button').map((e) => text(e) || e.attrs.get('aria-label'));
+  const toggleEl = (id: string) => findAll(el('world'), (e) => e.attrs.get('data-toggle') === id)[0];
+  /** 상자의 접기 표시를 누른다. */
+  const toggle = async (id: string) => {
+    const g = toggleEl(id);
+    assert.ok(g, `${id} 의 접기 표시가 없다`);
+    void g.handlers.get('click')!({});
+    await settle();
+  };
+  const drawnNodes = () => findAll(el('world'), (e) => e.attrs.has('data-node')).map((e) => e.attrs.get('data-node'));
+  const drawnEdges = () => findAll(el('world'), (e) => e.attrs.has('data-edge')).map((e) => e.attrs.get('data-edge'));
   await emit({ event: 'change', rev: null });
-  return { w, calls, posted, tokens, run, get, settle, el, click, ops, lay, nodeEl, edgeEl, select, emit, tap, docHandlers };
+  return { w, calls, posted, tokens, run, get, settle, el, click, ops, lay, nodeEl, edgeEl, select, emit, tap, docHandlers, press, buttons, toggleEl, toggle, drawnNodes, drawnEdges };
 }
 
 test('ready 에 rendered 를 밝히고, 그린 뒤 표를 돌려주며, 상자와 화살표와 화살표 이름을 그린다', async () => {
@@ -335,7 +359,7 @@ test('저장: 출력 형식에 svg 가 있을 때만 켜고 지금 기준으로 
 });
 
 test('간단한 화면: 도구는 위쪽 줄의 아이콘이고 이름은 title 과 aria-label 에 있으며, 접힌 칸은 하나만 열린다', () => {
-  for (const id of ['fitBtn', 'zoomInBtn', 'zoomOutBtn', 'dirBtn', 'helpBtn', 'talkBtn', 'saveMenuBtn']) {
+  for (const id of ['fitBtn', 'zoomInBtn', 'zoomOutBtn', 'dirBtn', 'foldBtn', 'unfoldBtn', 'helpBtn', 'talkBtn', 'saveMenuBtn', 'panelBtn']) {
     const m = new RegExp(`<button type="button" class="btn icon" id="${id}" title="([^"]+)" aria-label="([^"]+)"`).exec(html);
     assert.ok(m && m[1] === m[2], `${id} 는 같은 title 과 aria-label 을 가진 아이콘 버튼`);
   }
@@ -424,4 +448,338 @@ test('부딪힘: 사람과 AI 가 같은 chart 를 다르게 바꾸면 칸이 �
   await t.settle();
   const sent = t.calls.filter((c) => c.method === 'applyOperation').at(-1)!.params;
   assert.deepEqual([sent.steps, sent.take, sent.resolves], [[], 'mine', conflicts.map((c) => c.id)]);
+});
+
+// ---- 접기, 녹화와 재생 순서(설계 12절, 032 39절) ----
+
+const circleOf = (g: FakeEl) => findAll(g, (e) => e.tag === 'circle')[0];
+const countOf = (g: FakeEl) => text(findAll(g, (e) => e.tag === 'text')[0] ?? '');
+
+test('접기: 흐름이 나가는 쪽의 동그라미로 접고 펴며, 숨은 상자와 화살표와 이름은 그리지 않고, 상자는 움직이지 않으며 보이는 것에 다시 맞춘다', async () => {
+  const t = await setup({ caps: { conceptPick: true } });
+  // 앞으로 가는 화살표가 나가는 상자에만 있다(fail 은 되돌아가는 화살표만 나가고, done 은 나가는 것이 없다)
+  assert.deepEqual(findAll(t.el('world'), (e) => e.attrs.has('data-toggle')).map((e) => e.attrs.get('data-toggle')), ['n1', 'n2', 'n3', 'n4']);
+  assert.equal(circleOf(t.toggleEl('n3')).attrs.get('r'), '6');
+  assert.equal(t.toggleEl('n3').attrs.get('aria-label'), 'Fold (n3 found) Account exists?');
+  // 위에서 아래면 아래 변의 가운데에서 12 아래다
+  const b = t.lay().nodes.find((n) => n.id === 'n3')!;
+  assert.deepEqual([Number(circleOf(t.toggleEl('n3')).attrs.get('cx')), Number(circleOf(t.toggleEl('n3')).attrs.get('cy'))], [Math.round((b.x + b.w / 2) * 10) / 10, Math.round((b.y + b.h + 12) * 10) / 10]);
+  const places = () => t.lay().nodes.map((n) => [n.id, n.x, n.y]);
+  const before = places();
+  const viewBefore = t.get('view');
+  await t.select('n5');
+  await t.toggle('n3');
+  assert.deepEqual(t.get('[...folded]'), ['n3']);
+  assert.deepEqual(t.drawnNodes(), ['n1', 'n2', 'n3']);
+  assert.deepEqual(t.drawnEdges(), ['e1', 'e2']);
+  assert.equal(findAll(t.el('world'), (e) => e.attrs.has('data-label')).length, 0, '숨은 화살표의 이름도 그리지 않는다');
+  assert.equal(circleOf(t.toggleEl('n3')).attrs.get('r'), '10');
+  assert.equal(countOf(t.toggleEl('n3')), '3', '그 상자 하나만 접으면 숨는 상자의 수');
+  assert.equal(t.toggleEl('n3').attrs.get('aria-label'), 'Unfold (n3 found) Account exists?');
+  assert.deepEqual(places(), before, '상자는 움직이지 않는다');
+  assert.notDeepEqual(t.get('view'), viewBefore, '사람이 보는 곳을 정하지 않았으면 보이는 것에 다시 맞춘다');
+  assert.deepEqual(t.get('selNodes'), [], '숨은 상자는 고른 것에서 빠진다');
+  // 다시 누르면 펴진다
+  await t.toggle('n3');
+  assert.deepEqual(t.drawnNodes(), ['n1', 'n2', 'n3', 'n4', 'n5', 'n6']);
+  assert.deepEqual(t.get('view'), viewBefore);
+  // 모두 접기와 모두 펴기. 접을 것이 없거나 편 것이 없으면 꺼진다
+  assert.equal(t.el('unfoldBtn').disabled, true);
+  await t.click('foldBtn');
+  assert.deepEqual(t.drawnNodes(), ['n1']);
+  assert.equal(countOf(t.toggleEl('n1')), '5');
+  assert.deepEqual([t.el('foldBtn').disabled, t.el('unfoldBtn').disabled], [true, false]);
+  await t.click('unfoldBtn');
+  assert.equal(t.drawnNodes().length, 6);
+  // 고른 상자 하나를 Space 로 접는다. 접힌 채 고르면 선택 내용에 적는다
+  await t.select('n4');
+  t.docHandlers.get('keydown')!({ key: ' ', target: { tagName: 'DIV' }, preventDefault() {} });
+  await t.settle();
+  assert.deepEqual(t.get('[...folded]'), ['n4']);
+  assert.deepEqual(t.drawnNodes(), ['n1', 'n2', 'n3', 'n4', 'n5']);
+  const pick = t.calls.filter((c) => c.method === 'setPick').at(-1)!.params;
+  assert.deepEqual([pick.payload.nodes, pick.payload.folded], [['n4'], ['n4']]);
+  assert.match(text(t.el('picked')), /Folded: the flow after it is hidden\./);
+  // 사람이 보는 곳을 정했으면 접어도 보는 곳이 그대로다
+  t.run('zoomCenter(1.25)');
+  const zoomed = t.get('view');
+  await t.toggle('n4');
+  assert.deepEqual(t.get('view'), zoomed);
+  // 호스트가 접힌 곳 뒤의 상자를 가리키면 그 앞을 펴고 고른다
+  await t.click('foldBtn');
+  await t.emit({ event: 'focus', targets: ['n5'] });
+  assert.deepEqual(t.get('selNodes'), ['n5']);
+  assert.ok(t.drawnNodes().includes('n5'));
+  assert.deepEqual(t.get('[...folded]'), ['n4'], '닿는 길(start, ask, found)만 펴고 send 는 접힌 채다');
+});
+
+test('합치는 곳: 한 길을 접어도 다른 열린 길로 닿는 상자는 보이고, 그 길의 화살표만 숨는다', async () => {
+  const t = await setup({ text: ['flowchart TB', '  s([Start]) --> d{Ok?}', '  d -->|yes| a[A]', '  d -->|no| b[B]', '  a --> m[Merge]', '  b --> m', '  m --> e([End])'].join('\n') });
+  await t.toggle('n3');
+  assert.deepEqual(t.drawnNodes(), ['n1', 'n2', 'n3', 'n4', 'n5', 'n6']);
+  assert.equal(t.drawnEdges().includes('e4'), false, 'a 에서 나가는 화살표는 숨는다');
+  assert.equal(countOf(t.toggleEl('n3')), '+', '숨는 상자가 없으면 + 다');
+  await t.toggle('n4');
+  assert.deepEqual(t.drawnNodes(), ['n1', 'n2', 'n3', 'n4']);
+  await t.click('unfoldBtn');
+  await t.toggle('n2');
+  assert.deepEqual(t.drawnNodes(), ['n1', 'n2']);
+  assert.equal(countOf(t.toggleEl('n2')), '4', '판단 하나만 접으면 그 뒤가 모두 숨는다');
+});
+
+test('녹화: 켜고 접고 펴고 확대한 것을 시각과 함께 적어 recording.add 로 보내고, 끝낸 녹화가 고른 것이 되어 말과 함께 가며, 녹화 중에는 방향을 바꾸지 않는다', async () => {
+  const t = await setup({ caps: { conceptPick: true } });
+  t.run('var __now = 1000; clock = () => __now');
+  await t.click('foldBtn');
+  assert.equal(t.el('recBtn').disabled, false);
+  await t.click('recBtn');
+  assert.equal(t.el('recBtn').className, 'btn icon rec on');
+  assert.equal(t.el('recBtn').attrs.get('aria-label'), 'Stop recording');
+  assert.equal(t.el('recNote').hidden, false);
+  assert.equal(t.el('dirBtn').disabled, true, '녹화 중에는 방향을 바꾸지 않는다');
+  assert.equal(await t.run('toggleDirection()'), null);
+  const startBox = t.get('viewBoxNow()');
+  // 사람이 보는 곳을 정하지 않았으면 펼 때 보이는 것에 다시 맞춘다. 그 보는 곳도 적는다
+  t.run("__now = 1800; toggleFold('n1')");
+  // 잇달아 온 확대는 마지막 모습 하나로 적는다
+  t.run('__now = 3000; zoomCenter(1.25)');
+  t.run('__now = 3100; zoomCenter(1.25)');
+  const zoomed = t.get('viewBoxNow()');
+  // 보는 곳을 정한 뒤에는 펴도 보는 곳이 그대로다(상자는 움직이지 않는다)
+  t.run("__now = 6000; toggleFold('n2')");
+  assert.deepEqual(t.get('viewBoxNow()'), zoomed);
+  await t.click('recBtn');
+  assert.equal(t.el('recBtn').className, 'btn icon rec');
+  assert.equal(t.el('dirBtn').disabled, false);
+  const sent = t.ops().at(-1)!;
+  assert.equal(sent.length, 1);
+  assert.deepEqual([sent[0].op, sent[0].as], ['recording.add', '$rec']);
+  assert.deepEqual([sent[0].input.start.folded.slice().sort(), sent[0].input.start.view], [['n1', 'n2', 'n3', 'n4'], { box: startBox }]);
+  assert.deepEqual(sent[0].input.events.map((e: any) => [e.at, e.do, e.node ?? null]), [[800, 'unfold', 'n1'], [800, 'view', null], [2100, 'view', null], [5000, 'unfold', 'n2']]);
+  assert.deepEqual(sent[0].input.events[2].box, zoomed);
+  // 끝낸 녹화가 고른 것이 되고, 위쪽의 말할 칸과 도구가 뜬다. 옆 칸의 버튼도 보인다
+  assert.deepEqual(t.get('selPlay'), { kind: 'recording', id: 'rec1' });
+  assert.equal(t.el('quickTalk').hidden, false);
+  assert.match(text(t.el('picked')), /Recording \(rec1\) Recording 14 actions, 5 sTell the AI in the box above/);
+  assert.deepEqual(t.buttons(t.el('picked')), ['Play', 'Make a playback sequence as it is', 'Delete']);
+  assert.match(t.el('toast').textContent, /Saved recording rec1/);
+  assert.equal(t.el('panelBtn').hidden, false);
+  const pick = t.calls.filter((c) => c.method === 'setPick').at(-1)!.params;
+  assert.deepEqual([pick.records, pick.payload.recordings, pick.payload.labels], [['rec1'], ['rec1'], { rec1: 'Recording 1' }]);
+  t.el('said').value = 'make this play smoothly';
+  await t.click('quickSend');
+  const share = t.calls.filter((c) => c.method === 'shareSelection').at(-1)!.params;
+  assert.deepEqual([share.records, share.payload.nodes, share.payload.recordings, share.said], [['rec1'], [], ['rec1'], 'make this play smoothly']);
+  // 논리가 그 선택을 AI 가 읽을 글로 옮긴다
+  const snap = await t.w.tx(async (x) => pluginSnapshot(await t.w.engine.history.view(x, t.w.human.participant)));
+  const described = runner.call(flowchart, 'describeSelection' as 'describe', [snap, { selection: share.payload, redrawn: null, current: share.base }] as never) as any;
+  assert.match(described.text, /Selected recordings \(1\)/);
+  assert.match(described.text, / {2}at 0\.8s unfold n1 start \(Start\)\n {2}at 0\.8s view box /);
+  assert.deepEqual(described.targets, ['rec1']);
+  // 상자를 고르면 녹화는 고른 것에서 빠진다
+  await t.select('n1');
+  assert.equal(t.get('selPlay'), null);
+});
+
+test('녹화 버튼의 모양: 흰 원 안의 빨간 점이고, 녹화 중에는 점이 네모로 바뀌며 깜빡이되 움직임을 줄인 화면에서는 깜빡이지 않는다', async () => {
+  const button = html.slice(html.indexOf('id="recBtn"'), html.indexOf('id="recNote"'));
+  for (const part of ['class="rec-ring"', 'class="rec-dot"', 'class="rec-stop"']) assert.ok(button.includes(part), part);
+  assert.ok(html.includes('.btn.rec .rec-ring { fill: #fff;'));
+  assert.ok(html.includes('.btn.rec .rec-dot, .btn.rec .rec-stop { fill: var(--del);'));
+  assert.ok(html.includes('.btn.rec.on .rec-dot { display: none; }'));
+  assert.ok(html.includes('.btn.rec.on svg { animation: recBlink'));
+  assert.ok(html.includes('@media (prefers-reduced-motion: reduce) { .btn.rec.on svg { animation: none; } }'));
+  const t = await setup();
+  assert.equal(t.el('recBtn').attrs.get('aria-pressed'), 'false');
+  assert.equal(t.el('recBtn').attrs.get('title'), 'Record what you fold, unfold and zoom');
+  await t.click('recBtn');
+  assert.equal(t.el('recBtn').attrs.get('aria-pressed'), 'true');
+  assert.equal(t.el('recBtn').attrs.get('title'), 'Stop recording');
+  assert.match(text(t.el('recNote')), /click the red square to stop/);
+});
+
+test('녹화: 아무것도 하지 않고 끝내면 보내지 않고, 편집하지 못하는 화면과 빈 순서도에서는 녹화 버튼이 꺼지며, 녹화나 재생 순서가 없으면 옆 칸의 버튼이 없다', async () => {
+  const t = await setup();
+  assert.equal(t.el('panelBtn').hidden, true);
+  await t.click('recBtn');
+  const n = t.ops().length;
+  await t.click('recBtn');
+  assert.equal(t.ops().length, n);
+  assert.match(t.el('toast').textContent, /Nothing was recorded/);
+  assert.equal(t.get('rec'), null);
+  const view = await setup({ caps: { edit: false } });
+  assert.equal(view.el('recBtn').disabled, true);
+  // 보기만 하는 화면에서도 접고 펼 수 있다
+  await view.toggle('n3');
+  assert.deepEqual(view.drawnNodes(), ['n1', 'n2', 'n3']);
+  const empty = await setup({ empty: true });
+  assert.equal(empty.el('recBtn').disabled, true);
+  assert.equal(empty.el('foldBtn').disabled, true);
+});
+
+const REC_INPUT = {
+  start: { folded: ['n1', 'n2', 'n3', 'n4'], view: 'all' },
+  events: [{ at: 500, do: 'unfold', node: 'n1' }, { at: 3000, do: 'view', box: { x: 0, y: 50, w: 500, h: 300 } }, { at: 5000, do: 'unfold', node: 'n2' }],
+};
+
+test('미리보기와 단계 목록: 저장할 파일과 같은 글을 그림으로 보이고, 차례 바꾸기와 지우기와 길이와 되풀이를 sequence.update 로 보낸다', async () => {
+  const t = await setup({ caps: { outputView: true } });
+  ok(await t.w.apply(t.w.human, await t.w.latest(), [{ op: 'recording.add', input: REC_INPUT }]));
+  await t.emit({ event: 'change', rev: await t.w.latest() });
+  // 옆 칸은 닫혀 있고, 버튼으로 연다
+  assert.equal(t.get('panelOpen'), false);
+  await t.click('panelBtn');
+  assert.equal(t.el('panel').hidden, false);
+  assert.match(text(t.el('playList')), /Recording \(rec1\) Recording 13 actions, 5 s/);
+  await t.press(t.el('playList'), 'Recording (rec1) Recording 1');
+  assert.deepEqual(t.get('selPlay'), { kind: 'recording', id: 'rec1' });
+  // 녹화의 미리보기는 기계적으로 바꾼 재생 순서다
+  const b = (await t.w.reads.readConcept(t.w.human)).body as any;
+  const parts = () => fcSequenceParts(fcLayout(b.nodes, b.edges, b.direction));
+  const picture = () => {
+    const img = findAll(t.el('playerPic'), (e) => e.tag === 'img')[0];
+    const m = /^data:image\/svg\+xml;run=(\d+);charset=utf-8,(.*)$/.exec(img.attrs.get('src')!)!;
+    return { run: Number(m[1]), svg: decodeURIComponent(m[2]) };
+  };
+  await t.press(t.el('picked'), 'Play');
+  assert.equal(t.el('player').hidden, false);
+  const fromRec = sequenceFromRecording(REC_INPUT) as any;
+  const expected = animatedSvg(fromRec.sequence, parts().world, parts().draw) as any;
+  assert.equal(picture().svg, expected.svg);
+  assert.match(t.el('playerNote').textContent, /^[\d.]+ s This is the recording as it is\. The AI can make it smoother\.$/);
+  const first = picture().run;
+  await t.click('playerAgain');
+  assert.equal(picture().run, first + 1);
+  await t.click('playerClose');
+  assert.equal(t.el('player').hidden, true);
+  // 그대로 재생 순서로 만든다
+  await t.press(t.el('picked'), 'Make a playback sequence as it is');
+  assert.deepEqual(t.ops().at(-1), [{ op: 'sequence.add', as: '$sq', input: { recording: 'rec1' } }]);
+  assert.deepEqual(t.get('selPlay'), { kind: 'sequence', id: 'sq1' });
+  assert.equal(t.el('panel').hidden, false);
+  const stepEls = () => findAll(t.el('playList'), (e) => e.attrs.has('data-step'));
+  const stepTexts = () => stepEls().map((e) => text(findAll(e, (x) => x.className === 'step-text')[0]));
+  assert.deepEqual(stepTexts(), ['1. Unfold Start', '2. Wait', '3. Show a fixed area', '4. Wait', '5. Unfold Enter email']);
+  assert.match(text(t.el('playList')), /Starts with 4 boxes folded/);
+  assert.match(text(t.el('picked')), /Playback sequence \(sq1\) Sequence 15 steps, [\d.]+ s, plays once/);
+  // 미리보기의 글은 논리가 저장할 파일의 글과 같다(파일에는 버전을 적은 주석 한 줄이 더 있다)
+  await t.press(t.el('picked'), 'Play');
+  const snap = await t.w.tx(async (x) => pluginSnapshot(await t.w.engine.history.view(x, t.w.human.participant)));
+  const file = runner.call(flowchart, 'renderOutput' as 'describe', [snap, { format: 'svg', view: { sequence: 'sq1' } }] as never) as any;
+  assert.equal(picture().svg, file.content.replace(/\n<!--[^\n]*-->/, ''));
+  await t.click('playerClose');
+  // 길이 고치기
+  const seconds = (i: number) => findAll(stepEls()[i], (e) => e.tag === 'input')[0];
+  assert.equal(seconds(0).attrs.get('value'), '0.6');
+  void seconds(0).handlers.get('change')!({ target: { value: '1.5' } });
+  await t.settle();
+  const last = t.ops().at(-1)![0];
+  assert.deepEqual([last.op, last.input.sequence, last.input.steps.length, last.input.steps[0]], ['sequence.update', 'sq1', 5, { do: 'unfold', node: 'n1', seconds: 1.5, ease: 'ease-in-out', together: false }]);
+  assert.equal(seconds(0).attrs.get('value'), '1.5');
+  // 차례 바꾸기와 지우기
+  await t.press(t.el('playList'), 'Move step 2 up');
+  assert.deepEqual(stepTexts().slice(0, 2), ['1. Wait', '2. Unfold Start']);
+  await t.press(t.el('playList'), 'Remove step 1');
+  assert.deepEqual(stepTexts(), ['1. Unfold Start', '2. Show a fixed area', '3. Wait', '4. Unfold Enter email']);
+  assert.ok(findAll(stepEls()[0], (e) => e.attrs.get('aria-label') === 'Move step 1 up')[0].attrs.has('disabled'));
+  // 한 번 재생과 되풀이
+  await t.press(t.el('playList'), 'Plays once. Click to repeat');
+  assert.deepEqual(t.ops().at(-1), [{ op: 'sequence.update', input: { sequence: 'sq1', loop: true } }]);
+  assert.ok(t.buttons(t.el('playList')).includes('Repeats. Click to play once'));
+  assert.match(text(t.el('picked')), /repeats/);
+  // 움직이는 SVG 저장: 재생 순서의 id 를 view 로 보낸다
+  await t.press(t.el('picked'), 'Save the moving SVG');
+  assert.deepEqual(t.calls.filter((c) => c.method === 'saveOutput').at(-1)!.params, { base: await t.w.latest(), format: 'svg', view: { sequence: 'sq1' } });
+  assert.match(t.el('toast').textContent, /^Saved flowchart-Sequence 1\.svg\. It plays by itself/);
+  // 지워진 노드를 가리키는 단계는 건너뛴다고 보인다
+  ok(await t.w.apply(t.w.human, await t.w.latest(), [{ op: 'node.remove', input: { node: 'n2' } }]));
+  await t.emit({ event: 'change', rev: await t.w.latest() });
+  assert.match(stepTexts().at(-1)!, /^4\. Unfold n2 \(skipped: the node is gone\)$/);
+  await t.press(t.el('picked'), 'Play');
+  assert.match(t.el('playerNote').textContent, /1 step is skipped because its node is gone\./);
+  // Esc 는 미리보기를 먼저 닫는다
+  void t.docHandlers.get('keydown')!({ key: 'Escape', target: {} });
+  assert.equal(t.el('player').hidden, true);
+  assert.deepEqual(t.get('selPlay'), { kind: 'sequence', id: 'sq1' });
+  // 지우기
+  await t.press(t.el('picked'), 'Delete');
+  assert.deepEqual(t.ops().at(-1), [{ op: 'sequence.remove', input: { sequence: 'sq1' } }]);
+  assert.equal(t.get('selPlay'), null);
+});
+
+test('움직이는 SVG 저장은 호스트가 저장 요청에 view 를 받는다고 밝힐 때만 켠다', async () => {
+  const t = await setup();
+  ok(await t.w.apply(t.w.human, await t.w.latest(), [{ op: 'sequence.add', input: { steps: [{ do: 'fold', node: 'n3' }] } }]));
+  await t.emit({ event: 'change', rev: await t.w.latest() });
+  t.run("selectPlay('sequence', 'sq1')");
+  const save = findAll(t.el('picked'), (e) => e.tag === 'button' && e.attrs.get('aria-label') === 'Save the moving SVG')[0];
+  assert.ok(save.attrs.has('disabled'));
+  assert.equal(save.attrs.get('title'), 'This AIC version cannot save a moving SVG yet');
+  const box = findAll(t.el('picked'), (e) => e.tag === 'input' && e.attrs.get('type') === 'checkbox')[0];
+  assert.ok(box.attrs.has('disabled'), '저장하지 못하는 화면에서는 투명 배경 체크 상자도 꺼져 있다');
+  // 보기만 하는 화면에서는 재생만 한다
+  const view = await setup({ caps: { edit: false } });
+  ok(await view.w.apply(view.w.human, await view.w.latest(), [{ op: 'sequence.add', input: { steps: [{ do: 'fold', node: 'n3' }] } }]));
+  await view.emit({ event: 'change', rev: await view.w.latest() });
+  view.run("selectPlay('sequence', 'sq1')");
+  assert.deepEqual(view.buttons(view.el('picked')), ['Play', 'Save the moving SVG', 'Show steps']);
+  assert.equal(findAll(view.el('playList'), (e) => e.tag === 'input').length, 0);
+});
+
+test('투명 배경: 체크를 켜면 저장 요청의 view 에 transparent: true 가 가고 미리보기도 배경 없이 그리며, 끄면 가지 않고, 그 브라우저에만 기억한다', async () => {
+  const kept = new Map<string, string>();
+  const storage = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => { kept.set(k, v); } };
+  const t = await setup({ caps: { outputView: true }, storage });
+  ok(await t.w.apply(t.w.human, await t.w.latest(), [{ op: 'sequence.add', input: { start: { folded: ['n3'] }, steps: [{ do: 'unfold', node: 'n3' }] } }]));
+  await t.emit({ event: 'change', rev: await t.w.latest() });
+  t.run("selectPlay('sequence', 'sq1')");
+  const checkbox = () => findAll(t.el('picked'), (e) => e.tag === 'input' && e.attrs.get('type') === 'checkbox')[0];
+  const saved = () => t.calls.filter((c) => c.method === 'saveOutput').at(-1)!.params;
+  const picture = () => {
+    const img = findAll(t.el('playerPic'), (e) => e.tag === 'img')[0];
+    return { svg: decodeURIComponent(/charset=utf-8,(.*)$/.exec(img.attrs.get('src')!)![1]), clear: img.className === 'clear' };
+  };
+  const fileOf = async (view: Record<string, unknown>) => {
+    const snap = await t.w.tx(async (x) => pluginSnapshot(await t.w.engine.history.view(x, t.w.human.participant)));
+    return (runner.call(flowchart, 'renderOutput' as 'describe', [snap, { format: 'svg', view }] as never) as any).content.replace(/\n<!--[^\n]*-->/, '');
+  };
+  // 저장 버튼 바로 옆에 있고 처음에는 꺼져 있다
+  const tools = t.el('picked').children.flatMap((c) => (c instanceof FakeEl && c.className === 'actions' ? c.children : [])).filter((c) => c instanceof FakeEl) as FakeEl[];
+  const at = tools.findIndex((e) => e.attrs.get('aria-label') === 'Save the moving SVG');
+  assert.equal(tools[at + 1].tag, 'label');
+  assert.equal(text(tools[at + 1]), 'Transparent background');
+  assert.equal(checkbox().attrs.has('checked'), false);
+  await t.press(t.el('picked'), 'Save the moving SVG');
+  assert.deepEqual(saved(), { base: await t.w.latest(), format: 'svg', view: { sequence: 'sq1' } });
+  await t.press(t.el('picked'), 'Play');
+  assert.equal(picture().clear, false);
+  assert.equal(picture().svg, await fileOf({ sequence: 'sq1' }));
+  await t.click('playerClose');
+  // 켜면 view 에 transparent: true 가 가고, 미리보기도 저장할 파일과 같은 글이다
+  void checkbox().handlers.get('change')!({ target: { checked: true } });
+  await t.settle();
+  assert.equal(kept.get('aic.flowchart.transparent'), '1');
+  t.run('render()');
+  assert.equal(checkbox().attrs.has('checked'), true);
+  await t.press(t.el('picked'), 'Save the moving SVG');
+  assert.deepEqual(saved(), { base: await t.w.latest(), format: 'svg', view: { sequence: 'sq1', transparent: true } });
+  await t.press(t.el('picked'), 'Play');
+  assert.equal(picture().clear, true);
+  assert.equal(picture().svg, await fileOf({ sequence: 'sq1', transparent: true }));
+  assert.doesNotMatch(picture().svg, /aicsq-background/);
+  // 미리보는 중에 끄면 흰 배경으로 다시 그린다
+  t.run('setClearBg(false)');
+  assert.equal(picture().clear, false);
+  assert.match(picture().svg, /aicsq-background/);
+  await t.click('playerClose');
+  assert.equal(kept.get('aic.flowchart.transparent'), '0');
+  // 작업 데이터에는 넣지 않는다(조작이 가지 않는다)
+  assert.equal(t.ops().length, 0);
+  // 새로 연 화면은 기억한 선택으로 시작하고, localStorage 가 던져도 그려지며 꺼짐으로 시작한다
+  kept.set('aic.flowchart.transparent', '1');
+  const again = await setup({ caps: { outputView: true }, storage });
+  assert.equal(again.get('clearBg'), true);
+  const blocked = await setup({ caps: { outputView: true }, storage: 'throw' });
+  assert.equal(blocked.drawnNodes().length, 6);
+  assert.equal(blocked.get('clearBg'), false);
 });

@@ -1,4 +1,5 @@
-// 순서도의 종류 이름, 상자 크기와 모양, 층 배치(docs/ko/plugins/flowchart.md 3절, 7절). 노드의 위치는 저장하지 않고 노드와 화살표의 차례와 방향만으로 여기서 정한다.
+// 순서도의 종류 이름, 상자 크기와 모양, 층 배치(docs/ko/plugins/flowchart.md 3절, 7절), 접기와 움직이는 SVG 의 배치와 그리기(12절).
+// 노드의 위치는 저장하지 않고 노드와 화살표의 차례와 방향만으로 여기서 정한다.
 // 이 파일은 타입 없는 보통 JavaScript 다. 논리(종류 이름 바꾸기와 renderOutput 의 SVG 파일)와 화면(ui/index.html)이 같은 글을 쓴다.
 // build.mjs 가 아래 "layout:begin" 과 "layout:end" 사이를 화면 파일의 같은 표시 사이에 넣고, logic.test.ts 가 둘이 같은지 본다.
 // 시각, 난수, 전역 상태, 삼각함수를 쓰지 않는다. 같은 입력이면 같은 결과다(QuickJS 와 브라우저가 같은 수를 낸다).
@@ -778,6 +779,301 @@ function fcLayout(nodes, edges, direction) {
   });
   return { width: fcRound(across ? Wm : Wc), height: fcRound(across ? Wc : Wm), direction: dir, nodes: outNodes, edges: outEdges };
 }
+
+// --- 접기와 재생 순서(docs/ko/plugins/flowchart.md 12절, rawdev 2026-12-02 "녹화 기능 추가해줘") ---
+// 상자는 접어도 움직이지 않는다. 위치는 언제나 다 편 배치(fcLayout)의 것이고, 접기는 무엇을 그리는지만 바꾼다.
+// 흐름은 앞으로 가는 화살표(되돌아가지 않고 자기에게 돌아오지 않는 것)로만 본다. 앞으로 가는 화살표는 늘 아래 층으로 가므로 고리가 없다.
+// 움직이는 SVG 는 논리(renderOutput)와 화면(미리보기)이 같은 글로 만든다. 그래서 둘이 쓰는 world 와 draw 를 여기 둔다(마인드맵과 같다).
+
+/**
+ * 배치 결과 m 의 접기. 돌려주는 것은 다음과 같다.
+ * - foldable: 앞으로 가는 화살표가 나가는 상자. 접기 표시는 이 상자에만 있다.
+ * - parent: 들어오는 앞 화살표가 없는 상자들 위에 보이지 않는 뿌리를 두었을 때의 주인 상자(dominator). 그 상자를 지나지 않고는
+ *   닿지 못하는 상자의 바로 위다. 들어오는 것이 없는 상자와, 서로 다른 길로 그 위의 어느 상자도 지나지 않고 닿는 상자는 null 이다.
+ * - hidden: 그 상자 하나만 접었을 때 숨는 상자의 수. 주인 나무에서 그 아래에 있는 상자의 수와 같다.
+ * - shown(folded): 접힌 id 목록에서 보이는 상자(boxes), 그리는 화살표(edges), 실제로 접힌 상자(folded)의 집합.
+ *   들어오는 앞 화살표가 없는 상자에서 시작해, 보이고 접히지 않은 상자에서 나가는 앞 화살표를 따라 닿는 상자가 보인다.
+ *   그래서 다른 열린 길로 닿는 상자(합치는 곳)는 보인다. 화살표는 두 끝이 보이고 나가는 상자가 접히지 않았을 때 그린다
+ *   (되돌아가는 것과 자기에게 돌아오는 것도 같다). 접을 수 없는 상자의 id 와 모르는 id 는 접히지 않은 것으로 본다.
+ */
+function fcFold(m) {
+  const outOf = new Map();
+  const intoOf = new Map();
+  for (const n of m.nodes) {
+    outOf.set(n.id, []);
+    intoOf.set(n.id, []);
+  }
+  for (const e of m.edges) {
+    if (e.back || e.self || !outOf.has(e.from) || !outOf.has(e.to)) continue;
+    outOf.get(e.from).push(e);
+    intoOf.get(e.to).push(e);
+  }
+  const foldable = new Set();
+  for (const n of m.nodes) if (outOf.get(n.id).length > 0) foldable.add(n.id);
+  // 층이 낮은 것부터(앞으로 가는 화살표는 늘 아래 층으로 간다), 같은 층이면 만든 차례. 위 상자가 모두 앞에 온다
+  const order = m.nodes.map((n, i) => ({ id: n.id, layer: n.layer, i })).sort((a, b) => a.layer - b.layer || a.i - b.i).map((x) => x.id);
+  const parent = new Map();
+  const depth = new Map();
+  const meet = (a, b) => {
+    let x = a;
+    let y = b;
+    while (x !== y) {
+      if (x === null || y === null) return null;
+      if (depth.get(x) >= depth.get(y)) x = parent.get(x);
+      else y = parent.get(y);
+    }
+    return x;
+  };
+  for (const id of order) {
+    const from = intoOf.get(id).map((e) => e.from);
+    let p = from.length ? from[0] : null;
+    for (let i = 1; i < from.length && p !== null; i += 1) p = meet(p, from[i]);
+    parent.set(id, p);
+    depth.set(id, p === null ? 1 : depth.get(p) + 1);
+  }
+  const hidden = new Map();
+  for (const id of order) hidden.set(id, 0);
+  for (let i = order.length - 1; i >= 0; i -= 1) {
+    const p = parent.get(order[i]);
+    if (p !== null) hidden.set(p, hidden.get(p) + hidden.get(order[i]) + 1);
+  }
+  const shown = (folded) => {
+    const shut = new Set();
+    for (const id of folded || []) if (foldable.has(id)) shut.add(id);
+    const boxes = new Set();
+    const stack = [];
+    for (const id of order) {
+      if (intoOf.get(id).length === 0) {
+        boxes.add(id);
+        stack.push(id);
+      }
+    }
+    while (stack.length) {
+      const u = stack.pop();
+      if (shut.has(u)) continue;
+      for (const e of outOf.get(u)) {
+        if (boxes.has(e.to)) continue;
+        boxes.add(e.to);
+        stack.push(e.to);
+      }
+    }
+    const edges = new Set();
+    for (const e of m.edges) if (boxes.has(e.from) && boxes.has(e.to) && !shut.has(e.from)) edges.add(e.id);
+    return { boxes, edges, folded: shut };
+  };
+  return { foldable, parent, hidden, shown };
+}
+
+/** 접기 표시의 가운데. 흐름이 나가는 쪽 변의 가운데에서 12만큼 밖이다(위에서 아래면 아래 변). b 는 { x, y, w, h } 다. */
+function fcFoldSpot(b, direction) {
+  if (direction === 'BT') return { x: fcRound(b.x + b.w / 2), y: fcRound(b.y - 12) };
+  if (direction === 'LR') return { x: fcRound(b.x + b.w + 12), y: fcRound(b.y + b.h / 2) };
+  if (direction === 'RL') return { x: fcRound(b.x - 12), y: fcRound(b.y + b.h / 2) };
+  return { x: fcRound(b.x + b.w / 2), y: fcRound(b.y + b.h + 12) };
+}
+
+/** 선의 d 를 명령과 점으로. fcLayout 의 선은 M, L, Q, C 와 절대 좌표만 쓴다. */
+function fcPathParts(d) {
+  const out = [];
+  const re = /([A-Za-z])([^A-Za-z]*)/g;
+  let hit = re.exec(d);
+  while (hit !== null) {
+    const body = hit[2].trim();
+    const nums = body === '' ? [] : body.split(/[\s,]+/).map(Number);
+    const pts = [];
+    for (let i = 0; i + 1 < nums.length; i += 2) pts.push([nums[i], nums[i + 1]]);
+    out.push({ c: hit[1], pts });
+    hit = re.exec(d);
+  }
+  return out;
+}
+
+/** 보이는 것(상자, 그리는 화살표의 선과 이름)을 둘러싼 네모에 여백을 더한 것. 접힌 것이 없으면 그림 전체다. 화면이 맞춰 볼 때 쓴다. */
+function fcBounds(m, shown) {
+  if (!shown || shown.folded.size === 0) return { x: 0, y: 0, w: m.width, h: m.height };
+  let x1 = Infinity;
+  let y1 = Infinity;
+  let x2 = -Infinity;
+  let y2 = -Infinity;
+  const grow = (x, y) => {
+    x1 = Math.min(x1, x);
+    y1 = Math.min(y1, y);
+    x2 = Math.max(x2, x);
+    y2 = Math.max(y2, y);
+  };
+  for (const n of m.nodes) {
+    if (!shown.boxes.has(n.id)) continue;
+    grow(n.x, n.y);
+    grow(n.x + n.w, n.y + n.h);
+  }
+  for (const e of m.edges) {
+    if (!shown.edges.has(e.id)) continue;
+    for (const part of fcPathParts(e.d)) for (const p of part.pts) grow(p[0], p[1]);
+    if (e.labelLines.length) {
+      grow(e.lx - e.lw / 2, e.ly - e.lh / 2);
+      grow(e.lx + e.lw / 2, e.ly + e.lh / 2);
+    }
+  }
+  if (x1 === Infinity) return { x: 0, y: 0, w: m.width, h: m.height };
+  return { x: fcRound(x1 - FC_MARGIN), y: fcRound(y1 - FC_MARGIN), w: fcRound(x2 - x1 + 2 * FC_MARGIN), h: fcRound(y2 - y1 + 2 * FC_MARGIN) };
+}
+
+/** 움직이는 그림의 기본 크기(픽셀). 슬라이드에 넣기 좋은 16:9 다(마인드맵과 같다). */
+const FC_SEQ_SIZE = { width: 1280, height: 720 };
+/** 화살표 이름과 접기 표시를 위해 재생 순서에 넣는 가짜 노드의 id 앞 글자. 노드 id(n3)와 겹치지 않고, 재생 순서나 녹화에 적으면 논리가 거절한다. */
+const FC_SEQ_PREFIX = 'edge:';
+/** 움직이는 그림의 선과 화살표 머리의 색. 흰 바탕과 투명한 바탕(어두운 슬라이드)에서 모두 보이는 중간 회색이다. */
+const FC_SEQ_LINE = '#6b7280';
+const FC_FONT_FAMILY = "system-ui, 'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif";
+/** 파일에 그리는 색. 밝은 바탕 하나로 그린다. [채움, 테두리]. 멈춘 SVG 파일(logic.ts)과 움직이는 SVG 가 같이 쓴다. */
+const FC_FILE_COLORS = {
+  start: ['#e3f4e6', '#3a9a4a'], end: ['#e3f4e6', '#3a9a4a'], process: ['#ffffff', '#4b5563'], decision: ['#fdf3d6', '#b98c00'],
+  io: ['#e1edfb', '#2f7fd6'], subprocess: ['#ffffff', '#4b5563'], database: ['#eee6fb', '#8a55d6'], document: ['#dcf3f1', '#1f9c95'],
+  manual: ['#fdeedd', '#e07b1f'], connector: ['#ffffff', '#4b5563'], note: ['#fff6c9', '#b9932a'],
+};
+const FC_UNKNOWN_COLORS = ['#f3f4f6', '#6b7280'];
+const fcXml = (v) => String(v).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+// 재생 순서 모듈은 그릴 글에 "on...=" 이나 "javascript:" 꼴이 있으면 실행되는 것으로 보고 거절한다. 글에 그런 꼴이 있어도
+// ("one = two") 그려지게 등호와 쌍점을 문자 참조로 적는다. 보이는 글자는 같다(마인드맵과 같다)
+const fcSeqText = (v) => fcXml(v).replace(/=/g, '&#61;').replace(/:/g, '&#58;');
+/** 화살표 머리. 선은 머리의 밑변에서 끝나고(자기에게 돌아오는 화살표는 끝점에서 끝난다) 머리는 선의 끝 방향을 따른다. */
+const fcMarker = (id, half, tip) => `<marker id="${id}" viewBox="0 0 ${FC_ARROW} ${2 * half}" refX="${tip ? FC_ARROW : 0}" refY="${half}" markerWidth="${FC_ARROW}" markerHeight="${2 * half}" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L${FC_ARROW} ${half}L0 ${2 * half}z" fill="${FC_SEQ_LINE}"/></marker>`;
+
+/**
+ * 재생 순서 모듈(@aic/plugin-sdk/sequence)에 줄 { world, draw }. m 은 fcLayout 의 결과이고 그 방향 그대로 그린다. size 는 결과 그림의 크기,
+ * transparent 가 참이면 흰 배경 네모를 그리지 않는다. fold 는 fcFold(m) 이고 빼면 여기서 만든다(여러 번 부를 때 한 번만 만들려고 받는다).
+ * 좌표는 다 편 배치의 그림 단위(왼쪽 위가 0, 0)이고 상자는 어느 상태에서나 같은 곳에 있다.
+ * 노드는 상자와, 화살표 하나에 하나인 가짜 노드(id 는 FC_SEQ_PREFIX + 화살표 id)다. 가짜 노드는 이름 있는 화살표마다 하나(이름을 그린다)와,
+ * 접을 수 있는데 주인 나무에서 그 아래에 아무것도 없는 상자의 첫 앞 화살표에 하나(그려지는 것은 없고, 모듈이 그 상자의 접기 표시를
+ * 그리게 한다)다. 가짜 노드의 위는 화살표가 나가는 상자이고 화살표를 그릴 때만 보인다. 이름이 없는 가짜 노드는 선이 나가는 점의 크기 0 네모다.
+ * 선의 d 는 두 끝이 제자리에 있으면 배치의 d 그대로이고, 끝이 위 상자 안으로 들어가 있으면(펴기 전, 접은 뒤) 점마다 두 끝의 옮긴 만큼을
+ * 선을 따라 간 거리의 비율로 나눠 옮긴다(처음 점은 나가는 상자만큼, 끝 점은 받는 상자만큼). 그래서 명령은 어느 상태에서나 같고, 선은 꺾이지
+ * 않고 줄었다가 상자와 함께 자란다(점의 차례로 나누면 멀리 돌아가는 선이 자라는 동안 지그재그가 되는 것을 headless Edge 사진에서 보았다).
+ */
+function fcSequenceParts(m, size, transparent, fold) {
+  const f = fold || fcFold(m);
+  const boxOf = new Map();
+  for (const n of m.nodes) boxOf.set(n.id, n);
+  const edgeOf = new Map();
+  const routes = new Map();
+  for (const e of m.edges) {
+    edgeOf.set(e.id, e);
+    const parts = fcPathParts(e.d);
+    // 점마다 선을 따라 간 거리(조절점도 점으로 본다)의 비율. 길이가 0 이면 차례의 비율이다
+    const pts = [];
+    for (const p of parts) for (const q of p.pts) pts.push(q);
+    const run = [0];
+    for (let i = 1; i < pts.length; i += 1) {
+      const dx = pts[i][0] - pts[i - 1][0];
+      const dy = pts[i][1] - pts[i - 1][1];
+      run.push(run[i - 1] + Math.sqrt(dx * dx + dy * dy));
+    }
+    const total = run[run.length - 1];
+    const share = run.map((v, i) => (total > 0 ? v / total : i / Math.max(1, run.length - 1)));
+    routes.set(e.id, { parts, share, d: e.d, from: boxOf.get(e.from), to: boxOf.get(e.to) });
+  }
+  const lower = new Set();
+  for (const [, p] of f.parent) if (p !== null) lower.add(p);
+  const need = new Set();
+  for (const e of m.edges) {
+    if (e.labelLines.length === 0) continue;
+    need.add(e.id);
+    lower.add(e.from);
+  }
+  for (const id of f.foldable) {
+    if (lower.has(id)) continue;
+    const e = m.edges.find((x) => x.from === id && !x.back && !x.self);
+    if (e) need.add(e.id);
+  }
+  const pseudo = new Map();
+  for (const e of m.edges) {
+    if (!need.has(e.id)) continue;
+    let box;
+    if (e.labelLines.length) box = { x: fcRound(e.lx - e.lw / 2), y: fcRound(e.ly - e.lh / 2), w: e.lw, h: e.lh };
+    else {
+      const first = routes.get(e.id).parts[0];
+      const p = first && first.pts.length ? first.pts[0] : [0, 0];
+      box = { x: p[0], y: p[1], w: 0, h: 0 };
+    }
+    pseudo.set(FC_SEQ_PREFIX + e.id, { edge: e, box });
+  }
+  const world = {
+    viewport: { width: (size && size.width) || FC_SEQ_SIZE.width, height: (size && size.height) || FC_SEQ_SIZE.height },
+    padding: 32,
+    maxScale: 2,
+    parentOf: (id) => (pseudo.has(id) ? pseudo.get(id).edge.from : f.parent.has(id) ? f.parent.get(id) : null),
+    layout(folded) {
+      const s = f.shown(folded);
+      const boxes = {};
+      for (const n of m.nodes) if (s.boxes.has(n.id)) boxes[n.id] = { x: n.x, y: n.y, w: n.w, h: n.h };
+      for (const [id, p] of pseudo) if (s.edges.has(p.edge.id)) boxes[id] = { x: p.box.x, y: p.box.y, w: p.box.w, h: p.box.h };
+      const edges = [];
+      for (const e of m.edges) if (s.edges.has(e.id)) edges.push({ id: e.id, from: e.from, to: e.to });
+      return { boxes, edges };
+    },
+  };
+  // 상자는 자기 네모의 왼쪽 위를 (0, 0) 으로 그린다
+  const atZero = (b) => ({ ...b, x: 0, y: 0 });
+  const draw = {
+    // 공통 모듈은 background 가 없으면 배경 네모를 그리지 않는다
+    ...(transparent ? {} : { background: '#ffffff' }),
+    defs: fcMarker('fc-arrow', 4.5, false) + fcMarker('fc-arrow-thick', 5.5, false) + fcMarker('fc-arrow-tip', 4.5, true) + fcMarker('fc-arrow-tip-thick', 5.5, true),
+    item(id) {
+      const p = pseudo.get(id);
+      if (p) {
+        const e = p.edge;
+        if (e.labelLines.length === 0) return '';
+        const rows = fcLabelRows(e).map((r) => `<tspan x="${fcRound(r.x - p.box.x)}" y="${fcRound(r.y - p.box.y)}">${fcSeqText(r.text)}</tspan>`).join('');
+        return `<text text-anchor="middle" font-family="${FC_FONT_FAMILY}" font-size="${FC_LABEL_FONT}" fill="#374151" stroke="#ffffff" stroke-width="4" paint-order="stroke" stroke-linejoin="round">${rows}</text>`;
+      }
+      const n = boxOf.get(id);
+      if (!n) return '';
+      const [fill, stroke] = n.tag ? FC_UNKNOWN_COLORS : (FC_FILE_COLORS[n.shape] || FC_UNKNOWN_COLORS);
+      const b = atZero(n);
+      const shape = fcShapePaths(b);
+      let out = `<path d="${shape.d}" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/>`;
+      if (shape.detail) out += `<path d="${shape.detail}" fill="none" stroke="${stroke}" stroke-width="1.2"/>`;
+      const tag = fcTagRow(b);
+      if (tag) out += `<text x="${tag.x}" y="${tag.y}" font-family="${FC_FONT_FAMILY}" font-size="${FC_TAG_FONT}" fill="#6b7280">${fcSeqText(tag.text)}</text>`;
+      const rows = fcTextRows(b);
+      if (rows.length) out += `<text text-anchor="middle" font-family="${FC_FONT_FAMILY}" font-size="${FC_FONT}" fill="#111827">${rows.map((r) => `<tspan x="${r.x}" y="${r.y}">${fcSeqText(r.text)}</tspan>`).join('')}</text>`;
+      return out;
+    },
+    // 접힌 상자의 흐름이 나가는 쪽에 화면처럼 동그라미와, 그 상자 하나만 접으면 숨는 상자의 수를 그린다. 숨는 상자가 없으면(나가는 화살표만 숨으면) + 다
+    foldMark(id) {
+      const n = boxOf.get(id);
+      if (!n || !f.foldable.has(id)) return '';
+      const c = fcFoldSpot({ x: 0, y: 0, w: n.w, h: n.h }, m.direction);
+      const count = f.hidden.get(id) || 0;
+      return `<circle cx="${c.x}" cy="${c.y}" r="10" fill="#ffffff" stroke="${FC_SEQ_LINE}" stroke-width="1.2"/>`
+        + `<text x="${c.x}" y="${fcRound(c.y + 4)}" text-anchor="middle" font-family="${FC_FONT_FAMILY}" font-size="11" fill="#4b5563">${count > 0 ? count : '+'}</text>`;
+    },
+    edge(a, b, e) {
+      const r = routes.get(e.id);
+      const sx = a.x - r.from.x;
+      const sy = a.y - r.from.y;
+      const tx = b.x - r.to.x;
+      const ty = b.y - r.to.y;
+      if (sx === 0 && sy === 0 && tx === 0 && ty === 0) return r.d;
+      let j = 0;
+      const move = (q) => {
+        const t = r.share[j];
+        j += 1;
+        return `${fcRound(q[0] + (1 - t) * sx + t * tx)} ${fcRound(q[1] + (1 - t) * sy + t * ty)}`;
+      };
+      return r.parts.map((p) => p.c + p.pts.map(move).join(' ')).join('');
+    },
+    edgeAttrs(e) {
+      const le = edgeOf.get(e.id);
+      const thick = le.style === 'thick';
+      return `fill="none" stroke="${FC_SEQ_LINE}" stroke-width="${thick ? 3 : 1.5}"${le.style === 'dotted' ? ' stroke-dasharray="5 4"' : ''} stroke-linecap="round" stroke-linejoin="round" marker-end="url(#fc-arrow${le.self ? '-tip' : ''}${thick ? '-thick' : ''})"`;
+    },
+  };
+  return { world, draw };
+}
 // layout:end
 
-export { FC_ALIASES, FC_DIRECTIONS, FC_KINDS, fcKindName, fcLayout, fcShapePaths, fcTagRow, fcTextRows, fcLabelRows };
+export {
+  FC_ALIASES, FC_DIRECTIONS, FC_FILE_COLORS, FC_KINDS, FC_SEQ_PREFIX, FC_SEQ_SIZE, FC_UNKNOWN_COLORS,
+  fcBounds, fcFold, fcFoldSpot, fcKindName, fcLayout, fcPathParts, fcSequenceParts, fcShapePaths, fcTagRow, fcTextRows, fcLabelRows,
+};

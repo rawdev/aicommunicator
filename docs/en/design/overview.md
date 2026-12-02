@@ -93,7 +93,7 @@ The AI connects to the core over MCP from its own chat window. MCP is an HTTP co
 | Reading | `read_concept`, `read_changes`, `read_memos`, `read_history`, `read_selection`, `read_image`, `read_content` |
 | Writing | `apply_operation`, `restore`, `add_file` |
 | Switching | `propose_switch`, `answer_switch` |
-| Results | `begin_generation`, `finish_generation`, `read_artifact` |
+| Results | `begin_generation`, `finish_generation`, `read_artifact`, `save_output` |
 | External links | `read_link`, `send_artifact`, `observe_representation`, `update_representation`, `read_reports`, `settle_reports` |
 
 - **Instructions.** The instructions the core gives the AI (the MCP server instructions and tool descriptions) are in English. The AI speaks in the person's language, and what it writes into the work also follows the language the person uses. Usage notes for each plugin are not always included in the instructions. They are given only for works that contain that plugin. This keeps the instructions from growing as plugins are added.

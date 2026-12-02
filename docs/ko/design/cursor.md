@@ -43,7 +43,7 @@
 | 옮기기(AI 의 `propose_switch`, 사람이 화면에서 고른 옮기기) | 생성(`begin_generation`, `finish_generation`) |
 | 외부 연결의 갱신과 관찰(`update_representation`, `observe_representation`. 갱신의 `dry_run` 은 빼고) | 인스턴스 더하기, 이름 바꾸기 |
 | 사람의 되돌리기와 다시 하기(화면의 Ctrl+Z, Ctrl+Shift+Z) | 열린 옮기기 제안에 대한 답(`answer_switch`, 띠의 [옮기기], [그대로 두기], [그만 기다리기], [취소]) |
-| | 보고 처리(`settle_reports`), 작업 파일 더하기(`add_file`) |
+| | 보고 처리(`settle_reports`), 작업 파일 더하기(`add_file`), 출력 파일 저장(`save_output`, 화면의 저장 버튼 포함) |
 | | 화면 지우기와 되살리기, 화면 그룹, 보관 작업으로 옮기기(모두 사람만 한다) |
 
 - 조작이 섞인 `apply_operation` 은 플러그인 조작이 하나라도 있으면 커서가 필요하다.

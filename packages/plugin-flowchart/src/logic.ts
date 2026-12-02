@@ -2,12 +2,40 @@
 // 노드(종류와 글)를 화살표로 잇는 흐름을 AI 가 쓰고, 화면은 그것을 층으로 나눠 자동으로 배치해 그린다. 노드의 위치는 저장하지 않는다.
 // 종류는 정해진 목록으로 막지 않는다(코드 보기의 언어와 같은 생각). 흔한 다른 이름은 저장할 때 바꾸고, 모르는 이름은 그대로 둔다.
 // AI 는 Mermaid flowchart 글 한 덩어리로 넣을 수 있고(flow.mermaid), 범위 "mermaid" 로 읽어 고쳐 다시 넣는다. key 가 같은 노드는 id 가 이어진다.
+// 사람이 화면에서 접고 펴고 확대한 것을 녹화하면(recording), AI 가 다듬은 재생 순서(sequence)를 써서 저절로 움직이는 SVG 로 저장한다(설계 12절).
 // SDK 의 PluginLogic 밖에서 코어가 있으면 부르는 함수 둘(032 30절):
 // - describeSelection(state, { selection, redrawn, current }): 화면이 만든 선택 내용(aic.flowchart/selection-1)을 AI 가 읽을 글로 옮긴다.
-// - renderOutput(state, { format, revision }): 지금 순서도 전체를 SVG 파일로 만든다.
+// - renderOutput(state, { format, revision, view }): 지금 순서도 전체를 SVG 파일로 만든다. view 의 sequence 를 주면 그 재생 순서의 움직이는 SVG 다.
 import type { CallContext, Description, PlanResult, PluginLogic, ProjectResult, StateSnapshot, Violation } from '@aic/plugin-sdk';
 import type { Change, ContentRef, PendingChange, RecordValue, Scope } from '@aic/protocol';
-import { FC_KINDS, fcKindName, fcLabelRows, fcLayout, fcShapePaths, fcTagRow, fcTextRows, type FlowLayout } from './layout.js';
+import {
+  SEQUENCE_GUIDE,
+  animatedSvg,
+  checkSequence,
+  sequenceFromRecording,
+  sequenceTimeline,
+  type CheckedSequence,
+  type CheckedViewTarget,
+  type Recording,
+  type SequenceBox,
+} from '@aic/plugin-sdk/sequence';
+import {
+  FC_FILE_COLORS,
+  FC_KINDS,
+  FC_SEQ_PREFIX,
+  FC_SEQ_SIZE,
+  FC_UNKNOWN_COLORS,
+  fcFold,
+  fcKindName,
+  fcLabelRows,
+  fcLayout,
+  fcSequenceParts,
+  fcShapePaths,
+  fcTagRow,
+  fcTextRows,
+  type FlowFold,
+  type FlowLayout,
+} from './layout.js';
 import { formatMermaid, parseMermaid } from './mermaid.ts';
 import {
   DIRECTION_WORD,
@@ -28,9 +56,17 @@ import {
 } from './rules.ts';
 
 const PACKAGE_ID = 'aic.flowchart';
-const VERSION = '0.1.1';
+const VERSION = '0.2.0';
 export const SELECTION_FORMAT = 'aic.flowchart/selection-1';
 const OUTPUT_MEDIA_TYPE = 'image/svg+xml; charset=utf-8';
+// 재생 순서와 녹화의 한도는 마인드맵과 같다
+const MAX_NAME = 80;
+const MAX_SEQUENCES = 30;
+const MAX_RECORDINGS = 20;
+/** 녹화 하나에 담는 사건의 수. 화면은 끌기와 휠을 한 번의 보는 곳 바꾸기로 줄여 적는다. */
+const MAX_RECORDING_EVENTS = 2000;
+const MIN_SIDE = 160;
+const MAX_SIDE = 3840;
 
 export interface ChartContent {
   title: string;
@@ -50,12 +86,31 @@ export interface EdgeContent {
   label: string;
   line: Line;
 }
-/** 화면이 그리는 데이터. 배치는 화면이 layout.js 와 같은 글로 계산한다. */
+/**
+ * 재생 순서(@aic/plugin-sdk/sequence). 접기, 펴기, 보는 곳 옮기기를 정해 둔 차례대로 저절로 움직이는 그림 하나다(마인드맵과 같다).
+ * play 는 검사를 거쳐 빠진 칸을 채운 모양이고, 노드 자리는 모두 노드 id 다(key 는 저장할 때 id 로 바꾼다). width 와 height 는 그림의 크기(픽셀)다.
+ * 방향은 담지 않는다. 그릴 때의 순서도 방향으로 그린다.
+ */
+export interface SequenceContent {
+  name: string;
+  width: number;
+  height: number;
+  play: CheckedSequence;
+}
+/** 사람이 화면에서 녹화한 것. AI 가 읽고 다듬어 재생 순서로 쓴다. direction 은 녹화를 저장할 때의 순서도 방향이다(네모 좌표가 그 방향의 배치다). */
+export interface RecordingContent {
+  name: string;
+  direction: Direction;
+  recording: { start: { folded: string[]; view: CheckedViewTarget }; events: Recording['events'] };
+}
+/** 화면이 그리는 데이터. 배치는 화면이 layout.js 와 같은 글로 계산한다(접어 둔 곳은 화면만 안다). */
 export interface ScreenData {
   title: string;
   direction: Direction;
   nodes: Array<{ id: string } & NodeContent>;
   edges: Array<{ id: string } & EdgeContent>;
+  sequences: Array<{ id: string } & SequenceContent>;
+  recordings: Array<{ id: string } & RecordingContent>;
 }
 
 class Reject extends Error {
@@ -111,16 +166,17 @@ function need(s: S, id: unknown, type: string, what: string): RecordValue {
   return r;
 }
 
-/** 노드를 id 나 key 로 찾는다. id 를 먼저 본다. */
+/**
+ * 노드를 id 나 key 로 찾는다. 노드 id 를 먼저 보고, 그다음 key 다. 재생 순서와 녹화의 id(sq1, rec1)는 key 로 쓸 수 있으므로,
+ * 노드가 아닌 record 의 id 와 같은 글은 key 로 찾은 뒤에야 거절한다(화살표와 chart 의 id 꼴은 key 가 되지 못한다).
+ */
 function nodeRef(s: S, v: unknown, what: string): RecordValue {
   if (typeof v !== 'string' || v === '') throw new Reject('INVALID_INPUT', `Give ${what} as a node id (n3) or a key`);
   const r = s.records[v];
-  if (r) {
-    if (r.type === 'node') return r;
-    throw new Reject('INVALID_INPUT', `${v} is a ${r.type}, not a node (${what})`);
-  }
+  if (r?.type === 'node') return r;
   const hit = nodesOf(s).find((x) => nodeOf(x).key === v);
   if (hit) return hit;
+  if (r) throw new Reject('INVALID_INPUT', `${v} is a ${r.type}, not a node (${what})`);
   throw new Reject('TARGET_NOT_FOUND', `Cannot find node ${v} (${what}). Give a node id or a key from read_concept`);
 }
 
@@ -173,6 +229,127 @@ function keyInput(s: S, v: unknown, self: string | null): string {
 const kindNote = (said: string | null, kind: string) => (said ? ` (kind "${said}" is saved as ${kind})` : '');
 const nodeText = (c: NodeContent) => `[${c.kind}]${c.label ? ` ${shown(c.label)}` : ''}`;
 const edgeText = (s: S, c: EdgeContent) => `${nameOf(s, c.from)} -> ${nameOf(s, c.to)}${c.label ? `: ${c.label}` : ''}${c.line !== 'solid' ? ` [${c.line}]` : ''}`;
+
+// --- 재생 순서와 녹화(설계 12절). 조작, 한도, 읽는 글은 마인드맵과 같고, 노드 자리에 key 를 받는 것과 접기의 뜻이 순서도의 것이다 ---
+
+const seqOf = (r: RecordValue) => r.content as SequenceContent;
+const recOf = (r: RecordValue) => r.content as RecordingContent;
+const sequencesOf = (s: S) => all(s, 'sequence').sort(byId);
+const recordingsOf = (s: S) => all(s, 'recording').sort(byId);
+const flowInput = (s: S) => ({
+  nodes: nodesOf(s).map((r) => ({ id: r.id, ...nodeOf(r) })),
+  edges: edgesOf(s).map((r) => ({ id: r.id, ...edgeOf(r) })),
+});
+
+/** 지금 순서도의 다 편 배치와 접기. 큰 순서도는 배치에 시간이 걸리므로 한 번의 부름에서 한 번만 계산해 여러 재생 순서가 같이 쓴다. */
+interface Picture {
+  m: FlowLayout;
+  fold: FlowFold;
+}
+function pictureOf(s: S): Picture {
+  const f = flowInput(s);
+  const m = fcLayout(f.nodes, f.edges, chartContent(s).direction);
+  return { m, fold: fcFold(m) };
+}
+/** 재생 순서 모듈의 world 와 draw. transparent 면 흰 배경 네모를 그리지 않는다. */
+const partsOf = (p: Picture, size?: { width: number; height: number }, transparent = false) => fcSequenceParts(p.m, size, transparent, p.fold);
+
+const secs = (v: number) => `${Math.round(v * 100) / 100} s`;
+/** 읽는 글에 적는 노드의 글. 길면 자른다. */
+const brief = (label: string) => {
+  const t = label.replace(/\s+/g, ' ').trim();
+  return [...t].length > 60 ? `${[...t].slice(0, 60).join('')}…` : t;
+};
+const nameOfNode = (s: S, id: string) => {
+  const r = s.records[id];
+  if (r?.type !== 'node') return `${id} (no such node)`;
+  const n = nodeOf(r);
+  return `${nameOf(s, id)} (${n.label ? brief(n.label) : `[${n.kind}]`})`;
+};
+function targetText(s: S, t: CheckedViewTarget | undefined): string {
+  if (t === undefined || t === 'all') return 'all';
+  if ('box' in t) return `box x ${t.box.x}, y ${t.box.y}, w ${t.box.w}, h ${t.box.h}`;
+  return `${t.with === 'node' ? 'node' : 'branch'} ${nameOfNode(s, t.node)}`;
+}
+const foldedText = (s: S, ids: string[]) => (ids.length ? ids.map((id) => nameOfNode(s, id)).join(', ') : 'nothing');
+
+function nameInput(input: Record<string, unknown>, ctx: CallContext, fallback: string): string {
+  const v = input.name;
+  if (v === undefined || v === null) return fallback;
+  if (typeof v !== 'string' || oneLine(v) === '') throw new Reject('INVALID_INPUT', 'The name is empty. Give a short name or leave name out');
+  const t = notTemp(oneLine(v), ctx);
+  if ([...t].length > MAX_NAME) throw new Reject('INVALID_INPUT', `A name can be up to ${MAX_NAME} characters`);
+  return t;
+}
+/** 다음 번호를 붙인 기본 이름. */
+function nextName(s: S, type: string, word: string): string {
+  const used = new Set(all(s, type).map((r) => (r.content as { name: string }).name));
+  for (let i = all(s, type).length + 1; ; i += 1) if (!used.has(`${word} ${i}`)) return `${word} ${i}`;
+}
+function sideInputPx(input: Record<string, unknown>, key: 'width' | 'height', fallback: number): number {
+  const v = input[key];
+  if (v === undefined || v === null) return fallback;
+  if (typeof v !== 'number' || !Number.isInteger(v) || v < MIN_SIDE || v > MAX_SIDE) throw new Reject('INVALID_INPUT', `${key} must be a whole number of pixels from ${MIN_SIDE} to ${MAX_SIDE}`);
+  return v;
+}
+
+/**
+ * 재생 순서와 녹화의 노드 자리 하나. 노드 id 는 그대로, key 는 그 노드의 id 로 바꾼다(다른 조작의 from, to, node 와 같다).
+ * 화살표처럼 노드가 아닌 record 의 id 와 화살표 이름의 가짜 노드 id 는 접거나 볼 수 없으므로 거절한다. 모르는 글은 그대로 두어
+ * 공통 모듈이 건너뛴다고 알린다(노드가 지워질 수 있다). 글이 아니면 그대로 두어 공통 모듈이 거절한다.
+ */
+function nodeIdOf(s: S, v: unknown, where: string): unknown {
+  if (typeof v !== 'string' || v === '') return v;
+  const r = s.records[v];
+  if (r?.type === 'node') return v;
+  const hit = nodesOf(s).find((x) => nodeOf(x).key === v);
+  if (hit) return hit.id;
+  if (r) throw new Reject('INVALID_INPUT', `${where}: ${v} is a ${r.type}, not a node. Give a node id or a key`);
+  if (v.startsWith(FC_SEQ_PREFIX)) throw new Reject('INVALID_INPUT', `${where}: ${v} is not a node. Give a node id or a key`);
+  return v;
+}
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+/** 시작 상태 { folded, view } 의 노드 자리를 nodeIdOf 로. 모양이 틀린 것은 그대로 두어 공통 모듈이 거절한다. */
+function startIds(s: S, start: unknown): unknown {
+  if (!isObj(start)) return start;
+  const out: Record<string, unknown> = { ...start };
+  if (Array.isArray(start.folded)) out.folded = start.folded.map((x, i) => nodeIdOf(s, x, `start.folded[${i}]`));
+  if (isObj(start.view) && 'node' in start.view) out.view = { ...start.view, node: nodeIdOf(s, start.view.node, 'start.view.node') };
+  return out;
+}
+function stepIds(s: S, steps: unknown): unknown {
+  if (!Array.isArray(steps)) return steps;
+  return steps.map((st, i) => {
+    if (!isObj(st)) return st;
+    if (st.do === 'view' && isObj(st.target) && 'node' in st.target) return { ...st, target: { ...st.target, node: nodeIdOf(s, st.target.node, `steps[${i}].target.node`) } };
+    if ((st.do === 'unfold' || st.do === 'fold') && 'node' in st) return { ...st, node: nodeIdOf(s, st.node, `steps[${i}].node`) };
+    return st;
+  });
+}
+/** 검사한 재생 순서. 틀리면 공통 모듈의 영어 문장을 그대로 돌려준다. */
+function checked(s: S, value: { start: unknown; steps: unknown; loop?: unknown; hold?: unknown }): CheckedSequence {
+  const r = checkSequence({ ...value, start: startIds(s, value.start), steps: stepIds(s, value.steps) });
+  if (!r.ok) throw new Reject('INVALID_INPUT', r.error);
+  return r.sequence;
+}
+/** 길이와 건너뛰는 단계를 요약에 붙일 글. */
+function playNote(p: Picture, c: SequenceContent): string {
+  const tl = sequenceTimeline(c.play, partsOf(p, { width: c.width, height: c.height }).world);
+  if (!tl.ok) throw new Reject('INVALID_INPUT', tl.error);
+  const skipped = tl.skipped.map((k) => `${k.step === 'start' ? 'start' : `step ${k.step + 1}`} (${k.node})`);
+  return `${count(c.play.steps.length, 'step')}, ${secs(tl.seconds)}${c.play.loop ? `, repeats after ${secs(c.play.hold)}` : ', plays once'}${skipped.length ? `. Skipped because the node does not exist: ${skipped.join(', ')}` : ''}`;
+}
+function recordingInput(s: S, input: Record<string, unknown>): RecordingContent['recording'] {
+  if (!Array.isArray(input.events)) throw new Reject('INVALID_INPUT', 'A recording needs events, the list the screen wrote');
+  if (input.events.length === 0) throw new Reject('INVALID_INPUT', 'The recording is empty. Nothing was unfolded, folded or moved');
+  if (input.events.length > MAX_RECORDING_EVENTS) throw new Reject('INVALID_INPUT', `The recording has ${input.events.length} events; the limit is ${MAX_RECORDING_EVENTS}`);
+  const events = input.events.map((e, i) => (isObj(e) && (e.do === 'unfold' || e.do === 'fold') && 'node' in e ? { ...e, node: nodeIdOf(s, e.node, `events[${i}].node`) } : e));
+  const raw = { start: startIds(s, input.start ?? {}), events };
+  const made = sequenceFromRecording(raw);
+  if (!made.ok) throw new Reject('INVALID_INPUT', made.error);
+  const kept = (events as Recording['events']).map((e) => (e.do === 'view' ? { at: e.at, do: e.do, box: { x: e.box.x, y: e.box.y, w: e.box.w, h: e.box.h } } : { at: e.at, do: e.do, node: e.node }));
+  return { start: made.sequence.start, events: kept };
+}
 
 type Out = { changes: Change[]; summary: string };
 type Handler = (s: S, input: Record<string, unknown>, id: (k: number) => string, ctx: CallContext) => Out;
@@ -270,6 +447,57 @@ const OPERATIONS: Record<string, Handler> = {
     return { changes: [{ id: r.id, type: 'edge', after: null }], summary: `Deleted edge (${r.id}) ${edgeText(s, edgeOf(r))}` };
   },
   'flow.mermaid': (s, input, id, ctx) => flowMermaid(s, input, id, ctx),
+  // 재생 순서의 모양은 공통 모듈이 검사한다. 없는 노드를 가리키는 단계는 거절하지 않고 건너뛴다고 알린다(작업이 바뀌면 노드가 없어질 수 있다)
+  'sequence.add': (s, input, id, ctx) => {
+    if (sequencesOf(s).length >= MAX_SEQUENCES) throw new Reject('INVALID_INPUT', `A flowchart can hold up to ${MAX_SEQUENCES} playback sequences. Remove one with sequence.remove first`);
+    const loopHold = { ...(input.loop === undefined ? {} : { loop: input.loop }), ...(input.hold === undefined ? {} : { hold: input.hold }) };
+    let play: CheckedSequence;
+    let from = '';
+    if (input.recording !== undefined && input.recording !== null) {
+      if (input.steps !== undefined || input.start !== undefined) throw new Reject('INVALID_INPUT', 'Give either recording (to turn it into steps as it is) or start and steps, not both');
+      const rec = need(s, input.recording, 'recording', 'a recording');
+      const made = sequenceFromRecording(recOf(rec).recording);
+      if (!made.ok) throw new Reject('INVALID_STATE', made.error);
+      play = checked(s, { ...made.sequence, ...loopHold });
+      from = `, from recording ${rec.id} as it is`;
+    } else {
+      play = checked(s, { start: input.start ?? {}, steps: input.steps, ...loopHold });
+    }
+    const content: SequenceContent = {
+      name: nameInput(input, ctx, nextName(s, 'sequence', 'Sequence')),
+      width: sideInputPx(input, 'width', FC_SEQ_SIZE.width),
+      height: sideInputPx(input, 'height', FC_SEQ_SIZE.height),
+      play,
+    };
+    return { changes: [{ id: id(0), type: 'sequence', prefix: 'sq', after: content }], summary: `Wrote playback sequence (${id(0)}) "${content.name}"${from}: ${playNote(pictureOf(s), content)}` };
+  },
+  'sequence.update': (s, input, _id, ctx) => {
+    const r = need(s, input.sequence, 'sequence', 'a playback sequence');
+    const c = seqOf(r);
+    const keys = ['name', 'start', 'steps', 'loop', 'hold', 'width', 'height'].filter((k) => input[k] !== undefined);
+    if (keys.length === 0) throw new Reject('INVALID_INPUT', 'There is nothing to change. Give at least one of name, start, steps, loop, hold, width and height');
+    const loop = input.loop === undefined ? c.play.loop : input.loop;
+    // 되풀이를 켜면서 쉬는 시간을 주지 않으면 공통 모듈의 기본 값을 쓴다
+    const hold = input.hold === undefined ? (c.play.loop ? c.play.hold : undefined) : input.hold;
+    const play = checked(s, { start: input.start ?? c.play.start, steps: input.steps ?? c.play.steps, loop, ...(hold === undefined ? {} : { hold }) });
+    const next: SequenceContent = { name: nameInput(input, ctx, c.name), width: sideInputPx(input, 'width', c.width), height: sideInputPx(input, 'height', c.height), play };
+    return { changes: [{ id: r.id, type: 'sequence', after: next }], summary: `Changed playback sequence (${r.id}) "${next.name}" (${keys.join(', ')}): ${playNote(pictureOf(s), next)}` };
+  },
+  'sequence.remove': (s, input) => {
+    const r = need(s, input.sequence, 'sequence', 'a playback sequence');
+    return { changes: [{ id: r.id, type: 'sequence', after: null }], summary: `Removed playback sequence (${r.id}) "${seqOf(r).name}"` };
+  },
+  'recording.add': (s, input, id, ctx) => {
+    if (recordingsOf(s).length >= MAX_RECORDINGS) throw new Reject('INVALID_INPUT', `A flowchart can hold up to ${MAX_RECORDINGS} recordings. Remove one with recording.remove first`);
+    const recording = recordingInput(s, input);
+    const content: RecordingContent = { name: nameInput(input, ctx, nextName(s, 'recording', 'Recording')), direction: chartContent(s).direction, recording };
+    const last = recording.events[recording.events.length - 1].at;
+    return { changes: [{ id: id(0), type: 'recording', prefix: 'rec', after: content }], summary: `Saved recording (${id(0)}) "${content.name}": ${count(recording.events.length, 'action')} over ${secs(last / 1000)}` };
+  },
+  'recording.remove': (s, input) => {
+    const r = need(s, input.recording, 'recording', 'a recording');
+    return { changes: [{ id: r.id, type: 'recording', after: null }], summary: `Removed recording (${r.id}) "${recOf(r).name}"` };
+  },
 };
 
 /**
@@ -482,6 +710,18 @@ function validate(candidate: S, changed: string[]): Violation[] {
       const c = r.content as ChartContent;
       if (directionName(c?.direction) !== c?.direction) err(id, 'bad_direction', `The direction of the chart must be TB, BT, LR or RL`);
       if (typeof c?.title !== 'string' || [...c.title].length > MAX_TITLE) err(id, 'bad_title', `The title of the chart must be text of up to ${MAX_TITLE} characters`);
+    } else if (r.type === 'sequence') {
+      const c = seqOf(r);
+      const res = checkSequence(c?.play);
+      if (!res.ok) err(id, 'bad_sequence', `Playback sequence ${id}: ${res.error}`);
+      if (typeof c?.name !== 'string' || c.name === '') err(id, 'no_name', `Playback sequence ${id} has no name`);
+      for (const k of ['width', 'height'] as const) if (!Number.isInteger(c?.[k]) || c[k] < MIN_SIDE || c[k] > MAX_SIDE) err(id, 'bad_size', `${k} of playback sequence ${id} must be from ${MIN_SIDE} to ${MAX_SIDE} pixels`);
+    } else if (r.type === 'recording') {
+      const c = recOf(r);
+      const res = sequenceFromRecording(c?.recording);
+      if (!res.ok) err(id, 'bad_recording', `Recording ${id}: ${res.error}`);
+      if (typeof c?.name !== 'string' || c.name === '') err(id, 'no_name', `Recording ${id} has no name`);
+      if (directionName(c?.direction) !== c?.direction) err(id, 'bad_direction', `The direction of recording ${id} must be TB, BT, LR or RL`);
     }
   }
   if (keyed) {
@@ -519,7 +759,60 @@ function screenData(s: S): ScreenData {
     direction: c.direction,
     nodes: nodesOf(s).map((r) => ({ id: r.id, ...nodeOf(r) })),
     edges: edgesOf(s).map((r) => ({ id: r.id, ...edgeOf(r) })),
+    sequences: sequencesOf(s).map((r) => ({ id: r.id, ...seqOf(r) })),
+    recordings: recordingsOf(s).map((r) => ({ id: r.id, ...recOf(r) })),
   };
+}
+
+/** 재생 순서 하나를 AI 가 읽을 줄들로. 단계마다 시작과 끝 시각, 건너뛰는 단계를 적는다(마인드맵과 같다). */
+function sequenceLines(s: S, p: Picture, id: string, c: SequenceContent, mark = ''): string[] {
+  const tl = sequenceTimeline(c.play, partsOf(p, { width: c.width, height: c.height }).world);
+  const lines = [`- (${id})${mark} ${c.name}: ${count(c.play.steps.length, 'step')}${tl.ok ? `, ${secs(tl.seconds)}` : ''}, ${c.play.loop ? `repeats after resting ${secs(c.play.hold)}` : 'plays once'}, ${c.width}x${c.height} pixels`];
+  lines.push(`  start: folded ${foldedText(s, c.play.start.folded)}; view ${targetText(s, c.play.start.view)}`);
+  c.play.steps.forEach((st, i) => {
+    const row = tl.ok ? tl.steps[i] : undefined;
+    const when = row && !row.skipped ? `${row.from}-${row.to}s ` : '';
+    const what = st.do === 'wait' ? `wait ${secs(st.seconds)}` : st.do === 'view' ? `view ${targetText(s, st.target)}` : `${st.do} ${nameOfNode(s, st.node)}`;
+    const extra = st.do === 'wait' ? '' : `${st.ease === 'ease-in-out' ? '' : `, ${st.ease}`}${st.together ? ', together with the step before' : ''}`;
+    lines.push(`  ${i + 1}. ${when}${what}${extra}${row?.skipped ? ' (skipped: the node does not exist)' : ''}`);
+  });
+  if (!tl.ok) lines.push(`  It cannot be played: ${tl.error}`);
+  return lines;
+}
+
+const MAX_RECORDING_LINES = 120;
+const MAX_SHOWN_NAMES = 8;
+/** 녹화의 보는 곳(배치 좌표의 네모)에 그때 통째로 들어 있던 상자를 적는다. AI 가 네모를 노드 대상으로 바꿀 때 쓴다. 화살표 이름은 넣지 않는다. */
+function shownIn(s: S, p: Picture, folded: Set<string>, box: SequenceBox): string {
+  const vis = p.fold.shown(folded);
+  const boxes = p.m.nodes.filter((n) => vis.boxes.has(n.id));
+  const inside = boxes.filter((b) => b.x >= box.x && b.y >= box.y && b.x + b.w <= box.x + box.w && b.y + b.h <= box.y + box.h).map((b) => b.id);
+  if (boxes.length > 0 && inside.length === boxes.length) return 'everything shown at that moment is inside';
+  if (inside.length === 0) return 'no whole node is inside';
+  return `whole nodes inside: ${inside.slice(0, MAX_SHOWN_NAMES).map((x) => nameOfNode(s, x)).join(', ')}${inside.length > MAX_SHOWN_NAMES ? ` and ${inside.length - MAX_SHOWN_NAMES} more` : ''}`;
+}
+/** 녹화 하나를 AI 가 읽을 줄들로. 사건마다 시각과 한 일을 적는다. 녹화한 뒤 방향이 바뀌었으면 네모가 지금 그림과 맞지 않는다고 적는다. */
+function recordingLines(s: S, p: Picture, id: string, c: RecordingContent, mark = ''): string[] {
+  const rec = c.recording;
+  const last = rec.events.length ? rec.events[rec.events.length - 1].at : 0;
+  const now = chartContent(s).direction;
+  const same = c.direction === undefined || c.direction === now;
+  const lines = [`- (${id})${mark} ${c.name}: ${count(rec.events.length, 'action')} over ${secs(last / 1000)}${same ? '' : `. It was recorded ${DIRECTION_WORD[c.direction]} and the chart is now ${DIRECTION_WORD[now]}, so its boxes are in the old layout and do not match the picture`}`];
+  const inBox = (folded: Set<string>, box: SequenceBox) => (same ? ` (${shownIn(s, p, folded, box)})` : '');
+  const folded = new Set(rec.start.folded.filter((x) => s.records[x]?.type === 'node'));
+  const startView = rec.start.view !== 'all' && 'box' in rec.start.view ? `${targetText(s, rec.start.view)}${inBox(folded, rec.start.view.box)}` : targetText(s, rec.start.view);
+  lines.push(`  start: folded ${foldedText(s, rec.start.folded)}; view ${startView}`);
+  rec.events.slice(0, MAX_RECORDING_LINES).forEach((e) => {
+    const at = `at ${Math.round(e.at / 100) / 10}s`;
+    if (e.do === 'view') lines.push(`  ${at} view box x ${e.box.x}, y ${e.box.y}, w ${e.box.w}, h ${e.box.h}${inBox(folded, e.box)}`);
+    else {
+      if (e.do === 'unfold') folded.delete(e.node);
+      else if (s.records[e.node]?.type === 'node') folded.add(e.node);
+      lines.push(`  ${at} ${e.do} ${nameOfNode(s, e.node)}`);
+    }
+  });
+  if (rec.events.length > MAX_RECORDING_LINES) lines.push(`  and ${rec.events.length - MAX_RECORDING_LINES} more actions`);
+  return lines;
 }
 
 /** 범위. null 이면 전체, 'mermaid' 면 Mermaid 글, 아니면 범위의 노드 id. 화살표 id 를 주면 그 두 끝을 본다. */
@@ -567,6 +860,20 @@ function conceptText(s: S, focus: string[] | null, mine: PendingChange[]): { tex
     lines.push('', 'Edges');
     for (const e of shownEdges) lines.push(`- (${e.id})${star(e.id)} ${edgeText(s, edgeOf(e))}`);
   }
+  // 재생 순서와 녹화도 전체를 읽을 때만 적는다. 검사가 읽는 글의 끝에 오도록 그 앞에 둔다
+  const sequences = focus ? [] : sequencesOf(s);
+  const recordings = focus ? [] : recordingsOf(s);
+  if (sequences.length || recordings.length) {
+    const p = pictureOf(s);
+    if (sequences.length) {
+      lines.push('', 'Playback sequences (each plays by itself as a moving SVG file; times are seconds from the start)');
+      for (const x of sequences) lines.push(...sequenceLines(s, p, x.id, seqOf(x), star(x.id)));
+    }
+    if (recordings.length) {
+      lines.push('', 'Recordings (what the person did on the screen; boxes are in layout units with the top left of the whole chart at 0, 0)');
+      for (const x of recordings) lines.push(...recordingLines(s, p, x.id, recOf(x), star(x.id)));
+    }
+  }
   // 검사는 전체를 읽을 때만 적는다
   if (!focus) {
     const notes = checkFlow(nodes.map((r) => ({ id: r.id, ...nodeOf(r) })), edges.map(edgeOf));
@@ -603,6 +910,8 @@ function resolveLabel(s: S, id: string): string {
   if (r.type === 'node') return `Node ${nameOf(s, id)}: ${shown(nodeOf(r).label) || `[${nodeOf(r).kind}]`}`;
   if (r.type === 'edge') return `Edge ${id}: ${edgeText(s, edgeOf(r))}`;
   if (r.type === 'chart') return `Chart ${id}: ${chartContent(s).title || 'no title'}`;
+  if (r.type === 'sequence') return `Playback sequence ${id}: ${seqOf(r).name}`;
+  if (r.type === 'recording') return `Recording ${id}: ${recOf(r).name}`;
   return id;
 }
 
@@ -611,6 +920,8 @@ function resolveLabel(s: S, id: string): string {
 /**
  * 화면이 만드는 선택 내용. 호스트와 코어는 뜻을 읽지 않고 보관한다.
  * nodes 와 edges 는 사람이 고른 것, rev 는 그때 그린 revision, labels 는 그때의 이름이다(그 뒤 지워진 것이 무엇이었는지 적는 데 쓴다).
+ * folded 는 고른 상자 가운데 그때 사람 화면에서 접혀 있던 것이다(있을 때만 적는다).
+ * sequences 와 recordings 는 사람이 고른 재생 순서와 녹화다. 녹화를 끝내면 화면이 그 녹화를 고른 것으로 둔다.
  * 고른 것이 없으면 순서도 전체에 대한 말이다.
  */
 export interface FlowchartSelection {
@@ -618,7 +929,10 @@ export interface FlowchartSelection {
   rev: string;
   nodes: string[];
   edges: string[];
+  folded?: string[];
   labels?: Record<string, string>;
+  sequences?: string[];
+  recordings?: string[];
 }
 
 const idList = (v: unknown) => Array.isArray(v) && v.length <= 2000 && v.every((x) => typeof x === 'string');
@@ -628,6 +942,8 @@ export function selectionProblem(v: unknown): string | null {
   if (typeof x !== 'object' || x === null || x.format !== SELECTION_FORMAT) return `The format of the selection is not ${SELECTION_FORMAT}`;
   if (typeof x.rev !== 'string') return 'The selection has no revision it was drawn from (rev)';
   if (!idList(x.nodes) || !idList(x.edges)) return 'nodes and edges of the selection must be lists of ids';
+  if (x.folded !== undefined && !idList(x.folded)) return 'folded of the selection must be a list of node ids';
+  if ((x.sequences !== undefined && !idList(x.sequences)) || (x.recordings !== undefined && !idList(x.recordings))) return 'sequences and recordings of the selection must be lists of ids';
   if (x.labels !== undefined && (typeof x.labels !== 'object' || x.labels === null || Array.isArray(x.labels))) return 'labels of the selection must be an object from id to text';
   return null;
 }
@@ -644,7 +960,10 @@ function describeSelection(s: S, input: { selection: unknown; redrawn?: unknown;
   const now = typeof input.current === 'string' && input.current !== sel.rev ? ` Something changed after that (now ${input.current}). What follows is the current state.` : '';
   const lines = [`Revision when selected: ${sel.rev}.${now}`];
   const c = chartContent(s);
-  if (sel.nodes.length === 0 && sel.edges.length === 0) {
+  const folded = new Set(sel.folded ?? []);
+  const selSequences = sel.sequences ?? [];
+  const selRecordings = sel.recordings ?? [];
+  if (sel.nodes.length === 0 && sel.edges.length === 0 && selSequences.length === 0 && selRecordings.length === 0) {
     const n = nodesOf(s).length;
     lines.push(n ? `No node or edge is selected. The words are about the whole flowchart${c.title ? ` "${c.title}"` : ''} (${count(n, 'node')}, ${count(edgesOf(s).length, 'edge')}, ${DIRECTION_WORD[c.direction]}).` : 'No node or edge is selected. The flowchart is empty.');
   }
@@ -666,6 +985,7 @@ function describeSelection(s: S, input: { selection: unknown; redrawn?: unknown;
     const parts = [/[.?!]$/.test(head) ? head : `${head}.`];
     parts.push(ins.length ? `Comes from ${ins.map((e) => one(e, 'from')).join('; ')}.` : 'Nothing comes into it.');
     parts.push(outs.length ? `Goes to ${outs.map((e) => one(e, 'to')).join('; ')}.` : 'Nothing goes out of it.');
+    if (folded.has(id)) parts.push('It was folded on the person\'s screen, so the flow after it was not visible.');
     lines.push(parts.join(' '));
   }
   if (sel.nodes.length > MAX_SELECTION_LINES) lines.push(`- and ${sel.nodes.length - MAX_SELECTION_LINES} more. Read them with node ids in scope`);
@@ -683,27 +1003,49 @@ function describeSelection(s: S, input: { selection: unknown; redrawn?: unknown;
     lines.push(`- (${id}) ${end(e.from)} -> ${end(e.to)}${e.label ? `: ${e.label}` : ' (no name)'}${e.line !== 'solid' ? ` [${e.line}]` : ''}`);
   }
   if (sel.nodes.length + sel.edges.length > 1) lines.push('More than one thing is selected. If it is not clear which one the person means, ask the person.');
+  const p = selRecordings.length || selSequences.length ? pictureOf(s) : null;
+  if (selRecordings.length) lines.push(`Selected recordings (${selRecordings.length}). The person recorded these on the screen. Boxes are in layout units with the top left of the whole chart at 0, 0. To make one play smoothly, write a playback sequence with sequence.add as the guide for playback sequences says:`);
+  for (const id of selRecordings.slice(0, 5)) {
+    const r = s.records[id];
+    if (r?.type !== 'recording') {
+      gone.push(id);
+      lines.push(`- (${id}) ${was(id)} (deleted since)`);
+      continue;
+    }
+    targets.push(id);
+    lines.push(...recordingLines(s, p!, id, recOf(r)));
+  }
+  if (selSequences.length) lines.push(`Selected playback sequences (${selSequences.length}). Change one with sequence.update:`);
+  for (const id of selSequences.slice(0, 5)) {
+    const r = s.records[id];
+    if (r?.type !== 'sequence') {
+      gone.push(id);
+      lines.push(`- (${id}) ${was(id)} (deleted since)`);
+      continue;
+    }
+    targets.push(id);
+    lines.push(...sequenceLines(s, p!, id, seqOf(r)));
+  }
   return { text: lines.join('\n'), targets, gone };
 }
 
 // --- 출력(설계 8절) ---
 
-/** 파일에 그리는 색. 밝은 바탕 하나로 그린다. [채움, 테두리] */
-const FILE_COLORS: Record<string, [string, string]> = {
-  start: ['#e3f4e6', '#3a9a4a'], end: ['#e3f4e6', '#3a9a4a'], process: ['#ffffff', '#4b5563'], decision: ['#fdf3d6', '#b98c00'],
-  io: ['#e1edfb', '#2f7fd6'], subprocess: ['#ffffff', '#4b5563'], database: ['#eee6fb', '#8a55d6'], document: ['#dcf3f1', '#1f9c95'],
-  manual: ['#fdeedd', '#e07b1f'], connector: ['#ffffff', '#4b5563'], note: ['#fff6c9', '#b9932a'],
-};
-const UNKNOWN_COLORS: [string, string] = ['#f3f4f6', '#6b7280'];
+/** 파일에 그리는 색(src/layout.js 에 두어 움직이는 SVG 와 같이 쓴다). 밝은 바탕 하나로 그린다. [채움, 테두리] */
+const FILE_COLORS = FC_FILE_COLORS;
+const UNKNOWN_COLORS = FC_UNKNOWN_COLORS;
 const xml = (v: string) => v.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-/** 배치 결과를 독립 SVG 파일의 글로 옮긴다. 선, 상자, 화살표 이름의 차례로 그린다. */
-export function svgText(m: FlowLayout, title: string, meta: string): string {
+/**
+ * 배치 결과를 독립 SVG 파일의 글로 옮긴다. 선, 상자, 화살표 이름의 차례로 그린다.
+ * transparent 면 흰 배경 네모를 빼서 놓인 곳의 바탕이 비치게 한다(마인드맵과 같다).
+ */
+export function svgText(m: FlowLayout, title: string, meta: string, transparent = false): string {
   const out: string[] = [];
   out.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${m.width}" height="${m.height}" viewBox="0 0 ${m.width} ${m.height}" font-family="system-ui, 'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif">`);
   if (title) out.push(`<title>${xml(title)}</title>`);
   out.push(`<!-- ${xml(meta).replace(/--/g, '- -')} -->`);
-  out.push(`<rect width="${m.width}" height="${m.height}" fill="#ffffff"/>`);
+  if (!transparent) out.push(`<rect width="${m.width}" height="${m.height}" fill="#ffffff"/>`);
   for (const e of m.edges) {
     const dash = e.style === 'dotted' ? ' stroke-dasharray="5 4"' : '';
     out.push(`<path d="${e.d}" fill="none" stroke="#4b5563" stroke-width="${e.style === 'thick' ? 3 : 1.5}"${dash} stroke-linecap="round" stroke-linejoin="round"/>`);
@@ -727,18 +1069,56 @@ export function svgText(m: FlowLayout, title: string, meta: string): string {
   return `${out.join('\n')}\n`;
 }
 
-function renderOutput(s: S, req: { format?: string; revision?: string }) {
+/** 파일 이름에 쓸 수 없는 글자를 바꾼다. */
+const fileSafe = (v: string) => v.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-');
+
+/**
+ * 재생 순서 하나의 움직이는 SVG. 공통 모듈이 스크립트 없는 SVG 하나로 만든다. 지금 순서도의 방향으로 그린다.
+ * transparent 면 흰 배경 네모를 그리지 않는다. 파일 이름은 "제목-재생 순서 이름" 이다(제목이 없으면 flowchart).
+ */
+function renderSequence(s: S, view: Record<string, unknown>, revision: string | undefined, transparent: boolean) {
+  if (typeof view.sequence !== 'string' || view.sequence === '') return { error: 'INVALID_INPUT' as const, summary: 'view.sequence must be the id of a playback sequence (for example sq1). Leave view out for the still picture' };
+  const r = s.records[view.sequence];
+  if (r?.type !== 'sequence') return { error: 'TARGET_NOT_FOUND' as const, summary: `Cannot find playback sequence ${view.sequence}. The playback sequences are: ${sequencesOf(s).map((x) => x.id).join(', ') || 'none'}` };
+  const c = seqOf(r);
+  const { world, draw } = partsOf(pictureOf(s), { width: c.width, height: c.height }, transparent);
+  const made = animatedSvg(c.play, world, draw);
+  if (!made.ok) return { error: 'INVALID_STATE' as const, summary: `Playback sequence ${r.id} cannot be played: ${made.error}` };
+  const meta = `${PACKAGE_ID} ${VERSION}${revision ? `; revision ${revision}` : ''}; sequence ${r.id}`;
+  const at = made.svg.indexOf('>') + 1;
+  const direction = chartContent(s).direction;
+  return {
+    ok: true as const,
+    mediaType: OUTPUT_MEDIA_TYPE,
+    fileName: `${[...fileSafe(`${chartContent(s).title || 'flowchart'}-${c.name}`)].slice(0, 60).join('')}.svg`,
+    content: `${made.svg.slice(0, at)}\n<!-- ${xml(meta).replace(/--/g, '- -')} -->${made.svg.slice(at)}`,
+    // 투명은 켰을 때만 적는다. 끈 파일과 그 근거는 투명을 모르던 때와 같다
+    basis: { revision: revision ?? null, sequence: r.id, seconds: made.seconds, skipped: made.skipped, direction, ...(transparent ? { transparent: true } : {}) },
+  };
+}
+
+function renderOutput(s: S, req: { format?: string; revision?: string; view?: unknown }) {
   if ((req?.format ?? 'svg') !== 'svg') return { error: 'UNSUPPORTED_CAPABILITY' as const, summary: `The flowchart has one output format, svg (it does not make ${String(req?.format)})` };
   const data = screenData(s);
   if (data.nodes.length === 0) return { error: 'INVALID_STATE' as const, summary: 'The flowchart is empty. Draw it first' };
+  let transparent = false;
+  if (req.view !== undefined && req.view !== null) {
+    if (typeof req.view !== 'object' || Array.isArray(req.view)) return { error: 'INVALID_INPUT' as const, summary: 'view must be an object such as { "sequence": "sq1" }' };
+    const view = req.view as Record<string, unknown>;
+    if (view.transparent !== undefined && typeof view.transparent !== 'boolean') return { error: 'INVALID_INPUT' as const, summary: 'view.transparent must be true or false' };
+    transparent = view.transparent === true;
+    // transparent 하나만 주면 멈춘 그림이다. 그 밖의 칸이 있으면 재생 순서를 고른 것으로 본다(마인드맵과 같다)
+    if (!('transparent' in view) || Object.keys(view).some((k) => k !== 'transparent')) return renderSequence(s, view, req.revision, transparent);
+  }
+  // 접어 둔 곳은 화면만 안다. 멈춘 파일에는 모두 펼쳐 그린다
   const m = fcLayout(data.nodes, data.edges, data.direction);
-  const name = [...(data.title || 'flowchart').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-')].slice(0, 60).join('');
+  const name = [...fileSafe(data.title || 'flowchart')].slice(0, 60).join('');
   return {
     ok: true as const,
     mediaType: OUTPUT_MEDIA_TYPE,
     fileName: `${name}.svg`,
-    content: svgText(m, data.title, `${PACKAGE_ID} ${VERSION}${req?.revision ? `; revision ${req.revision}` : ''}`),
-    basis: { revision: req?.revision ?? null, nodes: data.nodes.length, edges: data.edges.length, direction: data.direction },
+    content: svgText(m, data.title, `${PACKAGE_ID} ${VERSION}${req?.revision ? `; revision ${req.revision}` : ''}`, transparent),
+    basis: { revision: req?.revision ?? null, nodes: data.nodes.length, edges: data.edges.length, direction: data.direction, ...(transparent ? { transparent: true } : {}) },
   };
 }
 
@@ -756,9 +1136,15 @@ const AI_GUIDE = [
   'Every edge has its arrow head at the to end. line is solid (the default), dotted or thick. Give the edges that leave a decision short names such as yes and no. Two nodes can have several edges between them, and an edge can go back to an earlier step to make a loop. Deleting a node also deletes the edges that touch it.',
   'The direction is TB (top to bottom, the default), BT, LR or RL. The person can switch between top to bottom and left to right on the screen; keep the direction the person chose.',
   'A full read ends with Check: notices about a missing start or end node, nodes a start cannot reach, steps that never reach an end, and decisions with no exit or with unnamed exits. They block nothing. Fix them when they are mistakes, and leave them when the flow is meant that way.',
-  'The person cannot add boxes, join them or change text on this screen; that is your job. The person selects boxes or edges and sends them with words. Read them with read_selection; the description is the chart the person sees now.',
-  'How to read this screen: read it as text with read_concept. The text has every node with its kind, text and the edges in and out, and every edge, so it holds all the content. Give a node id or an edge id in scope to read that place with the nodes right before and after it, and scope "mermaid" to get the whole chart as Mermaid text to edit. A picture costs as much input as its size and adds no content, so use read_image only to check how it looks: once after you first draw the chart or change it a lot, and when the person asks how it looks. Do not read the picture after a small change. There is no read_content for this screen.',
+  'The person cannot add boxes, join them or change text on this screen; that is your job. The person selects boxes or edges and sends them with words. Read them with read_selection; the description is the chart the person sees now. If a selected box was folded on the person\'s screen, the person spoke without seeing the flow after it.',
+  'How to read this screen: read it as text with read_concept. The text has every node with its kind, text and the edges in and out, and every edge, so it holds all the content. Give a node id or an edge id in scope to read that place with the nodes right before and after it, and scope "mermaid" to get the whole chart as Mermaid text to edit. A picture costs as much input as its size and adds no content, so use read_image only to check how it looks: once after you first draw the chart or change it a lot, when the person asks how it looks, and to see the last picture of a playback sequence you wrote. Do not read the picture after a small change. There is no read_content for this screen.',
+  'The flowchart can also play by itself. A playback sequence is a list of steps (unfold, fold, move the view, wait), and it is saved as a moving SVG file to put in a slide. The person records on the screen what to fold, unfold and zoom, and sends you the recording; you read it with read_selection and write a playback sequence with sequence.add so that it plays smoothly. You can also write one from the words of the person alone. Change a sequence with sequence.update, giving only the fields that change. Keep the recording unless the person asks you to remove it. A full read lists the playback sequences and the recordings.',
+  'Folding follows the flow. A box with an arrow going forward (not one that goes back to an earlier step) has a fold mark. Folding it hides the arrows that leave it and the boxes that can be reached only through it; a box that another open path still reaches stays, and an arrow between two boxes that are still shown stays unless it leaves a folded box. Unfolding shows them again along the arrows. Folding a box without forward arrows does nothing. Boxes never move: every box keeps its place in the whole chart, and a box that appears comes out of the box above it in the flow. To show a flow step by step, fold every box at the start (list them all in "folded") and unfold them in order; if only the first box is folded, unfolding it shows everything at once. The target "branch" of a node is that box and the boxes that can be reached only through it.',
+  'In a sequence, the ids in "folded", the node of unfold and fold, and the node of a view target are node ids; a key is changed to its node id when saved. Edges cannot be folded or targeted. Edge names are drawn in the moving picture and appear and hide with their arrows. The moving picture uses the direction of the chart when it is saved or read, so after the direction changes every sequence plays in the new direction. Box targets and recordings are in layout units of the direction they were made in, so after a direction change replace box targets with node targets.',
+  'A saved picture has a white background. When it goes on a colored slide or page and the person wants no background, give "transparent": true in view, as { "sequence": "sq1", "transparent": true } for a moving SVG or { "transparent": true } alone for the still picture. The person makes the same choice with the Transparent background check box next to the save button of a playback sequence.',
+  'When the person wants a moving picture, tell them how to record it: the red dot record button on the screen records what they fold, unfold and zoom (the round fold marks on the boxes, Fold all and Unfold all, dragging, the wheel and the zoom buttons), and clicking it again stops and sends the recording to you. They can also tell you the order in words. When the person wants the file, save it yourself with save_output and the view { "sequence": id } (add "transparent": true for no background). Then tell the person that it is in the Saved files list of the Outputs tab, where they can download it or put it in a slide. The person can also save it with the save button of the playback sequence in the side panel.',
 ].join(' ');
+const FULL_GUIDE = `${AI_GUIDE}\n\n${SEQUENCE_GUIDE}`;
 
 const EXAMPLE_TEXT = [
   'flowchart TB',
@@ -774,7 +1160,19 @@ const DESCRIPTION: Description = {
   id: PACKAGE_ID,
   version: VERSION,
   title: 'Flowchart',
-  aiGuide: AI_GUIDE,
+  aiGuide: FULL_GUIDE,
+  views: [
+    {
+      summary: 'The moving SVG of one playback sequence, drawn in the current direction of the chart. A still image cannot play, so read_image shows the last picture of the sequence.',
+      input: { sequence: 'Playback sequence id', transparent: 'true leaves out the white background so the slide or page shows through. Left out or false keeps the white background' },
+      example: { sequence: 'sq1' },
+    },
+    {
+      summary: 'The still SVG of the whole chart without the white background.',
+      input: { transparent: 'true leaves out the white background. Left out or false keeps it' },
+      example: { transparent: true },
+    },
+  ],
   markGuide: 'Node text and edge names are plain text. Do not use marks inside the text. A line break in node text is written as <br> in read_concept and in Mermaid text, and node.add and node.update accept <br> or a real line break. For something created in the same request, give a $name with "as" and point to it in from, to or node.',
   operations: [
     {
@@ -816,6 +1214,54 @@ const DESCRIPTION: Description = {
     },
     { op: 'edge.update', input: { edge: 'Edge id', label: 'New name. Empty text removes it', line: 'solid, dotted or thick', from: 'New start node', to: 'New end node' }, summary: 'Changes an edge. Fields left out stay as they are. The id stays the same' },
     { op: 'edge.remove', input: { edge: 'Edge id' }, summary: 'Deletes an edge. The two nodes stay' },
+    {
+      op: 'sequence.add',
+      input: {
+        name: `Short name. Up to ${MAX_NAME} characters. A numbered name if left out`,
+        start: 'The picture at the start: { "folded": [node ids or keys], "view": target }. Nothing folded and "all" if left out',
+        steps: 'List of steps, as the guide for playback sequences says. Nodes are node ids or keys',
+        loop: 'true to play again from the start. false if left out',
+        hold: 'With loop, seconds to rest on the last picture. 2 if left out',
+        recording: 'Recording id. Turns that recording into steps as it is, without refining. Do not give start and steps with it',
+        width: `Width of the moving picture in pixels. ${FC_SEQ_SIZE.width} if left out`,
+        height: `Height of the moving picture in pixels. ${FC_SEQ_SIZE.height} if left out`,
+      },
+      summary: 'Writes a playback sequence: the chart unfolds, folds and moves the view by itself in this order. A step whose node does not exist is skipped and reported',
+      example: [
+        {
+          op: 'sequence.add',
+          input: {
+            name: 'Step by step',
+            start: { folded: ['start', 'ask', 'found', 'send'], view: 'all' },
+            steps: [
+              { do: 'wait', seconds: 1 },
+              { do: 'unfold', node: 'start' },
+              { do: 'wait', seconds: 1 },
+              { do: 'unfold', node: 'ask' },
+              { do: 'wait', seconds: 1 },
+              { do: 'view', target: { node: 'found', with: 'branch' } },
+              { do: 'unfold', node: 'found', together: true },
+              { do: 'wait', seconds: 2 },
+              { do: 'view', target: 'all', seconds: 1.2 },
+              { do: 'unfold', node: 'send', together: true },
+            ],
+          },
+        },
+      ],
+    },
+    {
+      op: 'sequence.update',
+      input: { sequence: 'Playback sequence id', name: 'New name', start: 'New start', steps: 'New list of steps. It replaces the whole list', loop: 'true or false', hold: 'Seconds to rest with loop', width: 'Pixels', height: 'Pixels' },
+      summary: 'Changes a playback sequence. Fields left out stay as they are. The id stays the same',
+      example: [{ op: 'sequence.update', input: { sequence: 'sq1', loop: true, hold: 3 } }],
+    },
+    { op: 'sequence.remove', input: { sequence: 'Playback sequence id' }, summary: 'Removes a playback sequence. Files saved from it stay' },
+    {
+      op: 'recording.add',
+      input: { name: 'Short name. A numbered name if left out', start: 'The picture when recording started: { "folded": [node ids], "view": target }', events: 'What the screen wrote: [{ "at": milliseconds, "do": "unfold" | "fold", "node": id } | { "at": milliseconds, "do": "view", "box": { "x", "y", "w", "h" } }]' },
+      summary: 'Saves what the person recorded on the screen. The screen sends this; you normally do not',
+    },
+    { op: 'recording.remove', input: { recording: 'Recording id' }, summary: 'Removes a recording. Ask the person first' },
   ],
 };
 
