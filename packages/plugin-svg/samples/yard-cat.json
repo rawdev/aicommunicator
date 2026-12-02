@@ -1,0 +1,7796 @@
+{
+ "format": "aic-sample/1",
+ "title": "고양이가 있는 마당",
+ "plugins": [
+  {
+   "package": "aic.svg",
+   "version": "0.1.0",
+   "title": "SVG 그림"
+  }
+ ],
+ "instances": [
+  {
+   "id": "p1",
+   "package": "aic.svg",
+   "title": "SVG 그림"
+  }
+ ],
+ "revisions": [
+  {
+   "revision": "h1",
+   "who": "AI",
+   "kind": "init",
+   "summary": "작업을 만들었다: 고양이가 있는 마당",
+   "changes": [
+    {
+     "record": "p1",
+     "type": "instance",
+     "owner": null,
+     "before": null,
+     "after": {
+      "package": "aic.svg",
+      "version": "0.1.0",
+      "digest": "6d4bb7fb41d23a04e0dca52783d4b315273f2a2382233beb9cac7fd0a61d97e4",
+      "dataVersion": 1,
+      "active": true
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h2",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "humanWords": [
+     {
+      "text": "고양이가 있는 마당 샘플로 새 그림을 시작하자.",
+      "source": "relayed_by_ai"
+     }
+    ]
+   },
+   "summary": "그림 시작(cv1): 샘플 scene(고양이가 있는 마당) 버전 1, 512×512, 부품 52개(pt1 부터 pt52 까지). 이유: 이름 없는 그림을 읽어 물체마다 이름을 붙이고 고양이를 고쳐 보려고.",
+   "operations": [
+    {
+     "op": "canvas.start",
+     "input": {
+      "sample": "scene",
+      "reason": "이름 없는 그림을 읽어 물체마다 이름을 붙이고 고양이를 고쳐 보려고"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "cv1",
+     "type": "canvas",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "width": 512,
+      "height": 512,
+      "source": {
+       "sample": "scene",
+       "version": "1",
+       "digest": "2ca649288db24fc5b56a57ce268decb58fb620240de62d2b05472633248bee80",
+       "title": "고양이가 있는 마당"
+      },
+      "reason": "이름 없는 그림을 읽어 물체마다 이름을 붙이고 고양이를 고쳐 보려고"
+     }
+    },
+    {
+     "record": "pt1",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "V",
+      "shape": "rect",
+      "geo": {
+       "x": 0,
+       "y": 400,
+       "w": 512,
+       "h": 112,
+       "rx": 0
+      },
+      "fill": "#7cb342",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt2",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "W",
+      "shape": "circle",
+      "geo": {
+       "cx": 70,
+       "cy": 70,
+       "r": 34
+      },
+      "fill": "#fdd835",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt3",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "X",
+      "shape": "line",
+      "geo": {
+       "x1": 114,
+       "y1": 70,
+       "x2": 132,
+       "y2": 70
+      },
+      "fill": null,
+      "stroke": "#fdd835",
+      "strokeWidth": 5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt4",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "Y",
+      "shape": "line",
+      "geo": {
+       "x1": 101,
+       "y1": 101,
+       "x2": 114,
+       "y2": 114
+      },
+      "fill": null,
+      "stroke": "#fdd835",
+      "strokeWidth": 5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt5",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "Z",
+      "shape": "line",
+      "geo": {
+       "x1": 70,
+       "y1": 114,
+       "x2": 70,
+       "y2": 132
+      },
+      "fill": null,
+      "stroke": "#fdd835",
+      "strokeWidth": 5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt6",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "a",
+      "shape": "line",
+      "geo": {
+       "x1": 39,
+       "y1": 101,
+       "x2": 26,
+       "y2": 114
+      },
+      "fill": null,
+      "stroke": "#fdd835",
+      "strokeWidth": 5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt7",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "b",
+      "shape": "line",
+      "geo": {
+       "x1": 26,
+       "y1": 70,
+       "x2": 8,
+       "y2": 70
+      },
+      "fill": null,
+      "stroke": "#fdd835",
+      "strokeWidth": 5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt8",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "c",
+      "shape": "line",
+      "geo": {
+       "x1": 39,
+       "y1": 39,
+       "x2": 26,
+       "y2": 26
+      },
+      "fill": null,
+      "stroke": "#fdd835",
+      "strokeWidth": 5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt9",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "d",
+      "shape": "line",
+      "geo": {
+       "x1": 70,
+       "y1": 26,
+       "x2": 70,
+       "y2": 8
+      },
+      "fill": null,
+      "stroke": "#fdd835",
+      "strokeWidth": 5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt10",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "e",
+      "shape": "line",
+      "geo": {
+       "x1": 101,
+       "y1": 39,
+       "x2": 114,
+       "y2": 26
+      },
+      "fill": null,
+      "stroke": "#fdd835",
+      "strokeWidth": 5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt11",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "f",
+      "shape": "ellipse",
+      "geo": {
+       "cx": 330,
+       "cy": 60,
+       "rx": 44,
+       "ry": 22
+      },
+      "fill": "#ffffff",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt12",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "g",
+      "shape": "ellipse",
+      "geo": {
+       "cx": 370,
+       "cy": 50,
+       "rx": 38,
+       "ry": 26
+      },
+      "fill": "#ffffff",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt13",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "h",
+      "shape": "ellipse",
+      "geo": {
+       "cx": 405,
+       "cy": 64,
+       "rx": 40,
+       "ry": 20
+      },
+      "fill": "#ffffff",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt14",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "i",
+      "shape": "rect",
+      "geo": {
+       "x": 60,
+       "y": 250,
+       "w": 28,
+       "h": 150,
+       "rx": 0
+      },
+      "fill": "#795548",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt15",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "j",
+      "shape": "circle",
+      "geo": {
+       "cx": 74,
+       "cy": 210,
+       "r": 58
+      },
+      "fill": "#388e3c",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt16",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "k",
+      "shape": "circle",
+      "geo": {
+       "cx": 38,
+       "cy": 240,
+       "r": 38
+      },
+      "fill": "#388e3c",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt17",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "l",
+      "shape": "circle",
+      "geo": {
+       "cx": 112,
+       "cy": 238,
+       "r": 40
+      },
+      "fill": "#388e3c",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt18",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "m",
+      "shape": "circle",
+      "geo": {
+       "cx": 58,
+       "cy": 200,
+       "r": 7
+      },
+      "fill": "#e53935",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt19",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "n",
+      "shape": "circle",
+      "geo": {
+       "cx": 96,
+       "cy": 220,
+       "r": 7
+      },
+      "fill": "#e53935",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt20",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "o",
+      "shape": "circle",
+      "geo": {
+       "cx": 70,
+       "cy": 242,
+       "r": 7
+      },
+      "fill": "#e53935",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt21",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "p",
+      "shape": "rect",
+      "geo": {
+       "x": 462,
+       "y": 240,
+       "w": 14,
+       "h": 30,
+       "rx": 0
+      },
+      "fill": "#8d6e63",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt22",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "q",
+      "shape": "rect",
+      "geo": {
+       "x": 380,
+       "y": 290,
+       "w": 110,
+       "h": 110,
+       "rx": 0
+      },
+      "fill": "#ffcc80",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt23",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "r",
+      "shape": "polygon",
+      "geo": {
+       "points": [
+        [
+         370,
+         290
+        ],
+        [
+         435,
+         235
+        ],
+        [
+         500,
+         290
+        ]
+       ]
+      },
+      "fill": "#d84315",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt24",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "s",
+      "shape": "rect",
+      "geo": {
+       "x": 396,
+       "y": 345,
+       "w": 26,
+       "h": 55,
+       "rx": 0
+      },
+      "fill": "#6d4c41",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt25",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "t",
+      "shape": "rect",
+      "geo": {
+       "x": 440,
+       "y": 315,
+       "w": 34,
+       "h": 30,
+       "rx": 0
+      },
+      "fill": "#81d4fa",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt26",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "u",
+      "shape": "line",
+      "geo": {
+       "x1": 457,
+       "y1": 315,
+       "x2": 457,
+       "y2": 345
+      },
+      "fill": null,
+      "stroke": "#ffffff",
+      "strokeWidth": 2,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt27",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "v",
+      "shape": "line",
+      "geo": {
+       "x1": 440,
+       "y1": 330,
+       "x2": 474,
+       "y2": 330
+      },
+      "fill": null,
+      "stroke": "#ffffff",
+      "strokeWidth": 2,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt28",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "w",
+      "shape": "path",
+      "geo": {
+       "d": "M 300 330 C 350 330 360 280 340 250"
+      },
+      "fill": null,
+      "stroke": "#9e9e9e",
+      "strokeWidth": 8,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt29",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "x",
+      "shape": "rect",
+      "geo": {
+       "x": 222,
+       "y": 385,
+       "w": 16,
+       "h": 30,
+       "rx": 0
+      },
+      "fill": "#757575",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt30",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "y",
+      "shape": "rect",
+      "geo": {
+       "x": 244,
+       "y": 390,
+       "w": 14,
+       "h": 26,
+       "rx": 0
+      },
+      "fill": "#757575",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt31",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "z",
+      "shape": "rect",
+      "geo": {
+       "x": 264,
+       "y": 390,
+       "w": 14,
+       "h": 26,
+       "rx": 0
+      },
+      "fill": "#757575",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt32",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "z0",
+      "shape": "rect",
+      "geo": {
+       "x": 284,
+       "y": 385,
+       "w": 16,
+       "h": 30,
+       "rx": 0
+      },
+      "fill": "#757575",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt33",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "z1",
+      "shape": "ellipse",
+      "geo": {
+       "cx": 256,
+       "cy": 340,
+       "rx": 52,
+       "ry": 60
+      },
+      "fill": "#9e9e9e",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt34",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "z2",
+      "shape": "polygon",
+      "geo": {
+       "points": [
+        [
+         218,
+         225
+        ],
+        [
+         224,
+         188
+        ],
+        [
+         246,
+         212
+        ]
+       ]
+      },
+      "fill": "#bdbdbd",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt35",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "z3",
+      "shape": "polygon",
+      "geo": {
+       "points": [
+        [
+         294,
+         225
+        ],
+        [
+         288,
+         188
+        ],
+        [
+         266,
+         212
+        ]
+       ]
+      },
+      "fill": "#bdbdbd",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt36",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "z4",
+      "shape": "circle",
+      "geo": {
+       "cx": 256,
+       "cy": 250,
+       "r": 46
+      },
+      "fill": "#bdbdbd",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt37",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "z5",
+      "shape": "polygon",
+      "geo": {
+       "points": [
+        [
+         224,
+         218
+        ],
+        [
+         227,
+         198
+        ],
+        [
+         239,
+         212
+        ]
+       ]
+      },
+      "fill": "#f8bbd0",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt38",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "z6",
+      "shape": "polygon",
+      "geo": {
+       "points": [
+        [
+         288,
+         218
+        ],
+        [
+         285,
+         198
+        ],
+        [
+         273,
+         212
+        ]
+       ]
+      },
+      "fill": "#f8bbd0",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt39",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "z7",
+      "shape": "ellipse",
+      "geo": {
+       "cx": 240,
+       "cy": 245,
+       "rx": 9,
+       "ry": 11
+      },
+      "fill": "#ffffff",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt40",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "z8",
+      "shape": "ellipse",
+      "geo": {
+       "cx": 272,
+       "cy": 245,
+       "rx": 9,
+       "ry": 11
+      },
+      "fill": "#ffffff",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt41",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "z9",
+      "shape": "circle",
+      "geo": {
+       "cx": 241,
+       "cy": 247,
+       "r": 4
+      },
+      "fill": "#212121",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt42",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "zA",
+      "shape": "circle",
+      "geo": {
+       "cx": 271,
+       "cy": 247,
+       "r": 4
+      },
+      "fill": "#212121",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt43",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "zB",
+      "shape": "polygon",
+      "geo": {
+       "points": [
+        [
+         251,
+         258
+        ],
+        [
+         261,
+         258
+        ],
+        [
+         256,
+         264
+        ]
+       ]
+      },
+      "fill": "#ec407a",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt44",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "zC",
+      "shape": "path",
+      "geo": {
+       "d": "M 246 266 Q 256 276 266 266"
+      },
+      "fill": null,
+      "stroke": "#424242",
+      "strokeWidth": 2,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt45",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "zD",
+      "shape": "line",
+      "geo": {
+       "x1": 236,
+       "y1": 262,
+       "x2": 206,
+       "y2": 256
+      },
+      "fill": null,
+      "stroke": "#424242",
+      "strokeWidth": 1.5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt46",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "zE",
+      "shape": "line",
+      "geo": {
+       "x1": 236,
+       "y1": 266,
+       "x2": 204,
+       "y2": 268
+      },
+      "fill": null,
+      "stroke": "#424242",
+      "strokeWidth": 1.5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt47",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "zF",
+      "shape": "line",
+      "geo": {
+       "x1": 236,
+       "y1": 270,
+       "x2": 208,
+       "y2": 280
+      },
+      "fill": null,
+      "stroke": "#424242",
+      "strokeWidth": 1.5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt48",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "zG",
+      "shape": "line",
+      "geo": {
+       "x1": 276,
+       "y1": 262,
+       "x2": 306,
+       "y2": 256
+      },
+      "fill": null,
+      "stroke": "#424242",
+      "strokeWidth": 1.5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt49",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "zH",
+      "shape": "line",
+      "geo": {
+       "x1": 276,
+       "y1": 266,
+       "x2": 308,
+       "y2": 268
+      },
+      "fill": null,
+      "stroke": "#424242",
+      "strokeWidth": 1.5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt50",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "zI",
+      "shape": "line",
+      "geo": {
+       "x1": 276,
+       "y1": 270,
+       "x2": 304,
+       "y2": 280
+      },
+      "fill": null,
+      "stroke": "#424242",
+      "strokeWidth": 1.5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt51",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "zJ",
+      "shape": "rect",
+      "geo": {
+       "x": 232,
+       "y": 290,
+       "w": 48,
+       "h": 8,
+       "rx": 3
+      },
+      "fill": "#e53935",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt52",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "zK",
+      "shape": "circle",
+      "geo": {
+       "cx": 256,
+       "cy": 300,
+       "r": 6
+      },
+      "fill": "#fdd835",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h3",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "humanWords": [
+     {
+      "text": "무엇이 그려져 있는지 읽고, 물체마다 묶어서 이름을 붙여줘.",
+      "source": "relayed_by_ai"
+     }
+    ]
+   },
+   "summary": "pt1(사각형) 고침: 이름 \"\" 에서 \"땅\". 묶음 만듦(pt53) \"해\": pt2, pt3, pt4, pt5, pt6, pt7, pt8, pt9, pt10, 맨 위 층. 묶음 만듦(pt54) \"구름\": pt11, pt12, pt13, 맨 위 층. 묶음 만듦(pt55) \"나무\": pt14, pt15, pt16, pt17, pt18, pt19, pt20, 맨 위 층. 묶음 만듦(pt56) \"집\": pt21, pt22, pt23, pt24, pt25, pt26, pt27, 맨 위 층. 묶음 만듦(pt57) \"고양이\": pt28, pt29, pt30, pt31, pt32, pt33, pt34, pt35, pt36, pt37, pt38, pt39, pt40, pt41, pt42, pt43, pt44, pt45, pt46, pt47, pt48, pt49, pt50, pt51, pt52, 맨 위 층.",
+   "operations": [
+    {
+     "op": "part.set",
+     "input": {
+      "part": "pt1",
+      "name": "땅"
+     }
+    },
+    {
+     "op": "part.group",
+     "input": {
+      "parts": [
+       "pt2",
+       "pt3",
+       "pt4",
+       "pt5",
+       "pt6",
+       "pt7",
+       "pt8",
+       "pt9",
+       "pt10"
+      ],
+      "name": "해"
+     }
+    },
+    {
+     "op": "part.group",
+     "input": {
+      "parts": [
+       "pt11",
+       "pt12",
+       "pt13"
+      ],
+      "name": "구름"
+     }
+    },
+    {
+     "op": "part.group",
+     "input": {
+      "parts": [
+       "pt14",
+       "pt15",
+       "pt16",
+       "pt17",
+       "pt18",
+       "pt19",
+       "pt20"
+      ],
+      "name": "나무"
+     }
+    },
+    {
+     "op": "part.group",
+     "input": {
+      "parts": [
+       "pt21",
+       "pt22",
+       "pt23",
+       "pt24",
+       "pt25",
+       "pt26",
+       "pt27"
+      ],
+      "name": "집"
+     }
+    },
+    {
+     "op": "part.group",
+     "input": {
+      "parts": [
+       "pt28",
+       "pt29",
+       "pt30",
+       "pt31",
+       "pt32",
+       "pt33",
+       "pt34",
+       "pt35",
+       "pt36",
+       "pt37",
+       "pt38",
+       "pt39",
+       "pt40",
+       "pt41",
+       "pt42",
+       "pt43",
+       "pt44",
+       "pt45",
+       "pt46",
+       "pt47",
+       "pt48",
+       "pt49",
+       "pt50",
+       "pt51",
+       "pt52"
+      ],
+      "name": "고양이"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "pt1",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "V",
+      "shape": "rect",
+      "geo": {
+       "x": 0,
+       "y": 400,
+       "w": 512,
+       "h": 112,
+       "rx": 0
+      },
+      "fill": "#7cb342",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "땅",
+      "parent": null,
+      "order": "V",
+      "shape": "rect",
+      "geo": {
+       "x": 0,
+       "y": 400,
+       "w": 512,
+       "h": 112,
+       "rx": 0
+      },
+      "fill": "#7cb342",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt53",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "group",
+      "name": "해",
+      "parent": null,
+      "order": "a",
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt2",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "W",
+      "shape": "circle",
+      "geo": {
+       "cx": 70,
+       "cy": 70,
+       "r": 34
+      },
+      "fill": "#fdd835",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt53",
+      "order": "W",
+      "shape": "circle",
+      "geo": {
+       "cx": 70,
+       "cy": 70,
+       "r": 34
+      },
+      "fill": "#fdd835",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt3",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "X",
+      "shape": "line",
+      "geo": {
+       "x1": 114,
+       "y1": 70,
+       "x2": 132,
+       "y2": 70
+      },
+      "fill": null,
+      "stroke": "#fdd835",
+      "strokeWidth": 5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt53",
+      "order": "X",
+      "shape": "line",
+      "geo": {
+       "x1": 114,
+       "y1": 70,
+       "x2": 132,
+       "y2": 70
+      },
+      "fill": null,
+      "stroke": "#fdd835",
+      "strokeWidth": 5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt4",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "Y",
+      "shape": "line",
+      "geo": {
+       "x1": 101,
+       "y1": 101,
+       "x2": 114,
+       "y2": 114
+      },
+      "fill": null,
+      "stroke": "#fdd835",
+      "strokeWidth": 5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt53",
+      "order": "Y",
+      "shape": "line",
+      "geo": {
+       "x1": 101,
+       "y1": 101,
+       "x2": 114,
+       "y2": 114
+      },
+      "fill": null,
+      "stroke": "#fdd835",
+      "strokeWidth": 5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt5",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "Z",
+      "shape": "line",
+      "geo": {
+       "x1": 70,
+       "y1": 114,
+       "x2": 70,
+       "y2": 132
+      },
+      "fill": null,
+      "stroke": "#fdd835",
+      "strokeWidth": 5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt53",
+      "order": "Z",
+      "shape": "line",
+      "geo": {
+       "x1": 70,
+       "y1": 114,
+       "x2": 70,
+       "y2": 132
+      },
+      "fill": null,
+      "stroke": "#fdd835",
+      "strokeWidth": 5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt6",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "a",
+      "shape": "line",
+      "geo": {
+       "x1": 39,
+       "y1": 101,
+       "x2": 26,
+       "y2": 114
+      },
+      "fill": null,
+      "stroke": "#fdd835",
+      "strokeWidth": 5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt53",
+      "order": "a",
+      "shape": "line",
+      "geo": {
+       "x1": 39,
+       "y1": 101,
+       "x2": 26,
+       "y2": 114
+      },
+      "fill": null,
+      "stroke": "#fdd835",
+      "strokeWidth": 5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt7",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "b",
+      "shape": "line",
+      "geo": {
+       "x1": 26,
+       "y1": 70,
+       "x2": 8,
+       "y2": 70
+      },
+      "fill": null,
+      "stroke": "#fdd835",
+      "strokeWidth": 5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt53",
+      "order": "b",
+      "shape": "line",
+      "geo": {
+       "x1": 26,
+       "y1": 70,
+       "x2": 8,
+       "y2": 70
+      },
+      "fill": null,
+      "stroke": "#fdd835",
+      "strokeWidth": 5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt8",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "c",
+      "shape": "line",
+      "geo": {
+       "x1": 39,
+       "y1": 39,
+       "x2": 26,
+       "y2": 26
+      },
+      "fill": null,
+      "stroke": "#fdd835",
+      "strokeWidth": 5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt53",
+      "order": "c",
+      "shape": "line",
+      "geo": {
+       "x1": 39,
+       "y1": 39,
+       "x2": 26,
+       "y2": 26
+      },
+      "fill": null,
+      "stroke": "#fdd835",
+      "strokeWidth": 5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt9",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "d",
+      "shape": "line",
+      "geo": {
+       "x1": 70,
+       "y1": 26,
+       "x2": 70,
+       "y2": 8
+      },
+      "fill": null,
+      "stroke": "#fdd835",
+      "strokeWidth": 5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt53",
+      "order": "d",
+      "shape": "line",
+      "geo": {
+       "x1": 70,
+       "y1": 26,
+       "x2": 70,
+       "y2": 8
+      },
+      "fill": null,
+      "stroke": "#fdd835",
+      "strokeWidth": 5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt10",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "e",
+      "shape": "line",
+      "geo": {
+       "x1": 101,
+       "y1": 39,
+       "x2": 114,
+       "y2": 26
+      },
+      "fill": null,
+      "stroke": "#fdd835",
+      "strokeWidth": 5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt53",
+      "order": "e",
+      "shape": "line",
+      "geo": {
+       "x1": 101,
+       "y1": 39,
+       "x2": 114,
+       "y2": 26
+      },
+      "fill": null,
+      "stroke": "#fdd835",
+      "strokeWidth": 5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt54",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "group",
+      "name": "구름",
+      "parent": null,
+      "order": "e",
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt11",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "f",
+      "shape": "ellipse",
+      "geo": {
+       "cx": 330,
+       "cy": 60,
+       "rx": 44,
+       "ry": 22
+      },
+      "fill": "#ffffff",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt54",
+      "order": "f",
+      "shape": "ellipse",
+      "geo": {
+       "cx": 330,
+       "cy": 60,
+       "rx": 44,
+       "ry": 22
+      },
+      "fill": "#ffffff",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt12",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "g",
+      "shape": "ellipse",
+      "geo": {
+       "cx": 370,
+       "cy": 50,
+       "rx": 38,
+       "ry": 26
+      },
+      "fill": "#ffffff",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt54",
+      "order": "g",
+      "shape": "ellipse",
+      "geo": {
+       "cx": 370,
+       "cy": 50,
+       "rx": 38,
+       "ry": 26
+      },
+      "fill": "#ffffff",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt13",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "h",
+      "shape": "ellipse",
+      "geo": {
+       "cx": 405,
+       "cy": 64,
+       "rx": 40,
+       "ry": 20
+      },
+      "fill": "#ffffff",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt54",
+      "order": "h",
+      "shape": "ellipse",
+      "geo": {
+       "cx": 405,
+       "cy": 64,
+       "rx": 40,
+       "ry": 20
+      },
+      "fill": "#ffffff",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt55",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "group",
+      "name": "나무",
+      "parent": null,
+      "order": "k",
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt14",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "i",
+      "shape": "rect",
+      "geo": {
+       "x": 60,
+       "y": 250,
+       "w": 28,
+       "h": 150,
+       "rx": 0
+      },
+      "fill": "#795548",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt55",
+      "order": "i",
+      "shape": "rect",
+      "geo": {
+       "x": 60,
+       "y": 250,
+       "w": 28,
+       "h": 150,
+       "rx": 0
+      },
+      "fill": "#795548",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt15",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "j",
+      "shape": "circle",
+      "geo": {
+       "cx": 74,
+       "cy": 210,
+       "r": 58
+      },
+      "fill": "#388e3c",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt55",
+      "order": "j",
+      "shape": "circle",
+      "geo": {
+       "cx": 74,
+       "cy": 210,
+       "r": 58
+      },
+      "fill": "#388e3c",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt16",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "k",
+      "shape": "circle",
+      "geo": {
+       "cx": 38,
+       "cy": 240,
+       "r": 38
+      },
+      "fill": "#388e3c",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt55",
+      "order": "k",
+      "shape": "circle",
+      "geo": {
+       "cx": 38,
+       "cy": 240,
+       "r": 38
+      },
+      "fill": "#388e3c",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt17",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "l",
+      "shape": "circle",
+      "geo": {
+       "cx": 112,
+       "cy": 238,
+       "r": 40
+      },
+      "fill": "#388e3c",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt55",
+      "order": "l",
+      "shape": "circle",
+      "geo": {
+       "cx": 112,
+       "cy": 238,
+       "r": 40
+      },
+      "fill": "#388e3c",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt18",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "m",
+      "shape": "circle",
+      "geo": {
+       "cx": 58,
+       "cy": 200,
+       "r": 7
+      },
+      "fill": "#e53935",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt55",
+      "order": "m",
+      "shape": "circle",
+      "geo": {
+       "cx": 58,
+       "cy": 200,
+       "r": 7
+      },
+      "fill": "#e53935",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt19",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "n",
+      "shape": "circle",
+      "geo": {
+       "cx": 96,
+       "cy": 220,
+       "r": 7
+      },
+      "fill": "#e53935",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt55",
+      "order": "n",
+      "shape": "circle",
+      "geo": {
+       "cx": 96,
+       "cy": 220,
+       "r": 7
+      },
+      "fill": "#e53935",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt20",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "o",
+      "shape": "circle",
+      "geo": {
+       "cx": 70,
+       "cy": 242,
+       "r": 7
+      },
+      "fill": "#e53935",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt55",
+      "order": "o",
+      "shape": "circle",
+      "geo": {
+       "cx": 70,
+       "cy": 242,
+       "r": 7
+      },
+      "fill": "#e53935",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt56",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "group",
+      "name": "집",
+      "parent": null,
+      "order": "q",
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt21",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "p",
+      "shape": "rect",
+      "geo": {
+       "x": 462,
+       "y": 240,
+       "w": 14,
+       "h": 30,
+       "rx": 0
+      },
+      "fill": "#8d6e63",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt56",
+      "order": "p",
+      "shape": "rect",
+      "geo": {
+       "x": 462,
+       "y": 240,
+       "w": 14,
+       "h": 30,
+       "rx": 0
+      },
+      "fill": "#8d6e63",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt22",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "q",
+      "shape": "rect",
+      "geo": {
+       "x": 380,
+       "y": 290,
+       "w": 110,
+       "h": 110,
+       "rx": 0
+      },
+      "fill": "#ffcc80",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt56",
+      "order": "q",
+      "shape": "rect",
+      "geo": {
+       "x": 380,
+       "y": 290,
+       "w": 110,
+       "h": 110,
+       "rx": 0
+      },
+      "fill": "#ffcc80",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt23",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "r",
+      "shape": "polygon",
+      "geo": {
+       "points": [
+        [
+         370,
+         290
+        ],
+        [
+         435,
+         235
+        ],
+        [
+         500,
+         290
+        ]
+       ]
+      },
+      "fill": "#d84315",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt56",
+      "order": "r",
+      "shape": "polygon",
+      "geo": {
+       "points": [
+        [
+         370,
+         290
+        ],
+        [
+         435,
+         235
+        ],
+        [
+         500,
+         290
+        ]
+       ]
+      },
+      "fill": "#d84315",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt24",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "s",
+      "shape": "rect",
+      "geo": {
+       "x": 396,
+       "y": 345,
+       "w": 26,
+       "h": 55,
+       "rx": 0
+      },
+      "fill": "#6d4c41",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt56",
+      "order": "s",
+      "shape": "rect",
+      "geo": {
+       "x": 396,
+       "y": 345,
+       "w": 26,
+       "h": 55,
+       "rx": 0
+      },
+      "fill": "#6d4c41",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt25",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "t",
+      "shape": "rect",
+      "geo": {
+       "x": 440,
+       "y": 315,
+       "w": 34,
+       "h": 30,
+       "rx": 0
+      },
+      "fill": "#81d4fa",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt56",
+      "order": "t",
+      "shape": "rect",
+      "geo": {
+       "x": 440,
+       "y": 315,
+       "w": 34,
+       "h": 30,
+       "rx": 0
+      },
+      "fill": "#81d4fa",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt26",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "u",
+      "shape": "line",
+      "geo": {
+       "x1": 457,
+       "y1": 315,
+       "x2": 457,
+       "y2": 345
+      },
+      "fill": null,
+      "stroke": "#ffffff",
+      "strokeWidth": 2,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt56",
+      "order": "u",
+      "shape": "line",
+      "geo": {
+       "x1": 457,
+       "y1": 315,
+       "x2": 457,
+       "y2": 345
+      },
+      "fill": null,
+      "stroke": "#ffffff",
+      "strokeWidth": 2,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt27",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "v",
+      "shape": "line",
+      "geo": {
+       "x1": 440,
+       "y1": 330,
+       "x2": 474,
+       "y2": 330
+      },
+      "fill": null,
+      "stroke": "#ffffff",
+      "strokeWidth": 2,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt56",
+      "order": "v",
+      "shape": "line",
+      "geo": {
+       "x1": 440,
+       "y1": 330,
+       "x2": 474,
+       "y2": 330
+      },
+      "fill": null,
+      "stroke": "#ffffff",
+      "strokeWidth": 2,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt57",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "group",
+      "name": "고양이",
+      "parent": null,
+      "order": "r",
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt28",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "w",
+      "shape": "path",
+      "geo": {
+       "d": "M 300 330 C 350 330 360 280 340 250"
+      },
+      "fill": null,
+      "stroke": "#9e9e9e",
+      "strokeWidth": 8,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt57",
+      "order": "w",
+      "shape": "path",
+      "geo": {
+       "d": "M 300 330 C 350 330 360 280 340 250"
+      },
+      "fill": null,
+      "stroke": "#9e9e9e",
+      "strokeWidth": 8,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt29",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "x",
+      "shape": "rect",
+      "geo": {
+       "x": 222,
+       "y": 385,
+       "w": 16,
+       "h": 30,
+       "rx": 0
+      },
+      "fill": "#757575",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt57",
+      "order": "x",
+      "shape": "rect",
+      "geo": {
+       "x": 222,
+       "y": 385,
+       "w": 16,
+       "h": 30,
+       "rx": 0
+      },
+      "fill": "#757575",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt30",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "y",
+      "shape": "rect",
+      "geo": {
+       "x": 244,
+       "y": 390,
+       "w": 14,
+       "h": 26,
+       "rx": 0
+      },
+      "fill": "#757575",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt57",
+      "order": "y",
+      "shape": "rect",
+      "geo": {
+       "x": 244,
+       "y": 390,
+       "w": 14,
+       "h": 26,
+       "rx": 0
+      },
+      "fill": "#757575",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt31",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "z",
+      "shape": "rect",
+      "geo": {
+       "x": 264,
+       "y": 390,
+       "w": 14,
+       "h": 26,
+       "rx": 0
+      },
+      "fill": "#757575",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt57",
+      "order": "z",
+      "shape": "rect",
+      "geo": {
+       "x": 264,
+       "y": 390,
+       "w": 14,
+       "h": 26,
+       "rx": 0
+      },
+      "fill": "#757575",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt32",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "z0",
+      "shape": "rect",
+      "geo": {
+       "x": 284,
+       "y": 385,
+       "w": 16,
+       "h": 30,
+       "rx": 0
+      },
+      "fill": "#757575",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt57",
+      "order": "z0",
+      "shape": "rect",
+      "geo": {
+       "x": 284,
+       "y": 385,
+       "w": 16,
+       "h": 30,
+       "rx": 0
+      },
+      "fill": "#757575",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt33",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "z1",
+      "shape": "ellipse",
+      "geo": {
+       "cx": 256,
+       "cy": 340,
+       "rx": 52,
+       "ry": 60
+      },
+      "fill": "#9e9e9e",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt57",
+      "order": "z1",
+      "shape": "ellipse",
+      "geo": {
+       "cx": 256,
+       "cy": 340,
+       "rx": 52,
+       "ry": 60
+      },
+      "fill": "#9e9e9e",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt34",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "z2",
+      "shape": "polygon",
+      "geo": {
+       "points": [
+        [
+         218,
+         225
+        ],
+        [
+         224,
+         188
+        ],
+        [
+         246,
+         212
+        ]
+       ]
+      },
+      "fill": "#bdbdbd",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt57",
+      "order": "z2",
+      "shape": "polygon",
+      "geo": {
+       "points": [
+        [
+         218,
+         225
+        ],
+        [
+         224,
+         188
+        ],
+        [
+         246,
+         212
+        ]
+       ]
+      },
+      "fill": "#bdbdbd",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt35",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "z3",
+      "shape": "polygon",
+      "geo": {
+       "points": [
+        [
+         294,
+         225
+        ],
+        [
+         288,
+         188
+        ],
+        [
+         266,
+         212
+        ]
+       ]
+      },
+      "fill": "#bdbdbd",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt57",
+      "order": "z3",
+      "shape": "polygon",
+      "geo": {
+       "points": [
+        [
+         294,
+         225
+        ],
+        [
+         288,
+         188
+        ],
+        [
+         266,
+         212
+        ]
+       ]
+      },
+      "fill": "#bdbdbd",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt36",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "z4",
+      "shape": "circle",
+      "geo": {
+       "cx": 256,
+       "cy": 250,
+       "r": 46
+      },
+      "fill": "#bdbdbd",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt57",
+      "order": "z4",
+      "shape": "circle",
+      "geo": {
+       "cx": 256,
+       "cy": 250,
+       "r": 46
+      },
+      "fill": "#bdbdbd",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt37",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "z5",
+      "shape": "polygon",
+      "geo": {
+       "points": [
+        [
+         224,
+         218
+        ],
+        [
+         227,
+         198
+        ],
+        [
+         239,
+         212
+        ]
+       ]
+      },
+      "fill": "#f8bbd0",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt57",
+      "order": "z5",
+      "shape": "polygon",
+      "geo": {
+       "points": [
+        [
+         224,
+         218
+        ],
+        [
+         227,
+         198
+        ],
+        [
+         239,
+         212
+        ]
+       ]
+      },
+      "fill": "#f8bbd0",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt38",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "z6",
+      "shape": "polygon",
+      "geo": {
+       "points": [
+        [
+         288,
+         218
+        ],
+        [
+         285,
+         198
+        ],
+        [
+         273,
+         212
+        ]
+       ]
+      },
+      "fill": "#f8bbd0",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt57",
+      "order": "z6",
+      "shape": "polygon",
+      "geo": {
+       "points": [
+        [
+         288,
+         218
+        ],
+        [
+         285,
+         198
+        ],
+        [
+         273,
+         212
+        ]
+       ]
+      },
+      "fill": "#f8bbd0",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt39",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "z7",
+      "shape": "ellipse",
+      "geo": {
+       "cx": 240,
+       "cy": 245,
+       "rx": 9,
+       "ry": 11
+      },
+      "fill": "#ffffff",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt57",
+      "order": "z7",
+      "shape": "ellipse",
+      "geo": {
+       "cx": 240,
+       "cy": 245,
+       "rx": 9,
+       "ry": 11
+      },
+      "fill": "#ffffff",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt40",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "z8",
+      "shape": "ellipse",
+      "geo": {
+       "cx": 272,
+       "cy": 245,
+       "rx": 9,
+       "ry": 11
+      },
+      "fill": "#ffffff",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt57",
+      "order": "z8",
+      "shape": "ellipse",
+      "geo": {
+       "cx": 272,
+       "cy": 245,
+       "rx": 9,
+       "ry": 11
+      },
+      "fill": "#ffffff",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt41",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "z9",
+      "shape": "circle",
+      "geo": {
+       "cx": 241,
+       "cy": 247,
+       "r": 4
+      },
+      "fill": "#212121",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt57",
+      "order": "z9",
+      "shape": "circle",
+      "geo": {
+       "cx": 241,
+       "cy": 247,
+       "r": 4
+      },
+      "fill": "#212121",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt42",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "zA",
+      "shape": "circle",
+      "geo": {
+       "cx": 271,
+       "cy": 247,
+       "r": 4
+      },
+      "fill": "#212121",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt57",
+      "order": "zA",
+      "shape": "circle",
+      "geo": {
+       "cx": 271,
+       "cy": 247,
+       "r": 4
+      },
+      "fill": "#212121",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt43",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "zB",
+      "shape": "polygon",
+      "geo": {
+       "points": [
+        [
+         251,
+         258
+        ],
+        [
+         261,
+         258
+        ],
+        [
+         256,
+         264
+        ]
+       ]
+      },
+      "fill": "#ec407a",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt57",
+      "order": "zB",
+      "shape": "polygon",
+      "geo": {
+       "points": [
+        [
+         251,
+         258
+        ],
+        [
+         261,
+         258
+        ],
+        [
+         256,
+         264
+        ]
+       ]
+      },
+      "fill": "#ec407a",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt44",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "zC",
+      "shape": "path",
+      "geo": {
+       "d": "M 246 266 Q 256 276 266 266"
+      },
+      "fill": null,
+      "stroke": "#424242",
+      "strokeWidth": 2,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt57",
+      "order": "zC",
+      "shape": "path",
+      "geo": {
+       "d": "M 246 266 Q 256 276 266 266"
+      },
+      "fill": null,
+      "stroke": "#424242",
+      "strokeWidth": 2,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt45",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "zD",
+      "shape": "line",
+      "geo": {
+       "x1": 236,
+       "y1": 262,
+       "x2": 206,
+       "y2": 256
+      },
+      "fill": null,
+      "stroke": "#424242",
+      "strokeWidth": 1.5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt57",
+      "order": "zD",
+      "shape": "line",
+      "geo": {
+       "x1": 236,
+       "y1": 262,
+       "x2": 206,
+       "y2": 256
+      },
+      "fill": null,
+      "stroke": "#424242",
+      "strokeWidth": 1.5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt46",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "zE",
+      "shape": "line",
+      "geo": {
+       "x1": 236,
+       "y1": 266,
+       "x2": 204,
+       "y2": 268
+      },
+      "fill": null,
+      "stroke": "#424242",
+      "strokeWidth": 1.5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt57",
+      "order": "zE",
+      "shape": "line",
+      "geo": {
+       "x1": 236,
+       "y1": 266,
+       "x2": 204,
+       "y2": 268
+      },
+      "fill": null,
+      "stroke": "#424242",
+      "strokeWidth": 1.5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt47",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "zF",
+      "shape": "line",
+      "geo": {
+       "x1": 236,
+       "y1": 270,
+       "x2": 208,
+       "y2": 280
+      },
+      "fill": null,
+      "stroke": "#424242",
+      "strokeWidth": 1.5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt57",
+      "order": "zF",
+      "shape": "line",
+      "geo": {
+       "x1": 236,
+       "y1": 270,
+       "x2": 208,
+       "y2": 280
+      },
+      "fill": null,
+      "stroke": "#424242",
+      "strokeWidth": 1.5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt48",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "zG",
+      "shape": "line",
+      "geo": {
+       "x1": 276,
+       "y1": 262,
+       "x2": 306,
+       "y2": 256
+      },
+      "fill": null,
+      "stroke": "#424242",
+      "strokeWidth": 1.5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt57",
+      "order": "zG",
+      "shape": "line",
+      "geo": {
+       "x1": 276,
+       "y1": 262,
+       "x2": 306,
+       "y2": 256
+      },
+      "fill": null,
+      "stroke": "#424242",
+      "strokeWidth": 1.5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt49",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "zH",
+      "shape": "line",
+      "geo": {
+       "x1": 276,
+       "y1": 266,
+       "x2": 308,
+       "y2": 268
+      },
+      "fill": null,
+      "stroke": "#424242",
+      "strokeWidth": 1.5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt57",
+      "order": "zH",
+      "shape": "line",
+      "geo": {
+       "x1": 276,
+       "y1": 266,
+       "x2": 308,
+       "y2": 268
+      },
+      "fill": null,
+      "stroke": "#424242",
+      "strokeWidth": 1.5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt50",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "zI",
+      "shape": "line",
+      "geo": {
+       "x1": 276,
+       "y1": 270,
+       "x2": 304,
+       "y2": 280
+      },
+      "fill": null,
+      "stroke": "#424242",
+      "strokeWidth": 1.5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt57",
+      "order": "zI",
+      "shape": "line",
+      "geo": {
+       "x1": 276,
+       "y1": 270,
+       "x2": 304,
+       "y2": 280
+      },
+      "fill": null,
+      "stroke": "#424242",
+      "strokeWidth": 1.5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt51",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "zJ",
+      "shape": "rect",
+      "geo": {
+       "x": 232,
+       "y": 290,
+       "w": 48,
+       "h": 8,
+       "rx": 3
+      },
+      "fill": "#e53935",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt57",
+      "order": "zJ",
+      "shape": "rect",
+      "geo": {
+       "x": 232,
+       "y": 290,
+       "w": 48,
+       "h": 8,
+       "rx": 3
+      },
+      "fill": "#e53935",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt52",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": null,
+      "order": "zK",
+      "shape": "circle",
+      "geo": {
+       "cx": 256,
+       "cy": 300,
+       "r": 6
+      },
+      "fill": "#fdd835",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt57",
+      "order": "zK",
+      "shape": "circle",
+      "geo": {
+       "cx": 256,
+       "cy": 300,
+       "r": 6
+      },
+      "fill": "#fdd835",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h5",
+   "who": "사람",
+   "kind": "op",
+   "summary": "pt55(나무, 묶음) 고침: 이름 \"나무\" 에서 \"사과나무\".",
+   "operations": [
+    {
+     "op": "part.set",
+     "input": {
+      "part": "pt55",
+      "name": "사과나무"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "pt55",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "group",
+      "name": "나무",
+      "parent": null,
+      "order": "k",
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "group",
+      "name": "사과나무",
+      "parent": null,
+      "order": "k",
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h6",
+   "who": "사람",
+   "kind": "op",
+   "summary": "node 남김(nd1) \"꽃밭\" 이름표, 영역 x 130~210 y 430~490, 80×60.",
+   "operations": [
+    {
+     "op": "node.add",
+     "input": {
+      "name": "꽃밭",
+      "use": "label",
+      "region": {
+       "x": 130,
+       "y": 430,
+       "w": 80,
+       "h": 60
+      }
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "nd1",
+     "type": "node",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "꽃밭",
+      "use": "label",
+      "at": {
+       "kind": "region",
+       "x": 130,
+       "y": 430,
+       "w": 80,
+       "h": 60
+      },
+      "note": ""
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h8",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "humanWords": [
+     {
+      "text": "나무 이름은 사과나무로 바꿨고 땅에 꽃밭을 표시해 뒀어. 그런데 고양이 머리가 몸에 비해 작아 보여. 머리를 더 크게 해줘. 목걸이에서 떨어지거나 꼬리에 닿으면 안 돼.",
+      "source": "relayed_by_ai"
+     }
+    ]
+   },
+   "summary": "node 남김(nd2) \"머리가 커질 곳\" 목표 모양, 영역 x 190~322 y 160~298, 132×138. 묶음 만듦(pt58) \"머리\": pt34, pt35, pt36, pt37, pt38, pt39, pt40, pt41, pt42, pt43, pt44, pt45, pt46, pt47, pt48, pt49, pt50, 묶음 pt57(고양이) 안.",
+   "operations": [
+    {
+     "op": "node.add",
+     "as": "$목표",
+     "input": {
+      "name": "머리가 커질 곳",
+      "use": "goal",
+      "region": {
+       "x": 190,
+       "y": 160,
+       "w": 132,
+       "h": 138
+      },
+      "note": "머리를 1.25배로 키운다. 머리 원의 아래 끝(y 296)은 목걸이에 닿은 채로 두고 위와 양옆으로 커진다. 귀 끝은 y 161 쯤, 수염 끝은 x 190 과 322 쯤이 된다. 꼬리(x 336 부터)에 닿지 않는다."
+     }
+    },
+    {
+     "op": "part.group",
+     "as": "$머리",
+     "input": {
+      "parts": [
+       "pt34",
+       "pt35",
+       "pt36",
+       "pt37",
+       "pt38",
+       "pt39",
+       "pt40",
+       "pt41",
+       "pt42",
+       "pt43",
+       "pt44",
+       "pt45",
+       "pt46",
+       "pt47",
+       "pt48",
+       "pt49",
+       "pt50"
+      ],
+      "name": "머리"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "nd2",
+     "type": "node",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "머리가 커질 곳",
+      "use": "goal",
+      "at": {
+       "kind": "region",
+       "x": 190,
+       "y": 160,
+       "w": 132,
+       "h": 138
+      },
+      "note": "머리를 1.25배로 키운다. 머리 원의 아래 끝(y 296)은 목걸이에 닿은 채로 두고 위와 양옆으로 커진다. 귀 끝은 y 161 쯤, 수염 끝은 x 190 과 322 쯤이 된다. 꼬리(x 336 부터)에 닿지 않는다."
+     }
+    },
+    {
+     "record": "pt58",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "group",
+      "name": "머리",
+      "parent": "pt57",
+      "order": "zA",
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt34",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt57",
+      "order": "z2",
+      "shape": "polygon",
+      "geo": {
+       "points": [
+        [
+         218,
+         225
+        ],
+        [
+         224,
+         188
+        ],
+        [
+         246,
+         212
+        ]
+       ]
+      },
+      "fill": "#bdbdbd",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt58",
+      "order": "z2",
+      "shape": "polygon",
+      "geo": {
+       "points": [
+        [
+         218,
+         225
+        ],
+        [
+         224,
+         188
+        ],
+        [
+         246,
+         212
+        ]
+       ]
+      },
+      "fill": "#bdbdbd",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt35",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt57",
+      "order": "z3",
+      "shape": "polygon",
+      "geo": {
+       "points": [
+        [
+         294,
+         225
+        ],
+        [
+         288,
+         188
+        ],
+        [
+         266,
+         212
+        ]
+       ]
+      },
+      "fill": "#bdbdbd",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt58",
+      "order": "z3",
+      "shape": "polygon",
+      "geo": {
+       "points": [
+        [
+         294,
+         225
+        ],
+        [
+         288,
+         188
+        ],
+        [
+         266,
+         212
+        ]
+       ]
+      },
+      "fill": "#bdbdbd",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt36",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt57",
+      "order": "z4",
+      "shape": "circle",
+      "geo": {
+       "cx": 256,
+       "cy": 250,
+       "r": 46
+      },
+      "fill": "#bdbdbd",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt58",
+      "order": "z4",
+      "shape": "circle",
+      "geo": {
+       "cx": 256,
+       "cy": 250,
+       "r": 46
+      },
+      "fill": "#bdbdbd",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt37",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt57",
+      "order": "z5",
+      "shape": "polygon",
+      "geo": {
+       "points": [
+        [
+         224,
+         218
+        ],
+        [
+         227,
+         198
+        ],
+        [
+         239,
+         212
+        ]
+       ]
+      },
+      "fill": "#f8bbd0",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt58",
+      "order": "z5",
+      "shape": "polygon",
+      "geo": {
+       "points": [
+        [
+         224,
+         218
+        ],
+        [
+         227,
+         198
+        ],
+        [
+         239,
+         212
+        ]
+       ]
+      },
+      "fill": "#f8bbd0",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt38",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt57",
+      "order": "z6",
+      "shape": "polygon",
+      "geo": {
+       "points": [
+        [
+         288,
+         218
+        ],
+        [
+         285,
+         198
+        ],
+        [
+         273,
+         212
+        ]
+       ]
+      },
+      "fill": "#f8bbd0",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt58",
+      "order": "z6",
+      "shape": "polygon",
+      "geo": {
+       "points": [
+        [
+         288,
+         218
+        ],
+        [
+         285,
+         198
+        ],
+        [
+         273,
+         212
+        ]
+       ]
+      },
+      "fill": "#f8bbd0",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt39",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt57",
+      "order": "z7",
+      "shape": "ellipse",
+      "geo": {
+       "cx": 240,
+       "cy": 245,
+       "rx": 9,
+       "ry": 11
+      },
+      "fill": "#ffffff",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt58",
+      "order": "z7",
+      "shape": "ellipse",
+      "geo": {
+       "cx": 240,
+       "cy": 245,
+       "rx": 9,
+       "ry": 11
+      },
+      "fill": "#ffffff",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt40",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt57",
+      "order": "z8",
+      "shape": "ellipse",
+      "geo": {
+       "cx": 272,
+       "cy": 245,
+       "rx": 9,
+       "ry": 11
+      },
+      "fill": "#ffffff",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt58",
+      "order": "z8",
+      "shape": "ellipse",
+      "geo": {
+       "cx": 272,
+       "cy": 245,
+       "rx": 9,
+       "ry": 11
+      },
+      "fill": "#ffffff",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt41",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt57",
+      "order": "z9",
+      "shape": "circle",
+      "geo": {
+       "cx": 241,
+       "cy": 247,
+       "r": 4
+      },
+      "fill": "#212121",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt58",
+      "order": "z9",
+      "shape": "circle",
+      "geo": {
+       "cx": 241,
+       "cy": 247,
+       "r": 4
+      },
+      "fill": "#212121",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt42",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt57",
+      "order": "zA",
+      "shape": "circle",
+      "geo": {
+       "cx": 271,
+       "cy": 247,
+       "r": 4
+      },
+      "fill": "#212121",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt58",
+      "order": "zA",
+      "shape": "circle",
+      "geo": {
+       "cx": 271,
+       "cy": 247,
+       "r": 4
+      },
+      "fill": "#212121",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt43",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt57",
+      "order": "zB",
+      "shape": "polygon",
+      "geo": {
+       "points": [
+        [
+         251,
+         258
+        ],
+        [
+         261,
+         258
+        ],
+        [
+         256,
+         264
+        ]
+       ]
+      },
+      "fill": "#ec407a",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt58",
+      "order": "zB",
+      "shape": "polygon",
+      "geo": {
+       "points": [
+        [
+         251,
+         258
+        ],
+        [
+         261,
+         258
+        ],
+        [
+         256,
+         264
+        ]
+       ]
+      },
+      "fill": "#ec407a",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt44",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt57",
+      "order": "zC",
+      "shape": "path",
+      "geo": {
+       "d": "M 246 266 Q 256 276 266 266"
+      },
+      "fill": null,
+      "stroke": "#424242",
+      "strokeWidth": 2,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt58",
+      "order": "zC",
+      "shape": "path",
+      "geo": {
+       "d": "M 246 266 Q 256 276 266 266"
+      },
+      "fill": null,
+      "stroke": "#424242",
+      "strokeWidth": 2,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt45",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt57",
+      "order": "zD",
+      "shape": "line",
+      "geo": {
+       "x1": 236,
+       "y1": 262,
+       "x2": 206,
+       "y2": 256
+      },
+      "fill": null,
+      "stroke": "#424242",
+      "strokeWidth": 1.5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt58",
+      "order": "zD",
+      "shape": "line",
+      "geo": {
+       "x1": 236,
+       "y1": 262,
+       "x2": 206,
+       "y2": 256
+      },
+      "fill": null,
+      "stroke": "#424242",
+      "strokeWidth": 1.5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt46",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt57",
+      "order": "zE",
+      "shape": "line",
+      "geo": {
+       "x1": 236,
+       "y1": 266,
+       "x2": 204,
+       "y2": 268
+      },
+      "fill": null,
+      "stroke": "#424242",
+      "strokeWidth": 1.5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt58",
+      "order": "zE",
+      "shape": "line",
+      "geo": {
+       "x1": 236,
+       "y1": 266,
+       "x2": 204,
+       "y2": 268
+      },
+      "fill": null,
+      "stroke": "#424242",
+      "strokeWidth": 1.5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt47",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt57",
+      "order": "zF",
+      "shape": "line",
+      "geo": {
+       "x1": 236,
+       "y1": 270,
+       "x2": 208,
+       "y2": 280
+      },
+      "fill": null,
+      "stroke": "#424242",
+      "strokeWidth": 1.5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt58",
+      "order": "zF",
+      "shape": "line",
+      "geo": {
+       "x1": 236,
+       "y1": 270,
+       "x2": 208,
+       "y2": 280
+      },
+      "fill": null,
+      "stroke": "#424242",
+      "strokeWidth": 1.5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt48",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt57",
+      "order": "zG",
+      "shape": "line",
+      "geo": {
+       "x1": 276,
+       "y1": 262,
+       "x2": 306,
+       "y2": 256
+      },
+      "fill": null,
+      "stroke": "#424242",
+      "strokeWidth": 1.5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt58",
+      "order": "zG",
+      "shape": "line",
+      "geo": {
+       "x1": 276,
+       "y1": 262,
+       "x2": 306,
+       "y2": 256
+      },
+      "fill": null,
+      "stroke": "#424242",
+      "strokeWidth": 1.5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt49",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt57",
+      "order": "zH",
+      "shape": "line",
+      "geo": {
+       "x1": 276,
+       "y1": 266,
+       "x2": 308,
+       "y2": 268
+      },
+      "fill": null,
+      "stroke": "#424242",
+      "strokeWidth": 1.5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt58",
+      "order": "zH",
+      "shape": "line",
+      "geo": {
+       "x1": 276,
+       "y1": 266,
+       "x2": 308,
+       "y2": 268
+      },
+      "fill": null,
+      "stroke": "#424242",
+      "strokeWidth": 1.5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt50",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt57",
+      "order": "zI",
+      "shape": "line",
+      "geo": {
+       "x1": 276,
+       "y1": 270,
+       "x2": 304,
+       "y2": 280
+      },
+      "fill": null,
+      "stroke": "#424242",
+      "strokeWidth": 1.5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt58",
+      "order": "zI",
+      "shape": "line",
+      "geo": {
+       "x1": 276,
+       "y1": 270,
+       "x2": 304,
+       "y2": 280
+      },
+      "fill": null,
+      "stroke": "#424242",
+      "strokeWidth": 1.5,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h9",
+   "who": "AI",
+   "kind": "op",
+   "summary": "pt58(머리, 묶음) 배치: 크기 1.25, 기준점 (256, 296).",
+   "operations": [
+    {
+     "op": "part.place",
+     "input": {
+      "part": "pt58",
+      "scale": 1.25,
+      "pivot": [
+       256,
+       296
+      ]
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "pt58",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "group",
+      "name": "머리",
+      "parent": "pt57",
+      "order": "zA",
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "group",
+      "name": "머리",
+      "parent": "pt57",
+      "order": "zA",
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1.25,
+        1.25
+       ],
+       "pivot": [
+        256,
+        296
+       ]
+      }
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h10",
+   "who": "AI",
+   "kind": "op",
+   "summary": "pt51(사각형) 고침: 이름 \"\" 에서 \"목걸이\", x 232 에서 226, w 48 에서 60.",
+   "operations": [
+    {
+     "op": "part.set",
+     "input": {
+      "part": "pt51",
+      "x": 226,
+      "w": 60,
+      "name": "목걸이"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "pt51",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "shape",
+      "name": "",
+      "parent": "pt57",
+      "order": "zJ",
+      "shape": "rect",
+      "geo": {
+       "x": 232,
+       "y": 290,
+       "w": 48,
+       "h": 8,
+       "rx": 3
+      },
+      "fill": "#e53935",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "shape",
+      "name": "목걸이",
+      "parent": "pt57",
+      "order": "zJ",
+      "shape": "rect",
+      "geo": {
+       "x": 226,
+       "y": 290,
+       "w": 60,
+       "h": 8,
+       "rx": 3
+      },
+      "fill": "#e53935",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h11",
+   "who": "AI",
+   "kind": "op",
+   "summary": "node 지움(nd2 \"머리가 커질 곳\").",
+   "operations": [
+    {
+     "op": "node.remove",
+     "input": {
+      "node": "nd2"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "nd2",
+     "type": "node",
+     "owner": "p1",
+     "before": {
+      "name": "머리가 커질 곳",
+      "use": "goal",
+      "at": {
+       "kind": "region",
+       "x": 190,
+       "y": 160,
+       "w": 132,
+       "h": 138
+      },
+      "note": "머리를 1.25배로 키운다. 머리 원의 아래 끝(y 296)은 목걸이에 닿은 채로 두고 위와 양옆으로 커진다. 귀 끝은 y 161 쯤, 수염 끝은 x 190 과 322 쯤이 된다. 꼬리(x 336 부터)에 닿지 않는다."
+     },
+     "after": null
+    }
+   ]
+  },
+  {
+   "revision": "h12",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "humanWords": [
+     {
+      "text": "좋아. 이제 꽃밭에 꽃을 세 송이 그려줘.",
+      "source": "relayed_by_ai"
+     }
+    ]
+   },
+   "summary": "부품 더함(pt59): 선 \"줄기\", 맨 위 층의 맨 위. 부품 더함(pt60): 원 \"꽃잎\", 맨 위 층의 맨 위. 부품 더함(pt61): 원 \"꽃술\", 맨 위 층의 맨 위. 묶음 만듦(pt62) \"꽃 1\": pt59, pt60, pt61, 맨 위 층. 부품 더함(pt63): 선 \"줄기\", 맨 위 층의 맨 위. 부품 더함(pt64): 원 \"꽃잎\", 맨 위 층의 맨 위. 부품 더함(pt65): 원 \"꽃술\", 맨 위 층의 맨 위. 묶음 만듦(pt66) \"꽃 2\": pt63, pt64, pt65, 맨 위 층. 부품 더함(pt67): 선 \"줄기\", 맨 위 층의 맨 위. 부품 더함(pt68): 원 \"꽃잎\", 맨 위 층의 맨 위. 부품 더함(pt69): 원 \"꽃술\", 맨 위 층의 맨 위. 묶음 만듦(pt70) \"꽃 3\": pt67, pt68, pt69, 맨 위 층. 묶음 만듦(pt71) \"꽃밭의 꽃\": pt62, pt66, pt70, 맨 위 층.",
+   "operations": [
+    {
+     "op": "part.add",
+     "as": "$줄기1",
+     "input": {
+      "shape": "line",
+      "x1": 148,
+      "y1": 484,
+      "x2": 148,
+      "y2": 458,
+      "stroke": "#33691e",
+      "strokeWidth": 3,
+      "name": "줄기"
+     }
+    },
+    {
+     "op": "part.add",
+     "as": "$꽃잎1",
+     "input": {
+      "shape": "circle",
+      "cx": 148,
+      "cy": 452,
+      "r": 9,
+      "fill": "#f06292",
+      "name": "꽃잎"
+     }
+    },
+    {
+     "op": "part.add",
+     "as": "$꽃술1",
+     "input": {
+      "shape": "circle",
+      "cx": 148,
+      "cy": 452,
+      "r": 3.5,
+      "fill": "#ff8f00",
+      "name": "꽃술"
+     }
+    },
+    {
+     "op": "part.group",
+     "as": "$꽃1",
+     "input": {
+      "parts": [
+       "$줄기1",
+       "$꽃잎1",
+       "$꽃술1"
+      ],
+      "name": "꽃 1"
+     }
+    },
+    {
+     "op": "part.add",
+     "as": "$줄기2",
+     "input": {
+      "shape": "line",
+      "x1": 170,
+      "y1": 484,
+      "x2": 170,
+      "y2": 458,
+      "stroke": "#33691e",
+      "strokeWidth": 3,
+      "name": "줄기"
+     }
+    },
+    {
+     "op": "part.add",
+     "as": "$꽃잎2",
+     "input": {
+      "shape": "circle",
+      "cx": 170,
+      "cy": 452,
+      "r": 9,
+      "fill": "#ffee58",
+      "name": "꽃잎"
+     }
+    },
+    {
+     "op": "part.add",
+     "as": "$꽃술2",
+     "input": {
+      "shape": "circle",
+      "cx": 170,
+      "cy": 452,
+      "r": 3.5,
+      "fill": "#ff8f00",
+      "name": "꽃술"
+     }
+    },
+    {
+     "op": "part.group",
+     "as": "$꽃2",
+     "input": {
+      "parts": [
+       "$줄기2",
+       "$꽃잎2",
+       "$꽃술2"
+      ],
+      "name": "꽃 2"
+     }
+    },
+    {
+     "op": "part.add",
+     "as": "$줄기3",
+     "input": {
+      "shape": "line",
+      "x1": 192,
+      "y1": 484,
+      "x2": 192,
+      "y2": 458,
+      "stroke": "#33691e",
+      "strokeWidth": 3,
+      "name": "줄기"
+     }
+    },
+    {
+     "op": "part.add",
+     "as": "$꽃잎3",
+     "input": {
+      "shape": "circle",
+      "cx": 192,
+      "cy": 452,
+      "r": 9,
+      "fill": "#ba68c8",
+      "name": "꽃잎"
+     }
+    },
+    {
+     "op": "part.add",
+     "as": "$꽃술3",
+     "input": {
+      "shape": "circle",
+      "cx": 192,
+      "cy": 452,
+      "r": 3.5,
+      "fill": "#ff8f00",
+      "name": "꽃술"
+     }
+    },
+    {
+     "op": "part.group",
+     "as": "$꽃3",
+     "input": {
+      "parts": [
+       "$줄기3",
+       "$꽃잎3",
+       "$꽃술3"
+      ],
+      "name": "꽃 3"
+     }
+    },
+    {
+     "op": "part.group",
+     "input": {
+      "parts": [
+       "$꽃1",
+       "$꽃2",
+       "$꽃3"
+      ],
+      "name": "꽃밭의 꽃"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "pt59",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "줄기",
+      "parent": "pt62",
+      "order": "s",
+      "shape": "line",
+      "geo": {
+       "x1": 148,
+       "y1": 484,
+       "x2": 148,
+       "y2": 458
+      },
+      "fill": null,
+      "stroke": "#33691e",
+      "strokeWidth": 3,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt60",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "꽃잎",
+      "parent": "pt62",
+      "order": "t",
+      "shape": "circle",
+      "geo": {
+       "cx": 148,
+       "cy": 452,
+       "r": 9
+      },
+      "fill": "#f06292",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt61",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "꽃술",
+      "parent": "pt62",
+      "order": "u",
+      "shape": "circle",
+      "geo": {
+       "cx": 148,
+       "cy": 452,
+       "r": 3.5
+      },
+      "fill": "#ff8f00",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt62",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "group",
+      "name": "꽃 1",
+      "parent": "pt71",
+      "order": "s",
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt63",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "줄기",
+      "parent": "pt66",
+      "order": "t",
+      "shape": "line",
+      "geo": {
+       "x1": 170,
+       "y1": 484,
+       "x2": 170,
+       "y2": 458
+      },
+      "fill": null,
+      "stroke": "#33691e",
+      "strokeWidth": 3,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt64",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "꽃잎",
+      "parent": "pt66",
+      "order": "u",
+      "shape": "circle",
+      "geo": {
+       "cx": 170,
+       "cy": 452,
+       "r": 9
+      },
+      "fill": "#ffee58",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt65",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "꽃술",
+      "parent": "pt66",
+      "order": "v",
+      "shape": "circle",
+      "geo": {
+       "cx": 170,
+       "cy": 452,
+       "r": 3.5
+      },
+      "fill": "#ff8f00",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt66",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "group",
+      "name": "꽃 2",
+      "parent": "pt71",
+      "order": "t",
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt67",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "줄기",
+      "parent": "pt70",
+      "order": "u",
+      "shape": "line",
+      "geo": {
+       "x1": 192,
+       "y1": 484,
+       "x2": 192,
+       "y2": 458
+      },
+      "fill": null,
+      "stroke": "#33691e",
+      "strokeWidth": 3,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt68",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "꽃잎",
+      "parent": "pt70",
+      "order": "v",
+      "shape": "circle",
+      "geo": {
+       "cx": 192,
+       "cy": 452,
+       "r": 9
+      },
+      "fill": "#ba68c8",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt69",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "shape",
+      "name": "꽃술",
+      "parent": "pt70",
+      "order": "w",
+      "shape": "circle",
+      "geo": {
+       "cx": 192,
+       "cy": 452,
+       "r": 3.5
+      },
+      "fill": "#ff8f00",
+      "stroke": null,
+      "strokeWidth": 1,
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt70",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "group",
+      "name": "꽃 3",
+      "parent": "pt71",
+      "order": "u",
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    },
+    {
+     "record": "pt71",
+     "type": "part",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "kind": "group",
+      "name": "꽃밭의 꽃",
+      "parent": null,
+      "order": "s",
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h13",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "selection": {
+     "kind": "concept",
+     "instance": "p1",
+     "role": "change",
+     "said": "이 꽃만 조금 더 크게 해줘",
+     "records": [
+      "pt66",
+      "pt71"
+     ]
+    }
+   },
+   "summary": "pt66(꽃 2, 묶음) 배치: 크기 1.3, 기준점 (170, 485).",
+   "operations": [
+    {
+     "op": "part.place",
+     "input": {
+      "part": "pt66",
+      "scale": 1.3,
+      "pivot": [
+       170,
+       485
+      ]
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "pt66",
+     "type": "part",
+     "owner": "p1",
+     "before": {
+      "kind": "group",
+      "name": "꽃 2",
+      "parent": "pt71",
+      "order": "t",
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1,
+        1
+       ],
+       "pivot": null
+      }
+     },
+     "after": {
+      "kind": "group",
+      "name": "꽃 2",
+      "parent": "pt71",
+      "order": "t",
+      "opacity": 1,
+      "place": {
+       "move": [
+        0,
+        0
+       ],
+       "rotate": 0,
+       "scale": [
+        1.3,
+        1.3
+       ],
+       "pivot": [
+        170,
+        485
+       ]
+      }
+     }
+    }
+   ]
+  }
+ ]
+}

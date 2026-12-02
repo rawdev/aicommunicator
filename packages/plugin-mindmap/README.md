@@ -1,0 +1,55 @@
+# Mind Map (aic.mindmap)
+
+An AIC concept screen that puts a topic in the center and spreads branches to both sides, so you see a whole line of thinking as one picture. The design and the decisions are in [docs/en/plugins/mindmap.md](../../docs/en/plugins/mindmap.md).
+
+## What it does
+
+- You or the AI write the center topic and split it into nodes below. You create, rename, move and delete nodes.
+- The position of a node is not saved. The screen places nodes by parent, order, and the side (left or right) of each first-level branch.
+- You give a branch a color. Without a color, a node follows the color of the branch above, and first-level branches get different colors by their order.
+- Two nodes on different branches can be joined with a named connecting line.
+- You attach stickers to nodes, the same way as in the Tree plugin. When you write new text for a sticker, a memo with that text is also created in the memo box, and you can also attach a memo that is already in the memo box. The picture shows only the number of memos. You read and edit the text in the side panel.
+- You select nodes or connecting lines in the picture and send them to the AI with your words. A box for the words appears at the top left of the picture as soon as you select something.
+- You save the current picture as an SVG or PNG file. Folded branches are drawn unfolded in the file. The core makes the PNG by drawing the SVG output.
+- The picture can play by itself. You record what you unfold, fold and zoom, the AI refines the recording into a playback sequence (a list of steps), and you save it as a moving SVG file without scripts to put in a slide. The movement between steps comes from the shared module `@aic/plugin-sdk/sequence`; this plugin gives it the layout and the drawing (`mmSequenceParts` in `src/layout.js`).
+- The text of the screen follows the language of the AIC screen. English is the base, and Korean shows when the host passes `language: "ko"` in `capabilities()`. The Korean text is a dictionary inside `ui/index.html`, and `src/screen.test.ts` checks that no entry is missing.
+- The AI also reads nodes and connecting lines that you selected but did not send, with `read_selection` (the host call `setPick`).
+
+## Records and operations
+
+| record | id prefix | content |
+| --- | --- | --- |
+| node | `n` | `parent`, `order`, `title`, `side`, `color` |
+| link | `ln` | `from`, `to`, `label` |
+| sticker | `st` | `memo`, `node` |
+| sequence | `sq` | `name`, `width`, `height`, `play` (the checked playback sequence) |
+| recording | `rec` | `name`, `recording` (`start` and `events`) |
+
+The operations are `node.add`, `node.update`, `node.move`, `node.remove`, `link.add`, `link.update`, `link.remove`, `sticker.add`, `sticker.attach`, `sticker.remove`, `sequence.add`, `sequence.update`, `sequence.remove`, `recording.add` and `recording.remove`.
+
+`renderOutput` makes the still SVG without a view, and the moving SVG of one playback sequence with `view: { sequence: "sq1" }`. Adding `transparent: true` to the view (or giving it alone for the still SVG) leaves out the white background. The screen saves the moving SVG only when the host declares `outputView` in `capabilities()`, and its Transparent background check box adds `transparent: true`; the choice is kept in that browser's `localStorage` only.
+
+## How to use the screen
+
+| What you want to do | How |
+| --- | --- |
+| Select | Click a node or a connecting line. Hold Ctrl or Shift and click to select more than one |
+| Node below, sibling node | Select a node, then press Tab or Enter. Or use the tool icons that appear at the top left of the picture |
+| Rename | Double-click or press F2 |
+| Move | Drag a node onto another node to move it under that node, above or below a sibling to change the order, or to the other side of the center to change the side |
+| Delete | Select, then press Delete. If the node has nodes below or connecting lines, press once more |
+| Connecting line | Select a node, click `Connect`, then click another node |
+| Sticker | Select a node, then use `+ Sticker` in the side panel (open it with the icon at the top right) |
+| Fold and unfold | The small circle next to a node, or Space. The circle of the center topic is below it. `Fold all` at the top folds everything, so only the center topic shows. `Unfold all` unfolds everything at once |
+| View | Drag empty space to move, and use the wheel to zoom |
+| Record and play | Click the red dot button at the top, unfold, fold and zoom, and click it again. Tell the AI to make it play smoothly, then use `Play` and `Save the moving SVG` in the tools of the playback sequence |
+
+## Files
+
+- `src/logic.ts`: operations, validation, the text the AI reads, selection description, SVG output.
+- `src/layout.js`: the layout calculation, and the layout and drawing given to the playback module. It is plain JavaScript without types, and the logic and the screen use the same text. `build.mjs` puts this text between `layout:begin` and `layout:end` in `ui/index.html`, and the text of `packages/plugin-sdk/src/sequence.js` between `sequence:begin` and `sequence:end`. After you change the layout or the module changes, run `node packages/plugin-mindmap/build.mjs`.
+- `ui/index.html`: the screen.
+- `docs/manual.md`: the detailed manual that people and the AI read together. `manual` in the manifest points to it.
+- `samples/book-club.json`: a sample exported with `aic export-sample` from work that was actually done. `samples` in the manifest points to it.
+- `src/logic.test.ts`, `src/sequence.test.ts`, `src/screen.test.ts`: run by `npm test`.
+- `check/core.check.mjs`: clicks through the screen with the real core and a headless browser. Run it from the repository root with `npx tsx packages/plugin-mindmap/check/core.check.mjs`.

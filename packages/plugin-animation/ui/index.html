@@ -1,0 +1,2262 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Animation</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f5f5f2; --panel: #ffffff; --text: #1f2328; --muted: #5f6771; --line: #dcdfe3; --soft: #f0f1f3;
+    --accent: #1f6a8c; --accent-text: #ffffff; --del: #a8321f; --add: #1d7a46;
+    --check-a: #ffffff; --check-b: #e4e7eb; --halo: rgba(255, 255, 255, .9);
+    --sel: #1f6a8c; --sel-fill: rgba(31, 106, 140, .14); --mark: #c25e00; --key: #4a5560; --play: #c62828;
+    --label: 170px; --pad: 9px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #191b1e; --panel: #22252a; --text: #e6e8eb; --muted: #a0a8b2; --line: #383d44; --soft: #2b2f35;
+      --accent: #7cc0dd; --accent-text: #10222b; --del: #f1a597; --add: #7bd6a0;
+      --check-a: #3a3f46; --check-b: #30343a; --halo: rgba(17, 19, 22, .88);
+      --sel: #7cc0dd; --sel-fill: rgba(124, 192, 221, .18); --mark: #ffb066; --key: #c3cad2; --play: #ff8a80;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.55 system-ui, "Malgun Gothic", sans-serif; display: flex; flex-direction: column; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  button:focus-visible, select:focus-visible, textarea:focus-visible, input:focus-visible, #stage:focus-visible, #timeline:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .btn { white-space: nowrap; background: transparent; border: 1px solid var(--line); border-radius: 5px; padding: 2px 9px; font-size: 13px; }
+  .btn:hover { background: var(--soft); }
+  .btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  .btn[disabled] { opacity: .45; cursor: default; }
+
+  /* 위쪽 줄은 아이콘 한 줄이다. 이름은 title 과 aria-label 에 두고, 늘 보일 필요가 없는 저장은 메뉴에 둔다 */
+  #bar { flex: none; position: relative; z-index: 5; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; padding: 4px 8px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  .group { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+  .cap { color: var(--muted); font-size: 12px; margin-right: 2px; }
+  .reason { color: var(--del); font-size: 12px; }
+  #bar .spacer { flex: 1; }
+  .btn.icon { width: 28px; height: 28px; padding: 0; display: inline-flex; align-items: center; justify-content: center; font-size: 15px; line-height: 1; }
+  .btn.icon svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+  .menuBox { position: relative; display: flex; }
+  .menu { position: absolute; z-index: 20; top: calc(100% + 6px); right: 0; width: max-content; min-width: 220px; max-width: calc(100vw - 16px); display: grid; gap: 8px; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0, 0, 0, .2); }
+  .menu h2 { font-size: 12px; color: var(--muted); margin: 0; font-weight: 600; }
+  .menu .group { flex-wrap: nowrap; }
+  .swatch { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; color: var(--muted); }
+  .swatch input[type=color] { width: 30px; height: 22px; padding: 0 1px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); }
+  .swatch input[disabled] { opacity: .45; }
+  .zoom { min-width: 3.6em; text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; }
+
+  /* 그림이 위, 시간 줄이 아래다. 오른쪽 칸은 숨긴 채 시작하고 위쪽 줄의 버튼으로 연다 */
+  #main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 8px; }
+  #main[data-side="open"] { grid-template-columns: minmax(0, 1fr) 320px; }
+  #work { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
+  #stageWrap { position: relative; flex: 1; min-height: 160px; display: flex; flex-direction: column; }
+  #stage { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--soft); border: 1px solid var(--line); border-radius: 8px; touch-action: none; user-select: none; -webkit-user-select: none; }
+  #stage[data-tool="point"] { cursor: crosshair; }
+  #stage[data-tool="move"] { cursor: move; }
+  #stage[data-tool="pan"] { cursor: grab; }
+  #stage.dragging { cursor: grabbing; }
+  #paper { position: absolute; left: 0; top: 0; background-color: var(--check-a); background-image: linear-gradient(45deg, var(--check-b) 25%, transparent 25%, transparent 75%, var(--check-b) 75%), linear-gradient(45deg, var(--check-b) 25%, transparent 25%, transparent 75%, var(--check-b) 75%); background-size: 16px 16px; background-position: 0 0, 8px 8px; box-shadow: 0 0 0 1px var(--line), 0 2px 10px rgba(0, 0, 0, .14); }
+  #paper > svg { display: block; width: 100%; height: 100%; overflow: hidden; }
+  #overlay { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+  .ov-name { font: 600 12px/1 system-ui, "Malgun Gothic", sans-serif; fill: var(--sel); paint-order: stroke; stroke: var(--halo); stroke-width: 3px; stroke-linejoin: round; }
+  .ov-sel { fill: var(--sel-fill); stroke: var(--sel); stroke-width: 2; }
+  .ov-sel.dim { fill: none; stroke-dasharray: 2 3; }
+  .ov-sel.area, .ov-rubber { stroke-dasharray: 5 3; }
+  .ov-rubber { fill: var(--sel-fill); stroke: var(--sel); stroke-width: 1.5; }
+  .ov-mark { fill: none; stroke: var(--sel); stroke-width: 2; }
+  .ov-path { fill: none; stroke: var(--mark); stroke-width: 1.5; stroke-dasharray: 3 4; }
+  .ov-dot { fill: var(--mark); stroke: var(--halo); stroke-width: 1; }
+  .note { color: var(--muted); font-size: 12px; margin: 0; }
+  /* 고른 것을 AI 에게 보내는 칸. 고른 것이 있을 때만 그림 칸의 위쪽에 떠서 보인다(그림 칸의 크기를 바꾸지 않으려는 것이다. 위쪽은 눈에 먼저 들어오는 곳이다) */
+  #talkBar { position: absolute; z-index: 3; left: 10px; right: 10px; top: 10px; max-width: 760px; margin: 0 auto; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; box-shadow: 0 4px 16px rgba(0, 0, 0, .2); }
+  #talkBar .state { margin: 0 0 6px; font-size: 13px; overflow-wrap: anywhere; }
+  #talkBar .state b { font-weight: 600; }
+  #talkBar .state .done { color: var(--add); font-weight: 600; }
+  #talkBar .line { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  #talkBar .line select { width: auto; flex: none; }
+  #talkBar .line input[type=text] { flex: 1; min-width: 160px; padding: 5px 8px; }
+  #talkBar .line .btn { flex: none; padding: 5px 14px; font-size: 14px; }
+
+  /* 시간 줄. 맨 위는 재생 버튼 줄, 그 아래 눈금 줄과 부품 줄이다. 이름 칸(--label)의 오른쪽이 시간이다 */
+  #timeline { flex: none; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; user-select: none; -webkit-user-select: none; touch-action: none; }
+  #tbar { display: flex; gap: 4px 10px; align-items: center; padding: 4px 8px; flex-wrap: wrap; }
+  #tbar .time { font-variant-numeric: tabular-nums; font-size: 13px; min-width: 9.5em; }
+  #tbar .spacer { flex: 1; }
+  #tlBody { position: relative; border-top: 1px solid var(--line); }
+  #tlBody[hidden] { display: none; }
+  #tlRows { max-height: 168px; overflow-y: auto; overflow-x: hidden; }
+  .trow { display: flex; height: 24px; border-top: 1px solid var(--line); }
+  .trow.ruler { height: 50px; border-top: 0; }
+  .trow.prop { background: var(--soft); }
+  .trow .lab { flex: none; width: var(--label); display: flex; align-items: center; gap: 2px; padding: 0 4px; border-right: 1px solid var(--line); overflow: hidden; white-space: nowrap; font-size: 12.5px; }
+  .trow.prop .lab { padding-left: 26px; color: var(--muted); }
+  .trow .lab .pick { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; background: none; border: 0; padding: 1px 2px; font-size: 12.5px; color: inherit; }
+  .trow.on .lab { background: var(--sel-fill); color: var(--text); font-weight: 600; }
+  .toggle { width: 18px; height: 20px; padding: 0; border: 0; background: none; color: inherit; flex: none; display: inline-flex; align-items: center; justify-content: center; }
+  .toggle::before { content: ""; width: 0; height: 0; border-top: 4.5px solid transparent; border-bottom: 4.5px solid transparent; border-left: 7px solid currentColor; transition: transform .1s; }
+  .toggle[aria-expanded="true"]::before { transform: rotate(90deg); }
+  .id { color: var(--muted); font-size: 11px; margin-left: 4px; font-weight: 400; }
+  /* 양끝(0초와 마지막)의 점이 잘리지 않게 시간이 그려지는 곳의 양옆을 조금 비운다 */
+  .lane { position: relative; flex: 1; min-width: 0; margin: 0 var(--pad); cursor: crosshair; }
+  .lane .band { position: absolute; top: 0; bottom: 0; background: var(--sel-fill); border-left: 1px solid var(--sel); border-right: 1px solid var(--sel); pointer-events: none; }
+  .tick { position: absolute; top: 0; height: 9px; border-left: 1px solid var(--muted); pointer-events: none; }
+  .tick span { position: absolute; top: 7px; left: 3px; font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  /* 이름표. 구간은 맨 아래 줄에 막대로, 한 순간은 그 위 줄에 작은 표로 둔다(같은 시각에서 시작해도 겹치지 않게) */
+  .mk { position: absolute; bottom: 2px; height: 13px; min-width: 7px; padding: 0 4px; border: 1px solid var(--mark); border-radius: 3px; background: var(--panel); color: var(--mark); font-size: 10px; line-height: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+  .mk.at { bottom: 17px; border-radius: 3px 3px 3px 0; }
+  .mk.at.end { border-radius: 3px 3px 0 3px; }
+  .mk.on { background: var(--mark); color: var(--panel); }
+  .kdot { position: absolute; top: 50%; width: 11px; height: 11px; margin: -5.5px 0 0 -5.5px; padding: 0; border: 1.5px solid var(--panel); background: var(--key); transform: rotate(45deg); cursor: pointer; }
+  .kdot.on { background: var(--sel); outline: 2px solid var(--sel); outline-offset: 1px; }
+  .kdot.hold { border-radius: 50%; }
+  /* 재생 위치. 눈금 줄의 손잡이를 끌어 옮긴다 */
+  #playLine { position: absolute; top: 0; bottom: 0; width: 0; border-left: 2px solid var(--play); left: calc(var(--label) + var(--pad) + (100% - var(--label) - 2 * var(--pad)) * var(--p, 0)); pointer-events: none; z-index: 2; }
+  #playKnob { position: absolute; top: 0; width: 15px; height: 13px; margin-left: -8.5px; background: var(--play); border: 0; border-radius: 3px 3px 8px 8px; padding: 0; left: calc(var(--label) + var(--pad) + (100% - var(--label) - 2 * var(--pad)) * var(--p, 0)); z-index: 3; cursor: ew-resize; }
+  .tlEmpty { padding: 4px 10px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); }
+
+  #side { min-height: 0; overflow: auto; }
+  aside section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; }
+  aside h2, #startView h2 { font-size: 13px; color: var(--muted); margin: 0 0 6px; font-weight: 600; }
+  aside p { margin: 4px 0; }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; font-size: 13px; margin: 0; }
+  .kv dt { color: var(--muted); }
+  .kv dd { margin: 0; overflow-wrap: anywhere; }
+  .form { display: grid; gap: 6px; margin-top: 6px; }
+  .form label > span { display: block; color: var(--muted); font-size: 12px; }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  textarea, input[type=text], input[type=number], select { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 5px; padding: 3px 6px; width: 100%; }
+  .list { list-style: none; margin: 0; padding: 0; max-height: 300px; overflow: auto; }
+  .list li { display: flex; gap: 6px; align-items: center; padding: 1px 0; border-top: 1px solid var(--line); }
+  .list li:first-child { border-top: 0; }
+  .list li.current { background: var(--sel-fill); }
+  .list .pick { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; background: none; border: 0; padding: 2px; font-size: 13px; color: inherit; }
+  .dot { width: 10px; height: 10px; border-radius: 2px; border: 1px solid var(--line); flex: none; }
+  .badge { font-size: 11px; color: var(--muted); flex: none; }
+
+  #startView { flex: 1; overflow: auto; padding: 16px; }
+  #startView .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; max-width: 980px; }
+  #startView .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; }
+  #startView .card h3 { margin: 0; font-size: 15px; }
+  #startView .card p { margin: 0; }
+  #startView .card .btn { align-self: flex-start; margin-top: auto; }
+  #startView .lead { max-width: 980px; margin: 0 0 12px; }
+
+  /* 알림은 위쪽 줄 바로 아래에 뜬다. 누르는 것은 알림을 지나간다 */
+  #toast { position: fixed; z-index: 4; left: 50%; top: 46px; transform: translateX(-50%); pointer-events: none; background: var(--text); color: var(--bg); padding: 5px 12px; border-radius: 6px; font-size: 14px; max-width: min(90vw, 640px); }
+  #toast.bad { background: var(--del); color: #fff; }
+  #error { color: var(--del); padding: 16px; }
+  [hidden] { display: none !important; }
+  @media (max-width: 900px) {
+    :root { --label: 120px; }
+    body { display: block; height: auto; }
+    #main, #main[data-side="open"] { display: block; }
+    #work { display: block; }
+    #stageWrap { display: block; min-height: 0; margin-bottom: 6px; }
+    #stage { height: 46vh; min-height: 220px; }
+    #timeline { margin-bottom: 8px; }
+    #side { overflow: visible; }
+  }
+</style>
+</head>
+<body>
+<div id="error" role="alert" hidden></div>
+<header id="bar" hidden></header>
+<div id="startView" hidden></div>
+<main id="main" hidden>
+  <div id="work">
+    <div id="stageWrap">
+      <div id="stage" tabindex="0" role="application" aria-label="Picture" data-tool="select">
+        <div id="paper"></div>
+        <svg id="overlay" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"></svg>
+      </div>
+      <div id="talkBar" role="group" aria-label="Send selection to the AI" hidden></div>
+    </div>
+    <p class="note" id="stageNote" hidden></p>
+    <section id="timeline" tabindex="0" aria-label="Timeline">
+      <div id="tbar"></div>
+      <div id="tlBody">
+        <div id="tlRuler"></div>
+        <div id="tlRows"></div>
+        <div id="playLine" aria-hidden="true"></div>
+        <button id="playKnob" type="button" aria-label="Play position" title="Play position. Drag to move it"></button>
+      </div>
+    </section>
+  </div>
+  <aside id="side" aria-label="Selection and lists" hidden></aside>
+</main>
+<div id="toast" role="status" hidden></div>
+<script>
+'use strict';
+// 애니메이션의 화면(docs/ko/plugins/animation.md 6절, 8절). 호스트와는 메시지로만 이야기한다(plugin-guide 4절).
+// 그림은 논리가 준 첫 순간의 SVG 글을 SVG 문서로 읽어 넣고, 재생 위치가 바뀔 때마다 부품 요소의 속성을 고쳐 그린다.
+// 그 순간의 값은 논리와 같은 계산(아래 motion:begin 과 motion:end 사이, src/motion.js 와 같은 글)으로 구한다.
+// 사람이 화면에서 고치는 것(옮기기, 색, 키프레임 찍기와 옮기기와 지우기, 이름 붙이기)은 모두 논리의 조작으로 바뀌어 AI 와 같은 경로로 저장된다.
+// 재생 위치, 재생 중인지, 확대와 이동, 도구, 고른 것, 시간 줄의 펼침은 화면 상태라 다시 읽어도 지킨다.
+
+// motion:begin
+const MO_PROPS = ['move', 'rotate', 'scale', 'opacity', 'fill', 'stroke'];
+const MO_EASES = ['linear', 'ease-in', 'ease-out', 'ease-in-out', 'hold'];
+// CSS 의 같은 이름과 같은 곡선이다(cubic-bezier 의 조절점). 저장한 파일의 재생과 맞추려는 것이다
+const MO_BEZIER = { 'ease-in': [0.42, 0, 1, 1], 'ease-out': [0, 0, 0.58, 1], 'ease-in-out': [0.42, 0, 0.58, 1] };
+
+/** (0,0) 에서 (1,1) 로 가는 3차 곡선에서 가로가 x 인 곳의 세로. 가로가 늘기만 하는 곡선이라 반씩 좁혀 찾는다. */
+function moBezier(x1, y1, x2, y2, x) {
+  const at = (a, b, u) => 3 * (1 - u) * (1 - u) * u * a + 3 * (1 - u) * u * u * b + u * u * u;
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 48; i += 1) {
+    const mid = (lo + hi) / 2;
+    if (at(x1, x2, mid) < x) lo = mid;
+    else hi = mid;
+  }
+  return at(y1, y2, (lo + hi) / 2);
+}
+
+/** 변하는 방식의 이름과 흐른 비율(0~1)에서 값이 변한 비율(0~1). hold 는 끝에 닿기 전까지 0 이다. */
+function moEase(name, u) {
+  if (u <= 0) return 0;
+  if (u >= 1) return 1;
+  if (name === 'hold') return 0;
+  const b = MO_BEZIER[name];
+  return b ? moBezier(b[0], b[1], b[2], b[3], u) : u;
+}
+
+/** #rgb 나 #rrggbb 를 [r, g, b] 로. 뒤의 투명도 두 자는 읽지 않는다. */
+function moRgb(c) {
+  const h = c.length === 4 ? c[1] + c[1] + c[2] + c[2] + c[3] + c[3] : c.slice(1, 7);
+  return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+}
+function moHex(rgb) {
+  return `#${rgb.map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('')}`;
+}
+
+/** 두 값 사이. e 는 변한 비율이다. 색은 빨강, 초록, 파랑을 따로 잇는다. */
+function moMix(prop, a, b, e) {
+  if (e <= 0) return a;
+  if (e >= 1) return b;
+  if (prop === 'move' || prop === 'scale') return [a[0] + (b[0] - a[0]) * e, a[1] + (b[1] - a[1]) * e];
+  if (prop === 'fill' || prop === 'stroke') {
+    const x = moRgb(a);
+    const y = moRgb(b);
+    return moHex([x[0] + (y[0] - x[0]) * e, x[1] + (y[1] - x[1]) * e, x[2] + (y[2] - x[2]) * e]);
+  }
+  return a + (b - a) * e;
+}
+
+/**
+ * 한 속성의 키프레임(시각 차례)에서 t 초의 값. 첫 키프레임 앞은 첫 값, 마지막 뒤는 마지막 값, 사이는 앞 키프레임의 ease 로 변한다.
+ * 키프레임이 없으면 undefined 다.
+ */
+function moValueAt(prop, keys, t) {
+  if (!keys || keys.length === 0) return undefined;
+  if (t <= keys[0].t) return keys[0].value;
+  const last = keys[keys.length - 1];
+  if (t >= last.t) return last.value;
+  let i = 0;
+  while (i + 1 < keys.length && keys[i + 1].t <= t) i += 1;
+  const a = keys[i];
+  const b = keys[i + 1];
+  return moMix(prop, a.value, b.value, moEase(a.ease, (t - a.t) / (b.t - a.t)));
+}
+
+/**
+ * 부품의 t 초의 상태. part 는 { place, opacity, fill, stroke } 이고(묶음에는 색이 없다) tracks 는 속성 이름에서 키프레임 목록으로다.
+ * 키프레임이 없는 속성은 부품에 적힌 값이다.
+ */
+function moStateAt(part, tracks, t) {
+  const pick = (prop, base) => {
+    const v = tracks ? moValueAt(prop, tracks[prop], t) : undefined;
+    return v === undefined ? base : v;
+  };
+  return {
+    move: pick('move', part.place.move),
+    rotate: pick('rotate', part.place.rotate),
+    scale: pick('scale', part.place.scale),
+    pivot: part.place.pivot,
+    opacity: pick('opacity', part.opacity),
+    fill: pick('fill', part.fill === undefined ? null : part.fill),
+    stroke: pick('stroke', part.stroke === undefined ? null : part.stroke),
+  };
+}
+
+/** 상태의 배치를 행렬 [a, b, c, d, e, f] 로. 옮김(기준점으로 옮김(돌림(크기(기준점을 원점으로 옮김(점))))) 이다. */
+function moMatrix(st) {
+  const p = st.pivot || [0, 0];
+  const r = (st.rotate * Math.PI) / 180;
+  const cos = Math.cos(r);
+  const sin = Math.sin(r);
+  const a = cos * st.scale[0];
+  const b = sin * st.scale[0];
+  const c = -sin * st.scale[1];
+  const d = cos * st.scale[1];
+  return [a, b, c, d, p[0] + st.move[0] - (a * p[0] + c * p[1]), p[1] + st.move[1] - (b * p[0] + d * p[1])];
+}
+
+function moMul(m, k) {
+  return [m[0] * k[0] + m[2] * k[1], m[1] * k[0] + m[3] * k[1], m[0] * k[2] + m[2] * k[3], m[1] * k[2] + m[3] * k[3], m[0] * k[4] + m[2] * k[5] + m[4], m[1] * k[4] + m[3] * k[5] + m[5]];
+}
+// motion:end
+
+const SELECTION_FORMAT = 'aic.animation/selection-1';
+const SVG_NS = 'http://www.w3.org/2000/svg';
+// AI 에게 보내는 선택 내용의 labels 에 쓰는 낱말이다. 화면의 언어와 상관없이 늘 영어다(화면에 보이는 낱말은 아래 shapeWord, propWord)
+const SHAPE_WORD = { rect: 'rectangle', circle: 'circle', ellipse: 'ellipse', line: 'line', polygon: 'polygon', path: 'path' };
+const PROP_WORD = { move: 'position', rotate: 'rotation', scale: 'size', opacity: 'opacity', fill: 'fill color', stroke: 'stroke color' };
+const TOOLS = ['select', 'point', 'move', 'pan'];
+
+// ---- 화면의 언어 ----
+// 화면 글은 영어가 원문이다. 호스트가 capabilities 의 language 로 'ko' 를 주면 아래 KO 사전의 한국어를 보인다(plugin-guide 4.4절).
+// 언어는 처음 그리기 전에 한 번 정하고(start), 사람이 언어를 바꾸면 호스트가 화면을 다시 연다. AI 에게 보내는 글(payloadOf 의 labels,
+// canvas.start 의 reason)과 논리나 호스트가 준 글(summary, 오류, 샘플의 about)은 바꾸지 않는다. 화면은 다른 파일을 읽지 못해 사전을 여기 둔다.
+// t() 의 첫 인자는 늘 글자 그대로의 문자열이다. src/lang.test.ts 가 쓰인 열쇠와 사전이 맞는지 본다.
+let lang = 'en';
+const KO = {
+  // 낱말
+  'rectangle': '사각형',
+  'circle': '원',
+  'ellipse': '타원',
+  'line': '선',
+  'polygon': '다각형',
+  'path': '곡선',
+  'group': '묶음',
+  'position': '옮김',
+  'rotation': '돌림',
+  'size': '크기',
+  'opacity': '불투명도',
+  'fill color': '채움 색',
+  'stroke color': '선 색',
+  'steady': '일정하게',
+  'slow start': '천천히 시작',
+  'slow stop': '천천히 멈춤',
+  'slow start and slow stop': '천천히 시작하고 천천히 멈춤',
+  'stays, then jumps': '그대로 있다가 한 번에 바뀜',
+  'none': '없음',
+  '{n}s': '{n}초',
+  '{n}°': '{n}도',
+  'x {x} y {y}': '가로 {x} 세로 {y}',
+  '1 part': '부품 1개',
+  '{n} parts': '부품 {n}개',
+  '1 keyframe': '키프레임 1개',
+  '{n} keyframes': '키프레임 {n}개',
+  '1 mark': '이름표 1개',
+  '{n} marks': '이름표 {n}개',
+  'loops': '되풀이함',
+  'plays once': '한 번만 재생',
+  // 도구와 쓰는 법
+  'Select': '고르기',
+  'Point': '가리키기',
+  'Move parts': '부품 옮기기',
+  'Pan': '화면 이동',
+  'Click a part to select it. Click the same spot again to go inside the group. Hold Shift and click to add or remove. Drag over an empty area to point at that area.': '부품을 누르면 고릅니다. 같은 곳을 다시 누르면 묶음 안쪽으로 들어가고, Shift 를 누른 채 누르면 더하거나 뺍니다. 빈 곳을 끌면 그 영역을 가리킵니다.',
+  'Points at one spot in the picture. Use it to say where something should go, as in "here at 2 seconds".': '그림의 한 점을 가리킵니다. "2초에 여기까지" 처럼 갈 곳을 말할 때 씁니다.',
+  'Drag parts to move them. If a part has position keyframes, the keyframe at the current moment changes. If not, the position of the part itself changes.': '부품을 끌어 옮깁니다. 옮김에 키프레임이 있는 부품은 지금 순간의 키프레임이 바뀌고, 없는 부품은 부품의 위치가 바뀝니다.',
+  'Drag the picture to move the view. Use the wheel to zoom.': '그림을 끌어 보는 곳을 옮깁니다. 휠로 확대합니다.',
+  'You cannot move anything on a view-only screen.': '보기만 하는 화면에서는 옮길 수 없습니다.',
+  'Timeline: click the ruler to select that moment, or drag to select a time range. Drag across part rows or property rows to select that range of those parts or properties as well. Dots are keyframes: click to select them and drag to move them. Space plays and pauses, the left and right arrows step one notch, Delete removes the selected keyframes, and Esc clears the selection.': '시간 줄: 눈금 줄을 누르면 그 순간을, 끌면 구간을 고릅니다. 부품 줄이나 속성 줄 위를 끌면 그 부품이나 속성의 그 구간을 함께 고릅니다. 점은 키프레임이고, 누르면 고르고 끌면 옮깁니다. Space 는 재생과 멈춤, 왼쪽과 오른쪽 화살표는 한 칸씩 옮기기, Delete 는 고른 키프레임 지우기, Esc 는 고른 것 풀기입니다.',
+  'Selecting is enough: when you talk in the chat, the AI reads what you selected. To tell a waiting AI right away, select and press [Send to AI].': '고르기만 해도 대화창에서 말하면 AI 가 읽습니다. 기다리는 AI 에게 바로 알리려면 고른 뒤 [AI 에게 보내기] 를 누릅니다.',
+  'Selecting alone does not tell the AI. Select, then press [Send to AI].': '고르기만 해서는 AI 가 알지 못합니다. 고른 뒤 [AI 에게 보내기] 를 누릅니다.',
+  'This screen cannot send your selection to the AI.': '이 화면에서는 고른 것을 AI 에게 보내지 못합니다.',
+  // 고정 글(본문의 aria-label 과 title)
+  'Picture': '그림',
+  'Send selection to the AI': '고른 것을 AI 에게 보내기',
+  'Timeline': '시간 줄',
+  'Play position': '재생 위치',
+  'Play position. Drag to move it': '재생 위치. 끌어 옮깁니다',
+  'Selection and lists': '고른 것과 목록',
+  // 알림과 오류
+  'Could not read the picture': '그림을 읽지 못했습니다',
+  'Could not read the work': '작업을 읽지 못했습니다',
+  'What you selected was deleted, so the selection is cleared': '고른 것이 지워져 고른 것을 풀었습니다',
+  'Deleted items were taken out of your selection': '고른 것 가운데 지워진 것을 뺐습니다',
+  'The previous operation is still being sent': '앞의 조작을 보내는 중입니다',
+  'This screen is view-only, so you cannot make changes': '보기만 하는 화면이라 고칠 수 없습니다',
+  'The operation was rejected': '조작이 거절되었습니다',
+  'Could not work out how far to move this part, because of the scale of the group around it': '이 부품은 감싼 묶음의 크기 때문에 옮길 거리를 계산하지 못했습니다',
+  'Select the parts to stamp keyframes on first': '키프레임을 찍을 부품을 먼저 고릅니다',
+  'Write the time as a number of seconds': '시각은 초를 숫자로 적습니다',
+  'Write the position value as "x, y"': '옮김의 값은 "x, y" 로 적습니다',
+  'Write the size value as one number or as "x, y"': '크기의 값은 숫자 하나나 "x, y" 로 적습니다',
+  'Write the value as one number': '값은 숫자 하나로 적습니다',
+  'Nothing changed': '바뀐 것이 없습니다',
+  'Type a name for this time first': '남길 이름을 먼저 적습니다',
+  'Type a name first': '붙일 이름을 먼저 적습니다',
+  'Write the length in seconds, from {min} to {max}': '길이는 {min} 에서 {max} 사이의 초로 적습니다',
+  'Write the width and height as whole numbers from 1 to {max}': '너비와 높이는 1 에서 {max} 사이의 정수로 적습니다',
+  'Could not send the selection': '선택을 보내지 못했습니다',
+  'Sent the earlier selection as {id}. What you selected since then is not sent yet': '앞의 선택을 보냈습니다({id}). 그 뒤에 고른 것은 아직 보내지 않았습니다',
+  'Sent selection {id} and your words to the AI': 'AI 에게 고른 것과 할 말을 보냈습니다({id})',
+  'Sent selection {id} to the AI without words': 'AI 에게 할 말 없이 고른 것만 보냈습니다({id})',
+  'Saved: {name}': '저장했습니다: {name}',
+  'Saved: {name} ({w}×{h})': '저장했습니다: {name} ({w}×{h})',
+  'Could not save': '저장하지 못했습니다',
+  // 위쪽 줄
+  '{name} menu': '{name} 메뉴',
+  'Tools': '도구',
+  'Pick fill color': '채움 색 고르기',
+  'Pick stroke color': '선 색 고르기',
+  'Colors': '색',
+  'Fill': '채움',
+  'Stroke': '선',
+  'Zoom': '확대와 축소',
+  'Zoom out': '축소',
+  'Zoom in': '확대',
+  'Fit to screen': '화면에 맞춤',
+  'Picture size and length': '그림 크기와 길이',
+  'Picture {w}×{h}, length {length}, {loop}. {parts}, {keys}, {marks}': '그림 {w}×{h}, 길이 {length}, {loop}. {parts}, {keys}, {marks}',
+  'This screen is view-only. The editing buttons are off, but you can still play and select': '보기만 하는 화면입니다. 고치는 버튼은 꺼져 있고 재생과 고르기는 됩니다',
+  'View only': '보기만',
+  'Save': '저장',
+  'Save as moving SVG': '움직이는 SVG 로 저장',
+  'Saves one self-animating SVG file. It plays as is in browsers and web pages': '스스로 움직이는 SVG 파일 하나로 저장합니다. 브라우저와 웹 페이지에서 그대로 재생됩니다',
+  'Save as HTML': 'HTML 로 저장',
+  'Saves an HTML file with the moving picture in the center': '움직이는 그림을 가운데에 놓은 HTML 파일로 저장합니다',
+  'Saving is not available on this screen': '이 화면에서는 저장하지 못합니다',
+  'PNG size': 'PNG 크기',
+  'Save as PNG': 'PNG 로 저장',
+  'Save first moment as PNG': '첫 순간을 PNG 로 저장',
+  'Saves the picture at 0 seconds as a PNG file of the selected size. Empty areas are transparent': '0초의 그림을 고른 크기의 PNG 파일로 저장합니다. 빈 곳은 투명합니다',
+  '{w}×{h} (original size)': '{w}×{h} (원래 크기)',
+  '{w}×{h} ({k}x)': '{w}×{h} ({k}배)',
+  'long side {n}': '긴 변 {n}',
+  'How to use': '쓰는 법',
+  'Show timeline rows': '시간 줄의 줄 보기',
+  // 재생 줄과 시간 줄
+  'Play': '재생',
+  'Pause': '멈춤',
+  'Play (Space)': '재생(Space)',
+  'Pause (Space)': '멈춤(Space)',
+  'Go to start': '처음으로',
+  'Play position and length': '재생 위치와 길이',
+  '{now} / {length}s': '{now} / {length}초',
+  'Loop': '되풀이',
+  'Once': '한 번만',
+  'Stamp keyframe': '키프레임 찍기',
+  'Stamp keyframe: writes the values of the selected parts at the current moment ({at}) as keyframes': '키프레임 찍기: 고른 부품의 지금 순간({at})의 값을 키프레임으로 적습니다',
+  'Stamp keyframe: select a part first': '키프레임 찍기: 부품을 먼저 고릅니다',
+  'Delete selected keyframes': '고른 키프레임 지우기',
+  'Delete 1 selected keyframe (Delete)': '고른 키프레임 1개 지우기(Delete)',
+  'Delete {n} selected keyframes (Delete)': '고른 키프레임 {n}개 지우기(Delete)',
+  'Select the keyframes to delete first': '지울 키프레임을 먼저 고릅니다',
+  '1 keyframe selected': '키프레임 1개 고름',
+  '{n} keyframes selected': '키프레임 {n}개 고름',
+  'Mark {name} ({id}): {time}': '이름표 {name} ({id}): {time}',
+  'Ruler. Click to select a moment, or drag to select a time range': '눈금 줄. 누르면 그 순간을, 끌면 구간을 고릅니다',
+  'Moment {at}': '고른 순간 {at}',
+  'Range {from}~{to}': '고른 구간 {from}~{to}',
+  'Time (s)': '시간(초)',
+  'Keyframe {ids}': '키프레임 {ids}',
+  '{prop} of {part}. Click to select this property': '{part} 의 {prop}. 누르면 이 속성을 고릅니다',
+  'Collapse property rows of {part}': '{part} 의 속성 줄 접기',
+  'Expand property rows of {part}': '{part} 의 속성 줄 펼치기',
+  '{part}. Click to select this part': '{part}. 누르면 이 부품을 고릅니다',
+  'No keyframes yet. Select a part and press [Stamp keyframe], or tell the AI how it should move.': '키프레임이 아직 없습니다. 부품을 고르고 [키프레임 찍기] 를 누르거나 AI 에게 움직임을 말합니다.',
+  'No parts yet. Tell the AI what to draw.': '부품이 아직 없습니다. AI 에게 그릴 것을 말합니다.',
+  // 고른 것과 보내는 칸
+  '{props} of {part}': '{part} 의 {props}',
+  '{names} and {n} more': '{names} 외 {n}개',
+  'keyframe {id} ({label})': '키프레임 {id} ({label})',
+  'point ({x}, {y})': '점 ({x}, {y})',
+  'area {box}': '영역 {box}',
+  'the moment at {at}': '{at}의 한 순간',
+  'Selected:': '고른 것:',
+  '(playing)': '(재생 중)',
+  'sent ({id})': '보냄({id})',
+  'What to say about this selection': '이 선택에 대해 할 말',
+  'What to say about this selection (optional)': '이 선택에 대해 할 말(비워도 됩니다)',
+  'Send to AI': 'AI 에게 보내기',
+  'Clear selection': '고른 것 풀기',
+  'Clear selection (Esc)': '고른 것 풀기(Esc)',
+  // 오른쪽 칸
+  'Nothing selected. You are looking at {at}.': '고른 것이 없습니다. 보고 있는 순간은 {at}입니다.',
+  'Selection': '고른 것',
+  'Part': '부품',
+  'Area at {at}': '{at}의 영역',
+  'Keyframe': '키프레임',
+  'Value': '값',
+  'To next': '다음까지',
+  'Edit keyframe': '키프레임 고치기',
+  'Edit keyframe {id}': '키프레임 {id} 고치기',
+  'How it changes until the next keyframe': '다음 키프레임까지 변하는 방식',
+  'Keyframe time': '키프레임의 시각',
+  'Value ({prop})': '{prop}의 값',
+  'Keyframe value': '키프레임의 값',
+  'Until the next keyframe': '다음 키프레임까지',
+  'Apply': '고치기',
+  'Name this time': '시간에 이름 붙이기',
+  'Name the moment at {at}': '{at}의 순간에 이름 붙이기',
+  'Name the range {from}~{to}': '{from}~{to}의 구간에 이름 붙이기',
+  'Mark name': '이름표의 이름',
+  'e.g. highest point': '예: 가장 높은 곳',
+  'Add mark': '이름표 남기기',
+  'Part name': '부품 이름',
+  'Name of part {id}': '부품 {id}의 이름',
+  'Name of the part': '부품의 이름',
+  'Set name': '이름 붙이기',
+  'Size': '크기',
+  'Started from': '시작',
+  'Sample {title}': '샘플 {title}',
+  'Empty picture': '빈 그림',
+  'Length {length}, {loop}': '길이 {length}, {loop}',
+  'Length (s)': '길이(초)',
+  'Picture length': '그림의 길이',
+  'Loop from the start when it ends': '끝나면 처음부터 되풀이',
+  'Change length and loop': '길이와 되풀이 바꾸기',
+  'Part list': '부품 목록',
+  'Only the top {n} are shown.': '위에서 {n}개만 보입니다.',
+  'Mark list': '이름표 목록',
+  'Delete': '지우기',
+  'Delete mark {name}': '이름표 {name} 지우기',
+  'Select a moment or a range on the timeline and give it a name to keep it here.': '시간 줄에서 순간이나 구간을 고르고 이름을 붙이면 여기에 남습니다.',
+  // 시작 화면
+  'Start with this sample': '이 샘플로 시작',
+  'Set the width and height (whole numbers from 1 to {max}) and the length of the motion in seconds, then start. Tell the AI what to draw and how it should move.': '너비와 높이(1 에서 {max} 까지의 정수)와 움직임의 길이(초)를 정하고 시작합니다. 그릴 것과 움직임은 AI 에게 말합니다.',
+  'Width': '너비',
+  'Height': '높이',
+  'Start with an empty picture': '빈 그림으로 시작',
+  'Start an animation': '애니메이션 시작하기',
+  'This screen adds motion to small SVG pictures. Start from a built-in sample or an empty picture. You can also tell the AI what picture and motion to make.': '작은 SVG 그림에 움직임을 넣는 화면입니다. 내장 샘플이나 빈 그림에서 시작합니다. AI 에게 어떤 그림과 움직임을 만들지 말해도 됩니다.',
+};
+const langMissing = new Set(); // 한국어 화면에서 사전에 없어 영어로 보인 글. 한 번만 알린다
+
+/**
+ * 사람이 읽는 화면 글. text 는 영어 원문이고 vars 의 값이 {이름} 자리에 들어간다. 한국어 화면은 사전의 글을 쓰되 없으면 원문을 쓰고
+ * 콘솔에 한 번 알린다. 값 안의 {이름} 은 다시 채우지 않는다.
+ */
+function t(text, vars) {
+  let out = text;
+  if (lang === 'ko') {
+    if (Object.prototype.hasOwnProperty.call(KO, text)) out = KO[text];
+    else if (!langMissing.has(text)) {
+      langMissing.add(text);
+      console.warn(`aic.animation: no Korean text for "${text}"`);
+    }
+  }
+  if (!vars) return out;
+  return out.replace(/\{(\w+)\}/g, (whole, name) => (Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : whole));
+}
+// ---- 화면의 언어 끝 ----
+
+// 화면에 보이는 낱말. 같은 뜻의 영어 낱말을 AI 에게 보낼 때는 위의 SHAPE_WORD, PROP_WORD 를 쓴다
+const shapeWord = (s) => ({ rect: t('rectangle'), circle: t('circle'), ellipse: t('ellipse'), line: t('line'), polygon: t('polygon'), path: t('path') })[s];
+const propWord = (p) => ({ move: t('position'), rotate: t('rotation'), scale: t('size'), opacity: t('opacity'), fill: t('fill color'), stroke: t('stroke color') })[p];
+const easeWord = (e) => ({ linear: t('steady'), 'ease-in': t('slow start'), 'ease-out': t('slow stop'), 'ease-in-out': t('slow start and slow stop'), hold: t('stays, then jumps') })[e];
+const toolName = (k) => ({ select: t('Select'), point: t('Point'), move: t('Move parts'), pan: t('Pan') })[k];
+const toolHelp = (k) => ({
+  select: t('Click a part to select it. Click the same spot again to go inside the group. Hold Shift and click to add or remove. Drag over an empty area to point at that area.'),
+  point: t('Points at one spot in the picture. Use it to say where something should go, as in "here at 2 seconds".'),
+  move: t('Drag parts to move them. If a part has position keyframes, the keyframe at the current moment changes. If not, the position of the part itself changes.'),
+  pan: t('Drag the picture to move the view. Use the wheel to zoom.'),
+})[k];
+const timelineHelp = () => t('Timeline: click the ruler to select that moment, or drag to select a time range. Drag across part rows or property rows to select that range of those parts or properties as well. Dots are keyframes: click to select them and drag to move them. Space plays and pauses, the left and right arrows step one notch, Delete removes the selected keyframes, and Esc clears the selection.');
+// 수와 낱말. 하나일 때와 여럿일 때를 따로 적는다
+const partsText = (n) => (n === 1 ? t('1 part') : t('{n} parts', { n }));
+const keyframesText = (n) => (n === 1 ? t('1 keyframe') : t('{n} keyframes', { n }));
+const marksText = (n) => (n === 1 ? t('1 mark') : t('{n} marks', { n }));
+const loopText = (loop) => (loop ? t('loops') : t('plays once'));
+// 그림을 그릴 때 남기는 태그. 논리는 이것만 만들지만 넣기 전에 한 번 더 거른다
+const DRAW_TAGS = new Set(['svg', 'g', 'rect', 'circle', 'ellipse', 'line', 'polygon', 'path']);
+const MAX_RECORDS = 200;       // 코어가 받는 선택의 record 수 한도
+const MAX_TALK_NAMES = 3;
+const MAX_SEL_NAMES = 8;
+const MAX_ROWS = 300;          // 오른쪽 칸의 부품 목록에 그리는 줄 수
+const ZOOM_MIN = 0.02;
+const ZOOM_MAX = 64;
+const DRAG_PX = 4;             // 이만큼 움직여야 누르기가 아니라 끌기다
+const PNG_MIN = 16;
+const PNG_MAX = 4096;
+const TALK_ZONE = 100;         // 떠 있는 보내는 칸이 그림 칸의 위에서 가리는 높이(화면 픽셀)
+const PICK_PX = 4;
+const SNAP = 0.05;             // 시간 줄에서 끌 때 맞추는 간격(초). Alt 를 누르면 천분의 일 초까지 그대로다
+const PATH_STEPS = 48;         // 움직임이 지나는 곳을 그릴 때 찍는 점의 수
+
+const errorEl = document.getElementById('error');
+const toastEl = document.getElementById('toast');
+const barEl = document.getElementById('bar');
+const startEl = document.getElementById('startView');
+const mainEl = document.getElementById('main');
+const stage = document.getElementById('stage');
+const paper = document.getElementById('paper');
+const overlay = document.getElementById('overlay');
+const stageNote = document.getElementById('stageNote');
+const sideEl = document.getElementById('side');
+const talkEl = document.getElementById('talkBar');
+const timelineEl = document.getElementById('timeline');
+const tbarEl = document.getElementById('tbar');
+const tlBody = document.getElementById('tlBody');
+const tlRuler = document.getElementById('tlRuler');
+const tlRows = document.getElementById('tlRows');
+const playKnob = document.getElementById('playKnob');
+
+let nextId = 1;
+const waiting = new Map();
+let concept = null;           // 호스트의 읽기 응답. body 는 다른 참여자의 변경까지 얹은 project 의 json 이다
+let data = null;              // concept.body. 그림 전체, 키프레임 전부, 이름표 전부
+let caps = { edit: true };    // capabilities()
+let partById = new Map();
+let keyById = new Map();
+let tracksOf = new Map();     // 부품 id 에서 { 속성: 키프레임 목록(시각 차례) } 로
+let markById = new Map();
+let drawnSvg = null;          // 지금 넣어 둔 SVG 글. 같으면 다시 넣지 않는다
+let drawnBase = null;         // 지금 그린 revision
+let svgRoot = null;
+let elById = new Map();       // 부품 id 에서 그린 요소로
+let tool = 'select';
+// 재생 위치(초)와 재생 중인지. 화면 상태이고 저장하지 않는다
+let now = 0;
+let playing = false;
+let lastTick = null;
+const view = { zoom: 1, x: 0, y: 0, auto: true, canvasKey: null };
+// 지금 고른 것. 없으면 null 이다. 네 가지를 겹쳐 쓴다(animation.md 6절).
+// - targets: [{ part, props }]. props 가 null 이면 부품 전체, 목록이면 그 속성만이다. hit 는 그림에서 누른 가장 안쪽 도형이다
+// - time: { from, to }(둘이 같으면 한 순간). mark 는 이름표를 눌러 골랐을 때 그 이름표의 id 다
+// - keys: 하나씩 고른 키프레임 id
+// - point, area: 그림 위의 위치(그림 단위)
+// shared 는 대화로 보낸 선택 { id, role, said } 다. 무엇이든 다시 고르면 지워진다
+let sel = null;
+let selGen = 0;
+let pickSent = null;          // 코어에 알려 둔 고르기만 한 것(setPick)의 내용
+let pngChoice = null;
+let talk = { said: '' };
+let nameDraft = { mark: '', part: '', partKey: null };
+let keyDraft = { key: null, at: '', value: '', ease: '' };
+let canvasDraft = { key: null, duration: '', loop: true };
+let startDraft = { width: '64', height: '64', duration: '2' };
+const expanded = new Set();   // 시간 줄에서 속성 줄을 펼친 부품
+let drag = null;              // 그림에서 누르고 있는 동안의 끌기
+let tdrag = null;             // 시간 줄에서 누르고 있는 동안의 끌기
+let pendingRefresh = false;
+let committing = false;
+let sideOpen = false;
+let helpOn = false;
+let timelineOpen = true;      // 재생 위치와 키프레임은 한눈에 보여야 해서 보인 채 시작한다
+let openMenu = null;
+let started = false;          // 처음 그리기(start)가 위쪽 줄과 재생 줄을 만들었는지
+
+function call(method, params) {
+  return new Promise((resolve, reject) => {
+    const id = nextId++;
+    waiting.set(id, { resolve, reject });
+    parent.postMessage({ aic: 1, id, method, params }, '*');
+  });
+}
+
+window.addEventListener('message', (e) => {
+  if (e.source !== parent) return;
+  const d = e.data;
+  if (typeof d !== 'object' || d === null || d.aic !== 1) return;
+  if (d.event === 'change') {
+    // 처음 그리기(start)가 아직 위쪽 줄을 만들지 않았으면 읽지 않는다. start 가 끝에 읽는다
+    if (!started) return;
+    // 끄는 중에는 다시 그리지 않고 끝난 뒤 읽는다(plugin-guide 4.7절)
+    if (drag || tdrag) pendingRefresh = true;
+    else refresh();
+    return;
+  }
+  if (d.event) return;
+  const w = waiting.get(d.id);
+  if (!w) return;
+  waiting.delete(d.id);
+  if (d.error) w.reject(new Error(d.error));
+  else w.resolve(d.result);
+});
+
+// ---- 계산 ----
+
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const r3 = (v) => Math.round(v * 1000) / 1000 || 0;
+const r4 = (v) => Math.round(v * 10000) / 10000 || 0;
+const num = (v) => String(Math.round(v * 100) / 100 || 0);
+// 초. sec 는 AI 에게 보내는 글에, secText 는 화면에 쓴다
+const sec = (t) => `${String(r3(t))}s`;
+const secText = (v) => t('{n}s', { n: String(r3(v)) });
+const duration = () => data?.canvas?.duration ?? 0;
+const boxText = (b) => (b ? `${num(b.x)}, ${num(b.y)} / ${num(b.w)}×${num(b.h)}` : t('none'));
+
+function valueText(prop, v) {
+  if (prop === 'move') return `(${num(v[0])}, ${num(v[1])})`;
+  if (prop === 'rotate') return t('{n}°', { n: num(v) });
+  if (prop === 'scale') return v[0] === v[1] ? String(r4(v[0])) : t('x {x} y {y}', { x: r4(v[0]), y: r4(v[1]) });
+  if (prop === 'opacity') return String(r3(v));
+  return String(v);
+}
+/** 계산한 값을 저장할 때의 자릿수로. key.set 에 보낼 값이다. */
+function roundValue(prop, v) {
+  if (prop === 'move') return [r3(v[0]), r3(v[1])];
+  if (prop === 'scale') return [r4(v[0]), r4(v[1])];
+  if (prop === 'rotate' || prop === 'opacity') return r3(v);
+  return v;
+}
+
+/** 부품의 t 초의 상태(논리의 stateAt 과 같은 계산). */
+function stateOf(id, t) {
+  const p = partById.get(id);
+  return moStateAt({ place: p.place, opacity: p.opacity, fill: p.fill ?? null, stroke: p.stroke ?? null }, tracksOf.get(id), t);
+}
+// 한 순간의 행렬은 여러 번 쓰이므로 그 순간 동안 적어 둔다
+let worldMemo = { t: null, map: new Map() };
+/** 부품의 t 초의 그림 전체에서의 행렬. 감싼 묶음들의 그 순간의 배치를 모두 곱한 것이다. */
+function worldAt(id, t) {
+  if (worldMemo.t !== t) worldMemo = { t, map: new Map() };
+  const hit = worldMemo.map.get(id);
+  if (hit) return hit;
+  const p = partById.get(id);
+  const own = moMatrix(stateOf(id, t));
+  const m = p.parent && partById.has(p.parent) ? moMul(worldAt(p.parent, t), own) : own;
+  worldMemo.map.set(id, m);
+  return m;
+}
+const applyM = (m, x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
+function unionBox(a, b) {
+  if (!a) return b;
+  if (!b) return a;
+  const x = Math.min(a.x, b.x);
+  const y = Math.min(a.y, b.y);
+  return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y };
+}
+/** 부품이 t 초에 그림에서 차지하는 영역. 도형은 자기 영역의 네 귀퉁이를 그 순간의 행렬로 옮겨 구하고, 묶음은 안의 부품을 모은다. */
+function boxAt(id, t) {
+  const p = partById.get(id);
+  if (!p) return null;
+  if (p.kind === 'group') return (p.children ?? []).reduce((u, k) => unionBox(u, boxAt(k, t)), null);
+  if (!p.local) return null;
+  const m = worldAt(id, t);
+  const b = p.local;
+  const pts = [applyM(m, b.x, b.y), applyM(m, b.x + b.w, b.y), applyM(m, b.x + b.w, b.y + b.h), applyM(m, b.x, b.y + b.h)];
+  const xs = pts.map((q) => q[0]);
+  const ys = pts.map((q) => q[1]);
+  const x = Math.min(...xs);
+  const y = Math.min(...ys);
+  return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
+}
+/** 자기나 감싼 묶음에 옮김, 돌림, 크기의 키프레임이 있어 그림에서 움직이는 부품인지. */
+function movesInPicture(id) {
+  for (let p = partById.get(id); p; p = p.parent ? partById.get(p.parent) : null) {
+    const tr = tracksOf.get(p.id);
+    if (tr && (tr.move || tr.rotate || tr.scale)) return true;
+  }
+  return false;
+}
+/** 감싼 묶음의 그 순간의 행렬에서 옮기는 부분을 뺀 것(2×2). 화면에서 끈 거리를 부품의 옮김으로 바꿀 때 쓴다. */
+function parentLinear(id, t) {
+  const p = partById.get(id);
+  if (!p || !p.parent || !partById.has(p.parent)) return [1, 0, 0, 1];
+  const m = worldAt(p.parent, t);
+  return [m[0], m[1], m[2], m[3]];
+}
+/** 그림에서 (dx, dy) 만큼 옮기려면 부품의 옮김(move)에 더할 값. 감싼 묶음이 납작하게 눌려 구할 수 없으면 null 이다. */
+function moveDelta(id, dx, dy, t) {
+  const [a, b, c, d] = parentLinear(id, t);
+  const det = a * d - b * c;
+  if (Math.abs(det) < 1e-9) return null;
+  return [(d * dx - c * dy) / det, (-b * dx + a * dy) / det];
+}
+/** 누른 도형에서 바깥쪽으로 감싼 묶음들. [도형, 가까운 묶음, ..., 맨 바깥 묶음] 이다. */
+function chainOf(id) {
+  const out = [];
+  for (let p = partById.get(id); p && !out.includes(p.id); p = p.parent ? partById.get(p.parent) : null) out.push(p.id);
+  return out;
+}
+/** 같은 곳을 다시 누를 때 고를 부품. 처음에는 맨 바깥 묶음, 그 묶음을 이미 골랐으면 한 단계 안쪽, 가장 안쪽이면 그대로다. */
+function nextPick(chain, current) {
+  const at = chain.indexOf(current);
+  if (at < 0) return chain[chain.length - 1];
+  return chain[Math.max(0, at - 1)];
+}
+// 부품의 이름. labelOf 는 AI 에게 보내는 글에, labelText 와 그 아래는 화면에 쓴다
+const labelOf = (p) => (p ? `${p.name || (p.kind === 'group' ? 'group' : SHAPE_WORD[p.shape])}` : '');
+const labelText = (p) => (p ? `${p.name || (p.kind === 'group' ? t('group') : shapeWord(p.shape))}` : '');
+const fullLabel = (p) => `${labelText(p)} (${p.id})`;
+const keyLabel = (k) => `${labelText(partById.get(k.part))} ${propWord(k.prop)} ${secText(k.t)}`;
+const applicable = (p, prop) => !(prop === 'fill' || prop === 'stroke') || (p.kind === 'shape' && (prop === 'fill' ? p.shape !== 'line' && p.fill : p.stroke));
+
+/** 시간 줄의 가로 위치를 시각으로. free 가 아니면 SNAP 에 맞춘다. 폭을 모르면 null 이다. */
+function timeFromX(clientX, rect, free) {
+  if (!rect || !(rect.width > 0) || !(duration() > 0)) return null;
+  const raw = clamp((clientX - rect.left) / rect.width, 0, 1) * duration();
+  return snapTime(raw, free);
+}
+function snapTime(t, free) {
+  const d = duration();
+  if (free) return clamp(r3(t), 0, d);
+  // 끝은 SNAP 의 배수가 아니어도 닿을 수 있어야 한다
+  if (d - t < SNAP / 2) return d;
+  return clamp(r3(Math.round(t / SNAP) * SNAP), 0, d);
+}
+const pct = (t) => (duration() > 0 ? `${r4((t / duration()) * 100)}%` : '0%');
+
+function readOnly() {
+  return caps.edit === false || Boolean(concept?.editing && concept.instance && concept.editing.id !== concept.instance);
+}
+const canShare = () => Boolean(caps.conceptSelection) && caps.edit !== false;
+
+// ---- 그림 ----
+
+function setData(body) {
+  data = body ?? null;
+  partById = new Map((data?.parts ?? []).map((p) => [p.id, p]));
+  keyById = new Map((data?.keys ?? []).map((k) => [k.id, k]));
+  markById = new Map((data?.marks ?? []).map((m) => [m.id, m]));
+  tracksOf = new Map();
+  // 키프레임은 부품, 속성, 시각의 차례로 온다. 그대로 모으면 속성마다 시각 차례다
+  for (const k of data?.keys ?? []) {
+    const tr = tracksOf.get(k.part) ?? {};
+    (tr[k.prop] ??= []).push(k);
+    tracksOf.set(k.part, tr);
+  }
+  worldMemo = { t: null, map: new Map() };
+  const c = data?.canvas;
+  const key = c ? `${c.id}:${c.width}x${c.height}` : null;
+  if (key !== view.canvasKey) {
+    // 다른 그림이면 처음부터 맞추고 고른 것을 풀고 처음으로 돌아간다
+    view.canvasKey = key;
+    view.auto = true;
+    sel = null;
+    expanded.clear();
+    now = 0;
+    setPlaying(false);
+  }
+  if (c) now = clamp(now, 0, c.duration);
+}
+
+/** 그리기 전에 한 번 더 거른다. 논리는 이미 검사한 숫자와 색으로만 글을 만들지만, 겹쳐 두는 검사다. */
+function sanitizeSvg(root) {
+  for (const n of Array.from(root.querySelectorAll('*'))) {
+    if (!DRAW_TAGS.has(n.localName)) { n.remove(); continue; }
+    for (const a of Array.from(n.attributes)) if (/^on|href$/i.test(a.name) || a.name === 'style') n.removeAttribute(a.name);
+  }
+  for (const a of Array.from(root.attributes ?? [])) if (/^on|href$/i.test(a.name) || a.name === 'style') root.removeAttribute(a.name);
+}
+
+function drawPicture() {
+  const has = Boolean(data?.canvas && typeof data.svg === 'string');
+  startEl.hidden = has;
+  mainEl.hidden = !has;
+  barEl.hidden = !has;
+  if (!has) {
+    paper.replaceChildren();
+    svgRoot = null;
+    elById = new Map();
+    drawnSvg = null;
+    return;
+  }
+  if (data.svg !== drawnSvg) {
+    // 논리가 검사한 값으로만 만든 SVG 글이다. 그래도 HTML 로 읽지 않고 SVG 문서로 읽어 넣는다(innerHTML 을 쓰지 않는다)
+    const doc = new DOMParser().parseFromString(data.svg, 'image/svg+xml');
+    const root = doc.documentElement;
+    if (!root || root.nodeName !== 'svg' || doc.getElementsByTagName('parsererror').length) throw new Error(t('Could not read the picture'));
+    sanitizeSvg(root);
+    const svg = document.importNode(root, true);
+    svg.setAttribute('aria-hidden', 'true');
+    paper.replaceChildren(svg);
+    svgRoot = svg;
+    elById = new Map();
+    for (const n of svg.querySelectorAll('[id]')) elById.set(n.getAttribute('id'), n);
+    drawnSvg = data.svg;
+  }
+  applyFrame();
+  if (view.auto) fit();
+  else applyView();
+}
+
+const matrixText = (m) => `matrix(${m.map((v) => String(Math.round(v * 1e6) / 1e6 || 0)).join(' ')})`;
+/**
+ * 재생 위치(now)의 그림으로 고친다. 넣어 둔 SVG 는 첫 순간의 것이고, 키프레임이 있는 부품의 요소만 그 순간의 배치와 색으로 고쳐 적는다.
+ * 키프레임이 없는 부품은 언제나 같은 값이라 건드리지 않는다.
+ */
+function applyFrame() {
+  if (!svgRoot) return;
+  for (const [id, tr] of tracksOf) {
+    const el = elById.get(id);
+    const p = partById.get(id);
+    if (!el || !p) continue;
+    const st = stateOf(id, now);
+    if (tr.move || tr.rotate || tr.scale) el.setAttribute('transform', matrixText(moMatrix(st)));
+    if (tr.opacity) el.setAttribute('opacity', String(r4(st.opacity)));
+    if (tr.fill && st.fill) el.setAttribute('fill', st.fill);
+    if (tr.stroke && st.stroke) el.setAttribute('stroke', st.stroke);
+  }
+}
+
+const stageSize = () => ({ w: stage.clientWidth || 0, h: stage.clientHeight || 0 });
+
+/** 그림 전체가 칸에 들어오게 한다. 작은 그림은 크게, 큰 그림은 줄여서 보인다. */
+function fit() {
+  const c = data?.canvas;
+  if (!c) return;
+  view.auto = true;
+  const { w, h } = stageSize();
+  if (!(w > 0 && h > 0)) { applyView(); return; }
+  // 보내는 칸이 뜨는 위쪽은 비워 둔다. 고른 뒤에 뜬 칸이 그림을 가리지 않게 하려는 것이다(rawdev 2026-11-25 "상단에 둬")
+  const top = canShare() && h - TALK_ZONE >= 160 ? TALK_ZONE : 0;
+  const room = h - top;
+  const pad = Math.max(8, Math.min(32, w * 0.06, room * 0.06));
+  const z = clamp(Math.min((w - 2 * pad) / c.width, (room - 2 * pad) / c.height), ZOOM_MIN, ZOOM_MAX);
+  view.zoom = z;
+  view.x = (w - c.width * z) / 2;
+  view.y = top + (room - c.height * z) / 2;
+  applyView();
+}
+
+function applyView() {
+  const c = data?.canvas;
+  if (!c) return;
+  paper.style.left = `${view.x}px`;
+  paper.style.top = `${view.y}px`;
+  paper.style.width = `${c.width * view.zoom}px`;
+  paper.style.height = `${c.height * view.zoom}px`;
+  if (bar.zoomText) bar.zoomText.textContent = `${Math.round(view.zoom * 100)}%`;
+  drawOverlay();
+}
+
+function zoomAt(factor, px, py) {
+  if (!data?.canvas) return;
+  const { w, h } = stageSize();
+  const cx = px ?? w / 2;
+  const cy = py ?? h / 2;
+  const z = clamp(view.zoom * factor, ZOOM_MIN, ZOOM_MAX);
+  const gx = (cx - view.x) / view.zoom;
+  const gy = (cy - view.y) / view.zoom;
+  view.zoom = z;
+  view.x = cx - gx * z;
+  view.y = cy - gy * z;
+  view.auto = false;
+  applyView();
+}
+
+/** 화면의 한 점(clientX, clientY)을 그림 단위로. */
+function toDrawing(clientX, clientY) {
+  const b = paper.getBoundingClientRect();
+  return { x: (clientX - b.left) / view.zoom, y: (clientY - b.top) / view.zoom };
+}
+const sx = (x) => view.x + x * view.zoom;
+const sy = (y) => view.y + y * view.zoom;
+
+/**
+ * 그림 단위의 점에 지금 그려진 도형. 맨 위에 그려진 것부터 아래로다. 판정은 브라우저가 그린 요소로 한다(isPointInFill,
+ * isPointInStroke). 요소가 재생 위치의 배치로 고쳐져 있으므로 사람이 보는 그 순간의 그림에서 고른다.
+ */
+function stackAt(x, y) {
+  if (!svgRoot || typeof svgRoot.getScreenCTM !== 'function' || typeof DOMPoint !== 'function') return [];
+  const rootM = svgRoot.getScreenCTM();
+  if (!rootM) return [];
+  const client = new DOMPoint(x, y).matrixTransform(rootM);
+  const out = [];
+  for (let i = data.parts.length - 1; i >= 0; i -= 1) {
+    const p = data.parts[i];
+    if (p.kind !== 'shape') continue;
+    const el = elById.get(p.id);
+    const m = el && el.getScreenCTM ? el.getScreenCTM() : null;
+    if (!m) continue;
+    const local = client.matrixTransform(m.inverse());
+    if ((p.fill && p.shape !== 'line' && el.isPointInFill(local)) || (p.stroke && el.isPointInStroke(local))) out.push(p);
+  }
+  return out;
+}
+
+/** 누른 곳의 맨 위 도형. 바로 그 점에 없으면 둘레 몇 픽셀 안을 본다(가는 선을 누르기 쉽게). */
+function hitAt(x, y) {
+  const top = stackAt(x, y)[0];
+  if (top) return top;
+  const r = PICK_PX / view.zoom;
+  for (let k = 0; k < 8; k += 1) {
+    const t = (k * Math.PI) / 4;
+    const p = stackAt(x + r * Math.cos(t), y + r * Math.sin(t))[0];
+    if (p) return p;
+  }
+  return null;
+}
+
+// ---- 겹쳐 보기 ----
+
+function svgEl(tag, attrs, text) {
+  const n = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs ?? {})) if (v !== null && v !== undefined && v !== false) n.setAttribute(k, String(v));
+  if (text !== undefined) n.textContent = text;
+  return n;
+}
+const screenRect = (r, cls) => svgEl('rect', { class: cls, x: sx(r.x), y: sy(r.y), width: Math.max(1, r.w * view.zoom), height: Math.max(1, r.h * view.zoom) });
+const nameText = (r, text) => svgEl('text', { class: 'ov-name', x: sx(r.x) + 3, y: Math.max(12, sy(r.y) - 4) }, text);
+
+/** 부품의 기준점이 길이 전체에 걸쳐 그림에서 지나는 곳. 움직이지 않으면 빈 목록이다. */
+function motionPath(id) {
+  const p = partById.get(id);
+  if (!p || !movesInPicture(id)) return [];
+  const d = duration();
+  const out = [];
+  for (let i = 0; i <= PATH_STEPS; i += 1) {
+    const t = (d * i) / PATH_STEPS;
+    const st = stateOf(id, t);
+    // 기준점은 자기 돌림과 크기에는 움직이지 않고 자기 옮김과 감싼 묶음의 배치로만 움직인다
+    const base = p.parent && partById.has(p.parent) ? worldAt(p.parent, t) : [1, 0, 0, 1, 0, 0];
+    out.push(applyM(base, p.anchor[0] + st.move[0], p.anchor[1] + st.move[1]));
+  }
+  return out;
+}
+
+function drawOverlay() {
+  const out = [];
+  if (data?.canvas) {
+    const s = sel;
+    const targets = (s?.targets ?? []).filter((t) => partById.has(t.part));
+    // 고른 부품이 하나면 움직임이 지나는 곳을 점선으로 보이고, 그 부품의 옮김 키프레임이 있는 순간에는 점을 찍는다
+    if (targets.length === 1 && !drag) {
+      const id = targets[0].part;
+      const pts = motionPath(id);
+      if (pts.length) {
+        out.push(svgEl('polyline', { class: 'ov-path', points: pts.map((q) => `${sx(q[0])},${sy(q[1])}`).join(' ') }));
+        const p = partById.get(id);
+        for (const k of tracksOf.get(id)?.move ?? []) {
+          const base = p.parent && partById.has(p.parent) ? worldAt(p.parent, k.t) : [1, 0, 0, 1, 0, 0];
+          const q = applyM(base, p.anchor[0] + k.value[0], p.anchor[1] + k.value[1]);
+          out.push(svgEl('circle', { class: 'ov-dot', cx: sx(q[0]), cy: sy(q[1]), r: 3.5 }));
+        }
+      }
+    }
+    targets.forEach((tg) => {
+      const b = boxAt(tg.part, now);
+      if (!b) return;
+      out.push(screenRect(b, 'ov-sel'));
+      if (targets.length <= MAX_SEL_NAMES) out.push(nameText(b, `${fullLabel(partById.get(tg.part))}${tg.props ? ` ${tg.props.map((x) => propWord(x)).join(', ')}` : ''}`));
+    });
+    // 키프레임을 골랐으면 그 키프레임이 붙은 부품을 옅게 보인다
+    for (const id of new Set((s?.keys ?? []).map((k) => keyById.get(k)?.part).filter(Boolean))) {
+      const b = boxAt(id, now);
+      if (b) out.push(screenRect(b, 'ov-sel dim'));
+    }
+    if (s?.area) out.push(screenRect(s.area, 'ov-sel area'));
+    if (s?.point) {
+      const x = sx(s.point.x);
+      const y = sy(s.point.y);
+      out.push(svgEl('circle', { class: 'ov-mark', cx: x, cy: y, r: 6 }), svgEl('line', { class: 'ov-mark', x1: x - 10, y1: y, x2: x + 10, y2: y }), svgEl('line', { class: 'ov-mark', x1: x, y1: y - 10, x2: x, y2: y + 10 }));
+    }
+    if (drag?.type === 'pick' && drag.moved && drag.rect) out.push(screenRect(drag.rect, 'ov-rubber'));
+  }
+  overlay.replaceChildren(...out);
+}
+
+// ---- 재생 위치 ----
+
+function setVar(el, name, value) {
+  if (el.style && typeof el.style.setProperty === 'function') el.style.setProperty(name, value);
+  else if (el.style) el.style[name] = value;
+}
+/** 재생 위치와 지금 시각의 글만 고친다. 재생 중에는 이것만 되풀이한다. */
+function paintNow() {
+  setVar(tlBody, '--p', String(duration() > 0 ? now / duration() : 0));
+  if (tbar.time) tbar.time.textContent = t('{now} / {length}s', { now: now.toFixed(2), length: duration().toFixed(2) });
+  playKnob.setAttribute('aria-valuetext', secText(now));
+}
+
+/**
+ * 재생 위치를 옮긴다. hand 는 사람이 손으로 옮긴 것(눈금 줄, 손잡이, 화살표, 멈춤)이다. 손으로 옮긴 순간은 고른 시간이 된다.
+ * 구간이나 이름표를 골라 둔 때와 키프레임을 골라 둔 때에는 재생 위치만 옮기고 고른 것은 그대로 둔다.
+ */
+function setNow(t, hand = false) {
+  now = clamp(r3(t), 0, duration());
+  if (hand && data?.canvas) {
+    const s = sel ?? newSel();
+    const moment = !s.time || (s.time.from === s.time.to && !s.mark);
+    if (moment && !s.keys.length) {
+      if (!s.time || s.time.from !== now) { s.time = { from: now, to: now }; s.shared = null; s.gen = (selGen += 1); }
+      sel = s;
+    }
+  }
+  applyFrame();
+  drawOverlay();
+  paintNow();
+  if (hand) { renderTimeline(); renderTalk(); if (sideOpen) renderSide(); }
+}
+
+function setPlaying(on) {
+  const next = Boolean(on) && duration() > 0;
+  if (next === playing) return;
+  playing = next;
+  lastTick = null;
+  if (playing) {
+    // 끝에서 재생을 누르면 처음부터다
+    if (now >= duration()) now = 0;
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(tick);
+  }
+}
+/** 재생과 멈춤을 바꾼다. 멈춘 순간은 사람이 고른 순간이 된다. */
+function togglePlay() {
+  setPlaying(!playing);
+  if (!playing) setNow(now, true);
+  renderTbar();
+  renderTalk();
+  notePick();
+}
+function tick(ts) {
+  if (!playing) return;
+  if (lastTick !== null) advance((ts - lastTick) / 1000);
+  lastTick = ts;
+  if (playing && typeof requestAnimationFrame === 'function') requestAnimationFrame(tick);
+}
+/** 재생 중에 dt 초만큼 흐르게 한다. 끝에 닿으면 되풀이하는 그림은 처음으로 돌아가고 아니면 멈춘다. */
+function advance(dt) {
+  const d = duration();
+  let t = now + dt;
+  if (t >= d) {
+    if (data.canvas.loop) t %= d;
+    else {
+      now = d;
+      setPlaying(false);
+      setNow(d, true);
+      renderTbar();
+      notePick();
+      return;
+    }
+  }
+  now = t;
+  applyFrame();
+  drawOverlay();
+  paintNow();
+}
+
+// ---- 고르기 ----
+
+const newSel = () => ({ gen: (selGen += 1), targets: [], hit: null, time: null, mark: null, keys: [], point: null, area: null, shared: null });
+const emptySel = (s) => !s || (!s.targets.length && !s.time && !s.keys.length && !s.point && !s.area);
+/** 고른 것을 바꾼다. edit 는 지금 고른 것(없으면 새것)을 받아 고친다. 비면 null 이 된다. */
+function change(edit) {
+  const s = sel ? { ...sel, targets: sel.targets.map((t) => ({ ...t })), keys: [...sel.keys] } : newSel();
+  edit(s);
+  s.gen = (selGen += 1);
+  s.shared = null;
+  sel = emptySel(s) ? null : s;
+  // 고른 부품의 줄이 시간 줄에 보이게, 속성을 골랐으면 그 부품을 펼친다
+  for (const t of sel?.targets ?? []) if (t.props) expanded.add(t.part);
+  render();
+  notePick();
+}
+function clearSel() {
+  if (!sel) return;
+  sel = null;
+  render();
+  notePick();
+}
+const targetIds = () => (sel?.targets ?? []).map((t) => t.part);
+/** 부품 하나를 고른다(대상을 이것 하나로 바꾼다). 시간은 그대로 둔다. */
+function pickPart(id, hit = id) {
+  change((s) => { s.targets = [{ part: id, props: null }]; s.hit = hit; s.keys = []; s.point = null; s.area = null; });
+}
+/** 대상에 부품을 더하거나 이미 있으면 뺀다. 묶음과 그 안의 부품은 함께 담지 않는다. */
+function togglePart(id) {
+  change((s) => {
+    const has = s.targets.some((t) => t.part === id);
+    const chain = chainOf(id);
+    s.targets = has ? s.targets.filter((t) => t.part !== id) : [...s.targets.filter((t) => !chain.includes(t.part) && !chainOf(t.part).includes(id)), { part: id, props: null }];
+    if (s.targets.length > MAX_RECORDS) s.targets = s.targets.slice(-MAX_RECORDS);
+    s.hit = null;
+    s.keys = [];
+    s.point = null;
+    s.area = null;
+  });
+}
+/** 부품의 속성 하나를 고른다. add 면 대상에 더하거나(이미 있으면 뺀다) 아니면 이것 하나로 바꾼다. */
+function pickProp(part, prop, add = false) {
+  change((s) => {
+    const old = s.targets.find((t) => t.part === part);
+    if (!add) s.targets = [{ part, props: [prop] }];
+    else if (!old) s.targets.push({ part, props: [prop] });
+    else if (!old.props) old.props = [prop];
+    else if (old.props.includes(prop)) {
+      old.props = old.props.filter((x) => x !== prop);
+      if (!old.props.length) s.targets = s.targets.filter((t) => t !== old);
+    } else old.props = MO_PROPS.filter((x) => old.props.includes(x) || x === prop);
+    s.hit = null;
+    s.keys = [];
+    s.point = null;
+    s.area = null;
+  });
+}
+/** 한 순간(from 과 to 가 같다)이나 구간을 고른다. mark 는 이름표를 눌러 골랐을 때 그 id 다. 대상과 위치는 그대로 둔다. */
+function pickTime(from, to, mark = null) {
+  change((s) => { s.time = { from: Math.min(from, to), to: Math.max(from, to) }; s.mark = mark; s.keys = []; });
+}
+/** 시간 줄의 줄(부품이나 속성) 위를 끌어 대상과 시간을 함께 고른다. rows 는 [{ part, prop }] 이고 prop 이 없으면 부품 줄이다. */
+function pickLane(rows, from, to) {
+  change((s) => {
+    const byPart = new Map();
+    for (const r of rows) {
+      const cur = byPart.get(r.part);
+      // 부품 줄이 들어 있으면 부품 전체다
+      if (!r.prop || cur === null) byPart.set(r.part, null);
+      else byPart.set(r.part, [...(cur ?? []), r.prop]);
+    }
+    s.targets = [...byPart].map(([part, props]) => ({ part, props: props ? MO_PROPS.filter((x) => props.includes(x)) : null }));
+    s.hit = null;
+    s.time = { from: Math.min(from, to), to: Math.max(from, to) };
+    s.mark = null;
+    s.keys = [];
+    s.point = null;
+    s.area = null;
+  });
+}
+/** 키프레임을 고른다. 키프레임은 그것만으로 부품, 속성, 시각이 정해지므로 대상과 시간과 위치는 풀린다. */
+function pickKeys(ids, add = false) {
+  change((s) => {
+    const cur = add ? s.keys : [];
+    const all = ids.every((id) => cur.includes(id));
+    s.keys = add ? (all ? cur.filter((id) => !ids.includes(id)) : [...new Set([...cur, ...ids])]) : [...ids];
+    s.keys = s.keys.slice(0, MAX_RECORDS);
+    s.targets = [];
+    s.hit = null;
+    s.time = null;
+    s.mark = null;
+    s.point = null;
+    s.area = null;
+  });
+}
+function pickPoint(x, y) {
+  const c = data.canvas;
+  change((s) => { s.point = { x: r3(clamp(x, 0, c.width)), y: r3(clamp(y, 0, c.height)) }; s.area = null; s.targets = []; s.hit = null; s.keys = []; });
+}
+function pickArea(r) {
+  change((s) => { s.area = r; s.point = null; s.targets = []; s.hit = null; s.keys = []; });
+}
+function clipArea(a, b) {
+  const c = data.canvas;
+  const x0 = clamp(Math.min(a.x, b.x), 0, c.width);
+  const y0 = clamp(Math.min(a.y, b.y), 0, c.height);
+  const x1 = clamp(Math.max(a.x, b.x), 0, c.width);
+  const y1 = clamp(Math.max(a.y, b.y), 0, c.height);
+  return { x: r3(x0), y: r3(y0), w: r3(x1 - x0), h: r3(y1 - y0) };
+}
+/** Shift 로 더할 부품: 누른 도형을 감싼 묶음 가운데, 이미 고른 부품을 안에 담지 않은 가장 바깥 것이다. */
+function addPick(chain, picked) {
+  if (picked.includes(chain[0])) return chain[0];
+  let at = chain.length - 1;
+  while (at > 0 && picked.some((id) => id !== chain[at] && chainOf(id).includes(chain[at]))) at -= 1;
+  return chain[at];
+}
+/** 고르기 도구로 한 곳을 눌렀다. add 는 Shift 를 누른 채 누른 것이다. */
+function clickSelect(x, y, add = false) {
+  const top = hitAt(x, y);
+  if (!top) {
+    // 빈 곳을 누르면 대상과 위치를 푼다. 고른 시간은 남는다
+    if (!add && sel) change((s) => { s.targets = []; s.hit = null; s.point = null; s.area = null; s.keys = []; });
+    return;
+  }
+  const chain = chainOf(top.id);
+  const picked = targetIds();
+  if (add && sel && (picked.length || sel.keys.length === 0)) { togglePart(addPick(chain, picked)); return; }
+  const single = sel && sel.targets.length === 1 && !sel.targets[0].props ? sel.targets[0].part : null;
+  pickPart(nextPick(chain, single && chain.includes(single) ? single : null), top.id);
+}
+
+/** 대상과 시간으로 골랐을 때 그 안에 드는 키프레임. 시간을 고르지 않았으면 빈 목록이다(부품의 키프레임 전부를 뜻하지 않는다). */
+function keysInSelection() {
+  if (!sel || !sel.time) return [];
+  const { from, to } = sel.time;
+  const out = [];
+  for (const t of sel.targets) {
+    const tr = tracksOf.get(t.part);
+    if (!tr) continue;
+    for (const p of t.props ?? MO_PROPS) for (const k of tr[p] ?? []) if (k.t >= from && k.t <= to) out.push(k.id);
+  }
+  return out;
+}
+/** 손으로 고칠 키프레임: 하나씩 고른 것이 있으면 그것, 아니면 대상과 시간 안에 든 것이다. */
+const actionKeys = () => (sel?.keys.length ? sel.keys.filter((id) => keyById.has(id)) : keysInSelection());
+
+/** 다시 읽은 뒤 고른 것 가운데 지워진 것을 뺀다. */
+function reconcile() {
+  if (!sel) return;
+  const s = sel;
+  if (!data?.canvas) { sel = null; return; }
+  const before = s.targets.length + s.keys.length;
+  s.targets = s.targets.filter((t) => partById.has(t.part));
+  s.keys = s.keys.filter((id) => keyById.has(id));
+  if (s.hit && !partById.has(s.hit)) s.hit = null;
+  if (s.mark && !markById.has(s.mark)) s.mark = null;
+  if (s.time) {
+    const d = duration();
+    s.time = { from: clamp(s.time.from, 0, d), to: clamp(s.time.to, 0, d) };
+  }
+  if (s.targets.length + s.keys.length < before) toast(emptySel(s) ? t('What you selected was deleted, so the selection is cleared') : t('Deleted items were taken out of your selection'));
+  if (emptySel(s)) sel = null;
+}
+
+/** 보낼 선택 내용(aic.animation/selection-1). 위치는 그림 단위, 시각은 초다. 사람이 보고 있던 순간(at)은 언제나 들어간다. */
+function payloadOf(s) {
+  const labels = {};
+  const p = { format: SELECTION_FORMAT, rev: drawnBase, at: r3(now), playing };
+  if (s.targets.length) {
+    p.targets = s.targets.slice(0, MAX_RECORDS).map((t) => (t.props ? { part: t.part, props: [...t.props] } : { part: t.part }));
+    for (const t of p.targets) labels[t.part] = `${labelOf(partById.get(t.part))} ${partById.get(t.part)?.kind === 'group' ? 'group' : SHAPE_WORD[partById.get(t.part)?.shape] ?? ''}`.trim();
+  }
+  // 재생 중에 고른 "지금 이 순간" 은 멈춰 본 순간이 아니므로 고른 시간으로 적지 않는다(at 과 playing 이 말한다)
+  const moment = s.time && s.time.from === s.time.to && !s.mark;
+  if (s.time && !(playing && moment)) p.time = { ...s.time };
+  if (s.mark && markById.has(s.mark)) { p.mark = s.mark; labels[s.mark] = markById.get(s.mark).name; }
+  if (s.keys.length) p.keys = s.keys.slice(0, MAX_RECORDS);
+  else if (s.targets.length && s.time) p.seen = keysInSelection().slice(0, MAX_RECORDS);
+  for (const id of [...(p.keys ?? []), ...(p.seen ?? [])]) { const k = keyById.get(id); if (k) labels[id] = `${k.part} ${PROP_WORD[k.prop]} ${sec(k.t)}`; }
+  if (s.point) p.point = { ...s.point };
+  if (s.area) p.area = { ...s.area };
+  p.labels = labels;
+  return p;
+}
+const recordsOf = (p) => [...new Set([...(p.targets ?? []).map((t) => t.part), ...(p.keys ?? []), ...(p.seen ?? []), ...(p.mark ? [p.mark] : [])])].slice(0, MAX_RECORDS);
+
+/**
+ * 고르기만 하고 아직 보내지 않은 것을 코어에 알린다(setPick, plugin-guide 4.4절). AI 를 깨우지 않는다. 고른 것이 없어지면 null 로 지운다.
+ * 답을 기다리지 않는다. 다시 읽어 그린 기준(rev)만 바뀐 때는 다시 알리지 않는다. 재생 중에는 재생 위치가 매 순간 바뀌므로
+ * 고른 것이 바뀔 때만 알리고, 멈추면 그 순간으로 다시 알린다. 보낸 선택은 코어가 대신하므로 알리지 않는다.
+ */
+function notePick() {
+  if (!caps.conceptPick || caps.edit === false || !drawnBase) return;
+  const s = sel && !sel.shared ? sel : null;
+  const p = s ? payloadOf(s) : null;
+  const key = p ? JSON.stringify({ ...p, rev: undefined, at: playing ? undefined : p.at }) : null;
+  if (key === pickSent) return;
+  pickSent = key;
+  call('setPick', p ? { base: p.rev, payload: p, records: recordsOf(p) } : null).catch(() => {});
+}
+
+// ---- 그림에서 끌기 ----
+
+function moveTarget(x, y) {
+  const picked = targetIds();
+  const stack = stackAt(x, y);
+  for (const p of stack) {
+    const own = chainOf(p.id).find((id) => picked.includes(id));
+    if (own) return own;
+  }
+  const top = stack[0] ?? hitAt(x, y);
+  if (!top) return null;
+  const chain = chainOf(top.id);
+  return chain[chain.length - 1];
+}
+
+function startDrag(e) {
+  if (!data?.canvas || drag) return;
+  if (e.button !== undefined && e.button !== 0 && e.button !== 1) return;
+  const p = toDrawing(e.clientX, e.clientY);
+  const start = { cx: e.clientX, cy: e.clientY, p };
+  const panning = tool === 'pan' || e.button === 1;
+  if (panning) drag = { type: 'pan', start, vx: view.x, vy: view.y };
+  else if (tool === 'point') drag = { type: 'point', start };
+  else if (tool === 'move' && !readOnly()) {
+    const id = moveTarget(p.x, p.y);
+    if (!id) return;
+    const picked = targetIds();
+    const ids = picked.includes(id) ? picked : [id];
+    if (!picked.includes(id)) pickPart(id, id);
+    // 끄는 동안에는 재생을 멈춘다. 어느 순간의 값을 바꾸는지 분명해야 한다
+    if (playing) togglePlay();
+    drag = { type: 'move', start, ids, dw: [0, 0] };
+  } else drag = { type: 'pick', start, add: Boolean(e.shiftKey || e.ctrlKey || e.metaKey) };
+  drag.pointer = e.pointerId;
+  if (stage.setPointerCapture && e.pointerId !== undefined) { try { stage.setPointerCapture(e.pointerId); } catch { /* 잡지 못해도 끌기는 된다 */ } }
+  if (drag.type === 'pan') stage.classList.add('dragging');
+}
+
+function moveDrag(e) {
+  const d = drag;
+  if (!d) return;
+  if (!d.moved && Math.hypot(e.clientX - d.start.cx, e.clientY - d.start.cy) < DRAG_PX) return;
+  if (!d.moved) { d.moved = true; talkEl.hidden = true; placeToast(); }
+  if (d.type === 'pan') {
+    view.x = d.vx + (e.clientX - d.start.cx);
+    view.y = d.vy + (e.clientY - d.start.cy);
+    view.auto = false;
+    applyView();
+    return;
+  }
+  const p = toDrawing(e.clientX, e.clientY);
+  if (d.type === 'pick') d.rect = clipArea(d.start.p, p);
+  else if (d.type === 'move') {
+    d.dw = [p.x - d.start.p.x, p.y - d.start.p.y];
+    // 끄는 동안에는 그린 요소만 옮겨 보인다. 저장은 놓을 때 한다
+    for (const id of d.ids) {
+      const el = elById.get(id);
+      const delta = moveDelta(id, d.dw[0], d.dw[1], now);
+      if (!el || !delta) continue;
+      const st = stateOf(id, now);
+      el.setAttribute('transform', matrixText(moMatrix({ ...st, move: [st.move[0] + delta[0], st.move[1] + delta[1]] })));
+    }
+  }
+  drawOverlay();
+}
+
+function endDrag(e, cancel = false) {
+  const d = drag;
+  if (!d) return;
+  drag = null;
+  stage.classList.remove('dragging');
+  if (stage.releasePointerCapture && d.pointer !== undefined) { try { stage.releasePointerCapture(d.pointer); } catch { /* 이미 풀렸다 */ } }
+  if (!cancel) {
+    if (d.type === 'pick') {
+      if (d.moved && d.rect) pickArea(d.rect);
+      else if (!d.moved) clickSelect(d.start.p.x, d.start.p.y, d.add);
+    } else if (d.type === 'point') pickPoint(d.start.p.x, d.start.p.y);
+    else if (d.type === 'move' && d.moved) sendMove(d.ids, d.dw[0], d.dw[1]);
+  }
+  // 끄는 동안 옮겨 보인 요소를 지금 순간의 배치로 되돌린다. 저장되면 다시 읽어 그린다
+  if (d.type === 'move') for (const id of d.ids) { const el = elById.get(id); if (el && partById.has(id)) el.setAttribute('transform', matrixText(moMatrix(stateOf(id, now)))); }
+  drawOverlay();
+  if (d.moved) renderTalk();
+  if (pendingRefresh) {
+    pendingRefresh = false;
+    refresh();
+  }
+}
+
+stage.addEventListener('pointerdown', startDrag);
+stage.addEventListener('pointermove', moveDrag);
+stage.addEventListener('pointerup', (e) => endDrag(e));
+stage.addEventListener('pointercancel', (e) => endDrag(e, true));
+stage.addEventListener('wheel', (e) => {
+  if (!data?.canvas) return;
+  e.preventDefault();
+  const b = stage.getBoundingClientRect();
+  const step = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+  zoomAt(Math.exp(-clamp(step, -120, 120) * 0.0022), e.clientX - b.left - (stage.clientLeft || 0), e.clientY - b.top - (stage.clientTop || 0));
+}, { passive: false });
+
+const typing = (t) => t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT');
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && openMenu) { const m = bar.menus[openMenu]; setMenu(null); m.b.focus(); return; }
+  if (!data?.canvas || typing(e.target)) return;
+  // 버튼에 초점이 있을 때의 Space 는 그 버튼을 누르는 것이다
+  if (e.code === 'Space' && e.target && e.target.tagName === 'BUTTON') return;
+  if (e.code === 'Space') togglePlay();
+  else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    if (playing) togglePlay();
+    const step = (e.shiftKey ? 10 : 1) * SNAP * (e.key === 'ArrowLeft' ? -1 : 1);
+    setNow(snapTime(now + step, false), true);
+    notePick();
+  } else if (e.key === 'Home') { if (playing) togglePlay(); setNow(0, true); notePick(); }
+  else if (e.key === 'End') { if (playing) togglePlay(); setNow(duration(), true); notePick(); }
+  else if (e.key === 'Delete' || e.key === 'Backspace') removeKeys();
+  else if (e.key === 'Escape') clearSel();
+  else if (e.key === '+' || e.key === '=') zoomAt(1.25);
+  else if (e.key === '-') zoomAt(0.8);
+  else if (e.key === '0') fit();
+  else return;
+  e.preventDefault();
+});
+
+// ---- 시간 줄에서 끌기 ----
+
+const closest = (t, selector) => (t && typeof t.closest === 'function' ? t.closest(selector) : null);
+const laneRect = () => (tl.rulerLane && tl.rulerLane.getBoundingClientRect ? tl.rulerLane.getBoundingClientRect() : null);
+
+function startTimelineDrag(e) {
+  if (!data?.canvas || tdrag) return;
+  if (e.button !== undefined && e.button !== 0) return;
+  const t = e.target;
+  if (closest(t, '.toggle') || closest(t, '.lab') || closest(t, '#tbar')) return;
+  const rect = laneRect();
+  const free = Boolean(e.altKey);
+  const at = timeFromX(e.clientX, rect, free);
+  if (at === null) return;
+  const start = { cx: e.clientX, cy: e.clientY, t: at };
+  const add = Boolean(e.shiftKey || e.ctrlKey || e.metaKey);
+  const dot = closest(t, '.kdot');
+  const mk = closest(t, '.mk');
+  const row = closest(t, '.trow');
+  if (t === playKnob) tdrag = { type: 'scrub', start };
+  else if (dot) tdrag = { type: 'key', start, add, ids: dot.getAttribute('data-keys').split(' '), t0: Number(dot.getAttribute('data-t')) };
+  else if (mk) tdrag = { type: 'mark', start, mark: mk.getAttribute('data-mark') };
+  else if (row && row.getAttribute('data-part')) tdrag = { type: 'lane', start, row: { part: row.getAttribute('data-part'), prop: row.getAttribute('data-prop') || null } };
+  else if (closest(t, '.lane')) tdrag = { type: 'ruler', start };
+  else return;
+  tdrag.pointer = e.pointerId;
+  if (playing) togglePlay();
+  if (timelineEl.setPointerCapture && e.pointerId !== undefined) { try { timelineEl.setPointerCapture(e.pointerId); } catch { /* 잡지 못해도 끌기는 된다 */ } }
+  if (tdrag.type === 'scrub') setNow(at, true);
+  e.preventDefault();
+}
+
+/** 끄는 동안 걸친 줄들. 세로로 처음 누른 곳과 지금 곳 사이에 있는 부품 줄과 속성 줄이다. */
+function rowsBetween(y0, y1) {
+  const lo = Math.min(y0, y1);
+  const hi = Math.max(y0, y1);
+  const out = [];
+  for (const r of tl.rows) {
+    const b = r.el.getBoundingClientRect ? r.el.getBoundingClientRect() : null;
+    if (b && b.bottom > lo && b.top < hi) out.push({ part: r.part, prop: r.prop });
+  }
+  return out;
+}
+
+function moveTimelineDrag(e) {
+  const d = tdrag;
+  if (!d) return;
+  const t = timeFromX(e.clientX, laneRect(), Boolean(e.altKey));
+  if (t === null) return;
+  if (d.type === 'scrub') { setNow(t, true); return; }
+  if (!d.moved && Math.hypot(e.clientX - d.start.cx, e.clientY - d.start.cy) < DRAG_PX) return;
+  d.moved = true;
+  d.t = t;
+  if (d.type === 'ruler') d.live = { from: Math.min(d.start.t, t), to: Math.max(d.start.t, t) };
+  else if (d.type === 'lane') d.live = { from: Math.min(d.start.t, t), to: Math.max(d.start.t, t), rows: rowsBetween(d.start.cy, e.clientY) };
+  else if (d.type === 'key') d.by = readOnly() ? 0 : r3(t - d.start.t);
+  renderTimeline();
+}
+
+function endTimelineDrag(e, cancel = false) {
+  const d = tdrag;
+  if (!d) return;
+  tdrag = null;
+  if (timelineEl.releasePointerCapture && d.pointer !== undefined) { try { timelineEl.releasePointerCapture(d.pointer); } catch { /* 이미 풀렸다 */ } }
+  if (!cancel) {
+    if (d.type === 'scrub') { renderTimeline(); notePick(); }
+    else if (d.type === 'ruler') {
+      // 눈금 줄을 누르면 그 순간으로 가고 그 순간을 고른다. 끌면 그 구간을 고르고 구간의 처음으로 간다
+      if (d.moved && d.live.to > d.live.from) { now = d.live.from; pickTime(d.live.from, d.live.to); }
+      else { now = d.start.t; pickTime(d.start.t, d.start.t); }
+      setNow(now);
+    } else if (d.type === 'lane') {
+      const rows = d.moved && d.live.rows.length ? d.live.rows : [d.row];
+      const span = d.moved ? d.live : { from: d.start.t, to: d.start.t };
+      now = span.from;
+      pickLane(rows, span.from, span.to);
+      setNow(now);
+    } else if (d.type === 'mark') {
+      const m = markById.get(d.mark);
+      if (m) { now = m.from; pickTime(m.from, m.to, m.id); setNow(now); }
+    } else if (d.type === 'key') {
+      if (d.moved && d.by) shiftKeys(sel?.keys.some((id) => d.ids.includes(id)) ? sel.keys : d.ids, d.by);
+      else if (!d.moved) { if (!d.add) { now = d.t0; setNow(now); } pickKeys(d.ids, d.add); }
+    }
+  }
+  renderTimeline();
+  if (pendingRefresh) {
+    pendingRefresh = false;
+    refresh();
+  }
+}
+
+timelineEl.addEventListener('pointerdown', startTimelineDrag);
+timelineEl.addEventListener('pointermove', moveTimelineDrag);
+timelineEl.addEventListener('pointerup', (e) => endTimelineDrag(e));
+timelineEl.addEventListener('pointercancel', (e) => endTimelineDrag(e, true));
+
+// ---- 호스트 ----
+
+let inflight = null;
+let again = false;
+/** 다시 읽어 그린다. 읽는 중에 온 바뀜은 모아 두었다가 한 번만 다시 읽는다(plugin-guide 4.3절). */
+function refresh() {
+  if (inflight) { again = true; return inflight; }
+  inflight = (async () => {
+    try {
+      const c = await call('readConcept');
+      if (!c || c.ok === false) throw new Error((c && (c.summary || c.error)) || t('Could not read the work'));
+      if (drag || tdrag) { pendingRefresh = true; return; }
+      errorEl.hidden = true;
+      // 다른 참여자(AI)의 아직 합쳐지지 않은 변경까지 얹은 상태를 그린다. 코어도 선택의 record 와 저장할 파일을 이 상태로 본다
+      concept = { ...c, body: c.withOthers ?? c.body };
+      setData(concept.body);
+      drawPicture();
+      drawnBase = concept.base;
+      reconcile();
+      render();
+      if (typeof c.renderToken === 'string') parent.postMessage({ aic: 1, event: 'rendered', token: c.renderToken }, '*');
+      notePick();
+    } catch (err) {
+      errorEl.textContent = err.message;
+      errorEl.hidden = false;
+    }
+  })().finally(() => {
+    inflight = null;
+    if (again) { again = false; refresh(); }
+  });
+  return inflight;
+}
+
+let toastTimer = null;
+/** 보내는 칸이 위쪽에 떠 있으면 알림은 그 바로 아래에 보인다. 칸의 글과 버튼을 가리지 않게 하려는 것이다. */
+function placeToast() {
+  if (toastEl.hidden || !toastEl.style) return;
+  const b = !talkEl.hidden && typeof talkEl.getBoundingClientRect === 'function' ? talkEl.getBoundingClientRect() : null;
+  toastEl.style.top = b && b.bottom > 0 ? `${Math.round(b.bottom + 6)}px` : '';
+}
+
+function toast(text, bad = false) {
+  toastEl.textContent = text;
+  toastEl.classList.toggle('bad', bad);
+  toastEl.hidden = false;
+  placeToast();
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toastEl.hidden = true; }, bad ? 7000 : 3500);
+}
+
+/** 조작을 보낸다. 거절되면 논리가 준 summary 를 그대로 보이고 다시 읽는다. */
+async function send(steps) {
+  if (committing) { toast(t('The previous operation is still being sent'), true); return null; }
+  if (readOnly()) { toast(t('This screen is view-only, so you cannot make changes'), true); return null; }
+  committing = true;
+  try {
+    const res = await call('applyOperation', { base: concept.base, steps });
+    if (!res || !res.ok) { toast(res?.summary ?? res?.error ?? t('The operation was rejected'), true); await refresh(); return null; }
+    toast(res.summary);
+    await refresh();
+    return res;
+  } catch (err) {
+    toast(err.message, true);
+    return null;
+  } finally {
+    committing = false;
+  }
+}
+
+/**
+ * 부품을 그림에서 (dx, dy) 만큼 옮긴다. 옮김에 키프레임이 있는 부품은 지금 순간의 키프레임을 정하고(key.set), 없는 부품은 부품의
+ * 위치를 바꾼다(part.place). 여럿이면 조작 한 번에 담아 함께 되돌려진다.
+ */
+function sendMove(ids, dx, dy) {
+  const steps = [];
+  const at = r3(now);
+  for (const id of [].concat(ids)) {
+    const delta = moveDelta(id, dx, dy, now);
+    const p = partById.get(id);
+    if (!delta || !p) { toast(t('Could not work out how far to move this part, because of the scale of the group around it'), true); return null; }
+    const cur = stateOf(id, now).move;
+    const move = [r3(cur[0] + delta[0]), r3(cur[1] + delta[1])];
+    if (move[0] === r3(cur[0]) && move[1] === r3(cur[1])) continue;
+    steps.push(tracksOf.get(id)?.move ? { op: 'key.set', input: { part: id, at, move } } : { op: 'part.place', input: { part: id, move } });
+  }
+  return steps.length ? send(steps) : null;
+}
+
+/** [키프레임 찍기]: 고른 부품의 지금 순간의 값을 키프레임으로 적는다. 속성을 골랐으면 그 속성, 아니면 이미 움직이는 속성, 그것도 없으면 옮김이다. */
+function stampKeys() {
+  const steps = [];
+  const at = r3(now);
+  for (const t of sel?.targets ?? []) {
+    const p = partById.get(t.part);
+    if (!p) continue;
+    const tr = tracksOf.get(t.part) ?? {};
+    let props = t.props ?? MO_PROPS.filter((x) => tr[x]);
+    if (!props.length) props = ['move'];
+    props = props.filter((x) => applicable(p, x));
+    if (!props.length) continue;
+    const st = stateOf(t.part, now);
+    const input = { part: t.part, at };
+    for (const prop of props) input[prop] = roundValue(prop, st[prop]);
+    steps.push({ op: 'key.set', input });
+  }
+  if (!steps.length) { toast(t('Select the parts to stamp keyframes on first'), true); return null; }
+  return send(steps);
+}
+
+function removeKeys() {
+  const ids = actionKeys();
+  if (!ids.length || readOnly()) return null;
+  return send([{ op: 'key.remove', input: ids.length === 1 ? { key: ids[0] } : { keys: ids } }]);
+}
+
+/** 키프레임을 시간 줄에서 끌어 옮긴다. 하나면 그 키프레임의 시각을 정하고, 여럿이면 같은 시간만큼 함께 옮긴다. */
+function shiftKeys(ids, by) {
+  const live = ids.filter((id) => keyById.has(id));
+  if (!live.length || !by) return null;
+  if (live.length === 1) return send([{ op: 'key.update', input: { key: live[0], at: r3(keyById.get(live[0]).t + by) } }]);
+  return send([{ op: 'key.shift', input: { keys: live, by } }]);
+}
+
+/** 오른쪽 칸에서 키프레임 하나의 시각, 값, 변하는 방식을 고친다. 값은 "x, y" 나 숫자나 색으로 적는다. */
+function saveKey() {
+  const k = sel?.keys.length === 1 ? keyById.get(sel.keys[0]) : null;
+  if (!k) return null;
+  const input = { key: k.id };
+  const at = Number(keyDraft.at);
+  if (keyDraft.at.trim() === '' || !Number.isFinite(at)) { toast(t('Write the time as a number of seconds'), true); return null; }
+  if (r3(at) !== k.t) input.at = r3(at);
+  const text = keyDraft.value.trim();
+  let value;
+  if (k.prop === 'fill' || k.prop === 'stroke') value = text.toLowerCase();
+  else {
+    const nums = text.split(/[\s,]+/).filter(Boolean).map(Number);
+    const want = k.prop === 'move' ? [2] : k.prop === 'scale' ? [1, 2] : [1];
+    if (!want.includes(nums.length) || nums.some((v) => !Number.isFinite(v))) { toast(k.prop === 'move' ? t('Write the position value as "x, y"') : k.prop === 'scale' ? t('Write the size value as one number or as "x, y"') : t('Write the value as one number'), true); return null; }
+    value = k.prop === 'move' ? nums : k.prop === 'scale' ? (nums.length === 1 ? nums[0] : nums) : nums[0];
+  }
+  const same = k.prop === 'scale' && typeof value === 'number' ? k.value[0] === value && k.value[1] === value : JSON.stringify(value) === JSON.stringify(k.value);
+  if (!same) input.value = value;
+  if (keyDraft.ease && keyDraft.ease !== k.ease) input.ease = keyDraft.ease;
+  if (Object.keys(input).length === 1) { toast(t('Nothing changed'), true); return null; }
+  return send([{ op: 'key.update', input }]);
+}
+
+const fullHex = (c) => (typeof c === 'string' && c.length === 4 ? `#${c[1]}${c[1]}${c[2]}${c[2]}${c[3]}${c[3]}` : typeof c === 'string' ? c.slice(0, 7) : null);
+/** 고른 부품 가운데 도형(묶음이 아닌 것). 색은 도형에만 있다. */
+const pickedShapes = () => targetIds().map((id) => partById.get(id)).filter((p) => p && p.kind === 'shape');
+/** 고른 도형의 채움이나 선 색을 바꾼다. 그 색에 키프레임이 있으면 지금 순간의 키프레임을, 없으면 부품의 색을 바꾼다. */
+function pickColor(which, hex) {
+  const steps = [];
+  const at = r3(now);
+  for (const p of pickedShapes()) {
+    if (which === 'fill' && p.shape === 'line') continue;
+    if (tracksOf.get(p.id)?.[which]) { steps.push({ op: 'key.set', input: { part: p.id, at, [which]: hex } }); continue; }
+    const old = p[which];
+    const value = typeof old === 'string' && old.length === 9 ? `${hex}${old.slice(7)}` : hex;
+    if (value !== old) steps.push({ op: 'part.set', input: { part: p.id, [which]: value } });
+  }
+  return steps.length ? send(steps) : null;
+}
+
+/** 고른 시간에 이름을 붙여 이름표로 남긴다. */
+function saveMark() {
+  const name = nameDraft.mark.trim();
+  if (!sel?.time) return null;
+  if (!name) { toast(t('Type a name for this time first'), true); return null; }
+  const { from, to } = sel.time;
+  return send([{ op: 'mark.add', input: from === to ? { name, at: from } : { name, from, to } }]).then((res) => { if (res) nameDraft.mark = ''; render(); return res; });
+}
+function savePartName() {
+  const id = sel?.targets.length === 1 ? sel.targets[0].part : null;
+  const name = nameDraft.part.trim();
+  if (!id) return null;
+  if (!name) { toast(t('Type a name first'), true); return null; }
+  return send([{ op: 'part.set', input: { part: id, name } }]);
+}
+const removeMark = (id) => send([{ op: 'mark.remove', input: { mark: id } }]);
+
+function saveCanvas() {
+  const c = data?.canvas;
+  if (!c) return null;
+  const input = {};
+  const d = Number(canvasDraft.duration);
+  if (!Number.isFinite(d) || d < data.limits.minDuration || d > data.limits.maxDuration) { toast(t('Write the length in seconds, from {min} to {max}', { min: data.limits.minDuration, max: data.limits.maxDuration }), true); return null; }
+  if (r3(d) !== c.duration) input.duration = r3(d);
+  if (canvasDraft.loop !== c.loop) input.loop = canvasDraft.loop;
+  if (!Object.keys(input).length) { toast(t('Nothing changed'), true); return null; }
+  return send([{ op: 'canvas.set', input }]);
+}
+
+async function shareSelection() {
+  const s = sel;
+  if (!s) return;
+  const p = payloadOf(s);
+  // 역할은 고르지 않는다. 바꿀 곳인지 참고할 곳인지는 사람의 말로 AI 가 안다(rawdev 2026-11-25). 0.3.0 앞의 호스트가 role 을 꼭 받으므로 change 를 보낸다
+  const role = 'change';
+  const said = talk.said;
+  try {
+    const res = await call('shareSelection', { base: p.rev, role, said: said.trim(), payload: p, records: recordsOf(p) });
+    if (!res?.ok) { toast(res?.summary ?? res?.error ?? t('Could not send the selection'), true); return; }
+    s.shared = { id: res.selection, role, said: said.trim() };
+    // 선택을 보내면 코어가 이 화면의 고르기만 한 것을 지운다. 기다리는 사이 다른 것을 골랐으면 그것을 다시 알린다
+    pickSent = null;
+    if (sel !== s) { notePick(); toast(t('Sent the earlier selection as {id}. What you selected since then is not sent yet', { id: res.selection })); return; }
+    if (talk.said === said) talk = { said: '' };
+    toast(said.trim() ? t('Sent selection {id} and your words to the AI', { id: res.selection }) : t('Sent selection {id} to the AI without words', { id: res.selection }));
+    render();
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+async function saveFile(format, extra = {}) {
+  try {
+    const res = await call('saveOutput', { base: concept.base, format, ...extra });
+    const name = res?.fileName ?? res?.artifact;
+    if (res?.ok) toast(res.width && res.height ? t('Saved: {name} ({w}×{h})', { name, w: res.width, h: res.height }) : t('Saved: {name}', { name }));
+    else toast(res?.summary ?? res?.error ?? t('Could not save'), true);
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+function pngOptions() {
+  const c = data?.canvas;
+  if (!c) return [];
+  const side = Math.max(c.width, c.height);
+  const out = [];
+  for (const k of [1, 2, 4, 8]) {
+    if (side * k < PNG_MIN || side * k > PNG_MAX) continue;
+    const size = { w: Math.round(c.width * k), h: Math.round(c.height * k), k };
+    out.push({ value: `scale:${k}`, label: k === 1 ? t('{w}×{h} (original size)', size) : t('{w}×{h} ({k}x)', size), req: { scale: k } });
+  }
+  for (const n of [256, 512, 1024]) out.push({ value: `size:${n}`, label: t('long side {n}', { n }), req: { size: n } });
+  return out;
+}
+function pngDefault(options) {
+  // 처음 그리기는 그림을 읽기 전에 위쪽 줄을 고친다. 그때는 고를 크기가 없다
+  const c = data?.canvas;
+  if (!c) return null;
+  const want = Math.max(c.width, c.height) < 512 ? 'size:512' : 'scale:1';
+  return (options.find((o) => o.value === want) ?? options[0])?.value ?? null;
+}
+function savePng() {
+  const options = pngOptions();
+  const pick = options.find((o) => o.value === pngChoice) ?? options.find((o) => o.value === pngDefault(options));
+  return pick ? saveFile('png', pick.req) : null;
+}
+
+function startSample(s) {
+  return send([{ op: 'canvas.start', input: { sample: s.id, reason: `The person picked sample ${s.id} (${s.title}) on the screen` } }]);
+}
+function startBlank() {
+  const lim = data?.limits ?? { side: 4096, minDuration: 0.1, maxDuration: 600 };
+  const w = Number(startDraft.width);
+  const h = Number(startDraft.height);
+  const d = Number(startDraft.duration);
+  if (!Number.isInteger(w) || !Number.isInteger(h) || w < 1 || h < 1 || w > lim.side || h > lim.side) { toast(t('Write the width and height as whole numbers from 1 to {max}', { max: lim.side }), true); return null; }
+  if (!Number.isFinite(d) || d < lim.minDuration || d > lim.maxDuration) { toast(t('Write the length in seconds, from {min} to {max}', { min: lim.minDuration, max: lim.maxDuration }), true); return null; }
+  return send([{ op: 'canvas.start', input: { width: w, height: h, duration: r3(d), reason: `The person picked an empty picture ${w}×${h}, ${r3(d)}s on the screen` } }]);
+}
+
+// ---- 화면 ----
+
+function el(tag, props, ...children) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props ?? {})) {
+    if (k === 'class') n.className = v;
+    else if (k === 'on') for (const [ev, fn] of Object.entries(v)) n.addEventListener(ev, fn);
+    else if (k === 'value') n.value = v;
+    else if (k === 'checked') n.checked = Boolean(v);
+    else if (k === 'style') for (const [sk, sv] of Object.entries(v)) n.style[sk] = sv;
+    else if (v !== false && v !== null && v !== undefined) n.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of children.flat(Infinity)) {
+    if (c === null || c === undefined || c === false) continue;
+    n.append(c instanceof Node ? c : String(c));
+  }
+  return n;
+}
+const btn = (label, onClick, extra = {}) => el('button', { type: 'button', class: 'btn', on: { click: onClick }, ...extra }, label);
+const setOn = (n, on) => (on ? n.removeAttribute('disabled') : n.setAttribute('disabled', ''));
+
+// 위쪽 줄, 재생 줄, 옆 칸의 틀은 한 번만 만들고, 다시 그릴 때는 안의 내용과 상태만 바꾼다
+const bar = {};
+const tbar = {};
+const tl = { rows: [], rulerLane: null };
+// 아이콘은 정해진 선 그림이다. 사람의 입력이 들어가지 않고 createElementNS 로 만든다(20×20)
+const ICONS = {
+  select: ['M5 3v13l3.5-3.2 2.3 4.7 1.9-.9-2.3-4.6H15z'],
+  point: ['M10 6.5a3.5 3.5 0 1 0 0 7a3.5 3.5 0 1 0 0-7z', 'M10 2v3M10 15v3M2 10h3M15 10h3'],
+  move: ['M10 2v16M2 10h16', 'M7.5 4.5L10 2l2.5 2.5M7.5 15.5L10 18l2.5-2.5M4.5 7.5L2 10l2.5 2.5M15.5 7.5L18 10l-2.5 2.5'],
+  pan: ['M6.5 10.5V5.2a1.2 1.2 0 0 1 2.4 0V9M8.9 9V3.9a1.2 1.2 0 0 1 2.4 0V9M11.3 9V4.8a1.2 1.2 0 0 1 2.4 0v5.2M13.7 10V7.2a1.2 1.2 0 0 1 2.4 0v5.3c0 3-2 5.5-5 5.5h-.8c-1.8 0-3-.8-4-2.3L3.7 12a1.2 1.2 0 0 1 2-1.3l.8 1.2'],
+  fit: ['M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4'],
+  save: ['M10 3v9M6.5 8.5L10 12l3.5-3.5M4 14v3h12v-3'],
+  help: ['M10 2.5a7.5 7.5 0 1 0 0 15a7.5 7.5 0 1 0 0-15z', 'M7.8 8a2.2 2.2 0 1 1 3.3 1.9c-.7.4-1.1.9-1.1 1.7M10 14.3v.2'],
+  side: ['M3 4h14v12H3z', 'M12.5 4v12'],
+  play: ['M6 4l10 6-10 6z'],
+  pause: ['M6 4v12M14 4v12'],
+  start: ['M5 4v12', 'M16 4l-8 6 8 6z'],
+  key: ['M10 3l5 7-5 7-5-7z', 'M15.5 3.5v4M13.5 5.5h4'],
+  trash: ['M4 6h12M8 6V4h4v2M6 6l1 11h6l1-11M8.5 9v5M11.5 9v5'],
+  rows: ['M3 5h14M3 10h14M3 15h14'],
+};
+function icon(name) {
+  const svg = svgEl('svg', { viewBox: '0 0 20 20', 'aria-hidden': 'true', focusable: 'false' });
+  for (const d of ICONS[name]) svg.append(svgEl('path', { d }));
+  return svg;
+}
+/** 아이콘 버튼. 이름은 읽어 주는 프로그램과 마우스를 올렸을 때의 글(title)에 둔다. */
+const iconBtn = (name, label, onClick, extra = {}) => el('button', { type: 'button', class: 'btn icon', 'aria-label': label, title: label, on: { click: onClick }, ...extra }, icon(name));
+
+function menu(key, name, label, items) {
+  const panel = el('div', { class: 'menu', role: 'group', 'aria-label': t('{name} menu', { name: label }) }, el('h2', {}, label), items);
+  panel.hidden = true;
+  const b = iconBtn(name, label, () => setMenu(openMenu === key ? null : key), { 'aria-haspopup': 'true', 'aria-expanded': 'false' });
+  bar.menus[key] = { b, panel };
+  return el('div', { class: 'menuBox' }, b, panel);
+}
+function setMenu(key) {
+  openMenu = key;
+  for (const [k, m] of Object.entries(bar.menus)) {
+    m.panel.hidden = k !== key;
+    m.b.setAttribute('aria-expanded', k === key ? 'true' : 'false');
+  }
+}
+window.addEventListener('pointerdown', (e) => {
+  if (openMenu && !closest(e.target, '.menuBox')) setMenu(null);
+}, true);
+
+function buildBar() {
+  bar.tools = {};
+  bar.menus = {};
+  const tools = el('div', { class: 'group', role: 'group', 'aria-label': t('Tools') }, TOOLS.map((k) => (bar.tools[k] = iconBtn(k, toolName(k), () => setTool(k)))));
+  bar.fill = el('input', { type: 'color', 'aria-label': t('Pick fill color'), on: { change: (e) => pickColor('fill', e.target.value) } });
+  bar.stroke = el('input', { type: 'color', 'aria-label': t('Pick stroke color'), on: { change: (e) => pickColor('stroke', e.target.value) } });
+  const colors = el('div', { class: 'group', role: 'group', 'aria-label': t('Colors') }, el('label', { class: 'swatch' }, t('Fill'), bar.fill), el('label', { class: 'swatch' }, t('Stroke'), bar.stroke));
+  bar.zoomText = el('span', { class: 'zoom' }, '100%');
+  const zoom = el('div', { class: 'group', role: 'group', 'aria-label': t('Zoom') },
+    btn('−', () => zoomAt(0.8), { class: 'btn icon', 'aria-label': t('Zoom out'), title: t('Zoom out') }), bar.zoomText, btn('+', () => zoomAt(1.25), { class: 'btn icon', 'aria-label': t('Zoom in'), title: t('Zoom in') }),
+    iconBtn('fit', t('Fit to screen'), () => fit()));
+  // 그림의 크기와 길이는 오른쪽 칸을 열지 않아도 보인다
+  bar.size = el('span', { class: 'cap', 'aria-label': t('Picture size and length') }, '');
+  bar.ro = el('span', { class: 'cap', title: t('This screen is view-only. The editing buttons are off, but you can still play and select') }, t('View only'));
+  bar.ro.hidden = true;
+  bar.saveSvg = btn(t('Save as moving SVG'), () => { setMenu(null); saveFile('svg'); }, { title: t('Saves one self-animating SVG file. It plays as is in browsers and web pages') });
+  bar.saveHtml = btn(t('Save as HTML'), () => { setMenu(null); saveFile('html'); }, { title: t('Saves an HTML file with the moving picture in the center') });
+  bar.saveWhy = el('span', { class: 'reason' }, '');
+  bar.pngSize = el('select', { 'aria-label': t('PNG size'), on: { change: (e) => { pngChoice = e.target.value; } } });
+  bar.png = el('div', { class: 'group', role: 'group', 'aria-label': t('Save as PNG') }, bar.pngSize, btn(t('Save first moment as PNG'), () => { setMenu(null); savePng(); }, { title: t('Saves the picture at 0 seconds as a PNG file of the selected size. Empty areas are transparent') }));
+  const save = menu('save', 'save', t('Save'), [el('div', { class: 'group' }, bar.saveSvg), el('div', { class: 'group' }, bar.saveHtml), bar.saveWhy, bar.png]);
+  bar.help = iconBtn('help', t('How to use'), () => { helpOn = !helpOn; updateBar(); }, { 'aria-pressed': 'false' });
+  bar.timeline = iconBtn('rows', t('Show timeline rows'), () => { timelineOpen = !timelineOpen; renderTimeline(); updateBar(); }, { 'aria-pressed': 'true', 'aria-controls': 'tlBody' });
+  bar.side = iconBtn('side', t('Selection and lists'), () => setSide(!sideOpen), { 'aria-pressed': 'false', 'aria-controls': 'side' });
+  barEl.replaceChildren(tools, colors, zoom, bar.size, el('span', { class: 'spacer' }), bar.ro, save, bar.help, bar.timeline, bar.side);
+}
+
+function buildTbar() {
+  tbar.play = iconBtn('play', t('Play'), () => togglePlay());
+  tbar.start = iconBtn('start', t('Go to start'), () => { if (playing) togglePlay(); setNow(0, true); notePick(); });
+  tbar.time = el('span', { class: 'time', 'aria-label': t('Play position and length'), role: 'status' }, '');
+  tbar.loop = el('span', { class: 'cap' }, '');
+  tbar.stamp = iconBtn('key', t('Stamp keyframe'), () => stampKeys());
+  tbar.remove = iconBtn('trash', t('Delete selected keyframes'), () => removeKeys());
+  tbar.count = el('span', { class: 'cap' }, '');
+  tbarEl.replaceChildren(tbar.play, tbar.start, tbar.time, tbar.loop, el('span', { class: 'spacer' }), tbar.count, tbar.stamp, tbar.remove);
+}
+
+function setSide(on) {
+  sideOpen = Boolean(on);
+  sideEl.hidden = !sideOpen;
+  mainEl.setAttribute('data-side', sideOpen ? 'open' : 'closed');
+  updateBar();
+  if (sideOpen) renderSide();
+  if (data?.canvas && view.auto) fit();
+}
+
+function setTool(k) {
+  if (k === 'move' && readOnly()) return;
+  tool = k;
+  stage.setAttribute('data-tool', k);
+  updateBar();
+}
+
+function updateBar() {
+  const ro = readOnly();
+  if (ro && tool === 'move') { tool = 'select'; stage.setAttribute('data-tool', tool); }
+  for (const [k, b] of Object.entries(bar.tools)) {
+    b.setAttribute('aria-pressed', k === tool ? 'true' : 'false');
+    b.setAttribute('title', `${toolName(k)}: ${k === 'move' && ro ? t('You cannot move anything on a view-only screen.') : toolHelp(k)}`);
+    if (k === 'move') setOn(b, !ro);
+  }
+  const c = data?.canvas;
+  bar.size.textContent = c ? `${c.width}×${c.height}, ${secText(c.duration)}` : '';
+  bar.size.setAttribute('title', c ? t('Picture {w}×{h}, length {length}, {loop}. {parts}, {keys}, {marks}', { w: c.width, h: c.height, length: secText(c.duration), loop: loopText(c.loop), parts: partsText(data.parts.length), keys: keyframesText(data.keys.length), marks: marksText(data.marks.length) }) : '');
+  bar.ro.hidden = !ro;
+  // 색 칸은 고른 도형의 지금 순간의 색을 보인다
+  const shapes = pickedShapes();
+  const first = shapes[0] ? stateOf(shapes[0].id, now) : null;
+  const fills = shapes.filter((p) => p.shape !== 'line');
+  bar.fill.value = fullHex(fills[0] ? stateOf(fills[0].id, now).fill : null) ?? '#000000';
+  bar.stroke.value = fullHex(first?.stroke) ?? '#000000';
+  setOn(bar.fill, !ro && fills.length > 0);
+  setOn(bar.stroke, !ro && shapes.length > 0);
+  const out = caps.output ?? [];
+  setOn(bar.saveSvg, out.includes('svg'));
+  setOn(bar.saveHtml, out.includes('html'));
+  bar.saveWhy.textContent = out.includes('svg') || out.includes('html') ? '' : t('Saving is not available on this screen');
+  bar.png.hidden = !out.includes('png');
+  if (!bar.png.hidden) {
+    const options = pngOptions();
+    if (!options.some((o) => o.value === pngChoice)) pngChoice = pngDefault(options);
+    bar.pngSize.replaceChildren(...options.map((o) => el('option', { value: o.value }, o.label)));
+    bar.pngSize.value = pngChoice ?? '';
+  }
+  bar.help.setAttribute('aria-pressed', helpOn ? 'true' : 'false');
+  bar.timeline.setAttribute('aria-pressed', timelineOpen ? 'true' : 'false');
+  bar.side.setAttribute('aria-pressed', sideOpen ? 'true' : 'false');
+  stageNote.hidden = !helpOn;
+  if (helpOn) stageNote.textContent = `${toolName(tool)}: ${toolHelp(tool)} ${timelineHelp()} ${caps.conceptPick ? t('Selecting is enough: when you talk in the chat, the AI reads what you selected. To tell a waiting AI right away, select and press [Send to AI].') : canShare() ? t('Selecting alone does not tell the AI. Select, then press [Send to AI].') : t('This screen cannot send your selection to the AI.')}`;
+}
+
+function renderTbar() {
+  if (!tbar.play) return;
+  const ro = readOnly();
+  tbar.play.replaceChildren(icon(playing ? 'pause' : 'play'));
+  tbar.play.setAttribute('aria-label', playing ? t('Pause') : t('Play'));
+  tbar.play.setAttribute('title', playing ? t('Pause (Space)') : t('Play (Space)'));
+  tbar.loop.textContent = data?.canvas ? (data.canvas.loop ? t('Loop') : t('Once')) : '';
+  const picked = (sel?.targets ?? []).length;
+  const keys = actionKeys().length;
+  setOn(tbar.stamp, !ro && picked > 0);
+  tbar.stamp.setAttribute('title', ro ? t('This screen is view-only, so you cannot make changes') : picked ? t('Stamp keyframe: writes the values of the selected parts at the current moment ({at}) as keyframes', { at: secText(now) }) : t('Stamp keyframe: select a part first'));
+  setOn(tbar.remove, !ro && keys > 0);
+  tbar.remove.setAttribute('title', !keys ? t('Select the keyframes to delete first') : keys === 1 ? t('Delete 1 selected keyframe (Delete)') : t('Delete {n} selected keyframes (Delete)', { n: keys }));
+  tbar.count.textContent = !keys ? '' : keys === 1 ? t('1 keyframe selected') : t('{n} keyframes selected', { n: keys });
+  paintNow();
+}
+
+// 눈금의 간격. 길이에 맞춰 눈금이 열두 개 안쪽이 되는 가장 작은 것을 고른다
+const TICK_STEPS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 30, 60, 120];
+function tickStep() {
+  const d = duration();
+  return TICK_STEPS.find((s) => d / s <= 12) ?? 120;
+}
+
+/** 시간 줄에 보일 줄. 키프레임이 있는 부품과 고른 부품이 위에 그려진 것부터 나오고, 펼친 부품은 속성마다 한 줄이 더 나온다. */
+function timelineRows() {
+  const picked = new Map((sel?.targets ?? []).map((t) => [t.part, t]));
+  const out = [];
+  // 부품 목록처럼 위에 그려진 것부터이고, 묶음 바로 아래에 안의 부품이 들여 써져 나온다
+  const visit = (p) => {
+    const tr = tracksOf.get(p.id);
+    if (tr || picked.has(p.id)) {
+      out.push({ part: p.id, prop: null, depth: p.depth });
+      if (expanded.has(p.id)) {
+        const t = picked.get(p.id);
+        for (const prop of MO_PROPS) if (tr?.[prop] || t?.props?.includes(prop)) out.push({ part: p.id, prop, depth: p.depth });
+      }
+    }
+    for (const k of [...(p.children ?? [])].reverse()) if (partById.has(k)) visit(partById.get(k));
+  };
+  const roots = (data?.parts ?? []).filter((p) => p.parent === null || !partById.has(p.parent));
+  for (let i = roots.length - 1; i >= 0; i -= 1) visit(roots[i]);
+  return out;
+}
+
+function renderTimeline() {
+  tlBody.hidden = !timelineOpen;
+  renderTbar();
+  if (!data?.canvas || !timelineOpen) return;
+  const d = duration();
+  const s = sel;
+  // 끄는 중에는 끄는 대로의 구간과 줄을 보인다
+  const live = tdrag?.moved && tdrag.live ? tdrag.live : null;
+  const span = live ?? s?.time ?? null;
+  const band = (from, to) => el('div', { class: 'band', style: { left: pct(from), width: to > from ? `calc(${pct(to)} - ${pct(from)})` : '0' } });
+  // 눈금 줄: 눈금, 이름표, 고른 시간
+  const ticks = [];
+  const step = tickStep();
+  for (let i = 0; i * step <= d + 1e-9; i += 1) ticks.push(el('div', { class: 'tick', style: { left: pct(i * step) } }, el('span', {}, String(r3(i * step)))));
+  const marks = (data.marks ?? []).map((m) => el('button', {
+    type: 'button', class: `mk${m.to > m.from ? '' : m.from > d * 0.75 ? ' at end' : ' at'}${s?.mark === m.id ? ' on' : ''}`, 'data-mark': m.id, title: `${t('Mark {name} ({id}): {time}', { name: m.name, id: m.id, time: m.from === m.to ? secText(m.from) : `${secText(m.from)}~${secText(m.to)}` })}${m.note ? `. ${m.note}` : ''}`,
+    // 끝 쪽의 한 순간은 표의 오른쪽 끝을 그 시각에 맞춘다(줄 밖으로 나가지 않게)
+    style: m.to > m.from ? { left: pct(m.from), width: `calc(${pct(m.to)} - ${pct(m.from)})` } : m.from > d * 0.75 ? { right: `calc(100% - ${pct(m.from)})` } : { left: pct(m.from) },
+    on: { keydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); now = m.from; pickTime(m.from, m.to, m.id); setNow(now); } } },
+  }, m.name));
+  tl.rulerLane = el('div', { class: 'lane', 'aria-label': t('Ruler. Click to select a moment, or drag to select a time range') }, ticks, span ? band(span.from, span.to) : null, marks);
+  tlRuler.replaceChildren(el('div', { class: 'trow ruler' }, el('div', { class: 'lab' }, el('span', { class: 'cap' }, span ? (span.from === span.to ? t('Moment {at}', { at: secText(span.from) }) : t('Range {from}~{to}', { from: secText(span.from), to: secText(span.to) })) : t('Time (s)'))), tl.rulerLane));
+
+  const rows = timelineRows();
+  const pickedOf = new Map((s?.targets ?? []).map((t) => [t.part, t]));
+  const liveRows = live?.rows ?? null;
+  const rowOn = (r) => {
+    if (liveRows) return liveRows.some((x) => x.part === r.part && (x.prop ?? null) === r.prop);
+    const t = pickedOf.get(r.part);
+    return Boolean(t) && (!t.props || (r.prop !== null && t.props.includes(r.prop)));
+  };
+  const selKeys = new Set(s?.keys ?? []);
+  const dragging = tdrag?.type === 'key' && tdrag.moved ? { ids: new Set(selKeys.has(tdrag.ids[0]) ? [...selKeys] : tdrag.ids), by: tdrag.by ?? 0 } : null;
+  tl.rows = [];
+  const made = rows.map((r) => {
+    const p = partById.get(r.part);
+    const tr = tracksOf.get(r.part) ?? {};
+    const on = rowOn(r);
+    // 부품 줄에는 그 부품의 모든 속성의 키프레임을 시각마다 하나의 점으로 모아 보인다
+    const groups = new Map();
+    for (const prop of r.prop ? [r.prop] : MO_PROPS) for (const k of tr[prop] ?? []) (groups.get(k.t) ?? groups.set(k.t, []).get(k.t)).push(k);
+    const dots = [...groups].map(([kt, ks]) => {
+      const ids = ks.map((k) => k.id);
+      const moved = dragging && ids.some((id) => dragging.ids.has(id)) ? clamp(kt + dragging.by, 0, d) : kt;
+      return el('button', {
+        type: 'button', class: `kdot${ids.every((id) => selKeys.has(id)) ? ' on' : ''}${ks.every((k) => k.ease === 'hold') ? ' hold' : ''}`, 'data-keys': ids.join(' '), 'data-t': String(kt),
+        'aria-label': t('Keyframe {ids}', { ids: ids.join(', ') }),
+        title: ks.map((k) => `${k.id}: ${propWord(k.prop)} ${valueText(k.prop, k.value)}, ${secText(k.t)}, ${easeWord(k.ease)}`).join('\n'),
+        style: { left: pct(moved) },
+        on: { keydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); now = kt; setNow(now); pickKeys(ids, Boolean(e.shiftKey)); } } },
+      });
+    });
+    const lane = el('div', { class: 'lane' }, on && span ? band(span.from, span.to) : null, dots);
+    const lab = r.prop
+      ? el('div', { class: 'lab', style: { paddingLeft: `${26 + r.depth * 12}px` } }, el('button', { type: 'button', class: 'pick', title: t('{prop} of {part}. Click to select this property', { prop: propWord(r.prop), part: labelText(p) }), on: { click: (e) => pickProp(r.part, r.prop, Boolean(e.shiftKey || e.ctrlKey || e.metaKey)) } }, propWord(r.prop)))
+      : el('div', { class: 'lab', style: { paddingLeft: `${4 + r.depth * 12}px` } },
+        el('button', { type: 'button', class: 'toggle', 'aria-expanded': expanded.has(r.part) ? 'true' : 'false', 'aria-label': expanded.has(r.part) ? t('Collapse property rows of {part}', { part: labelText(p) }) : t('Expand property rows of {part}', { part: labelText(p) }), on: { click: () => { if (expanded.has(r.part)) expanded.delete(r.part); else expanded.add(r.part); renderTimeline(); } } }),
+        el('button', { type: 'button', class: 'pick', title: t('{part}. Click to select this part', { part: fullLabel(p) }), on: { click: (e) => ((e.shiftKey || e.ctrlKey || e.metaKey) ? togglePart(r.part) : pickPart(r.part)) } }, labelText(p), el('span', { class: 'id' }, r.part)));
+    const rowEl = el('div', { class: `trow${r.prop ? ' prop' : ''}${on ? ' on' : ''}`, 'data-part': r.part, 'data-prop': r.prop ?? '', role: 'row' }, lab, lane);
+    tl.rows.push({ el: rowEl, part: r.part, prop: r.prop });
+    return rowEl;
+  });
+  tlRows.replaceChildren(...(made.length ? made : [el('div', { class: 'tlEmpty' }, data.parts.length ? t('No keyframes yet. Select a part and press [Stamp keyframe], or tell the AI how it should move.') : t('No parts yet. Tell the AI what to draw.'))]));
+  paintNow();
+}
+
+/** 고른 것을 한 줄로. 보내는 칸과 오른쪽 칸이 쓴다. */
+function selText(s) {
+  const bits = [];
+  if (s.targets.length) {
+    const names = s.targets.slice(0, MAX_TALK_NAMES).map((tg) => (tg.props ? t('{props} of {part}', { props: tg.props.map((x) => propWord(x)).join(', '), part: fullLabel(partById.get(tg.part)) }) : fullLabel(partById.get(tg.part))));
+    bits.push(s.targets.length > MAX_TALK_NAMES ? t('{names} and {n} more', { names: names.join(', '), n: s.targets.length - MAX_TALK_NAMES }) : names.join(', '));
+  }
+  if (s.keys.length) bits.push(s.keys.length === 1 && keyById.has(s.keys[0]) ? t('keyframe {id} ({label})', { id: s.keys[0], label: keyLabel(keyById.get(s.keys[0])) }) : keyframesText(s.keys.length));
+  if (s.point) bits.push(t('point ({x}, {y})', { x: num(s.point.x), y: num(s.point.y) }));
+  if (s.area) bits.push(t('area {box}', { box: boxText(s.area) }));
+  if (s.time) {
+    const m = s.mark ? markById.get(s.mark) : null;
+    bits.push(`${m ? `"${m.name}" ` : ''}${s.time.from === s.time.to ? t('the moment at {at}', { at: secText(s.time.from) }) : `${secText(s.time.from)}~${secText(s.time.to)}`}`);
+  }
+  return bits.join(', ');
+}
+
+function renderTalk() {
+  const s = sel;
+  // 그림에서 끄는 동안(부품 옮기기, 영역 고르기, 화면 옮기기)에는 칸을 숨겨 그림을 가리지 않는다
+  const show = Boolean(s) && canShare() && Boolean(data?.canvas) && !drag?.moved;
+  talkEl.hidden = !show;
+  if (!show) { talkEl.replaceChildren(); placeToast(); return; }
+  const sent = s.shared;
+  const state = el('p', { class: 'state' }, t('Selected:'), ' ', el('b', {}, selText(s)), playing ? ` ${t('(playing)')}` : '', sent ? el('span', { class: 'done' }, ` ${t('sent ({id})', { id: sent.id })}`) : '');
+  const said = el('input', { type: 'text', 'aria-label': t('What to say about this selection'), placeholder: t('What to say about this selection (optional)'), value: talk.said, on: { input: (e) => { talk.said = e.target.value; }, keydown: (e) => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); shareSelection(); } } } });
+  keepFocus(talkEl, () => talkEl.replaceChildren(state, el('div', { class: 'line' }, said,btn(t('Send to AI'), () => shareSelection(), { class: 'btn primary' }), btn('×', () => clearSel(), { class: 'btn icon', 'aria-label': t('Clear selection'), title: t('Clear selection (Esc)') }))));
+  placeToast();
+}
+
+/** 다시 그리는 동안 쓰던 칸의 초점과 커서를 지킨다(plugin-guide 4.7절). 칸은 aria-label 로 다시 찾는다. */
+function keepFocus(root, fn) {
+  const a = document.activeElement;
+  const label = a && root.contains && root.contains(a) && a.getAttribute ? a.getAttribute('aria-label') : null;
+  const caret = label && typeof a.selectionStart === 'number' ? [a.selectionStart, a.selectionEnd] : null;
+  fn();
+  if (!label || typeof root.querySelectorAll !== 'function') return;
+  const next = Array.from(root.querySelectorAll('[aria-label]')).find((n) => n.getAttribute('aria-label') === label);
+  if (!next || typeof next.focus !== 'function') return;
+  next.focus();
+  if (caret && typeof next.setSelectionRange === 'function') { try { next.setSelectionRange(caret[0], caret[1]); } catch { /* 글 칸이 아니다 */ } }
+}
+
+/** 오른쪽 칸: 고른 것의 값, 키프레임 고치기, 이름 붙이기, 그림 설정, 부품 목록, 이름표 목록. */
+function renderSide() {
+  if (!sideOpen || !data?.canvas) return;
+  const ro = readOnly();
+  const s = sel;
+  const out = [];
+  // 고른 것
+  const info = [];
+  if (!s) info.push(el('p', { class: 'note' }, t('Nothing selected. You are looking at {at}.', { at: secText(now) })));
+  else {
+    info.push(el('p', {}, selText(s)));
+    for (const tg of s.targets.slice(0, 6)) {
+      const p = partById.get(tg.part);
+      const st = stateOf(tg.part, now);
+      const tr = tracksOf.get(tg.part) ?? {};
+      const props = (tg.props ?? MO_PROPS).filter((x) => applicable(p, x));
+      info.push(el('dl', { class: 'kv' }, el('dt', {}, t('Part')), el('dd', {}, fullLabel(p)), el('dt', {}, t('Area at {at}', { at: secText(now) })), el('dd', {}, boxText(boxAt(tg.part, now))),
+        props.map((x) => [el('dt', {}, propWord(x)), el('dd', {}, `${valueText(x, roundValue(x, st[x]))}${tr[x] ? ` (${keyframesText(tr[x].length)})` : ''}`)])));
+    }
+    for (const id of s.keys.slice(0, 6)) {
+      const k = keyById.get(id);
+      if (k) info.push(el('dl', { class: 'kv' }, el('dt', {}, t('Keyframe')), el('dd', {}, `${k.id} (${keyLabel(k)})`), el('dt', {}, t('Value')), el('dd', {}, valueText(k.prop, k.value)), el('dt', {}, t('To next')), el('dd', {}, easeWord(k.ease))));
+    }
+  }
+  out.push(el('section', { 'aria-label': t('Selection') }, el('h2', {}, t('Selection')), info));
+  // 키프레임 하나 고치기
+  const one = s?.keys.length === 1 ? keyById.get(s.keys[0]) : null;
+  if (one && !ro) {
+    if (keyDraft.key !== one.id) keyDraft = { key: one.id, at: String(one.t), value: Array.isArray(one.value) ? one.value.join(', ') : String(one.value), ease: one.ease };
+    // 변하는 방식의 이름은 논리가 준 x.word 대신 화면의 낱말로 보인다. 화면이 모르는 방식이면 논리의 낱말이다
+    const ease = el('select', { 'aria-label': t('How it changes until the next keyframe'), on: { change: (e) => { keyDraft.ease = e.target.value; } } }, (data.eases ?? []).map((x) => el('option', { value: x.id }, easeWord(x.id) ?? x.word)));
+    ease.value = keyDraft.ease;
+    out.push(el('section', { 'aria-label': t('Edit keyframe') }, el('h2', {}, t('Edit keyframe {id}', { id: one.id })),
+      el('div', { class: 'form' },
+        el('div', { class: 'row2' },
+          el('label', {}, el('span', {}, t('Time (s)')), el('input', { type: 'text', 'aria-label': t('Keyframe time'), value: keyDraft.at, on: { input: (e) => { keyDraft.at = e.target.value; } } })),
+          el('label', {}, el('span', {}, t('Value ({prop})', { prop: propWord(one.prop) })), el('input', { type: 'text', 'aria-label': t('Keyframe value'), value: keyDraft.value, on: { input: (e) => { keyDraft.value = e.target.value; } } }))),
+        el('label', {}, el('span', {}, t('Until the next keyframe')), ease),
+        btn(t('Apply'), () => saveKey()))));
+  } else keyDraft = { key: null, at: '', value: '', ease: '' };
+  // 이름 붙이기
+  if (!ro && s?.time) {
+    out.push(el('section', { 'aria-label': t('Name this time') }, el('h2', {}, s.time.from === s.time.to ? t('Name the moment at {at}', { at: secText(s.time.from) }) : t('Name the range {from}~{to}', { from: secText(s.time.from), to: secText(s.time.to) })),
+      el('div', { class: 'form' }, el('input', { type: 'text', 'aria-label': t('Mark name'), placeholder: t('e.g. highest point'), value: nameDraft.mark, on: { input: (e) => { nameDraft.mark = e.target.value; } } }), btn(t('Add mark'), () => saveMark()))));
+  }
+  if (!ro && s?.targets.length === 1) {
+    const p = partById.get(s.targets[0].part);
+    if (nameDraft.partKey !== p.id) nameDraft = { ...nameDraft, part: p.name ?? '', partKey: p.id };
+    out.push(el('section', { 'aria-label': t('Part name') }, el('h2', {}, t('Name of part {id}', { id: p.id })),
+      el('div', { class: 'form' }, el('input', { type: 'text', 'aria-label': t('Name of the part'), value: nameDraft.part, on: { input: (e) => { nameDraft.part = e.target.value; } } }), btn(t('Set name'), () => savePartName()))));
+  }
+  // 그림 설정
+  const c = data.canvas;
+  const cKey = `${c.duration}:${c.loop}`;
+  if (canvasDraft.key !== cKey) canvasDraft = { key: cKey, duration: String(c.duration), loop: c.loop };
+  out.push(el('section', { 'aria-label': t('Picture') }, el('h2', {}, t('Picture')),
+    el('dl', { class: 'kv' }, el('dt', {}, t('Size')), el('dd', {}, `${c.width}×${c.height}`), el('dt', {}, t('Started from')), el('dd', {}, c.source ? t('Sample {title}', { title: c.source.title }) : t('Empty picture'))),
+    ro ? el('p', { class: 'note' }, t('Length {length}, {loop}', { length: secText(c.duration), loop: loopText(c.loop) })) : el('div', { class: 'form' },
+      el('label', {}, el('span', {}, t('Length (s)')), el('input', { type: 'text', 'aria-label': t('Picture length'), value: canvasDraft.duration, on: { input: (e) => { canvasDraft.duration = e.target.value; } } })),
+      el('label', { class: 'swatch' }, el('input', { type: 'checkbox', 'aria-label': t('Loop from the start when it ends'), checked: canvasDraft.loop, on: { change: (e) => { canvasDraft.loop = e.target.checked; } } }), t('Loop from the start when it ends')),
+      btn(t('Change length and loop'), () => saveCanvas()))));
+  // 부품 목록(위에 그려진 것부터)
+  const picked = new Set(targetIds());
+  const partRows = [];
+  for (let i = data.parts.length - 1; i >= 0 && partRows.length < MAX_ROWS; i -= 1) {
+    const p = data.parts[i];
+    partRows.push(el('li', { class: picked.has(p.id) ? 'current' : '', style: { paddingLeft: `${p.depth * 14}px` } },
+      el('span', { class: 'dot', style: { background: p.kind === 'shape' ? (fullHex(p.fill) ?? fullHex(p.stroke) ?? 'transparent') : 'transparent' } }),
+      el('button', { type: 'button', class: 'pick', 'data-part': p.id, on: { click: (e) => ((e.shiftKey || e.ctrlKey || e.metaKey) ? togglePart(p.id) : pickPart(p.id)) } }, labelText(p), el('span', { class: 'id' }, p.id)),
+      p.keys ? el('span', { class: 'badge', title: keyframesText(p.keys) }, `◆${p.keys}`) : null));
+  }
+  out.push(el('section', { 'aria-label': t('Part list') }, el('h2', {}, partsText(data.parts.length)), el('ul', { class: 'list' }, partRows), data.parts.length > MAX_ROWS ? el('p', { class: 'note' }, t('Only the top {n} are shown.', { n: MAX_ROWS })) : null));
+  // 이름표 목록
+  out.push(el('section', { 'aria-label': t('Mark list') }, el('h2', {}, marksText(data.marks.length)),
+    data.marks.length ? el('ul', { class: 'list' }, data.marks.map((m) => el('li', { class: s?.mark === m.id ? 'current' : '' },
+      el('button', { type: 'button', class: 'pick', title: m.note || '', on: { click: () => { now = m.from; pickTime(m.from, m.to, m.id); setNow(now); } } }, m.name, el('span', { class: 'id' }, `${m.id} ${m.from === m.to ? secText(m.from) : `${secText(m.from)}~${secText(m.to)}`}`)),
+      ro ? null : btn(t('Delete'), () => removeMark(m.id), { 'aria-label': t('Delete mark {name}', { name: m.name }) })))) : el('p', { class: 'note' }, t('Select a moment or a range on the timeline and give it a name to keep it here.'))));
+  keepFocus(sideEl, () => sideEl.replaceChildren(...out));
+}
+
+function renderStart() {
+  const samples = data?.samples ?? [];
+  const lim = data?.limits ?? { side: 4096 };
+  const cards = samples.map((s) => el('div', { class: 'card' }, el('h3', {}, s.title), el('p', { class: 'cap' }, `${s.width}×${s.height}, ${secText(s.duration)}, ${partsText(s.parts)}, ${keyframesText(s.keys)}`), el('p', {}, s.about), btn(t('Start with this sample'), () => startSample(s), readOnly() ? { disabled: '' } : {})));
+  const field = (label, key) => el('label', {}, el('span', {}, label), el('input', { type: 'text', 'aria-label': label, value: startDraft[key], on: { input: (e) => { startDraft[key] = e.target.value; } } }));
+  cards.push(el('div', { class: 'card' }, el('h3', {}, t('Empty picture')), el('p', {}, t('Set the width and height (whole numbers from 1 to {max}) and the length of the motion in seconds, then start. Tell the AI what to draw and how it should move.', { max: lim.side })),
+    el('div', { class: 'form' }, el('div', { class: 'row2' }, field(t('Width'), 'width'), field(t('Height'), 'height')), field(t('Length (s)'), 'duration')),
+    btn(t('Start with an empty picture'), () => startBlank(), readOnly() ? { disabled: '' } : {})));
+  startEl.replaceChildren(el('h2', {}, t('Start an animation')), el('p', { class: 'lead' }, t('This screen adds motion to small SVG pictures. Start from a built-in sample or an empty picture. You can also tell the AI what picture and motion to make.')), el('div', { class: 'cards' }, cards));
+}
+
+/** 본문에 적어 둔 고정 글(aria-label, title)을 화면의 언어로 적는다. 처음 한 번만 부른다. */
+function applyStaticText() {
+  if (lang === 'ko' && document.documentElement) document.documentElement.lang = 'ko';
+  stage.setAttribute('aria-label', t('Picture'));
+  talkEl.setAttribute('aria-label', t('Send selection to the AI'));
+  timelineEl.setAttribute('aria-label', t('Timeline'));
+  playKnob.setAttribute('aria-label', t('Play position'));
+  playKnob.setAttribute('title', t('Play position. Drag to move it'));
+  sideEl.setAttribute('aria-label', t('Selection and lists'));
+}
+
+function render() {
+  if (!concept) return;
+  if (!data?.canvas) { renderStart(); return; }
+  updateBar();
+  drawOverlay();
+  renderTimeline();
+  renderTalk();
+  renderSide();
+}
+
+/**
+ * 처음 그리기. capabilities 를 먼저 받아 화면의 언어와 보낼 수 있는 화면인지(그림을 맞추는 높이가 달라진다)를 정한 뒤, 위쪽 줄과 재생 줄을
+ * 만들고 읽는다. 그래서 처음 그린 글부터 그 언어다. capabilities 가 실패하면 영어로 계속한다.
+ */
+async function start() {
+  try {
+    // 답이 오지 않는 호스트에서도 그림은 보이도록 3초까지만 기다린다
+    const late = new Promise((resolve) => { setTimeout(() => resolve(null), 3000); });
+    caps = { ...caps, ...((await Promise.race([call('capabilities', {}), late])) ?? {}) };
+  } catch { /* 답하지 못한 호스트다. 기본값(영어, 고칠 수 있는 화면)으로 계속한다 */ }
+  if (caps.language === 'ko') lang = 'ko';
+  applyStaticText();
+  buildBar();
+  buildTbar();
+  setSide(false);
+  setTool('select');
+  if (typeof ResizeObserver === 'function') {
+    new ResizeObserver(() => { if (!data?.canvas) return; if (view.auto) fit(); else drawOverlay(); }).observe(stage);
+  } else {
+    window.addEventListener('resize', () => { if (data?.canvas) { if (view.auto) fit(); else drawOverlay(); } });
+  }
+  started = true;
+  await refresh();
+}
+
+parent.postMessage({ aic: 1, event: 'ready', rendered: true }, '*');
+start();
+</script>
+</body>
+</html>

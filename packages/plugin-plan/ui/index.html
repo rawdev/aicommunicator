@@ -1,0 +1,3102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task Tree</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f5f5f2; --panel: #ffffff; --text: #1f2328; --muted: #5f6771; --line: #dcdfe3; --soft: #f0f1f3;
+    --accent: #1f6a8c; --accent-text: #ffffff; --focus-bg: #e2f0f6;
+    --ask: #7a4d00; --ask-bg: #fff3d6; --ask-line: #e8c46a; --ai: #5b3fa8; --ai-bg: #eee8fb;
+    --add: #1d7a46; --add-bg: #e3f4e9; --upd: #8f5b00; --upd-bg: #fbf0d9; --mov: #3b5bb5; --mov-bg: #e6ebfa; --del: #a8321f; --del-bg: #fae6e2;
+    --shadow: 0 1px 3px rgba(0, 0, 0, .18);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #191b1e; --panel: #22252a; --text: #e6e8eb; --muted: #a0a8b2; --line: #383d44; --soft: #2b2f35;
+      --accent: #7cc0dd; --accent-text: #10222b; --focus-bg: #1f3a46;
+      --ask: #f1cf7e; --ask-bg: #3d3115; --ask-line: #7a6223; --ai: #c7b6f5; --ai-bg: #2f2747;
+      --add: #7bd6a0; --add-bg: #17392a; --upd: #eec26e; --upd-bg: #41331a; --mov: #a5b9f4; --mov-bg: #252f4f; --del: #f1a597; --del-bg: #472420;
+      --shadow: 0 1px 3px rgba(0, 0, 0, .6);
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 system-ui, "Malgun Gothic", sans-serif; }
+
+  /* 작업 내용이 화면을 넓게 쓴다. 바뀐 기록 칸은 숨긴 채 시작하고 위쪽 아이콘으로 연다(rawdev 2026-11-24) */
+  #stage { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin: 0 auto; padding: 12px; align-items: start; }
+  #stage.with-side { grid-template-columns: minmax(0, 1fr) 280px; }
+  /* 재생 칸의 단계 목록은 줄이 길어 조금 넓게 연다 */
+  #stage.with-side.with-play { grid-template-columns: minmax(0, 1fr) 340px; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px 12px; margin-bottom: 14px; }
+  .head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 6px; flex-wrap: wrap; }
+  h2 { font-size: 14px; margin: 0; color: var(--muted); font-weight: 600; }
+  ul { list-style: none; margin: 0; padding: 0; }
+
+  button { font: inherit; color: inherit; cursor: pointer; }
+  .btn { white-space: nowrap; background: transparent; border: 1px solid var(--line); border-radius: 5px; padding: 1px 8px; font-size: 13px; line-height: 1.6; }
+  .btn:hover { background: var(--soft); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  .icon { background: transparent; border: 0; border-radius: 4px; padding: 0 5px; color: var(--muted); font-size: 13px; line-height: 1.6; min-width: 22px; }
+  .icon:hover { background: var(--soft); color: var(--text); }
+  .icon.armed { background: var(--del-bg); color: var(--del); font-weight: 600; }
+  /* 아이콘 버튼은 코어 화면과 같은 모양이다. 이름은 title 과 aria-label 에 둔다 */
+  .bar { display: flex; gap: 2px; margin-left: auto; flex: none; }
+  .icon-btn { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; width: 28px; height: 28px; padding: 0; background: transparent; border: 1px solid transparent; border-radius: 6px; color: var(--muted); }
+  .icon-btn:hover { background: var(--soft); color: var(--text); }
+  .icon-btn[aria-expanded="true"] { background: var(--soft); border-color: var(--line); color: var(--accent); }
+  .icon-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+  .icon-btn .dot { position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+  .icon-btn .count { position: absolute; top: -3px; right: -3px; min-width: 15px; height: 15px; padding: 0 3px; border-radius: 8px; background: var(--accent); color: var(--accent-text); font-size: 10px; line-height: 15px; text-align: center; }
+  button:focus-visible, select:focus-visible, textarea:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+  /* 뿌리: 이루려는 결과와 조건(2절) */
+  .goal-title { font-size: 18px; font-weight: 650; margin: 0; flex: 1; min-width: 0; overflow-wrap: anywhere; cursor: text; }
+  .field { display: flex; gap: 6px; font-size: 14px; margin-top: 2px; overflow-wrap: anywhere; }
+  .field b { flex: none; color: var(--muted); font-weight: 600; min-width: 6.5em; }
+  .field span { white-space: pre-wrap; }
+  .summary { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .chip { font-size: 13px; border-radius: 12px; padding: 0 9px; border: 1px solid var(--line); background: transparent; }
+  .chip.ask { background: var(--ask-bg); border-color: var(--ask-line); color: var(--ask); }
+  .chip.ai { background: var(--ai-bg); border-color: transparent; color: var(--ai); }
+  .chip.doing { background: var(--focus-bg); border-color: transparent; color: var(--accent); }
+
+  /* 트리 */
+  .children { margin-left: 18px; padding-left: 8px; border-left: 1px solid var(--line); }
+  .node { position: relative; }
+  .task { position: relative; display: flex; align-items: flex-start; gap: 4px; padding: 3px 4px; border-radius: 6px; border-left: 3px solid transparent; }
+  .task.doing { background: var(--focus-bg); box-shadow: inset 3px 0 0 var(--accent); }
+  .task.focus { outline: 2px solid var(--accent); }
+  /* 사람이 고른 가지와 질문. 고르면 아래쪽에 AI 에게 말할 칸이 뜬다 */
+  .task.picked { background: var(--focus-bg); box-shadow: inset 0 0 0 2px var(--accent); }
+  .question.picked { box-shadow: 0 0 0 2px var(--accent); }
+  .task.drop-before::before, .task.drop-after::after { content: ""; position: absolute; left: 0; right: 0; height: 2px; background: var(--accent); }
+  .task.drop-before::before { top: -2px; }
+  .task.drop-after::after { bottom: -2px; }
+  .task.drop-in { outline: 2px dashed var(--accent); outline-offset: 1px; }
+  .task.dragging { opacity: .45; }
+  .toggle { flex: none; width: 20px; border: 0; background: transparent; color: var(--muted); padding: 0; line-height: 1.6; }
+  .toggle[disabled] { cursor: default; opacity: .35; }
+  .grip { flex: none; cursor: grab; color: var(--muted); border: 0; background: transparent; padding: 0 2px; line-height: 1.6; }
+  .tid { flex: none; color: var(--muted); font-size: 12px; line-height: 1.6rem; }
+  .task-main { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; }
+  .title { overflow-wrap: anywhere; cursor: text; }
+  .task.st-done .title { color: var(--muted); text-decoration: line-through; text-decoration-thickness: 1px; }
+  .status { font: inherit; font-size: 12px; border: 1px solid var(--line); border-radius: 10px; padding: 0 4px; background: var(--panel); color: var(--muted); }
+  .badge { font-size: 12px; line-height: 1.5; border-radius: 3px; padding: 0 5px; }
+  .badge.ask { color: var(--ask); background: var(--ask-bg); }
+  .badge.ai { color: var(--ai); background: var(--ai-bg); }
+  .badge.dep { color: var(--muted); background: var(--soft); }
+  .badge.hidden-change { color: var(--upd); background: var(--upd-bg); }
+  .badge.detail-change { color: var(--mov); background: var(--mov-bg); }
+  /* 결과 확인: 맞음, 일부만, 다름이 서로 다른 색이다(9.10절 5번) */
+  .chk-meets { color: var(--add); border-color: var(--add); }
+  .chk-partial { color: var(--mov); border-color: var(--mov); }
+  .chk-differs { color: var(--del); border-color: var(--del); }
+  /* 접힌 곳이 바뀜, 자세히 보기에 바뀐 것 있음: 뜻은 title 에 두고 점 하나만 보인다 */
+  .mark-dot { flex: none; align-self: center; width: 8px; height: 8px; border-radius: 50%; }
+  .mark-dot.hidden-change { background: var(--upd); }
+  .mark-dot.detail-change { background: var(--mov); }
+  /* 가지의 도구는 ⋯ 메뉴 하나에 모은다 */
+  .tools { position: relative; flex: none; display: flex; align-items: flex-start; }
+  .more { font-weight: 700; letter-spacing: 1px; }
+  .menu { position: absolute; z-index: 30; right: 0; top: 100%; min-width: 12em; display: grid; padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: var(--shadow); }
+  .menu-item { text-align: left; background: transparent; border: 0; border-radius: 4px; padding: 3px 8px; font-size: 13px; white-space: nowrap; }
+  .menu-item:hover, .menu-item:focus-visible { background: var(--soft); }
+  .menu-item.armed { background: var(--del-bg); color: var(--del); font-weight: 600; }
+  @media (hover: hover) {
+    .tools, .mini, .tid { opacity: 0; transition: opacity .1s; }
+    .task:hover > .tools, .task:focus-within > .tools, .task.menu-open > .tools, .task:hover > .tid, .has-mini:hover .mini, .has-mini:focus-within .mini { opacity: 1; }
+  }
+  @media (hover: none) { .tid { display: none; } }
+  .detail { margin: 2px 0 6px 46px; padding: 6px 8px; border-radius: 6px; background: var(--soft); font-size: 14px; }
+  .detail h3 { font-size: 12px; color: var(--muted); margin: 6px 0 2px; font-weight: 600; }
+  .detail h3:first-child { margin-top: 0; }
+  .item { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; padding: 1px 0; overflow-wrap: anywhere; }
+  .empty { color: var(--muted); font-size: 14px; }
+
+  /* 질문(3절): 이유, 대안과 추천, 달라질 범위, 기다리는 가지 */
+  .question { margin: 3px 0 6px 46px; padding: 6px 10px 8px; border-radius: 6px; border: 1px solid var(--ask-line); background: var(--ask-bg); font-size: 14px; }
+  .question.answered { border-color: var(--line); background: var(--panel); }
+  .question.delegated { border-color: transparent; background: var(--ai-bg); }
+  .q-text { font-weight: 600; overflow-wrap: anywhere; }
+  .q-meta { color: var(--muted); font-size: 13px; margin-top: 2px; overflow-wrap: anywhere; }
+  .options { margin-top: 4px; display: grid; gap: 3px; }
+  .option { display: flex; gap: 6px; align-items: baseline; padding: 3px 6px; border-radius: 5px; background: var(--panel); border: 1px solid var(--line); overflow-wrap: anywhere; }
+  .option.chosen { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+  .option .o-body { flex: 1; min-width: 0; }
+  .option small { color: var(--muted); display: block; }
+  .answer { margin-top: 4px; padding: 4px 6px; border-radius: 5px; background: var(--soft); overflow-wrap: anywhere; }
+  .q-actions { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; align-items: center; }
+  /* 답한 질문은 질문과 고른 답 한 줄로 접힌다. 누르면 펼쳐진다 */
+  .question.compact { padding: 2px 8px; display: flex; align-items: baseline; gap: 6px; }
+  .q-line { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; text-align: left; background: transparent; border: 0; padding: 0; overflow-wrap: anywhere; }
+  .q-line .q-text { font-weight: 500; }
+  .q-answer { color: var(--muted); }
+  .q-fold { flex: none; border: 0; background: transparent; color: var(--muted); padding: 0 2px 0 0; }
+
+  /* 변경 표시는 스토리 화면과 같다 */
+  .m-add { border-left-color: var(--add); background: var(--add-bg); }
+  .m-update { border-left-color: var(--upd); background: var(--upd-bg); }
+  .m-move { border-left-color: var(--mov); background: var(--mov-bg); }
+  .item.m-add, .option.m-add { box-shadow: inset 2px 0 0 var(--add); background: var(--add-bg); }
+  .item.m-update, .option.m-update { box-shadow: inset 2px 0 0 var(--upd); background: var(--upd-bg); }
+  .old.m-add, .old.m-update, .old.m-move { opacity: .8; }
+  .tag { display: inline-block; font-size: 12px; line-height: 1.5; padding: 0 5px; border-radius: 3px; border: 0; }
+  .tag.add { color: var(--add); background: var(--add-bg); }
+  .tag.update { color: var(--upd); background: var(--upd-bg); }
+  .tag.move { color: var(--mov); background: var(--mov-bg); }
+  .tag.remove { color: var(--del); background: var(--del-bg); }
+  .before { color: var(--muted); font-size: 13px; padding: 2px 4px 2px 8px; border-left: 2px solid var(--line); margin: 2px 0 4px 46px; overflow-wrap: anywhere; }
+
+  /* 입력 */
+  textarea, input[type=text], select { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--accent); border-radius: 5px; padding: 2px 6px; }
+  select { border-color: var(--line); max-width: 100%; }
+  textarea { width: 100%; display: block; resize: vertical; min-height: 2.1em; }
+  input[type=text] { width: 100%; }
+  .form { display: grid; gap: 5px; margin-top: 6px; }
+  .form label > span { color: var(--muted); font-size: 12px; display: block; }
+  .actions { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+  .hint { color: var(--muted); font-size: 12px; margin: 2px 0 0; }
+  .inline { flex: 1; min-width: 12em; }
+
+  /* 부딪힘 */
+  .conflict { border: 1px solid var(--del); border-radius: 6px; padding: 6px 8px; margin: 4px 0 4px 46px; background: var(--panel); font-size: 14px; }
+  .conflict h3 { margin: 0 0 4px; font-size: 13px; color: var(--del); font-weight: 600; }
+  .sides { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .side { border: 1px solid var(--line); border-radius: 5px; padding: 3px 6px; overflow-wrap: anywhere; }
+  .side b { display: block; font-size: 12px; color: var(--muted); font-weight: 600; }
+  .warn { font-size: 12px; color: var(--muted); margin: 4px 0; overflow-wrap: anywhere; }
+
+  .feed li { padding: 4px 0; border-top: 1px solid var(--line); font-size: 13px; overflow-wrap: anywhere; }
+  .feed li:first-child { border-top: 0; }
+  .who { color: var(--muted); font-size: 12px; display: block; }
+  .feed-head { display: block; width: 100%; text-align: left; background: transparent; border: 0; padding: 2px 3px; border-radius: 4px; color: inherit; font: inherit; cursor: pointer; }
+  .feed-head:hover { background: var(--soft); }
+  .feed-head .headline { display: block; font-size: 13px; }
+  .feed-head .who b { color: var(--text); }
+  .pending-chip { margin-left: 6px; color: var(--muted); font-size: 11px; }
+  .feed-detail { list-style: none; margin: 4px 0 2px; padding: 0 0 0 8px; border-left: 2px solid var(--line); max-height: 260px; overflow: auto; }
+  .feed-detail li { border-top: 0; padding: 1px 0; font-size: 12px; }
+  .feed-detail .kind-tag { color: var(--muted); font-weight: 600; }
+  .legend { color: var(--muted); font-size: 12px; margin: 0 0 6px; }
+  .readonly { background: var(--soft); border-radius: 6px; padding: 6px 10px; font-size: 14px; margin-bottom: 10px; }
+
+  /* 고른 것이 있을 때만 뜨는 말 칸. 아래쪽은 잘 보이지 않아 목표 칸(위쪽 아이콘 줄) 바로 아래에 두고, 트리를 내려 읽을 때도
+     화면 맨 위에 붙어 남는다(rawdev 2026-11-25 "상단에 둬") */
+  #quickTalk { position: sticky; top: 6px; z-index: 20; display: flex; align-items: center; gap: 4px; margin: -6px 0 8px; background: var(--panel); border: 1px solid var(--accent); border-radius: 8px; padding: 5px 6px; box-shadow: 0 2px 10px rgba(0, 0, 0, .14); }
+  #quickTalk input { flex: 1; min-width: 0; }
+  #quickWhat { flex: none; max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; padding: 0 4px; }
+  /* 녹화와 재생 순서(032 39절). 녹화 중에는 위쪽에 띠가, 가지 줄마다 초점 아이콘이, 오른쪽 아래에 녹화하는 화면의 작은 그림이 뜬다 */
+  /* 녹화 버튼: 어두운 화면에서도 흰 원 안의 빨간 점. 녹화 중에는 점이 둥근 빨간 네모가 되고 테두리가 빨갛게 천천히 깜빡인다 */
+  .icon-btn[data-icon="record"] svg { width: 18px; height: 18px; }
+  .icon-btn[data-icon="record"] .rec-ring { fill: #fff; stroke: #a3a3a3; stroke-width: 1; }
+  .icon-btn[data-icon="record"] .rec-mark { fill: var(--del); stroke: none; }
+  .icon-btn.rec-on .rec-ring { stroke: var(--del); stroke-width: 1.5; }
+  .icon-btn.rec-on svg { animation: rec-blink 1.6s ease-in-out infinite; }
+  @keyframes rec-blink { 50% { opacity: .4; } }
+  @media (prefers-reduced-motion: reduce) { .icon-btn.rec-on svg { animation: none; } }
+  #recBar { position: sticky; top: 6px; z-index: 21; display: flex; align-items: center; gap: 6px; margin: -6px 0 8px; background: var(--panel); border: 1px solid var(--del); border-radius: 8px; padding: 4px 8px; box-shadow: 0 2px 10px rgba(0, 0, 0, .14); font-size: 13px; }
+  .rec-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--del); }
+  .rec-text { flex: 1; min-width: 0; color: var(--del); overflow-wrap: anywhere; }
+  .node.rec-focus { outline: 2px dashed var(--del); outline-offset: 2px; border-radius: 6px; }
+  .task .rec-focus-btn { align-self: center; width: 24px; height: 24px; color: var(--del); }
+  #recPreview { position: fixed; z-index: 25; right: 12px; bottom: 12px; width: 300px; max-width: calc(100vw - 24px); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); padding: 4px; }
+  #recPreview img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 4px; background: #ffffff; }
+  .rec-preview-head { display: block; width: 100%; text-align: left; background: transparent; border: 0; border-radius: 4px; font-size: 12px; color: var(--muted); padding: 1px 4px; }
+  .play-row { border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; margin-bottom: 6px; font-size: 13px; }
+  .play-row.on { border-color: var(--accent); background: var(--focus-bg); }
+  .play-name { display: block; width: 100%; background: none; border: 0; padding: 0; text-align: left; font-weight: 600; overflow-wrap: anywhere; }
+  .play-row .actions { margin-top: 4px; }
+  .check { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); white-space: nowrap; cursor: pointer; }
+  .check input { margin: 0; }
+  .step { display: flex; align-items: center; gap: 2px; font-size: 12.5px; margin-top: 3px; }
+  .step-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .step.skipped .step-text { text-decoration: line-through; color: var(--muted); }
+  .step-sec { flex: none; width: 54px; font: inherit; padding: 0 4px; border: 1px solid var(--line); border-radius: 5px; background: var(--panel); color: var(--text); }
+  .step .icon-btn { width: 22px; height: 22px; }
+  .step .icon-btn[disabled] { opacity: .35; cursor: default; }
+  #player { position: fixed; z-index: 40; inset: 5vh 5vw; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px; box-shadow: 0 6px 30px rgba(0, 0, 0, .3); }
+  .player-bar { display: flex; align-items: center; gap: 6px; }
+  .player-title { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+  .player-pic { display: flex; align-items: center; justify-content: center; min-height: 0; }
+  .player-pic img { max-width: 100%; max-height: 100%; border: 1px solid var(--line); background: #ffffff; }
+  #toast { position: fixed; z-index: 50; left: 50%; bottom: 14px; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 5px 12px; border-radius: 6px; font-size: 14px; max-width: min(90vw, 640px); }
+  #toast.bad { background: var(--del); color: #fff; }
+  #error { color: var(--del); padding: 16px; }
+  [hidden] { display: none !important; }
+
+  @media (max-width: 900px) {
+    #stage, #stage.with-side, #stage.with-side.with-play { grid-template-columns: minmax(0, 1fr); padding: 10px; }
+    .detail, .question, .before, .conflict { margin-left: 20px; }
+    .children { margin-left: 10px; padding-left: 6px; }
+  }
+</style>
+</head>
+<body>
+<div id="error" role="alert" hidden></div>
+<main id="stage"></main>
+<div id="toast" role="status" hidden></div>
+<div id="quickTalk" hidden>
+  <span id="quickWhat"></span>
+  <input id="quickSaid" type="text" autocomplete="off" aria-label="What to tell the AI about the selection" placeholder="Tell the AI about the selection">
+  <button type="button" class="btn primary" id="quickSend" title="Send the selection and your words to the AI">Send</button>
+  <button type="button" class="icon" id="quickClear" title="Clear the selection" aria-label="Clear the selection">×</button>
+</div>
+<script>
+// 작업 트리의 화면(docs/ko/plugins/task-tree.md 9.6절). 호스트 연결로만 코어와 이야기한다. 글은 모두 textContent 로 넣는다.
+// 사람이 화면에서 하는 일도 모두 플러그인 조작으로 바뀌어 AI 와 같은 경로로 저장된다. 접고 펼친 것은 화면 상태라 저장하지 않는다.
+'use strict';
+const stage = document.getElementById('stage');
+const errorEl = document.getElementById('error');
+const toastEl = document.getElementById('toast');
+
+let nextId = 1;
+const waiting = new Map();
+let concept = null;
+let feed = [];
+const expanded = new Set();   // 펼친 가지
+const seenTasks = new Set();  // 처음 볼 때만 펼칠지 정한다. 사람이 접은 것은 그대로 둔다
+const details = new Set();    // 자세히 펼친 가지
+const openBefore = new Set();
+let focused = new Set();
+let editor = null;            // 지금 쓰는 칸 하나. { key, values, build, base }
+let composing = false;
+let dragging = null;
+let committing = false;
+let renderWanted = false;
+// 그린 기준 알림(032 10.3절). 호스트가 읽기 응답에 붙인 표를, 그 응답을 다 그린 뒤 그대로 돌려보낸다.
+let drawPending = false;
+const armed = new Map();
+// 숨긴 채 시작하는 것들. 화면 상태라 저장하지 않는다(rawdev 2026-11-24)
+let sideOpen = false;          // 바뀐 기록 칸
+let helpOpen = false;          // 표시 설명
+let goalOpen = false;          // 목표의 이루려는 것과 조건
+const openQs = new Set();      // 펼친 답한 질문
+let menuFor = null;            // ⋯ 메뉴를 연 가지
+let noticesHidden = false;     // 알림은 보인 채 시작하고 사람이 숨긴다(한눈에 보아야 하는 정보)
+let feedSeen = null;           // 바뀐 기록 칸을 닫았을 때 본 마지막 기록. 그 뒤에 남이 한 기록이 오면 아이콘에 점을 찍는다
+let feedFor = null;            // feedSeen 이 어느 작업의 것인지
+// capabilities() 의 edit. 보조 보기이거나 커서가 AI 에게 있으면 호스트가 false 를 준다(032 21절, 33절 7번).
+// 커서가 돌아오면 호스트가 화면을 다시 올리므로 시작할 때 한 번만 읽는다
+let canEdit = true;
+// capabilities() 전체. conceptSelection 이면 고른 것을 말과 함께 보내고, conceptPick 이면 고르기만 한 것도 호스트에 알린다(032 30절)
+let caps = {};
+const SELECTION_FORMAT = 'aic.plan/selection-1';
+const picked = new Set();      // 사람이 고른 가지와 질문의 id. 화면 상태라 저장하지 않는다
+let lastReadOnly = true;       // 마지막으로 그린 화면이 읽기만 하는 화면이었는지
+let sharing = false;
+// 녹화와 재생 순서(032 39절). 녹화와 재생 순서 자체는 record 로 저장하고, 아래는 화면 상태라 저장하지 않는다
+let rec = null;                // 녹화 중이면 { recorder, t0, folded, foldable, view, focus }
+let playOpen = false;          // 재생 칸
+let pickedPlay = null;         // 고른 녹화나 재생 순서. { kind: 'recording' | 'sequence', id }. 고른 가지, 질문과 함께 호스트에 알린다
+let playing = null;            // 미리보기 중인 것. { kind, id, title, svg, seconds, skipped }
+let playRuns = 0;              // 같은 그림을 처음부터 다시 돌릴 때마다 주소를 바꾼다
+// 움직이는 SVG 를 바탕 없이 저장할지. 사람이 저장할 때 고르고, 이 브라우저에만 기억한다(작업 데이터와 기록에는 넣지 않는다).
+// localStorage 를 쓸 수 없으면(출처가 없는 sandbox iframe 등) 꺼진 채 시작하고 화면을 연 동안만 기억한다
+const TRANSPARENT_KEY = 'aic.plan.transparentBg';
+let transparentBg = (() => { try { return localStorage.getItem(TRANSPARENT_KEY) === '1'; } catch { return false; } })();
+let recPreviewOpen = true;     // 녹화하는 화면의 작은 그림을 펼쳤는지
+// 녹화의 시각(밀리초). 시험에서는 바꿔 끼운다
+let clock = () => (typeof performance === 'object' && performance && performance.now ? performance.now() : Date.now());
+
+// 화면 글의 언어(032 36절, plugin-guide 3.7절과 4.4절, rawdev 2026-11-25 "넣기"). 영어가 원문이고, capabilities() 의 language 가 'ko' 일
+// 때만 아래 사전의 한국어를 보인다. 다른 값이거나 없으면(옛 호스트) 영어다. 사람이 언어를 바꾸면 호스트가 화면을 다시 여므로 처음 한 번만 읽는다.
+// 이 화면은 이름 t 를 가지 변수로 많이 쓰므로 글을 바꾸는 함수는 tr 이다. 논리가 낸 글(요약, 거절 문장)과 코어의 알림은 영어 그대로 보인다.
+let LANG = 'en';
+// <ko-dictionary> 영어 원문에서 한국어로. 열쇠는 화면 코드의 tr('...') 첫 인자와 글자 그대로 같다(src/lang.test.ts 가 맞춰 본다)
+const KO = {
+  // 위쪽 아이콘, 목표 칸
+  'Task Tree': '작업 트리',
+  'Expand all': '모두 펼치기',
+  'Collapse all': '모두 접기',
+  'What the marks mean': '표시 설명',
+  'Show change history{extra}': '바뀐 기록{extra} 보기',
+  'Hide change history{extra}': '바뀐 기록{extra} 숨기기',
+  ' (new entries)': '(새 기록 있음)',
+  ', {count} removed by AI': ', AI 가 지운 것 {count}개',
+  ', {count} hidden notice': ', 숨긴 알림 {count}개',
+  ', {count} hidden notices': ', 숨긴 알림 {count}개',
+  'Goal': '목표',
+  'Show aim and conditions': '이루려는 것과 조건 보기',
+  'Hide aim and conditions': '이루려는 것과 조건 접기',
+  'Edit aim and conditions': '이루려는 것과 조건 고치기',
+  'The result to achieve': '이루려는 결과',
+  'Write the result you want and the conditions that matter, and AI breaks it down into an action plan below. You can also just tell AI.': '이루려는 결과와 중요한 조건을 적으면, AI 가 그 아래로 실행계획을 펼칩니다. AI 에게 말로 해도 됩니다.',
+  'Write the goal': '목표 적기',
+  'Create': '만들기',
+  'Please write the goal': '목표를 적어 주세요',
+  'Waiting for answer: {text}': '답 기다림: {text}',
+  'AI to decide: {text}': 'AI 가 정할 차례: {text}',
+  'In progress: {text}': '하는 중: {text}',
+  // 쓰는 칸
+  'Save': '저장',
+  'Cancel': '취소',
+  'Enter to save, Esc to cancel': 'Enter 로 저장, Esc 로 취소',
+  'Edit': '고치기',
+  'Add': '더하기',
+  'Aim': '이루려는 것',
+  'Conditions': '조건',
+  'Method': '방법',
+  'Conditions to keep': '지켜야 할 조건',
+  'What it should achieve': '이루려는 것',
+  'Chosen method and a short reason': '택한 방법과 짧은 이유',
+  'Nothing written yet.': '아직 적은 것이 없습니다.',
+  // 가지 줄
+  'To do': '할 일',
+  'In progress': '하는 중',
+  'Done': '끝남',
+  'Expand': '펼치기',
+  'Collapse': '접기',
+  'Drag to move. Drop on the middle of a branch to put it under that branch': '끌어서 옮기기. 가지 가운데에 놓으면 그 아래로 들어갑니다',
+  'Drag {name} to move': '{name} 끌어서 옮기기',
+  'Branch name': '가지 이름',
+  'New branch name': '새 가지 이름',
+  'Rename: {name}': '이름 바꾸기: {name}',
+  '{name} status': '{name} 상태',
+  'Waiting for answer': '답 기다림',
+  'AI to decide': 'AI 가 정할 차례',
+  'Needs first: {list}': '먼저 있어야 할 가지: {list}',
+  'Needs {count} branch first: {list}': '먼저 있어야 할 가지 {count}개: {list}',
+  'Needs {count} branches first: {list}': '먼저 있어야 할 가지 {count}개: {list}',
+  'A question in the folded part is waiting for an answer': '접힌 곳에 답을 기다리는 질문이 있습니다',
+  '{count} question folded': '접힌 곳에 질문 {count}',
+  '{count} questions folded': '접힌 곳에 질문 {count}',
+  'Folded part changed: a branch or question folded below has a change that is not settled yet': '접힌 곳이 바뀜: 접힌 아래 가지나 질문에 아직 확정되지 않은 변경이 있습니다',
+  'Folded part changed': '접힌 곳이 바뀜',
+  'Details changed: a result, dependency or link to another screen has a change that is not settled yet': '자세히 보기에 바뀐 것 있음: 결과, 의존, 다른 화면의 대상 가운데 아직 확정되지 않은 변경이 있습니다',
+  'Details changed': '자세히 보기에 바뀐 것 있음',
+  // ⋯ 메뉴
+  '{name} menu': '{name} 메뉴',
+  'Details, add a branch or question, move, remove': '자세히, 가지와 질문 더하기, 옮기기, 지우기',
+  'Details': '자세히',
+  'Close details': '자세히 닫기',
+  '+ Branch below': '+ 아래에 가지',
+  '+ Question': '+ 질문',
+  '↑ Move up': '↑ 위로',
+  '↓ Move down': '↓ 아래로',
+  '← Move out one level': '← 한 단계 위로 빼기',
+  '× Remove branch': '× 가지 지우기',
+  'Remove {what}': '{what} 지우기',
+  'Remove?': '지울까요?',
+  // 자세히
+  'Id {id}': '번호 {id}',
+  'Aim, conditions, method': '이루려는 것, 조건, 방법',
+  'Needs first': '먼저 있어야 할 것',
+  'None': '없음',
+  'Waited on by: {list}': '이것을 기다리는 가지: {list}',
+  'Waits for the answer to ({question}): {list}': '답 전에 기다린 가지({question}): {list}',
+  'Choose a branch needed first': '먼저 있어야 할 가지 고르기',
+  '+ Branch needed first': '+ 먼저 있어야 할 가지',
+  'Results': '결과',
+  'Not checked': '확인 안 함',
+  'Meets': '맞음',
+  'Partly': '일부만',
+  'Differs': '다름',
+  'Whether the result matches the intent': '결과가 의도에 맞는지',
+  'Output {id}': '결과물 {id}',
+  'Note: {note}': '메모: {note}',
+  'Result': '결과',
+  'Note': '메모',
+  'What was done and where is it?': '무엇을 했고 어디에 있나요?',
+  'If it does not match, what differs': '맞지 않으면 무엇이 다른지',
+  '+ Result': '+ 결과',
+  'Please write the result': '결과를 적어 주세요',
+  'Links to other screens': '다른 화면의 대상',
+  // 질문
+  'Question': '묻는 것',
+  'What do you want to ask?': '무엇을 물을까요?',
+  'Why': '이유',
+  'Why it cannot be decided without asking': '스스로 정하기 어려운 이유',
+  'Impact': '달라질 범위',
+  'What changes depending on the answer': '답에 따라 달라질 범위',
+  'Options (one per line)': '대안(한 줄에 하나)',
+  'One option per line': '한 줄에 대안 하나',
+  'Attach': '붙이기',
+  'Please write the question': '묻는 것을 적어 주세요',
+  'Fold to one line': '한 줄로 접기',
+  'AI decided: {answer}': 'AI 가 정함: {answer}',
+  'Answer: {answer}': '답: {answer}',
+  'Why: {why}': '이유: {why}',
+  'Impact: {impact}': '달라질 범위: {impact}',
+  'Waiting branches: {list}': '기다리는 가지: {list}',
+  'none': '없음',
+  'Asked again because: {reason}': '다시 묻는 까닭: {reason}',
+  'AI recommends': 'AI 추천',
+  'Chosen': '고름',
+  'Choose this': '이걸로',
+  'Switch to this': '이걸로 바꾸기',
+  'Left to AI. When AI chooses, it shows here.': 'AI 에게 맡겼습니다. AI 가 고르면 여기 적힙니다.',
+  'AI decided, you left it to AI: {answer}': 'AI 가 정함, 사람이 맡김: {answer}',
+  'Your own direction or words to add': '직접 적는 방향이나 덧붙일 말',
+  'Answer': '답하기',
+  'What changed?': '무엇이 달라졌나요?',
+  'Reason to ask again': '다시 묻는 까닭',
+  'Ask again': '다시 묻기',
+  'Option': '대안',
+  'Option name': '대안의 이름',
+  'option|Details': '설명',
+  'Difference and amount of work': '차이와 작업 범위',
+  'Write your own answer': '직접 적어 답하기',
+  'Edit answer': '답 고치기',
+  'Please write something': '적을 말을 써 주세요',
+  'AI may decide': 'AI 가 정해도 됨',
+  'Leave this one for AI to decide': '이 정도는 AI 가 정하게 맡깁니다',
+  'Please write what changed': '무엇이 달라졌는지 적어 주세요',
+  '+ Option': '+ 대안',
+  'Please write the option name': '대안의 이름을 적어 주세요',
+  // 바뀐 표시와 부딪힘
+  'New': '새로 생김',
+  'Edited': '고침',
+  'Moved': '옮김',
+  'Removed': '지움',
+  'Conflict': '부딪힘',
+  'Show before the change': '바뀌기 전 보기',
+  'Before the change: ': '바뀌기 전: ',
+  'Dependency: first {first}, then {then}': '의존: 먼저 {first}, 그다음 {then}',
+  '{text} (answered)': '{text} (답 있음)',
+  'The same place was changed in two different ways': '같은 곳을 다르게 바꿨습니다',
+  'Something this points to was removed': '가리키는 것이 지워졌습니다',
+  ' (resolves {count} together)': ' ({count}건을 함께 풉니다)',
+  'Mine': '내 것',
+  'Theirs': '상대 것',
+  'the other participant': '상대',
+  'theirs': '상대',
+  'If you pick mine, this whole change by {name} is cancelled: {summary}': '내 것을 고르면 {name} 의 이 변경이 통째로 취소됩니다: {summary}',
+  'If you pick theirs, this whole change of yours is cancelled: {summary}': '상대 것을 고르면 내 이 변경이 통째로 취소됩니다: {summary}',
+  'Keep mine': '내 것으로',
+  'Keep {name}': '{name} 것으로',
+  'Conflicts': '부딪힌 것',
+  'Withdrawn changes: {list}': '철회한 변경: {list}',
+  // 바뀐 기록 칸
+  'Change history': '바뀐 기록',
+  'Nothing yet.': '아직 없습니다.',
+  'branch': '가지',
+  'branches': '가지',
+  'question': '질문',
+  'questions': '질문',
+  'option': '대안',
+  'options': '대안',
+  'dependency': '의존',
+  'dependencies': '의존',
+  'result': '결과',
+  'results': '결과',
+  'link': '다른 화면의 대상',
+  'links': '다른 화면의 대상',
+  'screen': '화면',
+  'screens': '화면',
+  'added': '더함',
+  'edited': '고침',
+  'moved': '옮김',
+  'removed': '지움',
+  '{count} {kind} {verb}': '{kind} {count}개 {verb}',
+  'Read the other {count} with read_history.': '그 밖에 {count}개는 read_history 로 읽습니다.',
+  'by you': '내가 함',
+  'by AI': 'AI 가 함',
+  'Not settled': '확정 전',
+  'Show {count} older': '이전 기록 {count}개 더 보기',
+  'Show older': '이전 기록 더 보기',
+  'Removed by AI': 'AI 가 지운 것',
+  'Hidden notices': '숨긴 알림',
+  'Show above the tree': '트리 위에 보이기',
+  'Notices': '알림',
+  'Hide': '숨기기',
+  'Hide notices. A count stays on the change history icon, and you can see them again in that panel': '알림 숨기기. 바뀐 기록 아이콘에 수가 남고, 그 칸에서 다시 봅니다',
+  'Things AI changed that are not settled yet carry a mark. Your next action settles everything you can see now. A dot next to a branch means something changed in its folded part or details; hover over it for an explanation.': 'AI 가 바꾸었고 아직 확정되지 않은 것에 표시가 붙습니다. 다음 조작을 하면 지금 보이는 데까지 확정됩니다. 가지 옆의 점은 접힌 곳이나 자세히 보기에 바뀐 것이 있다는 뜻이고, 마우스를 올리면 설명이 보입니다.',
+  // 읽기만 하는 화면
+  'This is not the screen being edited, so it is read-only. To edit, switch to this screen from the bar at the top.': '지금 편집하는 화면이 아니라 읽기만 합니다. 고치려면 위쪽 줄에서 이 화면으로 옮깁니다.',
+  'Read-only for now.': '지금은 읽기만 합니다.',
+  // 고른 것과 AI 에게 말하는 칸
+  'What to tell the AI about the selection': '고른 것에 대해 AI 에게 할 말',
+  'Tell the AI about the selection': '고른 것에 대해 AI 에게 말하기',
+  'Send the selection and your words to the AI': '고른 것과 적은 말을 AI 에게 보냅니다',
+  'Send': '보내기',
+  'Clear the selection': '고른 것 풀기',
+  '{count} selected': '{count}개 고름',
+  'Selected: {name}': '고른 것: {name}',
+  '{count} items selected': '{count}개를 골랐습니다',
+  'Could not send the selection': '고른 것을 보내지 못했습니다',
+  'Sent selection {id} to the AI': '고른 것 {id} 를 AI 에게 보냈습니다',
+  // 녹화와 재생 순서(032 39절)
+  'Record what you expand, collapse and focus': '펼치고 접고 초점을 맞추는 것을 녹화',
+  'Stop recording': '녹화 끝내기',
+  'Playback: recordings and playback sequences': '재생: 녹화와 재생 순서',
+  'Recording. Expand and collapse branches, and press the focus icon on a branch to show it closer. Press the record button again to stop.': '녹화 중입니다. 가지를 펼치고 접으며, 가지의 초점 아이콘을 누르면 그 가지를 가까이 보입니다. 녹화 버튼을 다시 누르면 끝납니다.',
+  'Focus the recording on {name} and what is shown under it': '녹화하는 화면을 이 가지와 그 아래로 옮기기: {name}',
+  'Show the whole outline': '윤곽 전체 보기',
+  'Stop': '끝내기',
+  'Frame being recorded': '녹화하는 화면',
+  'Nothing was recorded. Expand, collapse or focus branches while recording.': '녹화된 것이 없습니다. 녹화하는 동안 가지를 펼치거나 접거나 초점을 맞춥니다.',
+  'Saved recording {id}. Tell the AI how it should play, or play it as it is.': '녹화를 저장했습니다({id}). 어떻게 재생할지 AI 에게 말하거나, 그대로 재생합니다.',
+  'Playback': '재생',
+  'Nothing recorded yet. The record button at the top records what you expand, collapse and focus, and the AI turns it into a picture that plays by itself.': '아직 녹화한 것이 없습니다. 위쪽의 녹화 버튼으로 펼치고 접고 초점을 맞추는 것을 녹화하면, AI 가 저절로 재생되는 그림으로 만듭니다.',
+  'Recording ({id}) {name}': '녹화 ({id}) {name}',
+  'Playback sequence ({id}) {name}': '재생 순서 ({id}) {name}',
+  'playback sequence': '재생 순서',
+  'playback sequences': '재생 순서',
+  'recording': '녹화',
+  'recordings': '녹화',
+  '{n} action': '동작 {n}개',
+  '{n} actions': '동작 {n}개',
+  '{n} step': '단계 {n}개',
+  '{n} steps': '단계 {n}개',
+  '{s} s': '{s}초',
+  'plays once': '한 번 재생',
+  'repeats': '되풀이',
+  'Play': '재생',
+  'Play again': '다시 재생',
+  'Close': '닫기',
+  'Save animated SVG': '움직이는 SVG 저장',
+  'Transparent background': '투명 배경',
+  'Rename': '이름 바꾸기',
+  'Name of the playback sequence': '재생 순서의 이름',
+  'Turn into a sequence as is': '그대로 재생 순서로 만들기',
+  'Ask AI to refine': 'AI 에게 다듬어 달라고 하기',
+  'This is the recording as it is. The AI can make it smoother.': '녹화한 그대로입니다. AI 가 더 부드럽게 다듬을 수 있습니다.',
+  '{n} step is skipped because its branch is gone.': '가지가 없어 단계 {n}개를 건너뜁니다.',
+  '{n} steps are skipped because their branches are gone.': '가지가 없어 단계 {n}개를 건너뜁니다.',
+  'Could not make the moving picture': '움직이는 그림을 만들지 못했습니다',
+  'Could not save': '저장하지 못했습니다',
+  'Saved {file}. It plays by itself where you put it, for example in a slide': '저장했습니다: {file}. 슬라이드 같은 곳에 넣으면 저절로 재생됩니다',
+  'Wait': '기다리기',
+  'Expand {name}': '펼치기: {name}',
+  'Collapse {name}': '접기: {name}',
+  'Show everything': '전체 보기',
+  'Show {name} and below': '보기: {name}, 그 아래까지',
+  'Show {name}': '보기: {name}',
+  'Show a fixed area': '정해 둔 곳 보기',
+  '(with the step before)': '(앞 단계와 함께)',
+  '(skipped: the branch is gone)': '(건너뜀: 가지가 없습니다)',
+  'Starts with {n} branch collapsed': '가지 {n}개를 접은 채 시작',
+  'Starts with {n} branches collapsed': '가지 {n}개를 접은 채 시작',
+  'Starts with everything expanded': '모두 펼친 채 시작',
+  'Seconds for step {n}': '{n}번 단계의 길이(초)',
+  'Move step {n} up': '{n}번 단계를 위로',
+  'Move step {n} down': '{n}번 단계를 아래로',
+  'Remove step {n}': '{n}번 단계 지우기',
+  'Repeats. Click to play once': '되풀이합니다. 누르면 한 번만 재생',
+  'Plays once. Click to repeat': '한 번 재생합니다. 누르면 되풀이',
+};
+// </ko-dictionary>
+
+/** 화면 글. text 는 영어 원문이고 vars 의 값이 {이름} 위치에 들어간다. 한국어 화면에서 사전에 없으면 영어를 보이고 콘솔에 한 번 알린다. */
+const koMissing = new Set();
+function tr(text, vars) {
+  let out = text;
+  if (LANG === 'ko') {
+    if (Object.prototype.hasOwnProperty.call(KO, text)) out = KO[text];
+    else if (!koMissing.has(text)) { koMissing.add(text); console.warn(`aic.plan: no Korean text for "${text}"`); }
+  }
+  if (!vars) return out;
+  return out.replace(/\{(\w+)\}/g, (whole, name) => (Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : whole));
+}
+/** 같은 영어가 두 뜻일 때. 사전에서 "문맥|원문" 을 먼저 찾는다(예: 메뉴의 Details 와 대안 칸의 Details). */
+function trIn(context, text, vars) {
+  const key = `${context}|${text}`;
+  return LANG === 'ko' && Object.prototype.hasOwnProperty.call(KO, key) ? tr(key, vars) : tr(text, vars);
+}
+
+// 움직이는 그림(032 39절). 아래 두 묶음은 build.mjs 가 src/picture.js 와 재생 순서의 공통 모듈(packages/plugin-sdk/src/sequence.js)에서
+// 그대로 옮겨 넣는다. 여기서 고치지 않는다. 논리(renderOutput)와 같은 글이라 미리보기가 저장할 파일과 같다.
+// picture:begin
+const TP_SIZE = { width: 1280, height: 720 };
+const TP_FONT = "system-ui, 'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif";
+const TP_INDENT = 32;
+const TP_GAP = 10;
+const TP_ROOT_GAP = 24;
+const TP_MAX_TEXT = 420;
+const TP_MAX_LINES = 3;
+const TP_MARK = 30;
+const TP_FOLD = 36;
+
+function tpCharWidth(ch, size) {
+  const c = ch.codePointAt(0);
+  const wide =
+    (c >= 0x1100 && c <= 0x11ff) || (c >= 0x2e80 && c <= 0xa4cf) || (c >= 0xac00 && c <= 0xd7a3) || (c >= 0xf900 && c <= 0xfaff) ||
+    (c >= 0xfe30 && c <= 0xfe4f) || (c >= 0xff00 && c <= 0xff60) || (c >= 0xffe0 && c <= 0xffe6) || c >= 0x1f000;
+  if (wide) return size;
+  if (c === 32) return size * 0.3;
+  if ("iljtfrI.,:;'|!()[]".includes(ch)) return size * 0.36;
+  if ('mwMW@%'.includes(ch)) return size * 0.9;
+  if (c >= 65 && c <= 90) return size * 0.7;
+  return size * 0.58;
+}
+
+function tpTextWidth(text, size) {
+  let w = 0;
+  for (const ch of text) w += tpCharWidth(ch, size);
+  return w;
+}
+
+/** 낱말 단위로 줄을 나눈다. 낱말 하나가 한 줄보다 길면 글자 단위로 자른다. TP_MAX_LINES 를 넘으면 마지막 줄 끝을 "…" 로 줄인다. */
+function tpWrap(title, size, max) {
+  const lines = [];
+  let line = '';
+  let lw = 0;
+  const flush = () => {
+    lines.push(line);
+    line = '';
+    lw = 0;
+  };
+  for (const word of String(title).split(' ')) {
+    const piece = line === '' ? word : ` ${word}`;
+    const pw = tpTextWidth(piece, size);
+    if (line !== '' && lw + pw <= max) {
+      line += piece;
+      lw += pw;
+      continue;
+    }
+    if (line !== '') flush();
+    for (const ch of word) {
+      const cw = tpCharWidth(ch, size);
+      if (line !== '' && lw + cw > max) flush();
+      line += ch;
+      lw += cw;
+    }
+  }
+  if (line !== '' || lines.length === 0) lines.push(line);
+  if (lines.length <= TP_MAX_LINES) return lines;
+  const kept = lines.slice(0, TP_MAX_LINES);
+  let last = kept[TP_MAX_LINES - 1];
+  while (last.length > 0 && tpTextWidth(`${last}…`, size) > max) last = [...last].slice(0, -1).join('');
+  kept[TP_MAX_LINES - 1] = `${last}…`;
+  return kept;
+}
+
+const tpRound = (v) => Math.round(v * 10) / 10;
+const tpXml = (v) => String(v).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+// 공통 모듈은 "one = two" 나 "a:b" 같은 글을 실행되는 것으로 보고 거절하므로 등호와 쌍점은 문자 참조로 적는다(마인드맵과 같다)
+const tpText = (v) => tpXml(v).replace(/=/g, '&#61;').replace(/:/g, '&#58;');
+
+/**
+ * 작업 트리의 재생 순서에 줄 world 와 draw.
+ * tasks 는 [{ id, parent, title, status: 'todo' | 'doing' | 'done', asks }] 이고 형제의 차례는 목록의 차례다.
+ * asks 는 그 가지에 붙은 질문 중 답을 기다리는 것의 수다. 부모가 목록에 없는 가지는 맨 위 가지로 본다.
+ * 좌표는 첫 맨 위 가지의 왼쪽 위가 (0, 0) 이다. 아래 가지를 펴거나 접어도 맨 위 가지는 움직이지 않는다.
+ */
+function taskPictureParts(tasks, size) {
+  const byId = new Map();
+  for (const t of tasks) if (t && typeof t.id === 'string' && !byId.has(t.id)) byId.set(t.id, t);
+  const kids = new Map();
+  const roots = [];
+  for (const t of byId.values()) {
+    const p = typeof t.parent === 'string' && byId.has(t.parent) && t.parent !== t.id ? t.parent : null;
+    if (p === null) roots.push(t.id);
+    else {
+      if (!kids.has(p)) kids.set(p, []);
+      kids.get(p).push(t.id);
+    }
+  }
+  // 깊이와 크기는 접힌 상태와 상관없이 정한다(공통 모듈은 노드의 크기가 바뀌지 않는다고 본다). 고리가 있으면 처음 만난 곳까지만 그린다
+  const info = new Map();
+  const parent = new Map();
+  const measure = (id, depth, from) => {
+    if (info.has(id)) return;
+    const t = byId.get(id);
+    const fontSize = depth === 0 ? 17 : 14;
+    const lineH = Math.round(fontSize * 1.45);
+    const padY = depth === 0 ? 10 : 7;
+    const lines = tpWrap(t.title === '' ? '…' : t.title, fontSize, TP_MAX_TEXT);
+    const textW = Math.max(...lines.map((l) => tpTextWidth(l, fontSize)));
+    const asks = Number.isInteger(t.asks) && t.asks > 0 ? t.asks : 0;
+    const asksW = asks ? tpTextWidth(`? ${asks}`, 12) + 14 : 0;
+    const hasKids = (kids.get(id) || []).length > 0;
+    const w = Math.ceil(TP_MARK + textW + 12 + (asks ? asksW + 8 : 0) + (hasKids ? TP_FOLD : 0));
+    const h = lines.length * lineH + padY * 2;
+    const status = t.status === 'doing' || t.status === 'done' ? t.status : 'todo';
+    info.set(id, { depth, fontSize, lineH, padY, lines, textW, asks, asksW, hasKids, w, h, status });
+    parent.set(id, from);
+    for (const k of kids.get(id) || []) measure(k, depth + 1, id);
+  };
+  for (const r of roots) measure(r, 0, null);
+  const shownKids = (id) => (kids.get(id) || []).filter((k) => parent.get(k) === id);
+
+  const world = {
+    viewport: { width: (size && size.width) || TP_SIZE.width, height: (size && size.height) || TP_SIZE.height },
+    padding: 32,
+    maxScale: 2,
+    parentOf: (id) => (parent.has(id) ? parent.get(id) : null),
+    layout(folded) {
+      const fold = new Set(folded);
+      const boxes = {};
+      const edges = [];
+      let y = 0;
+      const walk = (id) => {
+        const n = info.get(id);
+        boxes[id] = { x: n.depth * TP_INDENT, y, w: n.w, h: n.h };
+        y += n.h + TP_GAP;
+        if (fold.has(id)) return;
+        for (const k of shownKids(id)) {
+          edges.push({ id: k, from: id, to: k });
+          walk(k);
+        }
+      };
+      roots.forEach((r, i) => {
+        if (i > 0) y += TP_ROOT_GAP - TP_GAP;
+        walk(r);
+      });
+      return { boxes, edges };
+    },
+  };
+
+  const markY = (n) => tpRound(n.padY + n.lineH / 2);
+  const draw = {
+    background: '#ffffff',
+    item(id) {
+      const n = info.get(id);
+      if (!n) return '';
+      const root = n.depth === 0;
+      const fill = root ? '#1f2328' : n.status === 'doing' ? '#e2f0f6' : '#ffffff';
+      const stroke = root ? '#1f2328' : n.status === 'doing' ? '#1f6a8c' : '#c9ced4';
+      const ink = root ? '#ffffff' : n.status === 'done' ? '#5f6771' : '#1f2328';
+      const cy = markY(n);
+      let mark;
+      if (n.status === 'done') mark = `<circle cx="15" cy="${cy}" r="6.5" fill="#1d7a46"/><path d="M11.8 ${tpRound(cy + 0.2)}L14.2 ${tpRound(cy + 2.6)}L18.4 ${tpRound(cy - 2.2)}" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`;
+      else if (n.status === 'doing') mark = `<circle cx="15" cy="${cy}" r="6.5" fill="${root ? '#7cc0dd' : '#1f6a8c'}"/><circle cx="15" cy="${cy}" r="2.4" fill="${root ? '#1f2328' : '#ffffff'}"/>`;
+      else mark = `<circle cx="15" cy="${cy}" r="5.8" fill="none" stroke="${root ? '#c9ced4' : '#8a929b'}" stroke-width="1.6"/>`;
+      const spans = n.lines
+        .map((line, i) => `<tspan x="${TP_MARK}" y="${tpRound(n.padY + i * n.lineH + (n.lineH - n.fontSize) / 2 + n.fontSize * 0.82)}">${tpText(line)}</tspan>`)
+        .join('');
+      const done = n.status === 'done' && !root ? ' text-decoration="line-through"' : '';
+      let asks = '';
+      if (n.asks) {
+        const ax = tpRound(TP_MARK + n.textW + 12);
+        asks = `<rect x="${ax}" y="${tpRound(cy - 9)}" width="${tpRound(n.asksW)}" height="18" rx="9" fill="#fff3d6" stroke="#e8c46a"/>`
+          + `<text x="${tpRound(ax + n.asksW / 2)}" y="${tpRound(cy + 4)}" text-anchor="middle" font-family="${TP_FONT}" font-size="12" font-weight="600" fill="#7a4d00">? ${n.asks}</text>`;
+      }
+      return `<rect width="${n.w}" height="${n.h}" rx="${root ? 10 : 7}" fill="${fill}" stroke="${stroke}" stroke-width="${n.status === 'doing' && !root ? 1.8 : 1.2}"/>`
+        + mark
+        + `<text font-family="${TP_FONT}" font-size="${n.fontSize}"${root ? ' font-weight="600"' : ''} fill="${ink}"${done}>${spans}</text>`
+        + asks;
+    },
+    // 접힌 가지의 네모 안 오른쪽에 그 아래 가지의 수를 작게 그린다(그 몫의 너비는 늘 비워 둔다)
+    foldMark(id, hidden) {
+      const n = info.get(id);
+      if (!n || !n.hasKids) return '';
+      const root = n.depth === 0;
+      const x = n.w - TP_FOLD + 4;
+      const cy = markY(n);
+      return `<rect x="${x}" y="${tpRound(cy - 9)}" width="${TP_FOLD - 10}" height="18" rx="9" fill="${root ? '#383d44' : '#f0f1f3'}" stroke="${root ? '#5f6771' : '#c9ced4'}"/>`
+        + `<text x="${tpRound(x + (TP_FOLD - 10) / 2)}" y="${tpRound(cy + 4)}" text-anchor="middle" font-family="${TP_FONT}" font-size="11" fill="${root ? '#e6e8eb' : '#5f6771'}">+${hidden}</text>`;
+    },
+    // 위 가지의 상태 표시 아래에서 내려와 아래 가지의 왼쪽 가운데로 꺾인다. 어느 상태에서나 M 하나와 L 둘이다
+    edge(a, b) {
+      const x1 = tpRound(a.x + 15);
+      const y1 = tpRound(a.y + a.h);
+      const y2 = tpRound(b.y + b.h / 2);
+      const x2 = tpRound(b.x);
+      return `M${x1} ${y1}L${x1} ${y2}L${x2} ${y2}`;
+    },
+    edgeAttrs() {
+      return 'fill="none" stroke="#9aa1a9" stroke-width="1.5" stroke-linejoin="round"';
+    },
+  };
+  return { world, draw };
+}
+// picture:end
+// sequence:begin
+const SQ_EASES = ['linear', 'ease-in', 'ease-out', 'ease-in-out'];
+// CSS 의 같은 이름과 같은 곡선이다(cubic-bezier 의 조절점). SMIL 의 keySplines 에 그대로 적는다
+const SQ_BEZIER = { 'ease-in': [0.42, 0, 1, 1], 'ease-out': [0, 0, 0.58, 1], 'ease-in-out': [0.42, 0, 0.58, 1] };
+/** 길이를 빼면 쓰는 길이(초). */
+const SQ_SECONDS = { unfold: 0.6, fold: 0.6, view: 0.9 };
+const SQ_LIMITS = { steps: 200, seconds: 600, stepMin: 0.05, stepMax: 60, hold: 60, idLength: 200, folded: 5000, events: 10000, coordinate: 10000000 };
+/** loop 일 때 hold 를 빼면 마지막 모습에서 쉬는 시간(초). */
+const SQ_HOLD = 2;
+/** 녹화에서 이 사이(초) 안에 이어진 보는 곳 바꾸기는 마지막 것 하나로 합친다. */
+const SQ_VIEW_MERGE = 0.4;
+/** 녹화에서 사건 사이의 쉼을 wait 로 바꿀 때 한 번의 가장 긴 길이(초). */
+const SQ_WAIT_MAX = 3;
+/** world.padding 을 빼면 쓰는 보는 곳 둘레의 여백(결과 그림의 픽셀). */
+const SQ_PADDING = 24;
+/** world.maxScale 을 빼면 쓰는 가장 큰 확대 배율. 노드 대상과 "all" 에만 쓰고, 녹화의 box 는 사람이 본 그대로 둔다. */
+const SQ_MAX_SCALE = 3;
+/** 모듈이 만드는 클래스 이름의 앞 글자. 플러그인이 준 글과 id 는 바꾸지 않고 넣는다. */
+const SQ_PREFIX = 'aicsq-';
+const SQ_POW10 = [1, 10, 100, 1000, 10000, 100000, 1000000];
+
+const SQ_GUIDE = `Playback sequence: a mind map or tree that plays by itself, as a list of steps that run one after another.
+
+Shape:
+{ "start": { "folded": [ids folded at the start], "view": target },
+  "steps": [ step, ... ],
+  "loop": false,
+  "hold": 2 }
+"loop": true plays again from the start after resting "hold" seconds on the last picture. Without it the picture plays once and stays on the last picture.
+
+Steps:
+- { "do": "unfold", "node": id } shows what is under that node. The new nodes come out of it and fade in, and the lines grow with them.
+- { "do": "fold", "node": id } hides what is under that node. The nodes go back into it and fade out.
+- { "do": "view", "target": target } moves the view.
+- { "do": "wait", "seconds": n } keeps the picture still.
+Unfold, fold and view also take "seconds" (default 0.6 for unfold and fold, 0.9 for view), "ease" ("linear", "ease-in", "ease-out" or "ease-in-out", the default) and "together": true, which starts the step at the same time as the step before it instead of after it ends. Unfold and fold steps that start together move as one change, with the ease of the first and the longest of their lengths. Only one view step may run in such a group.
+
+Targets:
+- "all": everything shown at that moment.
+- { "node": id, "with": "node" }: that node alone.
+- { "node": id, "with": "branch" }: that node and everything shown under it. "branch" is the default.
+- { "box": { "x": n, "y": n, "w": n, "h": n } }: a fixed area in layout units, as a recording writes it.
+A node target and "all" keep fitting the view when later steps unfold or fold. A box stays where it is.
+
+Limits: at most 200 steps, 600 seconds in all (with "hold"), and 0.05 to 60 seconds for each step. Unknown fields are refused. A step whose node no longer exists is skipped and reported, not refused.
+
+When you turn a person's recording into a sequence:
+- Remove what the person opened and closed again right away, and view moves they undid. Keep what they meant to show, in their order.
+- Move the view to a node before you unfold it, or give the unfold "together": true right after the view step so the two move as one.
+- Replace box targets with node targets wherever a node or a branch covers the same area. A node target still fits after the work changes.
+- The more new text a step shows, the longer the wait after it: about one second for every three or four new nodes, so people can read them.
+- Most steps take 0.4 to 1.2 seconds. Keep waits between 0.5 and 3 seconds.
+- End on the picture that should stay. A printed copy or a still picture shows the last state.`;
+
+/** 정해진 자릿수로 반올림한 수. -0 은 0 이다. */
+function sqRound(v, digits) {
+  const f = SQ_POW10[digits];
+  const r = Math.round(v * f) / f;
+  return r === 0 ? 0 : r;
+}
+const sqNum = (v, digits) => String(sqRound(v, digits));
+const sqEsc = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+const sqIsObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const sqHas = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+const sqFinite = (v) => typeof v === 'number' && Number.isFinite(v);
+const sqMessage = (e) => (e && typeof e.message === 'string' ? e.message : String(e));
+
+/** 거절 글에 넣는 받은 값. 길면 자른다. */
+function sqGot(v) {
+  if (v === undefined) return 'nothing';
+  let t;
+  try {
+    t = JSON.stringify(v);
+  } catch (e) {
+    t = String(v);
+  }
+  if (t === undefined) t = String(v);
+  return t.length > 40 ? `${t.slice(0, 40)}...` : t;
+}
+
+/** 받지 않는 칸이 있으면 거절 글. */
+function sqExtra(obj, allowed, where) {
+  for (const k of Object.keys(obj)) {
+    if (!allowed.includes(k)) return `${where} has an unknown field ${sqGot(k)}; the allowed fields are ${allowed.join(', ')}.`;
+  }
+  return null;
+}
+
+function sqIdError(v, where) {
+  if (typeof v !== 'string' || v.length === 0 || v.length > SQ_LIMITS.idLength) return `${where} must be a node id, a text of 1 to ${SQ_LIMITS.idLength} characters (got ${sqGot(v)}).`;
+  return null;
+}
+
+/** 0~1 의 흐른 비율에서 변한 비율. CSS 의 cubic-bezier 와 같은 곡선이고, 가로가 늘기만 하는 곡선이라 반씩 좁혀 찾는다. */
+function sqEase(name, u) {
+  if (u <= 0) return 0;
+  if (u >= 1) return 1;
+  const b = SQ_BEZIER[name];
+  if (!b) return u;
+  const at = (p, q, s) => 3 * (1 - s) * (1 - s) * s * p + 3 * (1 - s) * s * s * q + s * s * s;
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 48; i += 1) {
+    const mid = (lo + hi) / 2;
+    if (at(b[0], b[2], mid) < u) lo = mid;
+    else hi = mid;
+  }
+  return at(b[1], b[3], (lo + hi) / 2);
+}
+
+/** r 의 e 제곱(0 <= e <= 1). Math.pow 는 엔진마다 끝자리가 다를 수 있어, 거듭 제곱근(Math.sqrt 는 어느 엔진에서나 같다)을 곱해 만든다. */
+function sqPow(r, e) {
+  if (e <= 0) return 1;
+  if (e >= 1) return r;
+  let out = 1;
+  let root = r;
+  let frac = e;
+  for (let i = 0; i < 30; i += 1) {
+    root = Math.sqrt(root);
+    frac *= 2;
+    if (frac >= 1) {
+      out *= root;
+      frac -= 1;
+    }
+  }
+  return out;
+}
+
+/** 보는 곳 하나를 검사해 { value } 나 { error } 로. */
+function sqTarget(t, where) {
+  if (t === 'all') return { value: 'all' };
+  const shape = `${where} must be "all", { "node": id, "with": "node" | "branch" } or { "box": { "x", "y", "w", "h" } }`;
+  if (!sqIsObj(t)) return { error: `${shape} (got ${sqGot(t)}).` };
+  if (sqHas(t, 'node')) {
+    const extra = sqExtra(t, ['node', 'with'], where);
+    if (extra) return { error: extra };
+    const bad = sqIdError(t.node, `${where}.node`);
+    if (bad) return { error: bad };
+    const w = t.with === undefined ? 'branch' : t.with;
+    if (w !== 'node' && w !== 'branch') return { error: `${where}.with must be "node" or "branch" (got ${sqGot(t.with)}).` };
+    return { value: { node: t.node, with: w } };
+  }
+  if (sqHas(t, 'box')) {
+    const extra = sqExtra(t, ['box'], where);
+    if (extra) return { error: extra };
+    const box = sqBox(t.box, `${where}.box`);
+    return box.error ? box : { value: { box: box.value } };
+  }
+  return { error: `${shape} (got ${sqGot(t)}).` };
+}
+
+/** 배치 좌표의 네모. 넓이와 높이는 0 보다 크다. */
+function sqBox(b, where) {
+  if (!sqIsObj(b)) return { error: `${where} must be { "x", "y", "w", "h" } in layout units (got ${sqGot(b)}).` };
+  const extra = sqExtra(b, ['x', 'y', 'w', 'h'], where);
+  if (extra) return { error: extra };
+  for (const k of ['x', 'y', 'w', 'h']) {
+    if (!sqFinite(b[k]) || Math.abs(b[k]) > SQ_LIMITS.coordinate) return { error: `${where}.${k} must be a number (got ${sqGot(b[k])}).` };
+  }
+  if (b.w <= 0 || b.h <= 0) return { error: `${where} must have a width and a height above 0 (got ${sqGot(b)}).` };
+  return { value: { x: b.x, y: b.y, w: b.w, h: b.h } };
+}
+
+/** 시작 상태 { folded, view } 를 검사한다. 빠진 칸은 접힌 것 없음과 "all" 이다. */
+function sqStart(start, where) {
+  if (!sqIsObj(start)) return { error: `${where} must be { "folded": [ids], "view": target } (got ${sqGot(start)}).` };
+  const extra = sqExtra(start, ['folded', 'view'], where);
+  if (extra) return { error: extra };
+  const folded = [];
+  if (start.folded !== undefined) {
+    if (!Array.isArray(start.folded)) return { error: `${where}.folded must be a list of node ids (got ${sqGot(start.folded)}).` };
+    if (start.folded.length > SQ_LIMITS.folded) return { error: `${where}.folded has ${start.folded.length} ids; the limit is ${SQ_LIMITS.folded}.` };
+    for (let i = 0; i < start.folded.length; i += 1) {
+      const bad = sqIdError(start.folded[i], `${where}.folded[${i}]`);
+      if (bad) return { error: bad };
+      if (!folded.includes(start.folded[i])) folded.push(start.folded[i]);
+    }
+  }
+  const view = start.view === undefined ? { value: 'all' } : sqTarget(start.view, `${where}.view`);
+  if (view.error) return view;
+  return { value: { folded, view: view.value } };
+}
+
+function sqSecondsError(v, where) {
+  if (!sqFinite(v) || v < SQ_LIMITS.stepMin || v > SQ_LIMITS.stepMax) return `${where} must be a number of seconds from ${SQ_LIMITS.stepMin} to ${SQ_LIMITS.stepMax} (got ${sqGot(v)}).`;
+  return null;
+}
+
+/** 단계 하나를 검사해 빠진 칸을 채운 모양으로. */
+function sqStep(s, where) {
+  if (!sqIsObj(s)) return { error: `${where} must be an object with "do" (got ${sqGot(s)}).` };
+  const kind = s.do;
+  if (kind === 'wait') {
+    const extra = sqExtra(s, ['do', 'seconds'], where);
+    if (extra) return { error: extra };
+    const bad = sqSecondsError(s.seconds, `${where}.seconds`);
+    return bad ? { error: bad } : { value: { do: 'wait', seconds: s.seconds } };
+  }
+  if (kind !== 'unfold' && kind !== 'fold' && kind !== 'view') return { error: `${where}.do must be "unfold", "fold", "view" or "wait" (got ${sqGot(kind)}).` };
+  const extra = sqExtra(s, kind === 'view' ? ['do', 'target', 'seconds', 'ease', 'together'] : ['do', 'node', 'seconds', 'ease', 'together'], where);
+  if (extra) return { error: extra };
+  const seconds = s.seconds === undefined ? SQ_SECONDS[kind] : s.seconds;
+  const badSeconds = sqSecondsError(seconds, `${where}.seconds`);
+  if (badSeconds) return { error: badSeconds };
+  const ease = s.ease === undefined ? 'ease-in-out' : s.ease;
+  if (!SQ_EASES.includes(ease)) return { error: `${where}.ease must be one of ${SQ_EASES.join(', ')} (got ${sqGot(s.ease)}).` };
+  if (s.together !== undefined && typeof s.together !== 'boolean') return { error: `${where}.together must be true or false (got ${sqGot(s.together)}).` };
+  const together = s.together === true;
+  if (kind === 'view') {
+    if (s.target === undefined) return { error: `${where} needs a "target".` };
+    const t = sqTarget(s.target, `${where}.target`);
+    return t.error ? t : { value: { do: 'view', target: t.value, seconds, ease, together } };
+  }
+  const bad = sqIdError(s.node, `${where}.node`);
+  return bad ? { error: bad } : { value: { do: kind, node: s.node, seconds, ease, together } };
+}
+
+/** 검사의 본체. ctx 가 있으면(world 를 받았으면) 없는 노드를 가리키는 것을 건너뛸 것으로 적는다. */
+function sqCheck(seq, ctx) {
+  const fail = (error) => ({ ok: false, error });
+  if (!sqIsObj(seq)) return fail(`The sequence must be an object with "start" and "steps" (got ${sqGot(seq)}).`);
+  const extra = sqExtra(seq, ['start', 'steps', 'loop', 'hold'], 'The sequence');
+  if (extra) return fail(extra);
+  if (seq.start === undefined) return fail('The sequence needs "start": { "folded": [ids], "view": target }.');
+  const start = sqStart(seq.start, 'start');
+  if (start.error) return fail(start.error);
+  if (!Array.isArray(seq.steps)) return fail(`The sequence needs "steps", a list of steps (got ${sqGot(seq.steps)}).`);
+  if (seq.steps.length > SQ_LIMITS.steps) return fail(`The sequence has ${seq.steps.length} steps; the limit is ${SQ_LIMITS.steps}.`);
+  if (seq.loop !== undefined && typeof seq.loop !== 'boolean') return fail(`loop must be true or false (got ${sqGot(seq.loop)}).`);
+  const loop = seq.loop === true;
+  if (seq.hold !== undefined && (!sqFinite(seq.hold) || seq.hold < 0 || seq.hold > SQ_LIMITS.hold)) return fail(`hold must be a number of seconds from 0 to ${SQ_LIMITS.hold} (got ${sqGot(seq.hold)}).`);
+  const hold = seq.hold === undefined ? (loop ? SQ_HOLD : 0) : seq.hold;
+  const steps = [];
+  for (let i = 0; i < seq.steps.length; i += 1) {
+    const s = sqStep(seq.steps[i], `steps[${i}]`);
+    if (s.error) return fail(s.error);
+    steps.push(s.value);
+  }
+  // 함께 시작하는 묶음마다 가장 긴 단계가 묶음의 길이다. 한 묶음에 보는 곳 옮기기는 하나만 둔다
+  let total = 0;
+  let groupLength = 0;
+  let groupView = -1;
+  for (let i = 0; i < steps.length; i += 1) {
+    const s = steps[i];
+    if (!(s.together && i > 0)) {
+      total += groupLength;
+      groupLength = 0;
+      groupView = -1;
+    }
+    groupLength = Math.max(groupLength, s.seconds);
+    if (s.do === 'view') {
+      if (groupView >= 0) return fail(`steps[${i}] moves the view together with steps[${groupView}], which also moves the view; keep one of them.`);
+      groupView = i;
+    }
+  }
+  total += groupLength + (loop ? hold : 0);
+  if (total > SQ_LIMITS.seconds + 1e-9) return fail(`The sequence lasts ${sqNum(total, 2)} seconds${loop ? ' with hold' : ''}; the limit is ${SQ_LIMITS.seconds} seconds.`);
+
+  const skipped = [];
+  let folded = start.value.folded;
+  let view = start.value.view;
+  if (ctx) {
+    const known = (id) => ctx.ids.has(id);
+    folded = folded.filter((id) => {
+      if (!known(id)) skipped.push({ step: 'start', node: id });
+      return known(id);
+    });
+    if (view !== 'all' && view.node !== undefined && !known(view.node)) {
+      skipped.push({ step: 'start', node: view.node });
+      view = 'all';
+    }
+    steps.forEach((s, i) => {
+      const node = s.do === 'view' ? (s.target === 'all' ? undefined : s.target.node) : s.node;
+      if (node !== undefined && !known(node)) skipped.push({ step: i, node });
+    });
+  }
+  return { ok: true, sequence: { start: { folded, view }, steps, loop, hold }, skipped };
+}
+
+/**
+ * 재생 순서를 검사하고 빠진 칸을 채운 모양으로 돌려준다. 틀리면 { ok: false, error } 이고 error 는 AI 에게 그대로 전하는 영어 한 문장이다.
+ * world 를 주면 지금 없는 노드를 가리키는 단계를 skipped 에 적는다(거절하지 않는다. 작업이 바뀌어 노드가 없어질 수 있다).
+ */
+function checkSequence(sequence, world) {
+  try {
+    return sqCheck(sequence, world ? sqContext(world) : null);
+  } catch (e) {
+    return { ok: false, error: sqMessage(e) };
+  }
+}
+
+/** 플러그인이 준 world 를 감싼다. 배치는 접힌 집합마다 한 번만 부른다. 틀린 world 는 던진다(플러그인의 잘못이다). */
+function sqContext(world) {
+  if (!sqIsObj(world) || typeof world.layout !== 'function' || typeof world.parentOf !== 'function') throw new Error('world needs layout(folded) and parentOf(id) functions.');
+  const vp = world.viewport;
+  if (!sqIsObj(vp) || !sqFinite(vp.width) || !sqFinite(vp.height) || vp.width < 1 || vp.height < 1 || vp.width > 65535 || vp.height > 65535) throw new Error('world.viewport must be { width, height } in pixels, from 1 to 65535.');
+  const W = vp.width;
+  const H = vp.height;
+  let pad = world.padding === undefined ? SQ_PADDING : world.padding;
+  if (!sqFinite(pad) || pad < 0) throw new Error('world.padding must be a number of pixels, 0 or more.');
+  pad = Math.min(pad, Math.max(0, Math.min(W, H) / 2 - 1));
+  const maxScale = world.maxScale === undefined ? SQ_MAX_SCALE : world.maxScale;
+  if (!sqFinite(maxScale) || maxScale <= 0) throw new Error('world.maxScale must be a number above 0.');
+  const cache = new Map();
+  const layoutOf = (folded) => {
+    const list = folded.slice().sort();
+    const key = JSON.stringify(list);
+    const known = cache.get(key);
+    if (known) return known;
+    const raw = world.layout(list);
+    if (!sqIsObj(raw) || !sqIsObj(raw.boxes) || !Array.isArray(raw.edges)) throw new Error('world.layout must return { boxes: { id: { x, y, w, h } }, edges: [{ id, from, to }] }.');
+    const boxes = new Map();
+    const order = [];
+    for (const id of Object.keys(raw.boxes)) {
+      const b = raw.boxes[id];
+      if (!sqIsObj(b) || !['x', 'y', 'w', 'h'].every((k) => sqFinite(b[k])) || b.w < 0 || b.h < 0) throw new Error(`world.layout gave a box for ${sqGot(id)} that is not { x, y, w, h } with numbers.`);
+      boxes.set(id, { x: b.x, y: b.y, w: b.w, h: b.h });
+      order.push(id);
+    }
+    const edges = new Map();
+    for (const e of raw.edges) {
+      if (!sqIsObj(e) || typeof e.id !== 'string' || typeof e.from !== 'string' || typeof e.to !== 'string') throw new Error('world.layout gave an edge that is not { id, from, to } with text.');
+      if (edges.has(e.id)) throw new Error(`world.layout gave the edge ${sqGot(e.id)} twice.`);
+      if (!boxes.has(e.from) || !boxes.has(e.to)) throw new Error(`world.layout gave the edge ${sqGot(e.id)} between nodes that have no box.`);
+      edges.set(e.id, e);
+    }
+    const L = { boxes, order, edges };
+    cache.set(key, L);
+    return L;
+  };
+  const parents = new Map();
+  const parent = (id) => {
+    if (parents.has(id)) return parents.get(id);
+    const p = world.parentOf(id);
+    const v = typeof p === 'string' ? p : null;
+    parents.set(id, v);
+    return v;
+  };
+  // 위 노드들(가까운 것부터). 고리가 있으면 거기서 멈춘다
+  const ancestorCache = new Map();
+  const ancestors = (id) => {
+    if (ancestorCache.has(id)) return ancestorCache.get(id);
+    const out = [];
+    const seen = new Set([id]);
+    let cur = parent(id);
+    while (cur !== null && !seen.has(cur) && out.length < 1000) {
+      out.push(cur);
+      seen.add(cur);
+      cur = parent(cur);
+    }
+    ancestorCache.set(id, out);
+    return out;
+  };
+  const full = layoutOf([]);
+  return { W, H, pad, maxScale, layoutOf, parent, ancestors, full, ids: new Set(full.order) };
+}
+
+/** L 에서 보이는 가장 가까운 위 노드의 id. 없으면 null. */
+function sqShownAncestor(ctx, L, id) {
+  for (const a of ctx.ancestors(id)) if (L.boxes.has(a)) return a;
+  return null;
+}
+
+function sqUnion(boxes) {
+  let x1 = Infinity;
+  let y1 = Infinity;
+  let x2 = -Infinity;
+  let y2 = -Infinity;
+  for (const b of boxes) {
+    x1 = Math.min(x1, b.x);
+    y1 = Math.min(y1, b.y);
+    x2 = Math.max(x2, b.x + b.w);
+    y2 = Math.max(y2, b.y + b.h);
+  }
+  return x1 === Infinity ? null : { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
+}
+
+/** 보는 곳을 그 배치에서의 네모로. limit 는 확대 한도를 쓰는가다(box 대상은 쓰지 않는다). */
+function sqTargetBox(ctx, target, L) {
+  if (target !== 'all' && target.box) return { box: target.box, limit: false };
+  let id = target === 'all' ? null : target.node;
+  if (id !== null && !L.boxes.has(id)) id = sqShownAncestor(ctx, L, id);
+  if (id === null) return { box: sqUnion(L.boxes.values()) || { x: 0, y: 0, w: ctx.W, h: ctx.H }, limit: true };
+  if (target.with === 'node') return { box: L.boxes.get(id), limit: true };
+  const list = [];
+  for (const other of L.order) if (other === id || ctx.ancestors(other).includes(id)) list.push(L.boxes.get(other));
+  return { box: sqUnion(list), limit: true };
+}
+
+/** 보는 곳을 화면으로: 가운데(cx, cy)와 배율 s. 비율을 지켜 여백 안에 맞춘다. */
+function sqCam(ctx, target, L) {
+  const { box, limit } = sqTargetBox(ctx, target, L);
+  const w = Math.max(box.w, 1e-6);
+  const h = Math.max(box.h, 1e-6);
+  let s = Math.min((ctx.W - 2 * ctx.pad) / w, (ctx.H - 2 * ctx.pad) / h);
+  if (limit && s > ctx.maxScale) s = ctx.maxScale;
+  return { s, cx: box.x + box.w / 2, cy: box.y + box.h / 2 };
+}
+
+/** 화면이 보는 배치 좌표의 네모. */
+function sqCamBox(ctx, c) {
+  return { x: sqRound(c.cx - ctx.W / (2 * c.s), 2), y: sqRound(c.cy - ctx.H / (2 * c.s), 2), w: sqRound(ctx.W / c.s, 2), h: sqRound(ctx.H / c.s, 2) };
+}
+
+/** 화면의 변환 글: 배치의 점 p 가 화면의 (tx, ty) + s * p 에 그려진다. */
+function sqCamText(ctx, c) {
+  return { t: `${sqNum(ctx.W / 2 - c.s * c.cx, 2)} ${sqNum(ctx.H / 2 - c.s * c.cy, 2)}`, s: sqNum(c.s, 5) };
+}
+
+/**
+ * 두 보는 곳 사이의 e(0~1) 의 보는 곳. 배율은 같은 비율로 변하게(곱으로) 잇고, 가운데는 두 보는 곳이 공유하는 고정점을 중심으로
+ * 늘이고 줄이는 것처럼 옮긴다. 그러면 화면의 모든 점이 곧은 선을 따라 한쪽으로만 가서, 확대하는 대상이 화면 밖으로 튀지 않는다.
+ */
+function sqCamAt(a, b, e) {
+  const r = a.s / b.s;
+  if (Math.abs(r - 1) < 1e-6) return { s: a.s + (b.s - a.s) * e, cx: a.cx + (b.cx - a.cx) * e, cy: a.cy + (b.cy - a.cy) * e };
+  const rho = sqPow(r, e);
+  const fx = (b.cx - r * a.cx) / (1 - r);
+  const fy = (b.cy - r * a.cy) / (1 - r);
+  return { s: a.s / rho, cx: fx + rho * (a.cx - fx), cy: fy + rho * (a.cy - fy) };
+}
+
+const sqSameSet = (a, b) => a.size === b.size && [...a].every((x) => b.has(x));
+
+/** 재생 순서를 때의 흐름으로 푼다. timeline 과 animatedSvg 가 같은 계산을 쓴다. */
+function sqPlan(seq, world) {
+  const ctx = sqContext(world);
+  const checked = sqCheck(seq, ctx);
+  if (!checked.ok) return checked;
+  const q = checked.sequence;
+  const skip = new Set();
+  for (const s of checked.skipped) if (s.step !== 'start') skip.add(s.step);
+  let folded = new Set(q.start.folded);
+  let target = q.start.view;
+  let L = ctx.layoutOf([...folded]);
+  let cam = sqCam(ctx, target, L);
+  const begin = { folded: [...folded].sort(), layout: L, cam };
+  const moves = [];
+  const pans = [];
+  const rows = [];
+  let t = 0;
+  let i = 0;
+  const skippedRow = (k) => ({ index: k, do: q.steps[k].do, from: sqRound(t, 3), to: sqRound(t, 3), skipped: true, folded: [...folded].sort(), view: sqCamBox(ctx, cam) });
+  while (i < q.steps.length) {
+    if (skip.has(i)) {
+      rows[i] = skippedRow(i);
+      i += 1;
+      continue;
+    }
+    // 이 단계와 그 뒤의 together 단계가 함께 시작하는 묶음이다. 건너뛰는 단계는 없는 것으로 본다
+    const group = [i];
+    let j = i + 1;
+    while (j < q.steps.length && (skip.has(j) || q.steps[j].together)) {
+      if (skip.has(j)) rows[j] = skippedRow(j);
+      else group.push(j);
+      j += 1;
+    }
+    const t0 = t;
+    let end = t0;
+    const next = new Set(folded);
+    const after = {};
+    let foldSeconds = 0;
+    let foldEase = null;
+    let view = null;
+    for (const k of group) {
+      const s = q.steps[k];
+      if (s.do === 'unfold') next.delete(s.node);
+      if (s.do === 'fold') next.add(s.node);
+      if (s.do === 'unfold' || s.do === 'fold') {
+        foldSeconds = Math.max(foldSeconds, s.seconds);
+        if (foldEase === null) foldEase = s.ease;
+      }
+      if (s.do === 'view') view = s;
+      end = Math.max(end, t0 + s.seconds);
+      after[k] = [...next].sort();
+    }
+    const changed = !sqSameSet(folded, next);
+    const La = changed ? ctx.layoutOf([...next]) : L;
+    if (changed) moves.push({ from: t0, to: t0 + foldSeconds, ease: foldEase, before: L, after: La, foldedBefore: folded, foldedAfter: next });
+    if (view) {
+      target = view.target;
+      const nc = sqCam(ctx, target, La);
+      pans.push({ from: t0, to: t0 + view.seconds, ease: view.ease, a: cam, b: nc });
+      cam = nc;
+    } else if (changed && (target === 'all' || target.node !== undefined)) {
+      // 노드 대상과 "all" 은 펴고 접는 동안 새 배치를 따라간다
+      const nc = sqCam(ctx, target, La);
+      const ta = sqCamText(ctx, cam);
+      const tb = sqCamText(ctx, nc);
+      if (ta.t !== tb.t || ta.s !== tb.s) pans.push({ from: t0, to: t0 + foldSeconds, ease: foldEase, a: cam, b: nc });
+      cam = nc;
+    }
+    const box = sqCamBox(ctx, cam);
+    for (const k of group) {
+      const s = q.steps[k];
+      const to = s.do === 'unfold' || s.do === 'fold' ? t0 + foldSeconds : t0 + s.seconds;
+      rows[k] = { index: k, do: s.do, from: sqRound(t0, 3), to: sqRound(to, 3), skipped: false, folded: after[k], view: box };
+    }
+    t = end;
+    folded = next;
+    L = La;
+    i = j;
+  }
+  const play = t;
+  const cycle = play + (q.loop ? q.hold : 0);
+  return { ok: true, ctx, q, skipped: checked.skipped, begin, end: { folded: [...folded].sort(), layout: L, cam }, moves, pans, rows, play, cycle };
+}
+
+/**
+ * 재생 순서의 때의 흐름. 단계마다 시작과 끝(초), 그 단계 뒤의 접힌 집합(정렬한 id)과 화면이 보는 네모(배치 좌표)를 낸다. 화면이 진행
+ * 막대나 단계 목록을 그릴 때 쓴다. seconds 는 한 번 재생하는 길이, cycle 은 loop 일 때 hold 를 더한 길이다.
+ */
+function sequenceTimeline(sequence, world) {
+  try {
+    const p = sqPlan(sequence, world);
+    if (!p.ok) return p;
+    return {
+      ok: true,
+      seconds: sqRound(p.play, 3),
+      cycle: sqRound(p.cycle, 3),
+      loop: p.q.loop,
+      hold: p.q.hold,
+      start: { folded: p.begin.folded, view: sqCamBox(p.ctx, p.begin.cam) },
+      end: { folded: p.end.folded, view: sqCamBox(p.ctx, p.end.cam) },
+      steps: p.rows,
+      skipped: p.skipped,
+    };
+  } catch (e) {
+    return { ok: false, error: sqMessage(e) };
+  }
+}
+
+// --- 움직이는 SVG ---
+
+/** 한 속성의 값의 흐름. 값은 이미 적은 글이다. 점 사이의 변하는 방식은 앞 점의 e 다. */
+function sqTrack(v) {
+  return { pts: [{ t: 0, v, e: 'linear' }] };
+}
+
+function sqTrackTo(tr, t, v, ease) {
+  const pts = tr.pts;
+  const last = pts[pts.length - 1];
+  if (t <= last.t + 1e-9) {
+    // 같은 때의 다른 값은 보이지 않는 동안 자리를 옮긴 것이다. 뒤의 값으로 바꾼다
+    last.v = v;
+    return;
+  }
+  if (last.v === v && pts.length >= 2 && pts[pts.length - 2].v === v) {
+    last.t = t;
+    return;
+  }
+  last.e = ease;
+  pts.push({ t, v, e: 'linear' });
+}
+
+function sqTrackMove(tr, from, to, ease, a, b) {
+  if (a === b && tr.pts[tr.pts.length - 1].v === a) return;
+  sqTrackTo(tr, from, a, 'linear');
+  sqTrackTo(tr, to, b, ease);
+}
+
+const sqLast = (tr) => tr.pts[tr.pts.length - 1].v;
+const sqMoving = (tr) => tr.pts.some((p) => p.v !== tr.pts[0].v);
+const sqSpline = (e) => (SQ_BEZIER[e] ? SQ_BEZIER[e].join(' ') : '0 0 1 1');
+
+/** 값의 흐름을 SMIL 요소 하나로. 움직이지 않으면 빈 글이다. */
+function sqAnimate(tr, head, cycle, repeat) {
+  if (cycle <= 0 || !sqMoving(tr)) return '';
+  const pts = tr.pts.slice();
+  if (pts[pts.length - 1].t < cycle) pts.push({ t: cycle, v: pts[pts.length - 1].v, e: 'linear' });
+  // 비율을 반올림해 같아진 점은 뒤의 것만 남긴다
+  const keep = [];
+  for (const p of pts) {
+    const k = p === pts[pts.length - 1] ? '1' : sqNum(p.t / cycle, 6);
+    if (keep.length && keep[keep.length - 1].k === k) keep[keep.length - 1] = { k, v: p.v, e: p.e };
+    else keep.push({ k, v: p.v, e: p.e });
+  }
+  const values = keep.map((p) => p.v).join(';');
+  const times = keep.map((p) => p.k).join(';');
+  const splines = keep.slice(0, -1).map((p) => p.e);
+  const spline = splines.some((e) => e !== 'linear') ? ` calcMode="spline" keySplines="${splines.map(sqSpline).join(';')}"` : '';
+  return `<${head} dur="${sqNum(cycle, 3)}s" ${repeat} values="${sqEsc(values)}" keyTimes="${times}"${spline}/>`;
+}
+
+/** 플러그인이 준 글에 실행되는 것이 있으면 거절 글. 결과 SVG 에는 스크립트가 없어야 한다. */
+function sqUnsafe(text, where) {
+  if (typeof text !== 'string') return `${where} must return SVG text (got ${sqGot(text)}).`;
+  if (/<\s*\/?\s*(?:[a-z0-9_.-]+:)?(?:script|foreignobject|iframe|embed|object|handler|listener)\b/i.test(text) || /\son[a-z]+\s*=/i.test(text) || /javascript\s*:/i.test(text)) {
+    return `${where} returned a script, an embedded document or an event handler; the picture must not run code.`;
+  }
+  return null;
+}
+
+const sqHit = (b, v) => b.x <= v.x + v.w + 1 && b.y <= v.y + v.h + 1 && b.x + b.w >= v.x - 1 && b.y + b.h >= v.y - 1;
+
+/**
+ * 재생 순서를 스크립트 없는 움직이는 SVG 하나로. 결과는 { ok, svg, width, height, seconds, skipped } 이고 seconds 는 한 번 도는 길이다
+ * (loop 면 hold 를 더한 길이). 틀리면 { ok: false, error }.
+ */
+function animatedSvg(sequence, world, draw) {
+  try {
+    if (!sqIsObj(draw) || typeof draw.item !== 'function' || typeof draw.edge !== 'function') return { ok: false, error: 'draw needs item(id) and edge(fromBox, toBox, edge) functions.' };
+    const p = sqPlan(sequence, world);
+    if (!p.ok) return p;
+    return sqWrite(p, draw);
+  } catch (e) {
+    return { ok: false, error: sqMessage(e) };
+  }
+}
+
+function sqWrite(p, draw) {
+  const ctx = p.ctx;
+  const cycle = p.cycle;
+  const repeat = p.q.loop ? 'repeatCount="indefinite"' : 'fill="freeze"';
+  const layouts = [p.begin.layout, ...p.moves.map((m) => m.after)];
+  // 한 번이라도 보이는 노드와 선만 넣는다. 차례는 다 편 배치의 차례이고, 거기 없는 것은 처음 보인 차례로 뒤에 둔다.
+  // 그리는 차례는 깊은 노드부터다. 위 노드가 위에 그려져, 펼 때 아래 노드가 위 노드 뒤에서 나오고 접을 때 그 뒤로 들어간다
+  const everNodes = new Set();
+  const everEdges = new Map();
+  for (const L of layouts) {
+    for (const id of L.order) everNodes.add(id);
+    for (const [id, e] of L.edges) if (!everEdges.has(id)) everEdges.set(id, e);
+  }
+  const listed = ctx.full.order.filter((id) => everNodes.has(id));
+  for (const id of everNodes) if (!ctx.ids.has(id)) listed.push(id);
+  const nodeIds = listed.map((id, i) => ({ id, i, depth: ctx.ancestors(id).length })).sort((a, b) => b.depth - a.depth || a.i - b.i).map((x) => x.id);
+
+  const size = (id, L) => ctx.full.boxes.get(id) || L.boxes.get(id);
+  /** L 에서의 노드의 네모. 보이지 않으면 보이는 가장 가까운 위 노드의 가운데에 제 크기로 둔다. */
+  const boxIn = (L, id) => {
+    const real = L.boxes.get(id);
+    if (real) return real;
+    const a = sqShownAncestor(ctx, L, id);
+    const own = size(id, L) || { w: 0, h: 0 };
+    const host = a === null ? ctx.full.boxes.get(id) || { x: 0, y: 0, w: 0, h: 0 } : L.boxes.get(a);
+    return { x: sqRound(host.x + host.w / 2 - own.w / 2, 2), y: sqRound(host.y + host.h / 2 - own.h / 2, 2), w: own.w, h: own.h };
+  };
+  const place = (L, id) => {
+    const b = boxIn(L, id);
+    return `${sqNum(b.x, 2)} ${sqNum(b.y, 2)}`;
+  };
+  const shapes = new Map();
+  const edgeShape = (L, e) => {
+    const a = boxIn(L, e.from);
+    const b = boxIn(L, e.to);
+    const key = `${e.id}\u0000${a.x},${a.y},${a.w},${a.h},${b.x},${b.y},${b.w},${b.h}`;
+    if (shapes.has(key)) return shapes.get(key);
+    const d = draw.edge({ x: a.x, y: a.y, w: a.w, h: a.h }, { x: b.x, y: b.y, w: b.w, h: b.h }, e);
+    if (typeof d !== 'string' || d.length === 0 || /["<>]/.test(d)) throw new Error(`draw.edge must return the text of a path d for ${sqGot(e.id)} (got ${sqGot(d)}).`);
+    shapes.set(key, d);
+    return d;
+  };
+
+  // 펴고 접은 수를 셀 때 쓰는 아래 노드의 수(다 편 배치 기준)
+  const below = new Map();
+  if (typeof draw.foldMark === 'function') {
+    for (const id of ctx.full.order) for (const a of ctx.ancestors(id)) below.set(a, (below.get(a) || 0) + 1);
+  }
+
+  const pos = new Map();
+  const op = new Map();
+  const mark = new Map();
+  const ed = new Map();
+  const eop = new Map();
+  const L0 = p.begin.layout;
+  const folded0 = new Set(p.begin.folded);
+  for (const id of L0.order) {
+    pos.set(id, sqTrack(place(L0, id)));
+    op.set(id, sqTrack('1'));
+  }
+  for (const id of nodeIds) if (below.get(id)) mark.set(id, sqTrack(folded0.has(id) ? '1' : '0'));
+  for (const [id, e] of L0.edges) {
+    ed.set(id, sqTrack(edgeShape(L0, e)));
+    eop.set(id, sqTrack('1'));
+  }
+
+  for (const m of p.moves) {
+    const ids = [...m.before.order];
+    for (const id of m.after.order) if (!m.before.boxes.has(id)) ids.push(id);
+    for (const id of ids) {
+      const a = place(m.before, id);
+      const b = place(m.after, id);
+      const oa = m.before.boxes.has(id) ? '1' : '0';
+      const ob = m.after.boxes.has(id) ? '1' : '0';
+      if (!pos.has(id)) {
+        pos.set(id, sqTrack(a));
+        op.set(id, sqTrack(oa));
+      }
+      sqTrackMove(pos.get(id), m.from, m.to, m.ease, a, b);
+      sqTrackMove(op.get(id), m.from, m.to, m.ease, oa, ob);
+    }
+    for (const [id, tr] of mark) {
+      const a = m.foldedBefore.has(id) ? '1' : '0';
+      const b = m.foldedAfter.has(id) ? '1' : '0';
+      sqTrackMove(tr, m.from, m.to, m.ease, a, b);
+    }
+    const edgeIds = [...m.before.edges.keys()];
+    for (const id of m.after.edges.keys()) if (!m.before.edges.has(id)) edgeIds.push(id);
+    for (const id of edgeIds) {
+      const eb = m.before.edges.get(id);
+      const ea = m.after.edges.get(id);
+      const a = edgeShape(m.before, eb || ea);
+      const b = edgeShape(m.after, ea || eb);
+      const oa = eb ? '1' : '0';
+      const ob = ea ? '1' : '0';
+      if (!ed.has(id)) {
+        ed.set(id, sqTrack(a));
+        eop.set(id, sqTrack(oa));
+      }
+      sqTrackMove(ed.get(id), m.from, m.to, m.ease, a, b);
+      sqTrackMove(eop.get(id), m.from, m.to, m.ease, oa, ob);
+    }
+  }
+  // 선의 모양이 이어 바뀌려면 어느 상태에서나 path 명령의 수와 종류가 같아야 한다
+  for (const [id, tr] of ed) {
+    const sig = (d) => d.replace(/[^A-Za-z]/g, '');
+    const first = sig(tr.pts[0].v);
+    for (const pt of tr.pts) {
+      if (sig(pt.v) !== first) throw new Error(`draw.edge must return the same path commands in every state; the edge ${sqGot(id)} gave ${sqGot(first)} and ${sqGot(sig(pt.v))}.`);
+    }
+  }
+
+  // 화면. 배율이 바뀌는 옮김은 사이 점을 더 찍는다(배율은 곱으로 변하고, 점 사이는 곧게 잇는다)
+  const c0 = sqCamText(ctx, p.begin.cam);
+  const camT = sqTrack(c0.t);
+  const camS = sqTrack(c0.s);
+  for (const pan of p.pans) {
+    const r = pan.a.s / pan.b.s;
+    const ta = sqCamText(ctx, pan.a);
+    const tb = sqCamText(ctx, pan.b);
+    if (Math.abs(r - 1) < 1e-6) {
+      sqTrackMove(camT, pan.from, pan.to, pan.ease, ta.t, tb.t);
+      sqTrackMove(camS, pan.from, pan.to, pan.ease, ta.s, tb.s);
+      continue;
+    }
+    let k = 0;
+    let q = r < 1 ? 1 / r : r;
+    while (q > 2 && k < 20) {
+      q /= 2;
+      k += 1;
+    }
+    const n = Math.min(16, 6 + 2 * k);
+    sqTrackTo(camT, pan.from, ta.t, 'linear');
+    sqTrackTo(camS, pan.from, ta.s, 'linear');
+    for (let s = 1; s <= n; s += 1) {
+      const u = s / n;
+      const c = s === n ? sqCamText(ctx, pan.b) : sqCamText(ctx, sqCamAt(pan.a, pan.b, sqEase(pan.ease, u)));
+      const at = pan.from + (pan.to - pan.from) * u;
+      sqTrackTo(camT, at, c.t, 'linear');
+      sqTrackTo(camS, at, c.s, 'linear');
+    }
+  }
+
+  // 마지막 모습에서 화면 밖에 통째로 있는 것도 숨긴다(resvg 는 그림 밖의 opacity 가 든 묶음에서 멈춘다. 플러그인의 글에 있을 수 있다)
+  const Lend = p.end.layout;
+  const viewEnd = sqCamBox(ctx, p.end.cam);
+  const unhide = cycle > 0 ? '<set attributeName="display" to="inline"/>' : '';
+  const hidden = (shown) => (shown ? '' : ` display="none"`);
+
+  const out = [`<svg xmlns="http://www.w3.org/2000/svg" width="${sqNum(ctx.W, 2)}" height="${sqNum(ctx.H, 2)}" viewBox="0 0 ${sqNum(ctx.W, 2)} ${sqNum(ctx.H, 2)}">`];
+  if (draw.defs !== undefined) {
+    const bad = sqUnsafe(draw.defs, 'draw.defs');
+    if (bad) return { ok: false, error: bad };
+    out.push(`<defs>${draw.defs}</defs>`);
+  }
+  if (draw.background !== undefined) {
+    if (typeof draw.background !== 'string' || !/^[#a-zA-Z0-9(),.%\s-]{1,60}$/.test(draw.background)) return { ok: false, error: `draw.background must be a color such as "#ffffff" (got ${sqGot(draw.background)}).` };
+    out.push(`<rect class="${SQ_PREFIX}background" width="${sqNum(ctx.W, 2)}" height="${sqNum(ctx.H, 2)}" fill="${sqEsc(draw.background)}"/>`);
+  }
+  out.push(`<g class="${SQ_PREFIX}camera" transform="translate(${sqLast(camT)})">${sqAnimate(camT, 'animateTransform attributeName="transform" type="translate"', cycle, repeat)}`);
+  out.push(`<g transform="scale(${sqLast(camS)})">${sqAnimate(camS, 'animateTransform attributeName="transform" type="scale"', cycle, repeat)}`);
+  out.push(`<g class="${SQ_PREFIX}edges">`);
+  for (const [id, e] of everEdges) {
+    let attrs = 'fill="none" stroke="#8a8f98" stroke-width="1.5"';
+    if (typeof draw.edgeAttrs === 'function') {
+      attrs = draw.edgeAttrs(e);
+      const bad = sqUnsafe(attrs, `draw.edgeAttrs(${sqGot(id)})`);
+      if (bad) return { ok: false, error: bad };
+    }
+    const last = Lend.edges.get(id);
+    const shown = !!last && sqHit(sqUnion([Lend.boxes.get(last.from), Lend.boxes.get(last.to)]), viewEnd);
+    const anim = sqAnimate(ed.get(id), 'animate attributeName="d"', cycle, repeat) + sqAnimate(eop.get(id), 'animate attributeName="opacity"', cycle, repeat);
+    out.push(`<path class="${SQ_PREFIX}edge" data-edge="${sqEsc(id)}" d="${sqEsc(sqLast(ed.get(id)))}"${attrs ? ` ${attrs}` : ''}${hidden(shown)}>${shown ? '' : unhide}${anim}</path>`);
+  }
+  out.push('</g>');
+  out.push(`<g class="${SQ_PREFIX}nodes">`);
+  for (const id of nodeIds) {
+    const item = draw.item(id);
+    const bad = sqUnsafe(item, `draw.item(${sqGot(id)})`);
+    if (bad) return { ok: false, error: bad };
+    const box = Lend.boxes.get(id);
+    const shown = !!box && sqHit(box, viewEnd);
+    const anim = sqAnimate(pos.get(id), 'animateTransform attributeName="transform" type="translate"', cycle, repeat) + sqAnimate(op.get(id), 'animate attributeName="opacity"', cycle, repeat);
+    out.push(`<g class="${SQ_PREFIX}node" data-node="${sqEsc(id)}" transform="translate(${sqLast(pos.get(id))})"${hidden(shown)}>${shown ? '' : unhide}${anim}`);
+    out.push(item);
+    const tr = mark.get(id);
+    if (tr && (sqMoving(tr) || sqLast(tr) === '1')) {
+      const markup = draw.foldMark(id, below.get(id));
+      const badMark = sqUnsafe(markup, `draw.foldMark(${sqGot(id)})`);
+      if (badMark) return { ok: false, error: badMark };
+      const on = sqLast(tr) === '1';
+      out.push(`<g class="${SQ_PREFIX}fold"${hidden(on)}>${on ? '' : unhide}${sqAnimate(tr, 'animate attributeName="opacity"', cycle, repeat)}${markup}</g>`);
+    }
+    out.push('</g>');
+  }
+  out.push('</g>', '</g>', '</g>', '</svg>');
+  return { ok: true, svg: `${out.join('\n')}\n`, width: ctx.W, height: ctx.H, seconds: sqRound(cycle, 3), skipped: p.skipped };
+}
+
+// --- 녹화 ---
+
+/**
+ * 녹화를 재생 순서로 기계적으로 바꾼다(AI 가 다듬기 전에도 재생할 수 있게). 0.4초 안에 이어진 보는 곳 바꾸기는 마지막 것 하나로
+ * 합치고, 사건 사이의 쉼은 그 단계의 기본 길이를 빼고 wait 로 바꾸되 한 번에 3초를 넘기지 않는다. 처음 사건 앞의 쉼은 버린다.
+ * 결과는 { ok, sequence } 나 { ok: false, error } 다.
+ */
+function sequenceFromRecording(recording) {
+  const fail = (error) => ({ ok: false, error });
+  if (!sqIsObj(recording)) return fail(`The recording must be { "start", "events" } (got ${sqGot(recording)}).`);
+  const extra = sqExtra(recording, ['start', 'events'], 'The recording');
+  if (extra) return fail(extra);
+  const start = sqStart(recording.start === undefined ? {} : recording.start, 'start');
+  if (start.error) return fail(start.error);
+  if (!Array.isArray(recording.events)) return fail(`The recording needs "events", a list (got ${sqGot(recording.events)}).`);
+  if (recording.events.length > SQ_LIMITS.events) return fail(`The recording has ${recording.events.length} events; the limit is ${SQ_LIMITS.events}.`);
+  const events = [];
+  for (let i = 0; i < recording.events.length; i += 1) {
+    const e = recording.events[i];
+    const where = `events[${i}]`;
+    if (!sqIsObj(e)) return fail(`${where} must be an object (got ${sqGot(e)}).`);
+    if (!sqFinite(e.at) || e.at < 0) return fail(`${where}.at must be a number of milliseconds, 0 or more (got ${sqGot(e.at)}).`);
+    if (e.do === 'view') {
+      const x = sqExtra(e, ['at', 'do', 'box'], where);
+      if (x) return fail(x);
+      const box = sqBox(e.box, `${where}.box`);
+      if (box.error) return fail(box.error);
+      events.push({ at: e.at, do: 'view', box: box.value, i });
+    } else if (e.do === 'unfold' || e.do === 'fold') {
+      const x = sqExtra(e, ['at', 'do', 'node'], where);
+      if (x) return fail(x);
+      const bad = sqIdError(e.node, `${where}.node`);
+      if (bad) return fail(bad);
+      events.push({ at: e.at, do: e.do, node: e.node, i });
+    } else return fail(`${where}.do must be "unfold", "fold" or "view" (got ${sqGot(e.do)}).`);
+  }
+  events.sort((a, b) => a.at - b.at || a.i - b.i);
+  // 이어진 보는 곳 바꾸기를 하나로 합친다. 합친 것은 처음 사건의 때에 시작하고 마지막 사건의 때까지 이어진 것으로 본다
+  const actions = [];
+  for (const e of events) {
+    const last = actions[actions.length - 1];
+    if (e.do === 'view' && last && last.do === 'view' && (e.at - last.lastAt) / 1000 <= SQ_VIEW_MERGE) {
+      last.box = e.box;
+      last.lastAt = e.at;
+      continue;
+    }
+    actions.push({ do: e.do, node: e.node, box: e.box, at: e.at, lastAt: e.at });
+  }
+  const steps = [];
+  actions.forEach((a, k) => {
+    const seconds = SQ_SECONDS[a.do];
+    if (a.do === 'view') steps.push({ do: 'view', target: { box: { x: sqRound(a.box.x, 1), y: sqRound(a.box.y, 1), w: Math.max(sqRound(a.box.w, 1), 0.1), h: Math.max(sqRound(a.box.h, 1), 0.1) } }, seconds });
+    else steps.push({ do: a.do, node: a.node, seconds });
+    const next = actions[k + 1];
+    if (!next) return;
+    const rest = sqRound(Math.min(SQ_WAIT_MAX, (next.at - a.lastAt) / 1000 - seconds), 2);
+    if (rest >= SQ_LIMITS.stepMin) steps.push({ do: 'wait', seconds: rest });
+  });
+  const checked = sqCheck({ start: start.value, steps }, null);
+  if (!checked.ok) return fail(`The recording cannot be played: ${checked.error}`);
+  return { ok: true, sequence: checked.sequence };
+}
+
+/**
+ * 화면이 쓰는 녹화 도우미. 시각(밀리초)은 화면이 넘긴다(모듈은 시계를 읽지 않는다). 앞 사건보다 이른 시각은 앞 사건의 시각으로 본다.
+ * 사건이 한도(10000)를 넘으면 더하지 않고 false 를 돌려준다. done() 은 그때까지의 녹화를 복사해 돌려준다.
+ */
+function createRecording(start) {
+  const s = sqStart(start === undefined ? {} : start, 'start');
+  if (s.error) throw new Error(s.error);
+  const events = [];
+  let last = 0;
+  const time = (at) => {
+    if (!sqFinite(at) || at < 0) throw new Error(`at must be a number of milliseconds, 0 or more (got ${sqGot(at)}).`);
+    last = Math.max(last, sqRound(at, 0));
+    return last;
+  };
+  const add = (e) => {
+    if (events.length >= SQ_LIMITS.events) return false;
+    events.push(e);
+    return true;
+  };
+  const node = (at, id, kind) => {
+    const bad = sqIdError(id, 'node');
+    if (bad) throw new Error(bad);
+    return add({ at: time(at), do: kind, node: id });
+  };
+  const copyView = (v) => (v === 'all' ? 'all' : v.box ? { box: { ...v.box } } : { ...v });
+  return {
+    unfold: (at, id) => node(at, id, 'unfold'),
+    fold: (at, id) => node(at, id, 'fold'),
+    view(at, box) {
+      const b = sqBox(box, 'box');
+      if (b.error) throw new Error(b.error);
+      return add({ at: time(at), do: 'view', box: { x: sqRound(b.value.x, 1), y: sqRound(b.value.y, 1), w: Math.max(sqRound(b.value.w, 1), 0.1), h: Math.max(sqRound(b.value.h, 1), 0.1) } });
+    },
+    done: () => ({ start: { folded: s.value.folded.slice(), view: copyView(s.value.view) }, events: events.map((e) => (e.box ? { ...e, box: { ...e.box } } : { ...e })) }),
+  };
+}
+
+const SEQUENCE_GUIDE = SQ_GUIDE;
+// sequence:end
+
+function call(method, params) {
+  return new Promise((resolve, reject) => {
+    const id = nextId++;
+    waiting.set(id, { resolve, reject });
+    parent.postMessage({ aic: 1, id, method, params }, '*');
+  });
+}
+
+window.addEventListener('message', (e) => {
+  if (e.source !== parent) return;
+  const d = e.data;
+  if (typeof d !== 'object' || d === null || d.aic !== 1) return;
+  if (d.event === 'change') {
+    refresh(typeof d.rev === 'string' ? d.rev : null);
+    return;
+  }
+  if (d.event === 'focus') {
+    focused = new Set(Array.isArray(d.targets) ? d.targets.filter((x) => typeof x === 'string') : []);
+    if (concept) for (const id of focused) { openPathTo(id); openQs.add(id); }
+    render();
+    return;
+  }
+  const w = waiting.get(d.id);
+  if (!w) return;
+  waiting.delete(d.id);
+  if (d.error) w.reject(new Error(d.error));
+  else w.resolve(d.result);
+});
+
+let inflight = null;
+let queued = null;
+// 읽는 동안 온 알림의 revision 들. 이름 없이 부른 것(null)이 하나라도 있으면 반드시 다시 읽는다
+let queuedRevs = null;
+function refresh(rev = null) {
+  if (inflight) {
+    (queuedRevs ??= []).push(rev);
+    queued ??= inflight.then(() => {
+      queued = null;
+      const revs = queuedRevs ?? [];
+      queuedRevs = null;
+      // 내 조작의 알림처럼 방금 읽은 기준 안에 든 revision 의 알림뿐이면 같은 것을 다시 읽지 않는다
+      if (revs.length > 0 && concept && revs.every((r) => r !== null && seq(r) <= seq(concept.base))) return undefined;
+      return refresh();
+    });
+    return queued;
+  }
+  inflight = (async () => {
+    try {
+      const [c, changes] = await Promise.all([call('readConcept'), call('readChanges', changesParams())]);
+      errorEl.hidden = true;
+      concept = c;
+      feed = changes.newChanges ?? [];
+      drawPending = typeof c.renderToken === 'string';
+      render();
+    } catch (err) {
+      errorEl.textContent = err.message;
+      errorEl.hidden = false;
+    }
+  })().finally(() => {
+    inflight = null;
+  });
+  return inflight;
+}
+
+let toastTimer = null;
+function toast(text, bad = false) {
+  toastEl.textContent = text;
+  toastEl.classList.toggle('bad', bad);
+  toastEl.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toastEl.hidden = true; }, bad ? 7000 : 3500);
+}
+
+let lastOwn = null;
+const seq = (rev) => Number(String(rev).slice(1));
+async function send(steps, opts = {}) {
+  let base = opts.base ?? concept.base;
+  if (lastOwn && seq(lastOwn) > seq(base)) base = lastOwn;
+  const req = { base, steps, ...(opts.resolves ? { resolves: opts.resolves } : {}), ...(opts.take ? { take: opts.take } : {}) };
+  let res;
+  try {
+    res = await call('applyOperation', req);
+  } catch (err) {
+    toast(err.message, true);
+    return null;
+  }
+  if (!res.ok) {
+    toast(res.summary ?? res.error, true);
+    await refresh();
+    return null;
+  }
+  lastOwn = res.revision;
+  if (res.withdrawn?.length) toast(tr('Withdrawn changes: {list}', { list: res.withdrawn.join(', ') }));
+  // 내 조작이 담긴 상태면 된다. 알림을 먼저 받아 이미 읽고 있는 것이 그 revision 을 담으면 한 번 더 읽지 않는다
+  await refresh(res.revision);
+  return res;
+}
+
+function el(tag, props, ...children) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props ?? {})) {
+    if (k === 'class') n.className = v;
+    else if (k === 'on') for (const [ev, fn] of Object.entries(v)) n.addEventListener(ev, fn);
+    else if (k === 'value') n.value = v;
+    else if (v !== false && v !== null && v !== undefined) n.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of children.flat(Infinity)) {
+    if (c === null || c === undefined || c === false) continue;
+    n.append(c instanceof Node ? c : String(c));
+  }
+  return n;
+}
+const btn = (label, onClick, cls = 'btn', extra = {}) => el('button', { type: 'button', class: cls, on: { click: onClick }, ...extra }, label);
+
+function deleteButton(key, what, onConfirm, opts = {}) {
+  const on = armed.get(key);
+  return el('button', {
+    type: 'button', class: `${opts.cls ?? 'icon'}${on ? ' armed' : ''}`, 'aria-label': tr('Remove {what}', { what }), title: tr('Remove {what}', { what }), ...(opts.extra ?? {}),
+    on: { click: (ev) => {
+      ev?.stopPropagation?.();
+      if (armed.get(key)) { armed.delete(key); onConfirm(); return; }
+      armed.set(key, true);
+      setTimeout(() => { if (armed.delete(key)) render(); }, 3000);
+      render();
+    } },
+  }, on ? tr('Remove?') : (opts.label ?? '×'));
+}
+
+// 선으로 그린 아이콘(코어 화면과 같은 모양). 정해 둔 글만 넣으므로 innerHTML 로 넣는다
+const ICONS = {
+  expand: '<path d="M4 3.5l4 4 4-4"/><path d="M4 8.5l4 4 4-4"/>',
+  collapse: '<path d="M4 7.5l4-4 4 4"/><path d="M4 12.5l4-4 4 4"/>',
+  help: '<circle cx="8" cy="8" r="6.5"/><path d="M6.2 6.2a1.9 1.9 0 1 1 2.6 1.8c-.5.2-.8.6-.8 1.1v.5"/><path d="M8 11.7v.1"/>',
+  history: '<path d="M2.6 8a5.4 5.4 0 1 0 1.6-3.8"/><path d="M2.5 2.4v2.6h2.6"/><path d="M8 5v3.2l2.1 1.4"/>',
+  // 녹화는 흔히 쓰는 모양으로 그린다: 흰 원 안의 빨간 점, 녹화 중에는 빨간 네모(멈춤)(rawdev 2026-11-26)
+  record: '<circle class="rec-ring" cx="8" cy="8" r="7"/><circle class="rec-mark" cx="8" cy="8" r="3.15"/>',
+  recordStop: '<circle class="rec-ring" cx="8" cy="8" r="7"/><rect class="rec-mark" x="5.4" y="5.4" width="5.2" height="5.2" rx="1.1"/>',
+  play: '<path d="M5.5 3.5l7 4.5-7 4.5z"/>',
+  focus: '<circle cx="8" cy="8" r="4.5"/><circle cx="8" cy="8" r="1.2" fill="currentColor"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2"/>',
+  whole: '<path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/>',
+  up: '<path d="M4 10l4-4 4 4"/>',
+  down: '<path d="M4 6l4 4 4-4"/>',
+  remove: '<path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/>',
+};
+function iconBtn(name, label, onClick, extra = {}, count = 0, dot = false) {
+  const b = el('button', { type: 'button', class: 'icon-btn', 'aria-label': label, title: label, on: { click: onClick }, ...extra });
+  b.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true">${ICONS[name]}</svg>`;
+  if (count) b.append(el('span', { class: 'count', 'aria-hidden': 'true' }, count > 99 ? '99+' : count));
+  else if (dot) b.append(el('span', { class: 'dot', 'aria-hidden': 'true' }));
+  return b;
+}
+
+// 표의 글은 읽을 때마다 번역 함수를 지나게 getter 로 둔다(언어는 capabilities 가 온 뒤에 정해진다)
+const STATUS = { get todo() { return tr('To do'); }, get doing() { return tr('In progress'); }, get done() { return tr('Done'); } };
+const CHECK = { get unchecked() { return tr('Not checked'); }, get meets() { return tr('Meets'); }, get partial() { return tr('Partly'); }, get differs() { return tr('Differs'); } };
+const ACTION = { get add() { return tr('New'); }, get update() { return tr('Edited'); }, get move() { return tr('Moved'); }, get remove() { return tr('Removed'); } };
+// 바뀐 기록의 요약. 종류의 이름(하나와 여럿), 한 일의 말, 보이는 차례(중요한 것부터)
+const FEED_KIND = {
+  get task() { return tr('branch'); }, get question() { return tr('question'); }, get option() { return tr('option'); }, get dep() { return tr('dependency'); },
+  get result() { return tr('result'); }, get link() { return tr('link'); }, get instance() { return tr('screen'); },
+  get sequence() { return tr('playback sequence'); }, get recording() { return tr('recording'); },
+};
+const FEED_KINDS = {
+  get task() { return tr('branches'); }, get question() { return tr('questions'); }, get option() { return tr('options'); }, get dep() { return tr('dependencies'); },
+  get result() { return tr('results'); }, get link() { return tr('links'); }, get instance() { return tr('screens'); },
+  get sequence() { return tr('playback sequences'); }, get recording() { return tr('recordings'); },
+};
+const FEED_VERB = { get add() { return tr('added'); }, get update() { return tr('edited'); }, get move() { return tr('moved'); }, get remove() { return tr('removed'); } };
+const FEED_ORDER = ['task', 'question', 'option', 'result', 'dep', 'link', 'sequence', 'recording', 'instance'];
+const FEED_PAGE = 10;        // 처음에 보이는 기록 수와, 더 보기 한 번에 늘어나는 수
+const FEED_DETAIL_MAX = 30;  // 펼쳤을 때 하나씩 보이는 바뀐 것의 수
+const openFeed = new Set();  // 펼친 기록의 revision. 화면 상태라 저장하지 않는다
+let feedShown = FEED_PAGE;
+// 바뀐 기록은 보이는 만큼만 읽는다. 기록 한 줄에 revision 이 둘쯤 들므로 보이는 줄 수의 세 배에 여유를 더한 만큼 앞에서부터 받는다.
+// 처음 읽을 때는 기준을 모르니 전부 읽는다. feedFrom 이 있으면 그보다 앞의 기록은 아직 읽지 않은 것이다.
+let feedFrom = null;
+const changesParams = () => {
+  const from = concept?.base ? seq(concept.base) - (feedShown * 3 + 20) : 0;
+  feedFrom = from >= 1 ? `h${from}` : null;
+  return feedFrom ? { since: feedFrom } : {};
+};
+
+/** 읽은 JSON 을 찾기 쉬운 모양으로 */
+function model() {
+  const b = concept.withOthers ?? concept.body;
+  const m = {
+    root: b.root,
+    task: new Map(b.tasks.map((t) => [t.id, t])),
+    kids: new Map(),
+    questions: new Map(),
+    options: new Map(),
+    option: new Map(b.options.map((o) => [o.id, o])),
+    question: new Map(b.questions.map((q) => [q.id, q])),
+    results: new Map(),
+    links: new Map(),
+    deps: b.deps,
+  };
+  const push = (map, k, v) => { if (!map.has(k)) map.set(k, []); map.get(k).push(v); };
+  for (const t of b.tasks) if (t.parent !== null) push(m.kids, t.parent, t);
+  for (const q of b.questions) push(m.questions, q.task, q);
+  for (const o of b.options) push(m.options, o.question, o);
+  for (const r of b.results) push(m.results, r.task, r);
+  for (const l of b.links) push(m.links, l.task, l);
+  return m;
+}
+
+const isOpenQ = (q) => q.answer === null;
+const isAiTurn = (q) => q.answer !== null && q.answer.delegated && q.answer.choice === null && q.answer.text === '';
+function waitingOf(m, id) {
+  const qs = [...m.question.values()].filter((q) => q.blocks.includes(id));
+  return { person: qs.filter(isOpenQ), ai: qs.filter(isAiTurn) };
+}
+function ancestorsOf(m, id) {
+  const out = [];
+  const seen = new Set([id]);
+  let p = m.task.get(id)?.parent ?? null;
+  while (p !== null && m.task.has(p) && !seen.has(p)) { out.unshift(p); seen.add(p); p = m.task.get(p).parent; }
+  return out;
+}
+function subtreeOf(m, id) {
+  const out = [id];
+  for (let i = 0; i < out.length; i += 1) for (const k of m.kids.get(out[i]) ?? []) if (!out.includes(k.id)) out.push(k.id);
+  return out;
+}
+/** record 가 트리의 어느 가지에 놓이는가 */
+function taskOfRecord(m, id) {
+  if (m.task.has(id)) return id;
+  if (m.question.has(id)) return m.question.get(id).task;
+  if (m.option.has(id)) return m.question.get(m.option.get(id).question)?.task ?? null;
+  const d = m.deps.find((x) => x.id === id);
+  if (d) return d.from;
+  for (const [t, rs] of [...m.results, ...m.links]) if (rs.some((r) => r.id === id)) return t;
+  return null;
+}
+function openPathTo(id) {
+  const m = model();
+  const t = taskOfRecord(m, id);
+  if (!t) return;
+  for (const a of ancestorsOf(m, t)) expanded.add(a);
+  if (!m.task.has(id)) expanded.add(t);
+}
+
+/** 처음 보는 가지만 펼칠지 정한다(9.6절). 뿌리 아래 첫 단계, 하는 중인 가지와 답을 기다리는 질문까지의 경로 */
+function autoExpand(m, marks) {
+  for (const t of m.task.values()) {
+    if (seenTasks.has(t.id)) continue;
+    seenTasks.add(t.id);
+    if (t.parent === null) expanded.add(t.id);
+    const w = waitingOf(m, t.id);
+    const hasQ = (m.questions.get(t.id) ?? []).some((q) => isOpenQ(q) || isAiTurn(q));
+    if (t.status === 'doing' || w.person.length || hasQ) for (const a of ancestorsOf(m, t.id)) expanded.add(a);
+    if (hasQ) expanded.add(t.id);
+  }
+  // 다른 참여자가 바꾼 곳은 펼치지 않는다. 접힌 가지 옆의 "접힌 곳이 바뀜" 표시가 그것을 그린다(9.6절).
+  // AI 가 처음 펼친 계획을 모두 열면 첫 단계만 보인다는 처음 모양이 무너진다.
+  void marks;
+}
+
+function computeMarks() {
+  const marks = new Map();
+  const removed = [];
+  const c = concept;
+  const latest = c.othersPending.length ? c.othersPending[c.othersPending.length - 1].revision : null;
+  for (const p of c.othersPending) {
+    for (const ch of p.changes) {
+      const prev = marks.get(ch.record);
+      marks.set(ch.record, {
+        action: prev && prev.action === 'add' && ch.after !== null ? 'add' : ch.action,
+        before: prev ? prev.before : ch.before,
+        type: ch.type, owner: ch.owner, revision: p.revision, recent: p.revision === latest,
+      });
+    }
+  }
+  const held = new Set(c.conflicts.map((x) => x.record));
+  for (const id of held) marks.delete(id);
+  for (const [id, mk] of marks) {
+    if (mk.action === 'remove' && mk.before !== null) removed.push({ id, ...mk });
+    if (mk.action === 'remove') marks.delete(id);
+  }
+  return { marks, removed, held };
+}
+
+/** 의존을 조사 없이 적는다. 가지가 있으면 이름을, 없으면 id 만(9.6절). */
+function depText(d) {
+  const b = concept.withOthers ?? concept.body;
+  const name = (id) => { const t = b.tasks.find((x) => x.id === id); return t ? `(${id}) ${t.title}` : `(${id})`; };
+  return tr('Dependency: first {first}, then {then}', { first: name(d.to), then: name(d.from) });
+}
+
+function describeContent(content) {
+  if (content === null || content === undefined) return tr('Removed');
+  if (typeof content === 'object') {
+    // 재생 순서와 녹화는 이름만 적는다(단계와 사건의 목록은 재생 칸에서 본다)
+    if (typeof content.name === 'string' && ('play' in content || 'recording' in content)) return content.name;
+    if (typeof content.title === 'string' && 'status' in content) return `${content.title} [${STATUS[content.status] ?? content.status}]`;
+    if (typeof content.text === 'string' && 'blocks' in content) return content.answer ? tr('{text} (answered)', { text: content.text }) : content.text;
+    if (typeof content.title === 'string') return content.title;
+    if (typeof content.text === 'string') return content.text;
+    if ('from' in content && 'to' in content) return depText(content);
+    if ('record' in content) return `${content.record} ${content.label ?? ''}`;
+  }
+  return JSON.stringify(content);
+}
+
+function conflictCard(c) {
+  const me = concept.me;
+  const group = [c, ...concept.conflicts.filter((x) => x !== c && x.sides.some((s) => c.sides.some((y) => y.revision === s.revision)))];
+  const ids = group.map((x) => x.id);
+  const mine = c.sides.find((s) => s.participant === me);
+  const theirs = c.sides.find((s) => s.participant !== me);
+  const summaryOf = (rev) => [...concept.othersPending, ...concept.myPending].find((p) => p.revision === rev)?.summary;
+  const theirSummary = theirs ? summaryOf(theirs.revision) : null;
+  const mySummary = mine ? summaryOf(mine.revision) : null;
+  return el('div', { class: 'conflict', 'data-conflict': c.id },
+    el('h3', {}, c.reason === 'same_record' ? tr('The same place was changed in two different ways') : tr('Something this points to was removed'), group.length > 1 ? tr(' (resolves {count} together)', { count: group.length }) : ''),
+    el('div', { class: 'sides' }, [mine, theirs].filter(Boolean).map((s) =>
+      el('div', { class: 'side' }, el('b', {}, s === mine ? tr('Mine') : (s.name ?? tr('Theirs'))), describeContent(s.content)))),
+    theirSummary ? el('p', { class: 'warn' }, tr('If you pick mine, this whole change by {name} is cancelled: {summary}', { name: theirs.name ?? tr('the other participant'), summary: theirSummary })) : null,
+    mySummary ? el('p', { class: 'warn' }, tr('If you pick theirs, this whole change of yours is cancelled: {summary}', { summary: mySummary })) : null,
+    el('div', { class: 'actions' },
+      btn(tr('Keep mine'), () => send([], { resolves: ids, take: 'mine' }), 'btn primary'),
+      theirs ? btn(tr('Keep {name}', { name: theirs.name ?? tr('theirs') }), () => send([], { resolves: ids, take: 'theirs' })) : null),
+  );
+}
+
+// 쓰는 칸. 칸마다 data-field 를 달아 다시 그려도 글과 커서를 잃지 않는다.
+function startEdit(e) {
+  armed.clear();
+  editor = { base: concept.base, values: {}, ...e };
+  render();
+}
+function closeEditor() {
+  editor = null;
+  render();
+}
+async function saveEditor() {
+  const e = editor;
+  if (!e || committing) return;
+  const steps = e.build(e.values);
+  if (steps === null) return; // build 가 까닭을 알렸다
+  if (!steps.length) { closeEditor(); return; }
+  committing = true;
+  const res = await send(steps, { base: e.base });
+  committing = false;
+  if (editor === e) {
+    if (res) editor = null;
+    else e.base = concept.base;
+  }
+  render();
+}
+
+function input(name, placeholder, opts = {}) {
+  const e = editor;
+  const tag = opts.rows ? 'textarea' : 'input';
+  const box = el(tag, {
+    ...(opts.rows ? { rows: opts.rows } : { type: 'text' }),
+    placeholder, 'aria-label': opts.label ?? placeholder, 'data-field': name, value: e.values[name] ?? '',
+    on: {
+      input: (ev) => { e.values[name] = ev.target.value; },
+      compositionstart: () => { composing = true; },
+      compositionend: (ev) => { composing = false; e.values[name] = ev.target.value; if (renderWanted) render(); },
+      keydown: (ev) => {
+        if (ev.isComposing) return;
+        if (ev.key === 'Escape') { ev.preventDefault(); closeEditor(); }
+        if (ev.key === 'Enter' && (!opts.rows || !ev.shiftKey) && !(opts.rows && opts.multiline)) { ev.preventDefault(); e.values[name] = ev.target.value; saveEditor(); }
+      },
+    },
+  });
+  return opts.label ? el('label', {}, el('span', {}, opts.label), box) : box;
+}
+const saveRow = (label = tr('Save')) => el('div', { class: 'actions' }, btn(label, saveEditor, 'btn primary'), btn(tr('Cancel'), closeEditor), el('span', { class: 'hint' }, tr('Enter to save, Esc to cancel')));
+
+function render() {
+  if (!concept) return;
+  if (composing || dragging || committing) { renderWanted = true; return; }
+  renderWanted = false;
+  const active = document.activeElement;
+  const field = active?.dataset?.field;
+  const quickFocus = active === quickSaid ? [quickSaid.selectionStart, quickSaid.selectionEnd] : null;
+  const sel = field && 'selectionStart' in active ? [active.selectionStart, active.selectionEnd] : null;
+
+  const c = concept;
+  const m = model();
+  const { marks, removed, held } = computeMarks();
+  autoExpand(m, marks);
+  // 녹화 중이면 지난번 그림과 견주어 펴고 접은 것을 적는다
+  noteFolds(m);
+  const notEditing = Boolean(c.editing && c.instance && c.editing.id !== c.instance);
+  const readOnly = notEditing || !canEdit;
+  lastReadOnly = readOnly;
+  for (const id of picked) if (!m.task.has(id) && !m.question.has(id)) picked.delete(id);
+  if (!canPick()) picked.clear();
+  // 고른 녹화나 재생 순서는 재생 칸의 도구를 보이는 데도 쓰므로 고르는 기능이 없어도 남긴다. 지워졌으면 푼다
+  if (pickedPlay && !playItem(pickedPlay)) pickedPlay = null;
+  if (playing && !playItem(playing)) closePlayer();
+  const pickedClass = (id) => (picked.has(id) ? ' picked' : '');
+  const conflictsOn = (id) => c.conflicts.filter((x) => x.record === id);
+  const markClass = (id) => {
+    const mk = marks.get(id);
+    return mk ? ` m-${mk.action}${mk.recent ? '' : ' old'}` : '';
+  };
+  const tag = (id) => {
+    if (held.has(id)) return el('span', { class: 'tag remove' }, tr('Conflict'));
+    const mk = marks.get(id);
+    return mk ? el('span', { class: `tag ${mk.action}` }, ACTION[mk.action]) : null;
+  };
+  const beforeToggle = (id, show) => {
+    const mk = marks.get(id);
+    if (!(mk && mk.action === 'update' && mk.before)) return tag(id);
+    return el('button', { type: 'button', class: 'tag update', 'aria-expanded': openBefore.has(id) ? 'true' : 'false', title: tr('Show before the change'), on: { click: (ev) => {
+      ev.stopPropagation();
+      if (openBefore.has(id)) openBefore.delete(id); else openBefore.add(id);
+      render();
+    } } }, ACTION.update);
+  };
+  const beforeView = (id) => {
+    const mk = marks.get(id);
+    return mk && mk.action === 'update' && mk.before && openBefore.has(id) ? el('div', { class: 'before' }, tr('Before the change: '), describeContent(mk.before)) : null;
+  };
+  const tlabel = (id) => `${m.task.get(id)?.title ?? id}`;
+  // 대안 이름과 덧붙인 말을 문장 부호를 더해 잇지 않는다
+  const answerBody = (a) => [a.choice ? m.option.get(a.choice)?.title : '', a.text ? `"${a.text}"` : ''].filter(Boolean).join(', ');
+
+  // 질문 카드
+  const questionView = (q) => {
+    const opts = m.options.get(q.id) ?? [];
+    const a = q.answer;
+    const cls = a === null ? '' : isAiTurn(q) ? ' delegated' : ' answered';
+    const key = (k) => `${k}-${q.id}`;
+    const answering = editor?.key === key('answer');
+    const reopening = editor?.key === key('reopen');
+    const addingOpt = editor?.key === key('opt');
+    const choose = (oid) => send([{ op: 'question.answer', input: { question: q.id, choice: oid } }]);
+    // 답한 질문은 질문과 고른 답 한 줄로 접는다. 고치는 중이거나 부딪힌 것이 있으면 펼친다
+    const settled = a !== null && !isAiTurn(q);
+    const busy = answering || reopening || addingOpt || conflictsOn(q.id).length > 0;
+    if (settled && !busy && !openQs.has(q.id)) {
+      return el('div', { class: `question compact${cls}${markClass(q.id)}${pickedClass(q.id)}`, 'data-question': q.id, 'data-target': q.id, on: { click: (ev) => pickFrom(ev, q.id) } },
+        el('button', { type: 'button', class: 'q-line', 'aria-expanded': 'false', title: tr('Expand'), on: { click: () => { openQs.add(q.id); render(); } } },
+          el('span', { class: 'q-fold', 'aria-hidden': 'true' }, '▸'),
+          el('span', { class: 'q-text' }, q.text),
+          el('span', { class: 'q-answer' }, a.delegated ? tr('AI decided: {answer}', { answer: answerBody(a) }) : tr('Answer: {answer}', { answer: answerBody(a) }))),
+        tag(q.id));
+    }
+    return el('div', { class: `question${cls}${markClass(q.id)}${pickedClass(q.id)}`, 'data-question': q.id, 'data-target': q.id, on: { click: (ev) => pickFrom(ev, q.id) } },
+      el('div', { class: 'item' },
+        settled ? el('button', { type: 'button', class: 'q-fold', 'aria-expanded': 'true', 'aria-label': tr('Fold to one line'), title: tr('Fold to one line'), on: { click: () => { openQs.delete(q.id); render(); } } }, '▾') : null,
+        el('span', { class: 'q-text' }, q.text), beforeToggle(q.id),
+        a === null ? el('span', { class: 'badge ask' }, tr('Waiting for answer')) : isAiTurn(q) ? el('span', { class: 'badge ai' }, tr('AI to decide')) : null,
+        readOnly ? null : el('span', { class: 'mini', style: 'margin-left:auto' }, deleteButton(key('del'), tr('question'), () => send([{ op: 'question.remove', input: { question: q.id } }])))),
+      q.why ? el('div', { class: 'q-meta' }, tr('Why: {why}', { why: q.why })) : null,
+      q.impact ? el('div', { class: 'q-meta' }, tr('Impact: {impact}', { impact: q.impact })) : null,
+      a === null || isAiTurn(q) ? el('div', { class: 'q-meta' }, tr('Waiting branches: {list}', { list: q.blocks.length ? q.blocks.map(tlabel).join(', ') : tr('none') })) : null,
+      q.reopened && a === null ? el('div', { class: 'q-meta' }, tr('Asked again because: {reason}', { reason: q.reopened })) : null,
+      beforeView(q.id),
+      opts.length ? el('div', { class: 'options' }, opts.map((o) => el('div', { class: `option has-mini${a?.choice === o.id ? ' chosen' : ''}${markClass(o.id)}`, 'data-option': o.id },
+        el('div', { class: 'o-body' }, o.title,
+          q.recommend === o.id ? el('span', { class: 'badge dep', style: 'margin-left:6px' }, tr('AI recommends')) : null,
+          a?.choice === o.id ? el('span', { class: 'badge dep', style: 'margin-left:6px' }, tr('Chosen')) : null, tag(o.id),
+          o.detail ? el('small', {}, o.detail) : null),
+        readOnly ? null : el('span', { class: 'actions' },
+          a?.choice !== o.id ? btn(a === null || isAiTurn(q) ? tr('Choose this') : tr('Switch to this'), () => choose(o.id), a === null ? 'btn primary' : 'btn') : null,
+          a?.choice !== o.id ? el('span', { class: 'mini' }, deleteButton(key(`o${o.id}`), tr('option'), () => send([{ op: 'option.remove', input: { option: o.id } }]))) : null)))) : null,
+      a !== null ? el('div', { class: 'answer' },
+        a.delegated ? (isAiTurn(q) ? tr('Left to AI. When AI chooses, it shows here.') : tr('AI decided, you left it to AI: {answer}', { answer: answerBody(a) }))
+          : tr('Answer: {answer}', { answer: answerBody(a) })) : null,
+      conflictsOn(q.id).map(conflictCard),
+      readOnly ? null : answering
+        ? el('div', { class: 'form' }, input('text', tr('Your own direction or words to add'), { rows: 2 }), saveRow(tr('Answer')))
+        : reopening
+          ? el('div', { class: 'form' }, input('reason', tr('What changed?'), { label: tr('Reason to ask again') }), saveRow(tr('Ask again')))
+          : addingOpt
+            ? el('div', { class: 'form' }, input('title', tr('Option name'), { label: tr('Option') }), input('detail', tr('Difference and amount of work'), { label: trIn('option', 'Details') }), saveRow(tr('Add')))
+            : el('div', { class: 'q-actions' },
+                btn(a === null || isAiTurn(q) ? tr('Write your own answer') : tr('Edit answer'), () => startEdit({ key: key('answer'), values: { text: a?.text ?? '' }, build: (v) => {
+                  const text = (v.text ?? '').trim();
+                  if (!text) { toast(tr('Please write something'), true); return null; }
+                  return [{ op: 'question.answer', input: { question: q.id, text, ...(a?.choice ? { choice: a.choice } : {}) } }];
+                } })),
+                a === null ? btn(tr('AI may decide'), () => send([{ op: 'question.answer', input: { question: q.id, delegated: true } }]), 'btn', { title: tr('Leave this one for AI to decide') }) : null,
+                a !== null ? btn(tr('Ask again'), () => startEdit({ key: key('reopen'), values: {}, build: (v) => {
+                  const reason = (v.reason ?? '').trim();
+                  if (!reason) { toast(tr('Please write what changed'), true); return null; }
+                  return [{ op: 'question.reopen', input: { question: q.id, reason } }];
+                } })) : null,
+                btn(tr('+ Option'), () => startEdit({ key: key('opt'), values: {}, build: (v) => {
+                  const title = (v.title ?? '').trim();
+                  if (!title) { toast(tr('Please write the option name'), true); return null; }
+                  return [{ op: 'option.add', input: { question: q.id, title, detail: (v.detail ?? '').trim() } }];
+                } }), 'icon')),
+    );
+  };
+
+  // 자세히: 이루려는 것, 조건, 방법, 의존, 결과, 다른 화면의 대상
+  const detailView = (t) => {
+    const key = (k) => `${k}-${t.id}`;
+    const fieldsEditing = editor?.key === key('fields');
+    const deps = m.deps.filter((d) => d.from === t.id);
+    const waitedBy = m.deps.filter((d) => d.to === t.id);
+    const results = m.results.get(t.id) ?? [];
+    const links = m.links.get(t.id) ?? [];
+    const sub = new Set(subtreeOf(m, t.id));
+    const anc = new Set(ancestorsOf(m, t.id));
+    const depChoices = [...m.task.values()].filter((x) => !sub.has(x.id) && !anc.has(x.id) && !deps.some((d) => d.to === x.id));
+    return el('div', { class: 'detail', 'data-detail': t.id },
+      // 가지 번호는 줄에서 마우스를 올렸을 때만 보이므로, 터치 화면에서도 보이게 여기에 적는다
+      el('div', { class: 'q-meta' }, tr('Id {id}', { id: t.id })),
+      fieldsEditing
+        ? el('div', { class: 'form' },
+            input('aim', tr('What it should achieve'), { rows: 2, label: tr('Aim'), multiline: true }),
+            input('conditions', tr('Conditions to keep'), { rows: 2, label: tr('Conditions'), multiline: true }),
+            input('method', tr('Chosen method and a short reason'), { rows: 2, label: tr('Method'), multiline: true }),
+            el('div', { class: 'actions' }, btn(tr('Save'), saveEditor, 'btn primary'), btn(tr('Cancel'), closeEditor)))
+        : [
+            el('h3', {}, tr('Aim, conditions, method')),
+            t.aim ? el('div', { class: 'field' }, el('b', {}, tr('Aim')), el('span', {}, t.aim)) : null,
+            t.conditions ? el('div', { class: 'field' }, el('b', {}, tr('Conditions')), el('span', {}, t.conditions)) : null,
+            t.method ? el('div', { class: 'field' }, el('b', {}, tr('Method')), el('span', {}, t.method)) : null,
+            !t.aim && !t.conditions && !t.method ? el('div', { class: 'empty' }, tr('Nothing written yet.')) : null,
+            readOnly ? null : btn(tr('Edit'), () => startEdit({ key: key('fields'), values: { aim: t.aim, conditions: t.conditions, method: t.method }, build: (v) => {
+              const input = {};
+              for (const k of ['aim', 'conditions', 'method']) if ((v[k] ?? '').trim() !== t[k]) input[k] = (v[k] ?? '').trim();
+              return Object.keys(input).length ? [{ op: 'task.update', input: { task: t.id, ...input } }] : [];
+            } }), 'icon'),
+          ],
+      el('h3', {}, tr('Needs first')),
+      deps.length ? deps.map((d) => el('div', { class: `item has-mini${markClass(d.id)}` }, `${tlabel(d.to)} [${STATUS[m.task.get(d.to)?.status] ?? ''}]`, d.note ? el('span', { class: 'q-meta' }, d.note) : null, tag(d.id),
+        readOnly ? null : el('span', { class: 'mini' }, deleteButton(`dep-${d.id}`, tr('dependency'), () => send([{ op: 'dep.remove', input: { dep: d.id } }]))))) : el('div', { class: 'empty' }, tr('None')),
+      waitedBy.length ? el('div', { class: 'q-meta' }, tr('Waited on by: {list}', { list: waitedBy.map((d) => tlabel(d.from)).join(', ') })) : null,
+      (m.questions.get(t.id) ?? []).filter((q) => q.answer !== null && !isAiTurn(q) && q.blocks.length).map((q) =>
+        el('div', { class: 'q-meta' }, tr('Waits for the answer to ({question}): {list}', { question: q.text, list: q.blocks.map(tlabel).join(', ') }))),
+      readOnly || !depChoices.length ? null : el('select', { 'aria-label': tr('Choose a branch needed first'), on: { change: (ev) => {
+        const v = ev.target.value;
+        if (v) send([{ op: 'dep.add', input: { from: t.id, to: v } }]);
+      } } }, el('option', { value: '' }, tr('+ Branch needed first')), depChoices.map((x) => el('option', { value: x.id }, x.title))),
+      el('h3', {}, tr('Results')),
+      results.length ? results.map((r) => el('div', { class: `item has-mini${markClass(r.id)}` },
+        readOnly ? el('span', { class: `badge dep chk-${r.check}` }, CHECK[r.check])
+          : el('select', { class: `status chk-${r.check}`, 'aria-label': tr('Whether the result matches the intent'), on: { change: (ev) => send([{ op: 'result.update', input: { result: r.id, check: ev.target.value } }]) } },
+              Object.entries(CHECK).map(([k, v]) => el('option', { value: k, ...(r.check === k ? { selected: true } : {}) }, v))),
+        el('span', {}, r.text), r.artifact ? el('span', { class: 'q-meta' }, tr('Output {id}', { id: r.artifact })) : null, r.note ? el('span', { class: 'q-meta' }, tr('Note: {note}', { note: r.note })) : null, tag(r.id),
+        readOnly ? null : el('span', { class: 'mini' }, deleteButton(`res-${r.id}`, tr('result'), () => send([{ op: 'result.remove', input: { result: r.id } }]))))) : el('div', { class: 'empty' }, tr('None')),
+      editor?.key === key('result')
+        ? el('div', { class: 'form' }, input('text', tr('What was done and where is it?'), { label: tr('Result') }), input('note', tr('If it does not match, what differs'), { label: tr('Note') }), saveRow(tr('Add')))
+        : readOnly ? null : btn(tr('+ Result'), () => startEdit({ key: key('result'), values: {}, build: (v) => {
+            const text = (v.text ?? '').trim();
+            if (!text) { toast(tr('Please write the result'), true); return null; }
+            return [{ op: 'result.add', input: { task: t.id, text, note: (v.note ?? '').trim() } }];
+          } }), 'icon'),
+      links.length ? [el('h3', {}, tr('Links to other screens')), links.map((l) => el('div', { class: `item has-mini${markClass(l.id)}` },
+        el('span', { class: 'badge dep' }, l.record), `${l.label}`, l.note ? el('span', { class: 'q-meta' }, l.note) : null, tag(l.id),
+        readOnly ? null : el('span', { class: 'mini' }, deleteButton(`lk-${l.id}`, tr('link'), () => send([{ op: 'link.remove', input: { link: l.id } }])))))] : null,
+    );
+  };
+
+  // 가지 하나
+  const taskView = (t, siblings) => {
+    const kids = m.kids.get(t.id) ?? [];
+    const qs = m.questions.get(t.id) ?? [];
+    const isRoot = t.parent === null;
+    const open = expanded.has(t.id);
+    const w = waitingOf(m, t.id);
+    const i = siblings.indexOf(t);
+    const key = (k) => `${k}-${t.id}`;
+    // 접힌 가지 안의 답을 기다리는 질문과 다른 참여자의 변경(5절)
+    let hiddenAsk = 0;
+    let hiddenChange = false;  // 아래 가지나 거기 붙은 질문이 바뀜
+    const detailChange = !details.has(t.id) && [...(m.results.get(t.id) ?? []), ...(m.links.get(t.id) ?? []), ...m.deps.filter((d) => d.from === t.id)].some((x) => marks.has(x.id));
+    if (!open) {
+      for (const id of subtreeOf(m, t.id)) {
+        for (const q of m.questions.get(id) ?? []) if (isOpenQ(q) || isAiTurn(q)) hiddenAsk += 1;
+        if (id !== t.id && marks.has(id)) hiddenChange = true;
+        for (const q of m.questions.get(id) ?? []) if (marks.has(q.id) || (m.options.get(q.id) ?? []).some((o) => marks.has(o.id))) hiddenChange = true;
+        // 아래 가지의 결과와 의존은 그 가지에 속한다
+        if (id !== t.id) for (const x of [...(m.results.get(id) ?? []), ...(m.links.get(id) ?? []), ...m.deps.filter((d) => d.from === id)]) if (marks.has(x.id)) hiddenChange = true;
+      }
+    }
+    const renaming = editor?.key === key('rename');
+    const adding = editor?.key === key('child');
+    const asking = editor?.key === key('ask');
+    const canOpen = kids.length > 0 || qs.length > 0;
+    const depsOut = m.deps.filter((d) => d.from === t.id);
+    const menuOpen = menuFor === t.id;
+    // 메뉴의 한 줄. 누르면 메뉴를 닫고 그 일을 한다
+    const menuItem = (label, fn) => btn(label, (ev) => { ev?.stopPropagation?.(); menuFor = null; render(); fn(); render(); }, 'menu-item', { role: 'menuitem' });
+    const row = el('div', {
+      class: `task st-${t.status}${t.status === 'doing' ? ' doing' : ''}${focused.has(t.id) ? ' focus' : ''}${menuOpen ? ' menu-open' : ''}${markClass(t.id)}${pickedClass(t.id)}`,
+      'data-task': t.id, 'data-target': t.id,
+      on: readOnly || isRoot ? { click: (ev) => pickFrom(ev, t.id) } : {
+        click: (ev) => pickFrom(ev, t.id),
+        dragover: (ev) => {
+          if (dragging?.kind !== 'task' || subtreeOf(m, dragging.id).includes(t.id)) return;
+          ev.preventDefault();
+          const r = ev.currentTarget.getBoundingClientRect();
+          const y = (ev.clientY - r.top) / r.height;
+          clearDrop();
+          ev.currentTarget.classList.add(y < 0.25 ? 'drop-before' : y > 0.75 ? 'drop-after' : 'drop-in');
+        },
+        dragleave: (ev) => ev.currentTarget.classList.remove('drop-before', 'drop-after', 'drop-in'),
+        drop: (ev) => {
+          const d = dragging;
+          if (d?.kind !== 'task') return;
+          ev.preventDefault();
+          const cl = ev.currentTarget.classList;
+          const where = cl.contains('drop-in') ? 'in' : cl.contains('drop-before') ? 'before' : 'after';
+          endDrag();
+          if (where === 'in') {
+            expanded.add(t.id);
+            send([{ op: 'task.move', input: { task: d.id, parent: t.id } }]);
+            return;
+          }
+          const others = siblings.filter((x) => x.id !== d.id);
+          const at = others.findIndex((x) => x.id === t.id);
+          const after = where === 'before' ? (at > 0 ? others[at - 1].id : null) : t.id;
+          send([{ op: 'task.move', input: { task: d.id, parent: t.parent, after } }]);
+        },
+      },
+    },
+      el('button', { type: 'button', class: 'toggle', 'aria-expanded': open ? 'true' : 'false', 'aria-label': open ? tr('Collapse') : tr('Expand'), disabled: !canOpen, on: { click: () => {
+        if (open) expanded.delete(t.id); else expanded.add(t.id);
+        render();
+      } } }, canOpen ? (open ? '▾' : '▸') : '·'),
+      readOnly || isRoot ? null : el('button', { type: 'button', class: 'grip', draggable: 'true', title: tr('Drag to move. Drop on the middle of a branch to put it under that branch'), 'aria-label': tr('Drag {name} to move', { name: t.title }), on: {
+        dragstart: (ev) => {
+          dragging = { kind: 'task', id: t.id };
+          updateQuick();
+          ev.dataTransfer.effectAllowed = 'move';
+          ev.dataTransfer.setData('text/plain', t.id);
+          ev.currentTarget.closest('.task').classList.add('dragging');
+        },
+        dragend: () => endDrag(),
+      } }, '⠿'),
+      el('div', { class: 'task-main' },
+        renaming
+          ? el('div', { class: 'inline' }, input('title', tr('Branch name'), { label: undefined }))
+          : el('span', { class: 'title', tabindex: readOnly ? null : 0, role: readOnly ? null : 'button', 'aria-label': readOnly ? null : tr('Rename: {name}', { name: t.title }), on: readOnly ? {} : {
+              click: () => startRename(t),
+              keydown: (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); startRename(t); } },
+            } }, t.title),
+        readOnly ? el('span', { class: 'status' }, STATUS[t.status])
+          : el('select', { class: 'status', 'aria-label': tr('{name} status', { name: t.title }), on: { change: (ev) => send([{ op: 'task.update', input: { task: t.id, status: ev.target.value } }]) } },
+              Object.entries(STATUS).map(([k, v]) => el('option', { value: k, ...(t.status === k ? { selected: true } : {}) }, v))),
+        w.person.length ? el('span', { class: 'badge ask' }, tr('Waiting for answer')) : null,
+        w.ai.length ? el('span', { class: 'badge ai' }, tr('AI to decide')) : null,
+        depsOut.length ? el('span', {
+          class: 'badge dep', title: tr('Needs first: {list}', { list: depsOut.map((d) => tlabel(d.to)).join(', ') }),
+          'aria-label': depsOut.length === 1 ? tr('Needs {count} branch first: {list}', { count: 1, list: tlabel(depsOut[0].to) }) : tr('Needs {count} branches first: {list}', { count: depsOut.length, list: depsOut.map((d) => tlabel(d.to)).join(', ') }),
+        }, `⇠ ${depsOut.length}`) : null,
+        hiddenAsk ? el('span', { class: 'badge ask', title: tr('A question in the folded part is waiting for an answer') }, hiddenAsk === 1 ? tr('{count} question folded', { count: 1 }) : tr('{count} questions folded', { count: hiddenAsk })) : null,
+        hiddenChange ? el('span', { class: 'mark-dot hidden-change', role: 'img', title: tr('Folded part changed: a branch or question folded below has a change that is not settled yet'), 'aria-label': tr('Folded part changed') }) : null,
+        detailChange ? el('span', { class: 'mark-dot detail-change', role: 'img', title: tr('Details changed: a result, dependency or link to another screen has a change that is not settled yet'), 'aria-label': tr('Details changed') }) : null,
+        beforeToggle(t.id),
+      ),
+      el('span', { class: 'tid' }, t.id),
+      // 녹화 중에만: 녹화하는 화면을 이 가지와 그 아래 보이는 것으로 옮긴다(이 화면은 확대하지 않으므로 이것이 확대 대신이다)
+      rec ? iconBtn('focus', tr('Focus the recording on {name} and what is shown under it', { name: t.title }), (ev) => { ev?.stopPropagation?.(); focusRecording(t.id); }, { class: 'icon-btn rec-focus-btn' }) : null,
+      el('div', { class: 'tools' },
+        el('button', { type: 'button', class: 'icon more', 'aria-haspopup': 'menu', 'aria-expanded': menuOpen ? 'true' : 'false', 'aria-label': tr('{name} menu', { name: t.title }), title: tr('Details, add a branch or question, move, remove'), on: { click: (ev) => {
+          ev?.stopPropagation?.();
+          menuFor = menuOpen ? null : t.id;
+          armed.clear();
+          render();
+        } } }, '⋯'),
+        menuOpen ? el('div', { class: 'menu', role: 'menu', 'aria-label': tr('{name} menu', { name: t.title }) },
+          menuItem(details.has(t.id) ? tr('Close details') : tr('Details'), () => { if (details.has(t.id)) details.delete(t.id); else details.add(t.id); }),
+          readOnly ? null : menuItem(tr('+ Branch below'), () => { expanded.add(t.id); startEdit({ key: key('child'), values: {}, build: (v) => {
+            const title = (v.title ?? '').trim();
+            return title ? [{ op: 'task.add', input: { parent: t.id, title } }] : [];
+          } }); }),
+          readOnly ? null : menuItem(tr('+ Question'), () => { expanded.add(t.id); startEdit({ key: key('ask'), values: { options: '' }, build: (v) => buildQuestion(t, v) }); }),
+          !readOnly && !isRoot && i > 0 ? menuItem(tr('↑ Move up'), () => send([{ op: 'task.move', input: { task: t.id, parent: t.parent, after: i > 1 ? siblings[i - 2].id : null } }])) : null,
+          !readOnly && !isRoot && i < siblings.length - 1 ? menuItem(tr('↓ Move down'), () => send([{ op: 'task.move', input: { task: t.id, parent: t.parent, after: siblings[i + 1].id } }])) : null,
+          !readOnly && !isRoot && m.task.get(t.parent)?.parent !== null && m.task.get(t.parent)?.parent !== undefined
+            ? menuItem(tr('← Move out one level'), () => send([{ op: 'task.move', input: { task: t.id, parent: m.task.get(t.parent).parent, after: t.parent } }])) : null,
+          readOnly || isRoot ? null : deleteButton(key('del'), tr('branch'), () => { menuFor = null; send([{ op: 'task.remove', input: { task: t.id } }]); }, { cls: 'menu-item', label: tr('× Remove branch'), extra: { role: 'menuitem' } }),
+        ) : null,
+      ),
+    );
+    return el('li', { class: rec?.focus === t.id ? 'node rec-focus' : 'node', 'data-node': t.id },
+      row,
+      beforeView(t.id),
+      conflictsOn(t.id).map(conflictCard),
+      details.has(t.id) ? detailView(t) : null,
+      open ? qs.map(questionView) : null,
+      asking ? el('div', { class: 'question' }, el('div', { class: 'form' },
+        input('text', tr('What do you want to ask?'), { label: tr('Question') }),
+        input('why', tr('Why it cannot be decided without asking'), { label: tr('Why') }),
+        input('impact', tr('What changes depending on the answer'), { label: tr('Impact') }),
+        input('options', tr('One option per line'), { rows: 3, label: tr('Options (one per line)'), multiline: true }),
+        el('div', { class: 'actions' }, btn(tr('Attach'), saveEditor, 'btn primary'), btn(tr('Cancel'), closeEditor)))) : null,
+      open && (kids.length || adding) ? el('ul', { class: 'children' }, kids.map((k) => taskView(k, kids)), adding ? el('li', {}, el('div', { class: 'task' }, el('span', { class: 'toggle' }, '·'), el('div', { class: 'inline' }, input('title', tr('New branch name'))))) : null) : null,
+    );
+  };
+
+  const root = m.root ? m.task.get(m.root) : null;
+  const allQ = [...m.question.values()];
+  const openQ = allQ.filter(isOpenQ);
+  const aiQ = allQ.filter(isAiTurn);
+  const doing = [...m.task.values()].filter((t) => t.status === 'doing');
+  const jump = (id) => { openPathTo(id); focused = new Set([taskOfRecord(m, id)]); render(); stage.querySelector(`[data-target="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); };
+
+  // 위쪽 아이콘: 모두 펼치기, 모두 접기, 표시 설명, 바뀐 기록 칸(rawdev 2026-11-24)
+  const sideRemoved = removed.filter((x) => x.owner !== null);
+  const hiddenNotices = noticesHidden ? c.notices.length : 0;
+  const sideCount = sideRemoved.length + hiddenNotices;
+  // 처음 그릴 때 본 기록까지는 새것이 아니다. 칸이 열려 있으면 늘 다 본 것이다
+  const feedList = feed.filter((x) => x.changes.length || x.summary);
+  const newestOther = [...feedList].reverse().find((x) => !x.mine)?.revision ?? null;
+  // 호스트는 같은 플러그인이면 작업을 바꿔도 이 화면을 그대로 쓰고 change 만 보낸다. 목표가 달라지면 다른 작업으로 보고 처음부터 본다
+  const feedKey = `${c.instance}|${m.root}|${root?.title ?? ''}`;
+  if (feedKey !== feedFor) { feedFor = feedKey; feedSeen = null; }
+  if (feedSeen === null || sideOpen) feedSeen = newestOther ?? '';
+  const feedNew = !sideOpen && newestOther !== null && newestOther !== feedSeen;
+  const sideExtra = [
+    feedNew ? tr(' (new entries)') : '',
+    sideRemoved.length ? tr(', {count} removed by AI', { count: sideRemoved.length }) : '',
+    hiddenNotices === 1 ? tr(', {count} hidden notice', { count: 1 }) : hiddenNotices ? tr(', {count} hidden notices', { count: hiddenNotices }) : '',
+  ].join('');
+  const sideLabel = sideOpen ? tr('Hide change history{extra}', { extra: sideExtra }) : tr('Show change history{extra}', { extra: sideExtra });
+  const recLabel = rec ? tr('Stop recording') : tr('Record what you expand, collapse and focus');
+  const toolbar = el('span', { class: 'bar' },
+    root ? iconBtn('expand', tr('Expand all'), () => { for (const t of m.task.values()) expanded.add(t.id); render(); }) : null,
+    root ? iconBtn('collapse', tr('Collapse all'), () => { expanded.clear(); expanded.add(root.id); render(); }) : null,
+    // 녹화와 재생(032 39절). 녹화 중에는 빨갛게 보이고, 다시 누르면 끝난다
+    root ? iconBtn(rec ? 'recordStop' : 'record', recLabel, () => (rec ? stopRecording() : startRecording()), { class: rec ? 'icon-btn rec-on' : 'icon-btn', 'data-icon': 'record', 'aria-pressed': rec ? 'true' : 'false', disabled: readOnly && !rec }) : null,
+    root ? iconBtn('play', tr('Playback: recordings and playback sequences'), () => { playOpen = !playOpen; render(); }, { 'aria-expanded': playOpen ? 'true' : 'false', 'aria-controls': 'play' }) : null,
+    c.othersPending.length ? iconBtn('help', tr('What the marks mean'), () => { helpOpen = !helpOpen; render(); }, { 'aria-expanded': helpOpen ? 'true' : 'false' }) : null,
+    iconBtn('history', sideLabel, () => { sideOpen = !sideOpen; render(); }, { 'aria-expanded': sideOpen ? 'true' : 'false', 'aria-controls': 'side' }, sideCount, feedNew));
+  const goalFieldsEditing = root && editor?.key === `goalfields-${root.id}`;
+  const goalShown = goalOpen || goalFieldsEditing;
+  const chips = [
+    openQ.map((q) => btn(tr('Waiting for answer: {text}', { text: q.text }), () => jump(q.id), 'chip ask')),
+    aiQ.map((q) => btn(tr('AI to decide: {text}', { text: q.text }), () => jump(q.id), 'chip ai')),
+    doing.map((t) => btn(tr('In progress: {text}', { text: t.title }), () => jump(t.id), 'chip doing')),
+  ].flat();
+
+  const goalSection = root
+    ? el('section', { 'aria-label': tr('Goal'), 'data-target': root.id, class: markClass(root.id).trim() },
+        el('div', { class: 'head' },
+          el('button', { type: 'button', class: 'toggle', 'aria-expanded': goalShown ? 'true' : 'false', 'aria-label': goalShown ? tr('Hide aim and conditions') : tr('Show aim and conditions'), title: goalShown ? tr('Hide aim and conditions') : tr('Show aim and conditions'), on: { click: () => {
+            goalOpen = !goalShown;
+            if (!goalOpen && goalFieldsEditing) editor = null;
+            render();
+          } } }, goalShown ? '▾' : '▸'),
+          editor?.key === `goal-${root.id}`
+            ? el('div', { class: 'inline' }, input('title', tr('Goal')))
+            : el('h1', { class: 'goal-title', tabindex: readOnly ? null : 0, on: readOnly ? {} : { click: () => startEdit({ key: `goal-${root.id}`, values: { title: root.title }, build: (v) => renameSteps(root, v) }) } }, root.title),
+          beforeToggle(root.id),
+          toolbar),
+        !goalShown ? null : goalFieldsEditing
+          ? el('div', { class: 'form' }, input('aim', tr('The result to achieve'), { rows: 2, label: tr('Aim'), multiline: true }), input('conditions', tr('Conditions to keep'), { rows: 2, label: tr('Conditions'), multiline: true }),
+              el('div', { class: 'actions' }, btn(tr('Save'), saveEditor, 'btn primary'), btn(tr('Cancel'), closeEditor)))
+          : [
+              root.aim ? el('div', { class: 'field' }, el('b', {}, tr('Aim')), el('span', {}, root.aim)) : null,
+              root.conditions ? el('div', { class: 'field' }, el('b', {}, tr('Conditions')), el('span', {}, root.conditions)) : null,
+              !root.aim && !root.conditions ? el('div', { class: 'empty' }, tr('Nothing written yet.')) : null,
+              readOnly ? null : btn(tr('Edit'), () => startEdit({ key: `goalfields-${root.id}`, values: { aim: root.aim, conditions: root.conditions }, build: (v) => {
+                const input = {};
+                for (const k of ['aim', 'conditions']) if ((v[k] ?? '').trim() !== root[k]) input[k] = (v[k] ?? '').trim();
+                return Object.keys(input).length ? [{ op: 'task.update', input: { task: root.id, ...input } }] : [];
+              } }), 'icon', { title: tr('Edit aim and conditions') }),
+            ],
+        beforeView(root.id),
+        // 기다리는 질문이나 하는 중인 가지가 있을 때만 보인다
+        chips.length ? el('div', { class: 'summary' }, chips) : null,
+      )
+    : el('section', { 'aria-label': tr('Goal') },
+        el('div', { class: 'head' }, el('h2', {}, tr('Goal')), toolbar),
+        el('p', { class: 'empty' }, tr('Write the result you want and the conditions that matter, and AI breaks it down into an action plan below. You can also just tell AI.')),
+        readOnly ? null : editor?.key === 'newroot'
+          ? el('div', { class: 'form' }, input('title', tr('The result to achieve'), { label: tr('Goal') }), input('conditions', tr('Conditions to keep'), { rows: 2, label: tr('Conditions'), multiline: true }), saveRow(tr('Create')))
+          : btn(tr('Write the goal'), () => startEdit({ key: 'newroot', values: {}, build: (v) => {
+              const title = (v.title ?? '').trim();
+              if (!title) { toast(tr('Please write the goal'), true); return null; }
+              return [{ op: 'task.add', input: { title, conditions: (v.conditions ?? '').trim() } }];
+            } }), 'btn primary'));
+
+  const treeSection = root
+    ? el('section', { 'aria-label': tr('Task Tree') },
+        helpOpen && c.othersPending.length ? el('p', { class: 'legend' }, tr('Things AI changed that are not settled yet carry a mark. Your next action settles everything you can see now. A dot next to a branch means something changed in its folded part or details; hover over it for an explanation.')) : null,
+        el('ul', {}, taskView(root, [root])))
+    : null;
+
+  // 바뀐 기록. 한 줄 요약(무엇을 몇 개 어떻게 했는지)만 보이고, 누르면 바뀐 것을 하나씩 보여 준다.
+  const feedView = () => {
+    const list = feed.filter((x) => x.changes.length || x.summary);
+    const shown = list.slice(-feedShown).reverse();
+    const headline = (x) => {
+      const counts = new Map();
+      for (const ch of x.changes) {
+        const key = `${ch.type}|${ch.action}`;
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+      }
+      const rank = (key) => { const i = FEED_ORDER.indexOf(key.split('|')[0]); return i < 0 ? FEED_ORDER.length : i; };
+      const parts = [...counts].sort((a, b) => rank(a[0]) - rank(b[0])).map(([key, num]) => {
+        const [type, action] = key.split('|');
+        const kind = num === 1 ? FEED_KIND[type] ?? type : FEED_KINDS[type] ?? `${type}s`;
+        return tr('{count} {kind} {verb}', { count: num, kind, verb: FEED_VERB[action] ?? action });
+      });
+      return parts.length ? parts.join(', ') : x.summary;
+    };
+    const changeLine = (ch) => {
+      const text = String(describeContent(ch.after ?? ch.before)).replace(/\s+/g, ' ');
+      return el('li', {}, el('span', { class: 'kind-tag' }, `${FEED_KIND[ch.type] ?? ch.type} ${FEED_VERB[ch.action] ?? ch.action}`), ' ', [...text].length > 80 ? `${[...text].slice(0, 80).join('')}...` : text);
+    };
+    return el('section', { 'aria-label': tr('Change history') }, el('h2', {}, tr('Change history')),
+      list.length === 0 ? el('p', { class: 'empty' }, tr('Nothing yet.')) : null,
+      list.length === 0 ? null : el('ul', { class: 'feed' }, shown.map((x) => {
+        const open = openFeed.has(x.revision);
+        const detail = open && x.changes.length
+          ? el('ul', { class: 'feed-detail' }, x.changes.slice(0, FEED_DETAIL_MAX).map(changeLine),
+              x.changes.length > FEED_DETAIL_MAX ? el('li', { class: 'legend' }, tr('Read the other {count} with read_history.', { count: x.changes.length - FEED_DETAIL_MAX })) : null)
+          : null;
+        const toggle = () => { if (open) openFeed.delete(x.revision); else openFeed.add(x.revision); render(); };
+        return el('li', { class: `feed-item${open ? ' open' : ''}` },
+          el('button', { type: 'button', class: 'feed-head', 'aria-expanded': open ? 'true' : 'false', on: { click: toggle } },
+            el('span', { class: 'who' }, el('b', {}, x.revision), ' ', x.mine ? tr('by you') : tr('by AI'), x.inCommon ? null : el('span', { class: 'pending-chip' }, tr('Not settled'))),
+            el('span', { class: 'headline' }, headline(x))),
+          detail);
+      })),
+      list.length > feedShown || feedFrom
+        ? btn(list.length > feedShown ? tr('Show {count} older', { count: Math.min(FEED_PAGE, list.length - feedShown) }) : tr('Show older'), () => {
+            feedShown += FEED_PAGE;
+            // 읽어 둔 것보다 더 보려면 더 앞에서부터 다시 읽는다
+            if (list.length < feedShown && feedFrom) refresh();
+            else render();
+          }, 'btn')
+        : null);
+  };
+
+  const shownTargets = new Set([...m.task.keys(), ...m.question.keys()]);
+  const restConflicts = c.conflicts.filter((x) => !shownTargets.has(x.record));
+  // 오른쪽 칸은 숨긴 채 시작한다. 사람이 손대야 하는 부딪힌 것은 칸이 아니라 트리 위에 나온다.
+  // 재생 칸과 바뀐 기록 칸은 각각 위쪽 아이콘으로 열고, 열린 것이 함께 오른쪽 칸에 들어간다
+  const playSection = playOpen && root ? el('section', { id: 'play', 'aria-label': tr('Playback') }, el('h2', {}, tr('Playback')), playView(m, readOnly)) : null;
+  const side = sideOpen || playSection ? el('div', { id: 'side' },
+    playSection,
+    !sideOpen ? null : [
+      sideRemoved.length
+        ? el('section', { 'aria-label': tr('Removed by AI') }, el('h2', {}, tr('Removed by AI')),
+            el('ul', {}, sideRemoved.map((x) => el('li', { class: 'item' }, describeContent(x.before), el('span', { class: 'tag remove' }, ACTION.remove)))))
+        : null,
+      // 사람이 숨긴 알림은 이 칸에서 다시 보고, [보이기] 로 트리 위에 되돌린다
+      hiddenNotices ? el('section', { 'aria-label': tr('Hidden notices') },
+        el('div', { class: 'head' }, el('h2', {}, tr('Hidden notices')), btn(tr('Show above the tree'), () => { noticesHidden = false; render(); }, 'icon')),
+        c.notices.map((x) => el('div', { class: 'item' }, x.message ?? x.kind))) : null,
+      feedView(),
+    ],
+  ) : null;
+
+  const noticeSection = c.notices.length && !noticesHidden
+    ? el('section', { 'aria-label': tr('Notices') },
+        el('div', { class: 'head' }, el('h2', {}, tr('Notices')),
+          btn(tr('Hide'), () => { noticesHidden = true; render(); }, 'icon', { title: tr('Hide notices. A count stays on the change history icon, and you can see them again in that panel') })),
+        c.notices.map((x) => el('div', { class: 'item' }, x.message ?? x.kind)))
+    : null;
+
+  // 한눈에 보아야 하는 것(읽기만 하는 화면인지, 부딪힘, 알림)은 숨긴 칸이 아니라 트리 위에 둔다
+  const main = el('div', { id: 'main' },
+    // 커서가 AI 에게 있으면 호스트 위쪽에 "AI 가 고치는 중" 띠가 이미 있으므로 짧게만 적는다
+    notEditing ? el('div', { class: 'readonly' }, tr('This is not the screen being edited, so it is read-only. To edit, switch to this screen from the bar at the top.'))
+      : readOnly ? el('div', { class: 'readonly' }, tr('Read-only for now.')) : null,
+    restConflicts.length ? el('section', { 'aria-label': tr('Conflicts') }, el('h2', {}, tr('Conflicts')), restConflicts.map(conflictCard)) : null,
+    noticeSection, goalSection, recBarView(), quickEl, treeSection, recPreviewView(m));
+  stage.className = side ? (playSection ? 'with-side with-play' : 'with-side') : '';
+  if (side) stage.replaceChildren(main, side); else stage.replaceChildren(main);
+
+  const back = field ? stage.querySelector(`[data-field="${CSS.escape(field)}"]`) : stage.querySelector('[data-field]');
+  if (back && editor) {
+    back.focus({ preventScroll: true });
+    if (sel && 'setSelectionRange' in back) back.setSelectionRange(sel[0], sel[1]);
+  }
+  if (quickFocus && !quickEl.hidden) {
+    quickSaid.focus({ preventScroll: true });
+    quickSaid.setSelectionRange(quickFocus[0], quickFocus[1]);
+  }
+  updateQuick(false);
+  if (drawPending) {
+    drawPending = false;
+    parent.postMessage({ aic: 1, event: 'rendered', token: c.renderToken }, '*');
+  }
+  // 고른 것은 그렸다고 알린 뒤에 알린다. 호스트는 그렸다고 들은 기준의 것만 받는다(먼저 보내면 거절되고 pickKey 가 이미 바뀌어 다시 보내지 않는다)
+  syncPick();
+}
+
+function renameSteps(t, v) {
+  const title = (v.title ?? '').trim();
+  if (!title || title === t.title) return [];
+  return [{ op: 'task.update', input: { task: t.id, title } }];
+}
+function startRename(t) {
+  startEdit({ key: `rename-${t.id}`, values: { title: t.title }, build: (v) => renameSteps(t, v) });
+}
+function buildQuestion(t, v) {
+  const text = (v.text ?? '').trim();
+  if (!text) { toast(tr('Please write the question'), true); return null; }
+  const options = (v.options ?? '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean).map((title) => ({ title }));
+  return [{ op: 'question.add', input: { task: t.id, text, why: (v.why ?? '').trim(), impact: (v.impact ?? '').trim(), options } }];
+}
+
+function clearDrop() {
+  for (const x of stage.querySelectorAll('.drop-before, .drop-after, .drop-in')) x.classList.remove('drop-before', 'drop-after', 'drop-in');
+}
+function endDrag() {
+  dragging = null;
+  clearDrop();
+  for (const x of stage.querySelectorAll('.dragging')) x.classList.remove('dragging');
+  if (renderWanted) render(); else updateQuick();
+}
+
+// --- 녹화와 재생 순서(032 39절) ---
+// 사람이 녹화를 켜고 가지를 펼치고 접고 초점 아이콘을 누르면 화면이 시각과 함께 적어 record 로 둔다. AI 가 그것을 읽어 다듬은 재생 순서를 쓴다.
+// 그림은 src/picture.js 의 들여 쓴 윤곽이고, 움직이는 SVG 는 공통 모듈의 animatedSvg 가 만든다. 논리(renderOutput)와 같은 글과 같은 가지 목록을
+// 쓰므로 미리보기가 저장할 파일과 같다. 좌표는 목표의 왼쪽 위가 (0, 0) 이다. 접힌 가지는 아래 가지가 있고 펼치지 않은 가지다.
+
+/** 그림에 넣을 가지. 논리의 pictureTasks 와 같은 목록이다(형제의 차례대로, asks 는 그 가지에서 답을 기다리는 질문의 수). */
+function pictureTasksOf(m) {
+  const b = concept.withOthers ?? concept.body;
+  return b.tasks.map((t) => ({ id: t.id, parent: t.parent, title: t.title, status: t.status, asks: (m.questions.get(t.id) ?? []).filter(isOpenQ).length }));
+}
+const playData = () => {
+  const b = concept ? concept.withOthers ?? concept.body : {};
+  return { sequence: b.sequences ?? [], recording: b.recordings ?? [] };
+};
+const playItem = (p) => (p ? playData()[p.kind]?.find((x) => x.id === p.id) ?? null : null);
+const playName = (kind, it) => (kind === 'recording' ? tr('Recording ({id}) {name}', { id: it.id, name: it.name }) : tr('Playback sequence ({id}) {name}', { id: it.id, name: it.name }));
+/** 그림의 world 와 draw. 재생 순서면 그 크기로, 아니면 기본 크기(1280x720)로 만든다. */
+const playParts = (m, it) => taskPictureParts(pictureTasksOf(m), it ? { width: it.width, height: it.height } : undefined);
+/** 아래 가지가 있는 가지(foldable)와 그 가운데 펼치지 않은 것(folded, 위에서 아래로 읽는 차례). */
+function foldState(m) {
+  const list = [];
+  const seen = new Set();
+  const walk = (id) => {
+    if (seen.has(id)) return;
+    seen.add(id);
+    const kids = m.kids.get(id) ?? [];
+    if (kids.length) list.push(id);
+    for (const k of kids) walk(k.id);
+  };
+  if (m.root) walk(m.root);
+  return { foldable: new Set(list), folded: list.filter((id) => !expanded.has(id)) };
+}
+/** 가지 하나와 그 아래 보이는 것을 덮는 네모(공통 모듈이 가지 대상으로 보는 곳과 같다). id 가 null 이면 보이는 것 전체다. 지금 접힌 상태로 잰다. */
+function shownBox(m, id) {
+  const { world } = playParts(m);
+  const L = world.layout(foldState(m).folded.slice().sort());
+  const under = (x) => {
+    for (let p = x, n = 0; p !== null && n < 1000; p = world.parentOf(p), n += 1) if (p === id) return true;
+    return false;
+  };
+  const list = Object.keys(L.boxes).filter((x) => id === null || under(x)).map((x) => L.boxes[x]);
+  if (!list.length) return null;
+  const x1 = Math.min(...list.map((b) => b.x));
+  const y1 = Math.min(...list.map((b) => b.y));
+  const x2 = Math.max(...list.map((b) => b.x + b.w));
+  const y2 = Math.max(...list.map((b) => b.y + b.h));
+  return { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
+}
+const recAt = () => Math.max(0, clock() - rec.t0);
+/**
+ * 그릴 때마다 접힌 가지를 지난번과 견주어 펴기와 접기를 적는다. 줄의 ▸ 와 ▾, 모두 펼치기, 모두 접기, 위쪽 칩으로 옮겨 가기가 모두 여기로 온다.
+ * 아래 가지가 새로 생기거나 없어진 가지는 사람이 한 일이 아니라 적지 않는다.
+ */
+function noteFolds(m) {
+  if (!rec) return;
+  const now = foldState(m);
+  const at = recAt();
+  const was = new Set(rec.folded);
+  const is = new Set(now.folded);
+  for (const id of now.foldable) {
+    if (!rec.foldable.has(id)) continue;
+    if (was.has(id) && !is.has(id)) rec.recorder.unfold(at, id);
+    else if (!was.has(id) && is.has(id)) rec.recorder.fold(at, id);
+  }
+  rec.folded = now.folded;
+  rec.foldable = now.foldable;
+}
+/** 녹화하는 화면을 그 가지와 아래 보이는 것으로(id), 또는 보이는 것 전체로(null) 옮겨 적는다. */
+function focusRecording(id) {
+  if (!rec || !concept) return;
+  const box = shownBox(model(), id);
+  if (!box) return;
+  rec.recorder.view(recAt(), box);
+  rec.view = { box };
+  rec.focus = id;
+  render();
+  if (id !== null) stage.querySelector(`[data-node="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+function startRecording() {
+  if (rec || !concept || lastReadOnly) return;
+  const m = model();
+  if (!m.root) return;
+  closePlayer();
+  const st = foldState(m);
+  rec = { recorder: createRecording({ folded: st.folded, view: 'all' }), t0: clock(), folded: st.folded, foldable: st.foldable, view: 'all', focus: null };
+  render();
+}
+async function stopRecording() {
+  if (!rec) return null;
+  const done = rec.recorder.done();
+  rec = null;
+  if (done.events.length === 0) {
+    toast(tr('Nothing was recorded. Expand, collapse or focus branches while recording.'), true);
+    render();
+    return null;
+  }
+  const res = await send([{ op: 'recording.add', as: '$rec', input: { start: done.start, events: done.events } }]);
+  const id = res?.ids?.$rec;
+  if (id) {
+    // 끝낸 녹화를 고른 것으로 둔다. 위쪽의 말 칸에 그대로 "부드럽게 다듬어 줘" 를 적어 보낼 수 있다
+    picked.clear();
+    pickedPlay = { kind: 'recording', id };
+    toast(tr('Saved recording {id}. Tell the AI how it should play, or play it as it is.', { id }));
+  }
+  render();
+  if (id && !quickEl.hidden) quickSaid.focus({ preventScroll: true });
+  return res;
+}
+/** 녹화하는 동안 트리 위에 붙어 남는 띠. 보이는 것 전체로 옮기기와 끝내기가 있다. */
+function recBarView() {
+  if (!rec) return null;
+  return el('div', { id: 'recBar', role: 'status' },
+    el('span', { class: 'rec-dot', 'aria-hidden': 'true' }),
+    el('span', { class: 'rec-text' }, tr('Recording. Expand and collapse branches, and press the focus icon on a branch to show it closer. Press the record button again to stop.')),
+    iconBtn('whole', tr('Show the whole outline'), () => focusRecording(null)),
+    btn(tr('Stop'), () => stopRecording(), 'btn primary', { title: tr('Stop recording') }));
+}
+/** 녹화하는 동안 오른쪽 아래에 보이는 지금 화면(멈춘 그림). 접힌 상태와 마지막으로 적은 보는 곳으로 그린다. 같은 그림이면 같은 img 를 다시 쓴다. */
+let recFrame = { svg: '', img: null };
+function recPreviewView(m) {
+  if (!rec) return null;
+  let pic = null;
+  if (recPreviewOpen) {
+    const parts = playParts(m);
+    const made = animatedSvg({ start: { folded: rec.folded, view: rec.view }, steps: [] }, parts.world, parts.draw);
+    if (!made.ok) pic = el('p', { class: 'hint' }, made.error);
+    else {
+      if (recFrame.svg !== made.svg) recFrame = { svg: made.svg, img: el('img', { alt: tr('Frame being recorded'), src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(made.svg)}` }) };
+      pic = recFrame.img;
+    }
+  }
+  return el('div', { id: 'recPreview' },
+    el('button', { type: 'button', class: 'rec-preview-head', 'aria-expanded': recPreviewOpen ? 'true' : 'false', on: { click: () => { recPreviewOpen = !recPreviewOpen; render(); } } }, `${recPreviewOpen ? '▾' : '▸'} ${tr('Frame being recorded')}`),
+    pic);
+}
+
+function selectPlay(kind, id) {
+  const same = pickedPlay && pickedPlay.kind === kind && pickedPlay.id === id;
+  picked.clear();
+  pickedPlay = same ? null : { kind, id };
+  render();
+}
+const nAction = (n) => (n === 1 ? tr('{n} action', { n }) : tr('{n} actions', { n }));
+const nStep = (n) => (n === 1 ? tr('{n} step', { n }) : tr('{n} steps', { n }));
+function playMeta(m, kind, it) {
+  if (kind === 'recording') {
+    const ev = it.recording.events;
+    return `${nAction(ev.length)}, ${tr('{s} s', { s: Math.round((ev.length ? ev[ev.length - 1].at : 0) / 100) / 10 })}`;
+  }
+  const tl = sequenceTimeline(it.play, playParts(m, it).world);
+  return [nStep(it.play.steps.length), tl.ok ? tr('{s} s', { s: tl.seconds }) : null, it.play.loop ? tr('repeats') : tr('plays once')].filter(Boolean).join(', ');
+}
+
+// 미리보기는 render() 가 다시 그리는 곳 밖에 둔다. 다시 그릴 때마다 그림이 처음부터 돌지 않게 한다
+const playerEl = el('div', { id: 'player', role: 'dialog' });
+playerEl.hidden = true;
+document.body.append(playerEl);
+/** 미리보기. 녹화는 기계적으로 바꾼 재생 순서로 보인다. 저장할 파일과 같은 글을 그림으로 넣는다. */
+function openPlayer(kind, id) {
+  const it = playItem({ kind, id });
+  if (!it || !concept) return;
+  const seq = kind === 'recording' ? sequenceFromRecording(it.recording) : { ok: true, sequence: it.play };
+  const parts = playParts(model(), kind === 'sequence' ? it : null);
+  const made = seq.ok ? animatedSvg(seq.sequence, parts.world, parts.draw) : seq;
+  if (!made.ok) { toast(`${tr('Could not make the moving picture')}: ${made.error}`, true); return; }
+  playRuns += 1;
+  playing = { kind, id, title: playName(kind, it), svg: made.svg, seconds: made.seconds, skipped: made.skipped.filter((k) => k.step !== 'start').length };
+  drawPlayer();
+}
+function closePlayer() {
+  if (!playing) return;
+  playing = null;
+  drawPlayer();
+}
+function drawPlayer() {
+  playerEl.hidden = !playing;
+  if (!playing) { playerEl.replaceChildren(); return; }
+  playerEl.setAttribute('aria-label', playing.title);
+  const skipped = playing.skipped === 1 ? tr('{n} step is skipped because its branch is gone.', { n: 1 })
+    : playing.skipped ? tr('{n} steps are skipped because their branches are gone.', { n: playing.skipped }) : null;
+  playerEl.replaceChildren(
+    el('div', { class: 'player-bar' },
+      el('span', { class: 'player-title' }, playing.title),
+      btn(tr('Play again'), () => { playRuns += 1; drawPlayer(); }),
+      btn(tr('Close'), closePlayer)),
+    // 같은 주소의 그림은 브라우저가 움직임을 처음부터 다시 돌리지 않는다. 주소에 번호를 넣어 새 그림으로 읽게 한다
+    el('div', { class: 'player-pic' }, el('img', { alt: playing.title, src: `data:image/svg+xml;run=${playRuns};charset=utf-8,${encodeURIComponent(playing.svg)}` })),
+    el('p', { class: 'hint' }, [tr('{s} s', { s: playing.seconds }), playing.kind === 'recording' ? tr('This is the recording as it is. The AI can make it smoother.') : null, skipped].filter(Boolean).join(' ')));
+}
+async function makeSequence(recordingId) {
+  const res = await send([{ op: 'sequence.add', as: '$sq', input: { recording: recordingId } }]);
+  const id = res?.ids?.$sq;
+  if (id) { pickedPlay = { kind: 'sequence', id }; playOpen = true; render(); }
+  return res;
+}
+/** 녹화를 고르고 위쪽의 말 칸을 연다. 사람이 "부드럽게 다듬어 줘" 처럼 적어 보낸다. */
+function askRefine(recordingId) {
+  picked.clear();
+  pickedPlay = { kind: 'recording', id: recordingId };
+  render();
+  if (!quickEl.hidden) quickSaid.focus({ preventScroll: true });
+}
+const removePlay = (kind, id) => send([{ op: `${kind}.remove`, input: { [kind]: id } }]);
+/** 저장 요청에 보기 조건(view)을 받는 호스트인가. 옛 호스트는 view 를 말없이 버리고 전체를 저장하므로 그때는 버튼을 숨긴다. */
+const canSaveView = () => caps.outputView === true && Array.isArray(caps.output) && caps.output.includes('svg');
+function setTransparentBg(on) {
+  transparentBg = on;
+  try { localStorage.setItem(TRANSPARENT_KEY, on ? '1' : '0'); } catch { /* 기억하지 못하면 화면을 연 동안만 쓴다 */ }
+}
+/** 저장 버튼 옆의 "투명 배경" 칸. 켜면 저장하는 SVG 에 바탕을 칠하지 않는다(view 의 transparent). 꺼 두면 지금처럼 흰 바탕이다. */
+const transparentBox = () => el('label', { class: 'check' },
+  el('input', { type: 'checkbox', checked: transparentBg, on: { change: (ev) => setTransparentBg(ev.target.checked === true) } }),
+  tr('Transparent background'));
+/** 재생 순서 하나의 움직이는 SVG 를 저장한다. 파일은 미리보기와 같은 글이다(투명 배경을 고르면 바탕만 빠진다). */
+async function saveSequence(id) {
+  if (!concept || !canSaveView()) return;
+  try {
+    const view = transparentBg ? { sequence: id, transparent: true } : { sequence: id };
+    const res = await call('saveOutput', { base: concept.base, format: 'svg', view });
+    if (!res?.ok) {
+      toast(res?.summary ?? res?.error ?? tr('Could not save'), true);
+      await refresh();
+      return;
+    }
+    toast(tr('Saved {file}. It plays by itself where you put it, for example in a slide', { file: res.fileName ?? 'SVG' }));
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+function stepText(m, st) {
+  const name = (id) => m.task.get(id)?.title ?? id;
+  let text;
+  if (st.do === 'wait') return tr('Wait');
+  if (st.do === 'unfold') text = tr('Expand {name}', { name: name(st.node) });
+  else if (st.do === 'fold') text = tr('Collapse {name}', { name: name(st.node) });
+  else if (st.target === 'all') text = tr('Show everything');
+  else if (st.target.box) text = tr('Show a fixed area');
+  else text = st.target.with === 'node' ? tr('Show {name}', { name: name(st.target.node) }) : tr('Show {name} and below', { name: name(st.target.node) });
+  return st.together ? `${text} ${tr('(with the step before)')}` : text;
+}
+/** 고른 재생 순서의 단계 목록. 차례 바꾸기, 지우기, 길이 고치기, 한 번 재생과 되풀이 고르기를 sequence.update 로 보낸다. */
+function stepList(m, it, readOnly) {
+  const tl = sequenceTimeline(it.play, playParts(m, it).world);
+  const steps = it.play.steps;
+  const change = (next) => send([{ op: 'sequence.update', input: { sequence: it.id, steps: next } }]);
+  const move = (i, d) => {
+    const next = steps.slice();
+    const [x] = next.splice(i, 1);
+    next.splice(i + d, 0, x);
+    return change(next);
+  };
+  const setSeconds = (i, raw) => {
+    const v = Number(raw);
+    if (raw === '' || !Number.isFinite(v)) { render(); return null; }
+    const seconds = Math.round(Math.min(60, Math.max(0.05, v)) * 100) / 100;
+    return seconds === steps[i].seconds ? null : change(steps.map((st, k) => (k === i ? { ...st, seconds } : st)));
+  };
+  const folded = it.play.start.folded.length;
+  return el('div', { class: 'steps' },
+    el('p', { class: 'hint' }, folded === 1 ? tr('Starts with {n} branch collapsed', { n: 1 }) : folded ? tr('Starts with {n} branches collapsed', { n: folded }) : tr('Starts with everything expanded')),
+    steps.map((st, i) => {
+      const skipped = tl.ok && tl.steps[i]?.skipped;
+      return el('div', { class: `step${skipped ? ' skipped' : ''}`, 'data-step': String(i) },
+        el('span', { class: 'step-text' }, `${i + 1}. ${stepText(m, st)}${skipped ? ` ${tr('(skipped: the branch is gone)')}` : ''}`),
+        readOnly
+          ? el('span', { class: 'hint' }, tr('{s} s', { s: st.seconds }))
+          : el('input', { type: 'number', class: 'step-sec', min: '0.05', max: '60', step: '0.1', value: String(st.seconds), 'aria-label': tr('Seconds for step {n}', { n: i + 1 }), on: { change: (ev) => setSeconds(i, ev.target.value) } }),
+        readOnly ? null : [
+          iconBtn('up', tr('Move step {n} up', { n: i + 1 }), () => move(i, -1), i === 0 ? { disabled: true } : {}),
+          iconBtn('down', tr('Move step {n} down', { n: i + 1 }), () => move(i, 1), i === steps.length - 1 ? { disabled: true } : {}),
+          iconBtn('remove', tr('Remove step {n}', { n: i + 1 }), () => change(steps.filter((_, k) => k !== i))),
+        ]);
+    }),
+    readOnly ? null : el('div', { class: 'actions' },
+      btn(it.play.loop ? tr('Repeats. Click to play once') : tr('Plays once. Click to repeat'), () => send([{ op: 'sequence.update', input: { sequence: it.id, loop: !it.play.loop } }]))));
+}
+/** 재생 칸: 재생 순서와 녹화의 목록. 고른 것의 도구와 (재생 순서면) 단계 목록이 그 줄 안에 펼쳐진다. */
+function playView(m, readOnly) {
+  const { sequence, recording } = playData();
+  if (!sequence.length && !recording.length) {
+    return el('p', { class: 'empty' }, tr('Nothing recorded yet. The record button at the top records what you expand, collapse and focus, and the AI turns it into a picture that plays by itself.'));
+  }
+  const row = (kind, it) => {
+    const on = Boolean(pickedPlay) && pickedPlay.kind === kind && pickedPlay.id === it.id;
+    const renaming = editor?.key === `playname-${it.id}`;
+    const tools = !on ? null : kind === 'sequence'
+      ? [
+          el('div', { class: 'actions' },
+            btn(tr('Play'), () => openPlayer(kind, it.id), 'btn primary'),
+            canSaveView() ? [btn(tr('Save animated SVG'), () => saveSequence(it.id)), transparentBox()] : null,
+            readOnly ? null : btn(tr('Rename'), () => startEdit({ key: `playname-${it.id}`, values: { name: it.name }, build: (v) => {
+              const name = (v.name ?? '').trim();
+              return name && name !== it.name ? [{ op: 'sequence.update', input: { sequence: it.id, name } }] : [];
+            } }), 'icon'),
+            readOnly ? null : deleteButton(`play-${it.id}`, tr('playback sequence'), () => removePlay(kind, it.id))),
+          renaming ? el('div', { class: 'form' }, input('name', tr('Name of the playback sequence')), saveRow()) : null,
+          stepList(m, it, readOnly),
+        ]
+      : el('div', { class: 'actions' },
+          btn(tr('Play'), () => openPlayer(kind, it.id), 'btn primary'),
+          readOnly ? null : btn(tr('Turn into a sequence as is'), () => makeSequence(it.id)),
+          canShare() ? btn(tr('Ask AI to refine'), () => askRefine(it.id)) : null,
+          readOnly ? null : deleteButton(`play-${it.id}`, tr('recording'), () => removePlay(kind, it.id)));
+    return el('div', { class: `play-row${on ? ' on' : ''}`, 'data-play': it.id },
+      el('button', { type: 'button', class: 'play-name', 'aria-pressed': on ? 'true' : 'false', on: { click: () => selectPlay(kind, it.id) } }, playName(kind, it)),
+      el('div', { class: 'hint' }, playMeta(m, kind, it)),
+      tools);
+  };
+  return [sequence.map((it) => row('sequence', it)), recording.map((it) => row('recording', it))];
+}
+
+// --- 고르기와 AI 에게 말하기(032 30절, rawdev 2026-11-25) ---
+// 가지 줄이나 질문 카드의 빈 곳을 누르면 고른다. Ctrl, Shift, Cmd 를 누른 채 누르면 더하거나 뺀다. 고른 것이 있으면
+// 화면 아래에 말 칸이 뜨고, 글을 적어 Enter 나 Send 를 누르면 고른 것과 글이 AI 에게 간다(shareSelection)
+const canPick = () => Boolean(caps.conceptSelection || caps.conceptPick) && canEdit && !lastReadOnly;
+const canShare = () => Boolean(caps.conceptSelection) && canEdit && !lastReadOnly;
+function pickFrom(ev, id) {
+  if (!canPick() || ev.target.closest('button, select, input, textarea, a, label, .title, .menu, [role="button"], [data-field]')) return;
+  if (String(window.getSelection?.() ?? '') !== '') return;  // 글을 끌어 고른 것이면 가지를 고르지 않는다
+  // 가지나 질문을 고르면 고른 녹화나 재생 순서는 푼다(마인드맵과 같다)
+  pickedPlay = null;
+  if (ev.ctrlKey || ev.metaKey || ev.shiftKey) {
+    if (picked.has(id)) picked.delete(id); else picked.add(id);
+  } else if (picked.size === 1 && picked.has(id)) picked.clear();
+  else { picked.clear(); picked.add(id); }
+  // 말 칸이 트리 위에 나타나거나 사라지면 트리가 밀린다. 누른 줄이 같은 곳에 남게 그만큼 화면을 움직인다
+  const where = `.task[data-task="${CSS.escape(id)}"], .question[data-question="${CSS.escape(id)}"]`;
+  const before = stage.querySelector(where)?.getBoundingClientRect().top;
+  render();
+  const after = stage.querySelector(where)?.getBoundingClientRect().top;
+  if (typeof before === 'number' && typeof after === 'number' && after !== before) window.scrollBy?.(0, after - before);
+}
+function clearPicked() {
+  if (!picked.size && !pickedPlay) return;
+  picked.clear();
+  pickedPlay = null;
+  render();
+}
+function selectionPayload() {
+  const m = model();
+  const tasks = [...picked].filter((id) => m.task.has(id));
+  const questions = [...picked].filter((id) => m.question.has(id));
+  const labels = {};
+  for (const id of tasks) labels[id] = m.task.get(id).title.slice(0, 200);
+  for (const id of questions) labels[id] = m.question.get(id).text.slice(0, 200);
+  // 고른 녹화나 재생 순서도 함께 보낸다. 녹화를 끝내면 그 녹화가 고른 것이 된다(032 39절)
+  const item = playItem(pickedPlay);
+  if (item) labels[item.id] = item.name.slice(0, 200);
+  const play = item ? (pickedPlay.kind === 'recording' ? { recordings: [item.id] } : { sequences: [item.id] }) : {};
+  return { format: SELECTION_FORMAT, rev: concept.base, tasks, questions, labels, ...play };
+}
+const payloadRecords = (p) => [...p.tasks, ...p.questions, ...(p.recordings ?? []), ...(p.sequences ?? [])];
+const quickEl = document.getElementById('quickTalk');
+const quickSaid = document.getElementById('quickSaid');
+const quickWhat = document.getElementById('quickWhat');
+// sync 가 false 이면 고른 것을 호스트에 알리지 않는다. render() 는 그렸다고 알린 뒤에 따로 알린다
+function updateQuick(sync = true) {
+  const item = playItem(pickedPlay);
+  const count = picked.size + (item ? 1 : 0);
+  // 녹화하는 동안에는 위쪽 띠가 그 자리를 쓴다
+  const show = count > 0 && canShare() && !dragging && !rec;
+  quickEl.hidden = !show;
+  if (show) {
+    const m = model();
+    const one = count === 1 && !item ? [...picked][0] : null;
+    quickWhat.textContent = count > 1 ? tr('{count} selected', { count }) : item ? playName(pickedPlay.kind, item) : (m.task.get(one)?.title ?? m.question.get(one)?.text ?? one);
+    quickWhat.title = count > 1 ? tr('{count} items selected', { count }) : tr('Selected: {name}', { name: quickWhat.textContent });
+  }
+  if (sync) syncPick();
+}
+async function shareSelection() {
+  if (!canShare() || sharing || (!picked.size && !pickedPlay)) return;
+  const said = quickSaid.value.trim();
+  const p = selectionPayload();
+  if (!payloadRecords(p).length) return;
+  sharing = true;
+  try {
+    const res = await call('shareSelection', { base: p.rev, role: 'change', said, payload: p, records: payloadRecords(p) });
+    if (!res?.ok) { toast(res?.summary ?? res?.error ?? tr('Could not send the selection'), true); return; }
+    if (quickSaid.value.trim() === said) quickSaid.value = '';
+    toast(tr('Sent selection {id} to the AI', { id: res.selection }));
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    sharing = false;
+  }
+}
+// 고르기만 하고 보내지 않은 것도 AI 가 read_selection 으로 읽게 호스트에 알린다. 고른 것이나 기준이 바뀔 때만 보내고
+// 답은 기다리지 않는다. 보낸 선택이 성공하면 코어가 지우므로 그때는 따로 지우지 않는다
+let pickKey = '';
+function syncPick() {
+  if (!caps.conceptPick || !canEdit || lastReadOnly || !concept) return;
+  const p = picked.size || playItem(pickedPlay) ? selectionPayload() : null;
+  const key = p ? JSON.stringify(p) : '';
+  if (key === pickKey) return;
+  pickKey = key;
+  call('setPick', p ? { base: p.rev, payload: p, records: payloadRecords(p) } : null).catch(() => {});
+}
+quickSaid.addEventListener('compositionstart', () => { composing = true; });
+quickSaid.addEventListener('compositionend', () => { composing = false; if (renderWanted) render(); });
+quickSaid.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); shareSelection(); }
+  else if (ev.key === 'Escape') quickSaid.blur();
+});
+document.getElementById('quickSend').addEventListener('click', shareSelection);
+document.getElementById('quickClear').addEventListener('click', clearPicked);
+// 트리 바깥의 빈 곳을 누르거나 Esc 를 누르면 고른 것을 푼다
+// 재생 칸과 녹화 띠, 녹화하는 화면의 그림 안을 누른 것은 고른 것을 풀지 않는다
+stage.addEventListener('click', (ev) => {
+  if ((!picked.size && !pickedPlay) || ev.target.closest('.task, .question, .detail, .conflict, #quickTalk, #play, #recBar, #recPreview, button, select, input, textarea, a, label, .menu')) return;
+  clearPicked();
+});
+// 미리보기는 그 안의 버튼에 초점이 있어도 Esc 로 닫는다. 고른 것은 그대로 둔다
+document.addEventListener('keydown', (ev) => {
+  if (ev.key !== 'Escape' || !playing) return;
+  ev.stopImmediatePropagation?.();
+  closePlayer();
+});
+document.addEventListener('keydown', (ev) => {
+  if (ev.key !== 'Escape' || menuFor !== null || editor || (!picked.size && !pickedPlay) || ev.target.closest?.('input, textarea, select, #quickTalk')) return;
+  clearPicked();
+});
+
+// 칸 밖을 누르면 한 줄 칸(이름)은 저장하고, 여러 칸 양식은 그대로 둔다
+document.addEventListener('focusout', (ev) => {
+  const f = ev.target?.dataset?.field;
+  if (!f || !editor || !/^(rename|goal)-/.test(editor.key)) return;
+  const e = editor;
+  setTimeout(() => {
+    if (editor === e && !document.activeElement?.dataset?.field) saveEditor();
+  }, 150);
+});
+
+// ⋯ 메뉴는 메뉴 밖을 누르거나 Esc 를 누르면 닫힌다
+document.addEventListener('click', (ev) => {
+  if (menuFor === null || ev.target?.closest?.('.menu, .more')) return;
+  menuFor = null;
+  render();
+});
+document.addEventListener('keydown', (ev) => {
+  if (ev.key !== 'Escape' || menuFor === null) return;
+  // 닫은 뒤에는 메뉴를 연 ⋯ 버튼으로 초점을 돌려준다. 다시 그리면 그 버튼이 새로 생기므로 찾아서 준다
+  const t = menuFor;
+  menuFor = null;
+  render();
+  stage.querySelector(`[data-task="${CSS.escape(t)}"] .more`)?.focus();
+});
+
+/** index.html 에 적힌 고정 글을 지금 언어로 바꾸고 문서의 lang 을 맞춘다. 영어는 적힌 그대로다. */
+function applyLanguage() {
+  if (document.documentElement) document.documentElement.lang = LANG;
+  if (LANG === 'en') return;
+  document.title = tr('Task Tree');
+  quickSaid.setAttribute('aria-label', tr('What to tell the AI about the selection'));
+  quickSaid.setAttribute('placeholder', tr('Tell the AI about the selection'));
+  const sendBtn = document.getElementById('quickSend');
+  sendBtn.textContent = tr('Send');
+  sendBtn.setAttribute('title', tr('Send the selection and your words to the AI'));
+  const clearBtn = document.getElementById('quickClear');
+  clearBtn.setAttribute('title', tr('Clear the selection'));
+  clearBtn.setAttribute('aria-label', tr('Clear the selection'));
+}
+
+parent.postMessage({ aic: 1, event: 'ready', rendered: true }, '*');
+call('capabilities', {}).then((cap) => {
+  if (!cap || typeof cap !== 'object') return;
+  caps = cap;
+  // 언어는 capabilities 에 함께 온다. 보통 첫 읽기보다 먼저 오지만, 이미 영어로 그렸으면 한 번 다시 그린다
+  const lang = cap.language === 'ko' ? 'ko' : 'en';
+  const langChanged = lang !== LANG;
+  if (langChanged) {
+    LANG = lang;
+    applyLanguage();
+  }
+  // 고를 수 있는지는 누를 때 본다. 처음 그릴 때는 고른 것이 없으므로 다시 그리지 않아도 된다
+  if (cap.edit === false) canEdit = false;
+  if (concept && (langChanged || cap.edit === false)) render();
+}, () => {});
+</script>
+</body>
+</html>

@@ -1,0 +1,127 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aic.invalid/aic-link/0.1/common",
+  "title": "aic-link/0.1 common definitions",
+  "description": "Definitions shared by the four tools. The tool schemas point to them with common#/$defs/... The $id address is only a name, not a place to download from.",
+  "$defs": {
+    "bundle": {
+      "type": "object",
+      "properties": {
+        "format": { "const": "aic-text/1" },
+        "bundleId": { "type": "string", "minLength": 1 },
+        "title": { "type": "string" },
+        "lang": { "type": "string" },
+        "basis": {
+          "type": "object",
+          "properties": { "id": { "type": "string", "minLength": 1 }, "unconfirmed": { "type": "boolean" } },
+          "required": ["id", "unconfirmed"],
+          "additionalProperties": false
+        },
+        "sections": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": { "type": "string", "minLength": 1 },
+              "label": { "type": "string" },
+              "text": { "type": "string" }
+            },
+            "required": ["key", "label", "text"],
+            "additionalProperties": false
+          }
+        },
+        "material": { "type": "string" }
+      },
+      "required": ["format", "bundleId", "title", "lang", "basis", "sections"],
+      "additionalProperties": false
+    },
+    "identifier": {
+      "type": "string",
+      "pattern": "^[\\x21-\\x7e]{1,128}$",
+      "description": "An identifier set by the vendor (external id, version, job, piece id, report id, format name, protocol version). 1 to 128 characters of visible ASCII (0x21 to 0x7E), with no spaces. AIC passes this value to the AI as it is, without wrapping it"
+    },
+    "piece": {
+      "type": "object",
+      "properties": { "id": { "$ref": "#/$defs/identifier" }, "label": { "type": "string" }, "link": { "type": "string", "format": "uri" } },
+      "required": ["id"]
+    },
+    "mapping": {
+      "type": "object",
+      "properties": {
+        "keys": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+        "pieces": { "type": "array", "items": { "$ref": "#/$defs/identifier" }, "minItems": 1 },
+        "kind": { "enum": ["whole", "split", "combined", "candidate"] }
+      },
+      "required": ["keys", "pieces", "kind"]
+    },
+    "result": {
+      "type": "object",
+      "properties": {
+        "key": { "type": "string" },
+        "result": { "enum": ["applied", "failed", "unknown", "skipped"] },
+        "message": { "type": "string", "description": "Human readable text. AIC keeps it only in its records and on the person's screen, and does not give it to the AI" },
+        "messageId": { "$ref": "#/$defs/messageId" },
+        "messageValues": { "$ref": "#/$defs/messageValues" }
+      },
+      "required": ["key", "result"]
+    },
+    "messageId": { "type": "string", "description": "A message id registered in advance in the message table of the connection. AIC gives the AI only text it found in the table and checked" },
+    "messageValues": { "type": "object", "description": "Values to put into {name} in the message text. The message table sets their types" },
+    "cost": { "enum": ["free", "paid", "unknown"] },
+    "representation": {
+      "type": "object",
+      "properties": {
+        "externalId": { "$ref": "#/$defs/identifier", "description": "The id that keeps pointing to this representation" },
+        "link": { "type": "string", "format": "uri", "description": "The address a person opens" },
+        "label": { "type": "string" }
+      },
+      "required": ["externalId"]
+    },
+    "report": {
+      "type": "object",
+      "properties": {
+        "id": { "$ref": "#/$defs/identifier" },
+        "kind": { "$ref": "#/$defs/reportKind" },
+        "pieces": { "type": "array", "items": { "$ref": "#/$defs/identifier" } },
+        "keys": { "type": "array", "items": { "type": "string" }, "description": "The keys the server sees as touched. List only keys that were sent to that representation before, and leave it empty if unknown" },
+        "basedOn": { "anyOf": [{ "$ref": "#/$defs/identifier" }, { "type": "null" }], "description": "The version before this change. Omit it or use null if unknown" },
+        "after": { "anyOf": [{ "$ref": "#/$defs/identifier" }, { "type": "null" }], "description": "The version right after this change. Omit it or use null if unknown" },
+        "source": { "$ref": "#/$defs/source" },
+        "by": { "type": "string", "description": "A human readable name" },
+        "at": { "type": "string", "format": "date-time" },
+        "summary": { "type": "string" },
+        "content": {
+          "type": "object",
+          "properties": { "text": { "type": "string" }, "link": { "type": "string", "format": "uri" } }
+        }
+      },
+      "required": ["id", "kind", "pieces", "keys", "source", "summary"]
+    },
+    "reportKind": { "enum": ["edited", "removed", "created", "split", "combined", "moved", "comment"] },
+    "source": { "enum": ["human", "tool", "generator", "unknown"] },
+    "error": {
+      "type": "object",
+      "properties": {
+        "error": { "enum": ["UNSUPPORTED_PROTOCOL", "UNSUPPORTED_FORMAT", "INVALID_REQUEST", "NOT_FOUND", "UNSUPPORTED", "TOO_LARGE", "AUTH_REQUIRED", "PAYMENT_REQUIRED", "RATE_LIMITED", "TOOL_FAILURE"] },
+        "message": { "type": "string", "description": "Human readable text. AIC keeps it only in its records and on the person's screen, and does not give it to the AI" },
+        "messageId": { "$ref": "#/$defs/messageId" },
+        "messageValues": { "$ref": "#/$defs/messageValues" },
+        "retryAfter": { "type": "integer", "minimum": 0, "description": "For RATE_LIMITED, the number of seconds until a retry is possible" },
+        "payment": { "$ref": "#/$defs/payment" }
+      },
+      "required": ["error", "message"],
+      "additionalProperties": false
+    },
+    "payment": {
+      "type": "object",
+      "description": "The reason for PAYMENT_REQUIRED and the payment page. AIC does not give the address to the AI and shows it only on the person's screen",
+      "properties": {
+        "reason": { "enum": ["payment_method_required", "credits_exhausted", "plan_unsupported"] },
+        "url": { "type": "string", "format": "uri", "pattern": "^https://", "description": "The address of the payment page. https only" }
+      },
+      "required": ["reason"],
+      "additionalProperties": false
+    }
+  }
+}

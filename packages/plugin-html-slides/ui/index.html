@@ -1,0 +1,1607 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HTML Slides</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f5f5f2; --panel: #ffffff; --text: #1f2328; --muted: #5f6771; --line: #dcdfe3; --soft: #f0f1f3;
+    --accent: #1f6a8c; --accent-text: #ffffff; --del: #a8321f; --add: #1d7a46;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #191b1e; --panel: #22252a; --text: #e6e8eb; --muted: #a0a8b2; --line: #383d44; --soft: #2b2f35;
+      --accent: #7cc0dd; --accent-text: #10222b; --del: #f1a597; --add: #7bd6a0;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.55 system-ui, "Malgun Gothic", sans-serif; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  button:focus-visible, select:focus-visible, textarea:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .btn { white-space: nowrap; background: transparent; border: 1px solid var(--line); border-radius: 5px; padding: 2px 9px; font-size: 13px; }
+  .btn:hover { background: var(--soft); }
+  .btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  .btn.danger { border-color: var(--del); color: var(--del); }
+  .btn[disabled] { opacity: .5; cursor: default; }
+
+  .link { background: none; border: 0; padding: 0; color: var(--accent); text-decoration: underline; font-size: 13px; }
+  #bar { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 6px 10px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  .group { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+  .spacer { flex: 1; }
+  .meta { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .icon-btn { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; width: 28px; height: 28px; padding: 0; background: transparent; border: 1px solid transparent; border-radius: 6px; color: var(--muted); }
+  .icon-btn:hover { background: var(--soft); color: var(--text); }
+  .icon-btn[aria-pressed="true"], .icon-btn[aria-expanded="true"] { background: var(--soft); border-color: var(--line); color: var(--accent); }
+  .icon-btn[disabled] { opacity: .4; cursor: default; }
+  .ic, .ic svg { display: block; width: 16px; height: 16px; }
+  .ic svg { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+  .icon-btn .dot { position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+  details > summary { cursor: pointer; }
+  details.menu { position: relative; }
+  details.menu > summary { list-style: none; border: 1px solid var(--line); border-radius: 5px; padding: 2px 9px; font-size: 13px; white-space: nowrap; }
+  details.menu > summary::-webkit-details-marker { display: none; }
+  details.menu > summary::after { content: " ▾"; color: var(--muted); }
+  details.menu > .pop { position: absolute; top: calc(100% + 4px); left: 0; z-index: 10; display: grid; gap: 2px; min-width: 200px; padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 4px 14px rgba(0, 0, 0, .15); }
+  details.menu > .pop .btn { text-align: left; border-color: transparent; }
+  #stage { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 12px; padding: 12px; align-items: start; }
+  #stage.closed { grid-template-columns: minmax(0, 1fr); }
+  #canvas { background: var(--soft); border: 1px solid var(--line); border-radius: 8px; padding: 12px; min-height: 200px; }
+  #frameBox { background: #000; box-shadow: 0 2px 10px rgba(0, 0, 0, .12); }
+  #frame { display: block; border: 0; width: 100%; height: 100%; background: #000; }
+  .note { color: var(--muted); font-size: 12px; margin: 6px 0 0; }
+  aside section, aside details.fold { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; }
+  aside h2, aside details.fold > summary { font-size: 13px; color: var(--muted); margin: 0 0 6px; font-weight: 600; }
+  aside details.fold:not([open]) > summary { margin: 0; }
+  details.sub > summary { color: var(--muted); font-size: 12px; margin-top: 6px; }
+  aside p { margin: 4px 0; }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; font-size: 13px; }
+  .kv dt { color: var(--muted); }
+  .kv dd { margin: 0; overflow-wrap: anywhere; }
+  .crumbs { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: 12px; margin: 4px 0; }
+  .chip { border: 1px solid var(--line); background: var(--soft); border-radius: 999px; padding: 0 8px; font-size: 12px; }
+  .chip[aria-current="true"] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  .compare { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 6px; }
+  .compare th, .compare td { border-top: 1px solid var(--line); padding: 2px 4px; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+  .compare th { color: var(--muted); font-weight: 600; }
+  .form { display: grid; gap: 6px; margin-top: 6px; }
+  .form label > span { display: block; color: var(--muted); font-size: 12px; }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .row3 { display: flex; gap: 4px; flex-wrap: wrap; }
+  textarea, input[type=text], select { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 5px; padding: 3px 6px; width: 100%; }
+  textarea { resize: vertical; min-height: 3.2em; }
+  .outline, .pages { list-style: none; margin: 0; padding: 0; max-height: 280px; overflow: auto; }
+  .outline button, .pages button.pick { display: block; width: 100%; text-align: left; background: none; border: 0; border-radius: 4px; padding: 1px 4px; font-size: 13px; }
+  .outline button:hover, .pages button.pick:hover { background: var(--soft); }
+  .outline button[aria-current="true"], .pages button.pick[aria-current="true"] { background: var(--accent); color: var(--accent-text); }
+  .outline .id, .pages .id { color: var(--muted); font-size: 11px; margin-left: 4px; }
+  .sections { list-style: none; margin: 0 0 6px; padding: 0; }
+  .sections li { display: flex; align-items: center; gap: 2px; border-top: 1px solid var(--line); padding: 2px 0; }
+  .sections li:first-child { border-top: 0; }
+  .sections .name { flex: 1; min-width: 0; padding: 1px 4px; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sections .id { color: var(--muted); font-size: 11px; margin-left: 4px; }
+  .outline button[aria-current="true"] .id, .pages button.pick[aria-current="true"] .id { color: inherit; }
+  .pages .len { display: block; font-size: 11px; color: var(--muted); }
+  .pages button.pick[aria-current="true"] .len { color: inherit; }
+  .pages .over { color: var(--del); }
+  .changed { color: var(--add); font-size: 11px; margin-left: 4px; }
+  .warn { color: var(--del); font-size: 12px; }
+  #toast { position: fixed; z-index: 50; left: 50%; bottom: 14px; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 5px 12px; border-radius: 6px; font-size: 14px; max-width: min(90vw, 640px); }
+  #toast.bad { background: var(--del); color: #fff; }
+  #error { color: var(--del); padding: 16px; }
+  #endShow { position: fixed; z-index: 30; right: 10px; top: 10px; opacity: .35; background: #222; color: #fff; border: 1px solid #555; }
+  #endShow:hover, #endShow:focus-visible { opacity: 1; }
+  html { scroll-padding-top: calc(var(--bar-h, 41px) + var(--talk-h, 0px) + 8px); }
+  #talkBar { position: sticky; top: var(--bar-h, 41px); z-index: 4; margin: 8px 12px 0; box-shadow: 0 2px 8px rgba(0, 0, 0, .08); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+  #talkBar.unsent { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  #talkBar .state { margin: 0 0 6px; font-size: 13px; overflow-wrap: anywhere; }
+  #talkBar .state b { font-weight: 600; }
+  #talkBar .steps { margin: 0 0 6px; padding-left: 20px; font-size: 13px; }
+  #talkBar .steps li { margin: 1px 0; }
+  #talkBar .hint { color: var(--muted); font-size: 12px; margin: 0 0 6px; }
+  #talkBar .state .wait { color: var(--del); font-weight: 600; }
+  #talkBar .state .done { color: var(--add); font-weight: 600; }
+  #talkBar .line { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  #talkBar .line select { width: auto; flex: none; }
+  #talkBar .line input[type=text] { flex: 1; min-width: 160px; padding: 5px 8px; }
+  #talkBar .line .btn { flex: none; padding: 5px 14px; font-size: 14px; }
+  #talkBar .state .link { margin-left: 6px; }
+  #talkBar .help { position: relative; flex: none; }
+  #talkBar .help > summary { list-style: none; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border: 1px solid var(--line); border-radius: 50%; color: var(--muted); font-size: 13px; }
+  #talkBar .help > summary::-webkit-details-marker { display: none; }
+  #talkBar .help > .pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 10; width: min(380px, 80vw); padding: 8px 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 14px rgba(0, 0, 0, .15); }
+  #talkBar .help .hint { margin: 0; }
+  body.present { overflow: hidden; background: #000; }
+  body.present #bar, body.present #side, body.present #talkBar { display: none; }
+  body.present #stage { display: block; padding: 0; }
+  body.present #canvas { border: 0; padding: 0; border-radius: 0; background: #000; }
+  body.present #frameBox { position: fixed; inset: 0; width: 100vw !important; height: 100vh !important; z-index: 20; box-shadow: none; }
+  [hidden] { display: none !important; }
+  @media (max-width: 900px) { #stage { grid-template-columns: minmax(0, 1fr); } }
+</style>
+</head>
+<body>
+<div id="error" role="alert" hidden></div>
+<header id="bar"><span class="meta" id="frameNote"></span></header>
+<div id="talkBar" role="group" aria-label="Send what you picked to the AI" hidden></div>
+<main id="stage">
+  <div id="canvas">
+    <div id="frameBox"></div>
+  </div>
+  <aside id="side"></aside>
+</main>
+<button type="button" id="endShow" class="btn" data-t hidden>End presentation (Esc)</button>
+<div id="toast" role="status" hidden></div>
+<script>
+// HTML 발표의 화면(docs/ko/plugins/html-slides.md). 호스트 연결로만 코어와 이야기한다. 글은 모두 textContent 로 넣는다.
+// HTML 디자인의 화면을 바탕으로 했다(html-slides.md 3절). 발표 문서는 안쪽 srcdoc iframe 에 그리고, 같이 넣은 스크립트(agentMain)가
+// 안쪽에서 클릭, 드래그, 측정을 하고 postMessage 로 알린다. 문서에는 논리가 준 이동 스크립트(runtime)도 들어가며 이것은
+// 저장하는 파일의 스크립트와 같은 글자다. 측정 좌표는 보이는 페이지 기준 1920×1080 CSS px 로 바꿔 보낸다.
+// 0.2.0 부터 페이지의 HTML, CSS, 스크립트는 AI 가 쓰고 이 화면은 거르지 않고 그린다(rawdev 2026-11-25). 요소는 번호(data-aic-key)로 가리킨다.
+'use strict';
+const PLUGIN_VERSION = '0.5.2';
+const SELECTION_FORMAT = 'aic.html-slides/selection-1';
+const RENDERER = 'aic.html-slides 0.5.2, srcdoc iframe';
+const PROPERTIES = ['font-size', 'font-weight', 'line-height', 'letter-spacing', 'color', 'background-color', 'margin-top', 'margin-bottom', 'padding-top', 'padding-bottom', 'gap', 'border-radius', 'text-align', 'width', 'max-width', 'height', 'opacity'];
+
+// ---- 화면의 언어 ----
+// 화면의 언어(rawdev 2026-11-25, plugin-guide.md 4.4절). 영어가 원문이고 기본이다. capabilities 의 language 가 'ko' 일 때만 아래 사전(KO,
+// 영어 원문 -> 한국어)에서 찾고, 없으면 영어를 보인다. 사람이 언어를 바꾸면 호스트가 화면을 다시 열므로 처음 한 번만 정한다(setLanguage).
+// t() 에는 글자 그대로의 원문만 준다. 시험(src/lang.test.ts)이 소스에서 원문을 찾아 사전과 맞춰 보기 때문이다. 논리가 낸 문장(요약, 거절)과
+// 작업 내용(샘플 이름, 안쪽 문서, 저장 파일의 이동 줄)은 바꾸지 않는다.
+let lang = 'en';
+const KO = {
+  // index.html 의 고정 글(data-t 와 속성)
+  'Send what you picked to the AI': '고른 것을 AI 에게 보내기',
+  'End presentation (Esc)': '발표 끝내기 (Esc)',
+  // 상태와 링크 대상의 이름
+  'Normal': '보통',
+  'Hover': '가리킬 때',
+  'Keyboard focus': '키보드 초점',
+  'While pressed': '누르는 중',
+  'Next page': '다음 페이지',
+  'Previous page': '이전 페이지',
+  'First page': '첫 페이지',
+  'Last page': '마지막 페이지',
+  // 슬라이드
+  'Presentation screen': '발표 화면',
+  'Shows the {width}×{height} page at {percent}%. You can also turn pages with the arrow keys': '{width}×{height} 페이지를 {percent}% 크기로 보여 줍니다. 화살표 키로도 페이지를 넘깁니다',
+  'Reference: {name}': '참고: {name}',
+  'Sample: {name}': '샘플: {name}',
+  'Could not send the new measurements: {error}': '다시 잰 값을 보내지 못했습니다: {error}',
+  // 위쪽 줄
+  'Deck': '발표 자료',
+  'View': '보는 화면',
+  'Choose what to view': '보는 화면 고르기',
+  'Pages': '페이지',
+  'Page {number}: {title}': '{number}쪽: {title}',
+  'The source of this page is over {max} characters, so it cannot be saved to AiAkiv. You can still edit and save it': '이 페이지의 소스가 {max}자를 넘어 AiAkiv 에 저장할 수 없습니다. 편집과 파일 저장은 됩니다',
+  'Over AiAkiv limit': 'AiAkiv 한도 넘음',
+  'Mode': '모드',
+  'Pick': '고르기',
+  'Click the slide to pick an element, or drag to pick an area. Write a message in the send bar at the top and send it to the AI': '슬라이드를 누르면 요소를, 끌면 영역을 고릅니다. 위쪽 보내는 칸에 말을 적어 AI 에게 보냅니다',
+  'Presentation preview': '발표 미리보기',
+  'Presents inside the plugin area. Real full screen works in the saved file': '플러그인 영역 안에서 발표합니다. 실제 전체화면은 저장한 파일에서 됩니다',
+  'Save as HTML file': 'HTML 파일로 저장',
+  'Save as HTML file: saves this deck as a single HTML file. Open it in a browser to present in full screen': 'HTML 파일로 저장: 지금 발표 자료를 HTML 파일 하나로 저장합니다. 브라우저로 열면 전체화면으로 발표합니다',
+  'Save as HTML file: start a deck first, then save': 'HTML 파일로 저장: 발표 자료를 시작한 뒤 저장합니다',
+  'Save as HTML file: this host cannot save HTML yet': 'HTML 파일로 저장: 이 호스트는 아직 HTML 저장을 지원하지 않습니다',
+  'Edit panel': '편집 칸',
+  'Open the edit panel: page list and page tools, measurements of what you picked, text and style editing, element list': '편집 칸 열기: 페이지 목록과 페이지 도구, 고른 것의 잰 값, 문구와 스타일 고치기, 요소 목록',
+  'Close the edit panel: page list and page tools, measurements of what you picked, text and style editing, element list': '편집 칸 닫기: 페이지 목록과 페이지 도구, 고른 것의 잰 값, 문구와 스타일 고치기, 요소 목록',
+  'New measurements are in': '다시 잰 값이 있습니다',
+  'Saved: {file}. Open it in a browser and press [전체화면] (Full screen) or F to present': '저장했습니다: {file}. 브라우저로 열고 [전체화면] 버튼이나 F 키로 발표합니다',
+  'Could not save': '저장하지 못했습니다',
+  // 고른 것과 잰 값
+  'none': '없음',
+  'gone': '없음',
+  '{count} lines': '{count}줄',
+  'At selection {rev}': '선택 당시 {rev}',
+  'Redrawn {rev}': '다시 그린 값 {rev}',
+  'Redrawn': '다시 그린 값',
+  'Gap': '간격',
+  'Nothing has changed yet, so the values are the same as at selection. Values are on the 1920×1080 page.': '아직 바꾼 것이 없어 선택 당시 값과 같습니다. 값은 1920×1080 페이지 기준입니다.',
+  'Waiting for measurement: go back to the page of this selection to measure again.': '측정 대기: 이 선택의 페이지로 돌아가면 다시 잽니다.',
+  'Waiting for measurement: it measures again when the new revision is drawn.': '측정 대기: 새 revision 을 그리면 다시 잽니다.',
+  'Measurements: at selection and redrawn {rev}': '잰 값: 선택 당시와 다시 그린 {rev}',
+  'Measurements': '잰 값',
+  'Picked': '고른 것',
+  'You have not picked anything yet. Click or drag on the slide to pick. With the keyboard, pick from the element list below.': '아직 고른 것이 없습니다. 슬라이드에서 누르거나 끌어 고르고, 키보드로는 아래 요소 목록에서 고릅니다.',
+  'To pick several elements together, hold Shift or Ctrl (Cmd on a Mac) while you click or drag; clicking a picked element that way takes it out.': 'Shift 나 Ctrl(Mac 은 Cmd)을 누른 채 누르거나 끌면 여러 요소를 함께 고르고, 이미 고른 요소를 그렇게 누르면 뺍니다.',
+  'Picked element ({page})': '고른 요소 ({page})',
+  'Picked elements ({count}, {page})': '고른 요소 ({count}개, {page})',
+  'Edits below change only the last one picked. Click one to pick only that element.': '아래에서 고치면 마지막에 고른 요소만 바뀝니다. 하나를 누르면 그 요소만 고릅니다.',
+  'Picked area ({page})': '고른 영역 ({page})',
+  'page {number}': '{number}쪽',
+  'removed page': '지운 페이지',
+  'Element': '요소',
+  'Text': '문구',
+  'Pick an enclosing part': '감싼 구역 고르기',
+  'Area': '영역',
+  'Elements in it': '걸친 요소',
+  'Between': '사이',
+  'vertical {px}px between {a} and {b}': '{a}, {b} 사이 세로 {px}px',
+  'horizontal {px}px between {a} and {b}': '{a}, {b} 사이 가로 {px}px',
+  'Several elements are in it. Click one to point at that element only.': '걸친 요소가 여럿입니다. 하나를 누르면 그 요소만 가리킵니다.',
+  // 보내는 칸
+  'a removed page': '지운 페이지',
+  '{label} on {page}': '{page}의 {label}',
+  'the area between {a} and {b} on {page}': '{page}의 {a}, {b} 사이 영역',
+  'an empty area on {page}': '{page}의 빈 영역',
+  'an area on {page} ({names})': '{page}의 영역({names})',
+  'an area on {page} ({names} and {more} more)': '{page}의 영역({names} 외 {more}개)',
+  '{count} elements on {page} ({names})': '{page}의 요소 {count}개({names})',
+  '{count} elements on {page} ({names} and {more} more)': '{page}의 요소 {count}개({names} 외 {more}개)',
+  'The gap was {before}px and is now {after}px.': '간격은 {before}px 에서 지금 {after}px 입니다.',
+  'What to tell the AI about the picked place': '고른 곳에 대해 AI 에게 할 말',
+  'For example: make this title shorter. You can also send it empty': '예: 이 제목을 더 짧게. 비워 두고 보내도 됩니다',
+  'First click or drag on the slide to pick what to change, then write your message here and send it': '먼저 슬라이드에서 고칠 곳을 누르거나 끌어 고른 뒤, 여기에 할 말을 적어 보냅니다',
+  'Edit directly': '직접 고치기',
+  'Opens the edit panel so you can edit text, links and styles yourself': '편집 칸을 열어 문구, 링크, 스타일을 직접 고칩니다',
+  'A view-only screen does not send to the AI.': '보기만 하는 화면에서는 AI 에게 보내지 않습니다.',
+  'This host cannot send what you picked to the AI yet.': '이 호스트는 아직 고른 것을 AI 에게 보내지 못합니다.',
+  'Sent to the AI (selection {id}).': 'AI 에게 보냈습니다(선택 {id}).',
+  'message "{said}"': '말 "{said}"',
+  'no message': '말 없음',
+  'Picked: {what}.': '고른 것: {what}.',
+  'Not sent to the AI yet.': '아직 AI 에게 보내지 않았습니다.',
+  'Click what to change on the slide above. Drag across several elements to pick an area.': '슬라이드에서 고칠 곳을 누릅니다. 여러 요소에 걸쳐 끌면 영역을 고릅니다.',
+  'Write your message in this bar and press [Send to AI] or Enter. The message can be empty.': '이 칸에 할 말을 적고 [AI 에게 보내기] 를 누르거나 Enter 를 누릅니다. 말은 비워도 됩니다.',
+  'The AI can read what you picked, but picking does not wake the AI. To have it work, write a message and press [Send to AI].': '고른 것은 AI 가 읽을 수 있지만 AI 를 깨우지는 않습니다. 일을 시키려면 말을 적고 [AI 에게 보내기] 를 누릅니다.',
+  'Picking alone does not tell the AI. When you send, the AI reads the place and your message together.': '고르기만 해서는 AI 가 알지 못합니다. 보내야 AI 가 그곳과 말을 함께 읽습니다.',
+  'Help for the send bar': '보내는 칸 도움말',
+  'Send to AI': 'AI 에게 보내기',
+  'This screen does not send': '이 화면에서는 보내지 않습니다',
+  'Sends what you picked and your message to the AI. The message can be empty': '고른 것과 적은 말을 AI 에게 보냅니다. 말은 비워도 됩니다',
+  'First pick what to change on the slide': '먼저 슬라이드에서 고칠 곳을 고릅니다',
+  'Could not send the selection': '선택을 보내지 못했습니다',
+  'Sent the earlier selection as {id}. What you picked now is not sent yet': '앞의 선택을 보냈습니다({id}). 지금 고른 것은 아직 보내지 않았습니다',
+  'Sent selection {id}': '선택을 보냈습니다({id})',
+  // 편집 칸
+  'Edit: {label} ({id})': '고치기: {label} ({id})',
+  'New text': '새 문구',
+  'Change text': '문구 바꾸기',
+  'The text did not change': '바뀐 문구가 없습니다',
+  'Page the link goes to': '링크가 갈 페이지',
+  'Page the link goes to (now {page})': '링크가 갈 페이지 (지금 {page})',
+  'Change link target': '링크 대상 바꾸기',
+  'The target did not change': '바뀐 대상이 없습니다',
+  'Property': '속성',
+  'Value': '값',
+  'For example: 96px. Leave it empty to remove this change': '예: 96px. 비우면 이 변경을 지웁니다',
+  'State': '상태',
+  'Change style': '스타일 바꾸기',
+  'Styles changed on this element': '이 요소에 바꾼 스타일',
+  'Source {length} characters, can be saved to AiAkiv': '소스 {length}자, AiAkiv 저장 가능',
+  'Source {length} characters, cannot use AiAkiv (over {max} characters)': '소스 {length}자, AiAkiv 를 쓸 수 없음({max}자 넘음)',
+  'Layout of the page to add': '더할 페이지 구성',
+  'Add a sample layout after this page': '이 페이지 뒤에 샘플 구성 더하기',
+  'Move earlier': '앞으로',
+  'Move later': '뒤로',
+  'Remove this page': '이 페이지 지우기',
+  'Pages ({count})': '페이지 ({count})',
+  'Over AiAkiv limit {count}': 'AiAkiv 한도 넘음 {count}',
+  'A page whose source is {max} characters or fewer can be saved to AiAkiv. Longer pages can still be edited and saved.': '한 페이지의 소스가 {max}자 이하이면 AiAkiv 에 저장할 수 있습니다. 넘어도 편집과 파일 저장은 됩니다.',
+  'Elements (page {number}, {count})': '요소 목록 ({number}쪽, {count}개)',
+  'Elements (page {number}, {count}, {changed} changed)': '요소 목록 ({number}쪽, {count}개, 바뀜 {changed})',
+  'changed': '바뀜',
+  // 샘플 고르기와 참고 샘플
+  'For example: the lecture has a lot of explanation, so the light one is easier to read': '예: 설명이 많은 강의라 밝은 쪽이 읽기 쉬워서',
+  'Version {version}. Open another sample from the menu at the far left of the top bar.': '버전 {version}. 위쪽 줄 맨 왼쪽 메뉴에서 다른 샘플을 열어 봅니다.',
+  'Start from this sample': '이 샘플로 시작',
+  'Start a deck from this sample': '이 샘플로 발표 자료 시작',
+  'The samples are only references. To use their look, ask the AI. You can also add one of their layouts as a page from the page tools.': '샘플은 참고용입니다. 그 모양을 쓰려면 AI 에게 부탁합니다. 페이지 도구에서 샘플의 구성을 페이지로 더할 수도 있습니다.',
+  'Back to the deck': '발표 자료로 돌아가기',
+  'Deck: {title}': '발표 자료: {title}',
+  'Sample': '샘플',
+  '{title} ({id}) version {version}': '{title} ({id}) 버전 {version}',
+  'Reason': '고른 이유',
+  'Title': '제목',
+  'Language': '언어',
+  'Navigation bar': '이동 줄',
+  'On': '켬',
+  'Off': '끔',
+  '(no title)': '(제목 없음)',
+  'Remove': '지우기',
+  'Files ({n})': '파일 ({n})',
+  'Add file': '파일 넣기',
+  'Remove file': '파일 빼기',
+  'Removes this file and the pictures that show it. For a large file, the AIC screen asks whether to delete the original': '이 파일과 그 파일을 보이는 그림을 뺍니다. 큰 파일이면 AIC 화면이 원본을 지울지 묻습니다',
+  'Adds a file from this computer. A picture goes inside the picked element when it is an empty box, otherwise after it, or at the end of the page. Other files are listed for the AI to use': '이 컴퓨터의 파일을 넣습니다. 그림은 고른 요소가 빈 틀이면 그 안에, 아니면 그 뒤에, 고른 것이 없으면 페이지 맨 아래에 놓습니다. 다른 파일은 AI 가 쓰도록 목록에 둡니다',
+  'Could not add the file': '파일을 넣지 못했습니다',
+  'not used yet': '아직 쓰지 않음',
+  'original removed': '원본 지움',
+  'To use a file that is not a picture, ask the AI.': '그림이 아닌 파일을 쓰려면 AI 에게 부탁하세요.',
+  'Cancel': '취소',
+  'Text changed': '글을 바꿨습니다',
+  'Style changed': '스타일을 바꿨습니다',
+  'File added as {name}': '파일을 {name} 이름으로 넣었습니다',
+  'The picture went outside the visible part of the page. Tell the AI where to put it.': '그림이 페이지의 보이는 영역 밖에 들어갔습니다. 놓을 곳을 AI 에게 말하세요.',
+  'File {name} removed.': '{name} 파일을 뺐습니다.',
+  'The CSS or other tags still use it. Ask the AI to change them.': 'CSS 나 다른 태그가 아직 이 파일을 씁니다. AI 에게 고쳐 달라고 하세요.',
+  'Link changed': '링크를 바꿨습니다',
+  'Page moved': '페이지를 옮겼습니다',
+  'Page removed.': '페이지를 지웠습니다.',
+  'Some links still point to the removed page. Ask the AI to change them.': '지운 페이지를 가리키는 링크가 남아 있습니다. AI 에게 고쳐 달라고 하세요.',
+  'Page added': '페이지를 더했습니다',
+  'Started a deck from the sample': '샘플로 발표 자료를 시작했습니다',
+  'Removes this page. It cannot be undone': '이 페이지를 지웁니다. 되돌릴 수 없습니다',
+  'To write or rewrite a page, ask the AI.': '페이지를 새로 쓰거나 고쳐 쓰려면 AI 에게 부탁합니다.',
+  'Written by the AI': 'AI 가 쓴 것',
+  'Reason for picking (optional)': '고른 이유 (적지 않아도 됩니다)',
+};
+
+/** 사람이 읽는 화면 글. text 는 영어 원문이고 vars 의 값이 {이름} 자리에 들어간다. 한국어 화면은 사전의 글을 쓰되 없으면 영어를 쓴다. */
+function t(text, vars) {
+  const out = lang === 'ko' && Object.prototype.hasOwnProperty.call(KO, text) ? KO[text] : text;
+  if (!vars) return out;
+  return out.replace(/\{(\w+)\}/g, (whole, name) => (Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : whole));
+}
+
+// index.html 의 고정 글. 글을 바꿀 요소에는 data-t 를 두고, 속성은 아래 셋을 본다. 스크립트가 만든 요소가 섞이지 않게 처음에 모아 둔다
+const STATIC_ATTRS = ['title', 'aria-label', 'placeholder'];
+const staticEls = Array.from(document.body.querySelectorAll('[data-t], [title], [aria-label], [placeholder]'));
+
+/** capabilities 의 language 로 화면의 언어를 한 번 정한다. 'ko' 일 때만 한국어이고, 고정 글을 바꾸고 lang 을 맞춘다. */
+function setLanguage(code) {
+  if (code !== 'ko' || lang === 'ko') return;
+  lang = 'ko';
+  document.documentElement.lang = 'ko';
+  for (const n of staticEls) {
+    if (n.hasAttribute('data-t')) n.textContent = t(n.textContent.trim());
+    for (const a of STATIC_ATTRS) { const v = n.getAttribute(a); if (v) n.setAttribute(a, t(v)); }
+  }
+  if (frame) frame.setAttribute('title', t('Presentation screen'));
+}
+// ---- 화면의 언어 끝 ----
+
+const stateLabels = () => ({ none: t('Normal'), hover: t('Hover'), focus: t('Keyboard focus'), active: t('While pressed') });
+const linkLabels = () => ({ next: t('Next page'), prev: t('Previous page'), first: t('First page'), last: t('Last page') });
+
+const errorEl = document.getElementById('error');
+const toastEl = document.getElementById('toast');
+const barEl = document.getElementById('bar');
+const sideEl = document.getElementById('side');
+const frameBox = document.getElementById('frameBox');
+const frameNote = document.getElementById('frameNote');
+const talkEl = document.getElementById('talkBar');
+// 보내는 칸은 위쪽 아이콘 줄 바로 아래에 붙어 있다(rawdev 2026-11-25 "ai에게 보내기 창이 화면 하단에 있어서 잘 안보여. 가능하면 상단에 둬").
+// 아이콘 줄은 폭에 따라 두 줄이 되기도 하므로 그 높이를 따라 붙는 위치를 맞춘다. 스크롤해 무엇을 보이게 할 때(scrollIntoView)는
+// 두 줄의 높이만큼 비워 두어, 작업 내용의 윗부분이 붙어 있는 두 줄 아래에 가려지지 않게 한다
+if (typeof ResizeObserver === 'function') {
+  const fit = () => { const st = document.documentElement.style; st.setProperty('--bar-h', `${barEl.offsetHeight}px`); st.setProperty('--talk-h', `${talkEl.offsetHeight}px`); };
+  const ro = new ResizeObserver(fit); ro.observe(barEl); ro.observe(talkEl);
+}
+const endShow = document.getElementById('endShow');
+const stageEl = document.getElementById('stage');
+// 아이콘은 이 파일에 적은 고정 svg 글자만 innerHTML 로 넣는다. 사람이나 AI 가 쓴 글은 넣지 않는다(코어 화면의 아이콘과 같은 모양)
+const ICONS = {
+  prev: '<path d="M10 3.5 5.5 8l4.5 4.5"/>',
+  next: '<path d="M6 3.5 10.5 8 6 12.5"/>',
+  save: '<path d="M8 2v8M4.5 6.5 8 10l3.5-3.5"/><path d="M2.5 11v2.5h11V11"/>',
+  side: '<rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M10 2.5v11"/>',
+  remove: '<path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.7 9h5.6l.7-9"/>',
+  file: '<path d="M4 1.5h5l3 3v10H4z"/><path d="M9 1.5v3h3M8 7v5M5.5 9.5h5"/>',
+};
+
+let nextId = 1;
+const waiting = new Map();
+let concept = null;           // 호스트의 읽기 응답. body 가 플러그인 project 의 json 이다
+let caps = { edit: true };    // capabilities(). conceptSelection, conceptPick, output 이 있으면 선택 보내기, 고른 것 알리기, 저장을 쓴다
+let seenDeck;                 // 지난번에 읽은 발표 자료 id. 처음 읽기 전에는 undefined
+let view = null;              // 'work' 이거나 샘플 id. 한 번에 하나만 펼친다
+let mode = 'select';          // select: 고르기(누르거나 끌어 고르고 위쪽 보내는 칸에서 AI 에게 보낸다), present: 발표 미리보기(옆 칸을 숨기고 이동 스크립트가 클릭과 키를 받는다)
+let slideId = null;           // 지금 보는 페이지 id. 작업본과 샘플 모두 안쪽 문서의 section id 다
+// 지금 고른 것. { gen, payload, shared, redrawn, shareSeq, measureSeq }. HTML 디자인과 같은 이유로 보낸 선택과 다시 잰 값을
+// 선택 객체 안에 둔다(html-design.md 9절의 sol 리뷰 F1).
+let selection = null;
+let selectionGen = 0;
+let drawn = { key: null, nonce: null, ready: false, base: null };
+let measureSeq = 0;
+const measureWaits = new Map();
+let committing = false;
+
+function call(method, params) {
+  return new Promise((resolve, reject) => {
+    const id = nextId++;
+    waiting.set(id, { resolve, reject });
+    parent.postMessage({ aic: 1, id, method, params }, '*');
+  });
+}
+
+// ---- 안쪽 문서에서 도는 스크립트 ----
+// 이 두 함수는 문자열로 srcdoc 에 들어간다. 바깥 변수를 쓰지 않는다.
+
+/** 끈 영역에서 걸친 요소와 인접한 두 요소의 간격을 낸다. HTML 디자인과 같은 함수다. */
+function computeGap(rect, items) {
+  const right = (b) => b.x + b.width;
+  const bottom = (b) => b.y + b.height;
+  const contains = (b) => b.x <= rect.x && b.y <= rect.y && right(b) >= rect.x + rect.width && bottom(b) >= rect.y + rect.height;
+  const overlaps = (b) => b.width > 0 && b.height > 0 && b.x < rect.x + rect.width && right(b) > rect.x && b.y < rect.y + rect.height && bottom(b) > rect.y;
+  const free = items.filter((b) => b.width > 0 && b.height > 0 && !contains(b));
+  const candidates = free.filter(overlaps).map((b) => b.key);
+  const area = (b) => b.width * b.height;
+  const pick = (list, score) => list.sort((p, q) => score(p) - score(q) || area(p) - area(q))[0];
+  const vertical = () => {
+    const cy = rect.y + rect.height / 2;
+    const xs = free.filter((b) => b.x < rect.x + rect.width && right(b) > rect.x);
+    const a = pick(xs.filter((b) => bottom(b) <= cy + 0.5), (b) => -bottom(b));
+    const b = pick(xs.filter((b) => b.y >= cy - 0.5), (b) => b.y);
+    return a && b && b.y >= bottom(a) ? { a: a.key, b: b.key, direction: 'vertical', px: Math.round((b.y - bottom(a)) * 10) / 10 } : null;
+  };
+  const horizontal = () => {
+    const cx = rect.x + rect.width / 2;
+    const ys = free.filter((b) => b.y < rect.y + rect.height && bottom(b) > rect.y);
+    const a = pick(ys.filter((b) => right(b) <= cx + 0.5), (b) => -right(b));
+    const b = pick(ys.filter((b) => b.x >= cx - 0.5), (b) => b.x);
+    return a && b && b.x >= right(a) ? { a: a.key, b: b.key, direction: 'horizontal', px: Math.round((b.x - right(a)) * 10) / 10 } : null;
+  };
+  const gap = rect.width >= rect.height ? vertical() || horizontal() : horizontal() || vertical();
+  return { candidates, gap };
+}
+
+function agentMain(cfg, computeGap) {
+  let mode = cfg.mode;
+  const W = cfg.width, H = cfg.height;
+  const post = (m) => parent.postMessage(Object.assign({ aicAgent: 1, nonce: cfg.nonce }, m), '*');
+  // 선택 표시는 shadow root 에 그려 테마 CSS 와 섞이지 않게 한다. 저장하는 파일에는 이 스크립트가 들어가지 않는다
+  const host = document.createElement('div');
+  host.setAttribute('data-aic-overlay', '');
+  host.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;pointer-events:none;z-index:2147483647';
+  const shadow = host.attachShadow({ mode: 'closed' });
+  shadow.innerHTML = '<style>.b{position:fixed;border:2px solid #1f9bd1;background:rgba(31,155,209,.10);pointer-events:none;box-sizing:border-box}.d{border-style:dashed}.g{position:fixed;background:rgba(224,122,139,.5);pointer-events:none}.t{position:fixed;font:12px/1.4 system-ui,sans-serif;background:#1f6a8c;color:#fff;padding:0 4px;border-radius:3px;white-space:nowrap}</style><div id="l"></div>';
+  const layer = shadow.getElementById('l');
+  document.documentElement.appendChild(host);
+  let marks = null;
+  const current = () => document.querySelector('.aic-slide:not([hidden])');
+  // 페이지 기준 좌표. 무대는 transform 으로 줄이므로 보이는 크기를 배율로 나눈다
+  const frameOf = () => { const s = current(); const r = s ? s.getBoundingClientRect() : { left: 0, top: 0, width: W }; return { left: r.left, top: r.top, scale: r.width / W || 1 }; };
+  const round = (n) => Math.round(n * 10) / 10;
+  const toSlide = (b, f) => ({ x: round((b.left - f.left) / f.scale), y: round((b.top - f.top) / f.scale), width: round(b.width / f.scale), height: round(b.height / f.scale) });
+  const toClient = (b, f) => ({ x: b.x * f.scale + f.left, y: b.y * f.scale + f.top, width: b.width * f.scale, height: b.height * f.scale });
+  const visible = (e) => { const s = current(); return Boolean(s && s.contains(e)); };
+  const byKey = (k) => { const e = document.querySelector('[data-aic-key="' + CSS.escape(k) + '"]'); return e && visible(e) ? e : null; };
+  const keyed = (n) => {
+    const e = n && (n.nodeType === 1 ? n : n.parentElement);
+    return e ? e.closest('[data-aic-key]') : null;
+  };
+  const pathOf = (n) => { const out = []; for (let x = keyed(n); x; x = x.parentElement ? x.parentElement.closest('[data-aic-key]') : null) out.push(x.getAttribute('data-aic-key')); return out; };
+  const textOf = (e) => (e.children.length === 0 ? e.textContent.replace(/\s+/g, ' ').trim() : null);
+  function linesOf(e) {
+    const r = document.createRange();
+    r.selectNodeContents(e);
+    const tops = new Set();
+    for (const b of r.getClientRects()) if (b.width > 0 && b.height > 0) tops.add(Math.round(b.top));
+    return tops.size;
+  }
+  function boxOf(e, f) {
+    const out = toSlide(e.getBoundingClientRect(), f);
+    if (textOf(e)) { out.lines = linesOf(e); out.fontSize = getComputedStyle(e).fontSize; }
+    return out;
+  }
+  const slideNow = () => { const s = current(); return s ? s.id : null; };
+  const viewport = (f) => ({ width: W, height: H, scale: Math.round(f.scale * 10000) / 10000 });
+  const allBoxes = (f) => { const s = current(); return s ? Array.from(s.querySelectorAll('[data-aic-key]')).map((e) => Object.assign({ key: e.getAttribute('data-aic-key') }, boxOf(e, f))) : []; };
+  function measure(keys) {
+    const f = frameOf();
+    const measured = {}, missing = [], texts = {};
+    for (const k of keys) {
+      const e = byKey(k);
+      if (!e) { missing.push(k); continue; }
+      measured[k] = boxOf(e, f);
+      const t = textOf(e);
+      if (t !== null) texts[k] = t;
+    }
+    return { measured, missing, texts, viewport: viewport(f), slide: slideNow() };
+  }
+  function draw() {
+    layer.textContent = '';
+    if (!marks || (marks.slide && marks.slide !== slideNow())) return;
+    const f = frameOf();
+    const add = (cls, b, text) => {
+      const d = document.createElement('div');
+      d.className = cls;
+      d.style.cssText = 'left:' + b.x + 'px;top:' + b.y + 'px;width:' + b.width + 'px;height:' + b.height + 'px';
+      if (text) { d.className = 't'; d.textContent = text; d.style.cssText = 'left:' + b.x + 'px;top:' + Math.max(0, b.y - 18) + 'px'; }
+      layer.appendChild(d);
+    };
+    const client = (e) => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height }; };
+    for (const k of marks.keys || []) { const e = byKey(k); if (e) { const b = client(e); add('b', b); add('t', b, marks.labels && marks.labels[k] || k); } }
+    if (marks.rect) add('b d', marks.slideRect ? toClient(marks.rect, f) : marks.rect);
+    if (marks.gap) {
+      const a = byKey(marks.gap.a), b = byKey(marks.gap.b);
+      if (a && b) {
+        const p = a.getBoundingClientRect(), q = b.getBoundingClientRect();
+        const g = marks.gap.direction === 'vertical'
+          ? { x: Math.max(p.left, q.left), y: p.bottom, width: Math.max(8, Math.min(p.right, q.right) - Math.max(p.left, q.left)), height: Math.max(0, q.top - p.bottom) }
+          : { x: p.right, y: Math.max(p.top, q.top), width: Math.max(0, q.left - p.right), height: Math.max(8, Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top)) };
+        add('g', g);
+        add('t', g, round((marks.gap.direction === 'vertical' ? q.top - p.bottom : q.left - p.right) / f.scale) + 'px');
+      }
+    }
+  }
+  addEventListener('resize', draw);
+  document.addEventListener('aic-deck-show', (e) => { post({ type: 'slide', id: e.detail && e.detail.id }); draw(); });
+  // 고르기 모드에서는 링크 이동과 클릭으로 넘기기를 막고 고른 것만 알린다. 발표 미리보기에서는 이동 스크립트에 맡긴다.
+  // Shift, Ctrl(Mac 은 Cmd)을 누른 채 고르면 add 를 붙여 알린다. 바깥 화면이 지금 선택에 더하거나 뺀다(html-slides.md 20절).
+  // 그때는 지금 고른 요소(바깥 화면이 marks.picked 로 알린다)도 함께 재어, 합친 선택의 값이 모두 같은 때 잰 것이 되게 한다
+  let start = null, dragging = false, picked = [];
+  const adding = (e) => Boolean(e.shiftKey || e.ctrlKey || e.metaKey);
+  addEventListener('pointerdown', (e) => {
+    if (mode !== 'select' || e.button !== 0) return;
+    const add = adding(e);
+    // 더하며 끄는 동안에는 이 페이지에서 지금 고른 요소의 표시를 남겨 둔다
+    const keep = add && marks && (!marks.slide || marks.slide === slideNow());
+    start = { x: e.clientX, y: e.clientY, add: add, kept: keep ? { slide: marks.slide, keys: marks.keys, labels: marks.labels } : null };
+    dragging = false;
+    e.preventDefault();
+  }, true);
+  addEventListener('pointermove', (e) => {
+    if (!start) return;
+    const w = e.clientX - start.x, h = e.clientY - start.y;
+    if (!dragging && Math.abs(w) + Math.abs(h) < 6) return;
+    dragging = true;
+    marks = Object.assign({}, start.kept, { rect: { x: Math.min(start.x, e.clientX), y: Math.min(start.y, e.clientY), width: Math.abs(w), height: Math.abs(h) } });
+    draw();
+  }, true);
+  addEventListener('pointerup', (e) => {
+    if (!start) return;
+    const s = start;
+    start = null;
+    const add = s.add || adding(e);
+    const more = add ? picked : [];
+    const f = frameOf();
+    if (dragging) {
+      const rect = toSlide({ left: Math.min(s.x, e.clientX), top: Math.min(s.y, e.clientY), width: Math.abs(e.clientX - s.x), height: Math.abs(e.clientY - s.y) }, f);
+      const found = computeGap(rect, allBoxes(f));
+      const keys = found.candidates.concat(found.gap ? [found.gap.a, found.gap.b] : [], more);
+      post({ type: 'area', rect: rect, candidates: found.candidates, gap: found.gap, add: add, m: measure(Array.from(new Set(keys))) });
+      return;
+    }
+    const target = document.elementFromPoint(e.clientX, e.clientY);
+    const path = pathOf(target);
+    post({ type: 'pick', path: path, add: add, m: measure(add ? Array.from(new Set(path.concat(more))) : path) });
+  }, true);
+  addEventListener('click', (e) => {
+    if (mode === 'select') { e.preventDefault(); e.stopPropagation(); }
+  }, true);
+  addEventListener('keydown', (e) => { if (e.key === 'Escape') post({ type: 'escape' }); });
+  addEventListener('message', (e) => {
+    if (e.source !== parent || !e.data || e.data.aicHost !== 1 || e.data.nonce !== cfg.nonce) return;
+    const d = e.data;
+    if (d.type === 'mode') { mode = d.mode; if (mode !== 'select') { start = null; } draw(); }
+    else if (d.type === 'marks') { marks = d.marks; picked = (d.marks && d.marks.picked) || []; draw(); }
+    else if (d.type === 'measure') post({ type: 'measured', req: d.req, m: measure(d.keys || []) });
+    else if (d.type === 'go') { if (window.aicDeck) window.aicDeck.go(d.id); draw(); }
+    else if (d.type === 'focus') { try { window.focus(); } catch (err) { /* 무시 */ } }
+  });
+  const ready = () => {
+    if (cfg.slide && window.aicDeck) window.aicDeck.go(cfg.slide);
+    post({ type: 'ready', slide: slideNow(), m: measure([]) });
+  };
+  if (document.readyState === 'complete') ready(); else addEventListener('load', ready);
+}
+
+// ---- 그리기 ----
+
+// AI 가 쓴 HTML, CSS, 스크립트를 거르지 않고 그린다(rawdev 2026-11-25, HTML 디자인 0.3.0 과 같다). 안쪽 화면은 sandbox 로 출처를 나눠
+// 플러그인 화면에 닿지 못하게 하고, 안쪽에서 온 메시지는 이 화면 안에서만 쓰고 호스트로 넘기지 않는다. 바깥 주소는 호스트의 화면 정책이 막는다.
+const styleText = (css) => css.replace(/<\/style/gi, '<\\/style');
+const scriptText = (s) => s.replace(/<\//g, '<\\/');
+
+function srcdocFor(doc, nonce) {
+  const size = concept.body.size;
+  const cfg = { nonce, mode, width: size.width, height: size.height, slide: slideId };
+  const agent = scriptText(`(${agentMain.toString()})(${JSON.stringify(cfg)}, ${computeGap.toString()});`);
+  // 이동 스크립트는 논리가 준 글자 그대로다. 저장하는 파일에 같은 글자가 들어간다
+  const lang = view === 'work' ? concept.body.deck?.lang ?? 'en' : 'ko';
+  return `<!doctype html><html lang="${String(lang).replace(/[^A-Za-z0-9-]/g, '')}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${styleText(doc.css)}</style></head><body>${doc.html}<script>${scriptText(concept.body.runtime)}<\/script><script>${agent}<\/script></body></html>`;
+}
+
+// ---- 작업의 파일(코어 파일 계약, plugin-guide.md 3.9절, 4.4절) ----
+// 파일은 코어가 지닌다. 화면은 readFile 이 준 줄인 그림(dataUrl)이나 카드로 asset:이름 을 바꿔 그린다. 저장하는 파일에는 코어가 원본을 넣는다.
+// readFile 은 보기만 하는 화면에서도 되고, pickFile 은 고칠 수 있는 화면에서만 부른다
+const BLANK_URL = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+const fileUrls = new Map();   // 파일 id -> data: 주소. 받는 중이면 null
+const urlText = (u) => String(u).replace(/"/g, '%22').replace(/'/g, '%27').replace(/\)/g, '%29').replace(/\(/g, '%28');
+function loadFiles() {
+  if (!caps.files) return;
+  for (const x of concept?.body?.files ?? []) {
+    if (fileUrls.has(x.file)) continue;
+    fileUrls.set(x.file, null);
+    // 그림이 아닌 작은 파일(글꼴 등)은 원본을 받아 CSS 의 url() 에서 쓰게 한다. 큰 파일은 원본을 주지 않는다
+    const f = x.facts;
+    const original = Boolean(f && f.kind === 'other' && !f.large && !f.originalRemoved);
+    call('readFile', original ? { file: x.file, original: true } : { file: x.file }).then((r) => {
+      const url = r && r.ok ? r.dataUrl ?? r.card ?? null : null;
+      if (!url) { fileUrls.delete(x.file); return; }
+      fileUrls.set(x.file, urlText(url));
+      if (drawFrame() && drawn.ready) afterDraw();
+      render();
+    }, () => fileUrls.delete(x.file));
+  }
+}
+function withFiles(doc) {
+  const names = new Map((concept?.body?.files ?? []).map((x) => [x.name, fileUrls.get(x.file)]));
+  // 아직 받지 못했거나 표에 없는 이름은 빈 그림으로 둔다. asset: 주소를 그대로 두면 화면 정책이 막고 오류를 남긴다
+  const sub = (text) => text.replace(/asset:([A-Za-z0-9_-]+)/g, (m, k) => names.get(k) ?? BLANK_URL);
+  return { ...doc, html: sub(doc.html), css: sub(doc.css) };
+}
+
+function currentDoc() {
+  const b = concept?.body;
+  if (!b) return null;
+  if (view === 'work') return b.current ? withFiles(b.current) : null;
+  return b.catalog.find((c) => c.id === view)?.doc ?? null;
+}
+
+/** 지금 보는 문서의 페이지 목록. [{ id, number, title }] */
+function pagesOfView() {
+  const b = concept?.body;
+  if (!b) return [];
+  if (view === 'work') return b.slides.map((s) => ({ id: s.id, number: s.number, title: s.title || t('(no title)') }));
+  const c = b.catalog.find((x) => x.id === view);
+  return c ? c.start.map((k, i) => ({ id: `${c.id}-${k}`, number: i + 1, title: c.layouts.find((l) => l.key === k)?.title ?? k })) : [];
+}
+
+let frame = null;
+function ensureFrame() {
+  if (frame) return frame;
+  frame = document.createElement('iframe');
+  frame.setAttribute('id', 'frame');
+  frame.setAttribute('title', t('Presentation screen'));
+  // 스크립트만 허용하고 출처를 나눈다. 안쪽 스크립트는 플러그인 화면의 DOM 과 호스트 연결에 닿지 못한다. 화면 정책은 그대로 물려받는다
+  frame.setAttribute('sandbox', 'allow-scripts');
+  frameBox.append(frame);
+  return frame;
+}
+
+function sizeFrame() {
+  ensureFrame();
+  if (mode === 'present') { frameBox.style.width = ''; frameBox.style.height = ''; return; }
+  const avail = Math.max(240, (document.getElementById('canvas')?.clientWidth ?? 960) - 26);
+  const width = Math.floor(avail);
+  const height = Math.round((width * 9) / 16);
+  frameBox.style.width = `${width}px`;
+  frameBox.style.height = `${height}px`;
+  const size = concept?.body?.size ?? { width: 1920, height: 1080 };
+  // 위쪽 줄에 비율만 짧게 적고, 설명은 title 에 둔다
+  const percent = Math.round((width / size.width) * 100);
+  frameNote.textContent = `${percent}%`;
+  frameNote.setAttribute('title', t('Shows the {width}×{height} page at {percent}%. You can also turn pages with the arrow keys', { width: size.width, height: size.height, percent }));
+}
+
+/** 지금 보는 문서를 그린다. 같은 문서면 다시 그리지 않는다. */
+function drawFrame() {
+  const doc = currentDoc();
+  sizeFrame();
+  if (!doc) return false;
+  const pages = pagesOfView();
+  if (!pages.some((p) => p.id === slideId)) slideId = pages[0]?.id ?? null;
+  const key = `${view}|${doc.css}|${doc.html}`;
+  if (drawn.key === key) return true;
+  const nonce = `n${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+  drawn = { key, nonce, ready: false, base: drawn.base };
+  ensureFrame().srcdoc = srcdocFor(doc, nonce);
+  return false;
+}
+
+function toAgent(msg) {
+  if (!frame?.contentWindow || !drawn.nonce) return;
+  frame.contentWindow.postMessage({ aicHost: 1, nonce: drawn.nonce, ...msg }, '*');
+}
+
+function measureKeys(keys) {
+  return new Promise((resolve) => {
+    if (!drawn.ready) { resolve(null); return; }
+    const req = (measureSeq += 1);
+    measureWaits.set(req, resolve);
+    toAgent({ type: 'measure', req, keys });
+    setTimeout(() => { if (measureWaits.delete(req)) resolve(null); }, 3000);
+  });
+}
+
+function goSlide(id) {
+  slideId = id;
+  toAgent({ type: 'go', id });
+  render();
+}
+
+// ---- 호스트 ----
+
+window.addEventListener('message', (e) => {
+  const d = e.data;
+  if (frame && e.source === frame.contentWindow) {
+    if (typeof d === 'object' && d !== null && d.aicAgent === 1 && d.nonce === drawn.nonce) onAgent(d);
+    return;
+  }
+  if (e.source !== parent) return;
+  if (typeof d !== 'object' || d === null || d.aic !== 1) return;
+  if (d.event === 'change') { refresh(); return; }
+  const w = waiting.get(d.id);
+  if (!w) return;
+  waiting.delete(d.id);
+  if (d.error) w.reject(new Error(d.error));
+  else w.resolve(d.result);
+});
+
+function onAgent(d) {
+  if (d.type === 'ready') {
+    drawn.ready = true;
+    // 새 문서는 그릴 때의 페이지에서 시작한다. 그리는 사이 다른 페이지로 옮겼으면(페이지를 더한 뒤 등) 그쪽으로 보낸다
+    if (!slideId) slideId = d.slide;
+    else if (d.slide !== slideId) toAgent({ type: 'go', id: slideId });
+    toAgent({ type: 'mode', mode });
+    if (mode === 'present') toAgent({ type: 'focus' });
+    pushMarks();
+    render();
+    afterDraw();
+    return;
+  }
+  if (d.type === 'measured') {
+    const w = measureWaits.get(d.req);
+    if (w) { measureWaits.delete(d.req); w(d.m); }
+    return;
+  }
+  if (d.type === 'slide') {
+    if (d.id && d.id !== slideId) { slideId = d.id; pushMarks(); render(); remeasure(); }
+    return;
+  }
+  if (d.type === 'escape') { if (mode === 'present') setMode('select'); return; }
+  if (d.type === 'pick') { if (Array.isArray(d.path) && d.path.length) onPick(d.path, d.m, d.add === true); return; }
+  if (d.type === 'area' && d.rect) onArea(d);
+}
+
+const slides = () => concept?.body?.slides ?? [];
+const slideById = (id) => slides().find((s) => s.id === id) ?? null;
+const allEls = () => slides().flatMap((s) => s.elements.map((e) => ({ ...e, slide: s.id })));
+const elById = (id) => allEls().find((e) => e.id === id) ?? null;
+const catalogOf = (id) => concept?.body?.catalog?.find((c) => c.id === id) ?? null;
+/** 안쪽 문서의 키는 작업본에서는 element id 그대로다. 없는 키는 버린다. */
+const known = (list) => (list ?? []).filter((k) => elById(k));
+const onlyKnown = (map) => Object.fromEntries(Object.entries(map ?? {}).filter(([k]) => elById(k)));
+
+function basePayload(m) {
+  const deck = concept.body.deck;
+  const s = slideById(m.slide);
+  return {
+    format: SELECTION_FORMAT,
+    deck: deck.id,
+    slide: m.slide,
+    number: s ? s.number : 0,
+    sample: deck.sample ? { id: deck.sample.id, version: deck.sample.version } : null,
+    plugin: PLUGIN_VERSION,
+    renderer: RENDERER,
+    rev: drawn.base ?? concept.base,
+    viewport: m.viewport,
+    labels: {},
+    texts: onlyKnown(m.texts),
+    measured: onlyKnown(m.measured),
+  };
+}
+
+function withLabels(p, ids) {
+  for (const id of ids) { const e = elById(id); if (e) p.labels[id] = e.label; }
+  return p;
+}
+
+function onPick(pathKeys, m, add = false) {
+  // 참고 샘플은 보기만 한다(0.2.0). 고른 것을 보내지 않는다
+  if (view !== 'work') return;
+  const path = known(pathKeys);
+  if (!path.length || !m.slide) return;
+  const p = withLabels({ ...basePayload(m), kind: 'element', element: path[0], path }, path);
+  if (add) combinePick(p, [path[0]], { [path[0]]: path }, true, true);
+  else setSelection(p, true);
+}
+
+function onArea(d) {
+  if (view !== 'work' || !d.m.slide) return;
+  const candidates = known(d.candidates);
+  const gap = d.gap && elById(d.gap.a) && elById(d.gap.b) ? d.gap : null;
+  const p = withLabels({ ...basePayload(d.m), kind: 'area', area: d.rect, candidates, gap }, [...candidates, ...(gap ? [gap.a, gap.b] : [])]);
+  // 더하며 끌면 걸친 요소를, 없으면 간격의 두 요소를 지금 선택에 더한다(빼지는 않는다)
+  if (d.add === true) combinePick(p, candidates.length ? candidates : gap ? [gap.a, gap.b] : [], {}, false, true);
+  else setSelection(p, true);
+}
+
+// ---- 여러 요소 고르기(0.5.0, html-slides.md 20절, rawdev 2026-11-26. HTML 디자인 0.6.0 과 같다) ----
+// Shift, Ctrl(Mac 은 Cmd)을 누른 채 누르면 그 요소를 지금 선택에 더하고, 이미 골랐으면 뺀다. 누른 채 끌면 걸친 요소를 더한다.
+// 지금 선택이 영역이면 걸친 요소(없으면 간격의 두 요소)의 목록으로 바꾼 뒤 더하거나 빼고, 간격 값은 버린다.
+// 남은 요소가 하나면 kind 'element', 둘 이상이면 'elements'(고른 차례), 없으면 고른 것을 지운다. 여러 요소는 한 페이지 안에서만 고른다.
+
+/** 선택이 가리키는 요소 id. 잰 값과 글은 이 요소들의 것만 둔다. */
+function ownIds(p) {
+  if (p.kind === 'element') return p.path ?? [p.element];
+  if (p.kind === 'elements') return p.elements;
+  return [...(p.candidates ?? []), ...(p.gap ? [p.gap.a, p.gap.b] : [])];
+}
+
+/** 선택의 이름, 글, 잰 값을 그 선택이 가리키는 요소의 것만 남긴다. */
+function trimmed(p) {
+  const ids = new Set(ownIds(p));
+  const only = (map) => Object.fromEntries(Object.entries(map ?? {}).filter(([k]) => ids.has(k)));
+  return { ...p, labels: only(p.labels), texts: only(p.texts), measured: only(p.measured) };
+}
+
+/** 요소를 감싼 요소들(안쪽에서 바깥으로). 화면이 받은 요소 목록으로 찾고, 모르는 요소면 그 요소 하나다. */
+function pathOfId(id) {
+  const out = [];
+  for (let x = elById(id); x && out.length < 50; x = x.parent ? elById(x.parent) : null) out.push(x.id);
+  return out.length ? out : [id];
+}
+
+/** 지금 선택을 요소 목록으로 본다. 영역이면 걸친 요소이고, 없으면 간격의 두 요소다. */
+function pickedOf(p) {
+  if (p.kind === 'elements') return { ids: [...p.elements], paths: { ...(p.paths ?? {}) } };
+  if (p.kind === 'element') return { ids: [p.element], paths: { [p.element]: p.path ?? [p.element] } };
+  const ids = [...new Set(p.candidates?.length ? p.candidates : p.gap ? [p.gap.a, p.gap.b] : [])];
+  return { ids, paths: Object.fromEntries(ids.map((id) => [id, pathOfId(id)])) };
+}
+
+/** 요소 하나에 하는 일(직접 고치기, 파일 넣기)의 대상. 여러 요소를 골랐으면 마지막에 고른 것이다. */
+const actedElement = (p) => (p?.kind === 'element' ? p.element : p?.kind === 'elements' ? p.elements[p.elements.length - 1] : null);
+/** 선택이 가리키는 요소들. 영역은 빈 목록이다(목록에서 고른 표시를 하지 않는다). */
+const pickedIds = (p) => (p?.kind === 'element' ? [p.element] : p?.kind === 'elements' ? p.elements : []);
+/** 클릭에 Shift, Ctrl, Cmd 가 눌려 있었는지. */
+const addKey = (ev) => Boolean(ev && (ev.shiftKey || ev.ctrlKey || ev.metaKey));
+
+/**
+ * 더하며 고른 것(plain 은 보통으로 골랐을 때의 선택)을 지금 선택과 합친다. ids 는 더하거나 뺄 요소, paths 는 그 요소의 감싼 요소들이고,
+ * toggle 이면 이미 고른 요소를 뺀다. 지금 선택이 없거나, 처음 고른 뒤 발표 자료가 바뀌었거나(그린 기준 rev 가 다르면), 다른 페이지에서
+ * 골랐으면 보통으로 고른 것과 같다. 이름, 글, 잰 값은 합치고(이번에 잰 값이 앞선다), 화면 배율과 기준은 이번에 고른 것을 따른다.
+ */
+function combinePick(plain, ids, paths, toggle, toTalk) {
+  const cur = selection?.payload;
+  if (!cur || cur.rev !== plain.rev || cur.slide !== plain.slide) { setSelection(trimmed(plain), toTalk); return; }
+  const list = pickedOf(cur);
+  let changed = false;
+  for (const id of ids) {
+    const at = list.ids.indexOf(id);
+    if (at >= 0) {
+      if (!toggle) continue;
+      list.ids.splice(at, 1);
+      delete list.paths[id];
+    } else {
+      list.ids.push(id);
+      list.paths[id] = paths[id] ?? pathOfId(id);
+    }
+    changed = true;
+  }
+  // 더할 것이 없으면(빈 곳을 더하며 끌었으면) 지금 선택을 그대로 두고 표시만 되돌린다
+  if (!changed) { pushMarks(); return; }
+  if (!list.ids.length) { clearSelection(); return; }
+  const next = { ...plain, labels: { ...cur.labels, ...plain.labels }, texts: { ...cur.texts, ...plain.texts }, measured: { ...cur.measured, ...plain.measured } };
+  for (const k of ['element', 'path', 'area', 'candidates', 'gap', 'elements', 'paths']) delete next[k];
+  const one = list.ids.length === 1 ? list.ids[0] : null;
+  const shaped = one
+    ? { ...next, kind: 'element', element: one, path: list.paths[one] ?? [one] }
+    : { ...next, kind: 'elements', elements: list.ids, paths: list.paths };
+  setSelection(trimmed(withLabels(shaped, ownIds(shaped))), toTalk);
+}
+
+/** 고른 것을 지운다(더하며 고르다 모두 뺐을 때). 호스트에도 지웠다고 알린다. */
+function clearSelection() {
+  selection = null;
+  selectionGen += 1;
+  pushMarks();
+  render();
+  notifyPick();
+}
+// ---- 여러 요소 고르기 끝 ----
+
+/** 슬라이드에서 누르거나 끌어 고르면(toTalk) 바로 말을 적도록 보내는 칸에 초점을 옮긴다. 목록에서 고를 때는 옮기지 않는다. */
+function setSelection(payload, toTalk = false) {
+  selection = { gen: (selectionGen += 1), payload, shared: null, redrawn: null, shareSeq: 0, measureSeq: 0 };
+  pushMarks();
+  render();
+  notifyPick();
+  if (toTalk) focusTalk();
+}
+
+/** 선택이 가리키는 record. 보낼 때와 고른 것을 알릴 때 같다. 요소는 record 가 아니라 번호이므로 그 페이지 하나다(0.2.0). */
+function selectionRecords(p) {
+  return [p.slide];
+}
+
+/** 고른 것을 호스트에 알린다(032 30절 11번, rawdev 2026-11-18). 코어는 기록하지 않고 선택 id 를 만들지 않으며 AI 를 깨우지 않는다.
+ *  AI 는 read_selection 에서 "화면에서 지금 고른 것(보내지 않음)" 으로 읽는다. 모양은 shareSelection 에서 role 과 said 를 뺀 것이고
+ *  답은 기다리지 않는다. 보낸 뒤에는 코어가 지우므로 null 을 보내지 않고, 화면이 바뀌거나 닫히면 호스트가 지운다. */
+function notifyPick() {
+  if (!caps.conceptPick || caps.edit === false) return;
+  const p = selection?.payload ?? null;
+  call('setPick', p ? { base: p.rev, payload: p, records: selectionRecords(p) } : null).catch(() => {});
+}
+
+/** 고른 뒤 말 칸으로 초점을 옮긴다. 초점을 줄 때의 스크롤은 막고, 보내는 칸이 화면 밖에 있을 때만 보일 만큼 움직인다(위에 붙어 있어 보통은 움직이지 않는다).
+ *  그래야 방금 고른 곳이 화면에서 크게 밀려나지 않는다. */
+function focusTalk() {
+  if (typeof talkInput?.focus !== 'function') return;
+  try { talkInput.focus({ preventScroll: true }); } catch { talkInput.focus(); }
+  if (typeof talkEl.getBoundingClientRect !== 'function') return;
+  const r = talkEl.getBoundingClientRect();
+  if (r.bottom > window.innerHeight || r.top < 0) talkEl.scrollIntoView({ block: 'nearest' });
+}
+
+/** 요소 목록이나 감싼 구역에서 고른다. 그 페이지로 가서 다시 잰다.
+ *  add 면(목록에서 Shift, Ctrl, Cmd 를 누른 채 누르면) 슬라이드에서 더하며 누를 때와 같이 지금 선택에 더하거나 뺀다. 다른 페이지의 요소면 새로 고른다. */
+async function selectElement(id, add = false) {
+  const e = elById(id);
+  if (!e) return;
+  if (e.slide !== slideId) goSlide(e.slide);
+  const keys = [];
+  for (let x = e; x; x = x.parent ? elById(x.parent) : null) keys.push(x.id);
+  const gen = selectionGen;
+  // 더할 때는 같은 페이지에서 지금 고른 요소도 함께 재어, 합친 선택의 값이 모두 같은 때 잰 것이 되게 한다
+  const more = add && selection && selection.payload.slide === e.slide ? selectionKeys(selection.payload) : [];
+  const m = (await measureKeys([...new Set([...keys, ...more])])) ?? { measured: {}, texts: {}, viewport: { width: 1920, height: 1080 }, slide: e.slide };
+  if (gen !== selectionGen) return;
+  if (m.slide !== e.slide) m.slide = e.slide;
+  const p = withLabels({ ...basePayload(m), kind: 'element', element: id, path: keys }, keys);
+  if (add) combinePick(p, [id], { [id]: keys }, true, false);
+  else setSelection(p);
+}
+
+function selectionKeys(p) {
+  const ids = p.kind === 'element' ? [p.element] : p.kind === 'elements' ? p.elements : [...(p.candidates ?? []), ...(p.gap ? [p.gap.a, p.gap.b] : [])];
+  return [...new Set(ids)];
+}
+
+function pushMarks() {
+  if (!drawn.ready) return;
+  if (mode === 'present') { toAgent({ type: 'marks', marks: null }); return; }
+  if (view !== 'work') { toAgent({ type: 'marks', marks: null }); return; }
+  const p = selection?.payload;
+  if (!p) { toAgent({ type: 'marks', marks: null }); return; }
+  const labels = {};
+  for (const id of Object.keys(p.labels)) { const e = elById(id); if (e) labels[id] = `${e.label} ${id}`; }
+  // 끈 사각형은 그때 그린 화면의 좌표다. 다시 그린 뒤에는 숨기고 같은 두 요소 사이의 간격만 표시한다
+  const rect = p.rev === (drawn.base ?? concept.base) ? p.area : null;
+  // picked 는 안쪽 문서가 더하며 고를 때 함께 잴 지금 고른 요소들이다(0.5.0)
+  const picked = selectionKeys(p).filter((x) => elById(x));
+  toAgent({ type: 'marks', marks: p.kind === 'element'
+    ? { slide: p.slide, keys: [p.element].filter((x) => elById(x)), labels, picked }
+    : p.kind === 'elements' ? { slide: p.slide, keys: picked, labels, picked }
+    : { slide: p.slide, rect, slideRect: true, gap: p.gap && elById(p.gap.a) && elById(p.gap.b) ? p.gap : null, keys: [], labels, picked } });
+}
+
+/** 그린 뒤에 할 일: 그린 기준을 호스트에 알리고, 선택이 있으면 같은 대상을 다시 잰다. */
+async function afterDraw() {
+  if (drawPending && concept && typeof concept.renderToken === 'string') {
+    drawPending = false;
+    drawn.base = concept.base;
+    parent.postMessage({ aic: 1, event: 'rendered', token: concept.renderToken }, '*');
+  }
+  await remeasure();
+  await checkPlaced();
+}
+
+async function remeasure() {
+  const sel = selection;
+  const p = sel?.payload;
+  if (!p || view !== 'work' || !concept || !drawn.ready) return;
+  if (p.rev === concept.base && !sel.redrawn) return; // 선택한 revision 그대로면 당시 값과 같다
+  if (sel.redrawn && sel.redrawn.rev === concept.base) return;
+  // 다른 페이지를 보고 있으면 그 페이지로 돌아올 때까지 측정 대기다(html-slides.md 9절)
+  if (slideId !== p.slide) return;
+  const seq = (sel.measureSeq += 1);
+  const base = concept.base;
+  const nonce = drawn.nonce;
+  const m = await measureKeys(selectionKeys(p));
+  if (!m || m.slide !== p.slide || selection !== sel || sel.measureSeq !== seq || drawn.nonce !== nonce || concept.base !== base || view !== 'work') return;
+  const measured = onlyKnown(m.measured);
+  let gap = null;
+  if (p.gap) {
+    const a = measured[p.gap.a], b = measured[p.gap.b];
+    if (a && b) gap = { ...p.gap, px: Math.round((p.gap.direction === 'vertical' ? b.y - (a.y + a.height) : b.x - (a.x + a.width)) * 10) / 10 };
+  }
+  const redrawn = { rev: base, slide: p.slide, viewport: m.viewport, renderer: RENDERER, measured, gap, missing: m.missing ?? [] };
+  sel.redrawn = redrawn;
+  if (sel.shared && caps.conceptSelection) {
+    try {
+      await call('reportMeasurement', { selection: sel.shared.id, payload: redrawn });
+    } catch (err) {
+      toast(t('Could not send the new measurements: {error}', { error: err.message }), true);
+    }
+  }
+  pushMarks();
+  render();
+}
+
+let drawPending = false;
+let inflight = null;
+let again = false;
+function refresh() {
+  if (inflight) { again = true; return inflight; }
+  inflight = (async () => {
+    try {
+      const c = await call('readConcept');
+      errorEl.hidden = true;
+      // 다른 참여자(AI)의 아직 합쳐지지 않은 변경까지 얹은 상태를 그린다(HTML 디자인과 같다)
+      concept = { ...c, body: c.withOthers ?? c.body };
+      loadFiles();
+      const b = concept.body ?? {};
+      // 샘플을 보고 있을 때 발표 자료가 처음 생기거나 새 자료로 바뀌면 그쪽으로 옮긴다(코어 세션의 실제 시험, html-slides.md 18절)
+      if (b.deck && seenDeck !== undefined && seenDeck !== b.deck.id && view !== 'work') { view = 'work'; slideId = null; }
+      seenDeck = b.deck?.id ?? null;
+      if (view === null || (view === 'work' && !b.deck)) view = b.deck ? 'work' : b.catalog?.[0]?.id ?? null;
+      if (selection && b.deck && selection.payload.deck !== b.deck.id) { selection = null; selectionGen += 1; notifyPick(); }
+      drawPending = typeof c.renderToken === 'string';
+      render();
+      if (drawFrame() && drawn.ready) await afterDraw();
+    } catch (err) {
+      errorEl.textContent = err.message;
+      errorEl.hidden = false;
+    }
+  })().finally(() => {
+    inflight = null;
+    if (again) { again = false; refresh(); }
+  });
+  return inflight;
+}
+
+let toastTimer = null;
+function toast(text, bad = false) {
+  toastEl.textContent = text;
+  toastEl.classList.toggle('bad', bad);
+  toastEl.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toastEl.hidden = true; }, bad ? 7000 : 3500);
+}
+
+// said 는 사람이 화면에서 누른 작업의 알림이다. 논리의 summary 는 AI 가 읽는 영어라, 화면 언어로 쓴 알림을 대신 보인다(코어 세션 2026-11-25 실제 시험)
+async function send(steps, said) {
+  if (committing) return null;
+  committing = true;
+  try {
+    const res = await call('applyOperation', { base: concept.base, steps });
+    if (!res.ok) { toast(res.summary ?? res.error, true); await refresh(); return null; }
+    toast(typeof said === 'function' ? said(res) : (said ?? res.summary));
+    await refresh();
+    return res;
+  } catch (err) {
+    toast(err.message, true);
+    return null;
+  } finally {
+    committing = false;
+  }
+}
+
+// ---- 화면 ----
+
+function el(tag, props, ...children) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props ?? {})) {
+    if (k === 'class') n.className = v;
+    else if (k === 'on') for (const [ev, fn] of Object.entries(v)) n.addEventListener(ev, fn);
+    else if (k === 'value') n.value = v;
+    else if (v !== false && v !== null && v !== undefined) n.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of children.flat(Infinity)) {
+    if (c === null || c === undefined || c === false) continue;
+    n.append(c instanceof Node ? c : String(c));
+  }
+  return n;
+}
+const btn = (label, onClick, extra = {}) => el('button', { type: 'button', class: 'btn', on: { click: onClick }, ...extra }, label);
+const pressed = (on) => (on ? 'true' : 'false');
+const number = (n) => n.toLocaleString('ko-KR');
+function icon(name) {
+  const s = el('span', { class: 'ic', 'aria-hidden': 'true' });
+  s.innerHTML = `<svg viewBox="0 0 16 16">${ICONS[name]}</svg>`;
+  return s;
+}
+/** 아이콘 버튼. 이름은 aria-label 과 title 에 둔다. title 을 따로 주면 그것을 보인다. */
+const iconBtn = (name, label, onClick, extra = {}, ...more) => el('button', { type: 'button', class: 'icon-btn', 'aria-label': label, title: label, on: { click: onClick }, ...extra }, icon(name), ...more);
+
+// 접는 칸의 열림은 다시 그려도 지킨다. 화면을 다시 그릴 때마다 닫히지 않게 사람이 연 것을 기억한다
+const folds = {};
+function fold(key, open, summary, children, extra = {}, summaryProps = {}) {
+  return el('details', { ...extra, open: folds[key] ?? open, on: { toggle: (e) => { folds[key] = e.target.open; } } }, el('summary', summaryProps, summary), children);
+}
+// 펼친 메뉴는 바깥을 누르면 닫는다
+document.addEventListener?.('click', (e) => {
+  for (const d of document.querySelectorAll('details.menu[open]')) if (!d.contains(e.target)) { d.open = false; folds[d.dataset.fold] = false; }
+});
+
+// 오른쪽 편집 칸(발표 자료 정보, 페이지 목록과 페이지 도구, 고른 것의 잰 값, 문구와 스타일 고치기, 요소 목록). 발표 자료 화면에서는
+// 닫힌 채 시작하고 위쪽 줄 오른쪽 버튼으로 연다. 샘플 고르기와 참고 샘플 화면에서는 그 칸이 그 화면의 할 일(시작하기, 돌아가기)이라
+// 늘 보인다(rawdev 2026-11-24, 코어 화면 032 34절과 같은 방향)
+let sideOpen = false;
+const sideShown = () => !concept?.body?.deck || view !== 'work' || sideOpen;
+function toggleSide() { sideOpen = !sideOpen; render(); }
+
+function renderBar() {
+  const b = concept.body;
+  // 보는 화면은 메뉴 하나로 고른다. 메뉴 이름이 지금 보는 화면이라 펼치지 않아도 안다
+  const name = (id) => (b.deck ? (id === 'work' ? t('Deck') : t('Reference: {name}', { name: catalogOf(id)?.title ?? id })) : t('Sample: {name}', { name: catalogOf(id)?.title ?? id }));
+  const choose = (id) => { folds.view = false; switchView(id); };
+  const items = [...(b.deck ? [btn(t('Deck'), () => choose('work'), { 'aria-pressed': pressed(view === 'work') })] : []),
+    ...b.catalog.map((c) => btn(b.deck ? t('Reference: {name}', { name: c.title }) : c.title, () => choose(c.id), { 'aria-pressed': pressed(view === c.id) }))];
+  const views = fold('view', false, name(view), el('div', { class: 'pop', role: 'group', 'aria-label': t('View') }, items),
+    { class: 'menu', 'data-fold': 'view' }, { title: t('Choose what to view') });
+  // 지금 몇 쪽인지는 한눈에 보여야 하므로 위쪽 줄에 둔다. 이 페이지가 AiAkiv 저장 한도를 넘으면 그것도 적는다
+  const pages = pagesOfView();
+  const at = pages.findIndex((p) => p.id === slideId);
+  const cur = view === 'work' ? slideById(slideId) : null;
+  const nav = pages.length ? el('div', { class: 'group', role: 'group', 'aria-label': t('Pages') },
+    iconBtn('prev', t('Previous page'), () => goSlide(pages[at - 1].id), { disabled: at <= 0 }),
+    el('span', { class: 'meta', title: at >= 0 ? t('Page {number}: {title}', { number: pages[at].number, title: pages[at].title }) : '' }, `${at + 1} / ${pages.length}`),
+    iconBtn('next', t('Next page'), () => goSlide(pages[at + 1].id), { disabled: at < 0 || at >= pages.length - 1 }),
+    cur && !cur.aiakiv ? el('span', { class: 'warn', title: t('The source of this page is over {max} characters, so it cannot be saved to AiAkiv. You can still edit and save it', { max: number(b.aiakivMax) }) }, t('Over AiAkiv limit')) : null) : null;
+  const modes = el('div', { class: 'group', role: 'group', 'aria-label': t('Mode') },
+    btn(t('Pick'), () => setMode('select'), { 'aria-pressed': pressed(mode === 'select'), title: `${t('Click the slide to pick an element, or drag to pick an area. Write a message in the send bar at the top and send it to the AI')}. ${t('To pick several elements together, hold Shift or Ctrl (Cmd on a Mac) while you click or drag; clicking a picked element that way takes it out.')}` }),
+    btn(t('Presentation preview'), () => setMode('present'), { 'aria-pressed': pressed(mode === 'present'), title: t('Presents inside the plugin area. Real full screen works in the saved file') }), frameNote);
+  const canSave = Boolean(b.deck) && Array.isArray(caps.output) && caps.output.includes('html');
+  const save = iconBtn('save', t('Save as HTML file'), saveHtml, { disabled: !canSave, title: canSave ? t('Save as HTML file: saves this deck as a single HTML file. Open it in a browser to present in full screen') : !b.deck ? t('Save as HTML file: start a deck first, then save') : t('Save as HTML file: this host cannot save HTML yet') });
+  // 닫힌 편집 칸에 새로 다시 잰 값이 오면 버튼에 점을 찍는다. 열면 지운다
+  const fresh = !sideOpen && Boolean(selection?.redrawn) && selection.seen !== selection.redrawn;
+  const side = b.deck && view === 'work'
+    ? iconBtn('side', t('Edit panel'), toggleSide, { 'aria-pressed': pressed(sideOpen), 'aria-controls': 'side',
+      title: `${sideOpen ? t('Close the edit panel: page list and page tools, measurements of what you picked, text and style editing, element list') : t('Open the edit panel: page list and page tools, measurements of what you picked, text and style editing, element list')}${fresh ? `. ${t('New measurements are in')}` : ''}` }, fresh ? el('span', { class: 'dot' }) : null)
+    : null;
+  barEl.replaceChildren(...[views, nav, modes, el('span', { class: 'spacer' }), save, side].filter(Boolean));
+}
+
+function switchView(v) {
+  view = v;
+  slideId = null;
+  drawFrame();
+  render();
+}
+
+function setMode(m) {
+  mode = m;
+  document.body.classList.toggle('present', m === 'present');
+  endShow.hidden = m !== 'present';
+  toAgent({ type: 'mode', mode });
+  pushMarks();
+  sizeFrame();
+  render();
+  if (m === 'present') { frame?.focus(); toAgent({ type: 'focus' }); }
+}
+endShow.addEventListener('click', () => setMode('select'));
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && mode === 'present') setMode('select'); });
+
+async function saveHtml() {
+  try {
+    const res = await call('saveOutput', { base: concept.base, format: 'html' });
+    if (res?.ok) toast(t('Saved: {file}. Open it in a browser and press [전체화면] (Full screen) or F to present', { file: res.fileName ?? res.artifact }));
+    else toast(res?.summary ?? res?.error ?? t('Could not save'), true);
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+function boxText(b) {
+  if (!b) return t('none');
+  return `${b.x}, ${b.y} / ${b.width}×${b.height}${b.lines ? `, ${t('{count} lines', { count: b.lines })}` : ''}`;
+}
+
+function compareTable(p) {
+  const redrawn = selection?.redrawn ?? null;
+  const rows = [];
+  const head = el('tr', {}, el('th', {}, ''), el('th', {}, t('At selection {rev}', { rev: p.rev })), el('th', {}, redrawn ? t('Redrawn {rev}', { rev: redrawn.rev }) : t('Redrawn')));
+  if (p.gap) rows.push(el('tr', {}, el('th', {}, t('Gap')), el('td', {}, `${p.gap.px}px`), el('td', {}, redrawn?.gap ? `${redrawn.gap.px}px` : '-')));
+  // 여러 요소를 골랐으면 고른 요소마다 한 줄씩, 고른 차례로 적는다
+  for (const id of p.kind === 'elements' ? p.elements : Object.keys(p.measured)) {
+    rows.push(el('tr', {}, el('th', {}, `${p.labels[id] ?? id}`), el('td', {}, boxText(p.measured[id])), el('td', {}, redrawn ? (redrawn.missing?.includes(id) ? t('gone') : boxText(redrawn.measured[id])) : '-')));
+  }
+  const note = !redrawn
+    ? el('p', { class: 'note' }, p.rev === concept.base ? t('Nothing has changed yet, so the values are the same as at selection. Values are on the 1920×1080 page.') : slideId !== p.slide ? t('Waiting for measurement: go back to the page of this selection to measure again.') : t('Waiting for measurement: it measures again when the new revision is drawn.'))
+    : null;
+  return [fold('measure', false, redrawn ? t('Measurements: at selection and redrawn {rev}', { rev: redrawn.rev }) : t('Measurements'), [el('table', { class: 'compare' }, el('thead', {}, head), el('tbody', {}, rows)), note], { class: 'sub' })];
+}
+
+function selectionSection() {
+  const p = selection?.payload;
+  if (!p) {
+    return el('section', {}, el('h2', {}, t('Picked')),
+      el('p', { class: 'note' }, t('You have not picked anything yet. Click or drag on the slide to pick. With the keyboard, pick from the element list below.'), ' ',
+        t('To pick several elements together, hold Shift or Ctrl (Cmd on a Mac) while you click or drag; clicking a picked element that way takes it out.')));
+  }
+  const s = slideById(p.slide);
+  const page = s ? t('page {number}', { number: s.number }) : t('removed page');
+  const parts = [el('h2', {}, p.kind === 'element' ? t('Picked element ({page})', { page })
+    : p.kind === 'elements' ? t('Picked elements ({count}, {page})', { count: p.elements.length, page })
+    : t('Picked area ({page})', { page }))];
+  if (p.kind === 'elements') {
+    // 고른 차례로 적는다. 하나를 누르면 그 요소만 고르고, 더하며 누르면 뺀다. 직접 고치기는 마지막에 고른 요소에 한다
+    const last = actedElement(p);
+    parts.push(el('div', { class: 'crumbs' }, p.elements.map((id) => el('button', { type: 'button', class: 'chip', 'aria-current': id === last ? 'true' : 'false', on: { click: (ev) => selectElement(id, addKey(ev)) } }, elById(id)?.label ?? p.labels[id] ?? id))));
+    parts.push(el('p', { class: 'note' }, t('Edits below change only the last one picked. Click one to pick only that element.')));
+  } else if (p.kind === 'element') {
+    const e = elById(p.element);
+    parts.push(el('dl', { class: 'kv' },
+      el('dt', {}, t('Element')), el('dd', {}, `${e?.label ?? p.labels[p.element]} (${p.element})`),
+      p.texts[p.element] !== undefined ? [el('dt', {}, t('Text')), el('dd', {}, p.texts[p.element])] : null));
+    if (p.path && p.path.length > 1) {
+      parts.push(el('div', { class: 'crumbs' }, el('span', { class: 'note' }, t('Pick an enclosing part')),
+        p.path.map((id) => el('button', { type: 'button', class: 'chip', 'aria-current': id === p.element ? 'true' : 'false', on: { click: () => selectElement(id) } }, elById(id)?.label ?? id))));
+    }
+  } else {
+    parts.push(el('dl', { class: 'kv' },
+      el('dt', {}, t('Area')), el('dd', {}, `${p.area.x}, ${p.area.y} / ${p.area.width}×${p.area.height}`),
+      el('dt', {}, t('Elements in it')), el('dd', {}, p.candidates.length ? '' : t('none')),
+      p.gap ? [el('dt', {}, t('Between')), el('dd', {}, p.gap.direction === 'vertical'
+        ? t('vertical {px}px between {a} and {b}', { px: p.gap.px, a: p.labels[p.gap.a], b: p.labels[p.gap.b] })
+        : t('horizontal {px}px between {a} and {b}', { px: p.gap.px, a: p.labels[p.gap.a], b: p.labels[p.gap.b] }))] : null));
+    if (p.candidates.length) {
+      parts.push(el('div', { class: 'crumbs' }, p.candidates.map((id) => el('button', { type: 'button', class: 'chip', on: { click: () => selectElement(id) } }, elById(id)?.label ?? id))));
+      if (p.candidates.length > 1) parts.push(el('p', { class: 'note' }, t('Several elements are in it. Click one to point at that element only.')));
+    }
+  }
+  parts.push(...compareTable(p));
+  return el('section', {}, parts);
+}
+
+// 역할(바꿀 곳, 참고할 곳)은 메뉴로 고르지 않는다. 사람의 말로 구별하고, 보낼 때는 늘 change 를 보낸다
+// (rawdev 2026-11-25 "굳이 메뉴가 필요한지 모르겠네", 032 30절 1번. 0.3.0 앞의 호스트는 role 이 없으면 거절해서 뺄 수 없다)
+let talk = { said: '' };
+let talkInput = null;
+const MAX_TALK_NAMES = 3;
+
+/** 보내는 칸에 적는 고른 것의 한 줄. 몇 쪽의 무엇인지 사람이 바로 알아보게 쓴다. */
+function selText(p) {
+  const s = slideById(p.slide);
+  const page = s ? t('page {number}', { number: s.number }) : t('a removed page');
+  const label = (id) => elById(id)?.label ?? p.labels[id] ?? id;
+  if (p.kind === 'element') {
+    const text = p.texts[p.element];
+    return `${t('{label} on {page}', { label: label(p.element), page })}${text ? ` "${text.length > 30 ? `${text.slice(0, 30)}…` : text}"` : ''}`;
+  }
+  if (p.kind === 'elements') {
+    const names = p.elements.slice(0, MAX_TALK_NAMES).map(label).join(', ');
+    return p.elements.length > MAX_TALK_NAMES
+      ? t('{count} elements on {page} ({names} and {more} more)', { count: p.elements.length, page, names, more: p.elements.length - MAX_TALK_NAMES })
+      : t('{count} elements on {page} ({names})', { count: p.elements.length, page, names });
+  }
+  if (p.gap) return t('the area between {a} and {b} on {page}', { a: label(p.gap.a), b: label(p.gap.b), page });
+  if (!p.candidates.length) return t('an empty area on {page}', { page });
+  const names = p.candidates.slice(0, MAX_TALK_NAMES).map(label).join(', ');
+  return p.candidates.length > MAX_TALK_NAMES
+    ? t('an area on {page} ({names} and {more} more)', { page, names, more: p.candidates.length - MAX_TALK_NAMES })
+    : t('an area on {page} ({names})', { page, names });
+}
+
+/** 고른 뒤 다시 그린 값이 오면 한눈에 보이게 보내는 칸의 줄에 간격의 변화를 적는다. */
+function gapChange(p) {
+  const r = selection?.redrawn;
+  return p.gap && r?.gap ? ` ${t('The gap was {before}px and is now {after}px.', { before: p.gap.px, after: r.gap.px })}` : '';
+}
+
+// 고른 것을 AI 에게 보내는 칸(svg 플러그인의 보내는 칸과 같은 이유, rawdev 2026-11-18). 위쪽 아이콘 줄 바로 아래에 붙여 늘 보이게 둔다(처음에는 슬라이드 아래였다, rawdev 2026-11-25 위로 옮김).
+// 한 줄로 줄였다(rawdev 2026-11-24): 고르기 전에는 말 칸의 안내 글이 할 일을 말하고, 차례와 AI 가 읽는 방식은 [?] 를 눌러 본다.
+// 고른 뒤에는 고른 것, 보냈는지, 다시 잰 간격처럼 한눈에 보여야 하는 것만 한 줄로 적는다.
+// 말은 비워도 보내고(코어는 말 없는 선택을 받는다) Enter 로도 보낸다. Esc 는 초점을 슬라이드로 돌려 화살표로 넘기게 한다
+function renderTalk() {
+  const show = Boolean(concept?.body?.deck) && view === 'work';
+  talkEl.hidden = !show;
+  if (!show) { talkInput = null; talkEl.replaceChildren(); return; }
+  const p = selection?.payload ?? null;
+  const can = Boolean(caps.conceptSelection) && caps.edit !== false;
+  const said = el('input', { type: 'text', 'data-keep': 'said', 'aria-label': t('What to tell the AI about the picked place'), value: talk.said, disabled: !can,
+    placeholder: p ? t('For example: make this title shorter. You can also send it empty') : t('First click or drag on the slide to pick what to change, then write your message here and send it'),
+    on: {
+      input: (e) => { talk.said = e.target.value; },
+      keydown: (e) => {
+        if (e.key === 'Enter' && !e.isComposing && selection && can) { e.preventDefault(); shareSelection(); }
+        if (e.key === 'Escape') { e.target.blur(); frame?.focus(); toAgent({ type: 'focus' }); }
+      },
+    } });
+  talkInput = said;
+  // 편집 칸이 닫혀 있으면 고른 요소를 직접 고칠 수 있다는 것을 줄 끝에 알린다
+  const direct = p && actedElement(p) && caps.edit !== false && !sideOpen ? btn(t('Edit directly'), toggleSide, { class: 'link', title: t('Opens the edit panel so you can edit text, links and styles yourself') }) : null;
+  let head = null;
+  if (!can) {
+    head = el('p', { class: 'state' }, caps.edit === false ? t('A view-only screen does not send to the AI.') : t('This host cannot send what you picked to the AI yet.'));
+  } else if (p && selection.shared) {
+    head = el('p', { class: 'state' }, el('span', { class: 'done' }, t('Sent to the AI (selection {id}).', { id: selection.shared.id })),
+      ` ${selText(p)}, ${selection.shared.said ? t('message "{said}"', { said: selection.shared.said }) : t('no message')}.${gapChange(p)}`, direct);
+  } else if (p) {
+    head = el('p', { class: 'state' }, el('b', {}, t('Picked: {what}.', { what: selText(p) })), ' ', el('span', { class: 'wait' }, t('Not sent to the AI yet.')), gapChange(p), direct);
+  }
+  const help = fold('help', false, '?', el('div', { class: 'pop' },
+    el('ol', { class: 'steps' },
+      el('li', {}, t('Click what to change on the slide above. Drag across several elements to pick an area.'), ' ',
+        t('To pick several elements together, hold Shift or Ctrl (Cmd on a Mac) while you click or drag; clicking a picked element that way takes it out.')),
+      el('li', {}, t('Write your message in this bar and press [Send to AI] or Enter. The message can be empty.'))),
+    el('p', { class: 'hint' }, caps.conceptPick
+      ? t('The AI can read what you picked, but picking does not wake the AI. To have it work, write a message and press [Send to AI].')
+      : t('Picking alone does not tell the AI. When you send, the AI reads the place and your message together.'))), { class: 'help' }, { 'aria-label': t('Help for the send bar'), title: t('Help for the send bar') });
+  talkEl.classList.toggle('unsent', Boolean(p) && can && !selection.shared);
+  talkEl.replaceChildren(...[head, el('div', { class: 'line' }, said,
+    btn(t('Send to AI'), shareSelection, { class: 'btn primary', disabled: !can || !p, title: !can ? t('This screen does not send') : p ? t('Sends what you picked and your message to the AI. The message can be empty') : t('First pick what to change on the slide') }), help)].filter(Boolean));
+}
+
+/** 다시 그릴 때 쓰던 칸(data-keep)의 초점과 커서를 지킨다(svg 플러그인의 keepFocus 와 같다). */
+function keepFocus(fn) {
+  const a = document.activeElement;
+  const key = a && typeof a.getAttribute === 'function' ? a.getAttribute('data-keep') : null;
+  const range = key && typeof a.selectionStart === 'number' ? [a.selectionStart, a.selectionEnd] : null;
+  fn();
+  if (!key) return;
+  const b = document.querySelector(`[data-keep="${key}"]`);
+  if (!b || b === a) return;
+  b.focus();
+  if (range && b.setSelectionRange) try { b.setSelectionRange(range[0], range[1]); } catch {}
+}
+
+async function shareSelection() {
+  const sel = selection;
+  const p = sel?.payload;
+  if (!p) return;
+  const records = selectionRecords(p);
+  const role = 'change';
+  const said = talk.said;
+  const seq = (sel.shareSeq += 1);
+  try {
+    const res = await call('shareSelection', { base: p.rev, role, said: said.trim(), payload: p, records });
+    if (!res?.ok) { toast(res?.summary ?? res?.error ?? t('Could not send the selection'), true); return; }
+    if (sel.shareSeq === seq) sel.shared = { id: res.selection, role, said: said.trim() };
+    if (selection !== sel) { toast(t('Sent the earlier selection as {id}. What you picked now is not sent yet', { id: res.selection })); return; }
+    if (talk.said === said) talk = { said: '' };
+    toast(t('Sent selection {id}', { id: res.selection }));
+    render();
+    if (sel.shared?.id === res.selection && sel.redrawn && caps.conceptSelection) await call('reportMeasurement', { selection: res.selection, payload: sel.redrawn });
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+let form = { text: null, property: 'font-size', value: '', state: 'none', link: null, for: null };
+function editSection() {
+  const p = selection?.payload;
+  // 여러 요소를 골랐으면 마지막에 고른 요소를 고친다(0.5.0)
+  if (!p || !actedElement(p) || caps.edit === false) return null;
+  const e = elById(actedElement(p));
+  if (!e) return null;
+  const linkNow = e.link && e.link.href.startsWith('#') ? e.link.href.slice(1) : null;
+  if (form.for !== e.id) form = { ...form, text: e.original, value: '', link: linkNow, for: e.id };
+  const parts = [el('h2', {}, t('Edit: {label} ({id})', { label: e.label, id: e.id }))];
+  if (e.original !== null) {
+    const input = el('input', { type: 'text', 'aria-label': t('New text'), value: form.text ?? '', on: { input: (ev) => { form.text = ev.target.value; } } });
+    parts.push(el('div', { class: 'form' }, el('label', {}, el('span', {}, t('Text')), input),
+      btn(t('Change text'), () => {
+        const text = (form.text ?? '').trim();
+        if (text === '' || text === e.original) { toast(t('The text did not change'), true); return; }
+        send([{ op: 'text.set', input: { element: e.id, text } }], t('Text changed'));
+      })));
+  }
+  if (e.link) {
+    const options = [...Object.entries(linkLabels()), ...slides().map((s) => [s.id, t('Page {number}: {title}', { number: s.number, title: `${s.title || t('(no title)')} (${s.id})` })])];
+    if (linkNow && !options.some(([k]) => k === linkNow)) options.push([linkNow, e.link.href]);
+    const target = el('select', { 'aria-label': t('Page the link goes to'), on: { change: (ev) => { form.link = ev.target.value; } } },
+      options.map(([k, v]) => el('option', { value: k, ...(k === form.link ? { selected: true } : {}) }, v)));
+    const goes = e.link.resolved ? slideById(e.link.resolved) : null;
+    parts.push(el('div', { class: 'form' }, el('label', {}, el('span', {}, goes ? t('Page the link goes to (now {page})', { page: t('page {number}', { number: goes.number }) }) : t('Page the link goes to')), target),
+      btn(t('Change link target'), () => {
+        if (!form.link || form.link === linkNow) { toast(t('The target did not change'), true); return; }
+        send([{ op: 'link.set', input: { element: e.id, target: form.link } }], t('Link changed'));
+      })));
+  }
+  const prop = el('select', { 'aria-label': t('Property'), on: { change: (ev) => { form.property = ev.target.value; } } },
+    PROPERTIES.map((x) => el('option', { value: x, ...(x === form.property ? { selected: true } : {}) }, x)));
+  const value = el('input', { type: 'text', 'aria-label': t('Value'), placeholder: t('For example: 96px. Leave it empty to remove this change'), value: form.value, on: { input: (ev) => { form.value = ev.target.value; } } });
+  const stateLabel = stateLabels();
+  const state = el('select', { 'aria-label': t('State'), on: { change: (ev) => { form.state = ev.target.value; } } },
+    Object.entries(stateLabel).map(([k, v]) => el('option', { value: k, ...(k === form.state ? { selected: true } : {}) }, v)));
+  const styles = [];
+  for (const [s, decl] of Object.entries(e.styles ?? {})) for (const [k, v] of Object.entries(decl)) styles.push(el('li', {}, `${stateLabel[s] ?? s}: ${k} ${v}`));
+  parts.push(el('div', { class: 'form' }, el('div', { class: 'row2' }, prop, value), state,
+    btn(t('Change style'), () => {
+      const input = { element: e.id, property: form.property, value: form.value.trim(), state: form.state };
+      send([{ op: 'style.set', input }], t('Style changed'));
+    })));
+  if (styles.length) parts.push(el('p', { class: 'note' }, t('Styles changed on this element')), el('ul', {}, styles));
+  return el('section', {}, parts);
+}
+
+/** 알림에 쓸 asset 이름. 논리의 summary 에서 처음 나오는 asset:이름 을 쓴다. */
+const assetOf = (res) => (res?.summary ?? '').match(/asset:[A-Za-z0-9_-]+/)?.[0] ?? '';
+const fileAdded = (res) => t('File added as {name}', { name: assetOf(res) });
+const fileRemoved = (res) => [t('File {name} removed.', { name: assetOf(res) }), /Other places still use/.test(res?.summary ?? '') ? t('The CSS or other tags still use it. Ask the AI to change them.') : ''].filter(Boolean).join(' ');
+const sizeText = (b) => (b >= 1048576 ? `${Math.round(b / 104857.6) / 10}MB` : b >= 1024 ? `${Math.round(b / 1024)}KB` : `${b}B`);
+let removingFile = null;
+let placing = null;   // 방금 넣은 그림. 다시 그린 뒤 페이지 안에 보이는지 잰다
+/** 지금 발표 자료에서 asset:name 을 보이는 img 의 요소 번호들. name 이 null 이면 파일을 보이는 모든 img 다. */
+function imageKeys(name) {
+  const keys = [];
+  for (const m of (concept?.body?.current?.html ?? '').matchAll(/<img\b[^>]*>/gi)) {
+    if (!m[0].includes(name === null ? '"asset:' : `"asset:${name}"`)) continue;
+    const k = /data-aic-key="([^"]+)"/.exec(m[0]);
+    if (k) keys.push(k[1]);
+  }
+  return keys;
+}
+async function checkPlaced() {
+  const p = placing;
+  if (!p || !drawn.ready) return;
+  if (Date.now() > p.until) { placing = null; return; }
+  const keys = imageKeys(p.name).filter((k) => !p.before.includes(k));
+  if (!keys.length) return;
+  placing = null;
+  const m = await measureKeys(keys);
+  const size = concept?.body?.size ?? { width: 1920, height: 1080 };
+  for (const k of keys) {
+    const b = m?.measured?.[k];
+    if (!b) continue;
+    const w = Math.max(0, Math.min(b.x + b.width, size.width) - Math.max(b.x, 0));
+    const h = Math.max(0, Math.min(b.y + b.height, size.height) - Math.max(b.y, 0));
+    if (w * h < b.width * b.height * 0.5 || b.width * b.height === 0) { toast(t('The picture went outside the visible part of the page. Tell the AI where to put it.'), true); return; }
+  }
+}
+async function addFile() {
+  try {
+    const r = await call('pickFile', {});
+    if (!r?.ok) { if (!r?.cancelled) toast(r?.summary ?? r?.error ?? t('Could not add the file'), true); return; }
+    const x = r.file;
+    const p = selection?.payload;
+    const input = { file: x.id, fileName: x.fileName, insert: x.kind === 'image' ? 'image' : 'none' };
+    if (x.kind === 'image' && x.width && x.height) { input.width = x.width; input.height = x.height; }
+    // 여러 요소를 골랐으면 마지막에 고른 요소에 놓는다(0.5.0)
+    if (x.kind === 'image' && elById(actedElement(p))) input.element = actedElement(p);
+    else if (x.kind === 'image' && slideId) input.slide = slideId;
+    const before = imageKeys(null);
+    const res = await send([{ op: 'file.add', input }], fileAdded);
+    // 그림이 페이지의 보이는 영역 밖에 놓이면(틀이 페이지를 채우고 있어 그 뒤가 아래로 밀릴 때) 알린다. 다시 그린 뒤 잰다
+    if (res && input.insert === 'image') { placing = { name: assetOf(res).slice('asset:'.length), before, until: Date.now() + 15000 }; await checkPlaced(); }
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+function filesSection() {
+  const b = concept?.body;
+  const list = b?.files ?? [];
+  const canAdd = Boolean(caps.files) && caps.edit !== false && Boolean(b?.deck);
+  if (!list.length && !canAdd) return null;
+  const can = caps.edit !== false;
+  const rows = list.map((x) => {
+    const facts = x.facts;
+    const used = (b.current?.html ?? '').includes(`asset:${x.name}`) || (b.current?.css ?? '').includes(`asset:${x.name}`);
+    const what = facts ? `${facts.fileName}, ${facts.kind}, ${sizeText(facts.bytes)}${facts.originalRemoved ? `, ${t('original removed')}` : ''}` : x.file;
+    return el('li', {},
+      el('span', { class: 'name', title: what }, `asset:${x.name}`, el('span', { class: 'id' }, `${what}${used ? '' : `, ${t('not used yet')}`}`)),
+      can && removingFile !== x.name ? iconBtn('remove', t('Remove file'), () => { removingFile = x.name; render(); }) : null,
+      can && removingFile === x.name ? btn(t('Remove'), () => { removingFile = null; send([{ op: 'file.remove', input: { name: x.name } }], fileRemoved); }, { class: 'btn danger', title: t('Removes this file and the pictures that show it. For a large file, the AIC screen asks whether to delete the original') }) : null,
+      can && removingFile === x.name ? btn(t('Cancel'), () => { removingFile = null; render(); }) : null);
+  });
+  return fold('files', list.length > 0, t('Files ({n})', { n: list.length }), [
+    list.length ? el('ul', { class: 'sections' }, rows) : null,
+    canAdd ? btn(t('Add file'), addFile, { title: t('Adds a file from this computer. A picture goes inside the picked element when it is an empty box, otherwise after it, or at the end of the page. Other files are listed for the AI to use') }) : null,
+    el('p', { class: 'note' }, t('To use a file that is not a picture, ask the AI.')),
+  ], { class: 'fold' });
+}
+
+let addLayout = 'list';
+// 지우기는 되돌릴 수 없으므로(코어에 되돌리기가 아직 없다) 한 번 더 묻는다
+let removing = null;
+function pagesSection() {
+  const b = concept.body;
+  const max = b.aiakivMax;
+  const can = caps.edit !== false;
+  const list = el('ul', { class: 'pages' }, b.slides.map((s) => el('li', {},
+    el('button', { type: 'button', class: 'pick', 'aria-current': s.id === slideId ? 'true' : 'false', on: { click: () => goSlide(s.id) } },
+      `${s.number}. ${s.title || t('(no title)')}`, el('span', { class: 'id' }, s.id),
+      el('span', { class: `len${s.aiakiv ? '' : ' over'}` }, s.aiakiv
+        ? t('Source {length} characters, can be saved to AiAkiv', { length: number(s.length) })
+        : t('Source {length} characters, cannot use AiAkiv (over {max} characters)', { length: number(s.length), max: number(max) }))))));
+  const cur = slideById(slideId);
+  // 샘플의 구성을 페이지로 더한다. 발표 자료가 샘플에서 시작했으면 그 샘플, 아니면 첫 샘플의 구성이다
+  const sample = catalogOf(b.deck.sample?.id) ?? b.catalog[0];
+  const layouts = sample?.layouts ?? [];
+  const pickLayout = el('select', { 'aria-label': t('Layout of the page to add'), on: { change: (ev) => { addLayout = ev.target.value; } } },
+    layouts.map((l) => el('option', { value: l.key, ...(l.key === addLayout ? { selected: true } : {}) }, l.title)));
+  const tools = can && cur ? el('div', { class: 'form' },
+    el('div', { class: 'row3' },
+      btn(t('Move earlier'),() => { const at = b.deck.order.indexOf(cur.id); if (at > 0) send([{ op: 'slide.move', input: { slide: cur.id, after: at > 1 ? b.deck.order[at - 2] : null } }], t('Page moved')); }, { disabled: cur.number === 1 }),
+      btn(t('Move later'), () =>{ const at = b.deck.order.indexOf(cur.id); if (at < b.deck.order.length - 1) send([{ op: 'slide.move', input: { slide: cur.id, after: b.deck.order[at + 1] } }], t('Page moved')); }, { disabled: cur.number === b.slides.length }),
+      removing === cur.id
+        ? btn(t('Remove'), () => { removing = null; send([{ op: 'slide.remove', input: { slide: cur.id } }], (res) => [t('Page removed.'), /still point to the removed page/.test(res?.summary ?? '') ? t('Some links still point to the removed page. Ask the AI to change them.') : ''].filter(Boolean).join(' ')); }, { class: 'btn danger', title: t('Removes this page. It cannot be undone') })
+        : btn(t('Remove this page'), () => { removing = cur.id; render(); }, { disabled: b.slides.length <= 1 })),
+    removing === cur.id ? btn(t('Cancel'), () => { removing = null; render(); }) : null,
+    el('div', { class: 'row2' }, pickLayout,
+      btn(t('Add a sample layout after this page'), async () => {
+        const res = await send([{ op: 'slide.add', as: '$new', input: { layout: addLayout, sample: sample.id, after: cur.id } }], t('Page added'));
+        if (res?.ids?.$new) goSlide(res.ids.$new);
+      }))) : null;
+  // 페이지 목록과 도구는 발표 자료를 고치는 주된 도구라 칸을 열면 펼쳐져 있다. 한도를 넘은 페이지의 수는 접은 이름에도 적는다
+  const over = b.slides.filter((s) => !s.aiakiv).length;
+  return fold('pages', true, `${t('Pages ({count})', { count: b.slides.length })}${over ? `, ${t('Over AiAkiv limit {count}', { count: over })}` : ''}`, [list, tools, el('p', { class: 'note' }, t('To write or rewrite a page, ask the AI.')),
+    el('p', { class: 'note' }, t('A page whose source is {max} characters or fewer can be saved to AiAkiv. Longer pages can still be edited and saved.', { max: number(max) }))], { class: 'fold' });
+}
+
+function outlineSection() {
+  const s = slideById(slideId);
+  if (!s) return null;
+  const byId = (id) => s.elements.find((x) => x.id === id);
+  const depth = (e) => { let d = 0; for (let x = e.parent; x && d < 20; x = byId(x)?.parent) d += 1; return d; };
+  // 여러 요소를 골랐으면 고른 요소 모두에 표시한다. Shift, Ctrl, Cmd 를 누른 채 누르면 슬라이드에서처럼 더하거나 뺀다(0.5.0)
+  const current = new Set(pickedIds(selection?.payload));
+  const isChanged = (e) => Object.keys(e.styles ?? {}).length > 0;
+  const changed = s.elements.filter(isChanged).length;
+  // 접어 두되, 몇 개가 바뀌었는지는 접은 이름에 적는다
+  return fold('outline', false, changed
+    ? t('Elements (page {number}, {count}, {changed} changed)', { number: s.number, count: s.elements.length, changed })
+    : t('Elements (page {number}, {count})', { number: s.number, count: s.elements.length }),
+    el('ul', { class: 'outline' }, s.elements.map((e) => el('li', {},
+      el('button', { type: 'button', style: `padding-left:${4 + depth(e) * 12}px`, 'aria-current': current.has(e.id) ? 'true' : 'false', on: { click: (ev) => selectElement(e.id, addKey(ev)) } },
+        e.label, el('span', { class: 'id' }, e.id), isChanged(e) ? el('span', { class: 'changed' }, t('changed')) : null)))), { class: 'fold' });
+}
+
+let startReason = '';
+function catalogPages() {
+  const pages = pagesOfView();
+  return el('ul', { class: 'pages' }, pages.map((p) => el('li', {},
+    el('button', { type: 'button', class: 'pick', 'aria-current': p.id === slideId ? 'true' : 'false', on: { click: () => goSlide(p.id) } }, `${p.number}. ${p.title}`))));
+}
+
+function pickerSide() {
+  const c = catalogOf(view);
+  if (!c) return [];
+  const can = caps.edit !== false;
+  const reason = el('textarea', { 'aria-label': t('Reason for picking (optional)'), placeholder: t('For example: the lecture has a lot of explanation, so the light one is easier to read'), value: startReason, on: { input: (e) => { startReason = e.target.value; } } });
+  return [
+    el('section', {}, el('h2', {}, t('Sample: {name}', { name: c.title })), el('p', {}, c.about), el('p', { class: 'note' }, t('Version {version}. Open another sample from the menu at the far left of the top bar.', { version: c.version })), catalogPages()),
+    can ? el('section', {}, el('h2', {}, t('Start from this sample')), el('div', { class: 'form' }, reason,
+      btn(t('Start a deck from this sample'), () => {
+        const r = startReason.trim();
+        send([{ op: 'deck.write', input: { sample: c.id, ...(r ? { reason: r } : {}) } }], t('Started a deck from the sample')).then((res) => { if (res) { startReason = ''; view = 'work'; slideId = null; drawFrame(); render(); } });
+      }, { class: 'btn primary' }))) : null,
+  ];
+}
+
+function referenceSide() {
+  const c = catalogOf(view);
+  return [el('section', {}, el('h2', {}, t('Reference: {name}', { name: c.title })), el('p', {}, c.about), catalogPages(),
+    el('p', { class: 'note' }, t('The samples are only references. To use their look, ask the AI. You can also add one of their layouts as a page from the page tools.')),
+    btn(t('Back to the deck'), () => switchView('work')))];
+}
+
+let sideWas = null;
+function render() {
+  if (!concept) return;
+  // 편집 칸이 열려 있으면 다시 잰 값을 본 것으로 친다(위쪽 줄 버튼의 점을 지운다)
+  const shown = sideShown();
+  if (shown && view === 'work' && selection?.redrawn) selection.seen = selection.redrawn;
+  renderBar();
+  keepFocus(() => {
+    renderTalk();
+    const b = concept.body;
+    if (!b.deck) { sideEl.replaceChildren(...pickerSide()); return; }
+    if (view !== 'work') { sideEl.replaceChildren(...referenceSide()); return; }
+    const d = b.deck;
+    const info = fold('info', false, t('Deck: {title}', { title: d.title || t('(no title)') }),
+      el('dl', { class: 'kv' }, el('dt', {}, t('Title')), el('dd', {}, d.title || t('(no title)')),
+        el('dt', {}, t('Language')), el('dd', {}, d.lang),
+        el('dt', {}, t('Navigation bar')), el('dd', {}, d.nav ? t('On') : t('Off')),
+        el('dt', {}, t('Sample')), el('dd', {}, d.sample ? t('{title} ({id}) version {version}', { title: d.sample.title, id: d.sample.id, version: d.sample.version }) : t('Written by the AI')),
+        d.reason ? [el('dt', {}, t('Reason')), el('dd', {}, d.reason)] : null), { class: 'fold' });
+    sideEl.replaceChildren(...[info, pagesSection(), selectionSection(), editSection(), filesSection(), outlineSection()].filter(Boolean));
+  });
+  sideEl.hidden = !shown;
+  stageEl.classList.toggle('closed', !shown);
+  // 칸을 열거나 닫으면 슬라이드가 쓸 수 있는 폭이 바뀌므로 크기를 다시 맞춘다
+  if (sideWas !== null && sideWas !== shown) sizeFrame();
+  sideWas = shown;
+}
+
+window.addEventListener('resize', () => { if (concept) sizeFrame(); });
+
+parent.postMessage({ aic: 1, event: 'ready', rendered: true }, '*');
+// 언어를 먼저 정한 뒤 처음 그린다. 호스트가 늦게 답하거나 답하지 않으면 기다리지 않고 영어로 그리고, 답이 오면 그때 언어를 맞춰 다시 그린다
+let started = false;
+const start = () => { if (!started) { started = true; refresh(); } };
+call('capabilities', {}).then((cap) => {
+  caps = { ...caps, ...(cap ?? {}) };
+  setLanguage(cap?.language);
+  if (concept) render();
+  start();
+}, start);
+setTimeout(start, 1500);
+</script>
+</body>
+</html>

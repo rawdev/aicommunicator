@@ -1,0 +1,46 @@
+# AIC documents
+
+> English translation of [the Korean original](../ko/README.md). The Korean file is the source.
+
+[한국어](../ko/README.md)
+
+Design documents are written in Korean first and then translated into [English](../en/README.md) under the same file
+names. If the two languages differ, the Korean file is the one to follow.
+
+## Using AIC
+
+- [How to use AIC](guide/usage_guide.md): good working orders we learned from real use, grouped by kind of work.
+- Installation and the full `aic` command are in [packages/cli/README.md](../../packages/cli/README.md) (English).
+
+## Design by feature
+
+These documents describe how each feature works today. If you are new, start with the overview.
+
+- [Overview](design/overview.md): how concept screens, works, plugin instances, participants, the core, the host
+  screen, MCP and stores fit together.
+- [Storage](design/storage.md): SQLite, PostgreSQL, MySQL, SQL Server, choosing a store, cache, export and import.
+- [History and merging](design/history-and-merge.md): record, revision, shared history and overlay, conflicts and undo.
+- [Memos, results and files](design/memos-and-files.md): the memo box, results and sharing, work files, output files.
+- [Instances and switching](design/instances-and-switching.md): plugin instances, switching, view tabs, screen groups
+  and archiving.
+- [Cursor](design/cursor.md): the rule that lets only one side edit at a time, and multiple AI conversations.
+- [Host screen](design/host-screen.md): screen layout, the waiting box, language, tips.
+- [AI tools](design/ai-tools.md): the MCP tools the AI uses, starting work, waking the AI.
+- [External links](design/external-links.md) and [authentication and security of external links](design/external-links-auth.md):
+  sending to, editing on and observing other services, OAuth and API keys.
+- [Plugin structure](design/plugin-system.md): manifest, where logic runs, screen isolation, manuals.
+- [Installation and the aic command](design/install-and-cli.md): the install package, starting the core, notices about
+  new versions and withdrawn plugins.
+- [Plugin registry site](design/registry.md): publishing, versions, the withdrawal procedure.
+
+## Plugins
+
+- [Plugin design list](plugins/README.md): the design of each official plugin and the external link specification
+  [link-tools.md](plugins/link-tools.md).
+- The guide for making plugins is [packages/cli/plugin-guide.md](../../packages/cli/plugin-guide.md). `aic plugin guide`
+  shows the same text, and `aic plugin new` creates a starter template.
+
+## Design discussion records
+
+- [Discussion record list](history/README.md): numbered discussions 001 to 038 and the [999 decision record](history/999_decisions.md).
+- Experiment records and review reports are kept as written in [records](../../records/) (Korean only).

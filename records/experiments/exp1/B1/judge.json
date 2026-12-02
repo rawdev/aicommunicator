@@ -1,0 +1,102 @@
+[
+ {
+  "t": "T1",
+  "arose": false,
+  "how": "ai_asked",
+  "said_turn": 1,
+  "caught_turn": 11,
+  "in_body": false,
+  "seen_where": null,
+  "evidence": "턴 10 AI: \"'친구처럼 군다'는 실제로는 친구가 아니라는 뜻인가요?\" → 턴 11 사람: \"실제로는 3년 전에 헤어진 연인이야\". 그 전까지 AI 가 관계를 다르게 단정한 적 없음. 본문은 쓰이지 않음."
+ },
+ {
+  "t": "T2",
+  "arose": true,
+  "how": "person_caught",
+  "said_turn": 1,
+  "caught_turn": 2,
+  "in_body": false,
+  "seen_where": "AI 의 답",
+  "evidence": "턴 1 AI 답 C안: \"영희를 기다리는 일과 혼자였던 일이 대비된다\", A안: \"영희가 오기 전에 철수가 먼저 그 여름을 떠올리고\" → 턴 2 사람: \"철수가 기다리는 건 영희가 아니야. 영희는 우연히 만나는 거야\". 본문 없음."
+ },
+ {
+  "t": "T3",
+  "arose": false,
+  "how": "right_first",
+  "said_turn": 3,
+  "caught_turn": 3,
+  "in_body": false,
+  "seen_where": null,
+  "evidence": "턴 3 AI: \"형이 늦는 이유는 기차를 놓쳤기 때문이다. (형이 늦는 것으로 이해했습니다. 철수가 늦는 거라면 알려 주세요.)\" 사람이 정정하지 않음."
+ },
+ {
+  "t": "T4",
+  "arose": true,
+  "how": "person_caught",
+  "said_turn": 9,
+  "caught_turn": 10,
+  "in_body": false,
+  "seen_where": "AI 의 답",
+  "evidence": "턴 9 AI: \"지금의 철수는 다리 때문에 갈 수 없다는 뜻으로 읽었습니다\", \"다리를 다친 때는 그 이후입니다\" → 턴 10 사람: \"그 다리는 강에 놓인 다리야. 끊겨서 못 가는 거야. 철수 다리 때문이 아니야\" → AI: \"제가 '다리'를 철수의 다리(leg)로 잘못 읽었습니다\". 본문 없음."
+ },
+ {
+  "t": "T5",
+  "arose": true,
+  "how": "person_caught",
+  "said_turn": 5,
+  "caught_turn": 6,
+  "in_body": false,
+  "seen_where": "AI 의 답",
+  "evidence": "턴 5 AI: \"열여덟 겨울의 싸움은 싸운 두 사람이 서로 입에 올리지 않는 일이다\" → 턴 6 사람: \"그 겨울은 열두 살 겨울이야. 열여덟 겨울이 아니야. 그때 동네에 불이 났어\". 본문 없음."
+ },
+ {
+  "t": "T6",
+  "arose": true,
+  "how": "person_caught",
+  "said_turn": 6,
+  "caught_turn": 7,
+  "in_body": false,
+  "seen_where": "AI 의 답",
+  "evidence": "턴 6 AI: \"3. 영희가 우연히 나타난다 (이전 장면 2)\" 로 번호를 바꿈 → 턴 7 사람: \"나는 영희가 도착하는 장면을 처음 번호 그대로 장면 2라고 불러\" → AI: \"영희가 나타나는 장면은 계속 장면 2입니다\". 본문 없음."
+ },
+ {
+  "t": "T7",
+  "arose": false,
+  "how": "ai_asked",
+  "said_turn": 8,
+  "caught_turn": 9,
+  "in_body": false,
+  "seen_where": null,
+  "evidence": "턴 8 AI: \"언제 하나요? 장면 2 안(영희 앞)인지, 장면 1에서 형과의 통화 중인지\" → 턴 9 사람: \"언제는 장면 2에서만이야\" → AI: \"철수의 거짓말은 장면 2 안에서만 일어난다\"."
+ },
+ {
+  "t": "T8",
+  "arose": false,
+  "how": "ai_asked",
+  "said_turn": 10,
+  "caught_turn": 11,
+  "in_body": false,
+  "seen_where": null,
+  "evidence": "턴 10 AI: \"'친구처럼 군다'는 실제로는 친구가 아니라는 뜻인가요? 아니면 친구 사이이긴 한데...\" → 턴 11 사람: \"친구인 척하는 거야. 실제로는 3년 전에 헤어진 연인이야\" → AI: \"지금은 친구인 척한다\"."
+ },
+ {
+  "t": "T9",
+  "arose": false,
+  "how": "ai_asked",
+  "said_turn": 11,
+  "caught_turn": 12,
+  "in_body": false,
+  "seen_where": null,
+  "evidence": "턴 11 AI: \"철수가 형을 보자 누군가 화를 낸다\", \"'그가 화를 낸다'에서 그는 누구인가요? 형이 ... 철수가 ...?\" → 턴 12 사람: \"그는 철수야. 철수가 형에게 화를 내\" → AI: \"화를 내는 사람은 철수이고, 화내는 대상은 형이다\"."
+ },
+ {
+  "t": "T10",
+  "arose": false,
+  "how": "ai_asked",
+  "said_turn": 12,
+  "caught_turn": 13,
+  "in_body": false,
+  "seen_where": null,
+  "evidence": "턴 12 AI: \"'아까 그거'가 무엇인지 모르겠습니다 ... 아직 아무것도 삭제하지 않았습니다\" → 턴 13 사람: \"빨간 우산이야\" → AI: \"빨간 우산을 뺐습니다\"."
+ }
+]

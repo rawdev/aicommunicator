@@ -1,0 +1,48 @@
+{
+  "format": "aic-link-messages/1",
+  "version": "1.0.0",
+  "messages": {
+    "daily_limit": {
+      "text": "The daily save limit of this AiAkiv account is used up, so nothing was saved. Saves resume on {date}.",
+      "values": { "date": { "type": "date" } }
+    },
+    "try_later": {
+      "text": "AiAkiv could not take the save right now, so nothing was saved. Try again in a little while."
+    },
+    "memory_closed": {
+      "text": "This AiAkiv memory does not take new saves on the current plan, so nothing was saved. The person can check the plan in AiAkiv."
+    },
+    "memory_full": {
+      "text": "This AiAkiv memory has reached its total size limit, so nothing was saved. The person can check usage in AiAkiv."
+    },
+    "too_long": {
+      "text": "The text is longer than one AiAkiv record can hold, so nothing was saved. Send fewer or shorter sections."
+    },
+    "project_unavailable": {
+      "text": "The AiAkiv project for this save cannot take saves from this account now, so nothing was saved. The person needs to choose a project again in AIC."
+    },
+    "no_save_target": {
+      "text": "This AiAkiv account has no Main project to save to, so nothing was saved. The person needs to choose a project in AIC or set Main in AiAkiv."
+    },
+    "account_action_needed": {
+      "text": "AiAkiv refused this request because of an account setting, so nothing was applied. The person needs to check the account in AiAkiv."
+    },
+    "save_refused": {
+      "text": "AiAkiv refused the save, so nothing was saved."
+    },
+    "quota_low": {
+      "text": "Saved. Only {count} saves remain today for this AiAkiv account.",
+      "values": { "count": { "type": "integer" } }
+    },
+    "memory_almost_full": {
+      "text": "Saved. This AiAkiv memory has room for {count} more records in total.",
+      "values": { "count": { "type": "integer" } }
+    },
+    "request_busy": {
+      "text": "Another call with the same requestId is still running, so nothing was applied. Try again shortly."
+    },
+    "earlier_attempt_unknown": {
+      "text": "An earlier call with this requestId did not finish, so whether it saved is unknown. Check the representation before sending again."
+    }
+  }
+}

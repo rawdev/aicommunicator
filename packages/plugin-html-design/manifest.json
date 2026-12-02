@@ -1,0 +1,39 @@
+{
+  "id": "aic.html-design",
+  "version": "0.6.2",
+  "dataVersion": 1,
+  "title": "HTML Design",
+  "license": "Apache-2.0",
+  "protocol": "0.1",
+  "logic": "dist/logic.js",
+  "ui": "ui/index.html",
+  "icon": "ui/icon.svg",
+  "about": "A screen where the AI writes a web page and you look at it and point at places on it. The AI writes the HTML, CSS and scripts itself, from scratch or starting from one of two built-in samples, and the screen does not limit what it writes. You click an element or drag over an area, such as the space between a title and a photo, and tell the AI what to change. The AI reads what you picked and the position and spacing measured at that time, and after each change the same elements are measured again. You can also change text and styles yourself and move or remove blocks of the page. The result is saved as a single HTML file without going through the AI. You can add pictures, fonts and any other files; the AI reads what is known about them and uses them with asset:name, and the saved file carries the originals.",
+  "requires": {
+    "os": "any",
+    "external": []
+  },
+  "examples": [
+    {
+      "ask": "Make me a one-page site for my small bakery",
+      "does": "The AI writes the page in HTML and CSS. You see it on the screen right away and point at places to change."
+    },
+    {
+      "ask": "On mobile, the space between the title and the photo is too wide",
+      "does": "You drag over that space to point at it. The AI reads the two elements and the spacing at that time, and narrows the spacing on mobile only. It also reads the spacing after the page is drawn again."
+    },
+    {
+      "ask": "I want to change the text of this one button",
+      "does": "Only the button you pointed at is changed, even when other buttons have the same text."
+    }
+  ],
+  "manual": "docs/manual.md",
+  "samples": [
+    {
+      "id": "exhibition-page",
+      "title": "Exhibition page",
+      "about": "Starts from the photo-first sample, changes the text of only the one button the person points to, narrows the space between the photo caption and the title on mobile only, then the AI writes a new block with visiting information, the person changes the title font size and saves an HTML file",
+      "file": "samples/exhibition-page.json"
+    }
+  ]
+}

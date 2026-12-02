@@ -1,0 +1,480 @@
+{
+ "format": "aic-sample/1",
+ "title": "동네 책 모임 준비",
+ "plugins": [
+  {
+   "package": "aic.mindmap",
+   "version": "0.1.0",
+   "title": "마인드맵"
+  }
+ ],
+ "instances": [
+  {
+   "id": "p1",
+   "package": "aic.mindmap",
+   "title": "마인드맵"
+  }
+ ],
+ "revisions": [
+  {
+   "revision": "h1",
+   "who": "AI",
+   "kind": "init",
+   "summary": "작업을 만들었다: 동네 책 모임 준비",
+   "changes": [
+    {
+     "record": "p1",
+     "type": "instance",
+     "owner": null,
+     "before": null,
+     "after": {
+      "package": "aic.mindmap",
+      "version": "0.1.0",
+      "digest": "39c51c49e67011e02a015c29f92f3523b98f58cc1c314756b3af632480e54eb1",
+      "dataVersion": 1,
+      "active": true
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h2",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "humanWords": [
+     {
+      "text": "동네 책 모임을 처음 열어 보려고 해. 준비할 것을 크게 나눠 줘",
+      "source": "relayed_by_ai"
+     }
+    ]
+   },
+   "summary": "가운데 주제 만듦(n1): 동네 책 모임 준비. 노드 더함(n2, n1 아래, 오른쪽): 사람 모으기. 노드 더함(n3, n1 아래, 오른쪽): 진행 방식. 노드 더함(n4, n1 아래, 왼쪽): 장소. 노드 더함(n5, n1 아래, 왼쪽): 첫 책. 노드 더함(n6, n2 아래): 모집 글. 노드 더함(n7, n2 아래): 인원은 여섯 명 안팎. 노드 더함(n8, n3 아래): 한 달에 한 번. 노드 더함(n9, n3 아래): 돌아가며 진행자 맡기.",
+   "operations": [
+    {
+     "op": "node.add",
+     "as": "$가운데",
+     "input": {
+      "title": "동네 책 모임 준비"
+     }
+    },
+    {
+     "op": "node.add",
+     "as": "$사람",
+     "input": {
+      "parent": "$가운데",
+      "title": "사람 모으기",
+      "side": "right"
+     }
+    },
+    {
+     "op": "node.add",
+     "as": "$진행",
+     "input": {
+      "parent": "$가운데",
+      "title": "진행 방식",
+      "side": "right"
+     }
+    },
+    {
+     "op": "node.add",
+     "as": "$장소",
+     "input": {
+      "parent": "$가운데",
+      "title": "장소",
+      "side": "left"
+     }
+    },
+    {
+     "op": "node.add",
+     "as": "$책",
+     "input": {
+      "parent": "$가운데",
+      "title": "첫 책",
+      "side": "left"
+     }
+    },
+    {
+     "op": "node.add",
+     "input": {
+      "parent": "$사람",
+      "title": "모집 글"
+     }
+    },
+    {
+     "op": "node.add",
+     "input": {
+      "parent": "$사람",
+      "title": "인원은 여섯 명 안팎"
+     }
+    },
+    {
+     "op": "node.add",
+     "input": {
+      "parent": "$진행",
+      "title": "한 달에 한 번"
+     }
+    },
+    {
+     "op": "node.add",
+     "input": {
+      "parent": "$진행",
+      "title": "돌아가며 진행자 맡기"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "n1",
+     "type": "node",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": null,
+      "order": "V",
+      "title": "동네 책 모임 준비",
+      "side": null,
+      "color": null
+     }
+    },
+    {
+     "record": "n2",
+     "type": "node",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "n1",
+      "order": "V",
+      "title": "사람 모으기",
+      "side": "right",
+      "color": null
+     }
+    },
+    {
+     "record": "n3",
+     "type": "node",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "n1",
+      "order": "W",
+      "title": "진행 방식",
+      "side": "right",
+      "color": null
+     }
+    },
+    {
+     "record": "n4",
+     "type": "node",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "n1",
+      "order": "X",
+      "title": "장소",
+      "side": "left",
+      "color": null
+     }
+    },
+    {
+     "record": "n5",
+     "type": "node",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "n1",
+      "order": "Y",
+      "title": "첫 책",
+      "side": "left",
+      "color": null
+     }
+    },
+    {
+     "record": "n6",
+     "type": "node",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "n2",
+      "order": "V",
+      "title": "모집 글",
+      "side": null,
+      "color": null
+     }
+    },
+    {
+     "record": "n7",
+     "type": "node",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "n2",
+      "order": "W",
+      "title": "인원은 여섯 명 안팎",
+      "side": null,
+      "color": null
+     }
+    },
+    {
+     "record": "n8",
+     "type": "node",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "n3",
+      "order": "V",
+      "title": "한 달에 한 번",
+      "side": null,
+      "color": null
+     }
+    },
+    {
+     "record": "n9",
+     "type": "node",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "n3",
+      "order": "W",
+      "title": "돌아가며 진행자 맡기",
+      "side": null,
+      "color": null
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h3",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "selection": {
+     "kind": "concept",
+     "instance": "p1",
+     "role": "change",
+     "said": "여기를 더 나눠 줘. 조용히 이야기할 수 있는 곳이면 좋겠어",
+     "records": [
+      "n4"
+     ]
+    }
+   },
+   "summary": "노드 더함(n10, n4 아래): 도서관 세미나실. 노드 더함(n11, n4 아래): 동네 카페. 노드 더함(n12, n4 아래): 주민센터 모임방.",
+   "operations": [
+    {
+     "op": "node.add",
+     "as": "$a",
+     "input": {
+      "parent": "n4",
+      "title": "도서관 세미나실"
+     }
+    },
+    {
+     "op": "node.add",
+     "as": "$b",
+     "input": {
+      "parent": "n4",
+      "title": "동네 카페"
+     }
+    },
+    {
+     "op": "node.add",
+     "as": "$c",
+     "input": {
+      "parent": "n4",
+      "title": "주민센터 모임방"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "n10",
+     "type": "node",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "n4",
+      "order": "V",
+      "title": "도서관 세미나실",
+      "side": null,
+      "color": null
+     }
+    },
+    {
+     "record": "n11",
+     "type": "node",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "n4",
+      "order": "W",
+      "title": "동네 카페",
+      "side": null,
+      "color": null
+     }
+    },
+    {
+     "record": "n12",
+     "type": "node",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "n4",
+      "order": "X",
+      "title": "주민센터 모임방",
+      "side": null,
+      "color": null
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h5",
+   "who": "사람",
+   "kind": "op",
+   "summary": "노드 더함(n13, n5 아래): 짧은 소설 한 권.",
+   "operations": [
+    {
+     "op": "node.add",
+     "as": "$new",
+     "input": {
+      "parent": "n5",
+      "title": "짧은 소설 한 권"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "n13",
+     "type": "node",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "n5",
+      "order": "V",
+      "title": "짧은 소설 한 권",
+      "side": null,
+      "color": null
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h6",
+   "who": "사람",
+   "kind": "op",
+   "summary": "메모 더함(memo1): \"평일 저녁에는 시끄럽다. 주말 오전에 가 보고 정하자\". 스티커 붙임(st1): (n11) 동네 카페 에 메모 memo1.",
+   "operations": [
+    {
+     "op": "core.memo.add",
+     "as": "$메모",
+     "input": {
+      "text": "평일 저녁에는 시끄럽다. 주말 오전에 가 보고 정하자"
+     }
+    },
+    {
+     "op": "sticker.add",
+     "input": {
+      "memo": "$메모",
+      "node": "n11"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "memo1",
+     "type": "memo",
+     "owner": null,
+     "before": null,
+     "after": {
+      "text": [
+       "평일 저녁에는 시끄럽다. 주말 오전에 가 보고 정하자"
+      ]
+     }
+    },
+    {
+     "record": "st1",
+     "type": "sticker",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "memo": "memo1",
+      "node": "n11"
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h7",
+   "who": "사람",
+   "kind": "op",
+   "summary": "옮김(n3 진행 방식): 같은 부모 안에서, 왼쪽으로.",
+   "operations": [
+    {
+     "op": "node.move",
+     "input": {
+      "node": "n3",
+      "side": "left"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "n3",
+     "type": "node",
+     "owner": "p1",
+     "before": {
+      "parent": "n1",
+      "order": "W",
+      "title": "진행 방식",
+      "side": "right",
+      "color": null
+     },
+     "after": {
+      "parent": "n1",
+      "order": "W",
+      "title": "진행 방식",
+      "side": "left",
+      "color": null
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h9",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "humanWords": [
+     {
+      "text": "첫 책이 정해지면 모집 글에 책 이름을 넣어야 해. 그 관계도 그림에 남겨 줘",
+      "source": "relayed_by_ai"
+     }
+    ]
+   },
+   "summary": "연결선 그음(ln1): (n5) 첫 책 에서 (n6) 모집 글 로, \"책 이름을 넣는다\".",
+   "operations": [
+    {
+     "op": "link.add",
+     "input": {
+      "from": "n5",
+      "to": "n6",
+      "label": "책 이름을 넣는다"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "ln1",
+     "type": "link",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "from": "n5",
+      "to": "n6",
+      "label": "책 이름을 넣는다"
+     }
+    }
+   ]
+  }
+ ]
+}

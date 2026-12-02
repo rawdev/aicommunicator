@@ -1,0 +1,12 @@
+{
+  "name": "@aic/link-protocol",
+  "version": "0.0.1",
+  "private": true,
+  "description": "JSON Schema, TypeScript types, and checks for rules outside the schema for the four AIC external connection tools (aic-link/0.1). For tool makers to use",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./schema/*": "./schema/*"
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "id": "aic.flowchart",
+  "version": "0.1.1",
+  "dataVersion": 1,
+  "title": "Flowchart",
+  "license": "Apache-2.0",
+  "protocol": "0.1",
+  "logic": "dist/logic.js",
+  "ui": "ui/index.html",
+  "icon": "ui/icon.svg",
+  "manual": "docs/manual.md",
+  "about": "A screen where the AI draws the flow of a task or a program as boxes and arrows: start and end, steps, decisions with yes and no, inputs and outputs, loops that go back. The screen places the boxes by itself, top to bottom or left to right. The AI can write the whole chart at once as Mermaid flowchart text and read it back as Mermaid text. You select boxes or arrows in the picture and tell the AI what to change, switch the direction, and save the chart as an SVG or PNG file.",
+  "requires": {
+    "os": "any",
+    "external": []
+  },
+  "examples": [
+    {
+      "ask": "I want to see the steps of our password reset as a flowchart",
+      "does": "Describe the steps and the AI draws them with a start, decisions with yes and no, and an end. The screen lays the boxes out."
+    },
+    {
+      "ask": "I want to point at one step and ask what happens when it fails",
+      "does": "Click the box, write your question in the box that appears at the top left and send it. The AI reads that step with the arrows in and out."
+    },
+    {
+      "ask": "I have a Mermaid flowchart and want to work on it with the AI",
+      "does": "Give the AI the Mermaid text. It puts it on the screen, and when you ask for changes it edits the same text and keeps the boxes you pointed at."
+    },
+    {
+      "ask": "I want the flowchart as a picture for a document",
+      "does": "Switch it to left to right if that fits the page better, then save it as an SVG or PNG file from the save icon."
+    }
+  ]
+}

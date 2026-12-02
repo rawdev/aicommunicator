@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aic.invalid/aic-link/0.1/aic_describe.input",
+  "title": "aic_describe input",
+  "type": "object",
+  "properties": {
+    "protocols": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "The protocol versions AIC knows" }
+  },
+  "required": ["protocols"],
+  "additionalProperties": false
+}

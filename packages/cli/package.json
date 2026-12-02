@@ -1,0 +1,12 @@
+{
+  "name": "@aic/cli",
+  "version": "0.3.19",
+  "private": true,
+  "description": "The aic command. Installs and starts AIC and registers the MCP server in your AI chat app (docs/ko/history/035_install_design.md). build.mjs makes the install package in dist/",
+  "license": "Apache-2.0",
+  "type": "module",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "ws": "^8.23.1"
+  }
+}

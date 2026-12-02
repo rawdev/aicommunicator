@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aic.invalid/aic-link/0.1/aic_update.input",
+  "title": "aic_update input",
+  "type": "object",
+  "properties": {
+    "protocol": { "const": "aic-link/0.1" },
+    "requestId": { "type": "string", "minLength": 1 },
+    "externalId": { "$ref": "common#/$defs/identifier" },
+    "expectedVersion": { "anyOf": [{ "$ref": "common#/$defs/identifier" }, { "type": "null" }], "description": "The version AIC checked last. null means apply without checking" },
+    "bundle": { "$ref": "common#/$defs/bundle" },
+    "apply": { "type": "array", "items": { "type": "string" }, "description": "Keys to change or add" },
+    "remove": { "type": "array", "items": { "type": "string" }, "description": "Keys to take out of the representation" },
+    "instructions": { "type": "string" },
+    "options": { "type": "object" }
+  },
+  "required": ["protocol", "requestId", "externalId", "expectedVersion", "bundle", "apply", "remove"],
+  "additionalProperties": false
+}

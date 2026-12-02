@@ -1,0 +1,2246 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sound Effects</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f5f5f2; --panel: #ffffff; --text: #1f2328; --muted: #5f6771; --line: #dcdfe3; --soft: #f0f1f3;
+    --accent: #3b4cc0; --accent-text: #ffffff; --del: #a8321f; --add: #1d7a46; --warn: #a86400;
+    --sel: #3b4cc0; --sel-fill: rgba(59, 76, 192, .14); --mark: #c25e00; --play: #c62828;
+    --wave: #3b4cc0; --wave-rms: #1f2a80; --clip: rgba(214, 40, 40, .22); --clip-line: #d62828;
+    --pitch: #3b4cc0; --volume: #1d7a46; --cutoff: #a8321f; --span: rgba(59, 76, 192, .07);
+    --w-sine: #2f8f9d; --w-square: #3b4cc0; --w-saw: #c46a1b; --w-triangle: #4f8a2b; --w-noise: #6b7280; --w-harmonics: #8a4fb0;
+    --label: 150px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #191b1e; --panel: #22252a; --text: #e6e8eb; --muted: #a0a8b2; --line: #383d44; --soft: #2b2f35;
+      --accent: #9aa8ff; --accent-text: #141a3a; --del: #f1a597; --add: #7bd6a0; --warn: #f0c070;
+      --sel: #9aa8ff; --sel-fill: rgba(154, 168, 255, .18); --mark: #ffb066; --play: #ff8a80;
+      --wave: #9aa8ff; --wave-rms: #d4daff; --clip: rgba(255, 110, 110, .26); --clip-line: #ff8a80;
+      --pitch: #9aa8ff; --volume: #7bd6a0; --cutoff: #f1a597; --span: rgba(154, 168, 255, .08);
+      --w-sine: #5ec4d2; --w-square: #8f9dff; --w-saw: #f0a35e; --w-triangle: #95cf6c; --w-noise: #a5adb8; --w-harmonics: #c79be6;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.55 system-ui, "Malgun Gothic", sans-serif; display: flex; flex-direction: column; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  button:focus-visible, select:focus-visible, input:focus-visible, #tracks:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .btn { white-space: nowrap; background: transparent; border: 1px solid var(--line); border-radius: 5px; padding: 2px 9px; font-size: 13px; }
+  .btn:hover { background: var(--soft); }
+  .btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  .btn.danger { color: var(--del); }
+  .btn[disabled] { opacity: .45; cursor: default; }
+
+  /* 위쪽 줄은 아이콘 한 줄이다. 이름은 title 과 aria-label 에 두고, 늘 보일 필요가 없는 저장은 메뉴에 둔다 */
+  #bar { flex: none; position: relative; z-index: 5; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; padding: 4px 8px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  .group { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+  .cap { color: var(--muted); font-size: 12px; }
+  .reason { color: var(--del); font-size: 12px; }
+  .spacer { flex: 1; }
+  .time { font-variant-numeric: tabular-nums; font-size: 13px; min-width: 8.5em; }
+  .btn.icon { width: 28px; height: 28px; padding: 0; display: inline-flex; align-items: center; justify-content: center; font-size: 15px; line-height: 1; }
+  .btn.icon svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+  .menuBox { position: relative; display: flex; }
+  .menu { position: absolute; z-index: 20; top: calc(100% + 6px); right: 0; width: max-content; min-width: 220px; max-width: calc(100vw - 16px); display: grid; gap: 8px; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0, 0, 0, .2); }
+  .menu h2 { font-size: 12px; color: var(--muted); margin: 0; font-weight: 600; }
+  .check { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; }
+
+  /* 고른 것을 AI 에게 보내는 칸. 고른 것이 있을 때만 아이콘 줄 바로 아래에 보인다(눈이 먼저 가는 곳이다) */
+  #talkBar { flex: none; margin: 6px 8px 0; background: var(--panel); border: 1px solid var(--accent); border-radius: 8px; padding: 6px 10px; display: flex; gap: 6px 10px; align-items: center; flex-wrap: wrap; }
+  #talkBar .state { margin: 0; font-size: 13px; overflow-wrap: anywhere; flex: 0 1 auto; }
+  #talkBar .state b { font-weight: 600; }
+  #talkBar .state .done { color: var(--add); font-weight: 600; }
+  #talkBar input[type=text] { flex: 1; min-width: 180px; padding: 4px 8px; }
+  #talkBar .btn { flex: none; }
+  #talkBar .btn.primary { padding: 4px 14px; font-size: 14px; }
+  .note { color: var(--muted); font-size: 12.5px; margin: 0; }
+  #help { flex: none; margin: 6px 10px 0; }
+
+  /* 왼쪽은 접히는 효과음 목록, 오른쪽은 파형과 층의 시간 막대다 */
+  #main { flex: 1; min-height: 0; display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 8px; padding: 8px; }
+  #main[data-list="closed"] { grid-template-columns: minmax(0, 1fr); }
+  #list { min-height: 0; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+  #list h2, #panel h2 { font-size: 13px; color: var(--muted); margin: 0 0 6px; font-weight: 600; }
+  .list { list-style: none; margin: 0 0 8px; padding: 0; }
+  .list li { display: flex; gap: 6px; align-items: center; padding: 1px 2px; border-top: 1px solid var(--line); }
+  .list li:first-child { border-top: 0; }
+  .list li.current { background: var(--sel-fill); }
+  .list .pick { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; background: none; border: 0; padding: 3px 2px; font-size: 13px; color: inherit; }
+  .list .len { color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; flex: none; }
+  /* WAV 상태 점: 지금 소리와 같다, 옛 소리다, 아직 없다 */
+  .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; border: 1.5px solid var(--muted); }
+  .dot.ok { background: var(--add); border-color: var(--add); }
+  .dot.old { background: var(--warn); border-color: var(--warn); }
+  .dot.none { background: transparent; }
+  #work { min-width: 0; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 8px; }
+  #empty { padding: 16px; color: var(--muted); }
+
+  /* 파형과 층. 이름 칸(--label)의 오른쪽이 시간이고, 눈금 줄, 파형, 층 줄이 같은 시간 축을 쓴다 */
+  #tracks { position: relative; flex: none; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; user-select: none; -webkit-user-select: none; touch-action: none; overflow: hidden; }
+  .trow { display: flex; border-top: 1px solid var(--line); }
+  .trow:first-child { border-top: 0; }
+  .trow .lab { flex: none; width: var(--label); display: flex; align-items: center; gap: 3px; padding: 0 6px; border-right: 1px solid var(--line); overflow: hidden; white-space: nowrap; font-size: 12.5px; }
+  .lane { position: relative; flex: 1; min-width: 0; overflow: hidden; }
+  .trow.ruler { height: 34px; min-height: 34px; }
+  .trow.ruler .lane { cursor: text; }
+  .tick { position: absolute; bottom: 0; height: 8px; border-left: 1px solid var(--muted); pointer-events: none; }
+  .tick span { position: absolute; bottom: 5px; left: 3px; font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .band { position: absolute; top: 0; bottom: 0; background: var(--sel-fill); border-left: 1px solid var(--sel); border-right: 1px solid var(--sel); pointer-events: none; }
+  .mk { position: absolute; top: 2px; height: 14px; min-width: 7px; padding: 0 4px; border: 1px solid var(--mark); border-radius: 3px; background: var(--panel); color: var(--mark); font-size: 10px; line-height: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+  .mk.at { border-radius: 3px 3px 3px 0; }
+  .mk.on { background: var(--mark); color: var(--panel); }
+  .trow.wave { height: 160px; }
+  .trow.wave .lab { flex-direction: column; align-items: flex-start; justify-content: center; white-space: normal; gap: 1px; }
+  .trow.wave .lab b { font-weight: 600; overflow-wrap: anywhere; }
+  .trow.wave .lane { cursor: text; }
+  #waveSvg { display: block; width: 100%; height: 100%; }
+  .wv-zero { stroke: var(--line); stroke-width: 1; }
+  .wv-limit { stroke: var(--clip-line); stroke-width: 1; stroke-dasharray: 3 4; opacity: .55; }
+  .wv-clip { fill: var(--clip); }
+  .wv-peak { fill: var(--wave); stroke: var(--wave); stroke-width: 1; opacity: .55; }
+  .wv-rms { fill: var(--wave-rms); opacity: .55; }
+  .wv-band { fill: var(--sel-fill); stroke: var(--sel); stroke-width: 1; }
+  .wv-mark { stroke: var(--mark); stroke-width: 1; stroke-dasharray: 2 3; }
+  .warn { color: var(--clip-line); font-weight: 600; }
+  .trow.layer { height: 30px; }
+  .trow.layer.on .lab { background: var(--sel-fill); font-weight: 600; }
+  .trow.layer.muted .lab .pick { text-decoration: line-through; color: var(--muted); }
+  .pick { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; background: none; border: 0; padding: 1px 2px; font-size: 12.5px; color: inherit; }
+  .id { color: var(--muted); font-size: 11px; margin-left: 4px; font-weight: 400; }
+  .toggle { width: 18px; height: 20px; padding: 0; border: 0; background: none; color: inherit; flex: none; display: inline-flex; align-items: center; justify-content: center; }
+  .toggle::before { content: ""; width: 0; height: 0; border-top: 4.5px solid transparent; border-bottom: 4.5px solid transparent; border-left: 7px solid currentColor; transition: transform .1s; }
+  .toggle[aria-expanded="true"]::before { transform: rotate(90deg); }
+  /* 층의 시간 막대. 끌면 시작이 옮겨지고 오른쪽 끝을 끌면 길이가 바뀐다 */
+  .bar { position: absolute; top: 4px; bottom: 4px; min-width: 3px; border-radius: 4px; background: var(--bar, var(--w-square)); color: #fff; font-size: 11px; line-height: 20px; padding: 0 9px 0 5px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; cursor: grab; opacity: .85; }
+  .bar.w-sine { --bar: var(--w-sine); }
+  .bar.w-square { --bar: var(--w-square); }
+  .bar.w-saw { --bar: var(--w-saw); }
+  .bar.w-triangle { --bar: var(--w-triangle); }
+  .bar.w-noise { --bar: var(--w-noise); }
+  .bar.w-harmonics { --bar: var(--w-harmonics); }
+  .bar.muted { opacity: .35; background-image: repeating-linear-gradient(45deg, transparent 0 4px, rgba(0, 0, 0, .25) 4px 6px); }
+  .trow.layer.on .bar { outline: 2px solid var(--sel); outline-offset: 1px; opacity: 1; }
+  .bar .grip { position: absolute; right: 0; top: 0; bottom: 0; width: 8px; cursor: ew-resize; background: rgba(255, 255, 255, .35); }
+  .ro .bar { cursor: pointer; }
+  .trow.curve { height: 64px; background: var(--soft); }
+  .trow.curve .lab { flex-direction: column; align-items: flex-start; justify-content: center; padding-left: 26px; gap: 0; }
+  .trow.curve .lab .cap { font-size: 10.5px; }
+  svg.cv { display: block; width: 100%; height: 100%; cursor: crosshair; }
+  .cv-span { fill: var(--span); }
+  .cv-line { fill: none; stroke-width: 1.6; }
+  .cv-line.none { stroke-dasharray: 4 4; opacity: .6; }
+  .c-pitch .cv-line, .c-pitch .cv-pt { stroke: var(--pitch); }
+  .c-volume .cv-line, .c-volume .cv-pt { stroke: var(--volume); }
+  .c-cutoff .cv-line, .c-cutoff .cv-pt { stroke: var(--cutoff); }
+  .cv-pt { fill: var(--panel); stroke-width: 2; cursor: move; }
+  .cv-pt.on { fill: var(--sel); stroke: var(--sel); }
+  .addRow { padding: 4px 6px 4px calc(var(--label) + 6px); border-top: 1px solid var(--line); }
+  .empty { padding: 6px 10px; font-size: 12.5px; color: var(--muted); border-top: 1px solid var(--line); }
+  /* 재생 위치 */
+  #playLine { position: absolute; top: 0; bottom: 0; width: 0; border-left: 2px solid var(--play); left: calc(var(--label) + (100% - var(--label)) * var(--p, 0)); pointer-events: none; z-index: 2; }
+
+  /* 접힌 설정 칸. 파형 종류와 그 밖의 값을 여기서 바꾼다 */
+  #panel { flex: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
+  #panel section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+  .form { display: grid; gap: 6px; }
+  .form label > span { display: block; color: var(--muted); font-size: 12px; }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .row3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
+  .buttons { display: flex; gap: 6px; flex-wrap: wrap; }
+  input[type=text], select { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 5px; padding: 3px 6px; width: 100%; }
+
+  /* 알림은 위쪽 줄 바로 아래에 뜬다. 누르는 것은 알림을 지나간다 */
+  #toast { position: fixed; z-index: 30; left: 50%; top: 46px; transform: translateX(-50%); pointer-events: none; background: var(--text); color: var(--bg); padding: 5px 12px; border-radius: 6px; font-size: 14px; max-width: min(90vw, 640px); }
+  #toast.bad { background: var(--del); color: #fff; }
+  #error { color: var(--del); padding: 16px; }
+  [hidden] { display: none !important; }
+  @media (max-width: 760px) {
+    :root { --label: 100px; }
+    #main, #main[data-list="closed"] { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+    #list { max-height: 30vh; }
+  }
+</style>
+</head>
+<body>
+<div id="error" role="alert" hidden></div>
+<header id="bar" hidden></header>
+<div id="talkBar" role="group" aria-label="Send selection to the AI" hidden></div>
+<p class="note" id="help" hidden></p>
+<main id="main" hidden>
+  <aside id="list" aria-label="Sound list"></aside>
+  <div id="work">
+    <p id="empty" hidden></p>
+    <section id="tracks" aria-label="Waveform and layers" tabindex="0">
+      <div class="trow ruler" id="ruler"></div>
+      <div class="trow wave" id="wave">
+        <div class="lab" id="waveLab"></div>
+        <div class="lane" id="waveLane"><svg id="waveSvg" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none" aria-hidden="true"></svg></div>
+      </div>
+      <div id="rows"></div>
+      <div id="playLine" aria-hidden="true"></div>
+    </section>
+    <div id="panel" aria-label="Settings" hidden></div>
+  </div>
+</main>
+<div id="toast" role="status" hidden></div>
+<script>
+'use strict';
+// 효과음의 화면(docs/ko/plugins/sfx.md 7절). 호스트와는 메시지로만 이야기한다(plugin-guide 4절).
+// 소리는 논리와 같은 계산(아래 synth:begin 과 synth:end 사이, src/synth.js 와 같은 글)으로 만든다. 재생은 sfxQuantize(sfxRender(...)) 를
+// AudioBuffer 로 하고, WAV 는 sfxWav(sfxRender(...)) 를 작업의 파일로 올린다(addFile). 그래서 사람이 들은 소리와 저장한 파일이 표본 하나까지 같다.
+// 사람이 화면에서 고치는 것(층의 시작과 길이, 곡선의 점, 설정 칸의 값)은 모두 논리의 조작(layer.set, curve.set 등)으로 보내 AI 와 같은 경로로 저장된다.
+// 열어 둔 효과음, 재생 위치, 재생 중인지, 고른 것, 펼친 층, 접힌 칸은 화면 상태라 다시 읽어도 지킨다.
+
+// synth:begin
+const SFX_VERSION = 1;
+const SFX_RATE = 44100;
+const SFX_WAVES = ['sine', 'square', 'saw', 'triangle', 'noise', 'harmonics'];
+const SFX_FILTERS = ['lowpass', 'highpass', 'bandpass'];
+const SFX_SHAPES = ['linear', 'exp', 'smooth', 'hold'];
+const SFX_CURVES = ['pitch', 'volume', 'cutoff'];
+// 한도. 논리의 검사와 화면이 같은 값을 쓴다
+const SFX_LIMITS = {
+  seconds: 10, // 효과음 하나의 길이(메아리 꼬리를 넣은 길이)
+  layers: 32, // 효과음 하나의 층
+  points: 256, // 곡선 하나의 점
+  harmonics: 32, // harmonics 파형의 배음
+  minHz: 1,
+  maxHz: 22050,
+  echoTail: 3, // 메아리가 남기는 꼬리의 최대 초
+};
+// 층의 시작과 끝에서 딸깍 소리가 나지 않게 크기를 0 에서 올리고 0 으로 내리는 시간(초)
+const SFX_DECLICK = 0.001;
+
+/** 곡선 점의 시각이 차례인지와 관계없이 시각 차례로 정리한 사본. 점은 [t, v] 나 [t, v, shape] 이다. */
+function sfxSorted(points) {
+  return (points || []).map((p, i) => [p[0], p[1], p[2] || 'linear', i]).sort((a, b) => a[0] - b[0] || a[3] - b[3]);
+}
+
+/** 곡선 하나의 t 초(층의 시작에서 잰 초)의 값. 소리 높이와 필터의 기준은 음의 높이(로그)로, 크기는 그대로 잇는다. */
+function sfxCurveAt(points, t, logDomain) {
+  const n = points.length;
+  if (n === 0) return null;
+  if (t <= points[0][0]) return points[0][1];
+  if (t >= points[n - 1][0]) return points[n - 1][1];
+  let lo = 0;
+  let hi = n - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (points[mid][0] <= t) lo = mid;
+    else hi = mid;
+  }
+  const a = points[lo];
+  const b = points[hi];
+  const span = b[0] - a[0];
+  let u = span > 0 ? (t - a[0]) / span : 1;
+  const shape = a[2];
+  if (shape === 'hold') return a[1];
+  if (shape === 'smooth') u = (1 - Math.cos(Math.PI * u)) / 2;
+  if (logDomain || shape === 'exp') {
+    const floor = logDomain ? SFX_LIMITS.minHz : 0.001;
+    const x = Math.log(Math.max(a[1], floor));
+    const y = Math.log(Math.max(b[1], floor));
+    const v = Math.exp(x + (y - x) * u);
+    // exp 로 0 까지 내려가는 크기는 끝에서 0 에 닿는다
+    return !logDomain && b[1] <= 0 && u >= 1 ? 0 : v;
+  }
+  return a[1] + (b[1] - a[1]) * u;
+}
+
+/** 시드 하나로 늘 같은 차례의 수를 내는 난수(mulberry32). -1 에서 1 사이를 낸다. */
+function sfxNoise(seed) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let x = s;
+    x = Math.imul(x ^ (x >>> 15), x | 1);
+    x ^= x + Math.imul(x ^ (x >>> 7), x | 61);
+    return (((x ^ (x >>> 14)) >>> 0) / 4294967296) * 2 - 1;
+  };
+}
+
+/** 각진 파형의 꺾인 곳을 부드럽게 다듬는 값(polyBLEP). 높은 소리에서 거슬리는 겹친 소리(앨리어싱)를 줄인다. */
+function sfxBlep(p, dp) {
+  if (dp <= 0) return 0;
+  if (p < dp) {
+    const x = p / dp;
+    return x + x - x * x - 1;
+  }
+  if (p > 1 - dp) {
+    const x = (p - 1) / dp;
+    return x * x + x + x + 1;
+  }
+  return 0;
+}
+
+/** 층 하나가 차지하는 시각(효과음의 처음에서 잰 초). */
+function sfxLayerSpan(layer) {
+  const start = Math.max(0, Number(layer.start) || 0);
+  const length = Math.max(0, Number(layer.length) || 0);
+  return [start, start + length];
+}
+
+/** 메아리가 남기는 꼬리의 초. 되돌아오는 소리가 1/1000 아래로 줄어들 때까지이고 SFX_LIMITS.echoTail 을 넘지 않는다. */
+function sfxEchoTail(echo) {
+  if (!echo || !(echo.mix > 0) || !(echo.delay > 0)) return 0;
+  const fb = Math.min(Math.max(echo.feedback || 0, 0), 0.95);
+  const repeats = fb > 0 ? Math.ceil(Math.log(0.001) / Math.log(fb)) : 1;
+  return Math.min(SFX_LIMITS.echoTail, echo.delay * Math.max(1, repeats));
+}
+
+/** 효과음의 길이(초). 가장 늦게 끝나는 층의 끝에 메아리 꼬리를 더하고 SFX_LIMITS.seconds 를 넘지 않는다. 층이 없으면 0 이다. */
+function sfxLength(sound, layers) {
+  let end = 0;
+  for (const l of layers) if (!l.mute) end = Math.max(end, sfxLayerSpan(l)[1]);
+  if (end === 0) return 0;
+  return Math.min(SFX_LIMITS.seconds, end + sfxEchoTail(sound && sound.echo));
+}
+
+/** 층 하나를 out(효과음 전체의 표본) 위에 더한다. */
+function sfxAddLayer(out, layer, rate) {
+  const [start, end] = sfxLayerSpan(layer);
+  const first = Math.round(start * rate);
+  const last = Math.min(out.length, Math.round(end * rate));
+  if (last <= first) return;
+  const pitch = sfxSorted(layer.pitch);
+  const volume = sfxSorted(layer.volume);
+  const wave = layer.wave;
+  const duty = Math.min(0.95, Math.max(0.05, layer.duty == null ? 0.5 : layer.duty));
+  const vib = layer.vibrato && layer.vibrato.depth > 0 && layer.vibrato.rate > 0 ? layer.vibrato : null;
+  const harm = wave === 'harmonics' ? (layer.harmonics && layer.harmonics.length ? layer.harmonics : [1]) : null;
+  let harmSum = 0;
+  if (harm) for (const a of harm) harmSum += Math.abs(a);
+  if (harmSum === 0) harmSum = 1;
+  const rand = wave === 'noise' ? sfxNoise(layer.seed == null ? 1 : layer.seed) : null;
+  let held = rand ? rand() : 0;
+  const filter = layer.filter && SFX_FILTERS.includes(layer.filter.type) ? layer.filter : null;
+  const cutoff = filter ? sfxSorted(filter.cutoff) : null;
+  const q = filter ? Math.min(20, Math.max(0.1, filter.q == null ? 0.707 : filter.q)) : 0;
+  let b0 = 1;
+  let b1 = 0;
+  let b2 = 0;
+  let a1 = 0;
+  let a2 = 0;
+  let x1 = 0;
+  let x2 = 0;
+  let y1 = 0;
+  let y2 = 0;
+  const declick = Math.max(1, Math.round(SFX_DECLICK * rate));
+  const nyquist = rate / 2;
+  let phase = 0;
+  for (let n = first; n < last; n += 1) {
+    const t = (n - first) / rate;
+    let hz = pitch.length ? sfxCurveAt(pitch, t, true) : 440;
+    if (vib) hz *= Math.pow(2, (vib.depth * Math.sin(2 * Math.PI * vib.rate * t)) / 12);
+    hz = Math.min(SFX_LIMITS.maxHz, Math.max(SFX_LIMITS.minHz, hz));
+    const dp = hz / rate;
+    let s;
+    if (wave === 'sine') s = Math.sin(2 * Math.PI * phase);
+    else if (wave === 'square') {
+      s = phase < duty ? 1 : -1;
+      s += sfxBlep(phase, dp);
+      let p2 = phase - duty;
+      if (p2 < 0) p2 += 1;
+      s -= sfxBlep(p2, dp);
+    } else if (wave === 'saw') s = 2 * phase - 1 - sfxBlep(phase, dp);
+    else if (wave === 'triangle') s = 1 - 4 * Math.abs(phase - 0.5);
+    else if (wave === 'noise') s = held;
+    else if (harm) {
+      s = 0;
+      for (let k = 0; k < harm.length; k += 1) {
+        if ((k + 1) * hz >= nyquist) break;
+        if (harm[k]) s += harm[k] * Math.sin(2 * Math.PI * (k + 1) * phase);
+      }
+      s /= harmSum;
+    } else s = 0;
+    phase += dp;
+    if (phase >= 1) {
+      phase -= Math.floor(phase);
+      if (rand) held = rand();
+    }
+    if (filter) {
+      // 필터의 계수는 32 표본마다 다시 구한다(기준 주파수가 곡선을 따라 움직인다)
+      if ((n - first) % 32 === 0) {
+        const fc = Math.min(nyquist * 0.9, Math.max(10, cutoff.length ? sfxCurveAt(cutoff, t, true) : 1000));
+        const w = (2 * Math.PI * fc) / rate;
+        const cw = Math.cos(w);
+        const alpha = Math.sin(w) / (2 * q);
+        const a0 = 1 + alpha;
+        if (filter.type === 'lowpass') {
+          b0 = (1 - cw) / 2 / a0;
+          b1 = (1 - cw) / a0;
+          b2 = b0;
+        } else if (filter.type === 'highpass') {
+          b0 = (1 + cw) / 2 / a0;
+          b1 = -(1 + cw) / a0;
+          b2 = b0;
+        } else {
+          b0 = alpha / a0;
+          b1 = 0;
+          b2 = -alpha / a0;
+        }
+        a1 = (-2 * cw) / a0;
+        a2 = (1 - alpha) / a0;
+      }
+      const y = b0 * s + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+      x2 = x1;
+      x1 = s;
+      y2 = y1;
+      y1 = y;
+      s = y;
+    }
+    let v = volume.length ? sfxCurveAt(volume, t, false) : 1;
+    const fromStart = n - first;
+    const toEnd = last - 1 - n;
+    if (fromStart < declick) v *= fromStart / declick;
+    if (toEnd < declick) v *= toEnd / declick;
+    out[n] += s * v;
+  }
+}
+
+/**
+ * 효과음 하나의 표본(Float64Array, -1~1 을 넘을 수 있다). sound 는 { gain, echo }, layers 는 그 효과음의 층(차례대로)이다.
+ * 끈 층(mute)은 넣지 않는다. opts.rate 는 표본의 수(초당)이고 기본은 SFX_RATE 다. opts.only 가 있으면 그 id 의 층만 넣는다.
+ */
+function sfxRender(sound, layers, opts) {
+  const rate = (opts && opts.rate) || SFX_RATE;
+  const only = opts && opts.only ? opts.only : null;
+  const used = layers.filter((l) => !l.mute && (!only || only.includes(l.id)));
+  const seconds = sfxLength(sound, used);
+  const out = new Float64Array(Math.round(seconds * rate));
+  for (const l of used) sfxAddLayer(out, l, rate);
+  const gain = sound && sound.gain != null ? sound.gain : 1;
+  if (gain !== 1) for (let i = 0; i < out.length; i += 1) out[i] *= gain;
+  const echo = sound && sound.echo;
+  if (echo && echo.mix > 0 && echo.delay > 0) {
+    const d = Math.max(1, Math.round(echo.delay * rate));
+    const fb = Math.min(Math.max(echo.feedback || 0, 0), 0.95);
+    const mix = Math.min(Math.max(echo.mix, 0), 1);
+    const wet = new Float64Array(out.length);
+    for (let i = d; i < out.length; i += 1) wet[i] = out[i - d] + fb * wet[i - d];
+    for (let i = 0; i < out.length; i += 1) out[i] += mix * wet[i];
+  }
+  return out;
+}
+
+/** 표본을 16비트 정수로 바꾼 값(-32767~32767). 1 을 넘는 값은 1 로 자른다. WAV 와 재생이 같은 값을 쓴다. */
+function sfxInt16(samples) {
+  const out = new Int16Array(samples.length);
+  for (let i = 0; i < samples.length; i += 1) {
+    const x = samples[i] > 1 ? 1 : samples[i] < -1 ? -1 : samples[i];
+    out[i] = Math.round(x * 32767);
+  }
+  return out;
+}
+
+/** 재생에 쓰는 값. WAV 에 들어가는 16비트 정수를 다시 -1~1 로 옮긴 것이라 저장한 파일과 같은 소리다. */
+function sfxQuantize(samples) {
+  const ints = sfxInt16(samples);
+  const out = new Float32Array(ints.length);
+  for (let i = 0; i < ints.length; i += 1) out[i] = ints[i] / 32767;
+  return out;
+}
+
+/** 표본을 WAV 파일의 바이트(Uint8Array, 16비트 PCM, 한 채널)로. */
+function sfxWav(samples, rate) {
+  const r = rate || SFX_RATE;
+  const ints = sfxInt16(samples);
+  const bytes = new Uint8Array(44 + ints.length * 2);
+  const view = new DataView(bytes.buffer);
+  const text = (at, s) => {
+    for (let i = 0; i < s.length; i += 1) bytes[at + i] = s.charCodeAt(i);
+  };
+  text(0, 'RIFF');
+  view.setUint32(4, 36 + ints.length * 2, true);
+  text(8, 'WAVE');
+  text(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, r, true);
+  view.setUint32(28, r * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  text(36, 'data');
+  view.setUint32(40, ints.length * 2, true);
+  for (let i = 0; i < ints.length; i += 1) view.setInt16(44 + i * 2, ints[i], true);
+  return bytes;
+}
+
+/** WAV 바이트(sfxWav 가 만든 모양)를 다시 -1~1 의 값으로. 시험과 화면의 확인이 쓴다. 모양이 다르면 null 이다. */
+function sfxReadWav(bytes) {
+  if (!bytes || bytes.length < 44) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const tag = (at) => String.fromCharCode(bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]);
+  if (tag(0) !== 'RIFF' || tag(8) !== 'WAVE' || tag(36) !== 'data' || view.getUint16(34, true) !== 16) return null;
+  const n = view.getUint32(40, true) / 2;
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i += 1) out[i] = view.getInt16(44 + i * 2, true) / 32767;
+  return { rate: view.getUint32(24, true), samples: out };
+}
+
+/**
+ * 파형 그림의 값. from 에서 to 까지(표본 번호)를 columns 칸으로 나눠 칸마다 [가장 작은 값, 가장 큰 값, 제곱 평균의 제곱근] 을 낸다.
+ * 그림이 사람 화면과 AI 의 그림에서 같도록 둘이 이것을 쓴다.
+ */
+function sfxPeaks(samples, from, to, columns) {
+  const a = Math.max(0, Math.min(samples.length, from));
+  const b = Math.max(a, Math.min(samples.length, to));
+  const out = [];
+  for (let c = 0; c < columns; c += 1) {
+    const s = a + Math.floor(((b - a) * c) / columns);
+    const e = Math.max(s + 1, a + Math.floor(((b - a) * (c + 1)) / columns));
+    let lo = 0;
+    let hi = 0;
+    let sq = 0;
+    let k = 0;
+    for (let i = s; i < e && i < b; i += 1) {
+      const v = samples[i];
+      if (v < lo) lo = v;
+      if (v > hi) hi = v;
+      sq += v * v;
+      k += 1;
+    }
+    out.push([lo, hi, k ? Math.sqrt(sq / k) : 0]);
+  }
+  return out;
+}
+
+/** 표본 전체의 가장 큰 크기. 1 을 넘으면 저장할 때 잘린다. */
+function sfxPeak(samples) {
+  let m = 0;
+  for (let i = 0; i < samples.length; i += 1) {
+    const v = Math.abs(samples[i]);
+    if (v > m) m = v;
+  }
+  return m;
+}
+
+/** 소리를 바꾸는 값만 모은 글. 효과음이 바뀌었는지(만든 WAV 가 지금 소리와 같은지) 볼 때 쓴다. */
+function sfxSource(sound, layers) {
+  const pick = (l) => [l.wave, l.start, l.length, l.pitch, l.volume, l.duty, l.harmonics, l.vibrato, l.filter, l.seed, !!l.mute];
+  return JSON.stringify([SFX_VERSION, SFX_RATE, sound ? sound.gain : null, sound ? sound.echo || null : null, layers.map(pick)]);
+}
+
+/** sfxSource 의 짧은 지문(FNV-1a 32비트, 16진수 8자). */
+function sfxDigest(sound, layers) {
+  const s = sfxSource(sound, layers);
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i += 1) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, '0');
+}
+// synth:end
+
+const SELECTION_KIND = 'aic.sfx/selection-1';
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const MAX_RECORDS = 200;       // 코어가 받는 선택의 record 수 한도
+const MAX_TALK_NAMES = 3;
+const DRAG_PX = 4;             // 이만큼 움직여야 누르기가 아니라 끌기다
+const SNAP = 0.005;            // 시간을 끌 때 맞추는 간격(초). Alt 를 누르면 천분의 일 초까지 그대로다
+const MIN_LENGTH = 0.005;      // 끌어서 줄일 수 있는 층의 가장 짧은 길이(초)
+// 시간 축의 길이. 효과음보다 조금 길게 잡아 막대를 끌어 늘릴 곳을 남긴다. 효과음이 많이 바뀔 때만 다시 고른다(끌 때마다 눈금이 뛰지 않게)
+const AXIS_STEPS = [0.1, 0.2, 0.3, 0.5, 0.75, 1, 1.5, 2, 3, 4, 5, 6, 8, 10];
+const TICK_STEPS = [0.005, 0.01, 0.02, 0.025, 0.05, 0.1, 0.2, 0.25, 0.5, 1, 2];
+const CACHE_SIZE = 6;          // 만들어 둔 표본을 몇 개까지 지닐지
+const LANE_FALLBACK = 800;     // 폭을 모를 때(화면이 아직 놓이지 않았을 때)의 시간 칸 폭
+const WAVE_FALLBACK = 160;
+const CURVE_HEIGHT = 64;
+const RULER_HEIGHT = 34;       // 눈금 줄의 높이. 이름 붙은 시간이 겹치면 MARK_LINE 만큼씩 늘린다
+const MARK_LINE = 16;
+const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+
+// ---- 화면의 언어 ----
+// 화면 글은 영어가 원문이다. 호스트가 capabilities 의 language 로 'ko' 를 주면 아래 KO 사전의 한국어를 보인다(plugin-guide 4.4절).
+// 언어는 처음 그리기 전에 한 번 정하고(start), 사람이 언어를 바꾸면 호스트가 화면을 다시 연다. AI 에게 보내는 것(선택 내용, 새 효과음의
+// 이름)과 논리나 호스트가 준 글(summary, 오류)은 바꾸지 않는다. 화면은 다른 파일을 읽지 못해 사전을 여기 둔다.
+// t() 의 첫 인자는 늘 글자 그대로의 문자열이다. src/lang.test.ts 가 쓰인 열쇠와 사전이 맞는지 본다.
+let lang = 'en';
+const KO = {
+  // 낱말
+  'sine': '사인파',
+  'square': '사각파',
+  'saw': '톱니파',
+  'triangle': '삼각파',
+  'noise': '잡음',
+  'harmonics': '배음',
+  'low-pass': '낮은 소리 통과',
+  'high-pass': '높은 소리 통과',
+  'band-pass': '가운데 소리 통과',
+  'steady': '고르게',
+  'natural fade': '자연스럽게 줄어듦',
+  'slow at both ends': '양끝에서 천천히',
+  'stays, then jumps': '그대로 있다가 한 번에 바뀜',
+  'Noise rate': '잡음의 빠르기',
+  'Pitch': '높이',
+  'Volume': '크기',
+  'Filter cutoff': '필터 기준',
+  'none': '없음',
+  '1 sound': '효과음 1개',
+  '{n} sounds': '효과음 {n}개',
+  '{n}s': '{n}초',
+  '{now} / {length}s': '{now} / {length}초',
+  '{n} curve points': '곡선의 점 {n}개',
+  '{names} and {n} more': '{names} 외 {n}개',
+  // 쓰는 법
+  'Click a sound in the list to open it. Click the ruler or the waveform to move the play position, or drag to select a time range. Drag a layer bar to move its start and drag its right edge to change its length. Click a bar to select that layer and show its curves. Drag a curve point to change it, double-click a curve to add a point, and press Delete to remove the selected points. Space plays and stops, Home goes to the start, Esc clears the selection.': '목록에서 효과음을 누르면 엽니다. 눈금 줄이나 파형을 누르면 재생 위치를 옮기고, 끌면 구간을 고릅니다. 층의 막대를 끌면 시작이 옮겨지고 오른쪽 끝을 끌면 길이가 바뀝니다. 막대를 누르면 그 층을 고르고 곡선을 펼칩니다. 곡선의 점을 끌면 값이 바뀌고, 곡선을 두 번 누르면 점이 더해지며, Delete 를 누르면 고른 점이 지워집니다. Space 는 재생과 멈춤, Home 은 처음으로, Esc 는 고른 것 풀기입니다.',
+  'Selecting is enough: when you talk in the chat, the AI reads what you selected. To tell a waiting AI right away, select and press [Send to AI].': '고르기만 해도 대화창에서 말하면 AI 가 읽습니다. 기다리는 AI 에게 바로 알리려면 고른 뒤 [AI 에게 보내기] 를 누릅니다.',
+  'Selecting alone does not tell the AI. Select, then press [Send to AI].': '고르기만 해서는 AI 가 알지 못합니다. 고른 뒤 [AI 에게 보내기] 를 누릅니다.',
+  'This screen cannot send your selection to the AI.': '이 화면에서는 고른 것을 AI 에게 보내지 못합니다.',
+  // 고정 글(본문의 aria-label)
+  'Send selection to the AI': '고른 것을 AI 에게 보내기',
+  'Sound list': '효과음 목록',
+  'Waveform and layers': '파형과 층',
+  'Settings': '설정',
+  // WAV 상태
+  'WAV up to date ({file})': 'WAV 가 지금 소리와 같습니다({file})',
+  'WAV out of date: the sound changed after the WAV was made. Press Save WAV': 'WAV 가 옛 소리입니다. WAV 를 만든 뒤 소리가 바뀌었습니다. [WAV 저장] 을 누릅니다',
+  'No WAV yet': 'WAV 가 아직 없습니다',
+  // 알림과 오류
+  'This sound has no layers yet': '이 효과음에는 아직 층이 없습니다',
+  'This browser cannot play sound': '이 브라우저는 소리를 재생하지 못합니다',
+  'There is nothing to play: every layer is muted': '재생할 소리가 없습니다. 모든 층이 꺼져 있습니다',
+  'The selected range is after the end of the sound': '고른 구간이 효과음이 끝난 뒤에 있습니다',
+  'What you selected was deleted, so the selection is cleared': '고른 것이 지워져 고른 것을 풀었습니다',
+  'Deleted items were taken out of your selection': '고른 것 가운데 지워진 것을 뺐습니다',
+  'Could not read the work': '작업을 읽지 못했습니다',
+  'The previous operation is still being sent': '앞의 조작을 보내는 중입니다',
+  'This screen is view-only, so you cannot make changes': '보기만 하는 화면이라 고칠 수 없습니다',
+  'The operation was rejected': '조작이 거절되었습니다',
+  'A curve can have at most {n} points': '곡선 하나에는 점을 {n}개까지 둡니다',
+  'This screen cannot save a WAV': '이 화면에서는 WAV 를 저장하지 못합니다',
+  'The WAV is already up to date ({file})': 'WAV 가 이미 지금 소리와 같습니다({file})',
+  'Downloaded {name} ({file})': '{name} 파일을 내려받았습니다({file})',
+  'Could not download the WAV': 'WAV 를 내려받지 못했습니다',
+  'There is nothing to save: every layer is muted': '저장할 소리가 없습니다. 모든 층이 꺼져 있습니다',
+  'Could not add the WAV file': 'WAV 파일을 올리지 못했습니다',
+  'Saved WAV {name} as {file}': 'WAV {name} 을 {file} 로 저장했습니다',
+  'Could not send the selection': '선택을 보내지 못했습니다',
+  'Sent the earlier selection as {id}. What you selected since then is not sent yet': '앞의 선택을 보냈습니다({id}). 그 뒤에 고른 것은 아직 보내지 않았습니다',
+  'Sent selection {id} and your words to the AI': 'AI 에게 고른 것과 할 말을 보냈습니다({id})',
+  'Sent selection {id} to the AI without words': 'AI 에게 할 말 없이 고른 것만 보냈습니다({id})',
+  'Saved: {name} ({w}×{h})': '저장했습니다: {name} ({w}×{h})',
+  'Saved: {name}': '저장했습니다: {name}',
+  'Could not save': '저장하지 못했습니다',
+  'Type a name first': '이름을 먼저 적습니다',
+  'Write the volume as a number from 0 to 2': '크기는 0 에서 2 사이의 숫자로 적습니다',
+  'Write all three echo values as numbers, or leave all three empty for no echo': '메아리의 세 값을 모두 숫자로 적거나, 메아리를 없애려면 셋 모두 비웁니다',
+  'Nothing changed': '바뀐 것이 없습니다',
+  'Write the start and the length as numbers of seconds': '시작과 길이는 초를 숫자로 적습니다',
+  'Write the duty as a number from 0.05 to 0.95': '위쪽 비율은 0.05 에서 0.95 사이의 숫자로 적습니다',
+  'Write the harmonics as numbers separated by commas': '배음은 쉼표로 나눈 숫자로 적습니다',
+  'Write the seed as a whole number': '잡음 씨앗은 정수로 적습니다',
+  'Write both vibrato values as numbers, or leave both empty for no vibrato': '떨림의 두 값을 모두 숫자로 적거나, 떨림을 없애려면 둘 모두 비웁니다',
+  'Write the filter Q as a number from 0.1 to 20': '필터 Q 는 0.1 에서 20 사이의 숫자로 적습니다',
+  'Write the time and the value as numbers': '시각과 값은 숫자로 적습니다',
+  'Type a name for this time first': '남길 이름을 먼저 적습니다',
+  // 위쪽 줄
+  '{name} menu': '{name} 메뉴',
+  'Playback': '재생 도구',
+  'Play': '재생',
+  'Stop': '멈춤',
+  'Play (Space)': '재생(Space)',
+  'Stop (Space)': '멈춤(Space)',
+  'Play the selected range (Space)': '고른 구간 재생(Space)',
+  'Go to start': '처음으로',
+  'Selected layers only': '고른 층만 듣기',
+  'Selected layers only: on. Play uses only the selected layers, or all layers when none is selected': '고른 층만 듣기: 켬. 고른 층만 재생하고, 고른 층이 없으면 모든 층을 재생합니다',
+  'Selected layers only: off. Play uses all layers': '고른 층만 듣기: 끔. 모든 층을 재생합니다',
+  'Play position and length': '재생 위치와 길이',
+  'This screen is view-only. The editing tools are hidden, but you can still play and select': '보기만 하는 화면입니다. 고치는 도구는 숨겨져 있고 재생과 고르기는 됩니다',
+  'View only': '보기만',
+  'Save WAV': 'WAV 저장',
+  'Save WAV: makes a WAV file of the open sound and keeps it with the work': 'WAV 저장: 열어 둔 효과음을 WAV 파일로 만들어 작업에 함께 둡니다',
+  'Save WAV: makes a WAV file of the open sound, keeps it with the work and downloads it': 'WAV 저장: 열어 둔 효과음을 WAV 파일로 만들어 작업에 함께 두고 내려받습니다',
+  'Save': '저장',
+  'Save waveform as SVG': '파형을 SVG 로 저장',
+  'Saves a picture of the waveforms and layers as an SVG file': '파형과 층의 그림을 SVG 파일로 저장합니다',
+  'Save waveform as PNG': '파형을 PNG 로 저장',
+  'Saves a picture of the waveforms and layers as a PNG file': '파형과 층의 그림을 PNG 파일로 저장합니다',
+  'Save as HTML page': 'HTML 페이지로 저장',
+  'Saves one HTML page with a play button for each sound. The page makes the sounds itself': '효과음마다 재생 버튼이 있는 HTML 페이지 하나로 저장합니다. 페이지가 소리를 스스로 만듭니다',
+  'Only the open sound': '열어 둔 효과음만',
+  'Saving is not available on this screen': '이 화면에서는 저장하지 못합니다',
+  'How to use': '쓰는 법',
+  // 효과음 목록
+  '{name} ({id}). Click to open this sound': '{name} ({id}). 누르면 이 효과음을 엽니다',
+  'Add an empty sound': '빈 효과음 더하기',
+  'No sounds yet. Press + in the list to add an empty sound, or tell the AI what sound to make.': '효과음이 아직 없습니다. 목록의 + 를 눌러 빈 효과음을 더하거나, AI 에게 만들 소리를 말합니다.',
+  // 눈금 줄과 파형
+  'Mark {name} ({id}): {time}': '이름 붙은 시간 {name} ({id}): {time}',
+  'Ruler. Click to move the play position, or drag to select a time range': '눈금 줄. 누르면 재생 위치를 옮기고, 끌면 구간을 고릅니다',
+  'Range {from}~{to}': '고른 구간 {from}~{to}',
+  'Time (s)': '시간(초)',
+  'Length {length}': '길이 {length}',
+  'Values above 1 are cut off in the WAV. The red parts of the waveform are cut off': '1 을 넘는 값은 WAV 에서 잘립니다. 파형의 빨간 곳이 잘리는 곳입니다',
+  'The loudest value. Above 1 it is cut off in the WAV': '가장 큰 크기입니다. 1 을 넘으면 WAV 에서 잘립니다',
+  'Peak {n}, clipped': '가장 큰 크기 {n}, 잘림',
+  'Peak {n}': '가장 큰 크기 {n}',
+  // 층과 곡선
+  '{layer}: {wave}, from {start} for {length}': '{layer}: {wave}, {start}부터 {length} 동안',
+  'Muted': '꺼짐',
+  'Click to select it': '누르면 고릅니다',
+  'Click to select it and show its curves. Drag to move it, drag the right edge to change its length': '누르면 고르고 곡선을 펼칩니다. 끌면 옮기고, 오른쪽 끝을 끌면 길이가 바뀝니다',
+  'Hide the curves of {layer}': '{layer} 의 곡선 접기',
+  'Show the curves of {layer}': '{layer} 의 곡선 펼치기',
+  '{layer}. Click to select this layer': '{layer}. 누르면 이 층을 고릅니다',
+  'No layers yet.': '층이 아직 없습니다.',
+  'No layers yet. Press [Add layer], or tell the AI what this sound should be.': '층이 아직 없습니다. [층 더하기] 를 누르거나 AI 에게 어떤 소리인지 말합니다.',
+  'Add layer': '층 더하기',
+  'Point {n}: {time}, {value}, {shape}': '점 {n}: {time}, {value}, {shape}',
+  '{curve} of {layer}': '{layer} 의 {curve}',
+  'point {n} of the {curve} of {layer}': '{layer} 의 {curve} 곡선의 점 {n}',
+  // 보내는 칸
+  'Selected:': '고른 것:',
+  '(playing)': '(재생 중)',
+  'sent ({id})': '보냄({id})',
+  'What to say about this selection': '이 선택에 대해 할 말',
+  'What to say about this selection (optional)': '이 선택에 대해 할 말(비워도 됩니다)',
+  'Send to AI': 'AI 에게 보내기',
+  'Clear selection': '고른 것 풀기',
+  'Clear selection (Esc)': '고른 것 풀기(Esc)',
+  // 설정 칸
+  'Sound settings': '효과음 설정',
+  'Sound {name}': '효과음 {name}',
+  'Volume {gain}, echo {echo}': '크기 {gain}, 메아리 {echo}',
+  'Name': '이름',
+  'Volume (0 to 2)': '크기(0 에서 2)',
+  'Echo delay (s)': '메아리 간격(초)',
+  'Echo feedback': '메아리 되풀이',
+  'Echo mix': '메아리 섞는 양',
+  'Apply': '고치기',
+  'Apply sound settings': '효과음 설정 고치기',
+  'Copy sound': '효과음 복사',
+  'Delete sound': '효과음 지우기',
+  'Layer settings': '층 설정',
+  'Layer {layer}': '층 {layer}',
+  'Layer name': '층 이름',
+  'Wave': '파형',
+  'Start (s)': '시작(초)',
+  'Length (s)': '길이(초)',
+  'Duty (0.05 to 0.95)': '위쪽 비율(0.05 에서 0.95)',
+  'Harmonics (first is the base tone)': '배음(첫째가 기본음)',
+  'Noise seed': '잡음 씨앗',
+  'Vibrato rate (Hz)': '떨림 빠르기(Hz)',
+  'Vibrato depth (semitones)': '떨림 깊이(반음)',
+  'Filter': '필터',
+  'Filter Q': '필터 Q',
+  'Mute this layer': '이 층 끄기',
+  'Apply layer settings': '층 설정 고치기',
+  'Delete layer': '층 지우기',
+  'Point settings': '점 설정',
+  'Time from the layer start (s)': '층의 시작에서 잰 시각(초)',
+  'Volume (0 to 4)': '크기(0 에서 4)',
+  'Frequency (Hz)': '높이(Hz)',
+  'Until the next point': '다음 점까지',
+  'Apply point settings': '점 설정 고치기',
+  'Delete point': '점 지우기',
+  'Mark settings': '이름 붙은 시간 설정',
+  'Delete mark': '이름 붙은 시간 지우기',
+  'Name this range': '이 구간에 이름 붙이기',
+  'Name the range {from}~{to}': '{from}~{to} 구간에 이름 붙이기',
+  'Mark name': '붙일 이름',
+  'e.g. landing': '예: 착지',
+  'Add mark': '이름 남기기',
+};
+const langMissing = new Set(); // 한국어 화면에서 사전에 없어 영어로 보인 글. 한 번만 알린다
+
+/**
+ * 사람이 읽는 화면 글. text 는 영어 원문이고 vars 의 값이 {이름} 자리에 들어간다. 한국어 화면은 사전의 글을 쓰되 없으면 원문을 쓰고
+ * 콘솔에 한 번 알린다. 값 안의 {이름} 은 다시 채우지 않는다.
+ */
+function t(text, vars) {
+  let out = text;
+  if (lang === 'ko') {
+    if (Object.prototype.hasOwnProperty.call(KO, text)) out = KO[text];
+    else if (!langMissing.has(text)) {
+      langMissing.add(text);
+      console.warn(`aic.sfx: no Korean text for "${text}"`);
+    }
+  }
+  if (!vars) return out;
+  return out.replace(/\{(\w+)\}/g, (whole, name) => (Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : whole));
+}
+// ---- 화면의 언어 끝 ----
+
+// 화면에 보이는 낱말
+const waveWord = (w) => ({ sine: t('sine'), square: t('square'), saw: t('saw'), triangle: t('triangle'), noise: t('noise'), harmonics: t('harmonics') })[w] ?? String(w);
+const filterWord = (f) => ({ lowpass: t('low-pass'), highpass: t('high-pass'), bandpass: t('band-pass') })[f] ?? String(f);
+const shapeWord = (s) => ({ linear: t('steady'), exp: t('natural fade'), smooth: t('slow at both ends'), hold: t('stays, then jumps') })[s] ?? String(s);
+/** 곡선의 이름. 잡음의 높이 곡선은 잡음 값이 바뀌는 빠르기다. */
+const curveWord = (c, layer) => (c === 'pitch' && layer?.wave === 'noise' ? t('Noise rate') : ({ pitch: t('Pitch'), volume: t('Volume'), cutoff: t('Filter cutoff') })[c] ?? String(c));
+const soundsText = (n) => (n === 1 ? t('1 sound') : t('{n} sounds', { n }));
+const helpText = () => t('Click a sound in the list to open it. Click the ruler or the waveform to move the play position, or drag to select a time range. Drag a layer bar to move its start and drag its right edge to change its length. Click a bar to select that layer and show its curves. Drag a curve point to change it, double-click a curve to add a point, and press Delete to remove the selected points. Space plays and stops, Home goes to the start, Esc clears the selection.');
+
+const errorEl = document.getElementById('error');
+const toastEl = document.getElementById('toast');
+const barEl = document.getElementById('bar');
+const talkEl = document.getElementById('talkBar');
+const helpEl = document.getElementById('help');
+const mainEl = document.getElementById('main');
+const listEl = document.getElementById('list');
+const emptyEl = document.getElementById('empty');
+const tracksEl = document.getElementById('tracks');
+const rulerEl = document.getElementById('ruler');
+const waveLab = document.getElementById('waveLab');
+const waveLane = document.getElementById('waveLane');
+const waveSvg = document.getElementById('waveSvg');
+const rowsEl = document.getElementById('rows');
+const panelEl = document.getElementById('panel');
+
+let nextId = 1;
+const waiting = new Map();
+let concept = null;           // 호스트의 읽기 응답. body 는 다른 참여자의 변경까지 얹은 project 의 json 이다
+let data = { sounds: [] };    // concept.body. { sounds: [{ id, name, gain, echo, wav, digest, length, layers, marks }] }
+let caps = { edit: true };    // capabilities()
+let soundById = new Map();
+let layerById = new Map();    // 층 id 에서 { layer, sound } 로
+let markById = new Map();     // 이름 붙은 시간 id 에서 { ...mark, sound } 로
+let currentId = null;         // 열어 둔 효과음
+let drawnBase = null;         // 지금 그렸다고 알린 revision. 선택과 저장의 기준이다
+// 지금 고른 것. 없으면 null 이다. 모두 열어 둔 효과음 안의 것이다(sfx.md 9절).
+// - layers: 고른 층 id. range: { from, to } 시간 구간(초). points: [{ layer, curve, index }] 곡선의 점. mark: 이름 붙은 시간 id
+// shared 는 대화로 보낸 선택 { id, said } 다. 무엇이든 다시 고르면 지워진다
+let sel = null;
+let selGen = 0;
+let pickSent = null;          // 코어에 알려 둔 고르기만 한 것(setPick)의 내용
+let talk = { said: '' };
+let now = 0;                  // 재생 위치(초). 화면 상태이고 저장하지 않는다
+let playing = false;
+let play = null;              // 재생 중인 소리 { src, ctx, from, to, back, t0 }
+let audio = null;             // AudioContext. 사람이 처음 재생을 누를 때 만든다
+let solo = false;             // 켜면 고른 층만 재생한다
+let openLayer = null;         // 곡선을 펼친 층
+let listOpen = true;
+let panelOpen = false;
+let helpOn = false;
+let openMenu = null;
+let onlyOpen = false;         // 저장 메뉴의 "열어 둔 효과음만"
+let drag = null;              // 누르고 있는 동안의 끌기
+let pendingRefresh = false;
+let committing = false;
+let wavBusy = false;
+let started = false;          // 처음 그리기(start)가 위쪽 줄을 만들었는지
+let axis = { sound: null, len: 1 };
+let drawnWidth = 0;           // 파형과 곡선을 그린 시간 칸의 폭
+const cache = new Map();      // 합성 값의 지문에서 만든 표본(Float64Array)으로
+const barEls = new Map();     // 층 id 에서 그린 막대로
+const curveLanes = new Map(); // "층:곡선" 에서 곡선을 그린 칸으로
+let soundDraft = { key: null };
+let layerDraft = { key: null };
+let pointDraft = { key: null };
+let markDraft = { name: '' };
+
+function call(method, params) {
+  return new Promise((resolve, reject) => {
+    const id = nextId++;
+    waiting.set(id, { resolve, reject });
+    parent.postMessage({ aic: 1, id, method, params }, '*');
+  });
+}
+
+window.addEventListener('message', (e) => {
+  if (e.source !== parent) return;
+  const d = e.data;
+  if (typeof d !== 'object' || d === null || d.aic !== 1) return;
+  if (d.event === 'change') {
+    // 처음 그리기(start)가 아직 위쪽 줄을 만들지 않았으면 읽지 않는다. start 가 끝에 읽는다
+    if (!started) return;
+    // 끄는 중에는 다시 그리지 않고 끝난 뒤 읽는다(plugin-guide 4.7절)
+    if (drag) pendingRefresh = true;
+    else refresh();
+    return;
+  }
+  if (d.event) return;
+  const w = waiting.get(d.id);
+  if (!w) return;
+  waiting.delete(d.id);
+  if (d.error) w.reject(new Error(d.error));
+  else w.resolve(d.result);
+});
+
+// ---- 계산 ----
+
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const r3 = (v) => Math.round(v * 1000) / 1000 || 0;
+const r1 = (v) => Math.round(v * 10) / 10 || 0;
+const secText = (v) => t('{n}s', { n: String(r3(v)) });
+const rangeText = (from, to) => `${secText(from)}~${secText(to)}`;
+const snap = (v, free) => (free ? r3(v) : r3(Math.round(v / SNAP) * SNAP));
+const mod = (e) => Boolean(e && (e.shiftKey || e.ctrlKey || e.metaKey));
+
+/** 음 이름(A4 가 440 Hz). 사람의 귀가 듣는 범위 밖이면 빈 글이다. */
+function noteName(hz) {
+  const n = Math.round(12 * Math.log2(hz / 440)) + 69;
+  if (!Number.isFinite(n) || n < 0 || n > 131) return '';
+  return `${NOTE_NAMES[n % 12]}${Math.floor(n / 12) - 1}`;
+}
+function hzText(hz) {
+  const v = hz >= 100 ? Math.round(hz) : r1(hz);
+  const note = noteName(hz);
+  return note ? `${v} Hz (${note})` : `${v} Hz`;
+}
+const valueText = (curve, v) => (curve === 'volume' ? String(r3(v)) : hzText(v));
+/** 곡선의 값을 저장할 때의 자릿수와 범위로. */
+const roundValue = (curve, v) => (curve === 'volume' ? clamp(r3(v), 0, 4) : clamp(v >= 100 ? Math.round(v) : r1(v), SFX_LIMITS.minHz, SFX_LIMITS.maxHz));
+
+const cur = () => (currentId ? soundById.get(currentId) ?? null : null);
+const layersOf = (s) => (s && Array.isArray(s.layers) ? s.layers : []);
+const marksOf = (s) => (s && Array.isArray(s.marks) ? s.marks : []);
+const layerOf = (id) => layerById.get(id)?.layer ?? null;
+const layerName = (l) => (l ? l.name || waveWord(l.wave) : '');
+const layerLabel = (id) => `${layerName(layerOf(id))} (${id})`;
+const soundName = (s) => (s ? s.name || s.id : '');
+/** 곡선 하나의 점(저장된 차례). cutoff 는 필터의 기준 곡선이다. */
+const pointsOf = (l, c) => (!l ? [] : c === 'cutoff' ? (l.filter && Array.isArray(l.filter.cutoff) ? l.filter.cutoff : []) : Array.isArray(l[c]) ? l[c] : []);
+const curvesOf = (l) => ['pitch', 'volume', ...(l && l.filter ? ['cutoff'] : [])];
+/** 효과음의 지금 지문. 논리가 준 digest 를 쓰고, 없으면 같은 계산으로 구한다. */
+const digestOf = (s) => (typeof s.digest === 'string' ? s.digest : sfxDigest(s, layersOf(s)));
+const lengthOf = (s) => (typeof s.length === 'number' ? s.length : sfxLength(s, layersOf(s)));
+/** WAV 상태: 지금 소리와 같다(ok), 소리가 바뀐 뒤의 옛 WAV 다(old), 없다(none). */
+const wavState = (s) => (!s.wav ? 'none' : s.wav.digest === digestOf(s) ? 'ok' : 'old');
+function wavTitle(s) {
+  const st = wavState(s);
+  if (st === 'ok') return t('WAV up to date ({file})', { file: s.wav.file });
+  if (st === 'old') return t('WAV out of date: the sound changed after the WAV was made. Press Save WAV');
+  return t('No WAV yet');
+}
+
+function readOnly() {
+  return caps.edit === false || Boolean(concept?.editing && concept.instance && concept.editing.id !== concept.instance);
+}
+const canShare = () => Boolean(caps.conceptSelection) && caps.edit !== false;
+/** 화면이 만든 바이트를 작업의 파일로 올릴 수 있는지(addFile). 보기만 하는 화면에서는 올리지 않는다. */
+const canAddFile = () => Boolean(caps.files) && caps.files.addFile === true && !readOnly();
+
+/**
+ * 효과음의 표본. 같은 합성 값이면 다시 만들지 않는다. only 는 그 층만 넣는 것이다(한 층만 듣기). 지문은 논리가 준 것이 아니라 같은 계산으로
+ * 구한다. 논리의 읽기가 다른 참여자의 변경을 얹었는지와 상관없이 지금 그린 값으로 만들기 위해서다.
+ */
+function samplesOf(s, only = null) {
+  const layers = layersOf(s);
+  const key = `${sfxDigest(s, layers)}|${only ? only.join(',') : ''}`;
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const out = sfxRender(s, layers, only ? { only } : undefined);
+  cache.set(key, out);
+  while (cache.size > CACHE_SIZE) cache.delete(cache.keys().next().value);
+  return out;
+}
+
+/** 시간 축의 길이를 고른다. 다른 효과음을 열었을 때와 효과음이 축에 넘치거나 많이 짧아졌을 때만 바꾼다. */
+function syncAxis(s) {
+  let need = s ? lengthOf(s) : 0;
+  for (const l of layersOf(s)) need = Math.max(need, sfxLayerSpan(l)[1]);
+  const id = s ? s.id : null;
+  if (axis.sound !== id || need > axis.len + 1e-9 || need < axis.len * 0.4) axis = { sound: id, len: AXIS_STEPS.find((x) => x >= need * 1.1) ?? SFX_LIMITS.seconds };
+}
+/** 시간 칸의 가로 위치를 시각으로. free 가 아니면 SNAP 에 맞춘다. 폭을 모르면 null 이다. */
+function timeAt(clientX, rect, free) {
+  if (!rect || !(rect.width > 0)) return null;
+  const raw = clamp((clientX - rect.left) / rect.width, 0, 1) * axis.len;
+  return free ? r3(raw) : snap(raw, false);
+}
+const pct = (sec) => `${Math.round((sec / axis.len) * 1e6) / 1e4}%`;
+
+/** 곡선 칸의 세로 범위. 높이와 필터 기준은 음의 높이(로그)로, 크기는 값 그대로 그린다. 점이 모두 들어오게 잡는다. */
+function scaleOf(l, c) {
+  const vals = pointsOf(l, c).map((p) => Number(p[1])).filter((v) => Number.isFinite(v));
+  if (c === 'volume') return { log: false, lo: 0, hi: Math.min(4, Math.max(1, ...vals) * 1.1) };
+  if (!vals.length) vals.push(c === 'pitch' ? 440 : 1000);
+  let lo = Math.max(SFX_LIMITS.minHz, Math.min(...vals) / 2);
+  let hi = Math.min(SFX_LIMITS.maxHz, Math.max(...vals) * 2);
+  if (hi / lo < 8) {
+    const mid = Math.sqrt(lo * hi);
+    lo = Math.max(SFX_LIMITS.minHz, mid / 2.83);
+    hi = Math.min(SFX_LIMITS.maxHz, mid * 2.83);
+  }
+  return { log: true, lo, hi };
+}
+function yOf(sc, v, h) {
+  const k = sc.log ? Math.log(Math.max(v, sc.lo) / sc.lo) / Math.log(sc.hi / sc.lo) : (v - sc.lo) / (sc.hi - sc.lo || 1);
+  return h - 5 - clamp(k, 0, 1) * (h - 10);
+}
+function valueAtY(sc, y, h) {
+  const k = clamp((h - 5 - y) / (h - 10), 0, 1);
+  return sc.log ? sc.lo * Math.pow(sc.hi / sc.lo, k) : sc.lo + k * (sc.hi - sc.lo);
+}
+/** 점들을 시각 차례로(같은 시각은 원래 차례). 논리가 저장할 때와 같은 정리라 옮긴 점의 새 번호를 미리 안다. */
+function sortPoints(points) {
+  return points.map((p, i) => ({ p, i })).sort((a, b) => a.p[0] - b.p[0] || a.i - b.i);
+}
+const pointOf = (tm, v, shape) => (shape && shape !== 'linear' ? [tm, v, shape] : [tm, v]);
+
+// ---- 재생 ----
+
+/** 16비트 값의 지문(FNV-1a). 재생한 값과 저장한 WAV 가 같은지 확인할 때 쓴다(check/core.check.mjs). */
+function checksum(ints) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < ints.length; i += 1) {
+    h ^= ints[i] & 0xffff;
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, '0');
+}
+/** sfxQuantize 의 값을 16비트 정수로 되돌린 것. WAV 에 들어가는 값과 같다. */
+function intsOfQuantized(q) {
+  const out = new Int16Array(q.length);
+  for (let i = 0; i < q.length; i += 1) out[i] = Math.round(q[i] * 32767);
+  return out;
+}
+function intsOfWav(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const out = new Int16Array(Math.max(0, (bytes.length - 44) >> 1));
+  for (let i = 0; i < out.length; i += 1) out[i] = view.getInt16(44 + i * 2, true);
+  return out;
+}
+/** 확인용 작은 표시. 마지막으로 재생하거나 WAV 로 만든 값의 수와 지문을 window 와 html 의 속성에 둔다. */
+function noteLast(info) {
+  window.__sfxLast = info;
+  const root = document.documentElement;
+  if (root && typeof root.setAttribute === 'function') root.setAttribute('data-sfx-last', JSON.stringify(info));
+}
+
+function ensureAudio() {
+  if (audio) return audio;
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (typeof Ctx !== 'function') return null;
+  audio = new Ctx();
+  return audio;
+}
+
+/** 재생 위치와 지금 시각의 글만 고친다. 재생 중에는 이것만 되풀이한다. */
+function paintNow() {
+  setVar(tracksEl, '--p', String(axis.len > 0 ? clamp(now / axis.len, 0, 1) : 0));
+  const s = cur();
+  if (bar.time) bar.time.textContent = s ? t('{now} / {length}s', { now: now.toFixed(2), length: lengthOf(s).toFixed(2) }) : '';
+}
+
+/** 재생 위치를 옮긴다. hand 는 사람이 손으로 옮긴 것이라 고르기만 한 것(at)을 다시 알린다. */
+function setNow(at, hand = false) {
+  now = clamp(r3(at), 0, axis.len);
+  paintNow();
+  if (hand) notePick();
+}
+
+/**
+ * 재생한다. 고른 구간이 있으면 그 구간만, 한 층 듣기를 켜고 층을 골랐으면 그 층만이다. 재생하는 값은 WAV 에 들어가는 16비트 값을 다시 옮긴 것
+ * (sfxQuantize)이라 저장한 파일과 같은 소리다. AudioContext 는 사람이 처음 누를 때 만든다(브라우저가 소리를 막지 않게).
+ */
+function startPlay() {
+  const s = cur();
+  if (!s) return false;
+  if (!layersOf(s).length) { toast(t('This sound has no layers yet'), true); return false; }
+  const ctx = ensureAudio();
+  if (!ctx) { toast(t('This browser cannot play sound'), true); return false; }
+  const only = solo && sel?.layers.length ? [...sel.layers] : null;
+  const samples = samplesOf(s, only);
+  if (!samples.length) { toast(t('There is nothing to play: every layer is muted'), true); return false; }
+  const q = sfxQuantize(samples);
+  const buf = ctx.createBuffer(1, q.length, SFX_RATE);
+  if (typeof buf.copyToChannel === 'function') buf.copyToChannel(q, 0);
+  else buf.getChannelData(0).set(q);
+  const len = q.length / SFX_RATE;
+  const range = sel?.range && sel.range.to > sel.range.from ? sel.range : null;
+  const from = range ? range.from : now >= len - 1e-6 ? 0 : now;
+  const to = range ? Math.min(range.to, len) : len;
+  if (!(to > from)) { toast(t('The selected range is after the end of the sound'), true); return false; }
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+  src.connect(ctx.destination);
+  const mine = { src, ctx, from, to, back: from, t0: ctx.currentTime };
+  src.onended = () => { if (play === mine) finishPlay(); };
+  if (ctx.state === 'suspended' && typeof ctx.resume === 'function') ctx.resume().then(() => { if (window.__sfxLast?.kind === 'play') noteLast({ ...window.__sfxLast, state: ctx.state }); }).catch(() => {});
+  src.start(0, from, to - from);
+  play = mine;
+  playing = true;
+  now = from;
+  noteLast({ kind: 'play', sound: s.id, digest: digestOf(s), only, from: r3(from), to: r3(to), samples: q.length, sum: checksum(intsOfQuantized(q)), rate: ctx.sampleRate, state: ctx.state });
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(tick);
+  return true;
+}
+/** 사람이 멈춘다. 재생 위치는 멈춘 곳에 남는다. */
+function stopPlay() {
+  if (!play) { playing = false; return; }
+  const p = play;
+  play = null;
+  playing = false;
+  p.src.onended = null;
+  try { p.src.stop(); } catch { /* 이미 끝났다 */ }
+}
+/** 끝까지 재생했다. 재생 위치는 재생을 시작한 곳으로 돌아간다(같은 곳을 다시 듣기 쉽게). */
+function finishPlay() {
+  const p = play;
+  play = null;
+  playing = false;
+  if (p) now = p.back;
+  paintNow();
+  updateBar();
+  renderTalk();
+  notePick();
+}
+function togglePlay() {
+  if (playing) stopPlay();
+  else startPlay();
+  paintNow();
+  updateBar();
+  renderTalk();
+  notePick();
+}
+function tick() {
+  if (!playing || !play) return;
+  now = clamp(play.from + (play.ctx.currentTime - play.t0), play.from, play.to);
+  paintNow();
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(tick);
+}
+
+// ---- 고르기 ----
+
+const newSel = (sound) => ({ gen: (selGen += 1), sound, layers: [], range: null, points: [], mark: null, shared: null });
+const emptySel = (s) => !s.layers.length && !s.range && !s.points.length && !s.mark;
+/** 고른 것을 바꾼다. edit 는 지금 고른 것(없으면 열어 둔 효과음만 고른 새것)을 받아 고친다. */
+function change(edit) {
+  const s = cur();
+  if (!s) return;
+  const next = sel && sel.sound === s.id ? { ...sel, layers: [...sel.layers], points: sel.points.map((p) => ({ ...p })), range: sel.range ? { ...sel.range } : null } : newSel(s.id);
+  edit(next);
+  next.gen = (selGen += 1);
+  next.shared = null;
+  sel = next;
+  render();
+  notePick();
+}
+function clearSel() {
+  if (!sel) return;
+  sel = null;
+  render();
+  notePick();
+}
+/** 효과음을 연다. 목록에서 누르면 그 효과음 자체를 고른 것이 된다. */
+function pickSound(id) {
+  if (!soundById.has(id)) return;
+  if (id !== currentId) {
+    stopPlay();
+    currentId = id;
+    openLayer = null;
+    now = 0;
+  }
+  sel = newSel(id);
+  render();
+  notePick();
+}
+/** 층을 고른다. add 면 더하거나 이미 있으면 뺀다. 더하지 않고 누르면 그 층의 곡선을 펼친다. 고른 구간은 그대로다("이 층의 이 구간"). */
+function pickLayer(id, add = false) {
+  if (!add) openLayer = id;
+  change((s) => {
+    s.points = [];
+    s.layers = add ? (s.layers.includes(id) ? s.layers.filter((x) => x !== id) : [...s.layers, id].slice(-MAX_RECORDS)) : [id];
+  });
+}
+/** 시간 구간을 고른다. 고른 층은 그대로다. */
+function pickRange(from, to) {
+  change((s) => { s.range = { from: r3(Math.min(from, to)), to: r3(Math.max(from, to)) }; s.mark = null; s.points = []; });
+}
+/** 이름 붙은 시간을 고른다. 구간이면 그 구간이 고른 시간이 되고, 재생 위치는 그 처음으로 간다. */
+function pickMark(id) {
+  const m = markById.get(id);
+  if (!m) return;
+  now = clamp(m.from, 0, axis.len);
+  change((s) => { s.mark = id; s.range = m.to > m.from ? { from: m.from, to: m.to } : null; s.points = []; });
+}
+/** 곡선의 점을 고른다. 점은 그것만으로 층과 곡선이 정해지므로 고른 층과 구간은 풀린다. */
+function pickPoint(layer, curve, index, add = false) {
+  change((s) => {
+    const has = s.points.some((p) => p.layer === layer && p.curve === curve && p.index === index);
+    const one = { layer, curve, index };
+    s.points = add ? (has ? s.points.filter((p) => !(p.layer === layer && p.curve === curve && p.index === index)) : [...s.points, one].slice(-MAX_RECORDS)) : [one];
+    s.layers = [];
+    s.range = null;
+    s.mark = null;
+  });
+}
+/** 시간 칸을 누르기만 했다. 재생 위치를 옮기고 고른 구간과 점은 푼다. 고른 층은 남는다. */
+function clickTime(at) {
+  now = clamp(at, 0, axis.len);
+  if (sel && (sel.range || sel.mark || sel.points.length)) {
+    if (sel.layers.length) change((s) => { s.range = null; s.mark = null; s.points = []; });
+    else { sel = null; render(); }
+  }
+  paintNow();
+  notePick();
+}
+
+/** 다시 읽은 뒤 열어 둔 효과음과 고른 것 가운데 지워진 것을 정리한다. */
+function reconcile() {
+  if (!currentId || !soundById.has(currentId)) {
+    const had = Boolean(sel);
+    currentId = data.sounds[0]?.id ?? null;
+    sel = null;
+    openLayer = null;
+    now = 0;
+    stopPlay();
+    if (had) toast(t('What you selected was deleted, so the selection is cleared'));
+    return;
+  }
+  if (openLayer && layerById.get(openLayer)?.sound !== currentId) openLayer = null;
+  if (!sel) return;
+  const s = sel;
+  const before = s.layers.length + s.points.length + (s.mark ? 1 : 0);
+  s.layers = s.layers.filter((id) => layerById.get(id)?.sound === currentId);
+  s.points = s.points.filter((p) => { const x = layerById.get(p.layer); return Boolean(x) && x.sound === currentId && p.index < pointsOf(x.layer, p.curve).length; });
+  if (s.mark && markById.get(s.mark)?.sound !== currentId) s.mark = null;
+  if (s.layers.length + s.points.length + (s.mark ? 1 : 0) < before) toast(t('Deleted items were taken out of your selection'));
+}
+
+/** 보낼 선택 내용(aic.sfx/selection-1). 시각은 초다. 빈 칸은 뺀다. 사람이 보고 있던 재생 위치(at)와 재생 중인지(playing)는 늘 들어간다. */
+function payloadOf(s) {
+  const p = { kind: SELECTION_KIND, sound: s.sound };
+  if (s.layers.length) p.layers = s.layers.slice(0, MAX_RECORDS);
+  if (s.range && s.range.to > s.range.from) p.range = { from: r3(s.range.from), to: r3(s.range.to) };
+  if (s.points.length) p.points = s.points.slice(0, MAX_RECORDS).map((x) => ({ layer: x.layer, curve: x.curve, index: x.index }));
+  if (s.mark) p.mark = s.mark;
+  p.at = r3(now);
+  p.playing = playing;
+  return p;
+}
+const recordsOf = (p) => [...new Set([p.sound, ...(p.layers ?? []), ...(p.points ?? []).map((x) => x.layer), ...(p.mark ? [p.mark] : [])])].slice(0, MAX_RECORDS);
+
+/**
+ * 고르기만 하고 아직 보내지 않은 것을 코어에 알린다(setPick, plugin-guide 4.4절). AI 를 깨우지 않는다. 고른 것이 없어지면 null 로 지운다.
+ * 답을 기다리지 않는다. 재생 중에는 재생 위치가 매 순간 바뀌므로 고른 것이 바뀔 때만 알리고, 멈추면 그 위치로 다시 알린다.
+ */
+function notePick() {
+  if (!caps.conceptPick || caps.edit === false || !drawnBase) return;
+  const s = sel && !sel.shared ? sel : null;
+  const p = s ? payloadOf(s) : null;
+  const key = p ? JSON.stringify({ ...p, at: playing ? undefined : p.at }) : null;
+  if (key === pickSent) return;
+  pickSent = key;
+  call('setPick', p ? { base: drawnBase, payload: p, records: recordsOf(p) } : null).catch(() => {});
+}
+
+// ---- 끌기 ----
+
+const closest = (n, selector) => (n && typeof n.closest === 'function' ? n.closest(selector) : null);
+
+function startDrag(e) {
+  if (!cur() || drag) return;
+  if (e.button !== undefined && e.button !== 0) return;
+  const tg = e.target;
+  if (closest(tg, '.lab') || closest(tg, '.addRow')) return;
+  const ptEl = closest(tg, '[data-index]');
+  const cv = closest(tg, 'svg.cv');
+  const lane = cv || closest(tg, '.lane');
+  if (!lane) return;
+  const rect = lane.getBoundingClientRect();
+  const at = timeAt(e.clientX, rect, Boolean(e.altKey));
+  if (at === null) return;
+  const start = { cx: e.clientX, cy: e.clientY, at, raw: timeAt(e.clientX, rect, true) };
+  const mk = closest(tg, '.mk');
+  const barHit = closest(tg, '.bar');
+  if (mk) drag = { type: 'mark', mark: mk.getAttribute('data-mark') };
+  else if (ptEl && cv) {
+    const layer = cv.getAttribute('data-layer');
+    const curve = cv.getAttribute('data-curve');
+    const l = layerOf(layer);
+    if (!l) return;
+    // 끄는 동안 세로 범위를 바꾸지 않는다(점이 손을 따라가게)
+    drag = { type: 'point', layer, curve, index: Number(ptEl.getAttribute('data-index')), scale: scaleOf(l, curve), add: mod(e) };
+  } else if (barHit) {
+    const id = barHit.getAttribute('data-layer');
+    const l = layerOf(id);
+    if (!l) return;
+    const [a, b] = sfxLayerSpan(l);
+    drag = { type: 'bar', layer: id, mode: closest(tg, '.grip') ? 'end' : 'move', s0: a, len0: b - a, add: mod(e) };
+  } else drag = { type: 'range' };
+  Object.assign(drag, { start, rect, pointer: e.pointerId, moved: false });
+  // 고치는 동안에는 재생을 멈춘다. 어느 값을 듣는지 분명해야 한다
+  if (playing) togglePlay();
+  if (tracksEl.setPointerCapture && e.pointerId !== undefined) { try { tracksEl.setPointerCapture(e.pointerId); } catch { /* 잡지 못해도 끌기는 된다 */ } }
+}
+
+function moveDrag(e) {
+  const d = drag;
+  if (!d) return;
+  if (!d.moved && Math.hypot(e.clientX - d.start.cx, e.clientY - d.start.cy) < DRAG_PX) return;
+  if (!d.moved) { d.moved = true; talkEl.hidden = true; placeToast(); }
+  const free = Boolean(e.altKey);
+  if (d.type === 'range') {
+    const at = timeAt(e.clientX, d.rect, free);
+    if (at === null) return;
+    d.live = { from: Math.min(d.start.at, at), to: Math.max(d.start.at, at) };
+    renderRuler();
+    drawBand();
+  } else if (d.type === 'bar' && !readOnly()) liveBar(d, timeAt(e.clientX, d.rect, true), free);
+  else if (d.type === 'point' && !readOnly()) livePoint(d, e, free);
+}
+
+/** 막대를 끄는 동안 그린 막대만 옮겨 보인다. 저장은 놓을 때 한다. */
+function liveBar(d, raw, free) {
+  if (raw === null) return;
+  const dt = raw - d.start.raw;
+  if (d.mode === 'move') d.live = { start: clamp(snap(d.s0 + dt, free), 0, r3(SFX_LIMITS.seconds - d.len0)) };
+  else d.live = { length: clamp(snap(d.len0 + dt, free), MIN_LENGTH, r3(SFX_LIMITS.seconds - d.s0)) };
+  const b = barEls.get(d.layer);
+  if (!b) return;
+  const a = d.live.start ?? d.s0;
+  const len = d.live.length ?? d.len0;
+  b.style.left = pct(a);
+  b.style.width = pct(len);
+  const name = b.querySelector ? b.querySelector('.bname') : null;
+  if (name) name.textContent = `${secText(a)} + ${secText(len)}`;
+}
+
+/**
+ * 점을 끄는 동안 그 곡선만 끈 값으로 다시 그린다. 시각은 층의 처음에서 잰 초이고 층의 길이 안으로 자른다. 거의 가로로만 끌면 값을,
+ * 거의 세로로만 끌면 시각을 그대로 둔다(픽셀에서 되돌린 값이 조금 달라지지 않게).
+ */
+function livePoint(d, e, free) {
+  const l = layerOf(d.layer);
+  const old = pointsOf(l, d.curve)[d.index];
+  if (!l || !old) return;
+  const [a, b] = sfxLayerSpan(l);
+  const raw = clamp((e.clientX - d.rect.left) / d.rect.width, 0, 1) * axis.len;
+  const tm = Math.abs(e.clientX - d.start.cx) < DRAG_PX ? old[0] : clamp(snap(raw - a, free), 0, r3(b - a));
+  const y = ((e.clientY - d.rect.top) / (d.rect.height || CURVE_HEIGHT)) * CURVE_HEIGHT;
+  d.live = [tm, Math.abs(e.clientY - d.start.cy) < DRAG_PX ? old[1] : roundValue(d.curve, valueAtY(d.scale, y, CURVE_HEIGHT))];
+  const pts = pointsOf(l, d.curve).map((p, i) => (i === d.index ? pointOf(d.live[0], d.live[1], old[2]) : p));
+  const lane = curveLanes.get(`${d.layer}:${d.curve}`);
+  if (lane) lane.replaceChildren(drawCurve(l, d.curve, d.scale, pts));
+}
+
+function endDrag(e, cancel = false) {
+  const d = drag;
+  if (!d) return;
+  drag = null;
+  if (tracksEl.releasePointerCapture && d.pointer !== undefined) { try { tracksEl.releasePointerCapture(d.pointer); } catch { /* 이미 풀렸다 */ } }
+  let sent = false;
+  if (!cancel) {
+    if (d.type === 'range') {
+      if (d.moved && d.live && d.live.to - d.live.from >= 0.001) { now = d.live.from; pickRange(d.live.from, d.live.to); paintNow(); }
+      else if (!d.moved) clickTime(d.start.at);
+    } else if (d.type === 'mark') pickMark(d.mark);
+    else if (d.type === 'bar') {
+      if (d.moved && d.live && !readOnly()) sent = Boolean(sendBar(d));
+      else if (!d.moved) pickLayer(d.layer, d.add);
+    } else if (d.type === 'point') {
+      if (d.moved && d.live && !readOnly()) sent = Boolean(sendPoint(d));
+      else if (!d.moved) pickPoint(d.layer, d.curve, d.index, d.add);
+    }
+  }
+  // 보내지 않은 끌기는 끄는 동안 옮겨 보인 것을 되돌린다. 보낸 것은 저장된 뒤 다시 읽어 그린다
+  if (d.moved && !sent) renderTracks();
+  renderTalk();
+  if (pendingRefresh) {
+    pendingRefresh = false;
+    refresh();
+  }
+}
+
+tracksEl.addEventListener('pointerdown', startDrag);
+tracksEl.addEventListener('pointermove', moveDrag);
+tracksEl.addEventListener('pointerup', (e) => endDrag(e));
+tracksEl.addEventListener('pointercancel', (e) => endDrag(e, true));
+// 곡선의 빈 곳을 두 번 누르면 그곳에 점을 더한다. 끄는 동안 포인터를 이 칸이 잡으므로 브라우저가 누른 곳을 이 칸으로 알릴 수 있어,
+// 그 점에 실제로 그려진 요소로 찾는다
+tracksEl.addEventListener('dblclick', (e) => {
+  const hit = (typeof document.elementFromPoint === 'function' ? document.elementFromPoint(e.clientX, e.clientY) : null) || e.target;
+  const cv = closest(hit, 'svg.cv');
+  if (!cv || closest(hit, '[data-index]') || readOnly()) return;
+  addPointAt(cv.getAttribute('data-layer'), cv.getAttribute('data-curve'), e.clientX, e.clientY, cv.getBoundingClientRect(), Boolean(e.altKey));
+});
+
+const typing = (n) => Boolean(closest(n, 'input, textarea, select, [contenteditable]:not([contenteditable="false"])'));
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && openMenu) { const m = bar.menus[openMenu]; setMenu(null); m.b.focus(); return; }
+  // 되돌리기와 다시 하기 키는 호스트에게 넘긴다(plugin-guide 4.8절). 글을 쓰는 칸 안에서는 브라우저가 글을 되돌리게 둔다
+  if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+    if (e.isComposing || typing(e.target) || readOnly()) return;
+    const key = String(e.key).toLowerCase();
+    const redo = (key === 'z' && e.shiftKey) || (key === 'y' && !e.shiftKey);
+    if (key !== 'z' && !redo) return;
+    e.preventDefault();
+    call(redo ? 'redo' : 'undo').catch(() => {});
+    return;
+  }
+  if (!cur() || typing(e.target)) return;
+  // 버튼에 초점이 있을 때의 Space 는 그 버튼을 누르는 것이다
+  if (e.code === 'Space' && e.target && e.target.tagName === 'BUTTON') return;
+  if (e.code === 'Space' || e.key === ' ') togglePlay();
+  else if (e.key === 'Home') { if (playing) togglePlay(); setNow(0, true); }
+  else if (e.key === 'Delete' || e.key === 'Backspace') removePoints();
+  else if (e.key === 'Escape') clearSel();
+  else return;
+  e.preventDefault();
+});
+
+// ---- 호스트 ----
+
+let inflight = null;
+let again = false;
+/** 다시 읽어 그린다. 읽는 중에 온 바뀜은 모아 두었다가 한 번만 다시 읽는다(plugin-guide 4.3절). */
+function refresh() {
+  if (inflight) { again = true; return inflight; }
+  inflight = (async () => {
+    try {
+      const c = await call('readConcept');
+      if (!c || c.ok === false) throw new Error((c && (c.summary || c.error)) || t('Could not read the work'));
+      if (drag) { pendingRefresh = true; return; }
+      errorEl.hidden = true;
+      // 다른 참여자(AI)의 아직 합쳐지지 않은 변경까지 얹은 상태를 그린다. 코어도 선택의 record 와 저장할 파일을 이 상태로 본다
+      concept = { ...c, body: c.withOthers ?? c.body };
+      setData(concept.body);
+      drawnBase = concept.base;
+      reconcile();
+      render();
+      if (typeof c.renderToken === 'string') parent.postMessage({ aic: 1, event: 'rendered', token: c.renderToken }, '*');
+      notePick();
+    } catch (err) {
+      errorEl.textContent = err.message;
+      errorEl.hidden = false;
+    }
+  })().finally(() => {
+    inflight = null;
+    if (again) { again = false; refresh(); }
+  });
+  return inflight;
+}
+
+function setData(body) {
+  data = body && typeof body === 'object' && Array.isArray(body.sounds) ? body : { sounds: [] };
+  soundById = new Map(data.sounds.map((s) => [s.id, s]));
+  layerById = new Map();
+  markById = new Map();
+  for (const s of data.sounds) {
+    for (const l of layersOf(s)) layerById.set(l.id, { layer: l, sound: s.id });
+    for (const m of marksOf(s)) markById.set(m.id, { ...m, sound: s.id });
+  }
+}
+
+let toastTimer = null;
+/** 보내는 칸이 보이면 알림은 그 바로 아래에 보인다. 칸의 글과 버튼을 가리지 않게 하려는 것이다. */
+function placeToast() {
+  if (toastEl.hidden || !toastEl.style) return;
+  const b = !talkEl.hidden && typeof talkEl.getBoundingClientRect === 'function' ? talkEl.getBoundingClientRect() : null;
+  toastEl.style.top = b && b.bottom > 0 ? `${Math.round(b.bottom + 6)}px` : '';
+}
+function toast(text, bad = false) {
+  toastEl.textContent = text;
+  toastEl.classList.toggle('bad', bad);
+  toastEl.hidden = false;
+  placeToast();
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toastEl.hidden = true; }, bad ? 7000 : 3500);
+}
+
+/** 조작을 보낸다. 거절되면 논리가 준 summary 를 그대로 보이고 다시 읽는다. done 을 주면 성공했을 때 summary 대신 그 글을 보인다. */
+async function send(steps, done = null) {
+  if (committing) { toast(t('The previous operation is still being sent'), true); return null; }
+  if (readOnly()) { toast(t('This screen is view-only, so you cannot make changes'), true); return null; }
+  committing = true;
+  try {
+    const res = await call('applyOperation', { base: concept.base, steps });
+    if (!res || !res.ok) { toast(res?.summary ?? res?.error ?? t('The operation was rejected'), true); await refresh(); return null; }
+    toast(done ?? res.summary);
+    await refresh();
+    return res;
+  } catch (err) {
+    toast(err.message, true);
+    return null;
+  } finally {
+    committing = false;
+  }
+}
+/** 응답에서 새 record 의 id. 임시 이름(as)이 있으면 그것으로, 없으면 처음 만든 것이다. */
+const createdId = (res, as) => (res && res.ids && res.ids[as]) || (res && Array.isArray(res.created) ? res.created[0] : null) || null;
+
+/** 막대를 끌어 바꾼 시작이나 길이를 보낸다. 바뀐 것이 없으면 보내지 않는다. */
+function sendBar(d) {
+  const l = layerOf(d.layer);
+  if (!l) return null;
+  const input = { layer: d.layer };
+  if (d.live.start !== undefined && d.live.start !== r3(d.s0)) input.start = d.live.start;
+  if (d.live.length !== undefined && d.live.length !== r3(d.len0)) input.length = d.live.length;
+  if (Object.keys(input).length === 1) return null;
+  return send([{ op: 'layer.set', input }]);
+}
+
+/** 끈 점을 보낸다. 곡선 하나를 통째로 시각 차례로 보내고, 옮긴 점을 그 새 번호로 고른다. */
+function sendPoint(d) {
+  const l = layerOf(d.layer);
+  const pts = pointsOf(l, d.curve);
+  const old = pts[d.index];
+  if (!l || !old) return null;
+  if (d.live[0] === old[0] && d.live[1] === old[1]) return null;
+  const next = pts.map((p, i) => (i === d.index ? pointOf(d.live[0], d.live[1], old[2]) : p));
+  const sorted = sortPoints(next);
+  const index = sorted.findIndex((x) => x.i === d.index);
+  sel = { ...newSel(currentId), points: [{ layer: d.layer, curve: d.curve, index }] };
+  return send([{ op: 'curve.set', input: { layer: d.layer, curve: d.curve, points: sorted.map((x) => x.p) } }]);
+}
+
+/** 곡선의 한 곳에 점을 더한다(두 번 누르기). 그 점을 고른다. */
+function addPointAt(layer, curve, clientX, clientY, rect, free = false) {
+  const l = layerOf(layer);
+  if (!l || !rect || !(rect.width > 0)) return null;
+  const pts = pointsOf(l, curve);
+  if (pts.length >= SFX_LIMITS.points) { toast(t('A curve can have at most {n} points', { n: SFX_LIMITS.points }), true); return null; }
+  const [a, b] = sfxLayerSpan(l);
+  const raw = clamp((clientX - rect.left) / rect.width, 0, 1) * axis.len;
+  const tm = clamp(snap(raw - a, free), 0, r3(b - a));
+  const y = ((clientY - rect.top) / (rect.height || CURVE_HEIGHT)) * CURVE_HEIGHT;
+  const v = roundValue(curve, valueAtY(scaleOf(l, curve), y, CURVE_HEIGHT));
+  const sorted = sortPoints([...pts, [tm, v]]);
+  const index = sorted.findIndex((x) => x.i === pts.length);
+  sel = { ...newSel(currentId), points: [{ layer, curve, index }] };
+  openLayer = layer;
+  return send([{ op: 'curve.set', input: { layer, curve, points: sorted.map((x) => x.p) } }]);
+}
+
+/** 고른 점을 지운다. 곡선마다 남은 점으로 curve.set 을 한 요청에 담는다. */
+function removePoints() {
+  if (readOnly() || !sel?.points.length) return null;
+  const by = new Map();
+  for (const p of sel.points) {
+    const k = `${p.layer}:${p.curve}`;
+    if (!by.has(k)) by.set(k, { layer: p.layer, curve: p.curve, drop: new Set() });
+    by.get(k).drop.add(p.index);
+  }
+  const steps = [];
+  for (const g of by.values()) {
+    const l = layerOf(g.layer);
+    if (!l) continue;
+    steps.push({ op: 'curve.set', input: { layer: g.layer, curve: g.curve, points: pointsOf(l, g.curve).filter((_, i) => !g.drop.has(i)) } });
+  }
+  if (!steps.length) return null;
+  // 지운 뒤에는 남은 점의 번호가 바뀌므로 고른 점을 먼저 푼다
+  sel = { ...sel, points: [], shared: null, gen: (selGen += 1) };
+  if (emptySel(sel)) sel = null;
+  return send(steps);
+}
+
+/** 빈 효과음을 더하고 연다. 이름은 AI 도 읽는 내용이라 화면의 언어와 상관없이 영어다. */
+async function addSound() {
+  const last = data.sounds[data.sounds.length - 1];
+  const res = await send([{ op: 'sound.add', as: '$sound', input: { name: `Sound ${data.sounds.length + 1}`, ...(last ? { after: last.id } : {}) } }]);
+  const id = createdId(res, '$sound');
+  if (id && soundById.has(id)) pickSound(id);
+  return res;
+}
+/** 열어 둔 효과음에 층을 하나 더한다. 짧게 줄어드는 사각파라 바로 들어 볼 수 있다. */
+async function addLayer() {
+  const s = cur();
+  if (!s) return null;
+  const layers = layersOf(s);
+  const res = await send([{ op: 'layer.add', as: '$layer', input: { sound: s.id, wave: 'square', length: 0.25, pitch: [[0, 440]], volume: [[0, 0.5, 'exp'], [0.25, 0]], ...(layers.length ? { after: layers[layers.length - 1].id } : {}) } }]);
+  const id = createdId(res, '$layer');
+  if (id && layerById.has(id)) pickLayer(id);
+  return res;
+}
+
+/**
+ * [WAV 저장]: 열어 둔 효과음을 sfxWav(sfxRender(...)) 로 만들어 작업의 파일로 올리고(addFile) wav.set 으로 단다. digest 는 만든 때의 지문이다.
+ * 이미 지금 소리와 같은 WAV 가 있으면 다시 올리지 않는다. 호스트가 downloadFile 을 알리면(capabilities().files.download) 이어서 그 파일을 내려받는다.
+ */
+async function saveWav() {
+  const s = cur();
+  if (!s) return null;
+  if (!canAddFile()) { toast(t('This screen cannot save a WAV'), true); return null; }
+  if (wavBusy || committing) { toast(t('The previous operation is still being sent'), true); return null; }
+  if (!layersOf(s).length) { toast(t('This sound has no layers yet'), true); return null; }
+  if (wavState(s) === 'ok') {
+    toast(t('The WAV is already up to date ({file})', { file: s.wav.file }));
+    await downloadWav(s);
+    return null;
+  }
+  const digest = digestOf(s);
+  const samples = samplesOf(s);
+  if (!samples.length) { toast(t('There is nothing to save: every layer is muted'), true); return null; }
+  const bytes = sfxWav(samples);
+  noteLast({ kind: 'wav', sound: s.id, digest, samples: samples.length, sum: checksum(intsOfWav(bytes)), bytes: bytes.length });
+  const name = wavName(s);
+  wavBusy = true;
+  updateBar();
+  try {
+    let r;
+    try { r = await call('addFile', { name, data: bytes }); } catch (err) { toast(err.message, true); return null; }
+    if (!r || !r.ok) { if (!r?.cancelled) toast(r?.summary ?? r?.error ?? t('Could not add the WAV file'), true); return null; }
+    const res = await send([{ op: 'wav.set', input: { sound: s.id, file: r.file.id, digest } }], t('Saved WAV {name} as {file}', { name, file: r.file.id }));
+    if (res) await downloadWav(cur());
+    return res;
+  } finally {
+    wavBusy = false;
+    updateBar();
+  }
+}
+/** WAV 의 파일 이름. 효과음 이름에서 파일 이름에 쓰지 못하는 글자를 뺀다. */
+function wavName(s) {
+  const base = String(s.name || s.id).replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+  return `${base || 'sound'}.wav`;
+}
+const canDownload = () => Boolean(caps.files) && caps.files.download === true;
+/**
+ * 그 효과음의 WAV(작업의 파일)를 호스트의 downloadFile 로 사람 컴퓨터에 원본 그대로 내려받는다(sfx.md 12절, rawdev 2026-12-01 "모든 파일에 대해").
+ * 바이트는 화면을 거치지 않는다. downloadFile 을 모르는 옛 호스트에서는 하지 않는다.
+ */
+async function downloadWav(s) {
+  if (!s?.wav?.file || !canDownload()) return;
+  try {
+    const res = await call('downloadFile', { file: s.wav.file, fileName: wavName(s) });
+    if (res?.ok) toast(t('Downloaded {name} ({file})', { name: res.fileName, file: s.wav.file }));
+    else toast(res?.summary ?? res?.error ?? t('Could not download the WAV'), true);
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+async function shareSelection() {
+  const s = sel;
+  if (!s) return;
+  const p = payloadOf(s);
+  // 역할은 고르지 않는다. 바꿀 곳인지 참고할 곳인지는 사람의 말로 AI 가 안다(rawdev 2026-11-25). 0.3.0 앞의 호스트가 role 을 꼭 받으므로 change 를 보낸다
+  const said = talk.said;
+  try {
+    const res = await call('shareSelection', { base: drawnBase, role: 'change', said: said.trim(), payload: p, records: recordsOf(p) });
+    if (!res?.ok) { toast(res?.summary ?? res?.error ?? t('Could not send the selection'), true); return; }
+    s.shared = { id: res.selection, said: said.trim() };
+    // 선택을 보내면 코어가 이 화면의 고르기만 한 것을 지운다. 기다리는 사이 다른 것을 골랐으면 그것을 다시 알린다
+    pickSent = null;
+    if (sel !== s) { notePick(); toast(t('Sent the earlier selection as {id}. What you selected since then is not sent yet', { id: res.selection })); return; }
+    if (talk.said === said) talk = { said: '' };
+    toast(said.trim() ? t('Sent selection {id} and your words to the AI', { id: res.selection }) : t('Sent selection {id} to the AI without words', { id: res.selection }));
+    renderTalk();
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+async function saveFile(format, extra = {}) {
+  try {
+    const res = await call('saveOutput', { base: drawnBase, format, ...extra });
+    const name = res?.fileName ?? res?.artifact;
+    if (res?.ok) toast(res.width && res.height ? t('Saved: {name} ({w}×{h})', { name, w: res.width, h: res.height }) : t('Saved: {name}', { name }));
+    else toast(res?.summary ?? res?.error ?? t('Could not save'), true);
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+/** 저장 메뉴의 파형 그림과 HTML. "열어 둔 효과음만" 을 켜면 그 효과음 하나다(보기를 받는 호스트에서만). */
+function saveDrawing(format) {
+  setMenu(null);
+  const s = cur();
+  return saveFile(format, onlyOpen && caps.outputView && s ? { view: { sound: s.id } } : {});
+}
+
+// ---- 설정 칸에서 고치기 ----
+
+const numberOr = (text) => (String(text).trim() === '' ? null : Number(text));
+function saveSoundSettings() {
+  const s = cur();
+  if (!s) return null;
+  const d = soundDraft;
+  const input = { sound: s.id };
+  const name = d.name.trim();
+  if (!name) { toast(t('Type a name first'), true); return null; }
+  if (name !== s.name) input.name = name;
+  const gain = Number(d.gain);
+  if (String(d.gain).trim() === '' || !Number.isFinite(gain)) { toast(t('Write the volume as a number from 0 to 2'), true); return null; }
+  if (gain !== s.gain) input.gain = gain;
+  const parts = [numberOr(d.delay), numberOr(d.feedback), numberOr(d.mix)];
+  let echo = null;
+  if (parts.some((v) => v !== null)) {
+    if (parts.some((v) => v === null || !Number.isFinite(v))) { toast(t('Write all three echo values as numbers, or leave all three empty for no echo'), true); return null; }
+    echo = { delay: parts[0], feedback: parts[1], mix: parts[2] };
+  }
+  if (JSON.stringify(echo) !== JSON.stringify(s.echo ?? null)) input.echo = echo;
+  if (Object.keys(input).length === 1) { toast(t('Nothing changed'), true); return null; }
+  return send([{ op: 'sound.set', input }]);
+}
+
+function saveLayerSettings(l) {
+  const d = layerDraft;
+  const input = { layer: l.id };
+  if (d.name.trim() !== (l.name ?? '')) input.name = d.name.trim();
+  if (d.wave !== l.wave) input.wave = d.wave;
+  const start = Number(d.start);
+  const length = Number(d.length);
+  if (String(d.start).trim() === '' || !Number.isFinite(start) || String(d.length).trim() === '' || !Number.isFinite(length)) { toast(t('Write the start and the length as numbers of seconds'), true); return null; }
+  if (start !== l.start) input.start = start;
+  if (length !== l.length) input.length = length;
+  if (d.wave === 'square') {
+    const duty = Number(d.duty);
+    if (!Number.isFinite(duty) || String(d.duty).trim() === '') { toast(t('Write the duty as a number from 0.05 to 0.95'), true); return null; }
+    if (duty !== (l.duty ?? 0.5)) input.duty = duty;
+  }
+  if (d.wave === 'harmonics') {
+    const list = String(d.harmonics).split(/[\s,]+/).filter(Boolean).map(Number);
+    if (!list.length || list.some((v) => !Number.isFinite(v))) { toast(t('Write the harmonics as numbers separated by commas'), true); return null; }
+    if (JSON.stringify(list) !== JSON.stringify(l.harmonics ?? null)) input.harmonics = list;
+  }
+  if (d.wave === 'noise') {
+    const seed = Number(d.seed);
+    if (!Number.isInteger(seed)) { toast(t('Write the seed as a whole number'), true); return null; }
+    if (seed !== (l.seed ?? 1)) input.seed = seed;
+  }
+  const vib = [numberOr(d.vibRate), numberOr(d.vibDepth)];
+  let vibrato = null;
+  if (vib.some((v) => v !== null)) {
+    if (vib.some((v) => v === null || !Number.isFinite(v))) { toast(t('Write both vibrato values as numbers, or leave both empty for no vibrato'), true); return null; }
+    vibrato = { rate: vib[0], depth: vib[1] };
+  }
+  if (JSON.stringify(vibrato) !== JSON.stringify(l.vibrato ?? null)) input.vibrato = vibrato;
+  let filter = null;
+  if (d.filter) {
+    const q = Number(d.q);
+    if (String(d.q).trim() === '' || !Number.isFinite(q)) { toast(t('Write the filter Q as a number from 0.1 to 20'), true); return null; }
+    // 처음 다는 필터는 기준을 2000 Hz 에 둔다. 곡선은 펼친 층에서 점으로 고친다
+    filter = { type: d.filter, cutoff: l.filter?.cutoff ?? [[0, 2000]], q };
+  }
+  if (JSON.stringify(filter) !== JSON.stringify(l.filter ? { type: l.filter.type, cutoff: l.filter.cutoff, q: l.filter.q ?? 0.707 } : null)) input.filter = filter;
+  if (d.mute !== Boolean(l.mute)) input.mute = d.mute;
+  if (Object.keys(input).length === 1) { toast(t('Nothing changed'), true); return null; }
+  return send([{ op: 'layer.set', input }]);
+}
+
+function savePoint(p) {
+  const l = layerOf(p.layer);
+  const pts = pointsOf(l, p.curve);
+  const old = pts[p.index];
+  if (!old) return null;
+  const tm = Number(pointDraft.time);
+  const v = Number(pointDraft.value);
+  if (String(pointDraft.time).trim() === '' || !Number.isFinite(tm) || String(pointDraft.value).trim() === '' || !Number.isFinite(v)) { toast(t('Write the time and the value as numbers'), true); return null; }
+  const next = pointOf(r3(tm), v, pointDraft.shape);
+  if (JSON.stringify(next) === JSON.stringify(pointOf(old[0], old[1], old[2]))) { toast(t('Nothing changed'), true); return null; }
+  const sorted = sortPoints(pts.map((x, i) => (i === p.index ? next : x)));
+  sel = { ...newSel(currentId), points: [{ layer: p.layer, curve: p.curve, index: sorted.findIndex((x) => x.i === p.index) }] };
+  return send([{ op: 'curve.set', input: { layer: p.layer, curve: p.curve, points: sorted.map((x) => x.p) } }]);
+}
+
+function saveMark() {
+  const s = cur();
+  const name = markDraft.name.trim();
+  if (!s || !sel?.range) return null;
+  if (!name) { toast(t('Type a name for this time first'), true); return null; }
+  return send([{ op: 'mark.add', input: { sound: s.id, name, from: sel.range.from, to: sel.range.to } }]).then((res) => { if (res) { markDraft = { name: '' }; renderPanel(); } return res; });
+}
+
+// ---- 화면 ----
+
+function el(tag, props, ...children) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props ?? {})) {
+    if (k === 'class') n.className = v;
+    else if (k === 'on') for (const [ev, fn] of Object.entries(v)) n.addEventListener(ev, fn);
+    else if (k === 'value') n.value = v;
+    else if (k === 'checked') n.checked = Boolean(v);
+    else if (k === 'style') for (const [sk, sv] of Object.entries(v)) n.style[sk] = sv;
+    else if (v !== false && v !== null && v !== undefined) n.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of children.flat(Infinity)) {
+    if (c === null || c === undefined || c === false) continue;
+    n.append(c instanceof Node ? c : String(c));
+  }
+  return n;
+}
+function svgEl(tag, attrs, text) {
+  const n = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs ?? {})) if (v !== null && v !== undefined && v !== false) n.setAttribute(k, String(v));
+  if (text !== undefined) n.textContent = text;
+  return n;
+}
+function setVar(n, name, value) {
+  if (n.style && typeof n.style.setProperty === 'function') n.style.setProperty(name, value);
+  else if (n.style) n.style[name] = value;
+}
+const btn = (label, onClick, extra = {}) => el('button', { type: 'button', class: 'btn', on: { click: onClick }, ...extra }, label);
+const setOn = (n, on) => (on ? n.removeAttribute('disabled') : n.setAttribute('disabled', ''));
+
+// 위쪽 줄의 틀은 한 번만 만들고, 다시 그릴 때는 안의 내용과 상태만 바꾼다
+const bar = {};
+// 아이콘은 정해진 선 그림이다. 사람의 입력이 들어가지 않고 createElementNS 로 만든다(20×20)
+const ICONS = {
+  list: ['M3 4h14v12H3z', 'M7.5 4v12'],
+  play: ['M6 4l10 6-10 6z'],
+  stop: ['M5.5 5.5h9v9h-9z'],
+  start: ['M5 4v12', 'M16 4l-8 6 8 6z'],
+  solo: ['M4 13v-2a6 6 0 0 1 12 0v2', 'M3.5 12.5h3v5h-3zM13.5 12.5h3v5h-3z'],
+  wav: ['M10 2.5v7.5M7 7l3 3 3-3', 'M3 14.5v2M6 13v5M9 14v3M12 12.5v6M15 14v3'],
+  save: ['M10 3v9M6.5 8.5L10 12l3.5-3.5M4 14v3h12v-3'],
+  settings: ['M3 6h14M3 10h14M3 14h14', 'M7 4.5v3M13 8.5v3M9 12.5v3'],
+  help: ['M10 2.5a7.5 7.5 0 1 0 0 15a7.5 7.5 0 1 0 0-15z', 'M7.8 8a2.2 2.2 0 1 1 3.3 1.9c-.7.4-1.1.9-1.1 1.7M10 14.3v.2'],
+  plus: ['M10 4v12M4 10h12'],
+};
+function icon(name) {
+  const svg = svgEl('svg', { viewBox: '0 0 20 20', 'aria-hidden': 'true', focusable: 'false' });
+  for (const d of ICONS[name]) svg.append(svgEl('path', { d }));
+  return svg;
+}
+/** 아이콘 버튼. 이름은 읽어 주는 프로그램과 마우스를 올렸을 때의 글(title)에 둔다. */
+const iconBtn = (name, label, onClick, extra = {}) => el('button', { type: 'button', class: 'btn icon', 'aria-label': label, title: label, on: { click: onClick }, ...extra }, icon(name));
+
+function menu(key, name, label, items) {
+  const panel = el('div', { class: 'menu', role: 'group', 'aria-label': t('{name} menu', { name: label }) }, el('h2', {}, label), items);
+  panel.hidden = true;
+  const b = iconBtn(name, label, () => setMenu(openMenu === key ? null : key), { 'aria-haspopup': 'true', 'aria-expanded': 'false' });
+  bar.menus[key] = { b, panel };
+  return el('div', { class: 'menuBox' }, b, panel);
+}
+function setMenu(key) {
+  openMenu = key;
+  for (const [k, m] of Object.entries(bar.menus)) {
+    m.panel.hidden = k !== key;
+    m.b.setAttribute('aria-expanded', k === key ? 'true' : 'false');
+  }
+}
+window.addEventListener('pointerdown', (e) => {
+  if (openMenu && !closest(e.target, '.menuBox')) setMenu(null);
+}, true);
+
+function buildBar() {
+  bar.menus = {};
+  bar.list = iconBtn('list', t('Sound list'), () => { listOpen = !listOpen; renderList(); updateBar(); }, { 'aria-pressed': 'true', 'aria-controls': 'list' });
+  bar.play = iconBtn('play', t('Play'), () => togglePlay());
+  bar.start = iconBtn('start', t('Go to start'), () => { if (playing) togglePlay(); setNow(0, true); });
+  bar.solo = iconBtn('solo', t('Selected layers only'), () => { solo = !solo; updateBar(); }, { 'aria-pressed': 'false' });
+  bar.time = el('span', { class: 'time', role: 'status', 'aria-label': t('Play position and length') }, '');
+  bar.ro = el('span', { class: 'cap', title: t('This screen is view-only. The editing tools are hidden, but you can still play and select') }, t('View only'));
+  bar.ro.hidden = true;
+  bar.wav = iconBtn('wav', t('Save WAV'), () => saveWav());
+  bar.saveSvg = btn(t('Save waveform as SVG'), () => saveDrawing('svg'), { title: t('Saves a picture of the waveforms and layers as an SVG file') });
+  bar.savePng = btn(t('Save waveform as PNG'), () => saveDrawing('png'), { title: t('Saves a picture of the waveforms and layers as a PNG file') });
+  bar.saveHtml = btn(t('Save as HTML page'), () => saveDrawing('html'), { title: t('Saves one HTML page with a play button for each sound. The page makes the sounds itself') });
+  bar.only = el('input', { type: 'checkbox', 'aria-label': t('Only the open sound'), on: { change: (e) => { onlyOpen = e.target.checked; } } });
+  bar.onlyBox = el('label', { class: 'check' }, bar.only, t('Only the open sound'));
+  bar.saveWhy = el('span', { class: 'reason' }, '');
+  const save = menu('save', 'save', t('Save'), [el('div', { class: 'group' }, bar.saveSvg), el('div', { class: 'group' }, bar.savePng), el('div', { class: 'group' }, bar.saveHtml), bar.onlyBox, bar.saveWhy]);
+  bar.settings = iconBtn('settings', t('Settings'), () => { panelOpen = !panelOpen; renderPanel(); updateBar(); }, { 'aria-pressed': 'false', 'aria-controls': 'panel' });
+  bar.help = iconBtn('help', t('How to use'), () => { helpOn = !helpOn; updateBar(); }, { 'aria-pressed': 'false' });
+  barEl.replaceChildren(bar.list, el('div', { class: 'group', role: 'group', 'aria-label': t('Playback') }, bar.play, bar.start, bar.solo), bar.time, el('span', { class: 'spacer' }), bar.ro, bar.wav, save, bar.settings, bar.help);
+}
+
+function updateBar() {
+  if (!bar.play) return;
+  const s = cur();
+  const ro = readOnly();
+  bar.list.setAttribute('aria-pressed', listOpen ? 'true' : 'false');
+  bar.play.replaceChildren(icon(playing ? 'stop' : 'play'));
+  bar.play.setAttribute('aria-label', playing ? t('Stop') : t('Play'));
+  bar.play.setAttribute('title', playing ? t('Stop (Space)') : sel?.range ? t('Play the selected range (Space)') : t('Play (Space)'));
+  setOn(bar.play, Boolean(s && layersOf(s).length));
+  setOn(bar.start, Boolean(s));
+  bar.solo.setAttribute('aria-pressed', solo ? 'true' : 'false');
+  bar.solo.setAttribute('title', solo ? t('Selected layers only: on. Play uses only the selected layers, or all layers when none is selected') : t('Selected layers only: off. Play uses all layers'));
+  bar.ro.hidden = !ro;
+  // WAV 저장은 고칠 수 있는 화면에서 작업의 파일을 올릴 수 있을 때만 보인다
+  bar.wav.hidden = !canAddFile();
+  setOn(bar.wav, Boolean(s && layersOf(s).length) && !wavBusy);
+  bar.wav.setAttribute('title', !s ? t('Save WAV') : `${canDownload() ? t('Save WAV: makes a WAV file of the open sound, keeps it with the work and downloads it') : t('Save WAV: makes a WAV file of the open sound and keeps it with the work')}. ${wavTitle(s)}`);
+  const out = caps.output ?? [];
+  setOn(bar.saveSvg, out.includes('svg'));
+  setOn(bar.savePng, out.includes('png'));
+  setOn(bar.saveHtml, out.includes('html'));
+  bar.onlyBox.hidden = !caps.outputView;
+  bar.only.checked = onlyOpen;
+  bar.saveWhy.textContent = out.includes('svg') || out.includes('png') || out.includes('html') ? '' : t('Saving is not available on this screen');
+  bar.settings.setAttribute('aria-pressed', panelOpen ? 'true' : 'false');
+  bar.help.setAttribute('aria-pressed', helpOn ? 'true' : 'false');
+  helpEl.hidden = !helpOn;
+  if (helpOn) helpEl.textContent = `${helpText()} ${caps.conceptPick ? t('Selecting is enough: when you talk in the chat, the AI reads what you selected. To tell a waiting AI right away, select and press [Send to AI].') : canShare() ? t('Selecting alone does not tell the AI. Select, then press [Send to AI].') : t('This screen cannot send your selection to the AI.')}`;
+  paintNow();
+}
+
+function renderList() {
+  listEl.hidden = !listOpen;
+  mainEl.setAttribute('data-list', listOpen ? 'open' : 'closed');
+  if (!listOpen) return;
+  const items = data.sounds.map((s) => el('li', { class: s.id === currentId ? 'current' : '' },
+    el('span', { class: `dot ${wavState(s)}`, role: 'img', 'aria-label': wavTitle(s), title: wavTitle(s) }),
+    el('button', { type: 'button', class: 'pick', 'data-sound': s.id, title: t('{name} ({id}). Click to open this sound', { name: soundName(s), id: s.id }), on: { click: () => pickSound(s.id) } }, soundName(s)),
+    el('span', { class: 'len' }, secText(lengthOf(s)))));
+  listEl.replaceChildren(el('h2', {}, soundsText(data.sounds.length)), items.length ? el('ul', { class: 'list' }, items) : null, readOnly() ? null : iconBtn('plus', t('Add an empty sound'), () => addSound()));
+}
+
+/** 시간 칸의 폭(픽셀). 파형과 곡선을 그 폭으로 그린다. */
+function laneWidth() {
+  const w = Math.round(waveLane.clientWidth || 0);
+  return w > 0 ? w : LANE_FALLBACK;
+}
+const band = (from, to) => el('div', { class: 'band', style: { left: pct(from), width: `calc(${pct(to)} - ${pct(from)})` } });
+const liveRange = () => (drag?.type === 'range' && drag.moved && drag.live ? drag.live : null);
+
+function renderTracks() {
+  const s = cur();
+  tracksEl.hidden = !s;
+  tracksEl.classList.toggle('ro', readOnly());
+  emptyEl.hidden = Boolean(s);
+  barEls.clear();
+  curveLanes.clear();
+  if (!s) { emptyEl.textContent = t('No sounds yet. Press + in the list to add an empty sound, or tell the AI what sound to make.'); return; }
+  syncAxis(s);
+  drawnWidth = laneWidth();
+  renderRuler();
+  drawWave();
+  renderRows();
+  paintNow();
+}
+
+function renderRuler() {
+  const s = cur();
+  if (!s) return;
+  const span = liveRange() ?? sel?.range ?? null;
+  const step = TICK_STEPS.find((x) => axis.len / x <= 10) ?? 2;
+  const ticks = [];
+  for (let i = 0; i * step <= axis.len + 1e-9; i += 1) ticks.push(el('div', { class: 'tick', style: { left: pct(i * step) } }, el('span', {}, String(r3(i * step)))));
+  // 겹치는 이름 붙은 시간은 아래 줄에 놓는다. 한 순간과 아주 짧은 구간은 이름표가 차지하는 만큼(축의 6%)을 쓴다고 본다
+  const ends = [];
+  const marks = marksOf(s).map((m) => {
+    const moment = !(m.to > m.from);
+    const end = Math.max(moment ? m.from : m.to, m.from + axis.len * 0.06);
+    let line = ends.findIndex((x) => x <= m.from + 1e-9);
+    if (line < 0) { line = ends.length; ends.push(end); } else ends[line] = end;
+    const top = `${2 + line * MARK_LINE}px`;
+    return el('button', {
+      type: 'button', class: `mk${moment ? ' at' : ''}${sel?.mark === m.id ? ' on' : ''}`, 'data-mark': m.id,
+      title: t('Mark {name} ({id}): {time}', { name: m.name, id: m.id, time: moment ? secText(m.from) : rangeText(m.from, m.to) }),
+      style: moment ? { left: pct(m.from), top } : { left: pct(m.from), width: `calc(${pct(m.to)} - ${pct(m.from)})`, top },
+      on: { keydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); pickMark(m.id); } } },
+    }, m.name);
+  });
+  rulerEl.style.height = `${RULER_HEIGHT + MARK_LINE * Math.max(0, ends.length - 1)}px`;
+  const lane = el('div', { class: 'lane', 'aria-label': t('Ruler. Click to move the play position, or drag to select a time range') }, ticks, span && span.to > span.from ? band(span.from, span.to) : null, marks);
+  rulerEl.replaceChildren(el('div', { class: 'lab' }, el('span', { class: 'cap' }, span && span.to > span.from ? t('Range {from}~{to}', { from: secText(span.from), to: secText(span.to) }) : t('Time (s)'))), lane);
+}
+
+/**
+ * 파형. 열어 둔 효과음의 표본을 시간 칸의 픽셀마다 sfxPeaks 로 줄여 가장 큰 값과 작은 값의 띠, 제곱 평균의 띠로 그린다(AI 의 그림과 같은 함수).
+ * 1 을 넘어 WAV 에서 잘리는 곳은 빨갛게 칠한다. 시간 축은 층 막대와 같다.
+ */
+function drawWave() {
+  const s = cur();
+  if (!s) return;
+  const W = drawnWidth || laneWidth();
+  const H = Math.round(waveLane.clientHeight || 0) || WAVE_FALLBACK;
+  const samples = samplesOf(s);
+  const len = samples.length / SFX_RATE;
+  const cols = Math.max(0, Math.min(W, Math.round((W * len) / axis.len)));
+  const peaks = cols > 0 ? sfxPeaks(samples, 0, samples.length, cols) : [];
+  const peak = sfxPeak(samples);
+  const mid = H / 2;
+  const amp = H / 2 - 8;
+  const y = (v) => r1(mid - clamp(v, -1.1, 1.1) * amp);
+  const out = [svgEl('line', { class: 'wv-zero', x1: 0, y1: mid, x2: W, y2: mid }), svgEl('line', { class: 'wv-limit', x1: 0, y1: y(1), x2: W, y2: y(1) }), svgEl('line', { class: 'wv-limit', x1: 0, y1: y(-1), x2: W, y2: y(-1) })];
+  // 잘리는 곳(1 을 넘는 값이 있는 칸)을 이어진 구간마다 하나의 빨간 칸으로
+  let run = -1;
+  for (let c = 0; c <= cols; c += 1) {
+    const clipped = c < cols && Math.max(-peaks[c][0], peaks[c][1]) > 1;
+    if (clipped && run < 0) run = c;
+    if (!clipped && run >= 0) { out.push(svgEl('rect', { class: 'wv-clip', x: run, y: 0, width: c - run, height: H })); run = -1; }
+  }
+  if (cols > 0) {
+    let top = `M0 ${y(peaks[0][1])}`;
+    let bottom = '';
+    let rmsTop = `M0 ${y(peaks[0][2])}`;
+    let rmsBottom = '';
+    for (let c = 0; c < cols; c += 1) {
+      top += `L${c + 0.5} ${y(peaks[c][1])}`;
+      bottom = `L${c + 0.5} ${y(peaks[c][0])}${bottom}`;
+      rmsTop += `L${c + 0.5} ${y(peaks[c][2])}`;
+      rmsBottom = `L${c + 0.5} ${y(-peaks[c][2])}${rmsBottom}`;
+    }
+    out.push(svgEl('path', { class: 'wv-peak', d: `${top}L${cols} ${y(peaks[cols - 1][1])}L${cols} ${y(peaks[cols - 1][0])}${bottom}L0 ${y(peaks[0][0])}Z` }));
+    out.push(svgEl('path', { class: 'wv-rms', d: `${rmsTop}L${cols} ${y(peaks[cols - 1][2])}L${cols} ${y(-peaks[cols - 1][2])}${rmsBottom}L0 ${y(-peaks[0][2])}Z` }));
+  }
+  for (const m of marksOf(s)) {
+    for (const at of m.to > m.from ? [m.from, m.to] : [m.from]) {
+      const x = r1((at / axis.len) * W);
+      out.push(svgEl('line', { class: 'wv-mark', x1: x, y1: 0, x2: x, y2: H }));
+    }
+  }
+  out.push(svgEl('rect', { class: 'wv-band', id: 'waveBand', x: 0, y: 0, width: 0, height: H, visibility: 'hidden' }));
+  waveSvg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  waveSvg.replaceChildren(...out);
+  drawBand();
+  waveLab.replaceChildren(
+    el('b', {}, soundName(s)),
+    el('span', { class: 'cap' }, t('Length {length}', { length: secText(len) })),
+    el('span', { class: peak > 1 ? 'warn' : 'cap', title: peak > 1 ? t('Values above 1 are cut off in the WAV. The red parts of the waveform are cut off') : t('The loudest value. Above 1 it is cut off in the WAV') }, peak > 1 ? t('Peak {n}, clipped', { n: r3(peak) }) : t('Peak {n}', { n: r3(peak) })),
+  );
+}
+/** 파형 위의 고른 구간. 끄는 동안에는 끄는 대로 보인다. */
+function drawBand() {
+  const rect = typeof waveSvg.querySelector === 'function' ? waveSvg.querySelector('#waveBand') : null;
+  if (!rect) return;
+  const span = liveRange() ?? sel?.range ?? null;
+  const W = drawnWidth || laneWidth();
+  if (!span || !(span.to > span.from)) { rect.setAttribute('visibility', 'hidden'); return; }
+  rect.setAttribute('x', String(r1((span.from / axis.len) * W)));
+  rect.setAttribute('width', String(Math.max(1, r1(((span.to - span.from) / axis.len) * W))));
+  rect.setAttribute('visibility', 'visible');
+}
+
+function barTitle(l, ro) {
+  const [a, b] = sfxLayerSpan(l);
+  const head = t('{layer}: {wave}, from {start} for {length}', { layer: layerLabel(l.id), wave: waveWord(l.wave), start: secText(a), length: secText(b - a) });
+  return `${head}${l.mute ? `. ${t('Muted')}` : ''}. ${ro ? t('Click to select it') : t('Click to select it and show its curves. Drag to move it, drag the right edge to change its length')}`;
+}
+
+function renderRows() {
+  const s = cur();
+  if (!s) return;
+  const ro = readOnly();
+  const span = liveRange() ?? sel?.range ?? null;
+  const out = [];
+  barEls.clear();
+  curveLanes.clear();
+  for (const l of layersOf(s)) {
+    const on = Boolean(sel?.layers.includes(l.id));
+    const open = openLayer === l.id;
+    const [a, b] = sfxLayerSpan(l);
+    const barNode = el('div', { class: `bar w-${l.wave}${l.mute ? ' muted' : ''}`, 'data-layer': l.id, title: barTitle(l, ro), style: { left: pct(a), width: pct(b - a) } },
+      el('span', { class: 'bname' }, `${waveWord(l.wave)} ${secText(b - a)}`),
+      ro ? null : el('span', { class: 'grip', 'data-grip': 'end' }));
+    barEls.set(l.id, barNode);
+    const lane = el('div', { class: 'lane' }, on && span && span.to > span.from ? band(span.from, span.to) : null, barNode);
+    const lab = el('div', { class: 'lab' },
+      el('button', { type: 'button', class: 'toggle', 'aria-expanded': open ? 'true' : 'false', 'aria-label': open ? t('Hide the curves of {layer}', { layer: layerLabel(l.id) }) : t('Show the curves of {layer}', { layer: layerLabel(l.id) }), on: { click: () => { openLayer = open ? null : l.id; renderRows(); } } }),
+      el('button', { type: 'button', class: 'pick', title: t('{layer}. Click to select this layer', { layer: layerLabel(l.id) }), on: { click: (e) => pickLayer(l.id, mod(e)) } }, layerName(l), el('span', { class: 'id' }, l.id)));
+    out.push(el('div', { class: `trow layer${on ? ' on' : ''}${l.mute ? ' muted' : ''}`, 'data-layer': l.id, role: 'row' }, lab, lane));
+    if (open) for (const c of curvesOf(l)) out.push(curveRow(l, c));
+  }
+  if (!layersOf(s).length) out.push(el('div', { class: 'empty' }, ro ? t('No layers yet.') : t('No layers yet. Press [Add layer], or tell the AI what this sound should be.')));
+  if (!ro) out.push(el('div', { class: 'addRow' }, btn(t('Add layer'), () => addLayer())));
+  rowsEl.replaceChildren(...out);
+}
+
+function curveRow(l, c) {
+  const sc = scaleOf(l, c);
+  const lane = el('div', { class: 'lane' }, drawCurve(l, c, sc));
+  curveLanes.set(`${l.id}:${c}`, lane);
+  return el('div', { class: `trow curve c-${c}`, 'data-layer': l.id, 'data-curve': c },
+    // 세로 범위는 이름 칸에 들어가게 음 이름 없이 짧게 적는다
+    el('div', { class: 'lab' }, el('span', {}, curveWord(c, l)), el('span', { class: 'cap' }, c === 'volume' ? `${r3(sc.lo)}~${r3(sc.hi)}` : `${Math.round(sc.lo)}~${Math.round(sc.hi)} Hz`)),
+    lane);
+}
+
+/**
+ * 곡선 하나. 층이 차지하는 시간을 옅게 칠하고, 그 안의 값을 소리와 같은 계산(sfxCurveAt)으로 그린 뒤 점을 놓는다. 점이 없으면 기본값
+ * (높이 440 Hz, 크기 1, 필터 기준 1000 Hz)을 점선으로 보인다. pts 를 주면 그 점으로 그린다(끄는 동안).
+ */
+function drawCurve(l, c, sc, pts = pointsOf(l, c)) {
+  const W = drawnWidth || laneWidth();
+  const H = CURVE_HEIGHT;
+  const [a, b] = sfxLayerSpan(l);
+  const X = (sec) => r1((sec / axis.len) * W);
+  const Y = (v) => r1(yOf(sc, v, H));
+  const kids = [svgEl('rect', { class: 'cv-span', x: X(a), y: 0, width: Math.max(1, X(b) - X(a)), height: H })];
+  const sorted = sfxSorted(pts);
+  const log = c !== 'volume';
+  if (sorted.length) {
+    const steps = Math.max(2, Math.round(X(b) - X(a)));
+    let d = '';
+    for (let i = 0; i <= steps; i += 1) {
+      const tm = ((b - a) * i) / steps;
+      d += `${i ? 'L' : 'M'}${X(a + tm)} ${Y(sfxCurveAt(sorted, tm, log))}`;
+    }
+    kids.push(svgEl('path', { class: 'cv-line', d }));
+  } else {
+    const v = c === 'pitch' ? 440 : c === 'volume' ? 1 : 1000;
+    kids.push(svgEl('line', { class: 'cv-line none', x1: X(a), y1: Y(v), x2: X(b), y2: Y(v) }));
+  }
+  pts.forEach((p, i) => {
+    const on = Boolean(sel?.points.some((x) => x.layer === l.id && x.curve === c && x.index === i));
+    const dot = svgEl('circle', { class: `cv-pt${on ? ' on' : ''}`, 'data-index': i, cx: X(a + Math.min(p[0], b - a)), cy: Y(p[1]), r: 5 });
+    dot.append(svgEl('title', {}, t('Point {n}: {time}, {value}, {shape}', { n: i + 1, time: secText(p[0]), value: valueText(c, p[1]), shape: shapeWord(p[2] || 'linear') })));
+    kids.push(dot);
+  });
+  const svg = svgEl('svg', { class: 'cv', 'data-layer': l.id, 'data-curve': c, viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none', role: 'img', 'aria-label': t('{curve} of {layer}', { curve: curveWord(c, l), layer: layerLabel(l.id) }) });
+  svg.append(...kids);
+  return svg;
+}
+
+/** 고른 것을 한 줄로. 보내는 칸이 쓴다. */
+function selText(s) {
+  const bits = [];
+  const snd = soundById.get(s.sound);
+  if (snd) bits.push(`${soundName(snd)} (${snd.id})`);
+  if (s.layers.length) {
+    const names = s.layers.slice(0, MAX_TALK_NAMES).map((id) => layerLabel(id));
+    bits.push(s.layers.length > MAX_TALK_NAMES ? t('{names} and {n} more', { names: names.join(', '), n: s.layers.length - MAX_TALK_NAMES }) : names.join(', '));
+  }
+  if (s.points.length === 1) {
+    const p = s.points[0];
+    bits.push(t('point {n} of the {curve} of {layer}', { n: p.index + 1, curve: curveWord(p.curve, layerOf(p.layer)), layer: layerLabel(p.layer) }));
+  } else if (s.points.length) bits.push(t('{n} curve points', { n: s.points.length }));
+  const m = s.mark ? markById.get(s.mark) : null;
+  if (m) bits.push(`"${m.name}" ${m.to > m.from ? rangeText(m.from, m.to) : secText(m.from)}`);
+  else if (s.range) bits.push(rangeText(s.range.from, s.range.to));
+  return bits.join(', ');
+}
+
+function renderTalk() {
+  const s = sel;
+  // 끄는 동안(구간 고르기, 막대와 점 옮기기)에는 칸을 숨긴다
+  const show = Boolean(s) && canShare() && !readOnly() && Boolean(cur()) && !drag?.moved;
+  talkEl.hidden = !show;
+  if (!show) { talkEl.replaceChildren(); placeToast(); return; }
+  const sent = s.shared;
+  const state = el('p', { class: 'state' }, t('Selected:'), ' ', el('b', {}, selText(s)), playing ? ` ${t('(playing)')}` : '', sent ? el('span', { class: 'done' }, ` ${t('sent ({id})', { id: sent.id })}`) : '');
+  const said = el('input', { type: 'text', 'aria-label': t('What to say about this selection'), placeholder: t('What to say about this selection (optional)'), value: talk.said, on: { input: (e) => { talk.said = e.target.value; }, keydown: (e) => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); shareSelection(); } } } });
+  keepFocus(talkEl, () => talkEl.replaceChildren(state, said, btn(t('Send to AI'), () => shareSelection(), { class: 'btn primary' }), btn('×', () => clearSel(), { class: 'btn icon', 'aria-label': t('Clear selection'), title: t('Clear selection (Esc)') })));
+  placeToast();
+}
+
+/** 다시 그리는 동안 쓰던 칸의 초점과 커서를 지킨다(plugin-guide 4.7절). 칸은 aria-label 로 다시 찾는다. */
+function keepFocus(root, fn) {
+  const a = document.activeElement;
+  const label = a && root.contains && root.contains(a) && a.getAttribute ? a.getAttribute('aria-label') : null;
+  const caret = label && typeof a.selectionStart === 'number' ? [a.selectionStart, a.selectionEnd] : null;
+  fn();
+  if (!label || typeof root.querySelectorAll !== 'function') return;
+  const next = Array.from(root.querySelectorAll('[aria-label]')).find((n) => n.getAttribute('aria-label') === label);
+  if (!next || typeof next.focus !== 'function') return;
+  next.focus();
+  if (caret && typeof next.setSelectionRange === 'function') { try { next.setSelectionRange(caret[0], caret[1]); } catch { /* 글 칸이 아니다 */ } }
+}
+
+/** 글 칸 하나. 바꾼 글은 draft 에 두어 다시 그려도 남는다. */
+function field(label, draft, key, hint = null) {
+  return el('label', {}, el('span', {}, label), el('input', { type: 'text', 'aria-label': label, value: draft[key], placeholder: hint ?? undefined, on: { input: (e) => { draft[key] = e.target.value; } } }));
+}
+function choice(label, draft, key, options) {
+  const s = el('select', { 'aria-label': label, on: { change: (e) => { draft[key] = e.target.value; renderPanel(); } } }, options.map(([value, text]) => el('option', { value }, text)));
+  s.value = draft[key];
+  return el('label', {}, el('span', {}, label), s);
+}
+/** 설정 칸에서 고칠 층: 고른 층이 하나면 그것, 점을 고른 층이 하나면 그것, 아니면 펼친 층이다. */
+function panelLayer() {
+  if (sel?.layers.length === 1) return layerOf(sel.layers[0]);
+  const ids = [...new Set((sel?.points ?? []).map((p) => p.layer))];
+  if (ids.length === 1) return layerOf(ids[0]);
+  return openLayer ? layerOf(openLayer) : null;
+}
+
+/** 접힌 설정 칸: 효과음, 층, 점, 이름 붙은 시간. 보기만 하는 화면에서는 값만 보인다. */
+function renderPanel() {
+  const s = cur();
+  panelEl.hidden = !panelOpen || !s;
+  if (panelEl.hidden) return;
+  const ro = readOnly();
+  const out = [];
+  // 효과음
+  const sKey = JSON.stringify([s.id, s.name, s.gain, s.echo ?? null]);
+  if (soundDraft.key !== sKey) soundDraft = { key: sKey, name: s.name ?? '', gain: String(s.gain ?? 0.8), delay: s.echo ? String(s.echo.delay) : '', feedback: s.echo ? String(s.echo.feedback) : '', mix: s.echo ? String(s.echo.mix) : '' };
+  out.push(el('section', { 'aria-label': t('Sound settings') }, el('h2', {}, t('Sound {name}', { name: `${soundName(s)} (${s.id})` })),
+    el('p', { class: 'note' }, wavTitle(s)),
+    ro ? el('p', { class: 'note' }, t('Volume {gain}, echo {echo}', { gain: s.gain ?? 0.8, echo: s.echo ? `${s.echo.delay}, ${s.echo.feedback}, ${s.echo.mix}` : t('none') })) : el('div', { class: 'form' },
+      field(t('Name'), soundDraft, 'name'),
+      field(t('Volume (0 to 2)'), soundDraft, 'gain'),
+      el('div', { class: 'row3' }, field(t('Echo delay (s)'), soundDraft, 'delay', t('none')), field(t('Echo feedback'), soundDraft, 'feedback'), field(t('Echo mix'), soundDraft, 'mix')),
+      el('div', { class: 'buttons' }, btn(t('Apply'), () => saveSoundSettings(), { 'aria-label': t('Apply sound settings') }), btn(t('Copy sound'), () => send([{ op: 'sound.copy', input: { sound: s.id } }])), btn(t('Delete sound'), () => send([{ op: 'sound.remove', input: { sound: s.id } }]), { class: 'btn danger' })))));
+  // 층
+  const l = panelLayer();
+  if (l) {
+    const lKey = JSON.stringify(l);
+    if (layerDraft.key !== lKey) {
+      layerDraft = {
+        key: lKey, name: l.name ?? '', wave: l.wave, start: String(l.start ?? 0), length: String(l.length), duty: String(l.duty ?? 0.5),
+        harmonics: (l.harmonics ?? [1]).join(', '), seed: String(l.seed ?? 1), vibRate: l.vibrato ? String(l.vibrato.rate) : '', vibDepth: l.vibrato ? String(l.vibrato.depth) : '',
+        filter: l.filter ? l.filter.type : '', q: String(l.filter?.q ?? 0.707), mute: Boolean(l.mute),
+      };
+    }
+    const d = layerDraft;
+    out.push(el('section', { 'aria-label': t('Layer settings') }, el('h2', {}, t('Layer {layer}', { layer: layerLabel(l.id) })),
+      ro ? el('p', { class: 'note' }, barTitle(l, true)) : el('div', { class: 'form' },
+        el('div', { class: 'row2' }, field(t('Layer name'), d, 'name'), choice(t('Wave'), d, 'wave', SFX_WAVES.map((w) => [w, waveWord(w)]))),
+        el('div', { class: 'row2' }, field(t('Start (s)'), d, 'start'), field(t('Length (s)'), d, 'length')),
+        d.wave === 'square' ? field(t('Duty (0.05 to 0.95)'), d, 'duty') : null,
+        d.wave === 'harmonics' ? field(t('Harmonics (first is the base tone)'), d, 'harmonics') : null,
+        d.wave === 'noise' ? field(t('Noise seed'), d, 'seed') : null,
+        el('div', { class: 'row2' }, field(t('Vibrato rate (Hz)'), d, 'vibRate', t('none')), field(t('Vibrato depth (semitones)'), d, 'vibDepth', t('none'))),
+        el('div', { class: 'row2' }, choice(t('Filter'), d, 'filter', [['', t('none')], ...SFX_FILTERS.map((f) => [f, filterWord(f)])]), d.filter ? field(t('Filter Q'), d, 'q') : null),
+        el('label', { class: 'check' }, el('input', { type: 'checkbox', 'aria-label': t('Mute this layer'), checked: d.mute, on: { change: (e) => { d.mute = e.target.checked; } } }), t('Mute this layer')),
+        el('div', { class: 'buttons' }, btn(t('Apply'), () => saveLayerSettings(l), { 'aria-label': t('Apply layer settings') }), btn(t('Delete layer'), () => send([{ op: 'layer.remove', input: { layer: l.id } }]), { class: 'btn danger' })))));
+  } else layerDraft = { key: null };
+  // 점
+  const p = sel?.points.length === 1 ? sel.points[0] : null;
+  const pt = p ? pointsOf(layerOf(p.layer), p.curve)[p.index] : null;
+  if (p && pt) {
+    const pKey = JSON.stringify([p, pt]);
+    if (pointDraft.key !== pKey) pointDraft = { key: pKey, time: String(pt[0]), value: String(pt[1]), shape: pt[2] || 'linear' };
+    out.push(el('section', { 'aria-label': t('Point settings') }, el('h2', {}, t('point {n} of the {curve} of {layer}', { n: p.index + 1, curve: curveWord(p.curve, layerOf(p.layer)), layer: layerLabel(p.layer) })),
+      ro ? el('p', { class: 'note' }, `${secText(pt[0])}, ${valueText(p.curve, pt[1])}, ${shapeWord(pt[2] || 'linear')}`) : el('div', { class: 'form' },
+        el('div', { class: 'row2' }, field(t('Time from the layer start (s)'), pointDraft, 'time'), field(p.curve === 'volume' ? t('Volume (0 to 4)') : t('Frequency (Hz)'), pointDraft, 'value')),
+        choice(t('Until the next point'), pointDraft, 'shape', SFX_SHAPES.map((x) => [x, shapeWord(x)])),
+        el('div', { class: 'buttons' }, btn(t('Apply'), () => savePoint(p), { 'aria-label': t('Apply point settings') }), btn(t('Delete point'), () => removePoints(), { class: 'btn danger' })))));
+  } else pointDraft = { key: null };
+  // 이름 붙은 시간
+  const m = sel?.mark ? markById.get(sel.mark) : null;
+  if (m) {
+    out.push(el('section', { 'aria-label': t('Mark settings') }, el('h2', {}, t('Mark {name} ({id}): {time}', { name: m.name, id: m.id, time: m.to > m.from ? rangeText(m.from, m.to) : secText(m.from) })),
+      ro ? null : el('div', { class: 'buttons' }, btn(t('Delete mark'), () => send([{ op: 'mark.remove', input: { mark: m.id } }]), { class: 'btn danger' }))));
+  } else if (sel?.range && !ro) {
+    out.push(el('section', { 'aria-label': t('Name this range') }, el('h2', {}, t('Name the range {from}~{to}', { from: secText(sel.range.from), to: secText(sel.range.to) })),
+      el('div', { class: 'form' }, field(t('Mark name'), markDraft, 'name', t('e.g. landing')), el('div', { class: 'buttons' }, btn(t('Add mark'), () => saveMark())))));
+  }
+  keepFocus(panelEl, () => panelEl.replaceChildren(...out));
+}
+
+/** 본문에 적어 둔 고정 글(aria-label)을 화면의 언어로 적는다. 처음 한 번만 부른다. */
+function applyStaticText() {
+  if (lang === 'ko' && document.documentElement) document.documentElement.lang = 'ko';
+  talkEl.setAttribute('aria-label', t('Send selection to the AI'));
+  listEl.setAttribute('aria-label', t('Sound list'));
+  tracksEl.setAttribute('aria-label', t('Waveform and layers'));
+  panelEl.setAttribute('aria-label', t('Settings'));
+}
+
+function render() {
+  if (!concept) return;
+  mainEl.hidden = false;
+  barEl.hidden = false;
+  updateBar();
+  renderList();
+  renderTracks();
+  renderPanel();
+  renderTalk();
+}
+
+/** 시간 칸의 폭이 바뀌면 파형과 곡선을 그 폭으로 다시 그린다. 끄는 동안에는 기다린다. */
+function onResize() {
+  if (drag || !cur()) return;
+  if (laneWidth() !== drawnWidth) renderTracks();
+}
+
+/**
+ * 처음 그리기. capabilities 를 먼저 받아 화면의 언어를 정한 뒤 위쪽 줄을 만들고 읽는다. 그래서 처음 그린 글부터 그 언어다.
+ * capabilities 가 실패하면 영어로 계속한다.
+ */
+async function start() {
+  try {
+    // 답이 오지 않는 호스트에서도 화면은 보이도록 3초까지만 기다린다
+    const late = new Promise((resolve) => { setTimeout(() => resolve(null), 3000); });
+    caps = { ...caps, ...((await Promise.race([call('capabilities', {}), late])) ?? {}) };
+  } catch { /* 답하지 못한 호스트다. 기본값(영어, 고칠 수 있는 화면)으로 계속한다 */ }
+  if (caps.language === 'ko') lang = 'ko';
+  applyStaticText();
+  buildBar();
+  if (typeof ResizeObserver === 'function') new ResizeObserver(() => onResize()).observe(tracksEl);
+  else window.addEventListener('resize', () => onResize());
+  started = true;
+  await refresh();
+}
+
+parent.postMessage({ aic: 1, event: 'ready', rendered: true }, '*');
+start();
+</script>
+</body>
+</html>

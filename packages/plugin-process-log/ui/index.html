@@ -1,0 +1,920 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Process Log</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f5f5f2; --panel: #ffffff; --text: #1f2328; --muted: #5f6771; --line: #dcdfe3; --soft: #f0f1f3;
+    --accent: #1f6a8c; --accent-text: #ffffff; --focus-bg: #e2f0f6; --over: #a8321f;
+    --add: #1d7a46; --add-bg: #e3f4e9; --upd: #8f5b00; --upd-bg: #fbf0d9; --mov: #3b5bb5; --mov-bg: #e6ebfa; --del: #a8321f; --del-bg: #fae6e2;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #191b1e; --panel: #22252a; --text: #e6e8eb; --muted: #a0a8b2; --line: #383d44; --soft: #2b2f35;
+      --accent: #7cc0dd; --accent-text: #10222b; --focus-bg: #1f3a46; --over: #f1a597;
+      --add: #7bd6a0; --add-bg: #17392a; --upd: #eec26e; --upd-bg: #41331a; --mov: #a5b9f4; --mov-bg: #252f4f; --del: #f1a597; --del-bg: #472420;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 system-ui, "Malgun Gothic", sans-serif; }
+
+  #stage { padding: 14px; }
+  section { margin-bottom: 14px; }
+  .head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px; flex-wrap: wrap; }
+  h2 { font-size: 14px; margin: 0; color: var(--muted); font-weight: 600; }
+  ol, ul { list-style: none; margin: 0; padding: 0; }
+  .empty { color: var(--muted); font-size: 14px; background: var(--panel); border: 1px dashed var(--line); border-radius: 8px; padding: 12px; }
+  .readonly { background: var(--soft); border-radius: 6px; padding: 6px 10px; font-size: 14px; margin-bottom: 10px; }
+
+  button { font: inherit; color: inherit; cursor: pointer; }
+  .btn { white-space: nowrap; background: transparent; border: 1px solid var(--line); border-radius: 5px; padding: 1px 8px; font-size: 13px; line-height: 1.6; }
+  .btn:hover { background: var(--soft); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  .icon { background: transparent; border: 0; border-radius: 4px; padding: 0 5px; color: var(--muted); font-size: 13px; line-height: 1.6; min-width: 22px; }
+  .icon:hover { background: var(--soft); color: var(--text); }
+  .icon.armed { background: var(--del-bg); color: var(--del); font-weight: 600; }
+  button:focus-visible, textarea:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+  /* 메모 하나 */
+  .card { position: relative; background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--line); border-radius: 8px; padding: 8px 12px 10px; margin-bottom: 10px; }
+  .card.focus { outline: 2px solid var(--accent); background: var(--focus-bg); }
+  .card-head { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+  .num { flex: none; color: var(--muted); font-size: 13px; min-width: 1.6em; }
+  .title { flex: 1; min-width: 10em; font-weight: 650; overflow-wrap: anywhere; }
+  .tools { flex: none; display: flex; gap: 1px; align-items: baseline; }
+  @media (hover: hover) {
+    .tools { opacity: 0; transition: opacity .1s; }
+    .card:hover .tools, .card:focus-within .tools { opacity: 1; }
+  }
+  .field { margin-top: 6px; }
+  .field > .label { display: block; color: var(--muted); font-size: 12px; }
+  .card-head + .field { margin-top: 2px; }
+  .field .text { white-space: pre-wrap; overflow-wrap: anywhere; }
+  pre.code { margin: 2px 0 0; padding: 6px 8px; background: var(--soft); border-radius: 5px; overflow: auto; font: 13px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre; }
+
+  /* 변경 표시는 트리 화면과 같다 */
+  .m-add { border-left-color: var(--add); }
+  .m-update { border-left-color: var(--upd); }
+  .m-move { border-left-color: var(--mov); }
+  .tag { display: inline-block; font-size: 12px; line-height: 1.5; padding: 0 5px; border-radius: 3px; border: 0; }
+  .tag.add { color: var(--add); background: var(--add-bg); }
+  .tag.update { color: var(--upd); background: var(--upd-bg); }
+  .tag.move { color: var(--mov); background: var(--mov-bg); }
+  .tag.remove { color: var(--del); background: var(--del-bg); }
+  .sent { display: inline-block; font-size: 12px; line-height: 1.4; padding: 0 5px; border-radius: 3px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+  .sent.saved { color: var(--add); border-color: var(--add); }
+  .sent.edited { color: var(--upd); border-color: var(--upd); }
+  #ext .count { overflow-wrap: anywhere; }
+  .before { color: var(--muted); font-size: 13px; padding: 2px 4px 2px 8px; border-left: 2px solid var(--line); margin: 6px 0 2px; overflow-wrap: anywhere; white-space: pre-wrap; }
+
+  /* 쓰는 칸 */
+  textarea, input[type=text] { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--accent); border-radius: 5px; padding: 2px 6px; width: 100%; }
+  textarea { display: block; resize: vertical; min-height: 2.1em; }
+  textarea.mono { font: 13px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; }
+  .form { display: grid; gap: 6px; margin-top: 6px; }
+  .form label > span { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; }
+  .count.over { color: var(--over); font-weight: 600; }
+  .actions { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+  .new { background: var(--panel); border: 1px solid var(--accent); border-radius: 8px; padding: 8px 12px 10px; }
+
+  /* 부딪힘 */
+  .conflict { border: 1px solid var(--del); border-radius: 6px; padding: 6px 8px; margin-top: 6px; background: var(--panel); font-size: 14px; }
+  .conflict h3 { margin: 0 0 4px; font-size: 13px; color: var(--del); font-weight: 600; }
+  .sides { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .side { border: 1px solid var(--line); border-radius: 5px; padding: 3px 6px; overflow-wrap: anywhere; }
+  .side b { display: block; font-size: 12px; color: var(--muted); font-weight: 600; }
+  .warn { font-size: 12px; color: var(--muted); margin: 4px 0; overflow-wrap: anywhere; }
+  .item { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; padding: 1px 0; overflow-wrap: anywhere; font-size: 14px; }
+
+  /* 고른 메모와 그때만 뜨는 위쪽 칸. 눈에 먼저 들어오게 화면 위에 둔다(rawdev 2026-11-25 "가능하면 상단에 둬") */
+  .pickable .card { cursor: pointer; }
+  .pickable .card :is(input, textarea, button) { cursor: auto; }
+  .card.picked { outline: 2px solid var(--accent); outline-offset: 1px; }
+  #quickTalk { position: fixed; left: 50%; top: 8px; transform: translateX(-50%); width: min(520px, calc(100% - 16px)); display: flex; gap: 4px; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 5px 6px; z-index: 40; box-shadow: 0 2px 10px rgba(0, 0, 0, .14); }
+  #quickTalk input { flex: 1; min-width: 0; border-color: var(--line); }
+  #quickCount { flex: none; color: var(--muted); font-size: 12px; white-space: nowrap; }
+  body.talking { padding-top: 46px; }
+
+  /* AiAkiv 연결 막대. 한 줄로 작게 두어 메모가 화면을 다 쓴다(rawdev 2026-12-01, 032 44절) */
+  #ext { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 8px 14px 0; font-size: 13px; color: var(--muted); }
+  #ext .name { font-weight: 600; color: var(--text); }
+  #ext .state { overflow-wrap: anywhere; }
+  #ext .btn:disabled { opacity: .55; cursor: default; }
+
+  #toast { position: fixed; z-index: 50; left: 50%; bottom: 14px; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 5px 12px; border-radius: 6px; font-size: 14px; max-width: min(90vw, 640px); }
+  #toast.bad { background: var(--del); color: #fff; }
+  #error { color: var(--del); padding: 16px; }
+  [hidden] { display: none !important; }
+
+  @media (max-width: 420px) {
+    #stage { padding: 10px; }
+    #ext { padding: 6px 10px 0; }
+    .sides { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div id="error" role="alert" hidden></div>
+<div id="ext" role="region" aria-label="AiAkiv" hidden></div>
+<main id="stage"></main>
+<div id="quickTalk" hidden>
+  <span id="quickCount" title="Click a memo to select it. Ctrl+click (Cmd+click on Mac) adds or removes a memo. Esc clears the selection"></span>
+  <input id="quickSaid" type="text" autocomplete="off" aria-label="What to tell the AI about the selected memos" placeholder="Tell the AI about the selected memos">
+  <button type="button" class="btn primary" id="quickSend" title="Send the selected memos and your words to the AI">Send</button>
+</div>
+<div id="toast" role="status" hidden></div>
+<script>
+// 작업 과정 기록의 화면(docs/ko/plugins/aiakiv-process-log.md 3.4절). 호스트 연결로만 코어와 이야기한다. 글은 모두 textContent 로 넣는다.
+// 사람이 메모를 쓰고 고치고 옮기고 지우는 것도 모두 조작으로 바뀌어 AI 와 같은 경로로 저장된다.
+// 이 화면은 어느 메모를 AiAkiv 에 남겼는지 모른다. 그것은 외부 연결의 기록이다.
+'use strict';
+const stage = document.getElementById('stage');
+const errorEl = document.getElementById('error');
+const toastEl = document.getElementById('toast');
+const quickEl = document.getElementById('quickTalk');
+const quickSaidEl = document.getElementById('quickSaid');
+const quickCountEl = document.getElementById('quickCount');
+const quickSendEl = document.getElementById('quickSend');
+const extEl = document.getElementById('ext');
+// 화면이 고른 메모를 보낼 때의 모양. 논리의 SELECTION_FORMAT 과 같다
+const SELECTION_FORMAT = 'aic.process-log/selection-1';
+
+// ---- 화면 글의 언어(plugin-guide 3.7절과 4.4절, rawdev 2026-11-25) ----
+// 영어 글이 원문이다. 호스트가 capabilities().language 로 "ko" 를 주면 이 사전에서 한국어를 찾아 보인다. 다른 값이거나 없으면 영어다.
+// 화면 글만 바꾼다. 논리가 낸 글(요약, 거절 문장)과 호스트가 준 오류 글은 받은 그대로 보인다. t() 에는 글자 그대로의 영어 원문만 준다(src/lang.test.ts 가 사전과 맞춰 본다).
+const KO = {
+  'Click a memo to select it. Ctrl+click (Cmd+click on Mac) adds or removes a memo. Esc clears the selection': '메모를 누르면 고릅니다. Ctrl+클릭(맥은 Cmd+클릭)으로 메모를 더하거나 뺍니다. Esc 를 누르면 고른 것을 풉니다',
+  'What to tell the AI about the selected memos': '고른 메모에 대해 AI 에게 할 말',
+  'Tell the AI about the selected memos': '고른 메모에 대해 AI 에게 말하기',
+  'Tell the AI about this memo': '이 메모에 대해 AI 에게 말하기',
+  'Tell the AI about these {n} memos': '이 메모 {n}개에 대해 AI 에게 말하기',
+  'Send the selected memos and your words to the AI': '고른 메모와 적은 말을 AI 에게 보냅니다',
+  'Send': '보내기',
+  '1 memo': '메모 1개',
+  '{n} memos': '메모 {n}개',
+  'Could not send the selection': '고른 것을 보내지 못했습니다',
+  'Sent 1 memo to the AI (selection {id})': '메모 1개를 AI 에게 보냈습니다(선택 {id})',
+  'Sent {n} memos to the AI (selection {id})': '메모 {n}개를 AI 에게 보냈습니다(선택 {id})',
+  'Withdrawn changes: {list}': '철회한 변경: {list}',
+  'Remove memo': '메모 지우기',
+  'Remove?': '지울까요?',
+  'New': '새로 생김',
+  'Edited': '고침',
+  'Moved': '옮김',
+  'Removed': '지움',
+  'Another participant changed this memo, and the change is not final yet. When you do your next operation, everything you see now becomes final.': '다른 참여자가 바꾸었고 아직 확정되지 않은 메모입니다. 다음 조작을 하면 지금 보이는 데까지 확정됩니다.',
+  'The same memo was changed in two different ways': '같은 메모를 다르게 바꿨습니다',
+  'What it points to was removed': '가리키는 것이 지워졌습니다',
+  ' (resolves {n} together)': ' ({n}건을 함께 풉니다)',
+  'Mine': '내 것',
+  "{name}'s": '{name} 것',
+  'Theirs': '상대 것',
+  'the other participant': '상대',
+  'If you pick yours, this whole change by {name} is canceled: {summary}': '내 것을 고르면 {name} 의 이 변경이 통째로 취소됩니다: {summary}',
+  'If you pick theirs, this whole change of yours is canceled: {summary}': '상대 것을 고르면 내 이 변경이 통째로 취소됩니다: {summary}',
+  'Keep mine': '내 것으로',
+  "Keep {name}'s": '{name} 것으로',
+  'Keep theirs': '상대 것으로',
+  'Title': '제목',
+  'The decision in one line': '정한 것을 한 줄로',
+  'Decision': '정한 것',
+  'What was decided or done': '정한 것이나 한 일',
+  'Reason (optional)': '까닭(없어도 됩니다)',
+  'Why it was decided this way': '그렇게 정한 까닭',
+  'Code or commands (optional)': '코드나 명령(없어도 됩니다)',
+  'Code or commands to keep with it. Do not write secrets such as keys, tokens or passwords': '함께 남길 코드나 명령. 키, 토큰, 비밀번호 같은 비밀값은 적지 않습니다',
+  'To save, press Enter in the title field, or Ctrl+Enter (Cmd+Enter on Mac) in the other fields': '제목 칸은 Enter, 여러 줄 칸은 Ctrl+Enter(맥은 Cmd+Enter)로 저장합니다',
+  'Cancel': '취소',
+  'You can also press Esc to cancel': 'Esc 로도 취소합니다',
+  'Save': '저장',
+  'Add': '더하기',
+  'Write a title and a decision': '제목과 정한 것을 적어 주세요',
+  'Title cannot be empty': '제목은 비울 수 없습니다',
+  'Decision cannot be empty': '정한 것은 비울 수 없습니다',
+  'You and another participant changed the same memo in different ways. Pick one below': '같은 메모를 나와 다른 참여자가 다르게 바꿨습니다. 아래에서 하나를 고릅니다',
+  'Conflict': '부딪힘',
+  'Click to see the memo before the change. {note}': '누르면 바뀌기 전을 봅니다. {note}',
+  'Code, 1 line': '코드 1줄',
+  'Code, {n} lines': '코드 {n}줄',
+  'Fold code': '코드 접기',
+  'Show all {n} lines of code': '코드 {n}줄 모두 보기',
+  'Memo id {id}': '메모 id {id}',
+  'Move up': '위로',
+  'Move down': '아래로',
+  'Edit memo': '메모 고치기',
+  'Before: ': '바뀌기 전: ',
+  'Reason': '까닭',
+  'Process memos': '과정 메모',
+  'Process memos ({n})': '과정 메모 {n}개',
+  '+ Memo': '+ 메모',
+  'Write a decision as a memo': '정한 것을 메모로 적습니다',
+  'No process memos yet. Tell the AI what you decide to keep while working, or write it with [+ Memo].': '아직 과정 메모가 없습니다. 일하다 남기기로 정한 것을 AI 에게 말하거나 [+ 메모] 로 적습니다.',
+  'New memo': '새 메모',
+  'This is not the screen being edited, so you can only read it. To edit, switch to this screen from the row at the top.': '지금 편집하는 화면이 아니라 읽기만 합니다. 고치려면 위쪽 줄에서 이 화면으로 옮깁니다.',
+  'Removed by the AI': 'AI 가 지운 것',
+  'Memos the AI removed': 'AI 가 지운 메모',
+  'Conflicts': '부딪힌 것',
+  'Notices': '알림',
+  'Connect AiAkiv': 'AiAkiv 연결',
+  'Make the AiAkiv connection on this computer, log in, and add it to this work. AIC shows you the address and asks first': '이 컴퓨터에 AiAkiv 연결을 만들고 로그인한 뒤 이 작업에 더합니다. AIC 가 주소를 보여 주고 먼저 묻습니다',
+  'Not connected': '연결 안 됨',
+  'Login needed': '로그인이 필요합니다',
+  'Log in': '로그인',
+  'Open the AiAkiv login': 'AiAkiv 로그인 창을 엽니다',
+  'Main project': 'Main 프로젝트',
+  'Write-ups are saved to this AiAkiv project': '기록 글은 이 AiAkiv 프로젝트에 저장됩니다',
+  'Connected': '연결됨',
+  'Change': '바꾸기',
+  'Choose the AiAkiv project where write-ups are saved. Only you can choose it': '기록 글을 저장할 AiAkiv 프로젝트를 고릅니다. 사람만 고를 수 있습니다',
+  'Could not connect AiAkiv': 'AiAkiv 에 연결하지 못했습니다',
+  'To save write-ups to AiAkiv, this AIC needs an AiAkiv connection. The manual tells you how.': 'AiAkiv 에 기록 글을 저장하려면 이 AIC 에 AiAkiv 연결이 있어야 합니다. 방법은 설명서에 있습니다.',
+  'Connect AiAkiv and choose the project on the main Process Log screen.': 'AiAkiv 연결과 프로젝트 고르기는 Process Log 의 주 화면에서 합니다.',
+  'Log out': '로그아웃',
+  'Log out of AiAkiv in the storage this work is in. The connection and the chosen project stay': '이 작업이 있는 저장소에서 AiAkiv 로그아웃합니다. 연결과 고른 프로젝트는 그대로 둡니다',
+  'Logged out': '로그아웃됨',
+  'Saved to AiAkiv': 'AiAkiv 저장됨',
+  'Not sent to AiAkiv': 'AiAkiv 안 보냄',
+  'Edited after saving': '저장 뒤 고침',
+  'Saved to {to} ({rep}{at}). The AI marks this after a send succeeds. The AiAkiv screen of this work has the record': '{to} 에 저장됨({rep}{at}). AI 가 보내기에 성공한 뒤 적는 표시입니다. 기록은 이 작업의 AiAkiv 화면에 있습니다',
+  'Edited after it was saved to {to} ({rep}{at}). Saving it again adds a new record': '{to} 에 저장한 뒤 고쳤습니다({rep}{at}). 다시 저장하면 새 기록이 더해집니다',
+  'This memo is only in this AIC work. Ask the AI to save it to AiAkiv': '이 메모는 이 AIC 작업에만 있습니다. AiAkiv 에 남기려면 AI 에게 말하세요',
+  '{n} saved': '저장 {n}',
+  '{n} not sent': '안 보냄 {n}',
+  '{n} edited after saving': '저장 뒤 고침 {n}',
+  'Memos in AiAkiv, from the marks the AI puts after each save': 'AI 가 저장할 때마다 적는 표시로 센 AiAkiv 의 메모',
+  'Save unsent memos to AiAkiv': '안 보낸 메모 AiAkiv 에 남기기',
+  'Sends the memos not saved yet, and those edited after saving, to the AI with a request to save them to AiAkiv. The AI asks you before it saves': '아직 저장하지 않은 메모와 저장 뒤 고친 메모를 AI 에게 보내 AiAkiv 에 남겨 달라고 합니다. AI 는 저장하기 전에 묻습니다',
+  'Save these memos to AiAkiv.': '이 메모들을 AiAkiv 에 남겨 줘.',
+  'Asked the AI to save {n} memos to AiAkiv': 'AI 에게 메모 {n}개를 AiAkiv 에 남겨 달라고 보냈습니다',
+  'Asked the AI to save 1 memo to AiAkiv': 'AI 에게 메모 1개를 AiAkiv 에 남겨 달라고 보냈습니다',
+};
+let ko = false;
+/** 영어 원문을 지금 언어로 바꾸고 {name} 에 값을 넣는다 */
+function t(text, vals) {
+  let s = ko && Object.prototype.hasOwnProperty.call(KO, text) ? KO[text] : text;
+  if (vals) s = s.replace(/\{(\w+)\}/g, (m, k) => (Object.prototype.hasOwnProperty.call(vals, k) ? String(vals[k]) : m));
+  return s;
+}
+/** 언어를 정하고 index.html 에 고정으로 적힌 글을 바꾼다. 사람이 언어를 바꾸면 호스트가 화면을 다시 열므로 처음 한 번만 부른다 */
+function applyLanguage(language) {
+  ko = language === 'ko';
+  document.documentElement.lang = ko ? 'ko' : 'en';
+  quickCountEl.title = t('Click a memo to select it. Ctrl+click (Cmd+click on Mac) adds or removes a memo. Esc clears the selection');
+  quickSaidEl.setAttribute('aria-label', t('What to tell the AI about the selected memos'));
+  quickSaidEl.setAttribute('placeholder', t('Tell the AI about the selected memos'));
+  quickSendEl.title = t('Send the selected memos and your words to the AI');
+  quickSendEl.textContent = t('Send');
+}
+
+// 칸마다 글자(코드 포인트) 한도. 논리의 LIMITS 와 같다. 넘으면 저장할 때 논리가 고치는 방법을 적어 거절한다
+const LIMITS = { title: 200, decided: 4000, why: 4000, code: 20000 };
+// 코드가 이보다 길면 앞부분만 보이고 펼친다
+const CODE_LINES = 6;
+
+let nextId = 1;
+const waiting = new Map();
+let concept = null;
+let canEdit = true;           // 읽기만 하는 보조 보기면 거짓(032 10.2절)
+let caps = {};                // capabilities(). conceptSelection 이 있으면 고른 메모를 보내고, conceptPick 이 있으면 고르기만 한 것도 알린다
+let pickOn = false;           // 지금 메모를 고를 수 있는지. 편집 화면이고 호스트가 선택을 받을 때만
+let picked = [];              // 고른 메모 id. 고른 차례대로. 화면 상태라 저장하지 않는다
+let editor = null;            // 지금 쓰는 칸 하나. { key, values, build, base }
+let composing = false;
+let committing = false;
+let renderWanted = false;
+// 그린 기준 알림(032 10.3절). 호스트가 읽기 응답에 붙인 표를, 그 응답을 다 그린 뒤 그대로 돌려보낸다.
+let drawPending = false;
+let focused = new Set();
+const armed = new Map();
+const openCode = new Set();   // 코드를 다 펼친 메모. 화면 상태라 저장하지 않는다
+const openBefore = new Set();
+
+function call(method, params) {
+  return new Promise((resolve, reject) => {
+    const id = nextId++;
+    waiting.set(id, { resolve, reject });
+    parent.postMessage({ aic: 1, id, method, params }, '*');
+  });
+}
+
+window.addEventListener('message', (e) => {
+  if (e.source !== parent) return;
+  const d = e.data;
+  if (typeof d !== 'object' || d === null || d.aic !== 1) return;
+  if (d.event === 'change') {
+    refresh(typeof d.rev === 'string' ? d.rev : null);
+    return;
+  }
+  // 로그인이 끝나거나 필요해졌을 때, 설명을 읽었을 때, 사람이 프로젝트를 바꿨을 때 온다(032 44.4절)
+  if (d.event === 'external') {
+    readExternal();
+    return;
+  }
+  // 사람이 결과물 글에서 구간을 누르면 그 구간의 메모를 눈에 띄게 한다
+  if (d.event === 'focus') {
+    focused = new Set(Array.isArray(d.targets) ? d.targets.filter((x) => typeof x === 'string') : []);
+    render();
+    const first = [...focused][0];
+    if (first) stage.querySelector(`[data-log="${CSS.escape(first)}"]`)?.scrollIntoView({ block: 'nearest' });
+    return;
+  }
+  const w = waiting.get(d.id);
+  if (!w) return;
+  waiting.delete(d.id);
+  if (d.error) w.reject(new Error(d.error));
+  else w.resolve(d.result);
+});
+
+// 읽는 중에 온 change 는 모아 두었다가 읽기가 끝난 뒤 한 번만 다시 읽는다(plugin-guide 4.3절)
+let inflight = null;
+let queued = null;
+let queuedRevs = null;
+const seq = (rev) => Number(String(rev).slice(1));
+function refresh(rev = null) {
+  if (inflight) {
+    (queuedRevs ??= []).push(rev);
+    queued ??= inflight.then(() => {
+      queued = null;
+      const revs = queuedRevs ?? [];
+      queuedRevs = null;
+      if (revs.length > 0 && concept && revs.every((r) => r !== null && seq(r) <= seq(concept.base))) return undefined;
+      return refresh();
+    });
+    return queued;
+  }
+  inflight = (async () => {
+    try {
+      const c = await call('readConcept');
+      errorEl.hidden = true;
+      concept = c;
+      drawPending = typeof c.renderToken === 'string';
+      render();
+    } catch (err) {
+      errorEl.textContent = err.message;
+      errorEl.hidden = false;
+    }
+  })().finally(() => {
+    inflight = null;
+  });
+  return inflight;
+}
+
+let toastTimer = null;
+function toast(text, bad = false) {
+  toastEl.textContent = text;
+  toastEl.classList.toggle('bad', bad);
+  toastEl.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toastEl.hidden = true; }, bad ? 7000 : 3500);
+}
+
+let lastOwn = null;
+async function send(steps, opts = {}) {
+  let base = opts.base ?? concept.base;
+  if (lastOwn && seq(lastOwn) > seq(base)) base = lastOwn;
+  const req = { base, steps, ...(opts.resolves ? { resolves: opts.resolves } : {}), ...(opts.take ? { take: opts.take } : {}) };
+  let res;
+  try {
+    res = await call('applyOperation', req);
+  } catch (err) {
+    toast(err.message, true);
+    return null;
+  }
+  if (!res.ok) {
+    toast(res.summary ?? res.error, true);
+    await refresh();
+    return null;
+  }
+  lastOwn = res.revision;
+  if (res.withdrawn?.length) toast(t('Withdrawn changes: {list}', { list: res.withdrawn.join(', ') }));
+  await refresh(res.revision);
+  return res;
+}
+
+function el(tag, props, ...children) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props ?? {})) {
+    if (k === 'class') n.className = v;
+    else if (k === 'on') for (const [ev, fn] of Object.entries(v)) n.addEventListener(ev, fn);
+    else if (k === 'value') n.value = v;
+    else if (v !== false && v !== null && v !== undefined) n.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of children.flat(Infinity)) {
+    if (c === null || c === undefined || c === false) continue;
+    n.append(c instanceof Node ? c : String(c));
+  }
+  return n;
+}
+const btn = (label, onClick, cls = 'btn', extra = {}) => el('button', { type: 'button', class: cls, on: { click: onClick }, ...extra }, label);
+
+function deleteButton(key, onConfirm) {
+  const on = armed.get(key);
+  return el('button', {
+    type: 'button', class: `icon${on ? ' armed' : ''}`, 'aria-label': t('Remove memo'), title: t('Remove memo'),
+    on: { click: () => {
+      if (armed.get(key)) { armed.delete(key); onConfirm(); return; }
+      armed.set(key, true);
+      setTimeout(() => { if (armed.delete(key)) render(); }, 3000);
+      render();
+    } },
+  }, on ? t('Remove?') : '×');
+}
+
+const actionLabel = (a) => ({ add: t('New'), update: t('Edited'), move: t('Moved'), remove: t('Removed') })[a];
+// 표시에 마우스를 올리면 보이는 글. 늘 보이던 설명 줄을 옮겼다
+const pendingNote = () => t('Another participant changed this memo, and the change is not final yet. When you do your next operation, everything you see now becomes final.');
+const chars = (s) => [...String(s ?? '')].length;
+
+function describeContent(content) {
+  if (content === null || content === undefined) return t('Removed');
+  if (typeof content === 'object' && typeof content.title === 'string') {
+    const one = String(content.decided ?? '').replace(/\s+/g, ' ').trim();
+    return `${content.title}: ${chars(one) > 80 ? `${[...one].slice(0, 80).join('')}...` : one}`;
+  }
+  return JSON.stringify(content);
+}
+
+/** 다른 참여자의 아직 확정되지 않은 변경 표시. 트리 화면과 같다 */
+function computeMarks() {
+  const marks = new Map();
+  const removed = [];
+  const c = concept;
+  const latest = c.othersPending.length ? c.othersPending[c.othersPending.length - 1].revision : null;
+  for (const p of c.othersPending) {
+    for (const ch of p.changes) {
+      const prev = marks.get(ch.record);
+      marks.set(ch.record, {
+        action: prev && prev.action === 'add' && ch.after !== null ? 'add' : ch.action,
+        before: prev ? prev.before : ch.before,
+        type: ch.type, owner: ch.owner, revision: p.revision, recent: p.revision === latest,
+      });
+    }
+  }
+  const held = new Set(c.conflicts.map((x) => x.record));
+  for (const id of held) marks.delete(id);
+  for (const [id, mk] of marks) {
+    if (mk.action === 'remove' && mk.before !== null) removed.push({ id, ...mk });
+    if (mk.action === 'remove') marks.delete(id);
+  }
+  return { marks, removed, held };
+}
+
+function conflictCard(c) {
+  const me = concept.me;
+  const group = [c, ...concept.conflicts.filter((x) => x !== c && x.sides.some((s) => c.sides.some((y) => y.revision === s.revision)))];
+  const ids = group.map((x) => x.id);
+  const mine = c.sides.find((s) => s.participant === me);
+  const theirs = c.sides.find((s) => s.participant !== me);
+  const summaryOf = (rev) => [...concept.othersPending, ...concept.myPending].find((p) => p.revision === rev)?.summary;
+  const theirSummary = theirs ? summaryOf(theirs.revision) : null;
+  const mySummary = mine ? summaryOf(mine.revision) : null;
+  return el('div', { class: 'conflict', 'data-conflict': c.id },
+    el('h3', {}, c.reason === 'same_record' ? t('The same memo was changed in two different ways') : t('What it points to was removed'), group.length > 1 ? t(' (resolves {n} together)', { n: group.length }) : ''),
+    el('div', { class: 'sides' }, [mine, theirs].filter(Boolean).map((s) =>
+      el('div', { class: 'side' }, el('b', {}, s === mine ? t('Mine') : s.name ? t("{name}'s", { name: s.name }) : t('Theirs')), describeContent(s.content)))),
+    theirSummary ? el('p', { class: 'warn' }, t('If you pick yours, this whole change by {name} is canceled: {summary}', { name: theirs.name ?? t('the other participant'), summary: theirSummary })) : null,
+    mySummary ? el('p', { class: 'warn' }, t('If you pick theirs, this whole change of yours is canceled: {summary}', { summary: mySummary })) : null,
+    el('div', { class: 'actions' },
+      btn(t('Keep mine'), () => send([], { resolves: ids, take: 'mine' }), 'btn primary'),
+      theirs ? btn(theirs.name ? t("Keep {name}'s", { name: theirs.name }) : t('Keep theirs'), () => send([], { resolves: ids, take: 'theirs' })) : null),
+  );
+}
+
+// 쓰는 칸. 칸마다 data-field 를 달아 다시 그려도 글과 커서를 잃지 않는다.
+// ---- 메모 고르기와 보내기 ----
+
+/** 메모를 누르면 그 메모 하나를 고르고, 다시 누르면 푼다. Ctrl(맥은 Cmd)이나 Shift 를 누른 채면 더하거나 뺀다. */
+function pickCard(ev, id) {
+  if (!pickOn || editor) return;
+  if (ev.target?.closest?.('button, input, textarea, a, label')) return;
+  const s = window.getSelection?.();
+  if (s && !s.isCollapsed && String(s) !== '') return; // 글을 끌어 고르는 중이면 메모를 고르지 않는다
+  if (ev.ctrlKey || ev.metaKey || ev.shiftKey) picked = picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id];
+  else picked = picked.length === 1 && picked[0] === id ? [] : [id];
+  render();
+}
+function clearPicked() {
+  if (!picked.length) return;
+  picked = [];
+  render();
+}
+function selectionPayload() {
+  const logs = (concept.withOthers ?? concept.body)?.logs ?? [];
+  const labels = {};
+  for (const x of logs) if (picked.includes(x.id)) labels[x.id] = x.title;
+  return { format: SELECTION_FORMAT, rev: concept.base, logs: [...picked], labels };
+}
+const memoCount = (n) => (n === 1 ? t('1 memo') : t('{n} memos', { n }));
+/** 고른 메모와 적은 말을 AI 에게 보낸다(shareSelection). 보낸 선택이 고르기만 한 것을 대신하므로 setPick 은 따로 지우지 않는다 */
+async function shareSelection() {
+  if (!pickOn || !picked.length || !concept) return;
+  const p = selectionPayload();
+  const said = quickSaidEl.value.trim();
+  try {
+    const res = await call('shareSelection', { base: p.rev, role: 'change', said, payload: p, records: [...p.logs] });
+    if (!res?.ok) { toast(res?.summary ?? res?.error ?? t('Could not send the selection'), true); return; }
+    if (quickSaidEl.value.trim() === said) quickSaidEl.value = '';
+    toast(p.logs.length === 1 ? t('Sent 1 memo to the AI (selection {id})', { id: res.selection }) : t('Sent {n} memos to the AI (selection {id})', { n: p.logs.length, id: res.selection }));
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+// 고르기만 하고 보내지 않은 것도 AI 가 read_selection 으로 읽게 호스트에 알린다. 고른 것이나 기준이 바뀔 때만 보내고 답은 기다리지 않는다
+let pickKey = '';
+function syncPick() {
+  if (!caps.conceptPick || !pickOn) return;
+  const p = picked.length ? selectionPayload() : null;
+  const key = p ? JSON.stringify(p) : '';
+  if (key === pickKey) return;
+  pickKey = key;
+  call('setPick', p ? { base: p.rev, payload: p, records: [...p.logs] } : null).catch(() => {});
+}
+quickSaidEl.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); shareSelection(); }
+  else if (ev.key === 'Escape') quickSaidEl.blur?.();
+});
+quickSendEl.addEventListener('click', shareSelection);
+document.addEventListener('keydown', (ev) => {
+  const tag = ev.target?.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+  if (ev.key === 'Escape') clearPicked();
+});
+
+function startEdit(e) {
+  armed.clear();
+  editor = { base: concept.base, values: {}, ...e };
+  render();
+}
+function closeEditor() {
+  editor = null;
+  render();
+}
+async function saveEditor() {
+  const e = editor;
+  if (!e || committing) return;
+  const steps = e.build(e.values);
+  if (steps === null) return; // build 가 까닭을 알렸다
+  if (!steps.length) { closeEditor(); return; }
+  committing = true;
+  const res = await send(steps, { base: e.base });
+  committing = false;
+  if (editor === e) {
+    // 거절되면 쓰던 글을 그대로 두고 다음에는 지금 기준으로 보낸다
+    if (res) editor = null;
+    else e.base = concept.base;
+  }
+  render();
+}
+
+/** 글 칸 하나와 글자 수. 한 줄 칸은 Enter 로, 여러 줄 칸은 Ctrl+Enter(맥은 Cmd+Enter)로 저장한다(트리 화면과 같다). */
+function field(name, opts = {}) {
+  const e = editor;
+  const limit = LIMITS[name];
+  const count = el('span', { class: `count${chars(e.values[name]) > limit ? ' over' : ''}`, 'data-count': name }, `${chars(e.values[name])}/${limit}`);
+  const box = el(opts.rows ? 'textarea' : 'input', {
+    ...(opts.rows ? { rows: opts.rows } : { type: 'text' }),
+    class: name === 'code' ? 'mono' : null, spellcheck: name === 'code' ? 'false' : null,
+    placeholder: opts.placeholder ?? '', 'aria-label': opts.label, 'data-field': name, value: e.values[name] ?? '',
+    on: {
+      input: (ev) => {
+        e.values[name] = ev.target.value;
+        const n = chars(ev.target.value);
+        count.textContent = `${n}/${limit}`;
+        count.className = `count${n > limit ? ' over' : ''}`;
+      },
+      compositionstart: () => { composing = true; },
+      compositionend: (ev) => { composing = false; e.values[name] = ev.target.value; if (renderWanted) render(); },
+      keydown: (ev) => {
+        if (ev.isComposing) return;
+        if (ev.key === 'Escape') { ev.preventDefault(); closeEditor(); return; }
+        const save = opts.rows ? ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey) : ev.key === 'Enter';
+        if (save) { ev.preventDefault(); e.values[name] = ev.target.value; saveEditor(); }
+      },
+    },
+  });
+  return el('label', {}, el('span', {}, el('span', {}, opts.label), count), box);
+}
+
+function logForm(saveLabel) {
+  return el('div', { class: 'form' },
+    field('title', { label: t('Title'), placeholder: t('The decision in one line') }),
+    field('decided', { label: t('Decision'), rows: 4, placeholder: t('What was decided or done') }),
+    field('why', { label: t('Reason (optional)'), rows: 3, placeholder: t('Why it was decided this way') }),
+    field('code', { label: t('Code or commands (optional)'), rows: 5, placeholder: t('Code or commands to keep with it. Do not write secrets such as keys, tokens or passwords') }),
+    el('div', { class: 'actions' },
+      btn(saveLabel, saveEditor, 'btn primary', { title: t('To save, press Enter in the title field, or Ctrl+Enter (Cmd+Enter on Mac) in the other fields') }),
+      btn(t('Cancel'), closeEditor, 'btn', { title: t('You can also press Esc to cancel') })));
+}
+
+/** 새 메모. 빈 까닭과 코드는 보내지 않는다 */
+function startNew() {
+  startEdit({ key: 'new', values: { title: '', decided: '', why: '', code: '' }, build: (v) => {
+    const title = (v.title ?? '').trim();
+    const decided = (v.decided ?? '').trim();
+    if (!title || !decided) { toast(t('Write a title and a decision'), true); return null; }
+    const input = { title, decided };
+    if ((v.why ?? '').trim()) input.why = v.why;
+    if ((v.code ?? '').trim()) input.code = v.code;
+    return [{ op: 'log.add', input }];
+  } });
+}
+
+/** 메모 고치기. 바뀐 칸만 보내고, 비운 까닭과 코드는 null 로 지운다. 바뀐 것이 없으면 보내지 않는다 */
+function startUpdate(item) {
+  const before = { title: item.title, decided: item.decided, why: item.why ?? '', code: item.code ?? '' };
+  startEdit({ key: `edit-${item.id}`, values: { ...before }, build: (v) => {
+    const input = { log: item.id };
+    for (const f of ['title', 'decided', 'why', 'code']) {
+      const now = v[f] ?? '';
+      if (now === before[f]) continue;
+      if (now.trim() === '') {
+        if (f === 'title' || f === 'decided') { toast(f === 'title' ? t('Title cannot be empty') : t('Decision cannot be empty'), true); return null; }
+        if (before[f] !== '') input[f] = null;
+        continue;
+      }
+      input[f] = now;
+    }
+    return Object.keys(input).length > 1 ? [{ op: 'log.update', input }] : [];
+  } });
+}
+
+/**
+ * 메모의 AiAkiv 표시(0.1.9). 표시는 AI 가 보내기에 성공한 뒤 log.markSent 로 적은 것이다. 이 화면과 코어는 보낸 것을 따로 모른다.
+ * "안 보냄" 은 이 작업에 AiAkiv 연결 화면이 있을 때만 보인다. AiAkiv 를 쓰지 않는 사람에게는 모든 메모에 붙는 잡음이라서다.
+ */
+function sentBadge(item) {
+  const m = item.sent;
+  const at = m?.at ? `, ${m.at}` : '';
+  if (m && !m.changed) return el('span', { class: 'sent saved', title: t('Saved to {to} ({rep}{at}). The AI marks this after a send succeeds. The AiAkiv screen of this work has the record', { to: m.to, rep: m.representation, at }) }, t('Saved to AiAkiv'));
+  if (m) return el('span', { class: 'sent edited', title: t('Edited after it was saved to {to} ({rep}{at}). Saving it again adds a new record', { to: m.to, rep: m.representation, at }) }, t('Edited after saving'));
+  if (!extState?.ok || !extState.instance) return null;
+  return el('span', { class: 'sent', title: t('This memo is only in this AIC work. Ask the AI to save it to AiAkiv') }, t('Not sent to AiAkiv'));
+}
+/** 지금 메모들의 보낸 상태 수. 안 보낸 것과 저장 뒤 고친 것의 id 도 목록 차례로 준다 */
+function sentCounts() {
+  const logs = concept ? ((concept.withOthers ?? concept.body)?.logs ?? []) : [];
+  const out = { saved: 0, edited: 0, unsent: 0, todo: [], labels: {} };
+  for (const x of logs) {
+    if (x.sent && !x.sent.changed) { out.saved += 1; continue; }
+    if (x.sent) out.edited += 1; else out.unsent += 1;
+    out.todo.push(x.id);
+    out.labels[x.id] = x.title;
+  }
+  return out;
+}
+let saveAsking = false;
+/** [안 보낸 메모 AiAkiv 에 남기기]. 고른 메모 보내기와 같은 shareSelection 으로 AI 에게 부탁만 한다. 보내기와 비용 확인은 AI 가 한다 */
+async function askSaveUnsent() {
+  const n = sentCounts();
+  if (saveAsking || !n.todo.length || !concept) return;
+  saveAsking = true;
+  renderExt();
+  const payload = { format: SELECTION_FORMAT, rev: concept.base, logs: n.todo, labels: n.labels };
+  try {
+    const res = await call('shareSelection', { base: payload.rev, role: 'change', said: t('Save these memos to AiAkiv.'), payload, records: [...n.todo] });
+    if (!res?.ok) toast(res?.summary ?? res?.error ?? t('Could not send the selection'), true);
+    else toast(n.todo.length === 1 ? t('Asked the AI to save 1 memo to AiAkiv') : t('Asked the AI to save {n} memos to AiAkiv', { n: n.todo.length }));
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    saveAsking = false;
+    renderExt();
+  }
+}
+
+function render() {
+  if (!concept) return;
+  if (composing || committing) { renderWanted = true; return; }
+  renderWanted = false;
+  const active = document.activeElement;
+  const fieldName = active?.dataset?.field;
+  const sel = fieldName && 'selectionStart' in active ? [active.selectionStart, active.selectionEnd] : null;
+
+  const c = concept;
+  const logs = (c.withOthers ?? c.body)?.logs ?? [];
+  const { marks, removed, held } = computeMarks();
+  // 편집 인스턴스가 아니거나 읽기만 하는 보조 보기(capabilities().edit 가 거짓)면 고치는 도구를 숨긴다
+  const readOnly = !canEdit || Boolean(c.editing && c.instance && c.editing.id !== c.instance);
+  if (readOnly && editor) editor = null;
+  // 보조 보기나 편집 화면이 아닌 화면, 선택을 받지 않는 호스트에서는 고르지 않는다. 지워진 메모는 고른 것에서 뺀다
+  pickOn = Boolean(caps.conceptSelection) && !readOnly;
+  const present = new Set(logs.map((x) => x.id));
+  picked = pickOn ? picked.filter((id) => present.has(id)) : [];
+  const conflictsOn = (id) => c.conflicts.filter((x) => x.record === id);
+  const tag = (id) => {
+    if (held.has(id)) return el('span', { class: 'tag remove', title: t('You and another participant changed the same memo in different ways. Pick one below') }, t('Conflict'));
+    const mk = marks.get(id);
+    if (!mk) return null;
+    if (mk.action !== 'update' || !mk.before) return el('span', { class: `tag ${mk.action}`, title: pendingNote() }, actionLabel(mk.action));
+    return el('button', { type: 'button', class: 'tag update', 'aria-expanded': openBefore.has(id) ? 'true' : 'false', title: t('Click to see the memo before the change. {note}', { note: pendingNote() }), on: { click: () => {
+      if (openBefore.has(id)) openBefore.delete(id); else openBefore.add(id);
+      render();
+    } } }, actionLabel('update'));
+  };
+
+  const codeView = (item) => {
+    const lines = item.code.split('\n');
+    const long = lines.length > CODE_LINES;
+    const open = !long || openCode.has(item.id);
+    return el('div', { class: 'field' },
+      el('span', { class: 'label' }, lines.length === 1 ? t('Code, 1 line') : t('Code, {n} lines', { n: lines.length })),
+      el('pre', { class: 'code' }, open ? item.code : `${lines.slice(0, CODE_LINES).join('\n')}\n...`),
+      long ? btn(open ? t('Fold code') : t('Show all {n} lines of code', { n: lines.length }), () => {
+        if (openCode.has(item.id)) openCode.delete(item.id); else openCode.add(item.id);
+        render();
+      }, 'icon') : null);
+  };
+
+  const card = (item, i) => {
+    const mk = marks.get(item.id);
+    const editing = editor?.key === `edit-${item.id}`;
+    return el('li', {
+      class: `card${focused.has(item.id) ? ' focus' : ''}${picked.includes(item.id) ? ' picked' : ''}${mk ? ` m-${mk.action}` : ''}`, 'data-log': item.id, 'data-target': item.id,
+      'aria-selected': pickOn ? (picked.includes(item.id) ? 'true' : 'false') : null,
+      on: { click: (ev) => pickCard(ev, item.id) },
+    },
+      el('div', { class: 'card-head' },
+        el('span', { class: 'num', title: t('Memo id {id}', { id: item.id }) }, `${i + 1}.`),
+        el('span', { class: 'title' }, item.title),
+        sentBadge(item),
+        tag(item.id),
+        readOnly || editing ? null : el('span', { class: 'tools' },
+          i > 0 ? btn('↑', () => send([{ op: 'log.move', input: { log: item.id, after: i > 1 ? logs[i - 2].id : null } }]), 'icon', { 'aria-label': t('Move up'), title: t('Move up') }) : null,
+          i < logs.length - 1 ? btn('↓', () => send([{ op: 'log.move', input: { log: item.id, after: logs[i + 1].id } }]), 'icon', { 'aria-label': t('Move down'), title: t('Move down') }) : null,
+          btn('✎', () => startUpdate(item), 'icon', { 'aria-label': t('Edit memo'), title: t('Edit memo') }),
+          deleteButton(`del-${item.id}`, () => send([{ op: 'log.remove', input: { log: item.id } }])))),
+      mk && mk.action === 'update' && mk.before && openBefore.has(item.id) ? el('div', { class: 'before' }, t('Before: '), describeContent(mk.before)) : null,
+      editing
+        ? logForm(t('Save'))
+        : [
+            el('div', { class: 'field' }, el('div', { class: 'text' }, item.decided)),
+            item.why ? el('div', { class: 'field' }, el('span', { class: 'label' }, t('Reason')), el('div', { class: 'text' }, item.why)) : null,
+            item.code ? codeView(item) : null,
+          ],
+      conflictsOn(item.id).map(conflictCard),
+    );
+  };
+
+  const listSection = el('section', { 'aria-label': t('Process memos') },
+    el('div', { class: 'head' }, el('h2', {}, logs.length ? t('Process memos ({n})', { n: logs.length }) : t('Process memos')),
+      readOnly || editor?.key === 'new' ? null : btn(t('+ Memo'), startNew, 'btn primary', { title: t('Write a decision as a memo') })),
+    logs.length ? el('ol', {}, logs.map(card)) : el('p', { class: 'empty' }, t('No process memos yet. Tell the AI what you decide to keep while working, or write it with [+ Memo].')),
+    editor?.key === 'new' ? el('div', { class: 'new', 'data-new': '' }, el('h2', {}, t('New memo')), logForm(t('Add'))) : null);
+
+  const shown = new Set(logs.map((x) => x.id));
+  const restConflicts = c.conflicts.filter((x) => !shown.has(x.record));
+  const aiRemoved = removed.filter((x) => x.owner !== null);
+  // replaceChildren 은 null 을 "null" 글로 넣으므로 빈 칸을 걸러 낸다
+  stage.replaceChildren(...[
+    readOnly && canEdit ? el('div', { class: 'readonly' }, t('This is not the screen being edited, so you can only read it. To edit, switch to this screen from the row at the top.')) : null,
+    listSection,
+    aiRemoved.length
+      ? el('section', { 'aria-label': t('Removed by the AI') }, el('h2', {}, t('Memos the AI removed')),
+          el('ul', {}, aiRemoved.map((x) => el('li', { class: 'item' }, describeContent(x.before), el('span', { class: 'tag remove' }, actionLabel('remove'))))))
+      : null,
+    restConflicts.length ? el('section', { 'aria-label': t('Conflicts') }, el('h2', {}, t('Conflicts')), restConflicts.map(conflictCard)) : null,
+    c.notices.length ? el('section', { 'aria-label': t('Notices') }, el('h2', {}, t('Notices')), c.notices.map((x) => el('div', { class: 'item' }, x.message ?? x.kind))) : null,
+  ].filter(Boolean));
+
+  // 고른 메모가 있을 때만 위쪽에 말을 적어 보내는 칸이 뜬다. 칸이 메모를 가리지 않게 목록을 그만큼 내린다. 메모를 쓰거나 고치는 중에는 뜨지 않는다
+  stage.classList.toggle('pickable', pickOn && !editor);
+  const talk = pickOn && picked.length > 0 && !editor;
+  quickEl.hidden = !talk;
+  document.body?.classList.toggle('talking', talk);
+  if (talk) {
+    quickCountEl.textContent = memoCount(picked.length);
+    quickSaidEl.setAttribute('placeholder', picked.length === 1 ? t('Tell the AI about this memo') : t('Tell the AI about these {n} memos', { n: picked.length }));
+  }
+  syncPick();
+  renderExt();
+
+  const back = fieldName ? stage.querySelector(`[data-field="${CSS.escape(fieldName)}"]`) : stage.querySelector('[data-field]');
+  if (back && editor) {
+    back.focus({ preventScroll: true });
+    if (sel && 'setSelectionRange' in back) back.setSelectionRange(sel[0], sel[1]);
+  }
+  if (drawPending) {
+    drawPending = false;
+    parent.postMessage({ aic: 1, event: 'rendered', token: c.renderToken }, '*');
+  }
+}
+
+// ---- AiAkiv 연결 막대(032 44절, plugin-guide 4.4절, rawdev 2026-12-01) ----
+// 연결, 로그인, 프로젝트 고르기는 모두 호스트가 iframe 밖에 그린 창에서 사람이 한다. 이 화면은 사람의 클릭으로 부르기만 하고
+// 주소, 로그인 주소, 토큰을 보지 않는다. 프로젝트의 이름(chosenLabel)은 제조사의 글이라 글자로만 넣는다.
+const EXTERNAL = 'AiAkiv'; // manifest 의 requires.external[].name
+let extState = null;          // externalState 의 답. 아직 읽지 않았으면 null
+let extBusy = false;          // 연결이나 고르기를 부르고 답을 기다리는 중
+let extRead = 0;              // 늦게 온 옛 답을 버리기 위한 차례
+// 이 화면에서 로그아웃했다. 코어는 로그아웃 뒤 approval 을 "none" 으로 두고(다음 보내기에서 승인이 필요해진다) API 키 연결도 signedIn 이
+// false 라서, 상태만으로는 "로그아웃됨" 을 알 수 없다. 다시 로그인하거나 화면을 새로 열 때까지만 기억한다(032 46.5절)
+let extLoggedOut = false;
+
+async function readExternal() {
+  if (!caps.external?.connect) return;
+  const mine = ++extRead;
+  let s;
+  try {
+    s = await call('externalState', { name: EXTERNAL });
+  } catch (err) {
+    s = { ok: false, summary: err.message };
+  }
+  if (mine !== extRead) return;
+  extState = s;
+  // 메모의 "안 보냄" 표시는 이 작업에 AiAkiv 연결 화면이 있는지에 따르므로 목록도 다시 그린다
+  render();
+  renderExt();
+}
+
+/** 사람이 누른 버튼에서만 부른다. 취소는 알리지 않는다. 답과 상관없이 상태를 다시 읽는다 */
+async function extAct(method, params) {
+  if (extBusy) return;
+  extBusy = true;
+  renderExt();
+  try {
+    const r = await call(method, params);
+    if (r?.ok && method === 'disconnectExternal') extLoggedOut = true;
+    if (r?.ok && method === 'connectExternal') extLoggedOut = false;
+    if (!r?.ok && r?.reason !== 'cancelled') toast(r?.summary ?? r?.error ?? t('Could not connect AiAkiv'), true);
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    extBusy = false;
+    await readExternal();
+    renderExt();
+  }
+}
+
+function renderExt() {
+  const ext = caps.external;
+  if (!ext) {
+    // 이 기능이 없는 옛 호스트. 연결은 사람이 연결 정의 파일로 만든다
+    extEl.replaceChildren(el('span', { class: 'state' }, t('To save write-ups to AiAkiv, this AIC needs an AiAkiv connection. The manual tells you how.')));
+    extEl.hidden = false;
+    return;
+  }
+  if (!ext.connect) {
+    // 읽기만 하는 보기. 상태 읽기만 되고 연결과 고르기는 주 화면에서 한다
+    extEl.replaceChildren(el('span', { class: 'state' }, t('Connect AiAkiv and choose the project on the main Process Log screen.')));
+    extEl.hidden = false;
+    return;
+  }
+  const s = extState;
+  if (!s) { extEl.hidden = true; return; }
+  const name = el('span', { class: 'name' }, 'AiAkiv');
+  const button = (label, onClick, title, primary = false) => btn(label, onClick, primary ? 'btn primary' : 'btn', { title, disabled: extBusy });
+  const connect = (label, title, primary) => button(label, () => extAct('connectExternal', { name: EXTERNAL }), title, primary);
+  let parts;
+  if (!s.ok) {
+    parts = [name, el('span', { class: 'state' }, s.summary ?? s.error ?? '')];
+  } else if (!s.defined || !s.instance) {
+    parts = [name, el('span', { class: 'state' }, t('Not connected')), connect(t('Connect AiAkiv'), t('Make the AiAkiv connection on this computer, log in, and add it to this work. AIC shows you the address and asks first'), true)];
+  } else if (s.approval === 'needed') {
+    parts = [name, el('span', { class: 'state' }, t('Login needed')), connect(t('Log in'), t('Open the AiAkiv login'), true)];
+  } else if (extLoggedOut && s.signedIn !== true) {
+    parts = [name, el('span', { class: 'state' }, t('Logged out')), connect(t('Log in'), t('Open the AiAkiv login'), true)];
+  } else {
+    if (s.signedIn === true) extLoggedOut = false;
+    const project = (s.choices ?? []).find((c) => c?.field === 'project');
+    if (project) {
+      const label = project.chosen === null || project.chosen === undefined ? t('Main project') : String(project.chosenLabel ?? project.chosen);
+      parts = [name, el('span', { class: 'state', title: t('Write-ups are saved to this AiAkiv project') }, label),
+        button(t('Change'), () => extAct('chooseExternalOption', { name: EXTERNAL, field: 'project' }), t('Choose the AiAkiv project where write-ups are saved. Only you can choose it'))];
+    } else {
+      // 설명을 아직 읽지 않았거나, 주소나 키로 프로젝트가 정해진 연결이다
+      parts = [name, el('span', { class: 'state' }, t('Connected'))];
+    }
+    // 로그아웃은 이 저장소에 로그인이 있고 호스트가 아는 때만(plugin-guide 4.4절). 확인 창은 호스트가 띄운다
+    if (s.signedIn === true && ext.disconnect === true) {
+      parts.push(button(t('Log out'), () => extAct('disconnectExternal', { name: EXTERNAL }), t('Log out of AiAkiv in the storage this work is in. The connection and the chosen project stay')));
+    }
+    // 메모의 보낸 상태 수(0.1.9). 수는 AI 가 적은 표시로 센다. 남길 것이 있고 고르기를 보낼 수 있으면 AI 에게 부탁하는 버튼을 둔다
+    const n = sentCounts();
+    const words = [n.saved ? t('{n} saved', { n: n.saved }) : null, n.unsent ? t('{n} not sent', { n: n.unsent }) : null, n.edited ? t('{n} edited after saving', { n: n.edited }) : null].filter(Boolean);
+    if (words.length) parts.push(el('span', { class: 'count', title: t('Memos in AiAkiv, from the marks the AI puts after each save') }, words.join(', ')));
+    if (n.todo.length && pickOn) {
+      parts.push(btn(t('Save unsent memos to AiAkiv'), askSaveUnsent, 'btn', { title: t('Sends the memos not saved yet, and those edited after saving, to the AI with a request to save them to AiAkiv. The AI asks you before it saves'), disabled: extBusy || saveAsking }));
+    }
+  }
+  extEl.replaceChildren(...parts);
+  extEl.hidden = false;
+}
+
+parent.postMessage({ aic: 1, event: 'ready', rendered: true }, '*');
+
+// 읽기만 하는 보조 보기는 capabilities().edit 가 거짓이다. 한 화면은 편집이거나 보조 보기로 정해져 열리므로 시작할 때 한 번 읽는다(트리 화면과 같다)
+call('capabilities', {}).then((cap) => {
+  caps = cap ?? {};
+  applyLanguage(caps.language);
+  if (caps.edit === false) canEdit = false;
+  render();
+  renderExt();
+  readExternal();
+}).catch(() => {});
+</script>
+</body>
+</html>

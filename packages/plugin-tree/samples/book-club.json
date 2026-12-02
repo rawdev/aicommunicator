@@ -1,0 +1,473 @@
+{
+ "format": "aic-sample/1",
+ "title": "동네 책 모임 시작하기",
+ "plugins": [
+  {
+   "package": "aic.tree",
+   "version": "0.1.0",
+   "title": "트리"
+  }
+ ],
+ "instances": [
+  {
+   "id": "p1",
+   "package": "aic.tree",
+   "title": "트리"
+  }
+ ],
+ "revisions": [
+  {
+   "revision": "h1",
+   "who": "AI",
+   "kind": "init",
+   "summary": "작업을 만들었다: 동네 책 모임 시작하기",
+   "changes": [
+    {
+     "record": "p1",
+     "type": "instance",
+     "owner": null,
+     "before": null,
+     "after": {
+      "package": "aic.tree",
+      "version": "0.1.0",
+      "digest": "9eea0a18ecfae4e60ea21f6782485a4ab022f013dff3bd20512e1a9661acbb05",
+      "dataVersion": 1,
+      "active": true
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h2",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "humanWords": [
+     {
+      "text": "동네에서 책 모임을 시작하려고 해. 준비할 것을 갈래로 나눠 줘",
+      "source": "relayed_by_ai"
+     }
+    ]
+   },
+   "summary": "뿌리 만듦(n1): 동네 책 모임 시작하기. 노드 더함(n2, n1 아래): 첫 책 고르기. 노드 더함(n3, n1 아래): 모일 곳. 노드 더함(n4, n1 아래): 사람 모으기. 노드 더함(n5, n1 아래): 모임 규칙. 노드 더함(n6, n3 아래): 도서관 세미나실. 노드 더함(n7, n3 아래): 동네 카페.",
+   "operations": [
+    {
+     "op": "node.add",
+     "as": "$뿌리",
+     "input": {
+      "title": "동네 책 모임 시작하기"
+     }
+    },
+    {
+     "op": "node.add",
+     "as": "$책",
+     "input": {
+      "parent": "$뿌리",
+      "title": "첫 책 고르기"
+     }
+    },
+    {
+     "op": "node.add",
+     "as": "$곳",
+     "input": {
+      "parent": "$뿌리",
+      "title": "모일 곳"
+     }
+    },
+    {
+     "op": "node.add",
+     "as": "$사람",
+     "input": {
+      "parent": "$뿌리",
+      "title": "사람 모으기"
+     }
+    },
+    {
+     "op": "node.add",
+     "input": {
+      "parent": "$뿌리",
+      "title": "모임 규칙"
+     }
+    },
+    {
+     "op": "node.add",
+     "input": {
+      "parent": "$곳",
+      "title": "도서관 세미나실"
+     }
+    },
+    {
+     "op": "node.add",
+     "input": {
+      "parent": "$곳",
+      "title": "동네 카페"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "n1",
+     "type": "node",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": null,
+      "order": "V",
+      "title": "동네 책 모임 시작하기"
+     }
+    },
+    {
+     "record": "n2",
+     "type": "node",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "n1",
+      "order": "V",
+      "title": "첫 책 고르기"
+     }
+    },
+    {
+     "record": "n3",
+     "type": "node",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "n1",
+      "order": "W",
+      "title": "모일 곳"
+     }
+    },
+    {
+     "record": "n4",
+     "type": "node",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "n1",
+      "order": "X",
+      "title": "사람 모으기"
+     }
+    },
+    {
+     "record": "n5",
+     "type": "node",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "n1",
+      "order": "Y",
+      "title": "모임 규칙"
+     }
+    },
+    {
+     "record": "n6",
+     "type": "node",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "n3",
+      "order": "V",
+      "title": "도서관 세미나실"
+     }
+    },
+    {
+     "record": "n7",
+     "type": "node",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "n3",
+      "order": "W",
+      "title": "동네 카페"
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h4",
+   "who": "사람",
+   "kind": "op",
+   "summary": "노드 n4 이름 \"사람 모으기\" 에서 \"함께할 사람 모으기\" 로.",
+   "operations": [
+    {
+     "op": "node.update",
+     "input": {
+      "node": "n4",
+      "title": "함께할 사람 모으기"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "n4",
+     "type": "node",
+     "owner": "p1",
+     "before": {
+      "parent": "n1",
+      "order": "X",
+      "title": "사람 모으기"
+     },
+     "after": {
+      "parent": "n1",
+      "order": "X",
+      "title": "함께할 사람 모으기"
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h5",
+   "who": "사람",
+   "kind": "op",
+   "summary": "옮김(n4 함께할 사람 모으기): 같은 부모 안에서, 맨 앞.",
+   "operations": [
+    {
+     "op": "node.move",
+     "input": {
+      "node": "n4",
+      "parent": "n1",
+      "after": null
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "n4",
+     "type": "node",
+     "owner": "p1",
+     "before": {
+      "parent": "n1",
+      "order": "X",
+      "title": "함께할 사람 모으기"
+     },
+     "after": {
+      "parent": "n1",
+      "order": "U",
+      "title": "함께할 사람 모으기"
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h6",
+   "who": "사람",
+   "kind": "op",
+   "summary": "노드 더함(n8, n4 아래): 아파트 게시판.",
+   "operations": [
+    {
+     "op": "node.add",
+     "input": {
+      "parent": "n4",
+      "title": "아파트 게시판"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "n8",
+     "type": "node",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "n4",
+      "order": "V",
+      "title": "아파트 게시판"
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h7",
+   "who": "사람",
+   "kind": "op",
+   "summary": "메모 더함(memo1): \"세미나실은 두 주 전에 예약해야 한다고 들었다. 토요일 오전이 비는지 물...\". 스티커 붙임(st1): (n6) 도서관 세미나실 에 메모 memo1.",
+   "operations": [
+    {
+     "op": "core.memo.add",
+     "as": "$메모",
+     "input": {
+      "text": "세미나실은 두 주 전에 예약해야 한다고 들었다. 토요일 오전이 비는지 물어보기"
+     }
+    },
+    {
+     "op": "sticker.add",
+     "input": {
+      "memo": "$메모",
+      "node": "n6"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "memo1",
+     "type": "memo",
+     "owner": null,
+     "before": null,
+     "after": {
+      "text": [
+       "세미나실은 두 주 전에 예약해야 한다고 들었다. 토요일 오전이 비는지 물어보기"
+      ]
+     }
+    },
+    {
+     "record": "st1",
+     "type": "sticker",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "memo": "memo1",
+      "node": "n6"
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h9",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "humanWords": [
+     {
+      "text": "첫 책은 짧은 소설이 좋겠다는 것, 그리고 못 읽고 와도 괜찮다는 규칙을 메모로 붙여 줘",
+      "source": "relayed_by_ai"
+     }
+    ]
+   },
+   "summary": "메모 더함(memo2): \"첫 책은 300쪽 안쪽의 소설이 좋겠다. 한 달에 한 권이면 처음 오는 ...\". 스티커 붙임(st2): (n2) 첫 책 고르기 에 메모 memo2. 메모 더함(memo3): \"못 읽고 와도 오는 것을 막지 않는다\". 스티커 붙임(st3): (n5) 모임 규칙 에 메모 memo3.",
+   "operations": [
+    {
+     "op": "core.memo.add",
+     "as": "$첫책",
+     "input": {
+      "text": "첫 책은 300쪽 안쪽의 소설이 좋겠다. 한 달에 한 권이면 처음 오는 사람도 부담이 적다"
+     }
+    },
+    {
+     "op": "sticker.add",
+     "input": {
+      "memo": "$첫책",
+      "node": "n2"
+     }
+    },
+    {
+     "op": "core.memo.add",
+     "as": "$규칙",
+     "input": {
+      "text": "못 읽고 와도 오는 것을 막지 않는다"
+     }
+    },
+    {
+     "op": "sticker.add",
+     "input": {
+      "memo": "$규칙",
+      "node": "n5"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "memo2",
+     "type": "memo",
+     "owner": null,
+     "before": null,
+     "after": {
+      "text": [
+       "첫 책은 300쪽 안쪽의 소설이 좋겠다. 한 달에 한 권이면 처음 오는 사람도 부담이 적다"
+      ]
+     }
+    },
+    {
+     "record": "st2",
+     "type": "sticker",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "memo": "memo2",
+      "node": "n2"
+     }
+    },
+    {
+     "record": "memo3",
+     "type": "memo",
+     "owner": null,
+     "before": null,
+     "after": {
+      "text": [
+       "못 읽고 와도 오는 것을 막지 않는다"
+      ]
+     }
+    },
+    {
+     "record": "st3",
+     "type": "sticker",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "memo": "memo3",
+      "node": "n5"
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h11",
+   "who": "사람",
+   "kind": "op",
+   "summary": "노드 지움(n7): 동네 카페.",
+   "operations": [
+    {
+     "op": "node.remove",
+     "input": {
+      "node": "n7"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "n7",
+     "type": "node",
+     "owner": "p1",
+     "before": {
+      "parent": "n3",
+      "order": "W",
+      "title": "동네 카페"
+     },
+     "after": null
+    }
+   ]
+  },
+  {
+   "revision": "h12",
+   "who": "사람",
+   "kind": "op",
+   "summary": "memo3: \"못 읽고 와도 오는 것을 막지 않는다\" 에서 \"못 읽고 와도 오는 것을 막지 않는다. 대신 읽은 곳까지만 이야기한다\" 로",
+   "operations": [
+    {
+     "op": "core.memo.update",
+     "input": {
+      "memo": "memo3",
+      "text": "못 읽고 와도 오는 것을 막지 않는다. 대신 읽은 곳까지만 이야기한다"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "memo3",
+     "type": "memo",
+     "owner": null,
+     "before": {
+      "text": [
+       "못 읽고 와도 오는 것을 막지 않는다"
+      ]
+     },
+     "after": {
+      "text": [
+       "못 읽고 와도 오는 것을 막지 않는다. 대신 읽은 곳까지만 이야기한다"
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}

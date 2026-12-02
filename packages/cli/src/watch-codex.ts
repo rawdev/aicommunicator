@@ -1,0 +1,445 @@
+import { execFile, spawn } from 'node:child_process';
+import { Duplex } from 'node:stream';
+import type { Socket } from 'node:net';
+import WebSocket from 'ws';
+import fs from 'node:fs';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import Database from 'better-sqlite3';
+import { observeWatch, type WatchOptions, type WatchWake } from './watch.ts';
+
+const exec = promisify(execFile);
+
+interface Binding {
+  requested?: string;
+  document?: string;
+  pending?: WatchWake;
+}
+
+function processExists(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false;
+    throw error;
+  }
+}
+
+interface CodexWatchOptions extends WatchOptions {
+  data: string;
+  thread: string;
+  retryPending?: boolean;
+  send: (wake: WatchWake) => Promise<string | void>;
+  log: (message: string) => void;
+  /** 연결을 확인한 뒤에만 감시를 시작한다. 알림이나 사용자 대기열을 변경하지 않는다. */
+  prepare?: () => Promise<string | void>;
+  status?: (state: 'ready' | 'waiting' | 'uncertain', note: string) => void;
+}
+
+export async function runCodexWatch(o: CodexWatchOptions) {
+  const connectionNote = await o.prepare?.();
+  fs.mkdirSync(o.data, { recursive: true });
+  const db = new Database(path.join(o.data, 'codex-watch.sqlite'));
+  let ownsBinding = false;
+  try {
+    db.exec('CREATE TABLE IF NOT EXISTS binding (thread TEXT PRIMARY KEY, pid INTEGER, state TEXT NOT NULL)');
+    const save = db.prepare('UPDATE binding SET state = ? WHERE thread = ?');
+    const binding = db.transaction((): Binding => {
+      const existing = db.prepare('SELECT pid, state FROM binding WHERE thread = ?').get(o.thread) as { pid: number | null; state: string } | undefined;
+      if (existing?.pid && processExists(existing.pid)) throw new Error('This Codex conversation is already being watched from the same AIC data folder.');
+      let current: Binding = existing ? JSON.parse(existing.state) : {};
+      if (o.retryPending) delete current.pending;
+      if (current.requested !== o.document) {
+        if (current.pending) throw new Error('First run this again with the previous --document to confirm the notification was handled.');
+        current = { requested: o.document, document: o.document };
+      }
+      db.prepare('INSERT OR REPLACE INTO binding (thread, pid, state) VALUES (?, ?, ?)').run(o.thread, process.pid, JSON.stringify(current));
+      return current;
+    }).immediate();
+    ownsBinding = true;
+    o.status?.(binding.pending ? 'uncertain' : connectionNote ? 'waiting' : 'ready', binding.pending
+      ? `A previous notification may already be queued (${binding.pending.kind} ${binding.pending.id}). Check this conversation before using --retry-pending. It will not be sent again automatically.`
+      : connectionNote || 'Connected to the Codex conversation. Waiting for AIC notifications.');
+    if (binding.pending) o.log(`Waiting for AIC to handle the previous ${binding.pending.kind} ${binding.pending.id} notification.`);
+
+    // 이 대화의 AI 가 일하는 작업을 따라간다(rawdev 2026-11-29). 작업이 바뀌면 지금 듣던 것을 멈추고 그 작업을 다시 듣는다. 프로세스는 그대로다.
+    // 사람이 --document 로 작업을 정해 켰으면 그 작업만 지켜본다
+    const stopAll = new AbortController();
+    const onStop = () => stopAll.abort();
+    o.signal?.addEventListener('abort', onStop, { once: true });
+    let round = new AbortController();
+    /** 코어가 대화의 작업을 알려 주는가. 처음 읽기 전에는 모르고(null), 옛 코어면 false 다. */
+    let following: boolean | null = o.document ? false : null;
+    let followChanged: () => void = () => undefined;
+    const follower = o.document ? Promise.resolve() : followFocus({ url: o.url, key: o.key, thread: o.thread, signal: stopAll.signal }, {
+      change: (document) => {
+        if (document === binding.document) return;
+        o.log(`The AI of this conversation is working in work ${document}. Watching that work.`);
+        // 앞 작업에 보낸 알림의 처리는 더 기다리지 않는다. 처리하지 않은 선택은 그 작업으로 돌아오면 다시 보낸다
+        binding.document = document;
+        delete binding.pending;
+        save.run(JSON.stringify(binding), o.thread);
+        round.abort();
+      },
+      known: (yes) => {
+        following = yes;
+        followChanged();
+      },
+    });
+    try {
+      for (;;) {
+        round = new AbortController();
+        const result = await observeWatch({ ...o, signal: AbortSignal.any([stopAll.signal, round.signal]), document: binding.document }, binding.pending?.key);
+        if (o.signal?.aborted) return result;
+        if (round.signal.aborted) continue;
+        // 작업이 여럿인데 아직 어느 작업인지 모르면 끝내지 않고 이 대화의 AI 가 작업 도구를 부르기를 기다린다
+        if (result.code === 2 && following !== false) {
+          o.log(`${result.line} When the AI of this conversation calls a work tool, that work will be watched.`);
+          await new Promise<void>((resolve) => {
+            const done = () => resolve();
+            followChanged = () => {
+              if (following === false) done();
+            };
+            round.signal.addEventListener('abort', done, { once: true });
+            stopAll.signal.addEventListener('abort', done, { once: true });
+          });
+          followChanged = () => undefined;
+          if (o.signal?.aborted) return result;
+          if (round.signal.aborted) continue;
+          return result;
+        }
+        if (result.code !== 0) return result;
+        binding.document = result.document;
+      if (binding.pending) {
+        if (binding.pending.kind === 'start' && binding.pending.document) binding.document = binding.pending.document;
+        delete binding.pending;
+        save.run(JSON.stringify(binding), o.thread);
+        o.status?.('ready', 'The previous notification was handled in AIC. Waiting for the next notification.');
+        continue;
+      }
+
+      const wake = result.wake!;
+      // 먼저 저장한다. 전송과 저장 사이에 종료돼도 같은 알림을 자동으로 중복 전송하지 않는다.
+      binding.pending = wake;
+      save.run(JSON.stringify(binding), o.thread);
+      let warning: string | void;
+      try {
+        warning = await o.send(wake);
+      } catch (error) {
+        // 아무것도 보내지 못했으면 기다리지 않는다. 남겨 두면 다시 켰을 때 보내지 않은 알림의 처리를 기다리며 그 알림이 끝내 가지 않는다.
+        // 보냈는지 모르는 실패(시간 초과, Codex 의 오류 종료)는 중복 전송을 막으려고 남긴다.
+        if ((error as { notSent?: unknown }).notSent === true) {
+          delete binding.pending;
+          save.run(JSON.stringify(binding), o.thread);
+        }
+        throw error;
+      }
+      if (warning) {
+        o.log(warning);
+        o.status?.('uncertain', warning);
+      }
+      o.log(`Queued the ${wake.kind} ${wake.id} notification in Codex. Waiting for it to be handled in AIC.`);
+      }
+    } finally {
+      stopAll.abort();
+      o.signal?.removeEventListener('abort', onStop);
+      await follower;
+    }
+  } finally {
+    try {
+      if (ownsBinding) db.prepare('UPDATE binding SET pid = NULL WHERE thread = ?').run(o.thread);
+    } finally {
+      db.close();
+    }
+  }
+}
+
+/**
+ * 이 Codex 대화의 AI 가 지금 일하는 작업을 코어에서 읽고(/api/watch-focus), 작업에 매이지 않는 알림 연결의 focus 알림마다 다시 읽는다.
+ * 작업이 바뀌면 change 를 부른다. 옛 코어라 그 주소가 없으면 known(false) 를 부르고 그만둔다. 연결이 끊기면 다시 잇는다.
+ */
+async function followFocus(
+  o: { url: string; key: string; thread: string; signal: AbortSignal },
+  on: { change: (document: string) => void; known: (yes: boolean) => void },
+): Promise<void> {
+  const base = o.url.replace(/\/+$/, '');
+  const headers = { authorization: `Bearer ${o.key}` };
+  let last: string | null = null;
+  /** 읽고 바뀌었으면 알린다. 옛 코어면 false 다. */
+  const read = async (): Promise<boolean> => {
+    const res = await fetch(`${base}/api/watch-focus?thread=${encodeURIComponent(o.thread)}`, { headers, signal: o.signal });
+    if (res.status === 404) return false;
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const document = ((await res.json()) as { document?: string | null }).document ?? null;
+    if (document && document !== last) {
+      last = document;
+      on.change(document);
+    }
+    return true;
+  };
+  const pause = (ms: number) =>
+    new Promise<void>((resolve) => {
+      const t = setTimeout(resolve, ms);
+      o.signal.addEventListener('abort', () => {
+        clearTimeout(t);
+        resolve();
+      }, { once: true });
+    });
+  let told = false;
+  while (!o.signal.aborted) {
+    try {
+      const res = await fetch(`${base}/api/events`, { headers, signal: o.signal });
+      if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+      const reader = res.body.getReader();
+      try {
+        // 연결을 연 뒤에 읽는다. 반대 순서면 그 사이의 바뀜을 놓친다
+        const supported = await read();
+        if (!told) {
+          told = true;
+          on.known(supported);
+        }
+        if (!supported) return;
+        const decoder = new TextDecoder();
+        let buffer = '';
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) throw new Error('The notification connection was lost');
+          buffer += decoder.decode(value, { stream: true }).replace(/\r\n?/g, '\n');
+          let cut: number;
+          while ((cut = buffer.indexOf('\n\n')) >= 0) {
+            const lines = buffer.slice(0, cut).split('\n');
+            buffer = buffer.slice(cut + 2);
+            const kind = lines.find((l) => l.startsWith('event:'))?.slice('event:'.length).trim();
+            const data = lines.find((l) => l.startsWith('data:'))?.slice('data:'.length).trim();
+            if (kind === 'focus' && data === o.thread) await read();
+          }
+        }
+      } finally {
+        reader.cancel().catch(() => undefined);
+      }
+    } catch {
+      if (o.signal.aborted) return;
+    }
+    await pause(2000);
+  }
+}
+
+export function codexWakeMessage(wake: WatchWake): string {
+  const id = JSON.stringify(wake.id);
+  const document = JSON.stringify(wake.document);
+  const intro = 'The AIC screen sent a notification to this conversation. Read the current state with the AIC MCP tools and handle the event only if it is still valid. You do not need a separate watch command.';
+  switch (wake.kind) {
+    case 'selection':
+      return `${intro}\nRead selection ${id} of work ${document} with read_selection, follow the words sent with it from the screen, and then say what you did.`;
+    case 'switch':
+      return `${intro}\nThis is switch proposal ${id} of work ${document}. Check the new base with read_changes and read_concept, and answer with answer_switch.`;
+    case 'start':
+      return `${intro}\nCheck the result of start request ${id} under start in list_documents. If a new work was created, begin with describe_document. If an existing work is continued, use read_changes and read_concept. If it was cancelled, ask the person what to do next.`;
+  }
+}
+
+/** Codex 를 셸 없이 부르는 방법. command 를 부르며 args 를 queue 인수 앞에 붙인다. */
+export interface CodexCommand {
+  command: string;
+  args: string[];
+  /** 어디서 찾았는지. 오류 글에 넣는다. */
+  from: string;
+  /** 찾지 못해 이름 codex 로 둔 경우, 실행하지 못하면 덧붙일 안내. */
+  hint?: string;
+}
+
+/** Codex 에 아무것도 보내지 못한 실패. runCodexWatch 는 이 오류면 보내지 않은 알림의 처리를 기다리지 않는다. */
+export class CodexNotSentError extends Error {
+  readonly notSent = true;
+}
+
+const SET_CODEX_BIN = 'Set the AIC_CODEX_BIN environment variable to the absolute path of codex.exe.';
+
+/** npm 이 만든 codex.cmd 가 부르는 codex.js 를 그 폴더에서 찾는다. */
+function npmCodexJs(dir: string, exists: (p: string) => boolean): string | undefined {
+  const js = path.join(dir, 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
+  return exists(js) ? js : undefined;
+}
+
+/**
+ * Codex 를 부를 방법을 정한다. 셸은 쓰지 않는다(알림 글이 셸에 들어가면 안 된다). Node 는 셸 없이 .cmd 와 .bat 를 실행하지 못하고
+ * 이름만 주면 PATH 에서 .exe 만 찾으므로, Windows 에서 npm 으로 설치해 codex.cmd 만 있으면 그 옆의 codex.js 를 node 로 부른다.
+ */
+export function resolveCodex(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  o: { node?: string; exists?: (p: string) => boolean } = {},
+): CodexCommand {
+  const node = o.node ?? process.execPath;
+  const exists = o.exists ?? ((p: string) => fs.existsSync(p));
+  const bin = env.AIC_CODEX_BIN;
+  if (bin) {
+    if (platform === 'win32' && /\.(?:cmd|bat)$/i.test(bin)) {
+      const js = npmCodexJs(path.dirname(bin), exists);
+      if (js) return { command: node, args: [js], from: `${js} next to ${bin} from AIC_CODEX_BIN` };
+      throw new CodexNotSentError(`${bin} from AIC_CODEX_BIN cannot be run without a shell, and npm's node_modules\\@openai\\codex\\bin\\codex.js was not found in that folder, so no notification was sent to Codex. ${SET_CODEX_BIN}`);
+    }
+    return { command: bin, args: [], from: `${bin} from AIC_CODEX_BIN` };
+  }
+  if (platform !== 'win32') return { command: 'codex', args: [], from: 'codex on PATH' };
+
+  // Windows 의 환경 변수 이름은 대소문자를 가리지 않는다. 받은 env 가 보통 객체일 때도 Path 를 찾는다
+  const pathKey = Object.keys(env).find((k) => k.toUpperCase() === 'PATH');
+  const dirs = (pathKey ? env[pathKey] ?? '' : '').split(';').map((d) => d.trim().replace(/^"(.*)"$/, '$1')).filter(Boolean);
+  for (const dir of dirs) {
+    const exe = path.join(dir, 'codex.exe');
+    if (exists(exe)) return { command: exe, args: [], from: `${exe} on PATH` };
+  }
+  for (const dir of dirs) {
+    if (!exists(path.join(dir, 'codex.cmd'))) continue;
+    const js = npmCodexJs(dir, exists);
+    if (js) return { command: node, args: [js], from: `${js} called by ${path.join(dir, 'codex.cmd')} on PATH` };
+  }
+  return { command: 'codex', args: [], from: 'codex on PATH', hint: `Found neither codex.exe nor npm's codex.cmd and codex.js on PATH. ${SET_CODEX_BIN}` };
+}
+
+/** 실행 자체가 되지 않은 오류(execFile 이 프로세스를 띄우지 못함). 이때는 Codex 에 아무것도 가지 않았다. */
+const NOT_STARTED = new Set(['ENOENT', 'EACCES', 'EINVAL']);
+
+export interface CodexConnection {
+  codex: CodexCommand;
+  thread: string;
+  /** 없으면 CLI의 로컬 경로를 쓴다. unix://를 보충하지 않는다. */
+  remote?: string;
+  tokenEnv?: string;
+  signal: AbortSignal;
+}
+
+export interface CodexConnectionStatus {
+  connected: true;
+  serverAgent: string | null;
+  thread: string | null;
+  loaded: boolean | null;
+}
+
+const CONNECT_HELP = 'Open this conversation on a reachable Codex app server, then run start_work again. For a server you selected, use aic watch --thread <UUID> --remote <address>. Starting a separate daemon does not prove that it controls the desktop conversation. Until connected, tell the AI in chat to read_selection.';
+
+/**
+ * 기존 서버에 읽기로만 연결해 대상 대화의 존재와 로딩 상태를 확인한다.
+ * 서버 시작, 대화 resume, queue 변경은 하지 않는다. 미로딩 대화의 데스크톱 수신도 차단하지 않는다.
+ */
+export async function inspectCodexConnection(o: Omit<CodexConnection, 'thread'> & { thread?: string }): Promise<CodexConnectionStatus> {
+  return new Promise<CodexConnectionStatus>((resolve, reject) => {
+    let closed = false;
+    let serverAgent: string | null = null;
+    let loaded: boolean | null = null;
+    let send: (value: unknown) => void;
+    let dispose = () => undefined as void;
+    let stderr = '';
+    const finish = (error?: Error) => {
+      if (closed) return;
+      closed = true;
+      clearTimeout(timer);
+      o.signal.removeEventListener('abort', aborted);
+      dispose();
+      if (error) reject(error); else resolve({ connected: true, serverAgent, thread: o.thread ?? null, loaded });
+    };
+    const failed = (detail: string) => {
+      const token = o.tokenEnv ? process.env[o.tokenEnv] : undefined;
+      const safe = token ? detail.split(token).join('[redacted]') : detail;
+      finish(new CodexNotSentError(`Codex connection was not verified; no notification was sent. ${safe.slice(0, 1500)}\n${CONNECT_HELP}`));
+    };
+    const aborted = () => failed('Connection check stopped.');
+    const timer = setTimeout(() => failed('Connection check timed out.'), 8000);
+    if (o.signal.aborted) { aborted(); return; }
+    o.signal.addEventListener('abort', aborted, { once: true });
+    const initialize = () => send({ id: 0, method: 'initialize', params: { clientInfo: { name: 'aic-watch', version: '1' } } });
+    const receive = (data: string) => {
+      if (closed) return;
+      let m: any;
+      try { m = JSON.parse(data); } catch { failed('Invalid app-server response.'); return; }
+      if (m.id !== 0 && m.id !== 1 && m.id !== 2) return;
+      if (m.error) { failed(`App server rejected the read-only connection check (${m.error.code ?? 'error'}).`); return; }
+      if (!m.result) { failed('Missing app-server result.'); return; }
+      if (m.id === 0) {
+        serverAgent = typeof m.result.userAgent === 'string' ? m.result.userAgent.slice(0, 300) : null;
+        send({ method: 'initialized', params: {} });
+        send(o.remote && o.thread ? { id: 1, method: 'thread/read', params: { threadId: o.thread, includeTurns: false } }
+          : { id: 1, method: 'thread/loaded/list', params: {} });
+      } else if ((o.remote && o.thread) || m.id === 2) {
+        if (m.result.thread?.id !== o.thread) failed('The selected server did not return this conversation.');
+        else {
+          const status = m.result.thread?.status?.type;
+          loaded = typeof status === 'string' ? status !== 'notLoaded' : null;
+          finish();
+        }
+      } else if (!Array.isArray(m.result.data)) failed('Invalid loaded-conversation list.');
+      else if (!o.thread) finish();
+      else if (m.result.data.includes(o.thread)) { loaded = true; finish(); }
+      else if (m.result.nextCursor) send({ id: 1, method: 'thread/loaded/list', params: { cursor: m.result.nextCursor } });
+      else send({ id: 2, method: 'thread/read', params: { threadId: o.thread, includeTurns: false } });
+    };
+    try {
+      if (o.remote && /^wss?:\/\//.test(o.remote)) {
+        const token = o.tokenEnv ? process.env[o.tokenEnv] : undefined;
+        const address = new URL(o.remote);
+        // CLI와 같은 경계: 인증 값은 TLS 또는 loopback에만 보낸다. 사전 확인이 CLI보다 먼저 값을 흘리면 안 된다.
+        if (address.username || address.password || (token && address.protocol === 'ws:' && !['localhost', '127.0.0.1', '[::1]'].includes(address.hostname))) {
+          failed('Use a wss:// server or a loopback ws:// address for token authentication, without URL credentials.');
+          return;
+        }
+        const ws = new WebSocket(o.remote, { handshakeTimeout: 7000, maxPayload: 1024 * 1024,
+          ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}) });
+        dispose = () => ws.terminate();
+        send = (value) => { if (!closed) ws.send(JSON.stringify(value)); };
+        ws.on('open', initialize);
+        ws.on('message', (data) => receive(data.toString()));
+        ws.on('error', () => failed('Could not connect or authenticate to the selected WebSocket server.'));
+        ws.on('close', () => failed('App-server connection closed during the check.'));
+      } else {
+        const args = [...o.codex.args, 'app-server', 'proxy'];
+        const socket = o.remote?.slice('unix://'.length);
+        if (socket) args.push('--sock', socket);
+        const child = spawn(o.codex.command, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+        // proxy는 소켓의 바이트만 중계한다. 제어 소켓은 stdio JSONL이 아니라 WebSocket이므로 HTTP Upgrade와 프레임도 필요하다.
+        const stream = Duplex.from({ readable: child.stdout, writable: child.stdin });
+        const ws = new WebSocket('ws://localhost/', { handshakeTimeout: 7000, maxPayload: 1024 * 1024, createConnection: () => stream as Socket });
+        dispose = () => { ws.terminate(); stream.destroy(); child.kill(); };
+        send = (value) => { if (!closed) ws.send(JSON.stringify(value)); };
+        child.stderr.on('data', (data) => { stderr = (stderr + String(data)).slice(-1500); });
+        child.stdin.on('error', () => failed(stderr || 'App-server proxy closed.'));
+        child.on('error', (e: NodeJS.ErrnoException) => failed(`Could not run the Codex connection check (${e.code}). ${o.codex.from}. ${o.codex.hint ?? SET_CODEX_BIN}`));
+        child.on('exit', () => failed(stderr || 'App-server proxy exited before verifying the connection.'));
+        ws.on('open', initialize);
+        ws.on('message', (data) => receive(data.toString()));
+        ws.on('error', () => failed(stderr || 'Could not open the app-server control WebSocket.'));
+        ws.on('close', () => failed(stderr || 'App-server control connection closed during the check.'));
+      }
+    } catch (e) { failed(`Could not open the app-server connection (${(e as NodeJS.ErrnoException).code ?? 'error'}).`); }
+  });
+}
+
+export async function checkCodexConnection(o: CodexConnection): Promise<void> {
+  await inspectCodexConnection(o);
+}
+
+export async function queueCodexWake(o: CodexConnection, wake: WatchWake) {
+  // 확인 중 실패하면 queue를 부르기 전이라 확실히 미전송이다. queue 호출 후의 불확실한 실패와 구분한다.
+  await checkCodexConnection(o);
+  const args = [...o.codex.args, 'queue', '--thread', o.thread, '--message', codexWakeMessage(wake), '--resume'];
+  if (o.remote) args.push('--remote', o.remote);
+  if (o.tokenEnv) args.push('--remote-auth-token-env', o.tokenEnv);
+  let stderr: string;
+  try {
+    ({ stderr } = await exec(o.codex.command, args, { signal: o.signal, timeout: 30_000, windowsHide: true }));
+  } catch (error) {
+    const e = error as NodeJS.ErrnoException & { stderr?: string };
+    // execFile 의 오류 문장에는 전달한 메시지 전체가 들어갈 수 있다.
+    if (typeof e.code === 'string' && NOT_STARTED.has(e.code)) {
+      throw new CodexNotSentError(`Could not run Codex, so the notification was not sent (${e.code}). Tried: ${o.codex.from}. ${o.codex.hint ?? `To use a different Codex: ${SET_CODEX_BIN}`}\nRunning this again sends the notification again.`);
+    }
+    if (o.remote && /failed to connect to remote app server/i.test(e.stderr ?? '') && /os error 10061|ECONNREFUSED|connection refused/i.test(e.stderr ?? '')) {
+      throw new CodexNotSentError(`The selected Codex server refused the connection before queueing; no notification was sent.\n${CONNECT_HELP}`);
+    }
+    throw new Error(`Could not confirm sending to Codex (${e.code ?? e.name}). ${e.stderr?.trim() || 'Check the Codex executable and connection.'}\nCheck the queue of the conversation. Resend with --retry-pending only if the notification is not there.`);
+  }
+  if (/could not resume thread/i.test(stderr)) {
+    return 'Queued in Codex, but could not confirm that the conversation resumed. If you do not see the notification, open the same conversation yourself.';
+  }
+}

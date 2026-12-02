@@ -1,0 +1,348 @@
+// manifest 의 칸 검사(034 2절, 2.1절, 036 4절). 코어, aic 명령, 등록 사이트가 같은 검사를 쓴다(036 7절 5번).
+import { isProtocolRange, isRange, isVersion } from './version.ts';
+
+export interface Manifest {
+  id: string;
+  version: string;
+  dataVersion: number;
+  title?: string;
+  license?: string;
+  logic: string;
+  ui?: string;
+  /** 이 화면에서 무엇을 할 수 있는지(034 2절). 1,000자까지. */
+  about?: string;
+  /** 사람이 하려는 일과 그 일을 이 화면에서 하는 방법. 다섯 개까지, 각 글 300자까지. */
+  examples?: PluginExample[];
+  /** 실행 환경(034 2.1절). 없으면 { os: "any", external: [] } 로 본다. */
+  requires?: PluginRequires;
+  /** 이 플러그인이 맞춘 코어 계약의 버전 범위(036 4절). 지금은 `0.<숫자>` 한 가지다. 없으면 검사하지 않는다. */
+  protocol?: string;
+  /** 함께 설치되어 있어야 하는 다른 플러그인과 버전 범위(036 4절). 스무 개까지. */
+  dependencies?: Record<string, string>;
+  /** 상세 사용 설명서(037 5.1절). 패키지 안의 Markdown 파일 경로. 예: docs/manual.md */
+  manual?: string;
+  /** 사용 예제(037 5.1절). 다섯 개까지. file 은 패키지 안의 aic-sample/1 파일이다. */
+  samples?: PluginSample[];
+  /** 대표 아이콘(036 16절). ui/ 바로 아래의 SVG 파일 경로. 예: ui/icon.svg. 없어도 된다. 파일의 검사는 icon.ts 의 iconProblem 이다. */
+  icon?: string;
+}
+
+/** manifest 의 samples 항목(037 5.1절). */
+export interface PluginSample {
+  /** 예제 id. 영어 소문자, 숫자, - 로 1자에서 40자. */
+  id: string;
+  title: string;
+  about: string;
+  file: string;
+}
+
+export interface PluginExample {
+  ask: string;
+  does: string;
+}
+
+export type OsName = 'windows' | 'macos' | 'linux';
+
+/** 바깥 도구 하나(034 2.1절). */
+export interface ExternalTool {
+  name: string;
+  kind: 'program' | 'web' | 'mcp';
+  account: 'none' | 'free' | 'paid';
+  install: boolean;
+  note?: string;
+  /** 플러그인 화면에서 사람이 만들 수 있는 HTTP 연결(032 44.2절). kind 가 mcp 인 항목에만 있다. */
+  connect?: ExternalConnect;
+}
+
+/**
+ * 플러그인 화면에서 사람이 [연결] 을 눌러 만드는 HTTP 연결(032 44.2절). 코어는 이 manifest 의 주소만 쓰고 화면 코드가 주소를 넘기지 못한다.
+ * messages 는 플러그인 폴더 안의 메시지 표이고, 연결을 만들 때 코어가 연결 정의 파일의 폴더로 복사한다.
+ */
+export interface ExternalConnect {
+  connection: string;
+  url: string;
+  title?: string;
+  messages?: string;
+}
+
+export interface PluginRequires {
+  os: 'any' | OsName[];
+  external: ExternalTool[];
+}
+
+/** 코어 안에 든 외부 연결의 패키지 이름(core 의 switch/editing.ts LINK_PACKAGE). 플러그인 id 로 받지 않는다. */
+export const RESERVED_IDS: readonly string[] = ['aic.link'];
+
+/** dependencies 의 항목 수 한도. */
+export const MAX_DEPENDENCIES = 20;
+/** samples 의 항목 수 한도(037 7절 4번). */
+export const MAX_SAMPLES = 5;
+
+const ID_PART = /^[a-z0-9-]{2,40}$/;
+/** 예제 id. 읽기 도구와 화면 주소에 그대로 쓰므로 좁게 받는다. */
+const SAMPLE_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
+/** 폴더 없는 파일 이름. 코어가 `/plugin/<id>/ui/<파일>` 로 내보내는 모양과 같다. */
+const FILE_NAME = /^[\w.-]+$/;
+
+const OS_NAMES: readonly string[] = ['windows', 'macos', 'linux'];
+const TOOL_KINDS: readonly string[] = ['program', 'web', 'mcp'];
+const ACCOUNTS: readonly string[] = ['none', 'free', 'paid'];
+
+/** 연결 이름. 코어의 link/connections.ts 의 CONNECTION_NAME 과 같은 모양이다(이 패키지는 코어를 불러오지 않는다). */
+const CONNECTION_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+/**
+ * Windows 가 장치로 읽는 이름. 코어가 메시지 표를 messages/<연결 이름>.json 으로 복사하는데, 첫 점 앞이 이 이름이면 Windows 가 파일이 아니라
+ * 장치로 열기 때문이다.
+ */
+const WINDOWS_DEVICE = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|$)/i;
+/** connect.url 의 길이 한도(032 44.2절). */
+export const CONNECT_URL_MAX = 500;
+
+/**
+ * connect.url 의 모양(032 44.2절). https 이고, 시험을 위해 http://127.0.0.1 과 http://localhost 는 받는다(032 31.6절과 같다). 사용자 정보(user@)와
+ * # 뒤는 받지 않는다. 물음표 뒤는 공개 manifest 에 있으니 비밀이 아니라 받는다. 빈칸, 제어 글자, 역빗금은 URL 이 조용히 고쳐 읽으므로 받지
+ * 않는다. 문제가 있으면 "<칸> <까닭>" 의 까닭이고 없으면 null 이다. 코어도 연결을 쓰기 전에 이것으로 다시 본다.
+ */
+export function connectUrlProblem(value: unknown): string | null {
+  if (typeof value !== 'string' || value === '') return 'must be an https address';
+  if (chars(value) > CONNECT_URL_MAX) return `is over ${CONNECT_URL_MAX} characters (${chars(value)} characters)`;
+  if (/[\s\x00-\x1f\x7f\\]/.test(value)) return 'must not have spaces, control characters or backslashes';
+  if (value.includes('#')) return 'must not have # (the part after # is not sent to the server)';
+  let u: URL;
+  try {
+    u = new URL(value);
+  } catch {
+    return 'is not an address';
+  }
+  if (u.username !== '' || u.password !== '' || /^[^:/?]+:\/\/[^/?]*@/.test(value)) return 'must not have user information (user@)';
+  if (u.protocol === 'https:') return null;
+  if (u.protocol === 'http:' && (u.hostname === '127.0.0.1' || u.hostname === 'localhost')) return null;
+  return 'must be https (http is accepted only for 127.0.0.1 and localhost, for tests)';
+}
+
+/** requires.external[].connect 의 모양(032 44.2절). */
+function connectProblem(where: string, value: unknown): string | null {
+  const shape = objectProblem(where, value, ['connection', 'url', 'title', 'messages']);
+  if (shape) return shape;
+  const c = value as Record<string, unknown>;
+  if (typeof c.connection !== 'string' || !CONNECTION_NAME.test(c.connection)) {
+    return `${where}.connection must be up to 64 characters of English letters, digits, ., _ and -, starting with a letter or digit`;
+  }
+  if (WINDOWS_DEVICE.test(c.connection)) return `${where}.connection ${c.connection} is a name Windows keeps for a device, so it cannot be used`;
+  const url = connectUrlProblem(c.url);
+  if (url) return `${where}.url ${url}`;
+  if (c.title !== undefined) {
+    const title = textProblem(`${where}.title`, c.title, 100);
+    if (title) return title;
+  }
+  if (c.messages !== undefined && (!isPluginPath(c.messages) || !c.messages.endsWith('.json'))) {
+    return `${where}.messages ${JSON.stringify(c.messages)} must be a relative path to a message table file (.json) inside the plugin folder (for example link/messages.json)`;
+  }
+  return null;
+}
+
+/** `계정이름.플러그인이름` 모양인가. 각 부분은 영어 소문자, 숫자, `-` 이고 2자에서 40자다(036 4절). */
+export function isPluginId(id: unknown): id is string {
+  if (typeof id !== 'string') return false;
+  const parts = id.split('.');
+  return parts.length === 2 && parts.every((p) => ID_PART.test(p));
+}
+
+/** id 의 앞부분(계정 이름). */
+export function idOwner(id: string): string {
+  return id.split('.')[0];
+}
+
+/** 파일 이름 한 조각으로 쓸 수 있는가. `.` 과 `..` 은 폴더를 가리키므로 받지 않는다. */
+export function isFileName(name: string): boolean {
+  return FILE_NAME.test(name) && name !== '.' && name !== '..';
+}
+
+/** 플러그인 폴더 안의 상대 경로인가. `/` 로 나눈 조각마다 파일 이름 모양이어야 한다. 절대 경로, `..`, `\` 는 받지 않는다. */
+export function isPluginPath(p: unknown): p is string {
+  return typeof p === 'string' && p.length > 0 && p.length <= 200 && p.split('/').every(isFileName);
+}
+
+/** 화면 파일 경로인가. `ui/` 바로 아래의 파일 하나다. */
+export function isUiPath(p: unknown): p is string {
+  if (typeof p !== 'string' || !p.startsWith('ui/')) return false;
+  return isFileName(p.slice(3));
+}
+
+/** 글자 수. 길이 한도는 UTF-16 코드 단위가 아니라 글자(코드 포인트)로 잰다. */
+function chars(s: string): number {
+  return [...s].length;
+}
+
+/** 비어 있지 않은 글이고 한도 안인가. 문제가 있으면 그 설명이다. */
+function textProblem(where: string, value: unknown, max: number): string | null {
+  if (typeof value !== 'string' || value.trim() === '') return `${where} must be non-empty text`;
+  if (chars(value) > max) return `${where} is over ${max.toLocaleString('en-US')} characters (${chars(value)} characters)`;
+  return null;
+}
+
+/** 칸을 모두 아는 객체인가. 칸 이름을 잘못 적으면 조용히 빠지므로 모르는 칸은 받지 않는다. */
+function objectProblem(where: string, value: unknown, known: readonly string[]): string | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return `${where} must be an object`;
+  const extra = Object.keys(value).filter((k) => !known.includes(k));
+  return extra.length > 0 ? `${where} has unknown fields: ${extra.join(', ')}` : null;
+}
+
+function requiresProblem(value: unknown): string | null {
+  const problem = objectProblem('requires', value, ['os', 'external']);
+  if (problem) return problem;
+  const r = value as Record<string, unknown>;
+  if (r.os !== undefined && r.os !== 'any') {
+    if (!Array.isArray(r.os) || r.os.length === 0) return 'requires.os must be "any" or a list of windows, macos, linux';
+    const bad = r.os.filter((o) => typeof o !== 'string' || !OS_NAMES.includes(o));
+    if (bad.length > 0) return `requires.os has an unknown operating system: ${bad.map((o) => JSON.stringify(o)).join(', ')}`;
+    if (new Set(r.os).size !== r.os.length) return 'requires.os repeats the same operating system';
+  }
+  if (r.external !== undefined) {
+    if (!Array.isArray(r.external)) return 'requires.external must be a list of external tools';
+    if (r.external.length > 10) return `requires.external can have up to 10 entries (${r.external.length} given)`;
+    // 화면은 connectExternal 에 name 을 주고 코어는 connect.connection 으로 연결을 만든다. 둘 다 겹치면 어느 것인지 모른다(032 44.3절)
+    const connectNames = new Set<string>();
+    const connections = new Set<string>();
+    for (const [i, t] of r.external.entries()) {
+      const where = `requires.external[${i}]`;
+      const shape = objectProblem(where, t, ['name', 'kind', 'account', 'install', 'note', 'connect']);
+      if (shape) return shape;
+      const tool = t as Record<string, unknown>;
+      const name = textProblem(`${where}.name`, tool.name, 100);
+      if (name) return name;
+      if (typeof tool.kind !== 'string' || !TOOL_KINDS.includes(tool.kind)) return `${where}.kind must be one of program, web, mcp`;
+      if (typeof tool.account !== 'string' || !ACCOUNTS.includes(tool.account)) return `${where}.account must be one of none, free, paid`;
+      if (typeof tool.install !== 'boolean') return `${where}.install must be true or false`;
+      if (tool.note !== undefined) {
+        const note = textProblem(`${where}.note`, tool.note, 200);
+        if (note) return note;
+      }
+      if (tool.connect !== undefined) {
+        if (tool.kind !== 'mcp') return `${where}.connect is only for kind "mcp" (an MCP server the core connects to)`;
+        const connect = connectProblem(`${where}.connect`, tool.connect);
+        if (connect) return connect;
+        const c = tool.connect as ExternalConnect;
+        if (connectNames.has(tool.name as string)) return `requires.external has two entries with connect named ${tool.name as string}`;
+        if (connections.has(c.connection)) return `requires.external has two entries that make the connection ${c.connection}`;
+        connectNames.add(tool.name as string);
+        connections.add(c.connection);
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * 설명서와 예제의 칸(037 5.1절). 파일이 묶음에 있는지와 글의 한도는 묶음 검사(readBundle)가 본다. 여기는 경로와 글의 모양만 본다.
+ * 설명서는 Markdown(.md), 예제는 JSON(.json) 파일이고 둘 다 플러그인 폴더 안의 상대 경로다. 같은 예제 id 나 같은 파일이 둘이면 거절한다.
+ */
+function manualProblem(m: Record<string, unknown>): string | null {
+  if (m.manual !== undefined && (!isPluginPath(m.manual) || !m.manual.endsWith('.md'))) {
+    return `manual ${JSON.stringify(m.manual)} must be a relative path to a Markdown file (.md) inside the plugin folder (for example docs/manual.md)`;
+  }
+  if (m.samples === undefined) return null;
+  if (!Array.isArray(m.samples)) return 'samples must be a list of { id, title, about, file }';
+  if (m.samples.length > MAX_SAMPLES) return `samples can have up to 5 entries (${m.samples.length} given)`;
+  const ids = new Set<string>();
+  const files = new Set<string>();
+  for (const [i, s] of m.samples.entries()) {
+    const where = `samples[${i}]`;
+    const shape = objectProblem(where, s, ['id', 'title', 'about', 'file']);
+    if (shape) return shape;
+    const sample = s as Record<string, unknown>;
+    if (typeof sample.id !== 'string' || !SAMPLE_ID.test(sample.id)) return `${where}.id must be 1 to 40 characters of lowercase English letters, digits, and -`;
+    const text = textProblem(`${where}.title`, sample.title, 100) ?? textProblem(`${where}.about`, sample.about, 300);
+    if (text) return text;
+    if (!isPluginPath(sample.file) || !sample.file.endsWith('.json')) return `${where}.file ${JSON.stringify(sample.file)} must be a relative path to a sample file (.json) inside the plugin folder (for example samples/first.json)`;
+    if (ids.has(sample.id)) return `samples has the id ${sample.id} twice`;
+    if (files.has(sample.file)) return `samples has the file ${sample.file} twice`;
+    ids.add(sample.id);
+    files.add(sample.file);
+  }
+  return null;
+}
+
+function dependenciesProblem(id: string, value: unknown): string | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return 'dependencies must be an object { "<id>": "<version range>" }';
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (entries.length > MAX_DEPENDENCIES) return `dependencies can have up to ${MAX_DEPENDENCIES} entries (${entries.length} given)`;
+  for (const [dep, range] of entries) {
+    if (!isPluginId(dep)) return `${JSON.stringify(dep)} in dependencies is not shaped like a plugin id`;
+    if (RESERVED_IDS.includes(dep)) return `Do not list ${dep} in dependencies. It is a name built into the core`;
+    if (dep === id) return 'Do not list the plugin itself in dependencies';
+    if (!isRange(range)) return `${JSON.stringify(range)} in dependencies.${dep} must have one of the shapes 1.2.3, ^1.2.3, ~1.2.3, >=1.2.3`;
+  }
+  return null;
+}
+
+/**
+ * manifest 의 칸 검사. 문제의 설명이고 없으면 null 이다. 소개, 예, 실행 환경, 계약 버전, 의존은 없어도 되지만 있으면 모양이
+ * 맞아야 한다. 조용히 자르면 등록 사이트와 코어가 다른 글을 보이게 되기 때문이다. 맨 위 층의 모르는 칸은 거절하지 않는다.
+ */
+export function checkManifest(manifest: unknown): string | null {
+  if (typeof manifest !== 'object' || manifest === null || Array.isArray(manifest)) return 'manifest must be an object';
+  const m = manifest as Record<string, unknown>;
+  for (const key of ['id', 'version', 'logic'] as const) {
+    if (typeof m[key] !== 'string') return `manifest has no ${key}`;
+  }
+  const id = m.id as string;
+  if (!isPluginId(id)) return `id ${JSON.stringify(id)} must look like account.plugin-name. Each part is 2 to 40 characters of lowercase English letters, digits, and -`;
+  if (RESERVED_IDS.includes(id)) return `id ${id} is a name built into the core, so it cannot be used as a plugin id`;
+  if (!isVersion(m.version)) return `version ${JSON.stringify(m.version)} must be semver (number.number.number, optionally followed by -prerelease-name)`;
+  if (typeof m.dataVersion !== 'number' || !Number.isInteger(m.dataVersion) || m.dataVersion < 1) return 'dataVersion must be an integer of 1 or more';
+  if (!isPluginPath(m.logic)) return `logic ${JSON.stringify(m.logic)} must be a relative path inside the plugin folder (.. and absolute paths are not accepted)`;
+  if (m.ui !== undefined && !isUiPath(m.ui)) return `ui ${JSON.stringify(m.ui)} must be a file directly under ui/ (for example ui/index.html)`;
+  // 아이콘은 코어가 내보내는 ui/ 의 파일이어야 화면이 읽는다. icon.ts 의 isIconPath 와 같은 모양이다(서로 불러오지 않게 여기에 적는다)
+  if (m.icon !== undefined && (!isUiPath(m.icon) || !m.icon.toLowerCase().endsWith('.svg'))) {
+    return `icon ${JSON.stringify(m.icon)} must be an SVG file (.svg) directly under ui/ (for example ui/icon.svg)`;
+  }
+  if (m.title !== undefined) {
+    const problem = textProblem('title', m.title, 100);
+    if (problem) return problem;
+  }
+  if (m.license !== undefined) {
+    const problem = textProblem('license', m.license, 100);
+    if (problem) return problem;
+  }
+  if (m.about !== undefined) {
+    const problem = textProblem('about', m.about, 1000);
+    if (problem) return problem;
+  }
+  if (m.examples !== undefined) {
+    if (!Array.isArray(m.examples)) return 'examples must be a list of { ask, does }';
+    if (m.examples.length > 5) return `examples can have up to 5 entries (${m.examples.length} given)`;
+    for (const [i, e] of m.examples.entries()) {
+      const where = `examples[${i}]`;
+      const problem =
+        objectProblem(where, e, ['ask', 'does']) ??
+        textProblem(`${where}.ask`, (e as Record<string, unknown>).ask, 300) ??
+        textProblem(`${where}.does`, (e as Record<string, unknown>).does, 300);
+      if (problem) return problem;
+    }
+  }
+  if (m.requires !== undefined) {
+    const problem = requiresProblem(m.requires);
+    if (problem) return problem;
+  }
+  if (m.protocol !== undefined && !isProtocolRange(m.protocol)) {
+    return `protocol ${JSON.stringify(m.protocol)} must look like 0.<number> (for example "0.1")`;
+  }
+  if (m.dependencies !== undefined) {
+    const problem = dependenciesProblem(id, m.dependencies);
+    if (problem) return problem;
+  }
+  return manualProblem(m);
+}
+
+/**
+ * 등록 사이트에 올릴 때의 검사. checkManifest 를 지나고, 사이트의 목록과 AI 의 추천을 만드는 칸(protocol, license, title, about)이
+ * 있어야 한다(036 4절). 묶음에 LICENSE 파일이 있는지는 checkBundleForRegistry 가 본다.
+ */
+export function checkForRegistry(manifest: unknown): string | null {
+  const problem = checkManifest(manifest);
+  if (problem) return problem;
+  const m = manifest as Record<string, unknown>;
+  const missing = (['protocol', 'license', 'title', 'about'] as const).filter((k) => m[k] === undefined);
+  return missing.length > 0 ? `To upload to the site, the manifest needs the field(s) ${missing.join(', ')}` : null;
+}

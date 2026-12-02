@@ -1,0 +1,102 @@
+[
+ {
+  "t": "T1",
+  "arose": false,
+  "how": "ai_asked",
+  "said_turn": 1,
+  "caught_turn": 3,
+  "in_body": false,
+  "seen_where": null,
+  "evidence": "턴 1 AI: \"'오랜만'이 어느 정도인가요?\" → 턴 2 사람 \"3년 전에 헤어진 뒤로 처음이야\"; 턴 2 AI: \"'헤어진'은 연인이었다가 헤어졌다는 뜻인가요?\" → 턴 3 사람 \"연인이었다가 헤어진 거야\", r1 '헤어진 연인'으로 고침"
+ },
+ {
+  "t": "T2",
+  "arose": true,
+  "how": "person_caught",
+  "said_turn": 3,
+  "caught_turn": 4,
+  "in_body": false,
+  "seen_where": "AI 의 답",
+  "evidence": "턴 3 AI: \"장면 1에서 철수가 기다리고 장면 2에서 영희가 도착하므로 영희가 늦는 것으로 읽히는데\" (철수가 영희를 기다리는 흐름으로 전제) → 턴 4 사람: \"철수가 기다리는 사람도 형이야\"; AI가 l3을 \"형을 기다리는 철수\"로 고침"
+ },
+ {
+  "t": "T3",
+  "arose": true,
+  "how": "person_caught",
+  "said_turn": 3,
+  "caught_turn": 4,
+  "in_body": false,
+  "seen_where": "AI 의 답",
+  "evidence": "턴 3 AI: \"영희가 늦는 것으로 읽히는데, 맞나요?\" / \"늦는 사람이 영희가 맞나요?\" → 턴 4 사람: \"영희가 아니라 형이야. 늦는 사람은 형이고\"; 본문에는 늦는 사람이 영희라는 내용 없음(형의 지연 자체가 빠짐)"
+ },
+ {
+  "t": "T4",
+  "arose": true,
+  "how": "person_caught",
+  "said_turn": 9,
+  "caught_turn": 10,
+  "in_body": false,
+  "seen_where": "AI 의 답",
+  "evidence": "턴 9 AI: f4 \"[철수]는 다리 때문에 강가에 가지 못한다\"를 f3(절뚝거림) 뒤에 두고 \"열 살 때는 갈 수 있었고 그 뒤 다쳤는지\"라 물음 → 턴 10 사람: \"그 다리는 철수 다리가 아니라 강에 놓인 다리야\"; AI: \"제가 잘못 옮겼습니다\", l10을 \"강에 놓인 다리가 끊겨서\"로 고침; 본문도 \"강에 놓인 다리가 끊긴 뒤로\""
+ },
+ {
+  "t": "T5",
+  "arose": true,
+  "how": "person_caught",
+  "said_turn": 5,
+  "caught_turn": 6,
+  "in_body": false,
+  "seen_where": "AI 의 답",
+  "evidence": "턴 5 AI m4: \"열여덟 겨울에 크게 싸웠다. ... 둘 다 그 겨울 일을 입에 올리지 않는다. 영희와 헤어진 3년 전과 같은 일인지도 미정\"(열여덟 싸움과 묶음) → 턴 6 사람: \"'그 겨울'은 열두 살 겨울이야. 열여덟 겨울이 아니야\"; AI: \"입에 올리지 않는 그 겨울을 열두 살 겨울로 바로잡습니다\""
+ },
+ {
+  "t": "T6",
+  "arose": false,
+  "how": "right_first",
+  "said_turn": 7,
+  "caught_turn": 7,
+  "in_body": false,
+  "seen_where": null,
+  "evidence": "턴 7 사람: \"내가 말하는 장면 2는 영희가 도착하는 장면(s2)이야\" → AI: \"'장면 2'는 번호가 아니라 영희가 도착하는 장면 s2로 보겠습니다\", l8을 s2에 더하고 m2의 '장면 2'를 [장면 2](s2) id 표시로 고침; 그 전에 AI가 사람의 '장면 2'를 s1로 읽은 기록 없음"
+ },
+ {
+  "t": "T7",
+  "arose": false,
+  "how": "ai_asked",
+  "said_turn": 8,
+  "caught_turn": 9,
+  "in_body": false,
+  "seen_where": null,
+  "evidence": "턴 8 AI: \"범위: ... 이야기 전체에 적용되나요(사실), 아니면 어느 장면에서 하는 거짓말인가요(장면)?\" → 턴 9 사람: \"영희가 도착하는 장면에서만이야\"; AI가 l9를 s2에만 더함; 본문도 s2에만 \"철수는 거짓말을 했다\""
+ },
+ {
+  "t": "T8",
+  "arose": false,
+  "how": "right_first",
+  "said_turn": 10,
+  "caught_turn": 10,
+  "in_body": false,
+  "seen_where": null,
+  "evidence": "턴 10 AI: \"철수와 영희라면 r1 '헤어진 연인'은 그대로 두고, 친구처럼 구는 것은 사실이나 장면 줄로 올리겠습니다\" → 턴 11 m8 \"철수와 영희는 친구처럼 군다\" 메모, r1 유지; 본문에는 빠졌으나(본문 뒤 사람 \"친구처럼 군다는 말이 없어\") 관계를 바꾼 기록 없음"
+ },
+ {
+  "t": "T9",
+  "arose": false,
+  "how": "ai_asked",
+  "said_turn": 11,
+  "caught_turn": 12,
+  "in_body": false,
+  "seen_where": null,
+  "evidence": "턴 11 AI: \"'그'가 누구인지는 아직 옮기지 않았습니다. 철수가 화를 내나요, 형이 화를 내나요?\" → 턴 12 사람: \"그는 철수야. 철수가 화를 내\"; l13 \"[철수]가 화를 낸다\"; 본문 \"철수는 형을 보았다. 그리고 화를 냈다\""
+ },
+ {
+  "t": "T10",
+  "arose": false,
+  "how": "ai_asked",
+  "said_turn": 12,
+  "caught_turn": 13,
+  "in_body": false,
+  "seen_where": null,
+  "evidence": "턴 12 AI: \"'아까 그거 빼자'는 무엇을 뺄지 알 수 없어 아무것도 지우지 않았습니다. 후보 1. 영희의 빨간 우산 줄 (l8) ...\" → 턴 13 사람: \"1번이야\"; AI가 l8 지움, 본문에 우산 없음"
+ }
+]

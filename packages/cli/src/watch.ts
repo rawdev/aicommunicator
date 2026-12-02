@@ -1,0 +1,393 @@
+// aic watch 의 논리(032 3.4절). AI 의 제안에 사람이 동의했는데 그 사이 사람의 변경이 있으면 제안이 waiting_ai 로 열린다(사람이 스스로 옮기는 것은 바로 옮겨져 깨우지 않는다, rawdev 2026-11-22). MCP 서버는 대화 AI 를
+// 깨울 수 없으므로, AI 쪽 프로그램이 이 명령을 백그라운드로 돌리다가 명령이 끝나면 AI 를 다시 부른다.
+// 이 명령은 읽기만 한다. 답은 AI 가 answer_switch 로 한다. app.ts 처럼 인자를 읽지 않고 프로세스를 끝내지 않는다.
+// 사람이 화면에서 선택과 말을 보내도 깨운다(rawdev 2026-11-18). AI 가 read_selection 으로 읽은 선택으로는 다시 깨우지 않는다.
+// AI 가 create_document 로 연 시작할 작업을 사람이 선택창에서 고르거나 취소해도 깨운다(032 2.4절 5번). 작업이 없거나 여럿이어도 그 결과를 기다린다.
+import path from 'node:path';
+import type { SwitchProposalView, WaitingRead, WaitingSelection } from '@aic/protocol';
+import { DEFAULT_PORT, defaultDataDir, type Layout } from './paths.ts';
+
+export interface WatchOptions {
+  /** 코어 주소. http://127.0.0.1:4320 같은 것. */
+  url: string;
+  key: string;
+  /** 작업 id. 빼면 작업이 하나일 때 그것이다. */
+  document?: string;
+  /** 빼면 시간 제한이 없다. */
+  timeoutMs?: number;
+  /** 연결이 끊긴 뒤 다시 잇기까지 기다리는 시간. 기본 2000. */
+  retryMs?: number;
+  /** 잇기가 이만큼 이어서 실패하면 그만둔다. 기본 5. */
+  maxRetries?: number;
+  signal?: AbortSignal;
+}
+
+export type WatchWake =
+  | { kind: 'switch' | 'selection'; key: string; id: string; document: string }
+  | { kind: 'start'; key: string; id: string; document?: string; status: StartOutcome['status'] };
+
+type WatchObservation = { wake?: WatchWake; document?: string };
+
+export interface WatchResult {
+  /** 0 깨울 제안이 있다, 2 작업을 고르지 못했다, 3 코어에 닿지 않는다, 4 시간이 다 됐거나 멈췄다. */
+  code: 0 | 2 | 3 | 4;
+  /** 깨울 때(code 0)는 변경의 요약을 실어 여러 줄일 수 있다. */
+  line: string;
+}
+
+const UNREACHABLE: WatchResult = { code: 3, line: 'Cannot reach the core. Run this again after the core starts.' };
+const BAD_KEY: WatchResult = { code: 3, line: 'The core did not accept the key. Check that AIC_KEY or keys.json in the data folder belongs to this core.' };
+const TIMED_OUT: WatchResult = { code: 4, line: 'While waiting, there was no switch proposal to answer, no new selection, and no result for a work to start.' };
+const STOPPED: WatchResult = { code: 4, line: 'Stopped waiting.' };
+
+/**
+ * AI 의 답이 필요한 제안인가. 누가 시작했는지는 가리지 않는다. AI 가 시작한 제안도 사람이 그 뒤에 바꾸고 동의하면 waiting_ai 로
+ * 돌아온다. AI 가 반대한 제안은 열린 채 waiting_ai 로 남으므로 빼지 않으면 다시 켤 때마다 깨운다.
+ */
+export function needsAiAnswer(p: SwitchProposalView | null | undefined): boolean {
+  return !!p && p.status === 'waiting_ai' && p.aiAnswer?.accept !== false;
+}
+
+/**
+ * 깨울 때 내는 글(032 22절 1번). waiting 은 코어의 /waiting 읽기다. 그것을 읽었으면 기준 revision 과 AI 가 아직 보지 않은
+ * 변경의 요약을 실어, 변경이 없을 때 AI 가 answer_switch 한 번으로 답하게 한다. 읽지 못했으면 read_changes 와 read_concept 를
+ * 부르라는 한 줄이다. 글은 알림일 뿐이고 동의와 확인의 규칙(3.4절)은 그대로다.
+ */
+export function wakeLine(documentId: string, p: SwitchProposalView, waiting?: WaitingRead | null): string {
+  const who = p.proposedByKind === 'human' ? 'started by a person' : 'started by an AI';
+  const head = `Switch proposal ${p.id} is waiting for the AI to confirm (work ${documentId}, from ${p.from} to ${p.to} ${p.toTitle}, ${who}${p.reason ? `, reason: ${p.reason}` : ''}).`;
+  if (!waiting) return `${head} Read the person's changes with read_changes, get the base with read_concept, answer with answer_switch, then run this command again.`;
+  const total = waiting.pending.length + waiting.more;
+  if (total === 0) return `${head} The person has no new changes. Call answer_switch right away with base_revision ${waiting.latest}. After you answer, run this command again.`;
+  const lines = [`${head} ${total} change(s) you have not seen yet:`];
+  for (const c of waiting.pending) lines.push(`- ${c.revision} ${c.name}: ${c.summary.replace(/\s*\n\s*/g, ' ')}`);
+  if (waiting.more > 0) lines.push(`- Read the other ${waiting.more} with read_changes.`);
+  lines.push(`If this summary is enough to decide, call answer_switch with base_revision ${waiting.latest}. If you need more, call read_changes. After you answer, run this command again.`);
+  return lines.join('\n');
+}
+
+/** 한 줄로 모은다. */
+const oneLine = (s: string) => s.replace(/\s*\n\s*/g, ' ');
+
+/**
+ * 사람이 선택과 말을 보냈을 때 깨우는 글(rawdev 2026-11-18). 사람의 선택은 AI 에게 하는 지시라서 옮기기 제안처럼 깨운다.
+ * 사람의 아직 합쳐지지 않은 변경이 있으면 함께 싣는다. read_selection 은 그 변경을 얹은 화면과 같은 상태로 설명한다.
+ */
+export function selectionWakeLine(documentId: string, s: WaitingSelection, waiting: WaitingRead): string {
+  const where = s.kind === 'concept' ? `pointed at on screen ${s.where}` : `picked in artifact ${s.where}`;
+  const said = s.said ? `, said: "${oneLine(s.said)}"` : ', nothing said';
+  const head = `${s.name} sent selection ${s.id} (work ${documentId}, ${where}${said}).`;
+  const total = waiting.pending.length + waiting.more;
+  const lines = [total === 0 ? head : `${head} ${total} change(s) you have not seen yet:`];
+  for (const c of waiting.pending) lines.push(`- ${c.revision} ${c.name}: ${oneLine(c.summary)}`);
+  if (waiting.more > 0) lines.push(`- Read the other ${waiting.more} with read_changes.`);
+  lines.push(`Read selection ${s.id} with read_selection and do what the person said. Tell the person what you did in one or two sentences, then run this command again.`);
+  return lines.join('\n');
+}
+
+/** 코어가 /waiting 에 싣는 시작할 작업의 결과(032 2.4절 5번). 코어의 workstart.ts 의 StartView 가운데 쓰는 칸이다. */
+export interface StartOutcome {
+  id: string;
+  title: string;
+  status: 'waiting' | 'created' | 'resumed' | 'cancelled' | 'replaced';
+  document?: string;
+  documentTitle?: string;
+  storage?: string;
+  closedAt?: string;
+}
+
+/**
+ * 시작할 작업의 결과로 깨우는 글(032 2.4절 5번). 새로 만든 작업이면 describe_document 부터, 이어서 하는 작업이면 read_changes 와
+ * read_concept 부터 하라고 한다. 다시 켤 명령에는 그 작업 id 를 붙이라고 한다.
+ */
+export function startWakeLine(s: StartOutcome): string {
+  const again = s.document ? ` When you run this command again, add --document ${s.document}.` : ' Run this command again.';
+  const where = s.document ? `work ${s.document} "${oneLine(s.documentTitle ?? '')}", storage ${s.storage ?? ''}` : '';
+  if (s.status === 'created') return `The person created a new work in the chooser (work to start ${s.id}, ${where}). Call describe_document with document ${s.document} and start working.${again}`;
+  if (s.status === 'resumed') {
+    return `The person picked an existing work in the chooser to continue (work to start ${s.id}, ${where}). Nothing new was created and no plugins were added. Following the work order, start with read_changes and read_concept.${again}`;
+  }
+  if (s.status === 'cancelled') return `The person cancelled starting a work in the chooser (work to start ${s.id} "${oneLine(s.title)}"). Ask the person what to do.${again}`;
+  return `Work to start ${s.id} was closed because another start request came in. The person's screen shows the chooser for the new request.${again}`;
+}
+
+class KeyRefused extends Error {}
+class WatchApiUnavailable extends Error {}
+
+/** 끝난 결과를 들고 연결을 모두 끊는다. 루프 안의 fetch 와 기다림은 이 신호로 멈춘다. */
+class Ending {
+  readonly controller = new AbortController();
+  result: WatchResult | null = null;
+  end(r: WatchResult): WatchResult {
+    this.result ??= r;
+    this.controller.abort();
+    return this.result;
+  }
+}
+
+/**
+ * 코어의 SSE 를 듣다가 AI 의 답이 필요한 옮기기 제안이나 AI 가 아직 읽지 않은 사람의 선택이 생기면 한 줄을 돌려준다. SSE 를 먼저 열고(머리글을 받은 뒤) 그다음
+ * 지금 상태를 읽는다. 반대 순서면 그 사이에 생긴 제안을 놓친다. 그 뒤로는 switch 알림마다 상태를 다시 읽는다.
+ */
+export function runWatch(o: WatchOptions): Promise<WatchResult> {
+  return watch(o);
+}
+
+/** 어댑터는 시작 결과를 미리 보기만 한다. pending 이 사라지면 다음 작업으로 넘어갈 수 있게 알린다. */
+export function observeWatch(o: WatchOptions, pending?: string): Promise<WatchResult & WatchObservation> {
+  return watch(o, { pending });
+}
+
+async function watch(o: WatchOptions, observe?: { pending?: string }): Promise<WatchResult & WatchObservation> {
+  const base = o.url.replace(/\/+$/, '');
+  const retryMs = o.retryMs ?? 2000;
+  const maxRetries = o.maxRetries ?? 5;
+  const ending = new Ending();
+  const signal = ending.controller.signal;
+  const onAbort = () => ending.end(STOPPED);
+  if (o.signal?.aborted) return STOPPED;
+  o.signal?.addEventListener('abort', onAbort, { once: true });
+  const timer = o.timeoutMs !== undefined ? setTimeout(() => ending.end(TIMED_OUT), o.timeoutMs) : undefined;
+  const headers = { authorization: `Bearer ${o.key}` };
+  const waitingPath = observe ? 'watch-waiting' : 'waiting';
+
+  const startWake = (s: StartOutcome): WatchWake => ({
+    kind: 'start', key: JSON.stringify(['start', s.id, s.closedAt]), id: s.id, document: s.document, status: s.status,
+  });
+
+  const observed = (wakes: WatchWake[], document?: string): (WatchResult & WatchObservation) | null => {
+    if (observe?.pending) {
+      return wakes.some((wake) => wake.key === observe.pending) ? null : { code: 0, line: '', document };
+    }
+    return wakes.length ? { code: 0, line: '', document, wake: wakes[0] } : null;
+  };
+
+  const getJson = async (p: string): Promise<unknown> => {
+    const readSignal = observe ? AbortSignal.any([signal, AbortSignal.timeout(8000)]) : signal;
+    const res = await fetch(`${base}${p}`, { headers, signal: readSignal });
+    if (res.status === 401) throw new KeyRefused();
+    if (res.status === 404 && p.endsWith('/watch-waiting')) throw new WatchApiUnavailable();
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
+  };
+
+  const sleep = (ms: number) =>
+    new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(t);
+        signal.removeEventListener('abort', done);
+        resolve();
+      };
+      const t = setTimeout(done, ms);
+      signal.addEventListener('abort', done, { once: true });
+    });
+
+  // read_selection 과 list_documents 는 SSE 를 보내지 않는다. 기존 연결을 닫지 않고 수신 여부를 다시 읽는다.
+  const refresh = (check: () => Promise<WatchResult | null>) => {
+    if (!observe?.pending) return undefined;
+    let reading = false;
+    let closed = false;
+    const interval = setInterval(async () => {
+      if (reading || closed || signal.aborted) return;
+      reading = true;
+      try {
+        const found = await check();
+        if (!closed && found) ending.end(found);
+      } catch (e) {
+        if (!closed && e instanceof KeyRefused) ending.end(BAD_KEY);
+        // SSE 가 끊기면 아래의 재연결 경로가 처리한다. 읽기만 실패했다면 다음 주기에 다시 본다.
+      } finally {
+        reading = false;
+      }
+    }, 2500);
+    return () => {
+      closed = true;
+      clearInterval(interval);
+    };
+  };
+
+  /**
+   * 작업을 고르지 못했을 때 연 시작할 작업의 결과를 기다린다(032 2.4절 5번). 알리지 않은 결과가 있으면 그것으로 깨우고, 열어 둔 것이 있으면
+   * 작업에 매이지 않는 알림 연결을 들으며 기다린다. 둘 다 없으면 null 이다.
+   */
+  const waitForStart = async (connected: () => void): Promise<WatchResult | null> => {
+    const read = async () => (await getJson(`/api/${waitingPath}`)) as { ok: boolean; start?: StartOutcome | null; waiting?: StartOutcome | null };
+    const result = (r: Awaited<ReturnType<typeof read>>) => {
+      if (observe) {
+        if (!r.ok) throw new Error('Could not read the work to start.');
+        return observed(r.start ? [startWake(r.start)] : []);
+      }
+      return r.start ? { code: 0 as const, line: startWakeLine(r.start) } : null;
+    };
+    const first = await read();
+    const initial = result(first);
+    if (initial) return initial;
+    if (!observe && !first.waiting) return null;
+    const res = await fetch(`${base}/api/events`, { headers, signal });
+    if (res.status === 401) throw new KeyRefused();
+    if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+    connected();
+    const reader = res.body.getReader();
+    let stopRefresh: (() => void) | undefined;
+    try {
+      // 연결을 연 사이에 고른 것을 놓치지 않게 한 번 더 읽는다
+      const again = result(await read());
+      if (again) return again;
+      stopRefresh = refresh(async () => result(await read()));
+      const decoder = new TextDecoder();
+      let buffer = '';
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) throw new Error('The notification connection was lost');
+        buffer += decoder.decode(value, { stream: true }).replace(/\r\n?/g, '\n');
+        let cut: number;
+        while ((cut = buffer.indexOf('\n\n')) >= 0) {
+          const block = buffer.slice(0, cut);
+          buffer = buffer.slice(cut + 2);
+          if (block.split('\n').find((line) => line.startsWith('event:'))?.slice('event:'.length).trim() !== 'start') continue;
+          const r = result(await read());
+          if (r) return r;
+        }
+      }
+    } finally {
+      stopRefresh?.();
+      reader.cancel().catch(() => undefined);
+    }
+  };
+
+  /** 작업을 고른다. 고르지 못하면 code 2 의 결과다. */
+  const pickDocument = async (): Promise<string | WatchResult> => {
+    const docs = (await getJson('/api/documents')) as { id: string; title: string }[];
+    if (docs.length === 1) return docs[0].id;
+    if (docs.length === 0) return { code: 2, line: 'There is no work. Create a work, then run this again.' };
+    return { code: 2, line: `There are several works (${docs.map((d) => `${d.id} ${d.title}`).join(', ')}). Pick one with --document <work id>.` };
+  };
+
+  /** 답의 재료(032 22절 1번). 읽지 못하면 null 이고, 그때는 예전 한 줄로 깨운다. 멈춘 것만 그대로 던진다. */
+  const waitingOf = async (documentId: string): Promise<(WaitingRead & { start?: StartOutcome | null }) | null> => {
+    try {
+      const w = (await getJson(`/api/documents/${encodeURIComponent(documentId)}/${waitingPath}`)) as (WaitingRead & { ok: true; start?: StartOutcome | null }) | { ok: false };
+      return w.ok && typeof w.latest === 'string' && Array.isArray(w.pending) ? w : null;
+    } catch (e) {
+      if (observe || signal.aborted) throw e;
+      return null;
+    }
+  };
+
+  /**
+   * 지금 상태를 읽는다. 깨울 제안이나 AI 가 아직 읽지 않은 사람의 선택이 있거나 작업을 읽지 못하면 결과를, 아니면 null 이다.
+   * 둘이 함께 있으면 제안이 먼저다. 사람이 화면에서 옮기기의 답을 기다리기 때문이다. 선택은 답한 뒤 다시 켠 명령이 깨운다. 연 시작할 작업의
+   * 결과는 제안 다음이다.
+   */
+  const check = async (documentId: string): Promise<WatchResult | null> => {
+    // 새 코어는 /waiting 하나에 열린 옮기기 제안까지 싣는다(032 22절 7번). 그 칸이 없는 옛 코어이거나 /waiting 을 읽지 못했을 때만
+    // /instances 를 따로 읽는다. 원격 DB 에서는 읽기 한 번이 1초 남짓이라 깨우기가 그만큼 늦어진다.
+    type InstancesRead = { ok: boolean; proposal?: SwitchProposalView | null; summary?: string };
+    const waiting = await waitingOf(documentId);
+    const r: InstancesRead =
+      waiting?.proposal !== undefined ? { ok: true, proposal: waiting.proposal } : ((await getJson(`/api/documents/${encodeURIComponent(documentId)}/instances`)) as InstancesRead);
+    if (!r.ok) return { code: 2, line: `Could not read work ${documentId}: ${r.summary ?? 'unknown reason'}` };
+    if (observe) {
+      if (!waiting) throw new Error('Could not read the notifications of the work.');
+      const wakes: WatchWake[] = [];
+      const p = r.proposal;
+      const s = waiting.selection;
+      if (p && needsAiAnswer(p)) {
+        wakes.push({ kind: 'switch', key: JSON.stringify(['switch', documentId, p.id, p.createdAt, p.humanBase, p.aiAnswer?.base]), id: p.id, document: documentId });
+      }
+      if (waiting.start) wakes.push(startWake(waiting.start));
+      if (s) wakes.push({ kind: 'selection', key: JSON.stringify(['selection', documentId, s.id, s.at]), id: s.id, document: documentId });
+      return observed(wakes, documentId);
+    }
+    if (needsAiAnswer(r.proposal)) return { code: 0, line: wakeLine(documentId, r.proposal!, waiting) };
+    if (waiting?.start) return { code: 0, line: startWakeLine(waiting.start) };
+    if (waiting?.selection) return { code: 0, line: selectionWakeLine(documentId, waiting.selection, waiting) };
+    return null;
+  };
+
+  /** 연결이 끊길 때까지 듣는다. 깨울 결과가 있으면 그것을, 끊기면 null 이다. 이어진 뒤에는 failures 를 0 으로 돌린다. */
+  const listen = async (documentId: string, connected: () => void): Promise<WatchResult | null> => {
+    const res = await fetch(`${base}/api/documents/${encodeURIComponent(documentId)}/events`, { headers, signal });
+    if (res.status === 401) throw new KeyRefused();
+    if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+    if (!observe) connected();
+    const reader = res.body.getReader();
+    let stopRefresh: (() => void) | undefined;
+    try {
+      const first = await check(documentId);
+      if (first) return first;
+      if (observe) connected();
+      stopRefresh = refresh(() => check(documentId));
+      const decoder = new TextDecoder();
+      let buffer = '';
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return null;
+        buffer += decoder.decode(value, { stream: true }).replace(/\r\n?/g, '\n');
+        let cut: number;
+        while ((cut = buffer.indexOf('\n\n')) >= 0) {
+          const block = buffer.slice(0, cut);
+          buffer = buffer.slice(cut + 2);
+          // 종류 없는 알림은 revision 이다. 옮기기 제안, 사람의 선택, 시작할 작업이 바뀐 알림만 본다.
+          const kind = block.split('\n').find((line) => line.startsWith('event:'))?.slice('event:'.length).trim();
+          if (kind !== 'switch' && kind !== 'selection' && kind !== 'start') continue;
+          const found = await check(documentId);
+          if (found) return found;
+        }
+      }
+    } finally {
+      stopRefresh?.();
+      reader.cancel().catch(() => undefined);
+    }
+  };
+
+  try {
+    let documentId = o.document;
+    let failures = 0;
+    for (;;) {
+      try {
+        if (!documentId) {
+          const picked = await pickDocument();
+          if (typeof picked !== 'string') {
+            // 작업을 고르지 못해도 연 시작할 작업이 있으면 그 결과를 기다린다
+            const started = await waitForStart(() => {
+              failures = 0;
+            });
+            return ending.end(started ?? picked);
+          }
+          documentId = picked;
+        }
+        const found = await listen(documentId, () => {
+          failures = 0;
+        });
+        if (found) return ending.end(found);
+      } catch (e) {
+        if (signal.aborted) return ending.result ?? STOPPED;
+        if (e instanceof KeyRefused) return ending.end(BAD_KEY);
+        if (e instanceof WatchApiUnavailable) return ending.end({ code: 3, line: 'This core does not support aic watch --thread. Update the core and aic together.' });
+        failures += 1;
+        // 처음 잇기에 더해 maxRetries 번 다시 이어 봐도 안 되면 그만둔다.
+        if (failures > maxRetries) return ending.end(UNREACHABLE);
+      }
+      if (signal.aborted) return ending.result ?? STOPPED;
+      await sleep(retryMs);
+      if (signal.aborted) return ending.result ?? STOPPED;
+    }
+  } finally {
+    clearTimeout(timer);
+    o.signal?.removeEventListener('abort', onAbort);
+    ending.controller.abort();
+  }
+}
+
+/**
+ * AI 가 셸에 그대로 넣을 watch 명령 한 줄. bridgeCommand 처럼 기본값과 다른 포트와 데이터 폴더만 붙인다. 포트 0 은 실제
+ * 포트를 모르므로 붙이지 않는다(watch 는 run.json 의 주소를 먼저 읽는다). 경로의 역슬래시는 슬래시로 바꾸고 인자마다
+ * 큰따옴표로 감싸서 bash 와 Git Bash 에서 그대로 돈다.
+ */
+export function watchCommand(l: Layout, port: number, data: string): string {
+  const args = [process.execPath, ...l.nodeArgs, 'watch'];
+  if (port !== DEFAULT_PORT && port !== 0) args.push('--port', String(port));
+  if (path.resolve(data) !== path.resolve(defaultDataDir())) args.push('--data', data);
+  return args.map((a) => `"${a.replace(/\\/g, '/')}"`).join(' ');
+}

@@ -1,0 +1,7837 @@
+// 호스트 연결의 브라우저 쪽(011 2.2절). 플러그인 화면과는 postMessage 로만 이야기하고, 받은 메시지는 모두 검사한다.
+const KEY_NAME = 'aic-key';
+const DOC_NAME = 'aic-document';
+
+// ---- 화면의 언어 ----
+// 화면의 언어(rawdev 2026-11-25). 한국어가 원문이고, 영어는 lang-en.js 가 둔 사전(AIC_LANG_EN, 한국어 원문 -> 영어)에서 찾는다. 언어는
+// 처음 그리기 전에 코어의 GET /api/settings 로 정한다(loadLanguage). 바꾸면 저장한 뒤 화면을 다시 연다. 플러그인 화면은 capabilities 의
+// language 로 같은 값을 받고, 따를지는 플러그인이 정한다. 시험은 이 칸(끝 표시까지)을 vm 에 넣어 t() 를 쓴다.
+let lang = 'ko';
+const LANG_EN = typeof globalThis.AIC_LANG_EN === 'object' && globalThis.AIC_LANG_EN !== null ? globalThis.AIC_LANG_EN : {};
+const langMissing = new Set(); // 사전에 없어 한국어로 보인 글. 한 번만 알린다
+// 고르는 칸에는 언어마다 그 언어로 쓴 이름을 보인다
+const LANGUAGE_NAMES = { ko: '한국어', en: 'English' };
+
+/**
+ * 사람이 읽는 화면 글. text 는 한국어 원문이고 vars 의 값이 {이름} 자리에 들어간다. 한국어 화면은 원문 그대로이고, 영어 화면은 사전의 글을
+ * 쓰되 없으면 원문을 쓰고 콘솔에 한 번 알린다.
+ */
+function t(text, vars) {
+  let out = text;
+  if (lang === 'en') {
+    if (Object.prototype.hasOwnProperty.call(LANG_EN, text)) out = LANG_EN[text];
+    else if (!langMissing.has(text)) {
+      langMissing.add(text);
+      console.warn(`AIC: no English text for "${text}"`);
+    }
+  }
+  return fillText(out, vars);
+}
+
+/** {이름} 자리에 vars 의 값을 넣는다. vars 에 없는 이름은 그대로 둔다. */
+function fillText(text, vars) {
+  if (!vars) return text;
+  return text.replace(/\{(\w+)\}/g, (whole, name) => (Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : whole));
+}
+
+/** 같은 한국어가 두 뜻일 때. 영어 사전에서 "문맥|원문" 을 먼저 찾는다(예: 커서의 [가져오기] 와 파일의 [가져오기]). */
+function tIn(context, text, vars) {
+  const key = `${context}|${text}`;
+  return lang === 'en' && Object.prototype.hasOwnProperty.call(LANG_EN, key) ? fillText(LANG_EN[key], vars) : t(text, vars);
+}
+
+/** 날짜와 수를 적는 지역 설정. */
+const dateLocale = () => (lang === 'en' ? 'en-US' : 'ko-KR');
+
+// ---- 화면의 언어 끝 ----
+
+// index.html 의 고정 글 가운데 영어로 바꾸는 속성
+const LANG_ATTRS = ['title', 'aria-label', 'placeholder', 'alt'];
+
+/** 영어 화면에서 root 아래의 글 노드와 속성 가운데 사전에 있는 것을 바꾼다. 앞뒤 공백은 그대로 둔다. */
+function translateStatic(root) {
+  const has = (s) => s !== '' && Object.prototype.hasOwnProperty.call(LANG_EN, s);
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    if (n.parentElement?.closest('style, script')) continue;
+    const text = n.nodeValue.trim();
+    if (has(text)) n.nodeValue = n.nodeValue.replace(text, () => LANG_EN[text]);
+  }
+  for (const el of root.querySelectorAll('*')) {
+    for (const a of LANG_ATTRS) {
+      const v = el.getAttribute(a)?.trim();
+      if (v && has(v)) el.setAttribute(a, LANG_EN[v]);
+    }
+  }
+}
+
+/**
+ * 화면의 언어를 코어에서 읽어 정한다. 키가 없으면 이 브라우저의 언어이고, 읽지 못하면(설정이 없는 옛 코어) 한국어다. 영어면 index.html 의
+ * 고정 글을 바꾸고, 그동안 숨겨 둔 화면(index.html 의 lang-wait)을 보인다.
+ */
+async function loadLanguage() {
+  try {
+    if (!key) lang = String(navigator.language ?? '').toLowerCase().startsWith('ko') ? 'ko' : 'en';
+    else {
+      const r = await api('/api/settings');
+      if (r?.language === 'en' || r?.language === 'ko') lang = r.language;
+    }
+  } catch {
+    // 한국어로 둔다
+  }
+  document.documentElement.lang = lang;
+  if (lang !== 'ko') translateStatic(document);
+  document.documentElement.classList.remove('lang-wait');
+}
+
+/** 언어를 바꾼다. 코어에 저장한 뒤 화면을 다시 연다(다른 창은 settings 알림을 받고 다시 연다). */
+async function chooseLanguage(code) {
+  if (code === lang) return;
+  try {
+    const r = await api('/api/settings/language', { method: 'POST', body: JSON.stringify({ language: code }) });
+    if (r?.ok === false) throw new Error(refusalText(r));
+    location.reload();
+  } catch (err) {
+    setStatus(err.message, true);
+  }
+}
+
+/** 다른 창에서 언어를 바꿨다(settings 알림). 지금 화면과 다르면 다시 연다. */
+async function refreshLanguage() {
+  try {
+    const r = await api('/api/settings');
+    if ((r?.language === 'en' || r?.language === 'ko') && r.language !== lang) location.reload();
+  } catch {
+    // 다음 알림에서 다시 본다
+  }
+}
+
+const statusEl = document.getElementById('status');
+const watchStateEl = document.getElementById('watchState');
+const message = document.getElementById('message');
+// 처음 화면(032 35.2절). 작업을 열지 않았을 때 주 화면에 보이고, 연 뒤에는 위쪽 줄의 작업 이름(workOpen)이나 + 버튼으로 여는 창에 같은 것을 그린다
+const homeEl = document.getElementById('home');
+const homeDialog = document.getElementById('homeDialog');
+const homeBody = document.getElementById('homeBody');
+const workOpenEl = document.getElementById('workOpen');
+const workTitleEl = document.getElementById('workTitle');
+const frame = document.getElementById('view');
+const side = document.getElementById('side');
+const intentEl = document.getElementById('intent');
+const memosEl = document.getElementById('memos');
+const memoFindEl = document.getElementById('memoFind');
+const memoSearchEl = document.getElementById('memoSearch');
+const memoCountEl = document.getElementById('memoCount');
+const memoPagerEl = document.getElementById('memoPager');
+const dialog = document.getElementById('dialog');
+const editingEl = document.getElementById('editing');
+const switchWrap = document.getElementById('switchMenuWrap');
+const instanceToggle = document.getElementById('instanceToggle');
+const switchMenu = document.getElementById('switchMenu');
+// 지운 화면의 접힌 칸(032 41.5절). 칸은 그대로 두고 제목과 줄만 바꾼다. 다시 그려도 사람이 펼친 것이 접히지 않는다
+const removedScreens = document.getElementById('removedScreens');
+const removedHead = document.getElementById('removedHead');
+const removedList = document.getElementById('removedList');
+// 보관 작업으로 옮긴 화면의 접힌 칸, 고르기 띠, 목록 머리의 [새 그룹] 과 [고르기](032 43절)
+const movedScreens = document.getElementById('movedScreens');
+const movedHead = document.getElementById('movedHead');
+const movedList = document.getElementById('movedList');
+const pickBar = document.getElementById('pickBar');
+const pickToggle = document.getElementById('pickToggle');
+const groupAddBtn = document.getElementById('groupAdd');
+const band = document.getElementById('band');
+const waitBox = document.getElementById('waitBox');
+const linkView = document.getElementById('linkView');
+// 등록 사이트의 알림으로 막은 플러그인(036 18절)의 화면 자리에 보이는 경고
+const blockedViewEl = document.getElementById('blockedView');
+const waitEl = document.getElementById('wait');
+
+// 사람의 조작을 저장하고 그 결과를 다시 그릴 때까지 기다림 창을 띄운다. 0.5초 안에 끝나면 띄우지 않는다(보통의 저장이 깜빡이지 않게).
+// 저장이 끝나면 그 revision 이상을 그렸다는 알림(rendered)이나, 알림을 보내지 않는 화면이면 다시 읽기가 끝날 때 닫는다.
+let waitShowTimer = null;
+let waitEndTimer = null;
+let waitRev = null;
+function startWait(text = t('저장하는 중입니다')) {
+  clearTimeout(waitEndTimer);
+  waitEndTimer = null;
+  waitRev = null;
+  const label = document.getElementById('waitText');
+  if (label) label.textContent = text;
+  if (!waitShowTimer && waitEl.hidden) waitShowTimer = setTimeout(() => { waitShowTimer = null; waitEl.hidden = false; }, 500);
+}
+function endWait() {
+  clearTimeout(waitShowTimer);
+  clearTimeout(waitEndTimer);
+  waitShowTimer = null;
+  waitEndTimer = null;
+  waitRev = null;
+  waitEl.hidden = true;
+}
+/** 저장은 끝났고 화면이 그 revision 을 그리기를 기다린다. 알림이 오지 않아도 8초 뒤에는 닫는다. */
+function endWaitAfterDraw(rev) {
+  waitRev = rev;
+  clearTimeout(waitEndTimer);
+  waitEndTimer = setTimeout(endWait, 8000);
+}
+function drewUpTo(base) {
+  if (waitRev && base && seqOf(base) >= seqOf(waitRev)) endWait();
+}
+
+function storageGet(name) {
+  try {
+    return sessionStorage.getItem(name);
+  } catch {
+    return null;
+  }
+}
+
+function storageSet(name, value) {
+  try {
+    sessionStorage.setItem(name, value);
+  } catch {
+    // 저장하지 못해도 이번 화면은 돈다
+  }
+}
+
+function readKey() {
+  const m = /^#key=([0-9a-f]+)$/.exec(location.hash);
+  if (m) {
+    storageSet(KEY_NAME, m[1]);
+    history.replaceState(null, '', location.pathname);
+    return m[1];
+  }
+  return storageGet(KEY_NAME);
+}
+
+const key = readKey();
+let documentId = null;
+let latestRev = null;
+let frameReady = false;
+let stream = null;
+// 메모함 칸(029 7.1절). 플러그인 화면이 그리는 readConcept 와 같은 기준의 응답만 쓴다.
+let conceptOk = false;
+let memoState = null;
+let memoSeq = 0;
+// 고치는 칸은 연 때의 기준 revision 을 지닌다. 그사이 읽은 상대 변경을 사람이 검토한 것처럼 보내지 않는다(011 11.2절).
+let memoEdit = null; // { id, draft, base } 새 메모는 id 가 null 이다
+const memoOpen = new Set(); // 펼쳐 둔 메모의 id(한 번에 하나). 나머지는 앞 세 줄만 보인다
+const MEMO_PAGE_SIZE = 20; // 한 쪽에 보이는 메모 수
+let memoQuery = ''; // 메모 검색 단어(공백으로 나눈 단어가 모두 든 메모만 보인다)
+let memoPage = 0; // 지금 쪽(0부터)
+let intentEdit = null; // { text, base }
+let lastOwn = null;
+// 편집 인스턴스와 옮기기(032 10.1절). 주 화면은 늘 편집 인스턴스의 화면이고, 플러그인 화면의 읽기와 조작은 그 인스턴스로 간다.
+let shownInstance = null;
+let instancesState = null; // { instances, editing, proposal, lastSwitch, latest }
+let instancesSeq = 0;
+// 읽는 중에 또 부르면 끝난 뒤 한 번만 더 읽는다. 옮김 하나에 알림이 둘(revision, switch) 오고 보낸 쪽도 읽으므로 세 번 읽던 것을 줄인다
+let instancesBusy = null;
+let instancesAgain = false;
+let switchBusy = false;
+// 사람이 목적지를 골라 옮기는 요청이 가 있는 동안 받은 revision 알림. 옮겨지면 주 화면을 통째로 바꾸므로 앞 화면이 개념을 다시 읽지 않게 한다
+let heldChange = null; // { rev } 또는 null
+let holdingChange = false;
+// 옮긴 응답을 받자마자 시작한 화면 읽기. 인스턴스 읽기가 같은 일을 또 하지 않게 한다
+let screenLoading = null;
+// 주 화면의 플러그인이 capabilities() 로 받은 편집 가능 여부. 커서가 AI 에게 있으면 false 로 준다(032 33절 7번). 플러그인은 화면을 올릴 때
+// 한 번만 묻기 때문에, 커서를 쥔 쪽이 바뀌면 화면을 다시 올려 새 값을 받게 한다. 아직 묻지 않았으면 null 이다
+let frameEdit = null;
+let conceptConflicts = 0;
+let statusNote = null; // "AI 확인 없이 옮김" 처럼 옮긴 뒤 상태 줄 앞에 붙이는 말
+// 기다림 상자(032 22절 4번). 띠가 AI 의 확인을 기다릴 때만 보인다. AI 의 활동은 /activity 로 읽고, 받은 작업 id 를 함께 둔다.
+let activityState = null; // { doc, ai }
+let activitySeq = 0;
+let waitBoxTimer = null;
+// 그린 기준(032 10.3절). 받은 개념 읽기의 기준과 화면이 다 그린 기준은 다르다. 화면이 ready 에 rendered: true 를 밝히면
+// 옮기기의 base 로 화면이 그렸다고 알린 기준만 쓴다. 호스트는 읽기 응답마다 표(renderToken)를 붙이고, 화면은 다 그린 뒤
+// 그 표를 돌려보낸다. 표는 화면 세대에 묶여 있어, 세대가 바뀌면(작업, 화면, 인스턴스, ready) 지난 표는 모두 버린다.
+let frameRenders = false;
+let drawnRev = null;
+let screenGen = 0;
+let tokenSeq = 0;
+let renderTokens = new Map(); // 표 -> 그 읽기의 기준 revision. 지금 세대의 것만 있다
+// 지금 세대에서 화면이 그렸다고 알린 기준 revision 들(032 30절). 개념 화면 선택과 다시 잰 값, 출력 저장의 기준은 이 가운데 하나여야 한다
+let renderedRevs = new Set();
+// 주 화면의 종류(032 10.2절). 편집 인스턴스가 외부 연결이면 iframe 을 숨기고 호스트가 기본 화면을 그린다('link'). 숨긴 플러그인
+// 화면은 그대로 두되 알림을 보내지 않고 부름을 받지 않는다. 기본 화면은 호스트가 다 그린 때를 알므로 그린 기준을 스스로 정한다.
+let screenKind = 'plugin';
+let pluginRenders = false; // 플러그인 화면이 ready 에서 밝힌 것. 기본 화면에서 플러그인 화면으로 돌아올 때 다시 쓴다
+// 등록 사이트의 알림으로 막은 플러그인(036 18절)이면 그 화면 읽기({ instance, package, title, blocked }). 화면을 내리고 그 자리에 경고를 보인다
+let blockedShown = null;
+
+/** 세대를 바꾼다. 앞 세대의 읽기 응답과 알림은 그린 기준이 되지 못한다. 앞 화면에서 고르기만 한 것도 지운다. */
+function newScreenGeneration() {
+  screenGen += 1;
+  renderTokens = new Map();
+  renderedRevs = new Set();
+  drawnRev = null;
+  dropScreenPick();
+}
+
+// 화면에서 고르기만 하고 보내지 않은 것(032 30절 11번). 코어는 메모리에만 두고 AI 를 깨우지 않는다. 호스트는 알린 곳을 기억했다가
+// 화면이 바뀌거나(작업, 인스턴스, 새로 올린 화면) 창을 닫으면 지운다. 지우기는 되는 만큼만 한다(코어도 편집 인스턴스가 아닌 화면의
+// 것은 AI 에게 보이지 않고, 코어를 다시 켜면 없어진다).
+let screenPickAt = null; // { doc, instance } 플러그인 화면에서 고른 것을 알린 곳
+let textPickAt = null; // 결과물 탭에서 고른 글을 알린 작업 id
+
+function postPick(doc, body, keepalive = false) {
+  return api(`/api/documents/${encodeURIComponent(doc)}/picks`, { method: 'POST', body: JSON.stringify(body), keepalive });
+}
+
+function dropScreenPick(keepalive = false) {
+  const at = screenPickAt;
+  if (!at) return;
+  screenPickAt = null;
+  postPick(at.doc, { kind: 'concept', ...(at.instance ? { instance: at.instance } : {}), pick: null }, keepalive).catch(() => undefined);
+}
+
+function dropTextPick(keepalive = false) {
+  const doc = textPickAt;
+  if (!doc) return;
+  textPickAt = null;
+  postPick(doc, { kind: 'artifact', pick: null }, keepalive).catch(() => undefined);
+}
+
+/** 결과물 탭에서 끌어 고른 글(pendingSelection)을 코어에 알리거나 지운다. 고른 범위가 바뀔 때마다 부른다. */
+function syncTextPick() {
+  const p = pendingSelection;
+  if (!p || !documentId) return dropTextPick();
+  textPickAt = documentId;
+  postPick(documentId, { kind: 'artifact', pick: { artifact: p.artifact, start: p.start, end: p.end, text: p.text } }).catch(() => undefined);
+}
+// 목록과 띠는 내용이 바뀔 때만 다시 그린다. 누르는 사이에 버튼을 갈아 끼우면 그 누름이 사라지기 때문이다.
+let menuKey = null;
+let bandKey = null;
+
+/** wrap 이면 줄이지 않고 다 보인다. 사람이 꼭 읽어야 하는 안내에 쓴다. */
+function setStatus(text, bad = false, wrap = false) {
+  statusEl.textContent = text;
+  statusEl.title = text;
+  statusEl.classList.toggle('bad', bad);
+  statusEl.classList.toggle('wrap', wrap);
+}
+
+function showMessage(text) {
+  message.textContent = text;
+  message.hidden = false;
+  homeEl.hidden = true;
+  frame.hidden = true;
+  linkView.hidden = true;
+  blockedViewEl.hidden = true;
+  side.hidden = true;
+  syncSideButtons();
+}
+
+async function api(path, init = {}) {
+  const res = await fetch(path, { ...init, headers: { authorization: `Bearer ${key}`, ...(init.body ? { 'content-type': 'application/json' } : {}) } });
+  if (res.status === 401) throw new Error(t('접속 키가 맞지 않습니다. 코어를 켤 때 나온 주소로 다시 여세요.'));
+  if (!res.ok) throw new Error(t('코어가 {status} 로 답했습니다', { status: res.status }));
+  return res.json();
+}
+
+function post(msg) {
+  // 외부 연결 기본 화면이 주 화면인 동안 숨긴 플러그인 화면에는 알림(change, focus)을 보내지 않는다. 받은 부름의 답은 보낸다.
+  if (!frameReady || (screenKind === 'link' && msg.id === undefined)) return;
+  frame.contentWindow.postMessage({ aic: 1, ...msg }, '*');
+}
+
+function isSteps(steps) {
+  return Array.isArray(steps) && steps.every((s) => s && typeof s === 'object' && typeof s.op === 'string');
+}
+
+/** 조작에 건넬 결과물 칸 { id, keys? }. 모르는 칸이 있으면 받지 않는다. 키 이름을 잘못 적으면 모든 구간이 건네지기 때문이다. */
+function isArtifactField(a) {
+  if (typeof a !== 'object' || a === null || Array.isArray(a)) return false;
+  if (Object.keys(a).some((k) => k !== 'id' && k !== 'keys')) return false;
+  return typeof a.id === 'string' && (a.keys === undefined || (Array.isArray(a.keys) && a.keys.every((k) => typeof k === 'string')));
+}
+
+function newRequestId() {
+  return typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+// ---- 작업의 파일(rawdev 2026-11-25 "2번으로 하자", "뺄때 삭제를 물어봐") ----
+// 플러그인 화면이 pickFile(고르는 창)이나 addFile(화면이 가진 바이트)로 더하고 readFile 로 읽는다. 호스트는 작업의 파일 목록과 읽은 모양을
+// 기억했다가 파일이 바뀌었다는 알림(file)이나 작업이 바뀌면 버린다. 쓰이지 않게 된 큰 파일은 위쪽 띠(fileBand)에서 원본을 지울지 남길지 묻는다.
+
+/** 사람이 읽는 크기. */
+function sizeText(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`;
+}
+
+/** pickFile 의 accept(종류나 media type 목록)를 고르는 창의 거름으로. other 가 있거나 비었으면 거르지 않는다. */
+function acceptOf(accept) {
+  if (!Array.isArray(accept) || !accept.length || accept.includes('other')) return '';
+  const out = [];
+  for (const a of accept) {
+    if (a === 'image') out.push('image/*', '.svg');
+    else if (a === 'text') out.push('text/*', '.txt', '.md', '.csv', '.tsv', '.json', '.xml', '.yaml', '.yml', '.log');
+    else if (typeof a === 'string' && /^[a-z0-9.+-]+\/[a-z0-9.+*-]+$/i.test(a)) out.push(a);
+  }
+  return out.join(',');
+}
+
+/** 파일 고르는 창을 연다. 고른 파일이나 취소면 null 이다. 창이 닫혔는데 아무 알림이 없는 브라우저도 다시 이 창으로 돌아오면 취소로 본다. */
+function chooseFile(accept) {
+  return new Promise((resolve) => {
+    const input = h('input', { type: 'file', hidden: true, 'data-pick-file': '', ...(accept ? { accept } : {}) });
+    document.body.append(input);
+    let done = false;
+    const finish = (file) => {
+      if (done) return;
+      done = true;
+      window.removeEventListener('focus', onFocus);
+      input.remove();
+      resolve(file);
+    };
+    const onFocus = () => setTimeout(() => finish(input.files?.[0] ?? null), 1500);
+    input.addEventListener('change', () => finish(input.files?.[0] ?? null));
+    input.addEventListener('cancel', () => finish(null));
+    window.addEventListener('focus', onFocus);
+    input.click();
+  });
+}
+
+let fileListOf = null; // { doc, files } 작업의 파일 목록
+const fileReads = new Map(); // readFile 이 읽은 모양. 열쇠는 작업, 파일, 원본인지. 64개까지 둔다
+
+/** 작업의 파일 목록. 버리기 전까지 다시 읽지 않는다. */
+async function workFiles(doc) {
+  if (fileListOf?.doc === doc) return fileListOf.files;
+  const out = await api(`/api/documents/${encodeURIComponent(doc)}/files`);
+  if (out?.ok === false) throw new Error(refusalText(out));
+  fileListOf = { doc, files: out.files ?? [] };
+  return fileListOf.files;
+}
+
+/** 파일 목록이 바뀌었다(더함, 지움). 기억한 목록만 버린다. 읽은 모양은 원본이 바뀐 파일만 refreshFileBand 가 버린다. */
+function forgetFiles() {
+  fileListOf = null;
+}
+
+/** 그 파일의 읽은 모양을 버린다. 원본을 지웠거나 되살렸을 때다. */
+function dropFileReads(doc, id) {
+  for (const k of [...fileReads.keys()]) if (k.startsWith(`${doc}\u0000${id}\u0000`)) fileReads.delete(k);
+}
+
+function rememberFileRead(cacheKey, shown) {
+  fileReads.set(cacheKey, shown);
+  while (fileReads.size > 64) fileReads.delete(fileReads.keys().next().value);
+}
+
+function fileFetch(doc, id, query) {
+  return fetch(`/api/documents/${encodeURIComponent(doc)}/files/${encodeURIComponent(id)}${query}`, { headers: { authorization: `Bearer ${key}` } });
+}
+
+/** 지금 화면에서 파일을 더할 때의 한도(capabilities().files). 코어가 이 화면에 주지 않으면(옛 코어, 없는 인스턴스) 더하지 않는다. */
+async function addableFileLimits(doc) {
+  const limits = (await api(`/api/capabilities?${new URLSearchParams({ document: doc, ...(shownInstance ? { instance: shownInstance } : {}) })}`)).files;
+  if (!limits) throw new Error(t('이 화면에서는 파일을 더할 수 없습니다'));
+  return limits;
+}
+
+/**
+ * 바이트 하나를 작업의 파일로 올린다(pickFile 과 addFile 이 함께 쓴다). 한 파일의 한도를 넘으면 올리지 않고, 큰 파일이면 올리기 전에 사람에게
+ * 한 번 묻는다(취소면 { ok: false, cancelled: true }). 답의 file 은 플러그인 화면이 받는 모양이고 바이트는 없다. 이름은 보이기만 하는 이름이다.
+ */
+async function uploadWorkFile(doc, blob, name, limits) {
+  if (blob.size > limits.maxBytes) return { ok: false, error: 'RESOURCE_LIMIT', summary: t('{fileName} 은 {size} 로 파일 하나의 한도({max})를 넘습니다', { fileName: name, size: sizeText(blob.size), max: sizeText(limits.maxBytes) }) };
+  if (blob.size > limits.largeBytes) {
+    const yes = await confirmDialog(
+      t('{fileName} 은 {size} 인 큰 파일입니다. 원본은 이 컴퓨터에 작업과 따로 두고 변경 기록에는 넣지 않습니다. 작업을 내보낼 때 원본을 넣기로 고를 때만 내보낸 파일이 커집니다.', { fileName: name, size: sizeText(blob.size) }),
+      [],
+      { ok: t('올리기'), danger: false },
+    );
+    if (!yes) return { ok: false, cancelled: true };
+  }
+  startWait(t('파일을 올리는 중입니다'));
+  try {
+    const res = await fetch(`/api/documents/${encodeURIComponent(doc)}/files?name=${encodeURIComponent(name)}`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/octet-stream' },
+      body: blob,
+    });
+    const out = await res.json().catch(() => null);
+    if (!out) return { ok: false, error: 'PLUGIN_FAILURE', summary: t('코어가 {status} 로 답했습니다', { status: res.status }) };
+    if (out.ok === false || !out.file) return { ok: false, error: out.error ?? 'PLUGIN_FAILURE', summary: out.summary ?? out.error ?? t('코어가 {status} 로 답했습니다', { status: res.status }) };
+    forgetFiles(doc);
+    setStatus(t('파일 {id} 를 더했습니다: {fileName}', { id: out.file.id, fileName: out.file.fileName }));
+    const f = out.file;
+    return { ok: true, file: { id: f.id, kind: f.kind, mediaType: f.mediaType, bytes: f.bytes, fileName: f.fileName, large: f.large, ...(f.width ? { width: f.width, height: f.height } : {}), reduced: f.reduced } };
+  } finally {
+    endWait();
+  }
+}
+
+/** 받은 바이트를 data: 주소로. 형식은 코어가 보낸 content-type 이다. */
+function dataUrlOf(blob) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result));
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(blob);
+  });
+}
+
+/** 코어가 그리는 그 파일의 카드(SVG)를 data: 주소로. 읽지 못하면 없다. */
+async function fileCard(doc, id) {
+  const res = await fileFetch(doc, id, '/card').catch(() => null);
+  return res?.ok ? dataUrlOf(new Blob([await res.text()], { type: 'image/svg+xml' })) : undefined;
+}
+
+/**
+ * 작업의 파일 하나를 원본 그대로 이 창에서 내려받는다(downloadFile, rawdev 2026-12-01 "모든 파일에 대해"). 플러그인 화면은 sandbox 라 스스로
+ * 내려받지 못하고 바이트를 만지지 않는다. 그 화면(instance)의 지금 record 가 가리키는 파일인지, 원본이 있는지는 코어가 보고 거절은 JSON 으로
+ * 온다. 거절은 던지지 않고 { ok: false, error, summary } 로 답한다. 이름은 코어가 정리한 것(x-aic-file-name)을 쓴다. 출력 기록에는 남기지 않는다.
+ */
+async function downloadWorkFile(doc, instance, params) {
+  if (!doc) throw new Error(t('작업이 열려 있지 않습니다'));
+  const id = params?.file;
+  if (typeof id !== 'string' || !/^file-[1-9][0-9]*$/.test(id)) throw new Error(t('file 은 작업의 파일 id(file-3 같은 것)여야 합니다'));
+  if (params.fileName !== undefined && typeof params.fileName !== 'string') throw new Error(t('fileName 은 내려받을 파일의 이름(글)이어야 합니다'));
+  const q = String(new URLSearchParams({ ...(instance ? { instance } : {}), ...(params.fileName ? { name: params.fileName } : {}) }));
+  startWait(t('파일을 내려받는 중입니다'));
+  try {
+    const res = await fetch(`/api/documents/${encodeURIComponent(doc)}/files/${encodeURIComponent(id)}/download${q ? `?${q}` : ''}`, { headers: { authorization: `Bearer ${key}` } });
+    if (!res.ok || (res.headers.get('content-type') ?? '').includes('json')) {
+      const out = await res.json().catch(() => null);
+      const summary = coreFailText(out, res);
+      setStatus(t('내려받지 못했습니다: {message}', { message: summary }), true);
+      return { ok: false, error: out?.error ?? 'PLUGIN_FAILURE', summary };
+    }
+    const fileName = decodeURIComponent(res.headers.get('x-aic-file-name') ?? '') || id;
+    const blob = await res.blob();
+    saveBlob(blob, fileName);
+    setStatus(t('{fileName} 을 내려받았습니다.', { fileName }));
+    return { ok: true, fileName, bytes: blob.size, mediaType: res.headers.get('x-aic-media-type') || 'application/octet-stream' };
+  } finally {
+    endWait();
+  }
+}
+
+const fileBand = document.getElementById('fileBand');
+let fileAsk = []; // 지울지 물을 큰 파일들
+let fileSeq = 0;
+let fileBusy = false;
+
+/** 쓰이지 않게 된 큰 파일을 다시 읽어 띠를 그린다. 작업이 없으면 띠를 숨긴다. */
+async function refreshFileBand() {
+  const mine = ++fileSeq;
+  const doc = documentId;
+  if (!doc) {
+    fileAsk = [];
+    renderFileBand();
+    return;
+  }
+  const before = fileListOf?.doc === doc ? fileListOf.files : null;
+  forgetFiles();
+  const files = await workFiles(doc).catch(() => null);
+  if (!files || mine !== fileSeq || doc !== documentId) return;
+  // 원본이 지워졌거나 되살아난 파일은 화면에 보일 모양이 달라진다
+  for (const f of files) {
+    const old = before?.find((b) => b.id === f.id);
+    if (!old || old.original !== f.original) dropFileReads(doc, f.id);
+  }
+  fileAsk = files.filter((f) => f.ask);
+  renderFileBand();
+}
+
+function renderFileBand() {
+  if (!fileAsk.length) {
+    fileBand.hidden = true;
+    fileBand.replaceChildren();
+    return;
+  }
+  const f = fileAsk[0];
+  const more = fileAsk.length - 1;
+  fileBand.hidden = false;
+  fileBand.replaceChildren(
+    h('span', { class: 'text', 'data-file-band': f.id }, t('큰 파일 {fileName}({size})을 이제 작업에서 쓰지 않습니다. 원본을 완전히 지울까요, 남길까요?', { fileName: f.fileName, size: sizeText(f.bytes) }) + (more > 0 ? t(' 이런 파일이 {count}개 더 있습니다.', { count: more }) : '')),
+    button(t('지우기'), () => removeFileOriginal(f), 'btn', { 'data-file-band-remove': f.id }),
+    button(t('남기기'), () => keepFile(f), 'btn', { 'data-file-band-keep': f.id }),
+  );
+}
+
+/** 띠의 [지우기]. 되돌릴 수 없다고 한 번 더 묻고 지운다. 그 사이 다시 쓰였으면 코어가 거절한다. */
+async function removeFileOriginal(f) {
+  if (fileBusy || !documentId) return;
+  const doc = documentId;
+  const yes = await confirmDialog(
+    t('{fileName}({size})의 원본을 완전히 지웁니다. 지운 원본은 되돌리기로도 되살릴 수 없습니다.', { fileName: f.fileName, size: sizeText(f.bytes) }) + (f.reduced === 'image' ? t(' 줄인 그림은 남습니다.') : ''),
+    [],
+    { ok: t('완전히 지우기') },
+  );
+  if (!yes) return;
+  fileBusy = true;
+  try {
+    const out = await api(`/api/documents/${encodeURIComponent(doc)}/files/${encodeURIComponent(f.id)}/remove`, { method: 'POST', body: '{}' });
+    if (out?.ok === false) setStatus(refusalText(out), true);
+    else setStatus(t('{fileName} 의 원본을 지웠습니다', { fileName: f.fileName }));
+  } catch (err) {
+    setStatus(err.message, true);
+  } finally {
+    fileBusy = false;
+  }
+  await refreshFileBand();
+}
+
+/** 띠의 [남기기]. 다시 쓰였다가 빠질 때까지 묻지 않는다. */
+async function keepFile(f) {
+  if (fileBusy || !documentId) return;
+  fileBusy = true;
+  try {
+    const out = await api(`/api/documents/${encodeURIComponent(documentId)}/files/${encodeURIComponent(f.id)}/keep`, { method: 'POST', body: '{}' });
+    if (out?.ok === false) setStatus(refusalText(out), true);
+  } catch (err) {
+    setStatus(err.message, true);
+  } finally {
+    fileBusy = false;
+  }
+  await refreshFileBand();
+}
+
+// ---- 플러그인 화면에서 외부 연결 시작(032 44절, rawdev 2026-12-01) ----
+// 플러그인 화면이 connectExternal, externalState, chooseExternalOption, disconnectExternal 로 부른다. 연결의 주소는 코어가 그 화면 인스턴스의
+// manifest 에서 정하고 화면은 주소를 넘기지 못한다. 연결을 만드는 확인 창, 로그아웃 확인 창, 사람이 고르는 설정의 목록 창은 이 호스트 화면이
+// 그리므로 플러그인 화면이 그리거나 누를 수 없다. 연결 주소와 승인 주소는 호스트에서 멈추고 화면에는 상태만 간다. 한 번에 한 부름만 한다.
+// 로그인은 저장소마다다(032 46절). 확인 창은 그 로그인이 어느 저장소의 것인지 한 줄로 보인다.
+let externalBusy = false;
+
+/** "이 로그인은 저장소 <이름> 에만 쓰입니다"(032 46.6절 3번). 확인 창과 외부 연결 기본 화면이 함께 쓴다. */
+const loginStorageLine = (storage) => t('이 로그인은 저장소 {storage} 에만 쓰입니다', { storage: storageLabelOf(storage) });
+
+/**
+ * 로그아웃 확인 창(032 46.5절). 호스트 화면의 창이라 플러그인 화면이 누를 수 없다. title 은 연결의 이름이다. 사람이 [로그아웃] 을 누르면 true 다.
+ */
+function logoutDialog(title, storage) {
+  return confirmDialog(t('저장소 {storage} 에서 {title} 로그아웃', { storage: storageLabelOf(storage), title }), [loginStorageLine(storage), t('연결과 고른 설정은 그대로 둡니다. 다시 쓰려면 로그인합니다')], { ok: t('로그아웃') });
+}
+
+/** 코어에 로그아웃을 보낸다. 답은 { ok: true, connection, storage, revoked } 이거나 거절이다. */
+function postDisconnect(doc, body) {
+  return api(`/api/documents/${encodeURIComponent(doc)}/external`, { method: 'POST', body: JSON.stringify({ action: 'disconnect', ...body }) });
+}
+
+/** 부름의 name(manifest 의 requires.external[].name). 모양이 틀리면 던진다. */
+function externalName(params) {
+  const name = params?.name;
+  if (typeof name !== 'string' || name === '') throw new Error(t('name 은 manifest 의 requires.external 에 있는 이름이어야 합니다'));
+  return name;
+}
+
+/** 거절을 화면에 주는 모양 { ok: false, error, reason, summary }. summary 는 화면의 언어다. */
+function externalRefusal(out) {
+  return { ok: false, error: out?.error ?? 'PLUGIN_FAILURE', ...(out?.reason ? { reason: out.reason } : {}), summary: refusalText(out) ?? '' };
+}
+
+/** 다른 연결 부름이 아직 끝나지 않았다. */
+const externalBusyRefusal = () => ({ ok: false, error: 'INVALID_STATE', reason: 'external_busy', summary: t('다른 연결 요청을 처리하는 중입니다. 끝난 뒤 다시 누르세요') });
+/** 사람이 호스트의 창에서 [취소] 를 눌렀다. */
+const externalCancelled = () => ({ ok: false, error: 'INVALID_STATE', reason: 'cancelled', summary: t('사람이 취소했습니다') });
+
+/** 코어에서 그 연결의 상태와 호스트의 확인 창에 보일 것을 읽는다. 사람 키의 응답이라 연결 주소가 있다. 화면에는 넘기지 않는다. */
+function readExternal(doc, instance, name) {
+  return api(`/api/documents/${encodeURIComponent(doc)}/external?${new URLSearchParams({ instance, name })}`);
+}
+
+/** externalState(032 44.3절 2번). 바깥을 부르지 않는다. 화면에는 상태만 준다. */
+async function externalStateFor(doc, instance, params) {
+  if (!doc || !instance) throw new Error(t('작업이 열려 있지 않습니다'));
+  const out = await readExternal(doc, instance, externalName(params));
+  return out.ok === false ? externalRefusal(out) : { ok: true, ...out.state };
+}
+
+/** 사람의 클릭 안에서 빈 창을 연다. 승인 주소가 오면 sendWindow 로 보낸다. 팝업 막기에 걸리면 null 이다. */
+function openBlankWindow() {
+  try {
+    return window.open('about:blank', '_blank');
+  } catch {
+    return null;
+  }
+}
+
+/** 미리 연 빈 창을 승인 주소로 보낸다. 승인 서버의 화면이 이 창을 되짚지 못하게 opener 를 먼저 끊는다. */
+function sendWindow(w, url) {
+  w.opener = null;
+  w.location.replace(url);
+}
+
+/** 확인 창이 없었을 때(연결이 이미 있음) 승인 창을 여는 작은 창. [열기] 의 클릭 안에서 새 창을 열어 팝업 막기에 걸리지 않는다. */
+async function loginDialog(c, url, storage) {
+  let host = '';
+  try {
+    host = new URL(url).host;
+  } catch {}
+  await confirmDialog(t('{title} 로그인', { title: c.title ?? c.name }), [t('로그인 화면의 호스트: {host}', { host }), ...(storage ? [loginStorageLine(storage)] : [])], {
+    ok: t('열기'),
+    cancel: t('닫기'),
+    danger: false,
+    onOk: () => window.open(url, '_blank', 'noopener,noreferrer'),
+  });
+}
+
+/**
+ * connectExternal(032 44.3절 1번). 이 컴퓨터에 그 연결이 없으면 호스트의 확인 창을 띄우고 [연결] 일 때만 코어에 쓰라고 한다(confirmed). 확인 창의
+ * [연결] 클릭 안에서 빈 창을 먼저 열고, 승인 주소가 오면 그 창을 보낸다. 확인 창이 없었으면 "로그인 [열기]" 작은 창의 클릭으로 연다. 답은
+ * { ok: true, state } 이고 승인 주소는 싣지 않는다.
+ */
+async function connectExternalFor(doc, instance, params) {
+  if (!doc || !instance) throw new Error(t('작업이 열려 있지 않습니다'));
+  const name = externalName(params);
+  if (externalBusy) return externalBusyRefusal();
+  externalBusy = true;
+  let popup = null;
+  try {
+    const first = await readExternal(doc, instance, name);
+    if (first.ok === false) return externalRefusal(first);
+    const c = first.connect;
+    let confirmed = false;
+    if (!first.state.defined) {
+      const yes = await confirmDialog(
+        t('플러그인 {plugin} 이 외부 연결을 만들려고 합니다. 연결하면 이 주소로 작업의 결과물을 보낼 수 있게 됩니다.', { plugin: c.plugin.title }),
+        [
+          t('플러그인: {title} ({id}), 만든 곳: {maker}', { title: c.plugin.title, id: c.plugin.id, maker: makerLabel(c.plugin.maker) }),
+          t('연결 이름: {connection}', { connection: c.connection }),
+          t('주소의 호스트: {host}', { host: c.host }),
+          t('전체 주소: {url}', { url: c.url }),
+          ...(first.state.storage ? [loginStorageLine(first.state.storage)] : []),
+        ],
+        {
+          ok: t('연결'),
+          danger: false,
+          onOk: () => {
+            popup = openBlankWindow();
+          },
+        },
+      );
+      if (!yes) return externalCancelled();
+      confirmed = true;
+    }
+    const body = JSON.stringify({ requestId: newRequestId(), base: latestRev ?? currentBase(), instance, name, ...(confirmed ? { confirmed: true } : {}) });
+    const out = await api(`/api/documents/${encodeURIComponent(doc)}/external`, { method: 'POST', body });
+    if (out.ok === false) {
+      setStatus(refusalText(out), true);
+      return externalRefusal(out);
+    }
+    const url = out.approval?.url;
+    if (url && isApprovalLink(url)) {
+      if (popup && !popup.closed) {
+        sendWindow(popup, url);
+        popup = null;
+        setStatus(t('{title} 로그인 창을 열었습니다. 로그인이 끝나면 화면에 알립니다', { title: c.title ?? c.name }));
+      } else await loginDialog(c, url, out.state?.storage);
+    } else setStatus(t('외부 연결 {connection} 을 씁니다', { connection: c.connection }));
+    return { ok: true, state: out.state };
+  } finally {
+    // 쓰지 않은 빈 창은 닫는다(거절, 승인이 필요 없음)
+    popup?.close();
+    externalBusy = false;
+  }
+}
+
+/**
+ * chooseExternalOption(032 44.3절 3번). 사람이 고르는 칸의 값과 이름(x-aic-labels)을 호스트의 목록 창에 보이고, 사람이 고르면 외부 연결 화면과
+ * 같은 link-option 으로 바꾼다. "고르지 않음" 도 고를 수 있다. 화면 코드는 값을 고르지 못하고 고른 결과 { ok: true, chosen, chosenLabel } 만 받는다.
+ */
+async function chooseExternalFor(doc, instance, params) {
+  if (!doc || !instance) throw new Error(t('작업이 열려 있지 않습니다'));
+  const name = externalName(params);
+  const field = params.field;
+  if (typeof field !== 'string' || field === '') throw new Error(t('field 는 사람이 고르는 칸의 이름이어야 합니다'));
+  if (externalBusy) return externalBusyRefusal();
+  externalBusy = true;
+  try {
+    const first = await readExternal(doc, instance, name);
+    if (first.ok === false) return externalRefusal(first);
+    const link = first.state.instance;
+    if (!link) return { ok: false, error: 'INVALID_STATE', reason: 'not_connected', summary: t('아직 연결하지 않았습니다. 먼저 연결합니다') };
+    // 이름과 칸 설명은 사람 키의 화면 읽기에만 있다. 외부 연결 기본 화면과 같은 읽기다
+    const screen = await api(`/api/documents/${encodeURIComponent(doc)}/link/${encodeURIComponent(link)}`);
+    if (screen.ok === false) return externalRefusal(screen);
+    const o = (screen.link.personOptions ?? []).find((x) => x.field === field && x.declared === 'choice');
+    if (!o) return externalRefusal({ error: 'INVALID_INPUT', reason: 'person_option_unknown' });
+    const label = (v) => (o.labels?.[v] ? `${o.labels[v]} (${v})` : v);
+    const select = h('select', { 'aria-label': t('{field} 고르기', { field }), 'data-external-choice': field },
+      h('option', { value: '', ...(o.chosen === null ? { selected: true } : {}) }, t('고르지 않음')),
+      ...o.values.map((v) => h('option', { value: v, ...(o.chosen === v ? { selected: true } : {}) }, label(v))),
+      ...(o.stale ? [h('option', { value: o.chosen, selected: true, disabled: true }, t('{chosen} (도구의 목록에 없음)', { chosen: o.chosen }))] : []));
+    const yes = await confirmDialog(t('{title} 의 {field} 를 고릅니다', { title: first.connect.title ?? first.connect.name, field }), o.note ? [o.note] : [], { ok: t('고르기'), danger: false, extra: select, focus: select });
+    if (!yes) return externalCancelled();
+    const value = select.value === '' ? null : select.value;
+    const chosenLabel = value !== null ? (o.labels?.[value] ?? null) : null;
+    if (value === o.chosen) return { ok: true, chosen: value, chosenLabel };
+    const res = await api(`/api/documents/${encodeURIComponent(doc)}/link-option`, { method: 'POST', body: JSON.stringify({ requestId: newRequestId(), base: latestRev ?? currentBase(), instance: link, field, value }) });
+    if (res.ok === false) {
+      setStatus(refusalText(res), true);
+      return externalRefusal(res);
+    }
+    setStatus(t('연결 설정을 바꿨습니다: {field} 를 {value} 로', { field, value: value ?? t('고르지 않음') }));
+    return { ok: true, chosen: value, chosenLabel };
+  } finally {
+    externalBusy = false;
+  }
+}
+
+/**
+ * disconnectExternal(032 46.5절). 이 작업의 저장소에서 그 연결의 로그인을 지운다. 호스트의 로그아웃 확인 창을 띄우고 사람이 [로그아웃] 을 누를 때만
+ * 코어에 보낸다. 플러그인 화면은 창을 그리거나 누를 수 없다. 답은 { ok: true, connection, storage, revoked } 이고 토큰과 주소는 없다.
+ */
+async function disconnectExternalFor(doc, instance, params) {
+  if (!doc || !instance) throw new Error(t('작업이 열려 있지 않습니다'));
+  const name = externalName(params);
+  if (externalBusy) return externalBusyRefusal();
+  externalBusy = true;
+  try {
+    const first = await readExternal(doc, instance, name);
+    if (first.ok === false) return externalRefusal(first);
+    const c = first.connect;
+    const yes = await logoutDialog(c.title ?? c.name, first.state.storage);
+    if (!yes) return externalCancelled();
+    const out = await postDisconnect(doc, { instance, name });
+    if (out.ok === false) {
+      setStatus(refusalText(out), true);
+      return externalRefusal(out);
+    }
+    setStatus(t('저장소 {storage} 에서 {title} 로그아웃했습니다', { storage: storageLabelOf(out.storage), title: c.title ?? c.name }));
+    return { ok: true, connection: out.connection, storage: out.storage, revoked: out.revoked === true };
+  } finally {
+    externalBusy = false;
+  }
+}
+
+/** 외부 연결 기본 화면의 [로그아웃](032 46.5절 3번). 같은 확인 창을 쓰고, 그 외부 연결 인스턴스의 연결 로그인을 지운다. */
+async function logoutFromLink(instance, connection, storage) {
+  const doc = documentId;
+  if (!doc) return;
+  if (externalBusy) {
+    setStatus(externalBusyRefusal().summary, true);
+    return;
+  }
+  externalBusy = true;
+  try {
+    if (!(await logoutDialog(connection, storage))) return;
+    const out = await postDisconnect(doc, { instance });
+    if (out.ok === false) {
+      setStatus(refusalText(out), true);
+      return;
+    }
+    setStatus(t('저장소 {storage} 에서 {title} 로그아웃했습니다', { storage: storageLabelOf(out.storage), title: connection }));
+  } finally {
+    externalBusy = false;
+  }
+  if (doc === documentId) refreshLinkViews();
+}
+
+const METHODS = {
+  async readConcept(params) {
+    const doc = documentId;
+    const inst = shownInstance;
+    const gen = screenGen;
+    const q = new URLSearchParams();
+    if (typeof params?.target === 'string') q.set('scope', params.target);
+    if (Array.isArray(params?.targets) && params.targets.every((x) => typeof x === 'string')) q.set('targets', params.targets.join(','));
+    if (shownInstance) q.set('instance', shownInstance);
+    const query = q.toString() ? `?${q}` : '';
+    let out;
+    try {
+      out = await api(`/api/documents/${encodeURIComponent(documentId)}/concept${query}`);
+    } catch (err) {
+      conceptOk = false;
+      endWait();
+      refreshMemos();
+      throw err;
+    }
+    if (out.ok === false) {
+      // 플러그인을 불러오지 못해도 메모함은 열린다(029 4.1절)
+      conceptOk = false;
+      endWait();
+      refreshMemos();
+      throw new Error(refusalText(out));
+    }
+    // 읽는 사이 외부 연결 기본 화면으로 옮겼으면 그 화면의 기준과 메모함을 이 응답으로 바꾸지 않는다
+    if (screenKind === 'link') return out;
+    conceptOk = true;
+    latestRev = out.base;
+    // 옛 세대, 옛 인스턴스, 다른 작업의 늦은 응답에는 표를 붙이지 않는다. 그 응답을 그려도 그린 기준이 되지 못한다
+    if (gen === screenGen && doc === documentId && inst === shownInstance) {
+      const token = `${gen}.${(tokenSeq += 1)}`;
+      renderTokens.set(token, out.base);
+      out = { ...out, renderToken: token };
+    }
+    // 그린 기준을 알리지 않는 화면은 다시 읽기가 끝나면 기다림 창을 닫는다
+    if (!frameRenders) drewUpTo(out.base);
+    setStatus(statusNote ? t('{statusNote}. 기준 {base}', { statusNote, base: out.base }) : t('기준 {base}', { base: out.base }));
+    // 띠의 [옮기기] 는 부딪힘이 다 풀려야 다시 누를 수 있다
+    const conflicts = Array.isArray(out.conflicts) ? out.conflicts.length : 0;
+    if (conflicts !== conceptConflicts) {
+      conceptConflicts = conflicts;
+      renderBand();
+    }
+    refreshMemos();
+    return out;
+  },
+  /** 플러그인 화면이 스티커의 메모를 묻는다. ids 를 주지 않으면 메모함 전체다. */
+  async readMemos(params) {
+    const ids = Array.isArray(params?.ids) ? params.ids.filter((x) => typeof x === 'string') : null;
+    const q = ids ? `?ids=${ids.map(encodeURIComponent).join(',')}` : '';
+    return localMemos(await api(`/api/documents/${encodeURIComponent(documentId)}/memos${q}`));
+  },
+  async readChanges(params) {
+    const since = typeof params?.since === 'string' ? `?since=${encodeURIComponent(params.since)}` : '';
+    return localChanges(await api(`/api/documents/${encodeURIComponent(documentId)}/changes${since}`));
+  },
+  /**
+   * 플러그인 화면이 지금 작업의 결과물을 읽는다(033 4.2절). 인자가 없으면 목록이고, { artifact } 를 주면 그 결과물을
+   * 조작에 건네는 것과 같은 변환으로 나눈 구간(대응 순서)과 빠진 장면이다. 다른 작업의 결과물 id 는 코어가
+   * TARGET_NOT_FOUND 로 돌려준다. 읽기만 한다.
+   */
+  async readArtifacts(params) {
+    const doc = encodeURIComponent(documentId);
+    if (params?.artifact === undefined) {
+      const list = await api(`/api/documents/${doc}/artifacts`);
+      return list.ok === false ? list : { ok: true, artifacts: list.artifacts };
+    }
+    if (typeof params.artifact !== 'string' || params.artifact === '') throw new Error(t('artifact 는 결과물 id 여야 합니다'));
+    const out = await api(`/api/documents/${doc}/artifacts/${encodeURIComponent(params.artifact)}`);
+    if (out.ok === false) return out;
+    const { id, generation, instance, basis, unconfirmed, createdBy, createdAt, sections, missing } = out;
+    return { ok: true, id, generation, instance, basis, unconfirmed, createdBy, createdAt, sections, missing };
+  },
+  // 사람이 화면에서 하는 일도 AI 와 같은 경로로 저장된다. 응답을 잃으면 같은 요청 id 로 한 번 더 보낸다.
+  async applyOperation(req) {
+    if (typeof req?.base !== 'string' || !isSteps(req.steps)) throw new Error(t('조작의 모양이 맞지 않습니다'));
+    // 결과물을 건네는 칸은 모양만 보고 그대로 넘긴다. 빈 keys 나 반복된 키, 그 작업의 결과물인지는 코어가 AI 의 요청과 같게 본다(033 4.2절).
+    if (req.artifact !== undefined && !isArtifactField(req.artifact)) throw new Error(t('결과물 칸(artifact)의 모양이 맞지 않습니다. { id, keys } 로 보냅니다'));
+    // 화면이 그리는 인스턴스로 보낸다. 그 사이 옮겼으면 코어가 기준을 보고 거절한다(032 3.3절).
+    const body = JSON.stringify({
+      requestId: newRequestId(),
+      base: req.base,
+      ...(shownInstance ? { instance: shownInstance } : {}),
+      steps: req.steps,
+      ...(Array.isArray(req.resolves) ? { resolves: req.resolves } : {}),
+      ...(req.take === 'mine' || req.take === 'theirs' ? { take: req.take } : {}),
+      ...(req.artifact !== undefined ? { artifact: req.artifact } : {}),
+    });
+    const path = `/api/documents/${encodeURIComponent(documentId)}/operations`;
+    startWait();
+    let out;
+    try {
+      try {
+        out = await api(path, { method: 'POST', body });
+      } catch (err) {
+        if (!(err instanceof TypeError)) throw err;
+        out = await api(path, { method: 'POST', body });
+      }
+    } catch (err) {
+      endWait();
+      throw err;
+    }
+    // 바뀐 것이 없거나 거절이면 다시 그릴 것을 기다리지 않는다
+    if (out?.ok && typeof out.revision === 'string') endWaitAfterDraw(out.revision);
+    else endWait();
+    return out;
+  },
+  /**
+   * 플러그인 화면 안에서 누른 Ctrl+Z, Ctrl+Shift+Z, Ctrl+Y(032 42.5절 2번). 호스트의 버튼과 같이 지금 화면의 사람의 마지막 변경을 되돌리거나
+   * 다시 한다. 답은 코어의 응답이고, 거절이면 그 까닭을 상태 줄에도 보인다. 보내는 중이면 null 이다.
+   */
+  undo() {
+    return runUndo('undo');
+  },
+  redo() {
+    return runUndo('redo');
+  },
+  /**
+   * 화면이 쓸 수 있는 것. 개념 화면 선택(conceptSelection)과 출력 형식(output)은 코어가 그 작업과 인스턴스로 정한다(032 30절).
+   * 선택은 그린 기준을 알리는 화면에서만 받는다. 선택의 기준이 그 화면이 그린 것인지 호스트가 보기 때문이다.
+   */
+  async capabilities() {
+    if (!documentId) return api('/api/capabilities');
+    const q = new URLSearchParams({ document: documentId, ...(shownInstance ? { instance: shownInstance } : {}) });
+    const { files, ...caps } = await api(`/api/capabilities?${q}`);
+    // 커서가 AI 에게 있는 동안 주 화면은 보조 보기처럼 읽기만 한다. 고치는 도구가 숨고, 고르기와 선택 보내기도 하지 않는다
+    frameEdit = !aiHoldsCursor();
+    return {
+      ...caps,
+      ...(frameEdit ? {} : { edit: false }),
+      conceptSelection: Boolean(caps.conceptSelection) && frameRenders && frameEdit,
+      conceptPick: Boolean(caps.conceptPick) && frameRenders && frameEdit,
+      // 작업의 파일. readFile 은 커서가 AI 에게 있어도 된다(그림이 사라지지 않게). 더하기(pickFile, addFile)는 edit 가 false 가 아닐 때만이다. 옛 코어에는
+      // 없다. addFile 은 이 호스트가 그 부름을 안다는 표시다. 플러그인이 옛 호스트(답하지 않는다)와 가려 쓴다. 보기 화면은 더하지 않으므로 싣지 않는다.
+      // download 는 downloadFile 을 안다는 표시다. 내려받기는 작업을 바꾸지 않으므로 readFile 처럼 늘 싣는다
+      ...(files ? { files: { maxBytes: files.maxBytes, largeBytes: files.largeBytes, addFile: true, download: true } } : {}),
+      // 플러그인 화면에서 외부 연결 시작(032 44절). 연결과 설정 고르기, 로그아웃(032 46.5절)은 커서와 상관없는 사람의 일이라 AI 가 커서를 쥐어도 싣는다
+      external: { connect: true, disconnect: true },
+    };
+  },
+  /** 외부 연결의 지금 상태(032 44.3절 2번). { name } 이다. 바깥을 부르지 않고, 승인 주소와 연결 주소는 싣지 않는다. */
+  externalState(params) {
+    return externalStateFor(documentId, shownInstance, params);
+  },
+  /** 외부 연결 시작(032 44.3절 1번). { name } 이다. 확인 창과 로그인 창은 호스트가 연다. */
+  connectExternal(params) {
+    return connectExternalFor(documentId, shownInstance, params);
+  },
+  /** 사람이 고르는 설정을 호스트의 목록 창에서 고른다(032 44.3절 3번). { name, field } 이다. */
+  chooseExternalOption(params) {
+    return chooseExternalFor(documentId, shownInstance, params);
+  },
+  /** 이 작업의 저장소에서 그 연결의 로그아웃(032 46.5절). { name } 이다. 호스트의 확인 창에서 사람이 누를 때만 지운다. */
+  disconnectExternal(params) {
+    return disconnectExternalFor(documentId, shownInstance, params);
+  },
+  /**
+   * 작업의 파일을 하나 더한다(rawdev 2026-11-25 "2번으로 하자"). 파일 고르는 창은 호스트가 열고 올리기도 호스트가 한다. 플러그인 화면은 바이트를
+   * 만지지 않고 파일 id 와 사실만 받는다. accept 는 고르는 창의 거름(종류 image, text, other 나 media type)일 뿐이고 코어는 사람이 고른 것을 무엇이든
+   * 받는다. 큰 파일이면 올리기 전에 사람에게 한 번 묻는다.
+   */
+  async pickFile(params) {
+    const doc = documentId;
+    if (!doc) throw new Error(t('작업이 열려 있지 않습니다'));
+    if (aiHoldsCursor()) throw new Error(t('AI 가 작업하는 동안에는 파일을 더하지 않습니다'));
+    const limits = await addableFileLimits(doc);
+    const file = await chooseFile(acceptOf(params?.accept));
+    if (!file) return { ok: false, cancelled: true };
+    return uploadWorkFile(doc, file, file.name, limits);
+  },
+  /**
+   * 플러그인 화면이 이미 가진 바이트(끌어다 놓기나 붙여 넣기로 받은 File, 그 화면이 만든 Blob)를 작업의 파일로 더한다(rawdev 2026-11-29, aic.png
+   * 가 그림을 base64 record 대신 작업의 파일로 받기로 함). pickFile 은 고르는 창만 열어서 이런 바이트를 올릴 수 없었다. data 는 Blob(File 포함),
+   * ArrayBuffer, ArrayBuffer view(Uint8Array 등)만 받는다. 틀에서 온 메시지는 이 창의 것으로 복사되어 오므로 instanceof 로 가린다. name 은
+   * params.name, 없으면 File 의 이름, 없으면 file 이다. 검사와 답은 pickFile 과 같다(고르는 창만 열지 않는다).
+   */
+  async addFile(params) {
+    const doc = documentId;
+    if (!doc) throw new Error(t('작업이 열려 있지 않습니다'));
+    if (aiHoldsCursor()) throw new Error(t('AI 가 작업하는 동안에는 파일을 더하지 않습니다'));
+    const data = params?.data;
+    let blob;
+    if (data instanceof Blob) blob = data;
+    else if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) blob = new Blob([data]);
+    else throw new Error(t('data 는 Blob, File, ArrayBuffer, Uint8Array 같은 바이트여야 합니다'));
+    const name = typeof params.name === 'string' && params.name ? params.name : data instanceof File && data.name ? data.name : 'file';
+    const limits = await addableFileLimits(doc);
+    return uploadWorkFile(doc, blob, name, limits);
+  },
+  /**
+   * 작업의 파일 하나를 화면에 보일 모양으로 읽는다(rawdev 2026-11-25). 그림은 줄인 그림(없으면 크지 않은 원본)의 data: 주소, 글은 줄인 글(text)과
+   * 카드, 그 밖의 파일은 카드다. 보일 그림이 없는 그림도 카드다. width, height 는 늘 원본의 크기라 화면은 원본 크기로 놓고 줄인 그림을 늘린다.
+   * original 이면 크지 않은 파일(largeBytes 이하)의 원본 data: 주소다. 큰 파일의 원본은 화면에 싣지 않는다.
+   */
+  async readFile(params) {
+    const doc = documentId;
+    const id = params?.file;
+    if (typeof id !== 'string' || !/^file-[1-9][0-9]*$/.test(id)) throw new Error(t('file 은 작업의 파일 id(file-3 같은 것)여야 합니다'));
+    const original = params.original === true;
+    const facts = (await workFiles(doc)).find((f) => f.id === id);
+    if (!facts) return { ok: false, error: 'TARGET_NOT_FOUND', summary: t('파일 {file} 이 이 작업에 없습니다', { file: id }) };
+    const base = {
+      ok: true,
+      kind: facts.kind,
+      mediaType: facts.mediaType,
+      bytes: facts.bytes,
+      fileName: facts.fileName,
+      large: facts.large,
+      originalRemoved: !facts.original,
+      ...(facts.width ? { width: facts.width, height: facts.height } : {}),
+      reduced: facts.reduced,
+    };
+    const cacheKey = `${doc}\u0000${id}\u0000${original ? 'original' : 'shown'}`;
+    const cached = fileReads.get(cacheKey);
+    if (cached) return { ...base, ...cached };
+    let shown;
+    if (original) {
+      if (facts.large) return { ok: false, error: 'RESOURCE_LIMIT', summary: t('{fileName} 은 큰 파일({size})이라 화면에서 원본을 읽지 않습니다. 줄인 모양을 씁니다', { fileName: facts.fileName, size: sizeText(facts.bytes) }) };
+      const res = await fileFetch(doc, id, '');
+      if (!res.ok || !facts.original) return { ok: false, error: 'TARGET_NOT_FOUND', summary: t('{fileName} 의 원본이 없습니다', { fileName: facts.fileName }) };
+      shown = { dataUrl: await dataUrlOf(await res.blob()) };
+    } else {
+      const res = facts.kind === 'other' ? null : await fileFetch(doc, id, '?reduced=1');
+      const card = facts.kind === 'image' && res?.ok ? null : await fileCard(doc, id);
+      if (facts.kind === 'image') shown = res?.ok ? { dataUrl: await dataUrlOf(await res.blob()) } : { card };
+      else if (facts.kind === 'text') shown = { ...(res?.ok ? { text: await res.text() } : {}), card };
+      else shown = { card };
+    }
+    rememberFileRead(cacheKey, shown);
+    return { ...base, ...shown };
+  },
+  /**
+   * 작업의 파일 하나를 원본 그대로 사람에게 내려받게 한다(rawdev 2026-12-01 "모든 파일에 대해"). { file, fileName? } 이다. 읽기처럼 커서가 AI 에게
+   * 있어도 된다. 이 화면의 record 가 가리키는 파일인지는 코어가 이 화면의 인스턴스로 본다.
+   */
+  downloadFile(params) {
+    return downloadWorkFile(documentId, shownInstance, params);
+  },
+  /**
+   * 화면에서 지금 고른 것을 알린다(032 30절 11번). 모양은 shareSelection 의 { base, payload, records } 이고 null 이면 지운다. 코어는
+   * 메모리에만 두고 선택 id 를 만들지 않으며 AI 를 깨우지 않는다. AI 는 read_selection 에서 "화면에서 지금 고른 것(보내지 않음)" 으로
+   * 읽는다. 화면이 바뀌거나 창을 닫으면 호스트가 지운다.
+   */
+  async setPick(params) {
+    const doc = documentId;
+    const inst = shownInstance;
+    if (!doc) throw new Error(t('작업이 열려 있지 않습니다'));
+    const where = { kind: 'concept', ...(inst ? { instance: inst } : {}) };
+    if (params === null || params === undefined) {
+      screenPickAt = null;
+      return postPick(doc, { ...where, pick: null });
+    }
+    if (typeof params.base !== 'string' || !renderedRevs.has(params.base)) throw new Error(t('고른 것의 기준이 이 화면이 그렸다고 알린 revision 이 아닙니다. 다시 그린 뒤 고릅니다'));
+    if (!Array.isArray(params.records)) throw new Error(t('records 는 record id 목록이어야 합니다'));
+    // 답을 기다리는 사이 화면이 바뀌어도 지울 수 있게 보내기 전에 적어 둔다
+    screenPickAt = { doc, instance: inst };
+    return postPick(doc, { ...where, pick: { base: params.base, payload: params.payload, records: params.records } });
+  },
+  /** 화면에서 가리킨 곳과 사람의 말을 AI 와 나눈다(032 30절 1번). base 는 이 화면이 그렸다고 알린 기준이어야 한다. */
+  async shareSelection(params) {
+    if (typeof params?.base !== 'string' || !renderedRevs.has(params.base)) throw new Error(t('선택의 기준이 이 화면이 그렸다고 알린 revision 이 아닙니다. 다시 그린 뒤 가리킵니다'));
+    if (!Array.isArray(params.records)) throw new Error(t('records 는 record id 목록이어야 합니다'));
+    const body = JSON.stringify({
+      ...(shownInstance ? { instance: shownInstance } : {}),
+      base: params.base,
+      role: params.role,
+      ...(typeof params.said === 'string' ? { said: params.said } : {}),
+      payload: params.payload,
+      records: params.records,
+    });
+    const out = await api(`/api/documents/${encodeURIComponent(documentId)}/concept-selections`, { method: 'POST', body });
+    // 보낸 선택이 이 화면에서 고르기만 한 것을 대신한다. 코어가 지웠다
+    if (out?.ok) {
+      screenPickAt = null;
+      // AI 는 aic watch 가 켜져 있어야 깨어난다. 꺼져 있으면 아무 반응이 없으므로 무엇을 확인할지 알린다(rawdev 2026-11-29)
+      setStatus(t('선택 {selection} 을 AI 에게 보냈습니다. AI 가 반응하지 않으면 aic watch 가 켜져 있는지 AI 에게 물어보세요', { selection: out.selection }), false, true);
+    }
+    return out;
+  },
+  /** 수정된 revision 을 그린 뒤 다시 잰 값(032 30절 2번). payload.rev 는 이 화면이 그렸다고 알린 revision 이어야 한다. */
+  async reportMeasurement(params) {
+    if (typeof params?.selection !== 'string') throw new Error(t('selection 은 선택 id 여야 합니다'));
+    if (typeof params.payload?.rev !== 'string' || !renderedRevs.has(params.payload.rev)) throw new Error(t('다시 잰 값의 rev 가 이 화면이 그렸다고 알린 revision 이 아닙니다'));
+    return api(`/api/documents/${encodeURIComponent(documentId)}/concept-selections/${encodeURIComponent(params.selection)}/measurement`, { method: 'POST', body: JSON.stringify({ payload: params.payload }) });
+  },
+  /**
+   * 플러그인 출력을 파일로 보관하고 이 창에서 내려받는다(032 30절 3번). 플러그인 화면은 sandbox 라 스스로 내려받지 못한다.
+   * 결과물 탭의 파일 목록에도 남아 나중에 다시 받을 수 있다. view 를 주면 그 보기로 저장한다(capabilities 의 outputView).
+   */
+  async saveOutput(params) {
+    if (typeof params?.base !== 'string' || !renderedRevs.has(params.base)) throw new Error(t('저장의 기준이 이 화면이 그렸다고 알린 revision 이 아닙니다. 다시 그린 뒤 저장합니다'));
+    // png 의 크기는 scale(배율 1, 2, 4, 8)이나 size(가장 긴 변의 픽셀 수) 하나다. 값은 코어가 본다(032 30절 10번)
+    const body = JSON.stringify({
+      ...(shownInstance ? { instance: shownInstance } : {}),
+      base: params.base,
+      format: params.format,
+      ...(params.scale !== undefined ? { scale: params.scale } : {}),
+      ...(params.size !== undefined ? { size: params.size } : {}),
+      // 보기 조건(032 39절). 모양과 칸 이름은 코어가 read_image 와 같이 본다
+      ...(params.view !== undefined ? { view: params.view } : {}),
+    });
+    const out = await api(`/api/documents/${encodeURIComponent(documentId)}/outputs`, { method: 'POST', body });
+    if (!out?.ok) return out;
+    refreshOutputs();
+    try {
+      const reduced = await downloadOutput(out.output, out.fileName);
+      setStatus(t('{fileName} 을 저장하고 내려받았습니다', { fileName: out.fileName }) + reducedNote(reduced));
+    } catch (err) {
+      setStatus(t('{fileName} 은 저장했으나 내려받지 못했습니다({message}). 결과물 탭에서 다시 받습니다', { fileName: out.fileName, message: err.message }), true);
+    }
+    return { ok: true, output: out.output, artifact: out.artifact, fileName: out.fileName, ...(out.width ? { width: out.width, height: out.height } : {}) };
+  },
+};
+
+function validMessage(d) {
+  if (typeof d !== 'object' || d === null || d.aic !== 1) return false;
+  if (d.event === 'ready') return true;
+  if (d.event === 'rendered') return typeof d.token === 'string';
+  return typeof d.id === 'number' && typeof d.method === 'string' && Object.prototype.hasOwnProperty.call(METHODS, d.method);
+}
+
+window.addEventListener('message', async (e) => {
+  if (e.source !== frame.contentWindow || !validMessage(e.data)) return;
+  if (e.data.event === 'ready') {
+    frameReady = true;
+    // 새로 올린 화면이다. 그린 기준 알림을 보내는지는 화면이 밝힌다(032 10.3절).
+    pluginRenders = e.data.rendered === true;
+    // 기본 화면이 주 화면인 동안에는 숨긴 플러그인 화면이 세대와 그린 기준을 바꾸지 않는다
+    if (screenKind === 'link') return;
+    frameRenders = pluginRenders;
+    newScreenGeneration();
+    if (documentId) post({ event: 'change', rev: latestRev });
+    return;
+  }
+  if (e.data.event === 'rendered') {
+    // 지금 세대에서 내준 표만 받는다. 그린 기준은 뒤로 가지 않는다
+    const base = renderTokens.get(e.data.token);
+    if (frameRenders && base && (!drawnRev || seqOf(base) > seqOf(drawnRev))) drawnRev = base;
+    if (frameRenders && base) renderedRevs.add(base);
+    if (frameRenders) drewUpTo(base);
+    return;
+  }
+  const { id, method, params } = e.data;
+  // 숨긴 플러그인 화면은 지금 주 화면이 아니다. 부름에는 거절로 답해 그 화면이 기다리지 않게 한다
+  if (screenKind === 'link') {
+    post({ id, error: t('이 화면은 지금 주 화면이 아닙니다') });
+    return;
+  }
+  try {
+    post({ id, result: await METHODS[method](params) });
+  } catch (err) {
+    setStatus(err.message, true);
+    post({ id, error: err.message });
+  }
+});
+
+// EventSource 는 머리글을 붙이지 못한다. 키가 주소에 남지 않도록 fetch 로 읽는다.
+async function listen(doc) {
+  stream?.abort();
+  const ctl = new AbortController();
+  stream = ctl;
+  let delay = 500;
+  while (!ctl.signal.aborted) {
+    try {
+      const res = await fetch(`/api/documents/${encodeURIComponent(doc)}/events`, {
+        headers: { authorization: `Bearer ${key}` },
+        signal: ctl.signal,
+      });
+      if (!res.ok) throw new Error(String(res.status));
+      delay = 500;
+      // 끊긴 뒤에는 놓친 알림이 있을 수 있으니 전체를 다시 읽는다. revision 이 늘지 않은 결과물과 선택, 옮기기 제안, 외부 연결의 상태도 다시 읽는다.
+      post({ event: 'change', rev: latestRev });
+      postView({ event: 'change', rev: latestRev });
+      post({ event: 'external' });
+      postView({ event: 'external' });
+      refreshArtifacts();
+      refreshOutputs();
+      refreshInstances();
+      refreshLinkViews();
+      refreshActivity();
+      refreshFileBand();
+      refreshUndo();
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = '';
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let cut;
+        while ((cut = buf.indexOf('\n\n')) >= 0) {
+          const block = buf.slice(0, cut);
+          const kind = /^event: (\S+)/m.exec(block)?.[1];
+          const m = /^data: (\S+)/m.exec(block);
+          buf = buf.slice(cut + 2);
+          // 종류를 단 알림은 revision 이 아니다(030 7.3절, 032 10.3절)
+          if (kind === 'artifact') refreshArtifacts(true);
+          else if (kind === 'selection') loadArtifact();
+          else if (kind === 'switch') refreshInstances();
+          // 커서를 쥔 쪽이 바뀌었다(032 33절). 띠와 기다림 상자가 인스턴스 읽기의 cursor 칸으로 그린다
+          else if (kind === 'cursor') refreshInstances();
+          // 플러그인 출력 파일이 더해졌다(032 30절)
+          else if (kind === 'output') refreshOutputs();
+          // 외부 연결 기록이 더해졌다(실행 기록, 관찰, 보고, 처리). revision 이 아니므로 기본 화면과 보기, 결과물 탭의 표현만 다시 읽는다.
+          // 승인, 설명 읽기, 사람이 고르는 설정의 변화도 이것이라 플러그인 화면에 external 을 알린다. 화면은 externalState 를 다시 읽는다(032 44.4절)
+          else if (kind === 'link') {
+            refreshLinkViews();
+            post({ event: 'external' });
+            postView({ event: 'external' });
+          }
+          // AI 의 활동이 바뀌었다(032 22절 2번). 기다림 상자가 열려 있을 때만 다시 읽는다
+          else if (kind === 'activity') refreshActivity();
+          // 작업의 파일이 더해지거나 지워졌거나, 쓰이지 않게 된 큰 파일이 있다. 목록을 다시 읽고 띠에서 지울지 묻는다
+          else if (kind === 'file') refreshFileBand();
+          // 모르는 종류의 알림도 revision 으로 읽지 않는다
+          else if (!kind && m) {
+            // 작업을 연 뒤 한 번만 보이는 알림("가져왔습니다" 같은 것)은 다음 변경에서 지운다
+            if (statusNoteOnce && statusNote === statusNoteOnce) statusNote = null;
+            statusNoteOnce = null;
+            if (holdingChange) heldChange = { rev: m[1] };
+            else post({ event: 'change', rev: m[1] });
+            postView({ event: 'change', rev: m[1] });
+            // 인스턴스 더하기와 옮김도 revision 이다. 옮겼으면 주 화면을 바꾼다
+            refreshInstances();
+            // 사람의 변경과 되돌리기도 revision 이다. 버튼과 다음 단계의 요약을 다시 읽는다(032 42.5절)
+            refreshUndo();
+            if (!conceptOk) refreshMemos();
+            // 결과물 글은 그대로이고 "그 뒤 바뀐 것" 만 새 개념에 맞춘다. 탭이 닫혀 있으면 열 때 읽는다.
+            if (artifactId && sideTab === 'artifact') loadArtifact();
+            // 기본 화면도 새 revision 에서 다시 읽는다. 지워진 장면 표시와 그린 기준이 그 revision 에 맞는다
+            if (screenKind === 'link') loadLinkScreen();
+            if (viewInstance?.kind === 'link') loadViewLink();
+          }
+        }
+      }
+    } catch (err) {
+      if (ctl.signal.aborted) return;
+      setStatus(t('연결이 끊겼습니다. 다시 잇는 중'), true);
+    }
+    await new Promise((r) => setTimeout(r, delay));
+    delay = Math.min(delay * 2, 5000);
+  }
+}
+
+// 창을 닫거나 다른 주소로 가면 고르기만 한 것을 지운다(032 30절 11번). keepalive 로 보내 창이 닫혀도 요청이 간다
+window.addEventListener('pagehide', () => {
+  dropScreenPick(true);
+  dropTextPick(true);
+});
+
+/** 작업을 연다. 이름이 open 이면 전역의 window.open 을 덮어 새 창을 열 수 없으므로 openDocument 로 둔다(032 44.3절 1번의 승인 창). */
+async function openDocument(doc) {
+  documentId = doc;
+  storageSet(DOC_NAME, doc);
+  message.hidden = true;
+  homeEl.hidden = true;
+  updateWorkButton();
+  renderWatchState();
+  frame.hidden = false;
+  // 앞 작업의 막은 화면 경고는 내린다. 이 작업의 화면 읽기가 다시 정한다
+  if (blockedShown) leaveBlockedScreen();
+  side.hidden = false;
+  syncSideButtons();
+  memoState = null;
+  memoEdit = null;
+  memoOpen.clear();
+  memoQuery = '';
+  memoPage = 0;
+  memoSearchEl.value = '';
+  intentEdit = null;
+  lastOwn = null;
+  conceptOk = false;
+  refreshMemos();
+  artifactList = [];
+  artifactId = null;
+  artifactView = null;
+  renderedBody = null;
+  pendingSelection = null;
+  syncTextPick();
+  refreshArtifacts();
+  outputList = [];
+  refreshOutputs();
+  shownInstance = null;
+  undoState = null;
+  renderUndo();
+  newScreenGeneration();
+  instancesState = null;
+  conceptConflicts = 0;
+  statusNote = null;
+  menuKey = null;
+  bandKey = null;
+  // 고르기와 [그룹] 메뉴는 그 작업의 것이다(032 43.2절)
+  pickMode = false;
+  picked.clear();
+  groupMenuFor = null;
+  pickToggle.setAttribute('aria-pressed', 'false');
+  // 앞 작업의 기본 화면을 새 작업의 화면 읽기가 끝날 때까지 남겨 두지 않는다. 남기면 앞 작업의 처리 버튼이 새 작업 이름으로 눌린다
+  if (screenKind === 'link') {
+    linkState = null;
+    linkKeys.delete('main');
+    linkView.replaceChildren(h('p', { class: 'empty' }, t('불러오는 중')));
+  }
+  // 보기와 그림은 그 작업의 것이다. 작업을 바꾸면 닫고 버린다
+  closeView();
+  forgetImages();
+  if (extEdit) dropImage(extEdit);
+  extEdit = null;
+  artifactLinks = [];
+  artifactLinkIds = '';
+  renderInstances();
+  setStatus(t('불러오는 중'));
+  await showScreen();
+  refreshInstances();
+  listen(doc);
+}
+
+/** 편집 인스턴스의 화면을 띄운다. 같은 플러그인의 다른 인스턴스면 화면을 그대로 두고 다시 읽게 한다. */
+async function showScreen() {
+  const doc = documentId;
+  const screen = await api(`/api/documents/${encodeURIComponent(doc)}/screen`);
+  if (doc !== documentId || screen.ok === false) return;
+  shownInstance = screen.instance;
+  // 화면을 바꾸거나 인스턴스를 옮기면 그때까지 받은 기준과 그린 기준은 이 화면의 것이 아니다
+  newScreenGeneration();
+  // 되돌리기 버튼은 아래에서 화면의 종류를 정한 뒤 이 화면의 것으로 다시 읽는다. 외부 연결 화면에서는 숨긴다(032 42.5절)
+  // 등록 사이트의 알림으로 막은 플러그인(036 18절)은 화면을 올리지 않고 그 자리에 경고를 보인다
+  if (screen.blocked) {
+    showBlockedScreen(screen);
+    refreshUndo();
+    return;
+  }
+  if (blockedShown) leaveBlockedScreen();
+  // 외부 연결 인스턴스는 iframe 대신 호스트가 기본 화면을 그린다(032 10.2절). 플러그인 화면은 숨긴 채 둔다.
+  if (screen.kind === 'link') {
+    showLinkScreen();
+    refreshUndo();
+    return;
+  }
+  if (screenKind === 'link') leaveLinkScreen();
+  refreshUndo();
+  frame.setAttribute('title', screen.title);
+  // 같은 플러그인의 화면이어도 작업이나 인스턴스가 바뀌면 다시 올린다. 화면은 펼친 것, 고른 것, 처음 본 것 같은 자기 상태를 지니는데,
+  // 다시 올리지 않으면 그 상태가 다른 작업으로 넘어간다(record id 가 작업마다 같은 번호부터라 겹친다, 2026-11-24)
+  const shownFor = `${doc} ${screen.instance}`;
+  if (frame.getAttribute('src') !== screen.ui || frame.getAttribute('data-for') !== shownFor) {
+    frameReady = false;
+    frame.setAttribute('data-for', shownFor);
+    frame.setAttribute('src', screen.ui);
+    // 일부 내장 브라우저는 sandbox iframe 을 막는다. 빈 화면으로 두지 않고 알린다.
+    setTimeout(() => {
+      if (!frameReady) setStatus(t('화면을 올리지 못했습니다. 이 브라우저가 sandbox iframe 을 막는지 확인하세요.'), true);
+    }, 5000);
+  } else post({ event: 'change', rev: null });
+}
+
+// 위쪽 줄의 "지금: 이름(id)", [옮기기 ▾] 와 열린 제안의 띠(032 10.1절).
+const KIND = () => ({ concept: t('개념'), link: t('외부 연결') });
+
+// 왼쪽 화면 목록의 줄마다 보이는 플러그인의 이름과 아이콘(rawdev 2026-11-29 "플러그인이 많아지니 헷갈려"). 처음 화면이 읽는 플러그인 목록(homeData)에서 찾는다.
+// 작업을 바로 열면 그 목록이 아직 없으므로, 목록에 없는 package 를 처음 만나면 한 번 읽는다. 못 읽거나 그래도 없으면 package 이름을 보이고 아이콘은 첫 글자다
+const kindsAsked = new Set();
+
+/** 인스턴스의 플러그인. 외부 연결은 플러그인이 아니라 연결 종류를 보인다. */
+function instancePlugin(i) {
+  if (i.kind === 'link') return { package: i.package, title: KIND().link, icon: null };
+  const p = homeKind(i.package);
+  return { package: i.package, title: p?.title ?? i.package, icon: p?.icon ?? null };
+}
+
+/** 목록에 없는 package 가 있으면 플러그인 목록을 한 번 더 읽는다. 읽어서 바뀌면 loadHome 이 화면 목록을 다시 그린다. */
+function askKinds(instances) {
+  const missing = instances.filter((i) => i.kind !== 'link' && !homeKind(i.package) && !kindsAsked.has(i.package));
+  if (!missing.length) return;
+  for (const i of missing) kindsAsked.add(i.package);
+  loadHome().catch(() => undefined);
+}
+
+/** 줄의 아래 글. 플러그인 이름(외부 연결은 연결 종류와 연결 이름)이고, 지금 고치는 인스턴스면 쉼표 뒤에 그것을 붙인다. */
+function instanceKindText(i, p, editing) {
+  const kind = i.kind === 'link' && i.connection ? `${p.title}(${i.connection})` : p.title;
+  return editing ? `${kind}, ${t('지금 고치는 중')}` : kind;
+}
+
+/** 인스턴스와 열린 제안을 다시 읽는다. 읽는 중에 또 부르면 끝난 뒤 한 번만 더 읽고, 부른 쪽은 그 마지막 읽기까지 기다린다. */
+function refreshInstances() {
+  if (instancesBusy) {
+    instancesAgain = true;
+    return instancesBusy;
+  }
+  instancesBusy = (async () => {
+    do {
+      instancesAgain = false;
+      await readInstances();
+    } while (instancesAgain);
+  })().finally(() => {
+    instancesBusy = null;
+  });
+  return instancesBusy;
+}
+
+/** 편집 인스턴스가 바뀌었을 때 보기 탭을 맞춘다. 보던 인스턴스가 주 화면이 되면 보기는 닫고, 다른 인스턴스의 보기는 그대로 두고 다시 읽는다. */
+function editingChanged(editingId, lastSwitch) {
+  // AI 가 바로 옮긴 것(ai_direct)은 동의를 묻는 띠가 없었으므로 옮긴 것과 이유를 상태 줄에 적는다(032 33절 11번)
+  const here = lastSwitch?.to === editingId ? lastSwitch.mode : null;
+  statusNote = here === 'without_ai' ? t('AI 확인 없이 옮김') : here === 'ai_direct' ? t('AI 가 이 화면으로 옮김{v1}', { v1: lastSwitch.reason ? `(${lastSwitch.reason})` : '' }) : null;
+  if (viewInstance?.id === editingId) closeView();
+  else refreshView();
+}
+
+/** 인스턴스와 열린 제안을 한 번 읽는다. 옮겨졌으면 주 화면을 목적지 인스턴스의 화면으로 바꾼다. */
+async function readInstances() {
+  if (!documentId) return;
+  const mine = ++instancesSeq;
+  const doc = documentId;
+  let out;
+  try {
+    out = await api(`/api/documents/${encodeURIComponent(doc)}/instances`);
+  } catch (err) {
+    if (mine === instancesSeq) setStatus(err.message, true);
+    return;
+  }
+  if (mine !== instancesSeq || doc !== documentId || out.ok === false) return;
+  instancesState = out;
+  renderInstances();
+  // 외부 연결 인스턴스가 더해지면 결과물 탭의 표현도 다시 읽는다
+  const linkIds = out.instances.filter((i) => i.kind === 'link').map((i) => i.id).join(',');
+  if (linkIds !== artifactLinkIds) {
+    artifactLinkIds = linkIds;
+    loadArtifactLinks();
+  }
+  // 커서를 쥔 쪽이 바뀌어 플러그인이 받은 편집 가능 여부와 달라졌으면 주 화면을 다시 올린다(032 33절 7번)
+  if (frameEdit !== null && frameEdit === aiHoldsCursor() && screenKind !== 'link' && frame.getAttribute('src')) {
+    frameEdit = null;
+    frameReady = false;
+    newScreenGeneration();
+    frame.setAttribute('src', frame.getAttribute('src'));
+  }
+  // 옮긴 응답이 이미 화면 읽기를 시작했으면 그것을 기다린다
+  if (screenLoading) await screenLoading;
+  if (doc !== documentId) return;
+  if (shownInstance && out.editing.id !== shownInstance) {
+    editingChanged(out.editing.id, out.lastSwitch);
+    await showScreen();
+  }
+}
+
+function renderInstances() {
+  const s = instancesState;
+  if (!s) {
+    editingEl.hidden = true;
+    switchWrap.hidden = true;
+    instanceToggle.hidden = true;
+    removedScreens.hidden = true;
+    movedScreens.hidden = true;
+    pickBar.hidden = true;
+    renderBand();
+    return;
+  }
+  editingEl.hidden = false;
+  // 화면이 하나여도 보인다. 이름을 바꾸고 무엇을 쓰고 있는지 보는 곳이기도 하다(032 27절)
+  switchWrap.hidden = false;
+  instanceToggle.hidden = false;
+  askKinds(s.instances);
+  const plugins = s.instances.map(instancePlugin);
+  const groups = s.groups ?? [];
+  // 고른 화면 가운데 목록에 없는 것(지웠거나 옮긴 것)은 뺀다
+  for (const id of [...picked]) if (!s.instances.some((i) => i.id === id && i.active)) picked.delete(id);
+  // 플러그인 목록을 늦게 읽으면 이름과 아이콘이 바뀌므로 키에 넣는다. 그룹, 접은 그룹, 고르기, 열린 [그룹] 메뉴도 넣는다
+  const key = JSON.stringify([s.instances, s.editing, plugins, groups, [...foldedGroups()], pickMode, [...picked], groupMenuFor]);
+  if (key !== menuKey) {
+    menuKey = key;
+    editingEl.replaceChildren(t('지금: '), h('b', {}, `${s.editing.title}(${s.editing.id})`));
+    // 지운 화면(active false)은 목록에 두지 않고 아래의 지운 화면 칸에 둔다(032 41.5절). 남은 화면이 하나면 [지우기] 를 두지 않는다
+    const removable = s.instances.filter((i) => i.active).length > 1;
+    const active = s.instances.flatMap((i, n) => (i.active ? [{ i, n }] : []));
+    const rowOf = ({ i, n }) => screenRow(s, i, plugins[n], removable, groups);
+    if (!groups.length) switchMenu.replaceChildren(...active.map(rowOf));
+    else {
+      // 화면 그룹(032 43.2절). 그룹마다 머리와 줄이고, 그룹 밖의 화면은 끝의 "그룹 밖" 아래에 둔다. 접은 그룹도 지금 고치는 화면의 줄은 보인다
+      const folded = foldedGroups();
+      const parts = [];
+      for (const g of groups) {
+        const members = active.filter(({ i }) => i.group === g.id);
+        const shown = folded.has(g.id) ? members.filter(({ i }) => i.id === s.editing.id) : members;
+        parts.push(groupHead(s, g, members.map(({ i }) => i), folded.has(g.id), removable));
+        parts.push(h('div', { class: 'group-body', role: 'none', 'data-group-body': g.id, ...dropTarget(g.id) }, ...shown.map(rowOf)));
+      }
+      const outside = active.filter(({ i }) => !i.group || !groups.some((g) => g.id === i.group));
+      parts.push(h('div', { class: 'group-head outside', role: 'none', 'data-group-outside': '', ...dropTarget(null) }, t('그룹 밖')));
+      parts.push(...outside.map(rowOf));
+      switchMenu.replaceChildren(...parts);
+    }
+    renderRemovedScreens(s.instances, plugins);
+    renderMovedScreens(s.instances, plugins);
+    renderPickBar(s, groups);
+  }
+  renderBand();
+}
+
+/**
+ * 목록의 줄 하나. 이름(누르면 옮기기 제안), [보기], [이름], [그룹], [지우기] 다(032 27절, 41.5절, 43.2절). 고르기 중에는 앞에 고르는 상자가 있다.
+ * 줄을 끌어 그룹 머리나 그룹 안에 놓으면 그 그룹에 넣는다.
+ */
+function screenRow(s, i, plugin, removable, groups) {
+  const editing = i.id === s.editing.id;
+  return h('div', { class: `menu-row${editing ? ' current' : ''}`, role: 'none', draggable: 'true', 'data-row': i.id, on: { dragstart: (e) => dragScreen(e, i.id) } },
+    pickMode
+      ? h('input', { type: 'checkbox', 'data-pick': i.id, 'aria-label': t('{title}({id}) 고르기', { title: i.title, id: i.id }), ...(picked.has(i.id) ? { checked: true } : {}), on: { change: (e) => togglePick(i.id, e.currentTarget.checked) } })
+      : null,
+    h('button', { type: 'button', role: 'menuitem', 'data-instance': i.id, title: editing ? t('지금 고치는 화면') : t('이 화면으로 옮기기를 제안'), disabled: editing, on: { click: () => sendSwitch({ to: i.id }) } },
+      kindIcon(plugin),
+      h('span', { class: 'text' },
+        h('span', { class: 'name' }, `${i.title}(${i.id})`),
+        h('span', { class: 'kind', 'data-plugin': i.package }, instanceKindText(i, plugin, editing)))),
+    // 지금 주 화면이 아닌 인스턴스 옆에는 [보기] 를 둔다. 오른쪽 칸의 보기 탭에서 읽기만 한다(032 21절). 주 화면은 바뀌지 않는다
+    editing ? null : h('button', { type: 'button', role: 'menuitem', class: 'view-btn', 'data-view': i.id, 'aria-label': t('{title}({id}) 읽기만 하며 보기', { title: i.title, id: i.id }), on: { click: () => openView(i.id) } }, t('보기')),
+    h('button', { type: 'button', role: 'menuitem', class: 'view-btn', 'data-rename': i.id, 'aria-label': t('{title}({id}) 이름 바꾸기', { title: i.title, id: i.id }), on: { click: (e) => startRename(e.currentTarget.closest('.menu-row'), i) } }, t('이름')),
+    iconButton('folder', t('{title}({id}) 의 그룹', { title: i.title, id: i.id }), () => toggleGroupMenu(i.id), { class: 'icon-btn', role: 'menuitem', 'data-group-menu-open': i.id, 'aria-expanded': String(groupMenuFor === i.id) }),
+    // 지금 고치는 화면은 지우지 않는다. 먼저 다른 화면으로 옮긴다(032 41.2절)
+    removable && !editing ? iconButton('trash', t('{title}({id}) 화면 지우기', { title: i.title, id: i.id }), () => removeScreen(i), { class: 'icon-btn danger', role: 'menuitem', 'data-remove-screen': i.id }) : null,
+    // 열리지 않거나 같은 버전인데 코드가 바뀐 인스턴스는 한 줄로 알린다(036 9절, 14.4절)
+    i.notice ? h('div', { class: 'ip-note', 'data-instance-notice': i.id }, i.notice) : null,
+    groupMenuFor === i.id ? groupMenu([i.id], i.group ?? null, groups) : null,
+  );
+}
+
+/** 지운 화면 칸(032 41.5절). 지운 화면이 없으면 칸이 없다. [되살리기] 는 묻지 않는다. 되돌릴 수 있는 일이기 때문이다. 옮긴 화면은 따로 둔다. */
+function renderRemovedScreens(instances, plugins) {
+  const rows = instances.flatMap((i, n) =>
+    i.active || i.movedTo
+      ? []
+      : [h('div', { class: 'menu-row removed-row', 'data-removed': i.id },
+          kindIcon(plugins[n]),
+          h('span', { class: 'text' },
+            h('span', { class: 'name' }, `${i.title}(${i.id})`),
+            h('span', { class: 'kind', 'data-plugin': i.package }, instanceKindText(i, plugins[n], false))),
+          // 지운 화면도 오른쪽 칸에서 읽기만 하며 본다(032 41.3절 4번)
+          h('button', { type: 'button', class: 'view-btn', 'data-removed-view': i.id, 'aria-label': t('{title}({id}) 읽기만 하며 보기', { title: i.title, id: i.id }), on: { click: () => openView(i.id) } }, t('보기')),
+          h('button', { type: 'button', class: 'view-btn', 'data-restore-screen': i.id, 'aria-label': t('{title}({id}) 되살리기', { title: i.title, id: i.id }), on: { click: () => sendInstanceActive(i, true) } }, t('되살리기')))],
+  );
+  removedScreens.hidden = rows.length === 0;
+  removedHead.textContent = t('지운 화면 ({count})', { count: rows.length });
+  removedList.replaceChildren(...rows);
+}
+
+/**
+ * 보관 작업으로 옮긴 화면 칸(032 43.1절). 옮긴 화면이 없으면 칸이 없다. 줄마다 보관 작업과 그 작업에서의 id 가 있고 [열기] 는 보관 작업을 연다.
+ * 이 작업에서는 그 화면을 읽거나 고치지 않는다.
+ */
+function renderMovedScreens(instances, plugins) {
+  const rows = instances.flatMap((i, n) =>
+    !i.movedTo
+      ? []
+      : [h('div', { class: 'menu-row removed-row', 'data-moved': i.id },
+          kindIcon(plugins[n]),
+          h('span', { class: 'text' },
+            h('span', { class: 'name' }, `${i.title}(${i.id})`),
+            h('span', { class: 'kind' }, t('보관 작업 {document} 의 {instance}', { document: workTitleOf(i.movedTo.document), instance: i.movedTo.instance }))),
+          h('button', { type: 'button', class: 'view-btn', 'data-moved-open': i.movedTo.document, 'aria-label': t('보관 작업 {document} 열기', { document: workTitleOf(i.movedTo.document) }), on: { click: () => openWork(i.movedTo.document) } }, t('열기')))],
+  );
+  movedScreens.hidden = rows.length === 0;
+  movedHead.textContent = t('보관 작업으로 옮긴 화면 ({count})', { count: rows.length });
+  movedList.replaceChildren(...rows);
+}
+
+/** 작업의 이름. 처음 화면의 작업 목록에 없으면 id 다. */
+function workTitleOf(id) {
+  return homeData?.documents?.find((d) => d.id === id)?.title ?? workDocs.find((d) => d.id === id)?.title ?? id;
+}
+
+// ---- 화면 그룹, 고르기, 여러 화면 지우기, 보관 작업으로 옮기기(032 43절) ----
+// 접은 그룹은 이 브라우저에만 둔다(localStorage 의 aic.instancePanel.folded.<작업 id>, 그룹 id 목록). 고르기와 [그룹] 메뉴는 화면의 상태다
+let pickMode = false;
+const picked = new Set();
+let groupMenuFor = null;
+let groupsBusy = false;
+const FOLDED_KEY = (doc) => `aic.instancePanel.folded.${doc}`;
+
+/** 이 작업에서 접은 그룹. 저장소를 읽지 못하면 하나도 접지 않은 것으로 본다. */
+function foldedGroups() {
+  if (!documentId) return new Set();
+  try {
+    const v = JSON.parse(localStorage.getItem(FOLDED_KEY(documentId)) ?? '[]');
+    return new Set(Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function toggleFold(id) {
+  const folded = foldedGroups();
+  if (folded.has(id)) folded.delete(id);
+  else folded.add(id);
+  try {
+    localStorage.setItem(FOLDED_KEY(documentId), JSON.stringify([...folded]));
+  } catch {
+    // 이 브라우저가 저장하지 못하면 다시 그릴 때까지만 접는다
+  }
+  renderInstances();
+}
+
+/**
+ * 그룹 머리(032 43.2절 4번). 누르면 접고 편다. 이름, 화면 수, [이름], [지우기], [옮기기], [풀기] 가 있다. AI 가 제안한 그룹은 점선으로 그리고 그렇다고
+ * 적고 [확정] 을 둔다. 머리를 끌어 다른 그룹 머리에 놓으면 그 앞으로 차례를 바꾼다. 줄을 머리에 놓으면 그 그룹에 넣는다.
+ */
+function groupHead(s, g, members, folded, removable) {
+  const all = s.instances.filter((i) => i.group === g.id && !i.movedTo);
+  const removing = members.filter((i) => i.id !== s.editing.id);
+  const head = h('div', { class: `group-head${g.suggested ? ' suggested' : ''}`, role: 'none', draggable: 'true', 'data-group': g.id, on: { dragstart: (e) => dragGroup(e, g.id), ...dropTarget(g.id).on } },
+    h('button', { type: 'button', class: 'group-toggle', 'data-group-toggle': g.id, 'aria-expanded': String(!folded), on: { click: () => toggleFold(g.id) } },
+      h('span', { 'aria-hidden': 'true' }, folded ? '▸' : '▾'),
+      h('span', { class: 'group-name' }, g.name),
+      h('span', { class: 'group-count' }, `(${members.length})`)),
+    g.suggested ? button(t('확정'), () => sendGroups({ action: 'confirm', group: g.id }, t('그룹 \'{name}\' 을 확정했습니다', { name: g.name })), 'view-btn', { 'data-group-confirm': g.id }) : null,
+    button(t('이름'), () => startGroupRename(head, g), 'view-btn', { 'data-group-rename': g.id, 'aria-label': t('그룹 {name} 이름 바꾸기', { name: g.name }) }),
+    removable && removing.length ? iconButton('trash', t('그룹 {name} 의 화면 지우기', { name: g.name }), () => removeScreens(members, s), { class: 'icon-btn danger', 'data-group-remove': g.id }) : null,
+    all.length ? iconButton('archive', t('그룹 {name} 의 화면을 보관 작업으로 옮기기', { name: g.name }), () => moveScreens(all, s), { 'data-group-move': g.id }) : null,
+    button(t('풀기'), () => sendGroups({ action: 'remove', group: g.id }, t('그룹 \'{name}\' 을 풀었습니다. 그 화면은 그룹 밖으로 갔습니다', { name: g.name })), 'view-btn', { 'data-group-ungroup': g.id }),
+    g.suggested ? h('span', { class: 'group-note' }, t('AI 가 제안한 그룹')) : null,
+  );
+  return head;
+}
+
+/** 화면을 넣을 그룹을 고르는 메뉴. 그룹마다, 그룹 밖으로, 새 그룹이다. ids 는 넣을 화면이고 current 는 그 화면이 지금 든 그룹이다. */
+function groupMenu(ids, current, groups) {
+  return h('div', { class: 'group-menu', role: 'menu', 'data-group-menu': ids.join(',') },
+    ...groups.map((g) => button(g.name, () => moveToGroup(ids, g.id), 'view-btn', { role: 'menuitem', 'data-group-choice': g.id, disabled: current === g.id })),
+    current ? button(t('그룹 밖으로'), () => moveToGroup(ids, null), 'view-btn', { role: 'menuitem', 'data-group-choice': '' }) : null,
+    button(t('새 그룹'), () => newGroup(ids), 'view-btn', { role: 'menuitem', 'data-group-new': '' }),
+  );
+}
+
+function toggleGroupMenu(id) {
+  groupMenuFor = groupMenuFor === id ? null : id;
+  renderInstances();
+}
+
+/** 끌어 놓기. 줄은 화면 id 를, 그룹 머리는 그룹 id 를 싣는다. */
+const DRAG_SCREEN = 'application/x-aic-screen';
+const DRAG_GROUP = 'application/x-aic-group';
+function dragScreen(e, id) {
+  e.dataTransfer.setData(DRAG_SCREEN, id);
+  e.dataTransfer.effectAllowed = 'move';
+}
+function dragGroup(e, id) {
+  // 머리 안의 버튼을 끌기 시작한 것도 머리를 끄는 것이다. 줄을 끈 것과 겹치지 않게 그룹 id 만 싣는다
+  e.dataTransfer.setData(DRAG_GROUP, id);
+  e.dataTransfer.effectAllowed = 'move';
+  e.stopPropagation();
+}
+
+/** 놓을 곳. group 이 null 이면 그룹 밖이다. 줄을 놓으면 그 그룹에 넣고, 그룹 머리를 다른 그룹 머리에 놓으면 그 앞으로 차례를 바꾼다. */
+function dropTarget(group) {
+  const accepts = (e) => e.dataTransfer.types.includes(DRAG_SCREEN) || (group !== null && e.dataTransfer.types.includes(DRAG_GROUP));
+  return {
+    on: {
+      dragover: (e) => {
+        if (!accepts(e)) return;
+        e.preventDefault();
+        e.currentTarget.classList.add('drop');
+      },
+      dragleave: (e) => e.currentTarget.classList.remove('drop'),
+      drop: (e) => {
+        e.currentTarget.classList.remove('drop');
+        const screen = e.dataTransfer.getData(DRAG_SCREEN);
+        const moving = e.dataTransfer.getData(DRAG_GROUP);
+        if (!screen && !moving) return;
+        e.preventDefault();
+        if (screen) {
+          const inst = instancesState?.instances.find((i) => i.id === screen);
+          if (inst && (inst.group ?? null) !== group) moveToGroup([screen], group);
+        } else if (group && moving !== group) reorderGroups(moving, group);
+      },
+    },
+  };
+}
+
+/** 그룹 moving 을 그룹 before 의 앞으로 옮긴다. 코어에는 그룹 전체의 새 차례를 보낸다. */
+function reorderGroups(moving, before) {
+  const order = (instancesState?.groups ?? []).map((g) => g.id).filter((id) => id !== moving);
+  order.splice(order.indexOf(before), 0, moving);
+  sendGroups({ action: 'order', groups: order }, t('그룹의 차례를 바꿨습니다'));
+}
+
+/** 화면 ids 를 그룹에 넣는다(group 이 null 이면 그룹 밖으로). */
+function moveToGroup(ids, group) {
+  const name = (instancesState?.groups ?? []).find((g) => g.id === group)?.name;
+  groupMenuFor = null;
+  return sendGroups({ action: 'move', instances: ids, group }, group ? t('그룹 \'{name}\' 에 넣었습니다', { name }) : t('그룹 밖으로 뺐습니다'));
+}
+
+/** 이름을 묻는 창. 이름을 적고 [확인] 을 누르면 그 이름이고, [취소] 면 null 이다. */
+async function askName(text, value, ok) {
+  const input = h('input', { type: 'text', value, maxlength: String(INSTANCE_TITLE_MAX), 'data-dialog-name': '', 'aria-label': t('그룹 이름') });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      document.getElementById('dialogOk').click();
+    }
+  });
+  const yes = await confirmDialog(text, [], { ok, danger: false, extra: input, focus: input });
+  return yes ? input.value.trim() : null;
+}
+
+/** 새 그룹을 만든다. ids 를 주면 그 화면을 함께 넣는다(같은 revision 이다). */
+async function newGroup(ids = []) {
+  groupMenuFor = null;
+  const name = await askName(t('새 그룹의 이름을 적으세요'), '', t('만들기'));
+  if (name === null) return renderInstances();
+  if (!name) return setStatus(t('이름을 적으세요'), true);
+  await sendGroups({ action: 'add', name, ...(ids.length ? { instances: ids } : {}) }, t('그룹 \'{name}\' 을 만들었습니다', { name }));
+  if (ids.length) clearPicks();
+}
+
+/** 그룹 머리를 이름 칸으로 바꾼다. Enter 나 [저장] 으로 보내고, Esc 나 [취소] 는 되돌린다. */
+function startGroupRename(head, g) {
+  const input = h('input', { type: 'text', value: g.name, maxlength: String(INSTANCE_TITLE_MAX), 'data-group-name-input': g.id, 'aria-label': t('그룹 {name} 의 새 이름', { name: g.name }) });
+  const cancel = () => {
+    menuKey = null;
+    renderInstances();
+  };
+  const save = () => {
+    const name = input.value.trim();
+    if (!name) return setStatus(t('이름을 적으세요'), true);
+    if (name === g.name) return cancel();
+    sendGroups({ action: 'rename', group: g.id, name }, t('그룹 이름을 바꿨습니다: \'{from}\' 에서 \'{name}\' 로', { from: g.name, name }));
+  };
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      save();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      cancel();
+    }
+  });
+  head.replaceChildren(input, button(t('저장'), save, 'view-btn', { 'data-group-rename-save': g.id }), button(t('취소'), cancel, 'view-btn', { 'data-group-rename-cancel': g.id }));
+  head.removeAttribute('draggable');
+  input.focus();
+  input.select();
+}
+
+/** 그룹 바꾸기를 보낸다(POST groups). 되면 done 을 상태 줄에 보이고, 거절은 그 까닭을 보인다. */
+async function sendGroups(body, done) {
+  if (groupsBusy || !documentId) return null;
+  const doc = documentId;
+  const base = latestRev ?? currentBase();
+  if (!base) {
+    setStatus(t('화면을 다 그린 뒤 다시 누르세요'), true);
+    return null;
+  }
+  groupsBusy = true;
+  let res = null;
+  try {
+    res = await api(`/api/documents/${encodeURIComponent(doc)}/groups`, { method: 'POST', body: JSON.stringify({ requestId: newRequestId(), base, ...body }) });
+  } catch (err) {
+    setStatus(err.message, true);
+  } finally {
+    groupsBusy = false;
+  }
+  if (doc !== documentId) return res;
+  if (res && !res.ok) setStatus(groupRefusal(res), true, true);
+  else if (res) setStatus(done);
+  menuKey = null;
+  await refreshInstances();
+  return res;
+}
+
+/** 그룹 바꾸기의 거절 글. 코어의 글은 영어이고 화면은 reason 으로 고른다(refusalText 의 group_name_taken, group_unknown, moved). */
+function groupRefusal(res) {
+  return refusalText(res);
+}
+
+// 고르기(032 43.2절 5번). 목록 머리의 [고르기] 를 누르면 줄마다 고르는 상자가 생기고 아래 띠에 [지우기], [옮기기], [그룹으로] 가 나온다
+function setPickMode(on) {
+  pickMode = on;
+  if (!on) picked.clear();
+  groupMenuFor = null;
+  pickToggle.setAttribute('aria-pressed', String(on));
+  renderInstances();
+}
+pickToggle.addEventListener('click', () => setPickMode(!pickMode));
+groupAddBtn.addEventListener('click', () => newGroup());
+
+function togglePick(id, on) {
+  if (on) picked.add(id);
+  else picked.delete(id);
+  renderInstances();
+}
+
+function clearPicks() {
+  if (pickMode) setPickMode(false);
+}
+
+/** 고르기 띠. 고른 화면 수와 [지우기], [옮기기], [그룹으로], [취소] 다. [그룹으로] 는 그룹을 고르는 메뉴를 띠 아래에 연다. */
+function renderPickBar(s, groups) {
+  pickBar.hidden = !pickMode;
+  if (!pickMode) return pickBar.replaceChildren();
+  const chosen = s.instances.filter((i) => picked.has(i.id));
+  const none = chosen.length === 0;
+  const parts = [
+    h('span', { class: 'pick-count', 'data-pick-count': String(chosen.length) }, t('{count}개 고름', { count: chosen.length })),
+    button(tIn('screen', '지우기'), () => removeScreens(chosen, s), 'view-btn', { 'data-pick-remove': '', disabled: none }),
+    button(t('옮기기'), () => moveScreens(chosen, s), 'view-btn', { 'data-pick-move': '', disabled: none }),
+    button(t('그룹으로'), () => toggleGroupMenu('pick'), 'view-btn', { 'data-pick-group': '', disabled: none, 'aria-expanded': String(groupMenuFor === 'pick') }),
+    button(t('취소'), () => setPickMode(false), 'view-btn', { 'data-pick-cancel': '' }),
+  ];
+  if (groupMenuFor === 'pick' && !none) parts.push(groupMenu(chosen.map((i) => i.id), null, groups));
+  pickBar.replaceChildren(...parts);
+}
+
+/** 여러 화면 지우기의 화면 하나가 걸린 까닭(032 43.2절 6번). 지우기 하나의 까닭과 같은 글이다. */
+function refusedText(r, s) {
+  const title = s.instances.find((i) => i.id === r.instance)?.title ?? r.instance;
+  const why =
+    r.reason === 'referenced_by'
+      ? t('남는 화면의 {list} 가 이 화면을 가리킵니다', { list: (r.referencedBy ?? []).map((x) => x.record).join(', ') })
+      : r.reason === 'link_instance'
+        ? t('외부 연결 화면은 보관 작업으로 옮기지 않습니다. 지우세요')
+        : r.reason === 'plugin_missing'
+          ? t('이 화면의 플러그인이 이 컴퓨터에 없거나 데이터 버전이 달라 옮기지 못합니다')
+          : screenRefusal({ reason: r.reason, openGenerations: r.openGenerations }, false);
+  return `${title}(${r.instance}): ${why}`;
+}
+
+/**
+ * 여러 화면 지우기(032 43.2절 6번). 묻고 보낸다. 하나라도 걸리면 코어는 아무것도 지우지 않고 걸린 화면과 까닭을 모두 돌려준다. 지금 고치는 화면이
+ * 들어 있으면 그 화면만 빼고 할지 묻고, AI 가 끝내지 않은 생성이 있으면 함께 닫을지 묻는다(41.9절). 나머지 까닭은 상태 줄에 보인다.
+ */
+async function removeScreens(list, s) {
+  if (screenActiveBusy || !documentId || !list.length) return;
+  const doc = documentId;
+  const yes = await confirmDialog(t('화면 {count}개를 지웁니다. 화면의 내용은 지워지지 않고 아래 \'지운 화면\' 에 남아 언제든 되살릴 수 있습니다', { count: list.length }), list.map((i) => `${i.title}(${i.id})`), { ok: tIn('screen', '지우기') });
+  if (!yes || doc !== documentId) return;
+  let ids = list.map((i) => i.id);
+  let close = false;
+  for (let round = 0; round < 3 && ids.length; round += 1) {
+    const res = await sendRemoveMany(ids, close);
+    if (!res || doc !== documentId) return;
+    if (res.ok) {
+      setStatus(t('화면 {count}개를 지웠습니다. 아래 \'지운 화면\' 에서 되살릴 수 있습니다', { count: ids.length }));
+      clearPicks();
+      return;
+    }
+    const refused = res.reason === 'instances_refused' ? (res.details?.refused ?? []) : [];
+    if (!refused.length) return setStatus(screenRefusal(res, false), true, true);
+    const editing = refused.find((r) => r.reason === 'editing_instance');
+    const others = refused.filter((r) => r.reason !== 'editing_instance' && r.reason !== 'generation_open');
+    if (others.length) return setStatus(t('지우지 않았습니다. {list}', { list: refused.map((r) => refusedText(r, s)).join('. ') }), true, true);
+    if (editing) {
+      const title = s.instances.find((i) => i.id === editing.instance)?.title ?? editing.instance;
+      const skip = await confirmDialog(t('지금 고치는 화면 \'{title}\' 은 지울 수 없습니다. 그 화면만 빼고 지울까요?', { title }), [], { ok: t('빼고 지우기') });
+      if (!skip || doc !== documentId) return;
+      ids = ids.filter((id) => id !== editing.instance);
+      continue;
+    }
+    const count = refused.reduce((n, r) => n + (r.openGenerations?.length ?? 0), 0);
+    const again = await confirmDialog(t('AI 가 이 화면들에서 시작하고 끝내지 않은 결과물 만들기가 {count}개 있습니다. 지우면 함께 닫히고, AI 는 그것을 끝낼 수 없습니다. 지울까요?', { count }), [], { ok: tIn('screen', '지우기') });
+    if (!again || doc !== documentId) return;
+    close = true;
+  }
+}
+
+/** 여러 화면 지우기를 보낸다(POST instance-active 의 instances). */
+async function sendRemoveMany(ids, closeGenerations) {
+  const base = latestRev ?? currentBase();
+  if (!base) {
+    setStatus(t('화면을 다 그린 뒤 다시 누르세요'), true);
+    return null;
+  }
+  screenActiveBusy = true;
+  try {
+    return await api(`/api/documents/${encodeURIComponent(documentId)}/instance-active`, { method: 'POST', body: JSON.stringify({ requestId: newRequestId(), base, instances: ids, active: false, ...(closeGenerations ? { closeGenerations: true } : {}) }) });
+  } catch (err) {
+    setStatus(err.message, true);
+    return null;
+  } finally {
+    screenActiveBusy = false;
+    menuKey = null;
+    refreshInstances();
+  }
+}
+
+/**
+ * 보관 작업으로 옮기기(032 43.3절, 43.4절). 확인 창 하나로 묻는다. 처음 옮길 때는 보관 작업을 새로 만들고, 저장소가 여럿이면 어느 저장소에 만들지
+ * 고른다(기본은 이 작업의 저장소). 지금 고치는 화면이 들어 있으면 빼고 할지 묻는다. 보관 작업에 넣은 뒤 이 작업에서 빼지 못하면 [다시] 를 묻고,
+ * 같은 요청(같은 moveId)으로 다시 보낸다. 코어는 이미 넣은 것을 알고 건너뛴다.
+ */
+async function moveScreens(list, s) {
+  if (screenActiveBusy || !documentId || !list.length) return;
+  const doc = documentId;
+  let info = null;
+  try {
+    info = await api(`/api/documents/${encodeURIComponent(doc)}/archive`);
+  } catch (err) {
+    return setStatus(err.message, true);
+  }
+  if (doc !== documentId || info?.ok === false) return info && setStatus(refusalText(info), true);
+  const docTitle = workTitleOf(doc);
+  const names = list.map((i) => `${i.title}(${i.id})`);
+  let select = null;
+  if (!info.archive && (info.storages ?? []).length > 1) {
+    select = h('select', { 'data-archive-storage': '', 'aria-label': t('보관 작업을 만들 저장소') },
+      ...info.storages.map((st) => h('option', { value: st.name, ...(st.name === info.storage ? { selected: true } : {}) }, storageLabelOf(st.name))));
+  }
+  const text = info.archive
+    ? t('화면 {count}개를 보관 작업 \'{archive}\' 으로 옮깁니다. 이 작업에서는 빠지고, 보관 작업에서 읽고 고칠 수 있습니다', { count: list.length, archive: info.archive.title })
+    : t('화면 {count}개를 보관 작업으로 옮깁니다. 보관 작업 \'{archive}\' 을 새로 만듭니다. 이 작업에서는 빠지고, 보관 작업에서 읽고 고칠 수 있습니다', { count: list.length, archive: t('{title} (archive)', { title: docTitle }) });
+  const extra = select ? h('label', null, t('보관 작업을 만들 저장소'), select) : null;
+  const yes = await confirmDialog(text, names, { ok: t('옮기기'), danger: false, ...(extra ? { extra } : {}) });
+  if (!yes || doc !== documentId) return;
+  let ids = list.map((i) => i.id);
+  const storage = select ? select.value : undefined;
+  for (let round = 0; round < 3 && ids.length; round += 1) {
+    const base = latestRev ?? currentBase();
+    if (!base) return setStatus(t('화면을 다 그린 뒤 다시 누르세요'), true);
+    const body = { requestId: newRequestId(), base, instances: ids, moveId: `mv-${newRequestId()}`, ...(storage && storage !== info.storage ? { storage } : {}) };
+    const res = await sendMove(body);
+    if (!res || doc !== documentId) return;
+    if (res.ok) {
+      setStatus(t('화면 {count}개를 보관 작업 \'{archive}\' 으로 옮겼습니다', { count: ids.length, archive: info.archive?.title ?? t('{title} (archive)', { title: docTitle }) }));
+      clearPicks();
+      loadHome().catch(() => undefined);
+      return;
+    }
+    const refused = res.reason === 'instances_refused' ? (res.details?.refused ?? []) : [];
+    const editing = refused.find((r) => r.reason === 'editing_instance');
+    if (editing && refused.length === 1) {
+      const title = s.instances.find((i) => i.id === editing.instance)?.title ?? editing.instance;
+      const skip = await confirmDialog(t('지금 고치는 화면 \'{title}\' 은 옮길 수 없습니다. 그 화면만 빼고 옮길까요?', { title }), [], { ok: t('빼고 옮기기'), danger: false });
+      if (!skip || doc !== documentId) return;
+      ids = ids.filter((id) => id !== editing.instance);
+      continue;
+    }
+    return setStatus(refused.length ? t('옮기지 않았습니다. {list}', { list: refused.map((r) => refusedText(r, s)).join('. ') }) : moveRefusal(res), true, true);
+  }
+}
+
+/** 옮기기를 보낸다. 보관 작업에 넣은 뒤 이 작업에서 빼지 못했으면(저장소가 바빴거나 연결이 끊겼다) [다시] 를 묻고 같은 요청을 다시 보낸다. */
+async function sendMove(body) {
+  const doc = documentId;
+  for (;;) {
+    screenActiveBusy = true;
+    let res = null;
+    let failed = null;
+    try {
+      res = await api(`/api/documents/${encodeURIComponent(doc)}/archive`, { method: 'POST', body: JSON.stringify(body) });
+    } catch (err) {
+      failed = err.message;
+    } finally {
+      screenActiveBusy = false;
+      menuKey = null;
+      refreshInstances();
+    }
+    const retry = failed !== null || (res && !res.ok && (res.error === 'STORE_BUSY' || res.error === 'STALE_BASE' || res.reason === 'base_unknown'));
+    if (!retry || doc !== documentId) return res;
+    const again = await confirmDialog(t('옮기기를 끝내지 못했습니다({message}). 보관 작업에 넣은 사본은 그대로 있습니다. 다시 할까요?', { message: failed ?? moveRefusal(res) }), [], { ok: t('다시'), danger: false });
+    if (!again || doc !== documentId) return null;
+    // 기준이 늦었으면 새 기준으로 보낸다. moveId 는 그대로라 코어는 보관 작업에 이미 넣은 것을 건너뛴다
+    if (res?.error === 'STALE_BASE' || res?.reason === 'base_unknown') body = { ...body, requestId: newRequestId(), base: latestRev ?? currentBase() };
+  }
+}
+
+/** 옮기기의 거절 글. */
+function moveRefusal(res) {
+  if (res?.reason === 'changed_during_move') return t('옮기는 동안 화면이 바뀌어 이 작업에서 빼지 않았습니다. 보관 작업에는 바뀌기 전의 사본이 남았습니다. 다시 옮기세요');
+  if (res?.reason === 'archive_work') return t('보관 작업의 화면은 다른 보관 작업으로 옮기지 않습니다');
+  if (res?.reason === 'moved') return t('이미 보관 작업으로 옮긴 화면입니다');
+  return refusalText(res);
+}
+
+// 화면 지우기와 되살리기(032 41절). 지우기는 확인 창을 띄운 뒤 보내고, 되살리기는 바로 보낸다. 거절은 그 까닭을 상태 줄에 보인다.
+let screenActiveBusy = false;
+
+/** 화면을 지우지 않는 까닭(032 41.2절). 코어의 글과 같고, 영어 화면은 reason 으로 같은 뜻의 글을 고른다. */
+function screenRefusal(res, active) {
+  const known = {
+    editing_instance: t('지금 고치는 화면은 지울 수 없습니다. 먼저 다른 화면으로 옮긴 뒤 지우세요'),
+    last_instance: t('작업에 화면이 하나는 있어야 합니다'),
+    pending_changes: t('AI 나 사람이 이 화면에서 아직 합치지 않은 변경이 있습니다'),
+    open_conflicts: t('풀리지 않은 부딪힘이 있습니다'),
+    switch_pending: t('이 화면을 옮기는 제안이 진행 중입니다'),
+    generation_open: t('AI 가 이 화면에서 시작하고 끝내지 않은 결과물 만들기가 {count}개 있습니다', { count: res.openGenerations?.length ?? 0 }),
+    transmission_running: t('이 연결로 보낸 요청이 아직 끝나지 않았습니다'),
+  }[res.reason];
+  if (known) return known;
+  if (active && res.error === 'INCOMPATIBLE_VERSION') return t('이 화면의 플러그인이 이 컴퓨터에 없거나 데이터 버전이 달라 되살릴 수 없습니다');
+  return refusalText(res);
+}
+
+/**
+ * 코어의 거절 글. 코어의 글은 영어다(rawdev 2026-11-30, 999 4.2절). 사람의 화면에 보이는 거절 가운데 reason 이 있는 것은 화면의 언어로
+ * 같은 뜻의 글을 고르고, 모르는 reason 이면 코어의 글을 그대로 보인다.
+ */
+function refusalText(res) {
+  const d = res?.details && typeof res.details === 'object' ? res.details : {};
+  const known = {
+    // 커서를 쥔 AI 대화의 이름이 있으면 그 이름으로 적는다(032 33절 12번)
+    cursor_with_ai: () =>
+      cursorLabel(res.cursor)
+        ? t('{label} 작업 중입니다. 끝나면 커서가 돌아옵니다. 기다리지 않으려면 [가져오기] 를 누르고, 작업을 중지하려면 그 AI 대화창에서 AI 를 중지시킵니다. 메모는 지금도 쓸 수 있습니다', { label: cursorLabel(res.cursor) })
+        : t('AI 작업 중입니다. 끝나면 커서가 돌아옵니다. 기다리지 않으려면 [가져오기] 를 누르고, 작업을 중지하려면 AI 대화창에서 AI 를 중지시킵니다. 메모는 지금도 쓸 수 있습니다'),
+    instance_inactive: () => t('지운 화면입니다. 되살린 뒤에 고칠 수 있습니다'),
+    // 화면 그룹과 보관 작업(032 43절)
+    moved: () => t('보관 작업으로 옮긴 화면입니다. 보관 작업에서 엽니다'),
+    group_name_taken: () => t('같은 이름의 그룹이 이미 있습니다'),
+    group_unknown: () => t('그 그룹이 이 작업에 없습니다. 화면을 다시 읽습니다'),
+    duplicate_title: () => t('이 저장소에 같은 이름의 작업이 이미 있습니다'),
+    advisory_not_pending: () => t('답할 알림이 없습니다. 화면을 다시 읽습니다'),
+    advisory_changed: () => t('알림이 바뀌었습니다. 화면을 다시 읽고 답하세요'),
+    // 메모함의 외부 결과 메모(memo/memo.ts). 화면이 먼저 보는 것과 같은 글이다
+    external_link_invalid: () => t('링크는 http 나 https 주소만 받습니다'),
+    image_type_unsupported: () => t('그림은 png, jpeg, webp, gif 만 붙일 수 있습니다. SVG 와 HTML 은 받지 않습니다'),
+    image_too_large: () => t('그림은 2MB 까지 붙일 수 있습니다'),
+    image_data_invalid: () => t('그림의 내용을 읽지 못했습니다'),
+    image_content_mismatch: () => t('그림의 내용이 밝힌 형식과 다릅니다. 그림 파일을 다시 고르세요'),
+    external_not_editable: () => t('외부 결과는 메모를 만들 때만 넣습니다. 바꾸려면 새 메모를 만들고 이 메모를 지웁니다'),
+    // 외부 연결 화면의 사람이 고르는 설정(link/links.ts 의 chooseOption)
+    person_option_unknown: () => t('그 값은 저장한 도구 설명에서 고를 수 있는 값이 아닙니다. 화면을 다시 읽고 고르세요'),
+    // 화면의 downloadFile(files/files.ts 의 download)
+    file_not_used: () => t('이 화면이 쓰지 않는 파일 {file} 은 내려받지 않습니다. 화면은 자기 record 가 가리키는 파일만 내려받습니다', { file: d.file }),
+    original_removed: () => (d.deleted ? t('{fileName} 의 원본을 지워서 내려받을 수 없습니다', { fileName: d.fileName }) : t('{fileName} 의 원본이 이 컴퓨터에 없어 내려받을 수 없습니다', { fileName: d.fileName })),
+    // 플러그인 화면에서 외부 연결 시작(link/external.ts, 032 44절)
+    no_connect: () => t('이 플러그인의 manifest 에 그 이름으로 만들 연결이 없습니다'),
+    connection_name_taken: () => t('이 컴퓨터에 같은 이름의 연결 {connection} 이 다른 주소로 있습니다. 사람이 쓴 연결 정의 파일(connections.json)은 덮지 않습니다. 그 연결의 이름을 바꾸거나 지운 뒤 다시 연결합니다', { connection: d.connection }),
+    connections_file_invalid: () => t('연결 정의 파일(connections.json)을 읽거나 쓰지 못해 아무것도 쓰지 않았습니다. 파일을 고친 뒤 다시 연결합니다'),
+    confirm_required: () => t('연결을 만들기 전에 확인 창에서 [연결] 을 눌러야 합니다'),
+    messages_unreadable: () => t('플러그인의 메시지 표 파일 {file} 을 읽지 못해 연결을 만들지 않았습니다', { file: d.file }),
+    not_sent: () => t('외부 도구에 연결하지 못했습니다. 까닭은 외부 연결 화면에 있습니다'),
+    no_response: () => t('외부 도구가 시간 안에 답하지 않았습니다. 까닭은 외부 연결 화면에 있습니다'),
+    invalid_response: () => t('외부 도구의 응답이 약속한 모양이 아닙니다'),
+    unsupported_protocol: () => t('외부 도구가 AIC 가 아는 프로토콜 버전을 모릅니다'),
+    ...STORAGE_REFUSALS(d),
+    ...TRANSFER_REFUSALS(d),
+  }[res?.reason];
+  return known ? known() : (res?.summary ?? res?.error);
+}
+
+/**
+ * 저장소 화면의 거절(store/storages.ts, store/folders.ts 의 reason). 코어의 글은 영어이고 화면은 reason 과 details 의 값으로 고른 언어의 글을
+ * 만든다(999 4.2절, rawdev 2026-11-30). details 의 message 는 드라이버나 디스크가 준 글이라 그대로 붙인다.
+ */
+const STORAGE_REFUSALS = (d) => ({
+  name_required: () => t('저장소 이름을 적어 주세요'),
+  name_too_long: () => t('저장소 이름은 {max}자까지입니다', { max: d.max }),
+  name_bad_characters: () => t('저장소 이름에는 줄바꿈 같은 글자를 넣을 수 없습니다'),
+  name_taken: () => t('저장소 이름 "{name}" 은 이미 있습니다. 다른 이름을 적어 주세요', { name: d.name }),
+  folder_required: () => t('폴더를 골라 주세요'),
+  folder_missing: () => t('폴더 {folder} 이 없습니다. 있는 폴더를 골라 주세요', { folder: d.folder }),
+  default_folder: () => t('이 폴더는 기본 저장소입니다. 목록에서 "{local}" 을 고르세요', { local: t('로컬') }),
+  folder_taken: () => t('이 폴더는 이미 저장소 "{name}" 입니다', { name: storageLabelOf(d.name) }),
+  folder_open_failed: () => t('폴더 {folder} 에 저장소를 열지 못했습니다: {message}', { folder: d.folder, message: d.message }),
+  dsn_taken: () => t('이 접속 주소의 데이터베이스는 이미 목록에 있습니다'),
+  dsn_required: () => t('접속 주소를 넣어 주세요'),
+  dsn_format: () => t('접속 주소는 postgresql:// 이나 postgres:// 로 시작합니다'),
+  connect_failed: () => t('접속하지 못했습니다({place}): {message}', { place: d.place, message: d.message }),
+  add_failed: () => t('저장소를 더하지 못했습니다: {message}', { message: d.message }),
+  not_listed: () => t('저장소 {name} 이 목록에 없습니다', { name: storageLabelOf(d.name) }),
+  folder_gone: () => t('폴더가 없습니다. 지워졌거나 옮겨졌습니다'),
+  dsn_not_saved: () => t('접속 주소가 비밀 파일에 없습니다. 다시 넣어 주세요'),
+  dsn_change_failed: () => t('접속 주소를 바꾸지 못했습니다: {message}', { message: d.message }),
+  // MySQL 과 SQL Server 의 로그인(032 45.2절)
+  login_failed: () => t('로그인하지 못했습니다({place}). 사용자와 비밀번호를 확인하세요: {message}', { place: d.place, message: d.message }),
+  server_too_old: () => t('이 서버는 AIC 가 쓰기에 버전이 낮습니다({place}): {message}', { place: d.place, message: d.message }),
+  kind_unknown: () => t('MySQL 이나 SQL Server 를 고르세요'),
+  host_required: () => t('서버 주소를 적어 주세요'),
+  host_bad: () => t('서버 주소 칸에는 서버 주소만 적습니다. 포트는 포트 칸에 적으세요'),
+  port_bad: () => t('포트는 1부터 65535 까지의 수입니다'),
+  user_required: () => t('사용자를 적어 주세요'),
+  database_required: () => t('데이터베이스를 고르거나 적어 주세요'),
+  database_bad: () => t('데이터베이스 이름이 너무 길거나 줄바꿈 같은 글자가 있습니다'),
+  database_taken: () => t('이 데이터베이스는 이미 목록에 있습니다'),
+  login_not_saved: () => t('로그인 정보가 비밀 파일에 없습니다. 다시 로그인해 주세요'),
+  login_change_failed: () => t('로그인을 바꾸지 못했습니다: {message}', { message: d.message }),
+  reopen_failed: () => t('다시 열지 못했습니다: {message}', { message: storageErrorText({ error: d.message, errorReason: d.why }) }),
+  default_not_removable: () => t('기본 저장소는 목록에서 빼지 않습니다'),
+  has_documents: () => t('저장소 "{name}" 에 작업이 {documents}개 있습니다', { name: storageLabelOf(d.name), documents: d.documents }),
+  storage_closed: () => t('저장소 {name} 을 열지 못했습니다. 전체 설정에서 다시 연 뒤 해 보세요', { name: storageLabelOf(d.name) }),
+  folder_unreadable: () => t('폴더 {folder} 을 열지 못했습니다. 경로를 확인하세요', { folder: d.folder }),
+  folder_slow: () => t('폴더 {folder} 이 {seconds}초 안에 답하지 않았습니다. 잠든 디스크나 끊긴 네트워크 드라이브일 수 있으니 잠시 뒤 다시 여세요', { folder: d.folder, seconds: d.seconds }),
+});
+
+/** 내보내기와 가져오기의 거절(store/transfer.ts 의 reason, 받는 파일의 한도). zip 의 검사 글은 여럿이라 화면에는 까닭 둘로만 보인다. */
+const TRANSFER_REFUSALS = (d) => ({
+  zip_damaged: () => t('zip 파일을 읽지 못했습니다. 잘렸거나 손상된 파일이거나, AIC 의 작업 내보내기로 만든 zip 이 아닙니다'),
+  zip_too_large: () => t('zip 파일이 크기나 개수의 한도를 넘습니다'),
+  zip_not_work: () => t('zip 안의 {name} 이 AIC 작업 파일이 아닙니다', { name: d.name }),
+  not_aic_file: () => t('AIC 저장소 파일이 아닙니다. [전체 내보내기] 나 aic export 로 만든 파일을 고르세요'),
+  schema_newer: () => t('파일의 스키마 버전({version})이 이 저장소({want})보다 높습니다. 더 새 aic 로 내보낸 파일입니다. 이 컴퓨터의 aic 를 올린 뒤 가져오세요', { version: d.version, want: d.want }),
+  schema_upgrade_failed: () => t('파일의 스키마 버전({version})을 이 저장소({want})에 맞게 올리지 못했습니다', { version: d.version, want: d.want }),
+  no_works: () => t('파일에 작업이 없습니다'),
+  participant_kind_differs: () => t('참여자 {participant} 가 이 저장소와 파일에서 종류가 다릅니다. 같은 id 의 다른 참여자라 가져오지 않습니다', { participant: d.participant }),
+  import_check_failed: () => t('넣은 뒤 다시 읽은 것이 파일과 달라 넣은 것을 모두 버렸습니다'),
+  export_check_failed: () => t('내보낸 뒤 다시 읽은 것이 저장소와 달라 파일을 만들지 않았습니다'),
+  upload_too_large: () => t('파일이 한도({limitMb}MB)를 넘습니다', { limitMb: d.limitMb }),
+});
+
+/** fetch 로 받은 거절(JSON 이면 out)의 글. 까닭을 알면 화면의 언어이고, 글이 없으면 응답 코드를 적는다. */
+function coreFailText(out, res) {
+  return (out ? refusalText(out) : undefined) ?? t('코어가 {status} 로 답했습니다', { status: res.status });
+}
+
+/** 저장소의 알림(StorageView 의 noteItems). 종류를 알면 화면의 언어이고, 옛 코어나 모르는 종류면 코어의 글(notes)이다. */
+function storageNoteTexts(s) {
+  const texts = s?.notes ?? [];
+  if (!Array.isArray(s?.noteItems)) return texts;
+  return s.noteItems.map((n, i) => {
+    if (n?.kind === 'plugin_unavailable') return t('플러그인 {plugin} {version} 을 받지 못해 그 화면을 쓸 수 없습니다', { plugin: n.plugin, version: n.version });
+    if (n?.kind === 'restarting') return t('받은 플러그인을 쓰려고 코어를 다시 켭니다');
+    if (n?.kind === 'restart_needed') return t('받은 플러그인은 코어를 다시 켠 뒤에 쓸 수 있습니다');
+    return texts[i] ?? '';
+  });
+}
+
+/** 열지 못한 저장소의 까닭(StorageView 의 errorReason, error). 까닭을 알면 화면의 언어로, 모르면 코어가 준 글 그대로다. */
+function storageErrorText(s) {
+  if (s?.errorReason === 'folder_gone') return t('폴더가 없습니다. 지워졌거나 옮겨졌습니다');
+  if (s?.errorReason === 'dsn_not_saved') return t('접속 주소가 비밀 파일에 없습니다. 전체 설정의 저장소 화면에서 다시 넣으세요');
+  if (s?.errorReason === 'login_not_saved') return t('로그인 정보가 비밀 파일에 없습니다. 전체 설정의 저장소 화면에서 다시 로그인하세요');
+  return s?.error ?? t('까닭 모름');
+}
+
+/**
+ * 목록의 [지우기]. 화면의 내용은 지우지 않고 지운 화면 칸에 남는다고 묻고 보낸다. AI 가 이 화면에서 시작하고 끝내지 않은 생성이 있어
+ * 거절되면(generation_open) 함께 닫힌다고 알려 다시 묻고, 확인하면 closeGenerations 로 다시 보낸다(032 41.9절 5번).
+ */
+async function removeScreen(inst) {
+  if (screenActiveBusy || !documentId) return;
+  const doc = documentId;
+  const yes = await confirmDialog(t('화면 \'{title}\' 을 지웁니다. 화면의 내용은 지워지지 않고 아래 \'지운 화면\' 에 남아 언제든 되살릴 수 있습니다', { title: inst.title }), [], { ok: tIn('screen', '지우기') });
+  if (!yes || doc !== documentId) return;
+  const res = await sendInstanceActive(inst, false);
+  if (res?.reason !== 'generation_open' || doc !== documentId) return;
+  const count = res.openGenerations?.length ?? 0;
+  const again = await confirmDialog(t('AI 가 이 화면에서 시작하고 끝내지 않은 결과물 만들기가 {count}개 있습니다. 지우면 함께 닫히고, AI 는 그것을 끝낼 수 없습니다. 화면 \'{title}\' 을 지울까요?', { count, title: inst.title }), [], { ok: tIn('screen', '지우기') });
+  if (!again || doc !== documentId) return;
+  await sendInstanceActive(inst, false, true);
+}
+
+/**
+ * 지우기(active false)나 되살리기(true)를 보내고 코어의 답을 돌려준다. closeGenerations 없이 보낸 지우기가 generation_open 으로 거절되면 상태 줄에
+ * 적지 않는다. 부른 쪽(removeScreen)이 다시 묻기 때문이다.
+ */
+async function sendInstanceActive(inst, active, closeGenerations = false) {
+  if (screenActiveBusy || !documentId) return null;
+  const doc = documentId;
+  const base = latestRev ?? currentBase();
+  if (!base) {
+    setStatus(t('화면을 다 그린 뒤 다시 누르세요'), true);
+    return null;
+  }
+  screenActiveBusy = true;
+  let res = null;
+  try {
+    res = await api(`/api/documents/${encodeURIComponent(doc)}/instance-active`, { method: 'POST', body: JSON.stringify({ requestId: newRequestId(), base, instance: inst.id, active, ...(closeGenerations ? { closeGenerations: true } : {}) }) });
+  } catch (err) {
+    setStatus(err.message, true);
+  } finally {
+    screenActiveBusy = false;
+  }
+  if (doc !== documentId) return res;
+  const asking = res && !res.ok && res.reason === 'generation_open' && !active && !closeGenerations;
+  if (res && !res.ok && !asking) setStatus(screenRefusal(res, active), true, true);
+  else if (res?.ok) setStatus(active ? t('화면 {title}({id}) 을 되살렸습니다', { title: inst.title, id: inst.id }) : t('화면 {title}({id}) 을 지웠습니다. 아래 \'지운 화면\' 에서 되살릴 수 있습니다', { title: inst.title, id: inst.id }));
+  menuKey = null;
+  await refreshInstances();
+  return res;
+}
+
+// 인스턴스 이름 바꾸기(032 24절). 옮기기 메뉴의 줄을 입력칸으로 바꾸고, Enter 나 [저장] 으로 보낸다. Esc 나 [취소] 는 되돌린다.
+const INSTANCE_TITLE_MAX = 80;
+let renameBusy = false;
+
+function startRename(row, inst) {
+  if (!row) return;
+  const input = h('input', { type: 'text', value: inst.title, maxlength: String(INSTANCE_TITLE_MAX), 'data-rename-input': inst.id, 'aria-label': t('{id} 의 새 이름', { id: inst.id }) });
+  const cancel = () => { menuKey = null; renderInstances(); };
+  const save = () => sendRename(inst, input.value);
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); save(); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancel(); }
+  });
+  row.replaceChildren(
+    input,
+    h('button', { type: 'button', class: 'view-btn', 'data-rename-save': inst.id, on: { click: save } }, t('저장')),
+    h('button', { type: 'button', class: 'view-btn', 'data-rename-cancel': inst.id, on: { click: cancel } }, t('취소')),
+  );
+  input.focus();
+  input.select();
+}
+
+async function sendRename(inst, value) {
+  const title = value.trim();
+  if (renameBusy || !documentId) return;
+  if (title === '') return setStatus(t('이름을 적으세요'), true);
+  if (title === inst.title) { menuKey = null; renderInstances(); return; }
+  const base = latestRev ?? currentBase();
+  if (!base) return setStatus(t('화면을 다 그린 뒤 다시 누르세요'), true);
+  renameBusy = true;
+  let res = null;
+  try {
+    res = await api(`/api/documents/${encodeURIComponent(documentId)}/instance-title`, { method: 'POST', body: JSON.stringify({ requestId: newRequestId(), base, instance: inst.id, title }) });
+  } catch (err) {
+    setStatus(err.message, true);
+  } finally {
+    renameBusy = false;
+  }
+  if (res && !res.ok) setStatus(res.message ?? refusalText(res), true);
+  else if (res) {
+    // 코어의 요약은 AI 에게 가는 영어 글이라 화면은 보낸 값으로 글을 만든다(999 4.2절)
+    setStatus(t('화면 이름을 바꿨습니다: {id} \'{from}\' 에서 \'{title}\' 로', { id: inst.id, from: inst.title, title }));
+  }
+  menuKey = null;
+  await refreshInstances();
+}
+
+function renderBand() {
+  const p = instancesState?.proposal;
+  const aiCursor = aiHoldsCursor();
+  const key = JSON.stringify([p ?? null, conceptConflicts, aiCursor ? instancesState.cursor : null]);
+  if (key === bandKey) return;
+  bandKey = key;
+  if (!p) {
+    if (aiCursor) {
+      // 커서가 AI 에게 있다(032 33절). 사람은 개념을 고치거나 화면을 옮기지 못하고, 기다리거나 가져온다. 맨 앞에 "AI 작업 중" 을
+      // 눈에 띄게 보이고, AIC 는 AI 를 멈추지 못하므로 멈추려면 AI 대화창에서 중지시키라고 알린다(rawdev 2026-11-25)
+      band.hidden = false;
+      band.replaceChildren(
+        h('span', { class: 'ai-working', 'data-cursor': 'working' }, aiWorkingText(instancesState.cursor)),
+        h('span', { class: 'text' }, t('끝나면 다시 고칠 수 있습니다. 작업을 중지하려면 AI 대화창에서 AI 를 중지시키세요. 메모는 지금도 쓸 수 있습니다.')),
+        button(tIn('cursor', '가져오기'), takeCursor, 'btn', { 'data-cursor': 'take', title: t('AI 를 기다리지 않고 지금 고칩니다. AI 는 하던 일을 멈추고 다시 읽습니다') }),
+      );
+      openWaitBox();
+      return;
+    }
+    band.hidden = true;
+    band.replaceChildren();
+    closeWaitBox();
+    return;
+  }
+  const to = `'${p.toTitle}(${p.to})'`;
+  const act = (action) => () => sendSwitch({ proposal: p.id, action });
+  let text;
+  let buttons;
+  if (p.status === 'waiting_human' && p.proposedByKind === 'ai') {
+    text = t('AI 가 {to} 로 옮기자고 합니다.{v2}', { to, v2: p.reason ? t(' 이유: {reason}', { reason: p.reason }) : '' });
+    buttons = [button(t('옮기기'), act('agree'), 'btn primary'), button(t('그대로 두기'), act('decline'))];
+  } else if (p.status === 'waiting_human') {
+    // 사람이 시작한 제안에 AI 가 동의했지만, 그 사이 AI 가 바꾼 것을 사람이 아직 확인하지 않았다
+    text = t('AI 가 {to} 로 옮기는 데 동의했습니다. 그 사이의 AI 변경을 확인한 뒤 누르세요.', { to });
+    buttons = [button(t('옮기기'), act('agree'), 'btn primary'), button(t('취소'), act('cancel'))];
+  } else if (p.status === 'waiting_ai') {
+    text = t('{to} 로 옮기려고 AI 의 확인을 기다립니다.{v2}', { to, v2: p.aiAnswer && !p.aiAnswer.accept ? t(' AI 의 반대: {v1}', { v1: p.aiAnswer.reason ?? t('이유 없음') }) : '' });
+    buttons = [button(t('그만 기다리기'), act('stop_waiting')), button(t('취소'), act('cancel'))];
+  } else {
+    text = t('부딪힘을 풀어야 옮길 수 있습니다.');
+    buttons = [button(t('옮기기'), act('agree'), 'btn primary', conceptConflicts > 0 ? { disabled: true } : {}), button(t('취소'), act('cancel'))];
+  }
+  band.hidden = false;
+  band.replaceChildren(h('span', { class: 'text' }, text), ...buttons);
+  // 제안이 AI 의 확인을 기다리게 되거나 그 답이 바뀌면 AI 의 활동을 다시 읽는다. 커서가 AI 에게 있을 때도 상자를 보인다
+  if (p.status === 'waiting_ai' || aiCursor) openWaitBox();
+  else closeWaitBox();
+}
+
+/** 커서가 AI 에게 있는가(032 33절). */
+function aiHoldsCursor() {
+  return instancesState?.cursor?.holder === 'ai';
+}
+
+/**
+ * 커서를 쥔 AI 대화의 보이는 이름(032 33절 12번, 예: "claude-code (conversation 1)"). 모든 AI 가 참여자 하나라서 코어가 MCP 연결마다 이름을
+ * 붙인다. 옛 코어와 MCP 가 아닌 AI 요청에는 없어 null 이다.
+ */
+function cursorLabel(cursor) {
+  return typeof cursor?.label === 'string' && cursor.label !== '' ? cursor.label : null;
+}
+
+/** 띠의 맨 앞 글. 이름이 있으면 "<이름> 작업 중", 없으면 "AI 작업 중" 이다. */
+function aiWorkingText(cursor) {
+  const label = cursorLabel(cursor);
+  return label ? t('{label} 작업 중', { label }) : t('AI 작업 중');
+}
+
+let cursorBusy = false;
+/** [가져오기]. 사람이 커서를 도로 가져온다. 저장하지 않는 상태라 기준을 보내지 않는다. */
+async function takeCursor() {
+  if (cursorBusy || !documentId) return;
+  cursorBusy = true;
+  try {
+    const res = await api(`/api/documents/${encodeURIComponent(documentId)}/cursor`, { method: 'POST', body: JSON.stringify({ action: 'take' }) });
+    if (res && res.ok === false) setStatus(refusalText(res), true);
+    else setStatus(t('커서를 가져왔습니다. AI 는 하던 일을 멈추고 다시 읽습니다'));
+  } catch (err) {
+    setStatus(err.message, true);
+  } finally {
+    cursorBusy = false;
+  }
+  await refreshInstances();
+}
+
+// ---- 코어가 쓰는 변경 요약과 상태 글(999 4.2절, rawdev 2026-11-30) ----
+// 코어가 쓰는 revision 의 요약과 응답의 summary 는 AI 에게 가는 영어 글이다. 사람의 화면은 코어가 함께 주는 종류와 값(readChanges 의 about,
+// 옮기기의 outcome)으로 고른 언어의 글을 만든다. 값이 없거나 모르는 종류면 코어의 글을 그대로 보인다. 저장된 옛 한국어 요약도 그대로 보인다.
+
+// 요약 문장 가운데에 들어가는 말이라 영어는 소문자로 시작한다(위쪽 줄의 "AI 확인 없이 옮김" 은 따로 쓰인다)
+const SWITCH_MODE_TEXT = () => ({ direct: t('사람이 옮김'), ai_direct: t('AI 가 옮김'), without_ai: tIn('revision', 'AI 확인 없이 옮김') });
+
+/** 변경 하나의 요약. c 는 readChanges 의 newChanges 나 myEarlierPending 의 한 줄이다. */
+function revisionText(c) {
+  const a = c?.about;
+  if (!a || typeof a !== 'object') return c?.summary ?? '';
+  const none = () => t('고르지 않음');
+  switch (a.kind) {
+    case 'renameInstance':
+      return a.from === null ? t('화면 이름 바꿈: {instance} 를 \'{title}\' 로', { instance: a.instance, title: a.title }) : t('화면 이름 바꿈: {instance} \'{from}\' 에서 \'{title}\' 로', { instance: a.instance, from: a.from, title: a.title });
+    case 'addInstance': {
+      const added = a.connection
+        ? t('화면 더함: {instance} {title}(외부 연결 {connection})', { instance: a.instance, title: a.title ?? a.connection, connection: a.connection })
+        : t('화면 더함: {instance} {title}({package})', { instance: a.instance, title: a.title ?? a.package, package: a.package });
+      // 그룹에 넣었으면 그 그룹을, AI 가 새 그룹을 제안했으면 그것을 붙인다(032 43.2절 3번)
+      if (!a.group) return added;
+      const name = a.groupName ?? a.group;
+      return added + (a.suggestedGroup ? t('. AI 가 새 그룹 \'{name}\' 을 제안함', { name }) : t(', 그룹 \'{name}\'', { name }));
+    }
+    case 'removeInstances': {
+      const list = (a.instances ?? []).map((x) => `${x.instance} '${x.title ?? x.instance}'`).join(', ');
+      const closed = a.closedGenerations > 0 ? t('. 끝나지 않은 결과물 만들기 {count}개를 닫음', { count: a.closedGenerations }) : '';
+      return t('화면 {count}개 지움: {list}', { count: (a.instances ?? []).length, list }) + closed;
+    }
+    case 'addGroup':
+      return (a.instances ?? []).length ? t('그룹 만듦: {group} \'{name}\'. 넣은 화면: {list}', { group: a.group, name: a.name, list: a.instances.join(', ') }) : t('그룹 만듦: {group} \'{name}\'', { group: a.group, name: a.name });
+    case 'renameGroup':
+      return t('그룹 이름 바꿈: {group} \'{from}\' 에서 \'{name}\' 로', { group: a.group, from: a.from, name: a.name });
+    case 'removeGroup':
+      return t('그룹 풂: {group} \'{name}\'', { group: a.group, name: a.name });
+    case 'moveToGroup':
+      return a.group ? t('그룹 \'{name}\' 에 넣음: {list}', { name: a.name ?? a.group, list: (a.instances ?? []).join(', ') }) : t('그룹 밖으로 뺌: {list}', { list: (a.instances ?? []).join(', ') });
+    case 'confirmGroup':
+      return t('그룹 확정: {group} \'{name}\'', { group: a.group, name: a.name });
+    case 'orderGroups':
+      return t('그룹 차례 바꿈: {list}', { list: (a.groups ?? []).join(', ') });
+    case 'archiveOut':
+      return t('보관 작업 {to} 으로 화면 {count}개를 옮김: {list}', { to: a.to, count: (a.instances ?? []).length, list: (a.instances ?? []).map((x) => `${x.instance} '${x.title ?? x.instance}'`).join(', ') });
+    case 'archiveIn':
+      return t('작업 {from} 에서 화면 {count}개를 옮겨 옴: {list}', { from: a.from, count: (a.instances ?? []).length, list: (a.instances ?? []).map((x) => `${x.instance} '${x.title ?? x.instance}'`).join(', ') });
+    case 'removeInstance':
+      return a.closedGenerations > 0
+        ? t('화면 지움: {instance} \'{title}\'. 끝나지 않은 결과물 만들기 {count}개를 닫음', { instance: a.instance, title: a.title ?? a.instance, count: a.closedGenerations })
+        : t('화면 지움: {instance} \'{title}\'', { instance: a.instance, title: a.title ?? a.instance });
+    case 'restoreInstance':
+      return t('화면 되살림: {instance} \'{title}\'', { instance: a.instance, title: a.title ?? a.instance });
+    case 'upgrade':
+      return a.instance ? t('{package} 를 {from} 에서 {to} 로 올림({instance})', { package: a.package, from: a.from, to: a.to, instance: a.instance }) : t('{package} 를 {from} 에서 {to} 로 올림', { package: a.package, from: a.from, to: a.to });
+    case 'chooseOption':
+      return t('연결 설정 바꿈: {instance} 의 {field} 를 {from} 에서 {to} 로(사람이 고름)', { instance: a.instance, field: a.field, from: a.from ?? none(), to: a.to ?? none() });
+    case 'switch': {
+      const how = SWITCH_MODE_TEXT()[a.mode] ?? (a.proposer === 'human' ? t('사람 제안, AI 동의') : t('사람 동의'));
+      const pending = Array.isArray(a.pendingHuman) ? a.pendingHuman : [];
+      const reason = a.reason ? t('. 이유: {reason}', { reason: a.reason }) : '';
+      const left = a.mode === 'without_ai' || pending.length ? t('. AI 가 아직 보지 않은 사람의 변경: {list}', { list: pending.length ? pending.join(', ') : t('없음') }) : '';
+      return t('옮김: {from} 에서 {to} 로({how}, {revision}){reason}{left}', { from: a.from, to: a.to, how, revision: c.revision, reason, left });
+    }
+    case 'undo':
+      return t('사람이 되돌림: {summary}', { summary: a.targetSummary });
+    case 'withdraw':
+      return t('사람이 되돌림(공통에 들기 전이라 {target} 을 거둠): {summary}', { target: a.target, summary: a.targetSummary });
+    case 'redo':
+      return t('사람이 다시 함: {summary}', { summary: a.targetSummary });
+    case 'reinstate':
+      return t('사람이 다시 함(거둔 {target} 을 되돌려 넣음): {summary}', { target: a.target, summary: a.targetSummary });
+    default:
+      return c.summary ?? '';
+  }
+}
+
+/** 플러그인 화면에 주는 변경 목록(readChanges)의 요약을 화면의 언어로 바꾼다. about 이 없는 줄과 다른 칸은 그대로다. */
+function localChanges(out) {
+  if (!out || out.ok === false) return out;
+  const map = (list) => (Array.isArray(list) ? list.map((c) => (c?.about ? { ...c, summary: revisionText(c) } : c)) : list);
+  return { ...out, newChanges: map(out.newChanges), myEarlierPending: map(out.myEarlierPending) };
+}
+
+/** 옮기지 않은 옮기기 요청의 상태 글(코어의 outcome). outcome 이 없으면(옛 코어) 코어의 글이다. */
+function switchOutcomeText(res) {
+  const o = res?.outcome;
+  const id = res?.proposal?.id ?? '';
+  const replaced = o?.replaced ? t('앞의 제안 {replaced} 을 닫았습니다. ', { replaced: o.replaced }) : '';
+  const unseen = (o?.unseen ?? []).join(', ');
+  const body = {
+    held: () => t('요청은 처리했고 옮기기는 보류했습니다. 부딪힘 {conflicts} 을 푼 뒤 다시 [옮기기] 를 누르세요', { conflicts: (o.conflicts ?? []).join(', ') }),
+    waiting_ai: () => (unseen ? t('AI 가 아직 보지 않은 사람의 변경({unseen})이 있어 옮기지 않았습니다. AI 가 다시 읽고 답하거나 [그만 기다리기] 를 누르면 옮깁니다', { unseen }) : t('옮기기 제안 {id} 은 AI 의 확인을 기다립니다', { id })),
+    waiting_human: () => (unseen ? t('아직 보지 못한 AI 변경({unseen})이 있어 옮기지 않았습니다. 화면에서 확인한 뒤 다시 [옮기기] 를 누르세요', { unseen }) : t('옮기기 제안 {id} 은 사람이 화면에서 동의해야 옮깁니다', { id })),
+    cancelled: () => t('편집 화면이나 마지막 옮김이 바뀌어 옮기기 제안 {id} 을 취소했습니다', { id }),
+    closed: () => (o.status === 'declined' ? t('옮기기 제안 {id} 을 그대로 두기로 닫았습니다', { id }) : t('옮기기 제안 {id} 을 취소했습니다', { id })),
+    open: () => t('옮기기 제안 {id}: 사람이 화면에서 동의해야 옮깁니다', { id }),
+  }[o?.kind];
+  return body ? replaced + body() : (res?.summary ?? '');
+}
+
+// ---- 사람의 되돌리기와 다시 하기(032 42.5절) ----
+// 위쪽 줄의 두 버튼과 Ctrl+Z(macOS 는 Cmd+Z), Ctrl+Shift+Z, Ctrl+Y. 한 단계는 사람이 지금 화면에서 보낸 조작 하나다. 상태(할 수 있는지와
+// 다음 단계의 요약)는 코어의 GET undo-state 로 읽고, revision 알림과 화면이 바뀔 때 다시 읽는다. 플러그인 화면(iframe) 안에서 누른 키는 호스트가
+// 받지 못하므로 플러그인이 call('undo'), call('redo') 로 보낸다(METHODS). 거절되면 그 까닭을 상태 줄에 보인다.
+const undoBtn = document.getElementById('undoBtn');
+const redoBtn = document.getElementById('redoBtn');
+const undoSep = document.getElementById('undoSep');
+let undoState = null; // { doc, instance, canUndo, canRedo, undo, redo }
+let undoSeq = 0;
+let undoBusy = false;
+
+/** 그 화면의 되돌리기 상태를 다시 읽는다. 늦게 온 응답이 새 응답을 덮지 않는다. 작업이 없거나 외부 연결 화면이면 버튼을 숨긴다. */
+async function refreshUndo() {
+  const doc = documentId;
+  const inst = shownInstance;
+  const mine = ++undoSeq;
+  if (!doc || !inst || screenKind === 'link') {
+    undoState = null;
+    renderUndo();
+    return;
+  }
+  let out;
+  try {
+    out = await api(`/api/documents/${encodeURIComponent(doc)}/undo-state?instance=${encodeURIComponent(inst)}`);
+  } catch {
+    // 다음 알림에서 다시 읽는다
+    return;
+  }
+  if (mine !== undoSeq || doc !== documentId || inst !== shownInstance) return;
+  undoState = out?.ok ? { doc, instance: inst, canUndo: out.canUndo, canRedo: out.canRedo, undo: out.undo, redo: out.redo } : null;
+  renderUndo();
+}
+
+/** 버튼을 그린다. 할 것이 없거나 보내는 중이면 흐리게 하고, 마우스를 올리면 다음 단계의 요약을 보인다. */
+function renderUndo() {
+  const shown = Boolean(documentId && shownInstance && screenKind !== 'link');
+  undoBtn.hidden = !shown;
+  redoBtn.hidden = !shown;
+  undoSep.hidden = !shown;
+  const s = undoState?.doc === documentId && undoState?.instance === shownInstance ? undoState : null;
+  undoBtn.disabled = undoBusy || !s?.canUndo;
+  redoBtn.disabled = undoBusy || !s?.canRedo;
+  undoBtn.title = s?.undo ? t('되돌리기 (Ctrl+Z): {summary}', { summary: s.undo.summary }) : t('되돌릴 것이 없습니다');
+  redoBtn.title = s?.redo ? t('다시 하기 (Ctrl+Shift+Z): {summary}', { summary: s.redo.summary }) : t('다시 할 것이 없습니다');
+}
+
+/** 되돌리거나 다시 하지 않은 까닭(032 42절). 코어의 글과 같고, 영어 화면은 reason 으로 같은 뜻의 글을 고른다. */
+function undoRefusal(res, action) {
+  const known = {
+    changed_after: action === 'undo' ? t('그 뒤에 AI 나 다른 사람이 이 부분을 고쳐 되돌리지 않았습니다') : t('그 뒤에 AI 나 다른 사람이 이 부분을 고쳐 다시 하지 않았습니다'),
+    nothing_to_undo: t('되돌릴 것이 없습니다'),
+    nothing_to_redo: t('다시 할 것이 없습니다'),
+    invalid_after_undo: t('되돌린 뒤의 내용이 이 화면의 검사를 지나지 않아 되돌리지 않았습니다'),
+    invalid_after_redo: t('다시 한 뒤의 내용이 이 화면의 검사를 지나지 않아 다시 하지 않았습니다'),
+    open_conflicts: t('이 변경이 풀리지 않은 부딪힘에 걸려 있어 되돌리지 않았습니다. 먼저 부딪힘을 푸세요'),
+    instance_inactive: t('지운 화면은 되돌리거나 다시 할 수 없습니다'),
+    cursor_with_ai: cursorLabel(res.cursor)
+      ? t('{label} 작업 중이라 되돌리거나 다시 할 수 없습니다. 끝나기를 기다리거나 [가져오기] 를 누르세요', { label: cursorLabel(res.cursor) })
+      : t('AI 작업 중이라 되돌리거나 다시 할 수 없습니다. 끝나기를 기다리거나 [가져오기] 를 누르세요'),
+  }[res.reason];
+  return known ?? res.summary ?? res.error;
+}
+
+/**
+ * 되돌리기(undo)나 다시 하기(redo)를 보내고 코어의 답을 돌려준다. 기준은 화면이 그린 기준이고, 내가 방금 한 일의 응답이 더 뒤이면 그것이다.
+ * 바뀐 화면은 다른 변경과 같은 알림으로 다시 그린다(032 42.5절 3번).
+ */
+async function runUndo(action) {
+  if (undoBusy || !documentId || !shownInstance) return null;
+  const doc = documentId;
+  const inst = shownInstance;
+  let base = currentBase();
+  if (lastOwn && (!base || seqOf(lastOwn) > seqOf(base))) base = lastOwn;
+  if (!base) {
+    setStatus(t('화면을 다 그린 뒤 다시 누르세요'), true);
+    return null;
+  }
+  undoBusy = true;
+  renderUndo();
+  startWait(action === 'undo' ? t('되돌리는 중입니다') : t('다시 하는 중입니다'));
+  let res = null;
+  try {
+    res = await api(`/api/documents/${encodeURIComponent(doc)}/${action}`, { method: 'POST', body: JSON.stringify({ requestId: newRequestId(), base, instance: inst }) });
+  } catch (err) {
+    setStatus(err.message, true);
+  } finally {
+    undoBusy = false;
+  }
+  if (res?.ok && typeof res.revision === 'string') endWaitAfterDraw(res.revision);
+  else endWait();
+  if (doc !== documentId) return res;
+  if (res?.ok) {
+    lastOwn = res.revision;
+    setStatus(action === 'undo' ? t('되돌렸습니다: {summary}', { summary: res.step.summary }) : t('다시 했습니다: {summary}', { summary: res.step.summary }));
+    if (inst === shownInstance) undoState = { doc, instance: inst, canUndo: res.canUndo, canRedo: res.canRedo, undo: res.undo, redo: res.redo };
+  } else if (res) setStatus(undoRefusal(res, action), true, true);
+  renderUndo();
+  return res;
+}
+
+/** 글을 넣는 칸(input, textarea, select, contenteditable)이면 브라우저의 글 되돌리기를 그대로 쓴다. */
+function typingIn(el) {
+  return Boolean(el && el.nodeType === 1 && (el.isContentEditable || el.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')));
+}
+
+undoBtn.addEventListener('click', () => runUndo('undo'));
+redoBtn.addEventListener('click', () => runUndo('redo'));
+document.addEventListener('keydown', (ev) => {
+  if (!(ev.ctrlKey || ev.metaKey) || ev.altKey || ev.isComposing) return;
+  const k = ev.key.toLowerCase();
+  const redo = (k === 'z' && ev.shiftKey) || (k === 'y' && !ev.shiftKey);
+  if (k !== 'z' && !redo) return;
+  // 글 입력 칸과 열린 창(확인 창, 설정 같은 것)에서는 받지 않는다
+  if (typingIn(ev.target) || typingIn(document.activeElement) || document.querySelector('[aria-modal="true"]:not([hidden])')) return;
+  if (!documentId || !shownInstance || screenKind === 'link') return;
+  ev.preventDefault();
+  runUndo(redo ? 'redo' : 'undo');
+});
+
+// 기다림 상자의 줄(032 22절 4번). 도구는 사람의 말로 적고, 모르는 도구는 이름 그대로 적는다.
+const TOOL_WORDS = () => ({
+  read_changes: t('변경을 읽는 중'),
+  read_concept: t('개념을 읽는 중'),
+  answer_switch: t('답하는 중'),
+  apply_operation: t('개념을 고치는 중'),
+  begin_generation: t('글을 만드는 중'),
+  finish_generation: t('글을 만드는 중'),
+});
+/** AI 의 마지막 요청은 제안 뒤의 것이거나 이만큼 안의 것만 보인다. */
+const RECENT_CALL_MS = 2 * 60 * 1000;
+
+function waitingProposal() {
+  const p = instancesState?.proposal;
+  return p && p.status === 'waiting_ai' ? p : null;
+}
+
+/** 기다림 상자가 보일 때인가. AI 의 확인을 기다리는 제안이 있거나 커서가 AI 에게 있다. */
+function waitingForAi() {
+  return !!waitingProposal() || aiHoldsCursor();
+}
+
+function spanText(ms) {
+  const all = Math.max(0, Math.floor(ms / 1000));
+  const m = Math.floor(all / 60);
+  return m > 0 ? t('{m}분 {v2}초', { m, v2: all % 60 }) : t('{all}초', { all });
+}
+
+/** 여러 AI 의 것 가운데 가장 나중의 것. */
+function newest(list) {
+  return list.filter(Boolean).sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0] ?? null;
+}
+
+function openWaitBox() {
+  if (!waitBoxTimer) waitBoxTimer = setInterval(renderWaitBox, 1000);
+  renderWaitBox();
+  refreshActivity();
+  syncTipWait();
+}
+
+/** 상자와 타이머를 버린다. 기다리던 활동 읽기의 응답도 버린다. */
+function closeWaitBox() {
+  clearInterval(waitBoxTimer);
+  waitBoxTimer = null;
+  waitBox.hidden = true;
+  waitBox.replaceChildren();
+  syncTipWait();
+}
+
+/**
+ * AI 의 활동을 읽어 위쪽 줄의 aic watch 표시와, 열려 있으면 기다림 상자를 다시 그린다. 작업을 바꿨거나 더 나중의 읽기가 있으면
+ * 늦게 온 응답은 버린다.
+ */
+async function refreshActivity() {
+  if (!documentId) return;
+  const mine = ++activitySeq;
+  const doc = documentId;
+  let out;
+  try {
+    out = await api(`/api/documents/${encodeURIComponent(doc)}/activity`);
+  } catch {
+    return;
+  }
+  if (mine !== activitySeq || doc !== documentId || out.ok === false || !Array.isArray(out.ai)) return;
+  activityState = { doc, ai: out.ai };
+  renderWatchState();
+  if (waitBoxTimer) renderWaitBox();
+}
+
+// ---- aic watch 표시(rawdev 2026-11-29 "aic watch가 켜져 있는지 사용자가 명확히 인지할 필요가 있어"). AI 는 aic watch 가 이 작업을
+// 지켜보고 있어야 화면에서 보낸 것으로 깨어난다. 코어는 AI 키의 알림 연결이 열려 있는 동안을 지켜보는 것으로 본다(032 22절 2번).
+// Claude Code 의 aic watch 는 AI 를 깨우면 끝나고 AI 가 일을 마친 뒤 다시 켜므로, 그 사이는 꺼짐과 따로 보인다.
+function watchStateNow(ai, now = Date.now()) {
+  if (ai.some((a) => a.watching)) return 'on';
+  const recent = newest([...ai.map((a) => (a.watchEndedAt ? { at: a.watchEndedAt } : null)), ...ai.map((a) => a.lastCall)]);
+  if (recent && now - Date.parse(recent.at) < RECENT_CALL_MS) return 'busy';
+  return 'off';
+}
+
+const WATCH_TEXT = () => ({
+  on: t('aic watch 켜짐: 화면에서 보낸 선택과 옮기기 제안이 AI 에게 바로 갑니다'),
+  busy: t('AI 가 일하는 중이라 aic watch 가 잠시 꺼져 있습니다. 일을 마친 뒤에도 꺼져 있으면 AI 에게 aic watch 를 켜 달라고 하세요'),
+  off: t('aic watch 꺼짐: 화면에서 보낸 것을 AI 가 바로 알지 못합니다. AI 에게 aic watch 를 켜 달라고 하세요'),
+});
+
+function renderWatchState() {
+  const ai = activityState && activityState.doc === documentId ? activityState.ai : null;
+  if (!ai || !homeEl.hidden) {
+    watchStateEl.hidden = true;
+    return;
+  }
+  const state = watchStateNow(ai);
+  const text = WATCH_TEXT()[state];
+  watchStateEl.hidden = false;
+  watchStateEl.dataset.watch = state;
+  watchStateEl.title = text;
+  watchStateEl.setAttribute('aria-label', text);
+  watchStateEl.replaceChildren(lineIcon(state === 'on' ? 'eye' : 'eyeOff'));
+}
+
+// 누르면 상태 줄에 줄이지 않고 다 보인다. 잠시 꺼짐은 시간이 지나면 꺼짐으로 바뀌므로 가끔 다시 그린다
+watchStateEl.addEventListener('click', () => setStatus(watchStateEl.title, false, true));
+setInterval(renderWatchState, 15_000);
+
+/**
+ * AI 가 답하러 올지를 사람의 말로 고른다(032 22절 4번). 연결이 열려 있는지만 보면 aic watch 가 AI 를 깨우고 끝난 뒤와,
+ * 지켜보지 않아도 도구를 부르며 일하는 AI 를 "말을 걸어야 답한다" 로 잘못 적는다.
+ */
+function waitState(ai, since, now, call, callAt) {
+  if (ai.some((a) => a.watching)) return t('AI 가 지켜보고 있습니다. 곧 답합니다');
+  const ended = newest(ai.map((a) => (a.watchEndedAt ? { at: a.watchEndedAt } : null)));
+  const endedAt = ended ? Date.parse(ended.at) : NaN;
+  if (endedAt >= since && now - endedAt < RECENT_CALL_MS) return t('AI 를 깨웠습니다. 답을 준비하는 중입니다');
+  if (call && now - callAt < RECENT_CALL_MS) {
+    return callAt >= since ? t('AI 가 이 제안을 보았습니다. 답을 준비하는 중입니다') : t('AI 가 다른 일을 하는 중입니다. 다음 요청 때 이 제안을 봅니다');
+  }
+  return t('AI 가 쉬고 있습니다. 대화창에서 AI 에게 말을 걸어야 답합니다. 기다리지 않으려면 [그만 기다리기] 를 누릅니다');
+}
+
+function renderWaitBox() {
+  const p = waitingProposal();
+  if (!p && !aiHoldsCursor()) {
+    closeWaitBox();
+    return;
+  }
+  const now = Date.now();
+  // 제안이 없으면 커서가 AI 에게 간 때부터다
+  const since = Date.parse(p ? p.createdAt : (instancesState.cursor.since ?? new Date(now).toISOString()));
+  const rows = [h('div', { 'data-wait': 'elapsed' }, `${p ? t('기다린 시간') : t('AI 가 작업한 시간')}: ${spanText(now - since)}`)];
+  const ai = activityState && activityState.doc === documentId ? activityState.ai : null;
+  if (ai) {
+    const call = newest(ai.map((a) => a.lastCall));
+    const callAt = call ? Date.parse(call.at) : NaN;
+    if (p) rows.push(h('div', { 'data-wait': 'watching' }, waitState(ai, since, now, call, callAt)));
+    // AI 가 돌려주는 것을 잊었을 수 있다. 한동안 요청이 없으면 가져오라고 알린다
+    else if (now - (call && callAt > since ? callAt : since) >= RECENT_CALL_MS) rows.push(h('div', { 'data-wait': 'idle' }, t('AI 의 요청이 2분 넘게 없습니다. 끝난 것 같으면 [가져오기] 를 누릅니다')));
+    if (call && (callAt >= since || now - callAt < RECENT_CALL_MS)) {
+      rows.push(h('div', { 'data-wait': 'call' }, t('AI 의 마지막 요청: {v1}, {v2} 전', { v1: TOOL_WORDS()[call.tool] ?? call.tool, v2: spanText(now - callAt) })));
+    }
+    const doing = newest(ai.map((a) => a.doing));
+    if (doing && Date.parse(doing.at) >= since) rows.push(h('div', { 'data-wait': 'doing' }, `AI: ${doing.text}`));
+  }
+  waitBox.hidden = false;
+  waitBox.replaceChildren(...rows);
+}
+
+// ---- 팁 줄(rawdev 2026-11-26 "사용자가 대기 상태에 있다면 ai 혹은 aic가 aic 화면에 tip을 출력하게 하는거야"). 사람은 화면에서 플러그인을
+// 작업에 더하지 못하고 AI 에게 말해야 하는데, AI 에게 무엇을 시킬 수 있는지 모른다. 그래서 기다림 상자 바로 아래의 한 줄(#tipLine)에 팁을
+// 보인다. 화면을 열자마자 대표 팁을 보이고 사람이 [닫기] 를 누를 때까지 둔다. 사람이 AI 를 기다리는 동안(기다림 상자가 열리는 때와 같다)
+// 다시 보이고, 기다림이 끝나면 그 기다림 때문에 연 줄을 닫는다. AI 가 MCP 도구의 tip 칸에 적은 팁(GET /api/tips, event: tips)이 먼저 오고
+// 그다음 AIC 에 든 팁이며, 누구의 팁인지 표시한다. 글은 글자로만 넣고 링크로 만들지 않는다. 플러그인 화면 위에 겹쳐 띄우지 않는다. 닫기는
+// 이 창에서 그 열림만 닫고 저장하지 않는다.
+const tipLineEl = document.getElementById('tipLine');
+const tipTextEl = document.getElementById('tipText');
+const tipFromEl = document.getElementById('tipFrom');
+/** 다음 팁으로 바꾸는 간격. 줄 위에 마우스가 있거나 포커스가 있으면 바꾸지 않는다. 글만 바꾸고 움직이는 효과는 없다. */
+const TIP_TURN_MS = 12000;
+/** 화면을 열자마자 보이는 대표 팁의 수. AIC 에 든 팁의 앞에서부터다. */
+const TIP_FIRST = 3;
+/** AIC 에 든 팁. 앞의 TIP_FIRST 개가 대표 팁이다. 코드와 문서로 확인한 것만 적고, 버튼 이름은 화면에 보이는 이름과 같게 쓴다. */
+const BUILTIN_TIPS = () => [
+  t('AI 에게 지금 작업에 더 쓸 만한 플러그인을 물어보세요.'),
+  t('다른 플러그인을 이 작업에 더하려면 AI 에게 "마인드맵을 더해 줘" 처럼 말하세요.'),
+  t('화면에서 무엇을 고르면 AI 에게 말할 칸이 나타납니다. 고른 것에 대해 바로 AI 에게 말할 수 있습니다.'),
+  t('Claude Code 와 Codex 가 아닌 대화창에서는 화면에서 보낸 것이 AI 에게 저절로 전달되지 않습니다. 보낸 뒤 대화창에서 AI 에게 "화면에서 보낸 것 읽어 줘" 라고 말하세요.'),
+  t('이 컴퓨터에 맞는 플러그인이 없으면 AI 에게 등록 사이트에서 찾아 달라고 하세요.'),
+  t('AI 가 작업하는 동안에도 메모는 쓸 수 있습니다.'),
+  t('AI 가 작업하는 동안 기다리지 않고 지금 고치려면 위쪽 띠의 [가져오기] 를 누르세요.'),
+  t('Mind Map, Tree, Task Tree 화면에서 녹화를 켜고 펴거나 보는 곳을 옮긴 뒤 AI 에게 부드럽게 이어 달라고 하세요. [움직이는 SVG 저장] 으로 슬라이드에 넣을 움직이는 그림을 만들 수 있습니다.'),
+];
+let aiTips = []; // GET /api/tips 의 팁 [{ text, at }]. 최근 것이 앞이다
+let aiTipSeen = ''; // 줄에 보인 AI 의 팁 가운데 가장 나중의 at. 이보다 나중의 팁이 오면 바로 보인다
+let tipOpen = null; // 줄을 연 까닭. 'start'(화면을 열 때), 'wait'(AI 를 기다릴 때). 닫혀 있으면 null 이다
+let tipWaiting = false; // 지난번에 본 기다림
+let tipShown = null; // 지금 보이는 팁 { text, from }
+let tipTimer = null;
+let tipsSeq = 0;
+let tipStartPending = false; // 화면을 열 때의 줄을 AI 의 팁을 처음 읽은 뒤에 열려고 기다리는 중
+
+/** 지금 차례의 팁. AI 의 팁(최근 것 먼저) 다음에 AIC 의 팁이다. 화면을 열 때 연 줄은 AIC 의 팁 가운데 대표 팁만 쓴다. */
+function tipList() {
+  const builtin = BUILTIN_TIPS();
+  return [...aiTips.map((x) => ({ text: x.text, from: 'ai', at: x.at })), ...(tipOpen === 'start' ? builtin.slice(0, TIP_FIRST) : builtin).map((text) => ({ text, from: 'aic' }))];
+}
+
+function showTip(tip) {
+  tipShown = tip;
+  if (tip.from === 'ai' && tip.at > aiTipSeen) aiTipSeen = tip.at;
+  tipTextEl.textContent = tip.text;
+  tipTextEl.title = tip.text;
+  tipFromEl.textContent = tip.from === 'ai' ? 'AI' : 'AIC';
+  tipFromEl.dataset.tipFrom = tip.from;
+  tipFromEl.title = tip.from === 'ai' ? t('AI 가 보낸 팁') : t('AIC 에 들어 있는 팁');
+  tipLineEl.hidden = false;
+  scheduleTip();
+}
+
+/** [다음]. 지금 보이는 팁의 다음 것이다. 지금 것이 목록에 없으면 맨 앞이다. */
+function nextTip() {
+  const list = tipList();
+  if (list.length === 0) return;
+  const at = tipShown ? list.findIndex((x) => x.from === tipShown.from && x.text === tipShown.text) : -1;
+  showTip(list[(at + 1) % list.length]);
+}
+
+function scheduleTip() {
+  clearTimeout(tipTimer);
+  tipTimer = setTimeout(() => {
+    tipTimer = null;
+    if (!tipOpen) return;
+    // 사람이 읽거나 누르려는 중이면 바꾸지 않는다
+    if (tipLineEl.matches(':hover') || tipLineEl.contains(document.activeElement)) scheduleTip();
+    else nextTip();
+  }, TIP_TURN_MS);
+}
+
+/** 줄을 연다. 보지 않은 AI 의 팁이 있으면 그것부터, 아니면 지난번에 보인 팁의 다음 것부터 보인다. */
+function openTipLine(reason) {
+  if (tipOpen) return;
+  tipOpen = reason;
+  const newest = aiTips[0];
+  if (newest && newest.at > aiTipSeen) showTip({ text: newest.text, from: 'ai', at: newest.at });
+  else nextTip();
+}
+
+function closeTipLine() {
+  tipOpen = null;
+  clearTimeout(tipTimer);
+  tipTimer = null;
+  tipLineEl.hidden = true;
+}
+
+/** 기다림이 새로 시작되면 줄을 열고(앞에서 닫았어도), 끝나면 그 기다림 때문에 연 줄을 닫는다. 기다림 상자를 열고 닫을 때 부른다. */
+function syncTipWait() {
+  const now = !!documentId && waitingForAi();
+  if (now === tipWaiting) return;
+  tipWaiting = now;
+  if (now) openTipLine('wait');
+  else if (tipOpen === 'wait') closeTipLine();
+}
+
+/**
+ * AI 의 팁을 읽는다. announce 면(event: tips) 새로 온 팁을 줄이 열려 있거나 기다리는 중일 때 바로 보인다. 늦게 온 응답은 버린다. 읽지
+ * 못하면 AIC 의 팁만 보인다.
+ */
+async function refreshTips(announce) {
+  const mine = ++tipsSeq;
+  let r = null;
+  try {
+    r = await api('/api/tips');
+  } catch {
+    // AIC 의 팁만 보인다
+  }
+  if (mine !== tipsSeq) return;
+  if (r?.ok !== false && Array.isArray(r?.tips)) aiTips = r.tips.filter((x) => typeof x?.text === 'string' && x.text !== '' && typeof x?.at === 'string');
+  // 화면을 열 때의 줄은 처음 읽기가 끝난 뒤에 연다. AI 의 팁이 있으면 그것이 먼저다
+  if (tipStartPending) {
+    tipStartPending = false;
+    openTipLine('start');
+    return;
+  }
+  const newest = aiTips[0];
+  if (!announce || !newest || newest.at <= aiTipSeen) return;
+  if (!tipOpen && tipWaiting) tipOpen = 'wait';
+  if (tipOpen) showTip({ text: newest.text, from: 'ai', at: newest.at });
+}
+
+tipLineEl.querySelector('[data-tip="next"]').addEventListener('click', nextTip);
+tipLineEl.querySelector('[data-tip="close"]').addEventListener('click', closeTipLine);
+
+// ---- 새 버전 알림(035 14절, rawdev 2026-12-01 "알람만 해"). 설치 패키지 aicommunicator 나 등록 사이트에서 받은 플러그인에 새 버전이 있으면
+// 위쪽에 작은 한 줄을 보인다. 누르면 터미널에서 실행할 명령과 [복사] 가 열린다. 화면은 알리기만 하고 아무것도 설치하지 않는다. [닫기] 는 그때
+// 보인 버전들을 이 브라우저의 localStorage 에 남겨 같은 버전으로는 다시 보이지 않게 한다. 더 새 버전이 나오면 다시 보인다. 코어는 켠 뒤 한 번
+// 확인하고 GET /api/updates(사람 키만)로 마지막 결과를 준다. 알림 연결을 다시 이을 때(코어를 다시 켰을 때)도 다시 읽는다.
+const updateLineEl = document.getElementById('updateLine');
+const UPDATES_CLOSED = 'aic-updates-closed'; // 닫은 버전들(JSON 배열, "이름@버전")
+let updateState = null; // GET /api/updates 의 { package, plugins }. 읽지 못했거나 확인을 껐으면 null
+let updateOpen = false; // 명령을 펼쳤는가
+let updateSeq = 0;
+const updateClosedHere = new Set(); // localStorage 에 쓰지 못해도 이 화면에서는 닫는다
+
+/** 알린 버전마다 하나의 열쇠. [닫기] 는 이것들을 남긴다. */
+function updateKeys(u) {
+  return [...(u.package ? [`aicommunicator@${u.package.latest}`] : []), ...u.plugins.map((p) => `${p.id}@${p.latest}`)];
+}
+
+function closedUpdateKeys() {
+  let saved = [];
+  try {
+    const v = JSON.parse(localStorage.getItem(UPDATES_CLOSED) ?? '[]');
+    if (Array.isArray(v)) saved = v.filter((x) => typeof x === 'string');
+  } catch {
+    // 읽지 못하면 이 화면에서 닫은 것만 본다
+  }
+  return new Set([...saved, ...updateClosedHere]);
+}
+
+/** 마지막 확인 결과를 읽는다. 늦게 온 응답은 버린다. 읽지 못하면 알림을 보이지 않는다. */
+async function refreshUpdates() {
+  const mine = ++updateSeq;
+  let r = null;
+  try {
+    r = await api('/api/updates');
+  } catch {
+    // 옛 코어이거나 읽지 못했다
+  }
+  if (mine !== updateSeq) return;
+  updateState = r && r.ok !== false && !r.off ? { package: r.package ?? null, plugins: Array.isArray(r.plugins) ? r.plugins : [] } : null;
+  renderUpdates();
+}
+
+/** [닫기]. 지금 보인 버전들을 남긴다. 오래된 것부터 버려 200 개까지 둔다. */
+function closeUpdates() {
+  if (updateState) {
+    const keys = updateKeys(updateState);
+    for (const k of keys) updateClosedHere.add(k);
+    try {
+      localStorage.setItem(UPDATES_CLOSED, JSON.stringify([...closedUpdateKeys()].slice(-200)));
+    } catch {
+      // 저장하지 못하면 이 화면에서만 닫는다
+    }
+  }
+  updateOpen = false;
+  renderUpdates();
+}
+
+/** 명령 한 줄과 [복사]. 명령은 고칠 수 없는 칸에 보인다. */
+function updateCommand(text, label) {
+  const field = h('input', { type: 'text', class: 'guide-cmd', readonly: true, value: text, 'aria-label': label, 'data-update-command': text });
+  return [field, copyRow(text, field, label)];
+}
+
+function renderUpdates() {
+  const u = updateState;
+  const keys = u ? updateKeys(u) : [];
+  const closed = closedUpdateKeys();
+  if (keys.length === 0 || keys.every((k) => closed.has(k))) {
+    updateLineEl.hidden = true;
+    updateLineEl.replaceChildren();
+    return;
+  }
+  const names = [...(u.package ? [`aicommunicator ${u.package.latest}`] : []), ...(u.plugins.length ? [t('플러그인 {count}개', { count: u.plugins.length })] : [])];
+  const toggle = () => {
+    updateOpen = !updateOpen;
+    renderUpdates();
+    // 다시 그려도 누른 버튼에 포커스를 둔다(키보드로 여닫을 때)
+    updateLineEl.querySelector('[data-update="toggle"]')?.focus();
+  };
+  const head = h(
+    'div',
+    { class: 'update-head' },
+    h('button', { type: 'button', class: 'update-toggle', 'aria-expanded': String(updateOpen), title: t('설치 명령 보기'), 'data-update': 'toggle', on: { click: toggle } }, t('새 버전이 있습니다: {names}', { names: names.join(', ') })),
+    button(t('닫기'), closeUpdates, 'btn', { title: t('이 버전들의 알림을 다시 보이지 않습니다'), 'data-update': 'close' }),
+  );
+  const body = !updateOpen
+    ? null
+    : h(
+        'div',
+        { class: 'update-body', 'data-update': 'body' },
+        u.package
+          ? [
+              // 끄는 명령이 먼저다. Windows 에서는 켜진 AIC 가 올린 파일을 지우거나 덮어쓸 수 없어 켠 채 설치하면 실패할 수 있다(035 14절 22번)
+              h('p', null, t('aicommunicator {latest} 이 나왔습니다. 지금 쓰는 버전은 {current} 입니다. 켜진 AIC 가 설치할 파일을 쥐고 있으면 설치가 실패하므로, 터미널에서 아래 차례대로 AIC 를 끄고 설치한 뒤 다시 켭니다.', { latest: u.package.latest, current: u.package.current })),
+              updateCommand('aic stop', t('끄는 명령')),
+              updateCommand('npm i -g aicommunicator', t('설치 명령')),
+              updateCommand('aic start', t('켜는 명령')),
+            ]
+          : null,
+        u.plugins.length
+          ? [
+              h('p', null, t('등록 사이트에 새 버전이 있는 플러그인입니다. 터미널에서 아래 명령으로 바꿉니다. 켜진 코어를 다시 켤지는 그 명령이 묻습니다.')),
+              h('ul', null, u.plugins.map((p) => h('li', { 'data-update-plugin': p.id }, t('{title} ({id}): {current} 에서 {latest} 로', { title: p.title ?? p.id, id: p.id, current: p.current, latest: p.latest })))),
+              updateCommand('aic plugin update', t('플러그인 바꾸는 명령')),
+            ]
+          : null,
+        h('p', { class: 'meta' }, t('AIC 는 알리기만 하고 아무것도 설치하지 않습니다.')),
+      );
+  updateLineEl.replaceChildren(head, ...(body ? [body] : []));
+  updateLineEl.hidden = false;
+}
+
+/**
+ * 제안과 띠의 답. base 는 화면이 마지막으로 다시 읽고 그린 revision 이다(032 3.4절). 그 뒤의 AI 변경이 있으면 코어가
+ * stale_view 로 돌려주고, 화면은 다시 읽어 그린 뒤 띠를 다시 보인다. 응답을 잃으면 같은 요청 id 로 한 번 더 보낸다.
+ */
+async function sendSwitch(body) {
+  if (switchBusy || !documentId) return;
+  switchBusy = true;
+  statusNote = null;
+  // 사람이 본 것을 확인하는 답(제안, 옮기기, 그만 기다리기)은 화면이 그린 기준을 보낸다. 그린 것이 아직 없으면 보내지 않는다.
+  const confirms = !body.action || body.action === 'agree' || body.action === 'stop_waiting';
+  const base = frameRenders ? (drawnRev ?? (confirms ? null : latestRev ?? currentBase())) : latestRev ?? currentBase();
+  if (!base) {
+    switchBusy = false;
+    setStatus(t('화면을 다 그린 뒤 다시 누르세요'), true);
+    return;
+  }
+  const payload = JSON.stringify({ requestId: newRequestId(), base, ...body });
+  const doc = documentId;
+  const path = `/api/documents/${encodeURIComponent(documentId)}/switch`;
+  let res = null;
+  // 옮겨질 수 있는 요청(목적지 고르기, 옮기기, 그만 기다리기)이 가 있는 동안의 revision 알림은 잡아 둔다
+  holdingChange = confirms;
+  heldChange = null;
+  // 옮기기는 AI 의 변경을 공통에 넣는 일까지 해서 먼 저장소에서는 몇 초가 걸린다. 눌린 것을 알 수 있게 기다림 표시를 띄운다(032 34절 9번)
+  if (confirms) startWait(t('화면을 옮기는 중입니다. 저장소가 멀리 있거나 합칠 AI 변경이 많으면 몇 초 걸릴 수 있습니다'));
+  try {
+    try {
+      res = await api(path, { method: 'POST', body: payload });
+    } catch (err) {
+      if (!(err instanceof TypeError)) throw err;
+      res = await api(path, { method: 'POST', body: payload });
+    }
+  } catch (err) {
+    setStatus(err.message, true);
+  } finally {
+    switchBusy = false;
+    holdingChange = false;
+  }
+  const held = heldChange;
+  heldChange = null;
+  if (res?.ok && res.switched && doc === documentId && res.editing && shownInstance && res.editing.id !== shownInstance) {
+    // 옮겨졌다. 응답의 편집 인스턴스로 화면 읽기를 바로 시작하고 인스턴스 읽기와 함께 돌린다. 잡아 둔 알림은 버린다(새 화면이 처음부터 읽는다)
+    editingChanged(res.editing.id, res.switch);
+    // 새 화면이 옮김의 revision 까지 그리면 기다림 표시를 닫는다
+    if (confirms) endWaitAfterDraw(res.revision);
+    screenLoading = showScreen().finally(() => {
+      screenLoading = null;
+    });
+  } else {
+    if (confirms) endWait();
+    if (held) post({ event: 'change', rev: held.rev });
+  }
+  if (res && !res.ok) {
+    if (res.reason === 'stale_view') {
+      setStatus(t('새 AI 변경이 있습니다. 확인한 뒤 다시 누르세요'), true);
+      post({ event: 'change', rev: latestRev });
+      // 기본 화면은 호스트가 다시 읽어 그린다
+      if (screenKind === 'link') loadLinkScreen();
+    } else setStatus(refusalText(res), true);
+  } else if (res && !res.switched) setStatus(switchOutcomeText(res));
+  await refreshInstances();
+}
+
+// 왼쪽 화면 목록을 숨기고 보이기(032 27절). 이 브라우저에만 기억한다. 어느 화면을 쓰고 있고 무엇으로 옮길 수 있는지는 한눈에 보여야
+// 하므로 보인 채 시작한다. 칸 머리의 버튼이나 위쪽 줄의 버튼으로 숨기고, 숨기면 칸이 모두 사라진다(rawdev 2026-11-24)
+const PANEL_KEY = 'aic.instancePanel.collapsed';
+function setPanelCollapsed(collapsed) {
+  switchWrap.classList.toggle('collapsed', collapsed);
+  instanceToggle.title = collapsed ? t('이 작업의 화면 목록 보이기') : t('이 작업의 화면 목록 숨기기');
+  instanceToggle.setAttribute('aria-expanded', String(!collapsed));
+}
+try {
+  setPanelCollapsed(localStorage.getItem(PANEL_KEY) === '1');
+} catch {
+  setPanelCollapsed(false);
+}
+function togglePanel() {
+  const collapsed = !switchWrap.classList.contains('collapsed');
+  setPanelCollapsed(collapsed);
+  try {
+    localStorage.setItem(PANEL_KEY, collapsed ? '1' : '0');
+  } catch {
+    // 기억하지 못해도 지금 화면에서는 숨긴다
+  }
+}
+instanceToggle.addEventListener('click', togglePanel);
+document.getElementById('instanceHide').addEventListener('click', togglePanel);
+
+// 왼쪽 화면 목록의 너비(rawdev 2026-11-30 "마우스 클릭으로 조절할 수 있게"). 오른쪽 끝의 손잡이를 끌거나, 손잡이에 초점을 두고 왼쪽과
+// 오른쪽 화살표로 바꾸고, 두 번 누르면 처음 너비로 돌아간다. 이 브라우저에만 기억한다. 창이 좁아지면 보이는 너비만 줄이고 고른 너비는
+// 그대로 둔다. 좁은 창(목록이 위에 놓이는 배치)에서는 손잡이를 숨긴다(index.html)
+const PANEL_WIDTH_KEY = 'aic.instancePanel.width';
+const PANEL_WIDTH = { start: 240, min: 160, max: 480, step: 16 };
+const switchGrip = document.getElementById('switchMenuGrip');
+let panelWidth = PANEL_WIDTH.start;
+/** 지금 창에서 고를 수 있는 가장 큰 너비. 창 너비의 절반을 넘지 않는다. */
+function panelWidthMax() {
+  return Math.max(PANEL_WIDTH.min, Math.min(PANEL_WIDTH.max, Math.floor(window.innerWidth / 2)));
+}
+/** 고른 너비(panelWidth)를 지금 창의 한도 안에서 칸에 입힌다. */
+function applyPanelWidth() {
+  const w = Math.min(panelWidthMax(), Math.max(PANEL_WIDTH.min, panelWidth));
+  switchWrap.style.setProperty('--switch-w', `${w}px`);
+  switchGrip.setAttribute('aria-valuenow', String(w));
+  switchGrip.setAttribute('aria-valuemax', String(panelWidthMax()));
+  return w;
+}
+/** 너비를 고른다. remember 면 이 브라우저에 기억한다. */
+function setPanelWidth(px, remember) {
+  panelWidth = Math.round(Math.min(panelWidthMax(), Math.max(PANEL_WIDTH.min, px)));
+  applyPanelWidth();
+  if (!remember) return;
+  try {
+    localStorage.setItem(PANEL_WIDTH_KEY, String(panelWidth));
+  } catch {
+    // 기억하지 못해도 지금 화면에서는 이 너비다
+  }
+}
+try {
+  const saved = Number(localStorage.getItem(PANEL_WIDTH_KEY));
+  if (Number.isFinite(saved) && saved > 0) panelWidth = Math.min(PANEL_WIDTH.max, Math.max(PANEL_WIDTH.min, Math.round(saved)));
+} catch {
+  // 읽지 못하면 처음 너비다
+}
+applyPanelWidth();
+window.addEventListener('resize', applyPanelWidth);
+let panelDrag = null; // { pointer, x, width }
+switchGrip.addEventListener('pointerdown', (ev) => {
+  if (ev.button !== 0) return;
+  ev.preventDefault();
+  panelDrag = { pointer: ev.pointerId, x: ev.clientX, width: switchWrap.getBoundingClientRect().width };
+  switchGrip.setPointerCapture(ev.pointerId);
+  switchGrip.classList.add('dragging');
+  document.body.classList.add('panel-resizing');
+  switchGrip.focus();
+});
+switchGrip.addEventListener('pointermove', (ev) => {
+  if (!panelDrag || ev.pointerId !== panelDrag.pointer) return;
+  setPanelWidth(panelDrag.width + ev.clientX - panelDrag.x, false);
+});
+function endPanelDrag() {
+  if (!panelDrag) return;
+  panelDrag = null;
+  switchGrip.classList.remove('dragging');
+  document.body.classList.remove('panel-resizing');
+  setPanelWidth(panelWidth, true);
+}
+switchGrip.addEventListener('pointerup', endPanelDrag);
+switchGrip.addEventListener('pointercancel', endPanelDrag);
+switchGrip.addEventListener('lostpointercapture', endPanelDrag);
+switchGrip.addEventListener('dblclick', () => setPanelWidth(PANEL_WIDTH.start, true));
+switchGrip.addEventListener('keydown', (ev) => {
+  if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
+  ev.preventDefault();
+  // 창 때문에 줄어 보이는 너비에서 움직인다
+  const now = Number(switchGrip.getAttribute('aria-valuenow'));
+  setPanelWidth(now + (ev.key === 'ArrowRight' ? PANEL_WIDTH.step : -PANEL_WIDTH.step), true);
+});
+
+// 작업 목록(032 35.2절). 처음 화면이나 작업 열기 창이 보이면 /api/home 을 읽어 그린다. 둘 다 숨어 있으면 위쪽 줄의 작업 이름만 맞추면
+// 되므로 가벼운 /api/documents 만 읽는다(먼 PostgreSQL 저장소에서 3초마다 무거운 읽기를 하지 않는다). 화면을 연 뒤 처음 읽은 목록에
+// 작업이 있으면 이 창에서 마지막에 연 작업이나 가장 늦게 만든 작업을 연다. 그 뒤에는 저절로 열지 않는다. 처음 화면을 보고 있는 사람의
+// 화면을 다른 곳에서 만든 작업으로 바꾸지 않기 위해서다(새 작업, 가져온 작업 하나, AI 의 선택창은 그 작업을 연다).
+let workDocs = []; // { id, title, storage, createdAt }
+let listedOnce = false;
+let homeEmptyNoted = false;
+async function refreshDocuments() {
+  const homeShown = !documentId || !homeEl.hidden || !homeDialog.hidden;
+  const docs = homeShown ? (await loadHome()).documents : await api('/api/documents');
+  workDocs = docs;
+  const first = !listedOnce;
+  listedOnce = true;
+  updateWorkButton();
+  if (!documentId && docs.length > 0 && first) {
+    const saved = storageGet(DOC_NAME);
+    const last = docs.reduce((a, b) => ((b.createdAt ?? '') >= (a.createdAt ?? '') ? b : a));
+    await openDocument(docs.some((d) => d.id === saved) ? saved : last.id);
+    return;
+  }
+  if (!documentId || docs.length === 0) {
+    // 상태 줄은 한 번만 바꾼다. 3초마다 바꾸면 가져오기나 내보내기의 알림을 덮는다
+    if (docs.length === 0 && !homeEmptyNoted) setStatus(t('작업 없음'));
+    else if (docs.length > 0 && homeEmptyNoted) setStatus('');
+    homeEmptyNoted = docs.length === 0;
+    showHome();
+  }
+}
+
+async function start() {
+  // 언어를 먼저 정한다. 그 전에는 index.html 이 화면을 숨겨 둔다
+  await loadLanguage();
+  if (!key) {
+    setStatus(t('접속 키 없음'), true);
+    showMessage(t('접속 키가 없습니다. 코어를 켤 때 나온 주소로 여세요.'));
+    return;
+  }
+  // 시작할 작업과 저장소 목록은 작업에 매이지 않으므로 따로 듣는다(032 2.4절 5번)
+  listenGlobal();
+  // 화면을 열자마자 대표 팁을 보인다. AI 의 팁을 읽은 뒤에 열어 AI 의 팁이 있으면 그것이 먼저다
+  tipStartPending = true;
+  refreshTips(false);
+  for (;;) {
+    try {
+      await refreshDocuments();
+    } catch (err) {
+      setStatus(err.message, true);
+    }
+    await new Promise((r) => setTimeout(r, 3000));
+  }
+}
+
+// 작업 의도와 메모함 칸(029 7.1절). 플러그인 없이 코어에서 읽고 쓴다.
+function h(tag, props, ...children) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props ?? {})) {
+    if (k === 'class') n.className = v;
+    else if (k === 'on') for (const [ev, fn] of Object.entries(v)) n.addEventListener(ev, fn);
+    else if (k === 'value') n.value = v;
+    else if (v !== false && v !== null && v !== undefined) n.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of children.flat(Infinity)) {
+    if (c === null || c === undefined || c === false) continue;
+    n.append(c instanceof Node ? c : String(c));
+  }
+  return n;
+}
+
+const button = (label, onClick, cls = 'btn', extra = {}) => h('button', { type: 'button', class: cls, on: { click: onClick }, ...extra }, label);
+
+/** 늦게 온 응답이 새 응답을 덮지 않는다. 플러그인 화면이 그리는 기준과 다르면 그 화면이 다시 읽은 뒤에 쓴다. */
+async function refreshMemos() {
+  if (!documentId) return;
+  const mine = ++memoSeq;
+  const doc = documentId;
+  let out;
+  try {
+    out = await api(`/api/documents/${encodeURIComponent(doc)}/memos`);
+  } catch (err) {
+    if (mine === memoSeq) setStatus(err.message, true);
+    return;
+  }
+  if (mine !== memoSeq || doc !== documentId || out.ok === false) return;
+  if (conceptOk && latestRev && out.base !== latestRev) return;
+  memoState = out;
+  // 고치는 중에는 다시 그리지 않는다. 고친 글을 잃지 않게 하고, 끝나면 다시 그린다.
+  if (memoEdit === null && intentEdit === null && extEdit === null) renderSide();
+}
+
+const seqOf = (rev) => Number(String(rev ?? 'h0').slice(1));
+
+/**
+ * 메모함에서 보내는 조작. 사람이 화면에서 하는 일이라 AI 와 같은 경로로 저장된다.
+ * 고치는 칸에서 보내면 칸을 연 때의 기준을 쓴다. 그 뒤 내가 한 조작의 응답까지는 본 것이다.
+ */
+function currentBase() {
+  let base = memoState?.base ?? latestRev;
+  if (latestRev && seqOf(latestRev) > seqOf(base)) base = latestRev;
+  return base;
+}
+
+async function sendCore(steps, editBase) {
+  let base = editBase ?? currentBase();
+  if (lastOwn && seqOf(lastOwn) > seqOf(base)) base = lastOwn;
+  try {
+    const res = await METHODS.applyOperation({ base, steps });
+    if (res.ok) {
+      lastOwn = res.revision;
+      setStatus(t('기준 {revision}', { revision: res.revision }));
+    }
+    return res;
+  } catch (err) {
+    setStatus(err.message, true);
+    return null;
+  }
+}
+
+/** 코어 메모의 글 조각을 고치는 칸의 글로 옮긴다. 보통 글의 대괄호와 역슬래시는 감싼다(029 2.1절). */
+function toEditableMemo(memo) {
+  const deleted = new Map((memo.targets ?? []).filter((x) => x.deleted).map((x) => [x.id, x.type ?? t('대상')]));
+  const esc = (x) => x.replace(/[\\[\]]/g, (c) => `\\${c}`);
+  return (memo.text ?? []).map((s) => {
+    if (typeof s === 'string') return esc(s);
+    const gone = deleted.get(s.ref);
+    return `[${esc(s.text)}](${s.ref}${gone ? t(', 지워진 {gone}', { gone }) : ''})`;
+  }).join('');
+}
+
+function memoTextView(memo) {
+  const deleted = new Map((memo.targets ?? []).filter((x) => x.deleted).map((x) => [x.id, x.type ?? t('대상')]));
+  return (memo.text ?? []).map((s) => {
+    if (typeof s === 'string') return s;
+    const gone = deleted.get(s.ref);
+    // 메모 속 표시는 이번에는 누를 수 없다. 살아 있는 대상과 지워진 대상은 글자 모양으로 가른다(029 7.1절).
+    return gone ? h('span', { class: 'gone', title: t('지워진 대상') }, t('{text}(지워진 {gone})', { text: s.text, gone })) : h('span', { class: 'ref', title: s.ref }, s.text);
+  });
+}
+
+/** 메모의 보이는 글(코어의 display 와 같은 것)을 화면의 언어로 만든다. 지워진 대상은 memoTextView 와 같은 모양이다. */
+function memoDisplay(memo) {
+  const deleted = new Map((memo.targets ?? []).filter((x) => x.deleted).map((x) => [x.id, x.type ?? t('대상')]));
+  return (memo.text ?? []).map((s) => {
+    if (typeof s === 'string') return s;
+    const gone = deleted.get(s.ref);
+    return gone ? t('{text}(지워진 {gone})', { text: s.text, gone }) : s.text;
+  }).join('');
+}
+
+/**
+ * 플러그인 화면에 주는 메모의 display 를 화면의 언어로 바꾼다. 코어의 display 는 영어로 지워진 대상을 적기 때문이다(999 4.2절, rawdev
+ * 2026-11-30). 다른 칸은 그대로다.
+ */
+function localMemos(out) {
+  if (!out || !Array.isArray(out.memos)) return out;
+  return { ...out, memos: out.memos.map((m) => (m && !m.deleted && Array.isArray(m.text) ? { ...m, display: memoDisplay(m) } : m)) };
+}
+
+function editor(draft, onInput, onSave, onCancel, label) {
+  const ta = h('textarea', { 'aria-label': label, value: draft, on: { input: () => onInput(ta.value) } });
+  ta.addEventListener('keydown', (ev) => {
+    if (ev.isComposing) return;
+    if (ev.key === 'Escape') { ev.preventDefault(); onCancel(); }
+    if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); onSave(ta.value); }
+  });
+  // 검색칸에 쓰는 중에는 가져가지 않는다.
+  setTimeout(() => { if (document.activeElement !== memoSearchEl) ta.focus(); }, 0);
+  return h('div', {}, ta,
+    h('div', { class: 'actions' }, button(t('저장'), () => onSave(ta.value), 'btn primary'), button(t('취소'), onCancel)),
+    h('p', { class: 'hint' }, t('대상은 [철수](n1) 처럼 가리킵니다. Ctrl+Enter 로 저장, Esc 로 취소.')));
+}
+
+function renderSide() {
+  if (!memoState) {
+    intentEl.replaceChildren(h('p', { class: 'empty' }, t('불러오는 중')));
+    memosEl.replaceChildren();
+    return;
+  }
+  const intent = memoState.intent;
+  if (intentEdit !== null) {
+    const e = intentEdit;
+    intentEl.replaceChildren(editor(e.text, (v) => { e.text = v; }, async (text) => {
+      const res = await sendCore([{ op: 'core.intent.set', input: { text } }], e.base);
+      if (res?.ok) { intentEdit = null; refreshMemos(); } else if (res) failedEdit(e, res);
+    }, () => { intentEdit = null; renderSide(); }, t('작업 의도')));
+  } else if (intent) {
+    intentEl.replaceChildren(
+      h('div', { class: 'intent-text' }, intent.text),
+      h('div', { class: 'meta' }, t('마지막 편집: {lastEditor}', { lastEditor: intent.lastEditor })),
+      h('div', { class: 'actions' }, button(t('고치기'), () => { intentEdit = { text: intent.text, base: currentBase() }; renderSide(); })),
+    );
+  } else {
+    intentEl.replaceChildren(button(t('작업 의도 적기'), () => { intentEdit = { text: '', base: currentBase() }; renderSide(); }));
+  }
+  renderMemos();
+}
+
+/** 메모의 보이는 글. 대상 표시는 보이는 글자만 쓴다. 검색이 이 글에서 찾는다. */
+function memoPlainText(m) {
+  const parts = (m.text ?? []).map((s) => (typeof s === 'string' ? s : s.text));
+  if (m.external) parts.push(m.external.tool ?? '', m.external.note ?? '', m.external.link ?? '');
+  return parts.join('');
+}
+
+/**
+ * 공백으로 나눈 단어가 모두 들어 있는 메모만 남긴다(대소문자를 가리지 않는다). 단어가 없으면 모두 남는다.
+ * 단어가 메모 번호(memo12)와 똑같으면 그 메모에 맞는다. AI 가 대화에서 번호로 가리킨 메모를 찾기 위해서다.
+ * 번호는 앞부분만으로 맞추지 않는다. memo1 로 memo12 가 나오면 찾으려던 메모가 묻힌다.
+ */
+function filterMemos(memos, query) {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return memos;
+  return memos.filter((m) => {
+    const text = memoPlainText(m).toLowerCase();
+    const id = String(m.id).toLowerCase();
+    return words.every((w) => w === id || text.includes(w));
+  });
+}
+
+/** 메모 오른쪽 위의 번호. AI 는 메모를 이 번호로 가리킨다. */
+const memoIdLabel = (m) => h('span', { class: 'memo-id', title: t('AI 와 대화할 때 이 번호로 메모를 가리킬 수 있습니다. 검색칸에 번호를 넣으면 이 메모를 찾습니다') }, m.id);
+
+/** 메모함 목록, 검색 결과 수, 쪽 나누기를 그린다. 검색칸과 쪽 단추를 누를 때는 이 함수만 다시 부른다. */
+function renderMemos() {
+  if (!memoState) return;
+  const alive = memoState.memos.filter((m) => !m.deleted);
+  const matched = filterMemos(alive, memoQuery);
+  // 고치는 메모는 검색어에 맞지 않아도 목록에 남긴다. 고치던 글이 검색 때문에 사라지면 안 된다(032 28절).
+  const kept = memoEdit?.id && !matched.some((m) => m.id === memoEdit.id) ? alive.find((m) => m.id === memoEdit.id) : undefined;
+  const found = kept ? alive.filter((m) => m === kept || matched.includes(m)) : matched;
+  const pages = Math.max(1, Math.ceil(found.length / MEMO_PAGE_SIZE));
+  // 고치는 메모는 쪽에서도 빠지지 않게 그 쪽으로 간다.
+  const editing = memoEdit?.id ? found.findIndex((m) => m.id === memoEdit.id) : -1;
+  if (editing >= 0) memoPage = Math.floor(editing / MEMO_PAGE_SIZE);
+  memoPage = Math.min(Math.max(0, memoPage), pages - 1);
+  const shown = found.slice(memoPage * MEMO_PAGE_SIZE, (memoPage + 1) * MEMO_PAGE_SIZE);
+  memoCountEl.textContent =
+    memoQuery.trim() === '' ? t('메모 {length}개', { length: alive.length }) : t('검색 결과 {length}개 (전체 {length2}개){v3}', { length: matched.length, length2: alive.length, v3: kept ? t(', 고치는 메모는 검색과 상관없이 보입니다') : '' });
+  renderMemoPager(pages);
+
+  const items = shown.map((m) => {
+    if (memoEdit?.id === m.id) {
+      const e = memoEdit;
+      // 고치기는 글만 바꾼다. 외부 결과는 코어가 그대로 둔다(032 21절)
+      return h('div', { class: 'memo-item', 'data-memo': m.id }, memoIdLabel(m), m.external ? externalView(m.external) : null, editor(e.draft, (v) => { e.draft = v; }, async (text) => {
+        const res = await sendCore([{ op: 'core.memo.update', input: { memo: m.id, text } }], e.base);
+        if (res?.ok) { memoEdit = null; refreshMemos(); } else if (res) failedEdit(e, res);
+      }, () => { memoEdit = null; renderSide(); }, t('메모 고치기')));
+    }
+    // 메모 목록은 앞 세 줄만 보이게 접어 두고, 누르면 전체를 펼친다. 펼친 것은 다시 그려도 기억한다.
+    const open = memoOpen.has(m.id);
+    // 한 번 더 누르면 접힌다. 버튼이나 링크를 누른 때와, 글을 끌어 고른 때는 그대로 둔다.
+    const toggle = (ev) => {
+      if (ev.target.closest('button, a, textarea')) return;
+      if (open && String(window.getSelection?.() ?? '') !== '') return;
+      // 하나를 펴면 펴 둔 다른 메모는 접힌다.
+      if (open) memoOpen.delete(m.id);
+      else { memoOpen.clear(); memoOpen.add(m.id); }
+      renderSide();
+    };
+    return h('div', {
+      class: `memo-item${m.external ? ' external' : ''}${open ? ' open' : ' closed'}`,
+      'data-memo': m.id,
+      tabindex: '0', role: 'button', 'aria-expanded': String(open), 'aria-label': open ? t('메모 접기') : t('메모 펼치기'),
+      on: { click: toggle, keydown: (ev) => { if (ev.target === ev.currentTarget && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); toggle(ev); } } },
+    },
+      memoIdLabel(m),
+      m.external ? externalView(m.external) : null,
+      h('div', { class: 'memo-text' }, memoTextView(m)),
+      h('div', { class: 'meta' }, t('스티커 {v1}개, 마지막 편집: {v2}', { v1: m.stickers ?? 0, v2: m.lastEditor ?? t('알 수 없음') })),
+      h('div', { class: 'actions' },
+        button(t('접기'), () => { memoOpen.delete(m.id); renderSide(); }),
+        button(t('고치기'), () => { memoOpen.clear(); memoOpen.add(m.id); memoEdit = { id: m.id, draft: toEditableMemo(m), base: currentBase() }; renderSide(); }),
+        button(t('지우기'), () => removeMemo(m), 'btn danger')),
+    );
+  });
+  const adding = memoEdit && memoEdit.id === null
+    ? h('div', { class: 'memo-item' }, editor(memoEdit.draft, (v) => { memoEdit.draft = v; }, async (text) => {
+        if (!text.trim()) { memoEdit = null; renderSide(); return; }
+        const res = await sendCore([{ op: 'core.memo.add', input: { text } }], memoEdit.base);
+        if (res?.ok) { memoEdit = null; refreshMemos(); } else if (res) failedEdit(memoEdit, res);
+      }, () => { memoEdit = null; renderSide(); }, t('새 메모')))
+    : null;
+  const addingExternal = extEdit ? externalForm(extEdit) : null;
+  memosEl.replaceChildren(...[addingExternal, adding, ...items].filter(Boolean));
+  if (!adding && !addingExternal && items.length === 0) {
+    memosEl.append(h('p', { class: 'empty' }, memoQuery.trim() !== '' ? t('검색 결과가 없습니다. 다른 단어로 찾아 보세요.') : t('메모가 없습니다. 정하지 않은 생각이나 나중에 볼 것을 적어 둡니다.')));
+  }
+}
+
+/** 쪽 나누기. 쪽이 하나뿐이면 숨긴다. */
+function renderMemoPager(pages) {
+  memoPagerEl.hidden = pages <= 1;
+  if (pages <= 1) { memoPagerEl.replaceChildren(); return; }
+  const go = (page) => { memoPage = page; renderMemos(); memoFindEl.scrollIntoView({ block: 'nearest' }); };
+  memoPagerEl.replaceChildren(
+    button(t('처음'), () => go(0), 'btn', { disabled: memoPage === 0, 'aria-label': t('첫 쪽') }),
+    button(t('이전'), () => go(memoPage - 1), 'btn', { disabled: memoPage === 0, 'aria-label': t('이전 쪽') }),
+    h('span', { class: 'page-now', 'aria-live': 'polite' }, t('{v1} / {pages} 쪽', { v1: memoPage + 1, pages })),
+    button(t('다음'), () => go(memoPage + 1), 'btn', { disabled: memoPage >= pages - 1, 'aria-label': t('다음 쪽') }),
+    button(t('끝'), () => go(pages - 1), 'btn', { disabled: memoPage >= pages - 1, 'aria-label': t('마지막 쪽') }),
+  );
+}
+
+memoSearchEl.addEventListener('input', () => {
+  memoQuery = memoSearchEl.value;
+  memoPage = 0;
+  renderMemos();
+});
+memoSearchEl.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape' && memoSearchEl.value !== '') { ev.preventDefault(); memoSearchEl.value = ''; memoQuery = ''; memoPage = 0; renderMemos(); }
+});
+
+document.getElementById('newMemo').addEventListener('click', () => {
+  memoEdit = { id: null, draft: '', base: currentBase() };
+  renderSide();
+});
+
+/** 거절되면 글을 남겨 두고, 다시 보낼 때는 지금 화면을 기준으로 한다(스토리 화면과 같은 규칙). */
+function failedEdit(e, res) {
+  setStatus(refusalText(res), true);
+  e.base = currentBase();
+}
+
+/** 스티커가 있으면 코어가 거절하며 목록을 준다. 그 목록으로 경고하고, 확인하면 같은 목록을 confirm 으로 보낸다(029 3.3절). */
+async function removeMemo(m) {
+  const first = await sendCore([{ op: 'core.memo.remove', input: { memo: m.id } }]);
+  if (!first) return;
+  if (first.ok) { refreshMemos(); return; }
+  if (first.reason !== 'memo_has_stickers') { setStatus(refusalText(first), true); return; }
+  const stickers = first.details?.stickers ?? [];
+  const ok = await confirmDialog(
+    t('이 메모를 화면에 붙인 스티커가 {length}개 있습니다. 메모를 지우면 이 스티커들은 보이지 않게 됩니다. 메모를 되살리면 다시 보입니다.', { length: stickers.length }),
+    stickers.map((s) => `${s.id}${s.target ? t(', {target} 에 붙음', { target: s.target }) : t(', 작업 영역')}`),
+  );
+  if (!ok) return;
+  const second = await sendCore([{ op: 'core.memo.remove', input: { memo: m.id, confirm: stickers.map((s) => s.id) } }]);
+  if (second && !second.ok) setStatus(refusalText(second), true);
+  refreshMemos();
+}
+
+/**
+ * 묻는 창. 사람이 [지우기](ok)를 누르면 true, [취소]를 누르면 false 다. opts 로 두 버튼의 이름과 지우는 일인지(danger, 빼면 true)를 바꾼다.
+ * opts.extra 는 목록 아래에 넣을 칸(이름 칸, 저장소 고르기)이고 opts.focus 를 주면 처음 초점이 거기에 간다. 부른 쪽이 닫힌 뒤 그 값을 읽는다.
+ * opts.onOk 는 [ok] 클릭 안에서 바로 부른다. 새 창 열기처럼 사람의 클릭 안에서만 되는 일에 쓴다(032 44.3절 1번).
+ * 이 창은 호스트 화면의 것이라 플러그인 화면이 누를 수 없다.
+ */
+function confirmDialog(text, lines, opts = {}) {
+  document.getElementById('dialogText').textContent = text;
+  document.getElementById('dialogList').replaceChildren(...lines.map((l) => h('li', {}, l)));
+  const extra = document.getElementById('dialogExtra');
+  extra.replaceChildren(...(opts.extra ? [opts.extra] : []));
+  dialog.hidden = false;
+  const okBtn = document.getElementById('dialogOk');
+  const cancelBtn = document.getElementById('dialogCancel');
+  okBtn.textContent = opts.ok ?? t('지우기');
+  cancelBtn.textContent = opts.cancel ?? t('취소');
+  okBtn.classList.toggle('danger', opts.danger !== false);
+  (opts.focus ?? okBtn).focus();
+  return new Promise((resolve) => {
+    const done = (v) => {
+      dialog.hidden = true;
+      extra.replaceChildren();
+      okBtn.removeEventListener('click', yes);
+      cancelBtn.removeEventListener('click', no);
+      resolve(v);
+    };
+    const yes = () => {
+      opts.onOk?.();
+      done(true);
+    };
+    const no = () => done(false);
+    okBtn.addEventListener('click', yes);
+    cancelBtn.addEventListener('click', no);
+  });
+}
+
+// 결과물 탭(030 7절). 장면을 누르거나 고르면 플러그인 화면에 focus 를 보내 그 장면 줄을 강조한다.
+const tabMemo = document.getElementById('tabMemo');
+const tabArtifact = document.getElementById('tabArtifact');
+const memoPane = document.getElementById('memoPane');
+const artifactPane = document.getElementById('artifactPane');
+const artifactBadge = document.getElementById('artifactBadge');
+const artifactHead = document.getElementById('artifactHead');
+const artifactBody = document.getElementById('artifactBody');
+const selectionBox = document.getElementById('selectionBox');
+const currentSelectionEl = document.getElementById('currentSelection');
+const tabView = document.getElementById('tabView');
+const viewPane = document.getElementById('viewPane');
+const viewHead = document.getElementById('viewHead');
+const viewBody = document.getElementById('viewBody');
+
+let sideTab = 'memo';
+let artifactList = [];
+let artifactId = null;
+let artifactView = null;
+let artifactSeq = 0;
+let renderedBody = null; // 본문을 그린 결과물 id. 결과물 글은 바뀌지 않으므로 같은 결과물이면 본문과 고른 범위를 그대로 둔다
+let pendingSelection = null; // { artifact, start, end, text } 고르기를 시작할 때의 결과물과 범위를 지닌다
+
+function showTab(tab) {
+  sideTab = tab;
+  tabMemo.setAttribute('aria-selected', String(tab === 'memo'));
+  tabArtifact.setAttribute('aria-selected', String(tab === 'artifact'));
+  tabView.setAttribute('aria-selected', String(tab === 'view'));
+  memoPane.hidden = tab !== 'memo';
+  artifactPane.hidden = tab !== 'artifact';
+  viewPane.hidden = tab !== 'view';
+  // 보기 탭도 결과물 탭처럼 칸을 넓힌다(032 21절). 넓힌 탭과 메모함 탭의 너비는 따로 고른다(applySideWidth)
+  side.classList.toggle('wide', tab === 'artifact' || tab === 'view');
+  applySideWidth();
+  if (tab === 'artifact') {
+    artifactBadge.hidden = true;
+    renderOutputs();
+    renderArtifact();
+    // 탭이 닫힌 사이 개념이 바뀌었을 수 있다. 그 뒤 바뀐 것을 다시 읽는다.
+    if (artifactId) loadArtifact();
+    loadArtifactLinks();
+  }
+  syncSideButtons();
+}
+tabMemo.addEventListener('click', () => showTab('memo'));
+tabArtifact.addEventListener('click', () => showTab('artifact'));
+tabView.addEventListener('click', () => showTab('view'));
+
+// 오른쪽 칸(작업 의도, 메모함, 결과물, 보기)을 숨기고 보이기(rawdev 2026-11-24). 플러그인 화면을 넓게 쓰도록 숨긴 채 시작하고, 위쪽 줄의
+// 두 버튼으로 연다. 버튼은 그 탭으로 열고, 보이는 탭의 버튼을 한 번 더 누르면 숨긴다. 이 브라우저에만 기억한다. 숨긴 사이 새 결과물이
+// 오면 결과물 버튼에 점을 찍는다.
+const SIDE_KEY = 'aic.sidePanel.closed';
+const sideMemoBtn = document.getElementById('sideMemo');
+const sideArtifactBtn = document.getElementById('sideArtifact');
+const sideBadge = document.getElementById('sideBadge');
+const sideGrip = document.getElementById('sideGrip');
+function sideClosed() {
+  return side.classList.contains('closed');
+}
+function syncSideButtons() {
+  const open = !sideClosed();
+  sideMemoBtn.hidden = side.hidden;
+  sideArtifactBtn.hidden = side.hidden;
+  // 너비 손잡이는 칸이 보일 때만 있다(손잡이가 칸 앞에 놓여 CSS 의 형제 선택자로는 숨기지 못한다)
+  sideGrip.hidden = side.hidden || !open;
+  sideMemoBtn.setAttribute('aria-pressed', String(open && sideTab === 'memo'));
+  sideArtifactBtn.setAttribute('aria-pressed', String(open && sideTab === 'artifact'));
+  sideBadge.hidden = open || artifactBadge.hidden;
+}
+function setSideClosed(closed) {
+  side.classList.toggle('closed', closed);
+  try {
+    localStorage.setItem(SIDE_KEY, closed ? '1' : '0');
+  } catch {
+    // 기억하지 못해도 지금 화면에서는 숨긴다
+  }
+  syncSideButtons();
+}
+function toggleSide(tab) {
+  if (!sideClosed() && sideTab === tab) {
+    setSideClosed(true);
+    return;
+  }
+  side.classList.remove('closed');
+  showTab(tab);
+  setSideClosed(false);
+}
+try {
+  side.classList.toggle('closed', localStorage.getItem(SIDE_KEY) !== '0');
+} catch {
+  side.classList.add('closed');
+}
+sideMemoBtn.addEventListener('click', () => toggleSide('memo'));
+sideArtifactBtn.addEventListener('click', () => toggleSide('artifact'));
+
+// 오른쪽 칸의 너비(rawdev 2026-12-02 "오른쪽 메모나 보기창은 조절이 안돼. 되게 해줘"). 왼쪽 화면 목록의 손잡이와 같다. 칸의 왼쪽 끝
+// 손잡이를 끌거나, 손잡이에 초점을 두고 왼쪽과 오른쪽 화살표로 바꾸고, 두 번 누르면 처음 너비로 돌아간다. 메모함 탭의 너비와, 칸을 넓히는
+// 결과물과 보기 탭의 너비를 따로 기억한다(넓히는 까닭은 showTab). 이 브라우저에만 기억한다. 창이 좁아지면 보이는 너비만 줄이고 고른
+// 너비는 그대로 둔다. 좁은 창(칸이 아래에 놓이는 배치)에서는 손잡이를 숨긴다(index.html)
+const SIDE_WIDTH_KEY = { memo: 'aic.sidePanel.width', wide: 'aic.sidePanel.wideWidth' };
+const SIDE_WIDTH = { memo: 300, wideMin: 360, wideShare: 0.4, min: 240, maxShare: 0.6, mainMin: 320, step: 16 };
+/** 탭마다 고른 너비. null 이면 처음 너비를 쓴다. */
+const sideWidths = { memo: null, wide: null };
+/** 지금 탭이 쓰는 너비의 종류. 결과물과 보기 탭은 넓힌 너비다. */
+function sideWidthKind() {
+  return sideTab === 'memo' ? 'memo' : 'wide';
+}
+/** 처음 너비. 넓힌 탭은 쓸 때마다 창 너비로 정한다(max(360px, 40vw)). */
+function sideWidthStart(kind) {
+  return kind === 'memo' ? SIDE_WIDTH.memo : Math.max(SIDE_WIDTH.wideMin, Math.round(window.innerWidth * SIDE_WIDTH.wideShare));
+}
+/**
+ * 지금 창에서 고를 수 있는 가장 큰 너비. 창 너비의 60% 를 넘지 않고, 지금 보이는 왼쪽 화면 목록 옆에 주 화면이 320px 은 남게 한다(두 칸을
+ * 다 넓혀도 주 화면이 없어지지 않도록). 두 손잡이는 경계선 위에 얹혀 폭을 차지하지 않는다(index.html). 240px 보다 작게는 하지 않는다.
+ */
+function sideWidthMax() {
+  const room = window.innerWidth - switchWrap.getBoundingClientRect().width - SIDE_WIDTH.mainMin;
+  return Math.max(SIDE_WIDTH.min, Math.floor(Math.min(window.innerWidth * SIDE_WIDTH.maxShare, room)));
+}
+/** 그 종류의 고른 너비(없으면 처음 너비)를 지금 창의 한도 안으로 줄인 것. */
+function sideWidthShown(kind) {
+  return Math.min(sideWidthMax(), Math.max(SIDE_WIDTH.min, sideWidths[kind] ?? sideWidthStart(kind)));
+}
+/** 두 너비를 지금 창의 한도 안에서 칸에 입힌다. 손잡이는 지금 탭의 너비를 알린다. */
+function applySideWidth() {
+  side.style.setProperty('--side-w', `${sideWidthShown('memo')}px`);
+  side.style.setProperty('--side-wide-w', `${sideWidthShown('wide')}px`);
+  sideGrip.setAttribute('aria-valuenow', String(sideWidthShown(sideWidthKind())));
+  sideGrip.setAttribute('aria-valuemax', String(sideWidthMax()));
+}
+/** 지금 탭의 너비를 고른다. null 이면 처음 너비로 돌린다. remember 면 이 브라우저에 기억한다(처음 너비면 기억을 지운다). */
+function setSideWidth(px, remember) {
+  const kind = sideWidthKind();
+  sideWidths[kind] = px === null ? null : Math.round(Math.min(sideWidthMax(), Math.max(SIDE_WIDTH.min, px)));
+  applySideWidth();
+  if (!remember) return;
+  try {
+    if (sideWidths[kind] === null) localStorage.removeItem(SIDE_WIDTH_KEY[kind]);
+    else localStorage.setItem(SIDE_WIDTH_KEY[kind], String(sideWidths[kind]));
+  } catch {
+    // 기억하지 못해도 지금 화면에서는 이 너비다
+  }
+}
+for (const kind of ['memo', 'wide']) {
+  try {
+    const saved = Number(localStorage.getItem(SIDE_WIDTH_KEY[kind]));
+    if (Number.isFinite(saved) && saved > 0) sideWidths[kind] = Math.max(SIDE_WIDTH.min, Math.round(saved));
+  } catch {
+    // 읽지 못하면 처음 너비다
+  }
+}
+applySideWidth();
+window.addEventListener('resize', applySideWidth);
+// 왼쪽 화면 목록의 너비가 바뀌면(끌기, 숨기기, 보이기) 오른쪽 칸의 한도도 바뀐다
+new ResizeObserver(() => applySideWidth()).observe(switchWrap);
+let sideDrag = null; // { pointer, x, width }
+sideGrip.addEventListener('pointerdown', (ev) => {
+  if (ev.button !== 0) return;
+  ev.preventDefault();
+  sideDrag = { pointer: ev.pointerId, x: ev.clientX, width: side.getBoundingClientRect().width };
+  sideGrip.setPointerCapture(ev.pointerId);
+  sideGrip.classList.add('dragging');
+  document.body.classList.add('panel-resizing');
+  sideGrip.focus();
+});
+sideGrip.addEventListener('pointermove', (ev) => {
+  if (!sideDrag || ev.pointerId !== sideDrag.pointer) return;
+  // 손잡이가 칸의 왼쪽에 있으므로 왼쪽으로 끌면 넓어진다
+  setSideWidth(sideDrag.width - (ev.clientX - sideDrag.x), false);
+});
+function endSideDrag() {
+  if (!sideDrag) return;
+  sideDrag = null;
+  sideGrip.classList.remove('dragging');
+  document.body.classList.remove('panel-resizing');
+  setSideWidth(sideWidths[sideWidthKind()], true);
+}
+sideGrip.addEventListener('pointerup', endSideDrag);
+sideGrip.addEventListener('pointercancel', endSideDrag);
+sideGrip.addEventListener('lostpointercapture', endSideDrag);
+sideGrip.addEventListener('dblclick', () => setSideWidth(null, true));
+sideGrip.addEventListener('keydown', (ev) => {
+  if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
+  ev.preventDefault();
+  // 창 때문에 줄어 보이는 너비에서 움직인다. 손잡이를 왼쪽으로 옮기는 왼쪽 화살표가 칸을 넓힌다
+  const now = Number(sideGrip.getAttribute('aria-valuenow'));
+  setSideWidth(now + (ev.key === 'ArrowLeft' ? SIDE_WIDTH.step : -SIDE_WIDTH.step), true);
+});
+
+// 플러그인 출력 파일(032 30절). 결과물 탭 위쪽에 목록을 두고 [내려받기] 로 다시 받는다.
+const outputListEl = document.getElementById('outputList');
+let outputList = [];
+let outputSeq = 0;
+
+async function refreshOutputs() {
+  if (!documentId) return;
+  const mine = ++outputSeq;
+  const doc = documentId;
+  const out = await api(`/api/documents/${encodeURIComponent(doc)}/outputs`).catch(() => null);
+  if (!out || mine !== outputSeq || doc !== documentId || out.ok === false) return;
+  outputList = out.outputs;
+  renderOutputs();
+}
+
+function renderOutputs() {
+  outputListEl.hidden = outputList.length === 0;
+  if (!outputList.length) {
+    outputListEl.replaceChildren();
+    return;
+  }
+  outputListEl.replaceChildren(
+    h('h3', {}, t('저장한 파일 {length}개', { length: outputList.length })),
+    ...outputList.map((o) =>
+      h('div', { class: 'output-row', 'data-output': o.id },
+        h('span', { class: 'name' }, o.fileName),
+        h('span', { class: 'meta' }, t('{id}, 기준 {base}, {v3}KB', { id: o.id, base: o.base, v3: Math.max(1, Math.round(o.bytes / 1024)) })),
+        button(t('내려받기'), () =>
+          downloadOutput(o.id, o.fileName).then(
+            (reduced) => reduced && setStatus(t('{fileName} 을 내려받았습니다.', { fileName: o.fileName }) + reducedNote(reduced)),
+            (err) => setStatus(t('내려받지 못했습니다: {message}', { message: err.message }), true),
+          ),
+        ))),
+  );
+}
+
+/**
+ * 키를 머리글로 보내 받은 바이트를 이 창에서 파일로 내려받는다. 받은 파일은 그대로이고 열지 않는다. 작업 파일을 합친 출력이면 원본을 지워
+ * 줄인 그림을 넣은 파일 수(x-aic-reduced)를 돌려준다. 거절(합친 크기의 한도 같은 것)은 그 글로 던진다.
+ */
+async function downloadOutput(id, fileName) {
+  const res = await fetch(`/api/documents/${encodeURIComponent(documentId)}/outputs/${encodeURIComponent(id)}/file`, { headers: { authorization: `Bearer ${key}` } });
+  if (!res.ok) {
+    const out = await res.json().catch(() => null);
+    throw new Error(coreFailText(out, res));
+  }
+  saveBlob(await res.blob(), fileName);
+  return Number(res.headers.get('x-aic-reduced') ?? '0') || 0;
+}
+
+/** 줄인 그림을 넣었다는 한 줄. 없으면 빈 글이다. */
+function reducedNote(reduced) {
+  return reduced ? t(' 원본을 지운 그림 {count}개는 줄인 그림으로 넣었습니다.', { count: reduced }) : '';
+}
+
+/** 받은 바이트를 이 창에서 파일로 내려받는다. */
+function saveBlob(blob, fileName) {
+  const url = URL.createObjectURL(blob);
+  try {
+    const a = h('a', { href: url, download: fileName });
+    document.body.append(a);
+    a.click();
+    a.remove();
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }
+}
+
+/** 결과물 목록과 지금 결과물을 다시 읽는다. 새 결과물이 들어오면 그것을 연다. */
+async function refreshArtifacts(fresh = false) {
+  if (!documentId) return;
+  const mine = ++artifactSeq;
+  const doc = documentId;
+  let list;
+  try {
+    list = await api(`/api/documents/${encodeURIComponent(doc)}/artifacts`);
+  } catch (err) {
+    setStatus(err.message, true);
+    return;
+  }
+  if (mine !== artifactSeq || doc !== documentId || list.ok === false) return;
+  const before = artifactList[0]?.id;
+  artifactList = list.artifacts;
+  const newest = artifactList[0]?.id ?? null;
+  if (fresh && newest && newest !== before) {
+    artifactId = newest;
+    // 오른쪽 칸을 숨긴 사이에 온 것도 새것으로 알린다
+    if (sideTab !== 'artifact' || sideClosed()) artifactBadge.hidden = false;
+    syncSideButtons();
+  }
+  if (!artifactId || !artifactList.some((a) => a.id === artifactId)) artifactId = newest;
+  await loadArtifact();
+}
+
+async function loadArtifact() {
+  if (!artifactId) {
+    artifactView = null;
+    renderArtifact();
+    return;
+  }
+  const mine = ++artifactSeq;
+  const out = await api(`/api/documents/${encodeURIComponent(documentId)}/artifacts/${encodeURIComponent(artifactId)}`).catch((err) => {
+    setStatus(err.message, true);
+    return null;
+  });
+  if (!out || mine !== artifactSeq || out.ok === false) return;
+  artifactView = out;
+  renderArtifact();
+}
+
+function changesText(c, problem) {
+  if (!c) return problem ? t('그 뒤 바뀐 것: 플러그인 오류({code})로 알 수 없음', { code: problem.code }) : null;
+  const parts = c.scenes.filter((s) => s.state !== 'same').map((s) => `${s.label} ${s.state === 'deleted' ? t('지워짐') : t('바뀜')}`);
+  if (c.materialChanged) parts.push(t('재료(인물, 사실, 의도, 메모) 바뀜'));
+  return parts.length ? t('그 뒤 바뀐 것: {v1}', { v1: parts.join(', ') }) : t('그 뒤 바뀐 것: 없음');
+}
+
+function renderArtifact() {
+  if (sideTab !== 'artifact') return;
+  if (!artifactView) {
+    artifactHead.replaceChildren(h('p', { class: 'empty' }, t('AI 에게 결과물을 만들어 달라고 하면 여기에 나타납니다.')));
+    artifactBody.replaceChildren();
+    renderedBody = null;
+    selectionBox.hidden = true;
+    currentSelectionEl.replaceChildren();
+    return;
+  }
+  const a = artifactView;
+  const picker =
+    artifactList.length > 1
+      ? h('select', { 'aria-label': t('결과물 고르기'), on: { change: (ev) => { artifactId = ev.target.value; pendingSelection = null; syncTextPick(); loadArtifact(); } } },
+          artifactList.map((x) => h('option', { value: x.id, ...(x.id === a.id ? { selected: true } : {}) }, `${x.id}, ${x.scenes.map((s) => s.label).join(', ')}`)))
+      : null;
+  const changed = changesText(a.changes, a.pluginError);
+  artifactHead.replaceChildren(
+    ...(picker ? [picker] : []),
+    h('div', { class: 'art-meta' },
+      t('{id}, {createdBy} 이 만듦, 기준 공통 {common} / 만든 참여자 끝 {participant}', { id: a.id, createdBy: a.createdBy, common: a.basis.common, participant: a.basis.participant }),
+      a.unconfirmed ? h('div', { class: 'warn' }, t('사람이 아직 확정하지 않은 변경을 포함해 만들었습니다')) : null,
+      changed ? h('div', {}, changed) : null),
+    // 플러그인이 없는 도구에 붙여 넣을 수 있게 재료 글과 본문을 한 번에 복사한다(032 8절)
+    h('div', { class: 'actions' }, button(t('글 복사'), copyArtifactText)),
+    h('div', { id: 'artifactLinkNote' }),
+    h('p', { class: 'hint', id: 'artifactHint' }, t('본문을 끌어 고르면 그 부분에 말을 남길 수 있습니다. 장면을 누르면 스토리 화면의 그 줄이 강조됩니다.')),
+  );
+  renderCurrentSelection();
+  if (renderedBody !== a.id) {
+    renderedBody = a.id;
+    artifactBody.replaceChildren(
+      ...a.mapping.map((m) =>
+        h('div', { class: 'scene-block', 'data-key': m.key },
+          // 장면 이름 옆의 표현과 보고 수는 본문을 다시 그리지 않고 고쳐 쓴다. 고른 범위를 지키기 위해서다
+          h('h3', {}, m.label, h('span', { class: 'scene-links meta', 'data-key': m.key })),
+          h('div', { class: 'scene-text', 'data-start': String(m.start), 'data-key': m.key, on: { click: () => { if (!hasSelection()) focusScenes([m.key]); } } }, a.text.slice(m.start, m.end)))),
+      ...a.missing.map((m) => h('p', { class: 'missing' }, t('{label}: 이 장면은 본문에 없음', { label: m.label }))),
+    );
+    renderSelectionBox();
+  }
+  renderArtifactLinks();
+}
+
+function focusScenes(keys) {
+  post({ event: 'focus', targets: keys });
+}
+
+function hasSelection() {
+  const sel = window.getSelection();
+  return sel && !sel.isCollapsed && artifactBody.contains(sel.anchorNode);
+}
+
+/**
+ * 화면의 한 경계 (node, offset) 를 결과물 글의 위치로 옮긴다(030 7.1절). 장면 이름과 안내는 글이 아니라 넣지 않는다.
+ * 경계가 장면 글 덩이마다 앞, 안, 뒤 어디에 놓이는지 DOM 순서로 견준다. 덩이 안이면 덩이 첫머리부터 경계까지의
+ * 글 길이(UTF-16)를 더하고, 덩이 밖이면 시작은 그 뒤 첫 글의 처음으로, 끝은 그 앞 마지막 글의 끝으로 자른다.
+ * 글자 노드의 경계와 요소의 자식 경계(Range.selectNodeContents 가 만드는 것)를 같은 방법으로 다룬다.
+ */
+function pointToOffset(node, offset, isEnd) {
+  let before = null; // 경계 앞에 있는 마지막 글의 끝
+  for (const el of artifactBody.querySelectorAll('.scene-text')) {
+    const start = Number(el.dataset.start);
+    const whole = document.createRange();
+    whole.selectNodeContents(el);
+    const where = whole.comparePoint(node, offset); // -1 앞, 0 안, 1 뒤
+    if (where === 0) {
+      const part = document.createRange();
+      part.setStart(el, 0);
+      part.setEnd(node, offset);
+      return start + part.toString().length;
+    }
+    if (where < 0) return isEnd ? before : start;
+    before = start + el.textContent.length;
+  }
+  return isEnd ? before : null;
+}
+
+document.addEventListener('mouseup', () => {
+  if (sideTab !== 'artifact' || !artifactView) return;
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || sel.rangeCount === 0) return;
+  const range = sel.getRangeAt(0);
+  if (!artifactBody.contains(range.startContainer) || !artifactBody.contains(range.endContainer)) return;
+  const start = pointToOffset(range.startContainer, range.startOffset, false);
+  const end = pointToOffset(range.endContainer, range.endOffset, true);
+  if (start === null || end === null || !(start < end)) return;
+  const text = artifactView.text.slice(start, end);
+  if (text.trim() === '') return;
+  pendingSelection = { artifact: artifactView.id, start, end, text, words: '' };
+  const keys = artifactView.mapping.filter((m) => m.start < end && start < m.end).map((m) => m.key);
+  if (keys.length) focusScenes(keys);
+  renderSelectionBox();
+  // 남기기 전에도 AI 가 read_selection 으로 읽는다(032 30절 11번). AI 를 깨우지는 않는다
+  syncTextPick();
+});
+
+function renderSelectionBox() {
+  const p = pendingSelection;
+  if (!p || p.artifact !== artifactView?.id) {
+    selectionBox.hidden = true;
+    return;
+  }
+  selectionBox.hidden = false;
+  const input = h('input', { type: 'text', placeholder: t('여기에 대해 한 줄(안 써도 됩니다)'), 'aria-label': t('선택에 남길 말'), value: p.words, on: { input: (ev) => { p.words = ev.target.value; } } });
+  selectionBox.replaceChildren(
+    h('div', { class: 'quote' }, t('고른 글: "{v1}"', { v1: p.text.length > 80 ? `${p.text.slice(0, 80)}...` : p.text })),
+    input,
+    h('div', { class: 'actions' },
+      button(t('선택으로 남기기'), () => saveSelection(p), 'btn primary'),
+      button(t('취소'), () => { pendingSelection = null; renderSelectionBox(); syncTextPick(); })),
+    h('p', { class: 'hint' }, t('남긴 뒤 대화창에서 AI 를 부르면 이 선택을 읽습니다.')),
+  );
+}
+
+async function saveSelection(p) {
+  const out = await api(`/api/documents/${encodeURIComponent(documentId)}/selections`, {
+    method: 'POST',
+    body: JSON.stringify({ artifact: p.artifact, start: p.start, end: p.end, text: p.text, ...(p.words.trim() ? { words: p.words.trim() } : {}) }),
+  }).catch((err) => ({ ok: false, summary: err.message }));
+  if (!out.ok) {
+    setStatus(refusalText(out), true);
+    return;
+  }
+  pendingSelection = null;
+  // 남긴 선택이 고르기만 한 글을 대신한다. 코어가 이미 지웠으므로 다시 보내지 않는다
+  textPickAt = null;
+  renderSelectionBox();
+  window.getSelection()?.removeAllRanges();
+  setStatus(t('선택 {selection} 을 남겼습니다', { selection: out.selection }));
+  await loadArtifact();
+}
+
+function renderCurrentSelection() {
+  const s = artifactView?.current;
+  if (!s) {
+    currentSelectionEl.replaceChildren();
+    return;
+  }
+  currentSelectionEl.replaceChildren(
+    h('div', { class: 'box' },
+      h('div', { class: 'meta' }, t('지금 선택 {id}{v2}', { id: s.id, v2: s.artifact !== artifactView.id ? t(' (결과물 {artifact})', { artifact: s.artifact }) : '' })),
+      h('div', { class: 'quote' }, `"${s.text.length > 80 ? `${s.text.slice(0, 80)}...` : s.text}"`),
+      s.words ? h('div', { class: 'quote' }, t('말: {words}', { words: s.words })) : null,
+      h('div', { class: 'actions' }, button(t('선택 지우기'), clearSelection))),
+  );
+}
+
+async function clearSelection() {
+  await api(`/api/documents/${encodeURIComponent(documentId)}/selections/current`, { method: 'DELETE' }).catch((err) => setStatus(err.message, true));
+  await loadArtifact();
+}
+
+/** [글 복사](032 8절). 플러그인이 없는 도구에 붙여 넣는다. MCP read_artifact 가 내는 것과 같은 "재료 글" 과 "본문" 모양이다. */
+async function copyArtifactText() {
+  const a = artifactView;
+  if (!a) return;
+  const text = t('재료 글\n{v1}\n\n본문\n{text}', { v1: a.material ?? '', text: a.text });
+  try {
+    await navigator.clipboard.writeText(text);
+    setStatus(t('결과물 {id} 의 재료 글과 본문을 복사했습니다', { id: a.id }));
+  } catch (err) {
+    setStatus(t('복사하지 못했습니다({v1}). 브라우저가 클립보드 쓰기를 막았는지 확인하세요', { v1: err?.message ?? err }), true);
+  }
+}
+
+// 결과물 탭의 표현과 보고(032 10.2절). 장면 옆에 그 결과물을 보낸 표현과 처리하지 않은 보고 수를 작게 보인다. 다른 결과물을
+// 기준으로 한 보고는 지금 글에 붙이지 않고 따로 적는다. 외부 연결 기본 화면과 같은 읽기(GET .../link/:instance)를 쓴다.
+let artifactLinks = []; // 외부 연결 인스턴스마다의 기본 화면 읽기
+let artifactLinksSeq = 0;
+let artifactLinkIds = '';
+
+async function loadArtifactLinks() {
+  if (!documentId || sideTab !== 'artifact') return;
+  const mine = ++artifactLinksSeq;
+  const doc = documentId;
+  const out = [];
+  for (const i of (instancesState?.instances ?? []).filter((x) => x.kind === 'link')) {
+    const r = await api(`/api/documents/${encodeURIComponent(doc)}/link/${encodeURIComponent(i.id)}`).catch(() => null);
+    if (r && r.ok !== false) out.push(r);
+  }
+  if (mine !== artifactLinksSeq || doc !== documentId) return;
+  artifactLinks = out;
+  renderArtifactLinks();
+}
+
+function renderArtifactLinks() {
+  const a = artifactView;
+  const note = document.getElementById('artifactLinkNote');
+  if (sideTab !== 'artifact' || !a || !note) return;
+  const order = new Map(artifactList.map((x, i) => [x.id, i])); // 0 이 가장 새것이다
+  const scenes = new Map(); // 키 -> { reps, reports }
+  const slot = (k) => {
+    if (!scenes.has(k)) scenes.set(k, { reps: new Set(), reports: 0 });
+    return scenes.get(k);
+  };
+  const others = { old: [], new: [], unknown: [] };
+  let unplaced = 0;
+  for (const L of artifactLinks) {
+    const artifactOf = new Map(L.transmissions.map((x) => [x.id, x.artifact]));
+    for (const b of L.representations) {
+      const name = b.representation.label ?? b.representation.id;
+      for (const tr of L.transmissions) {
+        if (tr.representation?.id !== b.representation.id || tr.artifact !== a.id) continue;
+        const keys = tr.keys ? tr.keys.map((k) => k.key) : tr.kind === 'update' ? (tr.apply ?? []) : a.mapping.map((m) => m.key);
+        for (const k of keys) slot(k).reps.add(name);
+      }
+      // 키 없이 조각만 알린 보고는 확정 대응(후보 제외)으로 장면을 찾는다. 코어의 read_reports 와 같다(Sol E 리뷰 F1).
+      // 나눔과 합침에서 한 보고가 같은 장면에 두 번 더해지지 않게 보고마다 키를 한 번만 쓴다.
+      const sceneOfPiece = new Map();
+      for (const m of b.mapping) {
+        if (m.kind === 'candidate') continue;
+        for (const pc of m.pieces) sceneOfPiece.set(pc, [...(sceneOfPiece.get(pc) ?? []), ...m.keys.map((k) => k.key)]);
+      }
+      for (const p of b.reports) {
+        const basis = p.basis ? (artifactOf.get(p.basis) ?? null) : null;
+        if (basis === a.id) {
+          const keys = new Set([...p.keys.map((k) => k.key), ...(p.pieces ?? []).flatMap((pc) => sceneOfPiece.get(pc) ?? [])]);
+          for (const k of keys) slot(k).reports += 1;
+          if (keys.size === 0) unplaced += 1;
+        } else if (!basis) others.unknown.push(name);
+        else others[(order.get(basis) ?? -1) > (order.get(a.id) ?? -1) ? 'old' : 'new'].push(name);
+      }
+    }
+  }
+  for (const el of artifactBody.querySelectorAll('.scene-links')) {
+    const s = scenes.get(el.dataset.key);
+    const parts = [];
+    if (s?.reps.size) parts.push(t('표현 {v1}', { v1: [...s.reps].join(', ') }));
+    if (s?.reports) parts.push(t('처리하지 않은 보고 {reports}', { reports: s.reports }));
+    el.textContent = parts.length ? parts.join(', ') : '';
+  }
+  const count = (names) => t('{length}개(표현 {v2})', { length: names.length, v2: [...new Set(names)].join(', ') });
+  const lines = [];
+  if (unplaced) lines.push(t('이 결과물에 대한 보고 가운데 장면을 모르는 것 {unplaced}개', { unplaced }));
+  if (others.old.length) lines.push(t('옛 결과물에 대한 보고 {old}. 지금 글에 붙이지 않았습니다', { old: count(others.old) }));
+  if (others.new.length) lines.push(t('새 결과물에 대한 보고 {new}. 이 글에 붙이지 않았습니다', { new: count(others.new) }));
+  if (others.unknown.length) lines.push(t('기준을 모르는 보고 {unknown}. 글에 붙이지 않았습니다', { unknown: count(others.unknown) }));
+  note.replaceChildren(...lines.map((l) => h('div', {}, l)));
+}
+
+// 외부 연결 기본 화면(032 10.2절). 편집 인스턴스가 외부 연결이면 iframe 을 숨기고 호스트가 그린다. 보내기와 갱신 버튼은 없다.
+// 보고마다 [반영함] [나중에] [반영 안 함] 을 두고 이유를 꼭 적게 한다. 처리는 AI 의 settle_reports 와 같은 곳에 남는다(032 21절).
+const STATUS_TEXT = () => ({ requested: t('보냄'), accepted: t('받음'), running: t('진행 중'), done: t('끝남'), partial: t('일부만 됨'), failed: t('실패'), conflict: t('바깥 변경과 부딪힘'), unknown: t('결과 모름') });
+const SEND_KIND = () => ({ send: t('보내기'), update: t('갱신') });
+const REPORT_KIND = () => ({ edited: t('고침'), removed: t('지움'), created: t('새로 만듦'), split: t('나눔'), combined: t('합침'), moved: t('옮김'), comment: t('의견') });
+const MAPPING_KIND = () => ({ whole: t('하나'), split: t('나눔'), combined: t('합침'), candidate: t('후보') });
+const REPORT_SOURCE = () => ({ human: t('사람'), tool: t('도구'), generator: t('생성기'), unknown: t('모름') });
+const OUTCOME = () => ({ applied: t('반영함'), deferred: t('나중에'), ignored: t('반영 안 함') });
+const COST_TEXT = () => ({ free: t('무료'), paid: t('유료'), unknown: t('모름') });
+const PAYMENT_TEXT = () => ({ payment_method_required: t('결제 수단이 필요함'), credits_exhausted: t('크레딧을 다 씀'), plan_unsupported: t('지금 요금제로는 쓸 수 없음'), unknown: t('까닭을 밝히지 않음') });
+
+let linkState = null; // 주 화면의 기본 화면 읽기
+let linkSeq = 0;
+const linkKeys = new Map(); // 그린 곳(main, view) -> 그린 내용. 같으면 다시 그리지 않는다
+// 표현 id 와 보고 id 는 작업 안에서만 고유하다. 다른 작업의 rr1 에 이유가 옮겨 가지 않게 작업 id 를 함께 쓴다(Sol E 리뷰 F2).
+const linkOpen = new Set(); // 펼친 표현. "main:작업:rp1" 처럼 그린 곳과 작업을 앞에 붙인다
+const settleDrafts = new Map(); // "작업\u0000보고 id" -> 적는 중인 이유
+const draftKey = (doc, report) => `${doc}\u0000${report}`;
+let settleBusy = false;
+
+function when(iso) {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? String(iso ?? '') : d.toLocaleString(dateLocale(), { hour12: false });
+}
+
+const sceneName = (k) => `${k.label ?? k.key}${k.deleted ? t('(지워진 장면)') : ''}`;
+
+/** http(s) 주소만 링크로 연다. 바깥 도구가 준 주소가 javascript: 같은 것이면 글로만 보인다. */
+function isWebLink(s) {
+  try {
+    const u = new URL(s);
+    return u.protocol === 'http:' || u.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+/** 주소의 호스트. 주소가 아니면 null 이다. */
+function hostOf(url) {
+  try {
+    return new URL(url).host || null;
+  } catch {
+    return null;
+  }
+}
+
+/** 버튼 옆에 갈 곳의 호스트를 글로 적는다. 바깥 도구가 준 주소라 누르기 전에 어디로 가는지 사람이 본다. */
+function hostNote(url) {
+  const host = hostOf(url);
+  return host ? h('span', { class: 'meta', 'data-host': '' }, `(${host})`) : null;
+}
+
+function webLink(url, label) {
+  return isWebLink(url) ? [h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, label ?? url), hostNote(url)] : h('span', {}, url);
+}
+
+/**
+ * 결제 안내(032 31.2절 1번). 주소는 AI 에게 가지 않고 이 화면에만 온다. https 일 때만 [결제 화면 열기] 를 새 창(noopener noreferrer)으로
+ * 열고, 아니면 버튼을 두지 않는다.
+ */
+function paymentView(p) {
+  let https = false;
+  try {
+    https = !!p.url && new URL(p.url).protocol === 'https:';
+  } catch {
+    https = false;
+  }
+  return h('div', { class: 'payment', 'data-payment': p.reason },
+    h('span', { class: 'warn-text' }, t('결제가 필요합니다({v1}). 결제는 사람이 도구의 화면에서 합니다. AI 는 결제하지 않습니다.', { v1: PAYMENT_TEXT()[p.reason] ?? p.reason })),
+    https ? h('a', { href: p.url, target: '_blank', rel: 'noopener noreferrer', class: 'btn', 'data-payment-link': '' }, t('결제 화면 열기')) : null,
+    https ? hostNote(p.url) : null);
+}
+
+/**
+ * 제조사가 보낸 글과 연결의 글(032 31.2절 3번). 기록에 남은 원문이고 AI 에게는 보이지 않는다. 등록한 메시지(31.3절)는 AI 에게 간 글이다.
+ */
+function vendorWords(x) {
+  return [
+    x.vendorMessage
+      ? h('div', { class: 'vendor-text', 'data-vendor-message': '' }, x.vendorMessage.text !== undefined ? t('등록한 메시지(AI 에게 감): {text}', { text: x.vendorMessage.text }) : t('등록하지 않은 메시지 id{v1}. AI 에게는 그 사실만 갑니다', { v1: x.vendorMessage.id ? `(${x.vendorMessage.id})` : '' }))
+      : null,
+    x.vendorText !== undefined ? h('div', { class: 'vendor-text', 'data-vendor-text': '' }, t('제조사가 보낸 글(AI 에게는 보이지 않음): '), h('span', { class: 'quote' }, x.vendorText)) : null,
+    x.connectionText !== undefined ? h('div', { class: 'vendor-text', 'data-connection-text': '' }, t('연결의 글(AI 에게는 보이지 않음): '), h('span', { class: 'quote' }, x.connectionText)) : null,
+    x.payment ? paymentView(x.payment) : null,
+  ];
+}
+
+/** 연결의 메시지 표(032 31.3절). 통과하지 못하면 그 까닭을 보인다. */
+function messageTableView(m) {
+  if (!m || m.state === 'unknown') return null;
+  if (m.state === 'ok') return h('div', { class: 'meta', 'data-messages': 'ok' }, t('메시지 표: 버전 {version}, 메시지 {count}개. 등록한 메시지만 AI 에게 갑니다', { version: m.version, count: m.count }));
+  if (m.state === 'none') return h('div', { class: 'meta', 'data-messages': 'none' }, t('메시지 표: 없음. 제조사가 보낸 글은 AI 에게 가지 않고 오류 코드와 상태만 갑니다'));
+  return h('div', { 'data-messages': 'invalid' },
+    h('div', { class: 'warn-text' }, t('메시지 표가 검사를 통과하지 못해 쓰지 않습니다. 제조사가 보낸 글은 AI 에게 가지 않습니다')),
+    h('ul', { class: 'plain' }, (m.problems ?? []).map((p) => h('li', {}, p))));
+}
+
+/** 승인 주소로 여는 것. https 와 시험용 loopback(127.0.0.1, localhost)의 http 만 받는다(032 31.6절). */
+function isApprovalLink(s) {
+  try {
+    const u = new URL(s);
+    return u.protocol === 'https:' || (u.protocol === 'http:' && (u.hostname === '127.0.0.1' || u.hostname === 'localhost'));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 연결 승인(032 31.6절). 승인 주소는 사람의 화면 읽기에만 오고 AI 에게 가지 않는다. [열기] 는 새 창(noopener noreferrer)으로 승인 서버의
+ * 화면을 연다. 승인이 끝나면 코어가 알려 이 칸이 사라진다.
+ */
+function approvalView(a) {
+  const open = a.url && isApprovalLink(a.url);
+  return h('div', { class: 'notice approval', 'data-approval': a.connection },
+    h('span', { class: 'warn-text' }, t('연결 승인 필요: {connection}', { connection: a.connection })),
+    open ? h('a', { href: a.url, target: '_blank', rel: 'noopener noreferrer', class: 'btn', 'data-approval-link': '' }, t('열기')) : null,
+    open ? hostNote(a.url) : null,
+    h('span', { class: 'vendor-text' }, t('승인은 사람이 도구의 화면에서 합니다. AI 는 승인하지 않습니다. {since}부터 기다립니다.', { since: when(a.since) })));
+}
+
+/**
+ * 외부 연결의 로그인 줄(032 46.6절). 이 로그인은 이 작업의 저장소에만 쓰인다는 한 줄과, 로그인되어 있으면 [로그아웃] 이다. [로그아웃] 은 주 화면에만
+ * 있고 호스트의 확인 창을 거친다(032 46.5절 3번). 토큰과 주소는 오지 않는다.
+ */
+function loginLineView(login, L, scope) {
+  return h('div', { class: 'meta', 'data-login': login.signedIn ? 'signed-in' : 'signed-out' },
+    h('span', {}, loginStorageLine(login.storage)),
+    login.signedIn && scope === 'main' ? button(t('로그아웃'), () => logoutFromLink(L.instance, L.connection, login.storage), 'btn', { 'data-logout': L.connection }) : null);
+}
+
+const NOTICE_CALL = () => ({ describe: t('설명 읽기'), observe: t('관찰'), send: t('보내기'), update: t('갱신') });
+/** 안내의 호출 이름에 붙는 목적격 조사. 한국어 화면에만 붙인다. */
+const NOTICE_OBJECT = { describe: '를', observe: '을', send: '를', update: '을' };
+
+/** 실행 기록이 없는 호출(설명 읽기, 관찰)의 마지막 안내(032 31.4절). 유료 호출의 한도에 닿아 AIC 가 막은 보내기와 갱신도 보입니다(31.10절). 코어를 다시 켜면 사라집니다. */
+function noticeView(n) {
+  const what = NOTICE_CALL()[n.call] ?? n.call;
+  const object = lang === 'ko' ? `${what}${NOTICE_OBJECT[n.call] ?? '를'}` : what;
+  if (n.paidLimit) {
+    return h('div', { class: 'notice', 'data-notice': n.call, 'data-paid-limit': '' },
+      h('span', { class: 'warn-text' }, t('{what} 요청을 AIC 가 보내지 않았습니다. 비용이 유료나 모름인 호출이 지난 1시간에 {lastHour}번이라 한도 {limit}번에 닿았습니다. {at}', { what, lastHour: n.paidLimit.lastHour, limit: n.paidLimit.limit, at: when(n.at) })),
+      h('div', { class: 'vendor-text' }, t('한도는 연결 정의(connections.json)의 paidCallsPerHour 로 바꿉니다. 0 이면 유료나 모름인 호출을 모두 막습니다.')));
+  }
+  const head = n.code
+    ? t('{object} 제조사가 거절했습니다({code}{v3}). {at}', { object, code: n.code, v3: n.retryAfter !== undefined ? t(', {retryAfter}초 뒤에 다시', { retryAfter: n.retryAfter }) : '', at: when(n.at) })
+    : n.tooLarge
+      ? t('{what}의 응답이 크기 한도를 넘어 읽기를 멈췄습니다. {at}', { what, at: when(n.at) })
+      : t('{what}에서 연결하지 못했습니다. {at}', { what, at: when(n.at) });
+  return h('div', { class: 'notice', 'data-notice': n.call }, h('div', {}, head), ...vendorWords(n));
+}
+
+/**
+ * 비용 줄(032 31.2절 2번, 31.10절). 저장한 설명이 지금 연결과 다른 연결에서 읽은 것이면 옛 비용을 보이지 않고 "확인 전" 으로 적습니다.
+ */
+function costsView(L, d) {
+  if (L.costsUnchecked) return h('div', { class: 'meta', 'data-costs': 'unchecked' }, t('비용: 확인 전. 지금 연결과 다른 연결에서 읽은 설명이라, AI 가 보내기 전에 설명을 다시 읽습니다'));
+  if (!L.costs) return null;
+  return h('div', { class: 'meta', 'data-costs': '' }, t('비용: 보내기 {v1}, 갱신 {v2}{v3}', { v1: COST_TEXT()[L.costs.send] ?? L.costs.send, v2: COST_TEXT()[L.costs.update] ?? L.costs.update, v3: d ? t('(설명 {id})', { id: d.id }) : '' }));
+}
+
+/** AIC 가 유료나 모름으로 인식한 호출의 횟수와 한도(032 31.10절). 청구가 아니라는 말을 함께 적습니다. */
+function paidCallsView(p) {
+  if (!p) return null;
+  return h('div', { class: 'meta', 'data-paid-calls': '' },
+    t('AIC 가 유료나 모름으로 인식한 호출: 지난 1시간 {lastHour}번(한도 {limit}번), 전체 {total}번. 도구가 밝힌 조건으로 AIC 가 계산한 횟수이며 실제 청구가 아닙니다', { lastHour: p.lastHour, limit: p.limit, total: p.total }));
+}
+
+/**
+ * 사람이 고르는 연결 설정(032 32절). 도구가 사람만 고르게 한 칸마다 목록 상자를 보이고, 첫 항목은 "고르지 않음" 입니다. 선택 키의 이름은
+ * 도구가 준 글이라 글자로만 보입니다. 고른 값이 도구의 목록에 없으면 다시 골라야 보낸다고 알립니다. 보기 탭(edit 가 거짓)에서는 바꾸지
+ * 않습니다. 고르면 onPick(instance, field, value) 을 부르고, "고르지 않음" 의 value 는 null 입니다.
+ */
+function personOptionsView(L, edit, onPick) {
+  const list = L.personOptions ?? [];
+  // 코어의 까닭 글은 영어라 까닭과 값(personIssues)으로 화면의 언어의 글을 만든다(999 4.2절). 옛 코어는 글만 준다
+  const problems = Array.isArray(L.personIssues) ? L.personIssues.map(personIssueText) : (L.personProblems ?? []);
+  if (!list.length && !problems.length) return null;
+  const row = (o) => {
+    if (o.declared === 'unsupported') return h('div', { class: 'meta', 'data-person-option': o.field }, t('{field}: 도구가 지원하지 않는 모양으로 밝혀 고를 수 없고 보내지 않습니다', { field: o.field }));
+    const name = (v) => (o.labels?.[v] ? `${o.labels[v]} (${v})` : v);
+    const options = [
+      h('option', { value: '', ...(o.chosen === null ? { selected: true } : {}) }, t('고르지 않음')),
+      ...o.values.map((v) => h('option', { value: v, ...(o.chosen === v ? { selected: true } : {}) }, name(v))),
+      ...(o.stale ? [h('option', { value: o.chosen, selected: true, disabled: true }, t('{chosen} (도구의 목록에 없음)', { chosen: o.chosen }))] : []),
+    ];
+    return h('div', { class: 'person-option', 'data-person-option': o.field },
+      h('label', {}, `${o.field} `,
+        h('select', { 'aria-label': t('{field} 고르기', { field: o.field }), 'data-person-select': o.field, ...(edit ? {} : { disabled: true }), on: { change: (ev) => onPick(L.instance, o.field, ev.target.value === '' ? null : ev.target.value) } }, options)),
+      o.note ? h('div', { class: 'meta' }, o.note) : null,
+      o.stale ? h('div', { class: 'warn-text', 'data-person-stale': '' }, t('고른 값이 도구의 목록에 없습니다. 다시 골라야 AI 가 보낼 수 있습니다.')) : null);
+  };
+  return h('div', { class: 'person-options', 'data-person-options': '' },
+    h('div', { class: 'meta' }, t('사람이 고르는 설정: 사람만 바꿉니다. AI 는 읽기만 하고, 보낼 때 AIC 가 고른 값을 넣습니다. 고르지 않은 칸은 보내지 않습니다.')),
+    ...list.map(row),
+    problems.length ? h('div', { class: 'warn-text', 'data-person-problems': '' }, t('도구가 지원하지 않는 모양의 설정을 밝혔습니다: {v1}', { v1: problems.join(' / ') })) : null);
+}
+
+/** 사람이 고르는 칸의 까닭 하나(link/person.ts 의 PersonIssue). 칸 이름과 표시 이름(x-aic-chosenBy)은 그대로 적는다. */
+function personIssueText(issue) {
+  const WHY = {
+    name: () => t('칸 이름이 영어 글자로 시작하는 64자까지의 이름이 아닙니다'),
+    type: () => t('type 이 "string" 이 아닙니다'),
+    no_enum: () => t('선택 키의 enum 이 없습니다'),
+    enum_shape: () => t('enum 값이 모두 선택 키 모양의 글이 아닙니다'),
+    enum_repeat: () => t('enum 에 같은 값이 있습니다'),
+    required: () => t('required 에 있습니다. 사람이 고르는 칸은 고르지 않은 상태가 늘 있을 수 있어 required 에 넣지 않습니다'),
+  };
+  // 칸 이름 모양이 아닌 이름은 코어가 옮기지 않고 영어로 된 자리 글을 준다
+  const field = (f) => (/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(String(f)) ? f : t('(칸 이름 모양이 아닌 칸)'));
+  if (issue?.kind === 'bad_mark_value') return t('칸 {field} 의 x-aic-chosenBy 는 "person" 만 뜻이 있습니다. 다른 값은 무시합니다', { field: field(issue.field) });
+  if (issue?.kind === 'bad_field') {
+    const why = (issue.why ?? []).map((w) => WHY[w]?.() ?? w).join('. ');
+    return t('칸 {field}: {why}. 화면에서 고르지 않고 보내지 않습니다. AI 도 넣지 못합니다', { field: field(issue.field), why });
+  }
+  if (issue?.kind === 'elsewhere') {
+    return issue.places?.length
+      ? t('x-aic-chosenBy 는 맨 위 properties 의 칸에만 붙입니다. 다음 곳의 표시는 무시합니다: {places}', { places: issue.places.join(', ') })
+      : t('x-aic-chosenBy 는 맨 위 properties 의 칸에만 붙입니다. 그 밖의 표시 {count}곳은 무시합니다', { count: issue.count });
+  }
+  return String(issue?.kind ?? '');
+}
+
+function showLinkScreen() {
+  screenKind = 'link';
+  // 호스트가 그린 화면은 다 그린 때를 호스트가 안다. 그린 읽기의 revision 을 그린 기준으로 쓴다(032 21절)
+  frameRenders = true;
+  conceptOk = false;
+  frame.hidden = true;
+  linkView.hidden = false;
+  linkState = null;
+  linkKeys.delete('main');
+  linkView.replaceChildren(h('p', { class: 'empty' }, t('외부 연결을 불러오는 중')));
+  loadLinkScreen();
+}
+
+function leaveLinkScreen() {
+  screenKind = 'plugin';
+  frameRenders = pluginRenders;
+  linkView.hidden = true;
+  linkView.replaceChildren();
+  linkState = null;
+  linkKeys.delete('main');
+  frame.hidden = false;
+}
+
+async function loadLinkScreen() {
+  if (!documentId || screenKind !== 'link' || !shownInstance) return;
+  const mine = ++linkSeq;
+  const doc = documentId;
+  const inst = shownInstance;
+  const gen = screenGen;
+  let out;
+  try {
+    out = await api(`/api/documents/${encodeURIComponent(doc)}/link/${encodeURIComponent(inst)}`);
+  } catch (err) {
+    if (mine === linkSeq) setStatus(err.message, true);
+    return;
+  }
+  // 옛 작업, 옛 인스턴스, 지난 세대의 늦은 응답은 그리지 않고 그린 기준도 되지 못한다
+  if (mine !== linkSeq || doc !== documentId || inst !== shownInstance || gen !== screenGen || screenKind !== 'link') return;
+  if (out.ok === false) {
+    setStatus(refusalText(out), true);
+    return;
+  }
+  linkState = out;
+  latestRev = out.revision;
+  drawLink(linkView, out, 'main');
+  if (!drawnRev || seqOf(out.revision) > seqOf(drawnRev)) drawnRev = out.revision;
+  // 외부 연결의 기본 화면은 호스트가 그린다. 옮기기의 기다림 표시가 여기서 닫힌다
+  drewUpTo(out.revision);
+  setStatus(statusNote ? t('{statusNote}. 기준 {revision}', { statusNote, revision: out.revision }) : t('기준 {revision}', { revision: out.revision }));
+  refreshMemos();
+}
+
+function refreshLinkViews() {
+  if (screenKind === 'link') loadLinkScreen();
+  if (viewInstance?.kind === 'link') loadViewLink();
+  if (sideTab === 'artifact') loadArtifactLinks();
+}
+
+/** 그린 곳(main 은 주 화면, view 는 보기 탭)에 기본 화면을 그린다. 적는 중인 이유 칸은 글과 커서를 지킨다. */
+function drawLink(container, data, scope) {
+  const { revision, editing, switch_proposal, text, isEditing, ...link } = data.link;
+  const opened = [...linkOpen].filter((x) => x.startsWith(`${scope}:${documentId}:`)).sort();
+  const key = JSON.stringify([link, data.representations, data.transmissions, data.names, data.notice ?? null, data.approval ?? null, data.login ?? null, opened]);
+  if (linkKeys.get(scope) === key) return;
+  linkKeys.set(scope, key);
+  const active = document.activeElement;
+  const keep = active && container.contains(active) && active.dataset?.reason ? { id: active.dataset.reason, start: active.selectionStart, end: active.selectionEnd } : null;
+  container.replaceChildren(linkScreen(data, scope));
+  if (keep) {
+    const el = container.querySelector(`[data-reason="${CSS.escape(keep.id)}"]`);
+    if (el) {
+      el.focus();
+      el.setSelectionRange(keep.start, keep.end);
+    }
+  }
+}
+
+function redrawLink(scope) {
+  if (scope === 'main' && linkState) drawLink(linkView, linkState, 'main');
+  if (scope === 'view' && viewLinkState) drawLink(viewBody, viewLinkState, 'view');
+}
+
+function linkScreen(data, scope) {
+  const L = data.link;
+  const d = L.description;
+  const byRep = new Map();
+  const loose = [];
+  for (const tr of data.transmissions) {
+    const id = tr.representation?.id;
+    if (id) byRep.set(id, [...(byRep.get(id) ?? []), tr]);
+    else loose.push(tr);
+  }
+  const reps = data.representations;
+  return h('div', { class: 'link-screen', 'data-instance': L.instance },
+    h('div', { class: 'link-head' },
+      h('h2', {}, `${L.title}(${L.instance})`),
+      h('div', { class: 'meta' }, t('외부 연결, 연결 {connection}{v2}', { connection: L.connection, v2: L.connectionDefined ? '' : t('. 이 컴퓨터의 연결 정의에 없어 기록을 읽기만 합니다') })),
+      d
+        ? h('div', { class: 'meta', 'data-tool': '' }, t('도구 {name} {version}, 프로토콜 {protocol}, 지원: {supportText}', { name: d.tool.name, version: d.tool.version, protocol: d.protocol, supportText: d.supportText }))
+        : h('div', { class: 'meta' }, L.incompatible ?? t('아직 도구의 설명을 받지 않았습니다. AI 가 처음 보낼 때 함께 읽습니다')),
+      costsView(L, d),
+      paidCallsView(L.paidCalls),
+      personOptionsView(L, scope === 'main', sendPersonOption),
+      messageTableView(L.messages),
+      data.login ? loginLineView(data.login, L, scope) : null,
+      data.approval ? approvalView(data.approval) : null,
+      data.notice ? noticeView(data.notice) : null,
+      h('p', { class: 'hint' }, scope === 'main'
+        ? t('바깥 도구로 보낸 표현과 그 보고를 봅니다. 보내기와 갱신은 AI 가 합니다. 보고마다 처리와 이유를 남기면 다음 AI 가 읽습니다.')
+        : t('읽기만 하는 보기입니다. 보고의 처리는 이 외부 연결로 옮긴 화면에서 합니다.'))),
+    h('h3', {}, reps.length ? t('표현 {length}개', { length: reps.length }) : t('표현')),
+    ...(reps.length ? reps.map((b) => repView(b, byRep.get(b.representation.id) ?? [], data.names, scope)) : [h('p', { class: 'empty' }, t('아직 보낸 표현이 없습니다. AI 가 결과물을 보내면 여기에 나옵니다.'))]),
+    loose.length
+      ? h('section', {}, h('h3', {}, t('표현이 없는 실행 기록')), h('p', { class: 'hint' }, t('첫 보내기의 결과를 모르면 표현이 아직 없습니다. AI 가 관찰로 확인합니다.')), ...loose.map(transmissionLine))
+      : null,
+  );
+}
+
+function repView(b, trs, names, scope) {
+  const r = b.representation;
+  const id = `${scope}:${documentId}:${r.id}`;
+  const open = linkOpen.has(id);
+  const lt = b.lastTransmission;
+  const ob = b.lastObservation;
+  const state = lt ? `${SEND_KIND()[lt.kind] ?? lt.kind} ${STATUS_TEXT()[lt.status] ?? lt.status}${lt.reason ? `(${lt.reason})` : ''}` : t('실행 기록 없음');
+  const checked = ob ? t('마지막 확인 {observedAt}, 버전 {v2}', { observedAt: when(ob.observedAt), v2: ob.version ?? t('없음') }) : t('확인한 적 없음, 알려진 버전 {v1}', { v1: b.expectedVersion ?? t('없음') });
+  return h('div', { class: 'rep', 'data-rep': r.id },
+    h('div', { class: 'rep-head' },
+      h('span', { class: 'name' }, r.label ?? r.id),
+      h('span', { class: 'meta' }, t('{id}, 외부 id {externalId}', { id: r.id, externalId: r.externalId })),
+      h('span', { 'data-state': '' }, state),
+      h('span', { class: 'meta' }, checked),
+      h('span', { class: 'flags' },
+        lt?.unconfirmed ? h('span', { class: 'flag warn' }, t('확정 안 된 변경 포함')) : null,
+        lt?.unguarded ? h('span', { class: 'flag warn' }, t('확인 없는 갱신')) : null,
+        b.open.length ? h('span', { class: 'flag warn' }, t('진행 중이거나 결과 모름 {length}', { length: b.open.length })) : null,
+        b.reports.length ? h('span', { class: 'flag' }, t('처리하지 않은 보고 {length}', { length: b.reports.length })) : null),
+      r.link ? webLink(r.link, t('열기')) : null,
+      button(open ? t('접기') : t('펼치기'), () => {
+        if (linkOpen.has(id)) linkOpen.delete(id);
+        else linkOpen.add(id);
+        redrawLink(scope);
+      }, 'btn', { 'aria-expanded': String(open), 'data-toggle': r.id })),
+    h('div', { class: 'meta' }, b.keys.length ? t('장면: {v1}', { v1: b.keys.map(sceneName).join(', ') }) : t('장면 없음')),
+    open ? repBody(b, trs, names, scope) : null,
+  );
+}
+
+function repBody(b, trs, names, scope) {
+  const settle = scope === 'main';
+  const mapping = b.mapping.length
+    ? h('table', {},
+        h('thead', {}, h('tr', {}, h('th', {}, t('장면')), h('th', {}, t('조각')), h('th', {}, t('종류')))),
+        h('tbody', {}, b.mapping.map((m) => h('tr', {}, h('td', {}, m.keys.map(sceneName).join(', ') || t('없음')), h('td', {}, m.pieces.join(', ')), h('td', {}, MAPPING_KIND()[m.kind] ?? m.kind)))))
+    : h('p', { class: 'empty' }, t('대응표가 아직 없습니다'));
+  return h('div', { class: 'rep-body' },
+    h('h4', {}, t('대응표')),
+    mapping,
+    b.unmappedPieces.length ? h('div', { class: 'meta' }, t('대응이 없는 조각: {v1}', { v1: b.unmappedPieces.join(', ') })) : null,
+    h('h4', {}, t('처리하지 않은 보고 {length}개', { length: b.reports.length })),
+    ...(b.reports.length ? b.reports.map((p) => reportView(p, settle)) : [h('p', { class: 'empty' }, t('없습니다'))]),
+    h('h4', {}, t('처리한 보고 {count}개', { count: b.settled.count })),
+    b.settled.reports.length
+      ? h('ul', { class: 'plain' }, b.settled.reports.map((p) =>
+          h('li', { 'data-settled': p.id }, t('{id} {v2}: {summary}. {v4}, 이유: {reason} ({v6}, {at})', { id: p.id, v2: REPORT_KIND()[p.kind] ?? p.kind, summary: p.summary, v4: OUTCOME()[p.settlement.outcome] ?? p.settlement.outcome, reason: p.settlement.reason, v6: names[p.settlement.participant] ?? p.settlement.participant, at: when(p.settlement.at) }))))
+      : h('p', { class: 'empty' }, t('없습니다')),
+    h('h4', {}, t('실행 기록')),
+    ...(trs.length ? trs.map(transmissionLine) : [h('p', { class: 'empty' }, t('없습니다'))]),
+  );
+}
+
+function reportView(p, settle) {
+  const draft = draftKey(documentId, p.id);
+  const marks = [
+    p.basisState === 'old' ? t('옛 전송본 기준') : p.basisState === 'unknown' ? t('기준 모름') : t('기준 {basis}', { basis: p.basis }),
+    p.conflicting ? t('같은 id 로 다른 내용 {conflicting}번(도구의 규칙 위반)', { conflicting: p.conflicting }) : null,
+    p.revisions.length ? t('원인으로 이어진 revision {v1}', { v1: p.revisions.join(', ') }) : null,
+    p.settlement ? t('지금 처리: {v1}({reason})', { v1: OUTCOME()[p.settlement.outcome] ?? p.settlement.outcome, reason: p.settlement.reason }) : null,
+  ].filter(Boolean);
+  const content = p.content?.text !== undefined ? h('div', { class: 'quote' }, p.content.text) : p.content?.link ? webLink(p.content.link) : null;
+  return h('div', { class: 'report', 'data-report': p.id },
+    h('div', {}, h('b', {}, REPORT_KIND()[p.kind] ?? p.kind), p.keys.length ? ` [${p.keys.map(sceneName).join(', ')}]` : '', `: ${p.summary}`),
+    h('div', { class: 'meta' }, t('{id}, 출처 {v2}{v3}, {v4}', { id: p.id, v2: REPORT_SOURCE()[p.source] ?? p.source, v3: p.by ? `(${p.by})` : '', v4: marks.join(', ') })),
+    content,
+    settle
+      ? h('input', { type: 'text', 'data-reason': p.id, 'aria-label': t('{id} 처리 이유', { id: p.id }), placeholder: t('처리 이유(꼭 적습니다)'), value: settleDrafts.get(draft) ?? '', on: { input: (ev) => settleDrafts.set(draft, ev.target.value) } })
+      : null,
+    settle
+      ? h('div', { class: 'actions' }, ...['applied', 'deferred', 'ignored'].map((o) => button(OUTCOME()[o], () => settleReport(p.id, o), o === 'applied' ? 'btn primary' : 'btn', { 'data-outcome': o })))
+      : null,
+  );
+}
+
+/**
+ * 실행 기록 한 줄. 재료 글은 기본으로 보내지 않으므로 넣은 것만 적는다(032 31.2절 6번). 유료로 밝힌 실행은 "유료 작업" 이다(31.2절 2번).
+ * 사건마다 제조사가 보낸 글과 결제 안내를 이 화면에만 보인다(31.2절 1번, 3번).
+ */
+function transmissionLine(tr) {
+  const marks = [tr.cost === 'paid' ? t('유료 작업') : null, tr.unconfirmed ? t('확정 안 된 변경 포함') : null, tr.kind === 'update' && tr.conditional === false ? t('확인 없는 갱신') : null, tr.includeMaterial ? t('재료 넣음') : null].filter(Boolean);
+  const keyWords = (tr.keys ?? []).filter((k) => k.message !== undefined || k.vendorMessage);
+  return h('div', { class: 'tr', 'data-transmission': tr.id },
+    h('div', {}, t('{id} {v2}, 결과물 {artifact}: {v4}{v5}{v6}', { id: tr.id, v2: SEND_KIND()[tr.kind] ?? tr.kind, artifact: tr.artifact, v4: STATUS_TEXT()[tr.status] ?? tr.status, v5: tr.reason ? `(${tr.reason})` : '', v6: marks.length ? `. ${marks.join(', ')}` : '' })),
+    h('ol', { class: 'events' }, tr.events.map((e) => h('li', {}, `${STATUS_TEXT()[e.status] ?? e.status}${e.reason ? `(${e.reason})` : ''}, ${when(e.at)}`, ...vendorWords(e)))),
+    keyWords.length
+      ? h('ul', { class: 'plain', 'data-key-words': '' }, keyWords.map((k) => h('li', {}, t('장면 {key} {result}', { key: k.key, result: k.result }), ...vendorWords({ vendorMessage: k.vendorMessage, vendorText: k.message }))))
+      : null,
+  );
+}
+
+/**
+ * 사람의 보고 처리(032 21절). 이유가 비면 보내지 않는다. 코어도 거절한다. AI 의 settle_reports 와 같은 Links.settleReports 와
+ * 같은 표(report_settlements)로 간다. 응답을 잃으면 같은 요청 id 로 한 번 더 보낸다.
+ */
+async function settleReport(report, outcome) {
+  // 처리는 버튼을 누른 때의 작업에 남기고, 지울 초안도 그 작업의 것이다
+  const doc = documentId;
+  const draft = draftKey(doc, report);
+  const reason = (settleDrafts.get(draft) ?? '').trim();
+  if (!reason) {
+    setStatus(t('처리 이유를 적어야 보냅니다'), true);
+    linkView.querySelector(`[data-reason="${CSS.escape(report)}"]`)?.focus();
+    return;
+  }
+  if (settleBusy || !doc) return;
+  settleBusy = true;
+  const payload = JSON.stringify({ requestId: newRequestId(), reports: [report], outcome, reason });
+  const path = `/api/documents/${encodeURIComponent(doc)}/reports/settle`;
+  let res = null;
+  try {
+    try {
+      res = await api(path, { method: 'POST', body: payload });
+    } catch (err) {
+      if (!(err instanceof TypeError)) throw err;
+      res = await api(path, { method: 'POST', body: payload });
+    }
+  } catch (err) {
+    setStatus(err.message, true);
+  } finally {
+    settleBusy = false;
+  }
+  if (res && !res.ok) setStatus(refusalText(res), true);
+  else if (res) {
+    settleDrafts.delete(draft);
+    setStatus(t('보고 {report} 의 처리를 남겼습니다: {v2}', { report, v2: OUTCOME()[outcome] }));
+  }
+  if (doc === documentId) await loadLinkScreen();
+}
+
+/**
+ * 사람이 고르는 연결 설정을 보낸다(032 32절). 코어가 그 인스턴스 record 의 chosen 을 바꾸는 revision 을 남기고, 그 알림으로 기본 화면을
+ * 다시 읽는다. 거절되면 목록 상자가 고른 값을 그대로 보이지 않게 기본 화면을 다시 그린다.
+ */
+let personBusy = false;
+async function sendPersonOption(instance, field, value) {
+  const doc = documentId;
+  const base = latestRev ?? currentBase();
+  // 보내지 않은 고름은 목록 상자에 남기지 않는다. 다음 읽기에서 다시 그린다
+  if (personBusy || !doc || !base) linkKeys.delete('main');
+  if (personBusy || !doc) return;
+  if (!base) {
+    setStatus(t('화면을 다 그린 뒤 다시 고르세요'), true);
+    return loadLinkScreen();
+  }
+  personBusy = true;
+  let res = null;
+  try {
+    res = await api(`/api/documents/${encodeURIComponent(doc)}/link-option`, { method: 'POST', body: JSON.stringify({ requestId: newRequestId(), base, instance, field, value }) });
+  } catch (err) {
+    setStatus(err.message, true);
+  } finally {
+    personBusy = false;
+  }
+  if (res && !res.ok) setStatus(refusalText(res), true);
+  // 코어의 요약은 AI 에게 가는 영어 글이라 화면은 보낸 값으로 글을 만든다(999 4.2절)
+  else if (res) setStatus(t('연결 설정을 바꿨습니다: {field} 를 {value} 로', { field, value: value ?? t('고르지 않음') }));
+  if (!res || !res.ok) linkKeys.delete('main');
+  if (doc === documentId) await loadLinkScreen();
+}
+
+// 보기 탭(032 21절). 옮기기 목록의 [보기] 로 다른 인스턴스를 오른쪽 칸에서 읽기만 한다. 개념 인스턴스는 그 플러그인 화면을 두 번째
+// sandbox iframe 으로 띄우고 capabilities() 에 edit: false 를 준다. 외부 연결 인스턴스는 기본 화면을 처리 버튼 없이 보인다.
+// 보기의 메시지는 따로 받는다. 보기의 그림은 사람이 주 화면에서 본 것이 아니므로 그린 기준과 표를 주 화면 것과 섞지 않는다.
+let viewInstance = null; // { id, kind, title }
+let viewFrameEl = null;
+let viewFrameReady = false;
+let viewSeq = 0;
+// 보기 열기 요청의 차례. 닫기, 새 보기 선택, 작업 변경이 기다리는 열기를 무효로 만든다(Sol E 리뷰 F3).
+// 보기의 link 다시 읽기(viewSeq)와 따로 둔다. 열린 보기의 다시 읽기가 사람이 고른 새 보기를 지우면 안 되기 때문이다.
+let viewOpenSeq = 0;
+let viewLinkState = null;
+
+function postView(msg) {
+  if (viewFrameReady && viewFrameEl?.contentWindow) viewFrameEl.contentWindow.postMessage({ aic: 1, ...msg }, '*');
+}
+
+async function openView(id) {
+  if (!documentId) return;
+  const doc = documentId;
+  const mine = ++viewOpenSeq;
+  let screen;
+  try {
+    screen = await api(`/api/documents/${encodeURIComponent(doc)}/screen?instance=${encodeURIComponent(id)}`);
+  } catch (err) {
+    if (mine === viewOpenSeq) setStatus(err.message, true);
+    return;
+  }
+  if (mine !== viewOpenSeq || doc !== documentId) return;
+  if (screen.ok === false) {
+    setStatus(refusalText(screen), true);
+    return;
+  }
+  closeView();
+  viewInstance = { id: screen.instance, kind: screen.kind, title: screen.title };
+  tabView.hidden = false;
+  viewHead.replaceChildren(
+    h('span', { class: 'text' }, t('보기: {title}({instance}). 플러그인의 내용을 보기만 합니다. 수정하려면 메인 화면에서 작업 플러그인을 옮겨야 합니다.', { title: screen.title, instance: screen.instance })),
+    button(t('닫기'), () => closeView(), 'btn', { 'data-close-view': '' }),
+  );
+  if (screen.kind === 'link') {
+    viewBody.replaceChildren(h('p', { class: 'empty' }, t('불러오는 중')));
+    loadViewLink();
+  } else if (screen.blocked) {
+    // 등록 사이트의 알림으로 막은 플러그인(036 18절)의 화면은 보기에서도 올리지 않는다
+    viewBody.replaceChildren(blockedScreenView(advisoryState.list.find((a) => a.id === screen.package) ?? screen.blocked, answerAdvisory, Boolean(advisoryState.busy)));
+  } else {
+    // sandbox 를 주소보다 먼저 단다
+    viewFrameEl = h('iframe', { title: t('{title} 보기', { title: screen.title }), sandbox: 'allow-scripts', src: screen.ui });
+    viewBody.replaceChildren(viewFrameEl);
+  }
+  // [보기] 는 오른쪽 칸에 그리므로 숨겨 둔 칸을 연다
+  setSideClosed(false);
+  showTab('view');
+}
+
+function closeView() {
+  viewSeq += 1;
+  viewOpenSeq += 1;
+  viewInstance = null;
+  viewFrameEl = null;
+  viewFrameReady = false;
+  viewLinkState = null;
+  linkKeys.delete('view');
+  viewBody.replaceChildren();
+  viewHead.replaceChildren();
+  tabView.hidden = true;
+  if (sideTab === 'view') showTab('memo');
+}
+
+/** 주 화면을 옮긴 뒤에도 남은 보기는 다시 읽는다. */
+function refreshView() {
+  if (viewInstance?.kind === 'link') loadViewLink();
+  else postView({ event: 'change', rev: null });
+}
+
+async function loadViewLink() {
+  if (!documentId || viewInstance?.kind !== 'link') return;
+  const mine = ++viewSeq;
+  const doc = documentId;
+  const inst = viewInstance.id;
+  let out;
+  try {
+    out = await api(`/api/documents/${encodeURIComponent(doc)}/link/${encodeURIComponent(inst)}`);
+  } catch (err) {
+    if (mine === viewSeq) setStatus(err.message, true);
+    return;
+  }
+  if (mine !== viewSeq || doc !== documentId || viewInstance?.id !== inst) return;
+  if (out.ok === false) {
+    viewBody.replaceChildren(h('p', { class: 'empty' }, refusalText(out)));
+    return;
+  }
+  viewLinkState = out;
+  drawLink(viewBody, out, 'view');
+}
+
+/** 보기 화면의 부름. 읽기는 보는 인스턴스로 가고, 고치기는 거절한다. 그린 기준의 표는 붙이지 않는다. */
+const VIEW_METHODS = {
+  async readConcept(params) {
+    const inst = viewInstance?.kind === 'link' ? null : viewInstance?.id;
+    if (!inst) throw new Error(t('보기가 닫혔습니다'));
+    const q = new URLSearchParams();
+    if (typeof params?.target === 'string') q.set('scope', params.target);
+    if (Array.isArray(params?.targets) && params.targets.every((x) => typeof x === 'string')) q.set('targets', params.targets.join(','));
+    q.set('instance', inst);
+    const out = await api(`/api/documents/${encodeURIComponent(documentId)}/concept?${q}`);
+    if (out.ok === false) throw new Error(refusalText(out));
+    return out;
+  },
+  readMemos: (params) => METHODS.readMemos(params),
+  readChanges: (params) => METHODS.readChanges(params),
+  readArtifacts: (params) => METHODS.readArtifacts(params),
+  applyOperation() {
+    throw new Error(t('읽기만 하는 보기입니다. 고치려면 이 인스턴스로 옮깁니다'));
+  },
+  /** 보기도 작업의 파일을 읽는다(그림과 카드). 더하기는 고치는 화면에서만 한다. */
+  readFile: (params) => METHODS.readFile(params),
+  pickFile() {
+    throw new Error(t('읽기만 하는 보기입니다. 파일을 더하려면 이 인스턴스로 옮깁니다'));
+  },
+  addFile() {
+    throw new Error(t('읽기만 하는 보기입니다. 파일을 더하려면 이 인스턴스로 옮깁니다'));
+  },
+  /** 보기도 내려받는다. 보는 인스턴스의 record 가 가리키는 파일만이다. */
+  downloadFile(params) {
+    const inst = viewInstance?.kind === 'link' ? null : viewInstance?.id;
+    if (!inst) throw new Error(t('보기가 닫혔습니다'));
+    return downloadWorkFile(documentId, inst, params);
+  },
+  /** 보기도 외부 연결의 상태는 읽는다(032 44.3절 2번). 연결과 설정 고르기는 고치는 화면에서만 한다. */
+  externalState(params) {
+    const inst = viewInstance?.kind === 'link' ? null : viewInstance?.id;
+    if (!inst) throw new Error(t('보기가 닫혔습니다'));
+    return externalStateFor(documentId, inst, params);
+  },
+  connectExternal() {
+    throw new Error(t('읽기만 하는 보기입니다. 연결하려면 이 인스턴스로 옮깁니다'));
+  },
+  chooseExternalOption() {
+    throw new Error(t('읽기만 하는 보기입니다. 연결하려면 이 인스턴스로 옮깁니다'));
+  },
+  disconnectExternal() {
+    throw new Error(t('읽기만 하는 보기입니다. 로그아웃하려면 이 인스턴스로 옮깁니다'));
+  },
+  async capabilities() {
+    const inst = viewInstance?.kind === 'link' ? null : viewInstance?.id;
+    // 파일 한도는 코어가 그 인스턴스에 주는 것이다. 읽지 못하면(옛 코어) 싣지 않는다
+    const caps = inst && documentId ? await api(`/api/capabilities?${new URLSearchParams({ document: documentId, instance: inst })}`).catch(() => null) : null;
+    // external.connect 와 disconnect 가 false 인 것은 이 보기에서 externalState 만 된다는 표시다(032 44.3절, 46.5절 1번)
+    return { edit: false, selection: false, language: lang, ...(caps?.files ? { files: { maxBytes: caps.files.maxBytes, largeBytes: caps.files.largeBytes, download: true } } : {}), external: { connect: false, disconnect: false } };
+  },
+};
+
+window.addEventListener('message', async (e) => {
+  if (!viewFrameEl || e.source !== viewFrameEl.contentWindow) return;
+  const d = e.data;
+  if (typeof d !== 'object' || d === null || d.aic !== 1) return;
+  if (d.event === 'ready') {
+    viewFrameReady = true;
+    postView({ event: 'change', rev: null });
+    return;
+  }
+  // 보기의 그린 기준 알림은 받지 않는다. 옮기기의 확인은 주 화면이 그린 것까지다
+  if (d.event === 'rendered') return;
+  if (typeof d.id !== 'number' || typeof d.method !== 'string' || !Object.prototype.hasOwnProperty.call(VIEW_METHODS, d.method)) return;
+  const asked = viewFrameEl;
+  let reply;
+  try {
+    reply = { id: d.id, result: await VIEW_METHODS[d.method](d.params) };
+  } catch (err) {
+    reply = { id: d.id, error: err.message };
+  }
+  if (viewFrameEl === asked) postView(reply);
+});
+
+// 외부 결과 메모(032 8절). 메모함에서 도구 이름, 링크, 메모 글, 그림(붙여 넣기나 파일 고르기)으로 만든다. 2MB 와 형식은 코어가
+// 다시 보지만 화면에서도 먼저 알린다. 그림은 키를 머리글로 보내 받아 blob: 주소로 보인다. img 주소에 키를 넣지 않는다.
+const MEMO_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+const MEMO_IMAGE_MAX = 2 * 1024 * 1024;
+let extEdit = null; // { tool, link, text, image: { mediaType, data, size, url } | null, base }
+const imageUrls = new Map(); // digest -> Promise<blob: 주소 | null>
+const imageDialog = document.getElementById('imageDialog');
+const imageDialogImg = document.getElementById('imageDialogImg');
+
+/** 내용의 첫 바이트로 본 형식. 코어의 sniffImage 와 같다. */
+function sniffImage(b) {
+  const at = (i, ...want) => want.every((x, k) => b[i + k] === x);
+  if (at(0, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) return 'image/png';
+  if (at(0, 0xff, 0xd8, 0xff)) return 'image/jpeg';
+  if (at(0, 0x47, 0x49, 0x46, 0x38) && (at(4, 0x37, 0x61) || at(4, 0x39, 0x61))) return 'image/gif';
+  if (at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50)) return 'image/webp';
+  return null;
+}
+
+function toBase64(bytes) {
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+function imageUrl(digest) {
+  if (!imageUrls.has(digest)) {
+    const doc = documentId;
+    const p = fetch(`/api/documents/${encodeURIComponent(doc)}/blobs/${encodeURIComponent(digest)}`, { headers: { authorization: `Bearer ${key}` } })
+      .then(async (res) => (res.ok ? URL.createObjectURL(await res.blob()) : null))
+      .catch(() => null)
+      .then((u) => {
+        // 받지 못했으면 다음에 그릴 때 다시 받는다
+        if (!u && imageUrls.get(digest) === p) imageUrls.delete(digest);
+        return u;
+      });
+    imageUrls.set(digest, p);
+  }
+  return imageUrls.get(digest);
+}
+
+function forgetImages() {
+  for (const p of imageUrls.values()) p.then((u) => { if (u) URL.revokeObjectURL(u); });
+  imageUrls.clear();
+}
+
+function externalView(ext) {
+  let thumb = null;
+  if (ext.image) {
+    const img = h('img', { alt: t('{tool} 의 그림', { tool: ext.tool }) });
+    thumb = h('button', { type: 'button', class: 'thumb', 'data-digest': ext.image.digest, 'aria-label': t('그림 크게 보기'), on: { click: () => showImage(img.getAttribute('src')) } }, img);
+    imageUrl(ext.image.digest).then((u) => {
+      if (u) img.setAttribute('src', u);
+      else thumb.replaceChildren(h('span', { class: 'meta' }, t('그림을 불러오지 못했습니다')));
+    });
+  }
+  return h('div', { class: 'ext' },
+    h('div', { class: 'ext-head' }, t('외부 결과: {tool}', { tool: ext.tool })),
+    h('div', { class: 'meta' }, t('대응, 갱신, 보고 없음')),
+    ext.link ? h('div', { class: 'ext-link' }, webLink(ext.link)) : null,
+    thumb,
+    ext.note ? h('div', { class: 'memo-note' }, ext.note) : null,
+  );
+}
+
+function showImage(src) {
+  if (!src) return;
+  imageDialogImg.setAttribute('src', src);
+  imageDialog.hidden = false;
+  document.getElementById('imageDialogClose').focus();
+}
+
+function hideImage() {
+  imageDialog.hidden = true;
+  imageDialogImg.removeAttribute('src');
+}
+document.getElementById('imageDialogClose').addEventListener('click', hideImage);
+imageDialog.addEventListener('click', (ev) => {
+  if (ev.target === imageDialog) hideImage();
+});
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape' && !imageDialog.hidden) hideImage();
+});
+
+document.getElementById('newExternal').addEventListener('click', () => {
+  if (extEdit) return;
+  extEdit = { tool: '', link: '', text: '', image: null, base: currentBase() };
+  showTab('memo');
+  renderSide();
+});
+
+function externalForm(e) {
+  const fileInput = h('input', { type: 'file', accept: MEMO_IMAGE_TYPES.join(','), hidden: true, 'aria-label': t('그림 파일'), 'data-image-file': '' });
+  fileInput.addEventListener('change', () => {
+    const f = fileInput.files?.[0];
+    if (f) takeImage(e, f);
+    fileInput.value = '';
+  });
+  const preview = e.image
+    ? h('div', { 'data-image-preview': '' },
+        h('img', { src: e.image.url, alt: t('붙일 그림') }),
+        h('div', { class: 'meta' }, `${e.image.mediaType}, ${Math.ceil(e.image.size / 1024)}KB`),
+        button(t('그림 빼기'), () => { dropImage(e); renderSide(); }))
+    : null;
+  const form = h('div', { class: 'memo-item ext-form', 'data-external-form': '' },
+    h('div', { class: 'ext-head' }, t('외부 결과 메모')),
+    h('p', { class: 'hint' }, t('플러그인이 없는 바깥 도구의 결과를 남깁니다. 대응, 갱신, 보고는 없습니다.')),
+    h('label', {}, t('도구 이름'), h('input', { type: 'text', name: 'tool', value: e.tool, on: { input: (ev) => { e.tool = ev.target.value; } } })),
+    h('label', {}, t('링크(선택)'), h('input', { type: 'url', name: 'link', placeholder: 'https://', value: e.link, on: { input: (ev) => { e.link = ev.target.value; } } })),
+    h('label', {}, t('메모 글(선택)'), h('textarea', { name: 'text', value: e.text, on: { input: (ev) => { e.text = ev.target.value; } } })),
+    h('div', { class: 'drop', tabindex: '0', 'aria-label': t('그림을 붙여 넣는 곳') },
+      t('그림을 이 칸에 붙여 넣거나 '), button(t('파일 고르기'), () => fileInput.click()), t('. png, jpeg, webp, gif 를 2MB 까지 붙입니다.'), fileInput, preview),
+    h('div', { class: 'actions' }, button(t('저장'), () => saveExternal(e), 'btn primary'), button(t('취소'), cancelExternal)),
+  );
+  // 그림을 붙여 넣으면 그림으로 받는다. 글은 그대로 칸에 붙는다
+  form.addEventListener('paste', (ev) => {
+    const items = [...(ev.clipboardData?.items ?? [])];
+    const file = ev.clipboardData?.files?.[0] ?? items.find((i) => i.kind === 'file')?.getAsFile();
+    if (!file) return;
+    ev.preventDefault();
+    takeImage(e, file);
+  });
+  return form;
+}
+
+/** 크기와 형식을 먼저 본다. 형식은 파일 이름이나 브라우저가 붙인 형식이 아니라 내용의 첫 바이트로 정한다. */
+async function takeImage(e, file) {
+  if (file.size > MEMO_IMAGE_MAX) {
+    setStatus(t('그림은 2MB 까지 붙일 수 있습니다'), true);
+    return;
+  }
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const type = sniffImage(bytes);
+  if (!type) {
+    setStatus(t('그림은 png, jpeg, webp, gif 만 붙일 수 있습니다. SVG 와 HTML 은 받지 않습니다'), true);
+    return;
+  }
+  if (extEdit !== e) return;
+  dropImage(e);
+  e.image = { mediaType: type, data: toBase64(bytes), size: bytes.length, url: URL.createObjectURL(new Blob([bytes], { type })) };
+  setStatus(t('그림을 붙였습니다({type}, {v2}KB). 저장하면 메모가 됩니다', { type, v2: Math.ceil(bytes.length / 1024) }));
+  renderSide();
+}
+
+function dropImage(e) {
+  if (e.image?.url) URL.revokeObjectURL(e.image.url);
+  e.image = null;
+}
+
+async function saveExternal(e) {
+  const tool = e.tool.trim();
+  if (!tool) {
+    setStatus(t('도구 이름을 적습니다'), true);
+    return;
+  }
+  const link = e.link.trim();
+  if (link && !isWebLink(link)) {
+    setStatus(t('링크는 http 나 https 주소만 받습니다'), true);
+    return;
+  }
+  const external = { tool, ...(link ? { link } : {}), ...(e.image ? { image: { mediaType: e.image.mediaType, data: e.image.data } } : {}) };
+  const res = await sendCore([{ op: 'core.memo.add', input: { text: e.text, external } }], e.base);
+  if (res?.ok) {
+    dropImage(e);
+    extEdit = null;
+    refreshMemos();
+  } else if (res) failedEdit(e, res);
+}
+
+function cancelExternal() {
+  if (extEdit) dropImage(extEdit);
+  extEdit = null;
+  renderSide();
+}
+
+// 플러그인 창(036 8절, 14.4절). 설치된 것과 열리지 않는 작업을 보이고, 등록 사이트에서 찾아 사람이 [설치] 를 누르면 코어가 설치한 뒤
+// 다시 켜진다. 다른 컴퓨터의 구성과 다르면 [맞추기] 를 둔다. 사이트에서 온 글은 다른 사람이 쓴 것이라 글자로만 그린다.
+const pluginDialog = document.getElementById('pluginDialog');
+const pluginBody = document.getElementById('pluginBody');
+// manual 은 [설명서] 로 연 플러그인의 설명서와 예제다(037 5.3절). { package, title, data, sample: { id, title, text } | null }
+// intro 는 [소개] 로 연 플러그인이다. { package, publisher } 이고 publisher 는 introView 의 설명과 같다.
+let pluginState = { overview: null, results: null, query: '', pending: null, manual: null, intro: null, busy: '', error: '' };
+
+// ---- 설명서 Markdown(037 5.3절) ----
+// 플러그인이 쓴 설명서를 글자, 제목, 목록, 표, 코드로만 그린다. HTML 로 풀지 않고(모든 글은 글 노드다), 바깥 주소의 그림과 링크는
+// 불러오거나 열지 않고 글로 적는다. 다른 사람이 만든 플러그인의 글이기 때문이다.
+
+const MD_INLINE = /`([^`]+)`|\*\*([^*\n]+)\*\*|!\[([^\]]*)\]\([^)]*\)|\[([^\]]+)\]\(([^)]*)\)/g;
+
+/** 한 줄 안의 코드, 굵은 글, 그림, 링크. 그림은 [그림: 설명] 글로, 링크는 "글 (주소)" 글로 적는다. */
+function mdInline(text) {
+  const out = [];
+  let last = 0;
+  for (const m of text.matchAll(MD_INLINE)) {
+    if (m.index > last) out.push(text.slice(last, m.index));
+    if (m[1] !== undefined) out.push(h('code', null, m[1]));
+    else if (m[2] !== undefined) out.push(h('strong', null, m[2]));
+    else if (m[0].startsWith('!')) out.push(t('[그림: {v1}]', { v1: m[3] || t('설명 없음') }));
+    else out.push(m[5] && !m[5].startsWith('#') ? `${m[4]} (${m[5]})` : m[4]);
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+
+const MD_TABLE_RULE = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/;
+const mdCells = (line) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
+
+/**
+ * 설명서 첫 줄의 큰 제목(# ...)을 뺀다. 설명서 창이 "<플러그인> 설명서" 를 이미 제목으로 보이므로, 시작 틀처럼 첫 줄이 제목인
+ * 설명서는 제목이 두 번 나온다(스토리 세션 보고, 2026-11-18). 앞의 빈 줄은 건너뛰고, 첫 글 줄이 큰 제목일 때만 뺀다.
+ */
+function withoutLeadingTitle(text) {
+  const lines = String(text).replace(/\r\n?/g, '\n').split('\n');
+  const first = lines.findIndex((l) => l.trim() !== '');
+  if (first < 0 || !/^#\s+\S/.test(lines[first])) return lines.join('\n');
+  return lines.slice(first + 1).join('\n');
+}
+
+/** 설명서 Markdown 을 노드 목록으로. 모르는 모양은 보통 글이다. */
+function markdownView(text) {
+  const lines = String(text).replace(/\r\n?/g, '\n').split('\n');
+  const out = [];
+  let para = [];
+  const flush = () => {
+    if (para.length) out.push(h('p', null, mdInline(para.join(' '))));
+    para = [];
+  };
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const fence = /^\s*(```|~~~)/.exec(line);
+    if (fence) {
+      flush();
+      const code = [];
+      for (i += 1; i < lines.length && !lines[i].trimStart().startsWith(fence[1]); i += 1) code.push(lines[i]);
+      out.push(h('pre', { class: 'md-code' }, h('code', null, code.join('\n'))));
+      continue;
+    }
+    const heading = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line);
+    if (heading) {
+      flush();
+      out.push(h(`h${Math.min(heading[1].length + 2, 6)}`, null, mdInline(heading[2])));
+      continue;
+    }
+    if (line.trimStart().startsWith('|') && MD_TABLE_RULE.test(lines[i + 1] ?? '')) {
+      flush();
+      const head = mdCells(line);
+      const rows = [];
+      for (i += 2; i < lines.length && lines[i].trimStart().startsWith('|'); i += 1) rows.push(mdCells(lines[i]));
+      i -= 1;
+      out.push(
+        h(
+          'table',
+          { class: 'md-table' },
+          h('thead', null, h('tr', null, head.map((c) => h('th', null, mdInline(c))))),
+          h('tbody', null, rows.map((r) => h('tr', null, head.map((_, k) => h('td', null, mdInline(r[k] ?? '')))))),
+        ),
+      );
+      continue;
+    }
+    const item = /^\s*([-*+]|\d+[.)])\s+(.*)$/.exec(line);
+    if (item) {
+      flush();
+      const ordered = /\d/.test(item[1]);
+      const items = [];
+      for (; i < lines.length; i += 1) {
+        const m = /^\s*([-*+]|\d+[.)])\s+(.*)$/.exec(lines[i]);
+        if (!m || /\d/.test(m[1]) !== ordered) break;
+        items.push(h('li', null, mdInline(m[2])));
+      }
+      i -= 1;
+      out.push(h(ordered ? 'ol' : 'ul', null, items));
+      continue;
+    }
+    if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) {
+      flush();
+      out.push(h('hr', null));
+      continue;
+    }
+    if (line.trim() === '') {
+      flush();
+      continue;
+    }
+    para.push(line.replace(/^\s*>\s?/, '').trim());
+  }
+  flush();
+  return out;
+}
+// ---- 설명서 Markdown 끝 ----
+
+/** [설명서]: 설명서와 예제 목록을 읽어 창에 보인다. */
+async function openManual(p) {
+  pluginState.busy = t('설명서를 읽는 중입니다');
+  renderPlugins();
+  try {
+    const data = await api(`/api/plugins/${encodeURIComponent(p.package)}/manual`);
+    if (data.ok === false) throw new Error(refusalText(data));
+    pluginState.manual = { package: p.package, title: p.title, data, sample: null };
+    pluginState.error = '';
+  } catch (e) {
+    pluginState.error = t('설명서를 읽지 못했습니다: {message}', { message: e.message });
+  }
+  pluginState.busy = '';
+  renderPlugins();
+}
+
+/** 예제 하나를 AI 와 같은 차례의 글(사람의 말, AI 가 한 일, 화면 변화)로 읽는다. */
+async function openSample(id) {
+  const m = pluginState.manual;
+  pluginState.busy = t('예제를 읽는 중입니다');
+  renderPlugins();
+  try {
+    const r = await api(`/api/plugins/${encodeURIComponent(m.package)}/manual?sample=${encodeURIComponent(id)}`);
+    if (r.ok === false) throw new Error(refusalText(r));
+    m.sample = { id, title: r.sample.title, about: r.sample.about, text: r.text };
+    pluginState.error = '';
+  } catch (e) {
+    pluginState.error = t('예제를 읽지 못했습니다: {message}', { message: e.message });
+  }
+  pluginState.busy = '';
+  renderPlugins();
+}
+
+function manualView() {
+  const { title, data, sample } = pluginState.manual;
+  const locked = Boolean(pluginState.busy);
+  const back = () => {
+    if (sample) pluginState.manual.sample = null;
+    else pluginState.manual = null;
+    renderPlugins();
+  };
+  if (sample) {
+    return [
+      h('h2', null, t('{title} 예제: {title2}', { title, title2: sample.title })),
+      h('p', { class: 'pl-meta' }, sample.about),
+      h('pre', { class: 'md-sample' }, sample.text),
+      h('div', { class: 'actions' }, button(t('돌아가기'), back, 'btn', { disabled: locked })),
+    ];
+  }
+  const parts = [h('h2', null, t('{title} 설명서', { title })), h('p', { class: 'pl-meta' }, t('{package} {version}. 플러그인 제작자가 쓴 글입니다.', { package: data.package, version: data.version }))];
+  if (data.manual !== null) parts.push(h('div', { class: 'md' }, markdownView(withoutLeadingTitle(data.manual))));
+  else parts.push(h('p', null, data.problem ? t('설명서를 읽지 못했습니다: {problem}', { problem: data.problem }) : t('이 플러그인에는 설명서가 없습니다.')));
+  if (data.samples.length) {
+    parts.push(h('h2', null, t('예제')));
+    for (const s of data.samples) {
+      const note = s.problem ? t('읽지 못함: {problem}', { problem: s.problem }) : s.missing?.length ? t('이 예제는 {v1} 도 씁니다(설치되지 않음).', { v1: s.missing.join(', ') }) : '';
+      parts.push(
+        h(
+          'div',
+          { class: 'pl-row' },
+          h('strong', null, s.title),
+          h('div', null, s.about),
+          note ? h('div', { class: 'pl-meta' }, note) : null,
+          s.problem ? null : button(t('예제 읽기'), () => openSample(s.id), 'btn', { disabled: locked }),
+        ),
+      );
+    }
+  }
+  parts.push(h('div', { class: 'actions' }, button(t('돌아가기'), back, 'btn', { disabled: locked })));
+  return parts;
+}
+
+const ORIGIN_TEXT = () => ({ bundled: t('함께 든 것'), installed: t('설치함') });
+const firstSentence = (s) => (s ? s.split(/(?<=[.!?。])\s/)[0] : '');
+const requiresText = (r) => {
+  const os = !r || r.os === 'any' ? t('운영체제 가리지 않음') : t('운영체제 {v1}', { v1: r.os.join(', ') });
+  const tools = r?.external ?? [];
+  const ext = tools.length
+    ? t(', 바깥 도구 {v1}', { v1: tools.map((x) => `${x.name}${x.install ? t('(설치)') : ''}${x.account === 'paid' ? t('(유료 회원)') : x.account === 'free' ? t('(회원 가입)') : ''}`).join(', ') })
+    : '';
+  return os + ext;
+};
+
+// ---- 플러그인 소개(만든 곳과 소개 글) ----
+// [소개] 로 여는 플러그인 하나의 소개(rawdev 2026-11-25 "플러그인 제작자 정보와 소개 표시 기능도 추가해"). 만든 곳(maker)은 코어가
+// 정한다. 이름, 소개, 예, 라이선스, 제작자의 소개와 링크는 다른 사람이 쓴 글이라 글 노드로만 그린다. 주소는 링크로 만들지 않고 글로만
+// 보인다(rawdev 2026-11-25 "링크는 클릭가능하게 하지마"). 알림으로 막은 플러그인은 만든 곳과 알림만 보이고 올린 사람의 글은 보이지 않는다.
+
+/** 목록의 meta 줄에 붙이는 짧은 만든 곳. */
+function makerLabel(m) {
+  if (m?.kind === 'official') return t('공식');
+  if (m?.kind === 'account') return t('{account} 올림', { account: m.account });
+  return t('확인 안 됨');
+}
+
+/** 소개 화면의 만든 곳 한 줄. */
+function makerText(m) {
+  if (m?.kind === 'official') return t('AIC 공식 플러그인');
+  if (m?.kind === 'account') return t('등록 사이트 계정 {account} 이 올림 ({registry})', { account: m.account, registry: m.registry });
+  return t('만든 곳을 확인할 수 없음 (id 의 앞부분: {account})', { account: m?.account ?? '' });
+}
+
+/** 목록에 보이는 소개의 첫 문장. 80자를 넘으면 자른다. 전체는 [소개] 에 있다. */
+const ABOUT_LINE_MAX = 80;
+function aboutLine(about) {
+  const first = firstSentence(String(about ?? '').replace(/\s+/g, ' ').trim());
+  const chars = [...first];
+  return chars.length > ABOUT_LINE_MAX ? `${chars.slice(0, ABOUT_LINE_MAX).join('').trimEnd()}…` : first;
+}
+
+/** 소개 글을 빈 줄로 나눈 문단. 문단 안의 줄바꿈은 그대로 두고 화면이 pre-wrap 으로 보인다. */
+const aboutParagraphs = (about) =>
+  String(about ?? '')
+    .replace(/\r\n?/g, '\n')
+    .split(/\n[ \t]*\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+/**
+ * [소개] 화면. p 는 /api/plugins 의 줄, a 는 그 플러그인의 알림(없으면 undefined), intro 는 { publisher } 이다. publisher 가
+ * undefined 면 등록 사이트에서 읽는 중이고, null 이면 보일 것이 없다.
+ */
+function introView(p, a, intro, back, locked) {
+  const blocked = Boolean(p.blocked || a?.blocked);
+  const kind = p.maker?.kind;
+  const parts = [h('h2', { class: 'pl-intro-title' }, kindIcon(p), h('span', null, p.title)), h('p', { class: 'pl-meta' }, `${p.package} ${p.version}`), h('p', null, makerText(p.maker))];
+  const pub = intro?.publisher;
+  if (kind === 'account' && !blocked) {
+    if (pub === undefined) parts.push(h('p', { class: 'pl-meta', role: 'status' }, t('제작자의 소개를 등록 사이트에서 읽는 중입니다')));
+    else if (pub) {
+      if (pub.bio) parts.push(h('p', { class: 'pl-bio' }, t('제작자의 소개: '), pub.bio));
+      // 주소는 글로만 보인다. 누르면 열리는 링크로 만들지 않는다
+      if (pub.link) parts.push(h('p', { class: 'pl-bio' }, t('제작자의 링크: '), h('span', { class: 'pl-link' }, pub.link)));
+    }
+  }
+  parts.push(h('p', { class: 'pl-meta' }, p.license ? [t('라이선스: '), p.license] : t('라이선스를 적지 않았습니다')));
+  if (blocked) {
+    parts.push(
+      h('p', { class: 'pl-notice pl-danger' }, a ? advisoryStateText(a) : t('등록 사이트의 알림으로 막은 플러그인입니다.')),
+      h('p', null, t('등록 사이트의 알림으로 막은 플러그인이라 올린 사람이 쓴 소개와 예를 보이지 않습니다.')),
+    );
+  } else {
+    if (kind !== 'official') parts.push(h('p', { class: 'pl-meta' }, t('아래 소개와 예는 플러그인을 올린 사람이 쓴 글입니다. AIC 가 확인한 내용이 아닙니다.')));
+    const paras = aboutParagraphs(p.about);
+    if (paras.length) parts.push(h('div', { class: 'pl-about' }, paras.map((x) => h('p', null, x))));
+    else parts.push(h('p', null, t('소개 글이 없습니다.')));
+    if (p.examples?.length) {
+      parts.push(
+        h('h3', null, t('이렇게 말해 보세요')),
+        h(
+          'ul',
+          { class: 'pl-examples' },
+          p.examples.map((e) => h('li', null, h('div', null, e.ask), h('div', { class: 'pl-meta' }, e.does))),
+        ),
+      );
+    }
+    parts.push(h('p', { class: 'pl-meta' }, t('필요한 것: {v1}', { v1: requiresText(p.requires) }), p.osNote ? t(', 이 컴퓨터의 운영체제에서는 돌지 않음') : ''));
+  }
+  parts.push(h('div', { class: 'actions' }, button(t('돌아가기'), back, 'btn', { disabled: locked })));
+  return parts;
+}
+// ---- 플러그인 소개: 그리는 함수 끝 ----
+
+let introSeq = 0;
+
+/**
+ * [소개]: 같은 창에 소개를 바로 보이고, 등록 사이트에서 받아 설치한 플러그인이면 올린 계정이 사이트에 쓴 소개를 코어를 거쳐 따로
+ * 읽는다. 기다리지 않고 먼저 그린다. 읽지 못하면 계정 줄만 남는다.
+ */
+async function openIntro(p) {
+  const seq = ++introSeq;
+  const a = pluginState.overview?.advisories?.find((x) => x.id === p.package);
+  const ask = p.maker?.kind === 'account' && !p.blocked && !a?.blocked;
+  pluginState.intro = { package: p.package, publisher: ask ? undefined : null };
+  renderPlugins();
+  if (!ask) return;
+  let publisher = null;
+  try {
+    const r = await api(`/api/plugins/publisher?id=${encodeURIComponent(p.package)}`);
+    publisher = r?.ok === false ? null : (r?.publisher ?? null);
+  } catch {
+    publisher = null;
+  }
+  if (seq !== introSeq || pluginState.intro?.package !== p.package) return;
+  pluginState.intro.publisher = publisher;
+  renderPlugins();
+}
+
+async function openPlugins() {
+  pluginDialog.hidden = false;
+  pluginState = { ...pluginState, pending: null, manual: null, intro: null, error: '' };
+  await loadPluginOverview();
+}
+
+async function loadPluginOverview() {
+  try {
+    const o = await api('/api/plugins');
+    if (o.ok === false || o.error) throw new Error(refusalText(o));
+    pluginState.overview = o;
+    pluginState.error = '';
+  } catch (e) {
+    pluginState.error = e.message;
+  }
+  renderPlugins();
+}
+
+function closePlugins() {
+  if (pluginState.busy) return;
+  pluginDialog.hidden = true;
+}
+
+async function searchPlugins(q) {
+  pluginState.query = q;
+  pluginState.busy = t('찾는 중입니다');
+  renderPlugins();
+  try {
+    const r = await api(`/api/plugins/search?q=${encodeURIComponent(q)}`);
+    if (r.ok === false) throw new Error(refusalText(r));
+    pluginState.results = r;
+    pluginState.error = '';
+  } catch (e) {
+    pluginState.results = null;
+    pluginState.error = t('등록 사이트에서 찾지 못했습니다: {message}', { message: e.message });
+  }
+  pluginState.busy = '';
+  renderPlugins();
+}
+
+/** 할 일을 먼저 받아 보이고(아직 설치하지 않음), 사람이 확인하면 한다. */
+async function askPlugin(kind, target) {
+  pluginState.busy = t('할 일을 정하는 중입니다');
+  renderPlugins();
+  const path = kind === 'sync' ? '/api/plugins/sync' : '/api/plugins/install';
+  const body = kind === 'sync' ? { state: target } : { id: target };
+  try {
+    const plan = await api(path, { method: 'POST', body: JSON.stringify(body) });
+    if (plan.ok === false) throw new Error(refusalText(plan));
+    pluginState.pending = { kind, target, plan, path, body };
+    pluginState.error = '';
+  } catch (e) {
+    pluginState.error = e.message;
+  }
+  pluginState.busy = '';
+  renderPlugins();
+}
+
+async function confirmPlugin() {
+  const p = pluginState.pending;
+  pluginState.busy = p.kind === 'sync' ? t('맞추는 중입니다') : t('설치하는 중입니다');
+  renderPlugins();
+  try {
+    const r = await api(p.path, { method: 'POST', body: JSON.stringify({ ...p.body, confirm: true }) });
+    if (r.ok === false) throw new Error(refusalText(r));
+    pluginState.pending = null;
+    if (r.restart) return waitRestart();
+    pluginState.busy = '';
+    pluginState.error = r.installed?.length ? t('설치했습니다. 코어를 다시 켜야 새 플러그인이 올라옵니다.') : '';
+    await loadPluginOverview();
+  } catch (e) {
+    pluginState.busy = '';
+    pluginState.error = e.message;
+    renderPlugins();
+  }
+}
+
+/** 코어가 다시 켜질 때까지 기다린 뒤 화면을 다시 읽어 새 플러그인 목록을 받는다. */
+async function waitRestart() {
+  pluginState.busy = t('코어를 다시 켜는 중입니다. AI 대화창이 응답하지 않으면 대화창에서 MCP 서버 aic 를 다시 연결합니다.');
+  renderPlugins();
+  await new Promise((r) => setTimeout(r, 1500));
+  for (let i = 0; i < 60; i += 1) {
+    try {
+      await api('/api/plugins');
+      location.reload();
+      return;
+    } catch {
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+  }
+  pluginState.busy = '';
+  pluginState.error = t('코어가 다시 켜지지 않았습니다. 코어를 켠 창의 기록을 봅니다.');
+  renderPlugins();
+}
+
+function planView(plan) {
+  if (plan.problems.length) return h('div', null, h('p', null, t('하지 않습니다.')), h('ul', { class: 'pl-plan' }, plan.problems.map((x) => h('li', null, x))));
+  const lines = [
+    ...plan.items.map((i) => `${i.from ? t('바꿈 {id} {from} → {version}', { id: i.id, from: i.from, version: i.to.version }) : t('설치 {id} {version}', { id: i.id, version: i.to.version })}${i.direct ? '' : t(' (의존)')}`),
+    ...plan.warnings.map((w) => t('주의: {w}', { w })),
+    ...plan.notes,
+  ];
+  return h('ul', { class: 'pl-plan' }, lines.map((x) => h('li', null, x)));
+}
+
+// ---- 설치 전 확인 안내(registry.md 6절, rawdev 2026-12-02 "플러그인 설치할때 사용자에게 정밀하게 확인하라는 안내는 필요하겠다") ----
+// 공식 플러그인(aic.)이 아닌 것을 새로 들일 때 [설치하기] 위에 보인다. 의존으로 들어오는 것도 넣는다. 막지는 않는다. 플러그인 혼자서는 밖으로
+// 보내지 못하고, 브라우저 확장 같은 다른 도구를 들이려면 사람의 동의가 또 필요하기 때문이다. 만든 곳(maker)은 코어가 계획의 항목마다 정한다.
+// aic 명령도 같은 내용을 영어로 보인다(packages/cli/src/plugins.ts 의 installNoticeLines).
+
+/** 만든 곳 한 줄. aic. 으로 시작해도 사이트에서 받지 않았으면 AIC 가 만들었는지 확인할 수 없다. */
+function installMakerText(i) {
+  if (i.maker?.kind === 'account') return t('{id}: AIC 가 아니라 등록 사이트 계정 {account} 이 만든 플러그인입니다.', { id: i.id, account: i.maker.account });
+  if (i.id.startsWith('aic.')) return t('{id}: 등록 사이트에서 받지 않아 AIC 가 만들었는지 확인할 수 없습니다.', { id: i.id });
+  return t('{id}: AIC 가 아니라 확인되지 않은 사람이 만든 플러그인입니다.', { id: i.id });
+}
+
+/** 검토 명령 한 줄과 [복사]. 명령은 고칠 수 없는 칸에 보인다. 버전을 붙여 계획이 고른 그 버전을 받게 한다. */
+function inspectCommand(i) {
+  const text = `aic plugin inspect ${i.id}@${i.to.version}`;
+  const label = t('{id} 검토 명령', { id: i.id });
+  const field = h('input', { type: 'text', class: 'guide-cmd', readonly: true, value: text, 'aria-label': label, 'data-install-inspect': i.id });
+  return [field, copyRow(text, field, label)];
+}
+
+/** 계획에 공식이 아닌 플러그인이 새로 들어오면 안내 칸, 아니면 null. 이미 설치된 것을 바꾸는 항목(from)은 넣지 않는다. */
+function installNoticeView(plan) {
+  const list = plan.items.filter((i) => !i.from && i.maker?.kind !== 'official');
+  if (!list.length) return null;
+  return h(
+    'section',
+    { class: 'pl-notice pl-check', 'data-install-notice': '' },
+    h('h3', null, t('설치하기 전에 확인해 주세요')),
+    list.map((i) => h('p', { 'data-install-maker': i.id }, installMakerText(i))),
+    h('p', null, t('플러그인의 코드는 인터넷에 닿지 못하지만, 플러그인이 AI 에게 주는 글은 AI 에게 무엇을 하라고 할 수 있습니다.')),
+    h('p', null, t('설치하기 전에 아래 명령을 AI 에게 주어 플러그인을 받아 검토해 달라고 하세요. 무엇을 볼지는 aic plugin guide 의 10절에 있습니다.')),
+    list.map(inspectCommand),
+    h('p', null, t('플러그인이나 함께 온 글이 브라우저 확장이나 다른 프로그램을 설치하라고 하거나, AI 에게 파일을 보내거나 주소를 열거나 다른 도구를 쓰라고 하면 설치하지 마세요.')),
+  );
+}
+// ---- 설치 전 확인 안내 끝 ----
+
+function renderPlugins() {
+  const o = pluginState.overview;
+  const locked = Boolean(pluginState.busy);
+  const parts = [];
+  if (pluginState.busy) parts.push(h('p', { role: 'status' }, pluginState.busy));
+  if (pluginState.error) parts.push(h('p', { class: 'pl-notice', role: 'alert' }, pluginState.error));
+  if (pluginState.pending) {
+    const { plan, kind, target } = pluginState.pending;
+    const back = () => {
+      pluginState.pending = null;
+      renderPlugins();
+    };
+    // 설치 전 확인 안내는 할 일이 있을 때만 [설치하기] 위에 보인다(registry.md 6절)
+    const notice = !plan.problems.length && plan.items.length ? installNoticeView(plan) : null;
+    parts.push(
+      h('h2', null, kind === 'sync' ? t('상태 {target} 에 맞추기', { target }) : t('{target} 설치', { target })),
+      planView(plan),
+      ...(notice ? [notice] : []),
+      h(
+        'div',
+        { class: 'actions' },
+        !plan.problems.length && plan.items.length ? button(kind === 'sync' ? t('맞추기') : t('설치하기'), confirmPlugin, 'btn', { disabled: locked }) : null,
+        button(t('돌아가기'), back, 'btn', { disabled: locked }),
+      ),
+    );
+    pluginBody.replaceChildren(...parts);
+    return;
+  }
+  if (pluginState.manual) {
+    pluginBody.replaceChildren(...parts, ...manualView());
+    return;
+  }
+  if (pluginState.intro) {
+    const p = o?.plugins.find((x) => x.package === pluginState.intro.package);
+    if (p) {
+      const back = () => {
+        pluginState.intro = null;
+        renderPlugins();
+      };
+      pluginBody.replaceChildren(...parts, ...introView(p, o.advisories?.find((a) => a.id === p.package), pluginState.intro, back, locked));
+      return;
+    }
+    pluginState.intro = null;
+  }
+  if (o) {
+    if (o.unopenable.length) {
+      parts.push(h('h2', null, t('열리지 않는 작업')), ...o.unopenable.map((u) => h('div', { class: 'pl-notice' }, t('{documentTitle} 의 {title}: {notice}', { documentTitle: u.documentTitle, title: u.title, notice: u.notice }))));
+    }
+    parts.push(
+      h('h2', null, t('이 컴퓨터의 플러그인')),
+      ...o.plugins.map((p) =>
+        h(
+          'div',
+          { class: 'pl-row' },
+          h('strong', null, p.title),
+          ` ${p.package} ${p.version}`,
+          // 만든 곳과 소개 전체는 [소개] 에 있다
+          button(t('소개'), () => openIntro(p), 'btn pl-manual', { disabled: locked }),
+          // 설명서나 예제가 있으면 [설명서] 로 연다(037 5.3절)
+          p.manual || p.samples?.length ? button(t('설명서'), () => openManual(p), 'btn pl-manual', { disabled: locked }) : null,
+          h('div', { class: 'pl-meta' }, `${[makerLabel(p.maker), ORIGIN_TEXT()[p.origin]].filter(Boolean).join(', ')}${p.osNote ? `, ${p.osNote}` : ''}${p.samples?.length ? t(', 예제 {length}개', { length: p.samples.length }) : ''}`),
+          // 소개의 첫 문장 하나. 알림으로 막은 플러그인은 보이지 않는다(코어도 싣지 않는다)
+          !p.blocked && p.about ? h('div', { class: 'pl-meta' }, aboutLine(p.about)) : null,
+          // 등록 사이트의 알림(036 18절). 답할 것이 있으면 여기서도 답한다
+          advisoryRowView(o.advisories?.find((a) => a.id === p.package), answerAdvisory, locked || Boolean(advisoryState.busy)),
+        ),
+      ),
+      h('p', { class: 'pl-meta' }, t('이 구성의 상태 id 는 {v1} 입니다. 셸에서 aic plugin state 로 사이트에 올리면 다른 컴퓨터에서 aic plugin sync {v2} 로 같은 구성을 만듭니다.', { v1: o.stateId ?? t('없음'), v2: o.stateId ?? '' })),
+    );
+  }
+  const input = h('input', { type: 'search', value: pluginState.query, placeholder: t('하려는 일(예: 소설 장면, 일정표)'), 'aria-label': t('등록 사이트에서 찾기') });
+  const submit = (ev) => {
+    ev.preventDefault();
+    searchPlugins(input.value.trim());
+  };
+  parts.push(
+    h('h2', null, t('등록 사이트에서 찾기{v1}', { v1: o ? ` (${o.registry})` : '' })),
+    h('form', { class: 'pl-search', on: { submit } }, input, h('button', { type: 'submit', class: 'btn', disabled: locked }, t('찾기'))),
+  );
+  const r = pluginState.results;
+  if (r) {
+    if (r.note) parts.push(h('p', { class: 'pl-meta' }, r.note));
+    if (!r.plugins.length) parts.push(h('p', null, t('찾은 것이 없습니다.')));
+    for (const p of r.plugins) {
+      const meta = t('올린 계정 {owner}, {requires}{v3}{v4}', { owner: p.owner, requires: requiresText(p.requires), v3: p.runsHere ? '' : t(', 이 컴퓨터의 운영체제에서는 돌지 않음'), v4: p.deprecated ? t(', 쓰지 말라는 표시: {deprecated}', { deprecated: p.deprecated }) : '' });
+      parts.push(
+        h(
+          'div',
+          { class: 'pl-row' },
+          h('strong', null, p.title),
+          ` ${p.package} ${p.version}`,
+          h('div', { class: 'pl-meta' }, meta),
+          p.about ? h('div', null, aboutLine(p.about)) : null,
+          p.installed ? h('div', { class: 'pl-meta' }, t('이 컴퓨터에 {installed} 이 있습니다', { installed: p.installed })) : null,
+          p.compatible ? null : h('div', { class: 'pl-meta' }, t('이 코어와 계약 버전이 맞지 않습니다')),
+          p.compatible && !p.installed ? button(t('설치'), () => askPlugin('install', p.package), 'btn', { disabled: locked }) : null,
+        ),
+      );
+    }
+  }
+  pluginBody.replaceChildren(...parts);
+}
+
+document.getElementById('pluginsOpen').addEventListener('click', openPlugins);
+document.getElementById('pluginClose').addEventListener('click', closePlugins);
+pluginDialog.addEventListener('click', (ev) => {
+  if (ev.target === pluginDialog) closePlugins();
+});
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape' && !pluginDialog.hidden) closePlugins();
+});
+
+// ---- 등록 사이트의 알림(036 18절) ----
+// 사이트가 일시 중지하거나 내린 플러그인을 알린다. recall 과 emergency 는 사람에게 지울지 묻고, 답은 사람 키로만 보낸다(AI 에게는 답하는
+// 도구가 없다). emergency 는 답할 때까지 코어가 그 플러그인의 화면과 조작을 막으므로 주 화면 자리에 경고를 보인다. 까닭은 사이트 관리자가
+// 쓴 글이라 글 노드로만 그린다. [계속 쓰기] 를 미리 고르거나 초점을 주지 않고, emergency 는 [지우기] 를 앞의 강한 버튼으로 둔다.
+
+/** 알림 하나의 상태 한 줄. 플러그인 창의 줄에 쓴다. */
+function advisoryStateText(a) {
+  const n = a.pending ?? a.advisory;
+  if (a.blocked) return t('긴급 제거: 등록 사이트의 관리자가 이 플러그인을 위험하다고 판단해 내렸습니다. 답할 때까지 이 플러그인의 화면과 조작을 막았습니다.');
+  if (a.question) return t('등록 사이트가 이 플러그인을 내렸습니다. 지울지 정해 주세요. 답할 때까지 그대로 쓸 수 있습니다.');
+  if (a.kept?.level === 'emergency') return t('주의: 등록 사이트의 관리자가 위험하다고 판단해 긴급히 내린 플러그인입니다. 경고를 읽고 계속 쓰기로 답했습니다.');
+  if (a.kept) return t('등록 사이트가 내린 플러그인입니다. 계속 쓰기로 답했습니다.');
+  if (n?.state === 'suspended') return t('등록 사이트가 이 플러그인을 일시 중지했습니다(관리자가 확인하는 중). 그대로 쓸 수 있습니다.');
+  return t('등록 사이트가 이 플러그인을 내렸습니다. 그대로 쓸 수 있습니다.');
+}
+
+/** 까닭. 사이트 관리자가 쓴 글을 자르지 않고 글 노드로 보인다. */
+function advisoryReasonView(a) {
+  const n = a.pending ?? a.advisory;
+  return h('p', { class: 'adv-reason', 'data-advisory-reason': a.id }, h('strong', null, t('까닭(사이트 관리자가 쓴 글): ')), n?.reason || t('적지 않았습니다'));
+}
+
+/**
+ * 사람에게 묻는 경고 한 칸. emergency 는 빨간 경고이고, 사이트의 관리자가 위험하다고 판단했다는 것과 버튼마다 하는 일을 적는다.
+ * [지우기] 가 앞의 강한 버튼이다. 어느 버튼도 미리 고르지 않는다. act(kind, a) 가 답을 보낸다.
+ */
+function advisoryQuestionView(a, act, locked) {
+  const emergency = a.pending?.level === 'emergency';
+  const name = `${a.title} (${a.id} ${a.version})`;
+  return h(
+    'section',
+    { class: emergency ? 'adv adv-emergency' : 'adv', 'data-advisory': a.id, 'data-level': a.pending?.level ?? '' },
+    h('h3', null, emergency ? t('긴급 경고: {name}', { name }) : t('지울지 정해 주세요: {name}', { name })),
+    h(
+      'p',
+      null,
+      emergency
+        ? t('등록 사이트의 관리자가 이 플러그인을 위험하다고 판단해 긴급히 내렸습니다. 답할 때까지 이 플러그인의 화면과 조작을 막아 두었습니다. 작업 데이터는 그대로 있습니다.')
+        : t('등록 사이트가 이 플러그인을 내렸습니다. 답할 때까지 이 플러그인은 그대로 쓸 수 있습니다.'),
+    ),
+    advisoryReasonView(a),
+    h(
+      'ul',
+      { class: 'adv-what' },
+      h('li', null, t('[지우기]: 플러그인 폴더를 plugins/.old 로 옮기고 설치 기록에서 뺍니다. 이 플러그인으로 만든 작업 데이터는 지우지 않습니다. 코어가 다시 켜지며, 같은 이름의 함께 든 버전이 있으면 그 버전을 씁니다.')),
+      h(
+        'li',
+        null,
+        emergency ? t('[계속 쓰기]: 위험을 알고도 계속 씁니다. 막은 것을 풀고, 이 플러그인에 경고 표시가 남습니다.') : t('[계속 쓰기]: 계속 씁니다. 이 알림은 다시 묻지 않고 표시만 남깁니다.'),
+      ),
+    ),
+    h(
+      'div',
+      { class: 'adv-actions' },
+      button(t('지우기'), () => act('remove', a), emergency ? 'btn adv-remove' : 'btn danger', { disabled: locked, 'data-advisory-remove': a.id }),
+      button(t('계속 쓰기'), () => act('keep', a), 'btn', { disabled: locked, 'data-advisory-keep': a.id }),
+    ),
+  );
+}
+
+/** 막은 플러그인의 화면 자리(주 화면과 보기 탭)에 보이는 경고. 알림을 모르면 막았다는 것만 적는다. */
+function blockedScreenView(a, act, locked) {
+  if (!a?.pending) {
+    return h('section', { class: 'adv adv-emergency', 'data-blocked-screen': a?.id ?? '' }, h('h3', null, t('막은 화면: {v1}', { v1: a?.title ?? '' })), h('p', null, t('등록 사이트의 알림으로 이 플러그인을 막았습니다. 플러그인 창에서 알림을 확인해 주세요.')));
+  }
+  return h('div', { 'data-blocked-screen': a.id }, h('p', { class: 'adv-lead' }, t('이 화면의 플러그인은 등록 사이트의 알림으로 막혀 있어 보이지 않습니다. 아래 경고를 읽고 답해 주세요.')), advisoryQuestionView(a, act, locked));
+}
+
+/** 플러그인 창의 줄에 붙이는 알림. 답할 것이 있으면 경고를 그대로 보이고, 아니면 상태와 까닭이다. 알림이 없으면 null. */
+function advisoryRowView(a, act, locked) {
+  if (!a) return null;
+  if (a.question) return advisoryQuestionView(a, act, locked);
+  const serious = a.kept?.level === 'emergency';
+  return h('div', { class: serious ? 'pl-notice pl-danger' : 'pl-notice', 'data-advisory-row': a.id }, advisoryStateText(a), advisoryReasonView(a));
+}
+
+/** 이 창에서 [나중에 답하기] 로 닫은 물음의 열쇠. 같은 알림이면 다시 띄우지 않고, 새 알림(번호가 다름)은 다시 띄운다. */
+const advisoryLaterKey = (a) => `${a.id} ${a.askSerial}`;
+// ---- 등록 사이트의 알림: 그리는 함수 끝 ----
+
+const advisoryDialog = document.getElementById('advisoryDialog');
+const advisoryBody = document.getElementById('advisoryBody');
+const advisoryLaterEl = document.getElementById('advisoryLater');
+// list 는 GET /api/plugins/advisories 의 알림이다. later 는 이 창에서 [나중에 답하기] 로 닫은 물음이다(코어에 남기지 않는다)
+let advisoryState = { list: [], busy: '', error: '', later: new Set() };
+const blockedKey = () => advisoryState.list.filter((a) => a.blocked).map((a) => a.id).join(',');
+
+/** 알림을 다시 읽는다. 답할 것이 있으면 묻고, 막은 것이 바뀌었으면 주 화면을 다시 띄운다. 알림이 없는 옛 코어는 조용히 넘어간다. */
+async function refreshAdvisories() {
+  let r;
+  try {
+    r = await api('/api/plugins/advisories');
+  } catch {
+    return;
+  }
+  if (r.ok === false || !Array.isArray(r.advisories)) return;
+  const before = blockedKey();
+  advisoryState.list = r.advisories;
+  renderAdvisories();
+  if (blockedKey() !== before && documentId) showScreen().catch(() => undefined);
+  if (!pluginDialog.hidden && !pluginState.busy && !pluginState.pending && !pluginState.manual) loadPluginOverview();
+}
+
+function renderAdvisories() {
+  const locked = Boolean(advisoryState.busy);
+  const asks = advisoryState.list.filter((a) => a.question && !advisoryState.later.has(advisoryLaterKey(a)));
+  renderBlockedScreen();
+  const parts = [];
+  if (advisoryState.busy) parts.push(h('p', { role: 'status' }, advisoryState.busy));
+  if (advisoryState.error) parts.push(h('p', { class: 'warn-text', role: 'alert' }, advisoryState.error));
+  parts.push(...asks.map((a) => advisoryQuestionView(a, answerAdvisory, locked)));
+  advisoryBody.replaceChildren(...parts);
+  advisoryLaterEl.disabled = locked;
+  advisoryDialog.hidden = !(asks.length || advisoryState.busy);
+}
+
+/** 사람의 답. [지우기] 는 aic plugin remove 와 같은 /api/plugins/remove 이고, [계속 쓰기] 는 화면이 보인 askSerial 을 보낸다. */
+async function answerAdvisory(kind, a) {
+  if (advisoryState.busy) return;
+  advisoryState.busy = kind === 'remove' ? t('{title} 을 지우는 중입니다', { title: a.title }) : t('답을 보내는 중입니다');
+  advisoryState.error = '';
+  renderAdvisories();
+  try {
+    if (kind === 'remove') {
+      const r = await api('/api/plugins/remove', { method: 'POST', body: JSON.stringify({ id: a.id }) });
+      if (r.ok === false) throw new Error(refusalText(r));
+      if (r.restart) return waitAdvisoryRestart();
+      setStatus(t('{title} 을 지웠습니다. 코어를 다시 켜면 빠집니다.', { title: a.title }));
+    } else {
+      const r = await api('/api/plugins/advisories/keep', { method: 'POST', body: JSON.stringify({ id: a.id, serial: a.askSerial }) });
+      if (r.ok === false) throw new Error(refusalText(r));
+    }
+  } catch (e) {
+    advisoryState.error = e.message;
+  }
+  advisoryState.busy = '';
+  renderAdvisories();
+  await refreshAdvisories();
+}
+
+/** [지우기] 뒤 코어가 다시 켜질 때까지 기다린 뒤 화면을 다시 읽는다(플러그인 창의 waitRestart 와 같다). */
+async function waitAdvisoryRestart() {
+  advisoryState.busy = t('지웠습니다. 코어를 다시 켜는 중입니다. AI 대화창이 응답하지 않으면 대화창에서 MCP 서버 aic 를 다시 연결합니다.');
+  renderAdvisories();
+  await new Promise((r) => setTimeout(r, 1500));
+  for (let i = 0; i < 60; i += 1) {
+    try {
+      await api('/api/plugins');
+      location.reload();
+      return;
+    } catch {
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+  }
+  advisoryState.busy = '';
+  advisoryState.error = t('코어가 다시 켜지지 않았습니다. 코어를 켠 창의 기록을 봅니다.');
+  renderAdvisories();
+}
+
+/** 막은 플러그인의 화면 대신 경고를 보인다. 플러그인 화면은 내려(about:blank) 그 코드가 돌지 않게 한다. */
+function showBlockedScreen(screen) {
+  if (screenKind === 'link') leaveLinkScreen();
+  blockedShown = screen;
+  frameReady = false;
+  frame.setAttribute('src', 'about:blank');
+  frame.removeAttribute('data-for');
+  frame.hidden = true;
+  blockedViewEl.hidden = false;
+  renderBlockedScreen();
+  setStatus(t('{title} 화면을 막았습니다. 경고를 읽고 답해 주세요.', { title: screen.title }), true);
+}
+
+function leaveBlockedScreen() {
+  blockedShown = null;
+  blockedViewEl.hidden = true;
+  blockedViewEl.replaceChildren();
+  frame.hidden = false;
+}
+
+function renderBlockedScreen() {
+  if (!blockedShown) return;
+  const a = advisoryState.list.find((x) => x.id === blockedShown.package) ?? blockedShown.blocked;
+  blockedViewEl.replaceChildren(blockedScreenView(a, answerAdvisory, Boolean(advisoryState.busy)));
+}
+
+advisoryLaterEl.addEventListener('click', () => {
+  if (advisoryState.busy) return;
+  for (const a of advisoryState.list) if (a.question) advisoryState.later.add(advisoryLaterKey(a));
+  advisoryState.error = '';
+  renderAdvisories();
+});
+
+// 작업 시작의 선택창과 전체 설정의 저장소 화면(032 2.4절 5번, 6번, 7번, 11번). 새 작업은 저장소가 하나뿐이어도 언제나 이 선택창에서 시작한다.
+// AI 의 create_document 와 화면의 [새 작업] 이 같은 "시작할 작업" 을 열고, 사람이 저장소와 작업물 이름을 고르면 코어가 그 저장소에 그 이름의
+// 작업이 있으면 이어서 하고 없으면 만든다. 접속 주소는 보내기만 하고 다시 보이지 않는다.
+const startDialog = document.getElementById('startDialog');
+const startBody = document.getElementById('startBody');
+const settingsDialog = document.getElementById('settingsDialog');
+const settingsBody = document.getElementById('settingsBody');
+const storageNoteEl = document.getElementById('storageNote');
+
+const KIND_TEXT = () => ({ sqlite: t('이 컴퓨터의 폴더'), postgres: t('인터넷 데이터베이스'), mysql: 'MySQL', mssql: 'SQL Server' });
+
+/**
+ * 사람에게 보이는 저장소 이름. 이 컴퓨터의 기본 SQLite 저장소는 "로컬" 이다(rawdev 2026-11-25). 기본 저장소가 PostgreSQL 이면(코어를
+ * --db postgres 로 켬) "기본" 이다. 코어의 기본 저장소 이름은 새 코어부터 Default 이고 옛 코어는 "기본" 이라(999 4.2절) 둘 다 화면의 언어로
+ * 보인다. API 로 보내는 값과 data-* 에는 s.name 을 그대로 쓴다.
+ */
+function storageLabel(s) {
+  if (!s) return '';
+  if (s.isDefault && s.kind === 'sqlite') return t('로컬');
+  return s.isDefault && DEFAULT_STORAGE_NAMES.includes(s.name) ? t('기본') : s.name;
+}
+
+/** 코어의 기본 저장소 이름. 앞이 새 이름이고 뒤가 옛 이름이다(store/routing.ts 의 DEFAULT_STORAGE, LEGACY_DEFAULT_STORAGE). */
+const DEFAULT_STORAGE_NAMES = ['Default', '기본'];
+
+/** 저장소 시험의 결과 글(코어의 result 와 place). 모르면 코어의 글이다. */
+function storageTestText(r) {
+  if (r?.result === 'connected') return t('접속했습니다({place})', { place: r.place ?? '' });
+  if (r?.result === 'folder_exists') return t('폴더가 있습니다');
+  return r?.summary ?? '';
+}
+
+/** 동기화 프로그램의 이름. 코어는 영어 이름을 주고, 한국어 이름이 따로 있는 것만 바꾼다. */
+function syncServiceName(service) {
+  return service === 'Google Drive' ? t('구글 드라이브') : service;
+}
+
+/** 이름으로 찾은 저장소의 보이는 이름. 목록에 없으면 이름 그대로다. */
+function storageLabelOf(name) {
+  const s = homeStorages().find((x) => x.name === name) ?? storageList.find((x) => x.name === name);
+  return s ? storageLabel(s) : name;
+}
+const PROVIDERS = [
+  { name: 'Neon', url: 'https://neon.com' },
+  { name: 'Supabase', url: 'https://supabase.com' },
+];
+/** AI 에게 물을 때 쓰는 글(032 2.4절 11번). 업체 이름은 사람이 고른 업체로 바뀐다. */
+const askPrompt = (provider) =>
+  t('AIC 라는 프로그램에서 작업물을 클라우드 PostgreSQL 에 저장하고 싶어. 나는 IT 를 잘 몰라. {provider} 에 회원가입하고 데이터베이스를 만든 뒤, AIC 에 넣을 접속 주소(postgresql:// 로 시작하는 글)를 얻는 방법을 화면에서 누를 곳까지 차례대로 쉽게 알려 줘. 돈이 드는 경우와 무료로 쓸 수 있는 범위, 접속 주소를 안전하게 다루는 방법도 알려 줘.', { provider });
+
+let storageList = []; // /api/storages 의 저장소들
+let storageCanAdd = false;
+let startState = { start: null, plugins: [] }; // /api/starts/current
+let chooser = null; // 선택창의 상태. 열린 시작할 작업이 있을 때만 있다
+let settings = null; // 전체 설정의 상태. 열려 있을 때만 있다
+let globalStream = null;
+
+function whenText(iso) {
+  if (!iso) return t('변경 없음');
+  try {
+    return new Date(iso).toLocaleString(dateLocale());
+  } catch {
+    return iso;
+  }
+}
+
+async function refreshStorages() {
+  try {
+    const r = await api('/api/storages');
+    if (r.ok === false) throw new Error(refusalText(r));
+    storageList = r.storages;
+    storageCanAdd = r.canAdd;
+  } catch (e) {
+    storageNoteEl.textContent = t('저장소 목록을 읽지 못했습니다: {message}', { message: e.message });
+    storageNoteEl.hidden = false;
+    return;
+  }
+  // 열지 못한 저장소는 작업 목록 위에 알린다(032 2.4절 1번). 그 저장소의 작업은 목록에 없다
+  const failed = storageList.filter((s) => !s.open);
+  storageNoteEl.textContent = failed.length ? t('열지 못한 저장소: {v1}. 그 저장소의 작업은 목록에 없습니다. 전체 설정에서 다시 열 수 있습니다.', { v1: failed.map((s) => `${storageLabel(s)}(${storageErrorText(s)})`).join(', ') }) : '';
+  storageNoteEl.hidden = failed.length === 0;
+  if (chooser) renderChooser();
+  if (settings) renderSettings();
+}
+
+/** 열린 시작할 작업을 읽는다. 열려 있으면 선택창을 띄우고, 닫혔으면 내린다. */
+async function refreshStart() {
+  let r;
+  try {
+    r = await api('/api/starts/current');
+  } catch {
+    return;
+  }
+  if (r.ok === false) return;
+  startState = { start: r.start, plugins: r.plugins };
+  if (!r.start) {
+    if (chooser) closeChooser();
+    return;
+  }
+  if (!chooser || chooser.id !== r.start.id) await openChooser(r.start);
+}
+
+/** 작업에 매이지 않는 알림(시작할 작업, 저장소 목록)을 듣는다. 끊기면 다시 잇고, 이은 뒤에는 두 가지를 다시 읽는다. */
+async function listenGlobal() {
+  globalStream?.abort();
+  const ctl = new AbortController();
+  globalStream = ctl;
+  let delay = 500;
+  while (!ctl.signal.aborted) {
+    try {
+      const res = await fetch('/api/events', { headers: { authorization: `Bearer ${key}` }, signal: ctl.signal });
+      if (!res.ok) throw new Error(String(res.status));
+      delay = 500;
+      refreshStart();
+      refreshStorages();
+      refreshGuide();
+      refreshAdvisories();
+      refreshTips(false);
+      // 새 버전 알림(035 14절). 코어를 다시 켜면 이 연결도 다시 이으므로 그때도 다시 읽는다
+      refreshUpdates();
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = '';
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let cut;
+        while ((cut = buf.indexOf('\n\n')) >= 0) {
+          const kind = /^event: (\S+)/m.exec(buf.slice(0, cut))?.[1];
+          buf = buf.slice(cut + 2);
+          if (kind === 'start') refreshStart();
+          else if (kind === 'storages') {
+            refreshStorages();
+            refreshDocuments().catch(() => undefined);
+          }
+          // 이 코어가 켜진 뒤 AI 가 처음 연결했다(032 25.1절)
+          else if (kind === 'ai') refreshGuide();
+          // 등록 사이트의 알림이 바뀌었다(036 18절)
+          else if (kind === 'advisories') refreshAdvisories();
+          // 다른 창에서 화면의 언어를 바꿨다
+          else if (kind === 'settings') refreshLanguage();
+          // AI 가 팁을 적었다
+          else if (kind === 'tips') refreshTips(true);
+        }
+      }
+    } catch {
+      if (ctl.signal.aborted) return;
+    }
+    await new Promise((r) => setTimeout(r, delay));
+    delay = Math.min(delay * 2, 5000);
+  }
+}
+
+// ---- AI 연결(032 25.1절, 35.2절 7번). AI 대화창에서 AIC 로 일하자고 하면 AI 가 start_work 를 부르고 시작한다. 이 코어가 켜진 뒤 AI 가
+// 아직 연결하지 않았으면 위쪽 줄 아래에 이 칸을 스스로 열어 AI 에게 보낼 한 줄을 보이고, AI 가 연결하면(ai 알림) 닫는다. 위쪽 줄의
+// 말풍선 버튼으로 언제든 다시 열고, 그 버튼에는 AI 가 연결했는지 점으로 보인다. 플러그인 화면을 가리지 않게 겹쳐 띄우지 않는다. 사람이
+// 닫으면 이 코어가 켜져 있는 동안 이 창에서는 스스로 열지 않는다.
+const guidePanel = document.getElementById('guidePanel');
+const guideBody = document.getElementById('guideBody');
+const guideOpenEl = document.getElementById('guideOpen');
+const aiDotEl = document.getElementById('aiDot');
+const GUIDE_CLIENT = 'aic-guide-client';
+const GUIDE_CLOSED = 'aic-guide-closed';
+let guideState = null; // GET /api/start-guide
+let guideSeq = 0;
+let guideRegisterOpen = false; // 접힌 "대화창 등록" 을 펼쳐 두었는가. 칸을 다시 그려도 그대로 둔다(renderGuide 가 그리기 직전에 읽는다)
+
+const GUIDE_WATCH_SEEN = 'aic-guide-watch-seen'; // 사람이 칸을 닫을 때 있던 Codex 전달 문제의 열쇠들(JSON 배열)
+const WATCH_PROBLEMS = ['failed', 'uncertain', 'stopped'];
+
+/** 지금의 Codex 전달 문제마다 하나의 열쇠. 코어가 다시 켜지면(since) 다른 열쇠가 된다. */
+function watchProblemKeys(g) {
+  return (g?.codexWatches ?? []).filter((w) => WATCH_PROBLEMS.includes(w.status)).map((w) => `${g.since}|${w.thread}|${w.status}`);
+}
+
+function seenWatchProblems() {
+  try {
+    const v = JSON.parse(storageGet(GUIDE_WATCH_SEEN) ?? '[]');
+    return Array.isArray(v) ? v : [];
+  } catch {
+    return [];
+  }
+}
+
+/** 말풍선 버튼의 이름과 점. AI 가 연결했으면 연결한 때를 title 에 둔다. */
+function syncAiButton() {
+  const at = guideState?.aiConnectedAt ?? null;
+  const failed = guideState?.codexWatches?.some((w) => WATCH_PROBLEMS.includes(w.status));
+  const label = failed ? t('Codex 알림 전달을 확인해 주세요') : at ? t('AI 연결됨: {at}', { at: whenText(at) }) : t('AI 연결');
+  guideOpenEl.title = label;
+  guideOpenEl.setAttribute('aria-label', label);
+  aiDotEl.hidden = !at;
+}
+
+async function refreshGuide() {
+  const seq = ++guideSeq;
+  let r;
+  try {
+    r = await api('/api/start-guide');
+  } catch {
+    return;
+  }
+  if (seq !== guideSeq || !r || r.ok === false) return;
+  const before = guideState;
+  guideState = r;
+  syncAiButton();
+  // Codex 전달 문제는 새로 생겼을 때 한 번만 연다(032 35.7절 3번). 이 창이 이미 보였거나 사람이 닫아 본 문제로는 다시 열지 않는다.
+  // 풀린 문제는 닫은 기록에서 지워, 같은 대화가 다시 실패하면 새 문제로 연다
+  const problems = watchProblemKeys(r);
+  const seen = seenWatchProblems().filter((k) => problems.includes(k));
+  storageSet(GUIDE_WATCH_SEEN, JSON.stringify(seen));
+  const shown = watchProblemKeys(before);
+  if (problems.some((k) => !shown.includes(k) && !seen.includes(k))) {
+    openGuide();
+    return;
+  }
+  if (!r.aiConnectedAt) {
+    if (guidePanel.hidden && storageGet(GUIDE_CLOSED) !== r.since) openGuide();
+    else if (!guidePanel.hidden) renderGuide();
+    return;
+  }
+  // 열어 둔 사이 AI 가 연결했으면 닫는다. 연결한 뒤 사람이 버튼으로 연 칸은 그대로 둔다
+  if (before && !before.aiConnectedAt && !guidePanel.hidden) closeGuide(false);
+  else if (!guidePanel.hidden) renderGuide();
+}
+
+function openGuide() {
+  guidePanel.hidden = false;
+  guideOpenEl.setAttribute('aria-expanded', 'true');
+  renderGuide();
+}
+
+/** byPerson 이면 사람이 닫은 것이라 이 코어가 켜져 있는 동안 스스로 다시 열지 않는다. */
+function closeGuide(byPerson) {
+  guidePanel.hidden = true;
+  guideOpenEl.setAttribute('aria-expanded', 'false');
+  if (byPerson && guideState) {
+    storageSet(GUIDE_CLOSED, guideState.since);
+    storageSet(GUIDE_WATCH_SEEN, JSON.stringify([...new Set([...seenWatchProblems(), ...watchProblemKeys(guideState)])]));
+  }
+}
+
+/** 글을 복사한다. 클립보드를 쓰지 못하면 칸의 글을 골라 두고 예전 방법으로 복사해 본다. */
+async function copyText(text, field) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    field.focus();
+    field.select();
+    try {
+      return document.execCommand('copy');
+    } catch {
+      return false;
+    }
+  }
+}
+
+function copyRow(text, field, label) {
+  const done = h('span', { class: 'guide-done', role: 'status' });
+  const copy = async () => {
+    done.textContent = (await copyText(text, field)) ? t('복사했습니다.') : t('복사하지 못했습니다. 글을 골라 두었으니 Ctrl+C 로 복사합니다.');
+  };
+  return h('div', { class: 'guide-row' }, button(t('복사'), copy, 'btn primary', { 'aria-label': t('{label} 복사', { label }), 'data-guide-copy': label }), done);
+}
+
+function renderGuide() {
+  const g = guideState;
+  if (!g) {
+    guideBody.replaceChildren(h('p', { class: 'empty' }, t('불러오는 중')));
+    refreshGuide();
+    return;
+  }
+  syncAiButton();
+  // AI 가 연결했으면 그때만 한 줄로 알린다(032 35.2절 7번)
+  if (g.aiConnectedAt) {
+    const labels = { connecting: t('Codex 알림 연결 확인 중'), ready: t('Codex 알림 연결 확인됨'), waiting: t('Codex 알림 수신 확인 대기'), failed: t('Codex 알림 연결 실패'), uncertain: t('Codex 알림 전송 여부 확인 필요'), stopped: t('Codex 알림 전달 중지') };
+    guideBody.replaceChildren(h('p', { 'data-guide-state': 'connected' }, t('AI 가 {aiConnectedAt} 에 연결했습니다.', { aiConnectedAt: whenText(g.aiConnectedAt) })),
+      ...(g.codexWatches ?? []).map((w) => h('section', { 'data-codex-watch': w.status },
+        h('h3', {}, labels[w.status] ?? w.status),
+        w.status === 'waiting' ? h('p', {}, t('공유 서버에 연결됐습니다. 알림을 감시하며 대화창에서 수신이 확인되기를 기다립니다.')) : w.status !== 'ready' ? h('p', {}, t('자동 전달이 확인되지 않았습니다. 대화창에서 AI 에게 화면의 선택을 읽어 달라고 말해 주세요. 연결을 복구한 뒤 AI 에게 AIC 연결을 다시 확인해 달라고 말합니다. 이미 전달됐을 수 있는 알림은 대기열을 확인한 뒤에만 다시 보냅니다.')) : null,
+        h('details', {}, h('summary', {}, t('연결 정보')), h('p', {}, w.thread), h('p', {}, w.note)))));
+    return;
+  }
+  const chosen = g.clients.find((c) => c.id === storageGet(GUIDE_CLIENT)) ?? g.clients[0];
+  // 보낼 글은 어느 대화창이든 같은 한 줄이다(032 35.1절 5번). 좁은 창에서도 다 보이게 줄을 바꿔 보인다. 여러 줄을 주는 옛 코어면 여러 줄 칸에 보인다
+  const line = chosen.prompt;
+  const prompt = line.includes('\n')
+    ? h('textarea', { class: 'guide-text', readonly: true, rows: String(Math.min(12, line.split('\n').length + 2)), 'aria-label': t('AI 에게 보낼 글'), 'data-guide-prompt': '' }, line)
+    : h('textarea', { class: 'guide-cmd guide-line', readonly: true, rows: '2', 'aria-label': t('AI 에게 보낼 글'), 'data-guide-prompt': '' }, line);
+  const setup = chosen.setup ? h('input', { type: 'text', class: 'guide-cmd', readonly: true, value: chosen.setup, 'aria-label': t('대화창 등록 명령'), 'data-guide-setup': '' }) : null;
+  const picker = h(
+    'select',
+    { 'aria-label': t('대화창 고르기'), 'data-guide-client': '', on: { change: (ev) => { storageSet(GUIDE_CLIENT, ev.target.value); renderGuide(); } } },
+    g.clients.map((c) => h('option', { value: c.id, ...(c.id === chosen.id ? { selected: true } : {}) }, c.title)),
+  );
+  // 대화창 등록은 처음 한 번만 하는 일이라 접어 둔다. 사람이 펼쳐 두었으면 다시 그려도 펼친 채 둔다. toggle 알림은 늦게 오므로 그리기 직전의
+  // 칸에서 읽는다
+  const shown = guideBody.querySelector('[data-guide-register]');
+  if (shown) guideRegisterOpen = shown.open;
+  const register = h(
+    'details',
+    { class: 'guide-reg', 'data-guide-register': '', ...(guideRegisterOpen ? { open: true } : {}) },
+    h('summary', null, t('대화창 등록')),
+    h('p', null, t('대화창에 AIC 를 등록하지 않았으면 대화창을 고르고 아래 명령을 터미널에서 실행합니다. 등록한 뒤에는 대화창을 다시 켭니다.')),
+    h('div', { class: 'guide-row' }, h('label', null, t('대화창 '), picker)),
+    setup
+      ? [
+          setup,
+          copyRow(chosen.setup, setup, t('등록 명령')),
+          chosen.setup.startsWith('"') ? h('p', { class: 'meta' }, t('PowerShell 에서는 맨 앞에 & 를 붙입니다.')) : null,
+        ]
+      : h('p', { class: 'meta' }, t('이 코어는 aic 명령으로 켜지 않아 등록 명령을 보이지 않습니다. 데이터 폴더의 mcp.json 에 MCP 서버 주소가 있습니다.')),
+  );
+  // h 로 감싸야 빈 칸(null)과 목록이 펼쳐진다. replaceChildren 은 그것들을 글로 넣는다
+  guideBody.replaceChildren(h(
+    'div',
+    null,
+    h('p', { 'data-guide-state': 'waiting' }, t('AI 대화창에서 AIC 로 일하자고 말하면 AI 가 시작합니다. 시작하지 않으면 아래 글을 보냅니다.')),
+    prompt,
+    copyRow(line, prompt, t('AI 에게 보낼 글')),
+    register,
+  ));
+}
+
+
+// ---- 폴더 고르기(032 2.4절 2번). 코어가 이 컴퓨터의 폴더 목록을 준다. 경로를 직접 적을 수도 있다.
+
+function newFolderPick() {
+  return { listing: null, typed: '', error: '', busy: false, syncWarn: null };
+}
+
+async function loadFolder(pick, p, rerender) {
+  pick.busy = true;
+  rerender();
+  try {
+    const r = await api(`/api/folders${p ? `?path=${encodeURIComponent(p)}` : ''}`);
+    if (r.ok === false) throw new Error(refusalText(r));
+    pick.listing = r;
+    pick.typed = r.path;
+    pick.error = '';
+    pick.syncWarn = null;
+  } catch (e) {
+    pick.error = e.message;
+  }
+  pick.busy = false;
+  rerender();
+}
+
+/** 동기화 폴더 안을 고를 때의 경고(032 2.4절 11번). 막지 않고 [그래도 이 폴더 쓰기] 를 눌러야 고른다. */
+function syncWarningView(service) {
+  return h(
+    'div',
+    { class: 'st-warn', 'data-sync-warning': '' },
+    h('strong', null, t('이 폴더는 {service} 폴더 안에 있습니다.', { service })),
+    h('p', null, t('{service} 같은 동기화 프로그램은 AIC 가 쓰고 있는 저장 파일과 그 옆의 작업 파일을 따로따로 올리고 내립니다. 그래서 파일이 깨지거나, 두 컴퓨터에서 바꾼 것이 서로 덮일 수 있습니다.', { service })),
+    h('p', null, t('이 폴더를 쓰려면 한 컴퓨터에서만 쓰고, 그동안 다른 컴퓨터에서는 이 폴더의 작업물을 열지 마세요. 여러 컴퓨터에서 함께 쓰려면 인터넷 데이터베이스를 쓰세요.')),
+  );
+}
+
+/**
+ * 저장소 파일(aic.sqlite)은 없고 다른 SQLite 파일이 있는 폴더의 알림(rawdev 2026-11-18). [전체 내보내기] 로 받은 파일이 든 폴더를 고르면
+ * 코어는 그 파일을 열지 않고 빈 aic.sqlite 를 만들어 작업물 목록이 비므로, 고르기 전에 알리고 [전체 가져오기] 로 잇는다.
+ */
+function exportedFileNoteView(files, onImport) {
+  const names = files.map((f) => f.name).join(', ');
+  return h(
+    'div',
+    { class: 'st-warn', 'data-exported-note': '' },
+    h('strong', null, t('이 폴더에는 저장소 파일(aic.sqlite)이 없습니다.')),
+    h('p', null, t('대신 {names} 이 있습니다. [전체 내보내기] 로 받은 파일이면 폴더로 열지 않고, [전체 가져오기] 에서 그 파일을 골라 작업물을 지금 저장소에 더합니다.', { names })),
+    h('p', null, t('이 폴더를 고르면 빈 저장소를 새로 만듭니다.')),
+    onImport ? h('div', { class: 'actions' }, button(t('전체 가져오기로 넣기'), onImport, 'btn primary', { 'data-exported-import': '' })) : null,
+  );
+}
+
+/** 폴더 고르기 칸. onUse(folder, confirmSync) 로 고른 폴더를 저장소로 더한다. onImport 는 [전체 가져오기] 를 연다. */
+function folderPickerView(pick, rerender, onUse, onImport) {
+  const L = pick.listing;
+  const exported = L && !L.hasStore && L.sqliteFiles?.length ? L.sqliteFiles : null;
+  const typedInput = h('input', {
+    type: 'text',
+    class: 'st-input',
+    value: pick.typed,
+    'aria-label': t('폴더 경로'),
+    placeholder: t('폴더 경로를 적거나 아래에서 고르세요'),
+    on: {
+      input: (ev) => {
+        pick.typed = ev.target.value;
+      },
+      keydown: (ev) => {
+        if (ev.key === 'Enter') loadFolder(pick, pick.typed, rerender);
+      },
+    },
+  });
+  return h(
+    'div',
+    { class: 'st-box', 'data-folder-picker': '' },
+    h('div', { class: 'st-row' }, typedInput, button(t('열기'), () => loadFolder(pick, pick.typed, rerender), 'btn', { disabled: pick.busy })),
+    L ? h('div', { class: 'st-row st-roots' }, ...L.roots.map((r) => button(r.kind === 'home' ? t('홈 폴더') : r.name, () => loadFolder(pick, r.path, rerender))), L.parent ? button(t('위 폴더'), () => loadFolder(pick, L.parent, rerender)) : null) : null,
+    pick.error ? h('p', { class: 'warn-text' }, pick.error) : null,
+    L
+      ? h(
+          'div',
+          { class: 'st-folders' },
+          L.folders.length ? L.folders.map((f) => h('button', { type: 'button', class: 'st-folder', 'data-folder': f.name, on: { click: () => loadFolder(pick, f.path, rerender) } }, f.name)) : h('p', { class: 'empty' }, t('아래 폴더가 없습니다')),
+        )
+      : h('p', { class: 'empty' }, pick.busy ? t('폴더를 읽는 중입니다') : t('경로를 적고 [열기] 를 누르세요')),
+    L && L.hasStore ? h('p', { class: 'meta' }, t('이 폴더에는 이미 작업물 파일이 있습니다. 고르면 그 안의 작업이 목록에 더해집니다.')) : null,
+    exported ? exportedFileNoteView(exported, onImport) : null,
+    pick.syncWarn ? syncWarningView(syncServiceName(pick.syncWarn)) : null,
+    L
+      ? h(
+          'div',
+          { class: 'actions' },
+          pick.syncWarn
+            ? button(t('그래도 이 폴더 쓰기'), () => onUse(L.path, true), 'btn danger', { 'data-use-anyway': '' })
+            : button(exported ? t('빈 저장소로 이 폴더 쓰기') : t('이 폴더 쓰기'), () => onUse(L.path, false), exported ? 'btn' : 'btn primary', { disabled: pick.busy, 'data-use-folder': '' }),
+        )
+      : null,
+  );
+}
+
+/** 폴더를 저장소로 더한다. 동기화 폴더 안이면 경고를 보이고 사람이 다시 눌러야 더한다. 더하면 그 저장소 이름을 돌려준다. */
+async function addFolderStorage(pick, folder, confirmSync, rerender) {
+  pick.busy = true;
+  rerender();
+  try {
+    const r = await api('/api/storages', { method: 'POST', body: JSON.stringify({ kind: 'sqlite', folder, confirmSync }) });
+    if (r.ok === false) {
+      if (r.reason === 'sync_folder') {
+        pick.syncWarn = r.details?.service ?? t('동기화');
+        return null;
+      }
+      throw new Error(refusalText(r));
+    }
+    await refreshStorages();
+    return r.storage.name;
+  } catch (e) {
+    pick.error = e.message;
+    return null;
+  } finally {
+    pick.busy = false;
+    rerender();
+  }
+}
+
+// ---- PostgreSQL 넣기. 접속 주소는 비밀번호 칸처럼 가리고, 보낸 뒤에는 칸을 비운다.
+
+function newPgForm() {
+  return { name: '', dsn: '', error: '', note: '', busy: false };
+}
+
+function pgFormView(form, rerender, onAdded) {
+  const send = async (test) => {
+    form.busy = true;
+    form.error = '';
+    form.note = '';
+    rerender();
+    try {
+      const r = test
+        ? await api('/api/storages/test', { method: 'POST', body: JSON.stringify({ dsn: form.dsn }) })
+        : await api('/api/storages', { method: 'POST', body: JSON.stringify({ kind: 'postgres', name: form.name, dsn: form.dsn }) });
+      if (r.ok === false) throw new Error(refusalText(r));
+      if (test) form.note = storageTestText(r);
+      else {
+        form.dsn = '';
+        form.note = t('저장소 "{name}" 을 더했습니다', { name: r.storage.name });
+        await refreshStorages();
+        onAdded?.(r.storage.name);
+      }
+    } catch (e) {
+      form.error = e.message;
+    }
+    form.busy = false;
+    rerender();
+  };
+  return h(
+    'div',
+    { class: 'st-box', 'data-pg-form': '' },
+    h('label', { class: 'st-label' }, t('이름 '), h('input', { type: 'text', class: 'st-input', value: form.name, maxlength: '40', placeholder: t('예: 회사 데이터베이스'), on: { input: (ev) => (form.name = ev.target.value) } })),
+    h(
+      'label',
+      { class: 'st-label' },
+      t('접속 주소 '),
+      h('input', { type: 'password', class: 'st-input', value: form.dsn, autocomplete: 'off', spellcheck: 'false', placeholder: t('postgresql:// 로 시작하는 글'), 'data-dsn': '', on: { input: (ev) => (form.dsn = ev.target.value) } }),
+    ),
+    h('p', { class: 'meta' }, t('접속 주소에는 비밀번호가 들어 있습니다. 이 칸에만 넣고 AI 와의 대화창에는 붙여 넣지 마세요. 넣은 뒤에는 다시 보이지 않습니다.')),
+    form.error ? h('p', { class: 'warn-text' }, form.error) : null,
+    form.note ? h('p', { class: 'meta' }, form.note) : null,
+    h('div', { class: 'actions' }, button(t('접속 시험'), () => send(true), 'btn', { disabled: form.busy }), button(t('더하기'), () => send(false), 'btn primary', { disabled: form.busy })),
+  );
+}
+
+// ---- MySQL 과 SQL Server 로그인(032 45.2절). 서버 주소, 포트, 사용자, 비밀번호로 로그인하면 그 로그인이 볼 수 있는 데이터베이스 목록이 나오고,
+// 하나를 고르고 저장소 이름을 넣어 더한다. 비밀번호는 더하거나 칸을 닫을 때까지만 이 칸에 두고 다시 보이지 않는다.
+
+const LOGIN_KINDS = { mysql: { title: 'MySQL', port: 3306 }, mssql: { title: 'SQL Server', port: 1433 } };
+
+/** 로그인 칸의 상태. from 은 로그인 바꾸기에서 지금 로그인(StorageView 의 login, 비밀번호는 없다)이다. */
+function newLoginForm(kind, from = null) {
+  return {
+    kind,
+    host: from?.host ?? '',
+    port: from ? String(from.port) : '',
+    user: from?.user ?? '',
+    password: '',
+    encrypt: from?.encrypt ?? true,
+    trust: from?.trustCertificate ?? false,
+    list: null,
+    database: from?.database ?? '',
+    name: '',
+    error: '',
+    note: '',
+    busy: false,
+  };
+}
+
+/** 로그인 칸이 보내는 몸. 비밀번호는 이 요청에만 실린다. */
+function loginBody(form) {
+  return { kind: form.kind, host: form.host, port: form.port, user: form.user, password: form.password, encrypt: form.encrypt, trustCertificate: form.trust };
+}
+
+/** 데이터베이스 목록을 읽지 못한 까닭(코어의 reason). 화면은 이름을 직접 적는 칸을 함께 보인다. */
+function databaseListNote(reason) {
+  if (reason === 'login_rejected') return t('데이터베이스를 정하지 않은 로그인은 거절되었습니다. 비밀번호를 확인하세요. 데이터베이스에만 있는 사용자라면 아래에 데이터베이스 이름을 적으세요.');
+  if (reason === 'not_permitted') return t('이 로그인은 데이터베이스 목록을 읽을 수 없습니다. 아래에 데이터베이스 이름을 적으세요.');
+  return t('이 로그인이 쓸 수 있는 데이터베이스가 목록에 없습니다. 아래에 데이터베이스 이름을 적으세요.');
+}
+
+/**
+ * 로그인 칸. storage 가 있으면 그 저장소의 [로그인 바꾸기] 이고(이름 칸이 없고, 비워 둔 비밀번호는 지금 것을 쓴다), 없으면 새 저장소를 더한다.
+ * [로그인] 을 누르면 데이터베이스 목록을 읽고, 고른 데이터베이스로 [더하기] 나 [바꾸기] 를 보낸다. onDone(이름) 은 그 뒤에 부른다.
+ */
+function loginFormView(form, rerender, { storage = null, onDone } = {}) {
+  const kind = LOGIN_KINDS[form.kind];
+  const field = (label, input) => h('label', { class: 'st-label' }, label, input);
+  const text = (key, attrs = {}) =>
+    h('input', { type: 'text', class: 'st-input', value: form[key], spellcheck: 'false', autocomplete: 'off', on: { input: (ev) => (form[key] = ev.target.value) }, ...attrs });
+  const check = (key, label, attrs = {}) =>
+    h('label', { class: 'st-label' }, h('input', { type: 'checkbox', ...(form[key] ? { checked: true } : {}), on: { change: (ev) => { form[key] = ev.target.checked; rerender(); } }, ...attrs }), label);
+  const login = async () => {
+    form.busy = true;
+    form.error = '';
+    form.note = '';
+    form.list = null;
+    rerender();
+    try {
+      const r = await api('/api/storages/databases', { method: 'POST', body: JSON.stringify({ ...loginBody(form), ...(storage ? { storage } : {}) }) });
+      if (r.ok === false) throw new Error(refusalText(r));
+      form.list = { databases: Array.isArray(r.databases) ? r.databases : [], listed: r.listed === true, reason: r.reason ?? null };
+      if (form.list.listed && !form.list.databases.includes(form.database)) form.database = form.list.databases[0] ?? '';
+    } catch (e) {
+      form.error = e.message;
+    }
+    form.busy = false;
+    rerender();
+  };
+  const send = async () => {
+    form.busy = true;
+    form.error = '';
+    form.note = '';
+    rerender();
+    try {
+      const body = { ...loginBody(form), database: form.database, ...(storage ? {} : { name: form.name }) };
+      const r = await api(storage ? `/api/storages/${encodeURIComponent(storage)}/login` : '/api/storages', { method: 'POST', body: JSON.stringify(body) });
+      if (r.ok === false) throw new Error(refusalText(r));
+      // 더하거나 바꾼 뒤에는 비밀번호를 칸에서 지운다
+      form.password = '';
+      form.list = null;
+      form.note = storage ? t('로그인을 바꿨습니다') : t('저장소 "{name}" 을 더했습니다', { name: r.storage.name });
+      await refreshStorages();
+      onDone?.(r.storage.name);
+    } catch (e) {
+      form.error = e.message;
+    }
+    form.busy = false;
+    rerender();
+  };
+  const L = form.list;
+  // 목록에서 고르거나(읽었을 때), 이름을 직접 적는다(읽지 못했을 때와 로그인 바꾸기에서 아직 목록을 읽지 않았을 때)
+  const databaseField = L?.listed
+    ? field(t('데이터베이스 '), h('select', { class: 'st-input', 'data-login-database': '', on: { change: (ev) => (form.database = ev.target.value) } }, ...L.databases.map((d) => h('option', { value: d, ...(d === form.database ? { selected: true } : {}) }, d))))
+    : L || storage
+      ? h('div', null, L ? h('p', { class: 'meta', 'data-login-unlisted': L.reason ?? '' }, databaseListNote(L.reason)) : null, field(t('데이터베이스 '), text('database', { 'data-login-database': '' })))
+      : null;
+  return h(
+    'div',
+    { class: 'st-box', 'data-login-form': form.kind },
+    field(t('서버 주소 '), text('host', { placeholder: t('예: db.example.com'), 'data-login-host': '' })),
+    field(t('포트 '), text('port', { inputmode: 'numeric', placeholder: String(kind.port), 'data-login-port': '' })),
+    field(t('사용자 '), text('user', { 'data-login-user': '' })),
+    field(
+      t('비밀번호 '),
+      h('input', { type: 'password', class: 'st-input', value: form.password, autocomplete: 'off', spellcheck: 'false', ...(storage ? { placeholder: t('비워 두면 지금 비밀번호') } : {}), 'data-login-password': '', on: { input: (ev) => (form.password = ev.target.value) } }),
+    ),
+    h('div', { class: 'st-row' }, check('encrypt', t('암호화 연결'), { 'data-login-encrypt': '' }), check('trust', t('서버 인증서를 확인하지 않음'), { 'data-login-trust': '' })),
+    form.encrypt
+      ? null
+      : h(
+          'p',
+          { class: 'warn-text', 'data-login-plain': '' },
+          form.kind === 'mysql'
+            ? t('암호화하지 않으면 오가는 내용을 중간에서 가로챌 수 있습니다. MySQL 은 이때 서버의 공개 키를 받아 비밀번호를 보내므로, 같은 컴퓨터나 믿을 수 있는 사내 망에서만 끄세요.')
+            : t('암호화하지 않으면 오가는 내용을 중간에서 가로챌 수 있습니다. 같은 컴퓨터나 믿을 수 있는 사내 망에서만 끄세요.'),
+        ),
+    form.trust ? h('p', { class: 'meta' }, t('자체 서명 인증서를 쓰는 사내 서버나 이 컴퓨터의 서버에서만 켭니다.')) : null,
+    h('p', { class: 'meta' }, t('비밀번호는 이 칸에만 넣고 AI 와의 대화창에는 붙여 넣지 마세요. 넣은 뒤에는 다시 보이지 않습니다.')),
+    h('div', { class: 'actions' }, button(t('로그인'), login, 'btn', { disabled: form.busy, 'data-login-go': '' })),
+    databaseField,
+    L && !storage ? field(t('이름 '), text('name', { maxlength: '40', placeholder: t('예: 회사 데이터베이스'), 'data-login-name': '' })) : null,
+    form.error ? h('p', { class: 'warn-text', role: 'alert' }, form.error) : null,
+    form.note ? h('p', { class: 'meta', role: 'status' }, form.note) : null,
+    L || storage ? h('div', { class: 'actions' }, button(storage ? t('바꾸기') : t('더하기'), send, 'btn primary', { disabled: form.busy, 'data-login-add': '' })) : null,
+  );
+}
+
+/** [+ 데이터베이스] 의 칸 상태. 종류마다 칸이 따로 있고, 칸을 닫으면 새로 만들어 넣은 비밀번호를 버린다. */
+function newDatabaseForms() {
+  return { kind: 'postgres', pg: newPgForm(), mysql: newLoginForm('mysql'), mssql: newLoginForm('mssql') };
+}
+
+/** 데이터베이스 더하기(032 45.2절 1번). 종류(PostgreSQL, MySQL, SQL Server)를 고른다. PostgreSQL 은 접속 주소, 나머지는 로그인이다. */
+function databaseAddView(state, rerender, onAdded) {
+  const kinds = [['postgres', 'PostgreSQL'], ['mysql', 'MySQL'], ['mssql', 'SQL Server']];
+  return h(
+    'div',
+    { 'data-database-add': '' },
+    h(
+      'div',
+      { class: 'st-row', role: 'group', 'aria-label': t('데이터베이스 종류') },
+      ...kinds.map(([k, label]) => button(label, () => { state.kind = k; rerender(); }, k === state.kind ? 'btn primary' : 'btn', { 'aria-pressed': String(k === state.kind), 'data-database-kind': k })),
+    ),
+    state.kind === 'postgres' ? pgFormView(state.pg, rerender, () => undefined) : loginFormView(state[state.kind], rerender, { onDone: onAdded }),
+  );
+}
+
+// ---- 저장 장소 알아보기(032 2.4절 11번). IT 를 모르는 사람도 고를 수 있게 쉬운 말로 적는다.
+
+function storageHelpView(state, rerender) {
+  const provider = state.provider ?? PROVIDERS[0].name;
+  const prompt = askPrompt(provider);
+  const promptBox = h('textarea', { class: 'st-prompt', readonly: true, rows: '5', 'aria-label': t('AI 에게 보낼 글'), 'data-prompt': '' }, prompt);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(prompt);
+    } catch {
+      promptBox.select();
+      document.execCommand('copy');
+    }
+    state.copied = true;
+    rerender();
+  };
+  const link = (p) => h('a', { href: p.url, target: '_blank', rel: 'noopener noreferrer' }, `${p.name} (${p.url})`);
+  return h(
+    'div',
+    { class: 'st-help st-box', 'data-storage-help': '' },
+    // 전체 설정의 저장소 위에 있던 설명 두 문단을 여기로 옮겼다(rawdev 2026-11-27 "이 화면 너무 글자가 많아")
+    h('h3', null, t('저장소')),
+    h(
+      'ul',
+      null,
+      h('li', null, storageList.some((s) => s.isDefault && s.kind === 'postgres')
+        ? t('작업물은 저장소마다 따로 있습니다. 새 작업은 기본 저장소에 만들고, 저장소가 둘 이상이면 새 작업의 이름 칸 옆에서 고릅니다.')
+        : t('작업물은 저장소마다 따로 있습니다. 새 작업은 로컬 저장소에 만들고, 저장소가 둘 이상이면 새 작업의 이름 칸 옆에서 고릅니다.')),
+      h('li', null, t('저장소 줄의 내보내기 버튼은 그 저장소의 작업물을 모두 파일 하나(.sqlite)로 받고, 가져오기 버튼은 그렇게 받은 파일의 작업물을 그 저장소에 더합니다. 다른 컴퓨터로 옮기거나 따로 보관할 때 씁니다.')),
+    ),
+    h('h3', null, t('이 컴퓨터의 폴더')),
+    h(
+      'ul',
+      null,
+      h('li', null, t('따로 설치하거나 가입할 것이 없습니다. 작업물은 고른 폴더의 파일 하나(aic.sqlite)에 저장됩니다.')),
+      h('li', null, t('그 컴퓨터에서만 열립니다. 컴퓨터가 고장 나면 작업물을 잃을 수 있습니다.')),
+      h('li', null, t('자동 백업은 없습니다. 작업 목록 아래의 [사본 저장] 이나 전체 설정의 [전체 내보내기] 로 사본을 직접 저장해 두세요. 작업 하나만 건네려면 작업 목록의 내보내기 버튼을 씁니다.')),
+      h('li', null, t('두 컴퓨터에서 동시에 쓰면 한쪽에서 바뀐 것이 합쳐지지 않을 수 있습니다. 동시에 쓰지 마세요. 여러 컴퓨터에서 함께 쓰려면 인터넷 데이터베이스를 쓰세요.')),
+      h('li', null, t('구글 드라이브, OneDrive, Dropbox 처럼 파일을 자동으로 올리고 내리는 폴더 안을 고르면 경고합니다. 이런 프로그램이 쓰고 있는 파일을 따로따로 옮겨 파일이 깨질 수 있기 때문입니다. AIC 는 위치가 알려진 동기화 폴더만 알아보므로 알아보지 못하는 경우도 있습니다.')),
+      h('li', null, h('strong', null, t('처음 쓰는 분께 권하는 선택입니다.'))),
+    ),
+    h('h3', null, t('인터넷 데이터베이스(클라우드 DB)')),
+    h(
+      'ul',
+      null,
+      h('li', null, t('인터넷의 저장 서비스에 작업물을 둡니다. 클라우드 DB 라고도 부르고, AIC 가 쓰는 종류의 이름은 PostgreSQL 입니다.')),
+      h('li', null, t('여러 컴퓨터에서 같은 작업물을 열 수 있고, 컴퓨터가 고장 나도 작업물이 남습니다.')),
+      h('li', null, t('대신 업체에 회원가입해야 하고, 쓰는 양에 따라 돈을 내야 할 수 있으며, 인터넷이 끊기면 열리지 않습니다.')),
+      h('li', null, t('업체에서 받는 접속 주소(postgresql:// 로 시작하는 글)에는 비밀번호가 들어 있습니다. 남에게 보여 주지 말고, AI 와의 대화창에도 붙여 넣지 마세요. AIC 의 접속 주소 칸에만 넣으세요.')),
+    ),
+    h('h3', null, t('회사나 내가 이미 쓰는 MySQL, SQL Server 데이터베이스')),
+    h(
+      'ul',
+      null,
+      h('li', null, t('회사의 데이터베이스 서버나 이 컴퓨터에 설치한 MySQL, SQL Server 에 작업물을 둡니다. 그 서버에 닿는 여러 컴퓨터에서 같은 작업물을 열 수 있습니다.')),
+      h('li', null, t('관리자에게 서버 주소, 포트, 사용자, 비밀번호, 그리고 AIC 가 표를 만들 수 있는 데이터베이스를 받으세요. 데이터베이스 더하기 버튼에서 종류를 고르고 로그인하면 그 데이터베이스를 목록에서 고릅니다.')),
+      h('li', null, t('MySQL 은 8.0.19 이상, SQL Server 는 2019 이상이나 Azure SQL Database 를 씁니다. SQL Server 는 사용자와 비밀번호로 하는 로그인만 되고 Azure 계정 로그인은 되지 않습니다.')),
+      h('li', null, t('비밀번호는 이 컴퓨터의 비밀 파일에만 두고 화면에 다시 보이지 않습니다. AI 와의 대화창에는 붙여 넣지 마세요.')),
+    ),
+    h('h3', null, t('업체')),
+    h('ul', null, ...PROVIDERS.map((p) => h('li', null, link(p)))),
+    h('p', null, t('두 곳 모두 무료로 시작할 수 있는 요금제가 있습니다. 하지만 요금과 무료 범위는 업체가 바꿀 수 있으니 가입할 때 홈페이지에서 확인하세요. 이 밖에도 PostgreSQL 을 주는 업체가 있습니다.')),
+    h('h3', null, t('AI 에게 묻기')),
+    h(
+      'p',
+      null,
+      t('자세한 것은 AI 에게 물어보세요. 아래 글을 복사해 AI 에게 보내면 됩니다. 업체 '),
+      h(
+        'select',
+        { 'aria-label': t('업체 고르기'), 'data-provider': '', on: { change: (ev) => { state.provider = ev.target.value; state.copied = false; rerender(); } } },
+        ...PROVIDERS.map((p) => h('option', { value: p.name, ...(p.name === provider ? { selected: true } : {}) }, p.name)),
+      ),
+    ),
+    promptBox,
+    h('div', { class: 'actions' }, button(state.copied ? t('복사했습니다') : t('복사'), copy, 'btn', { 'data-copy-prompt': '' })),
+  );
+}
+
+// ---- 선택창. AI 의 create_document 가 연 시작할 작업을 사람이 고른다(032 35.2절 6번). 종류, 이름, 저장소(둘 이상일 때만)와 확인, 취소만
+// 보인다. 폴더 더하기, PostgreSQL, 저장 장소 알아보기, 전체 가져오기는 전체 설정에 있다. 사람이 + 로 여는 새 작업은 이 창을 쓰지 않는다.
+
+async function openChooser(start) {
+  chooser = {
+    id: start.id,
+    start,
+    storage: (storageList.find((s) => s.isDefault) ?? storageList[0])?.name ?? DEFAULT_STORAGE_NAMES[0],
+    title: start.title ?? '',
+    plugin: start.plugin ?? (startState.plugins.length === 1 ? startState.plugins[0].package : ''),
+    docs: [],
+    docsFor: null,
+    picked: null,
+    busy: false,
+    error: '',
+  };
+  startDialog.hidden = false;
+  await refreshStorages();
+  await loadChooserDocs();
+}
+
+function closeChooser() {
+  chooser = null;
+  startDialog.hidden = true;
+}
+
+async function loadChooserDocs() {
+  if (!chooser) return;
+  const name = chooser.storage;
+  const s = storageList.find((x) => x.name === name);
+  if (!s || !s.open) {
+    chooser.docs = [];
+    chooser.docsFor = name;
+    renderChooser();
+    return;
+  }
+  try {
+    const r = await api(`/api/storages/${encodeURIComponent(name)}/documents`);
+    if (r.ok === false) throw new Error(refusalText(r));
+    if (chooser && chooser.storage === name) {
+      chooser.docs = r.documents;
+      chooser.docsFor = name;
+    }
+  } catch (e) {
+    if (chooser) chooser.error = e.message;
+  }
+  renderChooser();
+}
+
+/** 이름 칸의 이름과 같은 작업(앞뒤 공백은 보지 않는다). */
+const sameTitle = () => (chooser ? chooser.docs.filter((d) => d.title.trim() === chooser.title.trim()) : []);
+
+async function submitChooser() {
+  const c = chooser;
+  if (!c || c.busy) return;
+  const same = sameTitle();
+  if (same.length > 1 && !c.picked) {
+    c.error = t('같은 이름의 작업이 여럿입니다. 이어서 할 작업을 하나 고르세요.');
+    renderChooser();
+    return;
+  }
+  c.busy = true;
+  c.error = '';
+  renderChooser();
+  try {
+    const body = { storage: c.storage, title: c.title, ...(same.length > 1 && c.picked ? { document: c.picked } : {}), ...(c.plugin && !c.start.plugin ? { plugin: c.plugin } : {}) };
+    const r = await api(`/api/starts/${encodeURIComponent(c.id)}/choose`, { method: 'POST', body: JSON.stringify(body) });
+    if (r.ok === false) {
+      if (r.reason === 'duplicate_title') {
+        c.docs = c.docs.length ? c.docs : r.details.documents;
+        // 시작 선택창의 같은 이름은 그 이름의 작업이 여럿이라 하나를 골라야 한다는 뜻이다
+        throw new Error(t('같은 이름의 작업이 여럿입니다. 이어서 할 작업을 하나 고르세요.'));
+      }
+      throw new Error(refusalText(r));
+    }
+    closeChooser();
+    closeHomeDialog(false);
+    await openDocument(r.start.document);
+    refreshDocuments().catch(() => undefined);
+    noteAfterOpen(r.start.status === 'resumed' ? t('이어서 합니다: {documentTitle}', { documentTitle: r.start.documentTitle }) : t('새로 만들었습니다: {documentTitle}', { documentTitle: r.start.documentTitle }));
+  } catch (e) {
+    if (chooser) {
+      chooser.busy = false;
+      chooser.error = e.message;
+      renderChooser();
+    }
+  }
+}
+
+async function cancelChooser() {
+  const c = chooser;
+  if (!c || c.busy) return;
+  try {
+    await api(`/api/starts/${encodeURIComponent(c.id)}/cancel`, { method: 'POST', body: '{}' });
+  } catch {
+    // 이미 닫혔으면 그대로 내린다
+  }
+  closeChooser();
+}
+
+/** 같은 이름의 작업이 둘 이상일 때 이어서 할 작업을 고르는 라디오. 하나 이하면 숨긴다. */
+function fillChooserDuplicates(box, same) {
+  const c = chooser;
+  box.replaceChildren(
+    h('p', null, t('같은 이름의 작업이 여럿 있습니다. 이어서 할 작업을 고릅니다.')),
+    ...same.map((d) =>
+      h(
+        'label',
+        { class: 'st-choice' },
+        h('input', { type: 'radio', name: 'start-dup', value: d.id, ...(c.picked === d.id ? { checked: true } : {}), on: { change: () => (c.picked = d.id) } }),
+        t(' {title} ({id}), 마지막 변경 {changedAt}', { title: d.title, id: d.id, changedAt: whenText(d.changedAt) }),
+      ),
+    ),
+  );
+  box.hidden = same.length < 2;
+}
+
+/** 이름이 바뀌면 이어서 하는지의 알림, 같은 이름의 작업 고르기, 종류 줄만 다시 그린다. 칸을 다시 그리면 치던 글자가 끊긴다. */
+function syncChooserSame() {
+  const same = sameTitle();
+  startBody.querySelector('[data-start-resume]')?.toggleAttribute('hidden', same.length !== 1);
+  const box = startBody.querySelector('[data-duplicates]');
+  if (box) fillChooserDuplicates(box, same);
+  startBody.querySelector('[data-plugin-row]')?.toggleAttribute('hidden', same.length > 0);
+}
+
+function renderChooser() {
+  const c = chooser;
+  if (!c) return;
+  const same = sameTitle();
+  const fromAi = c.start.openedByKind === 'ai';
+  // 종류는 처음 화면과 같은 차례(자주 쓰는 것이 앞)와 아이콘으로 보인다. 처음 화면을 아직 읽지 않았으면 시작할 작업의 목록을 쓴다
+  const kinds = homeData?.plugins?.length ? homeData.plugins : startState.plugins;
+  const kindOfStart = (pkg) => kinds.find((p) => p.package === pkg) ?? startState.plugins.find((p) => p.package === pkg) ?? { package: pkg, title: pkg, icon: null };
+  const fixed = c.start.plugin ?? (startState.plugins.length === 1 ? startState.plugins[0].package : null);
+  const hideKind = same.length > 0 ? { hidden: true } : {};
+  let kindRow = null;
+  if (fixed) {
+    const p = kindOfStart(fixed);
+    kindRow = h('div', { class: 'st-kind', 'data-plugin-row': '', 'data-start-kind': fixed, title: `${p.title} (${fixed})`, ...hideKind }, h('span', { class: 'meta' }, t('종류')), kindIcon(p), h('span', null, p.title));
+  } else if (startState.plugins.length > 1) {
+    kindRow = h(
+      'label',
+      { class: 'st-label', 'data-plugin-row': '', ...hideKind },
+      t('종류 '),
+      h(
+        'select',
+        { 'aria-label': t('종류 고르기'), 'data-start-plugin': '', on: { change: (ev) => (c.plugin = ev.target.value) } },
+        h('option', { value: '' }, t('고르세요')),
+        ...kinds.map((p) => h('option', { value: p.package, ...(c.plugin === p.package ? { selected: true } : {}) }, p.title)),
+      ),
+    );
+  }
+  const titleInput = h('input', {
+    type: 'text',
+    class: 'st-input',
+    value: c.title,
+    maxlength: '200',
+    'aria-label': t('작업 이름'),
+    'data-start-title': '',
+    'data-home-field': 'start-title',
+    on: {
+      input: (ev) => {
+        c.title = ev.target.value;
+        c.picked = null;
+        syncChooserSame();
+      },
+      keydown: (ev) => {
+        if (ev.key === 'Enter') submitChooser();
+      },
+    },
+  });
+  // 저장소는 둘 이상 열려 있을 때만 고른다. 폴더 더하기와 PostgreSQL 은 전체 설정에 있다
+  const stores = storageList.filter((s) => s.open);
+  const storageRow =
+    stores.length > 1
+      ? h(
+          'label',
+          { class: 'st-label' },
+          t('저장소 '),
+          h(
+            'select',
+            {
+              'aria-label': t('저장소 고르기'),
+              'data-start-storage': '',
+              on: {
+                change: (ev) => {
+                  c.storage = ev.target.value;
+                  c.picked = null;
+                  c.docs = [];
+                  loadChooserDocs();
+                },
+              },
+            },
+            ...stores.map((s) => h('option', { value: s.name, ...(c.storage === s.name ? { selected: true } : {}) }, storageLabel(s))),
+          ),
+        )
+      : null;
+  const duplicates = h('div', { class: 'st-box', 'data-duplicates': '' });
+  fillChooserDuplicates(duplicates, same);
+  // replaceChildren 은 null 을 글로 넣으므로 h 로 감싸 빈 칸을 뺀다. 저장소 목록을 다시 읽어 다시 그려도 치던 이름 칸의 초점은 그대로 둔다
+  keepFocus(startBody, () =>
+    startBody.replaceChildren(h('div', null,
+      h('p', null, fromAi ? t('AI 가 새 작업을 만들려고 합니다.') : t('새 작업을 만들려고 합니다.')),
+      kindRow,
+      h('label', { class: 'st-label' }, t('이름 '), titleInput),
+      storageRow,
+      h('p', { class: 'meta', 'data-start-resume': '', ...(same.length === 1 ? {} : { hidden: true }) }, t('같은 이름의 작업이 있어 이어서 합니다.')),
+      duplicates,
+      c.error ? h('p', { class: 'warn-text', role: 'alert' }, c.error) : null,
+      h(
+        'div',
+        { class: 'actions' },
+        button(t('확인'), submitChooser, 'btn primary', { disabled: c.busy, 'data-start-go': '' }),
+        button(t('취소'), cancelChooser, 'btn', { disabled: c.busy, 'data-start-cancel': '' }),
+      ),
+    )),
+  );
+}
+
+// ---- 전체 설정의 저장소 화면(032 2.4절 7번, 9번)
+
+async function openSettings() {
+  settings = { mode: null, folder: newFolderPick(), db: newDatabaseForms(), help: { provider: PROVIDERS[0].name, copied: false }, row: {}, error: '' };
+  settingsDialog.hidden = false;
+  await refreshStorages();
+  renderSettings();
+}
+
+function closeSettings() {
+  settings = null;
+  settingsDialog.hidden = true;
+}
+
+/** 저장소 하나의 일(접속 시험, 접속 주소 바꾸기, 다시 열기, 목록에서 빼기). 결과 글은 그 줄에 보인다. */
+async function storageAction(s, action, extra = {}) {
+  const row = (settings.row[s.name] ??= {});
+  row.busy = true;
+  row.note = '';
+  row.error = '';
+  renderSettings();
+  try {
+    const path = action === 'test' ? '/api/storages/test' : `/api/storages/${encodeURIComponent(s.name)}/${action}`;
+    const r = await api(path, { method: 'POST', body: JSON.stringify(action === 'test' ? { name: s.name } : extra) });
+    if (r.ok === false) {
+      if (r.reason === 'has_documents') {
+        row.confirmRemove = r.details.documents;
+        return;
+      }
+      throw new Error(refusalText(r));
+    }
+    if (action === 'test') row.note = storageTestText(r);
+    if (action === 'dsn') {
+      row.note = t('접속 주소를 바꿨습니다');
+      row.dsn = '';
+      row.changing = false;
+    }
+    if (action === 'reopen') row.note = t('다시 열었습니다');
+    if (action === 'remove') delete settings.row[s.name];
+    await refreshStorages();
+    refreshDocuments().catch(() => undefined);
+  } catch (e) {
+    row.error = e.message;
+  } finally {
+    if (settings) {
+      const r2 = settings.row[s.name];
+      if (r2) r2.busy = false;
+      renderSettings();
+    }
+  }
+}
+
+// ---- 저장소 전체 내보내기와 가져오기(032 2.3절 6번). 사람 키로만 된다. 파일은 보통의 AIC SQLite DB 하나다.
+
+/** content-disposition 의 파일 이름. */
+function downloadName(header) {
+  const m = /filename\*=UTF-8''([^;]+)/i.exec(header ?? '');
+  if (!m) return null;
+  try {
+    return decodeURIComponent(m[1]);
+  } catch {
+    return null;
+  }
+}
+
+/** 사람이 저장할 곳을 고르는 창. 고를 수 없는 브라우저면 null, 사람이 취소하면 'cancel'. accept 는 고르는 창의 파일 종류다. */
+async function pickSaveFile(suggestedName, description = t('AIC 저장소 파일'), accept = { 'application/vnd.sqlite3': ['.sqlite'] }) {
+  if (typeof window.showSaveFilePicker !== 'function') return null;
+  try {
+    return await window.showSaveFilePicker({
+      suggestedName,
+      types: [{ description, accept }],
+    });
+  } catch (e) {
+    if (e?.name === 'AbortError') return 'cancel';
+    // 창을 열 수 없는 곳(다른 창 안에 든 화면 등)이면 브라우저의 내려받기로 저장한다
+    return null;
+  }
+}
+
+/** 저장소 파일에 넣지 않은 큰 파일 원본의 수(x-aic-large-originals). 없으면 빈 글이다. 원본은 저장소 폴더의 large-files 에 그대로 있다. */
+function largeOriginalsNote(res) {
+  const count = Number(res.headers.get('x-aic-large-originals') ?? '0') || 0;
+  if (!count) return '';
+  return t(' 큰 파일의 원본 {count}개({size})는 이 파일에 넣지 않았습니다. 원본은 저장소에 그대로 있고, 작업 하나를 내보낼 때 원본 넣기를 고르면 담깁니다.', {
+    count,
+    size: sizeText(Number(res.headers.get('x-aic-large-originals-bytes') ?? '0') || 0),
+  });
+}
+
+/**
+ * 그 저장소의 작업물을 모두 파일 하나로 받는다. 코어가 파일을 만들고 확인한 뒤 보낸다.
+ * 저장할 곳은 누른 직후에 먼저 묻는다(rawdev 2026-11-18). 브라우저는 누른 직후에만 그 창을 열게 하는데, 파일을 만드는 데
+ * 몇십 초가 걸리기 때문이다. 그 창이 없는 브라우저(Firefox, Safari)는 브라우저의 내려받기 폴더로 저장한다.
+ */
+async function exportAll(s, row, rerender) {
+  const day = new Date().toISOString().slice(0, 10).replaceAll('-', '');
+  const target = await pickSaveFile(`aic-${s.name}-${day}.sqlite`);
+  if (target === 'cancel') return;
+  row.busy = true;
+  row.exporting = true;
+  row.error = '';
+  row.note = t('내보낼 파일을 만드는 중입니다. 작업물이 많으면 1분쯤 걸립니다.');
+  rerender();
+  try {
+    const res = await fetch(`/api/storages/${encodeURIComponent(s.name)}/export`, { headers: { authorization: `Bearer ${key}` } });
+    // 거절은 JSON 으로 온다
+    if (!res.ok || !(res.headers.get('content-type') ?? '').includes('sqlite')) {
+      const out = await res.json().catch(() => null);
+      throw new Error(coreFailText(out, res));
+    }
+    const name = downloadName(res.headers.get('content-disposition')) ?? `aic-${s.name}.sqlite`;
+    const works = res.headers.get('x-aic-works') ?? '?';
+    const blob = await res.blob();
+    let where;
+    if (target) {
+      const w = await target.createWritable();
+      await w.write(blob);
+      await w.close();
+      where = t('고른 곳에 {name} 로 저장했습니다', { name: target.name });
+    } else {
+      saveBlob(blob, name);
+      where = t('브라우저의 내려받기 폴더에 {name} 로 저장했습니다', { name });
+    }
+    row.note = t('내보냈습니다. {where}. 작업물 {works}개가 들어 있습니다. 다른 저장소나 다른 컴퓨터에서 [전체 가져오기] 로 넣을 수 있습니다.', { where, works }) + largeOriginalsNote(res);
+  } catch (e) {
+    row.note = '';
+    row.error = t('내보내지 못했습니다: {message}', { message: e.message });
+  } finally {
+    row.busy = false;
+    row.exporting = false;
+    rerender();
+  }
+}
+
+function newImportState(storage = null) {
+  return { storage, file: null, plan: null, result: null, busy: '', error: '' };
+}
+
+/** 고른 파일을 코어에 올린다. check 면 아무것도 넣지 않고 무엇을 할지만 받는다. */
+async function uploadImport(storageName, file, check) {
+  const res = await fetch(`/api/storages/${encodeURIComponent(storageName)}/import${check ? '?check=1' : ''}`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${key}`, 'content-type': 'application/octet-stream' },
+    body: file,
+  });
+  const out = await res.json().catch(() => null);
+  if (!res.ok || !out || out.ok === false) throw new Error(coreFailText(out, res));
+  return out.result;
+}
+
+async function runImport(state, check, rerender, done) {
+  state.busy = check ? t('파일을 살펴보는 중입니다.') : t('가져오는 중입니다. 작업물이 많으면 시간이 걸립니다.');
+  state.error = '';
+  rerender();
+  try {
+    const r = await uploadImport(state.storage, state.file, check);
+    if (check) state.plan = r;
+    else {
+      state.plan = null;
+      state.result = r;
+      await done?.(r);
+    }
+  } catch (e) {
+    state.error = check ? t('이 파일은 가져올 수 없습니다: {message}', { message: e.message }) : t('가져오지 못했습니다. 이 저장소는 그대로입니다: {message}', { message: e.message });
+  } finally {
+    state.busy = '';
+    rerender();
+  }
+}
+
+/** 가져올 작업물 한 줄. 이름을 바꾸거나 새 id 를 받는 까닭을 함께 적는다. */
+function importWorkItem(w, past) {
+  const notes = [];
+  if (w.renamed) notes.push(past ? t('같은 이름의 작업물이 있어 "{originalTitle}" 에서 이름을 바꿨습니다', { originalTitle: w.originalTitle }) : t('같은 이름의 작업물이 있어 "{title}" 로 바꿔 넣습니다', { title: w.title }));
+  if (w.newId) notes.push(past ? t('id {from} 이 이미 있어 새 id 를 받았습니다', { from: w.from }) : t('id {from} 이 이미 있어 {id} 로 넣습니다', { from: w.from, id: w.id }));
+  return h('li', { 'data-import-work': w.id }, past ? `${w.title} (${w.id})` : w.originalTitle, notes.length ? h('span', { class: 'meta' }, `. ${notes.join('. ')}`) : null);
+}
+
+/**
+ * 가져오기 칸. 파일을 고르면 코어가 먼저 살펴보고 무엇을 할지 보인다. 사람이 [가져오기] 를 눌러야 넣는다. 전체 설정의 저장소 줄(전체
+ * 가져오기)과 처음 화면의 작업 목록 위의 가져오기 버튼이 함께 쓴다. 작업 하나짜리 파일과 전체 파일을 모두 받는다(032 35.3절). done 은
+ * 가져온 뒤에 부른다.
+ */
+function importBoxView(state, storageName, rerender, done) {
+  if (state.storage !== storageName) Object.assign(state, newImportState(storageName));
+  const parts = [
+    h('p', null, t('작업 내보내기로 받은 파일(.zip)이나 [전체 내보내기] 로 받은 파일(.sqlite)의 작업물을 모두 이 저장소({storage})에 더합니다. 이 저장소에 있던 작업물은 그대로 둡니다.', { storage: storageLabelOf(storageName) })),
+    h('p', { class: 'meta' }, t('이름이 같은 작업물이 있으면 가져온 작업물 이름 뒤에 (imported) 를 붙이고, 작업물 id 가 겹치면 새 id 를 줍니다. 접속 키는 가져오지 않습니다. 넣기 전에 무엇을 할지 먼저 보여 드립니다.')),
+    h(
+      'label',
+      { class: 'st-label' },
+      t('파일 '),
+      h('input', {
+        type: 'file',
+        accept: '.zip,.sqlite,.db',
+        'data-import-file': '',
+        disabled: Boolean(state.busy),
+        on: {
+          change: (ev) => {
+            state.file = ev.target.files?.[0] ?? null;
+            state.plan = null;
+            state.result = null;
+            state.error = '';
+            if (state.file) runImport(state, true, rerender);
+            else rerender();
+          },
+        },
+      }),
+    ),
+  ];
+  if (state.file) parts.push(h('div', { class: 'meta' }, t('고른 파일: {name} ({v2}KB)', { name: state.file.name, v2: Math.max(1, Math.round(state.file.size / 1024)).toLocaleString(dateLocale()) })));
+  if (state.busy) parts.push(h('div', { class: 'meta', role: 'status' }, state.busy));
+  if (state.error) parts.push(h('div', { class: 'warn-text', role: 'alert' }, state.error));
+  const p = state.plan;
+  if (p && !state.busy) {
+    const added = p.participants.added.map((x) => x.name || x.id);
+    const listed = p.plugins.filter((x) => x.action !== 'kept').map((x) => `${x.plugin} ${x.version}`);
+    parts.push(
+      h(
+        'div',
+        { class: 'st-warn', 'data-import-plan': '' },
+        h('p', null, t('이 파일에는 작업물이 {length}개 있습니다. 모두 이 저장소에 더합니다.', { length: p.works.length })),
+        // 파일의 스키마 버전이 낮으면 코어가 사본을 지금 버전으로 올려서 가져온다(032 35.3절 6번). 받은 파일은 그대로다
+        p.upgradedFrom ? h('p', { 'data-import-upgraded': '' }, t('옛 버전의 aic 로 내보낸 파일이라 지금 버전으로 올려서 가져옵니다.')) : null,
+        h('div', { class: 'st-help' }, h('ul', null, ...p.works.map((w) => importWorkItem(w, false)))),
+        added.length ? h('p', null, t('이 저장소에 없는 참여자 {v1} 을 더합니다.', { v1: added.join(', ') })) : null,
+        listed.length ? h('p', null, t('이 저장소의 플러그인 목록에 {v1} 을 적습니다. 이 컴퓨터에 없는 플러그인은 코어가 받습니다.', { v1: listed.join(', ') })) : null,
+        h(
+          'div',
+          { class: 'actions' },
+          button(t('가져오기'), () => runImport(state, false, rerender, done), 'btn primary', { 'data-import-go': '' }),
+          button(
+            t('그만두기'),
+            () => {
+              Object.assign(state, newImportState(storageName));
+              rerender();
+            },
+            'btn',
+          ),
+        ),
+      ),
+    );
+  }
+  const r = state.result;
+  if (r && !state.busy) {
+    parts.push(
+      h(
+        'div',
+        { class: 'st-box', 'data-import-result': '', role: 'status' },
+        h('p', null, t('가져왔습니다. 작업물 {length}개를 이 저장소에 더했습니다.', { length: r.works.length })),
+        r.upgradedFrom ? h('p', { 'data-import-upgraded': '' }, t('옛 버전의 aic 로 내보낸 파일이라 지금 버전으로 올려서 가져왔습니다.')) : null,
+        h('div', { class: 'st-help' }, h('ul', null, ...r.works.map((w) => importWorkItem(w, true)))),
+      ),
+    );
+  }
+  return h('div', { class: 'st-box', 'data-import-box': storageName }, ...parts);
+}
+
+function storageRowView(s) {
+  const row = settings.row[s.name] ?? {};
+  const rerender = () => renderSettings();
+  // 줄 하나에 종류 아이콘, 이름, 작업물 수, 아이콘 버튼을 둔다. 버튼이 하는 일은 마우스를 올리면 보이는 글(title)에 적는다(rawdev 2026-11-27)
+  const buttons = [];
+  if (s.open) {
+    buttons.push(iconButton('export', row.exporting ? t('내보내는 중') : t('전체 내보내기: 이 저장소의 작업물을 모두 파일 하나(.sqlite)로 저장합니다'), () => exportAll(s, (settings.row[s.name] ??= row), rerender), { disabled: row.busy, 'aria-busy': String(Boolean(row.exporting)), 'data-export-storage': s.name }));
+    buttons.push(
+      iconButton(
+        'import',
+        t('전체 가져오기: 내보낸 파일의 작업물을 이 저장소에 더합니다'),
+        () => {
+          row.importing = row.importing ? null : newImportState(s.name);
+          settings.row[s.name] = row;
+          rerender();
+        },
+        { disabled: row.busy, 'aria-expanded': String(Boolean(row.importing)), 'data-import-storage': s.name },
+      ),
+    );
+  }
+  if (s.kind === 'postgres' && !s.isDefault) {
+    buttons.push(iconButton('pulse', t('접속 시험'), () => storageAction(s, 'test'), { disabled: row.busy }));
+    buttons.push(iconButton('edit', t('접속 주소 바꾸기'), () => { row.changing = !row.changing; settings.row[s.name] = row; rerender(); }, { disabled: row.busy, 'aria-expanded': String(Boolean(row.changing)) }));
+  }
+  // MySQL 과 SQL Server 는 [접속 주소 바꾸기] 자리에 [로그인 바꾸기] 가 있다(032 45.2절 6번)
+  if ((s.kind === 'mysql' || s.kind === 'mssql') && !s.isDefault) {
+    buttons.push(iconButton('pulse', t('접속 시험'), () => storageAction(s, 'test'), { disabled: row.busy, 'data-test-storage': s.name }));
+    buttons.push(
+      iconButton('edit', t('로그인 바꾸기'), () => { row.login = row.login ? null : newLoginForm(s.kind, s.login); settings.row[s.name] = row; rerender(); }, {
+        disabled: row.busy,
+        'aria-expanded': String(Boolean(row.login)),
+        'data-change-login': s.name,
+      }),
+    );
+  }
+  if (!s.open && !s.isDefault) buttons.push(iconButton('reload', t('다시 열기'), () => storageAction(s, 'reopen'), { disabled: row.busy }));
+  if (!s.isDefault) buttons.push(iconButton('trash', t('목록에서 빼기: 작업물은 지우지 않고 이 목록에서만 뺍니다'), () => storageAction(s, 'remove'), { class: 'icon-btn danger', disabled: row.busy, 'data-remove-storage': s.name }));
+  const kindText = KIND_TEXT()[s.kind] ?? s.kind;
+  const lines = [
+    h(
+      'div',
+      { class: 'st-head' },
+      h('span', { class: 'st-kind-ic', title: kindText, role: 'img', 'aria-label': kindText }, lineIcon(s.kind === 'sqlite' ? 'folder' : 'database')),
+      h('strong', null, storageLabel(s)),
+      s.open ? h('span', { class: 'meta' }, t('작업물 {v1}개', { v1: s.documents ?? '?' })) : h('span', { class: 'warn-text' }, t('열지 못함: {v1}', { v1: storageErrorText(s) })),
+      h('span', { class: 'st-tools' }, ...buttons),
+    ),
+    s.folder ? h('div', { class: 'meta st-path' }, s.folder) : null,
+    // MySQL 과 SQL Server 는 서버, DB 이름, 사용자를 보인다. 비밀번호는 보이지 않는다(032 45.2절 5번)
+    s.login ? h('div', { class: 'meta st-path', 'data-storage-login': s.name }, t('{server} 의 데이터베이스 {database}, 사용자 {user}', { server: `${s.login.host}:${s.login.port}`, database: s.login.database, user: s.login.user })) : null,
+    ...storageNoteTexts(s).map((n) => h('div', { class: 'warn-text' }, n)),
+    row.note ? h('div', { role: 'status' }, row.note) : null,
+    row.error ? h('div', { class: 'warn-text' }, row.error) : null,
+  ];
+  if (row.importing && s.open) {
+    lines.push(
+      importBoxView(row.importing, s.name, rerender, async () => {
+        await refreshStorages();
+        refreshDocuments().catch(() => undefined);
+      }),
+    );
+  }
+  if (row.login) {
+    lines.push(
+      loginFormView(row.login, rerender, {
+        storage: s.name,
+        onDone: () => {
+          row.login = null;
+          row.note = t('로그인을 바꿨습니다');
+        },
+      }),
+    );
+  }
+  if (row.changing) {
+    lines.push(
+      h(
+        'div',
+        { class: 'st-box' },
+        h('label', { class: 'st-label' }, t('새 접속 주소 '), h('input', { type: 'password', class: 'st-input', value: row.dsn ?? '', autocomplete: 'off', on: { input: (ev) => (row.dsn = ev.target.value) } })),
+        h('div', { class: 'actions' }, button(t('바꾸기'), () => storageAction(s, 'dsn', { dsn: row.dsn ?? '' }), 'btn primary', { disabled: row.busy })),
+      ),
+    );
+  }
+  if (row.confirmRemove) {
+    lines.push(
+      h(
+        'div',
+        { class: 'st-warn', 'data-confirm-remove': '' },
+        h('p', null, t('이 저장소에는 작업물이 {confirmRemove}개 있습니다. 목록에서 빼도 작업물은 지워지지 않고 목록에서만 사라집니다. 같은 폴더나 같은 데이터베이스를 다시 더하면 다시 나옵니다.', { confirmRemove: row.confirmRemove })),
+        h(
+          'div',
+          { class: 'actions' },
+          button(t('목록에서 빼기'), () => { row.confirmRemove = null; storageAction(s, 'remove', { confirm: true }); }, 'btn danger'),
+          button(t('그만두기'), () => { row.confirmRemove = null; rerender(); }, 'btn'),
+        ),
+      ),
+    );
+  }
+  return h('div', { class: 'pl-row', 'data-storage-row': s.name }, ...lines);
+}
+
+/** 전체 설정의 언어 줄. 언어마다 그 언어로 쓴 이름의 버튼이고 지금 것이 눌려 있다. 다른 것을 누르면 저장하고 화면을 다시 연다. */
+function languageView() {
+  return h(
+    'div',
+    { 'data-language-setting': '' },
+    h('h2', { id: 'languageTitle' }, t('언어')),
+    h(
+      'div',
+      { class: 'st-row', role: 'group', 'aria-labelledby': 'languageTitle' },
+      ...Object.entries(LANGUAGE_NAMES).map(([code, name]) =>
+        button(name, () => chooseLanguage(code), code === lang ? 'btn primary' : 'btn', { lang: code, 'aria-pressed': String(code === lang), 'data-language': code }),
+      ),
+    ),
+  );
+}
+
+function renderSettings() {
+  if (!settings) return;
+  const rerender = () => renderSettings();
+  const toggle = (mode) => {
+    const leaving = settings.mode === 'database';
+    settings.mode = settings.mode === mode ? null : mode;
+    // 데이터베이스 칸을 닫으면 넣은 비밀번호를 버린다
+    if (leaving && settings.mode !== 'database') settings.db = newDatabaseForms();
+    renderSettings();
+    if (settings.mode === 'folder' && !settings.folder.listing) loadFolder(settings.folder, null, rerender);
+  };
+  let modeView = null;
+  if (settings.mode === 'folder') {
+    modeView = folderPickerView(settings.folder, rerender, async (folder, confirmSync) => {
+      const name = await addFolderStorage(settings.folder, folder, confirmSync, rerender);
+      if (name && settings) {
+        settings.mode = null;
+        settings.folder = newFolderPick();
+        renderSettings();
+      }
+    }, () => {
+      // 기본 저장소 줄의 [전체 가져오기] 칸을 연다
+      const d = storageList.find((s) => s.isDefault) ?? storageList[0];
+      if (!d) return;
+      const row = (settings.row[d.name] ??= {});
+      row.importing = newImportState(d.name);
+      settings.mode = null;
+      renderSettings();
+      document.querySelector(`[data-import-box="${CSS.escape(d.name)}"]`)?.scrollIntoView({ block: 'center' });
+    });
+  } else if (settings.mode === 'database') {
+    modeView = databaseAddView(settings.db, rerender, () => {
+      if (!settings) return;
+      settings.mode = null;
+      settings.db = newDatabaseForms();
+    });
+  }
+  else if (settings.mode === 'help') modeView = storageHelpView(settings.help, rerender);
+  settingsBody.replaceChildren(h('div', null,
+    languageView(),
+    // 설명 글은 ? 버튼의 저장 장소 알아보기 칸으로 옮기고, 저장소 줄의 버튼은 아이콘으로 했다(rawdev 2026-11-27 "이 화면 너무 글자가 많아")
+    h(
+      'div',
+      { class: 'st-title' },
+      h('h2', null, t('저장소')),
+      iconButton('help', t('저장 장소 알아보기'), () => toggle('help'), { 'aria-expanded': String(settings.mode === 'help'), 'data-storage-help-open': '' }),
+    ),
+    settings.mode === 'help' ? modeView : null,
+    ...storageList.map(storageRowView),
+    storageCanAdd
+      ? h(
+          'div',
+          { class: 'st-row' },
+          button([lineIcon('plus'), t('폴더')], () => toggle('folder'), 'btn st-add', { title: t('폴더 더하기'), 'aria-label': t('폴더 더하기'), 'aria-expanded': String(settings.mode === 'folder'), 'data-add-folder': '' }),
+          button([lineIcon('plus'), t('데이터베이스')], () => toggle('database'), 'btn st-add', {
+            title: t('데이터베이스 더하기: PostgreSQL, MySQL, SQL Server'),
+            'aria-label': t('데이터베이스 더하기: PostgreSQL, MySQL, SQL Server'),
+            'aria-expanded': String(settings.mode === 'database'),
+            'data-add-database': '',
+          }),
+        )
+      : null,
+    storageCanAdd ? null : h('p', { class: 'meta' }, t('이 코어는 저장소를 더하지 않습니다.')),
+    settings.mode === 'help' ? null : modeView,
+  ));
+}
+
+// ---- 처음 화면(032 35.2절, 35.3절). 위에서 아래로 새 작업(종류 아이콘, 종류를 누르면 이름 칸)과 작업 열기(찾기 칸, 가져오기 버튼, 작업
+// 목록)다. 작업을 열지 않았을 때는 주 화면(#home)에, 연 뒤에는 위쪽 줄의 작업 이름이나 + 버튼으로 여는 창(#homeDialog)에 같은 함수로
+// 그린다. 읽는 곳은 /api/home 이다. 그 주소가 없는 옛 코어(404)에서는 /api/documents 와 /api/starts/current 로 같은 것을 만들고, 종류
+// 아이콘과 고친 때는 비워 두며 작업 내보내기 버튼은 숨긴다.
+
+const KIND_SHOWN = 8; // 앞에 보이는 종류 수. 나머지는 "그 외 플러그인" 에 접어 둔다(032 35.2절 3번). 작업이 이보다 많으면 찾기 칸을 보인다
+// 대표 아이콘은 플러그인 ui 폴더의 SVG 다(036 16절). 코어가 준 경로가 이 모양일 때만 쓴다
+const ICON_PATH = /^ui\/[\w.-]+\.svg$/;
+const SVG_NS = 'http://www.w3.org/2000/svg';
+// 위쪽 줄의 아이콘과 같은 16x16 선 아이콘의 모양
+const ICONS = {
+  import: ['M8 2.5v7.5', 'M5 7l3 3 3-3', 'M2.5 10.5v3h11v-3'],
+  export: ['M8 10V2.5', 'M5 5.5l3-3 3 3', 'M2.5 10.5v3h11v-3'],
+  check: ['M3 8.5l3 3 7-7'],
+  close: ['M4 4l8 8', 'M12 4l-8 8'],
+  more: ['M3.5 8h.01', 'M8 8h.01', 'M12.5 8h.01'],
+  // 전체 설정의 저장소 줄(rawdev 2026-11-27 "이 화면 너무 글자가 많아. icon 쓰면서 조금 더 단순하게 해줘")
+  folder: ['M2 4h4l1.5 1.5H14v7H2z'],
+  database: ['M3 4c0-1.1 2.2-2 5-2s5 .9 5 2-2.2 2-5 2-5-.9-5-2z', 'M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4', 'M3 8c0 1.1 2.2 2 5 2s5-.9 5-2'],
+  pulse: ['M1.5 8h3l2-4 3 8 2-4h3'],
+  edit: ['M10.5 2.5l3 3-8 8h-3v-3z'],
+  reload: ['M13 8a5 5 0 1 1-1.5-3.5', 'M13 2.5v3h-3'],
+  trash: ['M2.5 4.5h11', 'M6.5 4.5V3h3v1.5', 'M4 4.5l.8 9h6.4l.8-9'],
+  // 보관 작업으로 옮기기(032 43.4절). 상자
+  archive: ['M2 3h12v3H2z', 'M3 6v7.5h10V6', 'M6.5 9h3'],
+  help: ['M8 14.5a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13z', 'M6.3 6.2a1.8 1.8 0 1 1 2.5 1.7c-.5.2-.8.6-.8 1.1v.4', 'M8 11.5h.01'],
+  plus: ['M8 3v10', 'M3 8h10'],
+  eye: ['M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z', 'M8 9.8a1.8 1.8 0 1 0 0-3.6 1.8 1.8 0 0 0 0 3.6z'],
+  eyeOff: ['M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z', 'M2.5 13.5l11-11'],
+};
+let homeData = null; // /api/home 의 응답. 옛 코어면 화면이 만든 것이고 legacy 가 true 다
+let homeDataKey = null;
+let homeSeq = 0;
+let homeOpener = null; // 창을 연 버튼. 닫으면 그 버튼으로 초점을 돌린다
+// 처음 화면의 상태. 주 화면과 창 가운데 보이는 곳에 그리므로 하나만 둔다
+const homeState = { kind: null, title: '', storage: null, more: false, query: '', busy: false, error: '', exporting: null, importing: null, copying: null };
+let statusNoteOnce = null; // 작업을 연 뒤 한 번만 보이는 상태 줄 알림. 다음 revision 알림에서 지운다(listen)
+
+/**
+ * 작업을 연 뒤 상태 줄에 알린다("새로 만들었습니다", "가져왔습니다"). 화면이 개념을 읽으면 상태 줄을 "기준 h3" 으로 바꾸므로, 옮긴 뒤의
+ * 알림(statusNote)처럼 그 앞에 붙여 두고 다음 변경이 오면 지운다.
+ */
+function noteAfterOpen(text) {
+  statusNote = text;
+  statusNoteOnce = text;
+  setStatus(text);
+}
+
+function lineIcon(name) {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('aria-hidden', 'true');
+  for (const d of ICONS[name]) {
+    const p = document.createElementNS(SVG_NS, 'path');
+    p.setAttribute('d', d);
+    svg.append(p);
+  }
+  return svg;
+}
+
+/** 아이콘 버튼. title 은 길게, aria-label 은 extra 로 짧게 둘 수 있다. */
+const iconButton = (icon, title, onClick, extra = {}) => h('button', { type: 'button', class: 'icon-btn', title, 'aria-label': title, on: { click: onClick }, ...extra }, lineIcon(icon));
+
+/** 종류의 대표 아이콘. 플러그인이 준 SVG 를 img 로만 보이고(글로 넣지 않는다), 없거나 읽지 못하면 이름의 첫 글자를 둥근 칸에 보인다. */
+function kindIcon(p) {
+  if (!p) return h('span', { class: 'kind-icon blank', 'aria-hidden': 'true' });
+  const letter = () => h('span', { class: 'kind-icon letter', 'aria-hidden': 'true' }, ([...String(p.title ?? '').trim()][0] ?? '?').toUpperCase());
+  if (typeof p.icon !== 'string' || !ICON_PATH.test(p.icon)) return letter();
+  return h('img', { class: 'kind-icon', src: `/plugin/${encodeURIComponent(p.package)}/${p.icon}`, alt: '', on: { error: (ev) => ev.currentTarget.replaceWith(letter()) } });
+}
+
+const homeStorages = () => homeData?.storages ?? storageList.map((s) => ({ name: s.name, kind: s.kind, isDefault: s.isDefault, open: s.open, folder: s.folder ?? null }));
+const defaultStorageName = () => {
+  const all = homeStorages();
+  return (all.find((s) => s.isDefault) ?? all[0])?.name ?? DEFAULT_STORAGE_NAMES[0];
+};
+const openStorageList = () => homeStorages().filter((s) => s.open);
+const homeKind = (pkg) => homeData?.plugins.find((p) => p.package === pkg) ?? null;
+const workAt = (w) => w.changedAt ?? w.createdAt ?? '';
+const workMatches = (w, q) => !q || w.title.toLowerCase().includes(q);
+const homeRoot = () => (!homeDialog.hidden ? homeBody : !homeEl.hidden ? homeEl : null);
+
+/** 고른 저장소에서 이름 칸의 이름과 같은 작업(앞뒤 공백은 보지 않는다). */
+function sameTitleDocs() {
+  const title = homeState.title.trim();
+  if (!title) return [];
+  const storage = homeState.storage ?? defaultStorageName();
+  return (homeData?.documents ?? []).filter((d) => (d.storage ?? defaultStorageName()) === storage && d.title.trim() === title);
+}
+
+/** 처음 화면이 읽는 것. 바뀌었으면 보이는 곳에 다시 그린다. */
+async function loadHome() {
+  const mine = ++homeSeq;
+  const res = await fetch('/api/home', { headers: { authorization: `Bearer ${key}` } });
+  if (res.status === 401) throw new Error(t('접속 키가 맞지 않습니다. 코어를 켤 때 나온 주소로 다시 여세요.'));
+  let data;
+  if (res.status === 404) data = await legacyHome();
+  else {
+    if (!res.ok) throw new Error(t('코어가 {status} 로 답했습니다', { status: res.status }));
+    data = await res.json();
+    if (data.ok === false) throw new Error(refusalText(data));
+  }
+  if (mine === homeSeq) {
+    const k = JSON.stringify(data);
+    if (k !== homeDataKey) {
+      homeDataKey = k;
+      homeData = data;
+      renderHome();
+      // 왼쪽 화면 목록의 플러그인 이름과 아이콘도 이 목록에서 온다
+      renderInstances();
+    }
+  }
+  return data;
+}
+
+/** /api/home 이 없는 옛 코어. 작업 목록과 올린 플러그인으로 같은 모양을 만든다. 작업의 종류와 고친 때, 아이콘은 모르고 작업 내보내기는 없다. */
+async function legacyHome() {
+  const docs = await api('/api/documents');
+  const cur = await api('/api/starts/current').catch(() => null);
+  const plugins = (cur?.plugins ?? [])
+    .map((p) => ({ package: p.package, title: p.title, version: p.version, icon: null, used: 0, lastUsedAt: null }))
+    .sort((a, b) => a.title.localeCompare(b.title, 'ko'));
+  const storages = storageList.length ? storageList.map((s) => ({ name: s.name, kind: s.kind, isDefault: s.isDefault, open: s.open })) : [{ name: DEFAULT_STORAGE_NAMES[0], kind: 'sqlite', isDefault: true, open: true }];
+  const main = (storages.find((s) => s.isDefault) ?? storages[0]).name;
+  return {
+    ok: true,
+    legacy: true,
+    documents: docs.map((d) => ({ id: d.id, title: d.title, storage: d.storage ?? main, createdAt: d.createdAt, changedAt: null, plugin: null })),
+    plugins,
+    storages,
+    ai: null,
+    features: { workExport: false, stop: false, openFolder: false },
+  };
+}
+
+/** 다시 그려도 치던 칸과 누르던 버튼의 초점, 고른 글자 범위를 잃지 않게 한다. 칸은 data-home-field 로 다시 찾는다. */
+function keepFocus(container, draw) {
+  const a = document.activeElement;
+  const field = a && container.contains(a) ? a.getAttribute('data-home-field') : null;
+  const range = field && typeof a.selectionStart === 'number' ? [a.selectionStart, a.selectionEnd] : null;
+  draw();
+  if (!field) return;
+  const b = container.querySelector(`[data-home-field="${CSS.escape(field)}"]`);
+  if (!b) return;
+  b.focus();
+  if (range) {
+    try {
+      b.setSelectionRange(range[0], range[1]);
+    } catch {
+      // 글자 범위를 고를 수 없는 칸이다
+    }
+  }
+}
+
+function renderHome() {
+  if (!homeEl.hidden) keepFocus(homeEl, () => homeEl.replaceChildren(homeView()));
+  if (!homeDialog.hidden) keepFocus(homeBody, () => homeBody.replaceChildren(homeView()));
+}
+
+/** 작업을 열지 않았을 때 주 화면에 처음 화면을 보인다. */
+function showHome() {
+  message.hidden = true;
+  frame.hidden = true;
+  linkView.hidden = true;
+  blockedViewEl.hidden = true;
+  side.hidden = true;
+  syncSideButtons();
+  if (homeEl.hidden) {
+    homeEl.hidden = false;
+    renderHome();
+  }
+  renderWatchState();
+}
+
+function homeView() {
+  if (!homeData) return h('p', { class: 'empty' }, t('불러오는 중'));
+  return h('div', { class: 'home' }, newWorkView(), workListView(), storagePlaceView(), homeLanguageLink());
+}
+
+/** 처음 화면 아래 구석의 다른 언어 이름. 지금 언어를 읽지 못하는 사람도 찾게 그 언어로 쓴 이름이다. 누르면 그 언어로 바꾼다. */
+function homeLanguageLink() {
+  const other = lang === 'ko' ? 'en' : 'ko';
+  return h('button', { type: 'button', class: 'home-lang', lang: other, 'data-home-language': other, on: { click: () => chooseLanguage(other) } }, LANGUAGE_NAMES[other]);
+}
+
+/** 저장소 파일의 경로. SQLite 저장소는 고른 폴더의 aic.sqlite 하나다. */
+function storageFilePath(folder) {
+  const sep = folder.includes('\\') ? '\\' : '/';
+  return `${folder}${folder.endsWith(sep) ? '' : sep}aic.sqlite`;
+}
+
+/**
+ * 작업물이 어디에 저장되는지(032 35.5절, rawdev 2026-11-25). 자동 백업이 없으므로 사람이 저장 위치를 알고 사본을 직접 저장하게 한다.
+ * 열린 저장소마다 한 줄이고, 이 컴퓨터의 파일이면 전체 경로를 보인다.
+ */
+function storagePlaceView() {
+  const open = (homeData?.storages ?? []).filter((s) => s.open);
+  if (open.length === 0) return null;
+  const local = open.some((s) => s.kind === 'sqlite');
+  return h(
+    'section',
+    { class: 'home-place', 'aria-label': t('저장 위치') },
+    h('h2', null, t('저장 위치')),
+    ...open.map((s) => {
+      const where =
+        s.kind === 'sqlite'
+          ? s.folder
+            ? t('이 컴퓨터의 {folder}', { folder: storageFilePath(s.folder) })
+            : t('이 컴퓨터의 파일')
+          : s.kind === 'mysql'
+            ? t('MySQL 데이터베이스')
+            : s.kind === 'mssql'
+              ? t('SQL Server 데이터베이스')
+              : t('인터넷 데이터베이스');
+      return h(
+        'div',
+        { class: 'home-place-row', 'data-home-place': s.name },
+        h('span', { class: 'home-place-text', title: t('저장소 {name}', { name: storageLabel(s) }) }, open.length > 1 ? `${storageLabel(s)}: ${where}` : where),
+        s.kind === 'sqlite' && s.folder && homeData.features?.openFolder ? button(t('폴더 열기'), () => openStorageFolder(s.name), 'btn', { title: t('이 폴더를 파일 관리자로 엽니다') }) : null,
+        button(homeState.copying === s.name ? t('저장하는 중') : t('사본 저장'), () => saveStorageCopy(s), 'btn', {
+          disabled: homeState.copying !== null,
+          title: t('이 저장소의 작업물을 모두 파일 하나로 저장합니다(전체 내보내기와 같습니다)'),
+        }),
+      );
+    }),
+    h(
+      'p',
+      { class: 'home-place-note' },
+      local
+        ? t('작업물은 이 파일에만 저장되고 자동 백업은 없습니다. 다른 곳에 두거나 다른 컴퓨터로 옮기려면 사본을 저장합니다.')
+        : open.every((s) => s.kind === 'postgres')
+          ? t('작업물은 인터넷 데이터베이스에 저장됩니다.')
+          : t('작업물은 데이터베이스 서버에 저장됩니다.'),
+    ),
+  );
+}
+
+/** 저장소 하나를 파일 하나로 저장한다. 전체 설정의 [전체 내보내기] 와 같은 주소를 쓰고 결과는 상태 줄에 보인다. */
+async function saveStorageCopy(s) {
+  if (homeState.copying) return;
+  const day = new Date().toISOString().slice(0, 10).replaceAll('-', '');
+  const target = await pickSaveFile(`aic-${s.name}-${day}.sqlite`);
+  if (target === 'cancel') return;
+  homeState.copying = s.name;
+  renderHome();
+  setStatus(t('사본을 만드는 중입니다. 작업물이 많으면 1분쯤 걸립니다.'));
+  try {
+    const res = await fetch(`/api/storages/${encodeURIComponent(s.name)}/export`, { headers: { authorization: `Bearer ${key}` } });
+    // 거절은 JSON 으로 온다
+    if (!res.ok || !(res.headers.get('content-type') ?? '').includes('sqlite')) {
+      const out = await res.json().catch(() => null);
+      throw new Error(coreFailText(out, res));
+    }
+    const name = downloadName(res.headers.get('content-disposition')) ?? `aic-${s.name}.sqlite`;
+    const works = res.headers.get('x-aic-works') ?? '?';
+    const blob = await res.blob();
+    let where;
+    if (target) {
+      const w = await target.createWritable();
+      await w.write(blob);
+      await w.close();
+      where = t('고른 곳에 {name} 로 저장했습니다', { name: target.name });
+    } else {
+      saveBlob(blob, name);
+      where = t('브라우저의 내려받기 폴더에 {name} 로 저장했습니다', { name });
+    }
+    setStatus(t('사본을 저장했습니다. {where}. 작업물 {works}개가 들어 있습니다.', { where, works }) + largeOriginalsNote(res));
+  } catch (e) {
+    setStatus(t('사본을 저장하지 못했습니다: {message}', { message: e.message }), true);
+  } finally {
+    homeState.copying = null;
+    renderHome();
+  }
+}
+
+/** 저장소의 폴더를 이 컴퓨터의 파일 관리자로 연다. */
+async function openStorageFolder(name) {
+  let r;
+  try {
+    r = await api(`/api/storages/${encodeURIComponent(name)}/open-folder`, { method: 'POST', body: '{}' });
+  } catch (e) {
+    r = { ok: false, summary: e.message };
+  }
+  setStatus(r?.ok ? t('폴더를 열었습니다: {folder}', { folder: r.folder }) : t('폴더를 열지 못했습니다{v1}', { v1: r?.summary ? `: ${r.summary}` : '' }), !r?.ok);
+}
+
+function newWorkView() {
+  const s = homeState;
+  const kinds = homeData.plugins;
+  const folded = kinds.length > KIND_SHOWN;
+  const shown = folded && !s.more ? kinds.slice(0, KIND_SHOWN) : kinds;
+  const tile = (p) =>
+    h(
+      'button',
+      { type: 'button', class: 'kind-tile', 'data-kind': p.package, 'data-home-field': `kind:${p.package}`, 'aria-pressed': String(s.kind === p.package), title: `${p.title} (${p.package}${p.version ? ` ${p.version}` : ''})`, on: { click: () => pickKind(p) } },
+      kindIcon(p),
+      h('span', { class: 'kind-name' }, p.title),
+    );
+  const more = folded
+    ? h(
+        'button',
+        {
+          type: 'button',
+          class: 'kind-tile',
+          'data-more-kinds': '',
+          'data-home-field': 'more',
+          'aria-expanded': String(s.more),
+          title: s.more ? t('그 외 플러그인 접기') : t('그 외 플러그인 {v1}개 보이기', { v1: kinds.length - KIND_SHOWN }),
+          on: {
+            click: () => {
+              s.more = !s.more;
+              renderHome();
+            },
+          },
+        },
+        h('span', { class: 'kind-icon letter', 'aria-hidden': 'true' }, lineIcon('more')),
+        h('span', { class: 'kind-name' }, s.more ? t('접기') : t('그 외 플러그인')),
+      )
+    : null;
+  const picked = s.kind ? homeKind(s.kind) : null;
+  return h(
+    'section',
+    { class: 'home-new', 'aria-label': t('새 작업') },
+    h('div', { class: 'home-head' }, h('h2', null, t('새 작업'))),
+    kinds.length
+      ? h('div', { class: 'kind-grid', role: 'group', 'aria-label': t('새 작업의 종류') }, ...shown.map(tile), more)
+      : h('p', { class: 'empty' }, t('이 코어에 올린 플러그인이 없습니다. 위쪽 줄의 플러그인 버튼에서 설치합니다.')),
+    picked ? nameRowView(picked) : null,
+  );
+}
+
+/** 종류를 누른 뒤의 이름 칸. Enter 나 확인 버튼으로 만들고 Esc 로 접는다. 저장소가 둘 이상 열려 있을 때만 저장소를 고른다. */
+function nameRowView(p) {
+  const s = homeState;
+  const stores = openStorageList();
+  const same = sameTitleDocs();
+  const input = h('input', {
+    type: 'text',
+    class: 'home-title',
+    value: s.title,
+    maxlength: '200',
+    'aria-label': t('새 작업의 이름({title})', { title: p.title }),
+    'data-home-field': 'title',
+    disabled: s.busy,
+    on: {
+      input: (ev) => {
+        s.title = ev.target.value;
+        s.error = '';
+        syncHomeDup();
+      },
+      keydown: (ev) => {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          createWork();
+        } else if (ev.key === 'Escape') {
+          // 창은 닫지 않고 이름 칸만 접는다
+          ev.preventDefault();
+          ev.stopPropagation();
+          foldKind();
+        }
+      },
+    },
+  });
+  const storageSelect =
+    stores.length > 1
+      ? h(
+          'select',
+          {
+            'aria-label': t('저장소'),
+            title: t('저장소'),
+            'data-home-storage': '',
+            disabled: s.busy,
+            on: {
+              change: (ev) => {
+                s.storage = ev.target.value;
+                syncHomeDup();
+              },
+            },
+          },
+          ...stores.map((x) => h('option', { value: x.name, ...(x.name === s.storage ? { selected: true } : {}) }, storageLabel(x))),
+        )
+      : null;
+  return h(
+    'div',
+    { class: 'home-name', 'data-home-name': p.package },
+    h(
+      'div',
+      { class: 'home-name-row' },
+      input,
+      storageSelect,
+      iconButton('check', t('만들기(Enter)'), createWork, { 'aria-label': t('만들기'), 'data-home-create': '', disabled: s.busy || same.length > 0 }),
+      iconButton('close', t('접기(Esc)'), foldKind, { 'aria-label': t('접기'), 'data-home-fold': '' }),
+    ),
+    h('div', { class: 'home-dup', 'data-home-dup': '', role: 'status', ...(same.length ? {} : { hidden: true }) }, ...dupView(same)),
+    s.error ? h('p', { class: 'warn-text', role: 'alert' }, s.error) : null,
+  );
+}
+
+/** 같은 이름의 작업이 있으면 새로 만들지 않고 그 작업을 여는 버튼을 보인다(032 35.2절 2번). */
+function dupView(same) {
+  if (!same.length) return [];
+  return [t('같은 이름의 작업이 있습니다.'), ...same.map((d) => button(same.length > 1 ? t('열기({id})', { id: d.id }) : t('열기'), () => openWork(d.id), 'btn', { 'data-home-open-dup': d.id, title: t('작업 id {id}', { id: d.id }) }))];
+}
+
+/** 이름이나 저장소가 바뀌면 같은 이름 알림과 만들기 버튼만 다시 그린다. 칸을 다시 그리면 치던 글자가 끊긴다. */
+function syncHomeDup() {
+  const root = homeRoot();
+  if (!root) return;
+  const same = sameTitleDocs();
+  const box = root.querySelector('[data-home-dup]');
+  if (box) {
+    box.replaceChildren(...dupView(same));
+    box.hidden = same.length === 0;
+  }
+  const go = root.querySelector('[data-home-create]');
+  if (go) go.disabled = homeState.busy || same.length > 0;
+}
+
+/** 이름 칸에 채울 기본 이름. "<종류 이름> 월-일" 이고, 그 저장소에 이미 있으면 뒤에 " 2", " 3" 을 붙인다. */
+function defaultWorkTitle(p, storage) {
+  const now = new Date();
+  const base = `${p.title} ${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const taken = new Set((homeData?.documents ?? []).filter((d) => (d.storage ?? defaultStorageName()) === storage).map((d) => d.title.trim()));
+  if (!taken.has(base)) return base;
+  for (let n = 2; ; n += 1) if (!taken.has(`${base} ${n}`)) return `${base} ${n}`;
+}
+
+function pickKind(p) {
+  const s = homeState;
+  const stores = openStorageList();
+  if (!stores.some((x) => x.name === s.storage)) s.storage = (stores.find((x) => x.isDefault) ?? stores[0])?.name ?? defaultStorageName();
+  s.kind = p.package;
+  s.title = defaultWorkTitle(p, s.storage);
+  s.error = '';
+  renderHome();
+  const input = homeRoot()?.querySelector('[data-home-field="title"]');
+  if (input) {
+    input.focus();
+    input.select();
+  }
+}
+
+function foldKind() {
+  const was = homeState.kind;
+  homeState.kind = null;
+  homeState.error = '';
+  renderHome();
+  homeRoot()?.querySelector(`[data-kind="${CSS.escape(was ?? '')}"]`)?.focus();
+}
+
+/** 새 작업을 만들고 연다. 이미 있는 이름이면 만들지 않는다. 저장소는 고를 수 있을 때만 보내고, 아니면 코어의 기본 저장소다. */
+async function createWork() {
+  const s = homeState;
+  const p = homeKind(s.kind);
+  if (!p || s.busy) return;
+  const title = s.title.trim();
+  if (!title) {
+    s.error = t('이름을 적어야 만들 수 있습니다.');
+    renderHome();
+    return;
+  }
+  if (sameTitleDocs().length) {
+    syncHomeDup();
+    return;
+  }
+  const chosen = openStorageList().length > 1 && s.storage ? s.storage : null;
+  s.busy = true;
+  s.error = '';
+  renderHome();
+  try {
+    const r = await api('/api/documents', { method: 'POST', body: JSON.stringify({ title, plugin: p.package, ...(chosen ? { storage: chosen } : {}) }) });
+    if (r.ok === false) {
+      if (r.reason === 'duplicate_title') {
+        // 목록을 읽은 뒤 다른 곳에서 같은 이름의 작업을 만들었다. 목록을 다시 읽어 그 작업을 여는 버튼을 보인다
+        await loadHome().catch(() => undefined);
+        if (!sameTitleDocs().length) s.error = refusalText(r);
+        return;
+      }
+      throw new Error(refusalText(r));
+    }
+    Object.assign(s, { kind: null, title: '', error: '' });
+    workDocs = [...workDocs, { id: r.documentId, title, storage: chosen ?? defaultStorageName() }];
+    closeHomeDialog(false);
+    await openDocument(r.documentId);
+    noteAfterOpen(t('새로 만들었습니다: {title}', { title }));
+    refreshDocuments().catch(() => undefined);
+  } catch (e) {
+    s.error = t('만들지 못했습니다: {message}', { message: e.message });
+  } finally {
+    s.busy = false;
+    renderHome();
+  }
+}
+
+/** 작업을 마지막으로 고친 때. 오늘이면 시각, 올해면 월과 일, 아니면 연도까지 쓴다. */
+function workWhen(iso) {
+  const d = iso ? new Date(iso) : null;
+  if (!d || Number.isNaN(d.getTime())) return '';
+  const now = new Date();
+  if (d.toDateString() === now.toDateString()) return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  if (d.getFullYear() === now.getFullYear()) return t('{month}월 {day}일', { month: d.getMonth() + 1, day: d.getDate() });
+  return t('{year}년 {month}월 {day}일', { year: d.getFullYear(), month: d.getMonth() + 1, day: d.getDate() });
+}
+
+function workListView() {
+  const s = homeState;
+  const all = [...homeData.documents].sort((a, b) => workAt(b).localeCompare(workAt(a)));
+  // 보관 작업은 원래 작업 아래에 접혀 나온다(032 43.3절 3번). 원래 작업이 목록에 없으면(그 저장소를 열지 못했다) 보통의 줄로 둔다
+  const ids = new Set(all.map((w) => w.id));
+  const archivesOf = new Map();
+  for (const w of all) if (w.archiveOf && ids.has(w.archiveOf)) archivesOf.set(w.archiveOf, [...(archivesOf.get(w.archiveOf) ?? []), w]);
+  const works = all.filter((w) => !(w.archiveOf && ids.has(w.archiveOf)));
+  const findable = works.length > KIND_SHOWN;
+  const q = findable ? s.query.trim().toLowerCase() : '';
+  return h(
+    'section',
+    { class: 'home-open', 'aria-label': t('작업 열기') },
+    h(
+      'div',
+      { class: 'home-head' },
+      h('h2', null, t('작업 열기')),
+      findable
+        ? h('input', {
+            type: 'search',
+            class: 'home-find',
+            value: s.query,
+            placeholder: t('이름으로 찾기'),
+            'aria-label': t('작업 이름으로 찾기'),
+            'data-home-field': 'query',
+            on: {
+              input: (ev) => {
+                s.query = ev.target.value;
+                filterWorks();
+              },
+            },
+          })
+        : null,
+      iconButton('import', t('작업 가져오기(받은 파일을 여기에 끌어다 놓아도 됩니다)'), toggleImport, { 'aria-label': t('작업 가져오기'), 'aria-expanded': String(Boolean(s.importing)), 'data-home-import': '', 'data-home-field': 'import' }),
+    ),
+    // 기본 저장소로 가져온다. 다른 저장소로 가져오려면 전체 설정의 그 저장소 줄의 [전체 가져오기] 를 쓴다
+    s.importing ? importBoxView(s.importing, defaultStorageName(), () => renderHome(), homeImported) : null,
+    works.length
+      ? h('div', { class: 'work-list', role: 'list' }, ...works.flatMap((w) => [workRowView(w, q, archivesOf.get(w.id) ?? []), ...archiveRowsView(w, q, archivesOf.get(w.id) ?? [])]))
+      : h('p', { class: 'empty', 'data-home-empty': '' }, t('아직 작업이 없습니다. 위에서 종류를 골라 새 작업을 만들거나, AI 에게 만들어 달라고 말합니다.')),
+    findable ? h('p', { class: 'empty', 'data-home-nomatch': '', ...(q && !works.some((w) => workMatches(w, q)) ? {} : { hidden: true }) }, t('찾는 글이 이름에 든 작업이 없습니다.')) : null,
+  );
+}
+
+/** 원래 작업의 보관 작업을 펼치거나 접는다. 처음 화면을 다시 그릴 때까지만 기억한다. */
+function toggleArchives(id) {
+  homeState.openArchives ??= new Set();
+  if (homeState.openArchives.has(id)) homeState.openArchives.delete(id);
+  else homeState.openArchives.add(id);
+  renderHome();
+}
+
+/** 원래 작업 아래의 보관 작업 줄(032 43.3절 3번). 원래 작업의 [보관 작업] 을 눌러 펼쳤을 때만 보인다. */
+function archiveRowsView(w, q, archives) {
+  if (!archives.length || !homeState.openArchives?.has(w.id)) return [];
+  return archives.map((a) => {
+    const row = workRowView(a, q, []);
+    row.classList.add('archive-row');
+    return row;
+  });
+}
+
+/** 작업 한 줄. 종류 아이콘, 이름, 마지막으로 고친 때, 내보내기 버튼이다. id 와 저장소 이름은 줄에 쓰지 않고 title 에 둔다(032 35.2절 5번). */
+function workRowView(w, q, archives = []) {
+  const current = w.id === documentId;
+  const at = homeData.legacy ? null : workAt(w);
+  const exporting = homeState.exporting === w.id;
+  const kind = homeData.legacy || !w.plugin ? null : homeKind(w.plugin) ?? { package: w.plugin, title: w.plugin.replace(/^.*\./, ''), icon: null };
+  return h(
+    'div',
+    { class: `work-row${current ? ' current' : ''}`, role: 'listitem', 'data-work-row': w.id, ...(workMatches(w, q) ? {} : { hidden: true }) },
+    h(
+      'button',
+      { type: 'button', class: 'work-open', 'data-work': w.id, 'data-home-field': `work:${w.id}`, title: t('작업 id {id}, 저장소 {storage}', { id: w.id, storage: storageLabelOf(w.storage) }), ...(current ? { 'aria-current': 'true' } : {}), on: { click: () => openWork(w.id) } },
+      kindIcon(kind),
+      h('span', { class: 'work-name' }, w.title),
+      current ? h('span', { class: 'work-now' }, t('열림')) : null,
+      w.importedAt ? h('span', { class: 'work-imported', 'data-work-imported': w.id, title: t('파일에서 가져온 작업입니다({at}). 다른 사람이 쓴 내용일 수 있습니다', { at: whenText(w.importedAt) }) }, t('가져온 작업')) : null,
+      at ? h('span', { class: 'work-when', title: t('마지막으로 고친 때: {at}', { at: whenText(at) }) }, workWhen(at)) : null,
+    ),
+    // 보관 작업이 있으면 원래 작업의 줄에 펼치는 버튼을 둔다(032 43.3절 3번)
+    archives.length
+      ? h('button', { type: 'button', class: 'work-archives-toggle', 'data-work-archives': w.id, 'aria-expanded': String(Boolean(homeState.openArchives?.has(w.id))), title: t('보관 작업 보이기'), on: { click: () => toggleArchives(w.id) } }, homeState.openArchives?.has(w.id) ? '▾ ' : '▸ ', t('보관 작업'))
+      : null,
+    homeData.features?.workExport
+      ? iconButton('export', exporting ? t('내보내는 중') : t('작업 내보내기(다른 컴퓨터나 다른 사람에게 줄 파일)'), () => exportWork(w), { 'aria-label': t('{title} 내보내기', { title: w.title }), 'data-work-export': w.id, 'data-home-field': `export:${w.id}`, disabled: exporting })
+      : null,
+  );
+}
+
+/** 찾기 칸. 이름에 그 글이 든 줄만 남긴다. 칸을 다시 그리지 않고 줄만 숨긴다. */
+function filterWorks() {
+  const root = homeRoot();
+  if (!root) return;
+  const q = homeState.query.trim().toLowerCase();
+  let any = false;
+  for (const row of root.querySelectorAll('[data-work-row]')) {
+    const w = homeData?.documents.find((x) => x.id === row.getAttribute('data-work-row'));
+    const ok = Boolean(w) && workMatches(w, q);
+    row.hidden = !ok;
+    any ||= ok;
+  }
+  root.querySelector('[data-home-nomatch]')?.toggleAttribute('hidden', !q || any);
+}
+
+async function openWork(id) {
+  closeHomeDialog(false);
+  if (id === documentId) return;
+  try {
+    await openDocument(id);
+  } catch (err) {
+    setStatus(err.message, true);
+  }
+}
+
+/**
+ * 작업 하나를 결과물과 함께 파일 하나로 받는다(032 35.3절). 저장할 곳은 누른 직후에 먼저 묻는다(exportAll 과 같은 까닭). 그 창이 없는
+ * 브라우저는 내려받기 폴더로 저장한다. 다른 사람에게 건네는 파일이라 무엇이 들었는지와 받는 사람이 넣는 방법을 상태 줄에 알린다.
+ * 파일은 zip 묶음이다(rawdev 2026-11-25). 안내 파일(README.txt), 작업 파일(work.sqlite), 결과물을 보통 파일로 꺼낸 outputs/ 가 든다.
+ */
+async function exportWork(w) {
+  if (homeState.exporting) return;
+  const day = new Date().toISOString().slice(0, 10).replaceAll('-', '');
+  // 코어가 붙이는 파일 이름과 같은 모양이다(server.ts 의 fileNamePart)
+  const part = w.title.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 60) || t('작업');
+  const target = await pickSaveFile(`aic-${part}-${day}.zip`, t('AIC 작업 파일'), { 'application/zip': ['.zip'] });
+  if (target === 'cancel') return;
+  // 보관 작업이 있으면 함께 담을지 묻는다(032 43.3절 4번). 담으면 묶음 안에 작업이 둘 들어간다
+  const archiveWork = (homeData?.documents ?? []).find((d) => d.archiveOf === w.id);
+  const withArchive = archiveWork
+    ? await confirmDialog(t('보관 작업도 함께 담을까요?'), [archiveWork.title], { ok: t('함께 담기'), cancel: t('이 작업만'), danger: false })
+    : false;
+  // 큰 파일의 원본이 있으면 넣을지 먼저 묻는다(rawdev 2026-11-25). 파일 목록을 모르는 옛 코어면 묻지 않는다
+  const files = await api(`/api/documents/${encodeURIComponent(w.id)}/files`).catch(() => null);
+  const large = (files?.files ?? []).filter((f) => f.large && f.original);
+  let originals = false;
+  if (large.length) {
+    originals = await confirmDialog(
+      t('이 작업에는 큰 파일의 원본 {count}개({size})가 있습니다. 내보내는 파일에 넣을까요? 빼면 받는 사람은 줄인 그림을 보고, 그 사람이 저장하는 파일에도 줄인 그림이 들어갑니다.', {
+        count: large.length,
+        size: sizeText(large.reduce((n, f) => n + f.bytes, 0)),
+      }),
+      large.map((f) => `${f.fileName} (${sizeText(f.bytes)})`),
+      { ok: t('원본 넣기'), cancel: t('원본 빼기'), danger: false },
+    );
+  }
+  homeState.exporting = w.id;
+  renderHome();
+  setStatus(t('내보낼 파일을 만드는 중입니다: {title}', { title: w.title }));
+  try {
+    const res = await fetch(`/api/documents/${encodeURIComponent(w.id)}/export?bundle=1${originals ? '&originals=1' : ''}${withArchive ? '&archive=1' : ''}`, { headers: { authorization: `Bearer ${key}` } });
+    // 거절은 JSON 으로 온다
+    if (!res.ok || !(res.headers.get('content-type') ?? '').includes('zip')) {
+      const out = await res.json().catch(() => null);
+      throw new Error(coreFailText(out, res));
+    }
+    const name = downloadName(res.headers.get('content-disposition')) ?? `aic-${part}-${day}.zip`;
+    let title = w.title;
+    try {
+      title = decodeURIComponent(res.headers.get('x-aic-title') ?? '') || w.title;
+    } catch {
+      // 이름을 읽지 못하면 목록의 이름을 쓴다
+    }
+    const missing = Number(res.headers.get('x-aic-missing') ?? '0') || 0;
+    const outputs = Number(res.headers.get('x-aic-outputs') ?? '0') || 0;
+    const blob = await res.blob();
+    if (target) {
+      const out = await target.createWritable();
+      await out.write(blob);
+      await out.close();
+    } else saveBlob(blob, name);
+    const included = Number(res.headers.get('x-aic-originals') ?? '0') || 0;
+    const left = Number(res.headers.get('x-aic-originals-left') ?? '0') || 0;
+    const text =
+      t('내보냈습니다: {title}. zip 파일 하나에 작업 파일, 안내 파일(README.txt), 결과물 파일 {outputs}개를 담았습니다. 작업 파일에는 지운 내용과 메모를 포함한 변경 기록이 모두 들어 있습니다. 받는 사람은 작업 목록 위의 가져오기 버튼으로 넣습니다.', { title, outputs }) +
+      (included ? t(' 큰 파일의 원본 {count}개를 담았습니다.', { count: included }) : '') +
+      (left ? t(' 큰 파일의 원본 {count}개는 담지 않았습니다.', { count: left }) : '') +
+      // 보관 작업을 함께 담았는지(032 43.3절 4번). 다른 저장소의 보관 작업은 한 파일에 담지 않는다
+      (res.headers.get('x-aic-archive') === 'included' ? t(' 보관 작업도 함께 담았습니다.') : '') +
+      (res.headers.get('x-aic-archive') === 'other_storage' ? t(' 보관 작업은 다른 저장소에 있어 담지 않았습니다. 그 작업은 따로 내보내세요.') : '');
+    // 결과물이 가리키는데 저장소에 내용이 없어 담지 못한 것은 수를 알린다. 알림이 잘리지 않게 잘못된 것을 알리는 글로 보인다
+    setStatus(missing > 0 ? t('{text} 저장소에 내용이 없어 담지 못한 결과물이 {missing}개 있습니다.', { text, missing }) : text, missing > 0);
+  } catch (e) {
+    setStatus(t('내보내지 못했습니다: {message}', { message: e.message }), true);
+  } finally {
+    homeState.exporting = null;
+    renderHome();
+  }
+}
+
+function toggleImport() {
+  if (homeState.importing?.busy) return;
+  homeState.importing = homeState.importing ? null : newImportState(defaultStorageName());
+  renderHome();
+}
+
+/** 받은 파일을 끌어다 놓았다. 가져오기 칸을 그 파일로 열고 무엇을 넣을지 먼저 살펴본다(check=1). */
+function dropImport(file) {
+  if (!file || homeState.importing?.busy) return;
+  const state = newImportState(defaultStorageName());
+  homeState.importing = state;
+  // 이름으로는 뜻밖의 파일을 놓은 것만 먼저 알린다. 무엇을 가져올 수 있는지는 코어가 파일의 첫 바이트로 가린다
+  if (!/\.(zip|sqlite|db)$/i.test(file.name)) {
+    state.error = t('가져올 수 있는 파일은 .zip, .sqlite, .db 입니다. 놓은 파일: {name}', { name: file.name });
+    renderHome();
+    return;
+  }
+  state.file = file;
+  runImport(state, true, () => renderHome());
+}
+
+/** 가져온 뒤. 들어온 작업이 하나면 바로 연다(작업을 파일로 건네받은 사람이 곧 고칠 수 있게, rawdev 2026-11-25). 둘 이상이면 목록에 보이기만 한다. */
+async function homeImported(r) {
+  refreshStorages();
+  const one = r.works.length === 1 ? r.works[0] : null;
+  if (one) {
+    workDocs = [...workDocs.filter((d) => d.id !== one.id), { id: one.id, title: one.title, storage: homeState.importing?.storage ?? defaultStorageName() }];
+    homeState.importing = null;
+    closeHomeDialog(false);
+    try {
+      await openDocument(one.id);
+      noteAfterOpen(t('가져왔습니다: {title}', { title: one.title }));
+    } catch (e) {
+      setStatus(e.message, true);
+    }
+  }
+  await loadHome().catch(() => undefined);
+}
+
+/** 위쪽 줄의 지금 작업 버튼. 이름을 보이고 id 와 저장소는 title 에 둔다. 작업을 열지 않았으면 숨긴다(처음 화면이 주 화면에 있다). */
+function updateWorkButton() {
+  workOpenEl.hidden = !documentId;
+  if (!documentId) return;
+  const d = workDocs.find((x) => x.id === documentId);
+  const title = d?.title ?? documentId;
+  workTitleEl.textContent = title;
+  workOpenEl.title = t('작업 id {documentId}{v2}. 누르면 작업 목록을 엽니다', { documentId, v2: d?.storage ? t(', 저장소 {storage}', { storage: storageLabelOf(d.storage) }) : '' });
+  workOpenEl.setAttribute('aria-label', t('지금 작업: {title}. 작업 목록 열기', { title }));
+}
+
+/** focus 가 'new' 면 첫 종류 아이콘에, 아니면 찾기 칸이나 지금 작업의 줄에 초점을 둔다. */
+function focusHome(focus) {
+  const root = homeRoot();
+  if (!root) return;
+  const el =
+    focus === 'new'
+      ? root.querySelector('[data-kind]')
+      : root.querySelector('[data-home-field="query"]') ?? root.querySelector('.work-row.current [data-work]') ?? root.querySelector('[data-work]');
+  el?.focus();
+}
+
+/** 작업을 연 뒤의 처음 화면 창. 위쪽 줄 바로 아래에 겹쳐 연다. */
+function openHomeDialog(focus, opener) {
+  homeOpener = opener ?? null;
+  const top = document.querySelector('header')?.getBoundingClientRect().bottom ?? 36;
+  homeDialog.style.paddingTop = `${Math.round(top) + 4}px`;
+  homeDialog.hidden = false;
+  workOpenEl.setAttribute('aria-expanded', 'true');
+  renderHome();
+  focusHome(focus);
+  loadHome()
+    .then(() => {
+      if (!homeDialog.hidden && !homeBody.contains(document.activeElement)) focusHome(focus);
+    })
+    .catch((err) => setStatus(err.message, true));
+}
+
+/** restore 면 창을 연 버튼으로 초점을 돌린다. 작업을 열거나 만들며 닫을 때는 돌리지 않는다. */
+function closeHomeDialog(restore = true) {
+  if (homeDialog.hidden) return;
+  homeDialog.hidden = true;
+  homeDialog.classList.remove('drop-on');
+  workOpenEl.setAttribute('aria-expanded', 'false');
+  homeState.kind = null;
+  homeState.error = '';
+  if (restore) homeOpener?.focus();
+  homeOpener = null;
+}
+
+const newWorkEl = document.getElementById('newWork');
+/** 위쪽 줄의 + 버튼. 작업을 열지 않았으면 주 화면의 처음 화면에 있고, 열었으면 창을 연다. */
+function newWorkClick() {
+  if (!documentId) {
+    showHome();
+    focusHome('new');
+  } else if (homeDialog.hidden) openHomeDialog('new', newWorkEl);
+  else focusHome('new');
+}
+
+// 받은 파일(.zip, .sqlite, .db)을 처음 화면이나 작업 열기 창에 끌어다 놓으면 가져오기 칸이 그 파일로 열린다(032 35.3절). 끄는 동안 놓을 곳을
+// 테두리로 보인다. 파일이 아닌 것을 끌 때는 아무것도 하지 않는다.
+const draggingFiles = (ev) => Array.from(ev.dataTransfer?.types ?? []).includes('Files');
+for (const zone of [homeEl, homeDialog]) {
+  zone.addEventListener('dragenter', (ev) => {
+    if (!draggingFiles(ev)) return;
+    ev.preventDefault();
+    zone.classList.add('drop-on');
+  });
+  zone.addEventListener('dragover', (ev) => {
+    if (!draggingFiles(ev)) return;
+    ev.preventDefault();
+    ev.dataTransfer.dropEffect = 'copy';
+    zone.classList.add('drop-on');
+  });
+  zone.addEventListener('dragleave', (ev) => {
+    if (!zone.contains(ev.relatedTarget)) zone.classList.remove('drop-on');
+  });
+  zone.addEventListener('drop', (ev) => {
+    if (!draggingFiles(ev)) return;
+    ev.preventDefault();
+    zone.classList.remove('drop-on');
+    dropImport(ev.dataTransfer.files?.[0]);
+  });
+}
+
+workOpenEl.addEventListener('click', () => (homeDialog.hidden ? openHomeDialog('open', workOpenEl) : closeHomeDialog()));
+document.getElementById('homeClose').addEventListener('click', () => closeHomeDialog());
+homeDialog.addEventListener('click', (ev) => {
+  if (ev.target === homeDialog) closeHomeDialog();
+});
+
+guideOpenEl.addEventListener('click', () => {
+  if (!guidePanel.hidden) closeGuide(true);
+  else {
+    openGuide();
+    refreshGuide();
+  }
+});
+document.getElementById('guideClose').addEventListener('click', () => closeGuide(true));
+newWorkEl.addEventListener('click', newWorkClick);
+document.getElementById('settingsOpen').addEventListener('click', openSettings);
+document.getElementById('settingsClose').addEventListener('click', closeSettings);
+settingsDialog.addEventListener('click', (ev) => {
+  if (ev.target === settingsDialog) closeSettings();
+});
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape' && !settingsDialog.hidden) closeSettings();
+  else if (ev.key === 'Escape' && !homeDialog.hidden && startDialog.hidden) closeHomeDialog();
+});
+
+start();

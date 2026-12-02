@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aic.invalid/aic-link/0.1/aic_observe.input",
+  "title": "aic_observe input",
+  "type": "object",
+  "properties": {
+    "protocol": { "const": "aic-link/0.1" },
+    "externalId": { "$ref": "common#/$defs/identifier" },
+    "since": { "anyOf": [{ "$ref": "common#/$defs/identifier" }, { "type": "null" }], "description": "Report only changes after this version. If null, every change the server knows" },
+    "job": { "$ref": "common#/$defs/identifier" }
+  },
+  "required": ["protocol", "externalId"],
+  "additionalProperties": false
+}

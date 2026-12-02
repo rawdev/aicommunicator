@@ -1,0 +1,1274 @@
+// 읽기는 이벤트가 아니므로 저장 작업 안에서 읽기만 한다(017 4.6절).
+import {
+  canonicalJson,
+  compareCodeUnits,
+  INTENT_ID,
+  isCoreId,
+  isRevisionId,
+  revisionSeq,
+  type Cause,
+  type Conflict,
+  type ContentRef,
+  type EditingInfo,
+  type GroupInfo,
+  type InstanceInfo,
+  type IntentView,
+  type MemosRead,
+  type MemoView,
+  type Notice,
+  type PendingChange,
+  type RecordId,
+  type RevisionId,
+  type Scope,
+  type SwitchCause,
+  type SwitchProposalView,
+  type WaitingRead,
+} from '@aic/protocol';
+import type { ProjectFail, ProjectResult } from '@aic/plugin-sdk';
+import { AicError, pluginPending, pluginSnapshot, removedLine, switchText, type Engine, type RequestContext } from '../engine/engine.ts';
+import { conceptSelectionLine, pickLines } from '../concept/concept.ts';
+import { pluginFileFacts } from '../files/files.ts';
+import { connectionInfos, type ConnectionInfo } from '../link/connections.ts';
+import { linkSummary } from '../link/links.ts';
+import type { LoadedPlugin } from '../runner/runner.ts';
+import { isUploaded, UPLOADER_NOTE, uploaderText } from '../manual/uploader.ts';
+import { creatingInstance, editingAt, lastSwitch, LINK_PACKAGE, type InstanceContent } from '../switch/editing.ts';
+import { liveRevisions, toPendingChange, withdrawnIn, type StateView } from '../history/history.ts';
+import {
+  CORE_MARK_GUIDE,
+  CORE_OPERATION_DESCRIPTIONS,
+  externalText,
+  formatCoreText,
+  isCoreRecord,
+  MEMO_DATA_VERSION,
+  MEMO_IMAGE_TYPES,
+  memoTargets,
+  plainCoreText,
+  sniffImage,
+  type IntentContent,
+  type MemoContent,
+} from '../memo/memo.ts';
+import { COMMON, pairKey, type ChangeRow, type DocTx, type RevisionRow, type StoredRecord } from '../store/store.ts';
+import { counted } from '../plural.ts';
+
+/** record 를 마지막으로 바꾼 참여자와 revision. */
+type LastEdit = { participant: string | null; revision: RevisionId };
+/** 메모를 가리키는 플러그인 record(스티커)와 그 record 가 붙은 대상. */
+type Sticker = { id: RecordId; type: string; target: RecordId | null };
+
+export interface ConceptRead {
+  /** 읽는 참여자. 화면이 부딪힘의 어느 쪽이 내 것인지 가른다. */
+  me: string;
+  base: RevisionId;
+  scope: string;
+  body: unknown;
+  text: string;
+  /** 작업 의도와 메모함(029 5.1절). 내가 보는 상태의 것이다. 화면은 readMemos 로 읽으므로 화면의 개념 읽기(forScreen)에서 memos 는 비어 있다. */
+  intent: IntentView | null;
+  memos: MemoView[];
+  /** 메모함 전체의 개수. memos 는 메모 칸(all, scope, count)에 따라 일부이거나 비어 있다(032 26절). */
+  memoCount: number;
+  myPending: PendingChange[];
+  othersPending: PendingChange[];
+  notices: Notice[];
+  conflicts: Conflict[];
+  /** 호스트 화면이 표시를 달기 위해 쓴다. 공통과 내 overlay 위에 다른 참여자의 변경을 얹은 상태다. */
+  withOthers?: unknown;
+  /** 읽은 개념 인스턴스, 지금 편집 인스턴스, 열린 옮기기 제안(032 3.5절). */
+  instance: RecordId;
+  editing: EditingInfo;
+  switch_proposal?: SwitchProposalView;
+  /** 이 작업을 쓴 코드보다 낮은 코드로 읽었다. 새 코드가 더한 record 가 빠졌을 수 있다(033 4.3절). */
+  incomplete?: 'older_plugin';
+}
+
+/** 개념 읽기의 플러그인과, 낮은 코드로 읽을 때의 안내(033 4.3절 제한된 읽기). removed 는 사람이 지운 화면인지다(032 41.3절). */
+export interface ConceptPlugin {
+  plugin: LoadedPlugin;
+  older: string | null;
+  removed: boolean;
+  /** 보관 작업으로 옮긴 화면이면 간 곳(032 43.4절 2번). 그때의 이력을 읽을 때만 여기까지 온다. */
+  moved: { document: string; instance: RecordId } | null;
+}
+
+/** "지금 편집: p2 스토리 목록" 한 줄(032 3.5절). 외부 연결이면 연결 이름을 함께 적는다. */
+export function editingLine(editing: EditingInfo, instances: InstanceInfo[]): string {
+  const connection = instances.find((i) => i.id === editing.id)?.connection;
+  return `Editing now: ${editing.id} ${editing.title}${connection ? ` (connection ${connection})` : ''}`;
+}
+
+/** 열린 옮기기 제안 한 줄. */
+export function proposalLine(p: SwitchProposalView): string {
+  const who = p.proposedByKind === 'human' ? 'the person' : 'the AI';
+  const state =
+    p.status === 'waiting_human'
+      ? 'waiting for the person\'s consent'
+      : p.status === 'waiting_ai'
+        ? 'waiting for the AI\'s confirmation. Finish what you are doing and answer with answer_switch'
+        : 'the conflict must be resolved before the switch';
+  const answer = p.aiAnswer && !p.aiAnswer.accept ? `, AI's objection: ${p.aiAnswer.reason ?? 'no reason'}` : '';
+  return `Open switch proposal ${p.id}: ${who} from ${p.from} to ${p.to} ${p.toTitle}${p.reason ? `, reason: ${p.reason}` : ''}. ${state}${answer}`;
+}
+
+/**
+ * 코어가 요약을 쓰는 revision 의 종류와 값(999 4.2절, rawdev 2026-11-30). 요약은 영어이고 저장된 그대로 두며, 사람의 화면은 이것으로 고른 언어의
+ * 글을 만든다. 없거나 화면이 모르는 종류면 summary 를 그대로 보인다. 되돌리기 종류의 targetSummary 는 저장된 요약에서 앞머리를 뗀 것이다
+ * (옛 한국어 요약의 앞머리도 뗀다). 떼지 못하면 about 을 싣지 않는다.
+ */
+export type RevisionAbout =
+  | { kind: 'renameInstance'; instance: RecordId; from: string | null; title: string }
+  | { kind: 'addInstance'; instance: RecordId; package: string; title: string | null; connection?: string; group?: RecordId; groupName?: string | null; suggestedGroup?: true }
+  | { kind: 'removeInstance'; instance: RecordId; title: string | null; closedGenerations: number }
+  // 화면 그룹과 보관 작업(032 43절). 여러 화면 지우기, 그룹 바꾸기, 보관 작업으로 옮기기(원래 작업의 archiveOut, 보관 작업의 archiveIn)
+  | { kind: 'removeInstances'; instances: Array<{ instance: RecordId; title: string | null }>; closedGenerations: number }
+  | { kind: 'addGroup'; group: RecordId; name: string; instances: RecordId[] }
+  | { kind: 'renameGroup'; group: RecordId; from: string; name: string }
+  | { kind: 'removeGroup'; group: RecordId; name: string; instances: RecordId[] }
+  | { kind: 'moveToGroup'; group: RecordId | null; name: string | null; instances: RecordId[] }
+  | { kind: 'confirmGroup'; group: RecordId; name: string }
+  | { kind: 'orderGroups'; groups: RecordId[] }
+  | { kind: 'archiveOut'; to: string; instances: Array<{ instance: RecordId; title: string | null; to: RecordId | null }> }
+  | { kind: 'archiveIn'; from: string; instances: Array<{ instance: RecordId; title: string | null; from: RecordId }> }
+  | { kind: 'restoreInstance'; instance: RecordId; title: string | null }
+  | { kind: 'upgrade'; instance: RecordId | null; package: string; from: string; to: string }
+  | { kind: 'chooseOption'; instance: RecordId; field: string; from: string | null; to: string | null }
+  | { kind: 'switch'; from: RecordId; to: RecordId; mode: SwitchCause['mode']; proposer: 'human' | 'ai'; reason: string | null; pendingHuman: RevisionId[] }
+  | { kind: 'undo' | 'redo' | 'withdraw' | 'reinstate'; target: RevisionId; targetSummary: string };
+
+export interface ChangesRead {
+  latest: RevisionId;
+  since: RevisionId | null;
+  newChanges: Array<PendingChange & { inCommon: boolean; mine: boolean; about?: RevisionAbout }>;
+  myEarlierPending: Array<PendingChange & { about?: RevisionAbout }>;
+  notices: Notice[];
+  conflicts: Conflict[];
+  editing: EditingInfo;
+  switch_proposal?: SwitchProposalView;
+  text: string;
+}
+
+export class Reads {
+  constructor(private readonly engine: Engine) {}
+
+  private async name(tx: DocTx, id: string | null | undefined): Promise<string> {
+    if (!id) return 'shared';
+    return (await tx.participant(id))?.name ?? id;
+  }
+
+  /** readOnly 면 읽기 전용 저장 작업이다(TransactionOptions.readOnly). 서버 DB 에서 작업의 차례와 잠금을 기다리지 않는다. */
+  private tx<T>(ctx: RequestContext, work: (tx: DocTx) => Promise<T>, readOnly = false): Promise<T> {
+    return this.engine.storage.transaction(
+      ctx.documentId,
+      async (tx) => {
+        if (!(await tx.documentExists())) throw new AicError('TARGET_NOT_FOUND', `Cannot find work ${ctx.documentId}`);
+        if (!(await tx.branch(ctx.participant))) throw new AicError('PERMISSION_DENIED', `${ctx.participant} is not a participant of this work`);
+        return work(tx);
+      },
+      readOnly ? { readOnly } : undefined,
+    );
+  }
+
+  private async others(tx: DocTx, participant: string): Promise<PendingChange[]> {
+    const out: PendingChange[] = [];
+    for (const b of await tx.branches()) {
+      if (b.participant === COMMON || b.participant === participant) continue;
+      out.push(...(await this.engine.history.pendingRevisions(tx, b.participant)).map(toPendingChange));
+    }
+    return out.sort((a, b) => revisionSeq(a.revision) - revisionSeq(b.revision));
+  }
+
+  private async noticesFor(tx: DocTx, participant: string): Promise<Notice[]> {
+    const out: Notice[] = [];
+    for (const n of await tx.noticesFor(participant, await tx.lastMergeBaseSeq(participant))) {
+      const named = n.by ? { ...n, by: await this.name(tx, n.by) } : n;
+      out.push({ ...named, message: this.noticeText(named) });
+    }
+    return out;
+  }
+
+  /** 부딪힘의 양쪽에 사람이 읽는 이름을 단다. */
+  private async openConflicts(tx: DocTx): Promise<Conflict[]> {
+    const out: Conflict[] = [];
+    for (const c of await tx.openConflicts()) {
+      const sides: Conflict['sides'] = [];
+      for (const s of await this.engine.merge.currentSides(tx, c)) sides.push({ ...s, name: await this.name(tx, s.participant) });
+      out.push({ ...c, sides });
+    }
+    return out;
+  }
+
+  private async conflictText(tx: DocTx, c: Conflict): Promise<string> {
+    const sides: string[] = [];
+    for (const s of c.sides) sides.push(`${await this.name(tx, s.participant)} ${s.revision}, ${s.record}: ${s.content === null ? 'deleted' : canonicalJson(s.content)}`);
+    return `- ${c.id} (${c.record}, ${c.reason === 'same_record' ? 'the same record changed differently' : 'what it points to was deleted'}): ${sides.join(' / ')}`;
+  }
+
+  private async conflictLines(tx: DocTx, conflicts: Conflict[]): Promise<string[]> {
+    const out: string[] = [];
+    for (const c of conflicts) out.push(await this.conflictText(tx, c));
+    return out;
+  }
+
+  private async pendingText(tx: DocTx, list: PendingChange[], withWho: boolean): Promise<string[]> {
+    const out: string[] = [];
+    for (const p of list) {
+      out.push(`- ${p.revision}${withWho ? ` ${await this.name(tx, p.participant)}` : ''}: ${lineSummary(p.summary, p.revision)}${p.changes.length ? ` [${p.changes.map((c) => `${c.record} ${actionText(c.action)}`).join(', ')}]` : ''}`);
+    }
+    return out;
+  }
+
+  /**
+   * 다른 참여자의 아직 공통에 들지 않은 변경(032 18절 1번). revision 줄 아래에 그 revision 의 변경마다 바뀐 record 의 내용을
+   * 붙인다. 더하거나 고친 것은 바뀐 뒤, 지운 것은 지우기 전의 내용이다. AI 가 합치지 않고도 사람이 고친 글을 읽게 하려는
+   * 것이고, 읽기만 하므로 AI 의 기준과 상태는 그대로다.
+   */
+  private async othersPendingText(tx: DocTx, list: PendingChange[]): Promise<string[]> {
+    const out: string[] = [];
+    for (const p of list) {
+      out.push(`- ${p.revision} ${await this.name(tx, p.participant)}: ${lineSummary(p.summary, p.revision)}`);
+      for (const c of p.changes) {
+        const label = c.action === 'remove' ? 'deleted, before deletion' : c.action === 'add' ? 'added' : `${actionText(c.action)}, after the change`;
+        out.push(`  - ${c.record} ${c.type} ${label}: ${clipped(canonicalJson(c.action === 'remove' ? c.before : c.after), p.revision)}`);
+      }
+    }
+    return out;
+  }
+
+  private noticeText(n: Notice): string {
+    const by = n.by ? ` (${n.by})` : '';
+    if (n.kind === 'position_moved') return `Line used as a reference was moved: ${n.record}${by}`;
+    if (n.kind === 'position_removed') return `Line used as a reference was deleted: ${n.record}${by}`;
+    if (n.kind === 'display_text_differs') return `The text of a mark in the text differs from the name: ${n.record} ${canonicalJson(n.detail)}`;
+    if (n.kind === 'ref_target_removed') {
+      const d = n.detail as { target?: string } | undefined;
+      return `The target it pointed to was deleted: ${d?.target ?? '?'} that ${n.record} points to${by}. ${n.record} stays as it is`;
+    }
+    return `What it points to changed: ${n.record}${by}`;
+  }
+
+  /**
+   * 호스트 화면이 그리는 상태(011 3.2절, 9.1절). 공통과 내 overlay 위에 다른 참여자의 부딪히지 않은 변경을 얹는다.
+   * 부딪힌 record 는 내 내용을 그대로 두고, 상대 내용은 부딪힘 목록으로 보여 준다. owner 는 그 변경이 가진 owner 다(029 5.2절).
+   */
+  private withOthersState(view: StateView, othersPending: PendingChange[], conflicts: Conflict[]): StateView {
+    const state: StateView = new Map(view);
+    const held = new Set(conflicts.map((c) => c.record));
+    for (const p of othersPending) {
+      for (const c of p.changes) {
+        if (held.has(c.record)) continue;
+        if (c.after === null) state.delete(c.record);
+        else state.set(c.record, { id: c.record, type: c.type, owner: c.owner, content: c.after, rev: p.revision });
+      }
+    }
+    return state;
+  }
+
+  /**
+   * 그 참여자의 호스트 화면이 그리는 상태. 메모함과 결과물 탭의 "그 뒤 바뀐 것" 이 이 상태로 읽어 화면과 어긋나지 않는다
+   * (029 5.2절, 030 6.5절). AI 의 MCP 읽기는 이것을 쓰지 않고 자기 상태로 읽는다.
+   */
+  async screenState(tx: DocTx, participant: string): Promise<StateView> {
+    return this.withOthersState(await this.engine.history.view(tx, participant), await this.others(tx, participant), await tx.openConflicts());
+  }
+
+  /**
+   * 개념 화면 선택을 설명할 상태(rawdev 2026-11-18). 선택은 사람이 자기 화면을 보고 한 것이라, AI 가 읽을 때도 자기 상태가 아니라
+   * 화면과 같은 상태(다른 참여자의 아직 공통에 들지 않은 변경을 얹은 것)로 설명한다. 합치지 않고 읽기만 한다. 얹은 변경은 AI 가
+   * 응답의 기준 revision 으로 다음 조작을 보낼 때 합쳐진다. overlaid 는 얹은 revision 들이다.
+   */
+  async selectionState(tx: DocTx, reader: string): Promise<{ state: StateView; overlaid: RevisionId[] }> {
+    const others = await this.others(tx, reader);
+    const state = this.withOthersState(await this.engine.history.view(tx, reader), others, await tx.openConflicts());
+    return { state, overlaid: others.map((p) => p.revision) };
+  }
+
+  /** 그 상태에서 record 를 마지막으로 바꾼 revision 과 참여자. 합치기 revision 이면 원래 revision 을 따라간다. */
+  private async lastEdit(tx: DocTx, rec: StoredRecord): Promise<LastEdit> {
+    return (await this.lastEdits(tx, [rec])).get(rec.id)!;
+  }
+
+  /**
+   * 여러 record 의 lastEdit. 메모가 수백 개인 작업에서 메모마다 revision 과 변경을 묻지 않도록 한 번에 읽는다(032 2.2절).
+   * revision 은 원인과 요약 없이 차례와 참여자만, 합침의 변경은 원래 revision 만 읽는다.
+   */
+  private async lastEdits(tx: DocTx, recs: StoredRecord[]): Promise<Map<RecordId, LastEdit>> {
+    const infos = await tx.revisionInfos(recs.map((r) => r.rev));
+    const merged = recs.filter((r) => infos.get(r.rev)?.branch === COMMON);
+    const sources = merged.length ? await tx.changeSources(merged.map((r) => ({ revision: r.rev, record: r.id }))) : new Map<string, RevisionId | null>();
+    const sourceInfos = await tx.revisionInfos([...sources.values()].filter((s): s is RevisionId => !!s));
+    const out = new Map<RecordId, LastEdit>();
+    for (const rec of recs) {
+      const r = infos.get(rec.rev);
+      const source = r?.branch === COMMON ? sources.get(pairKey(rec.rev, rec.id)) : null;
+      if (!r) out.set(rec.id, { participant: null, revision: rec.rev });
+      else if (source) out.set(rec.id, { participant: sourceInfos.get(source)?.participant ?? null, revision: source });
+      else out.set(rec.id, { participant: r.participant, revision: r.id });
+    }
+    return out;
+  }
+
+  /** 지워진 대상의 마지막 type. 글을 만들 때 동기로 부르므로 메모들이 가리키는 대상을 먼저 한 번에 읽어 둔다. */
+  private async removedType(tx: DocTx, state: StateView, ids: RecordId[]): Promise<(id: RecordId) => string | null> {
+    const gone = [...new Set(ids.filter((id) => !state.has(id)))];
+    const types = gone.length ? await tx.lastTypesOf(gone) : new Map<RecordId, string>();
+    return (id: RecordId) => (state.has(id) ? null : (types.get(id) ?? 'target'));
+  }
+
+  async intentOf(tx: DocTx, state: StateView): Promise<IntentView | null> {
+    const rec = state.get(INTENT_ID);
+    if (!rec || !isCoreRecord(rec)) return null;
+    const last = await this.lastEdit(tx, rec);
+    return { text: (rec.content as IntentContent).text, lastEditor: await this.name(tx, last.participant), revision: last.revision };
+  }
+
+  /**
+   * 메모마다 그 메모를 가리키는 플러그인 record 와 그 record 가 붙은 대상. 메모마다 묻지 않고 참조 색인을 한 번에 읽는다(032 2.2절).
+   */
+  private async stickersOf(tx: DocTx, state: StateView, memos: RecordId[]): Promise<Map<RecordId, Sticker[]>> {
+    const refsTo = await this.engine.refs.refsToMany(tx, state, memos);
+    const from = new Map<RecordId, ContentRef[]>();
+    for (const [memo, refs] of refsTo) from.set(memo, refs.filter((r) => r.kind !== 'owner' && !isCoreRecord(state.get(r.from))));
+    const refsFrom = await this.engine.refs.refsFromMany(tx, state, [...new Set([...from.values()].flat().map((r) => r.from))]);
+    const out = new Map<RecordId, Sticker[]>();
+    for (const [memo, refs] of from) {
+      const list = refs.map((r) => ({
+        id: r.from,
+        type: state.get(r.from)!.type,
+        target: (refsFrom.get(r.from) ?? []).find((x) => x.kind !== 'owner' && x.to !== memo)?.to ?? null,
+      }));
+      out.set(memo, list.sort((a, b) => byNumber(a.id, b.id)));
+    }
+    return out;
+  }
+
+  /** 지워진 메모를 가리키는 플러그인 record. 화면에는 그려지지 않는다(029 3.3절). */
+  private async orphanStickers(tx: DocTx, state: StateView): Promise<Array<{ id: RecordId; memo: RecordId }>> {
+    const out: Array<{ id: RecordId; memo: RecordId }> = [];
+    const ids = [...state.values()].filter((rec) => !isCoreRecord(rec) && rec.type !== 'instance').map((rec) => rec.id);
+    for (const [id, refs] of await this.engine.refs.refsFromMany(tx, state, ids)) {
+      for (const ref of refs) {
+        if (ref.soft && isCoreId(ref.to) && !state.has(ref.to)) out.push({ id, memo: ref.to });
+      }
+    }
+    return out.sort((a, b) => byNumber(a.id, b.id));
+  }
+
+  private memos(state: StateView): StoredRecord[] {
+    return [...state.values()].filter((r) => r.type === 'memo' && isCoreRecord(r)).sort((a, b) => byNumber(a.id, b.id));
+  }
+
+  /** 메모 여러 개의 화면 모양. 스티커와 마지막으로 쓴 참여자는 메모마다 묻지 않고 한 번에 읽는다(032 2.2절). */
+  private async memoViews(tx: DocTx, state: StateView, ids: RecordId[]): Promise<MemoView[]> {
+    const live = ids.map((id) => state.get(id)).filter((rec): rec is StoredRecord => !!rec && isCoreRecord(rec) && rec.type === 'memo');
+    const stickers = await this.stickersOf(tx, state, live.map((rec) => rec.id));
+    const edits = await this.lastEdits(tx, live);
+    const gone = await this.removedType(tx, state, live.flatMap((rec) => memoTargets(rec.content)));
+    const out: MemoView[] = [];
+    for (const id of ids) {
+      const rec = state.get(id);
+      if (!rec || !isCoreRecord(rec) || rec.type !== 'memo') {
+        out.push({ id, deleted: true });
+        continue;
+      }
+      const { text, external } = rec.content as MemoContent;
+      out.push({
+        id,
+        deleted: false,
+        text,
+        ...(external ? { external } : {}),
+        display: plainCoreText(text, gone),
+        targets: memoTargets(rec.content).map((t) => (state.has(t) ? { id: t, deleted: false } : { id: t, deleted: true, type: gone(t) ?? 'target' })),
+        stickers: stickers.get(id)!.length,
+        lastEditor: await this.name(tx, edits.get(id)!.participant),
+      });
+    }
+    return out;
+  }
+
+  /** AI 가 읽는 메모 칸(029 5.1절). 범위가 있으면 그 범위에 닿은 메모만 내고 나머지는 개수만 적는다. */
+  /**
+   * 범위에 닿은 메모(범위의 record 를 가리키는 메모와 범위에 붙은 스티커의 메모). 범위가 없으면 전부다.
+   * 범위를 좁힌 read_concept 와 결과물의 재료 글이 같은 함수를 쓴다(029 5.1절, 999 2.1절 2026-11-07).
+   */
+  async scopedMemos(tx: DocTx, state: StateView, inScope: Set<RecordId> | null): Promise<{ shown: StoredRecord[]; total: number }> {
+    const all = this.memos(state);
+    if (!inScope) return { shown: all, total: all.length };
+    const stickers = await this.stickersOf(tx, state, all.map((m) => m.id));
+    const shown = all.filter((m) => memoTargets(m.content).some((t) => inScope.has(t)) || stickers.get(m.id)!.some((s) => inScope.has(s.id)));
+    return { shown, total: all.length };
+  }
+
+  /** 메모 여러 줄(memoLine). 스티커와 지워진 대상은 메모마다 묻지 않고 한 번에 읽는다(032 2.2절). */
+  async memoLines(tx: DocTx, state: StateView, memos: StoredRecord[], withStickers = true, material = false): Promise<string[]> {
+    const stickers = withStickers ? await this.stickersOf(tx, state, memos.map((m) => m.id)) : new Map<RecordId, Sticker[]>();
+    const gone = await this.removedType(tx, state, memos.flatMap((m) => memoTargets(m.content)));
+    const out: string[] = [];
+    for (const m of memos) out.push(await this.memoLine(tx, state, m, withStickers, material, { stickers: stickers.get(m.id) ?? [], gone }));
+    return out;
+  }
+
+  /**
+   * 메모 한 줄. 지워진 대상은 [철수](n1, 지워진 node) 로 적는다. 외부 결과 메모는 도구, 링크, 그림이 있다는 표시를 붙인다(032 8절).
+   * 그림 바이트는 넣지 않는다. material 이면 생성의 재료 글이라 그림은 "그림 있음" 만 적는다. known 은 memoLines 가 미리 읽은 것이다.
+   */
+  async memoLine(
+    tx: DocTx,
+    state: StateView,
+    m: StoredRecord,
+    withStickers = true,
+    material = false,
+    known?: { stickers: Sticker[]; gone: (id: RecordId) => string | null },
+  ): Promise<string> {
+    const gone = known?.gone ?? (await this.removedType(tx, state, memoTargets(m.content)));
+    const stickers = withStickers ? (known?.stickers ?? (await this.stickersOf(tx, state, [m.id])).get(m.id)!) : [];
+    const where = stickers.length
+      ? ` [stickers ${stickers.map((s) => `${s.id}${s.target ? `: ${s.target}${state.has(s.target) ? '' : ' (deleted)'}` : ': work area'}`).join(', ')}]`
+      : '';
+    const { text, external } = m.content as MemoContent;
+    const body = [formatCoreText(text, gone), external ? `[${externalText(external, material)}]` : ''].filter(Boolean).join(' ');
+    return `- (${m.id}) ${body}${where}`;
+  }
+
+  private async memoText(tx: DocTx, state: StateView, inScope: Set<RecordId> | null, mode: MemoMode = inScope ? 'scope' : 'all'): Promise<string[]> {
+    if (mode === 'count') {
+      const total = this.memos(state).length;
+      return [`Memo box (${counted(total, 'memo')}. The text is not included. Read it page by page or search with read_memos)`];
+    }
+    const { shown, total } = await this.scopedMemos(tx, state, mode === 'scope' ? inScope : null);
+    const lines = [mode === 'scope' && inScope ? `Memo box (${counted(shown.length, 'memo')} touching this scope, ${counted(total - shown.length, 'other memo')})` : `Memo box (${counted(total, 'memo')})`];
+    if (total === 0) lines.push('(empty)');
+    lines.push(...(await this.memoLines(tx, state, shown)));
+    const orphans = await this.orphanStickers(tx, state);
+    if (orphans.length) lines.push(`${counted(orphans.length, 'sticker')} of deleted memos: ${orphans.map((o) => `${o.id} (${o.memo})`).join(', ')}. ${orphans.length === 1 ? 'It is' : 'They are'} not shown on the screen. Decide with the person whether to remove ${orphans.length === 1 ? 'it' : 'them'}`);
+    return lines;
+  }
+
+  /**
+   * 플러그인의 범위 읽기. 범위의 id 가 내 상태에 없어 플러그인이 TARGET_NOT_FOUND 로 거절했는데 그 id 가 다른 참여자의 아직 공통에
+   * 들지 않은 변경에만 있으면, 거절 문장에 그렇다고 덧붙인다(032 26절). AI 가 id 를 잘못 짐작한 것과 구별하게 하려는 것이다.
+   */
+  private projectScoped(plugin: LoadedPlugin, view: StateView, id: RecordId, scope: Scope | null, myPending: PendingChange[], othersPending: PendingChange[], conflicts: Conflict[], files: Record<string, unknown> | null = null) {
+    try {
+      return projectOf(this.engine.runner.call(plugin, 'project', [pluginSnapshot(view, id, files), scope, pluginPending(myPending, id)]));
+    } catch (e) {
+      const code = (e as { code?: string }).code;
+      if (!scope || code !== 'TARGET_NOT_FOUND' || !othersPending.length) throw e;
+      const ids = scope.targets ?? (scope.target ? [scope.target] : []);
+      const theirs = this.withOthersState(view, othersPending, conflicts);
+      const onlyTheirs = ids.filter((x) => !view.has(x) && theirs.has(x));
+      if (!onlyTheirs.length) throw e;
+      throw new AicError('TARGET_NOT_FOUND', `${(e as Error).message}. ${onlyTheirs.join(', ')} exist only in other participants' changes not yet in the shared history. Merge with an apply_operation whose steps are empty, then read again`);
+    }
+  }
+
+  /** 글 맨 위의 한 줄. 다른 참여자의 아직 공통에 들지 않은 변경이 몇 개인지와, 아래 글에 빠져 있다는 것(032 26절). */
+  private async othersHeadline(tx: DocTx, othersPending: PendingChange[]): Promise<string> {
+    const who = new Map<string, number>();
+    for (const p of othersPending) {
+      const name = await this.name(tx, p.participant);
+      who.set(name, (who.get(name) ?? 0) + 1);
+    }
+    const parts = [...who].map(([name, n]) => `${name} ${n}`).join(', ');
+    return `Note: there are changes by other participants not yet in the shared history (${parts}). The person's screen shows them, but the concept text below (my state) does not have them. Their content and new ids are in "Changes by other participants" at the end of the text. To merge, send an apply_operation whose steps are empty.`;
+  }
+
+  /**
+   * AI 가 메모함을 쪽으로 나눠 읽거나 찾는다(032 26절). ids 를 주면 그 메모들, query 를 주면 글에 단어가 모두 든 메모다(공백으로
+   * 나눈 단어, 대소문자 무시). offset 과 limit 으로 쪽을 나눈다. 메모 한 줄은 read_concept 의 메모 줄과 같다.
+   */
+  readMemoPage(ctx: RequestContext, q: { ids?: string[]; query?: string; offset?: number; limit?: number }): Promise<{ total: number; matched: number; offset: number; shown: number; text: string }> {
+    return this.tx(ctx, async (tx) => {
+      const view = await this.engine.history.view(tx, ctx.participant);
+      const all = this.memos(view);
+      let picked = all;
+      if (q.ids?.length) {
+        const missing = q.ids.filter((x) => !all.some((m) => m.id === x));
+        if (missing.length) throw new AicError('TARGET_NOT_FOUND', `Memos ${missing.join(', ')} are not in the memo box`);
+        picked = q.ids.map((x) => all.find((m) => m.id === x)!);
+      }
+      const words = (q.query ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+      const lineOf = new Map<RecordId, string>();
+      if (words.length) {
+        const kept: StoredRecord[] = [];
+        const lines = await this.memoLines(tx, view, picked);
+        for (const [i, m] of picked.entries()) {
+          lineOf.set(m.id, lines[i]);
+          if (words.every((w) => lines[i].toLowerCase().includes(w))) kept.push(m);
+        }
+        picked = kept;
+      }
+      const offset = Math.max(0, q.offset ?? 0);
+      const limit = Math.min(MEMO_PAGE_MAX, Math.max(1, q.limit ?? MEMO_PAGE_DEFAULT));
+      const page = picked.slice(offset, offset + limit);
+      const chosen = words.length || q.ids?.length ? `of the ${picked.length} picked, ` : '';
+      const lines = [`Memo box: ${counted(all.length, 'memo')}, ${chosen}${page.length ? `number ${offset + 1} to ${offset + page.length}` : 'nothing to show'}`];
+      const rest = await this.memoLines(tx, view, page.filter((m) => !lineOf.has(m.id)));
+      let next = 0;
+      for (const m of page) lines.push(lineOf.get(m.id) ?? rest[next++]);
+      if (offset + page.length < picked.length) lines.push(`Next page: offset ${offset + page.length}`);
+      return { total: all.length, matched: picked.length, offset, shown: page.length, text: lines.join('\n') };
+    });
+  }
+
+  /** 사람의 지금 선택 한 줄(030 6.2절). 첫 구현은 사람이 하나라고 본다. */
+  private async selectionLine(tx: DocTx): Promise<string> {
+    for (const p of await tx.participants()) {
+      if (p.kind !== 'human') continue;
+      // 지금 선택은 글 결과물의 선택과 개념 화면 선택을 합쳐 하나다(032 30절)
+      const c = await tx.currentConceptSelection(p.id);
+      if (c) return conceptSelectionLine(c);
+      const s = await tx.currentSelection(p.id);
+      if (!s) continue;
+      const head = s.text.length > 30 ? `${s.text.slice(0, 30)}...` : s.text;
+      return `Current selection: ${s.id}, scenes ${s.targets.join(', ')}, "${head}"${s.words ? `, words "${s.words}"` : ''}. Read it with read_selection`;
+    }
+    return 'Current selection: none';
+  }
+
+  /**
+   * 원인의 건넨 결과물을 읽는 글(033 4.1절 "읽기 글"). "결과물 art3 의 s2, s3 을 건네 조작함" 처럼 건넨 사실만 적고 들였다고
+   * 말하지 않는다. 실제로 무엇을 들였는지는 플러그인의 변경 요약이 말한다. 확정 안 된 변경이 든 결과물이면 함께 적는다.
+   */
+  private async passedArtifactText(tx: DocTx, cause: unknown): Promise<string | null> {
+    const passed = (cause as Cause | null)?.artifact;
+    if (!passed) return null;
+    const a = await tx.artifact(passed.id);
+    const unconfirmed = a ? (await tx.generation(a.generation))?.unconfirmed : false;
+    return `Operated with ${passed.keys.join(', ')} of output ${passed.id} handed over${unconfirmed ? ' (an output that includes unconfirmed changes)' : ''}`;
+  }
+
+  private async selectionOf(tx: DocTx, id: string | undefined) {
+    if (!id) return undefined;
+    const s = await tx.selection(id);
+    if (s) return { id: s.id, artifact: s.artifact, text: s.text, words: s.words, targets: s.targets, at: s.createdAt };
+    const c = await tx.conceptSelection(id);
+    if (c) return { id: c.id, instance: c.instance, role: c.role, words: c.said, targets: c.records, at: c.createdAt };
+    return { id, missing: true };
+  }
+
+  /**
+   * 개념 읽기의 플러그인. 낮은 코드로도 읽되, 이 작업을 쓴 코드보다 낮으면 안내를 단다. 새 코드가 더한 record 를 조용히
+   * 뺀 채 정상이라고 하지 않기 위해서다(033 4.3절).
+   */
+  async conceptPlugin(tx: DocTx, instance: RecordId): Promise<ConceptPlugin> {
+    // 읽기이므로 지운 화면도 돌려준다(032 41.3절). 그때의 이력과 [보기] 를 읽어야 한다
+    const { content, plugin, cmp } = await this.engine.instanceOf(tx, instance, 'read');
+    return { plugin, older: cmp < 0 ? olderText(content, plugin) : null, removed: !content.active && !content.movedTo, moved: content.movedTo ?? null };
+  }
+
+  /** 상태와 변경 목록을 같은 저장 작업에서 읽으므로 같은 때를 가리킨다. 다른 참여자의 변경은 범위와 상관없이 전체를 모은다. */
+  /**
+   * forScreen 이면 화면이 쓰지 않는 메모(memos 와 글 속 메모 줄)를 만들지 않는다. 화면은 메모를 readMemos 로 읽는다.
+   * 메모가 수백 개인 작업에서 화면을 다시 읽을 때마다 메모 전체를 두 번 만들던 시간을 덜려는 것이다.
+   */
+  readConcept(ctx: RequestContext, scope: Scope | null = null, instance: RecordId | null = null, opts: { forScreen?: boolean; memos?: MemoMode } = {}): Promise<ConceptRead> {
+    return this.tx(ctx, async (tx) => {
+      // 사람이 커서를 가져간 뒤 AI 가 개념이나 변경을 다시 읽으면 다시 쓸 수 있다(032 33절). 읽는 AI 대화(참여자와 MCP 연결)의 것만 푼다
+      this.engine.cursors.reread(ctx.documentId, ctx.participant, ctx.connection);
+      const id = await this.engine.conceptInstance(tx, instance);
+      const { plugin, older, removed } = await this.conceptPlugin(tx, id);
+      const editing = await this.engine.editingInfo(tx);
+      const proposal = await this.engine.openProposalView(tx);
+      const view = await this.engine.history.view(tx, ctx.participant);
+      const myPending = (await this.engine.history.pendingRevisions(tx, ctx.participant)).map(toPendingChange);
+      const othersPending = await this.others(tx, ctx.participant);
+      const base = (await tx.latestRevision())!;
+      const notices = await this.noticesFor(tx, ctx.participant);
+      const conflicts = await this.openConflicts(tx);
+      // 이 인스턴스의 record 가 가리키는 작업 파일의 사실. AI 는 파일을 직접 읽지 않고 플러그인이 보이는 것만 읽는다(rawdev 2026-11-25)
+      const files = await pluginFileFacts(tx, view, id);
+      const projected = this.projectScoped(plugin, view, id, scope, myPending, othersPending, conflicts, files);
+      const intent = await this.intentOf(tx, view);
+
+      const content = view.get(id)?.content as InstanceContent | undefined;
+      const title = this.engine.runner.call(plugin, 'describe', []).title;
+      const lines = [editingLine(editing, await this.engine.instanceInfos(tx))];
+      if (proposal) lines.push(proposalLine(proposal));
+      if (older) lines.push(older);
+      // 등록 사이트의 알림이 이 플러그인에 걸렸으면 한 줄로 알린다(036 18절). 막은 플러그인은 위의 conceptPlugin 이 거절했다
+      const advised = this.engine.advisory(plugin)?.line;
+      if (advised) lines.push(advised);
+      // 다른 참여자의 미반영 변경은 글 끝에 있어서, 메모가 많으면 AI 가 거기까지 읽지 못하고 빈 화면으로 안다(032 26절). 맨 위에 알린다.
+      if (othersPending.length) lines.push(await this.othersHeadline(tx, othersPending));
+      lines.push(`Work ${ctx.documentId}, screen ${id} (${content?.title ?? title} ${content?.version ?? ''})${removed ? ', removed screen' : ''}, base revision ${base}, ${projected.scopeLabel}`);
+      if (removed) lines.push(removedLine(id));
+      if (intent) lines.push(`Work intent: ${intent.text} (last written by ${intent.lastEditor}, ${intent.revision})`);
+      lines.push('(* marks my changes not yet in the shared history. When the person makes an operation, changes up to what that person saw are taken in. Do not send them again)', '', projected.text, '');
+      const inScope = scope && projected.records ? new Set(projected.records) : null;
+      const memoMode: MemoMode = opts.memos ?? (inScope ? 'scope' : this.memos(view).length <= MEMO_FULL_MAX ? 'all' : 'count');
+      if (opts.forScreen) lines.push('Memo box: the screen reads it with readMemos', '');
+      else lines.push(...(await this.memoText(tx, view, inScope, memoMode)), '');
+      if (myPending.length) lines.push('My changes not yet in the shared history', ...(await this.pendingText(tx, myPending, false)), '');
+      else lines.push('My changes not yet in the shared history: none');
+      if (othersPending.length) lines.push('Changes by other participants not yet in the shared history', ...(await this.othersPendingText(tx, othersPending)), '');
+      else lines.push('Changes by other participants not yet in the shared history: none');
+      if (notices.length) lines.push('Notices', ...notices.map((n) => `- ${n.message}`));
+      else lines.push('Notices: none');
+      if (conflicts.length) lines.push('Conflicts the person must choose', ...(await this.conflictLines(tx, conflicts)));
+      else lines.push('Conflicts the person must choose: none');
+      lines.push(await this.selectionLine(tx));
+      // 사람이 화면에서 고르기만 하고 보내지 않은 것이 있으면 알린다(032 30절 11번). 내용은 read_selection 이 읽는다
+      lines.push(...(await pickLines(this.engine, tx)));
+
+      // 호스트 화면은 다른 참여자의 변경까지 얹어 표시를 단다. 플러그인에는 코어 record 와 다른 인스턴스의 record 를 넘기지 않는다.
+      const othersState = othersPending.length ? this.withOthersState(view, othersPending, conflicts) : null;
+      const withOthers = othersState
+        ? projectOf(this.engine.runner.call(plugin, 'project', [pluginSnapshot(othersState, id, await pluginFileFacts(tx, othersState, id)), scope, pluginPending(myPending, id)])).json
+        : projected.json;
+
+      const memos: MemoView[] = [];
+      if (!opts.forScreen && memoMode !== 'count') {
+        const { shown } = await this.scopedMemos(tx, view, memoMode === 'scope' ? inScope : null);
+        memos.push(...(await this.memoViews(tx, view, shown.map((m) => m.id))));
+      }
+      return {
+        me: ctx.participant,
+        base,
+        scope: projected.scopeLabel,
+        body: projected.json,
+        text: lines.join('\n'),
+        intent,
+        memos,
+        memoCount: this.memos(view).length,
+        myPending,
+        othersPending,
+        notices,
+        conflicts,
+        withOthers,
+        instance: id,
+        editing,
+        ...(proposal ? { switch_proposal: proposal } : {}),
+        ...(older ? { incomplete: 'older_plugin' as const } : {}),
+      };
+    });
+  }
+
+  /**
+   * 화면의 메모함과 스티커가 읽는 메모(029 5.2절). withOthers 와 같은 상태에서 읽고 그 기준 revision 을 함께 준다.
+   * 플러그인을 부르지 않으므로 플러그인을 불러오지 못해도 열린다(029 4.1절).
+   */
+  readMemos(ctx: RequestContext, ids: RecordId[] | null = null): Promise<MemosRead> {
+    return this.tx(ctx, async (tx) => {
+      const state = await this.screenState(tx, ctx.participant);
+      const list = ids ?? this.memos(state).map((m) => m.id);
+      const memos = await this.memoViews(tx, state, list);
+      return { base: (await tx.latestRevision())!, intent: await this.intentOf(tx, state), memos, memoDataVersion: MEMO_DATA_VERSION };
+    });
+  }
+
+  /**
+   * 외부 결과 메모의 그림(032 10.3절). 그 작업의 메모 record 가 지금이나 과거에 실제로 가리킨 digest 만 내준다. blobs 표는 digest 로
+   * 모든 작업이 함께 쓰므로, 다른 작업의 그림, 메모가 가리키지 않는 blob(재료 글, 외부 연결의 원문)은 없는 것으로 다룬다. 지운
+   * 메모의 그림도 과거 record 가 가리켰으므로 내준다(history 를 되살릴 수 있다). 형식은 그 메모 record 의 mediaType 이고, 내주기
+   * 전에 내용의 첫 바이트를 다시 본다.
+   */
+  memoImage(ctx: RequestContext, digest: string): Promise<{ mediaType: string; bytes: Buffer } | null> {
+    return this.tx(ctx, async (tx) => {
+      if (!/^[0-9a-f]{64}$/.test(digest)) return null;
+      let mediaType: string | null = null;
+      for (const c of await tx.changesOfType('memo')) {
+        if (c.owner !== null) continue;
+        for (const content of [c.after, c.before]) {
+          const image = (content as MemoContent | null)?.external?.image;
+          if (image?.digest === digest) mediaType = image.mediaType;
+        }
+        if (mediaType) break;
+      }
+      if (!mediaType || !MEMO_IMAGE_TYPES.includes(mediaType)) return null;
+      const bytes = await tx.blobBytes(digest);
+      if (!bytes || sniffImage(bytes) !== mediaType) return null;
+      return { mediaType, bytes };
+    });
+  }
+
+  /** since 뒤의 새 변경과, 그 전부터 남아 있는 내 변경을 나눠 돌려준다(011 11.1절). */
+  async readChanges(ctx: RequestContext, since: RevisionId | null = null): Promise<ChangesRead> {
+    if (since !== null && !isRevisionId(since)) throw new AicError('INVALID_INPUT', 'since must be a revision id such as h17');
+    return this.tx(ctx, async (tx) => {
+      this.engine.cursors.reread(ctx.documentId, ctx.participant, ctx.connection);
+      if (since !== null && !(await tx.revisionInfo(since))) throw new AicError('INVALID_INPUT', `${since} is not in this work`);
+      const sinceSeq = since ? revisionSeq(since) : 0;
+      const newChanges: ChangesRead['newChanges'] = [];
+      const passed = new Map<RevisionId, string>();
+      const pendingSet = new Set<string>();
+      // 아직 공통에 들지 않은 revision 의 id 만 쓰므로 변경은 읽지 않는다
+      for (const b of await tx.branches()) {
+        if (b.participant === COMMON) continue;
+        for (const r of await tx.revisionsOf(b.participant, revisionSeq(b.lastApplied))) pendingSet.add(r.id);
+      }
+      // 공통에 바로 든 것 가운데 보정, 옮김, 인스턴스 더하기와 버전 올리기는 누가 한 일이라 함께 적는다(032 3.5절, 033 4.3절).
+      // 사람이 공통에 들기 전에 거둔 변경과 그 표시는 싣지 않는다(032 42.2절). 표시는 그 변경보다 뒤라 같은 구간에 있다
+      const shown = liveRevisions(await tx.allRevisions(sinceSeq)).filter((r) => r.branch !== COMMON || r.kind === 'correction' || r.kind === 'switch' || r.kind === 'instance');
+      const changesOf = await tx.changesOfRevisions(shown.map((r) => r.id));
+      // 옮김을 제안한 참여자의 종류. 옮김의 글이 그것에 따라 다르다
+      const proposer = async (id: unknown): Promise<'human' | 'ai'> => (typeof id === 'string' && (await tx.participant(id))?.kind === 'human' ? 'human' : 'ai');
+      for (const r of shown) {
+        const changes = changesOf.get(r.id)!;
+        const about = revisionAbout(r, changes, r.kind === 'switch' ? await proposer((r.cause as SwitchCause | null)?.proposedBy) : 'ai');
+        newChanges.push({
+          ...toPendingChange({ ...r, changes }),
+          inCommon: !pendingSet.has(r.id),
+          mine: r.participant === ctx.participant,
+          ...(about ? { about } : {}),
+        });
+        const handed = await this.passedArtifactText(tx, r.cause);
+        if (handed) passed.set(r.id, handed);
+      }
+      const myEarlierPending = (await this.engine.history.pendingRevisions(tx, ctx.participant))
+        .filter((r) => r.seq <= sinceSeq)
+        .map((r) => {
+          const about = revisionAbout(r, r.changes, 'ai');
+          return { ...toPendingChange(r), ...(about ? { about } : {}) };
+        });
+      const latest = (await tx.latestRevision())!;
+      const notices = await this.noticesFor(tx, ctx.participant);
+      const conflicts = await this.openConflicts(tx);
+      const editing = await this.engine.editingInfo(tx);
+      const proposal = await this.engine.openProposalView(tx);
+      const lines = [editingLine(editing, await this.engine.instanceInfos(tx))];
+      if (proposal) lines.push(proposalLine(proposal));
+      lines.push(`Work ${ctx.documentId}, changes ${since ? `after ${since}` : 'from the start'}, current last revision ${latest}. Do not use this response as a base. Get the base with read_concept before making an operation.`);
+      if (newChanges.length) {
+        lines.push('New changes');
+        for (const c of newChanges) {
+          const handed = passed.get(c.revision);
+          lines.push(`- ${c.revision} ${await this.name(tx, c.participant)}${c.mine ? ' (me)' : ''}${c.inCommon ? '' : ', not in the shared history yet'}: ${sentences(lineSummary(c.summary, c.revision), handed, createdText(c.changes))}`);
+        }
+      } else lines.push('New changes: none');
+      if (myEarlierPending.length) lines.push('My changes left from before', ...(await this.pendingText(tx, myEarlierPending, false)));
+      if (notices.length) lines.push('Notices', ...notices.map((n) => `- ${n.message}`));
+      if (conflicts.length) lines.push('Conflicts the person must choose', ...(await this.conflictLines(tx, conflicts)));
+      lines.push(await this.selectionLine(tx));
+      // 사람이 화면에서 고르기만 하고 보내지 않은 것이 있으면 알린다(032 30절 11번). 내용은 read_selection 이 읽는다
+      lines.push(...(await pickLines(this.engine, tx)));
+      return { latest, since, newChanges, myEarlierPending, notices, conflicts, editing, ...(proposal ? { switch_proposal: proposal } : {}), text: lines.join('\n') };
+    });
+  }
+
+  /** 호스트 화면의 위쪽 줄과 옮기기 띠(032 10.3절). 인스턴스, 편집 인스턴스, 열린 제안, 마지막 옮김. */
+  readInstances(ctx: RequestContext) {
+    return this.tx(ctx, async (tx) => {
+      const last = await lastSwitch(tx);
+      const instances = await this.engine.instanceInfos(tx);
+      return {
+        instances,
+        // 화면 그룹(032 43.2절). 화면 목록이 그룹 머리로 묶는다
+        groups: await this.engine.groupInfos(tx, instances),
+        editing: await this.engine.editingInfo(tx),
+        proposal: await this.engine.openProposalView(tx),
+        lastSwitch: last ? { revision: last.id, ...(last.cause as SwitchCause) } : null,
+        latest: (await tx.latestRevision())!,
+        // 누가 개념을 고치는지(032 33절). 화면의 띠가 읽는다
+        cursor: this.engine.cursors.view(ctx.documentId),
+      };
+      // 옮긴 뒤 화면이 이것과 화면 읽기를 함께 부른다. 읽기 전용이라 서버 DB 에서 다른 요청의 차례를 기다리지 않는다(032 22절 9번)
+    }, true);
+  }
+
+  /**
+   * aic watch 가 AI 를 깨울 때 싣는 답의 재료(032 22절 1번). 요청한 참여자의 몫이 아닌 아직 공통에 들지 않은 변경(응답의
+   * others_pending 과 같은 것)을 시간 순으로 WAITING_MAX 개까지 한 줄 요약으로 싣고 나머지는 개수만 적는다. latest 는
+   * read_concept 가 주는 기준과 같다. 알림일 뿐이고 동의와 확인의 규칙(3.4절)은 그대로다.
+   */
+  readWaiting(ctx: RequestContext): Promise<WaitingRead> {
+    return this.tx(ctx, (tx) => this.waitingIn(tx, ctx.participant));
+  }
+
+  /**
+   * readWaiting 의 몸. aic watch 의 읽기 한 번(Generations.readWatch)이 같은 저장 작업 안에서 부른다. 요약만 실으므로 변경의 내용은 읽지
+   * 않는다(others 와 같은 revision 이고 같은 차례다).
+   */
+  async waitingIn(tx: DocTx, participant: string): Promise<WaitingRead> {
+    const all: Array<{ revision: RevisionId; participant: string; summary: string }> = [];
+    for (const b of await tx.branches()) {
+      if (b.participant === COMMON || b.participant === participant) continue;
+      // 거둔 변경과 그 표시는 뺀다(032 42.2절)
+      for (const r of liveRevisions(await tx.revisionsOf(b.participant, revisionSeq(b.lastApplied)))) all.push({ revision: r.id, participant: r.participant ?? '', summary: r.summary });
+    }
+    all.sort((a, b) => revisionSeq(a.revision) - revisionSeq(b.revision));
+    const pending: WaitingRead['pending'] = [];
+    for (const p of all.slice(0, WAITING_MAX)) {
+      pending.push({ revision: p.revision, participant: p.participant, name: await this.name(tx, p.participant), summary: lineSummary(p.summary, p.revision) });
+    }
+    return { latest: (await tx.latestRevision())!, pending, more: all.length - pending.length };
+  }
+
+  /**
+   * 대화를 시작할 때 AI 가 인사에 쓰는 작업의 마지막 변경(032 25절). 누가 했든 가장 나중의 변경이고, 합치기와 처음 만들기처럼
+   * 사람이 한 일이 아닌 기록은 건너뛴다(뒤에서 LAST_CHANGE_LOOKBACK 개까지 본다). switchPending 은 열린 옮기기 제안이 있는지다.
+   */
+  readLastChange(ctx: RequestContext): Promise<{ lastChange: { revision: string; at: string; participant: string | null; name: string; summary: string } | null; switchPending: boolean }> {
+    return this.tx(ctx, async (tx) => {
+      const switchPending = (await this.engine.openProposalView(tx)) !== null;
+      const latestId = await tx.latestRevision();
+      const latest = latestId ? await tx.revisionInfo(latestId) : null;
+      if (!latest) return { lastChange: null, switchPending };
+      // 사람이 공통에 들기 전에 거둔 변경과 그 표시는 건너뛴다(032 42.2절)
+      const recent = liveRevisions(await tx.allRevisions(Math.max(0, latest.seq - LAST_CHANGE_LOOKBACK)));
+      const pick = [...recent].reverse().find((r) => r.kind !== 'merge' && r.kind !== 'init');
+      if (!pick) return { lastChange: null, switchPending };
+      return {
+        lastChange: { revision: pick.id, at: pick.createdAt, participant: pick.participant, name: await this.name(tx, pick.participant), summary: lineSummary(pick.summary, pick.id) },
+        switchPending,
+      };
+    });
+  }
+
+  /** 이 작업의 AI 참여자와 이름(032 22절 2번). 활동은 코어의 메모리에 있으므로 서버가 이 목록에 붙인다. */
+  aiParticipants(ctx: RequestContext): Promise<Array<{ participant: string; name: string }>> {
+    return this.tx(ctx, async (tx) => {
+      const out: Array<{ participant: string; name: string }> = [];
+      for (const b of await tx.branches()) {
+        if (b.participant === COMMON) continue;
+        const p = await tx.participant(b.participant);
+        if (p?.kind === 'ai') out.push({ participant: p.id, name: p.name });
+      }
+      return out;
+    });
+  }
+
+  /** 화면에 띄울 인스턴스와 그 패키지. 빼면 편집 인스턴스다. 화면은 편집 인스턴스만 띄운다(999 3.1절). */
+  screenOf(ctx: RequestContext, instance: RecordId | null = null) {
+    return this.tx(ctx, async (tx) => {
+      const editing = await this.engine.editingInfo(tx);
+      const id = instance ?? editing.id;
+      const info = (await this.engine.instanceInfos(tx)).find((i) => i.id === id);
+      if (!info) throw new AicError('TARGET_NOT_FOUND', `Cannot find instance ${id}`);
+      return { instance: id, package: info.package, title: info.title, kind: info.kind, editing };
+    }, true);
+  }
+
+  /** revision 이면 그때의 상태와 바뀐 것과 원인을, record 면 그 record 를 바꾼 revision 들을 돌려준다. */
+  readHistory(ctx: RequestContext, at: RevisionId | RecordId) {
+    return this.tx(ctx, async (tx) => {
+      if (isRevisionId(at)) {
+        const r = await tx.revision(at);
+        if (!r) throw new AicError('TARGET_NOT_FOUND', `Revision ${at} does not exist`);
+        // 그때 편집하던 인스턴스의 화면으로 그린다. 외부 연결 인스턴스는 개념이 없으므로 작업을 만들 때의 개념 인스턴스로 그린다.
+        let instance = (await editingAt(tx, at))!;
+        if (((await this.engine.history.commonState(tx)).get(instance)?.content as InstanceContent | undefined)?.package === LINK_PACKAGE) instance = (await creatingInstance(tx))!;
+        // 그때 고치던 화면이 지금 지운 화면이어도, 보관 작업으로 옮긴 화면이어도 읽는다(032 41.3절 2번, 43.4절 2번). 옮긴 화면의 지금 내용은 보관 작업에 있다
+        const { plugin, older, removed, moved } = await this.conceptPlugin(tx, instance);
+        const past = await this.engine.history.viewAtRevision(tx, at);
+        const body = projectOf(this.engine.runner.call(plugin, 'project', [pluginSnapshot(past, instance), null, []]));
+        const movedLine = moved ? `Screen ${instance} was moved to archive work ${moved.document} as ${moved.instance}. This is its state at that time` : null;
+        const head = [removed ? removedLine(instance) : null, movedLine, older].filter(Boolean).join('\n');
+        // 사람이 공통에 들기 전에 되돌려 거둔 변경이면 그 표시를 싣는다. 거둔 것도 지우지 않고 남는다(032 42.2절)
+        const withdrawn = r.branch !== COMMON && r.kind === 'op' && withdrawnIn(await tx.revisionsOf(r.branch, r.seq)).has(at);
+        return {
+          revision: at,
+          who: await this.name(tx, r.participant),
+          kind: r.kind,
+          ...(withdrawn ? { withdrawn: true as const } : {}),
+          tool: r.tool,
+          cause: r.cause,
+          // 원인의 선택을 펼친다. 어느 결과물의 어느 부분을 골랐고 사람이 무엇이라 했는지가 함께 남는다(030 6.3절).
+          selection: await this.selectionOf(tx, (r.cause as { selection?: string } | null)?.selection),
+          summary: r.summary,
+          createdAt: r.createdAt,
+          inCommon: r.branch === COMMON,
+          parents: r.parents,
+          changes: await tx.changesOf(at),
+          instance,
+          ...(removed ? { removed: true as const } : {}),
+          ...(moved ? { movedTo: moved } : {}),
+          state: head ? `${head}\n${body.text}` : body.text,
+          ...(older ? { incomplete: 'older_plugin' as const } : {}),
+        };
+      }
+      const revisions: Array<{ revision: RevisionId; who: string; summary: string; before: unknown; after: unknown; withdrawn?: true }> = [];
+      // 공통에 바로 넣는 것(보정, 처음, 인스턴스 더하기와 버전 올리기)도 훑는다. 합치기는 원래 변경과 겹치므로 뺀다(032 3.6절).
+      const all = await tx.allRevisions();
+      const scanned = all.filter((r) => r.branch !== COMMON || r.kind === 'correction' || r.kind === 'init' || r.kind === 'instance');
+      // 사람이 공통에 들기 전에 되돌려 거둔 변경은 그 표시를 달아 남긴다(032 42.2절)
+      const withdrawn = withdrawnIn(all);
+      const changesOf = await tx.changesOfRevisions(scanned.map((r) => r.id));
+      for (const r of scanned) {
+        for (const c of changesOf.get(r.id)!) {
+          if (c.record === at) revisions.push({ revision: r.id, who: await this.name(tx, r.participant), summary: r.summary, before: c.before, after: c.after, ...(withdrawn.has(r.id) ? { withdrawn: true as const } : {}) });
+        }
+      }
+      if (revisions.length === 0) throw new AicError('TARGET_NOT_FOUND', `There is no record of ${at}`);
+      return { record: at, revisions };
+    });
+  }
+
+  /**
+   * 이 컴퓨터의 코어에 올린 플러그인 전체(034 3절, 032 23절). 1단계 요약본은 이것 하나다(037 3절). 설명서가 있으면 manual,
+   * 예제가 있으면 samples(id, 제목)가 붙는다. ctx 를 주면 그 작업에 이미 있는 같은 패키지의 인스턴스 id 를 instances 에 적는다.
+   * 주지 않으면 instances 칸이 없다.
+   */
+  async listPlugins(ctx?: RequestContext) {
+    const plugins = this.engine.availablePlugins().map((p) => this.withAdvisory(p));
+    // 사람이 설치한 플러그인이 하나라도 있으면 그 소개 글이 올린 사람의 글임을 한 번 알린다(036 15절)
+    const note = plugins.some((p) => p.origin === 'installed') ? { uploaderNote: UPLOADER_NOTE } : {};
+    if (!ctx) return { ...note, plugins };
+    return this.tx(ctx, async (tx) => {
+      const instances = await this.engine.instanceInfos(tx);
+      return { document: ctx.documentId, ...note, plugins: plugins.map((p) => ({ ...p, instances: instances.filter((i) => i.package === p.package).map((i) => i.id) })) };
+    });
+  }
+
+  /**
+   * 등록 사이트의 알림(036 18절)이 걸린 플러그인이면 advisory 에 그 한 줄을 붙인다. 알림으로 막은 플러그인은 blocked 를 붙이고 올린
+   * 사람이 쓴 소개와 예(about, examples)를 싣지 않는다. 사이트가 위험하다고 본 플러그인의 글을 AI 에게 건네지 않으려는 것이다.
+   */
+  private withAdvisory<T extends { package: string; about?: string; examples?: unknown }>(p: T) {
+    const loaded = this.engine.loadedPlugin(p.package);
+    const a = loaded ? this.engine.advisory(loaded) : null;
+    if (!a) return p;
+    if (!a.blocked) return { ...p, advisory: a.line };
+    const { about: _about, examples: _examples, ...rest } = p;
+    return { ...rest, advisory: a.line, blocked: true as const };
+  }
+
+  /**
+   * 인스턴스 목록, 지금 편집 인스턴스, 열린 옮기기 제안과 편집 인스턴스의 조작(032 9절). 플러그인 조작은 편집 인스턴스로만
+   * 가므로 그 플러그인의 조작을 낸다. 첫 칸 editingText 가 "지금 편집" 한 줄이다(032 3.5절). 이 컴퓨터의 연결 이름 목록(주소와
+   * 인증 정보 없이)과 외부 연결 인스턴스마다 저장한 설명의 요약과 지원 수준을 함께 낸다. 편집 인스턴스가 외부 연결이면 개념
+   * 조작이 없고 코어 조작과 외부 연결 도구만 쓴다.
+   * guides 는 이 작업에 활성 인스턴스가 있는 패키지마다 화면 사용법 하나다(037 4절). 편집 인스턴스의 패키지가 먼저이고 나머지는
+   * 패키지 id 차례다. 설치된 플러그인 전체는 싣지 않는다. 그것은 list_plugins 의 몫이다(037 2절). opts.guides 가 false 면 사용법을
+   * 만들지 않는다(list_documents 처럼 작업마다 이름만 필요한 곳).
+   */
+  async describeDocument(ctx: RequestContext, opts: { guides?: boolean; archived?: boolean } = {}) {
+    // 연결 정의는 파일이므로 저장 작업 밖에서 읽는다.
+    let connections: ConnectionInfo[] = [];
+    let connectionsError: string | null = null;
+    try {
+      connections = connectionInfos(this.engine.connections);
+    } catch (e) {
+      connectionsError = `Could not read the connection definition file: ${(e as Error).message}`;
+    }
+    // 연결마다 지금 지문. 저장한 설명이 다른 지문에서 읽은 것이면 비용을 "확인 전" 으로 싣는다(032 31.10절).
+    const bindings = new Map(connections.map((c) => [c.name, this.engine.linkBinding(c.name)]));
+    return this.tx(ctx, async (tx) => {
+      // records 전체를 먼저 읽는다. 뒤의 인스턴스와 그룹 읽기는 그것에서 거르므로 원격 DB 에 다시 묻지 않는다(032 2.2절)
+      const commonRecords = await this.engine.history.commonState(tx);
+      const editing = await this.engine.editingInfo(tx);
+      const all = await this.engine.instanceInfos(tx);
+      // 화면 목록은 활성 화면만 싣는다. 지운 화면은 수만, 옮긴 화면은 보관 작업과 수만 싣고, archived 로 부르면 그 목록도 싣는다(032 43.5절)
+      const instances = all.filter((i) => i.active);
+      const screens = screensView(all, await this.engine.groupInfos(tx, all), opts.archived === true);
+      const proposal = await this.engine.openProposalView(tx);
+      const instance = commonRecords.get(editing.id);
+      const links = [];
+      for (const i of instances) {
+        if (i.kind !== 'link') continue;
+        // 연결 승인이 필요하다는 사실만 싣는다. 승인 주소는 사람의 외부 연결 화면에만 있다(032 31.6절).
+        const approvalRequired = i.connection ? this.engine.linkApproval(i.connection, ctx.documentId) : false;
+        const binding = i.connection ? (bindings.get(i.connection) ?? null) : null;
+        // 사람이 고른 연결 설정(032 32절). 사람이 값을 바꾸면 다음 읽기에서 AI 가 안다.
+        const chosen = (commonRecords.get(i.id)?.content as InstanceContent | undefined)?.chosen;
+        links.push({ instance: i.id, connection: i.connection, connectionDefined: connections.some((c) => c.name === i.connection), ...(await linkSummary(tx, i.id, binding, chosen)), approvalRequired });
+      }
+      const common = {
+        editingText: [editingLine(editing, instances), ...(proposal ? [proposalLine(proposal)] : [])].join('\n'),
+        document: ctx.documentId,
+        instances,
+        ...screens,
+        editing,
+        switch_proposal: proposal,
+        instance: { id: editing.id, ...(instance?.content as object) },
+        connections,
+        ...(connectionsError ? { connectionsError } : {}),
+        links,
+        memoDataVersion: MEMO_DATA_VERSION,
+      };
+      // 화면 사용법은 패키지마다 한 번이다. 편집 인스턴스의 것은 이미 부른 describe 의 글을 쓴다(037 4절).
+      const editingPackage = editing.kind === 'link' ? LINK_PACKAGE : (instances.find((i) => i.id === editing.id)?.package ?? '');
+      // 사람이 설치한 플러그인의 인스턴스가 있으면 그 플러그인의 글(사용법, 조작 설명, 개념 글)이 올린 사람의 글임을 한 번 알린다(036 15절)
+      const uploaded = instances.some((i) => i.active && isUploaded(this.engine.loadedPlugin(i.package)));
+      const guides = (editingGuide: string) =>
+        opts.guides === false
+          ? {}
+          : uploaded
+            ? { uploaderNote: UPLOADER_NOTE, guides: this.guidesOf(instances, editingPackage, editingGuide) }
+            : { guides: this.guidesOf(instances, editingPackage, editingGuide) };
+      if (editing.kind === 'link') {
+        // 코어 조작은 어느 인스턴스에서나 같다(029 5.1절).
+        return {
+          ...common,
+          id: LINK_PACKAGE,
+          title: editing.title,
+          operations: [...CORE_OPERATION_DESCRIPTIONS],
+          coreMarkGuide: CORE_MARK_GUIDE,
+          ...guides(LINK_GUIDE),
+        };
+      }
+      let plugin: LoadedPlugin;
+      try {
+        plugin = await this.engine.pluginOf(tx, editing.id, 'read');
+      } catch (e) {
+        const blocked = e instanceof AicError && e.reason === 'plugin_blocked';
+        if (!(e instanceof AicError) || (e.code !== 'INCOMPATIBLE_VERSION' && !blocked)) throw e;
+        // 편집 인스턴스의 플러그인이 이 컴퓨터에 없거나 열리지 않는다(036 14.4절, 032 2.4절 10번). 작업은 열고, 그 화면은 쓰지 못한다는 것과
+        // 어디서나 되는 코어 조작만 낸다. 인스턴스 목록의 notice 에 까닭이 있다. 알림으로 막은 플러그인(036 18절)도 같고, 까닭은 거절의 글이다.
+        const pkg = instances.find((i) => i.id === editing.id)?.package ?? '';
+        const unusable = blocked ? e.message : (this.engine.instanceNotice((instance?.content ?? {}) as InstanceContent).notice ?? e.message);
+        return { ...common, id: pkg, title: editing.title, unusable, operations: [...CORE_OPERATION_DESCRIPTIONS], coreMarkGuide: CORE_MARK_GUIDE, ...guides('') };
+      }
+      const { aiGuide, ...d } = this.engine.runner.call(plugin, 'describe', []);
+      return {
+        ...common,
+        ...d,
+        // 편집 인스턴스의 화면을 read_content 로 읽을 수 있다(플러그인에 readContent 가 있다). 다른 인스턴스의 것은 guides 의 항목에 있다
+        ...(this.engine.runner.has(plugin, 'readContent') ? { readContent: true as const } : {}),
+        operations: [...d.operations, ...CORE_OPERATION_DESCRIPTIONS],
+        coreMarkGuide: CORE_MARK_GUIDE,
+        ...guides(aiGuide),
+      };
+    });
+  }
+
+  /**
+   * 이 작업에 활성 인스턴스가 있는 패키지마다의 화면 사용법(037 4절). 같은 패키지의 인스턴스가 여럿이어도 한 번이다. 외부 연결은
+   * LINK_GUIDE 이고, 코어에 없는 패키지는 사용법 대신 note 를 단다. 비활성 인스턴스만 있는 패키지는 넣지 않는다(옮겨 갈 수 없다).
+   */
+  private guidesOf(instances: InstanceInfo[], editingPackage: string, editingGuide: string) {
+    const active = instances.filter((i) => i.active).map((i) => i.package);
+    const packages = [...new Set([editingPackage, ...active.filter((p) => p !== editingPackage).sort(compareCodeUnits)])].filter(Boolean);
+    return packages.map((pkg) => {
+      if (pkg === LINK_PACKAGE) return { package: pkg, title: 'External connection', aiGuide: LINK_GUIDE };
+      // 알림으로 막은 플러그인(036 18절)은 쓰는 법 대신 막은 까닭을 싣는다. 쓰는 법은 그 플러그인을 올린 사람의 글이다
+      const blocked = this.engine.blockedLine(pkg);
+      if (blocked) return { package: pkg, title: this.engine.loadedPlugin(pkg)?.manifest.title ?? pkg, note: blocked };
+      if (pkg === editingPackage) return this.readable(this.marked({ package: pkg, title: this.engine.loadedPlugin(pkg)?.manifest.title ?? pkg, aiGuide: editingGuide }));
+      const guide = this.engine.pluginGuide(pkg);
+      return guide ? this.readable(this.marked(guide)) : { package: pkg, title: pkg, note: 'This plugin is not in the core on this computer, so its usage could not be included' };
+    });
+  }
+
+  /** 그 패키지의 화면을 read_content 로 읽을 수 있으면 readContent 를 단다. 편집 인스턴스가 아닌 화면도 read_content 로 읽을 수 있기 때문이다. */
+  private readable<T extends { package: string }>(guide: T): T & { readContent?: true } {
+    const plugin = this.engine.loadedPlugin(guide.package);
+    return plugin && this.engine.runner.has(plugin, 'readContent') ? { ...guide, readContent: true } : guide;
+  }
+
+  /** 사람이 설치한 플러그인의 화면 사용법은 올린 사람의 글이다. 감싸고 origin 을 붙인다(036 15절). 함께 든 플러그인은 그대로다. */
+  private marked(guide: { package: string; title: string; aiGuide: string }): { package: string; title: string; aiGuide: string; origin?: 'installed' } {
+    if (!isUploaded(this.engine.loadedPlugin(guide.package))) return guide;
+    return { ...guide, origin: 'installed', aiGuide: uploaderText(guide.aiGuide) };
+  }
+
+  /** 패키지 하나의 화면 사용법. add_instance 의 응답에 싣는다(037 4절). 외부 연결은 LINK_GUIDE 다. 코어에 없으면 null 이다. */
+  packageGuide(pkg: string): { package: string; title: string; aiGuide: string } | null {
+    if (pkg === LINK_PACKAGE) return { package: pkg, title: 'External connection', aiGuide: LINK_GUIDE };
+    const guide = this.engine.pluginGuide(pkg);
+    return guide ? this.marked(guide) : null;
+  }
+}
+
+/**
+ * describe_document 의 화면 목록(032 43.5절 1번, 2번). screensText 는 활성 화면을 그룹별로 적고, 끝에 지운 화면의 수와 보관 작업으로 옮긴 화면의 수를
+ * 한 줄씩 둔다. json 은 groups, archivedCount, moved 다. archived 면 지운 화면(archived)과 옮긴 화면(movedScreens)의 목록도 싣는다.
+ */
+export function screensView(all: InstanceInfo[], groups: GroupInfo[], archived: boolean) {
+  const active = all.filter((i) => i.active);
+  const removed = all.filter((i) => !i.active && !i.movedTo);
+  const moved = all.filter((i) => i.movedTo);
+  const what = (i: InstanceInfo) => `${i.id} ${i.title} (${i.kind === 'link' ? `external connection ${i.connection ?? ''}`.trim() : i.package})`;
+  const groupName = (id: string | null) => {
+    const g = id ? groups.find((x) => x.id === id) : undefined;
+    return g ? `group ${g.id} "${g.name}"` : 'not in a group';
+  };
+  const lines = ['Screens of this work'];
+  for (const g of groups) {
+    const members = active.filter((i) => i.group === g.id);
+    const suggested = g.suggested ? ' (suggested by the AI, the person has not confirmed it)' : '';
+    lines.push(`- Group ${g.id} "${g.name}"${suggested}: ${members.length ? members.map(what).join(', ') : 'no active screens'}`);
+  }
+  const outside = active.filter((i) => !i.group || !groups.some((g) => g.id === i.group));
+  if (outside.length) lines.push(`- ${groups.length ? 'Not in a group' : 'Screens'}: ${outside.map(what).join(', ')}`);
+  if (removed.length) lines.push(`Archived screens: ${removed.length} (pass archived: true to describe_document to list them)`);
+  const archive = moved[0]?.movedTo?.document ?? null;
+  if (moved.length) lines.push(`Moved to archive work ${archive}: ${moved.length} screens`);
+  if (archived) {
+    if (removed.length) lines.push('Archived screens (removed by the person, read only until the person restores them)', ...removed.map((i) => `- ${what(i)}, ${groupName(i.group)}`));
+    if (moved.length) lines.push(`Screens moved to archive work ${archive} (read them there)`, ...moved.map((i) => `- ${what(i)}, now ${i.movedTo!.instance} in ${i.movedTo!.document}`));
+  }
+  const brief = (i: InstanceInfo) => ({ id: i.id, title: i.title, package: i.package, group: i.group });
+  return {
+    groups,
+    screensText: lines.join('\n'),
+    archivedCount: removed.length,
+    moved: archive ? { document: archive, count: moved.length } : null,
+    ...(archived ? { archived: removed.map(brief), movedScreens: moved.map((i) => ({ ...brief(i), movedTo: i.movedTo! })) } : {}),
+  };
+}
+
+/** 외부 연결 인스턴스의 화면 사용법(032 9절). 작업에 외부 연결 인스턴스가 있을 때 describe_document 의 guides 에 싣는다(037 4절). */
+export const LINK_GUIDE =
+  'An external connection instance (aic.link) has no concept operations. While the editing instance is an external connection, only memos and work intent (core. operations) can be used. Before sending, read that tool\'s supported scope with read_link. Send an output with send_artifact, and for a representation already made, compare with update_representation as dry_run and then update. Get the results and what the person edited with observe_representation, and read them with read_reports. Send, update and observe work only while that external connection instance is the editing instance, so switch to it first with propose_switch. To edit the concept, switch to a concept instance with propose_switch.';
+
+/** 낮은 코드로 읽을 때의 안내(033 4.3절). */
+function olderText(content: InstanceContent, plugin: LoadedPlugin): string {
+  return `This work was written with ${content.package} ${content.version} and the core now has ${plugin.manifest.version}, so not all of its content may be shown`;
+}
+
+/** memo2 가 memo10 보다 앞에 오도록 숫자로 견준다. */
+function byNumber(a: string, b: string): number {
+  const na = Number(a.replace(/\D/g, ''));
+  const nb = Number(b.replace(/\D/g, ''));
+  return na - nb || (a < b ? -1 : a > b ? 1 : 0);
+}
+
+function projectOf(r: ProjectResult | ProjectFail): ProjectResult {
+  if ('error' in r) throw new AicError(r.error, r.summary);
+  return r;
+}
+
+function actionText(a: PendingChange['changes'][number]['action']): string {
+  return a === 'add' ? 'added' : a === 'remove' ? 'deleted' : a === 'move' ? 'moved' : 'edited';
+}
+
+/** 다른 참여자의 변경 하나에 붙이는 내용의 한도(032 18절 1번). 글자(코드 포인트)로 잰다. */
+export const OTHERS_CONTENT_MAX = 4000;
+
+/** 내용이 한도를 넘으면 자르고 전체를 읽는 곳을 적는다. */
+/** 목록 한 줄에 보이는 revision 요약의 한도(코드 포인트). 큰 요청 하나의 요약이 한 줄 수천 자가 되어 읽기 어려웠다(스토리 소설 한 편 실험). */
+export const SUMMARY_LINE_MAX = 300;
+
+/** aic watch 의 답의 재료에 싣는 변경의 수(032 22절 1번). 나머지는 개수만 적는다. */
+export const WAITING_MAX = 10;
+/** 마지막 변경을 찾을 때 뒤에서 보는 revision 수(032 25절). 합치기가 이어져도 사람이나 AI 의 변경이 이 안에 있다. */
+export const LAST_CHANGE_LOOKBACK = 50;
+/** read_changes 의 한 줄에 적는 새 record id 의 수(032 26절). */
+export const CREATED_IDS_MAX = 10;
+/** 범위 없는 read_concept 가 메모 글을 모두 싣는 한도(032 26절). 넘으면 개수만 적고 read_memos 로 읽게 한다. */
+export const MEMO_FULL_MAX = 50;
+/** read_memos 한 쪽의 기본 메모 수와 최대(032 26절). */
+export const MEMO_PAGE_DEFAULT = 50;
+export const MEMO_PAGE_MAX = 200;
+/** read_concept 의 메모 칸. all 은 전부, scope 는 범위에 닿은 것, count 는 개수만이다. */
+export type MemoMode = 'all' | 'scope' | 'count';
+
+/** 되돌리기 종류의 요약 앞머리(undo.ts). 옛 한국어 앞머리도 뗀다. 괄호 안에는 괄호가 없다. */
+const STEP_PREFIX = /^(?:Undone by the person|Redone by the person|사람이 되돌림|사람이 다시 함)(?: ?\([^()]*\))?: ([\s\S]*)$/;
+
+/**
+ * 코어가 요약을 쓰는 revision 의 종류와 값(RevisionAbout). 원인(cause)에서 읽고, 화면 이름은 인스턴스 record 의 내용에서 읽는다. 모르는 종류와
+ * 모양이면 null 이다. proposer 는 옮김을 제안한 참여자의 종류다.
+ */
+export function revisionAbout(r: Pick<RevisionRow, 'kind' | 'cause' | 'summary'>, changes: readonly ChangeRow[], proposer: 'human' | 'ai'): RevisionAbout | null {
+  const c = (r.cause ?? null) as Record<string, any> | null;
+  if (!c || typeof c !== 'object') return null;
+  const titleOf = (content: unknown) => {
+    const title = (content as InstanceContent | null)?.title;
+    return typeof title === 'string' ? title : null;
+  };
+  const str = (v: unknown) => typeof v === 'string';
+  if (r.kind === 'instance') {
+    if (c.renameInstance && str(c.renameInstance.instance) && str(c.renameInstance.title)) {
+      return { kind: 'renameInstance', instance: c.renameInstance.instance, from: str(c.renameInstance.from) ? c.renameInstance.from : null, title: c.renameInstance.title };
+    }
+    if (c.addInstance && str(c.addInstance.instance) && str(c.addInstance.package)) {
+      const a = c.addInstance;
+      const title = str(a.title) ? a.title : titleOf(changes.find((x) => x.record === a.instance)?.after);
+      // 그룹에 넣었으면 그 그룹과 이름. AI 가 새로 제안한 그룹이면 그 record 가 같은 revision 에 있다(032 43.2절 3번)
+      const group = str(a.group)
+        ? { group: a.group as string, groupName: groupNameOf(changes.find((x) => x.record === a.group)?.after), ...(a.suggestedGroup === true ? { suggestedGroup: true as const } : {}) }
+        : {};
+      return { kind: 'addInstance', instance: a.instance, package: a.package, title, ...(str(a.connection) ? { connection: a.connection } : {}), ...group };
+    }
+    if (c.deactivateInstances && Array.isArray(c.deactivateInstances.instances)) {
+      const d = c.deactivateInstances;
+      const closed = Array.isArray(d.closedGenerations) ? d.closedGenerations.length : 0;
+      const instances = (d.instances as unknown[]).filter(str).map((id) => ({ instance: id as string, title: titleOf(changes.find((x) => x.record === id)?.after) }));
+      return { kind: 'removeInstances', instances, closedGenerations: closed };
+    }
+    if (c.addGroup && str(c.addGroup.group) && str(c.addGroup.name)) {
+      return { kind: 'addGroup', group: c.addGroup.group, name: c.addGroup.name, instances: Array.isArray(c.addGroup.instances) ? c.addGroup.instances.filter(str) : [] };
+    }
+    if (c.renameGroup && str(c.renameGroup.group) && str(c.renameGroup.name)) {
+      return { kind: 'renameGroup', group: c.renameGroup.group, from: str(c.renameGroup.from) ? c.renameGroup.from : '', name: c.renameGroup.name };
+    }
+    if (c.removeGroup && str(c.removeGroup.group)) {
+      return { kind: 'removeGroup', group: c.removeGroup.group, name: str(c.removeGroup.name) ? c.removeGroup.name : c.removeGroup.group, instances: Array.isArray(c.removeGroup.instances) ? c.removeGroup.instances.filter(str) : [] };
+    }
+    if (c.moveToGroup && Array.isArray(c.moveToGroup.instances)) {
+      const m = c.moveToGroup;
+      return { kind: 'moveToGroup', group: str(m.group) ? m.group : null, name: str(m.name) ? m.name : null, instances: m.instances.filter(str) };
+    }
+    if (c.confirmGroup && str(c.confirmGroup.group)) {
+      return { kind: 'confirmGroup', group: c.confirmGroup.group, name: str(c.confirmGroup.name) ? c.confirmGroup.name : c.confirmGroup.group };
+    }
+    if (c.orderGroups && Array.isArray(c.orderGroups.groups)) return { kind: 'orderGroups', groups: c.orderGroups.groups.filter(str) };
+    if (c.archiveOut && str(c.archiveOut.to) && Array.isArray(c.archiveOut.instances)) {
+      const o = c.archiveOut;
+      const instances = (o.instances as unknown[]).filter(str).map((id) => {
+        const after = changes.find((x) => x.record === id)?.after as InstanceContent | null | undefined;
+        return { instance: id as string, title: titleOf(after), to: after?.movedTo?.instance ?? null };
+      });
+      return { kind: 'archiveOut', to: o.to, instances };
+    }
+    if (c.archiveIn && str(c.archiveIn.from) && c.archiveIn.instances && typeof c.archiveIn.instances === 'object') {
+      const i = c.archiveIn;
+      const instances = Object.entries(i.instances as Record<string, unknown>)
+        .filter(([, to]) => str(to))
+        .map(([from, to]) => ({ instance: to as string, title: titleOf(changes.find((x) => x.record === to)?.after), from }));
+      return { kind: 'archiveIn', from: i.from, instances };
+    }
+    if (c.deactivateInstance && str(c.deactivateInstance.instance)) {
+      const d = c.deactivateInstance;
+      const closed = Array.isArray(d.closedGenerations) ? d.closedGenerations.length : 0;
+      return { kind: 'removeInstance', instance: d.instance, title: titleOf(changes.find((x) => x.record === d.instance)?.after), closedGenerations: closed };
+    }
+    if (c.activateInstance && str(c.activateInstance.instance)) {
+      const a = c.activateInstance;
+      return { kind: 'restoreInstance', instance: a.instance, title: titleOf(changes.find((x) => x.record === a.instance)?.after) };
+    }
+    if (c.upgrade && str(c.upgrade.package) && str(c.upgrade.from) && str(c.upgrade.to)) {
+      return { kind: 'upgrade', instance: changes.find((x) => x.type === 'instance')?.record ?? null, package: c.upgrade.package, from: c.upgrade.from, to: c.upgrade.to };
+    }
+    if (c.chooseOption && str(c.chooseOption.instance) && str(c.chooseOption.field)) {
+      const o = c.chooseOption;
+      return { kind: 'chooseOption', instance: o.instance, field: o.field, from: str(o.from) ? o.from : null, to: str(o.to) ? o.to : null };
+    }
+    return null;
+  }
+  if (r.kind === 'switch') {
+    if (!str(c.from) || !str(c.to) || !str(c.mode)) return null;
+    return { kind: 'switch', from: c.from, to: c.to, mode: c.mode as SwitchCause['mode'], proposer, reason: str(c.reason) ? c.reason : null, pendingHuman: Array.isArray(c.pendingHuman) ? c.pendingHuman.filter(str) : [] };
+  }
+  if (r.kind === 'undo' || r.kind === 'redo' || r.kind === 'withdraw' || r.kind === 'reinstate') {
+    const target = c[r.kind];
+    const m = STEP_PREFIX.exec(r.summary);
+    if (!str(target) || !m) return null;
+    return { kind: r.kind, target, targetSummary: m[1] };
+  }
+  return null;
+}
+
+/** 그룹 record 의 이름. 없으면 null 이다. */
+function groupNameOf(content: unknown): string | null {
+  const name = (content as { name?: unknown } | null)?.name;
+  return typeof name === 'string' ? name : null;
+}
+
+/** 목록 한 줄의 요약. 넘으면 자르고 전체를 읽을 곳을 적는다. 저장한 요약과 read_history 는 그대로다. */
+/** read_changes 의 한 줄 끝에 붙이는 새로 생긴 record 의 id(032 26절). 요약에 id 가 없는 플러그인도 있어서 코어가 붙인다. */
+export function createdText(changes: PendingChange['changes']): string {
+  const added = changes.filter((c) => c.action === 'add');
+  if (!added.length) return '';
+  const shown = added.slice(0, CREATED_IDS_MAX).map((c) => `${c.record}(${c.type})`);
+  return `New records: ${shown.join(', ')}${added.length > shown.length ? ` and ${added.length - shown.length} more` : ''}`;
+}
+
+/** 글 조각을 ". " 로 잇는다. 플러그인 요약처럼 앞 조각이 이미 마침표로 끝나면 마침표를 겹치지 않는다. */
+export function sentences(...parts: (string | null | undefined)[]): string {
+  const kept = parts.filter((t): t is string => !!t);
+  return kept.map((t, i) => (i < kept.length - 1 ? t.replace(/\.\s*$/, '') : t)).join('. ');
+}
+
+export function lineSummary(summary: string, revision: RevisionId): string {
+  const all = [...summary];
+  if (all.length <= SUMMARY_LINE_MAX) return summary;
+  return `${all.slice(0, SUMMARY_LINE_MAX).join('')} ...(cut because the summary is long. Read the whole with read_history, putting ${revision} in at)`;
+}
+
+function clipped(json: string, revision: RevisionId): string {
+  const all = [...json];
+  if (all.length <= OTHERS_CONTENT_MAX) return json;
+  return `${all.slice(0, OTHERS_CONTENT_MAX).join('')} ...(cut at over ${OTHERS_CONTENT_MAX.toLocaleString('en-US')} characters. Read the whole with read_history, putting ${revision} in at)`;
+}

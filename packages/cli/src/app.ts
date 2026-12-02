@@ -1,0 +1,343 @@
+// aic 의 켜기와 등록 논리(035 4절, 6절). 명령 해석(aic.ts)과 떨어져 있어서, 나중에 Node 단일 실행 파일이나 트레이 앱이
+// 같은 함수를 그대로 부를 수 있다(999 4.1절, 035 12절). 여기서는 인자를 읽지 않고, 프로세스를 끝내지 않고, 글은 log 로만 낸다.
+import { spawn, type ChildProcess } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { isLanIpv4 } from '../../core/src/auth/auth.ts';
+import { openInBrowser } from '../../core/src/host/open-browser.ts';
+import { newAiConnection, START_LINE, type CodexWatchState } from '../../core/src/host/start-guide.ts';
+import { readPluginFolders } from '../../core/src/registry/installed.ts';
+import { checkUpdates, plannedPlugins, type UpdateCheckOptions, type UpdateResult } from '../../core/src/registry/updates.ts';
+import { prepareData, startCore, type RunningCore } from '../../core/src/start.ts';
+import { DEFAULT_PORT, defaultDataDir, isNpxCache, version, type Layout } from './paths.ts';
+import { readKeys, removeRun, startBackground, status, writeRun, type RunInfo } from './run.ts';
+import { runCommand, setup, which, type Client, type SetupEnv, type SetupResult } from './setup.ts';
+import { watchCommand } from './watch.ts';
+import { manageCodexServer } from './codex-server.ts';
+
+export interface AppOptions {
+  layout: Layout;
+  port: number;
+  /** 절대 경로. */
+  data: string;
+  log?: (line: string) => void;
+  /** POST /api/stop(aic stop)을 받았을 때 부른다. 부르는 쪽이 stop() 뒤에 프로세스를 끝낸다. 빼면 그 요청을 받지 않는다. */
+  onStopRequest?: () => void;
+  /** aic start에서만 Codex 공유 서버를 함께 관리한다. Codex가 없어도 코어는 켜진다. */
+  codexServer?: boolean;
+}
+
+export interface StartExtra {
+  db?: string;
+  connections?: string;
+  secrets?: string;
+  /** 새 버전을 확인하지 않는다(aic start --no-update-check, 035 14절). 뒤에서 켜는 코어에도 넘긴다. */
+  noUpdateCheck?: boolean;
+  /** 내부망 연결(aic start --lan, install-and-cli.md 12절). 뒤에서 켜는 코어에도 넘긴다. aic bridge 가 켜는 코어는 주지 않는다. */
+  lan?: boolean;
+}
+
+export function screenUrl(url: string, humanKey: string): string {
+  return `${url}/#key=${humanKey}`;
+}
+
+/** 이 컴퓨터의 192.168.0.0/16 IPv4 주소(install-and-cli.md 12절 4번). 다른 컴퓨터가 붙을 주소다. interfaces 는 시험이 바꿔 넣는다. */
+export function lanAddresses(interfaces: NodeJS.Dict<os.NetworkInterfaceInfo[]> = os.networkInterfaces()): string[] {
+  const found = Object.values(interfaces)
+    .flatMap((list) => list ?? [])
+    .filter((a) => a.family === 'IPv4' && !a.internal && isLanIpv4(a.address))
+    .map((a) => a.address);
+  return [...new Set(found)];
+}
+
+/**
+ * --lan 으로 켠 코어를 알리는 글(install-and-cli.md 12절 4번). 이 컴퓨터의 192.168 주소마다 화면 주소, 키를 본 사람은 작업을 읽고 고칠 수
+ * 있다는 경고 한 줄, 다른 컴퓨터의 AI 를 붙이는 방법이다. AI 키 값은 적지 않고 keys.json 의 위치만 적는다.
+ */
+export function lanLines(port: number, data: string, humanKey: string, addresses: string[] = lanAddresses()): string[] {
+  const lines = ['Network: this computer and 192.168.x.x (started with --lan)'];
+  if (addresses.length === 0) lines.push('No 192.168 address was found on this computer. Other computers can connect when this computer joins a network with a 192.168 address.');
+  for (const a of addresses) lines.push(`Screen on this network: ${screenUrl(`http://${a}:${port}`, humanKey)}`);
+  lines.push('Warning: anyone on this network who sees the key can read and change your works. Use --lan only on a network you trust.');
+  // aic bridge 는 AIC_URL 을 MCP 주소로 그대로 쓰므로 /mcp 를 붙여 적는다. aic watch 와 export-sample 은 끝의 /mcp 를 떼고 쓴다
+  const url = `http://${addresses[0] ?? '<192.168 address of this computer>'}:${port}/mcp`;
+  lines.push(
+    `To connect an AI on another computer, run aic bridge there with AIC_URL=${url}${addresses.length > 1 ? ' (or another address above)' : ''} and AIC_KEY set to the "ai" key in ${path.join(data, 'keys.json')} of this computer.`,
+  );
+  return lines;
+}
+
+/** 같은 데이터 폴더로 이미 켜진 코어. 없으면 null. */
+export async function runningCore(data: string): Promise<{ info: RunInfo; screen: string } | null> {
+  const st = await status(data);
+  const keys = readKeys(data);
+  if (!st.running || !st.info || !keys) return null;
+  return { info: st.info, screen: screenUrl(st.info.url, keys.human) };
+}
+
+export class PortInUseError extends Error {
+  constructor(readonly port: number) {
+    super(`Another program is already using port ${port}. Choose a different port with --port.`);
+  }
+}
+
+export interface StartedCore {
+  core: RunningCore;
+  info: RunInfo;
+  screen: string;
+  /** 코어를 닫고 run.json 을 지운다. */
+  stop(): Promise<void>;
+}
+
+/** 이 프로세스 안에서 코어를 켜고 run.json 을 쓴다. 이미 켜져 있는지는 부르는 쪽이 runningCore 로 먼저 본다. */
+export async function startHere(o: AppOptions & StartExtra): Promise<StartedCore> {
+  let core!: RunningCore;
+  let info!: RunInfo;
+  let stopped: Promise<void> | null = null;
+  let restarting: Promise<void> | null = null;
+  const sharedServer = o.codexServer && !process.env.AIC_NO_CODEX_SERVER ? manageCodexServer({ log: o.log }) : undefined;
+  // 화면의 "AI 에게 처음 할 말" 칸(032 25.1절)이 다시 켠 뒤에도 다시 열리지 않게 이 프로세스에서 하나만 쓴다
+  const aiConnection = newAiConnection();
+  // Codex 대화를 깨우는 aic watch --thread(032 35절). AI 의 start_work 가 대화 번호를 넘기면 이 코어의 자식으로 켠다. 대화마다 하나다
+  const watchers = new Map<string, ChildProcess>();
+  const watchStates = new Map<string, CodexWatchState>();
+  const watchState = (thread: string, status: CodexWatchState['status'], note: string) => {
+    watchStates.set(thread, { thread, status, note });
+    aiConnection.codexWatches = [...watchStates.values()];
+    o.log?.(`Codex watch ${thread}: ${status}: ${note}`);
+    core?.server.notifyAiConnection();
+  };
+  const codexWatch = (thread: string, port: number) => {
+    const running = watchers.get(thread);
+    if (running && running.exitCode === null && running.signalCode === null) {
+      const state = watchStates.get(thread);
+      return { started: false, already: true, ready: state?.status === 'ready', note: state?.note };
+    }
+    try {
+      watchState(thread, 'connecting', 'Checking the Codex connection. Automatic notification delivery is not ready yet. Call start_work again to check; until then, tell the AI to read_selection in chat.');
+      const out = fs.openSync(path.join(o.data, 'watch-codex.log'), 'a');
+      const child = spawn(process.execPath, [...o.layout.nodeArgs, 'watch', '--thread', thread, '--port', String(port), '--data', o.data], { stdio: ['ignore', out, out, 'ipc'], windowsHide: true });
+      fs.closeSync(out);
+      child.on('message', (message) => {
+        const m = message as { type?: string; status?: CodexWatchState['status']; note?: string };
+        if (watchers.get(thread) === child && m?.type === 'aic-codex-watch' && ['connecting', 'ready', 'waiting', 'failed', 'uncertain'].includes(m.status ?? '') && typeof m.note === 'string') {
+          watchState(thread, m.status!, m.note);
+        }
+      });
+      child.on('error', (e) => {
+        if (watchers.get(thread) === child) watchState(thread, 'failed', `Could not start aic watch --thread: ${e.message}. Check watch-codex.log.`);
+      });
+      child.on('exit', () => {
+        if (watchers.get(thread) !== child) return;
+        watchers.delete(thread);
+        if (['connecting', 'ready', 'waiting'].includes(watchStates.get(thread)?.status ?? '')) {
+          watchState(thread, 'stopped', 'Codex notification delivery stopped. Check watch-codex.log and run start_work again after restoring the connection.');
+        }
+      });
+      watchers.set(thread, child);
+      return { started: true, ready: false, note: watchStates.get(thread)!.note };
+    } catch (e) {
+      watchState(thread, 'failed', (e as Error).message);
+      return { started: false, ready: false, note: (e as Error).message };
+    }
+  };
+  const boot = async (port: number) => {
+    try {
+      core = await startCore({
+        port,
+        data: o.data,
+        pluginDirs: [o.layout.pluginsDir, path.join(o.data, 'plugins')],
+        // AIC_HOST_UI_DIR 는 화면 파일을 고칠 때 쓴다. 사본 폴더를 다른 포트의 코어로 확인한 뒤 원래 폴더에 옮기면, 고치는 동안 쓰고 있는
+        // 코어의 화면이 깨지지 않는다(코어는 화면 파일을 요청마다 디스크에서 읽는다)
+        hostUiDir: process.env.AIC_HOST_UI_DIR || o.layout.hostUiDir,
+        // 포트 0 으로 켜면 실제 포트를 아직 모르므로 명령에 포트를 붙이지 않는다. 0 이 아니면 켠 포트가 실제 포트다.
+        watchCommand: watchCommand(o.layout, port, o.data),
+        setupCommand: (client, actual) => setupCommand(o.layout, client as Client, actual, o.data),
+        aiConnection,
+        // AIC_NO_BROWSER 가 있으면 화면을 열지 않는다(시험, 화면이 없는 컴퓨터)
+        ...(process.env.AIC_NO_BROWSER ? {} : { openScreen: (url: string) => openInBrowser(url), openFolder: (folder: string) => openInBrowser(folder) }),
+        // AIC_NO_CODEX_WATCH 가 있으면 Codex 대화를 깨우는 명령을 켜지 않는다(시험이 같은 일을 이 프로세스 안에서 한다)
+        ...(process.env.AIC_NO_CODEX_WATCH ? {} : { codexWatch }),
+        ...(o.onStopRequest ? { requestStop: o.onStopRequest } : {}),
+        ...(sharedServer ? { ensureCodexServer: () => sharedServer.ensure() } : {}),
+        db: o.db,
+        connections: o.connections,
+        secrets: o.secrets,
+        // 새 버전 알림(035 14절). 소스로 켠 aic 는 설치 패키지의 버전을 모르므로 npm 에 묻지 않는다
+        currentVersion: packageVersion(o.layout),
+        updateCheck: !o.noUpdateCheck,
+        // 플러그인을 바꿔 다시 켤 때도 같은 망을 연다
+        lan: o.lan === true,
+        log: o.log,
+        error: o.log,
+        requestRestart: () => void restart(),
+      });
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'EADDRINUSE') throw new PortInUseError(port);
+      throw e;
+    }
+    info = {
+      pid: process.pid,
+      port: core.server.port,
+      url: core.url,
+      data: o.data,
+      version: version(o.layout),
+      startedAt: new Date().toISOString(),
+      plugins: [...core.plugins.values()].map((p) => ({ id: p.manifest.id, version: p.manifest.version, title: p.manifest.title, origin: p.origin })),
+      // url 은 이 컴퓨터의 도구가 쓰는 주소라 --lan 이어도 127.0.0.1 이다
+      ...(o.lan ? { lan: true } : {}),
+    };
+    writeRun(info);
+  };
+  /**
+   * 호스트 화면에서 플러그인을 설치한 뒤 같은 프로세스에서 코어를 닫고 같은 포트로 다시 켠다(036 8절). 코어는 켤 때만 플러그인을
+   * 읽는다. 다시 켜지 못하면 프로세스를 끝내 run.json 이 낡은 채로 남지 않게 한다.
+   */
+  const restart = () => {
+    if (stopped) return Promise.resolve();
+    restarting ??= (async () => {
+      const port = core.server.port;
+      o.log?.('Plugins changed. Restarting the core');
+      await core.close();
+      await boot(port);
+      o.log?.(`Restarted. Plugins: ${info.plugins.map((p) => `${p.id} ${p.version}`).join(', ') || 'none'}`);
+    })()
+      .catch((e: Error) => {
+        o.log?.(`Could not restart the core: ${e.message}`);
+        removeRun(o.data);
+        process.exit(1);
+      })
+      .finally(() => {
+        restarting = null;
+      });
+    return restarting;
+  };
+  try {
+    await sharedServer?.ensure();
+    await boot(o.port);
+  } catch (e) {
+    await sharedServer?.close();
+    throw e;
+  }
+  return {
+    get core() {
+      return core;
+    },
+    get info() {
+      return info;
+    },
+    get screen() {
+      return screenUrl(core.url, core.keys.human);
+    },
+    stop: () => {
+      stopped ??= (async () => {
+        await restarting;
+        for (const child of watchers.values()) child.kill();
+        await sharedServer?.close();
+        removeRun(o.data);
+        await core.close();
+      })();
+      return stopped;
+    },
+  };
+}
+
+/** 코어를 다른 프로세스로 뒤에서 켜고 답할 때까지 기다린다. 이미 켜져 있으면 그것을 돌려준다. */
+export async function startDetached(o: AppOptions & StartExtra): Promise<{ info: RunInfo; screen: string; already: boolean }> {
+  const running = await runningCore(o.data);
+  if (running) return { ...running, already: true };
+  const extra = [
+    ...(o.db ? ['--db', o.db] : []),
+    ...(o.connections ? ['--connections', o.connections] : []),
+    ...(o.secrets ? ['--secrets', o.secrets] : []),
+    ...(o.noUpdateCheck ? ['--no-update-check'] : []),
+    ...(o.lan ? ['--lan'] : []),
+  ];
+  const info = await startBackground(o.layout, o.data, o.port, extra);
+  const keys = readKeys(o.data);
+  return { info, screen: keys ? screenUrl(info.url, keys.human) : info.url, already: false };
+}
+
+/** 셸에 그대로 넣을 낱말. 경로의 역슬래시는 슬래시로 바꾸고, 공백이나 셸이 읽는 글자가 있으면 큰따옴표로 감싼다. */
+function shellWord(a: string): string {
+  const s = a.replace(/\\/g, '/');
+  return /^[\w@%+=:,./-]+$/.test(s) ? s : `"${s}"`;
+}
+
+/**
+ * 사람이 터미널에 넣을 aic setup 명령(032 25.1절). bridgeCommand 처럼 기본값과 다른 포트와 데이터 폴더만 붙인다. 포트 0 은 실제 포트를
+ * 모르므로 붙이지 않는다. npm 으로 설치한 aic 는 이름만 쓰고, 저장소에서 켰거나 npx 로 부른 aic 는 PATH 에 없으므로 node 와 파일
+ * 경로를 그대로 적는다.
+ */
+export function setupCommand(l: Layout, client: Client, port: number, data: string): string {
+  const head = l.mode === 'installed' && !isNpxCache(l) ? ['aic'] : [process.execPath, ...l.nodeArgs];
+  const args = [...head, 'setup', client];
+  if (port !== DEFAULT_PORT && port !== 0) args.push('--port', String(port));
+  if (path.resolve(data) !== path.resolve(defaultDataDir())) args.push('--data', data);
+  return args.map(shellWord).join(' ');
+}
+
+/**
+ * aic start 가 터미널에 적는 안내(032 35절). 등록한 AI 대화창에서 AIC 로 일하자고 말하면 AI 가 start_work 로 화면을 열고 시작한다. AI 가
+ * 그러지 않을 때 보낼 한 줄을 함께 적는다. 지켜보기 명령은 start_work 의 응답이 주므로 여기에 적지 않는다.
+ */
+export function startGuideLines(_l: Layout, _port: number, _data: string): string[] {
+  return ['In the AI chat you registered with aic setup, ask the AI to work with AIC. The AI opens the screen and starts. If the AI does not start, send the line below.', `  ${START_LINE}`];
+}
+
+/** 설치 패키지 aicommunicator 의 버전. 소스로 켠 aic 는 저장소의 package.json 이라 설치 패키지의 버전이 아니므로 null 이다(035 14절 8번). */
+export function packageVersion(l: Layout): string | null {
+  return l.mode === 'installed' ? version(l) : null;
+}
+
+/**
+ * aic start 의 새 버전 확인(035 14절). 켜진 코어가 있으면 그 코어의 버전과 올린 플러그인(run.json)을 견주고, 없으면 이 aic 의 버전과 켜면
+ * 올라올 플러그인을 견준다. 결과는 데이터 폴더의 update-check.json 에 남아 곧 켜지는 코어가 다시 묻지 않고 쓴다. 던지지 않는다.
+ * check 는 시험이 주소와 때를 바꿔 넣을 때 쓴다.
+ */
+export function checkStartUpdates(l: Layout, data: string, running: RunInfo | null, check: Partial<UpdateCheckOptions> = {}): Promise<UpdateResult> {
+  if (running) {
+    return checkUpdates({ dataDir: data, currentVersion: l.mode === 'installed' ? running.version : null, plugins: running.plugins, ...check });
+  }
+  return checkUpdates({ dataDir: data, currentVersion: packageVersion(l), plugins: plannedPlugins(data, readPluginFolders(l.pluginsDir)), ...check });
+}
+
+/** 대화창 설정에 넣을 bridge 명령. 기본값과 다른 포트와 데이터 폴더만 인자로 붙인다. */
+export function bridgeCommand(l: Layout, port: number, data: string): { command: string; args: string[] } {
+  const args = [...l.nodeArgs, 'bridge'];
+  if (port !== DEFAULT_PORT) args.push('--port', String(port));
+  if (path.resolve(data) !== path.resolve(defaultDataDir())) args.push('--data', data);
+  return { command: process.execPath, args };
+}
+
+export interface RegisterOptions extends AppOptions {
+  client: Client;
+  scope?: 'user' | 'local' | 'project';
+  config?: string;
+  /** 대화창 명령을 찾고 부르는 방법. 빼면 이 컴퓨터의 PATH 와 실제 명령이다. */
+  env?: Partial<SetupEnv>;
+}
+
+/** AI 대화창에 MCP 서버 aic 를 등록한다. 키가 없으면 저장소를 열어 만든다(bridge 가 그 키를 읽는다). 켜진 코어가 있으면 그 포트를 쓴다. */
+export async function register(o: RegisterOptions): Promise<SetupResult & { running: boolean }> {
+  const log = o.log ?? (() => undefined);
+  await prepareData(o.data);
+  const running = await runningCore(o.data);
+  const port = running ? running.info.port : o.port;
+  if (isNpxCache(o.layout)) log('aic run through npx lives in a temporary npm folder and may be removed later. To keep using it, install it with npm i -g and register again.');
+  const result = setup(
+    { client: o.client, bridge: bridgeCommand(o.layout, port, o.data), scope: o.scope, config: o.config },
+    {
+      platform: process.platform,
+      env: process.env,
+      home: os.homedir(),
+      cwd: process.cwd(),
+      which: (c) => which(c),
+      run: runCommand,
+      log,
+      ...o.env,
+    },
+  );
+  return { ...result, running: running !== null };
+}

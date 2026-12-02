@@ -1,0 +1,35 @@
+{
+  "id": "aic.png",
+  "version": "0.3.2",
+  "dataVersion": 1,
+  "title": "PNG Image",
+  "license": "Apache-2.0",
+  "protocol": "0.1",
+  "logic": "dist/logic.js",
+  "ui": "ui/index.html",
+  "icon": "ui/icon.svg",
+  "manual": "docs/manual.md",
+  "about": "A screen where you and the AI look at and edit one picture, such as a photo or a picture made by an image generation model. You select precisely in the picture with a rectangle, an ellipse, a freehand outline or similar colors, and lift the selection out as a piece of its own. Each piece can be moved, scaled and rotated, have its hue, saturation and brightness changed or be tinted with one color, and be erased or hidden. A piece you have lifted and named can be selected with a click, and the AI points to it by that name. The original pixels are never changed and only the edits are stacked on top, so no edit damages the picture. The AI sees the picture as a picture and reads the position and main colors of what you selected before editing. You load the picture file (PNG, JPEG, GIF or WebP) on the screen, and the result is saved as a PNG file.",
+  "requires": {
+    "os": "any",
+    "external": []
+  },
+  "examples": [
+    {
+      "ask": "In a generated picture, I want to move only the object the character is holding a little",
+      "does": "You select the object by similar colors and send it to the AI. The AI lifts it out as a piece in that exact shape, moves it, and checks the result as a picture."
+    },
+    {
+      "ask": "I want to change the color of only one part of the picture",
+      "does": "Select that part and press the color change button, or tell the AI. The part is copied into a piece and the hue or brightness of that piece is changed."
+    },
+    {
+      "ask": "I want to place something taken from another picture on top of this one",
+      "does": "You add another picture file as a piece, and you or the AI adjust its position, size and stacking order."
+    },
+    {
+      "ask": "I want to crop the useless edges of the picture",
+      "does": "Select the area to keep and press crop, or the AI crops the canvas to a rectangle. The pieces keep their positions."
+    }
+  ]
+}

@@ -1,0 +1,604 @@
+{
+ "format": "aic-sample/1",
+ "title": "이사 준비",
+ "plugins": [
+  {
+   "package": "aic.tree",
+   "version": "0.1.0",
+   "title": "트리"
+  }
+ ],
+ "instances": [
+  {
+   "id": "p1",
+   "package": "aic.tree",
+   "title": "트리"
+  }
+ ],
+ "revisions": [
+  {
+   "revision": "h1",
+   "who": "AI",
+   "kind": "init",
+   "summary": "작업을 만들었다: 이사 준비",
+   "changes": [
+    {
+     "record": "p1",
+     "type": "instance",
+     "owner": null,
+     "before": null,
+     "after": {
+      "package": "aic.tree",
+      "version": "0.1.0",
+      "digest": "9eea0a18ecfae4e60ea21f6782485a4ab022f013dff3bd20512e1a9661acbb05",
+      "dataVersion": 1,
+      "active": true
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h2",
+   "who": "사람",
+   "kind": "op",
+   "summary": "메모 더함(memo1): \"전입 신고는 이사하고 14일 안에 해야 한다\"",
+   "operations": [
+    {
+     "op": "core.memo.add",
+     "input": {
+      "text": "전입 신고는 이사하고 14일 안에 해야 한다"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "memo1",
+     "type": "memo",
+     "owner": null,
+     "before": null,
+     "after": {
+      "text": [
+       "전입 신고는 이사하고 14일 안에 해야 한다"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h3",
+   "who": "사람",
+   "kind": "op",
+   "summary": "메모 더함(memo2): \"냉장고는 이사 전날 비우고 문을 열어 둔다\"",
+   "operations": [
+    {
+     "op": "core.memo.add",
+     "input": {
+      "text": "냉장고는 이사 전날 비우고 문을 열어 둔다"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "memo2",
+     "type": "memo",
+     "owner": null,
+     "before": null,
+     "after": {
+      "text": [
+       "냉장고는 이사 전날 비우고 문을 열어 둔다"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h4",
+   "who": "사람",
+   "kind": "op",
+   "summary": "메모 더함(memo3): \"인터넷 이전 신청은 일주일 전에\"",
+   "operations": [
+    {
+     "op": "core.memo.add",
+     "input": {
+      "text": "인터넷 이전 신청은 일주일 전에"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "memo3",
+     "type": "memo",
+     "owner": null,
+     "before": null,
+     "after": {
+      "text": [
+       "인터넷 이전 신청은 일주일 전에"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h5",
+   "who": "사람",
+   "kind": "op",
+   "summary": "메모 더함(memo4): \"이삿짐 업체 견적 세 곳 받아 보기\"",
+   "operations": [
+    {
+     "op": "core.memo.add",
+     "input": {
+      "text": "이삿짐 업체 견적 세 곳 받아 보기"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "memo4",
+     "type": "memo",
+     "owner": null,
+     "before": null,
+     "after": {
+      "text": [
+       "이삿짐 업체 견적 세 곳 받아 보기"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h6",
+   "who": "사람",
+   "kind": "op",
+   "summary": "메모 더함(memo5): \"아이 학교 전학 서류 챙기기\"",
+   "operations": [
+    {
+     "op": "core.memo.add",
+     "input": {
+      "text": "아이 학교 전학 서류 챙기기"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "memo5",
+     "type": "memo",
+     "owner": null,
+     "before": null,
+     "after": {
+      "text": [
+       "아이 학교 전학 서류 챙기기"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h7",
+   "who": "사람",
+   "kind": "op",
+   "summary": "메모 더함(memo6): \"새 집 현관 비밀번호 바꾸기\"",
+   "operations": [
+    {
+     "op": "core.memo.add",
+     "input": {
+      "text": "새 집 현관 비밀번호 바꾸기"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "memo6",
+     "type": "memo",
+     "owner": null,
+     "before": null,
+     "after": {
+      "text": [
+       "새 집 현관 비밀번호 바꾸기"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h8",
+   "who": "사람",
+   "kind": "op",
+   "summary": "메모 더함(memo7): \"가스 연결은 이사 당일 오후로 예약\"",
+   "operations": [
+    {
+     "op": "core.memo.add",
+     "input": {
+      "text": "가스 연결은 이사 당일 오후로 예약"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "memo7",
+     "type": "memo",
+     "owner": null,
+     "before": null,
+     "after": {
+      "text": [
+       "가스 연결은 이사 당일 오후로 예약"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h10",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "humanWords": [
+     {
+      "text": "메모함에 이사 관련 메모를 막 적어 뒀어. 언제 할 일인지 갈래로 나눠 줘",
+      "source": "relayed_by_ai"
+     }
+    ]
+   },
+   "summary": "뿌리 만듦(n1): 이사 준비. 노드 더함(n2, n1 아래): 이사 전. 노드 더함(n3, n1 아래): 이사 당일. 노드 더함(n4, n1 아래): 이사 뒤. 노드 더함(n5, n1 아래): 서류.",
+   "operations": [
+    {
+     "op": "node.add",
+     "as": "$뿌리",
+     "input": {
+      "title": "이사 준비"
+     }
+    },
+    {
+     "op": "node.add",
+     "as": "$전",
+     "input": {
+      "parent": "$뿌리",
+      "title": "이사 전"
+     }
+    },
+    {
+     "op": "node.add",
+     "as": "$당일",
+     "input": {
+      "parent": "$뿌리",
+      "title": "이사 당일"
+     }
+    },
+    {
+     "op": "node.add",
+     "as": "$후",
+     "input": {
+      "parent": "$뿌리",
+      "title": "이사 뒤"
+     }
+    },
+    {
+     "op": "node.add",
+     "as": "$서류",
+     "input": {
+      "parent": "$뿌리",
+      "title": "서류"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "n1",
+     "type": "node",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": null,
+      "order": "V",
+      "title": "이사 준비"
+     }
+    },
+    {
+     "record": "n2",
+     "type": "node",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "n1",
+      "order": "V",
+      "title": "이사 전"
+     }
+    },
+    {
+     "record": "n3",
+     "type": "node",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "n1",
+      "order": "W",
+      "title": "이사 당일"
+     }
+    },
+    {
+     "record": "n4",
+     "type": "node",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "n1",
+      "order": "X",
+      "title": "이사 뒤"
+     }
+    },
+    {
+     "record": "n5",
+     "type": "node",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "n1",
+      "order": "Y",
+      "title": "서류"
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h11",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "humanWords": [
+     {
+      "text": "좋아, 그렇게 붙여 줘. 전입 신고는 이사 뒤에 하는 거니까 거기에도 붙여 줘",
+      "source": "relayed_by_ai"
+     }
+    ]
+   },
+   "summary": "스티커 붙임(st1): (n2) 이사 전 에 메모 memo2. 스티커 붙임(st2): (n2) 이사 전 에 메모 memo3. 스티커 붙임(st3): (n2) 이사 전 에 메모 memo4. 스티커 붙임(st4): (n3) 이사 당일 에 메모 memo7. 스티커 붙임(st5): (n4) 이사 뒤 에 메모 memo6. 스티커 붙임(st6): (n5) 서류 에 메모 memo1. 스티커 붙임(st7): (n5) 서류 에 메모 memo5. 스티커 붙임(st8): (n4) 이사 뒤 에 메모 memo1.",
+   "operations": [
+    {
+     "op": "sticker.add",
+     "input": {
+      "memo": "memo2",
+      "node": "n2"
+     }
+    },
+    {
+     "op": "sticker.add",
+     "input": {
+      "memo": "memo3",
+      "node": "n2"
+     }
+    },
+    {
+     "op": "sticker.add",
+     "input": {
+      "memo": "memo4",
+      "node": "n2"
+     }
+    },
+    {
+     "op": "sticker.add",
+     "input": {
+      "memo": "memo7",
+      "node": "n3"
+     }
+    },
+    {
+     "op": "sticker.add",
+     "input": {
+      "memo": "memo6",
+      "node": "n4"
+     }
+    },
+    {
+     "op": "sticker.add",
+     "input": {
+      "memo": "memo1",
+      "node": "n5"
+     }
+    },
+    {
+     "op": "sticker.add",
+     "input": {
+      "memo": "memo5",
+      "node": "n5"
+     }
+    },
+    {
+     "op": "sticker.add",
+     "input": {
+      "memo": "memo1",
+      "node": "n4"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "st1",
+     "type": "sticker",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "memo": "memo2",
+      "node": "n2"
+     }
+    },
+    {
+     "record": "st2",
+     "type": "sticker",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "memo": "memo3",
+      "node": "n2"
+     }
+    },
+    {
+     "record": "st3",
+     "type": "sticker",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "memo": "memo4",
+      "node": "n2"
+     }
+    },
+    {
+     "record": "st4",
+     "type": "sticker",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "memo": "memo7",
+      "node": "n3"
+     }
+    },
+    {
+     "record": "st5",
+     "type": "sticker",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "memo": "memo6",
+      "node": "n4"
+     }
+    },
+    {
+     "record": "st6",
+     "type": "sticker",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "memo": "memo1",
+      "node": "n5"
+     }
+    },
+    {
+     "record": "st7",
+     "type": "sticker",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "memo": "memo5",
+      "node": "n5"
+     }
+    },
+    {
+     "record": "st8",
+     "type": "sticker",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "memo": "memo1",
+      "node": "n4"
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h13",
+   "who": "사람",
+   "kind": "op",
+   "summary": "노드 지움(n5): 서류. 붙어 있던 스티커 2개는 남는다.",
+   "operations": [
+    {
+     "op": "node.remove",
+     "input": {
+      "node": "n5"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "n5",
+     "type": "node",
+     "owner": "p1",
+     "before": {
+      "parent": "n1",
+      "order": "Y",
+      "title": "서류"
+     },
+     "after": null
+    }
+   ]
+  },
+  {
+   "revision": "h15",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "humanWords": [
+     {
+      "text": "서류 갈래는 지웠어. 전입 신고 스티커는 이사 뒤에 이미 있으니 떼고, 전학 서류는 이사 전으로 옮겨 줘",
+      "source": "relayed_by_ai"
+     }
+    ]
+   },
+   "summary": "스티커 뗌(st6). 메모 memo1 는 메모함에 남는다. 스티커 옮겨 붙임(st7): (n2) 이사 전 에.",
+   "operations": [
+    {
+     "op": "sticker.remove",
+     "input": {
+      "sticker": "st6"
+     }
+    },
+    {
+     "op": "sticker.attach",
+     "input": {
+      "sticker": "st7",
+      "node": "n2"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "st6",
+     "type": "sticker",
+     "owner": "p1",
+     "before": {
+      "memo": "memo1",
+      "node": "n5"
+     },
+     "after": null
+    },
+    {
+     "record": "st7",
+     "type": "sticker",
+     "owner": "p1",
+     "before": {
+      "memo": "memo5",
+      "node": "n5"
+     },
+     "after": {
+      "memo": "memo5",
+      "node": "n2"
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h17",
+   "who": "사람",
+   "kind": "op",
+   "summary": "스티커 붙임(st9): (n3) 이사 당일 에 메모 memo2.",
+   "operations": [
+    {
+     "op": "sticker.add",
+     "input": {
+      "memo": "memo2",
+      "node": "n3"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "st9",
+     "type": "sticker",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "memo": "memo2",
+      "node": "n3"
+     }
+    }
+   ]
+  }
+ ]
+}

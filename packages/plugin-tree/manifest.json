@@ -1,0 +1,49 @@
+{
+  "id": "aic.tree",
+  "version": "0.2.6",
+  "dataVersion": 1,
+  "title": "Tree",
+  "license": "Apache-2.0",
+  "protocol": "0.1",
+  "logic": "dist/logic.js",
+  "ui": "ui/index.html",
+  "icon": "ui/icon.svg",
+  "manual": "docs/manual.md",
+  "samples": [
+    {
+      "id": "book-club",
+      "title": "Splitting book club prep into branches",
+      "about": "The AI splits the topic the person gave into nodes. The person renames, reorders, adds and removes nodes. The person adds thoughts with [+ Sticker], the AI makes a memo and a sticker in one request, and the person edits the memo text inside a sticker.",
+      "file": "samples/book-club.json"
+    },
+    {
+      "id": "sort-memos",
+      "title": "Sorting memos in the memo box into branches",
+      "about": "The AI makes branches for seven memos the person wrote in the memo box and adds them by memo id (no copies, one memo on two nodes). The person removes a node, the AI removes and moves the stickers left behind as the person says, and the person picks one more memo from the memo box list.",
+      "file": "samples/sort-memos.json"
+    }
+  ],
+  "about": "A screen that splits nodes, which have only a name, into a tree. You or the AI write the topic at the top and split nodes below it, and create, rename, move and delete nodes. Extra thoughts are attached to a node as stickers. When you write new text for a sticker, a memo with that text is also created in the memo box. You can also attach a memo that is already in the memo box to a node, which sorts memos by branch. Removing a sticker leaves the memo in the memo box. It suits lightly splitting ideas into branches, with no task status and no questions. The tree can also play by itself: you record what you unfold and fold, the AI makes it smooth, and you save a moving SVG file for a slide.",
+  "requires": {
+    "os": "any",
+    "external": []
+  },
+  "examples": [
+    {
+      "ask": "I want to split a topic into a few branches and see it at a glance",
+      "does": "Write the topic at the root and the AI splits nodes below it. You drag nodes to move them or rename them."
+    },
+    {
+      "ask": "I want to sort the memos piled up in the memo box by topic",
+      "does": "The AI creates the branches as nodes and attaches each memo to the matching node as a sticker. Memos are not copied and stay in the memo box."
+    },
+    {
+      "ask": "I want to write a thought down so it is clear which branch it belongs to",
+      "does": "Attach a sticker to the node. Its text is kept as a memo in the memo box and is shown next to that node in the tree."
+    },
+    {
+      "ask": "I want a tree in my slide that unfolds branch by branch by itself",
+      "does": "Click the record button, unfold the branches in the order you want, and stop. Tell the AI to make it play smoothly, check it with Play, and save the moving SVG file."
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "id": "aic.animation",
+  "version": "0.1.8",
+  "dataVersion": 1,
+  "title": "Animation",
+  "license": "Apache-2.0",
+  "protocol": "0.1",
+  "logic": "dist/logic.js",
+  "ui": "ui/index.html",
+  "icon": "ui/icon.svg",
+  "manual": "docs/manual.md",
+  "about": "A screen for adding motion to small SVG pictures such as icons and 2D sprites. A picture is made of parts such as rectangles, circles and curves. You write keyframes that say where a part is, how far it is turned and what color it has at a given second, and the motion between keyframes is filled in. The picture is at the top and a timeline is below it, so you can play and pause. You can select parts, properties, a moment, a time range and keyframes, alone or together, and point narrowly, for example \"the rotation of this arm between 1 and 2 seconds\". The AI reads the same selection and edits it. You can name a moment or a time range so that later conversations point to the same place. Start from a built-in sample or an empty picture, and save the result as a self-animating SVG file or an HTML file.",
+  "requires": {
+    "os": "any",
+    "external": []
+  },
+  "examples": [
+    {
+      "ask": "I want one part of an icon to wiggle back and forth",
+      "does": "The AI draws the picture, groups the parts that should move, and writes keyframes for how far they turn at which second. You play it, pause, and point at the moment you want changed."
+    },
+    {
+      "ask": "I want only the second half of this motion to be slower",
+      "does": "You drag over that range of that part on the timeline and say what you want. The AI edits only the keyframes inside that range."
+    },
+    {
+      "ask": "I want the moving picture as a file I can put on a web page",
+      "does": "Save it from the save menu as a self-animating SVG file or an HTML file. Saving as PNG gives the picture at the first moment."
+    }
+  ]
+}

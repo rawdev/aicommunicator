@@ -1,0 +1,31 @@
+{
+  "id": "aic.sfx",
+  "version": "0.1.3",
+  "dataVersion": 1,
+  "title": "Sound Effects",
+  "license": "Apache-2.0",
+  "protocol": "0.1",
+  "logic": "dist/logic.js",
+  "ui": "ui/index.html",
+  "icon": "ui/icon.svg",
+  "manual": "docs/manual.md",
+  "about": "A screen where you and the AI make short sound effects for games and apps, such as a jump, a coin, a hit, a laser or an explosion. A sound is not a recording: it is made from a few layers, and each layer has a wave shape, a pitch that changes over time, a volume that changes over time and an optional filter. You see a list of sounds, the waveform of the open sound, and a time bar for each layer. You play a sound, select a sound, layers, a time range or points on a curve, and send them to the AI with a few words. The AI cannot hear, so it reads the settings and the waveform picture and changes the sound from what you tell it. Start from five built-in retro sounds or from nothing, and save each sound as a WAV file.",
+  "requires": {
+    "os": "any",
+    "external": []
+  },
+  "examples": [
+    {
+      "ask": "I need a jump sound and a coin sound for my platform game",
+      "does": "The AI makes both sounds from layers, for example a square wave that slides up for the jump and two quick notes for the coin. You play them and tell the AI what to change."
+    },
+    {
+      "ask": "This explosion sounds too thin and ends too fast",
+      "does": "You select the explosion, or the part of it that sounds wrong, and say so. The AI adds a low rumble layer, lowers the filter and makes the fade longer, then asks you to listen again."
+    },
+    {
+      "ask": "I want the finished sounds as WAV files",
+      "does": "Press Save WAV on the screen. The screen makes the WAV from the same settings you heard and keeps it with the work, and the AI sees whether each sound's WAV is up to date."
+    }
+  ]
+}

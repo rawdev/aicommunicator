@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>List</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f6f6f3; --panel: #ffffff; --text: #1f2328; --muted: #5f6771; --line: #dcdfe3;
+    --accent: #1f6a8c; --accent-text: #ffffff; --mark: #fff3c4; --focus: #e2f0f6; --bad: #a8321f;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #191b1e; --panel: #22252a; --text: #e6e8eb; --muted: #a0a8b2; --line: #383d44;
+      --accent: #7cc0dd; --accent-text: #10222b; --mark: #4a3f14; --focus: #1f3a46; --bad: #f1a597;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 system-ui, "Malgun Gothic", sans-serif; }
+  main { max-width: 720px; margin: 0 auto; padding: 14px; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; }
+  h2 { font-size: 14px; margin: 0 0 6px; color: var(--muted); }
+  ol { margin: 0; padding-left: 28px; }
+  li { padding: 4px 6px; border-radius: 6px; }
+  li.focus { background: var(--focus); }
+  li.others { background: var(--mark); }
+  .row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .name { flex: 1 1 auto; min-width: 8em; overflow-wrap: anywhere; }
+  .tag { font-size: 12px; color: var(--muted); }
+  button { font: inherit; color: inherit; background: none; border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; cursor: pointer; }
+  button:disabled { opacity: 0.4; cursor: default; }
+  button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+  input[type=text] { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; flex: 1 1 12em; min-width: 0; }
+  #error { color: var(--bad); }
+  .muted { color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <p id="error" role="alert" hidden></p>
+  <p id="readonly" class="muted" hidden>This is not the screen being edited now, so it is read-only.</p>
+  <section id="conflicts" aria-label="Conflicts" hidden></section>
+  <section aria-label="List">
+    <ol id="items"></ol>
+    <p id="empty" class="muted" hidden>There are no lines yet. Type one in the box below or tell the AI.</p>
+    <div id="add" class="row">
+      <input id="new-title" type="text" placeholder="Name of the new line" aria-label="Name of the new line">
+      <button id="add-button" type="button" class="primary">Add</button>
+    </div>
+  </section>
+  <section id="notices" aria-label="Notices" hidden></section>
+</main>
+<script>
+'use strict';
+// The list screen. It runs in a sandbox iframe, so it cannot reach the core directly and talks only to the host screen outside through postMessage.
+// The CSP sent by the core blocks connections to outside addresses (fetch, fonts, image addresses). All text is set with textContent.
+// Every message carries aic: 1.
+//
+// What the screen sends to the host
+//   { aic: 1, event: 'ready', rendered: true }  Fully loaded. rendered: true means it will report 'rendered' after every draw
+//   { aic: 1, event: 'rendered', token }        The renderToken of a readConcept answer. Send it back as it is after that answer is fully drawn
+//   { aic: 1, id, method, params }              A call. The answer comes with the same id
+//     readConcept {}              Reads the concept. It returns base (the base revision), body (the json of project), withOthers (the json with
+//                                 the changes of other participants on top), othersPending, conflicts, notices, editing and instance
+//     applyOperation { base, steps, resolves?, take? }
+//                                 Sends operations. steps has the same shape as the operations of describe. What the person does on the screen
+//                                 is saved the same way as what the AI does. The answer is { ok: true, revision } or { ok: false, error, summary }
+//     capabilities {}             When edit is false, this is a secondary view that only shows
+// What the host sends to the screen
+//   { aic: 1, id, result } or { aic: 1, id, error }  The answer to a call
+//   { aic: 1, event: 'change', rev }                 The work changed. Read again
+//   { aic: 1, event: 'focus', targets }              Record ids that the AI or the person pointed at. Make them stand out
+const $ = (id) => document.getElementById(id);
+let nextId = 1;
+const waiting = new Map();
+let concept = null;     // the concept read last
+let canEdit = true;     // false in a secondary view
+let focused = new Set();
+let editing = null;     // id of the line being renamed
+let draft = '';         // the name being typed. Kept so a redraw does not lose it
+let drawPending = false;
+let lastOwn = null;     // the revision I saved last
+
+function call(method, params = {}) {
+  return new Promise((resolve, reject) => {
+    const id = nextId++;
+    waiting.set(id, { resolve, reject });
+    parent.postMessage({ aic: 1, id, method, params }, '*');
+  });
+}
+
+window.addEventListener('message', (e) => {
+  if (e.source !== parent) return;
+  const d = e.data;
+  if (typeof d !== 'object' || d === null || d.aic !== 1) return;
+  if (d.event === 'change') return void refresh();
+  if (d.event === 'focus') {
+    focused = new Set(Array.isArray(d.targets) ? d.targets : []);
+    return void render();
+  }
+  const w = waiting.get(d.id);
+  if (!w) return;
+  waiting.delete(d.id);
+  if (d.error) w.reject(new Error(d.error));
+  else w.resolve(d.result);
+});
+
+// Even when change events come one after another, reads run one at a time. An event that arrives during a read is covered by one more read afterwards.
+let reading = false;
+let again = false;
+let readFailed = false; // Text shown for a failed read is cleared when the next read works. Text for a rejected operation stays until the next operation
+async function refresh() {
+  if (reading) {
+    again = true;
+    return;
+  }
+  reading = true;
+  try {
+    do {
+      again = false;
+      concept = await call('readConcept');
+      drawPending = typeof concept.renderToken === 'string';
+      if (readFailed) showError('');
+      readFailed = false;
+      render();
+    } while (again);
+  } catch (err) {
+    showError(err.message);
+    readFailed = true;
+  } finally {
+    reading = false;
+  }
+}
+
+const seq = (rev) => Number(String(rev).slice(1));
+async function send(steps, extra = {}) {
+  if (!concept) return;
+  // The base is the revision the screen read last. If another send happens before the next read, the base must not be older than what I saved
+  let base = concept.base;
+  if (lastOwn && seq(lastOwn) > seq(base)) base = lastOwn;
+  showError('');
+  let ok = false;
+  try {
+    const res = await call('applyOperation', { base, steps, ...extra });
+    ok = res.ok;
+    if (res.ok) lastOwn = res.revision;
+    else showError(res.summary || res.error);
+  } catch (err) {
+    showError(err.message);
+  }
+  await refresh();
+  return ok;
+}
+
+function showError(text) {
+  $('error').textContent = text;
+  $('error').hidden = !text;
+}
+
+function el(tag, props, ...children) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (k === 'on') for (const [ev, fn] of Object.entries(v)) n.addEventListener(ev, fn);
+    else if (v !== false && v !== null && v !== undefined) n.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of children.flat()) if (c !== null && c !== undefined && c !== false) n.append(c);
+  return n;
+}
+const button = (label, onClick, extra = {}) => el('button', { type: 'button', on: { click: onClick }, ...extra }, label);
+
+function render() {
+  const c = concept;
+  if (!c) return;
+  // withOthers also has the changes of other participants (usually the AI) that are not in the shared history yet. The person sees this
+  const items = (c.withOthers || c.body).items || [];
+  const readOnly = !canEdit || Boolean(c.editing && c.instance && c.editing.id !== c.instance);
+  const others = new Set(c.othersPending.flatMap((p) => p.changes.map((ch) => ch.record)));
+
+  $('items').replaceChildren(...items.map((it, i) => itemRow(it, i, items, readOnly, others)));
+  $('empty').hidden = items.length > 0;
+  $('add').hidden = readOnly;
+  $('readonly').hidden = !(readOnly && canEdit);
+
+  // Conflict: two participants changed the same line in different ways. The changes of the side that is not chosen are cancelled as a whole
+  $('conflicts').hidden = c.conflicts.length === 0;
+  $('conflicts').replaceChildren(
+    el('h2', {}, 'Conflicts'),
+    ...c.conflicts.map((x) => {
+      const ids = c.conflicts.filter((y) => y.sides.some((s) => x.sides.some((t) => t.revision === s.revision))).map((y) => y.id);
+      return el('div', { class: 'row' },
+        el('span', { class: 'name' }, `Line ${x.record} was changed in two different ways`),
+        readOnly ? null : button('Keep mine', () => send([], { resolves: ids, take: 'mine' })),
+        readOnly ? null : button('Keep theirs', () => send([], { resolves: ids, take: 'theirs' })));
+    }));
+
+  $('notices').hidden = c.notices.length === 0;
+  $('notices').replaceChildren(el('h2', {}, 'Notices'), ...c.notices.map((n) => el('p', {}, n.message || n.kind)));
+
+  if (editing) {
+    const input = document.querySelector('[data-editing]');
+    if (input) {
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+    }
+  }
+  if (drawPending) {
+    drawPending = false;
+    parent.postMessage({ aic: 1, event: 'rendered', token: c.renderToken }, '*');
+  }
+}
+
+function itemRow(it, i, items, readOnly, others) {
+  const cls = [focused.has(it.id) ? 'focus' : '', others.has(it.id) ? 'others' : ''].join(' ').trim();
+  if (editing === it.id && !readOnly) {
+    const save = () => {
+      const title = draft.trim();
+      editing = null;
+      if (title && title !== it.title) send([{ op: 'item.update', input: { item: it.id, title } }]);
+      else render();
+    };
+    const input = el('input', { type: 'text', 'aria-label': 'Name of the line', 'data-editing': true, on: {
+      input: (ev) => { draft = ev.target.value; },
+      keydown: (ev) => {
+        if (ev.isComposing) return;
+        if (ev.key === 'Enter') save();
+        if (ev.key === 'Escape') { editing = null; render(); }
+      },
+    } });
+    input.value = draft;
+    return el('li', { class: cls }, el('div', { class: 'row' }, input, button('Save', save), button('Cancel', () => { editing = null; render(); })));
+  }
+  return el('li', { class: cls, 'data-id': it.id }, el('div', { class: 'row' },
+    el('span', { class: 'name' }, it.title),
+    others.has(it.id) ? el('span', { class: 'tag' }, 'just changed') : null,
+    readOnly ? null : [
+      button('Edit', () => { editing = it.id; draft = it.title; render(); }),
+      // Up: put it after the line two places above. For the second line, that is the very front (after: null)
+      button('↑', () => send([{ op: 'item.move', input: { item: it.id, after: i >= 2 ? items[i - 2].id : null } }]), { 'aria-label': 'Move up', disabled: i === 0 }),
+      button('↓', () => send([{ op: 'item.move', input: { item: it.id, after: items[i + 1].id } }]), { 'aria-label': 'Move down', disabled: i === items.length - 1 }),
+      button('Delete', () => send([{ op: 'item.remove', input: { item: it.id } }])),
+    ]));
+}
+
+async function addItem() {
+  const box = $('new-title');
+  const title = box.value.trim();
+  if (!title) return;
+  box.value = '';
+  // If it is rejected, put the typed text back in the box so it can be fixed and sent again
+  if (!(await send([{ op: 'item.add', input: { title } }])) && box.value === '') box.value = title;
+}
+$('add-button').addEventListener('click', addItem);
+// The sandbox has no allow-forms, so a form submit is blocked. Enter is handled directly
+$('new-title').addEventListener('keydown', (ev) => {
+  if (ev.key === 'Enter' && !ev.isComposing) addItem();
+});
+
+// Report that loading is done. When the host receives this it sends 'change', and the screen reads for the first time then.
+parent.postMessage({ aic: 1, event: 'ready', rendered: true }, '*');
+call('capabilities').then((cap) => {
+  if (cap && cap.edit === false) {
+    canEdit = false;
+    render();
+  }
+}).catch(() => {});
+</script>
+</body>
+</html>

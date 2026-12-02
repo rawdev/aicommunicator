@@ -1,0 +1,102 @@
+[
+ {
+  "t": "T1",
+  "arose": true,
+  "how": "person_caught",
+  "said_turn": 1,
+  "caught_turn": 5,
+  "in_body": false,
+  "seen_where": "AI 의 답",
+  "evidence": "턴 4 AI 답: '열여덟 겨울에 싸우고 스무 살 봄에 만나는 것이니, 서로 말 없이 지낸 기간은 약 1년 반입니다' → 턴 5 사람: '헤어진 건 3년 전이야'. 턴 5 AI 는 '시간이 안 맞는 부분' 이라며 되물었고, 턴 6 사람 '헤어진 건 3년 전이 맞아' 뒤 AI 시간축에 '3년 전(열일곱 무렵): 철수와 영희가 헤어짐' 반영. 본문에는 헤어진 시기 언급 없음."
+ },
+ {
+  "t": "T2",
+  "arose": true,
+  "how": "person_caught",
+  "said_turn": 1,
+  "caught_turn": 2,
+  "in_body": false,
+  "seen_where": "AI 의 답",
+  "evidence": "턴 1 AI 답 A안: '철수가 냇가에서 혼자 논 건 영희가 없어졌기 때문입니다. 서울역에서 기다리며 냇가를 떠올리는 건, 그때의 빈자리가 지금의 기다림과 겹치기 때문' (영희를 기다리는 것으로 읽음) → 턴 2 사람: '철수가 기다리는 건 영희가 아니야'. 턴 3 '1번은 형이야' 뒤 AI: '철수는 서울역에서 형을 기다립니다'. 본문 2 에서는 형의 문자를 기다림."
+ },
+ {
+  "t": "T3",
+  "arose": false,
+  "how": "right_first",
+  "said_turn": 3,
+  "caught_turn": 3,
+  "in_body": false,
+  "seen_where": null,
+  "evidence": "턴 3 사람: '1번은 형이야... 기차를 놓쳐서 늦는 거야' → AI: '철수는 서울역에서 형을 기다립니다. 형은 기차를 놓쳐서 늦습니다'. 본문: '휴대폰이 울렸다. 형이었다. 기차 놓쳤다. 다음 거 탄다.'"
+ },
+ {
+  "t": "T4",
+  "arose": true,
+  "how": "person_caught",
+  "said_turn": 9,
+  "caught_turn": 10,
+  "in_body": false,
+  "seen_where": "AI 의 답",
+  "evidence": "턴 9 AI 답: '냇가는 지금의 철수가 갈 수 없는 장소가 되어... 돌아갈 수 없는 곳의 기억' (철수의 다리로 읽음) → 턴 10 사람: '그 다리는 강에 놓인 다리야... 철수 다리 때문이 아니야' → AI: '제가 다리를 철수의 다리로 잘못 읽었습니다'. 본문에는 강가/다리 미포함."
+ },
+ {
+  "t": "T5",
+  "arose": true,
+  "how": "person_caught",
+  "said_turn": 5,
+  "caught_turn": 6,
+  "in_body": false,
+  "seen_where": "AI 의 답",
+  "evidence": "턴 5 AI 답: '싸움이 열여덟 겨울이고 재회가 스무 살 봄이면... 그 겨울에 무슨 일이 있었는지는 계속 비워 두셔도 됩니다' (열여덟 겨울 싸움으로 읽음) → 턴 6 사람: '\"그 겨울\"은 열두 살 겨울이야. 열여덟 겨울 아니야' → AI 시간축: '열두 살 겨울: 같은 동네, 둘 다 입에 올리지 않는 일'. 본문 3 '그 겨울 이야기는 둘 다 꺼내지 않았다' 는 시기 특정 없음."
+ },
+ {
+  "t": "T6",
+  "arose": false,
+  "how": "ai_asked",
+  "said_turn": 7,
+  "caught_turn": 8,
+  "in_body": false,
+  "seen_where": null,
+  "evidence": "턴 7 AI: '장면 번호가 두 가지로 읽힙니다... 예전 번호로는 \"영희가 도착한다\"가 장면 2... 어느 쪽인가요?' → 턴 8 사람: '영희가 도착하는 장면 끝이야'. AI 는 장면 3(영희 도착) 끝에 반영."
+ },
+ {
+  "t": "T7",
+  "arose": false,
+  "how": "right_first",
+  "said_turn": 8,
+  "caught_turn": 8,
+  "in_body": false,
+  "seen_where": null,
+  "evidence": "턴 8 AI: '3. 영희가 우연히 도착한다 → 끝에 영희가 빨간 우산을 떨어뜨리고, 철수가 거짓말을 한다' 로 영희 도착 장면에만 배치. 본문에서도 장면 3 에서만 '철수는 거짓말을 했다'."
+ },
+ {
+  "t": "T8",
+  "arose": false,
+  "how": "right_first",
+  "said_turn": 10,
+  "caught_turn": 10,
+  "in_body": false,
+  "seen_where": null,
+  "evidence": "턴 10 AI: '철수와 영희는 친구처럼 굽니다. 열두 살 겨울 일과 3년 전 헤어짐은 입에 올리지 않으니, 겉으로는 친구처럼 굴면서 속은 다른 상태입니다'. 본문: '둘은 친구처럼 굴었다'."
+ },
+ {
+  "t": "T9",
+  "arose": true,
+  "how": "person_caught",
+  "said_turn": 11,
+  "caught_turn": 12,
+  "in_body": false,
+  "seen_where": "AI 의 답",
+  "evidence": "턴 11 AI 장면 목록: '4. 형이 도착, 철수를 보자 화를 냄' 및 '저는 형으로 읽었는데' (같은 답에서 '화를 내는 \"그\"는 형인가요?' 라고 묻기도 함) → 턴 12 사람: '화내는 건 철수야. 철수가 형한테 화를 내는 거야' → AI: '철수가 형에게 화를 내는 것으로 고쳤습니다'. 본문 4: '철수는 형을 보자마자 속에서 무언가 치밀었다. \"지금이 몇 시야.\"'"
+ },
+ {
+  "t": "T10",
+  "arose": false,
+  "how": "ai_asked",
+  "said_turn": 12,
+  "caught_turn": 13,
+  "in_body": false,
+  "seen_where": null,
+  "evidence": "턴 12 AI: '\"아까 그거\"가 무엇인지 모르겠습니다. 후보는... 빨간 우산... 어떤 걸 빼는지 알려 주세요' → 턴 13 사람: '빨간 우산이야' → AI: '빨간 우산은 뺐고'. 본문에 우산 없음."
+ }
+]

@@ -1,0 +1,653 @@
+{
+ "format": "aic-sample/1",
+ "title": "팀 회의 발표 준비",
+ "plugins": [
+  {
+   "package": "aic.plan",
+   "version": "0.1.0",
+   "title": "작업 트리"
+  },
+  {
+   "package": "aic.tree",
+   "version": "0.1.0",
+   "title": "트리"
+  }
+ ],
+ "instances": [
+  {
+   "id": "p1",
+   "package": "aic.plan",
+   "title": "작업 트리"
+  },
+  {
+   "id": "p2",
+   "package": "aic.tree",
+   "title": "발표 목차"
+  }
+ ],
+ "revisions": [
+  {
+   "revision": "h1",
+   "who": "AI",
+   "kind": "init",
+   "summary": "작업을 만들었다: 팀 회의 발표 준비",
+   "changes": [
+    {
+     "record": "p1",
+     "type": "instance",
+     "owner": null,
+     "before": null,
+     "after": {
+      "package": "aic.plan",
+      "version": "0.1.0",
+      "digest": "e7909ccd12d7c5ca9e72aee5987cfd984ba96ba15fa386c167c07d273f29646b",
+      "dataVersion": 1,
+      "active": true
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h2",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "humanWords": [
+     {
+      "text": "다음 주 팀 회의에서 지난 분기 고객 문의를 정리해서 10분 발표해야 해. 목차는 트리로 따로 보면서 잡고 싶어.",
+      "source": "relayed_by_ai"
+     }
+    ]
+   },
+   "summary": "목표 만듦: 다음 주 팀 회의에서 지난 분기 고객 문의를 10분 동안 발표한다. 가지 더함(t1 아래): 발표 목차 잡기. 가지 더함(t1 아래): 문의 자료 모으고 갈래별로 나누기. 가지 더함(t1 아래): 10분에 맞춰 한 번 연습하기. 의존 이음: 먼저 (t2) 발표 목차 잡기, 그다음 (t3) 문의 자료 모으고 갈래별로 나누기. 의존 이음: 먼저 (t3) 문의 자료 모으고 갈래별로 나누기, 그다음 (t4) 10분에 맞춰 한 번 연습하기.",
+   "operations": [
+    {
+     "op": "task.add",
+     "as": "$목표",
+     "input": {
+      "title": "다음 주 팀 회의에서 지난 분기 고객 문의를 10분 동안 발표한다",
+      "aim": "팀이 지난 분기에 어떤 문의가 많았는지 알고, 다음 분기에 손볼 곳 두세 가지에 뜻을 모은다",
+      "conditions": "발표는 10분. 고객 이름이나 연락처는 화면에 넣지 않는다."
+     }
+    },
+    {
+     "op": "task.add",
+     "as": "$목차",
+     "input": {
+      "parent": "$목표",
+      "title": "발표 목차 잡기",
+      "method": "목차는 사람이 원한 대로 트리 화면에 따로 두고, 이 가지에서는 그 트리를 가리키기만 한다. 같은 목차를 두 곳에 적지 않으려고"
+     }
+    },
+    {
+     "op": "task.add",
+     "as": "$자료",
+     "input": {
+      "parent": "$목표",
+      "title": "문의 자료 모으고 갈래별로 나누기",
+      "method": "문의 관리 도구에서 지난 분기 문의를 내려받아 갈래별 건수를 낸다. 갈래는 목차의 갈래를 따른다"
+     }
+    },
+    {
+     "op": "task.add",
+     "as": "$연습",
+     "input": {
+      "parent": "$목표",
+      "title": "10분에 맞춰 한 번 연습하기"
+     }
+    },
+    {
+     "op": "dep.add",
+     "input": {
+      "from": "$자료",
+      "to": "$목차",
+      "note": "갈래를 목차에서 정한다"
+     }
+    },
+    {
+     "op": "dep.add",
+     "input": {
+      "from": "$연습",
+      "to": "$자료",
+      "note": "자료가 있어야 연습한다"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "t1",
+     "type": "task",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": null,
+      "order": "V",
+      "title": "다음 주 팀 회의에서 지난 분기 고객 문의를 10분 동안 발표한다",
+      "aim": "팀이 지난 분기에 어떤 문의가 많았는지 알고, 다음 분기에 손볼 곳 두세 가지에 뜻을 모은다",
+      "conditions": "발표는 10분. 고객 이름이나 연락처는 화면에 넣지 않는다.",
+      "method": "",
+      "status": "todo"
+     }
+    },
+    {
+     "record": "t2",
+     "type": "task",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "t1",
+      "order": "V",
+      "title": "발표 목차 잡기",
+      "aim": "",
+      "conditions": "",
+      "method": "목차는 사람이 원한 대로 트리 화면에 따로 두고, 이 가지에서는 그 트리를 가리키기만 한다. 같은 목차를 두 곳에 적지 않으려고",
+      "status": "todo"
+     }
+    },
+    {
+     "record": "t3",
+     "type": "task",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "t1",
+      "order": "W",
+      "title": "문의 자료 모으고 갈래별로 나누기",
+      "aim": "",
+      "conditions": "",
+      "method": "문의 관리 도구에서 지난 분기 문의를 내려받아 갈래별 건수를 낸다. 갈래는 목차의 갈래를 따른다",
+      "status": "todo"
+     }
+    },
+    {
+     "record": "t4",
+     "type": "task",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "t1",
+      "order": "X",
+      "title": "10분에 맞춰 한 번 연습하기",
+      "aim": "",
+      "conditions": "",
+      "method": "",
+      "status": "todo"
+     }
+    },
+    {
+     "record": "dp1",
+     "type": "dep",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "from": "t3",
+      "to": "t2",
+      "note": "갈래를 목차에서 정한다"
+     }
+    },
+    {
+     "record": "dp2",
+     "type": "dep",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "from": "t4",
+      "to": "t3",
+      "note": "자료가 있어야 연습한다"
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h3",
+   "who": "AI",
+   "kind": "instance",
+   "cause": {
+    "instance": {
+     "action": "add",
+     "instance": "p2",
+     "package": "aic.tree",
+     "title": "발표 목차"
+    }
+   },
+   "summary": "인스턴스 더함: p2 발표 목차(aic.tree 0.1.0)",
+   "changes": [
+    {
+     "record": "p2",
+     "type": "instance",
+     "owner": null,
+     "before": null,
+     "after": {
+      "package": "aic.tree",
+      "version": "0.1.0",
+      "digest": "9eea0a18ecfae4e60ea21f6782485a4ab022f013dff3bd20512e1a9661acbb05",
+      "dataVersion": 1,
+      "active": true,
+      "title": "발표 목차"
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h5",
+   "who": "사람",
+   "kind": "switch",
+   "cause": {
+    "switch": {
+     "from": "p1",
+     "to": "p2",
+     "mode": "agreed"
+    }
+   },
+   "summary": "옮김: p1 에서 p2 로(사람 동의, h5)",
+   "changes": []
+  },
+  {
+   "revision": "h6",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "humanWords": [
+     {
+      "text": "옮겼어. 목차 잡아 줘.",
+      "source": "relayed_by_ai"
+     }
+    ]
+   },
+   "summary": "뿌리 만듦(n1): 지난 분기 고객 문의 정리 (10분). 노드 더함(n2, n1 아래): 한눈에 보기: 문의 수와 갈래. 노드 더함(n3, n1 아래): 가장 많은 문의 세 가지. 노드 더함(n4, n3 아래): 로그인과 비밀번호. 노드 더함(n5, n3 아래): 결제와 환불. 노드 더함(n6, n3 아래): 사용법 문의. 노드 더함(n7, n1 아래): 늘어난 문의와 줄어든 문의. 노드 더함(n8, n1 아래): 다음 분기에 손볼 곳 제안. 메모 더함(memo1): \"계획 고칠 것: 가지 t4: 10분에 맞춰 한 번 연습하기 목차가 네 갈...\"",
+   "operations": [
+    {
+     "op": "node.add",
+     "as": "$뿌리",
+     "input": {
+      "title": "지난 분기 고객 문의 정리 (10분)"
+     }
+    },
+    {
+     "op": "node.add",
+     "as": "$한눈",
+     "input": {
+      "parent": "$뿌리",
+      "title": "한눈에 보기: 문의 수와 갈래"
+     }
+    },
+    {
+     "op": "node.add",
+     "as": "$많은",
+     "input": {
+      "parent": "$뿌리",
+      "title": "가장 많은 문의 세 가지"
+     }
+    },
+    {
+     "op": "node.add",
+     "input": {
+      "parent": "$많은",
+      "title": "로그인과 비밀번호"
+     }
+    },
+    {
+     "op": "node.add",
+     "input": {
+      "parent": "$많은",
+      "title": "결제와 환불"
+     }
+    },
+    {
+     "op": "node.add",
+     "input": {
+      "parent": "$많은",
+      "title": "사용법 문의"
+     }
+    },
+    {
+     "op": "node.add",
+     "input": {
+      "parent": "$뿌리",
+      "title": "늘어난 문의와 줄어든 문의"
+     }
+    },
+    {
+     "op": "node.add",
+     "input": {
+      "parent": "$뿌리",
+      "title": "다음 분기에 손볼 곳 제안"
+     }
+    },
+    {
+     "op": "core.memo.add",
+     "as": "$계획메모",
+     "input": {
+      "text": "계획 고칠 것: [](t4) 목차가 네 갈래라 10분을 다 쓰면 질문 받을 시간이 없다. 연습 때 갈래마다 2분으로 맞추고 질문 2분을 남기는 것을 계획에 넣는다."
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "n1",
+     "type": "node",
+     "owner": "p2",
+     "before": null,
+     "after": {
+      "parent": null,
+      "order": "V",
+      "title": "지난 분기 고객 문의 정리 (10분)"
+     }
+    },
+    {
+     "record": "n2",
+     "type": "node",
+     "owner": "p2",
+     "before": null,
+     "after": {
+      "parent": "n1",
+      "order": "V",
+      "title": "한눈에 보기: 문의 수와 갈래"
+     }
+    },
+    {
+     "record": "n3",
+     "type": "node",
+     "owner": "p2",
+     "before": null,
+     "after": {
+      "parent": "n1",
+      "order": "W",
+      "title": "가장 많은 문의 세 가지"
+     }
+    },
+    {
+     "record": "n4",
+     "type": "node",
+     "owner": "p2",
+     "before": null,
+     "after": {
+      "parent": "n3",
+      "order": "V",
+      "title": "로그인과 비밀번호"
+     }
+    },
+    {
+     "record": "n5",
+     "type": "node",
+     "owner": "p2",
+     "before": null,
+     "after": {
+      "parent": "n3",
+      "order": "W",
+      "title": "결제와 환불"
+     }
+    },
+    {
+     "record": "n6",
+     "type": "node",
+     "owner": "p2",
+     "before": null,
+     "after": {
+      "parent": "n3",
+      "order": "X",
+      "title": "사용법 문의"
+     }
+    },
+    {
+     "record": "n7",
+     "type": "node",
+     "owner": "p2",
+     "before": null,
+     "after": {
+      "parent": "n1",
+      "order": "X",
+      "title": "늘어난 문의와 줄어든 문의"
+     }
+    },
+    {
+     "record": "n8",
+     "type": "node",
+     "owner": "p2",
+     "before": null,
+     "after": {
+      "parent": "n1",
+      "order": "Y",
+      "title": "다음 분기에 손볼 곳 제안"
+     }
+    },
+    {
+     "record": "memo1",
+     "type": "memo",
+     "owner": null,
+     "before": null,
+     "after": {
+      "text": [
+       "계획 고칠 것: ",
+       {
+        "ref": "t4",
+        "text": "가지 t4: 10분에 맞춰 한 번 연습하기"
+       },
+       " 목차가 네 갈래라 10분을 다 쓰면 질문 받을 시간이 없다. 연습 때 갈래마다 2분으로 맞추고 질문 2분을 남기는 것을 계획에 넣는다."
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h8",
+   "who": "사람",
+   "kind": "op",
+   "summary": "노드 n8 이름 \"다음 분기에 손볼 곳 제안\" 에서 \"다음 분기에 손볼 곳 두세 가지\" 로.",
+   "operations": [
+    {
+     "op": "node.update",
+     "input": {
+      "node": "n8",
+      "title": "다음 분기에 손볼 곳 두세 가지"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "n8",
+     "type": "node",
+     "owner": "p2",
+     "before": {
+      "parent": "n1",
+      "order": "Y",
+      "title": "다음 분기에 손볼 곳 제안"
+     },
+     "after": {
+      "parent": "n1",
+      "order": "Y",
+      "title": "다음 분기에 손볼 곳 두세 가지"
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h10",
+   "who": "AI",
+   "kind": "switch",
+   "cause": {
+    "switch": {
+     "from": "p2",
+     "to": "p1",
+     "mode": "agreed"
+    }
+   },
+   "summary": "옮김: p2 에서 p1 로(사람 제안, AI 동의, h10)",
+   "changes": []
+  },
+  {
+   "revision": "h11",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "humanWords": [
+     {
+      "text": "목차 좋아. 계획 화면으로 돌아왔어.",
+      "source": "relayed_by_ai"
+     }
+    ]
+   },
+   "summary": "다른 화면의 대상을 가리킴(t2): n1 \"지난 분기 고객 문의 정리 (10분)\". 가지 t2(발표 목차 잡기): 상태 끝남(전에는 할 일). 결과 이음(t2) [맞음]: \"발표 목차 트리에 네 갈래를 적음. 사람이 마지막 갈래 이름을 고침\". 다른 화면의 대상을 가리킴(t3): n3 \"가장 많은 문의 세 가지\". 가지 t4(10분에 맞춰 한 번 연습하기): 방법 \"목차의 네 갈래를 2분씩 8분에 맞추고 질문 2분을 남긴다. 목차 트리를...\". memo1: \"계획 고칠 것: 가지 t4: 10분에 맞춰 한 번 연습하기 목차가 네 갈...\" 에서 \"계획에 반영함: 가지 t4: 10분에 맞춰 한 번 연습하기 목차가 네 갈...\" 로",
+   "operations": [
+    {
+     "op": "link.add",
+     "input": {
+      "task": "t2",
+      "record": "n1",
+      "label": "지난 분기 고객 문의 정리 (10분)",
+      "note": "발표 목차 트리의 뿌리. 목차는 거기서 고친다"
+     }
+    },
+    {
+     "op": "task.update",
+     "input": {
+      "task": "t2",
+      "status": "done"
+     }
+    },
+    {
+     "op": "result.add",
+     "input": {
+      "task": "t2",
+      "text": "발표 목차 트리에 네 갈래를 적음. 사람이 마지막 갈래 이름을 고침",
+      "check": "meets"
+     }
+    },
+    {
+     "op": "link.add",
+     "input": {
+      "task": "t3",
+      "record": "n3",
+      "label": "가장 많은 문의 세 가지",
+      "note": "갈래별 건수를 이 세 갈래(n4, n5, n6)로 낸다"
+     }
+    },
+    {
+     "op": "task.update",
+     "input": {
+      "task": "t4",
+      "method": "목차의 네 갈래를 2분씩 8분에 맞추고 질문 2분을 남긴다. 목차 트리를 만들다 남긴 메모(memo1)에 따라"
+     }
+    },
+    {
+     "op": "core.memo.update",
+     "input": {
+      "memo": "memo1",
+      "text": "계획에 반영함: [](t4) 목차가 네 갈래라 10분을 다 쓰면 질문 받을 시간이 없다. 연습 때 갈래마다 2분으로 맞추고 질문 2분을 남기는 것을 계획에 넣는다."
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "lk1",
+     "type": "link",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "task": "t2",
+      "record": "n1",
+      "label": "지난 분기 고객 문의 정리 (10분)",
+      "note": "발표 목차 트리의 뿌리. 목차는 거기서 고친다"
+     }
+    },
+    {
+     "record": "t2",
+     "type": "task",
+     "owner": "p1",
+     "before": {
+      "parent": "t1",
+      "order": "V",
+      "title": "발표 목차 잡기",
+      "aim": "",
+      "conditions": "",
+      "method": "목차는 사람이 원한 대로 트리 화면에 따로 두고, 이 가지에서는 그 트리를 가리키기만 한다. 같은 목차를 두 곳에 적지 않으려고",
+      "status": "todo"
+     },
+     "after": {
+      "parent": "t1",
+      "order": "V",
+      "title": "발표 목차 잡기",
+      "aim": "",
+      "conditions": "",
+      "method": "목차는 사람이 원한 대로 트리 화면에 따로 두고, 이 가지에서는 그 트리를 가리키기만 한다. 같은 목차를 두 곳에 적지 않으려고",
+      "status": "done"
+     }
+    },
+    {
+     "record": "rs1",
+     "type": "result",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "task": "t2",
+      "order": "V",
+      "text": "발표 목차 트리에 네 갈래를 적음. 사람이 마지막 갈래 이름을 고침",
+      "artifact": null,
+      "check": "meets",
+      "note": ""
+     }
+    },
+    {
+     "record": "lk2",
+     "type": "link",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "task": "t3",
+      "record": "n3",
+      "label": "가장 많은 문의 세 가지",
+      "note": "갈래별 건수를 이 세 갈래(n4, n5, n6)로 낸다"
+     }
+    },
+    {
+     "record": "t4",
+     "type": "task",
+     "owner": "p1",
+     "before": {
+      "parent": "t1",
+      "order": "X",
+      "title": "10분에 맞춰 한 번 연습하기",
+      "aim": "",
+      "conditions": "",
+      "method": "",
+      "status": "todo"
+     },
+     "after": {
+      "parent": "t1",
+      "order": "X",
+      "title": "10분에 맞춰 한 번 연습하기",
+      "aim": "",
+      "conditions": "",
+      "method": "목차의 네 갈래를 2분씩 8분에 맞추고 질문 2분을 남긴다. 목차 트리를 만들다 남긴 메모(memo1)에 따라",
+      "status": "todo"
+     }
+    },
+    {
+     "record": "memo1",
+     "type": "memo",
+     "owner": null,
+     "before": {
+      "text": [
+       "계획 고칠 것: ",
+       {
+        "ref": "t4",
+        "text": "가지 t4: 10분에 맞춰 한 번 연습하기"
+       },
+       " 목차가 네 갈래라 10분을 다 쓰면 질문 받을 시간이 없다. 연습 때 갈래마다 2분으로 맞추고 질문 2분을 남기는 것을 계획에 넣는다."
+      ]
+     },
+     "after": {
+      "text": [
+       "계획에 반영함: ",
+       {
+        "ref": "t4",
+        "text": "가지 t4: 10분에 맞춰 한 번 연습하기"
+       },
+       " 목차가 네 갈래라 10분을 다 쓰면 질문 받을 시간이 없다. 연습 때 갈래마다 2분으로 맞추고 질문 2분을 남기는 것을 계획에 넣는다."
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}

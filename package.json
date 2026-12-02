@@ -1,0 +1,33 @@
+{
+  "name": "aicommunicator",
+  "version": "0.0.1",
+  "private": true,
+  "description": "AI 와 사람이 같은 개념을 그리게 하는 개념 화면 도구",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build:plugin": "node scripts/build-plugins.mjs",
+    "build": "node scripts/build-plugins.mjs && node packages/cli/build.mjs",
+    "pretest": "npm run build:plugin",
+    "test": "node --import tsx --import ./tests/test-env.mjs --test \"packages/**/*.test.ts\" \"tests/**/*.test.ts\"",
+    "typecheck": "tsc --noEmit",
+    "start": "node --import tsx packages/core/src/main.ts",
+    "check:screen": "npm run build:plugin && node tests/browser/screen.check.mjs",
+    "check:link": "node --import tsx scripts/check-link.mjs"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.13",
+    "@types/node": "^22.20.5",
+    "@types/pg": "^8.23.1",
+    "@types/ws": "^8.18.1",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3"
+  }
+}

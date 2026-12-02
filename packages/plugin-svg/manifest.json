@@ -1,0 +1,45 @@
+{
+  "id": "aic.svg",
+  "version": "0.1.9",
+  "dataVersion": 1,
+  "title": "SVG Image",
+  "license": "Apache-2.0",
+  "protocol": "0.1",
+  "logic": "dist/logic.js",
+  "ui": "ui/index.html",
+  "icon": "ui/icon.svg",
+  "manual": "docs/manual.md",
+  "samples": [
+    {
+      "id": "rocket-icon",
+      "title": "Editing the rocket icon",
+      "about": "You pick the rocket icon sample on the screen. With an anchor point, the AI stretches the flame group to twice its length, downward only. It changes the color of only the window you point at and draws a star where you drag. After you move the star, the AI adds a small star and groups the two.",
+      "file": "samples/rocket-icon.json"
+    },
+    {
+      "id": "yard-cat",
+      "title": "Yard with a cat: naming and a bigger head",
+      "about": "The AI reads 52 unnamed parts, groups each object and names it. You fix names on the screen and keep a flower bed label. The AI keeps a target shape, scales the cat's head by 1.25, fits the collar and deletes the target shape. It draws three flowers in the bed and scales only the one you select.",
+      "file": "samples/yard-cat.json"
+    }
+  ],
+  "about": "A screen where you and the AI look at and edit one small SVG picture, such as an icon or a 2D sprite. The picture is made of parts such as rectangles, circles and curves, and each part has an id that does not change. The AI reads the picture from the top down as pieces, each split into four, moving between the overall shape and the details. It names the objects it recognizes or groups several parts together. You click a part or drag over an area to point at it while you talk, and a place you have named stays the same thing in later conversations. Start from one of two built-in samples or an empty picture, and save the result as an SVG file.",
+  "requires": {
+    "os": "any",
+    "external": []
+  },
+  "examples": [
+    {
+      "ask": "I want the flame of the rocket icon to be longer",
+      "does": "The AI reads the picture as pieces, finds the flame group, changes the size of the group, and reads the piece above again to check the overall shape."
+    },
+    {
+      "ask": "I want to make just this one small part red",
+      "does": "You click the part to point at it and say so. The AI changes the color of that part only."
+    },
+    {
+      "ask": "I want to know what an unnamed, complicated picture is made of",
+      "does": "The AI reads down from the root piece, groups the parts of each object and names them. You see the names on the screen and correct them."
+    }
+  ]
+}

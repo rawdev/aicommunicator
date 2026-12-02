@@ -1,0 +1,334 @@
+// 시작할 때 새 버전 알리기(035 14절, rawdev 2026-12-01 "aic를 시작할때 업데이트 체크 가능해?", "둘 다 넣어줘", "알람만 해"). 설치 패키지
+// aicommunicator 는 npm 의 최신 버전을, 등록 사이트에서 받아 설치한 플러그인은 사이트의 최신 버전을 읽어 지금 버전과 견준다. 알리기만 하고 받거나
+// 바꾸지 않는다. 설치는 사람이 알린 명령으로 한다. aic start 와 켜진 코어가 이 모듈과 데이터 폴더의 update-check.json 하나를 함께 쓰고, 읽은 지
+// 24시간이 지나기 전에는 다시 묻지 않는다. 요청마다 2초를 넘으면 그만두고, 실패해도 던지지 않는다.
+// 보내는 것은 npm 에는 패키지 이름뿐이고(GET <npm 주소>/aicommunicator/latest), 사이트에는 aic plugin list 처럼 플러그인 id 뿐이다(GET
+// /api/plugins/<id>). 사이트의 키, 사용자, 작업은 보내지 않는다.
+import { randomBytes } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { compareVersions, isVersion } from '../../../manifest/src/index.ts';
+import { RegistryClient, registryUrl } from './client.ts';
+import { pluginsDir, readInstalled, readPluginFolders, type InstalledRecord, type PluginFolder } from './installed.ts';
+
+/** npm 의 설치 패키지 이름(035 3절). */
+export const UPDATE_PACKAGE = 'aicommunicator';
+/** npm 의 주소. 시험은 환경 변수 AIC_UPDATE_REGISTRY 로 바꾼다. */
+export const DEFAULT_UPDATE_REGISTRY = 'https://registry.npmjs.org';
+/** 이만큼 지나기 전에는 파일의 것을 쓰고 다시 묻지 않는다(하루). */
+export const UPDATE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+/** 요청 하나를 기다리는 시간. npm 과 사이트의 요청은 함께 보내므로 확인 전체도 이 안팎에서 끝난다. */
+export const UPDATE_TIMEOUT_MS = 2000;
+/** npm 응답의 바이트 한도. latest 문서는 몇 KB 다. */
+const NPM_BYTES = 1024 * 1024;
+
+export const updateCheckFile = (data: string) => path.join(data, 'update-check.json');
+
+/** 확인을 끄는 환경 변수 AIC_NO_UPDATE_CHECK. 비었거나 0 이면 끄지 않는다. */
+export function updateCheckOff(env: NodeJS.ProcessEnv = process.env): boolean {
+  const v = env.AIC_NO_UPDATE_CHECK;
+  return v !== undefined && v !== '' && v !== '0';
+}
+
+/** npm 의 주소. AIC_UPDATE_REGISTRY 가 있으면 그것이다. 빈 값은 주지 않은 것으로 본다. */
+export function updateRegistryUrl(env: NodeJS.ProcessEnv = process.env): string {
+  return (env.AIC_UPDATE_REGISTRY || DEFAULT_UPDATE_REGISTRY).replace(/\/+$/, '');
+}
+
+/** 견줄 플러그인 하나. 코어에 올라온 것(LoadedPlugin)이나 run.json 의 항목과 같은 모양이다. */
+export interface UpdatePlugin {
+  id: string;
+  version: string;
+  /** installed 는 사람이 데이터 폴더에 설치한 것, bundled 는 설치 패키지에 든 것이다. */
+  origin?: 'bundled' | 'installed';
+}
+
+export interface UpdateCheckOptions {
+  dataDir: string;
+  /** 설치 패키지의 지금 버전. 모르면(소스로 켠 코어) null 이고 npm 에 묻지 않는다(14절 8번). */
+  currentVersion: string | null;
+  /** 올라온(켜면 올라올) 플러그인. 그 가운데 사람이 사이트에서 직접 받아 설치한 것만 견준다(siteTargets). */
+  plugins: UpdatePlugin[];
+  /** 지금 때(밀리초). 시험이 바꾼다. */
+  now?: () => number;
+  fetch?: typeof fetch;
+  /** 등록 사이트 주소. 빼면 aic plugin list 와 같은 registryUrl(--registry 없이)이다. */
+  registry?: string;
+  /** npm 의 주소. 빼면 updateRegistryUrl(env) 다. */
+  npmRegistry?: string;
+  timeoutMs?: number;
+  env?: NodeJS.ProcessEnv;
+}
+
+export interface UpdateResult {
+  /** 확인을 껐다(AIC_NO_UPDATE_CHECK, aic start --no-update-check). */
+  off: boolean;
+  /** 마지막으로 npm 이나 사이트에서 읽은 때 가운데 늦은 것. 읽은 적이 없으면 null. */
+  checkedAt: string | null;
+  /** 설치 패키지의 새 버전. 없거나 모르면 null. */
+  package: { current: string; latest: string } | null;
+  /** 새 버전이 있는 플러그인. id 차례다. */
+  plugins: Array<{ id: string; current: string; latest: string }>;
+  /** 이번에 읽지 못한 곳의 까닭. 사람에게 알리지 않는다(알리기가 시작을 시끄럽게 하지 않게). 파일에 남은 마지막 결과를 쓴다. */
+  errors: string[];
+}
+
+/** update-check.json. 지금 버전은 적지 않는다. 견주기는 읽을 때마다 하므로 사람이 새 버전을 설치하면 알림이 바로 사라진다. */
+interface UpdateFile {
+  npm?: { registry: string; checkedAt: string; latest: string };
+  /** latest 의 null 은 사이트에 없는 플러그인이다. */
+  site?: { registry: string; checkedAt: string; latest: Record<string, string | null> };
+}
+
+const offResult = (): UpdateResult => ({ off: true, checkedAt: null, package: null, plugins: [], errors: [] });
+
+/** 파일을 읽는다. 없거나 모양이 틀리면 그 칸을 버린다. 사람이 고친 파일에서도 던지지 않는다. */
+function readUpdateFile(data: string): UpdateFile {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(fs.readFileSync(updateCheckFile(data), 'utf8'));
+  } catch {
+    return {};
+  }
+  if (typeof parsed !== 'object' || parsed === null) return {};
+  const o = parsed as Record<string, unknown>;
+  const out: UpdateFile = {};
+  const n = o.npm as Record<string, unknown> | undefined;
+  if (n && typeof n.registry === 'string' && typeof n.checkedAt === 'string' && isVersion(n.latest)) out.npm = { registry: n.registry, checkedAt: n.checkedAt, latest: n.latest };
+  const s = o.site as Record<string, unknown> | undefined;
+  if (s && typeof s.registry === 'string' && typeof s.checkedAt === 'string' && typeof s.latest === 'object' && s.latest !== null && !Array.isArray(s.latest)) {
+    const latest: Record<string, string | null> = {};
+    for (const [id, v] of Object.entries(s.latest as Record<string, unknown>)) if (v === null || isVersion(v)) latest[id] = v;
+    out.site = { registry: s.registry, checkedAt: s.checkedAt, latest };
+  }
+  return out;
+}
+
+/** 임시 파일에 쓴 뒤 이름을 바꿔 중간에 끊겨도 깨진 파일이 남지 않게 한다. 쓰지 못해도 던지지 않는다(다음 확인이 다시 묻는다). */
+function writeUpdateFile(data: string, file: UpdateFile): void {
+  const tmp = `${updateCheckFile(data)}.${randomBytes(4).toString('hex')}.tmp`;
+  try {
+    fs.mkdirSync(data, { recursive: true });
+    fs.writeFileSync(tmp, `${JSON.stringify(file, null, 2)}\n`);
+    fs.renameSync(tmp, updateCheckFile(data));
+  } catch {
+    fs.rmSync(tmp, { force: true });
+  }
+}
+
+/** checkedAt 이 now 에서 하루 안이다. 앞날의 때(시계가 뒤로 감)는 낡은 것으로 본다. */
+function fresh(checkedAt: string, now: number): boolean {
+  const at = Date.parse(checkedAt);
+  return Number.isFinite(at) && at <= now && now - at < UPDATE_MAX_AGE_MS;
+}
+
+/**
+ * 견줄 플러그인. 사람이 등록 사이트에서 직접 받아 설치한 것(origin installed, 설치 기록에 사이트 주소와 direct)이고 기록의 버전이 올라온 것과
+ * 같은 것만이다. 설치 패키지에 든 것은 설치 패키지가 새 버전이 되면 함께 바뀌므로 빼고(14절 1번), 손으로 넣거나 파일로 설치한 것은 사이트와
+ * 견줄 수 없어 뺀다. 의존으로 들어온 것은 aic plugin update 가 바꾸지 않으므로(범위 안에서 따라 바뀐다) 알리지 않는다.
+ */
+export function siteTargets(data: string, plugins: UpdatePlugin[]): UpdatePlugin[] {
+  let records: Map<string, InstalledRecord>;
+  try {
+    records = readInstalled(data);
+  } catch {
+    return [];
+  }
+  const seen = new Set<string>();
+  return plugins.filter((p) => {
+    const r = records.get(p.id);
+    if (p.origin !== 'installed' || !r?.registry || !r.direct || r.version !== p.version || seen.has(p.id)) return false;
+    seen.add(p.id);
+    return true;
+  });
+}
+
+/**
+ * 코어를 켜기 전에 켜면 올라올 플러그인을 짐작한다(aic start 가 켜기 전에 확인할 때). 데이터 폴더의 plugins/ 에 있는 것은 installed 이고,
+ * 설치 패키지에 같은 id 의 같거나 높은 버전이 있으면 그쪽이 올라오므로 뺀다(start.ts 의 loadPluginDirs 와 같은 규칙). 계약과 의존은 보지 않는다.
+ */
+export function plannedPlugins(data: string, bundled: PluginFolder[]): UpdatePlugin[] {
+  const best = new Map<string, string>();
+  for (const f of bundled) {
+    const b = best.get(f.manifest.id);
+    if (!b || compareVersions(f.manifest.version, b) > 0) best.set(f.manifest.id, f.manifest.version);
+  }
+  return readPluginFolders(pluginsDir(data))
+    .filter((f) => {
+      const b = best.get(f.manifest.id);
+      return !b || compareVersions(f.manifest.version, b) > 0;
+    })
+    .map((f) => ({ id: f.manifest.id, version: f.manifest.version, origin: 'installed' as const }));
+}
+
+/** 응답 몸을 한도까지만 읽는다. */
+async function readText(res: Response, limit: number): Promise<string> {
+  const declared = Number(res.headers.get('content-length') ?? '');
+  if (Number.isFinite(declared) && declared > limit) throw new Error(`The answer is over ${limit} bytes`);
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (buf.length > limit) throw new Error(`The answer is over ${limit} bytes`);
+  return buf.toString('utf8');
+}
+
+/** npm 의 최신 버전. 패키지 이름만 보낸다. 읽지 못하면 던진다. */
+async function npmLatest(base: string, fetchImpl: typeof fetch, timeoutMs: number): Promise<string> {
+  const url = `${base}/${UPDATE_PACKAGE}/latest`;
+  let res: Response;
+  try {
+    res = await fetchImpl(url, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(timeoutMs) });
+  } catch (e) {
+    throw new Error(`Could not reach ${base} (${(e as Error).message})`);
+  }
+  if (!res.ok) {
+    await res.body?.cancel().catch(() => undefined);
+    throw new Error(`${base} answered ${res.status}`);
+  }
+  let version: unknown;
+  try {
+    version = (JSON.parse(await readText(res, NPM_BYTES)) as { version?: unknown }).version;
+  } catch (e) {
+    throw new Error(`Could not read the answer of ${base} (${(e as Error).message})`);
+  }
+  if (!isVersion(version)) throw new Error(`${base} did not give a version`);
+  return version;
+}
+
+/** 사이트의 플러그인마다 최신 버전(aic plugin list 와 같은 GET /api/plugins/<id>, 키 없이). 사이트에 없으면 null 이다. 하나라도 읽지 못하면 던진다. */
+async function siteLatest(registry: string, ids: string[], fetchImpl: typeof fetch, timeoutMs: number): Promise<Record<string, string | null>> {
+  const client = new RegistryClient({ url: registry, fetch: fetchImpl, timeoutMs });
+  const got = await Promise.all(
+    ids.map(async (id) => {
+      try {
+        const d = await client.plugin(id);
+        return [id, isVersion(d.latest) ? d.latest : null] as const;
+      } catch (e) {
+        if ((e as { code?: string }).code === 'not_found') return [id, null] as const;
+        throw e;
+      }
+    }),
+  );
+  return Object.fromEntries(got);
+}
+
+/** 파일의 것과 지금 버전을 견준다. 네트워크에 닿지 않는다. */
+function compare(file: UpdateFile, o: UpdateCheckOptions, npmBase: string, registry: string, targets: UpdatePlugin[], errors: string[]): UpdateResult {
+  const npm = file.npm?.registry === npmBase ? file.npm : undefined;
+  const site = file.site?.registry === registry ? file.site : undefined;
+  const pkg = o.currentVersion !== null && npm && compareVersions(npm.latest, o.currentVersion) > 0 ? { current: o.currentVersion, latest: npm.latest } : null;
+  const plugins = targets
+    .map((p) => ({ id: p.id, current: p.version, latest: site?.latest[p.id] ?? null }))
+    .filter((p): p is { id: string; current: string; latest: string } => p.latest !== null && compareVersions(p.latest, p.current) > 0)
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const times = [o.currentVersion !== null ? npm?.checkedAt : undefined, targets.length > 0 ? site?.checkedAt : undefined].filter((x): x is string => x !== undefined).sort();
+  return { off: false, checkedAt: times.at(-1) ?? null, package: pkg, plugins, errors };
+}
+
+/** 마지막 확인 결과를 파일에서 견준다(네트워크 없이). 켜진 코어의 GET /api/updates 가 쓴다. 던지지 않는다. */
+export function cachedUpdates(o: UpdateCheckOptions): UpdateResult {
+  const env = o.env ?? process.env;
+  if (updateCheckOff(env)) return offResult();
+  try {
+    const registry = (o.registry ?? registryUrl(o.dataDir, undefined, env)).replace(/\/+$/, '');
+    return compare(readUpdateFile(o.dataDir), o, (o.npmRegistry ?? updateRegistryUrl(env)).replace(/\/+$/, ''), registry, siteTargets(o.dataDir, o.plugins), []);
+  } catch (e) {
+    return { off: false, checkedAt: null, package: null, plugins: [], errors: [(e as Error).message] };
+  }
+}
+
+/** 데이터 폴더마다 한 번에 하나씩 돈다. 같은 프로세스의 aic start 와 코어가 함께 불러도 뒤의 것은 앞의 것이 쓴 파일을 읽는다. */
+const queues = new Map<string, Promise<unknown>>();
+
+function oneAtATime<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const run = (queues.get(key) ?? Promise.resolve()).then(fn, fn);
+  const tail = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  queues.set(key, tail);
+  void tail.then(() => {
+    if (queues.get(key) === tail) queues.delete(key);
+  });
+  return run;
+}
+
+/**
+ * 새 버전을 확인한다(035 14절). 파일의 것이 하루 안이고 같은 주소에서 읽은 것이면 다시 묻지 않는다. 사이트는 견줄 플러그인이 파일에 모두
+ * 있을 때만 파일의 것을 쓴다. 지금 버전을 모르면 npm 에, 견줄 플러그인이 없으면 사이트에 묻지 않는다. npm 과 사이트의 요청은 함께 보내고
+ * 요청마다 timeoutMs(기본 2초)를 넘으면 그만둔다. 읽지 못한 곳은 파일의 마지막 것을 그대로 쓴다. 던지지 않는다.
+ */
+export function checkUpdates(o: UpdateCheckOptions): Promise<UpdateResult> {
+  const env = o.env ?? process.env;
+  if (updateCheckOff(env)) return Promise.resolve(offResult());
+  return oneAtATime(path.resolve(o.dataDir), async () => {
+    try {
+      const now = (o.now ?? Date.now)();
+      const timeoutMs = o.timeoutMs ?? UPDATE_TIMEOUT_MS;
+      const fetchImpl = o.fetch ?? fetch;
+      const npmBase = (o.npmRegistry ?? updateRegistryUrl(env)).replace(/\/+$/, '');
+      const registry = (o.registry ?? registryUrl(o.dataDir, undefined, env)).replace(/\/+$/, '');
+      const targets = siteTargets(o.dataDir, o.plugins);
+      const file = readUpdateFile(o.dataDir);
+      const needNpm = o.currentVersion !== null && !(file.npm && file.npm.registry === npmBase && fresh(file.npm.checkedAt, now));
+      const ids = targets.map((p) => p.id);
+      const needSite = ids.length > 0 && !(file.site && file.site.registry === registry && fresh(file.site.checkedAt, now) && ids.every((id) => id in file.site!.latest));
+      const errors: string[] = [];
+      const at = new Date(now).toISOString();
+      const [npm, site] = await Promise.all([
+        needNpm ? npmLatest(npmBase, fetchImpl, timeoutMs).catch((e: Error) => (errors.push(`npm: ${e.message}`), null)) : null,
+        needSite ? siteLatest(registry, ids, fetchImpl, timeoutMs).catch((e: Error) => (errors.push(`registry site: ${e.message}`), null)) : null,
+      ]);
+      if (npm !== null || site !== null) {
+        // 다른 프로세스가 그사이 쓴 칸을 지우지 않도록 다시 읽어 이번에 읽은 칸만 바꾼다
+        const next = readUpdateFile(o.dataDir);
+        if (npm !== null) next.npm = { registry: npmBase, checkedAt: at, latest: npm };
+        if (site !== null) next.site = { registry, checkedAt: at, latest: site };
+        writeUpdateFile(o.dataDir, next);
+        if (npm !== null) file.npm = next.npm;
+        if (site !== null) file.site = next.site;
+      }
+      return compare(file, o, npmBase, registry, targets, errors);
+    } catch (e) {
+      return { off: false, checkedAt: null, package: null, plugins: [], errors: [(e as Error).message] };
+    }
+  });
+}
+
+/**
+ * aic start 가 시작 안내 앞에 적는 줄(14절 4번). 새 버전이 없으면 빈 목록이다. 설치 명령만 알리고 실행하지 않는다. aic stop 을 설치보다 먼저
+ * 적는다. Windows 에서는 켜진 코어가 올린 네이티브 파일(better-sqlite3)을 지우거나 덮어쓸 수 없어 켠 채 설치하면 실패할 수 있다(14절 22번).
+ */
+export function updateLines(r: UpdateResult): string[] {
+  const lines: string[] = [];
+  if (r.package) {
+    lines.push(`Update available: aicommunicator ${r.package.latest} (you have ${r.package.current}). To install it, run aic stop, then npm i -g aicommunicator, then aic start.`);
+  }
+  for (const p of r.plugins) lines.push(`Update available: plugin ${p.id} ${p.latest} (you have ${p.current}).`);
+  if (r.plugins.length > 0) lines.push('To update the plugins, run aic plugin update.');
+  return lines;
+}
+
+/**
+ * 켜진 코어의 새 버전 알림(14절 2번, 5번). 서버를 연 뒤 start 로 한 번 뒤에서 확인하고, 화면이 GET /api/updates 로 마지막 결과를 읽는다(view).
+ * 결과는 읽을 때마다 파일에서 다시 견준다. aic start 가 켜진 코어 옆에서 파일을 새로 써도 화면이 따른다. 기록 줄은 남기지 않는다(aic start 가
+ * 터미널에 적는다).
+ */
+export class UpdateNotice {
+  private pending: Promise<UpdateResult> | null = null;
+
+  /** enabled 가 false 면(aic start --no-update-check) 확인하지 않고 꺼진 결과를 준다. */
+  constructor(private readonly o: UpdateCheckOptions & { enabled?: boolean }) {}
+
+  /** 한 번만 확인을 시작한다. 기다리지 않는다. */
+  start(): void {
+    if (this.pending || this.o.enabled === false) return;
+    this.pending = checkUpdates(this.o);
+  }
+
+  /** 마지막 결과. 도는 확인이 있으면 끝날 때까지(요청마다 2초 안팎) 기다린다. */
+  async view(): Promise<UpdateResult> {
+    if (this.o.enabled === false) return offResult();
+    const ran = this.pending ? await this.pending : null;
+    const r = cachedUpdates(this.o);
+    return ran ? { ...r, errors: ran.errors } : r;
+  }
+}

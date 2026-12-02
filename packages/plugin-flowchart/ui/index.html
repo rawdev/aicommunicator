@@ -1,0 +1,1502 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flowchart</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f5f5f2; --panel: #ffffff; --text: #1f2328; --muted: #5f6771; --line: #dcdfe3; --soft: #f0f1f3;
+    --accent: #1f6a8c; --accent-text: #ffffff; --focus-bg: #e2f0f6;
+    --del: #a8321f; --del-bg: #fae6e2; --warn: #8f5b00; --warn-bg: #fbf0d9;
+    --map-bg: #ffffff; --node-text: #111827; --edge: #4b5563; --edge-text: #374151; --tag: #6b7280;
+    --term-fill: #e3f4e6; --term-line: #3a9a4a;
+    --proc-fill: #ffffff; --proc-line: #4b5563;
+    --dec-fill: #fdf3d6; --dec-line: #b98c00;
+    --io-fill: #e1edfb; --io-line: #2f7fd6;
+    --db-fill: #eee6fb; --db-line: #8a55d6;
+    --doc-fill: #dcf3f1; --doc-line: #1f9c95;
+    --man-fill: #fdeedd; --man-line: #e07b1f;
+    --note-fill: #fff6c9; --note-line: #b9932a;
+    --unk-fill: #f3f4f6; --unk-line: #6b7280;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #191b1e; --panel: #22252a; --text: #e6e8eb; --muted: #a0a8b2; --line: #383d44; --soft: #2b2f35;
+      --accent: #7cc0dd; --accent-text: #10222b; --focus-bg: #1f3a46;
+      --del: #f1a597; --del-bg: #472420; --warn: #eec26e; --warn-bg: #41331a;
+      --map-bg: #1d2024; --node-text: #e6e8eb; --edge: #a3acb7; --edge-text: #c5ccd4; --tag: #a0a8b2;
+      --term-fill: #1f3b25; --term-line: #6cc67b;
+      --proc-fill: #262a30; --proc-line: #a3acb7;
+      --dec-fill: #423a17; --dec-line: #d9b84a;
+      --io-fill: #1f3350; --io-line: #6faaf0;
+      --db-fill: #33284d; --db-line: #b08df0;
+      --doc-fill: #1a3b39; --doc-line: #55c7bf;
+      --man-fill: #47311d; --man-line: #f0a35c;
+      --note-fill: #3a3317; --note-line: #d9bf5e;
+      --unk-fill: #2b2f35; --unk-line: #9aa3ae;
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.55 system-ui, "Malgun Gothic", sans-serif; }
+  #app { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: 100vh; gap: 6px; padding: 6px; }
+  #toolbar { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+  #toolbar .spacer { flex: 1; }
+  #toolbar .note { color: var(--muted); font-size: 12px; }
+  #stage { position: relative; min-height: 260px; }
+  #canvas { position: absolute; inset: 0; background: var(--map-bg); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; touch-action: none; cursor: grab; }
+  #canvas.panning { cursor: grabbing; }
+  #map { display: block; width: 100%; height: 100%; user-select: none; }
+  #empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: var(--muted); padding: 20px; text-align: center; pointer-events: none; }
+  /* 고른 것의 이름과 AI 에게 말할 칸은 그림 왼쪽 위에 작게 뜬다 */
+  #topLeft { position: absolute; top: 6px; left: 6px; width: min(430px, calc(100% - 12px)); display: flex; flex-direction: column; align-items: flex-start; gap: 4px; z-index: 2; pointer-events: none; }
+  #topLeft > * { pointer-events: auto; max-width: 100%; }
+  #picked { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px 6px; box-shadow: 0 2px 10px rgba(0, 0, 0, .14); }
+  #picked:empty { display: none; }
+  #quickTalk { width: 100%; display: flex; gap: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 5px 6px; box-shadow: 0 2px 10px rgba(0, 0, 0, .14); }
+  #quickSaid { flex: 1; min-width: 0; font: inherit; padding: 3px 8px; border: 1px solid var(--line); border-radius: 5px; background: var(--panel); color: var(--text); }
+  #conflicts { position: absolute; top: 6px; right: 6px; width: min(300px, calc(100% - 12px)); z-index: 3; background: var(--panel); border: 1px solid var(--warn); border-radius: 8px; padding: 8px 10px; box-shadow: 0 2px 10px rgba(0, 0, 0, .18); }
+  .pop { position: absolute; top: 100%; margin-top: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; z-index: 4; box-shadow: 0 2px 10px rgba(0, 0, 0, .18); max-width: min(360px, calc(100vw - 16px)); }
+  #helpBox { left: 0; }
+  #talkBox { right: 0; width: min(340px, calc(100vw - 16px)); }
+  #saveMenu { right: 0; display: flex; flex-direction: column; gap: 4px; }
+  h2 { font-size: 13px; margin: 0 0 6px; color: var(--muted); font-weight: 600; }
+  p { margin: 4px 0; }
+  .muted { color: var(--muted); font-size: 12.5px; }
+  .picked-title { font-weight: 600; overflow-wrap: anywhere; }
+  .actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  button[disabled] { cursor: default; opacity: .45; }
+  .btn { white-space: nowrap; background: transparent; border: 1px solid var(--line); border-radius: 5px; padding: 1px 8px; font-size: 13px; line-height: 1.6; }
+  .btn:hover:not([disabled]) { background: var(--soft); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  .btn.primary:hover:not([disabled]) { background: var(--accent); filter: brightness(1.12); }
+  .btn.icon { padding: 3px 5px; line-height: 0; }
+  .btn.icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .btn.on { background: var(--focus-bg); border-color: var(--accent); }
+  button:focus-visible, textarea:focus-visible, input:focus-visible, #canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  textarea { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 5px; width: 100%; padding: 3px 6px; min-height: 64px; resize: vertical; margin-top: 4px; }
+  .conflict { border: 1px solid var(--warn); background: var(--warn-bg); border-radius: 6px; padding: 6px 8px; margin-top: 6px; font-size: 12.5px; }
+  .warn { color: var(--warn); font-size: 12.5px; }
+  #error { position: fixed; left: 8px; right: 8px; bottom: 8px; background: var(--del-bg); color: var(--del); border-radius: 6px; padding: 6px 10px; margin: 0; z-index: 5; }
+  #toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: 14px; background: var(--text); color: var(--bg); border-radius: 6px; padding: 5px 12px; max-width: 90vw; z-index: 6; }
+  #toast.bad { background: var(--del); color: #fff; }
+
+  /* 그림 */
+  .node { cursor: pointer; }
+  .box { stroke-width: 1.5; fill: var(--proc-fill); stroke: var(--proc-line); }
+  .detail { fill: none; stroke-width: 1.2; stroke: var(--proc-line); }
+  .k-start .box, .k-end .box { fill: var(--term-fill); stroke: var(--term-line); }
+  .k-decision .box { fill: var(--dec-fill); stroke: var(--dec-line); }
+  .k-io .box { fill: var(--io-fill); stroke: var(--io-line); }
+  .k-database .box { fill: var(--db-fill); stroke: var(--db-line); }
+  .k-database .detail { stroke: var(--db-line); }
+  .k-document .box { fill: var(--doc-fill); stroke: var(--doc-line); }
+  .k-manual .box { fill: var(--man-fill); stroke: var(--man-line); }
+  .k-note .box { fill: var(--note-fill); stroke: var(--note-line); }
+  .k-note .detail { stroke: var(--note-line); }
+  .node.unknown .box { fill: var(--unk-fill); stroke: var(--unk-line); }
+  .label { fill: var(--node-text); pointer-events: none; }
+  .tag { fill: var(--tag); font-size: 10px; pointer-events: none; }
+  .node.sel .box { stroke: var(--accent); stroke-width: 3.5; }
+  /* 다른 참여자의 아직 합쳐지지 않은 변경은 새로 생긴 상자에만 작은 점을 붙인다(설계 8절). 선을 점선으로 바꾸면 화살표의 점선과 헷갈린다 */
+  .new-dot { fill: var(--accent); stroke: var(--map-bg); stroke-width: 2; pointer-events: none; }
+  .edge { cursor: pointer; }
+  .edge-line { fill: none; stroke: var(--edge); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+  .edge.s-dotted .edge-line { stroke-dasharray: 5 4; }
+  .edge.s-thick .edge-line { stroke-width: 3; }
+  .edge-arrow { fill: var(--edge); }
+  .edge-hit { fill: none; stroke: transparent; stroke-width: 14; }
+  .edge.sel .edge-line { stroke: var(--accent); stroke-width: 2.5; }
+  .edge.sel.s-thick .edge-line { stroke-width: 4; }
+  .edge.sel .edge-arrow { fill: var(--accent); }
+  .edge-label { fill: var(--edge-text); font-size: 12px; stroke: var(--map-bg); stroke-width: 4; paint-order: stroke; stroke-linejoin: round; pointer-events: none; }
+  .edge-label.sel { fill: var(--accent); font-weight: 600; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="toolbar">
+    <button type="button" class="btn icon" id="fitBtn" title="Fit to screen" aria-label="Fit to screen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5 M20 9V4h-5 M4 15v5h5 M20 15v5h-5"/></svg></button>
+    <button type="button" class="btn icon" id="zoomInBtn" title="Zoom in" aria-label="Zoom in"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14 M5 12h14"/></svg></button>
+    <button type="button" class="btn icon" id="zoomOutBtn" title="Zoom out" aria-label="Zoom out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+    <button type="button" class="btn icon" id="dirBtn" title="Switch to left to right" aria-label="Switch to left to right"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="dirIcon" d="M4 12h14 M14 8l4 4-4 4"/></svg></button>
+    <button type="button" class="btn icon" id="helpBtn" title="How to use" aria-label="How to use" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M9.5 9.5a2.5 2.5 0 1 1 3.6 2.2c-.8.5-1.1 1-1.1 1.8 M12 17v.4"/></svg></button>
+    <span class="note" id="readOnlyNote" hidden></span>
+    <span class="spacer"></span>
+    <button type="button" class="btn icon" id="talkBtn" title="Tell the AI" aria-label="Tell the AI" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H10l-5 4v-4H4z"/></svg></button>
+    <button type="button" class="btn icon" id="saveMenuBtn" title="Save as a file" aria-label="Save as a file" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11 M7 10l5 5 5-5 M5 20h14"/></svg></button>
+    <div class="pop" id="helpBox" hidden>
+      <p>The AI draws the flowchart. You look, select and tell the AI what to change.</p>
+      <p>Click a box or an arrow to select it. Hold Ctrl or Shift and click to select more than one. Click empty space or press Esc to clear.</p>
+      <p>When something is selected, a box to tell the AI appears at the top left. The speech bubble at the top right sends words about the selection or about the whole chart.</p>
+      <p>Drag empty space to move the picture, and use the wheel to zoom. The arrow button switches between top to bottom and left to right.</p>
+    </div>
+    <div class="pop" id="talkBox" hidden>
+      <h2>Tell the AI</h2>
+      <p class="muted" id="talkNote"></p>
+      <textarea id="said" aria-label="What to tell the AI" placeholder="What to tell the AI about the selection"></textarea>
+      <div class="actions"><button type="button" class="btn primary" id="shareBtn">Send selection and words</button></div>
+      <p class="muted" id="sharedNote"></p>
+    </div>
+    <div class="pop" id="saveMenu" hidden>
+      <button type="button" class="btn" id="saveBtn">Save as SVG</button>
+      <button type="button" class="btn" id="savePngBtn" title="A PNG picture with its longest side at 2048 pixels. The background is transparent" hidden>Save as PNG</button>
+      <span class="note" id="saveNote"></span>
+    </div>
+  </div>
+  <div id="stage">
+    <div id="canvas" tabindex="0" aria-label="Flowchart picture">
+      <svg id="map" xmlns="http://www.w3.org/2000/svg"><g id="world"></g></svg>
+      <div id="empty" hidden></div>
+    </div>
+    <div id="topLeft">
+      <div id="quickTalk" hidden>
+        <input id="quickSaid" type="text" autocomplete="off" aria-label="What to tell the AI about the selection" placeholder="Tell the AI about the selection">
+        <button type="button" class="btn primary" id="quickSend" title="Send selection and words">Send</button>
+      </div>
+      <div id="picked"></div>
+    </div>
+    <section id="conflicts" hidden></section>
+  </div>
+</div>
+<p id="error" hidden></p>
+<div id="toast" hidden></div>
+<script>
+// 순서도 화면(docs/ko/plugins/flowchart.md 8절). 호스트와는 postMessage 로만 이야기한다(plugin-guide 4절).
+// 상자의 위치는 저장된 값이 아니라 아래 배치 계산이 노드와 화살표의 차례와 방향으로 정한다. 확대와 이동, 고른 것은 화면 상태라 저장하지 않는다.
+// 사람은 보고, 고르고, 가리켜 AI 에게 말하고, 방향을 바꾸고, 파일로 저장한다. 상자를 더하거나 잇거나 글을 고치는 것은 AI 가 한다(설계 1절).
+
+// layout:begin
+/** 화면이 모양을 아는 종류. 다른 이름도 받고, 모르는 종류는 처리 상자에 작은 종류 이름을 붙여 그린다. */
+const FC_KINDS = ['start', 'end', 'process', 'decision', 'io', 'subprocess', 'database', 'document', 'manual', 'connector', 'note'];
+const FC_DIRECTIONS = ['TB', 'BT', 'LR', 'RL'];
+/** 흔한 다른 이름과 Mermaid 의 모양 이름. 저장할 때 왼쪽 이름을 오른쪽 이름으로 바꾼다. */
+const FC_ALIASES = {
+  begin: 'start', terminal: 'start', stadium: 'start', pill: 'start',
+  stop: 'end', finish: 'end',
+  step: 'process', action: 'process', task: 'process', rect: 'process', rectangle: 'process', proc: 'process', rounded: 'process', event: 'process',
+  if: 'decision', condition: 'decision', choice: 'decision', question: 'decision', diamond: 'decision', diam: 'decision',
+  input: 'io', output: 'io', inout: 'io', 'in-out': 'io', 'out-in': 'io', 'lean-r': 'io', 'lean-l': 'io', 'lean-right': 'io', 'lean-left': 'io',
+  subroutine: 'subprocess', call: 'subprocess', predefined: 'subprocess', subproc: 'subprocess', 'fr-rect': 'subprocess', 'framed-rectangle': 'subprocess',
+  db: 'database', storage: 'database', data: 'database', cyl: 'database', cylinder: 'database',
+  doc: 'document', report: 'document',
+  'manual-input': 'manual', 'sl-rect': 'manual', 'sloped-rectangle': 'manual', 'trap-t': 'manual',
+  circle: 'connector', circ: 'connector', junction: 'connector', 'f-circ': 'connector', 'sm-circ': 'connector', 'small-circle': 'connector', 'dbl-circ': 'connector', 'double-circle': 'connector',
+  comment: 'note', odd: 'note', brace: 'note', 'brace-l': 'note', 'brace-r': 'note', braces: 'note',
+  hex: 'prepare', hexagon: 'prepare',
+};
+const FC_KIND_NAME = /^[a-z0-9][a-z0-9-]{0,29}$/;
+
+/** 받은 종류 이름을 저장할 모양으로. 소문자로 바꾸고 빈칸과 _ 는 - 로 바꾼 뒤 흔한 이름을 바꾼다. 틀린 모양이면 null. */
+function fcKindName(value) {
+  if (typeof value !== 'string') return null;
+  const key = value.trim().toLowerCase().replace(/[\s_]+/g, '-');
+  const id = Object.prototype.hasOwnProperty.call(FC_ALIASES, key) ? FC_ALIASES[key] : key;
+  return FC_KIND_NAME.test(id) ? id : null;
+}
+
+const FC_FONT = 14;
+const FC_LINE = 19;
+const FC_PAD_X = 14;
+const FC_PAD_Y = 9;
+const FC_TEXT_MAX = 176;
+const FC_TEXT_MAX_DECISION = 132;
+const FC_MAX_LINES = 10;
+const FC_TAG_FONT = 10;
+const FC_TAG_H = 14;
+const FC_MIN_W = 72;
+const FC_MIN_H = 38;
+const FC_SKEW = 12;
+const FC_BAR = 8;
+const FC_CAP = 7;
+const FC_WAVE = 5;
+const FC_SLOPE = 10;
+const FC_FOLD = 10;
+const FC_NODE_GAP = 40;
+const FC_DUMMY_W = 10;
+const FC_DUMMY_GAP = 14;
+const FC_LAYER_GAP = 48;
+const FC_MARGIN = 28;
+const FC_LABEL_FONT = 12;
+const FC_LABEL_LINE = 15;
+const FC_LABEL_MAX = 150;
+const FC_LANE = 18;
+const FC_LANE_STEP = 7;
+const FC_ARROW = 9;
+const FC_CORNER = 6;
+const FC_LOOP = 30;
+const FC_MAX_DUMMIES = 1500;
+
+function fcCharWidth(ch, size) {
+  const c = ch.codePointAt(0);
+  const wide =
+    (c >= 0x1100 && c <= 0x11ff) || (c >= 0x2e80 && c <= 0xa4cf) || (c >= 0xac00 && c <= 0xd7a3) || (c >= 0xf900 && c <= 0xfaff) ||
+    (c >= 0xfe30 && c <= 0xfe4f) || (c >= 0xff00 && c <= 0xff60) || (c >= 0xffe0 && c <= 0xffe6) || c >= 0x1f000;
+  if (wide) return size;
+  if (c === 32) return size * 0.3;
+  if ("iljtfrI.,:;'|!()[]".includes(ch)) return size * 0.36;
+  if ('mwMW@%'.includes(ch)) return size * 0.9;
+  if (c >= 65 && c <= 90) return size * 0.7;
+  return size * 0.58;
+}
+
+function fcTextWidth(text, size) {
+  let w = 0;
+  for (const ch of text) w += fcCharWidth(ch, size);
+  return w;
+}
+
+/** 줄 바꿈은 지키고, 한 줄이 max 보다 길면 낱말 단위로 나눈다. 낱말 하나가 한 줄보다 길면 글자 단위로 자른다. */
+function fcWrap(text, size, max, maxLines) {
+  const lines = [];
+  for (const para of String(text).split('\n')) {
+    let line = '';
+    let lw = 0;
+    for (const word of para.split(' ')) {
+      const piece = line === '' ? word : ` ${word}`;
+      const pw = fcTextWidth(piece, size);
+      if (line !== '' && lw + pw <= max) {
+        line += piece;
+        lw += pw;
+        continue;
+      }
+      if (line !== '') {
+        lines.push(line);
+        line = '';
+        lw = 0;
+      }
+      for (const ch of word) {
+        const cw = fcCharWidth(ch, size);
+        if (line !== '' && lw + cw > max) {
+          lines.push(line);
+          line = '';
+          lw = 0;
+        }
+        line += ch;
+        lw += cw;
+      }
+    }
+    lines.push(line);
+  }
+  if (lines.length > maxLines) {
+    const cut = lines.slice(0, maxLines);
+    cut[maxLines - 1] = `${cut[maxLines - 1]}…`;
+    return cut;
+  }
+  return lines;
+}
+
+const fcRound = (v) => Math.round(v * 10) / 10;
+
+/** 노드 하나의 그릴 모양과 크기. dy 는 글 덩어리의 가운데가 상자 가운데에서 아래로 떨어진 거리다. */
+function fcMeasure(n) {
+  const known = FC_KINDS.indexOf(n.kind) >= 0;
+  const shape = known ? n.kind : 'process';
+  const tag = known ? '' : String(n.kind);
+  const label = typeof n.label === 'string' ? n.label : '';
+  const lines = label === '' ? [] : fcWrap(label, FC_FONT, shape === 'decision' ? FC_TEXT_MAX_DECISION : FC_TEXT_MAX, FC_MAX_LINES);
+  let tw = 0;
+  for (const l of lines) tw = Math.max(tw, fcTextWidth(l, FC_FONT));
+  tw = Math.ceil(tw);
+  const th = lines.length * FC_LINE;
+  const base = Math.max(FC_MIN_H, th + 2 * FC_PAD_Y);
+  const plain = Math.max(FC_MIN_W, tw + 2 * FC_PAD_X);
+  let w = plain;
+  let h = base;
+  let dy = 0;
+  if (shape === 'start' || shape === 'end') w = Math.max(FC_MIN_W, tw + base);
+  else if (shape === 'decision') {
+    // 글 네모(a x b)가 마름모 안에 꼭 들어가는 크기: 너비 a + 2b, 높이 b + a/2
+    const a = Math.max(40, tw + 16);
+    const b = Math.max(FC_LINE, th + 6);
+    w = Math.max(96, a + 2 * b);
+    h = Math.max(56, b + a / 2);
+  } else if (shape === 'connector') {
+    w = Math.max(30, Math.ceil(Math.sqrt(tw * tw + th * th)) + 12);
+    h = w;
+  } else if (shape === 'io') w = Math.max(FC_MIN_W, tw + 2 * FC_PAD_X + 2 * FC_SKEW);
+  else if (shape === 'subprocess') w = Math.max(FC_MIN_W, tw + 2 * FC_PAD_X + 2 * FC_BAR);
+  else if (shape === 'database') {
+    h = base + 2 * FC_CAP;
+    dy = FC_CAP;
+  } else if (shape === 'document') {
+    h = base + 2 * FC_WAVE;
+    dy = -FC_WAVE;
+  } else if (shape === 'manual') {
+    h = base + FC_SLOPE;
+    dy = FC_SLOPE / 2;
+  } else if (shape === 'note') w = Math.max(FC_MIN_W, tw + 2 * FC_PAD_X + FC_FOLD / 2);
+  if (tag) {
+    h += FC_TAG_H;
+    dy += FC_TAG_H / 2;
+    w = Math.max(w, Math.ceil(fcTextWidth(tag, FC_TAG_FONT)) + 2 * FC_PAD_X);
+  }
+  return { shape, tag, lines, w: fcRound(w), h: fcRound(h), dy };
+}
+
+/** 화살표 이름의 줄과 크기. 이름이 없으면 null. */
+function fcMeasureLabel(label) {
+  if (typeof label !== 'string' || label === '') return null;
+  const lines = fcWrap(label, FC_LABEL_FONT, FC_LABEL_MAX, 3);
+  let w = 0;
+  for (const l of lines) w = Math.max(w, fcTextWidth(l, FC_LABEL_FONT));
+  return { lines, w: Math.ceil(w) + 8, h: lines.length * FC_LABEL_LINE + 4 };
+}
+
+/** 상자의 한 변에서 화살표 끝을 펼 수 있는 반 길이. 0 이면 가운데 한 점에서만 나간다. */
+function fcFlat(b, side) {
+  const vertical = side === 'top' || side === 'bottom';
+  const s = b.shape;
+  if (s === 'decision' || s === 'connector') return 0;
+  if (s === 'start' || s === 'end') return vertical ? Math.max(0, b.w / 2 - b.h / 2) : 0;
+  if (s === 'io') return vertical ? Math.max(0, b.w / 2 - FC_SKEW - 4) : 0;
+  if (s === 'database') return vertical ? 0 : Math.max(0, b.h / 2 - 2 * FC_CAP);
+  if (s === 'document' && side === 'bottom') return 0;
+  if (s === 'manual' && side === 'top') return 0;
+  return Math.max(0, (vertical ? b.w : b.h) / 2 - 6);
+}
+
+/**
+ * 실제 그림에서 상자 가운데로부터 그 변의 테두리 위 한 점까지의 차이. o 는 변을 따라 가운데에서 떨어진 거리이고,
+ * 테두리가 둥글거나 기울었으면 그 자리의 테두리를 계산한다. 여러 화살표를 펼 거리는 부르는 쪽이 fcFlat 으로 정한다.
+ */
+function fcSideOffset(b, side, o) {
+  const hw = b.w / 2;
+  const hh = b.h / 2;
+  const s = b.shape;
+  const vertical = side === 'top' || side === 'bottom';
+  const half = vertical ? hw : hh;
+  const q = Math.max(-(half - 1), Math.min(half - 1, o));
+  const sign = side === 'top' || side === 'left' ? -1 : 1;
+  // 가운데에서 그 변의 테두리까지의 거리(변과 수직 방향)
+  let reach = vertical ? hh : hw;
+  if (s === 'decision') reach *= 1 - Math.abs(q) / half;
+  else if (s === 'connector') reach = Math.sqrt(Math.max(0, hw * hw - q * q));
+  else if ((s === 'start' || s === 'end') && !vertical) reach = hw - hh + Math.sqrt(Math.max(0, hh * hh - q * q));
+  else if (s === 'io' && !vertical) reach = hw - FC_SKEW * (0.5 + (side === 'left' ? -q : q) / b.h);
+  else if (s === 'database' && vertical) reach = hh - FC_CAP * (1 - Math.sqrt(Math.max(0, 1 - (q * q) / (hw * hw))));
+  else if (s === 'manual' && side === 'top') reach = hh - FC_SLOPE * (0.5 - q / b.w);
+  else if (s === 'document' && side === 'bottom') reach = hh - FC_WAVE;
+  return vertical ? { dx: q, dy: sign * reach } : { dx: sign * reach, dy: q };
+}
+
+/** 상자 모양의 path. b 는 그림 단위의 { shape, x, y, w, h }. detail 은 안쪽 선이고 없으면 빈 글이다. */
+function fcShapePaths(b) {
+  const R = fcRound;
+  const x = b.x;
+  const y = b.y;
+  const w = b.w;
+  const h = b.h;
+  const rect = (r) => `M${R(x + r)} ${R(y)}H${R(x + w - r)}A${r} ${r} 0 0 1 ${R(x + w)} ${R(y + r)}V${R(y + h - r)}A${r} ${r} 0 0 1 ${R(x + w - r)} ${R(y + h)}H${R(x + r)}A${r} ${r} 0 0 1 ${R(x)} ${R(y + h - r)}V${R(y + r)}A${r} ${r} 0 0 1 ${R(x + r)} ${R(y)}Z`;
+  switch (b.shape) {
+    case 'start':
+    case 'end': {
+      const q = R(h / 2);
+      return { d: `M${R(x + q)} ${R(y)}H${R(x + w - q)}A${q} ${q} 0 0 1 ${R(x + w - q)} ${R(y + h)}H${R(x + q)}A${q} ${q} 0 0 1 ${R(x + q)} ${R(y)}Z`, detail: '' };
+    }
+    case 'decision':
+      return { d: `M${R(x + w / 2)} ${R(y)}L${R(x + w)} ${R(y + h / 2)}L${R(x + w / 2)} ${R(y + h)}L${R(x)} ${R(y + h / 2)}Z`, detail: '' };
+    case 'io':
+      return { d: `M${R(x + FC_SKEW)} ${R(y)}H${R(x + w)}L${R(x + w - FC_SKEW)} ${R(y + h)}H${R(x)}Z`, detail: '' };
+    case 'subprocess':
+      return { d: rect(2), detail: `M${R(x + FC_BAR)} ${R(y)}V${R(y + h)}M${R(x + w - FC_BAR)} ${R(y)}V${R(y + h)}` };
+    case 'database': {
+      const rx = R(w / 2);
+      return {
+        d: `M${R(x)} ${R(y + FC_CAP)}A${rx} ${FC_CAP} 0 0 1 ${R(x + w)} ${R(y + FC_CAP)}V${R(y + h - FC_CAP)}A${rx} ${FC_CAP} 0 0 1 ${R(x)} ${R(y + h - FC_CAP)}Z`,
+        detail: `M${R(x)} ${R(y + FC_CAP)}A${rx} ${FC_CAP} 0 0 0 ${R(x + w)} ${R(y + FC_CAP)}`,
+      };
+    }
+    case 'document':
+      return { d: `M${R(x)} ${R(y)}H${R(x + w)}V${R(y + h - FC_WAVE)}Q${R(x + w * 0.75)} ${R(y + h - 3 * FC_WAVE)} ${R(x + w / 2)} ${R(y + h - FC_WAVE)}T${R(x)} ${R(y + h - FC_WAVE)}Z`, detail: '' };
+    case 'manual':
+      return { d: `M${R(x)} ${R(y + FC_SLOPE)}L${R(x + w)} ${R(y)}V${R(y + h)}H${R(x)}Z`, detail: '' };
+    case 'connector': {
+      const q = R(w / 2);
+      return { d: `M${R(x)} ${R(y + q)}A${q} ${q} 0 1 0 ${R(x + w)} ${R(y + q)}A${q} ${q} 0 1 0 ${R(x)} ${R(y + q)}Z`, detail: '' };
+    }
+    case 'note':
+      return { d: `M${R(x)} ${R(y)}H${R(x + w - FC_FOLD)}L${R(x + w)} ${R(y + FC_FOLD)}V${R(y + h)}H${R(x)}Z`, detail: `M${R(x + w - FC_FOLD)} ${R(y)}V${R(y + FC_FOLD)}H${R(x + w)}` };
+    default:
+      return { d: rect(6), detail: '' };
+  }
+}
+
+/** 상자 안 글의 줄마다 { x, y, text }. y 는 글자의 바탕선이다. 글자는 x 를 가운데로 놓는다. */
+function fcTextRows(b) {
+  const th = b.lines.length * FC_LINE;
+  const top = b.y + b.h / 2 + b.dy - th / 2;
+  const x = fcRound(b.x + b.w / 2);
+  return b.lines.map((text, i) => ({ x, y: fcRound(top + i * FC_LINE + (FC_LINE - FC_FONT) / 2 + FC_FONT * 0.82), text }));
+}
+
+/** 모르는 종류의 작은 이름(상자 왼쪽 위). 아는 종류면 null. */
+function fcTagRow(b) {
+  return b.tag ? { x: fcRound(b.x + 8), y: fcRound(b.y + 12), text: b.tag } : null;
+}
+
+/** 화살표 이름의 줄마다 { x, y, text }. 글자는 x 를 가운데로 놓는다. */
+function fcLabelRows(e) {
+  if (!e.labelLines || e.labelLines.length === 0) return [];
+  const top = e.ly - e.lh / 2 + 2;
+  return e.labelLines.map((text, i) => ({ x: e.lx, y: fcRound(top + i * FC_LABEL_LINE + (FC_LABEL_LINE - FC_LABEL_FONT) / 2 + FC_LABEL_FONT * 0.82), text }));
+}
+
+/**
+ * nodes: [{ id, kind, label }] 만든 차례대로. edges: [{ id, from, to, label, line }] 만든 차례대로. direction: TB, BT, LR, RL.
+ * 돌려주는 것: { width, height, direction, nodes, edges }. 위치는 왼쪽 위가 (0, 0) 인 그림 단위다.
+ * 노드: { id, kind, shape, tag, lines, dy, layer, x, y, w, h }. 화살표: { id, from, to, label, line, style, back, self, d, arrow, lx, ly, lw, lh, labelLines }.
+ * 1 되돌아가는 화살표를 찾아 배치에서만 거꾸로 보고, 2 가장 긴 경로로 층을 나누고, 3 두 층 이상 건너는 화살표에 보이지 않는 점을 넣고,
+ * 4 위아래 층의 평균 위치로 층 안의 차례를 정해 교차를 줄이고, 5 차례를 지키며 이웃의 평균에 가깝게 가로 위치를 정하고, 6 선을 긋는다.
+ */
+function fcLayout(nodes, edges, direction) {
+  const dir = FC_DIRECTIONS.indexOf(direction) >= 0 ? direction : 'TB';
+  if (!nodes || nodes.length === 0) return { width: 0, height: 0, direction: dir, nodes: [], edges: [] };
+  const across = dir === 'LR' || dir === 'RL';
+  const N = nodes.length;
+  const at = new Map();
+  nodes.forEach((n, i) => at.set(n.id, i));
+  const box = nodes.map((n, i) => {
+    const m = fcMeasure(n);
+    return { id: n.id, i, kind: n.kind, shape: m.shape, tag: m.tag, lines: m.lines, dy: m.dy, w: m.w, h: m.h, cw: across ? m.h : m.w, mw: across ? m.w : m.h, layer: 0, x: 0 };
+  });
+  const list = (edges || []).filter((e) => at.has(e.from) && at.has(e.to));
+  const E = list.length;
+  const from = list.map((e) => at.get(e.from));
+  const to = list.map((e) => at.get(e.to));
+  const outOf = box.map(() => []);
+  const intoOf = box.map(() => []);
+  for (let k = 0; k < E; k += 1) {
+    if (from[k] === to[k]) continue;
+    outOf[from[k]].push(k);
+    intoOf[to[k]].push(k);
+  }
+
+  // 1. 되돌아가는 화살표: 시작 노드, 들어오는 화살표가 없는 노드, 나머지의 차례로 깊이 우선으로 돌며 길 위의 노드로 돌아가는 것
+  const back = list.map(() => false);
+  const seen = box.map(() => 0);
+  const rank = box.map(() => 0);
+  let ranked = 0;
+  const roots = [];
+  for (const b of box) if (b.kind === 'start') roots.push(b.i);
+  for (const b of box) if (b.kind !== 'start' && intoOf[b.i].length === 0) roots.push(b.i);
+  for (const b of box) roots.push(b.i);
+  for (const r of roots) {
+    if (seen[r]) continue;
+    seen[r] = 1;
+    rank[r] = ranked;
+    ranked += 1;
+    const stack = [{ v: r, next: 0 }];
+    while (stack.length) {
+      const top = stack[stack.length - 1];
+      if (top.next >= outOf[top.v].length) {
+        seen[top.v] = 2;
+        stack.pop();
+        continue;
+      }
+      const k = outOf[top.v][top.next];
+      top.next += 1;
+      const t = to[k];
+      if (seen[t] === 1) back[k] = true;
+      else if (seen[t] === 0) {
+        seen[t] = 1;
+        rank[t] = ranked;
+        ranked += 1;
+        stack.push({ v: t, next: 0 });
+      }
+    }
+  }
+
+  // 2. 층: 되돌아가는 화살표를 뒤집은 그래프에서 가장 긴 경로. 들어오는 것이 없는 노드(시작 노드 말고)는 나가는 곳 바로 위로 내린다
+  const ups = box.map(() => []);
+  const downs = box.map(() => []);
+  for (let k = 0; k < E; k += 1) {
+    if (from[k] === to[k]) continue;
+    const a = back[k] ? to[k] : from[k];
+    const b = back[k] ? from[k] : to[k];
+    downs[a].push(b);
+    ups[b].push(a);
+  }
+  const need = box.map((b) => ups[b.i].length);
+  const topo = [];
+  const ready = box.filter((b) => need[b.i] === 0).map((b) => b.i);
+  while (ready.length) {
+    let pick = 0;
+    for (let j = 1; j < ready.length; j += 1) if (rank[ready[j]] < rank[ready[pick]]) pick = j;
+    const v = ready.splice(pick, 1)[0];
+    topo.push(v);
+    for (const w of downs[v]) {
+      need[w] -= 1;
+      if (need[w] === 0) ready.push(w);
+    }
+  }
+  for (const v of topo) {
+    let l = 0;
+    for (const u of ups[v]) l = Math.max(l, box[u].layer + 1);
+    box[v].layer = l;
+  }
+  for (let j = topo.length - 1; j >= 0; j -= 1) {
+    const v = topo[j];
+    if (ups[v].length || !downs[v].length || box[v].kind === 'start') continue;
+    let l = Infinity;
+    for (const w of downs[v]) l = Math.min(l, box[w].layer - 1);
+    box[v].layer = Math.max(box[v].layer, l);
+  }
+  let L = 1;
+  for (const b of box) L = Math.max(L, b.layer + 1);
+
+  // 3. 긴 화살표 나누기. chains[k] 는 위에서 아래로의 항목 번호다(노드는 노드 번호와 같은 항목).
+  // 보이지 않는 점은 FC_MAX_DUMMIES 개까지만 넣는다. 그보다 많아지는 화살표는 점 없이 곧장 긋는다(격리 실행기의 시간 한도 안에 끝내려고)
+  const items = box.map((b) => ({ node: b.i, layer: b.layer, cw: b.cw, up: [], down: [], tie: rank[b.i], pos: 0, x: 0 }));
+  const chains = list.map(() => null);
+  let budget = FC_MAX_DUMMIES;
+  for (let k = 0; k < E; k += 1) {
+    if (from[k] === to[k]) continue;
+    const a = back[k] ? to[k] : from[k];
+    const b = back[k] ? from[k] : to[k];
+    const chain = [a];
+    const span = box[b].layer - box[a].layer - 1;
+    const split = span <= budget;
+    if (split) budget -= span;
+    for (let l = box[a].layer + 1; split && l < box[b].layer; l += 1) {
+      items.push({ node: -1, layer: l, cw: FC_DUMMY_W, up: [], down: [], tie: rank[b], pos: 0, x: 0 });
+      chain.push(items.length - 1);
+    }
+    chain.push(b);
+    for (let j = 0; j + 1 < chain.length; j += 1) {
+      items[chain[j]].down.push(chain[j + 1]);
+      items[chain[j + 1]].up.push(chain[j]);
+    }
+    chains[k] = chain;
+  }
+
+  // 4. 층 안의 차례. 처음은 깊이 우선으로 본 차례이고, 위아래 이웃의 평균 위치로 몇 번 다시 줄 세워 교차가 가장 적은 것을 쓴다
+  const layers = [];
+  for (let l = 0; l < L; l += 1) layers.push([]);
+  for (let j = 0; j < items.length; j += 1) layers[items[j].layer].push(j);
+  const setPos = (row) => row.forEach((j, p) => { items[j].pos = p; });
+  for (const row of layers) {
+    row.sort((a, b) => items[a].tie - items[b].tie || a - b);
+    setPos(row);
+  }
+  const reorder = (row, side) => {
+    const key = new Map();
+    for (const j of row) {
+      const nb = items[j][side];
+      let s = 0;
+      for (const q of nb) s += items[q].pos;
+      key.set(j, nb.length ? s / nb.length : items[j].pos);
+    }
+    row.sort((a, b) => key.get(a) - key.get(b) || items[a].pos - items[b].pos || a - b);
+    setPos(row);
+  };
+  const crossings = () => {
+    let total = 0;
+    for (let l = 0; l + 1 < L; l += 1) {
+      const pairs = [];
+      for (const j of layers[l]) for (const q of items[j].down) if (items[q].layer === l + 1) pairs.push([items[j].pos, items[q].pos]);
+      pairs.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      const size = layers[l + 1].length;
+      const tree = new Array(size + 1).fill(0);
+      let added = 0;
+      let g = 0;
+      while (g < pairs.length) {
+        let h = g;
+        while (h < pairs.length && pairs[h][0] === pairs[g][0]) h += 1;
+        for (let t = g; t < h; t += 1) {
+          let s = 0;
+          for (let x = pairs[t][1] + 1; x > 0; x -= x & -x) s += tree[x];
+          total += added - s;
+        }
+        for (let t = g; t < h; t += 1) {
+          for (let x = pairs[t][1] + 1; x <= size; x += x & -x) tree[x] += 1;
+          added += 1;
+        }
+        g = h;
+      }
+    }
+    return total;
+  };
+  let best = layers.map((row) => row.slice());
+  let bestCount = crossings();
+  for (let round = 0; round < 12 && bestCount > 0; round += 1) {
+    if (round % 2 === 0) for (let l = 1; l < L; l += 1) reorder(layers[l], 'up');
+    else for (let l = L - 2; l >= 0; l -= 1) reorder(layers[l], 'down');
+    const c = crossings();
+    if (c < bestCount) {
+      bestCount = c;
+      best = layers.map((row) => row.slice());
+    }
+  }
+  for (let l = 0; l < L; l += 1) {
+    layers[l] = best[l];
+    setPos(layers[l]);
+  }
+
+  // 5. 가로 위치. 층 안의 차례와 사이 간격을 지키면서 이웃의 평균 위치에 가장 가깝게 놓는다(차례를 지키는 최소 제곱, 이웃한 묶음 합치기)
+  const gapOf = (a, b) => (items[a].node < 0 && items[b].node < 0 ? FC_DUMMY_GAP : FC_NODE_GAP);
+  const place = (row, want) => {
+    const n = row.length;
+    if (n === 0) return;
+    const off = [0];
+    for (let p = 1; p < n; p += 1) off.push(off[p - 1] + (items[row[p - 1]].cw + items[row[p]].cw) / 2 + gapOf(row[p - 1], row[p]));
+    const blocks = [];
+    for (let p = 0; p < n; p += 1) {
+      let blk = { sum: want[p] - off[p], n: 1, start: p };
+      while (blocks.length && blocks[blocks.length - 1].sum / blocks[blocks.length - 1].n > blk.sum / blk.n) {
+        const prev = blocks.pop();
+        blk = { sum: prev.sum + blk.sum, n: prev.n + blk.n, start: prev.start };
+      }
+      blocks.push(blk);
+    }
+    for (const blk of blocks) {
+      const y = blk.sum / blk.n;
+      for (let p = blk.start; p < blk.start + blk.n; p += 1) items[row[p]].x = y + off[p];
+    }
+  };
+  const wantOf = (row, sides) => row.map((j) => {
+    let s = 0;
+    let c = 0;
+    for (const side of sides) for (const q of items[j][side]) { s += items[q].x; c += 1; }
+    return c ? s / c : items[j].x;
+  });
+  for (const row of layers) place(row, row.map(() => 0));
+  for (let round = 0; round < 8; round += 1) {
+    for (let l = 1; l < L; l += 1) place(layers[l], wantOf(layers[l], ['up']));
+    for (let l = L - 2; l >= 0; l -= 1) place(layers[l], wantOf(layers[l], ['down']));
+  }
+  for (let l = 0; l < L; l += 1) place(layers[l], wantOf(layers[l], ['up', 'down']));
+  for (const b of box) b.x = items[b.i].x;
+
+  // 층의 두께와 층 사이. 화살표 이름이 들어갈 만큼 사이를 둔다(위에서 아래면 이름의 높이, 왼쪽에서 오른쪽이면 너비)
+  const labels = list.map((e) => fcMeasureLabel(e.label));
+  const thick = new Array(L).fill(0);
+  for (const b of box) thick[b.layer] = Math.max(thick[b.layer], b.mw);
+  const gap = new Array(L).fill(FC_LAYER_GAP);
+  for (let k = 0; k < E; k += 1) {
+    if (!labels[k] || from[k] === to[k]) continue;
+    const g = back[k] ? box[from[k]].layer - 1 : box[from[k]].layer;
+    gap[g] = Math.max(gap[g], across ? labels[k].w + 28 : labels[k].h + 26);
+  }
+  const top = [];
+  let mm = 0;
+  for (let l = 0; l < L; l += 1) {
+    top.push(mm);
+    mm += thick[l] + gap[l];
+  }
+  const bottom = (l) => top[l] + thick[l];
+  const mid = (v) => top[box[v].layer] + thick[box[v].layer] / 2;
+
+  // 6. 선. 끝점은 실제 그림의 변 위에 잡고 위아래 틀로 옮겨 계산한다
+  const SIDE = {
+    down: { TB: 'bottom', BT: 'top', LR: 'right', RL: 'left' },
+    up: { TB: 'top', BT: 'bottom', LR: 'left', RL: 'right' },
+    plus: { TB: 'right', BT: 'right', LR: 'bottom', RL: 'bottom' },
+    minus: { TB: 'left', BT: 'left', LR: 'top', RL: 'top' },
+  };
+  const toFrame = (dx, dy) => (dir === 'TB' ? [dx, dy] : dir === 'BT' ? [dx, -dy] : dir === 'LR' ? [dy, dx] : [dy, -dx]);
+  const flatOf = (v, where) => fcFlat(box[v], SIDE[where][dir]);
+  const port = (v, where, o) => {
+    const flip = (where === 'plus' || where === 'minus') && (dir === 'BT' || dir === 'RL');
+    const d = fcSideOffset(box[v], SIDE[where][dir], flip ? -o : o);
+    const f = toFrame(d.dx, d.dy);
+    return { c: box[v].x + f[0], m: mid(v) + f[1] };
+  };
+  const spread = (n, flat, step) => {
+    const s = n > 1 ? Math.min(step, (2 * flat) / (n - 1)) : 0;
+    const out = [];
+    for (let i = 0; i < n; i += 1) out.push((i - (n - 1) / 2) * s);
+    return out;
+  };
+  const xOf = (j) => items[j].x;
+  const outPort = list.map(() => null);
+  const inPort = list.map(() => null);
+  const sides = list.map(() => null);
+  const sideUse = new Map();
+  const useSide = (v, where) => {
+    const key = `${v}:${where}`;
+    sideUse.set(key, (sideUse.get(key) || 0) + 1);
+    return key;
+  };
+  for (let k = 0; k < E; k += 1) {
+    if (from[k] === to[k]) {
+      sides[k] = { u: 'plus', uKey: useSide(from[k], 'plus') };
+      continue;
+    }
+    if (!back[k]) continue;
+    const chain = chains[k];
+    const u = from[k];
+    const v = to[k];
+    const firstX = chain.length > 2 ? xOf(chain[chain.length - 2]) : box[v].x;
+    const lastX = chain.length > 2 ? xOf(chain[1]) : box[u].x;
+    const su = firstX > box[u].x + 0.5 ? 'plus' : firstX < box[u].x - 0.5 ? 'minus' : 'plus';
+    const sv = chain.length > 2 ? (lastX > box[v].x + 0.5 ? 'plus' : lastX < box[v].x - 0.5 ? 'minus' : 'plus') : su;
+    sides[k] = { u: su, v: sv, uKey: useSide(u, su), vKey: useSide(v, sv) };
+  }
+  for (const b of box) {
+    const v = b.i;
+    const outs = [];
+    const ins = [];
+    for (const k of outOf[v]) if (!back[k]) outs.push(k);
+    for (const k of intoOf[v]) if (!back[k]) ins.push(k);
+    outs.sort((a, c) => xOf(chains[a][1]) - xOf(chains[c][1]) || a - c);
+    ins.sort((a, c) => xOf(chains[a][chains[a].length - 2]) - xOf(chains[c][chains[c].length - 2]) || a - c);
+    if (b.shape === 'decision') {
+      // 판단에서 나가는 화살표: 다음 점이 가장 가까운 하나는 아래 꼭짓점, 나머지는 놓인 쪽의 옆 꼭짓점에서 나간다
+      let main = -1;
+      for (const k of outs) if (main < 0 || Math.abs(xOf(chains[k][1]) - b.x) < Math.abs(xOf(chains[main][1]) - b.x) - 0.5) main = k;
+      for (const k of outs) {
+        if (k === main) outPort[k] = { where: 'down', o: 0 };
+        else {
+          const where = xOf(chains[k][1]) < b.x - 0.5 ? 'minus' : 'plus';
+          outPort[k] = { where, o: 0, key: useSide(v, where) };
+        }
+      }
+    } else {
+      const os = spread(outs.length, flatOf(v, 'down'), 16);
+      outs.forEach((k, i) => { outPort[k] = { where: 'down', o: os[i] }; });
+    }
+    const is = spread(ins.length, flatOf(v, 'up'), 16);
+    ins.forEach((k, i) => { inPort[k] = { where: 'up', o: is[i] }; });
+  }
+  // 한 변을 여럿이 쓰면 변을 따라 조금씩 떨어뜨리고, 옆으로 나가는 거리도 다르게 한다
+  const sideNext = new Map();
+  const sideSlot = (key, v, where) => {
+    const n = sideUse.get(key) || 1;
+    const i = sideNext.get(key) || 0;
+    sideNext.set(key, i + 1);
+    const o = spread(n, flatOf(v, where), 10)[i];
+    const lane = Math.min(FC_NODE_GAP - 12, FC_LANE + i * FC_LANE_STEP);
+    return { o, lane };
+  };
+
+  let minC = Infinity;
+  let minM = Infinity;
+  let maxC = -Infinity;
+  let maxM = -Infinity;
+  const grow = (c, m) => {
+    if (c < minC) minC = c;
+    if (c > maxC) maxC = c;
+    if (m < minM) minM = m;
+    if (m > maxM) maxM = m;
+  };
+  for (const b of box) {
+    grow(b.x - b.cw / 2, mid(b.i) - b.mw / 2);
+    grow(b.x + b.cw / 2, mid(b.i) + b.mw / 2);
+  }
+  const routes = [];
+  for (let k = 0; k < E; k += 1) {
+    const cmds = [];
+    let label = null;
+    let tip;
+    let base;
+    const u = from[k];
+    const v = to[k];
+    const downGap = (A, B) => {
+      const h = (B.m - A.m) / 2;
+      cmds.push(['C', { c: A.c, m: A.m + h }, { c: B.c, m: B.m - h }, B]);
+      if (!label) label = { c: (A.c + B.c) / 2, m: (A.m + B.m) / 2 };
+    };
+    if (u === v) {
+      // 자기에게 돌아오는 화살표: 오른쪽(가로 + 쪽)에 작은 고리
+      const slot = sideSlot(sides[k].uKey, u, 'plus');
+      const P0 = port(u, 'plus', slot.o - 8);
+      const P1 = port(u, 'plus', slot.o + 8);
+      const ext = FC_LOOP + (slot.lane - FC_LANE);
+      const C1 = { c: P0.c + ext, m: P0.m - 18 };
+      const C2 = { c: P1.c + ext, m: P1.m + 18 };
+      cmds.push(['M', P0], ['C', C1, C2, P1]);
+      tip = P1;
+      const dc = C2.c - P1.c;
+      const dm = C2.m - P1.m;
+      const len = Math.sqrt(dc * dc + dm * dm) || 1;
+      base = { c: P1.c + (dc / len) * FC_ARROW, m: P1.m + (dm / len) * FC_ARROW };
+      if (labels[k]) {
+        const lc = across ? labels[k].h : labels[k].w;
+        label = { c: P0.c + ext * 0.75 + 4 + lc / 2, m: (P0.m + P1.m) / 2 };
+      }
+    } else if (!back[k]) {
+      const chain = chains[k];
+      const op = outPort[k];
+      const P0 = port(u, op.where, op.o);
+      cmds.push(['M', P0]);
+      let cur;
+      const la = box[u].layer;
+      if (op.where === 'down') {
+        cur = { c: P0.c, m: bottom(la) };
+        if (cur.m > P0.m + 0.01) cmds.push(['L', cur]);
+        else cur = P0;
+      } else {
+        const slot = sideSlot(op.key, u, op.where);
+        const sgn = op.where === 'plus' ? 1 : -1;
+        const S = { c: box[u].x + sgn * (box[u].cw / 2 + slot.lane), m: P0.m };
+        const r = Math.min(FC_CORNER, Math.abs(S.c - P0.c), bottom(la) - P0.m);
+        cmds.push(['L', { c: S.c - sgn * r, m: S.m }], ['Q', S, { c: S.c, m: S.m + r }]);
+        cur = { c: S.c, m: bottom(la) };
+        cmds.push(['L', cur]);
+      }
+      for (let j = 1; j + 1 < chain.length; j += 1) {
+        const d = items[chain[j]];
+        downGap(cur, { c: d.x, m: top[d.layer] });
+        cur = { c: d.x, m: bottom(d.layer) };
+        cmds.push(['L', cur]);
+      }
+      const P1 = port(v, 'up', inPort[k].o);
+      const Eb = { c: P1.c, m: P1.m - FC_ARROW };
+      const B = { c: P1.c, m: Math.min(top[box[v].layer], Eb.m) };
+      downGap(cur, B);
+      if (Eb.m > B.m + 0.01) cmds.push(['L', Eb]);
+      tip = P1;
+      base = Eb;
+    } else {
+      // 되돌아가는 화살표: 옆으로 나가 층 사이와 보이지 않는 점을 지나 올라가고, 위 노드의 옆으로 들어간다
+      const chain = chains[k];
+      const ds = chain.slice(1, -1).reverse();
+      const su = sides[k].u;
+      const sv = sides[k].v;
+      const slotU = sideSlot(sides[k].uKey, u, su);
+      const slotV = sideSlot(sides[k].vKey, v, sv);
+      const la = box[u].layer;
+      const lb = box[v].layer;
+      const gu = su === 'plus' ? 1 : -1;
+      const gv = sv === 'plus' ? 1 : -1;
+      const P0 = port(u, su, slotU.o);
+      const S0 = { c: box[u].x + gu * (box[u].cw / 2 + slotU.lane), m: P0.m };
+      const r0 = Math.min(FC_CORNER, Math.abs(S0.c - P0.c), P0.m - top[la]);
+      cmds.push(['M', P0], ['L', { c: S0.c - gu * r0, m: S0.m }], ['Q', S0, { c: S0.c, m: S0.m - r0 }]);
+      let cur = { c: S0.c, m: top[la] };
+      cmds.push(['L', cur]);
+      const up = (A, B) => {
+        const h = (A.m - B.m) / 2;
+        cmds.push(['C', { c: A.c, m: A.m - h }, { c: B.c, m: B.m + h }, B]);
+        if (!label) label = { c: (A.c + B.c) / 2, m: (A.m + B.m) / 2 };
+      };
+      for (const j of ds) {
+        const d = items[j];
+        up(cur, { c: d.x, m: bottom(d.layer) });
+        cur = { c: d.x, m: top[d.layer] };
+        cmds.push(['L', cur]);
+      }
+      const P1 = port(v, sv, slotV.o);
+      const S1 = { c: box[v].x + gv * (box[v].cw / 2 + slotV.lane), m: P1.m };
+      up(cur, { c: S1.c, m: bottom(lb) });
+      const r1 = Math.max(0, Math.min(FC_CORNER, bottom(lb) - S1.m, Math.abs(S1.c - P1.c) - FC_ARROW));
+      const Eb = { c: P1.c + gv * FC_ARROW, m: P1.m };
+      cmds.push(['L', { c: S1.c, m: S1.m + r1 }], ['Q', S1, { c: S1.c - gv * r1, m: S1.m }], ['L', Eb]);
+      tip = P1;
+      base = Eb;
+    }
+    for (const cmd of cmds) for (let j = 1; j < cmd.length; j += 1) grow(cmd[j].c, cmd[j].m);
+    if (label && labels[k]) {
+      const lc = across ? labels[k].h : labels[k].w;
+      const lm = across ? labels[k].w : labels[k].h;
+      grow(label.c - lc / 2, label.m - lm / 2);
+      grow(label.c + lc / 2, label.m + lm / 2);
+    }
+    routes.push({ cmds, tip, base, label });
+  }
+
+  // 방향대로 돌리거나 뒤집는다
+  const Wc = maxC - minC + 2 * FC_MARGIN;
+  const Wm = maxM - minM + 2 * FC_MARGIN;
+  const framed = (p) => {
+    const c = p.c - minC + FC_MARGIN;
+    const m = p.m - minM + FC_MARGIN;
+    return dir === 'TB' ? [c, m] : dir === 'BT' ? [c, Wm - m] : dir === 'LR' ? [m, c] : [Wm - m, c];
+  };
+  const pt = (p) => {
+    const q = framed(p);
+    return `${fcRound(q[0])} ${fcRound(q[1])}`;
+  };
+  const outNodes = box.map((b) => {
+    const q = framed({ c: b.x, m: mid(b.i) });
+    return { id: b.id, kind: b.kind, shape: b.shape, tag: b.tag, lines: b.lines, dy: b.dy, layer: b.layer, x: fcRound(q[0] - b.w / 2), y: fcRound(q[1] - b.h / 2), w: b.w, h: b.h };
+  });
+  const isNote = (i) => box[i].kind === 'note';
+  const outEdges = list.map((e, k) => {
+    const r = routes[k];
+    const d = r.cmds.map((cmd) => cmd[0] + cmd.slice(1).map(pt).join(' ')).join('');
+    const t = framed(r.tip);
+    const s = framed(r.base);
+    const dx = t[0] - s[0];
+    const dy = t[1] - s[1];
+    const len = Math.sqrt(dx * dx + dy * dy) || 1;
+    const ux = dx / len;
+    const uy = dy / len;
+    const line = e.line === 'dotted' || e.line === 'thick' ? e.line : 'solid';
+    const hw = line === 'thick' ? 5.5 : 4.5;
+    const ax = t[0] - ux * FC_ARROW;
+    const ay = t[1] - uy * FC_ARROW;
+    const arrow = `${fcRound(t[0])},${fcRound(t[1])} ${fcRound(ax - uy * hw)},${fcRound(ay + ux * hw)} ${fcRound(ax + uy * hw)},${fcRound(ay - ux * hw)}`;
+    const lab = labels[k];
+    const lp = r.label && lab ? framed(r.label) : null;
+    return {
+      id: e.id, from: e.from, to: e.to, label: e.label || '', line,
+      // 노트에 닿은 화살표는 점선으로 그린다(설계 3절). record 의 line 은 그대로다
+      style: line === 'solid' && (isNote(from[k]) || isNote(to[k])) ? 'dotted' : line,
+      back: back[k], self: from[k] === to[k], d, arrow,
+      lx: lp ? fcRound(lp[0]) : 0, ly: lp ? fcRound(lp[1]) : 0, lw: lab ? lab.w : 0, lh: lab ? lab.h : 0, labelLines: lab ? lab.lines : [],
+    };
+  });
+  return { width: fcRound(across ? Wm : Wc), height: fcRound(across ? Wc : Wm), direction: dir, nodes: outNodes, edges: outEdges };
+}
+// layout:end
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const SELECTION_FORMAT = 'aic.flowchart/selection-1';
+const DIRECTION_WORD = { TB: 'top to bottom', BT: 'bottom to top', LR: 'left to right', RL: 'right to left' };
+const $ = (id) => document.getElementById(id);
+const canvasEl = $('canvas');
+const worldEl = $('world');
+const emptyEl = $('empty');
+const pickedEl = $('picked');
+const conflictsEl = $('conflicts');
+const errorEl = $('error');
+const toastEl = $('toast');
+const saidEl = $('said');
+const shareBtn = $('shareBtn');
+const quickEl = $('quickTalk');
+const quickSaidEl = $('quickSaid');
+const saveBtn = $('saveBtn');
+const savePngBtn = $('savePngBtn');
+const dirBtn = $('dirBtn');
+
+let nextId = 1;
+const waiting = new Map();
+let concept = null;
+let caps = { edit: true };      // capabilities(). conceptSelection 이 있으면 선택을 보내고, output 에 svg 가 있으면 저장한다
+let data = { title: '', direction: 'TB', nodes: [], edges: [] };
+let nodeById = new Map();
+let edgeById = new Map();
+let lay = { width: 0, height: 0, direction: 'TB', nodes: [], edges: [] };
+let others = new Set();         // 다른 참여자의 아직 합쳐지지 않은 변경이 닿은 record
+let othersNew = new Set();      // 그 가운데 새로 생긴 노드
+let selNodes = [];              // 고른 노드. 고른 차례대로
+let selEdges = [];              // 고른 화살표. 고른 차례대로
+let view = { k: 1, tx: 0, ty: 0 };
+let viewTouched = false;        // 사람이 옮기거나 확대했으면 다시 그릴 때 맞추지 않는다
+let press = null;               // 누르고 있는 것. { target, x0, y0, tx0, ty0, moved, additive }
+let shared = null;              // 마지막으로 보낸 선택
+let popOpen = null;
+
+function call(method, params) {
+  return new Promise((resolve, reject) => {
+    const id = nextId++;
+    waiting.set(id, { resolve, reject });
+    parent.postMessage({ aic: 1, id, method, params }, '*');
+  });
+}
+
+window.addEventListener('message', (e) => {
+  if (e.source !== parent) return;
+  const d = e.data;
+  if (typeof d !== 'object' || d === null || d.aic !== 1) return;
+  if (d.event === 'change') {
+    refresh(typeof d.rev === 'string' ? d.rev : null);
+    return;
+  }
+  if (d.event === 'focus') {
+    const ids = Array.isArray(d.targets) ? d.targets : [];
+    const ns = ids.filter((x) => nodeById.has(x));
+    const es = ids.filter((x) => edgeById.has(x));
+    if (ns.length || es.length) {
+      selNodes = ns;
+      selEdges = es;
+      render();
+    }
+    return;
+  }
+  const w = waiting.get(d.id);
+  if (!w) return;
+  waiting.delete(d.id);
+  if (d.error) w.reject(new Error(d.error));
+  else w.resolve(d.result);
+});
+
+// 짧은 사이에 온 변경 알림은 읽는 동안 모았다가 읽기가 끝난 뒤 한 번만 다시 읽는다(plugin-guide 4.3절)
+const seq = (rev) => Number(String(rev).slice(1));
+let inflight = null;
+let queued = null;
+let queuedRevs = null;
+function refresh(rev = null) {
+  if (inflight) {
+    (queuedRevs ??= []).push(rev);
+    queued ??= inflight.then(() => {
+      queued = null;
+      const revs = queuedRevs ?? [];
+      queuedRevs = null;
+      if (revs.length > 0 && concept && revs.every((r) => r !== null && seq(r) <= seq(concept.base))) return undefined;
+      return refresh();
+    });
+    return queued;
+  }
+  inflight = (async () => {
+    try {
+      const c = await call('readConcept');
+      if (!c || c.ok === false) throw new Error(c?.summary ?? c?.error ?? 'Could not read the concept');
+      errorEl.hidden = true;
+      concept = c;
+      render();
+    } catch (err) {
+      errorEl.textContent = err.message;
+      errorEl.hidden = false;
+    }
+  })().finally(() => {
+    inflight = null;
+  });
+  return inflight;
+}
+
+let toastTimer = null;
+function toast(text, bad = false) {
+  toastEl.textContent = text;
+  toastEl.className = bad ? 'bad' : '';
+  toastEl.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toastEl.hidden = true; }, bad ? 7000 : 3500);
+}
+
+let lastOwn = null;
+async function send(steps, opts = {}) {
+  let base = concept.base;
+  if (lastOwn && seq(lastOwn) > seq(base)) base = lastOwn;
+  const req = { base, steps, ...(opts.resolves ? { resolves: opts.resolves } : {}), ...(opts.take ? { take: opts.take } : {}) };
+  let res;
+  try {
+    res = await call('applyOperation', req);
+  } catch (err) {
+    toast(err.message, true);
+    return null;
+  }
+  if (!res.ok) {
+    toast(res.summary ?? res.error, true);
+    await refresh();
+    return null;
+  }
+  lastOwn = res.revision;
+  await refresh(res.revision);
+  return res;
+}
+
+function el(tag, props, ...children) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props ?? {})) {
+    if (k === 'class') n.className = v;
+    else if (k === 'on') for (const [ev, fn] of Object.entries(v)) n.addEventListener(ev, fn);
+    else if (v !== false && v !== null && v !== undefined) n.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of children.flat(Infinity)) {
+    if (c === null || c === undefined || c === false) continue;
+    n.append(c instanceof Node ? c : String(c));
+  }
+  return n;
+}
+function svg(tag, attrs, ...children) {
+  const n = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs ?? {})) {
+    if (k === 'on') for (const [ev, fn] of Object.entries(v)) n.addEventListener(ev, fn);
+    else if (v !== false && v !== null && v !== undefined) n.setAttribute(k, String(v));
+  }
+  for (const c of children.flat(Infinity)) {
+    if (c === null || c === undefined || c === false) continue;
+    n.append(c instanceof Node ? c : String(c));
+  }
+  return n;
+}
+const btn = (label, onClick, extra = {}) => el('button', { type: 'button', class: 'btn', on: { click: onClick }, ...extra }, label);
+
+// ---- 접힌 칸 ----
+
+function setPop(id, open) {
+  popOpen = open ? id : null;
+  for (const [box, button] of [['helpBox', 'helpBtn'], ['talkBox', 'talkBtn'], ['saveMenu', 'saveMenuBtn']]) {
+    const show = box === id && open;
+    $(box).hidden = !show;
+    $(button).setAttribute('aria-expanded', show ? 'true' : 'false');
+  }
+}
+const closePops = () => setPop(null, false);
+
+// ---- 상태 읽기 ----
+
+const canEdit = () => caps.edit !== false && !!concept && (!concept.editing || concept.editing.id === concept.instance);
+const canShare = () => Boolean(caps.conceptSelection) && canEdit();
+const nodeName = (id) => {
+  const n = nodeById.get(id);
+  return n ? (n.key && n.key !== id ? `${id} ${n.key}` : id) : id;
+};
+const textOf = (n) => (n.label ? n.label.replace(/\n/g, ' ') : `[${n.kind}]`);
+const nodeLabel = (id) => {
+  const n = nodeById.get(id);
+  return n ? `(${nodeName(id)}) ${textOf(n)}` : `(${id})`;
+};
+const edgeText = (e) => `${nodeLabel(e.from)} -> ${nodeLabel(e.to)}${e.label ? `: ${e.label}` : ''}`;
+
+function readModel() {
+  data = concept ? (concept.withOthers ?? concept.body) ?? data : data;
+  nodeById = new Map(data.nodes.map((n) => [n.id, n]));
+  edgeById = new Map(data.edges.map((e) => [e.id, e]));
+  const pending = concept?.othersPending ?? [];
+  others = new Set(pending.flatMap((p) => p.changes.filter((c) => c.after !== null).map((c) => c.record)));
+  othersNew = new Set(pending.flatMap((p) => p.changes.filter((c) => c.action === 'add' && c.type === 'node').map((c) => c.record)));
+  lay = fcLayout(data.nodes, data.edges, data.direction);
+  // 지워진 것은 고른 것에서 뺀다
+  selNodes = selNodes.filter((id) => nodeById.has(id));
+  selEdges = selEdges.filter((id) => edgeById.has(id));
+}
+
+// ---- 보는 곳 ----
+
+function fitView() {
+  const cw = canvasEl.clientWidth || 800;
+  const ch = canvasEl.clientHeight || 600;
+  if (!lay.width) { view = { k: 1, tx: 0, ty: 0 }; return; }
+  const k = Math.min(1, cw / lay.width, ch / lay.height);
+  view = { k, tx: (cw - lay.width * k) / 2, ty: (ch - lay.height * k) / 2 };
+}
+function applyView() {
+  worldEl.setAttribute('transform', `translate(${view.tx} ${view.ty}) scale(${view.k})`);
+}
+function zoomAt(factor, px, py) {
+  const k = Math.min(3, Math.max(0.15, view.k * factor));
+  view = { k, tx: px - ((px - view.tx) / view.k) * k, ty: py - ((py - view.ty) / view.k) * k };
+  viewTouched = true;
+  applyView();
+}
+const zoomCenter = (factor) => zoomAt(factor, (canvasEl.clientWidth || 800) / 2, (canvasEl.clientHeight || 600) / 2);
+
+// ---- 고르기 ----
+
+function selectNode(id, additive = false) {
+  if (!nodeById.has(id)) return;
+  if (additive) selNodes = selNodes.includes(id) ? selNodes.filter((x) => x !== id) : [...selNodes, id];
+  else {
+    selNodes = [id];
+    selEdges = [];
+  }
+  render();
+}
+function selectEdge(id, additive = false) {
+  if (!edgeById.has(id)) return;
+  if (additive) selEdges = selEdges.includes(id) ? selEdges.filter((x) => x !== id) : [...selEdges, id];
+  else {
+    selEdges = [id];
+    selNodes = [];
+  }
+  render();
+}
+function clearSelection() {
+  selNodes = [];
+  selEdges = [];
+  render();
+}
+
+// ---- 방향 바꾸기 ----
+
+// 위에서 아래(TB, BT)와 왼쪽에서 오른쪽(LR, RL)을 오간다. 사람이 고친 것은 chart.update 로 보내 AI 에게도 보인다
+const nextDirection = () => (data.direction === 'LR' || data.direction === 'RL' ? 'TB' : 'LR');
+async function toggleDirection() {
+  if (!canEdit()) return null;
+  viewTouched = false;
+  return send([{ op: 'chart.update', input: { direction: nextDirection() } }]);
+}
+
+// ---- 누르기와 끌기 ----
+
+canvasEl.addEventListener('pointerdown', (ev) => {
+  if (ev.button !== undefined && ev.button !== 0) return;
+  closePops();
+  if (ev.target?.closest?.('button, input, textarea')) return;
+  const hit = ev.target?.closest?.('[data-node], [data-edge]') ?? null;
+  const target = hit ? (hit.getAttribute('data-node') ? { node: hit.getAttribute('data-node') } : { edge: hit.getAttribute('data-edge') }) : null;
+  press = { target, x0: ev.clientX, y0: ev.clientY, tx0: view.tx, ty0: view.ty, moved: false, additive: ev.ctrlKey || ev.metaKey || ev.shiftKey, pointerId: ev.pointerId };
+});
+canvasEl.addEventListener('pointermove', (ev) => {
+  if (!press) return;
+  const dx = ev.clientX - press.x0;
+  const dy = ev.clientY - press.y0;
+  if (!press.moved && Math.abs(dx) + Math.abs(dy) < 6) return;
+  if (!press.moved) {
+    press.moved = true;
+    try { canvasEl.setPointerCapture(press.pointerId); } catch { /* 가짜 포인터 */ }
+    canvasEl.classList.add('panning');
+  }
+  view = { k: view.k, tx: press.tx0 + dx, ty: press.ty0 + dy };
+  viewTouched = true;
+  applyView();
+});
+function endPress(cancelled) {
+  const p = press;
+  press = null;
+  canvasEl.classList.remove('panning');
+  if (!p || p.moved || cancelled) return;
+  if (p.target?.node) selectNode(p.target.node, p.additive);
+  else if (p.target?.edge) selectEdge(p.target.edge, p.additive);
+  else clearSelection();
+}
+canvasEl.addEventListener('pointerup', () => endPress(false));
+canvasEl.addEventListener('pointercancel', () => endPress(true));
+canvasEl.addEventListener('wheel', (ev) => {
+  ev.preventDefault();
+  const r = canvasEl.getBoundingClientRect();
+  zoomAt(ev.deltaY < 0 ? 1.12 : 1 / 1.12, ev.clientX - r.left, ev.clientY - r.top);
+}, { passive: false });
+
+document.addEventListener('keydown', (ev) => {
+  const t = ev.target;
+  const typing = t?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])') || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t?.tagName);
+  // 화면 안에서 누른 되돌리기 키는 호스트에 넘긴다(plugin-guide 4.8절). 글 칸 안에서는 브라우저가 한다
+  if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.isComposing && !typing) {
+    const key = String(ev.key).toLowerCase();
+    const redo = (key === 'z' && ev.shiftKey) || (key === 'y' && !ev.shiftKey);
+    if ((key === 'z' || redo) && canEdit()) {
+      ev.preventDefault();
+      call(redo ? 'redo' : 'undo').catch(() => {});
+    }
+    return;
+  }
+  if (typing) return;
+  if (ev.key === 'Escape') { closePops(); clearSelection(); }
+});
+
+// ---- 선택 보내기와 저장 ----
+
+function selectionPayload() {
+  const labels = {};
+  for (const id of selNodes) labels[id] = nodeLabel(id);
+  for (const id of selEdges) labels[id] = edgeText(edgeById.get(id));
+  return { format: SELECTION_FORMAT, rev: concept.base, nodes: [...selNodes], edges: [...selEdges], labels };
+}
+const payloadRecords = (p) => [...p.nodes, ...p.edges];
+async function shareSelection() {
+  if (!canShare()) return;
+  const p = selectionPayload();
+  // 역할 메뉴는 두지 않는다. 바꿀 곳인지 참고할 곳인지는 사람의 말로 가린다. 0.3.0 앞의 호스트는 role 이 없으면 거절하므로 값은 보낸다
+  const said = saidEl.value.trim();
+  if (payloadRecords(p).length === 0 && said === '') { toast('Select a box or an arrow, or write what you want to say', true); return; }
+  try {
+    const res = await call('shareSelection', { base: p.rev, role: 'change', said, payload: p, records: payloadRecords(p) });
+    if (!res?.ok) { toast(res?.summary ?? res?.error ?? 'Could not send the selection', true); return; }
+    shared = { id: res.selection, count: payloadRecords(p).length, said };
+    if (saidEl.value.trim() === said) { saidEl.value = ''; quickSaidEl.value = ''; }
+    toast(`Sent selection ${res.selection}`);
+    render();
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+// PNG 는 코어가 SVG 출력을 그려 만든다. 가장 긴 변을 PNG_SIDE 픽셀로 받는다
+const PNG_SIDE = 2048;
+async function saveAs(format) {
+  if (!concept || data.nodes.length === 0) return;
+  try {
+    const res = await call('saveOutput', format === 'png' ? { base: concept.base, format, size: PNG_SIDE } : { base: concept.base, format });
+    if (!res?.ok) {
+      toast(res?.summary ?? res?.error ?? 'Could not save', true);
+      await refresh();
+      return;
+    }
+    toast(`Saved ${res.fileName ?? `the ${format.toUpperCase()} file`}`);
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+// 고르기만 하고 보내지 않은 것도 AI 가 read_selection 으로 읽게 호스트에 알린다. 고른 것이나 기준이 바뀔 때만 보내고
+// 답은 기다리지 않는다. 보낸 선택(shareSelection)이 성공하면 코어가 지우므로 그때는 따로 지우지 않는다
+let pickKey = '';
+function syncPick() {
+  if (!caps.conceptPick || !canEdit()) return;
+  const p = selNodes.length || selEdges.length ? selectionPayload() : null;
+  const key = p ? JSON.stringify(p) : '';
+  if (key === pickKey) return;
+  pickKey = key;
+  call('setPick', p ? { base: p.rev, payload: p, records: payloadRecords(p) } : null).catch(() => {});
+}
+shareBtn.addEventListener('click', shareSelection);
+// 위쪽 칸과 접힌 칸의 글은 하나다. 어느 쪽에 적어도 같은 글이 간다
+quickSaidEl.addEventListener('input', () => { saidEl.value = quickSaidEl.value; });
+saidEl.addEventListener('input', () => { quickSaidEl.value = saidEl.value; });
+quickSaidEl.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); shareSelection(); }
+  else if (ev.key === 'Escape') quickSaidEl.blur?.();
+});
+$('quickSend').addEventListener('click', shareSelection);
+saveBtn.addEventListener('click', () => { closePops(); saveAs('svg'); });
+savePngBtn.addEventListener('click', () => { closePops(); saveAs('png'); });
+$('saveMenuBtn').addEventListener('click', () => setPop('saveMenu', popOpen !== 'saveMenu'));
+$('helpBtn').addEventListener('click', () => setPop('helpBox', popOpen !== 'helpBox'));
+$('talkBtn').addEventListener('click', () => { setPop('talkBox', popOpen !== 'talkBox'); if (popOpen === 'talkBox') saidEl.focus?.(); });
+$('fitBtn').addEventListener('click', () => { viewTouched = false; render(); });
+$('zoomInBtn').addEventListener('click', () => zoomCenter(1.25));
+$('zoomOutBtn').addEventListener('click', () => zoomCenter(1 / 1.25));
+dirBtn.addEventListener('click', () => { toggleDirection(); });
+
+// ---- 그리기 ----
+
+/** 새 상자 표시를 놓을 곳. 상자의 테두리 위 오른쪽 위다(마름모와 둥근 모양은 그 테두리 위). */
+function newMark(b) {
+  if (b.shape === 'decision') return { cx: b.x + b.w * 0.75, cy: b.y + b.h * 0.25 };
+  if (b.shape === 'start' || b.shape === 'end') return { cx: b.x + b.w - b.h / 2, cy: b.y };
+  if (b.shape === 'connector') return { cx: b.x + b.w * 0.85, cy: b.y + b.h * 0.15 };
+  if (b.shape === 'note') return { cx: b.x + b.w - 10, cy: b.y };
+  return { cx: b.x + b.w - 2, cy: b.y + 2 };
+}
+
+function drawMap() {
+  const lines = [];
+  const boxes = [];
+  const labels = [];
+  for (const e of lay.edges) {
+    const sel = selEdges.includes(e.id);
+    const title = svg('title', {}, `(${e.id}) ${edgeText(edgeById.get(e.id))}${others.has(e.id) ? ' (unmerged change by another participant)' : ''}`);
+    lines.push(svg('g', { class: `edge s-${e.style}${sel ? ' sel' : ''}${others.has(e.id) ? ' others' : ''}`, 'data-edge': e.id, 'data-from': e.from, 'data-to': e.to },
+      svg('path', { class: 'edge-line', d: e.d }),
+      svg('polygon', { class: 'edge-arrow', points: e.arrow }),
+      svg('path', { class: 'edge-hit', d: e.d }),
+      title));
+    const rows = fcLabelRows(e);
+    if (rows.length) labels.push(svg('text', { class: `edge-label${sel ? ' sel' : ''}`, 'text-anchor': 'middle', 'data-label': e.id }, rows.map((r) => svg('tspan', { x: r.x, y: r.y }, r.text))));
+  }
+  for (const b of lay.nodes) {
+    const n = nodeById.get(b.id);
+    const p = fcShapePaths(b);
+    const cls = ['node', `k-${b.shape}`, b.tag ? 'unknown' : '', selNodes.includes(b.id) ? 'sel' : '', others.has(b.id) ? 'others' : ''].filter(Boolean).join(' ');
+    const tag = fcTagRow(b);
+    const rows = fcTextRows(b);
+    boxes.push(svg('g', { class: cls, 'data-node': b.id },
+      svg('path', { class: 'box', d: p.d }),
+      p.detail ? svg('path', { class: 'detail', d: p.detail }) : null,
+      tag ? svg('text', { class: 'tag', x: tag.x, y: tag.y }, tag.text) : null,
+      rows.length ? svg('text', { class: 'label', 'text-anchor': 'middle', 'font-size': 14 }, rows.map((r) => svg('tspan', { x: r.x, y: r.y }, r.text))) : null,
+      othersNew.has(b.id) ? svg('circle', { class: 'new-dot', ...newMark(b), r: 5 }) : null,
+      svg('title', {}, `${nodeLabel(b.id)}, ${n ? n.kind : b.kind}${othersNew.has(b.id) ? ' (new, by another participant, not merged yet)' : others.has(b.id) ? ' (unmerged change by another participant)' : ''}`)));
+  }
+  worldEl.replaceChildren(...lines, ...boxes, ...labels);
+}
+
+function drawPicked() {
+  const out = [];
+  const edges = data.edges;
+  if (selNodes.length === 1 && selEdges.length === 0) {
+    const id = selNodes[0];
+    const n = nodeById.get(id);
+    out.push(el('p', { class: 'picked-title' }, `(${nodeName(id)}) ${n.label ? n.label.replace(/\n/g, ' ') : ''}`));
+    out.push(el('p', { class: 'muted' }, `Kind: ${n.kind}`));
+    const ins = edges.filter((e) => e.to === id);
+    const outs = edges.filter((e) => e.from === id);
+    if (ins.length) out.push(el('p', { class: 'muted' }, `From: ${ins.map((e) => `${nodeLabel(e.from)}${e.label ? ` (${e.label})` : ''}`).join(', ')}`));
+    if (outs.length) out.push(el('p', { class: 'muted' }, `To: ${outs.map((e) => `${nodeLabel(e.to)}${e.label ? ` (${e.label})` : ''}`).join(', ')}`));
+  } else if (selEdges.length === 1 && selNodes.length === 0) {
+    const e = edgeById.get(selEdges[0]);
+    out.push(el('p', { class: 'picked-title' }, `Arrow (${e.id})${e.label ? ` ${e.label}` : ''}`));
+    out.push(el('p', { class: 'muted' }, `${nodeLabel(e.from)} -> ${nodeLabel(e.to)}${e.line !== 'solid' ? `, ${e.line}` : ''}`));
+  } else if (selNodes.length + selEdges.length > 1) {
+    out.push(el('p', { class: 'picked-title' }, `${selNodes.length + selEdges.length} selected`));
+    out.push(el('p', { class: 'muted' }, [...selNodes.map(nodeLabel), ...selEdges.map((id) => `arrow (${id})`)].join(', ')));
+  }
+  // 고른 것이 없으면 아무것도 그리지 않는다. 쓰는 법은 위쪽 물음표 버튼에 있다
+  pickedEl.replaceChildren(...out);
+}
+
+function describeContent(content) {
+  if (content === null || content === undefined) return 'deleted';
+  if (typeof content === 'object') {
+    if (typeof content.direction === 'string') return `${DIRECTION_WORD[content.direction] ?? content.direction}${content.title ? `, "${content.title}"` : ''}`;
+    if (typeof content.kind === 'string') return `[${content.kind}] ${content.label ?? ''}`;
+    if (typeof content.from === 'string') return `${nodeLabel(content.from)} -> ${nodeLabel(content.to)}${content.label ? `: ${content.label}` : ''}`;
+  }
+  return JSON.stringify(content);
+}
+function drawConflicts() {
+  const conflicts = concept?.conflicts ?? [];
+  conflictsEl.hidden = conflicts.length === 0;
+  if (!conflicts.length) { conflictsEl.replaceChildren(); return; }
+  const me = concept.me;
+  const seen = new Set();
+  const cards = [];
+  for (const c of conflicts) {
+    if (seen.has(c.id)) continue;
+    const group = conflicts.filter((x) => x.sides.some((s) => c.sides.some((y) => y.revision === s.revision)));
+    for (const x of group) seen.add(x.id);
+    const mine = c.sides.find((s) => s.participant === me);
+    const theirs = c.sides.find((s) => s.participant !== me);
+    cards.push(el('div', { class: 'conflict', 'data-conflict': c.id },
+      el('p', {}, c.reason === 'same_record' ? 'The same place was changed in two ways' : 'Something it points to was deleted'),
+      [mine, theirs].filter(Boolean).map((s) => el('p', {}, `${s === mine ? 'Mine' : s.name ?? 'Theirs'}: ${describeContent(s.content)}`)),
+      canEdit() ? el('div', { class: 'actions' },
+        btn('Use mine', () => send([], { resolves: group.map((x) => x.id), take: 'mine' }), { class: 'btn primary' }),
+        theirs ? btn(theirs.name ? `Use ${theirs.name}` : 'Use theirs', () => send([], { resolves: group.map((x) => x.id), take: 'theirs' })) : null) : null));
+  }
+  conflictsEl.replaceChildren(el('h2', {}, 'Conflicts'), ...cards);
+}
+
+function drawChrome() {
+  const edit = canEdit();
+  const share = canShare();
+  const count = selNodes.length + selEdges.length;
+  // 읽기만 하는 보기에서는 방향 바꾸기를 숨긴다(설계 8절)
+  dirBtn.hidden = !edit;
+  const next = nextDirection();
+  const label = next === 'LR' ? 'Switch to left to right' : 'Switch to top to bottom';
+  dirBtn.setAttribute('title', label);
+  dirBtn.setAttribute('aria-label', label);
+  $('dirIcon').setAttribute('d', next === 'LR' ? 'M4 12h14 M14 8l4 4-4 4' : 'M12 4v14 M8 14l4 4 4-4');
+  dirBtn.disabled = data.nodes.length === 0;
+  $('talkBtn').hidden = !share;
+  shareBtn.disabled = !share;
+  saidEl.disabled = !share;
+  quickEl.hidden = !(share && count > 0);
+  $('talkNote').textContent = count
+    ? `Sends what you selected (${count}) and the words below to the AI.`
+    : 'With nothing selected, your words are sent as being about the whole chart.';
+  $('sharedNote').textContent = shared ? `Last selection sent: ${shared.id} (${shared.count ? `${shared.count} selected` : 'whole chart'}${shared.said ? `, "${shared.said}"` : ''})` : '';
+  const canSave = Array.isArray(caps.output) && caps.output.includes('svg');
+  saveBtn.disabled = !canSave || data.nodes.length === 0;
+  savePngBtn.hidden = !(Array.isArray(caps.output) && caps.output.includes('png'));
+  savePngBtn.disabled = data.nodes.length === 0;
+  $('saveNote').textContent = canSave ? '' : 'You can save only from the screen being edited now';
+  $('saveMenuBtn').disabled = data.nodes.length === 0;
+  const ro = $('readOnlyNote');
+  // 보기 탭에서는 호스트가 머리에 "보기만 합니다" 를 적으므로 겹쳐 적지 않는다. 편집 인스턴스가 아닐 때만 적는다
+  ro.hidden = edit || caps.edit === false;
+  ro.textContent = 'View only';
+}
+
+function drawEmpty() {
+  emptyEl.hidden = data.nodes.length > 0;
+  if (emptyEl.hidden) return;
+  emptyEl.replaceChildren(el('p', {}, 'Ask the AI to draw a flowchart'));
+}
+
+let lastToken = null;
+function render() {
+  if (!concept) return;
+  readModel();
+  if (!viewTouched) fitView();
+  drawMap();
+  drawEmpty();
+  drawPicked();
+  drawConflicts();
+  drawChrome();
+  applyView();
+  if (typeof concept.renderToken === 'string' && concept.renderToken !== lastToken) {
+    lastToken = concept.renderToken;
+    parent.postMessage({ aic: 1, event: 'rendered', token: concept.renderToken }, '*');
+  }
+  // 고른 것은 그렸다고 알린 뒤에 알린다. 호스트는 그렸다고 들은 기준의 것만 받는다
+  syncPick();
+}
+
+parent.postMessage({ aic: 1, event: 'ready', rendered: true }, '*');
+call('capabilities', {}).then((c) => {
+  if (c && typeof c === 'object') caps = c;
+  if (concept) render();
+}).catch(() => {});
+</script>
+</body>
+</html>

@@ -1,0 +1,1142 @@
+// 트리 화면(ui/index.html)의 스크립트를 통째로 돌리고 DOM 과 호스트만 바꿔 끼운다(tests/e2e/story-rendered.test.ts 와 같은 방식).
+// 개념 읽기와 조작은 코어의 실제 Reads 와 Engine 이 답한다. 버튼의 누름은 화면이 단 click 처리기를 그대로 부른다.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import { animatedSvg, sequenceFromRecording } from '@aic/plugin-sdk/sequence';
+import { pluginSnapshot } from '../../core/src/index.ts';
+import { ok, runner, world, type World } from '../../../tests/conformance/helpers.ts';
+import { treeLayout, treeSequenceParts } from './layout.js';
+import { tree } from './load.ts';
+
+const html = fs.readFileSync(new URL('../ui/index.html', import.meta.url), 'utf8');
+const SCRIPT = html.slice(html.lastIndexOf('<script>') + '<script>'.length, html.lastIndexOf('</script>'));
+
+class FakeNode {}
+class FakeEl extends FakeNode {
+  children: unknown[] = [];
+  attrs = new Map<string, string>();
+  dataset: Record<string, string> = {};
+  style: Record<string, string> = {};
+  handlers = new Map<string, (e: unknown) => unknown>();
+  hidden = false;
+  textContent = '';
+  value = '';
+  className = '';
+  classList = { add() {}, remove() {}, toggle() {}, contains: () => false };
+  constructor(public tag: string, private log: string[] = []) { super(); }
+  append(...c: unknown[]) { this.children.push(...c); }
+  replaceChildren(...c: unknown[]) { this.children = c; this.log.push('draw'); }
+  setAttribute(k: string, v: string) {
+    this.attrs.set(k, v);
+    if (k.startsWith('data-')) this.dataset[k.slice(5).replace(/-(\w)/g, (_m, x: string) => x.toUpperCase())] = v;
+  }
+  getAttribute(k: string) { return this.attrs.get(k) ?? null; }
+  addEventListener(type: string, fn: (e: unknown) => unknown) { this.handlers.set(type, fn); }
+  removeEventListener() {}
+  querySelector() { return null; }
+  querySelectorAll() { return []; }
+  closest() { return null; }
+  focus() {}
+  scrollIntoView() {}
+  setSelectionRange() {}
+  getBoundingClientRect() { return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }; }
+}
+
+const text = (n: unknown): string => (typeof n === 'string' ? n : n instanceof FakeEl ? n.children.map(text).join('') : '');
+function findAll(n: unknown, pred: (e: FakeEl) => boolean, out: FakeEl[] = []): FakeEl[] {
+  if (!(n instanceof FakeEl)) return out;
+  if (pred(n)) out.push(n);
+  for (const c of n.children) findAll(c, pred, out);
+  return out;
+}
+
+/** 브라우저의 localStorage 대신 쓴다. 같은 것을 두 화면에 주면 같은 브라우저다. */
+class FakeStorage {
+  items = new Map<string, string>();
+  getItem(k: string) { return this.items.has(k) ? this.items.get(k)! : null; }
+  setItem(k: string, v: string) { this.items.set(k, String(v)); }
+}
+
+/**
+ * edit 가 거짓이면 오른쪽 칸의 보기 탭처럼 읽기만 하는 호스트 연결이다. storage 를 빼면 localStorage 가 없는 화면이고, 'throws' 면
+ * 실제 호스트처럼(allow-same-origin 없는 sandbox iframe) localStorage 를 읽기만 해도 예외가 난다.
+ */
+async function setup(opts: { edit?: boolean; caps?: Record<string, unknown>; storage?: FakeStorage | 'throws' } = {}) {
+  const edit = opts.edit ?? true;
+  const sent: string[] = []; // 화면이 보낸 조작(steps)을 JSON 으로 남긴다
+  const shared: any[] = []; // 화면이 보낸 선택(shareSelection)
+  const picks: any[] = []; // 고르기만 한 것(setPick)
+  const saved: any[] = []; // 파일 저장(saveOutput)
+  const w = await world('sqlite::memory:', [tree]);
+  const seeded = ok(await w.apply(w.ai, w.first, [
+    { op: 'node.add', as: '$뿌리', input: { title: '첫 공개 준비' } },
+    { op: 'node.add', as: '$설치', input: { parent: '$뿌리', title: '설치 파일' } },
+    { op: 'node.add', as: '$서명', input: { parent: '$설치', title: '서명' } },
+    { op: 'node.add', as: '$알림', input: { parent: '$뿌리', title: '알리기' } },
+    { op: 'core.memo.add', as: '$m', input: { text: '서명이 필요한지 아직 모른다' } },
+    { op: 'sticker.add', as: '$st', input: { memo: '$m', node: '$서명' } },
+  ]));
+  const log: string[] = [];
+  const posted: Array<Record<string, unknown>> = [];
+  let listener: ((e: unknown) => void) | null = null;
+  const parent: Record<string, unknown> = {};
+  const tokens = new Map<string, string>();
+  let last: Promise<unknown> = Promise.resolve();
+  const answers: Record<string, (p: any) => Promise<unknown>> = {
+    readConcept: async () => {
+      const read = await w.reads.readConcept(w.human);
+      const token = `t${tokens.size + 1}`;
+      tokens.set(token, read.base);
+      return { ok: true, ...read, renderToken: token };
+    },
+    readChanges: async () => w.reads.readChanges(w.human),
+    readMemos: async (p) => w.reads.readMemos(w.human, Array.isArray(p?.ids) ? p.ids : null),
+    capabilities: async () => ({ edit, selection: edit, ...(opts.caps ?? {}) }),
+    shareSelection: async (p) => (shared.push(p), { ok: true, selection: `sel${shared.length}` }),
+    setPick: async (p) => (picks.push(p), { ok: true }),
+    saveOutput: async (p) => (saved.push(p), { ok: true, fileName: '첫 공개 준비.svg' }),
+    applyOperation: async (req) => (sent.push(JSON.stringify(req.steps)), w.engine.apply(w.human, { requestId: `ui-${Math.random()}`, ...req })),
+  };
+  parent.postMessage = (msg: Record<string, unknown>) => {
+    if (typeof msg.method !== 'string') {
+      posted.push(msg);
+      if (msg.event === 'rendered') log.push(typeof msg.token === 'string' && tokens.has(msg.token) ? `rendered ${tokens.get(msg.token)}` : `rendered 모양이 틀림 ${JSON.stringify(msg)}`);
+      return;
+    }
+    const id = msg.id;
+    last = answers[msg.method as string](msg.params).then(
+      (result) => listener!({ source: parent, data: { aic: 1, id, result } }),
+      (err: Error) => listener!({ source: parent, data: { aic: 1, id, error: err.message } }),
+    );
+  };
+  const els = new Map<string, FakeEl>();
+  const env = vm.createContext({
+    parent,
+    Node: FakeNode,
+    CSS: { escape: (x: string) => x },
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+    console,
+    document: {
+      documentElement: { lang: 'en' },
+      title: 'Tree',
+      activeElement: null,
+      addEventListener() {},
+      getElementById: (id: string) => {
+        if (!els.has(id)) els.set(id, new FakeEl('div', id === 'stage' ? log : []));
+        return els.get(id);
+      },
+      createElement: (tag: string) => new FakeEl(tag),
+      createElementNS: (_ns: string, tag: string) => new FakeEl(tag),
+    },
+    window: { addEventListener: (type: string, fn: (e: unknown) => void) => { if (type === 'message') listener = fn; } },
+    ...(opts.storage instanceof FakeStorage ? { localStorage: opts.storage } : {}),
+  });
+  if (opts.storage === 'throws') {
+    Object.defineProperty(env, 'localStorage', { get() { throw new Error("Failed to read the 'localStorage' property from 'Window': The document is sandboxed and lacks the 'allow-same-origin' flag."); } });
+  }
+  vm.runInContext(SCRIPT, env);
+  const run = (code: string) => vm.runInContext(code, env);
+  const stage = () => els.get('stage')!;
+  /** 버튼을 누르고 그 뒤의 저장과 다시 읽기가 끝날 때까지 기다린다. */
+  const press = async (pred: (e: FakeEl) => boolean, what: string) => {
+    const hit = findAll(stage(), pred);
+    assert.ok(hit.length > 0, `${what} 을 찾지 못함`);
+    await hit[0].handlers.get('click')!({ stopPropagation() {} });
+    for (let i = 0; i < 20; i += 1) {
+      await last;
+      await new Promise((r) => setImmediate(r));
+    }
+  };
+  // 글자 버튼은 글로, 아이콘 버튼은 aria-label 로 찾는다
+  const button = (label: string) => (e: FakeEl) => e.tag === 'button' && (text(e) === label || e.getAttribute('aria-label') === label);
+  return { w, ids: seeded.ids, log, posted, answers, sent, shared, picks, saved, els, env, run, stage, press, button, refresh: () => run('refresh()') as Promise<void> };
+}
+
+const closeAll = async (w: World) => w.storage.close();
+
+const view = (t: Awaited<ReturnType<typeof setup>>) => t.w.tx((x) => t.w.engine.history.view(x, t.w.human.participant));
+
+test('트리 화면은 ready 에 rendered 를 밝히고, 메모까지 같은 기준으로 다 그린 뒤에만 표를 돌려준다', async () => {
+  const t = await setup();
+  try {
+    assert.deepEqual({ ...t.posted[0] }, { aic: 1, event: 'ready', rendered: true });
+    await t.refresh();
+    const base = await t.w.latest();
+    assert.deepEqual(t.log, ['draw', `rendered ${base}`]);
+    t.run('render()');
+    assert.deepEqual(t.log, ['draw', `rendered ${base}`, 'draw'], '그리기만 다시 하면 알리지 않는다');
+  } finally {
+    await closeAll(t.w);
+  }
+});
+
+test('처음 그림: 뿌리 아래 첫 단계만 펼치고, 접힌 곳의 스티커 수를 보이며, 펼치면 메모의 글이 보인다', async () => {
+  const t = await setup();
+  try {
+    await t.refresh();
+    let all = text(t.stage());
+    assert.match(all, /첫 공개 준비/);
+    assert.match(all, /설치 파일/);
+    assert.match(all, /알리기/);
+    assert.equal(findAll(t.stage(), (e) => e.dataset.node === t.ids.$서명).length, 0, '둘째 단계는 접혀 있다');
+    assert.match(all, /1 sticker collapsed/);
+    // 작업 트리의 자세히, 할 일, 질문은 없다
+    assert.doesNotMatch(all, /자세히|할 일|하는 중|\+ 질문|답 기다림/);
+    t.run(`expanded.add(${JSON.stringify(t.ids.$설치)}); render()`);
+    all = text(t.stage());
+    assert.match(all, /서명이 필요한지 아직 모른다/);
+    assert.doesNotMatch(all, /stickers? collapsed/);
+  } finally {
+    await closeAll(t.w);
+  }
+});
+
+test('+ 스티커: 적은 글이 메모함에 새 메모로 생기고 그 노드에 스티커로 붙는다', async () => {
+  const t = await setup();
+  try {
+    await t.refresh();
+    const before = (await t.w.reads.readMemos(t.w.human)).memos.length;
+    const row = findAll(t.stage(), (e) => e.dataset.node === t.ids.$알림)[0];
+    const add = findAll(row, t.button('+ Sticker'))[0];
+    await add.handlers.get('click')!({});
+    // 먼저 새 메모인지 메모함의 메모인지 묻는다(rawdev 2026-11-22)
+    assert.match(text(t.stage()), /Which memo do you want to add as a sticker/);
+    assert.doesNotMatch(text(t.stage()), /The text is kept as a new memo in the memo box/);
+    await t.press(t.button('Write a new memo'), 'Write a new memo');
+    assert.doesNotMatch(text(t.stage()), /Which memo do you want to add as a sticker/);
+    assert.match(text(t.stage()), /The text is kept as a new memo in the memo box/);
+    assert.equal(findAll(t.stage(), (e) => e.tag === 'select' && e.getAttribute('aria-label') === 'Add a memo from the memo box').length, 0, '새 메모 칸에는 메모함 목록이 없다');
+    t.run(`editor.values.text = '알림은 블로그에 먼저'`);
+    await t.press(t.button('Add'), 'Add');
+    const memos = (await t.w.reads.readMemos(t.w.human)).memos;
+    assert.equal(memos.length, before + 1);
+    const made = memos.find((m) => JSON.stringify(m.text).includes('알림은 블로그에 먼저'))!;
+    assert.equal(made.stickers, 1);
+    const st = [...(await view(t)).values()].find((r) => r.type === 'sticker' && (r.content as { memo: string }).memo === made.id)!;
+    assert.deepEqual(st.content, { memo: made.id, node: t.ids.$알림 });
+    assert.match(text(t.stage()), /알림은 블로그에 먼저/);
+  } finally {
+    await closeAll(t.w);
+  }
+});
+
+test('빈 글로는 스티커를 붙이지 않는다', async () => {
+  const t = await setup();
+  try {
+    await t.refresh();
+    const before = (await t.w.reads.readMemos(t.w.human)).memos.length;
+    const row = findAll(t.stage(), (e) => e.dataset.node === t.ids.$알림)[0];
+    await findAll(row, t.button('+ Sticker'))[0].handlers.get('click')!({});
+    await t.press(t.button('Write a new memo'), 'Write a new memo');
+    t.run(`editor.values.text = '   '`);
+    await t.press(t.button('Add'), 'Add');
+    assert.equal((await t.w.reads.readMemos(t.w.human)).memos.length, before);
+  } finally {
+    await closeAll(t.w);
+  }
+});
+
+test('+ 스티커의 고르기 창은 [취소] 와 Esc 로 닫히고 아무것도 만들지 않는다', async () => {
+  const t = await setup();
+  try {
+    await t.refresh();
+    const before = (await t.w.reads.readMemos(t.w.human)).memos.length;
+    const open = async () => {
+      const row = findAll(t.stage(), (e) => e.dataset.node === t.ids.$알림)[0];
+      await findAll(row, t.button('+ Sticker'))[0].handlers.get('click')!({});
+      assert.match(text(t.stage()), /Which memo do you want to add as a sticker/);
+    };
+    await open();
+    await t.press(t.button('Cancel'), 'Cancel');
+    assert.doesNotMatch(text(t.stage()), /Which memo do you want to add as a sticker/);
+    await open();
+    const dialog = findAll(t.stage(), (e) => e.getAttribute('role') === 'dialog')[0];
+    let prevented = false;
+    await dialog.handlers.get('keydown')!({ key: 'Escape', preventDefault: () => { prevented = true; } });
+    assert.ok(prevented);
+    assert.doesNotMatch(text(t.stage()), /Which memo do you want to add as a sticker/);
+    assert.doesNotMatch(text(t.stage()), /Add as a new memo/, '칸도 열리지 않는다');
+    assert.equal((await t.w.reads.readMemos(t.w.human)).memos.length, before);
+  } finally {
+    await closeAll(t.w);
+  }
+});
+
+test('떼기: 스티커만 떨어지고 메모는 메모함에 남는다', async () => {
+  const t = await setup();
+  try {
+    await t.refresh();
+    t.run(`expanded.add(${JSON.stringify(t.ids.$설치)}); render()`);
+    await t.press(t.button('Remove'), 'Remove');
+    assert.equal((await view(t)).get(t.ids.$st), undefined);
+    const memo = (await t.w.reads.readMemos(t.w.human, [t.ids.$m])).memos[0];
+    assert.equal(memo.deleted, false);
+    assert.doesNotMatch(text(t.stage()), /서명이 필요한지 아직 모른다/);
+  } finally {
+    await closeAll(t.w);
+  }
+});
+
+test('노드를 지워도 스티커는 남아 "지워진 노드의 스티커" 에 보이고, 다른 노드로 옮길 수 있다', async () => {
+  const t = await setup();
+  try {
+    await t.refresh();
+    const row = findAll(t.stage(), (e) => e.dataset.node === t.ids.$설치)[0];
+    const del = (e: FakeEl) => e.tag === 'button' && e.getAttribute('aria-label') === 'Remove node';
+    await findAll(row, del)[0].handlers.get('click')!({});
+    await t.press((e) => del(e) && text(e) === 'Remove?', 'Remove?');
+    assert.equal((await view(t)).get(t.ids.$서명), undefined);
+    assert.ok((await view(t)).get(t.ids.$st));
+    const side = () => findAll(t.stage(), (e) => e.getAttribute('id') === 'side')[0];
+    const sideBtn = () => findAll(t.stage(), t.button('Changes and notices'))[0];
+    // 손볼 것이 새로 생기면 숨겨 둔 오른쪽 칸이 저절로 열린다. 닫아도 수는 아이콘에 남는다(rawdev 2026-11-24)
+    assert.equal(side().getAttribute('hidden'), null, '지워진 노드의 스티커가 생기면 칸이 열린다');
+    sideBtn().handlers.get('click')!({});
+    assert.equal(side().getAttribute('hidden'), '', '아이콘을 누르면 닫힌다');
+    assert.equal(text(sideBtn()), '1', '닫아도 손볼 것의 수가 아이콘에 붙는다');
+    await t.refresh();
+    assert.equal(side().getAttribute('hidden'), '', '수가 늘지 않으면 닫힌 채다');
+    sideBtn().handlers.get('click')!({});
+    assert.equal(side().getAttribute('hidden'), null, '아이콘을 누르면 다시 열린다');
+    let all = text(t.stage());
+    assert.match(all, /Stickers on removed nodes/);
+    assert.match(all, /서명이 필요한지 아직 모른다/);
+    assert.match(all, new RegExp(`removed node ${t.ids.$서명}`));
+    t.run(`startEdit({ key: 'attach-${t.ids.$st}', values: {}, build: () => [] })`);
+    const select = findAll(t.stage(), (e) => e.tag === 'select' && e.getAttribute('aria-label') === 'Node to move it to')[0];
+    await select.handlers.get('change')!({ target: { value: t.ids.$알림 } });
+    for (let i = 0; i < 20; i += 1) await new Promise((r) => setImmediate(r));
+    assert.equal(((await view(t)).get(t.ids.$st)!.content as { node: string }).node, t.ids.$알림);
+    all = text(t.stage());
+    assert.doesNotMatch(all, /Stickers on removed nodes/);
+    assert.equal(text(sideBtn()), '', '손볼 것이 없으면 수가 없다');
+  } finally {
+    await closeAll(t.w);
+  }
+});
+
+test('지워진 메모의 스티커는 그리지 않는다', async () => {
+  const t = await setup();
+  try {
+    ok(await t.w.apply(t.w.human, await t.w.latest(), [{ op: 'core.memo.remove', input: { memo: t.ids.$m, confirm: [t.ids.$st] } }]));
+    await t.refresh();
+    t.run(`expanded.add(${JSON.stringify(t.ids.$설치)}); render()`);
+    const all = text(t.stage());
+    assert.doesNotMatch(all, /서명이 필요한지/);
+    assert.doesNotMatch(all, /stickers? collapsed/);
+    assert.equal(findAll(t.stage(), (e) => e.dataset.sticker === t.ids.$st).length, 0);
+  } finally {
+    await closeAll(t.w);
+  }
+});
+
+test('메모함의 메모 붙이기: 고른 메모가 새 메모 없이 그 노드에 붙고, 이미 붙은 메모는 고를 목록에 없다', async () => {
+  const t = await setup();
+  try {
+    await t.refresh();
+    const before = (await t.w.reads.readMemos(t.w.human)).memos.length;
+    const picker = () => findAll(t.stage(), (e) => e.tag === 'select' && e.getAttribute('aria-label') === 'Add a memo from the memo box')[0];
+    // 서명에는 이미 붙어 있으니 고를 메모가 없다
+    t.run(`expanded.add(${JSON.stringify(t.ids.$설치)}); render()`);
+    const signRow = findAll(t.stage(), (e) => e.dataset.node === t.ids.$서명)[0];
+    await findAll(signRow, t.button('+ Sticker'))[0].handlers.get('click')!({});
+    await t.press(t.button('Pick from the memo box'), 'Pick from the memo box');
+    assert.doesNotMatch(text(t.stage()), /The text is kept as a new memo in the memo box/, '메모함 칸에는 새 글 칸이 없다');
+    for (let i = 0; i < 10; i += 1) { await t.refresh(); await new Promise((r) => setImmediate(r)); }
+    assert.equal(picker(), undefined);
+    assert.match(text(t.stage()), /There are no other memos in the memo box to add/);
+    // 알리기에는 고를 수 있다
+    const row = findAll(t.stage(), (e) => e.dataset.node === t.ids.$알림)[0];
+    await findAll(row, t.button('+ Sticker'))[0].handlers.get('click')!({});
+    await t.press(t.button('Pick from the memo box'), 'Pick from the memo box');
+    for (let i = 0; i < 10; i += 1) await new Promise((r) => setImmediate(r));
+    const sel = picker();
+    assert.ok(sel, '메모함의 메모를 고르는 목록이 있다');
+    assert.match(text(sel), new RegExp(`${t.ids.$m}: 서명이 필요한지 아직 모른다`));
+    await sel.handlers.get('change')!({ target: { value: t.ids.$m } });
+    for (let i = 0; i < 20; i += 1) await new Promise((r) => setImmediate(r));
+    const memos = (await t.w.reads.readMemos(t.w.human)).memos;
+    assert.equal(memos.length, before, '메모를 새로 만들지 않는다');
+    assert.equal(memos.find((m) => m.id === t.ids.$m)!.stickers, 2);
+    const onNotice = [...(await view(t)).values()].filter((r) => r.type === 'sticker' && (r.content as { node: string }).node === t.ids.$알림);
+    assert.deepEqual(onNotice.map((r) => r.content), [{ memo: t.ids.$m, node: t.ids.$알림 }]);
+  } finally {
+    await closeAll(t.w);
+  }
+});
+
+test('스티커는 접힌 채 보이고, 누르거나 Enter 로 펼치며, 화면 전체에서 하나만 펼쳐진다', async () => {
+  const t = await setup();
+  try {
+    // 다른 노드에 스티커를 하나 더 붙인다
+    const more = ok(await t.w.apply(t.w.ai, await t.w.latest(), [
+      { op: 'core.memo.add', as: '$n', input: { text: '알림 첫 줄\n둘째 줄\n셋째 줄\n넷째 줄' } },
+      { op: 'sticker.add', as: '$st2', input: { memo: '$n', node: t.ids.$알림 } },
+    ]));
+    await t.refresh();
+    t.run(`expanded.add(${JSON.stringify(t.ids.$설치)}); render()`);
+    const card = (id: string) => findAll(t.stage(), (e) => e.dataset.sticker === id)[0];
+    const state = (id: string) => ({ cls: card(id).className.includes(' closed') ? 'closed' : card(id).className.includes(' open') ? 'open' : '?', expanded: card(id).getAttribute('aria-expanded'), label: card(id).getAttribute('aria-label') });
+    const first = t.ids.$st;
+    const second = more.ids.$st2;
+    assert.deepEqual(state(first), { cls: 'closed', expanded: 'false', label: 'Expand memo' });
+    assert.deepEqual(state(second), { cls: 'closed', expanded: 'false', label: 'Expand memo' });
+    assert.equal(card(first).getAttribute('role'), 'button');
+    assert.equal(card(first).getAttribute('tabindex'), '0');
+    const target = { closest: () => null };
+    // 누르면 펼친다
+    card(first).handlers.get('click')!({ target });
+    assert.deepEqual(state(first), { cls: 'open', expanded: 'true', label: 'Collapse memo' });
+    // 다른 노드의 스티커를 Enter 로 펴면 앞의 것은 접힌다
+    const c2 = card(second);
+    c2.handlers.get('keydown')!({ key: 'Enter', target: c2, currentTarget: c2, preventDefault() {} });
+    assert.deepEqual(state(second), { cls: 'open', expanded: 'true', label: 'Collapse memo' });
+    assert.equal(state(first).cls, 'closed');
+    assert.equal(findAll(t.stage(), (e) => e.dataset.sticker !== undefined && e.className.includes(' open')).length, 1);
+    // 다시 그려도 펼친 것을 기억한다
+    await t.refresh();
+    assert.equal(state(second).cls, 'open');
+    // 안의 버튼을 누른 것은 접고 펴지 않는다
+    card(second).handlers.get('click')!({ target: { closest: () => ({}) } });
+    assert.equal(state(second).cls, 'open');
+    // 한 번 더 누르면 접힌다
+    card(second).handlers.get('click')!({ target });
+    assert.equal(state(second).cls, 'closed');
+    // 펼친 스티커의 [접기] 버튼
+    const c3 = card(second);
+    c3.handlers.get('keydown')!({ key: ' ', target: c3, currentTarget: c3, preventDefault() {} });
+    assert.equal(state(second).cls, 'open');
+    findAll(card(second), t.button('Collapse'))[0].handlers.get('click')!({});
+    assert.equal(state(second).cls, 'closed');
+    assert.equal(findAll(t.stage(), (e) => e.dataset.sticker !== undefined && e.className.includes(' open')).length, 0);
+  } finally {
+    await closeAll(t.w);
+  }
+});
+
+test('메모 모두 접기: 스티커를 감추고 노드마다 메모 수만 남기며, 노드별로 보이거나 모두 다시 펼친다', async () => {
+  const t = await setup();
+  try {
+    ok(await t.w.apply(t.w.ai, await t.w.latest(), [
+      { op: 'core.memo.add', as: '$a', input: { text: '알림 첫 메모' } },
+      { op: 'sticker.add', input: { memo: '$a', node: t.ids.$알림 } },
+      { op: 'core.memo.add', as: '$b', input: { text: '알림 둘째 메모' } },
+      { op: 'sticker.add', input: { memo: '$b', node: t.ids.$알림 } },
+    ]));
+    await t.refresh();
+    t.run(`expanded.add(${JSON.stringify(t.ids.$설치)}); render()`);
+    const cards = () => findAll(t.stage(), (e) => e.dataset.sticker !== undefined).length;
+    assert.equal(cards(), 3);
+    const row = (id: string) => findAll(t.stage(), (e) => e.dataset.node === id)[0];
+    const countBtn = (id: string, n: number) => findAll(row(id), (e) => e.tag === 'button' && text(e) === `${n} memo${n === 1 ? '' : 's'}`)[0];
+    // 접기 전에도 노드 옆에 메모 수가 늘 나온다(rawdev 2026-11-14)
+    assert.ok(countBtn(t.ids.$알림, 2), '접기 전에도 메모 수가 나온다');
+    assert.ok(countBtn(t.ids.$서명, 1));
+    // 보이는 동안 누르면 그 노드의 스티커만 감추고, 다시 누르면 돌아온다
+    countBtn(t.ids.$알림, 2).handlers.get('click')!({});
+    assert.equal(cards(), 1, '알림의 스티커 둘만 감춰진다');
+    countBtn(t.ids.$알림, 2).handlers.get('click')!({});
+    assert.equal(cards(), 3);
+    // 펼쳐 둔 스티커가 있어도 모두 접힌다
+    t.run(`stickerOpen = ${JSON.stringify(t.ids.$st)}; render()`);
+    await t.press(t.button('Collapse all memos'), 'Collapse all memos');
+    assert.equal(cards(), 0, '스티커 목록이 감춰진다');
+    let all = text(t.stage());
+    assert.equal(findAll(t.stage(), t.button('Expand all memos')).length, 1);
+    assert.equal(findAll(t.stage(), t.button('Collapse all memos')).length, 0);
+    assert.match(text(row(t.ids.$알림)), /2 memos/);
+    assert.match(text(row(t.ids.$서명)), /1 memo(?!s)/);
+    assert.doesNotMatch(text(row(t.ids.$설치)), /\d+ memos?(?![a-z])/, '스티커가 없는 노드에는 없다');
+    // 다시 그려도 유지된다
+    await t.refresh();
+    assert.equal(cards(), 0);
+    // 한 노드의 "메모 N개" 를 누르면 그 노드의 스티커만 보인다
+    findAll(row(t.ids.$알림), (e) => e.tag === 'button' && text(e) === '2 memos')[0].handlers.get('click')!({});
+    assert.equal(cards(), 2);
+    assert.equal(findAll(row(t.ids.$서명), () => false).length, 0);
+    assert.equal(findAll(t.stage(), (e) => e.dataset.sticker === t.ids.$st).length, 0, '다른 노드는 그대로 감춰진다');
+    findAll(row(t.ids.$알림), (e) => e.tag === 'button' && text(e) === '2 memos')[0].handlers.get('click')!({});
+    assert.equal(cards(), 0);
+    // 모두 펼치면 다시 보이고, 스티커는 접힌 채다
+    await t.press(t.button('Expand all memos'), 'Expand all memos');
+    assert.equal(cards(), 3);
+    assert.equal(findAll(t.stage(), (e) => e.dataset.sticker !== undefined && e.className.includes(' open')).length, 0);
+    assert.equal(findAll(t.stage(), t.button('Collapse all memos')).length, 1);
+    // 펼친 뒤에도 메모 수는 노드 옆에 남는다
+    assert.ok(countBtn(t.ids.$알림, 2));
+  } finally {
+    await closeAll(t.w);
+  }
+});
+
+test('[고치기]: 스티커 안에서 글을 고쳐 저장하면 core.memo.update 를 보내고, 표시와 대괄호는 메모함 고치기와 같은 글 모양이다', async () => {
+  const t = await setup();
+  try {
+    const made = ok(await t.w.apply(t.w.ai, await t.w.latest(), [
+      { op: 'core.memo.add', as: '$k', input: { text: String.raw`[서명](n3) 은 \[중요\] 하다` } },
+      { op: 'sticker.add', as: '$sk', input: { memo: '$k', node: t.ids.$알림 } },
+    ]));
+    const memo = made.ids.$k;
+    await t.refresh();
+    const card = () => findAll(t.stage(), (e) => e.dataset.sticker === made.ids.$sk)[0];
+    assert.match(card().className, / closed/);
+    const edit = findAll(card(), t.button('Edit'))[0];
+    assert.ok(edit, '접힌 스티커에도 [고치기] 가 있다');
+    assert.equal(findAll(card(), (e) => e.className === 'mini' && findAll(e, t.button('Edit')).length > 0).length, 0, '접힌 스티커에서 감추는 묶음 안에 있지 않다');
+    edit.handlers.get('click')!({});
+    assert.match(card().className, / open/, '고치는 동안 펼친다');
+    assert.equal(t.run('editor.values.text'), String.raw`[서명](n3) 은 \[중요\] 하다`, '메모함 고치기와 같은 글 모양');
+    assert.ok(findAll(card(), (e) => e.tag === 'textarea').length === 1);
+    const changed = String.raw`[서명](n3) 은 \[중요\] 하다. 회사 인증서를 쓴다`;
+    t.run(`editor.values.text = ${JSON.stringify(changed)}`);
+    const before = t.sent.length;
+    await t.press(t.button('Save'), 'Save');
+    assert.equal(t.sent.length, before + 1);
+    assert.deepEqual(JSON.parse(t.sent.at(-1)!), [{ op: 'core.memo.update', input: { memo, text: changed } }]);
+    const saved = (await t.w.reads.readMemos(t.w.human, [memo])).memos[0];
+    assert.equal(JSON.stringify(saved.text), JSON.stringify([{ ref: 'n3', text: '서명' }, ' 은 [중요] 하다. 회사 인증서를 쓴다']));
+    assert.equal(t.run('editor'), null, '저장하면 칸이 닫힌다');
+    assert.match(text(card()), /회사 인증서를 쓴다/);
+    // 바꾼 것이 없으면 보내지 않는다
+    findAll(card(), t.button('Edit'))[0].handlers.get('click')!({});
+    const n = t.sent.length;
+    await t.press(t.button('Save'), 'Save');
+    assert.equal(t.sent.length, n);
+  } finally {
+    await closeAll(t.w);
+  }
+});
+
+test('[고치기]: 취소하면 보내지 않고, 고치는 동안 접기와 [메모 모두 접기] 가 칸을 닫지 않는다', async () => {
+  const t = await setup();
+  try {
+    await t.refresh();
+    t.run(`expanded.add(${JSON.stringify(t.ids.$설치)}); render()`);
+    const card = () => findAll(t.stage(), (e) => e.dataset.sticker === t.ids.$st)[0];
+    findAll(card(), t.button('Edit'))[0].handlers.get('click')!({});
+    t.run(`editor.values.text = '고치던 글'`);
+    assert.equal(findAll(card(), t.button('Collapse')).length, 0, '고치는 동안은 [접기] 가 없다');
+    card().handlers.get('click')!({ target: { closest: () => null } });
+    assert.match(card().className, / open/);
+    await t.press(t.button('Collapse all memos'), 'Collapse all memos');
+    assert.ok(card(), '고치는 스티커는 감추지 않는다');
+    assert.equal(t.run('editor.values.text'), '고치던 글');
+    const n = t.sent.length;
+    await t.press(t.button('Cancel'), 'Cancel');
+    assert.equal(t.sent.length, n, '취소는 보내지 않는다');
+    assert.equal(t.run('editor'), null);
+    assert.equal(card(), undefined, '칸을 닫으면 [메모 모두 접기] 대로 감춘다');
+    assert.equal((await t.w.reads.readMemos(t.w.human, [t.ids.$m])).memos[0].text?.join(''), '서명이 필요한지 아직 모른다');
+  } finally {
+    await closeAll(t.w);
+  }
+});
+
+test('[고치기]: 거절되면 고치던 글을 그대로 두고 까닭을 보인다', async () => {
+  const t = await setup();
+  try {
+    await t.refresh();
+    t.run(`expanded.add(${JSON.stringify(t.ids.$설치)}); render()`);
+    const card = () => findAll(t.stage(), (e) => e.dataset.sticker === t.ids.$st)[0];
+    findAll(card(), t.button('Edit'))[0].handlers.get('click')!({});
+    // 없는 노드를 가리키는 표시는 코어가 거절한다
+    t.run(`editor.values.text = '사람이 고치던 글, [없는 것](n99)'`);
+    await t.press(t.button('Save'), 'Save');
+    assert.equal(JSON.parse(t.sent.at(-1)!)[0].op, 'core.memo.update');
+    assert.notEqual(t.run('editor'), null, '칸이 열린 채다');
+    assert.equal(t.run('editor.values.text'), '사람이 고치던 글, [없는 것](n99)');
+    assert.equal(t.run('toastEl.hidden'), false);
+    assert.match(String(t.run('toastEl.textContent')), /n99/);
+    assert.equal((await t.w.reads.readMemos(t.w.human, [t.ids.$m])).memos[0].text?.join(''), '서명이 필요한지 아직 모른다');
+  } finally {
+    await closeAll(t.w);
+  }
+});
+
+test('읽기만 하는 보기에서는 [고치기] 와 고치는 도구가 없다', async () => {
+  const t = await setup({ edit: false });
+  try {
+    await t.refresh();
+    for (let i = 0; i < 10; i += 1) await new Promise((r) => setImmediate(r));
+    t.run(`expanded.add(${JSON.stringify(t.ids.$설치)}); render()`);
+    const all = text(t.stage());
+    assert.match(all, /서명이 필요한지 아직 모른다/, '스티커는 보인다');
+    assert.equal(findAll(t.stage(), t.button('Edit')).length, 0);
+    for (const label of ['+ Sticker', '+ Node', 'Move', 'Remove']) assert.equal(findAll(t.stage(), t.button(label)).length, 0, label);
+  } finally {
+    await closeAll(t.w);
+  }
+});
+
+test('메모 글 칸에서 Enter 는 줄 바꿈이고 Ctrl+Enter 로 저장한다. 노드 이름 칸은 Enter 로 저장한다', async () => {
+  const t = await setup();
+  try {
+    await t.refresh();
+    t.run(`expanded.add(${JSON.stringify(t.ids.$설치)}); render()`);
+    const card = () => findAll(t.stage(), (e) => e.dataset.sticker === t.ids.$st)[0];
+    findAll(card(), t.button('Edit'))[0].handlers.get('click')!({});
+    const box = () => findAll(card(), (e) => e.tag === 'textarea')[0];
+    const key = async (el: FakeEl, k: Record<string, unknown>) => {
+      let prevented = false;
+      el.handlers.get('keydown')!({ key: 'Enter', isComposing: false, shiftKey: false, ctrlKey: false, metaKey: false, target: el, preventDefault() { prevented = true; }, ...k });
+      for (let i = 0; i < 20; i += 1) await new Promise((r) => setImmediate(r));
+      return prevented;
+    };
+    const n = t.sent.length;
+    box().value = '첫 줄';
+    assert.equal(await key(box(), {}), false, 'Enter 는 막지 않아 줄이 바뀐다');
+    assert.equal(t.sent.length, n, 'Enter 로는 보내지 않는다');
+    assert.notEqual(t.run('editor'), null);
+    box().value = '첫 줄\n둘째 줄';
+    assert.equal(await key(box(), { ctrlKey: true }), true);
+    assert.deepEqual(JSON.parse(t.sent.at(-1)!), [{ op: 'core.memo.update', input: { memo: t.ids.$m, text: '첫 줄\n둘째 줄' } }]);
+    assert.equal(t.run('editor'), null);
+    // 한 줄 칸(노드 이름)은 Enter 로 저장한다
+    const row = findAll(t.stage(), (e) => e.dataset.node === t.ids.$알림)[0];
+    findAll(row, (e) => e.className === 'title')[0].handlers.get('click')!({});
+    const name = findAll(t.stage(), (e) => e.tag === 'input' && e.dataset.field === 'title')[0];
+    name.value = '알리기 계획';
+    assert.equal(await key(name, {}), true);
+    assert.deepEqual(JSON.parse(t.sent.at(-1)!), [{ op: 'node.update', input: { node: t.ids.$알림, title: '알리기 계획' } }]);
+  } finally {
+    await closeAll(t.w);
+  }
+});
+
+test('오른쪽 칸은 숨긴 채 시작하고, 숨긴 동안 AI 의 새 변경이 오면 아이콘에 점을 찍으며, 열면 지운다', async () => {
+  const t = await setup();
+  try {
+    await t.refresh();
+    const side = () => findAll(t.stage(), (e) => e.getAttribute('id') === 'side')[0];
+    const sideBtn = () => findAll(t.stage(), t.button('Changes and notices'))[0];
+    const dot = () => findAll(sideBtn(), (e) => e.className.startsWith('dot')).length;
+    assert.equal(side().getAttribute('hidden'), '', '숨긴 채 시작한다');
+    assert.equal(dot(), 0, '처음 있던 기록은 새로 온 것이 아니다');
+    ok(await t.w.apply(t.w.ai, await t.w.latest(), [{ op: 'node.add', input: { parent: t.ids.$뿌리, title: '새 갈래' } }]));
+    await t.refresh();
+    assert.equal(dot(), 1, 'AI 의 새 변경이 오면 점이 찍힌다');
+    assert.match(sideBtn().getAttribute('title')!, /New changes from the AI/);
+    sideBtn().handlers.get('click')!({});
+    sideBtn().handlers.get('click')!({});
+    assert.equal(dot(), 0, '한 번 열어 보면 점이 지워진다');
+  } finally {
+    await closeAll(t.w);
+  }
+});
+
+// 노드 줄의 빈 곳을 누르면 고른다. 고른 것이 있을 때만 아래쪽에 AI 에게 말할 칸이 뜬다(rawdev 2026-11-25)
+const rowOf = (t: Awaited<ReturnType<typeof setup>>, id: string) => findAll(t.stage(), (e) => e.dataset.node === id)[0];
+const clickRow = async (t: Awaited<ReturnType<typeof setup>>, id: string, mods: { ctrlKey?: boolean; shiftKey?: boolean } = {}) => {
+  await rowOf(t, id).handlers.get('click')!({ target: { closest: () => null }, ...mods });
+};
+const quick = (t: Awaited<ReturnType<typeof setup>>) => t.els.get('quickTalk')!;
+const settle = async () => { for (let i = 0; i < 10; i += 1) await new Promise((r) => setImmediate(r)); };
+
+test('노드를 고르면 말할 칸이 바로 뜨고, Enter 로 고른 노드와 말을 shareSelection 으로 보낸다', async () => {
+  const t = await setup({ caps: { conceptSelection: true, conceptPick: true } });
+  try {
+    await t.refresh();
+    await settle();
+    assert.equal(quick(t).hidden, true, '고른 것이 없으면 칸이 없다');
+    await clickRow(t, t.ids.$설치);
+    assert.equal(quick(t).hidden, false, '고르자마자 뜬다');
+    assert.equal(t.els.get('quickCount')!.textContent, '설치 파일');
+    await clickRow(t, t.ids.$알림, { ctrlKey: true });
+    assert.equal(t.els.get('quickCount')!.textContent, '2 nodes');
+    await settle();
+    assert.deepEqual([...t.picks.at(-1).records], [t.ids.$설치, t.ids.$알림], '고르기만 한 것도 setPick 으로 알린다');
+    const said = t.els.get('quickSaid')!;
+    said.value = '이 둘을 합쳐 줘';
+    await said.handlers.get('keydown')!({ key: 'Enter', isComposing: true, preventDefault() {} });
+    assert.equal(t.shared.length, 0, '한글 조합 중에는 보내지 않는다');
+    await said.handlers.get('keydown')!({ key: 'Enter', isComposing: false, preventDefault() {} });
+    await settle();
+    assert.equal(t.shared.length, 1);
+    const p = t.shared[0];
+    assert.equal(p.said, '이 둘을 합쳐 줘');
+    assert.equal(p.role, 'change');
+    assert.deepEqual([...p.records], [t.ids.$설치, t.ids.$알림]);
+    assert.equal(p.payload.format, 'aic.tree/selection-1');
+    assert.deepEqual([...p.payload.collapsed], [t.ids.$설치], '접혀 있던 노드를 알린다');
+    assert.equal(p.payload.labels[t.ids.$설치], '설치 파일');
+    assert.equal(said.value, '', '보내면 칸을 비운다');
+    // 빈 말은 보내지 않는다
+    await t.els.get('quickSend')!.handlers.get('click')!({});
+    await settle();
+    assert.equal(t.shared.length, 1);
+    // 같은 노드 하나만 고른 채 다시 누르면 고르기를 푼다
+    await clickRow(t, t.ids.$설치);
+    await clickRow(t, t.ids.$설치);
+    assert.equal(quick(t).hidden, true, '고른 것이 없으면 사라진다');
+    // 이름이나 버튼을 누른 것은 고르기가 아니다
+    await rowOf(t, t.ids.$설치).handlers.get('click')!({ target: { closest: () => ({}) } });
+    assert.equal(quick(t).hidden, true);
+  } finally {
+    await closeAll(t.w);
+  }
+});
+
+test('Shift 를 누른 채 누르면 Ctrl 처럼 더하거나 빼고, 그냥 누르면 고른 것을 바꾼다(rawdev 2026-11-26)', async () => {
+  const t = await setup({ caps: { conceptSelection: true, conceptPick: true } });
+  try {
+    await t.refresh();
+    await settle();
+    await clickRow(t, t.ids.$설치);
+    await clickRow(t, t.ids.$알림, { shiftKey: true });
+    assert.equal(t.els.get('quickCount')!.textContent, '2 nodes', 'Shift 로 둘째 노드를 더한다');
+    await settle();
+    assert.deepEqual([...t.picks.at(-1).records], [t.ids.$설치, t.ids.$알림]);
+    await clickRow(t, t.ids.$알림, { shiftKey: true });
+    assert.equal(t.els.get('quickCount')!.textContent, '설치 파일', 'Shift 로 다시 누르면 뺀다');
+    await clickRow(t, t.ids.$알림, { shiftKey: true });
+    await clickRow(t, t.ids.$설치);
+    assert.equal(t.els.get('quickCount')!.textContent, '설치 파일', '그냥 누르면 그 노드 하나로 바꾼다');
+    await settle();
+    assert.deepEqual([...t.picks.at(-1).records], [t.ids.$설치]);
+  } finally {
+    await closeAll(t.w);
+  }
+});
+
+test('말할 칸은 이름을 고치는 중이나 보기 전용 화면, conceptSelection 이 없을 때는 뜨지 않는다', async () => {
+  const t = await setup({ caps: { conceptSelection: true } });
+  try {
+    await t.refresh();
+    await settle();
+    await clickRow(t, t.ids.$알림);
+    assert.equal(quick(t).hidden, false);
+    t.run(`startRename(model().node.get(${JSON.stringify(t.ids.$알림)}))`);
+    assert.equal(quick(t).hidden, true, '이름을 쓰는 중에는 감춘다');
+    t.run('closeEditor()');
+    assert.equal(quick(t).hidden, false);
+  } finally {
+    await closeAll(t.w);
+  }
+  for (const opts of [{ edit: false, caps: { conceptSelection: true } }, { caps: {} }]) {
+    const u = await setup(opts);
+    try {
+      await u.refresh();
+      await settle();
+      const row = rowOf(u, u.ids.$알림);
+      await row.handlers.get('click')?.({ target: { closest: () => null } });
+      assert.equal(u.els.get('quickTalk')?.hidden ?? true, true, JSON.stringify(opts));
+    } finally {
+      await closeAll(u.w);
+    }
+  }
+});
+
+test('호스트가 language "ko" 를 주면 화면 글이 한국어로 보이고, 없거나 다른 값이면 영어다(plugin-guide 4.4절)', async () => {
+  for (const [language, want] of [['ko', 'ko'], ['en', 'en'], ['fr', 'en'], [undefined, 'en']] as const) {
+    const t = await setup({ caps: { conceptSelection: true, ...(language ? { language } : {}) } });
+    try {
+      await t.refresh();
+      await new Promise((r) => setImmediate(r));
+      t.run('render()');
+      const doc = (t.env as any).document;
+      assert.equal(doc.documentElement.lang, want, `${language} 의 lang`);
+      const all = text(t.stage());
+      const send = t.els.get('quickSend')!;
+      const said = t.els.get('quickSaid')!;
+      if (want === 'ko') {
+        for (const label of ['+ 노드', '+ 스티커', '노드 지우기', '바뀐 기록과 알림', '메모 모두 접기']) assert.ok(findAll(t.stage(), t.button(label)).length > 0, `${label} 버튼이 없음`);
+        assert.match(all, /메모 1개|접힌 곳에 스티커 1/);
+        assert.match(all, /바뀐 기록/);
+        assert.equal(doc.title, '트리');
+        assert.equal(send.textContent, '보내기');
+        assert.equal(said.getAttribute('placeholder'), '고른 노드에 대해 AI 에게 말하기');
+        // 노드 이름과 메모 글은 사람이 쓴 그대로다
+        assert.match(all, /첫 공개 준비/);
+      } else {
+        for (const label of ['+ Node', '+ Sticker', 'Changes and notices', 'Collapse all memos']) assert.ok(findAll(t.stage(), t.button(label)).length > 0, `${label} 버튼이 없음`);
+        assert.doesNotMatch(all, /바뀐 기록|노드 지우기/);
+        assert.equal(doc.title, 'Tree');
+        assert.equal(send.textContent, '');
+      }
+    } finally {
+      await closeAll(t.w);
+    }
+  }
+});
+
+test('파일로 저장: 호스트가 svg 출력을 알릴 때만 아이콘이 있고, 메뉴에서 고른 형식으로 saveOutput 을 부른다', async () => {
+  const none = await setup();
+  try {
+    await none.refresh();
+    assert.equal(findAll(none.stage(), none.button('Save as a file')).length, 0, '출력이 없는 호스트에는 아이콘이 없다');
+  } finally {
+    await closeAll(none.w);
+  }
+  const t = await setup({ caps: { output: ['html', 'svg', 'png'], language: 'ko' } });
+  try {
+    await t.refresh();
+    assert.equal(findAll(t.stage(), t.button('SVG로 저장')).length, 0, '메뉴는 처음에 닫혀 있다');
+    await t.press(t.button('파일로 저장'), '파일로 저장 아이콘');
+    await t.press(t.button('SVG로 저장'), 'SVG로 저장');
+    const base = await t.w.latest();
+    assert.deepEqual({ ...t.saved[0] }, { base, format: 'svg' });
+    assert.equal(findAll(t.stage(), t.button('SVG로 저장')).length, 0, '저장하면 메뉴가 닫힌다');
+    assert.match(t.els.get('toast')!.textContent, /첫 공개 준비\.svg 을 저장했습니다/);
+    await t.press(t.button('파일로 저장'), '파일로 저장 아이콘');
+    await t.press(t.button('PNG로 저장'), 'PNG로 저장');
+    assert.deepEqual({ ...t.saved[1] }, { base, format: 'png', size: 2048 });
+  } finally {
+    await closeAll(t.w);
+  }
+});
+
+// ---- 녹화와 재생 순서(032 39절, 마인드맵 0.2.0 과 같은 방식) ----
+
+type T = Awaited<ReturnType<typeof setup>>;
+const playback = (t: T) => findAll(t.stage(), (e) => e.attrs.has('data-playback'))[0];
+const labels = (n: unknown) => findAll(n, (e) => e.tag === 'button').map((e) => e.getAttribute('aria-label') ?? text(e));
+const stepEls = (t: T) => findAll(playback(t), (e) => e.attrs.has('data-step'));
+const stepTexts = (t: T) => stepEls(t).map((e) => text(findAll(e, (x) => x.className === 'step-text')[0]));
+const lastOps = (t: T) => JSON.parse(t.sent.at(-1)!);
+/** 화면(vm) 쪽에서 만든 값을 이 쪽의 보통 값으로 옮긴다. deepEqual 은 다른 realm 의 객체를 같다고 보지 않는다 */
+const plain = (v: unknown) => (v === undefined ? v : JSON.parse(JSON.stringify(v)));
+const humanSnap = (t: T) => t.w.tx(async (x) => pluginSnapshot(await t.w.engine.history.view(x, t.w.human.participant)));
+/** 처리기를 바로 부른 뒤 저장과 다시 읽기가 끝날 때까지 기다린다. */
+const until = async (cond: () => boolean, what: string) => {
+  for (let i = 0; i < 300; i += 1) {
+    if (cond()) return;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.fail(what);
+};
+const union = (rows: Array<{ x: number; y: number; w: number; h: number }>) => {
+  const x = Math.min(...rows.map((r) => r.x));
+  const y = Math.min(...rows.map((r) => r.y));
+  return { x, y, w: Math.round((Math.max(...rows.map((r) => r.x + r.w)) - x) * 10) / 10, h: Math.round((Math.max(...rows.map((r) => r.y + r.h)) - y) * 10) / 10 };
+};
+
+test('녹화: 펴고 접고 [Focus here] 와 [Show all] 을 시각과 함께 적어 recording.add 로 보내고, 끝낸 녹화가 고른 것이 되어 말과 함께 간다', async () => {
+  const t = await setup({ caps: { conceptSelection: true, conceptPick: true } });
+  try {
+    await t.refresh();
+    await settle();
+    t.run('var __now = 1000; clock = () => __now');
+    const { $설치: n2, $서명: n3, $알림: n4 } = t.ids;
+    assert.equal(findAll(t.stage(), t.button('Focus here')).length, 0, '녹화하지 않을 때는 [Focus here] 가 없다');
+    await t.press(t.button('Record what you unfold and fold'), '녹화 아이콘');
+    const recBtn = findAll(t.stage(), t.button('Stop recording'))[0];
+    assert.equal(recBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(recBtn.className, 'icon-btn rec on');
+    assert.equal(findAll(t.stage(), (e) => e.className === 'rec-note').length, 1, '녹화 중이라고 보인다');
+    const toggle = (id: string) => findAll(rowOf(t, id), (e) => e.className === 'toggle')[0].handlers.get('click')!({});
+    t.run('__now = 1800');
+    toggle(n2);
+    t.run('__now = 3000');
+    findAll(rowOf(t, n2), t.button('Focus here'))[0].handlers.get('click')!({});
+    assert.match(t.els.get('toast')!.textContent, /Recorded: focus on 설치 파일/);
+    t.run('__now = 4000');
+    findAll(t.stage(), t.button('Show all'))[0].handlers.get('click')!({});
+    t.run('__now = 6000');
+    toggle(n2);
+    await t.press(t.button('Stop recording'), '녹화 끝내기');
+    assert.equal(t.run('rec'), null);
+    const sent = lastOps(t);
+    assert.deepEqual([sent.length, sent[0].op, sent[0].as], [1, 'recording.add', '$rec']);
+    // 처음에는 뿌리만 펼쳐 있어 아래 노드가 있는 n2 만 접혀 있다. 트리 화면에는 확대가 없어 처음 보는 곳은 전체다
+    assert.deepEqual(sent[0].input.start, { folded: [n2], view: 'all' });
+    assert.deepEqual(sent[0].input.events.map((e: any) => [e.at, e.do, e.node ?? null]), [[800, 'unfold', n2], [2000, 'view', null], [3000, 'view', null], [5000, 'fold', n2]]);
+    // [Focus here] 는 그 노드와 그 아래 보이는 노드의 네모, [Show all] 은 그때 보이는 줄 전체의 네모다(멈춘 SVG 와 같은 좌표)
+    const b = (await t.w.reads.readConcept(t.w.human)).body as any;
+    const rows = treeLayout(b.nodes, b.root, []).rows;
+    assert.deepEqual(sent[0].input.events[1].box, union(rows.filter((r) => r.id === n2 || r.id === n3)));
+    assert.deepEqual(sent[0].input.events[1].box, { x: 52, y: 74, w: 80.2, h: 72 });
+    assert.deepEqual(sent[0].input.events[2].box, union(rows));
+    // 끝낸 녹화가 고른 것이 되고, 위쪽의 말할 칸이 뜨며 옆 칸의 "Playback" 에 도구가 보인다
+    assert.deepEqual(plain(t.run('selPlay')), { kind: 'recording', id: 'rec1' });
+    assert.equal(quick(t).hidden, false);
+    assert.equal(t.els.get('quickCount')!.textContent, 'Recording (rec1) Recording 1');
+    assert.match(t.els.get('quickSaid')!.getAttribute('placeholder')!, /how it should play/);
+    assert.match(t.els.get('toast')!.textContent, /Saved recording rec1/);
+    assert.equal(findAll(t.stage(), (e) => e.getAttribute('id') === 'side')[0].getAttribute('hidden'), null, '옆 칸이 열린다');
+    assert.deepEqual(labels(playback(t)), ['Recording (rec1) Recording 1', 'Play', 'Remove the recording', 'Make a playback sequence as it is']);
+    assert.match(text(playback(t)), /4 actions, 5 s/);
+    await settle();
+    const pick = plain(t.picks.at(-1));
+    assert.deepEqual([pick.records, pick.payload.recordings, pick.payload.nodes, pick.payload.labels], [['rec1'], ['rec1'], [], { rec1: 'Recording 1' }]);
+    // 말을 적어 보낸다
+    const said = t.els.get('quickSaid')!;
+    said.value = '부드럽게 이어지게 다듬어 줘';
+    await said.handlers.get('keydown')!({ key: 'Enter', isComposing: false, preventDefault() {} });
+    await settle();
+    const share = plain(t.shared.at(-1));
+    assert.deepEqual([share.records, share.payload.nodes, share.payload.recordings, share.said], [['rec1'], [], ['rec1'], '부드럽게 이어지게 다듬어 줘']);
+    // 논리가 그 선택을 AI 가 읽을 글로 옮긴다
+    const described = runner.call(tree, 'describeSelection' as 'describe', [await humanSnap(t), { selection: share.payload, redrawn: null, current: share.base }] as never) as any;
+    assert.match(described.text, /Selected recordings \(1\)/);
+    assert.match(described.text, / {2}at 0\.8s unfold n2 \(설치 파일\)\n {2}at 2s view box x 52, y 74, w 80\.2, h 72 \(whole nodes inside: n2 \(설치 파일\), n3 \(서명\)\)\n {2}at 3s view box [^\n]*\(everything shown at that moment is inside\)\n {2}at 5s fold n2 \(설치 파일\)/);
+    assert.deepEqual(described.targets, ['rec1']);
+    // 노드를 고르면 녹화는 고른 것에서 빠진다
+    await clickRow(t, n4);
+    assert.equal(t.run('selPlay'), null);
+    assert.equal(t.els.get('quickCount')!.textContent, '알리기');
+  } finally {
+    await closeAll(t.w);
+  }
+});
+
+test('녹화: 아무것도 하지 않고 끝내면 보내지 않고, 읽기만 하는 화면에는 녹화 버튼이 없다', async () => {
+  const t = await setup();
+  try {
+    await t.refresh();
+    await t.press(t.button('Record what you unfold and fold'), '녹화 아이콘');
+    const n = t.sent.length;
+    await t.press(t.button('Stop recording'), '녹화 끝내기');
+    assert.equal(t.sent.length, n);
+    assert.match(t.els.get('toast')!.textContent, /Nothing was recorded/);
+    assert.equal(t.run('rec'), null);
+  } finally {
+    await closeAll(t.w);
+  }
+  const view = await setup({ edit: false });
+  try {
+    await view.refresh();
+    await settle();
+    view.run('render()');
+    assert.equal(findAll(view.stage(), view.button('Record what you unfold and fold')).length, 0);
+    assert.equal(findAll(view.stage(), view.button('Playback')).length, 1, '보기만 하는 화면에서도 재생 목록은 연다');
+  } finally {
+    await closeAll(view.w);
+  }
+});
+
+const REC_INPUT = (n2: string) => ({
+  start: { folded: [n2], view: 'all' },
+  events: [{ at: 500, do: 'unfold', node: n2 }, { at: 3000, do: 'view', box: { x: 52, y: 74, w: 80.2, h: 72 } }, { at: 5000, do: 'fold', node: n2 }],
+});
+
+test('미리보기와 단계 목록: 저장할 파일과 같은 글을 그림으로 보이고, 차례 바꾸기와 지우기와 길이와 되풀이를 sequence.update 로 보내며, 움직이는 SVG 를 view 로 저장한다', async () => {
+  const t = await setup({ caps: { conceptSelection: true, outputView: true, output: ['svg', 'png'] } });
+  try {
+    const n2 = t.ids.$설치;
+    ok(await t.w.apply(t.w.human, await t.w.latest(), [{ op: 'recording.add', input: REC_INPUT(n2) }]));
+    await t.refresh();
+    assert.equal(playback(t), undefined, '"Playback" 은 접힌 채 시작한다');
+    await t.press(t.button('Playback'), '재생 아이콘');
+    assert.match(text(playback(t)), /Recording \(rec1\) Recording 13 actions, 5 s/);
+    await t.press(t.button('Recording (rec1) Recording 1'), '녹화 이름');
+    assert.deepEqual(plain(t.run('selPlay')), { kind: 'recording', id: 'rec1' });
+    // 녹화의 미리보기는 기계적으로 바꾼 재생 순서다
+    const b = (await t.w.reads.readConcept(t.w.human)).body as any;
+    const parts = treeSequenceParts(b.nodes, b.root);
+    const picture = () => {
+      const img = findAll(t.els.get('playerPic'), (e) => e.tag === 'img')[0];
+      const m = /^data:image\/svg\+xml;run=(\d+);charset=utf-8,(.*)$/.exec(img.attrs.get('src')!)!;
+      return { run: Number(m[1]), svg: decodeURIComponent(m[2]) };
+    };
+    await t.press(t.button('Play'), '재생');
+    assert.equal(t.els.get('player')!.hidden, false);
+    const fromRec = sequenceFromRecording(REC_INPUT(n2)) as any;
+    assert.equal(picture().svg, (animatedSvg(fromRec.sequence, parts.world, parts.draw) as any).svg);
+    assert.match(t.els.get('playerNote')!.textContent, /^[\d.]+ s This is the recording as it is\. The AI can make it smoother\.$/);
+    // 다시 재생하면 주소의 번호가 바뀌어 브라우저가 처음부터 돌린다
+    const first = picture().run;
+    t.els.get('playerAgain')!.handlers.get('click')!({});
+    assert.equal(picture().run, first + 1);
+    t.els.get('playerClose')!.handlers.get('click')!({});
+    assert.equal(t.els.get('player')!.hidden, true);
+    // 그대로 재생 순서로 만든다
+    await t.press(t.button('Make a playback sequence as it is'), '그대로 만들기');
+    assert.deepEqual(lastOps(t), [{ op: 'sequence.add', as: '$sq', input: { recording: 'rec1' } }]);
+    assert.deepEqual(plain(t.run('selPlay')), { kind: 'sequence', id: 'sq1' });
+    assert.deepEqual(stepTexts(t), ['1. Unfold 설치 파일', '2. Wait', '3. Show a fixed area', '4. Wait', '5. Fold 설치 파일']);
+    assert.match(text(playback(t)), /Starts with 1 node folded/);
+    assert.match(text(playback(t)), /Playback sequence \(sq1\) Sequence 15 steps, [\d.]+ s, plays once/);
+    // 미리보기의 글은 논리가 저장할 파일의 글과 같다(파일에는 버전을 적은 주석 한 줄이 더 있다)
+    await t.press(t.button('Play'), '재생');
+    const file = runner.call(tree, 'renderOutput' as 'describe', [await humanSnap(t), { format: 'svg', view: { sequence: 'sq1' } }] as never) as any;
+    assert.equal(picture().svg, file.content.replace(/\n<!--[^\n]*-->/, ''));
+    t.run('closePlayer()');
+    // 길이 고치기
+    const seconds = (i: number) => findAll(stepEls(t)[i], (e) => e.tag === 'input')[0];
+    assert.equal(seconds(0).value, '0.6');
+    const before = t.sent.length;
+    void seconds(0).handlers.get('change')!({ target: { value: '1.5' } });
+    await until(() => t.sent.length > before && stepEls(t).length === 5 && seconds(0).value === '1.5', '길이를 고쳐 보낸다');
+    const sentUpdate = lastOps(t)[0];
+    assert.deepEqual([sentUpdate.op, sentUpdate.input.sequence, sentUpdate.input.steps.length, sentUpdate.input.steps[0]], ['sequence.update', 'sq1', 5, { do: 'unfold', node: n2, seconds: 1.5, ease: 'ease-in-out', together: false }]);
+    // 차례 바꾸기와 지우기
+    await t.press(t.button('Move step 2 up'), '2번 단계를 위로');
+    assert.deepEqual(stepTexts(t).slice(0, 2), ['1. Wait', '2. Unfold 설치 파일']);
+    await t.press(t.button('Remove step 1'), '1번 단계 지우기');
+    assert.deepEqual(stepTexts(t), ['1. Unfold 설치 파일', '2. Show a fixed area', '3. Wait', '4. Fold 설치 파일']);
+    assert.ok(findAll(stepEls(t)[0], t.button('Move step 1 up'))[0].attrs.has('disabled'));
+    assert.ok(findAll(stepEls(t)[3], t.button('Move step 4 down'))[0].attrs.has('disabled'));
+    // 한 번 재생과 되풀이
+    await t.press(t.button('Plays once. Click to repeat'), '되풀이');
+    assert.deepEqual(lastOps(t), [{ op: 'sequence.update', input: { sequence: 'sq1', loop: true } }]);
+    assert.ok(labels(playback(t)).includes('Repeats. Click to play once'));
+    assert.match(text(playback(t)), /repeats/);
+    // 움직이는 SVG 저장: 재생 순서의 id 를 view 로 보낸다
+    await t.press(t.button('Save the moving SVG'), '움직이는 SVG 저장');
+    assert.deepEqual(plain(t.saved.at(-1)), { base: await t.w.latest(), format: 'svg', view: { sequence: 'sq1' } });
+    assert.match(t.els.get('toast')!.textContent, /^Saved 첫 공개 준비\.svg\. It plays by itself/);
+    // 지워진 노드를 가리키는 단계는 건너뛴다고 보인다
+    ok(await t.w.apply(t.w.human, await t.w.latest(), [{ op: 'node.remove', input: { node: n2 } }]));
+    await t.refresh();
+    assert.deepEqual(stepTexts(t), [`1. Unfold ${n2} (skipped: the node is gone)`, '2. Show a fixed area', '3. Wait', `4. Fold ${n2} (skipped: the node is gone)`]);
+    await t.press(t.button('Play'), '재생');
+    assert.match(t.els.get('playerNote')!.textContent, /2 steps are skipped because their nodes are gone\./);
+    t.run('closePlayer()');
+    // 지우기는 두 번 눌러 확인한다
+    const sentBefore = t.sent.length;
+    await t.press(t.button('Remove the playback sequence'), '재생 순서 지우기');
+    assert.equal(t.sent.length, sentBefore, '한 번 누르면 묻기만 한다');
+    await t.press(t.button('Remove the playback sequence'), '재생 순서 지우기 확인');
+    assert.deepEqual(lastOps(t), [{ op: 'sequence.remove', input: { sequence: 'sq1' } }]);
+    assert.equal(t.run('selPlay'), null);
+  } finally {
+    await closeAll(t.w);
+  }
+});
+
+test('움직이는 SVG 저장 버튼은 호스트가 저장 요청에 view 를 받는다고 밝힐 때만 있고, 보기만 하는 화면에서는 재생만 한다', async () => {
+  for (const caps of [{ output: ['svg'] }, { outputView: true }, {}]) {
+    const t = await setup({ caps });
+    try {
+      ok(await t.w.apply(t.w.human, await t.w.latest(), [{ op: 'sequence.add', input: { steps: [{ do: 'fold', node: t.ids.$설치 }] } }]));
+      await t.refresh();
+      t.run("playOpen = true; selectPlay('sequence', 'sq1')");
+      assert.deepEqual(labels(playback(t)).slice(0, 3), ['Playback sequence (sq1) Sequence 1', 'Play', 'Remove the playback sequence'], JSON.stringify(caps));
+      assert.equal(findAll(t.stage(), t.button('Save the moving SVG')).length, 0, JSON.stringify(caps));
+      t.run("saveSequence('sq1')");
+      await settle();
+      assert.equal(t.saved.length, 0, '옛 호스트에는 view 를 보내지 않는다');
+    } finally {
+      await closeAll(t.w);
+    }
+  }
+  const view = await setup({ edit: false, caps: { outputView: true, output: ['svg'] } });
+  try {
+    ok(await view.w.apply(view.w.human, await view.w.latest(), [{ op: 'sequence.add', input: { steps: [{ do: 'fold', node: view.ids.$설치 }] } }]));
+    await view.refresh();
+    await settle();
+    view.run("playOpen = true; selectPlay('sequence', 'sq1')");
+    assert.deepEqual(labels(playback(view)), ['Playback sequence (sq1) Sequence 1', 'Play', 'Save the moving SVG']);
+    // 고치는 칸(단계의 길이)은 없다. 저장할 수 있으니 투명 배경 고르기만 있다
+    assert.equal(findAll(playback(view), (e) => e.tag === 'input' && e.getAttribute('type') !== 'checkbox').length, 0);
+    assert.equal(findAll(playback(view), (e) => e.tag === 'input' && e.getAttribute('type') === 'checkbox').length, 1);
+  } finally {
+    await closeAll(view.w);
+  }
+});
+
+const checkboxes = (t: T) => (playback(t) ? findAll(playback(t), (e) => e.tag === 'input' && e.getAttribute('type') === 'checkbox') : []);
+/** 화면의 고르기를 사람이 누른 것처럼 바꾼다. 실제 브라우저는 누르면 checked 를 바꾸고 change 를 보낸다 */
+const tick = (t: T, on: boolean) => checkboxes(t)[0].handlers.get('change')!({ target: { checked: on } });
+const KEY = 'aic.tree.transparentSvg';
+
+test('투명 배경: [Save the moving SVG] 옆에 하나만 있고, 켰을 때만 view 에 transparent: true 를 더하며, 고른 것은 localStorage 에만 남는다(rawdev 2026-11-26)', async () => {
+  const caps = { outputView: true, output: ['svg', 'png'] };
+  const two = async (t: T) => {
+    ok(await t.w.apply(t.w.human, await t.w.latest(), [
+      { op: 'sequence.add', input: { steps: [{ do: 'fold', node: t.ids.$설치 }] } },
+      { op: 'sequence.add', input: { steps: [{ do: 'fold', node: t.ids.$알림 }] } },
+    ]));
+    await t.refresh();
+    t.run('playOpen = true; render()');
+  };
+  const store = new FakeStorage();
+  const t = await setup({ caps, storage: store });
+  try {
+    await two(t);
+    assert.equal(checkboxes(t).length, 0, '고른 재생 순서가 없으면 없다');
+    t.run("selectPlay('sequence', 'sq1')");
+    assert.equal(checkboxes(t).length, 1, '고른 재생 순서의 도구에 하나');
+    // 저장 버튼 바로 뒤에 있는 작은 글 하나다. 버튼은 늘지 않는다
+    const tools = findAll(playback(t), (e) => e.className === 'actions play-tools')[0];
+    assert.equal(text(tools.children.at(-2)), 'Save the moving SVG');
+    const label = tools.children.at(-1) as FakeEl;
+    assert.deepEqual([label.tag, label.className, text(label)], ['label', 'check', 'Transparent background']);
+    assert.deepEqual(labels(tools), ['Play', 'Remove the playback sequence', 'Save the moving SVG']);
+    assert.equal(checkboxes(t)[0].attrs.has('checked'), false, '처음에는 꺼져 있다(흰 바탕)');
+    // 끄면 지금과 똑같은 view 다
+    await t.press(t.button('Save the moving SVG'), '움직이는 SVG 저장');
+    assert.deepEqual(plain(t.saved.at(-1)), { base: await t.w.latest(), format: 'svg', view: { sequence: 'sq1' } });
+    // 켜면 transparent: true 를 더하고 이 브라우저에 남긴다. 작업 데이터와 기록에는 보내지 않는다
+    const sentBefore = t.sent.length;
+    tick(t, true);
+    assert.equal(store.getItem(KEY), '1');
+    assert.equal(t.sent.length, sentBefore, '조작을 보내지 않는다');
+    t.run('render()');
+    assert.equal(checkboxes(t)[0].attrs.has('checked'), true, '다시 그려도 켜져 있다');
+    await t.press(t.button('Save the moving SVG'), '움직이는 SVG 저장');
+    assert.deepEqual(plain(t.saved.at(-1)), { base: await t.w.latest(), format: 'svg', view: { sequence: 'sq1', transparent: true } });
+    // 다른 재생 순서를 골라도 같은 고르기다
+    t.run("selectPlay('sequence', 'sq2')");
+    assert.equal(checkboxes(t).length, 1);
+    assert.equal(checkboxes(t)[0].attrs.has('checked'), true);
+    await t.press(t.button('Save the moving SVG'), '움직이는 SVG 저장');
+    assert.deepEqual(plain(t.saved.at(-1)).view, { sequence: 'sq2', transparent: true });
+    // 멈춘 그림의 저장은 그대로다
+    t.run('saveOpen = true; render()');
+    await t.press(t.button('Save as SVG'), 'SVG로 저장');
+    assert.deepEqual(plain(t.saved.at(-1)), { base: await t.w.latest(), format: 'svg' });
+    assert.equal(t.sent.length, sentBefore);
+  } finally {
+    await closeAll(t.w);
+  }
+  // 같은 브라우저에서 다시 열면 켜진 채 시작하고, 끄면 그것도 남는다
+  const again = await setup({ caps, storage: store });
+  try {
+    await two(again);
+    again.run("selectPlay('sequence', 'sq1')");
+    assert.equal(checkboxes(again)[0].attrs.has('checked'), true, '지난번 고른 것');
+    await again.press(again.button('Save the moving SVG'), '움직이는 SVG 저장');
+    assert.deepEqual(plain(again.saved.at(-1)).view, { sequence: 'sq1', transparent: true });
+    tick(again, false);
+    assert.equal(store.getItem(KEY), '0');
+    await again.press(again.button('Save the moving SVG'), '움직이는 SVG 저장');
+    assert.deepEqual(plain(again.saved.at(-1)).view, { sequence: 'sq1' });
+  } finally {
+    await closeAll(again.w);
+  }
+  // 실제 호스트처럼 localStorage 를 읽기만 해도 예외가 나면 꺼진 채 시작한다. 켜면 화면이 열려 있는 동안만 고른 대로 저장한다
+  for (const storage of ['throws', undefined] as const) {
+    const sandboxed = await setup({ caps, storage });
+    try {
+      await two(sandboxed);
+      sandboxed.run("selectPlay('sequence', 'sq1')");
+      assert.equal(checkboxes(sandboxed)[0].attrs.has('checked'), false, String(storage));
+      tick(sandboxed, true);
+      sandboxed.run('render()');
+      assert.equal(checkboxes(sandboxed)[0].attrs.has('checked'), true, String(storage));
+      await sandboxed.press(sandboxed.button('Save the moving SVG'), '움직이는 SVG 저장');
+      assert.deepEqual(plain(sandboxed.saved.at(-1)).view, { sequence: 'sq1', transparent: true }, String(storage));
+    } finally {
+      await closeAll(sandboxed.w);
+    }
+  }
+  const reopened = await setup({ caps, storage: 'throws' });
+  try {
+    await two(reopened);
+    reopened.run("selectPlay('sequence', 'sq1')");
+    assert.equal(checkboxes(reopened)[0].attrs.has('checked'), false, '기억하지 못했으니 다시 꺼진 채다');
+  } finally {
+    await closeAll(reopened.w);
+  }
+  // 움직이는 SVG 를 저장하지 못하는 호스트에는 없고, 한국어 화면에서는 한국어다
+  const old = await setup({ caps: { output: ['svg'] }, storage: new FakeStorage() });
+  try {
+    await two(old);
+    old.run("selectPlay('sequence', 'sq1')");
+    assert.equal(checkboxes(old).length, 0);
+  } finally {
+    await closeAll(old.w);
+  }
+  const ko = await setup({ caps: { ...caps, language: 'ko' } });
+  try {
+    await two(ko);
+    ko.run("selectPlay('sequence', 'sq1')");
+    assert.equal(text(findAll(playback(ko), (e) => e.className === 'check')[0]), '투명 배경');
+  } finally {
+    await closeAll(ko.w);
+  }
+});

@@ -1,0 +1,799 @@
+// 저장소 전체 내보내기와 가져오기(032 2.3절 6번, aic export, aic import, 화면의 [전체 내보내기], [전체 가져오기]). 주고받는 파일은 보통의
+// AIC SQLite DB 하나다. 내보내기는 저장소 옮기기(copy.ts)로 빈 SQLite 파일에 모든 표를 옮기고 다시 읽어 확인한다. 접속 키의 해시는 그
+// 데이터 폴더의 것이므로 넣지 않는다. 가져오기는 파일의 모든 작업을 이미 작업이 있는 저장소에 더한다. 작업 id 가 겹치면 새 id 를 주고,
+// 같은 이름의 작업이 있으면 이름 뒤에 " (imported)" 를 붙이며(옛 코어는 " (가져옴)"), 참여자는 같은 id 와 같은 종류면 그대로 쓰고 없으면 더한다. blob 은 내용의
+// 지문이 이름이므로 이미 있으면 다시 넣지 않는다. 한 transaction 으로 넣고 같은 transaction 안에서 다시 읽어 줄 수와 바이트를 견주며,
+// 다르면 넣은 것을 모두 버린다. 가져온 작업에는 가져온 때(documents.imported_at)를 적는다. 그 내용은 다른 사람이 썼으므로 AI 가 읽을 때마다
+// 그렇다고 알린다(mcp.ts). 파일에 적힌 값은 믿지 않고 가져오는 쪽이 늘 새로 적는다.
+//
+// 작업 하나 내보내기(exportWork, 032 35절, aic export <작업 id>, 화면의 작업 내보내기)는 같은 모양의 파일에 작업 하나만 담는다. 그 작업의
+// 줄과, 그 줄이 지문으로 가리키는 blob(결과물, 플러그인의 출력, 메모의 그림, 재료 글, 외부 연결의 기록)과, 그 작업이 쓰는 플러그인의
+// 목록과, 그 작업의 줄에 나오는 참여자가 든다. 다른 컴퓨터로 옮길 때와 다른 사람에게 줄 때 쓴다. 가져오기는 전체 가져오기와 같은 importStorage 다. 더 낮은 스키마 버전의 파일은 사본을 올려서 가져오고, 더 높은 버전은 거절한다.
+//
+// 화면의 작업 내보내기는 그 파일을 zip 묶음에 안내 파일과 결과물 파일과 함께 담는다(exportWorkBundle, bundle.ts, rawdev 2026-11-25).
+// 가져오기는 파일의 첫 바이트로 종류를 가려 zip 이면 그 안의 work.sqlite 만 임시 파일에 풀어 같은 가져오기를 한다.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { compareVersions } from '../../../manifest/src/index.ts';
+import type { Readable } from 'node:stream';
+import { MAX_MERGED_HTML_BYTES, mergeCounts, mergedBytes, mergedStream, type MergeSource } from '../files/merge.ts';
+import {
+  BUNDLE_GUIDE,
+  BUNDLE_ORIGINALS,
+  BUNDLE_OUTPUTS,
+  BUNDLE_SQLITE,
+  BundleError,
+  bundleGuide,
+  extensionFor,
+  extractOriginals,
+  extractWorkSqlite,
+  fileKind,
+  safeOutputName,
+  writeZip,
+  type BundleLimits,
+  type ExtractedOriginal,
+  type ZipInput,
+  type ZipStreamInput,
+} from './bundle.ts';
+import { copyStorage, TableDigest, type TableCopy } from './copy.ts';
+import { largeFileExtension } from './large-files.ts';
+import { ROW_ORDER_TABLES } from './sql.ts';
+import { openStorage, type OutputFileAsset, type Storage, type TableAppend, type TableBatch } from './store.ts';
+import { counted } from '../plural.ts';
+
+/** 내보내기에 넣지 않는 표. 접속 키의 해시는 그 데이터 폴더의 keys.json 과 짝이다. */
+const NOT_EXPORTED = ['access_keys'];
+/** 가져오기가 따로 다루는 표. 작업에 매이지 않고 저장소 전체가 함께 쓴다. */
+const SHARED = ['participants', 'access_keys', 'blobs', 'storage_plugins'];
+/**
+ * 이름이 겹칠 때 붙이는 말. 두 번째부터는 번호를 붙인다. 새로 가져오는 작업부터 영어로 쓴다(999 4.2절, rawdev 2026-11-30). 옛 코어가 붙인
+ * " (가져옴)" 은 이미 저장된 이름이라 그대로 두고, 이 표시를 알아보는 코드는 없다(겹치는지는 이름 전체로만 본다).
+ */
+const IMPORTED_MARK = 'imported';
+
+export interface ExportResult {
+  file: string;
+  works: number;
+  tables: TableCopy[];
+  /** 파일에 넣지 않은 큰 파일 원본의 수와 바이트 합(SQLite 의 large-files 폴더, PostgreSQL 의 large_files 표). */
+  largeOriginals: { files: number; bytes: number };
+}
+
+/**
+ * from 의 모든 작업을 새 SQLite 파일 file 로 내보낸다. 파일이 이미 있으면 덮어쓰지 않고 거절한다. 옮긴 뒤 다시 읽어 표마다 줄 수와
+ * 바이트가 같은지 copy.ts 가 확인한다. 실패하면 만들던 파일을 지운다. 큰 파일의 원본(history 밖의 보관소)은 넣지 않고 그 수를 돌려준다.
+ */
+export async function exportStorage(from: Storage, file: string): Promise<ExportResult> {
+  if (fs.existsSync(file)) throw new TransferError('INVALID_INPUT', `${file} already exists. It is not overwritten`);
+  let tables: TableCopy[];
+  try {
+    const to = await openStorage(`sqlite:${file}`);
+    try {
+      tables = await copyStorage(from, to, { skip: NOT_EXPORTED });
+    } finally {
+      await to.close();
+    }
+  } catch (e) {
+    for (const f of [file, `${file}-wal`, `${file}-shm`]) fs.rmSync(f, { force: true });
+    throw e;
+  }
+  return { file, works: tables.find((t) => t.table === 'documents')?.rows ?? 0, tables, largeOriginals: await from.largeFileStats() };
+}
+
+/** 내보낸 작업 하나. */
+export interface ExportWorkResult {
+  file: string;
+  id: string;
+  title: string;
+  /** 넣은 줄의 수(표마다). */
+  rows: Record<string, number>;
+  /** 함께 넣은 blob 의 수. */
+  blobs: number;
+  /** 이 작업이 쓰는 플러그인. */
+  plugins: Array<{ plugin: string; version: string }>;
+  /** 결과물이나 출력이 가리키지만 이 저장소에 내용이 없는 것. 보통은 비어 있다. */
+  missing: string[];
+  /** 이 작업의 큰 파일 가운데 원본이 있는 것의 수와 바이트 합. 작업 파일(work.sqlite)에는 들지 않는다. */
+  largeOriginals: { files: number; bytes: number };
+  /**
+   * 이 작업의 큰 파일 가운데 줄은 원본이 있다고 하는데(original_removed_at 이 빈 값) 이 저장소의 보관소에 원본이 없는 것의 수(digest 마다
+   * 하나). 원본 없이 옮긴 저장소에서 생긴다. 이런 파일은 묶음에 담지 못하고 받는 사람은 줄인 그림을 본다.
+   */
+  largeOriginalsMissing: number;
+}
+
+/**
+ * 작업의 큰 파일 가운데 원본을 지우지 않은 것(digest 마다 하나). present 는 원본이 이 저장소에 있는 것이고, missing 은 줄은 원본이 있다고
+ * 하는데 보관소에 없는 것의 수다.
+ */
+async function largeOriginalsOf(from: Storage, documentId: string, batches: TableBatch[]): Promise<{ present: Array<{ digest: string; mediaType: string; bytes: number }>; missing: number }> {
+  const seen = new Map<string, { digest: string; mediaType: string; bytes: number } | null>();
+  for (const r of rowsOf(batches, 'files')) {
+    if (Number(r.large) !== 1 || r.original_removed_at !== null || seen.has(r.digest as string)) continue;
+    seen.set(r.digest as string, (await from.hasLargeFile(documentId, r.digest as string)) ? { digest: r.digest as string, mediaType: r.media_type as string, bytes: Number(r.bytes) } : null);
+  }
+  const present = [...seen.values()].filter((v) => v !== null);
+  return { present, missing: seen.size - present.length };
+}
+
+/** blob 의 이름(내용의 sha256)으로 보이는 글. */
+const DIGEST = /[0-9a-f]{64}/g;
+/** 결과물의 내용을 지문으로 가리키는 칸. 내보낸 뒤 이 칸의 값이 모두 파일에 들었는지 본다. */
+const RESULT_BLOBS: ReadonlyArray<readonly [table: string, column: string]> = [
+  ['artifacts', 'digest'],
+  ['outputs', 'digest'],
+  ['generations', 'material'],
+];
+
+/**
+ * from 의 작업 documentId 하나를 새 SQLite 파일 file 로 내보낸다. 파일이 이미 있으면 덮어쓰지 않고 거절한다. blob 표에는 작업 칸이 없고
+ * 작업의 줄이 지문으로만 가리키므로(결과물, 출력, 메모의 그림, 외부 연결의 기록, JSON 칸 안의 값), 작업의 모든 글 칸에서 지문으로 보이는
+ * 값을 찾아 이 저장소의 blob 표에 있는 것을 모두 넣는다. 가리키는 칸이 늘어도 빠지지 않는다. 한 transaction 에서 읽어 한 시점의 상태다.
+ * 넣은 뒤 다시 읽어 표마다 줄 수와 바이트가 같은지 보고, 실패하면 만들던 파일을 지운다.
+ */
+export async function exportWork(from: Storage, documentId: string, file: string): Promise<ExportWorkResult> {
+  const { result, batches } = await writeWork(from, documentId, file);
+  const large = await largeOriginalsOf(from, documentId, batches);
+  return { ...result, largeOriginals: { files: large.present.length, bytes: large.present.reduce((n, l) => n + l.bytes, 0) }, largeOriginalsMissing: large.missing };
+}
+
+/**
+ * exportWork 와 같다. 파일에 넣은 줄(batches)도 돌려준다. 묶음이 결과물 파일을 파일과 같은 시점의 줄에서 꺼낸다. also 는 함께 넣을 같은 저장소의
+ * 작업이다(원래 작업과 함께 담는 보관 작업, 032 43.3절 4번). 이름(title)은 documentId 의 것이다.
+ */
+async function writeWork(from: Storage, documentId: string, file: string, also: string[] = []): Promise<{ result: Omit<ExportWorkResult, 'largeOriginals' | 'largeOriginalsMissing'>; batches: TableBatch[] }> {
+  if (fs.existsSync(file)) throw new TransferError('INVALID_INPUT', `${file} already exists. It is not overwritten`);
+  const tables = await from.tables();
+  const columnsOf = (name: string) => tables.find((t) => t.name === name)?.columns ?? [];
+  const ids = [documentId, ...also.filter((id) => id !== documentId)];
+  // 읽기만 하지만 여러 표를 한 시점의 상태로 읽어야 하므로 가져오기와 같은 transaction 을 쓴다
+  const picked = await from.appendTables(async (source) => {
+    const documents = await source.select('documents', columnsOf('documents'), { column: 'id', values: ids });
+    const idAt = col(columnsOf('documents'), 'id');
+    for (const id of ids) if (!documents.some((d) => d[idAt] === id)) throw new TransferError('INVALID_INPUT', `Work ${id} is not in this storage`);
+    const title = documents.find((d) => d[idAt] === documentId)![col(columnsOf('documents'), 'title')] as string;
+    const pluginColumns = columnsOf('storage_plugins');
+    const allPlugins = await source.select('storage_plugins', pluginColumns);
+    const pluginAt = col(pluginColumns, 'plugin');
+    const used = new Set<string>();
+    const digests = new Set<string>();
+    // 참여자도 그 작업의 줄에 나오는 것만 넣는다. 파일을 다른 사람에게 줄 수 있으므로 이 작업과 상관없는 참여자의 이름을 싣지 않는다.
+    // 칸의 값이 그 id 이거나 JSON 칸 안에 그 id 가 글로 적힌 것을 찾는다
+    const peopleColumns = columnsOf('participants');
+    const allPeople = await source.select('participants', peopleColumns);
+    const personAt = col(peopleColumns, 'id');
+    const people = new Set<string>();
+    const batches: TableBatch[] = [];
+    for (const t of tables) {
+      if (NOT_EXPORTED.includes(t.name) || t.name === 'blobs' || t.name === 'storage_plugins' || t.name === 'participants') continue;
+      if (t.name === 'documents') {
+        batches.push({ table: t.name, columns: t.columns, rows: documents });
+        continue;
+      }
+      if (!t.columns.includes('document')) throw new Error(`Table ${t.name} has no work column, so it is unknown how to export it`);
+      const rows = await source.select(t.name, t.columns, { column: 'document', values: ids });
+      for (const row of rows) {
+        for (const v of row) {
+          if (typeof v !== 'string') continue;
+          for (const d of v.match(DIGEST) ?? []) digests.add(d);
+          for (const p of allPlugins) {
+            const id = p[pluginAt] as string;
+            if (!used.has(id) && v.includes(JSON.stringify(id))) used.add(id);
+          }
+          for (const p of allPeople) {
+            const id = p[personAt] as string;
+            if (!people.has(id) && (v === id || v.includes(JSON.stringify(id)))) people.add(id);
+          }
+        }
+      }
+      batches.push({ table: t.name, columns: t.columns, rows });
+    }
+    // 작업의 줄에서 플러그인을 하나도 찾지 못하면 목록을 그대로 넣는다. 가져온 곳이 필요한 플러그인을 받지 못하는 것보다 낫다
+    const plugins = used.size > 0 ? allPlugins.filter((p) => used.has(p[pluginAt] as string)) : allPlugins;
+    batches.push({ table: 'storage_plugins', columns: pluginColumns, rows: plugins });
+    // 참여자는 다른 줄보다 먼저 넣는다(줄들이 참여자를 가리킨다). 하나도 찾지 못하면 목록을 그대로 넣는다
+    batches.unshift({ table: 'participants', columns: peopleColumns, rows: people.size > 0 ? allPeople.filter((p) => people.has(p[personAt] as string)) : allPeople });
+    const blobColumns = columnsOf('blobs');
+    const blobs = digests.size > 0 ? await source.select('blobs', blobColumns, { column: 'digest', values: [...digests] }) : [];
+    batches.push({ table: 'blobs', columns: blobColumns, rows: blobs });
+    return { title, batches };
+  });
+
+  const batchOf = (name: string) => picked.batches.find((b) => b.table === name)!;
+  const have = new Set(batchOf('blobs').rows.map((r) => r[col(batchOf('blobs').columns, 'digest')] as string));
+  const missing: string[] = [];
+  for (const [table, column] of RESULT_BLOBS) {
+    const b = picked.batches.find((x) => x.table === table);
+    if (!b || !b.columns.includes(column)) continue;
+    const at = col(b.columns, column);
+    for (const r of b.rows) if (typeof r[at] === 'string' && !have.has(r[at] as string)) missing.push(`${table}.${column} ${(r[at] as string).slice(0, 12)}`);
+  }
+
+  try {
+    const to = await openStorage(`sqlite:${file}`);
+    try {
+      const target = new Map((await to.tables()).map((t) => [t.name, t.columns]));
+      for (const t of tables) if (target.get(t.name)?.join() !== t.columns.join()) throw new Error(`The columns of table ${t.name} differ from the file to export`);
+      const digestsOf = () => new Map(tables.map((t) => [t.name, new TableDigest(t.name, t.columns, (ROW_ORDER_TABLES as readonly string[]).includes(t.name))]));
+      const [want, got] = [digestsOf(), digestsOf()];
+      await to.importTables(async (set) => {
+        for (const b of picked.batches) {
+          if (b.rows.length === 0) continue;
+          want.get(b.table)!.add(b);
+          await set.put(b);
+        }
+        await set.read(async (b) => got.get(b.table)!.add(b));
+        const differ = [...want.values()].filter((d) => got.get(d.table)!.rows !== d.rows || got.get(d.table)!.digest() !== d.digest());
+        if (differ.length > 0) {
+          throw new TransferError('INVALID_STATE', `What was read back after exporting differs from the storage (${differ.map((d) => `${d.table} ${counted(d.rows, 'row')}, read back ${counted(got.get(d.table)!.rows, 'row')}`).join('; ')}). The file was not made`, 'export_check_failed');
+        }
+      });
+    } finally {
+      await to.close();
+    }
+  } catch (e) {
+    for (const f of [file, `${file}-wal`, `${file}-shm`]) fs.rmSync(f, { force: true });
+    throw e;
+  }
+  const rows: Record<string, number> = {};
+  for (const b of picked.batches) if (b.table !== 'blobs' && b.table !== 'storage_plugins') rows[b.table] = b.rows.length;
+  const plugins = batchOf('storage_plugins');
+  const [plAt, pvAt] = [col(plugins.columns, 'plugin'), col(plugins.columns, 'version')];
+  const result = {
+    file,
+    id: documentId,
+    title: picked.title,
+    rows,
+    blobs: have.size,
+    plugins: plugins.rows.map((r) => ({ plugin: r[plAt] as string, version: r[pvAt] as string })),
+    missing,
+  };
+  return { result, batches: picked.batches };
+}
+
+/** 묶음으로 내보낸 작업 하나. file 은 zip 파일이다. */
+export interface ExportBundleResult extends ExportWorkResult {
+  /** outputs/ 에 넣은 파일의 묶음 안 이름. */
+  outputs: string[];
+  /** 내용이 저장소에 없거나 합칠 파일이 없어 outputs/ 에 넣지 못한 결과물 수. */
+  skipped: number;
+  /** 파일을 합친 크기가 한도를 넘어 outputs/ 에 넣지 못한 결과물 수. */
+  tooLarge: number;
+  /** 원본이 지워졌거나 빠져 줄인 그림을 합친 outputs/ 의 파일 수. */
+  reduced: number;
+  /** 큰 파일의 원본. included 는 originals/ 에 넣은 수, left 는 원본이 있지만 넣지 않은 수, bytes 는 넣은 바이트 합이다. */
+  originals: { included: number; left: number; bytes: number };
+}
+
+/** 표의 줄을 칸 이름으로 읽는 모양으로. */
+function rowsOf(batches: TableBatch[], table: string): Array<Record<string, unknown>> {
+  const b = batches.find((x) => x.table === table);
+  return b ? b.rows.map((r) => Object.fromEntries(b.columns.map((c, i) => [c, r[i]]))) : [];
+}
+
+const byTime = (a: Record<string, unknown>, b: Record<string, unknown>) => String(a.created_at ?? '').localeCompare(String(b.created_at ?? '')) || String(a.id).localeCompare(String(b.id));
+
+/** 글 결과물의 글. 화면의 결과물 탭처럼 장면마다 이름을 제목 줄로 붙인다. 대응이 없거나 모양이 틀리면 저장된 글 그대로다. */
+function artifactText(text: string, mapping: unknown): string {
+  let parsed: unknown;
+  try {
+    parsed = typeof mapping === 'string' ? JSON.parse(mapping) : mapping;
+  } catch {
+    return text;
+  }
+  if (!Array.isArray(parsed) || parsed.length === 0) return text;
+  const parts: string[] = [];
+  for (const m of parsed as Array<Record<string, unknown>>) {
+    if (typeof m?.label !== 'string' || !Number.isInteger(m.start) || !Number.isInteger(m.end)) return text;
+    parts.push(`# ${m.label.replace(/[\r\n]+/g, ' ')}\n\n${text.slice(m.start as number, m.end as number)}`);
+  }
+  return `${parts.join('\n\n')}\n`;
+}
+
+/** 묶음의 출력에 작업 파일을 합칠 때 쓰는 것. includeOriginals 면 큰 원본을 합치고(large 에 있는 것), 아니면 줄인 그림을 합친다. */
+interface BundleMerge {
+  includeOriginals: boolean;
+  /** 원본이 저장소에 있는 큰 파일의 digest. */
+  large: ReadonlySet<string>;
+  openLarge(digest: string): Promise<Readable>;
+}
+
+/**
+ * 묶음의 outputs/ 에 넣을 파일. 화면의 결과물 탭이 보이는 것이다. 글 결과물(artifacts)은 하나하나가 따로 보이는 결과물이므로 모두 넣고
+ * 이름은 "<id> <장면 이름들>.txt" 다. 플러그인이 저장한 파일(outputs)도 모두 넣고 저장된 이름에 media type 의 확장자를 붙인다. 메모의
+ * 그림은 메모함의 것이라 넣지 않는다(작업 파일에는 든다). 내용(blob)이 없는 것은 넣지 않고 수를 돌려준다.
+ * 작업 파일을 가리키는 출력은 내려받기와 같이 원본을 합쳐 흘려 넣는다(rawdev 2026-11-25). 큰 원본은 넣기로 했을 때만 합치고, 아니거나 원본이
+ * 지워졌으면 줄인 그림을 합친다(reduced). 합칠 것이 없는 파일이 있으면 넣지 않고(skipped), 합친 크기가 한도를 넘으면 넣지 않는다(tooLarge).
+ */
+function outputFiles(batches: TableBatch[], merge: BundleMerge): { files: Array<ZipInput | ZipStreamInput>; skipped: number; tooLarge: number; reduced: number } {
+  const blobs = new Map(rowsOf(batches, 'blobs').map((r) => [r.digest as string, Buffer.from(r.content as Uint8Array)]));
+  const workFiles = new Map(rowsOf(batches, 'files').map((r) => [r.id as string, r]));
+  const taken = new Set<string>();
+  const files: Array<ZipInput | ZipStreamInput> = [];
+  let skipped = 0;
+  let tooLarge = 0;
+  let reduced = 0;
+  /** 출력이 가리키는 파일 하나의 합칠 것. 없으면 null 이다. */
+  const sourceOf = (fileId: string): (MergeSource & { file: string; fileName: string }) | null => {
+    const f = workFiles.get(fileId);
+    if (!f) return null;
+    const base = { file: fileId, fileName: String(f.file_name) };
+    const present = f.original_removed_at === null && (Number(f.large) !== 1 || merge.large.has(f.digest as string));
+    if (present && Number(f.large) !== 1 && blobs.has(f.digest as string)) {
+      const bytes = blobs.get(f.digest as string)!;
+      return { ...base, mediaType: String(f.media_type), bytes: bytes.length, reduced: false, read: async () => bytes };
+    }
+    if (present && Number(f.large) === 1 && merge.includeOriginals) {
+      return { ...base, mediaType: String(f.media_type), bytes: Number(f.bytes), reduced: false, read: () => merge.openLarge(f.digest as string) };
+    }
+    const small = f.reduced_kind === 'image' && typeof f.reduced === 'string' ? blobs.get(f.reduced) : undefined;
+    return small ? { ...base, mediaType: 'image/png', bytes: small.length, reduced: true, read: async () => small } : null;
+  };
+  for (const a of rowsOf(batches, 'artifacts').sort(byTime)) {
+    const bytes = blobs.get(a.digest as string);
+    if (!bytes) {
+      skipped += 1;
+      continue;
+    }
+    let labels = '';
+    try {
+      labels = (JSON.parse(String(a.mapping ?? '[]')) as Array<{ label?: unknown }>).map((m) => String(m.label ?? '')).filter(Boolean).join(', ');
+    } catch {
+      // 대응을 읽지 못하면 id 만 쓴다
+    }
+    const name = safeOutputName(labels ? `${a.id} ${labels}` : String(a.id), '.txt', taken);
+    files.push({ name: `${BUNDLE_OUTPUTS}${name}`, data: Buffer.from(artifactText(bytes.toString('utf8'), a.mapping), 'utf8') });
+  }
+  for (const o of rowsOf(batches, 'outputs').sort(byTime)) {
+    const bytes = blobs.get(o.digest as string);
+    if (!bytes) {
+      skipped += 1;
+      continue;
+    }
+    let assets: OutputFileAsset[] = [];
+    try {
+      assets = typeof o.assets === 'string' ? (JSON.parse(o.assets) as OutputFileAsset[]) : [];
+    } catch {
+      // 읽지 못하는 목록은 파일을 가리키지 않는 출력으로 본다(글 그대로 넣는다)
+    }
+    const ext = extensionFor(String(o.media_type ?? ''), String(o.format ?? ''));
+    if (!assets.length) {
+      files.push({ name: `${BUNDLE_OUTPUTS}${safeOutputName(String(o.file_name ?? ''), ext, taken)}`, data: bytes });
+      continue;
+    }
+    const text = bytes.toString('utf8');
+    const sources = new Map(assets.map((a) => [a.key, sourceOf(a.file)]));
+    if (assets.some((a) => !sources.get(a.key))) {
+      skipped += 1;
+      continue;
+    }
+    if (mergedBytes(text, sources) > MAX_MERGED_HTML_BYTES) {
+      tooLarge += 1;
+      continue;
+    }
+    if (mergeCounts(text, sources).reduced > 0) reduced += 1;
+    files.push({ name: `${BUNDLE_OUTPUTS}${safeOutputName(String(o.file_name ?? ''), ext, taken)}`, open: async () => mergedStream(text, sources) });
+  }
+  return { files, skipped, tooLarge, reduced };
+}
+
+/**
+ * 작업의 인스턴스가 쓰는 플러그인과 버전. 인스턴스 record 의 package 와 version 이다. 지운 화면(active false)은 목록에 넣지 않고 수만
+ * 센다(032 41.6절). 지운 화면도 record 와 history 는 작업 파일에 그대로 든다.
+ */
+function instancePlugins(batches: TableBatch[]): { plugins: Array<{ plugin: string; version: string }>; removed: number } {
+  const plugins: Array<{ plugin: string; version: string }> = [];
+  let removed = 0;
+  for (const r of rowsOf(batches, 'records')) {
+    if (r.type !== 'instance') continue;
+    try {
+      const c = JSON.parse(String(r.content)) as { package?: unknown; version?: unknown; active?: unknown; movedTo?: unknown };
+      // 보관 작업으로 옮긴 화면(032 43.4절 2번)은 이 작업에 표시만 남았으므로 플러그인 목록에도 지운 화면에도 넣지 않는다
+      if (c.movedTo) continue;
+      if (c.active === false) {
+        removed += 1;
+        continue;
+      }
+      if (typeof c.package === 'string' && typeof c.version === 'string') plugins.push({ plugin: c.package, version: c.version });
+    } catch {
+      // 읽지 못한 인스턴스는 적지 않는다
+    }
+  }
+  return { plugins, removed };
+}
+
+/**
+ * from 의 작업 documentId 하나를 zip 묶음 file 로 내보낸다(rawdev 2026-11-25). 묶음에는 안내 파일(README.txt), exportWork 와 같은 작업
+ * 파일(work.sqlite), 결과물을 보통 파일로 꺼낸 outputs/(결과물이 없으면 없다)가 든다. 결과물은 작업 파일에 넣은 것과 같은 시점의 줄에서
+ * 꺼낸다. 파일이 이미 있으면 덮어쓰지 않는다. 작업 파일은 임시 폴더에 만들고 묶음을 쓴 뒤 지운다. 실패하면 만들던 묶음을 지운다.
+ * tmpDir 는 임시 폴더를 만들 곳이다(빼면 이 컴퓨터의 임시 폴더). now 는 내보낸 때다(빼면 지금).
+ */
+export async function exportWorkBundle(from: Storage, documentId: string, file: string, opts: { now?: Date; tmpDir?: string; originals?: boolean; also?: string[] } = {}): Promise<ExportBundleResult> {
+  if (fs.existsSync(file)) throw new TransferError('INVALID_INPUT', `${file} already exists. It is not overwritten`);
+  const now = opts.now ?? new Date();
+  const dir = fs.mkdtempSync(path.join(opts.tmpDir ?? os.tmpdir(), 'aic-bundle-'));
+  try {
+    const sqlite = path.join(dir, BUNDLE_SQLITE);
+    // also 는 함께 담는 같은 저장소의 보관 작업이다(032 43.3절 4번). 묶음 안에 작업이 둘 들어가고, 가져오는 쪽이 둘의 사이를 다시 잇는다
+    const { result, batches } = await writeWork(from, documentId, sqlite, opts.also ?? []);
+    // 큰 파일의 원본은 작업 파일에 들지 않는다. 사람이 넣기로 골랐을 때만 originals/ 에 흘려 넣는다(rawdev 2026-11-25)
+    const { present: large, missing } = await largeOriginalsOf(from, documentId, batches);
+    const include = opts.originals === true;
+    const openLarge = async (digest: string) => {
+      const opened = await from.readLargeFile(documentId, digest);
+      if (!opened) throw new TransferError('INVALID_STATE', `The original of a large file (${digest.slice(0, 12)}) disappeared while reading it. The bundle was not made`);
+      return opened.stream;
+    };
+    const { files, skipped, tooLarge, reduced } = outputFiles(batches, { includeOriginals: include, large: new Set(large.map((l) => l.digest)), openLarge });
+    const originals: ZipStreamInput[] = include ? large.map((l) => ({ name: `${BUNDLE_ORIGINALS}${l.digest}${largeFileExtension(l.mediaType)}`, open: () => openLarge(l.digest) })) : [];
+    const counts = { included: include ? large.length : 0, left: include ? 0 : large.length, bytes: include ? large.reduce((n, l) => n + l.bytes, 0) : 0 };
+    const fromInstances = instancePlugins(batches);
+    const guide = bundleGuide({
+      title: result.title,
+      exportedOn: now.toISOString().slice(0, 10),
+      outputs: files.length,
+      skipped,
+      tooLarge,
+      plugins: fromInstances.plugins.length ? fromInstances.plugins : result.plugins,
+      originals: counts,
+      reducedOutputs: reduced,
+      removedScreens: fromInstances.removed,
+    });
+    await writeZip(file, [{ name: BUNDLE_GUIDE, data: Buffer.from(guide, 'utf8') }, { name: BUNDLE_SQLITE, file: sqlite }, ...files, ...originals], now).catch(rethrowBundle);
+    return {
+      ...result,
+      file,
+      outputs: files.map((f) => f.name),
+      skipped,
+      tooLarge,
+      reduced,
+      originals: counts,
+      largeOriginals: { files: large.length, bytes: large.reduce((n, l) => n + l.bytes, 0) },
+      largeOriginalsMissing: missing,
+    };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * 묶음의 거절은 내보내기와 가져오기의 거절과 같은 모양으로 던진다. 묶음의 검사 글(잘림, 손상, 모양)은 여럿이라 화면에는 까닭 둘(zip_damaged,
+ * zip_too_large)로만 알린다. AI 와 aic 명령은 글을 그대로 받는다.
+ */
+function rethrowBundle(e: unknown): never {
+  if (e instanceof BundleError) throw new TransferError(e.code, e.message, e.code === 'RESOURCE_LIMIT' ? 'zip_too_large' : 'zip_damaged');
+  throw e;
+}
+
+/** 가져온 작업 하나. id 와 title 은 이 저장소 안의 것이다. */
+export interface ImportedWork {
+  /** 파일 안의 작업 id. */
+  from: string;
+  id: string;
+  title: string;
+  /** 파일 안의 이름. */
+  originalTitle: string;
+  /** id 가 겹쳐 새 id 를 받았다. */
+  newId: boolean;
+  /** 같은 이름의 작업이 있어 이름을 바꿨다. */
+  renamed: boolean;
+}
+
+export interface ImportResult {
+  /** check 면 아무것도 넣지 않고 무엇을 할지만 돌려준 것이다. */
+  checked: boolean;
+  works: ImportedWork[];
+  /** 같은 id 와 같은 종류라 그대로 쓴 참여자와 새로 더한 참여자. */
+  participants: { mapped: string[]; added: Array<{ id: string; kind: string; name: string }> };
+  blobs: { reused: number; added: number };
+  /** 작업이 쓰는 플러그인. added 는 이 저장소에 처음 적고, raised 는 더 높은 버전으로 올리고, kept 는 이미 같거나 높다. */
+  plugins: Array<{ plugin: string; version: string; action: 'added' | 'raised' | 'kept' }>;
+  /** 넣은 줄의 수(표마다). check 면 넣을 줄의 수다. */
+  rows: Record<string, number>;
+  /** 파일의 스키마 버전이 이 저장소보다 낮아 사본을 올려서 가져왔을 때, 파일의 원래 버전. */
+  upgradedFrom?: number;
+  /**
+   * 큰 파일의 원본. stored 는 묶음의 originals/ 에서 풀어 넣은(check 면 넣을) 수, missing 은 원본이 오지 않았고 이 저장소에도 없어 원본이
+   * 없는 것으로 적은 수다. 큰 파일이 없는 작업은 칸이 없다.
+   */
+  originals?: { stored: number; missing: number };
+}
+
+/** 내보내기와 가져오기의 거절(INVALID_INPUT), 확인 실패(INVALID_STATE), 묶음의 크기 한도(RESOURCE_LIMIT). 글이 사람에게 그대로 보인다. */
+/**
+ * 내보내기와 가져오기의 거절. 글은 영어이고, 사람의 화면에 보이는 거절은 reason 과 details 의 값으로 화면이 고른 언어의 글을 만든다
+ * (999 4.2절, rawdev 2026-11-30).
+ */
+export class TransferError extends Error {
+  constructor(
+    readonly code: 'INVALID_INPUT' | 'INVALID_STATE' | 'RESOURCE_LIMIT',
+    message: string,
+    readonly reason?: string,
+    readonly details?: Record<string, unknown>,
+  ) {
+    super(message);
+  }
+}
+
+interface Source {
+  tables: Map<string, { columns: string[]; rows: unknown[][] }>;
+}
+
+/** 파일의 모든 표를 읽는다. 한 시점의 상태로 읽는다(exportTables). */
+async function readSource(file: string): Promise<Source> {
+  const source = await openStorage(`sqlite:${file}`);
+  try {
+    const tables = new Map<string, { columns: string[]; rows: unknown[][] }>();
+    for (const t of await source.tables()) tables.set(t.name, { columns: t.columns, rows: [] });
+    await source.exportTables(async (batch) => {
+      tables.get(batch.table)!.rows.push(...batch.rows);
+    });
+    return { tables };
+  } finally {
+    await source.close();
+  }
+}
+
+/** 칸 이름으로 값을 읽고 쓰는 도우미. */
+function col(columns: string[], name: string): number {
+  const i = columns.indexOf(name);
+  if (i < 0) throw new Error(`Column ${name} does not exist`);
+  return i;
+}
+
+/** 이 저장소에서 겹치지 않는 이름. 같은 이름이 있으면 " (imported)", 그것도 있으면 " (imported 2)" 처럼 붙인다. 앞뒤 공백은 보지 않는다. */
+function freeTitle(title: string, taken: Set<string>): string {
+  const base = title.trim();
+  if (!taken.has(base)) return title;
+  for (let n = 1; ; n += 1) {
+    const candidate = `${base} (${IMPORTED_MARK}${n === 1 ? '' : ` ${n}`})`;
+    if (!taken.has(candidate)) return candidate;
+  }
+}
+
+/** 이 저장소에서 겹치지 않는 작업 id. 새 작업의 id 와 같은 모양(doc-<번호>)이다. */
+function freeId(taken: Set<string>): string {
+  for (let n = taken.size + 1; ; n += 1) if (!taken.has(`doc-${n}`)) return `doc-${n}`;
+}
+
+/** file 의 사본을 임시 폴더에 만들어 지금의 스키마 버전으로 올린 뒤 work 에 준다. 받은 파일은 고치지 않는다. */
+async function withUpgradedCopy<T>(file: string, work: (copy: string) => Promise<T>): Promise<T> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-import-'));
+  try {
+    const copy = path.join(dir, 'upgraded.sqlite');
+    fs.copyFileSync(file, copy);
+    // 여는 것이 마이그레이션을 적용한다(sqlite.ts 의 openSqlite)
+    await (await openStorage(`sqlite:${copy}`)).close();
+    return await work(copy);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** 가져오기의 설정. tmpDir 는 묶음의 work.sqlite 를 풀 임시 폴더를 만들 곳이고(빼면 이 컴퓨터의 임시 폴더), limits 는 묶음 읽기의 한도다. */
+export interface ImportOptions {
+  check?: boolean;
+  tmpDir?: string;
+  limits?: Partial<BundleLimits>;
+}
+
+/** importSqlite 가 받는 것. largePresent 는 가져온 뒤 원본이 이 저장소에 있을 큰 파일의 digest 다. */
+type SqliteImportOptions = ImportOptions & { largePresent?: ReadonlySet<string> };
+
+/** 큰 파일 원본 가운데 이미 이 저장소에 있는 것의 digest. */
+async function alreadyStored(into: Storage, wanted: Array<{ digest: string }>): Promise<Set<string>> {
+  const out = new Set<string>();
+  for (const w of wanted) if (await into.hasLargeFile('', w.digest)) out.add(w.digest);
+  return out;
+}
+
+/**
+ * file 의 모든 작업을 into 에 더한다. 종류는 이름이 아니라 첫 바이트로 가린다. 보통의 AIC SQLite DB 는 그대로 가져오고, zip 이면 작업
+ * 묶음으로 보고 맨 위의 work.sqlite 하나만 코어가 만든 임시 폴더에 풀어 같은 가져오기를 한 뒤 그 폴더를 지운다(bundle.ts). 그 밖의
+ * 파일은 지금처럼 AIC 의 SQLite 파일이 아니라고 거절한다.
+ * 묶음에 큰 파일의 원본(originals/)이 있으면 가져오는 작업의 큰 파일 줄이 가리키는 것만 풀어(sha256 이 이름과 같아야 한다) 줄을 넣기 전에
+ * 이 저장소의 큰 원본 보관소에 넣는다. 줄을 넣지 못하면 넣은 원본을 다시 지운다. 원본이 오지 않은 큰 파일은 원본이 없는 것으로 적는다.
+ */
+export async function importStorage(into: Storage, file: string, opts: ImportOptions = {}): Promise<ImportResult> {
+  const { sqliteLargeFiles } = await import('./sqlite.ts');
+  if (fileKind(file) !== 'zip') {
+    const wanted = sqliteLargeFiles(file);
+    const present = await alreadyStored(into, wanted);
+    const result = await importSqlite(into, file, { ...opts, largePresent: present });
+    return wanted.length ? { ...result, originals: { stored: 0, missing: wanted.length - present.size } } : result;
+  }
+  const dir = fs.mkdtempSync(path.join(opts.tmpDir ?? os.tmpdir(), 'aic-bundle-'));
+  try {
+    const inner = path.join(dir, BUNDLE_SQLITE);
+    await extractWorkSqlite(file, inner, opts.limits).catch(rethrowBundle);
+    // zip 안의 zip 같은 것을 다시 풀지 않는다. 푼 것은 SQLite 파일이어야 한다
+    if (fileKind(inner) !== 'sqlite') throw new TransferError('INVALID_INPUT', `${BUNDLE_SQLITE} in the zip is not an AIC SQLite storage file`, 'zip_not_work', { name: BUNDLE_SQLITE });
+    const wanted = sqliteLargeFiles(inner);
+    const extracted: ExtractedOriginal[] = await extractOriginals(file, dir, new Map(wanted.map((w) => [w.digest, w.bytes])), opts.limits).catch(rethrowBundle);
+    const present = await alreadyStored(into, wanted);
+    for (const o of extracted) present.add(o.digest);
+    const put: string[] = [];
+    try {
+      if (!opts.check) {
+        for (const o of extracted) {
+          if (await into.hasLargeFile('', o.digest)) continue;
+          await into.putLargeFile('', o.digest, wanted.find((w) => w.digest === o.digest)!.mediaType, o.file);
+          put.push(o.digest);
+        }
+      }
+      const result = await importSqlite(into, inner, { ...opts, largePresent: present });
+      return wanted.length ? { ...result, originals: { stored: extracted.length, missing: wanted.length - present.size } } : result;
+    } catch (e) {
+      // 줄을 넣지 못했으면 방금 넣은 원본을 지운다. 다른 작업이 쓰는 것은 deleteLargeFile 이 남긴다
+      for (const d of put) await into.deleteLargeFile('', d).catch(() => undefined);
+      throw e;
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * file(보통의 AIC SQLite DB)의 모든 작업을 into 에 더한다. check 면 아무것도 넣지 않고 무엇을 할지만 돌려준다. 파일의 스키마 버전이
+ * into 보다 높거나, 작업이 없거나, 같은 id 의 참여자가 종류가 다르면 거절한다. 버전이 낮은 파일은 사본을 올려서 가져온다(032 35절). 넣은 뒤 같은 transaction 안에서 다시 읽어 표마다 줄 수와
+ * 바이트(sha256)가 넣은 것과 같은지 보고, 다르면 넣은 것을 모두 버리고 던진다.
+ */
+async function importSqlite(into: Storage, file: string, opts: SqliteImportOptions): Promise<ImportResult> {
+  // SQLite 드라이버는 SQLite 를 쓸 때만 불러온다(store.ts 의 openStorage 와 같다)
+  const { sqliteSchemaVersion } = await import('./sqlite.ts');
+  const version = sqliteSchemaVersion(file);
+  if (version === null) throw new TransferError('INVALID_INPUT', 'It is not an AIC SQLite storage file. Choose a file made with [Export all] or aic export', 'not_aic_file');
+  const want = await into.schemaVersion();
+  if (version > want) throw new TransferError('INVALID_INPUT', `The schema version of the file (${version}) is higher than this storage (${want}). It was exported by a newer version of aic. Update aic on this computer, then import it`, 'schema_newer', { version, want });
+  if (version < want) {
+    return withUpgradedCopy(file, async (copy) => {
+      if (sqliteSchemaVersion(copy) !== want) throw new TransferError('INVALID_INPUT', `Could not raise the schema version of the file (${version}) to match this storage (${want})`, 'schema_upgrade_failed', { version, want });
+      return { ...(await importSqlite(into, copy, opts)), upgradedFrom: version };
+    });
+  }
+  const source = await readSource(file);
+  const table = (name: string) => source.tables.get(name) ?? { columns: [], rows: [] };
+  const documents = table('documents');
+  if (documents.rows.length === 0) throw new TransferError('INVALID_INPUT', 'The file has no works', 'no_works');
+
+  return into.appendTables(async (target) => {
+    // 작업 id 와 이름. 파일의 차례대로 정한다
+    const existing = await target.select('documents', ['id', 'title']);
+    const takenIds = new Set(existing.map((r) => r[0] as string));
+    const takenTitles = new Set(existing.map((r) => (r[1] as string).trim()));
+    const [idAt, titleAt] = [col(documents.columns, 'id'), col(documents.columns, 'title')];
+    const works: ImportedWork[] = [];
+    for (const row of documents.rows) {
+      const from = row[idAt] as string;
+      const id = takenIds.has(from) ? freeId(takenIds) : from;
+      const title = freeTitle(row[titleAt] as string, takenTitles);
+      takenIds.add(id);
+      takenTitles.add(title.trim());
+      works.push({ from, id, title, originalTitle: row[titleAt] as string, newId: id !== from, renamed: title !== row[titleAt] });
+    }
+    const idOf = new Map(works.map((w) => [w.from, w.id]));
+
+    // 참여자. 같은 id 와 같은 종류면 그대로 쓰고, 없으면 더한다. 같은 id 의 다른 종류는 기록 전체의 참여자를 바꿔야 하므로 거절한다
+    const people = table('participants');
+    const [pid, pkind, pname] = [col(people.columns, 'id'), col(people.columns, 'kind'), col(people.columns, 'name')];
+    const known = new Map((await target.select('participants', ['id', 'kind'], { column: 'id', values: people.rows.map((r) => r[pid]) })).map((r) => [r[0] as string, r[1] as string]));
+    const participants: ImportResult['participants'] = { mapped: [], added: [] };
+    for (const r of people.rows) {
+      const [id, kind] = [r[pid] as string, r[pkind] as string];
+      const have = known.get(id);
+      if (have === undefined) participants.added.push({ id, kind, name: r[pname] as string });
+      else if (have === kind) participants.mapped.push(id);
+      else throw new TransferError('INVALID_INPUT', `Participant ${id} is ${have} in this storage and ${kind} in the file. Another participant has the same id, so it is not imported`, 'participant_kind_differs', { participant: id });
+    }
+
+    // blob 은 내용의 지문이 이름이다. 이미 있으면 다시 넣지 않는다
+    const blobs = table('blobs');
+    const digestAt = col(blobs.columns, 'digest');
+    const haveBlobs = new Set((await target.select('blobs', ['digest'], { column: 'digest', values: blobs.rows.map((r) => r[digestAt]) })).map((r) => r[0] as string));
+    const newBlobs = blobs.rows.filter((r) => !haveBlobs.has(r[digestAt] as string));
+
+    // 플러그인 목록은 더 높은 버전을 남긴다
+    const sourcePlugins = table('storage_plugins');
+    const [plAt, pvAt] = [col(sourcePlugins.columns, 'plugin'), col(sourcePlugins.columns, 'version')];
+    const targetPlugins = new Map((await target.select('storage_plugins', ['plugin', 'version'])).map((r) => [r[0] as string, r[1] as string]));
+    const plugins: ImportResult['plugins'] = sourcePlugins.rows.map((r) => {
+      const [plugin, version] = [r[plAt] as string, r[pvAt] as string];
+      const have = targetPlugins.get(plugin);
+      return { plugin, version, action: have === undefined ? 'added' : compareVersions(version, have) > 0 ? 'raised' : 'kept' };
+    });
+
+    // 작업에 매인 표는 작업 id 를 바꾸고, documents 는 이름도 바꾸고 가져온 때를 적는다
+    const now = new Date().toISOString();
+    const rewritten: TableBatch[] = [];
+    for (const [name, t] of source.tables) {
+      if (SHARED.includes(name)) continue;
+      if (name === 'documents') {
+        // 가져온 작업의 내용은 다른 사람이 썼다(rawdev 2026-11-25). 파일이 적은 값은 믿지 않고 이 저장소가 가져온 때를 늘 새로 적는다. 그래서 다시
+        // 내보내 다른 곳에 가져와도 그곳의 때로 표시되고, 표시를 지운 파일을 만들어도 표시가 붙는다
+        const importedAt = col(t.columns, 'imported_at');
+        // 보관 작업의 원래 작업(032 43.3절)은 같은 파일로 함께 들어온 작업일 때만 그 새 id 로 잇는다. 아니면 이 저장소의 다른 작업을 가리킬 수
+        // 있으므로 비운다. 그 작업은 보통의 작업으로 들어온다. 옛 파일에는 이 칸이 없다
+        const archiveOfAt = t.columns.indexOf('archive_of');
+        rewritten.push({
+          table: name,
+          columns: t.columns,
+          rows: t.rows.map((r) =>
+            r.map((v, i) =>
+              i === idAt
+                ? idOf.get(v as string)
+                : i === titleAt
+                  ? works.find((w) => w.from === r[idAt])!.title
+                  : i === importedAt
+                    ? now
+                    : i === archiveOfAt
+                      ? (typeof v === 'string' ? (idOf.get(v) ?? null) : null)
+                      : v,
+            ),
+          ),
+        });
+        continue;
+      }
+      const at = t.columns.indexOf('document');
+      if (at < 0) throw new Error(`Table ${name} has no work column, so it is unknown how to import it`);
+      let rows = t.rows.map((r) => r.map((v, i) => (i === at ? (idOf.get(v as string) ?? v) : v)));
+      // 원본이 실려 오지 않았고 이 저장소에도 없는 큰 파일은 가져온 때를 original_removed_at 에 적는다. "원본이 없다" 는 이 칸 하나로 안다
+      if (name === 'files') {
+        const [largeAt, removedAt, digestAt] = [col(t.columns, 'large'), col(t.columns, 'original_removed_at'), col(t.columns, 'digest')];
+        rows = rows.map((r) => (Number(r[largeAt]) === 1 && r[removedAt] === null && !opts.largePresent?.has(r[digestAt] as string) ? r.map((v, i) => (i === removedAt ? now : v)) : r));
+      }
+      rewritten.push({ table: name, columns: t.columns, rows });
+    }
+    const addedPeople = people.rows.filter((r) => participants.added.some((p) => p.id === r[pid]));
+    const rows: Record<string, number> = { participants: addedPeople.length, blobs: newBlobs.length };
+    for (const b of rewritten) rows[b.table] = b.rows.length;
+    const result: ImportResult = { checked: opts.check === true, works, participants, blobs: { reused: blobs.rows.length - newBlobs.length, added: newBlobs.length }, plugins, rows };
+    if (opts.check) return result;
+
+    if (addedPeople.length) await target.put({ table: 'participants', columns: people.columns, rows: addedPeople });
+    if (newBlobs.length) await target.put({ table: 'blobs', columns: blobs.columns, rows: newBlobs });
+    for (const b of rewritten) if (b.rows.length) await target.put(b);
+    for (const p of plugins) await target.notePlugin(p.plugin, p.version);
+    await verify(target, rewritten, works, people, participants, blobs, plugins);
+    return result;
+  });
+}
+
+/** 넣은 것을 같은 transaction 안에서 다시 읽어 견준다. 다르면 던져 넣은 것을 모두 버린다. */
+async function verify(
+  target: TableAppend,
+  rewritten: TableBatch[],
+  works: ImportedWork[],
+  people: { columns: string[]; rows: unknown[][] },
+  participants: ImportResult['participants'],
+  blobs: { columns: string[]; rows: unknown[][] },
+  plugins: ImportResult['plugins'],
+): Promise<void> {
+  const ids = works.map((w) => w.id);
+  const differ: string[] = [];
+  for (const b of rewritten) {
+    const ordered = (ROW_ORDER_TABLES as readonly string[]).includes(b.table);
+    const want = new TableDigest(b.table, b.columns, ordered);
+    want.add(b);
+    const got = new TableDigest(b.table, b.columns, ordered);
+    got.add({ table: b.table, columns: b.columns, rows: await target.select(b.table, b.columns, { column: b.table === 'documents' ? 'id' : 'document', values: ids }) });
+    if (got.rows !== want.rows || got.digest() !== want.digest()) differ.push(`${b.table} ${counted(want.rows, 'row')}, read back ${counted(got.rows, 'row')}`);
+  }
+  // blob 은 넣었든 이미 있었든 파일의 바이트와 같아야 한다
+  const [digestAt, contentAt] = [col(blobs.columns, 'digest'), col(blobs.columns, 'content')];
+  const stored = new Map((await target.select('blobs', ['digest', 'content'], { column: 'digest', values: blobs.rows.map((r) => r[digestAt]) })).map((r) => [r[0] as string, r[1] as Uint8Array]));
+  for (const r of blobs.rows) {
+    const s = stored.get(r[digestAt] as string);
+    if (!s || !Buffer.from(s).equals(Buffer.from(r[contentAt] as Uint8Array))) differ.push(`blob ${String(r[digestAt]).slice(0, 12)}`);
+  }
+  const [pid, pkind] = [col(people.columns, 'id'), col(people.columns, 'kind')];
+  const kinds = new Map((await target.select('participants', ['id', 'kind'], { column: 'id', values: people.rows.map((r) => r[pid]) })).map((r) => [r[0] as string, r[1] as string]));
+  for (const r of people.rows) if (kinds.get(r[pid] as string) !== r[pkind]) differ.push(`participant ${String(r[pid])}`);
+  if (participants.mapped.length + participants.added.length !== people.rows.length) differ.push('number of participants');
+  const versions = new Map((await target.select('storage_plugins', ['plugin', 'version'])).map((r) => [r[0] as string, r[1] as string]));
+  for (const p of plugins) {
+    const v = versions.get(p.plugin);
+    if (v === undefined || compareVersions(v, p.version) < 0) differ.push(`plugin ${p.plugin}`);
+  }
+  if (differ.length > 0) throw new TransferError('INVALID_STATE', `What was read back after importing differs from the file (${differ.join('; ')}). Everything added was discarded`, 'import_check_failed');
+}

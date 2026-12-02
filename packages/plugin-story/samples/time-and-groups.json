@@ -1,0 +1,989 @@
+{
+ "format": "aic-sample/1",
+ "title": "세 겹의 바다",
+ "plugins": [
+  {
+   "package": "aic.story",
+   "version": "0.4.0",
+   "title": "스토리 목록"
+  }
+ ],
+ "instances": [
+  {
+   "id": "p1",
+   "package": "aic.story",
+   "title": "스토리 목록"
+  }
+ ],
+ "revisions": [
+  {
+   "revision": "h1",
+   "who": "AI",
+   "kind": "init",
+   "summary": "작업을 만들었다: 세 겹의 바다",
+   "changes": [
+    {
+     "record": "p1",
+     "type": "instance",
+     "owner": null,
+     "before": null,
+     "after": {
+      "package": "aic.story",
+      "version": "0.4.0",
+      "digest": "c538bc8691bf9de077ebab9a29ab60581151f7ceb35f67b01809794082eddf12",
+      "dataVersion": 1,
+      "active": true
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h2",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "humanWords": [
+     {
+      "text": "할머니 순자, 엄마 미경, 딸 지우 삼대 이야기야. 할머니는 1953년 1월에 흥남에서 배를 타고 부산으로 피란 왔고, 엄마는 1979년 봄에 자갈치에 생선 가게를 열었어. 지우는 2008년 3월에 서울로 대학을 가면서 집을 떠났고. 이야기는 2023년 가을 지우가 할머니 장례식에 내려오는 데서 시작해서 과거를 오가게 하고 싶어.",
+      "source": "relayed_by_ai"
+     }
+    ]
+   },
+   "summary": "인물 만듦: 순자. 인물 만듦: 미경. 인물 만듦: 지우. 장소 만듦: 자갈치. 사실 더함(f1): 순자가 흥남에서 배를 타고 부산으로 피란 온다. 시각 1953년 1월. 사실 더함(f2): 미경이 자갈치에 생선 가게를 연다. 시각 1979년 4월. 사실 더함(f3): 지우가 서울의 대학에 가면서 집을 떠난다. 시각 2008년 3월. 사실 더함(f4): 순자가 세상을 떠나고 부산에서 장례를 치른다. 시각 2023년 10월. 장면 더함(s1): 지우가 15년 만에 부산에 내려와 할머니의 장례식장에 들어선다. 새 장면의 사실: 순자가 세상을 떠나고 부산에서 장례를 치른다(f4). 새 장면의 시점: 지우. 장면 더함(s2): 열 살 순자가 피란선 갑판에서 멀어지는 흥남 부두를 본다. 새 장면의 사실: 순자가 흥남에서 배를 타고 부산으로 피란 온다(f1). 새 장면의 시점: 순자. 장면 더함(s3): 미경이 자갈치의 가게 문을 처음 열고, 순자가 첫 손님으로 온다. 새 장면의 사실: 미경이 자갈치에 생선 가게를 연다(f2). 새 장면의 시점: 미경. 장면 더함(s4): 지우가 서울로 떠나는 아침, 미경은 가게에 나가느라 배웅하지 못한다. 새 장면의 사실: 지우가 서울의 대학에 가면서 집을 떠난다(f3). 새 장면의 시점: 지우",
+   "operations": [
+    {
+     "op": "node.add",
+     "as": "$순자",
+     "input": {
+      "name": "순자",
+      "kind": "인물",
+      "note": "할머니. 흥남에서 피란 왔다"
+     }
+    },
+    {
+     "op": "node.add",
+     "as": "$미경",
+     "input": {
+      "name": "미경",
+      "kind": "인물",
+      "note": "순자의 딸, 지우의 엄마. 자갈치 생선 가게 주인"
+     }
+    },
+    {
+     "op": "node.add",
+     "as": "$지우",
+     "input": {
+      "name": "지우",
+      "kind": "인물",
+      "note": "미경의 딸. 서울에서 산다"
+     }
+    },
+    {
+     "op": "node.add",
+     "as": "$자갈치",
+     "input": {
+      "name": "자갈치",
+      "kind": "장소",
+      "note": "부산의 어시장. 미경의 가게가 있다"
+     }
+    },
+    {
+     "op": "row.add",
+     "as": "$f1",
+     "input": {
+      "list": "fact",
+      "lines": [
+       "[순자]($순자)가 흥남에서 배를 타고 부산으로 피란 온다"
+      ],
+      "time": {
+       "text": "1953년 1월"
+      }
+     }
+    },
+    {
+     "op": "row.add",
+     "as": "$f2",
+     "input": {
+      "list": "fact",
+      "lines": [
+       "[미경]($미경)이 [자갈치]($자갈치)에 생선 가게를 연다"
+      ],
+      "time": {
+       "text": "1979년 4월"
+      }
+     }
+    },
+    {
+     "op": "row.add",
+     "as": "$f3",
+     "input": {
+      "list": "fact",
+      "lines": [
+       "[지우]($지우)가 서울의 대학에 가면서 집을 떠난다"
+      ],
+      "time": {
+       "text": "2008년 3월"
+      }
+     }
+    },
+    {
+     "op": "row.add",
+     "as": "$f4",
+     "input": {
+      "list": "fact",
+      "lines": [
+       "[순자]($순자)가 세상을 떠나고 부산에서 장례를 치른다"
+      ],
+      "time": {
+       "text": "2023년 10월"
+      }
+     }
+    },
+    {
+     "op": "row.add",
+     "as": "$s1",
+     "input": {
+      "list": "scene",
+      "title": "장례식장",
+      "lines": [
+       "[지우]($지우)가 15년 만에 부산에 내려와 할머니의 장례식장에 들어선다"
+      ],
+      "meta": {
+       "facts": [
+        "$f4"
+       ],
+       "pov": "$지우"
+      }
+     }
+    },
+    {
+     "op": "row.add",
+     "as": "$s2",
+     "input": {
+      "list": "scene",
+      "title": "피란선",
+      "lines": [
+       "열 살 [순자]($순자)가 피란선 갑판에서 멀어지는 흥남 부두를 본다"
+      ],
+      "meta": {
+       "facts": [
+        "$f1"
+       ],
+       "pov": "$순자"
+      }
+     }
+    },
+    {
+     "op": "row.add",
+     "as": "$s3",
+     "input": {
+      "list": "scene",
+      "title": "가게 문을 여는 날",
+      "lines": [
+       "[미경]($미경)이 [자갈치]($자갈치)의 가게 문을 처음 열고, [순자]($순자)가 첫 손님으로 온다"
+      ],
+      "meta": {
+       "facts": [
+        "$f2"
+       ],
+       "pov": "$미경"
+      }
+     }
+    },
+    {
+     "op": "row.add",
+     "as": "$s4",
+     "input": {
+      "list": "scene",
+      "title": "떠나는 아침",
+      "lines": [
+       "[지우]($지우)가 서울로 떠나는 아침, [미경]($미경)은 가게에 나가느라 배웅하지 못한다"
+      ],
+      "meta": {
+       "facts": [
+        "$f3"
+       ],
+       "pov": "$지우"
+      }
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "n1",
+     "type": "node",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "순자",
+      "kind": "인물",
+      "note": "할머니. 흥남에서 피란 왔다"
+     }
+    },
+    {
+     "record": "n2",
+     "type": "node",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "미경",
+      "kind": "인물",
+      "note": "순자의 딸, 지우의 엄마. 자갈치 생선 가게 주인"
+     }
+    },
+    {
+     "record": "n3",
+     "type": "node",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "지우",
+      "kind": "인물",
+      "note": "미경의 딸. 서울에서 산다"
+     }
+    },
+    {
+     "record": "n4",
+     "type": "node",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "자갈치",
+      "kind": "장소",
+      "note": "부산의 어시장. 미경의 가게가 있다"
+     }
+    },
+    {
+     "record": "f1",
+     "type": "row",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "list": "fact",
+      "order": "V",
+      "time": {
+       "lo": "-536457600000000000",
+       "hi": "-533779200000000000",
+       "written": {
+        "world": null,
+        "text": "1953년 1월"
+       }
+      }
+     }
+    },
+    {
+     "record": "l1",
+     "type": "line",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "f1",
+      "order": "V",
+      "text": [
+       {
+        "node": "n1"
+       },
+       "가 흥남에서 배를 타고 부산으로 피란 온다"
+      ]
+     }
+    },
+    {
+     "record": "f2",
+     "type": "row",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "list": "fact",
+      "order": "W",
+      "time": {
+       "lo": "291772800000000000",
+       "hi": "294364800000000000",
+       "written": {
+        "world": null,
+        "text": "1979년 4월"
+       }
+      }
+     }
+    },
+    {
+     "record": "l2",
+     "type": "line",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "f2",
+      "order": "V",
+      "text": [
+       {
+        "node": "n2"
+       },
+       "이 ",
+       {
+        "node": "n4"
+       },
+       "에 생선 가게를 연다"
+      ]
+     }
+    },
+    {
+     "record": "f3",
+     "type": "row",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "list": "fact",
+      "order": "X",
+      "time": {
+       "lo": "1204329600000000000",
+       "hi": "1207008000000000000",
+       "written": {
+        "world": null,
+        "text": "2008년 3월"
+       }
+      }
+     }
+    },
+    {
+     "record": "l3",
+     "type": "line",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "f3",
+      "order": "V",
+      "text": [
+       {
+        "node": "n3"
+       },
+       "가 서울의 대학에 가면서 집을 떠난다"
+      ]
+     }
+    },
+    {
+     "record": "f4",
+     "type": "row",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "list": "fact",
+      "order": "Y",
+      "time": {
+       "lo": "1696118400000000000",
+       "hi": "1698796800000000000",
+       "written": {
+        "world": null,
+        "text": "2023년 10월"
+       }
+      }
+     }
+    },
+    {
+     "record": "l4",
+     "type": "line",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "f4",
+      "order": "V",
+      "text": [
+       {
+        "node": "n1"
+       },
+       "가 세상을 떠나고 부산에서 장례를 치른다"
+      ]
+     }
+    },
+    {
+     "record": "s1",
+     "type": "row",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "list": "scene",
+      "order": "V",
+      "title": "장례식장",
+      "meta": {
+       "facts": [
+        "f4"
+       ],
+       "pov": "n3"
+      }
+     }
+    },
+    {
+     "record": "l5",
+     "type": "line",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "s1",
+      "order": "V",
+      "text": [
+       {
+        "node": "n3"
+       },
+       "가 15년 만에 부산에 내려와 할머니의 장례식장에 들어선다"
+      ]
+     }
+    },
+    {
+     "record": "s2",
+     "type": "row",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "list": "scene",
+      "order": "W",
+      "title": "피란선",
+      "meta": {
+       "facts": [
+        "f1"
+       ],
+       "pov": "n1"
+      }
+     }
+    },
+    {
+     "record": "l6",
+     "type": "line",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "s2",
+      "order": "V",
+      "text": [
+       "열 살 ",
+       {
+        "node": "n1"
+       },
+       "가 피란선 갑판에서 멀어지는 흥남 부두를 본다"
+      ]
+     }
+    },
+    {
+     "record": "s3",
+     "type": "row",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "list": "scene",
+      "order": "X",
+      "title": "가게 문을 여는 날",
+      "meta": {
+       "facts": [
+        "f2"
+       ],
+       "pov": "n2"
+      }
+     }
+    },
+    {
+     "record": "l7",
+     "type": "line",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "s3",
+      "order": "V",
+      "text": [
+       {
+        "node": "n2"
+       },
+       "이 ",
+       {
+        "node": "n4"
+       },
+       "의 가게 문을 처음 열고, ",
+       {
+        "node": "n1"
+       },
+       "가 첫 손님으로 온다"
+      ]
+     }
+    },
+    {
+     "record": "s4",
+     "type": "row",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "list": "scene",
+      "order": "Y",
+      "title": "떠나는 아침",
+      "meta": {
+       "facts": [
+        "f3"
+       ],
+       "pov": "n3"
+      }
+     }
+    },
+    {
+     "record": "l8",
+     "type": "line",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "s4",
+      "order": "V",
+      "text": [
+       {
+        "node": "n3"
+       },
+       "가 서울로 떠나는 아침, ",
+       {
+        "node": "n2"
+       },
+       "은 가게에 나가느라 배웅하지 못한다"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h4",
+   "who": "사람",
+   "kind": "op",
+   "summary": "장면 더함(s5): 장례 마지막 날, 지우와 미경이 할머니의 관을 따라 바다가 보이는 길을 걷는다. 새 장면의 사실: 순자가 세상을 떠나고 부산에서 장례를 치른다(f4). 새 장면의 시점: 지우",
+   "operations": [
+    {
+     "op": "row.add",
+     "input": {
+      "list": "scene",
+      "title": "발인",
+      "lines": [
+       "장례 마지막 날, 지우와 미경이 할머니의 관을 따라 바다가 보이는 길을 걷는다"
+      ],
+      "meta": {
+       "facts": [
+        "f4"
+       ],
+       "pov": "n3"
+      }
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "s5",
+     "type": "row",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "list": "scene",
+      "order": "Z",
+      "title": "발인",
+      "meta": {
+       "facts": [
+        "f4"
+       ],
+       "pov": "n3"
+      }
+     }
+    },
+    {
+     "record": "l9",
+     "type": "line",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "s5",
+      "order": "V",
+      "text": [
+       "장례 마지막 날, 지우와 미경이 할머니의 관을 따라 바다가 보이는 길을 걷는다"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h6",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "humanWords": [
+     {
+      "text": "아 할머니 피란은 1953년이 아니라 흥남 철수 때라 1950년 12월이야. 그리고 그때 할머니는 열 살이 아니라 열세 살이었어.",
+      "source": "relayed_by_ai"
+     }
+    ]
+   },
+   "summary": "시각 바꿈(f1): 1950년 12월. l1: \"순자가 흥남에서 배를 타고 부산으로 피란 온다\" 에서 \"순자가 흥남 철수 때 배를 타고 부산으로 피란 온다. 그때 순자는 열세 살이다\" 로. l6: \"열 살 순자가 피란선 갑판에서 멀어지는 흥남 부두를 본다\" 에서 \"열세 살 순자가 피란선 갑판에서 멀어지는 흥남 부두를 본다\" 로",
+   "operations": [
+    {
+     "op": "row.update",
+     "input": {
+      "row": "f1",
+      "time": {
+       "text": "1950년 12월"
+      }
+     }
+    },
+    {
+     "op": "line.update",
+     "input": {
+      "line": "l1",
+      "text": "[순자](n1)가 흥남 철수 때 배를 타고 부산으로 피란 온다. 그때 순자는 열세 살이다"
+     }
+    },
+    {
+     "op": "line.update",
+     "input": {
+      "line": "l6",
+      "text": "열세 살 [순자](n1)가 피란선 갑판에서 멀어지는 흥남 부두를 본다"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "f1",
+     "type": "row",
+     "owner": "p1",
+     "before": {
+      "list": "fact",
+      "order": "V",
+      "time": {
+       "lo": "-536457600000000000",
+       "hi": "-533779200000000000",
+       "written": {
+        "world": null,
+        "text": "1953년 1월"
+       }
+      }
+     },
+     "after": {
+      "list": "fact",
+      "order": "V",
+      "time": {
+       "lo": "-602294400000000000",
+       "hi": "-599616000000000000",
+       "written": {
+        "world": null,
+        "text": "1950년 12월"
+       }
+      }
+     }
+    },
+    {
+     "record": "l1",
+     "type": "line",
+     "owner": "p1",
+     "before": {
+      "parent": "f1",
+      "order": "V",
+      "text": [
+       {
+        "node": "n1"
+       },
+       "가 흥남에서 배를 타고 부산으로 피란 온다"
+      ]
+     },
+     "after": {
+      "parent": "f1",
+      "order": "V",
+      "text": [
+       {
+        "node": "n1"
+       },
+       "가 흥남 철수 때 배를 타고 부산으로 피란 온다. 그때 순자는 열세 살이다"
+      ]
+     }
+    },
+    {
+     "record": "l6",
+     "type": "line",
+     "owner": "p1",
+     "before": {
+      "parent": "s2",
+      "order": "V",
+      "text": [
+       "열 살 ",
+       {
+        "node": "n1"
+       },
+       "가 피란선 갑판에서 멀어지는 흥남 부두를 본다"
+      ]
+     },
+     "after": {
+      "parent": "s2",
+      "order": "V",
+      "text": [
+       "열세 살 ",
+       {
+        "node": "n1"
+       },
+       "가 피란선 갑판에서 멀어지는 흥남 부두를 본다"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h7",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "humanWords": [
+     {
+      "text": "장면을 둘로 묶어 줘. 장례식 날 장면들은 '지금', 지난 일은 '그때'로. 지금이 앞에 오고, 장례식 장면 둘은 맨 앞과 맨 뒤에 떨어져 있어도 돼. 그러니까 1부 지금(장례식장), 2부 그때(피란선, 가게, 떠나는 아침), 3부 다시 지금(발인)으로 해 줘.",
+      "source": "relayed_by_ai"
+     }
+    ]
+   },
+   "summary": "묶음 만듦(g1): \"1부 지금\". 장면 1개를 넣음. 묶음 만듦(g2): \"2부 그때\". 장면 3개를 넣음. 묶음 만듦(g3): \"3부 다시 지금\". 장면 1개를 넣음",
+   "operations": [
+    {
+     "op": "group.add",
+     "input": {
+      "title": "1부 지금",
+      "items": [
+       "s1"
+      ]
+     }
+    },
+    {
+     "op": "group.add",
+     "input": {
+      "title": "2부 그때",
+      "items": [
+       "s2",
+       "s3",
+       "s4"
+      ]
+     }
+    },
+    {
+     "op": "group.add",
+     "input": {
+      "title": "3부 다시 지금",
+      "items": [
+       "s5"
+      ]
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "g1",
+     "type": "group",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "title": "1부 지금",
+      "parent": null,
+      "order": "V"
+     }
+    },
+    {
+     "record": "s1",
+     "type": "row",
+     "owner": "p1",
+     "before": {
+      "list": "scene",
+      "order": "V",
+      "title": "장례식장",
+      "meta": {
+       "facts": [
+        "f4"
+       ],
+       "pov": "n3"
+      }
+     },
+     "after": {
+      "list": "scene",
+      "order": "V",
+      "title": "장례식장",
+      "meta": {
+       "facts": [
+        "f4"
+       ],
+       "pov": "n3"
+      },
+      "group": "g1"
+     }
+    },
+    {
+     "record": "g2",
+     "type": "group",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "title": "2부 그때",
+      "parent": null,
+      "order": "X"
+     }
+    },
+    {
+     "record": "s2",
+     "type": "row",
+     "owner": "p1",
+     "before": {
+      "list": "scene",
+      "order": "W",
+      "title": "피란선",
+      "meta": {
+       "facts": [
+        "f1"
+       ],
+       "pov": "n1"
+      }
+     },
+     "after": {
+      "list": "scene",
+      "order": "V",
+      "title": "피란선",
+      "meta": {
+       "facts": [
+        "f1"
+       ],
+       "pov": "n1"
+      },
+      "group": "g2"
+     }
+    },
+    {
+     "record": "s3",
+     "type": "row",
+     "owner": "p1",
+     "before": {
+      "list": "scene",
+      "order": "X",
+      "title": "가게 문을 여는 날",
+      "meta": {
+       "facts": [
+        "f2"
+       ],
+       "pov": "n2"
+      }
+     },
+     "after": {
+      "list": "scene",
+      "order": "W",
+      "title": "가게 문을 여는 날",
+      "meta": {
+       "facts": [
+        "f2"
+       ],
+       "pov": "n2"
+      },
+      "group": "g2"
+     }
+    },
+    {
+     "record": "s4",
+     "type": "row",
+     "owner": "p1",
+     "before": {
+      "list": "scene",
+      "order": "Y",
+      "title": "떠나는 아침",
+      "meta": {
+       "facts": [
+        "f3"
+       ],
+       "pov": "n3"
+      }
+     },
+     "after": {
+      "list": "scene",
+      "order": "X",
+      "title": "떠나는 아침",
+      "meta": {
+       "facts": [
+        "f3"
+       ],
+       "pov": "n3"
+      },
+      "group": "g2"
+     }
+    },
+    {
+     "record": "g3",
+     "type": "group",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "title": "3부 다시 지금",
+      "parent": null,
+      "order": "Y"
+     }
+    },
+    {
+     "record": "s5",
+     "type": "row",
+     "owner": "p1",
+     "before": {
+      "list": "scene",
+      "order": "Z",
+      "title": "발인",
+      "meta": {
+       "facts": [
+        "f4"
+       ],
+       "pov": "n3"
+      }
+     },
+     "after": {
+      "list": "scene",
+      "order": "V",
+      "title": "발인",
+      "meta": {
+       "facts": [
+        "f4"
+       ],
+       "pov": "n3"
+      },
+      "group": "g3"
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h9",
+   "who": "사람",
+   "kind": "op",
+   "summary": "옮김(s4): 맨 앞으로",
+   "operations": [
+    {
+     "op": "row.move",
+     "input": {
+      "row": "s4",
+      "group": "g2",
+      "after": null
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "s4",
+     "type": "row",
+     "owner": "p1",
+     "before": {
+      "list": "scene",
+      "order": "X",
+      "title": "떠나는 아침",
+      "meta": {
+       "facts": [
+        "f3"
+       ],
+       "pov": "n3"
+      },
+      "group": "g2"
+     },
+     "after": {
+      "list": "scene",
+      "order": "U",
+      "title": "떠나는 아침",
+      "meta": {
+       "facts": [
+        "f3"
+       ],
+       "pov": "n3"
+      },
+      "group": "g2"
+     }
+    }
+   ]
+  }
+ ]
+}

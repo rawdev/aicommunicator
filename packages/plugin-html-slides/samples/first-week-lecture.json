@@ -1,0 +1,390 @@
+{
+  "format": "aic-sample/1",
+  "title": "신입 교육 첫 주 강의",
+  "plugins": [
+    {
+      "package": "aic.html-slides",
+      "version": "0.5.1",
+      "title": "HTML Slides"
+    }
+  ],
+  "instances": [
+    {
+      "id": "p1",
+      "package": "aic.html-slides",
+      "title": "HTML Slides"
+    }
+  ],
+  "revisions": [
+    {
+      "revision": "h1",
+      "who": "AI",
+      "kind": "init",
+      "summary": "작업을 만들었다: 신입 교육 첫 주 강의",
+      "changes": [
+        {
+          "record": "p1",
+          "type": "instance",
+          "owner": null,
+          "before": null,
+          "after": {
+            "package": "aic.html-slides",
+            "version": "0.5.1",
+            "digest": "d650f64547bbd06f30e62b4dd5167da34b975fd1dd667f1120ef59f7e513d459",
+            "dataVersion": 1,
+            "active": true
+          }
+        }
+      ]
+    },
+    {
+      "revision": "h2",
+      "who": "사람",
+      "kind": "op",
+      "summary": "Deck started (dk1): copied sample light-lecture (밝은 강의) version 1 in 4 pages, reason: 글이 많은 강의라 밝은 쪽이 읽기 편해서.",
+      "operations": [
+        {
+          "op": "deck.write",
+          "input": {
+            "sample": "light-lecture",
+            "reason": "글이 많은 강의라 밝은 쪽이 읽기 편해서"
+          }
+        }
+      ],
+      "changes": [
+        {
+          "record": "sl1",
+          "type": "slide",
+          "owner": "p1",
+          "before": null,
+          "after": {
+            "deck": "dk1",
+            "html": "<div class=\"page cover\" data-aic-key=\"page\">\n  <p class=\"kicker\" data-aic-key=\"kicker\">2026 가을 강의</p>\n  <h1 class=\"title\" data-aic-key=\"title\">빛으로 그리는 풍경</h1>\n  <p class=\"subtitle\" data-aic-key=\"subtitle\">색과 거리의 기초</p>\n  <a class=\"go\" href=\"#next\" data-aic-key=\"start\">시작하기</a>\n</div>",
+            "files": {},
+            "styles": {}
+          }
+        },
+        {
+          "record": "sl2",
+          "type": "slide",
+          "owner": "p1",
+          "before": null,
+          "after": {
+            "deck": "dk1",
+            "html": "<div class=\"page list\" data-aic-key=\"e1\">\n  <h2 class=\"heading\" data-aic-key=\"heading\">오늘 다룰 것</h2>\n  <ul class=\"points\" data-aic-key=\"points\">\n    <li data-aic-key=\"point-1\">빛의 방향과 그림자</li>\n    <li data-aic-key=\"point-2\">가까운 색과 먼 색</li>\n    <li data-aic-key=\"point-3\">한 장면에 한 가지 중심</li>\n  </ul>\n</div>",
+            "files": {},
+            "styles": {}
+          }
+        },
+        {
+          "record": "sl3",
+          "type": "slide",
+          "owner": "p1",
+          "before": null,
+          "after": {
+            "deck": "dk1",
+            "html": "<div class=\"page picture\" data-aic-key=\"e2\">\n  <img class=\"art\" src=\"data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%201200%20800%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22s%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%220%22%20y2%3D%221%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%23f3d9b1%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23c98f6b%22%2F%3E%3C%2FlinearGradient%3E%3ClinearGradient%20id%3D%22w%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%221%22%20y2%3D%221%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%232f5d73%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%231b3442%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20width%3D%221200%22%20height%3D%22800%22%20fill%3D%22url(%23s)%22%2F%3E%3Ccircle%20cx%3D%22880%22%20cy%3D%22250%22%20r%3D%22120%22%20fill%3D%22%23fff4dc%22%20opacity%3D%22.85%22%2F%3E%3Cpath%20d%3D%22M0%20520%20C200%20470%20360%20560%20600%20520%20S1000%20470%201200%20520%20V800%20H0Z%22%20fill%3D%22url(%23w)%22%2F%3E%3Cg%20fill%3D%22%23355e3b%22%3E%3Cellipse%20cx%3D%22260%22%20cy%3D%22500%22%20rx%3D%2290%22%20ry%3D%2240%22%2F%3E%3Cellipse%20cx%3D%22420%22%20cy%3D%22490%22%20rx%3D%2260%22%20ry%3D%2228%22%2F%3E%3Cellipse%20cx%3D%22760%22%20cy%3D%22505%22%20rx%3D%22110%22%20ry%3D%2236%22%2F%3E%3C%2Fg%3E%3Cg%20fill%3D%22%239fb8c9%22%20opacity%3D%22.7%22%3E%3Cellipse%20cx%3D%221000%22%20cy%3D%22470%22%20rx%3D%22160%22%20ry%3D%2230%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E\" alt=\"강과 언덕 그림\" data-aic-key=\"art\">\n  <div class=\"words\" data-aic-key=\"words\">\n    <h2 class=\"heading\" data-aic-key=\"e3\">먼 곳은 옅게</h2>\n    <p class=\"caption\" data-aic-key=\"caption\">멀리 있는 언덕일수록 하늘색에 가까워진다.</p>\n  </div>\n</div>",
+            "files": {},
+            "styles": {}
+          }
+        },
+        {
+          "record": "sl4",
+          "type": "slide",
+          "owner": "p1",
+          "before": null,
+          "after": {
+            "deck": "dk1",
+            "html": "<div class=\"page closing\" data-aic-key=\"e4\">\n  <h2 class=\"title\" data-aic-key=\"e5\">고맙습니다</h2>\n  <p class=\"contact\" data-aic-key=\"contact\">질문은 강의 게시판에 남겨 주세요</p>\n  <a class=\"go\" href=\"#first\" data-aic-key=\"again\">처음으로</a>\n</div>",
+            "files": {},
+            "styles": {}
+          }
+        },
+        {
+          "record": "dk1",
+          "type": "deck",
+          "owner": "p1",
+          "before": null,
+          "after": {
+            "v": 3,
+            "title": "빛으로 그리는 풍경",
+            "lang": "ko",
+            "css": ".aic-slide{background:#fbfaf7;color:#22262b;font-family:\"Pretendard\",\"Malgun Gothic\",system-ui,sans-serif}\n.page{position:absolute;inset:0;padding:120px 160px;box-sizing:border-box;display:flex;flex-direction:column}\n.cover{justify-content:center;gap:28px}\n.kicker{margin:0;font-size:32px;letter-spacing:.08em;color:#8a6d4b}\n.cover .title{margin:0;font-size:120px;line-height:1.1;font-weight:700}\n.subtitle{margin:0;font-size:44px;color:#5b636c}\n.go{align-self:flex-start;margin-top:40px;font-size:32px;color:#1f6a8c;text-decoration:none;border-bottom:3px solid currentColor;padding-bottom:4px}\n.go:hover{color:#0f3d52}\n.heading{margin:0 0 56px;font-size:72px;line-height:1.15;font-weight:700}\n.points{margin:0;padding:0 0 0 48px;font-size:44px;line-height:1.5;display:flex;flex-direction:column;gap:24px}\n.points li::marker{color:#c98f6b}\n.picture{flex-direction:row;align-items:center;gap:80px}\n.art{width:960px;height:640px;object-fit:cover;border-radius:12px}\n.words{flex:1}\n.picture .heading{margin-bottom:32px}\n.caption{margin:0;font-size:40px;line-height:1.5;color:#4a525b}\n.closing{justify-content:center;align-items:center;text-align:center;gap:32px}\n.closing .title{margin:0;font-size:132px;font-weight:700}\n.contact{margin:0;font-size:40px;color:#5b636c}\n.closing .go{align-self:center}\n.aic-nav{font:28px/1 \"Malgun Gothic\",system-ui,sans-serif;color:#7a828b}\n.aic-nav a,.aic-nav button{color:#1f6a8c;text-decoration:none;background:none;border:0;font:inherit;cursor:pointer;padding:8px 12px}\n.aic-nav a:hover,.aic-nav button:hover{color:#0f3d52}",
+            "nav": true,
+            "order": [
+              "sl1",
+              "sl2",
+              "sl3",
+              "sl4"
+            ],
+            "sample": {
+              "id": "light-lecture",
+              "version": "1",
+              "title": "밝은 강의"
+            },
+            "reason": "글이 많은 강의라 밝은 쪽이 읽기 편해서"
+          }
+        }
+      ]
+    },
+    {
+      "revision": "h4",
+      "who": "AI",
+      "kind": "op",
+      "cause": {
+        "humanWords": [
+          {
+            "text": "표지 제목은 \"신입 교육: 첫 주 안내\", 부제는 \"첫 주에 할 일과 만날 사람\" 으로 바꿔 줘",
+            "source": "relayed_by_ai"
+          }
+        ]
+      },
+      "summary": "page 1 element title (h1) text \"빛으로 그리는 풍경\" to \"신입 교육: 첫 주 안내\". page 1 element subtitle (p) text \"색과 거리의 기초\" to \"첫 주에 할 일과 만날 사람\".",
+      "operations": [
+        {
+          "op": "text.set",
+          "input": {
+            "element": "title",
+            "text": "신입 교육: 첫 주 안내"
+          }
+        },
+        {
+          "op": "text.set",
+          "input": {
+            "element": "subtitle",
+            "text": "첫 주에 할 일과 만날 사람"
+          }
+        }
+      ],
+      "changes": [
+        {
+          "record": "sl1",
+          "type": "slide",
+          "owner": "p1",
+          "before": {
+            "deck": "dk1",
+            "html": "<div class=\"page cover\" data-aic-key=\"page\">\n  <p class=\"kicker\" data-aic-key=\"kicker\">2026 가을 강의</p>\n  <h1 class=\"title\" data-aic-key=\"title\">빛으로 그리는 풍경</h1>\n  <p class=\"subtitle\" data-aic-key=\"subtitle\">색과 거리의 기초</p>\n  <a class=\"go\" href=\"#next\" data-aic-key=\"start\">시작하기</a>\n</div>",
+            "files": {},
+            "styles": {}
+          },
+          "after": {
+            "deck": "dk1",
+            "html": "<div class=\"page cover\" data-aic-key=\"page\">\n  <p class=\"kicker\" data-aic-key=\"kicker\">2026 가을 강의</p>\n  <h1 class=\"title\" data-aic-key=\"title\">신입 교육: 첫 주 안내</h1>\n  <p class=\"subtitle\" data-aic-key=\"subtitle\">첫 주에 할 일과 만날 사람</p>\n  <a class=\"go\" href=\"#next\" data-aic-key=\"start\">시작하기</a>\n</div>",
+            "files": {},
+            "styles": {}
+          }
+        }
+      ]
+    },
+    {
+      "revision": "h5",
+      "who": "AI",
+      "kind": "op",
+      "cause": {
+        "humanWords": [
+          {
+            "text": "목록 페이지 뒤에 첫 주 일정 페이지를 넣어 줘. 월요일 자리 배정과 계정 받기, 수요일 팀별 소개와 점심, 금요일 첫 주 돌아보기야",
+            "source": "relayed_by_ai"
+          }
+        ]
+      },
+      "summary": "Page added (sl5): page 3 of 5, 6 elements.",
+      "operations": [
+        {
+          "op": "slide.write",
+          "as": "$plan",
+          "input": {
+            "html": "<div class=\"page list\">\n  <h2 class=\"heading\">첫 주 일정</h2>\n  <ul class=\"points\">\n    <li>월요일: 자리 배정과 계정 받기</li>\n    <li>수요일: 팀별 소개와 점심</li>\n    <li>금요일: 첫 주 돌아보기</li>\n  </ul>\n</div>",
+            "after": "sl2"
+          }
+        }
+      ],
+      "changes": [
+        {
+          "record": "sl5",
+          "type": "slide",
+          "owner": "p1",
+          "before": null,
+          "after": {
+            "deck": "dk1",
+            "html": "<div class=\"page list\" data-aic-key=\"e6\">\n  <h2 class=\"heading\" data-aic-key=\"e7\">첫 주 일정</h2>\n  <ul class=\"points\" data-aic-key=\"e8\">\n    <li data-aic-key=\"e9\">월요일: 자리 배정과 계정 받기</li>\n    <li data-aic-key=\"e10\">수요일: 팀별 소개와 점심</li>\n    <li data-aic-key=\"e11\">금요일: 첫 주 돌아보기</li>\n  </ul>\n</div>",
+            "files": {},
+            "styles": {}
+          }
+        },
+        {
+          "record": "dk1",
+          "type": "deck",
+          "owner": "p1",
+          "before": {
+            "v": 3,
+            "title": "빛으로 그리는 풍경",
+            "lang": "ko",
+            "css": ".aic-slide{background:#fbfaf7;color:#22262b;font-family:\"Pretendard\",\"Malgun Gothic\",system-ui,sans-serif}\n.page{position:absolute;inset:0;padding:120px 160px;box-sizing:border-box;display:flex;flex-direction:column}\n.cover{justify-content:center;gap:28px}\n.kicker{margin:0;font-size:32px;letter-spacing:.08em;color:#8a6d4b}\n.cover .title{margin:0;font-size:120px;line-height:1.1;font-weight:700}\n.subtitle{margin:0;font-size:44px;color:#5b636c}\n.go{align-self:flex-start;margin-top:40px;font-size:32px;color:#1f6a8c;text-decoration:none;border-bottom:3px solid currentColor;padding-bottom:4px}\n.go:hover{color:#0f3d52}\n.heading{margin:0 0 56px;font-size:72px;line-height:1.15;font-weight:700}\n.points{margin:0;padding:0 0 0 48px;font-size:44px;line-height:1.5;display:flex;flex-direction:column;gap:24px}\n.points li::marker{color:#c98f6b}\n.picture{flex-direction:row;align-items:center;gap:80px}\n.art{width:960px;height:640px;object-fit:cover;border-radius:12px}\n.words{flex:1}\n.picture .heading{margin-bottom:32px}\n.caption{margin:0;font-size:40px;line-height:1.5;color:#4a525b}\n.closing{justify-content:center;align-items:center;text-align:center;gap:32px}\n.closing .title{margin:0;font-size:132px;font-weight:700}\n.contact{margin:0;font-size:40px;color:#5b636c}\n.closing .go{align-self:center}\n.aic-nav{font:28px/1 \"Malgun Gothic\",system-ui,sans-serif;color:#7a828b}\n.aic-nav a,.aic-nav button{color:#1f6a8c;text-decoration:none;background:none;border:0;font:inherit;cursor:pointer;padding:8px 12px}\n.aic-nav a:hover,.aic-nav button:hover{color:#0f3d52}",
+            "nav": true,
+            "order": [
+              "sl1",
+              "sl2",
+              "sl3",
+              "sl4"
+            ],
+            "sample": {
+              "id": "light-lecture",
+              "version": "1",
+              "title": "밝은 강의"
+            },
+            "reason": "글이 많은 강의라 밝은 쪽이 읽기 편해서"
+          },
+          "after": {
+            "v": 3,
+            "title": "빛으로 그리는 풍경",
+            "lang": "ko",
+            "css": ".aic-slide{background:#fbfaf7;color:#22262b;font-family:\"Pretendard\",\"Malgun Gothic\",system-ui,sans-serif}\n.page{position:absolute;inset:0;padding:120px 160px;box-sizing:border-box;display:flex;flex-direction:column}\n.cover{justify-content:center;gap:28px}\n.kicker{margin:0;font-size:32px;letter-spacing:.08em;color:#8a6d4b}\n.cover .title{margin:0;font-size:120px;line-height:1.1;font-weight:700}\n.subtitle{margin:0;font-size:44px;color:#5b636c}\n.go{align-self:flex-start;margin-top:40px;font-size:32px;color:#1f6a8c;text-decoration:none;border-bottom:3px solid currentColor;padding-bottom:4px}\n.go:hover{color:#0f3d52}\n.heading{margin:0 0 56px;font-size:72px;line-height:1.15;font-weight:700}\n.points{margin:0;padding:0 0 0 48px;font-size:44px;line-height:1.5;display:flex;flex-direction:column;gap:24px}\n.points li::marker{color:#c98f6b}\n.picture{flex-direction:row;align-items:center;gap:80px}\n.art{width:960px;height:640px;object-fit:cover;border-radius:12px}\n.words{flex:1}\n.picture .heading{margin-bottom:32px}\n.caption{margin:0;font-size:40px;line-height:1.5;color:#4a525b}\n.closing{justify-content:center;align-items:center;text-align:center;gap:32px}\n.closing .title{margin:0;font-size:132px;font-weight:700}\n.contact{margin:0;font-size:40px;color:#5b636c}\n.closing .go{align-self:center}\n.aic-nav{font:28px/1 \"Malgun Gothic\",system-ui,sans-serif;color:#7a828b}\n.aic-nav a,.aic-nav button{color:#1f6a8c;text-decoration:none;background:none;border:0;font:inherit;cursor:pointer;padding:8px 12px}\n.aic-nav a:hover,.aic-nav button:hover{color:#0f3d52}",
+            "nav": true,
+            "order": [
+              "sl1",
+              "sl2",
+              "sl5",
+              "sl3",
+              "sl4"
+            ],
+            "sample": {
+              "id": "light-lecture",
+              "version": "1",
+              "title": "밝은 강의"
+            },
+            "reason": "글이 많은 강의라 밝은 쪽이 읽기 편해서"
+          }
+        }
+      ]
+    },
+    {
+      "revision": "h6",
+      "who": "AI",
+      "kind": "op",
+      "cause": {
+        "selection": {
+          "kind": "concept",
+          "instance": "p1",
+          "role": "change",
+          "said": "제목과 부제가 너무 붙어 보여. 조금 띄워 줘",
+          "records": [
+            "sl1"
+          ]
+        }
+      },
+      "summary": "page 1 subtitle (p) margin-top: deck CSS to 40px.",
+      "operations": [
+        {
+          "op": "style.set",
+          "input": {
+            "element": "subtitle",
+            "property": "margin-top",
+            "value": "40px"
+          }
+        }
+      ],
+      "changes": [
+        {
+          "record": "sl1",
+          "type": "slide",
+          "owner": "p1",
+          "before": {
+            "deck": "dk1",
+            "html": "<div class=\"page cover\" data-aic-key=\"page\">\n  <p class=\"kicker\" data-aic-key=\"kicker\">2026 가을 강의</p>\n  <h1 class=\"title\" data-aic-key=\"title\">신입 교육: 첫 주 안내</h1>\n  <p class=\"subtitle\" data-aic-key=\"subtitle\">첫 주에 할 일과 만날 사람</p>\n  <a class=\"go\" href=\"#next\" data-aic-key=\"start\">시작하기</a>\n</div>",
+            "files": {},
+            "styles": {}
+          },
+          "after": {
+            "deck": "dk1",
+            "html": "<div class=\"page cover\" data-aic-key=\"page\">\n  <p class=\"kicker\" data-aic-key=\"kicker\">2026 가을 강의</p>\n  <h1 class=\"title\" data-aic-key=\"title\">신입 교육: 첫 주 안내</h1>\n  <p class=\"subtitle\" data-aic-key=\"subtitle\">첫 주에 할 일과 만날 사람</p>\n  <a class=\"go\" href=\"#next\" data-aic-key=\"start\">시작하기</a>\n</div>",
+            "files": {},
+            "styles": {
+              "subtitle": {
+                "none": {
+                  "margin-top": "40px"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "revision": "h7",
+      "who": "AI",
+      "kind": "op",
+      "cause": {
+        "humanWords": [
+          {
+            "text": "마무리 페이지의 처음으로 링크는 일정 페이지로 가게 해 줘",
+            "source": "relayed_by_ai"
+          }
+        ]
+      },
+      "summary": "page 5 link again now goes to sl5 (page 3) (was #first).",
+      "operations": [
+        {
+          "op": "link.set",
+          "input": {
+            "element": "again",
+            "target": "sl5"
+          }
+        }
+      ],
+      "changes": [
+        {
+          "record": "sl4",
+          "type": "slide",
+          "owner": "p1",
+          "before": {
+            "deck": "dk1",
+            "html": "<div class=\"page closing\" data-aic-key=\"e4\">\n  <h2 class=\"title\" data-aic-key=\"e5\">고맙습니다</h2>\n  <p class=\"contact\" data-aic-key=\"contact\">질문은 강의 게시판에 남겨 주세요</p>\n  <a class=\"go\" href=\"#first\" data-aic-key=\"again\">처음으로</a>\n</div>",
+            "files": {},
+            "styles": {}
+          },
+          "after": {
+            "deck": "dk1",
+            "html": "<div class=\"page closing\" data-aic-key=\"e4\">\n  <h2 class=\"title\" data-aic-key=\"e5\">고맙습니다</h2>\n  <p class=\"contact\" data-aic-key=\"contact\">질문은 강의 게시판에 남겨 주세요</p>\n  <a class=\"go\" href=\"#sl5\" data-aic-key=\"again\">처음으로</a>\n</div>",
+            "files": {},
+            "styles": {}
+          }
+        }
+      ]
+    },
+    {
+      "revision": "h9",
+      "who": "사람",
+      "kind": "op",
+      "summary": "page 5 element e5 (h2) text \"고맙습니다\" to \"질문은 언제든 환영합니다\".",
+      "operations": [
+        {
+          "op": "text.set",
+          "input": {
+            "element": "e5",
+            "text": "질문은 언제든 환영합니다"
+          }
+        }
+      ],
+      "changes": [
+        {
+          "record": "sl4",
+          "type": "slide",
+          "owner": "p1",
+          "before": {
+            "deck": "dk1",
+            "html": "<div class=\"page closing\" data-aic-key=\"e4\">\n  <h2 class=\"title\" data-aic-key=\"e5\">고맙습니다</h2>\n  <p class=\"contact\" data-aic-key=\"contact\">질문은 강의 게시판에 남겨 주세요</p>\n  <a class=\"go\" href=\"#sl5\" data-aic-key=\"again\">처음으로</a>\n</div>",
+            "files": {},
+            "styles": {}
+          },
+          "after": {
+            "deck": "dk1",
+            "html": "<div class=\"page closing\" data-aic-key=\"e4\">\n  <h2 class=\"title\" data-aic-key=\"e5\">질문은 언제든 환영합니다</h2>\n  <p class=\"contact\" data-aic-key=\"contact\">질문은 강의 게시판에 남겨 주세요</p>\n  <a class=\"go\" href=\"#sl5\" data-aic-key=\"again\">처음으로</a>\n</div>",
+            "files": {},
+            "styles": {}
+          }
+        }
+      ]
+    }
+  ]
+}

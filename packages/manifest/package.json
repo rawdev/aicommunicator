@@ -1,0 +1,25 @@
+{
+  "name": "aicommunicator-plugin-check",
+  "version": "0.2.2",
+  "description": "Checks the rules for the manifest and package file (.tgz) of AIC (aicommunicator) plugins. Shared by the AIC core, the aic command, and the plugin registry site",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "repository": { "type": "git", "url": "git+https://github.com/rawdev/aicommunicator.git", "directory": "packages/manifest" },
+  "bugs": { "url": "https://github.com/rawdev/aicommunicator/issues" },
+  "homepage": "https://github.com/rawdev/aicommunicator/tree/main/packages/manifest#readme",
+  "keywords": ["aicommunicator", "aic", "plugin", "manifest"],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "types": "./dist/index.d.ts",
+  "files": ["dist", "LICENSE", "README.md"],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "prepack": "npm run build"
+  },
+  "publishConfig": { "access": "public" }
+}

@@ -1,0 +1,848 @@
+// aic 명령(035 4절). 코어를 켜고, 화면을 열고, AI 대화창에 MCP 서버를 등록한다. AI 와의 통신은 MCP 다(999 4.1절).
+import fs from 'node:fs';
+import path from 'node:path';
+import readline from 'node:readline/promises';
+import { parseArgs } from 'node:util';
+import { checkLink, copyDatabase, describeDsn, openStorage, PluginRunner, registryClient } from '../../core/src/index.ts';
+import { openInBrowser } from '../../core/src/host/open-browser.ts';
+import { defaultStorageIn } from '../../core/src/store/storages.ts';
+import { updateLines } from '../../core/src/registry/updates.ts';
+import { checkStartUpdates, lanLines, register, runningCore, screenUrl, startDetached, startGuideLines, startHere } from './app.ts';
+import { runBridge } from './bridge.ts';
+import { DEFAULT_PORT, defaultDataDir, layout, version, type Layout } from './paths.ts';
+import { coreUrl, ensureRunning, reachable, readKeys, readRun, staleRun, status, stop, stopLines } from './run.ts';
+import { CLIENTS, type Client } from './setup.ts';
+import { fetchSample, writeSample } from './sample.ts';
+import { DEFAULT_STORAGE_NAME, exportViaCore, exportWorkViaCore, importLines, importViaCore } from './transfer.ts';
+import { runWatch } from './watch.ts';
+import { inspectCodexConnection, queueCodexWake, resolveCodex, runCodexWatch } from './watch-codex.ts';
+import {
+  advisoryNoticeLines,
+  advisoryQuestionLines,
+  currentState,
+  fetchForInspect,
+  inspectAdvisories,
+  inspectDir,
+  inspectLines,
+  INSPECT_GUIDE_SECTION,
+  installFile,
+  installFolder,
+  installFromRegistry,
+  isBundleSource,
+  isPluginFolder,
+  listPlugins,
+  login,
+  logout,
+  newPlugin,
+  newPluginLines,
+  packPlugin,
+  parseWanted,
+  pluginEnv,
+  publishPlugin,
+  readBundleSource,
+  readForInspect,
+  readPluginGuide,
+  refreshAdvisoriesQuietly,
+  removeInstalled,
+  syncToState,
+  unpackForInspect,
+  updatePlugins,
+} from './plugins.ts';
+
+const HELP = `aic: AiCommunicator, where an AI and a person work while looking at the same concept screen
+
+Usage
+  aic start [--background] [--lan]
+                               Start the core and the screen
+  aic stop                     Stop a core started in the background
+  aic open [--print]           Open the screen in your browser. Starts the core in the background if it is not running
+  aic status [--json]          Show whether the core is running, its address, and the plugin list
+  aic setup <chat app>         Register the MCP server aic in an AI chat app
+                               chat apps: ${CLIENTS.join(', ')}
+  aic bridge                   Connect a standard input/output chat app to the core (the chat app runs this)
+  aic watch [--document <id>]  Print one line and exit when a switch proposal needs the AI's answer or a person's selection
+                               has not been read by the AI (the AI runs this in the background)
+  aic watch --thread <UUID> [--document <id>]
+                               Pass AIC notifications to the given Codex conversation and keep waiting (the core starts
+                               Codex in the background)
+  aic watch --check-codex [--thread <UUID>]
+                               Check the Codex shared server and optional conversation, without watching or queueing
+  aic check-link <connection> [--yes]
+                               Check that the server of an external connection follows the aic-link rules (for makers).
+                               With --yes, it really creates a test representation
+  aic export-sample <work id> --out <file>
+                               Export the history of a work as a plugin sample file (aic-sample/1). Participant names
+                               become "Person" and "AI", and definitions and credentials of external connections are left
+                               out. If the core at --port (or AIC_URL) answers with the key in --data, it is used.
+                               Otherwise a core is started in the background
+  aic copy-db --to <DSN> [--from <DSN>]
+                               Copy every table of the storage DB into an empty DB and check that row counts and bytes
+                               match for each table. The DSN is postgres://user:password@host:5432/db,
+                               mysql://user:password@host:3306/db?encrypt=true or
+                               sqlserver://user:password@host:1433/db?encrypt=true (add &trustServerCertificate=true for
+                               a server with a self-signed certificate). Originals of large files (over 10MB) are copied
+                               before the tables, and the sha256 and byte count of each are checked.
+                               Without --from, the source is aic.sqlite in the --data folder. Does nothing if the core of
+                               that data folder is running
+  aic export --out <file> [--storage <name>]
+                               Export every work in a storage to one SQLite file (the [Export all] button on the screen).
+                               Without --storage, the default storage is used. An existing file is not overwritten.
+                               Access keys and originals of large files are left out
+  aic export <work id> --out <file> [--originals]
+                               Export one work with its artifacts (text, files made by plugins, images in notes). If the
+                               file name ends in .zip, you get the same zip bundle as the work export on the screen (the
+                               guide file README.txt, the work file work.sqlite, and outputs/ with the artifacts as plain
+                               files). Otherwise (.sqlite) you get one SQLite file of the same shape. With --originals,
+                               originals of large files (over 10MB) go into originals/ in the bundle. Without it they are
+                               left out. You find work ids in the work list on the screen or in the AI's list_documents,
+                               not in aic status
+  aic import <file> [--storage <name>] [--yes]
+                               Add every work from a file made by aic export (.sqlite) or a work bundle (.zip) to a
+                               storage (Import on the screen). A file with one work works the same way. From a bundle,
+                               only work.sqlite inside it is read. It first shows what it will do and asks. If a work id
+                               is taken, the work gets a new id. If a name is taken, an "imported" mark is added to it.
+                               A file exported by an older version of aic is upgraded in a copy and imported. A file
+                               from a newer version is refused
+  aic login | aic logout       Get or remove the key for the plugin registry site
+  aic plugin new <id> [folder] Create a new plugin folder from the starter template. Without a folder, it is
+                               ./plugin-<last part of id>
+  aic plugin guide             Show the guide for building plugins
+  aic plugin pack [folder]     Check a plugin folder and make a package file (.tgz). If the folder has build.mjs, it runs
+                               first
+  aic plugin publish [folder]  Make a package and upload it to the registry site. Like pack, it runs build.mjs first
+  aic plugin search <text>     Search the registry site
+  aic plugin install <id>[@version] | <package file or URL> | <plugin folder>
+                               Download and install. Dependencies are downloaded too. A folder is checked and packed
+                               first, then installed
+  aic plugin inspect <id>[@version] | <package file or URL> [--out <folder>]
+                               Download and unpack into a folder without installing (a security review before you
+                               install). It checks the package like install does, does not download dependencies, and
+                               needs no login. Without a folder, it is ./aic-inspect-<id>-<version>. Does nothing if an
+                               existing folder is not empty. What to check is in section 10 of aic plugin guide
+  aic plugin update [id]       Update installed plugins to new versions
+  aic plugin remove <id>       Remove an installed plugin (work data stays)
+  aic plugin list              Installed plugins and the latest versions on the site
+  aic plugin state             Show the state id of the current setup and upload it to the site
+  aic plugin sync <state id>   Make the setup of this computer exactly match that state
+
+Common options
+  --port <number>              Default ${DEFAULT_PORT}
+  --data <folder>              Default ${defaultDataDir()} (AIC_HOME also changes it)
+
+start options: --db <DSN>, --connections <file>, --secrets <file>, --no-update-check (do not check npm and the registry site
+             for new versions of aicommunicator and installed plugins, once a day; AIC_NO_UPDATE_CHECK=1 also turns it off),
+             --lan (also accept the screen and AIs from other computers on 192.168.x.x. The core uses plain http, so anyone
+             on that network who sees the key can read and change your works. Use it only on a network you trust)
+setup options: --scope user|local|project (claude-code), --config <file> (claude-desktop)
+watch options: --document <work id>, --timeout <seconds> (no time limit if left out)
+watch --thread options: --remote <Codex server address>, --remote-auth-token-env <variable name>, --retry-pending (resend
+             unhandled notifications that are not in the queue)
+check-link options: --yes (also runs send and update), --connections <file>, --secrets <file> (without them,
+             connections.json and secrets.json in the data folder)
+plugin options: --registry <URL> (AIC_REGISTRY also changes it), --yes (do it without asking), --restart (restart a running
+             core without asking), --force (allow a lower version), --exact (sync: remove installed plugins that are
+             not in the state), --no-upload (state: do not upload), --out <file> (pack), <folder> (inspect),
+             --title <name> (new: the name shown on the screen, the last part of the id if left out)
+`;
+
+const COMMON = {
+  port: { type: 'string' },
+  data: { type: 'string' },
+  help: { type: 'boolean', short: 'h' },
+} as const;
+
+function fail(message: string, code = 1): never {
+  console.error(message);
+  process.exit(code);
+}
+
+function common(values: { port?: string; data?: string }) {
+  const port = values.port === undefined ? DEFAULT_PORT : Number(values.port);
+  if (!Number.isInteger(port) || port < 0 || port > 65535) fail(`The port is not valid: ${values.port}`);
+  const data = path.resolve(values.data ?? defaultDataDir());
+  return { port, data };
+}
+
+async function cmdStart(l: Layout, args: string[]) {
+  const { values } = parseArgs({
+    args,
+    options: {
+      ...COMMON,
+      background: { type: 'boolean' },
+      db: { type: 'string' },
+      connections: { type: 'string' },
+      secrets: { type: 'string' },
+      'no-update-check': { type: 'boolean' },
+      lan: { type: 'boolean' },
+    },
+  });
+  const { port, data } = common(values);
+  const noUpdateCheck = values['no-update-check'] === true;
+  // 내부망 연결(install-and-cli.md 12절). 고른 사람만 연다. 뒤에서 켜는 코어에도 넘긴다
+  const lan = values.lan === true;
+  const extra = { db: values.db, connections: values.connections, secrets: values.secrets, noUpdateCheck, lan };
+  const checkServer = async (url: string) => {
+    if (process.env.AIC_NO_CODEX_SERVER) return;
+    const keys = readKeys(data);
+    if (!keys) return;
+    try {
+      const response = await fetch(`${url}/api/codex-server`, { method: 'POST', headers: { authorization: `Bearer ${keys.human}` }, signal: AbortSignal.timeout(15000) });
+      if (response.status === 404) {
+        console.log('This running core cannot start the Codex shared server. Stop and start AIC with the updated version to enable it.');
+        return;
+      }
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const state = await response.json() as { status: string; note: string };
+      console.log(`Codex shared server: ${state.status}. ${state.note}`);
+    } catch (e) {
+      console.log(`Codex shared server could not be checked: ${(e as Error).message}. AIC remains available.`);
+    }
+  };
+  // 화면의 "AI 에게 처음 할 말" 을 짧게 함께 적는다(032 25.1절). AI 대화창은 사람이 따로 켜기 때문이다
+  const guide = (actual: number) => {
+    for (const line of startGuideLines(l, actual, data)) console.log(line);
+  };
+  // --lan 으로 켠 코어면 이 망의 화면 주소, 경고, 다른 컴퓨터의 AI 를 붙이는 방법을 적는다. AI 키 값은 적지 않는다
+  const network = (info: { port: number; lan?: boolean }) => {
+    const keys = readKeys(data);
+    if (info.lan && keys) for (const line of lanLines(info.port, data, keys.human)) console.log(line);
+  };
+  const already = await runningCore(data);
+  // 새 버전 알리기(035 14절). 알리기만 하고 설치는 사람이 적힌 명령으로 한다. 요청마다 2초를 넘지 않고 실패해도 켜기는 그대로다.
+  // 결과는 update-check.json 에 남아 곧 켜지는 코어가 다시 묻지 않고 화면에 보인다
+  const updates = noUpdateCheck ? null : checkStartUpdates(l, data, already?.info ?? null);
+  const notify = async () => {
+    if (updates) for (const line of updateLines(await updates)) console.log(line);
+  };
+  if (already) {
+    console.log(`Already running (process ${already.info.pid}).`);
+    // --lan 없이 켠 코어는 이 컴퓨터만 받는다. 켠 채로 망을 열 수 없으므로 끄고 다시 켜라고 알린다(install-and-cli.md 12절 5번)
+    if (lan && !already.info.lan) {
+      console.log('It is running without --lan, so only this computer can connect. To open it to this network, run aic stop and then aic start --lan.');
+      process.exitCode = 1;
+    }
+    await checkServer(already.info.url);
+    console.log(`Screen: ${already.screen}`);
+    network(already.info);
+    await notify();
+    guide(already.info.port);
+    return;
+  }
+  if (values.background) {
+    // 뒤에서 켜는 코어는 다른 프로세스라, 확인을 끝내고 켜야 그 코어가 같은 것을 다시 묻지 않는다
+    await updates;
+    const started = await startDetached({ layout: l, port, data, ...extra });
+    await checkServer(started.info.url);
+    console.log(`Started in the background (process ${started.info.pid}). To stop it, run aic stop.`);
+    console.log(`Screen: ${started.screen}`);
+    network(started.info);
+    await notify();
+    guide(started.info.port);
+    return;
+  }
+  // 이 프로세스에서 켜는 코어는 확인과 함께 켠다. 코어의 확인은 이 확인이 끝난 뒤에 돌아 그 결과를 쓴다(updates.ts 의 oneAtATime)
+  // aic stop 은 요청으로 끈다(POST /api/stop). 저장소를 닫은 뒤 끝난다(Windows 는 신호로 끄면 정리 없이 끝난다)
+  let stopNow = () => undefined as void;
+  const started = await startHere({ layout: l, port, data, ...extra, codexServer: true, log: (line) => console.log(line), onStopRequest: () => stopNow() });
+  console.log(`Data folder: ${data}`);
+  console.log(`Screen: ${started.screen}`);
+  network(started.info);
+  console.log(`MCP settings: ${started.core.mcpFile}`);
+  await notify();
+  guide(started.info.port);
+  console.log('Press Ctrl+C to stop.');
+  const shutdown = () => {
+    started.stop().then(() => process.exit(0));
+  };
+  stopNow = shutdown;
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+  process.on('SIGHUP', shutdown);
+  // 창을 닫을 때(Windows 의 SIGBREAK)도 저장소를 닫고 끈다(main.ts 와 같다)
+  if (process.platform === 'win32') process.on('SIGBREAK', shutdown);
+}
+
+async function cmdStop(args: string[]) {
+  const { values } = parseArgs({ args, options: COMMON });
+  const { data } = common(values);
+  const result = await stop(data);
+  for (const line of stopLines(result)) console.log(line);
+  // 코어가 아직 켜져 있을 수 있다
+  if (result.outcome === 'unconfirmed') process.exitCode = 1;
+}
+
+function openBrowser(url: string): void {
+  openInBrowser(url, () => console.error('Could not open the browser. Paste the address above into your browser.'));
+}
+
+async function cmdOpen(l: Layout, args: string[]) {
+  const { values } = parseArgs({ args, options: { ...COMMON, print: { type: 'boolean' } } });
+  const { port, data } = common(values);
+  const info = await ensureRunning(l, data, port);
+  const keys = readKeys(data);
+  if (!keys) fail(`The key file is missing: ${data}`);
+  const url = screenUrl(info.url, keys.human);
+  console.log(`Screen: ${url}`);
+  if (!values.print) openBrowser(url);
+}
+
+async function cmdStatus(args: string[]) {
+  const { values } = parseArgs({ args, options: { ...COMMON, json: { type: 'boolean' } } });
+  const { data } = common(values);
+  const st = await status(data);
+  const info = st.running ? st.info : null;
+  // run.json 이 낡아 그 주소에서 다른 프로세스의 코어가 답하면 run.json 의 번호를 켜진 코어로 보이지 않는다
+  const stale = staleRun(st) ? { runPid: st.info!.pid, answeredPid: st.answered!, url: st.info!.url } : null;
+  if (values.json) {
+    console.log(JSON.stringify({ running: st.running, data, ...(info ? { pid: info.pid, port: info.port, url: info.url, mcp: `${info.url}/mcp`, lan: info.lan === true, version: info.version, startedAt: info.startedAt, plugins: info.plugins } : {}), ...(stale ? { stale } : {}) }, null, 2));
+    return;
+  }
+  console.log(`Data folder: ${data}`);
+  // 등록 사이트의 알림에 답할 것(036 18절). 화면을 닫았어도 여기서 알게 한다. 마지막으로 받은 알림 파일만 읽고 사이트에는 묻지 않는다
+  const asks = advisoryQuestionLines(data);
+  if (stale) {
+    console.log(`run.json is stale. The core that answered at its address (${stale.url}) is process ${stale.answeredPid}, not process ${stale.runPid} from run.json. aic stop will not stop that core.`);
+    for (const line of asks) console.log(line);
+    return;
+  }
+  if (!info) {
+    console.log('Not running. Start it with aic start or aic open.');
+    for (const line of asks) console.log(line);
+    return;
+  }
+  console.log(`Running (process ${info.pid}, since ${info.startedAt}).`);
+  console.log(`Address: ${info.url}  (port ${info.port})`);
+  // 다른 컴퓨터가 붙을 수 있는지(install-and-cli.md 12절 5번)
+  console.log(`Network: ${info.lan ? 'this computer and 192.168.x.x (started with --lan)' : 'this computer only'}`);
+  console.log(`MCP: ${info.url}/mcp`);
+  console.log(`Plugins: ${info.plugins.map((p) => `${p.id} ${p.version}${p.title ? ` (${p.title})` : ''}${p.origin === 'installed' ? ' [installed]' : ''}`).join(', ') || 'none'}`);
+  for (const line of asks) console.log(line);
+}
+
+async function cmdSetup(l: Layout, args: string[]) {
+  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { ...COMMON, scope: { type: 'string' }, config: { type: 'string' } } });
+  const client = positionals[0] as Client | undefined;
+  if (!client || !CLIENTS.includes(client)) fail(`Choose one chat app: ${CLIENTS.join(', ')}`, 2);
+  const scope = values.scope as 'user' | 'local' | 'project' | undefined;
+  if (scope && !['user', 'local', 'project'].includes(scope)) fail('--scope must be one of user, local, project', 2);
+  const { port, data } = common(values);
+  const result = await register({ layout: l, port, data, client, scope, config: values.config, log: (line) => console.log(line) });
+  if (result.outcome === 'registered' && !result.running) console.log('The core is not running. Start it with aic start or aic open. For Claude Desktop and Codex, the core starts in the background when the chat app calls it.');
+}
+
+async function cmdBridge(l: Layout, args: string[]) {
+  const { values } = parseArgs({ args, options: { ...COMMON, 'no-start': { type: 'boolean' } } });
+  const { port, data } = common(values);
+  // 빈 환경 변수는 주지 않은 것으로 본다. 코어가 다시 켜지면 bridge 가 이 함수로 주소를 다시 구해 다시 붙는다(032 35절). 꺼져 있으면
+  // 뒤에서 켠다. 그래서 사람은 코어를 따로 켜지 않는다.
+  const fixed = process.env.AIC_URL || undefined;
+  const resolve = async () => {
+    const url = fixed ?? `${values['no-start'] ? (readRun(data)?.url ?? `http://127.0.0.1:${port}`) : await coreUrl(l, data, port)}/mcp`;
+    const key = process.env.AIC_KEY || readKeys(data)?.ai;
+    if (!key) throw new Error(`Could not find the key. Set the AIC_KEY environment variable, or run aic start once with ${data}.`);
+    return { url, key };
+  };
+  // 처음에 붙을 곳을 구하지 못하면 대화창이 까닭을 볼 수 있게 그 글을 내고 끝낸다
+  let first: Awaited<ReturnType<typeof resolve>> | null = await resolve().catch((e: Error) => fail(e.message, /Could not find the key/.test(e.message) ? 2 : 1));
+  await runBridge(async () => {
+    const t = first ?? (await resolve());
+    first = null;
+    return t;
+  });
+}
+
+async function cmdWatch(args: string[]) {
+  const { values } = parseArgs({ args, options: { ...COMMON, document: { type: 'string' }, timeout: { type: 'string' } } });
+  const { port, data } = common(values);
+  let timeoutMs: number | undefined;
+  if (values.timeout !== undefined) {
+    const seconds = Number(values.timeout);
+    if (!Number.isFinite(seconds) || seconds <= 0) fail(`--timeout is not valid: ${values.timeout}`, 2);
+    timeoutMs = seconds * 1000;
+  }
+  // 코어를 켜지 않는다. 빈 환경 변수는 주지 않은 것으로 본다. AIC_URL 은 bridge 처럼 /mcp 로 끝나도 된다.
+  const url = process.env.AIC_URL?.replace(/\/mcp\/?$/, '') || readRun(data)?.url || `http://127.0.0.1:${port}`;
+  const key = process.env.AIC_KEY || readKeys(data)?.ai;
+  if (!key) fail(`Could not find the key. Set the AIC_KEY environment variable, or run aic start once with ${data}.`, 2);
+  const result = await runWatch({ url, key, document: values.document, timeoutMs });
+  // 출력을 다 내보낸 뒤에 끝낸다.
+  process.stdout.write(`${result.line}
+`, () => process.exit(result.code));
+}
+
+/** aic watch 에서 Codex 대화로 보내는 쪽을 고르는 옵션들. */
+const CODEX_WATCH_OPTION = /^--(?:thread|remote|remote-auth-token-env|retry-pending|check-codex)(?:=|$)/;
+
+async function cmdWatchCodex(args: string[]) {
+  const { values } = parseArgs({ args, options: {
+    ...COMMON, thread: { type: 'string' }, document: { type: 'string' }, remote: { type: 'string' },
+    'remote-auth-token-env': { type: 'string' }, 'retry-pending': { type: 'boolean' },
+    'check-codex': { type: 'boolean' },
+  } });
+  const thread = values.thread?.toLowerCase();
+  if ((!thread && !values['check-codex']) || (thread !== undefined && !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/.test(thread))) fail('Give --thread the UUID of the Codex conversation to connect.', 2);
+  const remote = values.remote;
+  const tokenEnv = values['remote-auth-token-env'];
+  if (remote !== undefined && !/^(?:unix|wss?):\/\//.test(remote)) fail('--remote must start with unix://, ws://, or wss://.', 2);
+  if (tokenEnv !== undefined && (!values.remote || !/^[a-z_][a-z_0-9]*$/i.test(tokenEnv) || !process.env[tokenEnv])) {
+    fail('Give --remote-auth-token-env the name of an environment variable that has a value, and set --remote.', 2);
+  }
+  if (values['check-codex']) {
+    const result = await inspectCodexConnection({ codex: resolveCodex(), thread, remote, tokenEnv, signal: AbortSignal.timeout(10000) });
+    console.log('Codex shared server: reachable.');
+    if (result.serverAgent) console.log(`Server: ${result.serverAgent}`);
+    if (result.thread) console.log(`Conversation ${result.thread}: ${result.loaded === true ? 'loaded on this server' : result.loaded === false ? 'stored, but not loaded on this server' : 'found; loaded state unavailable'}.`);
+    console.log('Live notification delivery is not verified by this check. No watcher was started and no notification was queued.');
+    return;
+  }
+  // --check-codex에서만 대화 번호를 생략한다. 아래는 원래 Codex 감시 경로다.
+  if (!thread) return;
+
+  const { port, data } = common(values);
+  const url = process.env.AIC_URL?.replace(/\/mcp\/?$/, '') || readRun(data)?.url || `http://127.0.0.1:${port}`;
+  const key = process.env.AIC_KEY || readKeys(data)?.ai;
+  if (!key) fail(`Could not find the key. Set the AIC_KEY environment variable, or run aic start once with ${data}.`, 2);
+  const stop = new AbortController();
+  const onStop = () => stop.abort();
+  process.once('SIGINT', onStop);
+  process.once('SIGTERM', onStop);
+  const state = (status: string, note: string) => {
+    console.log(`${status}: ${note}`);
+    process.send?.({ type: 'aic-codex-watch', status, note });
+  };
+  const connection = () => ({ codex: resolveCodex(), thread, remote, tokenEnv, signal: stop.signal });
+  try {
+    state('connecting', `Checking the connection for Codex conversation ${thread}. No notification has been sent.`);
+    const result = await runCodexWatch({
+      url, key, data, thread, document: values.document, signal: stop.signal, retryPending: values['retry-pending'], log: console.log,
+      // 보낼 때마다 찾는다. 찾지 못한 실패도 보내지 않은 알림으로 다룬다
+      prepare: async () => {
+        const checked = await inspectCodexConnection(connection());
+        if (checked.loaded !== true) return 'Shared server connected and conversation found. Desktop delivery is awaiting confirmation; watching for AIC notifications.';
+      },
+      status: state,
+      send: async (wake) => queueCodexWake(connection(), wake),
+    });
+    if (result.line) console.log(result.line);
+    if (result.code !== 4) process.exitCode = result.code;
+  } catch (e) {
+    if (!stop.signal.aborted) {
+      state((e as { notSent?: boolean }).notSent ? 'failed' : 'uncertain', (e as Error).message);
+      throw e;
+    }
+    console.log('Stopped the connection. A notification that was being sent is checked for handling in AIC when you run this again.');
+  } finally {
+    process.removeListener('SIGINT', onStop);
+    process.removeListener('SIGTERM', onStop);
+  }
+}
+
+/** 제조사 점검(032 31.5절). 코어를 켜지 않고 연결 정의의 서버에 붙는다. 실패가 하나라도 있으면 종료 코드 1 이다. */
+async function cmdCheckLink(args: string[]) {
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: { ...COMMON, yes: { type: 'boolean', short: 'y' }, connections: { type: 'string' }, secrets: { type: 'string' } },
+  });
+  const name = positionals[0];
+  if (!name) fail('Give the name of the connection to check (for example aic check-link figma)', 2);
+  const { data } = common(values);
+  const report = await checkLink({
+    name,
+    connections: path.resolve(values.connections ?? path.join(data, 'connections.json')),
+    secrets: path.resolve(values.secrets ?? path.join(data, 'secrets.json')),
+    // 점검은 작업 없이 돌므로 기본 저장소의 OAuth 로그인을 쓴다(032 46.2절 3번)
+    storage: defaultStorageIn(data),
+    write: values.yes ?? false,
+  });
+  // 출력을 다 내보낸 뒤에 끝낸다. 표준 입출력 서버의 프로세스가 남아도 기다리지 않는다.
+  process.stdout.write(`${report.lines.join('\n')}\n`, () => process.exit(report.code));
+}
+
+/**
+ * 예제 내보내기(037 5.2절). 켜진 코어의 호스트 API 를 사람 키로 부른다. aic open 처럼 꺼져 있으면 뒤에서 켠다. 내보낸 파일은
+ * 플러그인 폴더에 두고 manifest 의 samples 에 적는다.
+ */
+async function cmdExportSample(l: Layout, args: string[]) {
+  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { ...COMMON, out: { type: 'string' } } });
+  const document = positionals[0];
+  if (!document) fail('Give the id of the work to export (for example aic export-sample doc-1 --out samples/first.json)', 2);
+  if (!values.out) fail('Give the file to write with --out <file> (for example --out samples/first.json)', 2);
+  const { port, data } = common(values);
+  // aic start 가 아니라 main.ts 에 --port 와 --data 를 주고 켠 코어도 쓴다(process-log 세션 요청, 2026-11-18). 그 데이터 폴더의 사람 키로
+  // AIC_URL 이나 --port 의 주소가 답하면 그 코어에서 받고, 아니면 aic open 처럼 뒤에서 켠다.
+  const known = readKeys(data);
+  const direct = process.env.AIC_URL?.replace(/\/mcp\/?$/, '') || `http://127.0.0.1:${port}`;
+  const url = known && (await reachable(direct, known.human)) ? direct : (await ensureRunning(l, data, port)).url;
+  const keys = known ?? readKeys(data);
+  if (!keys) fail(`The key file is missing: ${data}`);
+  const r = writeSample(path.resolve(values.out), await fetchSample(url, keys.human, document));
+  console.log(`Exported the sample: ${r.file} (${r.revisions} revision(s), ${r.chars.toLocaleString('en-US')} characters, plugins ${r.plugins.join(', ')})`);
+  for (const w of r.warnings) console.log(`Warning: ${w}`);
+  console.log('Participant names were changed to "Person" and "AI", and definitions and credentials of external connections were left out. Text written in the work is kept as it is, so open the file before you upload it and check that it has no personal information.');
+}
+
+/**
+ * 저장 DB 옮기기(032 2.3절). 코어를 켜지 않고 두 DB 를 열어 모든 표를 빈 DB 로 옮긴 뒤, 옮길 곳의 같은 transaction 안에서 다시 읽어
+ * 표마다 줄 수와 바이트(sha256)를 견준다. 다르면 넣은 것을 모두 버린다. 큰 파일의 원본(032 37절)은 옮길 곳이 비어 있는지와 스키마를 먼저 본
+ * 뒤 표보다 먼저 옮기고, 원본마다 sha256 과 바이트 수를 확인한다. 원본을 옮기다 실패하면 표는 옮기지 않으므로 같은 명령을 다시 부를 수 있다.
+ * 옮길 SQLite 파일의 데이터 폴더로 코어가 켜져 있으면 하지 않는다. DSN 의 비밀번호는 출력에 적지 않는다.
+ */
+async function cmdCopyDb(args: string[]) {
+  const { values } = parseArgs({ args, options: { ...COMMON, from: { type: 'string' }, to: { type: 'string' } } });
+  if (!values.to) {
+    fail(
+      'Give the DSN of the destination with --to (for example --to postgres://user@127.0.0.1:5432/aic, --to mysql://user@127.0.0.1:3306/aic or --to sqlserver://user@127.0.0.1:1433/aic)',
+      2,
+    );
+  }
+  const { port, data } = common(values);
+  const to = values.to;
+  const from = values.from ?? `sqlite:${path.join(data, 'aic.sqlite')}`;
+  const fileOf = (dsn: string) => (dsn.startsWith('sqlite:') ? path.resolve(dsn.slice('sqlite:'.length)) : null);
+  const fromFile = fileOf(from);
+  if (fromFile !== null && !fs.existsSync(fromFile)) fail(`The SQLite file to copy does not exist: ${fromFile}`);
+  if (from === to || (fromFile !== null && fromFile === fileOf(to))) fail('The source and the destination are the same');
+  if (fromFile !== null) {
+    // aic start 로 켠 코어(run.json)와, main.ts 로 켜 run.json 이 없어도 --port 에서 그 데이터 폴더의 키로 답하는 코어를 본다.
+    const folder = path.dirname(fromFile);
+    const running = await runningCore(folder);
+    if (running) fail(`The core of data folder ${folder} is running (process ${running.info.pid}). Stop it with aic stop, then copy`);
+    const keys = readKeys(folder);
+    const direct = `http://127.0.0.1:${port}`;
+    if (keys && (await reachable(direct, keys.human))) fail(`The core at ${direct} answers with the key of data folder ${folder}. Stop that core, then copy`);
+  }
+  const source = await openStorage(from);
+  try {
+    const target = await openStorage(to);
+    try {
+      // 큰 파일의 원본(history 밖의 보관소)을 표보다 먼저 옮긴다(copy.ts 의 copyDatabase). 오래 걸릴 수 있으므로 시작할 때 한 줄을 낸다
+      const mb = (bytes: number) => (bytes / 1024 / 1024).toFixed(1);
+      const { tables, originals } = await copyDatabase(source, target, { onOriginals: (files, bytes) => console.log(`Copying ${files} original(s) of large files (${mb(bytes)}MB).`) });
+      const rows = (name: string) => (tables.find((t) => t.table === name)?.rows ?? 0).toLocaleString('en-US');
+      const total = tables.reduce((n, t) => n + t.rows, 0);
+      console.log(`Copied: from ${describeDsn(from)} to ${describeDsn(to)}`);
+      console.log(`${tables.length} table(s), ${total.toLocaleString('en-US')} row(s) (works ${rows('documents')}, revisions ${rows('revisions')}, blobs ${rows('blobs')}, participants ${rows('participants')}, keys ${rows('access_keys')})`);
+      console.log('Read everything again inside a transaction on the destination and confirmed that the row count and the sha256 of the bytes match for each table.');
+      if (originals.files > 0) console.log(`Also copied ${originals.files} original(s) of large files (${mb(originals.bytes)}MB, ${originals.bytes} bytes). Checked the sha256 and byte count of each original.`);
+      if (originals.missing > 0) console.log(`${originals.missing} original(s) of large files were not in the source and could not be copied. At the destination, those files also show only the reduced image.`);
+      console.log('To start with this DB, run aic start --db <DSN of the destination>. The keys in keys.json of the same data folder still work.');
+    } finally {
+      await target.close();
+    }
+  } finally {
+    await source.close();
+  }
+}
+
+/** 켜진 코어의 주소와 사람 키. 그 데이터 폴더의 키로 --port(또는 AIC_URL)가 답하면 그것을 쓰고, 아니면 뒤에서 켠다(export-sample 과 같다). */
+async function coreFor(l: Layout, port: number, data: string): Promise<{ url: string; human: string }> {
+  const known = readKeys(data);
+  const direct = process.env.AIC_URL?.replace(/\/mcp\/?$/, '') || `http://127.0.0.1:${port}`;
+  const url = known && (await reachable(direct, known.human)) ? direct : (await ensureRunning(l, data, port)).url;
+  const keys = known ?? readKeys(data);
+  if (!keys) fail(`The key file is missing: ${data}`);
+  return { url, human: keys.human };
+}
+
+/** 저장소 전체 내보내기(032 2.3절 6번, 화면의 [전체 내보내기])와 작업 하나 내보내기(032 35절, 작업 id 를 주었을 때). */
+async function cmdExport(l: Layout, args: string[]) {
+  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { ...COMMON, out: { type: 'string' }, storage: { type: 'string' }, originals: { type: 'boolean' } } });
+  if (positionals.length > 1) fail('Give only one work id. Export several works one at a time, or export the whole storage (aic export --out works.sqlite)', 2);
+  if (!values.out) fail('Give the file to write with --out <file> (for example --out works.sqlite)', 2);
+  if (values.originals && (positionals.length !== 1 || !/\.zip$/i.test(values.out))) fail('Use --originals only when you export one work as a zip bundle (for example aic export doc-1 --out work.zip --originals)', 2);
+  const { port, data } = common(values);
+  if (positionals.length === 1) {
+    if (values.storage !== undefined) fail('Do not use --storage with a work id. The work id already points to its storage', 2);
+    const core = await coreFor(l, port, data);
+    const r = await exportWorkViaCore(core.url, core.human, positionals[0], path.resolve(values.out), { originals: values.originals === true });
+    console.log(`Exported: work "${r.title}" (${positionals[0]}) to ${r.file} (${(r.bytes / 1024 / 1024).toFixed(1)}MB, ${r.blobs} artifact and image content item(s))`);
+    if (r.bundle) console.log(`The zip bundle holds the guide file README.txt, the work file work.sqlite, and ${r.outputs} artifact file(s) (outputs/).`);
+    if (r.originalsIncluded > 0) console.log(`Put ${r.originalsIncluded} original(s) of large files in originals/.`);
+    if (r.originalsLeft > 0) console.log(`${r.originalsLeft} original(s) of large files were left out. The receiver sees the reduced images.${r.bundle ? ' To include them, add --originals.' : ' To include them, export to .zip and add --originals.'}`);
+    // 줄은 원본이 있다고 하는데 저장소에 원본이 없는 것(원본 없이 옮긴 저장소). --originals 를 주어도 담지 못한다
+    if (r.originalsMissing > 0) console.log(`${r.originalsMissing} original(s) of large files are not in this storage and could not be included. The receiver sees the reduced images.`);
+    if (r.missing > 0) console.log(`Warning: ${r.missing} content item(s) that artifacts point to are not in the storage and could not be included.`);
+    console.log('After copying, the core read everything again and confirmed that row counts and bytes match for each table. Access keys and credentials of external connections were left out. Elsewhere, bring it in with aic import or Import on the screen.');
+    return;
+  }
+  const storage = values.storage ?? DEFAULT_STORAGE_NAME;
+  const core = await coreFor(l, port, data);
+  const r = await exportViaCore(core.url, core.human, storage, path.resolve(values.out));
+  console.log(`Exported: ${r.works} work(s) of storage ${storage} to ${r.file} (${(r.bytes / 1024 / 1024).toFixed(1)}MB)`);
+  if (r.largeOriginals > 0) console.log(`${r.largeOriginals} original(s) of large files were not put in this file. The originals stay in the storage. Exporting one work with aic export <work id> --out <name>.zip --originals includes them.`);
+  console.log('After copying, the core read everything again and confirmed that row counts and bytes match for each table. Access keys were left out. Elsewhere, bring it in with aic import or [Import all] on the screen.');
+}
+
+/** 저장소 전체 가져오기(032 2.3절 6번). 무엇을 할지 먼저 보이고 물은 뒤 더한다. 화면의 [전체 가져오기] 와 같다. */
+async function cmdImport(l: Layout, args: string[]) {
+  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { ...COMMON, storage: { type: 'string' }, yes: { type: 'boolean', short: 'y' } } });
+  const file = positionals[0];
+  if (!file) fail('Give the file to import (for example aic import works.sqlite)', 2);
+  const { port, data } = common(values);
+  const storage = values.storage ?? DEFAULT_STORAGE_NAME;
+  const core = await coreFor(l, port, data);
+  const plan = await importViaCore(core.url, core.human, storage, path.resolve(file), true);
+  for (const line of importLines(plan, storage)) console.log(line);
+  if (!(await confirmer(values.yes)('Import?'))) return;
+  const done = await importViaCore(core.url, core.human, storage, path.resolve(file), false);
+  for (const line of importLines(done, storage)) console.log(line);
+  console.log('After adding, read everything again in the same transaction and confirmed that row counts and bytes match the file.');
+}
+
+const PLUGIN_OPTIONS = {
+  ...COMMON,
+  registry: { type: 'string' },
+  yes: { type: 'boolean', short: 'y' },
+  restart: { type: 'boolean' },
+  force: { type: 'boolean' },
+  exact: { type: 'boolean' },
+  'no-upload': { type: 'boolean' },
+  out: { type: 'string' },
+  title: { type: 'string' },
+} as const;
+
+/** 사람에게 묻는다. --yes 면 묻지 않는다. 터미널이 아니면 물을 수 없으므로 하지 않는다. */
+function confirmer(yes: boolean | undefined) {
+  return async (question: string): Promise<boolean> => {
+    if (yes) return true;
+    if (!process.stdin.isTTY) {
+      console.log(`${question} Cannot ask, so nothing was done. To do it, add --yes.`);
+      return false;
+    }
+    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+    try {
+      return /^(y|yes|예|네|응)$/i.test((await rl.question(`${question} (y/N) `)).trim());
+    } finally {
+      rl.close();
+    }
+  };
+}
+
+/** 플러그인을 바꾼 뒤 켜진 코어가 있으면 다시 켤지 묻는다. 코어는 켤 때만 플러그인을 읽는다(036 6절). */
+async function offerRestart(l: Layout, data: string, restart: boolean | undefined, yes: boolean | undefined) {
+  const running = await runningCore(data);
+  if (!running) {
+    console.log('No running core was found. The changed plugins load the next time the core starts.');
+    return;
+  }
+  if (!restart && !(await confirmer(yes)('The core is running. It must restart to load the changed plugins. Restart now?'))) {
+    console.log('Not restarted. The changed plugins load when the core restarts.');
+    return;
+  }
+  const stopped = await stop(data);
+  if (stopped.outcome !== 'stopped' && stopped.outcome !== 'not-running') {
+    // 끄지 못한 코어 옆에 새로 켜지 않는다
+    for (const line of stopLines(stopped)) console.log(line);
+    return;
+  }
+  const started = await startDetached({ layout: l, port: running.info.port, data });
+  console.log(`Restarted the core in the background (process ${started.info.pid}). If the AI chat app does not respond, reconnect the MCP server aic in the chat app.`);
+}
+
+async function cmdLogin(args: string[], out: boolean) {
+  const { values } = parseArgs({ args, options: { ...COMMON, registry: { type: 'string' } } });
+  const { data } = common(values);
+  const client = registryClient(data, values.registry);
+  if (out) return logout(client, data, (line) => console.log(line));
+  await login(client, data, (line) => console.log(line), { open: openBrowser });
+}
+
+function latestText(version: string, latest: string | null | undefined): string {
+  if (latest === undefined) return '';
+  if (latest === null) return ', not on the site';
+  return version === latest ? ', latest' : `, latest on the site ${latest}`;
+}
+
+async function cmdPlugin(l: Layout, args: string[]) {
+  const [sub, ...rest] = args;
+  const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: PLUGIN_OPTIONS });
+  const { data } = common(values);
+  const log = (line: string) => console.log(line);
+  const confirm = confirmer(values.yes);
+  const client = () => registryClient(data, values.registry);
+  switch (sub) {
+    case 'new': {
+      const id = positionals[0];
+      if (!id) fail('Give the id of the plugin to create (for example aic plugin new rawdev.reading-list)', 2);
+      const dir = path.resolve(positionals[1] ?? `plugin-${id.split('.')[1] ?? id}`);
+      for (const line of newPluginLines(newPlugin(l.templateDir, id, dir, { title: values.title }))) log(line);
+      return;
+    }
+    case 'guide': {
+      const text = readPluginGuide(l.guideFile);
+      process.stdout.write(text.endsWith('\n') ? text : `${text}\n`);
+      return;
+    }
+    case 'pack': {
+      const dir = path.resolve(positionals[0] ?? '.');
+      // 폴더에 build.mjs 가 있으면 먼저 돌린다. 빌드를 잊고 옛 파일을 묶지 않게 한다(rawdev 2026-11-30)
+      const packed = packPlugin(dir, await PluginRunner.create(), { build: log });
+      const out = path.resolve(values.out ?? packed.fileName);
+      fs.writeFileSync(out, packed.buffer);
+      log(`Made the package: ${out} (${packed.buffer.length} bytes, ${packed.bundle.files.size} file(s), sha256 ${packed.bundle.sha256})`);
+      if (packed.registryProblem) log(`Fix before uploading to the site: ${packed.registryProblem}`);
+      for (const n of packed.notices) log(`Notice: ${n}`);
+      return;
+    }
+    case 'publish': {
+      const c = client();
+      const { packed, info } = await publishPlugin(c, path.resolve(positionals[0] ?? '.'), await PluginRunner.create(), log);
+      log(`Uploaded ${info.id} ${info.version} to ${c.url} (sha256 ${packed.bundle.sha256}).`);
+      for (const n of packed.notices) log(`Notice: ${n}`);
+      return;
+    }
+    case 'search': {
+      const c = client();
+      const res = await c.search(positionals.join(' '));
+      if (res.plugins.length === 0) log(`Nothing found on ${c.url}`);
+      for (const p of res.plugins) {
+        log(`${p.id} ${p.version}  ${p.title}  (uploaded by ${p.owner})${p.deprecated ? ' [marked do not use]' : ''}`);
+        if (p.about) log(`    ${p.about.split(/(?<=[.!?。])\s/)[0]}`);
+      }
+      if (res.total > res.plugins.length) log(`Showed ${res.plugins.length} of ${res.total}`);
+      return;
+    }
+    case 'install': {
+      if (positionals.length === 0) fail('Give a plugin id, a package file, or a plugin folder to install', 2);
+      const runner = await PluginRunner.create();
+      const env = pluginEnv(l, data, runner);
+      let changed = false;
+      const touched = new Set<string>();
+      // 폴더는 pack 과 같은 검사를 거쳐 묶은 뒤 설치하고, 묶음 파일이나 주소는 그대로 설치한다. 나머지는 사이트의 id 다
+      for (const source of positionals) {
+        if (isPluginFolder(source)) touched.add(installFolder(env, path.resolve(source), runner, values.force ?? false, log).id);
+        else if (isBundleSource(source)) touched.add(installFile(env, await readBundleSource(source), source, values.force ?? false, log).id);
+        else continue;
+        changed = true;
+      }
+      const ids = positionals.filter((p) => !isPluginFolder(p) && !isBundleSource(p));
+      if (ids.length > 0) {
+        const done = await installFromRegistry(client(), env, ids.map(parseWanted), { force: values.force }, log, confirm);
+        for (const r of done) touched.add(r.id);
+        changed = done.length > 0 || changed;
+      }
+      // 등록 사이트의 알림(036 18절). 짧게 기다리고, 받지 못해도 명령은 실패하지 않는다
+      await refreshAdvisoriesQuietly(data, client().url, log);
+      for (const line of advisoryNoticeLines(data, touched)) log(line);
+      if (changed) await offerRestart(l, data, values.restart, values.yes);
+      return;
+    }
+    case 'inspect': {
+      // 설치하지 않고 받아 폴더에 풀기만 한다(rawdev 2026-11-27). 설치 기록, 데이터 폴더의 plugins/, 의존, 논리 실행(PluginRunner), 코어를
+      // 건드리지 않고 다시 켜기를 묻지 않는다. 받기와 확인은 install 과 같다
+      if (positionals.length !== 1) fail('Give one plugin id, package file, or URL to inspect (for example aic plugin inspect rawdev.reading-list)', 2);
+      const source = positionals[0];
+      if (isPluginFolder(source)) fail(`${source} is a plugin folder. Its files can already be read as they are, so nothing is unpacked. Read that folder directly. What to check is in ${INSPECT_GUIDE_SECTION}`, 2);
+      const c = client();
+      const got = isBundleSource(source) ? await readForInspect(source) : await fetchForInspect(c, parseWanted(source));
+      const dir = inspectDir(got.bundle.manifest, values.out);
+      unpackForInspect(dir, got.bundle);
+      // 등록 사이트의 알림(036 18절). install 처럼 짧게 기다리고, 받지 못해도 명령은 실패하지 않는다. 알림 파일에는 쓰지 않는다
+      for (const line of inspectLines(dir, got, await inspectAdvisories(c.url, got.bundle))) log(line);
+      return;
+    }
+    case 'update': {
+      const env = pluginEnv(l, data, await PluginRunner.create());
+      const done = await updatePlugins(client(), env, positionals, values.force ?? false, log, confirm);
+      await refreshAdvisoriesQuietly(data, client().url, log);
+      for (const line of advisoryNoticeLines(data, new Set(done.map((r) => r.id)))) log(line);
+      if (done.length > 0) await offerRestart(l, data, values.restart, values.yes);
+      return;
+    }
+    case 'remove': {
+      if (positionals.length === 0) fail('Give the id of the plugin to remove', 2);
+      const env = pluginEnv(l, data);
+      for (const id of positionals) removeInstalled(env, id, log);
+      await offerRestart(l, data, values.restart, values.yes);
+      return;
+    }
+    case 'list': {
+      // 등록 사이트의 알림(036 18절)을 먼저 짧게 받는다. 받지 못하면 마지막으로 받은 것을 보인다
+      await refreshAdvisoriesQuietly(data, client().url, log);
+      const { rows, siteError } = await listPlugins(pluginEnv(l, data), client());
+      const where = { installed: 'installed', bundled: 'bundled', hand: 'added by hand' } as const;
+      for (const r of rows) {
+        log(`${r.id} ${r.version}  ${where[r.where]}${r.direct === false ? ' (dependency)' : ''}${r.used ? '' : ', not used'}${latestText(r.version, r.latest)}`);
+        for (const n of r.notes) log(`    ${n}`);
+      }
+      if (rows.length === 0) log('No plugins');
+      if (siteError) log(`Could not show the latest versions on the site: ${siteError}`);
+      for (const line of advisoryQuestionLines(data)) log(line);
+      return;
+    }
+    case 'state': {
+      const st = currentState(data);
+      log(`State id: ${st.id} (${st.entries.length} plugin(s))`);
+      if (st.missing.length > 0) log(`Plugins left out of the state because they were not downloaded from the site: ${st.missing.join(', ')}`);
+      if (values['no-upload']) return;
+      const c = client();
+      await c.putState(st.id, st.entries);
+      log(`Uploaded to ${c.url}. On another computer, match it with aic plugin sync ${st.id}.`);
+      return;
+    }
+    case 'sync': {
+      if (!positionals[0]) fail('Give the state id to sync to', 2);
+      const env = pluginEnv(l, data, await PluginRunner.create());
+      const r = await syncToState(client(), env, positionals[0], values.exact ?? false, log, confirm);
+      if (r.installed.length > 0 || r.removed.length > 0) await offerRestart(l, data, values.restart, values.yes);
+      return;
+    }
+    default:
+      fail(`Unknown plugin command: ${sub ?? ''}\n\n${HELP}`, 2);
+  }
+}
+
+async function main() {
+  const l = layout();
+  const [command, ...rest] = process.argv.slice(2);
+  if (command === '--version' || command === '-v' || command === 'version') {
+    console.log(version(l));
+    return;
+  }
+  if (!command || command === 'help' || command === '--help' || command === '-h' || rest.includes('--help') || rest.includes('-h')) {
+    console.log(HELP);
+    return;
+  }
+  switch (command) {
+    case 'start':
+      return cmdStart(l, rest);
+    case 'stop':
+      return cmdStop(rest);
+    case 'open':
+      return cmdOpen(l, rest);
+    case 'status':
+      return cmdStatus(rest);
+    case 'setup':
+      return cmdSetup(l, rest);
+    case 'bridge':
+      return cmdBridge(l, rest);
+    case 'watch':
+      // Claude Code 와 Codex 가 같은 이름을 쓴다. Codex 용 옵션이 있으면 그 대화에 알림을 넣고 계속 기다리는 쪽이다(rawdev 2026-11-29)
+      return rest.some((a) => CODEX_WATCH_OPTION.test(a)) ? cmdWatchCodex(rest) : cmdWatch(rest);
+    case 'watch-codex':
+      // 옛 이름. 이미 켜져 있는 옛 코어와 적어 둔 명령이 깨지지 않게 남긴다
+      return cmdWatchCodex(rest);
+    case 'check-link':
+      return cmdCheckLink(rest);
+    case 'export-sample':
+      return cmdExportSample(l, rest);
+    case 'copy-db':
+      return cmdCopyDb(rest);
+    case 'export':
+      return cmdExport(l, rest);
+    case 'import':
+      return cmdImport(l, rest);
+    case 'login':
+      return cmdLogin(rest, false);
+    case 'logout':
+      return cmdLogin(rest, true);
+    case 'plugin':
+      return cmdPlugin(l, rest);
+    default:
+      fail(`Unknown command: ${command}\n\n${HELP}`, 2);
+  }
+}
+
+// 시험은 이 파일을 가져다 쓰지 않고 명령으로 부른다.
+main().catch((e: Error) => fail(e.message));

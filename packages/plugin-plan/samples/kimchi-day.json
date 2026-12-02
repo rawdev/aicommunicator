@@ -1,0 +1,1514 @@
+{
+ "format": "aic-sample/1",
+ "title": "가족 김장 준비",
+ "plugins": [
+  {
+   "package": "aic.plan",
+   "version": "0.1.0",
+   "title": "작업 트리"
+  }
+ ],
+ "instances": [
+  {
+   "id": "p1",
+   "package": "aic.plan",
+   "title": "작업 트리"
+  }
+ ],
+ "revisions": [
+  {
+   "revision": "h1",
+   "who": "AI",
+   "kind": "init",
+   "summary": "작업을 만들었다: 가족 김장 준비",
+   "changes": [
+    {
+     "record": "p1",
+     "type": "instance",
+     "owner": null,
+     "before": null,
+     "after": {
+      "package": "aic.plan",
+      "version": "0.1.0",
+      "digest": "e7909ccd12d7c5ca9e72aee5987cfd984ba96ba15fa386c167c07d273f29646b",
+      "dataVersion": 1,
+      "active": true
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h2",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "humanWords": [
+     {
+      "text": "12월 둘째 주 토요일에 엄마 집에서 가족 여섯 명이 김장해. 절임배추 30포기 사서 하고, 돈은 30만 원 안에서. 할 일 좀 나눠 줘.",
+      "source": "relayed_by_ai"
+     }
+    ]
+   },
+   "summary": "목표 만듦: 12월 둘째 주 토요일, 엄마 집에서 가족 김장을 한다. 가지 더함(t1 아래): 재료 마련하기. 가지 더함(t2 아래): 절임배추 30포기 주문하기. 가지 더함(t2 아래): 양념 재료 목록과 분량 정하기. 가지 더함(t2 아래): 양념 재료 장보기. 가지 더함(t1 아래): 도구 준비하기. 가지 더함(t6 아래): 고무장갑, 앞치마, 큰 대야 확인하기. 가지 더함(t6 아래): 김치통 준비하기. 가지 더함(t1 아래): 김장 날 꾸리기. 가지 더함(t9 아래): 역할 나누기. 가지 더함(t9 아래): 점심 수육 준비. 가지 더함(t1 아래): 집마다 나누어 담기. 의존 이음: 먼저 (t4) 양념 재료 목록과 분량 정하기, 그다음 (t5) 양념 재료 장보기. 질문 붙임(t4): 양념에 굴을 넣을까요? 대안 2개. 질문 붙임(t12): 집마다 몇 통씩 가져가나요?",
+   "operations": [
+    {
+     "op": "task.add",
+     "as": "$목표",
+     "input": {
+      "title": "12월 둘째 주 토요일, 엄마 집에서 가족 김장을 한다",
+      "aim": "가족 여섯 명이 하루 안에 배추 30포기 김장을 끝내고 집마다 나누어 가져간다",
+      "conditions": "절임배추를 사서 쓴다. 비용은 30만 원 안."
+     }
+    },
+    {
+     "op": "task.add",
+     "as": "$재료",
+     "input": {
+      "parent": "$목표",
+      "title": "재료 마련하기"
+     }
+    },
+    {
+     "op": "task.add",
+     "as": "$배추",
+     "input": {
+      "parent": "$재료",
+      "title": "절임배추 30포기 주문하기",
+      "method": "김장 전날 받도록 주문한다. 절인 지 하루 안의 것이 물이 덜 빠져서"
+     }
+    },
+    {
+     "op": "task.add",
+     "as": "$양념",
+     "input": {
+      "parent": "$재료",
+      "title": "양념 재료 목록과 분량 정하기",
+      "method": "배추 30포기(절임배추 약 60kg)에 맞춘 어림 분량을 AI 가 계산한다",
+      "status": "doing"
+     }
+    },
+    {
+     "op": "task.add",
+     "as": "$장보기",
+     "input": {
+      "parent": "$재료",
+      "title": "양념 재료 장보기"
+     }
+    },
+    {
+     "op": "task.add",
+     "as": "$도구",
+     "input": {
+      "parent": "$목표",
+      "title": "도구 준비하기"
+     }
+    },
+    {
+     "op": "task.add",
+     "as": "$장갑",
+     "input": {
+      "parent": "$도구",
+      "title": "고무장갑, 앞치마, 큰 대야 확인하기"
+     }
+    },
+    {
+     "op": "task.add",
+     "as": "$통",
+     "input": {
+      "parent": "$도구",
+      "title": "김치통 준비하기"
+     }
+    },
+    {
+     "op": "task.add",
+     "as": "$당일",
+     "input": {
+      "parent": "$목표",
+      "title": "김장 날 꾸리기"
+     }
+    },
+    {
+     "op": "task.add",
+     "as": "$역할",
+     "input": {
+      "parent": "$당일",
+      "title": "역할 나누기",
+      "method": "양념 버무리기 둘, 속 넣기 셋, 정리 하나로 나눈다. 속 넣기가 가장 오래 걸려서"
+     }
+    },
+    {
+     "op": "task.add",
+     "as": "$점심",
+     "input": {
+      "parent": "$당일",
+      "title": "점심 수육 준비"
+     }
+    },
+    {
+     "op": "task.add",
+     "as": "$나눔",
+     "input": {
+      "parent": "$목표",
+      "title": "집마다 나누어 담기"
+     }
+    },
+    {
+     "op": "dep.add",
+     "input": {
+      "from": "$장보기",
+      "to": "$양념",
+      "note": "분량이 정해져야 살 양이 정해진다"
+     }
+    },
+    {
+     "op": "question.add",
+     "input": {
+      "task": "$양념",
+      "text": "양념에 굴을 넣을까요?",
+      "why": "굴을 넣을지는 가족의 입맛이고, 굴을 넣으면 오래 두고 먹기 어렵다",
+      "impact": "양념 재료 목록과 비용, 김치를 언제까지 먹을지",
+      "options": [
+       {
+        "title": "생굴을 넣는다",
+        "detail": "바로 먹을 때 맛이 좋다. 굴값이 3~4만 원쯤 더 든다"
+       },
+       {
+        "title": "굴 없이 한다",
+        "detail": "오래 두고 먹기 좋다. 비용이 줄어든다"
+       }
+      ],
+      "recommend": 1,
+      "blocks": [
+       "$양념"
+      ]
+     }
+    },
+    {
+     "op": "question.add",
+     "input": {
+      "task": "$나눔",
+      "text": "집마다 몇 통씩 가져가나요?",
+      "why": "집이 몇 곳이고 어느 집이 얼마나 먹는지는 가족만 안다",
+      "impact": "김치통의 수와 크기, 나누어 담는 순서",
+      "blocks": [
+       "$나눔",
+       "$통"
+      ]
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "t1",
+     "type": "task",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": null,
+      "order": "V",
+      "title": "12월 둘째 주 토요일, 엄마 집에서 가족 김장을 한다",
+      "aim": "가족 여섯 명이 하루 안에 배추 30포기 김장을 끝내고 집마다 나누어 가져간다",
+      "conditions": "절임배추를 사서 쓴다. 비용은 30만 원 안.",
+      "method": "",
+      "status": "todo"
+     }
+    },
+    {
+     "record": "t2",
+     "type": "task",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "t1",
+      "order": "V",
+      "title": "재료 마련하기",
+      "aim": "",
+      "conditions": "",
+      "method": "",
+      "status": "todo"
+     }
+    },
+    {
+     "record": "t3",
+     "type": "task",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "t2",
+      "order": "V",
+      "title": "절임배추 30포기 주문하기",
+      "aim": "",
+      "conditions": "",
+      "method": "김장 전날 받도록 주문한다. 절인 지 하루 안의 것이 물이 덜 빠져서",
+      "status": "todo"
+     }
+    },
+    {
+     "record": "t4",
+     "type": "task",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "t2",
+      "order": "W",
+      "title": "양념 재료 목록과 분량 정하기",
+      "aim": "",
+      "conditions": "",
+      "method": "배추 30포기(절임배추 약 60kg)에 맞춘 어림 분량을 AI 가 계산한다",
+      "status": "doing"
+     }
+    },
+    {
+     "record": "t5",
+     "type": "task",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "t2",
+      "order": "X",
+      "title": "양념 재료 장보기",
+      "aim": "",
+      "conditions": "",
+      "method": "",
+      "status": "todo"
+     }
+    },
+    {
+     "record": "t6",
+     "type": "task",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "t1",
+      "order": "W",
+      "title": "도구 준비하기",
+      "aim": "",
+      "conditions": "",
+      "method": "",
+      "status": "todo"
+     }
+    },
+    {
+     "record": "t7",
+     "type": "task",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "t6",
+      "order": "V",
+      "title": "고무장갑, 앞치마, 큰 대야 확인하기",
+      "aim": "",
+      "conditions": "",
+      "method": "",
+      "status": "todo"
+     }
+    },
+    {
+     "record": "t8",
+     "type": "task",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "t6",
+      "order": "W",
+      "title": "김치통 준비하기",
+      "aim": "",
+      "conditions": "",
+      "method": "",
+      "status": "todo"
+     }
+    },
+    {
+     "record": "t9",
+     "type": "task",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "t1",
+      "order": "X",
+      "title": "김장 날 꾸리기",
+      "aim": "",
+      "conditions": "",
+      "method": "",
+      "status": "todo"
+     }
+    },
+    {
+     "record": "t10",
+     "type": "task",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "t9",
+      "order": "V",
+      "title": "역할 나누기",
+      "aim": "",
+      "conditions": "",
+      "method": "양념 버무리기 둘, 속 넣기 셋, 정리 하나로 나눈다. 속 넣기가 가장 오래 걸려서",
+      "status": "todo"
+     }
+    },
+    {
+     "record": "t11",
+     "type": "task",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "t9",
+      "order": "W",
+      "title": "점심 수육 준비",
+      "aim": "",
+      "conditions": "",
+      "method": "",
+      "status": "todo"
+     }
+    },
+    {
+     "record": "t12",
+     "type": "task",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "t1",
+      "order": "Y",
+      "title": "집마다 나누어 담기",
+      "aim": "",
+      "conditions": "",
+      "method": "",
+      "status": "todo"
+     }
+    },
+    {
+     "record": "dp1",
+     "type": "dep",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "from": "t5",
+      "to": "t4",
+      "note": "분량이 정해져야 살 양이 정해진다"
+     }
+    },
+    {
+     "record": "q1",
+     "type": "question",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "task": "t4",
+      "order": "V",
+      "text": "양념에 굴을 넣을까요?",
+      "why": "굴을 넣을지는 가족의 입맛이고, 굴을 넣으면 오래 두고 먹기 어렵다",
+      "impact": "양념 재료 목록과 비용, 김치를 언제까지 먹을지",
+      "recommend": "o2",
+      "blocks": [
+       "t4"
+      ],
+      "answer": null,
+      "reopened": ""
+     }
+    },
+    {
+     "record": "o1",
+     "type": "option",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "question": "q1",
+      "order": "V",
+      "title": "생굴을 넣는다",
+      "detail": "바로 먹을 때 맛이 좋다. 굴값이 3~4만 원쯤 더 든다"
+     }
+    },
+    {
+     "record": "o2",
+     "type": "option",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "question": "q1",
+      "order": "W",
+      "title": "굴 없이 한다",
+      "detail": "오래 두고 먹기 좋다. 비용이 줄어든다"
+     }
+    },
+    {
+     "record": "q2",
+     "type": "question",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "task": "t12",
+      "order": "V",
+      "text": "집마다 몇 통씩 가져가나요?",
+      "why": "집이 몇 곳이고 어느 집이 얼마나 먹는지는 가족만 안다",
+      "impact": "김치통의 수와 크기, 나누어 담는 순서",
+      "recommend": null,
+      "blocks": [
+       "t12",
+       "t8"
+      ],
+      "answer": null,
+      "reopened": ""
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h4",
+   "who": "사람",
+   "kind": "op",
+   "summary": "옮김(t8 김치통 준비하기): (t12) 집마다 나누어 담기 아래로.",
+   "operations": [
+    {
+     "op": "task.move",
+     "input": {
+      "task": "t8",
+      "parent": "t12"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "t8",
+     "type": "task",
+     "owner": "p1",
+     "before": {
+      "parent": "t6",
+      "order": "W",
+      "title": "김치통 준비하기",
+      "aim": "",
+      "conditions": "",
+      "method": "",
+      "status": "todo"
+     },
+     "after": {
+      "parent": "t12",
+      "order": "V",
+      "title": "김치통 준비하기",
+      "aim": "",
+      "conditions": "",
+      "method": "",
+      "status": "todo"
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h5",
+   "who": "사람",
+   "kind": "op",
+   "summary": "옮김(t11 점심 수육 준비): (t1) 12월 둘째 주 토요일, 엄마 집에서 가족 김장을 한다 아래로, t9 뒤.",
+   "operations": [
+    {
+     "op": "task.move",
+     "input": {
+      "task": "t11",
+      "parent": "t1",
+      "after": "t9"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "t11",
+     "type": "task",
+     "owner": "p1",
+     "before": {
+      "parent": "t9",
+      "order": "W",
+      "title": "점심 수육 준비",
+      "aim": "",
+      "conditions": "",
+      "method": "",
+      "status": "todo"
+     },
+     "after": {
+      "parent": "t1",
+      "order": "X0",
+      "title": "점심 수육 준비",
+      "aim": "",
+      "conditions": "",
+      "method": "",
+      "status": "todo"
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h6",
+   "who": "사람",
+   "kind": "op",
+   "summary": "가지 t11(점심 수육 삶기 (작은언니가 맡음)): 이름 \"점심 수육 준비\" 에서 \"점심 수육 삶기 (작은언니가 맡음)\" 로.",
+   "operations": [
+    {
+     "op": "task.update",
+     "input": {
+      "task": "t11",
+      "title": "점심 수육 삶기 (작은언니가 맡음)"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "t11",
+     "type": "task",
+     "owner": "p1",
+     "before": {
+      "parent": "t1",
+      "order": "X0",
+      "title": "점심 수육 준비",
+      "aim": "",
+      "conditions": "",
+      "method": "",
+      "status": "todo"
+     },
+     "after": {
+      "parent": "t1",
+      "order": "X0",
+      "title": "점심 수육 삶기 (작은언니가 맡음)",
+      "aim": "",
+      "conditions": "",
+      "method": "",
+      "status": "todo"
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h7",
+   "who": "사람",
+   "kind": "op",
+   "summary": "옮김(t12 집마다 나누어 담기): 같은 부모 안에서, t9 뒤.",
+   "operations": [
+    {
+     "op": "task.move",
+     "input": {
+      "task": "t12",
+      "parent": "t1",
+      "after": "t9"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "t12",
+     "type": "task",
+     "owner": "p1",
+     "before": {
+      "parent": "t1",
+      "order": "Y",
+      "title": "집마다 나누어 담기",
+      "aim": "",
+      "conditions": "",
+      "method": "",
+      "status": "todo"
+     },
+     "after": {
+      "parent": "t1",
+      "order": "X u",
+      "title": "집마다 나누어 담기",
+      "aim": "",
+      "conditions": "",
+      "method": "",
+      "status": "todo"
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h8",
+   "who": "사람",
+   "kind": "op",
+   "summary": "대안 더함(q1): 생새우만 넣는다.",
+   "operations": [
+    {
+     "op": "option.add",
+     "input": {
+      "question": "q1",
+      "title": "생새우만 넣는다",
+      "detail": "굴보다 오래 두고 먹을 수 있다. 새우값이 2만 원쯤 든다"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "o3",
+     "type": "option",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "question": "q1",
+      "order": "X",
+      "title": "생새우만 넣는다",
+      "detail": "굴보다 오래 두고 먹을 수 있다. 새우값이 2만 원쯤 든다"
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h9",
+   "who": "사람",
+   "kind": "op",
+   "summary": "답함(q1 양념에 굴을 넣을까요?): 답: (o3) 생새우만 넣는다.",
+   "operations": [
+    {
+     "op": "question.answer",
+     "input": {
+      "question": "q1",
+      "choice": "o3"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "q1",
+     "type": "question",
+     "owner": "p1",
+     "before": {
+      "task": "t4",
+      "order": "V",
+      "text": "양념에 굴을 넣을까요?",
+      "why": "굴을 넣을지는 가족의 입맛이고, 굴을 넣으면 오래 두고 먹기 어렵다",
+      "impact": "양념 재료 목록과 비용, 김치를 언제까지 먹을지",
+      "recommend": "o2",
+      "blocks": [
+       "t4"
+      ],
+      "answer": null,
+      "reopened": ""
+     },
+     "after": {
+      "task": "t4",
+      "order": "V",
+      "text": "양념에 굴을 넣을까요?",
+      "why": "굴을 넣을지는 가족의 입맛이고, 굴을 넣으면 오래 두고 먹기 어렵다",
+      "impact": "양념 재료 목록과 비용, 김치를 언제까지 먹을지",
+      "recommend": "o2",
+      "blocks": [
+       "t4"
+      ],
+      "answer": {
+       "choice": "o3",
+       "text": "",
+       "delegated": false
+      },
+      "reopened": ""
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h10",
+   "who": "사람",
+   "kind": "op",
+   "summary": "답함(q2 집마다 몇 통씩 가져가나요?): 답: \"엄마 집, 큰언니네, 작은언니네, 우리 집 네 집이에요. 엄마 집은 10kg 통 둘, 나머지는 하나씩.\".",
+   "operations": [
+    {
+     "op": "question.answer",
+     "input": {
+      "question": "q2",
+      "text": "엄마 집, 큰언니네, 작은언니네, 우리 집 네 집이에요. 엄마 집은 10kg 통 둘, 나머지는 하나씩."
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "q2",
+     "type": "question",
+     "owner": "p1",
+     "before": {
+      "task": "t12",
+      "order": "V",
+      "text": "집마다 몇 통씩 가져가나요?",
+      "why": "집이 몇 곳이고 어느 집이 얼마나 먹는지는 가족만 안다",
+      "impact": "김치통의 수와 크기, 나누어 담는 순서",
+      "recommend": null,
+      "blocks": [
+       "t12",
+       "t8"
+      ],
+      "answer": null,
+      "reopened": ""
+     },
+     "after": {
+      "task": "t12",
+      "order": "V",
+      "text": "집마다 몇 통씩 가져가나요?",
+      "why": "집이 몇 곳이고 어느 집이 얼마나 먹는지는 가족만 안다",
+      "impact": "김치통의 수와 크기, 나누어 담는 순서",
+      "recommend": null,
+      "blocks": [
+       "t12",
+       "t8"
+      ],
+      "answer": {
+       "choice": null,
+       "text": "엄마 집, 큰언니네, 작은언니네, 우리 집 네 집이에요. 엄마 집은 10kg 통 둘, 나머지는 하나씩.",
+       "delegated": false
+      },
+      "reopened": ""
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h11",
+   "who": "사람",
+   "kind": "op",
+   "summary": "가지 더함(t9 아래): 마당에 비닐 깔고 물 호스 준비하기.",
+   "operations": [
+    {
+     "op": "task.add",
+     "input": {
+      "parent": "t9",
+      "title": "마당에 비닐 깔고 물 호스 준비하기"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "t13",
+     "type": "task",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "t9",
+      "order": "W",
+      "title": "마당에 비닐 깔고 물 호스 준비하기",
+      "aim": "",
+      "conditions": "",
+      "method": "",
+      "status": "todo"
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h12",
+   "who": "사람",
+   "kind": "op",
+   "summary": "가지 지움(t7): 고무장갑, 앞치마, 큰 대야 확인하기.",
+   "operations": [
+    {
+     "op": "task.remove",
+     "input": {
+      "task": "t7"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "t7",
+     "type": "task",
+     "owner": "p1",
+     "before": {
+      "parent": "t6",
+      "order": "V",
+      "title": "고무장갑, 앞치마, 큰 대야 확인하기",
+      "aim": "",
+      "conditions": "",
+      "method": "",
+      "status": "todo"
+     },
+     "after": null
+    }
+   ]
+  },
+  {
+   "revision": "h13",
+   "who": "사람",
+   "kind": "op",
+   "summary": "의존 이음: 먼저 (t5) 양념 재료 장보기, 그다음 (t11) 점심 수육 삶기 (작은언니가 맡음).",
+   "operations": [
+    {
+     "op": "dep.add",
+     "input": {
+      "from": "t11",
+      "to": "t5"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "dp2",
+     "type": "dep",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "from": "t11",
+      "to": "t5",
+      "note": ""
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h14",
+   "who": "사람",
+   "kind": "op",
+   "summary": "가지 t1(12월 12일 토요일, 엄마 집에서 가족 김장을 한다): 이름 \"12월 둘째 주 토요일, 엄마 집에서 가족 김장을 한다\" 에서 \"12월 12일 토요일, 엄마 집에서 가족 김장을 한다\" 로.",
+   "operations": [
+    {
+     "op": "task.update",
+     "input": {
+      "task": "t1",
+      "title": "12월 12일 토요일, 엄마 집에서 가족 김장을 한다"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "t1",
+     "type": "task",
+     "owner": "p1",
+     "before": {
+      "parent": null,
+      "order": "V",
+      "title": "12월 둘째 주 토요일, 엄마 집에서 가족 김장을 한다",
+      "aim": "가족 여섯 명이 하루 안에 배추 30포기 김장을 끝내고 집마다 나누어 가져간다",
+      "conditions": "절임배추를 사서 쓴다. 비용은 30만 원 안.",
+      "method": "",
+      "status": "todo"
+     },
+     "after": {
+      "parent": null,
+      "order": "V",
+      "title": "12월 12일 토요일, 엄마 집에서 가족 김장을 한다",
+      "aim": "가족 여섯 명이 하루 안에 배추 30포기 김장을 끝내고 집마다 나누어 가져간다",
+      "conditions": "절임배추를 사서 쓴다. 비용은 30만 원 안.",
+      "method": "",
+      "status": "todo"
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h16",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "humanWords": [
+     {
+      "text": "화면에서 좀 고쳤어. 고무장갑이랑 대야는 엄마 집에 다 있어서 지웠어. 도구 가지가 비었으면 정리해 줘.",
+      "source": "relayed_by_ai"
+     }
+    ]
+   },
+   "summary": "가지 지움(t6): 도구 준비하기. 가지 t4(양념 재료 목록과 분량 정하기): 상태 끝남(전에는 하는 중), 방법 \"절임배추 30포기는 20kg 상자로 네다섯 개, 약 90kg 이다. 처음에 적은 60kg 은 적게 잡은 것이...\". 메모 더함(memo1): \"양념 어림 분량 (가지 t4: 양념 재료 목록과 분량 정하기), 절임배추...\". 결과 이음(t4) [확인 안 함]: \"양념 어림 분량을 메모에 적음\". 질문 붙임(t5): 집에 쓸 수 있는 고춧가루가 있나요? 가지 t8(김치통 준비하기): 방법 \"통의 수와 크기는 김치가 몇 kg 나오는지와 q2 의 답(엄마 집 10k...\". 질문 붙임(t12): 김치가 110kg 쯤 나오는데 10kg 통 다섯 개로는 60kg 쯤 모자랍니다. 어떻게 할까요? 대안 2개. 가지 t11(점심 수육 삶기 (작은언니가 맡음)): 방법 \"수육 고기는 양념 장보기 때 함께 산다(사람이 이은 의존). 김장이 끝나...\".",
+   "operations": [
+    {
+     "op": "task.remove",
+     "input": {
+      "task": "t6"
+     }
+    },
+    {
+     "op": "task.update",
+     "input": {
+      "task": "t4",
+      "status": "done",
+      "method": "절임배추 30포기는 20kg 상자로 네다섯 개, 약 90kg 이다. 처음에 적은 60kg 은 적게 잡은 것이라 고쳤다. 굴 없이 생새우만 넣는다(q1 의 답)"
+     }
+    },
+    {
+     "op": "core.memo.add",
+     "as": "$양념",
+     "input": {
+      "text": "양념 어림 분량 ([](t4)), 절임배추 약 90kg 기준\n\n- 고춧가루 7kg\n- 무 15kg (큰 무 열 개쯤)\n- 쪽파 4단, 갓 3단\n- 다진 마늘 2kg, 다진 생강 400g\n- 멸치액젓 3L, 새우젓 2kg\n- 생새우 1kg (q1 의 답, 굴은 넣지 않음)\n- 찹쌀가루 1kg (찹쌀풀)\n\n집집마다 맛이 달라 엄마의 손대중이 먼저다. 이 표는 장볼 양을 가늠하는 데만 쓴다."
+     }
+    },
+    {
+     "op": "result.add",
+     "input": {
+      "task": "t4",
+      "text": "양념 어림 분량을 메모에 적음",
+      "check": "unchecked",
+      "note": "엄마가 보고 맞는지 확인할 차례"
+     }
+    },
+    {
+     "op": "question.add",
+     "input": {
+      "task": "t5",
+      "text": "집에 쓸 수 있는 고춧가루가 있나요?",
+      "why": "고춧가루가 장보기 비용의 대부분이라 30만 원 안에 드는지가 이것으로 갈린다. 집에 얼마나 있는지는 가족만 안다",
+      "impact": "장보기 목록과 비용",
+      "blocks": [
+       "t5"
+      ]
+     }
+    },
+    {
+     "op": "task.update",
+     "input": {
+      "task": "t8",
+      "method": "통의 수와 크기는 김치가 몇 kg 나오는지와 q2 의 답(엄마 집 10kg 둘, 세 집 하나씩)으로 정한다. 집마다 가진 통을 먼저 확인하고 모자란 것만 산다"
+     }
+    },
+    {
+     "op": "question.add",
+     "input": {
+      "task": "t12",
+      "text": "김치가 110kg 쯤 나오는데 10kg 통 다섯 개로는 60kg 쯤 모자랍니다. 어떻게 할까요?",
+      "why": "q2 의 답대로면 통이 다섯 개(50kg)다. 어느 집이 더 가져갈지는 가족이 정할 일이다",
+      "impact": "김치통을 몇 개 더 살지와 집마다 나누는 양",
+      "options": [
+       {
+        "title": "집마다 통을 하나씩 더 가져와 두 통씩 가져간다",
+        "detail": "엄마 집 셋, 다른 집 둘씩이면 90kg. 나머지는 엄마 집 큰 통에 둔다. 사는 통이 없다"
+       },
+       {
+        "title": "엄마 집에 10kg 통을 여섯 개 더 사서 두고 나중에 나누어 가져간다",
+        "detail": "통값이 2~3만 원 더 든다. 김장 날 나누는 일이 줄어든다"
+       }
+      ],
+      "recommend": 0,
+      "blocks": [
+       "t8",
+       "t12"
+      ]
+     }
+    },
+    {
+     "op": "task.update",
+     "input": {
+      "task": "t11",
+      "method": "수육 고기는 양념 장보기 때 함께 산다(사람이 이은 의존). 김장이 끝나는 시각에 맞춰 삶는다"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "t6",
+     "type": "task",
+     "owner": "p1",
+     "before": {
+      "parent": "t1",
+      "order": "W",
+      "title": "도구 준비하기",
+      "aim": "",
+      "conditions": "",
+      "method": "",
+      "status": "todo"
+     },
+     "after": null
+    },
+    {
+     "record": "t4",
+     "type": "task",
+     "owner": "p1",
+     "before": {
+      "parent": "t2",
+      "order": "W",
+      "title": "양념 재료 목록과 분량 정하기",
+      "aim": "",
+      "conditions": "",
+      "method": "배추 30포기(절임배추 약 60kg)에 맞춘 어림 분량을 AI 가 계산한다",
+      "status": "doing"
+     },
+     "after": {
+      "parent": "t2",
+      "order": "W",
+      "title": "양념 재료 목록과 분량 정하기",
+      "aim": "",
+      "conditions": "",
+      "method": "절임배추 30포기는 20kg 상자로 네다섯 개, 약 90kg 이다. 처음에 적은 60kg 은 적게 잡은 것이라 고쳤다. 굴 없이 생새우만 넣는다(q1 의 답)",
+      "status": "done"
+     }
+    },
+    {
+     "record": "memo1",
+     "type": "memo",
+     "owner": null,
+     "before": null,
+     "after": {
+      "text": [
+       "양념 어림 분량 (",
+       {
+        "ref": "t4",
+        "text": "가지 t4: 양념 재료 목록과 분량 정하기"
+       },
+       "), 절임배추 약 90kg 기준\n\n- 고춧가루 7kg\n- 무 15kg (큰 무 열 개쯤)\n- 쪽파 4단, 갓 3단\n- 다진 마늘 2kg, 다진 생강 400g\n- 멸치액젓 3L, 새우젓 2kg\n- 생새우 1kg (q1 의 답, 굴은 넣지 않음)\n- 찹쌀가루 1kg (찹쌀풀)\n\n집집마다 맛이 달라 엄마의 손대중이 먼저다. 이 표는 장볼 양을 가늠하는 데만 쓴다."
+      ]
+     }
+    },
+    {
+     "record": "rs1",
+     "type": "result",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "task": "t4",
+      "order": "V",
+      "text": "양념 어림 분량을 메모에 적음",
+      "artifact": null,
+      "check": "unchecked",
+      "note": "엄마가 보고 맞는지 확인할 차례"
+     }
+    },
+    {
+     "record": "q3",
+     "type": "question",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "task": "t5",
+      "order": "V",
+      "text": "집에 쓸 수 있는 고춧가루가 있나요?",
+      "why": "고춧가루가 장보기 비용의 대부분이라 30만 원 안에 드는지가 이것으로 갈린다. 집에 얼마나 있는지는 가족만 안다",
+      "impact": "장보기 목록과 비용",
+      "recommend": null,
+      "blocks": [
+       "t5"
+      ],
+      "answer": null,
+      "reopened": ""
+     }
+    },
+    {
+     "record": "t8",
+     "type": "task",
+     "owner": "p1",
+     "before": {
+      "parent": "t12",
+      "order": "V",
+      "title": "김치통 준비하기",
+      "aim": "",
+      "conditions": "",
+      "method": "",
+      "status": "todo"
+     },
+     "after": {
+      "parent": "t12",
+      "order": "V",
+      "title": "김치통 준비하기",
+      "aim": "",
+      "conditions": "",
+      "method": "통의 수와 크기는 김치가 몇 kg 나오는지와 q2 의 답(엄마 집 10kg 둘, 세 집 하나씩)으로 정한다. 집마다 가진 통을 먼저 확인하고 모자란 것만 산다",
+      "status": "todo"
+     }
+    },
+    {
+     "record": "q4",
+     "type": "question",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "task": "t12",
+      "order": "W",
+      "text": "김치가 110kg 쯤 나오는데 10kg 통 다섯 개로는 60kg 쯤 모자랍니다. 어떻게 할까요?",
+      "why": "q2 의 답대로면 통이 다섯 개(50kg)다. 어느 집이 더 가져갈지는 가족이 정할 일이다",
+      "impact": "김치통을 몇 개 더 살지와 집마다 나누는 양",
+      "recommend": "o4",
+      "blocks": [
+       "t8",
+       "t12"
+      ],
+      "answer": null,
+      "reopened": ""
+     }
+    },
+    {
+     "record": "o4",
+     "type": "option",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "question": "q4",
+      "order": "V",
+      "title": "집마다 통을 하나씩 더 가져와 두 통씩 가져간다",
+      "detail": "엄마 집 셋, 다른 집 둘씩이면 90kg. 나머지는 엄마 집 큰 통에 둔다. 사는 통이 없다"
+     }
+    },
+    {
+     "record": "o5",
+     "type": "option",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "question": "q4",
+      "order": "W",
+      "title": "엄마 집에 10kg 통을 여섯 개 더 사서 두고 나중에 나누어 가져간다",
+      "detail": "통값이 2~3만 원 더 든다. 김장 날 나누는 일이 줄어든다"
+     }
+    },
+    {
+     "record": "t11",
+     "type": "task",
+     "owner": "p1",
+     "before": {
+      "parent": "t1",
+      "order": "X0",
+      "title": "점심 수육 삶기 (작은언니가 맡음)",
+      "aim": "",
+      "conditions": "",
+      "method": "",
+      "status": "todo"
+     },
+     "after": {
+      "parent": "t1",
+      "order": "X0",
+      "title": "점심 수육 삶기 (작은언니가 맡음)",
+      "aim": "",
+      "conditions": "",
+      "method": "수육 고기는 양념 장보기 때 함께 산다(사람이 이은 의존). 김장이 끝나는 시각에 맞춰 삶는다",
+      "status": "todo"
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h18",
+   "who": "사람",
+   "kind": "op",
+   "summary": "답함(q3 집에 쓸 수 있는 고춧가루가 있나요?): 답: \"작년에 사 둔 고춧가루가 5kg 있어요. 2kg만 더 사면 돼요.\".",
+   "operations": [
+    {
+     "op": "question.answer",
+     "input": {
+      "question": "q3",
+      "text": "작년에 사 둔 고춧가루가 5kg 있어요. 2kg만 더 사면 돼요."
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "q3",
+     "type": "question",
+     "owner": "p1",
+     "before": {
+      "task": "t5",
+      "order": "V",
+      "text": "집에 쓸 수 있는 고춧가루가 있나요?",
+      "why": "고춧가루가 장보기 비용의 대부분이라 30만 원 안에 드는지가 이것으로 갈린다. 집에 얼마나 있는지는 가족만 안다",
+      "impact": "장보기 목록과 비용",
+      "recommend": null,
+      "blocks": [
+       "t5"
+      ],
+      "answer": null,
+      "reopened": ""
+     },
+     "after": {
+      "task": "t5",
+      "order": "V",
+      "text": "집에 쓸 수 있는 고춧가루가 있나요?",
+      "why": "고춧가루가 장보기 비용의 대부분이라 30만 원 안에 드는지가 이것으로 갈린다. 집에 얼마나 있는지는 가족만 안다",
+      "impact": "장보기 목록과 비용",
+      "recommend": null,
+      "blocks": [
+       "t5"
+      ],
+      "answer": {
+       "choice": null,
+       "text": "작년에 사 둔 고춧가루가 5kg 있어요. 2kg만 더 사면 돼요.",
+       "delegated": false
+      },
+      "reopened": ""
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h19",
+   "who": "사람",
+   "kind": "op",
+   "summary": "답함(q4 김치가 110kg 쯤 나오는데 10kg 통 다섯 개로는 60kg 쯤 모자...): 답: (o4) 집마다 통을 하나씩 더 가져와 두 통씩 가져간다.",
+   "operations": [
+    {
+     "op": "question.answer",
+     "input": {
+      "question": "q4",
+      "choice": "o4"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "q4",
+     "type": "question",
+     "owner": "p1",
+     "before": {
+      "task": "t12",
+      "order": "W",
+      "text": "김치가 110kg 쯤 나오는데 10kg 통 다섯 개로는 60kg 쯤 모자랍니다. 어떻게 할까요?",
+      "why": "q2 의 답대로면 통이 다섯 개(50kg)다. 어느 집이 더 가져갈지는 가족이 정할 일이다",
+      "impact": "김치통을 몇 개 더 살지와 집마다 나누는 양",
+      "recommend": "o4",
+      "blocks": [
+       "t8",
+       "t12"
+      ],
+      "answer": null,
+      "reopened": ""
+     },
+     "after": {
+      "task": "t12",
+      "order": "W",
+      "text": "김치가 110kg 쯤 나오는데 10kg 통 다섯 개로는 60kg 쯤 모자랍니다. 어떻게 할까요?",
+      "why": "q2 의 답대로면 통이 다섯 개(50kg)다. 어느 집이 더 가져갈지는 가족이 정할 일이다",
+      "impact": "김치통을 몇 개 더 살지와 집마다 나누는 양",
+      "recommend": "o4",
+      "blocks": [
+       "t8",
+       "t12"
+      ],
+      "answer": {
+       "choice": "o4",
+       "text": "",
+       "delegated": false
+      },
+      "reopened": ""
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h20",
+   "who": "사람",
+   "kind": "op",
+   "summary": "결과 고침(rs1) [맞음]: \"양념 어림 분량을 메모에 적음\", 메모 \"엄마가 보고 맞는지 확인할 차례\".",
+   "operations": [
+    {
+     "op": "result.update",
+     "input": {
+      "result": "rs1",
+      "check": "meets"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "rs1",
+     "type": "result",
+     "owner": "p1",
+     "before": {
+      "task": "t4",
+      "order": "V",
+      "text": "양념 어림 분량을 메모에 적음",
+      "artifact": null,
+      "check": "unchecked",
+      "note": "엄마가 보고 맞는지 확인할 차례"
+     },
+     "after": {
+      "task": "t4",
+      "order": "V",
+      "text": "양념 어림 분량을 메모에 적음",
+      "artifact": null,
+      "check": "meets",
+      "note": "엄마가 보고 맞는지 확인할 차례"
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h21",
+   "who": "사람",
+   "kind": "op",
+   "summary": "가지 t3(절임배추 30포기 주문하기): 상태 끝남(전에는 할 일).",
+   "operations": [
+    {
+     "op": "task.update",
+     "input": {
+      "task": "t3",
+      "status": "done"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "t3",
+     "type": "task",
+     "owner": "p1",
+     "before": {
+      "parent": "t2",
+      "order": "V",
+      "title": "절임배추 30포기 주문하기",
+      "aim": "",
+      "conditions": "",
+      "method": "김장 전날 받도록 주문한다. 절인 지 하루 안의 것이 물이 덜 빠져서",
+      "status": "todo"
+     },
+     "after": {
+      "parent": "t2",
+      "order": "V",
+      "title": "절임배추 30포기 주문하기",
+      "aim": "",
+      "conditions": "",
+      "method": "김장 전날 받도록 주문한다. 절인 지 하루 안의 것이 물이 덜 빠져서",
+      "status": "done"
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h22",
+   "who": "사람",
+   "kind": "op",
+   "summary": "결과 이음(t3) [확인 안 함]: \"절임배추 20kg 다섯 상자를 주문함. 11일 금요일 오후에 받는다\".",
+   "operations": [
+    {
+     "op": "result.add",
+     "input": {
+      "task": "t3",
+      "text": "절임배추 20kg 다섯 상자를 주문함. 11일 금요일 오후에 받는다",
+      "note": ""
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "rs2",
+     "type": "result",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "task": "t3",
+      "order": "V",
+      "text": "절임배추 20kg 다섯 상자를 주문함. 11일 금요일 오후에 받는다",
+      "artifact": null,
+      "check": "unchecked",
+      "note": ""
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h24",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "humanWords": [
+     {
+      "text": "답 다 했어. 배추는 주문했어.",
+      "source": "relayed_by_ai"
+     }
+    ]
+   },
+   "summary": "결과 고침(rs1) [맞음]: \"양념 어림 분량을 메모에 적음\". 가지 t5(양념 재료 장보기): 방법 \"고춧가루는 2kg 만 산다(집에 5kg 있음, q3 의 답). 나머지는 ...\". 가지 t8(김치통 준비하기): 방법 \"10kg 통 아홉 개가 필요하다. 엄마 집 셋, 다른 세 집은 집마다 통을 하나씩 더 가져와 둘씩이다(q4 ...\". 가지 t12(집마다 나누어 담기): 방법 \"엄마 집 세 통, 큰언니네, 작은언니네, 우리 집 두 통씩 담는다(q4 ...\".",
+   "operations": [
+    {
+     "op": "result.update",
+     "input": {
+      "result": "rs1",
+      "note": ""
+     }
+    },
+    {
+     "op": "task.update",
+     "input": {
+      "task": "t5",
+      "method": "고춧가루는 2kg 만 산다(집에 5kg 있음, q3 의 답). 나머지는 양념 메모의 분량대로 사고, 수육 고기 2.5kg 도 함께 산다. 고춧가루를 덜 사게 되어 30만 원 안에 들 것으로 본다. 영수증 합계를 결과에 적는다"
+     }
+    },
+    {
+     "op": "task.update",
+     "input": {
+      "task": "t8",
+      "method": "10kg 통 아홉 개가 필요하다. 엄마 집 셋, 다른 세 집은 집마다 통을 하나씩 더 가져와 둘씩이다(q4 의 답). 사는 통은 없다"
+     }
+    },
+    {
+     "op": "task.update",
+     "input": {
+      "task": "t12",
+      "method": "엄마 집 세 통, 큰언니네, 작은언니네, 우리 집 두 통씩 담는다(q4 의 답). 남는 20kg 쯤은 엄마 집 큰 통에 둔다"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "rs1",
+     "type": "result",
+     "owner": "p1",
+     "before": {
+      "task": "t4",
+      "order": "V",
+      "text": "양념 어림 분량을 메모에 적음",
+      "artifact": null,
+      "check": "meets",
+      "note": "엄마가 보고 맞는지 확인할 차례"
+     },
+     "after": {
+      "task": "t4",
+      "order": "V",
+      "text": "양념 어림 분량을 메모에 적음",
+      "artifact": null,
+      "check": "meets",
+      "note": ""
+     }
+    },
+    {
+     "record": "t5",
+     "type": "task",
+     "owner": "p1",
+     "before": {
+      "parent": "t2",
+      "order": "X",
+      "title": "양념 재료 장보기",
+      "aim": "",
+      "conditions": "",
+      "method": "",
+      "status": "todo"
+     },
+     "after": {
+      "parent": "t2",
+      "order": "X",
+      "title": "양념 재료 장보기",
+      "aim": "",
+      "conditions": "",
+      "method": "고춧가루는 2kg 만 산다(집에 5kg 있음, q3 의 답). 나머지는 양념 메모의 분량대로 사고, 수육 고기 2.5kg 도 함께 산다. 고춧가루를 덜 사게 되어 30만 원 안에 들 것으로 본다. 영수증 합계를 결과에 적는다",
+      "status": "todo"
+     }
+    },
+    {
+     "record": "t8",
+     "type": "task",
+     "owner": "p1",
+     "before": {
+      "parent": "t12",
+      "order": "V",
+      "title": "김치통 준비하기",
+      "aim": "",
+      "conditions": "",
+      "method": "통의 수와 크기는 김치가 몇 kg 나오는지와 q2 의 답(엄마 집 10kg 둘, 세 집 하나씩)으로 정한다. 집마다 가진 통을 먼저 확인하고 모자란 것만 산다",
+      "status": "todo"
+     },
+     "after": {
+      "parent": "t12",
+      "order": "V",
+      "title": "김치통 준비하기",
+      "aim": "",
+      "conditions": "",
+      "method": "10kg 통 아홉 개가 필요하다. 엄마 집 셋, 다른 세 집은 집마다 통을 하나씩 더 가져와 둘씩이다(q4 의 답). 사는 통은 없다",
+      "status": "todo"
+     }
+    },
+    {
+     "record": "t12",
+     "type": "task",
+     "owner": "p1",
+     "before": {
+      "parent": "t1",
+      "order": "X u",
+      "title": "집마다 나누어 담기",
+      "aim": "",
+      "conditions": "",
+      "method": "",
+      "status": "todo"
+     },
+     "after": {
+      "parent": "t1",
+      "order": "X u",
+      "title": "집마다 나누어 담기",
+      "aim": "",
+      "conditions": "",
+      "method": "엄마 집 세 통, 큰언니네, 작은언니네, 우리 집 두 통씩 담는다(q4 의 답). 남는 20kg 쯤은 엄마 집 큰 통에 둔다",
+      "status": "todo"
+     }
+    }
+   ]
+  }
+ ]
+}

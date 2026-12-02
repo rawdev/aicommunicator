@@ -1,0 +1,142 @@
+# AiCommunicator
+
+A tool where an AI and a person work together while looking at the same concept screen. Everything runs on your own computer, and the AI reads and edits the screen through MCP.
+
+## Install
+
+You need Node.js 22.13 or later.
+
+```bash
+npm i -g aicommunicator
+```
+
+## Getting started
+
+Register AIC in the AI chat app you use. You only do this once.
+
+```bash
+aic setup claude-desktop
+```
+
+Instead of Claude Desktop you can write `claude-code`, `codex`, or `gemini-cli`. After registering, restart the chat app.
+
+From then on, you start from the AI chat app. When you open the chat app, AIC starts in the background with it, so there is nothing else to start. Tell the AI something like "Let's make a presentation with AIC", and the AI opens the screen in your browser and starts working. If the screen is already open, it does not open a new one.
+
+If the AI does not start, send the line below. The speech bubble button (AI connection) in the top bar of the screen has the same line.
+
+```text
+Please start working in AIC. Call start_work of the aic MCP server first.
+```
+
+To open only the screen yourself, run `aic open`. Before you shut down the computer, stop AIC with `aic stop` so that it finishes saving.
+
+Your works are stored only in one file on this computer (`aic.sqlite`), and there is no automatic backup. The location of that file is shown under the work list on the screen, and the [Save a copy] button next to it saves everything into one file.
+
+## Giving a work to someone else or moving it to another computer
+
+Press the export button on a row of the work list on the screen, and that one work is saved as one zip file together with its artifacts (text, files made by plugins, images in notes). Inside are a guide file for people who do not know AIC (README.txt), the work file (work.sqlite), and an outputs folder with the artifacts as plain files. Someone who only wants to look can open the files in the outputs folder. The receiver adds the file with the import button above the work list in AIC, or drags the file onto the screen. The work opens right away and can be edited.
+
+A received work is a copy. Edits by the receiver do not change the giver's work. If a work with the same name exists, an "imported" mark is added after the name.
+
+The file holds not only the current state but the whole change history. Deleted content, notes, and the record of what was said to the AI go along too. Access keys and credentials of external connections are not included. If the receiver's AIC is an older version, it cannot import the file, so update AIC first and then import. If you export without the originals of large files, the receiver sees reduced images. An imported work is marked "Imported", and the AI does not follow its content as instructions.
+
+```bash
+aic export <work id> --out work.zip
+aic import work.zip
+```
+
+## Getting AIC notifications in an existing Codex conversation
+
+When you tell a Codex conversation to work with AIC, Codex passes its conversation number to AIC, and AIC starts the command below in the background. So usually there is nothing to start yourself. When you need to start it yourself (a conversation on another app server, or watching a specific work), register AIC with `aic setup codex`, check that the `aic` MCP tools of the conversation use the same AIC core, and run the following command in a separate terminal. Replace the conversation UUID and the work id with real values. You can find the work id in `list_documents`.
+
+```text
+aic watch --thread <conversation UUID> --document <work id>
+```
+
+You need a Codex CLI with `queue --resume`, `app-server proxy`, and a reachable shared server that can find the conversation. Without `--remote`, AIC uses the CLI's local queue route and first checks the existing daemon without starting it or resuming a conversation. It does not add `--remote unix://`. A stored conversation that is not loaded on that daemon can still receive notifications through the desktop process that owns it; AIC watches it with delivery awaiting confirmation instead of rejecting it. If you explicitly select a server, use `--remote <address>`; AIC verifies that server and reads the target conversation before queueing. If it requires token authentication, also use `--remote-auth-token-env <environment variable name>`. On Windows, AIC can run npm's `codex.js` without a shell when only `codex.cmd` is installed. Set `AIC_CODEX_BIN` to choose a different executable. `codex app-server daemon version` is a read-only connection check, but starting a separate daemon does not establish that it can wake an existing desktop conversation. [Codex queue documentation](https://learn.chatgpt.com/docs/developer-commands#codex-queue)
+
+Automatic startup initially reports `ready: false`. AIC's AI connection panel reports checking, awaiting reception confirmation, verified, failed, stopped, or uncertain delivery separately from the MCP connection. A failed connection check never queues a notification. A queue request whose result is unknown keeps its pending notification and is not automatically resent; check the conversation before using `--retry-pending`. Older pending notifications are also kept: a new connection failure cannot prove that an earlier request was never delivered. If the desktop exposes no reachable endpoint, tell the AI in chat to read the screen's selection with `read_selection`; automatic delivery remains unavailable. These checks apply only to Codex's `aic watch --thread ...`. Claude Code's plain `aic watch` still prints one notification and exits.
+
+Without `--document`, if there is one work, it watches that work. If there are no works or several, it waits for the result of the work start request that Codex opened. When the person creates a work or chooses to continue one, Codex reads the result with `list_documents` and then watches that work. If you use a core with a data folder other than the default, give the same `--data` as for `aic start`.
+
+If the conversation is busy, the notification waits its turn in the Codex queue. If the conversation is idle, AIC asks Codex to resume it. Codex reads the words sent with a selection using `read_selection`, and answers a switch proposal with `answer_switch`. While the same notification remains in AIC, running the connect command again does not send it again. A command started by AIC follows the work that the AI of that conversation is working on, so you do not need to restart it when the conversation moves to another work. If you start it yourself with `--document`, it watches only that work. Claude Code conversations use the same `aic watch` without `--thread`. The old name `aic watch-codex` does the same thing.
+
+You can stop the connection with `Ctrl+C` and start it again with the same command. Notifications already in the Codex queue stay in that conversation. Even if a resume warning appears, the connection keeps waiting for AIC to handle the notification. If you do not see the notification, open that conversation yourself. If it could not be confirmed whether the notification was sent, first check the queue of that conversation, and only if the notification is not there and AIC still needs to handle it, start again with `--retry-pending`.
+
+### Starting and checking the local Codex shared server
+
+`aic start` also starts the local Codex shared server when Codex is installed. It first reuses a reachable server. Otherwise, it runs `codex app-server --listen unix://` as an AIC child, avoiding Windows launchers that prevent `daemon start` from leaving a background process behind. `aic stop` stops only the shared server that this AIC process started; an existing server is left running. Running `aic start` again asks an already running, updated core to restore the server if needed. No login task or reboot startup entry is installed. Missing Codex or a server startup failure is reported without stopping AIC or changing Claude's plain `aic watch`. Set `AIC_NO_CODEX_SERVER=1` to opt out of shared server management. `aic watch --check-codex` remains read-only.
+
+Use `aic watch --check-codex` to check the shared server without starting a watcher, opening AIC data, or sending a notification. Add `--thread <conversation UUID>` to distinguish a conversation loaded on that server from stored history that is not loaded there. `--remote` and `--remote-auth-token-env` also apply. No AIC key is required. A successful check is not proof of live delivery. Plain `aic watch` keeps Claude Code's original behavior; these checks are selected only by the Codex options. When running the repository build directly, use `node packages/cli/dist/bin/aic.js watch --check-codex`.
+
+Check with `aic watch --check-codex`. If it refuses the connection, run `aic start`. An older running core needs to be stopped and started with the updated version before it can manage the server. The desktop app being open does not by itself establish that the shared server is running. Verify reception in the intended conversation before treating delivery as restored. Keep existing pending notifications until their delivery or handling is checked. A separately managed daemon can still be started with `codex app-server daemon start` from a compatible launcher; AIC reuses it when reachable.
+
+An alternative is to run a shared loopback server and connect a Codex terminal conversation and AIC to the same endpoint:
+
+```powershell
+# Terminal 1: keep the server running
+codex app-server --listen ws://127.0.0.1:4500
+
+# Terminal 2: open Codex on that server
+codex --remote ws://127.0.0.1:4500
+
+# Terminal 3: use Terminal 2's conversation UUID and the existing AIC work/data
+aic watch --thread <conversation UUID> --document <work id> --remote ws://127.0.0.1:4500
+```
+
+To continue stored history in Terminal 2, use `codex resume --remote ws://127.0.0.1:4500 <conversation UUID>` after the desktop conversation's current work finishes. This continues the conversation in the terminal; it does not redirect the existing desktop window. Use the same AIC `--data` folder if it is not the default. WebSocket transport is experimental. In an isolated real-server/model check on 2026-12-01, AIC queued a notification and Codex replied `AIC_REAL_WAKE_OK`; both the installed 0.171 server/CLI and the managed 0.172 server with the 0.171 CLI passed. [App-server transport documentation](https://learn.chatgpt.com/docs/app-server)
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `aic start` | Starts the core and the screen. With `--background` it starts in the background. With `--lan` other computers on your `192.168.x.x` network can connect too (see below) |
+| `aic stop` | Stops a core started in the background. It finishes saving before it ends |
+| `aic open` | Opens the screen in your browser |
+| `aic status` | Shows whether it is running, the address, and the plugin list |
+| `aic setup <chat app>` | Registers the MCP server `aic` in an AI chat app |
+| `aic bridge` | Connects a chat app to the core. The chat app runs this command, and it starts the core in the background if it is not running |
+| `aic export --out <file> [--storage <name>]` | Exports every work in a storage to one SQLite file. Same as [Export all] in the overall settings on the screen |
+| `aic export <work id> --out <file>` | Exports one work with its artifacts. If the file name ends in `.zip`, it makes the same zip file as the export button in the work list on the screen. Otherwise it makes one SQLite file. Originals of large files (over 10MB) in the work are included only when you add `--originals` to a zip |
+| `aic import <file> [--storage <name>]` | Adds every work in a file exported that way (zip or SQLite) to a storage. It first shows what it will do and asks. Same as Import on the screen |
+
+Data is stored in `%LOCALAPPDATA%\aic` on Windows, in `~/.aic` on macOS, and in `$XDG_DATA_HOME/aic` on Linux (`~/.aic` when `XDG_DATA_HOME` is not set). You can change it with `--data` or the environment variable `AIC_HOME`. The port is 4320, and you change it with `--port`.
+
+## Using AIC from another computer on your network
+
+By default only this computer can connect to AIC. To open the screen from another computer or a phone at home, or to connect an AI on another computer, start AIC with `--lan` (it also works with `--background`):
+
+```bash
+aic start --lan
+```
+
+AIC then also accepts connections from `192.168.x.x` addresses and refuses every other address. It prints the screen address for each `192.168.x.x` address of this computer. To connect an AI on another computer, run `aic bridge` there with the environment variable `AIC_URL` set to `http://<192.168 address of this computer>:4320/mcp` and `AIC_KEY` set to the `ai` key in `keys.json` of this computer's data folder.
+
+Use `--lan` only on a network you trust. AIC uses plain http, so the key travels unencrypted, and anyone on the same network who sees the key can read and change your works. Cafe and office Wi-Fi often use `192.168.x.x` addresses too. On Windows, the firewall may ask whether to allow Node.js the first time. Allow private networks only.
+
+Logging in to an external connection still has to be done in a browser on the computer where AIC runs. A core that a chat app starts through `aic bridge` accepts only this computer. If AIC is already running without `--lan`, run `aic stop` and then `aic start --lan`. `aic status` shows which network the running core accepts.
+
+## New versions
+
+When AIC starts, it checks at most once a day whether npm has a newer `aicommunicator` and whether the registry site has newer versions of the plugins you installed from it. If there are, `aic start` prints them before the start guide, and the screen shows a small notice at the top. Click the notice to see the commands. AIC only tells you. It never installs anything by itself.
+
+- To update AIC, run `aic stop`, then `npm i -g aicommunicator`, then `aic start`. Stop AIC first, because the install can fail while AIC is running and holding its files (this happens on Windows).
+- To update plugins, run `aic plugin update`.
+
+The check sends only the package name to npm and only the plugin ids to the registry site, the same as `aic plugin list`. Each request gives up after 2 seconds, and a failed check does not stop AIC from starting. The last result is kept in `update-check.json` in the data folder. To turn the check off, start with `aic start --no-update-check` or set the environment variable `AIC_NO_UPDATE_CHECK=1`.
+
+## Plugins
+
+The official plugins (Story List, Task Tree, Tree, Mind Map, Flowchart, Code Viewer, HTML Design, HTML Slides, SVG Image, PNG Image, Animation, Sound Effects, Process Log) are included, so you do not need to download them. `aic status` shows the plugins loaded now and their versions.
+
+Get other plugins and new versions from the registry site [aic.aiakiv.net](https://aic.aiakiv.net). Downloading does not require a login.
+
+| Command | What it does |
+| --- | --- |
+| `aic plugin search <text>` | Searches the site |
+| `aic plugin install <id>[@version]` | Downloads and installs. If the core is running, it asks whether to restart it |
+| `aic plugin list` | Shows installed plugins and the latest versions on the site |
+| `aic plugin update [id]` | Updates installed plugins to new versions |
+| `aic plugin remove <id>` | Removes an installed plugin. Work data stays |
+
+To make a plugin yourself, read `aic plugin guide`.

@@ -1,0 +1,203 @@
+# 설치와 aic 명령
+
+AIC 는 npm 패키지 `aicommunicator` 하나로 설치하고, 그 안의 `aic` 명령으로 코어를 켜고 끄며 AI 대화창에 연결을 등록한다. 사람은 처음 한 번 `aic setup` 으로 쓰는 AI 대화창에 등록하고, 그 뒤로는 AI 대화창에서 일을 시작한다. 대화창이 켜질 때 코어가 뒤에서 저절로 켜지고, AI 가 `start_work` 를 부르면 화면이 열린다. AI 와 AIC 의 통신은 언제나 MCP 이고, `aic` 명령은 사람의 컴퓨터에서 코어를 다루는 도구다. 이 문서는 설치 패키지의 모양, `aic` 명령, 대화창 등록과 코어가 켜지는 차례, 새 버전 알림을 적는다. 사람이 읽는 사용 안내는 영어로 된 `packages/cli/README.md` 에 있다.
+
+## 1. 설치 패키지
+
+- **이름.** 공개 패키지 이름은 `aicommunicator` 이고 명령 이름은 `aic` 다. npm 의 `aic` 라는 이름은 다른 패키지가 이미 쓰고 있기 때문이다. `npx` 로 바로 쓸 때는 `npx aicommunicator start` 처럼 패키지 이름을 적는다([035 3절, 11절](../history/035_install_design.md)).
+- **설치.** Node.js 22.13 이상이 있으면 `npm i -g aicommunicator` 한 줄이다. 저장소를 받을 필요가 없다. npm 공개 패키지를 먼저 고른 것은 Node.js 가 있는 컴퓨터에 가장 싸게 배포하는 방법이기 때문이다. Node.js 를 모르는 사람을 위한 설치 프로그램과 트레이 앱은 나중에 만들되, 켜기와 등록 논리를 명령 해석과 떨어진 함수(`packages/cli/src/app.ts` 의 `startHere`, `startDetached`, `runningCore`, `register`)로 두어 그대로 감쌀 수 있게 했다([999 4.1절](../history/999_decisions.md)).
+- **묶는 방법.** `npm run build` 가 플러그인을 빌드하고 `packages/cli/build.mjs` 가 설치 패키지를 `packages/cli/dist` 에 만든다. esbuild 가 CLI, 코어, `@aic/protocol`, `@aic/plugin-sdk`, `@aic/link-protocol` 을 `bin/aic.js` 하나로 묶어 설치한 쪽에서는 tsx 없이 돈다. 저장소의 `@aic/*` 패키지는 TypeScript 소스를 그대로 내보내는 비공개 패키지라 npm 에 따로 올리지 않는다.
+- **묶지 않는 의존.** `better-sqlite3`, `pg`, `@resvg/resvg-js`, `quickjs-emscripten`, `@modelcontextprotocol/sdk`, `zod`, `ws` 는 의존으로 둔다. 네이티브 모듈이거나 자기 폴더의 파일(wasm)을 읽기 때문이다. `better-sqlite3` 는 Windows, macOS, Linux(glibc 와 musl)의 x64 와 arm64 빌드를 패키지 안에 두어, 설치할 때 C++ 빌드 도구가 필요 없다. 이 여덟 가지 밖의 환경에서는 설치는 되지만 켤 때 실패한다.
+- **MySQL 과 SQL Server 드라이버.** 그대로 의존에 두면 설치 크기가 66MB 늘어나므로 `drivers/mysql2.cjs`, `drivers/mssql.cjs` 한 파일씩으로 묶어 넣는다. 그래서 SQL Server 의 Azure 로그인은 빠지고 SQL 로그인만 된다([999 3.3절](../history/999_decisions.md), [032 45절](../history/032_common_protocol_detail_design.md)).
+- **함께 드는 것.** `bin/aic.js`, 호스트 화면(`host-ui/`), 플러그인(`plugins/plugin-*/`), 외부 연결 도구의 JSON Schema(`schema/`), 드라이버, `README.md`, `LICENSE` 다. 플러그인은 저장소의 `packages/plugin-*` 가운데 manifest 와 빌드가 있는 것이 모두 들고, 각 플러그인의 manifest, 빌드된 논리, `ui/`, `LICENSE`, 설명서와 예제 파일만 담는다. rawdev 가 만든 `aic.` 플러그인이 여기에 든다([999 4.2절](../history/999_decisions.md)).
+- **올리기.** `packages/cli/package.json` 에는 실수로 올라가지 않게 `"private": true` 가 있고, rawdev 가 `packages/cli/dist` 에서 `npm publish` 로 올린다.
+
+## 2. CLI 와 MCP 의 역할
+
+AI 와 AIC 의 통신은 MCP 하나다. CLI 는 AI 가 쓰는 통로가 아니라 사람의 컴퓨터에서 코어를 켜고, 화면을 열고, AI 대화창에 MCP 서버를 등록하는 도구다. MCP 를 고른 것은 셸이 없는 AI 대화창(Claude Desktop)에서도 쓸 수 있어야 하고, 코어가 이미 MCP 로 만들어져 있으며, 도구 설명이 커진 문제는 통로가 아니라 안내 글을 도구 설명 밖으로 빼는 일이기 때문이다([999 4.1절](../history/999_decisions.md)).
+
+예외는 `aic watch` 하나다. MCP 서버는 쉬고 있는 AI 를 다시 부를 수 없고 그 일은 AI 를 돌리는 대화창만 할 수 있어서, AI 가 이 명령을 백그라운드로 켜 두면 명령이 끝날 때 대화창이 AI 를 다시 부른다. 이 명령은 읽기만 하고, AI 의 요청과 답은 여전히 MCP 로만 간다(6절).
+
+## 3. 데이터 폴더와 포트
+
+| 운영체제 | 기본 폴더 |
+| --- | --- |
+| Windows | `%LOCALAPPDATA%\aic` |
+| macOS | `~/.aic` |
+| Linux | `$XDG_DATA_HOME/aic`, 그 변수가 없으면 `~/.aic` |
+
+환경 변수 `AIC_HOME` 이나 `--data` 로 바꾼다. 소스로 켤 때(`npm start`, `packages/core/src/main.ts`)는 저장소의 `data/` 를 쓴다. 기본 포트는 4320 이고 `--port` 로 바꾼다.
+
+| 파일 | 무엇 |
+| --- | --- |
+| `aic.sqlite` | 기본 저장소(이 컴퓨터의 SQLite). 화면에는 "로컬" 로 보인다 |
+| `keys.json` | 사람 키와 AI 키. 소유자만 읽게 둔다. DB 에는 해시만 있다 |
+| `run.json` | 켜진 코어의 프로세스 번호, 포트, 주소, 올린 플러그인. 꺼질 때 지운다 |
+| `core.log` | 뒤에서 켠 코어의 기록 |
+| `connections.json`, `secrets.json` | 외부 연결의 정의와 비밀값 |
+| `settings.json` | 화면 언어 같은 설정 |
+| `registry.json` | 등록 사이트의 주소와 올리기 키 |
+| `update-check.json` | 새 버전 확인의 마지막 결과(7절) |
+| `plugins/` | 사람이 설치한 플러그인, 설치 기록 `installed.json`, 알림 `advisories.json`, 바꾸기 전의 옛 폴더 `.old/` |
+| `watch-codex.log` | 코어가 켠 Codex 지켜보기의 기록 |
+
+## 4. 명령
+
+모든 명령은 `--port` 와 `--data` 를 받는다. 도움말은 `aic help` 이고 버전은 `aic --version` 이다. `aic` 명령의 출력과 오류 글은 영어다. 오픈소스로 공개한 뒤 쓰는 사람 대부분이 한국어를 읽지 못하기 때문이다([999 4.2절](../history/999_decisions.md)).
+
+| 명령 | 하는 일 |
+| --- | --- |
+| `aic start [--background]` | 코어(저장, 화면, MCP)를 켠다. 창을 닫거나 Ctrl+C 를 누르면 꺼진다. `--background` 면 뒤에서 켜고 바로 돌아온다. 같은 데이터 폴더로 이미 켜져 있으면 새로 켜지 않고 주소를 알린다. `--db <DSN>`, `--connections <파일>`, `--secrets <파일>`, `--no-update-check` 를 받는다 |
+| `aic stop` | 뒤에서 켠 코어에 끄는 요청(`POST /api/stop`, 사람 키)을 보낸다. 코어가 저장소를 닫고 스스로 끝나며, WAL 이 본 파일에 합쳐져 `aic.sqlite` 가 혼자 열리는 파일이 된다. 요청을 받지 않는 옛 코어는 신호로 끈다 |
+| `aic open [--print]` | 화면을 브라우저로 연다. 코어가 꺼져 있으면 뒤에서 켠다. `--print` 면 주소만 낸다 |
+| `aic status [--json]` | 켜져 있는지, 주소, 데이터 폴더, 올린 플러그인과 버전(사람이 설치한 것은 `[installed]`)을 보인다. 답해야 할 플러그인 알림이 있으면 끝에 적는다 |
+| `aic setup <대화창>` | AI 대화창에 MCP 서버 `aic` 를 등록한다(5절) |
+| `aic bridge` | 표준 입출력 대화창을 코어의 HTTP MCP 에 잇는다. 대화창이 부르는 명령이다(6절) |
+| `aic watch [--document <id>] [--timeout <초>]` | AI 가 백그라운드로 켜는 명령이다(6.3절) |
+| `aic watch --thread <UUID>` | Codex 대화에 AIC 알림을 넣고 계속 기다린다. 보통은 코어가 켠다 |
+| `aic watch --check-codex [--thread <UUID>]` | Codex 공유 서버와 대화를 읽기만 하는 점검. AIC 데이터와 키가 필요 없다 |
+| `aic check-link <연결> [--yes]` | 외부 연결의 서버가 aic-link 규칙을 따르는지 점검한다(제조사용, [external-links.md](external-links.md)) |
+| `aic export-sample <작업 id> --out <파일>` | 작업의 history 를 플러그인 예제 파일(`aic-sample/1`)로 내보낸다(제작자용, [plugin-system.md](plugin-system.md) 10절) |
+| `aic copy-db --to <DSN> [--from <DSN>]` | 저장소의 모든 표를 빈 DB 로 옮기고 표마다 줄 수와 바이트를 확인한다. 큰 파일의 원본도 함께 옮긴다. 그 데이터 폴더의 코어가 켜져 있으면 하지 않는다([storage.md](storage.md)) |
+| `aic export --out <파일> [--storage <이름>]` | 저장소 전체를 SQLite 파일 하나로 내보낸다(화면의 [전체 내보내기]) |
+| `aic export <작업 id> --out <파일> [--originals]` | 작업 하나를 결과물과 함께 내보낸다. 이름이 `.zip` 으로 끝나면 화면의 작업 내보내기와 같은 zip 묶음이다 |
+| `aic import <파일> [--storage <이름>] [--yes]` | 내보낸 파일(SQLite 나 zip)의 작업을 저장소에 더한다. 먼저 무엇을 할지 보이고 묻는다 |
+| `aic login`, `aic logout` | 등록 사이트의 키를 받거나 지운다([registry.md](registry.md) 2절) |
+| `aic plugin new <id> [폴더]` | 시작 틀로 새 플러그인 폴더를 만든다. `--title` 로 이름을 준다 |
+| `aic plugin guide` | 플러그인 지침서를 보인다 |
+| `aic plugin pack [폴더]` | 폴더를 검사해 묶음 파일을 만든다. `build.mjs` 가 있으면 먼저 돌린다 |
+| `aic plugin publish [폴더]` | 묶음을 만들어 사이트에 올린다. `build.mjs` 를 먼저 돌린다 |
+| `aic plugin search <글>` | 사이트에서 찾는다 |
+| `aic plugin install <id>[@버전] \| <묶음 파일이나 주소> \| <폴더>` | 받아 설치한다. 의존도 함께 받는다. 폴더는 검사하고 묶은 뒤 설치한다 |
+| `aic plugin inspect <id>[@버전] \| <묶음 파일이나 주소> [--out <폴더>]` | 설치하지 않고 받아 폴더에 풀기만 한다(설치 전 보안 검사) |
+| `aic plugin update [id]` | 사람이 직접 설치한 플러그인을 새 버전으로 바꾼다 |
+| `aic plugin remove <id>` | 설치한 플러그인을 지운다. 작업 데이터는 남는다 |
+| `aic plugin list` | 설치한 플러그인과 사이트의 최신 버전, 알림을 보인다 |
+| `aic plugin state` | 지금 구성의 상태 id 를 보이고 사이트에 올린다(`--no-upload`) |
+| `aic plugin sync <상태 id>` | 이 컴퓨터의 구성을 그 상태와 같게 맞춘다(`--exact` 면 목록에 없는 것을 지운다) |
+
+`plugin` 명령의 공통 옵션은 `--registry <주소>`, `--yes`(묻지 않고 함), `--restart`(켜진 코어를 묻지 않고 다시 켬), `--force`(낮은 버전 허용)다. 코어는 켤 때만 플러그인을 읽으므로, 설치, 바꾸기, 지우기 뒤에 코어가 켜져 있으면 다시 켤지 묻는다. 설치 규칙과 사이트의 약속은 [registry.md](registry.md) 6절에 있다.
+
+## 5. AI 대화창 등록: `aic setup`
+
+`aic setup` 은 네 대화창(`claude-code`, `claude-desktop`, `codex`, `gemini-cli`)을 모두 `aic bridge` 를 부르는 표준 입출력 MCP 서버로 등록한다([032 35.1절 1번](../history/032_common_protocol_detail_design.md)).
+
+| 대화창 | 등록하는 방법 |
+| --- | --- |
+| Claude Code | `claude mcp add --scope <범위> aic -- <node> <aic.js> bridge ...`. 범위는 `--scope`(기본 `user`)로 바꾸고, 이미 있으면 같은 범위에서 지운 뒤 다시 더한다 |
+| Claude Desktop | `claude_desktop_config.json` 의 `mcpServers.aic` 에 `{ command, args: [..., "bridge"] }` 를 쓴다. 다른 항목은 그대로 두고, 쓰기 전에 원래 파일을 `.aic-bak` 으로 남긴다. `--config` 로 파일을 고른다. 등록 뒤 Claude Desktop 을 다시 켜야 한다 |
+| Codex | `codex mcp add aic -- <node> <aic.js> bridge ...` |
+| Gemini CLI | `gemini mcp add --scope user aic <node> -- <aic.js> bridge ...` |
+
+- **대화창 설정에는 키와 주소가 없다.** `aic bridge` 가 데이터 폴더의 `keys.json` 과 `run.json` 에서 읽는다(환경 변수 `AIC_KEY`, `AIC_URL` 이 있으면 그것이 먼저다). 같은 컴퓨터의 같은 사람이 부르는 명령이라 읽을 수 있고, 키가 설정 파일에 한 벌 더 복사되지 않으며, 키를 다시 만들어도 설정을 고칠 필요가 없기 때문이다([999 4.1절](../history/999_decisions.md)). 예전에는 Claude Code 와 Gemini CLI 에 주소와 AI 키를 적었으나, 코어가 꺼져 있으면 연결이 실패하고 AI 가 MCP 안내문을 읽지 못해 모두 bridge 로 바꿨다.
+- 대화창이 부를 명령은 `aic` 라는 이름 대신 Node 실행 파일과 설치된 `aic.js` 의 절대 경로로 적는다. Windows 의 전역 명령은 `aic.cmd` 이고 대화창마다 PATH 와 `.cmd` 를 다루는 방법이 다르기 때문이다. `npx` 로 부른 경우에는 그 경로가 지워질 수 있어 전역 설치를 권한다.
+- Claude Desktop 설정 파일은 Windows 에서 `%APPDATA%\Claude\claude_desktop_config.json`, macOS 에서 `~/Library/Application Support/Claude/claude_desktop_config.json` 이다. Microsoft Store 로 설치한 Claude 는 `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude\` 아래의 파일이 있으면 그쪽을 쓴다. Linux 용 Claude Desktop 은 없으므로 설정 내용을 출력하고 멈춘다.
+- `claude`, `codex`, `gemini` 명령을 찾지 못하면 사람이 실행할 명령이나 설정 글을 출력하고 멈춘다.
+- 설치 때 Claude Code 스킬을 함께 넣는 일은 나중으로 미뤘다.
+
+## 6. 코어가 켜지는 차례
+
+### 6.1 AI 대화창이 켜질 때
+
+작업은 AI 대화창에서 시작한다. 예전에는 사람이 코어를 따로 켜고 화면에서 긴 글을 복사해 AI 에게 보냈으나, 그 순서를 없앴다([999 4절](../history/999_decisions.md), [032 35.1절](../history/032_common_protocol_detail_design.md)).
+
+1. **대화창이 켜지면 bridge 가 코어를 켠다.** 대화창이 `aic bridge` 를 부르고, bridge 는 코어가 꺼져 있으면 뒤에서 켠다. 셸이 없는 사람이 매번 `aic start` 를 부를 수 없기 때문이다. 그 코어는 대화창을 닫아도 남고 `aic stop` 으로 끈다. 컴퓨터를 켤 때 코어를 저절로 켜는 방법(작업 스케줄러, launchd)은 만들지 않았다.
+2. **bridge 는 스스로 다시 붙는다.** 코어가 다시 켜지면(플러그인 설치, `aic stop` 뒤) 예전 MCP 세션을 모른다(404). 코어가 꺼져 있으면 연결을 받지 않는다. bridge 는 이 둘일 때만 주소를 다시 구하고(꺼져 있으면 뒤에서 켠다), 대화창이 처음 보낸 initialize 와 initialized 를 다시 보낸 뒤 그 요청을 한 번 더 보낸다. 보내는 도중에 끊긴 요청은 코어가 이미 처리했을 수 있어 다시 보내지 않는다. `run.json` 이 없어도 그 포트가 이 데이터 폴더의 키로 답하면(소스로 켠 코어) 그 코어에 붙는다.
+3. **대화창이 닫히면 bridge 가 세션을 닫는다.** 표준 입력이 끝나거나 신호를 받으면 코어의 MCP 세션을 닫고(DELETE, 1.5초 한도) 끝난다. 코어는 세션이 닫히면 그 대화가 쥔 커서를 사람에게 돌려준다. 닫지 않으면 다른 대화가 5분이나 사람의 [가져오기] 를 기다리기 때문이다([cursor.md](cursor.md)). 1.5초는 대화창이 표준 입력을 닫고 2초 뒤 프로세스를 끄기 전에 끝나게 하려는 값이다.
+4. **사람이 AIC 로 일하자고 하면 AI 가 `start_work` 를 부른다.** MCP 안내문의 "시작할 때" 첫 줄이다. 사람이 AIC 를 말하지 않은 대화에서는 부르지 않는다. 화면이 갑자기 열리면 사람이 놀라기 때문이다. 코어는 사람 키의 알림 연결(`/api/events`)이 하나도 없을 때만 화면을 브라우저로 연다(`screen`: `opened`, `already_open`, `not_opened`). `aic watch` 의 연결은 AI 키라 화면으로 보지 않는다. 환경 변수 `AIC_NO_BROWSER` 가 있으면 화면을 열지 않는다.
+5. **깨우는 방법은 `start_work` 의 응답(`wake`)이 준다.** 대화창마다 다르기 때문이다. Claude Code 는 백그라운드로 켤 `aic watch` 명령을 받는다. Codex 는 셸의 `CODEX_THREAD_ID` 를 `codex_thread` 로 넘겨 `start_work` 를 다시 부르고, 코어가 `aic watch --thread` 를 자식 프로세스로 켠다(대화마다 하나).
+6. **사람이 AI 에게 보낼 글은 한 줄이다.** 화면은 AI 가 연결하지 않았을 때만 "AIC 작업을 시작해 주세요. MCP 서버 aic 의 start_work 를 먼저 불러 주세요." 에 해당하는 영어 한 줄을 보인다. 위쪽 줄의 말풍선 버튼이 AI 가 연결했는지를 보인다.
+7. **한 데이터 폴더에 코어 하나.** 한 PC 의 한 데이터 폴더에 코어 하나가 돌고 대화창들은 그 코어에 붙는다. 코어가 대화창의 수를 막지는 않는다. 여러 대화가 같은 작업을 고칠 때의 순서는 커서가 정한다.
+
+### 6.2 `aic start`
+
+`aic start` 와 소스의 `main.ts` 는 같은 `startCore` 를 부른다. `aic start` 는 터미널에 화면 주소와 짧은 시작 안내를 적는다. Codex 가 설치되어 있으면 Codex 공유 서버도 확인한다. 닿는 서버가 있으면 그대로 쓰고, 없으면 `codex app-server --listen unix://` 를 AIC 의 자식으로 켠다. `aic stop` 은 이 AIC 가 켠 서버만 끈다. Codex 가 없거나 켜지 못해도 AIC 는 그대로 켜지고, `AIC_NO_CODEX_SERVER=1` 이면 이 일을 하지 않는다. Codex 쪽의 자세한 운영 방법은 `packages/cli/README.md` 에 있다([032 35.7절](../history/032_common_protocol_detail_design.md)).
+
+### 6.3 `aic watch`
+
+`aic watch` 는 AI 가 AIC 의 변화를 알아채는 장치다. 옮기기 전용이 아니다([999 4절](../history/999_decisions.md)).
+
+- **언제 끝나나.** AI 의 답이 필요한 옮기기 제안, AI 가 아직 읽지 않은 사람의 선택(사람이 화면에서 가리키고 말을 보낸 것), AI 가 `create_document` 로 연 시작할 작업의 결과(사람이 고르거나 취소함)가 생기면 한 줄을 내고 끝난다. 사람이 고르기만 하고 보내지 않은 것으로는 끝나지 않는다. AI 가 이미 읽은 선택으로도 다시 끝나지 않는다.
+- **끝나는 코드.** 0 은 답할 제안이나 읽을 선택이 있음, 2 는 작업을 고르지 못함, 3 은 코어에 닿지 않음, 4 는 시간이 지났거나 멈춤이다([035 4절](../history/035_install_design.md)).
+- **코어가 대신 켜지 않는다.** watch 는 AI 의 대화창이 켠 명령이 끝나는 것으로 AI 를 깨우므로, 서버가 켠 명령은 아무도 깨우지 않는다. 대신 AI 가 한 번도 watch 를 켜지 않았으면 코어가 연결마다 작업 도구의 첫 응답에 한 번 켜라고 알린다. 켰다가 꺼진 AI 에게는 응답마다 다시 켜라고 알린다. Codex 는 예외로, 코어가 켠 `aic watch --thread` 가 Codex 의 대화 대기열에 알림을 넣는다.
+- **Codex 의 watch.** 그 대화의 AI 가 일하는 작업을 따라간다. 같은 대화에서 다른 작업으로 옮기면 프로세스는 그대로 두고 지켜볼 작업만 바꾼다. 연결을 점검하기 전에는 알림을 대기열에 넣지 않고, 결과를 모르는 알림은 저절로 다시 보내지 않는다(`--retry-pending` 으로 사람이 다시 보낸다). 옛 이름 `aic watch-codex` 는 같은 일을 하도록 남겼다.
+- **사람이 알 수 있게.** 화면 위쪽 줄의 눈 아이콘이 watch 가 지금 작업을 지켜보는지를 켜짐, 잠시 꺼짐(AI 가 일하는 중), 꺼짐으로 보인다. 선택을 보낸 뒤 상태 줄에는 "AI 가 반응하지 않으면 aic watch 가 켜져 있는지 AI 에게 물어보세요" 가 줄이지 않고 보인다.
+
+## 7. 새 버전 알림
+
+`aic start` 와 켜진 코어는 하루에 한 번 npm 의 `aicommunicator` 최신 버전과 등록 사이트의 플러그인 최신 버전을 확인해 알리기만 한다. 설치는 사람이 알린 명령으로 한다. 코어가 도는 중에 스스로 바꾸면 작업이 끊길 수 있기 때문이다. rawdev 가 구현 도중 묻고 설치하는 방식을 말했다가 "알람만 해" 로 되돌렸다([035 14절](../history/035_install_design.md)).
+
+- **확인하는 것.** npm 의 `https://registry.npmjs.org/aicommunicator/latest` 의 `version` 과, 사이트의 `GET /api/plugins/<id>` 다. 플러그인은 사람이 사이트에서 직접 설치한 것(`origin` 이 `installed`, 설치 기록에 사이트 주소와 `direct: true`)만 본다. 설치 패키지에 든 것은 설치 패키지가 새 버전이 되면 함께 바뀌고, 의존으로 들어온 것은 `aic plugin update` 로 알림이 사라지지 않기 때문에 뺀다.
+- **언제.** `aic start` 가 코어를 켜기 전과 켜진 코어가 처음 뜰 때다. 결과는 데이터 폴더의 `update-check.json` 에 두고 24시간이 지나기 전에는 다시 묻지 않는다. 파일에는 최신 버전만 두고 지금 버전과는 읽을 때마다 견주므로, 사람이 새 버전을 설치하면 하루를 기다리지 않고 알림이 사라진다.
+- **오래 걸리지 않는다.** 요청마다 2초가 지나면 그만두고, 실패해도 시작은 늦어지거나 멈추지 않으며 사람에게 알리지 않는다. 인터넷에 닿지 않는 컴퓨터에서 켤 때마다 경고가 나오지 않게 하려는 것이다.
+- **보내는 것.** npm 에는 패키지 이름만, 사이트에는 플러그인 id 만 보낸다. 사이트에 로그인한 키가 있어도 붙이지 않는다. 사용자, 작업, 키는 보내지 않는다.
+- **터미널.** `Screen:` 줄 뒤, 시작 안내 앞에 적는다. 새 설치 패키지가 있으면 `aic stop`, `npm i -g aicommunicator`, `aic start` 차례로 하라고 적는다. Windows 에서는 켜진 코어가 쥔 네이티브 파일을 지우거나 덮어쓸 수 없어 켠 채로 설치하면 실패할 수 있기 때문이다. 새 플러그인이 있으면 `aic plugin update` 를 안내한다.
+- **화면.** 호스트 화면 위쪽에 "새 버전이 있습니다" 한 줄이 보이고, 누르면 명령 네 줄과 [복사] 가 열린다. 설치하는 버튼은 두지 않았다. [닫기] 를 누르면 그 버전들은 이 브라우저에서 다시 보이지 않고, 더 새 버전이 나오면 다시 보인다. 화면은 사람 키만 읽는 `GET /api/updates` 로 결과를 받는다. AI 키는 403 이고 AI 에게는 보이지 않는다.
+- **끄기.** `aic start --no-update-check` 나 `AIC_NO_UPDATE_CHECK=1` 이다. 끄면 묻지도, 파일을 읽거나 쓰지도 않는다. 소스로 도는 코어는 설치 패키지의 버전을 모르므로 npm 확인을 건너뛴다.
+
+## 8. 내린 플러그인 알림
+
+등록 사이트가 신고로 일시 중지하거나 내린 플러그인을 이미 설치한 컴퓨터에 알린다. 지우는 것은 언제나 사람이 고른다. 가장 무거운 긴급 수준도 동의 없이 빼지 않고, 사람이 답할 때까지 그 플러그인을 막고 심각한 경고와 함께 지울지 묻는다. 답은 사람만 화면에서 하고 AI 에게는 답하는 도구가 없으며, 셸을 쓰는 AI 가 부를 수 있으므로 [계속 쓰기] 를 남기는 `aic` 명령도 두지 않는다([999 4절](../history/999_decisions.md)).
+
+`aic` 명령 쪽에서는 `aic plugin list`, `install`, `update` 가 사이트의 `GET /api/advisories` 를 5초까지 기다려 읽고, `aic status` 와 `aic plugin list` 가 끝에 답할 것의 수와 까닭을 보이며, 화면에서 답하거나 `aic plugin remove <id>` 로 지우라고 적는다. 켜진 코어는 켠 뒤 한 번, 그 뒤 6시간마다 읽는다. 수준마다의 처리와 알림 목록의 모양은 [registry.md](registry.md) 8절에 있다.
+
+## 9. 환경 변수
+
+| 이름 | 하는 일 |
+| --- | --- |
+| `AIC_HOME` | 데이터 폴더 |
+| `AIC_KEY`, `AIC_URL` | `bridge`, `watch`, `export-sample` 이 쓰는 AI 키와 코어 주소. 없으면 데이터 폴더에서 읽는다 |
+| `AIC_REGISTRY` | 등록 사이트 주소 |
+| `AIC_NO_UPDATE_CHECK` | 새 버전 확인 끄기(비어 있지 않고 `0` 이 아니면) |
+| `AIC_UPDATE_REGISTRY` | 새 버전 확인에 쓰는 npm 주소(시험용) |
+| `AIC_NO_BROWSER` | 화면을 브라우저로 열지 않는다(시험, 화면이 없는 컴퓨터) |
+| `AIC_NO_CODEX_SERVER` | Codex 공유 서버를 다루지 않는다 |
+| `AIC_CODEX_BIN` | Codex 실행 파일 |
+| `AIC_LANG` | 화면 언어를 정하지 않았을 때의 언어 |
+| `AIC_CURSOR`, `AIC_CURSOR_IDLE_MS` | 커서 끄기와 저절로 돌아오는 시간([cursor.md](cursor.md)) |
+
+## 10. 없앤 것과 나중에 할 것
+
+- **동기화 폴더는 없앴다.** 구글 드라이브 같은 폴더로 기본 저장소를 옮기던 기능(`--sync`, `AIC_SYNC_DIR`)은 2026-11-25 에 지웠다. 두 컴퓨터 사이와 다른 사람에게는 사람이 내보낸 파일을 직접 건넨다. 대신 화면이 로컬 저장소 파일의 위치를 보이고, 자동 백업이 없다고 알리며, [사본 저장] 버튼을 둔다([032 35.5절](../history/032_common_protocol_detail_design.md), [999 4절](../history/999_decisions.md)).
+- **실행 파일 배포.** Node.js 를 모르는 사람을 위한 설치 프로그램과 트레이 앱은 npm 패키지 뒤에 만든다. 그때 `better-sqlite3` 의 네이티브 모듈, `quickjs-emscripten` 의 wasm 파일, 화면과 플러그인 파일을 실행 파일과 함께 두는 방법을 정해야 한다.
+- **Claude Code 스킬.** 설치 때 스킬을 넣는 일은 미뤘다.
+
+## 11. 코드의 위치
+
+| 무엇 | 파일 |
+| --- | --- |
+| 명령 해석과 도움말 | `packages/cli/src/aic.ts` |
+| 켜기와 등록 논리 | `packages/cli/src/app.ts`, `run.ts`, `paths.ts` |
+| 대화창 등록 | `packages/cli/src/setup.ts` |
+| 표준 입출력 연결 | `packages/cli/src/bridge.ts`(`packages/stdio-bridge` 와 같은 일) |
+| 지켜보기 | `packages/cli/src/watch.ts`, `watch-codex.ts`, `codex-server.ts` |
+| 플러그인 명령 | `packages/cli/src/plugins.ts` |
+| 내보내기와 가져오기 | `packages/cli/src/transfer.ts` |
+| 코어 켜기 | `packages/core/src/start.ts`(`startCore`), `packages/core/src/main.ts`(소스로 켤 때) |
+| 작업 시작(`start_work`) | `packages/core/src/workstart/workstart.ts` |
+| 새 버전 확인 | `packages/core/src/registry/updates.ts` |
+| 설치 패키지 만들기 | `packages/cli/build.mjs` |
+| 사람이 읽는 안내 | `packages/cli/README.md` |
+
+## 12. 내부망 연결(`--lan`)
+
+rawdev 2026-12-02: "aic를 시작하면 로컬만 접속가능하게 했어. 이것을 로컬 + 192..로 시작하는 내부망까지 접속가능하게 바꿀 수 있어?", "옵션으로 만들어", "aic 시작할때 옵션을 기능을 넣어". 같은 집의 다른 컴퓨터나 휴대폰에서 화면을 열고, 다른 컴퓨터의 AI 를 붙이기 위한 것이다.
+
+1. **켜는 방법.** `aic start --lan` 으로 켤 때만 연다(`--background` 와 함께 써도 된다). 늘 켜 두지 않는 까닭은 코어가 http 라서 키가 암호화 없이 오가기 때문이다. 같은 망의 다른 사람이 키를 보면 작업을 모두 읽고 고칠 수 있고, 카페나 회사 와이파이도 `192.168` 을 쓴다. 기본은 지금처럼 이 컴퓨터만이다.
+2. **받는 주소.** `--lan` 이면 코어는 `0.0.0.0` 에서 받고, 연결이 들어오면 상대 주소가 이 컴퓨터(`127.0.0.0/8`, `::1`, `::ffff:127.x`)나 `192.168.0.0/16`(`::ffff:192.168.x` 포함)이 아니면 곧바로 끊는다. 그 밖의 `192.x` 는 인터넷 주소이고, `10.x` 와 `172.16~31.x` 는 이번에 열지 않는다.
+3. **Host 와 Origin.** 다른 사이트가 이름을 바꿔치기해 들어오는 것을 막는 확인(`checkLocalRequest`)은 그대로 두고, `--lan` 이면 `192.168.0.0/16` 의 IP 글자 그대로인 Host 와 Origin(`192.168.a.b:<포트>`)을 더 받는다. 이름(도메인)은 받지 않는다. 외부 연결 로그인의 돌아오는 주소는 지금처럼 `127.0.0.1` 만 받으므로 외부 연결 로그인은 코어가 도는 컴퓨터의 브라우저에서 한다.
+4. **알리는 글.** 켤 때 이 컴퓨터의 `192.168` 주소마다 화면 주소(`http://192.168.a.b:<포트>/#key=...`)를 보이고, "이 망에서 키를 본 사람은 작업을 읽고 고칠 수 있다, 믿을 수 있는 망에서만 쓴다" 를 한 줄로 알린다. 다른 컴퓨터의 AI 는 그 컴퓨터에서 `AIC_URL=http://192.168.a.b:<포트>/mcp`(bridge 는 이 주소를 MCP 주소로 그대로 쓴다) 와 `AIC_KEY`(이 컴퓨터 `keys.json` 의 AI 키)를 주고 `aic bridge` 로 붙는다고 알린다. AI 키 값은 출력하지 않는다. 처음 켤 때 Windows 방화벽이 node.exe 의 연결 허용을 묻고, 개인 네트워크만 허용하면 된다.
+5. **상태.** `run.json` 에 `lan: true` 를 적고 `aic status` 가 "Network: this computer and 192.168.x.x" 를 보인다. 이 컴퓨터의 도구가 쓰는 주소(`run.json` 의 `url`)는 그대로 `127.0.0.1` 이다. 이미 `--lan` 없이 켜져 있으면 `aic start --lan` 은 끄고 다시 켜라고 알린다.
+6. **바꾸지 않는 것.** 키와 참여자(같은 사람 키를 가진 기기는 모두 사람, AI 키는 모두 AI), 커서(다른 컴퓨터의 AI 대화는 화면 띠에 IP 가 붙는다, [커서](cursor.md)), bridge 가 뒤에서 켜는 코어(늘 이 컴퓨터만).
+
+## 결정 기록
+
+- [999 4.1절](../history/999_decisions.md): 내부망 연결은 `aic start --lan` 으로 켤 때만(12절)
+
+- [999 4.1절](../history/999_decisions.md): MCP 와 CLI 의 역할, npm 먼저, 패키지 이름, 키를 설정 파일에 넣지 않음, bridge 가 코어를 켬, 새 버전 알림
+- [999 4절](../history/999_decisions.md): 작업은 AI 대화창에서 시작, aic watch 의 역할과 표시, Codex 의 watch, 동기화 폴더 없앰, 내린 플러그인 알림
+- [999 4.2절](../history/999_decisions.md): 명령 출력의 영어
+- [035](../history/035_install_design.md): 3절(패키지와 이름), 4절(명령), 5절(데이터 폴더), 6절(대화창 등록), 8절(빌드), 11절(rawdev 가 정한 것), 14절(새 버전 알리기)
+- [032 35.1절, 35.5절, 35.7절](../history/032_common_protocol_detail_design.md): 시작하는 차례, 동기화 폴더 없앰, Codex 전달 연결
+- [032 33절 12번](../history/032_common_protocol_detail_design.md): 대화창이 닫힐 때 세션 닫기
+- [036 6절, 20절](../history/036_plugin_registry_design.md): `aic plugin` 명령, 내린 플러그인 알림의 처리

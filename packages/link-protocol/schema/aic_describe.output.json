@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aic.invalid/aic-link/0.1/aic_describe.output",
+  "title": "aic_describe output. Exactly one of the success shape and the error shape",
+  "type": "object",
+  "oneOf": [{ "$ref": "#/$defs/success" }, { "$ref": "common#/$defs/error" }],
+  "$defs": {
+    "success": {
+      "type": "object",
+      "not": { "required": ["error"] },
+      "properties": {
+        "protocol": { "$ref": "common#/$defs/identifier", "description": "The version the server chose. One of protocols" },
+        "tool": {
+          "type": "object",
+          "properties": { "name": { "type": "string" }, "version": { "type": "string" } },
+          "required": ["name", "version"]
+        },
+        "formats": { "type": "array", "items": { "$ref": "common#/$defs/identifier" }, "minItems": 1 },
+        "support": {
+          "type": "object",
+          "properties": {
+            "update": { "type": "boolean" },
+            "observe": { "type": "boolean" },
+            "conditionalUpdate": { "type": "boolean", "description": "Whether it refuses with conflict when expectedVersion differs" },
+            "remove": { "type": "boolean", "description": "Whether it supports remove in aic_update. False if left out" },
+            "jobs": { "type": "boolean", "description": "Whether it can return accepted and running. False if left out" },
+            "idempotentRequests": { "type": "boolean", "description": "Whether it follows section 2 item 6. False if left out" },
+            "reportKinds": { "type": "array", "items": { "$ref": "common#/$defs/reportKind" }, "description": "An empty list if left out" },
+            "reportSources": { "type": "array", "items": { "$ref": "common#/$defs/source" }, "description": "An empty list if left out" }
+          },
+          "required": ["update", "observe", "conditionalUpdate"]
+        },
+        "meaning": {
+          "type": "object",
+          "properties": {
+            "pieces": { "type": "string" },
+            "mapping": { "type": "string" },
+            "version": { "type": "string" },
+            "done": { "type": "string" }
+          },
+          "required": ["done"]
+        },
+        "objects": { "type": "array", "items": { "$ref": "#/$defs/named" } },
+        "relations": { "type": "array", "items": { "$ref": "#/$defs/named" } },
+        "options": { "type": "object", "description": "The JSON Schema that defines the options of send and update" },
+        "guide": { "type": "string", "description": "Instructions for the AI" },
+        "unsupported": { "type": "array", "items": { "type": "string" }, "description": "An empty list if left out" },
+        "limits": {
+          "type": "object",
+          "properties": { "maxBundleBytes": { "type": "integer", "minimum": 1 }, "maxSections": { "type": "integer", "minimum": 1 } }
+        },
+        "costs": {
+          "type": "object",
+          "description": "Whether sending and updating make the user spend money or credits. If left out, AIC treats it as unknown",
+          "properties": { "send": { "$ref": "common#/$defs/cost" }, "update": { "$ref": "common#/$defs/cost" } },
+          "required": ["send"]
+        }
+      },
+      "required": ["protocol", "tool", "formats", "support", "meaning", "guide"]
+    },
+    "named": {
+      "type": "object",
+      "properties": { "name": { "type": "string" }, "meaning": { "type": "string" } },
+      "required": ["name", "meaning"]
+    }
+  }
+}

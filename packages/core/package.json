@@ -1,0 +1,21 @@
+{
+  "name": "@aic/core",
+  "version": "0.0.1",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "dependencies": {
+    "@aic/link-protocol": "*",
+    "@aic/protocol": "*",
+    "@aic/plugin-sdk": "*",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@resvg/resvg-js": "2.6.2",
+    "better-sqlite3": "^13.0.3",
+    "mssql": "^12.8.3",
+    "mysql2": "^3.26.0",
+    "pg": "^8.23.1",
+    "quickjs-emscripten": "0.32.0",
+    "zod": "4.6.7"
+  }
+}

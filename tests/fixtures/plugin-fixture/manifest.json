@@ -1,0 +1,8 @@
+{
+  "id": "aic.fixture",
+  "version": "0.1.0",
+  "dataVersion": 1,
+  "title": "쪽지",
+  "license": "Apache-2.0",
+  "logic": "logic.js"
+}

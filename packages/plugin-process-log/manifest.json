@@ -1,0 +1,49 @@
+{
+  "id": "aic.process-log",
+  "version": "0.1.11",
+  "dataVersion": 1,
+  "title": "Process Log",
+  "license": "Apache-2.0",
+  "protocol": "0.1",
+  "logic": "dist/logic.js",
+  "ui": "ui/index.html",
+  "icon": "ui/icon.svg",
+  "manual": "docs/manual.md",
+  "samples": [
+    {
+      "id": "design-decisions",
+      "title": "Write four design decisions as memos and make a write-up",
+      "about": "The AI writes three decisions the person stated as memos in one request. The person changes their order and text on the screen. Then, as the person asks, the AI adds one more memo with code and turns all four memos into one write-up. Nothing was sent to AiAkiv in this work.",
+      "file": "samples/design-decisions.json"
+    }
+  ],
+  "about": "A screen for writing down what you and the AI decided while working, and why, as process memos. Each memo holds one decision, with the reason for it and any code or commands worth keeping. When the AI turns the memos you chose to keep into a write-up, it is saved to AiAkiv after you confirm it. You connect AiAkiv, log in and choose the save project with the AiAkiv bar at the top of this screen. Without the connection you can still write memos and make the write-up. It suits long jobs where you want to look up later what was decided and why.",
+  "requires": {
+    "os": "any",
+    "external": [
+      {
+        "name": "AiAkiv",
+        "kind": "mcp",
+        "account": "free",
+        "install": false,
+        "note": "To send write-ups to AiAkiv, press [Connect AiAkiv] at the top of this screen, log in, and choose the project",
+        "connect": {
+          "connection": "aiakiv",
+          "url": "https://mcp.aiakiv.com/aic",
+          "title": "AiAkiv",
+          "messages": "link/aiakiv-messages.json"
+        }
+      }
+    ]
+  },
+  "examples": [
+    {
+      "ask": "I want to keep what we decided while working, and the reasons, in AiAkiv",
+      "does": "The AI writes each decision as a memo, turns the memos to keep into a write-up, and sends it to AiAkiv once you confirm."
+    },
+    {
+      "ask": "I want to write things down so I do not forget later why it was built this way",
+      "does": "A decision, its reason, and any code or commands to keep go into one memo. You edit memos or change their order on the screen."
+    }
+  ]
+}

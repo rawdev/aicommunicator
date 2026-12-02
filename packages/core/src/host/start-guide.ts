@@ -1,0 +1,155 @@
+// 호스트 화면의 "AI 에게 처음 할 말"(032 25.1절, rawdev 2026-11-18). 사람은 코어를 켠 뒤 AI 대화창을 따로 켠다. MCP 안내문만으로는
+// AI 가 aic watch 를 켜지 않거나 AIC 를 부르지 않는 일이 실제로 있어서, 화면이 대화창마다 맞춘 첫 말을 보이고 사람이 복사해 보낸다.
+// 코어는 이 코어가 켜진 뒤 AI 참여자가 MCP 세션을 처음 연 때를 메모리에 적고, 화면은 그때까지만 이 칸을 스스로 연다.
+// 키는 어디에도 싣지 않는다. watch 명령과 등록 명령은 키를 데이터 폴더에서 읽는다.
+
+/** 이 코어(프로세스)가 켜진 때와 AI 가 처음 연결한 때. 같은 프로세스에서 코어를 다시 켜도(플러그인 설치) 같은 것을 쓴다. */
+export interface AiConnection {
+  since: string;
+  at: string | null;
+  codexWatches?: CodexWatchState[];
+}
+
+export interface CodexWatchState {
+  thread: string;
+  status: 'connecting' | 'ready' | 'waiting' | 'failed' | 'uncertain' | 'stopped';
+  note: string;
+}
+
+export interface CodexWatchStart {
+  started: boolean;
+  already?: boolean;
+  ready?: boolean;
+  note?: string;
+}
+
+export function newAiConnection(): AiConnection {
+  return { since: new Date().toISOString(), at: null };
+}
+
+/**
+ * 작업 시작(032 35절, rawdev 2026-11-25). AI 대화창이 켜지면 등록된 aic bridge 가 코어를 뒤에서 켜고, 사람이 AIC 작업을 말하면 AI 가
+ * start_work 를 부른다. 그때 코어가 사람의 화면을 열고 그 대화창을 깨울 방법을 준비한다. 화면을 여는 일과 Codex 를 깨우는 명령을 켜는
+ * 일은 코어를 켠 쪽(aic start, main.ts)이 준다. 시험처럼 주지 않은 코어는 그 일을 하지 않는다.
+ */
+export interface SessionHooks {
+  /** 사람의 화면을 브라우저로 연다. 열었으면 true 다. */
+  openScreen?: (port: number) => boolean;
+  /** 그 Codex 대화를 깨우는 aic watch --thread 를 뒤에서 켠다. 같은 대화의 것이 이미 켜져 있으면 already 다. */
+  codexWatch?: (thread: string, port: number) => CodexWatchStart;
+}
+
+/** start_work 가 받는 대화창 종류. other 는 목록에 없는 대화창이다. */
+export const WORK_CLIENTS = ['claude-code', 'claude-desktop', 'codex', 'gemini-cli', 'other'] as const;
+export type WorkClient = (typeof WORK_CLIENTS)[number];
+
+export interface GuideClient {
+  /** aic setup 이 받는 이름. */
+  id: string;
+  title: string;
+  /** 셸 명령을 백그라운드로 돌리고 그 명령이 끝나면 AI 를 다시 부르는가. 그런 대화창에만 watch 를 켜라고 적는다. */
+  background: boolean;
+  /**
+   * 사람이 대화창 밖의 터미널에서 aic watch --thread 를 켜 두면 화면의 알림이 이 대화에 들어간다(Codex). AI 는 그 명령을 켜지 않고,
+   * 자기 대화 UUID(셸의 CODEX_THREAD_ID)를 넣은 명령을 사람에게 알려 준다(rawdev 2026-11-18).
+   */
+  codexWatch?: boolean;
+}
+
+/**
+ * aic setup 이 받는 대화창(packages/cli/src/setup.ts 의 CLIENTS 와 같은 차례, 시험이 견준다). 백그라운드 명령이 끝나면 AI 를 다시
+ * 부르는 것은 Claude Code 만 확인했다. 확인하지 않은 대화창에 watch 를 켜라고 하면 명령이 끝나지 않아 AI 가 멈출 수 있어 넣지 않는다.
+ */
+export const GUIDE_CLIENTS: readonly GuideClient[] = [
+  { id: 'claude-code', title: 'Claude Code', background: true },
+  { id: 'claude-desktop', title: 'Claude Desktop', background: false },
+  { id: 'codex', title: 'Codex', background: false, codexWatch: true },
+  { id: 'gemini-cli', title: 'Gemini CLI', background: false },
+];
+
+/**
+ * 사람이 AI 에게 보낼 한 줄(032 35절). AI 가 아직 연결하지 않았을 때만 화면이 보인다. 대화창마다 다른 것(지켜보기 명령, Codex 의 대화
+ * 번호)은 AI 가 start_work 를 부를 때 그 응답이 준다. 그래서 이 글은 대화창과 상관없이 같다. 사람이 그대로 보내는 말이라 사람의 말투로 쓴다.
+ */
+export const START_LINE = 'Please start working in AIC. Call start_work of the aic MCP server first.';
+
+/** 사람이 AI 에게 보낼 글. 받는 값은 전과 같게 두었지만 쓰지 않는다. 어느 대화창이든 START_LINE 한 줄이다. */
+export function startPrompt(_o?: { background?: boolean; codexWatch?: boolean; watchCommand?: string | null }): string {
+  return START_LINE;
+}
+
+export const CODEX_THREAD = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
+
+/**
+ * start_work 의 응답 가운데 "그 대화창을 깨우는 방법"(032 35절). 대화창이 밖에서 깨울 수 있는 종류인지에 따라 다르다.
+ * - Claude Code: aic watch 를 AI 가 백그라운드로 켠다. 그 명령이 끝나면 Claude Code 가 AI 를 다시 부른다.
+ * - Codex: 대화 밖에서 도는 aic watch --thread 가 그 대화에 알림을 넣는다. 대화 번호(CODEX_THREAD_ID)는 그 대화만 알므로 AI 가 넘긴다.
+ * - 그 밖: 밖에서 깨울 방법이 없다. 사람이 대화창에 말할 때 확인한다.
+ */
+export function wakeFor(o: { client: WorkClient; watchCommand?: string | null; codexThread?: string; codexWatch?: (thread: string) => CodexWatchStart }): {
+  how: 'background_command' | 'codex_watch' | 'none';
+  ready: boolean;
+  command?: string;
+  note: string;
+} {
+  if (o.client === 'claude-code') {
+    if (!o.watchCommand) return { how: 'none', ready: false, note: 'This core was not started with the aic command, so there is no watch command. Check what the person did on the screen with list_documents and read_selection when the person tells you.' };
+    return {
+      how: 'background_command',
+      ready: false,
+      command: o.watchCommand,
+      note: 'Start the command above in the background now (in PowerShell, put & at the very front). When the person picks a switch or sends a selection on the screen, this command prints one line and ends, and you are called again. Do what is needed, then start it again.',
+    };
+  }
+  if (o.client === 'codex') {
+    if (!o.codexThread) {
+      return { how: 'codex_watch', ready: false, note: 'Read the value of the environment variable CODEX_THREAD_ID in the shell, put it in codex_thread, and call start_work once more. The core then starts aic watch --thread in the background, which wakes this conversation.' };
+    }
+    if (!CODEX_THREAD.test(o.codexThread)) return { how: 'codex_watch', ready: false, note: 'codex_thread does not have the shape of a conversation UUID. Put in the value of the shell environment variable CODEX_THREAD_ID as it is.' };
+    if (!o.codexWatch) {
+      const manual = o.watchCommand ? codexWatchCommand(o.watchCommand).replace('<conversation UUID>', o.codexThread) : null;
+      return {
+        how: 'codex_watch',
+        ready: false,
+        ...(manual ? { command: manual } : {}),
+        note: manual
+          ? 'This core cannot start that command by itself. Tell the person the command above so that the person starts it in a terminal outside this chat. The command does not end, so you do not start it.'
+          : 'This core was not started with the aic command, so there is no command to wake Codex. Check what the person did on the screen when the person tells you.',
+      };
+    }
+    const r = o.codexWatch(o.codexThread.toLowerCase());
+    if (!r.started && !r.already) return { how: 'codex_watch', ready: false, note: `Could not start aic watch --thread${r.note ? `: ${r.note}` : ''}. Check what the person did on the screen when the person tells you.` };
+    if (r.ready !== true) return { how: 'codex_watch', ready: false, note: r.note ?? 'Codex connection is being checked. Automatic notification delivery is not ready. Call start_work again to check the result; until then, read_selection when the person tells you.' };
+    return { how: 'codex_watch', ready: true, note: `${r.already ? 'aic watch --thread, which wakes this conversation, is already running' : 'Started aic watch --thread in the background, which wakes this conversation'}. When the person picks a switch or sends a selection on the screen, a notice comes to this conversation. The command follows the work you call tools on, so when you move to another work, just call that work's tools. You do not need to start it, stop it, or restart it with --document.` };
+  }
+  return { how: 'none', ready: false, note: 'This chat cannot be woken from outside. When the person picks a switch or sends a selection on the screen and then tells you in the chat, check with list_documents and read_selection.' };
+}
+
+/** aic watch 명령 한 줄(watchCommand)에 Codex 대화 번호를 붙인다. 대화 UUID 자리는 AI 가 채운다. */
+export function codexWatchCommand(watchCommand: string): string {
+  return watchCommand.replace(/(^|\s)("?watch"?)(?=\s|$)/, '$1$2 --thread <conversation UUID>');
+}
+
+export interface StartGuideView {
+  /** 이 코어가 켜진 때. 화면은 사람이 이 칸을 닫은 것을 이 값과 함께 기억한다. */
+  since: string;
+  /** 이 코어가 켜진 뒤 AI 참여자가 MCP 세션을 처음 연 때. 없으면 null 이다. */
+  aiConnectedAt: string | null;
+  codexWatches: CodexWatchState[];
+  port: number;
+  /** aic 로 켠 코어만 있다. */
+  watchCommand: string | null;
+  clients: Array<GuideClient & { prompt: string; setup: string | null }>;
+}
+
+/** GET /api/start-guide 의 응답. setupCommand 는 aic 로 켠 코어만 준다(그 대화창의 aic setup 명령). */
+export function startGuideView(o: { connection: AiConnection; port: number; watchCommand?: string; setupCommand?: (client: string, port: number) => string }): StartGuideView {
+  return {
+    since: o.connection.since,
+    aiConnectedAt: o.connection.at,
+    codexWatches: o.connection.codexWatches ?? [],
+    port: o.port,
+    watchCommand: o.watchCommand ?? null,
+    clients: GUIDE_CLIENTS.map((c) => ({ ...c, prompt: startPrompt({ background: c.background, codexWatch: c.codexWatch, watchCommand: o.watchCommand }), setup: o.setupCommand ? o.setupCommand(c.id, o.port) : null })),
+  };
+}

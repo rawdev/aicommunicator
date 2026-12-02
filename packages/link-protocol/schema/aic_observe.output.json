@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aic.invalid/aic-link/0.1/aic_observe.output",
+  "title": "aic_observe output. Exactly one of the success shape and the error shape",
+  "type": "object",
+  "oneOf": [{ "$ref": "#/$defs/success" }, { "$ref": "common#/$defs/error" }],
+  "$defs": {
+    "success": {
+      "type": "object",
+      "not": { "required": ["error"] },
+      "properties": {
+        "created": { "type": "boolean", "description": "Whether the representation was actually made. True if left out. If false, version, pieces and mapping may be absent" },
+        "job": {
+          "type": "object",
+          "properties": {
+            "id": { "$ref": "common#/$defs/identifier" },
+            "status": { "enum": ["accepted", "running", "done", "partial", "failed", "conflict"] },
+            "results": { "type": "array", "items": { "$ref": "common#/$defs/result" } },
+            "message": { "type": "string", "description": "Human readable text. AIC keeps it only in its records and on the person's screen, and does not give it to the AI" },
+            "messageId": { "$ref": "common#/$defs/messageId" },
+            "messageValues": { "$ref": "common#/$defs/messageValues" }
+          },
+          "required": ["id", "status"]
+        },
+        "version": { "$ref": "common#/$defs/identifier" },
+        "checkedAt": { "type": "string", "format": "date-time" },
+        "coverage": {
+          "type": "object",
+          "properties": {
+            "complete": { "type": "boolean", "description": "Whether the whole representation was checked" },
+            "unchecked": { "type": "array", "items": { "type": "string" }, "description": "The ranges that could not be checked, as text" }
+          },
+          "required": ["complete"]
+        },
+        "pieces": { "type": "array", "items": { "$ref": "common#/$defs/piece" } },
+        "mapping": { "type": "array", "items": { "$ref": "common#/$defs/mapping" } },
+        "unmappedPieces": { "type": "array", "items": { "$ref": "common#/$defs/identifier" } },
+        "missingKeys": { "type": "array", "items": { "type": "string" } },
+        "reports": { "type": "array", "items": { "$ref": "common#/$defs/report" } }
+      },
+      "required": ["checkedAt", "coverage", "reports"],
+      "if": { "properties": { "created": { "const": false } }, "required": ["created"] },
+      "then": { "required": ["job"] },
+      "else": { "required": ["version", "pieces", "mapping"] }
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aic.invalid/aic-link/0.1/aic_send.input",
+  "title": "aic_send input",
+  "type": "object",
+  "properties": {
+    "protocol": { "const": "aic-link/0.1" },
+    "requestId": { "type": "string", "minLength": 1 },
+    "bundle": { "$ref": "common#/$defs/bundle" },
+    "instructions": { "type": "string", "description": "What the AI wants from this tool (such as style and size). May be absent" },
+    "options": { "type": "object", "description": "Follows the options schema of aic_describe" }
+  },
+  "required": ["protocol", "requestId", "bundle"],
+  "additionalProperties": false
+}

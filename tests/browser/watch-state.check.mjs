@@ -1,0 +1,254 @@
+// 위쪽 줄의 aic watch 표시(rawdev 2026-11-29 "aic watch가 켜져 있는지 사용자가 명확히 인지할 필요가 있어")를 실제 브라우저로 본다.
+// npm test 에는 넣지 않는다.
+//   node tests/browser/watch-state.check.mjs
+// 빈 데이터 폴더로 aic start(소스)를 켜고 작업 하나를 연 뒤, 실제 aic watch 를 켜고 끄며 표시가 켜짐, 잠시 꺼짐, 꺼짐으로 바뀌는지,
+// 누르면 상태 줄에 다 보이는지, 처음 화면에서는 숨는지, 좁은 창에서 넘치지 않는지 본다. Edge 나 Chrome 이 필요하다. 포트는
+// AIC_PORT(기본 4461)와 그다음 번호(브라우저 조종)를 쓴다. 화면 사진은 AIC_SHOTS 폴더에 남긴다.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const PORT = Number(process.env.AIC_PORT ?? 4461);
+const DEBUG = PORT + 1;
+const U = `http://127.0.0.1:${PORT}`;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const BROWSERS = [
+  process.env.AIC_BROWSER,
+  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+  'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
+  'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  '/usr/bin/google-chrome',
+  '/usr/bin/chromium',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+].filter(Boolean);
+const browserPath = BROWSERS.find((p) => fs.existsSync(p));
+if (!browserPath) {
+  console.error('Edge 나 Chrome 을 찾지 못했다. AIC_BROWSER 에 경로를 적는다');
+  process.exit(2);
+}
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-watch-state-'));
+const data = path.join(tmp, 'data');
+const shots = process.env.AIC_SHOTS ?? path.join(tmp, 'shots');
+fs.mkdirSync(shots, { recursive: true });
+// 화면의 글은 한국어로 본다(이 컴퓨터의 언어와 상관없이)
+const core = spawn(process.execPath, ['--import', 'tsx', 'packages/cli/src/aic.ts', 'start', '--port', String(PORT), '--data', data], { cwd: root, stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, AIC_NO_BROWSER: '1', AIC_LANG: process.env.AIC_CHECK_LANG ?? 'ko' } });
+let coreOut = '';
+core.stdout.on('data', (c) => (coreOut += c));
+const browser = spawn(browserPath, ['--headless=new', '--disable-gpu', '--no-first-run', `--user-data-dir=${path.join(tmp, 'profile')}`, `--remote-debugging-port=${DEBUG}`, '--window-size=1300,900', 'about:blank'], { stdio: 'ignore' });
+
+let exitCode = 0;
+const results = [];
+let ws = null;
+let id = 0;
+const waiting = new Map();
+const problems = [];
+
+function send(method, params = {}) {
+  return new Promise((resolve, reject) => {
+    const i = ++id;
+    waiting.set(i, (m) => (m.error ? reject(new Error(`${method}: ${m.error.message}`)) : resolve(m.result)));
+    ws.send(JSON.stringify({ id: i, method, params }));
+  });
+}
+
+async function finish() {
+  // Windows 에서는 kill 만으로 브라우저가 남아 다음 실행이 같은 포트의 옛 브라우저에 붙는다. 먼저 스스로 끄게 한다
+  if (ws) await Promise.race([send('Browser.close').catch(() => undefined), sleep(1500)]);
+  browser.kill();
+  core.kill();
+  setTimeout(() => {
+    try {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    } catch {
+      // 브라우저가 파일을 놓기 전이면 임시 폴더는 남는다
+    }
+    process.exit(exitCode);
+  }, 500);
+}
+
+async function waitFor(fn, what, ms = 10000) {
+  const end = Date.now() + ms;
+  let last;
+  while (Date.now() < end) {
+    try {
+      const v = await fn();
+      if (v) return v;
+    } catch (e) {
+      last = e;
+    }
+    await sleep(80);
+  }
+  throw new Error(`기다리다 끝남: ${what}${last ? ` (${last.message})` : ''}`);
+}
+
+async function hostEval(expression) {
+  const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+  if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
+  return r.result.value;
+}
+async function hostClick(selector) {
+  await waitFor(() => hostEval(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); return !!el && el.getClientRects().length > 0; })()`), selector);
+  const p = await hostEval(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x, y: p.y });
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: p.x, y: p.y, button: 'left', clickCount: 1 });
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: p.x, y: p.y, button: 'left', clickCount: 1 });
+  // 마우스를 줄 밖으로 옮긴다. 줄 위에 남으면 팁이 바뀌지 않는다
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 880 });
+}
+async function shot(name) {
+  const r = await send('Page.captureScreenshot', { format: 'png' });
+  fs.writeFileSync(path.join(shots, `${name}.png`), Buffer.from(r.data, 'base64'));
+}
+async function step(name, fn) {
+  try {
+    await fn();
+    results.push(`통과  ${name}`);
+    console.log(`통과  ${name}`);
+  } catch (e) {
+    exitCode = 1;
+    results.push(`실패  ${name}: ${e.message}`);
+    console.log(`실패  ${name}: ${e.message}`);
+    await shot(`실패-${results.length}`).catch(() => {});
+  }
+}
+
+try {
+  await waitFor(() => fs.existsSync(path.join(data, 'keys.json')) && coreOut.includes('Press Ctrl+C to stop.'), '코어', 60000);
+  const keys = JSON.parse(fs.readFileSync(path.join(data, 'keys.json'), 'utf8'));
+  const api = async (p, body) => {
+    const res = await fetch(`${U}${p}`, { method: body ? 'POST' : 'GET', headers: { authorization: `Bearer ${keys.human}`, 'content-type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    return res.json();
+  };
+  let mcpSession = null;
+  let mcpId = 0;
+  /** AI 키로 MCP 도구를 부른다. 처음 부를 때 세션을 연다. */
+  const mcp = async (tool, args) => {
+    const headers = { authorization: `Bearer ${keys.ai}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
+    if (!mcpSession) {
+      const init = await fetch(`${U}/mcp`, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: ++mcpId, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'watch-state-check', version: '1' } } }) });
+      mcpSession = init.headers.get('mcp-session-id');
+      await init.text();
+      await (await fetch(`${U}/mcp`, { method: 'POST', headers: { ...headers, 'mcp-session-id': mcpSession }, body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) })).text();
+    }
+    const r = await fetch(`${U}/mcp`, { method: 'POST', headers: { ...headers, 'mcp-session-id': mcpSession }, body: JSON.stringify({ jsonrpc: '2.0', id: ++mcpId, method: 'tools/call', params: { name: tool, arguments: args } }) });
+    const j = await r.json();
+    if (j.error) throw new Error(JSON.stringify(j.error));
+    const text = j.result.content[0].text;
+    return text.startsWith('{') ? JSON.parse(text) : text;
+  };
+
+  // 작업 하나를 먼저 만든다(AI 가 열고 사람이 고른 것처럼). 화면은 열자마자 그 작업을 연다
+  const opened = await mcp('create_document', { title: 'watch 표시 확인', plugin: 'aic.story' });
+  assert.equal(opened.ok, true, JSON.stringify(opened));
+  const chosen = await api(`/api/starts/${encodeURIComponent(opened.start)}/choose`, { title: opened.title });
+  assert.equal(chosen.ok, true, JSON.stringify(chosen));
+  const doc = chosen.start.document;
+  let base = chosen.start.revision;
+
+  const list = await waitFor(async () => {
+    const t = await (await fetch(`http://127.0.0.1:${DEBUG}/json`)).json();
+    return t.find((x) => x.type === 'page') ? t : null;
+  }, '브라우저', 15000);
+  ws = new WebSocket(list.find((t) => t.type === 'page').webSocketDebuggerUrl);
+  await new Promise((r) => {
+    ws.onopen = r;
+  });
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.id) {
+      waiting.get(m.id)?.(m);
+      waiting.delete(m.id);
+    }
+    if (m.method === 'Runtime.exceptionThrown') problems.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
+  };
+  await send('Runtime.enable');
+  await send('Page.enable');
+  const WIDE = { width: 1300, height: 900, deviceScaleFactor: 1, mobile: false };
+  await send('Emulation.setDeviceMetricsOverride', WIDE);
+  await send('Page.navigate', { url: `${U}/#key=${keys.human}` });
+  await waitFor(() => hostEval(`document.getElementById('status').textContent !== '연결하는 중'`), '화면', 15000);
+  await waitFor(() => hostEval(`document.getElementById('workTitle').textContent === 'watch 표시 확인'`), '작업이 열림', 15000);
+  const visible = (selector) => hostEval(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); return !!el && el.getClientRects().length > 0; })()`);
+
+  const state = () => hostEval(`(() => { const el = document.getElementById('watchState'); return el.hidden ? 'hidden' : el.dataset.watch; })()`);
+  const label = () => hostEval(`document.getElementById('watchState').getAttribute('aria-label')`);
+  let watcher = null;
+  const startWatch = () => {
+    watcher = spawn(process.execPath, ['--import', 'tsx', 'packages/cli/src/aic.ts', 'watch', '--document', doc, '--port', String(PORT), '--data', data], { cwd: root, stdio: 'ignore', env: { ...process.env, AIC_KEY: '', AIC_URL: '' } });
+  };
+
+  const colorOf = (v) => hostEval(`(() => { const s = document.createElement('span'); s.style.color = 'var(${v})'; document.body.append(s); const c = getComputedStyle(s).color; s.remove(); return c; })()`);
+  const iconColor = () => hostEval(`getComputedStyle(document.getElementById('watchState')).color`);
+
+  await step('이 작업을 지켜보는 aic watch 가 없고 AI 가 이 작업에서 한 일도 없으면 꺼짐(경고색)이다', async () => {
+    await waitFor(async () => (await state()) === 'off', '꺼짐', 10000);
+    assert.match(await label(), /^aic watch 꺼짐: /);
+    assert.equal(await hostEval(`document.getElementById('watchState').title`), await label());
+    assert.equal(await iconColor(), await colorOf('--warn'));
+    await shot('01-꺼짐');
+  });
+
+  await step('aic watch 가 AI 를 깨우고 끝나면 잠시 꺼짐(흐린 색)이고, 2분이 지나면 꺼짐이다', async () => {
+    // 첫 aic watch 는 작업을 시작한 결과로 AI 를 깨우고 바로 끝난다
+    startWatch();
+    const code = await new Promise((r) => watcher.on('exit', r));
+    assert.equal(code, 0);
+    await waitFor(async () => (await state()) === 'busy', '잠시 꺼짐', 10000);
+    assert.match(await label(), /^AI 가 일하는 중이라 aic watch 가 잠시 꺼져 있습니다/);
+    assert.equal(await iconColor(), await colorOf('--muted'));
+    assert.equal(await hostEval(`watchStateNow(activityState.ai, Date.now() + 3 * 60 * 1000)`), 'off');
+    await shot('02-잠시-꺼짐');
+  });
+
+  await step('aic watch 를 켜면 켜짐(강조색)으로 바뀐다', async () => {
+    startWatch();
+    await waitFor(async () => (await state()) === 'on', '켜짐', 20000);
+    assert.match(await label(), /^aic watch 켜짐: /);
+    assert.equal(await iconColor(), await colorOf('--accent'));
+    await shot('03-켜짐');
+  });
+
+  await step('누르면 상태 줄에 줄이지 않고 다 보인다', async () => {
+    await hostClick('#watchState');
+    const s = await hostEval(`(() => { const s = document.getElementById('status'); return { text: s.textContent, wrap: s.classList.contains('wrap'), cut: s.scrollWidth > s.clientWidth }; })()`);
+    assert.equal(s.text, await label());
+    assert.equal(s.wrap, true);
+    assert.equal(s.cut, false);
+  });
+
+  await step('aic watch 가 끝나면 다시 잠시 꺼짐으로 바뀐다(Claude Code 는 깨운 뒤 AI 가 다시 켠다)', async () => {
+    watcher.kill();
+    await waitFor(async () => (await state()) === 'busy', '잠시 꺼짐', 15000);
+  });
+
+  await step('좁은 창에서도 표시가 보이고 화면이 옆으로 넘치지 않는다', async () => {
+    await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: true });
+    await sleep(300);
+    assert.equal(await visible('#watchState'), true);
+    assert.equal(await hostEval(`document.documentElement.scrollWidth > window.innerWidth`), false);
+    await shot('04-좁은-창');
+    await send('Emulation.setDeviceMetricsOverride', WIDE);
+  });
+
+  await step('처음 화면(작업 목록)에서는 숨는다', async () => {
+    await hostEval(`showHome()`);
+    assert.equal(await state(), 'hidden');
+  });
+
+  await step('화면에 스크립트 오류가 없다', async () => {
+    assert.deepEqual(problems, []);
+  });
+} catch (e) {
+  exitCode = 1;
+  console.log(`중단: ${e.stack ?? e.message}`);
+} finally {
+  console.log(`
+${results.filter((r) => r.startsWith('통과')).length} 통과, ${results.filter((r) => r.startsWith('실패')).length} 실패. 화면 사진: ${shots}`);
+  await finish();
+}

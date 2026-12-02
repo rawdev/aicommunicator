@@ -1,0 +1,2842 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Story List</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f5f5f2; --panel: #ffffff; --text: #1f2328; --muted: #5f6771; --line: #dcdfe3; --soft: #f0f1f3;
+    --accent: #1f6a8c; --accent-text: #ffffff;
+    --node: #17607f; --node-bg: #e2f0f6; --hit: #fff1b8; --hit-line: #c99a00;
+    --add: #1d7a46; --add-bg: #e3f4e9; --upd: #8f5b00; --upd-bg: #fbf0d9; --mov: #3b5bb5; --mov-bg: #e6ebfa; --del: #a8321f; --del-bg: #fae6e2;
+    --memo: #fff6c2; --memo-text: #453a00; --memo-line: #e6d67a; --shadow: 0 1px 3px rgba(0, 0, 0, .18);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #191b1e; --panel: #22252a; --text: #e6e8eb; --muted: #a0a8b2; --line: #383d44; --soft: #2b2f35;
+      --accent: #7cc0dd; --accent-text: #10222b;
+      --node: #8ed0ea; --node-bg: #1f3a46; --hit: #5a4c10; --hit-line: #e2c23f;
+      --add: #7bd6a0; --add-bg: #17392a; --upd: #eec26e; --upd-bg: #41331a; --mov: #a5b9f4; --mov-bg: #252f4f; --del: #f1a597; --del-bg: #472420;
+      --memo: #453d17; --memo-text: #f4e9ae; --memo-line: #6d6125; --shadow: 0 1px 3px rgba(0, 0, 0, .6);
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 system-ui, "Malgun Gothic", sans-serif; }
+
+  /* 가운데 사실과 장면이 화면 전체를 쓴다. 왼쪽 인물과 장소 칸은 버튼으로 열고, 오른쪽 스티커 칸은 스티커가 있을 때만 열린다(011 5.6절, rawdev 2026-11-24). */
+  #stage { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 14px; align-items: start; min-height: 100%; }
+  #stage.with-side { grid-template-columns: 250px minmax(0, 1fr); }
+  #stage.with-gutter { grid-template-columns: minmax(0, 1fr) 250px; }
+  #stage.with-side.with-gutter { grid-template-columns: 250px minmax(0, 1fr) 250px; }
+  #gutter { min-height: 60px; border-left: 1px dashed var(--line); padding-left: 10px; color: var(--muted); font-size: 12px; }
+  /* 탭 줄 오른쪽의 칸 열기 버튼과 접힌 메뉴 */
+  .story-tabs .bar-tools { margin-left: auto; display: flex; gap: 4px; align-items: center; padding-bottom: 3px; }
+  .story-tabs .bar-tools .icon { font-size: 15px; padding: 1px 6px; }
+  .story-tabs .bar-tools .icon[aria-pressed="true"] { background: var(--soft); color: var(--text); }
+  .story-tabs .bar-tools .dot { margin-left: 1px; }
+  .more { position: relative; display: inline-block; }
+  .more > summary { list-style: none; cursor: pointer; }
+  .more > summary::-webkit-details-marker { display: none; }
+  .more-menu { position: absolute; z-index: 45; right: 0; top: calc(100% + 3px); min-width: 210px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: var(--shadow); padding: 6px; display: grid; gap: 6px; justify-items: start; }
+  .more-menu .label { font-size: 12px; color: var(--muted); }
+  .view-chip { font-size: 12px; }
+  .head-tools { display: flex; gap: 6px; align-items: center; margin-left: auto; }
+  .feed-toggle { display: flex; width: 100%; align-items: center; gap: 6px; background: transparent; border: 0; padding: 0; text-align: left; }
+  .feed-toggle h2 { flex: 1; }
+
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px 12px; margin-bottom: 14px; }
+  .head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 6px; flex-wrap: wrap; }
+  h2 { font-size: 14px; margin: 0; color: var(--muted); font-weight: 600; }
+  ol, ul { list-style: none; margin: 0; padding: 0; }
+
+  button { font: inherit; color: inherit; cursor: pointer; }
+  .btn { white-space: nowrap; background: transparent; border: 1px solid var(--line); border-radius: 5px; padding: 1px 8px; font-size: 13px; line-height: 1.6; }
+  .btn:hover { background: var(--soft); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  .btn.danger { color: var(--del); border-color: var(--del); }
+  .icon { background: transparent; border: 0; border-radius: 4px; padding: 0 5px; color: var(--muted); font-size: 13px; line-height: 1.6; min-width: 22px; }
+  .icon:hover { background: var(--soft); color: var(--text); }
+  .icon.armed { background: var(--del-bg); color: var(--del); font-weight: 600; }
+  button:focus-visible, select:focus-visible, textarea:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+  .row { position: relative; display: flex; gap: 6px; padding: 5px 6px 5px 4px; margin: 0 -6px; border-radius: 6px; border-left: 3px solid transparent; }
+  .row + .row { margin-top: 2px; }
+  .row.drop-before::before, .row.drop-after::after { content: ""; position: absolute; left: 0; right: 0; height: 2px; background: var(--accent); }
+  .row.drop-before::before { top: -2px; }
+  .row.drop-after::after { bottom: -2px; }
+  .row.dragging { opacity: .45; }
+  .row.drop-into { box-shadow: inset 0 0 0 2px var(--accent); }
+  .group-row { align-items: baseline; }
+  .group-row .gtitle { font-weight: 600; cursor: pointer; }
+  .group-row .gcount { color: var(--muted); font-size: 12px; margin-left: 8px; }
+  .gtoggle { flex: none; border: 0; background: transparent; color: var(--muted); cursor: pointer; padding: 0 2px; min-width: 1.2em; }
+  .gpath { display: block; color: var(--muted); font-size: 11px; }
+  .read-group { list-style: none; font-weight: 600; color: var(--muted); margin: 14px 0 4px; }
+  .row.focus { background: var(--node-bg); box-shadow: inset 3px 0 0 var(--accent); }
+  /* 고른 줄(novel.md 22절). 접힌 줄도 접힌 채로 테두리만 보인다 */
+  .row.picked { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .grip { flex: none; align-self: flex-start; cursor: grab; color: var(--muted); border: 0; background: transparent; padding: 0 2px; line-height: 1.6; }
+  .num { color: var(--muted); min-width: 1.5em; text-align: right; flex: none; }
+  .row-body { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .title { font-weight: 600; }
+  .tools { flex: none; display: flex; gap: 1px; align-items: flex-start; }
+  .line { display: flex; gap: 4px; align-items: flex-start; border-radius: 4px; padding: 1px 3px; }
+  .line-text { flex: 1; min-width: 0; cursor: text; border: 0; background: transparent; text-align: left; padding: 0; }
+  .line-tools { flex: none; display: flex; }
+  @media (hover: hover) {
+    .tools, .line-tools, .mini { opacity: 0; transition: opacity .1s; }
+    .row:hover > .tools, .row:focus-within > .tools, .line:hover > .line-tools, .line:focus-within > .line-tools, .has-mini:hover .mini, .has-mini:focus-within .mini { opacity: 1; }
+  }
+  .empty { color: var(--muted); font-size: 14px; }
+
+  button.node { color: var(--node); background: var(--node-bg); border: 0; border-radius: 4px; padding: 0 2px; line-height: inherit; }
+  button.node.on { outline: 2px solid var(--node); }
+  .frame-mark { text-decoration: underline; text-underline-offset: 2px; color: var(--muted); }
+  .gone { color: var(--muted); text-decoration: line-through; text-decoration-thickness: 1px; }
+  .line.hit, .memo.hit { background: var(--hit); box-shadow: inset 2px 0 0 var(--hit-line); }
+
+  .m-add { border-left-color: var(--add); background: var(--add-bg); }
+  .m-update { border-left-color: var(--upd); background: var(--upd-bg); }
+  .m-move { border-left-color: var(--mov); background: var(--mov-bg); }
+  .line.m-add { box-shadow: inset 2px 0 0 var(--add); background: var(--add-bg); }
+  .line.m-update { box-shadow: inset 2px 0 0 var(--upd); background: var(--upd-bg); }
+  .old.m-add, .old.m-update, .old.m-move { opacity: .78; }
+  .tag { display: inline-block; font-size: 12px; line-height: 1.5; padding: 0 5px; border-radius: 3px; margin-left: 6px; vertical-align: 1px; border: 0; }
+  .tag.add { color: var(--add); background: var(--add-bg); }
+  .tag.update { color: var(--upd); background: var(--upd-bg); }
+  .tag.move { color: var(--mov); background: var(--mov-bg); }
+  .tag.remove { color: var(--del); background: var(--del-bg); }
+  .before { color: var(--muted); font-size: 13px; padding: 2px 4px 2px 8px; border-left: 2px solid var(--line); margin: 2px 0 4px; }
+
+  /* 장면 아래의 본문(novel.md 7.1절). 처음에는 접혀 있고 누르면 펼쳐진다. */
+  .body { margin: 4px 0 2px; padding-left: 8px; border-left: 2px solid var(--line); }
+  /* 장면 줄의 도구 칸은 숨어 있어도 자리를 차지하므로, 본문은 줄 아래 둘째 줄에 줄 너비 전체로 놓는다 */
+  .row.scene-row { flex-wrap: wrap; row-gap: 0; }
+  .row.scene-row > .row-body { flex-basis: 0; }
+  .row.scene-row > .body, .row.scene-row > .adopt { flex: 0 0 calc(100% - 2.6em); margin-left: 2.6em; }
+  .body-toggle { display: flex; gap: 6px; align-items: baseline; width: 100%; min-width: 0; text-align: left; background: transparent; border: 0; padding: 1px 3px; border-radius: 4px; color: var(--muted); font-size: 13px; }
+  .body-toggle:hover { background: var(--soft); }
+  .body-toggle .count { flex: none; }
+  .body-toggle .first { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .para { position: relative; display: flex; gap: 4px; align-items: flex-start; border-radius: 4px; padding: 2px 3px; }
+  .para + .para, .para-wrap + .para-wrap { margin-top: 2px; }
+  .para .grip { font-size: 12px; }
+  .para-text { flex: 1; min-width: 0; cursor: text; line-height: 1.75; overflow-wrap: anywhere; }
+  .para.m-add { box-shadow: inset 2px 0 0 var(--add); background: var(--add-bg); }
+  .para.m-update { box-shadow: inset 2px 0 0 var(--upd); background: var(--upd-bg); }
+  .para.m-move { box-shadow: inset 2px 0 0 var(--mov); background: var(--mov-bg); }
+  .para.hit { background: var(--hit); box-shadow: inset 2px 0 0 var(--hit-line); }
+  .para.focus { background: var(--node-bg); }
+  .para.dragging { opacity: .45; }
+  .para.drop-before::before, .para.drop-after::after { content: ""; position: absolute; left: 0; right: 0; height: 2px; background: var(--accent); }
+  .para.drop-before::before { top: -2px; }
+  .para.drop-after::after { bottom: -2px; }
+  .para-tools { flex: none; display: flex; }
+  @media (hover: hover) {
+    .para-tools { opacity: 0; transition: opacity .1s; }
+    .para:hover > .para-tools, .para:focus-within > .para-tools { opacity: 1; }
+  }
+  .body-add { margin-top: 3px; }
+  /* 결과물에서 들이기(novel.md 7.3절) */
+  .adopt { background: var(--soft); border-radius: 6px; padding: 6px 8px; margin-top: 4px; font-size: 14px; }
+  .adopt .pick { display: block; width: 100%; text-align: left; background: var(--panel); border: 1px solid var(--line); border-radius: 5px; padding: 3px 8px; margin-top: 4px; }
+  .adopt .pick:hover { border-color: var(--accent); }
+  .adopt small { color: var(--muted); margin-left: 6px; }
+  .adopt .preview { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--panel); border: 1px solid var(--line); border-radius: 5px; padding: 4px 8px; margin: 4px 0; max-height: 240px; overflow: auto; }
+  .adopt .actions { margin-top: 4px; }
+  /* 이어 읽기(7.2절). 글 줄을 숨기고 장면 제목과 본문만 차례로 보인다. */
+  /* 목록의 검색칸, 쪽 나누기, 접힌 줄(메모함과 같은 모양) */
+  .list-tools { display: flex; flex-direction: column; gap: 3px; margin: 0 0 6px; }
+  .list-tools .find { font: inherit; font-size: 13px; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 3px 6px; width: 100%; box-sizing: border-box; }
+  .list-tools .find:focus { outline: none; border-color: var(--accent); }
+  .list-pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 5px; margin: 8px 0; }
+  .list-pager .page-now { font-size: 13px; padding: 0 4px; }
+  .list-pager .btn:disabled { opacity: .45; cursor: default; }
+  .row.row-closed { cursor: pointer; }
+  .row.row-closed:hover { background: var(--soft); }
+  .row-preview .preview-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; color: var(--text); }
+  .row-preview .title { margin-bottom: 1px; }
+  .story-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); margin-bottom: 10px; align-items: flex-end; }
+  .story-tabs .tab-list { display: flex; gap: 2px; }
+  .story-tabs .tab-list button { border: 0; border-bottom: 2px solid transparent; background: transparent; padding: 6px 14px; font: inherit; font-weight: 600; color: var(--muted); margin-bottom: -1px; }
+  .story-tabs .tab-list button:hover { color: var(--text); }
+  .story-tabs .tab-list button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
+  .story-tabs .count { font-weight: 400; font-size: 12px; color: var(--muted); margin-left: 2px; }
+  .story-tabs .dot { color: var(--accent); font-size: 9px; margin-left: 4px; vertical-align: 1px; }
+  .mode { display: inline-flex; border: 1px solid var(--line); border-radius: 5px; overflow: hidden; }
+  .mode button { border: 0; background: transparent; padding: 1px 8px; font-size: 13px; }
+  .mode button[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
+  .reading .row { display: block; padding: 6px 6px 8px 8px; }
+  .read-title { font-size: 15px; margin: 0 0 4px; font-weight: 600; }
+  .reading .body { border-left: 0; padding-left: 0; }
+
+  /* 시각과 메타데이터(novel.md 16절). 장면과 사실의 제목 아래 한 줄이다. */
+  .meta { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: center; font-size: 13px; color: var(--muted); margin: 0 0 1px; }
+  .meta-part { background: transparent; border: 0; border-radius: 4px; padding: 0 3px; color: var(--muted); text-align: left; }
+  .meta-part:hover { background: var(--soft); color: var(--text); }
+  .meta-part.set { color: var(--text); }
+  .meta-part .k { color: var(--muted); margin-right: 3px; }
+  .meta-sep { color: var(--line); }
+  .wtag { display: inline-block; font-size: 12px; line-height: 1.5; padding: 0 6px; border-radius: 9px; margin-right: 3px; color: #fff; }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin: 0 0 6px; }
+  .chip { border: 1px solid var(--line); background: transparent; border-radius: 12px; padding: 0 9px; font-size: 13px; }
+  .chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  .picker { background: var(--soft); border-radius: 6px; padding: 6px 8px; margin: 4px 0; font-size: 14px; display: grid; gap: 4px; }
+  .picker label { display: flex; gap: 6px; align-items: baseline; }
+  .picker .when { color: var(--muted); font-size: 12px; flex: none; }
+  .gap-band { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; height: 14px; margin: 3px 0; }
+  .gap-band::before, .gap-band::after { content: ""; flex: 1; border-top: 1px dashed var(--line); }
+  .untimed { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; margin: 6px 0 3px; }
+  .untimed::before, .untimed::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+  .panel { background: var(--soft); border-radius: 6px; padding: 8px 10px; margin: 0 0 8px; font-size: 14px; display: grid; gap: 6px; }
+  .panel h3 { font-size: 13px; margin: 4px 0 0; color: var(--muted); font-weight: 600; }
+  .panel .item { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: 5px; padding: 3px 8px; }
+  .panel .item small { color: var(--muted); }
+  /* 일어난 차례 보기(16.5.2절). 사실 세로줄 오른쪽에 장면 카드를 붙인 한 판이다. */
+  .occur { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 10px; }
+  .occur > .cell { padding: 3px 0; border-top: 1px solid var(--soft); min-width: 0; }
+  .occur > .gap-band, .occur > .untimed { grid-column: 1 / -1; }
+  .occur .fact-cell { font-size: 14px; overflow-wrap: anywhere; border-radius: 4px; padding: 3px 4px; }
+  .occur .fact-cell.drop-on { outline: 2px dashed var(--accent); outline-offset: -2px; }
+  .occur .fact-cell .when { color: var(--muted); font-size: 12px; display: block; }
+  .scard { display: block; width: 100%; text-align: left; background: var(--panel); border: 1px solid var(--line); border-radius: 5px; padding: 2px 8px; margin-bottom: 3px; font-size: 14px; cursor: grab; }
+  .scard:hover { border-color: var(--accent); }
+  .scard small { color: var(--muted); margin-left: 4px; }
+  .scard.focus { background: var(--node-bg); }
+  .occur ol { margin-bottom: 4px; }
+
+  /* 읽기만 하는 보조 보기(032 10.2절). 고치는 도구를 숨긴다. 보기를 바꾸는 것(목록과 이어 읽기, 차례, 칩, 본문 펼치기)은 남는다. */
+  #stage.readonly .tools, #stage.readonly .line-tools, #stage.readonly .para-tools, #stage.readonly .mini,
+  #stage.readonly .grip, #stage.readonly .head .btn, #stage.readonly .world-btn, #stage.readonly .memo-add, #stage.readonly .body-add, #stage.readonly .conflict .actions { display: none !important; }
+  #stage.readonly .line-text, #stage.readonly .para-text, #stage.readonly .meta-part { cursor: default; }
+  #stage.readonly .meta-part:hover { background: transparent; color: inherit; }
+  #stage.readonly .memo-bar { cursor: default; }
+
+  /* 입력 */
+  textarea, input[type=text], select { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--accent); border-radius: 5px; padding: 2px 6px; }
+  select { border-color: var(--line); max-width: 100%; }
+  textarea { width: 100%; display: block; resize: vertical; min-height: 2.1em; }
+  input[type=text] { width: 100%; }
+  .edit { position: relative; flex: 1; min-width: 0; }
+  .hint { color: var(--muted); font-size: 12px; margin: 2px 0 0; }
+  .suggest { position: absolute; z-index: 30; left: 0; right: 0; top: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: var(--shadow); margin-top: 2px; max-height: 200px; overflow: auto; }
+  .suggest button { display: block; width: 100%; text-align: left; border: 0; background: transparent; padding: 2px 8px; }
+  .suggest button.on { background: var(--node-bg); }
+  .suggest small { color: var(--muted); margin-left: 6px; }
+  .ask { background: var(--soft); border-radius: 6px; padding: 6px 8px; margin-top: 4px; font-size: 14px; }
+  .ask .choices { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+  .form { display: grid; gap: 5px; margin-top: 6px; }
+  .form .actions, .actions { display: flex; flex-wrap: wrap; gap: 5px; }
+
+  /* 인물과 장소 */
+  .node-row { display: flex; align-items: center; gap: 5px; padding: 1px 3px; border-radius: 4px; flex-wrap: wrap; }
+  .kind { color: var(--muted); font-size: 12px; }
+  .note { color: var(--muted); font-size: 13px; padding-left: 4px; overflow-wrap: anywhere; }
+  .rel { font-size: 14px; padding: 2px 3px; overflow-wrap: anywhere; border-radius: 4px; display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
+
+  /* 스티커. 메모함의 메모를 붙인 것이라 메모처럼 보인다. */
+  .memo { position: absolute; z-index: 10; width: 225px; background: var(--memo); color: var(--memo-text); border: 1px solid var(--memo-line); border-radius: 5px; box-shadow: var(--shadow); font-size: 14px; padding: 0 8px 6px; }
+  .memo.floating { z-index: 40; opacity: .92; }
+  .memo-bar { display: flex; align-items: center; gap: 2px; cursor: grab; touch-action: none; user-select: none; min-height: 22px; font-size: 12px; opacity: .8; }
+  .memo-bar .where { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .memo .icon { color: inherit; }
+  .memo-text { display: block; width: 100%; text-align: left; background: transparent; border: 0; padding: 0; color: inherit; overflow-wrap: anywhere; cursor: text; }
+  .memo textarea { background: var(--panel); color: var(--text); }
+  [data-target].drop-on { outline: 2px dashed var(--accent); outline-offset: 1px; }
+  #memoLayer { position: absolute; inset: 0; pointer-events: none; }
+  #memoLayer > * { pointer-events: auto; }
+
+  /* 부딪힘 */
+  .conflict { border: 1px solid var(--del); border-radius: 6px; padding: 6px 8px; margin: 4px 0; background: var(--panel); }
+  .conflict h3 { margin: 0 0 4px; font-size: 13px; color: var(--del); font-weight: 600; }
+  .sides { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .side { border: 1px solid var(--line); border-radius: 5px; padding: 3px 6px; overflow-wrap: anywhere; font-size: 14px; }
+  .side b { display: block; font-size: 12px; color: var(--muted); font-weight: 600; }
+  .warn { font-size: 12px; color: var(--muted); margin: 4px 0; overflow-wrap: anywhere; }
+  .conflict .actions { margin-top: 5px; }
+
+  .feed li { padding: 4px 0; border-top: 1px solid var(--line); font-size: 13px; overflow-wrap: anywhere; }
+  .feed li:first-child { border-top: 0; }
+  .who { color: var(--muted); font-size: 12px; display: block; }
+  .feed-head { display: block; width: 100%; text-align: left; background: transparent; border: 0; padding: 2px 3px; border-radius: 4px; color: inherit; font: inherit; cursor: pointer; }
+  .feed-head:hover { background: var(--soft); }
+  .feed-head .headline { display: block; font-size: 13px; }
+  .feed-head .who b { color: var(--text); }
+  .pending-chip { margin-left: 6px; color: var(--muted); font-size: 11px; }
+  .feed-detail { list-style: none; margin: 4px 0 2px; padding: 0 0 0 8px; border-left: 2px solid var(--line); max-height: 260px; overflow: auto; }
+  .feed-detail li { border-top: 0; padding: 1px 0; font-size: 12px; }
+  .feed-detail .kind-tag { color: var(--muted); font-weight: 600; }
+  .legend { color: var(--muted); font-size: 12px; margin: 0 0 6px; }
+
+  #toast { position: fixed; z-index: 50; left: 50%; bottom: 14px; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 5px 12px; border-radius: 6px; font-size: 14px; max-width: min(90vw, 640px); }
+  /* 고른 줄이나 인물이 있을 때 위쪽 가운데에 뜨는 AI 에게 말하는 칸. 아래쪽은 잘 보이지 않아 위에 둔다(rawdev 2026-11-25) */
+  #quickTalk { position: fixed; z-index: 40; left: 50%; top: 8px; transform: translateX(-50%); width: min(560px, calc(100% - 24px)); display: flex; gap: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 5px 6px; box-shadow: 0 2px 10px rgba(0, 0, 0, .14); }
+  #quickSaid { flex: 1; min-width: 0; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 3px 8px; }
+  body.quick #stage { padding-top: 60px; }
+  #toast.bad { background: var(--del); color: #fff; }
+  #error { color: var(--del); padding: 16px; }
+  [hidden] { display: none !important; }
+
+  /* 좁은 화면에서는 스티커를 끌지 않고 한 줄로 놓는다. 붙이기는 메뉴로 한다. */
+  @media (max-width: 1000px) {
+    #stage, #stage.with-side, #stage.with-gutter, #stage.with-side.with-gutter { grid-template-columns: minmax(0, 1fr); }
+    #middle { order: -1; }
+    #gutter { border: 0; padding: 0; order: 3; min-height: 0; }
+    #memoLayer { position: static; }
+    .memo { position: static; width: auto; margin-bottom: 6px; }
+    .memo-bar { cursor: default; }
+  }
+</style>
+</head>
+<body>
+<div id="error" role="alert" hidden></div>
+<main id="stage"></main>
+<div id="toast" role="status" hidden></div>
+<div id="quickTalk" hidden>
+  <input id="quickSaid" type="text" autocomplete="off" aria-label="What to tell the AI about the selection" placeholder="Tell the AI about the selection">
+  <button type="button" class="btn primary" id="quickSend" title="Send selection and words">Send</button>
+</div>
+<script>
+// 스토리 목록의 화면(011 3절, 017 5.3절). 호스트 연결로만 코어와 이야기한다. 글은 모두 textContent 로 넣는다.
+// 사람이 화면에서 하는 일도 모두 011 6.1절의 조작으로 바뀌어 AI 와 같은 경로로 저장된다.
+'use strict';
+
+// ---- 화면의 언어 ----
+// 화면의 언어(plugin-guide 3.7절, 4.4절). 영어가 원문이고, 호스트가 capabilities().language 로 "ko" 를 줄 때만 KO 사전(영어 원문 -> 한국어)에서
+// 찾는다. 다른 값이거나 없으면(옛 호스트) 영어다. 사람이 언어를 바꾸면 호스트가 화면을 다시 여므로 시작할 때 한 번만 읽는다.
+// 논리가 돌려주는 글(요약, 거절 까닭, "Scene 1" 같은 이름표), 사람이 쓴 작업의 글, 파서가 읽는 시각 형식은 옮기지 않는다.
+// 시험(tests/e2e/story-lang.test.ts)은 t(), tKey(), tCount() 의 글이 모두 사전에 있고 사전에 쓰지 않는 글이 없는지 본다.
+let lang = 'en';
+const KO = {
+  'Story List': '스토리 목록',
+  'What to tell the AI about the selection': '고른 것에 대해 AI 에게 할 말',
+  'Tell the AI about the selection': '고른 것에 대해 AI 에게 말하기',
+  'Send selection and words': '고른 것과 적은 말 보내기',
+  'Send': '보내기',
+  'This screen is a read-only view. To make changes, switch to the editing screen.': '이 화면은 읽기만 하는 보기입니다. 고치려면 편집 화면으로 옮깁니다.',
+  'Tell the AI about {what}': '{what} 에 대해 AI 에게 말하기',
+  ' and ': ', ',
+  '{list} and {n} more': '{list} 외 {n}개',
+  'Open a row or select a character or place first': '먼저 줄을 펼치거나 인물이나 장소를 고르세요',
+  'Write what you want to tell the AI': 'AI 에게 할 말을 적어 주세요',
+  'Could not send the selection': '고른 것을 보내지 못했습니다',
+  'Sent to the AI ({selection})': 'AI 에게 보냈습니다({selection})',
+  'Withdrawn changes: {list}': '철회한 변경: {list}',
+  'Remove {what}': '{what} 지우기',
+  'Remove?': '지울까요?',
+  'New': '새로 생김',
+  'Changed': '고침',
+  'Moved': '옮김',
+  'Removed': '지움',
+  'Group': '묶음',
+  'Line': '글 줄',
+  'Memo': '메모',
+  'Character or place': '인물과 장소',
+  'Relation': '관계',
+  'World line': '세계선',
+  'Calendar': '달력',
+  'Screen': '화면',
+  'Sticker': '스티커',
+  'added': '더함',
+  'changed': '고침',
+  'moved': '옮김',
+  'removed': '지움',
+  'row': '줄',
+  'new name': '새 이름',
+  'Enter to save, Esc to cancel. Type [ to pick a character or place.': 'Enter 로 저장, Esc 로 취소. [ 를 치면 인물과 장소를 고릅니다.',
+  'There is more than one "{name}". Which one?': '"{name}" 이 둘 이상입니다. 어느 쪽인가요?',
+  'There is no "{name}" yet.': '"{name}" 은 아직 없는 이름입니다.',
+  'Make a character': '인물로 만들기',
+  'Make a place': '장소로 만들기',
+  'Keep as plain text': '보통 글로 두기',
+  'Fact row': '사실 줄',
+  'Scene row': '장면 줄',
+  'Sticker attached to {target}': '스티커를 {target} 에 붙임',
+  'Sticker placed in the work area': '스티커를 작업 영역에 둠',
+  'The same place was changed in different ways': '같은 곳을 다르게 바꿨습니다',
+  'What this points to was removed': '가리키는 것이 지워졌습니다',
+  ' ({count} conflicts are resolved together)': ' ({count}건을 함께 풉니다)',
+  'Mine': '내 것',
+  "{name}'s": '{name} 것',
+  'The other participant': '상대',
+  'If you take mine, this whole change by {name} is cancelled: {summary}': '내 것을 고르면 {name} 의 이 변경이 통째로 취소됩니다: {summary}',
+  'the other participant': '상대',
+  'If you take theirs, this whole change of yours is cancelled: {summary}': '상대 것을 고르면 내 이 변경이 통째로 취소됩니다: {summary}',
+  'Take mine': '내 것으로',
+  "Take {name}'s": '{name} 것으로',
+  'Merge both': '둘을 합쳐 쓰기',
+  'Conflict': '부딪힘',
+  'The AI changed this and it is not confirmed yet. Your next operation confirms everything shown up to now.': 'AI 가 바꾸었고 아직 확정되지 않았습니다. 다음 조작을 하면 지금 보이는 데까지 확정됩니다.',
+  'Edit line: {text}': '글 줄 고치기: {text}',
+  'Show the text before the change': '바뀌기 전 글 보기',
+  'line': '글 줄',
+  'Before: ': '바뀌기 전: ',
+  'Paragraph': '문단',
+  'Drag to change the paragraph order': '끌어서 문단 순서 바꾸기',
+  'Drag to move the paragraph': '문단 끌어서 옮기기',
+  'Edit paragraph: {text}': '문단 고치기: {text}',
+  'paragraph': '문단',
+  '+ Paragraph': '+ 문단',
+  '(no body text)': '(본문 없음)',
+  '{arrow} Body text: {n} paragraph': '{arrow} 본문 {n}개 문단',
+  '{arrow} Body text: {n} paragraphs': '{arrow} 본문 {n}개 문단',
+  'New paragraph': '새 문단',
+  'Save': '저장',
+  'Cancel': '취소',
+  'Time (for example: {example}). Leave it empty to remove the time': '시각(예: {example}). 비우면 지웁니다',
+  'Write it in the calendar of': '어느 세계선의 달력으로',
+  'Default calendar': '기본 달력',
+  'No time': '시각 없음',
+  'There are no facts yet.': '사실이 아직 없습니다.',
+  'Point of view character': '시점 인물',
+  'No point of view': '시점 없음',
+  'Time': '시각',
+  'none': '없음',
+  ' ~ until {fact}': ' ~ {fact} 까지',
+  ' (from facts)': '(사실에서)',
+  'Facts': '사실',
+  'Point of view': '시점',
+  'Filter by world line': '세계선으로 거르기',
+  'All': '모두',
+  'World line name': '세계선 이름',
+  'Short note': '짧은 설명',
+  'Name': '이름',
+  'Epoch (the first day of year 1 of this calendar, written in the Earth calendar)': '원년(이 달력의 1년 1월 1일을 지구 달력으로)',
+  'Months of a year (one per line: "name days")': '1년의 달(줄마다 "이름 날 수")',
+  'Units within a day (largest first, one per line: "name count". The last one is the second)': '하루 안의 단위(큰 것부터, 줄마다 "이름 수". 마지막이 초)',
+  'Length of one second (nanoseconds)': '1초의 길이(나노초)',
+  'This calendar has more than one leap year rule, so they are kept as they are here.': '윤년 규칙이 여럿이라 여기서는 그대로 둡니다.',
+  'Leap year rule (for example 4,!100,400. Leave it empty for no leap years)': '윤년 규칙(예: 4,!100,400. 비우면 윤년 없음)',
+  'Number of the month that gets the leap day': '윤일을 더할 달의 번호',
+  'The eras are not in a shape this form can edit, so they are kept as they are. To change the eras, ask the AI.': '연호가 여기서 고치는 모양이 아니라 그대로 둡니다. 연호는 AI 에게 말해 고칩니다.',
+  'Era (counted from the epoch. Leave it empty for year numbers only)': '연호(원년에 시작. 비우면 연도만)',
+  'Era before the epoch (leave it empty for year 0, year -1)': '원년 이전의 연호(비우면 0년, -1년)',
+  'World lines': '세계선',
+  'Without world lines, every time is written in the default calendar.': '세계선이 없으면 모든 시각이 기본 달력으로 적힙니다.',
+  'Calendar of {name}': '{name} 의 달력',
+  'Edit': '고침',
+  'Edit {name}': '{name} 고치기',
+  'world line {name}': '세계선 {name}',
+  '+ World line': '+ 세계선',
+  'Calendars': '달력',
+  '{n} month, a day of {units}. Example: {example}': '{n}달, 하루 {units}. 예: {example}',
+  '{n} months, a day of {units}. Example: {example}': '{n}달, 하루 {units}. 예: {example}',
+  'Copy': '복사',
+  'Copy {name}': '{name} 복사',
+  'Makes a new calendar from a copy. If you change only the epoch, each world can have a calendar with its own epoch': '복사해 새 달력을 만듭니다. 원년만 바꾸면 세계마다 원년이 다른 달력이 됩니다',
+  'calendar {name}': '달력 {name}',
+  'Close': '닫기',
+  'Click to expand. Drag next to a fact to make this scene cover that fact': '누르면 펼치고, 사실 옆으로 끌면 그 사실을 다루는 장면이 됩니다',
+  'Click to expand': '누르면 펼칩니다',
+  'Point of view: {name}': '시점 {name}',
+  '~ until {fact}': '~ {fact} 까지',
+  'There are no facts or scenes to show.': '보일 사실과 장면이 없습니다.',
+  'No lines': '글 줄 없음',
+  'A fact with a time is placed in the order of events': '시각이 있는 사실은 일어난 차례로 놓입니다',
+  'Drag to change the order': '끌어서 순서 바꾸기',
+  'Drag to move {label}': '{label} 끌어서 옮기기',
+  'Title': '제목',
+  'Enter to save, Esc to cancel. If you leave it empty, the title stays as it is.': 'Enter 로 저장, Esc 로 취소. 비우면 그대로 둡니다.',
+  'New line': '새 글 줄',
+  'Collapse': '접기',
+  'Collapse row': '줄 접기',
+  'Move up': '위로',
+  'Move down': '아래로',
+  'Add a line': '글 줄 더하기',
+  'Adopt': '들이기',
+  'Adopt from an output': '결과물에서 들이기',
+  'Add a body paragraph': '본문 문단 더하기',
+  '+ Sticker': '+ 스티커',
+  'Attach a memo from the memo box to this row': '메모함의 메모를 이 줄에 붙이기',
+  'Edit title': '제목 고치기',
+  'scene': '장면',
+  'fact': '사실',
+  'Drag to move': '끌어서 옮기기',
+  'Drag to move group {title}': '묶음 {title} 끌어서 옮기기',
+  'Collapse group {title}': '묶음 {title} 접기',
+  'Expand group {title}': '묶음 {title} 펼치기',
+  'Group name': '묶음 이름',
+  'Enter to save, Esc to cancel.': 'Enter 로 저장, Esc 로 취소.',
+  '{shown} of {n} scene': '장면 {shown}개 (전체 {n}개)',
+  '{shown} of {n} scenes': '장면 {shown}개 (전체 {n}개)',
+  '{n} scene': '장면 {n}개',
+  '{n} scenes': '장면 {n}개',
+  'New scene at the end of this group': '이 묶음의 맨 뒤에 넣을 새 장면',
+  'Name of the new group inside this group': '이 묶음 안에 만들 묶음의 이름',
+  '+ Scene': '+ 장면',
+  'Add a scene to this group': '이 묶음에 장면 더하기',
+  '+ Group': '+ 묶음',
+  'Make a group inside this group': '이 묶음 안에 묶음 만들기',
+  'Rename': '이름',
+  'Rename group': '묶음 이름 고치기',
+  'group (the scenes inside stay)': '묶음(안의 장면은 남음)',
+  'Scene view': '장면 보기',
+  'List': '목록',
+  'Read through': '이어 읽기',
+  'Scene order': '장면의 차례',
+  'Reading order': '읽는 차례',
+  'Order of events': '일어난 차례',
+  'Search': '검색',
+  'Separate words with spaces to show only the items that contain all of them': '단어를 공백으로 나눠 쓰면 모두 든 것만 보입니다',
+  '{n} item': '{n}개',
+  '{n} items': '{n}개',
+  '{found} found (of {total})': '검색 결과 {found}개 (전체 {total}개)',
+  'Pages': '쪽 나누기',
+  'First': '처음',
+  'Previous': '이전',
+  'Page {page} / {pages}': '{page} / {pages} 쪽',
+  'Next': '다음',
+  'Last': '끝',
+  'Showing only the scenes of world line {name}. ': '세계선 {name} 의 장면만 보입니다. ',
+  'Show all': '모두 보기',
+  'Back to the list view': '목록 보기로 돌아갑니다',
+  'Scene views and tools': '장면 보기와 도구',
+  'View': '보기',
+  'Adopt all from the latest output': '최근 결과물 전체 들이기',
+  'Makes a group for scenes. Drag a scene onto a group name to put it inside': '장면을 묶을 묶음을 만듭니다. 장면을 묶음 이름 위로 끌면 그 안에 들어갑니다',
+  'Collapse all groups': '묶음 모두 접기',
+  'Expand all groups': '묶음 모두 펼치기',
+  'World lines and calendars': '세계선과 달력',
+  'Make and edit world lines and calendars': '세계선과 달력을 만들고 고칩니다',
+  '+ Fact': '+ 사실',
+  'Write here what applies to the whole story. There is nothing yet.': '이야기 전체에 적용되는 것을 적습니다. 아직 없습니다.',
+  'Place the scenes in the order the story shows them. There are none yet.': '이야기가 보여 주는 순서대로 장면을 놓습니다. 아직 없습니다.',
+  'Search facts': '사실 검색',
+  'Search scenes': '장면 검색',
+  'New fact': '새 사실',
+  'New scene': '새 장면',
+  'New group name': '새 묶음 이름',
+  'There are changes not confirmed yet, or conflicts': '아직 확정되지 않은 변경이나 부딪힘이 있습니다',
+  'Has unconfirmed changes': '확정되지 않은 변경 있음',
+  'conflicts': '부딪힌 것',
+  'characters, places or relations the AI changed': 'AI 가 바꾼 인물, 장소, 관계',
+  'things the AI removed': 'AI 가 지운 것',
+  'Facts and scenes': '사실과 장면',
+  'Scenes': '장면',
+  'Characters and places panel. New: {list}': '인물과 장소 칸. 새로 온 것: {list}',
+  'Characters and places panel': '인물과 장소 칸',
+  'Close the characters and places panel': '인물과 장소 칸을 닫습니다',
+  'Open the panel with characters and places, relations and the change log. New: {list}': '인물과 장소, 관계, 바뀐 기록 칸을 엽니다. 새로 온 것: {list}',
+  'Open the panel with characters and places, relations and the change log': '인물과 장소, 관계, 바뀐 기록 칸을 엽니다',
+  '+ Memo': '+ 메모',
+  'Makes a new memo and attaches it to this screen as a sticker. Drag the sticker onto a row to attach it there': '새 메모를 만들어 이 화면에 스티커로 붙입니다. 스티커는 끌어서 줄에 붙입니다',
+  'Notices': '알림',
+  'Conflicts': '부딪힌 것',
+  'Scene': '장면',
+  'Fact': '사실',
+  '{kind}: {num} {verb}': '{kind} {num}개 {verb}',
+  '{kind} {verb}': '{kind} {verb}',
+  'Change log': '바뀐 기록',
+  '{n} {arrow}': '{n}개 {arrow}',
+  '{count} more can be read with read_history.': '그 밖에 {count}개는 read_history 로 읽습니다.',
+  ' by me': ' 내가 함',
+  ' by the AI': ' AI 가 함',
+  'not confirmed': '확정 전',
+  'Show {count} earlier entries': '이전 기록 {count}개 더 보기',
+  'Show earlier entries': '이전 기록 더 보기',
+  'Characters and places': '인물과 장소',
+  '+ Add': '+ 더하기',
+  'None yet. You can make one by writing [name] in a line.': '아직 없습니다. 글에 [이름] 을 쓰면 만들 수 있습니다.',
+  'Search characters and places': '인물과 장소 검색',
+  'Relations': '관계',
+  '+ Link': '+ 잇기',
+  'Links two characters or places.': '두 인물이나 장소를 잇습니다.',
+  'Search relations': '관계 검색',
+  'Relation name': '관계의 이름',
+  'Rename relation': '관계 이름 고치기',
+  'relation': '관계',
+  'Removed by the AI': 'AI 가 지운 것',
+  'New memo': '새 메모',
+  'Copy of {name}': '{name} 복사',
+  'Please write a name': '이름을 적어 주세요',
+  'Write the months and the units of a day one per line, as "name number"': '달과 하루의 단위는 줄마다 "이름 수" 로 적어 주세요',
+  'Please pick two different ones': '서로 다른 둘을 골라 주세요',
+  'Kind (any word, such as character or place)': '갈래(인물, 장소처럼 자유롭게)',
+  'One': '하나',
+  'The other': '다른 하나',
+  'Name (any words)': '이름(자유 낱말)',
+  'Link': '잇기',
+  '{row}, paragraph {n}': '{row} 의 문단 {n}',
+  'Line of {row}': '{row} 의 글 줄',
+  'Work area': '작업 영역',
+  'Removed target': '지워진 대상',
+  '{text} (removed {type})': '{text}(지워진 {type})',
+  'target': '대상',
+  'Attach': '붙이기',
+  'Attach somewhere else': '다른 곳에 붙이기',
+  'Detach': '떼기',
+  'Detach the sticker. The memo stays in the memo box': '스티커 떼기. 메모는 메모함에 남습니다',
+  'Where to attach': '붙일 곳',
+  'Where should it go?': '어디에 붙일까요?',
+  'Edit the memo text in the memo box': '메모의 글은 메모함에서 고칩니다',
+  'The memo box is empty. You can attach a new memo with + Memo on the right.': '메모함이 비어 있습니다. 오른쪽의 + 메모로 새 메모를 붙일 수 있습니다.',
+  'No output contains this scene. The AI makes outputs by generating them.': '이 장면이 든 결과물이 없습니다. 결과물은 AI 가 생성으로 만듭니다.',
+  'Adopted': '들였습니다',
+  'Output {id}': '결과물 {id}',
+  ', made from unconfirmed changes': ', 확정 안 된 변경이 든 결과물',
+  "Which output should this scene's text be adopted from? The newest is at the top.": '어느 결과물의 이 장면 글을 들일까요? 새것이 위에 있습니다.',
+  'Output {id} has no text for this scene.': '결과물 {id} 의 본문에는 이 장면의 글이 없습니다.',
+  'Other output': '다른 결과물',
+  'Replace removes the current body text ({n} paragraph) and puts this text in its place. Append adds this text after the current body text.': '바꾸기는 지금 본문 {n}개 문단을 지우고 이 글로 바꿉니다. 뒤에 붙이기는 지금 본문 뒤에 붙입니다.',
+  'Replace removes the current body text ({n} paragraphs) and puts this text in its place. Append adds this text after the current body text.': '바꾸기는 지금 본문 {n}개 문단을 지우고 이 글로 바꿉니다. 뒤에 붙이기는 지금 본문 뒤에 붙입니다.',
+  'Replace': '바꾸기',
+  'Append': '뒤에 붙이기',
+  'This screen has no outputs. The AI makes outputs by generating them.': '이 화면의 결과물이 없습니다. 결과물은 AI 가 생성으로 만듭니다.',
+  'Adopts all {n} scene of this output with Replace.': '이 결과물의 장면 {n}개를 모두 바꾸기로 들입니다.',
+  'Adopts all {n} scenes of this output with Replace.': '이 결과물의 장면 {n}개를 모두 바꾸기로 들입니다.',
+  'In {n} scene with body text, the current body text is removed and replaced by the text of this output.': '본문이 있는 장면 {n}개는 지금 본문이 지워지고 이 결과물의 글로 바뀝니다.',
+  'In {n} scenes with body text, the current body text is removed and replaced by the text of this output.': '본문이 있는 장면 {n}개는 지금 본문이 지워지고 이 결과물의 글로 바뀝니다.',
+  'Adopt all': '모두 들이기',
+  'Memo to attach': '붙일 메모',
+  'Which memo should be attached?': '어느 메모를 붙일까요?',
+};
+
+/** 사람이 읽는 화면 글. text 는 영어 원문이고 vars 의 값이 {이름} 자리에 들어간다. 사전에 없으면 영어로 둔다. */
+function t(text, vars) {
+  const out = lang === 'ko' && Object.prototype.hasOwnProperty.call(KO, text) ? KO[text] : text;
+  if (!vars) return out;
+  return out.replace(/\{(\w+)\}/g, (whole, name) => (Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : whole));
+}
+
+/** 미리 정해 두는 표의 글. 옮기지 않고 그대로 돌려준다. 보일 때 t() 로 옮긴다(시험이 사전과 맞추려고 표시만 한다). */
+function tKey(text) {
+  return text;
+}
+
+/** 수가 든 글. 영어는 하나면 one, 아니면 many 를 쓴다. 한국어 사전에는 둘 다 같은 글로 둔다. 수는 {n} 자리에 들어간다. */
+function tCount(n, one, many, vars) {
+  return t(n === 1 ? one : many, { n, ...vars });
+}
+
+/** capabilities() 의 language 로 화면의 언어를 정하고, HTML 에 바로 적힌 글을 옮긴다. */
+function setLanguage(language) {
+  lang = language === 'ko' ? 'ko' : 'en';
+  if (document.documentElement) document.documentElement.lang = lang;
+  document.title = t('Story List');
+  const said = document.getElementById('quickSaid');
+  said.setAttribute('aria-label', t('What to tell the AI about the selection'));
+  said.placeholder = t('Tell the AI about the selection');
+  const sendEl = document.getElementById('quickSend');
+  sendEl.title = t('Send selection and words');
+  sendEl.textContent = t('Send');
+}
+// ---- 화면의 언어 끝 ----
+
+const stage = document.getElementById('stage');
+const errorEl = document.getElementById('error');
+const toastEl = document.getElementById('toast');
+
+let nextId = 1;
+const waiting = new Map();
+let concept = null;
+let memoById = new Map(); // 스티커가 가리키는 메모. 코어의 메모함에서 읽는다.
+let memoChoices = null;   // "+ 스티커" 를 누르면 메모함 전체를 읽어 둔다
+let feed = [];
+let selectedNode = null;
+let focused = new Set();  // 결과물에서 고른 장면
+const openBefore = new Set();
+const openBodies = new Set(); // 본문을 펼친 장면. 화면 상태라 저장하지 않는다(novel.md 7.1절)
+let reading = false;          // 이어 읽기(7.2절). 화면 상태다
+// 시각과 세계선(novel.md 16절). 모두 화면 상태라 저장하지 않는다
+const READ_ONLY = tKey('This screen is a read-only view. To make changes, switch to the editing screen.');
+let canEdit = true;           // 읽기만 하는 보조 보기면 거짓. 고치는 도구를 숨기고 보내지 않는다(032 10.2절)
+let worldFilter = null;       // 고른 세계선 칩. 없으면 모든 사실이다(16.3.5절)
+let occurred = false;         // 장면 목록의 "일어난 차례" 보기(16.5.2절)
+let worldPanel = false;       // 세계선과 달력을 고치는 작은 판
+let sideOpen = false;         // 왼쪽 인물과 장소 칸. 처음에는 닫혀 있다. 화면 상태라 저장하지 않는다(rawdev 2026-11-24)
+const sideConflictSeen = new Set(); // 왼쪽 칸을 열어 보인 부딪힘
+let feedOpen = false;         // 왼쪽 칸의 바뀐 기록. 처음에는 접혀 있다
+let moreOpen = false;         // 장면 목록의 [⋯] 메뉴. 다시 그려도 열린 채로 둔다
+// 메뉴 밖을 누르면 메뉴를 닫는다
+document.addEventListener?.('pointerdown', (ev) => {
+  if (!moreOpen || ev.target.closest?.('.more')) return;
+  moreOpen = false;
+  for (const d of document.querySelectorAll('details.more[open]')) d.open = false;
+});
+let storyTab = 'scene';       // 가운데 칸에 보이는 탭. 'fact' 사실, 'scene' 장면. 화면 상태라 저장하지 않는다
+// 사실과 장면 목록의 검색, 쪽 나누기, 펼친 줄. 모두 화면 상태라 저장하지 않는다
+const LIST_PAGE = 20;                       // 한 쪽에 보이는 줄 수
+const listQuery = { fact: '', scene: '', node: '', relation: '' }; // 검색 단어. 공백으로 나눈 단어가 모두 든 것만 보인다
+const listPage = { fact: 0, scene: 0, node: 0, relation: 0, removed: 0 }; // 지금 쪽(0부터)
+let openRow = null;                         // 펼친 줄의 id. 한 번에 하나만 펼친다. 나머지는 앞 세 줄만 보인다
+const openCards = new Set();  // 일어난 차례 보기에서 펼친 장면 카드
+const openGroups = new Set(); // 펼친 장면 묶음. 처음에는 접혀 있다. 화면 상태라 저장하지 않는다(novel.md 18.5절)
+let editor = null;       // 지금 고치는 것 하나. { key, draft, base, ... }
+let composing = false;   // 한글 조합 중에는 다시 그리지 않는다
+let dragging = null;     // 끄는 중에도 다시 그리지 않는다
+let renderWanted = false;
+// 그린 기준 알림(032 10.3절). 새로 읽은 개념을 실제로 다 그린 뒤에 호스트가 그 읽기에 붙인 표(renderToken)를 돌려준다.
+// 호스트는 표로 그 읽기의 기준을 찾는다. base 를 보내지 않는 것은 revision 번호가 작업마다 h1 부터라 다른 작업의 늦은 알림과 섞이기 때문이다.
+// render 는 한글 조합, 끌기, 저장 중에는 미루므로 refresh 가 아니라 render 가 그리기를 마칠 때 보낸다.
+let drawPending = false;
+let suppressBlur = false;
+const armed = new Map(); // 두 번 눌러야 지운다
+
+// 호스트 연결
+function call(method, params) {
+  return new Promise((resolve, reject) => {
+    const id = nextId++;
+    waiting.set(id, { resolve, reject });
+    parent.postMessage({ aic: 1, id, method, params }, '*');
+  });
+}
+
+window.addEventListener('message', (e) => {
+  if (e.source !== parent) return;
+  const d = e.data;
+  if (typeof d !== 'object' || d === null || d.aic !== 1) return;
+  if (d.event === 'change') {
+    refresh(typeof d.rev === 'string' ? d.rev : null);
+    return;
+  }
+  // 호스트의 결과물 탭에서 장면을 누르거나 고르면 그 장면 줄을 강조한다(030 7.2절). 화면 상태라 저장하지 않는다.
+  if (d.event === 'focus') {
+    focused = new Set(Array.isArray(d.targets) ? d.targets.filter((x) => typeof x === 'string') : []);
+    // 고른 장면의 본문을 펼친다. 견준 뒤에는 사람이 접을 수 있다(novel.md 7.5절)
+    for (const id of focused) openBodies.add(id);
+    // 고른 것은 장면이다. 사실 탭을 보고 있었다면 장면 탭으로 옮긴다.
+    if (focused.size > 0) storyTab = 'scene';
+    render();
+    const first = [...focused].map((id) => stage.querySelector(`[data-row="${CSS.escape(id)}"]`)).find(Boolean);
+    first?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    return;
+  }
+  const w = waiting.get(d.id);
+  if (!w) return;
+  waiting.delete(d.id);
+  if (d.error) w.reject(new Error(d.error));
+  else w.resolve(d.result);
+});
+
+// 돌려주는 약속은 부른 뒤에 시작한 읽기가 끝날 때 풀린다. 내 조작 뒤에 부르면 그 조작이 담긴 상태를 받는다.
+let inflight = null;
+let queued = null;
+// 읽는 동안 온 알림의 revision 들. 이름 없이 부른 것(null)이 하나라도 있으면 반드시 다시 읽는다
+let queuedRevs = null;
+function refresh(rev = null) {
+  if (inflight) {
+    (queuedRevs ??= []).push(rev);
+    queued ??= inflight.then(() => {
+      queued = null;
+      const revs = queuedRevs ?? [];
+      queuedRevs = null;
+      // 내 조작의 알림처럼 방금 읽은 기준 안에 든 revision 의 알림뿐이면 같은 것을 다시 읽지 않는다
+      if (revs.length > 0 && concept && revs.every((r) => r !== null && seq(r) <= seq(concept.base))) return undefined;
+      return refresh();
+    });
+    return queued;
+  }
+  inflight = (async () => {
+    try {
+      let c;
+      let changes;
+      let memos;
+      // 스티커에는 메모의 글이 없다. 메모함에 물어 가져오고, 같은 기준 revision 의 응답만 쓴다(029 5.2절).
+      for (let tries = 0; ; tries += 1) {
+        [c, changes] = await Promise.all([call('readConcept'), call('readChanges', changesParams())]);
+        const ids = [...new Set(((c.withOthers ?? c.body).stickers ?? []).map((x) => x.memo))];
+        memos = ids.length ? await call('readMemos', { ids }) : { base: c.base, memos: [] };
+        if (memos.base === c.base || tries >= 2) break;
+      }
+      errorEl.hidden = true;
+      concept = c;
+      memoById = new Map(memos.base === c.base ? memos.memos.map((m) => [m.id, m]) : []);
+      feed = changes.newChanges ?? [];
+      // 메모가 같은 기준으로 오지 않았으면 스티커를 다 그리지 못하므로 그렸다고 알리지 않는다. 표가 없는 응답(지난 화면 세대의 것)도 알리지 않는다
+      drawPending = memos.base === c.base && typeof c.renderToken === 'string';
+      render();
+    } catch (err) {
+      errorEl.textContent = err.message;
+      errorEl.hidden = false;
+    }
+  })().finally(() => {
+    inflight = null;
+  });
+  return inflight;
+}
+
+let toastTimer = null;
+function toast(text, bad = false) {
+  toastEl.textContent = text;
+  toastEl.classList.toggle('bad', bad);
+  toastEl.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toastEl.hidden = true; }, bad ? 7000 : 3500);
+}
+
+// ---- 고른 것을 AI 에게 보내기(032 30절, rawdev 2026-11-25) ----
+// 펼친 줄(사실이나 장면) 하나와 왼쪽 칸에서 고른 인물이나 장소 하나가 고른 것이다. 고른 것이 있으면 위쪽 가운데에 칸이 뜨고(작업 내용은 그만큼 아래로 내린다),
+// 글을 적어 Enter 나 Send 를 누르면 고른 것과 글이 shareSelection 으로 간다. 보내는 내용은 논리의 describeSelection 이 읽는다
+const SELECTION_FORMAT = 'aic.story/selection-1';
+const quickEl = document.getElementById('quickTalk');
+const quickSaidEl = document.getElementById('quickSaid');
+let caps = { edit: true };   // capabilities(). conceptSelection 이 참일 때만 보낸다
+// 여러 개 고르기(novel.md 22절, rawdev 2026-11-26). Ctrl, Cmd, Shift 를 누르고 줄이나 이름을 누르면 고른 것에 더하거나 뺀다.
+// 그냥 누르기는 지금처럼 펼친 줄과 고른 이름 하나씩이다. 더한 것은 누른 차례로 extraPicks 에, 펼친 줄이나 고른 이름을 뺀 것은 unpicked 에 둔다.
+// 그냥 누르기, Esc, 빈 곳 누르기는 둘을 비운다. 화면 상태라 저장하지 않는다
+let extraPicks = [];
+const unpicked = new Set();
+const addKey = (ev) => Boolean(ev && (ev.ctrlKey || ev.metaKey || ev.shiftKey));
+/** 고른 것의 id 를 누른 차례로 돌려준다. 임시 id 와 지워진 것도 그대로 담는다(화면 표시용). */
+function pickedIds() {
+  const out = [openRow, selectedNode].filter((id) => id !== null && !unpicked.has(id));
+  for (const id of extraPicks) if (!out.includes(id)) out.push(id);
+  return out;
+}
+/** Ctrl, Cmd, Shift 누르기. 고른 것이면 빼고, 아니면 끝에 더한다. 펼친 줄과 고른 이름은 바꾸지 않는다. */
+function togglePick(id) {
+  if (pickedIds().includes(id)) {
+    if (extraPicks.includes(id)) extraPicks = extraPicks.filter((x) => x !== id);
+    else unpicked.add(id);
+  } else {
+    extraPicks.push(id);
+  }
+}
+/** 더하고 뺀 것을 비우고 그냥 누르기의 상태(펼친 줄과 고른 이름)로 돌린다. 바뀐 것이 있으면 참이다. */
+function clearExtraPicks() {
+  const had = extraPicks.length > 0 || unpicked.size > 0;
+  extraPicks = [];
+  unpicked.clear();
+  return had;
+}
+function pickedRecords() {
+  if (!concept) return [];
+  const n = names();
+  // 다른 참여자의 아직 확정하지 않은 줄($ 로 시작하는 임시 id)은 코어가 모르므로 보내지 않는다
+  const real = (id) => typeof id === 'string' && !id.startsWith('$');
+  return pickedIds().filter((id) => real(id) && (n.row.has(id) || n.node.has(id)));
+}
+// Esc 는 더하고 뺀 것을 비운다. 글을 적는 칸, 고치는 칸, 다른 Esc 처리가 먼저 쓴 Esc 는 건드리지 않는다
+function pickKeydown(ev) {
+  if (ev.key !== 'Escape' || ev.defaultPrevented || ev.isComposing || editor !== null) return;
+  const tg = ev.target;
+  if (tg && (tg.isContentEditable || tg.closest?.('input, textarea, select, [contenteditable]'))) return;
+  if (clearExtraPicks()) render();
+}
+// 줄이나 이름, 버튼이 아닌 빈 곳을 누르면 더하고 뺀 것을 비운다
+function pickBlankClick(ev) {
+  if (addKey(ev) || ev.defaultPrevented) return;
+  if (ev.target?.closest?.('.row, .group-row, button, a, input, textarea, select, label, summary, details, [contenteditable], [role="button"], [data-target], #quickTalk, #memoLayer')) return;
+  if (clearExtraPicks()) render();
+}
+document.addEventListener?.('keydown', pickKeydown);
+document.addEventListener?.('click', pickBlankClick);
+function selectionPayload(ids) {
+  const n = names();
+  const labels = {};
+  for (const id of ids) labels[id] = n.row.get(id) ?? n.node.get(id) ?? id;
+  return { format: SELECTION_FORMAT, rev: concept.base, records: ids, labels };
+}
+const canShare = () => Boolean(caps.conceptSelection) && canEdit;
+function updateQuick() {
+  const ids = canShare() && !dragging ? pickedRecords() : [];
+  quickEl.hidden = ids.length === 0;
+  document.body?.classList.toggle('quick', ids.length > 0);
+  if (ids.length) {
+    const n = names();
+    // 넷 이상이면 앞의 셋만 적고 남은 수를 붙인다
+    const shown = ids.slice(0, 3).map((id) => n.row.get(id) ?? n.node.get(id) ?? id).join(t(' and '));
+    const what = ids.length > 3 ? t('{list} and {n} more', { list: shown, n: ids.length - 3 }) : shown;
+    quickSaidEl.placeholder = t('Tell the AI about {what}', { what });
+  }
+}
+let sharing = false;
+async function shareQuick() {
+  if (!canShare() || sharing) return;
+  const ids = pickedRecords();
+  const said = quickSaidEl.value.trim();
+  if (!ids.length) { toast(t('Open a row or select a character or place first'), true); return; }
+  if (!said) { toast(t('Write what you want to tell the AI'), true); quickSaidEl.focus(); return; }
+  const p = selectionPayload(ids);
+  sharing = true;
+  try {
+    const res = await call('shareSelection', { base: p.rev, role: 'change', said, payload: p, records: ids });
+    if (!res?.ok) { toast(res?.summary ?? res?.error ?? t('Could not send the selection'), true); return; }
+    if (quickSaidEl.value.trim() === said) quickSaidEl.value = '';
+    toast(t('Sent to the AI ({selection})', { selection: res.selection }));
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    sharing = false;
+  }
+}
+quickSaidEl.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); shareQuick(); }
+  else if (ev.key === 'Escape') quickSaidEl.blur();
+});
+document.getElementById('quickSend').addEventListener('click', shareQuick);
+// 줄이나 장면을 끌어 옮기는 동안에는 칸을 숨긴다. 놓으면 다시 그리면서 돌아온다
+document.addEventListener?.('dragstart', () => { quickEl.hidden = true; });
+document.addEventListener?.('dragend', () => { updateQuick(); });
+
+/** 조작을 보낸다. 거절되면 그 까닭을 보여 주고 null 을 돌려준다. */
+let lastOwn = null;
+const seq = (rev) => Number(String(rev).slice(1));
+async function send(steps, opts = {}) {
+  if (!canEdit) {
+    toast(t(READ_ONLY), true);
+    return null;
+  }
+  // 편집이 출발한 기준을 쓴다. 그사이 내가 다른 조작을 했으면 그 응답까지는 본 것이다.
+  let base = opts.base ?? concept.base;
+  if (lastOwn && seq(lastOwn) > seq(base)) base = lastOwn;
+  const req = { base, steps, ...(opts.resolves ? { resolves: opts.resolves } : {}), ...(opts.take ? { take: opts.take } : {}), ...(opts.artifact ? { artifact: opts.artifact } : {}) };
+  let res;
+  try {
+    res = await call('applyOperation', req);
+  } catch (err) {
+    toast(err.message, true);
+    return null;
+  }
+  if (!res.ok) {
+    toast(res.summary ?? res.error, true);
+    await refresh();
+    return null;
+  }
+  lastOwn = res.revision;
+  if (res.withdrawn?.length) toast(t('Withdrawn changes: {list}', { list: res.withdrawn.join(', ') }));
+  // 내 조작이 담긴 상태면 된다. 알림을 먼저 받아 이미 읽고 있는 것이 그 revision 을 담으면 한 번 더 읽지 않는다
+  await refresh(res.revision);
+  return res;
+}
+
+function el(tag, props, ...children) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props ?? {})) {
+    if (k === 'class') n.className = v;
+    else if (k === 'on') for (const [ev, fn] of Object.entries(v)) n.addEventListener(ev, fn);
+    else if (k === 'value') n.value = v;
+    else if (v !== false && v !== null && v !== undefined) n.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of children.flat(Infinity)) {
+    if (c === null || c === undefined || c === false) continue;
+    n.append(c instanceof Node ? c : String(c));
+  }
+  return n;
+}
+
+const btn = (label, onClick, cls = 'btn', extra = {}) => el('button', { type: 'button', class: cls, on: { click: onClick }, ...extra }, label);
+/** 잘못 누르기 쉬운 것은 두 번 눌러야 지운다. 되돌리는 기능이 아직 화면에 없기 때문이다. */
+function deleteButton(key, what, onConfirm) {
+  const on = armed.get(key);
+  return el('button', {
+    type: 'button',
+    class: `icon${on ? ' armed' : ''}`,
+    'aria-label': t('Remove {what}', { what }),
+    title: t('Remove {what}', { what }),
+    on: {
+      click: () => {
+        if (armed.get(key)) {
+          armed.delete(key);
+          onConfirm();
+          return;
+        }
+        armed.set(key, true);
+        setTimeout(() => { if (armed.delete(key)) render(); }, 3000);
+        render();
+      },
+    },
+  }, on ? t('Remove?') : '×');
+}
+
+const ACTION = { add: tKey('New'), update: tKey('Changed'), move: tKey('Moved'), remove: tKey('Removed') };
+// 바뀐 기록의 요약. 종류의 이름, 한 일의 말, 보이는 차례(중요한 것부터)
+// 이름과 말은 영어 원문으로 두고(FEED_ORDER 가 견준다), 보일 때 t() 로 옮긴다
+const FEED_KIND = { group: tKey('Group'), line: tKey('Line'), memo: tKey('Memo'), node: tKey('Character or place'), relation: tKey('Relation'), world: tKey('World line'), calendar: tKey('Calendar'), instance: tKey('Screen'), sticker: tKey('Sticker') };
+const FEED_VERB = { add: tKey('added'), update: tKey('changed'), move: tKey('moved'), remove: tKey('removed') };
+const FEED_ORDER = ['Scene', 'Group', 'Fact', 'Character or place', 'Relation', 'World line', 'Calendar', 'Line', 'Memo', 'Sticker', 'Screen'];
+const FEED_PAGE = 10;        // 처음에 보이는 기록 수와, 더 보기 한 번에 늘어나는 수
+const FEED_DETAIL_MAX = 30;  // 펼쳤을 때 하나씩 보이는 바뀐 것의 수
+const openFeed = new Set();  // 펼친 기록의 revision. 화면 상태라 저장하지 않는다
+let feedShown = FEED_PAGE;
+// 바뀐 기록은 보이는 만큼만 읽는다. 기록 한 줄에 revision 이 둘쯤 들므로 보이는 줄 수의 세 배에 여유를 더한 만큼 앞에서부터 받는다.
+// 처음 읽을 때는 기준을 모르니 전부 읽는다. feedFrom 이 있으면 그보다 앞의 기록은 아직 읽지 않은 것이다.
+let feedFrom = null;
+const changesParams = () => {
+  const from = concept?.base ? seq(concept.base) - (feedShown * 3 + 20) : 0;
+  feedFrom = from >= 1 ? `h${from}` : null;
+  return feedFrom ? { since: feedFrom } : {};
+};
+const LINE_HEIGHT = 24;
+
+// 글 속 표시와 고치는 글을 오간다. 사람은 [철수] 로 쓰고, 같은 이름이 둘이거나 표시 글자가 다르면 id 를 함께 쓴다.
+function names() {
+  const body = concept.withOthers ?? concept.body;
+  const nodes = body.nodes;
+  const rows = [...body.facts, ...body.scenes];
+  return {
+    nodes,
+    rows,
+    node: new Map(nodes.map((n) => [n.id, n.name])),
+    row: new Map(rows.map((r) => [r.id, r.label])),
+  };
+}
+
+function plain(segs) {
+  const n = names();
+  return (segs ?? []).map((s) => {
+    if (typeof s === 'string') return s;
+    if ('ref' in s) return s.text; // 코어 메모의 표시
+    return 'node' in s ? (s.text ?? n.node.get(s.node) ?? s.node) : (n.row.get(s.row) ?? s.row);
+  }).join('');
+}
+
+function toEditable(segs) {
+  const n = names();
+  const count = new Map();
+  for (const x of n.nodes) count.set(x.name, (count.get(x.name) ?? 0) + 1);
+  return (segs ?? []).map((s) => {
+    if (typeof s === 'string') return s;
+    if ('node' in s) {
+      const name = n.node.get(s.node);
+      if (s.text !== undefined || (count.get(name) ?? 0) > 1) return `[${s.text ?? name ?? s.node}](${s.node})`;
+      return `[${name ?? s.node}]`;
+    }
+    return `[${n.row.get(s.row) ?? s.row}]`;
+  }).join('');
+}
+
+/** [이름] 을 찾아 id 를 붙인다. 모르는 이름은 물어볼 목록으로 돌려준다. */
+function fromEditable(draft, choices) {
+  const n = names();
+  const unknown = [];
+  const steps = [];
+  const made = new Map();
+  const text = draft.replace(/\[([^\[\]]*)\](\(([^()\s]*)\))?/g, (whole, name, withId) => {
+    if (withId) return whole;
+    const nodes = n.nodes.filter((x) => x.name === name);
+    if (nodes.length === 1) return `[${name}](${nodes[0].id})`;
+    const row = n.rows.find((r) => r.label === name);
+    if (row && nodes.length === 0) return `[${name}](${row.id})`;
+    if (nodes.length > 1) {
+      const pick = choices?.[name];
+      if (pick && pick.startsWith('id:')) return `[${name}](${pick.slice(3)})`;
+      if (!unknown.some((u) => u.name === name)) unknown.push({ name, same: nodes });
+      return whole;
+    }
+    const choice = choices?.[name];
+    if (choice === 'plain') return name;
+    if (!choice) {
+      if (!unknown.some((u) => u.name === name)) unknown.push({ name, same: [] });
+      return whole;
+    }
+    if (!made.has(name)) {
+      const temp = `$new${made.size + 1}`;
+      made.set(name, temp);
+      steps.push({ op: 'node.add', as: temp, input: { name, kind: choice } });
+    }
+    return `[${name}](${made.get(name)})`;
+  });
+  return { text, steps, unknown };
+}
+
+// 고치는 칸. 11.2절대로 편집이 출발한 상태의 기준을 조작에 붙인다.
+function startEdit(e) {
+  if (!canEdit) {
+    toast(t(READ_ONLY), true);
+    return;
+  }
+  if (editor) commitEditor();
+  armed.clear();
+  editor = { base: concept.base, choices: {}, unknown: [], suggest: null, ...e };
+  render();
+}
+
+function closeEditor() {
+  editor = null;
+  render();
+}
+
+let committing = false;
+async function commitEditor() {
+  const e = editor;
+  if (!e || committing) return;
+  if (e.form) {
+    // 입력 칸이 여럿인 것은 저장 버튼으로만 저장한다
+    closeEditor();
+    return;
+  }
+  const draft = (e.draft ?? '').trim();
+  if (e.needsText !== false && draft === '') {
+    closeEditor();
+    return;
+  }
+  if (e.unchanged !== undefined && draft === e.unchanged.trim()) {
+    closeEditor();
+    return;
+  }
+  const parsed = e.plain ? { text: draft, steps: [], unknown: [] } : fromEditable(draft, e.choices);
+  if (parsed.unknown.length) {
+    e.unknown = parsed.unknown;
+    render();
+    return;
+  }
+  committing = true;
+  const res = await send([...parsed.steps, ...e.build(parsed.text)], { base: e.base, ...(e.resolves ? { resolves: e.resolves } : {}) });
+  committing = false;
+  if (editor === e) {
+    if (res) {
+      editor = null;
+    } else {
+      // 기준이 낡았으면 지금 화면을 기준으로 다시 보낼 수 있게 글을 남겨 둔다
+      e.base = concept.base;
+    }
+  }
+  render();
+}
+
+function caretQuery(ta) {
+  const before = ta.value.slice(0, ta.selectionStart);
+  const open = before.lastIndexOf('[');
+  if (open < 0 || before.indexOf(']', open) >= 0) return null;
+  return { start: open, query: before.slice(open + 1) };
+}
+
+function refreshSuggest(ta) {
+  const e = editor;
+  if (!e || e.plain) return;
+  const q = caretQuery(ta);
+  if (!q) {
+    e.suggest = null;
+  } else {
+    const n = names();
+    const items = [
+      ...n.nodes.filter((x) => x.name.includes(q.query)).map((x) => ({ label: x.name, note: x.kind })),
+      ...n.rows.filter((r) => r.label && r.label.includes(q.query)).map((r) => ({ label: r.label, note: t('row') })),
+    ].slice(0, 8);
+    if (q.query && !n.nodes.some((x) => x.name === q.query)) items.push({ label: q.query, note: t('new name') });
+    e.suggest = items.length ? { items, at: 0, start: q.start } : null;
+  }
+  drawSuggest(ta);
+}
+
+function drawSuggest(ta) {
+  const box = ta.parentElement.querySelector('.suggest');
+  const s = editor?.suggest;
+  if (!box) return;
+  box.hidden = !s;
+  box.replaceChildren(...(s ? s.items.map((item, i) =>
+    el('button', { type: 'button', class: i === s.at ? 'on' : '', on: {
+      mousedown: (ev) => { ev.preventDefault(); applySuggest(ta, item); },
+    } }, item.label, el('small', {}, item.note))) : []));
+}
+
+function applySuggest(ta, item) {
+  const s = editor.suggest;
+  const end = ta.selectionStart;
+  const inserted = `[${item.label}]`;
+  ta.value = ta.value.slice(0, s.start) + inserted + ta.value.slice(end);
+  ta.selectionStart = ta.selectionEnd = s.start + inserted.length;
+  editor.draft = ta.value;
+  editor.suggest = null;
+  drawSuggest(ta);
+}
+
+/** 고치는 칸 하나. 다시 그려도 글과 커서를 잃지 않는다. */
+function editBox(placeholder, opts = {}) {
+  const e = editor;
+  const ta = el('textarea', {
+    rows: opts.rows ?? 1,
+    placeholder,
+    'aria-label': placeholder,
+    'data-editor': e.key,
+    value: e.draft ?? '',
+    on: {
+      input: () => { e.draft = ta.value; e.selection = [ta.selectionStart, ta.selectionEnd]; refreshSuggest(ta); autosize(ta); },
+      compositionstart: () => { composing = true; },
+      compositionend: () => {
+        composing = false;
+        e.draft = ta.value;
+        refreshSuggest(ta);
+        if (renderWanted) render();
+      },
+      keydown: (ev) => {
+        if (ev.isComposing) return;
+        const s = e.suggest;
+        if (s && (ev.key === 'ArrowDown' || ev.key === 'ArrowUp')) {
+          ev.preventDefault();
+          s.at = (s.at + (ev.key === 'ArrowDown' ? 1 : s.items.length - 1)) % s.items.length;
+          drawSuggest(ta);
+          return;
+        }
+        if (s && (ev.key === 'Enter' || ev.key === 'Tab')) {
+          ev.preventDefault();
+          applySuggest(ta, s.items[s.at]);
+          return;
+        }
+        if (ev.key === 'Escape') {
+          ev.preventDefault();
+          if (s) { e.suggest = null; drawSuggest(ta); } else closeEditor();
+          return;
+        }
+        if (ev.key === 'Enter' && !ev.shiftKey) {
+          ev.preventDefault();
+          e.draft = ta.value;
+          commitEditor();
+        }
+      },
+      blur: () => {
+        if (suppressBlur) return;
+        e.selection = [ta.selectionStart, ta.selectionEnd];
+        e.draft = ta.value;
+        // 물어보는 칸의 버튼으로 옮겨 갈 수 있으니 조금 뒤에 본다
+        setTimeout(() => {
+          if (editor === e && !stage.contains(document.activeElement?.closest?.('[data-keep-editor]') ?? null)) commitEditor();
+        }, 120);
+      },
+    },
+  });
+  const wrap = el('div', { class: 'edit' }, ta, el('div', { class: 'suggest', hidden: true }));
+  return el('div', { class: 'edit' }, wrap, opts.hint === false ? null : el('p', { class: 'hint' }, opts.hint ?? t('Enter to save, Esc to cancel. Type [ to pick a character or place.')), askView());
+}
+
+function autosize(ta) {
+  ta.style.height = 'auto';
+  ta.style.height = `${ta.scrollHeight + 2}px`;
+}
+
+/** 모르는 이름을 어떻게 할지 묻는다(011 3.1절). 브라우저의 확인 창은 sandbox 안에서 쓸 수 없다. */
+function askView() {
+  const e = editor;
+  if (!e || !e.unknown.length) return null;
+  return e.unknown.map((u) =>
+    el('div', { class: 'ask', 'data-keep-editor': true },
+      u.same.length ? t('There is more than one "{name}". Which one?', { name: u.name }) : t('There is no "{name}" yet.', { name: u.name }),
+      el('div', { class: 'choices' },
+        u.same.length
+          ? u.same.map((x) => choiceButton(u.name, `id:${x.id}`, `${x.name} (${x.kind}${x.note ? `, ${x.note}` : ''})`))
+          : [choiceButton(u.name, 'character', t('Make a character')), choiceButton(u.name, 'place', t('Make a place')), choiceButton(u.name, 'plain', t('Keep as plain text'))],
+      )));
+}
+
+function choiceButton(name, value, label) {
+  return el('button', { type: 'button', class: 'btn', on: {
+    mousedown: (ev) => ev.preventDefault(),
+    click: () => {
+      editor.choices[name] = value;
+      editor.unknown = [];
+      commitEditor();
+    },
+  } }, label);
+}
+
+// 표시. 다른 참여자의 변경에 표시를 단다. 같은 record 는 뒤의 변경이 이긴다(011 3.2절).
+function computeMarks() {
+  const marks = new Map();
+  const removed = [];
+  const c = concept;
+  const latest = c.othersPending.length ? c.othersPending[c.othersPending.length - 1].revision : null;
+  for (const p of c.othersPending) {
+    for (const ch of p.changes) {
+      const prev = marks.get(ch.record);
+      marks.set(ch.record, {
+        action: prev && prev.action === 'add' && ch.after !== null ? 'add' : ch.action,
+        before: prev ? prev.before : ch.before,
+        type: ch.type,
+        owner: ch.owner,
+        revision: p.revision,
+        recent: p.revision === latest,
+      });
+    }
+  }
+  const held = new Set(c.conflicts.map((x) => x.record));
+  for (const id of held) marks.delete(id);
+  for (const [id, m] of marks) {
+    if (m.action === 'remove' && m.before !== null) removed.push({ id, ...m });
+    if (m.action === 'remove') marks.delete(id);
+  }
+  return { marks, removed, held };
+}
+
+/** 같은 revision 에 걸린 부딪힘은 함께 풀어야 한다. */
+function conflictGroup(first) {
+  const group = [first];
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const c of concept.conflicts) {
+      if (group.includes(c)) continue;
+      if (c.sides.some((s) => group.some((g) => g.sides.some((x) => x.revision === s.revision)))) {
+        group.push(c);
+        grew = true;
+      }
+    }
+  }
+  return group;
+}
+
+function describeContent(content) {
+  if (content === null || content === undefined) return t('Removed');
+  if (typeof content === 'object') {
+    if (Array.isArray(content.text)) return plain(content.text);
+    if (typeof content.name === 'string') return content.note ? `${content.name}, ${content.note}` : content.name;
+    if (typeof content.title === 'string') return content.title;
+    if (content.list === 'fact') return t('Fact row');
+    if (content.list === 'scene') return t('Scene row');
+    if ('memo' in content) {
+      if (content.target) return t('Sticker attached to {target}', { target: names().row.get(content.target) ?? names().node.get(content.target) ?? content.target });
+      return t('Sticker placed in the work area');
+    }
+  }
+  return JSON.stringify(content);
+}
+
+function conflictCard(c) {
+  const me = concept.me;
+  const group = conflictGroup(c);
+  const ids = group.map((x) => x.id);
+  const mine = c.sides.find((s) => s.participant === me);
+  const theirs = c.sides.find((s) => s.participant !== me);
+  const summaryOf = (rev) => [...concept.othersPending, ...concept.myPending].find((p) => p.revision === rev)?.summary;
+  const theirSummary = theirs ? summaryOf(theirs.revision) : null;
+  const mySummary = mine ? summaryOf(mine.revision) : null;
+  const rowsNow = [...(concept.withOthers ?? concept.body).facts, ...(concept.withOthers ?? concept.body).scenes];
+  const isLine = rowsNow.some((r) => r.lines.some((l) => l.id === c.record));
+  const isPara = rowsNow.some((r) => (r.body ?? []).some((b) => b.id === c.record));
+  const canWrite = c.reason === 'same_record' && (isLine || isPara) && mine && mine.content && Array.isArray(mine.content.text) && !editor;
+  return el('div', { class: 'conflict', 'data-conflict': c.id },
+    el('h3', {}, c.reason === 'same_record' ? t('The same place was changed in different ways') : t('What this points to was removed'), group.length > 1 ? t(' ({count} conflicts are resolved together)', { count: group.length }) : ''),
+    el('div', { class: 'sides' }, [mine, theirs].filter(Boolean).map((s) =>
+      el('div', { class: 'side' }, el('b', {}, s === mine ? t('Mine') : t("{name}'s", { name: s.name ?? t('The other participant') })), describeContent(s.content)))),
+    theirSummary ? el('p', { class: 'warn' }, t('If you take mine, this whole change by {name} is cancelled: {summary}', { name: theirs.name ?? t('the other participant'), summary: theirSummary })) : null,
+    mySummary ? el('p', { class: 'warn' }, t('If you take theirs, this whole change of yours is cancelled: {summary}', { summary: mySummary })) : null,
+    el('div', { class: 'actions' },
+      btn(t('Take mine'), () => send([], { resolves: ids, take: 'mine' }), 'btn primary'),
+      theirs ? btn(t("Take {name}'s", { name: theirs.name ?? t('the other participant') }), () => send([], { resolves: ids, take: 'theirs' })) : null,
+      canWrite ? btn(t('Merge both'), () => startEdit({
+        key: `resolve-${c.record}`,
+        draft: toEditable(mine.content.text),
+        resolves: ids,
+        record: c.record,
+        build: (text) => [isPara ? { op: 'para.update', input: { para: c.record, text } } : { op: 'line.update', input: { line: c.record, text } }],
+      })) : null,
+    ),
+  );
+}
+
+function render() {
+  if (!concept) return;
+  if (composing || dragging || committing) {
+    renderWanted = true;
+    return;
+  }
+  renderWanted = false;
+  // 고치던 칸의 커서를 기억해 둔다
+  const active = document.activeElement;
+  const editing = active && active.dataset && active.dataset.editor;
+  if (editing && editor) {
+    editor.draft = active.value;
+    editor.selection = [active.selectionStart, active.selectionEnd];
+  }
+  const keepInputs = captureForms();
+  suppressBlur = true;
+
+  const c = concept;
+  const body = c.withOthers ?? c.body;
+  const { marks, removed, held } = computeMarks();
+  const n = names();
+  const conflictsOn = (id) => c.conflicts.filter((x) => x.record === id);
+
+  const markClass = (id) => {
+    const m = marks.get(id);
+    if (!m) return '';
+    return ` m-${m.action}${m.recent ? '' : ' old'}`;
+  };
+  const tag = (id) => {
+    if (held.has(id)) return el('span', { class: 'tag remove' }, t('Conflict'));
+    const m = marks.get(id);
+    return m ? el('span', { class: `tag ${m.action}`, title: t('The AI changed this and it is not confirmed yet. Your next operation confirms everything shown up to now.') }, t(ACTION[m.action])) : null;
+  };
+  // 고른 줄과 이름. 고른 이름 가운데 하나라도 나오는 글 줄을 강조한다
+  const picked = new Set(pickedIds());
+  const pickedNames = new Set([...picked].filter((id) => !n.row.has(id)));
+  const mentions = (segs) => pickedNames.size > 0 && (segs ?? []).some((s) => typeof s !== 'string' && pickedNames.has(s.node ?? s.ref));
+
+  function nodeButton(id, label) {
+    return el('button', {
+      type: 'button',
+      class: `node${picked.has(id) ? ' on' : ''}`,
+      'aria-pressed': picked.has(id) ? 'true' : 'false',
+      on: { click: (ev) => {
+        ev.stopPropagation();
+        // Ctrl, Cmd, Shift 를 누르고 누르면 고른 것에 더하거나 뺀다. 고른 이름과 왼쪽 칸은 그대로 둔다
+        if (addKey(ev)) { togglePick(id); render(); return; }
+        // 그냥 누르면 펼친 줄과 이 이름만 남는다. 지금처럼 고른 이름이면 끄고, 아니면 이 이름을 고른다
+        selectedNode = selectedNode === id && !unpicked.has(id) ? null : id;
+        clearExtraPicks();
+        // 이름을 고르면 그 인물이나 장소가 보이게 왼쪽 칸을 연다
+        if (selectedNode !== null) sideOpen = true;
+        render();
+      } },
+    }, label);
+  }
+
+  const textView = (segs) => (segs ?? []).map((s) => {
+    if (typeof s === 'string') return s;
+    if ('node' in s) return nodeButton(s.node, s.text ?? n.node.get(s.node) ?? s.node);
+    return el('span', { class: 'frame-mark' }, n.row.get(s.row) ?? s.row);
+  });
+
+  const lineView = (l, row) => {
+    const key = `line-${l.id}`;
+    if (editor?.key === key || editor?.key === `resolve-${l.id}`) {
+      return el('div', { class: 'line', 'data-target': l.id }, editBox(t('Line')));
+    }
+    const m = marks.get(l.id);
+    const canToggle = m && m.action === 'update' && m.before;
+    const showing = canToggle && openBefore.has(l.id);
+    return el('div', {},
+      el('div', { class: `line${markClass(l.id)}${mentions(l.text) ? ' hit' : ''}`, 'data-target': l.id },
+        el('div', { class: 'line-text', tabindex: 0, role: 'button', 'aria-label': t('Edit line: {text}', { text: l.display }), on: {
+          click: (ev) => {
+            // Ctrl, Cmd, Shift 누르기는 고치지 않고 줄로 넘겨 그 줄을 고른 것에 더하거나 뺀다
+            if (ev.target.closest('button') || addKey(ev)) return;
+            startEdit({ key, draft: toEditable(l.text), unchanged: toEditable(l.text), build: (text) => [{ op: 'line.update', input: { line: l.id, text } }] });
+          },
+          keydown: (ev) => {
+            if (ev.key === 'Enter' && ev.target === ev.currentTarget) {
+              ev.preventDefault();
+              startEdit({ key, draft: toEditable(l.text), unchanged: toEditable(l.text), build: (text) => [{ op: 'line.update', input: { line: l.id, text } }] });
+            }
+          },
+        } },
+          textView(l.text),
+          canToggle
+            ? el('button', { type: 'button', class: 'tag update', 'aria-expanded': showing ? 'true' : 'false', title: t('Show the text before the change'), on: { click: (ev) => {
+                ev.stopPropagation();
+                if (openBefore.has(l.id)) openBefore.delete(l.id);
+                else openBefore.add(l.id);
+                render();
+              } } }, t(ACTION.update))
+            : tag(l.id),
+        ),
+        el('div', { class: 'line-tools' }, deleteButton(key, t('line'), () => send([{ op: 'line.remove', input: { line: l.id } }]))),
+      ),
+      showing ? el('div', { class: 'before' }, t('Before: '), plain(m.before.text)) : null,
+      conflictsOn(l.id).map(conflictCard),
+    );
+  };
+
+  // 본문 문단(novel.md 7.1절). 글 줄과 같은 방식으로 고치고, 표시와 AI 변경 표시도 같다.
+  // 문단을 고치거나 더하기 시작하면 그 본문을 펼친 채 둔다. 저장하면 AI 표시가 사라져도 접히지 않는다.
+  const paraEdit = (b) => ({ key: `para-${b.id}`, draft: toEditable(b.text), unchanged: toEditable(b.text), build: (text) => [{ op: 'para.update', input: { para: b.id, text } }] });
+  const newParaKey = (r) => `newpara-${r.id}`;
+  const paraView = (b, r) => {
+    const key = `para-${b.id}`;
+    if (editor?.key === key || editor?.key === `resolve-${b.id}`) {
+      return el('div', { class: 'para', 'data-target': b.id, 'data-para': b.id }, editBox(t('Paragraph'), { rows: 3 }));
+    }
+    const m = marks.get(b.id);
+    const canToggle = m && m.action === 'update' && m.before;
+    const showing = canToggle && openBefore.has(b.id);
+    const paras = r.body ?? [];
+    return el('div', { class: 'para-wrap' },
+      el('div', {
+        class: `para${markClass(b.id)}${mentions(b.text) ? ' hit' : ''}${focused.has(r.id) ? ' focus' : ''}`,
+        'data-target': b.id,
+        'data-para': b.id,
+        on: {
+          dragover: (ev) => {
+            if (dragging?.kind !== 'para' || dragging.scene !== r.id || dragging.id === b.id) return;
+            ev.preventDefault();
+            ev.stopPropagation();
+            const rect = ev.currentTarget.getBoundingClientRect();
+            clearDropMarks();
+            ev.currentTarget.classList.add(ev.clientY < rect.top + rect.height / 2 ? 'drop-before' : 'drop-after');
+          },
+          dragleave: (ev) => ev.currentTarget.classList.remove('drop-before', 'drop-after'),
+          drop: (ev) => {
+            const d = dragging;
+            if (d?.kind !== 'para') return;
+            ev.preventDefault();
+            ev.stopPropagation();
+            const before = ev.currentTarget.classList.contains('drop-before');
+            const others = paras.filter((x) => x.id !== d.id);
+            const at = others.findIndex((x) => x.id === b.id);
+            const after = before ? (at > 0 ? others[at - 1].id : null) : b.id;
+            endDrag();
+            send([{ op: 'para.move', input: { para: d.id, after } }]);
+          },
+        },
+      },
+        el('button', {
+          type: 'button', class: 'grip', draggable: 'true', title: t('Drag to change the paragraph order'), 'aria-label': t('Drag to move the paragraph'),
+          on: {
+            dragstart: (ev) => {
+              ev.stopPropagation();
+              dragging = { kind: 'para', id: b.id, scene: r.id };
+              ev.dataTransfer.effectAllowed = 'move';
+              ev.dataTransfer.setData('text/plain', b.id);
+              ev.currentTarget.closest('.para').classList.add('dragging');
+            },
+            dragend: () => endDrag(),
+          },
+        }, '⠿'),
+        el('div', { class: 'para-text', tabindex: 0, role: 'button', 'aria-label': t('Edit paragraph: {text}', { text: b.display }), on: {
+          click: (ev) => {
+            if (ev.target.closest('button') || addKey(ev)) return;
+            openBodies.add(r.id);
+            startEdit(paraEdit(b));
+          },
+          keydown: (ev) => {
+            if (ev.key === 'Enter' && ev.target === ev.currentTarget) {
+              ev.preventDefault();
+              openBodies.add(r.id);
+              startEdit(paraEdit(b));
+            }
+          },
+        } },
+          textView(b.text),
+          canToggle
+            ? el('button', { type: 'button', class: 'tag update', 'aria-expanded': showing ? 'true' : 'false', title: t('Show the text before the change'), on: { click: (ev) => {
+                ev.stopPropagation();
+                if (openBefore.has(b.id)) openBefore.delete(b.id);
+                else openBefore.add(b.id);
+                render();
+              } } }, t(ACTION.update))
+            : tag(b.id),
+        ),
+        el('div', { class: 'para-tools' }, deleteButton(key, t('paragraph'), () => send([{ op: 'para.remove', input: { para: b.id } }]))),
+      ),
+      showing ? el('div', { class: 'before' }, t('Before: '), plain(m.before.text)) : null,
+      conflictsOn(b.id).map(conflictCard),
+    );
+  };
+  const addParaButton = (r) => btn(t('+ Paragraph'), () => openBodies.add(r.id) && startEdit({ key: newParaKey(r), draft: '', build: (text) => [{ op: 'para.add', input: { scene: r.id, text } }] }), 'btn body-add');
+  /**
+   * 장면의 본문. 접혀 있으면 문단 수와 첫 문단의 첫 줄만 보인다. 결과물 탭에서 이 장면을 고르면(focus) 펼쳐 강조한다(7.5절, 메시지 받기).
+   * 고치는 칸이 본문 안에 있거나 AI 가 바꾼 문단이 있으면 펼친다. 화면이 그린 것까지가 사람이 본 것이기 때문이다(032 10.3절).
+   */
+  const bodyView = (r, open) => {
+    const paras = r.body ?? [];
+    const adding = editor?.key === newParaKey(r);
+    if (!paras.length && !adding) return open ? el('div', { class: 'body' }, el('span', { class: 'empty' }, t('(no body text)')), ' ', addParaButton(r)) : null;
+    const changed = paras.some((b) => marks.has(b.id) || held.has(b.id));
+    const editing = paras.some((b) => editor?.key === `para-${b.id}` || editor?.key === `resolve-${b.id}`);
+    const shown = open || openBodies.has(r.id) || adding || editing || changed;
+    const toggle = reading ? null : el('button', {
+      type: 'button', class: 'body-toggle', 'aria-expanded': shown ? 'true' : 'false',
+      // 접힌 문단에 붙은 스티커는 이 줄 옆에 놓는다
+      'data-hidden-paras': shown ? null : paras.map((b) => b.id).join(' '),
+      on: { click: () => {
+        if (openBodies.has(r.id)) openBodies.delete(r.id);
+        else openBodies.add(r.id);
+        render();
+      } },
+    }, el('span', { class: 'count' }, tCount(paras.length, '{arrow} Body text: {n} paragraph', '{arrow} Body text: {n} paragraphs', { arrow: shown ? '▾' : '▸' })), shown ? null : el('span', { class: 'first' }, paras[0]?.display ?? ''));
+    return el('div', { class: 'body', 'data-body': r.id },
+      toggle,
+      shown ? paras.map((b) => paraView(b, r)) : null,
+      adding ? el('div', { class: 'para' }, editBox(t('New paragraph'), { rows: 3 })) : null,
+      shown && !adding ? addParaButton(r) : null,
+    );
+  };
+
+  // ── 시각, 세계선, 메타데이터(novel.md 16절) ──
+  const worlds = body.worlds ?? [];
+  const calendars = body.calendars ?? [];
+  const worldIndex = new Map(worlds.map((w, i) => [w.id, i]));
+  if (worldFilter && !worldIndex.has(worldFilter)) worldFilter = null;
+  const worldTag = (id) => el('span', { class: 'wtag', style: `background:${WORLD_COLORS[(worldIndex.get(id) ?? 0) % WORLD_COLORS.length]}` }, worlds.find((w) => w.id === id)?.name ?? id);
+  const factById = new Map((body.facts ?? []).map((f) => [f.id, f]));
+  // 세계선 하나를 고르면 모든 시각이 그 세계선의 달력으로 보인다(16.3.5절)
+  const factShown = (f) => (f?.time ? (worldFilter && f.time.shownIn?.[worldFilter]) || f.time.shown : null);
+  const factLabel = (f) => (f ? f.title ?? f.lines[0]?.display ?? f.id : '');
+  const inFilter = (f) => !worldFilter || (f.meta?.worlds ?? []).includes(worldFilter);
+  // 장면은 적은 세계선이, 없으면 다루는 사실의 세계선이 로직의 worlds 에 온다(16.13절)
+  const sceneInFilter = (r) => !worldFilter || (r.worlds ?? []).includes(worldFilter);
+  // 장면 묶음(novel.md 18.5절). 옛 버전의 읽기에는 groups 가 없으니 묶음 없는 목록으로 그린다
+  const groups = body.groups ?? [];
+  const groupById = new Map(groups.map((g) => [g.id, g]));
+  const sceneById = new Map(body.scenes.map((r) => [r.id, r]));
+  const sceneNum = new Map(body.scenes.map((r, i) => [r.id, i + 1]));
+  const sceneRoot = body.sceneRoot ?? body.scenes.map((r) => r.id);
+  const itemsOf = (gid) => (gid ? groupById.get(gid)?.items ?? [] : sceneRoot);
+  // 같은 곳에 든 장면과 묶음. 순서를 바꾸는 조작은 검색이나 쪽과 상관없이 이 차례로 보낸다
+  const sibsOf = (gid) => itemsOf(gid).map((id) => sceneById.get(id) ?? groupById.get(id)).filter(Boolean);
+  const groupScenes = (gid) => itemsOf(gid).flatMap((id) => (groupById.has(id) ? groupScenes(id) : sceneById.has(id) ? [sceneById.get(id)] : []));
+  const insideOf = (gid, container) => {
+    for (let g = container; g; g = groupById.get(g)?.parent ?? null) if (g === gid) return true;
+    return false;
+  };
+  const groupPath = (r) => {
+    const names = [];
+    for (let g = r.group; g && groupById.has(g); g = groupById.get(g).parent) names.unshift(groupById.get(g).title);
+    return names.length ? names.join(' / ') : null;
+  };
+  const editingKey = () => String(editor?.key ?? '');
+  // 안에 AI 가 바꾼 것, 부딪힘, 고른 장면, 고치는 칸이 있으면 펼친다. 사람이 확인하는 것은 그린 것까지라 접힌 채로 넘기지 않는다(novel.md 7.1절)
+  const sceneBusy = (r) => !!r && (held.has(r.id) || marks.has(r.id) || (r.lines ?? []).some((l) => held.has(l.id) || marks.has(l.id)) || (r.body ?? []).some((b) => held.has(b.id) || marks.has(b.id)) || focused.has(r.id) || conflictsOn(r.id).length > 0 || (editor !== null && editingKey().endsWith(`-${r.id}`)));
+  const groupBusy = (gid) => marks.has(gid) || conflictsOn(gid).length > 0 || (editor !== null && editingKey().endsWith(`-${gid}`)) || itemsOf(gid).some((id) => (groupById.has(id) ? groupBusy(id) : sceneBusy(sceneById.get(id))));
+  const isGroupOpen = (gid) => openGroups.has(gid) || groupBusy(gid);
+  const gapsOf = () => new Map((body.timeline?.[worldFilter ?? ''] ?? []).filter((x) => x.gap).map((x) => [x.fact, x.gap]));
+  const calOptions = (sel) => calendars.map((c) => el('option', { value: c.id, ...(c.id === sel ? { selected: true } : {}) }, c.name));
+  const metaPart = (key, label, value, set, onClick) =>
+    el('button', { type: 'button', class: `meta-part${set ? ' set' : ''}`, 'data-meta': key, on: { click: onClick } }, el('span', { class: 'k' }, label), value);
+  const formActions = (save) => el('div', { class: 'actions' }, btn(t('Save'), save, 'btn primary'), btn(t('Cancel'), closeEditor));
+
+  // 시각 칸. 사실이면 row.update 의 time, 장면이면 meta.time 으로 보낸다(16.2.3절, 16.4.2절)
+  const timeForm = () => {
+    const e = editor;
+    const calId = e.world ? worlds.find((w) => w.id === e.world)?.calendar : body.defaultCalendar;
+    const example = calendars.find((x) => x.id === calId)?.example ?? '1999년 3월 4일';
+    return el('div', { class: 'form picker', 'data-time-form': e.row },
+      field('text', t('Time (for example: {example}). Leave it empty to remove the time', { example }), e.text),
+      worlds.length
+        ? el('label', {}, el('span', { class: 'kind' }, t('Write it in the calendar of')),
+            el('select', { 'data-form-field': 'world', on: { change: (ev) => { editor.world = ev.target.value; render(); } } },
+              el('option', { value: '', ...(e.world ? {} : { selected: true }) }, t('Default calendar')),
+              worlds.map((w) => el('option', { value: w.id, ...(e.world === w.id ? { selected: true } : {}) }, w.name))))
+        : null,
+      formActions(saveForm));
+  };
+  const checkList = (items) => items.map(([id, ...label]) => el('label', {},
+    el('input', { type: 'checkbox', 'data-pick': id, ...(editor.picked.includes(id) ? { checked: true } : {}), on: { change: (ev) => {
+      const p = new Set(editor.picked);
+      if (ev.target.checked) p.add(id);
+      else p.delete(id);
+      editor.picked = [...p];
+    } } }), ...label));
+  const worldsPicker = (r) => el('div', { class: 'picker', 'data-picker': 'worlds' },
+    checkList(worlds.map((w) => [w.id, worldTag(w.id)])),
+    formActions(() => saveMeta(r.id, { worlds: editor.picked.length ? editor.picked : null })));
+  const factsPicker = (r) => el('div', { class: 'picker', 'data-picker': 'facts' },
+    (body.facts ?? []).length ? checkList((body.facts ?? []).map((f) => [f.id, el('span', { class: 'when' }, factShown(f) ?? t('No time')), factLabel(f)])) : el('span', { class: 'empty' }, t('There are no facts yet.')),
+    formActions(() => saveMeta(r.id, { facts: editor.picked.length ? editor.picked : null })));
+  const povPicker = (r) => el('div', { class: 'picker', 'data-picker': 'pov' },
+    el('select', { 'aria-label': t('Point of view character'), on: { change: (ev) => saveMeta(r.id, { pov: ev.target.value || null }) } },
+      el('option', { value: '', ...(r.meta?.pov ? {} : { selected: true }) }, t('No point of view')),
+      body.nodes.map((nd) => el('option', { value: nd.id, ...(r.meta?.pov === nd.id ? { selected: true } : {}) }, nd.name))),
+    el('div', { class: 'actions' }, btn(t('Cancel'), closeEditor)));
+
+  const timeEdit = (r, t, scene) => ({
+    key: `time-${r.id}`, form: 'time', row: r.id, scene, needsText: false,
+    text: t?.written.text ?? '',
+    world: t ? (worldIndex.has(t.written.world) ? t.written.world : '') : scene ? '' : (r.meta?.worlds?.[0] ?? ''),
+  });
+  // 사실의 메타데이터 한 줄: 시각과 세계선. 세계선이 하나도 없으면 시각만 보인다(16.3.1절)
+  const factMetaView = (r) => {
+    if (editor?.key === `time-${r.id}`) return timeForm();
+    if (editor?.key === `worlds-${r.id}`) return worldsPicker(r);
+    const shown = factShown(r);
+    const ws = r.meta?.worlds ?? [];
+    return el('div', { class: 'meta', 'data-meta-of': r.id },
+      metaPart('time', t('Time'), shown ?? t('none'), !!shown, () => startEdit(timeEdit(r, r.time, false))),
+      worlds.length ? metaPart('worlds', t('World line'), ws.length ? ws.map(worldTag) : t('none'), ws.length > 0, () => startEdit({ key: `worlds-${r.id}`, form: 'worlds', row: r.id, picked: [...ws], needsText: false })) : null);
+  };
+  // 장면의 메타데이터 한 줄: "사실: 황제의 죽음, 즉위 | 시점: 철수 | 시각: 제국력 65300년(사실에서)"(16.4.2절)
+  const sceneMetaView = (r) => {
+    if (editor?.key === `facts-${r.id}`) return factsPicker(r);
+    if (editor?.key === `pov-${r.id}`) return povPicker(r);
+    if (editor?.key === `time-${r.id}`) return timeForm();
+    if (editor?.key === `worlds-${r.id}`) return worldsPicker(r);
+    const m = r.meta ?? { facts: [], pov: null, time: null };
+    const ownWorlds = m.worlds ?? [];
+    const facts = m.facts.map((id) => factById.get(id)).filter(Boolean);
+    const when = r.time ? `${r.time.shown}${r.timeTo ? t(' ~ until {fact}', { fact: factLabel(factById.get(r.timeTo)) }) : ''}${r.timeFrom === 'facts' ? t(' (from facts)') : ''}` : t('none');
+    return el('div', { class: 'meta', 'data-meta-of': r.id },
+      metaPart('facts', t('Facts'), facts.length ? facts.map(factLabel).join(', ') : t('none'), facts.length > 0, () => startEdit({ key: `facts-${r.id}`, form: 'facts', row: r.id, picked: [...m.facts], needsText: false })),
+      el('span', { class: 'meta-sep' }, '|'),
+      metaPart('pov', t('Point of view'), m.pov ? (n.node.get(m.pov) ?? m.pov) : t('none'), !!m.pov, () => startEdit({ key: `pov-${r.id}`, form: 'pov', row: r.id, needsText: false })),
+      el('span', { class: 'meta-sep' }, '|'),
+      metaPart('time', t('Time'), when, !!r.time, () => startEdit(timeEdit(r, m.time, true))),
+      worlds.length ? el('span', { class: 'meta-sep' }, '|') : null,
+      worlds.length
+        ? metaPart('worlds', t('World line'), (r.worlds ?? []).length ? [...r.worlds.map(worldTag), r.worldsFrom === 'facts' ? t(' (from facts)') : null] : t('none'), ownWorlds.length > 0,
+            () => startEdit({ key: `worlds-${r.id}`, form: 'worlds', row: r.id, picked: [...ownWorlds], needsText: false }))
+        : null);
+  };
+
+  // 사실 목록 머리의 세계선 칩. 하나를 고르면 그 세계선의 사실만 남는다(16.3.5절)
+  const worldChips = () => worlds.length
+    ? el('div', { class: 'chips', role: 'group', 'aria-label': t('Filter by world line') },
+        el('button', { type: 'button', class: 'chip', 'data-chip': '', 'aria-pressed': worldFilter ? 'false' : 'true', on: { click: () => { worldFilter = null; render(); } } }, t('All')),
+        worlds.map((w) => el('button', { type: 'button', class: 'chip', 'data-chip': w.id, 'aria-pressed': worldFilter === w.id ? 'true' : 'false', on: { click: () => { worldFilter = worldFilter === w.id ? null : w.id; render(); } } }, w.name)))
+    : null;
+
+  const worldForm = () => {
+    const e = editor;
+    return el('div', { class: 'form', 'data-world-form': e.world ?? '' },
+      field('name', t('World line name'), e.name),
+      field('note', t('Short note'), e.note),
+      e.world ? null : el('label', {}, el('span', { class: 'kind' }, t('Calendar')), el('select', { 'data-form-field': 'calendar', on: { change: (ev) => { editor.calendar = ev.target.value; } } }, calOptions(e.calendar))),
+      formActions(saveForm));
+  };
+  const calendarForm = () => {
+    const e = editor;
+    return el('div', { class: 'form', 'data-calendar-form': e.calendar ?? '' },
+      field('name', t('Name'), e.name),
+      field('epoch', t('Epoch (the first day of year 1 of this calendar, written in the Earth calendar)'), e.epoch),
+      areaField('months', t('Months of a year (one per line: "name days")'), e.months),
+      areaField('day', t('Units within a day (largest first, one per line: "name count". The last one is the second)'), e.day),
+      field('secondNs', t('Length of one second (nanoseconds)'), e.secondNs),
+      e.leapKept
+        ? el('p', { class: 'hint' }, t('This calendar has more than one leap year rule, so they are kept as they are here.'))
+        : el('div', { class: 'form' }, field('leapRule', t('Leap year rule (for example 4,!100,400. Leave it empty for no leap years)'), e.leapRule), field('leapMonth', t('Number of the month that gets the leap day'), e.leapMonth)),
+      e.erasKept
+        ? el('p', { class: 'hint' }, t('The eras are not in a shape this form can edit, so they are kept as they are. To change the eras, ask the AI.'))
+        : el('div', { class: 'form' }, field('eraForward', t('Era (counted from the epoch. Leave it empty for year numbers only)'), e.eraForward), field('eraBackward', t('Era before the epoch (leave it empty for year 0, year -1)'), e.eraBackward)),
+      formActions(saveForm));
+  };
+  // 세계선과 달력을 만들고 고치는 작은 판(16.3.5절). 따로 화면을 두지 않는다
+  const worldPanelView = () => el('div', { class: 'panel', 'data-panel': 'worlds' },
+    el('h3', {}, t('World lines')),
+    worlds.length ? null : el('p', { class: 'empty' }, t('Without world lines, every time is written in the default calendar.')),
+    worlds.map((w) => editor?.key === `world-${w.id}` ? worldForm() : el('div', { class: 'item', 'data-world': w.id },
+      worldTag(w.id),
+      el('select', { 'aria-label': t('Calendar of {name}', { name: w.name }), on: { change: (ev) => send([{ op: 'world.update', input: { world: w.id, calendar: ev.target.value } }]) } }, calOptions(w.calendar)),
+      btn(t('Edit'), () => startEdit({ key: `world-${w.id}`, form: 'world', world: w.id, name: w.name, note: w.note, needsText: false }), 'icon', { 'aria-label': t('Edit {name}', { name: w.name }) }),
+      deleteButton(`world-${w.id}`, t('world line {name}', { name: w.name }), () => send([{ op: 'world.remove', input: { world: w.id } }])))),
+    editor?.key === 'newworld' ? worldForm() : el('div', {}, btn(t('+ World line'), () => startEdit({ key: 'newworld', form: 'world', name: '', note: '', calendar: body.defaultCalendar, needsText: false }))),
+    el('h3', {}, t('Calendars')),
+    el('label', { class: 'item' }, t('Default calendar'), el('select', { 'aria-label': t('Default calendar'), on: { change: (ev) => send([{ op: 'calendar.setDefault', input: { calendar: ev.target.value } }]) } }, calOptions(body.defaultCalendar))),
+    calendars.map((cal) => editor?.key === `cal-${cal.id}` ? calendarForm() : el('div', { class: 'item', 'data-calendar': cal.id },
+      el('b', {}, cal.name),
+      el('small', {}, tCount(cal.data.months.length, '{n} month, a day of {units}. Example: {example}', '{n} months, a day of {units}. Example: {example}', { units: cal.data.day.map((u) => `${u.count}${u.name}`).join(' '), example: cal.example })),
+      cal.builtin ? null : btn(t('Edit'), () => startEdit(calendarEdit(cal, false)), 'icon', { 'aria-label': t('Edit {name}', { name: cal.name }) }),
+      btn(t('Copy'), () => startEdit(calendarEdit(cal, true)), 'icon', { 'aria-label': t('Copy {name}', { name: cal.name }), title: t('Makes a new calendar from a copy. If you change only the epoch, each world can have a calendar with its own epoch') }),
+      cal.builtin ? null : deleteButton(`cal-${cal.id}`, t('calendar {name}', { name: cal.name }), () => send([{ op: 'calendar.remove', input: { calendar: cal.id } }])))),
+    editor?.key === 'newcal' ? calendarForm() : null,
+    el('div', {}, btn(t('Close'), () => { worldPanel = false; render(); })));
+
+  // 사실 목록. 일어난 차례이고(로직이 정렬해 준다), 긴 공백은 띠로, 시각 없는 사실은 선 아래에 모은다(16.7절)
+  // 한 쪽에 보이는 사실만 그린다. 시각 없는 사실의 구분선과 순서 바꾸기는 전체 목록(facts)을 기준으로 한다.
+  const factItems = (pageFacts, facts) => {
+    const gaps = gapsOf();
+    const untimed = facts.filter((f) => !f.time);
+    const out = [];
+    let divided = false;
+    for (const f of pageFacts) {
+      if (gaps.has(f.id)) out.push(el('li', { class: 'gap-band', 'data-gap': f.id }, gaps.get(f.id)));
+      if (!f.time && !divided && facts.some((x) => x.time)) {
+        out.push(el('li', { class: 'untimed' }, t('No time')));
+        divided = true;
+      }
+      out.push(rowView(f, null, untimed, 'fact'));
+    }
+    return out;
+  };
+
+  // 일어난 차례 보기(16.5.2절). 장면은 다루는 사실 가운데 가장 이른 것 옆에 읽는 차례대로 쌓인다.
+  // 자기 시각만 있는 장면은 그 시각의 자리에, 시각 없는 장면은 맨 아래에 온다. 고른 세계선이 있으면 그 세계선의 장면만이다(16.13절).
+  const occurView = () => {
+    const facts = (body.facts ?? []).filter(inFilter);
+    const order = new Map(facts.map((f, i) => [f.id, i]));
+    const gaps = gapsOf();
+    const at = new Map();
+    const own = [];
+    const none = [];
+    body.scenes.forEach((s, i) => {
+      if (!sceneInFilter(s)) return;
+      const item = { s, num: i + 1 };
+      const anchor = (s.meta?.facts ?? []).filter((id) => order.has(id)).sort((a, b) => order.get(a) - order.get(b))[0];
+      if (anchor) at.set(anchor, [...(at.get(anchor) ?? []), item]);
+      else if (s.time) own.push(item);
+      else none.push(item);
+    });
+    own.sort((a, b) => (BigInt(a.s.time.lo) < BigInt(b.s.time.lo) ? -1 : BigInt(a.s.time.lo) > BigInt(b.s.time.lo) ? 1 : a.num - b.num));
+    const card = ({ s, num }) => {
+      const open = openCards.has(s.id);
+      const pov = s.meta?.pov ? n.node.get(s.meta.pov) : null;
+      return el('div', {},
+        el('button', {
+          // 읽기만 하는 보기에서는 끌지 않는다. 놓아도 보내지 못하므로 끌리는 모양부터 없앤다.
+          type: 'button', class: `scard${focused.has(s.id) ? ' focus' : ''}`, draggable: canEdit ? 'true' : 'false', 'data-card': s.id, 'aria-expanded': open ? 'true' : 'false',
+          title: canEdit ? t('Click to expand. Drag next to a fact to make this scene cover that fact') : t('Click to expand'),
+          on: {
+            click: () => { if (open) openCards.delete(s.id); else openCards.add(s.id); render(); },
+            dragstart: (ev) => { if (!canEdit) { ev.preventDefault(); return; } dragging = { kind: 'card', id: s.id }; ev.dataTransfer.effectAllowed = 'link'; ev.dataTransfer.setData('text/plain', s.id); },
+            dragend: () => endDrag(),
+          },
+        }, `${num}. ${s.title ?? s.lines[0]?.display ?? ''}`, groupPath(s) ? el('small', { class: 'gpath' }, groupPath(s)) : null, pov ? el('small', {}, t('Point of view: {name}', { name: pov })) : null, s.timeTo ? el('small', {}, t('~ until {fact}', { fact: factLabel(factById.get(s.timeTo)) })) : null),
+        open ? el('ol', {}, rowView(s, num, body.scenes, 'scene', true)) : null);
+    };
+    const pair = (fact, items) => [
+      fact
+        ? el('div', { class: 'cell fact-cell', 'data-fact-cell': fact.id, on: {
+            dragover: (ev) => { if (dragging?.kind !== 'card') return; ev.preventDefault(); ev.currentTarget.classList.add('drop-on'); },
+            dragleave: (ev) => ev.currentTarget.classList.remove('drop-on'),
+            drop: (ev) => {
+              const d = dragging;
+              if (d?.kind !== 'card') return;
+              ev.preventDefault();
+              endDrag();
+              const sc = body.scenes.find((x) => x.id === d.id);
+              const has = sc?.meta?.facts ?? [];
+              if (!has.includes(fact.id)) send([{ op: 'row.update', input: { row: d.id, meta: { facts: [...has, fact.id] } } }]);
+            },
+          } },
+            el('span', { class: 'when' }, factShown(fact) ?? t('No time'), ' ', (fact.meta?.worlds ?? []).map(worldTag)), factLabel(fact))
+        : el('div', { class: 'cell' }),
+      el('div', { class: 'cell' }, items.map(card)),
+    ];
+    const out = [];
+    let divided = false;
+    const flushOwn = (before) => {
+      while (own.length && (before === null || BigInt(own[0].s.time.lo) < before)) {
+        const it = own.shift();
+        out.push(...pair(null, [it]));
+      }
+    };
+    for (const f of facts) {
+      if (f.time) flushOwn(BigInt(f.time.lo));
+      else flushOwn(null);
+      if (gaps.has(f.id)) out.push(el('div', { class: 'gap-band' }, gaps.get(f.id)));
+      if (!f.time && !divided && facts.some((x) => x.time)) {
+        out.push(el('div', { class: 'untimed' }, t('No time')));
+        divided = true;
+      }
+      out.push(...pair(f, at.get(f.id) ?? []));
+    }
+    flushOwn(null);
+    if (none.length) {
+      if (!divided) out.push(el('div', { class: 'untimed' }, t('No time')));
+      out.push(...pair(null, none));
+    }
+    return out.length ? el('div', { class: 'occur', 'data-occur': '' }, out) : el('p', { class: 'empty' }, t('There are no facts or scenes to show.'));
+  };
+
+  const newLineKey = (r) => `newline-${r.id}`;
+  // fixed 면 순서를 바꾸는 도구를 두지 않는다. 시각이 있는 사실과 일어난 차례 보기의 장면이 그렇다(16.2.4절, 16.5.2절)
+  // 줄을 접어 보이는 모양. 제목과 글 줄의 앞 세 줄만 보이고, 누르면 펼쳐 지금까지의 모든 조작이 나온다.
+  // 고치는 중이거나, 결과물에서 고른 줄이거나, 부딪힘이 있는 줄은 접지 않는다.
+  const isRowOpen = (r) => openRow === r.id || focused.has(r.id) || conflictsOn(r.id).length > 0 || (editor !== null && String(editor.key ?? '').includes(r.id));
+  const closedBody = (r, path) => {
+    const text = [...(r.lines ?? []).map((l) => plain(l.text))].filter(Boolean).join(' ');
+    return el('div', { class: 'row-body row-preview' },
+      path ? el('span', { class: 'gpath' }, path) : null,
+      r.title ? el('div', { class: 'title' }, r.title) : null,
+      el('div', { class: 'preview-text' }, text || (r.title ? '' : t('No lines'))),
+      marks.get(r.id)?.action === 'add' && r.lines.length ? null : tag(r.id));
+  };
+  // 장면은 묶음 안에서 같은 곳에 든 장면, 묶음과 견주어 옮긴다(novel.md 18.5절). depth 는 들여 쓰는 단계, path 는 검색 결과에 보이는 묶음 이름이다
+  const rowView = (r, number, list, listName, inOccur = false, depth = 0, path = null) => {
+    const titleKey = `title-${r.id}`;
+    const container = listName === 'scene' ? (r.group ?? null) : null;
+    if (listName === 'scene') list = sibsOf(container);
+    const i = list.findIndex((x) => x.id === r.id);
+    const fixed = inOccur || (listName === 'fact' && !!r.time);
+    const open = inOccur || isRowOpen(r);
+    return el('li', {
+      class: `row${listName === 'scene' ? ' scene-row' : ''}${open ? '' : ' row-closed'}${markClass(r.id)}${focused.has(r.id) ? ' focus' : ''}${picked.has(r.id) ? ' picked' : ''}`,
+      'data-row': r.id,
+      'data-list': listName,
+      'data-target': r.id,
+      ...(depth ? { style: `margin-left:${depth * 1.4}em` } : {}),
+      ...(open ? {} : { 'aria-expanded': 'false' }),
+      on: {
+        click: (ev) => {
+          // 줄 안의 버튼과 고치는 칸은 제 일을 한다
+          if (ev.target.closest('button, input, textarea, select, a, summary, label, [contenteditable]')) return;
+          // Ctrl, Cmd, Shift 를 누르고 누르면 펼치지 않고 고른 것에 더하거나 뺀다(novel.md 22절)
+          if (addKey(ev)) { togglePick(r.id); render(); return; }
+          if (open) return;
+          openRow = r.id;
+          clearExtraPicks();
+          render();
+        },
+        dragover: (ev) => {
+          const d = dragging;
+          if (fixed || !d || d.id === r.id) return;
+          // 장면 목록에는 장면과 묶음을 놓을 수 있다. 묶음은 자기 안으로 놓지 못한다
+          const can = d.kind === 'row' ? d.list === listName : d.kind === 'group' && listName === 'scene' && !insideOf(d.id, container);
+          if (!can) return;
+          ev.preventDefault();
+          const rect = ev.currentTarget.getBoundingClientRect();
+          const before = ev.clientY < rect.top + rect.height / 2;
+          clearDropMarks();
+          ev.currentTarget.classList.add(before ? 'drop-before' : 'drop-after');
+        },
+        dragleave: (ev) => ev.currentTarget.classList.remove('drop-before', 'drop-after'),
+        drop: (ev) => {
+          ev.preventDefault();
+          const d = dragging;
+          if (!d || (d.kind !== 'row' && d.kind !== 'group')) return;
+          const cl = ev.currentTarget.classList;
+          if (!cl.contains('drop-before') && !cl.contains('drop-after')) { endDrag(); return; }
+          const before = cl.contains('drop-before');
+          const others = list.filter((x) => x.id !== d.id);
+          const at = others.findIndex((x) => x.id === r.id);
+          const after = before ? (at > 0 ? others[at - 1].id : null) : r.id;
+          endDrag();
+          if (d.kind === 'group') send([{ op: 'group.move', input: { group: d.id, parent: container, after } }]);
+          else send([{ op: 'row.move', input: listName === 'scene' ? { row: d.id, group: container, after } : { row: d.id, after } }]);
+        },
+      },
+    },
+      fixed ? el('span', { class: 'grip', 'aria-hidden': 'true', title: listName === 'fact' ? t('A fact with a time is placed in the order of events') : '' }, ' ') : el('button', {
+        type: 'button', class: 'grip', draggable: 'true', title: t('Drag to change the order'), 'aria-label': t('Drag to move {label}', { label: r.label ?? t('row') }),
+        on: {
+          dragstart: (ev) => {
+            dragging = { kind: 'row', id: r.id, list: listName };
+            ev.dataTransfer.effectAllowed = 'move';
+            ev.dataTransfer.setData('text/plain', r.id);
+            ev.currentTarget.closest('.row').classList.add('dragging');
+          },
+          dragend: () => endDrag(),
+        },
+      }, '⠿'),
+      number !== null ? el('span', { class: 'num' }, `${number}.`) : null,
+      !open ? closedBody(r, path) : el('div', { class: 'row-body' },
+        path ? el('span', { class: 'gpath' }, path) : null,
+        editor?.key === titleKey
+          ? el('div', {}, editBox(t('Title'), { hint: t('Enter to save, Esc to cancel. If you leave it empty, the title stays as it is.') }))
+          : r.title ? el('div', { class: 'title' }, r.title) : null,
+        listName === 'fact' ? factMetaView(r) : sceneMetaView(r),
+        r.lines.length || editor?.key === newLineKey(r) ? r.lines.map((l) => lineView(l, r)) : el('span', { class: 'empty' }, t('No lines')),
+        editor?.key === newLineKey(r) ? el('div', { class: 'line' }, editBox(t('New line'))) : null,
+        editor?.key === `stick-${r.id}` ? stickPicker(r.id) : null,
+        marks.get(r.id)?.action === 'add' && r.lines.length ? null : tag(r.id),
+        conflictsOn(r.id).map(conflictCard),
+      ),
+      !open ? null : el('div', { class: 'tools' },
+        !inOccur && openRow === r.id ? btn(t('Collapse'), () => { openRow = null; render(); }, 'icon', { 'aria-label': t('Collapse row'), title: t('Collapse') }) : null,
+        !fixed && i > 0 ? btn('↑', () => send([{ op: 'row.move', input: { row: r.id, after: i > 1 ? list[i - 2].id : null } }]), 'icon', { 'aria-label': t('Move up'), title: t('Move up') }) : null,
+        !fixed && i < list.length - 1 ? btn('↓', () => send([{ op: 'row.move', input: { row: r.id, after: list[i + 1].id } }]), 'icon', { 'aria-label': t('Move down'), title: t('Move down') }) : null,
+        btn('+', () => startEdit({ key: newLineKey(r), draft: '', build: (text) => [{ op: 'line.add', input: { parent: r.id, text } }] }), 'icon', { 'aria-label': t('Add a line'), title: t('Add a line') }),
+        listName === 'scene' ? btn(t('Adopt'), () => openAdopt(r.id), 'icon', { 'aria-label': t('Adopt from an output'), title: t('Adopt from an output') }) : null,
+        listName === 'scene' ? btn(t('+ Paragraph'), () => openBodies.add(r.id) && startEdit({ key: newParaKey(r), draft: '', build: (text) => [{ op: 'para.add', input: { scene: r.id, text } }] }), 'icon', { 'aria-label': t('Add a body paragraph'), title: t('Add a body paragraph') }) : null,
+        btn(t('+ Sticker'), () => openStickPicker(r.id), 'icon', { 'aria-label': t('Attach a memo from the memo box to this row'), title: t('Attach a memo from the memo box to this row') }),
+        listName === 'scene' ? btn(t('Title'), () => startEdit({ key: titleKey, draft: r.title ?? '', plain: true, unchanged: r.title ?? '', build: (title) => [{ op: 'row.update', input: { row: r.id, title } }] }), 'icon', { 'aria-label': t('Edit title'), title: t('Edit title') }) : null,
+        deleteButton(`row-${r.id}`, listName === 'scene' ? t('scene') : t('fact'), () => send([{ op: 'row.remove', input: { row: r.id } }])),
+      ),
+      open && listName === 'scene' && editor?.key === `adopt-${r.id}` ? adoptPanel(r) : null,
+      open && listName === 'scene' ? bodyView(r, false) : null,
+    );
+  };
+
+  // 묶음의 머리 줄. 누르면 접고 펼친다. 위 30% 에 놓으면 앞, 아래 30% 에 놓으면 뒤(접혔을 때), 가운데에 놓으면 그 안의 맨 뒤로 간다
+  const groupView = (g, depth, open) => {
+    const sibs = sibsOf(g.parent ?? null);
+    const i = sibs.findIndex((x) => x.id === g.id);
+    const shown = worldFilter ? groupScenes(g.id).filter(sceneInFilter).length : g.scenes;
+    const titleKey = `gtitle-${g.id}`;
+    const sceneKey = `gscene-${g.id}`;
+    const subKey = `gsub-${g.id}`;
+    const toggle = () => { if (open) openGroups.delete(g.id); else openGroups.add(g.id); render(); };
+    const zone = (ev) => {
+      const rect = ev.currentTarget.getBoundingClientRect();
+      const y = (ev.clientY - rect.top) / rect.height;
+      return y < 0.3 ? 'before' : y > 0.7 && !open ? 'after' : 'into';
+    };
+    return el('li', {
+      class: `row group-row${markClass(g.id)}`,
+      'data-group': g.id,
+      'data-target': g.id,
+      ...(depth ? { style: `margin-left:${depth * 1.4}em` } : {}),
+      on: {
+        dragover: (ev) => {
+          const d = dragging;
+          if (!d || d.id === g.id || !(d.kind === 'group' || (d.kind === 'row' && d.list === 'scene'))) return;
+          const z = zone(ev);
+          if (d.kind === 'group' && insideOf(d.id, z === 'into' ? g.id : g.parent ?? null)) return;
+          ev.preventDefault();
+          clearDropMarks();
+          ev.currentTarget.classList.add(`drop-${z}`);
+        },
+        dragleave: (ev) => ev.currentTarget.classList.remove('drop-before', 'drop-after', 'drop-into'),
+        drop: (ev) => {
+          ev.preventDefault();
+          const d = dragging;
+          const cl = ev.currentTarget.classList;
+          const z = cl.contains('drop-before') ? 'before' : cl.contains('drop-after') ? 'after' : cl.contains('drop-into') ? 'into' : null;
+          endDrag();
+          if (!d || !z) return;
+          let where;
+          if (z === 'into') {
+            where = d.kind === 'group' ? { parent: g.id } : { group: g.id };
+            openGroups.add(g.id);
+          } else {
+            const others = sibs.filter((x) => x.id !== d.id);
+            const at = others.findIndex((x) => x.id === g.id);
+            const after = z === 'before' ? (at > 0 ? others[at - 1].id : null) : g.id;
+            where = d.kind === 'group' ? { parent: g.parent ?? null, after } : { group: g.parent ?? null, after };
+          }
+          send([d.kind === 'group' ? { op: 'group.move', input: { group: d.id, ...where } } : { op: 'row.move', input: { row: d.id, ...where } }]);
+        },
+      },
+    },
+      canEdit ? el('button', {
+        type: 'button', class: 'grip', draggable: 'true', title: t('Drag to move'), 'aria-label': t('Drag to move group {title}', { title: g.title }),
+        on: {
+          dragstart: (ev) => {
+            dragging = { kind: 'group', id: g.id };
+            ev.dataTransfer.effectAllowed = 'move';
+            ev.dataTransfer.setData('text/plain', g.id);
+            ev.currentTarget.closest('.row').classList.add('dragging');
+          },
+          dragend: () => endDrag(),
+        },
+      }, '⠿') : el('span', { class: 'grip', 'aria-hidden': 'true' }, ' '),
+      el('button', { type: 'button', class: 'gtoggle', 'aria-expanded': open ? 'true' : 'false', 'aria-label': open ? t('Collapse group {title}', { title: g.title }) : t('Expand group {title}', { title: g.title }), on: { click: toggle } }, open ? '▾' : '▸'),
+      el('div', { class: 'row-body' },
+        editor?.key === titleKey
+          ? editBox(t('Group name'), { hint: t('Enter to save, Esc to cancel.') })
+          : el('span', { class: 'gtitle', on: { click: toggle } }, g.title),
+        editor?.key === titleKey ? null : el('span', { class: 'gcount' }, worldFilter ? tCount(g.scenes, '{shown} of {n} scene', '{shown} of {n} scenes', { shown }) : tCount(g.scenes, '{n} scene', '{n} scenes')),
+        tag(g.id),
+        conflictsOn(g.id).map(conflictCard),
+        editor?.key === sceneKey ? el('div', {}, editBox(t('New scene at the end of this group'))) : null,
+        editor?.key === subKey ? el('div', {}, editBox(t('Name of the new group inside this group'))) : null,
+      ),
+      canEdit ? el('div', { class: 'tools' },
+        i > 0 ? btn('↑', () => send([{ op: 'group.move', input: { group: g.id, after: i > 1 ? sibs[i - 2].id : null } }]), 'icon', { 'aria-label': t('Move up'), title: t('Move up') }) : null,
+        i >= 0 && i < sibs.length - 1 ? btn('↓', () => send([{ op: 'group.move', input: { group: g.id, after: sibs[i + 1].id } }]), 'icon', { 'aria-label': t('Move down'), title: t('Move down') }) : null,
+        btn(t('+ Scene'), () => startEdit({ key: sceneKey, draft: '', build: (text) => [{ op: 'row.add', input: { list: 'scene', group: g.id, lines: [text] } }] }), 'icon', { 'aria-label': t('Add a scene to this group'), title: t('Add a scene to this group') }),
+        btn(t('+ Group'), () => startEdit({ key: subKey, draft: '', plain: true, build: (title) => [{ op: 'group.add', input: { title, parent: g.id } }] }), 'icon', { 'aria-label': t('Make a group inside this group'), title: t('Make a group inside this group') }),
+        btn(t('Rename'), () => startEdit({ key: titleKey, draft: g.title, plain: true, unchanged: g.title, build: (title) => [{ op: 'group.update', input: { group: g.id, title } }] }), 'icon', { 'aria-label': t('Rename group'), title: t('Rename group') }),
+        deleteButton(`group-${g.id}`, t('group (the scenes inside stay)'), () => send([{ op: 'group.remove', input: { group: g.id } }])),
+      ) : null,
+    );
+  };
+  // 펼친 차례의 장면과 묶음. all 이면 접힘을 무시한다. 세계선으로 거르면 보이는 장면이 없는 묶음은 숨긴다
+  const sceneEntries = (all) => {
+    const out = [];
+    const walk = (ids, depth) => {
+      for (const id of ids) {
+        const g = groupById.get(id);
+        if (g) {
+          if (worldFilter && !groupScenes(id).some(sceneInFilter)) continue;
+          const open = all || isGroupOpen(id);
+          out.push({ g, depth, open });
+          if (open) walk(g.items, depth + 1);
+        } else {
+          const r = sceneById.get(id);
+          if (r && sceneInFilter(r)) out.push({ r, depth });
+        }
+      }
+    };
+    walk(sceneRoot, 0);
+    return out;
+  };
+
+  // 이어 읽기. 장면의 글 줄을 숨기고 제목과 본문만 차례로 보인다. 문단은 여기서도 눌러 고친다(novel.md 7.2절).
+  const readView = (r, number) =>
+    el('li', { class: `row${markClass(r.id)}${focused.has(r.id) ? ' focus' : ''}`, 'data-row': r.id, 'data-list': 'scene', 'data-target': r.id },
+      el('div', { class: 'row-body' },
+        el('h3', { class: 'read-title' }, r.title ? `${number}. ${r.title}` : `${number}.`),
+        bodyView(r, true),
+        conflictsOn(r.id).map(conflictCard),
+      ));
+  const modeSwitch = () => el('span', { class: 'mode', role: 'group', 'aria-label': t('Scene view') },
+    el('button', { type: 'button', 'aria-pressed': reading ? 'false' : 'true', on: { click: () => { reading = false; render(); } } }, t('List')),
+    el('button', { type: 'button', 'aria-pressed': reading ? 'true' : 'false', on: { click: () => { reading = true; occurred = false; render(); } } }, t('Read through')));
+  // 읽는 차례는 소설의 순서이고, 일어난 차례는 사실 세로줄 옆에 장면을 붙인 보기다(16.5.2절). 화면 상태라 저장하지 않는다
+  const orderSwitch = () => el('span', { class: 'mode', role: 'group', 'aria-label': t('Scene order') },
+    el('button', { type: 'button', 'aria-pressed': occurred ? 'false' : 'true', on: { click: () => { occurred = false; render(); } } }, t('Reading order')),
+    el('button', { type: 'button', 'aria-pressed': occurred ? 'true' : 'false', on: { click: () => { occurred = true; reading = false; render(); } } }, t('Order of events')));
+
+  // 목록의 검색과 쪽 나누기(메모함과 같은 모양). 공백으로 나눈 단어가 모두 든 것만 남고, 대소문자를 가리지 않는다.
+  const rowText = (r) => [r.title ?? '', ...(r.lines ?? []).map((l) => plain(l.text)), ...(r.body ?? []).map((b) => plain(b.text))].join(' ');
+  const listFilter = (key, items, textOf) => {
+    const words = listQuery[key].toLowerCase().split(/\s+/).filter(Boolean);
+    return words.length ? items.filter((it) => { const t = textOf(it).toLowerCase(); return words.every((w) => t.includes(w)); }) : items;
+  };
+  const listWindow = (key, found, size = LIST_PAGE) => {
+    const pages = Math.max(1, Math.ceil(found.length / size));
+    listPage[key] = Math.min(Math.max(0, listPage[key]), pages - 1);
+    const page = listPage[key];
+    return { shown: found.slice(page * size, (page + 1) * size), pages, page, found: found.length };
+  };
+  let findTimer = null;
+  const listTools = (key, total, win, label, minTotal = 0) => {
+    // 몇 개 안 되는 목록에는 검색칸을 두지 않는다. 이미 검색 중이면 지울 수 있게 둔다.
+    if (total < minTotal && listQuery[key].trim() === '') return null;
+    const input = el('input', {
+      type: 'search', class: 'find', 'data-form-field': `find-${key}`, 'aria-label': label, autocomplete: 'off',
+      placeholder: t('Search'), title: t('Separate words with spaces to show only the items that contain all of them'), value: listQuery[key],
+      on: {
+        input: (ev) => {
+          if (ev.isComposing) return;
+          clearTimeout(findTimer);
+          findTimer = setTimeout(() => { listQuery[key] = input.value; listPage[key] = 0; render(); }, 120);
+        },
+        compositionend: () => { clearTimeout(findTimer); findTimer = setTimeout(() => { listQuery[key] = input.value; listPage[key] = 0; render(); }, 120); },
+        keydown: (ev) => { if (ev.key === 'Escape' && input.value !== '') { ev.preventDefault(); input.value = ''; listQuery[key] = ''; listPage[key] = 0; render(); } },
+      },
+    });
+    return el('div', { class: 'list-tools' }, input,
+      el('span', { class: 'meta', 'aria-live': 'polite' }, listQuery[key].trim() === '' ? tCount(total, '{n} item', '{n} items') : t('{found} found (of {total})', { found: win.found, total })));
+  };
+  const listPager = (key, win) => {
+    if (win.pages <= 1) return null;
+    const go = (page) => { listPage[key] = page; render(); };
+    return el('div', { class: 'list-pager', role: 'navigation', 'aria-label': t('Pages') },
+      btn(t('First'), () => go(0), 'btn', { disabled: win.page === 0 }),
+      btn(t('Previous'), () => go(win.page - 1), 'btn', { disabled: win.page === 0 }),
+      el('span', { class: 'page-now', 'aria-live': 'polite' }, t('Page {page} / {pages}', { page: win.page + 1, pages: win.pages })),
+      btn(t('Next'), () => go(win.page + 1), 'btn', { disabled: win.page >= win.pages - 1 }),
+      btn(t('Last'), () => go(win.pages - 1), 'btn', { disabled: win.page >= win.pages - 1 }));
+  };
+
+  const newRowKey = (list) => `newrow-${list}`;
+  // 세계선으로 거르면 그 세계선의 장면만 남는다. 번호는 전체 목록의 번호를 그대로 둔다(16.13절)
+  const numberedScenes = (rows) => rows.map((r, i) => [r, i + 1]).filter(([r]) => sceneInFilter(r));
+  const filterNote = () => worldFilter
+    ? el('p', { class: 'legend', 'data-scene-filter': worldFilter }, t('Showing only the scenes of world line {name}. ', { name: worlds.find((w) => w.id === worldFilter)?.name ?? worldFilter }), btn(t('Show all'), () => { worldFilter = null; render(); }))
+    : null;
+  const listSection = (title, listName, rows, numbered) =>
+    el('section', { 'aria-label': title },
+      // 위쪽 줄에는 [+ 장면] 이나 [+ 사실] 만 글자로 두고, 보기 전환과 장면 도구는 [⋯] 메뉴에 접어 둔다(rawdev 2026-11-24)
+      el('div', { class: 'head' }, el('h2', {}, title),
+        listName === 'scene' && (reading || occurred)
+          ? btn(`${reading ? t('Read through') : t('Order of events')} ✕`, () => { reading = false; occurred = false; render(); }, 'chip view-chip', { title: t('Back to the list view') })
+          : null,
+        el('span', { class: 'head-tools' },
+          listName === 'scene'
+            ? el('details', { class: 'more', 'data-more': 'scene', open: moreOpen, on: { toggle: (ev) => { moreOpen = ev.currentTarget.open; } } },
+                el('summary', { class: 'icon', 'aria-label': t('Scene views and tools'), title: t('Scene views and tools') }, '⋯'),
+                el('div', { class: 'more-menu' },
+                  el('span', { class: 'label' }, t('View')),
+                  modeSwitch(),
+                  orderSwitch(),
+                  rows.length ? btn(t('Adopt all from the latest output'), () => { moreOpen = false; openAdoptAll(); }) : null,
+                  canEdit && !occurred ? btn(t('+ Group'), () => { moreOpen = false; startEdit({ key: 'newgroup', draft: '', plain: true, build: (title) => [{ op: 'group.add', input: { title } }] }); }, 'btn', { title: t('Makes a group for scenes. Drag a scene onto a group name to put it inside') }) : null,
+                  groups.length && !reading && !occurred ? btn(openGroups.size ? t('Collapse all groups') : t('Expand all groups'), () => { if (openGroups.size) openGroups.clear(); else for (const g of groups) openGroups.add(g.id); render(); }) : null))
+            : null,
+          listName === 'fact' ? btn('🌐', () => { worldPanel = !worldPanel; render(); }, 'icon world-btn', { 'aria-expanded': worldPanel ? 'true' : 'false', 'aria-label': t('World lines and calendars'), title: t('Make and edit world lines and calendars') }) : null,
+          btn(listName === 'fact' ? t('+ Fact') : t('+ Scene'), () => startEdit({ key: newRowKey(listName), draft: '', build: (text) => [{ op: 'row.add', input: { list: listName, lines: [text] } }] })))),
+      listName === 'fact' ? worldChips() : null,
+      listName === 'scene' ? filterNote() : null,
+      listName === 'fact' && worldPanel ? worldPanelView() : null,
+      (() => {
+        const empty = el('p', { class: 'empty' }, listName === 'fact' ? t('Write here what applies to the whole story. There is nothing yet.') : t('Place the scenes in the order the story shows them. There are none yet.'));
+        if (!(rows.length || editor?.key === newRowKey(listName))) return empty;
+        if (listName === 'scene' && reading) {
+          // 이어 읽기에서는 묶음을 모두 펼치고 묶음 이름을 머리글로 둔다
+          return el('ol', { class: 'reading' }, sceneEntries(true).map((x) => x.g
+            ? el('li', { class: 'read-group', 'data-group': x.g.id, style: `margin-left:${x.depth * 1.4}em;font-size:${Math.max(13, 17 - x.depth * 2)}px` }, x.g.title)
+            : readView(x.r, sceneNum.get(x.r.id))));
+        }
+        if (listName === 'scene' && occurred) return occurView();
+        // 목록 보기는 검색과 쪽 나누기를 쓴다. 순서를 바꾸는 조작은 검색과 상관없이 전체 목록의 순서로 보낸다.
+        if (listName === 'fact') {
+          const all = (body.facts ?? []).filter(inFilter);
+          const win = listWindow('fact', listFilter('fact', all, rowText));
+          return el('div', {}, listTools('fact', all.length, win, t('Search facts'), 6), el('ul', {}, factItems(win.shown, all)), listPager('fact', win));
+        }
+        if (listName === 'scene') {
+          const all = numberedScenes(rows);
+          // 검색할 때와 묶음이 없을 때는 장면만 나열한다. 검색 결과에는 든 묶음의 이름이 보인다
+          if (listQuery.scene.trim() !== '' || groups.length === 0) {
+            const win = listWindow('scene', listFilter('scene', all, ([r]) => rowText(r)));
+            return el('div', {}, listTools('scene', all.length, win, t('Search scenes'), 6), el('ol', {}, win.shown.map(([r, num]) => rowView(r, num, null, listName, false, 0, groupPath(r)))), listPager('scene', win));
+          }
+          // 묶음이 있으면 펼친 차례로 그리고 쪽은 보이는 줄로 나눈다. 쪽의 첫 장면에는 든 묶음의 이름을 적는다
+          const win = listWindow('scene', sceneEntries(false));
+          return el('div', {}, listTools('scene', all.length, win, t('Search scenes'), 6),
+            el('ol', { class: 'tree' }, win.shown.map((x, k) => (x.g ? groupView(x.g, x.depth, x.open) : rowView(x.r, sceneNum.get(x.r.id), null, listName, false, x.depth, k === 0 && x.depth > 0 ? groupPath(x.r) : null)))),
+            listPager('scene', win));
+        }
+        return el(numbered ? 'ol' : 'ul', {}, rows.map((r, i) => rowView(r, numbered ? i + 1 : null, rows, listName)));
+      })(),
+      editor?.key === newRowKey(listName) ? editBox(listName === 'fact' ? t('New fact') : t('New scene')) : null,
+      listName === 'scene' && editor?.key === 'newgroup' ? editBox(t('New group name')) : null,
+      listName === 'scene' && editor?.key === 'adopt-all' ? adoptAllPanel() : null,
+    );
+
+  // 사실과 장면은 탭으로 나눠 한 번에 하나만 그린다. 어느 탭인지는 화면 상태라 저장하지 않는다.
+  const rowChanged = (r) => held.has(r.id) || marks.has(r.id) || (r.lines ?? []).some((l) => held.has(l.id) || marks.has(l.id)) || (r.body ?? []).some((b) => held.has(b.id) || marks.has(b.id));
+  const storyTabButton = (which, label, rows) => el('button', {
+    type: 'button',
+    role: 'tab',
+    id: `tab-${which}`,
+    'aria-selected': storyTab === which ? 'true' : 'false',
+    'aria-controls': 'storyPanel',
+    on: { click: () => {
+      if (storyTab === which) return;
+      if (editor) commitEditor();
+      storyTab = which;
+      render();
+    } },
+  }, `${label} `, el('span', { class: 'count' }, String(rows.length)), rows.some(rowChanged) ? el('span', { class: 'dot', title: t('There are changes not confirmed yet, or conflicts'), 'aria-label': t('Has unconfirmed changes') }, '●') : null);
+  // 탭 줄 오른쪽에 왼쪽 칸을 여는 버튼과 [+ 메모] 를 둔다. 왼쪽 칸에 AI 가 지운 것이나 알림이 있으면 버튼에 점이 붙는다
+  // 닫힌 왼쪽 칸에 새로 온 것이 있으면 열지 않아도 알 수 있게 버튼에 점과 그 내용을 붙인다
+  const sideItems = [...body.nodes, ...body.relations];
+  // 인물, 장소, 관계에 부딪힘이 새로 생기면 사람이 골라야 하니 왼쪽 칸을 한 번 연다. 사람이 닫으면 그대로 둔다
+  for (const x of sideItems) if (held.has(x.id) && !sideConflictSeen.has(x.id)) { sideConflictSeen.add(x.id); sideOpen = true; }
+  const sideParts = [
+    sideItems.some((x) => held.has(x.id)) ? t('conflicts') : null,
+    sideItems.some((x) => marks.has(x.id)) ? t('characters, places or relations the AI changed') : null,
+    removed.some((m) => m.owner !== null) ? t('things the AI removed') : null,
+  ].filter(Boolean);
+  const sideNews = sideParts.length > 0;
+  const storyTabs = el('div', { class: 'story-tabs' },
+    el('div', { class: 'tab-list', role: 'tablist', 'aria-label': t('Facts and scenes') },
+      storyTabButton('fact', t('Facts'), body.facts),
+      storyTabButton('scene', t('Scenes'), body.scenes)),
+    el('div', { class: 'bar-tools' },
+      btn(['👤', sideNews && !sideOpen ? el('span', { class: 'dot', 'aria-hidden': 'true' }, '●') : null], () => { sideOpen = !sideOpen; render(); }, 'icon', {
+        'data-side-toggle': '', 'aria-pressed': sideOpen ? 'true' : 'false', 'aria-label': sideNews && !sideOpen ? t('Characters and places panel. New: {list}', { list: sideParts.join(', ') }) : t('Characters and places panel'),
+        title: sideOpen ? t('Close the characters and places panel')
+          : sideNews ? t('Open the panel with characters and places, relations and the change log. New: {list}', { list: sideParts.join(', ') })
+            : t('Open the panel with characters and places, relations and the change log'),
+      }),
+      btn(t('+ Memo'), () => startEdit({
+        key: 'newmemo',
+        draft: '',
+        build: (text) => [{ op: 'core.memo.add', as: '$memo', input: { text } }, { op: 'sticker.add', input: { memo: '$memo' } }],
+      }), 'btn memo-add', { title: t('Makes a new memo and attaches it to this screen as a sticker. Drag the sticker onto a row to attach it there') })));
+  const middle = el('div', { id: 'middle' },
+    storyTabs,
+    // 알림은 사람이 손대야 하는 것이라 칸을 열지 않아도 보이게 목록 위에 둔다(rawdev 2026-11-24)
+    c.notices.length ? el('section', { 'aria-label': t('Notices') }, el('h2', {}, t('Notices')), c.notices.map((x) => el('div', { class: 'rel' }, x.message ?? x.kind))) : null,
+    el('div', { id: 'storyPanel', role: 'tabpanel', 'aria-labelledby': `tab-${storyTab}` },
+      storyTab === 'fact' ? listSection(t('Facts'), 'fact', body.facts, false) : listSection(t('Scenes'), 'scene', body.scenes, true)),
+    // 줄이 없는 곳의 부딪힘. 내 쪽에서 지운 줄처럼 화면에 놓을 곳이 없다.
+    (() => {
+      // 그리지 않은 탭의 줄에도 부딪힘이 있을 수 있으니 두 쪽 모두 센다.
+      const shown = new Set([...[...body.facts, ...body.scenes].flatMap((r) => [r.id, ...r.lines.map((l) => l.id), ...(r.body ?? []).map((b) => b.id)]), ...groups.map((g) => g.id)]);
+      const rest = c.conflicts.filter((x) => !shown.has(x.record));
+      return rest.length ? el('section', { 'aria-label': t('Conflicts') }, el('h2', {}, t('Conflicts')), rest.map(conflictCard)) : null;
+    })(),
+  );
+
+  // 바뀐 기록. 한 번에 한 줄 요약(무엇을 몇 개 어떻게 했는지)만 보이고, 누르면 바뀐 것을 하나씩 보여 준다.
+  const feedView = () => {
+    const list = feed.filter((x) => x.changes.length || x.summary);
+    const shown = list.slice(-feedShown).reverse();
+    const kindOf = (ch) => {
+      const rec = ch.after ?? ch.before ?? {};
+      if (ch.type === 'row') return rec.list === 'scene' ? tKey('Scene') : tKey('Fact');
+      return FEED_KIND[ch.type] ?? ch.type;
+    };
+    // 요약: "사실 30개 더함, 글 줄 30개 더함" 처럼 종류와 한 일마다 센다. 큰 것부터 보이게 순서를 둔다.
+    const headline = (x) => {
+      const counts = new Map();
+      for (const ch of x.changes) {
+        const key = `${kindOf(ch)}|${ch.action}`;
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+      }
+      const rank = (key) => { const i = FEED_ORDER.indexOf(key.split('|')[0]); return i < 0 ? FEED_ORDER.length : i; };
+      const parts = [...counts].sort((a, b) => rank(a[0]) - rank(b[0])).map(([key, num]) => {
+        const [kind, action] = key.split('|');
+        return t('{kind}: {num} {verb}', { kind: t(kind), num, verb: t(FEED_VERB[action] ?? action) });
+      });
+      return parts.length ? parts.join(', ') : x.summary;
+    };
+    const changeLine = (ch) => {
+      const rec = ch.after ?? ch.before;
+      const name = ch.type === 'row' ? (n.row.get(ch.record) ?? describeContent(rec)) : ch.type === 'calendar' ? (rec?.data?.name ?? ch.record) : describeContent(rec);
+      const text = String(name).replace(/\s+/g, ' ');
+      return el('li', {}, el('span', { class: 'kind-tag' }, t('{kind} {verb}', { kind: t(kindOf(ch)), verb: t(FEED_VERB[ch.action] ?? ch.action) })), ' ', [...text].length > 80 ? `${[...text].slice(0, 80).join('')}...` : text);
+    };
+    // 처음에는 머리글만 보이고 누르면 펼친다. 같은 기록은 코어의 기록 화면에도 있다
+    const head = el('button', { type: 'button', class: 'feed-toggle', 'aria-expanded': feedOpen ? 'true' : 'false', on: { click: () => { feedOpen = !feedOpen; render(); } } },
+      el('h2', {}, t('Change log')), el('span', { class: 'kind' }, t('{n} {arrow}', { n: list.length, arrow: feedOpen ? '▾' : '▸' })));
+    if (!feedOpen) return el('section', { 'aria-label': t('Change log') }, head);
+    return el('section', { 'aria-label': t('Change log') }, head,
+      el('ul', { class: 'feed' }, shown.map((x) => {
+        const open = openFeed.has(x.revision);
+        const detail = open && x.changes.length
+          ? el('ul', { class: 'feed-detail' }, x.changes.slice(0, FEED_DETAIL_MAX).map(changeLine),
+              x.changes.length > FEED_DETAIL_MAX ? el('li', { class: 'legend' }, t('{count} more can be read with read_history.', { count: x.changes.length - FEED_DETAIL_MAX })) : null)
+          : null;
+        const toggle = () => { if (open) openFeed.delete(x.revision); else openFeed.add(x.revision); render(); };
+        return el('li', { class: `feed-item${open ? ' open' : ''}` },
+          el('button', { type: 'button', class: 'feed-head', 'aria-expanded': open ? 'true' : 'false', on: { click: toggle } },
+            el('span', { class: 'who' }, el('b', {}, x.revision), x.mine ? t(' by me') : t(' by the AI'), x.inCommon ? null : el('span', { class: 'pending-chip' }, t('not confirmed'))),
+            el('span', { class: 'headline' }, headline(x))),
+          detail);
+      })),
+      list.length > feedShown || feedFrom
+        ? btn(list.length > feedShown ? t('Show {count} earlier entries', { count: Math.min(FEED_PAGE, list.length - feedShown) }) : t('Show earlier entries'), () => {
+            feedShown += FEED_PAGE;
+            // 읽어 둔 것보다 더 보려면 더 앞에서부터 다시 읽는다
+            if (list.length < feedShown && feedFrom) refresh();
+            else render();
+          }, 'btn')
+        : null);
+  };
+
+  // 왼쪽: 인물과 장소
+  const nodeEditKey = (id) => `node-${id}`;
+  const nodeWin = listWindow('node', listFilter('node', body.nodes, (nd) => `${nd.name} ${nd.kind} ${nd.note ?? ''}`), 12);
+  const relWin = listWindow('relation', listFilter('relation', body.relations, (r) => `${n.node.get(r.a) ?? r.a} ${n.node.get(r.b) ?? r.b} ${r.name}`), 12);
+  const left = el('div', {},
+    el('section', { 'aria-label': t('Characters and places') },
+      el('div', { class: 'head' }, el('h2', {}, t('Characters and places')),
+        btn(t('+ Add'), () => startEdit({ key: 'newnode', form: 'node', name: '', kind: 'character', note: '', needsText: false }))),
+      body.nodes.length === 0 && editor?.key !== 'newnode' ? el('p', { class: 'empty' }, t('None yet. You can make one by writing [name] in a line.')) : null,
+      editor?.key === 'newnode' ? nodeForm(null) : null,
+      listTools('node', body.nodes.length, nodeWin, t('Search characters and places'), 6),
+      nodeWin.shown.map((nd) => editor?.key === nodeEditKey(nd.id) ? nodeForm(nd) : el('div', { 'data-target': nd.id, class: 'has-mini' },
+        el('div', { class: `node-row${markClass(nd.id)}` },
+          nodeButton(nd.id, nd.name), el('span', { class: 'kind' }, nd.kind), tag(nd.id),
+          el('span', { class: 'mini', style: 'margin-left:auto;display:inline-flex' },
+            btn(t('Edit'), () => startEdit({ key: nodeEditKey(nd.id), form: 'node', name: nd.name, kind: nd.kind, note: nd.note, needsText: false }), 'icon', { 'aria-label': t('Edit {name}', { name: nd.name }), title: t('Edit') }),
+            deleteButton(`node-${nd.id}`, nd.name, () => send([{ op: 'node.remove', input: { node: nd.id } }]))),
+        ),
+        nd.note ? el('div', { class: 'note' }, nd.note) : null,
+        conflictsOn(nd.id).map(conflictCard),
+      )),
+      listPager('node', nodeWin),
+    ),
+    el('section', { 'aria-label': t('Relations') },
+      el('div', { class: 'head' }, el('h2', {}, t('Relations')),
+        body.nodes.length >= 2 ? btn(t('+ Link'), () => startEdit({ key: 'newrel', form: 'relation', a: selectedNode ?? body.nodes[0].id, b: body.nodes.find((x) => x.id !== selectedNode)?.id ?? body.nodes[1].id, name: 'related', needsText: false })) : null),
+      editor?.key === 'newrel' ? relationForm() : null,
+      body.relations.length === 0 && editor?.key !== 'newrel' ? el('p', { class: 'empty' }, t('Links two characters or places.')) : null,
+      listTools('relation', body.relations.length, relWin, t('Search relations'), 6),
+      relWin.shown.map((r) => editor?.key === `rel-${r.id}`
+        ? el('div', { class: 'rel' }, editBox(t('Relation name'), { hint: t('Enter to save, Esc to cancel.') }))
+        : el('div', { class: `rel has-mini${markClass(r.id)}` },
+            nodeButton(r.a, n.node.get(r.a) ?? r.a), ', ', nodeButton(r.b, n.node.get(r.b) ?? r.b), `: ${r.name}`, tag(r.id),
+            el('span', { class: 'mini', style: 'display:inline-flex' },
+              btn(t('Edit'), () => startEdit({ key: `rel-${r.id}`, draft: r.name, plain: true, unchanged: r.name, build: (name) => [{ op: 'relation.update', input: { relation: r.id, name } }] }), 'icon', { 'aria-label': t('Rename relation'), title: t('Edit') }),
+              deleteButton(`rel-${r.id}`, t('relation'), () => send([{ op: 'relation.remove', input: { relation: r.id } }]))))),
+      listPager('relation', relWin),
+    ),
+    removed.length
+      ? (() => {
+          const gone = removed.filter((m) => m.owner !== null);
+          const win = listWindow('removed', gone, 10);
+          return el('section', { 'aria-label': t('Removed by the AI') }, el('h2', {}, t('Removed by the AI')),
+            el('ul', {}, win.shown.map((m) => el('li', { class: 'rel' }, describeContent(m.before), el('span', { class: 'tag remove' }, t(ACTION.remove))))),
+            listPager('removed', win));
+        })()
+      : null,
+    feed.length ? feedView() : null,
+  );
+
+  // 새 메모는 메모함에 들어가면서 이 화면에 스티커로 붙는다. 사람이 화면에서 직접 한 일이다(029 7.2절).
+  // [+ 메모] 는 탭 줄에 있다. 스티커 칸은 스티커가 있거나 새 메모를 쓰는 동안만 열린다(rawdev 2026-11-24)
+  const gutter = el('div', { id: 'gutter' },
+    editor?.key === 'newmemo' ? el('div', { style: 'position:relative;z-index:35' }, editBox(t('New memo'), { rows: 2 })) : null,
+  );
+
+  // 붙은 대상이 지워졌거나 메모가 지워진 스티커는 그리지 않는다(029 7.2절)
+  // 그리지 않은 탭의 줄에 붙은 스티커는 그 탭을 열 때 보인다. 놓을 곳이 없어 엉뚱한 자리에 뜨지 않게 한다.
+  const hiddenTargets = new Set((storyTab === 'fact' ? body.scenes : body.facts).flatMap((r) => [r.id, ...(r.lines ?? []).map((l) => l.id), ...(r.body ?? []).map((b) => b.id)]));
+  const shownStickers = (body.stickers ?? []).filter((st) => !st.targetGone && !hiddenTargets.has(st.target) && memoById.get(st.memo) && !memoById.get(st.memo).deleted);
+  const layer = el('div', { id: 'memoLayer' }, shownStickers.map((st) => stickerView(st, memoById.get(st.memo), { markClass, tag, mentions, conflictsOn, nodeButton })));
+
+  const gutterOpen = shownStickers.length > 0 || editor?.key === 'newmemo';
+  stage.replaceChildren(...[sideOpen ? left : null, middle, gutterOpen ? gutter : null, layer].filter(Boolean));
+  stage.classList.toggle('with-side', sideOpen);
+  stage.classList.toggle('with-gutter', gutterOpen);
+  stage.classList.toggle('readonly', !canEdit);
+  layoutMemos();
+  restoreForms(keepInputs);
+
+  // 고치던 칸으로 돌아간다
+  const ta = stage.querySelector('[data-editor]');
+  if (ta) {
+    autosize(ta);
+    ta.focus({ preventScroll: true });
+    const sel = editor?.selection;
+    if (sel) ta.setSelectionRange(sel[0], sel[1]);
+    else ta.setSelectionRange(ta.value.length, ta.value.length);
+    if (editor?.suggest) drawSuggest(ta);
+  }
+  updateQuick();
+  suppressBlur = false;
+  if (drawPending) {
+    drawPending = false;
+    parent.postMessage({ aic: 1, event: 'rendered', token: c.renderToken }, '*');
+  }
+}
+
+function captureForms() {
+  const out = new Map();
+  for (const f of stage.querySelectorAll('[data-form-field]')) out.set(f.dataset.formField, f.value);
+  const a = document.activeElement;
+  return { fields: out, focus: a?.dataset?.formField, sel: a?.dataset?.formField && typeof a.selectionStart === 'number' ? [a.selectionStart, a.selectionEnd] : null };
+}
+
+function restoreForms(k) {
+  for (const f of stage.querySelectorAll('[data-form-field]')) {
+    if (k.fields.has(f.dataset.formField)) f.value = k.fields.get(f.dataset.formField);
+    if (k.focus === f.dataset.formField) {
+      f.focus({ preventScroll: true });
+      if (k.sel && typeof f.setSelectionRange === 'function') { try { f.setSelectionRange(k.sel[0], k.sel[1]); } catch { /* 검색칸처럼 글자 위치를 못 잡는 칸 */ } }
+    }
+  }
+}
+
+function field(name, label, value, type = 'text') {
+  return el('label', {}, el('span', { class: 'kind' }, label),
+    el('input', { type, value, 'data-form-field': name, on: {
+      input: (ev) => { editor[name] = ev.target.value; },
+      keydown: (ev) => {
+        if (ev.isComposing) return;
+        if (ev.key === 'Enter') { ev.preventDefault(); saveForm(); }
+        if (ev.key === 'Escape') { ev.preventDefault(); closeEditor(); }
+      },
+    } }));
+}
+
+function areaField(name, label, value) {
+  return el('label', {}, el('span', { class: 'kind' }, label),
+    el('textarea', { rows: 4, value, 'data-form-field': name, on: { input: (ev) => { editor[name] = ev.target.value; } } }));
+}
+
+// 세계선 꼬리표의 색. 세계선의 이름 차례로 돌려 쓴다
+const WORLD_COLORS = ['#1f6a8c', '#8f5b00', '#1d7a46', '#a8321f', '#3b5bb5', '#6b3fa0', '#00796b', '#ad1457'];
+
+/** 메타데이터 칸 하나를 보낸다. 고르기가 열린 때의 기준으로 보낸다(16.4.2절). */
+async function saveMeta(row, meta) {
+  const e = editor;
+  const res = await send([{ op: 'row.update', input: { row, meta } }], { base: e?.base });
+  if (res && editor === e) closeEditor();
+}
+
+/**
+ * 달력 고치기 칸의 처음 값. 연호와 윤년은 이 칸이 고칠 수 있는 모양(원년부터 세는 연호 하나와 그 이전 연호 하나, 윤년 규칙 하나)일 때만
+ * 칸으로 보이고, 아니면 그대로 둔다. AI 가 만든 달력을 화면이 모르게 바꾸지 않기 위해서다.
+ */
+function calendarEdit(cal, copy) {
+  const d = cal.data;
+  const eras = d.eras ?? [];
+  const fw = eras.filter((x) => x.direction === 1);
+  const bw = eras.filter((x) => x.direction === -1);
+  const simple = fw.length <= 1 && bw.length <= 1 && (fw.length === 0 || fw[0].start === d.epoch) && (bw.length === 0 || bw[0].start === undefined);
+  const leap = d.leap ?? [];
+  return {
+    key: copy ? 'newcal' : `cal-${cal.id}`, form: 'calendar', calendar: copy ? null : cal.id, needsText: false,
+    name: copy ? t('Copy of {name}', { name: cal.name }) : cal.name,
+    epoch: cal.epochText,
+    months: d.months.map((m) => `${m.name} ${m.days}`).join('\n'),
+    day: d.day.map((u) => `${u.name} ${u.count}`).join('\n'),
+    secondNs: d.secondNs,
+    leapRule: leap.length === 1 ? leap[0].rule : '',
+    leapMonth: leap.length === 1 ? String(leap[0].month) : '',
+    leapKept: leap.length > 1 ? leap : null,
+    eraForward: simple ? fw[0]?.name ?? '' : '',
+    eraBackward: simple ? bw[0]?.name ?? '' : '',
+    erasKept: simple ? null : eras,
+  };
+}
+
+/** 달력 칸의 글을 calendar.set 의 자료로. 원년과 연호의 시작은 글로 보내고 플러그인이 지구 달력으로 읽는다. */
+function calendarData(e) {
+  const pairs = (t) => (t ?? '').split('\n').map((x) => x.trim()).filter(Boolean).map((x) => /^(.*\S)\s+(\d+)$/.exec(x));
+  const months = pairs(e.months);
+  const day = pairs(e.day);
+  if (!months.length || !day.length || months.some((x) => !x) || day.some((x) => !x)) return null;
+  const epoch = { text: (e.epoch ?? '').trim() };
+  const data = {
+    name: (e.name ?? '').trim(),
+    epoch,
+    secondNs: String(e.secondNs ?? '').trim(),
+    day: day.map((m) => ({ name: m[1], count: Number(m[2]) })),
+    months: months.map((m) => ({ name: m[1], days: Number(m[2]) })),
+  };
+  if (e.leapKept) data.leap = e.leapKept;
+  else if ((e.leapRule ?? '').trim()) data.leap = [{ rule: e.leapRule.trim(), month: Number(e.leapMonth), days: 1 }];
+  if (e.erasKept) {
+    if (e.erasKept.length) data.eras = e.erasKept;
+  } else {
+    const eras = [];
+    if ((e.eraForward ?? '').trim()) eras.push({ name: e.eraForward.trim(), start: epoch, direction: 1 });
+    if ((e.eraBackward ?? '').trim()) eras.push({ name: e.eraBackward.trim(), direction: -1 });
+    if (eras.length) data.eras = eras;
+  }
+  return data;
+}
+
+async function saveForm() {
+  const e = editor;
+  if (!e) return;
+  let steps;
+  if (e.form === 'time') {
+    const text = (e.text ?? '').trim();
+    const time = text ? { text, world: e.world || null } : null;
+    steps = [{ op: 'row.update', input: e.scene ? { row: e.row, meta: { time } } : { row: e.row, time } }];
+  } else if (e.form === 'world') {
+    const name = (e.name ?? '').trim();
+    if (!name) { toast(t('Please write a name'), true); return; }
+    const note = (e.note ?? '').trim();
+    steps = e.world ? [{ op: 'world.update', input: { world: e.world, name, note } }] : [{ op: 'world.add', input: { name, note, calendar: e.calendar } }];
+  } else if (e.form === 'calendar') {
+    const data = calendarData(e);
+    if (!data) { toast(t('Write the months and the units of a day one per line, as "name number"'), true); return; }
+    steps = [{ op: 'calendar.set', input: { ...(e.calendar ? { calendar: e.calendar } : {}), data } }];
+  } else if (e.form === 'node') {
+    const name = (e.name ?? '').trim();
+    if (!name) { toast(t('Please write a name'), true); return; }
+    const input = { name, kind: (e.kind ?? '').trim() || 'character', note: (e.note ?? '').trim() };
+    steps = e.key === 'newnode' ? [{ op: 'node.add', input }] : [{ op: 'node.update', input: { node: e.key.slice(5), ...input } }];
+  } else {
+    if (e.a === e.b) { toast(t('Please pick two different ones'), true); return; }
+    steps = [{ op: 'relation.add', input: { a: e.a, b: e.b, name: (e.name ?? '').trim() || 'related' } }];
+  }
+  const res = await send(steps, { base: e.base });
+  if (res && editor === e) closeEditor();
+}
+
+function nodeForm(nd) {
+  const e = editor;
+  return el('div', { class: 'form', 'data-target': nd?.id },
+    field('name', t('Name'), e.name),
+    field('kind', t('Kind (any word, such as character or place)'), e.kind),
+    field('note', t('Short note'), e.note),
+    el('div', { class: 'actions' }, btn(t('Save'), saveForm, 'btn primary'), btn(t('Cancel'), closeEditor)),
+  );
+}
+
+function relationForm() {
+  const e = editor;
+  const body = concept.withOthers ?? concept.body;
+  const pick = (name, label) => el('label', {}, el('span', { class: 'kind' }, label),
+    el('select', { 'data-form-field': name, on: { change: (ev) => { editor[name] = ev.target.value; } } },
+      body.nodes.map((n) => el('option', { value: n.id, ...(e[name] === n.id ? { selected: true } : {}) }, n.name))));
+  return el('div', { class: 'form' }, pick('a', t('One')), pick('b', t('The other')), field('name', t('Name (any words)'), e.name),
+    el('div', { class: 'actions' }, btn(t('Link'), saveForm, 'btn primary'), btn(t('Cancel'), closeEditor)));
+}
+
+// 스티커. 메모함의 메모를 이 화면에 붙인 것이다. 붙은 대상이 있으면 그 옆에, 없으면 작업 영역의 비율로 놓는다(011 5.6절).
+// 메모의 글은 코어에 물어 가져오고, 고치거나 지우는 일은 호스트 화면의 메모함에서 한다(029 7절).
+function stickerView(st, memo, h) {
+  const n = names();
+  const ownerRow = n.rows.find((r) => r.lines.some((l) => l.id === st.target));
+  const paraRow = n.rows.find((r) => (r.body ?? []).some((b) => b.id === st.target));
+  const paraNo = paraRow ? paraRow.body.findIndex((b) => b.id === st.target) + 1 : 0;
+  const where = st.target
+    ? (n.row.get(st.target) ?? n.node.get(st.target) ?? (paraRow ? t('{row}, paragraph {n}', { row: paraRow.label.split(':')[0], n: paraNo }) : ownerRow ? t('Line of {row}', { row: ownerRow.label }) : t('Line')))
+    : t('Work area');
+  const targets = [
+    ...n.rows.flatMap((r) => [{ id: r.id, label: r.label }, ...(r.body ?? []).map((b, i) => ({ id: b.id, label: t('{row}, paragraph {n}', { row: r.label, n: i + 1 }) }))]),
+    ...n.nodes.map((x) => ({ id: x.id, label: x.name })),
+  ];
+  const attaching = editor?.key === `attach-${st.id}`;
+  const gone = new Map((memo.targets ?? []).map((t) => [t.id, t]));
+  const memoText = (memo.text ?? []).map((s) => {
+    if (typeof s === 'string') return s;
+    const g = gone.get(s.ref);
+    if (g?.deleted) return el('span', { class: 'gone', title: t('Removed target') }, t('{text} (removed {type})', { text: s.text, type: g.type ?? t('target') }));
+    if (n.node.has(s.ref)) return h.nodeButton(s.ref, s.text);
+    return el('span', { class: 'frame-mark' }, s.text);
+  });
+  return el('div', {
+    class: `memo has-mini${h.markClass(st.id)}${h.mentions(memo.text) ? ' hit' : ''}`,
+    'data-memo': st.id,
+    'data-memo-target': st.target ?? '',
+    'data-memo-basis': st.basis ?? 'canvas',
+    'data-pos': JSON.stringify(st.pos ?? [0.95, 0.05]),
+  },
+    el('div', { class: 'memo-bar', on: { pointerdown: (ev) => startMemoDrag(ev, st) } },
+      el('span', { class: 'where' }, where),
+      el('span', { class: 'mini', style: 'display:inline-flex' },
+        btn(t('Attach'), () => { startEdit({ key: `attach-${st.id}`, form: 'attach', needsText: false }); }, 'icon', { title: t('Attach somewhere else') }),
+        btn(t('Detach'), () => send([{ op: 'sticker.remove', input: { sticker: st.id } }]), 'icon', { title: t('Detach the sticker. The memo stays in the memo box') })),
+    ),
+    attaching
+      ? el('div', { class: 'form' }, el('select', { 'aria-label': t('Where to attach'), on: { change: (ev) => {
+          const v = ev.target.value;
+          if (v) { closeEditor(); send([{ op: 'sticker.attach', input: { sticker: st.id, target: v } }]); }
+        } } }, el('option', { value: '' }, t('Where should it go?')), targets.map((t) => el('option', { value: t.id }, t.label))), btn(t('Cancel'), closeEditor))
+      : el('div', { class: 'memo-text', title: t('Edit the memo text in the memo box') }, memoText, h.tag(st.id)),
+    h.conflictsOn(st.id).map(conflictCard),
+  );
+}
+
+/** "+ 스티커": 메모함 전체를 읽어 고르게 한다. 사람이 화면에서 직접 하는 일이다(029 7.2절). */
+async function openStickPicker(rowId) {
+  try {
+    memoChoices = (await call('readMemos', {})).memos.filter((m) => !m.deleted);
+  } catch (err) {
+    toast(err.message, true);
+    return;
+  }
+  if (memoChoices.length === 0) {
+    toast(t('The memo box is empty. You can attach a new memo with + Memo on the right.'));
+    return;
+  }
+  startEdit({ key: `stick-${rowId}`, form: 'stick', needsText: false });
+}
+
+// 결과물에서 들이기(novel.md 7.3절). 결과물은 호스트의 readArtifacts 로 읽고, 들이기는 보통의 조작 요청에 결과물 칸을 붙여 보낸다.
+// 화면은 장면 단위로만 들인다. 들이기도 플러그인 조작이라 편집 인스턴스가 아니면 코어의 거절 까닭을 그대로 보인다.
+const whenText = (iso) => {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString(lang === 'ko' ? 'ko-KR' : 'en-US', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+};
+const newestFirst = (a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : Number(b.id.replace(/\D/g, '')) - Number(a.id.replace(/\D/g, '')));
+
+async function readArtifactList() {
+  let out;
+  try {
+    out = await call('readArtifacts');
+  } catch (err) {
+    toast(err.message, true);
+    return null;
+  }
+  if (!out.ok) {
+    toast(out.summary ?? out.error, true);
+    return null;
+  }
+  return out.artifacts.slice().sort(newestFirst);
+}
+
+async function openAdopt(sceneId) {
+  const list = await readArtifactList();
+  if (!list) return;
+  const mine = list.filter((a) => (a.scenes ?? []).some((x) => x.key === sceneId));
+  if (mine.length === 0) {
+    toast(t('No output contains this scene. The AI makes outputs by generating them.'));
+    return;
+  }
+  startEdit({ key: `adopt-${sceneId}`, form: 'adopt', needsText: false, list: mine, chosen: null });
+}
+
+async function chooseArtifact(sceneId, a) {
+  const e = editor;
+  let out;
+  try {
+    out = await call('readArtifacts', { artifact: a.id });
+  } catch (err) {
+    toast(err.message, true);
+    return;
+  }
+  if (!out.ok) {
+    toast(out.summary ?? out.error, true);
+    return;
+  }
+  if (editor !== e) return;
+  const section = (out.sections ?? []).find((x) => x.key === sceneId) ?? null;
+  e.chosen = { id: out.id, unconfirmed: out.unconfirmed, createdBy: out.createdBy, createdAt: out.createdAt, section };
+  render();
+}
+
+async function adoptInto(sceneId, artifact, mode) {
+  closeEditor();
+  const res = await send([{ op: 'body.adopt', input: { mode } }], { artifact: { id: artifact, keys: [sceneId] } });
+  if (res) {
+    openBodies.add(sceneId);
+    toast(res.summary ?? t('Adopted'));
+    render();
+  }
+}
+
+const artifactLine = (a) => [
+  t('Output {id}', { id: a.id }),
+  el('small', {}, `${whenText(a.createdAt)}, ${a.createdBy}${a.unconfirmed ? t(', made from unconfirmed changes') : ''}`),
+];
+
+function adoptPanel(r) {
+  const e = editor;
+  const paras = r.body ?? [];
+  if (!e.chosen) {
+    return el('div', { class: 'adopt', 'data-adopt': r.id },
+      t("Which output should this scene's text be adopted from? The newest is at the top."),
+      e.list.map((a) => el('button', { type: 'button', class: 'pick', on: { click: () => chooseArtifact(r.id, a) } }, artifactLine(a))),
+      el('div', { class: 'actions' }, btn(t('Cancel'), closeEditor)));
+  }
+  const c = e.chosen;
+  const back = () => { e.chosen = null; render(); };
+  if (!c.section) {
+    return el('div', { class: 'adopt', 'data-adopt': r.id },
+      t('Output {id} has no text for this scene.', { id: c.id }),
+      el('div', { class: 'actions' }, btn(t('Other output'), back), btn(t('Cancel'), closeEditor)));
+  }
+  return el('div', { class: 'adopt', 'data-adopt': r.id },
+    el('div', {}, artifactLine(c)),
+    el('div', { class: 'preview' }, c.section.text),
+    paras.length ? el('p', { class: 'warn' }, tCount(paras.length, 'Replace removes the current body text ({n} paragraph) and puts this text in its place. Append adds this text after the current body text.', 'Replace removes the current body text ({n} paragraphs) and puts this text in its place. Append adds this text after the current body text.')) : null,
+    el('div', { class: 'actions' },
+      btn(t('Replace'), () => adoptInto(r.id, c.id, 'replace'), 'btn primary'),
+      paras.length ? btn(t('Append'), () => adoptInto(r.id, c.id, 'append')) : null,
+      btn(t('Other output'), back),
+      btn(t('Cancel'), closeEditor)));
+}
+
+/** 이 인스턴스의 가장 새 결과물의 장면 전체를 바꾸기로 들인다. 결과물 하나로 소설 전체 초안을 받은 뒤 한 번에 들일 때 쓴다. */
+async function openAdoptAll() {
+  const list = await readArtifactList();
+  if (!list) return;
+  const newest = list.find((a) => !concept.instance || a.instance === concept.instance);
+  if (!newest) {
+    toast(t('This screen has no outputs. The AI makes outputs by generating them.'));
+    return;
+  }
+  startEdit({ key: 'adopt-all', form: 'adopt', needsText: false, newest });
+}
+
+function adoptAllPanel() {
+  const a = editor.newest;
+  const body = concept.withOthers ?? concept.body;
+  const keys = new Set((a.scenes ?? []).map((x) => x.key));
+  const withBody = body.scenes.filter((r) => keys.has(r.id) && (r.body ?? []).length).length;
+  return el('div', { class: 'adopt', 'data-adopt': 'all' },
+    el('div', {}, artifactLine(a)),
+    tCount(keys.size, 'Adopts all {n} scene of this output with Replace.', 'Adopts all {n} scenes of this output with Replace.'),
+    withBody ? el('p', { class: 'warn' }, tCount(withBody, 'In {n} scene with body text, the current body text is removed and replaced by the text of this output.', 'In {n} scenes with body text, the current body text is removed and replaced by the text of this output.')) : null,
+    el('div', { class: 'actions' },
+      btn(t('Adopt all'), async () => {
+        closeEditor();
+        const res = await send([{ op: 'body.adopt', input: { mode: 'replace' } }], { artifact: { id: a.id } });
+        if (res) {
+          for (const k of keys) openBodies.add(k);
+          toast(res.summary ?? t('Adopted'));
+          render();
+        }
+      }, 'btn primary'),
+      btn(t('Cancel'), closeEditor)));
+}
+
+function stickPicker(rowId) {
+  return el('div', { class: 'form' },
+    el('select', { 'aria-label': t('Memo to attach'), on: { change: (ev) => {
+      const v = ev.target.value;
+      if (v) { closeEditor(); send([{ op: 'sticker.add', input: { memo: v, target: rowId } }]); }
+    } } }, el('option', { value: '' }, t('Which memo should be attached?')), (memoChoices ?? []).map((m) => el('option', { value: m.id }, m.display))),
+    btn(t('Cancel'), closeEditor));
+}
+
+const narrow = () => window.matchMedia('(max-width: 1000px)').matches;
+
+function targetElement(id) {
+  return stage.querySelector(`[data-target="${CSS.escape(id)}"]`) ?? stage.querySelector(`[data-hidden-paras~="${CSS.escape(id)}"]`);
+}
+
+function layoutMemos() {
+  if (narrow()) return;
+  const box = stage.getBoundingClientRect();
+  const placed = [];
+  let bottom = 0;
+  for (const memo of stage.querySelectorAll('[data-memo]')) {
+    const pos = JSON.parse(memo.dataset.pos);
+    const target = memo.dataset.memoTarget && targetElement(memo.dataset.memoTarget);
+    let x;
+    let y;
+    if (target) {
+      // 대상 옆에 놓는다. 대상이 넓으면 메모 칸까지만 민다.
+      const r = (target.closest('.row') ?? target).getBoundingClientRect();
+      const t = target.getBoundingClientRect();
+      x = r.right - box.left + pos[0] * LINE_HEIGHT;
+      y = t.top - box.top + pos[1] * LINE_HEIGHT;
+    } else {
+      x = pos[0] * box.width;
+      y = pos[1] * box.height;
+    }
+    x = Math.max(0, Math.min(x, box.width - memo.offsetWidth - 4));
+    y = Math.max(0, y);
+    // 기본 위치에 겹치면 보기에만 아래로 민다. 저장된 위치는 그대로다.
+    const isDefault = (target && pos[0] === 1 && pos[1] === 0) || (!target && pos[0] === 0.95 && pos[1] === 0.05);
+    if (isDefault) {
+      if (!target) y = Math.max(y, 44);
+      let moved = true;
+      while (moved) {
+        moved = false;
+        for (const p of placed) {
+          if (Math.abs(p.x - x) < memo.offsetWidth && y < p.y + p.h + 6 && y + memo.offsetHeight > p.y) {
+            y = p.y + p.h + 6;
+            moved = true;
+          }
+        }
+      }
+    }
+    memo.style.left = `${x}px`;
+    memo.style.top = `${y}px`;
+    placed.push({ x, y, h: memo.offsetHeight });
+    bottom = Math.max(bottom, y + memo.offsetHeight + 16);
+  }
+  stage.style.minHeight = bottom ? `${bottom}px` : '';
+}
+
+function startMemoDrag(ev, m) {
+  if (!canEdit || ev.target.closest('button') || narrow() || ev.button !== 0) return;
+  ev.preventDefault();
+  const memo = ev.currentTarget.closest('[data-memo]');
+  const box = stage.getBoundingClientRect();
+  const r = memo.getBoundingClientRect();
+  const dx = ev.clientX - r.left;
+  const dy = ev.clientY - r.top;
+  const bar = ev.currentTarget;
+  bar.setPointerCapture(ev.pointerId);
+  dragging = { kind: 'memo', id: m.id };
+  quickEl.hidden = true;
+  memo.classList.add('floating');
+  let over = null;
+  const hit = (e) => {
+    memo.style.pointerEvents = 'none';
+    const under = document.elementFromPoint(e.clientX, e.clientY);
+    memo.style.pointerEvents = '';
+    return under?.closest?.('[data-target]') ?? null;
+  };
+  const move = (e) => {
+    memo.style.left = `${e.clientX - box.left - dx}px`;
+    memo.style.top = `${e.clientY - box.top - dy}px`;
+    const t = hit(e);
+    if (t !== over) {
+      over?.classList.remove('drop-on');
+      t?.classList.add('drop-on');
+      over = t;
+    }
+  };
+  const up = (e) => {
+    bar.removeEventListener('pointermove', move);
+    bar.removeEventListener('pointerup', up);
+    bar.removeEventListener('pointercancel', cancel);
+    over?.classList.remove('drop-on');
+    memo.classList.remove('floating');
+    dragging = null;
+    const left = e.clientX - dx;
+    const top = e.clientY - dy;
+    if (Math.abs(e.clientX - (r.left + dx)) < 4 && Math.abs(e.clientY - (r.top + dy)) < 4) {
+      if (renderWanted) render();
+      else layoutMemos();
+      return;
+    }
+    const target = over?.dataset.target ?? null;
+    const round = (v) => Math.round(v * 100) / 100;
+    if (target) {
+      // 다른 대상에 놓으면 그 옆의 기본 위치로 간다(011 5.6절). 같은 대상 안에서만 놓은 곳을 지킨다.
+      if (target !== m.target) {
+        send([{ op: 'sticker.attach', input: { sticker: m.id, target } }]);
+      } else {
+        const t = over.getBoundingClientRect();
+        const rowRight = (over.closest('.row') ?? over).getBoundingClientRect().right;
+        send([{ op: 'sticker.move', input: { sticker: m.id, position: [round((left - rowRight) / LINE_HEIGHT), round((top - t.top) / LINE_HEIGHT)] } }]);
+      }
+    } else {
+      const position = [round((left - box.left) / box.width), round((top - box.top) / box.height)];
+      if (m.target) send([{ op: 'sticker.attach', input: { sticker: m.id, target: null, position } }]);
+      else send([{ op: 'sticker.move', input: { sticker: m.id, position } }]);
+    }
+  };
+  const cancel = () => {
+    bar.removeEventListener('pointermove', move);
+    bar.removeEventListener('pointerup', up);
+    bar.removeEventListener('pointercancel', cancel);
+    over?.classList.remove('drop-on');
+    memo.classList.remove('floating');
+    dragging = null;
+    render();
+  };
+  bar.addEventListener('pointermove', move);
+  bar.addEventListener('pointerup', up);
+  bar.addEventListener('pointercancel', cancel);
+}
+
+function clearDropMarks() {
+  for (const x of stage.querySelectorAll('.drop-before, .drop-after, .drop-into')) x.classList.remove('drop-before', 'drop-after', 'drop-into');
+  for (const x of stage.querySelectorAll('.fact-cell.drop-on')) x.classList.remove('drop-on');
+}
+
+function endDrag() {
+  dragging = null;
+  clearDropMarks();
+  for (const x of stage.querySelectorAll('.dragging')) x.classList.remove('dragging');
+  if (renderWanted) render();
+}
+
+window.addEventListener('resize', () => { if (concept && !dragging) layoutMemos(); });
+
+parent.postMessage({ aic: 1, event: 'ready', rendered: true }, '*');
+
+// 읽기만 하는 보조 보기(999 3.1절, 032 10.2절)는 capabilities().edit 가 거짓이다. 한 화면은 편집이거나 보조 보기로 정해져 열리므로
+// 시작할 때 한 번 읽는다(코어 세션과 맞춤, 2026-11-09). 지금 코어는 늘 참을 주므로 바뀌는 것이 없다.
+call('capabilities', {}).then((cap) => {
+  if (cap && typeof cap === 'object') caps = cap;
+  if (cap && cap.edit === false) canEdit = false;
+  setLanguage(cap?.language);
+  render();
+}).catch(() => {});
+</script>
+</body>
+</html>

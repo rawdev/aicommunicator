@@ -1,0 +1,166 @@
+// aic start 의 새 버전 알리기(035 14절). 소스로 켠 aic 의 start 가 가짜 등록 사이트에서 받은 플러그인의 새 버전을 시작 안내 앞에 적고,
+// 이미 켜져 있을 때(Already running)도 같은 줄을 적으며, --no-update-check 면 묻지도 적지도 않고 뒤에서 켠 코어에도 그것을 넘기는지 본다.
+// 소스로 켠 aic 는 설치 패키지의 버전을 모르므로 npm 줄은 설치 패키지 모양의 Layout 으로 함수(checkStartUpdates)를 불러 본다.
+// npm test 는 새 버전 확인을 끄므로(tests/test-env.mjs) 이 시험은 env 를 따로 준다. 알리기만 하고 아무것도 설치하지 않는다.
+import { after, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { updateCheckFile, updateLines } from '../../core/src/registry/updates.ts';
+import { checkStartUpdates } from './app.ts';
+import { layout, type Layout } from './paths.ts';
+import { readRun, type RunInfo } from './run.ts';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const packages = path.resolve(here, '../..');
+const temps: string[] = [];
+const tmp = () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-cli-updates-'));
+  temps.push(d);
+  return d;
+};
+
+// ---- 가짜 등록 사이트(aic plugin list 가 묻는 GET /api/plugins/<id>) ----
+const site = { hits: [] as string[] };
+const server = http.createServer((req, res) => {
+  site.hits.push(req.url ?? '');
+  const m = /^\/api\/plugins\/([^/?]+)$/.exec(req.url ?? '');
+  if (req.method === 'GET' && m && decodeURIComponent(m[1]) === 'rawdev.tree') {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    return void res.end(JSON.stringify({ id: 'rawdev.tree', owner: 'rawdev', createdAt: '2026-11-01T00:00:00.000Z', latest: '9.0.0', versions: [] }));
+  }
+  res.writeHead(404, { 'content-type': 'application/json' });
+  res.end(JSON.stringify({ error: { code: 'not_found', message: '없다' } }));
+});
+await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
+const siteUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+after(() => {
+  server.close();
+  for (const d of temps) fs.rmSync(d, { recursive: true, force: true });
+});
+const pluginHits = () => site.hits.filter((u) => u.startsWith('/api/plugins/'));
+
+const treeManifest = JSON.parse(fs.readFileSync(path.join(packages, 'plugin-tree', 'manifest.json'), 'utf8'));
+
+/** 데이터 폴더에 가짜 사이트에서 받아 설치한 rawdev.tree(plugin-tree 의 빌드를 다른 id 로 복사한 것)를 둔다. */
+function dataWithSitePlugin(): string {
+  const data = tmp();
+  const dir = path.join(data, 'plugins', 'plugin-rawdev.tree');
+  fs.mkdirSync(path.join(dir, 'dist'), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'ui'), { recursive: true });
+  fs.copyFileSync(path.join(packages, 'plugin-tree', treeManifest.logic), path.join(dir, treeManifest.logic));
+  for (const f of ['index.html', 'icon.svg']) fs.copyFileSync(path.join(packages, 'plugin-tree', 'ui', f), path.join(dir, 'ui', f));
+  fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({ ...treeManifest, id: 'rawdev.tree', manual: undefined, samples: undefined }));
+  const digest = createHash('sha256').update(fs.readFileSync(path.join(dir, treeManifest.logic), 'utf8')).digest('hex');
+  const record = { id: 'rawdev.tree', version: treeManifest.version, sha256: 'c'.repeat(64), digest, source: `${siteUrl}/files/x.tgz`, registry: siteUrl, direct: true, installedAt: '2026-11-30T00:00:00.000Z' };
+  fs.writeFileSync(path.join(data, 'plugins', 'installed.json'), JSON.stringify({ plugins: { 'rawdev.tree': record } }));
+  fs.writeFileSync(path.join(data, 'registry.json'), JSON.stringify({ url: siteUrl, logins: {} }));
+  return data;
+}
+
+/** 소스로 켠 aic 를 부른다. 가짜 사이트가 이 프로세스에 있으므로 spawnSync 가 아니라 spawn 으로 부른다. 새 버전 확인은 켠다. */
+function aic(l: Layout, ...args: string[]): Promise<{ status: number | null; stdout: string; stderr: string }> {
+  return new Promise((resolve) => {
+    const env = { ...process.env, AIC_NO_UPDATE_CHECK: '', AIC_NO_BROWSER: '1', AIC_NO_CODEX_SERVER: '1', AIC_REGISTRY: '' };
+    const child = spawn(process.execPath, [...l.nodeArgs, ...args], { cwd: os.tmpdir(), env });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (c) => (stdout += c));
+    child.stderr.on('data', (c) => (stderr += c));
+    child.on('close', (status) => resolve({ status, stdout, stderr }));
+  });
+}
+
+const PLUGIN_LINES = [`Update available: plugin rawdev.tree 9.0.0 (you have ${treeManifest.version}).`, 'To update the plugins, run aic plugin update.'];
+const GUIDE = 'In the AI chat you registered with aic setup, ask the AI to work with AIC.';
+
+test('aic start 는 새 버전을 시작 안내 앞에 적고, 이미 켜져 있어도 같은 줄을 적는다. --no-update-check 면 묻지도 적지도 않는다', { timeout: 180_000 }, async () => {
+  const l = layout(here);
+  assert.equal(l.mode, 'source');
+  const data = dataWithSitePlugin();
+  site.hits.length = 0;
+  const started = await aic(l, 'start', '--background', '--port', '0', '--data', data);
+  assert.equal(started.status, 0, started.stderr);
+  try {
+    const out = started.stdout;
+    for (const line of PLUGIN_LINES) assert.ok(out.includes(`${line}\n`) || out.includes(`${line}\r\n`), `${line}\n${out}`);
+    assert.ok(out.indexOf(PLUGIN_LINES[0]) > out.indexOf('Screen: '), out);
+    assert.ok(out.indexOf(PLUGIN_LINES[1]) < out.indexOf(GUIDE), `시작 안내 앞에 적는다\n${out}`);
+    assert.ok(!out.includes('aicommunicator'), '소스로 켠 aic 는 설치 패키지의 버전을 모르므로 npm 줄이 없다');
+    assert.deepEqual(pluginHits(), ['/api/plugins/rawdev.tree'], '함께 든 플러그인은 묻지 않는다');
+    assert.ok(fs.existsSync(updateCheckFile(data)));
+
+    // 뒤에서 켠 코어는 aic start 가 남긴 파일을 쓰고 다시 묻지 않는다. 사람의 화면이 같은 결과를 읽는다
+    const run = readRun(data)!;
+    const keys = JSON.parse(fs.readFileSync(path.join(data, 'keys.json'), 'utf8')) as { human: string };
+    const screen = (await (await fetch(`${run.url}/api/updates`, { headers: { authorization: `Bearer ${keys.human}` } })).json()) as { plugins: Array<{ id: string; latest: string }> };
+    assert.deepEqual(screen.plugins.map((p) => `${p.id} ${p.latest}`), ['rawdev.tree 9.0.0']);
+
+    const again = await aic(l, 'start', '--data', data);
+    assert.equal(again.status, 0, again.stderr);
+    assert.match(again.stdout, /^Already running/m);
+    assert.ok(again.stdout.indexOf(PLUGIN_LINES[0]) > again.stdout.indexOf('Screen: ') && again.stdout.indexOf(PLUGIN_LINES[1]) < again.stdout.indexOf(GUIDE), again.stdout);
+
+    const quiet = await aic(l, 'start', '--data', data, '--no-update-check');
+    assert.equal(quiet.status, 0, quiet.stderr);
+    assert.match(quiet.stdout, /^Already running/m);
+    assert.ok(!quiet.stdout.includes('Update available'), quiet.stdout);
+    assert.deepEqual(pluginHits(), ['/api/plugins/rawdev.tree'], '하루 안에는 다시 묻지 않는다');
+  } finally {
+    const stopped = await aic(l, 'stop', '--data', data);
+    assert.equal(stopped.status, 0, stopped.stderr);
+  }
+
+  // --no-update-check 를 뒤에서 켜는 코어에도 넘긴다. 화면도 꺼진 것으로 읽는다
+  const other = dataWithSitePlugin();
+  site.hits.length = 0;
+  const off = await aic(l, 'start', '--background', '--port', '0', '--data', other, '--no-update-check');
+  assert.equal(off.status, 0, off.stderr);
+  try {
+    assert.ok(!off.stdout.includes('Update available'), off.stdout);
+    const run = readRun(other)!;
+    const keys = JSON.parse(fs.readFileSync(path.join(other, 'keys.json'), 'utf8')) as { human: string };
+    const screen = (await (await fetch(`${run.url}/api/updates`, { headers: { authorization: `Bearer ${keys.human}` } })).json()) as { off: boolean };
+    assert.equal(screen.off, true);
+    assert.deepEqual(pluginHits(), []);
+    assert.ok(!fs.existsSync(updateCheckFile(other)));
+  } finally {
+    await aic(l, 'stop', '--data', other);
+  }
+});
+
+test('설치 패키지의 aic 는 자기 버전(켜진 코어가 있으면 그 코어의 버전)을 npm 의 최신 버전과 견주어 설치 명령을 적는다', async () => {
+  // build.mjs 가 만드는 설치 패키지의 모양: 뿌리의 package.json 에 버전이 있다
+  const root = tmp();
+  fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: 'aicommunicator', version: '0.1.0' }));
+  const installed: Layout = { mode: 'installed', root, hostUiDir: path.join(root, 'host-ui'), pluginsDir: path.join(root, 'plugins'), nodeArgs: [path.join(root, 'bin', 'aic.js')], templateDir: path.join(root, 'template', 'plugin'), guideFile: path.join(root, 'plugin-guide.md') };
+  const urls: string[] = [];
+  const fakeNpm: typeof fetch = async (input) => {
+    urls.push(String(input));
+    return Response.json({ name: 'aicommunicator', version: '0.2.0' });
+  };
+  const check = { fetch: fakeNpm, npmRegistry: 'https://npm.example.test', env: {} };
+  const data = tmp();
+  const r = await checkStartUpdates(installed, data, null, check);
+  assert.deepEqual(updateLines(r), ['Update available: aicommunicator 0.2.0 (you have 0.1.0). To install it, run aic stop, then npm i -g aicommunicator, then aic start.']);
+  assert.deepEqual(urls, ['https://npm.example.test/aicommunicator/latest']);
+
+  // 이미 켜져 있으면 그 코어(run.json)의 버전과 견준다. 하루 안이라 다시 묻지 않는다
+  const running: RunInfo = { pid: 1, port: 1, url: 'http://127.0.0.1:1', data, version: '0.0.9', startedAt: '2026-12-01T00:00:00.000Z', plugins: [] };
+  const again = await checkStartUpdates(installed, data, running, check);
+  assert.deepEqual(again.package, { current: '0.0.9', latest: '0.2.0' });
+  assert.equal(urls.length, 1);
+
+  // 소스로 켠 aic 는 버전을 모르므로 npm 에 묻지 않는다(14절 8번)
+  const fresh = tmp();
+  const source = await checkStartUpdates(layout(here), fresh, null, check);
+  assert.equal(source.package, null);
+  assert.equal(urls.length, 1);
+  assert.deepEqual(updateLines(source), []);
+});

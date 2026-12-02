@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aic.invalid/aic-link/0.1/aic_update.output",
+  "title": "aic_update output. Exactly one of the success shape and the error shape",
+  "type": "object",
+  "oneOf": [{ "$ref": "#/$defs/success" }, { "$ref": "common#/$defs/error" }],
+  "$defs": {
+    "success": {
+      "type": "object",
+      "not": { "required": ["error"] },
+      "properties": {
+        "status": { "enum": ["accepted", "running", "done", "partial", "failed", "conflict"] },
+        "job": { "$ref": "common#/$defs/identifier" },
+        "representation": { "$ref": "common#/$defs/representation" },
+        "version": { "$ref": "common#/$defs/identifier" },
+        "pieces": { "type": "array", "items": { "$ref": "common#/$defs/piece" } },
+        "mapping": { "type": "array", "items": { "$ref": "common#/$defs/mapping" } },
+        "unmappedPieces": { "type": "array", "items": { "$ref": "common#/$defs/identifier" } },
+        "missingKeys": { "type": "array", "items": { "type": "string" } },
+        "results": { "type": "array", "items": { "$ref": "common#/$defs/result" } },
+        "reports": { "type": "array", "items": { "$ref": "common#/$defs/report" } },
+        "message": { "type": "string", "description": "Human readable text. AIC keeps it only in its records and on the person's screen, and does not give it to the AI" },
+        "messageId": { "$ref": "common#/$defs/messageId" },
+        "messageValues": { "$ref": "common#/$defs/messageValues" }
+      },
+      "required": ["status"],
+      "allOf": [
+        { "if": { "properties": { "status": { "enum": ["done", "partial"] } } },
+          "then": { "required": ["version", "pieces", "mapping"] } },
+        { "if": { "properties": { "status": { "const": "partial" } } },
+          "then": { "required": ["results"] } },
+        { "if": { "properties": { "status": { "enum": ["accepted", "running"] } } },
+          "then": { "required": ["job"] } },
+        { "if": { "properties": { "status": { "const": "conflict" } } },
+          "then": { "required": ["version", "reports"] } }
+      ]
+    }
+  }
+}

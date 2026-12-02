@@ -1,0 +1,190 @@
+# Flowchart plugin design (aic.flowchart)
+
+> English translation of [the Korean original](../../ko/plugins/flowchart.md). The Korean file is the source.
+
+2026-12-01, organized by Opus. rawdev asked, "make a flowchart plugin". The folder is `packages/plugin-flowchart`, the id is `aic.flowchart` (999 section 4.2, an official plugin made by rawdev), the screen name is "Flowchart", and it starts at 0.1.0. The plugins whose shape it follows are [mind map](mindmap.md) (nodes and links, with automatic layout in one `src/layout.js` that `build.mjs` puts into the screen) and [code viewer](code-viewer.md) (not limited to a fixed list, with unknown names shown in a default form). The rules follow `packages/cli/plugin-guide.md`. rawdev's answers to the questions in section 9 are written in section 1.
+
+## 1. What rawdev decided
+
+All four items of section 9 were decided as proposed (rawdev 2026-12-01, chose the recommendation for all four questions). The "proposals" in sections 3 to 8 below are settled by this decision.
+
+- It accepts Mermaid flowchart text (`flow.mermaid`) and also exports it with the range `mermaid`. Small operations are kept too.
+- People only view, pick, point and talk to the AI, change the direction, and save SVG and PNG on the screen. The AI makes the content.
+- Groups (subgraph, swimlanes) are not in the first version. `subgraph` lines in received text are skipped and reported in the summary.
+- Four directions are accepted, `TB`, `BT`, `LR` and `RL`, and the initial one is top to bottom (`TB`).
+
+## 2. What the screen does
+
+It is a screen where people and AI look together at a flowchart that draws the flow of work or a program with boxes and arrows. The AI writes the flow, the screen lays it out and draws it automatically, and the person picks boxes or arrows in the picture and says things like "where does it go if this fails?" or "split this decision in two". In line with the role of AIC plugins (showing, and sharing what the person picked with the AI, rawdev 2026-11-25), making the content is the AI's job, and the screen does not limit things to a fixed list.
+
+It differs from the mind map as follows.
+
+| | Mind map (`aic.mindmap`) | Flowchart (proposal) |
+| --- | --- | --- |
+| Skeleton | A tree branching from one central topic | Arrows from any node to any node. They split, join again and loop back (repetition) |
+| Node | Name, color, side | Kind (start/end, process, decision, input/output ...) and text. The kind sets the shape |
+| Layout | From the center to both sides | Layered layout (top to bottom, or left to right) |
+| Links | Supporting lines besides containment | Arrows are the skeleton. Arrows leaving a decision have names like `yes` and `no` |
+| How the AI writes | Node operations | Node operations, and putting in Mermaid flowchart text at once (proposal, section 9) |
+
+## 3. Records (proposal)
+
+| record | id prefix | Content |
+| --- | --- | --- |
+| chart | `chart` | One per work. `title` (can be empty), `direction` (one of `TB`, `BT`, `LR`, `RL`, initially `TB`) |
+| node | `n` | `key` (a short name unique within the work, the same as the Mermaid node name), `kind` (kind name), `label` (text shown in the box) |
+| edge | `e` | `from`, `to` (node ids), `label` (can be empty), `line` (one of `solid`, `dotted`, `thick`, initially `solid`) |
+
+- **Kinds are not limited to a fixed list.** A short name (lowercase letters, digits, `-`, 30 characters or less) is accepted. Kinds the screen knows are drawn in their shape, and unknown kinds are drawn as a process box with the kind name written small at the top left (the same idea as languages in the code viewer). The known kinds and shapes are as follows.
+
+  | kind | Shape | Common alternative names (changed when saved) |
+  | --- | --- | --- |
+  | `start` | Rounded bar (terminal) | `begin` |
+  | `end` | Rounded bar (terminal) | `stop`, `finish` |
+  | `process` | Rectangle | `step`, `action`, `task` |
+  | `decision` | Diamond | `if`, `condition`, `choice` |
+  | `io` | Parallelogram | `input`, `output`, `inout` |
+  | `subprocess` | Rectangle with vertical lines on both sides | `subroutine`, `call`, `predefined` |
+  | `database` | Cylinder | `db`, `storage`, `data` |
+  | `document` | Rectangle with a wavy bottom | `doc`, `report` |
+  | `manual` | Rectangle with a slanted top (manual input) | `manual-input` |
+  | `connector` | Small circle | `circle`, `junction` |
+  | `note` | Rectangle with a folded corner, dotted link | `comment` |
+
+- `key` is the name by which the AI recognizes the same node when it puts Mermaid text in again. If it is not given in `node.add`, it is set the same as the record id. It is 40 characters or less of English letters, digits, `_` and `-`, and unique within the work.
+- `label` is 500 characters or less and keeps line breaks (shown as several lines in the box). The language of the text is the language the person uses.
+- Node positions are not stored. The reason is the same as for the mind map (the AI cannot read meaning from coordinates, and the AI's additions would disturb positions a person set). The layout is decided only by the order and direction of nodes and arrows.
+- Arrows are hard references. When a node is deleted, the arrows touching it are deleted in the same request, and the count is written in the summary. Several arrows can be between the same two nodes (two branches with different names).
+- The arrowhead is always drawn on the `to` side. Lines without heads and double heads are not in the first version.
+
+## 4. Operations (proposal)
+
+| Operation | Input | What it does |
+| --- | --- | --- |
+| `chart.update` | `title`, `direction` | Changes the title or direction. Only the fields given change |
+| `node.add` | `kind`, `label`, `key` | Makes a node. Without `kind` it is `process` |
+| `node.update` | `node`, `kind`, `label`, `key` | Changes only the fields given |
+| `node.remove` | `node` | Deletes the node and the arrows touching it |
+| `edge.add` | `from`, `to`, `label`, `line` | Draws an arrow. `from` and `to` take a node id or a `key` |
+| `edge.update` | `edge`, `label`, `line`, `from`, `to` | Changes only the fields given |
+| `edge.remove` | `edge` | Deletes the arrow |
+| `flow.mermaid` | `text`, `mode` | Puts in Mermaid flowchart text (sections 5 and 9) |
+
+Nodes made by an earlier operation in the same request are pointed to by later operations with a `key` or a temporary name (the same method as other plugins). The order of nodes is the order they were made, and the layout uses this order only to break ties.
+
+## 5. Receiving and exporting Mermaid text (proposal, decided in section 9)
+
+The AI writes Mermaid flowchart text well. One chunk of text is easier for the AI and harder to get wrong than dozens of operations adding nodes one by one. So the `flow.mermaid` operation reads Mermaid text and turns it into records.
+
+- Accepted grammar (where 글 stands for the text): first line `flowchart TB` (or `graph TD`, `LR`, `RL`, `BT`), node shapes `A[글]` (process), `A(글)` (process, rounded corners), `A([글])` (start or end, start if no arrow comes in), `A{글}` (decision), `A[/글/]`, `A[\글\]` (io), `A[[글]]` (subprocess), `A[(글)]` (database), `A((글))` (connector), `A>글]` (note), arrows `-->`, `---`, `-.->`, `==>`, names `-->|글|`, `-- 글 -->`, chaining on one line `A --> B --> C`, linking several with `&`, quoted text `A["글 (괄호)"]` (text with parentheses), and `%%` comments.
+- The new syntax that names the shape directly, like `A@{ shape: diamond, label: "글" }`, is also accepted and turned into `kind`. An unknown shape name becomes the `kind` as is (not blocked).
+- Lines that are not accepted (`classDef`, `style`, `click`, `linkStyle`, `subgraph` and so on) are skipped and written in the summary as "N lines not read (kinds)". They are not rejected.
+- If `mode` is `replace` (the default), the text becomes the whole work. Here nodes with the same `key` keep their record id and only their content changes, so the id of a node the person pointed to carries on. Nodes and arrows not in the text are deleted. Arrows carry their ids by matching `from`, `to` and the order between the same two nodes. If `mode` is `merge`, nothing is deleted; it only adds and changes.
+- If there is a syntax error, it is rejected with the line number and reason. If even one line is wrong, nothing changes.
+- Reading with the range `mermaid` gives the current work as Mermaid text (node names are `key`). The AI can edit it and put it in again.
+
+## 6. Text the AI reads (proposal)
+
+Reading without a range gives the following. For each node, its incoming and outgoing arrows are written together so the flow is easy to follow.
+
+```text
+Flowchart "Password reset" (top to bottom), 6 nodes, 6 edges
+Nodes
+- (n1) start [start] Start
+- (n2) ask [io] Enter email
+- (n3) found [decision] Account exists?
+  -> (e3) n4 send: yes
+  -> (e4) n5 fail: no
+...
+Edges
+- (e1) n1 start -> n2 ask
+- (e3) n3 found -> n4 send: yes
+```
+
+- Giving a node id as the range gives only that node, the nodes right before and after it, and the arrows touching it.
+- The range `mermaid` is the Mermaid text of section 5.
+- The check (`check`) does not block; it only reports: no start node, nodes not reached from anywhere, decisions without outgoing arrows, decisions with two or more unnamed outgoing arrows, and flows that do not reach an end. The AI reads it and decides whether to fix.
+- aiGuide is written in English. It tells the AI to write everything at once with Mermaid, to use small operations when editing, and to write node text in the language the person uses.
+
+## 7. Automatic layout (proposal)
+
+The layout computation is one file, `src/layout.js`, and the logic (SVG file output) and the screen use the same text. Like the mind map, `build.mjs` puts it between `// layout:begin` and `// layout:end`, and a test checks they are the same. The same input gives the same result.
+
+1. **Find arrows that loop back.** From the start node (`start`, or if none a node with no incoming arrow, or if none the first node), go depth first in creation order, find arrows that make a cycle, and treat them as reversed for layout only.
+2. **Split into layers.** Layers are set by the longest path. The start is the first layer.
+3. **Split long arrows.** Arrows that cross two or more layers get an invisible point in each layer.
+4. **Order within a layer.** Sort a few times by the average position in the layers above and below to reduce crossings. Ties go by creation order.
+5. **Coordinates.** Box size is estimated from the number of characters (the same method as the mind map: Korean characters as wide as the font size, English narrower). The gap between layers leaves room for arrow names.
+6. **Lines.** Polylines through the invisible points are drawn smoothly. Arrows that loop back are drawn going around the side and up. Arrows leaving a decision leave from a vertex of the diamond.
+7. **Direction.** The computation is top to bottom, and `LR`, `BT` and `RL` are obtained by rotating or flipping coordinates. Box sizes are swapped to fit the direction and put in again.
+
+## 8. Screen (proposal, decided in section 9)
+
+The screen is drawn in SVG. The picture uses the whole screen, and the tools are in a single row of icons at the top right (rawdev 2026-11-24, simple screen).
+
+- Viewing: drag an empty area to move and use the wheel to zoom. A `Fit all` icon. At first it is drawn scaled down so the whole chart shows.
+- Picking: click a box or arrow. Ctrl or Shift for several. Clicking an empty area clears it. When the pick changes, the host is told with `setPick` (the same conditions as the mind map).
+- Pointing and talking: clicking the speech icon opens an overlay panel where the message is written and sent with `shareSelection`. The selection format is `aic.flowchart/selection-1` and its content is `{ format, nodes: [id], edges: [id] }`. `describeSelection` writes the kind and text of picked nodes, their incoming and outgoing arrows, and the two ends and name of picked arrows. Things deleted in the meantime are reported as `gone`.
+- Changing direction: one icon toggles between top to bottom and left to right (`chart.update`). What the person changed is visible to the AI.
+- Saving: clicking the save icon chooses SVG or PNG (`saveOutput`, the core makes the PNG).
+- Changes by other participants not yet merged are drawn with `withOthers`, and newly created boxes get a small mark. In the read-only view, changing direction is hidden.
+- An empty work shows one line, "Ask the AI to draw a flowchart", in the center.
+- Screen text is English.
+
+There is no feature for a person to add boxes, connect them or edit text on the screen (section 1). They pick the place they want changed and tell the AI.
+
+## 9. What rawdev decides
+
+1. **Mermaid text.** Proposed to accept it as in section 5 (`flow.mermaid`) and also export it with the range `mermaid`. It is the format the AI writes most easily, and node ids carry on through `key`, so places the person pointed to do not disappear.
+2. **People editing on the screen.** Proposed that the first version has only viewing, picking, pointing and talking, changing direction and saving, and that the AI makes the content (the principle that a plugin only shows and shares). Other options are adding only text editing and deleting, or having everything like the mind map, including adding, connecting and dragging.
+3. **Groups (Mermaid's subgraph, swimlanes).** Proposed not to have them in the first version and to skip `subgraph` lines in received text. Adding groups greatly increases the layout computation.
+4. **Direction.** Proposed to accept all four directions (`TB`, `BT`, `LR`, `RL`) and start top to bottom. The computation is one, and only needs rotating.
+
+## 10. Build order and tests
+
+1. Logic `src/logic.ts`, layout `src/layout.js` (+ `layout.d.ts`), Mermaid reading and writing `src/mermaid.ts`, `src/logic.test.ts`: operations and rejections, kind name changes and unknown kinds, arrows deleted when a node is deleted, receiving Mermaid (shapes, arrows, names, chaining, `&`, quotes, comments, lines not read, syntax errors changing nothing, ids carried by `key` in `replace`, `merge`), putting exported text back in gives the same work, AI reading and narrowed reading, the check, layout (cycles, long arrows, determinism, four directions, boxes not overlapping), the layout text in the screen file being the same, selection description, SVG output.
+2. Screen `ui/index.html` and `src/screen.test.ts`: notice of the drawn basis, empty screen, picking and `setPick`, the content of sending a selection, changing direction, saving, read only, changes by other participants.
+3. Checks with the real core and headless Edge, `check/core.check.mjs` (not in npm test).
+4. `docs/manual.md` (English), manifest, README, the list in `packages/cli/src/cli.test.ts`, `scripts/measure-switch.mjs`, the repository `README.md`, and one row in the `README.md` table of this folder.
+
+The core (`packages/core`, `packages/protocol`, `packages/host-ui`) is not changed.
+
+## 11. What was decided and checked during implementation (2026-12-01)
+
+Implemented as `packages/plugin-flowchart` (aic.flowchart 0.1.0) (Opus). It follows section 1 and sections 3 to 8 as written, and details not in the design were decided as below, following the ways of the mind map and the code viewer.
+
+- **File layout.** In addition to the logic `src/logic.ts`, Mermaid reading and writing `src/mermaid.ts`, and layout `src/layout.js` (types in `layout.d.ts`), the rules and limits for keys and text are in `src/rules.ts`, shared by the logic and the Mermaid reader.
+- **The kind name table is also in the layout file.** The known kinds (`FC_KINDS`), the table of common alternative names (`FC_ALIASES`), box sizes and shapes, and layer layout are in one `src/layout.js`, and like the mind map `build.mjs` puts what is between `// layout:begin` and `// layout:end` into the screen. So, like the code viewer, the name table exists as the same text in the logic and the screen, and a test checks that the text in the screen file is the same.
+- **The chart record is created when the work is made.** `initialize` makes `chart1` (no title, top to bottom). If it is missing, `chart.update` and `flow.mermaid` also make a new one.
+- **Mermaid shape names were added to the alias table.** On top of the names in the design table, shape names such as `diamond`, `cyl`, `lean-r`, `stadium`, `sl-rect`, `subproc` and `circle` are changed into known kinds. `hex` and `hexagon` become `prepare`, which the screen draws as an unknown kind. The names on the right side of the table stay the same when changed again, so exporting a saved kind as `@{ shape }` and reading it back does not change the kind. Kind names are lowercased, and spaces and `_` become `-`.
+- **A key in node id form is the node's own id.** If the key is left out, the id is the key, but if another node has a key like `n12`, it would clash with a node made later. So a key of the form `n12` is accepted only when it is the node's own id. Giving `n77` to `node.add` is treated the same as leaving out the key and is reported in the summary, and the same applies when a new node in Mermaid text is written as `n12`. Arrow and chart id forms (`e3`, `chart2`) and the leading words of Mermaid lines (`end`, `graph`, `flowchart`, `subgraph`, `style`, `classDef`, `class`, `click`, `linkStyle`, `direction`, `accTitle`, `accDescr`) are not accepted as keys. Such keys would make exported text impossible to read back. `from`, `to` and `node` look at the id first and, if not found, search by key.
+- **Direction and title change only when written.** In both `replace` and `merge`, `flow.mermaid` changes the direction only when the direction is written on the first line, and the title only when it is written in the front matter (`---`, `title: ...`, `---`). When exporting with the range `mermaid`, a title, if any, is written in the front matter.
+- **Nodes written with only a name and no shape.** An existing node keeps its kind and text, and a new node gets the name as its text and `process` as its kind.
+- **Arrows in merge.** An arrow with the same two ends and the same name is treated as the same arrow, and only its line style changes. Other arrows are added. `replace` carries ids by the order between the same two nodes, as designed.
+- **Syntax not written in the design is accepted too.** `[/글\]` and `[\글/]` are `manual`, `{{글}}` is `prepare`, and `(((글)))` is `connector`. Names can be written with `-. 글 .->` and `== 글 ==>`, several statements can go on one line with `;`, and `%%` at the end of a line is a comment. Character escapes such as `#quot;` and `#35;` are decoded. `:::이름` (class name) after a node is skipped and counted. `subgraph` and `end` lines are skipped, but the nodes and arrows inside are read. Lines without heads (`---`) and other ends (`--o`, `<-->`) are drawn as arrows toward the second node, and the count is written in the summary. Invisible lines (`~~~`) cannot be drawn, so they are rejected with the line number. Korean node names (`시작[...]`) are also rejected, with a note to write text inside the brackets. When exporting, `#` in text is written as `#35;` so it reads back the same.
+- **Summary of flow.mermaid.** It writes the counts of nodes and arrows added, changed, unchanged and deleted, the keys and ids of new nodes, the kinds and counts of lines not read, and the check notices for the resulting flow.
+- **Meaning of the check.** Notes are left out of the flow. Nodes not reached from the start are reported only when there is a start node, and nodes that do not reach an end only when there is an end node. These are written at the end of a full read and in the summary of `flow.mermaid`. The notices of `validate` only have kinds the core defines (such as position changed), so they were not used.
+- **Text the AI reads.** Line breaks in text are written as `<br>` as in Mermaid, and the key is not written when it equals the id. Giving an arrow id as the range treats its two end nodes as the range (the design only mentioned node ids).
+- **`rev` and `labels` were added to the selection content.** To the designed `{ format, nodes, edges }`, the drawn base revision and the names at that time were added, as in the mind map, to say what was deleted afterward.
+- **Limits.** 300 nodes, 600 arrows, 500 characters of box text (up to 10 lines in the picture), 100 characters for arrow names, 200 characters for the title, and 100,000 characters of Mermaid text.
+- **Layout details.** Arrows that loop back are found by going depth first in the order of the start node, nodes with no incoming arrow, then the rest. Layers are set by the longest path, and nodes with no incoming arrow (except the start node) are moved down to the layer right above where they go. The order within a layer is re-sorted up to twelve times by the average position of neighbors above and below, and the one with the fewest crossings is used. Horizontal positions keep the order and spacing and are placed as close as possible to the neighbors' average position. Forward arrows leave from the bottom edge of the box and cross between layers smoothly, and when several share one edge, they are spaced a little apart. Of the arrows leaving a decision, the one whose next point is closest leaves from the bottom vertex, and the rest leave from the side vertex on the side where they are placed. Arrows that loop back leave from the side of the lower node, pass between layers and through invisible points, and enter the side of the upper node. An arrow back to itself is a small loop on the right. Arrows touching a note are drawn dotted (the record's `line` stays as is). Arrow names are placed in the middle of the first gap between layers they cross, and that gap is widened enough for the name. Only the four basic operations and square root are used, with no trigonometric functions, so the isolated runner and the browser produce the same numbers.
+- **Invisible points are capped at 1,500.** When we put 300 long-crossing arrows into a flow of 300 steps, the points reached tens of thousands and went over the 2-second limit of the isolated runner. Arrows beyond the limit are drawn straight without points (they may then pass over boxes). A picture with 300 nodes and 600 arrows takes about 0.4 seconds in the isolated runner.
+- **Screen.** The icons in the top row are fit all, zoom in, zoom out, change direction and how to use, and at the right end are talk to the AI and save. There are two places to write to the AI. One appears right at the top left of the picture when something is picked (recommended by plugin-guide section 4.4), and the other opens as an overlay from the talk icon (for talking about the whole flowchart without picking anything). The text in the two panels is one. Dragging over a box or arrow also moves the picture. Undo keys inside the screen (Ctrl+Z, Ctrl+Shift+Z, Ctrl+Y) are passed to the host. When a conflict occurs, a panel to choose mine or theirs appears at the top right. Screen text is English only (no Korean dictionary was added).
+- **Changes by other participants are shown only as dots on new boxes.** At first, like the mind map, changed boxes and arrows were drawn dotted. But on this screen the AI writes almost everything, so on the person's side every arrow looked dotted and could not be told apart from dotted arrows (confirmed with a headless Edge screenshot). So the dotted display was dropped and, as designed, only newly created boxes get a small dot. The dot sits on the border for diamonds and round shapes too.
+- **The core was not changed.** Sending selections, reporting pick-only, SVG output and the PNG the core makes all work with the current core contract. Flowchart was added to the list of bundled plugins in `packages/cli/src/cli.test.ts`, `scripts/measure-switch.mjs`, the repository `README.md` and the `README.md` table of this folder.
+
+What was checked is as follows.
+
+- `src/logic.test.ts` (18): chart and direction, adding and changing nodes (kind name changes, unknown kinds, key rules, rejecting text equal to a temporary name), arrows touching a node deleted with it, arrow operations, the kind name table, receiving Mermaid (shapes, arrows and names, chaining, `&`, quotes, comments, front matter title, lines not read), 15 kinds of syntax errors rejected with line numbers and nothing changed, ids carried by key in `replace`, `merge`, putting exported text back in gives the same work, AI reading and narrowed reading, the check, layout (loop-back arrows, long arrows, four directions, no overlap, determinism, decision vertices), time for a large flowchart, the layout text in the screen file being the same, selection description, SVG output, people and AI editing together, and sending the guidance examples as is succeeding.
+- `src/screen.test.ts` (13): notice of the drawn basis, empty screen, clicking, dragging and picking, pick-only (`setPick`), the content of pointing and talking, changing direction, saving SVG and PNG, icon buttons and collapsed panels, read-only view, changes by other participants, the host's target notice and undo keys, the conflict panel.
+- We confirmed that removing each of four logic rules one at a time (deleting touching arrows with a node, finding nodes by key in `replace`, rejecting the whole text if any line is wrong, finding loop-back arrows in layout) makes the test for that rule fail.
+- `aic plugin pack` makes the bundle (7 files) without the notice "fix before uploading to the site" or other notices. The `dist/logic.js` in the bundle is the same as a fresh build.
+- `check/core.check.mjs`: runs the real core (port 4631, SQLite in memory) and the host screen with headless Edge and checks eight steps (not in npm test). The empty screen notice; the AI's `flow.mermaid` (a decision, loop-back arrows, arrows crossing several layers) being drawn; boxes not overlapping, text inside boxes, and arrows not passing through other boxes (both top to bottom and left to right); `read_selection` reading a pick-only selection; sending with a message from the top panel; changing direction; after a `replace` that read and edited the Mermaid, nodes with the same key keeping their ids and the direction the person chose staying; saving SVG (the downloaded file equals the stored one); saving PNG. There are no browser console errors.
+
+What is left is as follows.
+
+- **Putting in many nodes at once is slow.** The core calls the plugin's `extractRefs` separately for each changed record (twice per record per request, about 11 milliseconds each), and reads the logic file anew on each call. One Mermaid text of 60 nodes took about 2.8 seconds, 2.7 seconds of which were these calls. This is the core's method, not the plugin's, so it was not changed. It would be faster if the core had a call that passes several records at once.
+- **Dots on new boxes stay until the person sends an operation.** On the person's screen, the AI's changes are merged when the person sends an operation (such as changing direction), so a flowchart the AI first draws gets a dot on every box. Putting dots only on boxes created by the AI's last request might be better (for rawdev to decide).
+- Arrow names can overlap other arrows. In a screenshot we saw the name of a long arrow from start to end placed right below the start, over another arrow.
+- Unknown kinds are exported as `@{ shape: 이름 }` (the shape name), so exported text reads back as is in this plugin, but Mermaid's real drawing program may not know that shape.
+- No samples were added. Whether an AI works from the guidance alone in a real AI chat window (plugin-guide section 7.6) has not been tried yet.

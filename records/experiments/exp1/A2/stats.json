@@ -1,0 +1,26 @@
+{
+ "arm": "A",
+ "n": "2",
+ "model": "claude-sonnet-5-5",
+ "ai_turns": 30,
+ "person_turns": 15,
+ "ai_cost": 6.182160100000002,
+ "person_cost": 1.8027170000000003,
+ "ai_in": 118,
+ "ai_out": 24943,
+ "ai_cache": 487162,
+ "tool_calls": {
+  "read_changes": 1,
+  "apply_operation": 13,
+  "begin_generation": 1,
+  "finish_generation": 1
+ },
+ "bad_json": 0,
+ "errors": [
+  {
+   "tool": "apply_operation",
+   "code": "TARGET_NOT_FOUND",
+   "msg": "앞 줄 s4 를 찾을 수 없다"
+  }
+ ]
+}

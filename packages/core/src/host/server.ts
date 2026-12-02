@@ -1,0 +1,1330 @@
+// 코어 프로그램의 HTTP 입구. MCP 와 호스트 화면이 같은 auth 와 engine 경로를 지난다(017 5.2절).
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import type { Socket } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
+import { fileURLToPath } from 'node:url';
+import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type {
+  AiActivityView,
+  ArchiveMoveRequest,
+  ConceptPickInput,
+  ConceptSelectionInput,
+  GroupsRequest,
+  HostCapabilities,
+  MeasurementInput,
+  OperationRequest,
+  SaveOutputInput,
+  ParticipantId,
+  SelectionInput,
+  SettleReportsRequest,
+  SwitchAction,
+} from '@aic/protocol';
+import { Activity } from '../activity/activity.ts';
+import { Tips } from '../activity/tips.ts';
+import { Archives } from '../archive/archive.ts';
+import { ScreenGroups } from '../groups/groups.ts';
+import { Auth, checkLocalRequest, lanPeerAllowed } from '../auth/auth.ts';
+import { ConceptScreens } from '../concept/concept.ts';
+import { AicError, Engine, type RequestContext } from '../engine/engine.ts';
+import { Generations } from '../generation/generation.ts';
+import { ExternalConnections, type ExternalConnectRequest, type ExternalDisconnectRequest } from '../link/external.ts';
+import { Links } from '../link/links.ts';
+import { WorkFiles } from '../files/files.ts';
+import { dataMediaType } from '../files/merge.ts';
+import { exportSample, Manuals } from '../manual/manual.ts';
+import { buildMcpServer } from '../mcp/mcp.ts';
+import { Reads } from '../reads/reads.ts';
+import type { AdvisoryStatus, PluginAdvisories } from '../registry/advisories.ts';
+import type { PluginManager } from '../registry/manager.ts';
+import type { UpdateNotice } from '../registry/updates.ts';
+import type { LoadedPlugin } from '../runner/runner.ts';
+import { isLanguage, LANGUAGES, LanguageSetting, type Language } from '../settings/language.ts';
+import { FolderListError, listFolders } from '../store/folders.ts';
+import { newAiConnection, startGuideView, type AiConnection, type SessionHooks } from './start-guide.ts';
+import { StorageUnavailableError } from '../store/routing.ts';
+import { StorageRequestError, type LoginInput, type StorageCatalog } from '../store/storages.ts';
+import { StoreBusyError, type ParticipantRow } from '../store/store.ts';
+import { exportStorage, exportWork, exportWorkBundle, importStorage, TransferError, type ExportBundleResult, type ExportWorkResult } from '../store/transfer.ts';
+import { Switches } from '../switch/switch.ts';
+import { Undos } from '../undo/undo.ts';
+import { WorkStarts } from '../workstart/workstart.ts';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const HOST_UI_DIR = path.resolve(here, '../../../host-ui/src');
+
+const CONTENT_TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+};
+
+// 플러그인 화면은 sandbox iframe 안에서 돈다. sandbox 만으로 통신이 모두 막히지 않으므로 통신 제한을 함께 건다(011 2.1절).
+const PLUGIN_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'";
+// 메모의 그림은 키를 머리글로 보내 fetch 로 받고 URL.createObjectURL 로 보인다(032 10.3절). 그래서 img-src 에 blob: 이 있다.
+const HOST_CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-src 'self'; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+// 그림 응답 자체도 문서로 열려 무엇을 실행하지 않게 한다.
+const IMAGE_CSP = "default-src 'none'";
+// 내려받는 출력 파일(032 30절). 내려받기만 하고 이 주소에서 열려도 아무것도 실행하지 않는다.
+const DOWNLOAD_CSP = "default-src 'none'; sandbox";
+/** 가져오기로 받는 파일(SQLite 파일이나 작업 묶음 zip)의 한도(바이트). 묶음 안의 work.sqlite 를 푼 크기의 한도(bundle.ts 의 BUNDLE_LIMITS)도 같다. */
+const IMPORT_MAX = 1024 * 1024 * 1024;
+
+/** 내보내기와 가져오기의 거절과 확인 실패는 다른 오류처럼 응답에 코드와 글로 적는다. 까닭과 값도 실어 화면이 고른 언어의 글을 만든다. */
+function rethrowTransfer(e: unknown): never {
+  if (e instanceof TransferError) throw new AicError(e.code, e.message, e.reason, undefined, e.details);
+  throw e;
+}
+// OAuth 의 돌아오는 주소가 보이는 한 줄(032 31.6절). 아무것도 불러오거나 실행하지 않는다.
+const CALLBACK_CSP = "default-src 'none'";
+/**
+ * 돌아오는 주소의 한 줄. 사람이 브라우저에서 보는 쪽이라 호스트 화면과 같은 언어 설정(settings/language.ts)을 따른다(999 4.2절, rawdev
+ * 2026-11-30). 이 쪽은 호스트 화면의 사전을 읽지 않는 코어의 글이라 두 언어를 여기 둔다.
+ */
+const CALLBACK_TEXT: Record<Language, { done: string; failed: string }> = {
+  en: { done: 'Approval is done. Close this window and go back to AIC.', failed: 'Approval failed. Open it again on the external connection screen of AIC.' },
+  ko: { done: '승인이 끝났습니다. 이 창을 닫고 AIC 로 돌아가세요.', failed: '승인하지 못했습니다. AIC 의 외부 연결 화면에서 다시 여세요.' },
+};
+
+/** 내려받는 파일 이름에 넣을 작업 이름. 파일 이름에 쓰지 못하는 글자를 바꾸고 길이를 줄인다. */
+function fileNamePart(title: string): string {
+  const s = title.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/\s+/g, ' ').trim().slice(0, 60);
+  return s || 'work';
+}
+
+/**
+ * 내려받는 응답의 Content-Disposition(작업의 파일 내려받기). filename 칸은 ASCII 밖의 글자와 따옴표, 역빗금을 _ 로 바꾸고, filename* 칸은
+ * UTF-8 을 % 로 적되 encodeURIComponent 가 그대로 두는 ' ( ) * 도 % 로 적는다(RFC 5987 의 값에 들지 않는 글자). 줄바꿈과 제어 글자는 어느 칸에도
+ * 그대로 들지 않는다.
+ */
+function attachmentHeader(fileName: string): string {
+  const ascii = fileName.replace(/[^\x20-\x7e]|["\\]/g, '_');
+  const encoded = encodeURIComponent(fileName).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`;
+}
+
+/** 호스트 화면은 2단계부터 고칠 수 있고, 3단계부터 결과물에서 고를 수 있다(030 6.3절). */
+const CAPABILITIES: HostCapabilities = { edit: true, selection: true };
+
+export interface CoreServer {
+  port: number;
+  /** 이 컴퓨터의 도구가 쓰는 주소. lan 이어도 http://127.0.0.1:<port> 다. */
+  url: string;
+  /** 연결을 받는 주소. 127.0.0.1 이고 lan 이면 0.0.0.0 이다(install-and-cli.md 12절). */
+  address: string;
+  notifyAiConnection(): void;
+  close(): Promise<void>;
+}
+
+/** links 를 주지 않으면 연결 정의와 인증 정보 없이 만든다. 준 links 는 부른 쪽이 닫는다.
+ *  hostUiDir 는 호스트 화면 파일이 있는 폴더다. 빼면 저장소의 packages/host-ui/src 다(설치 패키지는 다른 곳에 둔다, 035 8절).
+ *  watchCommand 를 주면 MCP 안내에 옮기기와 선택 지켜보기 명령으로 넣는다. */
+export function startCoreServer(opts: {
+  engine: Engine;
+  auth: Auth;
+  plugins: Map<string, LoadedPlugin>;
+  port?: number;
+  links?: Links;
+  hostUiDir?: string;
+  watchCommand?: string;
+  /** 플러그인 창과 search_registry(036 8절). 없으면 둘 다 "사이트를 쓰지 않는다" 로 답한다. */
+  pluginManager?: PluginManager;
+  /**
+   * 등록 사이트의 알림(036 18절). 화면이 읽는 알림 목록과 사람의 [계속 쓰기] 를 받고, 알림이 바뀌면 화면에 advisories 알림을 보낸다.
+   * 막는 일 자체는 engine.advisory 가 한다. 빼면 알림 목록이 비어 있다.
+   */
+  advisories?: PluginAdvisories;
+  /** 새 버전 알림(035 14절). 사람의 화면만 GET /api/updates 로 읽는다. 빼면 확인을 끈 것처럼 답한다. */
+  updates?: UpdateNotice;
+  /**
+   * 저장소 목록(032 2.4절). 주면 전체 설정의 저장소 화면에서 더하고 빼고, 선택창이 그 저장소들을 보인다. 없으면 엔진의 저장소 하나를
+   * 기본 저장소로 보이고 더하지 못한다.
+   */
+  storages?: StorageCatalog;
+  /**
+   * 이 코어가 켜진 때와 AI 가 처음 연결한 때(032 25.1절). 같은 프로세스에서 코어를 다시 켤 때 같은 것을 넘기면 다시 켠 뒤에도 "AI 에게
+   * 처음 할 말" 칸이 다시 열리지 않는다. 빼면 새로 만든다.
+   */
+  aiConnection?: AiConnection;
+  /** 그 대화창의 aic setup 명령(032 25.1절). aic 로 켠 코어만 준다. port 는 실제로 연 포트다. */
+  setupCommand?: (client: string, port: number) => string;
+  /**
+   * 작업 시작(032 35절). AI 의 start_work 가 쓴다. openScreen 은 사람의 화면을 브라우저로 열고 열었는지를 돌려준다. codexWatch 는 그 Codex
+   * 대화를 깨우는 aic watch --thread 를 뒤에서 켠다. 켠 쪽(aic start, main.ts)이 준다. 빼면 그 일을 하지 않고 AI 에게 그렇다고 알린다.
+   */
+  session?: SessionHooks;
+  /** 코어를 끄라는 요청(POST /api/stop, aic stop). 켠 쪽이 저장소를 닫은 뒤 끝낸다. 빼면 그 주소가 없다. */
+  requestStop?: () => void;
+  /** aic start를 다시 불렀을 때 공유 서버 연결을 복구한다. */
+  ensureCodexServer?: () => Promise<{ status: string; note: string }>;
+  /** 저장소의 폴더를 이 컴퓨터의 파일 관리자로 여는 방법(032 35.5절). 빼면 화면에 [폴더 열기] 가 없다. */
+  openFolder?: (folder: string) => boolean;
+  /** 화면의 언어를 적는 데이터 폴더(settings.json). 빼면 고른 언어를 메모리에만 둔다. */
+  data?: string;
+  /**
+   * 고른 언어가 없을 때 쓰는 언어. 주면 환경 변수 AIC_LANG 과 이 컴퓨터의 언어를 보지 않는다. data 도 이것도 빼면 한국어다(시험이 이
+   * 컴퓨터의 언어를 따르지 않게 한다).
+   */
+  language?: Language;
+  /**
+   * 내부망 연결(aic start --lan, install-and-cli.md 12절). 주면 0.0.0.0 에서 받고, 이 컴퓨터와 192.168.0.0/16 밖에서 온 연결은 곧바로
+   * 끊으며, 192.168.a.b:<port> 의 Host 와 Origin 도 받는다. 빼면 127.0.0.1 에서만 받는다.
+   */
+  lan?: boolean;
+}): Promise<CoreServer> {
+  const { engine, auth, plugins } = opts;
+  const lan = opts.lan === true;
+  const hostUiDir = opts.hostUiDir ?? HOST_UI_DIR;
+  const reads = new Reads(engine);
+  const generations = new Generations(engine, reads);
+  const switches = new Switches(engine);
+  const undos = new Undos(engine);
+  const groups = new ScreenGroups(engine);
+  const archives = new Archives(engine);
+  const concepts = new ConceptScreens(engine, reads);
+  const workFiles = new WorkFiles(engine, reads);
+  const links = opts.links ?? new Links(engine);
+  // 플러그인 화면에서 외부 연결 시작(032 44절). 사람 키로만 되고 주소는 화면 인스턴스의 manifest 에서 코어가 정한다
+  const external = new ExternalConnections(engine, links);
+  // 저장소를 목록에서 빼거나 그 데이터베이스가 바뀌면 그 저장소의 외부 연결 로그인을 모든 연결에서 지운다(032 46.3절 3번, 5번)
+  if (opts.storages) opts.storages.forgetLogins = (name) => links.forgetStorage(name);
+  const manuals = new Manuals(engine);
+  const listeners = new Map<string, Set<http.ServerResponse>>();
+  // 작업에 매이지 않는 알림(시작할 작업, 저장소 목록)을 듣는 연결. 작업이 하나도 없어도 화면과 aic watch 가 듣는다(032 2.4절 5번).
+  const globalListeners = new Set<http.ServerResponse>();
+  // 그 가운데 사람 키의 연결. 사람의 화면이 지금 열려 있는지를 이것으로 본다(032 35절). aic watch 는 AI 키라 들지 않는다.
+  const screens = new Set<http.ServerResponse>();
+  const starts = new WorkStarts(engine, opts.storages?.routed);
+  const aiConnection = opts.aiConnection ?? newAiConnection();
+  /**
+   * 작업에 매이지 않는 알림. 시작할 작업은 작업의 알림 연결에도 보낸다. aic watch 는 작업 하나를 들으며 시작할 작업의 결과도 기다린다.
+   * ai 는 이 코어가 켜진 뒤 AI 가 처음 연결했다는 것이다(032 25.1절). 화면이 "AI 에게 처음 할 말" 칸을 닫는다.
+   */
+  // 화면의 언어(settings.json). 화면이 처음 그리기 전에 읽고, 사람이 바꾸면 열린 화면들이 settings 알림을 받고 다시 연다
+  const languages = new LanguageSetting({ data: opts.data, fallback: opts.language });
+  const broadcast = (kind: 'start' | 'storages' | 'ai' | 'advisories' | 'settings' | 'tips' | 'focus', id: string) => {
+    const line = `event: ${kind}\ndata: ${id || '-'}\n\n`;
+    for (const res of globalListeners) if (!res.writableEnded) res.write(line);
+    if (kind === 'start') for (const set of listeners.values()) for (const res of set) if (!res.writableEnded) res.write(line);
+  };
+  starts.onChange = (v) => broadcast('start', v.id);
+  // Codex 대화마다 AI 가 지금 일하는 작업(rawdev 2026-11-29). 메모리에만 둔다. 바뀌면 focus 알림(data 는 대화 번호)을 보내고, 그 대화의
+  // aic watch --thread 가 /api/watch-focus 로 읽어 지켜볼 작업을 바꾼다. 코어를 다시 켜면 비고, 그때 watch 는 마지막에 지켜본 작업을 쓴다.
+  const focus = new Map<string, string>();
+  const setFocus = (thread: string, document: string) => {
+    if (focus.get(thread) === document) return;
+    focus.set(thread, document);
+    broadcast('focus', thread);
+  };
+  if (opts.storages) opts.storages.onChange = () => broadcast('storages', '');
+  // 등록 사이트의 알림이 바뀌면(뒤에서 다시 읽었거나 사람이 답함) 화면이 알림 목록을 다시 읽는다(036 18절)
+  if (opts.advisories) opts.advisories.onChange = () => broadcast('advisories', '');
+  // AI 가 MCP 도구의 tip 칸에 적은 팁(rawdev 2026-11-26). 메모리에만 두고, 바뀌면 화면이 GET /api/tips 로 다시 읽는다
+  const tips = new Tips(() => broadcast('tips', ''));
+  /** 화면(사람 키)이 보는 알림 하나. 까닭은 원문이고 화면은 글자로만 그린다. */
+  const advisoryView = (s: AdvisoryStatus) => ({ ...s, title: plugins.get(s.id)?.manifest.title ?? s.id });
+  /** 알림으로 막은 패키지면 화면이 보일 알림. 아니면 null 이다. */
+  const blockedView = (pkg: string) => {
+    const plugin = plugins.get(pkg);
+    if (!plugin || !engine.advisory(plugin)?.blocked) return null;
+    const s = opts.advisories?.forPlugin(plugin);
+    return s ? advisoryView(s) : { id: pkg, title: plugin.manifest.title ?? pkg, blocked: true };
+  };
+  const sessions = new Map<string, { transport: StreamableHTTPServerTransport; server: McpServer; participant: ParticipantId }>();
+  // 커서를 쥔 AI 대화(MCP 세션)의 연결이 아직 열려 있는가(032 33절 12번). 닫힌 대화가 쥔 커서는 다른 대화가 가져간다
+  engine.cursors.connectionOpen = (session) => sessions.has(session);
+  let port = opts.port ?? 0;
+
+  // 저장 작업이 끝난 뒤에만 알린다(017 6절). 화면은 알림을 받으면 전체를 다시 읽는다.
+  // 파일이 있는 작업이면 쓰이지 않게 된 큰 파일이 있는지 보고, 있으면 화면이 지울지 묻도록 file 알림을 보낸다(rawdev 2026-11-25 "뺄때 삭제를 물어봐")
+  engine.onCommit = (documentId, latest) => {
+    for (const res of listeners.get(documentId) ?? []) res.write(`data: ${latest}\n\n`);
+    void workFiles.afterCommit(documentId).then(
+      (ask) => {
+        // 원본이 있는 큰 파일이 있으면 물을 것이 없어도 알린다. 다시 쓰이게 된 파일의 띠를 화면이 닫는다
+        if (ask) engine.onNotice(documentId, 'file', ask.join(','));
+      },
+      () => undefined,
+    );
+  };
+  // 결과물, 선택, 옮기기 제안은 revision 이 아니므로 종류를 단 알림으로 보낸다(030 7.3절, 032 10.3절). 종류가 없는 알림은 revision 이다.
+  // AI 의 활동 알림은 연결이 닫히는 때에도 나가므로, 서버를 닫으며 끝낸 응답에는 쓰지 않는다.
+  engine.onNotice = (documentId, kind, id) => {
+    for (const res of listeners.get(documentId) ?? []) if (!res.writableEnded) res.write(`event: ${kind}\ndata: ${id || '-'}\n\n`);
+  };
+  // AI 의 활동은 메모리에만 둔다(032 22절 2번). MCP 도구 호출과 AI 키의 알림 연결이 바꾼다.
+  const activity = new Activity((documentId, participant) => engine.onNotice(documentId, 'activity', participant));
+  const isAi = async (participant: ParticipantId) => (await engine.storage.participant(participant))?.kind === 'ai';
+  /** AI 참여자가 MCP 세션을 열었다. 이 코어가 켜진 뒤 처음이면 그때를 적고 화면에 알린다. 사람 키의 세션은 넣지 않는다. */
+  const noteMcpSession = async (participant: ParticipantId) => {
+    if (aiConnection.at || !(await isAi(participant).catch(() => false)) || aiConnection.at) return;
+    aiConnection.at = new Date().toISOString();
+    broadcast('ai', '');
+  };
+
+  const json = (res: http.ServerResponse, code: number, body: unknown) => {
+    res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+    res.end(JSON.stringify(body));
+  };
+
+  const body = (req: http.IncomingMessage): Promise<unknown> =>
+    new Promise((resolve, reject) => {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      req.on('data', (c: Buffer) => {
+        size += c.length;
+        if (size > 8 * 1024 * 1024) {
+          reject(new AicError('RESOURCE_LIMIT', 'The request is too large'));
+          req.destroy();
+          return;
+        }
+        chunks.push(c);
+      });
+      req.on('end', () => {
+        const text = Buffer.concat(chunks).toString('utf8');
+        try {
+          resolve(text ? JSON.parse(text) : {});
+        } catch {
+          reject(new AicError('INVALID_INPUT', 'The request is not JSON'));
+        }
+      });
+      req.on('error', reject);
+    });
+
+  const sendFile = (res: http.ServerResponse, file: string, csp: string) => {
+    if (!fs.existsSync(file) || !fs.statSync(file).isFile()) return json(res, 404, { error: 'not found' });
+    res.writeHead(200, {
+      'content-type': CONTENT_TYPES[path.extname(file)] ?? 'application/octet-stream',
+      'content-security-policy': csp,
+      'x-content-type-options': 'nosniff',
+      'cache-control': 'no-cache',
+    });
+    res.end(fs.readFileSync(file));
+    return undefined;
+  };
+
+  const handleMcp = async (req: http.IncomingMessage, res: http.ServerResponse, participant: ParticipantId) => {
+    const sessionId = req.headers['mcp-session-id'];
+    const existing = typeof sessionId === 'string' ? sessions.get(sessionId) : undefined;
+    if (typeof sessionId === 'string' && !existing) return json(res, 404, { jsonrpc: '2.0', error: { code: -32001, message: 'There is no session. Connect again' }, id: null });
+    if (existing && existing.participant !== participant) return json(res, 403, { error: 'This is another participant\'s session' });
+    if (existing) {
+      const parsed = req.method === 'POST' ? await body(req) : undefined;
+      return existing.transport.handleRequest(req, res, parsed);
+    }
+    if (req.method !== 'POST') return json(res, 405, { error: 'Connect with POST first' });
+    const parsed = await body(req);
+    if (!isInitializeRequest(parsed)) return json(res, 400, { jsonrpc: '2.0', error: { code: -32000, message: 'Send initialize first' }, id: null });
+    const server = buildMcpServer(engine, reads, generations, switches, links, participant, {
+      watchCommand: opts.watchCommand,
+      activity,
+      tips,
+      workFiles,
+      pluginManager: opts.pluginManager,
+      starts,
+      language: () => languages.language,
+      ...(req.socket.remoteAddress ? { ip: req.socket.remoteAddress } : {}),
+      session: {
+        screens: () => screens.size,
+        ...(opts.session?.openScreen ? { openScreen: () => opts.session!.openScreen!(port) } : {}),
+        ...(opts.session?.codexWatch ? { codexWatch: (thread: string) => opts.session!.codexWatch!(thread, port) } : {}),
+        focus: setFocus,
+      },
+    });
+    const transport = new StreamableHTTPServerTransport({
+      sessionIdGenerator: () => randomUUID(),
+      enableJsonResponse: true,
+      onsessioninitialized: (id) => {
+        sessions.set(id, { transport, server, participant });
+        void noteMcpSession(participant);
+      },
+    });
+    // 세션은 DELETE 를 받거나 서버를 닫을 때 닫힌다. 그 대화가 쥔 커서는 사람에게 돌아가고 cursor 알림이 간다(032 33절 12번). 다시 붙은 같은
+    // 대화가 "다른 대화가 고치는 중" 으로 막히지 않게 하려는 것이다. 연결이 끊긴 것을 코어가 모르면 5분과 [가져오기] 가 남는다
+    transport.onclose = () => {
+      if (!transport.sessionId) return;
+      sessions.delete(transport.sessionId);
+      engine.cursors.closed(transport.sessionId);
+    };
+    await server.connect(transport);
+    return transport.handleRequest(req, res, parsed);
+  };
+
+  /**
+   * 호스트 화면의 플러그인 창(036 8절, 14.4절). 읽기는 키가 있으면 되고, 설치와 맞추기와 지우기는 사람 키로만 받는다. AI 는 설치하는
+   * 도구를 갖지 않는다. 다른 사람이 만든 코드를 이 컴퓨터에 들이는 일이기 때문이다.
+   */
+  const handlePlugins = async (req: http.IncomingMessage, res: http.ServerResponse, url: URL, participant: ParticipantId) => {
+    const manager = opts.pluginManager;
+    if (!manager) return json(res, 404, { error: 'This core does not use the plugin window' });
+    if (url.pathname === '/api/plugins' && req.method === 'GET') {
+      // 사람의 화면에는 등록 사이트의 알림(원문의 까닭)을 함께 싣는다(036 18절). AI 키에는 싣지 않는다
+      const human = !(await isAi(participant));
+      return json(res, 200, { ...(await manager.overview(engine)), ...(human ? { advisories: (opts.advisories?.list() ?? []).map(advisoryView) } : {}) });
+    }
+    if (url.pathname === '/api/plugins/search' && req.method === 'GET') return json(res, 200, await manager.search(url.searchParams.get('q') ?? ''));
+    // 올린 계정이 사이트에 쓴 소개와 링크(publisher.ts). 사람이 [소개] 를 열 때만 읽는다. AI 에게는 건네지 않는다
+    if (url.pathname === '/api/plugins/publisher' && req.method === 'GET') {
+      if (await isAi(participant)) return json(res, 403, { error: 'Only the person\'s screen reads the maker\'s introduction' });
+      const id = url.searchParams.get('id');
+      if (!id) throw new AicError('INVALID_INPUT', 'id is required');
+      return json(res, 200, { ok: true, publisher: await manager.publisher(engine, id) });
+    }
+    if (req.method !== 'POST') return json(res, 404, { error: 'not found' });
+    if (await isAi(participant)) return json(res, 403, { error: 'The person installs and removes plugins on the screen' });
+    const b = (await body(req)) as { id?: unknown; version?: unknown; state?: unknown; confirm?: unknown };
+    const wanted = () => {
+      if (typeof b.id !== 'string') throw new AicError('INVALID_INPUT', 'id is required');
+      if (b.version !== undefined && typeof b.version !== 'string') throw new AicError('INVALID_INPUT', 'version is text');
+      return [{ id: b.id, ...(b.version ? { version: b.version as string } : {}) }];
+    };
+    const state = () => {
+      if (typeof b.state !== 'string') throw new AicError('INVALID_INPUT', 'state is required');
+      return b.state;
+    };
+    // 먼저 할 일을 보이고(confirm 이 없음), 사람이 확인하면(confirm: true) 한다
+    if (url.pathname === '/api/plugins/install') return json(res, 200, b.confirm === true ? await manager.install(wanted()) : await manager.plan(wanted()));
+    if (url.pathname === '/api/plugins/sync') return json(res, 200, b.confirm === true ? await manager.sync(state()) : (await manager.planSync(state())).plan);
+    if (url.pathname === '/api/plugins/remove') {
+      if (typeof b.id !== 'string') throw new AicError('INVALID_INPUT', 'id is required');
+      return json(res, 200, manager.remove(b.id));
+    }
+    return json(res, 404, { error: 'not found' });
+  };
+
+  /**
+   * 등록 사이트의 알림(036 18절). 읽기와 답 모두 사람 키로만 받는다. 답은 [계속 쓰기] 뿐이고({ id, serial }, serial 은 화면이 보인
+   * askSerial), [지우기] 는 /api/plugins/remove 다. AI 에게는 답하는 도구가 없고 이 주소도 거절한다. 알림 목록의 까닭은 원문이다.
+   */
+  const handleAdvisories = async (req: http.IncomingMessage, res: http.ServerResponse, url: URL, participant: ParticipantId) => {
+    if (await isAi(participant)) return json(res, 403, { error: 'The person answers notices from the registry site on the screen' });
+    const advisories = opts.advisories;
+    if (url.pathname === '/api/plugins/advisories' && req.method === 'GET') {
+      advisories?.reload();
+      return json(res, 200, { ok: true, registry: advisories?.registry ?? null, fetchedAt: advisories?.fetchedAt ?? null, advisories: (advisories?.list() ?? []).map(advisoryView) });
+    }
+    if (url.pathname === '/api/plugins/advisories/keep') {
+      if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
+      if (!advisories) return json(res, 404, { error: 'This core does not use notices from the registry site' });
+      const b = (await body(req)) as { id?: unknown; serial?: unknown };
+      return json(res, 200, { ok: true, advisory: advisoryView(advisories.keep(b.id, b.serial)) });
+    }
+    return json(res, 404, { error: 'not found' });
+  };
+
+  /**
+   * 저장소마다 화면에 보이는 모양. 사람의 화면에는 SQLite 폴더의 전체 경로, MySQL 과 SQL Server 의 로그인(호스트, 포트, DB 이름, 사용자)과 작업
+   * 수를 더한다. 접속 주소와 비밀번호는 어디에도 없다.
+   */
+  const storageViews = async () => {
+    const catalog = opts.storages;
+    const views = catalog
+      ? catalog.views()
+      : [{ name: starts.places.main.name, kind: starts.places.main.kind, isDefault: true, place: '', prefix: '', open: true, error: null, notes: [] as string[], noteItems: [] }];
+    const out = [];
+    for (const v of views) {
+      const slot = starts.places.slot(v.name);
+      const documents = slot?.storage ? await slot.storage.documentCount().catch(() => null) : null;
+      out.push({ ...v, folder: catalog?.folderOf(v.name) ?? null, login: catalog?.loginOf(v.name) ?? null, documents });
+    }
+    return out;
+  };
+
+  /**
+   * 요청 몸을 그대로 파일에 쓴다(가져올 SQLite 파일이나 zip 묶음, 작업의 파일). 한도를 넘으면 더 쓰지 않고 다 받은 뒤 거절한다. what 은 거절 글의
+   * 이름이다.
+   */
+  const saveBody = (req: http.IncomingMessage, file: string, max = IMPORT_MAX, what = 'The file to import') =>
+    new Promise<void>((resolve, reject) => {
+      const out = fs.createWriteStream(file);
+      let size = 0;
+      req.on('data', (c: Buffer) => {
+        size += c.length;
+        if (size > max) return;
+        if (!out.write(c)) {
+          req.pause();
+          out.once('drain', () => req.resume());
+        }
+      });
+      // 화면은 reason 과 한도(MB)로 고른 언어의 글을 만든다(999 4.2절)
+      const limitMb = Math.round((max / 1024 / 1024) * 10) / 10;
+      req.on('end', () => out.end(() => (size > max ? reject(new AicError('RESOURCE_LIMIT', `${what} is over ${limitMb}MB`, 'upload_too_large', undefined, { limitMb })) : resolve())));
+      req.on('error', (e) => {
+        out.destroy();
+        reject(e);
+      });
+      out.on('error', reject);
+    });
+
+  /**
+   * 저장소 전체 내보내기와 가져오기(032 2.3절 6번). 사람 키로만 받는다(handleStorages 가 먼저 본다). 내보내기는 임시 폴더의 새 SQLite 파일에
+   * 옮기고 확인한 뒤 그 파일을 보내고 지운다. 가져오기는 받은 파일을 임시 폴더에 두고 check=1 이면 무엇을 할지만, 아니면 실제로 더한다.
+   */
+  const handleTransfer = async (req: http.IncomingMessage, res: http.ServerResponse, url: URL, name: string, action: 'export' | 'import') => {
+    if (req.method !== (action === 'export' ? 'GET' : 'POST')) return json(res, 405, { error: action === 'export' ? 'GET' : 'POST' });
+    const slot = starts.places.slot(name);
+    if (!slot) throw new AicError('TARGET_NOT_FOUND', `Storage ${name} does not exist`, 'not_listed', undefined, { name });
+    if (!slot.storage) throw new AicError('INVALID_STATE', `Could not open storage ${name}: ${slot.error ?? 'reason unknown'}. Open it again in the overall settings, then try again`, 'storage_closed', undefined, { name: slot.name });
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-transfer-'));
+    const file = path.join(dir, 'storage.sqlite');
+    try {
+      if (action === 'export') {
+        const r = await exportStorage(slot.storage, file).catch(rethrowTransfer);
+        const day = new Date().toISOString().slice(0, 10).replaceAll('-', '');
+        const fileName = `aic-${name}-${day}.sqlite`;
+        const ascii = fileName.replace(/[^\x20-\x7e]|["\\]/g, '_');
+        res.writeHead(200, {
+          'content-type': 'application/vnd.sqlite3',
+          'content-length': String(fs.statSync(file).size),
+          'content-disposition': `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+          'x-aic-works': String(r.works),
+          // 큰 파일의 원본은 저장소 파일에 들지 않는다(SQLite 의 large-files 폴더, PostgreSQL 의 large_files 표). 그 수를 알린다
+          'x-aic-large-originals': String(r.largeOriginals.files),
+          'x-aic-large-originals-bytes': String(r.largeOriginals.bytes),
+          'x-content-type-options': 'nosniff',
+          'cache-control': 'no-store',
+          'content-security-policy': DOWNLOAD_CSP,
+        });
+        await pipeline(fs.createReadStream(file), res);
+        return undefined;
+      }
+      await saveBody(req, file);
+      // 받은 파일이 작업 묶음(zip)이면 그 안의 work.sqlite 를 이 임시 폴더 안에 풀어 가져온다(transfer.ts)
+      const result = await importStorage(slot.storage, file, { check: url.searchParams.get('check') === '1', tmpDir: dir }).catch(rethrowTransfer);
+      if (!result.checked) {
+        // 새 참여자는 모든 저장소에 넣는다(032 2.4절 4번). 이 컴퓨터에 없는 플러그인은 저장소를 더할 때와 같이 받는다(032 2.4절 10번)
+        if (result.participants.added.length) await starts.places.ensureParticipants(result.participants.added as ParticipantRow[]);
+        if (opts.storages) void opts.storages.onOpened(slot).then(() => broadcast('storages', ''), () => undefined);
+        broadcast('storages', '');
+      }
+      return json(res, 200, { ok: true, result: { ...result, works: result.works.map((w) => ({ ...w, id: starts.places.outerId(slot, w.id) })) } });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  /**
+   * 전체 설정의 저장소 화면과 선택창(032 2.4절 6번, 7번). 목록 읽기는 키가 있으면 되고, 더하기와 빼기와 폴더 목록, 데이터베이스 목록은 사람
+   * 키로만 받는다. 이 컴퓨터의 폴더와 데이터베이스를 고르는 일이기 때문이다. 접속 주소와 비밀번호는 받기만 하고 어느 응답에도 싣지 않는다.
+   */
+  const handleStorages = async (req: http.IncomingMessage, res: http.ServerResponse, url: URL, participant: ParticipantId) => {
+    const human = !(await isAi(participant));
+    if (url.pathname === '/api/storages' && req.method === 'GET') {
+      const views = await storageViews();
+      // AI 키에는 폴더의 전체 경로와 서버 DB 의 로그인을 싣지 않는다(032 2.4절 8번, 45.2절 5번)
+      return json(res, 200, { ok: true, storages: human ? views : views.map(({ folder: _folder, login: _login, ...v }) => v), canAdd: opts.storages !== undefined });
+    }
+    const docs = /^\/api\/storages\/([^/]+)\/documents$/.exec(url.pathname);
+    if (docs && req.method === 'GET') return json(res, 200, { ok: true, documents: await starts.documentsIn(decodeURIComponent(docs[1])) });
+    if (!human) return json(res, 403, { error: 'The person chooses storages and folders on the screen' });
+    const transfer = /^\/api\/storages\/([^/]+)\/(export|import)$/.exec(url.pathname);
+    if (transfer) return handleTransfer(req, res, url, decodeURIComponent(transfer[1]), transfer[2] as 'export' | 'import');
+    if (url.pathname === '/api/folders' && req.method === 'GET') {
+      try {
+        return json(res, 200, { ok: true, ...(await listFolders(url.searchParams.get('path'))) });
+      } catch (e) {
+        const why = e instanceof FolderListError ? { reason: e.reason, details: e.details } : {};
+        return json(res, 200, { ok: false, error: 'INVALID_INPUT', ...why, summary: (e as Error).message });
+      }
+    }
+    const catalog = opts.storages;
+    if (!catalog) return json(res, 404, { error: 'This core does not add storages' });
+    if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
+    const b = (await body(req)) as LoginInput & { folder?: unknown; dsn?: unknown; confirm?: unknown; confirmSync?: unknown };
+    const text = (v: unknown) => (typeof v === 'string' ? v : '');
+    // MySQL 과 SQL Server 의 로그인으로 데이터베이스 목록을 읽는다(032 45.2절 2번). 비밀번호는 이 요청에만 쓰고 남기지 않는다
+    if (url.pathname === '/api/storages/databases') return json(res, 200, { ok: true, ...(await catalog.listDatabases(b)) });
+    if (url.pathname === '/api/storages') {
+      if (b.kind === 'sqlite') {
+        const name = typeof b.name === 'string' && b.name.trim() ? { name: b.name } : {};
+        return json(res, 200, { ok: true, storage: await catalog.addSqlite(text(b.folder), { ...name, confirmSync: b.confirmSync === true }) });
+      }
+      if (b.kind === 'postgres') return json(res, 200, { ok: true, storage: await catalog.addPostgres(text(b.name), text(b.dsn)) });
+      if (b.kind === 'mysql' || b.kind === 'mssql') return json(res, 200, { ok: true, storage: await catalog.addLogin(b) });
+      throw new AicError('INVALID_INPUT', 'kind is sqlite, postgres, mysql or mssql');
+    }
+    if (url.pathname === '/api/storages/test') return json(res, 200, await catalog.test(typeof b.dsn === 'string' && b.dsn ? { dsn: b.dsn } : { name: text(b.name) }));
+    // 저장소의 폴더를 파일 관리자로 연다(032 35.5절). SQLite 저장소만이고, 연 것은 이 컴퓨터의 사람에게만 보인다
+    const reveal = /^\/api\/storages\/([^/]+)\/open-folder$/.exec(url.pathname);
+    if (reveal) {
+      const folder = catalog.folderOf(decodeURIComponent(reveal[1]));
+      if (!folder) throw new AicError('INVALID_INPUT', 'This storage is not a folder on this computer');
+      if (!opts.openFolder) return json(res, 404, { error: 'This core does not open folders' });
+      return json(res, 200, { ok: opts.openFolder(folder), folder });
+    }
+    const one = /^\/api\/storages\/([^/]+)\/(dsn|login|reopen|remove)$/.exec(url.pathname);
+    if (!one) return json(res, 404, { error: 'not found' });
+    const name = decodeURIComponent(one[1]);
+    if (one[2] === 'dsn') return json(res, 200, { ok: true, storage: await catalog.changeDsn(name, text(b.dsn)) });
+    if (one[2] === 'login') return json(res, 200, { ok: true, storage: await catalog.changeLogin(name, b) });
+    if (one[2] === 'reopen') return json(res, 200, { ok: true, storage: await catalog.reopen(name) });
+    return json(res, 200, { ok: true, ...(await catalog.remove(name, b.confirm === true)) });
+  };
+
+  /**
+   * 시작할 작업(032 2.4절 5번). 화면은 열린 것을 읽고, 사람은 [새 작업] 으로 열고 선택창에서 고르거나 취소한다. 열기와 고르기와 취소는 사람
+   * 키로만 받는다. AI 는 MCP 의 create_document 로 열기만 한다.
+   */
+  const handleStarts = async (req: http.IncomingMessage, res: http.ServerResponse, url: URL, participant: ParticipantId) => {
+    if (url.pathname === '/api/starts/current' && req.method === 'GET') {
+      return json(res, 200, { ok: true, start: starts.current(), plugins: engine.availablePlugins().map((p) => ({ package: p.package, title: p.title, version: p.version })) });
+    }
+    if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
+    if (await isAi(participant)) return json(res, 403, { error: 'The person chooses the storage and the work name in the dialog on the screen' });
+    const b = (await body(req)) as { title?: unknown; plugin?: unknown; storage?: unknown; document?: unknown };
+    const opt = (v: unknown, what: string) => {
+      if (v !== undefined && typeof v !== 'string') throw new AicError('INVALID_INPUT', `${what} is text`);
+      return v as string | undefined;
+    };
+    if (url.pathname === '/api/starts') return json(res, 200, { ok: true, start: await starts.open({ participant, tool: { name: 'host' } }, { title: opt(b.title, 'title') ?? '', fromScreen: true }) });
+    const m = /^\/api\/starts\/([^/]+)\/(choose|cancel)$/.exec(url.pathname);
+    if (!m) return json(res, 404, { error: 'not found' });
+    const id = decodeURIComponent(m[1]);
+    if (m[2] === 'cancel') return json(res, 200, { ok: true, start: starts.cancel(id) });
+    const plugin = opt(b.plugin, 'plugin');
+    const document = opt(b.document, 'document');
+    return json(res, 200, {
+      ok: true,
+      start: await starts.choose(id, { storage: opt(b.storage, 'storage'), title: opt(b.title, 'title'), ...(document !== undefined ? { document } : {}), ...(plugin ? { plugin } : {}) }),
+    });
+  };
+
+  /** 작업에 매이지 않는 알림 연결. 시작할 작업이 열리거나 닫히면(start), 저장소 목록이 바뀌면(storages), AI 의 팁이 바뀌면(tips) 알린다. */
+  const handleGlobalEvents = async (req: http.IncomingMessage, res: http.ServerResponse, participant: ParticipantId) => {
+    const human = !(await isAi(participant).catch(() => true));
+    if (req.socket.destroyed) return undefined;
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
+    res.write(': connected\n\n');
+    globalListeners.add(res);
+    if (human) screens.add(res);
+    req.on('close', () => {
+      globalListeners.delete(res);
+      screens.delete(res);
+    });
+    return undefined;
+  };
+
+  /**
+   * 처음 화면이 읽는 것(032 35절): 작업 목록(종류와 마지막으로 고친 때), 새 작업의 종류(자주 쓰는 차례), AI 가 연결했는지. 작업의 종류는 편집
+   * 인스턴스의 플러그인이고, 마지막으로 고친 때가 같으면 다시 읽지 않는다. 폴더 경로와 키는 싣지 않는다.
+   */
+  const kindCache = new Map<string, { changedAt: string | null; plugin: string | null }>();
+  const readHome = async (participant: ParticipantId) => {
+    // 사람의 화면에는 SQLite 저장소의 폴더 경로를 싣는다. 작업물이 이 컴퓨터의 어디에 있는지 사람이 알아야 하기 때문이다(032 35.5절).
+    // AI 키에는 싣지 않는다(032 2.4절 8번)
+    const human = !(await isAi(participant).catch(() => true));
+    const storages = (await storageViews()).map((v) => ({ name: v.name, kind: v.kind, isDefault: v.isDefault, open: v.open, ...(human ? { folder: v.folder } : {}) }));
+    const documents: Array<{ id: string; title: string; storage: string; createdAt: string; changedAt: string | null; plugin: string | null; importedAt?: string; archiveOf?: string }> = [];
+    for (const s of storages) {
+      if (!s.open) continue;
+      for (const d of await starts.places.documentsIn(s.name).catch(() => [])) {
+        let kind = kindCache.get(d.id);
+        if (!kind || kind.changedAt !== d.changedAt) {
+          const r = await reads.readInstances({ documentId: d.id, participant, tool: { name: 'host' } }).catch(() => null);
+          const editing = r?.editing as { package?: string } | null | undefined;
+          const first = r?.instances[0] as { package?: string } | undefined;
+          kind = { changedAt: d.changedAt, plugin: editing?.package ?? first?.package ?? null };
+          kindCache.set(d.id, kind);
+        }
+        // 파일에서 가져온 작업은 줄에 작은 표시를 단다(가져온 때)
+        // 보관 작업은 원래 작업 아래에 접혀 나온다(032 43.3절 3번). 화면이 archiveOf 로 묶는다
+        documents.push({ id: d.id, title: d.title, storage: s.name, createdAt: d.createdAt, changedAt: d.changedAt, plugin: kind.plugin, ...(d.importedAt ? { importedAt: d.importedAt } : {}), ...(d.archiveOf ? { archiveOf: d.archiveOf } : {}) });
+      }
+    }
+    // 자주 쓰는 종류가 앞에 온다. 그 종류의 작업 수, 그다음 가장 최근에 고친 때, 그다음 이름 차례다
+    const used = new Map<string, { count: number; last: string }>();
+    for (const d of documents) {
+      if (!d.plugin) continue;
+      const u = used.get(d.plugin) ?? { count: 0, last: '' };
+      u.count += 1;
+      const at = d.changedAt ?? d.createdAt;
+      if (at > u.last) u.last = at;
+      used.set(d.plugin, u);
+    }
+    const kinds = engine
+      .availablePlugins()
+      // icon 은 대표 아이콘의 경로(036 16절, ui/<파일>.svg)다. 화면이 /plugin/<package>/<icon> 을 img 로 보인다. 없으면 이름의 첫 글자를 보인다
+      .map((p) => ({ package: p.package, title: p.title, version: p.version, icon: (p as { icon?: string }).icon ?? null, used: used.get(p.package)?.count ?? 0, lastUsedAt: used.get(p.package)?.last || null }))
+      .sort((a, b) => b.used - a.used || (b.lastUsedAt ?? '').localeCompare(a.lastUsedAt ?? '') || a.title.localeCompare(b.title, 'ko'));
+    return {
+      ok: true,
+      documents,
+      plugins: kinds,
+      storages,
+      ai: { since: aiConnection.since, connectedAt: aiConnection.at },
+      features: { workExport: true, stop: opts.requestStop !== undefined, openFolder: opts.openFolder !== undefined },
+    };
+  };
+
+  /**
+   * 작업 하나 내보내기(032 35절, aic export <작업 id>, 화면의 작업 내보내기). 사람 키로만 받는다. 임시 폴더의 새 SQLite 파일에 그 작업과
+   * 결과물을 옮기고 확인한 뒤 그 파일을 보내고 지운다. 가져오기는 전체 가져오기(/api/storages/<이름>/import)와 같다.
+   * bundle 이면(?bundle=1, 화면과 aic export --out <이름>.zip) 그 파일과 안내 파일과 결과물 파일을 담은 zip 묶음을 보낸다(rawdev
+   * 2026-11-25). 묻지 않으면 지금처럼 SQLite 파일이다. 옛 aic 명령이 그대로 받는다.
+   */
+  const handleWorkExport = async (res: http.ServerResponse, documentId: string, bundle: boolean, originals: boolean, withArchive = false) => {
+    const { slot, inner } = starts.places.route(documentId);
+    // 원래 작업과 함께 그 보관 작업을 담는다(032 43.3절 4번, 묶음만). 같은 저장소의 보관 작업만 한 파일에 담고, 다른 저장소면 담지 않고 알린다
+    let archive: 'none' | 'included' | 'other_storage' = 'none';
+    const also: string[] = [];
+    if (bundle && withArchive) {
+      const found = await archives.archiveOf(documentId);
+      if (found) {
+        const at = starts.places.route(found.id);
+        if (at.slot === slot) {
+          also.push(at.inner);
+          archive = 'included';
+        } else archive = 'other_storage';
+      }
+    }
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-transfer-'));
+    const file = path.join(dir, bundle ? 'work.zip' : 'work.sqlite');
+    try {
+      const r: ExportWorkResult & Partial<Pick<ExportBundleResult, 'outputs' | 'skipped' | 'tooLarge' | 'reduced' | 'originals'>> = bundle
+        ? await exportWorkBundle(slot.storage!, inner, file, { tmpDir: dir, originals, also }).catch(rethrowTransfer)
+        : await exportWork(slot.storage!, inner, file).catch(rethrowTransfer);
+      const day = new Date().toISOString().slice(0, 10).replaceAll('-', '');
+      const fileName = `aic-${fileNamePart(r.title)}-${day}.${bundle ? 'zip' : 'sqlite'}`;
+      const ascii = fileName.replace(/[^\x20-\x7e]|["\\]/g, '_');
+      res.writeHead(200, {
+        'content-type': bundle ? 'application/zip' : 'application/vnd.sqlite3',
+        'content-length': String(fs.statSync(file).size),
+        'content-disposition': `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+        'x-aic-works': String(1 + also.length),
+        'x-aic-archive': archive,
+        'x-aic-title': encodeURIComponent(r.title),
+        'x-aic-blobs': String(r.blobs),
+        'x-aic-missing': String(r.missing.length),
+        // 묶음의 outputs/ 에 넣은 결과물 파일과 내용이 없어 넣지 못한 결과물의 수
+        ...(r.outputs ? { 'x-aic-outputs': String(r.outputs.length), 'x-aic-skipped': String(r.skipped ?? 0) } : {}),
+        // 큰 파일의 원본(rawdev 2026-11-25). 넣은 수와 원본이 있는데 넣지 않은 수(SQLite 파일 하나로 내보내면 늘 넣지 않는다), 줄인 그림을 합친
+        // 결과물 파일 수, 합친 크기가 한도를 넘어 넣지 못한 결과물 수
+        'x-aic-originals': String(r.originals?.included ?? 0),
+        'x-aic-originals-left': String(r.originals ? r.originals.left : r.largeOriginals.files),
+        // 줄은 원본이 있다고 하는데 이 저장소에 원본이 없어 담지 못한 큰 파일의 수(원본 없이 옮긴 저장소). 담기를 골랐든 아니든 싣는다
+        'x-aic-originals-missing': String(r.largeOriginalsMissing),
+        ...(r.outputs ? { 'x-aic-reduced': String(r.reduced ?? 0), 'x-aic-too-large': String(r.tooLarge ?? 0) } : {}),
+        'x-content-type-options': 'nosniff',
+        'cache-control': 'no-store',
+        'content-security-policy': DOWNLOAD_CSP,
+      });
+      await pipeline(fs.createReadStream(file), res);
+      return undefined;
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  /**
+   * 작업의 파일(rawdev 2026-11-25 "2번으로 하자", "그림뿐만 아니라 모든 파일에 대해서 가능해야해", "뺄때 삭제를 물어봐"). 모두 사람 키로만
+   * 받고 AI 키는 403 이다. AI 는 파일을 직접 읽지 않고 플러그인이 보이는 것으로 읽는다.
+   * - POST .../files?name=<이름>: 몸(바이트)을 임시 파일에 흘려 쓰고(한도 fileLimits.maxBytes) 받는다. 같은 바이트면 있던 파일이다.
+   * - GET .../files: 목록. 파일마다 쓰이는지(inUse)와 화면이 지울지 물을지(ask)를 싣는다.
+   * - GET .../files/<파일>: 원본(없으면 그림의 줄인 그림). ?reduced=1 이면 줄인 모양(없으면 작은 원본, 글은 UTF-8)이다.
+   * - GET .../files/<파일>/card: 그림이 아닌 파일을 화면에 보일 카드(SVG). 저장하지 않는다.
+   * - GET .../files/<파일>/download?instance=<인스턴스>&name=<이름>: 화면의 downloadFile(rawdev 2026-12-01). 그 화면의 record 가 가리키는
+   *   파일의 원본을 그대로 흘려 준다. 거절은 JSON(ok: false)이다. 출력 기록에는 남기지 않는다.
+   * - POST .../files/<파일>/remove: 쓰이지 않는 큰 파일의 원본을 완전히 지운다. keep 은 남기기로 한다.
+   */
+  const handleFiles = async (req: http.IncomingMessage, res: http.ServerResponse, url: URL, participant: ParticipantId, documentId: string, id: string | null, action: 'card' | 'remove' | 'keep' | 'download' | null) => {
+    if (await isAi(participant)) return json(res, 403, { error: 'The person handles the work\'s files on the screen. The AI reads them through what the plugin shows' });
+    const fctx: RequestContext = { documentId, participant, tool: { name: 'host' } };
+    if (!id) {
+      if (req.method === 'GET') return json(res, 200, { ok: true, files: await workFiles.list(fctx) });
+      if (req.method !== 'POST') return json(res, 405, { error: 'GET, POST' });
+      // 올린 파일은 코어가 정한 임시 파일에만 쓴다. 이름은 보이기만 하고 경로로 쓰지 않는다
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-file-'));
+      try {
+        const file = path.join(dir, 'upload.bin');
+        await saveBody(req, file, engine.fileLimits.maxBytes, 'The uploaded file');
+        const r = await workFiles.add(fctx, file, url.searchParams.get('name'));
+        // 같은 바이트를 다시 올려 원본을 되살렸을 수도 있으므로 있던 파일이어도 알린다
+        engine.onNotice(documentId, 'file', r.file.id);
+        return json(res, 200, { ok: true, ...r });
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    }
+    if (action === 'remove' || action === 'keep') {
+      if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
+      const r = action === 'remove' ? await workFiles.remove(fctx, id) : await workFiles.keep(fctx, id);
+      engine.onNotice(documentId, 'file', id);
+      return json(res, 200, { ok: true, ...r });
+    }
+    if (req.method !== 'GET') return json(res, 405, { error: 'GET' });
+    if (action === 'download') {
+      // 그 화면의 record 가 가리키는지는 코어가 본다(WorkFiles.download). 거절(AicError)은 위에서 ok: false 의 JSON 으로 답한다
+      const d = await workFiles.download(fctx, id, url.searchParams.get('instance') || null, url.searchParams.get('name'));
+      res.writeHead(200, {
+        // 무엇이든 내려받기만 하고 브라우저가 열지 않는다. 파일의 형식은 x-aic-media-type 으로 따로 알린다
+        'content-type': 'application/octet-stream',
+        'content-length': String(d.bytes),
+        'content-disposition': attachmentHeader(d.fileName),
+        'x-content-type-options': 'nosniff',
+        'cache-control': 'no-store',
+        'content-security-policy': DOWNLOAD_CSP,
+        'x-aic-file-name': encodeURIComponent(d.fileName),
+        'x-aic-media-type': dataMediaType(d.row.mediaType),
+      });
+      if (Buffer.isBuffer(d.body)) res.end(d.body);
+      else await pipeline(d.body, res);
+      return undefined;
+    }
+    const notFound = (e: unknown) => {
+      if (e instanceof AicError) return null;
+      throw e;
+    };
+    if (action === 'card') {
+      const svg = await workFiles.card(fctx, id).catch(notFound);
+      if (!svg) return json(res, 404, { error: 'not found' });
+      res.writeHead(200, { 'content-type': 'image/svg+xml; charset=utf-8', 'x-content-type-options': 'nosniff', 'cache-control': 'no-store', 'content-security-policy': IMAGE_CSP });
+      res.end(svg);
+      return undefined;
+    }
+    const content = await workFiles.content(fctx, id, url.searchParams.get('reduced') === '1').catch(notFound);
+    if (!content) return json(res, 404, { error: 'not found' });
+    const r = content.row;
+    const ascii = r.fileName.replace(/[^\x20-\x7e]|["\\]/g, '_');
+    res.writeHead(200, {
+      // 가져온 파일의 줄은 무엇이든 들 수 있으므로 data: 주소와 같은 검사를 지난 형식만 머리에 쓴다
+      'content-type': dataMediaType(content.mediaType),
+      'content-length': String(content.bytes),
+      'content-disposition': `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(r.fileName)}`,
+      'x-content-type-options': 'nosniff',
+      'cache-control': 'no-store',
+      'content-security-policy': DOWNLOAD_CSP,
+      'x-aic-kind': r.kind,
+      'x-aic-large': r.large ? '1' : '0',
+      'x-aic-reduced': content.reduced ?? '',
+      'x-aic-original-removed': content.originalAbsent ? '1' : '0',
+      ...(r.width !== null && r.height !== null ? { 'x-aic-width': String(r.width), 'x-aic-height': String(r.height) } : {}),
+    });
+    if (Buffer.isBuffer(content.body)) res.end(content.body);
+    else await pipeline(content.body, res);
+    return undefined;
+  };
+
+  const handleApi = async (req: http.IncomingMessage, res: http.ServerResponse, url: URL, participant: ParticipantId) => {
+    if (url.pathname === '/api/capabilities') {
+      // 작업과 인스턴스를 주면 그 화면이 쓸 수 있는 개념 화면 선택과 출력 형식을 더한다(032 30절)
+      // 플러그인 화면이 따를 수 있게 호스트 화면의 언어를 함께 싣는다(rawdev 2026-11-25 "넣기")
+      const doc = url.searchParams.get('document');
+      const language = languages.language;
+      if (!doc) return json(res, 200, { ...CAPABILITIES, language });
+      const cctx: RequestContext = { documentId: doc, participant, tool: { name: 'host' } };
+      return json(res, 200, { ...CAPABILITIES, ...(await concepts.capabilities(cctx, url.searchParams.get('instance'))), language });
+    }
+    if (url.pathname === '/api/whoami') return json(res, 200, await engine.storage.participant(participant));
+    // 화면의 언어(settings.json). 읽기는 키가 있으면 되고, 바꾸기는 사람 키로만 받는다. 바꾸면 열린 화면들에 settings 알림을 보낸다
+    if (url.pathname === '/api/settings' && req.method === 'GET') {
+      const { language, chosen } = languages.current();
+      return json(res, 200, { ok: true, language, chosen, languages: [...LANGUAGES] });
+    }
+    if (url.pathname === '/api/settings/language') {
+      if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
+      if (await isAi(participant)) return json(res, 403, { error: 'The person chooses the screen language on the screen' });
+      const b = (await body(req)) as { language?: unknown };
+      if (!isLanguage(b.language)) return json(res, 400, { ok: false, error: 'INVALID_INPUT', summary: `language is one of ${LANGUAGES.join(', ')}` });
+      languages.set(b.language);
+      broadcast('settings', b.language);
+      return json(res, 200, { ok: true, language: b.language });
+    }
+    // "AI 에게 처음 할 말" 칸(032 25.1절). 사람의 화면만 읽는다. 키는 싣지 않는다(watch 와 setup 명령은 키를 데이터 폴더에서 읽는다)
+    if (url.pathname === '/api/start-guide' && req.method === 'GET') {
+      if (await isAi(participant)) return json(res, 403, { error: 'Only the person\'s screen reads the first words to the AI' });
+      return json(res, 200, { ok: true, ...startGuideView({ connection: aiConnection, port, watchCommand: opts.watchCommand, setupCommand: opts.setupCommand }) });
+    }
+    // 플러그인의 설명서와 예제(037 5.3절). 플러그인 창의 [설명서] 가 읽는다. 등록 사이트를 쓰지 않는 코어에서도 된다. 예제는 AI 의
+    // read_plugin_manual 과 같은 읽기 좋은 글로 준다.
+    const manual = /^\/api\/plugins\/([^/]+)\/manual$/.exec(url.pathname);
+    if (manual && req.method === 'GET') {
+      const pkg = decodeURIComponent(manual[1]);
+      const sample = url.searchParams.get('sample');
+      if (sample === null) return json(res, 200, { ok: true, ...manuals.manual(pkg) });
+      const { data: _data, ...read } = manuals.sample(pkg, sample);
+      return json(res, 200, { ok: true, ...read });
+    }
+    if (url.pathname === '/api/plugins/advisories' || url.pathname.startsWith('/api/plugins/advisories/')) return handleAdvisories(req, res, url, participant);
+    if (url.pathname.startsWith('/api/plugins')) {
+      // 설치가 안 되는 까닭(의존이 부딪힘, 사이트에 닿지 않음 같은 것)은 화면이 사람에게 그대로 보인다
+      return handlePlugins(req, res, url, participant).catch((e: unknown) => {
+        if (e instanceof AicError) throw e;
+        return json(res, 200, { ok: false, error: 'PLUGIN_REGISTRY', summary: (e as Error).message, ...((e as { code?: string }).code ? { code: (e as { code?: string }).code } : {}) });
+      });
+    }
+    if (url.pathname === '/api/storages' || url.pathname.startsWith('/api/storages/') || url.pathname === '/api/folders') return handleStorages(req, res, url, participant);
+    if (url.pathname === '/api/starts' || url.pathname.startsWith('/api/starts/')) return handleStarts(req, res, url, participant);
+    if (url.pathname === '/api/events' && req.method === 'GET') return handleGlobalEvents(req, res, participant);
+    if (url.pathname === '/api/home' && req.method === 'GET') return json(res, 200, await readHome(participant));
+    // AI 의 팁(rawdev 2026-11-26). 화면의 팁 줄이 읽는다. 최근 것이 앞이다. AI 가 적은 것이라 AI 키로 읽어도 된다
+    if (url.pathname === '/api/tips' && req.method === 'GET') return json(res, 200, { ok: true, tips: tips.view() });
+    if (url.pathname === '/api/codex-server') {
+      if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
+      if (await isAi(participant)) return json(res, 403, { error: 'Human key required' });
+      if (!opts.ensureCodexServer) return json(res, 404, { error: 'This core does not manage a Codex shared server' });
+      return json(res, 200, { ok: true, ...await opts.ensureCodexServer() });
+    }
+    // 코어 끄기(aic stop). 사람 키로만 받는다. 답한 뒤 켠 쪽이 저장소를 닫고 끝낸다
+    if (url.pathname === '/api/stop') {
+      if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
+      if (await isAi(participant)) return json(res, 403, { error: 'The person stops the core' });
+      if (!opts.requestStop) return json(res, 404, { error: 'This core does not stop on request' });
+      json(res, 200, { ok: true });
+      setImmediate(opts.requestStop);
+      return undefined;
+    }
+    // 새 버전 알림(035 14절). 사람의 화면만 읽는다. 켠 뒤의 확인이 아직 돌면 끝날 때까지(요청마다 2초 안팎) 기다린다. 알리기만 하고
+    // 설치하는 주소는 두지 않는다. 플러그인 이름은 화면이 보이도록 붙인다
+    if (url.pathname === '/api/updates' && req.method === 'GET') {
+      if (await isAi(participant)) return json(res, 403, { error: 'Only the person\'s screen reads update notices' });
+      if (!opts.updates) return json(res, 200, { ok: true, off: true, checkedAt: null, package: null, plugins: [] });
+      const { errors: _errors, ...r } = await opts.updates.view();
+      return json(res, 200, { ok: true, ...r, plugins: r.plugins.map((p) => ({ ...p, title: plugins.get(p.id)?.manifest.title ?? p.id })) });
+    }
+    // 이 코어의 프로세스 번호(aic stop, aic status). 사람 키로만 읽는다. run.json 이 낡아 다른 프로세스의 번호를 적고 있으면 aic stop 이
+    // 그 번호로 신호를 보내지 않도록 견준다(2026-11-30, 며칠 지난 run.json 의 번호로 신호를 보낸 일)
+    if (url.pathname === '/api/process' && req.method === 'GET') {
+      if (await isAi(participant)) return json(res, 403, { error: 'The person reads the core\'s process number with the aic command' });
+      return json(res, 200, { ok: true, pid: process.pid });
+    }
+    if (url.pathname === '/api/watch-focus' && req.method === 'GET') {
+      // 그 Codex 대화의 AI 가 지금 일하는 작업. 아직 작업 도구를 부르지 않았으면 null 이다
+      const thread = (url.searchParams.get('thread') ?? '').toLowerCase();
+      return json(res, 200, { ok: true, document: focus.get(thread) ?? null });
+    }
+    if ((url.pathname === '/api/waiting' || url.pathname === '/api/watch-waiting') && req.method === 'GET') {
+      // aic watch 가 작업을 고르지 못했을 때 읽는다(032 2.4절 5번). 요청한 참여자가 연 시작할 작업의 결과는 한 번만 싣는다.
+      return json(res, 200, { ok: true, start: starts.outcomeFor(participant, url.pathname === '/api/waiting'), waiting: starts.waitingFor(participant) });
+    }
+    if (url.pathname === '/api/documents' && req.method === 'GET') return json(res, 200, await engine.storage.listDocuments());
+    if (url.pathname === '/api/documents' && req.method === 'POST') {
+      // 사람 키로 바로 만드는 길이다. 화면은 선택창(/api/starts)을 쓴다. AI 는 create_document 로 시작할 작업을 열고 사람이 고른다(032 2.4절 5번).
+      if (await isAi(participant)) return json(res, 403, { error: 'The person starts a new work in the dialog on the screen. Use create_document' });
+      // 플러그인을 주지 않으면 올린 패키지가 하나일 때만 그것이다. 둘 이상이면 거절의 details 에 고를 목록이 온다(034 5절).
+      const b = (await body(req)) as { title?: string; plugin?: unknown; storage?: unknown };
+      if (!b.title) throw new AicError('INVALID_INPUT', 'title is required');
+      if (b.plugin !== undefined && typeof b.plugin !== 'string') throw new AicError('INVALID_INPUT', 'plugin must be a package id');
+      if (b.storage !== undefined && typeof b.storage !== 'string') throw new AicError('INVALID_INPUT', 'storage is a storage name');
+      // 작업물 이름은 한 저장소 안에서 겹치지 않는다(032 2.4절 5번)
+      const storage = (b.storage as string | undefined) ?? starts.places.main.name;
+      const title = b.title.trim();
+      const same = (await starts.documentsIn(storage)).filter((d) => d.title.trim() === title);
+      if (same.length > 0) throw new AicError('INVALID_INPUT', `Storage ${storage} already has a work named "${title}"`, 'duplicate_title', undefined, { documents: same });
+      return json(res, 200, await engine.createDocument({ participant, tool: { name: 'host' } }, { title: b.title, ...(b.plugin !== undefined ? { plugin: b.plugin } : {}), storage }));
+    }
+    // 외부 연결 기본 화면과 메모의 그림(032 10.3절). 읽기는 옮기기가 아니므로 편집 인스턴스가 아니어도 된다.
+    const r = /^\/api\/documents\/([^/]+)\/(link|blobs)\/([^/]+)$/.exec(url.pathname);
+    if (r && req.method === 'GET') {
+      const rctx: RequestContext = { documentId: decodeURIComponent(r[1]), participant, tool: { name: 'host' } };
+      if (r[2] === 'link') return json(res, 200, await links.readLinkScreen(rctx, decodeURIComponent(r[3])));
+      // 그 작업의 메모가 가리킨 digest 만 내준다. 아니면 다른 작업의 것이든 없는 것이든 404 다.
+      let image: { mediaType: string; bytes: Buffer } | null;
+      try {
+        image = await reads.memoImage(rctx, decodeURIComponent(r[3]));
+      } catch (e) {
+        if (e instanceof AicError) return json(res, e.code === 'PERMISSION_DENIED' ? 403 : 404, { error: e.code === 'PERMISSION_DENIED' ? 'forbidden' : 'not found' });
+        throw e;
+      }
+      if (!image) return json(res, 404, { error: 'not found' });
+      res.writeHead(200, {
+        'content-type': image.mediaType,
+        'content-length': String(image.bytes.length),
+        'x-content-type-options': 'nosniff',
+        'cache-control': 'no-store',
+        'content-security-policy': IMAGE_CSP,
+      });
+      res.end(image.bytes);
+      return undefined;
+    }
+    const we = /^\/api\/documents\/([^/]+)\/export$/.exec(url.pathname);
+    if (we) {
+      if (req.method !== 'GET') return json(res, 405, { error: 'GET' });
+      if (await isAi(participant)) return json(res, 403, { error: 'The person exports a work on the screen or with aic export' });
+      return handleWorkExport(res, decodeURIComponent(we[1]), url.searchParams.get('bundle') === '1', url.searchParams.get('originals') === '1', url.searchParams.get('archive') === '1');
+    }
+    // 예제 내보내기(037 5.2절, aic export-sample). 사람 키로만 받는다. 참여자 이름과 연결 정의, 비밀값은 내보내기가 뺀다.
+    const ex = /^\/api\/documents\/([^/]+)\/sample$/.exec(url.pathname);
+    if (ex) {
+      if (req.method !== 'GET') return json(res, 405, { error: 'GET' });
+      if (await isAi(participant)) return json(res, 403, { error: 'The person exports a sample with aic export-sample' });
+      const ectx: RequestContext = { documentId: decodeURIComponent(ex[1]), participant, tool: { name: 'host' } };
+      return json(res, 200, { ok: true, sample: await exportSample(engine, ectx) });
+    }
+    // 사람의 보고 처리(032 21절). 몸은 MCP settle_reports 와 같은 모양이고 같은 Links.settleReports 와 같은 표로 간다.
+    const s = /^\/api\/documents\/([^/]+)\/reports\/settle$/.exec(url.pathname);
+    if (s) {
+      if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
+      const sctx: RequestContext = { documentId: decodeURIComponent(s[1]), participant, tool: { name: 'host' } };
+      return json(res, 200, await links.settleReports(sctx, (await body(req)) as SettleReportsRequest));
+    }
+    // 화면에서 고르기만 한 것(032 30절 11번). { kind, instance?, pick } 이고 pick 이 null 이면 지운다. kind 는 concept(플러그인 화면,
+    // 빼면 이것)나 artifact(결과물 탭의 글)다. 메모리에만 두고 알림을 보내지 않는다. 사람 키로만 받는다(코어가 본다).
+    const pk = /^\/api\/documents\/([^/]+)\/picks$/.exec(url.pathname);
+    if (pk) {
+      if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
+      const pctx: RequestContext = { documentId: decodeURIComponent(pk[1]), participant, tool: { name: 'host' } };
+      const b = (await body(req)) as { kind?: unknown; instance?: unknown; pick?: unknown };
+      if (b.pick === undefined) throw new AicError('INVALID_INPUT', 'pick is required. Send null to clear it');
+      if (b.kind === 'artifact') return json(res, 200, await generations.setTextPick(pctx, b.pick as Parameters<Generations['setTextPick']>[1]));
+      if (b.kind !== undefined && b.kind !== 'concept') throw new AicError('INVALID_INPUT', 'kind is concept or artifact');
+      return json(res, 200, await concepts.setPick(pctx, typeof b.instance === 'string' ? b.instance : null, b.pick as ConceptPickInput | null));
+    }
+    // 작업의 파일(rawdev 2026-11-25). 사람 키로만 받는다. AI 는 파일을 직접 읽지 않고 플러그인을 거친다
+    const wf = /^\/api\/documents\/([^/]+)\/files(?:\/([^/]+)(?:\/(card|remove|keep|download))?)?$/.exec(url.pathname);
+    if (wf) return handleFiles(req, res, url, participant, decodeURIComponent(wf[1]), wf[2] ? decodeURIComponent(wf[2]) : null, (wf[3] as 'card' | 'remove' | 'keep' | 'download' | undefined) ?? null);
+    // 개념 화면에서 가리킨 곳과 다시 잰 값, 플러그인 출력 파일(032 30절)
+    const cs =/^\/api\/documents\/([^/]+)\/(concept-selections|outputs)(?:\/([^/]+)(?:\/(measurement|file))?)?$/.exec(url.pathname);
+    if (cs) {
+      const cctx: RequestContext = { documentId: decodeURIComponent(cs[1]), participant, tool: { name: 'host' } };
+      const id = cs[3] ? decodeURIComponent(cs[3]) : null;
+      if (cs[2] === 'concept-selections' && req.method === 'POST' && !id) {
+        const b = (await body(req)) as ConceptSelectionInput & { instance?: string };
+        return json(res, 200, await concepts.shareSelection(cctx, typeof b.instance === 'string' ? b.instance : null, b));
+      }
+      if (cs[2] === 'concept-selections' && req.method === 'POST' && id && cs[4] === 'measurement') {
+        const b = (await body(req)) as { payload?: unknown };
+        return json(res, 200, await concepts.reportMeasurement(cctx, { selection: id, payload: b.payload } as MeasurementInput));
+      }
+      if (cs[2] === 'outputs' && req.method === 'POST' && !id) {
+        const b = (await body(req)) as SaveOutputInput & { instance?: string };
+        return json(res, 200, await concepts.saveOutput(cctx, typeof b.instance === 'string' ? b.instance : null, b));
+      }
+      if (cs[2] === 'outputs' && req.method === 'GET' && !id) return json(res, 200, { ok: true, outputs: await concepts.listOutputs(cctx) });
+      if (cs[2] === 'outputs' && req.method === 'GET' && id && cs[4] === 'file') {
+        // 그 작업의 출력이 아니면 다른 작업의 것이든 없는 것이든 404 다. 파일을 가리키지 않는 출력은 저장한 바이트를 그대로 내주고, 가리키는
+        // 출력은 원본을 합쳐 흘려 준다. 원본을 지워 줄인 그림을 넣은 파일 수는 x-aic-reduced 로 알린다. 합친 크기가 한도를 넘으면 413 이다
+        let file: Awaited<ReturnType<ConceptScreens['outputFile']>>;
+        try {
+          file = await concepts.outputFile(cctx, id);
+        } catch (e) {
+          if (e instanceof AicError && e.code === 'RESOURCE_LIMIT') return json(res, 413, { ok: false, error: e.code, reason: e.reason, summary: e.message, details: e.details });
+          if (e instanceof AicError) return json(res, e.code === 'PERMISSION_DENIED' ? 403 : 404, { error: e.code === 'PERMISSION_DENIED' ? 'forbidden' : 'not found' });
+          throw e;
+        }
+        if (!file) return json(res, 404, { error: 'not found' });
+        const ascii = file.fileName.replace(/[^\x20-\x7e]|["\\]/g, '_');
+        res.writeHead(200, {
+          'content-type': file.mediaType,
+          'content-length': String(file.length),
+          'content-disposition': `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(file.fileName)}`,
+          'x-content-type-options': 'nosniff',
+          'cache-control': 'no-store',
+          'content-security-policy': DOWNLOAD_CSP,
+          'x-aic-reduced': String(file.reduced),
+          'x-aic-missing-files': String(file.missing),
+        });
+        if (Buffer.isBuffer(file.body)) res.end(file.body);
+        else await pipeline(file.body, res);
+        return undefined;
+      }
+      return json(res, 404, { error: 'not found' });
+    }
+    const g = /^\/api\/documents\/([^/]+)\/(artifacts|selections)(?:\/([^/]+))?$/.exec(url.pathname);
+    if (g) {
+      const gctx: RequestContext = { documentId: decodeURIComponent(g[1]), participant, tool: { name: 'host' } };
+      if (g[2] === 'artifacts' && req.method === 'GET') {
+        if (!g[3]) return json(res, 200, { ok: true, artifacts: await generations.listArtifacts(gctx) });
+        return json(res, 200, { ok: true, ...(await generations.readArtifact(gctx, decodeURIComponent(g[3]))) });
+      }
+      if (g[2] === 'selections' && req.method === 'POST' && !g[3]) return json(res, 200, await generations.select(gctx, (await body(req)) as SelectionInput));
+      if (g[2] === 'selections' && req.method === 'DELETE' && g[3] === 'current') return json(res, 200, await generations.clearSelection(gctx));
+      return json(res, 404, { error: 'not found' });
+    }
+    const m = /^\/api\/documents\/([^/]+)\/(screen|concept|memos|changes|operations|restore|undo|redo|undo-state|history|events|instances|instance-title|instance-active|groups|archive|link-option|external|switch|cursor|waiting|watch-waiting|activity)$/.exec(url.pathname);
+    if (!m) return json(res, 404, { error: 'not found' });
+    const ctx: RequestContext = { documentId: decodeURIComponent(m[1]), participant, tool: { name: 'host' } };
+    switch (m[2]) {
+      case 'screen': {
+        // 주 화면은 편집 인스턴스의 화면이다(032 10.1절). instance 를 주면 그 인스턴스의 화면 주소를 돌려준다.
+        const s = await reads.screenOf(ctx, url.searchParams.get('instance'));
+        // 알림으로 막은 플러그인(036 18절)의 화면은 올리지 않는다. ui 대신 blocked 를 주고, 화면은 그 자리에 경고를 보인다. 원문의 까닭은
+        // 사람 키에만 싣는다
+        const blocked = s.kind === 'link' ? null : blockedView(s.package);
+        if (blocked) return json(res, 200, { ok: true, ...s, blocked: (await isAi(participant)) ? { id: blocked.id, title: blocked.title, blocked: true } : blocked });
+        return json(res, 200, { ok: true, ui: `/plugin/${encodeURIComponent(s.package)}/ui/index.html`, ...s });
+      }
+      case 'concept': {
+        // scope 는 대상 하나({ target }), targets 는 쉼표로 이은 대상 목록({ targets })이다(032 18절 2번).
+        const scope = url.searchParams.get('scope');
+        const targets = url.searchParams.get('targets')?.split(',').filter(Boolean);
+        const picked = targets?.length ? { targets } : scope ? { target: scope } : null;
+        // 화면은 메모를 메모함 읽기(/memos)로 따로 읽으므로 개념 읽기에는 메모를 넣지 않는다
+        return json(res, 200, { ok: true, ...(await reads.readConcept(ctx, picked, url.searchParams.get('instance'), { forScreen: true })) });
+      }
+      case 'instances':
+        return json(res, 200, { ok: true, ...(await reads.readInstances(ctx)) });
+      case 'instance-title': {
+        // 인스턴스 이름 바꾸기(032 24절). { instance, title, base } 이고 base 는 화면이 마지막으로 다시 읽고 그린 revision 이다.
+        if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
+        const b = (await body(req)) as { requestId?: string; base?: string; instance?: string; title?: string };
+        const requestId = typeof b.requestId === 'string' && b.requestId !== '' ? b.requestId : randomUUID();
+        return json(res, 200, await engine.renameInstance(ctx, { requestId, base: b.base as string, instance: b.instance as string, title: b.title as string }));
+      }
+      case 'instance-active': {
+        // 화면 지우기와 되살리기(032 41.4절). { instance, active, base } 이고 active 가 false 면 지우기, true 면 되살리기다. 사람 키만 받고 AI 키는
+        // 작업 파일 지우기처럼 403 이다. 엔진도 참여자가 사람인지 다시 본다. 지우기의 closeGenerations 가 true 이면 그 화면의 끝나지 않은
+        // 생성을 함께 닫는다(032 41.9절)
+        if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
+        if (await isAi(participant)) return json(res, 403, { error: 'The person removes and restores screens on the screen. The AI cannot remove or restore them' });
+        const b = (await body(req)) as { requestId?: string; base?: string; instance?: string; instances?: unknown; active?: boolean; closeGenerations?: boolean };
+        const requestId = typeof b.requestId === 'string' && b.requestId !== '' ? b.requestId : randomUUID();
+        const close = b.closeGenerations !== undefined ? { closeGenerations: b.closeGenerations } : {};
+        // 여러 화면 지우기는 instances 로 보낸다(032 43.2절 6번). revision 하나이고 하나라도 걸리면 아무것도 지우지 않는다. 되살리기는 하나씩이다
+        if (b.instances !== undefined) {
+          if (b.active !== false) throw new AicError('INVALID_INPUT', 'instances is used only for removing (active false)');
+          return json(res, 200, await engine.deactivateInstances(ctx, { requestId, base: b.base as string, instances: b.instances as string[], ...close }));
+        }
+        return json(res, 200, await engine.setInstanceActive(ctx, { requestId, base: b.base as string, instance: b.instance as string, active: b.active as boolean, ...close }));
+      }
+      case 'groups': {
+        // 화면 그룹 바꾸기(032 43.2절 2번). { requestId, base, action, ... } 이고 사람 키만 받는다. AI 는 add_instance 의 group 으로 제안만 한다.
+        // 엔진도 참여자가 사람인지 다시 본다
+        if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
+        if (await isAi(participant)) return json(res, 403, { error: 'The person makes and changes screen groups on the screen. The AI suggests a group with group in add_instance' });
+        const b = (await body(req)) as Partial<GroupsRequest>;
+        const requestId = typeof b.requestId === 'string' && b.requestId !== '' ? b.requestId : randomUUID();
+        return json(res, 200, await groups.change(ctx, { ...b, requestId } as GroupsRequest));
+      }
+      case 'archive': {
+        // 보관 작업(032 43.3절, 43.4절). GET 은 그 작업의 보관 작업과 고를 수 있는 저장소, POST 는 고른 화면을 보관 작업으로 옮기기다. 사람 키만 받는다.
+        // 엔진도 참여자가 사람인지 다시 본다
+        if (await isAi(participant)) return json(res, 403, { error: 'The person moves screens to the archive work on the screen. The AI cannot move them' });
+        if (req.method === 'GET') {
+          const archive = await archives.archiveOf(ctx.documentId);
+          const storages = (await storageViews()).filter((v) => v.open).map((v) => ({ name: v.name, kind: v.kind, isDefault: v.isDefault }));
+          return json(res, 200, { ok: true, archive, storage: engine.storageOf(ctx.documentId) ?? null, storages });
+        }
+        if (req.method !== 'POST') return json(res, 405, { error: 'GET or POST' });
+        const b = (await body(req)) as Partial<ArchiveMoveRequest>;
+        const requestId = typeof b.requestId === 'string' && b.requestId !== '' ? b.requestId : randomUUID();
+        return json(res, 200, await archives.move(ctx, { ...b, requestId } as ArchiveMoveRequest));
+      }
+      case 'link-option': {
+        // 사람이 고르는 연결 설정(032 32절). { instance, field, value, base } 이고 value 가 null 이면 "고르지 않음" 이다. AI 키는 코어가 거절한다.
+        if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
+        const b = (await body(req)) as { requestId?: string; base?: string; instance?: string; field?: string; value?: string | null };
+        const requestId = typeof b.requestId === 'string' && b.requestId !== '' ? b.requestId : randomUUID();
+        // value 를 빼면 코어가 모양 검사로 거절한다. "고르지 않음" 은 null 로 보낸다.
+        return json(res, 200, await links.chooseOption(ctx, { requestId, base: b.base as string, instance: b.instance as string, field: b.field as string, value: b.value as string | null }));
+      }
+      case 'external': {
+        // 플러그인 화면에서 외부 연결 시작(032 44절). GET ?instance=&name= 은 상태와 호스트의 확인 창에 보일 것, POST { requestId, base, instance,
+        // name, confirmed? } 는 연결 만들기다. 주소는 받지 않는다(몸에 있어도 읽지 않는다). AI 키는 코어가 person_only 로 거절한다.
+        // POST { action: 'disconnect', instance, name? } 는 이 작업의 저장소에서 그 연결의 로그아웃이다(032 46.5절). 사람 키만 된다
+        if (req.method === 'GET') return json(res, 200, await external.state(ctx, { instance: url.searchParams.get('instance'), name: url.searchParams.get('name') }));
+        if (req.method !== 'POST') return json(res, 405, { error: 'GET or POST' });
+        const b = (await body(req)) as { action?: unknown; requestId?: unknown; base?: unknown; instance?: unknown; name?: unknown; confirmed?: unknown };
+        if (b.action === 'disconnect') return json(res, 200, await external.disconnect(ctx, { instance: b.instance, name: b.name } as ExternalDisconnectRequest));
+        if (b.action !== undefined && b.action !== 'connect') throw new AicError('INVALID_INPUT', 'action is connect or disconnect');
+        const requestId = typeof b.requestId === 'string' && b.requestId !== '' ? b.requestId : randomUUID();
+        return json(res, 200, await external.connect(ctx, { requestId, base: b.base, instance: b.instance, name: b.name, confirmed: b.confirmed } as ExternalConnectRequest));
+      }
+      case 'switch': {
+        // { to, base } 는 사람의 제안이고, { proposal, action, base } 는 띠의 답이다. base 는 화면이 마지막으로 다시 읽고 그린 revision 이다.
+        if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
+        const b = (await body(req)) as { requestId?: string; base?: string; to?: string; reason?: string; proposal?: string; action?: SwitchAction };
+        const requestId = typeof b.requestId === 'string' && b.requestId !== '' ? b.requestId : randomUUID();
+        if (b.to !== undefined) return json(res, 200, await switches.propose(ctx, { requestId, base: b.base as string, to: b.to, ...(b.reason ? { reason: b.reason } : {}) }));
+        return json(res, 200, await switches.act(ctx, { requestId, base: b.base as string, proposal: b.proposal as string, action: b.action as SwitchAction }));
+      }
+      case 'cursor': {
+        // 사람이 커서를 도로 가져온다(032 33절). { action: 'take' } 뿐이고 사람 키로만 받는다(코어가 본다). 저장하지 않는 상태라 기준이 없다.
+        if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
+        const b = (await body(req)) as { action?: unknown };
+        if (b.action !== 'take') throw new AicError('INVALID_INPUT', 'action is take');
+        return json(res, 200, await engine.takeCursorBack(ctx));
+      }
+      case 'memos': {
+        // 메모함은 플러그인 없이 읽는다(029 4.1절). ids 를 주면 그 메모들을, 주지 않으면 메모함 전체를 돌려준다.
+        const ids = url.searchParams.get('ids');
+        return json(res, 200, { ok: true, ...(await reads.readMemos(ctx, ids ? ids.split(',').filter(Boolean) : null)) });
+      }
+      case 'changes':
+        return json(res, 200, { ok: true, ...(await reads.readChanges(ctx, url.searchParams.get('since'))) });
+      case 'watch-waiting':
+      case 'waiting':
+        // aic watch 가 깨울 때 싣는 답의 재료(032 22절 1번). 요청한 참여자 기준이다.
+        // 사람의 지금 선택은 요청한 참여자가 read_selection 으로 아직 읽지 않았고 이 코어가 켜진 뒤에 만든 것일 때만 싣는다.
+        // 열린 옮기기 제안(proposal)도 함께 싣고, 모두 잠금을 기다리지 않는 읽기 전용 저장 작업 하나로 읽는다. aic watch 가 /instances 를 따로 읽지 않는다.
+        {
+          const { selection: sel, ...waiting } = await generations.readWatch(ctx);
+          const fresh = sel && sel.id !== activity.seenSelection(ctx.documentId, ctx.participant) && sel.at >= activity.startedAt ? sel : null;
+          // 요청한 참여자가 연 시작할 작업의 결과(032 2.4절 5번). 한 번만 싣는다.
+          return json(res, 200, { ok: true, ...waiting, selection: fresh, start: starts.outcomeFor(ctx.participant, m[2] === 'waiting') });
+        }
+      case 'activity': {
+        // 화면의 기다림 상자(032 22절 4번). 이 작업의 AI 참여자마다 메모리의 활동을 붙인다.
+        const ai: AiActivityView[] = (await reads.aiParticipants(ctx)).map((a) => ({ ...a, ...activity.view(ctx.documentId, a.participant) }));
+        return json(res, 200, { ok: true, ai });
+      }
+      case 'history':
+        return json(res, 200, { ok: true, ...(await reads.readHistory(ctx, url.searchParams.get('at') ?? '')) });
+      case 'operations': {
+        if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
+        return json(res, 200, await engine.apply(ctx, (await body(req)) as OperationRequest));
+      }
+      case 'restore': {
+        if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
+        return json(res, 200, await engine.restore(ctx, (await body(req)) as { requestId: string; base: string; to: string }));
+      }
+      case 'undo':
+      case 'redo': {
+        // 사람의 되돌리기와 다시 하기(032 42.4절). { requestId, base, instance } 이고 사람 키만 받는다. AI 키는 화면 지우기처럼 403 이고 AI 는
+        // restore 를 쓴다. 엔진도 참여자가 사람인지 다시 본다
+        if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
+        if (await isAi(participant)) return json(res, 403, { error: 'The person does undo and redo on the screen. The AI uses restore' });
+        const b = (await body(req)) as { requestId?: string; base?: string; instance?: string };
+        const requestId = typeof b.requestId === 'string' && b.requestId !== '' ? b.requestId : randomUUID();
+        const input = { requestId, base: b.base as string, instance: b.instance as string };
+        return json(res, 200, m[2] === 'undo' ? await undos.undo(ctx, input) : await undos.redo(ctx, input));
+      }
+      case 'undo-state': {
+        // 그 화면에서 되돌리거나 다시 할 수 있는지와 다음 단계의 요약(032 42.4절 4번). instance 를 빼면 편집 인스턴스다. 사람 키만 받는다
+        if (await isAi(participant)) return json(res, 403, { error: 'Only the person\'s screen reads the undo state' });
+        return json(res, 200, await undos.state(ctx, url.searchParams.get('instance')));
+      }
+      case 'events': {
+        // AI 키의 연결이 열려 있는 동안 그 AI 가 지켜보는 것으로 본다(032 22절 2번). 사람 키의 연결은 넣지 않는다.
+        const ai = await isAi(participant);
+        if (req.socket.destroyed) return undefined;
+        res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
+        res.write(': connected\n\n');
+        const set = listeners.get(ctx.documentId) ?? new Set();
+        listeners.set(ctx.documentId, set);
+        set.add(res);
+        req.on('close', () => set.delete(res));
+        if (ai) {
+          activity.open(ctx.documentId, participant);
+          res.on('close', () => {
+            set.delete(res);
+            activity.close(ctx.documentId, participant);
+          });
+        }
+        return undefined;
+      }
+    }
+    return undefined;
+  };
+
+  /**
+   * 승인 서버에서 돌아오는 주소(032 31.6절, 10.3절). 키 없이 열린다. 기다리는 승인 요청의 state 가 맞을 때만 토큰을 적고, 응답은 한
+   * 줄이며 비밀값과 바깥 글(승인 서버의 error_description 같은 것)을 싣지 않는다.
+   */
+  const handleCallback = async (req: http.IncomingMessage, res: http.ServerResponse, url: URL) => {
+    const done = req.method === 'GET' ? await links.oauthCallback(url.searchParams) : false;
+    res.writeHead(done ? 200 : 400, {
+      'content-type': 'text/html; charset=utf-8',
+      'content-security-policy': CALLBACK_CSP,
+      'x-content-type-options': 'nosniff',
+      'cache-control': 'no-store',
+      'referrer-policy': 'no-referrer',
+    });
+    const language = languages.language;
+    const line = CALLBACK_TEXT[language] ?? CALLBACK_TEXT.en;
+    res.end(`<!doctype html><html lang="${language}"><meta charset="utf-8"><title>AIC</title><p>${done ? line.done : line.failed}</p>`);
+  };
+
+  const handler = async (req: http.IncomingMessage, res: http.ServerResponse) => {
+    const url = new URL(req.url ?? '/', 'http://local');
+    // 돌아오는 주소는 승인 서버의 화면에서 브라우저가 이끌려 오므로 Origin 은 보지 않는다. Host 는 다른 주소를 막으려고 본다. state 가
+    // 맞지 않으면 아무것도 쓰지 않으므로 다른 사이트가 이 주소를 열게 해도 쓸 것이 없다.
+    // lan 이어도 이 컴퓨터의 Host 만 받는다. 외부 연결 로그인은 코어가 도는 컴퓨터의 브라우저에서 한다(install-and-cli.md 12절 3번)
+    if (url.pathname === '/oauth/callback') {
+      const wrongHost = checkLocalRequest({ host: req.headers.host }, port);
+      if (wrongHost) return json(res, 403, { error: wrongHost });
+      return handleCallback(req, res, url);
+    }
+    const refused = checkLocalRequest({ origin: req.headers.origin, host: req.headers.host }, port, lan);
+    if (refused) return json(res, 403, { error: refused });
+
+    // 화면 파일에는 작업의 내용이 없다. 내용은 키를 단 API 로만 나간다.
+    if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) return sendFile(res, path.join(hostUiDir, 'index.html'), HOST_CSP);
+    if (req.method === 'GET' && url.pathname === '/host.js') return sendFile(res, path.join(hostUiDir, 'host.js'), HOST_CSP);
+    // 영어 화면의 사전. 한국어 원문을 열쇠로 한 글 묶음이고 host.js 앞에 읽는다
+    if (req.method === 'GET' && url.pathname === '/lang-en.js') return sendFile(res, path.join(hostUiDir, 'lang-en.js'), HOST_CSP);
+    const pluginFile = /^\/plugin\/([^/]+)\/ui\/([\w.-]+)$/.exec(url.pathname);
+    if (req.method === 'GET' && pluginFile) {
+      const plugin = plugins.get(decodeURIComponent(pluginFile[1]));
+      if (!plugin?.dir) return json(res, 404, { error: 'not found' });
+      // 알림으로 막은 플러그인(036 18절)의 화면 파일은 내주지 않는다. 대표 아이콘은 그림(img)으로만 보이고 검사를 지난 파일이라 내준다
+      if (engine.advisory(plugin)?.blocked && `ui/${pluginFile[2]}` !== plugin.manifest.icon) return json(res, 403, { error: 'This plugin was blocked by a notice from the registry site' });
+      return sendFile(res, path.join(plugin.dir, 'ui', pluginFile[2]), PLUGIN_CSP);
+    }
+
+    const needsKey = url.pathname === '/mcp' || url.pathname.startsWith('/api/');
+    if (!needsKey) return json(res, 404, { error: 'not found' });
+    const participant = await auth.identifyHeader(req.headers.authorization);
+    if (!participant) return json(res, 401, { error: 'An access key is required' });
+    if (url.pathname === '/mcp') return handleMcp(req, res, participant);
+    return handleApi(req, res, url, participant);
+  };
+
+  const server = http.createServer((req, res) => {
+    handler(req, res).catch((thrown) => {
+      // 읽기에서 DB 를 기다리다 넘은 것과 열지 못한 저장소의 작업도 다른 오류처럼 응답에 코드로 적는다. 저장소 화면의 거절은 글 그대로다.
+      const e =
+        thrown instanceof StoreBusyError || thrown instanceof StorageUnavailableError
+          ? new AicError(thrown.code, thrown.message)
+          : thrown instanceof StorageRequestError
+            ? new AicError('INVALID_INPUT', thrown.message, thrown.reason, undefined, thrown.details)
+            : thrown;
+      if (e instanceof AicError) {
+        if (!res.headersSent) {
+          json(res, 200, { ok: false, error: e.code, ...(e.reason ? { reason: e.reason } : {}), summary: e.message, ...(e.details !== undefined ? { details: e.details } : {}) });
+        }
+        return;
+      }
+      console.error(e);
+      if (!res.headersSent) json(res, 500, { error: 'Internal core error' });
+      else res.end();
+    });
+  });
+
+  // 요청을 한 번도 보내지 않은 소켓. 브라우저가 미리 붙여 두는 소켓이 그렇다. Node 는 닫을 때 이런 소켓을 쉬는 연결로 보지 않아
+  // 헤더 시간 한도(60초)가 지날 때까지 닫기가 끝나지 않는다. 닫을 때 이 소켓만 끊는다.
+  const silent = new Set<Socket>();
+  server.on('connection', (socket) => {
+    // lan 이면 0.0.0.0 에서 받으므로, 이 컴퓨터와 192.168.0.0/16 밖에서 온 연결은 요청을 읽기 전에 끊는다(install-and-cli.md 12절 2번)
+    if (lan && !lanPeerAllowed(socket.remoteAddress)) {
+      socket.destroy();
+      return;
+    }
+    silent.add(socket);
+    socket.once('close', () => silent.delete(socket));
+  });
+  server.on('request', (req) => silent.delete(req.socket));
+
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    const host = lan ? '0.0.0.0' : '127.0.0.1';
+    server.listen(opts.port ?? 0, host, () => {
+      const addr = server.address();
+      port = typeof addr === 'object' && addr ? addr.port : port;
+      // OAuth 의 돌아오는 주소는 이 포트의 /oauth/callback 이다(032 31.6절). 포트가 바뀌면 등록한 client 를 다시 등록한다.
+      links.setCallbackBase(`http://127.0.0.1:${port}`);
+      resolve({
+        port,
+        url: `http://127.0.0.1:${port}`,
+        address: typeof addr === 'object' && addr ? addr.address : host,
+        notifyAiConnection: () => broadcast('ai', ''),
+        close: async () => {
+          for (const set of listeners.values()) for (const r of set) r.end();
+          for (const r of globalListeners) r.end();
+          for (const s of sessions.values()) await s.transport.close();
+          if (!opts.links) await links.close();
+          await new Promise<void>((done) => {
+            server.close(() => done());
+            for (const socket of silent) socket.destroy();
+          });
+        },
+      });
+    });
+  });
+}

@@ -1,0 +1,55 @@
+{
+  "id": "aic.plan",
+  "version": "0.2.6",
+  "dataVersion": 1,
+  "title": "Task Tree",
+  "license": "Apache-2.0",
+  "protocol": "0.1",
+  "logic": "dist/logic.js",
+  "ui": "ui/index.html",
+  "icon": "ui/icon.svg",
+  "manual": "docs/manual.md",
+  "samples": [
+    {
+      "id": "reading-class",
+      "title": "Break down a children's reading class plan and adjust it to a changed condition",
+      "about": "AI breaks the person's outline into branches and three questions. The person answers by choosing an option, writing an answer and leaving one to AI. When the person adds a class for parents, AI asks the room question again and fixes the plan. AI played the person on the real screen. Record in Korean",
+      "file": "samples/reading-class.json"
+    },
+    {
+      "id": "kimchi-day",
+      "title": "The person reshapes a family kimchi-making plan on the screen",
+      "about": "On the screen, the person drags, moves out, renames and removes branches, edits the goal, adds and chooses an option, and connects a dependency. AI follows that shape and asks a new question about a shortage it found. AI played the person on the real screen. Record in Korean",
+      "file": "samples/kimchi-day.json"
+    },
+    {
+      "id": "meeting-outline",
+      "title": "Use a presentation plan together with an outline tree",
+      "about": "Task Tree and Tree (aic.tree) in one piece of work. While writing an outline in Tree, AI leaves a core memo about a plan change, comes back to apply it, and links an outline node with link.add. AI played the person on the real screen. Record in Korean",
+      "file": "samples/meeting-outline.json"
+    }
+  ],
+  "about": "A screen that breaks a goal and its conditions, written by you in plain text, into a tree. The result you want and the conditions to keep are at the top, and the AI spreads sub-goals and action plans below them as branches. For details it can decide by itself, the AI writes the method and a short reason and moves on. Only where it needs to know your taste or what you will accept does it attach a question and options to that branch. You look at the whole outline, pick branches, answer questions or leave them to the AI, move branches, and edit the goal at the top. The AI fills in the remaining branches to fit your answers and the edited goal, links the result of the work to its branch, and checks that it fits the purpose. It suits setting only the direction of a large job and leaving the action plan to the AI, and keeping each question next to the task it belongs to. The outline can also play by itself as a moving SVG for a slide: you record what to unfold, and the AI smooths it.",
+  "requires": {
+    "os": "any",
+    "external": []
+  },
+  "examples": [
+    {
+      "ask": "I want to give only the broad direction of a development job and have the AI write the action plan",
+      "does": "Write the goal and conditions at the top. The AI spreads sub-goals and tasks as branches, and you check that the whole matches what you had in mind."
+    },
+    {
+      "ask": "The AI asks many questions and I lose track of which task each one is about",
+      "does": "Each question is attached to its branch with the reason, the options, a recommendation and what would change. Answers stay in the tree, so the same question is not asked again."
+    },
+    {
+      "ask": "The goal changed midway and the plan needs to be redone",
+      "does": "Edit the goal at the top. The AI rechecks and fixes the affected branches and questions, and records what changed."
+    },
+    {
+      "ask": "I want a plan in my slide that unfolds branch by branch by itself",
+      "does": "Press the round record button, expand branches and press the focus icon in the order you want, and stop. Tell the AI to make it play smoothly, check it with Play, and save the moving SVG file."
+    }
+  ]
+}

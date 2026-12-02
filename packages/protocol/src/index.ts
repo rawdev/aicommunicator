@@ -1,0 +1,1438 @@
+// 코어와 플러그인과 화면이 함께 쓰는 형식(017 3.1절). 동작하는 코드는 canonicalJson, 형식 검사, 결과물의 구간 나누기뿐이다.
+
+export type RecordId = string; // "n1", "s3", "p1", "mp1"
+export type TempName = string; // "$사실"
+export type RevisionId = string; // "h17"
+export type ParticipantId = string;
+
+export interface RecordValue {
+  id: RecordId;
+  type: string;
+  owner: RecordId | null; // 인스턴스 record 는 코어 몫이라 비운다(011 5.1절)
+  content: unknown;
+}
+
+/** plan 이 내는 변경 하나. after 가 null 이면 지운다. */
+export interface Change {
+  id: RecordId | TempName;
+  type: string;
+  after: unknown | null;
+  prefix?: string; // 새 record 의 id 앞 글자. 정의한 쪽이 정한다(011 5.1절)
+  refs?: Record<string, RecordId | TempName>; // 위치 참조. 내용 참조는 넣지 않는다
+  moved?: boolean; // 위치 참조로 삼은 쪽에 "옮겨졌다" 고 알리기 위한 표시
+}
+
+export interface ContentRef {
+  from: RecordId;
+  to: RecordId;
+  kind: string;
+  /** 무른 참조. 대상이 지워져도 부딪힘이나 거절이 아니라 알림이 된다(029 6절). */
+  soft?: boolean;
+}
+
+export type NoticeKind = 'position_moved' | 'position_removed' | 'ref_changed' | 'display_text_differs' | 'ref_target_removed';
+
+/** 코어 메모의 글 조각. text 는 표시를 쓸 때의 글자이고, 대상이 지워져도 이 글자로 보인다(029 2.1절). */
+export type CoreSegment = string | { ref: RecordId; text: string };
+
+/** 코어가 예약한 조작 이름의 앞 글자와 id 앞 글자(029 2.1절, 3.1절). */
+export const CORE_OP_PREFIX = 'core.';
+export const CORE_ID_PREFIXES: readonly string[] = ['memo', 'intent'];
+export const INTENT_ID = 'intent1';
+
+/** 코어 record 의 id 인가. 앞 글자가 예약돼 있어 플러그인 record 와 겹치지 않는다. */
+export function isCoreId(id: string): boolean {
+  return /^(memo|intent)\d+$/.test(id);
+}
+
+export interface Notice {
+  kind: NoticeKind;
+  record: RecordId;
+  by?: ParticipantId;
+  detail?: unknown;
+  message?: string; // 사람이 읽는 글. 읽을 때 코어가 단다
+}
+
+export type ErrorCode =
+  | 'STALE_BASE'
+  | 'INVALID_INPUT'
+  | 'INVALID_STATE'
+  | 'CONFLICT'
+  | 'TARGET_NOT_FOUND'
+  | 'UNSUPPORTED_CAPABILITY'
+  | 'INCOMPATIBLE_VERSION'
+  | 'PERMISSION_DENIED'
+  | 'RESOURCE_LIMIT'
+  | 'PLUGIN_FAILURE'
+  | 'REQUEST_ID_REUSED'
+  | 'STORE_BUSY';
+
+export const ERROR_CODES: readonly ErrorCode[] = [
+  'STALE_BASE',
+  'INVALID_INPUT',
+  'INVALID_STATE',
+  'CONFLICT',
+  'TARGET_NOT_FOUND',
+  'UNSUPPORTED_CAPABILITY',
+  'INCOMPATIBLE_VERSION',
+  'PERMISSION_DENIED',
+  'RESOURCE_LIMIT',
+  'PLUGIN_FAILURE',
+  'REQUEST_ID_REUSED',
+  // 다른 프로세스가 같은 SQLite 파일에 쓰고 있어 기다리다 넘었다(032 2.2절)
+  'STORE_BUSY',
+];
+
+/** 옮기기와 편집 인스턴스의 거절 이유(032 3.3절, 3.4절). 오류 코드는 모두 INVALID_STATE 다. */
+export type SwitchReason = 'not_editing_instance' | 'switched_since_base' | 'switch_pending' | 'proposal_closed' | 'stale_view';
+export const SWITCH_REASONS: readonly SwitchReason[] = ['not_editing_instance', 'switched_since_base', 'switch_pending', 'proposal_closed', 'stale_view'];
+
+/** 인스턴스의 종류(032 3.1절). 외부 연결 인스턴스의 패키지는 aic.link 이고 코어에 들어 있다. */
+export type InstanceKind = 'concept' | 'link';
+
+/** 작업의 인스턴스 하나. 인스턴스 record 의 내용에 이름과 종류를 더한 것이다. */
+export interface InstanceInfo {
+  id: RecordId;
+  kind: InstanceKind;
+  package: string;
+  version: string;
+  dataVersion: number;
+  title: string;
+  active: boolean;
+  /** 사람이 지운 화면이다(032 41절). active 가 false 인 것과 같고, AI 가 "비활성" 의 뜻을 따로 알지 않아도 되게 함께 싣는다. 지우지 않았으면 없다. */
+  removed?: true;
+  /** 그 화면이 든 그룹의 id(032 43.2절). 그룹 밖이면 null 이다. */
+  group: string | null;
+  /**
+   * 보관 작업으로 옮긴 화면이다(032 43.4절 2번). 이 작업에는 인스턴스 record 만 표시로 남고 active 는 false 다. document 는 보관 작업의 id,
+   * instance 는 그 작업에서 받은 id 다. 옮기지 않았으면 없다. 옮긴 화면에는 removed 가 없다.
+   */
+  movedTo?: MovedTo;
+  connection?: string;
+  /**
+   * 이 컴퓨터의 플러그인으로 열리지 않거나, 같은 버전인데 코드가 바뀐 것을 알리는 한 줄(036 9절, 14.4절). 문제가 없으면 없다.
+   * unopenable 이 참이면 열리지 않는다.
+   */
+  notice?: string;
+  unopenable?: boolean;
+}
+
+/** 보관 작업으로 옮긴 화면이 간 곳(032 43.4절 2번). */
+export interface MovedTo {
+  document: string;
+  instance: RecordId;
+}
+
+/**
+ * 화면 그룹 하나(032 43.2절). 공통 record(type group, owner 없음)의 내용에 id 를 더한 것이다. order 가 작은 것이 앞이다. suggested 는 AI 가
+ * add_instance 의 group 으로 제안했고 사람이 아직 확정하지 않은 그룹이다. instances 는 그 그룹에 든 화면의 id 이고 옮긴 화면은 들지 않는다.
+ */
+export interface GroupInfo {
+  id: RecordId;
+  name: string;
+  order: number;
+  suggested: boolean;
+  instances: RecordId[];
+}
+
+/**
+ * 화면 그룹 바꾸기(032 43.2절). 사람만 한다. action 마다 쓰는 칸이 다르다.
+ * - add: name(새 그룹의 이름), instances(함께 넣을 화면, 없어도 된다)
+ * - rename: group, name
+ * - remove: group. 그룹만 지우고 그 화면은 그룹 밖으로 간다
+ * - move: instances, group(넣을 그룹, null 이면 그룹 밖으로)
+ * - confirm: group. AI 가 제안한 그룹을 확정한다
+ * - order: groups(그룹 id 전체를 보일 차례로)
+ */
+export interface GroupsRequest {
+  requestId: string;
+  base: RevisionId;
+  action: 'add' | 'rename' | 'remove' | 'move' | 'confirm' | 'order';
+  group?: string | null;
+  name?: string;
+  instances?: string[];
+  groups?: string[];
+}
+
+/** 여러 화면을 함께 지우거나 옮길 때 화면 하나가 걸린 까닭(032 43.2절 6번). reason 은 41.2절 표의 것과 referenced_by 같은 것이다. */
+export interface InstanceRefusal {
+  instance: RecordId;
+  reason: string;
+  /** generation_open 이면 그 화면의 끝나지 않은 생성, referenced_by 면 가리키는 곳이다. */
+  openGenerations?: OpenGenerationView[];
+  referencedBy?: Array<{ record: RecordId; owner: RecordId | null; target: RecordId }>;
+}
+
+/**
+ * 여러 화면 지우기(032 43.2절 6번). revision 하나로 지운다. 하나라도 41.2절의 거절에 걸리면 아무것도 바꾸지 않고 걸린 화면과 까닭을 모두
+ * details.refused 로 돌려준다. closeGenerations 는 41.9절과 같다.
+ */
+export interface DeactivateInstancesRequest {
+  requestId: string;
+  base: RevisionId;
+  instances: string[];
+  closeGenerations?: boolean;
+}
+
+/**
+ * 보관 작업으로 옮기기(032 43.4절 1번과 2번). 사람만 한다. moveId 는 화면이 옮기기마다 정하는 id 이고, 2번이 실패해 같은 moveId 로 다시
+ * 부르면 1번(보관 작업에 넣기)은 이미 넣은 것을 알고 건너뛴다. storage 는 처음 옮길 때 보관 작업을 만들 저장소다. 빼면 원래 작업과 같은
+ * 저장소이고(rawdev 2026-11-30), 보관 작업이 이미 있으면 쓰지 않는다.
+ */
+export interface ArchiveMoveRequest {
+  requestId: string;
+  base: RevisionId;
+  instances: string[];
+  moveId: string;
+  storage?: string;
+}
+
+/** 지금 편집 인스턴스(032 3.5절). 쓰기 응답과 편집 인스턴스에 걸린 거절에 붙는다. */
+export interface EditingInfo {
+  id: RecordId;
+  title: string;
+  kind: InstanceKind;
+}
+
+/**
+ * 커서(999 3.1절, 032 33절). 작업마다 누가 개념을 고치는지다. holder 가 ai 면 participant 가 그 AI 이고 사람은 기다린다.
+ * since 는 지금 쥔 쪽이 쥔 때이고, 한 번도 넘어간 적이 없으면 null 이다. 코어의 메모리에만 있다.
+ * 커서를 쥐는 것은 AI 대화(MCP 세션)이고(032 33절 12번), 그 대화가 MCP 로 왔으면 app, label, ip 가 붙는다. 옛 코어와 MCP 가 아닌 AI 요청에는
+ * 없으므로 화면은 없을 때 "AI" 로 보인다.
+ */
+export interface CursorView {
+  holder: 'human' | 'ai';
+  participant: ParticipantId | null;
+  since: string | null;
+  /** 쥔 대화의 앱 이름(MCP initialize 의 clientInfo.name, 없으면 AI). 앱이 스스로 알리는 값이다. */
+  app?: string;
+  /** 쥔 대화의 보이는 이름 "<앱> (conversation <n>)". n 은 코어를 켠 뒤 그 앱의 연결을 처음 본 차례다. */
+  label?: string;
+  /** 쥔 대화의 IP. 이 컴퓨터(loopback)가 아닐 때만 있다. */
+  ip?: string;
+}
+
+export type SwitchStatus = 'waiting_human' | 'waiting_ai' | 'needs_resolution' | 'committed' | 'declined' | 'replaced' | 'cancelled';
+/** 열린 제안의 상태. 작업마다 열린 제안은 하나다(032 3.4절). */
+export const OPEN_SWITCH_STATUSES: readonly SwitchStatus[] = ['waiting_human', 'waiting_ai', 'needs_resolution'];
+
+/**
+ * direct 는 사람이 화면에서 고른 목적지로 AI 의 확인 없이 바로 옮긴 것이다(032 3.4절, rawdev 2026-11-22).
+ * ai_direct 는 커서를 쥔 AI 가 사람의 동의 없이 바로 옮긴 것이다(032 33절 11번, rawdev 2026-11-25).
+ */
+export type SwitchMode = 'agreed' | 'without_ai' | 'direct' | 'ai_direct';
+
+/** 옮기기 제안(032 5절 switch_proposals). 화면의 띠와 AI 의 응답이 같은 모양을 읽는다. */
+export interface SwitchProposalView {
+  id: string;
+  from: RecordId;
+  to: RecordId;
+  toTitle: string;
+  proposedBy: ParticipantId;
+  proposedByKind: 'human' | 'ai';
+  reason: string | null;
+  base: RevisionId;
+  status: SwitchStatus;
+  /** AI 의 마지막 답. 그 기준 revision 까지만 동의가 유효하다. */
+  aiAnswer: { accept: boolean; reason: string | null; base: RevisionId } | null;
+  /** 사람이 마지막으로 확인한 화면의 기준 revision. */
+  humanBase: RevisionId | null;
+  commitRevision: RevisionId | null;
+  createdAt: string;
+  closedAt: string | null;
+}
+
+/**
+ * aic watch 가 AI 를 깨울 때 싣는 답의 재료(032 22절 1번, GET /api/documents/:id/waiting). latest 는 read_concept 가 주는
+ * 기준과 같은 마지막 revision 이다. pending 은 요청한 참여자의 몫이 아닌 아직 공통에 들지 않은 변경을 시간 순으로 열 개까지
+ * 싣고, 나머지는 more 에 개수만 적는다.
+ */
+export interface WaitingRead {
+  latest: RevisionId;
+  pending: Array<{ revision: RevisionId; participant: ParticipantId; name: string; summary: string }>;
+  more: number;
+  /**
+   * 요청한 참여자가 아직 read_selection 으로 읽지 않은 사람의 지금 선택(rawdev 2026-11-18). 없거나, 이 코어가 켜지기 전에 만든
+   * 선택이면 null 이다. 이 칸이 없는 옛 코어는 선택으로 깨우지 않는다.
+   */
+  selection?: WaitingSelection | null;
+  /**
+   * 열린 옮기기 제안. /instances 의 proposal 과 같다. aic watch 가 이 읽기 하나로 깨울지 정한다(032 22절 7번). 이 칸이 없는 옛 코어에서는
+   * aic watch 가 /instances 를 따로 읽는다.
+   */
+  proposal?: SwitchProposalView | null;
+}
+
+/** 사람의 지금 선택 하나의 요약. kind 는 개념 화면에서 가리킨 것(concept)인지 결과물 글에서 고른 것(artifact)인지다. */
+export interface WaitingSelection {
+  id: string;
+  kind: 'concept' | 'artifact';
+  /** 고른 사람의 이름. */
+  name: string;
+  /** 개념 화면 선택이면 인스턴스 id, 결과물 선택이면 결과물 id. */
+  where: string;
+  /** 사람이 화면에 쓴 말. */
+  said: string | null;
+  at: string;
+}
+
+/**
+ * AI 참여자 한 명의 지금 활동(032 22절 2번, GET /api/documents/:id/activity). 코어가 메모리에만 둔다. watching 은 그 참여자의
+ * 키로 열린 알림 연결이 있는지, lastCall 은 마지막으로 부른 MCP 도구, doing 은 AI 가 요청의 doing 칸에 스스로 적은 한 줄이다.
+ */
+export interface AiActivityView {
+  participant: ParticipantId;
+  name: string;
+  watching: boolean;
+  /** 지켜보던 연결이 마지막으로 닫힌 때. 제안 뒤라면 aic watch 가 AI 를 깨운 것이다(032 22절 4번). */
+  watchEndedAt: string | null;
+  lastCall: { tool: string; at: string } | null;
+  doing: { text: string; at: string } | null;
+}
+
+/** switch revision 의 원인(032 3.4절 commit 5번). */
+export interface SwitchCause {
+  proposal: string;
+  from: RecordId;
+  to: RecordId;
+  mode: SwitchMode;
+  proposedBy: ParticipantId;
+  /** AI 확인 없이 옮길 때(without_ai, direct)와 AI 가 바로 옮길 때(ai_direct) 남긴, AI 가 아직 보지 않은 사람의 변경. */
+  pendingHuman: RevisionId[];
+  /** AI 가 바로 옮길 때(ai_direct) 적은 이유. 동의를 묻는 띠가 없으므로 화면이 옮긴 뒤에 보인다. 다른 방식에는 없다. */
+  reason?: string;
+}
+
+export interface OperationStep {
+  op: string;
+  as?: TempName;
+  input?: Record<string, unknown>;
+}
+
+export interface HumanWords {
+  text: string;
+  source: 'screen' | 'relayed_by_ai';
+  at?: string;
+}
+
+export interface Cause {
+  ops?: OperationStep[];
+  humanWords?: HumanWords[];
+  selection?: string;
+  /**
+   * 이 요청에 건넨 결과물과 범위(033 4.1절). 건넨 사실이지 들인 범위가 아니다. keys 는 대응 순서로 정리했고,
+   * 요청에서 뺐으면 건넨 모든 키다. 결과물의 글은 넣지 않는다.
+   */
+  artifact?: { id: string; keys: string[] };
+  /** 사람이 이 부딪힘이나 되돌리기에 답한 말. 변경을 일으킨 말(humanWords)과 다르다(999 3절). */
+  choice?: HumanWords;
+  /**
+   * 이 조작의 원인이 된 보고 id 들(032 5절 "보고를 원인으로 한 조작"). 원인으로 남긴 것이지 처리한 것이 아니다. 처리는
+   * settle_reports 로 따로 남긴다.
+   */
+  reports?: string[];
+}
+
+/** 조작에 건넬 결과물(033 4.1절). keys 는 건넬 구간의 키이고(스토리는 장면 id), 빼면 결과물의 모든 구간이다. */
+export interface ArtifactRequest {
+  id: string;
+  keys?: string[];
+}
+
+/**
+ * 결과물의 구간 하나. 대응의 키와 이름, 저장된 글에서 잘라 낸 그 구간의 글이다(033 4.1절). 글 결과물의 모양이고,
+ * 글이 아닌 결과물은 종류 칸을 더해 넓힌다. text 를 모든 종류의 영구 필수 칸으로 약속하지 않는다.
+ */
+export interface ArtifactSectionText {
+  key: string;
+  label: string;
+  text: string;
+}
+
+/** 플러그인의 CallContext.artifact(033 4.1절). sections 는 저장된 대응 순서대로, 요청의 keys 로 좁힌 구간이다. */
+export interface PassedArtifact {
+  id: string;
+  /** 그 결과물이 확정 안 된 변경을 포함해 만들어졌는가(030). */
+  unconfirmed: boolean;
+  sections: ArtifactSectionText[];
+}
+
+export interface OperationRequest {
+  requestId: string;
+  base: RevisionId;
+  instance?: RecordId;
+  steps: OperationStep[];
+  selection?: string;
+  /** 조작에 건넬 결과물. 플러그인은 CallContext.artifact 로 읽는다. resolves, take 와 함께 보내지 않는다(033 4.1절). */
+  artifact?: ArtifactRequest;
+  humanWords?: string;
+  resolves?: string[];
+  /** 부딪힘을 풀 때 고르는 쪽. 고르지 않은 쪽의 revision 을 통째로 철회한다. 조작과 함께 보내지 않는다. */
+  take?: 'mine' | 'theirs';
+  chosenByHuman?: string;
+  /** 이 조작의 원인이 된 보고 id 들. revision 의 cause.reports 에 남는다(032 5절). */
+  reports?: string[];
+}
+
+export interface RestoreRequest {
+  requestId: string;
+  base: RevisionId;
+  to: RevisionId;
+  records?: RecordId[];
+  chosenByHuman?: string;
+}
+
+export interface MergedInfo {
+  revision: RevisionId;
+  from: string[];
+  revisions: RevisionId[];
+  records: RecordId[];
+}
+
+export interface ConflictSide {
+  participant: ParticipantId | null;
+  revision: RevisionId;
+  record: RecordId;
+  content: unknown | null;
+  name?: string; // 사람이 읽는 참여자 이름. 읽을 때 코어가 단다
+}
+
+export interface Conflict {
+  id: string;
+  record: RecordId;
+  reason: 'same_record' | 'ref_deleted';
+  sides: ConflictSide[];
+  resolvedBy?: RevisionId | null;
+}
+
+export interface PendingChange {
+  revision: RevisionId;
+  participant: ParticipantId;
+  summary: string;
+  changes: Array<{
+    record: RecordId;
+    type: string;
+    /** 코어 record 는 null 이다. 화면이 다른 참여자의 변경을 얹을 때 이 값을 쓴다(029 5.2절). */
+    owner: RecordId | null;
+    action: 'add' | 'update' | 'remove' | 'move';
+    before: unknown | null;
+    after: unknown | null;
+  }>;
+}
+
+export interface OperationOk {
+  ok: true;
+  revision: RevisionId;
+  ids: Record<TempName, RecordId>;
+  created: RecordId[];
+  summary: string;
+  /** 보정으로 철회해 공통에 넣지 않은 revision. */
+  withdrawn?: RevisionId[];
+  merged: MergedInfo | null;
+  others_pending: PendingChange[];
+  notices: Notice[];
+  conflicts: Conflict[];
+  /** 지금 편집 인스턴스(032 3.5절). B 단계 앞에 저장한 응답에는 없다. */
+  editing?: EditingInfo;
+  /** 열린 옮기기 제안. 없으면 빠진다. */
+  switch_proposal?: SwitchProposalView;
+}
+
+export interface OperationFail {
+  ok: false;
+  error: ErrorCode;
+  reason?: string;
+  summary: string;
+  latest?: RevisionId;
+  conflicts?: Conflict[];
+  /** 거절의 세부. 스티커가 있는 메모를 지울 때 그 스티커 목록이, switched_since_base 에는 그 switch 가 든다. */
+  details?: unknown;
+  /** 편집 인스턴스와 옮기기에 걸린 거절에 붙는다(032 3.3절, 3.4절). */
+  editing?: EditingInfo;
+  switch_proposal?: SwitchProposalView;
+  /** 화면 지우기의 generation_open 거절에 붙는 그 화면의 끝나지 않은 생성. 시작한 차례대로다(032 41.9절 1번). */
+  openGenerations?: OpenGenerationView[];
+}
+
+/** 끝나지 않은 생성 하나(032 41.9절). participant 는 시작한 참여자의 id, startedAt 은 begin_generation 을 받은 때다. */
+export interface OpenGenerationView {
+  id: string;
+  participant: ParticipantId;
+  startedAt: string;
+}
+
+/**
+ * 인스턴스 더하기(032 3.2절). 개념 인스턴스는 코어에 올린 패키지(package)로, 외부 연결 인스턴스는 이 컴퓨터의 연결 정의
+ * 파일에 있는 이름(connection)으로 더한다. connection 을 주면 package 는 빼거나 aic.link 다.
+ */
+export interface AddInstanceRequest {
+  requestId: string;
+  base: RevisionId;
+  package?: string;
+  title?: string;
+  connection?: string;
+  /**
+   * 넣을 그룹(032 43.2절 3번). 있는 그룹의 id 나 이름이면 그 그룹에 넣고, 같은 이름의 그룹이 없는 이름이면 코어가 AI 가 제안한 그룹
+   * (suggested)을 만들어 넣는다. 빼면 그룹 밖이다.
+   */
+  group?: string;
+}
+
+/**
+ * 인스턴스 이름 바꾸기(032 24절). 인스턴스 record 의 title 만 바꾸고 공통 history 에 바로 넣는다. 편집 인스턴스가 아니어도 된다.
+ */
+export interface RenameInstanceRequest {
+  requestId: string;
+  base: RevisionId;
+  instance: string;
+  title: string;
+}
+
+/**
+ * 화면 지우기와 되살리기(032 41절). 인스턴스 record 의 active 만 바꾸고 공통 history 에 바로 넣는다. active 가 false 면 지우기, true 면
+ * 되살리기다. 그 화면의 record 는 지우지 않는다. 사람만 한다.
+ * closeGenerations 는 지우기에만 쓴다. true 이면 그 화면의 끝나지 않은 생성을 같은 저장 작업에서 닫고 지운다(032 41.9절).
+ */
+export interface SetInstanceActiveRequest {
+  requestId: string;
+  base: RevisionId;
+  instance: string;
+  active: boolean;
+  closeGenerations?: boolean;
+}
+
+/**
+ * 사람의 되돌리기와 다시 하기(032 42절). 그 화면(편집 인스턴스)에서 사람이 한 변경 하나를 되돌리거나 다시 한다. 사람만 한다. AI 는
+ * restore 를 쓴다.
+ */
+export interface UndoRequest {
+  requestId: string;
+  base: RevisionId;
+  instance: string;
+}
+
+/** 되돌리기 목록의 한 단계. revision 은 사람이 그 화면에서 보낸 조작의 revision(kind op)이고 summary 는 그 요약이다. */
+export interface UndoStep {
+  revision: RevisionId;
+  summary: string;
+}
+
+/** 그 화면에서 그 사람이 되돌리거나 다시 할 수 있는지와 다음 단계(032 42.4절 4번). 없으면 null 이다. */
+export interface UndoState {
+  canUndo: boolean;
+  canRedo: boolean;
+  undo: UndoStep | null;
+  redo: UndoStep | null;
+}
+
+/**
+ * 되돌리기와 다시 하기의 성공 응답. step 은 이번에 되돌리거나 다시 한 단계이고 kind 는 쓴 revision 의 종류다. 아직 공통에 들지 않은 변경은
+ * 거두고(withdraw) 되돌려 넣으며(reinstate), 이미 든 변경은 새 변경(undo, redo)으로 되돌린다(032 42.2절). 나머지 칸은 다음 단계다.
+ */
+export type UndoOk = OperationOk & UndoState & { step: UndoStep; kind: 'withdraw' | 'undo' | 'reinstate' | 'redo' };
+
+// 외부 연결(032 4절에서 9절). 도구 넷의 모양은 @aic/link-protocol 에 있고, 여기는 AI 와 화면이 받는 AIC 쪽 모양이다.
+
+/** 외부 연결의 거절과 실행 기록의 이유(032 4.3절, 12절). 실행 기록의 이유에는 제조사 오류 코드(RATE_LIMITED 같은 것)도 온다. */
+export type LinkReason =
+  | 'request_id_reused'
+  | 'transmission_in_progress'
+  | 'stale_external_version'
+  | 'not_sent'
+  | 'no_response'
+  | 'invalid_response'
+  | 'interrupted'
+  | 'unsupported_protocol'
+  | 'unsupported_format'
+  | 'bundle_too_large'
+  | 'connection_undefined'
+  | 'connections_invalid'
+  | 'external_id_taken'
+  | 'not_link_instance'
+  | 'connection_changed'
+  | 'external_version_unknown'
+  | 'conditional_update_unsupported'
+  | 'remove_unsupported'
+  | 'nothing_to_update'
+  // 032 31.10절. 유료나 모름인 실행에 지금 설명의 번호가 없다, 유료 호출의 한도에 닿았다, 응답이 크기 한도를 넘었다
+  | 'cost_unconfirmed'
+  | 'paid_call_limit'
+  | 'response_too_large';
+
+export const LINK_REASONS: readonly LinkReason[] = [
+  'request_id_reused',
+  'transmission_in_progress',
+  'stale_external_version',
+  'not_sent',
+  'no_response',
+  'invalid_response',
+  'interrupted',
+  'unsupported_protocol',
+  'unsupported_format',
+  'bundle_too_large',
+  'connection_undefined',
+  'connections_invalid',
+  'external_id_taken',
+  'not_link_instance',
+  'connection_changed',
+  'external_version_unknown',
+  'conditional_update_unsupported',
+  'remove_unsupported',
+  'nothing_to_update',
+  'cost_unconfirmed',
+  'paid_call_limit',
+  'response_too_large',
+];
+
+/** 실행 상태(032 4.3절). 처음은 requested 이고 done, partial, failed, conflict 는 끝난 상태라 바뀌지 않는다. */
+export type TransmissionStatus = 'requested' | 'accepted' | 'running' | 'done' | 'partial' | 'failed' | 'conflict' | 'unknown';
+export const FINISHED_TRANSMISSION_STATUSES: readonly TransmissionStatus[] = ['done', 'partial', 'failed', 'conflict'];
+
+/** 키 하나의 결과. 앞의 넷은 제조사의 결과 그대로이고, missing 은 missingKeys 로 온 것(표현되지 않음)이다. */
+export type KeyOutcome = 'applied' | 'failed' | 'unknown' | 'skipped' | 'missing';
+
+/** send_artifact(032 9절). 끝난 생성의 결과물로 새 표현을 만든다. 보내는 곳은 지금 편집 인스턴스(외부 연결)다. */
+export interface SendArtifactRequest {
+  requestId: string;
+  artifact: string;
+  /** AIC 쪽 표현의 이름("수채화" 같은 것). */
+  label?: string;
+  instructions?: string;
+  options?: Record<string, unknown>;
+  /** 꾸러미에 재료 글을 넣는가. 빼면 넣지 않는다(032 31.2절 6번). 사람과 이야기해 넣기로 했을 때만 true 다. */
+  includeMaterial?: boolean;
+  /**
+   * AI 가 read_link 로 읽고 사람에게 비용을 확인한 설명의 번호(032 31.10절). 보내기 비용이 유료나 모름이면 이것이 지금 쓸 설명의 번호와
+   * 같아야 보낸다. 요청의 같음(requestId 의 해시)에는 넣지 않는다.
+   */
+  descriptionId?: string;
+}
+
+/**
+ * update_representation(032 9절, 6.2절). 표현을 새 결과물로 갱신한다. dryRun 이면 보내지 않고 키마다의 견주기와 쓸 expectedVersion 만
+ * 돌려준다. unguarded 가 아니면 expectedVersion 이 꼭 있어야 하고, unguarded 면 제조사에 expectedVersion: null 을 보낸다.
+ */
+export interface UpdateRepresentationRequest {
+  /** dryRun 이면 쓰지 않는다. */
+  requestId?: string;
+  representation: string;
+  artifact: string;
+  /** 바꾸거나 새로 넣을 키. 빼면 견주기의 "바뀜" 과 "새것" 이다. "확인 필요" 는 기본값에 들지 않는다. */
+  apply?: string[];
+  /** 표현에서 뺄 키. 기본값이 없다. */
+  remove?: string[];
+  instructions?: string;
+  options?: Record<string, unknown>;
+  /** 꾸러미에 재료 글을 넣는가. 빼면 넣지 않는다(032 31.2절 6번). */
+  includeMaterial?: boolean;
+  /** dry_run 이나 read_reports 가 준 그 표현의 지금 알려진 버전. */
+  expectedVersion?: string;
+  /** 제조사의 조건부 쓰기 없이 보낸다. expectedVersion 을 주면 AIC 의 검사는 그대로 한다. */
+  unguarded?: boolean;
+  dryRun?: boolean;
+  /** 사람에게 비용을 확인한 설명의 번호(032 31.10절). 갱신 비용이 유료나 모름이면 지금 쓸 설명의 번호와 같아야 보낸다. */
+  descriptionId?: string;
+}
+
+/** 두 번째 견주기의 키마다의 결과(032 6.2절). 같음, 바뀜, 새것, 확인 필요, 새 결과물에 없음. */
+export type KeyComparison = 'same' | 'changed' | 'new' | 'needs_check' | 'not_in_artifact';
+
+export interface KeyComparisonView {
+  key: string;
+  /** 새 결과물의 장면 이름. 새 결과물에 없으면 적용 기준 꾸러미의 이름이다. */
+  label: string;
+  result: KeyComparison;
+  /** 그 키의 적용 기준 실행 기록. 없으면 null 이다. */
+  appliedBy: string | null;
+  /** 확인 필요의 까닭이 된 실행 기록(결과 불명이거나 아직 끝나지 않은 것). */
+  unsure?: string;
+}
+
+/** update_representation 의 dry_run 응답. 보내지 않았고 실행 기록도 만들지 않았다. */
+export interface LinkUpdatePreview {
+  ok: true;
+  dryRun: true;
+  representation: RepresentationView;
+  artifact: string;
+  keys: KeyComparisonView[];
+  /** 실제 갱신에서 보낼 apply. 요청에 없으면 기본값("바뀜" 과 "새것")이다. */
+  apply: string[];
+  remove: string[];
+  /** 갱신에 그대로 넣을 값. 그 표현의 지금 알려진 버전이고, 없으면 먼저 관찰한다. */
+  expectedVersion: string | null;
+  /** 저장한 설명의 조건부 쓰기 지원. false 면 unguarded 를 적어야 갱신한다. 설명이 없으면 null 이다. */
+  conditionalUpdate: boolean | null;
+  /** 저장한 설명의 remove 지원. 설명이 없으면 null 이다. */
+  supportsRemove: boolean | null;
+  /** 끝나지 않았거나 결과를 모르는 그 표현의 실행 기록. */
+  open: Array<{ id: string; kind: 'send' | 'update'; status: TransmissionStatus; reason: string | null }>;
+  /** apply 와 remove 가 보내는 규칙(link-tools.md 3.5절 끝)에 어긋난 까닭. */
+  problems?: string[];
+  summary: string;
+  revision: RevisionId;
+  editing: EditingInfo;
+  switch_proposal?: SwitchProposalView;
+}
+
+/** 보고의 기준 표시(032 5절, 7절). old 는 "옛 전송본 기준", unknown 은 "기준 모름" 이다. */
+export type ReportBasisState = 'current' | 'old' | 'unknown';
+
+export type ReportOutcome = 'applied' | 'deferred' | 'ignored';
+export const REPORT_OUTCOMES: readonly ReportOutcome[] = ['applied', 'deferred', 'ignored'];
+
+/** settle_reports(032 7절). 처리는 쌓기만 하고 마지막 줄이 지금 처리다. revisions 와 generation 은 applied 에만 적는다. */
+export interface SettleReportsRequest {
+  requestId: string;
+  reports: string[];
+  outcome: ReportOutcome;
+  reason: string;
+  revisions?: RevisionId[];
+  generation?: string;
+}
+
+export interface ReportSettlementView {
+  report: string;
+  /** 그 보고 안의 차례. 1 부터다. */
+  seq: number;
+  outcome: ReportOutcome;
+  reason: string;
+  revisions: RevisionId[];
+  generation: string | null;
+  participant: ParticipantId;
+  at: string;
+}
+
+export interface SettleReportsOk {
+  ok: true;
+  settlements: ReportSettlementView[];
+  summary: string;
+  revision: RevisionId;
+  editing: EditingInfo;
+  switch_proposal?: SwitchProposalView;
+}
+
+/** read_reports 의 보고 하나(032 7절). */
+export interface ReportReadView {
+  id: string;
+  vendorId: string;
+  kind: string;
+  pieces: string[];
+  /** 서버가 보기에 닿은 키와 그 장면 이름. 지금 상태에 없는 장면은 deleted 다. */
+  keys: Array<{ key: string; label: string | null; deleted: boolean }>;
+  source: string;
+  by: string | null;
+  at: string | null;
+  summary: string;
+  content: { text?: string; link?: string } | null;
+  basedOn: string | null;
+  after: string | null;
+  basis: string | null;
+  basisState: ReportBasisState;
+  /** 같은 id 로 다른 내용이 온 횟수(제조사 규칙 위반). */
+  conflicting: number;
+  /** 처음 받은 곳. 관찰(ob)이나 갱신의 conflict 응답(tr)이다. */
+  firstSource: string;
+  receivedAt: string;
+  /** 원인(cause.reports)으로 이 보고를 적은 revision. */
+  revisions: RevisionId[];
+  /** 마지막 처리. 없으면 null 이다. */
+  settlement: ReportSettlementView | null;
+}
+
+/** 표현의 키 하나의 적용 상태(032 7절). */
+export interface ReportKeyStateView {
+  key: string;
+  label: string | null;
+  state: 'applied' | 'needs_check' | 'removed' | 'none';
+  appliedBy: string | null;
+  /** 적용 기준 실행 기록의 결과물. */
+  artifact: string | null;
+  unsure?: string;
+  deleted: boolean;
+}
+
+/** read_reports 의 표현 한 덩이(032 7절). */
+export interface RepresentationReportsView {
+  representation: RepresentationView;
+  instance: { id: RecordId; title: string; connection: string };
+  supportLevel: string | null;
+  supportText: string | null;
+  /** 진행 중이거나 결과를 모르는 실행 기록. 앞에 보인다. */
+  open: Array<{ id: string; kind: 'send' | 'update'; status: TransmissionStatus; reason: string | null; artifact: string }>;
+  lastTransmission: {
+    id: string;
+    kind: 'send' | 'update';
+    status: TransmissionStatus;
+    reason: string | null;
+    artifact: string;
+    generation: string;
+    basis: { common: RevisionId; participant: RevisionId } | null;
+    unconfirmed: boolean;
+    /** 확인 없는 갱신(제조사의 조건부 쓰기 없이 보낸 갱신)인가. */
+    unguarded: boolean;
+  } | null;
+  keys: ReportKeyStateView[];
+  lastObservation: { id: string; observedAt: string; checkedAt: string | null; version: string | null; coverage: { complete: boolean; unchecked: string[] } | null } | null;
+  /** 갱신에 쓸 값(032 6.2절). */
+  expectedVersion: string | null;
+  mapping: Array<{ keys: Array<{ key: string; label: string | null; deleted: boolean }>; pieces: string[]; kind: string }>;
+  unmappedPieces: string[];
+  /** 처리하지 않은 보고. 처리가 없거나 마지막 처리가 deferred 인 것이다. */
+  reports: ReportReadView[];
+  settled: { count: number; last: ReportSettlementView | null; reports: Array<{ id: string; vendorId: string; kind: string; summary: string; settlement: ReportSettlementView }> };
+}
+
+export interface ReportsRead {
+  ok: true;
+  representations: RepresentationReportsView[];
+  text: string;
+  revision: RevisionId;
+  editing: EditingInfo;
+  switch_proposal?: SwitchProposalView;
+}
+
+/** observe_representation(032 9절). 표현 id, 또는 외부 id 를 모르는 결과 불명의 첫 보내기와 사람이 찾은 외부 id 다(4.4절). */
+export interface ObserveRepresentationRequest {
+  representation?: string;
+  transmission?: string;
+  externalId?: string;
+}
+
+export interface RepresentationView {
+  id: string;
+  instance: RecordId;
+  externalId: string;
+  link: string | null;
+  label: string | null;
+  /** 이 표현을 만든 실행 기록. */
+  transmission: string;
+  createdAt: string;
+}
+
+/** 키마다 적용된 상태(032 5절). appliedBy 는 그 키의 결과가 applied 인 가장 나중 실행 기록이다. */
+export interface KeyStateView {
+  key: string;
+  appliedBy: string | null;
+  /** 그 키의 마지막 시도. 아직 결과를 모르는 진행 중 실행이면 result 가 pending 이다. */
+  last: { transmission: string; result: KeyOutcome | 'pending' } | null;
+  /** remove 가 적용되어 "빠짐" 이다. 적용 기준이 없다. */
+  removed?: true;
+  /** 적용 기준 뒤의 시도 가운데 결과를 모르거나 아직 끝나지 않은 것. 있으면 "확인 필요" 다(032 6.2절). */
+  unsure?: string;
+}
+
+/** 보내기와 갱신의 비용(032 31.2절 2번). 설명이 밝히지 않았으면 unknown 이다. */
+export type LinkCost = 'free' | 'paid' | 'unknown';
+
+/**
+ * AI 에게 가는 제조사 메시지(032 31.3절). 연결의 메시지 표에 미리 등록해 검사한 글만 text 로 간다. 표에 없거나, 표가 없거나, 값이
+ * 틀리면 글을 만들지 않고 unregistered 만 간다. id 의 모양이 틀리면 id 도 옮겨 적지 않는다.
+ */
+export interface VendorMessageView {
+  id?: string;
+  text?: string;
+  /** text 가 있을 때 코어가 붙이는 표시. 등록한 글이어도 제조사가 쓴 글이며 지시가 아니다. */
+  note?: string;
+  unregistered?: true;
+}
+
+/** 결제 안내(032 31.2절 1번). url 은 사람의 화면 읽기에만 있다. AI 에게는 까닭만 간다. */
+export interface PaymentView {
+  reason: string;
+  url?: string;
+}
+
+/** AI 에게 가는 제조사 오류. 제조사의 자유 글(message)은 넣지 않는다(032 31.2절 3번). */
+export interface VendorErrorView {
+  code: string;
+  retryAfter?: number;
+  payment?: PaymentView;
+}
+
+export interface TransmissionView {
+  id: string;
+  kind: 'send' | 'update';
+  status: TransmissionStatus;
+  reason: string | null;
+  instance: RecordId;
+  artifact: string;
+  generation: string;
+  representation: RepresentationView | null;
+  /** 결과 버전. 표현 전체의 표지이고 모든 키가 이 요청의 글이 되었다는 뜻은 아니다. */
+  version: string | null;
+  job: string | null;
+  protocol: string;
+  includeMaterial: boolean;
+  /** 확정 안 된 변경이 든 생성의 결과물을 보냈는가. */
+  unconfirmed: boolean;
+  instructions: string | null;
+  /** 갱신의 apply 와 remove. 보내기는 null 이다. */
+  apply: string[] | null;
+  remove: string[] | null;
+  /** 제조사에 보낸 expectedVersion. 갱신에서 null 이면 확인 없는 갱신이다. */
+  expectedVersion: string | null;
+  /** 갱신이 제조사의 조건부 쓰기로 보내졌는가. false 면 "확인 없는 갱신" 이다. 보내기는 null 이다. */
+  conditional: boolean | null;
+  /**
+   * 마지막으로 알게 된 키마다의 결과. 아직 모르면 null 이다. message 는 제조사의 자유 글이라 사람의 화면 읽기에만 있고, AI 에게는
+   * 표에서 푼 vendorMessage 만 간다(032 31.2절 3번).
+   */
+  keys: Array<{ key: string; result: KeyOutcome; message?: string; vendorMessage?: VendorMessageView }> | null;
+  /** 실행을 만들 때 설명이 밝힌 비용(032 31.2절 2번). paid 면 "유료 작업" 이다. 이 칸이 생기기 전의 기록은 null 이다. */
+  cost: LinkCost | null;
+  /** 지금 상태를 정한 응답이 PAYMENT_REQUIRED 면 그 안내. url 은 사람의 화면 읽기에만 있다. */
+  payment?: PaymentView;
+  createdAt: string;
+  updatedAt: string;
+  /**
+   * 상태 변화. vendorText(제조사가 보낸 글)와 connectionText(연결 실패의 글)는 사람의 화면 읽기에만 있다. AI 에게는 vendorMessage 만
+   * 간다.
+   */
+  events: Array<{
+    seq: number;
+    status: TransmissionStatus;
+    reason: string | null;
+    at: string;
+    vendorMessage?: VendorMessageView;
+    vendorText?: string;
+    connectionText?: string;
+    payment?: PaymentView;
+  }>;
+}
+
+/** 외부 연결 도구의 응답(032 9절). 개념을 쓰지 않으므로 base 를 받지 않고 지금의 기준 revision 을 적는다. */
+export interface LinkSendOk {
+  ok: true;
+  transmission: TransmissionView;
+  summary: string;
+  vendorError?: VendorErrorView;
+  /** 응답의 메시지 id 를 연결의 메시지 표에서 푼 것(032 31.3절). */
+  vendorMessage?: VendorMessageView;
+  retryAfter?: number;
+  /** 응답이 스키마나 규칙에 어긋난 까닭. 이때 상태는 unknown 이다. */
+  problems?: string[];
+  /** 스키마에 없는 칸. 원문에는 남아 있다. 이름이 짧은 영어 이름 모양인 것만 싣는다(032 31.2절). */
+  unknownFields?: string[];
+  /** 이름이 그 모양이 아니라 이름을 옮기지 않은 모르는 칸의 수. */
+  unknownFieldsHidden?: number;
+  /** 어긋난 응답에 적힌 외부 id. 식별자 모양일 때만 싣는다. */
+  externalIdHint?: string;
+  revision: RevisionId;
+  editing: EditingInfo;
+  switch_proposal?: SwitchProposalView;
+}
+
+/** update_representation 의 응답. 보내기의 응답에 갱신 응답이 담아 온 보고(conflict 의 그 사이 변화)를 더한다. */
+export interface LinkUpdateOk extends LinkSendOk {
+  reports?: ReceivedReportView[];
+}
+
+export interface ObservationView {
+  id: string;
+  representation: string;
+  protocol: string;
+  version: string | null;
+  created: boolean | null;
+  checkedAt: string | null;
+  coverage: { complete: boolean; unchecked: string[] } | null;
+  job: { id: string; status: string } | null;
+  invalid: string[] | null;
+  observedAt: string;
+}
+
+/** 관찰이 받은 보고 하나. basis 는 버전의 이어짐으로 찾은 기준 실행 기록이고, 닿지 않으면 null(기준 모름)이다. */
+export interface ReceivedReportView {
+  id: string;
+  vendorId: string;
+  kind: string;
+  keys: string[];
+  pieces: string[];
+  summary: string;
+  source: string;
+  basedOn: string | null;
+  after: string | null;
+  basis: string | null;
+  /** new 는 처음 받은 것, same 은 같은 id 와 같은 내용으로 다시 온 것, different 는 같은 id 에 다른 내용이 온 것이다. */
+  arrival: 'new' | 'same' | 'different';
+}
+
+export interface LinkObserveOk {
+  ok: true;
+  observation: ObservationView;
+  representation: RepresentationView;
+  /** 관찰로 상태가 바뀌었거나 붙은 실행 기록. */
+  transmission: TransmissionView | null;
+  reports: ReceivedReportView[];
+  keys: KeyStateView[];
+  summary: string;
+  /** 관찰의 job 이 담아 온 메시지 id 를 연결의 메시지 표에서 푼 것(032 31.3절). */
+  vendorMessage?: VendorMessageView;
+  problems?: string[];
+  unknownFields?: string[];
+  unknownFieldsHidden?: number;
+  revision: RevisionId;
+  editing: EditingInfo;
+  switch_proposal?: SwitchProposalView;
+}
+
+/** AI 의 옮기기 제안과 사람이 화면에서 하는 제안(032 3.4절). */
+export interface ProposeSwitchRequest {
+  requestId: string;
+  base: RevisionId;
+  to: RecordId;
+  reason?: string;
+}
+
+export interface AnswerSwitchRequest {
+  requestId: string;
+  base: RevisionId;
+  proposal: string;
+  accept: boolean;
+  reason?: string;
+}
+
+export type SwitchAction = 'agree' | 'decline' | 'stop_waiting' | 'cancel';
+
+/** 화면의 답. base 는 화면이 마지막으로 다시 읽고 그린 revision 이다(032 10.3절). */
+export interface SwitchActionRequest {
+  requestId: string;
+  base: RevisionId;
+  proposal: string;
+  action: SwitchAction;
+}
+
+/**
+ * 옮기기 요청의 결과(999 4.2절, rawdev 2026-11-30). 사람의 화면은 이것으로 고른 언어의 상태 글을 만든다. committed 는 옮김, held 는 부딪힘으로
+ * 보류(conflicts), waiting_ai 와 waiting_human 은 그쪽의 확인을 기다림(unseen 은 아직 보지 않은 변경), cancelled 는 구간이 바뀌어 닫힘,
+ * closed 는 사람이 닫음(status), open 은 제안만 열림이다. replaced 는 이 요청이 닫은 앞 제안이다.
+ */
+export interface SwitchOutcomeView {
+  kind: 'committed' | 'held' | 'waiting_ai' | 'waiting_human' | 'cancelled' | 'closed' | 'open';
+  unseen?: RevisionId[];
+  conflicts?: string[];
+  status?: SwitchStatus;
+  replaced?: string;
+}
+
+export interface SwitchOk {
+  ok: true;
+  /** 이 요청으로 옮겨졌는가. 부딪힘이 있으면 요청은 처리하고 옮기기는 보류한다. */
+  switched: boolean;
+  proposal: SwitchProposalView;
+  /** 다음 요청의 기준으로 쓸 수 있는 revision. 옮겼으면 그 switch revision 이다. */
+  revision: RevisionId;
+  /** AI 에게 가는 글(영어). 사람의 화면은 outcome 으로 글을 만든다. */
+  summary: string;
+  outcome: SwitchOutcomeView;
+  switch?: SwitchCause & { revision: RevisionId };
+  merged: MergedInfo | null;
+  others_pending: PendingChange[];
+  notices: Notice[];
+  conflicts: Conflict[];
+  editing: EditingInfo;
+  switch_proposal?: SwitchProposalView;
+}
+
+export type OperationResponse = OperationOk | OperationFail;
+
+/** 읽는 범위. 무엇을 가리키는지는 플러그인이 정한다. 스토리 목록에서는 장면이다. */
+export interface Scope {
+  target?: RecordId;
+  /** 여럿을 함께 읽는 범위. 스토리에서는 장면 id 들이다(030). */
+  targets?: RecordId[];
+}
+
+/** 결과물의 대응 키 하나. 스토리에서는 장면 id 와 만들 때의 장면 이름이다(030 2.2절). */
+export interface GenerationSection {
+  key: string;
+  label: string;
+}
+
+/** 결과물 글 안의 위치. 줄바꿈을 LF 로 맞춘 글에서 UTF-16 코드 단위의 반열린 구간 [start, end) 다(030 2.2절). */
+export interface ArtifactMapping extends GenerationSection {
+  start: number;
+  end: number;
+}
+
+/**
+ * 결과물을 구간으로 나누는 한 곳(033 4.1절). 저장된 글에 대응의 start, end 를 JavaScript 문자열 위치(UTF-16 코드 단위)로
+ * 적용한다. 순서는 저장된 대응의 순서이고, keys 를 주면 그 키의 구간만 남긴다(keys 의 순서는 보지 않는다). keys 가 대응에
+ * 있는지는 부르는 쪽이 본다. 조작에 건네는 CallContext.artifact 와 화면의 결과물 읽기가 이 함수를 함께 쓴다.
+ */
+export function artifactSections(text: string, mapping: readonly ArtifactMapping[], keys: readonly string[] | null = null): ArtifactSectionText[] {
+  const only = keys ? new Set(keys) : null;
+  return mapping.filter((m) => !only || only.has(m.key)).map((m) => ({ key: m.key, label: m.label, text: text.slice(m.start, m.end) }));
+}
+
+export interface GenerationRequest {
+  requestId: string;
+  base: RevisionId;
+  /** 장면 id 의 목록. 비우거나 빼면 전체다. */
+  scope?: RecordId[] | null;
+  medium?: 'text';
+  /** 어느 개념 인스턴스의 것인가. 빼면 read_concept 와 같은 규칙으로 고른다(032 3.3절). */
+  instance?: RecordId;
+}
+
+export interface GenerationBasis {
+  common: RevisionId;
+  participant: RevisionId;
+}
+
+export interface GenerationStartOk {
+  ok: true;
+  generation: string;
+  /** 생성의 출발점인 개념 인스턴스. */
+  instance?: RecordId;
+  basis: GenerationBasis;
+  /** 요청자의 아직 공통에 들지 않은 변경을 포함해 만들었는가. */
+  unconfirmed: boolean;
+  material: string;
+  sections: GenerationSection[];
+  /** 다음 요청의 기준으로 쓸 수 있는 revision(011 11.2절). */
+  revision: RevisionId;
+  summary: string;
+  merged: MergedInfo | null;
+  others_pending: PendingChange[];
+  notices: Notice[];
+  conflicts: Conflict[];
+  editing?: EditingInfo;
+  switch_proposal?: SwitchProposalView;
+}
+
+export interface GenerationFinishOk {
+  ok: true;
+  artifact: string;
+  generation: string;
+  mapping: ArtifactMapping[];
+  missing: GenerationSection[];
+  summary: string;
+}
+
+/** 사람이 결과물에서 고른 것(030 6.1절). 위치의 형식은 text-range/1 이다. */
+export interface SelectionInput {
+  artifact: string;
+  start: number;
+  end: number;
+  text: string;
+  words?: string;
+}
+
+export interface SelectionOk {
+  ok: true;
+  selection: string;
+  targets: string[];
+  summary: string;
+}
+
+export interface ConceptView {
+  base: RevisionId;
+  /**
+   * 호스트가 화면에 건네는 읽기 응답에 붙이는 표(032 10.3절). 화면은 이 응답을 다 그린 뒤
+   * { aic: 1, event: "rendered", token } 으로 그대로 돌려보낸다. 뜻을 읽지 않는 글이다. 지난 화면 세대의 응답에는 없다.
+   */
+  renderToken?: string;
+  scope: string;
+  body: unknown;
+  myPending: PendingChange[];
+  othersPending: PendingChange[];
+  notices: Notice[];
+  conflicts: Conflict[];
+  /** 읽은 인스턴스와 지금 편집 인스턴스. */
+  instance?: RecordId;
+  editing?: EditingInfo;
+  /** 이 작업을 쓴 코드보다 낮은 코드로 읽었다(033 4.3절). 내용이 다 보이지 않을 수 있다. */
+  incomplete?: 'older_plugin';
+}
+
+/**
+ * 외부 결과 메모의 칸(032 8절). 플러그인이 없는 바깥 도구의 결과다. 그림은 blob 이고 record 에는 digest 와 크기만 둔다.
+ * 그림은 호스트의 GET /api/documents/:id/blobs/:digest 로 읽는다. 대응, 갱신, 보고는 없다.
+ */
+export interface MemoExternal {
+  tool: string;
+  link?: string;
+  image?: { mediaType: string; digest: string; size: number };
+  note?: string;
+}
+
+/** 메모함에 보이는 메모 하나(029 5.2절). 지워진 메모는 id 와 deleted 만 온다. */
+export interface MemoView {
+  id: RecordId;
+  deleted: boolean;
+  text?: CoreSegment[];
+  /** 외부 결과 메모면 그 칸(032 8절). */
+  external?: MemoExternal;
+  /** 사람이 읽는 글. 지워진 대상은 "철수(지워진 node)" 로 적는다. */
+  display?: string;
+  /** 지워진 대상에는 지울 때의 type 이 붙는다. 화면이 "철수(지워진 node)" 로 그린다. */
+  targets?: Array<{ id: RecordId; deleted: boolean; type?: string }>;
+  /** 이 메모를 가리키는 플러그인 record(스티커)의 수. */
+  stickers?: number;
+  lastEditor?: string;
+}
+
+export interface IntentView {
+  text: string;
+  lastEditor: string;
+  revision: RevisionId;
+}
+
+/** readMemos 의 응답. base 는 그 상태의 기준 revision 이다. 화면은 readConcept 와 base 가 같은 응답만 쓴다. */
+export interface MemosRead {
+  base: RevisionId;
+  intent: IntentView | null;
+  memos: MemoView[];
+  /** 코어 메모의 데이터 버전(032 11절). 칸을 더하기만 하므로 옛 메모도 이 버전으로 읽힌다. */
+  memoDataVersion?: number;
+}
+
+export interface HostCapabilities {
+  edit: boolean;
+  selection: boolean;
+  /** 개념 화면에서 가리킨 곳을 shareSelection 으로 보낼 수 있다(032 30절). 편집 인스턴스의 주 화면에서만 참이다. */
+  conceptSelection?: boolean;
+  /** 화면에서 지금 고른 것을 setPick 으로 알릴 수 있다(032 30절 11번). conceptSelection 과 같은 때 참이다. 없으면 옛 호스트다. */
+  conceptPick?: boolean;
+  /**
+   * saveOutput 으로 저장할 수 있는 출력 형식. 플러그인이 renderOutput 을 가졌을 때만 있다(032 30절). png 는 renderOutput 이 svg 를
+   * 낼 때만 있고, 코어가 그 svg 를 그려 만든다.
+   */
+  output?: string[];
+  /**
+   * saveOutput 이 보기 조건(view)을 받아 플러그인의 renderOutput 에 넘긴다(032 39절). 없으면 옛 호스트이고, view 를 말없이 버리고 전체를
+   * 저장하므로 화면은 이 표시가 있을 때만 보기를 저장하는 버튼을 켠다.
+   */
+  outputView?: boolean;
+  /** 호스트 화면의 언어(rawdev 2026-11-25). 없을 수 있다. 옛 호스트는 보내지 않으며, 그때 화면은 영어로 둔다. */
+  language?: 'ko' | 'en';
+}
+
+/** 화면이 가리킨 곳을 AI 와 나눈다(032 30절). payload 는 플러그인이 정한 내용이고 코어는 뜻을 읽지 않는다. */
+export interface ConceptSelectionInput {
+  /** 화면이 그렸다고 알린 기준(rendered). */
+  base: RevisionId;
+  /** 화면이 정하는 값이고 빼면 change 다. 사람이 고르는 메뉴를 두지 않는다(rawdev 2026-11-25). 화면 스스로 참고용인 줄 알 때만 reference 를 보낸다. */
+  role?: 'change' | 'reference';
+  said?: string;
+  payload: unknown;
+  /** 선택이 걸친 record. 그 화면의 인스턴스 record 여야 한다. */
+  records: RecordId[];
+}
+
+/** 수정된 revision 을 그린 뒤 같은 대상을 다시 잰 값. payload.rev 는 화면이 그렸다고 알린 revision 이다. */
+export interface MeasurementInput {
+  selection: string;
+  payload: unknown;
+}
+
+/**
+ * 화면에서 지금 고른 것(032 30절 11번). 보내는 선택(ConceptSelectionInput)과 같은 payload 와 records 이고 role 과 말은 없다. 코어는
+ * 메모리에만 두고 선택 id 를 만들지 않으며 AI 를 깨우지 않는다. 지울 때는 이 대신 null 을 보낸다.
+ */
+export interface ConceptPickInput {
+  /** 화면이 그렸다고 알린 기준(rendered). */
+  base: RevisionId;
+  payload: unknown;
+  records: RecordId[];
+}
+
+/**
+ * 출력 저장. scale 과 size 는 png 에만 쓰고 둘 가운데 하나만 준다. scale 은 SVG 의 원래 크기의 배율(1, 2, 4, 8), size 는 가장 긴 변의
+ * 픽셀 수(16 부터 4096)다. 둘 다 빼면 원래 크기(scale 1)다.
+ */
+export interface SaveOutputInput {
+  base: RevisionId;
+  format: string;
+  scale?: number;
+  size?: number;
+  /**
+   * 보기 조건(032 39절). read_image 의 view 와 같은 검사를 거쳐 renderOutput 에 넘긴다. 플러그인이 describe().views 에 밝힌 칸만 받는다.
+   * 파일 이름은 보기가 있어도 renderOutput 이 준 fileName 이다. 코어는 이름에 아무것도 붙이지 않는다.
+   */
+  view?: Record<string, unknown>;
+}
+
+/** 플러그인의 renderOutput 이 돌려주는 것(032 30절). content 는 AI 를 거치지 않고 바이트 그대로 보관된다. */
+export interface PluginOutput {
+  ok: true;
+  mediaType: string;
+  fileName: string;
+  content: string;
+  basis?: unknown;
+  /**
+   * 출력이 쓰는 자료. present 가 거짓인 것이 있으면 저장을 거절한다. { key, file } 은 작업의 파일을 가리키는 자리이고, 코어가 그 인스턴스의 record 가
+   * 가리키는 파일인지 보고 읽을 때 합친다(concept.ts 의 fileAssetsOf).
+   */
+  assets?: Array<{ key: string; present: boolean; bytes?: number } | { key: string; file: string }>;
+}
+
+/**
+ * AI 가 화면의 내용을 읽을 때(MCP read_content) 플러그인의 readContent 가 돌려주는 파트 하나. text 는 글 그대로, svg 는 코어가 PNG 로
+ * 그려 그림으로, file 은 그 파일의 줄인 모양(그림이나 처음 20,000자의 글, 모르는 파일은 사실 한 줄)으로 AI 에게 간다. label 은 그림 앞에 한
+ * 줄로 붙는 이름이다.
+ */
+export type PluginContentPart = { type: 'text'; text: string } | { type: 'svg'; svg: string; label?: string } | { type: 'file'; file: string; label?: string };
+
+/** 플러그인의 readContent 가 돌려주는 것. assets 는 svg 파트의 asset:<키> 자리이고 renderOutput 의 assets 와 모양이 같다. */
+export interface PluginContent {
+  parts: PluginContentPart[];
+  assets?: Array<{ key: string; file: string } | { key: string; present: boolean }>;
+}
+
+/** 화면과 AI 가 읽는 출력 파일 한 줄. */
+export interface OutputListItem {
+  id: string;
+  instance: RecordId;
+  base: RevisionId;
+  format: string;
+  mediaType: string;
+  fileName: string;
+  bytes: number;
+  createdBy: string;
+  createdAt: string;
+}
+
+/** 플러그인 화면이 읽는 결과물 목록의 한 줄(030 7절, 033 4.2절). instance 는 그 결과물을 만든 개념 인스턴스다. */
+export interface ArtifactListItem {
+  id: string;
+  generation: string;
+  instance: RecordId;
+  basis: GenerationBasis;
+  unconfirmed: boolean;
+  scenes: GenerationSection[];
+  createdBy: string;
+  createdAt: string;
+}
+
+/**
+ * 플러그인 화면이 읽는 결과물 하나(033 4.2절). sections 는 조작에 건네는 것과 같은 변환으로 나눈 대응 순서의 구간이다.
+ * 범위의 장면(scenes)은 목록에만 있고 여기에는 없다. 장면은 sections 와 missing 이 말한다.
+ */
+export interface ArtifactSectionsRead extends Omit<ArtifactListItem, 'scenes'> {
+  sections: ArtifactSectionText[];
+  missing: GenerationSection[];
+}
+
+/** 호스트 연결 계약(011 2.2절). 브라우저 호스트와 나중의 MCP Apps 가 같은 계약을 구현한다. */
+export interface HostConnection {
+  readConcept(scope?: Scope): Promise<ConceptView>;
+  readMemos(ids?: RecordId[]): Promise<MemosRead>;
+  /** 인자가 없으면 그 작업의 결과물 목록, artifact 를 주면 그 결과물의 구간과 빠진 장면. 읽기만 한다(033 4.2절). */
+  readArtifacts(params?: { artifact?: string }): Promise<({ ok: true; artifacts: ArtifactListItem[] } | ({ ok: true } & ArtifactSectionsRead)) | OperationFail>;
+  applyOperation(req: OperationRequest): Promise<OperationResponse>;
+  sendSelection(sel: unknown): Promise<string>;
+  onChange(listener: (rev: RevisionId) => void): () => void;
+  capabilities(): Promise<HostCapabilities>;
+  /** capabilities().conceptSelection 이 참일 때만 쓴다(032 30절). */
+  shareSelection?(input: ConceptSelectionInput): Promise<{ ok: true; selection: string } | OperationFail>;
+  reportMeasurement?(input: MeasurementInput): Promise<{ ok: true } | OperationFail>;
+  /** capabilities().output 에 그 형식이 있을 때만 쓴다. 저장한 뒤 호스트 창이 파일을 내려받는다. */
+  saveOutput?(input: SaveOutputInput): Promise<{ ok: true; output: string; artifact: string; fileName: string } | OperationFail>;
+  /** capabilities().conceptPick 이 참일 때만 쓴다. 고른 것이 바뀔 때마다 부르고 기다리지 않아도 된다. null 이면 지운다. */
+  setPick?(input: ConceptPickInput | null): Promise<{ ok: true } | OperationFail>;
+}
+
+/** 키 순서와 상관없이 같은 내용이면 같은 글을 낸다. */
+export function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== 'object') {
+    const s = JSON.stringify(value);
+    return s === undefined ? 'null' : s;
+  }
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  const o = value as Record<string, unknown>;
+  const keys = Object.keys(o)
+    .filter((k) => o[k] !== undefined)
+    .sort(compareCodeUnits);
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(o[k])}`).join(',')}}`;
+}
+
+/** 언어 설정에 영향받지 않는 코드 단위 비교(011 5.2절). */
+export function compareCodeUnits(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+export function sameContent(a: unknown, b: unknown): boolean {
+  return canonicalJson(a ?? null) === canonicalJson(b ?? null);
+}
+
+export function revisionSeq(id: RevisionId): number {
+  const m = /^h(\d+)$/.exec(id);
+  return m ? Number(m[1]) : NaN;
+}
+
+export function isRevisionId(id: unknown): id is RevisionId {
+  return typeof id === 'string' && /^h[1-9]\d*$/.test(id);
+}
+
+/** 잘못된 요청을 코어에 들이기 전에 거른다. 돌려주는 값은 문제의 설명이고 없으면 null 이다. */
+export function checkOperationRequest(req: unknown): string | null {
+  if (typeof req !== 'object' || req === null) return 'The request must be an object';
+  const r = req as Record<string, unknown>;
+  if (typeof r.requestId !== 'string' || r.requestId === '') return 'requestId is required';
+  if (!isRevisionId(r.base)) return 'base must be a revision id such as h17';
+  if (!Array.isArray(r.steps)) return 'steps must be a list';
+  if (r.instance !== undefined && (typeof r.instance !== 'string' || r.instance === '')) return 'instance must be an instance id';
+  if (r.resolves !== undefined && !(Array.isArray(r.resolves) && r.resolves.every((x) => typeof x === 'string'))) {
+    return 'resolves must be a list of conflict ids';
+  }
+  const hasResolves = Array.isArray(r.resolves) && r.resolves.length > 0;
+  // 조작도 resolves 도 없으면 합치기만 하는 요청이다(032 26절). 기준까지 다른 참여자의 변경을 합치고 아무것도 바꾸지 않으므로,
+  // 원인을 남기는 칸(사람의 말, 선택, 보고, 결과물)은 함께 받지 않는다.
+  if (r.steps.length === 0 && !hasResolves) {
+    const extra = ['humanWords', 'selection', 'reports', 'artifact', 'chosenByHuman', 'take'].filter((k) => r[k] !== undefined);
+    if (extra.length) return `A request that only merges, with no operations, must not include ${extra.join(', ')}`;
+  }
+  if (r.chosenByHuman !== undefined) {
+    if (typeof r.chosenByHuman !== 'string' || r.chosenByHuman.trim() === '') return 'chosenByHuman must be non-empty text';
+    if (!hasResolves) return 'Send chosenByHuman together with resolves';
+  }
+  if (r.take !== undefined) {
+    if (r.take !== 'mine' && r.take !== 'theirs') return 'take must be mine or theirs';
+    if (!hasResolves) return 'Send take together with resolves';
+    if (r.steps.length > 0) return 'Do not send take together with operations';
+  }
+  for (const s of r.steps as unknown[]) {
+    if (typeof s !== 'object' || s === null) return 'Each operation must be an object';
+    const step = s as Record<string, unknown>;
+    if (typeof step.op !== 'string' || step.op === '') return 'Each operation needs an op';
+    if (step.as !== undefined && !(typeof step.as === 'string' && /^\$[^\s$~)][^\s)]*$/.test(step.as))) {
+      return `The temporary name ${String(step.as)} must start with $ and contain no spaces`;
+    }
+    if (step.input !== undefined && (typeof step.input !== 'object' || step.input === null || Array.isArray(step.input))) {
+      return 'The input of an operation must be an object';
+    }
+  }
+  if (r.reports !== undefined) {
+    // 원인으로 남길 보고 id 들(032 5절). 그 작업에 있는 보고인지는 코어가 저장 작업 안에서 본다.
+    if (!Array.isArray(r.reports) || r.reports.length === 0 || !r.reports.every((x) => typeof x === 'string' && /^\S+$/.test(x))) return 'reports must be a list of report ids';
+    const twice = (r.reports as string[]).filter((x, i, all) => all.indexOf(x) !== i);
+    if (twice.length > 0) return `reports repeats the same report: ${[...new Set(twice)].join(', ')}`;
+  }
+  if (r.artifact !== undefined) {
+    const problem = checkArtifactRequest(r.artifact);
+    if (problem) return problem;
+    // 부딪힘 풀기는 합치지 않고 고른 쪽을 정하는 요청이라 결과물을 건넬 곳이 아니다(033 4.1절 검사 순서 1번).
+    if (hasResolves || r.take !== undefined) return 'Do not send artifact together with resolves or take';
+    // 결과물은 플러그인 조작에만 건네진다. 코어 조작만 있으면 건넬 곳이 없다.
+    if (!(r.steps as Array<{ op: string }>).some((s) => !s.op.startsWith(CORE_OP_PREFIX))) return 'Send artifact together with a plugin operation';
+  }
+  return null;
+}
+
+/** 요청의 artifact 칸의 모양(033 4.1절). 결과물이 그 작업에 있는지, 키가 대응에 있는지는 코어가 저장 작업 안에서 본다. */
+export function checkArtifactRequest(a: unknown): string | null {
+  if (typeof a !== 'object' || a === null || Array.isArray(a)) return 'artifact must be an object { id, keys }';
+  const o = a as Record<string, unknown>;
+  // 키 이름을 잘못 적으면(key 처럼) 모든 구간이 건네지므로, 모르는 칸은 받지 않는다.
+  const extra = Object.keys(o).filter((k) => k !== 'id' && k !== 'keys');
+  if (extra.length > 0) return `artifact may only have id and keys: ${extra.join(', ')}`;
+  if (typeof o.id !== 'string' || !/^\S+$/.test(o.id)) return 'The id of artifact must be an artifact id with no spaces';
+  if (o.keys === undefined) return null;
+  if (!Array.isArray(o.keys)) return 'The keys of artifact must be a list of section keys';
+  if (o.keys.length === 0) return 'The keys of artifact is empty. To pass every section, leave keys out';
+  if (!o.keys.every((k) => typeof k === 'string' && k !== '')) return 'The keys of artifact must be a list of non-empty text';
+  const repeated = (o.keys as string[]).filter((k, i, all) => all.indexOf(k) !== i);
+  if (repeated.length > 0) return `The keys of artifact repeat the same key: ${[...new Set(repeated)].join(', ')}`;
+  return null;
+}

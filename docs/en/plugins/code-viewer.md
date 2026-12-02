@@ -1,0 +1,60 @@
+# Code viewer plugin design (aic.code-viewer)
+
+> English translation of [the Korean original](../../ko/plugins/code-viewer.md). The Korean file is the source.
+
+A plugin that holds code in SQL stored procedures, C++ and many other languages as named pieces (snippets), so that people and AI read it on the same screen. It has line numbers, syntax colors, search, line wrapping and copying the original text. Code is treated only as text that is never run.
+
+## 1. Where it came from and what rawdev decided (2026-12-01)
+
+- rawdev brought a plugin made on another PC (raon.code-viewer 0.1.0, only T-SQL, C++ and plain text) into `packages/plugin-code-viewer` ("rename it to plugin-code-viewer and try opening it in a new session").
+- It should work for other languages too (rawdev "It handles C++ and mssql code. Make it apply to other code as well"). So from 0.2.0 the language is not limited to a fixed set of three (section 3).
+- The id is `aic.code-viewer`, and it goes into the install package as an official plugin (rawdev "It's mine, aic.code-viewer"). When it was brought in, it was `raon.code-viewer`. A rule decided at the same time: plugins rawdev makes are `aic.yyyy`, and plugins other users add are `xxx.yyyy`.
+- The install package build (`packages/cli/build.mjs`) and the repository core include and load every `packages/plugin-*` regardless of id. So it was also added to `packages/cli/src/cli.test.ts`, `scripts/measure-switch.mjs`, `README.md` and the table in about.md of aic-registry (the same way as 95a806b and fea38cf for aic.sfx).
+
+## 2. Layout
+
+It has the same layout as the other official plugins.
+
+- `src/logic.ts`: the logic. The imported `logic.js` was moved as is, given types, and the language handling of section 3 was added. `build.mjs` bundles it into a single `dist/logic.js` (`dist/` is not put in the repository).
+- `ui/index.html`: the screen. It shares no text with the logic, so `build.mjs` does not touch it.
+- `src/logic.test.ts`: loads the plugin into the real core engine and checks operations, rejections, reading and rebuild.
+- `src/lang.test.ts`: checks the English and Korean dictionaries of the screen text, that the language name tables of the screen and the logic are the same, that coloring each language does not change the text, and that an unclosed comment and long text finish quickly.
+
+## 3. Records and operations
+
+There is one record, `snippet`, and its id prefix is `code` (code1, code2 ...). Its content is `{ title, language, source }`.
+
+- `title`: one line, 120 characters or less.
+- `source`: the original text as is (including line endings). 200,000 characters and 10,000 lines or less. If it is larger, it is rejected with a request to split it.
+- `language`: a short language name. It is accepted if it is 30 characters or less of lowercase letters, digits and `+ # . _ -`. If the screen knows the name, it adds colors. An unknown name (for example `haskell`) is kept as is and shown as plain text. Common alternative names are changed when saved: `mssql`, `t-sql` and `postgresql` become `sql`, `c++` becomes `cpp`, `c#` becomes `csharp`, `js` becomes `javascript`, `py` becomes `python`, and so on. This table (`ALIASES`) exists as the same text in the logic and the screen, and `lang.test.ts` checks that they match.
+- If `language` is missing or empty in `snippet.add`, the language is guessed from the extension at the end of `title` (`report.py` gives `python`), and if it is unknown it is `text`. `snippet.update` changes only the fields given and keeps the current values of missing fields.
+- The values of 0.1.0 (`sql`, `cpp`, `text`) are still valid, so dataVersion stays at 1.
+
+Languages that get colors: sql (T-SQL, MS SQL, MySQL and PostgreSQL in one grammar), cpp, c, csharp, java, kotlin, swift, javascript, typescript, go, rust, php, python, ruby, lua, shell, powershell, json, yaml, xml, html, css, markdown.
+
+## 4. AI reading
+
+- `read_concept` without a range gives only the list: `(code1) dbo.usp_login [sql]`. This avoids sending all the text every time.
+- When a snippet id is given as the range, the full text of that snippet is given between `--- source ---` and `--- end source ---`.
+- There is no picture reading or output (`prepareGeneration` is UNSUPPORTED_CAPABILITY).
+- Records hold no base64 (plugin-guide section 3.8). They hold only text.
+
+## 5. Screen
+
+- At the top: snippet picker, [Copy], [Edit], [Add code]. The edit button shows only when this screen is the one being edited now and `capabilities().edit` is not false. When the AI holds the cursor, the host opens the screen as read only, so the button is hidden.
+- A search box, moving to the previous and next result, the language name, and a line wrap box. Search works per line and ignores case.
+- Colors are a list of [kind, regular expression] rules per language, and at one position an earlier rule wins. A word rule becomes `kw` if the word is a reserved word. There are five kinds: `com` (comment), `str` (string), `kw`, `num`, `pre` (marks such as preprocessor lines, variables and annotations).
+- The language field of the edit window can be picked from a list (datalist) or typed. When writing a new snippet, typing an extension in the name fills the language field. Once the person edits the language field directly, it is not changed any more. If the language field is left empty, the logic guesses.
+- English is the original screen text, and when `capabilities().language` is `ko` the Korean dictionary is used.
+- There is no feature yet to send lines a person picked to the AI (`shareSelection`).
+
+## 6. What was checked (2026-12-01)
+
+- 10 plugin tests pass, and `aic plugin pack` passes (no warnings, 7 files).
+- Installed on a temporary core (port 4623, temporary data folder), with snippets of an SQL procedure, a C++ function, Python, YAML and Haskell (an unknown language), and viewed with headless Edge. All five snippets are drawn, search and line wrapping work, and after taking the cursor, writing `scripts/Clean.ps1` fills the language with `powershell` and saves it. There are no console errors on the screen.
+- The built-in browser of the Claude app blocks sandbox iframes, so it cannot open the plugin screen (the same as other plugins).
+
+## 7. What is left
+
+- Sending picked lines to the AI (`shareSelection`, `setPick`).
+- Taking a large file as a work file and holding it as snippets.

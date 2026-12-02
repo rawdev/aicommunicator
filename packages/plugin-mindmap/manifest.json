@@ -1,0 +1,43 @@
+{
+  "id": "aic.mindmap",
+  "version": "0.2.7",
+  "dataVersion": 1,
+  "title": "Mind Map",
+  "license": "Apache-2.0",
+  "protocol": "0.1",
+  "logic": "dist/logic.js",
+  "ui": "ui/index.html",
+  "icon": "ui/icon.svg",
+  "manual": "docs/manual.md",
+  "samples": [
+    {
+      "id": "book-club",
+      "title": "Spreading out the plan for a neighborhood book club as a picture",
+      "about": "The AI splits a topic into main branches, and the person points at one branch and asks for more. The person adds nodes by keyboard, attaches a sticker and moves a branch to the other side. The AI merges those changes and joins two ideas with a connecting line. The AI also played the person.",
+      "file": "samples/book-club.json"
+    }
+  ],
+  "about": "A screen that puts a topic in the center and spreads branches to both sides, so you see a whole line of thinking as one picture. You or the AI create, rename, move and delete branches, give a branch a color, and choose whether it sits on the left or the right. Two ideas on different branches can be joined with a named connecting line. The screen decides where branches are placed. Extra thoughts are attached to a branch as stickers. When you write new text for a sticker, a memo with that text is also created in the memo box, and you can also attach a memo that is already in the memo box. You select a branch or a connecting line in the picture and send it to the AI with your words, and you can save the current picture as an SVG file. The picture can also play by itself: you record what you unfold, fold and zoom, the AI makes it smooth, and you save a moving SVG file for a slide, with a white or a transparent background.",
+  "requires": {
+    "os": "any",
+    "external": []
+  },
+  "examples": [
+    {
+      "ask": "I want to spread out the ideas that come to mind as one picture",
+      "does": "Write the topic in the center and the AI splits it into branches on both sides. You drag branches to move them or rename them."
+    },
+    {
+      "ask": "I want to point at one place in the picture and ask for it to be split further",
+      "does": "Click a branch, write what you want and send it. The AI reads that branch and everything under it and adds branches."
+    },
+    {
+      "ask": "I want to record that two ideas on different branches are connected",
+      "does": "Join the two branches with a connecting line and write a name for the relation."
+    },
+    {
+      "ask": "I want a mind map in my slide that unfolds and zooms by itself",
+      "does": "Click the red dot record button, unfold and zoom in the order you want, and stop. Tell the AI to make it play smoothly, check it with Play, and save the moving SVG file."
+    }
+  ]
+}

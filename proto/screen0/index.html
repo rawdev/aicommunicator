@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>개념 화면</title>
+<style>
+:root {
+  --bg: #f6f5f1; --panel: #ffffff; --ink: #24231f; --muted: #76736a; --line: #e4e1d8;
+  --node: #1f5fbf; --node-bg: #e8f0fc; --row: #6a4fb3;
+  --latest: #fff0c2; --latest-line: #d99a00; --recent: #fbf7e6; --recent-line: #e6d9a8;
+  --memo: #fff6b8; --memo-line: #e8d765; --hit: #dcebff; --danger: #b3261e;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #1b1b19; --panel: #252523; --ink: #ecebe6; --muted: #a09d93; --line: #3a3935;
+    --node: #8db8f5; --node-bg: #23344f; --row: #b9a4ec;
+    --latest: #4a3c10; --latest-line: #d99a00; --recent: #2f2c1d; --recent-line: #5d5430;
+    --memo: #4b4415; --memo-line: #7d7224; --hit: #24395a; --danger: #f2857d;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.6 system-ui, -apple-system, "Segoe UI", "Malgun Gothic", sans-serif; }
+header { display: flex; align-items: center; gap: 12px; padding: 10px 18px; background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
+header h1 { font-size: 16px; margin: 0; font-weight: 650; }
+.rev { color: var(--muted); font-size: 13px; }
+.spacer { flex: 1; }
+button { font: inherit; font-size: 13px; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 6px; padding: 2px 9px; cursor: pointer; }
+button:hover { border-color: var(--muted); }
+main { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 14px; padding: 14px 18px; max-width: 1400px; margin: 0 auto; }
+@media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; }
+h2 { font-size: 13px; margin: 0 0 8px; color: var(--muted); font-weight: 600; display: flex; align-items: center; gap: 8px; }
+.row { display: flex; gap: 8px; padding: 6px 6px; border-radius: 6px; border-left: 3px solid transparent; }
+.row + .row { margin-top: 2px; }
+.row.hit { background: var(--hit); }
+.no { color: var(--muted); min-width: 22px; font-variant-numeric: tabular-nums; }
+.lines { flex: 1; min-width: 0; }
+.ttl { font-weight: 600; }
+.ln { padding: 1px 4px; border-radius: 4px; border-left: 3px solid transparent; cursor: text; }
+.ln:hover { background: color-mix(in srgb, var(--line) 45%, transparent); }
+.latest { background: var(--latest); border-left-color: var(--latest-line); }
+.recent { background: var(--recent); border-left-color: var(--recent-line); }
+.ctl { visibility: hidden; display: flex; gap: 3px; align-items: flex-start; }
+.row:hover .ctl { visibility: visible; }
+.ctl button { padding: 0 6px; font-size: 12px; }
+.n { color: var(--node); background: var(--node-bg); border-radius: 4px; padding: 0 3px; cursor: pointer; }
+.r { color: var(--row); text-decoration: underline; cursor: pointer; }
+.chip { display: inline-block; margin: 2px 4px 2px 0; padding: 1px 8px; border-radius: 12px; background: var(--node-bg); color: var(--node); cursor: pointer; }
+.chip.on { outline: 2px solid var(--node); }
+.chip.latest, .chip.recent { box-shadow: 0 0 0 2px var(--latest-line); background: var(--node-bg); border: 0; }
+.rel { color: var(--ink); padding: 1px 4px; border-radius: 4px; border-left: 3px solid transparent; }
+.memos { display: flex; flex-wrap: wrap; gap: 8px; }
+.memo { background: var(--memo); border: 1px solid var(--memo-line); border-radius: 3px; padding: 7px 9px; width: 100%; max-width: 240px; box-shadow: 1px 2px 4px rgb(0 0 0 / .12); font-size: 14px; }
+.memo.latest, .memo.recent { outline: 2px solid var(--latest-line); }
+.memo small { display: block; color: var(--muted); margin-bottom: 2px; }
+.gone { color: var(--muted); text-decoration: line-through; font-size: 14px; padding: 1px 4px; }
+textarea { width: 100%; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--muted); border-radius: 4px; padding: 3px 5px; resize: vertical; }
+.hint { color: var(--muted); font-size: 12.5px; }
+.art p { margin: 0 0 10px; white-space: pre-wrap; }
+.art .sc { color: var(--muted); font-size: 12.5px; cursor: pointer; }
+.selbox { position: sticky; bottom: 8px; background: var(--panel); border: 1px solid var(--muted); border-radius: 8px; padding: 8px 10px; margin-top: 8px; }
+.selbox q { display: block; color: var(--muted); font-size: 13px; margin-bottom: 5px; }
+.feed { font-size: 13px; color: var(--muted); max-height: 260px; overflow: auto; }
+.feed div { padding: 3px 0; border-top: 1px solid var(--line); }
+.who { font-weight: 600; color: var(--ink); }
+.empty { color: var(--muted); font-size: 14px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>개념 화면</h1>
+  <span class="rev" id="rev"></span>
+  <span class="hint" id="conn"></span>
+  <span class="spacer"></span>
+  <button id="sample" type="button">예시 불러오기</button>
+  <button id="clear" type="button">비우기</button>
+</header>
+<main>
+  <div>
+    <section id="scenesBox"><h2>장면 <button type="button" data-add="scene">+ 장면</button></h2><div id="scenes"></div></section>
+    <section id="factsBox"><h2>사실 <button type="button" data-add="fact">+ 사실</button></h2><div id="facts"></div></section>
+    <section id="goneBox" hidden><h2>AI 가 지운 것</h2><div id="gone"></div></section>
+  </div>
+  <div>
+    <section><h2>인물과 장소</h2><div id="nodes"></div><div id="rels" style="margin-top:6px"></div></section>
+    <section><h2>메모 <button type="button" id="addMemo">+ 메모</button></h2><div class="memos" id="memos"></div></section>
+    <section><h2>결과물</h2><div id="arts"></div><div id="selbox"></div></section>
+    <section><h2>바뀐 기록</h2><div class="feed" id="feed"></div></section>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+let V = null, hitNode = null, editing = null, artIndex = -1;
+
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const segs = (a) => a.map((g) => g.node ? `<span class="n" data-node="${g.node}">${esc(g.text)}</span>`
+  : g.row ? `<span class="r" data-rowref="${g.row}">${esc(g.text)}</span>` : esc(g.text)).join('');
+
+async function op(steps) {
+  const r = await (await fetch('/api/op', { method: 'POST', body: JSON.stringify({ steps }) })).json();
+  if (!r.ok) alert(r.summary);
+  return r;
+}
+
+function rowHtml(row, list, kind) {
+  const hit = hitNode && row.lines.some((l) => l.segs.some((s) => s.node === hitNode));
+  const lines = row.lines.map((l) => editing === l.id
+    ? `<textarea data-editing="${l.id}" rows="2">${esc(l.edit)}</textarea>`
+    : `<div class="ln ${l.mark}" data-line="${l.id}" title="누르면 고칠 수 있다">${segs(l.segs) || '&nbsp;'}</div>`).join('');
+  const i = list.indexOf(row);
+  return `<div class="row ${hit ? 'hit' : ''} ${row.mark}" data-row="${row.id}">
+    <div class="no">${kind === 'scene' ? row.n : '-'}</div>
+    <div class="lines">${row.title ? `<div class="ttl">${esc(row.title)}</div>` : ''}${lines || '<span class="empty">글 없음</span>'}</div>
+    <div class="ctl">
+      <button type="button" data-more="${row.id}" title="줄 더하기">+</button>
+      <button type="button" data-up="${row.id}" ${i === 0 ? 'disabled' : ''} title="위로">↑</button>
+      <button type="button" data-down="${row.id}" ${i === list.length - 1 ? 'disabled' : ''} title="아래로">↓</button>
+      <button type="button" data-del="${row.id}" title="지우기">×</button>
+    </div></div>`;
+}
+
+function draw() {
+  if (!V) return;
+  $('rev').textContent = `h${V.rev}`;
+  $('scenes').innerHTML = V.scenes.length ? V.scenes.map((r) => rowHtml(r, V.scenes, 'scene')).join('') : '<div class="empty">아직 장면이 없다</div>';
+  $('facts').innerHTML = V.facts.length ? V.facts.map((r) => rowHtml(r, V.facts, 'fact')).join('') : '<div class="empty">아직 사실이 없다</div>';
+  $('goneBox').hidden = !V.removed.length;
+  $('gone').innerHTML = V.removed.map((g) => `<div class="gone">${esc(g)}</div>`).join('');
+  $('nodes').innerHTML = V.nodes.length ? V.nodes.map((n) => `<span class="chip ${n.mark} ${hitNode === n.id ? 'on' : ''}" data-node="${n.id}" title="${esc(n.kind)}${n.note ? ': ' + esc(n.note) : ''}">${esc(n.name)}</span>`).join('') : '<div class="empty">아직 없다</div>';
+  $('rels').innerHTML = V.rels.map((r) => `<div class="rel ${r.mark}">${esc(r.a)}, ${esc(r.b)}: <b>${esc(r.name)}</b></div>`).join('');
+  $('memos').innerHTML = V.memos.length ? V.memos.map((m) => `<div class="memo ${m.mark}">${m.targetLabel ? `<small>${esc(m.targetLabel)}</small>` : ''}${editing === m.id ? `<textarea data-editmemo="${m.id}" rows="3">${esc(m.edit)}</textarea>` : `<div data-memo="${m.id}">${segs(m.segs)}</div>`}<button type="button" data-delmemo="${m.id}" style="margin-top:4px">지우기</button></div>`).join('') : '<div class="empty">아직 없다</div>';
+  drawArt();
+  $('feed').innerHTML = V.feed.map((f) => `<div><span class="who">${f.who === 'ai' ? 'AI' : '나'}</span> h${f.rev}${f.words ? ` "${esc(f.words)}"` : ''}<br>${f.items.filter((x) => !/^[fs]\d+: (사실|장면 \d+)$/.test(x)).map((x) => esc(x.replace(/^[a-z]+\d+: /, ''))).join('<br>')}</div>`).join('');
+  const t = document.querySelector('[data-editing],[data-editmemo]');
+  if (t && document.activeElement !== t) { t.focus(); t.setSelectionRange(t.value.length, t.value.length); }
+}
+
+function drawArt() {
+  const n = V.artifacts.length;
+  if (!n) { $('arts').innerHTML = '<div class="empty">AI 에게 본문을 부탁하면 여기에 나온다</div>'; $('selbox').innerHTML = ''; return; }
+  if (artIndex < 0 || artIndex >= n) artIndex = n - 1;
+  const a = V.artifacts[artIndex];
+  $('arts').innerHTML = `<div class="hint">${n} 개 가운데 ${artIndex + 1} 번째 (h${a.basis.replace('h', '')} 의 화면에서 만듦)
+    <button type="button" data-art="-1" ${artIndex === 0 ? 'disabled' : ''}>이전</button>
+    <button type="button" data-art="1" ${artIndex === n - 1 ? 'disabled' : ''}>다음</button></div>
+    <div class="art" id="artBody">${a.sections.map((s) => { const k = V.scenes.findIndex((x) => x.id === s.scene); return `<div class="sc" data-scene="${s.scene || ''}">${k >= 0 ? '장면 ' + (k + 1) : ''}</div><p data-scene="${s.scene || ''}">${esc(s.text)}</p>`; }).join('')}</div>
+    <div class="hint">문장을 끌어 고르면 AI 에게 남길 수 있다</div>`;
+  const s = V.selection;
+  $('selbox').innerHTML = s ? `<div class="selbox"><q>${esc(s.quote)}</q>${s.words ? esc(s.words) : ''}<div class="hint">AI 에게 "여기" 라고 말하면 이것을 읽는다 <button type="button" id="clearSel">지우기</button></div></div>` : '';
+}
+
+async function load() {
+  V = await (await fetch('/api/view')).json();
+  if (!editing) draw();
+}
+
+const es = new EventSource('/events');
+es.onmessage = load;
+es.onopen = () => { $('conn').textContent = ''; };
+es.onerror = () => { $('conn').textContent = '연결이 끊겼다. 다시 잇는 중'; };
+
+document.addEventListener('click', async (e) => {
+  const t = e.target;
+  if (t.dataset.node) { hitNode = hitNode === t.dataset.node ? null : t.dataset.node; draw(); return; }
+  if (t.dataset.line) { editing = t.dataset.line; draw(); return; }
+  if (t.dataset.memo) { editing = t.dataset.memo; draw(); return; }
+  if (t.dataset.add) { const r = await op([{ op: 'row.add', as: '$a', input: { list: t.dataset.add, after: (t.dataset.add === 'scene' ? V.scenes : V.facts).at(-1)?.id ?? null } }, { op: 'line.add', as: '$l', input: { parent: '$a', text: '새 줄' } }]); editing = r.created?.find((x) => x.startsWith('l')) ?? null; await load(); draw(); return; }
+  if (t.dataset.more) { const r = await op([{ op: 'line.add', input: { parent: t.dataset.more, text: '새 줄' } }]); editing = r.created?.[0] ?? null; await load(); draw(); return; }
+  if (t.dataset.del) { if (confirm('이 줄을 지울까요?')) await op([{ op: 'row.remove', input: { row: t.dataset.del } }]); return; }
+  if (t.dataset.up || t.dataset.down) {
+    const id = t.dataset.up || t.dataset.down; const list = V.scenes.some((x) => x.id === id) ? V.scenes : V.facts;
+    const k = list.findIndex((x) => x.id === id); const to = t.dataset.up ? k - 2 : k + 1;
+    await op([{ op: 'row.move', input: { row: id, after: to < 0 ? null : list[to].id } }]); return;
+  }
+  if (t.dataset.delmemo) { await op([{ op: 'memo.remove', input: { memo: t.dataset.delmemo } }]); return; }
+  if (t.id === 'addMemo') { const r = await op([{ op: 'memo.add', input: { text: '새 메모' } }]); editing = r.created?.[0] ?? null; await load(); draw(); return; }
+  if (t.dataset.art) { artIndex += Number(t.dataset.art); draw(); return; }
+  if (t.id === 'clearSel') { await fetch('/api/selection', { method: 'POST', body: '{}' }); return; }
+  if (t.id === 'sample' || t.id === 'clear') { if (confirm('지금 작업을 비우고 다시 시작할까요?')) await fetch('/api/reset', { method: 'POST', body: JSON.stringify({ kind: t.id === 'sample' ? 'sample' : 'empty' }) }); }
+});
+
+async function finishEdit(t) {
+  const id = editing; editing = null;
+  const v = t.value.trim();
+  if (t.dataset.editing) {
+    const old = V.scenes.concat(V.facts).flatMap((r) => r.lines).find((l) => l.id === id);
+    if (!v) await op([{ op: 'line.remove', input: { line: id } }]);
+    else if (old && old.edit !== v) await op([{ op: 'line.update', input: { line: id, text: v } }]);
+  } else if (v) {
+    const old = V.memos.find((m) => m.id === id);
+    if (old && old.edit !== v) await op([{ op: 'memo.update', input: { memo: id, text: v } }]);
+  }
+  await load(); draw();
+}
+document.addEventListener('focusout', (e) => { if (e.target.matches('[data-editing],[data-editmemo]')) finishEdit(e.target); });
+document.addEventListener('keydown', (e) => {
+  if (e.target.matches('[data-editing],[data-editmemo]')) {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); e.target.blur(); }
+    if (e.key === 'Escape') { editing = null; draw(); }
+  }
+});
+document.addEventListener('mouseup', async () => {
+  const sel = window.getSelection();
+  const q = sel.toString().trim();
+  if (!q) return;
+  const box = sel.anchorNode?.parentElement?.closest('#artBody p');
+  if (!box) return;
+  const words = prompt(`고른 부분: "${q.slice(0, 80)}"\n\nAI 에게 남길 말이 있으면 적어 주세요. 없으면 비워 두세요.`, '');
+  if (words === null) return;
+  await fetch('/api/selection', { method: 'POST', body: JSON.stringify({ quote: q, artifact: V.artifacts[artIndex].id, scene: box.dataset.scene, words }) });
+});
+load();
+</script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+{
+  "name": "aic-screen0",
+  "version": "0.0.1",
+  "private": true,
+  "description": "개념 화면이 사람에게 값이 있는지 시험하는 작은 시제품. 제품 코드가 아니다.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "zod": "3.25.76"
+  }
+}

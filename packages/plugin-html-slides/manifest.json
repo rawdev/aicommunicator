@@ -1,0 +1,39 @@
+{
+  "id": "aic.html-slides",
+  "version": "0.5.2",
+  "dataVersion": 1,
+  "title": "HTML Slides",
+  "license": "Apache-2.0",
+  "protocol": "0.1",
+  "logic": "dist/logic.js",
+  "ui": "ui/index.html",
+  "icon": "ui/icon.svg",
+  "about": "A screen where the AI writes a multi-page HTML presentation and you point at places on it. The AI writes the HTML of each page, the deck CSS and any scripts, and the screen does not limit what it writes. It can also start from one of two built-in samples, which are only references. Each page is fixed at 1920×1080 and shrinks to fit the window. A navigation bar with previous, page number and next is added to every page unless the AI turns it off. You pick an element or an area and send it with a message, and the AI reads the measurements. The result is saved as a single HTML file that presents in full screen in a browser. A page whose source is 50,000 characters or fewer is marked as one that can be saved to AiAkiv. You can add pictures, fonts and any other files; the AI reads what is known about them and uses them with asset:name, and the saved file carries the originals.",
+  "requires": {
+    "os": "any",
+    "external": []
+  },
+  "examples": [
+    {
+      "ask": "Make a five-page deck for my first lecture on light and color",
+      "does": "The AI writes the HTML of five pages and the deck CSS with deck.write. Every element gets a number, so you can point at any of them on the screen."
+    },
+    {
+      "ask": "The space between the title and the subtitle on the cover is too wide",
+      "does": "You drag over that space to point at it. The AI reads the two elements and the spacing at that time (on the 1920×1080 base), narrows it, and reads the newly measured value."
+    },
+    {
+      "ask": "Add a schedule page after the list page",
+      "does": "The AI writes the new page with slide.write after that page. The page numbers and next links in the navigation bar follow the new order."
+    }
+  ],
+  "manual": "docs/manual.md",
+  "samples": [
+    {
+      "id": "first-week-lecture",
+      "title": "First-week lecture for new hires",
+      "about": "Starts from the light lecture sample. The AI fills in the cover text and writes a schedule page. The person points at the space between the title and the subtitle, and the AI widens it with that selection as the cause. The AI changes a link target, and the person saves the deck as an HTML file.",
+      "file": "samples/first-week-lecture.json"
+    }
+  ]
+}

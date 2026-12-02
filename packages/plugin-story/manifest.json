@@ -1,0 +1,49 @@
+{
+  "id": "aic.story",
+  "version": "0.4.8",
+  "dataVersion": 1,
+  "title": "Story List",
+  "license": "Apache-2.0",
+  "protocol": "0.1",
+  "logic": "dist/logic.js",
+  "ui": "ui/index.html",
+  "icon": "ui/icon.svg",
+  "about": "A screen with a list of facts and a list of scenes for a story. A fact is something settled that applies to the whole story (a character, a place, an event, a rule), and a scene is the unit in which the story is written. Looking at the facts, you and the AI write lines that say what happens in each scene. From those lines and the facts, the AI generates drafts of the body text of the scene (the prose), and you adopt the draft you choose as the body. If you give facts and scenes a time, you can list them in reading order or in the order things happened. It suits work such as novels, screenplays and serials, where you settle the setting first and write scenes one at a time.",
+  "examples": [
+    {
+      "ask": "I want to settle the setting of a serialized novel and write the scenes one at a time",
+      "does": "Write the setting in the fact list, write lines for each scene, then generate the body text as drafts and adopt one."
+    },
+    {
+      "ask": "There are many characters and places, and I worry about writing something that contradicts what was settled earlier",
+      "does": "Characters and places are kept as nodes, and their names in the text are marks that point to them. Renaming one changes every marked place, and the fact list is the reference for the whole story."
+    },
+    {
+      "ask": "I want to finish a novel by choosing and polishing drafts the AI writes",
+      "does": "The AI generates the body of a scene as drafts several times. Only the one you choose is adopted as the body, and then you edit it paragraph by paragraph. A draft that has not been adopted is not settled."
+    },
+    {
+      "ask": "The story covers a long time or moves between eras, and I mix up the order of events",
+      "does": "Give facts and scenes a time, and list them in reading order or in the order things happened."
+    }
+  ],
+  "manual": "docs/manual.md",
+  "samples": [
+    {
+      "id": "scene-body",
+      "title": "Write the setting, then generate and adopt a scene body",
+      "about": "The AI writes down the characters and facts the person describes, and the person edits the scene lines. The AI generates drafts. Asked for a new ending, the AI changes the lines first and generates again. The person adopts the second draft, and both edit it paragraph by paragraph",
+      "file": "samples/scene-body.json"
+    },
+    {
+      "id": "time-and-groups",
+      "title": "Give times to facts and group scenes",
+      "about": "The AI gives times to the facts of a three-generation story and links scenes to them. When the person corrects a wrong year, the AI fixes the time. The AI puts the scenes into three groups, and the person reorders scenes inside a group",
+      "file": "samples/time-and-groups.json"
+    }
+  ],
+  "requires": {
+    "os": "any",
+    "external": []
+  }
+}

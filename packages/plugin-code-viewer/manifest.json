@@ -1,0 +1,31 @@
+{
+  "id": "aic.code-viewer",
+  "version": "0.2.2",
+  "dataVersion": 1,
+  "protocol": "0.1",
+  "title": "Code Viewer",
+  "license": "Apache-2.0",
+  "logic": "dist/logic.js",
+  "ui": "ui/index.html",
+  "icon": "ui/icon.svg",
+  "manual": "docs/manual.md",
+  "about": "Read code in a shared screen: SQL stored procedures, C++, C#, Java, JavaScript, TypeScript, Python, Go, Rust, shell scripts, JSON, YAML, XML, HTML, CSS and more. Keep each procedure or file as one named snippet, switch between them, find lines, wrap long lines and copy the original text. Languages the screen knows get syntax colors; any other language is shown as plain text with line numbers.",
+  "examples": [
+    {
+      "ask": "Show the login and logout stored procedures separately",
+      "does": "The AI adds each procedure as a SQL snippet so you can open and inspect each body."
+    },
+    {
+      "ask": "Let me review this C++ change",
+      "does": "Paste or add the source and read it with syntax coloring and line numbers."
+    },
+    {
+      "ask": "Put the Python script and its YAML config side by side as snippets",
+      "does": "The AI adds two snippets, guesses each language from the file name, and you switch between them in the list."
+    }
+  ],
+  "requires": {
+    "os": "any",
+    "external": []
+  }
+}

@@ -1,0 +1,554 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Code Viewer</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --page: #f1f4f9; --surface: #fff; --ink: #172337; --muted: #4c5c74; --line: #d4dce8;
+    --accent: #284fbb; --accent-ink: #fff; --code: #fbfcff; --gutter: #edf1f8;
+    --kw: #4832a3; --str: #9c2e46; --com: #526d59; --num: #8b4c08; --pre: #096777;
+    --hit: #fff1b9; --active-hit: #ffdd87; --error: #a72437;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --page: #101623; --surface: #181f2e; --ink: #e6edf7; --muted: #a5b1c6; --line: #344057;
+      --accent: #a7baff; --accent-ink: #121b32; --code: #151d2a; --gutter: #1d2739;
+      --kw: #baabff; --str: #ff9eb3; --com: #a2c6a6; --num: #ffc083; --pre: #88dce6;
+      --hit: #4a4120; --active-hit: #645021; --error: #ff9cae;
+    }
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.45 "Segoe UI", system-ui, sans-serif; }
+  .app { height: 100%; min-height: 260px; display: flex; flex-direction: column; gap: 12px; padding: clamp(10px, 2.5vw, 22px); }
+  .toolbar, .findbar, .buttons { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+  .toolbar { justify-content: space-between; }
+  .chooser { display: flex; align-items: center; gap: 9px; flex: 1 1 270px; min-width: 0; font-weight: 650; }
+  .chooser select { flex: 1 1 180px; min-width: 0; max-width: 580px; }
+  button, input, select, textarea {
+    font: inherit; color: inherit; border: 1px solid var(--line); border-radius: 7px; background: var(--surface);
+  }
+  button, input, select { min-height: 34px; padding: 5px 10px; }
+  button { cursor: pointer; font-weight: 600; }
+  button:disabled { cursor: default; opacity: .52; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  button:hover:not(:disabled):not(.primary) { border-color: var(--accent); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .main { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+  .viewer { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden;
+    border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+  .findbar { padding: 8px 11px; border-bottom: 1px solid var(--line); }
+  .findbar input[type="search"] { width: min(230px, 40vw); }
+  .findbar input[type="checkbox"] { min-height: 0; accent-color: var(--accent); }
+  .findbar label { display: inline-flex; align-items: center; gap: 5px; }
+  .findbar .lang { margin-inline-start: auto; font-size: 13px; }
+  .muted { color: var(--muted); }
+  .body { flex: 1; min-height: 0; overflow: auto; background: var(--code); }
+  #code { display: block; padding: 6px 0; width: max-content; min-width: 100%; margin: 0;
+    font: 13px/1.65 "Cascadia Mono", Consolas, "Liberation Mono", monospace; tab-size: 4; counter-reset: line; }
+  .row { display: grid; grid-template-columns: 4.4em minmax(0, 1fr); min-height: 1.65em; counter-increment: line; }
+  .row::before { content: counter(line); grid-column: 1; text-align: right; padding: 0 .8em 0 .25em;
+    background: var(--gutter); color: var(--muted); user-select: none; border-right: 1px solid var(--line); }
+  .row > span { grid-column: 2; padding: 0 1em; white-space: pre; }
+  .wrap #code { width: 100%; }
+  .wrap .row > span { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .row.match > span { background: var(--hit); }
+  .row.current > span { background: var(--active-hit); }
+  .kw { color: var(--kw); font-weight: 650; } .str { color: var(--str); } .com { color: var(--com); }
+  .num { color: var(--num); } .pre { color: var(--pre); }
+  #empty { padding: 30px 18px; color: var(--muted); margin: 0; }
+  #status { min-height: 1.45em; margin: 0; color: var(--muted); font-size: 13px; }
+  #status.error { color: var(--error); }
+  #editor { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 14px;
+    border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+  .fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(120px, 180px); gap: 10px; }
+  .fields label { display: flex; flex-direction: column; gap: 4px; }
+  #source { resize: vertical; flex: 1; min-height: 110px; padding: 11px; tab-size: 4;
+    font: 13px/1.55 "Cascadia Mono", Consolas, monospace; background: var(--code); }
+  @media (max-width: 490px) { .toolbar { align-items: stretch; } .fields { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main class="app">
+  <header class="toolbar">
+    <label class="chooser"><span data-label="snippet"></span><select id="snippets"></select></label>
+    <div class="buttons">
+      <button id="copy" data-label="copy" type="button"></button>
+      <button id="edit" data-label="edit" type="button" hidden></button>
+      <button id="add" class="primary" data-label="add" type="button" hidden></button>
+    </div>
+  </header>
+
+  <div class="main">
+    <section class="viewer" id="viewer">
+      <div class="findbar" id="findbar" hidden>
+        <input id="search" type="search" autocomplete="off" spellcheck="false">
+        <button id="previous" type="button">↑</button>
+        <button id="next" type="button">↓</button>
+        <span class="muted" id="matches" aria-live="polite"></span>
+        <span class="muted lang" id="lang"></span>
+        <label><input id="wrap" type="checkbox"><span data-label="wrap"></span></label>
+      </div>
+      <div class="body" id="body" tabindex="0">
+        <pre id="code" hidden></pre>
+        <p id="empty" data-label="empty"></p>
+      </div>
+    </section>
+
+    <section id="editor" hidden>
+      <div class="fields">
+        <label><span data-label="title"></span><input id="title" maxlength="120" autocomplete="off"></label>
+        <label><span data-label="language"></span><input id="language" list="languages" maxlength="30" autocomplete="off" spellcheck="false"></label>
+        <datalist id="languages"></datalist>
+      </div>
+      <label for="source" data-label="source"></label>
+      <textarea id="source" maxlength="200000" spellcheck="false" wrap="off"></textarea>
+      <div class="buttons">
+        <button id="save" class="primary" type="button" data-label="save"></button>
+        <button id="cancel" type="button" data-label="cancel"></button>
+      </div>
+    </section>
+  </div>
+  <p id="status" role="status"></p>
+</main>
+<script>
+'use strict';
+const byId = id => document.getElementById(id);
+const ui = Object.fromEntries(['snippets','copy','edit','add','viewer','findbar','search','previous','next','matches','lang','wrap','body','code','empty','editor','title','language','languages','source','save','cancel','status'].map(id => [id, byId(id)]));
+const labels = {
+  en: { snippet:'Code', copy:'Copy', edit:'Edit', add:'Add code', wrap:'Wrap lines', empty:'No code snippets yet.',
+    title:'Name', language:'Language', plain:'Plain text', languageHint:'Type or pick, such as sql, cpp, python', source:'Source code', save:'Save', cancel:'Cancel',
+    search:'Find in code', previous:'Previous match', next:'Next match', body:'Code body', noMatches:'No matches',
+    copied:'Code copied.', copyFallback:'Code selected. Press Ctrl+C or Command+C to copy.',
+    sourceChanged:'This snippet changed while the editor was open. Reopen it before saving your changes.',
+    noBase:'Wait for the code list to load.', titleRequired:'Enter a name for the code.', sourceRequired:'Paste source code.' },
+  ko: { snippet:'코드', copy:'복사', edit:'편집', add:'코드 추가', wrap:'줄 바꿈', empty:'등록된 코드가 없습니다.',
+    title:'이름', language:'언어', plain:'일반 텍스트', languageHint:'sql, cpp, python 처럼 적거나 고르기', source:'코드 본문', save:'저장', cancel:'취소',
+    search:'코드에서 찾기', previous:'이전 결과', next:'다음 결과', body:'코드 본문', noMatches:'검색 결과 없음',
+    copied:'코드를 복사했습니다.', copyFallback:'코드를 선택했습니다. Ctrl+C 또는 Command+C로 복사하세요.',
+    sourceChanged:'편집 중 코드가 바뀌었습니다. 최신 내용을 다시 열고 편집해 주세요.',
+    noBase:'코드 목록이 열릴 때까지 기다려 주세요.', titleRequired:'코드 이름을 입력하세요.', sourceRequired:'코드를 붙여넣으세요.' }
+};
+let t = labels.en;
+let concept = null;
+let capability = {};
+let selectedId = null;
+let draft = null;
+let busy = false;
+let rows = [];
+let matchRows = [];
+let matchIndex = -1;
+let currentSource = null;
+let requestId = 0;
+let reading = false;
+let queued = false;
+const waiting = new Map();
+
+function call(method, params) {
+  return new Promise((resolve, reject) => {
+    const id = ++requestId;
+    waiting.set(id, { resolve, reject });
+    parent.postMessage({ aic: 1, id, method, params }, '*');
+  });
+}
+window.addEventListener('message', event => {
+  const message = event.data;
+  if (event.source !== parent || message?.aic !== 1) return;
+  if (message.event === 'change') { refresh(); return; }
+  const request = waiting.get(message.id);
+  if (!request) return;
+  waiting.delete(message.id);
+  if (message.error) request.reject(new Error(message.error));
+  else request.resolve(message.result);
+});
+
+function localize(language) {
+  t = labels[language === 'ko' ? 'ko' : 'en'];
+  document.documentElement.lang = language === 'ko' ? 'ko' : 'en';
+  for (const element of document.querySelectorAll('[data-label]')) element.textContent = t[element.dataset.label];
+  for (const key of ['search', 'previous', 'next', 'body']) {
+    ui[key].setAttribute('aria-label', t[key]);
+    ui[key].title = t[key];
+  }
+  ui.search.placeholder = t.search;
+  ui.language.placeholder = t.languageHint;
+  ui.languages.replaceChildren(...[...Object.keys(grammars), 'text'].map(id => new Option(languageLabel(id), id)));
+}
+
+function status(text, failed = false) {
+  ui.status.textContent = text;
+  ui.status.classList.toggle('error', failed);
+}
+
+function list() { return (concept?.withOthers ?? concept?.body)?.snippets ?? []; }
+function selected() { return list().find(item => item.id === selectedId); }
+function editable() { return capability.edit !== false && concept?.editing?.id === concept?.instance && !!concept; }
+
+async function refresh() {
+  if (reading) { queued = true; return; }
+  reading = true;
+  do {
+    queued = false;
+    try {
+      const reply = await call('readConcept');
+      if (!reply || reply.ok === false) throw new Error(reply?.summary ?? t.noBase);
+      concept = reply;
+      if (!selected()) selectedId = list()[0]?.id ?? null;
+      render();
+      if (typeof reply.renderToken === 'string') {
+        parent.postMessage({ aic: 1, event: 'rendered', token: reply.renderToken }, '*');
+      }
+    } catch (error) { status(error.message, true); }
+  } while (queued);
+  reading = false;
+}
+
+// Syntax colors. Each language is a list of [class, regex source] rules tried in order at each position; 'word' rules
+// become 'kw' when the word is a keyword. A language not listed here is shown as plain text (the logic accepts any name).
+// The source is normalized to \n line ends before matching, so [^\n] stops at the end of a line.
+const R = {
+  slash: String.raw`\/\/[^\n]*`,
+  block: String.raw`\/\*[\s\S]*?(?:\*\/|(?![\s\S]))`,
+  hash: String.raw`#[^\n]*`,
+  dq: String.raw`"(?:\\.|[^"\\\n])*(?:"|$)`,
+  sq: String.raw`'(?:\\.|[^'\\\n])*(?:'|$)`,
+  bt: String.raw`\`(?:\\[\s\S]|[^\`\\])*(?:\`|(?![\s\S]))`,
+  triple: String.raw`"""[\s\S]*?(?:"""|(?![\s\S]))`,
+  num: String.raw`\b(?:0[xX][\da-fA-F_]+|0[bB][01_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?)[a-zA-Z]*`,
+  word: String.raw`[A-Za-z_]\w*`,
+  pre: String.raw`^[ \t]*#[ \t]*\w+`,
+  annotation: String.raw`@[A-Za-z_][\w.]*`,
+};
+function grammar(label, rules, words = '', caseless = false) {
+  const source = rules.map(([, rule], i) => '(?<t' + i + '>' + rule + ')').join('|');
+  return {
+    label, caseless,
+    re: new RegExp(source, 'gm' + (caseless ? 'i' : '')),
+    classes: rules.map(([style]) => style),
+    words: new Set(words.split(/\s+/).filter(Boolean).map(word => caseless ? word.toLowerCase() : word)),
+  };
+}
+const cLike = (extra = [], { sq = true, word = R.word } = {}) =>
+  [...extra, ['com', R.slash], ['com', R.block], ['str', R.dq], ...(sq ? [['str', R.sq]] : []), ['num', R.num], ['word', word]];
+const C_WORDS = 'auto break case char const continue default do double else enum extern float for goto if inline int long register restrict return short signed sizeof static struct switch typedef union unsigned void volatile while bool true false NULL';
+const JS_WORDS = 'async await break case catch class const continue debugger default delete do else export extends false finally for from function get if import in instanceof let new null of return set static super switch this throw true try typeof undefined var void while with yield';
+const markup = [
+  ['com', String.raw`<!--[\s\S]*?(?:-->|(?![\s\S]))`],
+  ['str', String.raw`<!\[CDATA\[[\s\S]*?(?:\]\]>|(?![\s\S]))`],
+  ['pre', String.raw`<[!?][^>]*>?`],
+  ['kw', String.raw`<\/?[A-Za-z_][\w:.-]*|\/?>`],
+  ['pre', String.raw`[A-Za-z_:][\w:.-]*(?=\s*=)`],
+  ['str', String.raw`(?<==\s*)"[^"]*(?:"|(?![\s\S]))`],
+  ['str', String.raw`(?<==\s*)'[^']*(?:'|(?![\s\S]))`],
+  ['num', String.raw`&#?\w+;`],
+];
+const grammars = {
+  sql: grammar('SQL (T-SQL, MS SQL, MySQL, PostgreSQL)', [
+    ['com', String.raw`--[^\n]*`], ['com', R.block],
+    ['str', String.raw`N?'(?:''|[^'])*(?:'|(?![\s\S]))`],
+    ['str', String.raw`\[(?:\]\]|[^\]\n])*(?:\]|$)|"(?:""|[^"\n])*(?:"|$)|\`[^\`\n]*(?:\`|$)`],
+    ['pre', String.raw`(?:@@?|#)[a-z_]\w*`],
+    ['num', String.raw`\b0x[\da-f]+\b|\b\d+(?:\.\d+)?\b`], ['word', String.raw`[a-z_]\w*`],
+  ], 'add all alter and any as asc authorization auto_increment begin between bigint binary bit boolean by cascade case cast catch char check clustered coalesce collate column commit constraint continue convert create cross cursor database date datetime datetime2 deallocate decimal declare default delete desc distinct double drop else end exec execute exists fetch float for foreign from full function go grant group having holdlock identity if ilike in index inner insert int integer intersect interval into is isnull join key language left like limit lock_timeout max merge money next nocount nolock nonclustered not null nullif numeric nvarchar of off offset on only open or order outer output over partition primary print procedure raiserror read read_committed real recursive references replace return returning returns revoke right rollback row rowcount rows schema select sequence serial set smallint table text then throw time timestamp tinyint top tran transaction trigger truncate try try_convert union unique uniqueidentifier update updlock use using values varchar varbinary view when where while window with xact_abort xact_state xml', true),
+  cpp: grammar('C++', cLike([['pre', R.pre], ['str', String.raw`R"(?<d>[A-Za-z0-9_]{0,16})\([\s\S]*?\)\k<d>"`]]),
+    'alignas alignof auto bool break case catch char char8_t char16_t char32_t class concept const consteval constexpr constinit const_cast continue co_await co_return co_yield decltype default delete do double dynamic_cast else enum explicit export extern false float for friend goto if inline int long mutable namespace new noexcept nullptr operator override private protected public register reinterpret_cast requires return short signed sizeof static static_assert static_cast struct switch template this thread_local throw true try typedef typeid typename union unsigned using virtual void volatile wchar_t while final size_t std'),
+  c: grammar('C', cLike([['pre', R.pre]]), C_WORDS),
+  csharp: grammar('C#', cLike([['pre', R.pre], ['str', String.raw`@"(?:""|[^"])*(?:"|(?![\s\S]))`], ['str', R.triple]]),
+    'abstract as async await base bool break byte case catch char checked class const continue decimal default delegate do double dynamic else enum event explicit extern false finally fixed float for foreach get goto if implicit in init int interface internal is lock long namespace new null object operator out override params partial private protected public readonly record ref required return sbyte sealed set short sizeof stackalloc static string struct switch this throw true try typeof uint ulong unchecked unsafe ushort using value var virtual void volatile when where while with yield'),
+  java: grammar('Java', cLike([['str', R.triple], ['pre', R.annotation]]),
+    'abstract assert boolean break byte case catch char class const continue default do double else enum extends final finally float for goto if implements import instanceof int interface long native new non-sealed package permits private protected public record return sealed short static strictfp super switch synchronized this throw throws transient try var void volatile while yield true false null'),
+  kotlin: grammar('Kotlin', cLike([['str', R.triple], ['pre', R.annotation]]),
+    'abstract annotation as break by catch class companion const constructor continue crossinline data do else enum expect external false final finally for fun get if import in infix init inline inner interface internal is lateinit noinline null object open operator out override package private protected public reified return sealed set super suspend tailrec this throw true try typealias val var vararg when where while'),
+  swift: grammar('Swift', cLike([['str', R.triple], ['pre', R.annotation], ['pre', String.raw`#\w+`]]),
+    'actor any as associatedtype async await break case catch class continue default defer deinit do else enum extension fallthrough false fileprivate for func guard if import in init inout internal is let nil open operator private protocol public repeat rethrows return self Self some static struct subscript super switch throw throws true try typealias var where while'),
+  javascript: grammar('JavaScript', cLike([['str', R.bt], ['pre', R.annotation]], { word: String.raw`[A-Za-z_$][\w$]*` }), JS_WORDS),
+  typescript: grammar('TypeScript', cLike([['str', R.bt], ['pre', R.annotation]], { word: String.raw`[A-Za-z_$][\w$]*` }),
+    JS_WORDS + ' abstract any as asserts bigint boolean declare enum implements infer interface is keyof module namespace never number object override private protected public readonly require satisfies string symbol type unique unknown'),
+  go: grammar('Go', cLike([['str', String.raw`\`[^\`]*(?:\`|(?![\s\S]))`]]),
+    'any bool break byte case chan const continue default defer else error fallthrough false float32 float64 for func go goto if import int int8 int16 int32 int64 interface iota map nil package range return rune select string struct switch true type uint uint8 uint16 uint32 uint64 uintptr var'),
+  rust: grammar('Rust', cLike([
+    ['pre', String.raw`#!?\[[^\]\n]*\]`], ['str', String.raw`b?'(?:\\.|[^'\\\n])'`], ['pre', String.raw`'[A-Za-z_]\w*`],
+    ['str', String.raw`r#*"[\s\S]*?"#*`], ['pre', String.raw`[A-Za-z_]\w*!(?=[(\[{])`],
+  ], { sq: false }),
+    'as async await bool break char const continue crate dyn else enum Err extern f32 f64 false fn for i8 i16 i32 i64 i128 if impl in isize let loop match mod move mut None Ok Option pub ref Result return self Self Some static str String struct super trait true type u8 u16 u32 u64 u128 unsafe use usize Vec where while'),
+  php: grammar('PHP', cLike([['pre', String.raw`<\?(?:php)?|\?>`], ['com', String.raw`#(?!\[)[^\n]*`], ['pre', String.raw`\$[a-z_]\w*`]]),
+    'abstract and array as break callable case catch class clone const continue declare default do echo else elseif empty enum extends false final finally fn for foreach function global goto if implements include include_once instanceof interface isset list match namespace new null or print private protected public readonly require require_once return static switch throw trait true try unset use var while xor yield', true),
+  python: grammar('Python', [
+    ['com', R.hash],
+    ['str', String.raw`[rRbBuUfF]{0,2}(?:"""[\s\S]*?(?:"""|(?![\s\S]))|'''[\s\S]*?(?:'''|(?![\s\S])))`],
+    ['str', String.raw`[rRbBuUfF]{0,2}` + R.dq], ['str', String.raw`[rRbBuUfF]{0,2}` + R.sq],
+    ['pre', String.raw`^[ \t]*@[\w.]+`], ['num', R.num], ['word', R.word],
+  ], 'False None True and as assert async await break case class continue def del elif else except finally for from global if import in is lambda match nonlocal not or pass raise return self try while with yield'),
+  ruby: grammar('Ruby', [
+    ['com', String.raw`^=begin[\s\S]*?(?:^=end|(?![\s\S]))`], ['com', String.raw`#(?!\{)[^\n]*`],
+    ['str', R.dq], ['str', R.sq], ['pre', String.raw`@@?[A-Za-z_]\w*|\$[A-Za-z_]\w*|(?<![\w:]):[A-Za-z_]\w*[?!]?`],
+    ['num', R.num], ['word', String.raw`[A-Za-z_]\w*[?!]?`],
+  ], 'BEGIN END alias and attr_accessor attr_reader begin break case class def defined? do else elsif end ensure false for if in module next nil not or private protected public puts redo require rescue retry return self super then true undef unless until when while yield'),
+  lua: grammar('Lua', [
+    ['com', String.raw`--\[\[[\s\S]*?(?:\]\]|(?![\s\S]))`], ['com', String.raw`--[^\n]*`],
+    ['str', String.raw`\[\[[\s\S]*?(?:\]\]|(?![\s\S]))`], ['str', R.dq], ['str', R.sq], ['num', R.num], ['word', R.word],
+  ], 'and break do else elseif end false for function goto if in local nil not or repeat return then true until while'),
+  shell: grammar('Shell (Bash)', [
+    ['pre', String.raw`^#![^\n]*`], ['pre', String.raw`\$\{[^}\n]*\}|\$\(|\$[A-Za-z_]\w*|\$[0-9@#?*!$-]`],
+    ['com', String.raw`(?<![\w$])#[^\n]*`], ['str', R.dq], ['str', String.raw`'[^']*(?:'|(?![\s\S]))`],
+    ['num', R.num], ['word', R.word],
+  ], 'case cd declare do done echo elif else esac exit export fi for function if in local read readonly return select set shift source then time until unset while'),
+  powershell: grammar('PowerShell', [
+    ['com', String.raw`<#[\s\S]*?(?:#>|(?![\s\S]))`], ['com', R.hash],
+    ['str', String.raw`@"[\s\S]*?(?:^"@|(?![\s\S]))`], ['str', String.raw`@'[\s\S]*?(?:^'@|(?![\s\S]))`],
+    ['str', String.raw`"(?:\`.|[^"\`\n])*(?:"|$)`], ['str', String.raw`'(?:''|[^'\n])*(?:'|$)`],
+    ['pre', String.raw`\$(?:\{[^}\n]*\}|[A-Za-z_][\w:]*|[?^$_])`], ['pre', String.raw`(?<![\w-])-[A-Za-z]+`],
+    ['num', R.num], ['word', String.raw`[A-Za-z_][\w-]*`],
+  ], 'begin break catch class continue data do dynamicparam else elseif end enum exit filter finally for foreach function if in param process return switch throw trap try until using while', true),
+  json: grammar('JSON', [
+    ['com', R.slash], ['com', R.block], ['kw', String.raw`"(?:\\.|[^"\\\n])*"(?=\s*:)`], ['str', R.dq],
+    ['num', String.raw`-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?`], ['word', R.word],
+  ], 'true false null'),
+  yaml: grammar('YAML', [
+    ['com', String.raw`(?<!\S)#[^\n]*`], ['pre', String.raw`^(?:---|\.\.\.)(?=[ \t]*$)`],
+    ['str', R.dq], ['str', String.raw`'(?:''|[^'\n])*(?:'|$)`],
+    ['kw', String.raw`[A-Za-z_$][\w$./ -]*?(?=[ \t]*:(?:[ \t]|$))`],
+    ['pre', String.raw`[&*][\w-]+|![\w!/.-]*|[|>][-+]?(?=[ \t]*$)`],
+    ['num', String.raw`\b\d[\d_]*(?:\.\d+)?\b`], ['word', R.word],
+  ], 'true false null yes no on off', true),
+  xml: grammar('XML', markup),
+  html: grammar('HTML', markup),
+  css: grammar('CSS', [
+    ['com', R.block], ['str', R.dq], ['str', R.sq], ['kw', String.raw`@[\w-]+`],
+    ['num', String.raw`#[\da-fA-F]{3,8}\b`], ['pre', String.raw`--[\w-]+|[\w-]+(?=\s*:(?!:))`],
+    ['num', String.raw`-?(?:\d+\.?\d*|\.\d+)(?:%|[A-Za-z]+)?`], ['word', String.raw`[A-Za-z_][\w-]*`],
+  ], 'important inherit initial unset none auto'),
+  markdown: grammar('Markdown', [
+    ['kw', String.raw`^#{1,6}[ \t][^\n]*`], ['pre', String.raw`^[ \t]*(?:\`\`\`|~~~)[^\n]*`],
+    ['str', String.raw`\`[^\`\n]+\``], ['com', String.raw`^>[^\n]*`],
+    ['pre', String.raw`^[ \t]*(?:[-*+]|\d+\.)(?=[ \t])`], ['num', String.raw`\[[^\]\n]*\]\([^)\n]*\)`],
+  ]),
+};
+// Names people type for the same languages. Kept equal to ALIASES in src/logic.ts (src/lang.test.ts checks this).
+const ALIASES = {
+  tsql: 'sql', 't-sql': 'sql', mssql: 'sql', 'ms-sql': 'sql', sqlserver: 'sql', mysql: 'sql', mariadb: 'sql',
+  postgres: 'sql', postgresql: 'sql', pgsql: 'sql', plsql: 'sql', 'pl/sql': 'sql', sqlite: 'sql', oracle: 'sql',
+  'c++': 'cpp', cxx: 'cpp', cc: 'cpp', hpp: 'cpp', h: 'cpp',
+  'c#': 'csharp', cs: 'csharp', 'c-sharp': 'csharp',
+  js: 'javascript', jsx: 'javascript', mjs: 'javascript', cjs: 'javascript', node: 'javascript',
+  ts: 'typescript', tsx: 'typescript',
+  py: 'python', python3: 'python',
+  golang: 'go', rs: 'rust', kt: 'kotlin', kts: 'kotlin', rb: 'ruby',
+  sh: 'shell', bash: 'shell', zsh: 'shell', ps1: 'powershell', pwsh: 'powershell', ps: 'powershell',
+  yml: 'yaml', htm: 'html', xaml: 'xml', svg: 'xml', scss: 'css', less: 'css', md: 'markdown',
+  plain: 'text', txt: 'text', 'plain text': 'text', plaintext: 'text', none: 'text',
+};
+function languageId(value) {
+  const key = String(value ?? '').trim().toLowerCase();
+  return Object.hasOwn(ALIASES, key) ? ALIASES[key] : key;
+}
+function languageLabel(id) { return id === 'text' ? t.plain : grammars[id]?.label ?? id; }
+function guessFromTitle(title) {
+  const dot = title.lastIndexOf('.');
+  if (dot < 0) return '';
+  const id = languageId(title.slice(dot + 1));
+  return grammars[id] || id === 'text' ? id : '';
+}
+function tokenClass(token, kind, language) {
+  if (kind !== 'word') return kind;
+  return language.words.has(language.caseless ? token.toLowerCase() : token) ? 'kw' : '';
+}
+
+function drawCode(source, language) {
+  const fragment = document.createDocumentFragment();
+  const nextRows = [];
+  let cell;
+  function addLine() {
+    const row = document.createElement('div');
+    row.className = 'row';
+    cell = document.createElement('span');
+    row.append(cell);
+    fragment.append(row);
+    nextRows.push(row);
+  }
+  function append(text, style = '') {
+    const lines = text.split('\n');
+    for (let i = 0; i < lines.length; i++) {
+      if (i) addLine();
+      if (!lines[i]) continue;
+      if (!style) { cell.append(lines[i]); continue; }
+      const token = document.createElement('span');
+      token.className = style;
+      token.textContent = lines[i];
+      cell.append(token);
+    }
+  }
+  const display = source.replace(/\r\n?/g, '\n');
+  addLine();
+  let end = 0;
+  const grammar = grammars[language];
+  if (grammar) {
+    grammar.re.lastIndex = 0;
+    for (const match of display.matchAll(grammar.re)) {
+      if (!match[0]) continue;
+      const rule = grammar.classes.findIndex((_, i) => match.groups['t' + i] !== undefined);
+      append(display.slice(end, match.index));
+      append(match[0], tokenClass(match[0], grammar.classes[rule], grammar));
+      end = match.index + match[0].length;
+    }
+  }
+  append(display.slice(end));
+  ui.code.replaceChildren(fragment);
+  rows = nextRows;
+}
+
+function updateMatches(scroll = false) {
+  for (const row of matchRows) row.classList.remove('match', 'current');
+  const term = ui.search.value.trim().toLowerCase();
+  matchRows = term ? rows.filter(row => row.textContent.toLowerCase().includes(term)) : [];
+  for (const row of matchRows) row.classList.add('match');
+  matchIndex = matchRows.length ? 0 : -1;
+  selectMatch(scroll);
+}
+function selectMatch(scroll) {
+  const active = matchRows[matchIndex];
+  if (active) {
+    active.classList.add('current');
+    if (scroll) active.scrollIntoView({ block:'nearest', inline:'nearest' });
+  }
+  ui.matches.textContent = !ui.search.value.trim() ? '' :
+    active ? (matchIndex + 1) + ' / ' + matchRows.length : t.noMatches;
+  ui.previous.disabled = ui.next.disabled = !active;
+}
+function stepMatch(delta) {
+  if (!matchRows.length) return;
+  matchRows[matchIndex].classList.remove('current');
+  matchIndex = (matchIndex + delta + matchRows.length) % matchRows.length;
+  selectMatch(true);
+}
+
+function render() {
+  const snippets = list();
+  const item = selected();
+  const options = snippets.map(entry => new Option(entry.title, entry.id));
+  if (options.length === 0) options.push(new Option('—', ''));
+  ui.snippets.replaceChildren(...options);
+  ui.snippets.value = selectedId ?? '';
+  ui.snippets.disabled = snippets.length === 0 || !!draft;
+  ui.copy.disabled = !item || !!draft;
+  ui.edit.hidden = !editable();
+  ui.edit.disabled = !item || !!draft;
+  ui.add.hidden = !editable();
+  ui.add.disabled = !!draft;
+  ui.save.disabled = busy || !editable();
+  ui.cancel.disabled = busy;
+  ui.viewer.hidden = !!draft;
+  ui.editor.hidden = !draft;
+  ui.empty.hidden = !!item;
+  ui.code.hidden = ui.findbar.hidden = !item;
+  ui.lang.textContent = item ? languageLabel(item.language) : '';
+  if (item && (item.source !== currentSource?.source || item.id !== currentSource?.id || item.language !== currentSource?.language)) {
+    currentSource = item;
+    drawCode(item.source, item.language);
+    ui.body.scrollTop = ui.body.scrollLeft = 0;
+    updateMatches();
+  }
+}
+function openEditor(item) {
+  if (!editable()) return;
+  draft = { original: item ?? null, languageTouched: !!item };
+  ui.title.value = item?.title ?? '';
+  ui.language.value = item?.language ?? '';
+  ui.source.value = item?.source ?? '';
+  status('');
+  render();
+  ui.title.focus();
+}
+async function saveEditor() {
+  if (!draft || !editable() || busy) return;
+  if (!ui.title.value.trim()) { status(t.titleRequired, true); ui.title.focus(); return; }
+  if (!ui.source.value.trim()) { status(t.sourceRequired, true); ui.source.focus(); return; }
+  const original = draft.original;
+  const current = original && list().find(item => item.id === original.id);
+  if (original && (!current || current.title !== original.title || current.language !== original.language || current.source !== original.source)) {
+    status(t.sourceChanged, true);
+    return;
+  }
+  const input = { title:ui.title.value.trim(),
+    source:original && ui.source.value === original.source.replace(/\r\n?/g, '\n') ? original.source : ui.source.value };
+  // An empty language lets the logic guess it from the name (add) or keep it (edit).
+  const language = languageId(ui.language.value);
+  if (language) input.language = language;
+  const step = { op:original ? 'snippet.update' : 'snippet.add', input };
+  if (original) input.snippet = original.id;
+  busy = true;
+  render();
+  try {
+    const result = await call('applyOperation', { base:concept.base, steps:[step] });
+    if (!result?.ok) throw new Error(result?.summary ?? result?.error ?? t.noBase);
+    selectedId = original?.id ?? result.created?.[0] ?? selectedId;
+    draft = null;
+    status('');
+    await refresh();
+  } catch (error) { status(error.message, true); await refresh(); }
+  finally { busy = false; render(); }
+}
+function copyCode() {
+  const item = selected();
+  if (!item) return;
+  const temp = document.createElement('textarea');
+  temp.value = item.source;
+  temp.setAttribute('readonly', '');
+  temp.style.cssText = 'position:fixed;left:-10000px;top:0';
+  document.body.append(temp);
+  temp.select();
+  let copied = false;
+  try { copied = document.execCommand('copy'); } catch {}
+  temp.remove();
+  if (copied) { ui.copy.focus(); status(t.copied); return; }
+  const selection = window.getSelection();
+  if (selection) {
+    const range = document.createRange();
+    range.selectNodeContents(ui.code);
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+  status(t.copyFallback);
+}
+ui.title.addEventListener('input', () => {
+  if (!draft || draft.languageTouched) return;
+  ui.language.value = guessFromTitle(ui.title.value.trim());
+});
+ui.language.addEventListener('input', () => { if (draft) draft.languageTouched = ui.language.value !== ''; });
+ui.snippets.addEventListener('change', () => { selectedId = ui.snippets.value; status(''); render(); });
+ui.copy.addEventListener('click', copyCode);
+ui.add.addEventListener('click', () => openEditor(null));
+ui.edit.addEventListener('click', () => openEditor(selected()));
+ui.save.addEventListener('click', saveEditor);
+ui.cancel.addEventListener('click', () => { draft = null; status(''); render(); });
+ui.search.addEventListener('input', () => updateMatches(true));
+ui.previous.addEventListener('click', () => stepMatch(-1));
+ui.next.addEventListener('click', () => stepMatch(1));
+ui.search.addEventListener('keydown', event => {
+  if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); stepMatch(event.shiftKey ? -1 : 1); }
+});
+ui.wrap.addEventListener('change', () => ui.body.classList.toggle('wrap', ui.wrap.checked));
+document.addEventListener('keydown', event => {
+  if (!editable() || !(event.ctrlKey || event.metaKey) || event.altKey || event.isComposing ||
+      event.target.closest?.('input, textarea, select, [contenteditable]')) return;
+  const key = event.key.toLowerCase();
+  const redo = (key === 'z' && event.shiftKey) || (key === 'y' && !event.shiftKey);
+  if (key !== 'z' && !redo) return;
+  event.preventDefault();
+  call(redo ? 'redo' : 'undo').catch(error => status(error.message, true));
+});
+localize('en');
+render();
+parent.postMessage({ aic:1, event:'ready', rendered:true }, '*');
+call('capabilities', {}).then(result => {
+  capability = result ?? {};
+  localize(capability.language);
+  render();
+}).catch(() => {});
+</script>
+</body>
+</html>

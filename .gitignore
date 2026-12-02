@@ -1,0 +1,13 @@
+/.codex/config.toml
+node_modules/
+dist/
+data/
+*.sqlite
+*.sqlite-*
+
+# personal tool settings (kept out of the public repository)
+.mcp.json
+.claude/
+.agents/
+aiakiv-verification-test.md
+dev_blog/

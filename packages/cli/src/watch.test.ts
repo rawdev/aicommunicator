@@ -1,0 +1,842 @@
+// aic watch 의 시험(032 3.4절). 깨울 제안 고르기, 실제 코어와 SSE 로 듣기, MCP 안내의 옮기기와 선택 지켜보기, 명령으로 부르기.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import Database from 'better-sqlite3';
+import { createRequire } from 'node:module';
+import type { SwitchProposalView } from '@aic/protocol';
+import { Generations, Links, Switches } from '../../core/src/index.ts';
+import { buildMcpServer, PLUGINS_LINE } from '../../core/src/mcp/mcp.ts';
+import { world } from '../../../tests/conformance/helpers.ts';
+import { startHere } from './app.ts';
+import { layout } from './paths.ts';
+import { needsAiAnswer, runWatch, wakeLine, watchCommand } from './watch.ts';
+import { CodexNotSentError, codexWakeMessage, runCodexWatch } from './watch-codex.ts';
+import type { WatchWake } from './watch.ts';
+import { choose } from '../../../tests/e2e/start-helper.ts';
+
+// 이 시험이 켜는 코어는 AI 의 start_work 에 사람의 화면을 실제 브라우저로 열지 않는다. 열면 시험을 돌릴 때마다 사람의 브라우저에 임시 코어의 화면이 뜬다(rawdev 2026-11-29)
+process.env.AIC_NO_BROWSER = '1';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'aic-watch-'));
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+test('Codex 자동 시작은 연결 전에 ready가 아니며, 연결 복구 뒤 단일 전달과 재시작의 pending을 보존한다', { timeout: 60_000 }, async () => {
+  const data = tmp();
+  const thread = '00000000-0000-4000-8000-0000000000c1';
+  const fake = path.join(data, 'codex');
+  const dir = path.join(fake, 'node_modules', '@openai', 'codex', 'bin');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(fake, 'codex.cmd'), '@ECHO off\r\n');
+  fs.writeFileSync(path.join(dir, '..', 'package.json'), '{"type":"commonjs"}');
+  const online = path.join(data, 'online');
+  const queued = path.join(data, 'queued.jsonl');
+  fs.writeFileSync(path.join(dir, 'codex.js'), `
+    const fs = require('fs');
+    if(process.argv[2] === 'app-server') {
+      if(!fs.existsSync(${JSON.stringify(online)})) { process.stderr.write('connection refused (os error 10061)'); process.exit(1); }
+      const server = require('http').createServer();
+      const wss = new (require(${JSON.stringify(createRequire(import.meta.url).resolve('ws'))}).WebSocketServer)({server});
+      wss.on('connection', ws => ws.on('message', l => {
+        const m=JSON.parse(String(l)); if(m.id===undefined) return;
+        ws.send(JSON.stringify({id:m.id,result:m.id===0?{}:{data:[${JSON.stringify(thread)}]}}));
+      }));
+      server.listen(0, '127.0.0.1', () => {
+        const socket = require('net').connect(server.address().port, '127.0.0.1');
+        process.stdin.pipe(socket); socket.pipe(process.stdout);
+        process.stdin.on('end', () => { for(const ws of wss.clients) ws.terminate(); socket.destroy(); server.close(); });
+      });
+    } else { fs.appendFileSync(${JSON.stringify(queued)}, JSON.stringify(process.argv.slice(2))+'\\n'); }
+  `);
+  const before = process.env.AIC_CODEX_BIN;
+  process.env.AIC_CODEX_BIN = path.join(fake, 'codex.cmd');
+  const started = await startHere({ layout: layout(here), port: 0, data, log: () => undefined });
+  const ai = await connectAi(started);
+  const until = async (fn: () => Promise<boolean> | boolean) => {
+    for (let i = 0; i < 200; i++) { if (await fn()) return; await sleep(50); }
+    assert.fail('Codex 감시 상태를 기다리다 끝났다');
+  };
+  const state = async () => (await human(started, '/api/start-guide')).codexWatches[0];
+  const count = () => fs.existsSync(queued) ? fs.readFileSync(queued, 'utf8').trim().split('\n').length : 0;
+  try {
+    const opened = await call(ai, 'create_document', { title: '연결 복구 알림', plugin: 'aic.story' });
+    assert.equal((await choose(started.core.url, started.core.keys.human, opened)).ok, true);
+    const first = await call(ai, 'start_work', { client: 'codex', codex_thread: thread });
+    assert.equal(first.wake.ready, false);
+    await until(async () => (await state())?.status === 'failed');
+    assert.match((await state()).note, /no notification was sent/);
+    assert.match(fs.readFileSync(path.join(data, 'watch-codex.log'), 'utf8'), /10061/);
+    assert.equal(count(), 0);
+    assert.equal(fs.existsSync(path.join(data, 'codex-watch.sqlite')), false, '연결 전 실패는 pending을 만들지 않는다');
+    fs.writeFileSync(online, '');
+    // 실패한 자식이 실제로 끝날 때까지 기다린다(아직 끝나지 않았으면 start_work는 같은 상태를 돌려준다).
+    await until(async () => { await call(ai, 'start_work', { client: 'codex', codex_thread: thread }); return count() === 1; });
+    await until(async () => (await state())?.status === 'ready');
+    const db = new Database(path.join(data, 'codex-watch.sqlite'), { readonly: true });
+    const row = db.prepare('SELECT pid, state FROM binding WHERE thread = ?').get(thread) as { pid: number; state: string };
+    db.close();
+    assert.equal(JSON.parse(row.state).pending.id, opened.start);
+    process.kill(row.pid);
+    await until(async () => (await state())?.status === 'stopped');
+    await call(ai, 'start_work', { client: 'codex', codex_thread: thread });
+    await until(async () => (await state())?.status === 'uncertain');
+    await sleep(300);
+    assert.equal(count(), 1, '이미 보냈을 수 있는 알림을 다시 보내지 않는다');
+    await call(ai, 'list_documents', {});
+    await until(async () => (await state())?.status === 'ready');
+    assert.equal(count(), 1);
+  } finally {
+    await ai.close();
+    await started.stop();
+    if (before === undefined) delete process.env.AIC_CODEX_BIN; else process.env.AIC_CODEX_BIN = before;
+  }
+});
+
+const proposal = (over: Partial<SwitchProposalView> = {}): SwitchProposalView => ({
+  id: 'sw3',
+  from: 'p1',
+  to: 'p2',
+  toTitle: '스토리 목록',
+  proposedBy: 'human',
+  proposedByKind: 'human',
+  reason: null,
+  base: 'h4',
+  status: 'waiting_ai',
+  aiAnswer: null,
+  humanBase: 'h4',
+  commitRevision: null,
+  createdAt: '2026-11-12T00:00:00.000Z',
+  closedAt: null,
+  ...over,
+});
+
+test('needsAiAnswer: waiting_ai 가운데 AI 가 반대하지 않은 제안만 깨운다', () => {
+  assert.equal(needsAiAnswer(proposal()), true);
+  // AI 가 받아들인 뒤 사람이 바꿔서 다시 확인을 기다리는 제안
+  assert.equal(needsAiAnswer(proposal({ aiAnswer: { accept: true, reason: null, base: 'h3' } })), true);
+  // AI 가 시작한 제안도 waiting_ai 로 돌아오면 깨운다
+  assert.equal(needsAiAnswer(proposal({ proposedBy: 'ai', proposedByKind: 'ai', aiAnswer: { accept: true, reason: null, base: 'h2' } })), true);
+  assert.equal(needsAiAnswer(proposal({ aiAnswer: { accept: false, reason: '아직 쓰는 중', base: 'h4' } })), false);
+  assert.equal(needsAiAnswer(proposal({ status: 'waiting_human' })), false);
+  assert.equal(needsAiAnswer(proposal({ status: 'needs_resolution' })), false);
+  assert.equal(needsAiAnswer(null), false);
+  assert.equal(needsAiAnswer(undefined), false);
+});
+
+test('wakeLine 은 제안 id, 작업, 목적지, 누가 시작했는지, 이유를 한 줄로 적는다', () => {
+  assert.equal(
+    wakeLine('d1', proposal()),
+    'Switch proposal sw3 is waiting for the AI to confirm (work d1, from p1 to p2 스토리 목록, started by a person). Read the person\'s changes with read_changes, get the base with read_concept, answer with answer_switch, then run this command again.',
+  );
+  const line = wakeLine('d1', proposal({ reason: '장면을 고친다' }));
+  assert.ok(line.includes('started by a person, reason: 장면을 고친다)'), line);
+  assert.ok(!line.includes('\n'));
+  // /waiting 을 읽지 못했으면(null) 예전 한 줄이다
+  assert.equal(wakeLine('d1', proposal(), null), wakeLine('d1', proposal()));
+});
+
+test('wakeLine 에 답의 재료가 있으면 기준 hN 과 아직 보지 않은 변경의 요약을 싣는다(032 22절 1번)', () => {
+  const head = 'Switch proposal sw3 is waiting for the AI to confirm (work d1, from p1 to p2 스토리 목록, started by a person).';
+  // 사람의 변경이 없으면 그 기준으로 바로 답하게 한다
+  assert.equal(
+    wakeLine('d1', proposal(), { latest: 'h9', pending: [], more: 0 }),
+    `${head} The person has no new changes. Call answer_switch right away with base_revision h9. After you answer, run this command again.`,
+  );
+  // 있으면 줄마다 revision, 이름, 요약이다. 요약 속 줄바꿈은 한 줄로 모은다
+  const two = wakeLine('d1', proposal(), {
+    latest: 'h14',
+    pending: [
+      { revision: 'h12', participant: 'human-1', name: '사람', summary: '장면 s2 를 고쳤다' },
+      { revision: 'h13', participant: 'human-1', name: '사람', summary: '메모를 더했다\n둘째 줄' },
+    ],
+    more: 0,
+  });
+  assert.equal(
+    two,
+    [
+      `${head} 2 change(s) you have not seen yet:`,
+      '- h12 사람: 장면 s2 를 고쳤다',
+      '- h13 사람: 메모를 더했다 둘째 줄',
+      'If this summary is enough to decide, call answer_switch with base_revision h14. If you need more, call read_changes. After you answer, run this command again.',
+    ].join('\n'),
+  );
+  // 열 개를 넘으면 나머지는 개수만 적고, 앞의 수는 전체다
+  const pending = Array.from({ length: 10 }, (_, i) => ({ revision: `h${i + 10}`, participant: 'human-1', name: '사람', summary: `고침 ${i}` }));
+  const many = wakeLine('d1', proposal(), { latest: 'h30', pending, more: 3 }).split('\n');
+  assert.equal(many[0], `${head} 13 change(s) you have not seen yet:`);
+  assert.equal(many.filter((l) => l.startsWith('- h')).length, 10);
+  assert.equal(many[11], '- Read the other 3 with read_changes.');
+  assert.ok(many[12].includes('call answer_switch with base_revision h30.'), many[12]);
+  assert.ok(many[12].endsWith('After you answer, run this command again.'));
+});
+
+test('runWatch: /waiting 을 읽지 못하면 예전 한 줄로 깨운다', { timeout: 20_000 }, async () => {
+  // 제안은 돌려주고 /waiting 만 실패하는 작은 서버
+  const srv = http.createServer((req, res) => {
+    if (req.url === '/api/documents/d1/events') {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write(': 연결됨\n\n');
+      return;
+    }
+    if (req.url === '/api/documents/d1/instances') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, proposal: proposal() }));
+      return;
+    }
+    res.writeHead(500, { 'content-type': 'application/json' });
+    res.end('{}');
+  });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()));
+  try {
+    const port = (srv.address() as { port: number }).port;
+    const r = await runWatch({ url: `http://127.0.0.1:${port}`, key: 'k', document: 'd1', timeoutMs: 10_000 });
+    assert.deepEqual(r, { code: 0, line: wakeLine('d1', proposal()) });
+    assert.ok(r.line.includes('Read the person\'s changes with read_changes, get the base with read_concept'), r.line);
+  } finally {
+    srv.closeAllConnections();
+    await new Promise<void>((r) => srv.close(() => r()));
+  }
+});
+
+test('watchCommand 는 인자마다 큰따옴표로 감싸고 역슬래시를 슬래시로 바꾼다. 포트 0 과 기본 포트는 붙이지 않는다', () => {
+  const l = { mode: 'installed' as const, root: 'C:\\aic', hostUiDir: 'C:\\aic\\host-ui', pluginsDir: 'C:\\aic\\plugins', nodeArgs: ['C:\\aic\\bin\\aic.js'], templateDir: 'C:\\aic\\template\\plugin', guideFile: 'C:\\aic\\plugin-guide.md' };
+  const node = process.execPath.replace(/\\/g, '/');
+  assert.equal(watchCommand(l, 4320, 'C:\\Users\\a b\\data'), `"${node}" "C:/aic/bin/aic.js" "watch" "--data" "${path.resolve('C:\\Users\\a b\\data').replace(/\\/g, '/')}"`);
+  assert.ok(!watchCommand(l, 0, 'C:\\d').includes('--port'));
+  assert.ok(watchCommand(l, 4400, 'C:\\d').includes('"--port" "4400"'));
+  assert.ok(!watchCommand(l, 4320, 'C:\\d').includes('\\'));
+});
+
+type Started = Awaited<ReturnType<typeof startHere>>;
+
+async function connectAi(started: Started) {
+  const client = new Client({ name: 'watch-test', version: '0' });
+  await client.connect(new StreamableHTTPClientTransport(new URL(`${started.core.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${started.core.keys.ai}` } } }));
+  return client;
+}
+const call = async (c: Client, tool: string, args: Record<string, unknown>) => {
+  const r = (await c.callTool({ name: tool, arguments: args })) as { content: Array<{ text: string }> };
+  return JSON.parse(r.content[0].text);
+};
+const human = async (started: Started, p: string, body?: unknown) =>
+  (await fetch(`${started.core.url}${p}`, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: { authorization: `Bearer ${started.core.keys.human}`, 'content-type': 'application/json' },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  })).json();
+
+/** 인스턴스가 둘(p1, p2)인 작업을 만든다. create_document 는 시작할 작업을 열고, 사람이 선택창에서 고른 것처럼 고른다(032 2.4절 5번). */
+async function twoInstances(started: Started, ai: Client, title: string): Promise<string> {
+  const made = await choose(started.core.url, started.core.keys.human, await call(ai, 'create_document', { title, plugin: 'aic.story' }));
+  // AI 가 list_documents 로 결과를 읽은 것으로 한다. 읽지 않은 결과가 있으면 aic watch 가 그것으로 먼저 깨운다
+  assert.equal((await call(ai, 'list_documents', {})).start.document, made.documentId);
+  assert.ok(made.documentId, JSON.stringify(made));
+  const added = await call(ai, 'add_instance', { document: made.documentId, request_id: `${title}-add`, base_revision: made.revision, package: 'aic.story', title: '둘째 이야기' });
+  assert.equal(added.ok, true, JSON.stringify(added));
+  return made.documentId;
+}
+
+/**
+ * 커서를 끄고 코어를 켠다(AIC_CURSOR=off). 커서를 켠 코어에서는 AI 의 옮기기가 사람의 동의를 기다리지 않고 바로 옮겨지므로(032 33절 11번,
+ * rawdev 2026-11-25), AI 의 제안이 열린 채 남는 것은 커서를 끈 코어와 옛 코어가 남긴 제안뿐이다. 열린 제안의 깨우기는 이렇게 켠 코어로 본다.
+ */
+async function startWithoutCursor(o: Parameters<typeof startHere>[0]): Promise<Started> {
+  const before = process.env.AIC_CURSOR;
+  process.env.AIC_CURSOR = 'off';
+  try {
+    return await startHere(o);
+  } finally {
+    if (before === undefined) delete process.env.AIC_CURSOR;
+    else process.env.AIC_CURSOR = before;
+  }
+}
+
+/**
+ * 옛 코어가 남긴, AI 의 확인을 기다리는 제안을 흉내 낸다. 지금 코어는 AI 의 제안에 사람이 동의하면 바로 옮기므로(rawdev 2026-11-22)
+ * aic watch 가 옮기기로 깨우는 것은 옛 코어가 남긴 열린 제안뿐이다. 켠 코어의 기본 저장소(data 의 aic.sqlite)를 따로 열어 그 제안을
+ * 옛 코어의 동의처럼 waiting_ai 로 바꾼다. 이 바꿈에는 알림이 없으므로 aic watch 는 켤 때 읽는 /waiting 으로 깨운다.
+ */
+function legacyWaitingAi(data: string, doc: string, proposal: string, base: string): void {
+  const db = new Database(path.join(data, 'aic.sqlite'));
+  try {
+    db.pragma('busy_timeout = 5000');
+    const person = (db.prepare("SELECT id FROM participants WHERE kind = 'human' ORDER BY id LIMIT 1").get() as { id: string }).id;
+    const changed = db
+      .prepare("UPDATE switch_proposals SET status = 'waiting_ai', human_answer = ? WHERE document = ? AND id = ?")
+      .run(JSON.stringify({ participant: person, base, at: new Date().toISOString() }), doc, proposal);
+    assert.equal(changed.changes, 1, `제안 ${proposal} 을 aic.sqlite 에서 찾지 못했다`);
+  } finally {
+    db.close();
+  }
+}
+
+test('runWatch 와 실제 코어: 옛 코어가 남긴 AI 의 확인을 기다리는 제안에 깨우고, 사람이 동의해 바로 옮긴 제안, 사람의 동의를 기다리는 제안, 반대한 제안, 사람의 바로 옮기기에는 깨우지 않는다', { timeout: 60_000 }, async () => {
+  const data = tmp();
+  const l = layout(here);
+  const started = await startWithoutCursor({ layout: l, port: 0, data, log: () => undefined });
+  const ai = await connectAi(started);
+  try {
+    const url = started.core.url;
+    const key = started.core.keys.ai;
+    const doc = await twoInstances(started, ai, '지켜보기');
+
+    // 작업이 하나면 document 없이 그것을 고른다. 먼저 켜 두고, 듣는 동안에는 끝나지 않는 것을 본 뒤 AI 가 제안한다.
+    const watching = runWatch({ url, key, timeoutMs: 2_500 });
+    const early = await Promise.race([watching.then(() => 'ended'), sleep(500).then(() => 'waiting')]);
+    assert.equal(early, 'waiting');
+    const inst = await human(started, `/api/documents/${doc}/instances`);
+    const first = await call(ai, 'propose_switch', { document: doc, request_id: 'ai-prop-0', base_revision: inst.latest, to: 'p2' });
+    assert.equal(first.proposal.status, 'waiting_human', JSON.stringify(first));
+    // AI 의 제안에 사람이 메모를 쓰고 동의하면 AI 의 확인을 기다리지 않고 바로 옮긴다. 깨울 것이 없다(rawdev 2026-11-22)
+    const early1 = await human(started, `/api/documents/${doc}/operations`, { requestId: 'h-early', base: first.revision, steps: [{ op: 'core.memo.add', input: { text: '동의 전의 메모' } }] });
+    assert.equal(early1.ok, true, JSON.stringify(early1));
+    const direct = await human(started, `/api/documents/${doc}/switch`, { proposal: first.proposal.id, action: 'agree', base: (await human(started, `/api/documents/${doc}/instances`)).latest });
+    assert.equal(direct.switched, true, JSON.stringify(direct));
+    assert.deepEqual(direct.switch.pendingHuman, [early1.revision]);
+    assert.equal((await watching).code, 4, '바로 옮긴 제안으로는 깨우지 않는다');
+
+    // 옛 코어가 남긴 제안. AI 가 돌아가자고 제안하고, 사람이 메모를 쓰고, AI 는 하던 일을 이어 가며 그 메모를 합친 뒤 옛 코어가 동의를 받았다
+    const proposed = await call(ai, 'propose_switch', { document: doc, request_id: 'ai-prop-1', base_revision: direct.revision, to: 'p1', reason: '첫 이야기로' });
+    assert.equal(proposed.ok, true, JSON.stringify(proposed));
+    assert.equal(proposed.proposal.status, 'waiting_human');
+    const memo1 = await human(started, `/api/documents/${doc}/operations`, { requestId: 'h-first', base: proposed.revision, steps: [{ op: 'core.memo.add', input: { text: '사람의 첫 메모' } }] });
+    assert.equal(memo1.ok, true, JSON.stringify(memo1));
+    const work = await call(ai, 'apply_operation', { document: doc, request_id: 'ai-work', base_revision: memo1.revision, steps: [{ op: 'core.memo.add', input: { text: 'AI 의 메모' } }] });
+    assert.ok(work.revision, JSON.stringify(work));
+    // 사람의 동의를 기다리는 제안으로는 깨우지 않는다
+    assert.equal((await runWatch({ url, key, document: doc, timeoutMs: 800 })).code, 4);
+    legacyWaitingAi(data, doc, proposed.proposal.id, (await human(started, `/api/documents/${doc}/instances`)).latest);
+    const woke = await runWatch({ url, key, document: doc, timeoutMs: 5_000 });
+    assert.equal(woke.code, 0, woke.line);
+    assert.ok(woke.line.includes(proposed.proposal.id), woke.line);
+    assert.ok(woke.line.includes(`work ${doc}`), woke.line);
+    assert.ok(woke.line.includes('started by an AI, reason: 첫 이야기로'), woke.line);
+    // AI 가 그 메모를 이미 합쳐 사람의 새 변경이 없으니 read_concept 와 같은 기준으로 바로 답하게 한다(032 22절 1번)
+    const conceptBase = JSON.parse(((await ai.callTool({ name: 'read_concept', arguments: { document: doc, form: 'json' } })) as { content: Array<{ text: string }> }).content[0].text).base;
+    assert.ok(woke.line.includes(`The person has no new changes. Call answer_switch right away with base_revision ${conceptBase}.`), `${woke.line}\n기준 ${conceptBase}`);
+
+    // 사람이 그 뒤 바꾸면 다시 켤 때 그 변경의 요약이 실린다. 제안이 이미 열려 있으면 켜자마자 깨운다
+    const memo = await human(started, `/api/documents/${doc}/operations`, { requestId: 'h-memo', base: (await human(started, `/api/documents/${doc}/instances`)).latest, steps: [{ op: 'core.memo.add', input: { text: '사람의 메모' } }] });
+    assert.equal(memo.ok, true, JSON.stringify(memo));
+    const t0 = Date.now();
+    const again = await runWatch({ url, key, document: doc, timeoutMs: 20_000 });
+    assert.equal(again.code, 0, again.line);
+    assert.ok(Date.now() - t0 < 5_000);
+    const lines = again.line.split('\n');
+    assert.ok(lines[0].endsWith('1 change(s) you have not seen yet:'), again.line);
+    assert.match(lines[1], new RegExp(`^- ${memo.revision} Person: `));
+    assert.ok(lines[2].includes(`call answer_switch with base_revision ${memo.revision}.`), again.line);
+
+    // AI 가 반대하면 제안은 waiting_ai 로 열려 있지만 깨우지 않는다
+    const now = (await human(started, `/api/documents/${doc}/instances`)).latest;
+    const declined = await call(ai, 'answer_switch', { document: doc, request_id: 'ans-1', base_revision: now, proposal: proposed.proposal.id, accept: false, reason: '아직 쓰는 중' });
+    assert.equal(declined.ok, true, JSON.stringify(declined));
+    assert.equal(declined.proposal.status, 'waiting_ai');
+    const quiet = await runWatch({ url, key, document: doc, timeoutMs: 800 });
+    assert.deepEqual(quiet, { code: 4, line: 'While waiting, there was no switch proposal to answer, no new selection, and no result for a work to start.' });
+
+    // AI 가 연 제안(waiting_human)에도 깨우지 않는다
+    const cancelled = await human(started, `/api/documents/${doc}/switch`, { proposal: proposed.proposal.id, action: 'cancel', base: (await human(started, `/api/documents/${doc}/instances`)).latest });
+    assert.equal(cancelled.ok, true, JSON.stringify(cancelled));
+    const latest = (await human(started, `/api/documents/${doc}/instances`)).latest;
+    // 편집 인스턴스는 처음의 바로 옮김으로 p2 다
+    const byAi = await call(ai, 'propose_switch', { document: doc, request_id: 'ai-prop', base_revision: latest, to: 'p1' });
+    assert.equal(byAi.ok, true, JSON.stringify(byAi));
+    assert.equal(byAi.proposal.status, 'waiting_human');
+    const stillQuiet = await runWatch({ url, key, document: doc, timeoutMs: 800 });
+    assert.equal(stillQuiet.code, 4, stillQuiet.line);
+
+    // 사람이 화면에서 바로 옮기면 AI 의 확인이 필요 없어 깨우지 않는다
+    const moved = await human(started, `/api/documents/${doc}/switch`, { to: 'p1', base: (await human(started, `/api/documents/${doc}/instances`)).latest });
+    assert.equal(moved.switched, true, JSON.stringify(moved));
+    assert.equal((await runWatch({ url, key, document: doc, timeoutMs: 800 })).code, 4);
+
+    // 작업이 여럿인데 고르지 않으면 code 2 와 고를 목록이다
+    const second = await twoInstances(started, ai, '둘째 작업');
+    const many = await runWatch({ url, key, timeoutMs: 5_000 });
+    assert.equal(many.code, 2, many.line);
+    assert.ok(many.line.includes(doc) && many.line.includes(second) && many.line.includes('--document'), many.line);
+
+    // 키가 맞지 않으면 다시 잇지 않고 code 3 이다
+    const badKey = await runWatch({ url, key: 'x'.repeat(64), document: doc, timeoutMs: 5_000 });
+    assert.equal(badKey.code, 3);
+    assert.match(badKey.line, /did not accept the key/);
+
+    // 바깥에서 멈추면 그 자리에서 끝난다
+    const stop = new AbortController();
+    const stopping = runWatch({ url, key, document: second, signal: stop.signal });
+    await sleep(200);
+    stop.abort();
+    assert.equal((await stopping).code, 4);
+  } finally {
+    await ai.close();
+    await started.stop();
+  }
+});
+
+test('커서를 켠 코어에서 AI 의 propose_switch 는 사람의 동의 없이 바로 옮기고, 열린 제안이 없어 aic watch 는 깨우지 않는다(032 33절 11번, rawdev 2026-11-25)', { timeout: 60_000 }, async () => {
+  const data = tmp();
+  const started = await startHere({ layout: layout(here), port: 0, data, log: () => undefined });
+  const ai = await connectAi(started);
+  try {
+    const doc = await twoInstances(started, ai, '바로 옮기기');
+    const before = await human(started, `/api/documents/${doc}/instances`);
+    assert.equal(before.editing.id, 'p1');
+    const moved = await call(ai, 'propose_switch', { document: doc, request_id: 'ai-move', base_revision: before.latest, to: 'p2', reason: '둘째 이야기를 고치려고' });
+    assert.equal(moved.switched, true, JSON.stringify(moved));
+    assert.equal(moved.proposal.status, 'committed');
+    assert.equal(moved.switch.mode, 'ai_direct');
+    assert.equal(moved.switch.reason, '둘째 이야기를 고치려고');
+    // 사람의 화면은 옮겨진 화면과 옮긴 이유를 읽고, 열린 제안은 없다. 커서는 AI 에게 있어 사람의 옮기기는 거절된다
+    const after = await human(started, `/api/documents/${doc}/instances`);
+    assert.equal(after.editing.id, 'p2');
+    assert.equal(after.proposal, null);
+    assert.deepEqual({ mode: after.lastSwitch.mode, reason: after.lastSwitch.reason }, { mode: 'ai_direct', reason: '둘째 이야기를 고치려고' });
+    const refused = await human(started, `/api/documents/${doc}/switch`, { to: 'p1', base: after.latest });
+    assert.equal(refused.reason, 'cursor_with_ai', JSON.stringify(refused));
+    const quiet = await runWatch({ url: started.core.url, key: started.core.keys.ai, document: doc, timeoutMs: 800 });
+    assert.equal(quiet.code, 4, quiet.line);
+    // AI 가 끝났다고 적으면 커서가 돌아와 사람이 다시 옮긴다
+    // read_changes 는 글로 답한다. 어느 도구든 done: true 로 부르면 돌려준다
+    await ai.callTool({ name: 'read_changes', arguments: { document: doc, done: true } });
+    assert.equal((await human(started, `/api/documents/${doc}/instances`)).cursor?.holder ?? 'human', 'human');
+    const back = await human(started, `/api/documents/${doc}/switch`, { to: 'p1', base: (await human(started, `/api/documents/${doc}/instances`)).latest });
+    assert.equal(back.switched, true, JSON.stringify(back));
+    assert.equal(back.switch.mode, 'direct');
+  } finally {
+    await ai.close();
+    await started.stop();
+  }
+});
+
+test('runWatch 와 실제 코어: 사람이 선택과 말을 보내면 깨우고, AI 가 read_selection 으로 읽은 선택으로는 다시 깨우지 않는다(rawdev 2026-11-18)', { timeout: 60_000 }, async () => {
+  const data = tmp();
+  const l = layout(here);
+  const started = await startWithoutCursor({ layout: l, port: 0, data, log: () => undefined });
+  const ai = await connectAi(started);
+  try {
+    const url = started.core.url;
+    const key = started.core.keys.ai;
+    const doc = await twoInstances(started, ai, '선택 지켜보기');
+    const latest = async () => (await human(started, `/api/documents/${doc}/instances`)).latest as string;
+    const point = async (said: string) => {
+      const base = await latest();
+      const r = await human(started, `/api/documents/${doc}/concept-selections`, { base, role: 'change', said, payload: { format: 'test/1' }, records: [] });
+      assert.equal(r.ok, true, JSON.stringify(r));
+      return r.selection as string;
+    };
+
+    // 듣는 동안 사람이 화면을 가리켜 말을 보내면 깨운다
+    const watching = runWatch({ url, key, document: doc, timeoutMs: 20_000 });
+    assert.equal(await Promise.race([watching.then(() => 'ended'), sleep(500).then(() => 'waiting')]), 'waiting');
+    const first = await point('여기를 고쳐');
+    const woke = await watching;
+    assert.equal(woke.code, 0, woke.line);
+    assert.equal(woke.line.split('\n')[0], `Person sent selection ${first} (work ${doc}, pointed at on screen p1, said: "여기를 고쳐").`);
+    assert.ok(woke.line.endsWith(`Read selection ${first} with read_selection and do what the person said. Tell the person what you did in one or two sentences, then run this command again.`), woke.line);
+
+    // 읽기 전에 다시 켜면 바로 깨운다. read_selection 으로 읽은 뒤에는 깨우지 않는다
+    assert.equal((await runWatch({ url, key, document: doc, timeoutMs: 5_000 })).code, 0);
+    const read = (await ai.callTool({ name: 'read_selection', arguments: { document: doc } })) as { content: Array<{ text: string }> };
+    assert.match(read.content[0].text, new RegExp(`^Selection ${first} \\(current selection\\), `));
+    assert.deepEqual(await runWatch({ url, key, document: doc, timeoutMs: 800 }), { code: 4, line: 'While waiting, there was no switch proposal to answer, no new selection, and no result for a work to start.' });
+
+    // 사람이 바꾼 뒤 새 선택을 보내면 그 변경의 요약을 함께 싣는다
+    const memo = await human(started, `/api/documents/${doc}/operations`, { requestId: 'h-memo', base: await latest(), steps: [{ op: 'core.memo.add', input: { text: '사람의 메모' } }] });
+    assert.equal(memo.ok, true, JSON.stringify(memo));
+    const second = await point('이것도');
+    const again = await runWatch({ url, key, document: doc, timeoutMs: 5_000 });
+    assert.equal(again.code, 0, again.line);
+    const lines = again.line.split('\n');
+    assert.ok(lines[0].startsWith(`Person sent selection ${second}`) && lines[0].endsWith('1 change(s) you have not seen yet:'), again.line);
+    assert.match(lines[1], new RegExp(`^- ${memo.revision} Person: `));
+
+    // AI 의 확인을 기다리는 옮기기 제안이 함께 열려 있으면 제안이 먼저다. 그런 제안은 옛 코어가 남긴 것뿐이라 저장소에서 흉내 낸다
+    const proposed = await call(ai, 'propose_switch', { document: doc, request_id: 'ai-prop', base_revision: await latest(), to: 'p2' });
+    assert.equal(proposed.ok, true, JSON.stringify(proposed));
+    legacyWaitingAi(data, doc, proposed.proposal.id, await latest());
+    const both = await runWatch({ url, key, document: doc, timeoutMs: 5_000 });
+    assert.ok(both.line.startsWith(`Switch proposal ${proposed.proposal.id} is`), both.line);
+
+    // 사람이 선택을 지우면 깨울 것이 없다(제안은 취소한다)
+    const cancelled = await human(started, `/api/documents/${doc}/switch`, { proposal: proposed.proposal.id, action: 'cancel', base: await latest() });
+    assert.equal(cancelled.ok, true, JSON.stringify(cancelled));
+    await fetch(`${url}/api/documents/${doc}/selections/current`, { method: 'DELETE', headers: { authorization: `Bearer ${started.core.keys.human}` } });
+    assert.equal((await runWatch({ url, key, document: doc, timeoutMs: 800 })).code, 4);
+  } finally {
+    await ai.close();
+    await started.stop();
+  }
+});
+
+test('runWatch 와 실제 코어: 사람이 화면에서 고르기만 한 것으로는 깨우지 않는다. 보내면 깨운다(032 30절 11번, rawdev 2026-11-18)', { timeout: 60_000 }, async () => {
+  const data = tmp();
+  const l = layout(here);
+  const started = await startHere({ layout: l, port: 0, data, log: () => undefined });
+  const ai = await connectAi(started);
+  try {
+    const url = started.core.url;
+    const key = started.core.keys.ai;
+    const doc = await twoInstances(started, ai, '고른 것 지켜보기');
+    const base = (await human(started, `/api/documents/${doc}/instances`)).latest as string;
+    const picked = { base, payload: { format: 'aic.story/selection-1', rev: base, records: [] as string[] }, records: [] };
+
+    // 듣는 동안 사람이 고르고, 다시 고르고, 지워도 깨우지 않는다
+    const watching = runWatch({ url, key, document: doc, timeoutMs: 1_500 });
+    await sleep(300);
+    for (const pick of [picked, { ...picked, payload: { ...picked.payload, labels: { other: '다른 곳' } } }, null, picked]) {
+      const r = await human(started, `/api/documents/${doc}/picks`, { pick });
+      assert.equal(r.ok, true, JSON.stringify(r));
+    }
+    assert.deepEqual(await watching, { code: 4, line: 'While waiting, there was no switch proposal to answer, no new selection, and no result for a work to start.' });
+    // 켜자마자 읽는 /waiting 에도 들지 않는다
+    assert.equal((await runWatch({ url, key, document: doc, timeoutMs: 800 })).code, 4);
+    // AI 는 read_selection 으로 읽는다
+    const read = (await ai.callTool({ name: 'read_selection', arguments: { document: doc } })) as { content: Array<{ text: string }> };
+    assert.match(read.content[0].text, /Picked on screen now \(not sent\): picked by Person on screen p1 \(aic\.story\) /);
+    assert.ok(read.content[0].text.includes(`Revision when selected: ${base}.`), read.content[0].text);
+
+    // 같은 화면에서 선택을 보내면 깨운다
+    const shared = await human(started, `/api/documents/${doc}/concept-selections`, { ...picked, role: 'change', said: '여기' });
+    assert.equal(shared.ok, true, JSON.stringify(shared));
+    const woke = await runWatch({ url, key, document: doc, timeoutMs: 5_000 });
+    assert.equal(woke.code, 0, woke.line);
+    assert.ok(woke.line.startsWith(`Person sent selection ${shared.selection}`), woke.line);
+  } finally {
+    await ai.close();
+    await started.stop();
+  }
+});
+
+test('watch-codex 는 다시 켜도 같은 알림을 한 번만 보내고 AIC 응답 뒤 다음 알림을 보낸다', { timeout: 30_000 }, async () => {
+  const data = tmp();
+  const started = await startWithoutCursor({ layout: layout(here), port: 0, data, log: () => undefined });
+  const ai = await connectAi(started);
+  const sent: WatchWake[] = [];
+  const logs: string[] = [];
+  const resumeWarning = 'Codex 재개 경고';
+  const states: string[] = [];
+  const options = {
+    url: started.core.url, key: started.core.keys.ai, data, thread: '00000000-0000-4000-8000-000000000001',
+    log: (line: string) => { logs.push(line); },
+    prepare: async () => 'Desktop delivery is awaiting confirmation.',
+    status: (state: string) => { states.push(state); },
+    send: async (wake: WatchWake) => {
+      sent.push(wake);
+      return wake.kind === 'switch' ? resumeWarning : undefined;
+    },
+  };
+  let stop = new AbortController();
+  let watching = runCodexWatch({ ...options, signal: stop.signal });
+  const delivered = async (count: number) => {
+    for (let i = 0; i < 120 && sent.length < count; i++) await sleep(50);
+    assert.equal(sent.length, count);
+    return sent[count - 1];
+  };
+
+  try {
+    const opened = await call(ai, 'create_document', { title: 'Codex 알림 시험', plugin: 'aic.story' });
+    const made = await choose(started.core.url, started.core.keys.human, opened);
+    assert.equal(made.ok, true);
+    const doc = made.documentId;
+    assert.equal((await delivered(1)).kind, 'start');
+    assert.deepEqual(states, ['waiting'], '미로딩 대화도 감시하되 수신 확인 전에는 준비 완료로 표시하지 않는다');
+
+    await assert.rejects(runCodexWatch(options), /is already being watched/);
+    stop.abort();
+    assert.equal((await watching).code, 4);
+    const peek = async () => (await fetch(`${options.url}/api/watch-waiting`, { headers: { authorization: `Bearer ${options.key}` } })).json();
+    assert.equal((await peek()).start.id, opened.start, 'Codex 에 넣는 것만으로 시작 결과를 소비하지 않는다');
+    assert.equal((await peek()).start.id, opened.start);
+    stop = new AbortController();
+    watching = runCodexWatch({ ...options, signal: stop.signal });
+
+    const added = await call(ai, 'add_instance', { document: doc, request_id: 'codex-add', base_revision: made.revision, package: 'aic.story', title: '둘째 이야기' });
+    assert.equal(added.ok, true, JSON.stringify(added));
+    const base = (await human(started, `/api/documents/${doc}/instances`)).latest;
+    const selected = await human(started, `/api/documents/${doc}/concept-selections`, { base, role: 'change', said: '문자 그대로 $(echo test) & "여기"', payload: { format: 'test/1' }, records: [] });
+    assert.equal(selected.ok, true, JSON.stringify(selected));
+    // AI 의 확인을 기다리는 제안은 옛 코어가 남긴 것뿐이라 저장소에서 흉내 낸다. AI 가 제안하고, 사람이 메모를 쓰고, 옛 코어가 동의를 받았다
+    const proposed = await call(ai, 'propose_switch', { document: doc, request_id: 'codex-prop', base_revision: base, to: 'p2' });
+    assert.equal(proposed.ok, true, JSON.stringify(proposed));
+    const memo = await human(started, `/api/documents/${doc}/operations`, { requestId: 'codex-memo', base: proposed.revision, steps: [{ op: 'core.memo.add', input: { text: '사람의 메모' } }] });
+    assert.equal(memo.ok, true, JSON.stringify(memo));
+    legacyWaitingAi(data, doc, proposed.proposal.id, memo.revision);
+    await sleep(2700);
+    assert.deepEqual(sent.map((w) => w.kind), ['start'], '아직 읽지 않은 시작 결과가 같은 대화에 반복해서 들어가지 않는다');
+
+    assert.equal((await call(ai, 'list_documents', {})).start.document, doc);
+    const switchWake = await delivered(2);
+    assert.equal(switchWake.id, proposed.proposal.id);
+    assert.ok(states.includes('ready'), 'AIC에서 이전 알림을 처리한 뒤 준비 완료로 표시한다');
+    assert.match(codexWakeMessage(switchWake), /answer_switch/);
+    const answer = await call(ai, 'answer_switch', { document: doc, request_id: 'codex-no-switch', proposal: switchWake.id, base_revision: base, accept: false, reason: '지금 화면을 계속 쓴다' });
+    assert.equal(answer.ok, true, JSON.stringify(answer));
+
+    const selectionWake = await delivered(3);
+    assert.ok(logs.includes(resumeWarning), '재개 경고를 보인 뒤에도 다음 알림을 보낸다');
+    assert.equal(selectionWake.id, selected.selection);
+    assert.doesNotMatch(codexWakeMessage(selectionWake), /echo test/);
+    const read = (await ai.callTool({ name: 'read_selection', arguments: { document: doc, selection: selectionWake.id } })) as { content: Array<{ text: string }> };
+    assert.match(read.content[0].text, /\$\(echo test\) & "여기"/);
+    const next = await call(ai, 'create_document', { title: '취소 시험', plugin: 'aic.story' });
+    await human(started, `/api/starts/${next.start}/cancel`, {});
+    assert.equal((await delivered(4)).id, next.start, '선택을 읽은 뒤 다음 알림을 받는다');
+  } finally {
+    stop.abort();
+    await watching;
+    await ai.close();
+    await started.stop();
+  }
+});
+
+test('watch-codex: Codex 를 실행하지 못해 보내지 못한 알림은 기다리지 않고 다시 켜면 다시 보낸다. 보냈는지 모르는 실패의 알림은 기다린다', { timeout: 60_000 }, async () => {
+  // rawdev 2026-11-29: Windows 에서 codex 를 실행하지 못해(ENOENT) watch 가 끝난 뒤 다시 켜면 보내지도 않은 알림의 처리를 기다려 선택이 끝내 가지 않았다
+  const thread = '00000000-0000-4000-8000-00000000000a';
+  const pendingOf = (data: string) => {
+    const db = new Database(path.join(data, 'codex-watch.sqlite'), { readonly: true });
+    try {
+      return (JSON.parse((db.prepare('SELECT state FROM binding WHERE thread = ?').get(thread) as { state: string }).state) as { pending?: WatchWake }).pending;
+    } finally {
+      db.close();
+    }
+  };
+  for (const notSent of [true, false]) {
+    const data = tmp();
+    const started = await startWithoutCursor({ layout: layout(here), port: 0, data, log: () => undefined });
+    const ai = await connectAi(started);
+    const logs: string[] = [];
+    const base = { url: started.core.url, key: started.core.keys.ai, data, thread, log: (line: string) => { logs.push(line); } };
+    const tried: WatchWake[] = [];
+    const sent: WatchWake[] = [];
+    const stop = new AbortController();
+    let again: Promise<unknown> = Promise.resolve();
+    try {
+      const first = runCodexWatch({
+        ...base,
+        send: async (wake: WatchWake) => {
+          tried.push(wake);
+          throw notSent ? new CodexNotSentError('Codex 를 실행하지 못했다 (ENOENT)') : new Error('Codex 전송을 확인하지 못했다 (시간 초과)');
+        },
+      }).then(() => null, (e: Error) => e);
+      const opened = await call(ai, 'create_document', { title: '보내지 못한 알림', plugin: 'aic.story' });
+      assert.equal((await choose(started.core.url, started.core.keys.human, opened)).ok, true);
+      const failed = await first;
+      assert.ok(failed instanceof Error, '보내지 못하면 watch 가 오류로 끝난다');
+      assert.match(failed.message, notSent ? /ENOENT/ : /시간 초과/);
+      assert.deepEqual(tried.map((w) => [w.kind, w.id]), [['start', opened.start]]);
+      assert.equal(pendingOf(data)?.id, notSent ? undefined : opened.start, notSent ? '보내지 않은 알림을 기다리는 것으로 남겼다' : '보냈는지 모르는 알림을 지웠다');
+
+      // 다시 켠다. 보내지 않은 알림은 다시 보내고, 보냈는지 모르는 알림은 AIC 처리를 기다린다
+      again = runCodexWatch({ ...base, signal: stop.signal, send: async (wake: WatchWake) => { sent.push(wake); } });
+      if (notSent) {
+        for (let i = 0; i < 120 && sent.length === 0; i++) await sleep(50);
+        assert.deepEqual(sent.map((w) => [w.kind, w.id]), [['start', opened.start]]);
+      } else {
+        await sleep(1500);
+        assert.equal(sent.length, 0, '보냈는지 모르는 알림을 다시 보냈다');
+        assert.ok(logs.includes(`Waiting for AIC to handle the previous start ${opened.start} notification.`), JSON.stringify(logs));
+      }
+    } finally {
+      stop.abort();
+      await again;
+      await ai.close();
+      await started.stop();
+    }
+  }
+});
+
+test('Codex 의 aic watch 는 그 대화의 AI 가 일하는 작업을 따라가고, 대화마다 자기 작업의 알림만 받는다', { timeout: 60_000 }, async () => {
+  // rawdev 2026-11-29: 작업이 여럿일 때 코어가 켠 watch 가 작업을 몰라 선택 알림이 오지 않았다. 같은 대화에서 다른 작업으로 옮기면
+  // 다시 켜지 않고 따라가야 하고, 다른 대화의 알림과 섞이지 않아야 한다
+  const data = tmp();
+  const before = process.env.AIC_NO_CODEX_WATCH;
+  process.env.AIC_NO_CODEX_WATCH = '1';
+  let started: Started;
+  try {
+    started = await startWithoutCursor({ layout: layout(here), port: 0, data, log: () => undefined });
+  } finally {
+    if (before === undefined) delete process.env.AIC_NO_CODEX_WATCH;
+    else process.env.AIC_NO_CODEX_WATCH = before;
+  }
+  const T1 = '11111111-1111-4111-8111-111111111111';
+  const T2 = '22222222-2222-4222-8222-222222222222';
+  const T3 = '33333333-3333-4333-8333-333333333333';
+  const helper = await connectAi(started);
+  const [ai1, ai2, ai3] = [await connectAi(started), await connectAi(started), await connectAi(started)];
+  const make = async (title: string) => {
+    const made = await choose(started.core.url, started.core.keys.human, await call(helper, 'create_document', { title, plugin: 'aic.story' }));
+    assert.equal(made.ok, true, JSON.stringify(made));
+    await call(helper, 'list_documents', {});
+    return made.documentId as string;
+  };
+  const select = async (doc: string, said: string) => {
+    const base = (await human(started, `/api/documents/${doc}/instances`)).latest;
+    const r = await human(started, `/api/documents/${doc}/concept-selections`, { base, role: 'change', said, payload: { format: 'test/1' }, records: [] });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    return r.selection as string;
+  };
+  const watchers: { stop: AbortController; done: Promise<unknown>; sent: WatchWake[]; logs: string[] }[] = [];
+  const watchThread = (thread: string) => {
+    const w = { stop: new AbortController(), done: Promise.resolve() as Promise<unknown>, sent: [] as WatchWake[], logs: [] as string[] };
+    w.done = runCodexWatch({
+      url: started.core.url, key: started.core.keys.ai, data, thread, signal: w.stop.signal,
+      log: (line: string) => { w.logs.push(line); },
+      send: async (wake: WatchWake) => { w.sent.push(wake); },
+    });
+    watchers.push(w);
+    return w;
+  };
+  const arrives = async (w: { sent: WatchWake[] }, pred: (x: WatchWake) => boolean, what: string) => {
+    for (let i = 0; i < 200; i++) {
+      const found = w.sent.find(pred);
+      if (found) return found;
+      await sleep(50);
+    }
+    assert.fail(`${what} 이 오지 않았다`);
+  };
+  const watchingOf = async (doc: string) => ((await human(started, `/api/documents/${doc}/activity`)).ai as { watching: boolean }[]).some((a) => a.watching);
+
+  try {
+    const A = await make('Promo contents');
+    const B = await make('Novel');
+    // 두 Codex 대화가 각자 start_work 로 대화 번호를 알리고 서로 다른 작업에서 일한다
+    for (const [c, thread] of [[ai1, T1], [ai2, T2]] as const) assert.equal((await call(c, 'start_work', { client: 'codex', codex_thread: thread })).ok, true);
+    await ai1.callTool({ name: 'read_concept', arguments: { document: A } });
+    await ai2.callTool({ name: 'read_concept', arguments: { document: B } });
+    assert.equal((await (await fetch(`${started.core.url}/api/watch-focus?thread=${T1}`, { headers: { authorization: `Bearer ${started.core.keys.ai}` } })).json()).document, A);
+    const w1 = watchThread(T1);
+    const w2 = watchThread(T2);
+
+    // 작업이 여럿이어도 이미 연 작업의 선택이 그 대화에만 온다
+    const sa = await select(A, 'A 의 이 부분');
+    assert.equal((await arrives(w1, (x) => x.document === A && x.id === sa, 'A 의 선택')).document, A);
+    const sb = await select(B, 'B 의 이 부분');
+    assert.equal((await arrives(w2, (x) => x.document === B && x.id === sb, 'B 의 선택')).document, B);
+    await sleep(600);
+    assert.ok(!w1.sent.some((x) => x.document === B), '대화 1 에 B 의 선택이 섞였다');
+    assert.ok(!w2.sent.some((x) => x.document === A), '대화 2 에 A 의 선택이 섞였다');
+    assert.equal(await watchingOf(A), true);
+
+    // 같은 대화 1 이 B 로 옮기면 다시 켜지 않고 B 를 지켜본다. B 의 새 선택이 대화 1 에도 온다(대화 2 도 B 에 있다)
+    await ai1.callTool({ name: 'read_concept', arguments: { document: B } });
+    for (let i = 0; i < 200 && !w1.logs.some((l) => l.includes(`is working in work ${B}.`)); i++) await sleep(50);
+    assert.ok(w1.logs.some((l) => l.includes(`is working in work ${B}.`)), JSON.stringify(w1.logs));
+    for (let i = 0; i < 100 && (await watchingOf(A)); i++) await sleep(50);
+    assert.equal(await watchingOf(A), false, '아무도 A 를 지켜보지 않는데 눈 아이콘이 켜짐이다');
+    const sb2 = await select(B, 'B 의 다른 부분');
+    assert.equal((await arrives(w1, (x) => x.document === B && x.id === sb2, '옮긴 뒤 B 의 선택')).document, B);
+    assert.equal(w1.sent.filter((x) => x.document === A).length, 1, 'A 의 선택을 다시 보냈다');
+
+    // 작업이 여럿이고 아직 작업을 모르는 대화의 watch 는 끝나지 않고 기다리다가, 그 대화의 AI 가 작업을 정하면 그 작업의 알림을 받는다
+    const w3 = watchThread(T3);
+    await sleep(800);
+    assert.equal(w3.sent.length, 0);
+    assert.equal(await Promise.race([w3.done.then(() => 'ended'), sleep(200).then(() => 'running')]), 'running');
+    assert.equal((await call(ai3, 'start_work', { client: 'codex', codex_thread: T3 })).ok, true);
+    await ai3.callTool({ name: 'read_concept', arguments: { document: A } });
+    // 대화 1 이 읽지 않고 떠난 A 의 선택이 그 작업으로 온 대화 3 에 온다
+    assert.equal((await arrives(w3, (x) => x.document === A && x.id === sa, 'A 에 온 대화 3 의 선택')).document, A);
+  } finally {
+    for (const w of watchers) w.stop.abort();
+    for (const w of watchers) await w.done.catch(() => undefined);
+    for (const c of [helper, ai1, ai2, ai3]) await c.close();
+    await started.stop();
+  }
+});
+
+test('runWatch: 닿지 않는 주소는 정한 횟수만큼 다시 이어 본 뒤 code 3 이다', async () => {
+  const t0 = Date.now();
+  const r = await runWatch({ url: 'http://127.0.0.1:1', key: 'k', document: 'd1', retryMs: 20, maxRetries: 2 });
+  assert.deepEqual(r, { code: 3, line: 'Cannot reach the core. Run this again after the core starts.' });
+  assert.ok(Date.now() - t0 < 10_000);
+  // 작업을 고르는 읽기도 같은 규칙이다
+  assert.equal((await runWatch({ url: 'http://127.0.0.1:1', key: 'k', retryMs: 20, maxRetries: 1 })).code, 3);
+});
+
+test('MCP 안내: aic 로 켠 코어는 옮기기와 선택 지켜보기와 watch 명령을 GUIDE 뒤에 싣고, watchCommand 없이 만든 서버는 싣지 않는다', async () => {
+  const data = tmp();
+  const l = layout(here);
+  const started = await startHere({ layout: l, port: 0, data, log: () => undefined });
+  const ai = await connectAi(started);
+  try {
+    const text = ai.getInstructions() ?? '';
+    assert.ok(text.includes('Watching for switches and selections'), text.slice(0, 200));
+    assert.ok(text.includes(`Command: ${watchCommand(l, 0, data)}`), `${text.slice(text.indexOf('- Command: '), text.indexOf('- Command: ') + 400)}\n기대: ${watchCommand(l, 0, data)}`);
+    assert.ok(text.includes('"watch" "--data"'));
+    // Codex 의 AI 는 이 명령을 스스로 켜거나 끄지 않는다. 코어가 켠 watch 가 작업을 따라간다(rawdev 2026-11-29)
+    assert.ok(text.includes('- Codex: do not start or stop this command yourself.'), text.slice(0, 400));
+    // GUIDE 바로 뒤, 플러그인 안내 한 줄 앞이다(037 3절)
+    assert.ok(text.indexOf('\n\nWatching for switches and selections\n') > 0);
+    assert.ok(text.indexOf('\n\nWatching for switches and selections\n') < text.indexOf(`\n\n${PLUGINS_LINE}`));
+    assert.ok(text.endsWith(PLUGINS_LINE));
+  } finally {
+    await ai.close();
+    await started.stop();
+  }
+
+  const w = await world();
+  const links = new Links(w.engine);
+  const server = buildMcpServer(w.engine, w.reads, new Generations(w.engine, w.reads), new Switches(w.engine), links, w.ai.participant);
+  const client = new Client({ name: 'watch-test', version: '0' });
+  const [c, s] = InMemoryTransport.createLinkedPair();
+  try {
+    await server.connect(s);
+    await client.connect(c);
+    const text = client.getInstructions() ?? '';
+    assert.ok(text.startsWith('You design a work together with the person'));
+    assert.ok(!text.includes('Watching for switches and selections'));
+  } finally {
+    await client.close();
+    await server.close();
+    await links.close();
+    await w.storage.close();
+  }
+});
+
+test('aic watch 는 Codex 용 옵션이 있으면 Codex 대화로 보내는 쪽을 켜고, 옛 이름 watch-codex 도 같은 쪽을 켠다', { timeout: 60_000 }, async () => {
+  const l = layout(here);
+  const run = (args: string[]) =>
+    new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) => {
+      const child = execFile(process.execPath, [...l.nodeArgs, ...args, '--data', tmp()], { encoding: 'utf8', cwd: os.tmpdir(), timeout: 30_000 },
+        (_e, stdout, stderr) => resolve({ code: child.exitCode, stdout, stderr }));
+    });
+  // 대화 UUID 가 틀리면 Codex 쪽이 코어에 붙기 전에 2 로 끝난다. Claude Code 쪽은 --thread 를 모르므로 이 글을 내지 않는다.
+  for (const args of [['watch', '--thread', 'not-a-uuid'], ['watch', '--thread=not-a-uuid'], ['watch', '--retry-pending'], ['watch-codex', '--thread', 'not-a-uuid']]) {
+    const r = await run(args);
+    assert.equal(r.code, 2, `${args.join(' ')}: ${r.stderr}`);
+    assert.match(r.stderr, /Give --thread the UUID of the Codex conversation to connect/, args.join(' '));
+  }
+});
+
+test('소스로 켠 aic watch --timeout 1 은 run.json 의 주소로 붙어 한 줄을 내고 4 로 끝난다', { timeout: 60_000 }, async () => {
+  const data = tmp();
+  const l = layout(here);
+  const started = await startHere({ layout: l, port: 0, data, log: () => undefined });
+  try {
+    const made = await human(started, '/api/documents', { title: '명령 시험', plugin: 'aic.story' });
+    assert.ok(made.documentId, JSON.stringify(made));
+    // 코어가 이 프로세스 안에 있으므로 spawnSync 로 막지 않고 기다린다.
+    const result = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) => {
+      const child = execFile(
+        process.execPath,
+        [...l.nodeArgs, 'watch', '--timeout', '1', '--data', data],
+        { encoding: 'utf8', cwd: os.tmpdir(), env: { ...process.env, AIC_KEY: '', AIC_URL: '' }, timeout: 30_000 },
+        (_e, stdout, stderr) => resolve({ code: child.exitCode, stdout, stderr }),
+      );
+    });
+    assert.equal(result.code, 4, result.stderr);
+    assert.equal(result.stdout, 'While waiting, there was no switch proposal to answer, no new selection, and no result for a work to start.\n');
+  } finally {
+    await started.stop();
+  }
+});

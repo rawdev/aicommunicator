@@ -1,0 +1,15 @@
+{
+ "arm": "B",
+ "n": "1",
+ "model": "claude-sonnet-5-5",
+ "ai_turns": 14,
+ "person_turns": 15,
+ "ai_cost": 1.5857020999999998,
+ "person_cost": 1.3694088,
+ "ai_in": 54,
+ "ai_out": 13987,
+ "ai_cache": 101821,
+ "tool_calls": {},
+ "bad_json": 0,
+ "errors": []
+}

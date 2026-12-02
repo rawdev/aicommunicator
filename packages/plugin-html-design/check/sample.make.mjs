@@ -1,0 +1,286 @@
+// HTML 디자인의 예제(037 5.2절)를 실제 코어와 실제 호스트 화면으로 만든다. npm test 에는 넣지 않는다.
+//   node --import tsx packages/plugin-html-design/check/sample.make.mjs
+// 코어는 이 프로세스 안에서 메모리 안의 SQLite 로 켠다(4320 서버와 data/ 는 쓰지 않는다). AI 의 조작은 MCP 의 apply_operation 과
+// 같은 Engine.apply 를 부르고, 사람의 말은 AI 가 옮겨 적은 human_words 로 남긴다. 사람의 일은 모두 실제 호스트 화면을 눌러서 한다.
+// 끝나면 aic export-sample 이 부르는 것과 같은 호스트 API(GET /api/documents/<작업 id>/sample, 사람 키)로 예제를 받아 쓴다.
+// Edge 나 Chrome 이 필요하다(AIC_BROWSER).
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { AI_ID, Auth, Engine, HUMAN_ID, openStorage, PluginRunner, Reads } from '../../core/src/index.ts';
+import { startCoreServer } from '../../core/src/host/server.ts';
+import { Generations } from '../../core/src/generation/generation.ts';
+
+const pluginDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const PORT = Number(process.env.AIC_PORT ?? 4483);
+const DEBUG = PORT + 1;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-html-design-core-'));
+const downloads = path.join(tmp, 'downloads');
+fs.mkdirSync(downloads);
+const shots = process.env.AIC_SHOTS ?? null;
+
+const browserPath = [process.env.AIC_BROWSER, 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome', '/usr/bin/chromium', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].filter(Boolean).find((p) => fs.existsSync(p));
+if (!browserPath) { console.error('Edge 나 Chrome 을 찾지 못했다. AIC_BROWSER 에 경로를 적는다'); process.exit(2); }
+
+// ---- 코어 ----
+const runner = await PluginRunner.create();
+const plugin = runner.load(pluginDir);
+const plugins = new Map([[plugin.manifest.id, plugin]]);
+const storage = await openStorage('sqlite::memory:');
+const auth = new Auth(storage);
+await auth.ensureDefaults();
+const humanKey = await auth.issue(HUMAN_ID);
+const engine = new Engine(storage, runner, plugins);
+const reads = new Reads(engine);
+const generations = new Generations(engine, reads);
+const made = await engine.createDocument({ documentId: '', participant: AI_ID, tool: { name: 'check' } }, { title: '전시 소개 페이지', plugin: 'aic.html-design' });
+const doc = made.documentId;
+const ai = { documentId: doc, participant: AI_ID, tool: { name: 'check' } };
+let reqNo = 0;
+const latest = () => storage.transaction(doc, async (tx) => (await tx.latestRevision()));
+/** AI 의 조작. words 는 AI 가 옮겨 적는 사람의 말(MCP 의 human_words), selection 은 원인이 된 선택 id 다. */
+async function aiApply(steps, words = null, selection = null) {
+  const r = await engine.apply(ai, { requestId: `ai-${(reqNo += 1)}`, base: await latest(), steps, ...(words ? { humanWords: words } : {}), ...(selection ? { selection } : {}) });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  return r;
+}
+const readSelection = async (id = null) => (await generations.readAnySelection(ai, id)).text;
+const currentSelection = () => storage.transaction(doc, (tx) => tx.currentConceptSelection(HUMAN_ID));
+// 데이터 폴더 없이 켠 코어는 언어를 고른 적이 없으면 한국어를 알린다. 화면의 영어 이름으로 버튼을 누르고 예제도 영어 화면으로 남기도록 영어로 정한다
+const server = await startCoreServer({ engine, auth, plugins, port: PORT, language: 'en' });
+
+// ---- 브라우저 ----
+const browser = spawn(browserPath, ['--headless=new', '--disable-gpu', '--no-first-run', `--user-data-dir=${path.join(tmp, 'profile')}`, `--remote-debugging-port=${DEBUG}`, 'about:blank'], { stdio: 'ignore' });
+let list;
+for (let i = 0; i < 150; i += 1) { try { list = await (await fetch(`http://127.0.0.1:${DEBUG}/json`)).json(); if (list.find((t) => t.type === 'page')) break; } catch {} await sleep(100); }
+const ws = new WebSocket(list.find((t) => t.type === 'page').webSocketDebuggerUrl);
+await new Promise((r) => { ws.onopen = r; });
+let seq = 0;
+const waits = new Map();
+const sessions = new Set();
+const problems = [];
+const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
+  const i = (seq += 1);
+  waits.set(i, (m) => (m.error ? reject(new Error(`${method}: ${m.error.message}`)) : resolve(m.result)));
+  ws.send(JSON.stringify({ id: i, method, params, ...(sessionId ? { sessionId } : {}) }));
+});
+ws.onmessage = (e) => {
+  const m = JSON.parse(e.data);
+  if (m.id) { waits.get(m.id)?.(m); waits.delete(m.id); return; }
+  if (m.method === 'Target.attachedToTarget') {
+    const s = m.params.sessionId;
+    sessions.add(s);
+    for (const x of ['Runtime.enable', 'Log.enable', 'Page.enable']) send(x, {}, s).catch(() => {});
+    send('Target.setAutoAttach', { autoAttach: true, flatten: true, waitForDebuggerOnStart: false }, s).catch(() => {});
+  }
+  if (m.method === 'Target.detachedFromTarget') sessions.delete(m.params.sessionId);
+  if (m.method === 'Runtime.exceptionThrown') problems.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
+  if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') problems.push(m.params.args.map((a) => a.value ?? a.description).join(' '));
+  if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error' && !/favicon/.test(m.params.entry.url ?? '')) problems.push(m.params.entry.text);
+};
+await send('Runtime.enable');
+await send('Page.enable');
+await send('Log.enable');
+await send('Target.setAutoAttach', { autoAttach: true, flatten: true, waitForDebuggerOnStart: false });
+await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads, eventsEnabled: true });
+await send('Emulation.setDeviceMetricsOverride', { width: 1400, height: 1100, deviceScaleFactor: 1, mobile: false });
+
+async function waitFor(fn, what, ms = 10000) {
+  const end = Date.now() + ms;
+  let last;
+  while (Date.now() < end) {
+    try { const v = await fn(); if (v) return v; } catch (e) { last = e; }
+    await sleep(100);
+  }
+  throw new Error(`기다리다 끝남: ${what}${last ? ` (${last.message})` : ''}`);
+}
+const main = async (expr) => {
+  const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
+  if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
+  return r.result.value;
+};
+/** url 로 고른 frame 안에서 식을 돌린다. 다른 프로세스의 frame 이면 그 세션에서 돈다. 격리된 world 라 DOM 만 본다. */
+async function inFrame(match, expression) {
+  for (const s of [undefined, ...sessions]) {
+    let tree;
+    try { tree = await send('Page.getFrameTree', {}, s); } catch { continue; }
+    const frames = [];
+    const walk = (n) => { frames.push(n.frame); for (const c of n.childFrames ?? []) walk(c); };
+    walk(tree.frameTree);
+    for (const f of frames.filter(match)) {
+      try {
+        const { executionContextId } = await send('Page.createIsolatedWorld', { frameId: f.id, worldName: 'check' }, s);
+        const r = await send('Runtime.evaluate', { expression, contextId: executionContextId, returnByValue: true, awaitPromise: true }, s);
+        if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
+        return r.result.value;
+      } catch (e) {
+        if (/Cannot find|No frame|not found/i.test(e.message)) continue;
+        throw e;
+      }
+    }
+  }
+  throw new Error('frame 을 찾지 못했다');
+}
+const plugin_ = (expr) => inFrame((f) => /\/plugins\/aic\.html-design\//.test(f.url) || /plugin-html-design|html-design/.test(f.url), expr);
+const inner = (expr) => inFrame((f) => f.url === 'about:srcdoc', expr);
+const framePos = () => main(`(() => { const b = document.getElementById('view').getBoundingClientRect(); return { x: b.left, y: b.top }; })()`);
+async function toPage(p) {
+  const f = await framePos();
+  const fr = await plugin_(`(() => { const e = document.getElementById('frame'); e.scrollIntoView({ block: 'nearest' }); const b = e.getBoundingClientRect(); return { x: b.left, y: b.top, scale: b.width / e.offsetWidth }; })()`);
+  return { x: f.x + fr.x + p.x * fr.scale, y: f.y + fr.y + p.y * fr.scale };
+}
+const mouse = (type, p) => send('Input.dispatchMouseEvent', { type, x: p.x, y: p.y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 });
+async function clickAt(q) { await mouse('mouseMoved', q); await mouse('mousePressed', q); await mouse('mouseReleased', q); }
+const clickInner = async (p) => clickAt(await toPage(p));
+async function dragInner(a, b) {
+  const p = await toPage(a), q = await toPage(b);
+  await mouse('mouseMoved', p);
+  await mouse('mousePressed', p);
+  for (let i = 1; i <= 6; i += 1) await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x + ((q.x - p.x) * i) / 6, y: p.y + ((q.y - p.y) * i) / 6, button: 'left', buttons: 1 });
+  await mouse('mouseReleased', q);
+}
+/** 플러그인 화면의 요소를 보이게 내린 뒤 누를 점을 잰다. 내리기가 호스트 문서까지 번지면 다른 프로세스라 늦게 끝나므로,
+ *  두 번 잰 값이 같아질 때까지 기다린다(보내는 칸을 슬라이드 아래로 옮긴 뒤 드러났다, 2026-11-18). */
+async function pluginPoint(selectorExpr, what) {
+  await waitFor(() => plugin_(`(() => { const b = ${selectorExpr}; if (!b || b.disabled) return null; b.scrollIntoView({ block: 'center' }); return true; })()`), what);
+  const at = async () => {
+    const b = await plugin_(`(() => { const b = ${selectorExpr}; const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+    const f = await framePos();
+    return { x: f.x + b.x, y: f.y + b.y };
+  };
+  let last = await at();
+  for (let i = 0; i < 20; i += 1) {
+    await sleep(100);
+    const now = await at();
+    if (now.x === last.x && now.y === last.y) return now;
+    last = now;
+  }
+  return last;
+}
+/** 이름(글자나 aria-label)으로 버튼을 찾는다. 아이콘 버튼은 글자 없이 aria-label 로 이름을 둔다(화면 줄이기, 2026-11-24). */
+const findButton = (label) => `[...document.querySelectorAll('button')].find((x) => x.textContent === ${JSON.stringify(label)} || x.getAttribute('aria-label') === ${JSON.stringify(label)})`;
+/** 닫힌 편집 칸이나 접힌 칸(보기 메뉴, 요소 목록 등) 안에 있으면 사람이 하듯 위쪽 줄의 [Edit panel] 과 칸의 이름을 눌러 먼저 연다. */
+async function reveal(selectorExpr, what) {
+  await waitFor(() => plugin_(`Boolean(${selectorExpr})`), what);
+  if (await plugin_(`(() => { const b = ${selectorExpr}; return Boolean(b.closest('#side') && document.getElementById('side').hidden); })()`)) {
+    await clickAt(await pluginPoint(findButton('Edit panel'), '편집 칸 버튼'));
+    await waitFor(() => plugin_(`!document.getElementById('side').hidden`), '편집 칸이 열림');
+  }
+  const closed = `(() => { const b = ${selectorExpr}; let d = null; for (let x = b && b.parentElement; x; x = x.parentElement) if (x.tagName === 'DETAILS' && !x.open) d = x; return d && d.querySelector(':scope > summary'); })()`;
+  for (let i = 0; i < 4 && (await plugin_(`Boolean(${closed})`)); i += 1) await clickAt(await pluginPoint(closed, `${what} 를 감싼 접힌 칸`));
+}
+const clickButton = async (label) => { await reveal(findButton(label), `${label} 버튼`); await clickAt(await pluginPoint(findButton(label), `${label} 버튼`)); };
+async function typeInto(aria, text) {
+  await clickAt(await pluginPoint(`document.querySelector('[aria-label=${JSON.stringify(aria)}]')`, `${aria} 칸`));
+  await send('Input.insertText', { text });
+}
+const boxes = (keys) => inner(`(() => { const o = {}; for (const k of ${JSON.stringify(keys)}) { const b = document.querySelector('[data-aic-key="' + k + '"]').getBoundingClientRect(); o[k] = { x: b.left, y: b.top, width: b.width, height: b.height, bottom: b.bottom }; } return o; })()`);
+// 편집 칸은 닫힌 채 시작하고 칸 안의 일부는 접혀 있으므로, 보이는 글(innerText)이 아니라 들어 있는 글(textContent)을 읽는다
+const sideText = () => plugin_(`document.getElementById('side').textContent`);
+const drawnRev = () => main('drawnRev');
+const waitDrawn = (rev) => waitFor(async () => (await drawnRev()) === rev && (await main(`renderedRevs.has(${JSON.stringify(rev)})`)), `화면이 ${rev} 를 그림`, 15000);
+const redrawnAt = async () => (await currentSelection())?.redrawnAt ?? null;
+// 사람이 화면에서 한 변경은 AI 가 다음 조작을 보낼 때 합쳐진다. 화면과 같은 것을 읽는다
+const human = { documentId: doc, participant: HUMAN_ID, tool: { name: 'check' } };
+const screenJson = async () => { const r = await reads.readConcept(human, null, null, { forScreen: true }); return r.withOthers ?? r.body; };
+const idOf = async (key) => (await screenJson()).elements.find((e) => e.key === key).id;
+const log = (m) => console.log(m);
+
+const out = process.argv[2] ?? path.join(pluginDir, 'samples', 'exhibition-page.json');
+try {
+  await send('Page.navigate', { url: `${server.url}/#key=${humanKey}` });
+  await waitDrawn(await latest());
+
+  // 1. 사람이 두 샘플을 번갈아 보고, 고른 이유를 적어 화면에서 시작한다
+  await clickButton('제목이 먼저');
+  await waitFor(async () => /Sample: 제목이 먼저/.test(await sideText()), '제목이 먼저 펼침');
+  await clickButton('사진이 먼저');
+  await waitFor(async () => /Sample: 사진이 먼저/.test(await sideText()), '사진이 먼저 펼침');
+  await typeInto('Reason for the choice', '전시 사진이 먼저 눈에 들어와서');
+  await clickButton('Start a working copy from this sample');
+  await waitFor(async () => /사진이 먼저 \(photo-first\) version 1/.test(await sideText()), '작업본');
+  await waitDrawn(await latest());
+  log('1. 사람이 사진이 먼저로 시작');
+
+  // 2. 사람이 첫 구역의 버튼을 눌러 "이 버튼만" 을 보내고, AI 가 그 id 만 고친다
+  await inner('window.scrollTo(0, 0)');
+  await sleep(200);
+  const b = (await boxes(['cta'])).cta;
+  await clickInner({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
+  await waitFor(async () => /Picked element[\s\S]*a "자세히 보기" \(cta\)/.test(await sideText()), '가리킨 버튼');
+  await typeInto('Message to the AI about what you picked', '이 버튼 문구만 "작품 보러 가기" 로 바꿔 줘. 아래 소개의 버튼은 그대로 둬');
+  await clickButton('Send to AI');
+  const first = await waitFor(currentSelection, '코어에 보관된 선택');
+  assert.match(await readSelection(), /Other elements with the same text/);
+  const cta = await idOf('cta');
+  await aiApply([{ op: 'text.set', input: { element: cta, text: '작품 보러 가기' } }], null, first.id);
+  await waitDrawn(await latest());
+  log('2. 버튼 하나의 문구');
+
+  // 3. 사람이 모바일 폭에서 사진 설명과 제목 사이를 끌어 보내고, AI 가 모바일에서만 줄인다
+  await inner('window.scrollTo(0, 0)');
+  await sleep(200);
+  const g = await boxes(['caption', 'title']);
+  const y = (g.caption.bottom + g.title.y) / 2;
+  await dragInner({ x: 40, y: y - 3 }, { x: 300, y: y + 3 });
+  await waitFor(async () => /Picked area/.test(await sideText()), '가리킨 영역');
+  await typeInto('Message to the AI about what you picked', '모바일에서 사진 설명과 제목 사이가 너무 멀어. 모바일에서만 줄여 줘');
+  await clickButton('Send to AI');
+  const second = await waitFor(async () => { const s = await currentSelection(); return s && s.id !== first.id ? s : null; }, '새 선택');
+  assert.match(await readSelection(), /vertical gap between .*: [\d.]+ CSS px/);
+  const at = await redrawnAt();
+  await aiApply([{ op: 'style.set', input: { element: await idOf('hero'), property: 'min-height', value: '0', media: 'mobile' } }], null, second.id);
+  await waitDrawn(await latest());
+  await waitFor(async () => { const r = await redrawnAt(); return r && r !== at; }, '새 다시 잰 값', 15000);
+  assert.match(await readSelection(second.id), /vertical gap between .*: [\d.]+ CSS px \(was /);
+  log('3. 모바일에서만 간격');
+
+  // 3b. 사람이 말로 부탁하면 AI 가 새 덩어리의 HTML 을 직접 쓴다(0.3.0, rawdev 2026-11-25). 바깥 링크도 그대로 쓴다
+  await aiApply([{ op: 'block.write', input: { html: '<section class="about" id="visit">\n  <h2>관람 안내</h2>\n  <ul>\n    <li>화요일부터 일요일까지 11시에서 19시</li>\n    <li>입장료는 없습니다</li>\n  </ul>\n  <a class="btn ghost" href="mailto:hello@example.com">문의 메일 보내기</a>\n</section>', after: 'about' } }], '소개 아래에 관람 시간과 입장료를 적은 안내를 넣고, 문의 메일 버튼도 달아 줘');
+  await waitDrawn(await latest());
+  log('3b. AI 가 관람 안내를 씀');
+
+  // 4. 사람이 제목 글자 크기를 화면에서 직접 고친다(데스크톱에서만)
+  await inner('window.scrollTo(0, 0)');
+  await sleep(200);
+  const t = (await boxes(['title'])).title;
+  await clickInner({ x: t.x + t.width / 2, y: t.y + t.height / 2 });
+  await waitFor(async () => /Edit: h1 "[^"]*" \(title\)/.test(await sideText()), '제목을 가리킴');
+  await plugin_(`(() => { const set = (q, v) => { const i = document.querySelector(q); i.value = v; i.dispatchEvent(new Event(i.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true })); }; set('[aria-label="Property"]', 'font-size'); set('[aria-label="Value"]', '56px'); const m = document.querySelector('[aria-label="Width"]'); if (m) set('[aria-label="Width"]', 'desktop'); return true; })()`);
+  await clickButton('Change style');
+  await waitFor(async () => Object.keys((await screenJson()).elements.find((e) => e.key === 'title').styles ?? {}).length > 0, '사람이 고친 스타일');
+  await waitDrawn(await latest());
+  log('4. 사람이 제목 글자 크기');
+
+  // 5. AI 가 사람의 변경을 합친 뒤 사람이 HTML 파일로 저장한다
+  await aiApply([]);
+  await waitDrawn(await latest());
+  await clickButton('Save as HTML file');
+  await waitFor(() => fs.existsSync(path.join(downloads, 'photo-first.html')), '내려받은 파일');
+  log('5. 저장');
+
+  const r = await (await fetch(`${server.url}/api/documents/${doc}/sample`, { headers: { authorization: `Bearer ${humanKey}` } })).json();
+  assert.equal(r.ok, true, JSON.stringify(r));
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  const text = `${JSON.stringify(r.sample, null, 2)}\n`;
+  fs.writeFileSync(out, text);
+  log(`예제: ${out} (${[...text].length}자, revision ${r.sample.revisions.length}개)`);
+  if (problems.length) { console.log(`브라우저 오류 ${problems.length}개:\n${problems.join('\n')}`); process.exitCode = 1; }
+} catch (e) {
+  console.error(`실패: ${e.stack ?? e.message}`);
+  process.exitCode = 1;
+} finally {
+  // 브라우저에게 스스로 끝내라고 먼저 말한다. Windows 에서는 kill 만으로 Edge 가 남아, 다음 실행이 같은 포트의 옛 브라우저에 붙어 단계가 어긋난다(plugin-svg 724cf38 과 같다)
+  await Promise.race([send('Browser.close').catch(() => {}), sleep(1500)]);
+  ws.close();
+  browser.kill();
+  await server.close();
+  await storage.close();
+  await sleep(300);
+  try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 }); } catch {}
+}
+process.exit(process.exitCode ?? 0);

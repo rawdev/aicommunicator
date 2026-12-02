@@ -1,0 +1,758 @@
+{
+ "format": "aic-sample/1",
+ "title": "등대지기의 딸",
+ "plugins": [
+  {
+   "package": "aic.story",
+   "version": "0.4.0",
+   "title": "스토리 목록"
+  }
+ ],
+ "instances": [
+  {
+   "id": "p1",
+   "package": "aic.story",
+   "title": "스토리 목록"
+  }
+ ],
+ "revisions": [
+  {
+   "revision": "h1",
+   "who": "AI",
+   "kind": "init",
+   "summary": "작업을 만들었다: 등대지기의 딸",
+   "changes": [
+    {
+     "record": "p1",
+     "type": "instance",
+     "owner": null,
+     "before": null,
+     "after": {
+      "package": "aic.story",
+      "version": "0.4.0",
+      "digest": "c538bc8691bf9de077ebab9a29ab60581151f7ceb35f67b01809794082eddf12",
+      "dataVersion": 1,
+      "active": true
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h2",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "humanWords": [
+     {
+      "text": "섬마을 등대 이야기를 짧게 써 보고 싶어. 주인공은 등대지기의 딸 해린이고 열일곱 살이야. 아버지 도현은 해린의 엄마가 바다에서 죽은 뒤로 말수가 거의 없어. 첫 장면은 폭풍이 오기 전날 밤, 해린이 등대 위에서 아버지와 처음으로 엄마 이야기를 꺼내는 거야. 둘째 장면은 폭풍 속에서 고깃배 한 척이 불빛을 찾아 들어오는 거고.",
+      "source": "relayed_by_ai"
+     }
+    ]
+   },
+   "summary": "인물 만듦: 해린. 인물 만듦: 도현. 장소 만듦: 소리섬. 장소 만듦: 소리섬 등대. 도현, 해린: 아버지와 딸. 사실 더함(f1): 해린의 엄마는 해린이 아홉 살 때 바다에서 죽었다 / 그 뒤로 도현은 말수가 거의 없어졌고, 해린과 엄마 이야기를 한 적이 없다. 사실 더함(f2): 도현은 소리섬 등대를 지키는 등대지기이고, 해린과 둘이 등대 옆 관사에 산다. 장면 더함(s1): 폭풍이 오기 전날 밤, 해린이 소리섬 등대 꼭대기에서 불을 살피는 도현 곁에 선다 / 해린이 처음으로 엄마 이야기를 꺼낸다. 도현은 대답하지 않고 등을 닦는다. 새 장면의 사실: 도현은 소리섬 등대를 지키는 등대지기이고, 해린과 둘이 등대 옆 관사에 ...(f2). 새 장면의 시점: 해린. 장면 더함(s2): 폭풍 속에서 고깃배 한 척이 소리섬 등대의 불빛을 찾아 섬으로 들어온다. 새 장면의 시점: 해린",
+   "operations": [
+    {
+     "op": "node.add",
+     "as": "$해린",
+     "input": {
+      "name": "해린",
+      "kind": "인물",
+      "note": "등대지기의 딸, 열일곱 살"
+     }
+    },
+    {
+     "op": "node.add",
+     "as": "$도현",
+     "input": {
+      "name": "도현",
+      "kind": "인물",
+      "note": "해린의 아버지, 등대지기. 아내를 잃은 뒤 말수가 거의 없다"
+     }
+    },
+    {
+     "op": "node.add",
+     "as": "$섬",
+     "input": {
+      "name": "소리섬",
+      "kind": "장소",
+      "note": "등대가 있는 작은 섬마을"
+     }
+    },
+    {
+     "op": "node.add",
+     "as": "$등대",
+     "input": {
+      "name": "소리섬 등대",
+      "kind": "장소",
+      "note": "섬 북쪽 끝의 등대. 도현이 지킨다"
+     }
+    },
+    {
+     "op": "relation.add",
+     "input": {
+      "a": "$도현",
+      "b": "$해린",
+      "name": "아버지와 딸"
+     }
+    },
+    {
+     "op": "row.add",
+     "as": "$f1",
+     "input": {
+      "list": "fact",
+      "lines": [
+       "[해린]($해린)의 엄마는 해린이 아홉 살 때 바다에서 죽었다",
+       "그 뒤로 [도현]($도현)은 말수가 거의 없어졌고, 해린과 엄마 이야기를 한 적이 없다"
+      ]
+     }
+    },
+    {
+     "op": "row.add",
+     "as": "$f2",
+     "input": {
+      "list": "fact",
+      "lines": [
+       "[도현]($도현)은 [소리섬 등대]($등대)를 지키는 등대지기이고, [해린]($해린)과 둘이 등대 옆 관사에 산다"
+      ]
+     }
+    },
+    {
+     "op": "row.add",
+     "as": "$s1",
+     "input": {
+      "list": "scene",
+      "title": "폭풍 전날 밤",
+      "lines": [
+       "폭풍이 오기 전날 밤, [해린]($해린)이 [소리섬 등대]($등대) 꼭대기에서 불을 살피는 [도현]($도현) 곁에 선다",
+       "해린이 처음으로 엄마 이야기를 꺼낸다. 도현은 대답하지 않고 등을 닦는다"
+      ],
+      "meta": {
+       "facts": [
+        "$f2"
+       ],
+       "pov": "$해린"
+      }
+     }
+    },
+    {
+     "op": "row.add",
+     "as": "$s2",
+     "input": {
+      "list": "scene",
+      "title": "불빛을 찾는 배",
+      "lines": [
+       "폭풍 속에서 고깃배 한 척이 [소리섬 등대]($등대)의 불빛을 찾아 섬으로 들어온다"
+      ],
+      "meta": {
+       "pov": "$해린"
+      }
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "n1",
+     "type": "node",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "해린",
+      "kind": "인물",
+      "note": "등대지기의 딸, 열일곱 살"
+     }
+    },
+    {
+     "record": "n2",
+     "type": "node",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "도현",
+      "kind": "인물",
+      "note": "해린의 아버지, 등대지기. 아내를 잃은 뒤 말수가 거의 없다"
+     }
+    },
+    {
+     "record": "n3",
+     "type": "node",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "소리섬",
+      "kind": "장소",
+      "note": "등대가 있는 작은 섬마을"
+     }
+    },
+    {
+     "record": "n4",
+     "type": "node",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "소리섬 등대",
+      "kind": "장소",
+      "note": "섬 북쪽 끝의 등대. 도현이 지킨다"
+     }
+    },
+    {
+     "record": "r1",
+     "type": "relation",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "a": "n2",
+      "b": "n1",
+      "name": "아버지와 딸"
+     }
+    },
+    {
+     "record": "f1",
+     "type": "row",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "list": "fact",
+      "order": "V"
+     }
+    },
+    {
+     "record": "l1",
+     "type": "line",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "f1",
+      "order": "V",
+      "text": [
+       {
+        "node": "n1"
+       },
+       "의 엄마는 해린이 아홉 살 때 바다에서 죽었다"
+      ]
+     }
+    },
+    {
+     "record": "l2",
+     "type": "line",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "f1",
+      "order": "W",
+      "text": [
+       "그 뒤로 ",
+       {
+        "node": "n2"
+       },
+       "은 말수가 거의 없어졌고, 해린과 엄마 이야기를 한 적이 없다"
+      ]
+     }
+    },
+    {
+     "record": "f2",
+     "type": "row",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "list": "fact",
+      "order": "W"
+     }
+    },
+    {
+     "record": "l3",
+     "type": "line",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "f2",
+      "order": "V",
+      "text": [
+       {
+        "node": "n2"
+       },
+       "은 ",
+       {
+        "node": "n4"
+       },
+       "를 지키는 등대지기이고, ",
+       {
+        "node": "n1"
+       },
+       "과 둘이 등대 옆 관사에 산다"
+      ]
+     }
+    },
+    {
+     "record": "s1",
+     "type": "row",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "list": "scene",
+      "order": "V",
+      "title": "폭풍 전날 밤",
+      "meta": {
+       "facts": [
+        "f2"
+       ],
+       "pov": "n1"
+      }
+     }
+    },
+    {
+     "record": "l4",
+     "type": "line",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "s1",
+      "order": "V",
+      "text": [
+       "폭풍이 오기 전날 밤, ",
+       {
+        "node": "n1"
+       },
+       "이 ",
+       {
+        "node": "n4"
+       },
+       " 꼭대기에서 불을 살피는 ",
+       {
+        "node": "n2"
+       },
+       " 곁에 선다"
+      ]
+     }
+    },
+    {
+     "record": "l5",
+     "type": "line",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "s1",
+      "order": "W",
+      "text": [
+       "해린이 처음으로 엄마 이야기를 꺼낸다. 도현은 대답하지 않고 등을 닦는다"
+      ]
+     }
+    },
+    {
+     "record": "s2",
+     "type": "row",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "list": "scene",
+      "order": "W",
+      "title": "불빛을 찾는 배",
+      "meta": {
+       "pov": "n1"
+      }
+     }
+    },
+    {
+     "record": "l6",
+     "type": "line",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "s2",
+      "order": "V",
+      "text": [
+       "폭풍 속에서 고깃배 한 척이 ",
+       {
+        "node": "n4"
+       },
+       "의 불빛을 찾아 섬으로 들어온다"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h4",
+   "who": "사람",
+   "kind": "op",
+   "summary": "l5: \"해린이 처음으로 엄마 이야기를 꺼낸다. 도현은 대답하지 않고 등을 닦는다\" 에서 \"해린이 처음으로 엄마 이야기를 꺼낸다. 도현은 대답하지 않고 렌즈만 닦는다\" 로. 글 줄 더함(s2): 배에는 해린 또래의 낯선 소년이 타고 있다",
+   "operations": [
+    {
+     "op": "line.update",
+     "input": {
+      "line": "l5",
+      "text": "[해린](n1)이 처음으로 엄마 이야기를 꺼낸다. [도현](n2)은 대답하지 않고 렌즈만 닦는다"
+     }
+    },
+    {
+     "op": "line.add",
+     "input": {
+      "parent": "s2",
+      "text": "배에는 [해린](n1) 또래의 낯선 소년이 타고 있다"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "l5",
+     "type": "line",
+     "owner": "p1",
+     "before": {
+      "parent": "s1",
+      "order": "W",
+      "text": [
+       "해린이 처음으로 엄마 이야기를 꺼낸다. 도현은 대답하지 않고 등을 닦는다"
+      ]
+     },
+     "after": {
+      "parent": "s1",
+      "order": "W",
+      "text": [
+       {
+        "node": "n1"
+       },
+       "이 처음으로 엄마 이야기를 꺼낸다. ",
+       {
+        "node": "n2"
+       },
+       "은 대답하지 않고 렌즈만 닦는다"
+      ]
+     }
+    },
+    {
+     "record": "l7",
+     "type": "line",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "s2",
+      "order": "W",
+      "text": [
+       "배에는 ",
+       {
+        "node": "n1"
+       },
+       " 또래의 낯선 소년이 타고 있다"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h6",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "humanWords": [
+     {
+      "text": "괜찮은데 끝이 너무 설명 같아. 아빠가 말로 대답하는 대신, 렌즈를 닦던 손이 떨리는 걸 해린이 보는 데서 끝내 줘.",
+      "source": "relayed_by_ai"
+     }
+    ]
+   },
+   "summary": "글 줄 더함(s1): 도현은 끝내 말로 대답하지 않는다. 해린은 렌즈를 닦는 아버지의 손이 떨리는 것을 보고, 장면은 거기서 끝난다",
+   "operations": [
+    {
+     "op": "line.add",
+     "input": {
+      "parent": "s1",
+      "text": "[도현](n2)은 끝내 말로 대답하지 않는다. [해린](n1)은 렌즈를 닦는 아버지의 손이 떨리는 것을 보고, 장면은 거기서 끝난다"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "l8",
+     "type": "line",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "parent": "s1",
+      "order": "X",
+      "text": [
+       {
+        "node": "n2"
+       },
+       "은 끝내 말로 대답하지 않는다. ",
+       {
+        "node": "n1"
+       },
+       "은 렌즈를 닦는 아버지의 손이 떨리는 것을 보고, 장면은 거기서 끝난다"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h7",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "humanWords": [
+     {
+      "text": "두 번째 게 좋아. 그걸로 본문에 넣어 줘.",
+      "source": "relayed_by_ai"
+     }
+    ],
+    "artifact": {
+     "id": "art2",
+     "keys": [
+      "s1"
+     ]
+    }
+   },
+   "summary": "결과물 art2 에서 들임: 장면 1: 폭풍 전날 밤 (문단 10개, 바꿈)",
+   "operations": [
+    {
+     "op": "body.adopt",
+     "input": {
+      "mode": "replace"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "b1",
+     "type": "para",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "scene": "s1",
+      "order": "V",
+      "text": [
+       "바람이 바뀌었다. 저녁 내내 남쪽에서 불던 바람이 해가 지자 동쪽으로 돌았고, 소리섬 사람들은 그것이 무슨 뜻인지 다 알았다."
+      ]
+     }
+    },
+    {
+     "record": "b2",
+     "type": "para",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "scene": "s1",
+      "order": "W",
+      "text": [
+       "해린은 등대의 나선 계단을 백열네 개째 밟고 꼭대기 방으로 올라섰다. 아버지는 늘 그렇듯 등을 돌린 채 렌즈를 닦고 있었다."
+      ]
+     }
+    },
+    {
+     "record": "b3",
+     "type": "para",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "scene": "s1",
+      "order": "X",
+      "text": [
+       "\"내일 오겠지?\" 해린이 물었다."
+      ]
+     }
+    },
+    {
+     "record": "b4",
+     "type": "para",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "scene": "s1",
+      "order": "Y",
+      "text": [
+       "도현은 고개를 한 번 끄덕였다. 마른 천이 유리 위를 천천히 돌았다."
+      ]
+     }
+    },
+    {
+     "record": "b5",
+     "type": "para",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "scene": "s1",
+      "order": "Z",
+      "text": [
+       "창밖의 바다는 아직 잔잔했다. 너무 잔잔해서 해린은 오히려 불안했다. 엄마가 나간 날도 이랬다고, 마을 할머니들이 말하는 것을 들은 적이 있었다."
+      ]
+     }
+    },
+    {
+     "record": "b6",
+     "type": "para",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "scene": "s1",
+      "order": "a",
+      "text": [
+       "\"아빠.\" 해린은 숨을 한 번 들이쉬었다. \"엄마 마지막으로 본 날, 무슨 얘기 했어?\""
+      ]
+     }
+    },
+    {
+     "record": "b7",
+     "type": "para",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "scene": "s1",
+      "order": "b",
+      "text": [
+       "천이 멈췄다. 아주 잠깐이었다. 도현은 다시 렌즈를 닦기 시작했다. 같은 자리를, 이미 깨끗한 자리를."
+      ]
+     }
+    },
+    {
+     "record": "b8",
+     "type": "para",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "scene": "s1",
+      "order": "c",
+      "text": [
+       "해린은 대답을 기다렸다. 등대의 불이 한 바퀴 돌아 바다를 쓸고 지나갔고, 다시 한 바퀴를 돌았다."
+      ]
+     }
+    },
+    {
+     "record": "b9",
+     "type": "para",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "scene": "s1",
+      "order": "d",
+      "text": [
+       "불빛이 세 번째로 방을 지나갈 때 해린은 보았다. 렌즈 위에 얹힌 아버지의 손이, 천을 쥔 손가락 끝이 아주 작게 떨리고 있었다."
+      ]
+     }
+    },
+    {
+     "record": "b10",
+     "type": "para",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "scene": "s1",
+      "order": "e",
+      "text": [
+       "해린은 더 묻지 않았다. 바람이 창을 한 번 두드렸다."
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h9",
+   "who": "사람",
+   "kind": "op",
+   "summary": "b2: \"... 나선 계단을 백열네 개째 밟고 꼭대기 방으로 ...\" 에서 \"... 나선 계단을 백열네 번째까지 밟고 꼭대기 방으로 ...\" 로",
+   "operations": [
+    {
+     "op": "para.update",
+     "input": {
+      "para": "b2",
+      "text": "해린은 등대의 나선 계단을 백열네 번째까지 밟고 꼭대기 방으로 올라섰다. 아버지는 늘 그렇듯 등을 돌린 채 렌즈를 닦고 있었다."
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "b2",
+     "type": "para",
+     "owner": "p1",
+     "before": {
+      "scene": "s1",
+      "order": "W",
+      "text": [
+       "해린은 등대의 나선 계단을 백열네 개째 밟고 꼭대기 방으로 올라섰다. 아버지는 늘 그렇듯 등을 돌린 채 렌즈를 닦고 있었다."
+      ]
+     },
+     "after": {
+      "scene": "s1",
+      "order": "W",
+      "text": [
+       "해린은 등대의 나선 계단을 백열네 번째까지 밟고 꼭대기 방으로 올라섰다. 아버지는 늘 그렇듯 등을 돌린 채 렌즈를 닦고 있었다."
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h11",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "humanWords": [
+     {
+      "text": "다섯째 문단에서 할머니들 얘기는 빼고 '엄마가 나간 날도 이랬다.' 한 문장으로 짧게 끝내 줘.",
+      "source": "relayed_by_ai"
+     }
+    ]
+   },
+   "summary": "b5: \"...마가 나간 날도 이랬다고, 마을 할머니들이 말하는 것을 들은 적이 있었다.\" 에서 \"...마가 나간 날도 이랬다.\" 로",
+   "operations": [
+    {
+     "op": "para.update",
+     "input": {
+      "para": "b5",
+      "text": "창밖의 바다는 아직 잔잔했다. 너무 잔잔해서 [해린](n1)은 오히려 불안했다. 엄마가 나간 날도 이랬다."
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "b5",
+     "type": "para",
+     "owner": "p1",
+     "before": {
+      "scene": "s1",
+      "order": "Z",
+      "text": [
+       "창밖의 바다는 아직 잔잔했다. 너무 잔잔해서 해린은 오히려 불안했다. 엄마가 나간 날도 이랬다고, 마을 할머니들이 말하는 것을 들은 적이 있었다."
+      ]
+     },
+     "after": {
+      "scene": "s1",
+      "order": "Z",
+      "text": [
+       "창밖의 바다는 아직 잔잔했다. 너무 잔잔해서 ",
+       {
+        "node": "n1"
+       },
+       "은 오히려 불안했다. 엄마가 나간 날도 이랬다."
+      ]
+     }
+    }
+   ]
+  }
+ ],
+ "generations": [
+  {
+   "artifact": "art2",
+   "who": "AI",
+   "medium": "text",
+   "instance": "p1",
+   "scope": [
+    "s1"
+   ],
+   "sections": [
+    "장면 1: 폭풍 전날 밤"
+   ],
+   "after": "h6"
+  },
+  {
+   "artifact": "art1",
+   "who": "AI",
+   "medium": "text",
+   "instance": "p1",
+   "scope": [
+    "s1"
+   ],
+   "sections": [
+    "장면 1: 폭풍 전날 밤"
+   ],
+   "after": "h2"
+  }
+ ]
+}

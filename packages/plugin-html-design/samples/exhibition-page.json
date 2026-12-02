@@ -1,0 +1,394 @@
+{
+  "format": "aic-sample/1",
+  "title": "전시 소개 페이지",
+  "plugins": [
+    {
+      "package": "aic.html-design",
+      "version": "0.6.1",
+      "title": "HTML Design"
+    }
+  ],
+  "instances": [
+    {
+      "id": "p1",
+      "package": "aic.html-design",
+      "title": "HTML Design"
+    }
+  ],
+  "revisions": [
+    {
+      "revision": "h1",
+      "who": "AI",
+      "kind": "init",
+      "summary": "작업을 만들었다: 전시 소개 페이지",
+      "changes": [
+        {
+          "record": "p1",
+          "type": "instance",
+          "owner": null,
+          "before": null,
+          "after": {
+            "package": "aic.html-design",
+            "version": "0.6.1",
+            "digest": "0b5e3cce9b5a43a325a16b30549bb99a74b931f97fd9531624eef0ba859dc29a",
+            "dataVersion": 1,
+            "active": true
+          }
+        }
+      ]
+    },
+    {
+      "revision": "h2",
+      "who": "사람",
+      "kind": "op",
+      "summary": "Working copy started (pg1): copied sample photo-first (사진이 먼저) in 2 blocks, reason: 전시 사진이 먼저 눈에 들어와서.",
+      "operations": [
+        {
+          "op": "page.write",
+          "input": {
+            "sample": "photo-first",
+            "reason": "전시 사진이 먼저 눈에 들어와서"
+          }
+        }
+      ],
+      "changes": [
+        {
+          "record": "pb1",
+          "type": "block",
+          "owner": "p1",
+          "before": null,
+          "after": {
+            "page": "pg1",
+            "html": "<header class=\"top\" data-aic-key=\"header\">\n  <a class=\"logo\" href=\"#top\" data-aic-key=\"logo\">윤슬 갤러리</a>\n  <details class=\"menu\" data-aic-key=\"menu\">\n    <summary data-aic-key=\"menu-toggle\">메뉴</summary>\n    <nav data-aic-key=\"e1\">\n      <a href=\"#works\" data-aic-key=\"nav-works\">작품</a>\n      <a href=\"#about\" data-aic-key=\"nav-about\">소개</a>\n      <a href=\"#contact\" data-aic-key=\"nav-contact\">문의</a>\n    </nav>\n  </details>\n</header>",
+            "files": {}
+          }
+        },
+        {
+          "record": "pb2",
+          "type": "block",
+          "owner": "p1",
+          "before": null,
+          "after": {
+            "page": "pg1",
+            "html": "<main id=\"top\" data-aic-key=\"e2\">\n  <section class=\"hero\" id=\"works\" data-aic-key=\"hero\">\n    <figure class=\"shot\" data-aic-key=\"e3\">\n      <img src=\"data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%201200%20800%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22s%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%220%22%20y2%3D%221%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%23f3d9b1%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23c98f6b%22%2F%3E%3C%2FlinearGradient%3E%3ClinearGradient%20id%3D%22w%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%221%22%20y2%3D%221%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%232f5d73%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%231b3442%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20width%3D%221200%22%20height%3D%22800%22%20fill%3D%22url(%23s)%22%2F%3E%3Ccircle%20cx%3D%22880%22%20cy%3D%22250%22%20r%3D%22120%22%20fill%3D%22%23fff4dc%22%20opacity%3D%22.85%22%2F%3E%3Cpath%20d%3D%22M0%20520%20C200%20470%20360%20560%20600%20520%20S1000%20470%201200%20520%20V800%20H0Z%22%20fill%3D%22url(%23w)%22%2F%3E%3Cpath%20d%3D%22M0%20600%20C220%20560%20380%20640%20620%20600%20S1020%20560%201200%20600%22%20stroke%3D%22%239cc3cf%22%20stroke-width%3D%226%22%20fill%3D%22none%22%20opacity%3D%22.6%22%2F%3E%3Cg%20fill%3D%22%23355e3b%22%3E%3Cellipse%20cx%3D%22260%22%20cy%3D%22500%22%20rx%3D%2290%22%20ry%3D%2240%22%2F%3E%3Cellipse%20cx%3D%22420%22%20cy%3D%22490%22%20rx%3D%2260%22%20ry%3D%2228%22%2F%3E%3Cellipse%20cx%3D%22760%22%20cy%3D%22505%22%20rx%3D%22110%22%20ry%3D%2236%22%2F%3E%3C%2Fg%3E%3Cg%20fill%3D%22%23e07a8b%22%3E%3Ccircle%20cx%3D%22240%22%20cy%3D%22485%22%20r%3D%2212%22%2F%3E%3Ccircle%20cx%3D%22290%22%20cy%3D%22492%22%20r%3D%2210%22%2F%3E%3Ccircle%20cx%3D%22430%22%20cy%3D%22482%22%20r%3D%229%22%2F%3E%3Ccircle%20cx%3D%22730%22%20cy%3D%22492%22%20r%3D%2212%22%2F%3E%3Ccircle%20cx%3D%22800%22%20cy%3D%22496%22%20r%3D%2210%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E\" alt=\"물결 위의 정원\" data-aic-key=\"photo\">\n      <figcaption data-aic-key=\"caption\">물결 위의 정원, 2026, 캔버스에 유채</figcaption>\n    </figure>\n    <div class=\"intro\" data-aic-key=\"e4\">\n      <h1 data-aic-key=\"title\">물결 위의 정원</h1>\n      <p class=\"sub\" data-aic-key=\"subtitle\">빛이 수면에 닿는 순간을 그린 열두 점의 연작</p>\n      <a class=\"btn\" href=\"#about\" data-aic-key=\"cta\">자세히 보기</a>\n    </div>\n  </section>\n<section class=\"about\" id=\"about\" data-aic-key=\"about\">\n  <h2 data-aic-key=\"about-title\">작가 노트</h2>\n  <p data-aic-key=\"about-body\">물결이 빛을 받아 잘게 부서지는 순간을 정원의 꽃과 겹쳐 그렸습니다. 가까이 보면 붓 자국이, 멀리서 보면 하나의 수면이 보입니다.</p>\n  <a class=\"btn ghost\" href=\"#works\" data-aic-key=\"about-cta\">자세히 보기</a>\n</section>\n<footer class=\"foot\" id=\"contact\" data-aic-key=\"footer\">\n  <p data-aic-key=\"footer-text\">윤슬 갤러리, 화요일부터 일요일까지 11시에서 19시</p>\n</footer>\n</main>",
+            "files": {}
+          }
+        },
+        {
+          "record": "pg1",
+          "type": "page",
+          "owner": "p1",
+          "before": null,
+          "after": {
+            "v": 3,
+            "title": "물결 위의 정원",
+            "lang": "ko",
+            "mobileMax": 600,
+            "css": "*{box-sizing:border-box}\nhtml,body{margin:0}\nbody{font:16px/1.6 system-ui,\"Apple SD Gothic Neo\",\"Malgun Gothic\",sans-serif;color:#1f2328;background:#fbfaf7}\na{color:inherit}\n.top{position:fixed;top:0;left:0;right:0;z-index:10;display:flex;align-items:center;justify-content:space-between;height:60px;padding:0 24px;background:rgba(251,250,247,.92);border-bottom:1px solid #e6e1d8}\n.logo{font-weight:700;text-decoration:none;letter-spacing:.02em}\n.menu summary{list-style:none;cursor:pointer;padding:6px 12px;border:1px solid #cfc8bb;border-radius:999px;font-size:14px}\n.menu summary::-webkit-details-marker{display:none}\n.menu nav{position:absolute;right:24px;top:56px;display:flex;flex-direction:column;gap:4px;padding:10px 14px;background:#fff;border:1px solid #e6e1d8;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.08)}\n.menu nav a{text-decoration:none;padding:4px 2px}\n.btn{display:inline-block;padding:12px 22px;border-radius:999px;background:#1f2328;color:#fff;text-decoration:none;font-weight:600;transition:background .2s,transform .2s}\n.btn:hover{background:#2f5d73;transform:translateY(-1px)}\n.btn.ghost{background:transparent;color:#1f2328;border:1px solid #1f2328}\n.btn.ghost:hover{background:#1f2328;color:#fff}\n.about{max-width:760px;margin:0 auto;padding:72px 24px}\n.about h2{font-size:26px;margin:0 0 12px}\n.about p{margin:0 0 24px}\n.foot{padding:28px 24px;border-top:1px solid #e6e1d8;color:#5f6771;font-size:14px;text-align:center}\n.foot p{margin:0}\n@media (min-width:601px){\n  .menu summary{display:none}\n  .menu nav{position:static;flex-direction:row;gap:20px;padding:0;background:none;border:0;box-shadow:none}\n  .menu:not([open]) nav{display:flex}\n}\n.hero{min-height:100vh;padding-top:60px;display:flex;flex-direction:column}\n.shot{margin:0;flex:1;display:flex;flex-direction:column}\n.shot img{display:block;width:100%;height:62vh;object-fit:cover}\n.shot figcaption{padding:8px 24px;font-size:13px;color:#5f6771}\n.intro{padding:16px 24px 48px;max-width:960px}\n.intro h1{font-size:48px;line-height:1.15;margin:0 0 12px;letter-spacing:-.01em}\n.intro .sub{font-size:18px;color:#3d434a;margin:0 0 28px}\n@media (max-width:600px){\n  .top{padding:0 16px}\n  .shot img{height:48vh}\n  .intro{padding:12px 16px 40px}\n  .intro h1{font-size:32px}\n  .intro .sub{font-size:16px}\n}",
+            "styles": {},
+            "order": [
+              "pb1",
+              "pb2"
+            ],
+            "sample": {
+              "id": "photo-first",
+              "version": "1",
+              "title": "사진이 먼저"
+            },
+            "reason": "전시 사진이 먼저 눈에 들어와서"
+          }
+        }
+      ]
+    },
+    {
+      "revision": "h4",
+      "who": "AI",
+      "kind": "op",
+      "cause": {
+        "selection": {
+          "kind": "concept",
+          "instance": "p1",
+          "role": "change",
+          "said": "이 버튼 문구만 \"작품 보러 가기\" 로 바꿔 줘. 아래 소개의 버튼은 그대로 둬",
+          "records": [
+            "pb2"
+          ]
+        }
+      },
+      "summary": "Element cta (a) text \"자세히 보기\" to \"작품 보러 가기\".",
+      "operations": [
+        {
+          "op": "text.set",
+          "input": {
+            "element": "cta",
+            "text": "작품 보러 가기"
+          }
+        }
+      ],
+      "changes": [
+        {
+          "record": "pb2",
+          "type": "block",
+          "owner": "p1",
+          "before": {
+            "page": "pg1",
+            "html": "<main id=\"top\" data-aic-key=\"e2\">\n  <section class=\"hero\" id=\"works\" data-aic-key=\"hero\">\n    <figure class=\"shot\" data-aic-key=\"e3\">\n      <img src=\"data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%201200%20800%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22s%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%220%22%20y2%3D%221%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%23f3d9b1%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23c98f6b%22%2F%3E%3C%2FlinearGradient%3E%3ClinearGradient%20id%3D%22w%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%221%22%20y2%3D%221%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%232f5d73%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%231b3442%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20width%3D%221200%22%20height%3D%22800%22%20fill%3D%22url(%23s)%22%2F%3E%3Ccircle%20cx%3D%22880%22%20cy%3D%22250%22%20r%3D%22120%22%20fill%3D%22%23fff4dc%22%20opacity%3D%22.85%22%2F%3E%3Cpath%20d%3D%22M0%20520%20C200%20470%20360%20560%20600%20520%20S1000%20470%201200%20520%20V800%20H0Z%22%20fill%3D%22url(%23w)%22%2F%3E%3Cpath%20d%3D%22M0%20600%20C220%20560%20380%20640%20620%20600%20S1020%20560%201200%20600%22%20stroke%3D%22%239cc3cf%22%20stroke-width%3D%226%22%20fill%3D%22none%22%20opacity%3D%22.6%22%2F%3E%3Cg%20fill%3D%22%23355e3b%22%3E%3Cellipse%20cx%3D%22260%22%20cy%3D%22500%22%20rx%3D%2290%22%20ry%3D%2240%22%2F%3E%3Cellipse%20cx%3D%22420%22%20cy%3D%22490%22%20rx%3D%2260%22%20ry%3D%2228%22%2F%3E%3Cellipse%20cx%3D%22760%22%20cy%3D%22505%22%20rx%3D%22110%22%20ry%3D%2236%22%2F%3E%3C%2Fg%3E%3Cg%20fill%3D%22%23e07a8b%22%3E%3Ccircle%20cx%3D%22240%22%20cy%3D%22485%22%20r%3D%2212%22%2F%3E%3Ccircle%20cx%3D%22290%22%20cy%3D%22492%22%20r%3D%2210%22%2F%3E%3Ccircle%20cx%3D%22430%22%20cy%3D%22482%22%20r%3D%229%22%2F%3E%3Ccircle%20cx%3D%22730%22%20cy%3D%22492%22%20r%3D%2212%22%2F%3E%3Ccircle%20cx%3D%22800%22%20cy%3D%22496%22%20r%3D%2210%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E\" alt=\"물결 위의 정원\" data-aic-key=\"photo\">\n      <figcaption data-aic-key=\"caption\">물결 위의 정원, 2026, 캔버스에 유채</figcaption>\n    </figure>\n    <div class=\"intro\" data-aic-key=\"e4\">\n      <h1 data-aic-key=\"title\">물결 위의 정원</h1>\n      <p class=\"sub\" data-aic-key=\"subtitle\">빛이 수면에 닿는 순간을 그린 열두 점의 연작</p>\n      <a class=\"btn\" href=\"#about\" data-aic-key=\"cta\">자세히 보기</a>\n    </div>\n  </section>\n<section class=\"about\" id=\"about\" data-aic-key=\"about\">\n  <h2 data-aic-key=\"about-title\">작가 노트</h2>\n  <p data-aic-key=\"about-body\">물결이 빛을 받아 잘게 부서지는 순간을 정원의 꽃과 겹쳐 그렸습니다. 가까이 보면 붓 자국이, 멀리서 보면 하나의 수면이 보입니다.</p>\n  <a class=\"btn ghost\" href=\"#works\" data-aic-key=\"about-cta\">자세히 보기</a>\n</section>\n<footer class=\"foot\" id=\"contact\" data-aic-key=\"footer\">\n  <p data-aic-key=\"footer-text\">윤슬 갤러리, 화요일부터 일요일까지 11시에서 19시</p>\n</footer>\n</main>",
+            "files": {}
+          },
+          "after": {
+            "page": "pg1",
+            "html": "<main id=\"top\" data-aic-key=\"e2\">\n  <section class=\"hero\" id=\"works\" data-aic-key=\"hero\">\n    <figure class=\"shot\" data-aic-key=\"e3\">\n      <img src=\"data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%201200%20800%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22s%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%220%22%20y2%3D%221%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%23f3d9b1%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%23c98f6b%22%2F%3E%3C%2FlinearGradient%3E%3ClinearGradient%20id%3D%22w%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%221%22%20y2%3D%221%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%232f5d73%22%2F%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%231b3442%22%2F%3E%3C%2FlinearGradient%3E%3C%2Fdefs%3E%3Crect%20width%3D%221200%22%20height%3D%22800%22%20fill%3D%22url(%23s)%22%2F%3E%3Ccircle%20cx%3D%22880%22%20cy%3D%22250%22%20r%3D%22120%22%20fill%3D%22%23fff4dc%22%20opacity%3D%22.85%22%2F%3E%3Cpath%20d%3D%22M0%20520%20C200%20470%20360%20560%20600%20520%20S1000%20470%201200%20520%20V800%20H0Z%22%20fill%3D%22url(%23w)%22%2F%3E%3Cpath%20d%3D%22M0%20600%20C220%20560%20380%20640%20620%20600%20S1020%20560%201200%20600%22%20stroke%3D%22%239cc3cf%22%20stroke-width%3D%226%22%20fill%3D%22none%22%20opacity%3D%22.6%22%2F%3E%3Cg%20fill%3D%22%23355e3b%22%3E%3Cellipse%20cx%3D%22260%22%20cy%3D%22500%22%20rx%3D%2290%22%20ry%3D%2240%22%2F%3E%3Cellipse%20cx%3D%22420%22%20cy%3D%22490%22%20rx%3D%2260%22%20ry%3D%2228%22%2F%3E%3Cellipse%20cx%3D%22760%22%20cy%3D%22505%22%20rx%3D%22110%22%20ry%3D%2236%22%2F%3E%3C%2Fg%3E%3Cg%20fill%3D%22%23e07a8b%22%3E%3Ccircle%20cx%3D%22240%22%20cy%3D%22485%22%20r%3D%2212%22%2F%3E%3Ccircle%20cx%3D%22290%22%20cy%3D%22492%22%20r%3D%2210%22%2F%3E%3Ccircle%20cx%3D%22430%22%20cy%3D%22482%22%20r%3D%229%22%2F%3E%3Ccircle%20cx%3D%22730%22%20cy%3D%22492%22%20r%3D%2212%22%2F%3E%3Ccircle%20cx%3D%22800%22%20cy%3D%22496%22%20r%3D%2210%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E\" alt=\"물결 위의 정원\" data-aic-key=\"photo\">\n      <figcaption data-aic-key=\"caption\">물결 위의 정원, 2026, 캔버스에 유채</figcaption>\n    </figure>\n    <div class=\"intro\" data-aic-key=\"e4\">\n      <h1 data-aic-key=\"title\">물결 위의 정원</h1>\n      <p class=\"sub\" data-aic-key=\"subtitle\">빛이 수면에 닿는 순간을 그린 열두 점의 연작</p>\n      <a class=\"btn\" href=\"#about\" data-aic-key=\"cta\">작품 보러 가기</a>\n    </div>\n  </section>\n<section class=\"about\" id=\"about\" data-aic-key=\"about\">\n  <h2 data-aic-key=\"about-title\">작가 노트</h2>\n  <p data-aic-key=\"about-body\">물결이 빛을 받아 잘게 부서지는 순간을 정원의 꽃과 겹쳐 그렸습니다. 가까이 보면 붓 자국이, 멀리서 보면 하나의 수면이 보입니다.</p>\n  <a class=\"btn ghost\" href=\"#works\" data-aic-key=\"about-cta\">자세히 보기</a>\n</section>\n<footer class=\"foot\" id=\"contact\" data-aic-key=\"footer\">\n  <p data-aic-key=\"footer-text\">윤슬 갤러리, 화요일부터 일요일까지 11시에서 19시</p>\n</footer>\n</main>",
+            "files": {}
+          }
+        }
+      ]
+    },
+    {
+      "revision": "h5",
+      "who": "AI",
+      "kind": "op",
+      "cause": {
+        "selection": {
+          "kind": "concept",
+          "instance": "p1",
+          "role": "change",
+          "said": "모바일에서 사진 설명과 제목 사이가 너무 멀어. 모바일에서만 줄여 줘",
+          "records": [
+            "pb2"
+          ]
+        }
+      },
+      "summary": "hero (section) Mobile min-height: page CSS to 0.",
+      "operations": [
+        {
+          "op": "style.set",
+          "input": {
+            "element": "hero",
+            "property": "min-height",
+            "value": "0",
+            "media": "mobile"
+          }
+        }
+      ],
+      "changes": [
+        {
+          "record": "pg1",
+          "type": "page",
+          "owner": "p1",
+          "before": {
+            "v": 3,
+            "title": "물결 위의 정원",
+            "lang": "ko",
+            "mobileMax": 600,
+            "css": "*{box-sizing:border-box}\nhtml,body{margin:0}\nbody{font:16px/1.6 system-ui,\"Apple SD Gothic Neo\",\"Malgun Gothic\",sans-serif;color:#1f2328;background:#fbfaf7}\na{color:inherit}\n.top{position:fixed;top:0;left:0;right:0;z-index:10;display:flex;align-items:center;justify-content:space-between;height:60px;padding:0 24px;background:rgba(251,250,247,.92);border-bottom:1px solid #e6e1d8}\n.logo{font-weight:700;text-decoration:none;letter-spacing:.02em}\n.menu summary{list-style:none;cursor:pointer;padding:6px 12px;border:1px solid #cfc8bb;border-radius:999px;font-size:14px}\n.menu summary::-webkit-details-marker{display:none}\n.menu nav{position:absolute;right:24px;top:56px;display:flex;flex-direction:column;gap:4px;padding:10px 14px;background:#fff;border:1px solid #e6e1d8;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.08)}\n.menu nav a{text-decoration:none;padding:4px 2px}\n.btn{display:inline-block;padding:12px 22px;border-radius:999px;background:#1f2328;color:#fff;text-decoration:none;font-weight:600;transition:background .2s,transform .2s}\n.btn:hover{background:#2f5d73;transform:translateY(-1px)}\n.btn.ghost{background:transparent;color:#1f2328;border:1px solid #1f2328}\n.btn.ghost:hover{background:#1f2328;color:#fff}\n.about{max-width:760px;margin:0 auto;padding:72px 24px}\n.about h2{font-size:26px;margin:0 0 12px}\n.about p{margin:0 0 24px}\n.foot{padding:28px 24px;border-top:1px solid #e6e1d8;color:#5f6771;font-size:14px;text-align:center}\n.foot p{margin:0}\n@media (min-width:601px){\n  .menu summary{display:none}\n  .menu nav{position:static;flex-direction:row;gap:20px;padding:0;background:none;border:0;box-shadow:none}\n  .menu:not([open]) nav{display:flex}\n}\n.hero{min-height:100vh;padding-top:60px;display:flex;flex-direction:column}\n.shot{margin:0;flex:1;display:flex;flex-direction:column}\n.shot img{display:block;width:100%;height:62vh;object-fit:cover}\n.shot figcaption{padding:8px 24px;font-size:13px;color:#5f6771}\n.intro{padding:16px 24px 48px;max-width:960px}\n.intro h1{font-size:48px;line-height:1.15;margin:0 0 12px;letter-spacing:-.01em}\n.intro .sub{font-size:18px;color:#3d434a;margin:0 0 28px}\n@media (max-width:600px){\n  .top{padding:0 16px}\n  .shot img{height:48vh}\n  .intro{padding:12px 16px 40px}\n  .intro h1{font-size:32px}\n  .intro .sub{font-size:16px}\n}",
+            "styles": {},
+            "order": [
+              "pb1",
+              "pb2"
+            ],
+            "sample": {
+              "id": "photo-first",
+              "version": "1",
+              "title": "사진이 먼저"
+            },
+            "reason": "전시 사진이 먼저 눈에 들어와서"
+          },
+          "after": {
+            "v": 3,
+            "title": "물결 위의 정원",
+            "lang": "ko",
+            "mobileMax": 600,
+            "css": "*{box-sizing:border-box}\nhtml,body{margin:0}\nbody{font:16px/1.6 system-ui,\"Apple SD Gothic Neo\",\"Malgun Gothic\",sans-serif;color:#1f2328;background:#fbfaf7}\na{color:inherit}\n.top{position:fixed;top:0;left:0;right:0;z-index:10;display:flex;align-items:center;justify-content:space-between;height:60px;padding:0 24px;background:rgba(251,250,247,.92);border-bottom:1px solid #e6e1d8}\n.logo{font-weight:700;text-decoration:none;letter-spacing:.02em}\n.menu summary{list-style:none;cursor:pointer;padding:6px 12px;border:1px solid #cfc8bb;border-radius:999px;font-size:14px}\n.menu summary::-webkit-details-marker{display:none}\n.menu nav{position:absolute;right:24px;top:56px;display:flex;flex-direction:column;gap:4px;padding:10px 14px;background:#fff;border:1px solid #e6e1d8;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.08)}\n.menu nav a{text-decoration:none;padding:4px 2px}\n.btn{display:inline-block;padding:12px 22px;border-radius:999px;background:#1f2328;color:#fff;text-decoration:none;font-weight:600;transition:background .2s,transform .2s}\n.btn:hover{background:#2f5d73;transform:translateY(-1px)}\n.btn.ghost{background:transparent;color:#1f2328;border:1px solid #1f2328}\n.btn.ghost:hover{background:#1f2328;color:#fff}\n.about{max-width:760px;margin:0 auto;padding:72px 24px}\n.about h2{font-size:26px;margin:0 0 12px}\n.about p{margin:0 0 24px}\n.foot{padding:28px 24px;border-top:1px solid #e6e1d8;color:#5f6771;font-size:14px;text-align:center}\n.foot p{margin:0}\n@media (min-width:601px){\n  .menu summary{display:none}\n  .menu nav{position:static;flex-direction:row;gap:20px;padding:0;background:none;border:0;box-shadow:none}\n  .menu:not([open]) nav{display:flex}\n}\n.hero{min-height:100vh;padding-top:60px;display:flex;flex-direction:column}\n.shot{margin:0;flex:1;display:flex;flex-direction:column}\n.shot img{display:block;width:100%;height:62vh;object-fit:cover}\n.shot figcaption{padding:8px 24px;font-size:13px;color:#5f6771}\n.intro{padding:16px 24px 48px;max-width:960px}\n.intro h1{font-size:48px;line-height:1.15;margin:0 0 12px;letter-spacing:-.01em}\n.intro .sub{font-size:18px;color:#3d434a;margin:0 0 28px}\n@media (max-width:600px){\n  .top{padding:0 16px}\n  .shot img{height:48vh}\n  .intro{padding:12px 16px 40px}\n  .intro h1{font-size:32px}\n  .intro .sub{font-size:16px}\n}",
+            "styles": {
+              "hero": {
+                "mobile/none": {
+                  "min-height": "0"
+                }
+              }
+            },
+            "order": [
+              "pb1",
+              "pb2"
+            ],
+            "sample": {
+              "id": "photo-first",
+              "version": "1",
+              "title": "사진이 먼저"
+            },
+            "reason": "전시 사진이 먼저 눈에 들어와서"
+          }
+        }
+      ]
+    },
+    {
+      "revision": "h6",
+      "who": "AI",
+      "kind": "op",
+      "cause": {
+        "humanWords": [
+          {
+            "text": "소개 아래에 관람 시간과 입장료를 적은 안내를 넣고, 문의 메일 버튼도 달아 줘",
+            "source": "relayed_by_ai"
+          }
+        ]
+      },
+      "summary": "Block added (pb3): block 3 of 3, 6 elements.",
+      "operations": [
+        {
+          "op": "block.write",
+          "input": {
+            "html": "<section class=\"about\" id=\"visit\">\n  <h2>관람 안내</h2>\n  <ul>\n    <li>화요일부터 일요일까지 11시에서 19시</li>\n    <li>입장료는 없습니다</li>\n  </ul>\n  <a class=\"btn ghost\" href=\"mailto:hello@example.com\">문의 메일 보내기</a>\n</section>",
+            "after": "about"
+          }
+        }
+      ],
+      "changes": [
+        {
+          "record": "pb3",
+          "type": "block",
+          "owner": "p1",
+          "before": null,
+          "after": {
+            "page": "pg1",
+            "html": "<section class=\"about\" id=\"visit\" data-aic-key=\"e5\">\n  <h2 data-aic-key=\"e6\">관람 안내</h2>\n  <ul data-aic-key=\"e7\">\n    <li data-aic-key=\"e8\">화요일부터 일요일까지 11시에서 19시</li>\n    <li data-aic-key=\"e9\">입장료는 없습니다</li>\n  </ul>\n  <a class=\"btn ghost\" href=\"mailto:hello@example.com\" data-aic-key=\"e10\">문의 메일 보내기</a>\n</section>",
+            "files": {}
+          }
+        },
+        {
+          "record": "pg1",
+          "type": "page",
+          "owner": "p1",
+          "before": {
+            "v": 3,
+            "title": "물결 위의 정원",
+            "lang": "ko",
+            "mobileMax": 600,
+            "css": "*{box-sizing:border-box}\nhtml,body{margin:0}\nbody{font:16px/1.6 system-ui,\"Apple SD Gothic Neo\",\"Malgun Gothic\",sans-serif;color:#1f2328;background:#fbfaf7}\na{color:inherit}\n.top{position:fixed;top:0;left:0;right:0;z-index:10;display:flex;align-items:center;justify-content:space-between;height:60px;padding:0 24px;background:rgba(251,250,247,.92);border-bottom:1px solid #e6e1d8}\n.logo{font-weight:700;text-decoration:none;letter-spacing:.02em}\n.menu summary{list-style:none;cursor:pointer;padding:6px 12px;border:1px solid #cfc8bb;border-radius:999px;font-size:14px}\n.menu summary::-webkit-details-marker{display:none}\n.menu nav{position:absolute;right:24px;top:56px;display:flex;flex-direction:column;gap:4px;padding:10px 14px;background:#fff;border:1px solid #e6e1d8;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.08)}\n.menu nav a{text-decoration:none;padding:4px 2px}\n.btn{display:inline-block;padding:12px 22px;border-radius:999px;background:#1f2328;color:#fff;text-decoration:none;font-weight:600;transition:background .2s,transform .2s}\n.btn:hover{background:#2f5d73;transform:translateY(-1px)}\n.btn.ghost{background:transparent;color:#1f2328;border:1px solid #1f2328}\n.btn.ghost:hover{background:#1f2328;color:#fff}\n.about{max-width:760px;margin:0 auto;padding:72px 24px}\n.about h2{font-size:26px;margin:0 0 12px}\n.about p{margin:0 0 24px}\n.foot{padding:28px 24px;border-top:1px solid #e6e1d8;color:#5f6771;font-size:14px;text-align:center}\n.foot p{margin:0}\n@media (min-width:601px){\n  .menu summary{display:none}\n  .menu nav{position:static;flex-direction:row;gap:20px;padding:0;background:none;border:0;box-shadow:none}\n  .menu:not([open]) nav{display:flex}\n}\n.hero{min-height:100vh;padding-top:60px;display:flex;flex-direction:column}\n.shot{margin:0;flex:1;display:flex;flex-direction:column}\n.shot img{display:block;width:100%;height:62vh;object-fit:cover}\n.shot figcaption{padding:8px 24px;font-size:13px;color:#5f6771}\n.intro{padding:16px 24px 48px;max-width:960px}\n.intro h1{font-size:48px;line-height:1.15;margin:0 0 12px;letter-spacing:-.01em}\n.intro .sub{font-size:18px;color:#3d434a;margin:0 0 28px}\n@media (max-width:600px){\n  .top{padding:0 16px}\n  .shot img{height:48vh}\n  .intro{padding:12px 16px 40px}\n  .intro h1{font-size:32px}\n  .intro .sub{font-size:16px}\n}",
+            "styles": {
+              "hero": {
+                "mobile/none": {
+                  "min-height": "0"
+                }
+              }
+            },
+            "order": [
+              "pb1",
+              "pb2"
+            ],
+            "sample": {
+              "id": "photo-first",
+              "version": "1",
+              "title": "사진이 먼저"
+            },
+            "reason": "전시 사진이 먼저 눈에 들어와서"
+          },
+          "after": {
+            "v": 3,
+            "title": "물결 위의 정원",
+            "lang": "ko",
+            "mobileMax": 600,
+            "css": "*{box-sizing:border-box}\nhtml,body{margin:0}\nbody{font:16px/1.6 system-ui,\"Apple SD Gothic Neo\",\"Malgun Gothic\",sans-serif;color:#1f2328;background:#fbfaf7}\na{color:inherit}\n.top{position:fixed;top:0;left:0;right:0;z-index:10;display:flex;align-items:center;justify-content:space-between;height:60px;padding:0 24px;background:rgba(251,250,247,.92);border-bottom:1px solid #e6e1d8}\n.logo{font-weight:700;text-decoration:none;letter-spacing:.02em}\n.menu summary{list-style:none;cursor:pointer;padding:6px 12px;border:1px solid #cfc8bb;border-radius:999px;font-size:14px}\n.menu summary::-webkit-details-marker{display:none}\n.menu nav{position:absolute;right:24px;top:56px;display:flex;flex-direction:column;gap:4px;padding:10px 14px;background:#fff;border:1px solid #e6e1d8;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.08)}\n.menu nav a{text-decoration:none;padding:4px 2px}\n.btn{display:inline-block;padding:12px 22px;border-radius:999px;background:#1f2328;color:#fff;text-decoration:none;font-weight:600;transition:background .2s,transform .2s}\n.btn:hover{background:#2f5d73;transform:translateY(-1px)}\n.btn.ghost{background:transparent;color:#1f2328;border:1px solid #1f2328}\n.btn.ghost:hover{background:#1f2328;color:#fff}\n.about{max-width:760px;margin:0 auto;padding:72px 24px}\n.about h2{font-size:26px;margin:0 0 12px}\n.about p{margin:0 0 24px}\n.foot{padding:28px 24px;border-top:1px solid #e6e1d8;color:#5f6771;font-size:14px;text-align:center}\n.foot p{margin:0}\n@media (min-width:601px){\n  .menu summary{display:none}\n  .menu nav{position:static;flex-direction:row;gap:20px;padding:0;background:none;border:0;box-shadow:none}\n  .menu:not([open]) nav{display:flex}\n}\n.hero{min-height:100vh;padding-top:60px;display:flex;flex-direction:column}\n.shot{margin:0;flex:1;display:flex;flex-direction:column}\n.shot img{display:block;width:100%;height:62vh;object-fit:cover}\n.shot figcaption{padding:8px 24px;font-size:13px;color:#5f6771}\n.intro{padding:16px 24px 48px;max-width:960px}\n.intro h1{font-size:48px;line-height:1.15;margin:0 0 12px;letter-spacing:-.01em}\n.intro .sub{font-size:18px;color:#3d434a;margin:0 0 28px}\n@media (max-width:600px){\n  .top{padding:0 16px}\n  .shot img{height:48vh}\n  .intro{padding:12px 16px 40px}\n  .intro h1{font-size:32px}\n  .intro .sub{font-size:16px}\n}",
+            "styles": {
+              "hero": {
+                "mobile/none": {
+                  "min-height": "0"
+                }
+              }
+            },
+            "order": [
+              "pb1",
+              "pb2",
+              "pb3"
+            ],
+            "sample": {
+              "id": "photo-first",
+              "version": "1",
+              "title": "사진이 먼저"
+            },
+            "reason": "전시 사진이 먼저 눈에 들어와서"
+          }
+        }
+      ]
+    },
+    {
+      "revision": "h8",
+      "who": "사람",
+      "kind": "op",
+      "summary": "title (h1) Desktop font-size: page CSS to 56px.",
+      "operations": [
+        {
+          "op": "style.set",
+          "input": {
+            "element": "title",
+            "property": "font-size",
+            "value": "56px",
+            "media": "desktop",
+            "state": "none"
+          }
+        }
+      ],
+      "changes": [
+        {
+          "record": "pg1",
+          "type": "page",
+          "owner": "p1",
+          "before": {
+            "v": 3,
+            "title": "물결 위의 정원",
+            "lang": "ko",
+            "mobileMax": 600,
+            "css": "*{box-sizing:border-box}\nhtml,body{margin:0}\nbody{font:16px/1.6 system-ui,\"Apple SD Gothic Neo\",\"Malgun Gothic\",sans-serif;color:#1f2328;background:#fbfaf7}\na{color:inherit}\n.top{position:fixed;top:0;left:0;right:0;z-index:10;display:flex;align-items:center;justify-content:space-between;height:60px;padding:0 24px;background:rgba(251,250,247,.92);border-bottom:1px solid #e6e1d8}\n.logo{font-weight:700;text-decoration:none;letter-spacing:.02em}\n.menu summary{list-style:none;cursor:pointer;padding:6px 12px;border:1px solid #cfc8bb;border-radius:999px;font-size:14px}\n.menu summary::-webkit-details-marker{display:none}\n.menu nav{position:absolute;right:24px;top:56px;display:flex;flex-direction:column;gap:4px;padding:10px 14px;background:#fff;border:1px solid #e6e1d8;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.08)}\n.menu nav a{text-decoration:none;padding:4px 2px}\n.btn{display:inline-block;padding:12px 22px;border-radius:999px;background:#1f2328;color:#fff;text-decoration:none;font-weight:600;transition:background .2s,transform .2s}\n.btn:hover{background:#2f5d73;transform:translateY(-1px)}\n.btn.ghost{background:transparent;color:#1f2328;border:1px solid #1f2328}\n.btn.ghost:hover{background:#1f2328;color:#fff}\n.about{max-width:760px;margin:0 auto;padding:72px 24px}\n.about h2{font-size:26px;margin:0 0 12px}\n.about p{margin:0 0 24px}\n.foot{padding:28px 24px;border-top:1px solid #e6e1d8;color:#5f6771;font-size:14px;text-align:center}\n.foot p{margin:0}\n@media (min-width:601px){\n  .menu summary{display:none}\n  .menu nav{position:static;flex-direction:row;gap:20px;padding:0;background:none;border:0;box-shadow:none}\n  .menu:not([open]) nav{display:flex}\n}\n.hero{min-height:100vh;padding-top:60px;display:flex;flex-direction:column}\n.shot{margin:0;flex:1;display:flex;flex-direction:column}\n.shot img{display:block;width:100%;height:62vh;object-fit:cover}\n.shot figcaption{padding:8px 24px;font-size:13px;color:#5f6771}\n.intro{padding:16px 24px 48px;max-width:960px}\n.intro h1{font-size:48px;line-height:1.15;margin:0 0 12px;letter-spacing:-.01em}\n.intro .sub{font-size:18px;color:#3d434a;margin:0 0 28px}\n@media (max-width:600px){\n  .top{padding:0 16px}\n  .shot img{height:48vh}\n  .intro{padding:12px 16px 40px}\n  .intro h1{font-size:32px}\n  .intro .sub{font-size:16px}\n}",
+            "styles": {
+              "hero": {
+                "mobile/none": {
+                  "min-height": "0"
+                }
+              }
+            },
+            "order": [
+              "pb1",
+              "pb2",
+              "pb3"
+            ],
+            "sample": {
+              "id": "photo-first",
+              "version": "1",
+              "title": "사진이 먼저"
+            },
+            "reason": "전시 사진이 먼저 눈에 들어와서"
+          },
+          "after": {
+            "v": 3,
+            "title": "물결 위의 정원",
+            "lang": "ko",
+            "mobileMax": 600,
+            "css": "*{box-sizing:border-box}\nhtml,body{margin:0}\nbody{font:16px/1.6 system-ui,\"Apple SD Gothic Neo\",\"Malgun Gothic\",sans-serif;color:#1f2328;background:#fbfaf7}\na{color:inherit}\n.top{position:fixed;top:0;left:0;right:0;z-index:10;display:flex;align-items:center;justify-content:space-between;height:60px;padding:0 24px;background:rgba(251,250,247,.92);border-bottom:1px solid #e6e1d8}\n.logo{font-weight:700;text-decoration:none;letter-spacing:.02em}\n.menu summary{list-style:none;cursor:pointer;padding:6px 12px;border:1px solid #cfc8bb;border-radius:999px;font-size:14px}\n.menu summary::-webkit-details-marker{display:none}\n.menu nav{position:absolute;right:24px;top:56px;display:flex;flex-direction:column;gap:4px;padding:10px 14px;background:#fff;border:1px solid #e6e1d8;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.08)}\n.menu nav a{text-decoration:none;padding:4px 2px}\n.btn{display:inline-block;padding:12px 22px;border-radius:999px;background:#1f2328;color:#fff;text-decoration:none;font-weight:600;transition:background .2s,transform .2s}\n.btn:hover{background:#2f5d73;transform:translateY(-1px)}\n.btn.ghost{background:transparent;color:#1f2328;border:1px solid #1f2328}\n.btn.ghost:hover{background:#1f2328;color:#fff}\n.about{max-width:760px;margin:0 auto;padding:72px 24px}\n.about h2{font-size:26px;margin:0 0 12px}\n.about p{margin:0 0 24px}\n.foot{padding:28px 24px;border-top:1px solid #e6e1d8;color:#5f6771;font-size:14px;text-align:center}\n.foot p{margin:0}\n@media (min-width:601px){\n  .menu summary{display:none}\n  .menu nav{position:static;flex-direction:row;gap:20px;padding:0;background:none;border:0;box-shadow:none}\n  .menu:not([open]) nav{display:flex}\n}\n.hero{min-height:100vh;padding-top:60px;display:flex;flex-direction:column}\n.shot{margin:0;flex:1;display:flex;flex-direction:column}\n.shot img{display:block;width:100%;height:62vh;object-fit:cover}\n.shot figcaption{padding:8px 24px;font-size:13px;color:#5f6771}\n.intro{padding:16px 24px 48px;max-width:960px}\n.intro h1{font-size:48px;line-height:1.15;margin:0 0 12px;letter-spacing:-.01em}\n.intro .sub{font-size:18px;color:#3d434a;margin:0 0 28px}\n@media (max-width:600px){\n  .top{padding:0 16px}\n  .shot img{height:48vh}\n  .intro{padding:12px 16px 40px}\n  .intro h1{font-size:32px}\n  .intro .sub{font-size:16px}\n}",
+            "styles": {
+              "hero": {
+                "mobile/none": {
+                  "min-height": "0"
+                }
+              },
+              "title": {
+                "desktop/none": {
+                  "font-size": "56px"
+                }
+              }
+            },
+            "order": [
+              "pb1",
+              "pb2",
+              "pb3"
+            ],
+            "sample": {
+              "id": "photo-first",
+              "version": "1",
+              "title": "사진이 먼저"
+            },
+            "reason": "전시 사진이 먼저 눈에 들어와서"
+          }
+        }
+      ]
+    }
+  ]
+}

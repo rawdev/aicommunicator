@@ -1,0 +1,3075 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PNG Image</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f5f5f2; --panel: #ffffff; --text: #1f2328; --muted: #5f6771; --line: #dcdfe3; --soft: #f0f1f3;
+    --accent: #1f6a8c; --accent-text: #ffffff; --del: #a8321f; --add: #1d7a46; --warn: #c25e00;
+    --check-a: #ffffff; --check-b: #e4e7eb;
+    --halo: rgba(255, 255, 255, .9); --sel: #1f6a8c; --sel-fill: rgba(31, 106, 140, .12); --region: #8a4bb3;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #191b1e; --panel: #22252a; --text: #e6e8eb; --muted: #a0a8b2; --line: #383d44; --soft: #2b2f35;
+      --accent: #7cc0dd; --accent-text: #10222b; --del: #f1a597; --add: #7bd6a0; --warn: #ffb066;
+      --check-a: #3a3f46; --check-b: #30343a;
+      --halo: rgba(17, 19, 22, .88); --sel: #7cc0dd; --sel-fill: rgba(124, 192, 221, .14); --region: #d3a6f0;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.55 system-ui, "Malgun Gothic", sans-serif; display: flex; flex-direction: column; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  button:focus-visible, select:focus-visible, textarea:focus-visible, input:focus-visible, #stage:focus-visible, #drop:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .btn { white-space: nowrap; background: transparent; border: 1px solid var(--line); border-radius: 5px; padding: 2px 9px; font-size: 13px; }
+  .btn:hover { background: var(--soft); }
+  .btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  .btn.small { padding: 0 6px; font-size: 12px; }
+  .btn.danger { border-color: var(--del); color: var(--del); font-weight: 600; }
+  .btn[disabled] { opacity: .5; cursor: default; }
+
+  /* 위쪽 줄은 아이콘 한 줄이다. 이름은 title 과 aria-label 에 두고, 늘 보일 필요가 없는 것(고르기의 세부, 저장)은 메뉴에 둔다 */
+  #bar { flex: none; position: relative; z-index: 5; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; padding: 4px 8px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  .group { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+  .cap { color: var(--muted); font-size: 12px; margin-right: 2px; }
+  .reason { color: var(--del); font-size: 12px; }
+  #bar select { width: auto; font-size: 13px; padding: 2px 4px; }
+  #bar .spacer { flex: 1; }
+  .btn.icon { width: 28px; height: 28px; padding: 0; display: inline-flex; align-items: center; justify-content: center; font-size: 15px; line-height: 1; }
+  .btn.icon svg, .btn.mini svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+  .btn.mini { width: 24px; height: 22px; padding: 0; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+  .btn.mini svg { width: 15px; height: 15px; }
+  .menuBox { position: relative; display: flex; }
+  .menu { position: absolute; z-index: 20; top: calc(100% + 6px); right: 0; width: max-content; min-width: 220px; max-width: calc(100vw - 16px); display: grid; gap: 8px; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0, 0, 0, .2); }
+  .menu h2 { font-size: 12px; color: var(--muted); margin: 0; font-weight: 600; }
+  .menu .group { flex-wrap: nowrap; }
+  .menu .cap { white-space: nowrap; }
+  .swatch { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; white-space: nowrap; }
+  .zoom { min-width: 3.6em; text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; }
+  input.num { width: 4.6em; }
+  #tolRange { width: 120px; }
+
+  /* 그림이 화면을 넓게 쓴다. 오른쪽 칸은 숨긴 채 시작하고 위쪽 줄의 버튼으로 연다 */
+  #main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 8px; }
+  #main[data-side="open"] { grid-template-columns: minmax(0, 1fr) 330px; }
+  #stageBox { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
+  #stageWrap { position: relative; flex: 1; min-height: 240px; display: flex; flex-direction: column; }
+  /* 그림 칸. 그림은 #paper 안의 SVG(#drawing)이고, 고른 곳은 같은 크기로 겹친 canvas(#selCanvas), 테두리와 이름표는 화면 픽셀 단위의 svg(#overlay)다 */
+  #stage { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--soft); border: 1px solid var(--line); border-radius: 8px; touch-action: none; user-select: none; -webkit-user-select: none; }
+  #stage[data-tool="rect"], #stage[data-tool="ellipse"], #stage[data-tool="lasso"], #stage[data-tool="wand"] { cursor: crosshair; }
+  #stage[data-tool="pan"], #stage.panning { cursor: grab; }
+  #stage.dragging { cursor: grabbing; }
+  /* 투명한 곳이 보이게 바둑판 무늬 위에 그린다 */
+  #paper { position: absolute; left: 0; top: 0; background-color: var(--check-a); background-image: linear-gradient(45deg, var(--check-b) 25%, transparent 25%, transparent 75%, var(--check-b) 75%), linear-gradient(45deg, var(--check-b) 25%, transparent 25%, transparent 75%, var(--check-b) 75%); background-size: 16px 16px; background-position: 0 0, 8px 8px; box-shadow: 0 0 0 1px var(--line), 0 2px 10px rgba(0, 0, 0, .14); }
+  #drawing { display: block; width: 100%; height: 100%; overflow: hidden; }
+  /* 크게 확대하면 픽셀이 흐려지지 않고 네모로 보이게 한다 */
+  #paper.px #drawing { image-rendering: pixelated; }
+  #selCanvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; image-rendering: pixelated; }
+  #overlay { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+  .ov-sel { fill: none; stroke: var(--sel); stroke-width: 2; }
+  .ov-area { fill: none; stroke: var(--sel); stroke-width: 1.5; stroke-dasharray: 5 3; }
+  /* 고른 곳의 가장자리. 픽셀 경계를 따라 굵은 흰 선 위에 가는 검은 점선을 겹쳐 밝은 그림과 어두운 그림 위에서 모두 보이고,
+     확대해도 같은 화면 픽셀 굵기다. 줄이면 토막이 짧아 검은 선이 이어져 보이므로 흰 선을 더 굵게 해 양옆에 밝은 테두리가 남게 한다 */
+  .ov-ants { fill: none; vector-effect: non-scaling-stroke; }
+  .ov-ants.a { stroke: #fff; stroke-width: 3; }
+  .ov-ants.b { stroke: #000; stroke-width: 1.2; stroke-dasharray: 4 4; }
+  .ov-rubber { fill: var(--sel-fill); stroke: var(--sel); stroke-width: 1.5; stroke-dasharray: 5 3; }
+  .ov-region { fill: none; stroke: var(--region); stroke-width: 1.5; stroke-dasharray: 2 3; }
+  .ov-mark { fill: none; stroke: var(--sel); stroke-width: 2; }
+  .ov-name { font: 600 12px/1 system-ui, "Malgun Gothic", sans-serif; paint-order: stroke; stroke: var(--halo); stroke-width: 3px; stroke-linejoin: round; fill: var(--sel); }
+  .ov-name.region { fill: var(--region); }
+  .note { color: var(--muted); font-size: 12px; margin: 6px 0 0; }
+  /* 고른 뒤에 뜨는 칸. 고른 것이 있을 때만 그림 칸 위에 떠서 보인다. 그림 칸의 크기를 바꾸지 않으려는 것이다(크기가 바뀌면 그림이
+     다시 맞춰져 같은 곳을 다시 누를 때 다른 곳이 눌린다). 눈에 먼저 들어오게 보통 위(아이콘 줄 바로 아래)에 뜨고, 고른 것이 위쪽에 있어
+     가려지면 아래에 뜬다(data-at, rawdev 2026-11-25 "가능하면 상단에 둬") */
+  #talkBar { position: absolute; z-index: 3; left: 10px; right: 10px; top: 10px; max-width: 780px; margin: 0 auto; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; box-shadow: 0 4px 16px rgba(0, 0, 0, .2); display: grid; gap: 6px; }
+  #talkBar[data-at="bottom"] { top: auto; bottom: 10px; }
+  #talkBar.unsent { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 4px 16px rgba(0, 0, 0, .2); }
+  #talkBar .state { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+  #talkBar .state b { font-weight: 600; }
+  #talkBar .state .warn { color: var(--warn); font-weight: 600; }
+  #talkBar .state .done { color: var(--add); font-weight: 600; }
+  #talkBar .line { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  #talkBar .line select { width: auto; flex: none; }
+  #talkBar .line input[type=text] { flex: 1; min-width: 160px; padding: 5px 8px; }
+  #talkBar .line .btn { flex: none; padding: 4px 11px; font-size: 13px; }
+  #talkBar .line .btn.primary { padding: 5px 14px; font-size: 14px; }
+  #talkBar .line .btn.icon { padding: 0; }
+
+  #side { min-height: 0; overflow: auto; }
+  aside section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; }
+  aside h2 { font-size: 13px; color: var(--muted); margin: 0 0 6px; font-weight: 600; }
+  aside p { margin: 4px 0; }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; font-size: 13px; margin: 0; }
+  .kv dt { color: var(--muted); }
+  .kv dd { margin: 0; overflow-wrap: anywhere; }
+  .form { display: grid; gap: 6px; margin-top: 6px; }
+  .form label > span { display: block; color: var(--muted); font-size: 12px; }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .inline { display: flex; gap: 6px; align-items: center; }
+  .inline input[type=text] { flex: 1; min-width: 0; }
+  textarea, input[type=text], input[type=number], select { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 5px; padding: 3px 6px; width: 100%; }
+  .slider { display: grid; grid-template-columns: 5.2em 1fr 3.4em; gap: 6px; align-items: center; font-size: 13px; }
+  .slider > span:first-child { color: var(--muted); font-size: 12px; }
+  .slider input[type=range] { width: 100%; }
+  .slider .val { text-align: right; font-variant-numeric: tabular-nums; font-size: 12px; }
+  .slider input[type=color] { width: 100%; height: 24px; padding: 0 1px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); }
+  .rows { list-style: none; margin: 0; padding: 0; max-height: 320px; overflow: auto; }
+  .rows li { display: flex; gap: 3px; align-items: center; padding: 2px 0; border-top: 1px solid var(--line); }
+  .rows li:first-child { border-top: 0; }
+  .rows li.current { background: var(--accent); color: var(--accent-text); border-radius: 4px; }
+  .rows li.current .id { color: inherit; }
+  .rows .pick { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; background: none; border: 0; padding: 2px 4px; font-size: 13px; color: inherit; }
+  .rows .off { opacity: .55; }
+  .id { color: var(--muted); font-size: 11px; margin-left: 4px; }
+  .colors { display: flex; flex-wrap: wrap; gap: 4px 8px; font-size: 12px; }
+  .chipc { display: inline-flex; align-items: center; gap: 3px; }
+  .chipc i { width: 12px; height: 12px; border: 1px solid var(--line); border-radius: 2px; display: inline-block; }
+  .chip { border: 1px solid var(--line); background: var(--soft); border-radius: 999px; padding: 0 8px; font-size: 12px; }
+  .crumbs { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: 12px; margin: 6px 0 2px; }
+
+  /* 그림이 없을 때의 큰 칸. 파일을 놓거나 누르거나 붙여 넣는다 */
+  #startView { flex: 1; overflow: auto; padding: 16px; display: flex; align-items: center; justify-content: center; }
+  #drop { width: min(720px, 100%); min-height: 320px; border: 2px dashed var(--line); border-radius: 12px; background: var(--panel); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 24px; text-align: center; cursor: pointer; }
+  #drop.over { border-color: var(--accent); background: var(--sel-fill); }
+  #drop .big { width: 56px; height: 56px; fill: none; stroke: var(--muted); stroke-width: 1.2; stroke-linecap: round; stroke-linejoin: round; }
+  #drop .lead { margin: 0; font-size: 16px; }
+  #drop .group { justify-content: center; margin-top: 6px; }
+  #drop .btn { padding: 5px 14px; font-size: 14px; }
+  .empty { color: var(--muted); font-size: 15px; }
+
+  /* 알림은 위쪽 줄 바로 아래에 뜬다. 아래에는 고른 뒤에 뜨는 칸이 있으므로 그 버튼을 덮지 않게 하고, 누르는 것은 알림을 지나간다.
+     위쪽 줄(z-index 5)보다 아래에 두어 열린 메뉴를 덮지 않는다 */
+  #toast { position: fixed; z-index: 4; left: 50%; top: 46px; transform: translateX(-50%); pointer-events: none; background: var(--text); color: var(--bg); padding: 5px 12px; border-radius: 6px; font-size: 14px; max-width: min(90vw, 640px); }
+  #toast.bad { background: var(--del); color: #fff; }
+  #error { color: var(--del); padding: 16px; }
+  [hidden] { display: none !important; }
+  @media (max-width: 900px) {
+    body { display: block; height: auto; }
+    #main { display: block; }
+    /* 좁은 화면에서는 위아래로 쌓는다. 그림 칸만 높이를 정하고, 도구 설명과 연 오른쪽 칸은 제 높이만큼 아래로 이어진다 */
+    #main[data-side="open"] { display: block; }
+    #stageBox { display: block; overflow: visible; margin-bottom: 8px; }
+    #stageWrap { display: block; min-height: 0; }
+    #stage { height: 62vh; min-height: 280px; }
+    #side { overflow: visible; }
+    #startView { min-height: 80vh; }
+  }
+</style>
+</head>
+<body>
+<div id="error" role="alert" hidden></div>
+<header id="bar" hidden></header>
+<div id="startView" hidden></div>
+<main id="main" hidden>
+  <div id="stageBox">
+    <div id="stageWrap">
+      <div id="stage" tabindex="0" role="application" aria-label="Picture" data-tool="piece">
+        <div id="paper">
+          <svg id="drawing" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs id="imageDefs"></defs><defs id="pieceDefs"></defs><g id="pieces"></g></svg>
+          <canvas id="selCanvas" aria-hidden="true"></canvas>
+        </div>
+        <svg id="overlay" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"></svg>
+      </div>
+      <div id="talkBar" role="group" aria-label="Actions for the selection" hidden></div>
+    </div>
+    <p class="note" id="stageNote" hidden></p>
+  </div>
+  <aside id="side" aria-label="Pieces and info" hidden></aside>
+</main>
+<div id="toast" role="status" hidden></div>
+<script>
+'use strict';
+// PNG 그림의 화면(docs/ko/plugins/png-editing.md 9절, 7절). 호스트와는 메시지로만 이야기한다(plugin-guide 4절).
+// 그림은 논리와 같은 그리기 코드(src/draw.js 의 글을 아래 draw:begin 과 draw:end 사이에 그대로 넣은 것)로 SVG 를 만들어 보인다.
+// 그래서 사람이 보는 그림과 코어가 PNG 로 저장하고 AI 가 read_image 로 보는 그림이 같다. 그림 파일과 고른 모양은 개념 읽기에 들지 않는다.
+// 작업의 파일로 넣은 그림 파일은 호스트의 readFile 로, base64 그림 파일과 고른 모양은 범위 data:<이름> 으로 따로 받고, 바뀌지 않는 것이라
+// 한 번 받은 것은 다시 받지 않는다(6.3절, 13.4절). 그림은 늘 호스트의 pickFile 과 addFile 로 코어에 올리고 파일 id 로 조작을 보낸다(15절).
+// 그 부름이 없는 옛 호스트면 AIC 를 올리라고 알린다. 코어가 그리지 못하는 형식(WebP 같은 것)은 화면이 canvas 에 그려 PNG 로 바꾼 뒤 올린다.
+// 픽셀은 화면이 읽는다(2절). 그림 파일마다의 픽셀로 눌린 조각을 찾고, 지금 보이는 그림 전체의 픽셀로 비슷한 색을 고르고 색을 알아낸다.
+// 고른 곳은 그림판 크기의 픽셀 표(1 이나 0)로 지니고, 조작에는 모양 그대로나 고른 모양 PNG(검정에 알파)로 보낸다(5.1절, 7.1절).
+// 고른 조각의 테두리, 끄는 모양, 영역은 그림과 따로 둔 겹쳐 보기 층(#overlay)에 createElementNS 와 textContent 로 그린다.
+// 사람이 화면에서 고치는 것은 모두 논리의 조작으로 바뀌어 AI 와 같은 경로로 저장된다.
+const SELECTION_FORMAT = 'aic.png/selection-1';
+const SVG_NS = 'http://www.w3.org/2000/svg';
+// 도구의 이름과 고른 방법의 이름. 고른 언어를 안 뒤에 글을 만들도록 함수로 둔다
+const TOOL_KEYS = ['piece', 'rect', 'ellipse', 'lasso', 'wand', 'pan'];
+const toolName = (k) => ({ piece: t('Select piece'), rect: t('Rectangle'), ellipse: t('Ellipse'), lasso: t('Freehand'), wand: t('Similar colors'), pan: t('Move view') })[k];
+const howWord = (k) => ({ rect: t('Rectangle'), ellipse: t('Ellipse'), lasso: t('Freehand'), wand: t('Similar colors'), mixed: t('Combined area') })[k];
+// 논리가 한도를 주지 않았을 때 쓰는 값(3.3절). 보통은 읽은 JSON 의 limits 를 쓴다
+const LIMITS = { imageBytes: 4194304, side: 4096, maskChars: 800000, pieces: 200, regions: 200, clip: 8, holes: 40, points: 400 };
+// 그림을 넣을 때 남기는 태그. 논리와 화면이 같은 코드로 만들지만 넣기 전에 한 번 더 거른다
+const DRAW_TAGS = new Set(['svg', 'defs', 'g', 'image', 'use', 'mask', 'rect', 'ellipse', 'polygon', 'filter', 'feColorMatrix', 'feComponentTransfer', 'feFuncR', 'feFuncG', 'feFuncB', 'feFlood', 'feComposite']);
+const PNG_SIGN = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const ZOOM_MIN = 0.01;
+const ZOOM_MAX = 64;
+const PIXELATED_AT = 3;        // 이만큼 확대하면 픽셀을 네모로 보인다
+const DRAG_PX = 4;             // 이만큼 움직여야 누르기가 아니라 끌기다
+const LASSO_PX = 3;            // 둘러 그릴 때 이만큼(화면 픽셀) 움직일 때마다 꼭짓점을 더한다
+const PNG_MIN = 16;            // 코어가 PNG 로 만드는 가장 긴 변의 범위
+const PNG_MAX = 4096;
+const TALK_ZONE = 130;         // 떠 있는 칸이 그림 칸의 위나 아래에서 가리는 높이(화면 픽셀)
+const MAX_RECORDS = 200;       // 코어가 받는 선택의 record 수 한도
+const MAX_SEL_NAMES = 8;       // 함께 고른 조각이 이보다 많으면 그림 위에 이름은 적지 않고 테두리만 보인다
+const MAX_TALK_NAMES = 3;
+const SAMPLE_MAX = 40000;      // 고른 곳의 색과 보이는 조각을 알아낼 때 보는 픽셀 수의 한도(넘으면 띄엄띄엄 본다)
+const DATA_BATCH = 3000000;    // 그림 파일과 고른 모양을 한 번에 받는 base64 글자 수(반환 한도 8MB 안)
+const MASK_GUESS = 200000;     // 크기를 모르는 고른 모양 하나를 받을 때 어림하는 글자 수
+const GROW_MAX = 200;
+const OUTLINE_MAX = 60000;     // 고른 곳의 가장자리 선이 이보다 많은 토막이면 감싸는 사각형만 그린다
+const SEL_ALPHA = 38;          // 고른 곳에 겹쳐 칠하는 파랑의 알파(약 0.15)
+const SHORT_MAX = 80;          // 사람이 한 조작이 성공했을 때 알림에 보이는 글자 수
+
+// ---- screen language ----
+// 화면 글은 영어로 적고 t() 로 감싼다(plugin-guide 3.7절). 호스트가 capabilities 의 language 로 'ko' 를 알리면 아래 KO 의 한국어를
+// 보이고, 없거나 다른 값이면 영어다(4.4절). {이름} 은 vars 의 값으로 채운다. 논리가 만든 글(조작의 요약, 거절 까닭, 이름)은 그대로
+// 보인다. 이 사이의 글은 src/lang.test.ts 가 떼어 내 돌려 보고, t() 의 글이 모두 KO 에 있는지 본다
+let lang = 'en';
+const KO = {
+  // 화면 파일에 적힌 글
+  'PNG Image': 'PNG 그림',
+  'Picture': '그림',
+  'Actions for the selection': '고른 것으로 할 일',
+  'Pieces and info': '조각과 정보',
+  // 도구와 고른 방법
+  'Select piece': '조각 고르기',
+  'Rectangle': '사각형',
+  'Ellipse': '타원',
+  'Freehand': '둘러 그리기',
+  'Similar colors': '비슷한 색',
+  'Move view': '화면 이동',
+  'Combined area': '섞어 고른 곳',
+  // 개수(many). 한국어는 하나든 여럿이든 같은 꼴이다
+  '{n} {thing}': '{thing} {n}개',
+  '{n} {thing}s': '{thing} {n}개',
+  'piece': '조각',
+  'region': '영역',
+  'image file': '그림 파일',
+  'pixel': '픽셀',
+  'erased area': '지운 곳',
+  'visible-area shape': '보이는 곳의 모양',
+  'none': '없음',
+  'Piece {id}': '조각 {id}',
+  // 그림 파일 받기
+  'That is not a picture file. Add a PNG, JPEG, GIF or WebP file': '그림 파일이 아닙니다. PNG, JPEG, GIF, WebP 파일을 넣어 주세요',
+  'Could not open this picture file. Add a PNG, JPEG, GIF or WebP file': '이 그림 파일을 열지 못했습니다. PNG, JPEG, GIF, WebP 파일을 넣어 주세요',
+  'Could not add the file': '파일을 넣지 못했습니다',
+  'Converted {name} to PNG and added it': '{name} 을 PNG 로 바꿔 넣었습니다',
+  'Reduced picture': '줄인 그림',
+  'Adding pictures needs AIC 0.3.11 or later. Update AIC and try again': '그림을 넣으려면 AIC 0.3.11 이상이 필요합니다. AIC 를 올린 뒤 다시 해 주세요',
+  'Store as files': '파일로 바꾸기',
+  'This work keeps pictures as text (base64), the old way. Store them as work files to make the work smaller. The picture does not change': '이 작업은 그림을 옛 방식인 글(base64)로 담고 있습니다. 작업의 파일로 바꾸면 작업이 작아집니다. 그림은 바뀌지 않습니다',
+  'Large picture files are shown from a reduced picture (longest side 1024 pixels), so similar colors and clicking pieces are less precise on them: {names}': '큰 그림 파일은 줄인 그림(긴 변 1024 픽셀)으로 보이므로 비슷한 색 고르기와 조각 누르기가 덜 정밀합니다: {names}',
+  'work file {file}': '작업의 파일 {file}',
+  'This host cannot read work files': '이 호스트는 작업의 파일을 읽지 못합니다',
+  'shown reduced': '줄인 그림으로 보임',
+  'The picture is too large ({w}×{h}, longest side limit {side} pixels)': '그림이 너무 큽니다({w}×{h}, 긴 변 한도 {side} 픽셀)',
+  'Could not read the file': '파일을 읽지 못했습니다',
+  'This screen is view only, so you cannot add pictures': '보기만 하는 화면이라 그림을 넣을 수 없습니다',
+  'Could not read': '읽지 못했습니다',
+  'This screen cannot open pictures': '이 화면에서는 그림을 열지 못합니다',
+  'Could not open the picture': '그림을 열지 못했습니다',
+  'Could not read the picture': '그림을 읽지 못했습니다',
+  // 고르기와 알림
+  'You can select up to {max} pieces at once': '한 번에 {max}개까지 함께 고를 수 있습니다',
+  'No pixels selected': '고른 픽셀이 없습니다',
+  'Click inside the canvas': '그림판 안을 눌러 주세요',
+  "Could not read the picture's pixels: {error}": '그림의 픽셀을 읽지 못했습니다: {error}',
+  'Could not read the shape of the region': '영역의 모양을 읽지 못했습니다',
+  'This region has no pixels inside the canvas to select': '이 영역은 그림판 안에 고를 픽셀이 없습니다',
+  'Removed deleted pieces from the selection': '고른 조각 가운데 지워진 것을 뺐습니다',
+  'The selected pieces were deleted, so the selection was cleared': '고른 조각이 지워져 고른 것을 풀었습니다',
+  'The selected shape is too large (PNG {size} characters, limit {max} characters). Select a smaller area, or use Rectangle or Freehand': '고른 모양이 너무 큽니다(PNG {size}자, 한도 {max}자). 더 작게 고르거나 사각형이나 둘러 그리기로 골라 주세요',
+  'Could not load {names} (image files or selection shapes), so those parts are not drawn. {note}': '그림 파일이나 고른 모양 {names} 을 받지 못해 그 부분은 그리지 못했습니다. {note}',
+  'Still sending the previous operation': '앞의 조작을 보내는 중입니다',
+  'This screen is view only, so you cannot make changes': '보기만 하는 화면이라 고칠 수 없습니다',
+  'The operation was rejected': '조작이 거절되었습니다',
+  'No visible piece in the selected area': '고른 곳에 보이는 조각이 없습니다',
+  'Could not send the selection': '선택을 보내지 못했습니다',
+  'Sent the previous selection as {id}. Your current selection is not sent yet': '앞의 선택을 {id} 로 보냈습니다. 지금 고른 것은 아직 보내지 않았습니다',
+  'Sent selection {id} and your message to the AI': '선택 {id} 과 말을 AI 에게 보냈습니다',
+  'Sent selection {id} to the AI without a message': '선택 {id} 을 말 없이 AI 에게 보냈습니다',
+  // 저장
+  '{w}×{h} (original size)': '{w}×{h} (원래 크기)',
+  '{w}×{h} ({k}x)': '{w}×{h} ({k}배)',
+  'Longest side {n}': '긴 변 {n}',
+  'Saved: {name}': '저장했습니다: {name}',
+  'Could not save': '저장하지 못했습니다',
+  // 위쪽 줄
+  '{label} menu': '{label} 메뉴',
+  'Tools': '도구',
+  'Zoom level': '확대 비율',
+  'Zoom': '확대와 축소',
+  'Zoom out': '축소',
+  'Zoom in': '확대',
+  'Fit to screen': '화면에 맞춤',
+  'Canvas size': '그림판 크기',
+  'This screen is view only. Buttons for changes are hidden': '보기만 하는 화면입니다. 고치는 버튼은 숨겨져 있습니다',
+  'View only': '보기만',
+  'Invert': '뒤집기',
+  'Swaps the selected and unselected areas. If nothing is selected, selects the whole canvas': '고른 곳과 고르지 않은 곳을 바꿉니다. 고른 곳이 없으면 그림판 전체를 고릅니다',
+  'Deselect': '고른 것 풀기',
+  'Clears the selection (Esc)': '고른 것을 풉니다(Esc)',
+  'Grow': '넓히기',
+  'Moves the edge of the selected area outward': '고른 곳의 가장자리를 바깥으로 넓힙니다',
+  'Shrink': '좁히기',
+  'Moves the edge of the selected area inward': '고른 곳의 가장자리를 안으로 좁힙니다',
+  'Pixels to grow or shrink': '넓히고 좁힐 픽셀 수',
+  'Tolerance': '허용 범위',
+  'Tolerance value': '허용 범위 숫자',
+  'Connected only': '이어진 곳만',
+  'Show regions': '영역 보기',
+  'Select': '고르기',
+  'pixels': '픽셀',
+  'Similar colors tolerance': '비슷한 색의 허용 범위',
+  'Connected only (off: whole picture)': '이어진 곳만(끄면 그림 전체에서)',
+  'Add picture': '그림 올리기',
+  'Add picture: adds another picture file as a new piece on top': '그림 올리기: 다른 그림 파일을 맨 위의 새 조각으로 올립니다',
+  'Delete selected pieces (Delete)': '고른 조각 지우기(Delete)',
+  'Start over': '처음부터 다시',
+  'Start over? This removes the whole picture': '처음부터 다시 할까요? 그림 전체를 지웁니다',
+  'Yes, start over': '네, 처음부터 다시',
+  'PNG size': 'PNG 크기',
+  'Save PNG': 'PNG 로 저장',
+  'Saves the current picture as a PNG file at the chosen size. Empty areas are transparent': '지금 그림을 고른 크기의 PNG 파일로 저장합니다. 빈 곳은 투명합니다',
+  'Save': '저장',
+  'Tool help': '도구 설명',
+  // 도구 설명
+  'Click a piece to select it, or drag it to move it. Hold Shift and click to select several pieces. Clicks pass through transparent areas and select the piece visible underneath.': '조각을 누르면 그 조각을 고르고, 끌면 옮깁니다. Shift 를 누른 채 누르면 여럿을 함께 고릅니다. 투명한 곳은 눌리지 않고 그 아래에 보이는 조각이 골라집니다.',
+  'Drag to select a rectangle. Hold Shift while dragging to add to the selected area, or Alt to subtract from it. A single click selects the position and color of that point.': '끌어서 사각형으로 고릅니다. Shift 를 누른 채 끌면 고른 곳에 더하고, Alt 를 누른 채 끌면 뺍니다. 한 번 누르면 그 점의 위치와 색을 고릅니다.',
+  'Drag to select an ellipse. Hold Shift while dragging to add, or Alt to subtract. A single click selects the position and color of that point.': '끌어서 타원으로 고릅니다. Shift 를 누른 채 끌면 더하고, Alt 를 누른 채 끌면 뺍니다. 한 번 누르면 그 점의 위치와 색을 고릅니다.',
+  'Hold the mouse button and draw around an area to select its inside. Shift adds and Alt subtracts. A single click selects the position and color of that point.': '누른 채 둘러 그리면 그 안을 고릅니다. Shift 로 더하고 Alt 로 뺍니다. 한 번 누르면 그 점의 위치와 색을 고릅니다.',
+  'Selects colors similar to the spot you click. Set the tolerance and Connected only in the [Select] menu. Shift adds and Alt subtracts.': '누른 곳과 비슷한 색을 고릅니다. 허용 범위와 이어진 곳만은 [고르기] 메뉴에서 정합니다. Shift 로 더하고 Alt 로 뺍니다.',
+  'Drag to move the view.': '끌어서 화면을 옮깁니다.',
+  'Canvas {w}×{h}, {pieces}, {regions}, {images}': '그림판 {w}×{h}, {pieces}, {regions}, {images}',
+  'connected only': '이어진 곳만',
+  'whole picture': '그림 전체',
+  'Current: tolerance {tol}, {mode}.': '지금 허용 범위 {tol}, {mode}.',
+  'On a view-only screen, pieces do not move.': '보기만 하는 화면에서는 조각을 옮기지 않습니다.',
+  'Hide tool help': '도구 설명 숨기기',
+  'Show tool help': '도구 설명 보기',
+  'Hide pieces and info': '조각과 정보 숨기기',
+  'Show pieces and info (selection, piece values, piece list, region list, image files)': '조각과 정보 보기(고른 것, 조각의 값, 조각 목록, 영역 목록, 그림 파일)',
+  'Start a picture before saving': '그림을 시작한 뒤 저장할 수 있습니다',
+  'This core version does not support saving PNG yet': '이 코어 버전은 아직 PNG 저장을 받지 않습니다',
+  'Use the mouse wheel to zoom in and out. With any tool, hold Space or the middle mouse button and drag to move the view. Press Esc to deselect, and Delete to delete the selected pieces. Drop or paste another picture file onto the picture to add it as a piece.': '휠로 확대하고 줄이며, 스페이스나 가운데 버튼을 누른 채 끌면 어느 도구에서든 화면을 옮깁니다. 고른 것을 풀려면 Esc 를, 고른 조각을 지우려면 Delete 를 누릅니다. 다른 그림 파일을 그림 칸에 놓거나 붙여 넣으면 조각으로 올립니다.',
+  'On a view-only screen, you cannot make changes or send a selection to the AI.': '보기만 하는 화면에서는 고칠 수 없고 고른 것을 AI 에게 보낼 수도 없습니다.',
+  'This host cannot receive selections from a concept screen yet.': '이 호스트는 아직 개념 화면의 선택을 받지 못합니다.',
+  'When you select something, a panel appears at the top of the picture. There you can lift or erase it, and send it to the AI with a message.': '고르면 그림 칸의 위쪽에 칸이 나옵니다. 그 칸에서 떼어 내거나 지우고, 말과 함께 AI 에게 보냅니다.',
+  'Even if you only select, the AI reads your selection when you talk to it in the AI chat. To tell a waiting AI right away, send it from that panel.': '고르기만 해도 대화창에서 말하면 AI 가 읽습니다. 기다리는 AI 에게 바로 알리려면 그 칸에서 보냅니다.',
+  'Selecting alone does not tell the AI. Send it from that panel.': '고르기만 해서는 AI 가 알지 못합니다. 그 칸에서 보냅니다.',
+  // 오른쪽 칸: 그림
+  'Sample {title} ({id})': '샘플 {title}({id})',
+  'Image file': '그림 파일',
+  'Empty canvas': '빈 그림판',
+  'Canvas': '그림판',
+  'Started from': '시작',
+  'Contents': '들어 있는 것',
+  'Plugin': '플러그인',
+  'This screen is view only. Buttons for changes are hidden.': '보기만 하는 화면입니다. 고치는 버튼은 숨겨져 있습니다.',
+  // 고른 것
+  '{count} ({names} and {more} more)': '{count}({names} 외 {more}개)',
+  'region {id}': '영역 {id}',
+  'Point {x}, {y}': '점 {x}, {y}',
+  'transparent': '투명',
+  'Selection': '고른 것',
+  'Click a piece with [Select piece], or select an area with [Rectangle], [Ellipse], [Freehand], or [Similar colors].': '[조각 고르기] 로 조각을 누르거나, [사각형], [타원], [둘러 그리기], [비슷한 색] 으로 곳을 고릅니다.',
+  'Hold Shift while selecting to add, or Alt to subtract. Press Esc to deselect.': 'Shift 를 누른 채 고르면 더하고, Alt 를 누른 채 고르면 뺍니다. 고른 것을 풀려면 Esc 를 누릅니다.',
+  'Selected piece': '고른 조각',
+  '{n} selected pieces': '함께 고른 조각 {n}개',
+  'Remove {name} from the selection': '고른 것에서 {name} 빼기',
+  'Delete this piece (Delete)': '이 조각 지우기(Delete)',
+  'Delete these pieces (Delete)': '이 조각들 지우기(Delete)',
+  'Deleted {name}': '{name} 을 지웠습니다',
+  'Deleted {n} pieces': '조각 {n}개를 지웠습니다',
+  'Click to remove it from the selection': '누르면 고른 것에서 뺍니다',
+  'Hold Shift and click to add or remove pieces.': 'Shift 를 누른 채 누르면 더하거나 뺍니다.',
+  'Hold Shift and click to add or remove pieces. Drag to move them together. Scale, rotation, and color adjustments are below when you select one piece.': 'Shift 를 누른 채 누르면 더하거나 뺍니다. 끌면 함께 옮깁니다. 크기, 돌림, 색 바꾸기는 하나를 골랐을 때 아래에서 합니다.',
+  'Selected area': '고른 곳',
+  'Selected with': '고른 방법',
+  'Bounding box': '감싸는 사각형',
+  'Pixels': '픽셀',
+  'Region': '영역',
+  'Visible pieces': '보이는 조각',
+  'Checking': '알아내는 중',
+  'None (transparent area)': '없음(투명한 곳)',
+  'Main colors': '주된 색',
+  'Selected point': '고른 점',
+  'Position': '위치',
+  'Color': '색',
+  'Transparent': '투명',
+  'Visible piece': '보이는 조각',
+  'None': '없음',
+  'Region name': '영역 이름',
+  'e.g. left eye': '예: 왼쪽 눈',
+  'Name region': '영역으로 남기기',
+  'Gives the selected area a name and keeps it as a region. The AI can also refer to it by this name and id': '고른 곳에 이름을 붙여 영역으로 남깁니다. AI 도 이 이름과 id 로 가리킵니다',
+  'Enter a name for the region': '영역의 이름을 적어 주세요',
+  // 고른 조각의 값
+  'Piece values': '고른 조각의 값',
+  'Name': '이름',
+  'Move': '옮김',
+  'Scale': '크기',
+  'horizontal {x}, vertical {y}': '가로 {x}, 세로 {y}',
+  'Rotation': '돌림',
+  'Hue': '색조',
+  'Saturation': '채도',
+  'Brightness': '밝기',
+  'Tint': '색 입히기',
+  'Opacity': '불투명도',
+  'Erased areas': '지운 곳',
+  'Piece name': '조각 이름',
+  'Rename': '이름 바꾸기',
+  'Move x': '옮김 x',
+  'Move y': '옮김 y',
+  'Horizontal scale': '가로 배율',
+  'Vertical scale': '세로 배율',
+  'Rotation (degrees, clockwise)': '돌림(도, 시계 방향)',
+  'Tint color': '입힐 색',
+  'Tint amount': '색 입히기 양',
+  'Restore erased': '지운 곳 되살리기',
+  'Restores all erased areas of this piece': '이 조각에서 지운 곳을 모두 되살립니다',
+  'lifted from {id}': '{id} 에서 뗀 조각',
+  'Scale and rotation are around the center of the area the piece covers.': '크기와 돌림은 조각이 차지하는 곳의 가운데를 기준으로 합니다.',
+  // 조각 목록, 영역 목록, 그림 파일
+  'approximate area {box}': '차지하는 곳(어림) {box}',
+  'No name': '이름 없음',
+  'hidden': '숨김',
+  'Show {name}': '{name} 보이기',
+  'Hide {name}': '{name} 숨기기',
+  'Move {name} up': '{name} 위로',
+  'Move {name} down': '{name} 아래로',
+  'Delete {name}': '{name} 지우기',
+  'Piece list ({n})': '조각 목록 ({n}개)',
+  'Piece list': '조각 목록',
+  'No pieces.': '조각이 없습니다.',
+  'Click to select a piece. Hold Shift and click to add it to the selection or remove it.': '누르면 그 조각을 고르고, Shift 를 누른 채 누르면 고른 것에 더하거나 뺍니다.',
+  'Region list ({n})': '영역 목록 ({n}개)',
+  'Region list': '영역 목록',
+  'Automatic region, made when you sent a selection to the AI': '고른 곳을 AI 에게 보낼 때 저절로 남은 영역',
+  'Sent area': '보낸 곳(자동 영역)',
+  'Select region': '이 영역 고르기',
+  'Delete region {name}': '{name} 영역 지우기',
+  'No regions yet. Select an area and give it a name to keep it. When you send a selected area to the AI, it is also kept as an automatic region.': '아직 영역이 없습니다. 곳을 고르고 이름을 붙이면 남습니다. 고른 곳을 AI 에게 보내면 자동 영역으로도 남습니다.',
+  'Image files ({n})': '그림 파일 ({n}개)',
+  'The pixels of an image file never change. A piece only records which parts of its image file are visible or erased, its placement, and its color adjustments.': '그림 파일의 픽셀은 바뀌지 않습니다. 조각은 그림 파일의 보이는 곳과 지운 곳, 배치, 색 바꾸기만 적습니다.',
+  // 고른 뒤에 뜨는 칸
+  'Sent to the AI (selection {id})': 'AI 에게 보냈습니다(선택 {id})',
+  'message "{said}"': '말 "{said}"',
+  'no message': '말 없음',
+  'The AI reads this selection and works on it.': 'AI 가 이 선택을 읽고 일합니다.',
+  'Selected: {sel}': '고른 것: {sel}',
+  'The AI reads this when you talk to it in the AI chat. To tell a waiting AI right away, press [Send to AI].': '대화창에서 말하면 AI 가 이것을 읽습니다. 기다리는 AI 에게 바로 알리려면 [AI 에게 보내기] 를 누릅니다.',
+  'Not sent to the AI yet.': '아직 AI 에게 보내지 않았습니다.',
+  'The message can be empty.': '말은 비워도 됩니다.',
+  'Actions for the selected area': '고른 곳으로 할 일',
+  'Lift': '떼어 내기',
+  'Lifts the selected area off the topmost visible piece into a new piece. That part of the original piece is erased': '고른 곳을 맨 위에 보이는 조각에서 떼어 새 조각으로 만듭니다. 원래 조각의 그 곳은 지워집니다',
+  'Copy': '복사해 떼기',
+  'Copies the selected area into a new piece. The original piece stays as it is': '고른 곳을 복사해 새 조각으로 만듭니다. 원래 조각은 그대로입니다',
+  'Erase': '지우기',
+  'Erases the selected area from the topmost visible piece (makes it transparent)': '고른 곳을 맨 위에 보이는 조각에서 지웁니다(투명하게)',
+  'Crop': '자르기',
+  'Crops the canvas to the rectangle around the selected area': '그림판을 고른 곳을 감싸는 사각형으로 자릅니다',
+  'Adjust colors': '색 바꾸기',
+  'Copies the selected area into a new piece so you can change its colors in the right panel': '고른 곳을 복사해 새 조각으로 떼고, 오른쪽 칸에서 그 조각의 색을 바꿉니다',
+  'Message about this selection': '이 선택에 대해 할 말',
+  'e.g. make this part brighter (optional)': '예: 이 부분만 더 밝게(비워 두어도 됩니다)',
+  'Send to AI': 'AI 에게 보내기',
+  'Sends the selection and your message to the AI. The message can be empty': '고른 것과 적은 말을 AI 에게 보냅니다. 말은 비워도 됩니다',
+  // 시작 화면
+  'No picture yet.': '그림이 아직 없습니다.',
+  'Drop a picture file here, or click to choose one. You can also paste one (Ctrl+V).': '그림 파일을 여기에 놓거나 눌러서 고릅니다. 붙여 넣기(Ctrl+V)도 됩니다.',
+  'PNG, JPEG, GIF and WebP pictures, with the longest side up to {side} pixels. WebP goes in as PNG.': 'PNG, JPEG, GIF, WebP 그림을 받고 긴 변은 {side} 픽셀까지입니다. WebP 는 PNG 로 바꿔 넣습니다.',
+  'Choose file': '파일 고르기',
+  'Start with sample': '샘플로 시작',
+  'Start with sample ({title})': '샘플로 시작({title})',
+  'Starts with the built-in sample {title} ({id})': '내장 샘플 {title}({id})로 시작합니다',
+};
+/** 고른 언어의 글. KO 에 없으면 받은 글 그대로다. 화면 파일에 적힌 글을 바꿀 때도 쓴다. */
+const ko = (text) => (lang === 'ko' && Object.prototype.hasOwnProperty.call(KO, text) ? KO[text] : text);
+/** 화면 글. 첫 인자는 늘 영어 글 그대로(문자열 하나)이고, {이름} 을 vars 로 채운다. 채운 값은 다시 보지 않는다. */
+function t(text, vars) {
+  const s = ko(text);
+  return vars ? s.replace(/\{(\w+)\}/g, (m, k) => (Object.prototype.hasOwnProperty.call(vars, k) ? String(vars[k]) : m)) : s;
+}
+// ---- screen language end ----
+
+const errorEl = document.getElementById('error');
+const toastEl = document.getElementById('toast');
+const barEl = document.getElementById('bar');
+const startEl = document.getElementById('startView');
+const mainEl = document.getElementById('main');
+const stage = document.getElementById('stage');
+const paper = document.getElementById('paper');
+const drawingEl = document.getElementById('drawing');
+const imageDefsEl = document.getElementById('imageDefs');
+const pieceDefsEl = document.getElementById('pieceDefs');
+const piecesEl = document.getElementById('pieces');
+const selCanvas = document.getElementById('selCanvas');
+const overlay = document.getElementById('overlay');
+const stageNote = document.getElementById('stageNote');
+const sideEl = document.getElementById('side');
+const talkEl = document.getElementById('talkBar');
+
+let nextId = 1;
+const waiting = new Map();
+let concept = null;           // 호스트의 읽기 응답. body 는 다른 참여자의 변경까지 얹은 project 의 json 이다
+let data = null;              // concept.body(6.3절의 JSON)
+let caps = { edit: true };    // capabilities(). conceptSelection 이 있으면 선택을 보내고, conceptPick 이 있으면 고르기만 한 것도 알리며, output 에 png 가 있으면 저장한다
+let capsReady = Promise.resolve(); // capabilities() 의 답을 받은 뒤 풀린다. 작업의 파일을 읽기 전에 호스트가 files 를 아는지 본다
+let pieceById = new Map();
+let regionById = new Map();
+let imageById = new Map();
+// 그림 파일 id 와 고른 모양의 key 에서 그림 주소(data: 주소)로. base64 그림 파일과 고른 모양은 data:image/png;base64, 이고 파일 모양의
+// 그림 파일은 readFile 이 준 주소다. 바뀌지 않는 것이라 한 번 받으면 다시 받지 않는다
+const store = new Map();
+const reduced = new Set();    // 줄인 그림(큰 파일)으로 받은 그림 파일 id. 위쪽 줄에 알린다
+const missing = new Set();    // 받지 못한 이름. 다시 읽을 때 한 번 더 받아 본다
+let missingNote = '';
+// 넣어 둔 그림의 글. 같으면 다시 넣지 않는다(그림 파일이 든 정의는 수 MB 라 조각을 옮길 때마다 다시 넣지 않는다)
+const drawn = { defs: null, pieceDefs: null, body: null, size: null };
+let drawSeq = 0;              // 보이는 그림이 바뀔 때마다 늘린다. 그림 전체의 픽셀을 다시 만들지 정할 때 쓴다
+let drawnBase = null;         // 지금 그린 revision
+let pieceEls = new Map();     // 조각 id 에서 그린 <g data-piece> 로
+let tool = 'piece';
+// 확대와 이동. x, y 는 그림판 왼쪽 위가 그림 칸 안에서 놓인 화면 픽셀 위치다. auto 는 사람이 아직 확대나 이동을 하지 않아
+// 칸의 크기가 바뀌면 다시 맞추는 상태다
+const view = { zoom: 1, x: 0, y: 0, auto: true, canvasKey: null };
+const wandOpt = { tolerance: 32, contiguous: true };
+let growBy = 1;
+let showRegions = false;
+// 지금 고른 것. kind 는 pieces(조각 id 목록 list), area(고른 곳의 픽셀 표 mask 와 감싸는 사각형 box), point(그림판의 한 픽셀 x, y)다.
+// area 의 shape 는 도구 하나로 한 번에 고른 모양(where 로 그대로 보낸다)이고, region 은 저장된 영역에서 고른 것이거나 보내며
+// 저장한 영역의 id 다. colors, under, color, piece 는 픽셀을 읽어 채우고 다 채우면 ready 가 참이다.
+// shared 는 대화로 보낸 선택 { id, said } 다
+let selection = null;
+let selectionGen = 0;
+// 코어에 알려 둔 고르기만 한 것(setPick)의 내용. 같은 것을 다시 알리지 않으려고 적어 둔다. 알린 것이 없으면 null 이다
+let pickSent = null;
+let pngChoice = null;
+let talk = { said: '' };
+let drag = null;              // 누르고 있는 동안의 끌기
+let sliding = false;          // 오른쪽 칸의 조절 막대를 끄는 중이다. 끄는 동안은 화면에서만 미리 보인다
+let preview = null;           // { id, adjust } 조절 막대로 미리 보이는 색 바꾸기
+let pendingRefresh = false;   // 끄는 중에 온 바뀜. 끝나면 다시 읽는다
+let spaceDown = false;
+let committing = false;
+let sharing = false;
+// 보이는 방식의 상태. 오른쪽 칸과 도구 설명은 숨긴 채 시작하고 위쪽 줄의 버튼으로 연다. 플러그인 화면은 브라우저 저장소를
+// 쓰지 못하므로(sandbox) 화면을 다시 불러오면 처음 상태로 돌아간다
+let sideOpen = false;
+let helpOn = false;
+let openMenu = null;
+let talkPlaced = null;
+let nameDraft = { key: null, text: '' };
+let regionDraft = { key: null, text: '' };
+let tintDraft = { key: null, color: '#ff0000' };
+
+function call(method, params) {
+  return new Promise((resolve, reject) => {
+    const id = nextId++;
+    waiting.set(id, { resolve, reject });
+    parent.postMessage({ aic: 1, id, method, params }, '*');
+  });
+}
+
+window.addEventListener('message', (e) => {
+  if (e.source !== parent) return;
+  const d = e.data;
+  if (typeof d !== 'object' || d === null || d.aic !== 1) return;
+  if (d.event === 'change') {
+    // 끌거나 조절 막대를 움직이는 중에는 다시 그리지 않고 끝난 뒤 읽는다(plugin-guide 4.7절)
+    if (drag || sliding) pendingRefresh = true;
+    else refresh();
+    return;
+  }
+  if (d.event) return;
+  const w = waiting.get(d.id);
+  if (!w) return;
+  waiting.delete(d.id);
+  if (d.error) w.reject(new Error(d.error));
+  else w.resolve(d.result);
+});
+
+// ---- 계산 ----
+
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const r1 = (v) => Math.round(v * 10) / 10 || 0;
+const r3 = (v) => Math.round(v * 1000) / 1000 || 0;
+const num = (v) => String(Math.round(v * 100) / 100 || 0);
+const comma = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+// 화면 글의 개수. one 은 t() 로 옮긴 이름이다. 영어는 하나면 그대로, 아니면 s 를 붙이고(1 piece, 3 pieces), 한국어는 수가 몇이든
+// 같은 꼴이다(조각 3개). 두 꼴 모두 KO 에 있다
+const many = (n, one) => (n === 1 ? t('{n} {thing}', { n: comma(n), thing: one }) : t('{n} {thing}s', { n: comma(n), thing: one }));
+const hex2 = (v) => clamp(Math.round(v), 0, 255).toString(16).padStart(2, '0');
+const hexColor = (r, g, b) => `#${hex2(r)}${hex2(g)}${hex2(b)}`;
+const sizeText = (bytes) => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)}MB` : `${Math.max(1, Math.round(bytes / 1024))}KB`);
+const boxText = (b) => (b ? `${num(b.x)}, ${num(b.y)} / ${num(b.w)}×${num(b.h)}` : t('none'));
+const limits = () => ({ ...LIMITS, ...(data?.limits ?? {}) });
+const labelOf = (p) => p.name || p.id;
+const titleOf = (p) => (p.name ? `${p.name} (${p.id})` : t('Piece {id}', { id: p.id }));
+
+// 행렬은 SVG 의 matrix(a b c d e f) 와 같다. 점 (x, y) 는 (a x + c y + e, b x + d y + f) 로 간다
+function invMat(m) {
+  const [a, b, c, d, e, f] = m;
+  const det = a * d - b * c;
+  if (!Number.isFinite(det) || Math.abs(det) < 1e-12) return null;
+  return [d / det, -b / det, -c / det, a / det, (c * f - d * e) / det, (b * e - a * f) / det];
+}
+const mapPt = (m, x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
+// 같은 배열에서 거꾸로 할 행렬을 여러 번 구하지 않는다. 다시 읽으면 배열이 새로 와서 저절로 버려진다
+const invCache = new WeakMap();
+function invOf(m) {
+  if (!invCache.has(m)) invCache.set(m, invMat(m));
+  return invCache.get(m);
+}
+
+/** 다각형 안인지(감은 수가 0 이 아니면 안. SVG polygon 의 기본 채움 규칙과 같다). */
+function windingAt(pts, x, y) {
+  let w = 0;
+  for (let i = 0, n = pts.length; i < n; i += 1) {
+    const [x1, y1] = pts[i];
+    const [x2, y2] = pts[(i + 1) % n];
+    const side = (x2 - x1) * (y - y1) - (x - x1) * (y2 - y1);
+    if (y1 <= y) { if (y2 > y && side > 0) w += 1; } else if (y2 <= y && side < 0) w -= 1;
+  }
+  return w;
+}
+
+/**
+ * 모양이 그 점을 얼마나 덮는지(0 에서 1). 위치는 그 모양이 놓인 곳의 위치다. 고른 모양 PNG 는 그 픽셀의 알파이고, 그 픽셀을 아직
+ * 읽지 못했으면 감싸는 사각형으로 어림한다.
+ */
+function shapeCover(s, x, y) {
+  if (s.kind === 'rect') return x >= s.x && x < s.x + s.w && y >= s.y && y < s.y + s.h ? 1 : 0;
+  if (s.kind === 'ellipse') {
+    if (!(s.rx > 0 && s.ry > 0)) return 0;
+    const u = (x - s.cx) / s.rx;
+    const v = (y - s.cy) / s.ry;
+    return u * u + v * v <= 1 ? 1 : 0;
+  }
+  if (s.kind === 'polygon') return windingAt(s.points, x, y) !== 0 ? 1 : 0;
+  if (s.kind === 'mask') {
+    if (!(x >= s.x && x < s.x + s.w && y >= s.y && y < s.y + s.h)) return 0;
+    const px = pixReady(s.key);
+    if (!px) return 1;
+    return px.data[(Math.floor(y - s.y) * px.w + Math.floor(x - s.x)) * 4 + 3] / 255;
+  }
+  return 0;
+}
+
+/** 조각 안쪽 위치 (u, v) 를 조각에 놓인 모양이 덮는 정도. 모양의 m 은 모양의 위치를 조각 안쪽 위치로 옮긴다(3.1절). */
+function placedCover(s, u, v) {
+  if (!s.m) return shapeCover(s, u, v);
+  const iv = invOf(s.m);
+  if (!iv) return 0;
+  const [x, y] = mapPt(iv, u, v);
+  return shapeCover(s, x, y);
+}
+
+/**
+ * 그림판 위치 (x, y) 에서 이 조각이 보이는 정도(0 에서 1). 배치 행렬의 역행렬로 조각 안쪽 위치로 옮겨, 그림 파일 안이고 보이는 곳
+ * 모두의 안이며 지운 곳 어느 것에도 덮이지 않고 그 픽셀의 알파가 0 보다 커야 보인다(9절). 그림 파일의 픽셀을 아직 읽지 못했으면 0 이다.
+ */
+function alphaAt(p, x, y) {
+  if (p.hidden || !(p.adjust?.opacity > 0)) return 0;
+  const im = imageById.get(p.image);
+  const px = im ? pixReady(im.id) : null;
+  const iv = px ? invOf(p.matrix) : null;
+  if (!iv) return 0;
+  const [u, v] = mapPt(iv, x, y);
+  if (!(u >= 0 && v >= 0 && u < im.width && v < im.height)) return 0;
+  let a = px.data[(Math.floor(v) * px.w + Math.floor(u)) * 4 + 3] / 255;
+  for (const s of p.clip) { if (!a) return 0; a *= placedCover(s, u, v); }
+  for (const s of p.holes) { if (!a) return 0; a *= 1 - placedCover(s, u, v); }
+  return a;
+}
+
+/** 그 점에 실제로 보이는 맨 위의 조각. 없으면 null 이다. */
+function topPieceAt(x, y) {
+  const list = data?.pieces ?? [];
+  for (let i = list.length - 1; i >= 0; i -= 1) if (alphaAt(list[i], x, y) > 0) return list[i];
+  return null;
+}
+
+function readOnly() {
+  return caps.edit === false || Boolean(concept?.editing && concept.instance && concept.editing.id !== concept.instance);
+}
+/** 고른 것을 AI 에게 보낼 수 있는 화면인가. */
+const canShare = () => Boolean(caps.conceptSelection) && !readOnly();
+
+// ---- 고른 곳의 픽셀 표 ----
+// 고른 곳은 그림판 크기의 Uint8Array 다(고른 픽셀 1, 아니면 0). 픽셀 (x, y) 는 [x, x+1)×[y, y+1) 을 덮고, 모양 안인지는 픽셀의
+// 가운데로 본다. 사각형, 타원, 둘러 그리기도 이 표에 칠해 넣으므로 더하기, 빼기, 뒤집기, 넓히기, 좁히기가 모두 같은 계산이다(7.1절).
+
+function rectMask(W, H, r) {
+  const m = new Uint8Array(W * H);
+  const x0 = clamp(Math.ceil(r.x - 0.5), 0, W);
+  const x1 = clamp(Math.ceil(r.x + r.w - 0.5), 0, W);
+  const y0 = clamp(Math.ceil(r.y - 0.5), 0, H);
+  const y1 = clamp(Math.ceil(r.y + r.h - 0.5), 0, H);
+  for (let y = y0; y < y1; y += 1) m.fill(1, y * W + x0, y * W + x1);
+  return m;
+}
+
+function ellipseMask(W, H, e) {
+  const m = new Uint8Array(W * H);
+  if (!(e.rx > 0 && e.ry > 0)) return m;
+  const y0 = clamp(Math.floor(e.cy - e.ry), 0, H);
+  const y1 = clamp(Math.ceil(e.cy + e.ry), 0, H);
+  for (let y = y0; y < y1; y += 1) {
+    const dy = (y + 0.5 - e.cy) / e.ry;
+    if (dy * dy > 1) continue;
+    const half = e.rx * Math.sqrt(1 - dy * dy);
+    const x0 = clamp(Math.ceil(e.cx - half - 0.5), 0, W);
+    const x1 = clamp(Math.floor(e.cx + half - 0.5) + 1, 0, W);
+    if (x1 > x0) m.fill(1, y * W + x0, y * W + x1);
+  }
+  return m;
+}
+
+/** 다각형을 줄마다 칠한다. 감은 수가 0 이 아닌 곳이 안이다(SVG polygon 과 같다). */
+function polygonMask(W, H, pts) {
+  const m = new Uint8Array(W * H);
+  const n = pts.length;
+  if (n < 3) return m;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const p of pts) { minY = Math.min(minY, p[1]); maxY = Math.max(maxY, p[1]); }
+  const y0 = clamp(Math.floor(minY), 0, H);
+  const y1 = clamp(Math.ceil(maxY), 0, H);
+  const xs = [];
+  for (let y = y0; y < y1; y += 1) {
+    const cy = y + 0.5;
+    xs.length = 0;
+    for (let i = 0; i < n; i += 1) {
+      const [ax, ay] = pts[i];
+      const [bx, by] = pts[(i + 1) % n];
+      if ((ay <= cy && by > cy) || (by <= cy && ay > cy)) xs.push([ax + ((cy - ay) / (by - ay)) * (bx - ax), by > ay ? 1 : -1]);
+    }
+    xs.sort((a, b) => a[0] - b[0]);
+    let w = 0;
+    for (let k = 0; k < xs.length - 1; k += 1) {
+      w += xs[k][1];
+      if (w === 0) continue;
+      const x0 = clamp(Math.ceil(xs[k][0] - 0.5), 0, W);
+      const x1 = clamp(Math.ceil(xs[k + 1][0] - 0.5), 0, W);
+      if (x1 > x0) m.fill(1, y * W + x0, y * W + x1);
+    }
+  }
+  return m;
+}
+
+/** 저장된 영역이나 조작에 쓰는 모양(rect, ellipse, polygon)의 픽셀 표. 고른 모양 PNG 는 regionMask 가 한다. */
+function shapeMask(W, H, s) {
+  if (s.kind === 'rect') return rectMask(W, H, s);
+  if (s.kind === 'ellipse') return ellipseMask(W, H, s);
+  if (s.kind === 'polygon') return polygonMask(W, H, s.points);
+  return null;
+}
+
+/**
+ * 비슷한 색 고르기. px 는 지금 보이는 그림 전체의 픽셀(RGBA)이다. 누른 픽셀과 빨강, 초록, 파랑, 알파가 저마다 허용 범위 안에서
+ * 같은 픽셀을 고른다. 이어진 곳만이면 누른 픽셀에서 위아래 왼쪽 오른쪽으로 이어진 것만이다.
+ */
+function wandMask(px, x, y, tol, contiguous) {
+  const { w: W, h: H, data: d } = px;
+  const m = new Uint8Array(W * H);
+  const s = (y * W + x) * 4;
+  const r = d[s];
+  const g = d[s + 1];
+  const b = d[s + 2];
+  const a = d[s + 3];
+  const near = (k) => { const i = k * 4; return Math.abs(d[i] - r) <= tol && Math.abs(d[i + 1] - g) <= tol && Math.abs(d[i + 2] - b) <= tol && Math.abs(d[i + 3] - a) <= tol; };
+  if (!contiguous) {
+    for (let k = 0; k < W * H; k += 1) if (near(k)) m[k] = 1;
+    return m;
+  }
+  const stack = new Int32Array(W * H);
+  let top = 0;
+  const k0 = y * W + x;
+  m[k0] = 1;
+  stack[top++] = k0;
+  while (top) {
+    const k = stack[--top];
+    const kx = k % W;
+    if (kx > 0 && !m[k - 1] && near(k - 1)) { m[k - 1] = 1; stack[top++] = k - 1; }
+    if (kx < W - 1 && !m[k + 1] && near(k + 1)) { m[k + 1] = 1; stack[top++] = k + 1; }
+    if (k >= W && !m[k - W] && near(k - W)) { m[k - W] = 1; stack[top++] = k - W; }
+    if (k < W * (H - 1) && !m[k + W] && near(k + W)) { m[k + W] = 1; stack[top++] = k + W; }
+  }
+  return m;
+}
+
+function combineMasks(a, b, mode) {
+  const out = new Uint8Array(a.length);
+  if (mode === 'sub') for (let i = 0; i < a.length; i += 1) out[i] = a[i] && !b[i] ? 1 : 0;
+  else for (let i = 0; i < a.length; i += 1) out[i] = a[i] || b[i] ? 1 : 0;
+  return out;
+}
+
+function invertMask(m) {
+  const out = new Uint8Array(m.length);
+  for (let i = 0; i < m.length; i += 1) out[i] = m[i] ? 0 : 1;
+  return out;
+}
+
+/** 고른 픽셀 수와 감싸는 사각형. 고른 것이 없으면 box 는 null 이다. */
+function maskInfo(m, W, H) {
+  let x0 = W;
+  let y0 = H;
+  let x1 = -1;
+  let y1 = -1;
+  let n = 0;
+  for (let y = 0; y < H; y += 1) {
+    const row = y * W;
+    let rowN = 0;
+    for (let x = 0; x < W; x += 1) {
+      if (!m[row + x]) continue;
+      rowN += 1;
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+    }
+    if (rowN) { n += rowN; if (y < y0) y0 = y; y1 = y; }
+  }
+  return n ? { box: { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 }, pixels: n } : { box: null, pixels: 0 };
+}
+
+// 넓히기와 좁히기는 가장 가까운 고른(또는 고르지 않은) 픽셀까지의 거리로 한다(거리의 제곱을 줄과 칸으로 나눠 구하는 방법).
+// 그래서 몇 픽셀을 주어도 한 번에 끝나고 모서리가 둥글다
+const EDT_INF = 1e20;
+function edt1d(f, n, d, v, z) {
+  let k = 0;
+  v[0] = 0;
+  z[0] = -Infinity;
+  z[1] = Infinity;
+  for (let q = 1; q < n; q += 1) {
+    let s = ((f[q] + q * q) - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]);
+    while (s <= z[k]) {
+      k -= 1;
+      s = ((f[q] + q * q) - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]);
+    }
+    k += 1;
+    v[k] = q;
+    z[k] = s;
+    z[k + 1] = Infinity;
+  }
+  k = 0;
+  for (let q = 0; q < n; q += 1) {
+    while (z[k + 1] < q) k += 1;
+    d[q] = (q - v[k]) * (q - v[k]) + f[v[k]];
+  }
+}
+
+/** 사각형 r 안의 픽셀마다, r 안에서 값이 want 인 가장 가까운 픽셀까지의 거리의 제곱. */
+function distField(m, W, r, want) {
+  const g = new Float32Array(r.w * r.h);
+  for (let j = 0; j < r.h; j += 1) for (let i = 0; i < r.w; i += 1) g[j * r.w + i] = (m[(r.y + j) * W + r.x + i] ? 1 : 0) === want ? 0 : EDT_INF;
+  const n = Math.max(r.w, r.h);
+  const f = new Float64Array(n);
+  const d = new Float64Array(n);
+  const v = new Int32Array(n);
+  const z = new Float64Array(n + 1);
+  for (let i = 0; i < r.w; i += 1) {
+    for (let j = 0; j < r.h; j += 1) f[j] = g[j * r.w + i];
+    edt1d(f, r.h, d, v, z);
+    for (let j = 0; j < r.h; j += 1) g[j * r.w + i] = d[j];
+  }
+  for (let j = 0; j < r.h; j += 1) {
+    for (let i = 0; i < r.w; i += 1) f[i] = g[j * r.w + i];
+    edt1d(f, r.w, d, v, z);
+    for (let i = 0; i < r.w; i += 1) g[j * r.w + i] = d[i];
+  }
+  return g;
+}
+
+const grownBox = (b, n, W, H) => {
+  const x = Math.max(0, b.x - n);
+  const y = Math.max(0, b.y - n);
+  return { x, y, w: Math.min(W, b.x + b.w + n) - x, h: Math.min(H, b.y + b.h + n) - y };
+};
+
+/** 고른 곳을 n 픽셀 넓힌다. */
+function growMask(m, W, H, box, n) {
+  const r = grownBox(box, n, W, H);
+  const g = distField(m, W, r, 1);
+  const out = m.slice();
+  const lim = n * n;
+  for (let j = 0; j < r.h; j += 1) for (let i = 0; i < r.w; i += 1) if (g[j * r.w + i] <= lim) out[(r.y + j) * W + r.x + i] = 1;
+  return out;
+}
+
+/** 고른 곳을 n 픽셀 좁힌다. 그림판의 가장자리에서는 좁히지 않는다(그림판 밖은 고르지 않은 곳으로 보지 않는다). */
+function shrinkMask(m, W, H, box, n) {
+  const r = grownBox(box, 1, W, H);
+  const g = distField(m, W, r, 0);
+  const out = m.slice();
+  const lim = n * n;
+  for (let j = 0; j < r.h; j += 1) {
+    for (let i = 0; i < r.w; i += 1) {
+      const k = (r.y + j) * W + r.x + i;
+      if (out[k] && g[j * r.w + i] <= lim) out[k] = 0;
+    }
+  }
+  return out;
+}
+
+/**
+ * 고른 곳의 가장자리를 픽셀 경계를 따라 그린 path 글(그림판 위치). 가로와 세로로 이어진 경계는 한 토막으로 합친다. 토막이
+ * OUTLINE_MAX 를 넘으면(잘게 흩어진 곳) null 이다. 고를 때 한 번 만들고, 확대와 이동은 transform 으로만 바꾼다.
+ */
+function outlineOf(m, W, H, b) {
+  const at = (x, y) => (x >= 0 && y >= 0 && x < W && y < H && m[y * W + x] ? 1 : 0);
+  const parts = [];
+  for (let y = b.y; y <= b.y + b.h; y += 1) {
+    let start = -1;
+    for (let x = b.x; x <= b.x + b.w; x += 1) {
+      const edge = x < b.x + b.w && at(x, y - 1) !== at(x, y);
+      if (edge && start < 0) start = x;
+      else if (!edge && start >= 0) { parts.push(`M${start} ${y}H${x}`); start = -1; }
+    }
+    if (parts.length > OUTLINE_MAX) return null;
+  }
+  for (let x = b.x; x <= b.x + b.w; x += 1) {
+    let start = -1;
+    for (let y = b.y; y <= b.y + b.h; y += 1) {
+      const edge = y < b.y + b.h && at(x - 1, y) !== at(x, y);
+      if (edge && start < 0) start = y;
+      else if (!edge && start >= 0) { parts.push(`M${x} ${start}V${y}`); start = -1; }
+    }
+    if (parts.length > OUTLINE_MAX) return null;
+  }
+  return parts.join('');
+}
+
+/** 둘러 그린 꼭짓점을 그림판 안으로 넣고, 겹친 것을 빼고, max 개까지 고르게 줄인다(3.3절의 꼭짓점 한도). */
+function reducePoints(pts, max) {
+  const c = data.canvas;
+  const out = [];
+  for (const p of pts) {
+    const q = [r1(clamp(p[0], 0, c.width)), r1(clamp(p[1], 0, c.height))];
+    const last = out[out.length - 1];
+    if (!last || last[0] !== q[0] || last[1] !== q[1]) out.push(q);
+  }
+  if (out.length > 1 && out[0][0] === out[out.length - 1][0] && out[0][1] === out[out.length - 1][1]) out.pop();
+  if (out.length <= max) return out;
+  const step = out.length / max;
+  const kept = [];
+  for (let i = 0; i < max; i += 1) kept.push(out[Math.floor(i * step)]);
+  return kept;
+}
+
+/** 넓은 곳은 띄엄띄엄 본다. 보는 픽셀이 SAMPLE_MAX 를 넘지 않는 간격이다. */
+const sampleStep = (b) => Math.max(1, Math.ceil(Math.sqrt((b.w * b.h) / SAMPLE_MAX)));
+
+/** 고른 곳의 주된 색. 빨강, 초록, 파랑을 16 단계씩으로 묶어 많은 차례로 다섯까지다. share 는 고른 픽셀 가운데 그 색의 몫이다(투명한 픽셀은 색에 넣지 않는다). */
+function colorsOf(px, s) {
+  const { box } = s;
+  const W = px.w;
+  const d = px.data;
+  const step = sampleStep(box);
+  const groups = new Map();
+  let n = 0;
+  for (let y = box.y; y < box.y + box.h; y += step) {
+    for (let x = box.x; x < box.x + box.w; x += step) {
+      const k = y * W + x;
+      if (!s.mask[k]) continue;
+      n += 1;
+      const i = k * 4;
+      if (d[i + 3] === 0) continue;
+      const key = ((d[i] >> 4) << 8) | ((d[i + 1] >> 4) << 4) | (d[i + 2] >> 4);
+      let g = groups.get(key);
+      if (!g) groups.set(key, (g = { n: 0, r: 0, g: 0, b: 0 }));
+      g.n += 1;
+      g.r += d[i];
+      g.g += d[i + 1];
+      g.b += d[i + 2];
+    }
+  }
+  return [...groups.values()].sort((a, b) => b.n - a.n).slice(0, 5).map((g) => ({ color: hexColor(g.r / g.n, g.g / g.n, g.b / g.n), share: Math.round((g.n / n) * 1000) / 1000 }));
+}
+
+/** 고른 곳에 실제로 보이는 조각(위에서 아래로). 픽셀마다 그곳에 보이는 맨 위 조각을 모은다. */
+function underOf(s) {
+  const W = data.canvas.width;
+  const step = sampleStep(s.box);
+  const seen = new Set();
+  for (let y = s.box.y; y < s.box.y + s.box.h; y += step) {
+    for (let x = s.box.x; x < s.box.x + s.box.w; x += step) {
+      if (!s.mask[y * W + x]) continue;
+      const p = topPieceAt(x + 0.5, y + 0.5);
+      if (p) seen.add(p.id);
+    }
+  }
+  return data.pieces.filter((p) => seen.has(p.id)).map((p) => p.id).reverse();
+}
+
+function colorAt(px, x, y) {
+  const i = (y * px.w + x) * 4;
+  return px.data[i + 3] === 0 ? null : hexColor(px.data[i], px.data[i + 1], px.data[i + 2]);
+}
+
+// ---- 그림 파일 넣기(13.4절, 15절) ----
+// 그림은 늘 작업의 파일로 넣는다(rawdev 2026-11-30, base64 로는 넣지 않는다). [그림 고르기] 와 큰 칸은 호스트의 pickFile 로 고르고(capabilities().files),
+// 놓기와 붙여 넣기는 호스트가 바이트를 올리는 addFile 로 올린다(capabilities().files.addFile). 둘 다 받은 파일 id 로 조작을 보낸다. 코어가 그리지
+// 못하는 형식(WebP, BMP 같은 것)은 화면이 canvas 에 그려 PNG 로 바꾼 뒤 올린다. 그 부름이 없는 옛 호스트(AIC 0.3.11 앞)에서는 AIC 를 올리라고 알린다.
+
+/** 코어가 그리는 그림의 형식. 이 형식의 작업의 파일은 바꾸지 않고 그대로 쓴다. */
+const DRAWN_TYPES = ['image/png', 'image/jpeg', 'image/gif'];
+const FORMAT_WORD = { 'image/png': 'PNG', 'image/jpeg': 'JPEG', 'image/gif': 'GIF' };
+/** 화면이 그리는 그림 주소. 그리기 전에 거르는 href 와 readFile 이 준 그림이 이것으로 시작해야 한다. */
+const HREF_DATA = /^data:image\/(png|jpeg|gif);base64,/;
+const mimeOf = (v) => { const s = String(v ?? '').split(';')[0].trim().toLowerCase(); return s === 'image/jpg' ? 'image/jpeg' : s; };
+/** 작업의 파일을 쓸 수 있는 호스트(pickFile, readFile). */
+const hostFiles = () => Boolean(caps.files);
+/** 화면이 바이트를 작업의 파일로 올릴 수 있는 호스트(addFile). */
+const hostAdd = () => Boolean(caps.files) && caps.files.addFile === true;
+/** 이름의 확장자를 png 로 바꾼다(PNG 로 바꿔 넣는 그림). */
+const pngName = (name) => `${(String(name ?? '').trim() || 'picture').replace(/\.[A-Za-z0-9]{1,5}$/, '')}.png`.slice(0, 120);
+const notPicture = () => toast(t('That is not a picture file. Add a PNG, JPEG, GIF or WebP file'), true);
+const needNewer = () => toast(t('Adding pictures needs AIC 0.3.11 or later. Update AIC and try again'), true);
+
+/** base64 글이 PNG 표지로 시작하는가. */
+function isPngB64(b64) {
+  try { const head = atob(String(b64).slice(0, 12)); return PNG_SIGN.every((v, i) => head.charCodeAt(i) === v); } catch { return false; }
+}
+
+
+function readFileUrl(file) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result));
+    r.onerror = () => reject(new Error(t('Could not read the file')));
+    r.readAsDataURL(file);
+  });
+}
+
+/**
+ * 놓은 파일과 붙여 넣은 파일을 받는다. 그림판이 없으면 그 그림으로 시작하고, 있으면 조각으로 올린다. 코어가 그리는 형식(PNG, JPEG, GIF)은
+ * 바이트 그대로 올린다. 그 밖은 읽어서 acceptDataUrl 이 PNG 로 바꿔 올린다.
+ */
+async function takeFile(file, purpose) {
+  if (!file) return null;
+  if (readOnly()) { toast(t('This screen is view only, so you cannot add pictures'), true); return null; }
+  if (!hostAdd()) { needNewer(); return null; }
+  const type = mimeOf(file.type);
+  if (DRAWN_TYPES.includes(type)) return uploadPicture(file.name, file, purpose, false);
+  if (type && !type.startsWith('image/')) { notPicture(); return null; }
+  let url;
+  try { url = await readFileUrl(file); } catch (err) { toast(err.message, true); return null; }
+  return acceptDataUrl(file.name, url, purpose);
+}
+
+/**
+ * data: 주소로 읽은 그림. PNG 가 아니면 화면이 PNG 로 바꾼다. 그 PNG(바꾸지 않았으면 원래 바이트)를 작업의 파일로 올린다. 올리는 부름(addFile)이
+ * 없는 옛 호스트면 AIC 를 올리라고 알린다.
+ */
+async function acceptDataUrl(name, url, purpose) {
+  if (!hostAdd()) { needNewer(); return null; }
+  const text = String(url);
+  const b64 = text.slice(text.indexOf(',') + 1);
+  let png = text;
+  const converted = !isPngB64(b64);
+  if (converted) {
+    try { png = await toPng(text); } catch (err) { toast(err.message, true); return null; }
+  }
+  const fileName = converted ? pngName(name) : (String(name ?? '').trim() || 'picture.png').slice(0, 120);
+  return uploadPicture(fileName, bytesOfUrl(png), purpose, converted);
+}
+
+/**
+ * 브라우저가 여는 그림(WebP, BMP 같은 것)을 canvas 에 그려 PNG 의 data: 주소로 바꾼다. 움직이는 GIF 는 첫 장면이다.
+ * 열지 못하거나 긴 변이 한도를 넘으면 까닭을 적은 Error 를 던진다.
+ */
+async function toPng(url) {
+  let img;
+  try { img = await loadImage(url); } catch { throw new Error(t('Could not open this picture file. Add a PNG, JPEG, GIF or WebP file')); }
+  const w = img.naturalWidth || img.width;
+  const h = img.naturalHeight || img.height;
+  const side = limits().side;
+  if (!(w > 0 && h > 0)) throw new Error(t('Could not open this picture file. Add a PNG, JPEG, GIF or WebP file'));
+  if (w > side || h > side) throw new Error(t('The picture is too large ({w}×{h}, longest side limit {side} pixels)', { w, h, side }));
+  const cv = document.createElement('canvas');
+  cv.width = w;
+  cv.height = h;
+  cv.getContext('2d').drawImage(img, 0, 0);
+  return cv.toDataURL('image/png');
+}
+
+/** data: 주소의 바이트. 호스트의 addFile 은 Blob 과 함께 typed array 도 받는다. */
+function bytesOfUrl(url) {
+  const bin = atob(url.slice(url.indexOf(',') + 1));
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+/** 화면의 바이트를 작업의 파일로 올리고(addFile) 그 파일로 넣는다. 답의 모양은 pickFile 과 같다. */
+async function uploadPicture(name, bytes, purpose, converted) {
+  let r;
+  try { r = await call('addFile', { name, data: bytes }); } catch (err) { toast(err.message, true); return null; }
+  if (!r?.ok) { if (!r?.cancelled) toast(r?.summary ?? r?.error ?? t('Could not add the file'), true); return null; }
+  return useWorkFile(r.file, purpose, converted);
+}
+
+/** [그림 고르기] 와 그림이 없을 때의 큰 칸. 호스트의 파일 고르는 창으로 작업의 파일을 하나 더한다. */
+async function pickPicture(purpose) {
+  let r;
+  try { r = await call('pickFile', { accept: ['image'] }); } catch (err) { toast(err.message, true); return null; }
+  if (!r?.ok) { if (!r?.cancelled) toast(r?.summary ?? r?.error ?? t('Could not add the file'), true); return null; }
+  return useWorkFile(r.file, purpose, false);
+}
+
+/**
+ * 작업의 파일 하나로 넣는다. 코어가 그리는 형식이면 그 파일 id 로 조작을 보낸다. 그 밖의 그림(WebP 같은 것)은 원본을 읽어 PNG 로 바꿔
+ * 넣는다(이미 바꾼 것이면 다시 바꾸지 않는다). 그림이 아니면 알리고 보내지 않는다. 고른 파일은 코어에 남는다.
+ */
+async function useWorkFile(f, purpose, converted) {
+  if (!f || f.kind !== 'image') { notPicture(); return null; }
+  const type = mimeOf(f.mediaType);
+  if (DRAWN_TYPES.includes(type)) {
+    const side = limits().side;
+    if (!(f.width > 0 && f.height > 0)) { toast(t('Could not open this picture file. Add a PNG, JPEG, GIF or WebP file'), true); return null; }
+    if (f.width > side || f.height > side) { toast(t('The picture is too large ({w}×{h}, longest side limit {side} pixels)', { w: f.width, h: f.height, side }), true); return null; }
+    const image = { file: f.id, name: String(f.fileName ?? '').slice(0, 120) || pngName(''), width: f.width, height: f.height, mime: type, ...(typeof f.bytes === 'number' ? { bytes: f.bytes } : {}) };
+    return putPicture(image, { width: f.width, height: f.height }, purpose, converted);
+  }
+  if (converted) { toast(t('Could not open this picture file. Add a PNG, JPEG, GIF or WebP file'), true); return null; }
+  let r;
+  try { r = await call('readFile', { file: f.id, original: true }); } catch (err) { toast(err.message, true); return null; }
+  if (!r?.ok || typeof r.dataUrl !== 'string') { toast(r?.summary ?? t('Could not read the picture'), true); return null; }
+  return acceptDataUrl(f.fileName, r.dataUrl, purpose);
+}
+
+/** 그림을 넣는 조작을 보낸다. 그림판이 없으면 canvas.start, 있으면 piece.add 다. 화면이 PNG 로 바꿔 넣었으면 그것을 알린다. */
+async function putPicture(image, size, purpose, converted) {
+  const quiet = { quiet: Boolean(converted) };
+  const res = purpose === 'start' && !data?.canvas
+    ? await send([{ op: 'canvas.start', input: { image, reason: `The person added the image file ${image.name} (${size.width}×${size.height}) on the screen` } }], quiet)
+    : await addPiece(image, quiet);
+  if (res && converted) toast(t('Converted {name} to PNG and added it', { name: image.name }));
+  return res;
+}
+
+async function addPiece(image, opts = {}) {
+  const name = image.name.replace(/\.(png|jpe?g|gif|webp|bmp)$/i, '').slice(0, 80);
+  const res = await send([{ op: 'piece.add', as: '$올린조각', input: { image, name } }], opts);
+  const id = res?.ids?.['$올린조각'];
+  if (id && pieceById.has(id)) { setTool('piece'); selectPieces([id]); }
+  return res;
+}
+
+function chooseFile(purpose) {
+  if (readOnly()) return;
+  if (hostFiles()) { pickPicture(purpose); return; }
+  needNewer();
+}
+
+/**
+ * 옛 작업의 base64 그림 파일(화면 데이터의 old)을 작업의 파일로 바꾼다(15절, rawdev 2026-11-30). 받아 둔 base64 의 바이트를 그대로 addFile 로
+ * 올리고, 받은 id 로 image.toFile 을 한 조작에 담아 보낸다. 논리는 코어의 사실이 record 와 같을 때만 바꾼다. 그림은 바뀌지 않는다.
+ */
+async function storeAsFiles() {
+  const old = (data?.images ?? []).filter((im) => im.old && !im.file);
+  if (!old.length || readOnly()) return null;
+  if (!hostAdd()) { needNewer(); return null; }
+  await loadNames(old.map((im) => im.id));
+  // 모두 받은 것을 먼저 본다. 하나를 올린 뒤에 멈추면 어디에도 쓰이지 않는 파일이 코어에 남는다
+  if (old.some((im) => !String(store.get(im.id) ?? '').startsWith('data:image/png;base64,'))) { toast(t('Could not read the picture'), true); return null; }
+  const steps = [];
+  for (const im of old) {
+    const url = store.get(im.id);
+    let r;
+    try { r = await call('addFile', { name: (String(im.name ?? '').trim() || 'picture.png').slice(0, 120), data: bytesOfUrl(url) }); } catch (err) { toast(err.message, true); return null; }
+    if (!r?.ok) { if (!r?.cancelled) toast(r?.summary ?? r?.error ?? t('Could not add the file'), true); return null; }
+    steps.push({ op: 'image.toFile', input: { image: im.id, file: r.file.id } });
+  }
+  return send(steps);
+}
+
+const typing = (t) => t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT');
+const filesOf = (dt) => Array.from(dt?.files ?? []);
+window.addEventListener('dragover', (e) => {
+  if (!filesOf(e.dataTransfer).length && !Array.from(e.dataTransfer?.types ?? []).includes('Files')) return;
+  e.preventDefault();
+  document.getElementById('drop')?.classList.add('over');
+});
+window.addEventListener('dragleave', () => { document.getElementById('drop')?.classList.remove('over'); });
+window.addEventListener('drop', (e) => {
+  const f = filesOf(e.dataTransfer)[0];
+  document.getElementById('drop')?.classList.remove('over');
+  if (!f) return;
+  e.preventDefault();
+  takeFile(f, data?.canvas ? 'add' : 'start');
+});
+window.addEventListener('paste', (e) => {
+  if (typing(e.target)) return;
+  const files = filesOf(e.clipboardData);
+  const f = files.find((x) => /^image\//i.test(x.type)) ?? files[0];
+  if (!f) return;
+  e.preventDefault();
+  takeFile(f, data?.canvas ? 'add' : 'start');
+});
+
+// ---- 그림 파일과 고른 모양의 그림 주소 ----
+
+/** 이 상태를 그리는 데 드는 이름(그림 파일 id 와 고른 모양의 key). 그리기 코드에 빈 글을 주고 무엇을 묻는지 본다. */
+function namesFor(body) {
+  const need = new Set();
+  if (!body?.canvas) return need;
+  pdParts({ width: body.canvas.width, height: body.canvas.height, images: body.images, pieces: body.pieces }, (n) => { need.add(n); return ''; });
+  return need;
+}
+
+/** 받은 글 가운데 지금 상태가 가리키지 않는 것은 버린다(그림 파일을 지운 뒤 수 MB 를 지니지 않게). */
+function dropUnused(body) {
+  const keep = new Set((body?.images ?? []).map((im) => im.id));
+  for (const p of body?.pieces ?? []) for (const s of p.clip.concat(p.holes)) if (s.kind === 'mask') keep.add(s.key);
+  for (const r of body?.regions ?? []) if (r.shape?.kind === 'mask') keep.add(r.shape.key);
+  for (const n of [...store.keys()]) if (!keep.has(n)) { store.delete(n); pixelCache.delete(n); reduced.delete(n); }
+}
+
+/**
+ * 파일 모양의 그림 파일 하나를 호스트의 readFile 로 받는다(13.4절). 원본을 먼저 청하고, 큰 파일(코어가 화면에 원본을 싣지 않는다)이거나 원본이
+ * 없거나 원본이 코어가 그리지 못하는 형식이면 줄인 그림(긴 변 1024)을 받는다. 줄인 그림은 record 의 크기로 늘려 그리고 픽셀을 읽는다.
+ */
+async function loadFileImage(im) {
+  const take = (r) => (r && r.ok && typeof r.dataUrl === 'string' && HREF_DATA.test(r.dataUrl.slice(0, 40)) ? r.dataUrl : null);
+  let why = '';
+  // 작업의 파일이 없는 옛 호스트는 readFile 에 답하지 않는다. 기다리지 않고 그 그림만 그리지 못했다고 알린다
+  await capsReady;
+  if (!hostFiles()) { missing.add(im.id); missingNote = t('This host cannot read work files'); return; }
+  try {
+    const r = await call('readFile', { file: im.file, original: true });
+    const url = take(r);
+    if (url) { store.set(im.id, url); reduced.delete(im.id); missing.delete(im.id); return; }
+    why = r?.summary ?? '';
+    const s = await call('readFile', { file: im.file });
+    const small = take(s);
+    if (small) { store.set(im.id, small); reduced.add(im.id); missing.delete(im.id); return; }
+    why = s?.summary ?? why;
+  } catch (err) {
+    why = err.message;
+  }
+  missing.add(im.id);
+  missingNote = why;
+}
+
+/**
+ * 이름들의 그림 주소를 받는다. 파일 모양의 그림 파일은 readFile 로, 나머지(base64 그림 파일과 고른 모양)는 data: 범위로 받아 PNG 의 data: 주소로
+ * 둔다. data: 범위는 한 번에 받는 양이 반환 한도를 넘지 않게 나누고, 묶음이 실패하면 하나씩 다시 받는다.
+ */
+async function loadNames(names, body = data) {
+  const fileOf = new Map((body?.images ?? []).filter((x) => x.file).map((x) => [x.id, x]));
+  const want = [...new Set(names)].filter((n) => !store.has(n));
+  await Promise.all(want.filter((n) => fileOf.has(n)).map((n) => loadFileImage(fileOf.get(n))));
+  const rest = want.filter((n) => !fileOf.has(n));
+  if (!rest.length) return;
+  const charsOf = (n) => { const im = (body?.images ?? []).find((x) => x.id === n); return im ? Math.ceil(im.bytes / 3) * 4 : MASK_GUESS; };
+  const batches = [];
+  let cur = [];
+  let size = 0;
+  for (const n of rest) {
+    const c = charsOf(n);
+    if (cur.length && size + c > DATA_BATCH) { batches.push(cur); cur = []; size = 0; }
+    cur.push(n);
+    size += c;
+  }
+  if (cur.length) batches.push(cur);
+  const fetchBatch = async (list) => {
+    const r = await call('readConcept', { targets: list.map((n) => `data:${n}`) });
+    if (!r || r.ok === false) throw new Error((r && (r.summary || r.error)) || t('Could not read'));
+    const got = { ...(r.body?.data ?? {}), ...(r.withOthers?.data ?? {}) };
+    for (const n of list) if (typeof got[n] === 'string') { store.set(n, `data:image/png;base64,${got[n]}`); missing.delete(n); }
+  };
+  for (const list of batches) {
+    try {
+      await fetchBatch(list);
+    } catch (err) {
+      if (list.length === 1) { missing.add(list[0]); missingNote = err.message; continue; }
+      for (const n of list) {
+        try { await fetchBatch([n]); } catch (e) { missing.add(n); missingNote = e.message; }
+      }
+    }
+  }
+}
+
+const dataOf = (name) => store.get(name) ?? '';
+
+// ---- 픽셀 ----
+// 그림 파일마다의 픽셀(눌린 조각 찾기)과 지금 보이는 그림 전체의 픽셀(비슷한 색과 색 알아내기)이다(9절). 둘 다 필요할 때 처음 한 번 만든다.
+
+const pixelCache = new Map(); // 이름에서 { ready, promise } 로. ready 는 다 읽은 { w, h, data } 다
+
+function loadImage(url) {
+  return new Promise((resolve, reject) => {
+    if (typeof Image !== 'function') { reject(new Error(t('This screen cannot open pictures'))); return; }
+    const img = new Image();
+    img.onload = () => {
+      // 그림 안의 그림까지 다 풀린 뒤 canvas 에 그린다
+      const done = () => resolve(img);
+      if (typeof img.decode === 'function') img.decode().then(done, done);
+      else done();
+    };
+    img.onerror = () => reject(new Error(t('Could not open the picture')));
+    img.src = url;
+  });
+}
+
+function canvasPixels(img, w, h) {
+  const cv = document.createElement('canvas');
+  cv.width = w;
+  cv.height = h;
+  const ctx = cv.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0, w, h);
+  return { w, h, data: ctx.getImageData(0, 0, w, h).data };
+}
+
+/** 그림 파일이나 고른 모양 PNG 하나의 픽셀. 읽지 못하면 null 이다. */
+function pixelsOf(name, w, h) {
+  let job = pixelCache.get(name);
+  if (!job) {
+    const url = store.get(name);
+    if (!url) return Promise.resolve(null);
+    job = { ready: null, promise: null };
+    job.promise = loadImage(url).then((img) => (job.ready = canvasPixels(img, w, h))).catch(() => { if (pixelCache.get(name) === job) pixelCache.delete(name); return null; });
+    pixelCache.set(name, job);
+  }
+  return job.promise;
+}
+const pixReady = (name) => pixelCache.get(name)?.ready ?? null;
+
+/** 눌린 조각을 찾는 데 드는 픽셀을 모두 읽는다(보이는 조각의 그림 파일과 고른 모양). */
+function ensureHitPixels() {
+  const jobs = [];
+  for (const p of data?.pieces ?? []) {
+    if (p.hidden) continue;
+    const im = imageById.get(p.image);
+    if (im) jobs.push(pixelsOf(im.id, im.width, im.height));
+    for (const s of p.clip.concat(p.holes)) if (s.kind === 'mask') jobs.push(pixelsOf(s.key, s.w, s.h));
+  }
+  return Promise.all(jobs);
+}
+
+const sceneOf = (pieces = data.pieces) => ({ width: data.canvas.width, height: data.canvas.height, images: data.images, pieces });
+
+/** SVG 글을 그림으로 열 data: 주소. 그림의 글은 숫자, id, base64 라 ASCII 이므로 보통 base64 로 싼다. */
+function svgDataUrl(svg) {
+  return /^[\x00-\x7f]*$/.test(svg) ? `data:image/svg+xml;base64,${btoa(svg)}` : `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+let comp = null;    // { seq, w, h, data } 지금 보이는 그림 전체의 픽셀
+let compJob = null;
+/** 지금 보이는 그림 전체의 픽셀. 화면에 보인 것과 같은 SVG 글(pdSvg)을 그림으로 열어 그림판 크기의 canvas 에 그려 얻는다. */
+function compositePixels() {
+  const seq = drawSeq;
+  if (comp && comp.seq === seq) return Promise.resolve(comp);
+  if (compJob && compJob.seq === seq) return compJob.promise;
+  const c = data.canvas;
+  const svg = pdSvg(sceneOf(), dataOf);
+  const promise = loadImage(svgDataUrl(svg)).then((img) => {
+    const out = { seq, ...canvasPixels(img, c.width, c.height) };
+    if (drawSeq === seq) comp = out;
+    return out;
+  });
+  compJob = { seq, promise };
+  promise.catch(() => { if (compJob?.promise === promise) compJob = null; });
+  return promise;
+}
+
+/** 그린 뒤 눌린 조각을 바로 찾을 수 있게 그림 파일의 픽셀을 미리 읽어 둔다. */
+function warmPixels() {
+  if (!data?.canvas) return;
+  ensureHitPixels().catch(() => {});
+}
+
+// ---- 그림 ----
+
+function setData(body) {
+  data = body ?? null;
+  pieceById = new Map((data?.pieces ?? []).map((p) => [p.id, p]));
+  regionById = new Map((data?.regions ?? []).map((r) => [r.id, r]));
+  imageById = new Map((data?.images ?? []).map((im) => [im.id, im]));
+  const c = data?.canvas;
+  const key = c ? `${c.id}:${c.width}x${c.height}` : null;
+  if (key !== view.canvasKey) {
+    // 다른 그림판이거나 크기가 바뀌었으면(자르기) 처음부터 맞추고 고른 것을 푼다
+    view.canvasKey = key;
+    view.auto = true;
+    selection = null;
+  }
+}
+
+/** 그리기 전에 한 번 더 거른다. 그리는 태그 밖의 요소와 on 속성, #id 나 data:image/png, jpeg, gif 가 아닌 href, 다른 style 을 지운다. */
+function sanitizeSvg(root) {
+  for (const n of Array.from(root.querySelectorAll('*'))) {
+    if (!DRAW_TAGS.has(n.localName)) { n.remove(); continue; }
+    for (const a of Array.from(n.attributes)) {
+      const name = a.name.toLowerCase();
+      const v = String(a.value ?? n.getAttribute(a.name) ?? '');
+      if (name.startsWith('on')) n.removeAttribute(a.name);
+      else if (/href$/.test(name) && !(v.startsWith('#') || HREF_DATA.test(v.slice(0, 40)))) n.removeAttribute(a.name);
+      else if (name === 'style' && v.replace(/\s+/g, '') !== 'mask-type:alpha') n.removeAttribute(a.name);
+      else if (/url\(/i.test(v) && !/^url\(#[\w-]+\)$/.test(v.trim())) n.removeAttribute(a.name);
+    }
+  }
+}
+
+/** SVG 조각 글을 그림 안의 한 곳(정의나 조각들)에 넣는다. HTML 로 읽지 않고 SVG 문서로 읽어 넣는다(innerHTML 을 쓰지 않는다). */
+function fillSvg(target, text) {
+  if (!text) { target.replaceChildren(); return; }
+  const doc = new DOMParser().parseFromString(`<svg xmlns="${SVG_NS}">${text}</svg>`, 'image/svg+xml');
+  const root = doc.documentElement;
+  if (!root || root.nodeName !== 'svg' || doc.getElementsByTagName('parsererror').length) throw new Error(t('Could not read the picture'));
+  sanitizeSvg(root);
+  const node = document.importNode(root, true);
+  target.replaceChildren(...Array.from(node.childNodes));
+}
+
+/** 조각들을 그린다. 바뀐 부분(그림 파일의 정의, 조각의 정의, 조각들)만 다시 넣는다. */
+function paintDrawing(pieces) {
+  const c = data.canvas;
+  const parts = pdParts(sceneOf(pieces), dataOf);
+  const size = `${c.width}x${c.height}`;
+  let changed = false;
+  if (drawn.size !== size) {
+    drawingEl.setAttribute('viewBox', `0 0 ${c.width} ${c.height}`);
+    drawn.size = size;
+    changed = true;
+  }
+  const defs = parts.imageDefs + parts.maskDefs;
+  if (defs !== drawn.defs) { fillSvg(imageDefsEl, defs); drawn.defs = defs; changed = true; }
+  if (parts.pieceDefs !== drawn.pieceDefs) { fillSvg(pieceDefsEl, parts.pieceDefs); drawn.pieceDefs = parts.pieceDefs; changed = true; }
+  if (parts.body !== drawn.body) {
+    fillSvg(piecesEl, parts.body);
+    drawn.body = parts.body;
+    pieceEls = new Map();
+    for (const n of Array.from(piecesEl.querySelectorAll('[data-piece]'))) pieceEls.set(n.getAttribute('data-piece'), n);
+    changed = true;
+  }
+  if (changed) drawSeq += 1;
+}
+
+function drawPicture() {
+  const has = Boolean(data?.canvas);
+  startEl.hidden = has;
+  mainEl.hidden = !has;
+  barEl.hidden = !has;
+  if (!has) {
+    for (const n of [imageDefsEl, pieceDefsEl, piecesEl]) n.replaceChildren();
+    drawn.defs = drawn.pieceDefs = drawn.body = drawn.size = null;
+    pieceEls = new Map();
+    return;
+  }
+  paintDrawing(data.pieces);
+  if (view.auto) fit();
+  else applyView();
+}
+
+/** 오른쪽 칸의 조절 막대를 끄는 동안 그 조각의 색 바꾸기를 화면에서만 바꿔 그린다. */
+function paintPreview() {
+  if (!data?.canvas) return;
+  const pieces = preview ? data.pieces.map((p) => (p.id === preview.id ? { ...p, adjust: preview.adjust } : p)) : data.pieces;
+  paintDrawing(pieces);
+}
+
+const stageSize = () => ({ w: stage.clientWidth || 0, h: stage.clientHeight || 0 });
+
+/** 그림 전체가 칸에 들어오게 한다. 고른 뒤에 뜨는 칸이 그림을 가리지 않게 위쪽은 비워 둔다. */
+function fit() {
+  const c = data?.canvas;
+  if (!c) return;
+  view.auto = true;
+  const { w, h } = stageSize();
+  if (!(w > 0 && h > 0)) { applyView(); return; }
+  const skip = !readOnly() && h - TALK_ZONE >= 160 ? TALK_ZONE : 0;
+  const room = h - skip;
+  const pad = Math.max(8, Math.min(32, w * 0.06, room * 0.06));
+  const z = clamp(Math.min((w - 2 * pad) / c.width, (room - 2 * pad) / c.height), ZOOM_MIN, ZOOM_MAX);
+  view.zoom = z;
+  view.x = (w - c.width * z) / 2;
+  view.y = skip + (room - c.height * z) / 2;
+  applyView();
+}
+
+function applyView() {
+  const c = data?.canvas;
+  if (!c) return;
+  paper.style.left = `${view.x}px`;
+  paper.style.top = `${view.y}px`;
+  paper.style.width = `${c.width * view.zoom}px`;
+  paper.style.height = `${c.height * view.zoom}px`;
+  paper.classList.toggle('px', view.zoom >= PIXELATED_AT);
+  if (bar.zoomText) bar.zoomText.textContent = `${Math.round(view.zoom * 100)}%`;
+  drawOverlay();
+}
+
+/** 칸 안의 화면 위치 (px, py) 를 그대로 두고 확대하거나 줄인다. 위치를 주지 않으면 칸 가운데다. */
+function zoomAt(factor, px, py) {
+  if (!data?.canvas) return;
+  const { w, h } = stageSize();
+  const cx = px ?? w / 2;
+  const cy = py ?? h / 2;
+  const z = clamp(view.zoom * factor, ZOOM_MIN, ZOOM_MAX);
+  const gx = (cx - view.x) / view.zoom;
+  const gy = (cy - view.y) / view.zoom;
+  view.zoom = z;
+  view.x = cx - gx * z;
+  view.y = cy - gy * z;
+  view.auto = false;
+  applyView();
+}
+
+/** 그림판 위치의 사각형이 칸에 보이게 가운데로 옮긴다. */
+function showRect(r) {
+  const { w, h } = stageSize();
+  if (!(w > 0 && h > 0)) return;
+  view.x = w / 2 - (r.x + r.w / 2) * view.zoom;
+  view.y = h / 2 - (r.y + r.h / 2) * view.zoom;
+  view.auto = false;
+  applyView();
+}
+
+/** 화면의 한 점(clientX, clientY)을 그림판 위치로. */
+function toDrawing(clientX, clientY) {
+  const b = paper.getBoundingClientRect();
+  return { x: (clientX - b.left) / view.zoom, y: (clientY - b.top) / view.zoom };
+}
+const sx = (x) => view.x + x * view.zoom;
+const sy = (y) => view.y + y * view.zoom;
+
+// ---- 겹쳐 보기 ----
+
+function svgEl(tag, attrs, text) {
+  const n = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs ?? {})) if (v !== null && v !== undefined && v !== false) n.setAttribute(k, String(v));
+  if (text !== undefined) n.textContent = text;
+  return n;
+}
+
+function screenRect(r, cls) {
+  return svgEl('rect', { class: cls, x: sx(r.x), y: sy(r.y), width: Math.max(1, r.w * view.zoom), height: Math.max(1, r.h * view.zoom) });
+}
+
+/** 이름표 글. 칸 위쪽 바깥에 두고, 위가 모자라면 안쪽 위에 둔다. */
+function nameText(r, text, cls = '') {
+  const top = sy(r.y);
+  return svgEl('text', { class: `ov-name${cls ? ` ${cls}` : ''}`, x: sx(r.x) + 2, y: top > 16 ? top - 5 : top + 14 }, text);
+}
+
+function shapeOutline(s, cls) {
+  if (s.kind === 'rect') return screenRect(s, cls);
+  if (s.kind === 'ellipse') return svgEl('ellipse', { class: cls, cx: sx(s.cx), cy: sy(s.cy), rx: s.rx * view.zoom, ry: s.ry * view.zoom });
+  if (s.kind === 'polygon') return svgEl('polygon', { class: cls, points: s.points.map((p) => `${sx(p[0])},${sy(p[1])}`).join(' ') });
+  return screenRect(s, cls);
+}
+
+function regionMarks() {
+  const out = [];
+  for (const r of data.regions ?? []) {
+    out.push(shapeOutline(r.shape, 'ov-region'));
+    out.push(nameText(r.box, r.name || r.id, 'region'));
+  }
+  return out;
+}
+
+function selectionMarks() {
+  const s = selection;
+  if (!s) return [];
+  if (s.kind === 'pieces') {
+    const out = [];
+    const off = drag?.type === 'piece' && drag.items && drag.dw ? drag.dw : [0, 0];
+    const moving = new Set((drag?.items ?? []).map((it) => it.id));
+    for (const id of s.list) {
+      const p = pieceById.get(id);
+      if (!p?.box) continue;
+      const o = moving.has(id) ? off : [0, 0];
+      const r = { x: p.box.x + o[0], y: p.box.y + o[1], w: p.box.w, h: p.box.h };
+      out.push(screenRect(r, 'ov-sel'));
+      if (s.list.length <= MAX_SEL_NAMES) out.push(nameText(r, titleOf(p)));
+    }
+    return out;
+  }
+  if (s.kind === 'area') {
+    if (!s.outline) return [screenRect(s.box, 'ov-area')];
+    const transform = `translate(${view.x} ${view.y}) scale(${view.zoom})`;
+    return [svgEl('path', { class: 'ov-ants a', d: s.outline, transform }), svgEl('path', { class: 'ov-ants b', d: s.outline, transform })];
+  }
+  const g = svgEl('g', { class: 'ov-mark' });
+  const cx = sx(s.x + 0.5);
+  const cy = sy(s.y + 0.5);
+  g.append(svgEl('circle', { cx, cy, r: 6 }), svgEl('path', { d: `M${cx - 10} ${cy}H${cx + 10}M${cx} ${cy - 10}V${cy + 10}` }));
+  return [g];
+}
+
+function dragMarks() {
+  const d = drag;
+  if (!d || !d.moved) return [];
+  if ((d.type === 'rect' || d.type === 'ellipse') && d.rect) return [d.type === 'rect' ? screenRect(d.rect, 'ov-rubber') : shapeOutline(ellipseOf(d.rect), 'ov-rubber')];
+  if (d.type === 'lasso' && d.points.length > 1) return [svgEl('polygon', { class: 'ov-rubber', points: d.points.map((p) => `${sx(p[0])},${sy(p[1])}`).join(' ') })];
+  return [];
+}
+
+function drawOverlay() {
+  const { w, h } = stageSize();
+  overlay.setAttribute('width', String(w));
+  overlay.setAttribute('height', String(h));
+  const out = [];
+  if (data?.canvas) {
+    if (showRegions) out.push(...regionMarks());
+    out.push(...selectionMarks(), ...dragMarks());
+  }
+  overlay.replaceChildren(...out);
+}
+
+// 고른 곳은 그림판 크기의 canvas 에 아주 옅은 파랑(불투명도 0.15)으로 칠해 그림 위에 겹친다. 색을 바꾸는 화면이라 고른 곳의 원래
+// 색이 보여야 하기 때문이다. 고른 곳을 알게 하는 것은 겹쳐 보기 층의 가장자리 선이다(selectionMarks)
+let selPainted = null;
+function drawSelCanvas() {
+  const c = data?.canvas;
+  if (!c) return;
+  const s = selection?.kind === 'area' ? selection : null;
+  if (selCanvas.width !== c.width || selCanvas.height !== c.height) {
+    selCanvas.width = c.width;
+    selCanvas.height = c.height;
+    selPainted = null;
+  }
+  const key = s ? s.mask : null;
+  if (key === selPainted) return;
+  const ctx = selCanvas.getContext('2d');
+  if (!ctx) return;
+  ctx.clearRect(0, 0, c.width, c.height);
+  selPainted = key;
+  if (!s) return;
+  const W = c.width;
+  const m = s.mask;
+  const { x, y, w, h } = s.box;
+  const img = ctx.createImageData(w, h);
+  const d = img.data;
+  for (let j = 0; j < h; j += 1) {
+    for (let i = 0; i < w; i += 1) {
+      if (!m[(y + j) * W + x + i]) continue;
+      const o = (j * w + i) * 4;
+      d[o] = 30; d[o + 1] = 144; d[o + 2] = 255; d[o + 3] = SEL_ALPHA;
+    }
+  }
+  ctx.putImageData(img, x, y);
+}
+
+// ---- 고르기 ----
+
+const ellipseOf = (r) => ({ kind: 'ellipse', cx: r.x + r.w / 2, cy: r.y + r.h / 2, rx: r.w / 2, ry: r.h / 2 });
+
+/** 조작의 where 모양(5.1절)을 그림판 위치의 모양으로. */
+function shapeOfWhere(w) {
+  if (w.rect) return { kind: 'rect', x: w.rect[0], y: w.rect[1], w: w.rect[2], h: w.rect[3] };
+  if (w.ellipse) return { kind: 'ellipse', cx: w.ellipse[0], cy: w.ellipse[1], rx: w.ellipse[2], ry: w.ellipse[3] };
+  return { kind: 'polygon', points: w.polygon };
+}
+
+const pickedPieces = () => (selection?.kind === 'pieces' ? selection.list : []);
+
+function setSelection(s) {
+  selection = s ? { gen: (selectionGen += 1), canvas: view.canvasKey, shared: null, ready: false, ...s } : null;
+  if (selection?.kind === 'area') selection.outline = outlineOf(selection.mask, data.canvas.width, data.canvas.height, selection.box);
+  drawSelCanvas();
+  render();
+  if (selection) fillInfo(selection);
+  else notePick();
+}
+
+function selectPieces(list) {
+  const ids = list.filter((id) => pieceById.has(id)).slice(0, MAX_RECORDS);
+  if (!ids.length) { setSelection(null); return; }
+  const cur = pickedPieces();
+  if (cur.length === ids.length && cur.every((id, i) => id === ids[i])) return;
+  setSelection({ kind: 'pieces', list: ids });
+}
+
+/** 고른 조각에 더하거나, 이미 들어 있으면 뺀다(여럿 고르기). */
+function togglePiece(id) {
+  const cur = pickedPieces();
+  if (!cur.length) { selectPieces([id]); return; }
+  const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
+  if (next.length > MAX_RECORDS) { toast(t('You can select up to {max} pieces at once', { max: MAX_RECORDS }), true); return; }
+  selectPieces(next);
+}
+
+const modeOf = (e) => (e?.altKey ? 'sub' : e?.shiftKey ? 'add' : 'replace');
+const addKey = (e) => Boolean(e && (e.shiftKey || e.ctrlKey || e.metaKey));
+
+/**
+ * 도구로 고른 곳을 지금 고른 곳과 합친다. 처음 고르면 그 모양 그대로이고(how, shape, wand), 더하거나 빼면 섞어 고른 곳(mixed)이라
+ * 고른 모양 PNG 로 보낸다(7.1절).
+ */
+function applyArea(mask, mode, meta) {
+  const c = data.canvas;
+  const cur = selection?.kind === 'area' ? selection : null;
+  let out = mask;
+  let how = meta.how;
+  let shape = meta.shape ?? null;
+  let wand = meta.wand ?? null;
+  if (mode !== 'replace' && cur) {
+    out = combineMasks(cur.mask, mask, mode);
+    how = 'mixed';
+    shape = null;
+    wand = null;
+  } else if (mode === 'sub') return;
+  const info = maskInfo(out, c.width, c.height);
+  if (!info.pixels) { if (selection) setSelection(null); toast(t('No pixels selected')); return; }
+  setSelection({ kind: 'area', mask: out, box: info.box, pixels: info.pixels, how, shape, wand, region: null, colors: null, under: null });
+}
+
+function rectFrom(a, b) {
+  const c = data.canvas;
+  const x0 = clamp(Math.round(Math.min(a.x, b.x)), 0, c.width);
+  const x1 = clamp(Math.round(Math.max(a.x, b.x)), 0, c.width);
+  const y0 = clamp(Math.round(Math.min(a.y, b.y)), 0, c.height);
+  const y1 = clamp(Math.round(Math.max(a.y, b.y)), 0, c.height);
+  return x1 > x0 && y1 > y0 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null;
+}
+
+function rectArea(r, mode) {
+  const c = data.canvas;
+  applyArea(rectMask(c.width, c.height, r), mode, { how: 'rect', shape: { rect: [r.x, r.y, r.w, r.h] } });
+}
+
+function ellipseArea(r, mode) {
+  const c = data.canvas;
+  const e = ellipseOf(r);
+  applyArea(ellipseMask(c.width, c.height, e), mode, { how: 'ellipse', shape: { ellipse: [e.cx, e.cy, e.rx, e.ry] } });
+}
+
+function lassoArea(points, mode) {
+  const c = data.canvas;
+  const pts = reducePoints(points, limits().points);
+  if (pts.length < 3) return;
+  applyArea(polygonMask(c.width, c.height, pts), mode, { how: 'lasso', shape: { polygon: pts } });
+}
+
+async function wandAt(p, mode) {
+  const c = data.canvas;
+  const x = Math.floor(p.x);
+  const y = Math.floor(p.y);
+  if (!(x >= 0 && y >= 0 && x < c.width && y < c.height)) { toast(t('Click inside the canvas'), true); return; }
+  let px;
+  try { px = await compositePixels(); } catch (err) { toast(t("Could not read the picture's pixels: {error}", { error: err.message }), true); return; }
+  if (!data?.canvas || px.w !== data.canvas.width || px.h !== data.canvas.height) return;
+  const wand = { x, y, tolerance: wandOpt.tolerance, contiguous: wandOpt.contiguous };
+  applyArea(wandMask(px, x, y, wand.tolerance, wand.contiguous), mode, { how: 'wand', wand });
+}
+
+function selectPoint(p) {
+  const c = data.canvas;
+  const x = Math.floor(p.x);
+  const y = Math.floor(p.y);
+  if (!(x >= 0 && y >= 0 && x < c.width && y < c.height)) { if (selection) setSelection(null); return; }
+  setSelection({ kind: 'point', x, y, color: null, piece: null });
+}
+
+/** [고르기] 메뉴의 뒤집기. 고른 곳이 없으면 그림판 전체를 고른다. */
+function invertSelection() {
+  const c = data?.canvas;
+  if (!c) return;
+  const cur = selection?.kind === 'area' ? selection : null;
+  const out = cur ? invertMask(cur.mask) : new Uint8Array(c.width * c.height).fill(1);
+  applyArea(out, 'replace', { how: 'mixed' });
+}
+
+/** [고르기] 메뉴의 넓히기(sign 1)와 좁히기(sign -1). growBy 픽셀만큼이다. */
+function growSelection(sign) {
+  const c = data?.canvas;
+  const cur = selection?.kind === 'area' ? selection : null;
+  if (!c || !cur) return;
+  const n = clamp(Math.round(growBy) || 1, 1, GROW_MAX);
+  const out = sign > 0 ? growMask(cur.mask, c.width, c.height, cur.box, n) : shrinkMask(cur.mask, c.width, c.height, cur.box, n);
+  applyArea(out, 'replace', { how: 'mixed' });
+}
+
+/** 저장된 영역의 모양을 고른 곳으로 한다. 고른 모양 PNG 는 받아서 그 알파로 칠한다. */
+async function regionMask(r) {
+  const c = data.canvas;
+  const s = r.shape;
+  if (s.kind !== 'mask') return shapeMask(c.width, c.height, s);
+  await loadNames([s.key]);
+  const px = await pixelsOf(s.key, s.w, s.h);
+  if (!px) return null;
+  const m = new Uint8Array(c.width * c.height);
+  const ox = Math.round(s.x);
+  const oy = Math.round(s.y);
+  for (let j = 0; j < s.h; j += 1) {
+    const Y = oy + j;
+    if (Y < 0 || Y >= c.height) continue;
+    for (let i = 0; i < s.w; i += 1) {
+      const X = ox + i;
+      if (X >= 0 && X < c.width && px.data[(j * s.w + i) * 4 + 3] > 0) m[Y * c.width + X] = 1;
+    }
+  }
+  return m;
+}
+
+async function selectRegion(id) {
+  const r = regionById.get(id);
+  if (!r || !data?.canvas) return;
+  const m = await regionMask(r);
+  if (!m) { toast(t('Could not read the shape of the region'), true); return; }
+  const c = data.canvas;
+  const info = maskInfo(m, c.width, c.height);
+  if (!info.pixels) { toast(t('This region has no pixels inside the canvas to select'), true); return; }
+  const how = { rect: 'rect', ellipse: 'ellipse', polygon: 'lasso' }[r.shape.kind] ?? 'mixed';
+  setSelection({ kind: 'area', mask: m, box: info.box, pixels: info.pixels, how, shape: null, wand: null, region: id, colors: null, under: null });
+}
+
+/**
+ * 고른 것의 색과 보이는 조각을 픽셀에서 채운다. 다 채우면 ready 가 참이 되고 코어에 고르기만 한 것을 알린다. 그 사이 다른 것을
+ * 고르거나 그림이 바뀌면 그 결과는 버린다.
+ */
+function fillInfo(s) {
+  const seq = drawSeq;
+  s.infoSeq = seq;
+  s.ready = false;
+  const job = (async () => {
+    if (s.kind === 'area' || s.kind === 'point') {
+      try {
+        const [px] = await Promise.all([compositePixels(), ensureHitPixels()]);
+        if (selection !== s || s.infoSeq !== seq) return;
+        if (s.kind === 'area') {
+          s.colors = colorsOf(px, s);
+          s.under = underOf(s);
+        } else {
+          s.color = colorAt(px, s.x, s.y);
+          s.piece = topPieceAt(s.x + 0.5, s.y + 0.5)?.id ?? null;
+        }
+      } catch (err) {
+        if (selection !== s || s.infoSeq !== seq) return;
+        // 그림 전체의 픽셀을 읽지 못해도 보이는 조각은 그림 파일의 픽셀로 찾는다
+        if (s.kind === 'area') { s.colors = []; s.under = underOf(s); } else { s.color = null; s.piece = topPieceAt(s.x + 0.5, s.y + 0.5)?.id ?? null; }
+        toast(t("Could not read the picture's pixels: {error}", { error: err.message }), true);
+      }
+    }
+    if (selection !== s || s.infoSeq !== seq) return;
+    s.ready = true;
+    render();
+    notePick();
+  })();
+  s.wait = job;
+  return job;
+}
+
+/** 고른 것의 색과 보이는 조각이 다 채워질 때까지 기다린다. 그 사이 다른 것을 골랐으면 false 다. */
+async function readyOf(s) {
+  while (selection === s && !s.ready && s.wait) {
+    const w = s.wait;
+    await w;
+    if (s.wait === w && !s.ready) break;
+  }
+  return selection === s && s.ready;
+}
+
+/** 다시 읽은 뒤 고른 것을 맞춘다. 지워진 조각은 빼고, 지워진 영역은 놓고, 그림이 바뀌었으면 색과 보이는 조각을 다시 채운다. */
+function reconcileSelection() {
+  const s = selection;
+  if (!s) return;
+  if (s.kind === 'pieces') {
+    const live = s.list.filter((id) => pieceById.has(id));
+    if (live.length < s.list.length) toast(live.length ? t('Removed deleted pieces from the selection') : t('The selected pieces were deleted, so the selection was cleared'));
+    if (!live.length) { selection = null; return; }
+    s.list = live;
+    s.ready = true;
+    return;
+  }
+  if (s.kind === 'area' && s.region && !regionById.has(s.region)) s.region = null;
+  if (s.infoSeq !== drawSeq) fillInfo(s);
+}
+
+/** 조작의 where(5.1절). 모양 그대로, 저장된 영역의 id, 고른 모양 PNG 가운데 하나다. 고른 모양이 한도를 넘으면 알리고 null 이다. */
+function whereOf(s) {
+  if (s.shape) return s.shape;
+  if (s.region && regionById.has(s.region)) return s.region;
+  return maskWhere(s);
+}
+
+/**
+ * 고른 곳을 감싸는 사각형 크기의 PNG. 고른 픽셀은 검정에 알파 255, 아니면 알파 0 이다(3.2절). 보이는 곳(알파로 읽는 mask)과 지운 곳
+ * (흰 바탕에 검정으로 덮는 mask) 모두에 이 PNG 하나를 쓴다.
+ */
+function maskPng(s) {
+  const W = data.canvas.width;
+  const { x, y, w, h } = s.box;
+  const cv = document.createElement('canvas');
+  cv.width = w;
+  cv.height = h;
+  const ctx = cv.getContext('2d');
+  const img = ctx.createImageData(w, h);
+  for (let j = 0; j < h; j += 1) for (let i = 0; i < w; i += 1) if (s.mask[(y + j) * W + x + i]) img.data[(j * w + i) * 4 + 3] = 255;
+  ctx.putImageData(img, 0, 0);
+  const url = cv.toDataURL('image/png');
+  return url.slice(url.indexOf(',') + 1);
+}
+
+function maskWhere(s) {
+  const png = maskPng(s);
+  const max = limits().maskChars;
+  if (png.length > max) {
+    toast(t('The selected shape is too large (PNG {size} characters, limit {max} characters). Select a smaller area, or use Rectangle or Freehand', { size: comma(png.length), max: comma(max) }), true);
+    return null;
+  }
+  return { mask: { x: s.box.x, y: s.box.y, w: s.box.w, h: s.box.h, data: png } };
+}
+
+/** 보낼 선택 내용(aic.png/selection-1, 7.2절). */
+function payloadOf(s) {
+  if (s.kind === 'pieces') {
+    const list = s.list.slice(0, MAX_RECORDS);
+    return { format: SELECTION_FORMAT, kind: 'pieces', pieces: list, labels: list.map((id) => { const p = pieceById.get(id); return p ? labelOf(p) : id; }) };
+  }
+  if (s.kind === 'point') return { format: SELECTION_FORMAT, kind: 'point', x: s.x, y: s.y, color: s.color ?? null, piece: s.piece ?? null };
+  const region = s.region && regionById.has(s.region) ? s.region : null;
+  const where = s.shape ?? region;
+  const p = { format: SELECTION_FORMAT, kind: 'area', where: where ?? null, region, unsaved: !where, how: s.how };
+  if (s.how === 'wand' && s.wand) p.wand = { ...s.wand };
+  p.box = [s.box.x, s.box.y, s.box.w, s.box.h];
+  p.pixels = s.pixels;
+  p.colors = (s.colors ?? []).map((c) => ({ ...c }));
+  p.under = (s.under ?? []).slice(0, MAX_RECORDS);
+  return p;
+}
+
+function recordsOf(p) {
+  if (p.kind === 'pieces') return p.pieces.slice(0, MAX_RECORDS);
+  if (p.kind === 'point') return p.piece ? [p.piece] : [];
+  return [...(p.region ? [p.region] : []), ...p.under].slice(0, MAX_RECORDS);
+}
+
+/**
+ * 고르기만 하고 아직 보내지 않은 것을 코어에 알린다(setPick, plugin-guide 4.4절). 고른 것이 바뀔 때마다(끌기가 끝났을 때 한 번),
+ * 색과 보이는 조각을 다 채운 뒤 알린다. 고른 것이 없어지면 null 로 지운다. 같은 내용은 다시 알리지 않는다. 보낸 선택은 코어가 고른
+ * 것을 지우고 대신하므로 알리지 않는다. 픽셀로 고른 곳은 저장하지 않으므로 unsaved 로 알린다(7.2절).
+ */
+function notePick() {
+  if (!caps.conceptPick || readOnly() || !drawnBase) return;
+  const s = selection && !selection.shared ? selection : null;
+  if (s && !s.ready) return;
+  const p = s ? payloadOf(s) : null;
+  const key = p ? JSON.stringify(p) : null;
+  if (key === pickSent) return;
+  pickSent = key;
+  call('setPick', p ? { base: drawnBase, payload: p, records: recordsOf(p) } : null).catch(() => {});
+}
+
+// ---- 끌기 ----
+
+/** [조각 고르기] 로 누른 곳의 조각. 그림 파일의 픽셀을 처음 읽는 동안은 기다린다. */
+async function pieceHit(x, y) {
+  try { await ensureHitPixels(); } catch {}
+  return topPieceAt(x, y)?.id ?? null;
+}
+
+/** 누른 조각을 끌 준비. 고르지 않은 조각을 누르면 그 조각만 고르고, 고른 것 가운데 하나를 누르면 고른 것 모두를 끈다. */
+function preparePieceDrag(d) {
+  if (d.add || !d.hit || readOnly()) return;
+  let list = pickedPieces();
+  if (!list.includes(d.hit)) { selectPieces([d.hit]); list = [d.hit]; d.selected = true; }
+  d.items = list.map((id) => ({ id, el: pieceEls.get(id) })).filter((it) => it.el);
+  for (const it of d.items) it.orig = it.el.getAttribute('transform');
+}
+
+function startDrag(e) {
+  if (!data?.canvas || drag) return;
+  const panning = e.button === 1 || tool === 'pan' || spaceDown;
+  if (!panning && e.button !== 0) return;
+  if (e.preventDefault) e.preventDefault();
+  if (stage.focus) stage.focus({ preventScroll: true });
+  if (openMenu) setMenu(null);
+  const p = toDrawing(e.clientX, e.clientY);
+  const start = { cx: e.clientX, cy: e.clientY, p };
+  if (panning) drag = { type: 'pan', start, vx: view.x, vy: view.y, moved: false };
+  else if (tool === 'piece') {
+    const d = { type: 'piece', start, add: addKey(e), moved: false, hit: undefined, items: null, dw: [0, 0] };
+    drag = d;
+    d.wait = pieceHit(p.x, p.y).then((hit) => { d.hit = hit; preparePieceDrag(d); return hit; });
+  } else drag = { type: tool, start, mode: modeOf(e), moved: false, points: tool === 'lasso' ? [[p.x, p.y]] : null, rect: null };
+  stage.classList.toggle('dragging', drag.type === 'pan');
+  try { stage.setPointerCapture(e.pointerId); } catch {}
+}
+
+function moveDrag(e) {
+  const d = drag;
+  if (!d) return;
+  const dx = e.clientX - d.start.cx;
+  const dy = e.clientY - d.start.cy;
+  if (!d.moved && Math.hypot(dx, dy) < DRAG_PX) return;
+  d.moved = true;
+  const p = toDrawing(e.clientX, e.clientY);
+  if (d.type === 'pan') {
+    view.x = d.vx + dx;
+    view.y = d.vy + dy;
+    view.auto = false;
+    applyView();
+  } else if (d.type === 'piece') {
+    // 끄는 동안은 그린 조각의 transform 앞에 옮길 거리만 붙여 미리 보인다. 놓으면 원래대로 두고 조작을 보낸다.
+    // 조각은 픽셀 그림이라 흐려지지 않게 픽셀 단위로 옮긴다
+    if (!d.items?.length) return;
+    d.dw = [Math.round(dx / view.zoom), Math.round(dy / view.zoom)];
+    for (const it of d.items) it.el.setAttribute('transform', `translate(${d.dw[0]} ${d.dw[1]})${it.orig ? ` ${it.orig}` : ''}`);
+    drawOverlay();
+  } else if (d.type === 'rect' || d.type === 'ellipse') {
+    d.rect = rectFrom(d.start.p, p);
+    drawOverlay();
+  } else if (d.type === 'lasso') {
+    const last = d.points[d.points.length - 1];
+    if (Math.hypot((p.x - last[0]) * view.zoom, (p.y - last[1]) * view.zoom) >= LASSO_PX) d.points.push([p.x, p.y]);
+    drawOverlay();
+  }
+}
+
+async function finishDrag(d) {
+  if (!data?.canvas) return;
+  if (d.type === 'piece') {
+    const hit = await d.wait;
+    if (d.moved && d.items?.length) { if (d.dw[0] || d.dw[1]) await sendMove(d.items.map((it) => it.id), d.dw[0], d.dw[1]); return; }
+    if (d.add) { if (hit) togglePiece(hit); return; }
+    if (!hit) { if (selection) setSelection(null); return; }
+    selectPieces([hit]);
+    return;
+  }
+  if (d.type === 'wand') { if (!d.moved) await wandAt(d.start.p, d.mode); return; }
+  if (d.type === 'rect' || d.type === 'ellipse') {
+    if (d.moved && d.rect) { if (d.type === 'rect') rectArea(d.rect, d.mode); else ellipseArea(d.rect, d.mode); return; }
+    if (!d.moved && d.mode === 'replace') selectPoint(d.start.p);
+    return;
+  }
+  if (d.type === 'lasso') {
+    if (d.moved && d.points.length >= 3) lassoArea(d.points, d.mode);
+    else if (!d.moved && d.mode === 'replace') selectPoint(d.start.p);
+  }
+}
+
+async function endDrag(e, cancel = false) {
+  const d = drag;
+  if (!d) return;
+  drag = null;
+  stage.classList.remove('dragging');
+  try { stage.releasePointerCapture(e.pointerId); } catch {}
+  if (d.type === 'piece' && d.items) {
+    for (const it of d.items) {
+      if (it.orig === null) it.el.removeAttribute('transform');
+      else it.el.setAttribute('transform', it.orig);
+    }
+  }
+  if (!cancel) {
+    try { await finishDrag(d); } catch (err) { toast(err.message, true); }
+  }
+  drawOverlay();
+  if (pendingRefresh && !drag) {
+    pendingRefresh = false;
+    refresh();
+  }
+}
+
+stage.addEventListener('pointerdown', startDrag);
+stage.addEventListener('pointermove', moveDrag);
+stage.addEventListener('pointerup', (e) => { endDrag(e); });
+stage.addEventListener('pointercancel', (e) => { endDrag(e, true); });
+stage.addEventListener('wheel', (e) => {
+  if (!data?.canvas) return;
+  e.preventDefault();
+  const b = stage.getBoundingClientRect();
+  const step = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+  zoomAt(Math.exp(-clamp(step, -120, 120) * 0.0022), e.clientX - b.left - (stage.clientLeft || 0), e.clientY - b.top - (stage.clientTop || 0));
+}, { passive: false });
+stage.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { if (selection) setSelection(null); }
+  else if (e.key === '+' || e.key === '=') zoomAt(1.25);
+  else if (e.key === '-') zoomAt(0.8);
+  else if (e.key === '0') fit();
+  else return;
+  e.preventDefault();
+});
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && openMenu) { const m = bar.menus[openMenu]; setMenu(null); m.b.focus(); return; }
+  // 글을 쓰는 칸 밖에서 Delete 나 Backspace 를 누르면 고른 조각을 지운다
+  if ((e.key === 'Delete' || e.key === 'Backspace') && !typing(e.target) && selection?.kind === 'pieces' && !readOnly()) { e.preventDefault(); deleteSelected(); return; }
+  if (e.code === 'Space' && !typing(e.target)) { spaceDown = true; stage.classList.add('panning'); if (e.target === stage) e.preventDefault(); }
+});
+window.addEventListener('keyup', (e) => {
+  if (e.code === 'Space') { spaceDown = false; stage.classList.remove('panning'); }
+});
+
+// ---- 호스트 ----
+
+let inflight = null;
+let again = false;
+/**
+ * 다시 읽어 그린다. 읽는 중에 온 바뀜은 모아 두었다가 한 번만 다시 읽는다(plugin-guide 4.3절). 그림 파일과 고른 모양 가운데 아직
+ * 없는 것을 먼저 받고 그린 뒤 그렸다고 알린다(rendered).
+ */
+function refresh() {
+  if (inflight) { again = true; return inflight; }
+  inflight = (async () => {
+    try {
+      const c = await call('readConcept');
+      if (!c || c.ok === false) throw new Error((c && (c.summary || c.error)) || t('Could not read'));
+      if (drag || sliding) { pendingRefresh = true; return; }
+      const body = c.withOthers ?? c.body;
+      missing.clear();
+      missingNote = '';
+      dropUnused(body);
+      await loadNames([...namesFor(body)], body);
+      if (drag || sliding) { pendingRefresh = true; return; }
+      errorEl.hidden = true;
+      // 다른 참여자(AI)의 아직 합쳐지지 않은 변경까지 얹은 상태를 그린다. 코어도 선택의 record 와 저장할 파일을 이 상태로 본다
+      concept = { ...c, body };
+      setData(body);
+      preview = null;
+      drawPicture();
+      drawnBase = concept.base;
+      reconcileSelection();
+      render();
+      if (missing.size) { errorEl.textContent = t('Could not load {names} (image files or selection shapes), so those parts are not drawn. {note}', { names: [...missing].join(', '), note: missingNote }); errorEl.hidden = false; }
+      if (typeof c.renderToken === 'string') parent.postMessage({ aic: 1, event: 'rendered', token: c.renderToken }, '*');
+      // 다시 읽으며 고른 것이 달라졌으면(지워진 조각이 빠짐) 코어에 알린 것도 맞춘다
+      notePick();
+      warmPixels();
+    } catch (err) {
+      errorEl.textContent = err.message;
+      errorEl.hidden = false;
+    }
+  })().finally(() => {
+    inflight = null;
+    if (again) { again = false; refresh(); }
+  });
+  return inflight;
+}
+
+/** 다시 읽기가 모두 끝날 때까지 기다린다. 읽는 중에 다시 읽기를 청했으면 그것까지 기다린다. */
+async function settle() {
+  await refresh();
+  while (inflight) await inflight;
+}
+
+let toastTimer = null;
+function toast(text, bad = false) {
+  toastEl.textContent = text;
+  toastEl.classList.toggle('bad', bad);
+  toastEl.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toastEl.hidden = true; }, bad ? 7000 : 3500);
+}
+
+/**
+ * 성공한 조작의 알림 글. 사람은 무엇을 했는지 알고 있으므로 요약의 첫 문장만 보이고, 길면 SHORT_MAX 자에서 줄인다. 요약 전체가
+ * 그림 위에 여러 줄로 떠 그림을 가리지 않게 하려는 것이다. 거절된 까닭은 줄이지 않는다(send).
+ */
+function shortSummary(s) {
+  const t = String(s ?? '').trim();
+  const m = /^[\s\S]*?[.!?](?=\s|$)/.exec(t);
+  const first = m ? m[0] : t;
+  return first.length > SHORT_MAX ? `${first.slice(0, SHORT_MAX - 1).trimEnd()}…` : first;
+}
+
+/** 조작을 보낸다. 거절되면 논리가 준 summary 를 그대로 보이고 다시 읽는다. 성공하면 첫 문장만 알리고, quiet 이면 알리지 않는다. */
+async function send(steps, opts = {}) {
+  if (committing) { toast(t('Still sending the previous operation'), true); return null; }
+  if (readOnly()) { toast(t('This screen is view only, so you cannot make changes'), true); return null; }
+  committing = true;
+  try {
+    const res = await call('applyOperation', { base: concept.base, steps });
+    if (!res || !res.ok) { toast(res?.summary ?? res?.error ?? t('The operation was rejected'), true); await settle(); return null; }
+    if (!opts.quiet) toast(shortSummary(res.summary));
+    await settle();
+    return res;
+  } catch (err) {
+    toast(err.message, true);
+    return null;
+  } finally {
+    committing = false;
+  }
+}
+
+/** 조각 여럿을 그림판에서 (dx, dy) 만큼 옮긴다. 조작 한 번에 담아 함께 되돌려진다. move 는 정하는 값이라 지금 move 에 더해 보낸다. */
+function sendMove(ids, dx, dy) {
+  const steps = [];
+  for (const id of ids) {
+    const p = pieceById.get(id);
+    if (!p) continue;
+    steps.push({ op: 'piece.place', input: { piece: id, move: [r3(p.place.move[0] + dx), r3(p.place.move[1] + dy)] } });
+  }
+  return steps.length ? send(steps) : null;
+}
+
+/** 고른 곳에 실제로 보이는 맨 위 조각(7.2절의 under[0]). 떼기와 지우기가 이 조각에 한다. */
+async function areaTarget() {
+  const s = selection;
+  if (!s || s.kind !== 'area') return null;
+  if (!(await readyOf(s))) return null;
+  const from = s.under?.[0];
+  if (!from) { toast(t('No visible piece in the selected area'), true); return null; }
+  const where = whereOf(s);
+  if (!where) return null;
+  return { s, from, where };
+}
+
+/** [떼어 내기](cut)와 [복사해 떼기]. 새 조각을 고르고 [조각 고르기] 로 바꿔 바로 끌어 옮길 수 있게 한다. */
+async function liftArea(cut) {
+  const tg = await areaTarget();
+  if (!tg) return null;
+  const res = await send([{ op: 'piece.lift', as: '$새조각', input: { where: tg.where, from: tg.from, cut } }]);
+  const id = res?.ids?.['$새조각'];
+  if (!id || !pieceById.has(id)) return null;
+  setTool('piece');
+  selectPieces([id]);
+  return id;
+}
+
+/** [색 바꾸기]: 고른 곳을 복사로 떼어 그 조각을 고르고 오른쪽 칸의 색 조절을 연다(5.2절. 오려 내지 않아 가장자리에 틈이 비치지 않는다). */
+async function recolorArea() {
+  const id = await liftArea(false);
+  if (!id) return;
+  setSide(true);
+  const hue = document.querySelector('[data-keep="adj-hue"]');
+  if (hue && hue.focus) hue.focus();
+}
+
+async function eraseArea() {
+  const tg = await areaTarget();
+  if (!tg) return null;
+  return send([{ op: 'piece.erase', input: { where: tg.where, piece: tg.from } }]);
+}
+
+async function cropArea() {
+  const s = selection;
+  if (!s || s.kind !== 'area') return null;
+  const where = whereOf(s);
+  if (!where) return null;
+  return send([{ op: 'canvas.crop', input: { where } }]);
+}
+
+/**
+ * 고른 것과 말을 AI 에게 보낸다. 픽셀로 고른 곳은 선택 내용(64KB)에 모양을 넣을 수 없어, 먼저 region.add 로 자동 영역으로 저장하고
+ * 그 변경을 다시 그려 그렸다고 알린 뒤 그 영역 id 로 보낸다(7.2절). AI 는 where 에 그 id 를 적어 그 모양 그대로 떼거나 지운다.
+ */
+async function shareSelection() {
+  const sel = selection;
+  if (!sel || sharing) return;
+  sharing = true;
+  try {
+    if (!(await readyOf(sel))) return;
+    if (sel.kind === 'area' && !sel.shape && !(sel.region && regionById.has(sel.region))) {
+      const where = maskWhere(sel);
+      if (!where) return;
+      const res = await send([{ op: 'region.add', as: '$고른곳', input: { where, auto: true } }], { quiet: true });
+      const rid = res?.ids?.['$고른곳'];
+      if (!rid || !regionById.has(rid)) return;
+      sel.region = rid;
+      if (!(await readyOf(sel))) return;
+    }
+    const p = payloadOf(sel);
+    const said = talk.said;
+    // 역할을 고르는 메뉴는 없다(032 30절 1번). 참고로 보낼 때는 사람이 말로 적고, AI 는 그 말을 먼저 따른다.
+    // role 은 늘 change 로 보낸다. 0.3.0 앞의 호스트는 role 이 없으면 거절한다
+    const res = await call('shareSelection', { base: drawnBase, role: 'change', said: said.trim(), payload: p, records: recordsOf(p) });
+    if (!res?.ok) { toast(res?.summary ?? res?.error ?? t('Could not send the selection'), true); return; }
+    sel.shared = { id: res.selection, said: said.trim() };
+    // 선택을 보내면 코어가 이 화면의 고르기만 한 것을 지운다. 기다리는 사이 다른 것을 골랐으면 그것을 다시 알린다
+    pickSent = null;
+    if (selection !== sel) { notePick(); toast(t('Sent the previous selection as {id}. Your current selection is not sent yet', { id: res.selection })); return; }
+    if (talk.said === said) talk = { said: '' };
+    toast(said.trim() ? t('Sent selection {id} and your message to the AI', { id: res.selection }) : t('Sent selection {id} to the AI without a message', { id: res.selection }));
+    render();
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    sharing = false;
+  }
+}
+
+/** PNG 로 저장할 수 있는 크기들. 배수는 원래 크기의 몇 배인지, 긴 변은 가장 긴 변의 픽셀 수다. 코어가 받는 것은 16 부터 4096 까지다. */
+function pngOptions() {
+  const c = data?.canvas;
+  if (!c) return [];
+  const side = Math.max(c.width, c.height);
+  const out = [];
+  for (const k of [1, 2, 4, 8]) {
+    if (side * k < PNG_MIN || side * k > PNG_MAX) continue;
+    const wh = { w: Math.round(c.width * k), h: Math.round(c.height * k), k };
+    out.push({ value: `scale:${k}`, label: k === 1 ? t('{w}×{h} (original size)', wh) : t('{w}×{h} ({k}x)', wh), req: { scale: k } });
+  }
+  for (const n of [256, 512, 1024]) out.push({ value: `size:${n}`, label: t('Longest side {n}', { n }), req: { size: n } });
+  return out;
+}
+
+/** 처음 고를 크기. PNG 를 고치는 화면이라 원래 크기다. 원래 크기를 받지 않는 작은 그림은 긴 변 256 이다. */
+function pngDefault(options) {
+  return (options.find((o) => o.value === 'scale:1') ?? options.find((o) => o.value === 'size:256') ?? options[0])?.value ?? null;
+}
+
+async function savePng() {
+  const options = pngOptions();
+  const pick = options.find((o) => o.value === pngChoice) ?? options.find((o) => o.value === pngDefault(options));
+  if (!pick) return;
+  try {
+    const res = await call('saveOutput', { base: drawnBase ?? concept.base, format: 'png', ...pick.req });
+    if (res?.ok) toast(`${t('Saved: {name}', { name: res.fileName ?? res.artifact })}${res.width && res.height ? ` (${res.width}×${res.height})` : ''}`);
+    else toast(res?.summary ?? res?.error ?? t('Could not save'), true);
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+function startSample(s) {
+  return send([{ op: 'canvas.start', input: { sample: s.id, reason: `The person chose the sample ${s.id} (${s.title}) on the screen` } }]);
+}
+
+/** 고른 조각을 지운다(Delete 키, 위쪽 줄과 오른쪽 칸의 버튼). 조각마다 piece.remove 하나씩을 한 요청으로 보내 바뀐 것 하나가 된다. */
+async function deleteSelected() {
+  const s = selection;
+  if (s?.kind !== 'pieces' || readOnly()) return null;
+  const list = s.list.map((id) => pieceById.get(id)).filter(Boolean);
+  if (!list.length) return null;
+  const res = await send(list.map((p) => ({ op: 'piece.remove', input: { piece: p.id } })), { quiet: true });
+  if (!res) return null;
+  if (selection === s) setSelection(null);
+  toast(list.length === 1 ? t('Deleted {name}', { name: list[0].name ? `${list[0].name} (${list[0].id})` : list[0].id }) : t('Deleted {n} pieces', { n: list.length }));
+  return res;
+}
+
+/** 처음부터 다시 한다. 그림판과 모든 그림 파일, 조각, 영역을 지우면(canvas.clear) 그림이 없을 때의 큰 칸이 다시 보인다. */
+async function startOver() {
+  if (readOnly() || !data?.canvas) return null;
+  return send([{ op: 'canvas.clear', input: { reason: 'The person chose to start over on the screen' } }]);
+}
+
+// 오른쪽 칸에서 고치는 조각의 값
+function sendPlace(id, patch) {
+  return send([{ op: 'piece.place', input: { piece: id, ...patch } }]);
+}
+
+function previewAdjust(id, patch) {
+  const p = pieceById.get(id);
+  if (!p) return;
+  const base = preview?.id === id ? preview.adjust : p.adjust;
+  preview = { id, adjust: { ...base, ...patch } };
+  paintPreview();
+}
+
+/** 조절 막대를 놓았을 때 색 바꾸기를 보낸다. 값이 그대로면 미리 보기만 거둔다. */
+function commitAdjust(id, patch) {
+  sliding = false;
+  const p = pieceById.get(id);
+  preview = null;
+  if (!p) return null;
+  const same = Object.entries(patch).every(([k, v]) => JSON.stringify(p.adjust[k]) === JSON.stringify(v));
+  if (same) {
+    paintPreview();
+    if (pendingRefresh) { pendingRefresh = false; refresh(); }
+    return null;
+  }
+  pendingRefresh = false;
+  return send([{ op: 'piece.adjust', input: { piece: id, ...patch } }]);
+}
+
+// ---- 화면 ----
+
+function el(tag, props, ...children) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props ?? {})) {
+    if (k === 'class') n.className = v;
+    else if (k === 'on') for (const [ev, fn] of Object.entries(v)) n.addEventListener(ev, fn);
+    else if (k === 'value') n.value = v;
+    else if (k === 'checked') n.checked = Boolean(v);
+    else if (v !== false && v !== null && v !== undefined) n.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of children.flat(Infinity)) {
+    if (c === null || c === undefined || c === false) continue;
+    n.append(c instanceof Node ? c : String(c));
+  }
+  return n;
+}
+const btn = (label, onClick, extra = {}) => el('button', { type: 'button', class: 'btn', on: { click: onClick }, ...extra }, label);
+const setOn = (n, on) => (on ? n.removeAttribute('disabled') : n.setAttribute('disabled', ''));
+
+// 위쪽 줄과 오른쪽 칸의 틀은 한 번만 만들고, 다시 그릴 때는 안의 내용과 상태만 바꾼다
+const bar = {};
+// 아이콘은 정해진 선 그림이다. 사람의 입력이 들어가지 않고, 겹쳐 보기와 같이 createElementNS 로 만든다(20×20)
+const ICONS = {
+  piece: ['M5 3v13l3.5-3.2 2.3 4.7 1.9-.9-2.3-4.6H15z'],
+  rect: ['M3 6V3h3M9 3h2M14 3h3v3M17 9v2M17 14v3h-3M11 17H9M6 17H3v-3M3 11V9'],
+  ellipse: ['M10 4.5c3.9 0 7 2.5 7 5.5s-3.1 5.5-7 5.5S3 13 3 10s3.1-5.5 7-5.5z'],
+  lasso: ['M10 3.5c4 0 7 1.9 7 4.3s-3 4.3-7 4.3-7-1.9-7-4.3 3-4.3 7-4.3z', 'M6.3 11.4c-.8 1.5-.3 2.9 1.2 3.3s1.4 1.9-.2 2.8'],
+  wand: ['M3.5 16.5l9-9', 'M14.5 2.5v2M14.5 8.5v2M10.5 6.5h2M16.5 6.5h2'],
+  pan: ['M6.5 10.5V5.2a1.2 1.2 0 0 1 2.4 0V9M8.9 9V3.9a1.2 1.2 0 0 1 2.4 0V9M11.3 9V4.8a1.2 1.2 0 0 1 2.4 0v5.2M13.7 10V7.2a1.2 1.2 0 0 1 2.4 0v5.3c0 3-2 5.5-5 5.5h-.8c-1.8 0-3-.8-4-2.3L3.7 12a1.2 1.2 0 0 1 2-1.3l.8 1.2'],
+  fit: ['M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4'],
+  pick: ['M3 6V3h3M9 3h2M14 3h3v3M17 9v2M3 11V9M3 14v3h3', 'M10 10l7 2.5-3 1.2-1.2 3z'],
+  upload: ['M11 4H3v12h14v-5', 'M4.5 14l3.5-4 2.5 2.5 1.5-1.5 2.5 3', 'M15 9V2.5M12.5 5L15 2.5 17.5 5'],
+  save: ['M10 3v9M6.5 8.5L10 12l3.5-3.5M4 14v3h12v-3'],
+  help: ['M10 2.5a7.5 7.5 0 1 0 0 15a7.5 7.5 0 1 0 0-15z', 'M7.8 8a2.2 2.2 0 1 1 3.3 1.9c-.7.4-1.1.9-1.1 1.7M10 14.3v.2'],
+  side: ['M3 4h14v12H3z', 'M12.5 4v12'],
+  eye: ['M2 10s3-5.5 8-5.5S18 10 18 10s-3 5.5-8 5.5S2 10 2 10z', 'M10 7.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5z'],
+  eyeOff: ['M2 10s3-5.5 8-5.5S18 10 18 10s-3 5.5-8 5.5S2 10 2 10z', 'M3 3l14 14'],
+  up: ['M10 16V4M5.5 8.5L10 4l4.5 4.5'],
+  down: ['M10 4v12M5.5 11.5L10 16l4.5-4.5'],
+  trash: ['M4 6h12M8 6V4h4v2M6 6l1 11h6l1-11'],
+  picture: ['M3 4h14v12H3z', 'M3 13l4-4 3 3 2-2 5 5', 'M13 6.5a1.2 1.2 0 1 0 0 2.4a1.2 1.2 0 1 0 0-2.4z'],
+  restart: ['M4.5 9a5.5 5.5 0 1 1 1.6 4.9', 'M4 4.5V9h4.5'],
+};
+function icon(name, cls) {
+  const svg = svgEl('svg', { viewBox: '0 0 20 20', 'aria-hidden': 'true', focusable: 'false', class: cls });
+  for (const d of ICONS[name]) svg.append(svgEl('path', { d }));
+  return svg;
+}
+/** 아이콘 버튼. 이름은 읽어 주는 프로그램과 마우스를 올렸을 때의 글(title)에 둔다. */
+const iconBtn = (name, label, onClick, extra = {}) => el('button', { type: 'button', class: 'btn icon', 'aria-label': label, title: label, on: { click: onClick }, ...extra }, icon(name));
+const miniBtn = (name, label, onClick, extra = {}) => el('button', { type: 'button', class: 'btn mini', 'aria-label': label, title: label, on: { click: onClick }, ...extra }, icon(name));
+
+/** 위쪽 줄의 메뉴. 버튼을 누르면 그 아래에 열리고, 다른 곳을 누르거나 Esc 를 누르면 닫힌다. */
+function menu(key, name, label, items) {
+  const panel = el('div', { class: 'menu', role: 'group', 'aria-label': t('{label} menu', { label }) }, el('h2', {}, label), items);
+  panel.hidden = true;
+  const b = iconBtn(name, label, () => setMenu(openMenu === key ? null : key), { 'aria-haspopup': 'true', 'aria-expanded': 'false' });
+  bar.menus[key] = { b, panel };
+  return el('div', { class: 'menuBox' }, b, panel);
+}
+function setMenu(key) {
+  openMenu = key;
+  for (const [k, m] of Object.entries(bar.menus)) {
+    m.panel.hidden = k !== key;
+    m.b.setAttribute('aria-expanded', k === key ? 'true' : 'false');
+  }
+}
+window.addEventListener('pointerdown', (e) => {
+  if (openMenu && !(e.target && typeof e.target.closest === 'function' && e.target.closest('.menuBox'))) setMenu(null);
+}, true);
+
+function setTolerance(v) {
+  wandOpt.tolerance = clamp(Math.round(Number(v)) || 0, 0, 255);
+  updateBar();
+}
+
+function buildBar() {
+  bar.tools = {};
+  bar.menus = {};
+  const tools = el('div', { class: 'group', role: 'group', 'aria-label': t('Tools') }, TOOL_KEYS.map((k) => (bar.tools[k] = iconBtn(k, toolName(k), () => setTool(k)))));
+  bar.zoomText = el('span', { class: 'zoom', title: t('Zoom level') }, '100%');
+  const zoom = el('div', { class: 'group', role: 'group', 'aria-label': t('Zoom') },
+    btn('−', () => zoomAt(0.8), { class: 'btn icon', 'aria-label': t('Zoom out'), title: t('Zoom out') }), bar.zoomText, btn('+', () => zoomAt(1.25), { class: 'btn icon', 'aria-label': t('Zoom in'), title: t('Zoom in') }),
+    iconBtn('fit', t('Fit to screen'), () => fit()));
+  // 그림판 크기는 오른쪽 칸을 열지 않아도 보인다
+  bar.size = el('span', { class: 'cap', 'aria-label': t('Canvas size') }, '');
+  bar.ro = el('span', { class: 'cap', title: t('This screen is view only. Buttons for changes are hidden') }, t('View only'));
+  bar.ro.hidden = true;
+  // [고르기] 메뉴: 고른 곳을 바꾸는 것과 비슷한 색의 설정, 영역 보기
+  bar.invert = btn(t('Invert'), () => invertSelection(), { title: t('Swaps the selected and unselected areas. If nothing is selected, selects the whole canvas') });
+  bar.clear = btn(t('Deselect'), () => setSelection(null), { title: t('Clears the selection (Esc)') });
+  bar.grow = btn(t('Grow'), () => growSelection(1), { title: t('Moves the edge of the selected area outward') });
+  bar.shrink = btn(t('Shrink'), () => growSelection(-1), { title: t('Moves the edge of the selected area inward') });
+  bar.growN = el('input', { type: 'number', class: 'num', min: '1', max: String(GROW_MAX), step: '1', value: '1', 'aria-label': t('Pixels to grow or shrink'), on: { change: (e) => { growBy = clamp(Math.round(Number(e.target.value)) || 1, 1, GROW_MAX); e.target.value = String(growBy); } } });
+  bar.tol = el('input', { id: 'tolRange', type: 'range', min: '0', max: '255', step: '1', value: '32', 'aria-label': t('Tolerance'), on: { input: (e) => setTolerance(e.target.value) } });
+  bar.tolNum = el('input', { type: 'number', class: 'num', min: '0', max: '255', step: '1', value: '32', 'aria-label': t('Tolerance value'), on: { change: (e) => setTolerance(e.target.value) } });
+  bar.contig = el('input', { type: 'checkbox', checked: true, 'aria-label': t('Connected only'), on: { change: (e) => { wandOpt.contiguous = e.target.checked; updateBar(); } } });
+  bar.regionsOn = el('input', { type: 'checkbox', 'aria-label': t('Show regions'), on: { change: (e) => { showRegions = e.target.checked; drawOverlay(); } } });
+  const pickMenu = menu('pick', 'pick', t('Select'), [
+    el('div', { class: 'group' }, bar.invert, bar.clear),
+    el('div', { class: 'group' }, bar.grow, bar.shrink, bar.growN, el('span', { class: 'cap' }, t('pixels'))),
+    el('div', { class: 'group' }, el('span', { class: 'cap' }, t('Similar colors tolerance')), bar.tol, bar.tolNum),
+    el('label', { class: 'swatch' }, bar.contig, t('Connected only (off: whole picture)')),
+    el('label', { class: 'swatch' }, bar.regionsOn, t('Show regions'))]);
+  bar.upload = iconBtn('upload', t('Add picture'), () => chooseFile('add'), { title: t('Add picture: adds another picture file as a new piece on top') });
+  // 고른 조각 지우기. 조각을 골랐을 때만 보인다(Delete 키와 같다)
+  bar.remove = iconBtn('trash', t('Delete selected pieces (Delete)'), () => deleteSelected());
+  // 처음부터 다시. 메뉴를 여는 것이 첫 누름이고 메뉴 안의 버튼이 두 번째 누름이다(화면 안에서는 확인 창을 띄우지 못한다)
+  const restart = menu('restart', 'restart', t('Start over'), [
+    el('p', { class: 'note' }, t('Start over? This removes the whole picture')),
+    el('div', { class: 'group' }, btn(t('Yes, start over'), () => { setMenu(null); startOver(); }, { class: 'btn danger' }))]);
+  bar.restart = restart;
+  // 큰 그림 파일을 줄인 그림으로 보이는 동안의 알림
+  bar.reduced = el('span', { class: 'cap' }, t('Reduced picture'));
+  bar.reduced.hidden = true;
+  // 옛 작업의 base64 그림 파일이 있을 때만 보인다(15절). 누르면 작업의 파일로 바꾼다
+  bar.toFiles = btn(t('Store as files'), () => storeAsFiles(), { title: t('This work keeps pictures as text (base64), the old way. Store them as work files to make the work smaller. The picture does not change') });
+  bar.toFiles.hidden = true;
+  // PNG 는 코어가 그림의 SVG 를 그려 만든다. 코어가 png 를 밝힐 때만 보인다(capabilities 의 output)
+  bar.pngSize = el('select', { 'aria-label': t('PNG size'), on: { change: (e) => { pngChoice = e.target.value; } } });
+  bar.png = el('div', { class: 'group', role: 'group', 'aria-label': t('Save PNG') }, bar.pngSize, btn(t('Save PNG'), () => { setMenu(null); savePng(); }, { title: t('Saves the current picture as a PNG file at the chosen size. Empty areas are transparent') }));
+  bar.saveWhy = el('span', { class: 'reason' }, '');
+  const save = menu('save', 'save', t('Save'), [bar.png, bar.saveWhy]);
+  bar.help = iconBtn('help', t('Tool help'), () => { helpOn = !helpOn; updateBar(); }, { 'aria-pressed': 'false' });
+  bar.side = iconBtn('side', t('Pieces and info'), () => setSide(!sideOpen), { 'aria-pressed': 'false', 'aria-controls': 'side' });
+  barEl.replaceChildren(tools, zoom, bar.size, bar.remove, el('span', { class: 'spacer' }), bar.reduced, bar.toFiles, bar.ro, pickMenu, bar.upload, restart, save, bar.help, bar.side);
+}
+
+/** 오른쪽 칸(그림, 고른 것, 조각의 값, 조각 목록, 영역 목록, 그림 파일)을 열거나 닫는다. 고른다고 저절로 열리지 않는다. */
+function setSide(on) {
+  sideOpen = Boolean(on);
+  sideEl.hidden = !sideOpen;
+  mainEl.setAttribute('data-side', sideOpen ? 'open' : 'closed');
+  updateBar();
+}
+
+function setTool(k) {
+  if (!TOOL_KEYS.includes(k)) return;
+  tool = k;
+  stage.setAttribute('data-tool', k);
+  updateBar();
+}
+
+const toolHelp = (k) => ({
+  piece: t('Click a piece to select it, or drag it to move it. Hold Shift and click to select several pieces. Clicks pass through transparent areas and select the piece visible underneath.'),
+  rect: t('Drag to select a rectangle. Hold Shift while dragging to add to the selected area, or Alt to subtract from it. A single click selects the position and color of that point.'),
+  ellipse: t('Drag to select an ellipse. Hold Shift while dragging to add, or Alt to subtract. A single click selects the position and color of that point.'),
+  lasso: t('Hold the mouse button and draw around an area to select its inside. Shift adds and Alt subtracts. A single click selects the position and color of that point.'),
+  wand: t('Selects colors similar to the spot you click. Set the tolerance and Connected only in the [Select] menu. Shift adds and Alt subtracts.'),
+  pan: t('Drag to move the view.'),
+})[k];
+
+/** 그림판 크기와 든 것의 수. 위쪽 줄의 그림판 크기에 마우스를 올리면 보인다. */
+const canvasTitle = (cv) => t('Canvas {w}×{h}, {pieces}, {regions}, {images}', { w: cv.width, h: cv.height, pieces: many(data.pieces.length, t('piece')), regions: many((data.regions ?? []).length, t('region')), images: many(data.images.length, t('image file')) });
+
+function updateBar() {
+  const ro = readOnly();
+  for (const [k, b] of Object.entries(bar.tools)) {
+    b.setAttribute('aria-pressed', k === tool ? 'true' : 'false');
+    const mode = wandOpt.contiguous ? t('connected only') : t('whole picture');
+    const extra = k === 'wand' ? ` ${t('Current: tolerance {tol}, {mode}.', { tol: wandOpt.tolerance, mode })}` : k === 'piece' && ro ? ` ${t('On a view-only screen, pieces do not move.')}` : '';
+    b.setAttribute('title', `${toolName(k)}: ${toolHelp(k)}${extra}`);
+  }
+  bar.ro.hidden = !ro;
+  bar.upload.hidden = ro;
+  bar.restart.hidden = ro;
+  bar.remove.hidden = ro || selection?.kind !== 'pieces';
+  const small = (data?.images ?? []).filter((im) => reduced.has(im.id));
+  bar.reduced.hidden = !small.length;
+  bar.toFiles.hidden = ro || !hostAdd() || !(data?.images ?? []).some((im) => im.old && !im.file);
+  bar.reduced.setAttribute('title', small.length ? t('Large picture files are shown from a reduced picture (longest side 1024 pixels), so similar colors and clicking pieces are less precise on them: {names}', { names: small.map((im) => im.name).join(', ') }) : '');
+  const cv = data?.canvas;
+  bar.size.textContent = cv ? `${cv.width}×${cv.height}` : '';
+  bar.size.setAttribute('title', cv ? canvasTitle(cv) : '');
+  const area = selection?.kind === 'area';
+  setOn(bar.grow, area);
+  setOn(bar.shrink, area);
+  setOn(bar.clear, Boolean(selection));
+  bar.tol.value = String(wandOpt.tolerance);
+  bar.tolNum.value = String(wandOpt.tolerance);
+  bar.contig.checked = wandOpt.contiguous;
+  bar.regionsOn.checked = showRegions;
+  bar.help.setAttribute('aria-pressed', helpOn ? 'true' : 'false');
+  bar.help.setAttribute('title', helpOn ? t('Hide tool help') : t('Show tool help'));
+  bar.side.setAttribute('aria-pressed', sideOpen ? 'true' : 'false');
+  bar.side.setAttribute('title', sideOpen ? t('Hide pieces and info') : t('Show pieces and info (selection, piece values, piece list, region list, image files)'));
+  stageNote.hidden = !helpOn;
+  if (helpOn) stageNote.textContent = noteText();
+  const canPng = Boolean(cv) && Array.isArray(caps.output) && caps.output.includes('png');
+  bar.png.hidden = !canPng;
+  bar.saveWhy.textContent = canPng ? '' : !cv ? t('Start a picture before saving') : t('This core version does not support saving PNG yet');
+  if (canPng) {
+    // 크기 목록은 그림판 크기에 따라 달라진다. 고른 것이 목록에 없으면(자르기) 처음 고를 크기로 돌린다
+    const options = pngOptions();
+    if (!options.some((o) => o.value === pngChoice)) pngChoice = pngDefault(options);
+    const key = options.map((o) => o.label).join('|');
+    if (bar.pngSize.getAttribute('data-key') !== key) {
+      bar.pngSize.setAttribute('data-key', key);
+      bar.pngSize.replaceChildren(...options.map((o) => el('option', { value: o.value }, o.label)));
+    }
+    bar.pngSize.value = pngChoice;
+  }
+}
+
+/** [도구 설명] 을 켰을 때 그림 아래에 보이는 글. 지금 도구가 하는 일, 화면을 옮기는 법, 고른 것을 AI 가 아는 방법이다. */
+function noteText() {
+  const common = t('Use the mouse wheel to zoom in and out. With any tool, hold Space or the middle mouse button and drag to move the view. Press Esc to deselect, and Delete to delete the selected pieces. Drop or paste another picture file onto the picture to add it as a piece.');
+  const share = readOnly() ? t('On a view-only screen, you cannot make changes or send a selection to the AI.')
+    : !caps.conceptSelection ? t('This host cannot receive selections from a concept screen yet.')
+      : `${t('When you select something, a panel appears at the top of the picture. There you can lift or erase it, and send it to the AI with a message.')} ${caps.conceptPick ? t('Even if you only select, the AI reads your selection when you talk to it in the AI chat. To tell a waiting AI right away, send it from that panel.') : t('Selecting alone does not tell the AI. Send it from that panel.')}`;
+  return `${toolName(tool)}: ${toolHelp(tool)} ${common} ${share}`;
+}
+
+const sec = {};
+function buildSide() {
+  for (const k of ['info', 'sel', 'values', 'pieces', 'regions', 'images']) sec[k] = el('section', { 'data-sec': k });
+  sideEl.replaceChildren(sec.info, sec.sel, sec.values, sec.pieces, sec.regions, sec.images);
+}
+
+/** 오른쪽 칸과 뜨는 칸을 다시 그릴 때 쓰던 칸(data-keep)의 초점과 커서를 지킨다(plugin-guide 4.7절). */
+function keepFocus(fn) {
+  const a = document.activeElement;
+  const key = a && typeof a.getAttribute === 'function' ? a.getAttribute('data-keep') : null;
+  const range = key && typeof a.selectionStart === 'number' ? [a.selectionStart, a.selectionEnd] : null;
+  fn();
+  if (!key) return;
+  const b = document.querySelector(`[data-keep="${key}"]`);
+  if (!b || b === a) return;
+  b.focus();
+  if (range && b.setSelectionRange) try { b.setSelectionRange(range[0], range[1]); } catch {}
+}
+
+const fillSec = (n, parts) => {
+  const list = (Array.isArray(parts) ? parts.flat(Infinity) : [parts]).filter(Boolean);
+  n.hidden = list.length === 0;
+  n.replaceChildren(...list);
+};
+const kv = (...pairs) => el('dl', { class: 'kv' }, pairs.filter(Boolean).map(([k, v]) => [el('dt', {}, k), el('dd', {}, v)]));
+const colorChips = (colors) => el('div', { class: 'colors' }, colors.map((c) => el('span', { class: 'chipc' }, el('i', { style: `background:${c.color}` }), `${c.color} ${Math.round(c.share * 100)}%`)));
+
+function infoParts() {
+  const c = data.canvas;
+  const src = c.source ? t('Sample {title} ({id})', { title: c.source.title, id: c.source.sample }) : data.images.length ? t('Image file') : t('Empty canvas');
+  return [
+    el('h2', {}, t('Picture')),
+    kv([t('Canvas'), `${c.width}×${c.height}`], [t('Started from'), src], [t('Contents'), `${many(data.pieces.length, t('piece'))}, ${many((data.regions ?? []).length, t('region'))}, ${many(data.images.length, t('image file'))}`], data.version ? [t('Plugin'), data.version] : null),
+    readOnly() ? el('p', { class: 'note' }, t('This screen is view only. Buttons for changes are hidden.')) : null,
+  ];
+}
+
+/** 고른 것을 한 줄로. 뜨는 칸이 무엇을 골랐는지 말할 때 쓴다. */
+function selText(s) {
+  if (s.kind === 'pieces') {
+    if (s.list.length === 1) { const p = pieceById.get(s.list[0]); return p ? titleOf(p) : s.list[0]; }
+    const names = s.list.slice(0, MAX_TALK_NAMES).map((id) => { const p = pieceById.get(id); return p ? labelOf(p) : id; });
+    const count = many(s.list.length, t('piece'));
+    return s.list.length > MAX_TALK_NAMES ? t('{count} ({names} and {more} more)', { count, names: names.join(', '), more: s.list.length - MAX_TALK_NAMES }) : `${count} (${names.join(', ')})`;
+  }
+  if (s.kind === 'area') return `${howWord(s.how) ?? s.how} ${s.box.w}×${s.box.h}, ${many(s.pixels, t('pixel'))}${s.region && regionById.has(s.region) ? `, ${t('region {id}', { id: s.region })}` : ''}`;
+  return `${t('Point {x}, {y}', { x: s.x, y: s.y })}${s.ready ? (s.color ? ` ${s.color}` : ` ${t('transparent')}`) : ''}`;
+}
+
+function selParts() {
+  const s = selection;
+  if (!s) {
+    return [el('h2', {}, t('Selection')),
+      el('p', {}, t('Click a piece with [Select piece], or select an area with [Rectangle], [Ellipse], [Freehand], or [Similar colors].')),
+      el('p', { class: 'note' }, t('Hold Shift while selecting to add, or Alt to subtract. Press Esc to deselect.'))];
+  }
+  if (s.kind === 'pieces') {
+    const all = s.list.map((id) => pieceById.get(id)).filter(Boolean);
+    return [el('h2', {}, all.length === 1 ? t('Selected piece') : t('{n} selected pieces', { n: all.length })),
+      el('div', { class: 'crumbs' }, all.map((p) => el('button', { type: 'button', class: 'chip', 'aria-label': t('Remove {name} from the selection', { name: titleOf(p) }), title: t('Click to remove it from the selection'), on: { click: () => togglePiece(p.id) } }, labelOf(p))),
+        readOnly() ? null : miniBtn('trash', all.length === 1 ? t('Delete this piece (Delete)') : t('Delete these pieces (Delete)'), () => deleteSelected())),
+      el('p', { class: 'note' }, readOnly() ? t('Hold Shift and click to add or remove pieces.') : t('Hold Shift and click to add or remove pieces. Drag to move them together. Scale, rotation, and color adjustments are below when you select one piece.'))];
+  }
+  if (s.kind === 'area') {
+    const under = (s.under ?? []).map((id) => { const p = pieceById.get(id); return p ? labelOf(p) : id; });
+    return [el('h2', {}, t('Selected area')),
+      kv([t('Selected with'), howWord(s.how) ?? s.how], [t('Bounding box'), boxText(s.box)], [t('Pixels'), comma(s.pixels)],
+        s.region && regionById.has(s.region) ? [t('Region'), s.region] : null,
+        [t('Visible pieces'), !s.ready ? t('Checking') : under.length ? under.join(', ') : t('None (transparent area)')]),
+      s.ready && s.colors?.length ? [el('p', { class: 'note' }, t('Main colors')), colorChips(s.colors)] : null,
+      readOnly() ? null : regionForm(s)];
+  }
+  return [el('h2', {}, t('Selected point')), kv([t('Position'), `${s.x}, ${s.y}`], [t('Color'), !s.ready ? t('Checking') : s.color ?? t('Transparent')], [t('Visible piece'), !s.ready ? t('Checking') : s.piece ? labelOf(pieceById.get(s.piece) ?? { id: s.piece }) : t('None')])];
+}
+
+/** 고른 곳에 이름을 붙여 영역으로 남긴다(region.add). 그림은 바뀌지 않는다. */
+function regionForm(s) {
+  const key = `area:${s.gen}`;
+  if (regionDraft.key !== key) regionDraft = { key, text: '' };
+  const input = el('input', { type: 'text', 'data-keep': 'regionName', 'aria-label': t('Region name'), placeholder: t('e.g. left eye'), value: regionDraft.text,
+    on: { input: (e) => { regionDraft.text = e.target.value; }, keydown: (e) => { if (e.key === 'Enter' && !e.isComposing) saveRegion(); } } });
+  return el('div', { class: 'form' }, el('div', { class: 'inline' }, input, btn(t('Name region'), saveRegion, { title: t('Gives the selected area a name and keeps it as a region. The AI can also refer to it by this name and id') })));
+}
+
+async function saveRegion() {
+  const s = selection;
+  const name = regionDraft.text.trim();
+  if (!s || s.kind !== 'area') return null;
+  if (!name) { toast(t('Enter a name for the region'), true); return null; }
+  const where = whereOf(s);
+  if (!where) return null;
+  const res = await send([{ op: 'region.add', input: { where, name } }]);
+  if (res) { regionDraft = { key: null, text: '' }; render(); }
+  return res;
+}
+
+const fmtDeg = (v) => `${Math.round(v)}°`;
+const fmtRate = (v) => `${Math.round(v * 100)}%`;
+
+/** 하나를 고른 조각의 값. 숫자 칸은 바꾸면 보내고, 조절 막대는 끄는 동안 화면에서만 미리 보이고 놓으면 보낸다. */
+function valueParts() {
+  const s = selection;
+  if (s?.kind !== 'pieces' || s.list.length !== 1) return [];
+  const p = pieceById.get(s.list[0]);
+  if (!p) return [];
+  const a = p.adjust;
+  const pl = p.place;
+  if (readOnly()) {
+    return [el('h2', {}, t('Piece values')),
+      kv([t('Name'), p.name || t('None')], [t('Move'), `${num(pl.move[0])}, ${num(pl.move[1])}`], [t('Scale'), t('horizontal {x}, vertical {y}', { x: num(pl.scale[0]), y: num(pl.scale[1]) })], [t('Rotation'), fmtDeg(pl.rotate)],
+        [t('Hue'), fmtDeg(a.hue)], [t('Saturation'), fmtRate(a.saturate)], [t('Brightness'), fmtRate(a.brightness)], [t('Tint'), a.tint ? `${a.tint.color} ${fmtRate(a.tint.amount)}` : t('None')], [t('Opacity'), fmtRate(a.opacity)],
+        [t('Erased areas'), `${p.holes.length}`])];
+  }
+  const nkey = `piece:${p.id}:${p.name}`;
+  if (nameDraft.key !== nkey) nameDraft = { key: nkey, text: p.name };
+  const saveName = () => { const name = nameDraft.text.trim(); if (name === p.name) return; send([{ op: 'piece.set', input: { piece: p.id, name } }]); };
+  const name = el('input', { type: 'text', 'data-keep': 'pieceName', 'aria-label': t('Piece name'), value: nameDraft.text,
+    on: { input: (e) => { nameDraft.text = e.target.value; }, keydown: (e) => { if (e.key === 'Enter' && !e.isComposing) saveName(); } } });
+  const numIn = (label, keep, value, step, onChange) => el('label', {}, el('span', {}, label), el('input', { type: 'number', step, value: num(value), 'aria-label': label, 'data-keep': keep,
+    on: { change: (e) => { const v = Number(e.target.value); if (e.target.value.trim() !== '' && Number.isFinite(v)) onChange(v); } } }));
+  // 막대를 끌다가 처음 값으로 돌려놓으면 change 가 오지 않는다. 놓은 뒤에도 끄는 중으로 남아 있으면 그 값으로 마무리한다
+  const release = (patchOf) => (e) => { const t = e.target; setTimeout(() => { if (sliding) commitAdjust(p.id, patchOf(Number(t.value))); }, 0); };
+  const slider = (key, label, min, max, step, value, fmt) => {
+    const out = el('span', { class: 'val' }, fmt(value));
+    const patchOf = (v) => ({ [key]: v });
+    return el('label', { class: 'slider' }, el('span', {}, label),
+      el('input', { type: 'range', min: String(min), max: String(max), step: String(step), value: String(value), 'aria-label': label, 'data-keep': `adj-${key}`,
+        on: { input: (e) => { sliding = true; const v = Number(e.target.value); out.textContent = fmt(v); previewAdjust(p.id, patchOf(v)); }, change: (e) => commitAdjust(p.id, patchOf(Number(e.target.value))), pointerup: release(patchOf), blur: release(patchOf) } }),
+      out);
+  };
+  const tkey = `${p.id}:${a.tint?.color ?? ''}`;
+  if (tintDraft.key !== tkey) tintDraft = { key: tkey, color: a.tint?.color ?? tintDraft.color };
+  const amount = a.tint?.amount ?? 0;
+  const amountOut = el('span', { class: 'val' }, fmtRate(amount));
+  const tintOf = (v) => (v > 0 ? { color: tintDraft.color, amount: v } : null);
+  const tintPatch = (v) => ({ tint: tintOf(v) });
+  return [el('h2', {}, t('Piece values')),
+    el('div', { class: 'form' },
+      el('div', { class: 'inline' }, name, btn(t('Rename'), saveName)),
+      el('div', { class: 'row2' }, numIn(t('Move x'), 'mx', pl.move[0], '1', (v) => sendPlace(p.id, { move: [v, pl.move[1]] })), numIn(t('Move y'), 'my', pl.move[1], '1', (v) => sendPlace(p.id, { move: [pl.move[0], v] }))),
+      el('div', { class: 'row2' }, numIn(t('Horizontal scale'), 'sx', pl.scale[0], '0.05', (v) => sendPlace(p.id, { scale: [v, pl.scale[1]] })), numIn(t('Vertical scale'), 'sy', pl.scale[1], '0.05', (v) => sendPlace(p.id, { scale: [pl.scale[0], v] }))),
+      numIn(t('Rotation (degrees, clockwise)'), 'rot', pl.rotate, '1', (v) => sendPlace(p.id, { rotate: v })),
+      slider('hue', t('Hue'), -180, 180, 1, a.hue, fmtDeg),
+      slider('saturate', t('Saturation'), 0, 2, 0.05, a.saturate, fmtRate),
+      slider('brightness', t('Brightness'), 0, 2, 0.05, a.brightness, fmtRate),
+      el('label', { class: 'slider' }, el('span', {}, t('Tint color')), el('input', { type: 'color', value: tintDraft.color, 'aria-label': t('Tint color'), 'data-keep': 'tintColor',
+        on: { change: (e) => { tintDraft.color = String(e.target.value).toLowerCase(); commitAdjust(p.id, { tint: tintOf(amount > 0 ? amount : 0.5) }); } } }), el('span', {})),
+      el('label', { class: 'slider' }, el('span', {}, t('Tint')),
+        el('input', { type: 'range', min: '0', max: '1', step: '0.05', value: String(amount), 'aria-label': t('Tint amount'), 'data-keep': 'adj-tint',
+          on: { input: (e) => { sliding = true; const v = Number(e.target.value); amountOut.textContent = fmtRate(v); previewAdjust(p.id, tintPatch(v)); }, change: (e) => commitAdjust(p.id, tintPatch(Number(e.target.value))), pointerup: release(tintPatch), blur: release(tintPatch) } }),
+        amountOut),
+      slider('opacity', t('Opacity'), 0, 1, 0.05, a.opacity, fmtRate),
+      el('div', { class: 'group' }, btn(t('Restore erased'), () => send([{ op: 'piece.unerase', input: { piece: p.id } }]), { title: t('Restores all erased areas of this piece'), ...(p.holes.length ? {} : { disabled: true }) }))),
+    el('p', { class: 'note' }, `${many(p.holes.length, t('erased area'))}, ${many(p.clip.length, t('visible-area shape'))}${p.from ? `, ${t('lifted from {id}', { id: p.from })}` : ''}. ${t('Scale and rotation are around the center of the area the piece covers.')}`)];
+}
+
+// 조각 목록: 위에 그려진 것이 위에 온다
+function pieceListParts() {
+  const ro = readOnly();
+  const picked = new Set(pickedPieces());
+  const list = data.pieces;
+  const rows = [];
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const p = list[i];
+    const above = list[i + 1];
+    const below = list[i - 1];
+    rows.push(el('li', { class: picked.has(p.id) ? 'current' : '', 'data-row': p.id },
+      el('button', { type: 'button', class: `pick${p.hidden ? ' off' : ''}`, 'data-pick': p.id, title: `${titleOf(p)}${p.box ? `, ${t('approximate area {box}', { box: boxText(p.box) })}` : ''}`, on: { click: (e) => { if (addKey(e)) togglePiece(p.id); else selectPieces([p.id]); } } },
+        p.name || t('No name'), el('span', { class: 'id' }, `${p.id}${p.hidden ? `, ${t('hidden')}` : ''}`)),
+      ro ? null : [
+        miniBtn(p.hidden ? 'eyeOff' : 'eye', p.hidden ? t('Show {name}', { name: labelOf(p) }) : t('Hide {name}', { name: labelOf(p) }), () => send([{ op: 'piece.set', input: { piece: p.id, hidden: !p.hidden } }])),
+        miniBtn('up', t('Move {name} up', { name: labelOf(p) }), () => send([{ op: 'piece.order', input: { piece: p.id, above: above.id } }]), above ? {} : { disabled: true }),
+        miniBtn('down', t('Move {name} down', { name: labelOf(p) }), () => send([{ op: 'piece.order', input: { piece: p.id, below: below.id } }]), below ? {} : { disabled: true }),
+        miniBtn('trash', t('Delete {name}', { name: labelOf(p) }), () => send([{ op: 'piece.remove', input: { piece: p.id } }]))]));
+  }
+  return [el('h2', {}, t('Piece list ({n})', { n: list.length })),
+    rows.length ? el('ul', { class: 'rows', role: 'list', 'aria-label': t('Piece list') }, rows) : el('p', { class: 'note' }, t('No pieces.')),
+    el('p', { class: 'note' }, t('Click to select a piece. Hold Shift and click to add it to the selection or remove it.'))];
+}
+
+function regionParts() {
+  const ro = readOnly();
+  const list = data.regions ?? [];
+  return [el('h2', {}, t('Region list ({n})', { n: list.length })),
+    list.length ? el('ul', { class: 'rows', 'aria-label': t('Region list') }, list.map((r) => el('li', { 'data-region': r.id },
+      el('span', { class: 'pick', title: r.note || (r.auto ? t('Automatic region, made when you sent a selection to the AI') : '') }, r.name || (r.auto ? t('Sent area') : t('No name')), el('span', { class: 'id' }, `${r.id}, ${boxText(r.box)}`)),
+      btn(t('Select region'), () => selectRegion(r.id), { class: 'btn small' }),
+      ro ? null : miniBtn('trash', t('Delete region {name}', { name: r.name || r.id }), () => send([{ op: 'region.remove', input: { region: r.id } }]))))) : el('p', { class: 'note' }, t('No regions yet. Select an area and give it a name to keep it. When you send a selected area to the AI, it is also kept as an automatic region.'))];
+}
+
+function imageParts() {
+  const used = (id) => data.pieces.filter((p) => p.image === id).length;
+  return [el('h2', {}, t('Image files ({n})', { n: data.images.length })),
+    el('ul', { class: 'rows' }, data.images.map((im) => el('li', {}, el('span', { class: 'pick', title: im.name }, im.name, el('span', { class: 'id' }, `${im.id}, ${im.file ? `${t('work file {file}', { file: im.file })}, ${FORMAT_WORD[im.mime] ?? im.mime}, ` : ''}${im.width}×${im.height}${im.bytes ? `, ${sizeText(im.bytes)}` : ''}, ${many(used(im.id), t('piece'))}${reduced.has(im.id) ? `, ${t('shown reduced')}` : ''}`))))),
+    el('p', { class: 'note' }, t('The pixels of an image file never change. A piece only records which parts of its image file are visible or erased, its placement, and its color adjustments.'))];
+}
+
+// 고른 뒤에 뜨는 칸. 곳을 골랐으면 그 곳으로 할 일(떼어 내기, 복사해 떼기, 지우기, 자르기, 색 바꾸기)과 말 칸, 조각이나 점을 골랐으면
+// 말 칸이다(9절). 고르기만 한 것은 AI 가 읽을 수는 있어도(setPick) AI 를 깨우지 않으므로 AI 에게 보내는 버튼을 늘 함께 둔다.
+// 보기만 하는 화면에서는 띄우지 않는다
+function renderTalk() {
+  const s = selection;
+  const ro = readOnly();
+  const share = canShare();
+  const edits = s?.kind === 'area' && !ro;
+  const show = Boolean(s) && data?.canvas && (share || edits);
+  talkEl.hidden = !show;
+  if (!show) { talkEl.replaceChildren(); talkEl.classList.toggle('unsent', false); return; }
+  if (talkPlaced !== s.gen) { talkPlaced = s.gen; talkEl.setAttribute('data-at', talkAt(s)); }
+  const close = btn('×', () => setSelection(null), { class: 'btn icon', 'aria-label': t('Deselect'), title: t('Clears the selection (Esc)') });
+  let state;
+  if (s.shared) state = el('p', { class: 'state' }, el('span', { class: 'done' }, t('Sent to the AI (selection {id})', { id: s.shared.id })), ` ${selText(s)}${s.shared.said ? `, ${t('message "{said}"', { said: s.shared.said })}` : `, ${t('no message')}`}. ${t('The AI reads this selection and works on it.')}`);
+  else state = el('p', { class: 'state' }, el('b', {}, t('Selected: {sel}', { sel: selText(s) })), ' ', !share ? '' : caps.conceptPick ? t('The AI reads this when you talk to it in the AI chat. To tell a waiting AI right away, press [Send to AI].') : [el('span', { class: 'warn' }, t('Not sent to the AI yet.')), ` ${t('The message can be empty.')}`]);
+  talkEl.classList.toggle('unsent', share && !s.shared && !caps.conceptPick);
+  const lines = [state];
+  if (edits) {
+    const none = s.ready && !(s.under ?? []).length;
+    const why = none ? t('No visible piece in the selected area') : '';
+    const target = (tip) => (why ? { title: why, disabled: true } : { title: tip });
+    lines.push(el('div', { class: 'line', role: 'group', 'aria-label': t('Actions for the selected area') },
+      btn(t('Lift'), () => liftArea(true), target(t('Lifts the selected area off the topmost visible piece into a new piece. That part of the original piece is erased'))),
+      btn(t('Copy'), () => liftArea(false), target(t('Copies the selected area into a new piece. The original piece stays as it is'))),
+      btn(t('Erase'), () => eraseArea(), target(t('Erases the selected area from the topmost visible piece (makes it transparent)'))),
+      btn(t('Crop'), () => cropArea(), { title: t('Crops the canvas to the rectangle around the selected area') }),
+      btn(t('Adjust colors'), () => recolorArea(), target(t('Copies the selected area into a new piece so you can change its colors in the right panel'))),
+      share ? null : close));
+  }
+  if (share) {
+    const said = el('input', { type: 'text', 'data-keep': 'said', 'aria-label': t('Message about this selection'), placeholder: t('e.g. make this part brighter (optional)'), value: talk.said,
+      on: { input: (e) => { talk.said = e.target.value; }, keydown: (e) => { if (e.key === 'Enter' && !e.isComposing && selection) shareSelection(); } } });
+    lines.push(el('div', { class: 'line' }, said, btn(t('Send to AI'), shareSelection, { class: 'btn primary', title: t('Sends the selection and your message to the AI. The message can be empty') }), close));
+  }
+  talkEl.replaceChildren(...lines);
+}
+
+/** 뜨는 칸을 띄울 곳. 보통 위(top)이고, 고른 것이 그림 칸의 위쪽에 있어 가려지면 아래(bottom)다. 고를 때 한 번만 정한다. */
+function talkAt(s) {
+  const { h } = stageSize();
+  const boxes = s.kind === 'area' ? [s.box] : s.kind === 'point' ? [{ x: s.x, y: s.y, w: 1, h: 1 }] : s.list.map((id) => pieceById.get(id)?.box).filter(Boolean);
+  if (!boxes.length || !(h > 0)) return 'top';
+  const top = Math.min(...boxes.map((b) => sy(b.y)));
+  const bottom = Math.max(...boxes.map((b) => sy(b.y + b.h)));
+  return top < TALK_ZONE && bottom <= h - TALK_ZONE ? 'bottom' : 'top';
+}
+
+function renderStart() {
+  if (readOnly()) {
+    startEl.replaceChildren(el('p', { class: 'empty' }, t('No picture yet.')));
+    return;
+  }
+  const lim = limits();
+  const samples = data?.samples ?? [];
+  const zone = el('div', { id: 'drop', on: { click: (e) => { if (e?.target && typeof e.target.closest === 'function' && e.target.closest('button')) return; chooseFile('start'); } } },
+    icon('picture', 'big'),
+    el('p', { class: 'lead' }, t('Drop a picture file here, or click to choose one. You can also paste one (Ctrl+V).')),
+    el('p', { class: 'note' }, hostFiles()
+      ? t('PNG, JPEG, GIF and WebP pictures, with the longest side up to {side} pixels. WebP goes in as PNG.', { side: lim.side })
+      : t('Adding pictures needs AIC 0.3.11 or later. Update AIC and try again')),
+    el('div', { class: 'group' },
+      btn(t('Choose file'), () => chooseFile('start'), { class: 'btn primary' }),
+      samples.map((s) => btn(samples.length === 1 ? t('Start with sample') : t('Start with sample ({title})', { title: s.title }), () => startSample(s), { title: t('Starts with the built-in sample {title} ({id})', { title: s.title, id: s.id }) }))));
+  startEl.replaceChildren(zone);
+}
+
+function render() {
+  if (!concept) return;
+  if (!data?.canvas) { renderStart(); renderTalk(); return; }
+  updateBar();
+  keepFocus(() => {
+    fillSec(sec.info, infoParts());
+    fillSec(sec.sel, selParts());
+    renderTalk();
+    fillSec(sec.values, valueParts());
+    fillSec(sec.pieces, pieceListParts());
+    fillSec(sec.regions, regionParts());
+    fillSec(sec.images, imageParts());
+  });
+  drawSelCanvas();
+  drawOverlay();
+}
+
+// 아래 draw:begin 과 draw:end 사이는 src/draw.js 의 글 그대로다. build.mjs 가 맞추고 src/screen.test.ts 가 같은지 본다.
+// 논리의 renderOutput(코어가 PNG 로 저장하고 AI 가 read_image 로 보는 그림)과 이 화면이 같은 글로 그린다
+
+// draw:begin
+/** 숫자를 소수 셋째 자리까지 적는다. */
+function pdNum(v) {
+  const r = Math.round(Number(v) * 1000) / 1000;
+  return Number.isFinite(r) ? String(r === 0 ? 0 : r) : '0';
+}
+
+/** 행렬의 숫자는 여섯째 자리까지 적는다(돌림과 크기의 곱이라 자릿수가 더 필요하다). */
+function pdMat(m) {
+  return 'matrix(' + m.map((v) => { const r = Math.round(Number(v) * 1e6) / 1e6; return Number.isFinite(r) ? String(r === 0 ? 0 : r) : '0'; }).join(' ') + ')';
+}
+
+/** id 와 키에는 영문, 숫자, 밑줄, 줄표만 남긴다. */
+function pdName(s) {
+  return String(s).replace(/[^A-Za-z0-9_-]/g, '_');
+}
+
+/** 색은 #rrggbb 만 적는다. 모양이 틀리면 검정이다. */
+function pdColor(s) {
+  return /^#[0-9a-f]{6}$/.test(String(s)) ? String(s) : '#000000';
+}
+
+function pdIsIdentity(m) {
+  return !m || (m[0] === 1 && m[1] === 0 && m[2] === 0 && m[3] === 1 && m[4] === 0 && m[5] === 0);
+}
+
+/**
+ * 그림의 주소(href)는 셋만 적는다. 같은 그림 안의 #id, 코어가 그릴 때 작업의 파일로 바꿔 넣는 asset:<키>(png-editing.md 13.4절),
+ * data:image/png, jpeg, gif 의 base64 주소다. 그 밖이면 빈 글이다. 수 MB 의 글이라 앞만 견주고, 속성을 끝내는 따옴표와 < 가 없는지만 본다.
+ */
+function pdHref(s) {
+  const v = String(s);
+  if (v.length <= 210 && /^(#[A-Za-z0-9_-]{1,200}|asset:[A-Za-z0-9_-]{1,100})$/.test(v)) return v;
+  return /^data:image\/(png|jpeg|gif);base64,/.test(v.slice(0, 40)) && v.indexOf('"') < 0 && v.indexOf('<') < 0 ? v : '';
+}
+
+/**
+ * 모양 하나를 검정으로 그린다. 고른 모양 PNG(kind mask)는 검정에 알파로 저장한 것이라 그대로 쓴다.
+ * 보이는 곳(clip)은 알파로 읽는 mask 안에, 지운 곳(holes)은 흰 바탕 위에 검정으로 덮는 mask 안에 넣으므로 둘 다 검정이면 된다.
+ */
+function pdShape(s) {
+  let body = '';
+  if (s.kind === 'rect') body = '<rect x="' + pdNum(s.x) + '" y="' + pdNum(s.y) + '" width="' + pdNum(s.w) + '" height="' + pdNum(s.h) + '" fill="#000"/>';
+  else if (s.kind === 'ellipse') body = '<ellipse cx="' + pdNum(s.cx) + '" cy="' + pdNum(s.cy) + '" rx="' + pdNum(s.rx) + '" ry="' + pdNum(s.ry) + '" fill="#000"/>';
+  else if (s.kind === 'polygon') body = '<polygon points="' + s.points.map((p) => pdNum(p[0]) + ',' + pdNum(p[1])).join(' ') + '" fill="#000"/>';
+  else if (s.kind === 'mask') body = '<use href="#m-' + pdName(s.key) + '" x="' + pdNum(s.x) + '" y="' + pdNum(s.y) + '"/>';
+  return pdIsIdentity(s.m) ? body : '<g transform="' + pdMat(s.m) + '">' + body + '</g>';
+}
+
+/**
+ * 색 바꾸기를 filter 의 단계로 적는다. 바꾼 것이 없으면 빈 글이다. 차례는 색조, 채도, 밝기, 색 입히기다.
+ * 모든 단계는 입력 하나를 픽셀마다 바꾸는 것(feColorMatrix, feComponentTransfer)만 쓴다. 두 입력을 합치는 단계(feFlood 와
+ * feComposite)는 쓰지 않는다. 그림의 한 부분만 그릴 때(보기 조건) filter 의 영역이 그리는 곳 밖에 걸치면 resvg 가 두 입력의 크기가
+ * 다르다며 멈추고, 그러면 코어가 함께 꺼진다(2026-11-25 수달 그림의 구역 q.2.1 에서 확인).
+ */
+function pdFilterSteps(a) {
+  let out = '';
+  if (a.hue) out += '<feColorMatrix type="hueRotate" values="' + pdNum(a.hue) + '"/>';
+  if (a.saturate !== 1) out += '<feColorMatrix type="saturate" values="' + pdNum(a.saturate) + '"/>';
+  if (a.brightness !== 1) {
+    const k = pdNum(a.brightness);
+    out += '<feComponentTransfer><feFuncR type="linear" slope="' + k + '"/><feFuncG type="linear" slope="' + k + '"/><feFuncB type="linear" slope="' + k + '"/></feComponentTransfer>';
+  }
+  if (a.tint && a.tint.amount > 0) {
+    // 색마다 (1 - 양) × 원래 색 + 양 × 입힐 색. 알파는 그대로 두므로 보이는 곳에만 색이 든다
+    const c = pdColor(a.tint.color);
+    const t = a.tint.amount;
+    const keep = pdNum(1 - t);
+    const add = (i) => pdNum((parseInt(c.slice(i, i + 2), 16) / 255) * t);
+    out += '<feColorMatrix type="matrix" values="' + keep + ' 0 0 0 ' + add(1) + ' 0 ' + keep + ' 0 0 ' + add(3) + ' 0 0 ' + keep + ' 0 ' + add(5) + ' 0 0 0 1 0"/>';
+  }
+  return out;
+}
+
+/** 배치한 그림 파일의 사각형(네 꼭짓점을 감싼 것)이 그리는 곳과 넓이 있게 겹치는가. */
+function pdTouches(m, w, h, d) {
+  const xs = [m[4], m[0] * w + m[4], m[2] * h + m[4], m[0] * w + m[2] * h + m[4]];
+  const ys = [m[5], m[1] * w + m[5], m[3] * h + m[5], m[1] * w + m[3] * h + m[5]];
+  return Math.max.apply(null, xs) > d.x && Math.min.apply(null, xs) < d.x + d.w && Math.max.apply(null, ys) > d.y && Math.min.apply(null, ys) < d.y + d.h;
+}
+
+/**
+ * 그림의 정의(defs)와 조각들(body)을 따로 돌려준다. 화면은 정의를 그림 파일이 바뀔 때만 다시 넣는다.
+ * scene: { width, height, images: [{ id, width, height }], pieces: [{ id, image, hidden, matrix, clip, holes, adjust }], area? }
+ *   area 는 그림의 한 부분만 그릴 때의 사각형 { x, y, w, h } 다. 없으면 그림판 전체다.
+ *   pieces 는 아래에서 위로 그리는 차례다. matrix 는 조각의 배치 행렬 [a, b, c, d, e, f] 다.
+ * dataOf(name): 그림 파일 id 나 고른 모양의 key 를 주면 href 에 넣을 주소 전체를 돌려준다(data: 주소나 asset:<그림 파일 id>, 13.4절).
+ *   그리는 조각이 쓰는 이름만 묻는다. 그래서 묻는 이름을 모으면 출력에 든 그림을 안다.
+ * cull: 참이면 그리는 곳과 겹치지 않는 조각을 넣지 않는다. 파일로 낼 때(pdSvg, 보기 조건)는 꼭 켠다. 그리는 곳 밖에 통째로 나간
+ *   조각에 불투명도나 mask 가 있으면 resvg 가 멈추고 코어가 함께 꺼진다(2026-11-25 확인). 화면은 끄는 동안 조각의 요소를 써야
+ *   하므로 켜지 않는다(브라우저는 멈추지 않는다).
+ */
+function pdParts(scene, dataOf, cull) {
+  const sizeOf = {};
+  for (const im of scene.images) sizeOf[im.id] = im;
+  const shown = scene.pieces.filter((p) => !p.hidden && sizeOf[p.image]);
+  // 그리는 곳. 그림의 한 부분만 그릴 때(보기 조건)는 scene.area 가 그 사각형이고, 아니면 그림판 전체다
+  const drawn = scene.area || { x: 0, y: 0, w: scene.width, h: scene.height };
+  const usedImages = {};
+  const maskSeen = {};
+  let imageDefs = '';
+  let maskDefs = '';
+  let pieceDefs = '';
+  let body = '';
+  for (const p of shown) {
+    const im = sizeOf[p.image];
+    if (cull && !pdTouches(p.matrix, im.width, im.height, drawn)) continue;
+    const pid = pdName(p.id);
+    if (!usedImages[im.id]) {
+      usedImages[im.id] = true;
+      imageDefs += '<image id="i-' + pdName(im.id) + '" width="' + pdNum(im.width) + '" height="' + pdNum(im.height) + '" href="' + pdHref(dataOf(im.id)) + '"/>';
+    }
+    for (const s of p.clip.concat(p.holes)) {
+      if (s.kind !== 'mask' || maskSeen[s.key]) continue;
+      maskSeen[s.key] = true;
+      maskDefs += '<image id="m-' + pdName(s.key) + '" width="' + pdNum(s.w) + '" height="' + pdNum(s.h) + '" href="' + pdHref(dataOf(s.key)) + '"/>';
+    }
+    const area = ' maskUnits="userSpaceOnUse" x="0" y="0" width="' + pdNum(im.width) + '" height="' + pdNum(im.height) + '"';
+    let inner = '<use href="#i-' + pdName(im.id) + '"/>';
+    if (p.holes.length) {
+      pieceDefs += '<mask id="h-' + pid + '"' + area + '><rect x="0" y="0" width="' + pdNum(im.width) + '" height="' + pdNum(im.height) + '" fill="#fff"/>' + p.holes.map(pdShape).join('') + '</mask>';
+      inner = '<g mask="url(#h-' + pid + ')">' + inner + '</g>';
+    }
+    for (let i = p.clip.length - 1; i >= 0; i -= 1) {
+      pieceDefs += '<mask id="c-' + pid + '-' + i + '"' + area + ' mask-type="alpha" style="mask-type:alpha">' + pdShape(p.clip[i]) + '</mask>';
+      inner = '<g mask="url(#c-' + pid + '-' + i + ')">' + inner + '</g>';
+    }
+    let piece = '<g data-piece="' + pid + '"' + (pdIsIdentity(p.matrix) ? '' : ' transform="' + pdMat(p.matrix) + '"') + (p.adjust.opacity !== 1 ? ' opacity="' + pdNum(p.adjust.opacity) + '"' : '') + '>' + inner + '</g>';
+    const steps = pdFilterSteps(p.adjust);
+    if (steps) {
+      // filter 는 배치 밖에서 입히고, 영역은 언제나 그리는 곳(drawn) 그대로다. 조각의 배치 안에 두면 조각이 그리는 곳 밖으로 나갔을 때
+      // filter 의 영역이 그리는 곳과 겹치지 않아 resvg 가 멈추고 코어가 함께 꺼진다(2026-11-25 확인). 색만 바꾸는 단계라 배치와 차례를
+      // 바꿔도 결과가 같다
+      pieceDefs += '<filter id="f-' + pid + '" filterUnits="userSpaceOnUse" x="' + pdNum(drawn.x) + '" y="' + pdNum(drawn.y) + '" width="' + pdNum(drawn.w) + '" height="' + pdNum(drawn.h) + '" color-interpolation-filters="sRGB">' + steps + '</filter>';
+      piece = '<g filter="url(#f-' + pid + ')">' + piece + '</g>';
+    }
+    body += piece;
+  }
+  return { imageDefs: imageDefs, maskDefs: maskDefs, pieceDefs: pieceDefs, body: body };
+}
+
+/** 파일 하나로 저장할 SVG 글. 배경은 칠하지 않아 빈 곳은 투명하다. */
+function pdSvg(scene, dataOf) {
+  const parts = pdParts(scene, dataOf, true);
+  const w = pdNum(scene.width);
+  const h = pdNum(scene.height);
+  return '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '"><defs>' + parts.imageDefs + parts.maskDefs + parts.pieceDefs + '</defs>' + parts.body + '</svg>';
+}
+// draw:end
+
+// 화면 파일에 적힌 요소들. 위쪽 줄과 오른쪽 칸을 만들기 전에 모아 두어, 언어를 바꿀 때 사람의 입력이 든 요소는 건드리지 않는다
+const markupEls = Array.from(document.body.querySelectorAll('*')).filter((n) => n.localName !== 'script' && n.localName !== 'style');
+
+/** 화면 파일에 적힌 글(제목, 요소 안의 글, aria-label, title, placeholder)을 고른 언어로 바꾼다. 처음 언어를 알았을 때 한 번만 부른다. */
+function translateStatic() {
+  document.documentElement.lang = lang;
+  document.title = ko(document.title);
+  for (const n of markupEls) {
+    for (const a of ['aria-label', 'title', 'placeholder']) if (n.hasAttribute(a)) n.setAttribute(a, ko(n.getAttribute(a)));
+    for (const c of Array.from(n.childNodes ?? [])) if (c.nodeType === 3 && c.nodeValue.trim()) c.nodeValue = c.nodeValue.replace(c.nodeValue.trim(), ko(c.nodeValue.trim()));
+  }
+}
+
+/**
+ * 호스트가 알린 언어(capabilities 의 language, plugin-guide 4.4절)로 화면 글을 바꾼다. 'ko' 일 때만 한국어이고, 없거나 다른 값이면
+ * 영어 그대로다. 사람이 언어를 바꾸면 호스트가 화면을 다시 불러오므로 처음 한 번만 본다. 이미 영어로 만든 위쪽 줄과 오른쪽 칸은 다시 만든다.
+ */
+function applyLanguage(value) {
+  if (value !== 'ko' || lang === 'ko') return;
+  lang = 'ko';
+  translateStatic();
+  setMenu(null);
+  buildBar();
+  buildSide();
+  setSide(sideOpen);
+  setTool(tool);
+  applyView();
+}
+
+buildBar();
+buildSide();
+setSide(false);
+setTool('piece');
+if (typeof ResizeObserver === 'function') {
+  new ResizeObserver(() => { if (!data?.canvas) return; if (view.auto) fit(); else drawOverlay(); }).observe(stage);
+} else {
+  window.addEventListener('resize', () => { if (data?.canvas) { if (view.auto) fit(); else drawOverlay(); } });
+}
+
+parent.postMessage({ aic: 1, event: 'ready', rendered: true }, '*');
+capsReady = call('capabilities', {}).then((cap) => {
+  caps = { ...caps, ...(cap ?? {}) };
+  applyLanguage(caps.language);
+  // 고칠 수 있는 화면인지에 따라 그림을 맞추는 높이가 달라진다
+  if (concept) { if (data?.canvas && view.auto) fit(); render(); notePick(); }
+}, () => {});
+refresh();
+</script>
+</body>
+</html>

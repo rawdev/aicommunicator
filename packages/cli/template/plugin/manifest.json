@@ -1,0 +1,27 @@
+{
+  "id": "my.list",
+  "version": "0.1.0",
+  "dataVersion": 1,
+  "title": "List",
+  "license": "Apache-2.0",
+  "protocol": "0.1",
+  "logic": "logic.js",
+  "ui": "ui/index.html",
+  "icon": "ui/icon.svg",
+  "manual": "docs/manual.md",
+  "about": "A list screen that puts named lines in order. You or the AI add lines, rename them, delete them and move them up or down. This was made from the AIC plugin starter template, so the author should rewrite this introduction to say what the plugin does.",
+  "examples": [
+    {
+      "ask": "I want to write down things to do, one per line, and set their order",
+      "does": "The AI adds each thing you say as a line, and you rename lines or change their order with the up and down buttons on the screen."
+    },
+    {
+      "ask": "I want to clear away the finished ones",
+      "does": "You delete a line on the screen, or tell the AI which line to delete and it deletes it after checking with you."
+    }
+  ],
+  "requires": {
+    "os": "any",
+    "external": []
+  }
+}

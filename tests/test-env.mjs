@@ -1,0 +1,4 @@
+// npm test 가 시험 파일보다 먼저 읽는 환경(package.json 의 test). 시험이 켜는 코어와 aic start 가 npm 과 등록 사이트에 새 버전을 묻지 않게
+// 한다(035 14절). 새 버전 확인을 보는 시험(packages/core/src/registry/updates.test.ts, tests/e2e/updates.test.ts, cli.test.ts 의 그 시험)은
+// 이 값을 지우거나 env 를 따로 주고 가짜 npm 과 가짜 사이트를 쓴다. 시험 프로세스와 그 아래에서 켜는 프로세스가 이 값을 물려받는다.
+process.env.AIC_NO_UPDATE_CHECK = '1';
