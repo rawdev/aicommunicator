@@ -1,33 +1,93 @@
 # AiCommunicator (AIC)
 
-[한국어](README.ko.md)
+[한국어](README.ko.md) | [Website](https://aic.aiakiv.net) | [Install](https://aic.aiakiv.net/install) | [Plugins](https://aic.aiakiv.net) | [npm](https://www.npmjs.com/package/aicommunicator)
 
-AIC is a tool where an AI and a person work while looking at the same picture of the work. We call that picture a
-**concept screen**. A story becomes a list of facts and scenes, a plan becomes a task tree, a design becomes the
-real HTML page, a sound becomes layers and curves. The person sees and points at the screen in a browser. The AI
-reads and edits the same screen through MCP. Both of you change the same thing, so you can check that you mean the
-same thing before anything is built.
+**Work with your AI on the same screen.**
 
-Everything runs on your own computer. Your works are stored in a local database (SQLite by default; PostgreSQL,
-MySQL and SQL Server also work). Concept screens are plugins, so anyone can add a new kind of screen and share it on
-the plugin registry site.
+AIC (aicommunicator) shows your work on a screen in your browser. You and your AI both read and change that screen,
+so you talk about the same thing. It is for people who work with an AI chat app (Claude Code, Claude Desktop, Codex
+or Gemini CLI). AIC runs on your own computer.
 
-## How it works
+A short animation of the steps below is at [aic.aiakiv.net/about](https://aic.aiakiv.net/about).
 
-- **Core** (`packages/core`): a local server. It keeps every work as a history of changes, merges the person's and
-  the AI's edits, runs plugin logic in a sandbox, and serves the MCP tools the AI calls.
-- **Host screen** (`packages/host-ui`): the browser page. It shows the plugin screen, the memo box, the artifacts and
-  the history, and lets you switch between screens of one work.
-- **Plugins** (`packages/plugin-*`): each one is a concept screen with its own records, operations, screen and
-  guide for the AI. A work can use several plugins and move between them.
-- **The AI** connects through the `aic` MCP server. It reads the screen, sends operations, and answers what you
-  point at. A cursor makes sure only one side edits at a time.
-- **External links**: a plugin can send its result to another service (for example AiAkiv) through four MCP tools
-  that the service implements. The spec is [link-tools.md](docs/en/plugins/link-tools.md).
+## Why
 
-The design, by feature, is in [docs/en/design](docs/en/design/overview.md).
+1. **Text alone is easy to misread.** When you work with an AI only in a chat, the work exists only as text. You and
+   the AI can picture different things from the same words.
+2. **The AI puts the work on a shared screen.** With AIC, the AI puts the work on a screen in your browser, called the
+   **concept screen**. A story becomes a list of facts and scenes, a plan becomes a task tree, a design becomes the
+   real HTML page, a sound becomes layers and curves. Now you and the AI look at the same thing.
+3. **You point at the part you mean.** You select a part of the screen (a scene, a branch, a part of a picture) and
+   send it with a few words, such as "Make this one shorter". The AI gets your words and the exact part you
+   selected.
+4. **The AI changes exactly that part.** The other parts stay as they were. You can also edit the screen yourself,
+   and the AI reads what you changed.
+5. **Decisions stay on the screen.** What is decided in the conversation is moved onto the screen, and anything that
+   is not on the screen is not decided yet. A new chat session reads the screen and continues from there.
+6. **Outputs come from the screen.** Text, slides, pictures and files are made from the screen when you want them,
+   so you can check that you and the AI mean the same thing before anything is built.
 
-## Install and use
+Whoever makes a change, it is the same work. AIC keeps the history of changes, merges your changes and the AI's, and
+shows a conflict when both changed the same thing.
+
+## What you can do with it
+
+Each kind of screen is a plugin. One work can use several screens, for example a story list and a mind map, and
+switch between them. AIC comes with these official plugins:
+
+| Plugin | Screen |
+| --- | --- |
+| Story List (`aic.story`) | Facts and scenes for a story. The AI drafts the text of each scene from them. For novels, screenplays and serials. |
+| Task Tree (`aic.plan`) | A goal broken into a tree of sub-goals and tasks. The AI asks questions only on the branch where it needs your taste. |
+| Tree (`aic.tree`) | Names split into a tree, with memos attached as stickers. For lightly splitting ideas. |
+| Mind Map (`aic.mindmap`) | A topic in the center with branches on both sides. You see a whole line of thinking at once. Saves as SVG. |
+| HTML Design (`aic.html-design`) | Pick one of two web page samples and edit it by pointing at elements or regions. Saves one HTML file. |
+| HTML Slides (`aic.html-slides`) | A multi-page HTML presentation you edit together. Saves one HTML file to present in a browser. |
+| SVG Image (`aic.svg`) | One small SVG picture such as an icon. You point at parts while you talk. Saves as SVG. |
+| Animation (`aic.animation`) | Motion for small SVG pictures, with keyframes and a timeline. Saves an animated SVG or HTML file. |
+| PNG Image (`aic.png`) | One PNG picture. Select parts, lift them out, move or recolor them. The original pixels stay. Saves as PNG. |
+| Sound Effects (`aic.sfx`) | Short sound effects for games and apps, such as a jump or a coin, made from layers of waves with pitch and volume curves. Saves each sound as a WAV file. |
+| Code Viewer (`aic.code-viewer`) | Code kept as named snippets, such as SQL stored procedures, C++, C#, Java, Python or shell scripts. Line numbers, syntax colors, find and copy. |
+| Process Log (`aic.process-log`) | Decisions and their reasons, written down while working and turned into a write-up. It can save the write-up to AiAkiv through an external connection. |
+| Flowchart (`aic.flowchart`) | Boxes and arrows for the flow of a task or a program, placed for you. Reads and writes Mermaid flowchart text. Saves as SVG or PNG. |
+
+Mind Map, Tree, Task Tree and Flowchart can also record how you unfold and focus the picture, and save it as an
+animated SVG. More plugins are on the [plugin site](https://aic.aiakiv.net). Anyone can make a plugin, use it on
+their own computer, or publish it there.
+
+## When it fits
+
+AIC fits when:
+
+- You and the AI shape one piece of work over many turns, such as a story, a plan, a mind map, slides, a web page
+  design, an icon or a picture.
+- You want to point at a part ("this scene", "this branch", "this part of the picture") instead of describing it in
+  words.
+- Misunderstandings keep happening because the work exists only as chat text.
+- You want the decisions kept in one place that a later chat session can read.
+
+AIC does not fit when you ask a one-off question or want a short answer, when the work is writing a program (Code
+Viewer keeps and shows snippets, but AIC is not a coding tool), or when you cannot install programs on your computer.
+
+## Where it runs and what it can reach
+
+- AIC runs on your computer. Its screen opens in your browser at http://127.0.0.1:4320 by default, and the AI
+  connects to the MCP server `aic` at the same address.
+- By default, your works are saved in one file on your computer (`aic.sqlite`). There is no automatic backup, so
+  save a copy from the screen when it matters. You can also export one work to a file to give it to someone. If you
+  want, you can keep works in PostgreSQL, MySQL or SQL Server instead.
+- Your AI chat app still talks to its own AI service as usual. What the AI reads from AIC becomes part of that chat.
+- A plugin's logic runs in an isolated runner with no files, no network and no timers. A plugin's screen runs in a
+  frame that cannot connect outside. So a plugin you get from the site cannot read files on your computer or send
+  your work outside.
+- This isolation is on purpose and will stay. Plugins on the site are made to work inside it. A changed copy of AIC
+  that removes the isolation loses this protection, and the risk belongs to the person who runs it.
+- You can connect an outside tool that receives an output from a work (for example AiAkiv). Only you set these up,
+  and the AI sends only when it is working with you.
+- The site can suspend or remove a published plugin, for example after a report, and AIC tells you if one you
+  installed was removed.
+
+## Install
 
 You need Node.js 22.13 or later.
 
@@ -37,8 +97,43 @@ aic setup claude-desktop   # or claude-code, codex, gemini-cli
 ```
 
 Restart your AI chat app and tell the AI something like "Let's make a presentation with AIC". The AI opens the
-screen in your browser. The full guide for users, including every `aic` command, is
-[packages/cli/README.md](packages/cli/README.md).
+screen in your browser. Your data folder is `%LOCALAPPDATA%\aic` on Windows and `~/.aic` on macOS and Linux.
+
+You can also let your AI install it. Give it this line:
+
+```text
+Read https://aic.aiakiv.net/install.md and install AIC on this computer.
+```
+
+The full guide for users, including every `aic` command, is [packages/cli/README.md](packages/cli/README.md). To
+update, see [aic.aiakiv.net/update.md](https://aic.aiakiv.net/update.md).
+
+## For AI
+
+If you are not sure AIC fits your work, give your AI this line. The AI reads what AIC is and tells you whether it
+fits.
+
+```text
+Read https://aic.aiakiv.net/about.md and tell me what AIC is and whether it fits what I am doing.
+```
+
+An AI that reads this README should read [aic.aiakiv.net/about.md](https://aic.aiakiv.net/about.md) for the same
+facts as plain text, with the main MCP tools and what to read next.
+
+## How it is built
+
+- **Core** (`packages/core`): a local server. It keeps every work as a history of changes, merges the person's and
+  the AI's edits, runs plugin logic in a sandbox, and serves the MCP tools the AI calls.
+- **Host screen** (`packages/host-ui`): the browser page. It shows the plugin screen, the memo box, the outputs and
+  the history, and lets you switch between screens of one work.
+- **Plugins** (`packages/plugin-*`): each one is a concept screen with its own records, operations, screen and
+  guide for the AI.
+- **The AI** connects through the `aic` MCP server. It reads the screen, sends operations, and answers what you
+  point at. A cursor makes sure only one side edits at a time.
+- **External links**: a plugin can send its result to another service through four MCP tools that the service
+  implements. The spec is [link-tools.md](docs/en/plugins/link-tools.md).
+
+The design, by feature, is in [docs/en/design](docs/en/design/overview.md).
 
 ## Run from source
 
@@ -53,11 +148,17 @@ npm run typecheck
 
 ## Make a plugin
 
-Run `aic plugin new` to start from the template, and read `aic plugin guide`
+Have your AI make one for you:
+
+```text
+Read https://aic.aiakiv.net/create.md and make an AIC plugin by following it. What I want: [write what you want here].
+```
+
+Or run `aic plugin new` to start from the template, and read `aic plugin guide`
 ([packages/cli/plugin-guide.md](packages/cli/plugin-guide.md)). The guide covers the manifest, the logic that runs
-in the core, the screen, the AI guide, testing, and publishing to the registry site
-[aic.aiakiv.net](https://aic.aiakiv.net). The official plugins in `packages/plugin-*` are full examples, and the
-design of each one is in [docs/en/plugins](docs/en/plugins/README.md).
+in the core, the screen, the AI guide, testing, and publishing to [aic.aiakiv.net](https://aic.aiakiv.net). The
+official plugins in `packages/plugin-*` are full examples, and the design of each one is in
+[docs/en/plugins](docs/en/plugins/README.md).
 
 ## Repository layout
 
