@@ -43,7 +43,7 @@ export const defaultTransport: TransportFactory = (_name, def, secrets, http) =>
  * 표준 입출력 서버가 보낸 줄 하나가 읽기 버퍼 한도를 넘었다. MCP SDK(1.32)의 ReadBuffer 가 이 글로 오류를 내고 연결을 닫는다. SDK 가
  * 글을 바꾸면 tests/conformance/link-policy.test.ts 의 표준 입출력 시험이 알린다.
  */
-function stdioOverflow(e: unknown): boolean {
+export function stdioOverflow(e: unknown): boolean {
   return e instanceof Error && /ReadBuffer exceeded maximum size/.test(e.message);
 }
 

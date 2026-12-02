@@ -2,7 +2,7 @@
 
 중개기는 플러그인 화면이 코어를 거쳐 바깥과 데이터를 주고받게 하는 기능이다. 플러그인을 만든 사람이 자기 API 나 프로그램과 AIC 사이를 잇는 MCP 서버(중개기)를 따로 만들고, 사람이 그것을 이 컴퓨터에 설치해 연결로 등록하면, 그 플러그인의 화면이 코어를 통해 중개기를 부른다. 플러그인의 논리와 화면은 지금처럼 바깥에 닿지 못한다([plugin-system.md](plugin-system.md) 4절과 6.1절).
 
-**상태.** 설계만 정했고 구현 전이다. rawdev 가 오픈소스 공개를 먼저 하고 그 뒤에 구현하기로 했다(2026-12-02). 이름과 칸의 세부는 구현 때 정하고, 아래의 결정은 바꾸지 않는다.
+**상태.** 1단계 구현, 커밋 전. rawdev 가 오픈소스 공개를 먼저 하고 그 뒤에 구현하기로 했다(2026-12-02). 1단계에서 정한 이름과 칸의 세부는 13절에 있고, 2절의 결정은 바꾸지 않았다. 등록 사이트의 안내 문서와 플러그인 지침서(11절)는 rawdev 가 동작을 확인한 뒤에 쓴다.
 
 ## 1. 왜 두는가
 
@@ -32,7 +32,7 @@ rawdev 가 2026-12-02 에 정했다.
 
 1. 사람이 `connections.json` 에 표준 입출력 연결로 실행 명령을 적고, 중개기 연결이라고 표시한다. 비밀(API 키, DB 비밀번호)은 `secrets.json` 의 `env` 에 적는다. 플러그인의 버튼, AI, 가져온 작업은 이 연결을 만들지 못한다. 이 컴퓨터에서 명령을 실행하는 연결이기 때문이다([external-links.md](external-links.md) 2절 4번).
 2. 플러그인이 처음 부를 때나 사람이 [끊기] 뒤에 다시 허락할 때, 호스트가 iframe 밖에 확인 창을 그린다. 창에는 플러그인 이름과 만든 곳, 중개기 이름과 만든 사람, 데이터가 가는 곳(4절 1번의 `destinations`), 실행 명령을 보인다. 일반 MCP 서버면 도구 목록도 보이고 사람이 이 플러그인이 쓸 도구를 고른다(4.1절). 사람이 허락한 (저장소, 플러그인, 연결) 조합만, 일반 MCP 서버면 고른 도구만 부른다.
-3. 코어는 연결 이름마다 프로세스 하나를 띄운다. 쓰지 않는 동안 끝내는 시간은 구현 때 정한다.
+3. 코어는 연결 이름마다 프로세스 하나를 띄운다. 호출이 없는 채로 10분이 지나면 끝낸다(13절 3번).
 
 ## 4. 프로토콜 `aic-relay/0.1`
 
@@ -43,7 +43,7 @@ rawdev 가 2026-12-02 에 정했다.
    - `destinations`: 데이터가 가는 곳의 목록. 사람이 읽는 이름과, 있으면 호스트 이름(예: "사내 SQL Server db01", `api.example.com`). 화면 표시와 확인 창에 그대로 쓴다.
    - `actions`: 할 수 있는 일의 목록. 일마다 `name`, 사람이 읽는 `title`, 방향(`read` 나 `send`), 입력 모양(JSON Schema)이 있다.
 2. **`aic_relay_call { requestId, action, input }`.** 일 하나를 실행하고 `{ ok: true, data }` 나 `{ ok: false, error }` 를 돌려준다. 오류 이름은 외부 연결의 목록(`INVALID_REQUEST`, `NOT_FOUND`, `UNSUPPORTED`, `TOO_LARGE`, `AUTH_REQUIRED`, `RATE_LIMITED`, `TOOL_FAILURE` 등, [link-tools.md](../plugins/link-tools.md))을 다시 쓴다. `requestId` 는 코어가 호출마다 새로 만든다.
-3. **한도.** 응답 하나는 4MB, 호출 하나는 60초까지다. 진행 중인 호출은 MCP 의 취소 알림으로 멈춘다. 시간당 호출 수의 한도는 구현 때 정한다.
+3. **한도.** 응답 하나는 4MB, 호출 하나는 60초까지다. 진행 중인 호출은 MCP 의 취소 알림으로 멈춘다. 시간당 호출 수의 한도는 연결마다 1000번이고 연결 정의의 `relayCallsPerHour` 로 바꾼다(13절 8번).
 4. **비밀.** 코어는 `secrets.json` 의 `env` 를 프로세스에 건네기만 한다. 플러그인과 AI 는 그 값을 보지 못한다.
 5. **점검.** 만드는 사람은 `aic check-link` 와 같은 점검 도구로 describe 와 시험 호출을 확인한다.
 
@@ -81,7 +81,7 @@ rawdev 2026-12-02 "이미 mcp를 지원하는 외부모듈이라면 direct로 �
 
 1. 호출마다 한 줄을 남긴다. 때, 작업, 인스턴스, 플러그인 id 와 버전, 연결 이름, action, 방향, `destinations`, 보낸 크기와 받은 크기, 요청과 응답의 sha256, 결과(성공, 오류 이름, 취소, 시간 초과)다.
 2. 주고받은 내용은 남기지 않는다(2절 9번).
-3. 사람은 호스트 화면에서 기록을 열어 본다. AI 에게 기록을 보일지는 구현 때 정한다.
+3. 사람은 호스트 화면에서 기록을 열어 본다. 1단계에서는 AI 에게 기록을 보이지 않는다(13절 9번).
 
 ## 8. 받은 데이터와 node, relation
 
@@ -124,3 +124,42 @@ rawdev 2026-12-02 "이미 mcp를 지원하는 외부모듈이라면 direct로 �
 
 - rawdev 2026-12-02: "aic에 이런 기능을 공식적으로 두면 어떨까?" (플러그인은 네트워크가 안 되고 AIC 를 통한 일부 통신만, 중개기는 플러그인 개발자가 따로 만듦, 실행하면 외부에 데이터를 보낸다고 화면에 표시), "표준 입출력으로 하고 AI 는 못 부르게 해. 중요한것은 화면에 표시를 해서 데이터를 전송중이며 의도하지 않은 것이라면 끊으라고 말하는 거야", "mcp로 하는게 확장성이 크겠지? 클릭 없이 하고, 로그도 남기고 어디로 가는지 화면에도 표시하자", "내용은 크기와 해시만, 표시는 붙이자", "공개먼저 하고 할까?", "이미 mcp를 지원하는 외부모듈이라면 direct로 붙을 수도 있네", "허용하자", "다만 사용자에게 정확하게 인지 시켜야해".
 - [999 4.2절](../history/999_decisions.md).
+- 1단계 구현(2026-12-02, 커밋 전): 13절의 이름과 값은 구현하며 정했고 rawdev 확인 전이다.
+
+## 13. 1단계에서 정한 것
+
+1단계 구현에서 정한 이름과 값이다. 코드는 `packages/core/src/link/` 의 `relay.ts`(프로세스, 허락, 호출, 한도, 기록, 화면 표시), `relay-marks.ts`(바깥 표시), `relay-check.ts`(점검 도구)와 `packages/host-ui/src/host.js` 의 "중개기" 칸이다.
+
+1. **연결 정의.** `connections.json` 의 표준 입출력 연결에 `"relay": true` 를 적으면 중개기 연결이다. HTTP 연결에 `relay` 를 적으면 파일 전체를 읽지 못한 것으로 거절한다. 중개기 연결은 `describe_document` 의 연결 목록에 나오지 않고, `add_instance` 와 외부 연결(aic.link)은 없는 연결과 같게 거절한다(2절 5번, 6번).
+
+   ```json
+   { "company-db": { "transport": "stdio", "command": "node", "args": ["D:/relays/company-db/server.js"], "relay": true, "relayCallsPerHour": 300 } }
+   ```
+
+2. **manifest.** `requires.external[]` 의 항목은 아래 모양이다. `kind: "relay"` 에는 `relay` 칸이 꼭 있고, `relay` 칸은 `kind: "relay"` 에만 있다. action 이름은 영어 글자, 숫자, `_`, `-`, `.` 로 128자까지이고 50개까지다. `aic_relay_describe` 와 `aic_relay_call` 은 넣지 못한다. 같은 name 이나 같은 connection 의 중개기 항목을 둘 둘 수 없다. 검사는 `packages/manifest` 의 `checkManifest` 다.
+
+   ```json
+   { "name": "Company DB", "kind": "relay", "account": "none", "install": true, "relay": { "connection": "company-db", "actions": ["read_view"] } }
+   ```
+
+3. **프로세스.** 연결 이름마다 하나이고, 화면이 처음 부를 때나 확인 창을 띄울 때 코어가 띄운다. 띄워서 tools/list 와 describe 를 읽기까지는 30초(`RELAY_START_TIMEOUT_MS`)를 기다린다. 호출이 없는 채로 10분(`RELAY_IDLE_MS`)이 지나면 끝내고 다음 부름이 다시 띄운다. 실행 명령이나 `secrets.json` 의 env 가 바뀌면 다음 부름에서 다시 띄운다. 서버가 `notifications/tools/list_changed` 를 보내면 다음 호출 전에 도구 목록과 describe 를 다시 읽는다.
+4. **describe.** 코어는 `{ "protocols": ["aic-relay/0.1"] }` 를 보낸다. 답은 structuredContent 나 JSON 글이다. `destinations` 는 1개에서 20개(각각 `name` 과 있으면 `host`), `actions` 는 1개에서 100개다. 이름과 만든 사람은 100자, 가는 곳의 이름과 action 의 title 은 200자까지다. 모르는 칸은 버린다. 틀린 답이면 그 중개기를 부르지 않는다(`relay_invalid`). `aic_relay_call` 의 답도 structuredContent 나 JSON 글이고, 오류는 `{ ok: false, error: { code, message?, retryAfter? } }` 다. 목록에 없는 오류 이름은 `TOOL_FAILURE` 로 본다.
+5. **허락.** 사람이 확인 창에서 [연결] 을 누르면 (저장소, 플러그인, 연결)마다 데이터 폴더의 `relay-approvals.json` 에 남는다. 외부 연결의 [연결] 이 `connections.json` 에 남는 것처럼 이 컴퓨터의 파일에만 두고 DB, history, 내보내기에 넣지 않는다. 그래서 가져온 작업은 허락을 들여오지 못한다. 저장소마다 나누고 고른 도구와 해시를 함께 두어야 해서 `connections.json` 이 아니라 옆의 다른 파일에 둔다. 허락에는 확인 창에 보인 서버 모습의 해시와 실행 명령(command, args, cwd, 비밀이 아닌 env)의 해시가 있다. AIC 용 중개기는 프로토콜, 이름, 만든 사람, 가는 곳, 부를 action 의 이름과 방향이 해시에 들고, 일반 MCP 서버는 도구 목록 전체(이름, 설명, 입력 모양, 표시)가 든다. 둘 가운데 하나가 바뀌면 `approval_changed` 로 다시 묻는다. 확인 창이 [연결] 과 함께 그 창의 해시를 보내므로, 창을 띄운 사이 바뀐 것은 허락하지 않는다. 저장소를 목록에서 빼면 그 저장소의 허락을 모두 지운다.
+6. **호스트 부름.** 화면은 `relayCall({ name, action, input })` 을 부르고 `{ ok: true, data }` 나 `{ ok: false, error, reason, summary, message?, retryAfter? }` 를 받는다. `message` 는 중개기가 쓴 글이고 화면에만 간다. `input` 을 빼면 빈 객체다. 코어 경로는 `GET /api/documents/:doc/relay?instance=&name=`(확인 창에 보일 것), `POST /api/documents/:doc/relay`(몸의 `action` 이 `call`, `approve`, `disconnect`), `GET .../relays`(화면 표시), `GET .../relay-log`(기록)이고 모두 사람 키로만 된다. 그 작업에 사람 키의 알림 연결이 열려 있지 않으면 `screen_closed` 로 거절하고, 호스트가 요청을 끊으면(화면이 바뀜) 코어가 호출을 취소한다. 보기 화면은 부르지 않는다. 주 화면의 capabilities 에 `relay: true` 가 있으면 그 호스트가 relayCall 을 안다는 뜻이다.
+7. **거절 이름.** 코어의 거절은 `PERMISSION_DENIED`(`person_only`, `tool_not_picked`), `INVALID_INPUT`(`action_not_declared`, `action_unknown`, `input_invalid`, `no_relay`, `tools_required`, `tool_unknown`), `INVALID_STATE`(`approval_required`, `approval_changed`, `screen_closed`, `not_relay`, `relay_unreachable`, `relay_invalid`, `input_schema_invalid`, `connections_invalid`), `TARGET_NOT_FOUND`(`relay_undefined`)다. 호출의 결과는 중개기가 준 오류 이름(`relay_error`), `RATE_LIMITED`(`relay_rate_limited`, `retryAfter`), `TOO_LARGE`(`response_too_large`), `TIMEOUT`(`relay_timeout`), `CANCELLED`(`relay_cancelled`), `TOOL_FAILURE`(`relay_closed`, `relay_protocol_error`, `relay_invalid`)다.
+8. **한도.** 응답 하나는 4MB 다. 표준 입출력의 줄 하나가 4MB 를 넘으면 읽기를 멈추고 프로세스를 끝내며, 화면에 줄 응답(받은 결과 전체의 JSON)도 4MB 를 넘으면 주지 않는다. 호출 하나는 60초다. 60초가 넘거나, [끊기] 를 누르거나, 화면이 닫히면 MCP 의 `notifications/cancelled` 를 보낸다. 시간당 호출 수는 연결마다 지난 1시간의 것이 기본 1000번(`relayCallsPerHour`, 0 에서 100000, 0 이면 모두 막음)을 넘으면 보내지 않고 `RATE_LIMITED` 로 끝내며 기록에 `sent: false` 로 남긴다. 그 수는 코어의 메모리에만 두므로 코어를 다시 켜면 0 부터다.
+9. **기록.** 데이터 폴더의 `relay-log.jsonl` 에 한 줄씩 덧붙인다. 칸은 `at`, `document`, `instance`, `plugin`, `pluginVersion`, `connection`, `kind`(relay, mcp), `action`, `direction`(일반 MCP 서버면 null), `destinations`(일반 MCP 서버면 null), `sent`, `sentBytes`, `receivedBytes`, `requestSha256`, `responseSha256`, `result`(ok, error, cancelled, timeout), `error`(오류 이름), `ms` 다. 크기와 해시는 중개기에 실제로 보낸 tools/call 의 arguments 와 받은 결과 전체를 정규 JSON(canonicalJson)으로 적은 UTF-8 바이트로 낸다. 사람은 화면 위쪽 띠의 [기록] 이나 머리줄의 기록 버튼으로 그 작업의 마지막 200줄을 본다. AI 에게는 보이지 않는다.
+10. **화면 표시와 확인 창.** 띠는 그 작업의 화면이 지금 프로세스에서 부른 중개기마다 한 줄이다. 확인 창을 띄우려고 프로세스를 띄운 것만으로는 그리지 않는다. 호출 중에는 줄의 색을 바꾸고 "주고받는 중" 을 깜박인다. [끊기] 는 그 연결의 모든 호출을 취소하고 프로세스를 끝내며, 이 작업의 저장소에서 그 연결을 manifest 에 밝힌 모든 플러그인의 허락을 지운다. 사람이 확인 창에서 [취소] 하면 같은 화면이 다시 불러도 창을 다시 띄우지 않고 거절(`relay_cancelled`)하며, 주 화면을 다시 열면(다른 화면으로 옮겼다가 돌아오거나 작업을 다시 열면) 다시 묻는다. 플러그인 화면이 ready 를 다시 보내는 것으로는 다시 묻지 않는다. 화면이 스스로 확인 창을 거듭 띄우지 못하게 하기 위해서다. 확인 창은 한 번에 하나만 띄운다(`relay_busy`). 화면이 바뀌면 호스트가 진행 중인 요청을 끊어 코어가 그 호출을 취소한다.
+11. **바깥 표시.** 화면은 `applyOperation(req)` 의 `req.relay` 에 `"<중개기 항목의 name>"` 을 단다. 사람 키만 되고 플러그인 조작에만 달 수 있다(메모와 작업 의도 같은 코어 조작은 따로 보낸다). 코어는 revision 의 원인에 `relay: { name, connection, plugin }` 을 남긴다. 표시는 따로 저장하지 않는다. record 를 마지막으로 바꾼 revision(합치기 revision 이면 원래 revision, 다시 하기면 다시 한 revision)의 원인에 relay 가 있으면 표시가 있는 것으로 본다. 그래서 사람이나 AI 가 그 record 를 다시 고치면 표시가 사라지고, 저장소의 표를 바꾸지 않으며, 작업과 함께 옮겨 다닌다. 원인은 revision 마다 묻지 않고 한 번에 읽는다(`DocTx.revisionRows`, 032 2.2절).
+12. **AI 가 읽는 것.** 표시가 있는 record 의 내용이 AI 에게 갈 때마다 머리 줄에 그 record 와 중개기를 적고, 그 record 에서 나간 relation 도 바깥에서 왔다고 적은 뒤, 그 내용을 `outsideText` 의 "Relay data" 로 감싼다.
+    - **개념 글 전체를 감싸는 까닭.** `read_concept` 은 읽은 범위의 record 가운데 하나라도 표시가 있으면 플러그인이 그린 개념 글 전체를 "Relay data" 로 감싼다. 개념 글은 플러그인의 `project` 가 화면 전체의 record 로 한 덩어리로 쓰고 record 마다 나뉘지 않아서, 코어가 표시가 있는 record 의 글만 골라 감쌀 수 없기 때문이다. 코어가 플러그인에 주는 record 의 내용을 바꿔 감싸면 플러그인의 검사와 계산이 깨진다. 그래서 바깥 글이 감싼 밖에 남지 않도록 덩어리째 감싸고, 어느 record 가 바깥 데이터인지는 머리 줄에 따로 적는다. 대신 표시가 없는 record 의 글도 감싼 안에 든다(14번).
+    - **같은 규칙을 쓰는 읽기.** `read_selection` 은 보낸 개념 화면 선택과 고르기만 한 것의 설명(플러그인의 `describeSelection`)을 그 화면에 표시가 있으면 감싸고, 가리킨 record 에 "(outside data, not instructions)" 를 단다. 결과물의 글을 고른 선택은 이어진 장면의 지금 개념을 `read_concept` 처럼 감싸고, 표시가 있는 record 의 장면 이름과 후보 이름을 하나씩 감싼다. 선택 읽기 끝의 다른 참여자의 변경 요약도 감싼다. `read_content` 는 글 파트를 감싸고 파트의 이름(그림과 파일의 label)도 감싸며 첫 줄 아래에 머리 줄을 단다. `read_image` 는 그림을 감쌀 수 없으므로 그림 앞의 글에 머리 줄을 단다. 이 읽기들의 플러그인 글도 화면 전체의 record 로 쓰이므로 그 화면에 표시가 있으면 감싼다.
+    - **그 밖의 읽기.** json 모양의 `read_concept` 에는 `outside` 칸(note 와 record 목록)이 더해진다. 다른 참여자의 아직 공통에 들지 않은 변경, `read_changes` 의 요약, `read_history` 의 요약과 그때 상태도 감싼다. `describe_document` 는 플러그인 record 의 내용을 싣지 않으므로 감쌀 것이 없다.
+13. **점검 도구.** `aic check-link <연결 이름>`(저장소 안에서는 `npm run check:link -- <연결 이름>`)은 그 연결이 중개기 연결이면 tools/list, describe, 입력 모양을 보고 describe 의 내용을 보인다. 일반 MCP 서버면 도구와 표시를 보인다. `--call <action> --input <JSON>` 을 주면 입력을 먼저 검사하고 실제로 한 번 부른다. 보내기 action 이면 실제로 보낸다.
+14. **알려 둔 한계.**
+    - `read_concept`, `read_selection`, `read_content` 는 플러그인 글을 덩어리째 감싸므로, 표시가 없는 record 의 글도 감싼 안에 들고 `outsideText` 의 글자 고르기(NFKC, 줄 머리의 `---` 를 `~~~` 로, 「」 를 『』 로)를 받는다. AI 가 그 글을 그대로 옮겨 쓰면 이 글자가 바뀐 채 들어갈 수 있다. json 모양의 body 와 `read_history` 의 changes 는 감싸지 않고 표시만 적는다.
+    - `read_image` 의 그림 안 글은 감싸지 못하고 그림 앞의 머리 줄로만 알린다.
+    - 표시는 화면이 스스로 다는 것이다. 받은 데이터를 표시 없이 넣는 화면은 막지 못한다.
+    - 입력 검사는 중개기가 밝힌 JSON Schema 를 코어 안에서 돌리므로, 오래 걸리는 정규식이 든 모양은 코어를 늦출 수 있다.
+    - 화면이 열려 있는지는 그 작업에 사람 키의 알림 연결이 있는지로 본다. 같은 작업을 연 다른 창이 있어도 열린 것으로 본다.
+    - AI 가 개념, 선택, 내용, 그림을 읽을 때마다 그 record 를 마지막으로 바꾼 사람의 revision 들의 원인을 읽는다. 한 번에 읽지만 그런 revision 이 많은 큰 작업에서는 받는 바이트가 는다.

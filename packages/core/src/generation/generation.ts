@@ -24,6 +24,7 @@ import { toPendingChange, type StateView } from '../history/history.ts';
 import type { Reads } from '../reads/reads.ts';
 import { describeConceptPick, describeConceptSelection, humanConceptSelection, livePicks, PICK_LABEL, PICK_RULE } from '../concept/concept.ts';
 import { pickAge, pickSlot, type TextPick } from '../concept/picks.ts';
+import { RELAY_WRAPPED, relayCauses, relayHeadline, relayLine, relayName, relayWrapped, screenRelayMarks, type RelayMark } from '../link/relay-marks.ts';
 import { PluginCallError } from '../runner/runner.ts';
 import type { ArtifactRow, DocTx, GenerationRow, ParticipantRow, SelectionRow } from '../store/store.ts';
 import { creatingInstance } from '../switch/editing.ts';
@@ -369,11 +370,12 @@ export class Generations {
     return { scenes, materialChanged };
   }
 
-  private changesText(c: GenerationChanges | null, problem: PluginProblem | null): string {
+  /** named 는 장면 이름을 AI 에게 보일 모양으로 바꾼다. 바깥 표시가 있는 장면의 이름은 감싼다(relay.md 8.2절). */
+  private changesText(c: GenerationChanges | null, problem: PluginProblem | null, named: (id: string, label: string) => string = (_id, label) => label): string {
     if (!c) return `Changed since it was made: unknown because of a plugin error (${problem?.code ?? 'PLUGIN_FAILURE'})`;
     const scenes = c.scenes.filter((s) => s.state !== 'same');
     if (scenes.length === 0 && !c.materialChanged) return 'Changed since it was made: nothing';
-    const parts = scenes.map((s) => `${s.key} ${s.label} ${s.state === 'deleted' ? 'deleted' : 'scene changed'}`);
+    const parts = scenes.map((s) => `${s.key} ${named(s.key, s.label)} ${s.state === 'deleted' ? 'deleted' : 'scene changed'}`);
     if (c.materialChanged) parts.push('material changed (characters, facts, work intent, reference memos and so on)');
     return `Changed since it was made: ${parts.join(', ')}`;
   }
@@ -574,14 +576,22 @@ export class Generations {
     );
   }
 
-  /** 선택 읽기 끝의 기준과 다른 참여자의 변경, 알림, 부딪힘. 두 종류의 선택 읽기가 같은 글을 쓴다. */
+  /**
+   * 선택 읽기 끝의 기준과 다른 참여자의 변경, 알림, 부딪힘. 두 종류의 선택 읽기가 같은 글을 쓴다. 사람의 화면이 중개기에서 받은 데이터로 만든
+   * 변경은 요약을 바깥 자료로 감싼다(relay.md 8.2절).
+   */
   private async selectionTail(tx: DocTx, p: string) {
       const base = (await tx.latestRevision())!;
       const context = await this.engine.responseContext(tx, p, `h${await tx.lastMergeBaseSeq(p)}`);
+      const relays = await relayCauses(tx, context.others_pending.map((x) => x.revision));
+      const summaryOf = (x: { revision: string; summary: string }) => {
+        const relay = relays.get(x.revision);
+        return relay ? relayLine(x.summary, relay) : x.summary;
+      };
       const tail = [
         `Base revision ${base}. You can use this response as the base of the next operation.`,
         context.others_pending.length
-          ? `Changes by other participants not yet in the shared history: ${context.others_pending.map((x) => `${x.revision} ${x.summary}`).join(' / ')}`
+          ? `Changes by other participants not yet in the shared history: ${context.others_pending.map((x) => `${x.revision} ${summaryOf(x)}`).join(' / ')}`
           : 'Changes by other participants not yet in the shared history: none',
         context.notices.length ? `Notices: ${context.notices.map((n) => `${n.kind} ${n.record}`).join(', ')}` : 'Notices: none',
         context.conflicts.length ? `Conflicts the person must choose: ${context.conflicts.map((c) => `${c.id} (${c.record})`).join(', ')}` : 'Conflicts the person must choose: none',
@@ -602,6 +612,10 @@ export class Generations {
       let candidates: Array<{ id: string; label: string; why: string }> = [];
       let problem: PluginProblem | null = null;
       let older: string | null = null;
+      // 바깥 표시(relay.md 8.2절). 그 화면에서 중개기 데이터로 만든 record 다. 지금 개념의 글, 후보와 장면의 이름에 쓴다
+      const relay = await screenRelayMarks(tx, view, instance);
+      // 지금 개념의 글에 든 표시. 글을 읽지 못하면 비어 있다
+      let conceptMarks = new Map<RecordId, RelayMark>();
       if (alive.length > 0) {
         try {
           // 결과물을 만든 인스턴스의 개념으로 읽는다. 낮은 코드로 읽으면 안내를 단다(033 4.3절).
@@ -611,12 +625,16 @@ export class Generations {
           const mine = (await this.engine.history.pendingRevisions(tx, p)).map(toPendingChange);
           const projected = this.engine.runner.call(read.plugin, 'project', [snap, { targets: alive }, pluginPending(mine, instance)]);
           if ('error' in projected) throw new AicError(projected.error, projected.summary);
-          concept = projected.text;
+          // 범위를 좁힌 읽기는 그 범위의 record 의 표시만 본다(read_concept 과 같다). 플러그인이 범위의 record 를 밝히지 않으면 화면 전체다
+          const inScope = Array.isArray(projected.records) ? new Set(projected.records) : null;
+          conceptMarks = new Map([...relay.marks].filter(([id]) => !inScope || inScope.has(id)));
+          concept = conceptMarks.size ? relayWrapped(projected.text) : projected.text;
           candidates = this.engine.runner.call(read.plugin, 'interpretSelection', [snap, { text: sel.text, targets: alive }]).candidates;
         } catch (e) {
           problem = pluginProblem(e);
           if (!problem) throw e;
           concept = null;
+          conceptMarks = new Map();
           candidates = [];
         }
       }
@@ -624,15 +642,18 @@ export class Generations {
       const changes = changed.changes;
       problem ??= changed.problem;
       const who = await tx.participant(sel.participant);
+      // 바깥 표시가 있는 record 의 이름은 바깥 자료로 감싼다
+      const named = (id: string, label: string) => (relay.marks.has(id) ? relayName(label) : label);
       const lines = [
         ...(head ?? [`Selection ${sel.id}${sel.current ? ' (current selection)' : ''}, picked by ${who?.name ?? sel.participant}, output ${a.id} (base shared ${g.commonRev}, end of the maker's history ${g.participantRev}${g.unconfirmed ? ', includes unconfirmed changes' : ''})`]),
         `Picked text: "${sel.text}"`,
         ...(head ? [] : [sel.words ? `Words the person wrote on the screen (${sel.createdAt}): "${sel.words}". Do not copy them again into human_words` : 'Words the person wrote on the screen: none']),
-        `Linked scenes: ${sel.targets.map((k) => `${k} ${labels.get(k) ?? ''}${view.has(k) ? '' : ' (deleted now)'}`).join(', ')}`,
-        this.changesText(changes, changed.problem),
-        candidates.length ? `Candidates: ${candidates.map((c) => `[${c.label}](${c.id})`).join(', ')} (their names appear in the picked text)` : 'Candidates: none',
+        `Linked scenes: ${sel.targets.map((k) => `${k} ${named(k, labels.get(k) ?? '')}${view.has(k) ? '' : ' (deleted now)'}`).join(', ')}`,
+        this.changesText(changes, changed.problem, named),
+        candidates.length ? `Candidates: ${candidates.map((c) => `[${named(c.id, c.label)}](${c.id})`).join(', ')} (their names appear in the picked text)` : 'Candidates: none',
         ...(problem ? [`Plugin error ${problem.code}: ${problem.message}. The picked text, words and base are intact; only the current concept, candidates and changes could not be obtained`] : []),
         ...(older ? [older] : []),
+        ...relayHeadline(conceptMarks, new Map([...relay.relations].filter(([id]) => conceptMarks.has(id))), RELAY_WRAPPED.concept),
         ...tail,
         '',
         concept

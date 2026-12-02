@@ -565,6 +565,41 @@ test('requires.external[].connect: 맞는 모양은 받고, https 아닌 주소,
   assert.deepEqual(connectMessageFiles(withConnect({ ...MCP_TOOL, connect: CONNECT }) as never), ['link/messages.json']);
 });
 
+// ---- 플러그인 화면이 코어를 거쳐 부르는 중개기(relay.md 5절 1번) ----
+
+const RELAY_TOOL = { name: 'Company DB', kind: 'relay', account: 'none', install: true };
+const RELAY = { connection: 'company-db', actions: ['read_view', 'list.views', 'Tool-2'] };
+
+test('requires.external[].relay: kind relay 와 relay 칸이 짝이고, connection 과 actions 의 모양, 겹치는 이름과 연결마다 까닭이 나온다', () => {
+  assert.equal(checkManifest(withConnect({ ...RELAY_TOOL, relay: RELAY })), null);
+  assert.equal(checkManifest(withConnect({ ...RELAY_TOOL, relay: { connection: 'a.b_c-1', actions: ['x'] } })), null);
+  // 중개기 항목과 connect 항목은 함께 둘 수 있다
+  assert.equal(checkManifest(withConnect({ ...RELAY_TOOL, relay: RELAY }, [{ ...MCP_TOOL, connect: CONNECT }])), null);
+  const cases: Array<[string, Record<string, unknown>, RegExp]> = [
+    ['relay 없는 kind relay', { ...RELAY_TOOL }, /of kind "relay" needs relay: \{ connection, actions \}/],
+    ['relay 아닌 kind', { ...RELAY_TOOL, kind: 'mcp', relay: RELAY }, /relay is only for kind "relay"/],
+    ['kind relay 에 connect', { ...RELAY_TOOL, relay: RELAY, connect: CONNECT }, /connect is only for kind "mcp"/],
+    ['relay 가 객체가 아님', { ...RELAY_TOOL, relay: 'company-db' }, /relay must be an object/],
+    ['모르는 칸', { ...RELAY_TOOL, relay: { ...RELAY, command: 'node' } }, /relay has unknown fields: command/],
+    ['connection 없음', { ...RELAY_TOOL, relay: { actions: ['x'] } }, /relay\.connection must be up to 64 characters/],
+    ['connection 에 빗금', { ...RELAY_TOOL, relay: { ...RELAY, connection: 'a/b' } }, /relay\.connection must be/],
+    ['actions 없음', { ...RELAY_TOOL, relay: { connection: 'x' } }, /relay\.actions must be a non-empty list/],
+    ['actions 가 빈 목록', { ...RELAY_TOOL, relay: { ...RELAY, actions: [] } }, /relay\.actions must be a non-empty list/],
+    ['action 이 글이 아님', { ...RELAY_TOOL, relay: { ...RELAY, actions: [1] } }, /relay\.actions has 1, but an action name is/],
+    ['action 에 빈칸', { ...RELAY_TOOL, relay: { ...RELAY, actions: ['read view'] } }, /relay\.actions has "read view"/],
+    ['action 129자', { ...RELAY_TOOL, relay: { ...RELAY, actions: ['a'.repeat(129)] } }, /relay\.actions has/],
+    ['계약의 도구 이름', { ...RELAY_TOOL, relay: { ...RELAY, actions: ['aic_relay_call'] } }, /must not have aic_relay_call/],
+    ['같은 action 두 번', { ...RELAY_TOOL, relay: { ...RELAY, actions: ['x', 'y', 'x'] } }, /relay\.actions repeats the same action: x/],
+    ['action 51개', { ...RELAY_TOOL, relay: { ...RELAY, actions: Array.from({ length: 51 }, (_, i) => `a${i}`) } }, /relay\.actions can have up to 50 entries \(51 given\)/],
+  ];
+  for (const [what, tool, reason] of cases) assert.match(checkManifest(withConnect(tool)) ?? '받아들임', reason, what);
+  // 화면이 고르는 name 과 코어가 부르는 연결은 겹치지 않는다
+  assert.match(checkManifest(withConnect({ ...RELAY_TOOL, relay: RELAY }, [{ ...RELAY_TOOL, relay: { ...RELAY, connection: 'other' } }])) ?? '', /two relay entries named Company DB/);
+  assert.match(checkManifest(withConnect({ ...RELAY_TOOL, relay: RELAY }, [{ ...RELAY_TOOL, name: 'Other', relay: RELAY }])) ?? '', /two relay entries for the connection company-db/);
+  // 모르는 kind 의 글에 relay 가 든다
+  assert.match(checkManifest(withConnect({ ...RELAY_TOOL, kind: 'cli', relay: RELAY })) ?? '', /kind must be one of program, web, mcp, relay/);
+});
+
 test('묶음의 외부 연결 메시지 표: connect.messages 가 가리키는 파일만 들어가고, 없거나 표 검사를 지나지 못하면 거절한다', () => {
   const manifest = { ...base, ui: 'ui/index.html', protocol: '0.1', license: 'MIT', title: '시험', about: '시험 화면', requires: { os: 'any', external: [{ ...MCP_TOOL, connect: CONNECT }] } };
   const files = () => new Map<string, Buffer>([...goodFiles(), ['manifest.json', Buffer.from(JSON.stringify(manifest))], ['link/messages.json', Buffer.from(TABLE)]]);

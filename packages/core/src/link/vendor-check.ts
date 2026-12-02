@@ -37,7 +37,8 @@ import { renderMessage } from '../../../manifest/src/index.ts';
 import { bundleText } from './bundle.ts';
 import { checkResponse, structuredOf, type Checked } from './check.ts';
 import { defaultTransport, type CallOutcome, type TransportFactory } from './client.ts';
-import { FileConnectionBook, FileSecretStore, mergeSecretValues, oauthForStorage, redactText, secretValuesOf, urlSecretValues, withoutOAuth, type Hidden } from './connections.ts';
+import { FileConnectionBook, FileSecretStore, isRelayConnection, mergeSecretValues, oauthForStorage, redactText, secretValuesOf, urlSecretValues, withoutOAuth, type Hidden } from './connections.ts';
+import { relayCheck, type RelayCheckResult, type RelayTestCall } from './relay-check.ts';
 import { DEFAULT_STORAGE } from '../store/routing.ts';
 import { oauthUrlAllowed } from './oauth.ts';
 import { readMessageTable, type MessageTableState } from './messages.ts';
@@ -870,6 +871,8 @@ export interface CheckLinkOptions {
   storage?: string;
   /** 쓰는 단계를 돌린다(--yes). */
   write?: boolean;
+  /** 중개기 연결(relay: true)이면 이 action 하나를 실제로 부른다(--call, --input). 빼면 tools/list 와 describe 만 본다(relay.md 4절 5번). */
+  relayCall?: RelayTestCall;
   /** 시험은 메모리 안 연결을 돌려주는 것으로 바꾼다. */
   transports?: TransportFactory;
   timeoutMs?: number;
@@ -908,6 +911,18 @@ export async function checkLink(o: CheckLinkOptions): Promise<CheckLinkReport> {
   const plain = withoutOAuth(secrets);
   const used = token ? { ...plain, headers: { ...plain?.headers, Authorization: `Bearer ${token}` } } : plain;
   const caller = mcpCaller(() => transports(o.name, def, used), o.timeoutMs);
+  // 중개기 연결은 외부 연결의 도구 넷이 아니라 중개기의 계약을 본다(relay.md 4절 5번). 같은 명령으로 점검한다
+  if (isRelayConnection(def)) {
+    let result: RelayCheckResult;
+    try {
+      result = await relayCheck(caller, o.relayCall);
+    } finally {
+      await caller.close();
+    }
+    const line = (s: string) => redactText(terminalSafe(s), hidden);
+    const head = `Checked relay connection ${o.name} (standard input and output). ${o.relayCall ? `Made a test call of ${o.relayCall.action}` : 'Without --call, only tools/list and the describe were checked'}`;
+    return { steps: result.steps, lines: [line(head), ...checkLines(result.steps, hidden), ...result.details.map(line)], code: result.steps.some((s) => s.result === 'fail') ? 1 : 0 };
+  }
   let steps: CheckStep[];
   try {
     steps = await vendorCheck(caller, { write: o.write, table: readMessageTable(book, def), jobWaitMs: o.jobWaitMs, pollMs: o.pollMs });

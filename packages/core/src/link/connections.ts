@@ -10,13 +10,45 @@ import path from 'node:path';
  * 표 파일의 경로이고, 연결 정의 파일이 있는 폴더 기준의 상대 경로다(032 31.3절). 폴더 밖을 가리키지 못한다. clientId 와 scope 는
  * HTTP 연결의 OAuth 에 쓴다(032 31.6절). clientId 를 적으면 동적 등록 없이 그 client 로 승인을 받고, scope 를 적으면 그것을 청한다.
  * paidCallsPerHour 는 비용이 유료나 모름인 보내기와 갱신을 1시간에 몇 번까지 부르는지다(032 31.10절). 빼면 20 이고 0 이면 모두 막는다.
+ * relay 가 true 인 표준 입출력 연결은 중개기 연결이다(relay.md 3절 1번). 플러그인 화면만 코어를 거쳐 부르고, 외부 연결(aic.link)과 AI 는 쓰지
+ * 못한다. relayCallsPerHour 는 그 중개기를 1시간에 몇 번까지 부르는지다(relay.md 4절 3번). 빼면 1000 이고 0 이면 모두 막는다.
  */
 export type ConnectionDef =
-  | { transport: 'stdio'; command: string; args: string[]; cwd?: string; env?: Record<string, string>; title?: string; messages?: string; paidCallsPerHour?: number }
+  | {
+      transport: 'stdio';
+      command: string;
+      args: string[];
+      cwd?: string;
+      env?: Record<string, string>;
+      title?: string;
+      messages?: string;
+      paidCallsPerHour?: number;
+      relay?: boolean;
+      relayCallsPerHour?: number;
+    }
   | { transport: 'http'; url: string; title?: string; messages?: string; clientId?: string; scope?: string; paidCallsPerHour?: number };
+
+/** 표준 입출력 연결의 정의. */
+export type StdioConnectionDef = Extract<ConnectionDef, { transport: 'stdio' }>;
+
+/** 중개기 연결인가(relay.md 3절 1번). 사람이 표준 입출력 연결에 relay: true 를 적은 것만이다. */
+export function isRelayConnection(def: ConnectionDef | undefined): def is StdioConnectionDef & { relay: true } {
+  return def?.transport === 'stdio' && def.relay === true;
+}
 
 /** 비용이 유료나 모름인 보내기와 갱신의 1시간 한도 기본값(032 31.10절). */
 export const DEFAULT_PAID_CALLS_PER_HOUR = 20;
+
+/** 중개기 호출의 1시간 한도 기본값(relay.md 4절 3번). 연결 정의의 relayCallsPerHour 로 바꾼다. */
+export const DEFAULT_RELAY_CALLS_PER_HOUR = 1000;
+
+/** 중개기 호출 한도의 위. 사람이 실수로 아주 큰 수를 적어 한도가 없는 것처럼 되지 않게 한다. */
+export const MAX_RELAY_CALLS_PER_HOUR = 100_000;
+
+/** 그 중개기 연결의 1시간 호출 한도. 연결 정의의 relayCallsPerHour 이고, 없으면 기본값이다. */
+export function relayCallLimit(def: StdioConnectionDef): number {
+  return def.relayCallsPerHour ?? DEFAULT_RELAY_CALLS_PER_HOUR;
+}
 
 /** 그 연결의 유료 호출 한도. 연결 정의의 paidCallsPerHour 이고, 없으면 기본값이다. */
 export function paidCallLimit(def: ConnectionDef): number {
@@ -87,8 +119,11 @@ export function isInnerPath(p: unknown): p is string {
  * 쓴다. 그래서 표를 더하거나 고치고 한도를 바꿔도 연결이 바뀐 것(connection_changed)이 되지 않는다(032 31.3절, 31.10절).
  */
 export function callDef(def: ConnectionDef): ConnectionDef {
-  if (def.messages === undefined && def.paidCallsPerHour === undefined) return def;
+  const relayLimit = def.transport === 'stdio' ? def.relayCallsPerHour : undefined;
+  if (def.messages === undefined && def.paidCallsPerHour === undefined && relayLimit === undefined) return def;
   const { messages: _messages, paidCallsPerHour: _limit, ...rest } = def;
+  // 중개기 호출 한도도 서버에 붙는 방법이 아니므로 뺀다(relay.md 4절 3번)
+  if (rest.transport === 'stdio') delete (rest as { relayCallsPerHour?: number }).relayCallsPerHour;
   return rest as ConnectionDef;
 }
 
@@ -121,12 +156,20 @@ export function parseConnections(text: string, where = 'the connection definitio
       ...(v.paidCallsPerHour !== undefined ? { paidCallsPerHour: v.paidCallsPerHour as number } : {}),
     };
     if (v.transport === 'stdio') {
-      const extra = Object.keys(v).filter((k) => !['transport', 'command', 'args', 'cwd', 'env', 'title', 'messages', 'paidCallsPerHour'].includes(k));
+      const extra = Object.keys(v).filter((k) => !['transport', 'command', 'args', 'cwd', 'env', 'title', 'messages', 'paidCallsPerHour', 'relay', 'relayCallsPerHour'].includes(k));
       if (extra.length) throw bad(`unknown fields: ${extra.join(', ')}`);
       if (typeof v.command !== 'string' || v.command === '') throw bad('command is required');
       if (v.args !== undefined && !(Array.isArray(v.args) && v.args.every((a) => typeof a === 'string'))) throw bad('args must be a list of text');
       if (v.cwd !== undefined && typeof v.cwd !== 'string') throw bad('cwd must be text');
       if (v.env !== undefined && !isStringMap(v.env)) throw bad('env must be an object of names and text. Keep secrets in the credentials file');
+      // 중개기 연결(relay.md 3절 1번). 사람만 이 파일에 적는다
+      if (v.relay !== undefined && typeof v.relay !== 'boolean') throw bad('relay must be true or false. true marks a relay that plugin screens call through the core');
+      if (v.relayCallsPerHour !== undefined) {
+        if (v.relay !== true) throw bad('relayCallsPerHour is only for a relay connection (relay: true)');
+        if (!(Number.isSafeInteger(v.relayCallsPerHour) && (v.relayCallsPerHour as number) >= 0 && (v.relayCallsPerHour as number) <= MAX_RELAY_CALLS_PER_HOUR)) {
+          throw bad(`relayCallsPerHour is an integer from 0 to ${MAX_RELAY_CALLS_PER_HOUR}. With 0, all calls to this relay are blocked`);
+        }
+      }
       out.set(name, {
         transport: 'stdio',
         command: v.command,
@@ -135,10 +178,14 @@ export function parseConnections(text: string, where = 'the connection definitio
         ...(v.env !== undefined ? { env: v.env as Record<string, string> } : {}),
         ...(v.title !== undefined ? { title: v.title as string } : {}),
         ...shared,
+        ...(v.relay === true ? { relay: true } : {}),
+        ...(v.relayCallsPerHour !== undefined ? { relayCallsPerHour: v.relayCallsPerHour as number } : {}),
       });
       continue;
     }
     if (v.transport === 'http') {
+      // 중개기는 표준 입출력 MCP 서버만이다. 포트를 열고 따로 도는 중개기는 두지 않는다(relay.md 2절 3번)
+      if (v.relay !== undefined || v.relayCallsPerHour !== undefined) throw bad('relay is only for stdio connections. A relay is a stdio MCP server that the core runs');
       const extra = Object.keys(v).filter((k) => !['transport', 'url', 'title', 'messages', 'clientId', 'scope', 'paidCallsPerHour'].includes(k));
       if (extra.length) throw bad(`unknown fields: ${extra.join(', ')}. Keep header values in the credentials file`);
       let url: URL;
@@ -214,8 +261,12 @@ export function fixedConnections(defs: Record<string, ConnectionDef> = {}, dir?:
   return { all: () => new Map(map), ...(dir !== undefined ? { dir } : {}) };
 }
 
+/**
+ * AI 와 화면에 보이는 연결 목록. 중개기 연결은 넣지 않는다. 중개기는 플러그인 화면만 부르고 AI 는 부르지 못하며(relay.md 2절 6번), 외부
+ * 연결과 따로 계약을 둔다(2절 5번).
+ */
 export function connectionInfos(book: ConnectionBook): ConnectionInfo[] {
-  return [...book.all()].map(([name, d]) => ({ name, title: d.title ?? name, transport: d.transport }));
+  return [...book.all()].filter(([, d]) => !isRelayConnection(d)).map(([name, d]) => ({ name, title: d.title ?? name, transport: d.transport }));
 }
 
 /**

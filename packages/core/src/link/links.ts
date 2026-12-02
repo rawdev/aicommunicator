@@ -90,6 +90,7 @@ import { LinkClient, type CallOutcome, type TransportFactory } from './client.ts
 import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
 import {
   callDef,
+  isRelayConnection,
   mergeSecretValues,
   MemorySecretStore,
   paidCallLimit,
@@ -585,7 +586,8 @@ export class Links {
       throw new AicError('INVALID_STATE', `Could not read the connection definition file: ${(e as Error).message}`, 'connections_invalid');
     }
     const def = defs.get(name);
-    if (!def) {
+    // 중개기 연결은 외부 연결이 부르지 않는다(relay.md 2절 5번, 6번). 사람이 같은 이름을 중개기로 바꿨으면 정의가 없는 것과 같게 다룬다
+    if (!def || isRelayConnection(def)) {
       throw new AicError(
         'TARGET_NOT_FOUND',
         `This computer has no definition for connection ${name}. This instance is read-only until the person writes a connection with the same name in the connection definition file`,
@@ -808,7 +810,8 @@ export class Links {
 
   private connectionDefined(name: string): boolean {
     try {
-      return this.engine.connections.all().has(name);
+      const def = this.engine.connections.all().get(name);
+      return def !== undefined && !isRelayConnection(def);
     } catch {
       return false;
     }

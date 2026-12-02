@@ -28,6 +28,8 @@ export * from './link/messages.ts';
 export * from './link/oauth.ts';
 export * from './link/outside.ts';
 export * from './link/person.ts';
+export * from './link/relay.ts';
+export * from './link/relay-marks.ts';
 export * from './link/vendor-check.ts';
 export * from './manual/files.ts';
 export * from './manual/manual.ts';

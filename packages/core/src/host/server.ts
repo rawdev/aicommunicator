@@ -35,6 +35,7 @@ import { AicError, Engine, type RequestContext } from '../engine/engine.ts';
 import { Generations } from '../generation/generation.ts';
 import { ExternalConnections, type ExternalConnectRequest, type ExternalDisconnectRequest } from '../link/external.ts';
 import { Links } from '../link/links.ts';
+import { Relays } from '../link/relay.ts';
 import { WorkFiles } from '../files/files.ts';
 import { dataMediaType } from '../files/merge.ts';
 import { exportSample, Manuals } from '../manual/manual.ts';
@@ -132,6 +133,8 @@ export function startCoreServer(opts: {
   plugins: Map<string, LoadedPlugin>;
   port?: number;
   links?: Links;
+  /** 중개기(relay.md). 주지 않으면 links 의 인증 정보로 만들고 허락과 기록은 메모리에 둔다. 준 relays 는 부른 쪽이 닫는다. */
+  relays?: Relays;
   hostUiDir?: string;
   watchCommand?: string;
   /** 플러그인 창과 search_registry(036 8절). 없으면 둘 다 "사이트를 쓰지 않는다" 로 답한다. */
@@ -193,10 +196,22 @@ export function startCoreServer(opts: {
   const links = opts.links ?? new Links(engine);
   // 플러그인 화면에서 외부 연결 시작(032 44절). 사람 키로만 되고 주소는 화면 인스턴스의 manifest 에서 코어가 정한다
   const external = new ExternalConnections(engine, links);
-  // 저장소를 목록에서 빼거나 그 데이터베이스가 바뀌면 그 저장소의 외부 연결 로그인을 모든 연결에서 지운다(032 46.3절 3번, 5번)
-  if (opts.storages) opts.storages.forgetLogins = (name) => links.forgetStorage(name);
+  // 중개기(relay.md). 플러그인 화면만 사람 키로 부르고 AI 에게는 도구가 없다
+  const relays = opts.relays ?? new Relays(engine, { secrets: links.secrets });
+  // 저장소를 목록에서 빼거나 그 데이터베이스가 바뀌면 그 저장소의 외부 연결 로그인을 모든 연결에서 지운다(032 46.3절 3번, 5번). 그 저장소의 중개기
+  // 허락도 지운다. 같은 이름으로 다시 더한 저장소가 옛 허락을 이어받지 않게 하기 위해서다
+  if (opts.storages) {
+    opts.storages.forgetLogins = (name) => {
+      const gone = links.forgetStorage(name);
+      relays.forgetStorage(name);
+      return gone;
+    };
+  }
   const manuals = new Manuals(engine);
   const listeners = new Map<string, Set<http.ServerResponse>>();
+  // 그 가운데 사람 키의 알림 연결. 작업마다다. 중개기는 그 작업의 사람 화면이 열려 있는 동안에만 부른다(relay.md 5절 2번)
+  const personScreens = new Map<string, Set<http.ServerResponse>>();
+  relays.screenOpen = (documentId) => [...(personScreens.get(documentId) ?? [])].some((r) => !r.writableEnded);
   // 작업에 매이지 않는 알림(시작할 작업, 저장소 목록)을 듣는 연결. 작업이 하나도 없어도 화면과 aic watch 가 듣는다(032 2.4절 5번).
   const globalListeners = new Set<http.ServerResponse>();
   // 그 가운데 사람 키의 연결. 사람의 화면이 지금 열려 있는지를 이것으로 본다(032 35절). aic watch 는 AI 키라 들지 않는다.
@@ -1037,7 +1052,7 @@ export function startCoreServer(opts: {
       if (g[2] === 'selections' && req.method === 'DELETE' && g[3] === 'current') return json(res, 200, await generations.clearSelection(gctx));
       return json(res, 404, { error: 'not found' });
     }
-    const m = /^\/api\/documents\/([^/]+)\/(screen|concept|memos|changes|operations|restore|undo|redo|undo-state|history|events|instances|instance-title|instance-active|groups|archive|link-option|external|switch|cursor|waiting|watch-waiting|activity)$/.exec(url.pathname);
+    const m = /^\/api\/documents\/([^/]+)\/(screen|concept|memos|changes|operations|restore|undo|redo|undo-state|history|events|instances|instance-title|instance-active|groups|archive|link-option|external|relay|relays|relay-log|switch|cursor|waiting|watch-waiting|activity)$/.exec(url.pathname);
     if (!m) return json(res, 404, { error: 'not found' });
     const ctx: RequestContext = { documentId: decodeURIComponent(m[1]), participant, tool: { name: 'host' } };
     switch (m[2]) {
@@ -1126,6 +1141,32 @@ export function startCoreServer(opts: {
         const requestId = typeof b.requestId === 'string' && b.requestId !== '' ? b.requestId : randomUUID();
         return json(res, 200, await external.connect(ctx, { requestId, base: b.base, instance: b.instance, name: b.name, confirmed: b.confirmed } as ExternalConnectRequest));
       }
+      case 'relay': {
+        // 중개기(relay.md). 모두 사람 키로만 되고 AI 키는 코어가 person_only 로 거절한다. MCP 에는 이 길이 없다.
+        // GET ?instance=&name= 은 호스트의 확인 창에 보일 것(프로세스를 띄워 describe 나 tools/list 를 읽는다).
+        // POST { action: 'call', instance, name, call, input } 는 화면의 relayCall 이다. 호스트가 요청을 끊으면(화면이 닫힘) 코어가 호출을 취소한다.
+        // POST { action: 'approve', instance, name, digest, tools? } 는 사람이 확인 창에서 [연결] 을 누른 것이다.
+        // POST { action: 'disconnect', connection } 는 화면 표시의 [끊기] 다.
+        if (req.method === 'GET') return json(res, 200, await relays.view(ctx, { instance: url.searchParams.get('instance'), name: url.searchParams.get('name') }));
+        if (req.method !== 'POST') return json(res, 405, { error: 'GET or POST' });
+        const b = (await body(req)) as { action?: unknown; instance?: unknown; name?: unknown; call?: unknown; input?: unknown; digest?: unknown; tools?: unknown; connection?: unknown };
+        if (b.action === 'call') {
+          const gone = new AbortController();
+          res.on('close', () => {
+            if (!res.writableFinished) gone.abort();
+          });
+          return json(res, 200, await relays.call(ctx, { instance: b.instance, name: b.name, action: b.call, input: b.input }, gone.signal));
+        }
+        if (b.action === 'approve') return json(res, 200, await relays.approve(ctx, { instance: b.instance, name: b.name, digest: b.digest, tools: b.tools }));
+        if (b.action === 'disconnect') return json(res, 200, await relays.disconnect(ctx, { connection: b.connection }));
+        throw new AicError('INVALID_INPUT', 'action is call, approve or disconnect');
+      }
+      case 'relays':
+        // 화면 표시(relay.md 6절). 이 작업의 화면이 지금 프로세스에서 부른 중개기들이다. 사람 키로만 된다
+        return json(res, 200, await relays.bar(ctx));
+      case 'relay-log':
+        // 이 작업의 중개기 호출 기록(relay.md 7절). 크기와 해시만 있고 내용은 없다. 사람 키로만 되고 AI 에게는 보이지 않는다
+        return json(res, 200, await relays.logLines(ctx));
       case 'switch': {
         // { to, base } 는 사람의 제안이고, { proposal, action, base } 는 띠의 답이다. base 는 화면이 마지막으로 다시 읽고 그린 revision 이다.
         if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
@@ -1200,6 +1241,13 @@ export function startCoreServer(opts: {
         listeners.set(ctx.documentId, set);
         set.add(res);
         req.on('close', () => set.delete(res));
+        // 사람 키의 연결은 그 작업의 사람 화면이 열려 있다는 표시다. 중개기는 이 동안에만 부른다(relay.md 5절 2번)
+        if (!ai) {
+          const open = personScreens.get(ctx.documentId) ?? new Set();
+          personScreens.set(ctx.documentId, open);
+          open.add(res);
+          res.on('close', () => open.delete(res));
+        }
         if (ai) {
           activity.open(ctx.documentId, participant);
           res.on('close', () => {
@@ -1318,6 +1366,7 @@ export function startCoreServer(opts: {
           for (const set of listeners.values()) for (const r of set) r.end();
           for (const r of globalListeners) r.end();
           for (const s of sessions.values()) await s.transport.close();
+          if (!opts.relays) await relays.close();
           if (!opts.links) await links.close();
           await new Promise<void>((done) => {
             server.close(() => done());

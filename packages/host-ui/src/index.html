@@ -194,6 +194,33 @@
   #dialog .box { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; width: min(92vw, 420px); }
   #dialog p { margin: 0 0 8px; overflow-wrap: anywhere; }
   #dialog ul { margin: 0 0 8px; padding-left: 18px; }
+  /* 넓은 창(중개기의 확인 창과 기록). 길면 창 안에서 내린다 */
+  #dialog.wide .box { width: min(94vw, 680px); max-height: 88vh; overflow: auto; }
+  #dialog p.warn-text { font-weight: 600; }
+  /* [연결] 은 도구를 하나 이상 고른 뒤에만 누를 수 있다(relay.md 4.1절 5번). 못 누르는 동안 흐리게 보인다 */
+  #dialog .actions .btn:disabled { opacity: .45; cursor: default; }
+  .relay-tools { display: flex; flex-direction: column; gap: 6px; }
+  .relay-tool { border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; overflow-wrap: anywhere; }
+  .relay-tool.risky { border-color: var(--warn); }
+  .relay-tool label { display: flex; align-items: baseline; gap: 6px; font-weight: 600; cursor: pointer; }
+  .relay-tool .desc { font-size: 13px; color: var(--muted); margin: 2px 0 0 22px; white-space: pre-wrap; }
+  .relay-tool .hints { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 0 22px; }
+  .relay-tool .risk, .relay-tool .picked-note { font-size: 13px; margin: 4px 0 0 22px; }
+  .relay-actions { margin: 0; padding-left: 18px; font-size: 13px; }
+  .relay-log { border-collapse: collapse; font-size: 12px; width: 100%; }
+  .relay-log th, .relay-log td { text-align: left; border-bottom: 1px solid var(--line); padding: 2px 6px 2px 0; vertical-align: top; overflow-wrap: anywhere; }
+  .relay-log .hash { font-family: ui-monospace, Consolas, monospace; }
+  /* 중개기 표시(relay.md 6절). 호스트 화면이 iframe 밖에 그려 플러그인이 가리거나 흉내 내지 못한다. 주고받는 중에는 더 눈에 띈다 */
+  #relayBar { display: flex; flex-direction: column; gap: 2px; border-bottom: 2px solid var(--warn); background: var(--danger-bg); color: var(--text); }
+  #relayBar .relay-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 5px 16px; }
+  #relayBar .relay-line .text { flex: 1; min-width: 200px; overflow-wrap: anywhere; }
+  #relayBar .relay-line .btn { border-color: var(--warn); }
+  #relayBar .relay-line .mark { font-weight: 700; color: var(--warn); }
+  #relayBar .relay-line.busy { background: var(--warn); color: var(--panel); font-weight: 600; }
+  #relayBar .relay-line.busy .mark { color: var(--panel); animation: relay-blink 1s steps(2, start) infinite; }
+  #relayBar .relay-line.busy .btn { color: var(--panel); border-color: var(--panel); background: transparent; }
+  @keyframes relay-blink { to { visibility: hidden; } }
+  @media (prefers-reduced-motion: reduce) { #relayBar .relay-line.busy .mark { animation: none; } }
 
   /* 왼쪽의 이 작업의 화면 목록(032 27절). 줄마다 이름(누르면 옮기기 제안), [보기](032 21절), [이름](24절). 숨길 수 있다 */
   #switchMenuWrap { width: var(--switch-w, 240px); max-width: min(480px, 50vw); flex: none; overflow: auto; background: var(--panel); border-right: 1px solid var(--line); padding: 8px 8px 10px; display: flex; flex-direction: column; gap: 6px; }
@@ -479,6 +506,9 @@
     <button type="button" class="icon-btn" id="newWork" aria-haspopup="dialog" aria-controls="homeDialog" aria-label="새 작업" title="새 작업">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
     </button>
+    <button type="button" class="icon-btn" id="relayLogOpen" aria-haspopup="dialog" aria-label="중개기 호출 기록" title="중개기 호출 기록" hidden>
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h8"/><path d="M12.5 10.5 14 12l-1.5 1.5"/></svg>
+    </button>
     <button type="button" class="icon-btn" id="pluginsOpen" aria-haspopup="dialog" aria-label="플러그인" title="플러그인">
       <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/><rect x="2" y="2" width="5" height="5" rx="1"/><path d="M11.5 2v5M9 4.5h5"/></svg>
     </button>
@@ -489,6 +519,7 @@
 </header>
 <div id="storageNote" role="status" hidden></div>
 <div id="updateLine" role="note" aria-label="새 버전 알림" hidden></div>
+<div id="relayBar" role="status" aria-live="polite" aria-label="중개기 표시" hidden></div>
 <div id="band" role="region" aria-label="옮기기 제안" hidden></div>
 <div id="fileBand" role="region" aria-label="쓰지 않게 된 파일" hidden></div>
 <div id="waitBox" role="region" aria-label="AI 를 기다리는 동안" data-wait-box hidden></div>

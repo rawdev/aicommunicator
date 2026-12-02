@@ -1,7 +1,7 @@
 // 코어를 켜는 일. 소스로 켜는 main.ts 와 설치 패키지의 aic start 가 함께 부른다(035 9절).
 import fs from 'node:fs';
 import path from 'node:path';
-import { AI_ID, Auth, Engine, FileConnectionBook, FileSecretStore, HUMAN_ID, Links, loadPluginPackages, openStorage, PluginRunner, type LoadedPlugin } from './index.ts';
+import { AI_ID, Auth, Engine, FileConnectionBook, FileRelayApprovals, FileRelayLog, FileSecretStore, HUMAN_ID, Links, loadPluginPackages, openStorage, PluginRunner, Relays, type LoadedPlugin } from './index.ts';
 import { startCoreServer, type CoreServer } from './host/server.ts';
 import type { AiConnection, CodexWatchStart } from './host/start-guide.ts';
 import { advisoryAiLine, PluginAdvisories } from './registry/advisories.ts';
@@ -232,6 +232,7 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
   const catalog = await StorageCatalog.openAll({ data: opts.data, defaultDsn: storageDsn(opts.data, opts.db), secrets, log });
   const storage = catalog.routed;
   let links: Links | undefined;
+  let relays: Relays | undefined;
   let advisories: PluginAdvisories | undefined;
   try {
     // 저장소의 작업이 쓰는 플러그인 가운데 없거나 낮은 것을 받는다(032 2.4절 10번). 코어는 켤 때만 플러그인을 읽으므로 받은 뒤 다시 읽는다.
@@ -313,6 +314,8 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
     const connections = new FileConnectionBook(opts.connections ?? path.join(opts.data, 'connections.json'));
     engine.connections = connections;
     links = new Links(engine, { secrets });
+    // 중개기(relay.md). 사람의 허락과 호출 기록은 데이터 폴더의 파일에만 둔다. DB 와 내보내기에는 들지 않는다
+    relays = new Relays(engine, { secrets, approvals: new FileRelayApprovals(path.join(opts.data, 'relay-approvals.json')), log: new FileRelayLog(path.join(opts.data, 'relay-log.jsonl')) });
     try {
       log(`External connections: ${connections.all().size} (${connections.file})`);
     } catch (e) {
@@ -344,6 +347,7 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
       plugins,
       port: opts.port,
       links,
+      relays,
       hostUiDir: opts.hostUiDir,
       watchCommand: opts.watchCommand,
       setupCommand: opts.setupCommand,
@@ -376,6 +380,7 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
     updates.start();
 
     const openLinks = links;
+    const openRelays = relays;
     return {
       server,
       url: server.url,
@@ -389,12 +394,14 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
         advised.close();
         return server
           .close()
+          .then(() => openRelays.close())
           .then(() => openLinks.close())
           .then(() => storage.close());
       },
     };
   } catch (e) {
     advisories?.close();
+    await relays?.close().catch(() => undefined);
     await links?.close().catch(() => undefined);
     await storage.close().catch(() => undefined);
     throw e;

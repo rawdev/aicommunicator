@@ -331,6 +331,18 @@ export interface Cause {
    * settle_reports 로 따로 남긴다.
    */
   reports?: string[];
+  /**
+   * 화면이 중개기에서 받은 데이터로 만든 조작이다(relay.md 8.2절). 코어가 정한 것이고 플러그인의 내용 칸이 아니다. 이 revision 이 마지막으로
+   * 바꾼 record 는 바깥 표시가 붙은 것으로 보고, AI 에게는 바깥에서 온 자료로 감싸 보인다. 사람이나 AI 가 그 record 를 다시 고치면 표시가 사라진다.
+   */
+  relay?: RelayCause;
+}
+
+/** cause.relay(relay.md 8.2절). name 은 manifest 의 requires.external[].name, connection 은 연결 이름, plugin 은 화면의 패키지 id 다. */
+export interface RelayCause {
+  name: string;
+  connection: string;
+  plugin: string;
 }
 
 /** 조작에 건넬 결과물(033 4.1절). keys 는 건넬 구간의 키이고(스토리는 장면 id), 빼면 결과물의 모든 구간이다. */
@@ -372,6 +384,11 @@ export interface OperationRequest {
   chosenByHuman?: string;
   /** 이 조작의 원인이 된 보고 id 들. revision 의 cause.reports 에 남는다(032 5절). */
   reports?: string[];
+  /**
+   * 이 조작이 중개기에서 받은 데이터로 만든 것이라는 화면의 표시(relay.md 5절 4번, 8.2절). 값은 그 화면 manifest 의 requires.external[].name
+   * (kind relay)이다. 사람의 화면만 보낸다. 코어는 revision 의 cause.relay 로 남기고, 이 조작이 만들거나 바꾼 record 에 바깥 표시를 단다.
+   */
+  relay?: string;
 }
 
 export interface RestoreRequest {
@@ -1380,8 +1397,14 @@ export function checkOperationRequest(req: unknown): string | null {
   // 조작도 resolves 도 없으면 합치기만 하는 요청이다(032 26절). 기준까지 다른 참여자의 변경을 합치고 아무것도 바꾸지 않으므로,
   // 원인을 남기는 칸(사람의 말, 선택, 보고, 결과물)은 함께 받지 않는다.
   if (r.steps.length === 0 && !hasResolves) {
-    const extra = ['humanWords', 'selection', 'reports', 'artifact', 'chosenByHuman', 'take'].filter((k) => r[k] !== undefined);
+    const extra = ['humanWords', 'selection', 'reports', 'artifact', 'chosenByHuman', 'take', 'relay'].filter((k) => r[k] !== undefined);
     if (extra.length) return `A request that only merges, with no operations, must not include ${extra.join(', ')}`;
+  }
+  if (r.relay !== undefined) {
+    // 중개기에서 받은 데이터라는 표시(relay.md 8.2절). 플러그인 조작의 record 에만 붙으므로 코어 조작(메모, 작업 의도)과 부딪힘 풀기에는 받지 않는다
+    if (typeof r.relay !== 'string' || r.relay.trim() === '') return 'relay must be the name of a relay entry in requires.external of the plugin manifest';
+    if (hasResolves || r.take !== undefined) return 'Do not send relay together with resolves or take';
+    if ((r.steps as Array<{ op?: unknown }>).some((s) => typeof s?.op === 'string' && s.op.startsWith(CORE_OP_PREFIX))) return 'relay marks plugin operations only. Send core operations (memos, work intent) in a separate request';
   }
   if (r.chosenByHuman !== undefined) {
     if (typeof r.chosenByHuman !== 'string' || r.chosenByHuman.trim() === '') return 'chosenByHuman must be non-empty text';

@@ -1129,6 +1129,18 @@ export class SqlDocTx implements DocTx {
     return out;
   }
 
+  /**
+   * 여러 revision 의 줄(원인과 요약 포함). 없는 id 는 결과에 없다. revision 마다 묻지 않고 100개씩 한 문장으로 묻는다(032 2.2절). 중개기의 바깥
+   * 표시(link/relay-marks.ts)가 record 를 마지막으로 바꾼 revision 의 원인을 볼 때 쓴다.
+   */
+  async revisionRows(ids: RevisionId[]): Promise<Map<RevisionId, RevisionRow>> {
+    const out = new Map<RevisionId, RevisionRow>();
+    for (const part of chunks([...new Set(ids)], IN_LIST)) {
+      for (const r of await this.all(`SELECT * FROM revisions WHERE document = ? AND id IN (${IN_MARKS})`, this.documentId, ...part)) out.set(r.id as string, this.toRevision(r));
+    }
+    return out;
+  }
+
   async revisionsOf(branch: string, afterSeq = 0, upToSeq = Number.MAX_SAFE_INTEGER): Promise<RevisionRow[]> {
     const key = `revisions:of:${afterSeq}:${upToSeq}:${branch}`;
     const rows = await this.remember(key, () =>

@@ -46,12 +46,24 @@ export type OsName = 'windows' | 'macos' | 'linux';
 /** 바깥 도구 하나(034 2.1절). */
 export interface ExternalTool {
   name: string;
-  kind: 'program' | 'web' | 'mcp';
+  kind: 'program' | 'web' | 'mcp' | 'relay';
   account: 'none' | 'free' | 'paid';
   install: boolean;
   note?: string;
   /** 플러그인 화면에서 사람이 만들 수 있는 HTTP 연결(032 44.2절). kind 가 mcp 인 항목에만 있다. */
   connect?: ExternalConnect;
+  /** 플러그인 화면이 코어를 거쳐 부르는 중개기(relay.md 5절 1번). kind 가 relay 인 항목에만 있고, 그 항목에는 꼭 있다. */
+  relay?: ExternalRelay;
+}
+
+/**
+ * 중개기 하나(relay.md 5절 1번). connection 은 사람이 connections.json 에 중개기 연결로 적은 이름이고, actions 는 화면이 부를 action 이름이다.
+ * AIC 용 중개기면 aic_relay_describe 의 actions 가운데 이름이고, 일반 MCP 서버(4.1절)면 그 서버의 도구 이름이다. 코어는 이 목록에 있고
+ * describe 에도 있는 action 만, 일반 MCP 서버면 이 목록에 있고 사람이 확인 창에서 고른 도구만 부른다.
+ */
+export interface ExternalRelay {
+  connection: string;
+  actions: string[];
 }
 
 /**
@@ -85,7 +97,7 @@ const SAMPLE_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const FILE_NAME = /^[\w.-]+$/;
 
 const OS_NAMES: readonly string[] = ['windows', 'macos', 'linux'];
-const TOOL_KINDS: readonly string[] = ['program', 'web', 'mcp'];
+const TOOL_KINDS: readonly string[] = ['program', 'web', 'mcp', 'relay'];
 const ACCOUNTS: readonly string[] = ['none', 'free', 'paid'];
 
 /** 연결 이름. 코어의 link/connections.ts 의 CONNECTION_NAME 과 같은 모양이다(이 패키지는 코어를 불러오지 않는다). */
@@ -138,6 +150,35 @@ function connectProblem(where: string, value: unknown): string | null {
   if (c.messages !== undefined && (!isPluginPath(c.messages) || !c.messages.endsWith('.json'))) {
     return `${where}.messages ${JSON.stringify(c.messages)} must be a relative path to a message table file (.json) inside the plugin folder (for example link/messages.json)`;
   }
+  return null;
+}
+
+/** 중개기 항목의 action 수 한도(relay.md 5절 1번). */
+export const RELAY_ACTIONS_MAX = 50;
+/**
+ * action 이름(relay.md 4절 1번). MCP 도구 이름과 같은 모양(영어 글자, 숫자, _, -, . 로 128자까지)이다. 일반 MCP 서버면 도구 이름 그대로 쓰기
+ * 때문이다.
+ */
+export const RELAY_ACTION_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
+/** 중개기 계약의 도구 이름(relay.md 4절). 화면이 부를 action 이 아니므로 actions 에 받지 않는다. */
+export const RELAY_PROTOCOL_TOOLS: readonly string[] = ['aic_relay_describe', 'aic_relay_call'];
+
+/** requires.external[].relay 의 모양(relay.md 5절 1번). */
+function relayProblem(where: string, value: unknown): string | null {
+  const shape = objectProblem(where, value, ['connection', 'actions']);
+  if (shape) return shape;
+  const r = value as Record<string, unknown>;
+  if (typeof r.connection !== 'string' || !CONNECTION_NAME.test(r.connection)) {
+    return `${where}.connection must be up to 64 characters of English letters, digits, ., _ and -, starting with a letter or digit. It is the name of the relay connection the person writes in connections.json`;
+  }
+  if (!Array.isArray(r.actions) || r.actions.length === 0) return `${where}.actions must be a non-empty list of the action names the screen calls (tool names for a general MCP server)`;
+  if (r.actions.length > RELAY_ACTIONS_MAX) return `${where}.actions can have up to ${RELAY_ACTIONS_MAX} entries (${r.actions.length} given)`;
+  for (const a of r.actions) {
+    if (typeof a !== 'string' || !RELAY_ACTION_NAME.test(a)) return `${where}.actions has ${JSON.stringify(a)}, but an action name is up to 128 characters of English letters, digits, _, - and .`;
+    if (RELAY_PROTOCOL_TOOLS.includes(a)) return `${where}.actions must not have ${a}. It is a tool of the relay contract, not an action the screen calls`;
+  }
+  const twice = (r.actions as string[]).filter((a, i, all) => all.indexOf(a) !== i);
+  if (twice.length > 0) return `${where}.actions repeats the same action: ${[...new Set(twice)].join(', ')}`;
   return null;
 }
 
@@ -204,14 +245,17 @@ function requiresProblem(value: unknown): string | null {
     // 화면은 connectExternal 에 name 을 주고 코어는 connect.connection 으로 연결을 만든다. 둘 다 겹치면 어느 것인지 모른다(032 44.3절)
     const connectNames = new Set<string>();
     const connections = new Set<string>();
+    // 화면은 relayCall 에 name 을 주고 코어는 relay.connection 의 중개기를 부른다. 같은 이유로 둘 다 겹치지 않게 한다(relay.md 5절 2번)
+    const relayNames = new Set<string>();
+    const relayConnections = new Set<string>();
     for (const [i, t] of r.external.entries()) {
       const where = `requires.external[${i}]`;
-      const shape = objectProblem(where, t, ['name', 'kind', 'account', 'install', 'note', 'connect']);
+      const shape = objectProblem(where, t, ['name', 'kind', 'account', 'install', 'note', 'connect', 'relay']);
       if (shape) return shape;
       const tool = t as Record<string, unknown>;
       const name = textProblem(`${where}.name`, tool.name, 100);
       if (name) return name;
-      if (typeof tool.kind !== 'string' || !TOOL_KINDS.includes(tool.kind)) return `${where}.kind must be one of program, web, mcp`;
+      if (typeof tool.kind !== 'string' || !TOOL_KINDS.includes(tool.kind)) return `${where}.kind must be one of program, web, mcp, relay`;
       if (typeof tool.account !== 'string' || !ACCOUNTS.includes(tool.account)) return `${where}.account must be one of none, free, paid`;
       if (typeof tool.install !== 'boolean') return `${where}.install must be true or false`;
       if (tool.note !== undefined) {
@@ -227,6 +271,17 @@ function requiresProblem(value: unknown): string | null {
         if (connections.has(c.connection)) return `requires.external has two entries that make the connection ${c.connection}`;
         connectNames.add(tool.name as string);
         connections.add(c.connection);
+      }
+      if (tool.kind === 'relay' && tool.relay === undefined) return `${where} of kind "relay" needs relay: { connection, actions }`;
+      if (tool.relay !== undefined) {
+        if (tool.kind !== 'relay') return `${where}.relay is only for kind "relay" (a relay the screen calls through the core)`;
+        const relay = relayProblem(`${where}.relay`, tool.relay);
+        if (relay) return relay;
+        const rl = tool.relay as ExternalRelay;
+        if (relayNames.has(tool.name as string)) return `requires.external has two relay entries named ${tool.name as string}`;
+        if (relayConnections.has(rl.connection)) return `requires.external has two relay entries for the connection ${rl.connection}`;
+        relayNames.add(tool.name as string);
+        relayConnections.add(rl.connection);
       }
     }
   }

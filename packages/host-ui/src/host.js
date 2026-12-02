@@ -260,12 +260,22 @@ let pluginRenders = false; // 플러그인 화면이 ready 에서 밝힌 것. �
 let blockedShown = null;
 
 /** 세대를 바꾼다. 앞 세대의 읽기 응답과 알림은 그린 기준이 되지 못한다. 앞 화면에서 고르기만 한 것도 지운다. */
-function newScreenGeneration() {
+// 화면의 진행 중인 relayCall(relay.md 5절 2번). 화면이 바뀌면 끊어 코어가 호출을 취소하게 하고, 답이 앞 화면에 가지 않게 한다
+const relayCallsLive = new Set(); // AbortController
+// 사람이 확인 창에서 [취소] 한 (작업, 화면, name). 같은 화면이 다시 부를 때 창을 거듭 띄우지 않는다. 화면을 다시 열면(showScreen) 다시 묻는다.
+// 플러그인 화면이 ready 를 다시 보내는 것으로는 지우지 않는다. 화면이 스스로 확인 창을 거듭 띄우지 못하게 하기 위해서다
+const relayDeclined = new Set();
+
+/** opened 는 주 화면을 새로 연 것(showScreen)이다. 그때는 앞서 [취소] 한 중개기도 다시 묻는다. */
+function newScreenGeneration(opened = false) {
   screenGen += 1;
   renderTokens = new Map();
   renderedRevs = new Set();
   drawnRev = null;
   dropScreenPick();
+  for (const c of relayCallsLive) c.abort();
+  relayCallsLive.clear();
+  if (opened) relayDeclined.clear();
 }
 
 // 화면에서 고르기만 하고 보내지 않은 것(032 30절 11번). 코어는 메모리에만 두고 AI 를 깨우지 않는다. 호스트는 알린 곳을 기억했다가
@@ -825,6 +835,324 @@ async function logoutFromLink(instance, connection, storage) {
   if (doc === documentId) refreshLinkViews();
 }
 
+// ---- 중개기(relay.md) ----
+// 플러그인 화면이 relayCall({ name, action, input }) 로 부른다. 연결은 코어가 그 화면 인스턴스의 manifest(requires.external[].relay)에서 정하고
+// 화면은 연결 이름이나 명령을 넘기지 못한다. 처음 부를 때, [끊기] 뒤, 중개기가 바뀐 뒤에는 이 호스트 화면이 iframe 밖에 확인 창을 그리고, 사람이
+// [연결] 을 눌러야 코어가 허락을 남긴다. 확인 창의 것(실행 명령, 가는 곳, 도구 목록)은 호스트에서 멈추고 화면에는 받은 데이터만 간다. 주고받는
+// 동안 화면 위쪽에 표시(띠)를 그리고 [끊기] 와 [기록] 을 둔다. 보기 화면에서는 부르지 않는다. 띠와 기록 버튼의 요소는 파일 끝(start 앞)에서 찾는다.
+let relayBarSeq = 0;
+let relayAsking = null; // 지금 띄운 확인 창 { key, promise }. 같은 화면의 겹친 부름은 같은 창의 답을 기다린다
+
+/** 부름의 name(manifest 의 requires.external[].name, kind relay). 모양이 틀리면 던진다. */
+function relayName(params) {
+  const name = params?.name;
+  if (typeof name !== 'string' || name === '') throw new Error(t('name 은 manifest 의 requires.external 에 있는 중개기 항목의 이름이어야 합니다'));
+  return name;
+}
+
+const relayKey = (doc, instance, name) => `${doc}\u0000${instance}\u0000${name}`;
+
+/** 거절을 화면에 주는 모양. summary 는 화면의 언어다. message 는 중개기가 쓴 글이고 retryAfter 는 다시 불러도 되는 때(초)다. */
+function relayRefusal(out) {
+  return {
+    ok: false,
+    error: out?.error ?? 'PLUGIN_FAILURE',
+    ...(out?.reason ? { reason: out.reason } : {}),
+    summary: refusalText(out) ?? '',
+    ...(typeof out?.message === 'string' ? { message: out.message } : {}),
+    ...(typeof out?.retryAfter === 'number' ? { retryAfter: out.retryAfter } : {}),
+  };
+}
+
+/** 사람이 확인 창에서 [취소] 했다. 같은 화면이 다시 불러도 창을 다시 띄우지 않는다. 화면을 다시 열면 묻는다. */
+const relayCancelled = () => ({ ok: false, error: 'CANCELLED', reason: 'relay_cancelled', summary: t('사람이 중개기를 허락하지 않았습니다. 화면을 다시 열면 다시 묻습니다') });
+/** 부르는 사이 화면이 바뀌었다. 답은 앞 화면에 가지 않는다. */
+const relayScreenGone = () => ({ ok: false, error: 'CANCELLED', reason: 'relay_cancelled', summary: t('화면이 바뀌어 중개기 호출을 그만두었습니다') });
+
+/** 코어에 호출 하나를 보낸다. 화면이 바뀌면(newScreenGeneration) 요청을 끊고, 코어는 그 호출을 취소한다. 끊겼으면 null 이다. */
+async function postRelayCall(doc, instance, name, action, input) {
+  const ctl = new AbortController();
+  relayCallsLive.add(ctl);
+  try {
+    const body = JSON.stringify({ action: 'call', instance, name, call: action, ...(input !== undefined ? { input } : {}) });
+    return await api(`/api/documents/${encodeURIComponent(doc)}/relay`, { method: 'POST', body, signal: ctl.signal });
+  } catch (err) {
+    if (ctl.signal.aborted) return null;
+    throw err;
+  } finally {
+    relayCallsLive.delete(ctl);
+  }
+}
+
+/**
+ * relayCall(relay.md 5절 2번). 허락이 없거나 중개기가 바뀌었으면 호스트의 확인 창을 띄우고, 사람이 [연결] 을 누르면 한 번 더 부른다. 답은
+ * { ok: true, data } 이거나 거절이고, 부른 화면에만 간다. 부르는 사이 화면이 바뀌면 답 대신 거절을 준다.
+ */
+async function relayCallFor(doc, instance, params) {
+  if (!doc || !instance) throw new Error(t('작업이 열려 있지 않습니다'));
+  const name = relayName(params);
+  if (typeof params.action !== 'string' || params.action === '') throw new Error(t('action 은 중개기의 action 이름(일반 MCP 서버면 도구 이름)이어야 합니다'));
+  const key = relayKey(doc, instance, name);
+  if (relayDeclined.has(key)) return relayCancelled();
+  const gen = screenGen;
+  const gone = () => gen !== screenGen || doc !== documentId || instance !== shownInstance;
+  let out = await postRelayCall(doc, instance, name, params.action, params.input);
+  if (out === null || gone()) return relayScreenGone();
+  if (out.ok === false && (out.reason === 'approval_required' || out.reason === 'approval_changed')) {
+    const answer = await askRelayApproval(doc, instance, name, out.reason === 'approval_changed');
+    if (gone()) return relayScreenGone();
+    if (answer === false) {
+      relayDeclined.add(key);
+      return relayCancelled();
+    }
+    if (answer !== true) return relayRefusal(answer);
+    out = await postRelayCall(doc, instance, name, params.action, params.input);
+    if (out === null || gone()) return relayScreenGone();
+  }
+  if (out.ok === false) return relayRefusal(out);
+  return { ok: true, data: out.data };
+}
+
+/**
+ * 확인 창(relay.md 3절 2번, 4.1절 5번). 코어에서 창에 보일 것을 읽고(프로세스를 띄워 describe 나 tools/list 를 읽는다), 사람이 [연결] 을 누르면 그
+ * 창에 보인 모습의 해시와 고른 도구로 허락을 남긴다. 답은 true(허락함), false(취소함), 또는 코어의 거절이다. 한 번에 창 하나만 띄운다.
+ */
+function askRelayApproval(doc, instance, name, changed) {
+  const key = relayKey(doc, instance, name);
+  if (relayAsking?.key === key) return relayAsking.promise;
+  if (relayAsking) return Promise.resolve({ ok: false, error: 'INVALID_STATE', reason: 'relay_busy' });
+  const promise = (async () => {
+    const view = await api(`/api/documents/${encodeURIComponent(doc)}/relay?${new URLSearchParams({ instance, name })}`);
+    if (view.ok === false) return view;
+    // 그 사이 다른 부름이 허락을 받았다
+    if (view.approval === 'approved') return true;
+    const tools = view.server.kind === 'mcp' ? await relayToolsDialog(view, changed) : (await relayDialog(view, changed)) ? [] : null;
+    if (tools === null) return false;
+    const body = JSON.stringify({ action: 'approve', instance, name, digest: view.digest, ...(view.server.kind === 'mcp' ? { tools } : {}) });
+    const res = await api(`/api/documents/${encodeURIComponent(doc)}/relay`, { method: 'POST', body });
+    if (res.ok === false) {
+      setStatus(refusalText(res), true);
+      return res;
+    }
+    setStatus(t('플러그인 {plugin} 이 중개기 {relay} 를 쓰도록 허락했습니다', { plugin: view.plugin.title, relay: view.server.kind === 'relay' ? view.server.name : view.connection }));
+    return true;
+  })().finally(() => {
+    relayAsking = null;
+  });
+  relayAsking = { key, promise };
+  return promise;
+}
+
+/** 확인 창의 공통 줄. 플러그인과 만든 곳, 실행 명령과 폴더, 허락이 쓰이는 저장소. */
+function relayPluginLine(v) {
+  return t('플러그인: {title} ({id} {version}), 만든 곳: {maker}', { title: v.plugin.title, id: v.plugin.id, version: v.plugin.version, maker: makerLabel(v.plugin.maker) });
+}
+
+function relayCommandLines(v) {
+  return [t('실행 명령: {command}', { command: v.command }), ...(v.cwd ? [t('실행 폴더: {cwd}', { cwd: v.cwd })] : [])];
+}
+
+/** 중개기 action 의 방향(relay.md 4절 1번). 같은 한국어가 버튼 이름으로도 쓰여 문맥 열쇠로 옮긴다. */
+const relayDirection = (d) => (d === 'send' ? tIn('relay', '보내기') : tIn('relay', '읽기'));
+
+/** 가는 곳 목록을 한 줄로. 이름과 있으면 호스트다. */
+const relayDestinations = (list) => list.map((d) => (d.host ? `${d.name} (${d.host})` : d.name)).join(', ');
+
+/** AIC 용 중개기의 확인 창(relay.md 3절 2번). 중개기가 밝힌 이름, 만든 사람, 가는 곳, 부를 일을 보인다. 사람이 [연결] 을 누르면 true 다. */
+function relayDialog(v, changed) {
+  const s = v.server;
+  const lines = [
+    ...(changed ? [t('앞서 허락한 뒤 중개기가 바뀌었습니다(가는 곳, 할 수 있는 일, 실행 명령 가운데 하나). 다시 확인합니다')] : []),
+    relayPluginLine(v),
+    t('중개기: {name} {version}, 만든 사람: {maker} (중개기가 스스로 밝힌 것입니다)', { name: s.name, version: s.version, maker: s.maker }),
+    t('데이터가 가는 곳: {destinations}', { destinations: relayDestinations(s.destinations) }),
+    ...relayCommandLines(v),
+    t('연결 이름: {connection}. 이 허락은 저장소 {storage} 에만 쓰입니다', { connection: v.connection, storage: storageLabelOf(v.storage) }),
+    t('허락하면 이 플러그인 화면은 묻지 않고, 클릭 없이, AI 를 거치지 않고 이 중개기를 부를 수 있습니다. 주고받는 동안 화면 위쪽에 표시가 나오고 [끊기] 로 멈춥니다'),
+    t('AIC 는 중개기를 검사하지 않습니다. 중개기는 이 컴퓨터에 설치한 프로그램과 같은 권한으로 돌고, 밝힌 곳 밖으로 데이터를 보낼 수도 있습니다'),
+  ];
+  const extra = h(
+    'div',
+    { 'data-relay-dialog': 'relay' },
+    h('p', {}, t('이 플러그인이 부를 수 있는 일')),
+    h('ul', { class: 'relay-actions' }, ...s.actions.map((a) => h('li', {}, t('{title} ({name}, {direction})', { title: a.title, name: a.name, direction: relayDirection(a.direction) })))),
+    s.missing.length ? h('p', { class: 'warn-text' }, t('manifest 에 있으나 중개기에 없어 부르지 못하는 일: {names}', { names: s.missing.join(', ') })) : null,
+  );
+  return confirmDialog(t('플러그인 {plugin} 이 중개기 {relay} 를 통해 바깥과 데이터를 주고받으려고 합니다.', { plugin: v.plugin.title, relay: s.name }), lines, { ok: t('연결'), danger: false, wide: true, extra });
+}
+
+/** 도구 하나에 서버가 단 표시. 서버가 스스로 단 것이다. */
+function relayHints(a) {
+  const out = [];
+  if (a.readOnlyHint === true) out.push(t('읽기 전용 표시'));
+  if (a.readOnlyHint === false) out.push(t('읽기 전용 아님 표시'));
+  if (a.destructiveHint === true) out.push(t('지우거나 덮어씀 표시'));
+  if (a.destructiveHint === false) out.push(t('지우지 않음 표시'));
+  if (a.openWorldHint === true) out.push(t('바깥과 통신 표시'));
+  if (a.openWorldHint === false) out.push(t('바깥과 통신하지 않음 표시'));
+  return out.length ? out : [t('표시 없음')];
+}
+
+/**
+ * 일반 MCP 서버의 확인 창(relay.md 4.1절 5번). 맨 위에 AIC 용 중개기가 아니라는 경고를 적고, 도구마다 이름, 설명, 서버가 단 표시를 보인다.
+ * 처음에는 아무것도 골라 두지 않고, 쓰기나 지우기 표시가 있거나 읽기 전용 표시가 없는 도구는 눈에 띄게 경고한다. 고른 도구마다 "묻지 않고, 클릭
+ * 없이, AI 를 거치지 않고 부를 수 있다" 를 보이고, [연결] 은 하나 이상 고른 뒤에만 누를 수 있다. 답은 고른 도구 이름이고 [취소] 면 null 이다.
+ */
+async function relayToolsDialog(v, changed) {
+  const s = v.server;
+  const boxes = [];
+  const items = s.tools.map((tool) => {
+    const a = tool.annotations ?? {};
+    const risky = a.destructiveHint === true || a.readOnlyHint !== true;
+    const box = h('input', { type: 'checkbox', value: tool.name, 'data-relay-tool': tool.name });
+    const note = h('p', { class: 'picked-note warn-text', hidden: true }, t('이 플러그인 화면은 이 도구를 묻지 않고, 클릭 없이, AI 를 거치지 않고 부를 수 있습니다'));
+    box.addEventListener('change', () => {
+      note.hidden = !box.checked;
+    });
+    boxes.push(box);
+    const risk = a.destructiveHint === true ? t('주의: 서버가 쓰기나 지우기를 하는 도구라고 표시했습니다') : t('주의: 서버가 읽기 전용이라고 표시하지 않은 도구입니다. 쓰거나 지울 수 있습니다');
+    return h(
+      'div',
+      { class: `relay-tool${risky ? ' risky' : ''}`, 'data-relay-risky': risky ? '1' : '0' },
+      h('label', {}, box, tool.name),
+      tool.description ? h('p', { class: 'desc' }, tool.description) : null,
+      h('div', { class: 'hints' }, ...relayHints(a).map((x) => h('span', { class: 'flag' }, x))),
+      risky ? h('p', { class: 'risk warn-text' }, risk) : null,
+      note,
+    );
+  });
+  const extra = h(
+    'div',
+    { class: 'relay-tools', 'data-relay-dialog': 'mcp' },
+    ...items,
+    s.tools.length ? null : h('p', { class: 'warn-text' }, t('manifest 에 밝힌 도구가 이 서버에 하나도 없습니다')),
+    s.missing.length ? h('p', { class: 'warn-text' }, t('manifest 에 있으나 서버에 없는 도구: {names}', { names: s.missing.join(', ') })) : null,
+  );
+  const lines = [
+    ...(changed ? [t('앞서 허락한 뒤 서버의 도구 목록이나 실행 명령이 바뀌었습니다. 다시 고릅니다')] : []),
+    t('플러그인 {title} ({id} {version}), 만든 곳: {maker} 이 MCP 서버 {connection} 의 도구를 쓰려고 합니다', { title: v.plugin.title, id: v.plugin.id, version: v.plugin.version, maker: makerLabel(v.plugin.maker), connection: v.connection }),
+    ...relayCommandLines(v),
+    t('데이터가 가는 곳: 서버가 밝히지 않았습니다'),
+    t('이 허락은 저장소 {storage} 에만 쓰입니다', { storage: storageLabelOf(v.storage) }),
+    t('이 플러그인이 쓸 도구를 하나씩 고르세요. 하나 이상 골라야 [연결] 을 누를 수 있습니다'),
+    t('도구의 표시(읽기 전용, 쓰기나 지우기, 바깥과 통신)는 서버가 스스로 단 것이라 믿을 근거가 아닙니다'),
+  ];
+  const yes = await confirmDialog(t('주의: 이 서버는 AIC 용 중개기가 아닙니다. 데이터가 어디로 가는지 밝히지 않았고 AIC 는 이 서버를 검사하지 않습니다.'), lines, {
+    ok: t('연결'),
+    danger: false,
+    wide: true,
+    warn: true,
+    extra,
+    canOk: () => boxes.some((b) => b.checked),
+  });
+  return yes ? boxes.filter((b) => b.checked).map((b) => b.value) : null;
+}
+
+/** 화면 표시(relay.md 6절)를 다시 읽는다. 늦게 온 응답은 버린다. */
+async function refreshRelayBar() {
+  const mine = ++relayBarSeq;
+  const doc = documentId;
+  if (!doc) {
+    renderRelayBar([], 0);
+    return;
+  }
+  const out = await api(`/api/documents/${encodeURIComponent(doc)}/relays`).catch(() => null);
+  if (mine !== relayBarSeq || doc !== documentId) return;
+  if (!out || out.ok === false) renderRelayBar([], 0);
+  else renderRelayBar(out.relays, out.logCount);
+}
+
+/**
+ * 띠를 그린다. 그 작업의 화면이 지금 프로세스에서 부른 중개기마다 한 줄이고, 어느 화면이 어느 중개기를 통해 어디와 주고받는지와 끊는 방법을
+ * 적는다. 호출 중에는 더 눈에 띈다. 일반 MCP 서버면 AIC 용이 아니고 가는 곳을 모른다고 적는다(4.1절 5번). 기록 버튼은 기록이 있으면 위쪽 줄에도 보인다.
+ */
+function renderRelayBar(items, logCount) {
+  relayLogBtn.hidden = !(logCount > 0 || items.length > 0);
+  if (!items.length) {
+    relayBarEl.hidden = true;
+    relayBarEl.replaceChildren();
+    return;
+  }
+  relayBarEl.hidden = false;
+  relayBarEl.replaceChildren(
+    ...items.map((r) => {
+      const screen = r.screens.map((s) => s.title).join(', ');
+      const text =
+        r.kind === 'relay'
+          ? t('[{screen}] 화면이 [{relay}] 를 통해 [{destinations}] 와 데이터를 주고받고 있습니다. 의도하지 않았다면 [끊기] 를 누르세요.', { screen, relay: r.title, destinations: relayDestinations(r.destinations ?? []) })
+          : t('[{screen}] 화면이 AIC 용이 아닌 MCP 서버 [{connection}] 를 쓰고 있으며, 가는 곳은 서버가 밝히지 않았습니다. 실행 명령: {command}. 의도하지 않았다면 [끊기] 를 누르세요.', { screen, connection: r.connection, command: r.command ?? '' });
+      const busy = r.calling > 0;
+      return h(
+        'div',
+        { class: `relay-line${busy ? ' busy' : ''}`, 'data-relay': r.connection, 'data-relay-busy': busy ? '1' : '0' },
+        h('span', { class: 'mark' }, busy ? t('주고받는 중') : t('중개기 연결됨')),
+        h('span', { class: 'text' }, text),
+        button(t('기록'), () => openRelayLog(), 'btn', { 'data-relay-log': r.connection }),
+        button(t('끊기'), () => disconnectRelay(r), 'btn', { 'data-relay-disconnect': r.connection }),
+      );
+    }),
+  );
+}
+
+/** [끊기](relay.md 6절 4번). 진행 중인 호출을 취소하고 프로세스를 끝낸다. 이 플러그인이 다시 쓰려면 사람이 확인 창에서 다시 허락한다. */
+async function disconnectRelay(r) {
+  const doc = documentId;
+  if (!doc) return;
+  const out = await api(`/api/documents/${encodeURIComponent(doc)}/relay`, { method: 'POST', body: JSON.stringify({ action: 'disconnect', connection: r.connection }) }).catch((err) => ({ ok: false, summary: err.message }));
+  if (out.ok === false) setStatus(refusalText(out), true);
+  else setStatus(t('{relay} 를 끊었습니다. 이 플러그인이 다시 쓰려면 확인 창에서 다시 허락해야 합니다', { relay: r.title }));
+  if (doc === documentId) refreshRelayBar();
+}
+
+/** 호출 기록의 결과 칸. */
+function relayResultText(l) {
+  const base = l.result === 'ok' ? t('성공') : l.result === 'cancelled' ? t('취소됨') : l.result === 'timeout' ? t('시간 초과') : t('오류 {error}', { error: l.error ?? '' });
+  return l.sent === false ? t('{result} (보내지 않음)', { result: base }) : base;
+}
+
+/** 이 작업의 중개기 호출 기록(relay.md 7절). 크기와 sha256 만 있고 주고받은 내용은 없다. AI 에게는 보이지 않는다. */
+async function openRelayLog() {
+  const doc = documentId;
+  if (!doc) return;
+  const out = await api(`/api/documents/${encodeURIComponent(doc)}/relay-log`).catch((err) => ({ ok: false, summary: err.message }));
+  if (out.ok === false) {
+    setStatus(refusalText(out), true);
+    return;
+  }
+  const short = (hash) => (hash ? h('span', { class: 'hash', title: hash }, hash.slice(0, 12)) : '');
+  const lines = [...out.lines].reverse();
+  const table = lines.length
+    ? h(
+        'table',
+        { class: 'relay-log', 'data-relay-log-table': '' },
+        h('thead', {}, h('tr', {}, ...[t('때'), t('화면'), tIn('relay', '플러그인'), t('연결 이름'), t('일'), t('방향'), t('가는 곳'), t('보낸 크기'), t('받은 크기'), t('요청 sha256'), t('응답 sha256'), t('결과')].map((x) => h('th', {}, x)))),
+        h(
+          'tbody',
+          {},
+          ...lines.map((l) =>
+            h(
+              'tr',
+              {},
+              h('td', {}, new Date(l.at).toLocaleString(dateLocale())),
+              h('td', {}, l.instance),
+              h('td', {}, `${l.plugin} ${l.pluginVersion}`),
+              h('td', {}, l.connection),
+              h('td', {}, l.action),
+              h('td', {}, l.direction ? relayDirection(l.direction) : t('모름')),
+              h('td', {}, l.destinations ? l.destinations.join(', ') : t('서버가 밝히지 않음')),
+              h('td', {}, sizeText(l.sentBytes)),
+              h('td', {}, sizeText(l.receivedBytes)),
+              h('td', {}, short(l.requestSha256)),
+              h('td', {}, short(l.responseSha256)),
+              h('td', {}, relayResultText(l)),
+            ),
+          ),
+        ),
+      )
+    : h('p', {}, t('아직 기록이 없습니다'));
+  await confirmDialog(t('이 작업의 중개기 호출 기록'), [t('호출마다 한 줄입니다. 주고받은 내용은 남기지 않고 크기와 sha256 만 남깁니다. AI 에게는 보이지 않습니다')], { ok: t('닫기'), danger: false, wide: true, noCancel: true, extra: table });
+}
+
 const METHODS = {
   async readConcept(params) {
     const doc = documentId;
@@ -914,6 +1242,8 @@ const METHODS = {
       ...(Array.isArray(req.resolves) ? { resolves: req.resolves } : {}),
       ...(req.take === 'mine' || req.take === 'theirs' ? { take: req.take } : {}),
       ...(req.artifact !== undefined ? { artifact: req.artifact } : {}),
+      // 중개기에서 받은 데이터로 만든 조작이라는 화면의 표시(relay.md 8.2절). 값은 manifest 의 중개기 항목 name 이고 코어가 본다
+      ...(typeof req.relay === 'string' && req.relay !== '' ? { relay: req.relay } : {}),
     });
     const path = `/api/documents/${encodeURIComponent(documentId)}/operations`;
     startWait();
@@ -965,7 +1295,13 @@ const METHODS = {
       ...(files ? { files: { maxBytes: files.maxBytes, largeBytes: files.largeBytes, addFile: true, download: true } } : {}),
       // 플러그인 화면에서 외부 연결 시작(032 44절). 연결과 설정 고르기, 로그아웃(032 46.5절)은 커서와 상관없는 사람의 일이라 AI 가 커서를 쥐어도 싣는다
       external: { connect: true, disconnect: true },
+      // 중개기(relay.md 5절 2번). 주 화면만 부른다. 이 호스트가 relayCall 을 안다는 표시이기도 하다
+      relay: true,
     };
+  },
+  /** 중개기 호출(relay.md 5절 2번). { name, action, input } 이다. 확인 창은 호스트가 띄우고, 답은 이 화면에만 간다. */
+  relayCall(params) {
+    return relayCallFor(documentId, shownInstance, params);
   },
   /** 외부 연결의 지금 상태(032 44.3절 2번). { name } 이다. 바깥을 부르지 않고, 승인 주소와 연결 주소는 싣지 않는다. */
   externalState(params) {
@@ -1209,6 +1545,7 @@ async function listen(doc) {
       refreshActivity();
       refreshFileBand();
       refreshUndo();
+      refreshRelayBar();
       const reader = res.body.getReader();
       const dec = new TextDecoder();
       let buf = '';
@@ -1241,6 +1578,8 @@ async function listen(doc) {
           else if (kind === 'activity') refreshActivity();
           // 작업의 파일이 더해지거나 지워졌거나, 쓰이지 않게 된 큰 파일이 있다. 목록을 다시 읽고 띠에서 지울지 묻는다
           else if (kind === 'file') refreshFileBand();
+          // 이 작업의 화면이 쓰는 중개기의 프로세스, 호출, 허락이 바뀌었다(relay.md 6절). 화면 위쪽의 표시를 다시 그린다
+          else if (kind === 'relay') refreshRelayBar();
           // 모르는 종류의 알림도 revision 으로 읽지 않는다
           else if (!kind && m) {
             // 작업을 연 뒤 한 번만 보이는 알림("가져왔습니다" 같은 것)은 다음 변경에서 지운다
@@ -1313,6 +1652,9 @@ async function openDocument(doc) {
   undoState = null;
   renderUndo();
   newScreenGeneration();
+  // 중개기 표시는 그 작업의 것이다. 새 작업의 알림 연결이 열리면 다시 읽는다
+  relayBarSeq += 1;
+  renderRelayBar([], 0);
   instancesState = null;
   conceptConflicts = 0;
   statusNote = null;
@@ -1350,7 +1692,7 @@ async function showScreen() {
   if (doc !== documentId || screen.ok === false) return;
   shownInstance = screen.instance;
   // 화면을 바꾸거나 인스턴스를 옮기면 그때까지 받은 기준과 그린 기준은 이 화면의 것이 아니다
-  newScreenGeneration();
+  newScreenGeneration(true);
   // 되돌리기 버튼은 아래에서 화면의 종류를 정한 뒤 이 화면의 것으로 다시 읽는다. 외부 연결 화면에서는 숨긴다(032 42.5절)
   // 등록 사이트의 알림으로 막은 플러그인(036 18절)은 화면을 올리지 않고 그 자리에 경고를 보인다
   if (screen.blocked) {
@@ -2060,6 +2402,30 @@ function refusalText(res) {
     no_response: () => t('외부 도구가 시간 안에 답하지 않았습니다. 까닭은 외부 연결 화면에 있습니다'),
     invalid_response: () => t('외부 도구의 응답이 약속한 모양이 아닙니다'),
     unsupported_protocol: () => t('외부 도구가 AIC 가 아는 프로토콜 버전을 모릅니다'),
+    // 중개기(link/relay.ts, relay.md)
+    no_relay: () => t('이 플러그인의 manifest 에 그 이름의 중개기 항목이 없습니다'),
+    action_not_declared: () => t('{action} 은 이 플러그인의 manifest 에 밝힌 중개기 action 이 아닙니다', { action: d.action }),
+    action_unknown: () => t('중개기에 {action} 이 없습니다', { action: d.action }),
+    tool_not_picked: () => t('사람이 이 플러그인에 도구 {action} 을 고르지 않았습니다', { action: d.action }),
+    input_invalid: () => t('입력이 {action} 의 입력 모양에 맞지 않습니다: {problem}', { action: d.action, problem: d.problem ?? '' }),
+    input_schema_invalid: () => t('중개기가 밝힌 {action} 의 입력 모양을 읽지 못했습니다', { action: d.action }),
+    approval_required: () => t('사람이 아직 이 중개기를 허락하지 않았습니다'),
+    approval_changed: () => t('허락한 뒤 중개기가 바뀌었습니다. 다시 확인해야 합니다'),
+    screen_closed: () => t('이 작업의 화면이 열려 있지 않아 중개기를 부르지 않았습니다'),
+    relay_undefined: () => t('이 컴퓨터에 중개기 연결 {connection} 이 없습니다. 중개기를 설치하고 connections.json 에 "relay": true 인 표준 입출력 연결로 적어야 합니다', { connection: d.connection }),
+    not_relay: () => t('연결 {connection} 은 중개기로 표시되지 않았습니다. 사람이 connections.json 에 "relay": true 를 적어야 플러그인 화면이 부를 수 있습니다', { connection: d.connection }),
+    relay_unreachable: () => t('중개기 {connection} 를 실행하지 못했습니다', { connection: d.connection ?? '' }),
+    relay_invalid: () => t('중개기가 약속한 모양으로 답하지 않았습니다'),
+    relay_rate_limited: () => t('중개기를 지난 1시간에 한도({limit}번)만큼 불렀습니다. {retryAfter}초 뒤에 다시 부릅니다', { limit: d.limit, retryAfter: res.retryAfter }),
+    response_too_large: () => t('응답이 크기 한도(4MB)를 넘어 읽지 않았습니다'),
+    relay_timeout: () => t('중개기가 시간 안에 답하지 않아 호출을 취소했습니다'),
+    relay_cancelled: () => t('중개기 호출을 취소했습니다'),
+    relay_closed: () => t('중개기 프로세스가 답하기 전에 끝났습니다'),
+    relay_protocol_error: () => t('중개기가 MCP 프로토콜 오류로 답했습니다'),
+    relay_error: () => t('중개기가 {error} 로 답했습니다', { error: res.error }),
+    tools_required: () => t('도구를 하나 이상 골라야 합니다'),
+    tool_unknown: () => t('manifest 와 서버 양쪽에 있는 도구만 고를 수 있습니다'),
+    relay_busy: () => t('다른 중개기 확인 창이 열려 있습니다. 답한 뒤 다시 부릅니다'),
     ...STORAGE_REFUSALS(d),
     ...TRANSFER_REFUSALS(d),
   }[res?.reason];
@@ -3434,21 +3800,35 @@ async function removeMemo(m) {
  * 이 창은 호스트 화면의 것이라 플러그인 화면이 누를 수 없다.
  */
 function confirmDialog(text, lines, opts = {}) {
-  document.getElementById('dialogText').textContent = text;
+  const textEl = document.getElementById('dialogText');
+  textEl.textContent = text;
+  // warn 이면 맨 위 글을 경고로 보인다(중개기의 확인 창, relay.md 4.1절 5번)
+  textEl.classList.toggle('warn-text', opts.warn === true);
   document.getElementById('dialogList').replaceChildren(...lines.map((l) => h('li', {}, l)));
   const extra = document.getElementById('dialogExtra');
   extra.replaceChildren(...(opts.extra ? [opts.extra] : []));
+  dialog.classList.toggle('wide', opts.wide === true);
   dialog.hidden = false;
   const okBtn = document.getElementById('dialogOk');
   const cancelBtn = document.getElementById('dialogCancel');
   okBtn.textContent = opts.ok ?? t('지우기');
   cancelBtn.textContent = opts.cancel ?? t('취소');
+  cancelBtn.hidden = opts.noCancel === true;
   okBtn.classList.toggle('danger', opts.danger !== false);
+  // canOk 가 있으면 그것이 참일 때만 [확인] 을 누를 수 있다. 덧붙인 칸(extra)이 바뀔 때마다 다시 본다
+  const syncOk = () => {
+    okBtn.disabled = opts.canOk ? !opts.canOk() : false;
+  };
+  syncOk();
+  extra.addEventListener('change', syncOk);
   (opts.focus ?? okBtn).focus();
   return new Promise((resolve) => {
     const done = (v) => {
       dialog.hidden = true;
+      extra.removeEventListener('change', syncOk);
       extra.replaceChildren();
+      okBtn.disabled = false;
+      cancelBtn.hidden = false;
       okBtn.removeEventListener('click', yes);
       cancelBtn.removeEventListener('click', no);
       resolve(v);
@@ -4655,12 +5035,16 @@ const VIEW_METHODS = {
   disconnectExternal() {
     throw new Error(t('읽기만 하는 보기입니다. 로그아웃하려면 이 인스턴스로 옮깁니다'));
   },
+  /** 보기는 중개기를 부르지 않는다(relay.md 5절 2번). 주 화면에서 부른다. */
+  relayCall() {
+    throw new Error(t('읽기만 하는 보기입니다. 중개기를 부르려면 이 인스턴스로 옮깁니다'));
+  },
   async capabilities() {
     const inst = viewInstance?.kind === 'link' ? null : viewInstance?.id;
     // 파일 한도는 코어가 그 인스턴스에 주는 것이다. 읽지 못하면(옛 코어) 싣지 않는다
     const caps = inst && documentId ? await api(`/api/capabilities?${new URLSearchParams({ document: documentId, instance: inst })}`).catch(() => null) : null;
-    // external.connect 와 disconnect 가 false 인 것은 이 보기에서 externalState 만 된다는 표시다(032 44.3절, 46.5절 1번)
-    return { edit: false, selection: false, language: lang, ...(caps?.files ? { files: { maxBytes: caps.files.maxBytes, largeBytes: caps.files.largeBytes, download: true } } : {}), external: { connect: false, disconnect: false } };
+    // external.connect 와 disconnect 가 false 인 것은 이 보기에서 externalState 만 된다는 표시다(032 44.3절, 46.5절 1번). relay 가 false 면 중개기를 부르지 않는다
+    return { edit: false, selection: false, language: lang, ...(caps?.files ? { files: { maxBytes: caps.files.maxBytes, largeBytes: caps.files.largeBytes, download: true } } : {}), external: { connect: false, disconnect: false }, relay: false };
   },
 };
 
@@ -7833,5 +8217,10 @@ document.addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape' && !settingsDialog.hidden) closeSettings();
   else if (ev.key === 'Escape' && !homeDialog.hidden && startDialog.hidden) closeHomeDialog();
 });
+
+// 중개기 표시(띠)와 머리줄의 기록 버튼(relay.md 6절, 7절). 그리는 함수는 위의 "중개기" 칸에 있다
+const relayBarEl = document.getElementById('relayBar');
+const relayLogBtn = document.getElementById('relayLogOpen');
+relayLogBtn.addEventListener('click', () => openRelayLog());
 
 start();

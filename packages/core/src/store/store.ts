@@ -549,7 +549,7 @@ export class StoreBusyError extends Error {
  * 작업 하나의 저장 작업. 지금까지의 Tx 메서드를 비동기로 바꾼 것이고, blob 도 이 안에서 함께 저장한다.
  * 저장 작업을 버리면 그 안에서 넣은 blob 도 남지 않는다.
  * 서버 DB 에서는 문장마다 한 번 왕복하고 그동안 작업의 잠금을 쥐므로, 여러 revision 이나 record 를 볼 때는 하나씩 묻지 않고
- * 여러 개를 한 번에 읽는 메서드(revisionsWithChanges, changesOfRevisions, revisionInfos, changeSources, refsToTargets,
+ * 여러 개를 한 번에 읽는 메서드(revisionsWithChanges, changesOfRevisions, revisionInfos, revisionRows, changeSources, refsToTargets,
  * refsFromRecordsAt)를 쓴다(032 2.2절).
  */
 export interface DocTx {
@@ -580,6 +580,8 @@ export interface DocTx {
   revisionInfo(id: RevisionId): Promise<RevisionInfo | null>;
   /** 여러 revision 의 revisionInfo. 없는 id 는 결과에 없다. */
   revisionInfos(ids: RevisionId[]): Promise<Map<RevisionId, RevisionInfo>>;
+  /** 여러 revision 의 revision(원인과 요약 포함). 없는 id 는 결과에 없다. 하나씩 묻지 않고 한 번에 읽는다(032 2.2절). */
+  revisionRows(ids: RevisionId[]): Promise<Map<RevisionId, RevisionRow>>;
   revisionsOf(branch: string, afterSeq?: number, upToSeq?: number): Promise<RevisionRow[]>;
   allRevisions(afterSeq?: number, upToSeq?: number): Promise<RevisionRow[]>;
   /**

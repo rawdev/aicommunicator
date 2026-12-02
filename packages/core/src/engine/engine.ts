@@ -13,6 +13,7 @@ import {
   sameContent,
   type Change,
   type Cause,
+  type RelayCause,
   type AddInstanceRequest,
   type RenameInstanceRequest,
   type SetInstanceActiveRequest,
@@ -71,7 +72,7 @@ import {
   type GroupContent,
   type InstanceContent,
 } from '../switch/editing.ts';
-import { CONNECTION_NAME, fixedConnections, type ConnectionBook, type ConnectionDef } from '../link/connections.ts';
+import { CONNECTION_NAME, fixedConnections, isRelayConnection, type ConnectionBook, type ConnectionDef } from '../link/connections.ts';
 import { pluginDocs, pluginIcon } from '../manual/files.ts';
 import { ScreenPicks } from '../concept/picks.ts';
 import { counted } from '../plural.ts';
@@ -385,9 +386,10 @@ export class Engine {
   onCommit: (documentId: string, latest: RevisionId) => void = () => {};
   /**
    * 결과물, 선택, 옮기기 제안, 외부 연결 기록처럼 revision 이 아닌 것이 저장된 뒤에 부른다(030 7.3절, 032 10.3절). activity 는
-   * 저장하지 않는 AI 의 활동이 바뀐 것이고 id 는 그 참여자다(032 22절 2번).
+   * 저장하지 않는 AI 의 활동이 바뀐 것이고 id 는 그 참여자다(032 22절 2번). relay 는 그 작업의 화면이 쓰는 중개기의 프로세스, 호출, 허락이
+   * 바뀐 것이고 id 는 연결 이름이다(relay.md 6절). 호스트 화면이 띠를 다시 그린다.
    */
-  onNotice: (documentId: string, kind: 'artifact' | 'selection' | 'switch' | 'link' | 'activity' | 'output' | 'cursor' | 'file', id: string) => void = () => {};
+  onNotice: (documentId: string, kind: 'artifact' | 'selection' | 'switch' | 'link' | 'activity' | 'output' | 'cursor' | 'file' | 'relay', id: string) => void = () => {};
   /** 누가 개념을 고치는지(커서, 032 33절). 메모리에만 두고, 쥔 쪽이 바뀌면 종류 cursor 의 알림을 보낸다. */
   /**
    * 커서로 쓰기를 막는가. 켠 코어(start.ts)가 켜고, 환경 변수 AIC_CURSOR=off 로 끈다. 엔진만 만들어 쓰는 곳(시험, 플러그인 개발 서버)은
@@ -861,7 +863,8 @@ export class Engine {
       // 원인으로 남길 보고도 그 작업의 것이어야 한다(032 5절 "보고를 원인으로 한 조작").
       for (const id of req.reports ?? []) if (!(await tx.report(id))) throw new AicError('TARGET_NOT_FOUND', `Report ${id} is not in this work. Use a report id given by read_reports`);
       const artifact = req.artifact ? await this.passedArtifact(tx, plugin, instance, req.artifact) : undefined;
-      const cause = await this.causeOf(tx, ctx, req, artifact);
+      const relay = req.relay !== undefined ? await this.relayCauseOf(tx, ctx, req.relay, instance) : undefined;
+      const cause = { ...(await this.causeOf(tx, ctx, req, artifact)), ...(relay ? { relay } : {}) };
       if (req.resolves && req.resolves.length > 0) return this.applyCorrection(ctx, tx, plugin, req, cause, instance);
       return this.applyOps(ctx, tx, plugin, req, cause, merged, instance, artifact);
     });
@@ -1313,8 +1316,9 @@ export class Engine {
     return this.event(ctx, req, async (tx, _plugin, merged) => {
       if (!defs) throw new AicError('INVALID_STATE', `Could not read the connection definition file: ${unreadable}`, 'connections_invalid');
       const def = defs.get(connection);
-      if (!def) {
-        const names = [...defs.keys()];
+      if (!def || isRelayConnection(def)) {
+        // 중개기 연결은 외부 연결 인스턴스가 되지 못하고 AI 의 목록에도 없다(relay.md 2절 5번, 6번). 없는 연결과 같게 답한다
+        const names = [...defs].filter(([, d]) => !isRelayConnection(d)).map(([n]) => n);
         throw new AicError('TARGET_NOT_FOUND', `This computer has no connection ${connection}. Existing connections: ${names.length ? names.join(', ') : 'none'}. The person writes connections in the connection definition file`, 'connection_undefined');
       }
       const group = req.group !== undefined ? await this.groupForNew(tx, req.group) : null;
@@ -1573,6 +1577,21 @@ export class Engine {
       ...reports,
       ...(await this.choiceOf(tx, ctx, req.chosenByHuman)),
     };
+  }
+
+  /**
+   * 중개기에서 받은 데이터라는 화면의 표시(relay.md 5절 4번, 8.2절). 사람의 화면만 보낸다. AI 가 보내면 거절한다. 값은 조작이 가는 화면의 패키지
+   * manifest 에 있는 kind relay 항목의 name 이어야 하고, 코어는 그 항목의 연결 이름과 패키지 id 를 원인에 남긴다.
+   */
+  private async relayCauseOf(tx: DocTx, ctx: RequestContext, name: string, instance: RecordId): Promise<RelayCause> {
+    if ((await tx.participant(ctx.participant))?.kind !== 'human') {
+      throw new AicError('PERMISSION_DENIED', 'Only the person\'s plugin screen marks an operation as data received through a relay. The AI cannot use relay', 'person_only');
+    }
+    const content = (await this.history.commonState(tx)).get(instance)?.content as InstanceContent | undefined;
+    const plugin = content ? this.plugins.get(content.package) : undefined;
+    const entry = (plugin?.manifest.requires?.external ?? []).find((t) => t.kind === 'relay' && t.name === name && t.relay);
+    if (!plugin || !entry?.relay) throw new AicError('INVALID_INPUT', `The manifest of the screen ${instance} has no relay entry named ${name} in requires.external`, 'no_relay', undefined, { name });
+    return { name, connection: entry.relay.connection, plugin: plugin.manifest.id };
   }
 
   private async choiceOf(tx: DocTx, ctx: RequestContext, chosen: string | undefined): Promise<Pick<Cause, 'choice'>> {

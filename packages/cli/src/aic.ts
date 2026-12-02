@@ -69,7 +69,8 @@ Usage
                                Check the Codex shared server and optional conversation, without watching or queueing
   aic check-link <connection> [--yes]
                                Check that the server of an external connection follows the aic-link rules (for makers).
-                               With --yes, it really creates a test representation
+                               With --yes, it really creates a test representation. For a relay connection ("relay": true),
+                               it shows the describe output; with --call <action> [--input <JSON>], it makes one test call
   aic export-sample <work id> --out <file>
                                Export the history of a work as a plugin sample file (aic-sample/1). Participant names
                                become "Person" and "AI", and definitions and credentials of external connections are left
@@ -138,7 +139,8 @@ watch options: --document <work id>, --timeout <seconds> (no time limit if left 
 watch --thread options: --remote <Codex server address>, --remote-auth-token-env <variable name>, --retry-pending (resend
              unhandled notifications that are not in the queue)
 check-link options: --yes (also runs send and update), --connections <file>, --secrets <file> (without them,
-             connections.json and secrets.json in the data folder)
+             connections.json and secrets.json in the data folder), --call <action> and --input <JSON> (relay connections:
+             one test call; a send action really sends data)
 plugin options: --registry <URL> (AIC_REGISTRY also changes it), --yes (do it without asking), --restart (restart a running
              core without asking), --force (allow a lower version), --exact (sync: remove installed plugins that are
              not in the state), --no-upload (state: do not upload), --out <file> (pack), <folder> (inspect),
@@ -442,11 +444,21 @@ async function cmdCheckLink(args: string[]) {
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
-    options: { ...COMMON, yes: { type: 'boolean', short: 'y' }, connections: { type: 'string' }, secrets: { type: 'string' } },
+    options: { ...COMMON, yes: { type: 'boolean', short: 'y' }, connections: { type: 'string' }, secrets: { type: 'string' }, call: { type: 'string' }, input: { type: 'string' } },
   });
   const name = positionals[0];
   if (!name) fail('Give the name of the connection to check (for example aic check-link figma)', 2);
   const { data } = common(values);
+  // 중개기 연결의 시험 호출(relay.md 4절 5번). 입력은 JSON 글이다
+  let input: unknown;
+  if (values.input !== undefined) {
+    if (!values.call) fail('Give --input together with --call <action>', 2);
+    try {
+      input = JSON.parse(values.input);
+    } catch {
+      fail('--input must be JSON (for example --input \'{"view":"orders"}\')', 2);
+    }
+  }
   const report = await checkLink({
     name,
     connections: path.resolve(values.connections ?? path.join(data, 'connections.json')),
@@ -454,6 +466,7 @@ async function cmdCheckLink(args: string[]) {
     // 점검은 작업 없이 돌므로 기본 저장소의 OAuth 로그인을 쓴다(032 46.2절 3번)
     storage: defaultStorageIn(data),
     write: values.yes ?? false,
+    ...(values.call ? { relayCall: { action: values.call, ...(input !== undefined ? { input } : {}) } } : {}),
   });
   // 출력을 다 내보낸 뒤에 끝낸다. 표준 입출력 서버의 프로세스가 남아도 기다리지 않는다.
   process.stdout.write(`${report.lines.join('\n')}\n`, () => process.exit(report.code));
