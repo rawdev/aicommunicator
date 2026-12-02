@@ -11,82 +11,25 @@
 // Extra private patterns (key prefixes, personal mail) that must not appear in the script itself are read from the
 // file named by the environment variable AIC_EXPORT_PRIVATE_PATTERNS: one regular expression per line, # for comments.
 //
-// The same script is used for every later sync, so the rules live here and nowhere else.
+// The rules live in private-rules.mjs and nowhere else. check-private.mjs (the git hooks) applies the same rules.
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { allPrivatePatterns, BIG, excluded, EXCLUDE, findProblems, nameProblems, textChecked } from './private-rules.mjs';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
 const flags = new Set(args.filter((a) => a.startsWith('--')));
 const out = path.resolve(args.find((a) => !a.startsWith('--')) ?? path.join(repo, '..', 'aicommunicator-public'));
 
-/** Paths left out of the public tree. A path ending in / is a folder. */
-export const EXCLUDE = [
-  'aiakiv-verification-test.md', // personal client settings and two key prefixes
-  '.mcp.json', // personal AiAkiv project names
-  '.claude/', // personal launch settings and copies of AiAkiv product skills
-  '.agents/', // copies of AiAkiv product skills
-  'dev_blog/', // AiAkiv promotion content made with AIC; not part of AIC (rawdev 2026-12-02)
-];
+export { EXCLUDE };
 
 /** Lines added to .gitignore in the public tree, so the same personal files stay out after development moves there. */
 const GITIGNORE_EXTRA = ['', '# personal tool settings (kept out of the public repository)', '.mcp.json', '.claude/', '.agents/', 'aiakiv-verification-test.md', 'dev_blog/'];
 
-/** Secret shapes. A hit fails the export. */
-const SECRET_PATTERNS = [
-  [/\bsk-(?!test)(?:ant-|proj-)?[A-Za-z0-9_-]{20,}/, 'API key (sk-)'], // sk-test... is a test value
-  [/\bgh[pousr]_[A-Za-z0-9]{30,}/, 'GitHub token'],
-  [/\bgithub_pat_[A-Za-z0-9_]{20,}/, 'GitHub token'],
-  [/\bAKIA[0-9A-Z]{16}\b/, 'AWS key'],
-  [/\bAIza[0-9A-Za-z_-]{35}\b/, 'Google key'],
-  [/\bxox[abprs]-[A-Za-z0-9-]{10,}/, 'Slack token'],
-  [/-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/, 'private key'],
-  [/\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\./, 'JWT'],
-  [/\b(?:mw|ak)_(?:live_|test_)?[A-Za-z0-9]{24,}/, 'AiAkiv key'],
-  [/\bnpm_[A-Za-z0-9]{30,}/, 'npm token'],
-  [/\bk2g_[A-Za-z0-9]{8,}/, 'AiAkiv API key'],
-  [/postgres(?:ql)?:\/\/[^\s:@'"]+:[^\s@'"]+@(?!localhost|127\.0\.0\.1|host[:/]|[^\s/'"]*(?:example|\.test\b))/, 'database URL with password'], // test hosts are fine
-];
-
-/** Private names and paths. Each rule may allow some files or lines where the string is a real product feature. */
-const PRIVATE_PATTERNS = [
-  { re: /rawde(?!v)/i, what: 'personal user name' },
-  { re: /rawdeveloper/i, what: 'personal mail name' },
-  { re: /RAWDEV2/i, what: 'computer name' },
-  { re: /Anuna/i, what: 'unpublished novel name' },
-  // The X-K2G-Project header name is public (AiAkiv documents it). Everything else about K2G is internal.
-  { re: /K2G/i, what: 'internal service name', allowLine: /X-K2G-/i },
-  // Google Drive's Korean folder name is how the core detects a sync folder.
-  { re: /내 드라이브/, what: 'personal drive path', allowFile: /^(packages\/core\/src\/store\/folders\.ts|tests\/storage\/routing\.test\.ts)$/, allowLine: /My Drive/ },
-  { re: /[A-Z]:[\\/]Gemini\b/i, what: 'personal repository path' },
-  { re: /[A-Z]:[\\/]Users[\\/](?!<|%|you|user|name|example)[A-Za-z0-9._-]+/i, what: 'personal home folder' },
-  { re: /aiakiv-novel/i, what: 'private repository' },
-  { re: /@gmail\.com/i, what: 'personal mail' },
-];
-
-const SELF = 'scripts/export-public.mjs';
-const TEXT = /\.(md|txt|ts|mts|cts|js|mjs|cjs|json|jsonc|html|css|svg|yml|yaml|toml|cmd|ps1|sh|xml|csv)$|(^|\/)(LICENSE|NOTICE|\.gitignore|\.npmrc|\.editorconfig)$/i;
-const BIG = 5 * 1024 * 1024;
-
 function run(cmd, argv, opts = {}) {
   return execFileSync(cmd, argv, { cwd: repo, encoding: 'utf8', maxBuffer: 1 << 30, ...opts });
-}
-
-function privatePatternsFromEnv() {
-  const file = process.env.AIC_EXPORT_PRIVATE_PATTERNS;
-  if (!file) return [];
-  return fs
-    .readFileSync(file, 'utf8')
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l && !l.startsWith('#'))
-    .map((l, i) => ({ re: new RegExp(l, 'i'), what: `private pattern ${i + 1} from AIC_EXPORT_PRIVATE_PATTERNS` }));
-}
-
-function excluded(rel) {
-  return EXCLUDE.some((e) => (e.endsWith('/') ? rel.startsWith(e) : rel === e));
 }
 
 function walk(dir, base = '') {
@@ -167,23 +110,14 @@ function check() {
   const files = walk(out);
   const problems = [];
   const warnings = [];
-  const privatePatterns = [...PRIVATE_PATTERNS, ...privatePatternsFromEnv()];
+  const privatePatterns = allPrivatePatterns();
   for (const f of files) {
     if (excluded(f)) problems.push(`${f}: excluded path is present`);
     const size = fs.statSync(path.join(out, f)).size;
     if (size > BIG) warnings.push(`${f}: large file (${(size / 1024 / 1024).toFixed(1)}MB)`);
-    for (const p of privatePatterns) if (p.re.test(f) && !p.allowFile?.test(f)) problems.push(`${f}: file name has ${p.what}`);
-    if (!TEXT.test(f) || f === SELF) continue; // this script holds the pattern list itself
-    const text = fs.readFileSync(path.join(out, f), 'utf8');
-    // Embedded base64 data (pictures in HTML) is left out: random letters there match names by chance.
-    const lines = text.replace(/data:[a-z]+\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+/gi, 'data:,').split('\n');
-    lines.forEach((line, i) => {
-      for (const [re, what] of SECRET_PATTERNS) if (re.test(line)) problems.push(`${f}:${i + 1}: looks like a ${what}`);
-      for (const p of privatePatterns) {
-        if (!p.re.test(line) || p.allowFile?.test(f) || p.allowLine?.test(line)) continue;
-        problems.push(`${f}:${i + 1}: ${p.what}`);
-      }
-    });
+    problems.push(...nameProblems(f, privatePatterns));
+    if (!textChecked(f)) continue; // other files, and the files that hold the pattern lists themselves
+    problems.push(...findProblems(f, fs.readFileSync(path.join(out, f), 'utf8'), privatePatterns));
   }
   for (const b of brokenLinks(files)) problems.push(`broken link: ${b}`);
   for (const w of warnings) console.log(`warning: ${w}`);

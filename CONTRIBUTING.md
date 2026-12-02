@@ -25,6 +25,10 @@ Thank you for your interest. AIC is young and its design still moves, so please 
    (`packages/**/*.test.ts`).
 4. Keep a pull request to one topic and explain why the change is needed.
 
+Maintainers who commit to this repository directly install the git hooks with `npm run hooks -- <patterns file>`.
+The hooks check every commit for secrets and private strings (`scripts/check-private.mjs`). Contributors who do
+not have the patterns file can skip this step: a maintainer checks each pull request before merging it.
+
 ## Documents
 
 - Design documents are written in Korean first (`docs/ko/`) and translated to English (`docs/en/`) with the same

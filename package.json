@@ -19,7 +19,8 @@
     "typecheck": "tsc --noEmit",
     "start": "node --import tsx packages/core/src/main.ts",
     "check:screen": "npm run build:plugin && node tests/browser/screen.check.mjs",
-    "check:link": "node --import tsx scripts/check-link.mjs"
+    "check:link": "node --import tsx scripts/check-link.mjs",
+    "hooks": "node scripts/install-hooks.mjs"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.13",
