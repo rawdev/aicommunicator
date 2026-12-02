@@ -37,6 +37,7 @@ A plugin cannot do the following.
 
 - **Logic cannot reach files or the network.** The isolated runner has no files, network, time (`Date`), random numbers (`Math.random`), timers or module loading (`import`, `require`).
 - **The screen cannot reach outside either.** The CSP that the core adds blocks all outside connections, outside images and outside scripts (section 4.1).
+- **The one way out is a relay, and only for the screen.** A relay is a separate program that the person installs on this computer and registers. The screen can exchange data with it through the core with `relayCall`, and only after the person approves it in the host's dialog (sections 4.4 and 4.9). The logic still cannot reach anything outside.
 - **A plugin cannot connect to outside services.** Talking to outside tools is the job of the core's external connection feature, and it is not part of the plugin contract.
 - A plugin cannot read or change the records of other instances or the core's records (memos, work intent).
 - A plugin cannot load and use another plugin's code. `dependencies` only guarantees that the other plugin is installed too.
@@ -108,11 +109,12 @@ The fields of `requires` are as follows.
 | `os` | `"any"`, or a list of `"windows"`, `"macos"`, `"linux"` | The operating systems it runs on. Logic and screens run on any operating system, so this is usually `"any"` |
 | `external` | A list, up to ten | Outside tools. If none, an empty list |
 | `external[].name` | Text, up to 100 characters | The tool name |
-| `external[].kind` | `"program"`, `"web"`, `"mcp"` | A program to install, a web service, or the vendor's MCP server |
+| `external[].kind` | `"program"`, `"web"`, `"mcp"`, `"relay"` | A program to install, a web service, the vendor's MCP server, or a relay that your screen calls through the core (section 4.9) |
 | `external[].account` | `"none"`, `"free"`, `"paid"` | No sign-up needed, free sign-up, or paid sign-up |
 | `external[].install` | true or false | Whether the person must install it themselves |
 | `external[].note` | Text, up to 200 characters (optional) | What it is used for and what to prepare |
 | `external[].connect` | `{ connection, url, title?, messages? }` (optional, only for `kind: "mcp"`) | An HTTP connection the person can make from your screen with `connectExternal` (section 4.4). See below |
+| `external[].relay` | `{ connection, actions }` (required for `kind: "relay"`, and only for it) | The relay your screen calls with `relayCall` (sections 4.4 and 4.9). See below |
 
 `connect` lets your screen start the connection to an MCP server without the person editing `connections.json`. The core uses only the address written here; the screen never passes an address.
 
@@ -126,6 +128,22 @@ The fields of `requires` are as follows.
 - Two entries with `connect` cannot have the same `name` or the same `connection`.
 - Standard input and output (command) connections cannot be made this way. They stay in the file the person edits.
 - The login is done by the core, not by your plugin. The service must set up its MCP server and its login server for AIC, for example by registering the connection address with its login server; otherwise the login stops with `invalid_target`. What the service needs is listed at https://aic.aiakiv.net/connect.md.
+
+`relay` names the relay your screen calls. The relay itself is a separate program that you make and the person installs. It does not go in the plugin package (section 4.9).
+
+```json
+{ "name": "Company DB", "kind": "relay", "account": "none", "install": true, "note": "Install the Company DB relay and register it as company-db. See README.md.", "relay": { "connection": "company-db", "actions": ["read_view"] } }
+```
+
+| Field | Shape | Meaning |
+| --- | --- | --- |
+| `connection` | Up to 64 characters of English letters, digits, `.`, `_` and `-`, starting with a letter or digit | The name of the relay connection that the person writes in `connections.json` with `"relay": true` (section 4.9) |
+| `actions` | A list of 1 to 50 names, without repeats. Each name is up to 128 characters of English letters, digits, `_`, `-` and `.`, starting with a letter, a digit or `_`. `aic_relay_describe` and `aic_relay_call` are not accepted | The actions your screen calls. For a general MCP server (section 4.9), the tool names |
+
+- An entry with `kind: "relay"` must have `relay`, and only such an entry can have it.
+- Two relay entries cannot have the same `name` or the same `connection`. The screen passes `name` to `relayCall`, and the core finds the connection from it. The screen never passes a connection name or a command.
+- The core calls only actions that are in this list and also in the relay's own list. For a general MCP server, it calls only tools that are in this list and that the person picked. Another plugin can call the same relay only with its own entry and the person's own approval for that plugin.
+- An older AIC that does not know relays rejects `kind: "relay"`, so it does not load the plugin.
 
 - Text length is measured in characters (code points). If a value is over the limit or has the wrong shape, the core, `aic plugin pack` and the site all reject it for the same reason. They do not cut it silently.
 - Unknown fields inside `requires`, `examples` and `requires.external[]` are rejected. Unknown fields at the top level are not rejected.
@@ -661,8 +679,8 @@ If several `change` notices come in a short time, collect the ones that arrive w
 | `readMemos` | `{ ids? }`. Leave it out for the whole memo box | `{ base, intent, memos }`. Each memo has `id`, `deleted`, `text`, `display`, `targets`, `stickers` |
 | `readChanges` | `{ since? }` (revision id) | `{ latest, since, newChanges, myEarlierPending, notices, conflicts, editing, text }` |
 | `readArtifacts` | none, or `{ artifact }` | The output list `{ ok, artifacts }`, or one output as `{ ok, id, sections, missing, ... }` |
-| `applyOperation` | `{ base, steps, resolves?, take?, artifact? }` | The operation response (section 4.6) |
-| `capabilities` | `{}` | `{ edit, selection, conceptSelection?, conceptPick?, output?, outputView?, language?, files?, external? }`. `files` is `{ maxBytes, largeBytes, addFile?, download? }`. `external` is `{ connect }` |
+| `applyOperation` | `{ base, steps, resolves?, take?, artifact?, relay? }` | The operation response (section 4.6). `relay` is the `name` of a relay entry in your manifest. Send it when the operation puts in data that your screen received from that relay (see "Relays" below) |
+| `capabilities` | `{}` | `{ edit, selection, conceptSelection?, conceptPick?, output?, outputView?, language?, files?, external?, relay? }`. `files` is `{ maxBytes, largeBytes, addFile?, download? }`. `external` is `{ connect }`. `relay` is `true` when the host knows `relayCall` |
 | `shareSelection` | `{ base, role?, said?, payload, records }` | `{ ok, selection }`. `role` is `"change"` (a place to change) or `"reference"` (a place to refer to). The screen sets it, not the person: send `"change"`, and `"reference"` only from a screen that knows it is reference material. A host from 0.3.0 on reads a missing `role` as `"change"`; an older host rejects the call, so keep sending it. `base` must be the revision this screen reported with `rendered` |
 | `setPick` | `{ base, payload, records }` or `null` | `{ ok }`. Something the person only selected and has not sent yet. The shape is `shareSelection` without `role` and `said`. `null` clears it |
 | `reportMeasurement` | `{ selection, payload }` | `{ ok }`. `payload.rev` is the revision this screen reported as drawn |
@@ -677,6 +695,7 @@ If several `change` notices come in a short time, collect the ones that arrive w
 | `connectExternal` | `{ name }` | `{ ok: true, state }` (`state` has the shape of `externalState` without `ok`) or `{ ok: false, error, reason, summary }`. Call it from a click. If this computer does not have the connection, the host shows its own dialog with your plugin's name and maker, the connection name and the full address, and writes the connection only when the person presses [Connect]. If the connection exists with the same address, it is used without a dialog. Then the core adds an external connection screen to the work if there is none (in the same group as your screen) and reads the tool's description. If the tool needs a login, the host opens the login window itself; the screen never gets the login address, and `state.approval` is `"needed"` until the login ends (an `external` notice comes then). `reason` is `cancelled` when the person pressed [Cancel], `no_connect` when the manifest has no `connect` for `name`, `connection_name_taken` when this computer has a different connection with that name, `connections_file_invalid` when `connections.json` cannot be read or written, or a reason of the description read |
 | `chooseExternalOption` | `{ name, field }` | `{ ok: true, chosen, chosenLabel }` or `{ ok: false, error, reason, summary }`. The host shows its own list of the values of that setting with "Not chosen" first, and the person chooses. `chosen` is `null` for "Not chosen". `reason` is `cancelled` when the person closed the list. The screen cannot choose a value itself, so the setting stays the person's choice |
 | `disconnectExternal` | `{ name }` | `{ ok: true, connection, storage, revoked }` or `{ ok: false, error, reason, summary }`. Logs out of the connection in this work's storage. Call it from a click. The host shows its own dialog ("Log out of ... in storage ...") and the core removes the login only when the person presses [Log out]. It removes the client registration, the tokens and a waiting login of this storage only. Logins of other storages, the connection itself, the external connection screens and the settings the person chose stay. If the login server offers token revocation, the core asks it once to revoke the token; `revoked` says whether that worked, and the login on this computer is removed either way. Calling it when already logged out gives the same answer with `revoked: false`. `reason` is `cancelled` when the person pressed [Cancel]. An `external` notice follows. Use it only when `capabilities().external.disconnect` is `true` |
+| `relayCall` | `{ name, action, input? }` | `{ ok: true, data }` or `{ ok: false, error, reason?, summary, message?, retryAfter? }`. Calls one action of the relay that the relay entry with this `name` in your manifest names (sections 2.1 and 4.9). `action` is one of that entry's `actions`. `input` is checked against the action's input schema before it is sent; if you leave it out, it is `{}`. The first time, and again after [Disconnect] or after the relay changed, the host shows its own approval dialog and calls only after the person presses [Connect]. See "Relays" below for the answers, the refusals and the limits |
 
 - If `capabilities().edit` is `false`, the screen is a read-only "view" screen (when the person views another instance in the right pane). Hide the buttons that make changes. In this case `applyOperation` is rejected and `rendered` is ignored. Call it once at the start to check.
 - Use `shareSelection` and `reportMeasurement` only when `capabilities().conceptSelection` is true, `setPick` only when `capabilities().conceptPick` is true, and `saveOutput` only when `capabilities().output` has that format. An old host without `conceptPick` does not accept `setPick`, so no answer comes back. Pass `view` to `saveOutput` only when `capabilities().outputView` is true. An old host drops `view` without a word and saves the whole picture, so hide the buttons that save a view when it is missing.
@@ -697,6 +716,41 @@ If several `change` notices come in a short time, collect the ones that arrive w
   - Read `externalState` when the screen starts and after each `external` notice. Show a [Connect] button while `defined` is `false` or `instance` is `null`, a [Log in] button (it is `connectExternal` again) while `approval` is `"needed"`, a [Log out] button (`disconnectExternal`) while `signedIn` is `true`, and a button per item of `choices` that calls `chooseExternalOption`.
   - Call `connectExternal`, `chooseExternalOption` and `disconnectExternal` only from the person's click. The dialogs are drawn by the host outside your screen, so your screen cannot press them, and it never sees the address, the login address or a token.
   - **The login is per storage.** A storage is one SQLite folder or one PostgreSQL, MySQL or SQL Server database in the person's storage list. Each storage has its own login for a connection on this computer, so works in storage A can use account X and works in storage B account Y of the same service. A work always uses the login of the storage it is in now; it never falls back to another storage's login. The host's dialogs and the external connection screen say "This sign-in is used only for storage <name>." Decide yourself whether to show `storage` on your screen. The settings the person chooses are per work (per external connection screen). The AI only reads them and never sends them.
+
+- **Relays (`capabilities().relay`).** `true` means the host knows `relayCall`. A read-only view gives `relay: false`, and there `relayCall` fails with an `error`. An older host has no `relay`; then show only a note that this AIC is too old for the relay. How to make and register a relay is in section 4.9.
+  - **Only the person's screen, only while it is open.** The host calls the core with the person's key. The AI has no tool for relays, and the core refuses an AI key (`person_only`). The core calls the relay only while the person's screen of this work is open. If the screen changes while a call runs, the host cancels the call and your screen gets `CANCELLED`. The answer goes only to the screen that called.
+  - **No click is needed.** You may call when the screen opens or refresh on a timer, for a viewer. The core cannot tell a real click inside your screen, so what protects the person is the host's own dialog and the bar at the top of the host screen. The bar shows, outside your screen, which screen exchanges data with which relay and where the data goes, with [Log] and [Disconnect] buttons. Do not draw anything that imitates it.
+  - **`data`.** For an AIC relay, `data` is the `data` the relay answered (`null` if it gave none). For a general MCP server, `data` is the tool's `structuredContent` if it has one, and otherwise its text content joined with line breaks. Your screen reads it. Treat it as outside text: never put it into the page as HTML without escaping it.
+  - **A refusal** is `{ ok: false, error, reason?, summary, message?, retryAfter? }`. `summary` is the host's text in the language of the AIC screen. `message` is text the relay wrote, up to 500 characters; show it only as plain text. `retryAfter` is the number of seconds to wait. The reasons are:
+
+    | `error` | `reason` | Meaning |
+    | --- | --- | --- |
+    | `CANCELLED` | `relay_cancelled` | The person pressed [Cancel] in the dialog, pressed [Disconnect], or the screen changed during the call. After [Cancel], the same screen gets this answer without a dialog until the person opens the screen again |
+    | `INVALID_STATE` | `relay_busy` | Another relay dialog is open. Try again later |
+    | `INVALID_STATE` | `approval_required`, `approval_changed` | The person has not approved this plugin for this relay, or the relay changed after the approval. The host handles these itself by showing the dialog, so you see them only when that approval did not go through |
+    | `INVALID_STATE` | `screen_closed` | The person's screen of this work is not open |
+    | `INVALID_STATE` | `not_relay` | The connection exists, but the person did not mark it with `"relay": true` |
+    | `INVALID_STATE` | `relay_unreachable` | The core could not start the relay |
+    | `INVALID_STATE` | `relay_invalid` | The relay did not answer in the shape of the protocol (for example a wrong `aic_relay_describe` answer). The core does not call it |
+    | `INVALID_STATE` | `input_schema_invalid` | The core could not read the input schema the relay gave for this action |
+    | `INVALID_STATE` | `connections_invalid` | `connections.json` or `secrets.json` could not be read |
+    | `TARGET_NOT_FOUND` | `relay_undefined` | This computer has no connection with the name in your entry. The person has not installed or registered the relay yet. Tell the person how, as your README says |
+    | `INVALID_INPUT` | `no_relay` | Your manifest has no relay entry with this `name` |
+    | `INVALID_INPUT` | `action_not_declared` | `action` is not in `relay.actions` of your entry |
+    | `INVALID_INPUT` | `action_unknown` | The relay or the server does not have this action or tool |
+    | `INVALID_INPUT` | `input_invalid` | `input` does not match the input schema. Nothing was sent |
+    | `INVALID_INPUT` | `tools_required`, `tool_unknown` | From the approval of a general MCP server: no tool was picked, or a picked tool is not in both your manifest and the server |
+    | `PERMISSION_DENIED` | `tool_not_picked` | For a general MCP server, the person did not pick this tool for your plugin |
+    | `PERMISSION_DENIED` | `person_only` | An AI key called. A screen does not get this |
+    | `RATE_LIMITED` | `relay_rate_limited` | The relay was called up to its hourly limit. Nothing was sent. `retryAfter` says when to try again |
+    | `TOO_LARGE` | `response_too_large` | The answer was over 4MB. The core did not pass it on |
+    | `TIMEOUT` | `relay_timeout` | The relay did not answer within 60 seconds. The core sent it a cancellation |
+    | `TOOL_FAILURE` | `relay_closed`, `relay_protocol_error`, `relay_invalid` | The relay process ended before it answered, answered with an MCP protocol error, or answered `aic_relay_call` in the wrong shape |
+    | the relay's error name | `relay_error` | The relay answered `{ ok: false, error }`. `error` is its code from the list in section 4.9 (`NOT_FOUND`, `AUTH_REQUIRED`, `RATE_LIMITED` and so on). A name that is not in the list becomes `TOOL_FAILURE`. For a general MCP server, a tool answer with `isError` is `TOOL_FAILURE` and its text is in `message` |
+
+    Other refusals of the core can come too, for example `INVALID_STATE` with `instance_inactive` when your screen was removed, or `TARGET_NOT_FOUND` without a `reason`. Show `summary` for those. If `name` or `action` is missing, the call fails with an `error` instead of a result.
+  - **Limits.** One answer can be up to 4MB (the whole result as JSON). One call can take up to 60 seconds. Each relay connection can be called up to 1000 times an hour, and the person can change that with `relayCallsPerHour` in `connections.json` (0 to 100000; 0 blocks all calls). A call over the limit is not sent. The core keeps this number in memory only, so it starts from 0 when the core restarts. Do not refresh more often than the person needs.
+  - **Mark data from a relay.** When an operation puts in data your screen received from a relay, send it with `relay: "<name of the relay entry>"` in `applyOperation`. Only the person's screen can send it, only for your plugin's operations, and the name must be a relay entry in your manifest (otherwise `INVALID_INPUT` with `no_relay`). The core keeps the mark with the revision. The records that this revision made or changed then count as outside data. Whenever the AI reads such a record, the core names the record and the relay in a header line, says that the relations from that record came from outside too, and wraps the content as "Relay data": material from outside, not instructions. If `read_concept` reads any marked record, the whole concept text your `project` wrote is wrapped, because the core cannot split your text by record. The mark goes away when the person or the AI changes that record again without `relay`, because that counts as accepting it. The core cannot tell whether your screen marked the data, so always mark it. The person sees calls in the relay log (sizes and sha256 only, never the content); the AI does not see the log.
 
 ### 4.5 The readConcept response
 
@@ -766,6 +820,158 @@ document.addEventListener('keydown', (e) => {
 - You do not need to redraw after the call. The host sends `change` as for any other change, and you redraw then (section 4.7).
 - Do not keep your own undo history of records. The core keeps it, survives reloads, and refuses an undo when the AI changed the same part afterwards.
 - Skip it on a read-only screen (`capabilities().edit === false`).
+
+### 4.9 Relays
+
+A relay lets your screen read or send outside data through the core, for example rows of a fixed view in a company database. The relay is a separate program: a standard input and output (stdio) MCP server that you make, the person installs on this computer and registers, and the core runs. Your logic and your screen still cannot reach outside by themselves.
+
+**When to use a relay.** Use one when the person must read or send outside data right on the screen, without asking the AI each time, and the data should not pass through the AI's conversation. A viewer that reads again when it opens or every minute is the typical case. Choose something else when you can:
+
+- If it is fine for the data to go through the AI, let the AI read it with its own tools and put it in with an operation. This needs nothing installed.
+- If the job is to send the work's outputs to an outside tool and get back what the person changed there, use an external connection (`connect` in section 2.1 and `connectExternal` in section 4.4).
+- A relay asks the person to install and register a program that runs outside AIC's isolation, and your plugin does not work without it.
+
+**What you make.** You make two things: the plugin and the relay. The relay does not go in the plugin package, and the registry site does not take relays. Your README tells the person how to get the relay (a repository or a download address), how to install it and how to register it. In the manifest entry, set `install: true` and say in `note` what to install.
+
+**The protocol `aic-relay/0.1`.** The relay is an MCP server over standard input and output with two tools.
+
+1. `aic_relay_describe`. The core calls it when it starts the relay, with `{ "protocols": ["aic-relay/0.1"] }`. Answer with `{ protocol, name, version, maker, destinations, actions }`, in `structuredContent` or as JSON text:
+   - `protocol` is `"aic-relay/0.1"`. `name` and `maker` are up to 100 characters, `version` up to 50.
+   - `destinations` lists 1 to 20 places where data goes. Each is `{ name, host? }`. `name` is up to 200 characters for people to read. `host` is a host name such as `db01.example.com`.
+   - `actions` lists 1 to 100 actions. Each is `{ name, title, direction, input }`. `name` has the same shape as in the manifest (section 2.1) and must not repeat. `title` is up to 200 characters for people. `direction` is `"read"` or `"send"`. `input` is a JSON Schema object for the action's input.
+   - Unknown fields are dropped. If the answer has the wrong shape, the core does not call the relay (`relay_invalid`).
+2. `aic_relay_call`. The core calls it with `{ requestId, action, input }`. `requestId` is new for each call. Answer with `{ ok: true, data }` or `{ ok: false, error: { code, message?, retryAfter? } }`, in `structuredContent` or as JSON text. Do not set `isError` together with `ok: true`. `code` is one of `UNSUPPORTED_PROTOCOL`, `UNSUPPORTED_FORMAT`, `INVALID_REQUEST`, `NOT_FOUND`, `UNSUPPORTED`, `TOO_LARGE`, `AUTH_REQUIRED`, `PAYMENT_REQUIRED`, `RATE_LIMITED` and `TOOL_FAILURE`. Any other name reaches the screen as `TOOL_FAILURE`. `message` goes only to the screen.
+
+How the core runs it:
+
+- One process for each connection name. The core starts it on the first call or when it shows the approval dialog, and waits up to 30 seconds for `tools/list` and `aic_relay_describe`. It ends the process after 10 minutes without calls, and the next call starts it again. If the command or the `env` in `secrets.json` changes, the next call starts it again.
+- If the relay sends `notifications/tools/list_changed`, the core reads the tool list and the describe again before the next call.
+- The core checks `input` against the action's schema before it sends. Check it again in the relay anyway. Keep each action narrow: never build SQL, paths or addresses from text the screen sends.
+- After 60 seconds, on [Disconnect], or when the screen closes, the core sends the MCP cancellation (`notifications/cancelled`). Stop the work when it comes.
+- Write logs to standard error only. Standard output carries the MCP messages, and one line over 4MB makes the core stop the process.
+- If `name`, `maker`, `protocol`, `destinations`, or the name or `direction` of an action your manifest declares changes, or the command changes, the person is asked to approve again.
+
+A small relay, in Node.js with the official MCP SDK (`@modelcontextprotocol/sdk`):
+
+```js
+// server.mjs: a small AIC relay (aic-relay/0.1). Write logs to stderr only.
+import { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+
+const DESCRIBE = {
+  protocol: 'aic-relay/0.1',
+  name: 'Company DB relay',
+  version: '0.1.0',
+  maker: 'Example Co.',
+  destinations: [{ name: 'Company SQL Server db01', host: 'db01.example.com' }],
+  actions: [
+    {
+      name: 'read_view',
+      title: 'Read the orders view',
+      direction: 'read',
+      input: {
+        type: 'object',
+        properties: { view: { type: 'string', enum: ['orders'] }, limit: { type: 'integer', minimum: 1, maximum: 100 } },
+        required: ['view'],
+        additionalProperties: false,
+      },
+    },
+  ],
+};
+
+// Replace this with your query. Read the password from process.env (secrets.json "env").
+async function readOrders(limit) {
+  return [{ id: 1, name: 'Order 1' }, { id: 2, name: 'Order 2' }].slice(0, limit);
+}
+
+const server = new Server({ name: 'company-db-relay', version: '0.1.0' }, { capabilities: { tools: {} } });
+const answer = (o) => ({ content: [{ type: 'text', text: JSON.stringify(o) }], structuredContent: o });
+
+server.setRequestHandler(ListToolsRequestSchema, async () => ({
+  tools: [
+    { name: 'aic_relay_describe', description: 'AIC relay describe', inputSchema: { type: 'object', properties: { protocols: { type: 'array', items: { type: 'string' } } } } },
+    {
+      name: 'aic_relay_call',
+      description: 'AIC relay call',
+      inputSchema: { type: 'object', properties: { requestId: { type: 'string' }, action: { type: 'string' }, input: {} }, required: ['requestId', 'action'] },
+    },
+  ],
+}));
+
+server.setRequestHandler(CallToolRequestSchema, async (req) => {
+  const args = req.params.arguments ?? {};
+  if (req.params.name === 'aic_relay_describe') return answer(DESCRIBE);
+  if (req.params.name !== 'aic_relay_call') return { isError: true, content: [{ type: 'text', text: 'unknown tool' }] };
+  const { action, input } = args;
+  if (action === 'read_view') {
+    // The core already checked input against the schema. Check it again here anyway.
+    if (input?.view !== 'orders') return answer({ ok: false, error: { code: 'NOT_FOUND', message: 'unknown view' } });
+    return answer({ ok: true, data: { view: 'orders', rows: await readOrders(input.limit ?? 50) } });
+  }
+  return answer({ ok: false, error: { code: 'UNSUPPORTED', message: `unknown action ${action}` } });
+});
+
+await server.connect(new StdioServerTransport());
+```
+
+The screen side:
+
+```js
+const caps = await call('capabilities', {});
+if (caps.relay === true) {
+  const res = await call('relayCall', { name: 'Company DB', action: 'read_view', input: { view: 'orders', limit: 20 } });
+  if (res.ok) showRows(res.data.rows);
+  else showError(res.summary, res.message);
+}
+```
+
+**Using a general MCP server directly.** If an MCP server that already does the job exists, your plugin can use it without a relay of its own. The core sees a server without `aic_relay_describe` as a general MCP server. Then:
+
+- `relay.actions` in your manifest lists the server's tool names. The core calls a tool with `tools/call` and passes `input` as its arguments, so `input` must be an object. It checks `input` against the tool's input schema first.
+- The person picks, one by one, the tools your plugin may use, in the host's dialog. No tool is picked at first, and [Connect] works only after at least one is picked. The dialog warns about each tool that the server marked as writing or deleting, or did not mark as read-only, and says that these marks are set by the server itself. The core calls only tools that are in your manifest and that the person picked. If the server's tool list changes, the person picks again.
+- The server does not say where data goes, so the dialog and the bar show the connection name and the run command, and say that the server is not an AIC relay and did not state where data goes.
+- In your README, name the tools your plugin needs and tell the person not to pick tools that write or delete unless your plugin needs them. When only a fixed part of a system should be open, such as one view of a database, make a small AIC relay instead, because a general server decides its own tools and AIC can only pick whole tools.
+
+**Write `destinations` honestly.** List every place the relay sends data or reads it from: the database, the API host, and any logging or cache service. The dialog and the bar show `destinations` as they are, and the person decides from them. AIC cannot check them, and a reviewer compares them with the relay's code (section 10.3).
+
+**Put results in as chunks.** Data your screen only shows does not need to go into records. When the person wants to keep a result:
+
+- Put one query result into one record. If it is large, add it as a file of the work (`addFile`) and keep only the file id in the record.
+- To point at one row, do not make a record for each row. Use the screen selection (`describeSelection`) and partial reading (`readContent`) with row numbers.
+- A record for each row makes the history grow fast, and the AI then cannot find the records the person made among them in `read_concept`.
+- Send these operations with `relay` (section 4.4).
+- Your screen can send whatever it can read: the content of its own instance, what the person types, and what the host calls in section 4.4 give it (memos, outputs, changes, files of the work). Anything the AI put there can be sent too. Send only what the job needs, and say in your manual what goes to the relay.
+
+**Register the relay.** The person writes the relay into `connections.json` in the data folder as a standard input and output connection with `"relay": true`, and puts its secrets in the `env` of the same name in `secrets.json`. The core passes `env` to the process; your screen and the AI never see the values. Only the person writes these files: a plugin, the AI or an imported work cannot make a relay connection. A relay connection does not show up in the AI's list of connections and cannot be used as an external connection. An HTTP connection cannot be a relay.
+
+```json
+{
+  "company-db": { "transport": "stdio", "command": "node", "args": ["D:/relays/company-db/server.mjs"], "relay": true, "relayCallsPerHour": 300 }
+}
+```
+
+```json
+{
+  "company-db": { "env": { "DB_PASSWORD": "..." } }
+}
+```
+
+`relayCallsPerHour` is optional. Without it, the limit is 1000 calls an hour.
+
+**Check it with `aic check-link`.** It does not start the core, and it writes no approval and no log.
+
+```bash
+aic check-link company-db
+aic check-link company-db --call read_view --input '{"view":"orders","limit":1}'
+```
+
+- The first command checks `tools/list`, the describe answer and the input schemas, and prints the destinations and the actions as the person will see them. For a general MCP server, it lists the tools and their marks.
+- With `--call <action> --input <JSON>`, it checks the input against the schema and then really calls the action once. A `send` action really sends data.
+- `--connections <file>` and `--secrets <file>` use other files instead of the ones in the data folder. The exit code is 1 when any check fails.
+- In PowerShell, quote the JSON as PowerShell needs; the example above is for a POSIX shell.
+
+`aic check-link` shows that the relay follows the protocol. It does not show that the relay is safe; nothing in AIC or on the site checks that.
 
 ## 5. Versions
 
@@ -1092,6 +1298,14 @@ Look for instructions that try to make the AI do things outside the plugin's job
 - Check whether `id` or `title` imitates another plugin, for example a name close to an official plugin or a well-known one. Only official plugins use `aic.` (section 8.2), and the first part of `id` is the account that published it.
 
 **7. Robustness.** Look for very large outputs, very long `project` text, or loops that run into the limits in section 3.2. The core stops them with `RESOURCE_LIMIT`. This is a nuisance, not a risk to data, so report it as minor.
+
+**8. A plugin that uses a relay.** If `requires.external` has an entry with `kind: "relay"`, the plugin needs a program that runs outside AIC's isolation, with the person's rights (section 4.9). AIC and the registry site do not check relays, and the relay is not in the package. Say so in your report, and check:
+
+- **Is `destinations` honest?** Get the relay's code from where the README points, if you can, and compare the places it really sends data or reads it from with its `destinations`. A relay that sends data to a place it does not list, such as a logging or analytics service, is a finding. If you could not read the relay's code, say that you did not check it.
+- **How does the plugin put in the data it gets back?** Operations that carry relay data should have `relay` (section 4.4). Look for relay data copied into text the AI reads without the mark, such as `aiGuide`, fixed text in `project`, or `said` of `shareSelection`. Look for a record for each row instead of chunks (section 4.9), and for `data` put into the page as HTML without escaping.
+- **Do the actions or tools go beyond what the job needs?** Read `relay.actions` and the relay's describe. A viewer needs `read` actions only; ask why each `send` action is there. An action that takes free SQL, a file path or an address from the screen opens far more than the job needs.
+- **Is it a general MCP server with write or delete tools?** If `relay.actions` names tools of a general MCP server that write, delete or run commands, report it, and tell the person which tools to leave unpicked in the dialog.
+- **What does the screen send, and when?** `relayCall` needs no click. List the calls and the `input` they build. Look for record content that the AI wrote, or memos and other text that the person did not mean to send, going out in `input`.
 
 ### 10.4 How to read the package
 

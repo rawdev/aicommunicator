@@ -4,7 +4,7 @@
 
 A relay is a feature that lets a plugin screen exchange data with the outside through the core. The plugin maker separately builds an MCP server (the relay) that connects their own API or program and AIC. When the person installs it on this computer and registers it as a connection, the plugin's screen calls the relay through the core. The plugin's logic and screen still cannot reach the outside, as now ([plugin-system.md](plugin-system.md) sections 4 and 6.1).
 
-**Status.** Stage 1 implemented, not committed yet. rawdev decided to do the open source release first and implement this after it (2026-12-02). The names and field details chosen in stage 1 are in section 13, and the decisions of section 2 did not change. The guides on the registry site and the plugin guide (section 11) are written after rawdev checks the behavior.
+**Status.** Stage 1 is implemented (d18ce0a) and the stage 2 documents (the plugin guide and the registry site guides) are written. Not yet released on npm. The site documents go up after a version with this feature and an aicommunicator-plugin-check that accepts `kind: "relay"` are released. The names and field details chosen in stage 1 are in section 13, and the decisions of section 2 did not change.
 
 ## 1. Why have it
 
@@ -69,7 +69,7 @@ rawdev 2026-12-02 "If it's an outside module that already supports mcp, it could
 
 1. **manifest.** In `requires.external[]`, the plugin declares `kind: "relay"`, the connection name, and the list of actions it uses (for an ordinary MCP server, the list of tool names). The core calls only actions that are in both the manifest and describe, and for an ordinary MCP server only tools that are in the manifest and that the person picked. Other plugins cannot call this connection. This is where the extension method's "other plugins can query too" is blocked.
 2. **Host call `relayCall({ name, action, input })`.** Only the screen calls it. It works only with a person participant's key; with an AI key it is `PERMISSION_DENIED`. The AI is not given an MCP tool that does this. It works only while the person has that screen open, and the response the screen gets goes only to that screen.
-3. **The range of data that goes out.** The screen knows only its own instance's content and what the person typed. Memos, other instances, and the core's records already do not come to the screen. But the install guide and the plugin guide say that everything the AI put into that instance can go out.
+3. **The range of data that goes out.** Anything the screen can read can go out through a relay. Besides its own instance's content and what the person typed, the screen reads the work's memos (`readMemos`), artifacts (`readArtifacts`), changes (`readChanges`) and work files (`readFile`) through host calls. This item first said that memos and the core's records do not come to the screen, which was wrong (found while writing the stage 2 documents, 2026-12-02). The plugin guide (section 4.4 and section 10.3 item 8) and the install guide (`/install.md` item 9) state the facts. Whether to narrow these reads for a screen whose plugin declares a relay is not decided.
 4. **Received data.** It goes only to the screen. The core does not turn received data into records by itself. To keep it, the screen puts it in with an ordinary operation and marks that operation as coming from a relay.
 
 ## 6. Screen mark and disconnecting

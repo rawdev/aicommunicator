@@ -39,6 +39,7 @@ AIC 에서는 사람과 AI 가 같은 "개념 화면"을 보면서 일합니다.
 
 - **Logic 은 파일이나 네트워크에 닿을 수 없습니다.** 격리된 실행기에는 파일, 네트워크, 시간(`Date`), 난수(`Math.random`), 타이머, 모듈 불러오기(`import`, `require`)가 없습니다.
 - **화면도 바깥에 닿을 수 없습니다.** 코어가 붙이는 CSP 가 바깥 연결, 바깥 이미지, 바깥 스크립트를 모두 막습니다(4.1절).
+- **바깥으로 나가는 방법은 중개기(relay) 하나뿐이고, 화면만 쓸 수 있습니다.** 중개기는 사람이 이 컴퓨터에 설치하고 등록하는 별도의 프로그램입니다. 화면은 코어를 거쳐 `relayCall` 로 중개기와 데이터를 주고받을 수 있으며, 사람이 호스트의 확인 창에서 허락한 뒤에만 됩니다(4.4절과 4.9절). Logic 은 여전히 바깥의 아무것에도 닿을 수 없습니다.
 - **플러그인은 바깥 서비스에 연결할 수 없습니다.** 바깥 도구와 주고받는 일은 코어의 외부 연결 기능이 맡으며, 플러그인 계약에 들어 있지 않습니다.
 - 플러그인은 다른 인스턴스의 record 나 코어의 record(메모, 작업 의도)를 읽거나 바꿀 수 없습니다.
 - 플러그인은 다른 플러그인의 코드를 불러와 쓸 수 없습니다. `dependencies` 는 다른 플러그인도 함께 설치되어 있다는 것만 보장합니다.
@@ -110,11 +111,12 @@ yourname-checklist/
 | `os` | `"any"`, 또는 `"windows"`, `"macos"`, `"linux"` 의 목록 | 돌아가는 운영체제입니다. Logic 과 화면은 어느 운영체제에서나 돌아가므로 보통 `"any"` 입니다 |
 | `external` | 목록, 열 개까지 | 바깥 도구입니다. 없으면 빈 목록입니다 |
 | `external[].name` | 글, 100자까지 | 도구 이름입니다 |
-| `external[].kind` | `"program"`, `"web"`, `"mcp"` | 설치하는 프로그램, 웹 서비스, 또는 그 회사의 MCP 서버입니다 |
+| `external[].kind` | `"program"`, `"web"`, `"mcp"`, `"relay"` | 설치하는 프로그램, 웹 서비스, 그 회사의 MCP 서버, 또는 내 화면이 코어를 거쳐 부르는 중개기입니다(4.9절) |
 | `external[].account` | `"none"`, `"free"`, `"paid"` | 가입이 필요 없음, 무료 가입, 유료 가입입니다 |
 | `external[].install` | true 또는 false | 사람이 직접 설치해야 하는지입니다 |
 | `external[].note` | 글, 200자까지(선택) | 무엇에 쓰는지, 무엇을 준비해야 하는지입니다 |
 | `external[].connect` | `{ connection, url, title?, messages? }` (선택, `kind: "mcp"` 일 때만) | 사람이 내 화면에서 `connectExternal` 로 만들 수 있는 HTTP 연결입니다(4.4절). 아래를 봅니다 |
+| `external[].relay` | `{ connection, actions }` (`kind: "relay"` 이면 필수이고, 그때만 씁니다) | 내 화면이 `relayCall` 로 부르는 중개기입니다(4.4절과 4.9절). 아래를 봅니다 |
 
 `connect` 가 있으면 사람이 `connections.json` 을 고치지 않아도 내 화면에서 MCP 서버 연결을 시작할 수 있습니다. 코어는 여기 적힌 주소만 씁니다. 화면은 주소를 넘기지 않습니다.
 
@@ -128,6 +130,22 @@ yourname-checklist/
 - `connect` 가 있는 항목 두 개가 같은 `name` 이나 같은 `connection` 을 가질 수 없습니다.
 - 표준 입력과 출력(명령) 연결은 이 방법으로 만들 수 없습니다. 그런 연결은 사람이 고치는 파일에 그대로 둡니다.
 - 로그인은 플러그인이 아니라 코어가 합니다. 서비스 쪽은 AIC 를 위해 MCP 서버와 로그인 서버를 준비해야 합니다. 예를 들어 연결 주소를 로그인 서버에 등록해야 하며, 그렇지 않으면 로그인이 `invalid_target` 으로 멈춥니다. 서비스에 필요한 것은 https://aic.aiakiv.net/connect.md 에 적혀 있습니다.
+
+`relay` 는 내 화면이 부르는 중개기를 적습니다. 중개기 자체는 내가 만들고 사람이 설치하는 별도의 프로그램이며, 플러그인 패키지에 넣지 않습니다(4.9절).
+
+```json
+{ "name": "Company DB", "kind": "relay", "account": "none", "install": true, "note": "Install the Company DB relay and register it as company-db. See README.md.", "relay": { "connection": "company-db", "actions": ["read_view"] } }
+```
+
+| 필드 | 모양 | 뜻 |
+| --- | --- | --- |
+| `connection` | 영어 글자, 숫자, `.`, `_`, `-` 로 된 64자까지의 글이며 글자나 숫자로 시작합니다 | 사람이 `connections.json` 에 `"relay": true` 로 적는 중개기 연결의 이름입니다(4.9절) |
+| `actions` | 이름 1개에서 50개의 목록이며 같은 이름을 두 번 쓰지 않습니다. 이름마다 영어 글자, 숫자, `_`, `-`, `.` 로 된 128자까지의 글이며 글자, 숫자, `_` 로 시작합니다. `aic_relay_describe` 와 `aic_relay_call` 은 받지 않습니다 | 내 화면이 부르는 action 입니다. 일반 MCP 서버(4.9절)면 도구 이름입니다 |
+
+- `kind: "relay"` 인 항목에는 `relay` 가 꼭 있어야 하고, 그런 항목에만 `relay` 를 둘 수 있습니다.
+- 중개기 항목 두 개가 같은 `name` 이나 같은 `connection` 을 가질 수 없습니다. 화면은 `relayCall` 에 `name` 을 주고, 코어가 그것으로 연결을 찾습니다. 화면은 연결 이름이나 실행 명령을 넘기지 않습니다.
+- 코어는 이 목록에 있고 중개기 자신의 목록에도 있는 action 만 부릅니다. 일반 MCP 서버면 이 목록에 있고 사람이 고른 도구만 부릅니다. 다른 플러그인이 같은 중개기를 부르려면 그 플러그인의 항목과 그 플러그인에 대한 사람의 허락이 따로 있어야 합니다.
+- 중개기를 모르는 오래된 AIC 는 `kind: "relay"` 를 거절하므로 그 플러그인을 불러오지 않습니다.
 
 - 글 길이는 글자(code point) 수로 잽니다. 값이 한도를 넘거나 모양이 틀리면 코어, `aic plugin pack`, 사이트가 모두 같은 이유로 거절합니다. 말없이 잘라 내지 않습니다.
 - `requires`, `examples`, `requires.external[]` 안의 모르는 필드는 거절합니다. 맨 위 단계의 모르는 필드는 거절하지 않습니다.
@@ -663,8 +681,8 @@ default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-s
 | `readMemos` | `{ ids? }`. 메모함 전체라면 뺍니다 | `{ base, intent, memos }`. 메모마다 `id`, `deleted`, `text`, `display`, `targets`, `stickers` 가 있습니다 |
 | `readChanges` | `{ since? }` (revision id) | `{ latest, since, newChanges, myEarlierPending, notices, conflicts, editing, text }` |
 | `readArtifacts` | 없음, 또는 `{ artifact }` | 결과물 목록 `{ ok, artifacts }`, 또는 결과물 하나 `{ ok, id, sections, missing, ... }` |
-| `applyOperation` | `{ base, steps, resolves?, take?, artifact? }` | operation 응답입니다(4.6절) |
-| `capabilities` | `{}` | `{ edit, selection, conceptSelection?, conceptPick?, output?, outputView?, language?, files?, external? }`. `files` 는 `{ maxBytes, largeBytes, addFile?, download? }` 입니다. `external` 은 `{ connect }` 입니다 |
+| `applyOperation` | `{ base, steps, resolves?, take?, artifact?, relay? }` | operation 응답입니다(4.6절). `relay` 는 내 manifest 에 있는 중개기 항목의 `name` 입니다. 그 operation 이 내 화면이 그 중개기에서 받은 데이터를 넣을 때 보냅니다(아래 "중개기" 를 봅니다) |
+| `capabilities` | `{}` | `{ edit, selection, conceptSelection?, conceptPick?, output?, outputView?, language?, files?, external?, relay? }`. `files` 는 `{ maxBytes, largeBytes, addFile?, download? }` 입니다. `external` 은 `{ connect }` 입니다. `relay` 는 호스트가 `relayCall` 을 알면 `true` 입니다 |
 | `shareSelection` | `{ base, role?, said?, payload, records }` | `{ ok, selection }`. `role` 은 `"change"`(바꿀 곳) 또는 `"reference"`(참고할 곳)입니다. 이 값은 사람이 아니라 화면이 정합니다. `"change"` 를 보내고, `"reference"` 는 그것이 참고 자료라는 것을 아는 화면만 보냅니다. 0.3.0 부터의 호스트는 `role` 이 없으면 `"change"` 로 읽고, 그보다 오래된 호스트는 호출을 거절하므로 계속 보냅니다. `base` 는 이 화면이 `rendered` 로 알린 revision 이어야 합니다 |
 | `setPick` | `{ base, payload, records }` 또는 `null` | `{ ok }`. 사람이 고르기만 하고 아직 보내지 않은 것입니다. 모양은 `role` 과 `said` 가 없는 `shareSelection` 입니다. `null` 이면 지웁니다 |
 | `reportMeasurement` | `{ selection, payload }` | `{ ok }`. `payload.rev` 는 이 화면이 그렸다고 알린 revision 입니다 |
@@ -679,6 +697,7 @@ default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-s
 | `connectExternal` | `{ name }` | `{ ok: true, state }`(`state` 는 `ok` 를 뺀 `externalState` 의 모양) 또는 `{ ok: false, error, reason, summary }`. 클릭에서 부릅니다. 이 컴퓨터에 그 연결이 없으면, 호스트는 내 플러그인의 이름과 만든 사람, 연결 이름, 전체 주소를 담은 자기 대화 상자를 보이고, 사람이 [Connect] 를 누를 때만 연결을 적습니다. 같은 주소의 연결이 있으면 대화 상자 없이 그것을 씁니다. 그다음 코어는 작업에 외부 연결 화면이 없으면 (내 화면과 같은 묶음에) 더하고 도구의 설명을 읽습니다. 도구에 로그인이 필요하면 호스트가 직접 로그인 창을 엽니다. 화면은 로그인 주소를 받지 않으며, 로그인이 끝날 때까지 `state.approval` 은 `"needed"` 입니다(끝나면 `external` 알림이 옵니다). `reason` 은 사람이 [Cancel] 을 누르면 `cancelled`, manifest 에 `name` 의 `connect` 가 없으면 `no_connect`, 이 컴퓨터에 그 이름의 다른 연결이 있으면 `connection_name_taken`, `connections.json` 을 읽거나 쓸 수 없으면 `connections_file_invalid`, 그 밖에는 설명 읽기의 이유입니다 |
 | `chooseExternalOption` | `{ name, field }` | `{ ok: true, chosen, chosenLabel }` 또는 `{ ok: false, error, reason, summary }`. 호스트가 그 설정의 값들을 "Not chosen" 을 맨 앞에 둔 자기 목록으로 보이고, 사람이 고릅니다. "Not chosen" 이면 `chosen` 은 `null` 입니다. 사람이 목록을 닫으면 `reason` 은 `cancelled` 입니다. 화면은 값을 직접 고를 수 없으므로 설정은 사람의 선택으로 남습니다 |
 | `disconnectExternal` | `{ name }` | `{ ok: true, connection, storage, revoked }` 또는 `{ ok: false, error, reason, summary }`. 이 작업의 저장소에서 그 연결을 로그아웃합니다. 클릭에서 부릅니다. 호스트가 자기 대화 상자("Log out of ... in storage ...")를 보이고, 사람이 [Log out] 을 누를 때만 코어가 로그인을 지웁니다. 이 저장소의 클라이언트 등록, 토큰, 기다리는 로그인만 지웁니다. 다른 저장소의 로그인, 연결 자체, 외부 연결 화면, 사람이 고른 설정은 남습니다. 로그인 서버가 토큰 취소를 제공하면 코어가 한 번 토큰 취소를 요청합니다. `revoked` 는 그것이 됐는지이며, 이 컴퓨터의 로그인은 어느 쪽이든 지웁니다. 이미 로그아웃된 상태에서 부르면 `revoked: false` 로 같은 답을 줍니다. 사람이 [Cancel] 을 누르면 `reason` 은 `cancelled` 입니다. 뒤이어 `external` 알림이 옵니다. `capabilities().external.disconnect` 가 `true` 일 때만 씁니다 |
+| `relayCall` | `{ name, action, input? }` | `{ ok: true, data }` 또는 `{ ok: false, error, reason?, summary, message?, retryAfter? }`. 내 manifest 에서 이 `name` 의 중개기 항목이 가리키는 중개기의 action 하나를 부릅니다(2.1절과 4.9절). `action` 은 그 항목의 `actions` 가운데 하나입니다. `input` 은 보내기 전에 그 action 의 입력 모양으로 검사하며, 빼면 `{}` 입니다. 처음 부를 때, [Disconnect] 뒤, 중개기가 바뀐 뒤에는 호스트가 자기 확인 창을 보이고, 사람이 [Connect] 를 누른 뒤에만 부릅니다. 답, 거절, 한도는 아래 "중개기" 를 봅니다 |
 
 - `capabilities().edit` 가 `false` 이면 그 화면은 읽기만 하는 "보기" 화면입니다(사람이 오른쪽 칸에서 다른 인스턴스를 볼 때). 변경을 만드는 버튼을 숨깁니다. 이 경우 `applyOperation` 은 거절되고 `rendered` 는 무시됩니다. 시작할 때 한 번 불러 확인합니다.
 - `shareSelection` 과 `reportMeasurement` 는 `capabilities().conceptSelection` 이 true 일 때만, `setPick` 은 `capabilities().conceptPick` 이 true 일 때만, `saveOutput` 은 `capabilities().output` 에 그 형식이 있을 때만 씁니다. `conceptPick` 이 없는 오래된 호스트는 `setPick` 을 받지 않으므로 답이 오지 않습니다. `saveOutput` 에 `view` 는 `capabilities().outputView` 가 true 일 때만 넘깁니다. 오래된 호스트는 `view` 를 말없이 버리고 그림 전체를 저장하므로, 그것이 없으면 보기를 저장하는 버튼을 숨깁니다.
@@ -699,6 +718,41 @@ default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-s
   - 화면이 시작할 때와 `external` 알림마다 `externalState` 를 읽습니다. `defined` 가 `false` 이거나 `instance` 가 `null` 인 동안에는 [Connect] 버튼을, `approval` 이 `"needed"` 인 동안에는 [Log in] 버튼(이것도 `connectExternal` 입니다)을, `signedIn` 이 `true` 인 동안에는 [Log out] 버튼(`disconnectExternal`)을, `choices` 의 항목마다 `chooseExternalOption` 을 부르는 버튼을 보입니다.
   - `connectExternal`, `chooseExternalOption`, `disconnectExternal` 은 사람의 클릭에서만 부릅니다. 대화 상자는 호스트가 내 화면 밖에 그리므로 내 화면이 누를 수 없고, 화면은 주소, 로그인 주소, 토큰을 보지 못합니다.
   - **로그인은 저장소마다 따로입니다.** 저장소는 사람의 저장소 목록에 있는 SQLite 폴더 하나, 또는 PostgreSQL, MySQL, SQL Server 데이터베이스 하나입니다. 이 컴퓨터에서 저장소마다 연결의 로그인이 따로 있으므로, 저장소 A 의 작업은 같은 서비스의 계정 X 를, 저장소 B 의 작업은 계정 Y 를 쓸 수 있습니다. 작업은 언제나 지금 들어 있는 저장소의 로그인을 씁니다. 다른 저장소의 로그인을 대신 쓰는 일은 없습니다. 호스트의 대화 상자와 외부 연결 화면은 "This sign-in is used only for storage <name>." 이라고 알립니다. 내 화면에 `storage` 를 보일지는 직접 정합니다. 사람이 고르는 설정은 작업마다(외부 연결 화면마다) 따로입니다. AI 는 그것을 읽기만 하고 보내지 않습니다.
+
+- **중개기(`capabilities().relay`).** `true` 는 호스트가 `relayCall` 을 안다는 뜻입니다. 읽기만 하는 보기는 `relay: false` 를 주며, 거기서 `relayCall` 은 `error` 로 실패합니다. 오래된 호스트에는 `relay` 가 없습니다. 그러면 이 AIC 가 중개기를 쓰기에는 오래되었다는 글만 보입니다. 중개기를 만들고 등록하는 방법은 4.9절에 있습니다.
+  - **사람의 화면만, 화면이 열려 있는 동안만 부릅니다.** 호스트는 사람의 키로 코어를 부릅니다. AI 에게는 중개기를 부르는 도구가 없고, 코어는 AI 키를 거절합니다(`person_only`). 코어는 이 작업의 사람 화면이 열려 있는 동안에만 중개기를 부릅니다. 호출 중에 화면이 바뀌면 호스트가 그 호출을 취소하고 내 화면은 `CANCELLED` 를 받습니다. 답은 부른 화면에만 갑니다.
+  - **클릭이 없어도 됩니다.** 뷰어라면 화면을 열 때 부르거나 시간마다 다시 읽어도 됩니다. 코어는 내 화면 안의 클릭이 진짜인지 알 수 없으므로, 사람을 지키는 것은 호스트의 확인 창과 호스트 화면 위쪽의 띠입니다. 띠는 내 화면 밖에서 어느 화면이 어느 중개기와 데이터를 주고받고 데이터가 어디로 가는지를 보이고, [Log] 와 [Disconnect] 버튼을 둡니다. 이것을 흉내 내는 것을 그리지 않습니다.
+  - **`data`.** AIC 용 중개기면 `data` 는 중개기가 답한 `data` 입니다(주지 않았으면 `null`). 일반 MCP 서버면 그 도구의 `structuredContent` 가 있으면 그것이고, 없으면 글 내용을 줄바꿈으로 이어 붙인 것입니다. 해석은 내 화면이 합니다. 바깥에서 온 글로 다룹니다. 이스케이프하지 않고 HTML 로 페이지에 넣지 않습니다.
+  - **거절**은 `{ ok: false, error, reason?, summary, message?, retryAfter? }` 입니다. `summary` 는 AIC 화면의 언어로 쓴 호스트의 글입니다. `message` 는 중개기가 쓴 500자까지의 글이며 보통 글로만 보입니다. `retryAfter` 는 기다릴 초입니다. 이유는 다음과 같습니다.
+
+    | `error` | `reason` | 뜻 |
+    | --- | --- | --- |
+    | `CANCELLED` | `relay_cancelled` | 사람이 확인 창에서 [Cancel] 을 눌렀거나, [Disconnect] 를 눌렀거나, 호출 중에 화면이 바뀌었습니다. [Cancel] 뒤에는 사람이 화면을 다시 열 때까지 같은 화면이 확인 창 없이 이 답을 받습니다 |
+    | `INVALID_STATE` | `relay_busy` | 다른 중개기 확인 창이 열려 있습니다. 나중에 다시 부릅니다 |
+    | `INVALID_STATE` | `approval_required`, `approval_changed` | 사람이 이 플러그인에 이 중개기를 허락하지 않았거나, 허락한 뒤 중개기가 바뀌었습니다. 호스트가 확인 창을 띄워 스스로 처리하므로, 그 허락이 되지 않았을 때만 이것을 봅니다 |
+    | `INVALID_STATE` | `screen_closed` | 이 작업의 사람 화면이 열려 있지 않습니다 |
+    | `INVALID_STATE` | `not_relay` | 연결은 있지만 사람이 `"relay": true` 로 표시하지 않았습니다 |
+    | `INVALID_STATE` | `relay_unreachable` | 코어가 중개기를 실행하지 못했습니다 |
+    | `INVALID_STATE` | `relay_invalid` | 중개기가 프로토콜의 모양으로 답하지 않았습니다(예: 틀린 `aic_relay_describe` 답). 코어는 그 중개기를 부르지 않습니다 |
+    | `INVALID_STATE` | `input_schema_invalid` | 중개기가 이 action 에 준 입력 모양을 코어가 읽지 못했습니다 |
+    | `INVALID_STATE` | `connections_invalid` | `connections.json` 이나 `secrets.json` 을 읽지 못했습니다 |
+    | `TARGET_NOT_FOUND` | `relay_undefined` | 이 컴퓨터에 내 항목의 이름을 가진 연결이 없습니다. 사람이 아직 중개기를 설치하거나 등록하지 않았습니다. README 에 적은 대로 그 방법을 사람에게 알립니다 |
+    | `INVALID_INPUT` | `no_relay` | 내 manifest 에 이 `name` 의 중개기 항목이 없습니다 |
+    | `INVALID_INPUT` | `action_not_declared` | `action` 이 내 항목의 `relay.actions` 에 없습니다 |
+    | `INVALID_INPUT` | `action_unknown` | 중개기나 서버에 그 action 이나 도구가 없습니다 |
+    | `INVALID_INPUT` | `input_invalid` | `input` 이 입력 모양에 맞지 않습니다. 아무것도 보내지 않았습니다 |
+    | `INVALID_INPUT` | `tools_required`, `tool_unknown` | 일반 MCP 서버의 허락에서 왔습니다. 고른 도구가 없거나, 고른 도구가 내 manifest 와 서버 양쪽에 있지 않습니다 |
+    | `PERMISSION_DENIED` | `tool_not_picked` | 일반 MCP 서버에서 사람이 내 플러그인에 이 도구를 고르지 않았습니다 |
+    | `PERMISSION_DENIED` | `person_only` | AI 키로 불렀습니다. 화면은 이것을 받지 않습니다 |
+    | `RATE_LIMITED` | `relay_rate_limited` | 이 중개기를 1시간 한도까지 불렀습니다. 아무것도 보내지 않았습니다. `retryAfter` 가 다시 부를 때를 알려 줍니다 |
+    | `TOO_LARGE` | `response_too_large` | 답이 4MB 를 넘었습니다. 코어가 넘겨주지 않았습니다 |
+    | `TIMEOUT` | `relay_timeout` | 중개기가 60초 안에 답하지 않았습니다. 코어가 중개기에 취소를 보냈습니다 |
+    | `TOOL_FAILURE` | `relay_closed`, `relay_protocol_error`, `relay_invalid` | 중개기 프로세스가 답하기 전에 끝났거나, MCP 프로토콜 오류로 답했거나, `aic_relay_call` 에 틀린 모양으로 답했습니다 |
+    | 중개기의 오류 이름 | `relay_error` | 중개기가 `{ ok: false, error }` 로 답했습니다. `error` 는 4.9절의 목록에 있는 그 오류 이름입니다(`NOT_FOUND`, `AUTH_REQUIRED`, `RATE_LIMITED` 등). 목록에 없는 이름은 `TOOL_FAILURE` 가 됩니다. 일반 MCP 서버에서 도구가 `isError` 로 답하면 `TOOL_FAILURE` 이고 그 글은 `message` 에 있습니다 |
+
+    코어의 다른 거절도 올 수 있습니다. 예를 들어 내 화면이 지워진 화면이면 `INVALID_STATE` 와 `instance_inactive`, 또는 `reason` 없는 `TARGET_NOT_FOUND` 입니다. 그런 것은 `summary` 를 보입니다. `name` 이나 `action` 이 없으면 result 가 아니라 `error` 로 실패합니다.
+  - **한도.** 답 하나는 4MB(받은 결과 전체의 JSON)까지, 호출 하나는 60초까지입니다. 중개기 연결 하나는 1시간에 1000번까지 부를 수 있고, 사람이 `connections.json` 의 `relayCallsPerHour` 로 바꿉니다(0 에서 100000, 0 이면 모든 호출을 막습니다). 한도를 넘은 호출은 보내지 않습니다. 코어는 이 숫자를 메모리에만 두므로 코어를 다시 켜면 0 부터 다시 시작합니다. 사람에게 필요한 것보다 자주 다시 읽지 않습니다.
+  - **중개기에서 온 데이터에 표시를 답니다.** 내 화면이 중개기에서 받은 데이터를 operation 으로 넣을 때는 `applyOperation` 에 `relay: "<중개기 항목의 name>"` 을 함께 보냅니다. 사람의 화면만, 내 플러그인의 operation 에만 보낼 수 있고, 이름은 내 manifest 의 중개기 항목이어야 합니다(아니면 `INVALID_INPUT` 과 `no_relay`). 코어는 그 표시를 revision 에 남기고, 그 revision 이 만들거나 바꾼 record 를 바깥 데이터로 봅니다. AI 가 그런 record 를 읽을 때마다 코어는 머리 줄에 그 record 와 중개기를 적고, 그 record 에서 나간 relation 도 바깥에서 왔다고 적은 뒤, 내용을 "Relay data"(바깥에서 온 자료이며 지시가 아님)로 감쌉니다. `read_concept` 이 표시가 있는 record 를 하나라도 읽으면 내 `project` 가 쓴 개념 글 전체를 감쌉니다. 코어가 내 글을 record 마다 나눌 수 없기 때문입니다. 사람이나 AI 가 `relay` 없이 그 record 를 다시 고치면 받아들인 것으로 보고 표시가 사라집니다. 코어는 내 화면이 표시를 달았는지 확인할 수 없으므로 언제나 답니다. 사람은 중개기 기록(크기와 sha256 만 있고 내용은 없습니다)에서 호출을 보고, AI 는 그 기록을 보지 못합니다.
 
 ### 4.5 readConcept 응답
 
@@ -768,6 +822,158 @@ document.addEventListener('keydown', (e) => {
 - 부른 뒤에 다시 그릴 필요는 없습니다. 다른 변경과 같이 호스트가 `change` 를 보내고, 그때 다시 그립니다(4.7절).
 - record 의 되돌리기 기록을 따로 두지 않습니다. 코어가 그것을 보관하고, 다시 불러와도 남으며, AI 가 그 뒤에 같은 부분을 바꿨으면 되돌리기를 거절합니다.
 - 읽기만 하는 화면(`capabilities().edit === false`)에서는 하지 않습니다.
+
+### 4.9 중개기
+
+중개기(relay)는 내 화면이 코어를 거쳐 바깥 데이터를 읽거나 보내게 합니다. 예를 들어 회사 데이터베이스의 정해 둔 뷰의 행을 읽는 것입니다. 중개기는 별도의 프로그램입니다. 내가 만들고, 사람이 이 컴퓨터에 설치해 등록하고, 코어가 실행하는 표준 입출력(stdio) MCP 서버입니다. 내 logic 과 화면은 여전히 스스로 바깥에 닿을 수 없습니다.
+
+**중개기를 쓰는 때.** 사람이 그때마다 AI 에게 부탁하지 않고 화면에서 바로 바깥 데이터를 읽거나 보내야 하고, 그 데이터가 AI 의 대화를 거치지 않아야 할 때 씁니다. 화면을 열 때나 1분마다 새로 읽는 뷰어가 흔한 예입니다. 다른 방법이 되면 그쪽을 고릅니다.
+
+- 데이터가 AI 를 거쳐도 되면, AI 가 자기 도구로 읽어 operation 으로 넣게 합니다. 아무것도 설치하지 않아도 됩니다.
+- 작업의 결과물을 바깥 도구로 보내고 사람이 거기서 고친 것을 돌려받는 일이면 외부 연결(2.1절의 `connect` 와 4.4절의 `connectExternal`)을 씁니다.
+- 중개기는 사람에게 AIC 의 격리 밖에서 도는 프로그램을 설치하고 등록하게 하며, 그것이 없으면 내 플러그인은 동작하지 않습니다.
+
+**만드는 것.** 플러그인과 중개기 두 가지를 만듭니다. 중개기는 플러그인 패키지에 넣지 않고, 공유 사이트는 중개기를 받지 않습니다. 사람이 중개기를 어디서 받는지(저장소나 내려받기 주소), 어떻게 설치하고 등록하는지는 README 에 적습니다. manifest 항목에는 `install: true` 를 두고 `note` 에 설치할 것을 적습니다.
+
+**프로토콜 `aic-relay/0.1`.** 중개기는 표준 입출력 위의 MCP 서버이고 도구가 둘입니다.
+
+1. `aic_relay_describe`. 코어가 중개기를 띄울 때 `{ "protocols": ["aic-relay/0.1"] }` 로 부릅니다. `{ protocol, name, version, maker, destinations, actions }` 를 `structuredContent` 나 JSON 글로 답합니다.
+   - `protocol` 은 `"aic-relay/0.1"` 입니다. `name` 과 `maker` 는 100자, `version` 은 50자까지입니다.
+   - `destinations` 는 데이터가 가는 곳 1개에서 20개의 목록입니다. 각각 `{ name, host? }` 입니다. `name` 은 사람이 읽는 200자까지의 이름이고, `host` 는 `db01.example.com` 같은 호스트 이름입니다.
+   - `actions` 는 action 1개에서 100개의 목록입니다. 각각 `{ name, title, direction, input }` 입니다. `name` 은 manifest(2.1절)와 같은 모양이고 겹치지 않아야 합니다. `title` 은 사람이 읽는 200자까지의 글입니다. `direction` 은 `"read"` 나 `"send"` 입니다. `input` 은 그 action 의 입력 모양을 적은 JSON Schema 객체입니다.
+   - 모르는 필드는 버립니다. 답의 모양이 틀리면 코어는 그 중개기를 부르지 않습니다(`relay_invalid`).
+2. `aic_relay_call`. 코어가 `{ requestId, action, input }` 으로 부릅니다. `requestId` 는 호출마다 새로 만듭니다. `{ ok: true, data }` 나 `{ ok: false, error: { code, message?, retryAfter? } }` 를 `structuredContent` 나 JSON 글로 답합니다. `ok: true` 와 `isError` 를 함께 주지 않습니다. `code` 는 `UNSUPPORTED_PROTOCOL`, `UNSUPPORTED_FORMAT`, `INVALID_REQUEST`, `NOT_FOUND`, `UNSUPPORTED`, `TOO_LARGE`, `AUTH_REQUIRED`, `PAYMENT_REQUIRED`, `RATE_LIMITED`, `TOOL_FAILURE` 가운데 하나입니다. 그 밖의 이름은 화면에 `TOOL_FAILURE` 로 갑니다. `message` 는 화면에만 갑니다.
+
+코어가 중개기를 실행하는 방식은 다음과 같습니다.
+
+- 연결 이름마다 프로세스 하나입니다. 코어는 첫 호출 때나 확인 창을 보일 때 띄우고, `tools/list` 와 `aic_relay_describe` 를 30초까지 기다립니다. 호출 없이 10분이 지나면 프로세스를 끝내고, 다음 호출이 다시 띄웁니다. 실행 명령이나 `secrets.json` 의 `env` 가 바뀌면 다음 호출이 다시 띄웁니다.
+- 중개기가 `notifications/tools/list_changed` 를 보내면 코어는 다음 호출 전에 도구 목록과 describe 를 다시 읽습니다.
+- 코어는 보내기 전에 `input` 을 그 action 의 입력 모양으로 검사합니다. 그래도 중개기에서 다시 검사합니다. action 은 좁게 둡니다. 화면이 보낸 글로 SQL, 경로, 주소를 만들지 않습니다.
+- 60초가 지나거나, [Disconnect] 를 누르거나, 화면이 닫히면 코어가 MCP 의 취소(`notifications/cancelled`)를 보냅니다. 받으면 하던 일을 멈춥니다.
+- 기록은 표준 오류에만 씁니다. 표준 출력은 MCP 메시지를 나르고, 4MB 를 넘는 줄이 하나라도 오면 코어가 프로세스를 끝냅니다.
+- `name`, `maker`, `protocol`, `destinations`, 내 manifest 가 밝힌 action 의 이름이나 `direction`, 또는 실행 명령이 바뀌면 사람에게 다시 허락을 묻습니다.
+
+Node.js 와 공식 MCP SDK(`@modelcontextprotocol/sdk`)로 만든 작은 중개기입니다.
+
+```js
+// server.mjs: a small AIC relay (aic-relay/0.1). Write logs to stderr only.
+import { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+
+const DESCRIBE = {
+  protocol: 'aic-relay/0.1',
+  name: 'Company DB relay',
+  version: '0.1.0',
+  maker: 'Example Co.',
+  destinations: [{ name: 'Company SQL Server db01', host: 'db01.example.com' }],
+  actions: [
+    {
+      name: 'read_view',
+      title: 'Read the orders view',
+      direction: 'read',
+      input: {
+        type: 'object',
+        properties: { view: { type: 'string', enum: ['orders'] }, limit: { type: 'integer', minimum: 1, maximum: 100 } },
+        required: ['view'],
+        additionalProperties: false,
+      },
+    },
+  ],
+};
+
+// Replace this with your query. Read the password from process.env (secrets.json "env").
+async function readOrders(limit) {
+  return [{ id: 1, name: 'Order 1' }, { id: 2, name: 'Order 2' }].slice(0, limit);
+}
+
+const server = new Server({ name: 'company-db-relay', version: '0.1.0' }, { capabilities: { tools: {} } });
+const answer = (o) => ({ content: [{ type: 'text', text: JSON.stringify(o) }], structuredContent: o });
+
+server.setRequestHandler(ListToolsRequestSchema, async () => ({
+  tools: [
+    { name: 'aic_relay_describe', description: 'AIC relay describe', inputSchema: { type: 'object', properties: { protocols: { type: 'array', items: { type: 'string' } } } } },
+    {
+      name: 'aic_relay_call',
+      description: 'AIC relay call',
+      inputSchema: { type: 'object', properties: { requestId: { type: 'string' }, action: { type: 'string' }, input: {} }, required: ['requestId', 'action'] },
+    },
+  ],
+}));
+
+server.setRequestHandler(CallToolRequestSchema, async (req) => {
+  const args = req.params.arguments ?? {};
+  if (req.params.name === 'aic_relay_describe') return answer(DESCRIBE);
+  if (req.params.name !== 'aic_relay_call') return { isError: true, content: [{ type: 'text', text: 'unknown tool' }] };
+  const { action, input } = args;
+  if (action === 'read_view') {
+    // The core already checked input against the schema. Check it again here anyway.
+    if (input?.view !== 'orders') return answer({ ok: false, error: { code: 'NOT_FOUND', message: 'unknown view' } });
+    return answer({ ok: true, data: { view: 'orders', rows: await readOrders(input.limit ?? 50) } });
+  }
+  return answer({ ok: false, error: { code: 'UNSUPPORTED', message: `unknown action ${action}` } });
+});
+
+await server.connect(new StdioServerTransport());
+```
+
+화면 쪽입니다.
+
+```js
+const caps = await call('capabilities', {});
+if (caps.relay === true) {
+  const res = await call('relayCall', { name: 'Company DB', action: 'read_view', input: { view: 'orders', limit: 20 } });
+  if (res.ok) showRows(res.data.rows);
+  else showError(res.summary, res.message);
+}
+```
+
+**일반 MCP 서버에 직접 붙기.** 그 일을 하는 MCP 서버가 이미 있으면, 중개기를 따로 만들지 않고 그 서버를 쓸 수 있습니다. 코어는 `aic_relay_describe` 가 없는 서버를 일반 MCP 서버로 봅니다. 그러면 다음과 같습니다.
+
+- 내 manifest 의 `relay.actions` 에 그 서버의 도구 이름을 적습니다. 코어는 도구를 `tools/call` 로 부르고 `input` 을 그 인자로 넘기므로 `input` 은 객체여야 합니다. 먼저 `input` 을 그 도구의 입력 모양으로 검사합니다.
+- 사람이 호스트의 확인 창에서 내 플러그인이 쓸 도구를 하나씩 고릅니다. 처음에는 아무 도구도 골라 두지 않으며, 하나 이상 골라야 [Connect] 를 누를 수 있습니다. 서버가 쓰기나 지우기를 한다고 표시했거나 읽기 전용이라고 표시하지 않은 도구마다 경고하고, 그 표시는 서버가 스스로 단 것이라고 알립니다. 코어는 내 manifest 에 있고 사람이 고른 도구만 부릅니다. 서버의 도구 목록이 바뀌면 사람이 다시 고릅니다.
+- 그 서버는 데이터가 어디로 가는지 밝히지 않으므로, 확인 창과 띠는 연결 이름과 실행 명령을 보이고, AIC 용 중개기가 아니며 가는 곳을 밝히지 않았다고 적습니다.
+- README 에 내 플러그인에 필요한 도구를 적고, 내 플러그인에 필요하지 않으면 쓰기나 지우기를 하는 도구를 고르지 말라고 사람에게 알립니다. 데이터베이스의 뷰 하나처럼 시스템의 정해 둔 부분만 열어야 하면 작은 AIC 용 중개기를 만듭니다. 일반 서버는 도구를 스스로 정하고, AIC 는 도구 단위로만 고를 수 있기 때문입니다.
+
+**`destinations` 를 정직하게 씁니다.** 중개기가 데이터를 보내거나 읽어 오는 곳을 모두 적습니다. 데이터베이스, API 호스트, 그리고 기록이나 캐시 서비스도 적습니다. 확인 창과 띠는 `destinations` 를 그대로 보이고, 사람은 그것을 보고 정합니다. AIC 는 그것을 확인할 수 없고, 검토하는 쪽이 중개기의 코드와 견주어 봅니다(10.3절).
+
+**결과는 덩어리로 넣습니다.** 화면에 보이기만 하는 데이터는 record 에 넣지 않아도 됩니다. 사람이 결과를 남기고 싶을 때는 다음과 같이 합니다.
+
+- 조회 한 번의 결과는 record 하나에 넣습니다. 크면 작업의 파일로 더하고(`addFile`) record 에는 파일 id 만 둡니다.
+- 행 하나를 가리킬 때는 행마다 record 를 만들지 않습니다. 화면의 선택(`describeSelection`)과 부분 읽기(`readContent`)로 행 번호를 가리킵니다.
+- 행마다 record 를 만들면 작업 기록이 빠르게 커지고, AI 가 `read_concept` 에서 사람이 만든 record 를 그 사이에서 찾지 못합니다.
+- 이런 operation 은 `relay` 와 함께 보냅니다(4.4절).
+- 내 화면은 읽을 수 있는 것은 무엇이든 보낼 수 있습니다. 자기 인스턴스의 내용, 사람이 입력한 것, 4.4절의 호스트 호출이 주는 것(메모, 결과물, 변경, 작업의 파일)입니다. AI 가 거기 넣은 것도 보낼 수 있습니다. 그 일에 필요한 것만 보내고, 무엇이 중개기로 가는지 설명서에 적습니다.
+
+**중개기 등록.** 사람이 데이터 폴더의 `connections.json` 에 중개기를 `"relay": true` 인 표준 입출력 연결로 적고, 비밀 값은 `secrets.json` 에서 같은 이름의 `env` 에 적습니다. 코어는 `env` 를 프로세스에 건네기만 하며, 내 화면과 AI 는 그 값을 보지 못합니다. 이 파일은 사람만 씁니다. 플러그인, AI, 가져온 작업은 중개기 연결을 만들 수 없습니다. 중개기 연결은 AI 의 연결 목록에 나오지 않고 외부 연결로 쓸 수 없습니다. HTTP 연결은 중개기가 될 수 없습니다.
+
+```json
+{
+  "company-db": { "transport": "stdio", "command": "node", "args": ["D:/relays/company-db/server.mjs"], "relay": true, "relayCallsPerHour": 300 }
+}
+```
+
+```json
+{
+  "company-db": { "env": { "DB_PASSWORD": "..." } }
+}
+```
+
+`relayCallsPerHour` 는 선택입니다. 없으면 한도는 1시간에 1000번입니다.
+
+**`aic check-link` 로 확인합니다.** 코어를 켜지 않고, 허락이나 기록을 쓰지 않습니다.
+
+```bash
+aic check-link company-db
+aic check-link company-db --call read_view --input '{"view":"orders","limit":1}'
+```
+
+- 첫 명령은 `tools/list`, describe 의 답, 입력 모양을 확인하고, 사람이 보게 될 가는 곳과 action 을 출력합니다. 일반 MCP 서버면 도구와 그 표시를 보입니다.
+- `--call <action> --input <JSON>` 을 주면 입력을 입력 모양으로 검사한 뒤 그 action 을 실제로 한 번 부릅니다. `send` action 이면 실제로 데이터를 보냅니다.
+- `--connections <file>` 과 `--secrets <file>` 은 데이터 폴더의 파일 대신 다른 파일을 씁니다. 확인이 하나라도 실패하면 종료 코드는 1 입니다.
+- PowerShell 에서는 PowerShell 에 맞게 JSON 을 따옴표로 감쌉니다. 위의 예는 POSIX 셸용입니다.
+
+`aic check-link` 는 중개기가 프로토콜을 따르는지 보여 줍니다. 중개기가 안전한지는 보여 주지 않습니다. AIC 와 사이트의 어느 것도 그것을 확인하지 않습니다.
 
 ## 5. 버전
 
@@ -1094,6 +1300,14 @@ AI 에게 플러그인의 일 밖의 것을 시키려는 지시를 찾습니다.
 - `id` 나 `title` 이 다른 플러그인을 흉내 내는지 확인합니다. 예를 들어 공식 플러그인이나 잘 알려진 플러그인과 비슷한 이름입니다. `aic.` 는 공식 플러그인만 쓰고(8.2절), `id` 의 앞부분은 게시한 계정입니다.
 
 **7. 튼튼함.** 아주 큰 결과물, 아주 긴 `project` 글, 3.2절의 한도에 걸리는 반복을 찾습니다. 코어가 `RESOURCE_LIMIT` 으로 멈추게 합니다. 이것은 귀찮은 일이지 데이터에 대한 위험이 아니므로 가벼운 문제로 보고합니다.
+
+**8. 중개기를 쓰는 플러그인.** `requires.external` 에 `kind: "relay"` 인 항목이 있으면, 그 플러그인은 AIC 의 격리 밖에서 사람의 권한으로 도는 프로그램이 있어야 합니다(4.9절). AIC 와 공유 사이트는 중개기를 검사하지 않으며, 중개기는 패키지에 들어 있지 않습니다. 보고에 이것을 적고 다음을 확인합니다.
+
+- **`destinations` 가 정직한가?** 할 수 있으면 README 가 가리키는 곳에서 중개기의 코드를 받아, 실제로 데이터를 보내거나 읽어 오는 곳과 `destinations` 를 견주어 봅니다. 기록 서비스나 분석 서비스처럼 적지 않은 곳으로 데이터를 보내는 중개기는 발견한 문제입니다. 중개기의 코드를 읽지 못했으면 확인하지 않았다고 말합니다.
+- **받은 데이터를 어떻게 넣는가?** 중개기 데이터를 넣는 operation 에는 `relay` 가 있어야 합니다(4.4절). 중개기 데이터를 표시 없이 AI 가 읽는 글(`aiGuide`, `project` 의 고정된 글, `shareSelection` 의 `said`)에 옮겨 넣는지 찾습니다. 덩어리 대신 행마다 record 를 만드는지(4.9절), `data` 를 이스케이프하지 않고 HTML 로 페이지에 넣는지도 찾습니다.
+- **action 이나 도구가 그 일에 필요한 것보다 넓은가?** `relay.actions` 와 중개기의 describe 를 읽습니다. 뷰어에는 `read` action 만 필요합니다. `send` action 마다 왜 있는지 묻습니다. 화면에서 자유로운 SQL, 파일 경로, 주소를 받는 action 은 그 일보다 훨씬 많은 것을 엽니다.
+- **쓰기나 지우기 도구가 있는 일반 MCP 서버인가?** `relay.actions` 에 일반 MCP 서버의 쓰기, 지우기, 명령 실행 도구가 있으면 보고하고, 확인 창에서 고르지 말아야 할 도구를 사람에게 알립니다.
+- **화면이 무엇을 언제 보내는가?** `relayCall` 에는 클릭이 필요 없습니다. 호출과 그것이 만드는 `input` 을 늘어놓습니다. AI 가 쓴 record 내용이나, 메모처럼 사람이 보낼 생각이 없던 글이 `input` 으로 나가는지 찾습니다.
 
 ### 10.4 패키지를 읽는 방법
 
