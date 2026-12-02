@@ -87,7 +87,7 @@ yourname-checklist/
 
 - 함수가 오류를 던지면 그 요청은 `PLUGIN_FAILURE` 로 거절된다. 예상한 거절은 던지지 않고 `{ error, summary }` 모양으로 돌려준다.
 - 코어는 논리 파일의 sha256 을 그 플러그인의 지문으로 쓴다(11절). 선택 함수(`describeSelection`, `renderOutput`, `readContent`)가 있는지는 지문마다 한 번만 실제로 본다(`PluginRunner.has`).
-- 외부 연결(`aic.link`)은 예외다. 바깥 MCP 서버와 이야기해야 하므로 코어(Node) 안의 MCP 클라이언트로 돌고, 플러그인 계약의 일부가 아니다. 자세한 것은 [external-links.md](external-links.md) 에 있다.
+- 외부 연결(`aic.link`)은 예외다. 바깥 MCP 서버와 이야기해야 하므로 코어(Node) 안의 MCP 클라이언트로 돌고, 플러그인 계약의 일부가 아니다. 자세한 것은 [external-links.md](external-links.md) 에 있다. 플러그인 화면이 코어를 거쳐 따로 만든 MCP 서버와 데이터를 주고받는 중개기는 [relay.md](relay.md) 에 있다(설계만, 구현 전).
 
 ## 5. 논리 계약과 plugin SDK
 

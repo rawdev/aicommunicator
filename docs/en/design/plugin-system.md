@@ -89,7 +89,7 @@ Plugin logic runs inside QuickJS (`quickjs-emscripten` 0.32.0), a JavaScript run
 
 - If a function throws an error, the request is rejected with `PLUGIN_FAILURE`. An expected rejection is not thrown; it is returned in the shape `{ error, summary }`.
 - The core uses the sha256 of the logic file as that plugin's fingerprint (section 11). Whether the optional functions (`describeSelection`, `renderOutput`, `readContent`) exist is actually checked only once per fingerprint (`PluginRunner.has`).
-- External connections (`aic.link`) are the exception. They must talk to outside MCP servers, so they run as an MCP client inside the core (Node) and are not part of the plugin contract. Details are in [external-links.md](external-links.md).
+- External connections (`aic.link`) are the exception. They must talk to outside MCP servers, so they run as an MCP client inside the core (Node) and are not part of the plugin contract. Details are in [external-links.md](external-links.md). The relay, through which a plugin screen exchanges data with a separately made MCP server through the core, is in [relay.md](relay.md) (design only, not yet implemented).
 
 ## 5. The logic contract and the plugin SDK
 

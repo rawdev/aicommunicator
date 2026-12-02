@@ -149,6 +149,7 @@ The AI connects to the core over MCP from its own chat window. MCP is an HTTP co
 | [plugin-system.md](plugin-system.md) | Plugin structure, manifest, runner, screen isolation, manuals |
 | [install-and-cli.md](install-and-cli.md) | Install package, the `aic` command, the order in which the core starts, new version notices |
 | [registry.md](registry.md) | Plugin registry site, publishing, withdrawing, notices |
+| [relay.md](relay.md) | Relay: how a plugin screen exchanges data with the outside through the core (design only, not yet implemented) |
 
 ## Decision records
 

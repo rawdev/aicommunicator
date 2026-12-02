@@ -167,3 +167,15 @@
 - [032 31절](../history/032_common_protocol_detail_design.md): 결제, 비용, 메시지 표, 점검 도구, OAuth, 정책. [032 32절](../history/032_common_protocol_detail_design.md): 사람이 고르는 설정.
 - [032 44절](../history/032_common_protocol_detail_design.md): 플러그인 화면에서 시작. [032 46절](../history/032_common_protocol_detail_design.md): 저장소마다의 로그인.
 - [999 4.2절](../history/999_decisions.md), [link-tools.md](../plugins/link-tools.md), [공통 플러그인 프로토콜 초안](../plugins/common-protocol-draft.md), [AiAkiv 과정 기록 설계](../plugins/aiakiv-process-log.md).
+
+## 15. 바깥 도구를 쓰는 플러그인의 구성
+
+rawdev 2026-12-02 에 Figma 와 Unity 를 예로 정리한 것이다. 플러그인을 바깥에 열지 않고도 바깥 도구를 쓰는 플러그인을 만들 수 있다는 것과, 그때 무엇을 따로 만들어야 하는지를 적는다.
+
+1. **코어가 바깥을 부르는 범위.** 코어의 `link` 모듈은 MCP 클라이언트라서 일반 웹 API(예: Figma REST API)는 부르지 못한다. 부르는 도구는 `aic_describe`, `aic_send`, `aic_update`, `aic_observe` 넷뿐이다. 사람이 만든 연결(2절 4번)로만, AI 가 요청할 때만(1절 4번) 부르고, 보내는 것은 그 인스턴스의 결과물뿐이다. 바깥으로 나가는 문은 이것 하나이고 플러그인이 아니라 코어에 있다. 그래서 플러그인 격리([plugin-system.md](plugin-system.md) 4절과 6.1절)와 부딪히지 않는다. process-log 가 AiAkiv 로 보내는 것도 이 문이다.
+2. **만드는 것은 둘이다.** 바깥 도구를 쓰는 플러그인은 (가) 격리 안에서 도는 AIC 플러그인(화면과 논리, manifest 의 `requires.external`)과 (나) 그 도구와 AIC 사이를 잇는 MCP 서버(아래에서 "wrapper")로 나뉜다. wrapper 는 플러그인 묶음에 들어가지 않는 따로 도는 프로그램이고, 네 도구를 갖추어 받은 결과물을 바깥 도구에 넣고 사람이 고친 것을 보고로 돌려준다. 규격은 [link-tools.md](../plugins/link-tools.md) 와 공개 안내 https://aic.aiakiv.net/connect.md 에 있다. 바깥 도구를 만드는 회사가 자기 MCP 서버에 네 도구를 더하면 그 서버가 wrapper 다.
+3. **인터넷 서비스(예: Figma).** wrapper 를 https 로 올려 두면 manifest 의 `connect` 와 화면의 [Connect] 로 사람이 붙이고, 로그인은 OAuth 로 코어가 한다(10절). wrapper 를 사람의 컴퓨터에서 돌리면 표준 입출력 연결이고 사람이 `connections.json` 을 고치며, 키는 `secrets.json` 의 `env` 에 둔다. wrapper 가 Figma 에 무엇을 써 넣을 수 있는지는 Figma 가 여는 API 에 달려 있다. 화면 요소를 만드는 일에 Figma 앱 안에서 도는 Figma 쪽 플러그인이 필요한지는 확인하지 않았고, 만들 때 먼저 확인한다.
+4. **이 컴퓨터의 프로그램(예: Unity).** wrapper 는 사람의 컴퓨터에서 도는 표준 입출력 연결뿐이다. 명령을 실행하는 연결이라 플러그인의 [Connect] 로는 만들지 못하고 사람이 `connections.json` 에 명령과 프로젝트 경로를 적는다(2절 4번). 보통 키는 없다. 넣는 방법은 둘이다. 파일로 넣기는 wrapper 가 Unity 프로젝트의 `Assets` 아래에 결과물 파일(WAV, PNG, 대사 JSON 같은 것)을 쓰고 Unity 가 스스로 불러오게 하며, 관찰은 그 파일을 다시 읽어 보고로 돌려준다. Unity 쪽에 설치할 것이 없어 가장 가볍다. 에디터 조작은 장면에 물체를 놓거나 설정을 바꾸는 일이고, Unity 프로젝트 안에 wrapper 와 이야기할 C# 에디터 확장이 더 필요하다. Unity 가 바깥 프로그램의 에디터 조작에 공식 방법을 주는지는 확인하지 않았다.
+5. **연결 없이 쓰는 방법.** 사람이 쓰는 AI 에 그 도구의 MCP 서버가 이미 붙어 있으면, AI 가 AIC 에서 결과물을 읽거나(`read_concept`, `save_output`) 받아 그 도구로 직접 넣을 수 있다. AIC 쪽 연결이 필요 없다. 다만 바깥에서 사람이 고친 것을 보고로 읽어 개념을 고치는 일(7절)은 외부 연결에만 있다.
+6. **바깥 데이터를 읽어 보이는 일(예: DB 내용 확인).** 지금은 AI 가 자기 도구로 읽어 조작으로 record 에 넣는다. 플러그인은 보여 주기만 하고 결과가 record 에 남으므로 같은 입력에 같은 결과라는 조건(plugin-system.md 4절)도 지켜진다. 사람이 화면에서 바로 읽고 결과가 AI 를 거치지 않아야 하는 경우는 중개기로 정했다([relay.md](relay.md), 구현 전).
+7. **공지.** 플러그인이 바깥에 닿지 못하는 것은 일부러 한 것이고 열 계획이 없다는 것, 격리를 푼 고친 AIC 의 위험은 그것을 쓰는 사람이 진다는 것을 등록 사이트의 `/create.md` 4단계 9번과 `/about` 에 공지한다(aic-registry 3995c27, [registry.md](registry.md) 10절).

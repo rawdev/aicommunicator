@@ -145,6 +145,7 @@ AI 는 자기 대화창에서 MCP 로 코어에 붙는다. MCP 는 127.0.0.1 의
 | [plugin-system.md](plugin-system.md) | 플러그인의 구조, manifest, 실행기, 화면 격리, 설명서 |
 | [install-and-cli.md](install-and-cli.md) | 설치 패키지, `aic` 명령, 코어가 켜지는 차례, 새 버전 알림 |
 | [registry.md](registry.md) | 플러그인 등록 사이트, 올리기, 내리기, 알림 |
+| [relay.md](relay.md) | 중개기: 플러그인 화면이 코어를 거쳐 바깥과 주고받는 방법(설계만, 구현 전) |
 
 ## 결정 기록
 
