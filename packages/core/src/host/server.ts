@@ -5,6 +5,7 @@ import http from 'node:http';
 import type { Socket } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
@@ -51,7 +52,7 @@ import { newAiConnection, startGuideView, type AiConnection, type SessionHooks }
 import { StorageUnavailableError } from '../store/routing.ts';
 import { StorageRequestError, type LoginInput, type StorageCatalog } from '../store/storages.ts';
 import { StoreBusyError, type ParticipantRow } from '../store/store.ts';
-import { exportStorage, exportWork, exportWorkBundle, importStorage, TransferError, type ExportBundleResult, type ExportWorkResult } from '../store/transfer.ts';
+import { exportStorage, exportWork, exportWorkBundle, importStorage, TransferError, type ExportBundleResult, type ExportWorkResult, type FolderOutputOpener } from '../store/transfer.ts';
 import { Switches } from '../switch/switch.ts';
 import { Undos } from '../undo/undo.ts';
 import { WorkStarts } from '../workstart/workstart.ts';
@@ -68,7 +69,9 @@ const CONTENT_TYPES: Record<string, string> = {
 };
 
 // 플러그인 화면은 sandbox iframe 안에서 돈다. sandbox 만으로 통신이 모두 막히지 않으므로 통신 제한을 함께 건다(011 2.1절).
-const PLUGIN_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'";
+// media-src blob: 은 화면이 호스트에게 받은 작업 폴더의 파일(Blob)을 스스로 만든 blob: 주소로 <video>, <audio> 에 거는 것만 연다(work-folder.md
+// 9절 1번). 바깥 주소는 여전히 막힌다.
+const PLUGIN_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'";
 // 메모의 그림은 키를 머리글로 보내 fetch 로 받고 URL.createObjectURL 로 보인다(032 10.3절). 그래서 img-src 에 blob: 이 있다.
 const HOST_CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-src 'self'; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 // 그림 응답 자체도 문서로 열려 무엇을 실행하지 않게 한다.
@@ -674,7 +677,7 @@ export function startCoreServer(opts: {
       plugins: kinds,
       storages,
       ai: { since: aiConnection.since, connectedAt: aiConnection.at },
-      features: { workExport: true, stop: opts.requestStop !== undefined, openFolder: opts.openFolder !== undefined },
+      features: { workExport: true, stop: opts.requestStop !== undefined, openFolder: opts.openFolder !== undefined, workFolder: engine.workFolders !== null },
     };
   };
 
@@ -684,8 +687,18 @@ export function startCoreServer(opts: {
    * bundle 이면(?bundle=1, 화면과 aic export --out <이름>.zip) 그 파일과 안내 파일과 결과물 파일을 담은 zip 묶음을 보낸다(rawdev
    * 2026-11-25). 묻지 않으면 지금처럼 SQLite 파일이다. 옛 aic 명령이 그대로 받는다.
    */
-  const handleWorkExport = async (res: http.ServerResponse, documentId: string, bundle: boolean, originals: boolean, withArchive = false) => {
+  const handleWorkExport = async (res: http.ServerResponse, documentId: string, bundle: boolean, originals: boolean, withArchive = false, participant?: ParticipantId) => {
     const { slot, inner } = starts.places.route(documentId);
+    // 작업 폴더에 쓴 결과 파일(work-folder.md 9절 3번)은 내려받기와 같이 폴더의 파일이나 기록으로 다시 만든 파일을 묶음의 outputs/ 에 넣는다. 이
+    // 작업의 것만이고, 함께 담는 보관 작업의 것은 넣지 않는다(묶음의 folder/ 는 2단계다)
+    const folderOutput: FolderOutputOpener = (doc, id) =>
+      doc !== inner || !participant
+        ? null
+        : async () => {
+            const f = await concepts.outputFile({ documentId, participant, tool: { name: 'host' } }, id);
+            if (!f) throw new AicError('TARGET_NOT_FOUND', `Output ${id} could not be read, so the bundle was not made`);
+            return Buffer.isBuffer(f.body) ? Readable.from([f.body]) : f.body;
+          };
     // 원래 작업과 함께 그 보관 작업을 담는다(032 43.3절 4번, 묶음만). 같은 저장소의 보관 작업만 한 파일에 담고, 다른 저장소면 담지 않고 알린다
     let archive: 'none' | 'included' | 'other_storage' = 'none';
     const also: string[] = [];
@@ -703,7 +716,7 @@ export function startCoreServer(opts: {
     const file = path.join(dir, bundle ? 'work.zip' : 'work.sqlite');
     try {
       const r: ExportWorkResult & Partial<Pick<ExportBundleResult, 'outputs' | 'skipped' | 'tooLarge' | 'reduced' | 'originals'>> = bundle
-        ? await exportWorkBundle(slot.storage!, inner, file, { tmpDir: dir, originals, also }).catch(rethrowTransfer)
+        ? await exportWorkBundle(slot.storage!, inner, file, { tmpDir: dir, originals, also, folderOutput }).catch(rethrowTransfer)
         : await exportWork(slot.storage!, inner, file).catch(rethrowTransfer);
       const day = new Date().toISOString().slice(0, 10).replaceAll('-', '');
       const fileName = `aic-${fileNamePart(r.title)}-${day}.${bundle ? 'zip' : 'sqlite'}`;
@@ -803,7 +816,14 @@ export function startCoreServer(opts: {
       res.end(svg);
       return undefined;
     }
-    const content = await workFiles.content(fctx, id, url.searchParams.get('reduced') === '1').catch(notFound);
+    // 작업 폴더의 파일이 어긋났거나(folder_*) 비밀 파일이면(secret_file) 까닭을 JSON 으로 답한다. 화면이 그 글을 보이고 위쪽 띠를 다시 읽는다
+    const content = await workFiles.content(fctx, id, url.searchParams.get('reduced') === '1').catch((e: unknown) => {
+      if (e instanceof AicError && (e.reason === 'secret_file' || e.reason?.startsWith('folder_'))) return e;
+      return notFound(e);
+    });
+    if (content instanceof AicError) {
+      return json(res, content.reason === 'secret_file' ? 403 : 409, { ok: false, error: content.code, reason: content.reason, summary: content.message, ...(content.details !== undefined ? { details: content.details } : {}) });
+    }
     if (!content) return json(res, 404, { error: 'not found' });
     const r = content.row;
     const ascii = r.fileName.replace(/[^\x20-\x7e]|["\\]/g, '_');
@@ -962,7 +982,7 @@ export function startCoreServer(opts: {
     if (we) {
       if (req.method !== 'GET') return json(res, 405, { error: 'GET' });
       if (await isAi(participant)) return json(res, 403, { error: 'The person exports a work on the screen or with aic export' });
-      return handleWorkExport(res, decodeURIComponent(we[1]), url.searchParams.get('bundle') === '1', url.searchParams.get('originals') === '1', url.searchParams.get('archive') === '1');
+      return handleWorkExport(res, decodeURIComponent(we[1]), url.searchParams.get('bundle') === '1', url.searchParams.get('originals') === '1', url.searchParams.get('archive') === '1', participant);
     }
     // 예제 내보내기(037 5.2절, aic export-sample). 사람 키로만 받는다. 참여자 이름과 연결 정의, 비밀값은 내보내기가 뺀다.
     const ex = /^\/api\/documents\/([^/]+)\/sample$/.exec(url.pathname);
@@ -990,6 +1010,30 @@ export function startCoreServer(opts: {
       if (b.kind === 'artifact') return json(res, 200, await generations.setTextPick(pctx, b.pick as Parameters<Generations['setTextPick']>[1]));
       if (b.kind !== undefined && b.kind !== 'concept') throw new AicError('INVALID_INPUT', 'kind is concept or artifact');
       return json(res, 200, await concepts.setPick(pctx, typeof b.instance === 'string' ? b.instance : null, b.pick as ConceptPickInput | null));
+    }
+    // 작업 폴더(work-folder.md 5절, 6절). 사람 키로만 받는다. AI 는 describe_document 의 work_folder 를 읽고, 사람이 시키면 set_work_folder 로
+    // 정한다. 어긋났을 때 고르는 것(받아들이기, 되돌리기, 다시 만들기)은 사람만 한다(5절 3번)
+    // - GET .../folder: 이 컴퓨터의 폴더, 기본 폴더, 폴더가 필요한지, 지금 알고 있는 어긋남과 고를 수 있는 것(FolderView)
+    // - POST .../folder { path }: 폴더를 정한다. 파일은 옮기지 않고 기록된 파일을 견준 수를 답한다
+    // - POST .../folder/resolve { kind: file | output, id, action: accept | restore | remake }
+    const fo = /^\/api\/documents\/([^/]+)\/folder(?:\/(resolve))?$/.exec(url.pathname);
+    if (fo) {
+      if (await isAi(participant)) return json(res, 403, { error: 'The person handles the work folder on the screen or with aic folder. The AI sets it with set_work_folder only when the person asks' });
+      const fctx: RequestContext = { documentId: decodeURIComponent(fo[1]), participant, tool: { name: 'host' } };
+      if (!fo[2]) {
+        if (req.method === 'GET') return json(res, 200, { ok: true, ...(await workFiles.folderView(fctx)) });
+        if (req.method !== 'POST') return json(res, 405, { error: 'GET, POST' });
+        const b = (await body(req)) as { path?: unknown };
+        return json(res, 200, { ok: true, ...(await workFiles.setFolder(fctx, b.path)) });
+      }
+      if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
+      const b = (await body(req)) as { kind?: unknown; id?: unknown; action?: unknown };
+      const id = typeof b.id === 'string' ? b.id : '';
+      if (b.kind === 'file' && b.action === 'accept') return json(res, 200, { ok: true, ...(await workFiles.acceptFile(fctx, id)) });
+      if (b.kind === 'file' && b.action === 'restore') return json(res, 200, { ok: true, ...(await workFiles.restoreFile(fctx, id)) });
+      if (b.kind === 'output' && b.action === 'accept') return json(res, 200, { ok: true, ...(await concepts.acceptOutput(fctx, id)) });
+      if (b.kind === 'output' && b.action === 'remake') return json(res, 200, { ok: true, ...(await concepts.remakeOutput(fctx, id)) });
+      throw new AicError('INVALID_INPUT', 'kind is file or output, and action is accept or restore for a file, accept or remake for an output');
     }
     // 작업의 파일(rawdev 2026-11-25). 사람 키로만 받는다. AI 는 파일을 직접 읽지 않고 플러그인을 거친다
     const wf = /^\/api\/documents\/([^/]+)\/files(?:\/([^/]+)(?:\/(card|remove|keep|download))?)?$/.exec(url.pathname);

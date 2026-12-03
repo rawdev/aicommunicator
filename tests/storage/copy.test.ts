@@ -72,7 +72,7 @@ describe('저장소 옮기기', () => {
     const want = await snapshot(src.dsn, src.documents);
     const to = sqlite();
     const tables = await copy(src.dsn, to);
-    assert.equal(tables.length, 33, '마이그레이션이 만드는 표 모두(schema_migrations 는 빼고)');
+    assert.equal(tables.length, 34, '마이그레이션이 만드는 표 모두(schema_migrations 는 빼고)');
     const rows = Object.fromEntries(tables.map((t) => [t.table, t.rows]));
     assert.equal(rows.documents, 2);
     assert.equal(rows.blobs >= 4, true);
@@ -116,7 +116,7 @@ describe('저장소 옮기기', () => {
     const check = await openStorage(to);
     assert.deepEqual(await check.listDocuments(), [], '넣은 것이 남지 않았다');
     await check.close();
-    await assert.rejects(copy(src.dsn, to, (s) => override(s, { schemaVersion: async () => 6 })), /schema versions of the two DBs differ \(source 11, destination 6\)/);
+    await assert.rejects(copy(src.dsn, to, (s) => override(s, { schemaVersion: async () => 6 })), /schema versions of the two DBs differ \(source 12, destination 6\)/);
     // 버린 뒤에는 비어 있으므로 다시 옮길 수 있다
     assert.equal((await copy(src.dsn, to)).find((t) => t.table === 'documents')?.rows, 2);
   });

@@ -135,6 +135,8 @@ test('받기: 형식은 내용으로 가린다. 그림, 글(UTF-8, UTF-16, EUC-K
     original: true,
     originalRemovedAt: null,
     createdAt: undefined,
+    // 원본이 있는 곳(work-folder.md 4절 2번). 이 시험의 엔진은 작업 폴더를 쓰지 않는다
+    location: 'db',
   });
   const jpg = (await upload(doc, 'a.jpeg', encodeJpeg(800, 600))).file;
   assert.deepEqual([jpg.kind, jpg.mediaType, jpg.width, jpg.height, jpg.reduced, jpg.fileName], ['image', 'image/jpeg', 800, 600, null, 'a.jpeg']);

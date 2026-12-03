@@ -449,7 +449,9 @@ async function addableFileLimits(doc) {
  */
 async function uploadWorkFile(doc, blob, name, limits) {
   if (blob.size > limits.maxBytes) return { ok: false, error: 'RESOURCE_LIMIT', summary: t('{fileName} 은 {size} 로 파일 하나의 한도({max})를 넘습니다', { fileName: name, size: sizeText(blob.size), max: sizeText(limits.maxBytes) }) };
-  if (blob.size > limits.largeBytes) {
+  // 작업 폴더를 쓰는 작업은 큰 파일도 폴더의 aic-files 에 쓰므로 따로 묻지 않는다(work-folder.md 9절 1번)
+  const inFolder = folderState?.doc === doc && folderState.view.uses === true;
+  if (blob.size > limits.largeBytes && !inFolder) {
     const yes = await confirmDialog(
       t('{fileName} 은 {size} 인 큰 파일입니다. 원본은 이 컴퓨터에 작업과 따로 두고 변경 기록에는 넣지 않습니다. 작업을 내보낼 때 원본을 넣기로 고를 때만 내보낸 파일이 커집니다.', { fileName: name, size: sizeText(blob.size) }),
       [],
@@ -466,11 +468,18 @@ async function uploadWorkFile(doc, blob, name, limits) {
     });
     const out = await res.json().catch(() => null);
     if (!out) return { ok: false, error: 'PLUGIN_FAILURE', summary: t('코어가 {status} 로 답했습니다', { status: res.status }) };
-    if (out.ok === false || !out.file) return { ok: false, error: out.error ?? 'PLUGIN_FAILURE', summary: out.summary ?? out.error ?? t('코어가 {status} 로 답했습니다', { status: res.status }) };
+    if (out.ok === false || !out.file) {
+      const summary = (out.reason ? refusalText(out) : null) ?? out.summary ?? out.error ?? t('코어가 {status} 로 답했습니다', { status: res.status });
+      if (out.reason) setStatus(summary, true);
+      return { ok: false, error: out.error ?? 'PLUGIN_FAILURE', ...(out.reason ? { reason: out.reason } : {}), summary };
+    }
     forgetFiles(doc);
     setStatus(t('파일 {id} 를 더했습니다: {fileName}', { id: out.file.id, fileName: out.file.fileName }));
     const f = out.file;
-    return { ok: true, file: { id: f.id, kind: f.kind, mediaType: f.mediaType, bytes: f.bytes, fileName: f.fileName, large: f.large, ...(f.width ? { width: f.width, height: f.height } : {}), reduced: f.reduced } };
+    return {
+      ok: true,
+      file: { id: f.id, kind: f.kind, mediaType: f.mediaType, bytes: f.bytes, fileName: f.fileName, large: f.large, ...(f.width ? { width: f.width, height: f.height } : {}), reduced: f.reduced, location: f.location ?? 'db', ...(f.path ? { path: f.path } : {}) },
+    };
   } finally {
     endWait();
   }
@@ -531,6 +540,8 @@ let fileBusy = false;
 async function refreshFileBand() {
   const mine = ++fileSeq;
   const doc = documentId;
+  // 작업 폴더의 띠도 같은 때에 다시 읽는다(파일 알림, 작업 열기)
+  refreshFolderBand();
   if (!doc) {
     fileAsk = [];
     renderFileBand();
@@ -601,6 +612,154 @@ async function keepFile(f) {
     fileBusy = false;
   }
   await refreshFileBand();
+}
+
+// ---- 작업 폴더(work-folder.md 5절, 6절, rawdev 2026-12-03) ----
+// 작업의 재료 파일과 결과 파일은 이 컴퓨터의 작업 폴더에 있고 AIC 의 기록이 기준이다. 코어가 기록된 파일을 읽거나 쓸 때 폴더의 파일이 기록과
+// 어긋났으면(바뀜, 없음) 위쪽 띠(folderBand)가 어느 파일이 어떻게 어긋났는지 알리고 사람이 고른다. 폴더의 파일이 있는데 이 컴퓨터에 폴더가
+// 정해지지 않았으면 정하라고 알린다. 폴더의 파일이 없는 작업에는 띠가 없다(2절 11번). 폴더는 작업 목록 줄의 [작업 폴더] 에서도 정한다.
+const folderBand = document.getElementById('folderBand');
+let folderState = null; // { doc, view } GET .../folder 의 답
+let folderSeq = 0;
+let folderBusy = false;
+
+/** 작업 폴더의 상태를 다시 읽어 띠를 그린다. 코어는 알고 있는 어긋남을 다시 견주어, 같은 내용을 되돌려 두었으면 지운다. */
+async function refreshFolderBand() {
+  const mine = ++folderSeq;
+  const doc = documentId;
+  if (!doc) {
+    folderState = null;
+    renderFolderBand();
+    return;
+  }
+  const out = await api(`/api/documents/${encodeURIComponent(doc)}/folder`).catch(() => null);
+  if (mine !== folderSeq || doc !== documentId) return;
+  // 어긋남이 바뀌었으면 화면이 읽은 모양도 버린다(같은 내용을 되돌렸거나 받아들였을 수 있다)
+  const before = folderState?.doc === doc ? folderState.view : null;
+  folderState = out?.ok ? { doc, view: out } : null;
+  for (const m of before?.mismatches ?? []) if (m.kind === 'file' && !folderState?.view.mismatches?.some((x) => x.kind === 'file' && x.id === m.id)) dropFileReads(doc, m.id);
+  renderFolderBand();
+}
+
+/** 어긋난 파일 하나의 글. */
+function folderMismatchText(m) {
+  return m.state === 'missing'
+    ? t('작업 폴더에 {path} 가 없습니다({id}).', { path: m.path, id: m.id })
+    : t('작업 폴더의 {path} 가 AIC 의 기록과 다르게 바뀌었습니다({id}).', { path: m.path, id: m.id });
+}
+
+function renderFolderBand() {
+  const v = folderState?.view;
+  if (!v || !v.uses || (!v.needsFolder && !v.folderMissing && !v.mismatches?.length)) {
+    folderBand.hidden = true;
+    folderBand.replaceChildren();
+    return;
+  }
+  folderBand.hidden = false;
+  if (v.needsFolder || v.folderMissing) {
+    folderBand.replaceChildren(
+      h(
+        'span',
+        { class: 'text', 'data-folder-band': v.folderMissing ? 'missing-folder' : 'unset' },
+        v.folderMissing
+          ? t('작업 폴더 {folder} 가 이 컴퓨터에 없습니다. 폴더를 되돌려 두거나 다시 정하세요. 기록과 메모는 그대로 쓰고, 폴더의 원본이 필요한 일만 멈춥니다.', { folder: v.folder })
+          : t('이 작업에는 작업 폴더의 파일이 있지만 이 컴퓨터에는 작업 폴더가 정해지지 않았습니다. 기록과 메모는 그대로 쓰고, 폴더의 원본이 필요한 일만 멈춥니다.'),
+      ),
+      button(t('폴더 정하기'), () => chooseWorkFolder(folderState.doc), 'btn', { 'data-folder-set': '' }),
+    );
+    return;
+  }
+  const m = v.mismatches[0];
+  const more = v.mismatches.length - 1;
+  const notes = [folderMismatchText(m)];
+  if (m.commit) notes.push(t('이 파일을 기록할 때의 git 커밋은 {commit} 입니다.', { commit: m.commit.slice(0, 12) }));
+  notes.push(m.canAccept || m.canRestore || m.canRemake ? t('같은 내용의 파일을 폴더에 되돌려 두어도 띠가 사라집니다.') : t('AIC 는 원래 내용을 되살릴 수 없습니다. 같은 내용의 파일을 폴더에 되돌려 두면 띠가 사라집니다.'));
+  if (more > 0) notes.push(t('어긋난 파일이 {count}개 더 있습니다.', { count: more }));
+  const buttons = [
+    m.canAccept ? button(t('AIC 에 반영'), () => resolveFolder(m, 'accept'), 'btn', { 'data-folder-accept': m.id }) : null,
+    m.canRestore ? button(t('AIC 의 내용으로 되돌리기'), () => resolveFolder(m, 'restore'), 'btn', { 'data-folder-restore': m.id }) : null,
+    m.canRemake ? button(t('다시 만들기'), () => resolveFolder(m, 'remake'), 'btn', { 'data-folder-remake': m.id }) : null,
+    button(t('다시 보기'), () => refreshFolderBand(), 'btn', { 'data-folder-recheck': '' }),
+  ].filter(Boolean);
+  folderBand.replaceChildren(h('span', { class: 'text', 'data-folder-band': `${m.kind}:${m.id}`, 'data-folder-state': m.state }, notes.join(' ')), ...buttons);
+}
+
+// 사람이 탐색기에서 파일을 되돌려 두고 이 창으로 돌아오면 띠를 다시 본다. 코어는 폴더를 지켜보지 않기 때문이다(2절 10번)
+window.addEventListener('focus', () => {
+  if (!folderBand.hidden) refreshFolderBand();
+});
+
+/** 띠의 버튼(work-folder.md 5절 3번, 4번). 폴더의 파일을 바꾸는 것은 한 번 더 묻는다. 사람의 키로만 되는 일이다. */
+async function resolveFolder(m, action) {
+  if (folderBusy || !folderState) return;
+  const doc = folderState.doc;
+  const ask = {
+    accept: [t('폴더의 지금 {path} 를 이 파일의 새 버전으로 AIC 에 적습니다. 이 파일을 쓰는 화면은 새 내용에 맞게 고쳐야 할 수 있습니다.', { path: m.path }), t('반영하기'), false],
+    restore: [t('{path} 를 AIC 에 남아 있는 원본으로 되돌립니다. 폴더에서 바뀐 내용은 사라집니다.', { path: m.path }), t('원본으로 되돌리기'), true],
+    remake: [t('{path} 를 AIC 의 기록으로 다시 만들어 폴더의 파일을 바꿉니다. 폴더에서 고친 내용은 사라집니다.', { path: m.path }), t('다시 만들기'), true],
+  }[action];
+  const yes = await confirmDialog(ask[0], [], { ok: ask[1], danger: ask[2] });
+  if (!yes) return;
+  folderBusy = true;
+  try {
+    const out = await api(`/api/documents/${encodeURIComponent(doc)}/folder/resolve`, { method: 'POST', body: JSON.stringify({ kind: m.kind, id: m.id, action }) });
+    if (out?.ok === false) setStatus(refusalText(out), true);
+    else {
+      const done = { accept: t('{path} 의 지금 내용을 AIC 에 반영했습니다', { path: m.path }), restore: t('{path} 를 AIC 의 원본으로 되돌렸습니다', { path: m.path }), remake: t('{path} 를 다시 만들었습니다', { path: m.path }) };
+      setStatus(done[action]);
+    }
+    if (m.kind === 'file') {
+      dropFileReads(doc, m.id);
+      forgetFiles();
+    }
+  } catch (err) {
+    setStatus(err.message, true);
+  } finally {
+    folderBusy = false;
+  }
+  await refreshFolderBand();
+}
+
+/**
+ * 작업 폴더를 정하는 창(work-folder.md 6절 2번). 브라우저는 폴더의 경로를 알려 주지 않으므로 고르는 창 대신 경로를 입력한다. 파일은 옮기지 않고,
+ * 코어가 기록된 파일을 견준 수를 알린다. 작업 목록 줄의 [작업 폴더] 와 띠의 [폴더 정하기] 가 부른다.
+ */
+async function chooseWorkFolder(doc) {
+  const cur = await api(`/api/documents/${encodeURIComponent(doc)}/folder`).catch(() => null);
+  if (!cur || cur.ok === false) {
+    setStatus(cur ? refusalText(cur) : t('작업 폴더를 읽지 못했습니다'), true);
+    return;
+  }
+  if (!cur.uses) {
+    setStatus(t('데이터베이스 저장소의 작업은 아직 작업 폴더를 쓰지 않습니다'), true);
+    return;
+  }
+  const input = h('input', { type: 'text', class: 'folder-input', 'data-folder-input': '', value: cur.folder ?? '', placeholder: cur.defaultFolder ?? '', 'aria-label': t('작업 폴더 경로'), spellcheck: 'false' });
+  const extra = h(
+    'div',
+    { class: 'folder-form' },
+    h('p', { class: 'meta' }, cur.folder ? t('지금 폴더: {folder}', { folder: cur.folder }) : t('아직 정하지 않았습니다. 처음 파일을 쓸 때 {folder} 를 만듭니다.', { folder: cur.defaultFolder ?? '' })),
+    input,
+    h('p', { class: 'meta' }, t('이 컴퓨터의 폴더 경로를 입력합니다. 파일은 옮기지 않습니다. AIC 는 그 폴더의 aic-files 와 aic-outputs 폴더에만 씁니다.')),
+  );
+  const yes = await confirmDialog(t('작업 폴더'), [], { ok: t('정하기'), danger: false, extra, focus: input, wide: true });
+  if (!yes) return;
+  const wanted = input.value.trim();
+  if (!wanted) {
+    setStatus(t('작업 폴더의 경로를 입력하세요'), true);
+    return;
+  }
+  const out = await api(`/api/documents/${encodeURIComponent(doc)}/folder`, { method: 'POST', body: JSON.stringify({ path: wanted }) }).catch((e) => ({ ok: false, summary: e.message }));
+  if (out?.ok === false) {
+    setStatus(refusalText(out), true);
+    return;
+  }
+  setStatus(t('작업 폴더를 {folder} 로 정했습니다. 기록된 파일 가운데 맞는 것 {matched}개, 없는 것 {missing}개, 바뀐 것 {changed}개입니다. 파일은 옮기지 않았습니다.', { folder: out.folder, matched: out.matched, missing: out.missing, changed: out.changed }), false, true);
+  if (doc === documentId) {
+    forgetFiles();
+    for (const k of [...fileReads.keys()]) if (k.startsWith(`${doc}\u0000`)) fileReads.delete(k);
+    await refreshFolderBand();
+  }
 }
 
 // ---- 플러그인 화면에서 외부 연결 시작(032 44절, rawdev 2026-12-01) ----
@@ -1355,7 +1514,9 @@ const METHODS = {
   /**
    * 작업의 파일 하나를 화면에 보일 모양으로 읽는다(rawdev 2026-11-25). 그림은 줄인 그림(없으면 크지 않은 원본)의 data: 주소, 글은 줄인 글(text)과
    * 카드, 그 밖의 파일은 카드다. 보일 그림이 없는 그림도 카드다. width, height 는 늘 원본의 크기라 화면은 원본 크기로 놓고 줄인 그림을 늘린다.
-   * original 이면 크지 않은 파일(largeBytes 이하)의 원본 data: 주소다. 큰 파일의 원본은 화면에 싣지 않는다.
+   * original 이면 크지 않은 파일(largeBytes 이하)의 원본 data: 주소다. 큰 파일의 원본은 화면에 싣지 않는다. 작업 폴더의 파일(location folder)은
+   * 크기와 상관없이 원본을 Blob(blob)으로 준다(work-folder.md 9절 1번). 화면은 URL.createObjectURL 로 <video>, <audio> 에 건다(media-src blob:).
+   * 옛 화면이 쓰던 dataUrl 도 크지 않은 파일에는 함께 준다. 폴더의 파일이 기록과 어긋났으면 거절하고 위쪽 띠가 알린다.
    */
   async readFile(params) {
     const doc = documentId;
@@ -1374,12 +1535,27 @@ const METHODS = {
       originalRemoved: !facts.original,
       ...(facts.width ? { width: facts.width, height: facts.height } : {}),
       reduced: facts.reduced,
+      location: facts.location ?? 'db',
+      ...(facts.path ? { path: facts.path } : {}),
     };
     const cacheKey = `${doc}\u0000${id}\u0000${original ? 'original' : 'shown'}`;
     const cached = fileReads.get(cacheKey);
     if (cached) return { ...base, ...cached };
     let shown;
-    if (original) {
+    if (original && facts.location === 'folder') {
+      // 작업 폴더의 원본. 코어가 폴더와 견준 뒤 흘려 준다. 어긋났으면 JSON 으로 거절하고 위쪽 띠를 다시 읽는다
+      const res = await fileFetch(doc, id, '');
+      if (!res.ok || (res.headers.get('content-type') ?? '').includes('json')) {
+        const out = await res.json().catch(() => null);
+        refreshFolderBand();
+        return { ok: false, error: out?.error ?? 'TARGET_NOT_FOUND', ...(out?.reason ? { reason: out.reason } : {}), summary: out ? refusalText(out) : t('{fileName} 의 원본이 없습니다', { fileName: facts.fileName }) };
+      }
+      const blob = await res.blob();
+      // 크지 않은 파일(large 가 아님)에는 옛 화면이 쓰던 dataUrl 도 준다
+      shown = { blob, ...(facts.large ? {} : { dataUrl: await dataUrlOf(blob) }) };
+      // 큰 Blob 은 기억하지 않는다. 다시 읽으면 코어가 폴더에서 다시 흘려 준다
+      if (facts.large) return { ...base, ...shown };
+    } else if (original) {
       if (facts.large) return { ok: false, error: 'RESOURCE_LIMIT', summary: t('{fileName} 은 큰 파일({size})이라 화면에서 원본을 읽지 않습니다. 줄인 모양을 씁니다', { fileName: facts.fileName, size: sizeText(facts.bytes) }) };
       const res = await fileFetch(doc, id, '');
       if (!res.ok || !facts.original) return { ok: false, error: 'TARGET_NOT_FOUND', summary: t('{fileName} 의 원본이 없습니다', { fileName: facts.fileName }) };
@@ -2389,6 +2565,21 @@ function refusalText(res) {
     external_not_editable: () => t('외부 결과는 메모를 만들 때만 넣습니다. 바꾸려면 새 메모를 만들고 이 메모를 지웁니다'),
     // 외부 연결 화면의 사람이 고르는 설정(link/links.ts 의 chooseOption)
     person_option_unknown: () => t('그 값은 저장한 도구 설명에서 고를 수 있는 값이 아닙니다. 화면을 다시 읽고 고르세요'),
+    // 작업 폴더(files/folder.ts, work-folder.md)
+    folder_file_changed: () => t('작업 폴더의 {path} 가 AIC 의 기록과 다르게 바뀌어 하지 않았습니다. 위쪽 띠에서 어떻게 할지 고릅니다', { path: d.path ?? '' }),
+    folder_file_missing: () => t('작업 폴더에 {path} 가 없어 하지 않았습니다. 위쪽 띠에서 어떻게 할지 고릅니다', { path: d.path ?? '' }),
+    folder_not_set: () => t('이 컴퓨터에 작업 폴더가 정해지지 않아 폴더의 원본을 읽지 않았습니다. 위쪽 띠에서 폴더를 정합니다'),
+    folder_missing: () => t('작업 폴더가 이 컴퓨터에 없습니다. 폴더를 되돌려 두거나 다시 정합니다'),
+    folder_file_busy: () => t('작업 폴더의 파일이 계속 바뀌고 있습니다. 다른 프로그램이 다 쓴 뒤에 다시 합니다'),
+    folder_path_unsafe: () => t('작업 폴더 밖을 가리키는 경로라 쓰지 않았습니다'),
+    folder_too_broad: () => t('드라이브 맨 위나 사용자 폴더처럼 너무 넓은 폴더는 작업 폴더로 쓰지 않습니다. 이 작업만의 폴더를 고릅니다'),
+    folder_has_data: () => t('AIC 의 데이터 폴더를 품은 폴더는 작업 폴더로 쓰지 않습니다. AIC DB 가 작업 폴더에 들어가지 않게 하려는 것입니다'),
+    folder_in_data: () => t('AIC 의 데이터 폴더 안의 폴더는 작업 폴더로 쓰지 않습니다'),
+    folder_nested: () => t('다른 작업의 폴더와 같거나, 그 안이거나, 그것을 품은 폴더라 쓰지 않습니다. 한 폴더에는 한 작업만 둡니다'),
+    folder_other_work: () => t('이 폴더의 .aic-work.json 에 다른 작업의 폴더라고 적혀 있어 쓰지 않습니다. 잘못 적힌 것이면 그 파일을 지우고 다시 정합니다'),
+    folder_not_directory: () => t('폴더가 아니라 파일입니다'),
+    folder_unavailable: () => t('데이터베이스 저장소의 작업은 아직 작업 폴더를 쓰지 않습니다'),
+    secret_file: () => t('키나 비밀번호가 들 수 있는 파일이라 받지 않았습니다(.env, 키 파일, .git 이나 .ssh 같은 폴더 안의 파일). 비밀이 없는 파일이면 이름을 바꿔 다시 넣습니다'),
     // 화면의 downloadFile(files/files.ts 의 download)
     file_not_used: () => t('이 화면이 쓰지 않는 파일 {file} 은 내려받지 않습니다. 화면은 자기 record 가 가리키는 파일만 내려받습니다', { file: d.file }),
     original_removed: () => (d.deleted ? t('{fileName} 의 원본을 지워서 내려받을 수 없습니다', { fileName: d.fileName }) : t('{fileName} 의 원본이 이 컴퓨터에 없어 내려받을 수 없습니다', { fileName: d.fileName })),
@@ -7964,6 +8155,10 @@ function workRowView(w, q, archives = []) {
       : null,
     homeData.features?.workExport
       ? iconButton('export', exporting ? t('내보내는 중') : t('작업 내보내기(다른 컴퓨터나 다른 사람에게 줄 파일)'), () => exportWork(w), { 'aria-label': t('{title} 내보내기', { title: w.title }), 'data-work-export': w.id, 'data-home-field': `export:${w.id}`, disabled: exporting })
+      : null,
+    // 작업 폴더(work-folder.md 6절 2번). 이 컴퓨터의 SQLite 저장소 작업만 폴더를 쓴다. 고르는 창은 코어가 폴더를 쓰지 않는 작업이면 그렇다고 알린다
+    homeData.features?.workFolder
+      ? iconButton('folder', t('작업 폴더(재료 파일과 결과 파일을 두는 이 컴퓨터의 폴더)'), () => chooseWorkFolder(w.id), { 'aria-label': t('{title} 의 작업 폴더', { title: w.title }), 'data-work-folder': w.id, 'data-home-field': `folder:${w.id}` })
       : null,
   );
 }

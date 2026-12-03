@@ -33,6 +33,7 @@ import {
   type SelectionRow,
   type ConceptSelectionRow,
   type OutputFileAsset,
+  type OutputRemake,
   type OutputRow,
   type WorkFileRow,
   type StoredRecord,
@@ -235,6 +236,16 @@ const PG_LARGE_FILES = `
 CREATE TABLE IF NOT EXISTS large_files (digest TEXT NOT NULL, seq INTEGER NOT NULL, content BLOB NOT NULL, PRIMARY KEY (digest, seq));
 `;
 
+/**
+ * 작업 폴더(work-folder.md 4절 4번, rawdev 2026-12-03). 작업마다 컴퓨터마다 한 줄이고 computer 는 그 컴퓨터의 data 폴더에 처음 한 번 만드는 무작위
+ * id(folder.ts 의 computerId)다. 경로에 사람의 폴더 이름이 들어 있으므로 어떤 내보내기에도 넣지 않고 가져오기도 받지 않는다(transfer.ts). 서버 DB
+ * 저장소도 스키마를 같게 하려고 표를 두지만 쓰지 않는다(2절 9번).
+ */
+const SCHEMA_12 = `
+CREATE TABLE IF NOT EXISTS work_folders (
+  document TEXT NOT NULL, computer TEXT NOT NULL, path TEXT NOT NULL, set_at TEXT NOT NULL, PRIMARY KEY (document, computer));
+`;
+
 export const SCHEMA_MIGRATIONS = 'CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)';
 
 export interface Migration {
@@ -292,6 +303,16 @@ export const MIGRATIONS: Migration[] = [
   // 보관 작업의 원래 작업(032 43.3절 1번). 보관 작업을 처음 만들 때 적고 바꾸지 않는다. 보통의 작업과 옛 작업은 null 이다. 원래 작업이 같은
   // 저장소에 있으면 그 저장소 안의 id 이고, 다른 저장소면 그 저장소를 가리키는 모양이다(routing.ts 의 storedArchiveRef)
   { version: 11, columns: [['documents', ['archive_of TEXT']]] },
+  // 작업 폴더(work-folder.md 4절, rawdev 2026-12-03). files 의 location(db 나 folder, 옛 줄은 null 이고 db 로 본다), path(폴더 안의 상대 경로),
+  // vcs_commit(넣거나 받아들일 때의 git 커밋 id). outputs 의 path(폴더에 쓴 결과 파일), remake(다시 만들 글의 blob 과 png 크기, JSON), vcs_commit
+  {
+    version: 12,
+    ddl: SCHEMA_12,
+    columns: [
+      ['files', ['location TEXT', 'path TEXT', 'vcs_commit TEXT']],
+      ['outputs', ['path TEXT', 'remake TEXT', 'vcs_commit TEXT']],
+    ],
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
@@ -608,14 +629,20 @@ export async function storagePlugins(c: SqlConn): Promise<StoragePluginRow[]> {
  * 하나에 하나이므로, 한 작업에서 지워도 다른 작업이 쓰면 남긴다.
  */
 export async function largeFileInUse(c: SqlConn, digest: string): Promise<boolean> {
-  return (await c.get('SELECT 1 AS x FROM files WHERE digest = ? AND large = 1 AND original_removed_at IS NULL LIMIT 1', digest)) !== undefined;
+  return (await c.get(`SELECT 1 AS x FROM files WHERE digest = ? AND large = 1 AND original_removed_at IS NULL AND ${IN_DB} LIMIT 1`, digest)) !== undefined;
 }
+
+/** 원본이 DB 쪽(blobs, 큰 원본 보관소)에 있는 파일 줄. 작업 폴더의 파일(location folder)은 큰 원본 보관소를 쓰지 않는다(마이그레이션 12). */
+const IN_DB = "(location IS NULL OR location = 'db')";
 
 /**
  * 원본을 지우지 않은 큰 파일 줄의 digest 마다 바이트 수와 media type(digest 차례). 같은 digest 의 줄이 여럿이면 하나로 친다. 보관소에 원본이
- * 있는지는 보지 않는다. 저장소 옮기기(Storage.largeFileRows)와 작업 묶음 가져오기(sqlite.ts 의 sqliteLargeFiles)가 함께 쓴다.
+ * 있는지는 보지 않는다. 저장소 옮기기(Storage.largeFileRows)와 작업 묶음 가져오기(sqlite.ts 의 sqliteLargeFiles)가 함께 쓴다. 작업 폴더의 파일은
+ * 들지 않는다.
  */
-export const LARGE_FILE_ROWS_SQL = 'SELECT digest, max(bytes) AS bytes, min(media_type) AS media_type FROM files WHERE large = 1 AND original_removed_at IS NULL GROUP BY digest ORDER BY digest';
+export const LARGE_FILE_ROWS_SQL = `SELECT digest, max(bytes) AS bytes, min(media_type) AS media_type FROM files WHERE large = 1 AND original_removed_at IS NULL AND ${IN_DB} GROUP BY digest ORDER BY digest`;
+/** 마이그레이션 12 앞의 파일(location 칸이 없다)에서 읽는 LARGE_FILE_ROWS_SQL. 그때의 줄은 모두 DB 쪽이다. */
+export const LEGACY_LARGE_FILE_ROWS_SQL = 'SELECT digest, max(bytes) AS bytes, min(media_type) AS media_type FROM files WHERE large = 1 AND original_removed_at IS NULL GROUP BY digest ORDER BY digest';
 
 export async function largeFileRows(c: SqlConn): Promise<Array<{ digest: string; bytes: number; mediaType: string }>> {
   return (await c.all(LARGE_FILE_ROWS_SQL)).map((r) => ({ digest: r.digest as string, bytes: Number(r.bytes), mediaType: r.media_type as string }));
@@ -1972,7 +1999,7 @@ export class SqlDocTx implements DocTx {
 
   async insertOutput(o: OutputRow): Promise<void> {
     await this.run(
-      'INSERT INTO outputs (document, id, instance, base, format, media_type, file_name, digest, bytes, basis, created_by, created_at, assets) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO outputs (document, id, instance, base, format, media_type, file_name, digest, bytes, basis, created_by, created_at, assets, path, remake, vcs_commit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       this.documentId,
       o.id,
       o.instance,
@@ -1986,11 +2013,15 @@ export class SqlDocTx implements DocTx {
       o.createdBy,
       o.createdAt,
       o.assets?.length ? JSON.stringify(o.assets) : null,
+      o.path ?? null,
+      o.remake ? JSON.stringify(o.remake) : null,
+      o.vcsCommit ?? null,
     );
   }
 
   private toOutput(r: Row): OutputRow {
     const assets = parse(r.assets as string | null) as OutputFileAsset[] | null;
+    const remake = parse((r.remake as string | null) ?? null) as OutputRemake | null;
     return {
       id: r.id as string,
       instance: r.instance as string,
@@ -2004,7 +2035,24 @@ export class SqlDocTx implements DocTx {
       createdBy: r.created_by as string,
       createdAt: r.created_at as string,
       ...(assets?.length ? { assets } : {}),
+      ...(typeof r.path === 'string' ? { path: r.path } : {}),
+      ...(remake && typeof remake.text === 'string' ? { remake } : {}),
+      ...(typeof r.vcs_commit === 'string' ? { vcsCommit: r.vcs_commit } : {}),
     };
+  }
+
+  async setOutputFile(id: string, digest: string, bytes: number): Promise<void> {
+    await this.run('UPDATE outputs SET digest = ?, bytes = ? WHERE document = ? AND id = ?', digest, bytes, this.documentId, id);
+  }
+
+  async workFolder(computer: string): Promise<{ path: string; setAt: string } | null> {
+    const r = await this.get('SELECT path, set_at FROM work_folders WHERE document = ? AND computer = ?', this.documentId, computer);
+    return r ? { path: r.path as string, setAt: r.set_at as string } : null;
+  }
+
+  async setWorkFolder(computer: string, path: string, at: string): Promise<void> {
+    if ((await this.run('UPDATE work_folders SET path = ?, set_at = ? WHERE document = ? AND computer = ?', path, at, this.documentId, computer)) > 0) return;
+    await this.run('INSERT INTO work_folders (document, computer, path, set_at) VALUES (?, ?, ?, ?)', this.documentId, computer, path, at);
   }
 
   async output(id: string): Promise<OutputRow | null> {
@@ -2021,8 +2069,8 @@ export class SqlDocTx implements DocTx {
   async insertWorkFile(f: WorkFileRow): Promise<void> {
     this.forget('files');
     await this.run(
-      `INSERT INTO files (document, id, digest, media_type, kind, encoding, bytes, file_name, width, height, reduced_kind, reduced, large, original_removed_at, kept_unused_at, created_by, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO files (document, id, digest, media_type, kind, encoding, bytes, file_name, width, height, reduced_kind, reduced, large, original_removed_at, kept_unused_at, created_by, created_at, location, path, vcs_commit)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       this.documentId,
       f.id,
       f.digest,
@@ -2040,6 +2088,30 @@ export class SqlDocTx implements DocTx {
       f.keptUnusedAt,
       f.createdBy,
       f.createdAt,
+      f.location ?? 'db',
+      f.path ?? null,
+      f.vcsCommit ?? null,
+    );
+  }
+
+  async updateWorkFileContent(f: WorkFileRow): Promise<void> {
+    this.forget('files');
+    await this.run(
+      `UPDATE files SET digest = ?, media_type = ?, kind = ?, encoding = ?, bytes = ?, width = ?, height = ?, reduced_kind = ?, reduced = ?, large = ?, vcs_commit = ?
+       WHERE document = ? AND id = ?`,
+      f.digest,
+      f.mediaType,
+      f.kind,
+      f.encoding,
+      f.bytes,
+      f.width,
+      f.height,
+      f.reducedKind,
+      f.reduced,
+      f.large ? 1 : 0,
+      f.vcsCommit ?? null,
+      this.documentId,
+      f.id,
     );
   }
 
@@ -2061,6 +2133,10 @@ export class SqlDocTx implements DocTx {
       keptUnusedAt: (r.kept_unused_at as string | null) ?? null,
       createdBy: r.created_by as string,
       createdAt: r.created_at as string,
+      // 옛 줄(마이그레이션 12 앞)은 location 이 null 이고 DB 쪽이다
+      location: r.location === 'folder' ? 'folder' : 'db',
+      path: (r.path as string | null) ?? null,
+      vcsCommit: (r.vcs_commit as string | null) ?? null,
     };
   }
 

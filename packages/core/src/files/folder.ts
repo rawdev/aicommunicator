@@ -1,0 +1,727 @@
+// 작업 폴더(work-folder.md, rawdev 2026-12-03 "aic db는 작업내용이 주고 작업 자체는 아냐", "코어에 작업 환경 폴더를 관리하게 하는게 어떨까?").
+// 작업의 재료 파일과 결과 파일은 이 컴퓨터의 보통 폴더에 두고, AIC DB 는 그 파일의 사실(digest, 크기, 형식, 줄인 모양)과 폴더의 경로만 지닌다.
+// 폴더는 AIC 가 제대로 관리할 수 없는 곳이다. 그래서 코어는 기록된 파일(지금 record 가 가리키는 파일과 코어가 쓴 결과 파일)만 지켜보고, 그 파일을
+// 읽거나 쓸 때와 폴더를 다시 정할 때 크기와 수정 시각을 보아 다르면 digest 를 다시 구한다. 없거나 digest 가 다르면 어긋난 것이고, 그 파일이 필요한
+// 일만 멈추며 사람에게 알린다. 되돌릴 책임은 사람에게 있고 AIC 는 할 수 있는 만큼 돕는다(2절 5번). 폴더 전체를 훑거나 파일 시스템의 변경 알림을
+// 걸지 않는다(2절 10번).
+//
+// 코어가 폴더에 쓰는 곳은 aic-files/, aic-outputs/ 와 맨 위의 표시 파일(.aic-work.json)뿐이다(3절 1번, 3번). 쓸 때는 같은 폴더의 임시 이름에 다
+// 쓴 뒤 이름을 바꾼다(3절 5번). 폴더 안의 경로는 / 로 나눈 상대 경로만 받고, 실제 경로(realpath)가 폴더 밖이면(.., 링크, 접합점) 거절한다.
+// 작업 폴더는 처음 파일을 써야 할 때 기본 폴더(<data 폴더>/works/<작업 id>/)를 만든다. 파일이 없는 작업도 있기 때문이다(2절 11번).
+// 서버 DB 저장소의 작업은 폴더를 쓰지 않는다(2절 9번).
+import { createHash, randomBytes } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { AicError, type Engine } from '../engine/engine.ts';
+import type { StorageKind } from '../store/routing.ts';
+import type { DocTx } from '../store/store.ts';
+import { localPathProblem } from './local.ts';
+
+/** 코어가 넣은 재료 파일의 폴더. */
+export const FILES_DIR = 'aic-files';
+/** 코어가 쓴 결과 파일의 폴더. */
+export const OUTPUTS_DIR = 'aic-outputs';
+/** 폴더 맨 위의 표시 파일. 어느 작업의 폴더인지 알아보는 데 쓰고 git 에 커밋해도 된다(3절 3번). */
+export const MARKER_FILE = '.aic-work.json';
+/** 표시 파일의 형식 버전. */
+export const MARKER_FORMAT = 1;
+/** 기본 폴더가 놓이는 data 폴더 안의 폴더. */
+export const WORKS_DIR = 'works';
+/** 이 컴퓨터의 id 를 둔 data 폴더의 파일. */
+export const COMPUTER_ID_FILE = 'computer-id';
+/**
+ * 수정 시각이 이만큼 그대로여야 다 쓴 파일로 본다(5절 7번, 12절 1번). 다른 프로그램이 쓰는 도중인 파일을 어긋났다고 알리지 않기 위해서다.
+ * 2초로 시작한다(work-folder.md 12절 1번에 적음).
+ */
+export const SETTLE_MS = 2000;
+/** 수정 시각이 바뀌는 파일을 기다리는 가장 긴 시간. 넘으면 folder_file_busy 로 거절한다. */
+export const SETTLE_MAX_MS = 10_000;
+
+/** 원본을 흘려 읽을 때 한 번에 읽는 바이트. */
+const READ_CHUNK = 1024 * 1024;
+
+// ---- 이 컴퓨터의 id ----
+
+/**
+ * 이 컴퓨터의 id(4절 4번). data 폴더에 처음 한 번 만드는 무작위 글이다. 컴퓨터 이름을 쓰지 않는 것은 저장소를 내보낼 때 이름이 함께 나가지 않게
+ * 하려는 것이다. 한 DB 를 두 컴퓨터에서 쓰면 work_folders 의 줄이 둘이 되고, 코어는 자기 컴퓨터의 줄만 쓴다.
+ */
+export function computerId(data: string): string {
+  const file = path.join(data, COMPUTER_ID_FILE);
+  const read = () => {
+    try {
+      const v = fs.readFileSync(file, 'utf8').trim();
+      return /^[0-9a-f]{32}$/.test(v) ? v : null;
+    } catch {
+      return null;
+    }
+  };
+  const have = read();
+  if (have) return have;
+  fs.mkdirSync(data, { recursive: true });
+  const id = randomBytes(16).toString('hex');
+  try {
+    // 두 코어가 같은 때에 만들면 먼저 쓴 것을 쓴다
+    fs.writeFileSync(file, `${id}\n`, { flag: 'wx' });
+    return id;
+  } catch {
+    const again = read();
+    if (again) return again;
+    fs.writeFileSync(file, `${id}\n`);
+    return id;
+  }
+}
+
+// ---- 비밀 파일(7절) ----
+
+/** 비밀 파일의 이름(작은 글자로 견준다). 목록은 코어에 두고 버전마다 늘릴 수 있다. 사람이 줄이는 설정은 두지 않는다(7절). */
+const SECRET_NAMES = new Set(['.env', '.npmrc', '.pypirc', '.netrc', 'credentials.json', 'secrets.json', 'keys.json', 'mcp.json', 'aic-test-dsn.txt']);
+/** SSH 의 비밀 키. 공개 키(.pub)는 아니다. */
+const SSH_KEY = /^id_(rsa|dsa|ecdsa|ed25519)(_sk)?$/;
+/** 키와 인증서 묶음의 확장자. */
+const SECRET_EXTENSION = /\.(pem|key|pfx|p12)$/;
+
+/** 파일 이름 하나가 비밀 파일의 이름인가(.env 와 .env.*, *.pem, *.key, *.pfx, *.p12, SSH 키, 설정과 키 파일). */
+export function secretName(name: string): boolean {
+  const n = name.trim().toLowerCase();
+  return SECRET_NAMES.has(n) || n.startsWith('.env.') || SSH_KEY.test(n) || SECRET_EXTENSION.test(n);
+}
+
+/**
+ * 작업 폴더 안의 상대 경로(/ 나 \ 로 나눔)가 비밀 파일인 까닭. 아니면 null 이다. 이름의 규칙과, 이름이 . 으로 시작하는 폴더(.git, .svn, .ssh,
+ * .aws 같은 것) 안의 파일이다. 폴더 규칙은 작업 폴더 안의 경로에만 쓴다. data 폴더가 ~/.aic 인 컴퓨터에서 기본 폴더의 절대 경로가 걸리지 않게
+ * 하려는 것이다. 폴더 밖의 경로는 이름만 본다(secretName).
+ */
+export function secretPathProblem(rel: string): string | null {
+  const parts = rel.split(/[\\/]+/).filter(Boolean);
+  const name = parts.pop() ?? '';
+  const dir = parts.find((p) => p.startsWith('.') && p !== '.' && p !== '..');
+  if (dir) return `it is inside the folder ${dir}`;
+  if (secretName(name)) return `its name (${name}) is the name of a file that may hold keys or passwords`;
+  return null;
+}
+
+/** 비밀 파일의 거절(secret_file). what 은 무엇을 하려 했는지, why 는 secretPathProblem 의 까닭이다. 파일의 내용은 적지 않는다. */
+export function secretFileError(what: string, why: string): AicError {
+  return new AicError(
+    'PERMISSION_DENIED',
+    `${what} was refused because ${why}. Files that may hold keys or passwords (.env, *.pem, *.key, SSH keys, credentials.json and the like, and files in folders whose name starts with a dot such as .git or .ssh) are never added to a work, read by a screen or exported. If the file holds no secret, rename it and add it again`,
+    'secret_file',
+  );
+}
+
+// ---- 경로 ----
+
+/** 폴더 안의 상대 경로로 받지 않는 까닭. 받을 수 있으면 null 이다. / 로 나눈 상대 경로만 받는다. */
+export function relativePathProblem(rel: unknown): string | null {
+  if (typeof rel !== 'string' || rel === '') return 'the path in the work folder is empty';
+  if (rel.includes('\u0000')) return 'the path has a NUL character';
+  if (rel.includes('\\')) return 'a path in the work folder is separated with /, not \\';
+  if (rel.startsWith('/') || /^[A-Za-z]:/.test(rel)) return 'the path in the work folder must be relative, not absolute';
+  const parts = rel.split('/');
+  if (parts.some((p) => p === '' || p === '.' || p === '..')) return 'the path in the work folder has an empty part, . or ..';
+  if (parts.some((p) => p.includes(':'))) return 'the path in the work folder has a colon';
+  return null;
+}
+
+/** child 가 parent 안(같은 곳은 아님)인가. Windows 에서는 대소문자를 가리지 않는다(path.relative 가 그렇다). */
+export function isInside(parent: string, child: string): boolean {
+  const r = path.relative(parent, child);
+  return r !== '' && r.split(path.sep)[0] !== '..' && !path.isAbsolute(r);
+}
+
+/** 두 경로가 같은 곳인가. */
+export function samePlace(a: string, b: string): boolean {
+  return path.relative(a, b) === '';
+}
+
+/** 절대 경로를 실제 경로로. 없는 부분은 있는 가장 가까운 위 폴더의 실제 경로에 그대로 잇는다. */
+async function realOrPlanned(p: string): Promise<string> {
+  const rest: string[] = [];
+  let at = path.resolve(p);
+  for (;;) {
+    try {
+      return path.join(await fs.promises.realpath(at), ...rest.reverse());
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') throw e;
+      const up = path.dirname(at);
+      if (up === at) return path.resolve(p);
+      rest.push(path.basename(at));
+      at = up;
+    }
+  }
+}
+
+/** 폴더 안의 파일의 경로를 / 로 나눈 상대 경로로. */
+export function relativeOf(folder: string, file: string): string {
+  return path.relative(folder, file).split(path.sep).join('/');
+}
+
+// ---- git 과 SVN(8절) ----
+
+/** 버전 관리 중인 폴더. commit 은 git 의 지금 커밋 id 이고 읽지 못하면 null 이다. SVN 은 알아보기만 한다(8절 2번). */
+export interface VcsInfo {
+  kind: 'git' | 'svn';
+  root: string;
+  commit: string | null;
+}
+
+const readText = (file: string): string | null => {
+  try {
+    return fs.readFileSync(file, 'utf8');
+  } catch {
+    return null;
+  }
+};
+const SHA = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
+
+/**
+ * 폴더나 그 위 폴더에 .git 이나 .svn 이 있으면 그것(8절 1번). git 명령을 실행하지 않고 파일만 읽는다. 이 컴퓨터에 git 이 없어도 되고 저장소를
+ * 바꾸지 않는다. 코어는 커밋, 푸시, 되돌리기를 하지 않는다(8절 3번).
+ */
+export function vcsOf(folder: string): VcsInfo | null {
+  let dir = path.resolve(folder);
+  for (;;) {
+    const git = path.join(dir, '.git');
+    let st: fs.Stats | null = null;
+    try {
+      st = fs.statSync(git);
+    } catch {
+      st = null;
+    }
+    if (st) return { kind: 'git', root: dir, commit: gitCommit(git) };
+    if (fs.existsSync(path.join(dir, '.svn'))) return { kind: 'svn', root: dir, commit: null };
+    const up = path.dirname(dir);
+    if (up === dir) return null;
+    dir = up;
+  }
+}
+
+/**
+ * .git(폴더, 또는 gitdir: 을 적은 파일)의 지금 커밋 id. HEAD 가 커밋 id 면 그것이고, ref: 면 그 ref 파일을 읽고 없으면 packed-refs 에서 찾는다.
+ * 작업 트리(git worktree)의 gitdir 은 commondir 이 가리키는 곳의 ref 도 본다. 읽지 못하면 null 이다.
+ */
+export function gitCommit(dotGit: string): string | null {
+  let dir = dotGit;
+  try {
+    if (fs.statSync(dotGit).isFile()) {
+      const m = /^gitdir:\s*(.+?)\s*$/m.exec(readText(dotGit) ?? '');
+      if (!m) return null;
+      dir = path.resolve(path.dirname(dotGit), m[1]);
+    }
+  } catch {
+    return null;
+  }
+  const head = (readText(path.join(dir, 'HEAD')) ?? '').trim();
+  if (SHA.test(head)) return head;
+  const ref = /^ref:\s*(\S+)$/.exec(head)?.[1];
+  if (!ref || !/^refs\/[A-Za-z0-9._/-]+$/.test(ref) || ref.split('/').some((p) => p === '..' || p === '.' || p === '')) return null;
+  const common = readText(path.join(dir, 'commondir'));
+  const bases = [dir, ...(common ? [path.resolve(dir, common.trim())] : [])];
+  for (const base of bases) {
+    const loose = (readText(path.join(base, ...ref.split('/'))) ?? '').trim();
+    if (SHA.test(loose)) return loose;
+  }
+  for (const base of bases) {
+    for (const line of (readText(path.join(base, 'packed-refs')) ?? '').split(/\r?\n/)) {
+      if (line.startsWith('#') || line.startsWith('^')) continue;
+      const [sha, name] = line.trim().split(/\s+/);
+      if (name === ref && SHA.test(sha ?? '')) return sha;
+    }
+  }
+  return null;
+}
+
+/** 폴더가 git 저장소면 그때의 커밋 id(4절 5번). 아니거나 읽지 못하면 null 이다. */
+export function commitOf(folder: string): string | null {
+  const v = vcsOf(folder);
+  return v?.kind === 'git' ? v.commit : null;
+}
+
+// ---- 표시 파일 ----
+
+/** 표시 파일의 내용(3절 3번). 저장소 이름, 작업 id, 작업 이름, 형식 버전만 적는다. 키, 경로, 컴퓨터 이름은 적지 않는다. */
+export interface WorkMarker {
+  format: number;
+  storage: string;
+  work: string;
+  name: string;
+}
+
+/** 폴더의 표시 파일. 없으면 null 이고, 읽지 못하는 모양이면 'unreadable' 이다. */
+export function readMarker(folder: string): WorkMarker | null | 'unreadable' {
+  const text = readText(path.join(folder, MARKER_FILE));
+  if (text === null) return null;
+  try {
+    const m = JSON.parse(text) as Partial<WorkMarker>;
+    if (typeof m.work !== 'string') return 'unreadable';
+    return { format: Number(m.format) || 0, storage: typeof m.storage === 'string' ? m.storage : '', work: m.work, name: typeof m.name === 'string' ? m.name : '' };
+  } catch {
+    return 'unreadable';
+  }
+}
+
+// ---- 쓰기 ----
+
+/**
+ * source(바이트, 흘려 읽는 것, 파일 경로)를 target 에 쓴다. 같은 폴더의 임시 이름에 다 쓴 뒤 이름을 바꾼다(3절 5번). 쓰다가 코어가 꺼져도 반쯤
+ * 쓴 파일이 진짜 이름으로 남지 않게 하기 위해서다. 쓴 바이트의 digest 와 크기를 돌려준다.
+ */
+export async function writeAtomic(target: string, source: Buffer | Readable | { file: string }): Promise<{ digest: string; bytes: number }> {
+  const part = path.join(path.dirname(target), `.${path.basename(target)}.${randomBytes(6).toString('hex')}.part`);
+  const hash = createHash('sha256');
+  let bytes = 0;
+  const input = Buffer.isBuffer(source) ? Readable.from([source]) : source instanceof Readable ? source : fs.createReadStream(source.file, { highWaterMark: READ_CHUNK });
+  async function* counted(): AsyncGenerator<Buffer> {
+    for await (const chunk of input as AsyncIterable<Buffer>) {
+      hash.update(chunk);
+      bytes += chunk.length;
+      yield chunk;
+    }
+  }
+  try {
+    await pipeline(counted(), fs.createWriteStream(part, { flags: 'wx' }));
+    await fs.promises.rename(part, target);
+  } catch (e) {
+    await fs.promises.rm(part, { force: true });
+    throw e;
+  }
+  return { digest: hash.digest('hex'), bytes };
+}
+
+/** Windows 의 장치 이름(CON, NUL 같은 것). 확장자가 붙어도 장치를 가리킨다. */
+const RESERVED_NAME = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\..*)?$/i;
+
+/**
+ * 코어가 폴더에 짓는 이름(3절 4번). 경로 글자와 Windows 금지 글자, 제어 글자를 _ 로 바꾸고, 앞뒤의 점과 빈칸을 떼고, 장치 이름이면 _ 를 앞에
+ * 붙인다. 부르는 쪽(files.ts, concept.ts 의 safeFileName)이 이미 고친 이름이어도 한 번 더 본다.
+ */
+export function folderSafeName(name: string): string {
+  let n = name.normalize('NFC').replace(/[\u0000-\u001f\u007f<>:"/\\|?*]/g, '_').replace(/^[\s.]+|[\s.]+$/g, '');
+  if (!n) n = 'file';
+  return RESERVED_NAME.test(n) ? `_${n}` : n;
+}
+
+/**
+ * dir 안에 쓸 이름(3절 4번, 5절 6번). 그 이름의 파일이 없으면 그 이름이다. 있으면 keep(그 파일의 실제 경로)이 참일 때 그 이름을 다시 쓰고
+ * (exists: true), 아니면 " (2)", " (3)" 을 붙인 이름을 차례로 본다. 대소문자만 다른 이름은 같은 이름으로 본다. renamed 는 번호를 붙였는지다.
+ */
+export async function freeName(dir: string, wanted: string, keep: (file: string) => Promise<boolean>): Promise<{ name: string; exists: boolean; renamed: boolean }> {
+  const taken = new Map((await fs.promises.readdir(dir)).map((n) => [n.toLowerCase(), n]));
+  const name = folderSafeName(wanted);
+  const ext = path.extname(name);
+  const base = ext ? name.slice(0, -ext.length) : name;
+  for (let n = 1; n < 10_000; n += 1) {
+    const candidate = n === 1 ? name : `${base} (${n})${ext}`;
+    const have = taken.get(candidate.toLowerCase());
+    if (!have) return { name: candidate, exists: false, renamed: n > 1 };
+    if (await keep(path.join(dir, have))) return { name: have, exists: true, renamed: n > 1 };
+  }
+  throw new AicError('RESOURCE_LIMIT', `Could not find a free name for ${name} in the work folder`);
+}
+
+/** 파일을 한 번 흘려 읽어 sha256 을 낸다. */
+async function hashFile(file: string): Promise<string> {
+  const hash = createHash('sha256');
+  for await (const chunk of fs.createReadStream(file, { highWaterMark: READ_CHUNK })) hash.update(chunk as Buffer);
+  return hash.digest('hex');
+}
+
+// ---- 작업 폴더 ----
+
+/** 기록된 파일과 폴더가 어긋난 모양(5절 1번). changed 는 digest 가 다르고 missing 은 없다. */
+export type FolderFileState = 'changed' | 'missing';
+
+/** 지켜보는 파일 하나. kind 는 작업의 파일(file-3)인지 코어가 쓴 결과 파일(out2)인지다. */
+export interface WatchedFile {
+  kind: 'file' | 'output';
+  id: string;
+  fileName: string;
+  path: string;
+  digest: string;
+  bytes: number;
+  commit: string | null;
+}
+
+/** 어긋난 파일 하나. 화면 위쪽 띠와 AI 의 거절이 같은 사실을 쓴다(5절 2번). */
+export interface FolderMismatch {
+  kind: 'file' | 'output';
+  id: string;
+  fileName: string;
+  path: string;
+  state: FolderFileState;
+  /** 그 파일을 기록할 때의 git 커밋 id. 사람이 git 으로 꺼낼 수 있게 알린다(5절 4번). */
+  commit: string | null;
+}
+
+/** 견준 결과. ok 면 file 이 폴더 안의 실제 경로다. */
+export type CheckResult = { state: 'ok'; file: string } | { state: FolderFileState };
+
+export interface WorkFoldersOptions {
+  /** 코어의 data 폴더. 기본 폴더가 그 안의 works/ 에 놓인다. */
+  data: string;
+  /** 이 컴퓨터의 id(computerId). */
+  computer: string;
+  /** 작업이 있는 저장소의 종류. 모르면(저장소를 고르지 않는 엔진, 시험) SQLite 로 본다. */
+  kindOf?: (documentId: string) => StorageKind | undefined;
+  /** 작업이 있는 저장소의 이름. 표시 파일에 적는다. 모르면 Default 다. */
+  storageName?: (documentId: string) => string | undefined;
+  /** 시험이 기다림을 줄인다. */
+  settleMs?: number;
+  settleMaxMs?: number;
+}
+
+/** 폴더를 정한 결과(6절 3번). */
+export interface PlacedFolder {
+  folder: string;
+  /** 없던 폴더를 만들었다. */
+  created: boolean;
+  /** 표시 파일을 새로 썼다. */
+  marker: boolean;
+}
+
+/**
+ * 작업 폴더를 다루는 것. 코어에 하나이고(engine.workFolders), 지켜본 파일의 크기, 수정 시각, digest 와 지금 알고 있는 어긋남을 메모리에 둔다.
+ * 코어를 다시 켜면 처음 읽을 때 digest 를 다시 구한다.
+ */
+export class WorkFolders {
+  readonly data: string;
+  readonly computer: string;
+  settleMs: number;
+  settleMaxMs: number;
+  private readonly kindOf: (documentId: string) => StorageKind | undefined;
+  private readonly storageName: (documentId: string) => string | undefined;
+  /** 파일마다 마지막으로 본 크기, 수정 시각, digest. 열쇠는 실제 경로다. */
+  private readonly seen = new Map<string, { size: number; mtimeMs: number; digest: string }>();
+  /** 작업마다 지금 알고 있는 어긋남. 열쇠는 file:<id> 나 output:<id> 다. */
+  private readonly known = new Map<string, Map<string, FolderMismatch>>();
+
+  constructor(
+    private readonly engine: Engine,
+    opts: WorkFoldersOptions,
+  ) {
+    this.data = path.resolve(opts.data);
+    this.computer = opts.computer;
+    this.kindOf = opts.kindOf ?? (() => undefined);
+    this.storageName = opts.storageName ?? (() => undefined);
+    this.settleMs = opts.settleMs ?? SETTLE_MS;
+    this.settleMaxMs = opts.settleMaxMs ?? SETTLE_MAX_MS;
+  }
+
+  /** 그 작업이 작업 폴더를 쓰는가. SQLite 저장소의 작업만 쓴다(2절 9번). */
+  uses(documentId: string): boolean {
+    const k = this.kindOf(documentId);
+    return k === undefined || k === 'sqlite';
+  }
+
+  /** 기본 폴더(6절 1번). 작업 id 의 경로 글자와 Windows 금지 글자를 바꾼 이름이다. */
+  defaultFolder(documentId: string): string {
+    const name = documentId.replace(/[\u0000-\u001f<>:"/\\|?*]/g, '_').replace(/^[.\s]+|[.\s]+$/g, '') || 'work';
+    return path.join(this.data, WORKS_DIR, name);
+  }
+
+  /** 이 컴퓨터에 정한 그 작업의 폴더(저장 작업 안). 없으면 null 이다. */
+  async folderIn(tx: DocTx): Promise<string | null> {
+    return (await tx.workFolder(this.computer))?.path ?? null;
+  }
+
+  /** 이 컴퓨터에 정한 그 작업의 폴더. 없으면 null 이다. */
+  folderOf(documentId: string): Promise<string | null> {
+    return this.engine.storage.transaction(documentId, (tx) => this.folderIn(tx), { readOnly: true });
+  }
+
+  /** 정한 폴더의 실제 경로. 폴더가 이 컴퓨터에 없으면(지웠거나, 빼 둔 드라이브) folder_missing 으로 던진다. */
+  async realFolder(folder: string): Promise<string> {
+    try {
+      const real = await fs.promises.realpath(folder);
+      if ((await fs.promises.stat(real)).isDirectory()) return real;
+    } catch {
+      // 아래에서 거절한다
+    }
+    throw new AicError('INVALID_STATE', `The work folder ${folder} is not on this computer (it was moved or deleted, or its drive is not connected). Set the work folder again, or put the folder back`, 'folder_missing', undefined, { folder });
+  }
+
+  /** 그 작업의 표시 파일 내용. */
+  private async markerFor(documentId: string): Promise<WorkMarker> {
+    const doc = await this.engine.storage.transaction(documentId, (tx) => tx.document(), { readOnly: true });
+    return { format: MARKER_FORMAT, storage: this.storageName(documentId) ?? 'Default', work: documentId, name: doc?.title ?? documentId };
+  }
+
+  /** 표시 파일을 쓴다(임시 이름에 쓴 뒤 이름을 바꾼다). */
+  private async writeMarker(folder: string, documentId: string): Promise<void> {
+    const marker = await this.markerFor(documentId);
+    await writeAtomic(path.join(folder, MARKER_FILE), Buffer.from(`${JSON.stringify(marker, null, 2)}\n`, 'utf8'));
+  }
+
+  /**
+   * 폴더에 파일을 써야 할 때 부른다(2절 11번, rawdev 2026-12-03 "작업 폴더가 꼭 필수 인것은 아니지? 결과 파일이 안나온 상태일 수도 있어"). 이
+   * 컴퓨터에 정한 폴더가 있으면 그 실제 경로이고, 없으면 기본 폴더를 만들어 표시 파일을 쓰고 정한다. 정한 폴더가 이 컴퓨터에 없으면 만들지 않고
+   * 거절한다(빼 둔 드라이브일 수 있다).
+   */
+  async ensure(documentId: string): Promise<string> {
+    if (!this.uses(documentId)) throw unavailable(documentId);
+    const set = await this.folderOf(documentId);
+    if (set) return this.realFolder(set);
+    const dir = this.defaultFolder(documentId);
+    await fs.promises.mkdir(dir, { recursive: true });
+    if (readMarker(dir) === null) await this.writeMarker(dir, documentId);
+    const now = new Date().toISOString();
+    // 그 사이 다른 요청이 폴더를 정했으면 그것을 쓴다
+    const chosen = await this.engine.storage.transaction(documentId, async (tx) => {
+      const again = await this.folderIn(tx);
+      if (again) return again;
+      await tx.setWorkFolder(this.computer, dir, now);
+      return dir;
+    });
+    return this.realFolder(chosen);
+  }
+
+  /**
+   * 폴더 안의 상대 경로를 실제 경로로. 경로의 모양이 틀리거나 실제 경로가 폴더 밖이면(링크, 접합점) folder_path_unsafe 로 던진다. 파일이 없으면
+   * null 이다. folder 는 폴더의 실제 경로다.
+   */
+  async resolve(folder: string, rel: string): Promise<string | null> {
+    const problem = relativePathProblem(rel);
+    if (problem) throw unsafePath(rel, problem);
+    const abs = path.join(folder, ...rel.split('/'));
+    let real: string;
+    try {
+      real = await fs.promises.realpath(abs);
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT' || code === 'ENOTDIR') return null;
+      throw e;
+    }
+    if (!isInside(folder, real)) throw unsafePath(rel, 'it leads outside the work folder (a link or a junction)');
+    return real;
+  }
+
+  /**
+   * 파일의 지금 digest 와 크기. 크기와 수정 시각이 지난번과 같으면 다시 구하지 않는다. 수정 시각이 settleMs 안이면 그만큼 그대로일 때까지
+   * 기다린다(5절 7번). settleMaxMs 를 넘게 바뀌면 folder_file_busy 다. 없거나 보통 파일이 아니면 null 이다.
+   */
+  async digestOf(file: string): Promise<{ digest: string; bytes: number } | null> {
+    const started = Date.now();
+    for (;;) {
+      let st: fs.Stats;
+      try {
+        st = await fs.promises.stat(file);
+      } catch {
+        return null;
+      }
+      if (!st.isFile()) return null;
+      const known = this.seen.get(file);
+      if (known && known.size === st.size && known.mtimeMs === st.mtimeMs) return { digest: known.digest, bytes: known.size };
+      const age = Date.now() - st.mtimeMs;
+      if (age >= 0 && age < this.settleMs) {
+        if (Date.now() - started > this.settleMaxMs) throw busy(file);
+        await sleep(Math.min(this.settleMs - age + 20, this.settleMs));
+        continue;
+      }
+      const digest = await hashFile(file);
+      const after = await fs.promises.stat(file).catch(() => null);
+      // 구하는 사이 바뀌었으면 다시 기다린다
+      if (!after || after.size !== st.size || after.mtimeMs !== st.mtimeMs) {
+        if (Date.now() - started > this.settleMaxMs) throw busy(file);
+        continue;
+      }
+      this.seen.set(file, { size: st.size, mtimeMs: st.mtimeMs, digest });
+      return { digest, bytes: st.size };
+    }
+  }
+
+  /**
+   * 파일의 수정 시각이 settleMs 동안 그대로일 때까지 기다리고 그때의 stat 을 돌려준다(5절 7번). settleMaxMs 를 넘으면 folder_file_busy 다. 없으면
+   * TARGET_NOT_FOUND 다.
+   */
+  async waitSettled(file: string): Promise<fs.Stats> {
+    const started = Date.now();
+    for (;;) {
+      const st = await fs.promises.stat(file).catch(() => null);
+      if (!st) throw new AicError('TARGET_NOT_FOUND', 'The file at the path does not exist', 'path_not_found');
+      const age = Date.now() - st.mtimeMs;
+      if (age < 0 || age >= this.settleMs) return st;
+      if (Date.now() - started > this.settleMaxMs) throw busy(file);
+      await sleep(Math.min(this.settleMs - age + 20, this.settleMs));
+    }
+  }
+
+  /** 코어가 쓴 파일의 크기, 수정 시각, digest 를 적어 둔다. 다음에 읽을 때 digest 를 다시 구하지 않는다. */
+  async remember(file: string, digest: string): Promise<void> {
+    const st = await fs.promises.stat(file).catch(() => null);
+    if (st) this.seen.set(file, { size: st.size, mtimeMs: st.mtimeMs, digest });
+  }
+
+  /**
+   * 기록된 파일 하나를 폴더에서 견준다(5절 1번). folder 는 폴더의 실제 경로다. 결과대로 지금 알고 있는 어긋남을 고치고, 바뀌었으면 화면에
+   * 알린다(file 알림). 경로가 폴더 밖이면 던진다.
+   */
+  async check(documentId: string, folder: string, w: WatchedFile, watch = true): Promise<CheckResult> {
+    const file = await this.resolve(folder, w.path);
+    const now = file ? await this.digestOf(file) : null;
+    const result: CheckResult = !file || !now ? { state: 'missing' } : now.digest === w.digest ? { state: 'ok', file } : { state: 'changed' };
+    if (watch) this.note(documentId, w, result.state === 'ok' ? null : result.state);
+    return result;
+  }
+
+  /**
+   * 기록된 파일의 원본을 읽을 곳(5절 2번). 이 컴퓨터에 폴더가 없으면 folder_not_set, 폴더가 없으면 folder_missing, 어긋났으면 그 까닭으로 던지고
+   * 화면에 알린다. 그 파일이 필요한 일만 멈춘다.
+   */
+  async original(documentId: string, w: WatchedFile): Promise<{ file: string; bytes: number }> {
+    const set = await this.folderOf(documentId);
+    if (!set) throw notSet(documentId, w);
+    const folder = await this.realFolder(set);
+    const r = await this.check(documentId, folder, w);
+    if (r.state !== 'ok') throw mismatchError({ ...w, state: r.state });
+    return { file: r.file, bytes: w.bytes };
+  }
+
+  /** 지금 알고 있는 어긋남을 고친다. state 가 null 이면 맞으므로 지운다. 바뀌었으면 화면에 알린다. */
+  note(documentId: string, w: Pick<WatchedFile, 'kind' | 'id' | 'fileName' | 'path' | 'commit'>, state: FolderFileState | null): void {
+    const key = `${w.kind}:${w.id}`;
+    const list = this.known.get(documentId) ?? new Map<string, FolderMismatch>();
+    const before = list.get(key);
+    if (state === null) {
+      if (!before) return;
+      list.delete(key);
+    } else {
+      if (before && before.state === state && before.path === w.path) return;
+      list.set(key, { kind: w.kind, id: w.id, fileName: w.fileName, path: w.path, state, commit: w.commit });
+    }
+    if (list.size) this.known.set(documentId, list);
+    else this.known.delete(documentId);
+    this.engine.onNotice(documentId, 'file', key);
+  }
+
+  /** 지금 알고 있는 그 작업의 어긋남(알아본 차례). */
+  mismatches(documentId: string): FolderMismatch[] {
+    return [...(this.known.get(documentId)?.values() ?? [])];
+  }
+
+  /** 그 작업의 어긋남을 모두 잊는다(폴더를 다시 정할 때). 알리지 않는다. */
+  forgetAll(documentId: string): void {
+    this.known.delete(documentId);
+  }
+
+  /**
+   * 폴더의 sub(aic-files 나 aic-outputs) 안에 쓸 곳을 만든다. 폴더가 그 안에 실제로 있어야 한다(링크로 바깥을 가리키는 aic-files 는 거절한다).
+   * 그 폴더의 실제 경로다.
+   */
+  async place(folder: string, sub: typeof FILES_DIR | typeof OUTPUTS_DIR): Promise<string> {
+    const dir = path.join(folder, sub);
+    await fs.promises.mkdir(dir, { recursive: true });
+    const real = await fs.promises.realpath(dir);
+    if (!samePlace(real, dir) && !isInside(folder, real)) throw unsafePath(sub, 'it leads outside the work folder (a link or a junction)');
+    return real;
+  }
+
+  /**
+   * 폴더를 정한다(6절 2번에서 4번). given 은 이 컴퓨터의 절대 경로다. 없으면 만든다. 거절하는 폴더: 이 컴퓨터의 경로가 아님(UNC), 폴더가 아닌
+   * 파일, 드라이브 맨 위나 사용자 폴더와 그 위(너무 넓음), data 폴더를 품거나 data 폴더 안(기본 폴더가 놓이는 works/ 는 빼고), 다른 작업의 폴더와
+   * 같거나 그 안이거나 그것을 품음, 표시 파일이 이 코어의 다른 작업을 가리킴. 파일은 옮기지 않는다. 표시 파일을 쓰고 work_folders 에 적는다.
+   */
+  async setFolder(documentId: string, given: unknown): Promise<PlacedFolder> {
+    if (!this.uses(documentId)) throw unavailable(documentId);
+    const problem = localPathProblem(given);
+    if (problem) throw new AicError('INVALID_INPUT', `The work folder must be the absolute path of a folder on this computer (${problem.message})`, problem.reason);
+    const wanted = await realOrPlanned(given as string);
+    const refuse = (reason: string, message: string) => new AicError('INVALID_INPUT', `The folder ${wanted} cannot be the work folder: ${message}`, reason, undefined, { folder: wanted });
+    let exists = false;
+    try {
+      const st = await fs.promises.stat(wanted);
+      if (!st.isDirectory()) throw refuse('folder_not_directory', 'it is a file, not a folder');
+      exists = true;
+    } catch (e) {
+      if (e instanceof AicError) throw e;
+    }
+    // 너무 넓은 폴더: 드라이브 맨 위, 사용자 폴더, 그리고 사용자 폴더를 품은 폴더
+    const home = await realOrPlanned(os.homedir());
+    if (path.parse(wanted).root === wanted || samePlace(path.parse(wanted).root, wanted)) throw refuse('folder_too_broad', 'it is the top of a drive. Choose a folder for this work only');
+    if (samePlace(wanted, home) || isInside(wanted, home)) throw refuse('folder_too_broad', 'it is your user folder or a folder above it. Choose a folder for this work only');
+    // data 폴더(AIC DB 가 있다)를 품거나 그 안이면 거절한다. AIC DB 가 작업 폴더에 들어가 git 에 실리지 않게 하려는 것이다(6절 4번)
+    const data = await realOrPlanned(this.data);
+    if (samePlace(wanted, data) || isInside(wanted, data)) throw refuse('folder_has_data', 'it holds the AIC data folder, where the AIC database is. Keep the database out of the work folder');
+    if (isInside(data, wanted) && !isInside(path.join(data, WORKS_DIR), wanted)) throw refuse('folder_in_data', 'it is inside the AIC data folder');
+    // 다른 작업의 폴더와 겹치면 거절한다(2절 7번 "한폴더 여러작업도 막자")
+    const docs = await this.engine.storage.listDocuments();
+    for (const d of docs) {
+      if (d.id === documentId || !this.uses(d.id)) continue;
+      const other = await this.folderOf(d.id).catch(() => null);
+      if (!other) continue;
+      const real = await realOrPlanned(other);
+      if (samePlace(real, wanted) || isInside(real, wanted) || isInside(wanted, real)) {
+        throw refuse('folder_nested', `it is, holds or is inside the work folder of another work, "${d.title}" (${d.id}). One folder holds one work`);
+      }
+    }
+    // 표시 파일이 이 코어의 다른 작업을 가리키면 거절한다. 모르는 작업(다른 컴퓨터, 지운 작업)의 것이면 새로 쓴다
+    if (exists) {
+      const marker = readMarker(wanted);
+      if (marker && marker !== 'unreadable' && marker.work !== documentId) {
+        const owner = docs.find((d) => d.id === marker.work);
+        if (owner) {
+          throw refuse(
+            'folder_other_work',
+            `its ${MARKER_FILE} says it is the folder of another work, "${owner.title}" (${owner.id}). One folder holds one work. If that is a mistake, delete ${MARKER_FILE} in the folder and set it again`,
+          );
+        }
+      }
+    }
+    if (!exists) await fs.promises.mkdir(wanted, { recursive: true });
+    const folder = await fs.promises.realpath(wanted);
+    const before = readMarker(folder);
+    const marker = before === null || before === 'unreadable' || before.work !== documentId;
+    if (marker) await this.writeMarker(folder, documentId);
+    const now = new Date().toISOString();
+    await this.engine.storage.transaction(documentId, (tx) => tx.setWorkFolder(this.computer, folder, now));
+    return { folder, created: !exists, marker };
+  }
+}
+
+/** 서버 DB 저장소의 작업(2절 9번). */
+function unavailable(documentId: string): AicError {
+  return new AicError('UNSUPPORTED_CAPABILITY', `Work ${documentId} is in a database storage, which does not use a work folder yet. Its files stay in the database`, 'folder_unavailable');
+}
+
+function unsafePath(rel: string, why: string): AicError {
+  return new AicError('INVALID_INPUT', `The path ${rel} in the work folder is not used because ${why}`, 'folder_path_unsafe', undefined, { path: rel });
+}
+
+function busy(file: string): AicError {
+  return new AicError('INVALID_STATE', `${path.basename(file)} in the work folder keeps changing (another program may be writing it). Try again when it is done`, 'folder_file_busy');
+}
+
+/** 이 컴퓨터에 폴더가 정해지지 않은 작업의 폴더 파일(6절 5번). */
+function notSet(documentId: string, w: WatchedFile): AicError {
+  return new AicError(
+    'INVALID_STATE',
+    `${w.id} (${w.path}) is a file in the work folder, but no work folder is set for work ${documentId} on this computer, so it was not read. The person sets the folder on the AIC screen or with aic folder. The record, memos and reduced forms still work`,
+    'folder_not_set',
+    undefined,
+    { kind: w.kind, file: w.id, path: w.path },
+  );
+}
+
+/**
+ * 어긋난 파일의 거절(5절 2번). AI 의 답과 화면이 같은 글을 본다. 어떻게 할지는 사람이 화면에서 고른다(사람의 키로만 받는다). 그 파일이 필요한
+ * 일만 멈추고 기록과 다른 일은 그대로다.
+ */
+export function mismatchError(m: FolderMismatch): AicError {
+  const what = `${m.kind === 'file' ? 'File' : 'Output'} ${m.id} (${m.path})`;
+  const body =
+    m.state === 'missing'
+      ? `${what} is missing from the work folder, so this was not done`
+      : `${what} in the work folder was changed outside AIC and no longer matches the record, so this was not done`;
+  return new AicError(
+    'INVALID_STATE',
+    `${body}. The person chooses on the AIC screen what to do (accept the folder's content, put the file back, or make it again)${m.commit ? `. It was recorded at git commit ${m.commit}` : ''}. Other work is not affected`,
+    m.state === 'missing' ? 'folder_file_missing' : 'folder_file_changed',
+    undefined,
+    { kind: m.kind, file: m.id, path: m.path, state: m.state, ...(m.commit ? { commit: m.commit } : {}) },
+  );
+}

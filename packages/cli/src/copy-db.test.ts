@@ -61,7 +61,7 @@ test('aic copy-db: 데이터 폴더의 SQLite 를 빈 DB 로 옮기고 확인한
   const r = await aic('copy-db', '--data', data, '--to', `sqlite:${target}`, '--port', port);
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /Copied: from sqlite:.*aic\.sqlite to sqlite:.*copy\.sqlite/);
-  assert.match(r.stdout, /33 table\(s\), \d+ row\(s\) \(works 1, revisions 0, blobs 1, participants 2, keys 1\)/);
+  assert.match(r.stdout, /34 table\(s\), \d+ row\(s\) \(works 1, revisions 0, blobs 1, participants 2, keys 1\)/);
   assert.match(r.stdout, /confirmed that the row count and the sha256 of the bytes match for each table/);
   assert.doesNotMatch(r.stdout, /original\(s\) of large files/, '큰 원본이 없으면 그 줄이 없다');
   const copied = await openStorage(`sqlite:${target}`);

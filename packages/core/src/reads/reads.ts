@@ -722,9 +722,10 @@ export class Reads {
         if (b.participant === COMMON) continue;
         for (const r of await tx.revisionsOf(b.participant, revisionSeq(b.lastApplied))) pendingSet.add(r.id);
       }
-      // 공통에 바로 든 것 가운데 보정, 옮김, 인스턴스 더하기와 버전 올리기는 누가 한 일이라 함께 적는다(032 3.5절, 033 4.3절).
+      // 공통에 바로 든 것 가운데 보정, 옮김, 인스턴스 더하기와 버전 올리기는 누가 한 일이라 함께 적는다(032 3.5절, 033 4.3절). 작업 폴더에서 바뀐
+      // 파일을 사람이 받아들인 것(file, work-folder.md 5절 3번)도 AI 가 그 파일을 쓰는 record 를 고칠 수 있게 적는다.
       // 사람이 공통에 들기 전에 거둔 변경과 그 표시는 싣지 않는다(032 42.2절). 표시는 그 변경보다 뒤라 같은 구간에 있다
-      const shown = liveRevisions(await tx.allRevisions(sinceSeq)).filter((r) => r.branch !== COMMON || r.kind === 'correction' || r.kind === 'switch' || r.kind === 'instance');
+      const shown = liveRevisions(await tx.allRevisions(sinceSeq)).filter((r) => r.branch !== COMMON || r.kind === 'correction' || r.kind === 'switch' || r.kind === 'instance' || r.kind === 'file');
       const changesOf = await tx.changesOfRevisions(shown.map((r) => r.id));
       // 옮김을 제안한 참여자의 종류. 옮김의 글이 그것에 따라 다르다
       const proposer = async (id: unknown): Promise<'human' | 'ai'> => (typeof id === 'string' && (await tx.participant(id))?.kind === 'human' ? 'human' : 'ai');

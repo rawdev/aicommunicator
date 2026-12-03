@@ -181,7 +181,7 @@ test('GET /api/home: 작업마다 종류와 마지막으로 고친 때가 있고
     assert.deepEqual(empty.documents, []);
     assert.deepEqual(empty.plugins.map((p: { package: string; used: number }) => [p.package, p.used]).sort(), [[story.manifest.id, 0], [tree.manifest.id, 0]].sort());
     assert.equal(empty.ai.connectedAt, null);
-    assert.deepEqual(empty.features, { workExport: true, stop: false, openFolder: false });
+    assert.deepEqual(empty.features, { workExport: true, stop: false, openFolder: false, workFolder: false });
     assert.ok(!JSON.stringify(empty).includes(c.humanKey) && !JSON.stringify(empty).includes(c.aiKey));
 
     const a = await c.post('/api/documents', { title: '트리 하나', plugin: tree.manifest.id });

@@ -54,6 +54,8 @@ import { PluginCallError, pluginRequires, runsOnThisOs, type LoadedPlugin, type 
 import { COMMON, StoreBusyError, type ChangeRow, type DocTx, type GenerationRow, type RevisionRow, type Storage, type StoredRecord, type SwitchProposalRow, type WorkFileRow } from '../store/store.ts';
 import { DEFAULT_STORAGE } from '../store/routing.ts';
 import { collectFileIds, planFileFacts } from '../files/facts.ts';
+// 작업 폴더는 엔진의 AicError 를 쓰므로 형식만 가져온다(실행할 때 두 모듈이 서로 부르는 고리가 생기지 않는다)
+import type { WorkFolders } from '../files/folder.ts';
 import {
   compareVersions,
   creatingInstance,
@@ -401,6 +403,11 @@ export class Engine {
   maxArtifactBytes = MAX_ARTIFACT_BYTES;
   /** 작업 파일의 한도. 시험은 10MB 짜리 파일 없이 큰 파일을 보려고 largeBytes 와 maxBytes 를 낮춘다. */
   fileLimits: FileLimits = { ...FILE_LIMITS };
+  /**
+   * 작업 폴더(work-folder.md, files/folder.ts). 켠 코어(start.ts)가 data 폴더와 컴퓨터 id 로 만든다. 엔진만 만들어 쓰는 곳(시험, 플러그인 개발
+   * 서버)은 null 이고, 그러면 새 파일과 결과 파일도 지금처럼 DB 에 둔다.
+   */
+  workFolders: WorkFolders | null = null;
   /** 사람이 화면에서 고르기만 하고 보내지 않은 것(032 30절 11번). 메모리에만 두고 알림을 보내지 않는다. */
   readonly picks = new ScreenPicks();
   /** 이 컴퓨터의 연결 정의(032 4.2절). 사람이 쓴 파일에서만 온다. 저장 작업 밖에서만 읽는다. */

@@ -132,7 +132,9 @@ test('PNG, JPEG, GIF, WebP 를 받는다. 답에는 id 와 사실만 있고 바�
       assert.equal(out.ok, true, text);
       assert.equal(out.existed, false);
       const f = out.file as Record<string, unknown>;
-      assert.deepEqual(Object.keys(f).sort(), ['bytes', 'fileName', 'height', 'id', 'kind', 'large', 'mediaType', 'reduced', 'width'], '답의 file 은 정한 칸만 있다');
+      // location 은 원본이 있는 곳이다(work-folder.md 4절 2번). 이 시험의 엔진은 작업 폴더를 쓰지 않으므로 db 이고 path 가 없다
+      assert.deepEqual(Object.keys(f).sort(), ['bytes', 'fileName', 'height', 'id', 'kind', 'large', 'location', 'mediaType', 'reduced', 'width'], '답의 file 은 정한 칸만 있다');
+      assert.equal(f.location, 'db');
       assert.deepEqual([f.kind, f.mediaType, f.bytes, f.fileName, f.width, f.height, f.large], ['image', mediaType, bytes.length, name, width, height, false], name);
       assert.equal(f.reduced, name === '사진.png' ? 'image' : null);
       assert.ok(!text.includes(bytes.toString('base64').slice(0, 24)), '바이트(base64)가 없다');
@@ -178,7 +180,8 @@ test('그림이 아니면 받지 않고 줄도 생기지 않는다: 키가 든 J
   broken.write('XXXX', 12, 'latin1');
   for (const [name, bytes] of [['keys.json', secret], ['keys.png', secret], ['pic.svg', svg], ['broken.png', broken]] as const) {
     const { text, out } = await addFile({ document: doc, path: put(name, bytes) });
-    assert.deepEqual(refused(out), [false, 'INVALID_INPUT', 'not_an_image'], `${name}: ${text}`);
+    // keys.json 은 비밀 파일의 이름이라 그림인지 보기 전에 거절한다(work-folder.md 7절)
+    assert.deepEqual(refused(out), name === 'keys.json' ? [false, 'PERMISSION_DENIED', 'secret_file'] : [false, 'INVALID_INPUT', 'not_an_image'], `${name}: ${text}`);
     assert.ok(!text.includes('sk-test') && !text.includes('postgres://') && !text.includes('<rect'), `${name}: 거절 글에 내용이 없다`);
   }
   assert.deepEqual(await list(doc), [], '그림이 아니면 파일 줄이 생기지 않는다');

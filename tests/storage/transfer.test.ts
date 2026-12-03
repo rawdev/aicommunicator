@@ -283,6 +283,12 @@ describe('작업 하나 내보내기(032 35절)', () => {
       let withRows = 0;
       for (const t of await storage.tables()) {
         if (!t.columns.includes('document')) continue;
+        // 작업 폴더의 경로는 그 컴퓨터의 것이라 어떤 내보내기에도 넣지 않는다(work-folder.md 4절 4번)
+        if (t.name === 'work_folders') {
+          assert.equal(n(db, `SELECT count(*) AS n FROM ${t.name}`), 0);
+          assert.equal(result.rows[t.name], undefined);
+          continue;
+        }
         const want = n(all, `SELECT count(*) AS n FROM ${t.name} WHERE document = ?`, 'doc-a');
         assert.equal(n(db, `SELECT count(*) AS n FROM ${t.name}`), want, `${t.name} 의 줄 수`);
         assert.equal(n(db, `SELECT count(*) AS n FROM ${t.name} WHERE document <> ?`, 'doc-a'), 0, `${t.name} 에 다른 작업의 줄이 없다`);

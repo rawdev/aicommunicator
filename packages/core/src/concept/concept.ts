@@ -24,7 +24,8 @@ import { AicError, MAX_ARTIFACT_BYTES, pluginSnapshot, removedLine, type Engine,
 import type { StateView } from '../history/history.ts';
 import type { Reads } from '../reads/reads.ts';
 import { rasterDimensions } from '../files/detect.ts';
-import { checkMergedSize, FILE_ID, fileIdsInState, pluginFileFacts, WorkFiles, type FileSource } from '../files/files.ts';
+import { checkMergedSize, FILE_ID, fileIdsInState, latestFolderOutputs, pluginFileFacts, watchedOutput, WorkFiles, type FileSource } from '../files/files.ts';
+import { commitOf, freeName, mismatchError, OUTPUTS_DIR, relativeOf, writeAtomic, type WorkFolders } from '../files/folder.ts';
 import { ASSET_KEY, dataMediaType, mergeCounts, mergedStream, replaceTokens } from '../files/merge.ts';
 import { sizeText } from '../files/reduce.ts';
 import { OUTSIDE_LIMITS, outsideText } from '../link/outside.ts';
@@ -47,14 +48,20 @@ export const MAX_SELECTION_RECORDS = 200;
  * renderOutput 이 svg 를 내는 플러그인에만 있다(rendersSvg).
  */
 export const OUTPUT_MEDIA: Record<string, string> = { html: 'text/html; charset=utf-8', svg: 'image/svg+xml; charset=utf-8', png: 'image/png' };
-/** 출력 파일을 저장한 답. artifact 는 output 과 같은 id 다(호스트 화면의 saveOutput 이 돌려주는 칸). */
-export type SavedOutput = { ok: true; output: string; artifact: string; fileName: string; bytes: number; width?: number; height?: number; reduced?: number; summary: string };
+/**
+ * 출력 파일을 저장한 답. artifact 는 output 과 같은 id 다(호스트 화면의 saveOutput 이 돌려주는 칸). 작업 폴더에 썼으면 path 가 폴더 안의 상대
+ * 경로다(work-folder.md 9절 3번).
+ */
+export type SavedOutput = { ok: true; output: string; artifact: string; fileName: string; bytes: number; width?: number; height?: number; reduced?: number; path?: string; summary: string };
 /**
  * AI 가 저장한 출력(save_output)의 요약 끝에 붙는 한 줄. AI 가 사람에게 파일이 어디 있는지 말하게 한다. 목록의 이름은 사람 화면의 언어에 따라
  * 다르므로 둘 다 적는다(lang-en.js 의 "Saved files", "Outputs").
  */
 export const AI_SAVED_LINE =
   'The file is in the Saved files list of the Outputs tab on the person\'s AIC screen ("저장한 파일" in the "결과물" tab on a Korean screen), where the person can download it, so tell the person it is there';
+/** 작업 폴더에 쓴 출력의 요약 끝에 붙는 한 줄(AI_SAVED_LINE 대신). */
+export const AI_SAVED_FOLDER_LINE =
+  'The file is in the work folder at the path above and also in the Saved files list of the Outputs tab on the person\'s AIC screen ("저장한 파일" in the "결과물" tab on a Korean screen), so tell the person where it is';
 /** AI 가 그림으로 읽을 때(read_image) 가장 긴 변의 기본값과 한도. 작을수록 AI 의 입력이 적다. */
 export const READ_IMAGE_SIDE = { default: 512, min: 16, max: 1024 } as const;
 /** 보기 조건(view)의 크기 한도. JSON 글의 바이트다. 어느 부분을 어떻게 볼지를 적는 작은 객체다. */
@@ -86,7 +93,7 @@ const VIEW_ACT: Record<ViewAct, { nothing: string; whole: string }> = {
 
 /** 출력 파일 한 줄. 목록과 MCP 읽기가 같은 모양을 쓴다. */
 export function outputItem(o: OutputRow): OutputListItem {
-  return { id: o.id, instance: o.instance, base: o.base, format: o.format, mediaType: o.mediaType, fileName: o.fileName, bytes: o.bytes, createdBy: o.createdBy, createdAt: o.createdAt };
+  return { id: o.id, instance: o.instance, base: o.base, format: o.format, mediaType: o.mediaType, fileName: o.fileName, bytes: o.bytes, createdBy: o.createdBy, createdAt: o.createdAt, ...(o.path ? { path: o.path } : {}) };
 }
 
 const sameMedia = (a: unknown, b: string) => typeof a === 'string' && a.replace(/\s+/g, '').toLowerCase() === b.replace(/\s+/g, '').toLowerCase();
@@ -571,7 +578,142 @@ export class ConceptScreens {
     const out = await this.writeOutput(ctx, instance, input, 'ai');
     if (!out.ok) return out;
     const { artifact: _artifact, ...rest } = out;
-    return { ...rest, summary: `${rest.summary}. ${AI_SAVED_LINE}` };
+    return { ...rest, summary: `${rest.summary}. ${rest.path ? AI_SAVED_FOLDER_LINE : AI_SAVED_LINE}` };
+  }
+
+  /** 그 작업이 쓰는 작업 폴더. 켠 코어의 SQLite 저장소 작업만 있다(files.ts 의 foldersFor 와 같다). */
+  private foldersFor(documentId: string): WorkFolders | null {
+    const f = this.engine.workFolders;
+    return f && f.uses(documentId) ? f : null;
+  }
+
+  /**
+   * 결과 파일의 바이트. size 가 있으면 글(SVG)을 PNG 로 그리고, 파일을 가리키는 글이면 원본을 합쳐 흘려 주고, 아니면 글 그대로다. strict 면 합칠
+   * 것이 없는 파일을 빠진 자료로 거절한다(저장). 아니면 키를 그대로 둔다(옛 출력의 내려받기와 같다).
+   */
+  private async outputBody(
+    ctx: RequestContext,
+    text: string,
+    assets: OutputFileAsset[],
+    size: PngSize | null,
+    strict: boolean,
+  ): Promise<{ body: Buffer | Readable; length: number; reduced: number; missing: number; width?: number; height?: number }> {
+    if (size) {
+      if (strict && assets.length) ConceptScreens.requireSources(await this.files.sources(ctx, assets, 'file'), assets);
+      const { png, reduced, skipped } = await this.drawPng(ctx, text, assets, 'drawOriginal', size, MAX_SAVED_PNG_BYTES);
+      return { body: png.bytes, length: png.bytes.length, reduced, missing: skipped, width: png.width, height: png.height };
+    }
+    if (!assets.length) {
+      const bytes = Buffer.from(text, 'utf8');
+      return { body: bytes, length: bytes.length, reduced: 0, missing: 0 };
+    }
+    const sources = await this.files.sources(ctx, assets, 'file');
+    if (strict) ConceptScreens.requireSources(sources, assets);
+    const length = checkMergedSize(text, sources);
+    const { reduced, missing } = mergeCounts(text, sources);
+    return { body: mergedStream(text, sources), length, reduced, missing };
+  }
+
+  /**
+   * 결과 파일을 작업 폴더의 aic-outputs/ 에 쓴다(work-folder.md 9절 1번, 3번). 같은 이름의 파일이 있으면, 그 파일이 코어가 그 경로에 마지막에 쓴
+   * digest 그대로일 때만 덮어쓴다. 그 내용은 기록으로 다시 만들 수 있기 때문이다. 다르면(사람이 고친 파일이거나 코어가 모르는 파일) 덮어쓰지 않고
+   * " (2)" 처럼 번호를 붙인 이름에 쓴다(5절 6번). 임시 이름에 다 쓴 뒤 이름을 바꾼다(3절 5번).
+   */
+  private async writeToFolder(
+    ctx: RequestContext,
+    folders: WorkFolders,
+    fileName: string,
+    body: Buffer | Readable,
+  ): Promise<{ path: string; fileName: string; digest: string; bytes: number; renamed: boolean; commit: string | null }> {
+    const folder = await folders.ensure(ctx.documentId);
+    const dir = await folders.place(folder, OUTPUTS_DIR);
+    const last = new Map(latestFolderOutputs(await this.tx(ctx, (tx) => tx.outputs())).map((o) => [o.path!.toLowerCase(), o]));
+    const free = await freeName(dir, fileName, async (file) => {
+      const o = last.get(relativeOf(folder, file).toLowerCase());
+      return Boolean(o) && (await folders.digestOf(file).catch(() => null))?.digest === o!.digest;
+    });
+    const target = path.join(dir, free.name);
+    const w = await writeAtomic(target, body);
+    await folders.remember(target, w.digest);
+    return { path: relativeOf(folder, target), fileName: free.name, digest: w.digest, bytes: w.bytes, renamed: free.renamed, commit: commitOf(folder) };
+  }
+
+  /**
+   * 폴더에 쓴 결과 파일 하나와 그 다시 만들 글(저장 작업 하나). 지켜보는 결과 파일(경로마다 가장 나중의 것)인지도 함께 준다. 없거나 폴더에 쓴 결과
+   * 파일이 아니면 던진다.
+   */
+  private async folderOutput(ctx: RequestContext, id: string): Promise<{ o: OutputRow; text: string | null; latest: boolean }> {
+    const found = await this.tx(ctx, async (tx) => {
+      const o = await tx.output(id);
+      if (!o) return null;
+      const latest = Boolean(o.path) && latestFolderOutputs(await tx.outputs()).some((x) => x.id === o.id);
+      return { o, text: o.remake ? await tx.blob(o.remake.text) : null, latest };
+    });
+    if (!found) throw new AicError('TARGET_NOT_FOUND', `Output ${id} is not in this work`);
+    if (!found.o.path) throw new AicError('INVALID_INPUT', `Output ${id} is not a file in the work folder`, 'not_folder_output');
+    return found;
+  }
+
+  /** 기록(다시 만들 글과 파일 목록)으로 결과 파일의 바이트를 다시 만든다(4절 3번). 글이 없으면 던진다. */
+  private remakeBody(ctx: RequestContext, o: OutputRow, text: string | null): ReturnType<ConceptScreens['outputBody']> {
+    if (text === null) throw new AicError('INVALID_STATE', `The record of output ${o.id} cannot make the file again (its text is not in this storage)`, 'remake_unavailable');
+    const size = o.format === 'png' ? (o.remake?.png ?? { scale: 1 }) : null;
+    return this.outputBody(ctx, text, o.assets ?? [], size, false);
+  }
+
+  /**
+   * [다시 만들기](work-folder.md 5절 4번). 사람의 키로만 받는다(server.ts). 지켜보는 결과 파일을 기록으로 다시 만들어 폴더의 그 경로에 쓴다. 사람이 고른
+   * 것이므로 폴더의 파일을 덮어쓴다(화면이 먼저 묻는다). 다시 만든 바이트가 적힌 digest 와 다르면(파일이 가리키는 작업의 파일을 받아들여 바뀌었거나,
+   * 그리는 프로그램이 바뀐 때) 줄의 digest 와 크기를 새 것으로 고치고 그렇다고 알린다.
+   */
+  async remakeOutput(ctx: RequestContext, id: string): Promise<{ output: string; path: string; bytes: number; summary: string }> {
+    const folders = this.foldersFor(ctx.documentId);
+    if (!folders) throw new AicError('UNSUPPORTED_CAPABILITY', 'This work does not use a work folder', 'folder_unavailable');
+    const { o, text, latest } = await this.folderOutput(ctx, id);
+    if (!latest) throw new AicError('INVALID_STATE', `A later save wrote over ${o.path}, so output ${id} is not made again there. Download it from the Saved files list`, 'output_superseded');
+    const set = await folders.folderOf(ctx.documentId);
+    if (!set) throw new AicError('INVALID_STATE', 'No work folder is set for this work on this computer', 'folder_not_set');
+    const folder = await folders.realFolder(set);
+    // 경로의 모양과, 있는 파일이면 그 실제 경로가 폴더 안인지 본다
+    await folders.resolve(folder, o.path!);
+    if (!o.path!.startsWith(`${OUTPUTS_DIR}/`)) throw new AicError('INVALID_STATE', `${o.path} is not in ${OUTPUTS_DIR}/`, 'folder_path_unsafe');
+    const dir = await folders.place(folder, OUTPUTS_DIR);
+    const target = path.join(dir, ...o.path!.split('/').slice(1));
+    await fs.promises.mkdir(path.dirname(target), { recursive: true });
+    const made = await this.remakeBody(ctx, o, text);
+    const w = await writeAtomic(target, made.body);
+    await folders.remember(target, w.digest);
+    const same = w.digest === o.digest;
+    if (!same) await this.tx(ctx, (tx) => tx.setOutputFile(o.id, w.digest, w.bytes));
+    folders.note(ctx.documentId, watchedOutput({ ...o, digest: w.digest, bytes: w.bytes }), null);
+    this.engine.onNotice(ctx.documentId, 'output', o.id);
+    return {
+      output: o.id,
+      path: o.path!,
+      bytes: w.bytes,
+      summary: `Made ${o.path} again from the record of output ${o.id}${same ? '' : '. The new file differs from the one recorded before (a file it uses changed), so the record now points to the new file'}`,
+    };
+  }
+
+  /**
+   * [AIC 에 반영](5절 3번)의 결과 파일 쪽. 사람의 키로만 받는다. 폴더의 지금 내용을 그 결과 파일로 받아들여 digest 와 크기를 고친다. 결과 파일은
+   * history 밖이라 revision 을 남기지 않는다. 다시 만들 글은 그대로이므로 [다시 만들기] 는 기록의 파일을 쓴다.
+   */
+  async acceptOutput(ctx: RequestContext, id: string): Promise<{ output: string; path: string; bytes: number; summary: string }> {
+    const folders = this.foldersFor(ctx.documentId);
+    if (!folders) throw new AicError('UNSUPPORTED_CAPABILITY', 'This work does not use a work folder', 'folder_unavailable');
+    const { o, latest } = await this.folderOutput(ctx, id);
+    if (!latest) throw new AicError('INVALID_STATE', `A later save wrote over ${o.path}, so output ${id} is no longer watched`, 'output_superseded');
+    const set = await folders.folderOf(ctx.documentId);
+    if (!set) throw new AicError('INVALID_STATE', 'No work folder is set for this work on this computer', 'folder_not_set');
+    const folder = await folders.realFolder(set);
+    const file = await folders.resolve(folder, o.path!);
+    const now = file ? await folders.digestOf(file) : null;
+    if (!file || !now) throw mismatchError({ ...watchedOutput(o), state: 'missing' });
+    if (now.digest !== o.digest) await this.tx(ctx, (tx) => tx.setOutputFile(o.id, now.digest, now.bytes));
+    folders.note(ctx.documentId, watchedOutput(o), null);
+    this.engine.onNotice(ctx.documentId, 'output', o.id);
+    return { output: o.id, path: o.path!, bytes: now.bytes, summary: `Accepted the content of ${o.path} in the work folder as output ${o.id}` };
   }
 
   /**
@@ -640,8 +782,56 @@ export class ConceptScreens {
           summary: `File ${id}: ${fileName} (${bytes} bytes${pixels}, base ${made.latest}${made.look ? `, view ${JSON.stringify(made.look)}` : ''})`,
         };
       };
-      let out: Awaited<ReturnType<typeof store>> & { reduced?: number };
-      if (!size) {
+      let out: Awaited<ReturnType<typeof store>> & { reduced?: number; path?: string };
+      const folders = this.foldersFor(ctx.documentId);
+      if (folders) {
+        // 작업 폴더를 쓰는 작업은 결과 파일을 폴더의 aic-outputs/ 에 쓰고, DB 에는 그 사실과 다시 만들 글만 둔다(work-folder.md 4절 3번, 9절 1번, 3번).
+        // 폴더가 정해지지 않았으면 기본 폴더를 이때 만든다(2절 11번)
+        const made = await this.tx(ctx, prepare);
+        const textBytes = Buffer.byteLength(made.content, 'utf8');
+        if (!size && textBytes > MAX_ARTIFACT_BYTES) throw new AicError('RESOURCE_LIMIT', `The output is too large (${textBytes} bytes, limit ${MAX_ARTIFACT_BYTES} bytes)`);
+        const file = await this.outputBody(ctx, made.content, made.assets, size, true);
+        const name = file.width ? safeFileName(`${String(made.fileName ?? '').replace(/\.svg$/i, '')}-${file.width}x${file.height}`, format) : safeFileName(made.fileName, format);
+        const written = await this.writeToFolder(ctx, folders, name, file.body);
+        out = await this.tx(ctx, async (tx) => {
+          const id = await tx.nextId('out');
+          const text = await tx.putBlob(made.content);
+          await tx.insertOutput({
+            id,
+            instance: made.inst,
+            base: made.latest,
+            format,
+            mediaType,
+            fileName: written.fileName,
+            digest: written.digest,
+            bytes: written.bytes,
+            basis: made.basis,
+            createdBy: ctx.participant,
+            createdAt: new Date().toISOString(),
+            // png 도 파일 목록을 둔다. [다시 만들기] 가 같은 그림을 다시 그린다
+            ...(made.assets.length ? { assets: made.assets } : {}),
+            path: written.path,
+            remake: { text, ...(size ? { png: size } : {}) },
+            ...(written.commit ? { vcsCommit: written.commit } : {}),
+          });
+          created = id;
+          const pixels = file.width ? `, ${file.width}×${file.height}` : '';
+          const renamed = written.renamed
+            ? `. A different file named ${name} was already in ${OUTPUTS_DIR}/ (changed outside AIC, or not written by AIC), so it was not overwritten and this was saved as ${written.fileName}`
+            : '';
+          return {
+            ok: true as const,
+            output: id,
+            artifact: id,
+            fileName: written.fileName,
+            bytes: written.bytes,
+            ...(file.width ? { width: file.width, height: file.height } : {}),
+            path: written.path,
+            summary: `File ${id}: ${written.fileName} (${written.bytes} bytes${pixels}, base ${made.latest}${made.look ? `, view ${JSON.stringify(made.look)}` : ''}), written to ${written.path} in the work folder${renamed}`,
+          };
+        });
+        if (file.reduced > 0) out = { ...out, reduced: file.reduced, summary: `${out.summary}. ${counted(file.reduced, 'file')} ${file.reduced === 1 ? 'was' : 'were'} drawn with reduced pictures instead of the originals` };
+      } else if (!size) {
         // 파일을 가리키지 않으면 지금처럼 저장 작업 하나다. 가리키면 합칠 것이 있는지와 합친 크기를 저장 작업 밖에서 본 뒤 저장한다
         const first = await this.tx(ctx, async (tx) => {
           const made = await prepare(tx);
@@ -680,6 +870,23 @@ export class ConceptScreens {
    * reduced 는 줄인 그림으로 넣은 파일 수, missing 은 합칠 것이 없어 키를 그대로 둔 파일 수다. 합친 크기가 한도를 넘으면 거절한다.
    */
   async outputFile(ctx: RequestContext, id: string): Promise<{ mediaType: string; fileName: string; length: number; reduced: number; missing: number; body: Buffer | Readable } | null> {
+    // 작업 폴더에 쓴 결과 파일은 폴더의 파일이 적힌 digest 그대로면 그것을 흘려 주고, 아니면(뒤에 덮어썼거나, 어긋났거나, 폴더가 없으면) 기록으로
+    // 다시 만들어 준다. AIC 의 기록이 기준이기 때문이다(work-folder.md 2절 1번). 어긋남은 띠에 남는다
+    const folderRow = await this.tx(ctx, async (tx) => (await tx.output(id))?.path ?? null);
+    if (folderRow) {
+      const { o, text, latest } = await this.folderOutput(ctx, id);
+      const folders = this.foldersFor(ctx.documentId);
+      if (folders && latest) {
+        try {
+          const f = await folders.original(ctx.documentId, watchedOutput(o));
+          return { mediaType: o.mediaType, fileName: o.fileName, length: f.bytes, reduced: 0, missing: 0, body: fs.createReadStream(f.file) };
+        } catch (e) {
+          if (!(e instanceof AicError)) throw e;
+        }
+      }
+      const made = await this.remakeBody(ctx, o, text);
+      return { mediaType: o.mediaType, fileName: o.fileName, length: made.length, reduced: made.reduced, missing: made.missing, body: made.body };
+    }
     const found = await this.tx(ctx, async (tx) => {
       const o = await tx.output(id);
       if (!o) return null;

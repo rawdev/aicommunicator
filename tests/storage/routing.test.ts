@@ -363,7 +363,7 @@ describe('저장소의 플러그인 목록(032 2.4절 10번)', () => {
     db.close();
     const reopened = await openStorage(`sqlite:${file}`);
     try {
-      assert.equal(await reopened.schemaVersion(), 11);
+      assert.equal(await reopened.schemaVersion(), 12);
       assert.deepEqual(await reopened.storagePlugins(), [
         { plugin: 'aic.fixture', version: '0.3.0' },
         { plugin: 'aic.story', version: story.manifest.version },

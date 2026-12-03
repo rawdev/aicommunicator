@@ -631,7 +631,7 @@ interface SequenceDraw {
 The screen runs inside an iframe with `sandbox="allow-scripts"`, and the core adds the following CSP to the screen file.
 
 ```text
-default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'
+default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'
 ```
 
 So build the screen as follows.

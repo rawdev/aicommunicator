@@ -86,9 +86,10 @@ export async function checkCopy(from: Storage, to: Storage): Promise<Array<{ nam
 /**
  * from 의 모든 표를 빈 to 로 옮기고 표마다 줄 수와 지문을 돌려준다. 두 저장소의 스키마 버전과 표, 칸이 같아야 한다. to 에 줄이 하나라도
  * 있으면 아무것도 하지 않고 거절한다. 넣은 뒤 다시 읽은 것이 다르면 넣은 것을 모두 버리고 던진다. skip 의 표는 옮기지 않고 비워 둔다
- * (전체 내보내기는 접속 키의 해시를 넣지 않는다, transfer.ts). 큰 파일의 원본은 옮기지 않는다(copyDatabase 가 함께 옮긴다).
+ * (전체 내보내기는 접속 키의 해시를 넣지 않는다, transfer.ts). 큰 파일의 원본은 옮기지 않는다(copyDatabase 가 함께 옮긴다). filter 는 묶음마다
+ * 넣을 줄만 남긴다(전체 내보내기가 비밀 파일의 줄과 바이트를 뺀다). 지문은 남긴 줄로 낸다.
  */
-export async function copyStorage(from: Storage, to: Storage, opts: { skip?: string[] } = {}): Promise<TableCopy[]> {
+export async function copyStorage(from: Storage, to: Storage, opts: { skip?: string[]; filter?: (batch: TableBatch) => TableBatch } = {}): Promise<TableCopy[]> {
   const skip = new Set(opts.skip ?? []);
   const source = await checkCopy(from, to);
   const digests = () => new Map(source.map((t) => [t.name, new TableDigest(t.name, t.columns, (ROW_ORDER_TABLES as readonly string[]).includes(t.name))]));
@@ -101,8 +102,9 @@ export async function copyStorage(from: Storage, to: Storage, opts: { skip?: str
   };
   await to.importTables(async (target) => {
     // 옮길 것은 한 시점의 상태로 읽으므로, 그 읽기에서 낸 지문이 곧 옮길 것의 지문이다.
-    await from.exportTables(async (batch) => {
-      if (skip.has(batch.table)) return;
+    await from.exportTables(async (read) => {
+      if (skip.has(read.table)) return;
+      const batch = opts.filter ? opts.filter(read) : read;
       add(want, batch);
       await target.put(batch);
     });

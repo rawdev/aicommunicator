@@ -3,8 +3,9 @@
 // 글의 앞부분 둘이다. 새 종류(PDF 에서 꺼낸 글, 영상의 한 장면)는 이 표에 함수 하나를 더하면 되고 스키마는 바뀌지 않는다. 모르는 파일은
 // 줄인 모양이 없다(그 파일을 쓰는 플러그인이 설명한다, rawdev 2026-11-25 "모르는 파일을 설명하는게 플러그인의 역할 아냐?").
 // 화면에 보일 것이 없는 파일에는 카드(fileCard)를 읽을 때마다 그린다. 카드는 저장하지 않는다.
+import fs from 'node:fs';
 import type { FileLimits } from '../engine/engine.ts';
-import { REDUCIBLE_RASTERS, rasterToPng, type ReducibleRaster } from '../render/png.ts';
+import { REDUCIBLE_RASTERS, rasterToPng, svgToPng, type ReducibleRaster } from '../render/png.ts';
 import type { WorkFileKind } from '../store/store.ts';
 import { leadingText } from './detect.ts';
 
@@ -24,6 +25,11 @@ export interface ReduceInput {
   /** 글 파일의 글자 수(코드 포인트). 글이 아니면 null 이다. */
   textChars: number | null;
   limits: FileLimits;
+  /**
+   * 작업 폴더의 파일이다(work-folder.md 4절 2번). 원본이 DB 에 없으므로 작은 그림과 짧은 글도 줄인 모양을 만든다. 폴더가 없거나 파일이 바뀌어도
+   * AI 와 플러그인 논리가 읽는 기록이 남게 하려는 것이다.
+   */
+  folder?: boolean;
 }
 
 export interface Reduced {
@@ -48,7 +54,7 @@ export const REDUCERS: ReducedMaker[] = [
       i.width !== null &&
       i.height !== null &&
       i.bytes <= i.limits.reduceImageMaxBytes &&
-      (i.large || Math.max(i.width, i.height) > i.limits.previewSide),
+      (i.large || i.folder === true || Math.max(i.width, i.height) > i.limits.previewSide),
     async make(i) {
       const side = Math.max(16, Math.min(i.limits.previewSide, Math.max(i.width!, i.height!)));
       const png = await rasterToPng(i.file, i.mediaType as ReducibleRaster, i.width!, i.height!, side);
@@ -56,11 +62,23 @@ export const REDUCERS: ReducedMaker[] = [
     },
   },
   {
-    // 긴 글: 처음 reducedTextChars 글자(코드 포인트, 글자 가운데를 자르지 않는다)를 UTF-8 로. 덧붙이는 말은 없다. 짧은 글은 원본이 줄인 모양이다
+    // 긴 글: 처음 reducedTextChars 글자(코드 포인트, 글자 가운데를 자르지 않는다)를 UTF-8 로. 덧붙이는 말은 없다. 짧은 글은 원본이 줄인 모양이다.
+    // 작업 폴더의 글 파일은 짧아도 만든다(원본이 DB 에 없다)
     name: 'text-head',
-    applies: (i) => i.kind === 'text' && i.encoding !== null && i.textChars !== null && i.textChars > i.limits.reducedTextChars,
+    applies: (i) => i.kind === 'text' && i.encoding !== null && i.textChars !== null && (i.textChars > i.limits.reducedTextChars || i.folder === true),
     async make(i) {
       return { kind: 'text', bytes: Buffer.from(leadingText(i.head, i.encoding!, i.limits.reducedTextChars), 'utf8') };
+    },
+  },
+  {
+    // 작업 폴더의 SVG: 가장 긴 변이 previewSide(작으면 그 크기)인 PNG. DB 의 SVG 는 원본(10MB 까지)이 blob 에 있어 줄인 모양이 필요 없다
+    name: 'svg-picture',
+    applies: (i) => i.folder === true && i.mediaType === 'image/svg+xml',
+    async make(i) {
+      const svg = await fs.promises.readFile(i.file, 'utf8');
+      const longest = i.width && i.height ? Math.max(i.width, i.height) : i.limits.previewSide;
+      const png = await svgToPng(svg, { side: Math.max(16, Math.min(i.limits.previewSide, Math.round(longest))) });
+      return { kind: 'image', bytes: png.bytes };
     },
   },
 ];

@@ -132,7 +132,7 @@ describe('가져온 작업의 표시: SQLite', () => {
     assert.ok(fs.readFileSync(copy).equals(before), '받은 파일은 그대로다');
     // 옛 저장소를 연다
     const reopened = await open(`sqlite:${f}`);
-    assert.equal(await reopened.schemaVersion(), 11);
+    assert.equal(await reopened.schemaVersion(), 12);
     assert.equal(await markOf(reopened, id), undefined);
     const cols = new Database(f, { readonly: true });
     assert.ok((cols.prepare('PRAGMA table_info(documents)').all() as Array<{ name: string }>).some((c) => c.name === 'imported_at'));
@@ -154,7 +154,7 @@ for (const db of SERVER_DBS) describe(`가져온 작업의 표시: 서버 DB(${d
       recent(await markOf(pg, got), since);
       assert.equal((await docOf(pg, got))!.importedAt, await markOf(pg, got));
       assert.equal(await markOf(pg, mine), undefined);
-      assert.equal(await pg.schemaVersion(), 11);
+      assert.equal(await pg.schemaVersion(), 12);
     } finally {
       const pg = opened.pop();
       await pg?.close().catch(() => undefined);

@@ -22,7 +22,8 @@ export interface RevisionRow {
   // switch 는 바뀐 record 가 없는 제어 기록이다. 합치기와 restore 가 다시 실행하지 않는다(032 3.3절).
   // undo, redo 는 사람이 이미 공통에 든 자기 변경을 되돌리고 다시 한 것이다. withdraw, reinstate 는 바뀐 record 가 없는 사람의 표시로,
   // 아직 공통에 들지 않은 그 사람의 revision 하나를 거두거나 되돌려 넣는다(032 42.2절, history.ts 의 liveRevisions).
-  kind: 'init' | 'op' | 'merge' | 'correction' | 'restore' | 'instance' | 'switch' | 'undo' | 'redo' | 'withdraw' | 'reinstate';
+  // file 은 바뀐 record 가 없는 공통 revision 으로, 사람이 작업 폴더에서 바뀐 파일을 [AIC 에 반영] 으로 받아들인 것이다(work-folder.md 5절 3번).
+  kind: 'init' | 'op' | 'merge' | 'correction' | 'restore' | 'instance' | 'switch' | 'undo' | 'redo' | 'withdraw' | 'reinstate' | 'file';
   parents: RevisionId[];
   participant: ParticipantId | null;
   tool: unknown;
@@ -462,6 +463,24 @@ export interface OutputRow {
    * 코어가 그 자리에 원본의 data: 주소를 넣는다. 파일을 가리키지 않는 출력과 옛 출력은 칸이 없다.
    */
   assets?: OutputFileAsset[];
+  /**
+   * 작업 폴더에 쓴 결과 파일이면 폴더 안의 상대 경로(aic-outputs/ 아래, / 로 나눔, 마이그레이션 12, work-folder.md 4절 3번). 이때 digest 와 bytes 는
+   * 폴더에 쓴 파일의 것이고 그 바이트는 DB 에 없다. 없으면 지금처럼 digest 가 가리키는 blob 이 파일이다.
+   */
+  path?: string;
+  /** 폴더에 쓴 결과 파일을 기록으로 다시 만들 것. text 는 플러그인이 낸 글(svg, html)의 blob digest 이고 png 는 그린 크기다. */
+  remake?: OutputRemake;
+  /** 결과 파일을 쓸 때 작업 폴더가 git 저장소였으면 그때의 커밋 id(work-folder.md 8절 2번). */
+  vcsCommit?: string;
+}
+
+/**
+ * 폴더에 쓴 결과 파일을 다시 만들 것(OutputRow.remake). text 는 플러그인의 renderOutput 이 낸 글(1MB 까지, png 는 그 SVG)의 blob 이다. 결과 파일의
+ * 바이트(파일을 합친 HTML, PNG)는 DB 에 두지 않고, 이 글과 assets 로 같은 파일을 다시 만든다(work-folder.md 4절 3번). png 는 그때 청한 크기다.
+ */
+export interface OutputRemake {
+  text: string;
+  png?: { scale: number } | { side: number };
 }
 
 /** 출력이 가리키는 파일 하나. digest 는 저장할 때의 원본 digest 다. */
@@ -502,7 +521,20 @@ export interface WorkFileRow {
   keptUnusedAt: string | null;
   createdBy: ParticipantId;
   createdAt: string;
+  /**
+   * 원본이 있는 곳(마이그레이션 12, work-folder.md 4절 2번). db 는 지금처럼 blobs 나 큰 원본 보관소이고, folder 는 작업 폴더의 path 다. 옛 줄은
+   * db 다. folder 의 원본은 DB 에 없고 digest, 크기, 형식, 줄인 모양만 있다. large 는 그 크기가 largeBytes 를 넘는지만 뜻한다. 저장 구현이
+   * 읽은 줄에는 늘 있고, 넣을 때 빼면 db 다.
+   */
+  location?: WorkFileLocation;
+  /** 작업 폴더 안의 상대 경로(/ 로 나눔). location 이 folder 일 때만 있다. */
+  path?: string | null;
+  /** 파일을 넣거나 받아들일 때 작업 폴더가 git 저장소였으면 그때의 커밋 id(work-folder.md 8절 2번). */
+  vcsCommit?: string | null;
 }
+
+/** 작업 파일의 원본이 있는 곳. */
+export type WorkFileLocation = 'db' | 'folder';
 
 export interface ParticipantRow {
   id: string;
@@ -704,6 +736,17 @@ export interface DocTx {
   setWorkFileOriginalRemoved(id: string, at: string | null): Promise<void>;
   /** 쓰이지 않게 된 큰 파일을 남기기로 한 때를 적는다. null 이면 지운다(다시 쓰였을 때). */
   setWorkFileKeptUnused(id: string, at: string | null): Promise<void>;
+  /**
+   * 작업 폴더의 파일을 사람이 [AIC 에 반영] 으로 받아들였을 때 그 줄의 내용 칸(digest, 형식, 종류, 인코딩, 크기, 그림 크기, 줄인 모양, large,
+   * 커밋 id)을 바꾼다. id, 이름, 경로, 만든 이와 때는 그대로다.
+   */
+  updateWorkFileContent(f: WorkFileRow): Promise<void>;
+  /** 폴더에 쓴 결과 파일의 digest 와 크기를 바꾼다([AIC 에 반영], [다시 만들기] 로 다른 바이트가 났을 때). */
+  setOutputFile(id: string, digest: string, bytes: number): Promise<void>;
+  /** 이 작업의 그 컴퓨터의 작업 폴더(work_folders, 마이그레이션 12). 없으면 null 이다. */
+  workFolder(computer: string): Promise<{ path: string; setAt: string } | null>;
+  /** 이 작업의 그 컴퓨터의 작업 폴더를 적는다. 있으면 바꾼다. */
+  setWorkFolder(computer: string, path: string, at: string): Promise<void>;
   /** 제안을 만들고 과정 표에 첫 줄을 더한다. */
   insertSwitchProposal(p: SwitchProposalRow, ev: SwitchProposalEvent): Promise<void>;
   /**

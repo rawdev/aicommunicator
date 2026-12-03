@@ -9,6 +9,7 @@ import { openCache, registerCache, type StorageCache } from './cache.ts';
 import { LargeFileFolder, largeFilesFolder } from './large-files.ts';
 import {
   LARGE_FILE_ROWS_SQL,
+  LEGACY_LARGE_FILE_ROWS_SQL,
   MIGRATIONS,
   SCHEMA_MIGRATIONS,
   SCHEMA_VERSION,
@@ -137,7 +138,9 @@ export function sqliteLargeFiles(file: string): Array<{ digest: string; bytes: n
   }
   try {
     if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'files'").get()) return [];
-    const rows = db.prepare(LARGE_FILE_ROWS_SQL).all() as Array<{ digest: string; bytes: number; media_type: string }>;
+    // 마이그레이션 12 앞의 파일에는 location 칸이 없다(가져올 때 사본을 올리기 전에 읽는다)
+    const hasLocation = (db.prepare('PRAGMA table_info(files)').all() as Array<{ name: string }>).some((c) => c.name === 'location');
+    const rows = db.prepare(hasLocation ? LARGE_FILE_ROWS_SQL : LEGACY_LARGE_FILE_ROWS_SQL).all() as Array<{ digest: string; bytes: number; media_type: string }>;
     return rows.map((r) => ({ digest: r.digest, bytes: Number(r.bytes), mediaType: r.media_type }));
   } catch {
     return [];

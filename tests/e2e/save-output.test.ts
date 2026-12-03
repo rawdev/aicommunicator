@@ -140,16 +140,19 @@ async function sequenceWork(plugin: string, op: 'node.add' | 'task.add', title: 
   return { doc: w.doc, a, c: w.ids.$c };
 }
 
-test('save_output 은 도구 목록에 있고 base 를 받지 않는다. 설명과 GUIDE 에 사람의 저장과 같다는 것, 덮어쓰지 않는다는 것, 경로에 쓰지 않는다는 것이 있다', async () => {
+test('save_output 은 도구 목록에 있고 base 를 받지 않는다. 설명과 GUIDE 에 사람의 저장과 같다는 것, 작업 폴더의 aic-outputs/ 에 쓴다는 것과 덮어쓰기 규칙이 있다', async () => {
   const tool = (await ai.listTools()).tools.find((t) => t.name === 'save_output');
   assert.ok(tool, '도구가 있다');
   assert.deepEqual(Object.keys(tool.inputSchema.properties ?? {}).sort(), ['document', 'doing', 'done', 'format', 'instance', 'scale', 'size', 'tip', 'view']);
   const d = tool.description ?? '';
+  // 작업 폴더(work-folder.md 9절 3번): 결과 파일은 폴더의 aic-outputs/ 에 쓰고, 코어가 마지막에 쓴 그대로인 파일만 덮어쓴다
   for (const s of [
     "the same as the save button on the person's screen",
-    'Each save makes a new file and never overwrites an earlier one',
+    'Each save makes a new output record',
+    'written to aic-outputs/ of the work folder',
+    'overwritten only if it is still exactly what AIC wrote last',
     'Saved files list of the Outputs tab',
-    'It does not write to a path on this computer, and you cannot choose a path',
+    'You cannot choose the path',
     'Save only when the person wants a file',
     '{ "sequence": "sq1" }',
     'views in describe_document',
@@ -157,7 +160,7 @@ test('save_output 은 도구 목록에 있고 base 를 받지 않는다. 설명�
   ]) {
     assert.ok(d.includes(s), `${s} / ${d}`);
   }
-  assert.ok(GUIDE.includes('- When the person asks for a file of a screen (for example the moving SVG of a playback sequence), save it with save_output. It goes into the Saved files list of the Outputs tab'), GUIDE);
+  assert.ok(GUIDE.includes('- When the person asks for a file of a screen (for example the moving SVG of a playback sequence), save it with save_output. For a work with a work folder it is written to aic-outputs/ there'), GUIDE);
 });
 
 test('AI 가 마인드맵을 svg 로 저장한다. 기본 형식은 svg 이고, 같은 기준의 사람 저장과 바이트까지 같으며, 저장한 파일 목록에 AI 가 저장한 것으로 든다', async () => {

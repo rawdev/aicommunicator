@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { AI_ID, Auth, Engine, FileConnectionBook, FileRelayApprovals, FileRelayLog, FileSecretStore, HUMAN_ID, Links, loadPluginPackages, openStorage, PluginRunner, Relays, type LoadedPlugin } from './index.ts';
 import { startCoreServer, type CoreServer } from './host/server.ts';
+import { computerId, WorkFolders } from './files/folder.ts';
 import type { AiConnection, CodexWatchStart } from './host/start-guide.ts';
 import { advisoryAiLine, PluginAdvisories } from './registry/advisories.ts';
 import { registryClient, registryUrl } from './registry/client.ts';
@@ -286,6 +287,20 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
     };
     // 외부 연결의 로그인은 저장소마다다. 저장소를 모르는 부름과 옛 로그인은 기본 저장소의 것이다(032 46.2절 3번, 46.3절 2번)
     engine.defaultStorage = () => storage.main.name;
+    // 작업 폴더(work-folder.md). 재료 파일과 결과 파일을 이 컴퓨터의 보통 폴더에 둔다. SQLite 저장소의 작업만 쓴다(2절 9번). 컴퓨터 id 는 data 폴더에
+    // 처음 한 번 만든다(4절 4번)
+    engine.workFolders = new WorkFolders(engine, {
+      data: opts.data,
+      computer: computerId(opts.data),
+      kindOf: (id) => {
+        try {
+          return storage.route(id).slot.kind;
+        } catch {
+          return undefined;
+        }
+      },
+      storageName: (id) => engine.storageOf(id),
+    });
     // 등록 사이트의 알림(036 18절). 켤 때 파일로 먼저 정하므로 사이트에 닿지 못한 채 켜도 막은 플러그인은 막은 채다. 사이트는 서버를
     // 연 뒤 뒤에서 읽는다(켜기를 늦추지 않는다)
     advisories = new PluginAdvisories({ data: opts.data, registry: registryUrl(opts.data, opts.registry), plugins, log });

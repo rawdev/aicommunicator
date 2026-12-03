@@ -104,6 +104,13 @@ Usage
                                is taken, the work gets a new id. If a name is taken, an "imported" mark is added to it.
                                A file exported by an older version of aic is upgraded in a copy and imported. A file
                                from a newer version is refused
+  aic folder <work id> [<folder>]
+                               Show or set the work folder of a work on this computer, where its material and result
+                               files live (AIC writes only in aic-files/ and aic-outputs/ there). Setting it does not
+                               move files: the recorded files are checked by their paths and the counts of matching,
+                               missing and changed files are shown. A drive root, your user folder, a folder holding the
+                               AIC data folder, or a folder of another work is refused. Works in a database storage
+                               have no work folder
   aic login | aic logout       Get or remove the key for the plugin registry site
   aic plugin new <id> [folder] Create a new plugin folder from the starter template. Without a folder, it is
                                ./plugin-<last part of id>
@@ -603,6 +610,36 @@ async function cmdImport(l: Layout, args: string[]) {
   console.log('After adding, read everything again in the same transaction and confirmed that row counts and bytes match the file.');
 }
 
+/**
+ * 작업 폴더를 보이거나 정한다(work-folder.md 6절 2번). 켜진 코어(없으면 뒤에서 켠다)에 사람 키로 보낸다. 거절과 견주기는 코어가 한다. 파일은 옮기지
+ * 않는다.
+ */
+async function cmdFolder(l: Layout, args: string[]) {
+  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { ...COMMON } });
+  if (positionals.length < 1 || positionals.length > 2) fail('Give the work id, and the folder to set it (for example aic folder doc-1 C:\\Projects\\film)', 2);
+  const { port, data } = common(values);
+  const core = await coreFor(l, port, data);
+  const target = `${core.url}/api/documents/${encodeURIComponent(positionals[0])}/folder`;
+  const headers = { authorization: `Bearer ${core.human}`, 'content-type': 'application/json' };
+  const res = positionals.length === 1 ? await fetch(target, { headers }) : await fetch(target, { method: 'POST', headers, body: JSON.stringify({ path: path.resolve(positionals[1]) }) });
+  const out = (await res.json().catch(() => null)) as {
+    ok?: boolean;
+    summary?: string;
+    error?: string;
+    uses?: boolean;
+    folder?: string | null;
+    defaultFolder?: string | null;
+    mismatches?: Array<{ id: string; path: string; state: string }>;
+  } | null;
+  if (!res.ok || !out || out.ok === false) fail(out?.summary ?? out?.error ?? `The core answered ${res.status}`);
+  if (positionals.length === 1) {
+    if (!out.uses) console.log(`Work ${positionals[0]} is in a database storage, which does not use a work folder.`);
+    else if (out.folder) console.log(`Work folder of ${positionals[0]} on this computer: ${out.folder}`);
+    else console.log(`No work folder is set for ${positionals[0]} on this computer yet. It is made at ${out.defaultFolder} the first time a file is written.`);
+  } else console.log(out.summary);
+  for (const m of out.mismatches ?? []) console.log(`  ${m.state === 'missing' ? 'Missing' : 'Changed'}: ${m.path} (${m.id})`);
+}
+
 const PLUGIN_OPTIONS = {
   ...COMMON,
   registry: { type: 'string' },
@@ -846,6 +883,8 @@ async function main() {
       return cmdExport(l, rest);
     case 'import':
       return cmdImport(l, rest);
+    case 'folder':
+      return cmdFolder(l, rest);
     case 'login':
       return cmdLogin(rest, false);
     case 'logout':

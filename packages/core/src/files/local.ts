@@ -94,10 +94,10 @@ async function readHead(file: string): Promise<Buffer> {
 }
 
 /**
- * 경로의 그림 파일을 dir 안의 새 파일로 복사하고 그 경로를 돌려준다. 받지 않으면 AicError 다: 경로의 글(localPathProblem), 링크의 대상,
- * realpath 한 결과, 일반 파일이 아님(폴더, 장치), 한도(maxBytes), 그림이 아님(크기를 읽지 못하는 그림 포함). 그림인지는 복사본으로 본다.
+ * 경로의 파일의 실제 경로와 그 파일의 lstat. 경로의 글(localPathProblem), 링크의 대상(checkLinks), realpath 한 결과를 보고, 일반 파일이 아니면
+ * (폴더, 장치) 거절한다. copyLocalImage 와 작업 폴더 안의 파일을 그 자리에서 넣는 add_file(files.ts)이 함께 쓴다.
  */
-export async function copyLocalImage(given: unknown, maxBytes: number, dir: string): Promise<string> {
+export async function realLocalFile(given: unknown): Promise<{ real: string; st: fs.Stats }> {
   const problem = localPathProblem(given);
   if (problem) throw new AicError('INVALID_INPUT', problem.message, problem.reason);
   await checkLinks(given as string);
@@ -110,6 +110,15 @@ export async function copyLocalImage(given: unknown, maxBytes: number, dir: stri
     throw fsError(e);
   });
   if (!st.isFile()) throw new AicError('INVALID_INPUT', 'The path is not an ordinary file (folders and devices are not accepted)', 'not_a_file');
+  return { real, st };
+}
+
+/**
+ * 경로의 그림 파일을 dir 안의 새 파일로 복사하고 그 경로를 돌려준다. 받지 않으면 AicError 다: 경로의 글(localPathProblem), 링크의 대상,
+ * realpath 한 결과, 일반 파일이 아님(폴더, 장치), 한도(maxBytes), 그림이 아님(크기를 읽지 못하는 그림 포함). 그림인지는 복사본으로 본다.
+ */
+export async function copyLocalImage(given: unknown, maxBytes: number, dir: string): Promise<string> {
+  const { real, st } = await realLocalFile(given);
   const tooLarge = () => new AicError('RESOURCE_LIMIT', `The file is over the limit for one file (${sizeText(maxBytes)})`, 'file_too_large');
   if (st.size > maxBytes) throw tooLarge();
 

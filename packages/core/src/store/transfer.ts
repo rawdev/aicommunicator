@@ -40,10 +40,41 @@ import { copyStorage, TableDigest, type TableCopy } from './copy.ts';
 import { largeFileExtension } from './large-files.ts';
 import { ROW_ORDER_TABLES } from './sql.ts';
 import { openStorage, type OutputFileAsset, type Storage, type TableAppend, type TableBatch } from './store.ts';
+import { secretName, secretPathProblem } from '../files/folder.ts';
 import { counted } from '../plural.ts';
 
-/** 내보내기에 넣지 않는 표. 접속 키의 해시는 그 데이터 폴더의 keys.json 과 짝이다. */
-const NOT_EXPORTED = ['access_keys'];
+/**
+ * 내보내기에 넣지 않는 표. 접속 키의 해시는 그 데이터 폴더의 keys.json 과 짝이다. 작업 폴더(work_folders)는 경로에 사람의 폴더 이름이 들어 있고
+ * 그 컴퓨터의 것이라 어떤 내보내기에도 넣지 않는다(work-folder.md 4절 4번). 가져오기도 받지 않는다(NOT_IMPORTED).
+ */
+const NOT_EXPORTED = ['access_keys', 'work_folders'];
+/** 파일에 있어도 가져오지 않는 표. 손으로 만든 파일이 작업 폴더를 이 컴퓨터의 아무 곳(키가 있는 폴더 같은 곳)으로 정하지 못하게 한다. */
+const NOT_IMPORTED = ['work_folders'];
+
+/** 표의 줄 하나가 비밀 파일의 파일 줄인가(work-folder.md 7절). 폴더의 파일은 경로 전체를, DB 의 파일은 이름을 본다. 어떤 내보내기에도 넣지 않는다. */
+function secretFileRow(columns: string[], row: unknown[]): boolean {
+  const at = (name: string) => columns.indexOf(name);
+  const p = at('path') >= 0 ? row[at('path')] : null;
+  if (row[at('location')] === 'folder' && typeof p === 'string') return secretPathProblem(p) !== null;
+  return typeof row[at('file_name')] === 'string' && secretName(row[at('file_name')] as string);
+}
+
+/**
+ * 비밀 파일 줄과 그 줄만 가리키는 blob(원본과 줄인 모양)의 digest. 다른 줄도 가리키는 blob 은 남긴다(같은 바이트를 다른 이름으로 넣은 것).
+ * 저장소 전체 내보내기가 쓴다.
+ */
+async function secretBlobs(from: Storage): Promise<Set<string>> {
+  const rows = await from.appendTables((s) => s.select('files', ['location', 'path', 'file_name', 'digest', 'reduced']));
+  const columns = ['location', 'path', 'file_name', 'digest', 'reduced'];
+  const secret = new Set<string>();
+  const kept = new Set<string>();
+  for (const r of rows) {
+    const into = secretFileRow(columns, r) ? secret : kept;
+    for (const d of [r[3], r[4]]) if (typeof d === 'string') into.add(d);
+  }
+  for (const d of kept) secret.delete(d);
+  return secret;
+}
 /** 가져오기가 따로 다루는 표. 작업에 매이지 않고 저장소 전체가 함께 쓴다. */
 const SHARED = ['participants', 'access_keys', 'blobs', 'storage_plugins'];
 /**
@@ -68,9 +99,19 @@ export async function exportStorage(from: Storage, file: string): Promise<Export
   if (fs.existsSync(file)) throw new TransferError('INVALID_INPUT', `${file} already exists. It is not overwritten`);
   let tables: TableCopy[];
   try {
+    // 비밀 파일의 줄과 그 바이트는 넣지 않는다(work-folder.md 7절)
+    const secret = await secretBlobs(from);
+    const keep = (batch: TableBatch): TableBatch => {
+      if (batch.table === 'files') return { ...batch, rows: batch.rows.filter((r) => !secretFileRow(batch.columns, r)) };
+      if (batch.table === 'blobs' && secret.size) {
+        const at = batch.columns.indexOf('digest');
+        return { ...batch, rows: batch.rows.filter((r) => !secret.has(r[at] as string)) };
+      }
+      return batch;
+    };
     const to = await openStorage(`sqlite:${file}`);
     try {
-      tables = await copyStorage(from, to, { skip: NOT_EXPORTED });
+      tables = await copyStorage(from, to, { skip: NOT_EXPORTED, filter: keep });
     } finally {
       await to.close();
     }
@@ -110,6 +151,8 @@ export interface ExportWorkResult {
 async function largeOriginalsOf(from: Storage, documentId: string, batches: TableBatch[]): Promise<{ present: Array<{ digest: string; mediaType: string; bytes: number }>; missing: number }> {
   const seen = new Map<string, { digest: string; mediaType: string; bytes: number } | null>();
   for (const r of rowsOf(batches, 'files')) {
+    // 작업 폴더의 파일은 큰 원본 보관소를 쓰지 않는다
+    if (r.location === 'folder') continue;
     if (Number(r.large) !== 1 || r.original_removed_at !== null || seen.has(r.digest as string)) continue;
     seen.set(r.digest as string, (await from.hasLargeFile(documentId, r.digest as string)) ? { digest: r.digest as string, mediaType: r.media_type as string, bytes: Number(r.bytes) } : null);
   }
@@ -172,7 +215,9 @@ async function writeWork(from: Storage, documentId: string, file: string, also: 
         continue;
       }
       if (!t.columns.includes('document')) throw new Error(`Table ${t.name} has no work column, so it is unknown how to export it`);
-      const rows = await source.select(t.name, t.columns, { column: 'document', values: ids });
+      let rows = await source.select(t.name, t.columns, { column: 'document', values: ids });
+      // 비밀 파일의 줄은 넣지 않는다. 그 줄의 digest 를 모으지 않으므로 그 바이트(원본, 줄인 모양)도 들지 않는다(work-folder.md 7절)
+      if (t.name === 'files') rows = rows.filter((r) => !secretFileRow(t.columns, r));
       for (const row of rows) {
         for (const v of row) {
           if (typeof v !== 'string') continue;
@@ -207,7 +252,12 @@ async function writeWork(from: Storage, documentId: string, file: string, also: 
     const b = picked.batches.find((x) => x.table === table);
     if (!b || !b.columns.includes(column)) continue;
     const at = col(b.columns, column);
-    for (const r of b.rows) if (typeof r[at] === 'string' && !have.has(r[at] as string)) missing.push(`${table}.${column} ${(r[at] as string).slice(0, 12)}`);
+    // 작업 폴더에 쓴 결과 파일은 digest 가 폴더의 파일의 것이고 바이트는 DB 에 없다(다시 만들 글은 remake 에 있다)
+    const pathAt = table === 'outputs' ? b.columns.indexOf('path') : -1;
+    for (const r of b.rows) {
+      if (pathAt >= 0 && typeof r[pathAt] === 'string') continue;
+      if (typeof r[at] === 'string' && !have.has(r[at] as string)) missing.push(`${table}.${column} ${(r[at] as string).slice(0, 12)}`);
+    }
   }
 
   try {
@@ -297,7 +347,12 @@ interface BundleMerge {
   /** 원본이 저장소에 있는 큰 파일의 digest. */
   large: ReadonlySet<string>;
   openLarge(digest: string): Promise<Readable>;
+  /** 작업 폴더에 쓴 결과 파일을 여는 것. 작업 id(저장소 안의 id)와 출력 id 로 고르고, 넣지 못하면 null 이다. 없으면 그런 결과물은 넣지 않는다. */
+  folderOutput?: FolderOutputOpener;
 }
+
+/** 작업 폴더에 쓴 결과 파일을 묶음에 넣을 때 여는 것(exportWorkBundle 의 folderOutput). */
+export type FolderOutputOpener = (document: string, id: string) => (() => Promise<NodeJS.ReadableStream>) | null;
 
 /**
  * 묶음의 outputs/ 에 넣을 파일. 화면의 결과물 탭이 보이는 것이다. 글 결과물(artifacts)은 하나하나가 따로 보이는 결과물이므로 모두 넣고
@@ -346,6 +401,16 @@ function outputFiles(batches: TableBatch[], merge: BundleMerge): { files: Array<
     files.push({ name: `${BUNDLE_OUTPUTS}${name}`, data: Buffer.from(artifactText(bytes.toString('utf8'), a.mapping), 'utf8') });
   }
   for (const o of rowsOf(batches, 'outputs').sort(byTime)) {
+    // 작업 폴더에 쓴 결과 파일(work-folder.md 9절 3번)은 바이트가 DB 에 없다. 내보내는 코어가 폴더의 파일이나 기록으로 다시 만든 파일을 준다
+    if (typeof o.path === 'string') {
+      const open = merge.folderOutput?.(String(o.document), String(o.id)) ?? null;
+      if (!open) {
+        skipped += 1;
+        continue;
+      }
+      files.push({ name: `${BUNDLE_OUTPUTS}${safeOutputName(String(o.file_name ?? ''), extensionFor(String(o.media_type ?? ''), String(o.format ?? '')), taken)}`, open });
+      continue;
+    }
     const bytes = blobs.get(o.digest as string);
     if (!bytes) {
       skipped += 1;
@@ -409,7 +474,12 @@ function instancePlugins(batches: TableBatch[]): { plugins: Array<{ plugin: stri
  * 꺼낸다. 파일이 이미 있으면 덮어쓰지 않는다. 작업 파일은 임시 폴더에 만들고 묶음을 쓴 뒤 지운다. 실패하면 만들던 묶음을 지운다.
  * tmpDir 는 임시 폴더를 만들 곳이다(빼면 이 컴퓨터의 임시 폴더). now 는 내보낸 때다(빼면 지금).
  */
-export async function exportWorkBundle(from: Storage, documentId: string, file: string, opts: { now?: Date; tmpDir?: string; originals?: boolean; also?: string[] } = {}): Promise<ExportBundleResult> {
+export async function exportWorkBundle(
+  from: Storage,
+  documentId: string,
+  file: string,
+  opts: { now?: Date; tmpDir?: string; originals?: boolean; also?: string[]; folderOutput?: FolderOutputOpener } = {},
+): Promise<ExportBundleResult> {
   if (fs.existsSync(file)) throw new TransferError('INVALID_INPUT', `${file} already exists. It is not overwritten`);
   const now = opts.now ?? new Date();
   const dir = fs.mkdtempSync(path.join(opts.tmpDir ?? os.tmpdir(), 'aic-bundle-'));
@@ -425,7 +495,7 @@ export async function exportWorkBundle(from: Storage, documentId: string, file: 
       if (!opened) throw new TransferError('INVALID_STATE', `The original of a large file (${digest.slice(0, 12)}) disappeared while reading it. The bundle was not made`);
       return opened.stream;
     };
-    const { files, skipped, tooLarge, reduced } = outputFiles(batches, { includeOriginals: include, large: new Set(large.map((l) => l.digest)), openLarge });
+    const { files, skipped, tooLarge, reduced } = outputFiles(batches, { includeOriginals: include, large: new Set(large.map((l) => l.digest)), openLarge, ...(opts.folderOutput ? { folderOutput: opts.folderOutput } : {}) });
     const originals: ZipStreamInput[] = include ? large.map((l) => ({ name: `${BUNDLE_ORIGINALS}${l.digest}${largeFileExtension(l.mediaType)}`, open: () => openLarge(l.digest) })) : [];
     const counts = { included: include ? large.length : 0, left: include ? 0 : large.length, bytes: include ? large.reduce((n, l) => n + l.bytes, 0) : 0 };
     const fromInstances = instancePlugins(batches);
@@ -707,7 +777,7 @@ async function importSqlite(into: Storage, file: string, opts: SqliteImportOptio
     const now = new Date().toISOString();
     const rewritten: TableBatch[] = [];
     for (const [name, t] of source.tables) {
-      if (SHARED.includes(name)) continue;
+      if (SHARED.includes(name) || NOT_IMPORTED.includes(name)) continue;
       if (name === 'documents') {
         // 가져온 작업의 내용은 다른 사람이 썼다(rawdev 2026-11-25). 파일이 적은 값은 믿지 않고 이 저장소가 가져온 때를 늘 새로 적는다. 그래서 다시
         // 내보내 다른 곳에 가져와도 그곳의 때로 표시되고, 표시를 지운 파일을 만들어도 표시가 붙는다
@@ -740,7 +810,11 @@ async function importSqlite(into: Storage, file: string, opts: SqliteImportOptio
       // 원본이 실려 오지 않았고 이 저장소에도 없는 큰 파일은 가져온 때를 original_removed_at 에 적는다. "원본이 없다" 는 이 칸 하나로 안다
       if (name === 'files') {
         const [largeAt, removedAt, digestAt] = [col(t.columns, 'large'), col(t.columns, 'original_removed_at'), col(t.columns, 'digest')];
-        rows = rows.map((r) => (Number(r[largeAt]) === 1 && r[removedAt] === null && !opts.largePresent?.has(r[digestAt] as string) ? r.map((v, i) => (i === removedAt ? now : v)) : r));
+        // 작업 폴더의 파일은 원본이 폴더에 있으므로 그대로 둔다. 이 컴퓨터에 폴더가 정해지지 않은 작업으로 들어온다(work-folder.md 6절 5번)
+        const locationAt = t.columns.indexOf('location');
+        rows = rows.map((r) =>
+          Number(r[largeAt]) === 1 && r[removedAt] === null && (locationAt < 0 || r[locationAt] !== 'folder') && !opts.largePresent?.has(r[digestAt] as string) ? r.map((v, i) => (i === removedAt ? now : v)) : r,
+        );
       }
       rewritten.push({ table: name, columns: t.columns, rows });
     }
