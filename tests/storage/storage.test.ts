@@ -500,10 +500,10 @@ for (const db of SERVER_DBS) describe(`저장 인터페이스: 서버 DB 만의 
     const own = await db.fresh();
     try {
       const both = await Promise.all([openStorage(own.dsn), openStorage(own.dsn)]);
-      assert.deepEqual(await Promise.all(both.map((s) => s.schemaVersion())), [12, 12]);
+      assert.deepEqual(await Promise.all(both.map((s) => s.schemaVersion())), [13, 13]);
       await Promise.all(both.map((s) => s.close()));
       const versions = (await queryRows(db.kind, own, 'SELECT version FROM schema_migrations ORDER BY version')).map((r) => Number(r.version));
-      assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+      assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
     } finally {
       await own.drop();
     }
@@ -660,8 +660,8 @@ describe('저장 인터페이스: SQLite 만의 것', () => {
 
       const want = schemaOf(fresh);
       const got = schemaOf(file);
-      assert.deepEqual(got.versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
-      assert.deepEqual(want.versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+      assert.deepEqual(got.versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+      assert.deepEqual(want.versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
       if (legacy.sameOrder) assert.deepEqual(got.tables, want.tables);
       else assert.deepEqual(byName(got.tables), byName(want.tables), '칸 순서만 다르다');
     });
@@ -822,7 +822,7 @@ describe('저장 인터페이스: Sol 구현 리뷰의 경계', () => {
     assert.deepEqual(results, ['opened', 'opened']);
     const db = new Database(file, { readonly: true });
     try {
-      assert.deepEqual(db.prepare('SELECT version FROM schema_migrations').all(), [{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }, { version: 6 }, { version: 7 }, { version: 8 }, { version: 9 }, { version: 10 }, { version: 11 }, { version: 12 }]);
+      assert.deepEqual(db.prepare('SELECT version FROM schema_migrations').all(), [{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }, { version: 6 }, { version: 7 }, { version: 8 }, { version: 9 }, { version: 10 }, { version: 11 }, { version: 12 }, { version: 13 }]);
       assert.equal((db.prepare('SELECT count(*) AS n FROM documents').get() as { n: number }).n, 2);
     } finally {
       db.close();

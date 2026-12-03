@@ -1,7 +1,8 @@
 // 작업 폴더(work-folder.md)의 2단계: 작업 묶음의 folder/ 와 그 가져오기(10절 1번, 2번), SQLite 파일 하나로 내보낼 때의 알림(10절 3번),
 // aic folder --export-files(11절 2번), 보관 작업이 원래 작업의 폴더를 쓰는 것(12절). 사람은 실제 호스트 API 로, AI 는 MCP 로 쓴다. 시험의 엔진은 켠
 // 코어(start.ts)처럼 작업 폴더를 쓰고(engine.workFolders), data 폴더와 기다림은 시험의 것이다. 남이 준 zip 은 손으로 꾸민다(bundle.ts 의 쓰기와 따로).
-// 큰 파일의 기준은 낮춰(64KB) 본다.
+// 큰 파일의 기준은 낮춰(64KB) 본다. 작업 폴더에는 그 기준을 넘는 파일과 결과물만 들므로(15절) 시험의 파일은 그보다 크게 만들고, 폴더에만 두는
+// 결과물은 저장하는 동안만 기준을 더 낮춘다(withLarge).
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -89,6 +90,18 @@ async function work(title: string): Promise<string> {
   assert.ok(made.documentId, JSON.stringify(made));
   return made.documentId as string;
 }
+/** 큰 파일의 기준(64KB)을 넘는 글. 첫 줄로 서로 다른 글을 만든다. */
+const bigText = (head: string) => `${head}\n${'작업 폴더에 두는 큰 글 0123456789\n'.repeat(3000)}`;
+/** 그 동안만 큰 파일의 기준을 낮춘다. 시험의 결과물(글)이 작업 폴더에만 두는 큰 결과물이 되게 한다. */
+async function withLarge<T>(bytes: number, fn: () => Promise<T>): Promise<T> {
+  const before = engine.fileLimits;
+  engine.fileLimits = { ...before, largeBytes: bytes };
+  try {
+    return await fn();
+  } finally {
+    engine.fileLimits = before;
+  }
+}
 const folderView = (doc: string) => api(`/api/documents/${doc}/folder`);
 const setFolder = (doc: string, p: string) => api(`/api/documents/${doc}/folder`, { path: p });
 const rowOf = (doc: string, id: string) => storage.transaction(doc, (tx) => tx.workFile(id));
@@ -173,8 +186,8 @@ function craft(entries: Array<{ name: string | Buffer; data: Buffer; flags?: num
   return Buffer.concat([...locals, central, end]);
 }
 
-// 첫 시험이 만든 작업과 묶음. 뒤의 시험이 가져온다
-const PNG = encodePng(16, 16, { color: [10, 20, 30, 255] });
+// 첫 시험이 만든 작업과 묶음. 뒤의 시험이 가져온다. 작업 폴더에 들도록 큰 파일의 기준보다 크게 만든다
+const PNG = encodePng(200, 200, { color: [10, 20, 30, 255], level: 0 });
 const CLIP = Buffer.alloc(100 * 1024, 5);
 let bundled: { doc: string; zip: string; clipId: string; noteId: string };
 
@@ -187,9 +200,15 @@ test('묶음: 작업 폴더의 파일도 넣기로 고르면 그 작업이 기�
   writeOld(path.join(dir, 'media', 'clip.bin'), CLIP);
   const clip = await call('add_file', { document: doc, path: path.join(dir, 'media', 'clip.bin') });
   assert.equal(clip.ok, true, JSON.stringify(clip));
-  const note = await upload(doc, 'note.txt', 'first\n');
-  const saved = await api(`/api/documents/${doc}/outputs`, { base: await latestOf(doc), format: 'svg' });
+  const note = await upload(doc, 'note.txt', bigText('first'));
+  assert.equal(note.file.location, 'folder');
+  // 폴더에만 두는 큰 결과물(15절 3번)
+  const saved = await withLarge(100, async () => api(`/api/documents/${doc}/outputs`, { base: await latestOf(doc), format: 'svg' }));
   assert.equal(saved.path, 'aic-outputs/files.svg', JSON.stringify(saved));
+  // DB 의 결과물을 폴더에 쓴 사본(15절 4번)은 원본이 DB 에 있으므로 folder/ 에 넣지 않고 세지도 않는다
+  const html = await api(`/api/documents/${doc}/outputs`, { base: await latestOf(doc), format: 'html' });
+  assert.equal(html.path, undefined, JSON.stringify(html));
+  assert.equal((await api(`/api/documents/${doc}/folder/save`, { output: html.output })).path, 'aic-outputs/page.html');
   // 기록하지 않은 파일, 비밀 파일(넣을 때 거절하지만 옛 줄이나 가져온 줄이 있을 수 있다), 바뀐 파일
   writeOld(path.join(dir, 'unrecorded.txt'), 'not recorded');
   writeOld(path.join(dir, '.ssh', 'config'), 'secret-ish');
@@ -200,7 +219,7 @@ test('묶음: 작업 폴더의 파일도 넣기로 고르면 그 작업이 기�
       reducedKind: null, reduced: null, large: false, originalRemovedAt: null, keptUnusedAt: null, createdBy: HUMAN_ID, createdAt: new Date().toISOString(), location: 'folder', path: '.ssh/config', vcsCommit: null,
     });
   });
-  writeOld(path.join(dir, 'aic-files', 'note.txt'), 'changed outside\n');
+  writeOld(path.join(dir, 'aic-files', 'note.txt'), bigText('changed outside'));
   const { headers, zip } = await exportZip(doc, '&folder=1');
   assert.deepEqual([headers.get('x-aic-folder'), headers.get('x-aic-folder-skipped'), headers.get('x-aic-folder-left')], ['3', '1', '0']);
   assert.deepEqual(await folderNames(zip), ['folder/aic-files/a.png', 'folder/aic-outputs/files.svg', 'folder/media/clip.bin']);
@@ -321,8 +340,9 @@ test('가져오기: folder/ 는 믿지 않는 입력이다. .., 절대 경로, �
 
 test('보관 작업: 원래 작업의 폴더를 쓴다. 옮긴 폴더 파일은 경로 그대로 읽히고, 새 파일은 원래 작업의 폴더에 쓰며, 둘 사이에는 한 폴더 한 작업의 거절이 없다', async () => {
   const doc = await work('보관 폴더');
-  const pic = encodePng(12, 12, { color: [200, 100, 0, 255] });
+  const pic = encodePng(200, 200, { color: [200, 100, 0, 255], level: 0 });
   const f1 = await upload(doc, 'moved.png', pic);
+  assert.equal(f1.file.location, 'folder');
   await op(doc, [{ op: 'note.add', input: { text: f1.file.id } }]);
   const added = (await engine.addInstance({ documentId: doc, participant: AI_ID, tool: { name: 'test-ai' } }, { requestId: rid(), base: await latestOf(doc), package: 'aic.fixture-files' })) as OperationOk & { instance: string };
   assert.equal(added.ok, true, JSON.stringify(added));
@@ -341,9 +361,9 @@ test('보관 작업: 원래 작업의 폴더를 쓴다. 옮긴 폴더 파일은 
   let view = await folderView(archive);
   assert.deepEqual([view.folder, view.archiveOf, view.needsFolder, view.mismatches], [docFolder, doc, false, []]);
   // 보관 작업에 더한 파일은 원래 작업의 폴더에 쓴다. 보관 작업의 기본 폴더는 만들지 않는다
-  const later = await upload(archive, 'later.txt', 'later\n');
+  const later = await upload(archive, 'later.txt', bigText('later'));
   assert.equal(later.file.path, 'aic-files/later.txt');
-  assert.equal(fs.readFileSync(path.join(docFolder, 'aic-files', 'later.txt'), 'utf8'), 'later\n');
+  assert.equal(fs.readFileSync(path.join(docFolder, 'aic-files', 'later.txt'), 'utf8'), bigText('later'));
   assert.equal(fs.existsSync(path.join(dataDir, 'works', archive)), false);
   // AI 도 같은 폴더를 본다
   assert.deepEqual((await call('describe_document', { document: archive })).work_folder, { path: docFolder });
@@ -386,26 +406,33 @@ test('보관 작업: 원래 작업의 폴더를 쓴다. 옮긴 폴더 파일은 
   assert.equal((await folderView(newArchive.id)).folder, done.result.folder!.folders![0].path);
 });
 
-test('보관 작업: 데이터베이스 저장소의 보관 작업으로는 작업 폴더의 파일을 쓰는 화면을 옮기지 않는다(folder_files)', async () => {
+test('보관 작업: 다른 저장소(서버 DB 흉내)의 보관 작업으로도 작업 폴더의 파일을 쓰는 화면을 옮긴다. 작업 폴더는 저장소 종류와 상관이 없다(15절 8번)', async () => {
   const doc = await work('서버 DB 보관');
-  const f1 = await upload(doc, 'kept.png', encodePng(6, 6));
+  const kept = Buffer.alloc(LARGE + 100, 6);
+  const f1 = await upload(doc, 'kept.bin', kept);
+  assert.equal(f1.file.location, 'folder');
   await op(doc, [{ op: 'note.add', input: { text: f1.file.id } }]);
   const added = (await engine.addInstance({ documentId: doc, participant: AI_ID, tool: { name: 'test-ai' } }, { requestId: rid(), base: await latestOf(doc), package: 'aic.fixture-files' })) as OperationOk & { instance: string };
   const sw = await api(`/api/documents/${doc}/switch`, { requestId: rid(), base: await latestOf(doc), to: added.instance });
   assert.equal(sw.switched, true, JSON.stringify(sw));
-  // 저장소가 둘인 코어를 흉내 낸다: 이 작업은 Default(SQLite)에, 고른 Server 는 PostgreSQL 이다
-  const here = { storageOf: engine.storageOf, newDocumentId: engine.newDocumentId, folders: engine.workFolders };
+  // 저장소가 둘인 코어를 흉내 낸다: 이 작업은 Default 에, 고른 Server 는 다른 저장소다(1.1.0 까지는 서버 DB 저장소면 folder_files 로 거절했다)
+  const here = { storageOf: engine.storageOf, newDocumentId: engine.newDocumentId };
   engine.storageOf = () => 'Default';
   engine.newDocumentId = async (attempt, st) => (st === 'Server' ? `srv~doc-${90 + attempt}` : here.newDocumentId(attempt, st));
-  engine.workFolders = new WorkFolders(engine, { data: dataDir, computer: COMPUTER, settleMs: 150, settleMaxMs: 1200, kindOf: (id) => (id.startsWith('srv~') ? 'postgres' : 'sqlite') });
   try {
     const out = await api(`/api/documents/${doc}/archive`, { requestId: rid(), base: await latestOf(doc), instances: ['p1'], moveId: 'mv-folder-2', storage: 'Server' });
-    assert.deepEqual([out.ok, out.reason, out.details?.refused], [false, 'instances_refused', [{ instance: 'p1', reason: 'folder_files' }]], JSON.stringify(out));
-    assert.equal((await api(`/api/documents/${doc}/archive`)).archive, null, '보관 작업을 만들지 않았다');
+    assert.equal(out.ok, true, JSON.stringify(out));
+    const archive = out.archive.document as string;
+    const af = ((await api(`/api/documents/${archive}/files`)).files as Array<{ id: string; fileName: string; location: string; path?: string }>).find((f) => f.fileName === 'kept.bin')!;
+    assert.deepEqual([af.location, af.path], ['folder', 'aic-files/kept.bin']);
+    // 보관 작업은 원래 작업의 폴더에서 읽는다
+    const read = await fileRes(archive, af.id);
+    assert.equal(read.status, 200);
+    assert.ok(Buffer.from(await read.arrayBuffer()).equals(kept));
+    assert.equal((await folderView(archive)).archiveOf, doc);
   } finally {
     engine.storageOf = here.storageOf;
     engine.newDocumentId = here.newDocumentId;
-    engine.workFolders = here.folders;
   }
 });
 

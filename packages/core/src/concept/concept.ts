@@ -24,7 +24,7 @@ import { AicError, MAX_ARTIFACT_BYTES, pluginSnapshot, removedLine, type Engine,
 import type { StateView } from '../history/history.ts';
 import type { Reads } from '../reads/reads.ts';
 import { rasterDimensions } from '../files/detect.ts';
-import { checkMergedSize, FILE_ID, fileIdsInState, latestFolderOutputs, pluginFileFacts, watchedOutput, WorkFiles, type FileSource } from '../files/files.ts';
+import { checkMergedSize, copyOutput, FILE_ID, fileIdsInState, folderOnlyOutput, latestFolderOutputs, pluginFileFacts, watchedOutput, WorkFiles, type FileSource } from '../files/files.ts';
 import { commitOf, freeName, mismatchError, OUTPUTS_DIR, relativeOf, writeAtomic, type WorkFolders } from '../files/folder.ts';
 import { ASSET_KEY, dataMediaType, mergeCounts, mergedStream, replaceTokens } from '../files/merge.ts';
 import { sizeText } from '../files/reduce.ts';
@@ -32,7 +32,7 @@ import { OUTSIDE_LIMITS, outsideText } from '../link/outside.ts';
 import { RELAY_WRAPPED, relayHeadline, relayName, relayWrapped, screenRelayMarks } from '../link/relay-marks.ts';
 import { MAX_SAVED_PNG_BYTES, pngSize, REDUCIBLE_RASTERS, svgFileToken, svgToPng, type Png, type PngSize, type SvgFile } from '../render/png.ts';
 import { PluginCallError, type LoadedPlugin } from '../runner/runner.ts';
-import type { ConceptSelectionRow, DocTx, OutputFileAsset, OutputRow, ParticipantRow, WorkFileRow } from '../store/store.ts';
+import type { ConceptSelectionRow, DocTx, OutputCopy, OutputFileAsset, OutputRow, ParticipantRow, WorkFileRow } from '../store/store.ts';
 import { creatingInstance, editingAt, LINK_PACKAGE, type InstanceContent } from '../switch/editing.ts';
 import { pickAge, pickSlot, type ConceptPick, type ScreenPick } from './picks.ts';
 import { counted } from '../plural.ts';
@@ -49,17 +49,22 @@ export const MAX_SELECTION_RECORDS = 200;
  */
 export const OUTPUT_MEDIA: Record<string, string> = { html: 'text/html; charset=utf-8', svg: 'image/svg+xml; charset=utf-8', png: 'image/png' };
 /**
- * 출력 파일을 저장한 답. artifact 는 output 과 같은 id 다(호스트 화면의 saveOutput 이 돌려주는 칸). 작업 폴더에 썼으면 path 가 폴더 안의 상대
- * 경로다(work-folder.md 9절 3번).
+ * 출력 파일을 저장한 답. artifact 는 output 과 같은 id 다(호스트 화면의 saveOutput 이 돌려주는 칸). 바이트가 10MB 를 넘어 작업 폴더에만 썼으면 path 가
+ * 폴더 안의 상대 경로다(work-folder.md 15절 3번).
  */
 export type SavedOutput = { ok: true; output: string; artifact: string; fileName: string; bytes: number; width?: number; height?: number; reduced?: number; path?: string; summary: string };
+/** 결과물을 작업 폴더에 사본으로 쓴 답(work-folder.md 15절 4번). path 는 폴더 안의 상대 경로, full_path 는 이 컴퓨터의 절대 경로다. */
+export type CopiedOutput = { output: string; fileName: string; bytes: number; path: string; full_path: string | null; renamed: boolean; already?: true; summary: string };
 /**
  * AI 가 저장한 출력(save_output)의 요약 끝에 붙는 한 줄. AI 가 사람에게 파일이 어디 있는지 말하게 한다. 목록의 이름은 사람 화면의 언어에 따라
  * 다르므로 둘 다 적는다(lang-en.js 의 "Saved files", "Outputs").
  */
 export const AI_SAVED_LINE =
   'The file is in the Saved files list of the Outputs tab on the person\'s AIC screen ("저장한 파일" in the "결과물" tab on a Korean screen), where the person can download it, so tell the person it is there';
-/** 작업 폴더에 쓴 출력의 요약 끝에 붙는 한 줄(AI_SAVED_LINE 대신). 답의 full_path 가 이 컴퓨터의 절대 경로다(work-folder.md 12절 26번). */
+/**
+ * 작업 폴더에 쓴 출력(10MB 를 넘는 결과물이나 to_folder 의 사본)의 요약 끝에 붙는 한 줄(AI_SAVED_LINE 대신). 답의 full_path 가 이 컴퓨터의 절대 경로다
+ * (work-folder.md 12절 26번, 15절 4번).
+ */
 export const AI_SAVED_FOLDER_LINE =
   'The file is on this computer at full_path in the work folder, and also in the Saved files list of the Outputs tab on the person\'s AIC screen ("저장한 파일" in the "결과물" tab on a Korean screen), so tell the person that full path';
 /** AI 가 그림으로 읽을 때(read_image) 가장 긴 변의 기본값과 한도. 작을수록 AI 의 입력이 적다. */
@@ -573,21 +578,52 @@ export class ConceptScreens {
   async saveOutputByAi(
     ctx: RequestContext,
     instance: RecordId | null,
-    input: { format: string; scale?: unknown; size?: unknown; view?: unknown },
+    input: { format: string; scale?: unknown; size?: unknown; view?: unknown; toFolder?: boolean },
   ): Promise<(Omit<SavedOutput, 'artifact'> & { full_path?: string }) | OperationFail> {
     const out = await this.writeOutput(ctx, instance, input, 'ai');
     if (!out.ok) return out;
     const { artifact: _artifact, ...rest } = out;
+    // to_folder 면 DB 에 저장한 결과물의 사본도 작업 폴더에 쓴다(work-folder.md 15절 4번). 사람이 파일로 원할 때만 준다(mcp.ts). 10MB 를 넘어 이미
+    // 폴더에만 쓴 결과물은 사본을 따로 쓰지 않는다. 사본을 쓰지 못하면 결과물은 저장된 채 그 까닭을 알린다
+    if (input.toFolder && !rest.path) {
+      let copied: CopiedOutput;
+      try {
+        copied = await this.copyToFolder(ctx, rest.output);
+      } catch (e) {
+        if (!(e instanceof AicError)) throw e;
+        return this.engine.failure(ctx, new AicError(e.code, `Saved output ${rest.output} in AIC, but its copy was not written to the work folder: ${e.message}`, e.reason, undefined, { ...(isObject(e.details) ? e.details : {}), output: rest.output }));
+      }
+      return { ...rest, path: copied.path, ...(copied.full_path ? { full_path: copied.full_path } : {}), summary: `${rest.summary}. ${copied.summary}. ${copied.full_path ? AI_SAVED_FOLDER_LINE : AI_SAVED_LINE}` };
+    }
     // 작업 폴더에 썼으면 이 컴퓨터의 절대 경로도 준다(work-folder.md 12절 26번). 사람의 화면이 부른 저장(saveOutput)의 답에는 싣지 않는다. 그 답은
     // 플러그인 화면으로 가기 때문이다. DB 에 둔 출력에는 없다
     const full = rest.path ? ((await this.engine.workFolders?.fullPath(ctx.documentId, rest.path)) ?? null) : null;
     return { ...rest, ...(full ? { full_path: full } : {}), summary: `${rest.summary}. ${full ? AI_SAVED_FOLDER_LINE : AI_SAVED_LINE}` };
   }
 
-  /** 그 작업이 쓰는 작업 폴더. 켠 코어의 SQLite 저장소 작업만 있다(files.ts 의 foldersFor 와 같다). */
-  private foldersFor(documentId: string): WorkFolders | null {
+  /**
+   * AI 가 이미 저장한 결과물의 사본을 결과물 id 로 작업 폴더에 쓴다(MCP save_output 의 output, work-folder.md 15절 4번). 사람이 그 파일을 갖고 싶다고 할
+   * 때만 쓴다. 새 결과물을 만들지 않는다. 답의 path 와 full_path 가 그 사본이다.
+   */
+  async copyOutputByAi(ctx: RequestContext, id: string): Promise<({ ok: true } & CopiedOutput) | OperationFail> {
+    try {
+      const copied = await this.copyToFolder(ctx, id);
+      return { ok: true, ...copied, summary: `${copied.summary}. ${copied.full_path ? AI_SAVED_FOLDER_LINE : AI_SAVED_LINE}` };
+    } catch (e) {
+      return this.engine.failure(ctx, e);
+    }
+  }
+
+  /** 작업 폴더를 다루는 것. 폴더 기능이 없는 코어면 folder_unavailable 이다. 저장소 종류는 보지 않는다(work-folder.md 2절 17번). */
+  private needFolders(): WorkFolders {
     const f = this.engine.workFolders;
-    return f && f.uses(documentId) ? f : null;
+    if (!f) throw new AicError('UNSUPPORTED_CAPABILITY', 'This core does not use work folders', 'folder_unavailable');
+    return f;
+  }
+
+  /** 지켜보는 결과 파일(폴더에만 둔 결과 파일과 이 컴퓨터의 사본)의 경로마다 가장 나중의 것(files.ts 의 latestFolderOutputs). */
+  private latestInFolder(outputs: OutputRow[]) {
+    return latestFolderOutputs(outputs, this.engine.workFolders?.computer ?? null);
   }
 
   /**
@@ -618,9 +654,10 @@ export class ConceptScreens {
   }
 
   /**
-   * 결과 파일을 작업 폴더의 aic-outputs/ 에 쓴다(work-folder.md 9절 1번, 3번). 같은 이름의 파일이 있으면, 그 파일이 코어가 그 경로에 마지막에 쓴
-   * digest 그대로일 때만 덮어쓴다. 그 내용은 기록으로 다시 만들 수 있기 때문이다. 다르면(사람이 고친 파일이거나 코어가 모르는 파일) 덮어쓰지 않고
-   * " (2)" 처럼 번호를 붙인 이름에 쓴다(5절 6번). 임시 이름에 다 쓴 뒤 이름을 바꾼다(3절 5번).
+   * 결과 파일이나 결과물의 사본을 작업 폴더의 aic-outputs/ 에 쓴다(work-folder.md 9절 1번, 3번, 15절 3번, 4번). 같은 이름의 파일이 있으면, 그 파일이
+   * 코어가 그 경로에 마지막에 쓴 digest 그대로일 때만 덮어쓴다(폴더에만 둔 결과 파일이든 사본이든). 그 내용은 기록이나 DB 로 다시 만들 수 있기
+   * 때문이다. 다르면(사람이 고친 파일이거나 코어가 모르는 파일) 덮어쓰지 않고 " (2)" 처럼 번호를 붙인 이름에 쓴다(5절 6번, 12절 14번). 임시 이름에
+   * 다 쓴 뒤 이름을 바꾼다(3절 5번). 폴더가 아직 없으면 기본 폴더를 만든다.
    */
   private async writeToFolder(
     ctx: RequestContext,
@@ -630,7 +667,7 @@ export class ConceptScreens {
   ): Promise<{ path: string; fileName: string; digest: string; bytes: number; renamed: boolean; commit: string | null }> {
     const folder = await folders.ensure(ctx.documentId);
     const dir = await folders.place(folder, OUTPUTS_DIR);
-    const last = new Map(latestFolderOutputs(await this.tx(ctx, (tx) => tx.outputs())).map((o) => [o.path!.toLowerCase(), o]));
+    const last = new Map(this.latestInFolder(await this.tx(ctx, (tx) => tx.outputs())).map((o) => [o.path.toLowerCase(), o]));
     const free = await freeName(dir, fileName, async (file) => {
       const o = last.get(relativeOf(folder, file).toLowerCase());
       return Boolean(o) && (await folders.digestOf(file).catch(() => null))?.digest === o!.digest;
@@ -649,7 +686,7 @@ export class ConceptScreens {
     const found = await this.tx(ctx, async (tx) => {
       const o = await tx.output(id);
       if (!o) return null;
-      const latest = Boolean(o.path) && latestFolderOutputs(await tx.outputs()).some((x) => x.id === o.id);
+      const latest = Boolean(o.path) && this.latestInFolder(await tx.outputs()).some((x) => x.kind === 'output' && x.row.id === o.id);
       return { o, text: o.remake ? await tx.blob(o.remake.text) : null, latest };
     });
     if (!found) throw new AicError('TARGET_NOT_FOUND', `Output ${id} is not in this work`);
@@ -670,8 +707,7 @@ export class ConceptScreens {
    * 그리는 프로그램이 바뀐 때) 줄의 digest 와 크기를 새 것으로 고치고 그렇다고 알린다.
    */
   async remakeOutput(ctx: RequestContext, id: string): Promise<{ output: string; path: string; bytes: number; summary: string }> {
-    const folders = this.foldersFor(ctx.documentId);
-    if (!folders) throw new AicError('UNSUPPORTED_CAPABILITY', 'This work does not use a work folder', 'folder_unavailable');
+    const folders = this.needFolders();
     const { o, text, latest } = await this.folderOutput(ctx, id);
     if (!latest) throw new AicError('INVALID_STATE', `A later save wrote over ${o.path}, so output ${id} is not made again there. Download it from the Saved files list`, 'output_superseded');
     const set = await folders.folderOf(ctx.documentId);
@@ -688,7 +724,7 @@ export class ConceptScreens {
     await folders.remember(target, w.digest);
     const same = w.digest === o.digest;
     if (!same) await this.tx(ctx, (tx) => tx.setOutputFile(o.id, w.digest, w.bytes));
-    folders.note(ctx.documentId, watchedOutput({ ...o, digest: w.digest, bytes: w.bytes }), null);
+    folders.note(ctx.documentId, watchedOutput(folderOnlyOutput({ ...o, digest: w.digest, bytes: w.bytes })), null);
     this.engine.onNotice(ctx.documentId, 'output', o.id);
     return {
       output: o.id,
@@ -703,8 +739,7 @@ export class ConceptScreens {
    * history 밖이라 revision 을 남기지 않는다. 다시 만들 글은 그대로이므로 [다시 만들기] 는 기록의 파일을 쓴다.
    */
   async acceptOutput(ctx: RequestContext, id: string): Promise<{ output: string; path: string; bytes: number; summary: string }> {
-    const folders = this.foldersFor(ctx.documentId);
-    if (!folders) throw new AicError('UNSUPPORTED_CAPABILITY', 'This work does not use a work folder', 'folder_unavailable');
+    const folders = this.needFolders();
     const { o, latest } = await this.folderOutput(ctx, id);
     if (!latest) throw new AicError('INVALID_STATE', `A later save wrote over ${o.path}, so output ${id} is no longer watched`, 'output_superseded');
     const set = await folders.folderOf(ctx.documentId);
@@ -712,11 +747,123 @@ export class ConceptScreens {
     const folder = await folders.realFolder(set);
     const file = await folders.resolve(folder, o.path!);
     const now = file ? await folders.digestOf(file) : null;
-    if (!file || !now) throw mismatchError({ ...watchedOutput(o), state: 'missing' });
+    if (!file || !now) throw mismatchError({ ...watchedOutput(folderOnlyOutput(o)), state: 'missing' });
     if (now.digest !== o.digest) await this.tx(ctx, (tx) => tx.setOutputFile(o.id, now.digest, now.bytes));
-    folders.note(ctx.documentId, watchedOutput(o), null);
+    folders.note(ctx.documentId, watchedOutput(folderOnlyOutput(o)), null);
     this.engine.onNotice(ctx.documentId, 'output', o.id);
     return { output: o.id, path: o.path!, bytes: now.bytes, summary: `Accepted the content of ${o.path} in the work folder as output ${o.id}` };
+  }
+
+  /**
+   * DB 의 결과물을 작업 폴더의 aic-outputs/ 에 사본으로 쓴다(work-folder.md 2절 13번, 15절 4번, rawdev 2026-12-03 "사용자가 ai 결과물을 저장하고 싶으면
+   * 작업 폴더에 저장해"). 사람의 [폴더에 저장](POST .../folder/save, 사람의 키로만)과 AI 의 save_output(to_folder, output)이 부른다. 원본은 DB 에 남는다.
+   * 바이트는 내려받기와 같다(파일을 가리키는 결과물은 원본을 합친다). 이름은 결과물의 이름이고, 덮어쓰기와 " (2)" 는 writeToFolder 가 정한다. 폴더가
+   * 아직 없으면 기본 폴더를 만든다. 사본은 이 컴퓨터의 것으로 결과물의 줄에 적고(OutputRow.copies, 한 컴퓨터에 하나), 경로마다 가장 나중의 것을
+   * 지켜본다(15절 5번). 이미 폴더에만 둔 결과물(10MB 를 넘는 것, 1.0.0 과 1.1.0 이 쓴 것)은 사본을 쓰지 않고 그 경로를 돌려준다(already).
+   */
+  async copyToFolder(ctx: RequestContext, id: unknown): Promise<CopiedOutput> {
+    const folders = this.needFolders();
+    if (typeof id !== 'string' || id === '') throw new AicError('INVALID_INPUT', 'output must be the id of a saved output (such as out3)');
+    const o = await this.tx(ctx, (tx) => tx.output(id));
+    if (!o) throw new AicError('TARGET_NOT_FOUND', `Output ${id} is not in this work`);
+    if (o.path) {
+      const full = await folders.fullPath(ctx.documentId, o.path);
+      return { output: o.id, fileName: o.fileName, bytes: o.bytes, path: o.path, full_path: full, renamed: false, already: true, summary: `Output ${o.id} (${o.fileName}) is already a file in the work folder at ${o.path}, so no copy was written` };
+    }
+    const file = await this.outputFile(ctx, id);
+    if (!file) throw new AicError('INVALID_STATE', `The content of output ${id} is not in this storage, so no copy was written`, 'output_missing');
+    const written = await this.writeToFolder(ctx, folders, o.fileName, file.body);
+    const copy: OutputCopy = { computer: folders.computer, path: written.path, digest: written.digest, bytes: written.bytes, at: new Date().toISOString(), ...(written.commit ? { commit: written.commit } : {}) };
+    await this.tx(ctx, async (tx) => {
+      const cur = await tx.output(id);
+      if (!cur) throw new AicError('TARGET_NOT_FOUND', `Output ${id} is not in this work`);
+      await tx.setOutputCopies(id, [...(cur.copies ?? []).filter((c) => c.computer !== folders.computer), copy]);
+    });
+    folders.note(ctx.documentId, watchedOutput(copyOutput(o, copy)), null);
+    this.engine.onNotice(ctx.documentId, 'output', id);
+    const full = await folders.fullPath(ctx.documentId, written.path);
+    const renamed = written.renamed
+      ? `. A different file named ${o.fileName} was already in ${OUTPUTS_DIR}/ (changed outside AIC, or not written by AIC), so it was not overwritten and the copy was written as ${written.fileName}`
+      : '';
+    return {
+      output: id,
+      fileName: written.fileName,
+      bytes: written.bytes,
+      path: written.path,
+      full_path: full,
+      renamed: written.renamed,
+      summary: `Wrote a copy of output ${id} (${o.fileName}) to ${written.path} in the work folder${renamed}. The original stays in AIC`,
+    };
+  }
+
+  /** 이 컴퓨터가 지켜보는 결과물의 사본 하나(경로마다 가장 나중의 것). 사본이 없거나 뒤에 같은 경로에 다른 것을 썼으면 던진다. */
+  private async watchedCopy(ctx: RequestContext, folders: WorkFolders, id: string): Promise<{ o: OutputRow; copy: OutputCopy; latest: boolean }> {
+    const found = await this.tx(ctx, async (tx) => {
+      const o = await tx.output(id);
+      if (!o) return null;
+      const copy = o.copies?.find((c) => c.computer === folders.computer) ?? null;
+      const latest = copy !== null && this.latestInFolder(await tx.outputs()).some((x) => x.kind === 'copy' && x.row.id === id);
+      return { o, copy, latest };
+    });
+    if (!found) throw new AicError('TARGET_NOT_FOUND', `Output ${id} is not in this work`);
+    if (!found.copy) throw new AicError('INVALID_INPUT', `Output ${id} has no copy in the work folder on this computer`, 'not_folder_copy');
+    return { o: found.o, copy: found.copy, latest: found.latest };
+  }
+
+  /**
+   * [DB 에서 다시 쓰기](work-folder.md 15절 5번). 사람의 키로만 받는다(server.ts). 이 컴퓨터의 사본이 없어지거나 바뀌었을 때 DB 의 원본으로 그 경로에
+   * 다시 쓴다. 사람이 고른 것이므로 폴더의 파일을 덮어쓴다(화면이 먼저 묻는다). 다시 쓴 바이트가 적힌 것과 다르면(파일을 가리키는 결과물이 가리키는
+   * 파일이 바뀐 때) 사본의 digest 와 크기를 새 것으로 고친다. 뒤에 같은 경로에 다른 것을 썼으면 그 파일을 덮어쓰지 않는다.
+   */
+  async rewriteCopy(ctx: RequestContext, id: string): Promise<{ output: string; path: string; bytes: number; summary: string }> {
+    const folders = this.needFolders();
+    const { o, copy, latest } = await this.watchedCopy(ctx, folders, id);
+    if (!latest) throw new AicError('INVALID_STATE', `A later save wrote over ${copy.path}, so the copy of output ${id} is not written there again. Save it to the folder again from the Saved files list`, 'copy_superseded');
+    const set = await folders.folderOf(ctx.documentId);
+    if (!set) throw new AicError('INVALID_STATE', 'No work folder is set for this work on this computer', 'folder_not_set');
+    const folder = await folders.realFolder(set);
+    // 경로의 모양과, 있는 파일이면 그 실제 경로가 폴더 안인지 본다
+    await folders.resolve(folder, copy.path);
+    if (!copy.path.startsWith(`${OUTPUTS_DIR}/`)) throw new AicError('INVALID_STATE', `${copy.path} is not in ${OUTPUTS_DIR}/`, 'folder_path_unsafe');
+    const dir = await folders.place(folder, OUTPUTS_DIR);
+    const target = path.join(dir, ...copy.path.split('/').slice(1));
+    await fs.promises.mkdir(path.dirname(target), { recursive: true });
+    const file = await this.outputFile(ctx, id);
+    if (!file) throw new AicError('INVALID_STATE', `The content of output ${id} is not in this storage, so the copy was not written again`, 'output_missing');
+    const w = await writeAtomic(target, file.body);
+    await folders.remember(target, w.digest);
+    const next: OutputCopy = { ...copy, digest: w.digest, bytes: w.bytes };
+    const same = w.digest === copy.digest;
+    if (!same) {
+      await this.tx(ctx, async (tx) => {
+        const cur = await tx.output(id);
+        if (cur) await tx.setOutputCopies(id, (cur.copies ?? []).map((c) => (c.computer === folders.computer ? next : c)));
+      });
+    }
+    folders.note(ctx.documentId, watchedOutput(copyOutput(o, next)), null);
+    this.engine.onNotice(ctx.documentId, 'output', id);
+    return {
+      output: id,
+      path: copy.path,
+      bytes: w.bytes,
+      summary: `Wrote the copy of output ${id} to ${copy.path} again from the original in AIC${same ? '' : '. The new file differs from the copy recorded before (a file it uses changed), so the record now points to the new file'}`,
+    };
+  }
+
+  /**
+   * [그대로 두기](work-folder.md 15절 5번). 사람의 키로만 받는다. 이 컴퓨터의 사본을 더 지켜보지 않는다(결과물의 줄에서 사본을 뺀다). 폴더의 파일은
+   * 그대로 둔다. 원본은 DB 에 있으므로 잃는 것이 없고, 다시 [폴더에 저장] 하면 새 사본을 쓴다.
+   */
+  async leaveCopy(ctx: RequestContext, id: string): Promise<{ output: string; path: string; summary: string }> {
+    const folders = this.needFolders();
+    const { o, copy } = await this.watchedCopy(ctx, folders, id);
+    await this.tx(ctx, async (tx) => {
+      const cur = await tx.output(id);
+      if (cur) await tx.setOutputCopies(id, (cur.copies ?? []).filter((c) => c.computer !== folders.computer));
+    });
+    folders.note(ctx.documentId, watchedOutput(copyOutput(o, copy)), null);
+    this.engine.onNotice(ctx.documentId, 'output', id);
+    return { output: id, path: copy.path, summary: `AIC no longer watches the copy of output ${id} at ${copy.path}. The file in the work folder was left as it is, and the original stays in AIC` };
   }
 
   /**
@@ -785,20 +932,16 @@ export class ConceptScreens {
           summary: `File ${id}: ${fileName} (${bytes} bytes${pixels}, base ${made.latest}${made.look ? `, view ${JSON.stringify(made.look)}` : ''})`,
         };
       };
-      let out: Awaited<ReturnType<typeof store>> & { reduced?: number; path?: string };
-      // 보관 작업은 원래 작업의 폴더에 쓴다. 원래 작업이 폴더를 쓰지 않는 저장소에 있으면 지금처럼 DB 에 둔다(work-folder.md 12절)
-      const maybe = this.foldersFor(ctx.documentId);
-      const folders = maybe && (await maybe.usesFolder(ctx.documentId)) ? maybe : null;
-      if (folders) {
-        // 작업 폴더를 쓰는 작업은 결과 파일을 폴더의 aic-outputs/ 에 쓰고, DB 에는 그 사실과 다시 만들 글만 둔다(work-folder.md 4절 3번, 9절 1번, 3번).
-        // 폴더가 정해지지 않았으면 기본 폴더를 이때 만든다(2절 11번)
-        const made = await this.tx(ctx, prepare);
-        const textBytes = Buffer.byteLength(made.content, 'utf8');
-        if (!size && textBytes > MAX_ARTIFACT_BYTES) throw new AicError('RESOURCE_LIMIT', `The output is too large (${textBytes} bytes, limit ${MAX_ARTIFACT_BYTES} bytes)`);
-        const file = await this.outputBody(ctx, made.content, made.assets, size, true);
+      // 바이트가 10MB(largeBytes) 를 넘는 결과물은 DB 에 들어갈 수 없으므로 작업 폴더의 aic-outputs/ 에만 쓰고, DB 에는 그 사실과 다시 만들 글만
+      // 둔다(work-folder.md 2절 14번, 15절 3번). 견주는 바이트는 DB 가 지닐 것(PNG 의 바이트, 글)이다. 파일을 가리키는 결과물은 글과 파일 목록만 DB 에
+      // 두므로 지금처럼 DB 다. 보관 작업은 원래 작업의 폴더에 쓰고, 폴더가 정해지지 않았으면 기본 폴더를 이때 만든다(2절 11번). 폴더 기능이 없는 코어는
+      // 지금처럼 DB 에 둔다
+      const folders = this.engine.workFolders;
+      const large = (bytes: number) => folders !== null && bytes > this.engine.fileLimits.largeBytes;
+      const storeInFolder = async (made: Awaited<ReturnType<typeof prepare>>, file: { body: Buffer | Readable; width?: number; height?: number }) => {
         const name = file.width ? safeFileName(`${String(made.fileName ?? '').replace(/\.svg$/i, '')}-${file.width}x${file.height}`, format) : safeFileName(made.fileName, format);
-        const written = await this.writeToFolder(ctx, folders, name, file.body);
-        out = await this.tx(ctx, async (tx) => {
+        const written = await this.writeToFolder(ctx, folders!, name, file.body);
+        return this.tx(ctx, async (tx) => {
           const id = await tx.nextId('out');
           const text = await tx.putBlob(made.content);
           await tx.insertOutput({
@@ -832,18 +975,27 @@ export class ConceptScreens {
             bytes: written.bytes,
             ...(file.width ? { width: file.width, height: file.height } : {}),
             path: written.path,
-            summary: `File ${id}: ${written.fileName} (${written.bytes} bytes${pixels}, base ${made.latest}${made.look ? `, view ${JSON.stringify(made.look)}` : ''}), written to ${written.path} in the work folder${renamed}`,
+            summary: `File ${id}: ${written.fileName} (${written.bytes} bytes${pixels}, base ${made.latest}${made.look ? `, view ${JSON.stringify(made.look)}` : ''}), over ${sizeText(this.engine.fileLimits.largeBytes)}, so it was written only to ${written.path} in the work folder${renamed}`,
           };
         });
-        if (file.reduced > 0) out = { ...out, reduced: file.reduced, summary: `${out.summary}. ${counted(file.reduced, 'file')} ${file.reduced === 1 ? 'was' : 'were'} drawn with reduced pictures instead of the originals` };
-      } else if (!size) {
+      };
+      const withReduced = <T extends { summary: string }>(o: T, reduced: number): T & { reduced?: number } =>
+        reduced > 0 ? { ...o, reduced, summary: `${o.summary}. ${counted(reduced, 'file')} ${reduced === 1 ? 'was' : 'were'} drawn with reduced pictures instead of the originals` } : o;
+      let out: Awaited<ReturnType<typeof store>> & { reduced?: number; path?: string };
+      if (!size) {
         // 파일을 가리키지 않으면 지금처럼 저장 작업 하나다. 가리키면 합칠 것이 있는지와 합친 크기를 저장 작업 밖에서 본 뒤 저장한다
         const first = await this.tx(ctx, async (tx) => {
           const made = await prepare(tx);
-          return { made, stored: made.assets.length ? null : await store(tx, made, null) };
+          return { made, stored: made.assets.length || large(Buffer.byteLength(made.content, 'utf8')) ? null : await store(tx, made, null) };
         });
+        const textBytes = Buffer.byteLength(first.made.content, 'utf8');
         if (first.stored) out = first.stored;
-        else {
+        else if (large(textBytes)) {
+          // 글의 한도(MAX_ARTIFACT_BYTES)가 10MB 보다 작아 지금은 일어나지 않는다. 한도를 낮춘 코어(시험)에서도 규칙대로 폴더에 쓴다
+          if (textBytes > MAX_ARTIFACT_BYTES) throw new AicError('RESOURCE_LIMIT', `The output is too large (${textBytes} bytes, limit ${MAX_ARTIFACT_BYTES} bytes)`);
+          const file = await this.outputBody(ctx, first.made.content, first.made.assets, null, true);
+          out = withReduced(await storeInFolder(first.made, file), file.reduced);
+        } else {
           const sources = await this.files.sources(ctx, first.made.assets, 'file');
           ConceptScreens.requireSources(sources, first.made.assets);
           checkMergedSize(first.made.content, sources);
@@ -854,9 +1006,9 @@ export class ConceptScreens {
         if (made.assets.length) ConceptScreens.requireSources(await this.files.sources(ctx, made.assets, 'file'), made.assets);
         // 파일로 저장하는 PNG 는 AI 가 읽는 그림보다 큰 한도다(사진 같은 그림의 4096 은 8MB 를 넘는다)
         const { png: image, reduced } = await this.drawPng(ctx, made.content, made.assets, 'drawOriginal', size, MAX_SAVED_PNG_BYTES);
-        out = await this.tx(ctx, (tx) => store(tx, made, image));
+        out = large(image.bytes.length) ? await storeInFolder(made, { body: image.bytes, width: image.width, height: image.height }) : await this.tx(ctx, (tx) => store(tx, made, image));
         // 원본 대신 줄인 그림으로 그린 파일(원본을 지웠거나, 그리기에 너무 큰 원본)이 있으면 그 수를 답에 싣는다(37절 9번). 화면은 이 수로 알린다
-        if (reduced > 0) out = { ...out, reduced, summary: `${out.summary}. ${counted(reduced, 'file')} ${reduced === 1 ? 'was' : 'were'} drawn with reduced pictures instead of the originals` };
+        out = withReduced(out, reduced);
       }
       if (created) this.engine.onNotice(ctx.documentId, 'output', created);
       return out;
@@ -865,8 +1017,13 @@ export class ConceptScreens {
     }
   }
 
+  /** 저장한 결과물 목록. 이 컴퓨터가 지켜보는 사본이 있는 결과물에는 그 경로(copy)를 함께 싣는다(work-folder.md 15절 4번). */
   listOutputs(ctx: RequestContext): Promise<OutputListItem[]> {
-    return this.tx(ctx, async (tx) => (await tx.outputs()).map(outputItem));
+    return this.tx(ctx, async (tx) => {
+      const outputs = await tx.outputs();
+      const copies = new Map(this.latestInFolder(outputs).flatMap((e) => (e.kind === 'copy' ? [[e.row.id, e.path] as const] : [])));
+      return outputs.map((o) => ({ ...outputItem(o), ...(copies.has(o.id) ? { copy: copies.get(o.id)! } : {}) }));
+    });
   }
 
   /**
@@ -880,10 +1037,10 @@ export class ConceptScreens {
     const folderRow = await this.tx(ctx, async (tx) => (await tx.output(id))?.path ?? null);
     if (folderRow) {
       const { o, text, latest } = await this.folderOutput(ctx, id);
-      const folders = this.foldersFor(ctx.documentId);
+      const folders = this.engine.workFolders;
       if (folders && latest) {
         try {
-          const f = await folders.original(ctx.documentId, watchedOutput(o));
+          const f = await folders.original(ctx.documentId, watchedOutput(folderOnlyOutput(o)));
           return { mediaType: o.mediaType, fileName: o.fileName, length: f.bytes, reduced: 0, missing: 0, body: fs.createReadStream(f.file) };
         } catch (e) {
           if (!(e instanceof AicError)) throw e;

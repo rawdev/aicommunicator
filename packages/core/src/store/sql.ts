@@ -32,6 +32,7 @@ import {
   type RevisionWithChanges,
   type SelectionRow,
   type ConceptSelectionRow,
+  type OutputCopy,
   type OutputFileAsset,
   type OutputRemake,
   type OutputRow,
@@ -238,8 +239,8 @@ CREATE TABLE IF NOT EXISTS large_files (digest TEXT NOT NULL, seq INTEGER NOT NU
 
 /**
  * 작업 폴더(work-folder.md 4절 4번, rawdev 2026-12-03). 작업마다 컴퓨터마다 한 줄이고 computer 는 그 컴퓨터의 data 폴더에 처음 한 번 만드는 무작위
- * id(folder.ts 의 computerId)다. 경로에 사람의 폴더 이름이 들어 있으므로 어떤 내보내기에도 넣지 않고 가져오기도 받지 않는다(transfer.ts). 서버 DB
- * 저장소도 스키마를 같게 하려고 표를 두지만 쓰지 않는다(2절 9번).
+ * id(folder.ts 의 computerId)다. 경로에 사람의 폴더 이름이 들어 있으므로 어떤 내보내기에도 넣지 않고 가져오기도 받지 않는다(transfer.ts). 네 DB
+ * 종류의 저장소가 모두 쓴다(2절 17번, 15절 8번). 서버 DB 저장소의 작업도 그 사람의 코어가 도는 컴퓨터마다 한 줄이다.
  */
 const SCHEMA_12 = `
 CREATE TABLE IF NOT EXISTS work_folders (
@@ -313,6 +314,9 @@ export const MIGRATIONS: Migration[] = [
       ['outputs', ['path TEXT', 'remake TEXT', 'vcs_commit TEXT']],
     ],
   },
+  // 결과물의 사본(work-folder.md 15절 4번, 5번, rawdev 2026-12-03 "사용자가 ai 결과물을 저장하고 싶으면 작업 폴더에 저장해"). DB 의 결과물을 작업 폴더에
+  // 쓴 사본의 목록(JSON, 컴퓨터마다 하나)이다. 옛 줄과 사본이 없는 줄은 null 이다
+  { version: 13, columns: [['outputs', ['copies TEXT']]] },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
@@ -361,6 +365,12 @@ export interface SqlConn {
 }
 
 const parse = (s: string | null | undefined): unknown => (s === null || s === undefined ? null : JSON.parse(s));
+/** 결과물의 사본 하나(OutputCopy)의 모양인가. */
+const isOutputCopy = (v: unknown): v is OutputCopy => {
+  if (typeof v !== 'object' || v === null) return false;
+  const c = v as Record<string, unknown>;
+  return typeof c.computer === 'string' && typeof c.path === 'string' && typeof c.digest === 'string' && typeof c.bytes === 'number' && typeof c.at === 'string' && (c.commit === undefined || typeof c.commit === 'string');
+};
 /** 색인 한 줄을 참조로. 무른 참조만 soft 를 단다. */
 const refOf = (r: Row): ContentRef => ({
   from: r.record as string,
@@ -1999,7 +2009,7 @@ export class SqlDocTx implements DocTx {
 
   async insertOutput(o: OutputRow): Promise<void> {
     await this.run(
-      'INSERT INTO outputs (document, id, instance, base, format, media_type, file_name, digest, bytes, basis, created_by, created_at, assets, path, remake, vcs_commit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO outputs (document, id, instance, base, format, media_type, file_name, digest, bytes, basis, created_by, created_at, assets, path, remake, vcs_commit, copies) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       this.documentId,
       o.id,
       o.instance,
@@ -2016,12 +2026,16 @@ export class SqlDocTx implements DocTx {
       o.path ?? null,
       o.remake ? JSON.stringify(o.remake) : null,
       o.vcsCommit ?? null,
+      o.copies?.length ? JSON.stringify(o.copies) : null,
     );
   }
 
   private toOutput(r: Row): OutputRow {
     const assets = parse(r.assets as string | null) as OutputFileAsset[] | null;
     const remake = parse((r.remake as string | null) ?? null) as OutputRemake | null;
+    // 사본의 목록은 모양이 맞는 것만 읽는다(가져온 파일의 줄은 무엇이든 적을 수 있다)
+    const listed = parse((r.copies as string | null) ?? null);
+    const copies = Array.isArray(listed) ? listed.filter(isOutputCopy) : [];
     return {
       id: r.id as string,
       instance: r.instance as string,
@@ -2038,11 +2052,16 @@ export class SqlDocTx implements DocTx {
       ...(typeof r.path === 'string' ? { path: r.path } : {}),
       ...(remake && typeof remake.text === 'string' ? { remake } : {}),
       ...(typeof r.vcs_commit === 'string' ? { vcsCommit: r.vcs_commit } : {}),
+      ...(copies.length ? { copies } : {}),
     };
   }
 
   async setOutputFile(id: string, digest: string, bytes: number): Promise<void> {
     await this.run('UPDATE outputs SET digest = ?, bytes = ? WHERE document = ? AND id = ?', digest, bytes, this.documentId, id);
+  }
+
+  async setOutputCopies(id: string, copies: OutputCopy[]): Promise<void> {
+    await this.run('UPDATE outputs SET copies = ? WHERE document = ? AND id = ?', copies.length ? JSON.stringify(copies) : null, this.documentId, id);
   }
 
   async workFolder(computer: string): Promise<{ path: string; setAt: string } | null> {

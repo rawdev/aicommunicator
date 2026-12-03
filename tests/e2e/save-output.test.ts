@@ -140,16 +140,20 @@ async function sequenceWork(plugin: string, op: 'node.add' | 'task.add', title: 
   return { doc: w.doc, a, c: w.ids.$c };
 }
 
-test('save_output 은 도구 목록에 있고 base 를 받지 않는다. 설명과 GUIDE 에 사람의 저장과 같다는 것, 작업 폴더의 aic-outputs/ 에 쓴다는 것과 덮어쓰기 규칙이 있다', async () => {
+test('save_output 은 도구 목록에 있고 base 를 받지 않는다. 설명과 GUIDE 에 사람의 저장과 같다는 것, AIC 에 두고 사람이 파일로 원할 때만 작업 폴더의 aic-outputs/ 에 사본을 쓴다는 것과 덮어쓰기 규칙이 있다', async () => {
   const tool = (await ai.listTools()).tools.find((t) => t.name === 'save_output');
   assert.ok(tool, '도구가 있다');
-  assert.deepEqual(Object.keys(tool.inputSchema.properties ?? {}).sort(), ['document', 'doing', 'done', 'format', 'instance', 'scale', 'size', 'tip', 'view']);
+  assert.deepEqual(Object.keys(tool.inputSchema.properties ?? {}).sort(), ['document', 'doing', 'done', 'format', 'instance', 'output', 'scale', 'size', 'tip', 'to_folder', 'view']);
   const d = tool.description ?? '';
-  // 작업 폴더(work-folder.md 9절 3번): 결과 파일은 폴더의 aic-outputs/ 에 쓰고, 코어가 마지막에 쓴 그대로인 파일만 덮어쓴다
+  // 작업 폴더(work-folder.md 15절 3번, 4번): 결과물은 AIC 에 두고, 10MB 를 넘는 것과 사람이 파일로 원한 사본만 폴더의 aic-outputs/ 에 쓰며, 코어가
+  // 마지막에 쓴 그대로인 파일만 덮어쓴다
   for (const s of [
     "the same as the save button on the person's screen",
     'Each save makes a new output record',
-    'written to aic-outputs/ of the work folder',
+    'AIC keeps it',
+    'Only an output larger than 10MB (a large png) is written to aic-outputs/ of the work folder instead',
+    'Give to_folder: true only when the person wants the file in the work folder',
+    'To write a copy of an output you already saved, give output with its id and nothing else',
     'overwritten only if it is still exactly what AIC wrote last',
     'Saved files list of the Outputs tab',
     'You cannot choose the path',
@@ -160,7 +164,8 @@ test('save_output 은 도구 목록에 있고 base 를 받지 않는다. 설명�
   ]) {
     assert.ok(d.includes(s), `${s} / ${d}`);
   }
-  assert.ok(GUIDE.includes('- When the person asks for a file of a screen (for example the moving SVG of a playback sequence), save it with save_output. For a work with a work folder it is written to aic-outputs/ there'), GUIDE);
+  assert.ok(GUIDE.includes('- When the person asks for a file of a screen (for example the moving SVG of a playback sequence), save it with save_output. AIC keeps it'), GUIDE);
+  assert.ok(GUIDE.includes('Only when the person wants the file in the work folder, give to_folder: true'), GUIDE);
 });
 
 test('AI 가 마인드맵을 svg 로 저장한다. 기본 형식은 svg 이고, 같은 기준의 사람 저장과 바이트까지 같으며, 저장한 파일 목록에 AI 가 저장한 것으로 든다', async () => {

@@ -114,8 +114,12 @@ export async function queryRows(kind: ServerDb['kind'], place: TestSchema, sql: 
     const client = new pg.Client({ connectionString: TEST_DSN });
     try {
       await client.connect();
-      await client.query(`SET search_path TO ${place.name}`);
-      return (await client.query(sql)).rows;
+      // 연결 풀 서버(트랜잭션 모드)는 문장마다 다른 연결로 보낼 수 있어 세션의 SET 이 다음 문장에 남지 않는다. 한 트랜잭션 안에서 SET LOCAL 로 돌린다
+      await client.query('BEGIN');
+      await client.query(`SET LOCAL search_path TO ${place.name}`);
+      const rows = (await client.query(sql)).rows;
+      await client.query('COMMIT');
+      return rows;
     } catch (e) {
       throw hidden(e, TEST_DSN);
     } finally {

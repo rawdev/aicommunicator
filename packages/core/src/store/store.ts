@@ -472,6 +472,24 @@ export interface OutputRow {
   remake?: OutputRemake;
   /** 결과 파일을 쓸 때 작업 폴더가 git 저장소였으면 그때의 커밋 id(work-folder.md 8절 2번). */
   vcsCommit?: string;
+  /**
+   * DB 의 결과물을 작업 폴더의 aic-outputs/ 에 쓴 사본(마이그레이션 13, work-folder.md 15절 4번, 5번). 컴퓨터마다 하나다. 원본은 digest 의 blob 이고
+   * 사본은 사람이 파일로 갖고 싶어서 쓴 것이다. 사본이 없어지거나 바뀌면 그 컴퓨터의 코어가 띠로 알리고 DB 에서 다시 쓸 수 있다. 없으면 칸이 없다.
+   */
+  copies?: OutputCopy[];
+}
+
+/**
+ * 결과물의 사본 하나(OutputRow.copies). computer 는 쓴 컴퓨터의 id(folder.ts 의 computerId)이고 그 컴퓨터의 코어만 이 사본을 지켜본다(작업 폴더는
+ * 컴퓨터마다다). path 는 작업 폴더 안의 상대 경로, digest 와 bytes 는 쓴 파일의 것, at 은 쓴 때, commit 은 그때의 git 커밋 id 다.
+ */
+export interface OutputCopy {
+  computer: string;
+  path: string;
+  digest: string;
+  bytes: number;
+  at: string;
+  commit?: string;
 }
 
 /**
@@ -748,6 +766,8 @@ export interface DocTx {
   setWorkFileFolder(f: WorkFileRow): Promise<void>;
   /** 폴더에 쓴 결과 파일의 digest 와 크기를 바꾼다([AIC 에 반영], [다시 만들기] 로 다른 바이트가 났을 때). */
   setOutputFile(id: string, digest: string, bytes: number): Promise<void>;
+  /** 결과물의 사본 목록을 바꾼다(work-folder.md 15절 4번). 빈 목록이면 칸을 비운다. */
+  setOutputCopies(id: string, copies: OutputCopy[]): Promise<void>;
   /** 이 작업의 그 컴퓨터의 작업 폴더(work_folders, 마이그레이션 12). 없으면 null 이다. */
   workFolder(computer: string): Promise<{ path: string; setAt: string } | null>;
   /** 이 작업의 그 컴퓨터의 작업 폴더를 적는다. 있으면 바꾼다. */

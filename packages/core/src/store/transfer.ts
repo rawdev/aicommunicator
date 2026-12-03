@@ -1041,6 +1041,11 @@ async function importSqlite(into: Storage, file: string, opts: SqliteImportOptio
           Number(r[largeAt]) === 1 && r[removedAt] === null && (locationAt < 0 || r[locationAt] !== 'folder') && !opts.largePresent?.has(r[digestAt] as string) ? r.map((v, i) => (i === removedAt ? now : v)) : r,
         );
       }
+      // 결과물의 사본(outputs.copies)은 쓴 컴퓨터의 작업 폴더의 것이라 받지 않는다(work-folder.md 15절 4번). 원본은 결과물의 줄과 blob 으로 함께 온다
+      if (name === 'outputs') {
+        const copiesAt = t.columns.indexOf('copies');
+        if (copiesAt >= 0) rows = rows.map((r) => (r[copiesAt] === null ? r : r.map((v, i) => (i === copiesAt ? null : v))));
+      }
       rewritten.push({ table: name, columns: t.columns, rows });
     }
     const addedPeople = people.rows.filter((r) => participants.added.some((p) => p.id === r[pid]));

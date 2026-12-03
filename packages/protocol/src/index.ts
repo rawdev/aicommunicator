@@ -1308,8 +1308,10 @@ export interface OutputListItem {
   bytes: number;
   createdBy: string;
   createdAt: string;
-  /** 작업 폴더에 쓴 결과 파일이면 폴더 안의 상대 경로(work-folder.md 9절 3번). */
+  /** 작업 폴더에만 둔 결과 파일이면 폴더 안의 상대 경로(work-folder.md 15절 3번, 10번). */
   path?: string;
+  /** 이 컴퓨터의 작업 폴더에 쓴 사본이 있으면 그 상대 경로(work-folder.md 15절 4번). 원본은 DB 에 있다. */
+  copy?: string;
 }
 
 /** 플러그인 화면이 읽는 결과물 목록의 한 줄(030 7절, 033 4.2절). instance 는 그 결과물을 만든 개념 인스턴스다. */

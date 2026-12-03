@@ -229,6 +229,15 @@ describe('서버 DB 방언: SQLite 에서 보낸 SQL 을 모두 옮긴다', () =
       const a = await openStorage(`sqlite:${path.join(dir, 'a.sqlite')}`);
       await fillEveryTable(a, 'all-1');
       await readEverything(a, 'all-1');
+      // 작업 폴더의 줄과 결과물의 사본(work-folder.md 15절 8번). 서버 DB 저장소의 작업도 같은 문장을 쓴다
+      await a.transaction('all-1', async (tx) => {
+        await tx.setWorkFolder('c'.repeat(32), '/work/all-1', '2026-12-03T00:00:00.000Z');
+        await tx.setWorkFolder('c'.repeat(32), '/work/all-1b', '2026-12-03T00:00:01.000Z');
+        await tx.workFolder('c'.repeat(32));
+        await tx.setOutputCopies('out2', [{ computer: 'c'.repeat(32), path: 'aic-outputs/out2.html', digest: 'd'.repeat(64), bytes: 12, at: '2026-12-03T00:00:02.000Z' }]);
+        await tx.output('out2');
+        await tx.setOutputCopies('out2', []);
+      });
       // 엔진의 일: 조작, 메모, 합치기, 되돌리기, 읽기
       const w = await world(`sqlite:${path.join(dir, 'w.sqlite')}`);
       const s = await sample(w);
@@ -271,6 +280,7 @@ describe('서버 DB 방언: SQLite 에서 보낸 SQL 을 모두 옮긴다', () =
     const shared = [...seen].filter((sql) => !/sqlite_master|PRAGMA|WHERE rowid > \?/.test(sql));
     assert.ok(shared.length >= 120, `모은 문장이 ${shared.length}개다`);
     assert.ok(shared.some((sql) => /INSERT OR IGNORE INTO ref_index/.test(sql)) && shared.some((sql) => /ON CONFLICT/.test(sql)) && shared.some((sql) => /RETURNING/.test(sql)));
+    assert.ok(shared.some((sql) => /INSERT INTO work_folders/.test(sql)) && shared.some((sql) => /UPDATE work_folders/.test(sql)) && shared.some((sql) => /SET copies/.test(sql)), '작업 폴더의 문장도 옮긴다');
     const sqliteOnly = /\bINSERT OR\b|\bON CONFLICT\b|\bRETURNING\b|\browid\b/i;
     const bare = (text: string) => text.replace(/'(?:[^']|'')*'|"(?:[^"]|"")*"/g, '');
     for (const sql of shared) {

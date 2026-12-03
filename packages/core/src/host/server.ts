@@ -528,11 +528,11 @@ export function startCoreServer(opts: {
         return undefined;
       }
       await saveBody(req, file);
-      // 묶음의 작업 폴더 파일(folder/)은 작업 폴더를 쓰는 저장소(SQLite)에 가져올 때 새 작업의 기본 폴더에 푼다(work-folder.md 10절 2번). 임시 폴더는
-      // data 폴더 안에 두고, 가져온 뒤 그 작업의 폴더 자리로 옮겨 정한다. 서버 DB 저장소면 읽지 않는다
+      // 묶음의 작업 폴더 파일(folder/)은 새 작업의 기본 폴더에 푼다(work-folder.md 10절 2번). 임시 폴더는 data 폴더 안에 두고, 가져온 뒤 그 작업의
+      // 폴더 자리로 옮겨 정한다. 저장소 종류와 상관없다(2절 17번, 15절 8번). 폴더 기능이 없는 코어면 읽지 않는다
       const folders = engine.workFolders;
       const folder: ImportFolder | undefined =
-        folders && slot.kind === 'sqlite'
+        folders
           ? {
               stage: () => folders.stageImport(),
               place: async (staged, work) => (await folders.placeImported(starts.places.outerId(slot, work), staged)).folder,
@@ -749,7 +749,7 @@ export function startCoreServer(opts: {
       withFolder && folders
         ? async (rec) => {
             const outer = outerOf(rec.document);
-            if (!outer || !(await folders.usesFolder(outer))) return null;
+            if (!outer) return null;
             try {
               const set = await folders.folderOf(outer);
               if (!set) return null;
@@ -1079,11 +1079,14 @@ export function startCoreServer(opts: {
     // 정한다. 어긋났을 때 고르는 것(받아들이기, 되돌리기, 다시 만들기)은 사람만 한다(5절 3번)
     // - GET .../folder: 이 컴퓨터의 폴더, 기본 폴더, 폴더가 필요한지, 지금 알고 있는 어긋남과 고를 수 있는 것(FolderView)
     // - POST .../folder { path }: 폴더를 정한다. 파일은 옮기지 않고 기록된 파일을 견준 수를 답한다
-    // - POST .../folder/resolve { kind: file | output, id, action: accept | restore | remake }
+    // - POST .../folder/resolve { kind: file | output | copy, id, action: accept | restore | remake | rewrite | leave }. copy 는 결과물의 사본이고
+    //   rewrite([DB 에서 다시 쓰기])와 leave([그대로 두기])만 받는다(15절 5번)
     // - POST .../folder/export-files: DB 의 원본을 폴더의 aic-files/ 에 꺼내 쓰고 그 줄을 폴더의 파일로 바꾼다(11절 2번, aic folder --export-files)
     // - POST .../folder/open { sub?: aic-files | aic-outputs }: 작업 폴더를 이 컴퓨터의 파일 관리자로 연다(12절 27번). 저장소의 [폴더 열기] 와 같은
     //   opts.openFolder 를 쓰고, 없으면 그 경로처럼 404 다. 폴더를 만들지 않고, AI 에게는 여는 방법이 없다
-    const fo = /^\/api\/documents\/([^/]+)\/folder(?:\/(resolve|export-files|open))?$/.exec(url.pathname);
+    // - POST .../folder/save { output }: 결과물 탭의 [폴더에 저장]. DB 의 결과물을 aic-outputs/ 에 사본으로 쓴다(15절 4번). AI 는 save_output 의
+    //   to_folder 와 output 으로 쓴다
+    const fo = /^\/api\/documents\/([^/]+)\/folder(?:\/(resolve|export-files|open|save))?$/.exec(url.pathname);
     if (fo) {
       if (await isAi(participant)) return json(res, 403, { error: 'The person handles the work folder on the screen or with aic folder. The AI sets it with set_work_folder only when the person asks' });
       const fctx: RequestContext = { documentId: decodeURIComponent(fo[1]), participant, tool: { name: 'host' } };
@@ -1100,13 +1103,16 @@ export function startCoreServer(opts: {
         if (!opts.openFolder) return json(res, 404, { error: 'This core does not open folders' });
         return json(res, 200, { ok: opts.openFolder(opened.folder), ...opened });
       }
+      if (fo[2] === 'save') return json(res, 200, { ok: true, ...(await concepts.copyToFolder(fctx, ((await body(req)) as { output?: unknown }).output)) });
       const b = (await body(req)) as { kind?: unknown; id?: unknown; action?: unknown };
       const id = typeof b.id === 'string' ? b.id : '';
       if (b.kind === 'file' && b.action === 'accept') return json(res, 200, { ok: true, ...(await workFiles.acceptFile(fctx, id)) });
       if (b.kind === 'file' && b.action === 'restore') return json(res, 200, { ok: true, ...(await workFiles.restoreFile(fctx, id)) });
       if (b.kind === 'output' && b.action === 'accept') return json(res, 200, { ok: true, ...(await concepts.acceptOutput(fctx, id)) });
       if (b.kind === 'output' && b.action === 'remake') return json(res, 200, { ok: true, ...(await concepts.remakeOutput(fctx, id)) });
-      throw new AicError('INVALID_INPUT', 'kind is file or output, and action is accept or restore for a file, accept or remake for an output');
+      if (b.kind === 'copy' && b.action === 'rewrite') return json(res, 200, { ok: true, ...(await concepts.rewriteCopy(fctx, id)) });
+      if (b.kind === 'copy' && b.action === 'leave') return json(res, 200, { ok: true, ...(await concepts.leaveCopy(fctx, id)) });
+      throw new AicError('INVALID_INPUT', 'kind is file, output or copy, and action is accept or restore for a file, accept or remake for an output, rewrite or leave for a copy');
     }
     // 작업의 파일(rawdev 2026-11-25). 사람 키로만 받는다. AI 는 파일을 직접 읽지 않고 플러그인을 거친다
     const wf = /^\/api\/documents\/([^/]+)\/files(?:\/([^/]+)(?:\/(card|remove|keep|download))?)?$/.exec(url.pathname);

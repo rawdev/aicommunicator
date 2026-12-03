@@ -1,7 +1,8 @@
 // 실제 코어와 실제 호스트 화면으로 동영상 화면을 눌러 본다. npm test 에는 넣지 않는다.
 //   node --import tsx packages/plugin-video/check/core.check.mjs
 // 코어는 이 프로세스 안에서 임시 data 폴더의 SQLite 로 켠다(4320 서버와 data/ 는 쓰지 않는다. 포트는 AIC_PORT, 기본 4561 과 그 다음).
-// 작업 폴더를 쓰므로(engine.workFolders) 화면의 addFile 이 aic-files/ 에 쓰고 readFile({ original: true }) 가 Blob 을 준다.
+// 작업 폴더를 쓰므로(engine.workFolders) 화면의 addFile 이 10MB 를 넘는 파일을 aic-files/ 에 쓰고 readFile({ original: true }) 가 Blob 을 준다. 10MB
+// 까지의 파일은 DB 에 두고 readFile 이 dataUrl 을 준다(work-folder.md 15절 1번, 2번). 이 검사의 영상은 작아서 DB 에 든다.
 // 시험 영상은 ffmpeg 로 만든다(4초, 320x240, 30 fps, testsrc 와 440 Hz 사인파, H.264 + AAC). ffmpeg 가 없으면 2 로 끝난다.
 // 논리는 src/logic.ts 를 메모리 안에서 묶어 올린다. AI 의 조작과 read_selection, read_content 는 코어의 Engine, Generations,
 // ConceptScreens 를 직접 부른다. 사람의 일은 화면에 끌어다 놓기, 누르기, 끌기, 글자 치기로 한다.
@@ -205,19 +206,19 @@ await step('화면이 뜬다: 빈 작업이라 넣는 법을 알리고, 위쪽 �
 });
 
 let src = null;
-await step('사람이 mp4 를 미리 보기에 끌어다 놓으면 작업 폴더의 파일이 되고 source.add 가 저장되며, 화면이 영상을 열어 source.probe 로 길이, 크기, fps, 소리를 적는다', async () => {
+await step('사람이 mp4 를 미리 보기에 끌어다 놓으면 작업의 파일(10MB 까지는 DB)이 되고 source.add 가 저장되며, 화면이 영상을 열어 source.probe 로 길이, 크기, fps, 소리를 적는다', async () => {
   await frame(`(() => { const b = Uint8Array.from(atob(${JSON.stringify(mp4Bytes.toString('base64'))}), (c) => c.charCodeAt(0)); const f = new File([b], 'test.mp4', { type: 'video/mp4' }); const dt = new DataTransfer(); dt.items.add(f); document.getElementById('stage').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true })); return true; })()`);
   const s = await waitFor(async () => { const x = (await screen()).sources[0]; return x && x.meta ? x : null; }, 'source.probe', 30000);
   src = s;
   const files = await storage.transaction(doc, (tx) => tx.workFiles());
   const row = files.find((r) => r.id === s.file);
-  assert.equal(row.location, 'folder', '작업 폴더의 파일이다');
+  assert.equal(row.location, row.bytes > engine.fileLimits.largeBytes ? 'folder' : 'db', '10MB 까지는 DB, 넘으면 작업 폴더의 파일이다(work-folder.md 15절 1번, 2번)');
   assert.equal(row.mediaType, 'video/mp4');
   assert.ok(Math.abs(s.meta.duration - 4) < 0.1, `길이 ${s.meta.duration}`);
   assert.deepEqual([s.meta.width, s.meta.height], [320, 240]);
   assert.equal(s.meta.fps, 30, `fps ${s.meta.fps}`);
   assert.equal(s.meta.hasAudio, true, `소리 ${s.meta.hasAudio}`);
-  console.log(`  원본 ${s.id} ${s.file} ${JSON.stringify(s.meta)}, 폴더 경로 ${row.path}`);
+  console.log(`  원본 ${s.id} ${s.file} ${JSON.stringify(s.meta)}, ${row.location === 'folder' ? `폴더 경로 ${row.path}` : 'DB 의 파일'}`);
 });
 
 await step('AI 가 클립 둘, 장면 전환, 키프레임, 효과, 글자를 넣으면 캔버스에 그려진다: 첫 클립은 색이 있고, 회색 효과의 둘째 클립은 회색이고, 초록 띠의 글자가 그 자리에 보인다', async () => {
@@ -393,7 +394,7 @@ async function pressMake(ms) {
 }
 
 let mp4Made = null;
-await step('AI 가 첫 클립을 두 배 빠르기로, 둘째 클립(회색 효과)을 거꾸로 바꾸고(글자와 장면 전환은 그대로) 사람이 MP4 만들기를 누르면, 진행 막대가 보이고 작업 폴더의 aic-files/ 에 올린 파일을 render.set 으로 적으며 ffprobe 가 H.264, 소리, 크기, fps, 장면 수, 길이를 확인한다', async () => {
+await step('AI 가 첫 클립을 두 배 빠르기로, 둘째 클립(회색 효과)을 거꾸로 바꾸고(글자와 장면 전환은 그대로) 사람이 MP4 만들기를 누르면, 진행 막대가 보이고 작업의 파일로 올린 파일(10MB 까지는 DB, 넘으면 aic-files/)을 render.set 으로 적으며 ffprobe 가 H.264, 소리, 크기, fps, 장면 수, 길이를 확인한다', async () => {
   const s0 = await screen();
   const [a, b] = s0.cp.clips.filter((c) => c.source).sort((x, y) => x.start - y.start);
   await aiApply([{ op: 'clip.update', input: { clip: a.id, speed: 2, ripple: true } }, { op: 'clip.update', input: { clip: b.id, reverse: true } }]);
@@ -412,11 +413,21 @@ await step('AI 가 첫 클립을 두 배 빠르기로, 둘째 클립(회색 효�
   assert.deepEqual([s.render.width, s.render.height, s.render.fps, s.render.duration], [1280, 720, 30, 2.5]);
   const files = await storage.transaction(doc, (tx) => tx.workFiles());
   const row = files.find((r) => r.id === s.render.file);
-  assert.equal(row.location, 'folder');
   assert.equal(row.mediaType, 'video/mp4');
-  assert.match(row.path, /^aic-files\/.+\.mp4$/);
-  const full = await engine.workFolders.fullPath(doc, row.path);
-  assert.ok(full && fs.existsSync(full), `작업 폴더의 파일 ${full}`);
+  // 10MB 까지는 DB 에 두고 넘으면 작업 폴더의 aic-files/ 에 둔다(work-folder.md 15절 1번, 2번). DB 의 파일은 ffprobe 로 보려고 임시 파일로 꺼낸다
+  let full;
+  if (row.bytes > engine.fileLimits.largeBytes) {
+    assert.equal(row.location, 'folder');
+    assert.match(row.path, /^aic-files\/.+\.mp4$/);
+    full = await engine.workFolders.fullPath(doc, row.path);
+    assert.ok(full && fs.existsSync(full), `작업 폴더의 파일 ${full}`);
+  } else {
+    assert.equal(row.location, 'db');
+    const bytes = await storage.transaction(doc, (tx) => tx.blobBytes(row.digest));
+    assert.ok(bytes && bytes.length === row.bytes, 'DB 에 원본이 있다');
+    full = path.join(tmp, 'made-from-db.mp4');
+    fs.writeFileSync(full, bytes);
+  }
   const probe = ffprobe(full);
   const v = probe.streams.find((x) => x.codec_type === 'video');
   const au = probe.streams.find((x) => x.codec_type === 'audio');
@@ -439,7 +450,7 @@ await step('AI 가 첫 클립을 두 배 빠르기로, 둘째 클립(회색 효�
   assert.equal(await frame(`document.querySelector('#bar .mp4').textContent`), 'MP4 up to date');
   mp4Made = { full, render: s.render };
   if (shots) { fs.mkdirSync(shots, { recursive: true }); fs.copyFileSync(full, path.join(shots, 'made.mp4')); fs.copyFileSync(mp4, path.join(shots, 'source.mp4')); }
-  console.log(`  만든 파일 ${row.path} ${probe.format.size} 바이트, 영상 ${end.codec} ${v.profile}, 색 ${v.color_space}/${v.color_range}/${v.color_primaries}/${v.color_transfer} (인코더 ${JSON.stringify(end.color)}), 소리 ${au.codec_name}, ${end.frames} 장면을 ${end.ms}ms(누른 뒤 ${end.wall}ms), JS 힙 최고 ${end.peakHeap ? Math.round(end.peakHeap / 1048576) : '?'}MB`);
+  console.log(`  만든 파일 ${row.path ?? `DB 의 ${row.id}`} ${probe.format.size} 바이트, 영상 ${end.codec} ${v.profile}, 색 ${v.color_space}/${v.color_range}/${v.color_primaries}/${v.color_transfer} (인코더 ${JSON.stringify(end.color)}), 소리 ${au.codec_name}, ${end.frames} 장면을 ${end.ms}ms(누른 뒤 ${end.wall}ms), JS 힙 최고 ${end.peakHeap ? Math.round(end.peakHeap / 1048576) : '?'}MB`);
   await shot('video-mp4.png');
 });
 
@@ -490,7 +501,8 @@ await step('[내려받기]를 누르면 호스트의 downloadFile 이 그 파일
 });
 
 await step('AI 가 ffmpeg 로 만든 mp4 를 작업 폴더에 두고 add_file 로 넣은 뒤 render.set { by: "ai" } 를 보내면 받아지고, 글과 화면이 AI 가 만든 것이라 알린다', async () => {
-  const folder = await engine.workFolders.folderOf(doc);
+  // 작은 파일만 넣은 작업은 아직 폴더가 없다. AI 가 describe_document 의 work_folder.default 에 쓰는 것처럼 기본 폴더를 만든다
+  const folder = await engine.workFolders.ensure(doc);
   assert.ok(folder, '작업 폴더');
   const out = path.join(folder, 'ai-made.mp4');
   const r = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=size=1280x720:rate=30:duration=2.5', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=2.5', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', '-movflags', '+faststart', out], { encoding: 'utf8' });
@@ -498,19 +510,21 @@ await step('AI 가 ffmpeg 로 만든 mp4 를 작업 폴더에 두고 add_file �
   const added = await new WorkFiles(engine, reads).addLocal(ai, out, 'ai-made.mp4');
   engine.onNotice(doc, 'file', added.file.id); // MCP 의 add_file 처럼 사람의 화면에 알린다
   assert.equal(added.file.mediaType, 'video/mp4');
-  assert.ok(added.file.full_path, 'add_file 의 답에 full_path');
+  // 10MB 를 넘으면 그 자리의 파일이고 full_path 가 있다. 10MB 까지는 DB 로 가져오고 full_path 가 없다(work-folder.md 15절 1번)
+  if (added.file.bytes > engine.fileLimits.largeBytes) assert.ok(added.file.full_path, 'add_file 의 답에 full_path');
+  else assert.deepEqual([added.file.location, added.file.full_path], ['db', undefined], 'DB 로 가져온 작은 파일');
   const res = await aiApply([{ op: 'render.set', input: { file: added.file.id, by: 'ai', width: 1280, height: 720, fps: 30, duration: 2.5, audio: 'aac' } }]);
   assert.match(res.summary ?? JSON.stringify(res), /Recorded the finished mp4 file-\d+, made by you: 1280x720 at 30 fps, 2\.5s, AAC sound\. It matches the current edit\. The previous file file-\d+ stays in the work folder\. Tell the person where the file is/);
   const text = (await reads.readConcept(ai, null)).text;
   assert.match(text, /Finished mp4 \(rd1\)( \*)?: file file-\d+ \(ai-made\.mp4, \d+ bytes\).* made by you \(the AI\) with your own tools from the edit text: it matches the preview only as far as you reproduced the edit\. UP TO DATE/);
   await waitFor(() => frame(`(document.querySelector('#bar .mp4').getAttribute('title') || '').includes('made by the AI')`), '화면이 AI 가 만든 파일이라 알림');
-  console.log(`  AI 의 파일 ${added.file.id} ${added.file.full_path}`);
+  console.log(`  AI 의 파일 ${added.file.id} ${added.file.full_path ?? `DB (${added.file.bytes} 바이트)`}`);
 });
 
 if (process.env.AIC_VIDEO_LONG) {
   const secs = Number(process.env.AIC_VIDEO_LONG);
   await step(`긴 영상(${secs}초, 1280x720, 30 fps, 소리 있음) 하나로 MP4 를 만드는 빠르기와 메모리`, async () => {
-    const folder = await engine.workFolders.folderOf(doc);
+    const folder = await engine.workFolders.ensure(doc);
     const long = path.join(folder, 'long.mp4');
     const r = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', `testsrc2=size=1280x720:rate=30:duration=${secs}`, '-f', 'lavfi', '-i', `sine=frequency=330:duration=${secs}`, '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', long], { encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr);

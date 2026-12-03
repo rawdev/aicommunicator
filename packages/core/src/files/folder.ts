@@ -8,7 +8,9 @@
 // 코어가 폴더에 쓰는 곳은 aic-files/, aic-outputs/ 와 맨 위의 표시 파일(.aic-work.json)뿐이다(3절 1번, 3번). 쓸 때는 같은 폴더의 임시 이름에 다
 // 쓴 뒤 이름을 바꾼다(3절 5번). 폴더 안의 경로는 / 로 나눈 상대 경로만 받고, 실제 경로(realpath)가 폴더 밖이면(.., 링크, 접합점) 거절한다.
 // 작업 폴더는 처음 파일을 써야 할 때 기본 폴더(<data 폴더>/works/<작업 id>/)를 만든다. 파일이 없는 작업도 있기 때문이다(2절 11번).
-// 서버 DB 저장소의 작업은 폴더를 쓰지 않는다(2절 9번). 보관 작업은 제 폴더가 없고 원래 작업의 폴더를 그 작업의 일부로 쓴다(12절, ownerOf).
+// 2절 12번부터 18번(rawdev 2026-12-03 "다시 정리하자")으로, 파일과 결과물의 원래 자리는 DB 이고 폴더에는 10MB 를 넘는 파일과 결과물, 사람이 갖고
+// 싶어 쓴 결과물의 사본을 둔다(15절). 작업 폴더는 코어가 정하고 관리하며 저장소 종류와 상관이 없다(2절 17번). 보관 작업은 제 폴더가 없고 원래 작업의
+// 폴더를 그 작업의 일부로 쓴다(12절, ownerOf).
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -17,7 +19,6 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { AicError, type Engine } from '../engine/engine.ts';
-import type { StorageKind } from '../store/routing.ts';
 import type { DocTx } from '../store/store.ts';
 import { localPathProblem } from './local.ts';
 
@@ -399,9 +400,15 @@ export function verifiedStream(file: string, digest: string, rel: string): Reada
 /** 기록된 파일과 폴더가 어긋난 모양(5절 1번). changed 는 digest 가 다르고 missing 은 없다. */
 export type FolderFileState = 'changed' | 'missing';
 
-/** 지켜보는 파일 하나. kind 는 작업의 파일(file-3)인지 코어가 쓴 결과 파일(out2)인지다. */
+/**
+ * 지켜보는 파일의 종류. file 은 작업의 파일(file-3), output 은 폴더에만 둔 결과 파일(out2), copy 는 DB 의 결과물을 폴더에 쓴 사본(id 는 그 결과물의
+ * id, work-folder.md 15절 4번, 5번)이다.
+ */
+export type WatchedKind = 'file' | 'output' | 'copy';
+
+/** 지켜보는 파일 하나. */
 export interface WatchedFile {
-  kind: 'file' | 'output';
+  kind: WatchedKind;
   id: string;
   fileName: string;
   path: string;
@@ -412,7 +419,7 @@ export interface WatchedFile {
 
 /** 어긋난 파일 하나. 화면 위쪽 띠와 AI 의 거절이 같은 사실을 쓴다(5절 2번). */
 export interface FolderMismatch {
-  kind: 'file' | 'output';
+  kind: WatchedKind;
   id: string;
   fileName: string;
   path: string;
@@ -429,8 +436,6 @@ export interface WorkFoldersOptions {
   data: string;
   /** 이 컴퓨터의 id(computerId). */
   computer: string;
-  /** 작업이 있는 저장소의 종류. 모르면(저장소를 고르지 않는 엔진, 시험) SQLite 로 본다. */
-  kindOf?: (documentId: string) => StorageKind | undefined;
   /** 작업이 있는 저장소의 이름. 표시 파일에 적는다. 모르면 Default 다. */
   storageName?: (documentId: string) => string | undefined;
   /** 시험이 기다림을 줄인다. */
@@ -458,7 +463,6 @@ export class WorkFolders {
   readonly computer: string;
   settleMs: number;
   settleMaxMs: number;
-  private readonly kindOf: (documentId: string) => StorageKind | undefined;
   private readonly storageName: (documentId: string) => string | undefined;
   /** 파일마다 마지막으로 본 크기, 수정 시각, digest. 열쇠는 실제 경로다. */
   private readonly seen = new Map<string, { size: number; mtimeMs: number; digest: string }>();
@@ -473,16 +477,9 @@ export class WorkFolders {
   ) {
     this.data = path.resolve(opts.data);
     this.computer = opts.computer;
-    this.kindOf = opts.kindOf ?? (() => undefined);
     this.storageName = opts.storageName ?? (() => undefined);
     this.settleMs = opts.settleMs ?? SETTLE_MS;
     this.settleMaxMs = opts.settleMaxMs ?? SETTLE_MAX_MS;
-  }
-
-  /** 그 작업의 저장소가 작업 폴더를 쓰는가. SQLite 저장소의 작업만 쓴다(2절 9번). 보관 작업은 원래 작업도 써야 한다(usesFolder). */
-  uses(documentId: string): boolean {
-    const k = this.kindOf(documentId);
-    return k === undefined || k === 'sqlite';
   }
 
   /**
@@ -497,13 +494,6 @@ export class WorkFolders {
     const owner = doc.archiveOf ?? documentId;
     this.owners.set(documentId, owner);
     return owner;
-  }
-
-  /** 그 작업이 작업 폴더를 쓰는가. 보관 작업은 자기 저장소와 원래 작업의 저장소가 모두 폴더를 써야 한다(원래 작업의 폴더를 쓰기 때문이다). */
-  async usesFolder(documentId: string): Promise<boolean> {
-    if (!this.uses(documentId)) return false;
-    const owner = await this.ownerOf(documentId);
-    return owner === documentId || this.uses(owner);
   }
 
   /** 기본 폴더(6절 1번). 작업 id 의 경로 글자와 Windows 금지 글자를 바꾼 이름이다. 보관 작업에는 defaultFolderOf 를 쓴다. */
@@ -574,7 +564,6 @@ export class WorkFolders {
   async ensure(documentId: string): Promise<string> {
     // 보관 작업은 원래 작업의 폴더에 쓴다. 원래 작업의 폴더가 없으면 원래 작업의 기본 폴더를 만든다(work-folder.md 12절)
     const owner = await this.ownerOf(documentId);
-    if (!this.uses(documentId) || !this.uses(owner)) throw unavailable(documentId);
     const set = await this.folderOf(owner);
     if (set) return this.realFolder(set);
     const dir = this.defaultFolder(owner);
@@ -739,7 +728,6 @@ export class WorkFolders {
   async setFolder(documentId: string, given: unknown): Promise<PlacedFolder> {
     // 보관 작업은 제 폴더가 없다. 보관 작업에 정하면 원래 작업의 폴더를 정한다(work-folder.md 12절)
     const owner = await this.ownerOf(documentId);
-    if (!this.uses(documentId) || !this.uses(owner)) throw unavailable(documentId);
     const problem = localPathProblem(given);
     if (problem) throw new AicError('INVALID_INPUT', `The work folder must be the absolute path of a folder on this computer (${problem.message})`, problem.reason);
     const wanted = await realOrPlanned(given as string);
@@ -764,7 +752,7 @@ export class WorkFolders {
     // 사이에는 이 거절이 없고, 다른 작업의 보관 작업은 그 원래 작업으로 견준다(work-folder.md 12절)
     const docs = await this.engine.storage.listDocuments();
     for (const d of docs) {
-      if (d.id === owner || d.archiveOf || !this.uses(d.id)) continue;
+      if (d.id === owner || d.archiveOf) continue;
       const other = await this.engine.storage.transaction(d.id, (tx) => this.folderIn(tx), { readOnly: true }).catch(() => null);
       if (!other) continue;
       const real = await realOrPlanned(other);
@@ -835,11 +823,6 @@ export class WorkFolders {
   }
 }
 
-/** 서버 DB 저장소의 작업(2절 9번). */
-function unavailable(documentId: string): AicError {
-  return new AicError('UNSUPPORTED_CAPABILITY', `Work ${documentId} is in a database storage, which does not use a work folder yet. Its files stay in the database`, 'folder_unavailable');
-}
-
 function unsafePath(rel: string, why: string): AicError {
   return new AicError('INVALID_INPUT', `The path ${rel} in the work folder is not used because ${why}`, 'folder_path_unsafe', undefined, { path: rel });
 }
@@ -864,14 +847,21 @@ function notSet(documentId: string, w: WatchedFile): AicError {
  * 일만 멈추고 기록과 다른 일은 그대로다.
  */
 export function mismatchError(m: FolderMismatch): AicError {
-  const what = `${m.kind === 'file' ? 'File' : 'Output'} ${m.id} (${m.path})`;
+  const what = `${m.kind === 'file' ? 'File' : m.kind === 'copy' ? 'The copy of output' : 'Output'} ${m.id} (${m.path})`;
   const body =
     m.state === 'missing'
       ? `${what} is missing from the work folder, so this was not done`
       : `${what} in the work folder was changed outside AIC and no longer matches the record, so this was not done`;
+  // 폴더에만 있는 큰 파일은 AIC 가 되살리지 못하므로 사람에게 되살려 달라고 한다(work-folder.md 15절 6번)
+  const choose =
+    m.kind === 'copy'
+      ? 'The original is in AIC, so the person can write the copy again from AIC on the AIC screen, or leave it'
+      : m.kind === 'file'
+        ? "The person chooses on the AIC screen what to do (accept the folder's content, or put the file back; AIC cannot bring back a file that lives only in the work folder, so ask the person to restore it)"
+        : "The person chooses on the AIC screen what to do (accept the folder's content, put the file back, or make it again)";
   return new AicError(
     'INVALID_STATE',
-    `${body}. The person chooses on the AIC screen what to do (accept the folder's content, put the file back, or make it again)${m.commit ? `. It was recorded at git commit ${m.commit}` : ''}. Other work is not affected`,
+    `${body}. ${choose}${m.commit ? `. It was recorded at git commit ${m.commit}` : ''}. Other work is not affected`,
     m.state === 'missing' ? 'folder_file_missing' : 'folder_file_changed',
     undefined,
     { kind: m.kind, file: m.id, path: m.path, state: m.state, ...(m.commit ? { commit: m.commit } : {}) },

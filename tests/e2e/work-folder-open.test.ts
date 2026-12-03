@@ -1,6 +1,7 @@
-// 작업 폴더(work-folder.md 12절 26번에서 28번): 사람이 작업 폴더를 파일 관리자로 여는 POST .../folder/open 과, AI 의 save_output 과 add_file 답의
-// full_path. 여는 방법(opts.openFolder)은 연 경로를 적어 두는 가짜다. 사람은 실제 호스트 API 로, AI 는 MCP 로 쓴다. 시험의 엔진은 켠 코어(start.ts)처럼
-// 작업 폴더를 쓰고(engine.workFolders), data 폴더와 기다림은 시험의 것이다. 파일을 쓰는 플러그인은 시험용 패키지(tests/fixtures/file-fixture.ts)다.
+// 작업 폴더(work-folder.md 12절 26번에서 28번, 15절 9번): 사람이 작업 폴더를 파일 관리자로 여는 POST .../folder/open 과, AI 의 save_output 과 add_file
+// 답의 full_path, 결과물 탭의 작업 폴더 줄과 [폴더에 저장]. 여는 방법(opts.openFolder)은 연 경로를 적어 두는 가짜다. 사람은 실제 호스트 API 로, AI 는
+// MCP 로 쓴다. 시험의 엔진은 켠 코어(start.ts)처럼 작업 폴더를 쓰고(engine.workFolders), data 폴더와 기다림은 시험의 것이다. 파일을 쓰는 플러그인은
+// 시험용 패키지(tests/fixtures/file-fixture.ts)다. 작업 폴더에는 큰 파일만 들므로(15절 2번) 큰 파일의 기준을 낮춰(64KB) 본다.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -21,6 +22,9 @@ import { fileFixture } from '../fixtures/file-fixture.ts';
 import { encodePng } from '../fixtures/image-encode.ts';
 
 const COMPUTER = 'abcd0123'.repeat(4);
+const LARGE = 64 * 1024;
+/** 큰 파일의 기준을 넘는 PNG(압축하지 않음). */
+const bigPng = (color: number[]) => encodePng(200, 200, { color, level: 0 });
 let storage: Storage;
 let auth: Auth;
 let server: CoreServer;
@@ -38,7 +42,7 @@ let openResult = true;
 let n = 0;
 const rid = () => `wfopen-${(n += 1)}`;
 const plugins = new Map([fileFixture].map((p) => [p.manifest.id, p]));
-const newFolders = (e: Engine, kindOf?: (id: string) => 'sqlite' | 'postgres') => new WorkFolders(e, { data: dataDir, computer: COMPUTER, settleMs: 150, settleMaxMs: 1200, ...(kindOf ? { kindOf } : {}) });
+const newFolders = (e: Engine) => new WorkFolders(e, { data: dataDir, computer: COMPUTER, settleMs: 150, settleMaxMs: 1200 });
 
 before(async () => {
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-work-folder-open-data-'));
@@ -49,6 +53,7 @@ before(async () => {
   aiKey = await auth.issue(AI_ID);
   humanKey = await auth.issue(HUMAN_ID);
   engine = new Engine(storage, runner, plugins);
+  engine.fileLimits = { ...engine.fileLimits, largeBytes: LARGE };
   engine.workFolders = newFolders(engine);
   server = await startCoreServer({ engine, auth, plugins, port: 0, openFolder: (folder) => (opened.push(folder), openResult) });
   ai = new Client({ name: 'work-folder-open-ai', version: '1.0' });
@@ -115,8 +120,12 @@ test('폴더 열기: 사람의 키로 작업 폴더를 연다. sub 가 aic-files
   assert.match(unset.summary, /made the first time a file is written/);
   assert.equal(fs.existsSync(defaultDir), false, '열려고 폴더를 만들지 않는다');
   assert.deepEqual(opened, []);
-  // 처음 파일을 쓰면 기본 폴더가 생기고 그 폴더를 연다
-  await upload(doc, 'a.png', encodePng(8, 8));
+  // 작은 파일은 DB 에 두므로 폴더를 만들지 않는다(15절 1번)
+  await upload(doc, 'small.png', encodePng(8, 8));
+  assert.equal((await openFolder(doc)).reason, 'folder_not_set');
+  assert.equal(fs.existsSync(defaultDir), false);
+  // 처음 폴더에 파일을 쓰면(큰 파일) 기본 폴더가 생기고 그 폴더를 연다
+  await upload(doc, 'a.png', bigPng([255, 0, 0, 255]));
   const folder = fs.realpathSync(defaultDir);
   const whole = await openFolder(doc);
   assert.deepEqual([whole.ok, whole.folder, whole.sub], [true, folder, null], JSON.stringify(whole));
@@ -173,10 +182,10 @@ test('폴더 열기: 정한 폴더가 이 컴퓨터에 없으면 folder_missing 
   assert.deepEqual(opened, []);
 });
 
-test('폴더 열기: 서버 DB 저장소의 작업은 folder_unavailable 이다', async () => {
-  const doc = await work('서버 DB 흉내');
+test('폴더 열기: 폴더 기능이 없는 코어만 folder_unavailable 이다(15절 8번, 저장소 종류는 보지 않는다)', async () => {
+  const doc = await work('폴더 없는 코어');
   const here = engine.workFolders;
-  engine.workFolders = newFolders(engine, (id) => (id === doc ? 'postgres' : 'sqlite'));
+  engine.workFolders = null;
   try {
     opened.length = 0;
     const out = await openFolder(doc);
@@ -189,7 +198,7 @@ test('폴더 열기: 서버 DB 저장소의 작업은 folder_unavailable 이다'
 
 test('폴더 열기: 보관 작업은 원래 작업의 폴더를 연다. AI 의 add_file 이 보관 작업에 넣은 파일의 full_path 도 원래 작업의 폴더다', async () => {
   const doc = await work('보관 열기');
-  const f1 = await upload(doc, 'moved.png', encodePng(12, 12, { color: [200, 100, 0, 255] }));
+  const f1 = await upload(doc, 'moved.png', bigPng([200, 100, 0, 255]));
   await op(doc, [{ op: 'note.add', input: { text: f1.file.id } }]);
   const added = (await engine.addInstance({ documentId: doc, participant: AI_ID, tool: { name: 'test-ai' } }, { requestId: rid(), base: await latestOf(doc), package: 'aic.fixture-files' })) as OperationOk & { instance: string };
   assert.equal(added.ok, true, JSON.stringify(added));
@@ -204,8 +213,8 @@ test('폴더 열기: 보관 작업은 원래 작업의 폴더를 연다. AI 의 
   assert.deepEqual([out.ok, out.folder, out.sub], [true, path.join(docFolder, 'aic-files'), 'aic-files'], JSON.stringify(out));
   assert.deepEqual(opened, [path.join(docFolder, 'aic-files')]);
   assert.equal(fs.existsSync(path.join(dataDir, 'works', archive)), false, '보관 작업의 폴더를 만들지 않는다');
-  // 보관 작업에 AI 가 넣은 그림은 원래 작업의 폴더에 복사되고 full_path 가 그곳이다
-  const pic = encodePng(10, 10, { color: [5, 5, 200, 255] });
+  // 보관 작업에 AI 가 넣은 큰 그림은 원래 작업의 폴더에 복사되고 full_path 가 그곳이다
+  const pic = bigPng([5, 5, 200, 255]);
   writeOld(path.join(outside, 'archive-pic.png'), pic);
   const viaAi = await call('add_file', { document: archive, path: path.join(outside, 'archive-pic.png') });
   assert.equal(viaAi.ok, true, JSON.stringify(viaAi));
@@ -225,7 +234,7 @@ test('폴더 열기: 여는 방법이 없는 코어(AIC_NO_BROWSER)는 저장소
     assert.equal((await api('/api/home')).features.openFolder, true);
     // 폴더가 없다는 거절은 여는 방법과 상관없이 같다
     assert.equal((await openFolder(doc, {}, humanKey, bare.url)).reason, 'folder_not_set');
-    await upload(doc, 'b.png', encodePng(6, 6));
+    await upload(doc, 'b.png', bigPng([6, 6, 6, 255]));
     const out = await openFolder(doc, {}, humanKey, bare.url);
     assert.deepEqual([out.status, out.error], [404, 'This core does not open folders'], JSON.stringify(out));
     assert.equal((await openFolder(doc, {}, aiKey, bare.url)).status, 403);
@@ -236,29 +245,38 @@ test('폴더 열기: 여는 방법이 없는 코어(AIC_NO_BROWSER)는 저장소
 
 test('full_path: save_output 과 add_file 은 작업 폴더의 파일에만 이 컴퓨터의 절대 경로를 주고, 저장한 파일 목록에는 상대 경로가 있다. 사람의 화면이 부른 저장의 답에는 없다', async () => {
   const doc = await work('전체 경로');
-  const saved = await call('save_output', { document: doc, format: 'svg' });
+  // to_folder 로 쓴 사본의 경로와 전체 경로
+  const saved = await call('save_output', { document: doc, format: 'svg', to_folder: true });
   assert.equal(saved.ok, true, JSON.stringify(saved));
   const folder = fs.realpathSync(path.join(dataDir, 'works', doc));
   assert.equal(saved.path, 'aic-outputs/files.svg');
   assert.equal(saved.full_path, path.join(folder, 'aic-outputs', 'files.svg'));
   assert.ok(fs.existsSync(saved.full_path as string), 'full_path 에 파일이 있다');
   assert.ok(String(saved.summary).endsWith(`. ${AI_SAVED_FOLDER_LINE}`), String(saved.summary));
-  // 저장한 파일 목록(결과물 탭)의 줄에는 상대 경로가 있다
-  const listed = (await api(`/api/documents/${doc}/outputs`)).outputs as Array<{ id: string; path?: string }>;
-  assert.equal(listed.find((o) => o.id === saved.output)?.path, 'aic-outputs/files.svg');
-  // 사람의 화면이 부른 저장은 플러그인 화면으로 가므로 절대 경로를 싣지 않는다
-  const byScreen = await api(`/api/documents/${doc}/outputs`, { base: await latestOf(doc), format: 'svg' });
+  // 저장한 파일 목록(결과물 탭)의 줄에는 사본의 상대 경로가 있다
+  const listed = (await api(`/api/documents/${doc}/outputs`)).outputs as Array<{ id: string; path?: string; copy?: string }>;
+  assert.deepEqual([listed.find((o) => o.id === saved.output)?.path, listed.find((o) => o.id === saved.output)?.copy], [undefined, 'aic-outputs/files.svg']);
+  // 사람의 화면이 부른 저장은 플러그인 화면으로 가므로 절대 경로를 싣지 않는다(폴더에만 둔 큰 결과물이어도)
+  const before = engine.fileLimits;
+  engine.fileLimits = { ...before, largeBytes: 100 };
+  let byScreen: Record<string, unknown>;
+  try {
+    byScreen = await api(`/api/documents/${doc}/outputs`, { base: await latestOf(doc), format: 'svg' });
+  } finally {
+    engine.fileLimits = before;
+  }
   assert.equal(byScreen.ok, true, JSON.stringify(byScreen));
+  assert.equal(byScreen.path, 'aic-outputs/files.svg');
   assert.equal(byScreen.full_path, undefined);
   assert.ok(!JSON.stringify(byScreen).includes(folder), '답에 폴더의 절대 경로가 없다');
-  // add_file: 폴더 안의 파일은 그 자리, 폴더 밖의 그림은 aic-files/ 로 복사한 곳이 full_path 다
-  const clip = Buffer.alloc(4096, 9);
+  // add_file: 폴더 안의 큰 파일은 그 자리, 폴더 밖의 큰 그림은 aic-files/ 로 복사한 곳이 full_path 다
+  const clip = Buffer.alloc(LARGE + 4096, 9);
   writeOld(path.join(folder, 'media', 'clip.mp4'), clip);
   const inPlace = await call('add_file', { document: doc, path: path.join(folder, 'media', 'clip.mp4') });
   assert.equal(inPlace.ok, true, JSON.stringify(inPlace));
   const f1 = inPlace.file as Record<string, unknown>;
   assert.deepEqual([f1.location, f1.path, f1.full_path], ['folder', 'media/clip.mp4', path.join(folder, 'media', 'clip.mp4')]);
-  const pic = encodePng(9, 9, { color: [0, 120, 0, 255] });
+  const pic = bigPng([0, 120, 0, 255]);
   writeOld(path.join(outside, 'full-pic.png'), pic);
   const copied = await call('add_file', { document: doc, path: path.join(outside, 'full-pic.png') });
   const f2 = copied.file as Record<string, unknown>;
@@ -269,27 +287,21 @@ test('full_path: save_output 과 add_file 은 작업 폴더의 파일에만 이 
   assert.deepEqual([again.existed, (again.file as Record<string, unknown>).full_path], [true, f2.full_path]);
 });
 
-test('full_path: 서버 DB 저장소의 작업(DB 에 두는 파일과 출력)에는 없다', async () => {
+test('full_path: DB 에 둔 파일과 결과물(15절 1번, 3번)에는 없다', async () => {
   const doc = await work('DB 의 파일');
-  const here = engine.workFolders;
-  engine.workFolders = newFolders(engine, (id) => (id === doc ? 'postgres' : 'sqlite'));
-  try {
-    const saved = await call('save_output', { document: doc, format: 'svg' });
-    assert.equal(saved.ok, true, JSON.stringify(saved));
-    assert.deepEqual([saved.path, saved.full_path], [undefined, undefined]);
-    assert.ok(String(saved.summary).endsWith(`. ${AI_SAVED_LINE}`), String(saved.summary));
-    const pic = encodePng(7, 7, { color: [90, 0, 0, 255] });
-    writeOld(path.join(outside, 'db-pic.png'), pic);
-    const added = await call('add_file', { document: doc, path: path.join(outside, 'db-pic.png') });
-    assert.equal(added.ok, true, JSON.stringify(added));
-    const f = added.file as Record<string, unknown>;
-    assert.deepEqual([f.location, f.path, f.full_path], ['db', undefined, undefined]);
-  } finally {
-    engine.workFolders = here;
-  }
+  const saved = await call('save_output', { document: doc, format: 'svg' });
+  assert.equal(saved.ok, true, JSON.stringify(saved));
+  assert.deepEqual([saved.path, saved.full_path], [undefined, undefined]);
+  assert.ok(String(saved.summary).endsWith(`. ${AI_SAVED_LINE}`), String(saved.summary));
+  const pic = encodePng(7, 7, { color: [90, 0, 0, 255] });
+  writeOld(path.join(outside, 'db-pic.png'), pic);
+  const added = await call('add_file', { document: doc, path: path.join(outside, 'db-pic.png') });
+  assert.equal(added.ok, true, JSON.stringify(added));
+  const f = added.file as Record<string, unknown>;
+  assert.deepEqual([f.location, f.path, f.full_path], ['db', undefined, undefined]);
 });
 
-test('호스트 화면의 결과물 탭: 작업 폴더를 쓰는 작업에만 폴더 줄이 있고, [폴더 열기] 는 폴더가 정해져 있고 features.openFolder 일 때만 aic-outputs 를 연다. 저장한 파일의 줄에 경로가 있다', async () => {
+test('호스트 화면의 결과물 탭: 작업 폴더를 쓰는 코어면 모든 작업에 폴더 줄과 [폴더 정하기] 나 [폴더 바꾸기] 가 있고, [폴더 열기] 는 폴더가 정해져 있고 features.openFolder 일 때만 aic-outputs 를 연다. DB 의 결과물 줄마다 [폴더에 저장] 이 있다', async () => {
   // host.js 의 결과물 목록 칸을 따로 돌린다(save-output.test.ts 의 같은 시험과 같은 방법). h 와 button 은 모양만 남기는 가짜다
   const host = fs.readFileSync(new URL('../../packages/host-ui/src/host.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
   const from = host.indexOf('let outputList = [];');
@@ -297,24 +309,39 @@ test('호스트 화면의 결과물 탭: 작업 폴더를 쓰는 작업에만 �
   assert.ok(from > 0 && to > from);
   type Node = { tag?: string; attrs?: Record<string, unknown>; children?: unknown[]; button?: string };
   const el = { hidden: true, children: [] as Node[], replaceChildren(...c: Node[]) { this.children = c; } };
-  const clicks: Array<() => unknown> = [];
+  const clicks: Array<{ label: string; run: () => unknown }> = [];
   const opens: unknown[][] = [];
+  const chooses: unknown[] = [];
+  const posts: Array<{ url: string; body: unknown }> = [];
+  const statuses: string[] = [];
   const refreshed: string[] = [];
-  const outputs = [{ id: 'out1', fileName: 'map.svg', base: 'h3', bytes: 2048, path: 'aic-outputs/map.svg' }, { id: 'out2', fileName: 'old.svg', base: 'h2', bytes: 10 }];
+  const outputs: Array<Record<string, unknown>> = [
+    { id: 'out1', fileName: 'map.svg', base: 'h3', bytes: 2048, path: 'aic-outputs/map.svg' },
+    { id: 'out2', fileName: 'old.svg', base: 'h2', bytes: 10 },
+    { id: 'out3', fileName: 'kept.svg', base: 'h2', bytes: 10, copy: 'aic-outputs/kept.svg' },
+  ];
   const env = vm.createContext({
     t: (s: string, v: Record<string, unknown> = {}) => s.replace(/\{(\w+)\}/g, (_m, k: string) => String(v[k])),
     documentId: 'd1',
     outputListEl: el,
-    api: async () => ({ ok: true, outputs }),
+    api: async (url: string, init?: { body?: string }) => {
+      if (init?.body) {
+        posts.push({ url, body: JSON.parse(init.body) });
+        return { ok: true, output: 'out2', path: 'aic-outputs/old.svg', full_path: 'C:\\w\\d1\\aic-outputs\\old.svg', renamed: false };
+      }
+      return { ok: true, outputs };
+    },
     h: (tag: string, attrs: Record<string, unknown>, ...children: unknown[]) => ({ tag, attrs, children }),
     button: (label: string, onClick: () => unknown, _cls?: string, extra: Record<string, unknown> = {}) => {
-      clicks.push(onClick);
+      clicks.push({ label, run: onClick });
       return { button: label, attrs: extra };
     },
     downloadOutput: async () => 0,
-    setStatus: () => undefined,
+    setStatus: (m: string) => statuses.push(m),
     reducedNote: () => '',
+    refusalText: (r: { summary?: string }) => r.summary,
     openWorkFolder: (...a: unknown[]) => opens.push(a),
+    chooseWorkFolder: (doc: unknown) => chooses.push(doc),
     refreshFolderBand: () => refreshed.push('folder'),
     folderState: null as unknown,
     homeData: null as unknown,
@@ -328,33 +355,50 @@ test('호스트 화면의 결과물 탭: 작업 폴더를 쓰는 작업에만 �
     return el.children;
   };
   const text = (n: unknown): string => (typeof n === 'string' ? n : n && typeof n === 'object' ? ((n as Node).button ?? ((n as Node).children ?? []).map(text).join('')) : '');
-  // 폴더를 쓰지 않는 작업(서버 DB 저장소)은 폴더 줄이 없다. 빈 칸(null)이 글로 들어가지 않는다
+  const click = async (label: string, nth = 0) => clicks.filter((c) => c.label === label)[nth].run();
+  // 폴더 기능이 없는 코어는 폴더 줄도 [폴더에 저장] 도 없다. 빈 칸(null)이 글로 들어가지 않는다
   let kids = await render({ doc: 'd1', view: { uses: false, folder: null, defaultFolder: null } }, true);
-  assert.deepEqual(kids.map((k) => k.tag), ['h3', 'div', 'div']);
+  assert.deepEqual(kids.map((k) => k.tag), ['h3', 'div', 'div', 'div']);
   assert.ok(kids.every((k) => k !== null && typeof k === 'object'), '빈 칸이 없다');
-  // 정한 폴더가 있으면 경로 줄과 [폴더 열기](aic-outputs)
+  assert.deepEqual(clicks.map((c) => c.label), ['내려받기', '내려받기', '내려받기']);
+  // 정한 폴더가 있으면 경로 줄과 [폴더 바꾸기], [폴더 열기](aic-outputs)
   kids = await render({ doc: 'd1', view: { uses: true, folder: 'C:\\w\\d1', defaultFolder: null } }, true);
-  assert.deepEqual(kids.map((k) => k.tag), ['div', 'h3', 'div', 'div']);
+  assert.deepEqual(kids.map((k) => k.tag), ['div', 'h3', 'div', 'div', 'div']);
   assert.equal(kids[0].attrs!['data-output-folder'], 'C:\\w\\d1');
-  assert.equal(text(kids[0]), '작업 폴더: C:\\w\\d1폴더 열기');
-  const openBtn = kids[0].children!.find((c) => (c as Node)?.button) as Node;
+  assert.equal(text(kids[0]), '작업 폴더: C:\\w\\d1폴더 바꾸기폴더 열기');
+  const openBtn = kids[0].children!.find((c) => (c as Node)?.button === '폴더 열기') as Node;
   assert.equal(openBtn.attrs!['data-folder-open'], 'aic-outputs');
-  await clicks[0]();
+  await click('폴더 열기');
   assert.deepEqual(opens, [['d1', 'aic-outputs']]);
-  // 저장한 파일의 줄: 폴더에 쓴 것은 경로가 있고 DB 에 둔 것은 없다
+  // [폴더 바꾸기] 는 작업 목록 줄의 [작업 폴더] 와 같은 경로 입력 창을 연다
+  await click('폴더 바꾸기');
+  assert.deepEqual(chooses, ['d1']);
+  // 저장한 파일의 줄: 폴더에만 둔 것은 경로가 있고 [폴더에 저장] 이 없다. DB 에 둔 것은 [폴더에 저장] 이 있고, 사본이 있으면 그 경로를 보인다
   assert.equal(kids[2].attrs!['data-output-path'], 'aic-outputs/map.svg');
   assert.match(text(kids[2]), /out1, aic-outputs\/map\.svg, 기준 h3, 2KB/);
+  assert.ok(!text(kids[2]).includes('폴더에 저장'));
   // 진짜 h 는 null 속성을 넣지 않는다
   assert.equal(kids[3].attrs!['data-output-path'], null);
-  assert.match(text(kids[3]), /^old\.svgout2, 기준 h2, 1KB/);
-  // 여는 방법이 없는 코어는 경로만 보이고 버튼이 없다
+  assert.match(text(kids[3]), /^old\.svgout2, 기준 h2, 1KB내려받기폴더에 저장$/);
+  assert.equal(((kids[3].children ?? []).find((c) => (c as Node)?.button === '폴더에 저장') as Node).attrs!['data-output-to-folder'], 'out2');
+  assert.equal(kids[4].attrs!['data-output-copy'], 'aic-outputs/kept.svg');
+  assert.match(text(kids[4]), /out3, 기준 h2, 1KB, 폴더의 사본 aic-outputs\/kept\.svg/);
+  // [폴더에 저장] 은 사람의 경로로 그 결과물을 보내고, 목록과 폴더의 상태를 다시 읽는다
+  refreshed.length = 0;
+  await click('폴더에 저장');
+  assert.deepEqual(posts, [{ url: '/api/documents/d1/folder/save', body: { output: 'out2' } }]);
+  assert.match(statuses.at(-1)!, /old\.svg 을 작업 폴더에 저장했습니다: C:\\w\\d1\\aic-outputs\\old\.svg/);
+  assert.deepEqual(refreshed, ['folder']);
+  // 여는 방법이 없는 코어는 경로와 [폴더 바꾸기] 만 있다
   kids = await render({ doc: 'd1', view: { uses: true, folder: 'C:\\w\\d1', defaultFolder: null } }, false);
-  assert.equal(text(kids[0]), '작업 폴더: C:\\w\\d1');
-  // 아직 폴더가 없으면 기본 폴더를 알리고 버튼이 없다. 폴더에 쓴 결과 파일이 있으면 폴더의 상태를 다시 읽는다
+  assert.equal(text(kids[0]), '작업 폴더: C:\\w\\d1폴더 바꾸기');
+  // 아직 폴더가 없으면 기본 폴더를 알리고 [폴더 정하기] 가 있다. 폴더에 쓴 결과 파일이 있으면 폴더의 상태를 다시 읽는다
   refreshed.length = 0;
   kids = await render({ doc: 'd1', view: { uses: true, folder: null, defaultFolder: 'C:\\data\\works\\d1' } }, true);
-  assert.equal(text(kids[0]), '작업 폴더: 아직 없습니다. 처음 파일을 쓸 때 C:\\data\\works\\d1 를 만듭니다.');
+  assert.equal(text(kids[0]), '작업 폴더: 아직 없습니다. 처음 파일을 쓸 때 C:\\data\\works\\d1 를 만듭니다.폴더 정하기');
   assert.deepEqual(refreshed, ['folder']);
+  await click('폴더 정하기');
+  assert.deepEqual(chooses, ['d1', 'd1']);
   // 저장한 파일이 없어도 폴더 줄은 보인다
   outputs.length = 0;
   kids = await render({ doc: 'd1', view: { uses: true, folder: 'C:\\w\\d1', defaultFolder: null } }, true);
@@ -366,8 +410,8 @@ test('호스트 화면의 결과물 탭: 작업 폴더를 쓰는 작업에만 �
 });
 
 test('AI 의 안내: GUIDE 와 save_output, add_file 의 설명이 full_path 를 사람에게 알리라고 하고, 작업의 파일이 어디 있는지 물으면 work_folder.path 를 주라고 한다. AI 가 폴더를 여는 도구는 없다', async () => {
-  assert.ok(GUIDE.includes('After save_output or add_file, tell the person the full path of the file (full_path in the response)'), GUIDE);
-  assert.ok(GUIDE.includes("When the person asks where the work's files are, give work_folder.path from describe_document"), GUIDE);
+  assert.ok(GUIDE.includes('After save_output or add_file, when the response has full_path, tell the person that full path so they can find the file'), GUIDE);
+  assert.ok(GUIDE.includes("and give work_folder.path from describe_document for the files in the work folder"), GUIDE);
   const tools = (await ai.listTools()).tools;
   const desc = (name: string) => tools.find((t) => t.name === name)?.description ?? '';
   assert.match(desc('save_output'), /full_path is where it is on this computer/);
