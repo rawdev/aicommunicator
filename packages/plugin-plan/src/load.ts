@@ -9,6 +9,8 @@ import { runner } from '../../../tests/conformance/helpers.ts';
 const planDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const out = path.join(planDir, 'dist/logic.js');
 const made = await build({
+  // 묶음의 원본 경로 주석이 build.mjs 와 aic plugin publish 처럼 플러그인 폴더를 기준으로 하게 한다(사이트의 묶음과 같은 바이트)
+  absWorkingDir: planDir,
   entryPoints: [path.join(planDir, 'src/logic.ts')],
   bundle: true,
   format: 'iife',
