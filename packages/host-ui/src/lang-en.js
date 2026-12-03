@@ -838,6 +838,7 @@ globalThis.AIC_LANG_EN = {
   '이 작업의 화면 목록': 'Screens of this work',
   '작업 의도와 메모함': 'Work intent and memo box',
   '설정': 'Settings',
+  'AiAkiv 사이트 열기': 'Open the AiAkiv site',
   '옮기기 제안': 'Switch proposal',
   'AI 를 기다리는 동안': 'While waiting for the AI',
   '새 작업과 작업 열기': 'New work and open work',
