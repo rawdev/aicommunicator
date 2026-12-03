@@ -13,6 +13,7 @@
 | [PNG 그림](png-editing.md) | PNG 그림에서 세밀하게 골라 조각으로 떼어 내고 조각마다 고치는 화면. 원본 파일은 한 번만 담고 픽셀을 바꾸지 않으며, 고친 것은 작은 record 로 쌓아 화면과 코어가 같은 SVG 로 그린다. 사각형, 타원, 둘러 그리기, 비슷한 색으로 고르고, 조각을 옮기고 색을 바꾸고 지운다. rawdev 결정(2026-11-25), `packages/plugin-png`(aic.png 0.1.0) |
 | [효과음](sfx.md) | 게임이나 앱의 짧은 효과음을 합성 값(층, 파형, 높이와 크기 곡선, 필터, 메아리)으로 만드는 화면. 소리를 만드는 계산 파일 하나를 논리와 화면이 함께 써서, 화면이 재생한 소리와 작업의 파일로 올린 WAV 가 같다. 효과음, 층, 시간 구간, 곡선의 점을 골라 AI 에 보낸다. rawdev 결정(2026-12-01), `packages/plugin-sfx`(aic.sfx 0.1.0) |
 | [순서도](flowchart.md) | 일이나 프로그램의 흐름을 상자와 화살표로 그린 순서도를 사람과 AI 가 함께 보는 화면. 노드의 종류(시작, 처리, 판단, 입출력 ...)가 모양을 정하고 모르는 종류도 받는다. 노드의 위치는 저장하지 않고 화면이 층으로 나눠 배치하며, AI 는 Mermaid flowchart 글로 한 번에 쓰고 범위 `mermaid` 로 읽어 고친다(key 가 같은 노드는 id 가 이어진다). 사람은 상자나 화살표를 골라 AI 에 보내고, 방향을 바꾸고, SVG 와 PNG 로 저장한다. rawdev 결정(2026-12-01), `packages/plugin-flowchart`(aic.flowchart 0.1.0)로 구현함(2026-12-01, Opus) |
+| [동영상](video.md) | mp4 를 사람이 가리키고 AI 가 편집하는 화면. 원본은 고치지 않고 편집은 record(줄, 클립, 키프레임, 효과, 장면 전환, 글자, 표시)로 쌓으며, 합성 계산 파일 하나를 논리와 화면이 함께 써서 화면이 장면마다 캔버스에 미리 보인다. 사람은 장면, 구간, 화면의 영역(움직임 포함), 소리 구간, 기록을 골라 보내고, AI 는 화면이 떠서 올린 정지 장면으로 영상을 본다. rawdev 결정(2026-12-03), `packages/plugin-video`(aic.video 0.1.0, 1단계. 완성 mp4 는 2단계) |
 | [웹 디자인](web-design.md) | 디자인 예시 화면의 전체나 부분을 선택하며 AI와 대화하는 플러그인. 템플릿에서 출발해 수정한 예시를 비교하며 디자인 의도를 이어 가는 초기 구상 |
 | [HTML 디자인 플러그인 설계](html-design.md) | 0.1.0 범위 확정(2026-11-15). 실제 HTML 과 CSS 샘플 두 개, 공통 선택 규약을 통한 클릭과 영역 드래그, 문구와 스타일 수정, 수정 후 배치 측정과 단일 HTML 저장 |
 | [HTML 발표 플러그인 설계](html-slides.md) | HTML 디자인의 기능 일부를 가져와 여러 페이지 HTML 발표 자료를 고치는 화면. 16:9 고정 페이지, 자동 이전과 다음 이동, 페이지 링크 대상 바꾸기, 저장 파일의 전체화면, 페이지 소스 5만자 이하면 AiAkiv 저장 가능 표시. rawdev 결정(2026-11-17), `packages/plugin-html-slides`(aic.html-slides 0.1.0)로 구현함(2026-11-17, Opus) |
@@ -40,5 +41,6 @@ rawdev 가 만드는 공식 플러그인은 id 가 `aic.` 으로 시작하고 `p
 | `aic.story` | `packages/plugin-story` | [스토리 목록](story.md), 지나온 논의는 [소설 플러그인](novel.md) |
 | `aic.svg` | `packages/plugin-svg` | [SVG 그림](svg.md), 구상과 실험은 [이미지 편집 플러그인 구상](image-editing.md) |
 | `aic.tree` | `packages/plugin-tree` | [트리](tree.md) |
+| `aic.video` | `packages/plugin-video` | [동영상](video.md) |
 
 공통 구조의 바탕은 [010 플러그인 설계 초안](../history/010_plugin_architecture_draft.md)이며, 확정된 현재 결정은 [999 확정 기록](../history/999_decisions.md)을 따른다. 공통 프로토콜 초안은 2026-11-08 논의를 반영한 후속 검토 문서다. 이 폴더의 아이디어와 세부 설계는 구현 완료나 새 공통 정책을 뜻하지 않는다.

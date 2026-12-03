@@ -50,6 +50,7 @@ switch between them. AIC comes with these official plugins:
 | Code Viewer (`aic.code-viewer`) | Code kept as named snippets, such as SQL stored procedures, C++, C#, Java, Python or shell scripts. Line numbers, syntax colors, find and copy. |
 | Process Log (`aic.process-log`) | Decisions and their reasons, written down while working and turned into a write-up. It can save the write-up to AiAkiv through an external connection. |
 | Flowchart (`aic.flowchart`) | Boxes and arrows for the flow of a task or a program, placed for you. Reads and writes Mermaid flowchart text. Saves as SVG or PNG. |
+| Video (`aic.video`) | Video editing where you point and the AI edits: clips on several tracks, keyframes, effects, transitions, titles and captions, previewed frame by frame. Your screen captures still frames so the AI can see the video. |
 
 Mind Map, Tree, Task Tree and Flowchart can also record how you unfold and focus the picture, and save it as an
 animated SVG. More plugins are on the [plugin site](https://aic.aiakiv.net). Anyone can make a plugin, use it on

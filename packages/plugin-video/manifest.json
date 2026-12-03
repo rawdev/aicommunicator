@@ -1,0 +1,35 @@
+{
+  "id": "aic.video",
+  "version": "0.1.0",
+  "dataVersion": 1,
+  "title": "Video",
+  "license": "Apache-2.0",
+  "protocol": "0.1",
+  "logic": "dist/logic.js",
+  "ui": "ui/index.html",
+  "icon": "ui/icon.svg",
+  "manual": "docs/manual.md",
+  "about": "A screen where you and the AI edit videos together. You add mp4 files, watch the edit on a large preview with a timeline below it, and point at what you mean: an exact frame, a time range, a region on the picture (a box, a point or a line you draw, even one that moves), a part of the sound, or clips and other parts of the edit. You send that with a few words, and the AI does the editing: cutting and arranging clips on several tracks, moving and zooming with keyframes, effects such as blur, mosaic and color, transitions, titles and captions. The AI cannot watch video, so your screen captures still frames for it, and it asks for the frames it needs. Your source files are never changed. This first version previews the edit; making the finished mp4 comes in the next version.",
+  "requires": {
+    "os": "any",
+    "external": []
+  },
+  "examples": [
+    {
+      "ask": "I want to cut the boring parts out of this recording and keep it under three minutes",
+      "does": "You mark the parts you like or point at the ones to drop. The AI reads frames from the video, cuts and arranges the clips, and you watch the result on the preview."
+    },
+    {
+      "ask": "Blur the face of the person walking in from the left",
+      "does": "You pause where the face shows, draw a box around it, step forward and draw it again, then send. The AI adds a mosaic or blur with a region that follows those boxes."
+    },
+    {
+      "ask": "Add captions from this script and a title at the start",
+      "does": "You give the script in the chat. The AI adds all captions in one step on a captions track and a title with a fade, and you check them on the preview."
+    },
+    {
+      "ask": "Make a short clip that zooms in slowly and fades to black at the end",
+      "does": "The AI sets zoom keyframes with easing and a fade or transition. You scrub the timeline and point at any frame that looks wrong."
+    }
+  ]
+}
