@@ -269,7 +269,7 @@ function slice(from: string, to: string): string {
   return HOST.slice(a, b);
 }
 
-test('호스트 화면: downloadFile 은 코어가 정리한 이름으로 원본을 내려받고 { ok, fileName, bytes, mediaType } 로 답한다. 거절은 던지지 않고 화면의 언어로 답하며, capabilities 의 files.download 는 주 화면과 보기 모두에 있다', async () => {
+test('호스트 화면: 작업 폴더를 쓰지 않는 코어에서 downloadFile 은 코어가 정리한 이름으로 원본을 내려받고 { ok, fileName, bytes, mediaType, savedTo: download } 로 답한다. 거절은 던지지 않고 화면의 언어로 답하며, capabilities 의 files.download 는 주 화면과 보기 모두에 있다', async () => {
   const doc = await work('호스트 내려받기');
   const wav = wavBytes(8);
   const a = await upload(doc, 'Jump.wav', wav);
@@ -280,6 +280,8 @@ test('호스트 화면: downloadFile 은 코어가 정리한 이름으로 원본
     slice('async function api(path, init = {}) {', '\nfunction post(msg)'),
     slice('function refusalText(res) {', '\n/** 저장소의 알림(StorageView'),
     slice('async function downloadWorkFile(', '\nconst fileBand'),
+    // 저장할 곳. 이 코어는 작업 폴더를 쓰지 않으므로(features.workFolder 가 false) 브라우저로 내려받는다(work-folder.md 12절 31번)
+    slice('async function saveTarget(doc) {', '\n/**\n * 작업 폴더에 저장한 뒤의 상태 줄'),
     `const METHODS = {${slice('  async capabilities() {\n    if (!documentId)', '  /**\n   * 작업의 파일을 하나 더한다')}${slice('  downloadFile(params) {\n    return downloadWorkFile(documentId', '  /**\n   * 화면에서 지금 고른 것을 알린다')}};`,
     `const VIEW_METHODS = {${slice('  /** 보기도 내려받는다.', "};\n\nwindow.addEventListener('message', async (e) => {\n  if (!viewFrameEl")}};`,
     slice('function aiHoldsCursor() {', '\n\nlet cursorBusy'),
@@ -292,6 +294,7 @@ test('호스트 화면: downloadFile 은 코어가 정리한 이름으로 원본
     URLSearchParams,
     fetch: (p: string, init: RequestInit) => fetch(`${server.url}${p}`, init),
     key: humanKey,
+    homeData: { features: { workFolder: false } },
     documentId: doc,
     shownInstance: 'p1',
     viewInstance: null,
@@ -309,11 +312,11 @@ test('호스트 화면: downloadFile 은 코어가 정리한 이름으로 원본
   const caps = await run('METHODS.capabilities()');
   assert.deepEqual(caps.files, { maxBytes: engine.fileLimits.maxBytes, largeBytes: LARGE, addFile: true, download: true });
   // 이름을 주면 코어가 정리한 이름으로, 빼면 파일의 이름으로 내려받는다
-  assert.deepEqual(await run(`METHODS.downloadFile({ file: '${a.id}', fileName: 'sounds/점프.WAV' })`), { ok: true, fileName: '점프.wav', bytes: wav.length, mediaType: 'audio/wav' });
+  assert.deepEqual(await run(`METHODS.downloadFile({ file: '${a.id}', fileName: 'sounds/점프.WAV' })`), { ok: true, fileName: '점프.wav', bytes: wav.length, mediaType: 'audio/wav', savedTo: 'download' });
   assert.equal(saved.at(-1)!.fileName, '점프.wav');
   assert.ok(Buffer.from(await saved.at(-1)!.blob.arrayBuffer()).equals(wav), '받은 바이트를 그대로 내려받는다');
   assert.deepEqual(statuses.at(-1), ['점프.wav 을 내려받았습니다.', false]);
-  assert.deepEqual(await run(`METHODS.downloadFile({ file: '${big.id}' })`), { ok: true, fileName: 'big.bin', bytes: LARGE + 5000, mediaType: 'application/octet-stream' });
+  assert.deepEqual(await run(`METHODS.downloadFile({ file: '${big.id}' })`), { ok: true, fileName: 'big.bin', bytes: LARGE + 5000, mediaType: 'application/octet-stream', savedTo: 'download' });
   assert.ok(Buffer.from(await saved.at(-1)!.blob.arrayBuffer()).equals(bigBytes(11)));
   // 커서가 AI 에게 있어도 내려받는다(작업을 바꾸지 않는다)
   vm.runInContext("instancesState = { cursor: { holder: 'ai' } }", env);

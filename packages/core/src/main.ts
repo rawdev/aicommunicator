@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { openInBrowser } from './host/open-browser.ts';
+import { folderPicker } from './host/pick-folder.ts';
 import { newAiConnection } from './host/start-guide.ts';
 import { startCore, type StartOptions } from './start.ts';
 
@@ -36,8 +37,9 @@ const options: StartOptions = {
   aiConnection: newAiConnection(),
   // 플러그인을 설치해 다시 켜도 방금 닫은 사용 통계 안내가 다시 나오지 않게 이 프로세스에서 하나만 쓴다(registry.md 6절)
   usagePrompt: { closed: false },
-  // AI 의 start_work 가 사람의 화면을 열고(032 35절), aic stop 처럼 요청으로 끌 수 있다. AIC_NO_BROWSER 가 있으면 화면을 열지 않는다
-  ...(process.env.AIC_NO_BROWSER ? {} : { openScreen: (url: string) => openInBrowser(url), openFolder: (folder: string) => openInBrowser(folder) }),
+  // AI 의 start_work 가 사람의 화면을 열고(032 35절), aic stop 처럼 요청으로 끌 수 있다. AIC_NO_BROWSER 가 있으면 화면을 열지 않는다. 폴더 고르는 창도
+  // 같다(work-folder.md 12절 30번). 창을 띄울 도구가 없는 컴퓨터면 folderPicker 가 undefined 다
+  ...(process.env.AIC_NO_BROWSER ? {} : { openScreen: (url: string) => openInBrowser(url), openFolder: (folder: string) => openInBrowser(folder), pickFolder: folderPicker() }),
   requestStop: () => stop(),
 };
 let restarting: Promise<void> | null = null;

@@ -50,6 +50,7 @@ import type { UsageStats } from '../registry/usage-stats.ts';
 import type { LoadedPlugin } from '../runner/runner.ts';
 import { isLanguage, LANGUAGES, LanguageSetting, type Language } from '../settings/language.ts';
 import { FolderListError, listFolders } from '../store/folders.ts';
+import type { PickFolder } from './pick-folder.ts';
 import { newAiConnection, startGuideView, type AiConnection, type SessionHooks } from './start-guide.ts';
 import { StorageUnavailableError } from '../store/routing.ts';
 import { StorageRequestError, type LoginInput, type StorageCatalog } from '../store/storages.ts';
@@ -193,6 +194,11 @@ export function startCoreServer(opts: {
   ensureCodexServer?: () => Promise<{ status: string; note: string }>;
   /** 저장소의 폴더와 작업 폴더를 이 컴퓨터의 파일 관리자로 여는 방법(032 35.5절, work-folder.md 12절 27번). 빼면 화면에 [폴더 열기] 가 없다. */
   openFolder?: (folder: string) => boolean;
+  /**
+   * 이 컴퓨터의 폴더 고르는 창(work-folder.md 6절 2번, 12절 30번). 사람이 고른 폴더의 경로를 돌려주고, 취소했으면 null 이다. openFolder 처럼 코어가
+   * 이 컴퓨터에 창을 띄워도 될 때만 준다. 빼면 화면에 [찾아보기] 가 없다.
+   */
+  pickFolder?: PickFolder;
   /** 화면의 언어를 적는 데이터 폴더(settings.json). 빼면 고른 언어를 메모리에만 둔다. */
   data?: string;
   /**
@@ -217,6 +223,8 @@ export function startCoreServer(opts: {
   const archives = new Archives(engine);
   const concepts = new ConceptScreens(engine, reads);
   const workFiles = new WorkFiles(engine, reads);
+  // 폴더 고르는 창이 열려 있는가(POST .../folder/pick). 한 번에 하나만 띄운다
+  let picking = false;
   const links = opts.links ?? new Links(engine);
   // 플러그인 화면에서 외부 연결 시작(032 44절). 사람 키로만 되고 주소는 화면 인스턴스의 manifest 에서 코어가 정한다
   const external = new ExternalConnections(engine, links);
@@ -720,7 +728,13 @@ export function startCoreServer(opts: {
       plugins: kinds,
       storages,
       ai: { since: aiConnection.since, connectedAt: aiConnection.at },
-      features: { workExport: true, stop: opts.requestStop !== undefined, openFolder: opts.openFolder !== undefined, workFolder: engine.workFolders !== null },
+      features: {
+        workExport: true,
+        stop: opts.requestStop !== undefined,
+        openFolder: opts.openFolder !== undefined,
+        workFolder: engine.workFolders !== null,
+        pickFolder: opts.pickFolder !== undefined,
+      },
     };
   };
 
@@ -1130,9 +1144,13 @@ export function startCoreServer(opts: {
     // - POST .../folder/export-files: DB 의 원본의 사본을 폴더의 aic-files/ 에 쓴다. 줄은 DB 의 파일 그대로다(11절 2번, 15절 11번, aic folder --export-files)
     // - POST .../folder/open { sub?: aic-files | aic-outputs }: 작업 폴더를 이 컴퓨터의 파일 관리자로 연다(12절 27번). 저장소의 [폴더 열기] 와 같은
     //   opts.openFolder 를 쓰고, 없으면 그 경로처럼 404 다. 폴더를 만들지 않고, AI 에게는 여는 방법이 없다
-    // - POST .../folder/save { output }: 결과물 탭의 [폴더에 저장]. DB 의 결과물을 aic-outputs/ 에 사본으로 쓴다(15절 4번). AI 는 save_output 의
-    //   to_folder 와 output 으로 쓴다
-    const fo = /^\/api\/documents\/([^/]+)\/folder(?:\/(resolve|export-files|open|save))?$/.exec(url.pathname);
+    // - POST .../folder/save { output, requireFolder? }: 결과물 탭의 [폴더에 저장]. DB 의 결과물을 aic-outputs/ 에 사본으로 쓴다(15절 4번). AI 는
+    //   save_output 의 to_folder 와 output 으로 쓴다. 화면의 saveOutput 은 requireFolder 로 부르고, 폴더가 없으면 기본 폴더를 만들지 않고 거절한다(12절 31번)
+    // - POST .../folder/save { file, instance?, name? }: 화면의 downloadFile. 그 화면의 record 가 가리키는 작업의 파일을 aic-outputs/ 에 쓴다. 이미 폴더에
+    //   있는 파일은 다시 쓰지 않고 그 경로를 준다. 폴더가 없으면 만들지 않고 거절한다(12절 31번)
+    // - POST .../folder/pick: 이 컴퓨터의 폴더 고르는 창을 띄우고 고른 경로를 답한다(6절 2번, 12절 30번). 폴더를 정하지 않는다. 사람이 경로 입력 창의
+    //   [정하기] 를 눌러야 POST .../folder 의 확인을 거쳐 정해진다. opts.pickFolder 가 없으면 [폴더 열기] 처럼 404 이고, AI 에게는 도구가 없다
+    const fo = /^\/api\/documents\/([^/]+)\/folder(?:\/(resolve|export-files|open|save|pick))?$/.exec(url.pathname);
     if (fo) {
       if (await isAi(participant)) return json(res, 403, { error: 'The person handles the work folder on the screen or with aic folder. The AI sets it with set_work_folder only when the person asks' });
       const fctx: RequestContext = { documentId: decodeURIComponent(fo[1]), participant, tool: { name: 'host' } };
@@ -1149,7 +1167,29 @@ export function startCoreServer(opts: {
         if (!opts.openFolder) return json(res, 404, { error: 'This core does not open folders' });
         return json(res, 200, { ok: opts.openFolder(opened.folder), ...opened });
       }
-      if (fo[2] === 'save') return json(res, 200, { ok: true, ...(await concepts.copyToFolder(fctx, ((await body(req)) as { output?: unknown }).output)) });
+      if (fo[2] === 'pick') {
+        // 작업과 폴더 기능의 거절은 여는 방법이 없는 코어에서도 404 보다 먼저 한다([폴더 열기] 와 같다)
+        const start = await workFiles.folderToPickFrom(fctx);
+        if (!opts.pickFolder) return json(res, 404, { error: 'This core does not show a folder picker' });
+        if (picking) throw new AicError('INVALID_STATE', 'A folder picker is already open on this computer. Choose a folder there or close it first', 'picker_busy');
+        picking = true;
+        try {
+          const picked = await opts.pickFolder({ ...(start ? { start } : {}), title: languages.language === 'ko' ? '작업 폴더 고르기' : 'Choose the work folder' });
+          return json(res, 200, { ok: true, path: picked });
+        } finally {
+          picking = false;
+        }
+      }
+      if (fo[2] === 'save') {
+        const b = (await body(req)) as { output?: unknown; file?: unknown; instance?: unknown; name?: unknown; requireFolder?: unknown };
+        // 화면의 downloadFile 이 작업의 파일을 작업 폴더에 쓴다(12절 31번). 폴더가 없으면 만들지 않고 거절한다
+        if (b.file !== undefined) {
+          if (typeof b.file !== 'string') throw new AicError('INVALID_INPUT', 'file is the id of a work file (such as file-3)');
+          if (b.instance !== undefined && b.instance !== null && typeof b.instance !== 'string') throw new AicError('INVALID_INPUT', 'instance is the id of a screen instance');
+          return json(res, 200, { ok: true, ...(await workFiles.saveToFolder(fctx, b.file, (b.instance as string | null | undefined) || null, b.name)) });
+        }
+        return json(res, 200, { ok: true, ...(await concepts.copyToFolder(fctx, b.output, { requireFolder: b.requireFolder === true })) });
+      }
       const b = (await body(req)) as { kind?: unknown; id?: unknown; action?: unknown };
       const id = typeof b.id === 'string' ? b.id : '';
       if (b.kind === 'file' && b.action === 'accept') return json(res, 200, { ok: true, ...(await workFiles.acceptFile(fctx, id)) });

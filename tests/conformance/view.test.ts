@@ -283,6 +283,8 @@ test('호스트 화면의 saveOutput 은 params 의 view 를 그대로 코어로
     renderedRevs: new Set(['h3']),
     shownInstance: 'p1',
     documentId: 'd1',
+    // 작업 폴더를 쓰지 않는 코어(브라우저로 내려받는다). 작업 폴더에 저장하는 흐름은 tests/e2e/work-folder-save.test.ts 가 본다
+    saveTarget: async () => 'download',
     api: async (_p: string, init: { body: string }) => {
       sent.push(JSON.parse(init.body));
       return { ok: false, error: 'INVALID_INPUT', summary: '시험' };

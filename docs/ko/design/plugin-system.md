@@ -129,7 +129,7 @@ default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-s
 - **막힌 것.** 바깥에서 받기(fetch, XMLHttpRequest, 그림, sendBeacon, 스크립트, 스타일, 틀 안의 틀, WebSocket), 새 창과 맨 위 화면 옮기기, 자기 틀을 바깥 주소로 옮기기, localStorage, 쿠키, 호스트 화면의 DOM 읽기다. Edge 로 실제로 돌려 바깥 서버에 요청이 하나도 닿지 않는 것을 확인했다(`tests/browser/plugin-isolation.check.mts`). Firefox 와 Safari 에서는 확인하지 않았다.
 - **막지 못하는 것.** 플러그인은 자기 화면 영역에 무엇이든 그릴 수 있다. 묶음에 넣어 온 글과 그림으로 광고를 보일 수 있고, 비밀번호를 적으라는 가짜 칸을 그릴 수도 있다.
 - **광고는 허용한다.** 플러그인의 소스 공개를 이끌고 있어 광고가 싫은 사람은 대체품을 만들기 쉽기 때문이다. 사람을 속이는 화면과 AI 에게 명령을 시키는 글은 등록 사이트가 내리는 까닭이 된다([036 23절](../history/036_plugin_registry_design.md), [registry.md](registry.md)).
-- 화면은 내려받기, 새 창, `alert` 같은 대화 상자를 쓰지 못한다. 파일로 내보내려면 7절의 `saveOutput` 을 쓴다.
+- 화면은 내려받기, 새 창, `alert` 같은 대화 상자를 쓰지 못한다. 사람에게 파일을 줄 때는 7절의 `saveOutput` 이나 `downloadFile` 만 쓴다. AIC 가 그 파일을 작업 폴더에 넣고, 폴더가 없으면 먼저 정하게 한다. 플러그인이 스스로 내려받기 링크를 만들지 않는다(rawdev 2026-12-03, [작업 폴더](work-folder.md) 12절 31번, 15절 12번).
 
 ### 6.2 호스트와의 메시지
 
@@ -159,7 +159,7 @@ default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-s
 
 ## 7. 플러그인 출력 파일
 
-사람이 화면의 지금 모습을 파일로 저장하는 방법이다. 화면이 `saveOutput({ base, format, scale?, size?, view? })` 를 부르면 코어가 그 플러그인의 `renderOutput` 을 불러 받은 글을 AI 를 거치지 않고 바이트 그대로 `outputs` 표에 둔다([032 30절 4번에서 10번](../history/032_common_protocol_detail_design.md)). 사람이 시키면 AI 도 MCP `save_output` 으로 같은 표에 저장한다. 기준을 주지 않고 지금 기준으로 내며, 커서와 상관없고, 디스크의 경로에는 쓰지 않는다. 사람은 결과물 탭의 저장한 파일 목록에서 내려받는다([memos-and-files.md 9절](memos-and-files.md)). 플러그인은 따로 할 일이 없다.
+사람이 화면의 지금 모습을 파일로 저장하는 방법이다. 화면이 `saveOutput({ base, format, scale?, size?, view? })` 를 부르면 코어가 그 플러그인의 `renderOutput` 을 불러 받은 글을 AI 를 거치지 않고 바이트 그대로 `outputs` 표에 둔다([032 30절 4번에서 10번](../history/032_common_protocol_detail_design.md)). 사람이 시키면 AI 도 MCP `save_output` 으로 같은 표에 저장한다. 기준을 주지 않고 지금 기준으로 내며, 커서와 상관없고, 디스크의 경로에는 쓰지 않는다. 작업 폴더를 쓰는 코어에서는 사람의 저장이 결과물을 작업 폴더의 `aic-outputs/` 에도 쓰고, 작업 폴더를 쓰지 않는 코어에서는 사람이 결과물 탭의 저장한 파일 목록에서 내려받는다([memos-and-files.md 9절](memos-and-files.md), [작업 폴더](work-folder.md) 12절 31번). 플러그인은 따로 할 일이 없다.
 
 - `base` 가 지금 기준과 같을 때만 저장한다(아니면 `STALE_BASE`). 저장한 파일이 사람이 본 화면과 같아야 하기 때문이다.
 - 형식은 `html`, `svg`, `png` 다. `png` 는 플러그인이 만들지 않고, 코어가 플러그인의 svg 를 resvg 로 그린다. 크기는 `scale`(1, 2, 4, 8) 이나 `size`(긴 변 16에서 4096 픽셀) 가운데 하나다. 배경은 칠하지 않아 투명하다. 바깥 파일을 가리키는 SVG 는 그리지 않는다. resvg 는 경로로 적힌 그림이면 이 컴퓨터의 파일을 읽기 때문이다. 어떤 SVG 에서는 resvg 가 프로세스째 멈추므로 그림 하나마다 따로 띄운 프로세스에서 그리고, 꺼지거나 60초를 넘기면 그 요청만 `renderer_crashed` 로 거절한다.

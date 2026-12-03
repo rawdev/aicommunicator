@@ -4,6 +4,7 @@ import path from 'node:path';
 import { AI_ID, Auth, Engine, FileConnectionBook, FileRelayApprovals, FileRelayLog, FileSecretStore, HUMAN_ID, Links, loadPluginPackages, openStorage, PluginRunner, Relays, type LoadedPlugin } from './index.ts';
 import { startCoreServer, type CoreServer } from './host/server.ts';
 import { computerId, WorkFolders } from './files/folder.ts';
+import type { PickFolder } from './host/pick-folder.ts';
 import type { AiConnection, CodexWatchStart } from './host/start-guide.ts';
 import { advisoryAiLine, PluginAdvisories } from './registry/advisories.ts';
 import { registryClient, registryUrl } from './registry/client.ts';
@@ -67,6 +68,8 @@ export interface StartOptions {
   error?: (line: string) => void;
   /** 저장소의 폴더를 이 컴퓨터의 파일 관리자로 여는 방법(032 35.5절). 주면 화면의 [폴더 열기] 가 부른다. 빼면 그 버튼이 없다. */
   openFolder?: (folder: string) => boolean;
+  /** 이 컴퓨터의 폴더 고르는 창(work-folder.md 12절 30번). 주면 작업 폴더 창에 [찾아보기] 가 있다. 빼면 경로를 입력하기만 한다. */
+  pickFolder?: PickFolder;
   /** 사람이 화면의 언어를 고른 적이 없을 때 쓰는 언어(settings.json). 빼면 환경 변수 AIC_LANG, 그다음 이 컴퓨터의 언어다. 시험은 ko 로 둔다. */
   language?: Language;
   /**
@@ -398,6 +401,7 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
       requestStop: opts.requestStop,
       ensureCodexServer: opts.ensureCodexServer,
       openFolder: opts.openFolder,
+      pickFolder: opts.pickFolder,
       data: opts.data,
       language: opts.language,
       lan: opts.lan === true,

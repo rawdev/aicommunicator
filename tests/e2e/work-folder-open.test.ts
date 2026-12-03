@@ -301,12 +301,16 @@ test('full_path: DB 에 둔 파일과 결과물(15절 1번, 3번)에는 없다',
   assert.deepEqual([f.location, f.path, f.full_path], ['db', undefined, undefined]);
 });
 
-test('호스트 화면의 결과물 탭: 작업 폴더를 쓰는 코어면 모든 작업에 폴더 줄과 [폴더 정하기] 나 [폴더 바꾸기] 가 있고, [폴더 열기] 는 폴더가 정해져 있고 features.openFolder 일 때만 aic-outputs 를 연다. DB 의 결과물 줄마다 [폴더에 저장] 이 있다', async () => {
+test('호스트 화면의 결과물 탭: 작업 폴더를 쓰는 코어면 모든 작업에 폴더 줄과 [폴더 정하기] 나 [폴더 바꾸기] 가 있고, [폴더 열기] 는 폴더가 정해져 있고 features.openFolder 일 때만 aic-outputs 를 연다. DB 의 결과물 줄마다 [폴더에 저장] 만 있고 [내려받기] 는 없다(12절 31번). 작업 폴더를 쓰지 않는 코어는 [내려받기] 다', async () => {
   // host.js 의 결과물 목록 칸을 따로 돌린다(save-output.test.ts 의 같은 시험과 같은 방법). h 와 button 은 모양만 남기는 가짜다
   const host = fs.readFileSync(new URL('../../packages/host-ui/src/host.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
   const from = host.indexOf('let outputList = [];');
   const to = host.indexOf('\n/**\n * 키를 머리글로 보내 받은 바이트를', from);
   assert.ok(from > 0 && to > from);
+  // 저장할 곳(saveTarget)과 저장한 뒤의 상태 줄(folderSavedStatus)은 작업 폴더 칸의 것을 그대로 쓴다
+  const from2 = host.indexOf('async function saveTarget(doc) {');
+  const to2 = host.indexOf('\n/**\n * 작업 폴더를 이 컴퓨터의 파일 관리자로 연다', from2);
+  assert.ok(from2 > 0 && to2 > from2);
   type Node = { tag?: string; attrs?: Record<string, unknown>; children?: unknown[]; button?: string };
   const el = { hidden: true, children: [] as Node[], replaceChildren(...c: Node[]) { this.children = c; } };
   const clicks: Array<{ label: string; run: () => unknown }> = [];
@@ -329,6 +333,8 @@ test('호스트 화면의 결과물 탭: 작업 폴더를 쓰는 코어면 모�
         posts.push({ url, body: JSON.parse(init.body) });
         return { ok: true, output: 'out2', path: 'aic-outputs/old.svg', full_path: 'C:\\w\\d1\\aic-outputs\\old.svg', renamed: false };
       }
+      // 저장하기 전에 폴더가 정해져 있는지 본다(saveTarget)
+      if (url === '/api/documents/d1/folder') return { ok: true, ...(env.folderState as { view: object }).view };
       return { ok: true, outputs };
     },
     h: (tag: string, attrs: Record<string, unknown>, ...children: unknown[]) => ({ tag, attrs, children }),
@@ -347,9 +353,10 @@ test('호스트 화면의 결과물 탭: 작업 폴더를 쓰는 코어면 모�
     homeData: null as unknown,
   });
   vm.runInContext(host.slice(from, to), env);
-  const render = async (folderState: unknown, openFolder: boolean) => {
+  vm.runInContext(host.slice(from2, to2), env);
+  const render = async (folderState: unknown, openFolder: boolean, workFolder = true) => {
     env.folderState = folderState;
-    env.homeData = { features: { openFolder } };
+    env.homeData = { features: { openFolder, workFolder } };
     clicks.length = 0;
     await vm.runInContext('refreshOutputs()', env);
     return el.children;
@@ -357,7 +364,7 @@ test('호스트 화면의 결과물 탭: 작업 폴더를 쓰는 코어면 모�
   const text = (n: unknown): string => (typeof n === 'string' ? n : n && typeof n === 'object' ? ((n as Node).button ?? ((n as Node).children ?? []).map(text).join('')) : '');
   const click = async (label: string, nth = 0) => clicks.filter((c) => c.label === label)[nth].run();
   // 폴더 기능이 없는 코어는 폴더 줄도 [폴더에 저장] 도 없다. 빈 칸(null)이 글로 들어가지 않는다
-  let kids = await render({ doc: 'd1', view: { uses: false, folder: null, defaultFolder: null } }, true);
+  let kids = await render({ doc: 'd1', view: { uses: false, folder: null, defaultFolder: null } }, true, false);
   assert.deepEqual(kids.map((k) => k.tag), ['h3', 'div', 'div', 'div']);
   assert.ok(kids.every((k) => k !== null && typeof k === 'object'), '빈 칸이 없다');
   assert.deepEqual(clicks.map((c) => c.label), ['내려받기', '내려받기', '내려받기']);
@@ -379,14 +386,17 @@ test('호스트 화면의 결과물 탭: 작업 폴더를 쓰는 코어면 모�
   assert.ok(!text(kids[2]).includes('폴더에 저장'));
   // 진짜 h 는 null 속성을 넣지 않는다
   assert.equal(kids[3].attrs!['data-output-path'], null);
-  assert.match(text(kids[3]), /^old\.svgout2, 기준 h2, 1KB내려받기폴더에 저장$/);
+  assert.match(text(kids[3]), /^old\.svgout2, 기준 h2, 1KB폴더에 저장$/);
+  // 작업 폴더를 쓰는 코어에는 브라우저로 내려받는 버튼이 없다(rawdev 2026-12-03 "결과 저장에서 내려받는 형식도 필요없어")
+  assert.ok(!clicks.some((c) => c.label === '내려받기'), clicks.map((c) => c.label).join(','));
   assert.equal(((kids[3].children ?? []).find((c) => (c as Node)?.button === '폴더에 저장') as Node).attrs!['data-output-to-folder'], 'out2');
   assert.equal(kids[4].attrs!['data-output-copy'], 'aic-outputs/kept.svg');
   assert.match(text(kids[4]), /out3, 기준 h2, 1KB, 폴더의 사본 aic-outputs\/kept\.svg/);
   // [폴더에 저장] 은 사람의 경로로 그 결과물을 보내고, 목록과 폴더의 상태를 다시 읽는다
   refreshed.length = 0;
   await click('폴더에 저장');
-  assert.deepEqual(posts, [{ url: '/api/documents/d1/folder/save', body: { output: 'out2' } }]);
+  // 폴더가 없을 때 기본 폴더를 만들지 않도록 requireFolder 로 부른다(12절 31번)
+  assert.deepEqual(posts, [{ url: '/api/documents/d1/folder/save', body: { output: 'out2', requireFolder: true } }]);
   assert.match(statuses.at(-1)!, /old\.svg 을 작업 폴더에 저장했습니다: C:\\w\\d1\\aic-outputs\\old\.svg/);
   assert.deepEqual(refreshed, ['folder']);
   // 여는 방법이 없는 코어는 경로와 [폴더 바꾸기] 만 있다

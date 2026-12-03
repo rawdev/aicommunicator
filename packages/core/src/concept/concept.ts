@@ -760,10 +760,14 @@ export class ConceptScreens {
    * 바이트는 내려받기와 같다(파일을 가리키는 결과물은 원본을 합친다). 이름은 결과물의 이름이고, 덮어쓰기와 " (2)" 는 writeToFolder 가 정한다. 폴더가
    * 아직 없으면 기본 폴더를 만든다. 사본은 이 컴퓨터의 것으로 결과물의 줄에 적고(OutputRow.copies, 한 컴퓨터에 하나), 경로마다 가장 나중의 것을
    * 지켜본다(15절 5번). 이미 폴더에만 둔 결과물(10MB 를 넘는 것, 1.0.0 과 1.1.0 이 쓴 것)은 사본을 쓰지 않고 그 경로를 돌려준다(already).
+   * requireFolder 면(화면의 saveOutput, 12절 31번) 이 컴퓨터에 정한 폴더가 없을 때 기본 폴더를 만들지 않고 folder_not_set 으로 거절한다.
    */
-  async copyToFolder(ctx: RequestContext, id: unknown): Promise<CopiedOutput> {
+  async copyToFolder(ctx: RequestContext, id: unknown, opts: { requireFolder?: boolean } = {}): Promise<CopiedOutput> {
     const folders = this.needFolders();
     if (typeof id !== 'string' || id === '') throw new AicError('INVALID_INPUT', 'output must be the id of a saved output (such as out3)');
+    if (opts.requireFolder && !(await folders.folderOf(ctx.documentId))) {
+      throw new AicError('INVALID_STATE', `No work folder is set for work ${ctx.documentId} on this computer, so output ${id} was not saved to a folder and no folder was made. The person sets the folder first`, 'folder_not_set', undefined, { output: id });
+    }
     const o = await this.tx(ctx, (tx) => tx.output(id));
     if (!o) throw new AicError('TARGET_NOT_FOUND', `Output ${id} is not in this work`);
     if (o.path) {

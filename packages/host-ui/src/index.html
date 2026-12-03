@@ -61,6 +61,12 @@
   #fileBand .btn, #folderBand .btn { border-color: var(--memo-line); }
   #folderBand { border-left: 4px solid var(--warn); }
   #dialog .folder-form input.folder-input { width: 100%; box-sizing: border-box; margin: 4px 0 8px; font: inherit; padding: 4px 6px; }
+  /* 경로 입력 칸과 [찾아보기](work-folder.md 12절 30번). 버튼이 없는 코어에서는 입력 칸이 줄을 다 쓴다 */
+  #dialog .folder-form .folder-row { display: flex; align-items: center; gap: 6px; margin: 4px 0 8px; }
+  #dialog .folder-form .folder-row input.folder-input { flex: 1 1 auto; min-width: 0; width: auto; margin: 0; }
+  #dialog .folder-form .folder-row .btn[aria-busy] { opacity: 0.7; cursor: progress; }
+  /* 상태 줄의 버튼(작업 폴더에 저장한 뒤의 [폴더 열기]) */
+  #status .status-action { margin-left: 6px; padding: 0 6px; font-size: 12px; vertical-align: baseline; }
   /* 커서가 AI 에게 있는 동안의 표시(032 33절 7번). 깜박이는 점과 굵은 글로 AI 가 작업 중임을 알린다. 글에 AI 대화의 이름(앱이 알린 이름,
      12번)이 들어가 길 수 있으므로, 한 줄보다 길 때만 줄을 바꿔 좁은 창에서 넘치지 않게 한다 */
   #band .ai-working { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; max-width: 100%; overflow-wrap: anywhere; }

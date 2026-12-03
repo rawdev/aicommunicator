@@ -39,7 +39,7 @@ import {
   type WorkFolders,
 } from './folder.ts';
 import { copyLocalImage, realLocalFile } from './local.ts';
-import { MAX_MERGED_HTML_BYTES, mergedBytes, type MergeSource } from './merge.ts';
+import { dataMediaType, MAX_MERGED_HTML_BYTES, mergedBytes, type MergeSource } from './merge.ts';
 import { fileCard, makeReduced, sizeText, type Reduced } from './reduce.ts';
 import { checkSvg } from './svg.ts';
 
@@ -810,6 +810,82 @@ export class WorkFiles {
     return { row, fileName, bytes: opened.bytes, body: opened.stream };
   }
 
+  /**
+   * 화면의 downloadFile 이 사람의 작업 폴더에 쓰는 작업의 파일 하나(work-folder.md 12절 31번, 15절 12번, rawdev 2026-12-03 "그냥 지정된 폴더에
+   * 넣어줘"). 사람의 키로만 받는다(server.ts 의 POST .../folder/save { file }). 거절은 download 와 같다(그 화면의 record 가 가리키는 파일만, 비밀
+   * 파일, 지운 원본). 이 컴퓨터에 정한 작업 폴더가 없으면 기본 폴더를 만들지 않고 folder_not_set 으로 거절한다. 화면이 사람에게 폴더를 먼저 고르게
+   * 한다. 이미 작업 폴더에 있는 파일(location 이 folder)은 폴더와 견주기만 하고 다시 쓰지 않으며 그 경로를 준다(already). DB 의 파일은 원본의 사본을
+   * aic-outputs/ 에 쓴다. 이름은 name, 없으면 파일의 이름이다. 같은 이름에 같은 바이트의 파일이 있으면 다시 쓰지 않고(already), 다른 파일이면
+   * " (2)" 를 붙인다. 쓴 바이트의 digest 가 줄과 다르면 지우고 거절한다. 사본은 지켜보지 않는다(--export-files 의 사본과 같다).
+   */
+  async saveToFolder(
+    ctx: RequestContext,
+    id: string,
+    instance: RecordId | null,
+    name: unknown,
+  ): Promise<{ file: string; fileName: string; bytes: number; mediaType: string; path: string; full_path: string | null; renamed: boolean; already?: true; summary: string }> {
+    const folders = this.needFolders();
+    const got = await this.download(ctx, id, instance, name);
+    const mediaType = dataMediaType(got.row.mediaType);
+    const drop = () => {
+      if (!Buffer.isBuffer(got.body)) got.body.destroy();
+    };
+    if (got.row.location === 'folder' && got.row.path) {
+      drop();
+      return {
+        file: got.row.id,
+        fileName: path.posix.basename(got.row.path),
+        bytes: got.bytes,
+        mediaType,
+        path: got.row.path,
+        full_path: await folders.fullPath(ctx.documentId, got.row.path),
+        renamed: false,
+        already: true,
+        summary: `${got.row.id} (${got.row.fileName}) is already a file in the work folder at ${got.row.path}, so it was not copied`,
+      };
+    }
+    let folder: string;
+    let dir: string;
+    try {
+      const set = await folders.folderOf(ctx.documentId);
+      if (!set) {
+        throw new AicError(
+          'INVALID_STATE',
+          `No work folder is set for work ${ctx.documentId} on this computer, so ${got.row.id} was not saved and no folder was made. The person sets the folder first`,
+          'folder_not_set',
+          undefined,
+          { file: got.row.id },
+        );
+      }
+      folder = await folders.realFolder(set);
+      dir = await folders.place(folder, OUTPUTS_DIR);
+    } catch (e) {
+      drop();
+      throw e;
+    }
+    const free = await freeName(dir, got.fileName, async (f) => (await folders.digestOf(f).catch(() => null))?.digest === got.row.digest).catch((e: unknown) => {
+      drop();
+      throw e;
+    });
+    const target = path.join(dir, free.name);
+    const rel = relativeOf(folder, target);
+    const full = await folders.fullPath(ctx.documentId, rel);
+    if (free.exists) {
+      drop();
+      return { file: got.row.id, fileName: free.name, bytes: got.bytes, mediaType, path: rel, full_path: full, renamed: free.renamed, already: true, summary: `${rel} in the work folder already has the same bytes as ${got.row.id}, so it was not written again` };
+    }
+    const w = await writeAtomic(target, got.body);
+    if (w.digest !== got.row.digest) {
+      // AIC 의 원본이 줄과 맞지 않으면 남기지 않는다
+      await fs.promises.rm(target, { force: true });
+      throw new AicError('INVALID_STATE', `The original of ${got.row.id} does not match its record, so it was not saved to the work folder`, 'original_removed', undefined, { file: got.row.id, fileName: got.row.fileName, deleted: false });
+    }
+    // 다음에 같은 바이트인지 볼 때 digest 를 다시 구하지 않게 적어 둘 뿐이고 지켜보지는 않는다
+    await folders.remember(target, w.digest);
+    const renamed = free.renamed ? `. A different file named ${got.fileName} was already in ${OUTPUTS_DIR}/, so it was not overwritten and the copy was written as ${free.name}` : '';
+    return { file: got.row.id, fileName: free.name, bytes: w.bytes, mediaType, path: rel, full_path: full, renamed: free.renamed, summary: `Wrote a copy of ${got.row.id} (${got.row.fileName}) to ${rel} in the work folder${renamed}. The original stays in AIC` };
+  }
+
   /** 그 파일의 카드(SVG). 없는 파일이면 null 이다. */
   async card(ctx: RequestContext, id: string): Promise<string | null> {
     if (!FILE_ID.test(id)) return null;
@@ -998,6 +1074,23 @@ export class WorkFiles {
       if (inner && dir?.isDirectory()) return { folder: inner, sub };
     }
     return { folder, sub: null };
+  }
+
+  /**
+   * 폴더 고르는 창이 처음 보일 폴더(work-folder.md 12절 30번, POST .../folder/pick). 사람의 키로만 받는다(server.ts). 이 컴퓨터에 정한 폴더가 있으면 그
+   * 폴더이고, 없으면 기본 폴더의 위 폴더(<data 폴더>/works)다. 보관 작업이면 원래 작업의 것이다. 그 폴더가 이 컴퓨터에 없으면 있는 가장 가까운 위
+   * 폴더이고, 하나도 없으면 null 이다. 폴더를 만들지 않는다.
+   */
+  async folderToPickFrom(ctx: RequestContext): Promise<string | null> {
+    const folders = this.needFolders();
+    await this.tx(ctx, async () => undefined);
+    let dir = (await folders.folderOf(ctx.documentId)) ?? path.dirname(await folders.defaultFolderOf(ctx.documentId));
+    for (;;) {
+      if ((await fs.promises.stat(dir).catch(() => null))?.isDirectory()) return dir;
+      const up = path.dirname(dir);
+      if (up === dir) return null;
+      dir = up;
+    }
   }
 
   /** 지켜보는 작업 폴더 파일 하나(줄과 폴더의 실제 경로). 폴더 파일이 아니거나 폴더가 없으면 던진다. */

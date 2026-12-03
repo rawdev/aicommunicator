@@ -1283,6 +1283,19 @@ globalThis.AIC_LANG_EN = {
   '작업 폴더의 경로를 입력하세요': 'Enter the path of the work folder',
   '작업 폴더를 {folder} 로 정했습니다. 기록된 파일 가운데 맞는 것 {matched}개, 없는 것 {missing}개, 바뀐 것 {changed}개입니다. 파일은 옮기지 않았습니다.':
     'Set the work folder to {folder}. Of the recorded files, {matched} match, {missing} are missing and {changed} changed. No files were moved.',
+  // 폴더 고르는 창과 사람의 저장(work-folder.md 12절 30번, 31번)
+  '찾아보기': 'Browse',
+  '고르는 중': 'Choosing',
+  '이 컴퓨터의 폴더 경로를 입력하거나 [찾아보기] 로 고릅니다. 파일은 옮기지 않습니다. AIC 는 그 폴더의 aic-files 와 aic-outputs 폴더에만 씁니다.':
+    'Enter the path of a folder on this computer, or choose one with [Browse]. Files are not moved. AIC writes only in the aic-files and aic-outputs folders there.',
+  '폴더 고르는 창을 쓰지 못했습니다: {message}': 'Could not use the folder picker: {message}',
+  '폴더 고르는 창이 이미 열려 있습니다. 그 창에서 고르거나 닫은 뒤 다시 누릅니다': 'A folder picker is already open. Choose a folder there or close it, then press again',
+  '저장하려면 먼저 이 작업의 작업 폴더를 정해야 합니다. 정하면 그 폴더의 aic-outputs 에 저장합니다.': 'Set the work folder of this work before saving. The file is saved to aic-outputs in that folder.',
+  '작업 폴더를 정하지 않아 저장하지 않았습니다': 'Nothing was saved because no work folder was set',
+  '작업 폴더를 정하지 못해 저장하지 않았습니다': 'Nothing was saved because the work folder could not be set',
+  '작업 폴더에 저장하는 중입니다': 'Saving to the work folder',
+  '{fileName} 은 저장했으나 작업 폴더에 쓰지 못했습니다({message}). 결과물 탭에서 다시 폴더에 저장합니다':
+    'Saved {fileName}, but could not write it to the work folder ({message}). Save it to the folder again from the Outputs tab',
   '작업 폴더(큰 파일과 폴더에 저장한 결과물을 두는 이 컴퓨터의 폴더)': 'Work folder (the folder on this computer for large files and outputs saved to the folder)',
   '{title} 의 작업 폴더': 'Work folder of {title}',
   '아직 작업 폴더가 없어 열지 않았습니다. 처음 파일을 쓸 때 기본 폴더를 만듭니다': 'There is no work folder yet, so nothing was opened. The default folder is made the first time a file is written',

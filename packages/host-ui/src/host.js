@@ -313,10 +313,14 @@ function syncTextPick() {
 let menuKey = null;
 let bandKey = null;
 
-/** wrap 이면 줄이지 않고 다 보인다. 사람이 꼭 읽어야 하는 안내에 쓴다. */
-function setStatus(text, bad = false, wrap = false) {
+/**
+ * wrap 이면 줄이지 않고 다 보인다. 사람이 꼭 읽어야 하는 안내에 쓴다. action({ label, run, attrs? })을 주면 글 뒤에 버튼 하나를 둔다(작업 폴더에
+ * 저장한 뒤의 [폴더 열기]). 다음 글이 오면 사라진다.
+ */
+function setStatus(text, bad = false, wrap = false, action = null) {
   statusEl.textContent = text;
   statusEl.title = text;
+  if (action) statusEl.append(' ', button(action.label, action.run, 'btn status-action', action.attrs ?? {}));
   statusEl.classList.toggle('bad', bad);
   statusEl.classList.toggle('wrap', wrap);
 }
@@ -502,15 +506,28 @@ async function fileCard(doc, id) {
 }
 
 /**
- * 작업의 파일 하나를 원본 그대로 이 창에서 내려받는다(downloadFile, rawdev 2026-12-01 "모든 파일에 대해"). 플러그인 화면은 sandbox 라 스스로
- * 내려받지 못하고 바이트를 만지지 않는다. 그 화면(instance)의 지금 record 가 가리키는 파일인지, 원본이 있는지는 코어가 보고 거절은 JSON 으로
- * 온다. 거절은 던지지 않고 { ok: false, error, summary } 로 답한다. 이름은 코어가 정리한 것(x-aic-file-name)을 쓴다. 출력 기록에는 남기지 않는다.
+ * 작업의 파일 하나를 원본 그대로 사람에게 준다(downloadFile, rawdev 2026-12-01 "모든 파일에 대해"). 플러그인 화면은 sandbox 라 스스로 내려받지
+ * 못하고 바이트를 만지지 않는다. 그 화면(instance)의 지금 record 가 가리키는 파일인지, 원본이 있는지는 코어가 보고 거절은 JSON 으로 온다. 거절은
+ * 던지지 않고 { ok: false, error, summary } 로 답한다. 출력 기록에는 남기지 않는다.
+ * 작업 폴더를 쓰는 코어면 브라우저로 내려받지 않고 작업 폴더의 aic-outputs 에 쓴다(work-folder.md 12절 31번, rawdev 2026-12-03 "그냥 지정된 폴더에
+ * 넣어줘"). 이미 작업 폴더에 있는 파일은 다시 쓰지 않는다. 폴더가 없으면 먼저 정하게 하고, 창을 닫으면 { ok: false, cancelled: true } 다. 답의
+ * savedTo 는 'folder' 나 'download' 이고, path 는 폴더 안의 상대 경로다(전체 경로는 상태 줄에만 보인다). 폴더를 쓰지 않는 코어는 지금처럼 이 창에서
+ * 내려받는다. 이름은 코어가 정리한 것(x-aic-file-name)을 쓴다.
  */
 async function downloadWorkFile(doc, instance, params) {
   if (!doc) throw new Error(t('작업이 열려 있지 않습니다'));
   const id = params?.file;
   if (typeof id !== 'string' || !/^file-[1-9][0-9]*$/.test(id)) throw new Error(t('file 은 작업의 파일 id(file-3 같은 것)여야 합니다'));
   if (params.fileName !== undefined && typeof params.fileName !== 'string') throw new Error(t('fileName 은 내려받을 파일의 이름(글)이어야 합니다'));
+  let target;
+  try {
+    target = await saveTarget(doc);
+  } catch (e) {
+    setStatus(e.message, true);
+    return { ok: false, error: 'PLUGIN_FAILURE', summary: e.message };
+  }
+  if (target === 'cancelled' || target === 'refused') return notSaved(target);
+  if (target === 'folder') return saveWorkFileToFolder(doc, instance, id, params.fileName);
   const q = String(new URLSearchParams({ ...(instance ? { instance } : {}), ...(params.fileName ? { name: params.fileName } : {}) }));
   startWait(t('파일을 내려받는 중입니다'));
   try {
@@ -525,7 +542,27 @@ async function downloadWorkFile(doc, instance, params) {
     const blob = await res.blob();
     saveBlob(blob, fileName);
     setStatus(t('{fileName} 을 내려받았습니다.', { fileName }));
-    return { ok: true, fileName, bytes: blob.size, mediaType: res.headers.get('x-aic-media-type') || 'application/octet-stream' };
+    return { ok: true, fileName, bytes: blob.size, mediaType: res.headers.get('x-aic-media-type') || 'application/octet-stream', savedTo: 'download' };
+  } finally {
+    endWait();
+  }
+}
+
+/** downloadWorkFile 의 작업 폴더 쪽(POST .../folder/save { file }). 코어는 폴더가 없으면 만들지 않고 거절한다. */
+async function saveWorkFileToFolder(doc, instance, id, fileName) {
+  startWait(t('작업 폴더에 저장하는 중입니다'));
+  try {
+    const out = await api(`/api/documents/${encodeURIComponent(doc)}/folder/save`, {
+      method: 'POST',
+      body: JSON.stringify({ file: id, ...(instance ? { instance } : {}), ...(fileName ? { name: fileName } : {}) }),
+    }).catch((e) => ({ ok: false, summary: e.message }));
+    if (out?.ok === false) {
+      const summary = refusalText(out) ?? out.summary ?? '';
+      setStatus(t('작업 폴더에 저장하지 못했습니다: {message}', { message: summary }), true);
+      return { ok: false, error: out.error ?? 'PLUGIN_FAILURE', ...(out.reason ? { reason: out.reason } : {}), summary };
+    }
+    folderSavedStatus(doc, out.fileName, out);
+    return { ok: true, fileName: out.fileName, bytes: out.bytes, mediaType: out.mediaType || 'application/octet-stream', path: out.path, savedTo: 'folder' };
   } finally {
     endWait();
   }
@@ -771,24 +808,30 @@ async function resolveFolder(m, action) {
 }
 
 /**
- * 작업 폴더를 정하는 창(work-folder.md 6절 2번). 브라우저는 폴더의 경로를 알려 주지 않으므로 고르는 창 대신 경로를 입력한다. 파일은 옮기지 않고,
- * 코어가 기록된 파일을 견준 수를 알린다. 작업 목록 줄의 [작업 폴더], 띠의 [폴더 정하기], 결과물 탭의 작업 폴더 줄의 [폴더 정하기] 와 [폴더 바꾸기]
- * 가 부른다(15절 9번).
+ * 작업 폴더를 정하는 창(work-folder.md 6절 2번). 경로를 입력하거나, 코어가 이 컴퓨터의 폴더 고르는 창을 띄울 수 있으면(features.pickFolder)
+ * [찾아보기] 로 고른다(12절 30번). 고른 경로는 입력 칸에 들어가고 [정하기] 를 눌러야 정해진다. 파일은 옮기지 않고, 코어가 기록된 파일을 견준 수를
+ * 알린다. 작업 목록 줄의 [작업 폴더], 띠의 [폴더 정하기], 결과물 탭의 작업 폴더 줄의 [폴더 정하기] 와 [폴더 바꾸기] 가 부른다(15절 9번). 사람의
+ * 저장(downloadFile, saveOutput, [폴더에 저장])이 폴더가 없어 부르면 forSave 이고 먼저 폴더를 정해야 한다는 줄을 보인다(12절 31번). 답은 정했으면
+ * 'set', 창을 닫았으면 'cancelled', 코어가 경로를 거절했거나 경로가 비었으면 'refused' 다(상태 줄이 까닭을 알린다).
  */
-async function chooseWorkFolder(doc) {
+async function chooseWorkFolder(doc, opts = {}) {
   const cur = await api(`/api/documents/${encodeURIComponent(doc)}/folder`).catch(() => null);
   if (!cur || cur.ok === false) {
     setStatus(cur ? refusalText(cur) : t('작업 폴더를 읽지 못했습니다'), true);
-    return;
+    return 'refused';
   }
   if (!cur.uses) {
     setStatus(t('이 코어는 작업 폴더를 쓰지 않습니다'), true);
-    return;
+    return 'refused';
   }
   const input = h('input', { type: 'text', class: 'folder-input', 'data-folder-input': '', value: cur.folder ?? '', placeholder: cur.defaultFolder ?? '', 'aria-label': t('작업 폴더 경로'), spellcheck: 'false' });
+  // 이 컴퓨터의 폴더 고르는 창. 코어가 창을 띄울 수 있을 때만이다(AIC_NO_BROWSER 로 켠 코어, 창을 띄울 도구가 없는 Linux 에는 없다)
+  const pickable = homeData?.features?.pickFolder === true;
+  const browse = pickable ? button(t('찾아보기'), () => pickWorkFolder(doc, input, browse), 'btn', { 'data-folder-pick': '' }) : null;
   const extra = h(
     'div',
     { class: 'folder-form' },
+    opts.forSave ? h('p', { class: 'meta', 'data-folder-for-save': '' }, t('저장하려면 먼저 이 작업의 작업 폴더를 정해야 합니다. 정하면 그 폴더의 aic-outputs 에 저장합니다.')) : null,
     h(
       'p',
       { class: 'meta' },
@@ -798,20 +841,26 @@ async function chooseWorkFolder(doc) {
     ),
     // 보관 작업은 제 폴더가 없고 원래 작업의 폴더를 쓴다(work-folder.md 12절)
     cur.archiveOf ? h('p', { class: 'meta', 'data-folder-archive': cur.archiveOf }, t('보관 작업은 원래 작업({work})의 작업 폴더를 씁니다. 여기서 정하면 원래 작업의 작업 폴더가 정해집니다.', { work: workTitleOf(cur.archiveOf) })) : null,
-    input,
-    h('p', { class: 'meta' }, t('이 컴퓨터의 폴더 경로를 입력합니다. 파일은 옮기지 않습니다. AIC 는 그 폴더의 aic-files 와 aic-outputs 폴더에만 씁니다.')),
+    h('div', { class: 'folder-row' }, input, browse),
+    h(
+      'p',
+      { class: 'meta' },
+      pickable
+        ? t('이 컴퓨터의 폴더 경로를 입력하거나 [찾아보기] 로 고릅니다. 파일은 옮기지 않습니다. AIC 는 그 폴더의 aic-files 와 aic-outputs 폴더에만 씁니다.')
+        : t('이 컴퓨터의 폴더 경로를 입력합니다. 파일은 옮기지 않습니다. AIC 는 그 폴더의 aic-files 와 aic-outputs 폴더에만 씁니다.'),
+    ),
   );
   const yes = await confirmDialog(t('작업 폴더'), [], { ok: t('정하기'), danger: false, extra, focus: input, wide: true });
-  if (!yes) return;
+  if (!yes) return 'cancelled';
   const wanted = input.value.trim();
   if (!wanted) {
     setStatus(t('작업 폴더의 경로를 입력하세요'), true);
-    return;
+    return 'refused';
   }
   const out = await api(`/api/documents/${encodeURIComponent(doc)}/folder`, { method: 'POST', body: JSON.stringify({ path: wanted }) }).catch((e) => ({ ok: false, summary: e.message }));
   if (out?.ok === false) {
     setStatus(refusalText(out), true);
-    return;
+    return 'refused';
   }
   setStatus(t('작업 폴더를 {folder} 로 정했습니다. 기록된 파일 가운데 맞는 것 {matched}개, 없는 것 {missing}개, 바뀐 것 {changed}개입니다. 파일은 옮기지 않았습니다.', { folder: out.folder, matched: out.matched, missing: out.missing, changed: out.changed }), false, true);
   if (doc === documentId) {
@@ -819,6 +868,83 @@ async function chooseWorkFolder(doc) {
     for (const k of [...fileReads.keys()]) if (k.startsWith(`${doc}\u0000`)) fileReads.delete(k);
     await refreshFolderBand();
   }
+  return 'set';
+}
+
+/**
+ * 작업 폴더 창의 [찾아보기](work-folder.md 6절 2번, 12절 30번). 코어가 이 컴퓨터의 폴더 고르는 창을 띄우고, 사람이 고른 경로를 입력 칸에 넣는다.
+ * 폴더는 [정하기] 를 눌러야 정해진다. 창이 열려 있는 동안 버튼은 기다린다고 보이고 눌리지 않는다. 취소하면 아무것도 바꾸지 않고, 거절(이미 열린 창,
+ * 창을 띄우지 못함)은 상태 줄에 알린다. 사람의 키로만 되는 일이다.
+ */
+async function pickWorkFolder(doc, input, btn) {
+  if (btn.disabled) return;
+  btn.disabled = true;
+  btn.textContent = t('고르는 중');
+  btn.setAttribute('aria-busy', 'true');
+  let r;
+  try {
+    r = await api(`/api/documents/${encodeURIComponent(doc)}/folder/pick`, { method: 'POST', body: '{}' });
+  } catch (e) {
+    r = { ok: false, summary: e.message };
+  } finally {
+    btn.disabled = false;
+    btn.textContent = t('찾아보기');
+    btn.removeAttribute('aria-busy');
+  }
+  if (r?.ok === false) {
+    setStatus(t('폴더 고르는 창을 쓰지 못했습니다: {message}', { message: refusalText(r) ?? '' }), true);
+    return;
+  }
+  if (typeof r?.path === 'string' && r.path) {
+    input.value = r.path;
+    input.focus?.();
+  }
+}
+
+/**
+ * 사람의 저장이 쓸 곳(work-folder.md 12절 31번, rawdev 2026-12-03 "그냥 지정된 폴더에 넣어줘. 없다면 aic에 이야기해서 폴더 선택하게 해줘"). 코어가
+ * 작업 폴더를 쓰지 않으면 'download' 다(브라우저로 내려받는다). 이 컴퓨터에 폴더가 있으면 'folder' 다. 폴더가 정해지지 않았거나 이 컴퓨터에 없으면
+ * 기본 폴더를 만들지 않고 작업 폴더 창(forSave)을 열어 먼저 정하게 한다. 그때는 그 창의 답('folder', 'cancelled', 'refused')이다.
+ */
+async function saveTarget(doc) {
+  if (homeData && homeData.features?.workFolder !== true) return 'download';
+  let v;
+  try {
+    v = await api(`/api/documents/${encodeURIComponent(doc)}/folder`);
+  } catch (e) {
+    v = { ok: false, summary: e.message };
+  }
+  if (v?.ok === false) throw new Error(refusalText(v) ?? t('작업 폴더를 읽지 못했습니다'));
+  if (!v?.uses) return 'download';
+  if (v.folder && !v.folderMissing) return 'folder';
+  const chosen = await chooseWorkFolder(doc, { forSave: true });
+  return chosen === 'set' ? 'folder' : chosen;
+}
+
+/** 폴더를 정하지 않아 저장하지 않았을 때 플러그인에 주는 답. 거절('refused')이면 상태 줄은 작업 폴더 창이 알린 까닭을 그대로 둔다. */
+function notSaved(target) {
+  if (target === 'cancelled') {
+    setStatus(t('작업 폴더를 정하지 않아 저장하지 않았습니다'));
+    // 옛 플러그인은 cancelled 를 모르고 summary 를 오류로 보인다. 무슨 일인지 알 수 있게 같은 글을 싣는다
+    return { ok: false, cancelled: true, summary: t('작업 폴더를 정하지 않아 저장하지 않았습니다') };
+  }
+  return { ok: false, error: 'INVALID_STATE', reason: 'folder_not_set', summary: t('작업 폴더를 정하지 못해 저장하지 않았습니다') };
+}
+
+/**
+ * 작업 폴더에 저장한 뒤의 상태 줄. 이 컴퓨터의 전체 경로를 보이고, 폴더를 여는 방법이 있는 코어면 [폴더 열기] 로 그 파일이 든 폴더(aic-outputs 나
+ * aic-files)를 연다. already 는 이미 폴더에 있던 파일이다. fresh 면 방금 저장한 결과물이라 이미 있었다고 하지 않는다(10MB 를 넘어 폴더에만 쓴 결과물).
+ */
+function folderSavedStatus(doc, fileName, out, fresh = false) {
+  const where = out.full_path ?? out.path;
+  const text =
+    out.already && !fresh
+      ? t('{fileName} 은 이미 작업 폴더에 있습니다: {path}', { fileName, path: where })
+      : out.renamed
+        ? t('같은 이름의 다른 파일이 있어 {fileName} 을 다른 이름으로 작업 폴더에 저장했습니다: {path}', { fileName, path: where })
+        : t('{fileName} 을 작업 폴더에 저장했습니다: {path}', { fileName, path: where });
+  const sub = /^(aic-files|aic-outputs)\//.exec(out.path ?? '')?.[1];
+  setStatus(text, false, true, homeData?.features?.openFolder ? { label: t('폴더 열기'), run: () => openWorkFolder(doc, sub), attrs: { 'data-status-folder-open': sub ?? '' } } : null);
 }
 
 /**
@@ -1708,14 +1834,19 @@ const METHODS = {
     return api(`/api/documents/${encodeURIComponent(documentId)}/concept-selections/${encodeURIComponent(params.selection)}/measurement`, { method: 'POST', body: JSON.stringify({ payload: params.payload }) });
   },
   /**
-   * 플러그인 출력을 파일로 보관하고 이 창에서 내려받는다(032 30절 3번). 플러그인 화면은 sandbox 라 스스로 내려받지 못한다.
-   * 결과물 탭의 파일 목록에도 남아 나중에 다시 받을 수 있다. view 를 주면 그 보기로 저장한다(capabilities 의 outputView).
+   * 플러그인 출력을 파일로 보관하고 사람에게 준다(032 30절 3번). 플러그인 화면은 sandbox 라 스스로 내려받지 못한다. 결과물 탭의 파일 목록에도
+   * 남는다. view 를 주면 그 보기로 저장한다(capabilities 의 outputView). 작업 폴더를 쓰는 코어면 브라우저로 내려받지 않고 작업 폴더의 aic-outputs 에
+   * 쓴다(work-folder.md 12절 31번). 폴더가 없으면 저장하기 전에 먼저 정하게 하고, 창을 닫으면 아무것도 저장하지 않고 { ok: false, cancelled: true }
+   * 다. 답의 savedTo 는 'folder' 나 'download' 이고, path 는 폴더 안의 상대 경로다. 폴더를 쓰지 않는 코어는 지금처럼 이 창에서 내려받는다.
    */
   async saveOutput(params) {
     if (typeof params?.base !== 'string' || !renderedRevs.has(params.base)) throw new Error(t('저장의 기준이 이 화면이 그렸다고 알린 revision 이 아닙니다. 다시 그린 뒤 저장합니다'));
+    // 폴더를 고르는 동안 화면이 바뀌어도 처음의 작업과 화면에 저장한다
+    const doc = documentId;
+    const inst = shownInstance;
     // png 의 크기는 scale(배율 1, 2, 4, 8)이나 size(가장 긴 변의 픽셀 수) 하나다. 값은 코어가 본다(032 30절 10번)
     const body = JSON.stringify({
-      ...(shownInstance ? { instance: shownInstance } : {}),
+      ...(inst ? { instance: inst } : {}),
       base: params.base,
       format: params.format,
       ...(params.scale !== undefined ? { scale: params.scale } : {}),
@@ -1723,16 +1854,35 @@ const METHODS = {
       // 보기 조건(032 39절). 모양과 칸 이름은 코어가 read_image 와 같이 본다
       ...(params.view !== undefined ? { view: params.view } : {}),
     });
-    const out = await api(`/api/documents/${encodeURIComponent(documentId)}/outputs`, { method: 'POST', body });
+    let target;
+    try {
+      target = await saveTarget(doc);
+    } catch (e) {
+      setStatus(e.message, true);
+      return { ok: false, error: 'PLUGIN_FAILURE', summary: e.message };
+    }
+    if (target === 'cancelled' || target === 'refused') return notSaved(target);
+    const out = await api(`/api/documents/${encodeURIComponent(doc)}/outputs`, { method: 'POST', body });
     if (!out?.ok) return out;
     refreshOutputs();
+    const answer = { ok: true, output: out.output, artifact: out.artifact, fileName: out.fileName, ...(out.width ? { width: out.width, height: out.height } : {}) };
+    if (target === 'folder') {
+      const saved = await copyOutputToFolder(doc, out.output);
+      if (saved?.ok === false) {
+        setStatus(t('{fileName} 은 저장했으나 작업 폴더에 쓰지 못했습니다({message}). 결과물 탭에서 다시 폴더에 저장합니다', { fileName: out.fileName, message: refusalText(saved) ?? saved.summary ?? '' }), true);
+        return answer;
+      }
+      folderSavedStatus(doc, saved.fileName, saved, true);
+      refreshOutputs();
+      return { ...answer, fileName: saved.fileName, path: saved.path, savedTo: 'folder' };
+    }
     try {
       const reduced = await downloadOutput(out.output, out.fileName);
       setStatus(t('{fileName} 을 저장하고 내려받았습니다', { fileName: out.fileName }) + reducedNote(reduced));
     } catch (err) {
       setStatus(t('{fileName} 은 저장했으나 내려받지 못했습니다({message}). 결과물 탭에서 다시 받습니다', { fileName: out.fileName, message: err.message }), true);
     }
-    return { ok: true, output: out.output, artifact: out.artifact, fileName: out.fileName, ...(out.width ? { width: out.width, height: out.height } : {}) };
+    return { ...answer, savedTo: 'download' };
   },
 };
 
@@ -2662,6 +2812,7 @@ function refusalText(res) {
     folder_other_work: () => t('이 폴더의 .aic-work.json 에 다른 작업의 폴더라고 적혀 있어 쓰지 않습니다. 잘못 적힌 것이면 그 파일을 지우고 다시 정합니다'),
     folder_not_directory: () => t('폴더가 아니라 파일입니다'),
     folder_unavailable: () => t('이 코어는 작업 폴더를 쓰지 않습니다'),
+    picker_busy: () => t('폴더 고르는 창이 이미 열려 있습니다. 그 창에서 고르거나 닫은 뒤 다시 누릅니다'),
     copy_superseded: () => t('뒤에 같은 이름으로 다른 것을 저장해 이 사본은 다시 쓰지 않았습니다. 저장한 파일 목록에서 다시 폴더에 저장합니다'),
     not_folder_copy: () => t('이 결과물은 이 컴퓨터의 작업 폴더에 저장한 사본이 없습니다'),
     secret_file: () => t('키나 비밀번호가 들 수 있는 파일이라 받지 않았습니다(.env, 키 파일, .git 이나 .ssh 같은 폴더 안의 파일). 비밀이 없는 파일이면 이름을 바꿔 다시 넣습니다'),
@@ -4471,7 +4622,7 @@ sideGrip.addEventListener('keydown', (ev) => {
   setSideWidth(now + (ev.key === 'ArrowLeft' ? SIDE_WIDTH.step : -SIDE_WIDTH.step), true);
 });
 
-// 플러그인 출력 파일(032 30절). 결과물 탭 위쪽에 목록을 두고 [내려받기] 로 다시 받는다.
+// 플러그인 출력 파일(032 30절). 결과물 탭 위쪽에 목록을 둔다. 작업 폴더를 쓰는 코어는 [폴더에 저장] 으로, 쓰지 않는 코어는 [내려받기] 로 다시 받는다.
 const outputListEl = document.getElementById('outputList');
 let outputList = [];
 let outputSeq = 0;
@@ -4515,40 +4666,53 @@ function outputFolderLine() {
 }
 
 /**
+ * 결과물 하나를 작업 폴더의 aic-outputs 에 사본으로 쓴다(POST .../folder/save { output, requireFolder }). 코어는 이 컴퓨터에 폴더가 없으면 기본 폴더를
+ * 만들지 않고 거절한다. 거절은 던지지 않고 { ok: false } 로 답한다.
+ */
+async function copyOutputToFolder(doc, output) {
+  try {
+    return await api(`/api/documents/${encodeURIComponent(doc)}/folder/save`, { method: 'POST', body: JSON.stringify({ output, requireFolder: true }) });
+  } catch (e) {
+    return { ok: false, summary: e.message };
+  }
+}
+
+/**
  * 저장한 파일 하나를 작업 폴더의 aic-outputs 에 사본으로 쓴다(결과물 탭의 [폴더에 저장], work-folder.md 2절 13번, 15절 4번). 원본은 AIC 에 남는다. 사람의
- * 키로만 되는 일이다(POST .../folder/save). 폴더가 아직 없으면 코어가 기본 폴더를 만든다. 같은 이름의 다른 파일이 있으면 코어가 " (2)" 를 붙인다.
+ * 키로만 되는 일이다(POST .../folder/save). 폴더가 아직 없으면 기본 폴더를 만들지 않고 작업 폴더 창을 열어 먼저 정하게 한다(12절 31번). 같은 이름의
+ * 다른 파일이 있으면 코어가 " (2)" 를 붙인다.
  */
 async function saveOutputToFolder(o) {
   const doc = documentId;
   if (!doc) return;
-  let out;
+  let target;
   try {
-    out = await api(`/api/documents/${encodeURIComponent(doc)}/folder/save`, { method: 'POST', body: JSON.stringify({ output: o.id }) });
+    target = await saveTarget(doc);
   } catch (e) {
-    out = { ok: false, summary: e.message };
+    setStatus(e.message, true);
+    return;
   }
+  if (target === 'cancelled' || target === 'refused') {
+    notSaved(target);
+    return;
+  }
+  // 작업 폴더를 쓰지 않는 코어에는 이 버튼이 없다
+  if (target !== 'folder') return;
+  const out = await copyOutputToFolder(doc, o.id);
   if (out?.ok === false) {
     setStatus(t('작업 폴더에 저장하지 못했습니다: {message}', { message: refusalText(out) ?? out.summary ?? '' }), true);
     return;
   }
-  const where = out.full_path ?? out.path;
-  setStatus(
-    out.already
-      ? t('{fileName} 은 이미 작업 폴더에 있습니다: {path}', { fileName: o.fileName, path: where })
-      : out.renamed
-        ? t('같은 이름의 다른 파일이 있어 {fileName} 을 다른 이름으로 작업 폴더에 저장했습니다: {path}', { fileName: o.fileName, path: where })
-        : t('{fileName} 을 작업 폴더에 저장했습니다: {path}', { fileName: o.fileName, path: where }),
-    false,
-    true,
-  );
+  folderSavedStatus(doc, o.fileName, out);
   await refreshOutputs();
   if (doc === documentId) await refreshFolderBand();
 }
 
 function renderOutputs() {
   const folderLine = outputFolderLine();
-  // 사람이 결과물을 파일로 갖고 싶으면 작업 폴더에 저장한다(15절 4번). 폴더에만 둔 결과물(path)은 이미 폴더에 있다
-  const folderOn = Boolean(folderState?.doc === documentId && folderState.view.uses);
+  // 작업 폴더를 쓰는 코어면 결과물은 작업 폴더에 저장하고 브라우저로 내려받는 버튼은 두지 않는다(15절 4번, 12절 31번, rawdev 2026-12-03 "결과 저장에서
+  // 내려받는 형식도 필요없어"). 폴더에만 둔 결과물(path)은 이미 폴더에 있다. 폴더의 상태를 아직 읽지 않았으면 /api/home 의 features.workFolder 를 본다
+  const folderOn = folderState?.doc === documentId ? Boolean(folderState.view.uses) : homeData?.features?.workFolder === true;
   outputListEl.hidden = outputList.length === 0 && !folderLine;
   if (outputListEl.hidden) {
     outputListEl.replaceChildren();
@@ -4571,13 +4735,16 @@ function renderOutputs() {
               ? t('{id}, 기준 {base}, {v3}KB, 폴더의 사본 {path}', { id: o.id, base: o.base, v3: kb(o), path: o.copy })
               : t('{id}, 기준 {base}, {v3}KB', { id: o.id, base: o.base, v3: kb(o) }),
         ),
-        button(t('내려받기'), () =>
-          downloadOutput(o.id, o.fileName).then(
-            (reduced) => reduced && setStatus(t('{fileName} 을 내려받았습니다.', { fileName: o.fileName }) + reducedNote(reduced)),
-            (err) => setStatus(t('내려받지 못했습니다: {message}', { message: err.message }), true),
-          ),
-        ),
-        folderOn && !o.path ? button(t('폴더에 저장'), () => saveOutputToFolder(o), 'btn', { 'data-output-to-folder': o.id }) : null,
+        folderOn
+          ? o.path
+            ? null
+            : button(t('폴더에 저장'), () => saveOutputToFolder(o), 'btn', { 'data-output-to-folder': o.id })
+          : button(t('내려받기'), () =>
+              downloadOutput(o.id, o.fileName).then(
+                (reduced) => reduced && setStatus(t('{fileName} 을 내려받았습니다.', { fileName: o.fileName }) + reducedNote(reduced)),
+                (err) => setStatus(t('내려받지 못했습니다: {message}', { message: err.message }), true),
+              ),
+            ),
       )),
   );
 }
