@@ -18,7 +18,7 @@ import { Assets, clipFrames, momentSvg, sheetSvg, spread, storyboardSvg, timelin
 import { AUTO_FRAMES, DEFAULT_PROJECT, EFFECT_RANGE, fmt, isObject, many, MAX_CLIPS, MAX_EFFECTS, MAX_FRAMES, MAX_KEYS, MAX_MARKS, MAX_SOURCES, MAX_TRACKS, MAX_TRANSITIONS, MAX_WANTS, q, Reject, RENDER_AUDIO, sec, span, srcTc, tc } from './values.ts';
 
 export const PACKAGE_ID = 'aic.video';
-export const VERSION = '0.1.2';
+export const VERSION = '0.1.3';
 /** 플러그인 이름. manifest 의 title 과 같다. */
 export const TITLE = 'Video';
 const SVG_MEDIA = 'image/svg+xml; charset=utf-8';
