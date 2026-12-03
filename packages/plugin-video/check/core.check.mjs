@@ -200,6 +200,18 @@ async function step(name, fn) {
 
 await send('Page.navigate', { url: `${server.url}/#key=${humanKey}` });
 
+await step('작업 폴더가 꼭 있어야 하는 화면(manifest 의 workFolder: "required", 코어 0591645)이라, 화면을 올리기 전에 AIC 가 작업 폴더 창을 띄우고 [Use the default folder]를 누르면 기본 폴더로 정한 뒤 화면을 올린다', async () => {
+  // 이 검사는 엔진으로 작업을 만들어 아직 폴더가 없다(MCP 로 AI 가 시작한 작업이면 코어가 기본 폴더를 정해 두고 사람에게 한 번 묻는다)
+  await waitFor(() => main(`document.querySelector('[data-folder-required]') !== null`), '작업 폴더 창', 20000);
+  assert.equal(await frame(`1`).then(() => 'loaded', () => 'not loaded'), 'not loaded', '창이 떠 있는 동안 플러그인 화면은 올라가지 않는다');
+  const at = await main(`(() => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === 'Use the default folder'); if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+  assert.ok(at, '[Use the default folder] 버튼');
+  await clickAt(at);
+  await waitFor(() => frame(`1`).then(() => true, () => false), '창을 닫은 뒤 올라간 플러그인 화면', 20000);
+  assert.equal(await engine.workFolders.unchosenFor(doc), false, '사람이 고른 것으로 적힌다');
+  console.log(`  작업 폴더 ${await engine.workFolders.ensure(doc)}`);
+});
+
 await step('화면이 뜬다: 빈 작업이라 넣는 법을 알리고, 위쪽 줄의 아이콘에 이름이 있다', async () => {
   await waitFor(() => frame(`!document.getElementById('main').hidden && !document.getElementById('empty').hidden`), '빈 화면', 20000);
   const icons = await frame(`[...document.querySelectorAll('#bar button.icon')].filter((b) => !b.hidden).map((b) => b.getAttribute('aria-label'))`);
@@ -528,7 +540,7 @@ await step('[폴더에 저장]을 누르면 호스트의 downloadFile 이 그 �
 });
 
 await step('AI 가 ffmpeg 로 만든 mp4 를 작업 폴더에 두고 add_file 로 넣은 뒤 render.set { by: "ai" } 를 보내면 받아지고, 글과 화면이 AI 가 만든 것이라 알린다', async () => {
-  // 작은 파일만 넣은 작업은 아직 폴더가 없다. AI 가 describe_document 의 work_folder.default 에 쓰는 것처럼 기본 폴더를 만든다
+  // 첫 단계에서 정한 작업 폴더(AI 는 describe_document 의 work_folder.path 에 쓴다)
   const folder = await engine.workFolders.ensure(doc);
   assert.ok(folder, '작업 폴더');
   const out = path.join(folder, 'ai-made.mp4');
