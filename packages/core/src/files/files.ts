@@ -213,6 +213,13 @@ export interface FolderView {
   needsFolder: boolean;
   /** 보관 작업이면 그 원래 작업. 보관 작업은 원래 작업의 폴더를 쓰고, 폴더를 정하면 원래 작업의 폴더가 정해진다(work-folder.md 12절). */
   archiveOf: string | null;
+  /**
+   * 이 작업에서 작업 폴더가 꼭 있어야 하는 플러그인의 패키지 id(manifest 의 workFolder: "required", work-folder.md 12절 32번). 없으면 빈 목록이다.
+   * 하나라도 있고 폴더가 없거나 unchosen 이면 화면이 플러그인 화면을 올리기 전에 작업 폴더 창을 연다.
+   */
+  required: string[];
+  /** 코어가 AI 를 위해 기본 폴더로 정했고 사람이 아직 고르지 않았다(12절 32번). */
+  unchosen: boolean;
   mismatches: FolderMismatchView[];
 }
 
@@ -1001,12 +1008,12 @@ export class WorkFiles {
    */
   async folderView(ctx: RequestContext): Promise<FolderView & { folderMissing: boolean }> {
     const folders = this.engine.workFolders;
-    const none = { uses: false, folder: null, defaultFolder: null, needsFolder: false, folderMissing: false, archiveOf: null, mismatches: [] };
+    const none = { uses: false, folder: null, defaultFolder: null, needsFolder: false, folderMissing: false, archiveOf: null, required: [], unchosen: false, mismatches: [] };
     if (!folders) {
       await this.tx(ctx, async () => undefined);
       return none;
     }
-    const { rows, outputs, used } = await this.tx(ctx, (tx) => this.folderRows(tx));
+    const { rows, outputs, used, required } = await this.tx(ctx, async (tx) => ({ ...(await this.folderRows(tx)), required: await folders.requiredIn(tx) }));
     // 보관 작업은 원래 작업의 폴더를 쓴다(work-folder.md 12절)
     const owner = await folders.ownerOf(ctx.documentId);
     const set = await folders.folderOf(ctx.documentId);
@@ -1050,8 +1057,23 @@ export class WorkFiles {
       needsFolder: has && !set,
       folderMissing: has && set !== null && real === null,
       archiveOf: owner === ctx.documentId ? null : owner,
+      required,
+      unchosen: required.length > 0 && set !== null && (await folders.unchosenFor(ctx.documentId)),
       mismatches,
     };
+  }
+
+  /**
+   * 작업 폴더를 꼭 써야 하는 화면의 작업 폴더 창을 사람이 닫았다(work-folder.md 12절 32번, rawdev 2026-12-03 "기본 폴더로 정하기", POST
+   * .../folder/default). 이 컴퓨터에 폴더가 없으면 처음 파일을 쓸 때처럼 기본 폴더(<data 폴더>/works/<작업 id>)를 만들어 정하고, 코어가 AI 를 위해
+   * 이미 정한 기본 폴더면 그대로 쓴다. 사람의 키로만 받는다(server.ts). 보관 작업은 원래 작업의 폴더다.
+   */
+  async chooseDefaultFolder(ctx: RequestContext): Promise<{ folder: string; created: boolean; owner: string; summary: string }> {
+    const folders = this.needFolders();
+    await this.tx(ctx, async () => undefined);
+    const r = await folders.chooseDefault(ctx.documentId);
+    const whose = r.owner === ctx.documentId ? `The work folder of ${ctx.documentId}` : `${ctx.documentId} is an archive work of ${r.owner} and uses its work folder. The work folder of ${r.owner}`;
+    return { ...r, summary: `${whose} on this computer is ${r.folder}${r.created ? ' (the default folder was created)' : ''}` };
   }
 
   /**

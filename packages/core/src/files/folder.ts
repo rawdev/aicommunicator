@@ -18,8 +18,10 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { WORK_FOLDER_REQUIRED } from '../../../manifest/src/index.ts';
 import { AicError, type Engine } from '../engine/engine.ts';
 import type { DocTx } from '../store/store.ts';
+import type { InstanceContent } from '../switch/editing.ts';
 import { localPathProblem } from './local.ts';
 
 /** 코어가 넣은 재료 파일의 폴더. */
@@ -470,6 +472,11 @@ export class WorkFolders {
   private readonly known = new Map<string, Map<string, FolderMismatch>>();
   /** 작업마다 그 폴더의 주인인 작업(보관 작업이면 원래 작업). 작업의 archive_of 는 만들 때 적고 바꾸지 않으므로 한 번 읽으면 기억한다. */
   private readonly owners = new Map<string, string>();
+  /**
+   * 코어가 AI 를 위해 기본 폴더로 정했고 사람이 아직 고르지 않은 작업(폴더의 주인, work-folder.md 12절 32번). 화면은 이 작업을 열 때 작업 폴더 창을
+   * 한 번 연다. 메모리에만 둔다. 코어를 다시 켜면 잊고, 사람은 그 뒤에도 폴더를 바꿀 수 있다.
+   */
+  private readonly unchosen = new Set<string>();
 
   constructor(
     private readonly engine: Engine,
@@ -578,6 +585,67 @@ export class WorkFolders {
       return dir;
     });
     return this.realFolder(chosen);
+  }
+
+  /**
+   * 그 작업에서 작업 폴더가 꼭 있어야 하는 플러그인(work-folder.md 12절 32번, rawdev 2026-12-03 "필요한 플러그인만"). manifest 의 workFolder 가
+   * "required" 인 플러그인 가운데 그 작업에 화면이 있는 것(지우지 않았고 보관 작업으로 옮기지 않은 인스턴스)의 패키지 id 이고, 없으면 빈 목록이다.
+   * 저장 작업 안에서 부른다.
+   */
+  async requiredIn(tx: DocTx): Promise<string[]> {
+    const found = new Set<string>();
+    for (const r of await tx.commonRecordsOfType('instance')) {
+      const c = r.content as InstanceContent;
+      if (r.owner !== null || !c.active || c.movedTo) continue;
+      if (this.engine.loadedPlugin(c.package)?.manifest.workFolder === WORK_FOLDER_REQUIRED) found.add(c.package);
+    }
+    return [...found].sort();
+  }
+
+  /** requiredIn 을 저장 작업 밖에서 읽는다. 없는 작업이면 빈 목록이다. */
+  async requiredBy(documentId: string): Promise<string[]> {
+    return this.engine.storage.transaction(documentId, (tx) => this.requiredIn(tx), { readOnly: true }).catch(() => []);
+  }
+
+  /**
+   * 작업 폴더가 꼭 있어야 하는 작업이면 이 컴퓨터에 폴더를 둔다(work-folder.md 12절 32번). 정한 폴더가 있으면 그 경로다(이 컴퓨터에 없어도 만들지
+   * 않는다). 없으면 처음 파일을 쓸 때처럼 기본 폴더를 만들어 정한다(ensure). forAi 는 AI 가 늘 실제 경로를 받게 하려고 정하는 것(작업 시작,
+   * describe_document, add_instance)이다. 그때는 사람이 아직 고르지 않았다고 적어 두어, 화면이 그 작업을 열 때 작업 폴더 창을 한 번 연다.
+   * 꼭 있어야 하는 작업이 아니면 아무것도 하지 않고 folder 가 null 이다. 보관 작업은 원래 작업의 폴더다. folder 는 work_folders 에 적힌 경로다.
+   */
+  async ensureRequired(documentId: string, forAi: boolean): Promise<{ required: string[]; folder: string | null; created: boolean }> {
+    const required = await this.requiredBy(documentId);
+    if (required.length === 0) return { required, folder: null, created: false };
+    const set = await this.folderOf(documentId);
+    if (set) return { required, folder: set, created: false };
+    const owner = await this.ownerOf(documentId);
+    const real = await this.ensure(documentId);
+    const folder = (await this.folderOf(documentId)) ?? real;
+    // 그 사이 사람이 다른 폴더를 정했으면 코어가 정한 것이 아니다
+    const created = folder === this.defaultFolder(owner);
+    if (created && forAi) this.unchosen.add(owner);
+    this.engine.onNotice(documentId, 'file', 'folder');
+    return { required, folder, created };
+  }
+
+  /**
+   * 사람이 작업 폴더를 꼭 써야 하는 화면의 작업 폴더 창을 닫았다(work-folder.md 12절 32번, rawdev 2026-12-03 "기본 폴더로 정하기"). 이 컴퓨터에 정한
+   * 폴더가 없으면 처음 파일을 쓸 때처럼 기본 폴더를 만들어 정하고, 있으면(AI 를 위해 코어가 정한 기본 폴더) 그대로 쓴다. 어느 쪽이든 사람이 고른
+   * 것으로 적는다. 정한 폴더가 이 컴퓨터에 없으면 만들지 않는다.
+   */
+  async chooseDefault(documentId: string): Promise<{ folder: string; created: boolean; owner: string }> {
+    const owner = await this.ownerOf(documentId);
+    const set = await this.folderOf(documentId);
+    if (!set) await this.ensure(documentId);
+    const folder = (await this.folderOf(documentId)) ?? this.defaultFolder(owner);
+    this.unchosen.delete(owner);
+    if (!set) this.engine.onNotice(documentId, 'file', 'folder');
+    return { folder, created: !set, owner };
+  }
+
+  /** 코어가 AI 를 위해 기본 폴더로 정했고 사람이 아직 고르지 않았는가(ensureRequired). 보관 작업은 원래 작업의 것이다. */
+  async unchosenFor(documentId: string): Promise<boolean> {
+    return this.unchosen.has(await this.ownerOf(documentId));
   }
 
   /**
@@ -781,6 +849,8 @@ export class WorkFolders {
     if (marker) await this.writeMarker(folder, owner);
     const now = new Date().toISOString();
     await this.engine.storage.transaction(owner, (tx) => tx.setWorkFolder(this.computer, folder, now));
+    // 사람이나 AI(사람이 시킬 때)가 고른 폴더다. 코어가 정한 기본 폴더의 표시를 지운다(12절 32번)
+    this.unchosen.delete(owner);
     return { folder, created: !exists, marker, owner };
   }
 

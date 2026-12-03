@@ -190,6 +190,8 @@ export interface AvailablePlugin {
   samples?: Array<{ id: string; title: string }>;
   /** manifest 의 license. 없으면 칸이 없다. */
   license?: string;
+  /** manifest 의 workFolder. 이 화면이 있는 작업에는 작업 폴더가 꼭 있다(work-folder.md 12절 32번). 없으면 칸이 없다. */
+  workFolder?: 'required';
   /** 누가 만들었다고 볼 수 있는지(pluginMaker). 코어가 정하고 화면은 그대로 보인다. */
   maker: PluginMaker;
 }
@@ -526,6 +528,7 @@ export class Engine {
           ...(docs.manual ? { manual: true as const } : {}),
           ...(docs.samples.length ? { samples: docs.samples } : {}),
           ...(m.license !== undefined ? { license: m.license } : {}),
+          ...(m.workFolder !== undefined ? { workFolder: m.workFolder } : {}),
           maker: this.pluginMaker(plugin),
         };
       })

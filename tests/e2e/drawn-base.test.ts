@@ -82,6 +82,8 @@ async function setup() {
     endWaitAfterDraw: () => {},
     drewUpTo: () => {},
     post: () => {},
+    // 작업 폴더를 꼭 써야 하는 화면의 창(work-folder.md 12절 32번)은 이 시험과 상관없다
+    askRequiredFolder: async () => {},
     api: async (url: string, init?: { body: string }) => {
       if (url.endsWith('/screen')) return { instance: screenInstance, ui: 'story.html', title: '스토리' };
       if (url.includes('/concept')) {
@@ -237,6 +239,7 @@ test('다른 작업의 늦은 알림: revision 번호가 같은 두 작업에서
       post: () => {}, setStatus: () => {}, renderBand: () => {}, refreshMemos: () => {}, refreshInstances: async () => {}, refreshUndo: () => {},
       newRequestId: () => 'human-click', currentBase: () => null,
       startWait: () => {}, endWait: () => {}, endWaitAfterDraw: () => {}, drewUpTo: () => {},
+      askRequiredFolder: async () => {},
       api: async (url: string, init?: { body: string }) => {
         const d = data.find((x) => x.documentId === decodeURIComponent(url.split('/')[3]))!;
         if (url.endsWith('/screen')) return { instance: 'p1', ui: 'fixture.html', title: '쪽지' };
@@ -290,6 +293,7 @@ test('같은 플러그인의 화면이어도 작업이나 인스턴스가 바뀌
     post: (m: unknown) => posts.push(m), setStatus: () => {}, renderBand: () => {}, refreshMemos: () => {}, refreshInstances: async () => {}, refreshUndo: () => {},
     newRequestId: () => 'r', currentBase: () => null,
     startWait: () => {}, endWait: () => {}, endWaitAfterDraw: () => {}, drewUpTo: () => {},
+    askRequiredFolder: async () => {},
     api: async () => ({ instance, ui: 'same-plugin.html', title: '쪽지' }),
   });
   vm.runInContext(CODE, env);

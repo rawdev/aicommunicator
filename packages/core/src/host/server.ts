@@ -1150,7 +1150,9 @@ export function startCoreServer(opts: {
     //   있는 파일은 다시 쓰지 않고 그 경로를 준다. 폴더가 없으면 만들지 않고 거절한다(12절 31번)
     // - POST .../folder/pick: 이 컴퓨터의 폴더 고르는 창을 띄우고 고른 경로를 답한다(6절 2번, 12절 30번). 폴더를 정하지 않는다. 사람이 경로 입력 창의
     //   [정하기] 를 눌러야 POST .../folder 의 확인을 거쳐 정해진다. opts.pickFolder 가 없으면 [폴더 열기] 처럼 404 이고, AI 에게는 도구가 없다
-    const fo = /^\/api\/documents\/([^/]+)\/folder(?:\/(resolve|export-files|open|save|pick))?$/.exec(url.pathname);
+    // - POST .../folder/default: 작업 폴더를 꼭 써야 하는 화면의 작업 폴더 창을 사람이 닫았을 때 기본 폴더로 정한다(12절 32번). 폴더가 없으면
+    //   처음 파일을 쓸 때처럼 만들고, 코어가 AI 를 위해 이미 정한 기본 폴더면 그대로 쓴다
+    const fo = /^\/api\/documents\/([^/]+)\/folder(?:\/(resolve|export-files|open|save|pick|default))?$/.exec(url.pathname);
     if (fo) {
       if (await isAi(participant)) return json(res, 403, { error: 'The person handles the work folder on the screen or with aic folder. The AI sets it with set_work_folder only when the person asks' });
       const fctx: RequestContext = { documentId: decodeURIComponent(fo[1]), participant, tool: { name: 'host' } };
@@ -1162,6 +1164,7 @@ export function startCoreServer(opts: {
       }
       if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
       if (fo[2] === 'export-files') return json(res, 200, { ok: true, ...(await workFiles.exportFiles(fctx)) });
+      if (fo[2] === 'default') return json(res, 200, { ok: true, ...(await workFiles.chooseDefaultFolder(fctx)) });
       if (fo[2] === 'open') {
         const opened = await workFiles.folderToOpen(fctx, ((await body(req)) as { sub?: unknown }).sub);
         if (!opts.openFolder) return json(res, 404, { error: 'This core does not open folders' });

@@ -32,6 +32,11 @@ export interface StartView {
   /** 새로 만들었으면 그 작업의 첫 revision 과 처음 인스턴스. 화면이 첫 기준으로 쓸 수 있다. */
   revision?: string;
   instance?: string;
+  /**
+   * 작업 폴더가 꼭 있어야 하는 작업(work-folder.md 12절 32번)을 AI 가 연 시작으로 만들거나 이어서 하면, 그 작업의 이 컴퓨터의 작업 폴더. 사람이
+   * 아직 고르지 않았으면 코어가 기본 폴더로 정한 것이다. 그 밖에는 없다.
+   */
+  workFolder?: string;
   closedAt?: string;
 }
 
@@ -153,14 +158,26 @@ export class WorkStarts {
     // 고르는 사이에 다른 요청이 닫았을 수 있으므로 다시 본다
     this.waiting(id);
     if (picked) {
-      this.close(r, 'resumed', { document: picked.id, documentTitle: picked.title, storage });
+      this.close(r, 'resumed', { document: picked.id, documentTitle: picked.title, storage, ...(await this.requiredFolder(r, picked.id)) });
       return this.view(r);
     }
     const plugin = r.plugin ?? input.plugin;
     this.checkPlugin(plugin);
     const made = await this.engine.createDocument({ participant: r.openedBy, tool: r.tool }, { title, ...(plugin !== undefined ? { plugin } : {}), storage });
-    this.close(r, 'created', { document: made.documentId, documentTitle: title, storage, revision: made.revision, instance: made.instance });
+    this.close(r, 'created', { document: made.documentId, documentTitle: title, storage, revision: made.revision, instance: made.instance, ...(await this.requiredFolder(r, made.documentId)) });
     return this.view(r);
+  }
+
+  /**
+   * AI 가 연 시작이면, 작업 폴더가 꼭 있어야 하는 작업(work-folder.md 12절 32번)에 작업이 시작될 때 폴더를 둔다. 사람이 아직 고르지 않았으면
+   * 기본 폴더로 정하므로 AI 는 늘 실제 경로를 받는다. 사람은 화면에서 작업 폴더 창으로 바꿀 수 있다. 사람이 연 시작은 화면이 그 창을 먼저 열므로
+   * 여기서 정하지 않는다. 폴더를 두지 못해도 작업은 시작한다(describe_document 가 다시 해 본다).
+   */
+  private async requiredFolder(r: StartRecord, documentId: string): Promise<{ workFolder?: string }> {
+    const folders = this.engine.workFolders;
+    if (!folders || r.openedByKind !== 'ai') return {};
+    const placed = await folders.ensureRequired(documentId, true).catch(() => null);
+    return placed?.folder ? { workFolder: placed.folder } : {};
   }
 
   /** 사람이 [취소] 를 눌렀다. 연 쪽에 알린다. */

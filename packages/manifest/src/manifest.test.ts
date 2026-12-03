@@ -42,6 +42,7 @@ import {
   samplePluginLines,
   satisfies,
   stateId,
+  WORK_FOLDER_REQUIRED,
   type SampleFile,
 } from './index.ts';
 
@@ -449,6 +450,29 @@ test('묶음의 설명서와 예제: manifest 가 가리키는 파일만 들어�
   assert.equal(bundlePathAllowed('docs/manual.md', manifest), true);
   assert.equal(bundlePathAllowed('samples/first.json', manifest), true);
   assert.equal(bundlePathAllowed('docs/manual.md', base), false);
+});
+
+test('manifest 의 workFolder: "required" 만 받고 다른 값은 까닭과 함께 거절한다(work-folder.md 12절 32번)', () => {
+  assert.equal(checkManifest({ ...base, workFolder: 'required' }), null);
+  assert.equal(WORK_FOLDER_REQUIRED, 'required');
+  assert.equal(checkManifest(base), null, '없어도 된다');
+  for (const workFolder of ['optional', 'Required', 'required ', '', true, 1, null, ['required'], { required: true }]) {
+    assert.match(checkManifest({ ...base, workFolder }) ?? '받아들임', /workFolder .* must be "required"\. Leave it out if the screen does not need a work folder/, JSON.stringify(workFolder));
+  }
+  // 사이트에 올릴 때도 같은 검사를 지난다
+  const site = { ...base, protocol: '0.1', license: 'MIT', title: '시험', about: '시험 화면' };
+  assert.equal(checkForRegistry({ ...site, workFolder: 'required' }), null);
+  assert.match(checkForRegistry({ ...site, workFolder: 'always' }) ?? '', /workFolder "always" must be "required"/);
+  // 묶음(aic plugin pack, 등록 사이트, 설치)도 같은 검사다
+  const withField = (workFolder: unknown) => {
+    const f = goodFiles();
+    f.set('manifest.json', Buffer.from(JSON.stringify({ ...site, ui: 'ui/index.html', workFolder })));
+    return packBundle(f);
+  };
+  const bundle = readBundle(withField('required'));
+  assert.equal(bundle.manifest.workFolder, 'required');
+  assert.equal(checkBundleForRegistry(bundle), null);
+  assert.throws(() => readBundle(withField('yes')), (e: unknown) => e instanceof BundleError && e.code === 'bad_manifest' && /workFolder "yes" must be "required"/.test(e.message));
 });
 
 const ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><defs><linearGradient id="g"><stop offset="0" stop-color="#36c"/></linearGradient></defs><rect width="24" height="24" rx="5" fill="url(#g)"/><use href="#g"/></svg>';

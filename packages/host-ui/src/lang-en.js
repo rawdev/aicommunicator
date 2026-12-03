@@ -1298,6 +1298,15 @@ globalThis.AIC_LANG_EN = {
     'Saved {fileName}, but could not write it to the work folder ({message}). Save it to the folder again from the Outputs tab',
   '작업 폴더(큰 파일과 폴더에 저장한 결과물을 두는 이 컴퓨터의 폴더)': 'Work folder (the folder on this computer for large files and outputs saved to the folder)',
   '{title} 의 작업 폴더': 'Work folder of {title}',
+  // 작업 폴더를 꼭 써야 하는 화면(work-folder.md 12절 32번)
+  '이 화면은 작업 폴더가 있어야 합니다. AI 가 쓸 수 있게 기본 폴더로 정해 두었습니다. 다른 폴더를 쓰려면 지금 정하세요.':
+    'This screen needs a work folder. The default folder was set so that the AI can use it. To use another folder, set it now.',
+  '이 화면은 작업 폴더가 있어야 합니다. 폴더를 정하지 않으면 기본 폴더를 씁니다.': 'This screen needs a work folder. If you do not set one, the default folder is used.',
+  '아직 정하지 않았습니다. [기본 폴더로 정하기] 를 누르면 {folder} 를 만들어 정합니다.': 'Not set yet. [Use the default folder] makes {folder} and sets it.',
+  '기본 폴더로 정하기': 'Use the default folder',
+  '기본 작업 폴더를 정하지 못했습니다: {message}': 'Could not set the default work folder: {message}',
+  '작업 폴더를 고르지 않아 기본 폴더 {folder} 로 정했습니다. 위쪽 줄의 폴더 버튼에서 바꿀 수 있습니다':
+    'No work folder was chosen, so the default folder {folder} was set. You can change it with the folder button in the top bar',
   '아직 작업 폴더가 없어 열지 않았습니다. 처음 파일을 쓸 때 기본 폴더를 만듭니다': 'There is no work folder yet, so nothing was opened. The default folder is made the first time a file is written',
   '작업 폴더 {folder} 가 이 컴퓨터에 없어 열지 못했습니다. 폴더를 되돌려 두거나 다시 정합니다': 'Could not open the work folder {folder} because it is not on this computer. Put the folder back or set it again',
   '작업 폴더: 아직 없습니다. 처음 파일을 쓸 때 {folder} 를 만듭니다.': 'Work folder: none yet. {folder} is made the first time a file is written.',

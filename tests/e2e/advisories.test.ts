@@ -483,6 +483,8 @@ test('화면: 막은 플러그인의 화면 읽기를 받으면 플러그인 화
     post: () => {},
     answerAdvisory: () => {},
     advisoryState: { list: [], busy: '' },
+    // 작업 폴더를 꼭 써야 하는 화면의 창(work-folder.md 12절 32번)은 이 시험과 상관없다
+    askRequiredFolder: async () => {},
   });
   vm.runInContext(
     ['let blockedShown = null;', VIEWS, slice('async function showScreen() {', '\n// 위쪽 줄'), slice('/** 막은 플러그인의 화면 대신 경고를 보인다', "advisoryLaterEl.addEventListener('click'"), 'this.state = () => ({ blockedShown, frameReady });'].join('\n'),

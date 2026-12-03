@@ -25,7 +25,15 @@ export interface Manifest {
   samples?: PluginSample[];
   /** 대표 아이콘(036 16절). ui/ 바로 아래의 SVG 파일 경로. 예: ui/icon.svg. 없어도 된다. 파일의 검사는 icon.ts 의 iconProblem 이다. */
   icon?: string;
+  /**
+   * 이 화면이 작업 폴더를 꼭 써야 하는가(work-folder.md 12절 32번). 받는 값은 "required" 하나다. 그러면 코어는 이 플러그인의 화면이 있는 작업에
+   * 이 컴퓨터의 작업 폴더를 반드시 둔다. 없으면 작업 폴더는 처음 파일을 쓸 때 만든다(2절 11번).
+   */
+  workFolder?: typeof WORK_FOLDER_REQUIRED;
 }
+
+/** manifest 의 workFolder 가 받는 값(work-folder.md 12절 32번). */
+export const WORK_FOLDER_REQUIRED = 'required';
 
 /** manifest 의 samples 항목(037 5.1절). */
 export interface PluginSample {
@@ -351,6 +359,10 @@ export function checkManifest(manifest: unknown): string | null {
   // 아이콘은 코어가 내보내는 ui/ 의 파일이어야 화면이 읽는다. icon.ts 의 isIconPath 와 같은 모양이다(서로 불러오지 않게 여기에 적는다)
   if (m.icon !== undefined && (!isUiPath(m.icon) || !m.icon.toLowerCase().endsWith('.svg'))) {
     return `icon ${JSON.stringify(m.icon)} must be an SVG file (.svg) directly under ui/ (for example ui/icon.svg)`;
+  }
+  // 작업 폴더가 꼭 있어야 하는 화면(work-folder.md 12절 32번). 지금은 "required" 하나만 받는다. 다른 값을 조용히 버리면 코어마다 다르게 읽기 때문이다
+  if (m.workFolder !== undefined && m.workFolder !== WORK_FOLDER_REQUIRED) {
+    return `workFolder ${JSON.stringify(m.workFolder)} must be "${WORK_FOLDER_REQUIRED}". Leave it out if the screen does not need a work folder`;
   }
   if (m.title !== undefined) {
     const problem = textProblem('title', m.title, 100);

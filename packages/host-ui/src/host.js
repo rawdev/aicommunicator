@@ -223,6 +223,8 @@ let lastOwn = null;
 // 편집 인스턴스와 옮기기(032 10.1절). 주 화면은 늘 편집 인스턴스의 화면이고, 플러그인 화면의 읽기와 조작은 그 인스턴스로 간다.
 let shownInstance = null;
 let instancesState = null; // { instances, editing, proposal, lastSwitch, latest }
+// 마지막으로 읽은 화면들의 플러그인. 바뀌면 작업 폴더를 꼭 써야 하는 화면이 더해졌는지 코어에 묻는다(askRequiredFolder)
+let instanceKinds = null; // { doc, kinds }
 let instancesSeq = 0;
 // 읽는 중에 또 부르면 끝난 뒤 한 번만 더 읽는다. 옮김 하나에 알림이 둘(revision, switch) 오고 보낸 쪽도 읽으므로 세 번 읽던 것을 줄인다
 let instancesBusy = null;
@@ -811,8 +813,10 @@ async function resolveFolder(m, action) {
  * 작업 폴더를 정하는 창(work-folder.md 6절 2번). 경로를 입력하거나, 코어가 이 컴퓨터의 폴더 고르는 창을 띄울 수 있으면(features.pickFolder)
  * [찾아보기] 로 고른다(12절 30번). 고른 경로는 입력 칸에 들어가고 [정하기] 를 눌러야 정해진다. 파일은 옮기지 않고, 코어가 기록된 파일을 견준 수를
  * 알린다. 작업 목록 줄의 [작업 폴더], 띠의 [폴더 정하기], 결과물 탭의 작업 폴더 줄의 [폴더 정하기] 와 [폴더 바꾸기] 가 부른다(15절 9번). 사람의
- * 저장(downloadFile, saveOutput, [폴더에 저장])이 폴더가 없어 부르면 forSave 이고 먼저 폴더를 정해야 한다는 줄을 보인다(12절 31번). 답은 정했으면
- * 'set', 창을 닫았으면 'cancelled', 코어가 경로를 거절했거나 경로가 비었으면 'refused' 다(상태 줄이 까닭을 알린다).
+ * 저장(downloadFile, saveOutput, [폴더에 저장])이 폴더가 없어 부르면 forSave 이고 먼저 폴더를 정해야 한다는 줄을 보인다(12절 31번). 작업 폴더를 꼭
+ * 써야 하는 화면(askRequiredFolder)이 부르면 required 이고, 이 화면에는 작업 폴더가 있어야 한다는 줄을 보이며 [취소] 대신 [기본 폴더로 정하기] 다.
+ * 그때는 코어가 경로를 거절하거나 경로가 비어도 까닭을 알리고 창을 다시 연다(12절 32번). 답은 정했으면 'set', 창을 닫았으면 'cancelled', 코어가
+ * 경로를 거절했거나 경로가 비었으면 'refused' 다(상태 줄이 까닭을 알린다). required 의 'refused' 는 폴더의 상태를 읽지 못했을 때뿐이다.
  */
 async function chooseWorkFolder(doc, opts = {}) {
   const cur = await api(`/api/documents/${encodeURIComponent(doc)}/folder`).catch(() => null);
@@ -824,7 +828,7 @@ async function chooseWorkFolder(doc, opts = {}) {
     setStatus(t('이 코어는 작업 폴더를 쓰지 않습니다'), true);
     return 'refused';
   }
-  const input = h('input', { type: 'text', class: 'folder-input', 'data-folder-input': '', value: cur.folder ?? '', placeholder: cur.defaultFolder ?? '', 'aria-label': t('작업 폴더 경로'), spellcheck: 'false' });
+  const input = h('input', { type: 'text', class: 'folder-input', 'data-folder-input': '', value: opts.typed ?? cur.folder ?? '', placeholder: cur.defaultFolder ?? '', 'aria-label': t('작업 폴더 경로'), spellcheck: 'false' });
   // 이 컴퓨터의 폴더 고르는 창. 코어가 창을 띄울 수 있을 때만이다(AIC_NO_BROWSER 로 켠 코어, 창을 띄울 도구가 없는 Linux 에는 없다)
   const pickable = homeData?.features?.pickFolder === true;
   const browse = pickable ? button(t('찾아보기'), () => pickWorkFolder(doc, input, browse), 'btn', { 'data-folder-pick': '' }) : null;
@@ -832,10 +836,24 @@ async function chooseWorkFolder(doc, opts = {}) {
     'div',
     { class: 'folder-form' },
     opts.forSave ? h('p', { class: 'meta', 'data-folder-for-save': '' }, t('저장하려면 먼저 이 작업의 작업 폴더를 정해야 합니다. 정하면 그 폴더의 aic-outputs 에 저장합니다.')) : null,
+    // 작업 폴더를 꼭 써야 하는 화면(work-folder.md 12절 32번). 코어가 AI 를 위해 기본 폴더로 정해 두었으면 그렇다고 알린다
+    opts.required
+      ? h(
+          'p',
+          { class: 'meta', 'data-folder-required': cur.folder ? 'default' : '' },
+          cur.folder
+            ? t('이 화면은 작업 폴더가 있어야 합니다. AI 가 쓸 수 있게 기본 폴더로 정해 두었습니다. 다른 폴더를 쓰려면 지금 정하세요.')
+            : t('이 화면은 작업 폴더가 있어야 합니다. 폴더를 정하지 않으면 기본 폴더를 씁니다.'),
+        )
+      : null,
     h(
       'p',
       { class: 'meta' },
-      cur.folder ? t('지금 폴더: {folder}', { folder: cur.folder }) : t('아직 정하지 않았습니다. 처음 파일을 쓸 때 {folder} 를 만듭니다.', { folder: cur.defaultFolder ?? '' }),
+      cur.folder
+        ? t('지금 폴더: {folder}', { folder: cur.folder })
+        : opts.required
+          ? t('아직 정하지 않았습니다. [기본 폴더로 정하기] 를 누르면 {folder} 를 만들어 정합니다.', { folder: cur.defaultFolder ?? '' })
+          : t('아직 정하지 않았습니다. 처음 파일을 쓸 때 {folder} 를 만듭니다.', { folder: cur.defaultFolder ?? '' }),
       // 정한 폴더를 파일 관리자로 연다. 폴더를 여는 방법이 있는 코어만이다(AIC_NO_BROWSER 로 켠 코어에는 없다)
       cur.folder && homeData?.features?.openFolder ? [' ', button(t('폴더 열기'), () => openWorkFolder(doc), 'btn', { 'data-folder-open': '' })] : null,
     ),
@@ -850,17 +868,18 @@ async function chooseWorkFolder(doc, opts = {}) {
         : t('이 컴퓨터의 폴더 경로를 입력합니다. 파일은 옮기지 않습니다. AIC 는 그 폴더의 aic-files 와 aic-outputs 폴더에만 씁니다.'),
     ),
   );
-  const yes = await confirmDialog(t('작업 폴더'), [], { ok: t('정하기'), danger: false, extra, focus: input, wide: true });
+  const yes = await confirmDialog(t('작업 폴더'), [], { ok: t('정하기'), danger: false, extra, focus: input, wide: true, ...(opts.required ? { cancel: t('기본 폴더로 정하기') } : {}) });
   if (!yes) return 'cancelled';
   const wanted = input.value.trim();
   if (!wanted) {
     setStatus(t('작업 폴더의 경로를 입력하세요'), true);
-    return 'refused';
+    // 작업 폴더를 꼭 써야 하는 화면은 정하거나 닫을 때까지 다시 묻는다
+    return opts.required ? chooseWorkFolder(doc, { ...opts, typed: '' }) : 'refused';
   }
   const out = await api(`/api/documents/${encodeURIComponent(doc)}/folder`, { method: 'POST', body: JSON.stringify({ path: wanted }) }).catch((e) => ({ ok: false, summary: e.message }));
   if (out?.ok === false) {
     setStatus(refusalText(out), true);
-    return 'refused';
+    return opts.required ? chooseWorkFolder(doc, { ...opts, typed: wanted }) : 'refused';
   }
   setStatus(t('작업 폴더를 {folder} 로 정했습니다. 기록된 파일 가운데 맞는 것 {matched}개, 없는 것 {missing}개, 바뀐 것 {changed}개입니다. 파일은 옮기지 않았습니다.', { folder: out.folder, matched: out.matched, missing: out.missing, changed: out.changed }), false, true);
   if (doc === documentId) {
@@ -899,6 +918,47 @@ async function pickWorkFolder(doc, input, btn) {
     input.value = r.path;
     input.focus?.();
   }
+}
+
+// 작업 폴더를 꼭 써야 하는 화면의 작업 폴더 창(work-folder.md 12절 32번). 같은 작업에 창을 둘 열지 않는다
+let folderAsking = null; // { doc, done }
+// 창을 닫아 기본 폴더로 정한 알림. 작업을 연 뒤의 알림(noteAfterOpen)이 덮지 않게 그 알림 뒤에 붙인다
+let folderOpenNote = null; // { doc, text }
+
+/**
+ * 작업 폴더를 꼭 써야 하는 화면(manifest 의 workFolder: "required")이 있는 작업이면 플러그인 화면을 올리기 전에 작업 폴더를 정하게 한다(work-folder.md
+ * 12절 32번, rawdev 2026-12-03 "필요한 플러그인만", "기본 폴더로 정하기"). 작업을 만들거나 열 때와 화면을 옮길 때(showScreen), 그런 화면을 더했을 때
+ * (readInstances) 부른다. 이 컴퓨터에 폴더가 없거나 코어가 AI 를 위해 기본 폴더로 정해 두었으면(unchosen) 작업 폴더 창(chooseWorkFolder 의 required)을
+ * 연다. 사람이 경로를 정하면 그 폴더이고, 창을 닫으면 코어가 기본 폴더(<data 폴더>/works/<작업 id>)로 정하고 상태 줄이 그 경로를 알린다. 그런 화면이
+ * 없는 작업과 폴더를 정한 작업은 아무것도 묻지 않는다. 같은 작업에 이미 창이 열려 있으면 그 창을 기다린다.
+ */
+function askRequiredFolder(doc) {
+  if (folderAsking?.doc === doc) return folderAsking.done;
+  const done = (async () => {
+    if (homeData && homeData.features?.workFolder !== true) return;
+    const v = await api(`/api/documents/${encodeURIComponent(doc)}/folder`).catch(() => null);
+    if (!v?.ok || !v.uses || !v.required?.length || (v.folder && !v.unchosen)) return;
+    const chosen = await chooseWorkFolder(doc, { required: true });
+    // 폴더의 상태를 읽지 못했으면 기본 폴더도 정하지 않는다. 상태 줄이 까닭을 알렸다
+    if (chosen !== 'cancelled') return;
+    const out = await api(`/api/documents/${encodeURIComponent(doc)}/folder/default`, { method: 'POST', body: '{}' }).catch((e) => ({ ok: false, summary: e.message }));
+    if (out?.ok === false) {
+      setStatus(t('기본 작업 폴더를 정하지 못했습니다: {message}', { message: refusalText(out) ?? '' }), true);
+      return;
+    }
+    const text = t('작업 폴더를 고르지 않아 기본 폴더 {folder} 로 정했습니다. 위쪽 줄의 폴더 버튼에서 바꿀 수 있습니다', { folder: out.folder });
+    folderOpenNote = { doc, text };
+    if (doc === documentId) {
+      statusNote = text;
+      statusNoteOnce = text;
+      setStatus(text, false, true);
+      await refreshFolderBand();
+    }
+  })().finally(() => {
+    if (folderAsking?.done === done) folderAsking = null;
+  });
+  folderAsking = { doc, done };
+  return done;
 }
 
 /**
@@ -2067,6 +2127,7 @@ async function openDocument(doc) {
   instancesState = null;
   conceptConflicts = 0;
   statusNote = null;
+  folderOpenNote = null;
   menuKey = null;
   bandKey = null;
   // 고르기와 [그룹] 메뉴는 그 작업의 것이다(032 43.2절)
@@ -2094,9 +2155,14 @@ async function openDocument(doc) {
   listen(doc);
 }
 
-/** 편집 인스턴스의 화면을 띄운다. 같은 플러그인의 다른 인스턴스면 화면을 그대로 두고 다시 읽게 한다. */
+/**
+ * 편집 인스턴스의 화면을 띄운다. 같은 플러그인의 다른 인스턴스면 화면을 그대로 두고 다시 읽게 한다. 작업 폴더를 꼭 써야 하는 화면이 있는 작업이면
+ * 화면을 올리기 전에 작업 폴더를 정하게 한다(askRequiredFolder, work-folder.md 12절 32번).
+ */
 async function showScreen() {
   const doc = documentId;
+  await askRequiredFolder(doc).catch(() => undefined);
+  if (doc !== documentId) return;
   const screen = await api(`/api/documents/${encodeURIComponent(doc)}/screen`);
   if (doc !== documentId || screen.ok === false) return;
   shownInstance = screen.instance;
@@ -2202,6 +2268,11 @@ async function readInstances() {
   if (mine !== instancesSeq || doc !== documentId || out.ok === false) return;
   instancesState = out;
   renderInstances();
+  // 작업 폴더를 꼭 써야 하는 화면을 더했으면 폴더를 정하게 한다(work-folder.md 12절 32번). 화면들의 플러그인이 바뀔 때만 코어에 묻는다. 작업을 연
+  // 뒤 처음 읽을 때는 묻지 않는다. 화면을 올리기 전에 showScreen 이 물었다
+  const kinds = [...new Set(out.instances.map((i) => i.package))].sort().join(',');
+  if (instanceKinds?.doc === doc && instanceKinds.kinds !== kinds) askRequiredFolder(doc).catch(() => undefined);
+  instanceKinds = { doc, kinds };
   // 외부 연결 인스턴스가 더해지면 결과물 탭의 표현도 다시 읽는다
   const linkIds = out.instances.filter((i) => i.kind === 'link').map((i) => i.id).join(',');
   if (linkIds !== artifactLinkIds) {
@@ -8124,9 +8195,13 @@ let statusNoteOnce = null; // 작업을 연 뒤 한 번만 보이는 상태 줄 
  * 알림(statusNote)처럼 그 앞에 붙여 두고 다음 변경이 오면 지운다.
  */
 function noteAfterOpen(text) {
-  statusNote = text;
-  statusNoteOnce = text;
-  setStatus(text);
+  // 작업을 여는 동안 작업 폴더 창을 닫아 기본 폴더로 정했으면 그 경로를 함께 둔다(work-folder.md 12절 32번)
+  const folder = folderOpenNote?.doc === documentId ? folderOpenNote.text : null;
+  folderOpenNote = null;
+  const full = folder ? `${text}. ${folder}` : text;
+  statusNote = full;
+  statusNoteOnce = full;
+  setStatus(full, false, Boolean(folder));
 }
 
 function lineIcon(name) {

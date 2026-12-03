@@ -9,6 +9,7 @@ import { ConceptScreens, PICK_LABEL, READ_CONTENT_LIMITS, READ_IMAGE_SIDE } from
 import { appName, type RequestConnection } from '../cursor/cursor.ts';
 import { AicError, type Engine, type RequestContext } from '../engine/engine.ts';
 import { WorkFiles } from '../files/files.ts';
+import { WORK_FOLDER_REQUIRED } from '../../../manifest/src/index.ts';
 import type { Generations } from '../generation/generation.ts';
 import type { Links } from '../link/links.ts';
 import { OUTSIDE_LIMITS } from '../link/outside.ts';
@@ -64,6 +65,7 @@ In the conversation
 - Screens are removed and restored by the person on the screen. You cannot remove them.
 - When a new screen belongs with others (an episode, a set of cuts), pass group with an existing group id or a short new name. The person confirms new groups. Only the person makes, renames and removes groups, removes screens and moves screens to the archive work. Archived and moved screens are left out of the screen list; read them with describe_document archived: true. A moved screen is read in its archive work, which is a normal work.
 - With add_file you can add a file on this computer to the work by its path. A file inside the work folder (work_folder in describe_document) can be of any kind; a file outside it must be a picture (PNG, JPEG, GIF, WebP). A file of 10MB or less is copied into AIC. A larger file inside the work folder is used where it is, and a larger picture from outside is copied to aic-files/ of the work folder. Files that may hold secrets are refused, and the response never returns the file's bytes. Add only a file the person asked for, and use the file id you get in that screen's operations.
+- When work_folder.path is set, write anything you make yourself (an mp4, a wav, a picture) inside work_folder.path first, then add it with add_file. Never use a temp folder. work_folder.required: true means a screen of the work needs the folder, so AIC always sets one. The person can change the folder, so if add_file refuses a file you wrote there, read describe_document again.
 - AIC keeps a work's files and outputs, and the AIC record is the reference. Only files and outputs larger than 10MB live in the work folder on this computer, and the work folder also holds copies the person asked to save there. If a response says a file in the work folder was changed or is missing, the person chooses on the AIC screen what to do; AIC cannot bring back a file that lives only in the work folder, so ask the person to restore it. Do not fix the folder yourself unless the person asks. Set the folder with set_work_folder only when the person asks.
 - After save_output or add_file, when the response has full_path, tell the person that full path so they can find the file. When the person asks where the work's files are, say that AIC keeps them (outputs are in the Saved files list of the Outputs tab), and give work_folder.path from describe_document for the files in the work folder; if it is null, say that the folder (work_folder.default) is made the first time a file is written there.
 - When the person asks you to make a result such as slides, a web page, an image or a piece of writing, and list_plugins has a fitting plugin, make it as an AIC work, not with a separate method your chat app offers (such as a claude.ai Artifact or a file). That way the person sees the result on the AIC screen, points at it, and edits it with you. If a work of the same kind already exists (list_documents), first ask whether to use it. If the person asks you to make it somewhere else, do as they say.
@@ -357,6 +359,8 @@ export function buildMcpServer(
     title: v.title,
     plugin: v.plugin,
     ...(v.document ? { document: v.document, documentTitle: v.documentTitle, storage: v.storage } : {}),
+    // 작업 폴더가 꼭 있어야 하는 작업이면 코어가 작업을 시작할 때 둔 폴더(work-folder.md 12절 32번)
+    ...(v.workFolder ? { work_folder: { path: v.workFolder, required: true } } : {}),
   });
   let aiKind: Promise<boolean> | null = null;
   /** 이 MCP 연결의 Codex 대화 번호. start_work 가 받는다. Codex 는 대화마다 MCP 연결을 따로 연다. */
@@ -572,7 +576,7 @@ export function buildMcpServer(
     'list_plugins',
     {
       description:
-        'Returns every plugin loaded in the core on this computer (package id, name, version, introduction, all examples, runtime environment). A plugin with a detailed manual has manual: true, and one with samples has samples (id, title); read them with read_plugin_manual. You can call it even when there are no works. If you give document, each entry in plugins has instances with the ids of the instances already in that work. Read it when you create a new work, when another screen seems needed during the work, and when the person asks which plugins they can use.',
+        'Returns every plugin loaded in the core on this computer (package id, name, version, introduction, all examples, runtime environment). A plugin with a detailed manual has manual: true, and one with samples has samples (id, title); read them with read_plugin_manual. A plugin whose screen needs a work folder has workFolder: "required". You can call it even when there are no works. If you give document, each entry in plugins has instances with the ids of the instances already in that work. Read it when you create a new work, when another screen seems needed during the work, and when the person asks which plugins they can use.',
       inputSchema: { document: z.string().optional().describe('Work id. If given, the ids of the instances already in that work are included'), doing: doingParam, done: doneParam },
     },
     async ({ document, doing, done }) => answered(async () => (document ? reads.listPlugins(await ctx(document, { tool: 'list_plugins', doing, done })) : reads.listPlugins())),
@@ -629,8 +633,13 @@ export function buildMcpServer(
         // 보관 작업은 원래 작업의 폴더를 쓴다(work-folder.md 12절)
         const folders = engine.workFolders;
         if (!folders) return described;
+        // 작업 폴더가 꼭 있어야 하는 화면이 있는 작업은 사람이 아직 고르지 않았으면 기본 폴더로 정해 AI 가 늘 실제 경로를 받게 한다(12절 32번).
+        // 정하지 못하면(디스크 오류 같은 것) 지금처럼 기본 폴더를 알린다
+        const placed = await folders.ensureRequired(c.documentId, true).catch(() => null);
+        const required = (placed?.required ?? (await folders.requiredBy(c.documentId))).length > 0;
         const set = await folders.folderOf(c.documentId);
-        return { ...described, work_folder: set ? { path: set } : { path: null, default: await folders.defaultFolderOf(c.documentId) } };
+        const need = required ? { required: true } : {};
+        return { ...described, work_folder: set ? { path: set, ...need } : { path: null, default: await folders.defaultFolderOf(c.documentId), ...need } };
       }),
   );
 
@@ -1043,7 +1052,8 @@ export function buildMcpServer(
     },
     async ({ document, request_id, base_revision, package: pkg, title, connection, group, doing, done }) =>
       answered(async () => {
-        const out = await engine.addInstance(await ctx(document, { tool: 'add_instance', doing, done }), {
+        const c = await ctx(document, { tool: 'add_instance', doing, done });
+        const out = await engine.addInstance(c, {
           requestId: request_id,
           base: base_revision,
           ...(pkg ? { package: pkg } : {}),
@@ -1054,7 +1064,11 @@ export function buildMcpServer(
         if (!out.ok) return out;
         // 더한 화면의 쓰는 법을 함께 싣는다. describe_document 를 다시 부르지 않아도 바로 쓸 수 있게 하려는 것이다(037 4절).
         const guide = reads.packageGuide(connection !== undefined ? LINK_PACKAGE : (pkg ?? ''));
-        return guide ? { ...out, aiGuide: guide.aiGuide } : out;
+        // 작업 폴더가 꼭 있어야 하는 화면을 더했으면 폴더를 둔다. 사람이 아직 고르지 않았으면 기본 폴더다(work-folder.md 12절 32번)
+        const needs = pkg !== undefined && engine.loadedPlugin(pkg)?.manifest.workFolder === WORK_FOLDER_REQUIRED;
+        const placed = needs && engine.workFolders ? await engine.workFolders.ensureRequired(c.documentId, true).catch(() => null) : null;
+        const folder = placed?.folder ? { work_folder: { path: placed.folder, required: true } } : {};
+        return { ...out, ...(guide ? { aiGuide: guide.aiGuide } : {}), ...folder };
       }),
   );
 
