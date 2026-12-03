@@ -1155,7 +1155,7 @@ export const OPERATIONS: Record<string, Handler> = {
     const sound = audio === 'none' ? ', no sound' : audio ? `, ${audio === 'aac' ? 'AAC' : 'Opus'} sound` : '';
     return {
       changes,
-      summary: `Recorded the finished mp4 ${file}, made by ${screen ? "the person's screen" : 'you'}: ${width}x${height} at ${fmt(fps)} fps, ${sec(duration)}${sound}. ${digest === now ? 'It matches the current edit' : 'It was made from an older edit, so it is out of date'}${notes.length ? `. Note: ${notes.join('; ')}` : ''}${old}${screen ? '' : '. Tell the person the file is ready: they can save it with the download icon, and give the full_path from add_file when it had one'}`,
+      summary: `Recorded the finished mp4 ${file}, made by ${screen ? "the person's screen" : 'you'}: ${width}x${height} at ${fmt(fps)} fps, ${sec(duration)}${sound}. ${digest === now ? 'It matches the current edit' : 'It was made from an older edit, so it is out of date'}${notes.length ? `. Note: ${notes.join('; ')}` : ''}${old}${screen ? '' : '. Tell the person the file is ready: they can save it into the work folder with the save icon, and give the full_path from add_file when it had one'}`,
     };
   },
 
@@ -1174,7 +1174,7 @@ function renderFileInput(s: S, m: Model, v: unknown): string {
   if (!f) throw new Reject('TARGET_NOT_FOUND', `${v} is not a file of this work. Add the mp4 first (add_file with its path inside the work folder), then send render.set with the file id it gives`);
   const type = f.mediaType.split(';')[0].trim().toLowerCase();
   if (!RENDER_TYPES.includes(type)) throw new Reject('INVALID_INPUT', `${v} (${JSON.stringify(f.fileName)}) is ${f.mediaType}, not an mp4 video. The finished file must be ${RENDER_TYPES.join(', ')}: give it a name that ends in .mp4`);
-  if (f.originalRemoved) throw new Reject('INVALID_STATE', `The original of ${v} (${JSON.stringify(f.fileName)}) is not on this computer, so the person could not download it`);
+  if (f.originalRemoved) throw new Reject('INVALID_STATE', `The original of ${v} (${JSON.stringify(f.fileName)}) is not on this computer, so the person could not save it`);
   const src = m.sources.find((x) => x.c.file === v);
   if (src) throw new Reject('INVALID_INPUT', `${v} is the file of source ${sourceLabel(m, src.id)}, not a finished video made from the edit`);
   return v;

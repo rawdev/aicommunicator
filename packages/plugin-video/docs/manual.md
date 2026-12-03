@@ -29,7 +29,7 @@ Times are seconds, rounded to one millisecond. The AI also sees a timecode like 
 
 ## The screen
 
-- **Top row of icons**: Sources, Add (a video, picture or sound), Play, Previous frame, Next frame, the play position, the Box, Point and Line tools for pointing at the picture, Mark, Make MP4 (the film), Download the MP4, a short note on whether the MP4 matches the edit, Zoom the timeline out and in, Values, Frames and How to use. Their names show when you hold the mouse over them.
+- **Top row of icons**: Sources, Add (a video, picture or sound), Play, Previous frame, Next frame, the play position, the Box, Point and Line tools for pointing at the picture, Mark, Make MP4 (the film), Save the MP4 to the work folder, a short note on whether the MP4 matches the edit, Zoom the timeline out and in, Values, Frames and How to use. Their names show when you hold the mouse over them.
 - **The box to tell the AI**: as soon as you select something, a small box with [Send to AI] appears under the icons.
 - **Preview**: the edit drawn frame by frame. While playing, the screen follows the clock; when paused or stepping, it shows the exact frame.
 - **Timeline**: a ruler with marks at the top, a row per track with clip strips, keyframe diamonds, an `fx` badge on clips with effects and striped boxes for transitions, and the Sound row, which shows everything you hear added together.
@@ -67,7 +67,7 @@ Then type a few words in the box and press Enter or [Send to AI]. Your screen th
 | | Put and remove transitions (`transition.set`, `transition.remove`) |
 | Add a mark at the play position or the selected range, rename or remove marks in the Values panel (`mark.add`, `mark.update`, `mark.remove`) | The same |
 | The screen captures frames on its own (`frame.add`) and fills the AI's requests (`want.fill`) | Ask for frames (`want.add`, `want.remove`) and remove frames it no longer needs (`frame.remove`) |
-| Make the finished mp4 with the film icon; the screen records it (`render.set`). Download it with the download icon | With a shell and ffmpeg, make an mp4 itself, add it with `add_file` and record it (`render.set` with `by: "ai"`), or clear the record (`render.clear`) |
+| Make the finished mp4 with the film icon; the screen records it (`render.set`). Save it into the work folder with the save icon | With a shell and ffmpeg, make an mp4 itself, add it with `add_file` and record it (`render.set` with `by: "ai"`), or clear the record (`render.clear`) |
 | Undo and redo with Ctrl+Z and Ctrl+Y (or Ctrl+Shift+Z) | |
 
 There is no tool for dragging clips or typing text on the screen. Say what you want and the AI does it.
@@ -89,10 +89,10 @@ Each capture is one of your changes, so Ctrl+Z right after a capture can undo it
 1. Press **Make MP4** (the film icon). A bar under the icons shows how far it is: percent, frames done and the time left. **Cancel** stops it.
 2. While it is being made you can still watch and point, but adding videos, marks, sending to the AI, undo and frame capture wait until it is done.
 3. Your screen draws every frame with the same computation as the preview and encodes H.264 video. The sound is mixed at 48 kHz in stereo and encoded as AAC (as Opus if your browser cannot make AAC). If nothing in the edit can be heard, the file has no sound. A clip played faster or slower also sounds higher or lower.
-4. When it is done, the file is kept with the work, named after the work. Press **Download** (or the download icon) to save it on your computer.
+4. When it is done, the file is kept with the work, named after the work. Press **Save to folder** (or the save icon) to write it into `aic-outputs/` of the work folder. If the work has no folder yet, AIC asks you to choose one first.
 5. The note in the top row says whether the mp4 matches the current edit. When you or the AI change the edit, it says the MP4 is out of date; press Make MP4 again.
 
-The AI can also make the mp4 itself with ffmpeg if it has a shell. It adds the file to the work, records it, and tells you it is ready. You save it with the download icon as well. Such a file matches the preview only as far as the AI copied the edit, so the button on your screen is the surer way.
+The AI can also make the mp4 itself with ffmpeg if it has a shell. It adds the file to the work, records it, and tells you it is ready. You save it into the work folder with the save icon as well. Such a file matches the preview only as far as the AI copied the edit, so the button on your screen is the surer way.
 
 Limits: one file can be up to the work's file limit (1 GB); if the mp4 would be larger, making stops and says so. Videos must be mp4 or mov (webm cannot be used for the finished file). Making needs WebCodecs: it works in current Edge and Chrome when AIC is opened at `localhost` or `127.0.0.1`. Where it is not available, the top row says "MP4 cannot be made in this browser" instead of showing the button.
 

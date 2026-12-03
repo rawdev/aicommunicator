@@ -172,7 +172,7 @@ export function renderLines(m: Model, files: Files, star: Star): string[] {
   const state = c.digest === renderDigest(m)
     ? (c.by === 'screen' ? 'UP TO DATE: it matches the current edit' : 'UP TO DATE: the edit has not changed since you recorded it')
     : `OUT OF DATE: the edit changed after it was made. ${c.by === 'screen' ? 'Ask the person to press Make MP4 again' : 'Make it again, or ask the person to press Make MP4'}`;
-  return [`Finished mp4 (${r.id})${star(r.id)}: file ${file}, ${c.width}x${c.height} at ${fmt(c.fps)} fps, ${sec(c.duration)}, ${sound}, ${how}. ${state}. The person downloads it with the download icon on the screen.`];
+  return [`Finished mp4 (${r.id})${star(r.id)}: file ${file}, ${c.width}x${c.height} at ${fmt(c.fps)} fps, ${sec(c.duration)}, ${sound}, ${how}. ${state}. The person saves it into the work folder with the save icon on the screen.`];
 }
 
 /** project 의 글 전체. */

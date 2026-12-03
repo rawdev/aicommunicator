@@ -1806,8 +1806,8 @@ const KO = {
   'The AI asked for {n} more frames.': 'AI 가 정지 장면 {n}장을 더 청했습니다.',
   // 완성 mp4
   'Make MP4': 'MP4 만들기',
-  'Download the MP4': 'MP4 내려받기',
-  'Download': '내려받기',
+  'Save the MP4 to the work folder': 'MP4 를 작업 폴더에 저장',
+  'Save to folder': '폴더에 저장',
   'Cancel': '취소',
   'Close': '닫기',
   'MP4 up to date': 'MP4 가 지금 편집과 같음',
@@ -1844,7 +1844,8 @@ const KO = {
   'Could not add the MP4 file': 'MP4 파일을 더하지 못했습니다',
   'Made {name} ({file}): H.264 video with {sound}, {size}': '{name}({file}) 을 만들었습니다: H.264 영상과 {sound}, {size}',
   'Downloaded {name}': '{name} 을 내려받았습니다',
-  'Could not download the MP4': 'MP4 를 내려받지 못했습니다',
+  'Saved {name} to the work folder: {path}': '{name} 을 작업 폴더에 저장했습니다: {path}',
+  'Could not save the MP4': 'MP4 를 저장하지 못했습니다',
 };
 const langMissing = new Set(); // 한국어 화면에서 사전에 없어 영어로 보인 글. 한 번만 알린다
 
@@ -3419,14 +3420,18 @@ async function makeMp4() {
   }
 }
 
-/** 완성 mp4 를 호스트의 downloadFile 로 사람 컴퓨터에 원본 그대로 내려받는다. 바이트는 화면을 거치지 않는다. */
+/**
+ * 완성 mp4 를 호스트의 downloadFile 로 작업 폴더의 aic-outputs/ 에 원본 그대로 저장한다(작업 폴더가 없는 코어는 내려받는다, savedTo).
+ * 이미 폴더에 있는 큰 파일은 복사하지 않고 그 경로를 받는다. 폴더를 정하는 창을 사람이 취소하면(cancelled) 호스트가 이미 알리므로 말하지 않는다.
+ * 바이트는 화면을 거치지 않는다.
+ */
 async function downloadMp4() {
   const st = renderState();
   if (!st || !canDownload()) return;
   try {
     const res = await call('downloadFile', { file: st.r.file, fileName: mp4Name() });
-    if (res && res.ok) toast(t('Downloaded {name}', { name: res.fileName }));
-    else toast((res && (res.summary || res.error)) || t('Could not download the MP4'), true);
+    if (res && res.ok) toast(res.savedTo === 'folder' ? t('Saved {name} to the work folder: {path}', { name: res.fileName, path: res.path ?? res.fileName }) : t('Downloaded {name}', { name: res.fileName }));
+    else if (!(res && res.cancelled)) toast((res && (res.summary || res.error)) || t('Could not save the MP4'), true);
   } catch (err) {
     toast(err.message, true);
   }
@@ -3454,7 +3459,7 @@ function renderMake() {
   }
   makeEl.replaceChildren(
     el('span', { class: 'state' }, v.text),
-    canDownload() ? btn(t('Download'), () => downloadMp4(), { class: 'btn primary' }) : null,
+    canDownload() ? btn(t('Save to folder'), () => downloadMp4(), { class: 'btn primary' }) : null,
     btn('×', () => { makeView = null; renderMake(); }, { class: 'btn icon', 'aria-label': t('Close'), title: t('Close') }),
   );
 }
@@ -3543,7 +3548,7 @@ function buildBar() {
   bar.frames = iconBtn('frames', t('Frames for the AI'), () => togglePanel('frames'), { 'aria-pressed': 'false' });
   bar.help = iconBtn('help', t('How to use'), () => { helpOn = !helpOn; renderHelp(); }, { 'aria-pressed': 'false' });
   bar.make = iconBtn('film', t('Make MP4'), () => makeMp4());
-  bar.download = iconBtn('download', t('Download the MP4'), () => downloadMp4());
+  bar.download = iconBtn('download', t('Save the MP4 to the work folder'), () => downloadMp4());
   bar.mp4 = el('span', { class: 'mp4' });
   barEl.replaceChildren(
     el('div', { class: 'group' }, bar.sources, bar.add),

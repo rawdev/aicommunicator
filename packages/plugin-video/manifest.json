@@ -9,7 +9,7 @@
   "ui": "ui/index.html",
   "icon": "ui/icon.svg",
   "manual": "docs/manual.md",
-  "about": "A screen where you and the AI edit videos together. You add mp4 files, watch the edit on a large preview with a timeline below it, and point at what you mean: an exact frame, a time range, a region on the picture (a box, a point or a line you draw, even one that moves), a part of the sound, or clips and other parts of the edit. You send that with a few words, and the AI does the editing: cutting and arranging clips on several tracks, moving and zooming with keyframes, effects such as blur, mosaic and color, transitions, titles and captions. The AI cannot watch video, so your screen captures still frames for it, and it asks for the frames it needs. Your source files are never changed. When the edit is right, press Make MP4: your screen draws every frame the same way as the preview, makes an H.264 mp4 with sound, keeps it with the work and lets you download it.",
+  "about": "A screen where you and the AI edit videos together. You add mp4 files, watch the edit on a large preview with a timeline below it, and point at what you mean: an exact frame, a time range, a region on the picture (a box, a point or a line you draw, even one that moves), a part of the sound, or clips and other parts of the edit. You send that with a few words, and the AI does the editing: cutting and arranging clips on several tracks, moving and zooming with keyframes, effects such as blur, mosaic and color, transitions, titles and captions. The AI cannot watch video, so your screen captures still frames for it, and it asks for the frames it needs. Your source files are never changed. When the edit is right, press Make MP4: your screen draws every frame the same way as the preview, makes an H.264 mp4 with sound, keeps it with the work and lets you save it into the work folder.",
   "requires": {
     "os": "any",
     "external": []
@@ -33,7 +33,7 @@
     },
     {
       "ask": "I want the finished mp4 file of this edit to share",
-      "does": "You press Make MP4. A progress bar shows the frames being made, then the mp4 is kept with the work and you download it. The AI can see whether the file still matches the edit."
+      "does": "You press Make MP4. A progress bar shows the frames being made, then the mp4 is kept with the work and you save it into the work folder. The AI can see whether the file still matches the edit."
     }
   ]
 }

@@ -103,7 +103,8 @@ ws.onmessage = (e) => {
   if (m.method === 'Target.detachedFromTarget') sessions.delete(m.params.sessionId);
   if (m.method === 'Runtime.exceptionThrown') problems.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
   if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') problems.push(m.params.args.map((a) => a.value ?? a.description).join(' '));
-  if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error' && !/favicon/.test(m.params.entry.url ?? '')) problems.push(m.params.entry.text);
+  // 검사의 코어는 사용 통계를 두지 않아(startCoreServer 에 usage 가 없다) AIC 화면이 읽는 /api/usage-stats 가 404 다. 플러그인과 상관없다
+  if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error' && !/favicon|\/api\/usage-stats$/.test(m.params.entry.url ?? '')) problems.push(`${m.params.entry.text}${m.params.entry.url ? ` (${m.params.entry.url})` : ''}`);
 };
 await send('Runtime.enable');
 await send('Page.enable');
@@ -510,17 +511,20 @@ await step('완성 mp4 의 장면 셋(두 배 빠르기 클립과 글자, 장면
   assert.ok(Math.max(...g) - Math.min(...g) < 6, `장면 60 은 회색이다: ${g}`);
 });
 
-await step('[내려받기]를 누르면 호스트의 downloadFile 이 그 파일을 원본 그대로 사람 컴퓨터에 내려받는다', async () => {
+await step('[폴더에 저장]을 누르면 호스트의 downloadFile 이 그 파일을 원본 그대로 작업 폴더의 aic-outputs/ 에 쓰고, 화면이 저장한 경로를 알린다(코어 f439925)', async () => {
   assert.ok(mp4Made, '앞 단계의 파일');
-  const dl = path.join(tmp, 'downloads');
-  fs.mkdirSync(dl, { recursive: true });
-  try { await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dl, eventsEnabled: true }); } catch { await send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: dl }); }
-  await clickButton('Download');
-  const name = await waitFor(() => { const list = fs.readdirSync(dl).filter((f) => !/\.(crdownload|tmp)$/.test(f)); return list.length && fs.statSync(path.join(dl, list[0])).size === fs.statSync(mp4Made.full).size ? list[0] : null; }, '내려받은 파일', 20000);
-  assert.match(name, /\.mp4$/);
-  assert.ok(Buffer.compare(fs.readFileSync(path.join(dl, name)), fs.readFileSync(mp4Made.full)) === 0, '바이트가 같다');
-  await waitFor(async () => /^Downloaded .+\.mp4$/.test(await frame(`document.getElementById('toast').hidden ? '' : document.getElementById('toast').textContent`)), '내려받았다는 알림', 8000);
-  console.log(`  내려받은 파일 ${name} ${fs.statSync(path.join(dl, name)).size} 바이트`);
+  // 폴더가 없으면 호스트가 폴더를 정하는 창을 먼저 띄운다. 이 검사는 사람이 폴더를 정해 둔 것처럼 기본 폴더를 만든다
+  const folder = await engine.workFolders.ensure(doc);
+  assert.ok(folder, '작업 폴더');
+  await clickButton('Save to folder');
+  const toastText = await waitFor(async () => { const x = await frame(`document.getElementById('toast').hidden ? '' : document.getElementById('toast').textContent`); return /^Saved .+\.mp4 to the work folder: .+\.mp4$/.test(x) ? x : null; }, '저장했다는 알림', 20000);
+  const rel = toastText.replace(/^Saved .+ to the work folder: /, '');
+  const full = path.join(folder, ...rel.split('/'));
+  assert.ok(fs.existsSync(full), `작업 폴더의 파일 ${full}`);
+  assert.ok(Buffer.compare(fs.readFileSync(full), fs.readFileSync(mp4Made.full)) === 0, '바이트가 같다');
+  // 10MB 까지의 파일(DB)은 aic-outputs/ 에 쓰고, 이미 폴더에 있는 큰 파일은 복사하지 않고 그 경로(aic-files/)를 준다
+  assert.match(rel, fs.statSync(mp4Made.full).size <= engine.fileLimits.largeBytes ? /^aic-outputs\/.+\.mp4$/ : /^aic-files\/.+\.mp4$/);
+  console.log(`  저장한 파일 ${rel} ${fs.statSync(full).size} 바이트`);
 });
 
 await step('AI 가 ffmpeg 로 만든 mp4 를 작업 폴더에 두고 add_file 로 넣은 뒤 render.set { by: "ai" } 를 보내면 받아지고, 글과 화면이 AI 가 만든 것이라 알린다', async () => {
@@ -537,7 +541,7 @@ await step('AI 가 ffmpeg 로 만든 mp4 를 작업 폴더에 두고 add_file �
   if (added.file.bytes > engine.fileLimits.largeBytes) assert.ok(added.file.full_path, 'add_file 의 답에 full_path');
   else assert.deepEqual([added.file.location, added.file.full_path], ['db', undefined], 'DB 로 가져온 작은 파일');
   const res = await aiApply([{ op: 'render.set', input: { file: added.file.id, by: 'ai', width: 1280, height: 720, fps: 30, duration: 2.5, audio: 'aac' } }]);
-  assert.match(res.summary ?? JSON.stringify(res), /Recorded the finished mp4 file-\d+, made by you: 1280x720 at 30 fps, 2\.5s, AAC sound\. It matches the current edit\. The previous file file-\d+ stays with the work\. Tell the person the file is ready: they can save it with the download icon/);
+  assert.match(res.summary ?? JSON.stringify(res), /Recorded the finished mp4 file-\d+, made by you: 1280x720 at 30 fps, 2\.5s, AAC sound\. It matches the current edit\. The previous file file-\d+ stays with the work\. Tell the person the file is ready: they can save it into the work folder with the save icon/);
   const text = (await reads.readConcept(ai, null)).text;
   assert.match(text, /Finished mp4 \(rd1\)( \*)?: file file-\d+ \(ai-made\.mp4, \d+ bytes\).* made by you \(the AI\) with your own tools from the edit text: it matches the preview only as far as you reproduced the edit\. UP TO DATE/);
   await waitFor(() => frame(`(document.querySelector('#bar .mp4').getAttribute('title') || '').includes('made by the AI')`), '화면이 AI 가 만든 파일이라 알림');

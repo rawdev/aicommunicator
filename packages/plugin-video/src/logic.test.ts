@@ -61,7 +61,7 @@ test('처음: 완성 설정(1280x720, 30 fps)과 영상 줄 하나로 시작하�
   assert.match(d.aiGuide, /full_path/);
   // 완성 mp4 를 얻는 두 방법: 사람이 Make MP4 를 누르거나, AI 가 ffmpeg 로 만들어 작업 폴더에 두고 add_file 과 render.set { by: "ai" }
   assert.match(d.aiGuide, /Ask the person to press Make MP4/);
-  assert.match(d.aiGuide, /write the \.mp4 inside the work folder .* so add_file accepts it, add it with add_file, send render\.set \{ "file": "<its id>", "by": "ai" \}.* tell the person the file is ready: they can save it with the download icon, and when the add_file answer has full_path, give that path too/);
+  assert.match(d.aiGuide, /write the \.mp4 inside the work folder .* so add_file accepts it, add it with add_file, send render\.set \{ "file": "<its id>", "by": "ai" \}.* tell the person the file is ready: they can save it into the work folder with the save icon, and when the add_file answer has full_path, give that path too/);
   assert.match(d.aiGuide, /matches the preview only as far as you reproduced the edit/);
 });
 
@@ -284,7 +284,7 @@ test('완성 mp4(render.set, render.clear): 화면은 지문과 값을 모두 �
   assert.match(fail(await send(w, [{ op: 'render.set', input: { file: mp4, by: 'ai', codec: 'h264' } }]), 'INVALID_INPUT').summary, /Fields render\.set does not know: codec/);
   // AI 가 만든 것은 지금 편집의 지문으로 적고, 모르는 값은 완성 설정과 완성 영상의 길이로 둔다
   const r = ok(await send(w, [{ op: 'render.set', input: { file: mp4, by: 'ai', audio: 'aac' } }]));
-  assert.match(r.summary, /^Recorded the finished mp4 file-\d+, made by you: 1280x720 at 30 fps, 4s, AAC sound\. It matches the current edit\. Tell the person the file is ready: they can save it with the download icon, and give the full_path from add_file when it had one\.$/);
+  assert.match(r.summary, /^Recorded the finished mp4 file-\d+, made by you: 1280x720 at 30 fps, 4s, AAC sound\. It matches the current edit\. Tell the person the file is ready: they can save it into the work folder with the save icon, and give the full_path from add_file when it had one\.$/);
   const m = buildModel(await snapOf(w));
   assert.equal(m.render!.c.digest, vcRenderDigest(m.cp));
   assert.match(await aiText(w), /Finished mp4 \(rd1\): file file-\d+ \(cut\.mp4, \d+ bytes\), 1280x720 at 30 fps, 4s, AAC sound, made by you \(the AI\) with your own tools from the edit text: it matches the preview only as far as you reproduced the edit\. UP TO DATE: the edit has not changed since you recorded it\./);

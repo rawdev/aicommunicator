@@ -155,6 +155,8 @@ const videoMeta = new Map<string, { width: number; height: number; duration: num
 
 interface Opts { caps?: Record<string, unknown>; w?: World }
 
+/** 시험이 바꾸는 downloadFile 의 답: 작업 폴더에 저장(코어 f439925 부터), 또는 폴더를 정하는 창을 사람이 취소함. */
+let downloadCancels = false;
 async function setup(opts: Opts = {}) {
   const w = opts.w ?? (await world('sqlite::memory:', [videoPlugin]));
   const human = { ...w.human, tool: { name: 'screen-test' } };
@@ -189,7 +191,7 @@ async function setup(opts: Opts = {}) {
       return { ok: true, file: r.file };
     },
     pickFile: async () => ({ ok: false, cancelled: true }),
-    downloadFile: async (p) => ({ ok: true, fileName: p.fileName ?? p.file, bytes: 10, mediaType: 'video/mp4' }),
+    downloadFile: async (p) => (downloadCancels ? { ok: false, cancelled: true, summary: 'The person closed the folder dialog. Nothing was saved' } : { ok: true, fileName: p.fileName ?? p.file, bytes: 10, mediaType: 'video/mp4', savedTo: 'folder', path: `aic-outputs/${p.fileName ?? p.file}` }),
     undo: async () => ({ ok: true }),
     redo: async () => ({ ok: true }),
   };
@@ -433,7 +435,7 @@ test('보기만 하는 화면: 넣기, 표시, 영역 도구가 숨고, 골라�
   assert.ok(t.calls('readFile').length >= 1, '보기만 하는 화면도 원본을 읽어 그린다');
 });
 
-test('완성 mp4: WebCodecs 가 없는 브라우저는 [MP4 만들기] 대신 짧은 글을 보이고, AI 가 적은 완성 파일은 [내려받기]가 downloadFile 로 내려받으며, 편집이 바뀌면 다르다고 알리고, 만드는 동안은 편집을 막는다', async () => {
+test('완성 mp4: WebCodecs 가 없는 브라우저는 [MP4 만들기] 대신 짧은 글을 보이고, AI 가 적은 완성 파일은 [폴더에 저장]이 downloadFile 로 작업 폴더에 저장하며(취소하면 말하지 않는다), 편집이 바뀌면 다르다고 알리고, 만드는 동안은 편집을 막는다', async () => {
   const w = await withClips();
   const t = await setup({ w });
   const bar = t.el('bar');
@@ -441,7 +443,7 @@ test('완성 mp4: WebCodecs 가 없는 브라우저는 [MP4 만들기] 대신 �
   assert.equal(t.byAria(bar, 'Make MP4').hidden, true, '이 시험의 가짜 브라우저에는 VideoEncoder 가 없다');
   assert.deepEqual([note.hidden, text(note)], [false, 'MP4 cannot be made in this browser']);
   assert.match(note.getAttribute('title')!, /The AI can still make one with ffmpeg/);
-  assert.equal(t.byAria(bar, 'Download the MP4').hidden, true, '완성 파일이 없으면 내려받기가 없다');
+  assert.equal(t.byAria(bar, 'Save the MP4 to the work folder').hidden, true, '완성 파일이 없으면 저장 아이콘이 없다');
   // AI 가 ffmpeg 로 만든 파일을 작업에 넣고 render.set 으로 적는다
   fs.writeFileSync(path.join(tmpDir, 'made.bin'), new Uint8Array([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70, 7, 7, 7]));
   const file = (await new WorkFiles(w.engine, w.reads).add(w.ai, path.join(tmpDir, 'made.bin'), 'final.mp4')).file.id;
@@ -449,12 +451,20 @@ test('완성 mp4: WebCodecs 가 없는 브라우저는 [MP4 만들기] 대신 �
   await t.emit({ event: 'change', rev: await w.latest() });
   assert.deepEqual([note.hidden, text(note)], [false, 'MP4 up to date']);
   assert.equal(note.getAttribute('title'), 'The MP4 matches the current edit: made by the AI, 1280x720, 30 fps, 4s, sound not stated');
-  const dl = t.byAria(bar, 'Download the MP4');
+  const dl = t.byAria(bar, 'Save the MP4 to the work folder');
   assert.equal(dl.hidden, false);
   dl.fire('click');
   await t.settle();
-  assert.deepEqual(t.calls('downloadFile').at(-1)!.params, { file, fileName: 'Final cut.mp4' }, '작업 이름으로 내려받는다');
-  assert.equal(text(t.el('toast')), 'Downloaded Final cut.mp4');
+  assert.deepEqual(t.calls('downloadFile').at(-1)!.params, { file, fileName: 'Final cut.mp4' }, '작업 이름으로 저장한다');
+  assert.equal(text(t.el('toast')), 'Saved Final cut.mp4 to the work folder: aic-outputs/Final cut.mp4');
+  // 폴더를 정하는 창을 사람이 취소하면 호스트가 이미 알리므로 화면은 실패를 말하지 않는다
+  vm.runInContext('toast("")', t.env);
+  downloadCancels = true;
+  dl.fire('click');
+  await t.settle();
+  downloadCancels = false;
+  assert.equal(t.calls('downloadFile').length, 2);
+  assert.equal(text(t.el('toast')), '', '취소는 알리지 않는다');
   // 그림을 바꾸는 편집이면 지금 편집과 다르다
   await ai(w, [{ op: 'clip.update', input: { clip: 'cl1', opacity: 0.5 } }]);
   await t.emit({ event: 'change', rev: await w.latest() });
