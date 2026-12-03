@@ -159,7 +159,10 @@ export function startCoreServer(opts: {
    * 막는 일 자체는 engine.advisory 가 한다. 빼면 알림 목록이 비어 있다.
    */
   advisories?: PluginAdvisories;
-  /** 새 버전 알림(035 14절). 사람의 화면만 GET /api/updates 로 읽는다. 빼면 확인을 끈 것처럼 답한다. */
+  /**
+   * 새 버전 알림(035 14절). 사람의 화면은 GET /api/updates 로 읽고, AI 는 start_work 의 응답(updates)으로만 받는다. 빼면 확인을 끈 것처럼
+   * 답한다.
+   */
   updates?: UpdateNotice;
   /**
    * 저장소 목록(032 2.4절). 주면 전체 설정의 저장소 화면에서 더하고 빼고, 선택창이 그 저장소들을 보인다. 없으면 엔진의 저장소 하나를
@@ -360,6 +363,7 @@ export function startCoreServer(opts: {
       pluginManager: opts.pluginManager,
       starts,
       language: () => languages.language,
+      ...(opts.updates ? { updates: opts.updates } : {}),
       ...(req.socket.remoteAddress ? { ip: req.socket.remoteAddress } : {}),
       session: {
         screens: () => screens.size,

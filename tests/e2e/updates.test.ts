@@ -11,8 +11,14 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { updateCheckFile } from '../../packages/core/src/index.ts';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { AI_ID, Auth, Engine, openStorage, updateCheckFile } from '../../packages/core/src/index.ts';
+import { startCoreServer } from '../../packages/core/src/host/server.ts';
+import { START_UPDATE_WAIT_MS, startUpdates } from '../../packages/core/src/mcp/mcp.ts';
+import type { UpdateNotice, UpdateResult } from '../../packages/core/src/registry/updates.ts';
 import { startCore, type RunningCore, type StartOptions } from '../../packages/core/src/start.ts';
+import { runner, story } from '../conformance/helpers.ts';
 
 // npm test 는 새 버전 확인을 끈다(tests/test-env.mjs). 이 파일은 그것을 보는 시험이라 켜고, npm 주소를 가짜로 바꾼다
 delete process.env.AIC_NO_UPDATE_CHECK;
@@ -32,10 +38,14 @@ interface Hit {
 }
 
 // ---- 가짜 npm ----
-const npm = { latest: '0.2.0', delayMs: 0, hits: [] as Hit[] };
+const npm = { latest: '0.2.0', delayMs: 0, fail: false, hits: [] as Hit[] };
 const npmServer = http.createServer((req, res) => {
   npm.hits.push({ url: req.url ?? '', headers: req.headers });
   const answer = () => {
+    if (npm.fail) {
+      res.writeHead(500, { 'content-type': 'application/json' });
+      return void res.end('{}');
+    }
     if (req.method !== 'GET' || req.url !== '/aicommunicator/latest') {
       res.writeHead(404, { 'content-type': 'application/json' });
       return void res.end('{}');
@@ -48,9 +58,13 @@ const npmServer = http.createServer((req, res) => {
 });
 
 // ---- 가짜 등록 사이트 ----
-const site = { latest: { 'rawdev.tree': '9.0.0', 'rawdev.hand': '9.0.0', 'aic.tree': '9.0.0' } as Record<string, string>, hits: [] as Hit[] };
+const site = { latest: { 'rawdev.tree': '9.0.0', 'rawdev.hand': '9.0.0', 'aic.tree': '9.0.0' } as Record<string, string>, fail: false, hits: [] as Hit[] };
 const siteServer = http.createServer((req, res) => {
   site.hits.push({ url: req.url ?? '', headers: req.headers });
+  if (site.fail) {
+    res.writeHead(500, { 'content-type': 'application/json' });
+    return void res.end('{}');
+  }
   const m = /^\/api\/plugins\/([^/?]+)$/.exec(req.url ?? '');
   const id = m ? decodeURIComponent(m[1]) : null;
   if (req.method !== 'GET' || !id || !(id in site.latest)) {
@@ -217,4 +231,147 @@ test('끄면(--no-update-check 의 updateCheck: false, AIC_NO_UPDATE_CHECK=1) �
   } finally {
     await source.close();
   }
+});
+
+// ---- AI 의 start_work 가 싣는 알림(rawdev 2026-12-03, "aic 시작해" 에 알림이 저절로 보이게) ----
+
+type StartAnswer = { ok: boolean; updates?: { package?: { current: string; latest: string }; plugins: Array<{ id: string; current: string; latest: string }>; lines: string[] } } & Record<string, unknown>;
+
+/** AI 키로 MCP 에 붙어 start_work 를 부르고 응답의 글과 걸린 시간을 돌려준다. */
+async function startWork(url: string, key: string): Promise<{ answer: StartAnswer; text: string; ms: number }> {
+  const client = new Client({ name: 'updates-test', version: '1.0' });
+  await client.connect(new StreamableHTTPClientTransport(new URL(`${url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${key}` } } }));
+  try {
+    const t0 = Date.now();
+    const r = (await client.callTool({ name: 'start_work', arguments: { client: 'other' } })) as { isError?: boolean; content: { text: string }[] };
+    const ms = Date.now() - t0;
+    assert.notEqual(r.isError, true, r.content[0]?.text);
+    return { answer: JSON.parse(r.content[0].text) as StartAnswer, text: r.content[0].text, ms };
+  } finally {
+    await client.close();
+  }
+}
+
+test('start_work: 새 버전이 있으면 updates 에 설치 명령 줄(lines)을 싣는다. 키와 경로는 싣지 않는다', { timeout: 60_000 }, async () => {
+  const p = prepare();
+  // 켠 뒤의 확인이 아직 돌면 기다린다(2초 안)
+  npm.delayMs = 300;
+  const core = await boot(p, { currentVersion: '0.1.0' });
+  try {
+    const { answer, text } = await startWork(core.url, core.keys.ai);
+    assert.equal(answer.ok, true);
+    assert.deepEqual(answer.updates?.package, { current: '0.1.0', latest: '0.2.0' });
+    assert.deepEqual(answer.updates?.plugins, [{ id: 'rawdev.tree', current: treeManifest.version, latest: '9.0.0' }]);
+    assert.equal(answer.updates?.lines.length, 3);
+    assert.match(answer.updates!.lines[0], /aicommunicator 0\.2\.0 .*aic stop, then npm i -g aicommunicator, then aic start/);
+    assert.match(answer.updates!.lines[1], /plugin rawdev\.tree 9\.0\.0/);
+    assert.equal(answer.updates!.lines[2], 'To update the plugins, run aic plugin update.');
+    assert.deepEqual(Object.keys(answer.updates!).sort(), ['lines', 'package', 'plugins']);
+    // 사이트의 키, 사람과 AI 의 키, 데이터 폴더의 경로, 읽지 못한 까닭은 싣지 않는다
+    for (const secret of ['site-secret-key', core.keys.ai, core.keys.human, p.data, JSON.stringify(p.data).slice(1, -1), siteUrl, npmUrl]) {
+      assert.ok(!text.includes(secret), `응답에 ${secret.length} 글자의 값이 들어 있다`);
+    }
+    assert.ok(!('errors' in answer.updates!));
+  } finally {
+    await core.close();
+    npm.delayMs = 0;
+  }
+});
+
+test('start_work: 새 버전이 없으면 updates 칸이 없다', { timeout: 60_000 }, async () => {
+  const p = prepare();
+  const before = site.latest['rawdev.tree'];
+  site.latest['rawdev.tree'] = treeManifest.version;
+  try {
+    const core = await boot(p, { currentVersion: '0.2.0' });
+    try {
+      const { answer } = await startWork(core.url, core.keys.ai);
+      assert.equal(answer.ok, true);
+      assert.ok(!('updates' in answer));
+      // 확인은 돌았다(새 버전이 없어서 빠진 것이다)
+      assert.ok(fs.existsSync(updateCheckFile(p.data)));
+    } finally {
+      await core.close();
+    }
+  } finally {
+    site.latest['rawdev.tree'] = before;
+  }
+});
+
+test('start_work: 확인을 끄면(--no-update-check, AIC_NO_UPDATE_CHECK=1) updates 칸이 없고 묻지 않는다', { timeout: 60_000 }, async () => {
+  npm.hits.length = 0;
+  site.hits.length = 0;
+  const p = prepare();
+  const off = await boot(p, { currentVersion: '0.1.0', updateCheck: false });
+  try {
+    assert.ok(!('updates' in (await startWork(off.url, off.keys.ai)).answer));
+  } finally {
+    await off.close();
+  }
+  process.env.AIC_NO_UPDATE_CHECK = '1';
+  try {
+    const envOff = await boot(p, { currentVersion: '0.1.0' });
+    try {
+      assert.ok(!('updates' in (await startWork(envOff.url, envOff.keys.ai)).answer));
+    } finally {
+      await envOff.close();
+    }
+  } finally {
+    delete process.env.AIC_NO_UPDATE_CHECK;
+  }
+  assert.equal(npm.hits.length, 0);
+  assert.equal(pluginHits().length, 0);
+});
+
+test('start_work: npm 과 사이트가 실패하면 updates 칸이 없고 start_work 는 바로 답한다', { timeout: 60_000 }, async () => {
+  const p = prepare();
+  npm.fail = true;
+  site.fail = true;
+  try {
+    const core = await boot(p, { currentVersion: '0.1.0' });
+    try {
+      const { answer, ms } = await startWork(core.url, core.keys.ai);
+      assert.equal(answer.ok, true);
+      assert.ok(!('updates' in answer));
+      assert.ok(ms < START_UPDATE_WAIT_MS, `${ms}ms 걸렸다`);
+    } finally {
+      await core.close();
+    }
+  } finally {
+    npm.fail = false;
+    site.fail = false;
+  }
+});
+
+test('start_work: 확인이 끝나지 않으면 약 2초만 기다리고 updates 없이 답한다. 확인이 던져도 실패하지 않는다', { timeout: 60_000 }, async () => {
+  // 가짜 확인. 끝나지 않는 것과 던지는 것
+  const hanging = { view: () => new Promise<UpdateResult>(() => undefined) };
+  const throwing = { view: () => Promise.reject(new Error('broken')) };
+  for (const updates of [hanging, throwing]) {
+    const storage = await openStorage('sqlite::memory:');
+    const auth = new Auth(storage);
+    await auth.ensureDefaults();
+    const aiKey = await auth.issue(AI_ID);
+    const plugins = new Map([[story.manifest.id, story]]);
+    const server = await startCoreServer({ engine: new Engine(storage, runner, plugins), auth, plugins, port: 0, updates: updates as unknown as UpdateNotice });
+    try {
+      const { answer, ms } = await startWork(server.url, aiKey);
+      assert.equal(answer.ok, true);
+      assert.ok(!('updates' in answer));
+      if (updates === hanging) assert.ok(ms >= START_UPDATE_WAIT_MS - 100 && ms < START_UPDATE_WAIT_MS + 1500, `${ms}ms 걸렸다`);
+      else assert.ok(ms < START_UPDATE_WAIT_MS, `${ms}ms 걸렸다`);
+    } finally {
+      await server.close();
+      await storage.close();
+    }
+  }
+  // 새 버전이 없는 결과와 꺼진 결과는 null 이다
+  const result = (r: Partial<UpdateResult>): UpdateResult => ({ off: false, checkedAt: null, package: null, plugins: [], errors: [], ...r });
+  assert.equal(await startUpdates({ view: async () => result({}) }), null);
+  assert.equal(await startUpdates({ view: async () => result({ off: true, package: { current: '1.0.0', latest: '2.0.0' } }) }), null);
+  assert.equal(await startUpdates(undefined), null);
+  assert.deepEqual(await startUpdates({ view: async () => result({ plugins: [{ id: 'x.y', current: '1.0.0', latest: '1.1.0' }], errors: ['npm: nope'] }) }), {
+    plugins: [{ id: 'x.y', current: '1.0.0', latest: '1.1.0' }],
+    lines: ['Update available: plugin x.y 1.1.0 (you have 1.0.0).', 'To update the plugins, run aic plugin update.'],
+  });
 });
