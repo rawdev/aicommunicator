@@ -409,6 +409,99 @@ test('호스트 화면의 결과물 탭: 작업 폴더를 쓰는 코어면 모�
   assert.equal(el.hidden, true);
 });
 
+test('호스트 화면의 위쪽 줄: 작업을 열었고 features.workFolder 면 작업 폴더 버튼이 보이고, 누르면 같은 경로 입력 창(chooseWorkFolder)이 열리며, 폴더를 정하면 title 이 그 경로로 바뀐다(12절 29번)', async () => {
+  // index.html 의 버튼. 처음에는 숨겨 두고 폴더 아이콘 하나다
+  const html = fs.readFileSync(new URL('../../packages/host-ui/src/index.html', import.meta.url), 'utf8');
+  const tag = html.match(/<button[^>]*id="workFolderOpen"[^>]*>([\s\S]*?)<\/button>/);
+  assert.ok(tag, '위쪽 줄에 작업 폴더 버튼이 있다');
+  assert.match(tag[0], /\bhidden\b/);
+  assert.match(tag[0], /class="icon-btn"/);
+  assert.match(tag[1], /<svg[^>]*aria-hidden="true"><path d="M2 4h4l1\.5 1\.5H14v7H2z"\/><\/svg>/);
+  assert.ok(html.indexOf('id="workFolderOpen"') > html.indexOf('id="sideArtifact"') && html.indexOf('id="workFolderOpen"') < html.indexOf('id="watchState"'), '결과물 버튼 다음에 있다');
+  // host.js 의 작업 폴더 칸(띠, 버튼, 경로 입력 창)을 따로 돌린다. h 와 button 은 모양만 남기는 가짜다
+  const host = fs.readFileSync(new URL('../../packages/host-ui/src/host.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const from = host.indexOf("const folderBand = document.getElementById('folderBand');");
+  const to = host.indexOf('\n/**\n * 작업 폴더를 이 컴퓨터의 파일 관리자로 연다', from);
+  assert.ok(from > 0 && to > from);
+  type Attrs = Record<string, unknown>;
+  const makeEl = () => {
+    const attrs: Record<string, string> = {};
+    const on: Record<string, () => unknown> = {};
+    return { hidden: true, attrs, on, children: [] as unknown[], setAttribute(k: string, v: string) { attrs[k] = v; }, addEventListener(k: string, f: () => unknown) { on[k] = f; }, replaceChildren(...c: unknown[]) { this.children = c; } };
+  };
+  const els: Record<string, ReturnType<typeof makeEl>> = { folderBand: makeEl(), workFolderOpen: makeEl() };
+  const btn = els.workFolderOpen;
+  let folder: string | null = null;
+  const gets: string[] = [];
+  const posts: Array<{ url: string; body: unknown }> = [];
+  const dialogs: Array<{ title: string; extra: { children: unknown[] } }> = [];
+  let typed = '';
+  const env = vm.createContext({
+    document: { getElementById: (id: string) => els[id] },
+    window: { addEventListener: () => {} },
+    t: (s: string, v: Record<string, unknown> = {}) => s.replace(/\{(\w+)\}/g, (_m, k: string) => String(v[k])),
+    documentId: null as string | null,
+    homeData: null as unknown,
+    outputList: [],
+    fileReads: new Map(),
+    api: async (url: string, init?: { body?: string }) => {
+      if (init?.body) {
+        const body = JSON.parse(init.body) as { path: string };
+        posts.push({ url, body });
+        folder = body.path;
+        return { ok: true, folder, matched: 0, missing: 0, changed: 0 };
+      }
+      gets.push(url);
+      return { ok: true, uses: true, folder, defaultFolder: 'C:\\data\\works\\d1', mismatches: [] };
+    },
+    h: (tag: string, attrs: Attrs, ...children: unknown[]) => (tag === 'input' ? { tag, attrs, value: attrs.value } : { tag, attrs, children }),
+    button: (label: string, _onClick: () => unknown, _cls?: string, extra: Attrs = {}) => ({ button: label, attrs: extra }),
+    confirmDialog: async (title: string, _list: unknown, opts: { extra: { children: unknown[] }; focus: { value: string } }) => {
+      dialogs.push({ title, extra: opts.extra });
+      opts.focus.value = typed;
+      return true;
+    },
+    setStatus: () => {},
+    refusalText: (r: { summary?: string }) => r.summary,
+    renderOutputs: () => {},
+    refreshOutputs: async () => {},
+    dropFileReads: () => {},
+    forgetFiles: () => {},
+    workTitleOf: (id: string) => id,
+    openWorkFolder: () => {},
+  });
+  vm.runInContext(host.slice(from, to), env);
+  const refresh = () => vm.runInContext('refreshFolderBand()', env) as Promise<void>;
+  // 작업이 없으면 숨긴다
+  await refresh();
+  assert.equal(btn.hidden, true);
+  // 작업을 열었어도 폴더 기능이 없는 코어면 숨긴다
+  env.documentId = 'd1';
+  env.homeData = { features: { workFolder: false } };
+  await refresh();
+  assert.equal(btn.hidden, true);
+  // 폴더 기능이 있는 코어면 보이고, 아직 폴더가 없으면 그렇다고 title 과 aria-label 에 적는다
+  env.homeData = { features: { workFolder: true, openFolder: false } };
+  await refresh();
+  assert.equal(btn.hidden, false);
+  assert.deepEqual([btn.attrs.title, btn.attrs['aria-label']], ['작업 폴더: 아직 없음', '작업 폴더: 아직 없음']);
+  // 누르면 작업 목록 줄의 [작업 폴더] 와 같은 경로 입력 창을 연다
+  typed = 'C:\\proj\\d1';
+  gets.length = 0;
+  await btn.on.click();
+  assert.equal(dialogs.length, 1);
+  assert.equal(dialogs[0].title, '작업 폴더');
+  assert.match(JSON.stringify(dialogs[0].extra), /아직 정하지 않았습니다\. 처음 파일을 쓸 때 C:\\\\data\\\\works\\\\d1 를 만듭니다\./);
+  assert.deepEqual(posts, [{ url: '/api/documents/d1/folder', body: { path: 'C:\\proj\\d1' } }]);
+  // 폴더를 정한 뒤 상태를 다시 읽어 title 이 그 경로로 바뀐다
+  assert.deepEqual(gets, ['/api/documents/d1/folder', '/api/documents/d1/folder']);
+  assert.deepEqual([btn.attrs.title, btn.attrs['aria-label']], ['작업 폴더: C:\\proj\\d1', '작업 폴더: C:\\proj\\d1']);
+  // 작업을 닫으면 다시 숨긴다
+  env.documentId = null;
+  await refresh();
+  assert.equal(btn.hidden, true);
+});
+
 test('AI 의 안내: GUIDE 와 save_output, add_file 의 설명이 full_path 를 사람에게 알리라고 하고, 작업의 파일이 어디 있는지 물으면 work_folder.path 를 주라고 한다. AI 가 폴더를 여는 도구는 없다', async () => {
   assert.ok(GUIDE.includes('After save_output or add_file, when the response has full_path, tell the person that full path so they can find the file'), GUIDE);
   assert.ok(GUIDE.includes("and give work_folder.path from describe_document for the files in the work folder"), GUIDE);

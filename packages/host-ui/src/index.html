@@ -521,6 +521,10 @@
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 1.5h5.5L13 5v9.5H4z"/><path d="M9.5 1.5V5H13"/><path d="M6 8.5h5M6 11h5"/></svg>
       <span id="sideBadge" class="dot" hidden></span>
     </button>
+    <!-- 작업 폴더(work-folder.md 12절 29번, rawdev 2026-12-03). 작업을 열었고 코어가 작업 폴더를 쓸 때만 보인다. 작업 목록 줄의 [작업 폴더] 와 같은 경로 입력 창을 연다. title 에 지금 경로가 든다 -->
+    <button type="button" class="icon-btn" id="workFolderOpen" aria-haspopup="dialog" aria-label="작업 폴더" title="작업 폴더" hidden>
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h4l1.5 1.5H14v7H2z"/></svg>
+    </button>
     <button type="button" class="icon-btn" id="watchState" hidden></button>
     <span class="hdr-sep" aria-hidden="true"></span>
     <button type="button" class="icon-btn" id="guideOpen" aria-controls="guidePanel" aria-expanded="false" aria-label="AI 연결" title="AI 연결">

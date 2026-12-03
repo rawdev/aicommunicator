@@ -620,9 +620,29 @@ async function keepFile(f) {
 // 어긋났는지 알리고 사람이 고른다. 사본은 [DB 에서 다시 쓰기] 나 [그대로 두기] 다(15절 5번). 폴더의 파일이 있는데 이 컴퓨터에 폴더가 정해지지 않았으면
 // 정하라고 알린다. 폴더의 파일이 없는 작업에는 띠가 없다(2절 11번). 폴더는 작업 목록 줄의 [작업 폴더] 와 결과물 탭의 작업 폴더 줄에서도 정한다.
 const folderBand = document.getElementById('folderBand');
+// 위쪽 줄의 작업 폴더 버튼(12절 29번, rawdev 2026-12-03 "폴더 메뉴를 진행중인 작업에도 정할 수 잇게해")
+const workFolderBtn = document.getElementById('workFolderOpen');
 let folderState = null; // { doc, view } GET .../folder 의 답
 let folderSeq = 0;
 let folderBusy = false;
+
+/**
+ * 위쪽 줄의 작업 폴더 버튼. 작업을 열었고 코어가 작업 폴더를 쓸 때(/api/home 의 features.workFolder)만 보인다. title 과 aria-label 에
+ * 지금 경로를 넣는다. 상태는 위쪽 띠와 같은 folderState 다. homeData 는 아래에서 선언하므로 작업이 없을 때는 읽지 않는다.
+ */
+function renderWorkFolderButton() {
+  if (!documentId) {
+    workFolderBtn.hidden = true;
+    return;
+  }
+  workFolderBtn.hidden = !homeData?.features?.workFolder;
+  const v = folderState?.doc === documentId ? folderState.view : null;
+  const label = !v ? t('작업 폴더') : v.folder ? t('작업 폴더: {folder}', { folder: v.folder }) : t('작업 폴더: 아직 없음');
+  workFolderBtn.setAttribute('title', label);
+  workFolderBtn.setAttribute('aria-label', label);
+  workFolderBtn.setAttribute('data-work-folder-path', v?.folder ?? '');
+}
+workFolderBtn.addEventListener('click', () => (documentId ? chooseWorkFolder(documentId) : undefined));
 
 /** 작업 폴더의 상태를 다시 읽어 띠를 그린다. 코어는 알고 있는 어긋남을 다시 견주어, 같은 내용을 되돌려 두었으면 지운다. */
 async function refreshFolderBand() {
@@ -631,6 +651,7 @@ async function refreshFolderBand() {
   if (!doc) {
     folderState = null;
     renderFolderBand();
+    renderWorkFolderButton();
     return;
   }
   const out = await api(`/api/documents/${encodeURIComponent(doc)}/folder`).catch(() => null);
@@ -640,8 +661,9 @@ async function refreshFolderBand() {
   folderState = out?.ok ? { doc, view: out } : null;
   for (const m of before?.mismatches ?? []) if (m.kind === 'file' && !folderState?.view.mismatches?.some((x) => x.kind === 'file' && x.id === m.id)) dropFileReads(doc, m.id);
   renderFolderBand();
-  // 결과물 탭 위쪽의 작업 폴더 줄도 같은 상태로 그린다
+  // 결과물 탭 위쪽의 작업 폴더 줄과 위쪽 줄의 버튼도 같은 상태로 그린다
   renderOutputs();
+  renderWorkFolderButton();
 }
 
 /** 어긋난 파일 하나의 글. */
@@ -8002,6 +8024,8 @@ async function loadHome() {
       renderHome();
       // 왼쪽 화면 목록의 플러그인 이름과 아이콘도 이 목록에서 온다
       renderInstances();
+      // 위쪽 줄의 작업 폴더 버튼은 features.workFolder 를 본다
+      renderWorkFolderButton();
     }
   }
   return data;

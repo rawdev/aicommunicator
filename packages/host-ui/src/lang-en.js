@@ -1227,6 +1227,7 @@ globalThis.AIC_LANG_EN = {
   '다른 중개기 확인 창이 열려 있습니다. 답한 뒤 다시 부릅니다': 'Another relay dialog is open. Call again after answering it',
   // ---- 작업 폴더(work-folder.md) ----
   '작업 폴더': 'Work folder',
+  '작업 폴더: 아직 없음': 'Work folder: not set yet',
   '작업 폴더에 {path} 가 없습니다({id}).': '{path} is missing from the work folder ({id}).',
   '작업 폴더의 {path} 가 AIC 의 기록과 다르게 바뀌었습니다({id}).': '{path} in the work folder was changed and no longer matches the AIC record ({id}).',
   '작업 폴더 {folder} 가 이 컴퓨터에 없습니다. 폴더를 되돌려 두거나 다시 정하세요. 기록과 메모는 그대로 쓰고, 폴더의 원본이 필요한 일만 멈춥니다.':
