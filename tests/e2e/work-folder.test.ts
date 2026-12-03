@@ -25,6 +25,8 @@ import { encodePng } from '../fixtures/image-encode.ts';
 
 const LARGE = 64 * 1024;
 const COMPUTER = 'aaaabbbbccccddddeeeeffff00001111';
+/** 작업의 첫 화면(p1, aic.fixture-files)의 폴더. 그 화면의 큰 결과물과 사본이 든다(work-folder.md 12절 33번). */
+const SCREEN = 'aic-screens/aic.fixture-files/p1';
 let storage: Storage;
 let server: CoreServer;
 let engine: Engine;
@@ -458,47 +460,47 @@ test('결과물은 DB 에 둔다(15절 3번): 화면의 저장과 AI 의 save_ou
   assert.deepEqual((await listed(doc)).map((o) => [o.path, o.copy]), [[undefined, undefined], [undefined, undefined], [undefined, undefined]]);
 });
 
-test('큰 결과물은 작업 폴더에만 쓴다(15절 3번): 바이트가 큰 파일의 기준을 넘는 결과물은 aic-outputs/ 에 쓰고 줄에는 경로와 digest 와 크기, 다시 만들 글만 둔다. 같은 이름은 코어가 마지막에 쓴 그대로일 때만 덮어쓰고 아니면 " (2)" 이름에 쓴다', async () => {
+test('큰 결과물은 작업 폴더에만 쓴다(15절 3번): 바이트가 큰 파일의 기준을 넘는 결과물은 그 화면의 폴더(aic-screens/<플러그인 id>/<인스턴스 id>)에 쓰고 줄에는 경로와 digest 와 크기, 다시 만들 글만 둔다. 같은 이름은 코어가 마지막에 쓴 그대로일 때만 덮어쓰고 아니면 " (2)" 이름에 쓴다', async () => {
   const doc = await work('큰 결과물');
   await withLarge(100, async () => {
     const first = await saveOutput(doc, 'svg');
-    assert.equal(first.path, 'aic-outputs/files.svg');
-    assert.match(first.summary, /so it was written only to aic-outputs\/files\.svg in the work folder/);
+    assert.equal(first.path, `${SCREEN}/files.svg`);
+    assert.match(first.summary, /so it was written only to aic-screens\/aic\.fixture-files\/p1\/files\.svg in the work folder/);
     const dir = fs.realpathSync(path.join(dataDir, 'works', doc));
-    const file = path.join(dir, 'aic-outputs', 'files.svg');
+    const file = path.join(dir, ...SCREEN.split('/'), 'files.svg');
     const bytes = fs.readFileSync(file);
     const row = (await outputRow(doc, first.output))!;
-    assert.deepEqual([row.path, row.digest, row.bytes], ['aic-outputs/files.svg', sha(bytes), bytes.length]);
+    assert.deepEqual([row.path, row.digest, row.bytes], [`${SCREEN}/files.svg`, sha(bytes), bytes.length]);
     assert.ok(row.remake?.text, '다시 만들 글의 blob 이 있다');
     // 바뀌지 않았으면 덮어쓴다
     const second = await saveOutput(doc, 'svg');
-    assert.deepEqual([second.path, second.fileName], ['aic-outputs/files.svg', 'files.svg']);
+    assert.deepEqual([second.path, second.fileName], [`${SCREEN}/files.svg`, 'files.svg']);
     // 사람이 고친 파일은 덮어쓰지 않고 번호를 붙인다
     writeOld(file, '<svg xmlns="http://www.w3.org/2000/svg"><!-- 사람이 고침 --></svg>');
     const third = await saveOutput(doc, 'svg');
-    assert.deepEqual([third.path, third.fileName], ['aic-outputs/files (2).svg', 'files (2).svg']);
+    assert.deepEqual([third.path, third.fileName], [`${SCREEN}/files (2).svg`, 'files (2).svg']);
     assert.match(third.summary, /was not overwritten/);
     assert.match(fs.readFileSync(file, 'utf8'), /사람이 고침/, '고친 파일은 그대로다');
     // 앞의 줄(덮어쓴 경로의 옛 출력)은 기록으로 다시 만들어 내려받는다
     assert.ok((await outputBytes(doc, first.output)).equals(bytes), '옛 출력은 기록으로 다시 만든 같은 바이트다');
     // PNG 의 바이트는 DB 에 없다
     const png = await saveOutput(doc, 'png', { size: 64 });
-    assert.equal(png.path, 'aic-outputs/files-64x64.png');
+    assert.equal(png.path, `${SCREEN}/files-64x64.png`);
     const pngRow = (await outputRow(doc, png.output))!;
     assert.equal(await storage.transaction(doc, (tx) => tx.blobBytes(pngRow.digest)), null, 'PNG 바이트는 blobs 에 없다');
-    assert.equal(sha(fs.readFileSync(path.join(dir, 'aic-outputs', 'files-64x64.png'))), pngRow.digest);
+    assert.equal(sha(fs.readFileSync(path.join(dir, ...SCREEN.split('/'), 'files-64x64.png'))), pngRow.digest);
     // 저장한 파일 목록에 경로가 있다
-    assert.equal((await listed(doc)).find((o) => o.id === png.output)?.path, 'aic-outputs/files-64x64.png');
+    assert.equal((await listed(doc)).find((o) => o.id === png.output)?.path, `${SCREEN}/files-64x64.png`);
     // AI 의 save_output 도 같은 폴더에 쓰고 답에 상대 경로와 전체 경로를 준다
     const byAi = await call('save_output', { document: doc, format: 'svg' });
     assert.equal(byAi.ok, true, JSON.stringify(byAi));
-    assert.match(String(byAi.path), /^aic-outputs\/files( \(\d\))?\.svg$/);
+    assert.match(String(byAi.path), /^aic-screens\/aic\.fixture-files\/p1\/files( \(\d\))?\.svg$/);
     assert.equal(byAi.full_path, path.join(dir, ...String(byAi.path).split('/')));
     assert.ok(String(byAi.summary).endsWith(`. ${AI_SAVED_FOLDER_LINE}`), String(byAi.summary));
   });
 });
 
-test('폴더에 저장(사람, 15절 4번): 결과물 탭의 [폴더에 저장] 은 DB 의 결과물을 aic-outputs/ 에 사본으로 쓴다. 원본은 DB 에 남고, 같은 이름은 코어가 마지막에 쓴 그대로일 때만 덮어쓰며, AI 키는 403 이다', async () => {
+test('폴더에 저장(사람, 15절 4번): 결과물 탭의 [폴더에 저장] 은 DB 의 결과물을 그 결과물을 낸 화면의 폴더에 사본으로 쓴다. 원본은 DB 에 남고, 같은 이름은 코어가 마지막에 쓴 그대로일 때만 덮어쓰며, AI 키는 403 이다', async () => {
   const doc = await work('폴더에 저장');
   const out1 = await saveOutput(doc, 'svg');
   const want = await outputBytes(doc, out1.output);
@@ -508,27 +510,27 @@ test('폴더에 저장(사람, 15절 4번): 결과물 탭의 [폴더에 저장] 
   const copied = await saveToFolder(doc, out1.output);
   assert.equal(copied.ok, true, JSON.stringify(copied));
   const dir = fs.realpathSync(path.join(dataDir, 'works', doc));
-  const file = path.join(dir, 'aic-outputs', 'files.svg');
-  assert.deepEqual([copied.path, copied.full_path, copied.renamed, copied.already], ['aic-outputs/files.svg', file, false, undefined]);
+  const file = path.join(dir, ...SCREEN.split('/'), 'files.svg');
+  assert.deepEqual([copied.path, copied.full_path, copied.renamed, copied.already], [`${SCREEN}/files.svg`, file, false, undefined]);
   assert.match(copied.summary, /The original stays in AIC/);
   assert.ok(fs.readFileSync(file).equals(want), '사본은 내려받기와 같은 바이트다');
   // 원본은 DB 에 그대로이고, 사본은 이 컴퓨터의 것으로 적는다
   const row = (await outputRow(doc, out1.output))!;
   assert.equal(row.path, undefined);
-  assert.deepEqual(row.copies?.map((c) => [c.computer, c.path, c.digest, c.bytes]), [[COMPUTER, 'aic-outputs/files.svg', sha(want), want.length]]);
+  assert.deepEqual(row.copies?.map((c) => [c.computer, c.path, c.digest, c.bytes]), [[COMPUTER, `${SCREEN}/files.svg`, sha(want), want.length]]);
   assert.ok(await storage.transaction(doc, (tx) => tx.blobBytes(row.digest)), '원본은 blobs 에 남는다');
-  assert.deepEqual((await listed(doc)).map((o) => [o.id, o.path, o.copy]), [[out1.output, undefined, 'aic-outputs/files.svg']]);
+  assert.deepEqual((await listed(doc)).map((o) => [o.id, o.path, o.copy]), [[out1.output, undefined, `${SCREEN}/files.svg`]]);
   // 같은 결과물을 다시 저장하면 같은 자리에 덮어쓴다
   const again = await saveToFolder(doc, out1.output);
-  assert.deepEqual([again.path, again.renamed], ['aic-outputs/files.svg', false]);
+  assert.deepEqual([again.path, again.renamed], [`${SCREEN}/files.svg`, false]);
   // 같은 이름의 다른 결과물도 그 파일이 코어가 마지막에 쓴 그대로면 덮어쓴다. 앞의 사본은 더 지켜보지 않는다
   const out2 = await saveOutput(doc, 'svg');
-  assert.equal((await saveToFolder(doc, out2.output)).path, 'aic-outputs/files.svg');
-  assert.deepEqual((await listed(doc)).map((o) => [o.id, o.copy]), [[out2.output, 'aic-outputs/files.svg'], [out1.output, undefined]]);
+  assert.equal((await saveToFolder(doc, out2.output)).path, `${SCREEN}/files.svg`);
+  assert.deepEqual((await listed(doc)).map((o) => [o.id, o.copy]), [[out2.output, `${SCREEN}/files.svg`], [out1.output, undefined]]);
   // 사람이 고친 파일은 덮어쓰지 않고 " (2)" 이름에 쓴다
   writeOld(file, '<svg xmlns="http://www.w3.org/2000/svg"><!-- 사람이 고침 --></svg>');
   const third = await saveToFolder(doc, out1.output);
-  assert.deepEqual([third.path, third.renamed], ['aic-outputs/files (2).svg', true]);
+  assert.deepEqual([third.path, third.renamed], [`${SCREEN}/files (2).svg`, true]);
   assert.match(third.summary, /was not overwritten/);
   assert.match(fs.readFileSync(file, 'utf8'), /사람이 고침/);
   // 폴더에만 둔 큰 결과물은 이미 폴더에 있다
@@ -547,7 +549,7 @@ test('폴더에 저장(AI, 15절 4번): save_output 의 to_folder 는 DB 에 저
   const both = await call('save_output', { document: doc, format: 'svg', to_folder: true });
   assert.equal(both.ok, true, JSON.stringify(both));
   const dir = fs.realpathSync(path.join(dataDir, 'works', doc));
-  assert.deepEqual([both.path, both.full_path], ['aic-outputs/files.svg', path.join(dir, 'aic-outputs', 'files.svg')]);
+  assert.deepEqual([both.path, both.full_path], [`${SCREEN}/files.svg`, path.join(dir, ...SCREEN.split('/'), 'files.svg')]);
   assert.match(String(both.summary), /Wrote a copy of output/);
   assert.ok(String(both.summary).endsWith(`. ${AI_SAVED_FOLDER_LINE}`), String(both.summary));
   const row = (await outputRow(doc, both.output as string))!;
@@ -557,9 +559,9 @@ test('폴더에 저장(AI, 15절 4번): save_output 의 to_folder 는 DB 에 저
   const count = (await listed(doc)).length;
   const byId = await call('save_output', { document: doc, output: plain.output });
   assert.equal(byId.ok, true, JSON.stringify(byId));
-  assert.deepEqual([byId.output, byId.path, byId.full_path], [plain.output, 'aic-outputs/files.svg', path.join(dir, 'aic-outputs', 'files.svg')]);
+  assert.deepEqual([byId.output, byId.path, byId.full_path], [plain.output, `${SCREEN}/files.svg`, path.join(dir, ...SCREEN.split('/'), 'files.svg')]);
   assert.equal((await listed(doc)).length, count, '새 결과물을 만들지 않는다');
-  assert.equal((await outputRow(doc, plain.output as string))!.copies?.[0].path, 'aic-outputs/files.svg');
+  assert.equal((await outputRow(doc, plain.output as string))!.copies?.[0].path, `${SCREEN}/files.svg`);
   // output 과 그리는 칸을 함께 주거나 없는 결과물이면 거절한다
   const bad = await call('save_output', { document: doc, output: plain.output, format: 'png' });
   assert.deepEqual([bad.ok, bad.error], [false, 'INVALID_INPUT'], JSON.stringify(bad));
@@ -577,7 +579,7 @@ test('사본 지켜보기(15절 5번): 사본이 없어지거나 바뀌면 띠�
   const doc = await work('사본 지켜보기');
   const out = await saveOutput(doc, 'svg');
   assert.equal((await saveToFolder(doc, out.output)).ok, true);
-  const file = path.join(fs.realpathSync(path.join(dataDir, 'works', doc)), 'aic-outputs', 'files.svg');
+  const file = path.join(fs.realpathSync(path.join(dataDir, 'works', doc)), ...SCREEN.split('/'), 'files.svg');
   const bytes = fs.readFileSync(file);
   assert.deepEqual((await folderView(doc)).mismatches, []);
   // 없어진 사본. 띠의 상태를 읽을 때 견준다
@@ -585,7 +587,7 @@ test('사본 지켜보기(15절 5번): 사본이 없어지거나 바뀌면 띠�
   let view = await folderView(doc);
   assert.deepEqual(
     view.mismatches.map((m: Record<string, unknown>) => [m.kind, m.id, m.path, m.state, m.canRewrite, m.canLeave, m.canAccept, m.canRemake, m.canRestore]),
-    [['copy', out.output, 'aic-outputs/files.svg', 'missing', true, true, false, false, false]],
+    [['copy', out.output, `${SCREEN}/files.svg`, 'missing', true, true, false, false, false]],
   );
   // 내려받기는 DB 의 원본을 준다
   assert.ok((await outputBytes(doc, out.output)).equals(bytes));
@@ -756,8 +758,8 @@ test('[AIC 의 내용으로 되돌리기] 와 git 커밋 id: 같은 digest 의 �
 test('[다시 만들기]: 폴더에만 둔 결과 파일을 기록으로 다시 쓴다. 결과 파일의 [AIC 에 반영] 은 폴더의 내용을 받아들인다', async () => {
   const doc = await work('다시 만들기');
   const saved = await withLarge(100, () => saveOutput(doc, 'svg'));
-  assert.equal(saved.path, 'aic-outputs/files.svg');
-  const file = path.join(fs.realpathSync(path.join(dataDir, 'works', doc)), 'aic-outputs', 'files.svg');
+  assert.equal(saved.path, `${SCREEN}/files.svg`);
+  const file = path.join(fs.realpathSync(path.join(dataDir, 'works', doc)), ...SCREEN.split('/'), 'files.svg');
   const bytes = fs.readFileSync(file);
   writeOld(file, '<svg xmlns="http://www.w3.org/2000/svg"/>');
   // 내려받기는 어긋난 폴더 파일 대신 기록으로 다시 만든 바이트를 주고, 띠에 어긋남이 남는다

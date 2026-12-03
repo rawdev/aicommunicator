@@ -140,7 +140,7 @@ async function sequenceWork(plugin: string, op: 'node.add' | 'task.add', title: 
   return { doc: w.doc, a, c: w.ids.$c };
 }
 
-test('save_output 은 도구 목록에 있고 base 를 받지 않는다. 설명과 GUIDE 에 사람의 저장과 같다는 것, AIC 에 두고 사람이 파일로 원할 때만 작업 폴더의 aic-outputs/ 에 사본을 쓴다는 것과 덮어쓰기 규칙이 있다', async () => {
+test('save_output 은 도구 목록에 있고 base 를 받지 않는다. 설명과 GUIDE 에 사람의 저장과 같다는 것, AIC 에 두고 사람이 파일로 원할 때만 작업 폴더 안의 그 화면의 폴더에 사본을 쓴다는 것과 덮어쓰기 규칙이 있다', async () => {
   const tool = (await ai.listTools()).tools.find((t) => t.name === 'save_output');
   assert.ok(tool, '도구가 있다');
   assert.deepEqual(Object.keys(tool.inputSchema.properties ?? {}).sort(), ['document', 'doing', 'done', 'format', 'instance', 'output', 'scale', 'size', 'tip', 'to_folder', 'view']);
@@ -151,7 +151,7 @@ test('save_output 은 도구 목록에 있고 base 를 받지 않는다. 설명�
     "the same as the save button on the person's screen",
     'Each save makes a new output record',
     'AIC keeps it',
-    'Only an output larger than 10MB (a large png) is written to aic-outputs/ of the work folder instead',
+    'Only an output larger than 10MB (a large png) is written to the folder of that screen in the work folder instead (screen_folder in describe_document, aic-screens/<plugin id>/<instance id>/)',
     'Give to_folder: true only when the person wants the file in the work folder',
     'To write a copy of an output you already saved, give output with its id and nothing else',
     'overwritten only if it is still exactly what AIC wrote last',

@@ -30,10 +30,12 @@ import {
   mismatchError,
   OUTPUTS_DIR,
   relativeOf,
+  SCREENS_DIR,
   secretFileError,
   secretName,
   secretPathProblem,
   writeAtomic,
+  writtenByCore,
   type FolderMismatch,
   type WatchedFile,
   type WorkFolders,
@@ -182,6 +184,14 @@ function secretRow(row: WorkFileRow): string | null {
   return secretName(row.fileName) ? `its name (${row.fileName}) is the name of a file that may hold keys or passwords` : null;
 }
 
+/**
+ * [AIC 의 내용으로 되돌리기] 로 다시 쓸 수 있는 폴더 안의 경로인가(5절 4번). 코어가 재료 파일을 쓰는 곳, 곧 aic-files/ 와 화면의 폴더(aic-screens/,
+ * 12절 33번) 안이다. 그 밖에 있던 파일은 사람이 되돌린다.
+ */
+function restorable(rel: string): boolean {
+  return writtenByCore(rel) && !rel.startsWith(`${OUTPUTS_DIR}/`);
+}
+
 /** 작업 폴더에서 바뀐 파일을 받아들인 revision 의 원인(work-folder.md 5절 3번). */
 export interface FolderChangedCause {
   folderChanged: { file: string; path: string; from: { digest: string; bytes: number }; to: { digest: string; bytes: number; reduced: 'image' | 'text' | null }; commit?: string };
@@ -288,6 +298,8 @@ export interface FileContent {
 /** 화면이 사람에게 내려받게 하는 파일 하나(GET .../files/<file>/download). body 는 작은 원본은 바이트, 큰 원본은 흘려 읽는 것이다. */
 export interface FileDownload {
   row: WorkFileRow;
+  /** 내려받는 화면(빼면 편집 인스턴스). 작업 폴더에 쓸 때 그 화면의 폴더다(work-folder.md 12절 33번). */
+  instance: RecordId;
   /** 내려받을 이름. safeFileName 을 지났다. */
   fileName: string;
   bytes: number;
@@ -462,17 +474,18 @@ export class WorkFiles {
    * 사람이 올린 파일을 받는다. file 은 코어가 정한 임시 파일이고 부르는 쪽이 지운다. 형식은 내용으로 가리고(detect.ts), 내용이 SVG 면 SVG
    * 검사를 지나야 받는다. 같은 작업에 같은 바이트가 이미 있으면 그 파일을 돌려준다(원본을 지운 큰 파일이면 원본을 되살린다). 줄인 모양과 큰
    * 원본은 저장 작업 밖에서 만들고 넣은 뒤, 저장 작업 하나로 줄과 blob 을 넣는다. 10MB(largeBytes) 까지는 원본을 blob 에 넣는다(work-folder.md 15절
-   * 1번). 넘으면 폴더의 aic-files/ 에 쓰고 사실과 줄인 모양만 DB 에 적는다(15절 2번). 폴더가 아직 없으면 기본 폴더를 이때 만든다. 폴더 기능이 없는
-   * 코어는 큰 원본 보관소에 둔다. 이름이 비밀 파일의 이름이면 거절한다(7절. 화면은 이름만 주므로 이름으로만 가린다).
+   * 1번). 넘으면 폴더에 쓰고 사실과 줄인 모양만 DB 에 적는다(15절 2번). 쓰는 곳은 instance(파일을 더한 화면)가 있으면 그 화면의 폴더(aic-screens/<플러그인
+   * id>/<인스턴스 id>/, 12절 33번)이고 없으면(AI 의 add_file 이 복사하는 그림) aic-files/ 다. 폴더가 아직 없으면 기본 폴더를 이때 만든다. 폴더 기능이
+   * 없는 코어는 큰 원본 보관소에 둔다. 이름이 비밀 파일의 이름이면 거절한다(7절. 화면은 이름만 주므로 이름으로만 가린다).
    */
-  async add(ctx: RequestContext, file: string, name: unknown): Promise<{ file: FileView; existed: boolean; summary: string; note?: string }> {
+  async add(ctx: RequestContext, file: string, name: unknown, instance: RecordId | null = null): Promise<{ file: FileView; existed: boolean; summary: string; note?: string }> {
     // 고치기 전의 이름으로 본다. safeFileName 은 앞의 . 을 떼므로 .env 가 env 가 된다
     const raw = typeof name === 'string' ? (name.split(/[\\/]/).pop() ?? '').trim() : '';
     const fileName = safeFileName(name);
     if ((raw && secretName(raw)) || secretName(fileName)) throw secretFileError(`Adding ${raw || fileName}`, `its name (${raw || fileName}) is the name of a file that may hold keys or passwords`);
     const limits = this.engine.fileLimits;
     const folders = this.engine.workFolders;
-    if (folders && fs.statSync(file).size > limits.largeBytes) return this.addToFolder(ctx, folders, file, fileName, null);
+    if (folders && fs.statSync(file).size > limits.largeBytes) return this.addToFolder(ctx, folders, file, fileName, null, instance);
     const d = await this.detect(file, fileName);
     const { size, digest, mediaType, kind, encoding, dims, large } = d;
     this.noFilesUntil.delete(ctx.documentId);
@@ -535,10 +548,11 @@ export class WorkFiles {
   }
 
   /**
-   * 10MB 를 넘는 파일을 작업 폴더의 파일로 받는다(work-folder.md 15절 2번). inPlace 가 null 이면 file(코어의 임시 파일)의 바이트를 폴더의 aic-files/ 에 쓴다. 폴더가
-   * 정해지지 않았으면 기본 폴더를 이때 만든다(2절 11번). 같은 이름의 다른 파일이 있으면 " (2)" 를 붙인 이름에 쓰고, 같은 바이트의 파일이 그 이름에
-   * 있으면 다시 쓰지 않는다. inPlace 면 이미 폴더 안에 있는 그 파일을 복사 없이 그 경로로 넣는다. 원본은 DB 에 넣지 않고(2절 5번) 사실과 줄인
-   * 모양만 적는다. 폴더가 git 저장소면 그때의 커밋 id 를 적는다(8절 2번). 같은 작업에 같은 바이트가 이미 있으면 그 파일을 돌려준다.
+   * 10MB 를 넘는 파일을 작업 폴더의 파일로 받는다(work-folder.md 15절 2번). inPlace 가 null 이면 file(코어의 임시 파일)의 바이트를 폴더에 쓴다. 쓰는 곳은
+   * instance 가 있으면 그 화면의 폴더(12절 33번)이고 없으면 aic-files/ 다. 폴더가 정해지지 않았으면 기본 폴더를 이때 만든다(2절 11번). 같은 이름의 다른
+   * 파일이 있으면 " (2)" 를 붙인 이름에 쓰고, 같은 바이트의 파일이 그 이름에 있으면 다시 쓰지 않는다. inPlace 면 이미 폴더 안에 있는 그 파일을 복사
+   * 없이 그 경로로 넣는다. 원본은 DB 에 넣지 않고(2절 5번) 사실과 줄인 모양만 적는다. 폴더가 git 저장소면 그때의 커밋 id 를 적는다(8절 2번). 같은
+   * 작업에 같은 바이트가 이미 있으면 그 파일을 돌려준다.
    */
   private async addToFolder(
     ctx: RequestContext,
@@ -546,6 +560,7 @@ export class WorkFiles {
     file: string,
     fileName: string,
     inPlace: { folder: string; rel: string } | null,
+    instance: RecordId | null = null,
   ): Promise<{ file: FileView; existed: boolean; summary: string; note?: string }> {
     // 다른 프로그램이 쓰는 도중인 파일은 다 쓸 때까지 기다린다(5절 7번)
     const before = inPlace ? await folders.waitSettled(file) : null;
@@ -565,8 +580,10 @@ export class WorkFiles {
       ({ folder, rel } = inPlace);
       await folders.remember(file, d.digest);
     } else {
+      // 화면이 더한 파일은 그 화면의 폴더에 쓴다. id 를 경로로 쓸 수 없으면 폴더를 만들기 전에 거절한다
+      const sub = (await folders.screenFolder(ctx.documentId, instance)) ?? FILES_DIR;
       folder = await folders.ensure(ctx.documentId);
-      const dir = await folders.place(folder, FILES_DIR);
+      const dir = await folders.place(folder, sub);
       const free = await freeName(dir, fileName, async (f) => (await folders.digestOf(f).catch(() => null))?.digest === d.digest);
       const target = path.join(dir, free.name);
       if (!free.exists) {
@@ -786,7 +803,7 @@ export class WorkFiles {
    */
   async download(ctx: RequestContext, id: string, instance: RecordId | null, name: unknown): Promise<FileDownload> {
     if (!FILE_ID.test(id)) throw new AicError('INVALID_INPUT', `${id} is not a file id of the work (such as file-3)`);
-    const { row, small } = await this.tx(ctx, async (tx) => {
+    const { row, small, inst } = await this.tx(ctx, async (tx) => {
       const inst = await this.engine.conceptInstance(tx, instance);
       if (!fileIdsInState(await this.reads.screenState(tx, ctx.participant), inst).has(id)) {
         throw new AicError('PERMISSION_DENIED', `No record of screen ${inst} points to ${id}, so it was not downloaded. A screen downloads only the files its records use`, 'file_not_used', undefined, { file: id });
@@ -794,7 +811,7 @@ export class WorkFiles {
       const found = await tx.workFile(id);
       if (!found) throw new AicError('TARGET_NOT_FOUND', `File ${id} is not in this work`);
       // 작은 원본은 줄과 같은 저장 작업에서 읽는다
-      return { row: found, small: found.location !== 'folder' && !found.large && found.originalRemovedAt === null ? await tx.blobBytes(found.digest) : null };
+      return { row: found, inst, small: found.location !== 'folder' && !found.large && found.originalRemovedAt === null ? await tx.blobBytes(found.digest) : null };
     });
     const secret = secretRow(row);
     if (secret) throw secretFileError(`Downloading ${row.id}`, secret);
@@ -802,7 +819,7 @@ export class WorkFiles {
     // 작업 폴더의 파일은 폴더와 견준 뒤 흘려 준다. 어긋났으면 던진다
     if (row.location === 'folder') {
       const o = await this.folderOriginal(ctx, row);
-      return { row, fileName, bytes: o.bytes, body: fs.createReadStream(o.file) };
+      return { row, instance: inst, fileName, bytes: o.bytes, body: fs.createReadStream(o.file) };
     }
     const deleted = row.originalRemovedAt !== null;
     const gone = () =>
@@ -810,11 +827,11 @@ export class WorkFiles {
     if (deleted) throw gone();
     if (!row.large) {
       if (!small) throw gone();
-      return { row, fileName, bytes: small.length, body: small };
+      return { row, instance: inst, fileName, bytes: small.length, body: small };
     }
     const opened = await this.engine.storage.readLargeFile(ctx.documentId, row.digest);
     if (!opened) throw gone();
-    return { row, fileName, bytes: opened.bytes, body: opened.stream };
+    return { row, instance: inst, fileName, bytes: opened.bytes, body: opened.stream };
   }
 
   /**
@@ -822,8 +839,9 @@ export class WorkFiles {
    * 넣어줘"). 사람의 키로만 받는다(server.ts 의 POST .../folder/save { file }). 거절은 download 와 같다(그 화면의 record 가 가리키는 파일만, 비밀
    * 파일, 지운 원본). 이 컴퓨터에 정한 작업 폴더가 없으면 기본 폴더를 만들지 않고 folder_not_set 으로 거절한다. 화면이 사람에게 폴더를 먼저 고르게
    * 한다. 이미 작업 폴더에 있는 파일(location 이 folder)은 폴더와 견주기만 하고 다시 쓰지 않으며 그 경로를 준다(already). DB 의 파일은 원본의 사본을
-   * aic-outputs/ 에 쓴다. 이름은 name, 없으면 파일의 이름이다. 같은 이름에 같은 바이트의 파일이 있으면 다시 쓰지 않고(already), 다른 파일이면
-   * " (2)" 를 붙인다. 쓴 바이트의 digest 가 줄과 다르면 지우고 거절한다. 사본은 지켜보지 않는다(--export-files 의 사본과 같다).
+   * 그 화면의 폴더(aic-screens/<플러그인 id>/<인스턴스 id>/, 12절 33번)에 쓴다. 화면의 폴더를 지을 수 없는 화면(외부 연결)이면 aic-outputs/ 다. 이름은
+   * name, 없으면 파일의 이름이다. 같은 이름에 같은 바이트의 파일이 있으면 다시 쓰지 않고(already), 다른 파일이면 " (2)" 를 붙인다. 쓴 바이트의
+   * digest 가 줄과 다르면 지우고 거절한다. 사본은 지켜보지 않는다(--export-files 의 사본과 같다).
    */
   async saveToFolder(
     ctx: RequestContext,
@@ -853,6 +871,7 @@ export class WorkFiles {
     }
     let folder: string;
     let dir: string;
+    let sub: string;
     try {
       const set = await folders.folderOf(ctx.documentId);
       if (!set) {
@@ -864,8 +883,10 @@ export class WorkFiles {
           { file: got.row.id },
         );
       }
+      // 그 화면의 폴더에 쓴다(work-folder.md 12절 33번)
+      sub = (await folders.screenFolder(ctx.documentId, got.instance)) ?? OUTPUTS_DIR;
       folder = await folders.realFolder(set);
-      dir = await folders.place(folder, OUTPUTS_DIR);
+      dir = await folders.place(folder, sub);
     } catch (e) {
       drop();
       throw e;
@@ -889,7 +910,7 @@ export class WorkFiles {
     }
     // 다음에 같은 바이트인지 볼 때 digest 를 다시 구하지 않게 적어 둘 뿐이고 지켜보지는 않는다
     await folders.remember(target, w.digest);
-    const renamed = free.renamed ? `. A different file named ${got.fileName} was already in ${OUTPUTS_DIR}/, so it was not overwritten and the copy was written as ${free.name}` : '';
+    const renamed = free.renamed ? `. A different file named ${got.fileName} was already in ${sub}/, so it was not overwritten and the copy was written as ${free.name}` : '';
     return { file: got.row.id, fileName: free.name, bytes: w.bytes, mediaType, path: rel, full_path: full, renamed: free.renamed, summary: `Wrote a copy of ${got.row.id} (${got.row.fileName}) to ${rel} in the work folder${renamed}. The original stays in AIC` };
   }
 
@@ -955,7 +976,8 @@ export class WorkFiles {
   ): Promise<{ folder: string; created: boolean; owner: string; matched: number; missing: number; changed: number; mismatches: FolderMismatch[]; summary: string }> {
     const folders = this.needFolders();
     await this.tx(ctx, async () => undefined);
-    const placed = await folders.setFolder(ctx.documentId, given);
+    // 바뀌면 다른 참여자(AI)가 read_changes 에서 읽는다(work-folder.md 12절 34번)
+    const placed = await folders.setFolder(ctx.documentId, given, ctx.participant);
     // 폴더를 함께 쓰는 작업(원래 작업과 그 보관 작업)마다 그 작업이 기록한 파일을 견준다. 어긋남은 작업마다 남는다(work-folder.md 12절)
     const family = [placed.owner, ...(await this.engine.storage.listDocuments()).filter((d) => d.archiveOf === placed.owner).map((d) => d.id)];
     let [matched, missing, changed] = [0, 0, 0];
@@ -1036,8 +1058,8 @@ export class WorkFiles {
     for (const m of folders.mismatches(ctx.documentId)) {
       const row = m.kind === 'file' ? rows.find((r) => r.id === m.id) : undefined;
       const out = outputOf(m);
-      // 코어가 쓰는 곳은 aic-files/ 와 aic-outputs/ 뿐이다(3절 1번). 그 밖에 있던 파일은 사람이 되돌린다
-      const canRestore = Boolean(row) && m.path.startsWith(`${FILES_DIR}/`) && real !== null && (await this.originalInAic(ctx, row!.digest));
+      // 코어가 재료 파일을 쓰는 곳은 aic-files/ 와 화면의 폴더(aic-screens/)다(3절 1번). 그 밖에 있던 파일은 사람이 되돌린다
+      const canRestore = Boolean(row) && restorable(m.path) && real !== null && (await this.originalInAic(ctx, row!.digest));
       // 사본은 원본이 DB 에 있으므로 받아들이지 않고 DB 에서 다시 쓰거나 그대로 둔다(15절 5번)
       const copy = out?.kind === 'copy';
       mismatches.push({
@@ -1071,7 +1093,7 @@ export class WorkFiles {
   async chooseDefaultFolder(ctx: RequestContext): Promise<{ folder: string; created: boolean; owner: string; summary: string }> {
     const folders = this.needFolders();
     await this.tx(ctx, async () => undefined);
-    const r = await folders.chooseDefault(ctx.documentId);
+    const r = await folders.chooseDefault(ctx.documentId, ctx.participant);
     const whose = r.owner === ctx.documentId ? `The work folder of ${ctx.documentId}` : `${ctx.documentId} is an archive work of ${r.owner} and uses its work folder. The work folder of ${r.owner}`;
     return { ...r, summary: `${whose} on this computer is ${r.folder}${r.created ? ' (the default folder was created)' : ''}` };
   }
@@ -1079,10 +1101,14 @@ export class WorkFiles {
   /**
    * 파일 관리자로 열 작업 폴더(work-folder.md 12절 27번, POST .../folder/open). 사람의 키로만 받는다(server.ts). 폴더를 만들지 않는다. 이 컴퓨터에 폴더가
    * 정해지지 않았으면 folder_not_set, 정한 폴더가 이 컴퓨터에 없으면 folder_missing 이다. 보관 작업이면 원래 작업의 폴더다. sub 는 aic-files 나
-   * aic-outputs 만 받고 요청의 경로는 받지 않는다. 그 폴더가 작업 폴더 안에 실제로 있으면 그것을, 없거나 링크로 밖을 가리키면 작업 폴더를 연다.
+   * aic-outputs 만 받고 요청의 경로는 받지 않는다. instance 를 주면 그 화면의 폴더(12절 33번)를 연다. 그 폴더의 경로는 코어가 인스턴스로 짓는다. 그
+   * 폴더가 작업 폴더 안에 실제로 있으면 그것을, 없거나 링크로 밖을 가리키면 작업 폴더를 연다. 답의 screen 은 연 화면의 폴더(폴더 안의 상대 경로)다.
    */
-  async folderToOpen(ctx: RequestContext, sub: unknown): Promise<{ folder: string; sub: typeof FILES_DIR | typeof OUTPUTS_DIR | null }> {
+  async folderToOpen(ctx: RequestContext, sub: unknown, instance?: unknown): Promise<{ folder: string; sub: typeof FILES_DIR | typeof OUTPUTS_DIR | null; screen?: string }> {
     if (sub !== undefined && sub !== null && sub !== FILES_DIR && sub !== OUTPUTS_DIR) throw new AicError('INVALID_INPUT', `sub is ${FILES_DIR} or ${OUTPUTS_DIR}. Leave it out to open the work folder`);
+    if (instance !== undefined && instance !== null && (typeof instance !== 'string' || (sub !== undefined && sub !== null))) {
+      throw new AicError('INVALID_INPUT', 'instance is the id of a screen instance, and is given without sub');
+    }
     const folders = this.needFolders();
     await this.tx(ctx, async () => undefined);
     const set = await folders.folderOf(ctx.documentId);
@@ -1090,10 +1116,20 @@ export class WorkFiles {
       throw new AicError('INVALID_STATE', `No work folder is set for this work on this computer yet. The default folder ${await folders.defaultFolderOf(ctx.documentId)} is made the first time a file is written`, 'folder_not_set');
     }
     const folder = await folders.realFolder(set);
-    if (sub) {
-      const inner = await fs.promises.realpath(path.join(folder, sub)).catch(() => null);
+    // 그 폴더가 작업 폴더 안에 실제로 있는 폴더면 그 실제 경로다
+    const inside = async (rel: string) => {
+      const inner = await fs.promises.realpath(path.join(folder, ...rel.split('/'))).catch(() => null);
       const dir = inner && isInside(folder, inner) ? await fs.promises.stat(inner).catch(() => null) : null;
-      if (inner && dir?.isDirectory()) return { folder: inner, sub };
+      return inner && dir?.isDirectory() ? inner : null;
+    };
+    if (typeof instance === 'string' && instance) {
+      const screen = await folders.screenFolder(ctx.documentId, instance);
+      const inner = screen ? await inside(screen) : null;
+      if (screen && inner) return { folder: inner, sub: null, screen };
+    }
+    if (sub) {
+      const inner = await inside(sub);
+      if (inner) return { folder: inner, sub };
     }
     return { folder, sub: null };
   }
@@ -1181,23 +1217,22 @@ export class WorkFiles {
 
   /**
    * [AIC 의 내용으로 되돌리기](5절 4번). 사람의 키로만 받는다. 같은 digest 의 원본이 AIC 안에 있으면(예전 방식으로 넣은 파일, 같은 저장소의 다른 작업의
-   * 파일) 그 바이트를 폴더의 그 경로에 다시 쓴다. 코어가 쓰는 곳(aic-files/)의 파일만 된다(3절 1번). 되돌릴 책임은 지지 않으므로 원본이 없으면
-   * 거절한다(2절 5번).
+   * 파일) 그 바이트를 폴더의 그 경로에 다시 쓴다. 코어가 재료 파일을 쓰는 곳(aic-files/ 와 화면의 폴더 aic-screens/)의 파일만 된다(3절 1번, 12절
+   * 33번). 되돌릴 책임은 지지 않으므로 원본이 없으면 거절한다(2절 5번).
    */
   async restoreFile(ctx: RequestContext, id: string): Promise<{ file: FileView; summary: string }> {
     const folders = this.needFolders();
     const { row, folder } = await this.folderFile(ctx, folders, id);
-    if (!row.path!.startsWith(`${FILES_DIR}/`)) {
-      throw new AicError('INVALID_STATE', `${id} (${row.path}) is not in ${FILES_DIR}/, and AIC writes only in ${FILES_DIR}/ and ${OUTPUTS_DIR}/ of the work folder. Put the file back yourself`, 'restore_outside');
+    if (!restorable(row.path!)) {
+      throw new AicError('INVALID_STATE', `${id} (${row.path}) is not in ${FILES_DIR}/ or ${SCREENS_DIR}/, and AIC writes only in ${FILES_DIR}/, ${OUTPUTS_DIR}/ and ${SCREENS_DIR}/ of the work folder. Put the file back yourself`, 'restore_outside');
     }
     const small = await this.engine.storage.transaction(ctx.documentId, (tx) => tx.blobBytes(row.digest), { readOnly: true });
     const large = small ? null : await this.engine.storage.readLargeFile(ctx.documentId, row.digest);
     if (!small && !large) throw new AicError('INVALID_STATE', `AIC does not hold the original of ${id} (${row.path}), so it cannot be restored. Put the file back yourself, or accept the folder's content`, 'original_not_in_aic');
     // 경로의 모양과, 있는 파일이면 그 실제 경로가 폴더 안인지 본다(가져온 줄은 무엇이든 적을 수 있다)
     await folders.resolve(folder, row.path!);
-    const dir = await folders.place(folder, FILES_DIR);
-    const target = path.join(dir, ...row.path!.split('/').slice(1));
-    await fs.promises.mkdir(path.dirname(target), { recursive: true });
+    const dir = await folders.place(folder, path.posix.dirname(row.path!));
+    const target = path.join(dir, path.posix.basename(row.path!));
     // 아래 폴더가 링크로 바깥을 가리키면 쓰지 않는다
     if (!isInside(folder, path.join(await fs.promises.realpath(path.dirname(target)), path.basename(target)))) {
       throw new AicError('INVALID_INPUT', `The path ${row.path} leads outside the work folder`, 'folder_path_unsafe');

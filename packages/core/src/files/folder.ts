@@ -5,8 +5,9 @@
 // 일만 멈추며 사람에게 알린다. 되돌릴 책임은 사람에게 있고 AIC 는 할 수 있는 만큼 돕는다(2절 5번). 폴더 전체를 훑거나 파일 시스템의 변경 알림을
 // 걸지 않는다(2절 10번).
 //
-// 코어가 폴더에 쓰는 곳은 aic-files/, aic-outputs/ 와 맨 위의 표시 파일(.aic-work.json)뿐이다(3절 1번, 3번). 쓸 때는 같은 폴더의 임시 이름에 다
-// 쓴 뒤 이름을 바꾼다(3절 5번). 폴더 안의 경로는 / 로 나눈 상대 경로만 받고, 실제 경로(realpath)가 폴더 밖이면(.., 링크, 접합점) 거절한다.
+// 코어가 폴더에 쓰는 곳은 aic-files/, aic-outputs/, aic-screens/ 와 맨 위의 표시 파일(.aic-work.json)뿐이다(3절 1번, 3번). 화면 하나에 묶인 파일은
+// 그 화면의 폴더(aic-screens/<플러그인 id>/<인스턴스 id>/)에 쓴다(12절 33번). 쓸 때는 같은 폴더의 임시 이름에 다 쓴 뒤 이름을 바꾼다(3절 5번). 폴더
+// 안의 경로는 / 로 나눈 상대 경로만 받고, 실제 경로(realpath)가 폴더 밖이면(.., 링크, 접합점) 거절한다.
 // 작업 폴더는 처음 파일을 써야 할 때 기본 폴더(<data 폴더>/works/<작업 id>/)를 만든다. 파일이 없는 작업도 있기 때문이다(2절 11번).
 // 2절 12번부터 18번(rawdev 2026-12-03 "다시 정리하자")으로, 파일과 결과물의 원래 자리는 DB 이고 폴더에는 10MB 를 넘는 파일과 결과물, 사람이 갖고
 // 싶어 쓴 결과물의 사본을 둔다(15절). 작업 폴더는 코어가 정하고 관리하며 저장소 종류와 상관이 없다(2절 17번). 보관 작업은 제 폴더가 없고 원래 작업의
@@ -19,15 +20,21 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { WORK_FOLDER_REQUIRED } from '../../../manifest/src/index.ts';
+import type { RecordId } from '@aic/protocol';
 import { AicError, type Engine } from '../engine/engine.ts';
-import type { DocTx } from '../store/store.ts';
-import type { InstanceContent } from '../switch/editing.ts';
+import { COMMON, type DocTx } from '../store/store.ts';
+import { LINK_PACKAGE, type InstanceContent } from '../switch/editing.ts';
 import { localPathProblem } from './local.ts';
 
 /** 코어가 넣은 재료 파일의 폴더. */
 export const FILES_DIR = 'aic-files';
 /** 코어가 쓴 결과 파일의 폴더. */
 export const OUTPUTS_DIR = 'aic-outputs';
+/**
+ * 화면마다의 폴더가 놓이는 폴더(work-folder.md 12절 33번, rawdev 2026-12-03 "플러그인 별도 파일이 필요한 경우가 많아, 이 경우 작업 폴더 밑에
+ * 서브폴더를 만들고 작업하게 해"). 그 안에 aic-screens/<플러그인 id>/<인스턴스 id>/ 를 둔다.
+ */
+export const SCREENS_DIR = 'aic-screens';
 /** 폴더 맨 위의 표시 파일. 어느 작업의 폴더인지 알아보는 데 쓰고 git 에 커밋해도 된다(3절 3번). */
 export const MARKER_FILE = '.aic-work.json';
 /** 표시 파일의 형식 버전. */
@@ -173,6 +180,29 @@ export function portablePathProblem(rel: unknown): string | null {
     if (Buffer.byteLength(p, 'utf8') > 255) return 'a part of the path is longer than 255 bytes';
   }
   return null;
+}
+
+/**
+ * 화면 하나의 폴더(폴더 안의 상대 경로 aic-screens/<플러그인 id>/<인스턴스 id>, work-folder.md 12절 33번, rawdev 2026-12-03 "aic.video 처럼 id를
+ * 따라가게해"). 이름은 플러그인 id 와 인스턴스 id 로만 짓고 화면의 이름은 쓰지 않는다. 이름은 바뀌고, git 이나 SVN 의 경로가 깨지면 안 되기
+ * 때문이다. 두 id 가 다른 컴퓨터에서도 경로의 한 마디로 쓸 수 없으면(portablePathProblem, /, 점으로 시작함) folder_path_unsafe 로 던진다.
+ */
+export function screenFolderPath(pkg: unknown, instance: unknown): string {
+  for (const [what, part] of [
+    ['plugin id', pkg],
+    ['instance id', instance],
+  ] as const) {
+    const problem = typeof part !== 'string' || part === '' ? 'it is empty' : part.includes('/') ? 'it has a /' : part.startsWith('.') ? 'it starts with a dot' : portablePathProblem(part);
+    if (problem) {
+      throw new AicError('INVALID_INPUT', `The ${what} ${JSON.stringify(part)} cannot be the name of a screen folder in the work folder (${problem}), so nothing was written there`, 'folder_path_unsafe', undefined, { [what === 'plugin id' ? 'package' : 'instance']: part });
+    }
+  }
+  return `${SCREENS_DIR}/${pkg as string}/${instance as string}`;
+}
+
+/** 폴더 안의 상대 경로가 코어가 쓰는 곳(aic-files/, aic-outputs/, aic-screens/) 안인가(3절 1번). 코어는 그 밖의 파일을 다시 쓰지 않는다. */
+export function writtenByCore(rel: string): boolean {
+  return [FILES_DIR, OUTPUTS_DIR, SCREENS_DIR].some((d) => rel.startsWith(`${d}/`));
 }
 
 /** child 가 parent 안(같은 곳은 아님)인가. Windows 에서는 대소문자를 가리지 않는다(path.relative 가 그렇다). */
@@ -445,6 +475,15 @@ export interface WorkFoldersOptions {
   settleMaxMs?: number;
 }
 
+/** 작업 폴더를 정하거나 바꾼 일 하나(WorkFolders.folderChanges). folder 는 이 컴퓨터의 경로, by 는 정한 참여자, seq 는 코어 안의 차례다. */
+export interface FolderChange {
+  seq: number;
+  folder: string;
+  by: string;
+  /** 사람이 창을 닫아 기본 폴더로 정했다(12절 32번). */
+  defaulted: boolean;
+}
+
 /** 폴더를 정한 결과(6절 3번). */
 export interface PlacedFolder {
   folder: string;
@@ -477,6 +516,20 @@ export class WorkFolders {
    * 한 번 연다. 메모리에만 둔다. 코어를 다시 켜면 잊고, 사람은 그 뒤에도 폴더를 바꿀 수 있다.
    */
   private readonly unchosen = new Set<string>();
+  /**
+   * 보관 작업의 화면마다 그 화면의 폴더 이름에 쓸 인스턴스 id(screenFolders). 원래 작업에서 옮겨 온 화면은 원래 작업의 인스턴스 id 이고, 보관 작업에서
+   * 새로 더한 화면은 archive-<인스턴스 id> 다. 인스턴스가 생길 때 정해지고 바뀌지 않으므로 기억한다. 열쇠는 작업이다.
+   */
+  private readonly archiveScreens = new Map<string, Map<RecordId, string>>();
+  /**
+   * 폴더의 주인마다 작업 폴더를 마지막으로 정하거나 바꾼 일(work-folder.md 12절 34번, rawdev 2026-12-03 "폴더에 대한 설정이 ai에게 잘 전달되게 해줘").
+   * 다른 참여자(AI)는 read_changes 에서 한 번 읽는다. 경로는 사람의 폴더 이름이 들어 있어 history 나 notices 표에 남기지 않고(4절 4번) 메모리에만 둔다.
+   * 코어를 다시 켜면 잊는다. 그때도 describe_document 의 work_folder 와 screen_folder 는 지금 경로다.
+   */
+  private readonly folderChanges = new Map<string, FolderChange>();
+  /** 참여자가 마지막으로 읽은 폴더 바꾸기의 차례. 열쇠는 `<작업>\u0000<참여자>` 다. */
+  private readonly folderChangeSeen = new Map<string, number>();
+  private folderChangeSeq = 0;
 
   constructor(
     private readonly engine: Engine,
@@ -549,6 +602,63 @@ export class WorkFolders {
     if (!set) return null;
     const folder = await this.realFolder(set).catch(() => null);
     return folder ? path.join(folder, ...rel.split('/')) : null;
+  }
+
+  /**
+   * 그 작업의 화면들의 폴더(폴더 안의 상대 경로 aic-screens/<플러그인 id>/<인스턴스 id>, work-folder.md 12절 33번, rawdev 2026-12-03 "화면마다", "그
+   * 화면의 모든 파일"). 지운 화면과 옮긴 화면도 있다(그 화면의 결과물을 폴더에 저장할 수 있다). 외부 연결 화면은 파일을 쓰지 않으므로 없다. id 를
+   * 경로로 쓸 수 없는 화면은 folders 에 없고 unsafe 에 그 거절이 있다. 폴더를 만들지 않는다(처음 쓸 때 만든다, 2절 11번).
+   * 보관 작업은 원래 작업의 폴더를 쓴다(12절 24번). 원래 작업에서 옮겨 온 화면은 원래 작업에서의 인스턴스 id 로 짓는다. 옮기기 전과 같은 폴더라 옛
+   * 파일과 새 파일이 한 폴더에 있고, 원래 작업의 인스턴스 id 는 다시 쓰이지 않으므로 다른 화면과 겹치지 않는다. 보관 작업에서 새로 더한 화면은
+   * archive-<인스턴스 id> 로 짓는다. 원래 작업의 인스턴스 id(p 와 번호)와 겹치지 않게 하려는 것이다. 저장 작업 밖에서 부른다.
+   */
+  async screenFolders(documentId: string): Promise<{ folders: Map<RecordId, string>; unsafe: Map<RecordId, AicError> }> {
+    const read = await this.engine.storage.transaction(
+      documentId,
+      async (tx) => {
+        const instances = (await tx.commonRecordsOfType('instance')).filter((r) => r.owner === null);
+        const archive = Boolean((await tx.document())?.archiveOf);
+        let names = archive ? this.archiveScreens.get(documentId) : undefined;
+        if (archive && (!names || instances.some((r) => !names!.has(r.id)))) {
+          // 옮겨 온 화면은 보관 작업의 archiveIn revision 에 옛 id 와 새 id 의 짝이 있다(archive.ts 의 putArchive)
+          const from = new Map<RecordId, string>();
+          for (const r of await tx.revisionsOf(COMMON)) {
+            const moved = (r.cause as { archiveIn?: { instances?: Record<string, unknown> } } | null)?.archiveIn?.instances;
+            if (r.kind !== 'instance' || !moved || typeof moved !== 'object') continue;
+            for (const [was, now] of Object.entries(moved)) if (typeof now === 'string') from.set(now, was);
+          }
+          names = new Map(instances.map((r) => [r.id, from.get(r.id) ?? `archive-${r.id}`]));
+          this.archiveScreens.set(documentId, names);
+        }
+        return { instances, names: names ?? null };
+      },
+      { readOnly: true },
+    );
+    const folders = new Map<RecordId, string>();
+    const unsafe = new Map<RecordId, AicError>();
+    for (const r of read.instances) {
+      const pkg = (r.content as InstanceContent).package;
+      if (pkg === LINK_PACKAGE) continue;
+      try {
+        folders.set(r.id, screenFolderPath(pkg, read.names?.get(r.id) ?? r.id));
+      } catch (e) {
+        if (!(e instanceof AicError)) throw e;
+        unsafe.set(r.id, e);
+      }
+    }
+    return { folders, unsafe };
+  }
+
+  /**
+   * 화면 하나의 폴더(screenFolders). 없는 인스턴스와 외부 연결 화면이면 null 이고, 부르는 쪽은 화면에 묶이지 않은 곳(aic-files/, aic-outputs/)에
+   * 쓴다. id 를 경로로 쓸 수 없으면 folder_path_unsafe 로 던진다. 저장 작업 밖에서 부른다.
+   */
+  async screenFolder(documentId: string, instance: RecordId | null | undefined): Promise<string | null> {
+    if (!instance) return null;
+    const { folders, unsafe } = await this.screenFolders(documentId);
+    const refused = unsafe.get(instance);
+    if (refused) throw refused;
+    return folders.get(instance) ?? null;
   }
 
   /** 그 작업의 표시 파일 내용. */
@@ -631,16 +741,41 @@ export class WorkFolders {
   /**
    * 사람이 작업 폴더를 꼭 써야 하는 화면의 작업 폴더 창을 닫았다(work-folder.md 12절 32번, rawdev 2026-12-03 "기본 폴더로 정하기"). 이 컴퓨터에 정한
    * 폴더가 없으면 처음 파일을 쓸 때처럼 기본 폴더를 만들어 정하고, 있으면(AI 를 위해 코어가 정한 기본 폴더) 그대로 쓴다. 어느 쪽이든 사람이 고른
-   * 것으로 적는다. 정한 폴더가 이 컴퓨터에 없으면 만들지 않는다.
+   * 것으로 적는다. 정한 폴더가 이 컴퓨터에 없으면 만들지 않는다. by 를 주면 새로 정했을 때 다른 참여자가 read_changes 에서 읽는다(12절 34번).
    */
-  async chooseDefault(documentId: string): Promise<{ folder: string; created: boolean; owner: string }> {
+  async chooseDefault(documentId: string, by?: string): Promise<{ folder: string; created: boolean; owner: string }> {
     const owner = await this.ownerOf(documentId);
     const set = await this.folderOf(documentId);
     if (!set) await this.ensure(documentId);
     const folder = (await this.folderOf(documentId)) ?? this.defaultFolder(owner);
     this.unchosen.delete(owner);
-    if (!set) this.engine.onNotice(documentId, 'file', 'folder');
+    if (!set) {
+      if (by) this.noteFolderChange(owner, folder, by, true);
+      this.engine.onNotice(documentId, 'file', 'folder');
+    }
     return { folder, created: !set, owner };
+  }
+
+  /** 작업 폴더를 정하거나 바꾼 일을 적는다(folderChanges). owner 는 폴더의 주인인 작업이다. 다른 참여자가 read_changes 에서 읽는다. */
+  private noteFolderChange(owner: string, folder: string, by: string, defaulted: boolean): void {
+    this.folderChangeSeq += 1;
+    this.folderChanges.set(owner, { seq: this.folderChangeSeq, folder, by, defaulted });
+  }
+
+  /**
+   * 그 참여자가 아직 읽지 않은 작업 폴더 바꾸기(12절 34번). 자기가 한 것과 이미 읽은 것은 없다(null). 보관 작업은 원래 작업의 폴더의 것이다. 읽은
+   * 것으로 적지는 않는다. 부르는 쪽이 답을 다 만든 뒤 folderChangeRead 로 적는다.
+   */
+  async folderChangeFor(documentId: string, participant: string): Promise<FolderChange | null> {
+    const change = this.folderChanges.get(await this.ownerOf(documentId));
+    if (!change || change.by === participant) return null;
+    return (this.folderChangeSeen.get(`${documentId}\u0000${participant}`) ?? 0) >= change.seq ? null : change;
+  }
+
+  /** 그 참여자가 그 작업에서 폴더 바꾸기(seq 까지)를 읽었다. */
+  folderChangeRead(documentId: string, participant: string, seq: number): void {
+    const key = `${documentId}\u0000${participant}`;
+    this.folderChangeSeen.set(key, Math.max(this.folderChangeSeen.get(key) ?? 0, seq));
   }
 
   /** 코어가 AI 를 위해 기본 폴더로 정했고 사람이 아직 고르지 않았는가(ensureRequired). 보관 작업은 원래 작업의 것이다. */
@@ -777,11 +912,13 @@ export class WorkFolders {
   }
 
   /**
-   * 폴더의 sub(aic-files 나 aic-outputs) 안에 쓸 곳을 만든다. 폴더가 그 안에 실제로 있어야 한다(링크로 바깥을 가리키는 aic-files 는 거절한다).
-   * 그 폴더의 실제 경로다.
+   * 폴더의 sub(aic-files, aic-outputs, 화면의 폴더 aic-screens/<플러그인 id>/<인스턴스 id> 같은 / 로 나눈 상대 경로) 안에 쓸 곳을 만든다. 처음 쓸
+   * 때 만든다(2절 11번). 폴더가 그 안에 실제로 있어야 한다(링크로 바깥을 가리키는 aic-files 는 거절한다). 그 폴더의 실제 경로다.
    */
-  async place(folder: string, sub: typeof FILES_DIR | typeof OUTPUTS_DIR): Promise<string> {
-    const dir = path.join(folder, sub);
+  async place(folder: string, sub: string): Promise<string> {
+    const problem = relativePathProblem(sub);
+    if (problem) throw unsafePath(sub, problem);
+    const dir = path.join(folder, ...sub.split('/'));
     await fs.promises.mkdir(dir, { recursive: true });
     const real = await fs.promises.realpath(dir);
     if (!samePlace(real, dir) && !isInside(folder, real)) throw unsafePath(sub, 'it leads outside the work folder (a link or a junction)');
@@ -792,8 +929,9 @@ export class WorkFolders {
    * 폴더를 정한다(6절 2번에서 4번). given 은 이 컴퓨터의 절대 경로다. 없으면 만든다. 거절하는 폴더: 이 컴퓨터의 경로가 아님(UNC), 폴더가 아닌
    * 파일, 드라이브 맨 위나 사용자 폴더와 그 위(너무 넓음), data 폴더를 품거나 data 폴더 안(기본 폴더가 놓이는 works/ 는 빼고), 다른 작업의 폴더와
    * 같거나 그 안이거나 그것을 품음, 표시 파일이 이 코어의 다른 작업을 가리킴. 파일은 옮기지 않는다. 표시 파일을 쓰고 work_folders 에 적는다.
+   * by(정한 참여자)를 주면 폴더가 바뀌었을 때 다른 참여자가 read_changes 에서 읽는다(12절 34번).
    */
-  async setFolder(documentId: string, given: unknown): Promise<PlacedFolder> {
+  async setFolder(documentId: string, given: unknown, by?: string): Promise<PlacedFolder> {
     // 보관 작업은 제 폴더가 없다. 보관 작업에 정하면 원래 작업의 폴더를 정한다(work-folder.md 12절)
     const owner = await this.ownerOf(documentId);
     const problem = localPathProblem(given);
@@ -848,9 +986,15 @@ export class WorkFolders {
     const marker = before === null || before === 'unreadable' || before.work !== owner;
     if (marker) await this.writeMarker(folder, owner);
     const now = new Date().toISOString();
-    await this.engine.storage.transaction(owner, (tx) => tx.setWorkFolder(this.computer, folder, now));
+    const previous = await this.engine.storage.transaction(owner, async (tx) => {
+      const was = await this.folderIn(tx);
+      await tx.setWorkFolder(this.computer, folder, now);
+      return was;
+    });
     // 사람이나 AI(사람이 시킬 때)가 고른 폴더다. 코어가 정한 기본 폴더의 표시를 지운다(12절 32번)
     this.unchosen.delete(owner);
+    // 바뀌었으면 다른 참여자에게 알린다. 화면의 폴더도 이 폴더 안으로 함께 바뀐다(12절 34번)
+    if (by && !(previous && samePlace(previous, folder))) this.noteFolderChange(owner, folder, by, false);
     return { folder, created: !exists, marker, owner };
   }
 

@@ -452,10 +452,12 @@ async function addableFileLimits(doc) {
 /**
  * 바이트 하나를 작업의 파일로 올린다(pickFile 과 addFile 이 함께 쓴다). 한 파일의 한도를 넘으면 올리지 않고, 큰 파일이면 올리기 전에 사람에게
  * 한 번 묻는다(취소면 { ok: false, cancelled: true }). 답의 file 은 플러그인 화면이 받는 모양이고 바이트는 없다. 이름은 보이기만 하는 이름이다.
+ * instance 는 파일을 더한 화면이다. 작업 폴더를 쓰는 코어는 큰 파일을 그 화면의 폴더(aic-screens/<플러그인 id>/<인스턴스 id>)에 쓴다(work-folder.md
+ * 12절 33번).
  */
-async function uploadWorkFile(doc, blob, name, limits) {
+async function uploadWorkFile(doc, blob, name, limits, instance) {
   if (blob.size > limits.maxBytes) return { ok: false, error: 'RESOURCE_LIMIT', summary: t('{fileName} 은 {size} 로 파일 하나의 한도({max})를 넘습니다', { fileName: name, size: sizeText(blob.size), max: sizeText(limits.maxBytes) }) };
-  // 작업 폴더를 쓰는 코어는 큰 파일을 폴더의 aic-files 에 쓰므로 따로 묻지 않는다(work-folder.md 15절 2번). 작은 파일은 AIC(DB)에 둔다
+  // 작업 폴더를 쓰는 코어는 큰 파일을 그 화면의 폴더에 쓰므로 따로 묻지 않는다(work-folder.md 15절 2번, 12절 33번). 작은 파일은 AIC(DB)에 둔다
   const inFolder = folderState?.doc === doc && folderState.view.uses === true;
   if (blob.size > limits.largeBytes && !inFolder) {
     const yes = await confirmDialog(
@@ -467,7 +469,8 @@ async function uploadWorkFile(doc, blob, name, limits) {
   }
   startWait(t('파일을 올리는 중입니다'));
   try {
-    const res = await fetch(`/api/documents/${encodeURIComponent(doc)}/files?name=${encodeURIComponent(name)}`, {
+    const q = new URLSearchParams({ name, ...(instance ? { instance } : {}) });
+    const res = await fetch(`/api/documents/${encodeURIComponent(doc)}/files?${q}`, {
       method: 'POST',
       headers: { authorization: `Bearer ${key}`, 'content-type': 'application/octet-stream' },
       body: blob,
@@ -511,8 +514,9 @@ async function fileCard(doc, id) {
  * 작업의 파일 하나를 원본 그대로 사람에게 준다(downloadFile, rawdev 2026-12-01 "모든 파일에 대해"). 플러그인 화면은 sandbox 라 스스로 내려받지
  * 못하고 바이트를 만지지 않는다. 그 화면(instance)의 지금 record 가 가리키는 파일인지, 원본이 있는지는 코어가 보고 거절은 JSON 으로 온다. 거절은
  * 던지지 않고 { ok: false, error, summary } 로 답한다. 출력 기록에는 남기지 않는다.
- * 작업 폴더를 쓰는 코어면 브라우저로 내려받지 않고 작업 폴더의 aic-outputs 에 쓴다(work-folder.md 12절 31번, rawdev 2026-12-03 "그냥 지정된 폴더에
- * 넣어줘"). 이미 작업 폴더에 있는 파일은 다시 쓰지 않는다. 폴더가 없으면 먼저 정하게 하고, 창을 닫으면 { ok: false, cancelled: true } 다. 답의
+ * 작업 폴더를 쓰는 코어면 브라우저로 내려받지 않고 작업 폴더 안의 그 화면의 폴더(aic-screens/<플러그인 id>/<인스턴스 id>)에 쓴다(work-folder.md 12절
+ * 31번, 33번, rawdev 2026-12-03 "그냥 지정된 폴더에 넣어줘"). 이미 작업 폴더에 있는 파일은 다시 쓰지 않는다. 폴더가 없으면 먼저 정하게 하고, 창을
+ * 닫으면 { ok: false, cancelled: true } 다. 답의
  * savedTo 는 'folder' 나 'download' 이고, path 는 폴더 안의 상대 경로다(전체 경로는 상태 줄에만 보인다). 폴더를 쓰지 않는 코어는 지금처럼 이 창에서
  * 내려받는다. 이름은 코어가 정리한 것(x-aic-file-name)을 쓴다.
  */
@@ -563,7 +567,7 @@ async function saveWorkFileToFolder(doc, instance, id, fileName) {
       setStatus(t('작업 폴더에 저장하지 못했습니다: {message}', { message: summary }), true);
       return { ok: false, error: out.error ?? 'PLUGIN_FAILURE', ...(out.reason ? { reason: out.reason } : {}), summary };
     }
-    folderSavedStatus(doc, out.fileName, out);
+    folderSavedStatus(doc, out.fileName, out, false, instance);
     return { ok: true, fileName: out.fileName, bytes: out.bytes, mediaType: out.mediaType || 'application/octet-stream', path: out.path, savedTo: 'folder' };
   } finally {
     endWait();
@@ -835,7 +839,7 @@ async function chooseWorkFolder(doc, opts = {}) {
   const extra = h(
     'div',
     { class: 'folder-form' },
-    opts.forSave ? h('p', { class: 'meta', 'data-folder-for-save': '' }, t('저장하려면 먼저 이 작업의 작업 폴더를 정해야 합니다. 정하면 그 폴더의 aic-outputs 에 저장합니다.')) : null,
+    opts.forSave ? h('p', { class: 'meta', 'data-folder-for-save': '' }, t('저장하려면 먼저 이 작업의 작업 폴더를 정해야 합니다. 정하면 그 폴더 안의 aic-screens 에 화면마다 나누어 저장합니다.')) : null,
     // 작업 폴더를 꼭 써야 하는 화면(work-folder.md 12절 32번). 코어가 AI 를 위해 기본 폴더로 정해 두었으면 그렇다고 알린다
     opts.required
       ? h(
@@ -864,8 +868,8 @@ async function chooseWorkFolder(doc, opts = {}) {
       'p',
       { class: 'meta' },
       pickable
-        ? t('이 컴퓨터의 폴더 경로를 입력하거나 [찾아보기] 로 고릅니다. 파일은 옮기지 않습니다. AIC 는 그 폴더의 aic-files 와 aic-outputs 폴더에만 씁니다.')
-        : t('이 컴퓨터의 폴더 경로를 입력합니다. 파일은 옮기지 않습니다. AIC 는 그 폴더의 aic-files 와 aic-outputs 폴더에만 씁니다.'),
+        ? t('이 컴퓨터의 폴더 경로를 입력하거나 [찾아보기] 로 고릅니다. 파일은 옮기지 않습니다. AIC 는 그 폴더의 aic-files, aic-outputs, aic-screens 폴더에만 씁니다.')
+        : t('이 컴퓨터의 폴더 경로를 입력합니다. 파일은 옮기지 않습니다. AIC 는 그 폴더의 aic-files, aic-outputs, aic-screens 폴더에만 씁니다.'),
     ),
   );
   const yes = await confirmDialog(t('작업 폴더'), [], { ok: t('정하기'), danger: false, extra, focus: input, wide: true, ...(opts.required ? { cancel: t('기본 폴더로 정하기') } : {}) });
@@ -993,9 +997,10 @@ function notSaved(target) {
 
 /**
  * 작업 폴더에 저장한 뒤의 상태 줄. 이 컴퓨터의 전체 경로를 보이고, 폴더를 여는 방법이 있는 코어면 [폴더 열기] 로 그 파일이 든 폴더(aic-outputs 나
- * aic-files)를 연다. already 는 이미 폴더에 있던 파일이다. fresh 면 방금 저장한 결과물이라 이미 있었다고 하지 않는다(10MB 를 넘어 폴더에만 쓴 결과물).
+ * aic-files)를 연다. 화면의 폴더(aic-screens)에 든 파일이면 그 화면(instance)의 폴더를 연다(work-folder.md 12절 33번). 그 폴더의 경로는 코어가
+ * 인스턴스로 짓는다. already 는 이미 폴더에 있던 파일이다. fresh 면 방금 저장한 결과물이라 이미 있었다고 하지 않는다(10MB 를 넘어 폴더에만 쓴 결과물).
  */
-function folderSavedStatus(doc, fileName, out, fresh = false) {
+function folderSavedStatus(doc, fileName, out, fresh = false, instance = null) {
   const where = out.full_path ?? out.path;
   const text =
     out.already && !fresh
@@ -1004,17 +1009,24 @@ function folderSavedStatus(doc, fileName, out, fresh = false) {
         ? t('같은 이름의 다른 파일이 있어 {fileName} 을 다른 이름으로 작업 폴더에 저장했습니다: {path}', { fileName, path: where })
         : t('{fileName} 을 작업 폴더에 저장했습니다: {path}', { fileName, path: where });
   const sub = /^(aic-files|aic-outputs)\//.exec(out.path ?? '')?.[1];
-  setStatus(text, false, true, homeData?.features?.openFolder ? { label: t('폴더 열기'), run: () => openWorkFolder(doc, sub), attrs: { 'data-status-folder-open': sub ?? '' } } : null);
+  const screen = !sub && instance && /^aic-screens\//.test(out.path ?? '') ? instance : null;
+  setStatus(
+    text,
+    false,
+    true,
+    homeData?.features?.openFolder ? { label: t('폴더 열기'), run: () => openWorkFolder(doc, sub, screen), attrs: { 'data-status-folder-open': sub ?? (screen ? `screen:${screen}` : '') } } : null,
+  );
 }
 
 /**
- * 작업 폴더를 이 컴퓨터의 파일 관리자로 연다(work-folder.md 12절 27번). sub 가 aic-files 나 aic-outputs 면 그 폴더가 있을 때 그것을 연다. 코어는
- * 폴더를 만들지 않으므로, 아직 정하지 않았거나 정한 폴더가 없으면 그렇다고 알린다. 사람의 키로만 된다.
+ * 작업 폴더를 이 컴퓨터의 파일 관리자로 연다(work-folder.md 12절 27번). sub 가 aic-files 나 aic-outputs 면 그 폴더가 있을 때 그것을 연다. instance 를
+ * 주면 그 화면의 폴더(aic-screens/<플러그인 id>/<인스턴스 id>)가 있을 때 그것을 연다(12절 33번). 코어는 폴더를 만들지 않으므로, 아직 정하지 않았거나
+ * 정한 폴더가 없으면 그렇다고 알린다. 사람의 키로만 된다.
  */
-async function openWorkFolder(doc, sub) {
+async function openWorkFolder(doc, sub, instance) {
   let r;
   try {
-    r = await api(`/api/documents/${encodeURIComponent(doc)}/folder/open`, { method: 'POST', body: JSON.stringify(sub ? { sub } : {}) });
+    r = await api(`/api/documents/${encodeURIComponent(doc)}/folder/open`, { method: 'POST', body: JSON.stringify(sub ? { sub } : instance ? { instance } : {}) });
   } catch (e) {
     r = { ok: false, summary: e.message };
   }
@@ -1756,10 +1768,12 @@ const METHODS = {
     const doc = documentId;
     if (!doc) throw new Error(t('작업이 열려 있지 않습니다'));
     if (aiHoldsCursor()) throw new Error(t('AI 가 작업하는 동안에는 파일을 더하지 않습니다'));
+    // 고르는 동안 화면이 바뀌어도 처음의 화면의 파일로 더한다
+    const inst = shownInstance;
     const limits = await addableFileLimits(doc);
     const file = await chooseFile(acceptOf(params?.accept));
     if (!file) return { ok: false, cancelled: true };
-    return uploadWorkFile(doc, file, file.name, limits);
+    return uploadWorkFile(doc, file, file.name, limits, inst);
   },
   /**
    * 플러그인 화면이 이미 가진 바이트(끌어다 놓기나 붙여 넣기로 받은 File, 그 화면이 만든 Blob)를 작업의 파일로 더한다(rawdev 2026-11-29, aic.png
@@ -1777,8 +1791,9 @@ const METHODS = {
     else if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) blob = new Blob([data]);
     else throw new Error(t('data 는 Blob, File, ArrayBuffer, Uint8Array 같은 바이트여야 합니다'));
     const name = typeof params.name === 'string' && params.name ? params.name : data instanceof File && data.name ? data.name : 'file';
+    const inst = shownInstance;
     const limits = await addableFileLimits(doc);
-    return uploadWorkFile(doc, blob, name, limits);
+    return uploadWorkFile(doc, blob, name, limits, inst);
   },
   /**
    * 작업의 파일 하나를 화면에 보일 모양으로 읽는다(rawdev 2026-11-25). 그림은 줄인 그림(없으면 크지 않은 원본)의 data: 주소, 글은 줄인 글(text)과
@@ -1895,9 +1910,10 @@ const METHODS = {
   },
   /**
    * 플러그인 출력을 파일로 보관하고 사람에게 준다(032 30절 3번). 플러그인 화면은 sandbox 라 스스로 내려받지 못한다. 결과물 탭의 파일 목록에도
-   * 남는다. view 를 주면 그 보기로 저장한다(capabilities 의 outputView). 작업 폴더를 쓰는 코어면 브라우저로 내려받지 않고 작업 폴더의 aic-outputs 에
-   * 쓴다(work-folder.md 12절 31번). 폴더가 없으면 저장하기 전에 먼저 정하게 하고, 창을 닫으면 아무것도 저장하지 않고 { ok: false, cancelled: true }
-   * 다. 답의 savedTo 는 'folder' 나 'download' 이고, path 는 폴더 안의 상대 경로다. 폴더를 쓰지 않는 코어는 지금처럼 이 창에서 내려받는다.
+   * 남는다. view 를 주면 그 보기로 저장한다(capabilities 의 outputView). 작업 폴더를 쓰는 코어면 브라우저로 내려받지 않고 작업 폴더 안의 이 화면의
+   * 폴더(aic-screens/<플러그인 id>/<인스턴스 id>)에 쓴다(work-folder.md 12절 31번, 33번). 폴더가 없으면 저장하기 전에 먼저 정하게 하고, 창을 닫으면
+   * 아무것도 저장하지 않고 { ok: false, cancelled: true } 다. 답의 savedTo 는 'folder' 나 'download' 이고, path 는 폴더 안의 상대 경로다. 폴더를 쓰지
+   * 않는 코어는 지금처럼 이 창에서 내려받는다.
    */
   async saveOutput(params) {
     if (typeof params?.base !== 'string' || !renderedRevs.has(params.base)) throw new Error(t('저장의 기준이 이 화면이 그렸다고 알린 revision 이 아닙니다. 다시 그린 뒤 저장합니다'));
@@ -1932,7 +1948,7 @@ const METHODS = {
         setStatus(t('{fileName} 은 저장했으나 작업 폴더에 쓰지 못했습니다({message}). 결과물 탭에서 다시 폴더에 저장합니다', { fileName: out.fileName, message: refusalText(saved) ?? saved.summary ?? '' }), true);
         return answer;
       }
-      folderSavedStatus(doc, saved.fileName, saved, true);
+      folderSavedStatus(doc, saved.fileName, saved, true, inst);
       refreshOutputs();
       return { ...answer, fileName: saved.fileName, path: saved.path, savedTo: 'folder' };
     }
@@ -4737,8 +4753,9 @@ function outputFolderLine() {
 }
 
 /**
- * 결과물 하나를 작업 폴더의 aic-outputs 에 사본으로 쓴다(POST .../folder/save { output, requireFolder }). 코어는 이 컴퓨터에 폴더가 없으면 기본 폴더를
- * 만들지 않고 거절한다. 거절은 던지지 않고 { ok: false } 로 답한다.
+ * 결과물 하나를 작업 폴더 안의 그 결과물을 낸 화면의 폴더(aic-screens/<플러그인 id>/<인스턴스 id>)에 사본으로 쓴다(POST .../folder/save { output,
+ * requireFolder }, work-folder.md 12절 33번). 코어는 이 컴퓨터에 폴더가 없으면 기본 폴더를 만들지 않고 거절한다. 거절은 던지지 않고 { ok: false } 로
+ * 답한다.
  */
 async function copyOutputToFolder(doc, output) {
   try {
@@ -4749,9 +4766,9 @@ async function copyOutputToFolder(doc, output) {
 }
 
 /**
- * 저장한 파일 하나를 작업 폴더의 aic-outputs 에 사본으로 쓴다(결과물 탭의 [폴더에 저장], work-folder.md 2절 13번, 15절 4번). 원본은 AIC 에 남는다. 사람의
- * 키로만 되는 일이다(POST .../folder/save). 폴더가 아직 없으면 기본 폴더를 만들지 않고 작업 폴더 창을 열어 먼저 정하게 한다(12절 31번). 같은 이름의
- * 다른 파일이 있으면 코어가 " (2)" 를 붙인다.
+ * 저장한 파일 하나를 작업 폴더 안의 그 결과물을 낸 화면의 폴더에 사본으로 쓴다(결과물 탭의 [폴더에 저장], work-folder.md 2절 13번, 15절 4번, 12절 33번).
+ * 원본은 AIC 에 남는다. 사람의 키로만 되는 일이다(POST .../folder/save). 폴더가 아직 없으면 기본 폴더를 만들지 않고 작업 폴더 창을 열어 먼저 정하게
+ * 한다(12절 31번). 같은 이름의 다른 파일이 있으면 코어가 " (2)" 를 붙인다.
  */
 async function saveOutputToFolder(o) {
   const doc = documentId;
@@ -4774,7 +4791,7 @@ async function saveOutputToFolder(o) {
     setStatus(t('작업 폴더에 저장하지 못했습니다: {message}', { message: refusalText(out) ?? out.summary ?? '' }), true);
     return;
   }
-  folderSavedStatus(doc, o.fileName, out);
+  folderSavedStatus(doc, o.fileName, out, false, o.instance ?? null);
   await refreshOutputs();
   if (doc === documentId) await refreshFolderBand();
 }
@@ -4796,7 +4813,8 @@ function renderOutputs() {
     ...outputList.map((o) =>
       h('div', { class: 'output-row', 'data-output': o.id, 'data-output-path': o.path ?? null, 'data-output-copy': o.copy ?? null },
         h('span', { class: 'name' }, o.fileName),
-        // 작업 폴더에만 둔 결과 파일은 폴더 안의 경로(aic-outputs/map.svg)를, 작업 폴더에 저장한 사본은 그 경로를 함께 보인다
+        // 작업 폴더에만 둔 결과 파일은 폴더 안의 경로(aic-screens/aic.mindmap/p1/map.svg)를, 작업 폴더에 저장한 사본은 그 경로를 함께 보인다. 화면의
+        // 폴더에 든 것은 경로로 어느 화면의 폴더인지 보인다(work-folder.md 12절 33번)
         h(
           'span',
           { class: 'meta' },

@@ -840,7 +840,9 @@ export function startCoreServer(opts: {
   /**
    * 작업의 파일(rawdev 2026-11-25 "2번으로 하자", "그림뿐만 아니라 모든 파일에 대해서 가능해야해", "뺄때 삭제를 물어봐"). 모두 사람 키로만
    * 받고 AI 키는 403 이다. AI 는 파일을 직접 읽지 않고 플러그인이 보이는 것으로 읽는다.
-   * - POST .../files?name=<이름>: 몸(바이트)을 임시 파일에 흘려 쓰고(한도 fileLimits.maxBytes) 받는다. 같은 바이트면 있던 파일이다.
+   * - POST .../files?name=<이름>&instance=<인스턴스>: 몸(바이트)을 임시 파일에 흘려 쓰고(한도 fileLimits.maxBytes) 받는다. 같은 바이트면 있던
+   *   파일이다. instance 는 파일을 더한 화면이고, 10MB 를 넘는 파일은 그 화면의 폴더(aic-screens/<플러그인 id>/<인스턴스 id>/)에 쓴다. 빼면
+   *   aic-files/ 다(work-folder.md 12절 33번).
    * - GET .../files: 목록. 파일마다 쓰이는지(inUse)와 화면이 지울지 물을지(ask)를 싣는다.
    * - GET .../files/<파일>: 원본(없으면 그림의 줄인 그림). ?reduced=1 이면 줄인 모양(없으면 작은 원본, 글은 UTF-8)이다.
    * - GET .../files/<파일>/card: 그림이 아닌 파일을 화면에 보일 카드(SVG). 저장하지 않는다.
@@ -859,7 +861,7 @@ export function startCoreServer(opts: {
       try {
         const file = path.join(dir, 'upload.bin');
         await saveBody(req, file, engine.fileLimits.maxBytes, 'The uploaded file');
-        const r = await workFiles.add(fctx, file, url.searchParams.get('name'));
+        const r = await workFiles.add(fctx, file, url.searchParams.get('name'), url.searchParams.get('instance') || null);
         // 같은 바이트를 다시 올려 원본을 되살렸을 수도 있으므로 있던 파일이어도 알린다
         engine.onNotice(documentId, 'file', r.file.id);
         return json(res, 200, { ok: true, ...r });
@@ -1142,12 +1144,14 @@ export function startCoreServer(opts: {
     // - POST .../folder/resolve { kind: file | output | copy, id, action: accept | restore | remake | rewrite | leave }. copy 는 결과물의 사본이고
     //   rewrite([DB 에서 다시 쓰기])와 leave([그대로 두기])만 받는다(15절 5번)
     // - POST .../folder/export-files: DB 의 원본의 사본을 폴더의 aic-files/ 에 쓴다. 줄은 DB 의 파일 그대로다(11절 2번, 15절 11번, aic folder --export-files)
-    // - POST .../folder/open { sub?: aic-files | aic-outputs }: 작업 폴더를 이 컴퓨터의 파일 관리자로 연다(12절 27번). 저장소의 [폴더 열기] 와 같은
-    //   opts.openFolder 를 쓰고, 없으면 그 경로처럼 404 다. 폴더를 만들지 않고, AI 에게는 여는 방법이 없다
-    // - POST .../folder/save { output, requireFolder? }: 결과물 탭의 [폴더에 저장]. DB 의 결과물을 aic-outputs/ 에 사본으로 쓴다(15절 4번). AI 는
-    //   save_output 의 to_folder 와 output 으로 쓴다. 화면의 saveOutput 은 requireFolder 로 부르고, 폴더가 없으면 기본 폴더를 만들지 않고 거절한다(12절 31번)
-    // - POST .../folder/save { file, instance?, name? }: 화면의 downloadFile. 그 화면의 record 가 가리키는 작업의 파일을 aic-outputs/ 에 쓴다. 이미 폴더에
-    //   있는 파일은 다시 쓰지 않고 그 경로를 준다. 폴더가 없으면 만들지 않고 거절한다(12절 31번)
+    // - POST .../folder/open { sub?: aic-files | aic-outputs, instance? }: 작업 폴더를 이 컴퓨터의 파일 관리자로 연다(12절 27번). instance 를 주면 그
+    //   화면의 폴더가 있을 때 그것을 연다(12절 33번). 저장소의 [폴더 열기] 와 같은 opts.openFolder 를 쓰고, 없으면 그 경로처럼 404 다. 폴더를 만들지
+    //   않고, AI 에게는 여는 방법이 없다
+    // - POST .../folder/save { output, requireFolder? }: 결과물 탭의 [폴더에 저장]. DB 의 결과물을 그 결과물을 낸 화면의 폴더(aic-screens/<플러그인
+    //   id>/<인스턴스 id>/)에 사본으로 쓴다(15절 4번, 12절 33번). AI 는 save_output 의 to_folder 와 output 으로 쓴다. 화면의 saveOutput 은 requireFolder 로
+    //   부르고, 폴더가 없으면 기본 폴더를 만들지 않고 거절한다(12절 31번)
+    // - POST .../folder/save { file, instance?, name? }: 화면의 downloadFile. 그 화면의 record 가 가리키는 작업의 파일을 그 화면의 폴더에 쓴다. 이미
+    //   폴더에 있는 파일은 다시 쓰지 않고 그 경로를 준다. 폴더가 없으면 만들지 않고 거절한다(12절 31번)
     // - POST .../folder/pick: 이 컴퓨터의 폴더 고르는 창을 띄우고 고른 경로를 답한다(6절 2번, 12절 30번). 폴더를 정하지 않는다. 사람이 경로 입력 창의
     //   [정하기] 를 눌러야 POST .../folder 의 확인을 거쳐 정해진다. opts.pickFolder 가 없으면 [폴더 열기] 처럼 404 이고, AI 에게는 도구가 없다
     // - POST .../folder/default: 작업 폴더를 꼭 써야 하는 화면의 작업 폴더 창을 사람이 닫았을 때 기본 폴더로 정한다(12절 32번). 폴더가 없으면
@@ -1166,7 +1170,8 @@ export function startCoreServer(opts: {
       if (fo[2] === 'export-files') return json(res, 200, { ok: true, ...(await workFiles.exportFiles(fctx)) });
       if (fo[2] === 'default') return json(res, 200, { ok: true, ...(await workFiles.chooseDefaultFolder(fctx)) });
       if (fo[2] === 'open') {
-        const opened = await workFiles.folderToOpen(fctx, ((await body(req)) as { sub?: unknown }).sub);
+        const b = (await body(req)) as { sub?: unknown; instance?: unknown };
+        const opened = await workFiles.folderToOpen(fctx, b.sub, b.instance);
         if (!opts.openFolder) return json(res, 404, { error: 'This core does not open folders' });
         return json(res, 200, { ok: opts.openFolder(opened.folder), ...opened });
       }

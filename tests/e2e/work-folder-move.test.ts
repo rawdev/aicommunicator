@@ -189,6 +189,8 @@ function craft(entries: Array<{ name: string | Buffer; data: Buffer; flags?: num
 // 첫 시험이 만든 작업과 묶음. 뒤의 시험이 가져온다. 작업 폴더에 들도록 큰 파일의 기준보다 크게 만든다
 const PNG = encodePng(200, 200, { color: [10, 20, 30, 255], level: 0 });
 const CLIP = Buffer.alloc(100 * 1024, 5);
+/** 첫 화면(p1)의 폴더. 그 화면의 결과물과 사본이 든다(work-folder.md 12절 33번). */
+const SCREEN = 'aic-screens/aic.fixture-files/p1';
 let bundled: { doc: string; zip: string; clipId: string; noteId: string };
 
 test('묶음: 작업 폴더의 파일도 넣기로 고르면 그 작업이 기록한 파일과 결과 파일만 folder/ 에 넣는다. 폴더의 다른 파일, 비밀 파일, 바뀐 파일은 넣지 않는다', async () => {
@@ -204,11 +206,11 @@ test('묶음: 작업 폴더의 파일도 넣기로 고르면 그 작업이 기�
   assert.equal(note.file.location, 'folder');
   // 폴더에만 두는 큰 결과물(15절 3번)
   const saved = await withLarge(100, async () => api(`/api/documents/${doc}/outputs`, { base: await latestOf(doc), format: 'svg' }));
-  assert.equal(saved.path, 'aic-outputs/files.svg', JSON.stringify(saved));
+  assert.equal(saved.path, `${SCREEN}/files.svg`, JSON.stringify(saved));
   // DB 의 결과물을 폴더에 쓴 사본(15절 4번)은 원본이 DB 에 있으므로 folder/ 에 넣지 않고 세지도 않는다
   const html = await api(`/api/documents/${doc}/outputs`, { base: await latestOf(doc), format: 'html' });
   assert.equal(html.path, undefined, JSON.stringify(html));
-  assert.equal((await api(`/api/documents/${doc}/folder/save`, { output: html.output })).path, 'aic-outputs/page.html');
+  assert.equal((await api(`/api/documents/${doc}/folder/save`, { output: html.output })).path, `${SCREEN}/page.html`);
   // 기록하지 않은 파일, 비밀 파일(넣을 때 거절하지만 옛 줄이나 가져온 줄이 있을 수 있다), 바뀐 파일
   writeOld(path.join(dir, 'unrecorded.txt'), 'not recorded');
   writeOld(path.join(dir, '.ssh', 'config'), 'secret-ish');
@@ -222,10 +224,11 @@ test('묶음: 작업 폴더의 파일도 넣기로 고르면 그 작업이 기�
   writeOld(path.join(dir, 'aic-files', 'note.txt'), bigText('changed outside'));
   const { headers, zip } = await exportZip(doc, '&folder=1');
   assert.deepEqual([headers.get('x-aic-folder'), headers.get('x-aic-folder-skipped'), headers.get('x-aic-folder-left')], ['3', '1', '0']);
-  assert.deepEqual(await folderNames(zip), ['folder/aic-files/a.png', 'folder/aic-outputs/files.svg', 'folder/media/clip.bin']);
+  // 화면의 폴더(aic-screens/<플러그인 id>/<인스턴스 id>)에 든 결과 파일도 그 경로 그대로 넣는다
+  assert.deepEqual(await folderNames(zip), ['folder/aic-files/a.png', `folder/${SCREEN}/files.svg`, 'folder/media/clip.bin']);
   assert.ok((await readZipEntry(zip, 'folder/aic-files/a.png')).equals(PNG));
   assert.ok((await readZipEntry(zip, 'folder/media/clip.bin')).equals(CLIP), '큰 파일도 흘려 넣는다');
-  assert.ok((await readZipEntry(zip, 'folder/aic-outputs/files.svg')).equals(fs.readFileSync(path.join(dir, 'aic-outputs', 'files.svg'))));
+  assert.ok((await readZipEntry(zip, `folder/${SCREEN}/files.svg`)).equals(fs.readFileSync(path.join(dir, ...SCREEN.split('/'), 'files.svg'))));
   const guide = (await readZipEntry(zip, 'README.txt')).toString('utf8');
   assert.match(guide, /- folder\/: 3 files of the work folder/);
   assert.match(guide, /Files of the work folder left out because they were missing, changed outside AIC, or named in a way other computers cannot use: 1/);
@@ -237,7 +240,7 @@ test('묶음: 작업 폴더의 파일도 넣기로 고르면 그 작업이 기�
 
 test('묶음: 고르지 않으면 folder/ 가 없고 넣지 않은 수를 알린다. SQLite 파일 하나와 저장소 전체 내보내기도 그 수를 알린다. 그 묶음을 가져오면 폴더가 정해지지 않은 작업이다', async () => {
   const { headers, zip } = await exportZip(bundled.doc, '');
-  // a.png, media/clip.bin, aic-files/note.txt, aic-outputs/files.svg. 비밀 파일(.ssh/config)은 세지 않는다
+  // a.png, media/clip.bin, aic-files/note.txt, aic-screens/aic.fixture-files/p1/files.svg. 비밀 파일(.ssh/config)은 세지 않는다
   assert.deepEqual([headers.get('x-aic-folder'), headers.get('x-aic-folder-left')], ['0', '4']);
   assert.deepEqual(await folderNames(zip), []);
   assert.match((await readZipEntry(zip, 'README.txt')).toString('utf8'), /Files of the work folder not included: 4/);
@@ -260,7 +263,7 @@ test('묶음: 고르지 않으면 folder/ 가 없고 넣지 않은 수를 알린
 test('가져오기: folder/ 를 새 작업의 기본 폴더에 풀고 그 폴더를 정한다. 내용은 digest 로 견주고, 기본 폴더가 이미 있고 비어 있지 않으면 " (2)" 이름에 푼다', async () => {
   const check = await importApi(bundled.zip, true);
   assert.equal(check.ok, true, JSON.stringify(check));
-  assert.deepEqual([check.result.folder?.files, check.result.folder?.bytes, check.result.folder?.skipped], [3, PNG.length + CLIP.length + fs.statSync(path.join(outside, 'bundle-work', 'aic-outputs', 'files.svg')).size, 0]);
+  assert.deepEqual([check.result.folder?.files, check.result.folder?.bytes, check.result.folder?.skipped], [3, PNG.length + CLIP.length + fs.statSync(path.join(outside, 'bundle-work', ...SCREEN.split('/'), 'files.svg')).size, 0]);
   const id = check.result.works[0].id;
   assert.deepEqual(leftovers(), [], '살펴보기는 아무것도 풀지 않는다');
   // 같은 이름의 기본 폴더가 이미 있다(지운 저장소의 작업이 쓰던 것 같은). 덮어쓰지 않는다
@@ -274,6 +277,7 @@ test('가져오기: folder/ 를 새 작업의 기본 폴더에 풀고 그 폴더
   assert.equal(fs.readFileSync(path.join(taken, 'keep.txt'), 'utf8'), 'keep me');
   assert.ok(fs.readFileSync(path.join(placed!.path, 'aic-files', 'a.png')).equals(PNG));
   assert.ok(fs.readFileSync(path.join(placed!.path, 'media', 'clip.bin')).equals(CLIP));
+  assert.ok(fs.existsSync(path.join(placed!.path, ...SCREEN.split('/'), 'files.svg')), '화면의 폴더의 결과 파일도 그 경로에 푼다');
   assert.ok(!fs.existsSync(path.join(placed!.path, 'unrecorded.txt')) && !fs.existsSync(path.join(placed!.path, '.ssh')), '기록하지 않은 파일과 비밀 파일은 오지 않는다');
   assert.equal(JSON.parse(fs.readFileSync(path.join(placed!.path, MARKER_FILE), 'utf8')).work, id, '표시 파일은 새 작업의 것이다');
   assert.deepEqual(leftovers(), []);

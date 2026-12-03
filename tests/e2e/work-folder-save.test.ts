@@ -20,6 +20,8 @@ import { koreanHost } from './host-lang.ts';
 
 const COMPUTER = 'cdef0123'.repeat(4);
 const LARGE = 64 * 1024;
+/** 작업의 첫 화면(p1)의 폴더. 그 화면의 저장이 든다(work-folder.md 12절 33번). */
+const SCREEN = 'aic-screens/aic.fixture-files/p1';
 let storage: Storage;
 let server: CoreServer;
 let engine: Engine;
@@ -82,7 +84,7 @@ const wav = (seed: number) => Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4
 /** 큰 파일의 기준을 넘는 바이트(작업 폴더의 aic-files 에 든다). */
 const big = (seed: number) => Buffer.alloc(LARGE + 4096, seed);
 
-test('작업의 파일 저장(POST .../folder/save { file }): 폴더가 없으면 기본 폴더를 만들지 않고 folder_not_set 이다. 폴더가 있으면 aic-outputs 에 쓰고, 같은 바이트면 다시 쓰지 않으며, 다른 파일이면 " (2)" 다', async () => {
+test('작업의 파일 저장(POST .../folder/save { file }): 폴더가 없으면 기본 폴더를 만들지 않고 folder_not_set 이다. 폴더가 있으면 그 화면의 폴더(aic-screens/<플러그인 id>/<인스턴스 id>)에 쓰고, 같은 바이트면 다시 쓰지 않으며, 다른 파일이면 " (2)" 다', async () => {
   const doc = await work('파일 저장');
   const f = await upload(doc, 'jump.wav', wav(1));
   assert.equal(f.location, 'db');
@@ -92,31 +94,32 @@ test('작업의 파일 저장(POST .../folder/save { file }): 폴더가 없으�
   assert.deepEqual([unset.ok, unset.reason], [false, 'folder_not_set'], JSON.stringify(unset));
   assert.match(unset.summary, /no folder was made/);
   assert.equal(fs.existsSync(defaultDir(doc)), false, '저장이 기본 폴더를 만들지 않는다');
-  // 폴더를 정하면 aic-outputs 에 원본을 쓴다
+  // 폴더를 정하면 그 화면(instance 를 빼면 편집 인스턴스 p1)의 폴더에 원본을 쓴다
   const dir = path.join(outside, 'file-save');
   assert.equal((await api(`/api/documents/${doc}/folder`, { path: dir })).ok, true);
   const saved = await saveFile(doc, { file: f.id });
   assert.equal(saved.ok, true, JSON.stringify(saved));
-  assert.deepEqual([saved.file, saved.fileName, saved.path, saved.full_path, saved.bytes, saved.renamed, saved.already], [f.id, 'jump.wav', 'aic-outputs/jump.wav', path.join(dir, 'aic-outputs', 'jump.wav'), wav(1).length, false, undefined]);
+  assert.deepEqual([saved.file, saved.fileName, saved.path, saved.full_path, saved.bytes, saved.renamed, saved.already], [f.id, 'jump.wav', `${SCREEN}/jump.wav`, path.join(dir, ...SCREEN.split('/'), 'jump.wav'), wav(1).length, false, undefined]);
   assert.equal(saved.mediaType, 'audio/wav');
   assert.ok(fs.readFileSync(saved.full_path).equals(wav(1)));
   // 다시 저장해도 같은 바이트면 다시 쓰지 않고 그 경로를 준다(사본이 늘지 않는다)
   const again = await saveFile(doc, { file: f.id });
-  assert.deepEqual([again.ok, again.path, again.already], [true, 'aic-outputs/jump.wav', true]);
-  assert.deepEqual(fs.readdirSync(path.join(dir, 'aic-outputs')), ['jump.wav']);
+  assert.deepEqual([again.ok, again.path, again.already], [true, `${SCREEN}/jump.wav`, true]);
+  assert.deepEqual(fs.readdirSync(path.join(dir, ...SCREEN.split('/'))), ['jump.wav']);
+  assert.equal(fs.existsSync(path.join(dir, 'aic-outputs')), false, '화면의 저장은 aic-outputs 에 쓰지 않는다');
   // 이름을 주면 코어가 정리한 그 이름이다
   const named = await saveFile(doc, { file: f.id, name: 'sounds/점프.WAV' });
-  assert.deepEqual([named.fileName, named.path], ['점프.wav', 'aic-outputs/점프.wav']);
+  assert.deepEqual([named.fileName, named.path], ['점프.wav', `${SCREEN}/점프.wav`]);
   // 사람이 고친 같은 이름의 파일은 덮어쓰지 않는다
-  fs.writeFileSync(path.join(dir, 'aic-outputs', 'jump.wav'), 'edited by the person');
+  fs.writeFileSync(path.join(dir, ...SCREEN.split('/'), 'jump.wav'), 'edited by the person');
   const renamed = await saveFile(doc, { file: f.id });
-  assert.deepEqual([renamed.path, renamed.renamed], ['aic-outputs/jump (2).wav', true]);
-  assert.equal(fs.readFileSync(path.join(dir, 'aic-outputs', 'jump.wav'), 'utf8'), 'edited by the person');
+  assert.deepEqual([renamed.path, renamed.renamed], [`${SCREEN}/jump (2).wav`, true]);
+  assert.equal(fs.readFileSync(path.join(dir, ...SCREEN.split('/'), 'jump.wav'), 'utf8'), 'edited by the person');
   // 그 화면의 record 가 가리키지 않는 파일은 내려받기처럼 거절하고 쓰지 않는다
   const other = await upload(doc, 'other.wav', wav(2));
   const unused = await saveFile(doc, { file: other.id });
   assert.deepEqual([unused.ok, unused.error, unused.reason], [false, 'PERMISSION_DENIED', 'file_not_used']);
-  assert.equal(fs.existsSync(path.join(dir, 'aic-outputs', 'other.wav')), false);
+  assert.equal(fs.existsSync(path.join(dir, ...SCREEN.split('/'), 'other.wav')), false);
   // AI 키는 폴더 경로를 쓰지 못한다. 틀린 모양은 거절이다
   assert.equal((await saveFile(doc, { file: f.id }, aiKey)).status, 403);
   assert.equal((await saveFile(doc, { file: 3 })).error, 'INVALID_INPUT');
@@ -132,7 +135,7 @@ test('작업의 파일 저장: 이미 작업 폴더에 있는 큰 파일(aic-fil
   await op(doc, [{ op: 'note.add', input: { text: clip.id } }]);
   const out = await saveFile(doc, { file: clip.id, name: 'final.mp4' });
   assert.deepEqual([out.ok, out.already, out.path, out.fileName, out.full_path], [true, true, 'aic-files/clip.mp4', 'clip.mp4', path.join(dir, 'aic-files', 'clip.mp4')], JSON.stringify(out));
-  assert.equal(fs.existsSync(path.join(dir, 'aic-outputs')), false, 'aic-outputs 에 사본을 만들지 않는다');
+  assert.equal(fs.existsSync(path.join(dir, 'aic-screens')), false, '화면의 폴더에 사본을 만들지 않는다');
   // 폴더의 파일이 없어졌으면 그렇다고 거절한다
   fs.rmSync(path.join(dir, 'aic-files', 'clip.mp4'));
   const gone = await saveFile(doc, { file: clip.id });
@@ -150,12 +153,12 @@ test('결과물 저장(POST .../folder/save { output, requireFolder }): 폴더�
   const dir = path.join(outside, 'output-save');
   assert.equal((await api(`/api/documents/${doc}/folder`, { path: dir })).ok, true);
   const first = await saveFile(doc, { output: out1.output, requireFolder: true });
-  assert.deepEqual([first.ok, first.path, first.full_path, first.renamed], [true, 'aic-outputs/files.svg', path.join(dir, 'aic-outputs', 'files.svg'), false], JSON.stringify(first));
+  assert.deepEqual([first.ok, first.path, first.full_path, first.renamed], [true, `${SCREEN}/files.svg`, path.join(dir, ...SCREEN.split('/'), 'files.svg'), false], JSON.stringify(first));
   // 같은 결과물을 다시, 그리고 같은 내용의 새 결과물을 저장해도 같은 이름에 쓴다
-  assert.equal((await saveFile(doc, { output: out1.output, requireFolder: true })).path, 'aic-outputs/files.svg');
+  assert.equal((await saveFile(doc, { output: out1.output, requireFolder: true })).path, `${SCREEN}/files.svg`);
   const out2 = await api(`/api/documents/${doc}/outputs`, { base: await latestOf(doc), format: 'svg' });
-  assert.equal((await saveFile(doc, { output: out2.output, requireFolder: true })).path, 'aic-outputs/files.svg');
-  assert.deepEqual(fs.readdirSync(path.join(dir, 'aic-outputs')), ['files.svg']);
+  assert.equal((await saveFile(doc, { output: out2.output, requireFolder: true })).path, `${SCREEN}/files.svg`);
+  assert.deepEqual(fs.readdirSync(path.join(dir, ...SCREEN.split('/'))), ['files.svg']);
   // 10MB 를 넘어 폴더에만 쓴 결과물(시험은 기준을 낮춘다)은 사본을 쓰지 않고 그 경로다
   const before = engine.fileLimits;
   engine.fileLimits = { ...before, largeBytes: 10 };
@@ -165,9 +168,9 @@ test('결과물 저장(POST .../folder/save { output, requireFolder }): 폴더�
   } finally {
     engine.fileLimits = before;
   }
-  assert.equal(bigOut.path, 'aic-outputs/page.html', JSON.stringify(bigOut));
+  assert.equal(bigOut.path, `${SCREEN}/page.html`, JSON.stringify(bigOut));
   const already = await saveFile(doc, { output: bigOut.output, requireFolder: true });
-  assert.deepEqual([already.ok, already.already, already.path], [true, true, 'aic-outputs/page.html']);
+  assert.deepEqual([already.ok, already.already, already.path], [true, true, `${SCREEN}/page.html`]);
 });
 
 // ---- 화면: host.js 의 downloadFile, saveOutput, 결과물 탭의 [폴더에 저장] ----
@@ -186,7 +189,7 @@ function screen(doc: string, dialog: (d: { extra: string; input: { value: string
     slice('function refusalText(res) {', '\n/** 저장소의 알림(StorageView'),
     slice('async function downloadWorkFile(', '\nconst fileBand'),
     slice('async function chooseWorkFolder(doc, opts = {}) {', '\n/**\n * 작업 폴더를 이 컴퓨터의 파일 관리자로 연다'),
-    slice('/**\n * 결과물 하나를 작업 폴더의 aic-outputs 에 사본으로 쓴다', '\nfunction renderOutputs() {'),
+    slice('/**\n * 결과물 하나를 작업 폴더 안의 그 결과물을 낸 화면의 폴더', '\nfunction renderOutputs() {'),
     `const METHODS = {${slice('  downloadFile(params) {\n    return downloadWorkFile(documentId', '  /**\n   * 화면에서 지금 고른 것을 알린다')}${slice('  async saveOutput(params) {', '\n  },\n')}\n  },\n};`,
   ].join('\n');
   const seen = {
@@ -233,7 +236,7 @@ function screen(doc: string, dialog: (d: { extra: string; input: { value: string
   return { env, seen, run };
 }
 
-test('호스트 화면: 폴더가 없으면 downloadFile 과 saveOutput 이 작업 폴더 창을 먼저 열고, 닫으면 아무것도 저장하지 않으며, 폴더를 정하면 그 폴더의 aic-outputs 에 저장한다. 브라우저로 내려받지 않는다', async () => {
+test('호스트 화면: 폴더가 없으면 downloadFile 과 saveOutput 이 작업 폴더 창을 먼저 열고, 닫으면 아무것도 저장하지 않으며, 폴더를 정하면 그 폴더 안의 이 화면의 폴더에 저장한다. 브라우저로 내려받지 않는다', async () => {
   const doc = await work('화면 저장');
   const f = await upload(doc, 'jump.wav', wav(4));
   await op(doc, [{ op: 'note.add', input: { text: f.id } }]);
@@ -261,27 +264,28 @@ test('호스트 화면: 폴더가 없으면 downloadFile 과 saveOutput 이 작�
   // 2. 폴더를 정하면 이어서 저장한다
   setFolder = true;
   const file = await run(`METHODS.downloadFile({ file: '${f.id}', fileName: 'Jump.wav' })`);
-  assert.deepEqual(file, { ok: true, fileName: 'Jump.wav', bytes: wav(4).length, mediaType: 'audio/wav', path: 'aic-outputs/Jump.wav', savedTo: 'folder' });
+  assert.deepEqual(file, { ok: true, fileName: 'Jump.wav', bytes: wav(4).length, mediaType: 'audio/wav', path: `${SCREEN}/Jump.wav`, savedTo: 'folder' });
   assert.equal((await api(`/api/documents/${doc}/folder`)).folder, dir, '창에서 정한 폴더');
-  assert.ok(fs.readFileSync(path.join(dir, 'aic-outputs', 'Jump.wav')).equals(wav(4)));
-  // 상태 줄에 전체 경로와 [폴더 열기](aic-outputs)
+  assert.ok(fs.readFileSync(path.join(dir, ...SCREEN.split('/'), 'Jump.wav')).equals(wav(4)));
+  // 상태 줄에 전체 경로와 [폴더 열기](이 화면의 폴더. 경로는 코어가 인스턴스로 짓는다)
   const st = seen.statuses.at(-1)!;
-  assert.equal(st.text, `Jump.wav 을 작업 폴더에 저장했습니다: ${path.join(dir, 'aic-outputs', 'Jump.wav')}`);
+  assert.equal(st.text, `Jump.wav 을 작업 폴더에 저장했습니다: ${path.join(dir, ...SCREEN.split('/'), 'Jump.wav')}`);
   assert.equal(st.action?.label, '폴더 열기');
   st.action!.run();
-  assert.deepEqual(seen.opened, [[doc, 'aic-outputs']]);
+  assert.deepEqual(seen.opened, [[doc, undefined, 'p1']]);
+  assert.equal(st.action?.attrs['data-status-folder-open'], 'screen:p1');
 
   // 3. 폴더가 있으면 창을 열지 않고 저장한다
   const dialogs = seen.dialogs.length;
   const saved = await run(`METHODS.saveOutput({ base: '${base}', format: 'svg' })`);
   assert.equal(saved.ok, true, JSON.stringify(saved));
-  assert.deepEqual([saved.fileName, saved.path, saved.savedTo], ['files.svg', 'aic-outputs/files.svg', 'folder']);
+  assert.deepEqual([saved.fileName, saved.path, saved.savedTo], ['files.svg', `${SCREEN}/files.svg`, 'folder']);
   assert.ok(saved.output && saved.artifact, '결과물 id 와 결과물도 준다');
-  assert.equal(seen.statuses.at(-1)!.text, `files.svg 을 작업 폴더에 저장했습니다: ${path.join(dir, 'aic-outputs', 'files.svg')}`);
+  assert.equal(seen.statuses.at(-1)!.text, `files.svg 을 작업 폴더에 저장했습니다: ${path.join(dir, ...SCREEN.split('/'), 'files.svg')}`);
   // 다시 저장해도 사본이 늘지 않는다
-  assert.equal((await run(`METHODS.saveOutput({ base: '${base}', format: 'svg' })`)).path, 'aic-outputs/files.svg');
-  assert.equal((await run(`METHODS.downloadFile({ file: '${f.id}', fileName: 'Jump.wav' })`)).path, 'aic-outputs/Jump.wav');
-  assert.deepEqual(fs.readdirSync(path.join(dir, 'aic-outputs')).sort(), ['Jump.wav', 'files.svg']);
+  assert.equal((await run(`METHODS.saveOutput({ base: '${base}', format: 'svg' })`)).path, `${SCREEN}/files.svg`);
+  assert.equal((await run(`METHODS.downloadFile({ file: '${f.id}', fileName: 'Jump.wav' })`)).path, `${SCREEN}/Jump.wav`);
+  assert.deepEqual(fs.readdirSync(path.join(dir, ...SCREEN.split('/'))).sort(), ['Jump.wav', 'files.svg']);
   assert.equal(seen.dialogs.length, dialogs, '폴더가 있으면 창을 열지 않는다');
   assert.equal(seen.downloads, 0, '브라우저로 내려받지 않는다');
 
@@ -316,8 +320,8 @@ test('호스트 화면: 결과물 탭의 [폴더에 저장] 도 폴더가 없으
   assert.equal((await api(`/api/documents/${doc}/folder`)).folder, null);
   answer = 'set';
   await save();
-  assert.equal(seen.statuses.at(-1)!.text, `files.svg 을 작업 폴더에 저장했습니다: ${path.join(dir, 'aic-outputs', 'files.svg')}`);
-  assert.ok(fs.existsSync(path.join(dir, 'aic-outputs', 'files.svg')));
+  assert.equal(seen.statuses.at(-1)!.text, `files.svg 을 작업 폴더에 저장했습니다: ${path.join(dir, ...SCREEN.split('/'), 'files.svg')}`);
+  assert.ok(fs.existsSync(path.join(dir, ...SCREEN.split('/'), 'files.svg')));
   assert.equal(seen.downloads, 0);
 });
 

@@ -28,6 +28,7 @@ import type { ProjectFail, ProjectResult } from '@aic/plugin-sdk';
 import { AicError, pluginPending, pluginSnapshot, removedLine, switchText, type Engine, type RequestContext } from '../engine/engine.ts';
 import { conceptSelectionLine, pickLines } from '../concept/concept.ts';
 import { pluginFileFacts } from '../files/files.ts';
+import { SCREENS_DIR, type FolderChange } from '../files/folder.ts';
 import { connectionInfos, type ConnectionInfo } from '../link/connections.ts';
 import { linkSummary } from '../link/links.ts';
 import { relayCauses, relayHeadline, relayLine, relayMarks, relayMarksAnd, relayRelations, relayWrapped } from '../link/relay-marks.ts';
@@ -150,6 +151,11 @@ export interface ChangesRead {
   conflicts: Conflict[];
   editing: EditingInfo;
   switch_proposal?: SwitchProposalView;
+  /**
+   * 다른 참여자가 이 작업의 작업 폴더를 정하거나 바꾼 것을 아직 읽지 않았으면 그 알림(work-folder.md 12절 34번). path 는 이 컴퓨터의 새 경로다.
+   * 화면의 폴더(screen_folder)도 그 안으로 함께 바뀐다. 한 번 읽으면 다시 싣지 않는다.
+   */
+  work_folder?: { path: string; by: string; message: string };
   text: string;
 }
 
@@ -710,7 +716,10 @@ export class Reads {
   /** since 뒤의 새 변경과, 그 전부터 남아 있는 내 변경을 나눠 돌려준다(011 11.1절). */
   async readChanges(ctx: RequestContext, since: RevisionId | null = null): Promise<ChangesRead> {
     if (since !== null && !isRevisionId(since)) throw new AicError('INVALID_INPUT', 'since must be a revision id such as h17');
-    return this.tx(ctx, async (tx) => {
+    // 다른 참여자가 작업 폴더를 정하거나 바꾼 것(work-folder.md 12절 34번). 메모리에만 있다. 답을 다 만든 뒤 읽은 것으로 적는다
+    const folders = this.engine.workFolders;
+    const folderChange = folders ? await folders.folderChangeFor(ctx.documentId, ctx.participant).catch(() => null) : null;
+    const read = await this.tx(ctx, async (tx) => {
       this.engine.cursors.reread(ctx.documentId, ctx.participant, ctx.connection);
       if (since !== null && !(await tx.revisionInfo(since))) throw new AicError('INVALID_INPUT', `${since} is not in this work`);
       const sinceSeq = since ? revisionSeq(since) : 0;
@@ -767,13 +776,27 @@ export class Reads {
         }
       } else lines.push('New changes: none');
       if (myEarlierPending.length) lines.push('My changes left from before', ...(await this.pendingText(tx, myEarlierPending, false)));
-      if (notices.length) lines.push('Notices', ...notices.map((n) => `- ${n.message}`));
+      const folder = folderChange ? { path: folderChange.folder, by: await this.name(tx, folderChange.by), message: folderChangeText(folderChange, await this.name(tx, folderChange.by)) } : null;
+      if (notices.length || folder) lines.push('Notices', ...notices.map((n) => `- ${n.message}`), ...(folder ? [`- ${folder.message}`] : []));
       if (conflicts.length) lines.push('Conflicts the person must choose', ...(await this.conflictLines(tx, conflicts)));
       lines.push(await this.selectionLine(tx));
       // 사람이 화면에서 고르기만 하고 보내지 않은 것이 있으면 알린다(032 30절 11번). 내용은 read_selection 이 읽는다
       lines.push(...(await pickLines(this.engine, tx)));
-      return { latest, since, newChanges, myEarlierPending, notices, conflicts, editing, ...(proposal ? { switch_proposal: proposal } : {}), text: lines.join('\n') };
+      return {
+        latest,
+        since,
+        newChanges,
+        myEarlierPending,
+        notices,
+        conflicts,
+        editing,
+        ...(proposal ? { switch_proposal: proposal } : {}),
+        ...(folder ? { work_folder: folder } : {}),
+        text: lines.join('\n'),
+      };
     });
+    if (folders && folderChange) folders.folderChangeRead(ctx.documentId, ctx.participant, folderChange.seq);
+    return read;
   }
 
   /** 호스트 화면의 위쪽 줄과 옮기기 띠(032 10.3절). 인스턴스, 편집 인스턴스, 열린 제안, 마지막 옮김. */
@@ -1152,6 +1175,15 @@ export const LINK_GUIDE =
   'An external connection instance (aic.link) has no concept operations. While the editing instance is an external connection, only memos and work intent (core. operations) can be used. Before sending, read that tool\'s supported scope with read_link. Send an output with send_artifact, and for a representation already made, compare with update_representation as dry_run and then update. Get the results and what the person edited with observe_representation, and read them with read_reports. Send, update and observe work only while that external connection instance is the editing instance, so switch to it first with propose_switch. To edit the concept, switch to a concept instance with propose_switch.';
 
 /** 낮은 코드로 읽을 때의 안내(033 4.3절). */
+/**
+ * 작업 폴더를 정하거나 바꾼 알림의 글(read_changes, work-folder.md 12절 34번). 새 경로와, 화면의 폴더가 그 안으로 함께 바뀐다는 것과, 파일은 옮기지
+ * 않았다는 것을 적는다. who 는 정한 참여자의 이름이다.
+ */
+function folderChangeText(c: FolderChange, who: string): string {
+  const how = c.defaulted ? `${who} kept the default work folder` : `${who} set the work folder`;
+  return `${how} of this work on this computer: ${c.folder}. The screen folders (screen_folder in describe_document) are now inside it, under ${SCREENS_DIR}/. AIC did not move any file. Write files you make for a screen in its new screen_folder.full_path`;
+}
+
 function olderText(content: InstanceContent, plugin: LoadedPlugin): string {
   return `This work was written with ${content.package} ${content.version} and the core now has ${plugin.manifest.version}, so not all of its content may be shown`;
 }

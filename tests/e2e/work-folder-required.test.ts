@@ -227,9 +227,10 @@ test('POST .../folder/default: AI 키는 403, GET 은 405, 폴더 기능이 없�
   assert.equal(fs.existsSync(defaultDir(doc)), false);
 });
 
-test('AI 의 안내: work_folder.path 가 있으면 스스로 만든 파일을 그 안에 먼저 쓰고 add_file 로 넣으며, 임시 폴더를 쓰지 않는다', () => {
-  assert.ok(GUIDE.includes('When work_folder.path is set, write anything you make yourself (an mp4, a wav, a picture) inside work_folder.path first, then add it with add_file. Never use a temp folder.'), GUIDE);
-  assert.ok(GUIDE.includes('work_folder.required: true means a screen of the work needs the folder'), GUIDE);
+test('AI 의 안내: 화면을 위해 스스로 만든 파일은 그 화면의 폴더(screen_folder.full_path)에 먼저 쓰고 add_file 로 넣으며, 임시 폴더를 쓰지 않는다. 폴더가 꼭 있어야 하는 작업은 늘 폴더가 있다', () => {
+  // 12절 33번에서 work_folder.path 대신 화면의 폴더에 쓰게 바꾸었다
+  assert.ok(GUIDE.includes('Write anything you make for a screen (an mp4, a wav, a picture) inside its screen_folder.full_path first (create the folder if it is not there yet), then add it with add_file. Never use a temp folder.'), GUIDE);
+  assert.ok(GUIDE.includes('A work with a screen that needs a folder (work_folder.required: true) always has one.'), GUIDE);
 });
 
 // ---- 화면(host.js) ----

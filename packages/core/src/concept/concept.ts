@@ -25,7 +25,7 @@ import type { StateView } from '../history/history.ts';
 import type { Reads } from '../reads/reads.ts';
 import { rasterDimensions } from '../files/detect.ts';
 import { checkMergedSize, copyOutput, FILE_ID, fileIdsInState, folderOnlyOutput, latestFolderOutputs, pluginFileFacts, watchedOutput, WorkFiles, type FileSource } from '../files/files.ts';
-import { commitOf, freeName, mismatchError, OUTPUTS_DIR, relativeOf, writeAtomic, type WorkFolders } from '../files/folder.ts';
+import { commitOf, freeName, mismatchError, OUTPUTS_DIR, relativeOf, SCREENS_DIR, writeAtomic, type WorkFolders } from '../files/folder.ts';
 import { ASSET_KEY, dataMediaType, mergeCounts, mergedStream, replaceTokens } from '../files/merge.ts';
 import { sizeText } from '../files/reduce.ts';
 import { OUTSIDE_LIMITS, outsideText } from '../link/outside.ts';
@@ -102,6 +102,9 @@ export function outputItem(o: OutputRow): OutputListItem {
 }
 
 const sameMedia = (a: unknown, b: string) => typeof a === 'string' && a.replace(/\s+/g, '').toLowerCase() === b.replace(/\s+/g, '').toLowerCase();
+
+/** 코어가 결과 파일과 결과물의 사본을 쓰는 곳(aic-outputs/ 와 화면의 폴더 aic-screens/, work-folder.md 12절 33번) 안의 경로인가. */
+const outputPlace = (rel: string) => rel.startsWith(`${OUTPUTS_DIR}/`) || rel.startsWith(`${SCREENS_DIR}/`);
 
 /** 플러그인의 renderOutput 이 svg 를 내는지. 코드 digest 마다 한 번 본다. */
 const svgCache = new Map<string, boolean>();
@@ -654,19 +657,31 @@ export class ConceptScreens {
   }
 
   /**
-   * 결과 파일이나 결과물의 사본을 작업 폴더의 aic-outputs/ 에 쓴다(work-folder.md 9절 1번, 3번, 15절 3번, 4번). 같은 이름의 파일이 있으면, 그 파일이
-   * 코어가 그 경로에 마지막에 쓴 digest 그대로일 때만 덮어쓴다(폴더에만 둔 결과 파일이든 사본이든). 그 내용은 기록이나 DB 로 다시 만들 수 있기
-   * 때문이다. 다르면(사람이 고친 파일이거나 코어가 모르는 파일) 덮어쓰지 않고 " (2)" 처럼 번호를 붙인 이름에 쓴다(5절 6번, 12절 14번). 임시 이름에
-   * 다 쓴 뒤 이름을 바꾼다(3절 5번). 폴더가 아직 없으면 기본 폴더를 만든다.
+   * 결과 파일이나 결과물의 사본을 작업 폴더에 쓴다(work-folder.md 9절 1번, 3번, 15절 3번, 4번). 쓰는 곳은 그 결과물을 낸 화면(instance)의 폴더
+   * (aic-screens/<플러그인 id>/<인스턴스 id>/, 12절 33번)이고, 화면의 폴더를 지을 수 없는 화면(외부 연결, 없는 인스턴스)이면 aic-outputs/ 다(sub).
+   * 같은 이름의 파일이 있으면, 그 파일이 코어가 그 경로에 마지막에 쓴 digest 그대로일 때만 덮어쓴다(폴더에만 둔 결과 파일이든 사본이든). 그 내용은
+   * 기록이나 DB 로 다시 만들 수 있기 때문이다. 다르면(사람이 고친 파일이거나 코어가 모르는 파일) 덮어쓰지 않고 " (2)" 처럼 번호를 붙인 이름에
+   * 쓴다(5절 6번, 12절 14번). 임시 이름에 다 쓴 뒤 이름을 바꾼다(3절 5번). 폴더가 아직 없으면 기본 폴더를 만든다.
    */
   private async writeToFolder(
     ctx: RequestContext,
     folders: WorkFolders,
     fileName: string,
     body: Buffer | Readable,
-  ): Promise<{ path: string; fileName: string; digest: string; bytes: number; renamed: boolean; commit: string | null }> {
-    const folder = await folders.ensure(ctx.documentId);
-    const dir = await folders.place(folder, OUTPUTS_DIR);
+    instance: RecordId | null,
+  ): Promise<{ path: string; fileName: string; digest: string; bytes: number; renamed: boolean; commit: string | null; sub: string }> {
+    let folder: string;
+    let dir: string;
+    let sub: string;
+    try {
+      // id 를 경로로 쓸 수 없으면 폴더를 만들기 전에 거절한다
+      sub = (await folders.screenFolder(ctx.documentId, instance)) ?? OUTPUTS_DIR;
+      folder = await folders.ensure(ctx.documentId);
+      dir = await folders.place(folder, sub);
+    } catch (e) {
+      if (!Buffer.isBuffer(body)) body.destroy();
+      throw e;
+    }
     const last = new Map(this.latestInFolder(await this.tx(ctx, (tx) => tx.outputs())).map((o) => [o.path.toLowerCase(), o]));
     const free = await freeName(dir, fileName, async (file) => {
       const o = last.get(relativeOf(folder, file).toLowerCase());
@@ -675,7 +690,19 @@ export class ConceptScreens {
     const target = path.join(dir, free.name);
     const w = await writeAtomic(target, body);
     await folders.remember(target, w.digest);
-    return { path: relativeOf(folder, target), fileName: free.name, digest: w.digest, bytes: w.bytes, renamed: free.renamed, commit: commitOf(folder) };
+    return { path: relativeOf(folder, target), fileName: free.name, digest: w.digest, bytes: w.bytes, renamed: free.renamed, commit: commitOf(folder), sub };
+  }
+
+  /**
+   * 폴더에 쓴 결과 파일이나 사본을 그 경로에 다시 쓸 곳([다시 만들기], [DB 에서 다시 쓰기]). 경로의 모양과, 있는 파일이면 그 실제 경로가 폴더 안인지
+   * 본다. 코어가 결과 파일을 쓰는 곳(aic-outputs/ 와 화면의 폴더 aic-screens/)이 아니면 거절한다. 위 폴더가 없으면 만들고 그 실제 경로가 폴더 안인지
+   * 본다(place).
+   */
+  private async rewriteTarget(folders: WorkFolders, folder: string, rel: string): Promise<string> {
+    await folders.resolve(folder, rel);
+    if (!outputPlace(rel)) throw new AicError('INVALID_STATE', `${rel} is not in ${OUTPUTS_DIR}/ or ${SCREENS_DIR}/`, 'folder_path_unsafe');
+    const dir = await folders.place(folder, path.posix.dirname(rel));
+    return path.join(dir, path.posix.basename(rel));
   }
 
   /**
@@ -713,12 +740,7 @@ export class ConceptScreens {
     const set = await folders.folderOf(ctx.documentId);
     if (!set) throw new AicError('INVALID_STATE', 'No work folder is set for this work on this computer', 'folder_not_set');
     const folder = await folders.realFolder(set);
-    // 경로의 모양과, 있는 파일이면 그 실제 경로가 폴더 안인지 본다
-    await folders.resolve(folder, o.path!);
-    if (!o.path!.startsWith(`${OUTPUTS_DIR}/`)) throw new AicError('INVALID_STATE', `${o.path} is not in ${OUTPUTS_DIR}/`, 'folder_path_unsafe');
-    const dir = await folders.place(folder, OUTPUTS_DIR);
-    const target = path.join(dir, ...o.path!.split('/').slice(1));
-    await fs.promises.mkdir(path.dirname(target), { recursive: true });
+    const target = await this.rewriteTarget(folders, folder, o.path!);
     const made = await this.remakeBody(ctx, o, text);
     const w = await writeAtomic(target, made.body);
     await folders.remember(target, w.digest);
@@ -755,8 +777,9 @@ export class ConceptScreens {
   }
 
   /**
-   * DB 의 결과물을 작업 폴더의 aic-outputs/ 에 사본으로 쓴다(work-folder.md 2절 13번, 15절 4번, rawdev 2026-12-03 "사용자가 ai 결과물을 저장하고 싶으면
-   * 작업 폴더에 저장해"). 사람의 [폴더에 저장](POST .../folder/save, 사람의 키로만)과 AI 의 save_output(to_folder, output)이 부른다. 원본은 DB 에 남는다.
+   * DB 의 결과물을 작업 폴더에 사본으로 쓴다(work-folder.md 2절 13번, 15절 4번, rawdev 2026-12-03 "사용자가 ai 결과물을 저장하고 싶으면 작업 폴더에
+   * 저장해"). 쓰는 곳은 그 결과물을 낸 화면(OutputRow.instance)의 폴더다(12절 33번). 사람의 [폴더에 저장](POST .../folder/save, 사람의 키로만)과 AI 의
+   * save_output(to_folder, output)이 부른다. 원본은 DB 에 남는다.
    * 바이트는 내려받기와 같다(파일을 가리키는 결과물은 원본을 합친다). 이름은 결과물의 이름이고, 덮어쓰기와 " (2)" 는 writeToFolder 가 정한다. 폴더가
    * 아직 없으면 기본 폴더를 만든다. 사본은 이 컴퓨터의 것으로 결과물의 줄에 적고(OutputRow.copies, 한 컴퓨터에 하나), 경로마다 가장 나중의 것을
    * 지켜본다(15절 5번). 이미 폴더에만 둔 결과물(10MB 를 넘는 것, 1.0.0 과 1.1.0 이 쓴 것)은 사본을 쓰지 않고 그 경로를 돌려준다(already).
@@ -776,7 +799,7 @@ export class ConceptScreens {
     }
     const file = await this.outputFile(ctx, id);
     if (!file) throw new AicError('INVALID_STATE', `The content of output ${id} is not in this storage, so no copy was written`, 'output_missing');
-    const written = await this.writeToFolder(ctx, folders, o.fileName, file.body);
+    const written = await this.writeToFolder(ctx, folders, o.fileName, file.body, o.instance);
     const copy: OutputCopy = { computer: folders.computer, path: written.path, digest: written.digest, bytes: written.bytes, at: new Date().toISOString(), ...(written.commit ? { commit: written.commit } : {}) };
     await this.tx(ctx, async (tx) => {
       const cur = await tx.output(id);
@@ -787,7 +810,7 @@ export class ConceptScreens {
     this.engine.onNotice(ctx.documentId, 'output', id);
     const full = await folders.fullPath(ctx.documentId, written.path);
     const renamed = written.renamed
-      ? `. A different file named ${o.fileName} was already in ${OUTPUTS_DIR}/ (changed outside AIC, or not written by AIC), so it was not overwritten and the copy was written as ${written.fileName}`
+      ? `. A different file named ${o.fileName} was already in ${written.sub}/ (changed outside AIC, or not written by AIC), so it was not overwritten and the copy was written as ${written.fileName}`
       : '';
     return {
       output: id,
@@ -826,12 +849,7 @@ export class ConceptScreens {
     const set = await folders.folderOf(ctx.documentId);
     if (!set) throw new AicError('INVALID_STATE', 'No work folder is set for this work on this computer', 'folder_not_set');
     const folder = await folders.realFolder(set);
-    // 경로의 모양과, 있는 파일이면 그 실제 경로가 폴더 안인지 본다
-    await folders.resolve(folder, copy.path);
-    if (!copy.path.startsWith(`${OUTPUTS_DIR}/`)) throw new AicError('INVALID_STATE', `${copy.path} is not in ${OUTPUTS_DIR}/`, 'folder_path_unsafe');
-    const dir = await folders.place(folder, OUTPUTS_DIR);
-    const target = path.join(dir, ...copy.path.split('/').slice(1));
-    await fs.promises.mkdir(path.dirname(target), { recursive: true });
+    const target = await this.rewriteTarget(folders, folder, copy.path);
     const file = await this.outputFile(ctx, id);
     if (!file) throw new AicError('INVALID_STATE', `The content of output ${id} is not in this storage, so the copy was not written again`, 'output_missing');
     const w = await writeAtomic(target, file.body);
@@ -936,15 +954,15 @@ export class ConceptScreens {
           summary: `File ${id}: ${fileName} (${bytes} bytes${pixels}, base ${made.latest}${made.look ? `, view ${JSON.stringify(made.look)}` : ''})`,
         };
       };
-      // 바이트가 10MB(largeBytes) 를 넘는 결과물은 DB 에 들어갈 수 없으므로 작업 폴더의 aic-outputs/ 에만 쓰고, DB 에는 그 사실과 다시 만들 글만
-      // 둔다(work-folder.md 2절 14번, 15절 3번). 견주는 바이트는 DB 가 지닐 것(PNG 의 바이트, 글)이다. 파일을 가리키는 결과물은 글과 파일 목록만 DB 에
-      // 두므로 지금처럼 DB 다. 보관 작업은 원래 작업의 폴더에 쓰고, 폴더가 정해지지 않았으면 기본 폴더를 이때 만든다(2절 11번). 폴더 기능이 없는 코어는
-      // 지금처럼 DB 에 둔다
+      // 바이트가 10MB(largeBytes) 를 넘는 결과물은 DB 에 들어갈 수 없으므로 작업 폴더의 그 화면의 폴더(aic-screens/<플러그인 id>/<인스턴스 id>/, 12절
+      // 33번)에만 쓰고, DB 에는 그 사실과 다시 만들 글만 둔다(work-folder.md 2절 14번, 15절 3번). 견주는 바이트는 DB 가 지닐 것(PNG 의 바이트, 글)이다.
+      // 파일을 가리키는 결과물은 글과 파일 목록만 DB 에 두므로 지금처럼 DB 다. 보관 작업은 원래 작업의 폴더에 쓰고, 폴더가 정해지지 않았으면 기본
+      // 폴더를 이때 만든다(2절 11번). 폴더 기능이 없는 코어는 지금처럼 DB 에 둔다
       const folders = this.engine.workFolders;
       const large = (bytes: number) => folders !== null && bytes > this.engine.fileLimits.largeBytes;
       const storeInFolder = async (made: Awaited<ReturnType<typeof prepare>>, file: { body: Buffer | Readable; width?: number; height?: number }) => {
         const name = file.width ? safeFileName(`${String(made.fileName ?? '').replace(/\.svg$/i, '')}-${file.width}x${file.height}`, format) : safeFileName(made.fileName, format);
-        const written = await this.writeToFolder(ctx, folders!, name, file.body);
+        const written = await this.writeToFolder(ctx, folders!, name, file.body, made.inst);
         return this.tx(ctx, async (tx) => {
           const id = await tx.nextId('out');
           const text = await tx.putBlob(made.content);
@@ -969,7 +987,7 @@ export class ConceptScreens {
           created = id;
           const pixels = file.width ? `, ${file.width}×${file.height}` : '';
           const renamed = written.renamed
-            ? `. A different file named ${name} was already in ${OUTPUTS_DIR}/ (changed outside AIC, or not written by AIC), so it was not overwritten and this was saved as ${written.fileName}`
+            ? `. A different file named ${name} was already in ${written.sub}/ (changed outside AIC, or not written by AIC), so it was not overwritten and this was saved as ${written.fileName}`
             : '';
           return {
             ok: true as const,

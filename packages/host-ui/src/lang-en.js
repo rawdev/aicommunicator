@@ -1277,8 +1277,8 @@ globalThis.AIC_LANG_EN = {
   '작업 폴더 경로': 'Work folder path',
   '지금 폴더: {folder}': 'Current folder: {folder}',
   '아직 정하지 않았습니다. 처음 파일을 쓸 때 {folder} 를 만듭니다.': 'Not set yet. {folder} is made the first time a file is written.',
-  '이 컴퓨터의 폴더 경로를 입력합니다. 파일은 옮기지 않습니다. AIC 는 그 폴더의 aic-files 와 aic-outputs 폴더에만 씁니다.':
-    'Enter the path of a folder on this computer. Files are not moved. AIC writes only in the aic-files and aic-outputs folders there.',
+  '이 컴퓨터의 폴더 경로를 입력합니다. 파일은 옮기지 않습니다. AIC 는 그 폴더의 aic-files, aic-outputs, aic-screens 폴더에만 씁니다.':
+    'Enter the path of a folder on this computer. Files are not moved. AIC writes only in the aic-files, aic-outputs and aic-screens folders there.',
   '정하기': 'Set',
   '작업 폴더의 경로를 입력하세요': 'Enter the path of the work folder',
   '작업 폴더를 {folder} 로 정했습니다. 기록된 파일 가운데 맞는 것 {matched}개, 없는 것 {missing}개, 바뀐 것 {changed}개입니다. 파일은 옮기지 않았습니다.':
@@ -1286,11 +1286,12 @@ globalThis.AIC_LANG_EN = {
   // 폴더 고르는 창과 사람의 저장(work-folder.md 12절 30번, 31번)
   '찾아보기': 'Browse',
   '고르는 중': 'Choosing',
-  '이 컴퓨터의 폴더 경로를 입력하거나 [찾아보기] 로 고릅니다. 파일은 옮기지 않습니다. AIC 는 그 폴더의 aic-files 와 aic-outputs 폴더에만 씁니다.':
-    'Enter the path of a folder on this computer, or choose one with [Browse]. Files are not moved. AIC writes only in the aic-files and aic-outputs folders there.',
+  '이 컴퓨터의 폴더 경로를 입력하거나 [찾아보기] 로 고릅니다. 파일은 옮기지 않습니다. AIC 는 그 폴더의 aic-files, aic-outputs, aic-screens 폴더에만 씁니다.':
+    'Enter the path of a folder on this computer, or choose one with [Browse]. Files are not moved. AIC writes only in the aic-files, aic-outputs and aic-screens folders there.',
   '폴더 고르는 창을 쓰지 못했습니다: {message}': 'Could not use the folder picker: {message}',
   '폴더 고르는 창이 이미 열려 있습니다. 그 창에서 고르거나 닫은 뒤 다시 누릅니다': 'A folder picker is already open. Choose a folder there or close it, then press again',
-  '저장하려면 먼저 이 작업의 작업 폴더를 정해야 합니다. 정하면 그 폴더의 aic-outputs 에 저장합니다.': 'Set the work folder of this work before saving. The file is saved to aic-outputs in that folder.',
+  '저장하려면 먼저 이 작업의 작업 폴더를 정해야 합니다. 정하면 그 폴더 안의 aic-screens 에 화면마다 나누어 저장합니다.':
+    'Set the work folder of this work before saving. Files are saved in aic-screens in that folder, one folder for each screen.',
   '작업 폴더를 정하지 않아 저장하지 않았습니다': 'Nothing was saved because no work folder was set',
   '작업 폴더를 정하지 못해 저장하지 않았습니다': 'Nothing was saved because the work folder could not be set',
   '작업 폴더에 저장하는 중입니다': 'Saving to the work folder',

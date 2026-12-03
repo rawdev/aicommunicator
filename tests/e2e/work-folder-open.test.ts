@@ -42,6 +42,8 @@ let openResult = true;
 let n = 0;
 const rid = () => `wfopen-${(n += 1)}`;
 const plugins = new Map([fileFixture].map((p) => [p.manifest.id, p]));
+/** 작업의 첫 화면(p1)의 폴더. 그 화면의 결과물과 사본이 든다(work-folder.md 12절 33번). */
+const SCREEN = 'aic-screens/aic.fixture-files/p1';
 const newFolders = (e: Engine) => new WorkFolders(e, { data: dataDir, computer: COMPUTER, settleMs: 150, settleMaxMs: 1200 });
 
 before(async () => {
@@ -249,13 +251,13 @@ test('full_path: save_output 과 add_file 은 작업 폴더의 파일에만 이 
   const saved = await call('save_output', { document: doc, format: 'svg', to_folder: true });
   assert.equal(saved.ok, true, JSON.stringify(saved));
   const folder = fs.realpathSync(path.join(dataDir, 'works', doc));
-  assert.equal(saved.path, 'aic-outputs/files.svg');
-  assert.equal(saved.full_path, path.join(folder, 'aic-outputs', 'files.svg'));
+  assert.equal(saved.path, `${SCREEN}/files.svg`);
+  assert.equal(saved.full_path, path.join(folder, ...SCREEN.split('/'), 'files.svg'));
   assert.ok(fs.existsSync(saved.full_path as string), 'full_path 에 파일이 있다');
   assert.ok(String(saved.summary).endsWith(`. ${AI_SAVED_FOLDER_LINE}`), String(saved.summary));
   // 저장한 파일 목록(결과물 탭)의 줄에는 사본의 상대 경로가 있다
   const listed = (await api(`/api/documents/${doc}/outputs`)).outputs as Array<{ id: string; path?: string; copy?: string }>;
-  assert.deepEqual([listed.find((o) => o.id === saved.output)?.path, listed.find((o) => o.id === saved.output)?.copy], [undefined, 'aic-outputs/files.svg']);
+  assert.deepEqual([listed.find((o) => o.id === saved.output)?.path, listed.find((o) => o.id === saved.output)?.copy], [undefined, `${SCREEN}/files.svg`]);
   // 사람의 화면이 부른 저장은 플러그인 화면으로 가므로 절대 경로를 싣지 않는다(폴더에만 둔 큰 결과물이어도)
   const before = engine.fileLimits;
   engine.fileLimits = { ...before, largeBytes: 100 };
@@ -266,7 +268,7 @@ test('full_path: save_output 과 add_file 은 작업 폴더의 파일에만 이 
     engine.fileLimits = before;
   }
   assert.equal(byScreen.ok, true, JSON.stringify(byScreen));
-  assert.equal(byScreen.path, 'aic-outputs/files.svg');
+  assert.equal(byScreen.path, `${SCREEN}/files.svg`);
   assert.equal(byScreen.full_path, undefined);
   assert.ok(!JSON.stringify(byScreen).includes(folder), '답에 폴더의 절대 경로가 없다');
   // add_file: 폴더 안의 큰 파일은 그 자리, 폴더 밖의 큰 그림은 aic-files/ 로 복사한 곳이 full_path 다
@@ -514,7 +516,8 @@ test('호스트 화면의 위쪽 줄: 작업을 열었고 features.workFolder �
 
 test('AI 의 안내: GUIDE 와 save_output, add_file 의 설명이 full_path 를 사람에게 알리라고 하고, 작업의 파일이 어디 있는지 물으면 work_folder.path 를 주라고 한다. AI 가 폴더를 여는 도구는 없다', async () => {
   assert.ok(GUIDE.includes('After save_output or add_file, when the response has full_path, tell the person that full path so they can find the file'), GUIDE);
-  assert.ok(GUIDE.includes("and give work_folder.path from describe_document for the files in the work folder"), GUIDE);
+  // 작업 폴더의 안내는 GUIDE 의 Work folder 한 단락에 모았다(work-folder.md 12절 34번)
+  assert.ok(GUIDE.includes("say that AIC keeps them (outputs are in the Saved files list of the Outputs tab) and give work_folder.path"), GUIDE);
   const tools = (await ai.listTools()).tools;
   const desc = (name: string) => tools.find((t) => t.name === name)?.description ?? '';
   assert.match(desc('save_output'), /full_path is where it is on this computer/);
