@@ -48,6 +48,10 @@ export const FILE_ID = /^file-[1-9][0-9]*$/;
 export const DIGEST = /^[0-9a-f]{8}$/;
 /** 정지 장면으로 받는 그림. */
 export const FRAME_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+/** 완성 파일(render)로 받는 형식. */
+export const RENDER_TYPES = ['video/mp4'];
+/** 완성 파일의 소리 형식. none 은 소리 트랙이 없는 것이다. */
+export const RENDER_AUDIO = ['aac', 'opus', 'none'] as const;
 
 // --- 숫자와 글 ---
 

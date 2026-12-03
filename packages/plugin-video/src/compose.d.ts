@@ -143,6 +143,8 @@ export function vcItemAt(scene: Scene, x: number, y: number): SceneItem | null;
 export function vcHash(text: string): string;
 export function vcSceneDigest(scene: Scene): string;
 export function vcMomentDigest(cp: ComposeProject, t: number, ix?: ComposeIndex): string;
+export const VC_DIGEST_FIELDS: readonly string[];
+export function vcRenderDigest(cp: ComposeProject): string;
 export function vcFilter(effects: SceneItem['effects'], scale: number): string;
 export function vcWrap(measure: (text: string) => number, text: string, width: number): string[];
 export function vcFont(s: TextStyle): string;

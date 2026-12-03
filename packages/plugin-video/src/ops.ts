@@ -1,21 +1,21 @@
-// 동영상의 조작(docs/ko/plugins/video.md 5절, 13절). 사람의 화면은 source.add, source.probe, frame.add, want.fill, mark.* 만 보내고 나머지는
+// 동영상의 조작(docs/ko/plugins/video.md 5절, 13절). 사람의 화면은 source.add, source.probe, frame.add, want.fill, mark.*, render.set 만 보내고 나머지는
 // AI 가 보낸다(막지는 않는다). 조작마다 입력을 엄격하게 보고, 틀리면 AI 가 고칠 수 있게 받는 값을 적어 거절한다.
 // 클립을 옮기거나 지울 때 ripple 을 주면 뒤의 클립을 당기거나 민다. 같은 줄의 클립은 겹치지 않는다(장면 전환은 겹침이 아니라 이음매에 둔다).
 import { boundAfterOrder, orderBetween, type CallContext, type StateSnapshot } from '@aic/plugin-sdk';
 import type { Change, RecordValue } from '@aic/protocol';
 import { VC_CLIP_PROPS, VC_EFFECT_PROPS, VC_TOUCH, vcClipEnd, vcClipLength, vcR3, vcR4, type SourceMeta } from './compose.js';
-import { buildModel, byIdNumber, clipLabel, keyOf, sourceLabel, trackLabel, type ClipContent, type EffectContent, type FrameContent, type KeyContent, type MarkContent, type Model, type Node, type ProjectContent, type SourceContent, type TrackContent, type TransformContent, type TransitionContent, type WantContent } from './model.ts';
+import { buildModel, byIdNumber, clipLabel, keyOf, renderDigest, sourceLabel, trackLabel, type ClipContent, type EffectContent, type FrameContent, type KeyContent, type MarkContent, type Model, type Node, type ProjectContent, type RenderContent, type SourceContent, type TrackContent, type TransformContent, type TransitionContent, type WantContent } from './model.ts';
 import {
   AUTO_FRAMES, boolInput, CAPTION_STYLE, colorInput, cropInput, DEFAULT_STYLE, DIGEST, easeInput, EFFECT_RANGE, amountInput, effectKindInput, FILE_ID, fitInput, FRAME_TYPES, got, IMAGE_LENGTH, isObject, keyValueInput,
-  many, MAX_BATCH, MAX_CAPTIONS, MAX_FRAMES, MAX_SOURCE_TIME, MAX_TIME, nameInput, noteInput, bodyInput, numInput, onlyKeys, q, regionInput, Reject, sec, STYLE_FIELDS, styleInput, tc, TEXT_LENGTH, timeInput, transitionKindInput, fmt,
+  many, MAX_BATCH, MAX_CAPTIONS, MAX_FRAMES, MAX_SOURCE_TIME, MAX_TIME, nameInput, noteInput, bodyInput, numInput, onlyKeys, q, regionInput, Reject, RENDER_AUDIO, RENDER_TYPES, sec, STYLE_FIELDS, styleInput, tc, TEXT_LENGTH, timeInput, transitionKindInput, fmt,
 } from './values.ts';
 
 type S = StateSnapshot;
 export type Out = { changes: Change[]; summary: string };
 export type Handler = (s: S, input: Record<string, unknown>, id: (k: number) => string, ctx: CallContext) => Out;
 
-const TYPE_WORD: Record<string, string> = { project: 'the project', source: 'a source', track: 'a track', clip: 'a clip', key: 'a keyframe', effect: 'an effect', transition: 'a transition', mark: 'a mark', frame: 'a frame', want: 'a frame request' };
-const PREFIX: Record<string, string> = { project: 'pj', source: 'src', track: 'tk', clip: 'cl', key: 'ky', effect: 'fx', transition: 'tr', mark: 'mk', frame: 'fr', want: 'wt' };
+const TYPE_WORD: Record<string, string> = { project: 'the project', source: 'a source', track: 'a track', clip: 'a clip', key: 'a keyframe', effect: 'an effect', transition: 'a transition', mark: 'a mark', frame: 'a frame', want: 'a frame request', render: 'the finished mp4 record' };
+const PREFIX: Record<string, string> = { project: 'pj', source: 'src', track: 'tk', clip: 'cl', key: 'ky', effect: 'fx', transition: 'tr', mark: 'mk', frame: 'fr', want: 'wt', render: 'rd' };
 
 /** field 는 id 를 받은 입력 칸의 이름이다. types 가 여럿이면 그 가운데 하나다. */
 function need(s: S, v: unknown, types: string | string[], field: string): RecordValue {
@@ -1115,7 +1115,70 @@ export const OPERATIONS: Record<string, Handler> = {
     for (const x of ids) need(s, x, 'frame', 'frames');
     return { changes: ids.map((x) => ({ id: x, type: 'frame', after: null })), summary: `Removed ${many(ids.length, 'frame')}. The picture files stay in the work folder` };
   },
+
+  'render.set': (s, input, id) => {
+    onlyKeys(input, ['file', 'by', 'digest', 'width', 'height', 'fps', 'duration', 'audio'], 'render.set');
+    const m = buildModel(s);
+    if (input.by !== 'screen' && input.by !== 'ai') throw new Reject('INVALID_INPUT', `by is "ai" (you made the mp4 yourself, for example with ffmpeg) or "screen" (the person's screen made it with Make MP4). Got: ${got(input.by)}`);
+    if (m.length <= 0) throw new Reject('INVALID_STATE', 'The timeline is empty, so there is no finished video to record. Place clips first');
+    const file = renderFileInput(s, m, input.file);
+    const now = renderDigest(m);
+    const screen = input.by === 'screen';
+    let digest: string;
+    if (screen) {
+      if (typeof input.digest !== 'string' || !DIGEST.test(input.digest)) throw new Reject('INVALID_INPUT', `digest is the render digest of the edit the screen drew (vcRenderDigest, 8 lowercase hex digits). Got: ${got(input.digest)}`);
+      digest = input.digest;
+    } else {
+      if (input.digest !== undefined) throw new Reject('INVALID_INPUT', 'Leave digest out when by is "ai": the logic records the edit as it is now, the edit you made the file from');
+      digest = now;
+    }
+    // 화면은 만든 값을 모두 보낸다. AI 는 모르면 빼고, 그때는 완성 설정과 완성 영상의 길이로 둔다
+    const given = (k: string, words: string) => {
+      if (input[k] === undefined && screen) throw new Reject('INVALID_INPUT', `${k} is required when by is "screen": ${words}`);
+      return input[k] !== undefined;
+    };
+    const width = given('width', 'pixels of the mp4') ? numInput(input.width, 'width (pixels of the mp4)', 16, 7680, { integer: true }) : m.p.width;
+    const height = given('height', 'pixels of the mp4') ? numInput(input.height, 'height (pixels of the mp4)', 16, 7680, { integer: true }) : m.p.height;
+    const fps = given('fps', 'frames per second of the mp4') ? vcR3(numInput(input.fps, 'fps (frames per second of the mp4)', 1, 240)) : m.p.fps;
+    const duration = given('duration', 'seconds of the mp4') ? vcR3(numInput(input.duration, 'duration (seconds of the mp4)', 0, MAX_TIME, { above: true })) : m.length;
+    let audio: RenderContent['audio'] = null;
+    if (given('audio', `the sound in it: ${RENDER_AUDIO.join(', ')}`) && input.audio !== null) {
+      if (!(RENDER_AUDIO as readonly unknown[]).includes(input.audio)) throw new Reject('INVALID_INPUT', `audio is ${RENDER_AUDIO.join(', ')} (none: no sound track)${screen ? '' : ', or null when you do not know'}. Got: ${got(input.audio)}`);
+      audio = input.audio as RenderContent['audio'];
+    }
+    const content: RenderContent = { file, digest, by: input.by, width, height, fps, duration, audio };
+    const changes: Change[] = m.render ? [{ id: m.render.id, type: 'render', after: content }] : [{ id: id(0), type: 'render', prefix: 'rd', after: content }];
+    const notes: string[] = [];
+    if (!screen && (width !== m.p.width || height !== m.p.height || fps !== m.p.fps)) notes.push(`the output settings are ${m.p.width}x${m.p.height} at ${fmt(m.p.fps)} fps`);
+    if (!screen && Math.abs(duration - m.length) > 1 / m.p.fps + 0.0005) notes.push(`the timeline is ${sec(m.length)} long`);
+    const old = m.render && m.render.c.file !== file ? `. The previous file ${m.render.c.file} stays in the work folder` : '';
+    const sound = audio === 'none' ? ', no sound' : audio ? `, ${audio === 'aac' ? 'AAC' : 'Opus'} sound` : '';
+    return {
+      changes,
+      summary: `Recorded the finished mp4 ${file}, made by ${screen ? "the person's screen" : 'you'}: ${width}x${height} at ${fmt(fps)} fps, ${sec(duration)}${sound}. ${digest === now ? 'It matches the current edit' : 'It was made from an older edit, so it is out of date'}${notes.length ? `. Note: ${notes.join('; ')}` : ''}${old}${screen ? '' : '. Tell the person where the file is (full_path from add_file)'}`,
+    };
+  },
+
+  'render.clear': (s, input) => {
+    onlyKeys(input, [], 'render.clear');
+    const m = buildModel(s);
+    if (!m.render) throw new Reject('INVALID_STATE', 'No finished mp4 is recorded, so there is nothing to clear');
+    return { changes: [{ id: m.render.id, type: 'render', after: null }], summary: `Removed the record of the finished mp4 (${m.render.c.file}). The file stays in the work folder` };
+  },
 };
+
+/** 완성 mp4 의 파일: 작업의 파일이고 mp4 이며, 원본으로 쓰는 파일이 아니다. 원본이 이 컴퓨터에 없으면 사람이 내려받지 못하므로 받지 않는다. */
+function renderFileInput(s: S, m: Model, v: unknown): string {
+  if (typeof v !== 'string' || !FILE_ID.test(v)) throw new Reject('INVALID_INPUT', `file is the id of a work file such as file-9: the finished mp4 (the screen adds it with Make MP4; you add your own with add_file). Got: ${got(v)}`);
+  const f = s.files?.[v];
+  if (!f) throw new Reject('TARGET_NOT_FOUND', `${v} is not a file of this work. Add the mp4 first (add_file with its path inside the work folder), then send render.set with the file id it gives`);
+  const type = f.mediaType.split(';')[0].trim().toLowerCase();
+  if (!RENDER_TYPES.includes(type)) throw new Reject('INVALID_INPUT', `${v} (${JSON.stringify(f.fileName)}) is ${f.mediaType}, not an mp4 video. The finished file must be ${RENDER_TYPES.join(', ')}: give it a name that ends in .mp4`);
+  if (f.originalRemoved) throw new Reject('INVALID_STATE', `The original of ${v} (${JSON.stringify(f.fileName)}) is not on this computer, so the person could not download it`);
+  const src = m.sources.find((x) => x.c.file === v);
+  if (src) throw new Reject('INVALID_INPUT', `${v} is the file of source ${sourceLabel(m, src.id)}, not a finished video made from the edit`);
+  return v;
+}
 
 const tcWords = (t: number, m: Model) => tc(t, m.p.fps);
 

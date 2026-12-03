@@ -189,6 +189,7 @@ async function setup(opts: Opts = {}) {
       return { ok: true, file: r.file };
     },
     pickFile: async () => ({ ok: false, cancelled: true }),
+    downloadFile: async (p) => ({ ok: true, fileName: p.fileName ?? p.file, bytes: 10, mediaType: 'video/mp4' }),
     undo: async () => ({ ok: true }),
     redo: async () => ({ ok: true }),
   };
@@ -430,6 +431,48 @@ test('보기만 하는 화면: 넣기, 표시, 영역 도구가 숨고, 골라�
   assert.deepEqual(t.calls('addFile'), []);
   assert.deepEqual(t.calls('applyOperation'), []);
   assert.ok(t.calls('readFile').length >= 1, '보기만 하는 화면도 원본을 읽어 그린다');
+});
+
+test('완성 mp4: WebCodecs 가 없는 브라우저는 [MP4 만들기] 대신 짧은 글을 보이고, AI 가 적은 완성 파일은 [내려받기]가 downloadFile 로 내려받으며, 편집이 바뀌면 다르다고 알리고, 만드는 동안은 편집을 막는다', async () => {
+  const w = await withClips();
+  const t = await setup({ w });
+  const bar = t.el('bar');
+  const note = findAll(bar, (e) => e.className.split(' ')[0] === 'mp4')[0];
+  assert.equal(t.byAria(bar, 'Make MP4').hidden, true, '이 시험의 가짜 브라우저에는 VideoEncoder 가 없다');
+  assert.deepEqual([note.hidden, text(note)], [false, 'MP4 cannot be made in this browser']);
+  assert.match(note.getAttribute('title')!, /The AI can still make one with ffmpeg/);
+  assert.equal(t.byAria(bar, 'Download the MP4').hidden, true, '완성 파일이 없으면 내려받기가 없다');
+  // AI 가 ffmpeg 로 만든 파일을 작업에 넣고 render.set 으로 적는다
+  fs.writeFileSync(path.join(tmpDir, 'made.bin'), new Uint8Array([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70, 7, 7, 7]));
+  const file = (await new WorkFiles(w.engine, w.reads).add(w.ai, path.join(tmpDir, 'made.bin'), 'final.mp4')).file.id;
+  await ai(w, [{ op: 'project.set', input: { name: 'Final cut' } }, { op: 'render.set', input: { file, by: 'ai' } }]);
+  await t.emit({ event: 'change', rev: await w.latest() });
+  assert.deepEqual([note.hidden, text(note)], [false, 'MP4 up to date']);
+  assert.equal(note.getAttribute('title'), 'The MP4 matches the current edit: made by the AI, 1280x720, 30 fps, 4s, sound not stated');
+  const dl = t.byAria(bar, 'Download the MP4');
+  assert.equal(dl.hidden, false);
+  dl.fire('click');
+  await t.settle();
+  assert.deepEqual(t.calls('downloadFile').at(-1)!.params, { file, fileName: 'Final cut.mp4' }, '작업 이름으로 내려받는다');
+  assert.equal(text(t.el('toast')), 'Downloaded Final cut.mp4');
+  // 그림을 바꾸는 편집이면 지금 편집과 다르다
+  await ai(w, [{ op: 'clip.update', input: { clip: 'cl1', opacity: 0.5 } }]);
+  await t.emit({ event: 'change', rev: await w.latest() });
+  assert.equal(text(note), 'MP4 out of date');
+  assert.match(note.className, /\bold\b/);
+  // 만드는 동안은 이 화면의 조작(표시 남기기 같은 것)과 되돌리기를 보내지 않는다
+  vm.runInContext('making = { cancel: false, done: 0, total: 1, started: 0, phase: "frames" }', t.env);
+  const before = t.calls('applyOperation').length;
+  t.fn('addMark')();
+  await t.settle();
+  assert.equal(t.calls('applyOperation').length, before);
+  assert.equal(text(t.el('toast')), 'Wait until the MP4 is made, or stop it');
+  await t.key({ key: 'z', ctrlKey: true });
+  assert.equal(t.calls('undo').length, 0);
+  vm.runInContext('making = null', t.env);
+  t.fn('addMark')();
+  await t.settle();
+  assert.equal(t.calls('applyOperation').length, before + 1, '다 만든 뒤에는 보낸다');
 });
 
 test('한국어 화면: capabilities 의 language 가 ko 면 아이콘의 이름과 빈 작업의 안내가 한국어다', async () => {

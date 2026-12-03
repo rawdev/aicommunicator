@@ -1,9 +1,9 @@
 // 상태에서 동영상 편집을 한 번 정리해 둔다(docs/ko/plugins/video.md 4절). 원본, 줄(아래에서 위 차례), 클립, 키프레임, 효과, 장면 전환,
-// 표시, 정지 장면, 장면 요청을 찾기 쉬운 모양으로 두고, 합성 계산(compose.js)에 넣을 작업(cp)과 그 색인(ix)도 만든다.
+// 표시, 정지 장면, 장면 요청, 완성 mp4 를 찾기 쉬운 모양으로 두고, 합성 계산(compose.js)에 넣을 작업(cp)과 그 색인(ix)도 만든다.
 // 읽기, 선택 설명, 출력, 조작의 요약이 모두 이것을 쓴다. 호출마다 새로 만들고 전역에 두지 않는다.
 import { sortKey, type StateSnapshot } from '@aic/plugin-sdk';
 import type { RecordValue } from '@aic/protocol';
-import { vcPrepare, vcTimelineLength, type ComposeIndex, type ComposeProject, type Crop, type Ease, type EffectKind, type Fit, type Region, type SourceKind, type SourceMeta, type TextStyle, type TrackKind, type TransitionKind } from './compose.js';
+import { vcPrepare, vcRenderDigest, vcTimelineLength, type ComposeIndex, type ComposeProject, type Crop, type Ease, type EffectKind, type Fit, type Region, type SourceKind, type SourceMeta, type TextStyle, type TrackKind, type TransitionKind } from './compose.js';
 import { DEFAULT_PROJECT } from './values.ts';
 
 export interface ProjectContent { name: string; width: number; height: number; fps: number; background: string }
@@ -45,6 +45,17 @@ export interface FrameContent {
   height: number;
 }
 export interface WantContent { source: string | null; at: number; note: string }
+/** 완성 mp4(4.11절, 하나). digest 는 만들 때의 편집 지문(vcRenderDigest)이고, audio 는 소리의 형식이다(AI 가 만든 파일에서 모르면 null). */
+export interface RenderContent {
+  file: string;
+  digest: string;
+  by: 'screen' | 'ai';
+  width: number;
+  height: number;
+  fps: number;
+  duration: number;
+  audio: 'aac' | 'opus' | 'none' | null;
+}
 
 export interface Node<C> { id: string; c: C }
 
@@ -77,6 +88,8 @@ export interface Model {
   timelineFrames: Node<FrameContent>[];
   wants: Node<WantContent>[];
   wantById: Map<string, Node<WantContent>>;
+  /** 완성 mp4 의 record(없으면 null). */
+  render: Node<RenderContent> | null;
   cp: ComposeProject;
   ix: ComposeIndex;
   length: number;
@@ -139,6 +152,8 @@ export function buildModel(s: StateSnapshot): Model {
   }
   const wants = all(s, 'want').sort(byIdNumber).map((r) => node<WantContent>(r));
   const wantById = new Map(wants.map((n) => [n.id, n]));
+  const renderRec = all(s, 'render').sort(byIdNumber)[0];
+  const render = renderRec ? node<RenderContent>(renderRec) : null;
 
   const cp: ComposeProject = {
     width: p.width,
@@ -157,8 +172,19 @@ export function buildModel(s: StateSnapshot): Model {
   const ix = vcPrepare(cp);
   return {
     project, p, sources, sourceById, tracks, trackById, clips, clipById, clipsByTrack, keyById, keysByTarget, effectById, effectsByClip,
-    transitions, transitionById, marks, markById, frames, frameById, framesBySource, timelineFrames, wants, wantById, cp, ix, length: vcTimelineLength(cp),
+    transitions, transitionById, marks, markById, frames, frameById, framesBySource, timelineFrames, wants, wantById, render, cp, ix, length: vcTimelineLength(cp),
   };
+}
+
+const digests = new WeakMap<Model, string>();
+/** 지금 편집의 완성 mp4 지문(vcRenderDigest). 편집 전체를 글로 적어 구하므로 쓸 때만 구하고 모델마다 한 번만 구한다. */
+export function renderDigest(m: Model): string {
+  let d = digests.get(m);
+  if (d === undefined) {
+    d = vcRenderDigest(m.cp);
+    digests.set(m, d);
+  }
+  return d;
 }
 
 /** 원본의 이름과 id. */

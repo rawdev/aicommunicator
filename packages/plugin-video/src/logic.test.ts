@@ -12,7 +12,7 @@ import { WorkFiles } from '../../core/src/files/files.ts';
 import { stopPngRenderer } from '../../core/src/render/png.ts';
 import { fail, ok, runner, world, type World } from '../../../tests/conformance/helpers.ts';
 import { encodePng } from '../../../tests/fixtures/image-encode.ts';
-import { composeAt, vcSceneDigest } from './compose.js';
+import { composeAt, vcRenderDigest, vcSceneDigest } from './compose.js';
 import { videoPlugin } from './load.ts';
 import { buildModel } from './model.ts';
 import { AUTO_FRAMES, MAX_CLIPS, MAX_TRACKS } from './values.ts';
@@ -55,11 +55,14 @@ test('처음: 완성 설정(1280x720, 30 fps)과 영상 줄 하나로 시작하�
   assert.equal(d.id, 'aic.video');
   assert.equal(d.version, JSON.parse(fs.readFileSync(new URL('../manifest.json', import.meta.url), 'utf8')).version);
   assert.ok(d.operations.every((o: { op: string }) => !o.op.startsWith('core.')));
-  assert.deepEqual(d.operations.map((o: { op: string }) => o.op), ['project.set', 'source.add', 'source.probe', 'source.rename', 'source.remove', 'track.add', 'track.update', 'track.move', 'track.remove', 'clip.add', 'clip.update', 'clip.move', 'clip.split', 'clip.trim', 'clip.remove', 'text.add', 'captions.add', 'key.set', 'key.update', 'key.remove', 'effect.add', 'effect.update', 'effect.remove', 'transition.set', 'transition.remove', 'mark.add', 'mark.update', 'mark.remove', 'want.add', 'want.remove', 'want.fill', 'frame.add', 'frame.remove']);
+  assert.deepEqual(d.operations.map((o: { op: string }) => o.op), ['project.set', 'source.add', 'source.probe', 'source.rename', 'source.remove', 'track.add', 'track.update', 'track.move', 'track.remove', 'clip.add', 'clip.update', 'clip.move', 'clip.split', 'clip.trim', 'clip.remove', 'text.add', 'captions.add', 'key.set', 'key.update', 'key.remove', 'effect.add', 'effect.update', 'effect.remove', 'transition.set', 'transition.remove', 'mark.add', 'mark.update', 'mark.remove', 'want.add', 'want.remove', 'want.fill', 'frame.add', 'frame.remove', 'render.set', 'render.clear']);
   assert.deepEqual(pluginViews(w.engine, videoPlugin).map((v) => Object.keys(v.input)), [['at'], ['from', 'to'], ['clip'], ['source'], ['frame']]);
   assert.match(d.aiGuide, /read_selection first/);
   assert.match(d.aiGuide, /full_path/);
-  assert.match(d.aiGuide, /does not make the finished mp4 file yet/);
+  // 완성 mp4 를 얻는 두 방법: 사람이 Make MP4 를 누르거나, AI 가 ffmpeg 로 만들어 작업 폴더에 두고 add_file 과 render.set { by: "ai" }
+  assert.match(d.aiGuide, /Ask the person to press Make MP4/);
+  assert.match(d.aiGuide, /write the \.mp4 inside the work folder .* add it with add_file, send render\.set \{ "file": "<its id>", "by": "ai" \}.* tell the person the full_path from the add_file answer/);
+  assert.match(d.aiGuide, /matches the preview only as far as you reproduced the edit/);
 });
 
 test('원본: 파일에서 종류를 알고(영상, 그림의 크기), 글 파일과 같은 파일 두 번은 거절하며, probe 가 길이와 크기를 적는다', async () => {
@@ -264,6 +267,65 @@ test('표시, 장면 요청, 정지 장면: 같은 원본 장면을 두 번 뜨�
   assert.equal(AUTO_FRAMES, 340);
 });
 
+test('완성 mp4(render.set, render.clear): 화면은 지문과 값을 모두 보내고, AI 는 지금 편집으로 적히며, mp4 가 아닌 파일과 원본의 파일은 거절하고, 편집을 바꾸면 낡았다고 적는다(표시, 이름, 장면 요청은 아니다)', async () => {
+  const { w, file: srcFile } = await withVideo();
+  ok(await send(w, [{ op: 'clip.add', input: { source: 'src1', in: 0, out: 4 } }, { op: 'text.add', input: { text: 'Hi', start: 0 } }]));
+  const mp4 = await addFile(w, MP4(), 'cut.mp4');
+  const png = await addFile(w, encodePng(8, 8), 'still.png');
+  const all = { width: 1280, height: 720, fps: 30, duration: 4, audio: 'aac' };
+  assert.match(fail(await send(w, [{ op: 'render.set', input: { file: mp4 } }]), 'INVALID_INPUT').summary, /by is "ai" \(you made the mp4 yourself, for example with ffmpeg\) or "screen"/);
+  assert.match(fail(await send(w, [{ op: 'render.set', input: { file: mp4, by: 'screen', ...all } }]), 'INVALID_INPUT').summary, /digest is the render digest of the edit the screen drew/);
+  assert.match(fail(await send(w, [{ op: 'render.set', input: { file: mp4, by: 'screen', digest: 'abcdef01', height: 720, fps: 30, duration: 4, audio: 'aac' } }]), 'INVALID_INPUT').summary, /width is required when by is "screen"/);
+  assert.match(fail(await send(w, [{ op: 'render.set', input: { file: mp4, by: 'screen', digest: 'abcdef01', ...all, audio: 'mp3' } }]), 'INVALID_INPUT').summary, /audio is aac, opus, none \(none: no sound track\)\. Got: "mp3"/);
+  assert.match(fail(await send(w, [{ op: 'render.set', input: { file: png, by: 'ai' } }]), 'INVALID_INPUT').summary, /is image\/png, not an mp4 video/);
+  assert.match(fail(await send(w, [{ op: 'render.set', input: { file: srcFile, by: 'ai' } }]), 'INVALID_INPUT').summary, /is the file of source src1 "interview\.mp4", not a finished video/);
+  assert.match(fail(await send(w, [{ op: 'render.set', input: { file: 'file-99', by: 'ai' } }]), 'TARGET_NOT_FOUND').summary, /not a file of this work\. Add the mp4 first \(add_file/);
+  assert.match(fail(await send(w, [{ op: 'render.set', input: { file: mp4, by: 'ai', digest: 'abcdef01' } }]), 'INVALID_INPUT').summary, /Leave digest out when by is "ai"/);
+  assert.match(fail(await send(w, [{ op: 'render.set', input: { file: mp4, by: 'ai', codec: 'h264' } }]), 'INVALID_INPUT').summary, /Fields render\.set does not know: codec/);
+  // AI 가 만든 것은 지금 편집의 지문으로 적고, 모르는 값은 완성 설정과 완성 영상의 길이로 둔다
+  const r = ok(await send(w, [{ op: 'render.set', input: { file: mp4, by: 'ai', audio: 'aac' } }]));
+  assert.match(r.summary, /^Recorded the finished mp4 file-\d+, made by you: 1280x720 at 30 fps, 4s, AAC sound\. It matches the current edit\. Tell the person where the file is \(full_path from add_file\)\.$/);
+  const m = buildModel(await snapOf(w));
+  assert.equal(m.render!.c.digest, vcRenderDigest(m.cp));
+  assert.match(await aiText(w), /Finished mp4 \(rd1\): file file-\d+ \(cut\.mp4, \d+ bytes\), 1280x720 at 30 fps, 4s, AAC sound, made by you \(the AI\) with your own tools from the edit text: it matches the preview only as far as you reproduced the edit\. UP TO DATE: the edit has not changed since you recorded it\./);
+  // 표시, 원본과 줄의 이름, 장면 요청은 완성 영상을 바꾸지 않는다
+  ok(await send(w, [{ op: 'mark.add', input: { from: 1 } }, { op: 'source.rename', input: { source: 'src1', name: 'Renamed' } }, { op: 'track.update', input: { track: 'tk1', name: 'Main' } }, { op: 'want.add', input: { at: 1 } }]));
+  assert.match(await aiText(w), /\(rd1\).* UP TO DATE/);
+  // 그림을 바꾸는 편집은 낡게 한다
+  ok(await send(w, [{ op: 'clip.update', input: { clip: 'cl1', opacity: 0.5 } }]));
+  assert.match(await aiText(w), /\(rd1\).* OUT OF DATE: the edit changed after it was made\. Make it again, or ask the person to press Make MP4\./);
+  // 화면이 지금 편집으로 다시 만들면 같은 record 를 바꾸고 앞 파일은 작업 폴더에 남는다
+  const mp4b = await addFile(w, MP4(), 'cut2.mp4');
+  const now = vcRenderDigest(buildModel(await snapOf(w)).cp);
+  const s2 = ok(await send(w, [{ op: 'render.set', input: { file: mp4b, by: 'screen', digest: now, ...all, audio: 'none' } }]));
+  assert.match(s2.summary, /made by the person's screen: 1280x720 at 30 fps, 4s, no sound\. It matches the current edit\. The previous file file-\d+ stays in the work folder\.$/);
+  assert.deepEqual(Object.values((await snapOf(w)).records).filter((x) => x.type === 'render').map((x) => x.id), ['rd1']);
+  assert.match(await aiText(w), /made by the person's screen with Make MP4: H\.264 video .* UP TO DATE: it matches the current edit\./);
+  assert.match(await aiText(w, 'rd1'), /Finished mp4 \(rd1\)/, 'rd1 만 좁혀 읽는다');
+  // 화면이 받는 json 의 지금 지문은 화면이 구하는 것과 같다
+  const body = (await w.reads.readConcept(w.ai, null, null, { forScreen: true })).body as { render: { by: string; digest: string }; renderDigest: string; cp: Parameters<typeof vcRenderDigest>[0] };
+  assert.deepEqual([body.render.by, body.renderDigest, vcRenderDigest(body.cp)], ['screen', now, now]);
+  ok(await send(w, [{ op: 'render.clear', input: {} }]));
+  assert.match(await aiText(w), /Finished mp4: none yet\. Ask the person to press Make MP4/);
+  assert.match(fail(await send(w, [{ op: 'render.clear', input: {} }]), 'INVALID_STATE').summary, /nothing to clear/);
+});
+
+test('완성 mp4 의 지문: 객체의 열쇠 차례가 달라도 같고, 그림과 소리를 바꾸는 칸은 하나만 바뀌어도 다르다', () => {
+  const clip = { id: 'cl1', track: 'tk1', source: 'src1', start: 0, in: 0, out: 2, speed: 1, reverse: false, freeze: null, transform: { x: null, y: null, scale: 1, rotate: 0, opacity: 1, crop: { left: 0, top: 0, right: 0, bottom: 0 }, fit: 'contain' as const }, volume: 1, muted: false, fadeIn: 0, fadeOut: 0, text: null };
+  const cp = { width: 640, height: 360, fps: 30, background: '#000000', sources: { src1: { id: 'src1', file: 'file-1', name: 'a', kind: 'video' as const, meta: { duration: 4, width: 320, height: 240, fps: 30, hasAudio: true } } }, tracks: [{ id: 'tk1', kind: 'video' as const, name: 'V', hidden: false, muted: false, volume: 1 }], clips: [clip], keys: { cl1: { scale: [{ id: 'ky1', t: 0, value: 1, ease: 'linear' as const }] } }, effects: {}, transitions: [] };
+  const base = vcRenderDigest(cp);
+  const reordered = { ...cp, clips: [Object.fromEntries(Object.entries(clip).reverse()) as typeof clip], sources: { src1: { meta: { hasAudio: true, fps: 30, height: 240, width: 320, duration: 4 }, kind: 'video' as const, name: 'b', file: 'file-1', id: 'src1' } } };
+  assert.equal(vcRenderDigest(reordered), base, '열쇠 차례와 원본의 이름은 지문을 바꾸지 않는다');
+  const variants = [
+    { ...cp, fps: 25 }, { ...cp, background: '#111111' },
+    { ...cp, clips: [{ ...clip, speed: 2 }] }, { ...cp, clips: [{ ...clip, reverse: true }] }, { ...cp, clips: [{ ...clip, transform: { ...clip.transform, crop: { ...clip.transform.crop, left: 1 } } }] },
+    { ...cp, keys: { cl1: { scale: [{ id: 'ky1', t: 0, value: 1.1, ease: 'linear' as const }] } } }, { ...cp, tracks: [{ ...cp.tracks[0], muted: true }] },
+    { ...cp, sources: { src1: { ...cp.sources.src1, meta: { ...cp.sources.src1.meta, fps: 25 } } } },
+    { ...cp, effects: { cl1: [{ id: 'fx1', kind: 'blur' as const, amount: 4, region: null }] } },
+  ];
+  for (const v of variants) assert.notEqual(vcRenderDigest(v), base, JSON.stringify(v).slice(0, 120));
+});
+
 test('한도: 줄은 32개, 클립은 2000개까지이고 넘으면 검사가 알려 거절한다', async () => {
   const { w } = await withVideo();
   const many = Array.from({ length: MAX_TRACKS }, () => ({ op: 'track.add', input: { kind: 'audio' } }));
@@ -387,6 +449,8 @@ test('무거운 작업: 클립 2000개와 키프레임 6000개에서 project, re
     records[`cl${i + 1}`] = { id: `cl${i + 1}`, type: 'clip', owner: 'p1', content: { track, source: text ? null : 'src1', start: Math.floor(i / 4) * 2, in: text ? 0 : i, out: text ? 2 : i + 2, speed: 1, reverse: false, freeze: null, transform: { x: null, y: null, scale: 1, rotate: 0, opacity: 1, crop: { left: 0, top: 0, right: 0, bottom: 0 }, fit: 'contain' }, volume: 1, muted: false, fadeIn: 0, fadeOut: 0, text: text ? { value: `Caption ${i}`, font: 'sans-serif', size: 40, weight: 600, italic: false, color: '#ffffff', stroke: null, shadow: null, box: null, align: 'center', width: null } : null } };
     for (const prop of ['x', 'scale', 'opacity']) { k += 1; records[`ky${k}`] = { id: `ky${k}`, type: 'key', owner: 'p1', content: { target: `cl${i + 1}`, prop, t: 1, value: prop === 'x' ? 500 : 1, ease: 'linear' } }; }
   }
+  // 완성 mp4 가 있으면 글과 화면의 json 이 편집 전체의 지문을 구한다(그 값도 한도 안에 든다)
+  records.rd1 = { id: 'rd1', type: 'render', owner: 'p1', content: { file: 'file-2', digest: '00000000', by: 'screen', width: 1920, height: 1080, fps: 30, duration: 1000, audio: 'aac' } };
   const s: StateSnapshot = { records };
   const time = (f: () => unknown) => { const a = performance.now(); const r = f(); return { r, ms: performance.now() - a }; };
   const p = time(() => runner.call(videoPlugin, 'project', [s, null, []]) as { text: string });
@@ -394,6 +458,7 @@ test('무거운 작업: 클립 2000개와 키프레임 6000개에서 project, re
   const ds = time(() => callExtra('describeSelection', [s, { selection: { kind: 'aic.video/selection-1', at: 500, range: { from: 400, to: 600 }, regions: [{ at: 500, shape: 'rect', x: 1, y: 1, w: 9, h: 9 }], audio: { from: 400, to: 600 } }, redrawn: null }]));
   console.log(`  project ${Math.round(p.ms)}ms (${(p.r as { text: string }).text.length} chars), readContent ${Math.round(rc.ms)}ms, describeSelection ${Math.round(ds.ms)}ms`);
   assert.ok((p.r as { text: string }).text.length > 100000);
+  assert.match((p.r as { text: string }).text, /Finished mp4 \(rd1\): .* OUT OF DATE/);
   assert.ok(!('error' in (rc.r as object)), JSON.stringify(rc.r).slice(0, 300));
   assert.ok(!('error' in (ds.r as object)), JSON.stringify(ds.r).slice(0, 300));
 });

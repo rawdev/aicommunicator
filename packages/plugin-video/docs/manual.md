@@ -8,7 +8,7 @@ You edit videos (mp4, webm, mov) together with the AI. You add your videos, watc
 
 Your video files are never changed. The edit is kept as small records (which part of which file goes where, and how it looks), and the screen draws every frame of the preview from them. So you can undo, change your mind and try again without losing anything.
 
-This version shows the edit on the preview. Making the finished mp4 file comes in the next version.
+When the edit is right, press Make MP4 and your screen makes the finished mp4 file from it. The file looks like the preview, because every frame is drawn with the same computation. It is kept with the work, and you download it with one click.
 
 ## How an edit is built
 
@@ -23,12 +23,13 @@ This version shows the edit on the preview. Making the finished mp4 file comes i
 - **Mark** (`mk1` ...): a name for a moment or a range of the timeline. You and the AI both add them.
 - **Frame** (`fr1` ...): a still picture that your screen captured for the AI, from a source or from the finished timeline.
 - **Frame request** (`wt1` ...): a frame the AI asked to see. Your screen captures it while the work is open.
+- **Finished mp4** (`rd1`, one): the finished video file of the edit, who made it (your screen or the AI), its size, frame rate, length and sound, and a fingerprint of the edit it was made from, so you and the AI can tell whether it still matches the edit.
 
 Times are seconds, rounded to one millisecond. The AI also sees a timecode like `00:01:02.15`, where the last two digits are the frame inside that second, and the frame number from the start.
 
 ## The screen
 
-- **Top row of icons**: Sources, Add (a video, picture or sound), Play, Previous frame, Next frame, the play position, the Box, Point and Line tools for pointing at the picture, Mark, Zoom the timeline out and in, Values, Frames and How to use. Their names show when you hold the mouse over them.
+- **Top row of icons**: Sources, Add (a video, picture or sound), Play, Previous frame, Next frame, the play position, the Box, Point and Line tools for pointing at the picture, Mark, Make MP4 (the film), Download the MP4, a short note on whether the MP4 matches the edit, Zoom the timeline out and in, Values, Frames and How to use. Their names show when you hold the mouse over them.
 - **The box to tell the AI**: as soon as you select something, a small box with [Send to AI] appears under the icons.
 - **Preview**: the edit drawn frame by frame. While playing, the screen follows the clock; when paused or stepping, it shows the exact frame.
 - **Timeline**: a ruler with marks at the top, a row per track with clip strips, keyframe diamonds, an `fx` badge on clips with effects and striped boxes for transitions, and the Sound row, which shows everything you hear added together.
@@ -66,6 +67,7 @@ Then type a few words in the box and press Enter or [Send to AI]. Your screen th
 | | Put and remove transitions (`transition.set`, `transition.remove`) |
 | Add a mark at the play position or the selected range, rename or remove marks in the Values panel (`mark.add`, `mark.update`, `mark.remove`) | The same |
 | The screen captures frames on its own (`frame.add`) and fills the AI's requests (`want.fill`) | Ask for frames (`want.add`, `want.remove`) and remove frames it no longer needs (`frame.remove`) |
+| Make the finished mp4 with the film icon; the screen records it (`render.set`). Download it with the download icon | With a shell and ffmpeg, make an mp4 itself, add it with `add_file` and record it (`render.set` with `by: "ai"`), or clear the record (`render.clear`) |
 | Undo and redo with Ctrl+Z and Ctrl+Y (or Ctrl+Shift+Z) | |
 
 There is no tool for dragging clips or typing text on the screen. Say what you want and the AI does it.
@@ -82,9 +84,21 @@ The AI cannot watch video, so the screen you edit on captures still pictures and
 
 Each capture is one of your changes, so Ctrl+Z right after a capture can undo it. Captures happen when nothing else is going on, and they come back on the next change.
 
+## Making the finished mp4
+
+1. Press **Make MP4** (the film icon). A bar under the icons shows how far it is: percent, frames done and the time left. **Cancel** stops it.
+2. While it is being made you can still watch and point, but adding videos, marks, sending to the AI, undo and frame capture wait until it is done.
+3. Your screen draws every frame with the same computation as the preview and encodes H.264 video. The sound is mixed at 48 kHz in stereo and encoded as AAC (as Opus if your browser cannot make AAC). If nothing in the edit can be heard, the file has no sound. A clip played faster or slower also sounds higher or lower.
+4. When it is done, the file is kept with the work, in `aic-files/` of the work folder, named after the work. Press **Download** (or the download icon) to save it on your computer.
+5. The note in the top row says whether the mp4 matches the current edit. When you or the AI change the edit, it says the MP4 is out of date; press Make MP4 again.
+
+The AI can also make the mp4 itself with ffmpeg if it has a shell. It puts the file in the work folder, records it, and tells you where it is. Such a file matches the preview only as far as the AI copied the edit, so the button on your screen is the surer way.
+
+Limits: one file can be up to the work's file limit (1 GB); if the mp4 would be larger, making stops and says so. Videos must be mp4 or mov (webm cannot be used for the finished file). Making needs WebCodecs: it works in current Edge and Chrome when AIC is opened at `localhost` or `127.0.0.1`. Where it is not available, the top row says "MP4 cannot be made in this browser" instead of showing the button.
+
 ## What the AI reads
 
-- `read_concept`: the output settings, every source, track, clip (with the source time it uses and whether frames of its in, middle and out are captured), keyframe, effect, transition (and whether a source runs out), mark, frame and request, with times as seconds, timecode and frame number. A source, track, clip or other id as scope reads only that.
+- `read_concept`: the output settings, the finished mp4 and whether it matches the edit, every source, track, clip (with the source time it uses and whether frames of its in, middle and out are captured), keyframe, effect, transition (and whether a source runs out), mark, frame and request, with times as seconds, timecode and frame number. A source, track, clip or other id as scope reads only that.
 - `read_selection`: what you pointed at: the moment and the source time under every clip, a range with its first, middle and last frame, regions in output pixels and in source pixels, a motion, a sound range, the records and the frames captured when you sent.
 - `read_content` with a view: `{ "at": seconds }` one moment, `{ "from", "to" }` a range, `{ "clip" }`, `{ "source" }`, `{ "frame" }`. It returns text, captured frames and pictures composed from them, at most 8 pictures at once.
 - `read_image`: a storyboard of the timeline by default, or the same views as pictures. A moment is composed from the nearest captured frames, and the picture says how far each frame is from the wanted time.
@@ -108,8 +122,10 @@ The person's frames reach the AI after it takes in the person's changes (an oper
 | The AI cannot find a new frame | It must take in your changes first. It does that with an operation without steps |
 | A transition makes the end of a clip stand still | The source has nothing more past the clip's end. Ask the AI to trim the clips to make room, or to shorten the transition |
 | The Sound row is empty | The video has no sound, the track or clip is muted, or the file is larger than 200 MB (the screen does not draw the sound of very large files) |
+| There is no Make MP4 button | This screen is view-only, or your browser cannot make video (the top row says so). Open AIC at `localhost` in current Edge or Chrome |
+| Making the MP4 stops with a file name | That video file is missing, changed outside AIC, not mp4 or mov, or its sound cannot be read. The message names the file and the reason |
+| The top row says the MP4 is out of date | The edit changed after the file was made. Press Make MP4 again |
 
 ## Not yet available
 
-- Making the finished mp4 file (next version). The AI can still describe the edit, and you can watch it on the preview.
 - Color curves, green screen (chroma key), tracking that follows a shape on its own, captions made from speech, sound effects such as echo or pitch change, and screen recording.

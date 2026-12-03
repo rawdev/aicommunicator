@@ -52,6 +52,14 @@
   .note { color: var(--muted); font-size: 12.5px; margin: 0; }
   #help { flex: none; margin: 6px 10px 0; }
 
+  /* 완성 mp4 를 만드는 동안의 진행 막대와 다 만든 뒤의 내려받기. 아이콘 줄 바로 아래에 보인다 */
+  #makeBar { flex: none; margin: 6px 8px 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; display: flex; gap: 6px 10px; align-items: center; flex-wrap: wrap; }
+  #makeBar .state { font-size: 13px; font-weight: 600; }
+  #makeBar progress { flex: 1; min-width: 120px; height: 10px; accent-color: var(--accent); }
+  #makeBar .cap { font-variant-numeric: tabular-nums; }
+  #bar .mp4 { font-size: 12px; color: var(--muted); white-space: nowrap; }
+  #bar .mp4.old { color: var(--warn); }
+
   /* 위는 큰 미리 보기, 아래는 시간 막대다. 원본, 값, 정지 장면은 접힌 칸에 둔다 */
   #main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; padding: 6px 8px 8px; }
   #stage { flex: 1 1 auto; min-height: 140px; display: flex; align-items: center; justify-content: center; background: #0b0c0e; border-radius: 8px; position: relative; overflow: hidden; }
@@ -134,6 +142,7 @@
 <div id="error" role="alert" hidden></div>
 <header id="bar" hidden></header>
 <div id="talkBar" role="group" aria-label="Send selection to the AI" hidden></div>
+<div id="makeBar" role="group" aria-label="Making the MP4" hidden></div>
 <p class="note" id="help" hidden></p>
 <main id="main" hidden>
   <section id="stage" aria-label="Preview">
@@ -632,14 +641,14 @@ function vcItemAt(scene, x, y) {
 
 // ---- 지문 ----
 
-/** 글의 FNV-1a 32비트 지문(16진수 여덟 자리). */
+/**
+ * 글의 FNV-1a 32비트 지문(16진수 여덟 자리). 고리 안에서는 부호 있는 32비트로 두고 끝에서 한 번만 부호 없는 값으로 바꾼다(2^32 로 나눈 나머지는
+ * 같다). 격리 실행기에서 편집 전체의 지문(vcRenderDigest)을 구할 때 고리 한 번의 일이 줄어 빨라진다.
+ */
 function vcHash(text) {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < text.length; i += 1) {
-    h ^= text.charCodeAt(i);
-    h = Math.imul(h, 0x01000193) >>> 0;
-  }
-  return h.toString(16).padStart(8, '0');
+  let h = 0x811c9dc5 | 0;
+  for (let i = 0, n = text.length; i < n; i += 1) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(16).padStart(8, '0');
 }
 
 /** 한 순간의 지문. 그 순간의 장면(그리는 값 모두)으로 구하므로 그 순간과 상관없는 편집은 지문을 바꾸지 않는다. */
@@ -649,6 +658,36 @@ function vcSceneDigest(scene) {
 }
 function vcMomentDigest(cp, t, ix) {
   return vcSceneDigest(composeAt(cp, t, ix));
+}
+
+/**
+ * 완성 mp4 의 지문에 넣는 객체 칸의 이름과 차례(글자 모양, 잘라 내기, 영역, 원본의 알아낸 값). JSON.stringify 에 목록으로 주면 모든 깊이의 객체가
+ * 이 차례로만 적힌다(record 를 저장했다 읽은 열쇠 차례가 달라도 같은 글). 클립, 놓임, 키프레임, 효과, 장면 전환은 vcRenderDigest 가 칸을 차례로
+ * 늘어놓는다(이름을 적지 않아 글이 짧고 지문이 빨리 나온다). 그림이나 소리를 바꾸는 칸을 더하면 두 곳에 더한다. 없는 칸은 지문에 들지 않는다.
+ */
+const VC_DIGEST_FIELDS = [
+  'left', 'top', 'right', 'bottom', 'shape', 'x', 'y', 'w', 'h',
+  'value', 'font', 'size', 'weight', 'italic', 'color', 'stroke', 'shadow', 'box', 'align', 'width', 'blur', 'padding',
+  'duration', 'height', 'fps', 'hasAudio',
+];
+const vcById = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+/** 객체(id 에서 값)를 열쇠 차례의 [열쇠, 값] 목록으로. 열쇠가 record id 라 칸 이름 목록으로는 적지 못한다. */
+const vcPairs = (o) => Object.keys(o || {}).sort().map((k) => [k, o[k]]);
+
+/**
+ * 완성 mp4 의 지문(4.11절의 render.digest). 완성 영상을 바꾸는 것 모두로 구한다: 완성 설정, 원본의 파일과 화면이 알아낸 값, 줄의 차례와 숨김과 소리,
+ * 클립, 키프레임, 효과, 장면 전환. 원본과 줄의 이름처럼 그림과 소리를 바꾸지 않는 것은 넣지 않는다. 표시, 정지 장면, 장면 요청은 작업(cp)에 없다.
+ * 논리(완성 파일이 지금 편집과 같은지)와 화면(만들 때의 지문)이 같은 글로 구한다. 격리 실행기에서 빠르게 구하려고 칸을 이름 없이 차례로 적는다.
+ */
+function vcRenderDigest(cp) {
+  const tf = (t) => (t ? [t.x, t.y, t.scale, t.rotate, t.opacity, t.crop, t.fit] : null);
+  const sources = vcPairs(cp.sources).map(([id, s]) => [id, s.file, s.kind, s.meta]);
+  const tracks = cp.tracks.map((t) => [t.id, t.kind, t.hidden, t.muted, t.volume]);
+  const clips = [...cp.clips].sort(vcById).map((c) => [c.id, c.track, c.source, c.start, c.in, c.out, c.speed, c.reverse, c.freeze, tf(c.transform), c.volume, c.muted, c.fadeIn, c.fadeOut, c.text]);
+  const keys = vcPairs(cp.keys).map(([target, byProp]) => [target, vcPairs(byProp).map(([prop, list]) => [prop, list.map((k) => [k.t, k.value, k.ease])])]);
+  const effects = vcPairs(cp.effects).map(([clip, list]) => [clip, list.map((e) => [e.kind, e.amount, e.region])]);
+  const transitions = [...cp.transitions].sort(vcById).map((t) => [t.id, t.before, t.after, t.kind, t.length]);
+  return vcHash(JSON.stringify([VC_VERSION, cp.width, cp.height, cp.fps, cp.background, sources, tracks, clips, keys, effects, transitions], VC_DIGEST_FIELDS));
 }
 
 // ---- 캔버스에 그리기(화면만 부른다. 논리에는 캔버스가 없다) ----
@@ -851,6 +890,811 @@ function drawFrame(ctx, scene, images, tools) {
 }
 // compose:end
 
+// mp4 파일을 읽고 쓰는 도구(아래 mp4:begin 과 mp4:end 사이, src/mp4.js 와 같은 글). 완성 mp4 를 만들 때 원본의 표본을 읽고 결과를 묶는다.
+// mp4:begin
+/** moov 가 이보다 크면 읽지 않는다(몇 시간짜리 원본의 moov 도 수십 MB 다). */
+const MP4_MAX_MOOV = 256 * 1024 * 1024;
+/** 표본을 한 번에 읽는 가장 큰 바이트. 가까이 붙은 표본은 이만큼까지 한 번에 읽는다. */
+const MP4_READ_SPAN = 4 * 1024 * 1024;
+/** mdat 의 바이트를 이만큼 모으면 Blob 하나로 묶는다(브라우저가 큰 Blob 을 디스크에 둘 수 있게). */
+const MP4_PART = 8 * 1024 * 1024;
+
+const mp4U16 = (u, i) => (u[i] << 8) | u[i + 1];
+const mp4U32 = (u, i) => u[i] * 16777216 + ((u[i + 1] << 16) | (u[i + 2] << 8) | u[i + 3]);
+const mp4S32 = (u, i) => (u[i] << 24) | (u[i + 1] << 16) | (u[i + 2] << 8) | u[i + 3];
+const mp4U64 = (u, i) => mp4U32(u, i) * 4294967296 + mp4U32(u, i + 4);
+const mp4S64 = (u, i) => mp4S32(u, i) * 4294967296 + mp4U32(u, i + 4);
+const mp4Fourcc = (u, i) => String.fromCharCode(u[i], u[i + 1], u[i + 2], u[i + 3]);
+const mp4Hex = (n) => n.toString(16).padStart(2, '0');
+
+async function mp4Slice(blob, a, b) {
+  return new Uint8Array(await blob.slice(a, b).arrayBuffer());
+}
+
+/** 상자 안의 상자들. 망가진 상자를 만나면 거기서 멈춘다. */
+function mp4Kids(u, from, to) {
+  const out = [];
+  let at = from;
+  while (at + 8 <= to) {
+    let size = mp4U32(u, at);
+    const type = mp4Fourcc(u, at + 4);
+    let head = 8;
+    if (size === 1) {
+      if (at + 16 > to) break;
+      size = mp4U64(u, at + 8);
+      head = 16;
+    } else if (size === 0) size = to - at;
+    if (size < head || at + size > to) break;
+    out.push({ type, at, body: at + head, end: at + size });
+    at += size;
+  }
+  return out;
+}
+const mp4Find = (u, box, type) => (box ? mp4Kids(u, box.body, box.end).find((b) => b.type === type) ?? null : null);
+const mp4All = (u, box, type) => (box ? mp4Kids(u, box.body, box.end).filter((b) => b.type === type) : []);
+
+/** 파일 맨 위의 상자들을 차례로 읽어 moov 를 찾는다. 상자마다 머리 16바이트만 읽는다. */
+async function mp4TopBoxes(blob) {
+  const out = [];
+  let at = 0;
+  while (at + 8 <= blob.size && out.length < 100000) {
+    const h = await mp4Slice(blob, at, Math.min(blob.size, at + 16));
+    let size = mp4U32(h, 0);
+    const type = mp4Fourcc(h, 4);
+    let head = 8;
+    if (size === 1) {
+      if (h.length < 16) break;
+      size = mp4U64(h, 8);
+      head = 16;
+    } else if (size === 0) size = blob.size - at;
+    if (size < head) break;
+    out.push({ type, at, head, size });
+    if (type === 'moov') break;
+    at += size;
+  }
+  return out;
+}
+
+/** 소리의 AudioSpecificConfig 에서 object type(5비트, 31 이면 6비트 더). */
+function mp4AacObjectType(asc) {
+  if (!asc || !asc.length) return 2;
+  const t = asc[0] >> 3;
+  return t === 31 && asc.length > 1 ? 32 + (((asc[0] & 7) << 3) | (asc[1] >> 5)) : t;
+}
+
+/** esds 에서 objectTypeIndication 과 DecoderSpecificInfo 를 꺼낸다. */
+function mp4Esds(u, box) {
+  let at = box.body + 4;
+  const end = box.end;
+  const len = () => {
+    let n = 0;
+    for (let k = 0; k < 4 && at < end; k += 1) {
+      const b = u[at];
+      at += 1;
+      n = (n << 7) | (b & 0x7f);
+      if (!(b & 0x80)) break;
+    }
+    return n;
+  };
+  let oti = null;
+  let dsi = null;
+  while (at < end) {
+    const tag = u[at];
+    at += 1;
+    const n = len();
+    const stop = Math.min(end, at + n);
+    if (tag === 3) {
+      const flags = u[at + 2];
+      at += 3;
+      if (flags & 0x80) at += 2;
+      if (flags & 0x40) at += 1 + u[at];
+      if (flags & 0x20) at += 2;
+      continue;
+    }
+    if (tag === 4) {
+      oti = u[at];
+      at += 13;
+      continue;
+    }
+    if (tag === 5) dsi = u.slice(at, stop);
+    at = stop;
+  }
+  return { oti, dsi };
+}
+
+/** dOps(mp4 의 Opus 설정, 큰 끝)를 AudioDecoder 가 받는 OpusHead(작은 끝)로 옮긴다. */
+function mp4OpusHead(u, box) {
+  const b = box.body;
+  const n = box.end - b;
+  const out = new Uint8Array(8 + n + 1);
+  out.set([0x4f, 0x70, 0x75, 0x73, 0x48, 0x65, 0x61, 0x64]);
+  out[8] = 1;
+  out[9] = u[b + 1];
+  out[10] = u[b + 3];
+  out[11] = u[b + 2];
+  out[12] = u[b + 7];
+  out[13] = u[b + 6];
+  out[14] = u[b + 5];
+  out[15] = u[b + 4];
+  out[16] = u[b + 9];
+  out[17] = u[b + 8];
+  out[18] = u[b + 10];
+  out.set(u.subarray(b + 11, box.end), 19);
+  return out.subarray(0, 19 + Math.max(0, n - 11));
+}
+
+/**
+ * H.264 SPS 의 VUI 에서 색 설명(colour_primaries, transfer_characteristics, matrix_coefficients, video_full_range_flag). 적혀 있지 않으면 null 이다.
+ * sps 는 NAL 머리 바이트를 포함한다. 막는 바이트(00 00 03)는 빼고 읽는다.
+ */
+function mp4SpsColor(sps) {
+  const raw = [];
+  for (let i = 1; i < sps.length; i += 1) {
+    if (i >= 3 && sps[i] === 3 && sps[i - 1] === 0 && sps[i - 2] === 0) continue;
+    raw.push(sps[i]);
+  }
+  let bit = 0;
+  const u = (n) => { let v = 0; for (let k = 0; k < n; k += 1) { v = v * 2 + ((raw[bit >> 3] >> (7 - (bit & 7))) & 1); bit += 1; } return v; };
+  const ue = () => { let z = 0; while (u(1) === 0 && z < 32) z += 1; return 2 ** z - 1 + u(z); };
+  const se = () => { const v = ue(); return v % 2 ? (v + 1) / 2 : -v / 2; };
+  try {
+    const profile = u(8);
+    u(16);
+    ue();
+    if ([100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135].includes(profile)) {
+      const chroma = ue();
+      if (chroma === 3) u(1);
+      ue();
+      ue();
+      u(1);
+      if (u(1)) {
+        for (let i = 0; i < (chroma !== 3 ? 8 : 12); i += 1) {
+          if (!u(1)) continue;
+          let last = 8;
+          let next = 8;
+          for (let j = 0; j < (i < 6 ? 16 : 64); j += 1) {
+            if (next !== 0) next = (last + se() + 256) % 256;
+            last = next === 0 ? last : next;
+          }
+        }
+      }
+    }
+    ue();
+    const poc = ue();
+    if (poc === 0) ue();
+    else if (poc === 1) {
+      u(1);
+      se();
+      se();
+      for (let i = 0, n = ue(); i < n; i += 1) se();
+    }
+    ue();
+    u(1);
+    ue();
+    ue();
+    if (!u(1)) u(1);
+    u(1);
+    if (u(1)) { ue(); ue(); ue(); ue(); }
+    if (!u(1)) return null;
+    if (u(1) && u(8) === 255) u(32);
+    if (u(1)) u(1);
+    if (!u(1)) return null;
+    u(3);
+    const fullRange = u(1) === 1;
+    if (!u(1)) return { primaries: 2, transfer: 2, matrix: 2, fullRange };
+    return { primaries: u(8), transfer: u(8), matrix: u(8), fullRange };
+  } catch {
+    return null;
+  }
+}
+
+/** 색 설명의 번호(ISO/IEC 23091-2)를 WebCodecs 의 VideoColorSpaceInit 로. 모르는 번호(2 는 정하지 않음)는 뺀다. */
+function mp4ColorInit(c) {
+  if (!c) return null;
+  const primaries = { 1: 'bt709', 5: 'bt470bg', 6: 'smpte170m', 9: 'bt2020', 12: 'smpte432' }[c.primaries];
+  const transfer = { 1: 'bt709', 6: 'smpte170m', 8: 'linear', 13: 'iec61966-2-1', 14: 'bt709', 15: 'bt709', 16: 'pq', 18: 'hlg' }[c.transfer];
+  const matrix = { 0: 'rgb', 1: 'bt709', 5: 'bt470bg', 6: 'smpte170m', 9: 'bt2020-ncl' }[c.matrix];
+  return { ...(primaries ? { primaries } : {}), ...(transfer ? { transfer } : {}), ...(matrix ? { matrix } : {}), fullRange: Boolean(c.fullRange) };
+}
+
+/** 32비트를 거꾸로 읽은 값(HEVC 의 codec 글). */
+function mp4Reverse32(v) {
+  let r = 0;
+  for (let i = 0; i < 32; i += 1) r = r * 2 + ((v >>> i) & 1);
+  return r;
+}
+
+/** 표본 설명(stsd 의 첫 항목)에서 WebCodecs 의 codec 글과 description. 모르는 것은 codec 이 null 이다. */
+function mp4Entry(u, stsd, handler) {
+  const entry = mp4Kids(u, stsd.body + 8, stsd.end)[0];
+  if (!entry) return { type: null, codec: null };
+  const type = entry.type;
+  if (handler === 'vide') {
+    const width = mp4U16(u, entry.at + 32);
+    const height = mp4U16(u, entry.at + 34);
+    const kids = mp4Kids(u, entry.at + 86, entry.end);
+    const kid = (t) => kids.find((k) => k.type === t) ?? null;
+    // 색 설명: 표본 설명의 colr(nclx) 상자. 없으면 아래에서 H.264 의 SPS 를 읽는다
+    const colr = kid('colr');
+    const color = colr && mp4Fourcc(u, colr.body) === 'nclx' ? { primaries: mp4U16(u, colr.body + 4), transfer: mp4U16(u, colr.body + 6), matrix: mp4U16(u, colr.body + 8), fullRange: (u[colr.body + 10] & 0x80) !== 0 } : null;
+    const base = { type, width, height, codec: null, description: null, color };
+    if (type === 'avc1' || type === 'avc3') {
+      const c = kid('avcC');
+      if (!c) return base;
+      const spsLen = u[c.body + 5] & 31 ? mp4U16(u, c.body + 6) : 0;
+      const sps = spsLen ? u.subarray(c.body + 8, c.body + 8 + spsLen) : null;
+      return { ...base, codec: `avc1.${mp4Hex(u[c.body + 1])}${mp4Hex(u[c.body + 2])}${mp4Hex(u[c.body + 3])}`, description: u.slice(c.body, c.end), color: color ?? (sps ? mp4SpsColor(sps) : null) };
+    }
+    if (type === 'hvc1' || type === 'hev1') {
+      const c = kid('hvcC');
+      if (!c) return base;
+      const b = c.body;
+      const space = u[b + 1] >> 6;
+      const tier = (u[b + 1] >> 5) & 1;
+      const profile = u[b + 1] & 31;
+      const compat = mp4Reverse32(mp4U32(u, b + 2));
+      const cons = [...u.subarray(b + 6, b + 12)];
+      while (cons.length && cons[cons.length - 1] === 0) cons.pop();
+      const codec = `${type}.${['', 'A', 'B', 'C'][space]}${profile}.${compat.toString(16)}.${tier ? 'H' : 'L'}${u[b + 12]}${cons.map((x) => `.${x.toString(16)}`).join('')}`;
+      return { ...base, codec, description: u.slice(c.body, c.end) };
+    }
+    return base;
+  }
+  if (handler === 'soun') {
+    // QuickTime 의 소리 설명은 버전 1 과 2 에서 뒤에 칸이 더 붙는다
+    const ver = mp4U16(u, entry.at + 16);
+    let channels = mp4U16(u, entry.at + 24);
+    let sampleRate = mp4U32(u, entry.at + 32) / 65536;
+    let kidsAt = entry.at + 36;
+    if (ver === 1) kidsAt += 16;
+    else if (ver === 2) {
+      const dv = new DataView(u.buffer, u.byteOffset + entry.at + 40, 8);
+      sampleRate = dv.getFloat64(0);
+      channels = mp4U32(u, entry.at + 48);
+      kidsAt = entry.at + 72;
+    }
+    const kids = mp4Kids(u, kidsAt, entry.end);
+    const deep = (t) => kids.find((k) => k.type === t) ?? (kids.find((k) => k.type === 'wave') ? mp4Find(u, kids.find((k) => k.type === 'wave'), t) : null);
+    const base = { type, channels, sampleRate, codec: null, description: null };
+    if (type === 'mp4a') {
+      const e = deep('esds');
+      if (!e) return base;
+      const { oti, dsi } = mp4Esds(u, e);
+      if (oti === 0x6b || oti === 0x69) return { ...base, codec: 'mp3' };
+      if (oti === 0x40 || oti === 0x66 || oti === 0x67 || oti === 0x68) return { ...base, codec: `mp4a.40.${mp4AacObjectType(dsi)}`, description: dsi };
+      return base;
+    }
+    if (type === 'Opus') {
+      const d = deep('dOps');
+      return d ? { ...base, codec: 'opus', description: mp4OpusHead(u, d), sampleRate: 48000 } : base;
+    }
+    if (type === '.mp3') return { ...base, codec: 'mp3' };
+    return base;
+  }
+  return { type, codec: null };
+}
+
+/** trak 하나의 표본 목록. 표본은 풀기 차례이고 pts 는 편집 목록(elst)을 따른 보이는 시각(초)이다. */
+function mp4Track(u, trak, movieScale) {
+  const tkhd = mp4Find(u, trak, 'tkhd');
+  const mdia = mp4Find(u, trak, 'mdia');
+  const mdhd = mp4Find(u, mdia, 'mdhd');
+  const hdlr = mp4Find(u, mdia, 'hdlr');
+  const stbl = mp4Find(u, mp4Find(u, mdia, 'minf'), 'stbl');
+  if (!tkhd || !mdhd || !hdlr || !stbl) return null;
+  const id = u[tkhd.body] === 1 ? mp4U32(u, tkhd.body + 20) : mp4U32(u, tkhd.body + 12);
+  const v1 = u[mdhd.body] === 1;
+  const timescale = v1 ? mp4U32(u, mdhd.body + 20) : mp4U32(u, mdhd.body + 12);
+  const handler = mp4Fourcc(u, hdlr.body + 8);
+  const kind = handler === 'vide' ? 'video' : handler === 'soun' ? 'audio' : 'other';
+  const stsd = mp4Find(u, stbl, 'stsd');
+  const entry = stsd ? mp4Entry(u, stsd, handler) : { type: null, codec: null };
+  // 표본의 크기
+  let sizes;
+  const stsz = mp4Find(u, stbl, 'stsz');
+  const stz2 = mp4Find(u, stbl, 'stz2');
+  if (stsz) {
+    const one = mp4U32(u, stsz.body + 4);
+    const n = mp4U32(u, stsz.body + 8);
+    sizes = new Uint32Array(n);
+    if (one) sizes.fill(one);
+    else for (let i = 0; i < n; i += 1) sizes[i] = mp4U32(u, stsz.body + 12 + i * 4);
+  } else if (stz2) {
+    const field = u[stz2.body + 7];
+    const n = mp4U32(u, stz2.body + 8);
+    sizes = new Uint32Array(n);
+    const b = stz2.body + 12;
+    for (let i = 0; i < n; i += 1) sizes[i] = field === 4 ? (i % 2 ? u[b + (i >> 1)] & 15 : u[b + (i >> 1)] >> 4) : field === 8 ? u[b + i] : mp4U16(u, b + i * 2);
+  } else sizes = new Uint32Array(0);
+  const count = sizes.length;
+  // 표본의 자리: stsc 의 조각마다 표본 수와 stco/co64 의 조각 자리
+  const offset = new Float64Array(count);
+  const stsc = mp4Find(u, stbl, 'stsc');
+  const stco = mp4Find(u, stbl, 'stco');
+  const co64 = mp4Find(u, stbl, 'co64');
+  const chunks = stco ? mp4U32(u, stco.body + 4) : co64 ? mp4U32(u, co64.body + 4) : 0;
+  const chunkAt = (c) => (stco ? mp4U32(u, stco.body + 8 + c * 4) : mp4U64(u, co64.body + 8 + c * 8));
+  const runs = [];
+  if (stsc) for (let i = 0, n = mp4U32(u, stsc.body + 4); i < n; i += 1) runs.push({ first: mp4U32(u, stsc.body + 8 + i * 12) - 1, per: mp4U32(u, stsc.body + 12 + i * 12) });
+  let s = 0;
+  for (let r = 0; r < runs.length && s < count; r += 1) {
+    const last = r + 1 < runs.length ? runs[r + 1].first : chunks;
+    for (let c = runs[r].first; c < last && s < count; c += 1) {
+      let at = chunkAt(c);
+      for (let k = 0; k < runs[r].per && s < count; k += 1) {
+        offset[s] = at;
+        at += sizes[s];
+        s += 1;
+      }
+    }
+  }
+  if (s < count) throw new Error(`track ${id}: the sample table names ${count} samples but places only ${s}`);
+  // 시각: stts(풀기 시각의 차), ctts(보이는 시각까지)
+  const dts = new Float64Array(count);
+  const dur = new Float64Array(count);
+  const stts = mp4Find(u, stbl, 'stts');
+  let i = 0;
+  let tick = 0;
+  if (stts) {
+    for (let e = 0, n = mp4U32(u, stts.body + 4); e < n; e += 1) {
+      const k = mp4U32(u, stts.body + 8 + e * 8);
+      const d = mp4U32(u, stts.body + 12 + e * 8);
+      for (let j = 0; j < k && i < count; j += 1) {
+        dts[i] = tick;
+        dur[i] = d;
+        tick += d;
+        i += 1;
+      }
+    }
+  }
+  for (; i < count; i += 1) dts[i] = tick;
+  const cts = new Float64Array(count);
+  const ctts = mp4Find(u, stbl, 'ctts');
+  if (ctts) {
+    const signed = u[ctts.body] === 1;
+    let j = 0;
+    for (let e = 0, n = mp4U32(u, ctts.body + 4); e < n; e += 1) {
+      const k = mp4U32(u, ctts.body + 8 + e * 8);
+      const o = signed ? mp4S32(u, ctts.body + 12 + e * 8) : mp4U32(u, ctts.body + 12 + e * 8);
+      for (let x = 0; x < k && j < count; x += 1) cts[j++] = o;
+    }
+  }
+  // 편집 목록: 앞의 빈 편집은 늦추기, 첫 편집의 media_time 은 그 시각을 0 으로 당기기. 둘째부터의 편집은 따르지 않는다
+  let shift = 0;
+  const elst = mp4Find(u, mp4Find(u, trak, 'edts'), 'elst');
+  if (elst) {
+    const ev1 = u[elst.body] === 1;
+    const n = mp4U32(u, elst.body + 4);
+    let delay = 0;
+    for (let e = 0, at = elst.body + 8; e < n; e += 1, at += ev1 ? 20 : 12) {
+      const seg = ev1 ? mp4U64(u, at) : mp4U32(u, at);
+      const mt = ev1 ? mp4S64(u, at + 8) : mp4S32(u, at + 4);
+      if (mt === -1) { delay += seg; continue; }
+      shift = (movieScale ? delay / movieScale : 0) - mt / timescale;
+      break;
+    }
+  }
+  const pts = new Float64Array(count);
+  for (let k = 0; k < count; k += 1) pts[k] = (dts[k] + cts[k]) / timescale + shift;
+  // 열쇠 표본(stss 가 없으면 모두)
+  const stss = mp4Find(u, stbl, 'stss');
+  const key = new Uint8Array(count);
+  if (stss) for (let e = 0, n = mp4U32(u, stss.body + 4); e < n; e += 1) { const k = mp4U32(u, stss.body + 8 + e * 4) - 1; if (k >= 0 && k < count) key[k] = 1; }
+  else key.fill(1);
+  const keys = [];
+  for (let k = 0; k < count; k += 1) if (key[k]) keys.push(k);
+  let duration = 0;
+  for (let k = 0; k < count; k += 1) duration = Math.max(duration, pts[k] + dur[k] / timescale);
+  return {
+    id, kind, handler, type: entry.type, codec: entry.codec, description: entry.description ?? null, color: entry.color ?? null,
+    width: entry.width ?? (tkhd ? mp4U32(u, tkhd.end - 8) / 65536 : 0), height: entry.height ?? (tkhd ? mp4U32(u, tkhd.end - 4) / 65536 : 0),
+    channels: entry.channels ?? 0, sampleRate: entry.sampleRate ?? 0,
+    timescale, shift, count, offset, size: sizes, dts, cts, dur, pts, key, keys: Int32Array.from(keys),
+    duration: Math.max(0, duration),
+  };
+}
+
+/**
+ * mp4(또는 mov) Blob 을 연다. moov 만 읽어 트랙마다 표본 목록을 낸다: { duration, timescale, tracks: [{ id, kind, codec, description, width, height,
+ * channels, sampleRate, timescale, shift, count, offset, size, dts, cts, dur, pts, key, keys, duration }] }. pts 는 초, 나머지 시각은 트랙의 timescale 이다.
+ * 조각난 mp4(moof)와 moov 가 없는 파일은 거절한다.
+ */
+async function mp4Open(blob) {
+  const top = await mp4TopBoxes(blob);
+  const moov = top.find((b) => b.type === 'moov');
+  if (!moov) throw new Error(top.length ? 'it is not an mp4 or mov file (no moov box)' : 'it is not an mp4 or mov file');
+  if (moov.size > MP4_MAX_MOOV) throw new Error(`its moov box is too large (${moov.size} bytes)`);
+  const u = await mp4Slice(blob, moov.at, moov.at + moov.size);
+  if (u.length < moov.size) throw new Error('the file ends inside its moov box');
+  const root = { body: moov.head, end: u.length };
+  const mvhd = mp4Find(u, root, 'mvhd');
+  const movieScale = mvhd ? (u[mvhd.body] === 1 ? mp4U32(u, mvhd.body + 20) : mp4U32(u, mvhd.body + 12)) : 0;
+  const movieDur = mvhd ? (u[mvhd.body] === 1 ? mp4U64(u, mvhd.body + 24) : mp4U32(u, mvhd.body + 16)) : 0;
+  const tracks = [];
+  for (const trak of mp4All(u, root, 'trak')) {
+    const tr = mp4Track(u, trak, movieScale);
+    if (tr) tracks.push(tr);
+  }
+  if (mp4Find(u, root, 'mvex') && tracks.every((tr) => tr.count === 0)) throw new Error('it is a fragmented mp4, which this reader does not read');
+  return { duration: movieScale ? movieDur / movieScale : Math.max(0, ...tracks.map((tr) => tr.duration)), timescale: movieScale, tracks };
+}
+
+/** 표본 차례(풀기 차례)에서 보이는 차례의 목록과 그 시각(초). 시각 t 에 보이는 표본을 찾을 때 쓴다. */
+function mp4Presentation(track) {
+  const order = Int32Array.from({ length: track.count }, (_, i) => i).sort((a, b) => track.pts[a] - track.pts[b] || a - b);
+  const times = Float64Array.from(order, (i) => track.pts[i]);
+  return { order, times };
+}
+
+/** 시각 t(초)에 보이는 표본: 보이는 시각이 t 와 같거나 앞인 것 가운데 마지막. t 가 첫 표본보다 앞이면 첫 표본이다. */
+function mp4SampleAt(pres, t) {
+  const { order, times } = pres;
+  if (!order.length) return -1;
+  let lo = 0;
+  let hi = times.length - 1;
+  if (t < times[0]) return order[0];
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (times[mid] <= t + 1e-7) lo = mid;
+    else hi = mid - 1;
+  }
+  return order[lo];
+}
+
+/** 풀기 차례로 표본 i 와 같거나 앞인 열쇠 표본. */
+function mp4KeyBefore(track, i) {
+  const keys = track.keys;
+  if (!keys.length) return 0;
+  let lo = 0;
+  let hi = keys.length - 1;
+  if (i < keys[0]) return keys[0];
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (keys[mid] <= i) lo = mid;
+    else hi = mid - 1;
+  }
+  return keys[lo];
+}
+
+/** 표본 from..to-1 의 바이트(Uint8Array 목록). 가까이 붙은 표본은 MP4_READ_SPAN 까지 한 번에 읽는다. */
+async function mp4ReadSamples(blob, track, from, to) {
+  const out = [];
+  let i = Math.max(0, from);
+  const end = Math.min(track.count, to);
+  while (i < end) {
+    const a = track.offset[i];
+    let b = a + track.size[i];
+    let j = i + 1;
+    while (j < end && track.offset[j] >= b && track.offset[j] - b < 65536 && track.offset[j] + track.size[j] - a <= MP4_READ_SPAN) {
+      b = track.offset[j] + track.size[j];
+      j += 1;
+    }
+    const buf = await mp4Slice(blob, a, b);
+    if (buf.length < b - a) throw new Error('the file ends before its last sample');
+    for (let k = i; k < j; k += 1) out.push(buf.subarray(track.offset[k] - a, track.offset[k] - a + track.size[k]));
+    i = j;
+  }
+  return out;
+}
+
+// ---- H.264 의 NAL ----
+
+/** Annex B(시작 표시 00 00 01)로 적은 바이트를 NAL 목록으로. */
+function mp4AnnexB(u) {
+  const out = [];
+  let i = 0;
+  let start = -1;
+  while (i + 2 < u.length) {
+    if (u[i] === 0 && u[i + 1] === 0 && u[i + 2] === 1) {
+      if (start >= 0) {
+        let e = i;
+        while (e > start && u[e - 1] === 0) e -= 1;
+        out.push(u.subarray(start, e));
+      }
+      i += 3;
+      start = i;
+    } else i += 1;
+  }
+  if (start >= 0 && start < u.length) out.push(u.subarray(start));
+  return out;
+}
+/** 4바이트 길이를 앞에 붙인 NAL 들이 바이트를 꼭 맞게 채우는지(mp4 표본의 모양). */
+function mp4LooksAvcc(u) {
+  let at = 0;
+  while (at + 4 <= u.length) {
+    const n = mp4U32(u, at);
+    if (n === 0 || at + 4 + n > u.length) return false;
+    at += 4 + n;
+  }
+  return at === u.length;
+}
+/**
+ * Annex B 인지. 길이 292 의 NAL 은 길이 칸이 00 00 01 24 라서 시작 표시처럼 보인다. 그래서 길이를 붙인 모양으로 꼭 맞으면 Annex B 가 아니라고 본다.
+ */
+const mp4IsAnnexB = (u) => u.length > 4 && u[0] === 0 && u[1] === 0 && (u[2] === 1 || (u[2] === 0 && u[3] === 1)) && !mp4LooksAvcc(u);
+
+/** NAL 목록을 mp4 표본(4바이트 길이를 앞에 붙인 것)으로. 매개변수 NAL(SPS 7, PPS 8)과 AUD(9)는 뺀다(avcC 에 있다). */
+function mp4Avcc(nals) {
+  const keep = nals.filter((n) => n.length && ![7, 8, 9].includes(n[0] & 31));
+  const out = new Uint8Array(keep.reduce((a, n) => a + 4 + n.length, 0));
+  let at = 0;
+  for (const n of keep) {
+    out[at] = n.length >>> 24;
+    out[at + 1] = (n.length >>> 16) & 255;
+    out[at + 2] = (n.length >>> 8) & 255;
+    out[at + 3] = n.length & 255;
+    out.set(n, at + 4);
+    at += 4 + n.length;
+  }
+  return out;
+}
+
+/** SPS 와 PPS 로 avcC(AVCDecoderConfigurationRecord)를 만든다. */
+function mp4AvcC(sps, pps) {
+  const out = new Uint8Array(11 + sps.length + pps.length);
+  out.set([1, sps[1], sps[2], sps[3], 0xff, 0xe1, sps.length >> 8, sps.length & 255]);
+  out.set(sps, 8);
+  const at = 8 + sps.length;
+  out.set([1, pps.length >> 8, pps.length & 255], at);
+  out.set(pps, at + 3);
+  return out;
+}
+
+// ---- 쓰기 ----
+
+const mp4Ascii = (s) => Uint8Array.from(s, (c) => c.charCodeAt(0));
+function mp4Num(n, bytes) {
+  const out = new Uint8Array(bytes);
+  let v = n;
+  for (let i = bytes - 1; i >= 0; i -= 1) {
+    out[i] = v % 256;
+    v = Math.floor(v / 256);
+  }
+  return out;
+}
+const mp4B32 = (n) => mp4Num(n >>> 0, 4);
+const mp4B16 = (n) => mp4Num(n & 0xffff, 2);
+
+function mp4Cat(parts) {
+  let n = 0;
+  for (const p of parts) n += p.length;
+  const out = new Uint8Array(n);
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.length;
+  }
+  return out;
+}
+/** 상자 하나. parts 는 Uint8Array 나 숫자 목록이다. */
+function mp4Box(type, ...parts) {
+  const body = mp4Cat(parts.map((p) => (p instanceof Uint8Array ? p : Uint8Array.from(p))));
+  return mp4Cat([mp4B32(body.length + 8), mp4Ascii(type), body]);
+}
+const mp4Full = (type, version, flags, ...parts) => mp4Box(type, [version, (flags >> 16) & 255, (flags >> 8) & 255, flags & 255], ...parts);
+const MP4_MATRIX = mp4Cat([0x00010000, 0, 0, 0, 0x00010000, 0, 0, 0, 0x40000000].map(mp4B32));
+
+/** ES 설명자의 길이(127 이하는 한 바이트, 넘으면 네 바이트). */
+const mp4DescLen = (n) => (n < 128 ? [n] : [0x80 | ((n >> 21) & 127), 0x80 | ((n >> 14) & 127), 0x80 | ((n >> 7) & 127), n & 127]);
+function mp4EsdsBox(asc, bitrate) {
+  const dsi = [5, ...mp4DescLen(asc.length), ...asc];
+  const dcd = [0x40, 0x15, 0, 0, 0, ...mp4B32(bitrate), ...mp4B32(bitrate), ...dsi];
+  const dcdBox = [4, ...mp4DescLen(dcd.length), ...dcd];
+  const es = [0, 0, 0, ...dcdBox, 6, 1, 2];
+  return mp4Full('esds', 0, 0, [3, ...mp4DescLen(es.length), ...es]);
+}
+/** OpusHead(작은 끝)를 dOps(큰 끝)로. 없으면 48000Hz, 미리 건너뛰기 0 의 기본값이다. */
+function mp4DOpsBox(head, channels) {
+  const h = head && head.length >= 19 && String.fromCharCode(...head.subarray(0, 8)) === 'OpusHead' ? head : null;
+  const ch = h ? h[9] : channels;
+  const preSkip = h ? h[10] | (h[11] << 8) : 0;
+  const rate = h ? (h[12] | (h[13] << 8) | (h[14] << 16)) + h[15] * 16777216 : 48000;
+  const gain = h ? h[16] | (h[17] << 8) : 0;
+  const family = h ? h[18] : 0;
+  const rest = h && family ? [...h.subarray(19)] : [];
+  return mp4Box('dOps', [0, ch, ...mp4B16(preSkip), ...mp4B32(rate), ...mp4B16(gain), family, ...rest]);
+}
+
+/** 색 정보(VideoColorSpaceInit)를 colr nclx 상자로. 모르는 값이면 2(정하지 않음)다. */
+function mp4ColrBox(cs) {
+  if (!cs) return null;
+  const prim = { bt709: 1, bt470bg: 5, smpte170m: 6, bt2020: 9, smpte432: 12 }[cs.primaries] ?? 2;
+  const tran = { bt709: 1, smpte170m: 6, 'iec61966-2-1': 13, linear: 8, pq: 16, hlg: 18 }[cs.transfer] ?? 2;
+  const mat = { rgb: 0, bt709: 1, bt470bg: 5, smpte170m: 6, 'bt2020-ncl': 9 }[cs.matrix] ?? 2;
+  if (prim === 2 && tran === 2 && mat === 2) return null;
+  return mp4Box('colr', mp4Ascii('nclx'), mp4B16(prim), mp4B16(tran), mp4B16(mat), [cs.fullRange ? 0x80 : 0]);
+}
+
+/** 같은 값이 이어지는 목록을 [개수, 값] 으로. */
+function mp4Runs(values) {
+  const out = [];
+  for (const v of values) {
+    const last = out[out.length - 1];
+    if (last && last[1] === v) last[0] += 1;
+    else out.push([1, v]);
+  }
+  return out;
+}
+
+/**
+ * mp4 를 묶는다(조각내지 않은 파일, moov 가 mdat 앞). opts: { video: { width, height, fps }, audio: null 이나 { codec: 'aac' | 'opus', sampleRate,
+ * channels, bitrate } }. 영상은 H.264(avc1) 만 받는다. 인코더가 알려 주는 description(avcC, AudioSpecificConfig, OpusHead)과 색은
+ * setVideoConfig, setAudioConfig 로 나중에 준다(finish 앞까지).
+ * - addVideo(bytes, key, frame): 장면 차례로. frame 은 장면 번호(장면 k 는 k / fps 초)이고 늘기만 한다. B 장면(풀기와 보이는 차례가 다른 것)은 받지 않는다.
+ * - addAudio(bytes, frames): 소리 묶음 차례로. frames 는 그 묶음의 표본 수다.
+ * - bytes: 지금까지 모은 표본 바이트. finish(): Blob(video/mp4). 영상과 소리를 1초씩 번갈아 둔다.
+ */
+function mp4Muxer(opts) {
+  const fps = opts.video.fps;
+  // 장면 하나를 1000 으로 둔다. fps 는 1ms 로 반올림한 값이라 timescale 이 정수다(29.97 이면 29970)
+  const vScale = Math.round(fps * 1000);
+  const video = { sizes: [], keys: [], frames: [], parts: [], pending: [], pendingBytes: 0, bytes: 0, description: null, color: null };
+  const audio = opts.audio ? { sizes: [], frames: [], parts: [], pending: [], pendingBytes: 0, bytes: 0, description: null } : null;
+  const flush = (tr) => {
+    if (!tr.pending.length) return;
+    tr.parts.push(new Blob(tr.pending));
+    tr.pending = [];
+    tr.pendingBytes = 0;
+  };
+  const push = (tr, bytes) => {
+    tr.pending.push(bytes);
+    tr.pendingBytes += bytes.length;
+    tr.bytes += bytes.length;
+    tr.sizes.push(bytes.length);
+    if (tr.pendingBytes >= MP4_PART) flush(tr);
+  };
+  return {
+    setVideoConfig(description, color) {
+      if (description) video.description = new Uint8Array(description);
+      if (color) video.color = color;
+    },
+    setAudioConfig(description) {
+      if (audio && description) audio.description = new Uint8Array(description);
+    },
+    addVideo(bytes, key, frame) {
+      const last = video.frames.length ? video.frames[video.frames.length - 1] : -1;
+      if (!(frame > last)) throw new Error(`video frame ${frame} came after frame ${last}; frames must come in order`);
+      let data = bytes;
+      // 인코더가 Annex B 로 내면 길이를 앞에 붙인 모양으로 바꾸고 첫 SPS, PPS 로 avcC 를 만든다. 모양은 첫 장면에서 한 번 정한다
+      // (인코더가 avcC 를 주었으면 길이를 붙인 모양이다)
+      if (video.annexB === undefined) video.annexB = !video.description && mp4IsAnnexB(bytes);
+      if (video.annexB) {
+        const nals = mp4AnnexB(bytes);
+        if (!video.description) {
+          const sps = nals.find((n) => (n[0] & 31) === 7);
+          const pps = nals.find((n) => (n[0] & 31) === 8);
+          if (sps && pps) video.description = mp4AvcC(sps, pps);
+        }
+        data = mp4Avcc(nals);
+      }
+      if (!video.frames.length && !key) throw new Error('the first video frame must be a key frame');
+      push(video, data);
+      video.keys.push(key ? 1 : 0);
+      video.frames.push(frame);
+    },
+    addAudio(bytes, frames) {
+      if (!audio) throw new Error('this mp4 has no audio track');
+      push(audio, bytes);
+      audio.frames.push(frames);
+    },
+    get bytes() { return video.bytes + (audio ? audio.bytes : 0); },
+    get videoCount() { return video.sizes.length; },
+    get audioCount() { return audio ? audio.sizes.length : 0; },
+    finish() {
+      if (!video.sizes.length) throw new Error('no video frames');
+      if (!video.description) throw new Error('the encoder gave no avcC (H.264 settings)');
+      flush(video);
+      if (audio) flush(audio);
+      const vBlob = new Blob(video.parts);
+      const aBlob = audio ? new Blob(audio.parts) : null;
+      // 표본마다 그 트랙의 바이트 안 자리와 시각(초)
+      const vAt = new Float64Array(video.sizes.length + 1);
+      for (let i = 0; i < video.sizes.length; i += 1) vAt[i + 1] = vAt[i] + video.sizes[i];
+      const vDur = video.frames.map((f, i) => (i + 1 < video.frames.length ? video.frames[i + 1] - f : 1) * 1000);
+      const vTime = video.frames.map((f) => f / fps);
+      const aAt = audio ? new Float64Array(audio.sizes.length + 1) : null;
+      const aTime = [];
+      if (audio) {
+        let tick = 0;
+        for (let i = 0; i < audio.sizes.length; i += 1) {
+          aAt[i + 1] = aAt[i] + audio.sizes[i];
+          aTime.push(tick / opts.audio.sampleRate);
+          tick += audio.frames[i];
+        }
+      }
+      // 1초씩 영상 조각과 소리 조각을 번갈아 둔다
+      const chunks = { v: [], a: [] };
+      const layout = [];
+      let vi = 0;
+      let ai = 0;
+      let pos = 0;
+      for (let w = 1; vi < video.sizes.length || (audio && ai < audio.sizes.length); w += 1) {
+        const vj = (() => { let j = vi; while (j < video.sizes.length && vTime[j] < w - 1e-9) j += 1; return j; })();
+        if (vj > vi) {
+          chunks.v.push({ rel: pos, count: vj - vi });
+          layout.push(vBlob.slice(vAt[vi], vAt[vj]));
+          pos += vAt[vj] - vAt[vi];
+          vi = vj;
+        }
+        if (audio) {
+          let aj = ai;
+          while (aj < audio.sizes.length && aTime[aj] < w - 1e-9) aj += 1;
+          if (aj > ai) {
+            chunks.a.push({ rel: pos, count: aj - ai });
+            layout.push(aBlob.slice(aAt[ai], aAt[aj]));
+            pos += aAt[aj] - aAt[ai];
+            ai = aj;
+          }
+        }
+      }
+      const payload = pos;
+      const big = payload + 16 > 0xffffffff;
+      const mdatHead = big ? mp4Cat([mp4B32(1), mp4Ascii('mdat'), mp4Num(payload + 16, 8)]) : mp4Cat([mp4B32(payload + 8), mp4Ascii('mdat')]);
+      const ftyp = mp4Box('ftyp', mp4Ascii('isom'), mp4B32(512), mp4Ascii('isom'), mp4Ascii('iso2'), mp4Ascii('avc1'), mp4Ascii('mp41'));
+      const vDurTicks = vDur.reduce((a, b) => a + b, 0);
+      const durMs = Math.round((vDurTicks / vScale) * 1000);
+      const aTicks = audio ? audio.frames.reduce((a, b) => a + b, 0) : 0;
+      const aDurMs = audio ? Math.round((aTicks / opts.audio.sampleRate) * 1000) : 0;
+      const movieMs = Math.max(durMs, aDurMs);
+      const table = (list, base, use64) => (use64
+        ? mp4Full('co64', 0, 0, mp4B32(list.length), ...list.map((c) => mp4Num(base + c.rel, 8)))
+        : mp4Full('stco', 0, 0, mp4B32(list.length), ...list.map((c) => mp4B32(base + c.rel))));
+      const stsc = (list) => {
+        const rows = [];
+        list.forEach((c, i) => { if (!rows.length || rows[rows.length - 1][1] !== c.count) rows.push([i + 1, c.count]); });
+        return mp4Full('stsc', 0, 0, mp4B32(rows.length), ...rows.map(([first, n]) => mp4Cat([mp4B32(first), mp4B32(n), mp4B32(1)])));
+      };
+      const stts = (durs) => { const runs = mp4Runs(durs); return mp4Full('stts', 0, 0, mp4B32(runs.length), ...runs.map(([n, d]) => mp4Cat([mp4B32(n), mp4B32(d)]))); };
+      const stsz = (sizes) => mp4Full('stsz', 0, 0, mp4B32(0), mp4B32(sizes.length), mp4Cat(sizes.map(mp4B32)));
+      const dinf = mp4Box('dinf', mp4Full('dref', 0, 0, mp4B32(1), mp4Full('url ', 0, 1)));
+      const hdlr = (type, name) => mp4Full('hdlr', 0, 0, mp4B32(0), mp4Ascii(type), new Uint8Array(12), mp4Ascii(`${name}\0`));
+      const mdhd = (scale, dur) => mp4Full('mdhd', 0, 0, mp4B32(0), mp4B32(0), mp4B32(scale), mp4B32(dur), mp4B16(0x55c4), mp4B16(0));
+      const tkhd = (id, ms, volume, w, h) => mp4Full('tkhd', 0, 3, mp4B32(0), mp4B32(0), mp4B32(id), mp4B32(0), mp4B32(ms), new Uint8Array(8), mp4B16(0), mp4B16(0), mp4B16(volume), mp4B16(0), MP4_MATRIX, mp4B32(w * 65536), mp4B32(h * 65536));
+      const moovOf = (base, use64) => {
+        const W = opts.video.width;
+        const H = opts.video.height;
+        const colr = mp4ColrBox(video.color);
+        const avc1 = mp4Box('avc1', new Uint8Array(6), mp4B16(1), new Uint8Array(16), mp4B16(W), mp4B16(H), mp4B32(0x00480000), mp4B32(0x00480000), mp4B32(0), mp4B16(1), new Uint8Array(32), mp4B16(0x18), mp4B16(0xffff), mp4Box('avcC', video.description), ...(colr ? [colr] : []));
+        const keyList = [];
+        video.keys.forEach((k, i) => { if (k) keyList.push(i + 1); });
+        const vStbl = mp4Box('stbl', mp4Full('stsd', 0, 0, mp4B32(1), avc1), stts(vDur), ...(keyList.length === video.keys.length ? [] : [mp4Full('stss', 0, 0, mp4B32(keyList.length), ...keyList.map(mp4B32))]), stsc(chunks.v), stsz(video.sizes), table(chunks.v, base, use64));
+        const vTrak = mp4Box('trak', tkhd(1, durMs, 0, W, H), mp4Box('mdia', mdhd(vScale, vDurTicks), hdlr('vide', 'VideoHandler'), mp4Box('minf', mp4Full('vmhd', 0, 1, new Uint8Array(8)), dinf, vStbl)));
+        const traks = [vTrak];
+        if (audio) {
+          const a = opts.audio;
+          const entryHead = [new Uint8Array(6), mp4B16(1), new Uint8Array(8), mp4B16(a.channels), mp4B16(16), mp4B16(0), mp4B16(0), mp4B32(a.sampleRate * 65536)];
+          const entry = a.codec === 'opus'
+            ? mp4Box('Opus', ...entryHead, mp4DOpsBox(audio.description, a.channels))
+            : mp4Box('mp4a', ...entryHead, mp4EsdsBox(audio.description ?? mp4AacConfig(a.sampleRate, a.channels), a.bitrate || 128000));
+          const aStbl = mp4Box('stbl', mp4Full('stsd', 0, 0, mp4B32(1), entry), stts(audio.frames), stsc(chunks.a), stsz(audio.sizes), table(chunks.a, base, use64));
+          traks.push(mp4Box('trak', tkhd(2, aDurMs, 0x0100, 0, 0), mp4Box('mdia', mdhd(a.sampleRate, aTicks), hdlr('soun', 'SoundHandler'), mp4Box('minf', mp4Full('smhd', 0, 0, new Uint8Array(4)), dinf, aStbl))));
+        }
+        const mvhd = mp4Full('mvhd', 0, 0, mp4B32(0), mp4B32(0), mp4B32(1000), mp4B32(movieMs), mp4B32(0x00010000), mp4B16(0x0100), new Uint8Array(10), MP4_MATRIX, new Uint8Array(24), mp4B32(traks.length + 1));
+        return mp4Box('moov', mvhd, ...traks);
+      };
+      // moov 의 크기는 자리 값에 따라 바뀌지 않는다(stco 와 co64 만 다르다). 한 번 재고 자리를 넣어 다시 만든다
+      let use64 = false;
+      let moov = moovOf(0, false);
+      let base = ftyp.length + moov.length + mdatHead.length;
+      if (base + payload > 0xffffffff) {
+        use64 = true;
+        moov = moovOf(0, true);
+        base = ftyp.length + moov.length + mdatHead.length;
+      }
+      moov = moovOf(base, use64);
+      return new Blob([ftyp, moov, mdatHead, ...layout], { type: 'video/mp4' });
+    },
+  };
+}
+
+/** AAC-LC 의 AudioSpecificConfig(인코더가 주지 않았을 때). */
+function mp4AacConfig(sampleRate, channels) {
+  const rates = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
+  const f = Math.max(0, rates.indexOf(sampleRate));
+  return Uint8Array.from([(2 << 3) | (f >> 1), ((f & 1) << 7) | (channels << 3)]);
+}
+// mp4:end
+
 // ---- 화면의 언어 ----
 // 화면 글은 영어가 원문이다. 호스트가 capabilities 의 language 로 'ko' 를 주면 아래 KO 사전의 한국어를 보인다(plugin-guide 4.4절).
 // 언어는 처음 그리기 전에 한 번 정한다(start). AI 에게 보내는 것(선택 내용)과 논리나 호스트가 준 글(summary, 오류)은 바꾸지 않는다.
@@ -959,6 +1803,47 @@ const KO = {
   'Frames are captured on the screen where you can edit.': '정지 장면은 편집할 수 있는 화면에서 뜹니다.',
   'This screen captures frames from your videos so the AI can see them.': '이 화면이 영상에서 정지 장면을 떠서 AI 가 볼 수 있게 합니다.',
   'The AI asked for {n} more frames.': 'AI 가 정지 장면 {n}장을 더 청했습니다.',
+  // 완성 mp4
+  'Make MP4': 'MP4 만들기',
+  'Download the MP4': 'MP4 내려받기',
+  'Download': '내려받기',
+  'Cancel': '취소',
+  'Close': '닫기',
+  'MP4 up to date': 'MP4 가 지금 편집과 같음',
+  'MP4 out of date': 'MP4 가 지금 편집과 다름',
+  'MP4 cannot be made in this browser': '이 브라우저에서는 MP4 를 만들 수 없음',
+  'This browser cannot make H.264 video with WebCodecs, so the MP4 cannot be made on this screen. The AI can still make one with ffmpeg.': '이 브라우저는 WebCodecs 로 H.264 영상을 만들지 못해 이 화면에서는 MP4 를 만들 수 없습니다. AI 는 ffmpeg 로 만들 수 있습니다.',
+  'The MP4 matches the current edit': 'MP4 가 지금 편집과 같습니다',
+  'The edit changed after the MP4 was made': 'MP4 를 만든 뒤 편집이 바뀌었습니다',
+  'made with Make MP4': 'MP4 만들기로 만듦',
+  'made by the AI': 'AI 가 만듦',
+  'AAC sound': 'AAC 소리',
+  'Opus sound': 'Opus 소리',
+  'sound not stated': '소리 알 수 없음',
+  '{state}: {who}, {w}x{h}, {fps} fps, {length}, {sound}': '{state}: {who}, {w}x{h}, 초당 {fps}장면, {length}, {sound}',
+  'Making the MP4': 'MP4 만드는 중',
+  'Progress of making the MP4': 'MP4 를 만든 정도',
+  'Reading the videos...': '영상을 읽는 중',
+  'Saving the file...': '파일을 저장하는 중',
+  '{p}%, frame {done} of {total}, about {left} left': '{p}%, {total}장면 가운데 {done}장면, 남은 시간 약 {left}',
+  'Stop making the MP4': 'MP4 만들기 멈추기',
+  'Stopped making the MP4': 'MP4 만들기를 멈췄습니다',
+  'Could not make the MP4: {why}': 'MP4 를 만들지 못했습니다: {why}',
+  'The timeline is empty, so there is nothing to make': '시간 막대가 비어 있어 만들 것이 없습니다',
+  'Wait until the MP4 is made, or stop it': 'MP4 를 다 만들 때까지 기다리거나 멈춰 주세요',
+  'Cannot read {name}: {why}': '{name} 을 읽지 못했습니다: {why}',
+  '{name} cannot be used for the MP4: {why}': '{name} 은 MP4 를 만드는 데 쓸 수 없습니다: {why}',
+  'Cannot use the sound of {name}: {why}': '{name} 의 소리를 쓸 수 없습니다: {why}',
+  'the file is larger than {max} and its sound cannot be read in parts': '파일이 {max} 보다 크고 그 소리는 나누어 읽을 수 없습니다',
+  'this browser cannot decode {codec}': '이 브라우저는 {codec} 을 풀지 못합니다',
+  'it has no video track': '영상 트랙이 없습니다',
+  'This browser cannot make H.264 video at {w}x{h} and {fps} fps': '이 브라우저는 {w}x{h}, 초당 {fps}장면의 H.264 영상을 만들지 못합니다',
+  'The MP4 would be larger than {max}, the limit for one file. Ask the AI for a shorter video or a smaller size': 'MP4 가 파일 하나의 한도인 {max} 를 넘게 됩니다. AI 에게 더 짧거나 작은 영상으로 바꿔 달라고 하세요',
+  'This browser cannot make AAC or Opus sound, so the MP4 has no sound': '이 브라우저는 AAC 와 Opus 소리를 만들지 못해 MP4 에 소리가 없습니다',
+  'Could not add the MP4 file': 'MP4 파일을 더하지 못했습니다',
+  'Made {name} ({file}): H.264 video with {sound}, {size}': '{name}({file}) 을 만들었습니다: H.264 영상과 {sound}, {size}',
+  'Downloaded {name}': '{name} 을 내려받았습니다',
+  'Could not download the MP4': 'MP4 를 내려받지 못했습니다',
 };
 const langMissing = new Set(); // 한국어 화면에서 사전에 없어 영어로 보인 글. 한 번만 알린다
 
@@ -994,11 +1879,23 @@ const DRAG_PX = 4;
 const SEEK_WAIT = 2500;          // 장면을 옮기고 기다리는 가장 긴 시간(ms)
 const ZOOMS = [1, 2, 4, 8, 16, 32, 64];
 const FPS_COMMON = [10, 12, 15, 23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60, 120];
+// 완성 mp4(10절, 13절)
+const MAKE_RATE = 48000;         // 소리의 표본 수(1초)
+const MAKE_STEP = 480;           // 소리를 섞는 한 번(10ms). 그 처음과 끝에서 audioAt 으로 크기를 구하고 사이는 잇는다
+const MAKE_AUDIO_CHUNK = 4800;   // 소리 인코더에 한 번에 넣는 표본(100ms)
+const MAKE_BITS = 0.12;          // 영상의 비트: 픽셀 하나, 장면 하나에 이만큼(1280x720, 30 fps 면 3.3Mbps)
+const MAKE_KEY_EVERY = 2;        // 열쇠 장면의 간격(초)
+const MAKE_REVERSE = 12;         // 거꾸로 가는 클립이 한 번에 그림으로 풀어 두는 장면
+const MAKE_AUDIO_MAX = 150 * 1024 * 1024; // mp4 가 아닌 소리 파일을 통째로 풀 때(decodeAudioData)의 한도
+const MAKE_MOOV_ROOM = 4 * 1024 * 1024;   // 파일 한도를 볼 때 표본 밖의 상자에 남겨 두는 바이트
+// H.264 의 레벨: [level_idc, 장면 하나의 매크로블록 한도, 1초의 매크로블록 한도]
+const AVC_LEVELS = [[0x15, 792, 19800], [0x16, 1620, 20250], [0x1e, 1620, 40500], [0x1f, 3600, 108000], [0x20, 5120, 216000], [0x28, 8192, 245760], [0x2a, 8704, 522240], [0x32, 22080, 589824], [0x33, 36864, 983040], [0x34, 36864, 2073600], [0x3c, 139264, 4177920]];
 
 const errorEl = document.getElementById('error');
 const toastEl = document.getElementById('toast');
 const barEl = document.getElementById('bar');
 const talkEl = document.getElementById('talkBar');
+const makeEl = document.getElementById('makeBar');
 const helpEl = document.getElementById('help');
 const mainEl = document.getElementById('main');
 const stageEl = document.getElementById('stage');
@@ -1042,6 +1939,9 @@ const media = new Map();       // 원본 id 에서 { file, kind, state, reason, 
 const thumbCache = new Map();  // 정지 장면 파일 id 에서 줄인 그림의 data: 주소
 const failedAuto = new Set();  // 올리다 거절된 정지 장면의 열쇠
 let markDraft = {};
+let making = null;             // 완성 mp4 를 만드는 중: { cancel, done, total, started, phase, error }. 그동안 이 화면의 편집을 막는다
+let makeView = null;           // 진행 막대의 내용: null, { kind: 'run', job }, { kind: 'done', text }
+let mp4Can = null;             // 이 브라우저가 H.264 를 만들 수 있는지: null(아직 모름), true, false
 
 function call(method, params) {
   return new Promise((resolve, reject) => {
@@ -1133,6 +2033,8 @@ const ICONS = {
   frames: ['M3 4h6v5H3zM11 4h6v5h-6zM3 11h6v5H3zM11 11h6v5h-6z'],
   zoomIn: ['M8.5 3.5a5 5 0 1 0 0 10a5 5 0 1 0 0-10zM12.5 12.5l4 4M8.5 6v5M6 8.5h5'],
   zoomOut: ['M8.5 3.5a5 5 0 1 0 0 10a5 5 0 1 0 0-10zM12.5 12.5l4 4M6 8.5h5'],
+  film: ['M3 4h14v12H3z', 'M6 4v12M14 4v12', 'M3 8h3M3 12h3M14 8h3M14 12h3'],
+  download: ['M10 3v10', 'M6 9l4 4 4-4', 'M4 16.5h12'],
   help: ['M10 2.5a7.5 7.5 0 1 0 0 15a7.5 7.5 0 1 0 0-15z', 'M7.8 8a2.2 2.2 0 1 1 3.3 1.9c-.7.4-1.1.9-1.1 1.7M10 14.3v.2'],
 };
 function icon(name) {
@@ -1196,17 +2098,24 @@ function videoFor(sourceId, purpose, slot) {
   return pool[slot];
 }
 
-/** 원본을 읽는다. 폴더의 파일은 원본 Blob 을 받아 blob: 주소를 만든다. 없거나 바뀌었으면 알림을 그리고 다음 change 에서 다시 읽는다. */
-async function loadSource(s) {
+/**
+ * 원본을 읽는다. 폴더의 파일은 원본 Blob 을 받아 blob: 주소를 만든다. 없거나 바뀌었으면 알림을 그리고 다음 change 에서 다시 읽는다.
+ * 읽기가 끝나는 약속(m.done)을 돌려준다. 이미 읽었거나 읽는 중이면 그 약속이다(완성 mp4 를 만들 때 기다린다).
+ */
+function loadSource(s) {
   let m = media.get(s.id);
-  if (m && m.file === s.file && m.state !== 'retry') return;
+  if (m && m.file === s.file && m.state !== 'retry') return m.done;
   if (m) dropMedia(s.id);
   m = { file: s.file, kind: s.kind, state: 'loading', reason: null, url: null, bitmap: null, pools: { play: [], cap: [] }, peaks: null, probing: false };
   media.set(s.id, m);
+  m.done = readSource(s, m);
+  return m.done;
+}
+async function readSource(s, m) {
   try {
     const r = await call('readFile', { file: s.file, original: true });
     if (media.get(s.id) !== m) return;
-    if (!r || r.ok === false) { m.state = 'error'; m.reason = r && r.reason ? r.reason : 'missing'; m.summary = r && r.summary; schedulePaint(); renderPanel(); return; }
+    if (!r || r.ok === false) { m.state = 'error'; m.reason = r && r.reason ? r.reason : 'missing'; m.summary = r && r.summary; noteHook('source-error', { source: s.id, reason: m.reason, summary: m.summary || null }); schedulePaint(); renderPanel(); return; }
     const blob = r.blob ? r.blob : r.dataUrl ? blobOfDataUrl(r.dataUrl) : null;
     if (!blob) { m.state = 'error'; m.reason = 'no_original'; schedulePaint(); return; }
     m.blob = blob;
@@ -1224,6 +2133,7 @@ async function loadSource(s) {
     m.state = 'error';
     m.reason = 'read_failed';
     m.summary = err.message;
+    noteHook('source-error', { source: s.id, reason: m.reason, summary: m.summary || null });
   }
   schedulePaint();
   renderPanel();
@@ -1707,8 +2617,8 @@ async function upload(blob, name) {
   return r && r.ok && r.file ? r.file.id : null;
 }
 
-/** 정지 장면을 뜰 수 있는지: 고칠 수 있는 사람 화면이고 호스트가 addFile 을 안다. */
-const canCapture = () => Boolean(data) && canAddFile() && !sending;
+/** 정지 장면을 뜰 수 있는지: 고칠 수 있는 사람 화면이고 호스트가 addFile 을 안다. 완성 mp4 를 만드는 동안은 뜨지 않는다. */
+const canCapture = () => Boolean(data) && canAddFile() && !sending && !making;
 
 /** 저절로 뜰 정지 장면: 클립마다 in, 가운데, out 의 원본 장면과 원본마다 10초 간격(7절). 이미 있는 장면은 다시 뜨지 않는다. */
 function autoPlan() {
@@ -1781,6 +2691,7 @@ async function autoWork() {
 async function shareSelection() {
   const s = sel;
   if (!s || sending) return;
+  if (making) { toast(t('Wait until the MP4 is made, or stop it'), true); return; }
   const wasPlaying = playing;
   if (playing) stopPlay();
   sending = true;
@@ -1825,10 +2736,712 @@ async function shareSelection() {
   }
 }
 
+// ---- 완성 mp4(10절, 13절) ----
+// 미리 보기와 같은 계산(composeAt, drawFrame, audioAt)으로 장면 k 를 그 시작 시각 vcFrameTime(k, fps) 에 그려 WebCodecs 로 H.264 를 만들고,
+// 소리는 48kHz 두 채널로 섞어 AAC(이 브라우저에 없으면 Opus)로 만든다. 원본은 mp4 도구(mp4Open, mp4ReadSamples)로 Blob 의 필요한 곳만 읽어
+// VideoDecoder 와 AudioDecoder 로 푼다. 다 만든 Blob 은 addFile 로 작업의 파일이 되고(작업 폴더의 aic-files/) render.set 으로 적는다.
+// 사람은 downloadFile 로 받는다. 빠르기는 소리의 높이도 바꾼다(그냥 빠르게 읽는다. 높이를 지키지 않는다).
+
+const canDownload = () => Boolean(caps.files) && caps.files.download === true;
+/** 완성 파일과 그것이 지금 편집과 같은지. 지금 지문은 논리가 준 것(renderDigest)이고, 없으면 같은 계산으로 구한다. */
+function renderState() {
+  const r = data && data.render;
+  if (!r) return null;
+  const now = typeof data.renderDigest === 'string' ? data.renderDigest : vcRenderDigest(data.cp);
+  return { r, current: r.digest === now };
+}
+/** 완성 파일의 이름: 작업 이름(없으면 video)에서 파일 이름에 쓰지 못하는 글자를 뺀다. */
+function mp4Name() {
+  const base = String((data && data.name) || 'video').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+  return `${base || 'video'}.mp4`;
+}
+const sizeText = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(2)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
+const clockText = (sec) => { const s = Math.max(0, Math.round(sec)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+
+/** 크기와 fps 에 맞는 H.264 설정. High, Main, Baseline 차례로 이 브라우저가 만들 수 있는 첫 것이다. 없으면 null. */
+async function videoConfig(w, h, f) {
+  if (typeof VideoEncoder !== 'function') return null;
+  const mbs = Math.ceil(w / 16) * Math.ceil(h / 16);
+  const level = (AVC_LEVELS.find(([, fs, rate]) => mbs <= fs && mbs * f <= rate) || AVC_LEVELS[AVC_LEVELS.length - 1])[0].toString(16).padStart(2, '0');
+  const bitrate = Math.round(clamp(w * h * f * MAKE_BITS, 500000, 40000000));
+  for (const [profile, name] of [['6400', 'High'], ['4d40', 'Main'], ['42e0', 'Baseline']]) {
+    const config = { codec: `avc1.${profile}${level}`, width: w, height: h, bitrate, framerate: f, latencyMode: 'quality', avc: { format: 'avc' } };
+    try {
+      const r = await VideoEncoder.isConfigSupported(config);
+      if (r && r.supported) return { config, profile: name };
+    } catch { /* 다음 것 */ }
+  }
+  return null;
+}
+/** 소리 설정: AAC(mp4a.40.2)를 만들 수 있으면 AAC, 아니면 Opus. 둘 다 못 하면 null. */
+async function audioConfig() {
+  if (typeof AudioEncoder !== 'function' || typeof AudioData !== 'function') return null;
+  for (const [name, config] of [['aac', { codec: 'mp4a.40.2', sampleRate: MAKE_RATE, numberOfChannels: 2, bitrate: 160000 }], ['opus', { codec: 'opus', sampleRate: MAKE_RATE, numberOfChannels: 2, bitrate: 128000 }]]) {
+    try {
+      const r = await AudioEncoder.isConfigSupported(config);
+      if (r && r.supported) return { name, config };
+    } catch { /* 다음 것 */ }
+  }
+  return null;
+}
+/** 이 브라우저가 WebCodecs 로 H.264 를 만들 수 있는지 한 번 본다(1280x720, 30 fps). 못 하면 [MP4 만들기] 대신 짧은 글을 보인다. */
+async function checkMp4() {
+  const has = typeof VideoEncoder === 'function' && typeof VideoDecoder === 'function' && typeof VideoFrame === 'function' && typeof EncodedVideoChunk === 'function';
+  try { mp4Can = has && Boolean(await videoConfig(1280, 720, 30)); } catch { mp4Can = false; }
+  renderBar();
+}
+
+/** 기다리는 쪽을 깨우는 작은 종. wait(ms) 는 ring 이나 ms 가운데 먼저 오는 것에 끝난다. 기다리는 쪽이 없을 때 울린 것은 다음 wait 이 바로 받는다. */
+function bell() {
+  let wake = null;
+  let rung = false;
+  return {
+    ring() { if (wake) { const f = wake; wake = null; f(); } else rung = true; },
+    wait(ms = 50) {
+      if (rung) { rung = false; return Promise.resolve(); }
+      return new Promise((resolve) => { wake = resolve; setTimeout(() => { if (wake === resolve) wake = null; resolve(); }, ms); });
+    },
+  };
+}
+/** 인코더의 다음 dequeue 나 ms 가운데 먼저 오는 것을 기다린다. */
+function nextTurn(target, ms = 20) {
+  return new Promise((resolve) => {
+    let done = false;
+    const fin = () => { if (done) return; done = true; if (typeof target.removeEventListener === 'function') target.removeEventListener('dequeue', fin); resolve(); };
+    if (typeof target.addEventListener === 'function') target.addEventListener('dequeue', fin);
+    setTimeout(fin, ms);
+  });
+}
+/** 소리 표본 목록에서 자리 x(소수)의 값. 두 표본 사이는 잇고, 밖은 0 이다. */
+function sampleOf(arr, x, n) {
+  const i = Math.floor(x);
+  if (!(i >= 0) || i >= n) return 0;
+  const a = arr[i];
+  return i + 1 < n ? a + (arr[i + 1] - a) * (x - i) : a;
+}
+
+/**
+ * 클립 하나가 쓰는 원본 영상의 장면을 WebCodecs 로 푼다(같은 원본을 쓰는 클립이 둘이어도, 장면 전환 같은 때, 클립마다 따로 푼다). at(tm) 은 원본의
+ * 시각 tm 에 보이는 장면(VideoFrame 이나 ImageBitmap)이고 다음 at 이나 close 까지 쓸 수 있다.
+ * - 앞으로 가는 클립(빠르기와 멈춤 포함): 이어서 푼다. 앞으로 돌아가거나 아직 넣지 않은 열쇠 장면 뒤로 가면 그 앞의 열쇠 장면부터 다시 푼다.
+ * - 거꾸로 가는 클립: 열쇠 장면부터 원하는 장면까지 풀어 끝의 MAKE_REVERSE 장면만 그림(ImageBitmap)으로 두고 거꾸로 낸다. 다 쓰면 그 앞을 다시 푼다.
+ * 풀린 장면은 바로 닫아 메모리를 묶는다(앞으로 가는 클립은 장면 몇 개, 거꾸로 가는 클립은 그림 MAKE_REVERSE 장).
+ */
+function videoReader(v, reverse) {
+  const { blob, track, pres, presAt, config } = v;
+  const n = track.count;
+  const us = (i) => Math.round(track.pts[i] * 1e6);
+  const b = bell();
+  let dec = null;
+  let err = null;
+  let out = [];
+  let feed = 0;
+  let flushed = false;
+  let ahead = [];
+  let cur = null;
+  let curUs = null;
+  const cache = new Map();
+  function seek(k) {
+    if (!dec) {
+      dec = new VideoDecoder({ output: (f) => { out.push(f); b.ring(); }, error: (e) => { err = e; b.ring(); } });
+      if (typeof dec.addEventListener === 'function') dec.addEventListener('dequeue', () => b.ring());
+    } else dec.reset();
+    dec.configure(config);
+    for (const f of out) f.close();
+    out = [];
+    flushed = false;
+    feed = k;
+    ahead = [];
+  }
+  /** 표본을 더 넣거나(디코더와 꺼낸 장면이 너무 쌓이지 않게) 끝이면 남은 장면을 꺼내고, 할 일이 없으면 다음 장면을 기다린다. */
+  async function pump() {
+    if (err) throw err;
+    if (feed < n && dec.decodeQueueSize < 8 && out.length < 8) {
+      if (!ahead.length) {
+        const list = await mp4ReadSamples(blob, track, feed, Math.min(n, feed + 30));
+        ahead = list.map((bytes, j) => ({ i: feed + j, bytes }));
+      }
+      while (ahead.length && dec.decodeQueueSize < 8) {
+        const s = ahead.shift();
+        dec.decode(new EncodedVideoChunk({ type: track.key[s.i] ? 'key' : 'delta', timestamp: us(s.i), duration: Math.round((track.dur[s.i] / track.timescale) * 1e6), data: s.bytes }));
+        feed = s.i + 1;
+      }
+      return;
+    }
+    if (feed >= n && !flushed) {
+      flushed = true;
+      await dec.flush();
+      return;
+    }
+    await b.wait(50);
+  }
+  async function forward(tm) {
+    const s = mp4SampleAt(pres, tm);
+    const want = us(s);
+    if (cur && curUs === want) return cur;
+    const k = mp4KeyBefore(track, s);
+    if (!dec || (curUs !== null && want < curUs) || k > feed || (flushed && !out.some((f) => f.timestamp >= want))) seek(k);
+    for (;;) {
+      if (err) throw err;
+      while (out.length && out[0].timestamp < want) out.shift().close();
+      // 원하는 장면이거나, 그 장면이 풀리지 않았으면 바로 다음 장면
+      if (out.length) {
+        if (cur) cur.close();
+        cur = out.shift();
+        curUs = want;
+        return cur;
+      }
+      if (flushed) {
+        if (cur) return cur;
+        throw new Error(`no frame at ${tm.toFixed(3)}s`);
+      }
+      await pump();
+    }
+  }
+  async function backward(tm) {
+    const s = mp4SampleAt(pres, tm);
+    const want = us(s);
+    if (cache.has(want)) return cache.get(want);
+    for (const bm of cache.values()) bm.close();
+    cache.clear();
+    const k = mp4KeyBefore(track, s);
+    const lo = us(pres.order[Math.max(presAt[k], presAt[s] - MAKE_REVERSE + 1)]);
+    seek(k);
+    let done = false;
+    while (!done) {
+      if (err) throw err;
+      while (out.length) {
+        const f = out.shift();
+        const ts = f.timestamp;
+        if (ts >= lo && ts <= want && !cache.has(ts)) cache.set(ts, await createImageBitmap(f));
+        f.close();
+        if (ts >= want) done = true;
+      }
+      if (done || flushed) break;
+      await pump();
+    }
+    if (cache.has(want)) return cache.get(want);
+    let best = null;
+    for (const [ts, bm] of cache) if (ts <= want && (!best || ts > best[0])) best = [ts, bm];
+    if (best) return best[1];
+    const first = cache.values().next();
+    if (!first.done) return first.value;
+    throw new Error(`no frame at ${tm.toFixed(3)}s`);
+  }
+  function close() {
+    for (const f of out) f.close();
+    out = [];
+    if (cur) { cur.close(); cur = null; }
+    for (const bm of cache.values()) bm.close();
+    cache.clear();
+    if (dec && dec.state !== 'closed') dec.close();
+  }
+  return { at: reverse ? backward : forward, close };
+}
+
+/**
+ * 클립 하나가 쓰는 원본의 소리. need(a, b) 가 원본의 a 초에서 b 초까지를 풀어 두고, at(ch, tm) 이 그 시각의 값(두 표본 사이는 잇는다)이다.
+ * mp4 의 소리는 AudioDecoder 로 이어서 풀고 지난 것은 버린다. 통째로 푼 소리(decodeAudioData)는 그대로 읽는다.
+ */
+function audioReader(a) {
+  if (a.kind === 'buffer') {
+    const ab = a.buffer;
+    const ch = [ab.getChannelData(0), ab.getChannelData(ab.numberOfChannels > 1 ? 1 : 0)];
+    return { need: async () => {}, at: (c, tm) => sampleOf(ch[c], tm * ab.sampleRate, ab.length), close() {} };
+  }
+  const { blob, track, config } = a;
+  const n = track.count;
+  const b = bell();
+  let dec = null;
+  let err = null;
+  let feed = 0;
+  let flushed = false;
+  let rate = track.sampleRate || MAKE_RATE;
+  let start = null;
+  let len = 0;
+  let buf = [new Float32Array(MAKE_RATE * 2), new Float32Array(MAKE_RATE * 2)];
+  const room = (size) => {
+    if (size <= buf[0].length) return;
+    const cap = Math.max(size, buf[0].length * 2);
+    buf = buf.map((x) => { const y = new Float32Array(cap); y.set(x.subarray(0, len)); return y; });
+  };
+  /** 풀린 소리를 그 시각의 자리에 둔다(틈은 조용히, 겹치면 새것으로). */
+  function put(d) {
+    const fr = d.numberOfFrames;
+    if (start === null) { start = d.timestamp / 1e6; rate = d.sampleRate; }
+    let at = Math.round((d.timestamp / 1e6 - start) * rate);
+    let skip = 0;
+    if (at < 0) { skip = -at; at = 0; }
+    if (skip >= fr) return;
+    room(at + fr - skip);
+    if (at > len) for (const x of buf) x.fill(0, len, at);
+    const tmp = new Float32Array(fr);
+    for (let c = 0; c < 2; c += 1) {
+      d.copyTo(tmp, { planeIndex: Math.min(c, d.numberOfChannels - 1), format: 'f32-planar' });
+      buf[c].set(tmp.subarray(skip), at);
+    }
+    len = Math.max(len, at + fr - skip);
+  }
+  function seek(tm) {
+    if (!dec) {
+      dec = new AudioDecoder({ output: (d) => { try { put(d); } finally { d.close(); } b.ring(); }, error: (e) => { err = e; b.ring(); } });
+      if (typeof dec.addEventListener === 'function') dec.addEventListener('dequeue', () => b.ring());
+    } else dec.reset();
+    dec.configure(config);
+    // 그 시각이 든 묶음의 둘 앞부터 푼다(AAC 는 앞 묶음과 겹쳐 풀린다)
+    let lo = 0;
+    let hi = n;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (track.pts[mid] + track.dur[mid] / track.timescale < tm) lo = mid + 1; else hi = mid; }
+    feed = Math.max(0, lo - 2);
+    flushed = false;
+    start = null;
+    len = 0;
+  }
+  async function pump() {
+    if (err) throw err;
+    if (feed < n && dec.decodeQueueSize < 16) {
+      const list = await mp4ReadSamples(blob, track, feed, Math.min(n, feed + 64));
+      for (let j = 0; j < list.length; j += 1) {
+        const i = feed + j;
+        dec.decode(new EncodedAudioChunk({ type: 'key', timestamp: Math.round(track.pts[i] * 1e6), duration: Math.round((track.dur[i] / track.timescale) * 1e6), data: list[j] }));
+      }
+      feed += list.length;
+      return;
+    }
+    if (feed >= n && !flushed) {
+      flushed = true;
+      await dec.flush();
+      return;
+    }
+    await b.wait(50);
+  }
+  async function need(t0, t1) {
+    if (!dec || (start !== null && (t0 < start - 0.001 || t0 > start + len / rate + 1))) seek(t0);
+    // 2초보다 지난 것은 버린다
+    if (start !== null && t0 - start > 4) {
+      const drop = Math.min(len, Math.floor((t0 - 2 - start) * rate));
+      for (const x of buf) x.copyWithin(0, drop, len);
+      len -= drop;
+      start += drop / rate;
+    }
+    while ((start === null || start + len / rate < t1) && !flushed) await pump();
+    if (err) throw err;
+  }
+  return {
+    need,
+    at: (c, tm) => (start === null ? 0 : sampleOf(buf[c], (tm - start) * rate, len)),
+    close() { if (dec && dec.state !== 'closed') dec.close(); },
+  };
+}
+
+/**
+ * 색 설명(행렬)이 없는 원본을 미리 보기의 <video> 가 어느 행렬로 그리는지 알아낸다. Edge 에서 재 보니 <video> 는 320x240 을 BT.601 로,
+ * 1280x720 을 BT.709 로 그렸고 VideoDecoder 의 장면은 늘 BT.709 였다(13절). 브라우저의 규칙을 화면이 알 수 없으므로, 가운데쯤의 열쇠 장면
+ * 하나를 <video> 와 VideoDecoder(두 행렬)로 작게 그려 더 가까운 쪽을 고른다. 견줄 수 없으면(장면을 얻지 못하거나 두 행렬로 그린 것이 거의 같으면)
+ * 크기로 고른다(가로 1280 이상이거나 세로 720 이상이면 BT.709).
+ */
+async function previewMatrix(sourceId, m, track, config, fullRange) {
+  const fallback = track.width >= 1280 || track.height >= 720 ? 'bt709' : 'smpte170m';
+  const W = 64;
+  const H = 36;
+  const pixels = (img) => {
+    const c = canvasTool(W, H);
+    const x = c.getContext('2d', { willReadFrequently: true });
+    x.drawImage(img, 0, 0, W, H);
+    return x.getImageData(0, 0, W, H).data;
+  };
+  const apart = (a, b) => { let s = 0; for (let i = 0; i < a.length; i += 4) s += Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]); return s / ((a.length / 4) * 3); };
+  try {
+    if (!track.keys.length) return fallback;
+    const key = track.keys[Math.floor(track.keys.length / 2)];
+    const [bytes] = await mp4ReadSamples(m.blob, track, key, key + 1);
+    const decodeOne = async (colorSpace) => {
+      let frame = null;
+      let failure = null;
+      const dec = new VideoDecoder({ output: (f) => { if (frame) f.close(); else frame = f; }, error: (e) => { failure = e; } });
+      try {
+        dec.configure({ ...config, colorSpace });
+        dec.decode(new EncodedVideoChunk({ type: 'key', timestamp: Math.round(track.pts[key] * 1e6), data: bytes }));
+        await dec.flush();
+        if (failure || !frame) return null;
+        return pixels(frame);
+      } finally {
+        if (frame) frame.close();
+        if (dec.state !== 'closed') dec.close();
+      }
+    };
+    const a = await decodeOne({ primaries: 'smpte170m', transfer: 'smpte170m', matrix: 'smpte170m', fullRange });
+    const b = await decodeOne({ primaries: 'bt709', transfer: 'bt709', matrix: 'bt709', fullRange });
+    if (!a || !b || apart(a, b) < 1) return fallback;
+    const v = videoFor(sourceId, 'cap', 0);
+    if (!v || !(await seekTo(v, track.pts[key] + Math.min(0.02, track.dur[key] / track.timescale / 2)))) return fallback;
+    const ref = pixels(v);
+    return apart(ref, a) <= apart(ref, b) ? 'smpte170m' : 'bt709';
+  } catch {
+    return fallback;
+  }
+}
+
+/** 원본을 다 읽은 media. 읽지 못했으면(파일이 없거나 바뀌었으면) 그 이름과 까닭으로 멈춘다. */
+async function sourceMedia(s) {
+  await loadSource(s);
+  const m = media.get(s.id);
+  if (!m || m.state !== 'ready' || (s.kind === 'image' ? !m.bitmap : !m.blob)) throw new Error(t('Cannot read {name}: {why}', { name: s.name, why: (m && m.summary) || missingLabel({ source: s.id }) }));
+  return m;
+}
+/**
+ * 쓰는 원본 하나를 연다: 그림은 그림을, 영상은 mp4 를 읽어 영상 트랙과 디코더 설정을, 소리는 소리 트랙(또는 통째로 푼 소리)을. 쓸 수 없으면
+ * 원본의 이름과 까닭으로 멈춘다. 영상은 mp4 와 mov 만 읽는다.
+ */
+async function openSource(s, needVideo, needAudio) {
+  const m = await sourceMedia(s);
+  const out = { s, image: null, video: null, audio: null };
+  if (s.kind === 'image') { out.image = m.bitmap; return out; }
+  let file = null;
+  let why = '';
+  try { file = await mp4Open(m.blob); } catch (e) { why = e && e.message ? e.message : String(e); }
+  if (needVideo) {
+    if (!file) throw new Error(t('{name} cannot be used for the MP4: {why}', { name: s.name, why }));
+    const tr = file.tracks.find((x) => x.kind === 'video' && x.count > 0);
+    if (!tr || !tr.codec) throw new Error(t('{name} cannot be used for the MP4: {why}', { name: s.name, why: tr ? t('this browser cannot decode {codec}', { codec: tr.type }) : t('it has no video track') }));
+    const config = { codec: tr.codec, codedWidth: tr.width, codedHeight: tr.height, optimizeForLatency: true, ...(tr.description ? { description: tr.description } : {}) };
+    // 색: 원본이 행렬(matrix)을 적지 않았으면 미리 보기의 <video> 가 쓰는 행렬로 푼다(previewMatrix). 적었으면 원본을 따른다
+    const given = mp4ColorInit(tr.color);
+    if (!given || !given.matrix) {
+      const fullRange = Boolean(given && given.fullRange);
+      config.colorSpace = (await previewMatrix(s.id, m, tr, config, fullRange)) === 'bt709' ? { primaries: 'bt709', transfer: 'bt709', matrix: 'bt709', fullRange } : { primaries: 'smpte170m', transfer: 'smpte170m', matrix: 'smpte170m', fullRange };
+    }
+    let ok = false;
+    try { ok = Boolean((await VideoDecoder.isConfigSupported(config)).supported); } catch { ok = false; }
+    if (!ok) throw new Error(t('{name} cannot be used for the MP4: {why}', { name: s.name, why: t('this browser cannot decode {codec}', { codec: tr.codec }) }));
+    const pres = mp4Presentation(tr);
+    const presAt = new Int32Array(tr.count);
+    pres.order.forEach((i, j) => { presAt[i] = j; });
+    out.video = { blob: m.blob, track: tr, pres, presAt, config };
+  }
+  if (needAudio) out.audio = await openAudio(s, m.blob, file);
+  return out;
+}
+/** 원본의 소리. mp4 의 소리 트랙은 나누어 풀고, mp4 가 아닌 소리 파일(mp3, wav, ogg)은 통째로 푼다(MAKE_AUDIO_MAX 까지). 소리 트랙이 없으면 null. */
+async function openAudio(s, blob, file) {
+  const tr = file ? file.tracks.find((x) => x.kind === 'audio' && x.count > 0) : null;
+  if (file && !tr) return null;
+  if (tr && tr.codec && typeof AudioDecoder === 'function') {
+    const config = { codec: tr.codec, sampleRate: tr.sampleRate, numberOfChannels: tr.channels, ...(tr.description ? { description: tr.description } : {}) };
+    let ok = false;
+    try { ok = Boolean((await AudioDecoder.isConfigSupported(config)).supported); } catch { ok = false; }
+    if (ok) return { kind: 'stream', blob, track: tr, config };
+  }
+  if (blob.size > MAKE_AUDIO_MAX) throw new Error(t('Cannot use the sound of {name}: {why}', { name: s.name, why: t('the file is larger than {max} and its sound cannot be read in parts', { max: sizeText(MAKE_AUDIO_MAX) }) }));
+  try {
+    const buffer = await new OfflineAudioContext(2, 1, MAKE_RATE).decodeAudioData(await blob.arrayBuffer());
+    return { kind: 'buffer', buffer };
+  } catch (e) {
+    throw new Error(t('Cannot use the sound of {name}: {why}', { name: s.name, why: e && e.message ? e.message : String(e) }));
+  }
+}
+
+/**
+ * 완성 mp4 를 만든다. cp 는 시작할 때의 편집이고, 그동안 편집이 바뀌어도 이것으로 만든다. job 에 진행을 적고 job.cancel 이면 멈춘다.
+ * 장면마다 원본의 장면을 풀어 drawFrame 으로 그리고 VideoFrame 으로 인코더에 넣는다(열쇠 장면은 MAKE_KEY_EVERY 초마다). 소리는 그 장면의 끝까지
+ * 섞어 넣는다. 인코더에 쌓인 것이 많으면 기다린다. 결과는 { blob, width, height, fps, duration, audio, frames } 다.
+ */
+async function exportMp4(cp, job) {
+  const W = cp.width;
+  const H = cp.height;
+  const F = cp.fps;
+  const ixe = vcPrepare(cp);
+  const total = Math.max(1, Math.ceil(vcTimelineLength(cp) * F - 1e-6));
+  job.total = total;
+  const vc = await videoConfig(W, H, F);
+  if (!vc) throw new Error(t('This browser cannot make H.264 video at {w}x{h} and {fps} fps', { w: W, h: H, fps: F }));
+  // 쓰는 원본: 보이는 줄의 영상과 그림, 들릴 수 있는 클립의 소리
+  const needVideo = new Set();
+  const needImage = new Set();
+  const needAudio = new Set();
+  for (const tr of cp.tracks) {
+    for (const c of ixe.byTrack.get(tr.id) || []) {
+      const s = c.source ? cp.sources[c.source] : null;
+      if (!s) continue;
+      if (tr.kind === 'video' && !tr.hidden) { if (s.kind === 'image') needImage.add(s.id); else if (s.kind === 'video') needVideo.add(s.id); }
+      if (tr.kind !== 'text' && !tr.muted && !c.muted && !c.reverse && (c.freeze === null || c.freeze === undefined) && s.kind !== 'image' && !(s.meta && s.meta.hasAudio === false)) needAudio.add(s.id);
+    }
+  }
+  const srcs = new Map();
+  for (const id of new Set([...needVideo, ...needImage, ...needAudio])) {
+    if (job.cancel) throw new Error('cancelled');
+    srcs.set(id, await openSource(cp.sources[id], needVideo.has(id), needAudio.has(id)));
+  }
+  const audible = [...srcs.values()].some((x) => x.audio);
+  const ac = audible ? await audioConfig() : null;
+  const limit = caps.files && caps.files.maxBytes ? caps.files.maxBytes - MAKE_MOOV_ROOM : Infinity;
+  const mux = mp4Muxer({ video: { width: W, height: H, fps: F }, audio: ac ? { codec: ac.name, sampleRate: MAKE_RATE, channels: 2, bitrate: ac.config.bitrate } : null });
+  const fail = (e) => { if (!job.error) job.error = e instanceof Error ? e : new Error(String(e)); };
+  const tooBig = () => { if (mux.bytes > limit) fail(new Error(t('The MP4 would be larger than {max}, the limit for one file. Ask the AI for a shorter video or a smaller size', { max: sizeText(caps.files.maxBytes) }))); };
+  const venc = new VideoEncoder({
+    output: (chunk, meta) => {
+      try {
+        if (meta && meta.decoderConfig) {
+          mux.setVideoConfig(meta.decoderConfig.description, meta.decoderConfig.colorSpace);
+          if (meta.decoderConfig.colorSpace) job.color = JSON.parse(JSON.stringify(meta.decoderConfig.colorSpace));
+        }
+        const bytes = new Uint8Array(chunk.byteLength);
+        chunk.copyTo(bytes);
+        mux.addVideo(bytes, chunk.type === 'key', Math.round((chunk.timestamp * F) / 1e6));
+        tooBig();
+      } catch (e) { fail(e); }
+    },
+    error: fail,
+  });
+  let aenc = null;
+  const readers = new Map();     // 클립 id 에서 videoReader
+  const sounds = new Map();      // 클립 id 에서 { reader, last } 이나 null(소리가 없는 클립)
+  try {
+    venc.configure(vc.config);
+    if (ac) {
+      aenc = new AudioEncoder({
+        output: (chunk, meta) => {
+          try {
+            if (meta && meta.decoderConfig && meta.decoderConfig.description) mux.setAudioConfig(meta.decoderConfig.description);
+            const bytes = new Uint8Array(chunk.byteLength);
+            chunk.copyTo(bytes);
+            mux.addAudio(bytes, Math.round(((chunk.duration || 0) * MAKE_RATE) / 1e6) || (ac.name === 'aac' ? 1024 : 960));
+            tooBig();
+          } catch (e) { fail(e); }
+        },
+        error: fail,
+      });
+      aenc.configure(ac.config);
+    }
+    const out = document.createElement('canvas');
+    out.width = W;
+    out.height = H;
+    const c2 = out.getContext('2d', { alpha: false });
+    const keyEvery = Math.max(1, Math.round(F * MAKE_KEY_EVERY));
+    // 소리: MAKE_STEP 표본씩 섞어 MAKE_AUDIO_CHUNK 표본이 모이면 인코더에 넣는다
+    const totalSamples = Math.round((total / F) * MAKE_RATE);
+    const pend = [new Float32Array(MAKE_AUDIO_CHUNK), new Float32Array(MAKE_AUDIO_CHUNK)];
+    let pendN = 0;
+    let pendAt = 0;
+    let mixed = 0;
+    const flushAudio = () => {
+      if (!pendN) return;
+      const plane = new Float32Array(pendN * 2);
+      plane.set(pend[0].subarray(0, pendN));
+      plane.set(pend[1].subarray(0, pendN), pendN);
+      const ad = new AudioData({ format: 'f32-planar', sampleRate: MAKE_RATE, numberOfFrames: pendN, numberOfChannels: 2, timestamp: Math.round((pendAt * 1e6) / MAKE_RATE), data: plane });
+      aenc.encode(ad);
+      ad.close();
+      pendAt += pendN;
+      pendN = 0;
+    };
+    const soundFor = (id) => {
+      if (sounds.has(id)) return sounds.get(id);
+      const c = ixe.clipById.get(id);
+      const src = c && c.source ? srcs.get(c.source) : null;
+      const snd = src && src.audio ? { reader: audioReader(src.audio), last: mixed } : null;
+      sounds.set(id, snd);
+      return snd;
+    };
+    /** 출력의 소리 표본 nEnd 까지 섞는다. 크기는 한 번(10ms)의 처음과 끝에서 audioAt 으로 구해 잇고, 원본의 시각은 표본마다 구한다. */
+    const mixTo = async (nEnd) => {
+      while (mixed < nEnd) {
+        const n0 = mixed;
+        const n1 = Math.min(nEnd, n0 + MAKE_STEP);
+        const m = n1 - n0;
+        const t0 = n0 / MAKE_RATE;
+        const t1 = n1 / MAKE_RATE;
+        const g0 = new Map(audioAt(cp, t0, ixe).map((x) => [x.clip, x.volume]));
+        const g1 = new Map(audioAt(cp, t1, ixe).map((x) => [x.clip, x.volume]));
+        if (pendN + m > MAKE_AUDIO_CHUNK) flushAudio();
+        const L = pend[0].subarray(pendN, pendN + m);
+        const R = pend[1].subarray(pendN, pendN + m);
+        L.fill(0);
+        R.fill(0);
+        for (const id of new Set([...g0.keys(), ...g1.keys()])) {
+          const c = ixe.clipById.get(id);
+          const snd = c ? soundFor(id) : null;
+          if (!snd) continue;
+          snd.last = n1;
+          const a0 = g0.get(id) || 0;
+          const a1 = g1.get(id) || 0;
+          const s0 = c.in + (t0 - c.start) * c.speed;
+          const s1 = c.in + (t1 - c.start) * c.speed;
+          await snd.reader.need(s0, s1);
+          for (let i = 0; i < m; i += 1) {
+            const f = i / m;
+            const g = a0 + (a1 - a0) * f;
+            if (!(g > 0)) continue;
+            const st = s0 + (s1 - s0) * f;
+            L[i] += g * snd.reader.at(0, st);
+            R[i] += g * snd.reader.at(1, st);
+          }
+        }
+        for (let i = 0; i < m; i += 1) { L[i] = clamp(L[i], -1, 1); R[i] = clamp(R[i], -1, 1); }
+        pendN += m;
+        mixed = n1;
+        for (const [id, snd] of sounds) if (snd && n1 - snd.last > MAKE_RATE) { snd.reader.close(); sounds.delete(id); }
+      }
+    };
+    job.phase = 'frames';
+    let shown = nowMs();
+    for (let k = 0; k < total; k += 1) {
+      if (job.cancel) throw new Error('cancelled');
+      if (job.error) throw job.error;
+      const scene = composeAt(cp, vcFrameTime(k, F), ixe);
+      const images = {};
+      const live = new Set();
+      for (const it of scene.items) {
+        if (it.type !== 'media') continue;
+        const src = srcs.get(it.source);
+        if (!src) continue;
+        if (it.sourceKind === 'image') { images[it.clip] = src.image; continue; }
+        if (it.time === null || it.time === undefined || !src.video) continue;
+        let rd = readers.get(it.clip);
+        if (!rd) {
+          const c = ixe.clipById.get(it.clip);
+          rd = videoReader(src.video, Boolean(c && c.reverse));
+          readers.set(it.clip, rd);
+        }
+        live.add(it.clip);
+        images[it.clip] = await rd.at(it.time);
+      }
+      for (const [id, rd] of readers) if (!live.has(id)) { rd.close(); readers.delete(id); }
+      c2.setTransform(1, 0, 0, 1, 0, 0);
+      drawFrame(c2, scene, images, { scale: 1, canvas: canvasTool, label: () => '' });
+      const vf = new VideoFrame(out, { timestamp: Math.round((k * 1e6) / F), duration: Math.round(1e6 / F) });
+      venc.encode(vf, { keyFrame: k % keyEvery === 0 });
+      vf.close();
+      if (aenc) await mixTo(Math.min(totalSamples, Math.round(((k + 1) / F) * MAKE_RATE)));
+      while (venc.encodeQueueSize > 4 && !job.error) await nextTurn(venc);
+      job.done = k + 1;
+      if (typeof performance !== 'undefined' && performance.memory) job.peak = Math.max(job.peak || 0, performance.memory.usedJSHeapSize);
+      if (nowMs() - shown > 200) {
+        shown = nowMs();
+        renderMake();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+    }
+    if (aenc) {
+      await mixTo(totalSamples);
+      flushAudio();
+    }
+    job.phase = 'save';
+    renderMake();
+    await venc.flush();
+    if (aenc) await aenc.flush();
+    if (job.error) throw job.error;
+    return { blob: mux.finish(), width: W, height: H, fps: F, duration: vcR3(total / F), audio: ac ? ac.name : 'none', noSoundEncoder: audible && !ac, frames: mux.videoCount, codec: vc.config.codec };
+  } finally {
+    for (const rd of readers.values()) rd.close();
+    for (const snd of sounds.values()) if (snd) snd.reader.close();
+    if (venc.state !== 'closed') venc.close();
+    if (aenc && aenc.state !== 'closed') aenc.close();
+  }
+}
+
+/**
+ * [MP4 만들기]: 지금 편집으로 완성 mp4 를 만들어 작업의 파일로 올리고(addFile) render.set 으로 적는다. 만드는 동안 진행 막대를 보이고 이 화면의
+ * 편집(원본 넣기, 표시, 보내기, 되돌리기, 정지 장면 뜨기)을 막는다. 다 만들면 [내려받기]를 보인다.
+ */
+async function makeMp4() {
+  if (making || !data || readOnly() || !canAddFile() || mp4Can !== true) return null;
+  if (len() <= 0) { toast(t('The timeline is empty, so there is nothing to make'), true); return null; }
+  if (playing) stopPlay();
+  const job = { cancel: false, done: 0, total: 0, started: nowMs(), phase: 'prepare', error: null, peak: 0 };
+  making = job;
+  makeView = { kind: 'run', job };
+  renderBar();
+  renderMake();
+  noteHook('make', { state: 'running' });
+  const cp = data.cp;
+  const digest = vcRenderDigest(cp);
+  const name = mp4Name();
+  let made = null;
+  try {
+    // 정지 장면을 뜨거나 조작을 보내는 중이면 끝나기를 기다린다
+    if (autoRun) await autoRun.catch(() => {});
+    while (committing) await idle();
+    made = await exportMp4(cp, job);
+  } catch (err) {
+    makeView = null;
+    const why = err && err.message ? err.message : String(err);
+    if (job.cancel) toast(t('Stopped making the MP4'));
+    else toast(t('Could not make the MP4: {why}', { why }), true);
+    noteHook('make', { state: job.cancel ? 'cancelled' : 'failed', error: job.cancel ? null : why });
+  } finally {
+    making = null;
+    renderBar();
+  }
+  if (!made) { renderMake(); scheduleAuto(); return null; }
+  const ms = Math.round(nowMs() - job.started);
+  try {
+    let r;
+    try { r = await call('addFile', { name, data: made.blob }); } catch (err) { toast(err.message, true); return null; }
+    if (!r || !r.ok) { if (!(r && r.cancelled)) toast((r && (r.summary || r.error)) || t('Could not add the MP4 file'), true); return null; }
+    const text = t('Made {name} ({file}): H.264 video with {sound}, {size}', { name, file: r.file.id, sound: soundWord(made.audio), size: sizeText(made.blob.size) });
+    const res = await send([{ op: 'render.set', input: { file: r.file.id, by: 'screen', digest, width: made.width, height: made.height, fps: made.fps, duration: made.duration, audio: made.audio } }], text);
+    if (res) {
+      makeView = { kind: 'done', text: made.noSoundEncoder ? `${text}. ${t('This browser cannot make AAC or Opus sound, so the MP4 has no sound')}` : text };
+      noteHook('make', { state: 'done', file: r.file.id, bytes: made.blob.size, ms, frames: made.frames, audio: made.audio, peakHeap: job.peak || null, digest, codec: made.codec, color: job.color || null });
+    }
+    return res;
+  } finally {
+    if (makeView && makeView.kind === 'run') makeView = null;
+    renderMake();
+    renderBar();
+    scheduleAuto();
+  }
+}
+
+/** 완성 mp4 를 호스트의 downloadFile 로 사람 컴퓨터에 원본 그대로 내려받는다. 바이트는 화면을 거치지 않는다. */
+async function downloadMp4() {
+  const st = renderState();
+  if (!st || !canDownload()) return;
+  try {
+    const res = await call('downloadFile', { file: st.r.file, fileName: mp4Name() });
+    if (res && res.ok) toast(t('Downloaded {name}', { name: res.fileName }));
+    else toast((res && (res.summary || res.error)) || t('Could not download the MP4'), true);
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+/** 진행 막대: 만드는 동안은 몇 %, 몇 장면, 남은 시간과 [멈추기], 다 만든 뒤에는 무엇을 만들었는지와 [내려받기]. */
+function renderMake() {
+  const v = makeView;
+  makeEl.hidden = !v;
+  if (!v) { makeEl.replaceChildren(); return; }
+  makeEl.setAttribute('aria-label', t('Making the MP4'));
+  if (v.kind === 'run') {
+    const j = v.job;
+    const p = j.total ? Math.floor((j.done * 100) / j.total) : 0;
+    const left = j.done > 0 ? (((nowMs() - j.started) / j.done) * (j.total - j.done)) / 1000 : null;
+    const info = j.phase === 'prepare' ? t('Reading the videos...') : j.phase === 'save' && !making ? t('Saving the file...') : t('{p}%, frame {done} of {total}, about {left} left', { p, done: j.done, total: j.total, left: left === null ? '?' : clockText(left) });
+    makeEl.replaceChildren(
+      el('span', { class: 'state' }, t('Making the MP4')),
+      el('progress', { max: '100', value: String(p), 'aria-label': t('Progress of making the MP4') }),
+      el('span', { class: 'cap' }, info),
+      making ? btn(t('Cancel'), () => { j.cancel = true; }, { title: t('Stop making the MP4') }) : null,
+    );
+    noteHook('progress', { p, done: j.done, total: j.total, phase: j.phase });
+    return;
+  }
+  makeEl.replaceChildren(
+    el('span', { class: 'state' }, v.text),
+    canDownload() ? btn(t('Download'), () => downloadMp4(), { class: 'btn primary' }) : null,
+    btn('×', () => { makeView = null; renderMake(); }, { class: 'btn icon', 'aria-label': t('Close'), title: t('Close') }),
+  );
+}
+
 // ---- 조작 ----
 
-/** 조작을 보낸다. 거절되면 summary 를 보이고 다시 읽는다. quiet 면 성공을 알리지 않는다(정지 장면). */
+/**
+ * 조작을 보낸다. 거절되면 summary 를 보이고 다시 읽는다. quiet 면 성공을 알리지 않는다(정지 장면). 완성 mp4 를 만드는 동안은 보내지 않는다
+ * (다 만든 파일을 적는 render.set 은 만들기를 마친 뒤에 보낸다).
+ */
 async function send(steps, done = null, quiet = false) {
+  if (making) { if (!quiet) toast(t('Wait until the MP4 is made, or stop it'), true); return null; }
   if (committing) { if (!quiet) toast(t('The previous operation is still being sent'), true); return null; }
   if (readOnly()) { if (!quiet) toast(t('This screen is view-only, so you cannot make changes'), true); return null; }
   committing = true;
@@ -1858,6 +3471,7 @@ async function addSourceFile(file) {
 }
 async function pickSource() {
   if (readOnly() || !caps.files) return;
+  if (making) { toast(t('Wait until the MP4 is made, or stop it'), true); return; }
   try {
     const r = await call('pickFile', { accept: ['video/mp4', 'video/webm', 'video/quicktime', 'image', 'audio/mpeg', 'audio/mp4', 'audio/wav', 'audio/ogg'] });
     if (!r || r.cancelled) return;
@@ -1869,6 +3483,7 @@ async function pickSource() {
 }
 async function dropFiles(list) {
   if (!canAddFile()) return;
+  if (making) { toast(t('Wait until the MP4 is made, or stop it'), true); return; }
   for (const f of list) {
     try {
       const r = await call('addFile', { data: f, name: f.name });
@@ -1902,11 +3517,15 @@ function buildBar() {
   bar.values = iconBtn('values', t('Values of what you selected'), () => togglePanel('values'), { 'aria-pressed': 'false' });
   bar.frames = iconBtn('frames', t('Frames for the AI'), () => togglePanel('frames'), { 'aria-pressed': 'false' });
   bar.help = iconBtn('help', t('How to use'), () => { helpOn = !helpOn; renderHelp(); }, { 'aria-pressed': 'false' });
+  bar.make = iconBtn('film', t('Make MP4'), () => makeMp4());
+  bar.download = iconBtn('download', t('Download the MP4'), () => downloadMp4());
+  bar.mp4 = el('span', { class: 'mp4' });
   barEl.replaceChildren(
     el('div', { class: 'group' }, bar.sources, bar.add),
     el('div', { class: 'group' }, bar.play, bar.prev, bar.next, bar.time),
     el('div', { class: 'group' }, bar.rect, bar.point, bar.path, bar.mark),
     el('div', { class: 'spacer' }),
+    el('div', { class: 'group' }, bar.make, bar.download, bar.mp4),
     el('div', { class: 'group' }, bar.zoomOut, bar.zoomIn, bar.values, bar.frames, bar.help),
   );
 }
@@ -1915,6 +3534,9 @@ function renderBar() {
   const ro = readOnly();
   bar.add.hidden = ro || !caps.files;
   bar.mark.hidden = ro;
+  bar.add.disabled = Boolean(making);
+  bar.mark.disabled = Boolean(making);
+  renderMp4Bar(ro);
   for (const k of ['rect', 'point', 'path']) { bar[k].hidden = !canShare(); bar[k].setAttribute('aria-pressed', tool === k ? 'true' : 'false'); }
   bar.play.replaceChildren(icon(playing ? 'pause' : 'play'));
   const pl = playing ? t('Pause (Space)') : t('Play (Space)');
@@ -1925,6 +3547,33 @@ function renderBar() {
   for (const k of ['sources', 'values', 'frames']) bar[k].setAttribute('aria-pressed', panelOpen[k] ? 'true' : 'false');
   bar.help.setAttribute('aria-pressed', helpOn ? 'true' : 'false');
 }
+/**
+ * 위쪽 줄의 완성 mp4 칸: [MP4 만들기](고칠 수 있는 화면이고 이 브라우저가 H.264 를 만들 때), [내려받기](완성 파일이 있을 때), 지금 편집과 같은지의
+ * 짧은 글(누가 어떻게 만들었는지는 이름표에). 이 브라우저가 만들지 못하면 버튼 대신 그렇다는 짧은 글을 보인다.
+ */
+function renderMp4Bar(ro) {
+  const st = renderState();
+  const mine = !ro && canAddFile();
+  bar.make.hidden = !mine || mp4Can !== true;
+  bar.make.disabled = Boolean(making) || len() <= 0;
+  bar.download.hidden = !st || !canDownload();
+  let text = '';
+  let title = '';
+  if (st) {
+    const r = st.r;
+    text = st.current ? t('MP4 up to date') : t('MP4 out of date');
+    title = t('{state}: {who}, {w}x{h}, {fps} fps, {length}, {sound}', { state: st.current ? t('The MP4 matches the current edit') : t('The edit changed after the MP4 was made'), who: r.by === 'ai' ? t('made by the AI') : t('made with Make MP4'), w: r.width, h: r.height, fps: r.fps, length: secText(r.duration), sound: soundWord(r.audio) });
+  } else if (mine && mp4Can === false) {
+    text = t('MP4 cannot be made in this browser');
+    title = t('This browser cannot make H.264 video with WebCodecs, so the MP4 cannot be made on this screen. The AI can still make one with ffmpeg.');
+  }
+  bar.mp4.hidden = !text;
+  bar.mp4.textContent = text;
+  bar.mp4.setAttribute('title', title);
+  bar.mp4.className = `mp4${st && !st.current ? ' old' : ''}`;
+}
+const soundWord = (a) => (a === 'aac' ? t('AAC sound') : a === 'opus' ? t('Opus sound') : a === 'none' ? t('no sound') : t('sound not stated'));
+
 function setTool(k) {
   tool = tool === k ? null : k;
   if (tool && playing) stopPlay();
@@ -2192,6 +3841,7 @@ window.addEventListener('keydown', (e) => {
     const redo = (key === 'z' && e.shiftKey) || (key === 'y' && !e.shiftKey);
     if (key !== 'z' && !redo) return;
     e.preventDefault();
+    if (making) { toast(t('Wait until the MP4 is made, or stop it'), true); return; }
     call(redo ? 'redo' : 'undo').catch(() => {});
     return;
   }
@@ -2313,6 +3963,7 @@ function renderPanel() {
 function applyStaticText() {
   if (lang === 'ko' && document.documentElement) document.documentElement.lang = 'ko';
   talkEl.setAttribute('aria-label', t('Send selection to the AI'));
+  makeEl.setAttribute('aria-label', t('Making the MP4'));
   stageEl.setAttribute('aria-label', t('Preview'));
   canvas.setAttribute('aria-label', t('Preview of the edit'));
   timelineEl.setAttribute('aria-label', t('Timeline'));
@@ -2329,6 +3980,7 @@ function render() {
   renderBar();
   renderTimeline();
   renderTalk();
+  renderMake();
   renderPanel();
   renderOverlay();
 }
@@ -2387,6 +4039,8 @@ async function start() {
   if (typeof ResizeObserver === 'function') { const ro = new ResizeObserver(() => onResize()); ro.observe(stageEl); ro.observe(timelineEl); }
   else window.addEventListener('resize', () => onResize());
   started = true;
+  // 완성 mp4 를 만들 수 있는지는 기다리지 않고 본다(알게 되면 위쪽 줄을 다시 그린다)
+  checkMp4();
   await refresh();
 }
 

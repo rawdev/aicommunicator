@@ -6,6 +6,9 @@
 // 논리는 src/logic.ts 를 메모리 안에서 묶어 올린다. AI 의 조작과 read_selection, read_content 는 코어의 Engine, Generations,
 // ConceptScreens 를 직접 부른다. 사람의 일은 화면에 끌어다 놓기, 누르기, 끌기, 글자 치기로 한다.
 // Edge 나 Chrome 이 필요하다(AIC_BROWSER). 화면 사진을 남기려면 AIC_SHOTS 에 폴더를 적는다.
+// 2단계(완성 mp4): 사람이 [MP4 만들기]를 누르면 화면이 WebCodecs 로 만든 파일을 ffprobe 로 보고, 장면 셋의 평균 색을 미리 보기와 견주며,
+// [내려받기]가 파일을 내려받는지, AI 가 ffmpeg 로 만든 파일의 render.set 이 받아지는지 본다. AIC_VIDEO_LONG 에 초를 적으면(예: 60)
+// 그 길이의 1280x720, 30 fps 영상으로 만드는 빠르기와 메모리도 잰다.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -18,6 +21,7 @@ import { startCoreServer } from '../../core/src/host/server.ts';
 import { Generations } from '../../core/src/generation/generation.ts';
 import { ConceptScreens } from '../../core/src/concept/concept.ts';
 import { WorkFolders } from '../../core/src/files/folder.ts';
+import { WorkFiles } from '../../core/src/files/files.ts';
 import { stopPngRenderer } from '../../core/src/render/png.ts';
 
 process.env.AIC_NO_BROWSER = '1';
@@ -330,6 +334,233 @@ await step('AI 가 want.add 로 장면을 청하면 열린 화면이 떠서 채�
   assert.ok(w.some((f) => f.source === src.id && Math.abs(f.at - 3.3167) < 0.02 && f.width === 320), JSON.stringify(w));
   assert.ok(w.some((f) => f.source === null && f.at === 1.5 && f.width === 640 && f.height === 360), JSON.stringify(w));
 });
+
+// ---- 2단계: 완성 mp4 ----
+
+const ffprobe = (file) => {
+  const r = spawnSync('ffprobe', ['-v', 'error', '-count_frames', '-show_entries', 'stream=codec_type,codec_name,profile,width,height,r_frame_rate,nb_read_frames,duration,sample_rate,channels,color_space,color_range,color_primaries,color_transfer:format=duration,size', '-of', 'json', file], { encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(`ffprobe: ${r.stderr}`);
+  return JSON.parse(r.stdout);
+};
+// 색을 견주는 칸: 화면 전체의 평균과, 8x4 칸마다의 평균(장면이 어긋나면 움직이는 무늬와 글자 자리의 칸이 달라진다)
+const GRID = [8, 4];
+/** 픽셀(가로 w, 세로 h, 한 픽셀 step 바이트)에서 전체 평균 색과 칸마다의 평균 색. */
+function colorsOf(d, w, h, step) {
+  const [cols, rows] = GRID;
+  const cells = Array.from({ length: cols * rows }, () => [0, 0, 0, 0]);
+  const all = [0, 0, 0];
+  for (let y = 0; y < h; y += 1) {
+    const cy = Math.min(rows - 1, Math.floor((y * rows) / h));
+    for (let x = 0; x < w; x += 1) {
+      const i = (y * w + x) * step;
+      const c = cells[cy * cols + Math.min(cols - 1, Math.floor((x * cols) / w))];
+      for (let k = 0; k < 3; k += 1) { c[k] += d[i + k]; all[k] += d[i + k]; }
+      c[3] += 1;
+    }
+  }
+  const r1 = (v) => Math.round(v * 10) / 10;
+  return { avg: all.map((v) => r1(v / (w * h))), cells: cells.map((c) => c.slice(0, 3).map((v) => r1(v / c[3]))) };
+}
+/** 미리 보기 캔버스의 색(RGBA 픽셀을 화면 안에서 같은 계산으로 줄인다). */
+const previewColors = () => frame(`(() => { const GRID = ${JSON.stringify(GRID)}; ${colorsOf.toString()}; const c = document.getElementById('preview'); return colorsOf(c.getContext('2d').getImageData(0, 0, c.width, c.height).data, c.width, c.height, 4); })()`);
+/** mp4 의 장면 k(0 부터)를 ffmpeg 로 꺼낸 색. */
+function fileColors(file, k) {
+  const r = spawnSync('ffmpeg', ['-v', 'error', '-i', file, '-vf', `select=eq(n\\,${k}),scale=320:180`, '-fps_mode', 'passthrough', '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { maxBuffer: 1 << 26 });
+  if (r.status !== 0 || r.stdout.length !== 320 * 180 * 3) throw new Error(`ffmpeg 가 장면 ${k} 를 꺼내지 못했다: ${String(r.stderr)}`);
+  return colorsOf(r.stdout, 320, 180, 3);
+}
+const colorDiff = (a, b) => Math.max(...a.map((x, i) => Math.abs(x - b[i])));
+/** 미리 보기를 장면 k 로 옮긴다: 눈금 줄을 눌러 가까이 간 뒤 마침표와 쉼표로 맞춘다. */
+async function gotoFrame(k, fps = 30) {
+  await seekTo(k / fps);
+  for (let i = 0; i < 60; i += 1) {
+    const d = await waitIdle(`장면 ${k}`);
+    if (d.frame === k) return d;
+    await key(d.frame < k ? '.' : ',', d.frame < k ? 'Period' : 'Comma');
+  }
+  throw new Error(`장면 ${k} 로 가지 못했다`);
+}
+const makeState = async () => JSON.parse((await frame(`document.documentElement.getAttribute('data-video-make')`)) ?? 'null');
+/** [MP4 만들기]를 누르고 끝날 때까지 기다린다. 진행 막대가 보였는지와 끝의 상태를 낸다. */
+async function pressMake(ms) {
+  await waitFor(() => frame(`(() => { const b = ${buttonExpr('Make MP4')}; return Boolean(b && !b.hidden && !b.disabled); })()`), 'MP4 만들기 버튼', 20000);
+  const started = Date.now();
+  await clickButton('Make MP4');
+  const bar = await waitFor(async () => (await frame(`!document.getElementById('makeBar').hidden`)) || ((await makeState())?.state === 'done'), '진행 막대', 10000);
+  const end = await waitFor(async () => { const m = await makeState(); return m && (m.state === 'done' || m.state === 'failed' || m.state === 'cancelled') ? m : null; }, 'MP4 를 다 만듦', ms);
+  assert.equal(end.state, 'done', `만들지 못했다: ${end.error}`);
+  return { ...end, wall: Date.now() - started, bar };
+}
+
+let mp4Made = null;
+await step('AI 가 첫 클립을 두 배 빠르기로, 둘째 클립(회색 효과)을 거꾸로 바꾸고(글자와 장면 전환은 그대로) 사람이 MP4 만들기를 누르면, 진행 막대가 보이고 작업 폴더의 aic-files/ 에 올린 파일을 render.set 으로 적으며 ffprobe 가 H.264, 소리, 크기, fps, 장면 수, 길이를 확인한다', async () => {
+  const s0 = await screen();
+  const [a, b] = s0.cp.clips.filter((c) => c.source).sort((x, y) => x.start - y.start);
+  await aiApply([{ op: 'clip.update', input: { clip: a.id, speed: 2, ripple: true } }, { op: 'clip.update', input: { clip: b.id, reverse: true } }]);
+  const s1 = await screen();
+  assert.equal(s1.length, 2.5, `길이 ${s1.length}`);
+  assert.equal(s1.cp.transitions.length, 1);
+  assert.ok(s1.inactive.length === 0, '장면 전환이 쓰인다');
+  assert.ok(Object.values(s1.cp.effects).flat().some((fx) => fx.kind === 'grayscale'));
+  assert.ok(s1.cp.clips.some((c) => !c.source), '글자 클립');
+  await aiApply([]);
+  const end = await pressMake(120000);
+  const s = await screen();
+  assert.ok(s.render, 'render record');
+  assert.equal(s.render.by, 'screen');
+  assert.equal(s.render.digest, s.renderDigest, '지금 편집의 지문');
+  assert.deepEqual([s.render.width, s.render.height, s.render.fps, s.render.duration], [1280, 720, 30, 2.5]);
+  const files = await storage.transaction(doc, (tx) => tx.workFiles());
+  const row = files.find((r) => r.id === s.render.file);
+  assert.equal(row.location, 'folder');
+  assert.equal(row.mediaType, 'video/mp4');
+  assert.match(row.path, /^aic-files\/.+\.mp4$/);
+  const full = await engine.workFolders.fullPath(doc, row.path);
+  assert.ok(full && fs.existsSync(full), `작업 폴더의 파일 ${full}`);
+  const probe = ffprobe(full);
+  const v = probe.streams.find((x) => x.codec_type === 'video');
+  const au = probe.streams.find((x) => x.codec_type === 'audio');
+  assert.equal(v.codec_name, 'h264');
+  assert.deepEqual([v.width, v.height, v.r_frame_rate], [1280, 720, '30/1']);
+  assert.equal(Number(v.nb_read_frames), 75, `장면 수 ${v.nb_read_frames} (2.5초 x 30)`);
+  assert.ok(Math.abs(Number(v.duration) - 2.5) <= 1 / 30 + 1e-6, `영상 길이 ${v.duration}`);
+  assert.ok(au, '소리 트랙(440 Hz 사인파가 들린다)');
+  assert.equal(au.codec_name, s.render.audio === 'opus' ? 'opus' : 'aac');
+  assert.deepEqual([Number(au.sample_rate), au.channels], [48000, 2]);
+  assert.ok(Math.abs(Number(probe.format.duration) - 2.5) <= 0.1, `파일 길이 ${probe.format.duration}`);
+  // ffmpeg 로 처음부터 끝까지 풀어도 오류가 없다
+  const dec = spawnSync('ffmpeg', ['-v', 'error', '-i', full, '-f', 'null', '-'], { encoding: 'utf8' });
+  assert.equal(dec.status, 0, dec.stderr);
+  assert.equal(dec.stderr.trim(), '', `풀 때의 오류: ${dec.stderr}`);
+  // AI 의 글도 지금 편집과 같다고 적는다(사람의 화면이 적은 것을 AI 가 빈 조작으로 합친 뒤)
+  await aiApply([]);
+  const text = (await reads.readConcept(ai, null)).text;
+  assert.match(text, /Finished mp4 \(rd1\): file file-\d+ \(.+\.mp4, \d+ bytes\), 1280x720 at 30 fps, 2\.5s, (AAC|Opus) sound, made by the person's screen with Make MP4.* UP TO DATE: it matches the current edit/);
+  assert.equal(await frame(`document.querySelector('#bar .mp4').textContent`), 'MP4 up to date');
+  mp4Made = { full, render: s.render };
+  if (shots) { fs.mkdirSync(shots, { recursive: true }); fs.copyFileSync(full, path.join(shots, 'made.mp4')); fs.copyFileSync(mp4, path.join(shots, 'source.mp4')); }
+  console.log(`  만든 파일 ${row.path} ${probe.format.size} 바이트, 영상 ${end.codec} ${v.profile}, 색 ${v.color_space}/${v.color_range}/${v.color_primaries}/${v.color_transfer} (인코더 ${JSON.stringify(end.color)}), 소리 ${au.codec_name}, ${end.frames} 장면을 ${end.ms}ms(누른 뒤 ${end.wall}ms), JS 힙 최고 ${end.peakHeap ? Math.round(end.peakHeap / 1048576) : '?'}MB`);
+  await shot('video-mp4.png');
+});
+
+await step('완성 mp4 의 장면 셋(두 배 빠르기 클립과 글자, 장면 전환의 가운데, 거꾸로 가는 회색 클립)의 평균 색이 같은 시각의 미리 보기와 압축의 차이 안에서 같다(전체와 8x4 칸마다)', async () => {
+  assert.ok(mp4Made, '앞 단계의 파일');
+  const rows = [];
+  for (const k of [15, 30, 60]) {
+    await gotoFrame(k);
+    const p = await previewColors();
+    const f = fileColors(mp4Made.full, k);
+    if (shots) {
+      // 견준 두 장면을 그림으로 남긴다(미리 보기 캔버스와 파일의 장면)
+      const url = await frame(`document.getElementById('preview').toDataURL('image/png')`);
+      fs.writeFileSync(path.join(shots, `mp4-preview-${k}.png`), Buffer.from(url.slice(url.indexOf(',') + 1), 'base64'));
+      spawnSync('ffmpeg', ['-y', '-v', 'error', '-i', mp4Made.full, '-vf', `select=eq(n\\,${k})`, '-fps_mode', 'passthrough', '-frames:v', '1', path.join(shots, `mp4-file-${k}.png`)]);
+    }
+    const whole = colorDiff(p.avg, f.avg);
+    const diffs = p.cells.map((c, i) => colorDiff(c, f.cells[i]));
+    const cell = Math.max(...diffs);
+    const worst = diffs.indexOf(cell);
+    // 옆 장면과는 칸이 얼마나 다른지(시험이 장면의 어긋남을 가려낼 수 있는지 보려고 적는다)
+    const near = [-1, 1, 3].map((d) => `${d > 0 ? '+' : ''}${d}: ${Math.max(...p.cells.map((c, i) => colorDiff(c, fileColors(mp4Made.full, k + d).cells[i]))).toFixed(1)}`).join(', ');
+    rows.push(`장면 ${k}: 전체 미리 보기 ${p.avg.join(',')}, 파일 ${f.avg.join(',')}, 전체 차 ${whole.toFixed(1)}, 칸의 가장 큰 차 ${cell.toFixed(1)} (칸 ${worst}: 미리 보기 ${p.cells[worst]}, 파일 ${f.cells[worst]}), 다른 장면의 파일과는 ${near}`);
+  }
+  console.log(rows.map((r) => `    ${r}`).join('\n'));
+  // 압축의 차이는 칸마다 2.5 단계 안팎이었고, 한 장면 어긋나면 7 단계 넘게 달랐다(장면 15, 30). 그 사이로 둔다
+  for (const r of rows) {
+    const [, whole, cell] = /전체 차 ([\d.]+), 칸의 가장 큰 차 ([\d.]+)/.exec(r);
+    assert.ok(Number(whole) <= 3, `평균 색이 다르다: ${r}`);
+    assert.ok(Number(cell) <= 5, `칸 색이 다르다: ${r}`);
+  }
+  // 회색 클립은 파일에서도 회색이다(채널 차가 작다)
+  const g = fileColors(mp4Made.full, 60).avg;
+  assert.ok(Math.max(...g) - Math.min(...g) < 6, `장면 60 은 회색이다: ${g}`);
+});
+
+await step('[내려받기]를 누르면 호스트의 downloadFile 이 그 파일을 원본 그대로 사람 컴퓨터에 내려받는다', async () => {
+  assert.ok(mp4Made, '앞 단계의 파일');
+  const dl = path.join(tmp, 'downloads');
+  fs.mkdirSync(dl, { recursive: true });
+  try { await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: dl, eventsEnabled: true }); } catch { await send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: dl }); }
+  await clickButton('Download');
+  const name = await waitFor(() => { const list = fs.readdirSync(dl).filter((f) => !/\.(crdownload|tmp)$/.test(f)); return list.length && fs.statSync(path.join(dl, list[0])).size === fs.statSync(mp4Made.full).size ? list[0] : null; }, '내려받은 파일', 20000);
+  assert.match(name, /\.mp4$/);
+  assert.ok(Buffer.compare(fs.readFileSync(path.join(dl, name)), fs.readFileSync(mp4Made.full)) === 0, '바이트가 같다');
+  await waitFor(async () => /^Downloaded .+\.mp4$/.test(await frame(`document.getElementById('toast').hidden ? '' : document.getElementById('toast').textContent`)), '내려받았다는 알림', 8000);
+  console.log(`  내려받은 파일 ${name} ${fs.statSync(path.join(dl, name)).size} 바이트`);
+});
+
+await step('AI 가 ffmpeg 로 만든 mp4 를 작업 폴더에 두고 add_file 로 넣은 뒤 render.set { by: "ai" } 를 보내면 받아지고, 글과 화면이 AI 가 만든 것이라 알린다', async () => {
+  const folder = await engine.workFolders.folderOf(doc);
+  assert.ok(folder, '작업 폴더');
+  const out = path.join(folder, 'ai-made.mp4');
+  const r = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=size=1280x720:rate=30:duration=2.5', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=2.5', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', '-movflags', '+faststart', out], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const added = await new WorkFiles(engine, reads).addLocal(ai, out, 'ai-made.mp4');
+  engine.onNotice(doc, 'file', added.file.id); // MCP 의 add_file 처럼 사람의 화면에 알린다
+  assert.equal(added.file.mediaType, 'video/mp4');
+  assert.ok(added.file.full_path, 'add_file 의 답에 full_path');
+  const res = await aiApply([{ op: 'render.set', input: { file: added.file.id, by: 'ai', width: 1280, height: 720, fps: 30, duration: 2.5, audio: 'aac' } }]);
+  assert.match(res.summary ?? JSON.stringify(res), /Recorded the finished mp4 file-\d+, made by you: 1280x720 at 30 fps, 2\.5s, AAC sound\. It matches the current edit\. The previous file file-\d+ stays in the work folder\. Tell the person where the file is/);
+  const text = (await reads.readConcept(ai, null)).text;
+  assert.match(text, /Finished mp4 \(rd1\)( \*)?: file file-\d+ \(ai-made\.mp4, \d+ bytes\).* made by you \(the AI\) with your own tools from the edit text: it matches the preview only as far as you reproduced the edit\. UP TO DATE/);
+  await waitFor(() => frame(`(document.querySelector('#bar .mp4').getAttribute('title') || '').includes('made by the AI')`), '화면이 AI 가 만든 파일이라 알림');
+  console.log(`  AI 의 파일 ${added.file.id} ${added.file.full_path}`);
+});
+
+if (process.env.AIC_VIDEO_LONG) {
+  const secs = Number(process.env.AIC_VIDEO_LONG);
+  await step(`긴 영상(${secs}초, 1280x720, 30 fps, 소리 있음) 하나로 MP4 를 만드는 빠르기와 메모리`, async () => {
+    const folder = await engine.workFolders.folderOf(doc);
+    const long = path.join(folder, 'long.mp4');
+    const r = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', `testsrc2=size=1280x720:rate=30:duration=${secs}`, '-f', 'lavfi', '-i', `sine=frequency=330:duration=${secs}`, '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', long], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    const added = await new WorkFiles(engine, reads).addLocal(ai, long, 'long.mp4');
+    engine.onNotice(doc, 'file', added.file.id);
+    await aiApply([{ op: 'source.add', as: '$l', input: { file: added.file.id } }]);
+    let src;
+    try {
+      src = await waitFor(async () => (await screen()).sources.find((x) => x.file === added.file.id && x.meta), '긴 영상의 probe', 90000);
+    } catch (e) {
+      await clickButton('Sources').catch(() => {});
+      const why = await frame(`JSON.stringify({ sourceError: document.documentElement.getAttribute('data-video-source-error'), panel: document.getElementById('panel').innerText, error: document.getElementById('error').hidden ? null : document.getElementById('error').textContent, toast: document.getElementById('toast').hidden ? null : document.getElementById('toast').textContent, probe: document.documentElement.getAttribute('data-video-probe'), make: document.documentElement.getAttribute('data-video-make'), sources: [...document.querySelectorAll('#media video')].map((v) => [v.readyState, v.duration, v.videoWidth]) })`);
+      throw new Error(`${e.message}: ${why}; ${JSON.stringify((await screen()).sources.map((x) => [x.id, x.file, x.meta]))}`);
+    }
+    const old = (await screen()).cp.clips.map((c) => c.id);
+    await aiApply([{ op: 'clip.remove', input: { clips: old } }, { op: 'clip.add', input: { source: src.id, track: 'tk1', start: 0 } }]);
+    await aiApply([]);
+    // 이 검사의 브라우저(임시 프로필) 프로세스들의 메모리(working set 의 합)를 1.5초마다 잰다(Windows 만)
+    const mem = [];
+    const timer = process.platform === 'win32' ? setInterval(() => {
+      const p = spawn('powershell', ['-NoProfile', '-Command', `(Get-CimInstance Win32_Process -Filter "Name='msedge.exe' or Name='chrome.exe'" | Where-Object { $_.CommandLine -like '*${path.basename(tmp)}*' } | Measure-Object -Property WorkingSetSize -Sum).Sum`], { stdio: ['ignore', 'pipe', 'ignore'] });
+      let out = '';
+      p.stdout.on('data', (d) => { out += d; });
+      p.on('close', () => { const n = Number(out.trim()); if (n > 0) mem.push(n); });
+    }, 1500) : null;
+    const before = mem.length;
+    let end;
+    try { end = await pressMake(secs * 20000); } finally { if (timer) clearInterval(timer); }
+    await sleep(500);
+    const s = await screen();
+    const full = await engine.workFolders.fullPath(doc, (await storage.transaction(doc, (tx) => tx.workFiles())).find((x) => x.id === s.render.file).path);
+    const probe = ffprobe(full);
+    const v = probe.streams.find((x) => x.codec_type === 'video');
+    assert.equal(Number(v.nb_read_frames), Math.round(secs * 30));
+    // 색 설명이 없는 HD 원본에서도 미리 보기와 같은 색인지(장면 하나)
+    const k = Math.min(Math.round(secs * 30) - 1, 300);
+    await gotoFrame(k);
+    const p = await previewColors();
+    const f = fileColors(full, k);
+    const cell = Math.max(...p.cells.map((c, i) => colorDiff(c, f.cells[i])));
+    if (shots) {
+      const url = await frame(`document.getElementById('preview').toDataURL('image/png')`);
+      fs.writeFileSync(path.join(shots, `long-preview-${k}.png`), Buffer.from(url.slice(url.indexOf(',') + 1), 'base64'));
+      spawnSync('ffmpeg', ['-y', '-v', 'error', '-i', full, '-vf', `select=eq(n\\,${k})`, '-fps_mode', 'passthrough', '-frames:v', '1', path.join(shots, `long-file-${k}.png`)]);
+      fs.copyFileSync(long, path.join(shots, 'long-source.mp4'));
+    }
+    console.log(`  ${secs}초 ${end.frames} 장면을 ${end.ms}ms 에 만듦(${((end.frames * 1000) / end.ms).toFixed(1)} 장면/초, 실제 시간의 ${(end.ms / 1000 / secs).toFixed(2)}배), 파일 ${(Number(probe.format.size) / 1048576).toFixed(1)}MB, JS 힙 최고 ${end.peakHeap ? Math.round(end.peakHeap / 1048576) : '?'}MB, 브라우저 프로세스 메모리 ${mem.length ? `${Math.round(Math.min(...mem) / 1048576)}MB 에서 최고 ${Math.round(Math.max(...mem) / 1048576)}MB (${mem.length - before}번 잼)` : '재지 못함'}, 장면 ${k} 의 칸 색 차 ${cell.toFixed(1)}`);
+    assert.ok(cell <= 5, `장면 ${k} 의 칸 색이 미리 보기와 다르다(${cell})`);
+  });
+}
 
 if (shots) {
   try {

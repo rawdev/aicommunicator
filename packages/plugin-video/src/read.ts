@@ -2,7 +2,7 @@
 // 클립마다 그 아래 원본의 시각, 정지 장면이 있는지, 장면 전환에 원본이 모자란지를 적는다. AI 는 영상을 보지 못하므로 글만 읽고도 조작을 보낼 수 있게 쓴다.
 import type { StateSnapshot } from '@aic/plugin-sdk';
 import { audioAt, composeAt, vcClipEnd, vcClipLength, vcR3, vcSceneDigest, vcSourceTime, vcTimecode, vcToSource, vcItemAt, type SceneItem } from './compose.js';
-import { clipLabel, nearestFrame, sourceLabel, trackLabel, type ClipContent, type FrameContent, type Model, type Node } from './model.ts';
+import { clipLabel, nearestFrame, renderDigest, sourceLabel, trackLabel, type ClipContent, type FrameContent, type Model, type Node } from './model.ts';
 import { handles, shapeProblem } from './ops.ts';
 import { AUTO_FRAMES, fmt, isObject, many, MAX_FRAMES, q, sec, span, srcTc, tc } from './values.ts';
 
@@ -155,11 +155,32 @@ export function trackLines(m: Model, id: string, star: Star): string[] {
   return out;
 }
 
+/**
+ * 완성 mp4 의 글(4.11절, 10절). 지금 편집과 같은지(만들 때의 지문과 지금의 지문), 누가 어떻게 만들었는지. 화면이 만든 것은 미리 보기와 같은 계산으로
+ * 그렸고, AI 가 만든 것은 AI 가 편집을 따라 한 만큼만 같다.
+ */
+export function renderLines(m: Model, files: Files, star: Star): string[] {
+  const r = m.render;
+  if (!r) return ['Finished mp4: none yet. Ask the person to press Make MP4 (the film icon) on the screen, or build it yourself if you have a shell with ffmpeg (see the guide).'];
+  const c = r.c;
+  const f = files?.[c.file];
+  const file = f ? `${c.file} (${f.fileName}, ${f.bytes} bytes)` : `${c.file} (not a file of this work any more)`;
+  const sound = c.audio === 'none' ? 'no sound' : c.audio === 'aac' ? 'AAC sound' : c.audio === 'opus' ? 'Opus sound' : 'sound not stated';
+  const how = c.by === 'screen'
+    ? "made by the person's screen with Make MP4: H.264 video with every frame drawn by the same computation as the preview, so it looks like the preview"
+    : 'made by you (the AI) with your own tools from the edit text: it matches the preview only as far as you reproduced the edit';
+  const state = c.digest === renderDigest(m)
+    ? (c.by === 'screen' ? 'UP TO DATE: it matches the current edit' : 'UP TO DATE: the edit has not changed since you recorded it')
+    : `OUT OF DATE: the edit changed after it was made. ${c.by === 'screen' ? 'Ask the person to press Make MP4 again' : 'Make it again, or ask the person to press Make MP4'}`;
+  return [`Finished mp4 (${r.id})${star(r.id)}: file ${file}, ${c.width}x${c.height} at ${fmt(c.fps)} fps, ${sec(c.duration)}, ${sound}, ${how}. ${state}. The person downloads it with the download icon on the screen.`];
+}
+
 /** project 의 글 전체. */
 export function projectText(m: Model, files: Files, star: Star): string {
   const p = m.p;
   const lines: string[] = [];
   lines.push(`Video edit: output ${p.width}x${p.height} at ${fmt(p.fps)} fps, background ${p.background}${p.name ? `, named ${q(p.name)}` : ''}. Length ${tc(m.length, p.fps)}. ${READ_HEAD}`);
+  lines.push(...renderLines(m, files, star));
   lines.push('', `Sources (${m.sources.length}):`);
   if (!m.sources.length) lines.push('- none yet. Ask the person to add a video with the + button on the screen, or add a picture file with add_file and then source.add');
   for (const s of m.sources) lines.push(sourceLine(m, s.id, files, star));

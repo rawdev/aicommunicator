@@ -1,6 +1,7 @@
 // 동영상의 논리(docs/ko/plugins/video.md). QuickJS 안에서 돌아가는 순수 함수들이다.
 // 원본 파일은 고치지 않고 편집은 record 로 쌓는다: 완성 설정(project), 원본(source), 줄(track), 클립(clip), 키프레임(key), 효과(effect),
-// 장면 전환(transition), 표시(mark), 정지 장면(frame), 장면 요청(want). 장면을 합성하는 계산은 compose.js 하나이고 화면도 같은 글을 쓴다.
+// 장면 전환(transition), 표시(mark), 정지 장면(frame), 장면 요청(want), 완성 mp4(render). 장면을 합성하는 계산은 compose.js 하나이고 화면도 같은 글을 쓴다.
+// 완성 mp4 의 바이트는 화면이 만들어(WebCodecs) 작업의 파일로 올리고 render.set 으로 적는다. 논리는 지문으로 지금 편집과 같은지만 본다.
 // 논리는 영상을 풀지 못하므로 AI 에게 보이는 그림은 화면이 떠서 올린 정지 장면으로 만든다.
 //
 // 코어 계약(SDK 의 PluginLogic)의 선택 함수 셋도 둔다.
@@ -10,11 +11,11 @@
 import type { CallContext, Description, PlanResult, PluginLogic, ProjectResult, StateSnapshot, Violation } from '@aic/plugin-sdk';
 import type { ContentRef, PendingChange, RecordValue, Scope } from '@aic/protocol';
 import { composeAt, vcClipEnd, vcPrepare, vcR3, vcSceneDigest, vcTimecode, VC_CLIP_PROPS, VC_EASES, VC_EFFECT_PROPS, VC_EFFECTS, VC_TOUCH, VC_TRANSITIONS } from './compose.js';
-import { buildModel, sourceLabel, trackLabel, type ClipContent, type EffectContent, type KeyContent, type Model, type TransitionContent } from './model.ts';
+import { buildModel, renderDigest, sourceLabel, trackLabel, type ClipContent, type EffectContent, type KeyContent, type Model, type TransitionContent } from './model.ts';
 import { OPERATIONS } from './ops.ts';
-import { clipLines, describeSelection, frameCurrent, frameLine, itemWords, projectText, READ_HEAD, sourceLine, trackLines, transitionLine, type Star } from './read.ts';
+import { clipLines, describeSelection, frameCurrent, frameLine, itemWords, projectText, READ_HEAD, renderLines, sourceLine, trackLines, transitionLine, type Star } from './read.ts';
 import { Assets, clipFrames, momentSvg, sheetSvg, spread, storyboardSvg, timelineOf } from './render.ts';
-import { AUTO_FRAMES, DEFAULT_PROJECT, EFFECT_RANGE, fmt, isObject, many, MAX_CLIPS, MAX_EFFECTS, MAX_FRAMES, MAX_KEYS, MAX_MARKS, MAX_SOURCES, MAX_TRACKS, MAX_TRANSITIONS, MAX_WANTS, q, Reject, sec, span, srcTc, tc } from './values.ts';
+import { AUTO_FRAMES, DEFAULT_PROJECT, EFFECT_RANGE, fmt, isObject, many, MAX_CLIPS, MAX_EFFECTS, MAX_FRAMES, MAX_KEYS, MAX_MARKS, MAX_SOURCES, MAX_TRACKS, MAX_TRANSITIONS, MAX_WANTS, q, Reject, RENDER_AUDIO, sec, span, srcTc, tc } from './values.ts';
 
 export const PACKAGE_ID = 'aic.video';
 export const VERSION = '0.1.0';
@@ -54,6 +55,7 @@ function validate(candidate: S, changed: string[]): Violation[] {
   ];
   for (const [type, max, word] of limits) if (list(type).length > max) err(first(list(type)), `too_many_${type}s`, `A video edit can have at most ${max} ${word} (there would be ${list(type).length}). Remove some first`);
   if (list('project').length > 1) err(first(list('project')), 'second_project', 'There is only one project record. Change it with project.set');
+  if (list('render').length > 1) err(first(list('render')), 'second_render', 'There is only one finished mp4 record. render.set replaces it');
   const is = (id: unknown, type: string) => typeof id === 'string' && candidate.records[id]?.type === type;
   const touchedTracks = new Set<string>();
   for (const id of changed) {
@@ -115,11 +117,18 @@ function validate(candidate: S, changed: string[]): Violation[] {
 
 export const MAX_TARGETS = 20;
 
-/** project().json: 화면이 그대로 composeAt 에 넣는 작업(cp)과 그 밖의 목록. */
+/**
+ * project().json: 화면이 그대로 composeAt 에 넣는 작업(cp)과 그 밖의 목록. render 는 완성 mp4 의 record 이고, renderDigest 는 지금 편집의 지문이다
+ * (render.digest 와 같으면 완성 파일이 지금 편집과 같다). 편집 전체를 적어 구하므로 완성 파일이 있을 때만 구하고, 없으면 null 이다. 화면도 같은
+ * 계산(vcRenderDigest)으로 구한다.
+ */
 export function screenJson(m: Model) {
   return {
     version: 1,
+    name: m.p.name,
     cp: m.cp,
+    render: m.render ? { id: m.render.id, ...m.render.c } : null,
+    renderDigest: m.render ? renderDigest(m) : null,
     sources: m.sources.map((s) => ({ id: s.id, ...s.c })),
     tracks: m.tracks.map((t) => ({ id: t.id, ...t.c })),
     marks: m.marks.map((x) => ({ id: x.id, ...x.c })),
@@ -151,7 +160,8 @@ function project(s: S, scope: Scope | null, mine: PendingChange[]): ProjectResul
     else if (m.markById.has(id)) { const mk = m.markById.get(id)!; lines.push(`- (${id})${star(id)} mark ${q(mk.c.name)} ${mk.c.to === null ? tc(mk.c.from, m.p.fps) : span(mk.c.from, mk.c.to, m.p.fps)}${mk.c.note ? `: ${mk.c.note}` : ''}`); records.push(id); }
     else if (m.frameById.has(id)) { lines.push(frameLine(m, m.frameById.get(id)!, star)); records.push(id); }
     else if (m.wantById.has(id)) { const w = m.wantById.get(id)!; lines.push(`- (${id})${star(id)} frame request: ${w.c.source ? `source ${sourceLabel(m, w.c.source)} at ${sec(w.c.at)}` : `timeline at ${tc(w.c.at, m.p.fps)}`}`); records.push(id); }
-    else throw new Reject('TARGET_NOT_FOUND', `Cannot find scope ${JSON.stringify(id)}. A scope is the id of a source (src1), track (tk1), clip (cl1), effect, keyframe, transition, mark, frame or frame request`);
+    else if (m.render && m.render.id === id) { lines.push(...renderLines(m, s.files, star)); records.push(id); }
+    else throw new Reject('TARGET_NOT_FOUND', `Cannot find scope ${JSON.stringify(id)}. A scope is the id of a source (src1), track (tk1), clip (cl1), effect, keyframe, transition, mark, frame, frame request or the finished mp4 record (rd1)`);
   }
   return { text: lines.join('\n'), json: screenJson(m), scopeLabel: `Read ${ids.join(', ')}`, records: [...new Set(records)] };
 }
@@ -232,7 +242,7 @@ const withMeta = (svg: string, req: { revision?: string } | undefined) => svg.re
 
 function renderOutput(s: S, req: { format?: string; revision?: string; view?: unknown }) {
   const format = req?.format ?? 'svg';
-  if (format !== 'svg') return { error: 'UNSUPPORTED_CAPABILITY' as const, summary: `${TITLE} gives svg pictures only (a storyboard, one composed moment, or a sheet of frames). It does not make ${String(req?.format)}. The finished mp4 is not made in this version` };
+  if (format !== 'svg') return { error: 'UNSUPPORTED_CAPABILITY' as const, summary: `${TITLE} gives svg pictures only (a storyboard, one composed moment, or a sheet of frames). It does not make ${String(req?.format)}. The finished mp4 is made by the person's screen with Make MP4 (or by you with ffmpeg and render.set); see the guide` };
   const m = buildModel(s);
   const view = req?.view;
   let drawn;
@@ -384,7 +394,7 @@ const AI_GUIDE = [
   'Timing. Clips on one track cannot overlap. clip.add and text.add without start append at the end of the track; ripple: true pushes the later clips on that track to make room (ripple: "all" moves every track and the marks). clip.remove with ripple closes the gap. clip.split cuts one clip in two; clip.trim cuts or extends its head or tail; clip.move moves it (close: true closes the gap it leaves). Times are seconds rounded to 1 ms; the text shows timecode HH:MM:SS.FF and frame numbers, and a frame starts at frame / fps.',
   'Sources. The person adds video files on the screen. You can add a file yourself with add_file and then source.add with its file id: a video or sound only from inside the work folder (it is used where it is), a picture from anywhere. The add_file answer has full_path, where the file is on the person\'s computer; tell the person that path. A new video\'s length, size, fps and sound are filled in by the screen when it opens the file (source.probe); until then give clip.add an out or a length. Pictures have no source time: give length.',
   'Text. text.add puts one text clip on a text track; captions.add puts many timed lines on a new text track in one step (white with a black outline near the bottom by default). Write text and names in the language the person uses. Marks name a moment or a range; the person adds them too.',
-  'This version does not make the finished mp4 file yet. If the person asks for it, say so.',
+  'The finished mp4. There are two ways to get it. 1) Ask the person to press Make MP4 (the film icon) on the screen. Their screen draws every frame with the same computation as the preview, encodes H.264 video with AAC sound (Opus when the browser has no AAC encoder; no sound track when nothing is audible), keeps the file in the work folder (aic-files/) and records it with render.set; the person saves it with the download icon. This is the way to prefer. 2) If you have a shell with ffmpeg and the person wants you to, build it yourself from the edit text (read_concept gives every clip with its source times, keyframes, effects, transitions and text), write the .mp4 inside the work folder (work_folder in describe_document), add it with add_file, send render.set { "file": "<its id>", "by": "ai" } (give width, height, fps, duration and audio if you know them), and tell the person the full_path from the add_file answer. Your file matches the preview only as far as you reproduced the edit (fonts, eases, effects and transitions are drawn by the screen\'s own computation), so say so. read_concept says whether the recorded mp4 is up to date with the current edit and who made it; when it is out of date, make it again the same way. render.clear removes the record (the file stays in the work folder).',
 ].join(' ');
 
 const TIME_INPUT = {
@@ -467,6 +477,13 @@ const DESCRIPTION: Description & { views: typeof VIEWS } = {
     { op: 'want.fill', input: { want: 'frame request id', file: 'work file id of the captured picture', width: 'pixels', height: 'pixels', digest: 'timeline frames: the moment digest' }, summary: 'For the screen: answers a frame request with the captured picture' },
     { op: 'frame.add', input: { file: 'work file id of the captured picture', source: 'source id, or leave out for a timeline frame', at: 'source or timeline seconds', digest: 'timeline frames: the moment digest', why: 'auto, selection or want', region: 'the region drawn on it', width: 'pixels', height: 'pixels' }, summary: 'For the screen: records a captured frame' },
     { op: 'frame.remove', input: { frame: 'frame id', frames: 'several ids' }, summary: 'Removes frames (the picture files stay in the work folder). Use it to make room when the 400 frames are used' },
+    {
+      op: 'render.set',
+      input: { file: 'work file id of the finished .mp4', by: '"ai" when you made the file yourself (for example with ffmpeg); "screen" is used by the person\'s screen (Make MP4)', digest: 'screen only: the render digest of the edit it drew. Leave it out with by "ai": the current edit is recorded', width: 'pixels of the mp4. The output width if left out (by "ai")', height: 'pixels of the mp4. The output height if left out (by "ai")', fps: 'frames per second of the mp4. The output fps if left out (by "ai")', duration: 'seconds of the mp4. The timeline length if left out (by "ai")', audio: `the sound in it: ${RENDER_AUDIO.join(', ')} (none: no sound track), or null when not known (by "ai")` },
+      summary: 'Records the finished mp4 of the edit (one; it replaces the previous record, whose file stays in the work folder). The text then says whether it is up to date with the edit',
+      example: [{ op: 'render.set', input: { file: 'file-12', by: 'ai', width: 1280, height: 720, fps: 30, duration: 42.5, audio: 'aac' } }],
+    },
+    { op: 'render.clear', input: {}, summary: 'Removes the record of the finished mp4. The file stays in the work folder' },
   ],
 };
 

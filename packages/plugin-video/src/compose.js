@@ -479,14 +479,14 @@ function vcItemAt(scene, x, y) {
 
 // ---- 지문 ----
 
-/** 글의 FNV-1a 32비트 지문(16진수 여덟 자리). */
+/**
+ * 글의 FNV-1a 32비트 지문(16진수 여덟 자리). 고리 안에서는 부호 있는 32비트로 두고 끝에서 한 번만 부호 없는 값으로 바꾼다(2^32 로 나눈 나머지는
+ * 같다). 격리 실행기에서 편집 전체의 지문(vcRenderDigest)을 구할 때 고리 한 번의 일이 줄어 빨라진다.
+ */
 function vcHash(text) {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < text.length; i += 1) {
-    h ^= text.charCodeAt(i);
-    h = Math.imul(h, 0x01000193) >>> 0;
-  }
-  return h.toString(16).padStart(8, '0');
+  let h = 0x811c9dc5 | 0;
+  for (let i = 0, n = text.length; i < n; i += 1) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(16).padStart(8, '0');
 }
 
 /** 한 순간의 지문. 그 순간의 장면(그리는 값 모두)으로 구하므로 그 순간과 상관없는 편집은 지문을 바꾸지 않는다. */
@@ -496,6 +496,36 @@ function vcSceneDigest(scene) {
 }
 function vcMomentDigest(cp, t, ix) {
   return vcSceneDigest(composeAt(cp, t, ix));
+}
+
+/**
+ * 완성 mp4 의 지문에 넣는 객체 칸의 이름과 차례(글자 모양, 잘라 내기, 영역, 원본의 알아낸 값). JSON.stringify 에 목록으로 주면 모든 깊이의 객체가
+ * 이 차례로만 적힌다(record 를 저장했다 읽은 열쇠 차례가 달라도 같은 글). 클립, 놓임, 키프레임, 효과, 장면 전환은 vcRenderDigest 가 칸을 차례로
+ * 늘어놓는다(이름을 적지 않아 글이 짧고 지문이 빨리 나온다). 그림이나 소리를 바꾸는 칸을 더하면 두 곳에 더한다. 없는 칸은 지문에 들지 않는다.
+ */
+const VC_DIGEST_FIELDS = [
+  'left', 'top', 'right', 'bottom', 'shape', 'x', 'y', 'w', 'h',
+  'value', 'font', 'size', 'weight', 'italic', 'color', 'stroke', 'shadow', 'box', 'align', 'width', 'blur', 'padding',
+  'duration', 'height', 'fps', 'hasAudio',
+];
+const vcById = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+/** 객체(id 에서 값)를 열쇠 차례의 [열쇠, 값] 목록으로. 열쇠가 record id 라 칸 이름 목록으로는 적지 못한다. */
+const vcPairs = (o) => Object.keys(o || {}).sort().map((k) => [k, o[k]]);
+
+/**
+ * 완성 mp4 의 지문(4.11절의 render.digest). 완성 영상을 바꾸는 것 모두로 구한다: 완성 설정, 원본의 파일과 화면이 알아낸 값, 줄의 차례와 숨김과 소리,
+ * 클립, 키프레임, 효과, 장면 전환. 원본과 줄의 이름처럼 그림과 소리를 바꾸지 않는 것은 넣지 않는다. 표시, 정지 장면, 장면 요청은 작업(cp)에 없다.
+ * 논리(완성 파일이 지금 편집과 같은지)와 화면(만들 때의 지문)이 같은 글로 구한다. 격리 실행기에서 빠르게 구하려고 칸을 이름 없이 차례로 적는다.
+ */
+function vcRenderDigest(cp) {
+  const tf = (t) => (t ? [t.x, t.y, t.scale, t.rotate, t.opacity, t.crop, t.fit] : null);
+  const sources = vcPairs(cp.sources).map(([id, s]) => [id, s.file, s.kind, s.meta]);
+  const tracks = cp.tracks.map((t) => [t.id, t.kind, t.hidden, t.muted, t.volume]);
+  const clips = [...cp.clips].sort(vcById).map((c) => [c.id, c.track, c.source, c.start, c.in, c.out, c.speed, c.reverse, c.freeze, tf(c.transform), c.volume, c.muted, c.fadeIn, c.fadeOut, c.text]);
+  const keys = vcPairs(cp.keys).map(([target, byProp]) => [target, vcPairs(byProp).map(([prop, list]) => [prop, list.map((k) => [k.t, k.value, k.ease])])]);
+  const effects = vcPairs(cp.effects).map(([clip, list]) => [clip, list.map((e) => [e.kind, e.amount, e.region])]);
+  const transitions = [...cp.transitions].sort(vcById).map((t) => [t.id, t.before, t.after, t.kind, t.length]);
+  return vcHash(JSON.stringify([VC_VERSION, cp.width, cp.height, cp.fps, cp.background, sources, tracks, clips, keys, effects, transitions], VC_DIGEST_FIELDS));
 }
 
 // ---- 캔버스에 그리기(화면만 부른다. 논리에는 캔버스가 없다) ----
@@ -702,5 +732,5 @@ export {
   VC_VERSION, VC_EASES, VC_BEZIER, VC_CLIP_PROPS, VC_EFFECT_PROPS, VC_EFFECTS, VC_TRANSITIONS, VC_FITS, VC_SHAPES, VC_TOUCH, VC_LINE, VC_CHAR,
   vcR3, vcR4, vcEase, vcMix, vcValueAt, vcFrameOf, vcFrameTime, vcSnap, vcTimecode, vcClipLength, vcClipEnd, vcTimelineLength, vcSourceSpan,
   vcSourceTime, vcFade, vcTransitionProblem, vcPrepare, vcVisible, vcTransform, vcTextStyle, vcTransitionLook, composeAt, audioAt, vcItemBox,
-  vcToSource, vcItemAt, vcHash, vcSceneDigest, vcMomentDigest, vcFilter, vcWrap, vcFont, drawFrame,
+  vcToSource, vcItemAt, vcHash, vcSceneDigest, vcMomentDigest, VC_DIGEST_FIELDS, vcRenderDigest, vcFilter, vcWrap, vcFont, drawFrame,
 };
