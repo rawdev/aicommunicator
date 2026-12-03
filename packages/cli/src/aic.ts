@@ -157,7 +157,9 @@ check-link options: --yes (also runs send and update), --connections <file>, --s
 plugin options: --registry <URL> (AIC_REGISTRY also changes it), --yes (do it without asking), --restart (restart a running
              core without asking), --force (allow a lower version), --exact (sync: remove installed plugins that are
              not in the state), --no-upload (state: do not upload), --out <file> (pack), <folder> (inspect),
-             --title <name> (new: the name shown on the screen, the last part of the id if left out)
+             --title <name> (new: the name shown on the screen, the last part of the id if left out). Only while usage
+             stats are on (off by default, turned on on the screen), downloads send an X-AIC-Client header with the aic
+             version, OS, AI app name and why it downloads; AIC_NO_STATS=1 turns usage stats off
 `;
 
 const COMMON = {
@@ -815,7 +817,7 @@ async function cmdPlugin(l: Layout, args: string[]) {
       const source = positionals[0];
       if (isPluginFolder(source)) fail(`${source} is a plugin folder. Its files can already be read as they are, so nothing is unpacked. Read that folder directly. What to check is in ${INSPECT_GUIDE_SECTION}`, 2);
       const c = client();
-      const got = isBundleSource(source) ? await readForInspect(source) : await fetchForInspect(c, parseWanted(source));
+      const got = isBundleSource(source) ? await readForInspect(source) : await fetchForInspect(c, parseWanted(source), pluginEnv(l, data));
       const dir = inspectDir(got.bundle.manifest, values.out);
       unpackForInspect(dir, got.bundle);
       // 등록 사이트의 알림(036 18절). install 처럼 짧게 기다리고, 받지 못해도 명령은 실패하지 않는다. 알림 파일에는 쓰지 않는다

@@ -355,6 +355,8 @@ export function startCoreServer(opts: {
     if (req.method !== 'POST') return json(res, 405, { error: 'Connect with POST first' });
     const parsed = await body(req);
     if (!isInitializeRequest(parsed)) return json(res, 400, { jsonrpc: '2.0', error: { code: -32000, message: 'Send initialize first' }, id: null });
+    // 마지막으로 연결한 AI 앱 이름. 사용 통계를 켠 동안 화면에서 플러그인을 받을 때 X-AIC-Client 머리글에 넣는다(usage-stats.ts)
+    opts.pluginManager?.sawAiClient(parsed.params.clientInfo?.name);
     const server = buildMcpServer(engine, reads, generations, switches, links, participant, {
       watchCommand: opts.watchCommand,
       activity,

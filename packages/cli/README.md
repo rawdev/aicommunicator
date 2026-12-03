@@ -125,6 +125,8 @@ When AIC starts, it checks at most once a day whether npm has a newer `aicommuni
 
 The check sends only the package name to npm and only the plugin ids to the registry site, the same as `aic plugin list`. Each request gives up after 2 seconds, and a failed check does not stop AIC from starting. The last result is kept in `update-check.json` in the data folder. To turn the check off, start with `aic start --no-update-check` or set the environment variable `AIC_NO_UPDATE_CHECK=1`.
 
+Usage stats are off by default. Only while you have turned them on, on the screen, downloading a plugin from the registry site also sends one header, for example `X-AIC-Client: aic=1.2.0; os=win32; ai=claude-code; via=install`: the AIC version, the operating system, the name of the AI app when it is known, and whether it is an install, an update, a state sync or an install from the plugin window. It never sends keys, user names, work ids, paths or the computer name. The setting is kept in `usage-stats.json` in the data folder. The environment variable `AIC_NO_STATS=1` turns usage stats off even when they were turned on.
+
 ## Plugins
 
 The official plugins (Story List, Task Tree, Tree, Mind Map, Flowchart, Code Viewer, HTML Design, HTML Slides, SVG Image, PNG Image, Animation, Sound Effects, Process Log) are included, so you do not need to download them. `aic status` shows the plugins loaded now and their versions.

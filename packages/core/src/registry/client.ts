@@ -1,5 +1,6 @@
 // 등록 사이트의 API 를 부르는 쪽(036 5.2절, aic-registry 저장소의 API.md). 코어가 사이트에 보내는 것은 찾는 글과 받을 플러그인의
-// id 뿐이다(036 8절). 작업 내용, 코어의 키, 설치된 플러그인의 목록은 보내지 않는다. 상태 올리기(14절)는 사람이 명령으로만 한다.
+// id 뿐이다(036 8절). 작업 내용, 코어의 키, 설치된 플러그인의 목록은 보내지 않는다. 상태 올리기(14절)는 사람이 명령으로만 한다. 사람이 사용
+// 통계를 켠 동안에는 묶음 받기에 X-AIC-Client 머리글(aic 버전, 운영체제, AI 앱 이름, 받는 까닭)을 더한다(usage-stats.ts).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -84,8 +85,8 @@ export class RegistryClient {
     this.timeoutMs = o.timeoutMs ?? 30_000;
   }
 
-  private async request(method: string, p: string, body?: { json?: unknown; bytes?: Buffer }, auth = false): Promise<Response> {
-    const headers: Record<string, string> = { accept: 'application/json' };
+  private async request(method: string, p: string, body?: { json?: unknown; bytes?: Buffer }, auth = false, extra: Record<string, string> = {}): Promise<Response> {
+    const headers: Record<string, string> = { accept: 'application/json', ...extra };
     if (auth) {
       if (!this.key) throw new RegistryError('unauthorized', `There is no key for ${this.url}. Get one with aic login`);
       headers.authorization = `Bearer ${this.key}`;
@@ -133,9 +134,12 @@ export class RegistryClient {
     return this.json('GET', `/api/plugins/${encodeURIComponent(id)}/${encodeURIComponent(version)}`);
   }
 
-  /** 묶음 파일을 받는다. file 은 버전 정보의 file(사이트 주소에 이어 붙이는 경로)이다. */
-  async download(file: string): Promise<Buffer> {
-    const res = await this.request('GET', file.startsWith('/') ? file : `/${file}`);
+  /**
+   * 묶음 파일을 받는다. file 은 버전 정보의 file(사이트 주소에 이어 붙이는 경로)이다. client 는 X-AIC-Client 머리글의 값이다(usage-stats.ts 의
+   * downloadClientHeader). 사용 통계를 켠 동안에만 주고, 없으면 머리글을 보내지 않는다. 이 머리글은 묶음 받기에만 붙는다.
+   */
+  async download(file: string, client?: string | null): Promise<Buffer> {
+    const res = await this.request('GET', file.startsWith('/') ? file : `/${file}`, undefined, false, client ? { 'x-aic-client': client } : {});
     return Buffer.from(await res.arrayBuffer());
   }
 

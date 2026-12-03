@@ -23,8 +23,10 @@ import {
   advisoryStatuses,
   applyPlan,
   checkPluginDescription,
+  cliAiName,
   collectPluginFiles,
   defaultKeyName,
+  downloadClientHeader,
   fetchAdvisories,
   installBundleFile,
   localStateId,
@@ -54,7 +56,7 @@ import {
   type PluginRunner,
   type Wanted,
 } from '../../core/src/index.ts';
-import type { Layout } from './paths.ts';
+import { version, type Layout } from './paths.ts';
 
 export type Log = (line: string) => void;
 
@@ -63,8 +65,13 @@ export function bundledPlugins(l: Layout) {
   return readPluginFolders(l.pluginsDir);
 }
 
-export function pluginEnv(l: Layout, data: string, runner?: PluginRunner): PluginEnv {
-  return { data, bundled: bundledPlugins(l), runner };
+/**
+ * stats 는 사용 통계를 켠 동안 묶음 받기의 X-AIC-Client 머리글에 넣는 이 aic 의 버전과 aic 를 부른 AI 앱 이름이다(usage-stats.ts). 소스로
+ * 부른 aic 는 저장소의 package.json 버전을 넣는다.
+ */
+export function pluginEnv(l: Layout, data: string, runner?: PluginRunner, env: NodeJS.ProcessEnv = process.env): PluginEnv {
+  const ai = cliAiName(env);
+  return { data, bundled: bundledPlugins(l), runner, stats: { aic: version(l), ...(ai ? { ai } : {}) } };
 }
 
 // 폴더에서 묶음에 넣을 파일을 고르는 일은 코어의 registry/install.ts 로 옮겼다. git 에서 받은 플러그인도 같은 길로 설치하기 때문이다(032 2.4절 10번).
@@ -318,7 +325,7 @@ export async function installFromRegistry(
   // 설치 전 확인 안내. 묻기 앞에 보이고 --yes 여도 보인다(registry.md 6절)
   for (const line of installNoticeLines(planNoticeTargets(plan))) log(line);
   if (!(await confirm(plan.warnings.length > 0 ? 'Read the warnings. Continue?' : 'Install?'))) return [];
-  const done = await applyPlan(client, env, plan);
+  const done = await applyPlan(client, env, plan, opts.update ? 'update' : 'install');
   for (const r of done) log(`Installed ${r.id} ${r.version}`);
   return done;
 }
@@ -420,14 +427,15 @@ export interface InspectSource {
  * 사이트에서 묶음을 받는다(aic plugin inspect <id>[@버전]). 버전을 빼면 사이트가 고른 최신 버전(API.md 5절)이다. 설치처럼 사이트가 알린
  * sha256, 묶음의 규칙(readBundle), id, 버전을 본다. 사이트가 내린 버전은 사이트가 묶음을 내주지 않으므로 묻기 전에 거절한다.
  */
-export async function fetchForInspect(client: RegistryClient, wanted: Wanted): Promise<InspectSource> {
+export async function fetchForInspect(client: RegistryClient, wanted: Wanted, env?: PluginEnv): Promise<InspectSource> {
   const detail = await client.plugin(wanted.id);
   const version = wanted.version ?? detail.latest;
   if (!version) throw new Error(`The site has no version to pick for ${wanted.id} (every version may have been taken down). Give a version (aic plugin inspect ${wanted.id}@<version>)`);
   const info = detail.versions.find((v) => v.version === version);
   if (!info) throw new Error(`${wanted.id} ${version} is not on the site`);
   if (info.removed) throw new Error(`${wanted.id} ${version} was taken down by the site and cannot be downloaded. ${personReasonLine(info.removed.reason)}`);
-  const buffer = await client.download(info.file);
+  // 설치가 아니므로 받는 까닭(via)은 넣지 않는다. 사용 통계를 켠 동안에만 머리글을 보낸다
+  const buffer = await client.download(info.file, env ? downloadClientHeader(env.data, env.stats ?? {}) : null);
   const bundle = verifyBundle(buffer, { id: wanted.id, sha256: info.sha256, version });
   return { bundle, from: `${client.url}${info.file}`, owner: typeof detail.owner === 'string' ? detail.owner : null, siteChecked: true, deprecated: info.deprecated?.reason ?? null };
 }
@@ -626,7 +634,7 @@ export async function syncToState(client: RegistryClient, env: PluginEnv, id: st
   // 설치 전 확인 안내. 묻기 앞에 보이고 --yes 여도 보인다(registry.md 6절)
   for (const line of installNoticeLines(planNoticeTargets(plan))) log(line);
   if (!(await confirm(`Sync to state ${id}?`))) return { installed: [], removed: [], stateId: localStateId(env.data) };
-  const done = plan.items.length > 0 ? await applyPlan(client, env, plan) : [];
+  const done = plan.items.length > 0 ? await applyPlan(client, env, plan, 'state') : [];
   for (const r of done) log(`Installed ${r.id} ${r.version}`);
   for (const x of extra) removeInstalled(env, x, log);
   const after = localStateId(env.data);

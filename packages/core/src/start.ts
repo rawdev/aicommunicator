@@ -237,7 +237,13 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
   let advisories: PluginAdvisories | undefined;
   try {
     // 저장소의 작업이 쓰는 플러그인 가운데 없거나 낮은 것을 받는다(032 2.4절 10번). 코어는 켤 때만 플러그인을 읽으므로 받은 뒤 다시 읽는다.
-    const env = (): PluginEnv => ({ data: opts.data, bundled: opts.pluginDirs.filter((d) => path.resolve(d) !== installedDir).flatMap((d) => readPluginFolders(d)), runner });
+    // stats 는 사용 통계를 켠 동안 묶음 받기의 X-AIC-Client 머리글에 넣는 aic 버전이다(usage-stats.ts). 저장소를 열 때 받는 일이라 받는 까닭(via)은 넣지 않는다
+    const env = (): PluginEnv => ({
+      data: opts.data,
+      bundled: opts.pluginDirs.filter((d) => path.resolve(d) !== installedDir).flatMap((d) => readPluginFolders(d)),
+      runner,
+      stats: opts.currentVersion ? { aic: opts.currentVersion } : {},
+    });
     const source = opts.pluginSource ?? registrySource(registryClient(opts.data, opts.registry));
     const bySlot = await storage.pluginsBySlot();
     const wanted = missingPlugins(await storage.storagePlugins(), found.plugins);
@@ -339,6 +345,7 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
       plugins,
       registry: opts.registry,
       requestRestart: opts.requestRestart,
+      aic: opts.currentVersion ?? null,
     });
     // 새 버전 알림(035 14절). 알리기만 하고 받거나 바꾸지 않는다. 사이트는 이 코어가 쓰는 등록 사이트이고, 견주는 것은 올라온 플러그인 가운데
     // 사람이 사이트에서 받아 설치한 것이다

@@ -39,4 +39,5 @@ export * from './registry/client.ts';
 export * from './registry/install.ts';
 export * from './registry/advisories.ts';
 export * from './registry/updates.ts';
+export * from './registry/usage-stats.ts';
 export * from './settings/language.ts';

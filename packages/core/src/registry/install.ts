@@ -31,6 +31,7 @@ import {
   type InstalledRecord,
   type PluginFolder,
 } from './installed.ts';
+import { downloadClientHeader, type DownloadStats, type DownloadVia } from './usage-stats.ts';
 
 export interface PluginEnv {
   /** 데이터 폴더. 설치는 그 안의 plugins/ 에 한다. */
@@ -39,6 +40,8 @@ export interface PluginEnv {
   bundled: PluginFolder[];
   /** 주면 설치 전에 논리를 격리 실행기에 올려 describe() 가 답하는지 본다. */
   runner?: PluginRunner;
+  /** 사용 통계를 켠 동안 묶음 받기의 X-AIC-Client 머리글에 넣는 aic 버전과 AI 앱 이름(usage-stats.ts). 받는 까닭(via)은 applyPlan 이 받는다. */
+  stats?: Omit<DownloadStats, 'via'>;
 }
 
 /** 사람이 고른 것. version 을 주면 바로 그 버전이다. */
@@ -378,14 +381,18 @@ function cleanup(staged: Staged[]): void {
   for (const s of staged) fs.rmSync(s.tmp, { recursive: true, force: true });
 }
 
-/** 정한 것을 받아 설치한다. 모두 받고 풀어 확인한 뒤에 한꺼번에 넣는다. */
-export async function applyPlan(client: RegistryClient, env: PluginEnv, plan: Plan): Promise<InstalledRecord[]> {
+/**
+ * 정한 것을 받아 설치한다. 모두 받고 풀어 확인한 뒤에 한꺼번에 넣는다. via 는 받는 까닭이다. 사용 통계를 켠 동안에만 env.stats 와 함께
+ * X-AIC-Client 머리글로 보낸다(usage-stats.ts).
+ */
+export async function applyPlan(client: RegistryClient, env: PluginEnv, plan: Plan, via?: DownloadVia): Promise<InstalledRecord[]> {
   if (plan.problems.length > 0) throw new Error(plan.problems.join('\n'));
   fs.mkdirSync(pluginsDir(env.data), { recursive: true });
+  const header = downloadClientHeader(env.data, { ...env.stats, ...(via ? { via } : {}) });
   const staged: Staged[] = [];
   try {
     for (const item of plan.items) {
-      const buffer = await client.download(item.to.file);
+      const buffer = await client.download(item.to.file, header);
       staged.push(stage(env, buffer, { source: `${client.url}${item.to.file}`, registry: client.url, direct: item.direct }, { id: item.id, sha256: item.to.sha256 }));
     }
     for (const s of staged) {
