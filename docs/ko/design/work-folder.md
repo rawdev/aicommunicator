@@ -119,7 +119,7 @@ rawdev 가 2026-12-03 에 정했다.
 
 ## 12. 구현하며 정한 것(1단계, 2단계)
 
-1번부터 19번까지는 1단계에서, 20번부터는 2단계에서 정했다. 18번과 19번은 2단계에서 고쳤다.
+1번부터 19번까지는 1단계에서, 20번부터 25번까지는 2단계에서, 26번부터 28번까지는 작업 폴더를 열고 그 경로를 알리는 일에서 정했다. 18번과 19번은 2단계에서 고쳤다.
 
 
 1. **기다리는 시간(5절 7번).** 수정 시각이 2초(`SETTLE_MS`) 동안 그대로여야 다 쓴 파일로 본다. 10초(`SETTLE_MAX_MS`)가 지나도 바뀌면 `folder_file_busy` 로 그 일만 거절한다. 코어는 파일마다 마지막으로 본 크기, 수정 시각, digest 를 메모리에 두고, 크기와 수정 시각이 같으면 digest 를 다시 구하지 않는다. 코어를 다시 켜면 처음 읽을 때 한 번 다시 구한다.
@@ -147,21 +147,24 @@ rawdev 가 2026-12-03 에 정했다.
 23. **`--export-files`(11절 2번).** 사람의 키로만 받는 `POST /api/documents/<id>/folder/export-files` 이고 AI 의 MCP 도구는 없다. `location` 이 `db` 인 줄마다 원본(작은 것은 `blobs`, 큰 것은 보관소)을 `aic-files/` 에 쓴다. 폴더가 정해지지 않았으면 기본 폴더를 만든다. 이름은 3절 4번대로 고치고 같은 이름의 다른 파일이 있으면 ` (2)` 를 붙이며, 같은 바이트의 파일이 그 이름에 있으면 다시 쓰지 않는다. 쓴 바이트의 digest 가 줄과 다르면 쓰지 않는다. 그런 뒤 줄의 `location`, `path`, 커밋 id 를 바꾸고(`DocTx.setWorkFileFolder`), 폴더의 파일은 원본이 DB 에 없는 것으로 읽으므로 줄인 모양이 없는 그림과 글은 줄인 모양을 만든다(11번). DB 의 원본은 지우지 않으므로 띠의 [AIC 의 내용으로 되돌리기] 가 된다. 원본을 지운 파일(`removed`), 원본이 보관소에 없는 파일(`missing`), 비밀 파일의 이름(`secret`)은 건너뛰고 수를 알린다. 메모의 그림은 `files` 표에 없어 건드리지 않는다. 남는 일: 꺼낸 큰 원본은 보관소에 남지만 DB 쪽 줄이 없게 되므로, 저장소 옮기기(`aic copy-db`)는 그 원본을 옮기지 않고, 같은 저장소의 다른 작업이 같은 원본을 지우면 보관소에서 지워질 수 있다.
 24. **보관 작업(19번, rawdev 2026-12-03 2단계 지시).** 보관 작업(`documents.archive_of`)은 제 폴더가 없고 원래 작업의 폴더를 그 작업의 일부로 쓴다. 코어는 작업마다 폴더의 주인(`WorkFolders.ownerOf`, 보관 작업이면 원래 작업)을 한 번 읽어 기억하고, 폴더 읽기, 기본 폴더, 처음 폴더 만들기, 폴더 지정을 모두 주인의 것으로 한다. 보관 작업 자신의 `work_folders` 줄(1단계에서 따로 정했을 수 있다)은 쓰지 않는다. 보관 작업에 폴더를 정하면 원래 작업의 폴더가 정해지고 답에 그렇다고 적는다(`owner`). 그 뒤 두 작업의 기록된 파일을 모두 견준다. 한 폴더 한 작업의 거절(6절 4번)은 보관 작업을 건너뛰고(그 폴더는 원래 작업의 것이다), 표시 파일이 이 작업의 보관 작업을 가리키면 같은 작업의 것으로 본다. 옮긴 폴더 파일의 줄은 경로 그대로 보관 작업에서 읽히고, 보관 작업에 새로 넣는 파일과 결과 파일도 원래 작업의 폴더에 쓴다(결과 파일의 이름은 작업마다 따로 보므로 원래 작업의 파일을 덮어쓰지 않는다). 지켜보기는 작업마다 그 작업의 record 가 가리키는 파일이다. 보관 작업은 자기 저장소와 원래 작업의 저장소가 모두 SQLite 여야 폴더를 쓴다. 보관 작업을 서버 DB 저장소에 만들거나 그곳의 보관 작업으로 옮길 때 폴더 파일을 쓰는 화면은 `instances_refused` 의 `folder_files` 로 거절한다. 다른 SQLite 저장소의 보관 작업은 된다. 화면의 폴더 창은 보관 작업이면 원래 작업의 폴더를 쓴다고 알린다(`GET .../folder` 의 `archiveOf`).
 25. **컴퓨터 id 의 지문(4절 4번).** `computer-id` 파일의 둘째 줄에 `sha256("aic-computer" + 컴퓨터 이름(작은 글자) + data 폴더의 실제 경로(Windows 는 작은 글자))` 를 둔다. 컴퓨터 이름은 해시로만 적는다. 켤 때 지문이 다르면(data 폴더를 다른 컴퓨터나 다른 곳으로 복사하거나 옮김, 컴퓨터 이름을 바꿈) 새 id 를 만들어 임시 이름에 쓴 뒤 이름을 바꾼다. 옛 id 의 줄은 이 컴퓨터에서 쓰이지 않고 사람이 폴더를 다시 정한다(6절 5번). 지문이 없는 1단계의 파일은 그 id 를 이 컴퓨터의 것으로 보고 지문을 더한다.
+26. **AI 의 답의 `full_path`(9절 2번, 3번).** rawdev 가 지금 작업의 파일을 보려면 무엇을 누르는지, 사람이 작업이 어디 있는지 어떻게 아는지 물었다. 그래서 `save_output` 과 `add_file` 은 파일이 작업 폴더에 있으면 폴더 안의 상대 경로(`path`) 옆에 이 컴퓨터의 절대 경로 `full_path` 를 준다. `save_output` 은 답의 맨 위에, `add_file` 은 답의 `file` 안에 둔다. 같은 바이트라 있던 파일을 돌려줄 때도 그 파일이 폴더에 있으면 준다. DB 에 둔 파일과 출력(서버 DB 저장소의 작업)에는 없다. 보관 작업은 원래 작업의 폴더 안의 경로다. 사람의 화면이 부른 저장(`saveOutput`)의 답에는 넣지 않는다. 그 답은 플러그인 화면으로 가기 때문이다. `describe_document` 의 `work_folder` 는 그대로다. AI 안내문(`mcp.ts` 의 GUIDE)과 두 도구의 설명은, 저장하거나 넣은 뒤 사람에게 전체 경로를 알리고, 사람이 작업의 파일이 어디 있는지 물으면 `work_folder.path` 를 주라고 적는다. 그 값이 null 이면 처음 파일을 쓸 때 `work_folder.default` 를 만든다고 말한다. AI 가 폴더를 여는 도구는 두지 않는다.
+27. **작업 폴더 열기(`POST /api/documents/<id>/folder/open`).** 사람의 키로만 받고 AI 키는 다른 폴더 경로처럼 403 이다. 저장소의 [폴더 열기](032 35.5절)와 같은 `openFolder` 로 이 컴퓨터의 파일 관리자를 연다. 그것이 없는 코어(`AIC_NO_BROWSER` 로 켠 코어)는 저장소의 경로처럼 404 로 답한다. 폴더를 만들지 않는다. 폴더를 쓰지 않는 작업(서버 DB 저장소, 원래 작업이 서버 DB 저장소에 있는 보관 작업)은 `folder_unavailable`, 이 컴퓨터에 폴더가 정해지지 않았으면 `folder_not_set`(기본 폴더는 처음 파일을 쓸 때 만든다), 정한 폴더가 이 컴퓨터에 없으면 `folder_missing` 이다. 이 거절은 여는 방법이 없는 코어에서도 404 보다 먼저 한다. 저장소의 경로도 폴더를 먼저 보고 404 를 낸다. 보관 작업은 원래 작업의 폴더를 연다. 몸의 `sub` 는 `aic-files` 나 `aic-outputs` 만 받고 다른 값은 `INVALID_INPUT` 이다. 그 폴더가 작업 폴더 안에 실제로 있으면 그것을, 없거나 링크로 폴더 밖을 가리키면 작업 폴더를 연다. 요청의 경로는 받지 않는다. 답은 `{ ok, folder, sub }` 이다. `folder` 는 연 곳, `sub` 는 연 하위 폴더(작업 폴더를 열었으면 null), `ok` 는 파일 관리자를 켰는지다.
+28. **화면의 경로 줄과 [폴더 열기](17번).** 작업 목록 줄의 [작업 폴더] 와 띠의 [폴더 정하기] 가 여는 창은, 폴더가 정해져 있고 `/api/home` 의 `features.openFolder` 가 참이면 "지금 폴더" 줄 옆에 [폴더 열기] 를 둔다. 이 버튼은 작업 폴더를 연다. 결과물 탭의 "저장한 파일" 위에는 작업 폴더를 쓰는 작업에만 "작업 폴더: <절대 경로>" 한 줄과 [폴더 열기] 를 둔다. 이 버튼은 `aic-outputs` 가 있으면 그것을 연다. 아직 폴더가 없으면 같은 줄이 처음 파일을 쓸 때 기본 폴더를 만든다고 그 경로와 함께 알린다. 저장한 파일이 없어도 이 줄은 보인다. 줄의 상태는 위쪽 띠와 같은 `GET .../folder` 의 답이다. 결과 파일 알림이 왔을 때 줄이 아직 폴더가 없다고 보이면 다시 읽는다(처음 저장한 결과 파일이 기본 폴더를 만들었을 수 있다). 저장한 파일의 줄마다 폴더 안의 경로(`aic-outputs/map.svg`)를 함께 보인다. 목록의 `path` 는 1단계부터 있었다. 상태 줄은 연 곳과 거절마다 한국어로 알리고 영어는 `lang-en.js` 에 둔다. 새 패널은 두지 않는다.
 
 ## 13. 코드 위치
 
-- `packages/core/src/files/folder.ts`: 경로 확인(다른 컴퓨터에서 쓸 수 있는 이름 `portablePathProblem` 포함), 읽기와 쓰기, 내보낼 때 다시 견주며 읽기(`verifiedStream`), 어긋남 알아보기와 기다림, 표시 파일, 비밀 파일 목록, 컴퓨터 id 와 지문, git 커밋 id, 폴더 지정과 거절, 보관 작업의 폴더 주인(`ownerOf`), 가져온 폴더 파일의 임시 폴더와 옮기기.
-- `packages/core/src/files/files.ts`: `location` 과 `path`, 폴더 파일의 넣기(화면, AI 의 그 자리 넣기와 복사)와 읽기, 폴더 지정 뒤의 견주기(원래 작업과 보관 작업), 띠의 상태, 받아들이기와 되돌리기, DB 의 원본 꺼내기(`exportFiles`).
-- `packages/core/src/concept/concept.ts`: 결과 파일을 폴더에 쓰기와 덮어쓰기, 내려받기, [다시 만들기] 와 결과 파일의 받아들이기.
+- `packages/core/src/files/folder.ts`: 경로 확인(다른 컴퓨터에서 쓸 수 있는 이름 `portablePathProblem` 포함), 읽기와 쓰기, 내보낼 때 다시 견주며 읽기(`verifiedStream`), 어긋남 알아보기와 기다림, 표시 파일, 비밀 파일 목록, 컴퓨터 id 와 지문, git 커밋 id, 폴더 지정과 거절, 보관 작업의 폴더 주인(`ownerOf`), 가져온 폴더 파일의 임시 폴더와 옮기기, 상대 경로의 절대 경로(`fullPath`).
+- `packages/core/src/files/files.ts`: `location` 과 `path`, 폴더 파일의 넣기(화면, AI 의 그 자리 넣기와 복사)와 읽기, 폴더 지정 뒤의 견주기(원래 작업과 보관 작업), 띠의 상태, 받아들이기와 되돌리기, DB 의 원본 꺼내기(`exportFiles`), 열 폴더 고르기(`folderToOpen`), `add_file` 답의 `full_path`.
+- `packages/core/src/concept/concept.ts`: 결과 파일을 폴더에 쓰기와 덮어쓰기, 내려받기, [다시 만들기] 와 결과 파일의 받아들이기, `save_output` 답의 `full_path`(`saveOutputByAi`).
 - `packages/core/src/store/sql.ts`: 마이그레이션 12(`work_folders` 표와 `files`, `outputs` 의 새 칸), 꺼낸 줄을 폴더의 파일로 바꾸기(`setWorkFileFolder`).
 - `packages/core/src/store/transfer.ts`, `copy.ts`: 내보내기에서 `work_folders` 와 비밀 파일 빼기, 가져오기에서 `work_folders` 받지 않기, 묶음의 `folder/` 넣기와 가져오기의 검사와 풀기, 들지 않은 폴더 파일의 수.
 - `packages/core/src/store/bundle.ts`: `folder/` 항목 읽기와 풀기(`listFolderEntries`, `extractFolderEntries`), 안내 파일의 줄. `sqlite.ts`: 묶음의 work.sqlite 에 적힌 폴더 기록(`sqliteFolderRecords`).
 - `packages/core/src/archive/archive.ts`: 서버 DB 저장소의 보관 작업으로 폴더 파일을 쓰는 화면을 옮기지 않기(`folder_files`).
-- `packages/core/src/host/server.ts`: `PLUGIN_CSP` 의 `media-src blob:`, `GET`, `POST /api/documents/<id>/folder` 와 `.../folder/resolve`, `.../folder/export-files`, 폴더 파일과 비밀 파일의 거절 응답, 작업 내보내기의 `?folder=1` 과 `x-aic-folder*` 머리, 가져오기에 폴더를 풀 곳 주기.
-- `packages/host-ui/src/host.js`: `readFile` 의 Blob, 작업 목록 줄의 [작업 폴더], 어긋남과 폴더 없음 띠(`#folderBand`), 내보내기 창의 작업 폴더 파일 묻기, 들지 않은 폴더 파일 알림, 가져오기의 폴더 줄, 보관 작업의 폴더 알림, `folder_files` 거절 글.
-- `packages/core/src/mcp/mcp.ts`: `set_work_folder`, `add_file` 과 `save_output` 의 바뀐 규칙, `describe_document` 의 `work_folder`(보관 작업은 원래 작업의 폴더).
+- `packages/core/src/host/server.ts`: `PLUGIN_CSP` 의 `media-src blob:`, `GET`, `POST /api/documents/<id>/folder` 와 `.../folder/resolve`, `.../folder/export-files`, `.../folder/open`, 폴더 파일과 비밀 파일의 거절 응답, 작업 내보내기의 `?folder=1` 과 `x-aic-folder*` 머리, 가져오기에 폴더를 풀 곳 주기.
+- `packages/host-ui/src/host.js`: `readFile` 의 Blob, 작업 목록 줄의 [작업 폴더], 어긋남과 폴더 없음 띠(`#folderBand`), 내보내기 창의 작업 폴더 파일 묻기, 들지 않은 폴더 파일 알림, 가져오기의 폴더 줄, 보관 작업의 폴더 알림, `folder_files` 거절 글, 폴더 창과 결과물 탭의 [폴더 열기](`openWorkFolder`), 결과물 탭의 작업 폴더 줄(`outputFolderLine`)과 저장한 파일의 경로.
+- `packages/core/src/mcp/mcp.ts`: `set_work_folder`, `add_file` 과 `save_output` 의 바뀐 규칙과 `full_path`, `describe_document` 의 `work_folder`(보관 작업은 원래 작업의 폴더), 전체 경로를 사람에게 알리라는 안내.
 - `packages/cli/src/aic.ts`, `transfer.ts`: `aic folder <작업 id> [<폴더>] [--export-files]`, `aic export ... --folder-files`, 가져오기 줄.
-- `tests/e2e/work-folder.test.ts`: 1단계의 시험과 컴퓨터 id 의 지문. `tests/e2e/work-folder-move.test.ts`: 2단계의 시험(묶음, 가져오기와 꾸민 zip, 보관 작업, `--export-files`, 명령).
+- `tests/e2e/work-folder.test.ts`: 1단계의 시험과 컴퓨터 id 의 지문. `tests/e2e/work-folder-move.test.ts`: 2단계의 시험(묶음, 가져오기와 꾸민 zip, 보관 작업, `--export-files`, 명령). `tests/e2e/work-folder-open.test.ts`: 폴더 열기와 `full_path` 의 시험(26번에서 28번).
 
 ## 14. 결정 기록
 

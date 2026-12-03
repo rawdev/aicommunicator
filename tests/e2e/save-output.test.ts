@@ -387,6 +387,9 @@ test('호스트 화면은 output 알림에 저장한 파일 목록만 다시 읽
     },
     setStatus: () => undefined,
     reducedNote: () => '',
+    // 결과물 탭 위쪽의 작업 폴더 줄(work-folder.md 12절 28번)이 읽는 상태. 이 시험은 폴더를 쓰지 않는 작업이다
+    folderState: null,
+    homeData: null,
   });
   vm.runInContext(host.slice(from, to), env);
   await vm.runInContext('refreshOutputs()', env);

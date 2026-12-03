@@ -59,9 +59,9 @@ export type SavedOutput = { ok: true; output: string; artifact: string; fileName
  */
 export const AI_SAVED_LINE =
   'The file is in the Saved files list of the Outputs tab on the person\'s AIC screen ("저장한 파일" in the "결과물" tab on a Korean screen), where the person can download it, so tell the person it is there';
-/** 작업 폴더에 쓴 출력의 요약 끝에 붙는 한 줄(AI_SAVED_LINE 대신). */
+/** 작업 폴더에 쓴 출력의 요약 끝에 붙는 한 줄(AI_SAVED_LINE 대신). 답의 full_path 가 이 컴퓨터의 절대 경로다(work-folder.md 12절 26번). */
 export const AI_SAVED_FOLDER_LINE =
-  'The file is in the work folder at the path above and also in the Saved files list of the Outputs tab on the person\'s AIC screen ("저장한 파일" in the "결과물" tab on a Korean screen), so tell the person where it is';
+  'The file is on this computer at full_path in the work folder, and also in the Saved files list of the Outputs tab on the person\'s AIC screen ("저장한 파일" in the "결과물" tab on a Korean screen), so tell the person that full path';
 /** AI 가 그림으로 읽을 때(read_image) 가장 긴 변의 기본값과 한도. 작을수록 AI 의 입력이 적다. */
 export const READ_IMAGE_SIDE = { default: 512, min: 16, max: 1024 } as const;
 /** 보기 조건(view)의 크기 한도. JSON 글의 바이트다. 어느 부분을 어떻게 볼지를 적는 작은 객체다. */
@@ -574,11 +574,14 @@ export class ConceptScreens {
     ctx: RequestContext,
     instance: RecordId | null,
     input: { format: string; scale?: unknown; size?: unknown; view?: unknown },
-  ): Promise<Omit<SavedOutput, 'artifact'> | OperationFail> {
+  ): Promise<(Omit<SavedOutput, 'artifact'> & { full_path?: string }) | OperationFail> {
     const out = await this.writeOutput(ctx, instance, input, 'ai');
     if (!out.ok) return out;
     const { artifact: _artifact, ...rest } = out;
-    return { ...rest, summary: `${rest.summary}. ${rest.path ? AI_SAVED_FOLDER_LINE : AI_SAVED_LINE}` };
+    // 작업 폴더에 썼으면 이 컴퓨터의 절대 경로도 준다(work-folder.md 12절 26번). 사람의 화면이 부른 저장(saveOutput)의 답에는 싣지 않는다. 그 답은
+    // 플러그인 화면으로 가기 때문이다. DB 에 둔 출력에는 없다
+    const full = rest.path ? ((await this.engine.workFolders?.fullPath(ctx.documentId, rest.path)) ?? null) : null;
+    return { ...rest, ...(full ? { full_path: full } : {}), summary: `${rest.summary}. ${full ? AI_SAVED_FOLDER_LINE : AI_SAVED_LINE}` };
   }
 
   /** 그 작업이 쓰는 작업 폴더. 켠 코어의 SQLite 저장소 작업만 있다(files.ts 의 foldersFor 와 같다). */

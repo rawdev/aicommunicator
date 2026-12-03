@@ -639,6 +639,8 @@ async function refreshFolderBand() {
   folderState = out?.ok ? { doc, view: out } : null;
   for (const m of before?.mismatches ?? []) if (m.kind === 'file' && !folderState?.view.mismatches?.some((x) => x.kind === 'file' && x.id === m.id)) dropFileReads(doc, m.id);
   renderFolderBand();
+  // 결과물 탭 위쪽의 작업 폴더 줄도 같은 상태로 그린다
+  renderOutputs();
 }
 
 /** 어긋난 파일 하나의 글. */
@@ -738,7 +740,13 @@ async function chooseWorkFolder(doc) {
   const extra = h(
     'div',
     { class: 'folder-form' },
-    h('p', { class: 'meta' }, cur.folder ? t('지금 폴더: {folder}', { folder: cur.folder }) : t('아직 정하지 않았습니다. 처음 파일을 쓸 때 {folder} 를 만듭니다.', { folder: cur.defaultFolder ?? '' })),
+    h(
+      'p',
+      { class: 'meta' },
+      cur.folder ? t('지금 폴더: {folder}', { folder: cur.folder }) : t('아직 정하지 않았습니다. 처음 파일을 쓸 때 {folder} 를 만듭니다.', { folder: cur.defaultFolder ?? '' }),
+      // 정한 폴더를 파일 관리자로 연다. 폴더를 여는 방법이 있는 코어만이다(AIC_NO_BROWSER 로 켠 코어에는 없다)
+      cur.folder && homeData?.features?.openFolder ? [' ', button(t('폴더 열기'), () => openWorkFolder(doc), 'btn', { 'data-folder-open': '' })] : null,
+    ),
     // 보관 작업은 제 폴더가 없고 원래 작업의 폴더를 쓴다(work-folder.md 12절)
     cur.archiveOf ? h('p', { class: 'meta', 'data-folder-archive': cur.archiveOf }, t('보관 작업은 원래 작업({work})의 작업 폴더를 씁니다. 여기서 정하면 원래 작업의 작업 폴더가 정해집니다.', { work: workTitleOf(cur.archiveOf) })) : null,
     input,
@@ -762,6 +770,30 @@ async function chooseWorkFolder(doc) {
     for (const k of [...fileReads.keys()]) if (k.startsWith(`${doc}\u0000`)) fileReads.delete(k);
     await refreshFolderBand();
   }
+}
+
+/**
+ * 작업 폴더를 이 컴퓨터의 파일 관리자로 연다(work-folder.md 12절 27번). sub 가 aic-files 나 aic-outputs 면 그 폴더가 있을 때 그것을 연다. 코어는
+ * 폴더를 만들지 않으므로, 아직 정하지 않았거나 정한 폴더가 없으면 그렇다고 알린다. 사람의 키로만 된다.
+ */
+async function openWorkFolder(doc, sub) {
+  let r;
+  try {
+    r = await api(`/api/documents/${encodeURIComponent(doc)}/folder/open`, { method: 'POST', body: JSON.stringify(sub ? { sub } : {}) });
+  } catch (e) {
+    r = { ok: false, summary: e.message };
+  }
+  if (r?.ok) {
+    setStatus(t('폴더를 열었습니다: {folder}', { folder: r.folder }));
+    return;
+  }
+  const why = {
+    folder_not_set: () => t('아직 작업 폴더가 없어 열지 않았습니다. 처음 파일을 쓸 때 기본 폴더를 만듭니다'),
+    folder_missing: () => t('작업 폴더 {folder} 가 이 컴퓨터에 없어 열지 못했습니다. 폴더를 되돌려 두거나 다시 정합니다', { folder: r.details?.folder ?? '' }),
+    folder_unavailable: () => t('데이터베이스 저장소의 작업은 아직 작업 폴더를 쓰지 않습니다'),
+  }[r?.reason];
+  // 그 밖의 거절(파일 관리자를 켜지 못함, 코어의 다른 거절)은 연 곳이나 코어의 글을 붙인다
+  setStatus(why ? why() : t('폴더를 열지 못했습니다{v1}', { v1: r?.summary ? `: ${refusalText(r)}` : r?.folder ? `: ${r.folder}` : '' }), true);
 }
 
 // ---- 플러그인 화면에서 외부 연결 시작(032 44절, rawdev 2026-12-01) ----
@@ -4241,20 +4273,41 @@ async function refreshOutputs() {
   if (!out || mine !== outputSeq || doc !== documentId || out.ok === false) return;
   outputList = out.outputs;
   renderOutputs();
+  // 처음 저장한 결과 파일이 기본 폴더를 만들었을 수 있다. 작업 폴더 줄이 아직 없다고 보이면 폴더의 상태를 다시 읽는다
+  if (folderState?.doc === doc && folderState.view.uses && !folderState.view.folder && outputList.some((o) => o.path)) refreshFolderBand();
+}
+
+/**
+ * 결과물 탭 위쪽의 작업 폴더 한 줄(work-folder.md 12절 28번). 작업 폴더를 쓰는 작업에만 보인다. 정한 폴더가 있으면 그 경로와 [폴더 열기](여는 방법이
+ * 있는 코어만)이고, 아직 없으면 처음 파일을 쓸 때 만들 기본 폴더다. 상태는 위쪽 띠와 같은 GET .../folder 의 답(folderState)이다.
+ */
+function outputFolderLine() {
+  const v = folderState?.doc === documentId ? folderState.view : null;
+  if (!v?.uses) return null;
+  if (!v.folder) return h('div', { class: 'output-folder', 'data-output-folder': '' }, h('span', { class: 'path' }, t('작업 폴더: 아직 없습니다. 처음 파일을 쓸 때 {folder} 를 만듭니다.', { folder: v.defaultFolder ?? '' })));
+  return h(
+    'div',
+    { class: 'output-folder', 'data-output-folder': v.folder },
+    h('span', { class: 'path' }, t('작업 폴더: {folder}', { folder: v.folder })),
+    homeData?.features?.openFolder ? button(t('폴더 열기'), () => openWorkFolder(folderState.doc, 'aic-outputs'), 'btn', { 'data-folder-open': 'aic-outputs' }) : null,
+  );
 }
 
 function renderOutputs() {
-  outputListEl.hidden = outputList.length === 0;
-  if (!outputList.length) {
+  const folderLine = outputFolderLine();
+  outputListEl.hidden = outputList.length === 0 && !folderLine;
+  if (outputListEl.hidden) {
     outputListEl.replaceChildren();
     return;
   }
+  // replaceChildren 은 null 을 "null" 글로 넣으므로 빈 칸은 뺀다
   outputListEl.replaceChildren(
-    h('h3', {}, t('저장한 파일 {length}개', { length: outputList.length })),
+    ...[folderLine, outputList.length ? h('h3', {}, t('저장한 파일 {length}개', { length: outputList.length })) : null].filter(Boolean),
     ...outputList.map((o) =>
-      h('div', { class: 'output-row', 'data-output': o.id },
+      h('div', { class: 'output-row', 'data-output': o.id, 'data-output-path': o.path ?? null },
         h('span', { class: 'name' }, o.fileName),
-        h('span', { class: 'meta' }, t('{id}, 기준 {base}, {v3}KB', { id: o.id, base: o.base, v3: Math.max(1, Math.round(o.bytes / 1024)) })),
+        // 작업 폴더에 쓴 결과 파일은 폴더 안의 경로(aic-outputs/map.svg)도 보인다
+        h('span', { class: 'meta' }, o.path ? t('{id}, {path}, 기준 {base}, {v3}KB', { id: o.id, path: o.path, base: o.base, v3: Math.max(1, Math.round(o.bytes / 1024)) }) : t('{id}, 기준 {base}, {v3}KB', { id: o.id, base: o.base, v3: Math.max(1, Math.round(o.bytes / 1024)) })),
         button(t('내려받기'), () =>
           downloadOutput(o.id, o.fileName).then(
             (reduced) => reduced && setStatus(t('{fileName} 을 내려받았습니다.', { fileName: o.fileName }) + reducedNote(reduced)),

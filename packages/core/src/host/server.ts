@@ -182,7 +182,7 @@ export function startCoreServer(opts: {
   requestStop?: () => void;
   /** aic start를 다시 불렀을 때 공유 서버 연결을 복구한다. */
   ensureCodexServer?: () => Promise<{ status: string; note: string }>;
-  /** 저장소의 폴더를 이 컴퓨터의 파일 관리자로 여는 방법(032 35.5절). 빼면 화면에 [폴더 열기] 가 없다. */
+  /** 저장소의 폴더와 작업 폴더를 이 컴퓨터의 파일 관리자로 여는 방법(032 35.5절, work-folder.md 12절 27번). 빼면 화면에 [폴더 열기] 가 없다. */
   openFolder?: (folder: string) => boolean;
   /** 화면의 언어를 적는 데이터 폴더(settings.json). 빼면 고른 언어를 메모리에만 둔다. */
   data?: string;
@@ -1081,7 +1081,9 @@ export function startCoreServer(opts: {
     // - POST .../folder { path }: 폴더를 정한다. 파일은 옮기지 않고 기록된 파일을 견준 수를 답한다
     // - POST .../folder/resolve { kind: file | output, id, action: accept | restore | remake }
     // - POST .../folder/export-files: DB 의 원본을 폴더의 aic-files/ 에 꺼내 쓰고 그 줄을 폴더의 파일로 바꾼다(11절 2번, aic folder --export-files)
-    const fo = /^\/api\/documents\/([^/]+)\/folder(?:\/(resolve|export-files))?$/.exec(url.pathname);
+    // - POST .../folder/open { sub?: aic-files | aic-outputs }: 작업 폴더를 이 컴퓨터의 파일 관리자로 연다(12절 27번). 저장소의 [폴더 열기] 와 같은
+    //   opts.openFolder 를 쓰고, 없으면 그 경로처럼 404 다. 폴더를 만들지 않고, AI 에게는 여는 방법이 없다
+    const fo = /^\/api\/documents\/([^/]+)\/folder(?:\/(resolve|export-files|open))?$/.exec(url.pathname);
     if (fo) {
       if (await isAi(participant)) return json(res, 403, { error: 'The person handles the work folder on the screen or with aic folder. The AI sets it with set_work_folder only when the person asks' });
       const fctx: RequestContext = { documentId: decodeURIComponent(fo[1]), participant, tool: { name: 'host' } };
@@ -1093,6 +1095,11 @@ export function startCoreServer(opts: {
       }
       if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
       if (fo[2] === 'export-files') return json(res, 200, { ok: true, ...(await workFiles.exportFiles(fctx)) });
+      if (fo[2] === 'open') {
+        const opened = await workFiles.folderToOpen(fctx, ((await body(req)) as { sub?: unknown }).sub);
+        if (!opts.openFolder) return json(res, 404, { error: 'This core does not open folders' });
+        return json(res, 200, { ok: opts.openFolder(opened.folder), ...opened });
+      }
       const b = (await body(req)) as { kind?: unknown; id?: unknown; action?: unknown };
       const id = typeof b.id === 'string' ? b.id : '';
       if (b.kind === 'file' && b.action === 'accept') return json(res, 200, { ok: true, ...(await workFiles.acceptFile(fctx, id)) });

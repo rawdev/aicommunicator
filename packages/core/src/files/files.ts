@@ -76,9 +76,9 @@ export type PluginFileFacts = WorkFileFacts;
 
 /**
  * add_file 이 AI 에게 돌려주는 파일 하나(pickFile 의 답과 같은 칸). 바이트, data: 주소, 원래 경로는 없다. 작업 폴더의 파일이면 폴더 안의 상대 경로
- * (path)가 있다.
+ * (path)와 이 컴퓨터의 절대 경로(full_path)가 있다. AI 가 사람에게 파일이 어디 있는지 말하게 하려는 것이다(work-folder.md 12절 26번).
  */
-export type LocalImageView = Pick<FileView, 'id' | 'kind' | 'mediaType' | 'bytes' | 'fileName' | 'large' | 'width' | 'height' | 'reduced' | 'location' | 'path'>;
+export type LocalImageView = Pick<FileView, 'id' | 'kind' | 'mediaType' | 'bytes' | 'fileName' | 'large' | 'width' | 'height' | 'reduced' | 'location' | 'path'> & { full_path?: string };
 
 /** 받은 파일에서 내용으로 알아낸 것(WorkFiles.detect). */
 interface Detected {
@@ -595,8 +595,10 @@ export class WorkFiles {
     // 없는 작업이나 참여자가 아닌 쪽이면 큰 파일을 복사하기 전에 거절한다
     await this.tx(ctx, async () => undefined);
     const shown = (fallback: string) => (typeof name === 'string' && name.trim() ? name : fallback);
-    const answer = (r: { file: FileView; existed: boolean; summary: string }) => {
+    const answer = async (r: { file: FileView; existed: boolean; summary: string }) => {
       const f = r.file;
+      // 작업 폴더의 파일이면 이 컴퓨터의 절대 경로도 준다(work-folder.md 12절 26번). DB 에 둔 파일에는 없다
+      const full = f.location === 'folder' && f.path ? ((await this.engine.workFolders?.fullPath(ctx.documentId, f.path)) ?? null) : null;
       return {
         file: {
           id: f.id,
@@ -609,6 +611,7 @@ export class WorkFiles {
           reduced: f.reduced,
           location: f.location,
           ...(f.path ? { path: f.path } : {}),
+          ...(full ? { full_path: full } : {}),
         },
         existed: r.existed,
         summary: r.summary,
@@ -922,6 +925,29 @@ export class WorkFiles {
       archiveOf: owner === ctx.documentId ? null : owner,
       mismatches,
     };
+  }
+
+  /**
+   * 파일 관리자로 열 작업 폴더(work-folder.md 12절 27번, POST .../folder/open). 사람의 키로만 받는다(server.ts). 폴더를 만들지 않는다. 이 컴퓨터에 폴더가
+   * 정해지지 않았으면 folder_not_set, 정한 폴더가 이 컴퓨터에 없으면 folder_missing 이다. 보관 작업이면 원래 작업의 폴더다. sub 는 aic-files 나
+   * aic-outputs 만 받고 요청의 경로는 받지 않는다. 그 폴더가 작업 폴더 안에 실제로 있으면 그것을, 없거나 링크로 밖을 가리키면 작업 폴더를 연다.
+   */
+  async folderToOpen(ctx: RequestContext, sub: unknown): Promise<{ folder: string; sub: typeof FILES_DIR | typeof OUTPUTS_DIR | null }> {
+    if (sub !== undefined && sub !== null && sub !== FILES_DIR && sub !== OUTPUTS_DIR) throw new AicError('INVALID_INPUT', `sub is ${FILES_DIR} or ${OUTPUTS_DIR}. Leave it out to open the work folder`);
+    const folders = this.needFolders(ctx.documentId);
+    await this.tx(ctx, async () => undefined);
+    if (!(await folders.usesFolder(ctx.documentId))) throw new AicError('UNSUPPORTED_CAPABILITY', `Work ${ctx.documentId} is an archive work whose original work is in a database storage, so it has no work folder`, 'folder_unavailable');
+    const set = await folders.folderOf(ctx.documentId);
+    if (!set) {
+      throw new AicError('INVALID_STATE', `No work folder is set for this work on this computer yet. The default folder ${await folders.defaultFolderOf(ctx.documentId)} is made the first time a file is written`, 'folder_not_set');
+    }
+    const folder = await folders.realFolder(set);
+    if (sub) {
+      const inner = await fs.promises.realpath(path.join(folder, sub)).catch(() => null);
+      const dir = inner && isInside(folder, inner) ? await fs.promises.stat(inner).catch(() => null) : null;
+      if (inner && dir?.isDirectory()) return { folder: inner, sub };
+    }
+    return { folder, sub: null };
   }
 
   /** 지켜보는 작업 폴더 파일 하나(줄과 폴더의 실제 경로). 폴더 파일이 아니거나 폴더가 없으면 던진다. */

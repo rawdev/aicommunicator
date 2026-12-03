@@ -543,6 +543,17 @@ export class WorkFolders {
     throw new AicError('INVALID_STATE', `The work folder ${folder} is not on this computer (it was moved or deleted, or its drive is not connected). Set the work folder again, or put the folder back`, 'folder_missing', undefined, { folder });
   }
 
+  /**
+   * 폴더 안의 상대 경로를 이 컴퓨터의 절대 경로로(AI 의 save_output 과 add_file 답의 full_path, work-folder.md 12절 26번). 이 컴퓨터에 정한 폴더(보관
+   * 작업이면 원래 작업의 폴더)의 실제 경로에 잇는다. 폴더가 정해지지 않았거나 이 컴퓨터에 없으면 null 이다. 코어가 방금 쓰거나 넣은 경로에만 쓴다.
+   */
+  async fullPath(documentId: string, rel: string): Promise<string | null> {
+    const set = await this.folderOf(documentId).catch(() => null);
+    if (!set) return null;
+    const folder = await this.realFolder(set).catch(() => null);
+    return folder ? path.join(folder, ...rel.split('/')) : null;
+  }
+
   /** 그 작업의 표시 파일 내용. */
   private async markerFor(documentId: string): Promise<WorkMarker> {
     const doc = await this.engine.storage.transaction(documentId, (tx) => tx.document(), { readOnly: true });

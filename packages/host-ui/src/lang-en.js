@@ -301,6 +301,7 @@ globalThis.AIC_LANG_EN = {
   // ---- 결과물 탭 ----
   '저장한 파일 {length}개': 'Saved files: {length}',
   '{id}, 기준 {base}, {v3}KB': '{id}, base {base}, {v3}KB',
+  '{id}, {path}, 기준 {base}, {v3}KB': '{id}, {path}, base {base}, {v3}KB',
   '내려받기': 'Download',
   '내려받지 못했습니다: {message}': 'Could not download: {message}',
   '그 뒤 바뀐 것: 플러그인 오류({code})로 알 수 없음': 'Changed since: unknown because of a plugin error ({code})',
@@ -1237,6 +1238,10 @@ globalThis.AIC_LANG_EN = {
     'Set the work folder to {folder}. Of the recorded files, {matched} match, {missing} are missing and {changed} changed. No files were moved.',
   '작업 폴더(재료 파일과 결과 파일을 두는 이 컴퓨터의 폴더)': 'Work folder (the folder on this computer for material and result files)',
   '{title} 의 작업 폴더': 'Work folder of {title}',
+  '아직 작업 폴더가 없어 열지 않았습니다. 처음 파일을 쓸 때 기본 폴더를 만듭니다': 'There is no work folder yet, so nothing was opened. The default folder is made the first time a file is written',
+  '작업 폴더 {folder} 가 이 컴퓨터에 없어 열지 못했습니다. 폴더를 되돌려 두거나 다시 정합니다': 'Could not open the work folder {folder} because it is not on this computer. Put the folder back or set it again',
+  '작업 폴더: 아직 없습니다. 처음 파일을 쓸 때 {folder} 를 만듭니다.': 'Work folder: none yet. {folder} is made the first time a file is written.',
+  '작업 폴더: {folder}': 'Work folder: {folder}',
   '작업 폴더의 {path} 가 AIC 의 기록과 다르게 바뀌어 하지 않았습니다. 위쪽 띠에서 어떻게 할지 고릅니다': '{path} in the work folder no longer matches the AIC record, so this was not done. Choose what to do in the bar at the top',
   '작업 폴더에 {path} 가 없어 하지 않았습니다. 위쪽 띠에서 어떻게 할지 고릅니다': '{path} is missing from the work folder, so this was not done. Choose what to do in the bar at the top',
   '이 컴퓨터에 작업 폴더가 정해지지 않아 폴더의 원본을 읽지 않았습니다. 위쪽 띠에서 폴더를 정합니다': 'No work folder is set on this computer, so the original in the folder was not read. Set the folder in the bar at the top',
