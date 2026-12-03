@@ -436,7 +436,7 @@ test('보관 작업: 다른 저장소(서버 DB 흉내)의 보관 작업으로�
   }
 });
 
-test('aic folder --export-files: DB 의 작은 원본과 큰 원본을 aic-files/ 에 쓰고 줄을 폴더의 파일로 바꾼다. DB 의 원본은 남고, 원본을 지운 파일, 비밀 파일, 메모의 그림은 그대로다', async () => {
+test('aic folder --export-files: DB 의 작은 원본과 큰 원본의 사본을 aic-files/ 에 쓰고 줄은 DB 의 파일 그대로 둔다. 다시 불러도 사본을 또 쓰지 않고, 원본을 지운 파일, 비밀 파일, 메모의 그림은 쓰지 않는다', async () => {
   // 작업 폴더를 쓰지 않던 때(예전 방식)에 넣은 파일을 흉내 낸다
   engine.workFolders = null;
   let doc: string;
@@ -470,47 +470,88 @@ test('aic folder --export-files: DB 의 작은 원본과 큰 원본을 aic-files
   writeOld(path.join(dir, 'aic-files', 'small.png'), 'someone else');
   // AI 키는 쓰지 못한다
   assert.equal((await api(`/api/documents/${doc!}/folder/export-files`, {}, aiKey)).status, 403);
+  const before = await storage.transaction(doc!, (tx) => tx.workFiles());
   const out = await api(`/api/documents/${doc!}/folder/export-files`, {});
   assert.equal(out.ok, true, JSON.stringify(out));
-  assert.deepEqual([out.exported, out.removed, out.missing, out.secret], [3, 1, 0, 1], JSON.stringify(out));
-  assert.match(out.summary, /The originals stay in the database too/);
+  assert.deepEqual([out.exported, out.already, out.removed, out.missing, out.secret], [3, 0, 1, 0, 1], JSON.stringify(out));
+  assert.match(out.summary, /Wrote copies of 3 files/);
+  assert.match(out.summary, /The files stay in the database/);
   const realDir = fs.realpathSync(dir);
   assert.equal(out.folder, realDir);
+  // 답에는 쓴 사본의 폴더 안 경로가 든다
+  assert.deepEqual(
+    (out.files as Array<{ id: string; path: string; already?: boolean }>).map((f) => [f.id, f.path, f.already ?? false]).sort(),
+    [
+      [small.file.id, 'aic-files/small (2).png', false],
+      [big.file.id, 'aic-files/big.bin', false],
+      [text.file.id, 'aic-files/plan.txt', false],
+    ].sort(),
+  );
   assert.equal(fs.readFileSync(path.join(realDir, 'aic-files', 'small.png'), 'utf8'), 'someone else', '있던 파일은 그대로다');
   assert.ok(fs.readFileSync(path.join(realDir, 'aic-files', 'small (2).png')).equals(smallPng));
   assert.ok(fs.readFileSync(path.join(realDir, 'aic-files', 'big.bin')).equals(bigBytes));
   assert.equal(fs.readFileSync(path.join(realDir, 'aic-files', 'plan.txt'), 'utf8'), '짧은 계획\n');
-  // 줄은 폴더의 파일이 되고, 폴더의 파일에 있어야 하는 줄인 모양을 만든다. DB 의 원본은 남는다
+  // 줄은 하나도 바뀌지 않는다(location 은 db, path 와 커밋 id 도 없다). DB 의 원본도 남는다
+  const rows = await storage.transaction(doc!, (tx) => tx.workFiles());
+  assert.deepEqual(rows, before);
+  assert.deepEqual(rows.map((r) => [r.location ?? 'db', r.path ?? null, r.vcsCommit ?? null]), rows.map(() => ['db', null, null]));
   const s = (await rowOf(doc!, small.file.id))!;
-  assert.deepEqual([s.location, s.path, s.reducedKind], ['folder', 'aic-files/small (2).png', 'image']);
   assert.ok(await storage.transaction(doc!, (tx) => tx.blobBytes(s.digest)), '작은 원본은 blobs 에 남는다');
   const b = (await rowOf(doc!, big.file.id))!;
-  assert.deepEqual([b.location, b.path, b.large], ['folder', 'aic-files/big.bin', true]);
   assert.equal(await storage.hasLargeFile(doc!, b.digest), true, '큰 원본은 보관소에 남는다');
-  const t = (await rowOf(doc!, text.file.id))!;
-  assert.deepEqual([t.location, t.reducedKind], ['folder', 'text']);
-  // 원본을 지운 파일과 비밀 파일은 DB 의 줄 그대로다
-  const rows = await storage.transaction(doc!, (tx) => tx.workFiles());
-  assert.deepEqual(rows.filter((r) => r.location === 'db').map((r) => r.fileName).sort(), ['credentials.json', 'gone.bin']);
+  // 원본을 지운 파일과 비밀 파일은 쓰지 않는다
   assert.equal(fs.existsSync(path.join(realDir, 'aic-files', 'credentials.json')), false);
-  // 메모의 그림은 DB 에 그대로 있다
+  assert.equal(fs.existsSync(path.join(realDir, 'aic-files', 'gone.bin')), false);
+  // 메모의 그림은 DB 에 그대로 있고 폴더에 쓰지 않는다
   const memoImage = await fetch(`${server.url}/api/documents/${doc!}/blobs/${sha(memoPng)}`, { headers: auth() });
   assert.equal(memoImage.status, 200);
   assert.ok(Buffer.from(await memoImage.arrayBuffer()).equals(memoPng));
-  // 이제 원본은 폴더에서 읽는다. 폴더의 파일을 바꾸면 어긋남으로 알린다
-  const res = await fileRes(doc!, big.file.id);
-  assert.ok(Buffer.from(await res.arrayBuffer()).equals(bigBytes));
-  writeOld(path.join(realDir, 'aic-files', 'big.bin'), Buffer.alloc(90 * 1024, 7));
-  const changed = await fileRes(doc!, big.file.id);
-  assert.deepEqual([changed.status, (await changed.json()).reason], [409, 'folder_file_changed']);
-  // DB 에 원본이 남아 있으므로 [AIC 의 내용으로 되돌리기] 가 된다
+  assert.deepEqual(fs.readdirSync(path.join(realDir, 'aic-files')).sort(), ['big.bin', 'plan.txt', 'small (2).png', 'small.png']);
+  // 원본은 여전히 DB 에서 읽고 사본은 지켜보지 않는다. 사본을 바꿔도 읽기와 띠에는 아무 일이 없다
+  writeOld(path.join(realDir, 'aic-files', 'plan.txt'), '사람이 고친 사본\n');
   await op(doc!, [{ op: 'note.add', input: { text: big.file.id } }]);
-  await fileRes(doc!, big.file.id).then((r) => r.arrayBuffer());
+  const res = await fileRes(doc!, big.file.id);
+  assert.equal(res.status, 200);
+  assert.ok(Buffer.from(await res.arrayBuffer()).equals(bigBytes));
+  const textRes = await fileRes(doc!, text.file.id);
+  assert.equal(await textRes.text(), '짧은 계획\n');
   const band = await folderView(doc!);
-  assert.equal(band.mismatches.find((m: { id: string }) => m.id === big.file.id)?.canRestore, true);
-  // 다시 부르면 꺼낼 것이 없다
+  assert.deepEqual(band.mismatches, [], JSON.stringify(band.mismatches));
+  // 다시 부르면 같은 바이트의 사본은 다시 쓰지 않는다. 바뀐 사본(plan.txt)은 덮어쓰지 않고 " (2)" 에 쓴다. 위의 note.add 로 big.bin 이
+  // 다시 쓰여 그 줄의 keptUnusedAt 이 바뀌었으므로 줄은 여기서 다시 읽어 견준다
+  const mid = await storage.transaction(doc!, (tx) => tx.workFiles());
   const again = await api(`/api/documents/${doc!}/folder/export-files`, {});
-  assert.deepEqual([again.ok, again.exported, again.removed, again.secret], [true, 0, 1, 1]);
+  assert.deepEqual([again.ok, again.exported, again.already, again.removed, again.missing, again.secret], [true, 1, 2, 1, 0, 1], JSON.stringify(again));
+  assert.deepEqual(
+    (again.files as Array<{ id: string; path: string; already?: boolean }>).map((f) => [f.id, f.path, f.already ?? false]).sort(),
+    [
+      [small.file.id, 'aic-files/small (2).png', true],
+      [big.file.id, 'aic-files/big.bin', true],
+      [text.file.id, 'aic-files/plan (2).txt', false],
+    ].sort(),
+  );
+  assert.deepEqual(fs.readdirSync(path.join(realDir, 'aic-files')).sort(), ['big.bin', 'plan (2).txt', 'plan.txt', 'small (2).png', 'small.png']);
+  assert.equal(fs.readFileSync(path.join(realDir, 'aic-files', 'plan.txt'), 'utf8'), '사람이 고친 사본\n');
+  assert.equal(fs.readFileSync(path.join(realDir, 'aic-files', 'plan (2).txt'), 'utf8'), '짧은 계획\n');
+  // 세 번째에는 쓸 것이 없다
+  const third = await api(`/api/documents/${doc!}/folder/export-files`, {});
+  assert.deepEqual([third.exported, third.already], [0, 3], JSON.stringify(third));
+  assert.deepEqual(await storage.transaction(doc!, (tx) => tx.workFiles()), mid);
+});
+
+test('aic folder --export-files: 폴더가 정해지지 않았으면 기본 폴더를 만들어 사본을 쓴다', async () => {
+  const doc = await work('기본 폴더에 꺼내기');
+  // 작은 파일이라 DB 에 들고, 폴더는 아직 없다
+  const small = await upload(doc, 'note.txt', '기본 폴더로\n');
+  assert.equal(small.file.location, 'db');
+  assert.equal((await folderView(doc)).folder, null);
+  const out = await api(`/api/documents/${doc}/folder/export-files`, {});
+  assert.equal(out.ok, true, JSON.stringify(out));
+  assert.equal(out.exported, 1);
+  assert.ok(out.folder);
+  assert.equal((await folderView(doc)).folder !== null, true);
+  assert.equal(fs.readFileSync(path.join(out.folder, 'aic-files', 'note.txt'), 'utf8'), '기본 폴더로\n');
+  assert.equal((await rowOf(doc, small.file.id))!.location ?? 'db', 'db');
 });
 
 test('aic export --folder-files 와 aic import 의 줄: 명령도 화면과 같은 고르기를 쓴다', async () => {

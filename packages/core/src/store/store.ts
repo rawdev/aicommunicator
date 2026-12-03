@@ -759,11 +759,6 @@ export interface DocTx {
    * 커밋 id)을 바꾼다. id, 이름, 경로, 만든 이와 때는 그대로다.
    */
   updateWorkFileContent(f: WorkFileRow): Promise<void>;
-  /**
-   * DB 의 원본을 작업 폴더에 꺼내 쓴 파일의 줄을 폴더의 파일로 바꾼다(work-folder.md 11절 2번, aic folder --export-files). location 을 folder 로 하고
-   * path, 줄인 모양(reducedKind, reduced), keptUnusedAt, 커밋 id 를 f 의 것으로 바꾼다. digest 와 다른 사실은 그대로다. DB 의 원본은 지우지 않는다.
-   */
-  setWorkFileFolder(f: WorkFileRow): Promise<void>;
   /** 폴더에 쓴 결과 파일의 digest 와 크기를 바꾼다([AIC 에 반영], [다시 만들기] 로 다른 바이트가 났을 때). */
   setOutputFile(id: string, digest: string, bytes: number): Promise<void>;
   /** 결과물의 사본 목록을 바꾼다(work-folder.md 15절 4번). 빈 목록이면 칸을 비운다. */

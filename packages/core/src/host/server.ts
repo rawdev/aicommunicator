@@ -1085,7 +1085,7 @@ export function startCoreServer(opts: {
     // - POST .../folder { path }: 폴더를 정한다. 파일은 옮기지 않고 기록된 파일을 견준 수를 답한다
     // - POST .../folder/resolve { kind: file | output | copy, id, action: accept | restore | remake | rewrite | leave }. copy 는 결과물의 사본이고
     //   rewrite([DB 에서 다시 쓰기])와 leave([그대로 두기])만 받는다(15절 5번)
-    // - POST .../folder/export-files: DB 의 원본을 폴더의 aic-files/ 에 꺼내 쓰고 그 줄을 폴더의 파일로 바꾼다(11절 2번, aic folder --export-files)
+    // - POST .../folder/export-files: DB 의 원본의 사본을 폴더의 aic-files/ 에 쓴다. 줄은 DB 의 파일 그대로다(11절 2번, 15절 11번, aic folder --export-files)
     // - POST .../folder/open { sub?: aic-files | aic-outputs }: 작업 폴더를 이 컴퓨터의 파일 관리자로 연다(12절 27번). 저장소의 [폴더 열기] 와 같은
     //   opts.openFolder 를 쓰고, 없으면 그 경로처럼 404 다. 폴더를 만들지 않고, AI 에게는 여는 방법이 없다
     // - POST .../folder/save { output }: 결과물 탭의 [폴더에 저장]. DB 의 결과물을 aic-outputs/ 에 사본으로 쓴다(15절 4번). AI 는 save_output 의

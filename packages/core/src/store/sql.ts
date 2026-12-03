@@ -2134,20 +2134,6 @@ export class SqlDocTx implements DocTx {
     );
   }
 
-  async setWorkFileFolder(f: WorkFileRow): Promise<void> {
-    this.forget('files');
-    await this.run(
-      `UPDATE files SET location = 'folder', path = ?, reduced_kind = ?, reduced = ?, kept_unused_at = ?, vcs_commit = ? WHERE document = ? AND id = ?`,
-      f.path ?? null,
-      f.reducedKind,
-      f.reduced,
-      f.keptUnusedAt,
-      f.vcsCommit ?? null,
-      this.documentId,
-      f.id,
-    );
-  }
-
   private toWorkFile(r: Row): WorkFileRow {
     return {
       id: r.id as string,

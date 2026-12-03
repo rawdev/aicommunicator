@@ -1096,21 +1096,21 @@ export class WorkFiles {
   }
 
   /**
-   * DB 에 있는 원본을 작업 폴더의 aic-files/ 에 꺼내 쓰고 그 줄을 폴더의 파일로 바꾼다(work-folder.md 11절 2번, aic folder <작업 id> --export-files).
-   * 사람의 키로만 받는다(server.ts). 작은 원본(blobs)과 큰 원본(보관소) 모두이고, 꺼낸 원본은 DB 에서 지우지 않는다. 그래서 띠의 [AIC 의 내용으로
-   * 되돌리기] 가 된다. 원본을 지웠거나 보관소에 없는 파일(removed, missing)과 비밀 파일의 이름(secret)은 건너뛰고 수를 알린다. 메모에 붙인 그림은
-   * 작업 기록의 일부라 files 표에 없고 DB 에 그대로 둔다(처음 설계 3.2절). 폴더가 정해지지 않았으면 기본 폴더를 이때 만든다(보관 작업은 원래 작업의
-   * 폴더다). 같은 이름의 다른 파일이 있으면 " (2)" 를 붙이고, 같은 바이트의 파일이 그 이름에 있으면 다시 쓰지 않는다. 폴더의 파일에는 줄인 모양이
-   * 있어야 하므로(12절 11번) 없으면 만든다.
+   * DB 에 있는 원본의 사본을 작업 폴더의 aic-files/ 에 쓴다(work-folder.md 11절 2번, 15절 11번, aic folder <작업 id> --export-files). rawdev 가
+   * 2026-12-03 에 "사본으로 꺼내기" 를 골랐다. 줄은 그대로 DB 의 파일이고(location 은 db, path 와 커밋 id 도 그대로) 사본은 지켜보지 않는다. 원본이
+   * DB 에 있기 때문이다. 사람의 키로만 받는다(server.ts). 작은 원본(blobs)과 옛 큰 원본(보관소) 모두이다. 원본을 지웠거나 보관소에 없는 파일
+   * (removed, missing)과 비밀 파일의 이름(secret)은 건너뛰고 수를 알린다. 메모에 붙인 그림은 작업 기록의 일부라 files 표에 없고 쓰지 않는다(처음
+   * 설계 3.2절). 폴더가 정해지지 않았으면 기본 폴더를 이때 만든다(보관 작업은 원래 작업의 폴더다). 같은 이름의 다른 파일이 있으면 " (2)" 를 붙이고,
+   * 같은 바이트의 파일이 그 이름에 있으면 다시 쓰지 않는다(already). 답의 files 는 사본이 있는 폴더 안의 경로이고, 이번에 쓰지 않고 이미 있던
+   * 사본에는 already 를 붙인다.
    */
-  async exportFiles(ctx: RequestContext): Promise<{ folder: string | null; exported: number; removed: number; missing: number; secret: number; files: Array<{ id: string; path: string }>; summary: string }> {
+  async exportFiles(ctx: RequestContext): Promise<{ folder: string | null; exported: number; already: number; removed: number; missing: number; secret: number; files: Array<{ id: string; path: string; already?: true }>; summary: string }> {
     const folders = this.needFolders();
     const rows = await this.tx(ctx, async (tx) => (await tx.workFiles()).filter((r) => (r.location ?? 'db') === 'db'));
-    const out = { exported: 0, removed: 0, missing: 0, secret: 0, files: [] as Array<{ id: string; path: string }> };
+    const out = { exported: 0, already: 0, removed: 0, missing: 0, secret: 0, files: [] as Array<{ id: string; path: string; already?: true }> };
     if (rows.length === 0) return { folder: await folders.folderOf(ctx.documentId), ...out, summary: `Work ${ctx.documentId} has no files whose originals are in the database. Nothing was written` };
     const folder = await folders.ensure(ctx.documentId);
     const dir = await folders.place(folder, FILES_DIR);
-    const commit = commitOf(folder);
     for (const row of rows) {
       if (secretRow(row)) {
         out.secret += 1;
@@ -1129,47 +1129,29 @@ export class WorkFiles {
       }
       const free = await freeName(dir, row.fileName, async (f) => (await folders.digestOf(f).catch(() => null))?.digest === row.digest);
       const target = path.join(dir, free.name);
+      const rel = relativeOf(folder, target);
       if (free.exists) {
         if (!Buffer.isBuffer(body)) body.destroy();
-      } else {
-        const w = await writeAtomic(target, body);
-        if (w.digest !== row.digest) {
-          // AIC 의 원본이 줄과 맞지 않으면 쓰지 않는다
-          await fs.promises.rm(target, { force: true });
-          out.missing += 1;
-          continue;
-        }
-        await folders.remember(target, w.digest);
+        out.already += 1;
+        out.files.push({ id: row.id, path: rel, already: true });
+        continue;
       }
-      // 폴더의 파일은 원본이 DB 에 없는 것으로 읽으므로 작은 그림과 짧은 글도 줄인 모양이 있어야 한다(12절 11번). 만들지 못하면 원본을 청할 때처럼 읽는다
-      let made: Reduced | null = null;
-      if (!row.reduced && (row.kind === 'image' || row.kind === 'text')) {
-        made = await this.detect(target, row.fileName)
-          .then((d) => this.reduce(target, d, true))
-          .then((r) => r.reduced)
-          .catch(() => null);
+      const w = await writeAtomic(target, body);
+      if (w.digest !== row.digest) {
+        // AIC 의 원본이 줄과 맞지 않으면 쓰지 않는다
+        await fs.promises.rm(target, { force: true });
+        out.missing += 1;
+        continue;
       }
-      const rel = relativeOf(folder, target);
-      const switched = await this.tx(ctx, async (tx) => {
-        const cur = await tx.workFile(row.id);
-        // 그 사이 다른 요청이 바꾼 줄은 그대로 둔다
-        if (!cur || (cur.location ?? 'db') !== 'db' || cur.digest !== row.digest) return false;
-        await tx.setWorkFileFolder({
-          ...cur,
-          location: 'folder',
-          path: rel,
-          vcsCommit: commit,
-          keptUnusedAt: null,
-          ...(made ? { reducedKind: made.kind, reduced: await tx.putBlobBytes(made.bytes) } : {}),
-        });
-        return true;
-      });
-      if (!switched) continue;
+      // 다음에 같은 바이트인지 볼 때 digest 를 다시 구하지 않게 적어 둘 뿐이고 지켜보지는 않는다
+      await folders.remember(target, w.digest);
       out.exported += 1;
       out.files.push({ id: row.id, path: rel });
     }
+    // 기본 폴더를 이때 만들었을 수 있으므로 화면이 작업 폴더 줄을 다시 읽게 한다
     this.engine.onNotice(ctx.documentId, 'file', 'folder');
     const skipped = [
+      out.already ? `${counted(out.already, 'file')} already in the folder with the same bytes` : '',
       out.removed ? `${counted(out.removed, 'file')} whose originals were deleted` : '',
       out.missing ? `${counted(out.missing, 'file')} whose originals are not in this storage` : '',
       out.secret ? `${counted(out.secret, 'file')} whose names are the names of files that may hold keys or passwords` : '',
@@ -1177,7 +1159,7 @@ export class WorkFiles {
     return {
       folder,
       ...out,
-      summary: `Wrote ${counted(out.exported, 'file')} of work ${ctx.documentId} from the database to ${FILES_DIR}/ of the work folder ${folder}, and they are now files in the work folder. The originals stay in the database too${skipped.length ? `. Skipped: ${skipped.join(', ')}` : ''}. Pictures attached to memos stay in the database`,
+      summary: `Wrote copies of ${counted(out.exported, 'file')} of work ${ctx.documentId} from the database to ${FILES_DIR}/ of the work folder ${folder}. The files stay in the database, and AIC does not watch the copies${skipped.length ? `. Skipped: ${skipped.join(', ')}` : ''}. Pictures attached to memos are not written`,
     };
   }
 

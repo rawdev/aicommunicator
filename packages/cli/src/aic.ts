@@ -114,8 +114,9 @@ Usage
                                missing and changed files are shown. A drive root, your user folder, a folder holding the
                                AIC data folder, or a folder of another work is refused. An archive work uses the folder
                                of its original work. Works in a database storage have no work folder. With
-                               --export-files, files whose originals are in the database are written to aic-files/ of
-                               the work folder and become files of the work folder (the database keeps its copies)
+                               --export-files, copies of the files whose originals are in the database are written to
+                               aic-files/ of the work folder. The files stay in the database, and AIC does not watch the
+                               copies
   aic login | aic logout       Get or remove the key for the plugin registry site
   aic plugin new <id> [folder] Create a new plugin folder from the starter template. Without a folder, it is
                                ./plugin-<last part of id>
@@ -627,7 +628,7 @@ async function cmdImport(l: Layout, args: string[]) {
 
 /**
  * 작업 폴더를 보이거나 정한다(work-folder.md 6절 2번). 켜진 코어(없으면 뒤에서 켠다)에 사람 키로 보낸다. 거절과 견주기는 코어가 한다. 파일은 옮기지
- * 않는다. --export-files 면 DB 에 있는 원본을 폴더의 aic-files/ 에 꺼내 쓰고 그 파일을 폴더의 파일로 바꾼다(11절 2번). DB 의 원본은 지우지 않는다.
+ * 않는다. --export-files 면 DB 에 있는 원본의 사본을 폴더의 aic-files/ 에 쓴다(11절 2번, 15절 11번). 파일은 DB 의 파일 그대로다.
  */
 async function cmdFolder(l: Layout, args: string[]) {
   const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { ...COMMON, 'export-files': { type: 'boolean' } } });
@@ -652,12 +653,12 @@ async function cmdFolder(l: Layout, args: string[]) {
     defaultFolder?: string | null;
     archiveOf?: string | null;
     mismatches?: Array<{ id: string; path: string; state: string }>;
-    files?: Array<{ id: string; path: string }>;
+    files?: Array<{ id: string; path: string; already?: boolean }>;
   } | null;
   if (!res.ok || !out || out.ok === false) fail(out?.summary ?? out?.error ?? `The core answered ${res.status}`);
   if (exportFiles) {
     console.log(out.summary);
-    for (const f of out.files ?? []) console.log(`  ${f.id}: ${f.path}`);
+    for (const f of out.files ?? []) console.log(`  ${f.id}: ${f.path}${f.already ? ' (already there)' : ''}`);
     return;
   }
   if (positionals.length === 1) {
