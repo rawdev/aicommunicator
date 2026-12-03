@@ -122,7 +122,11 @@ export function wakeFor(o: { client: WorkClient; watchCommand?: string | null; c
     if (r.ready !== true) return { how: 'codex_watch', ready: false, note: r.note ?? 'Codex connection is being checked. Automatic notification delivery is not ready. Call start_work again to check the result; until then, read_selection when the person tells you.' };
     return { how: 'codex_watch', ready: true, note: `${r.already ? 'aic watch --thread, which wakes this conversation, is already running' : 'Started aic watch --thread in the background, which wakes this conversation'}. When the person picks a switch or sends a selection on the screen, a notice comes to this conversation. The command follows the work you call tools on, so when you move to another work, just call that work's tools. You do not need to start it, stop it, or restart it with --document.` };
   }
-  return { how: 'none', ready: false, note: 'This chat cannot be woken from outside. When the person picks a switch or sends a selection on the screen and then tells you in the chat, check with list_documents and read_selection.' };
+  return {
+    how: 'none',
+    ready: false,
+    note: 'AIC does not wake this chat by itself yet. When the person picks a switch or sends a selection on the screen and then tells you in the chat, check with list_documents and read_selection. If your chat can run a background command and call you again when it ends, or if you can build a small watcher for it, read "Waking you from the screen (aic watch)" in https://aic.aiakiv.net/install.md and the aic watch source at https://github.com/rawdev/aicommunicator/blob/main/packages/cli/src/watch.ts.',
+  };
 }
 
 /** aic watch 명령 한 줄(watchCommand)에 Codex 대화 번호를 붙인다. 대화 UUID 자리는 AI 가 채운다. */
