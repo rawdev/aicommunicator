@@ -281,6 +281,29 @@ await step('장면 넘기기: 마침표와 쉼표로 한 장면씩 앞뒤로 간
   console.log(`  장면 ${d0.frame} → 누른 곳 ${d1.frame} → ${a.frame} → ${b.frame}`);
 });
 
+await step('AI 를 위한 정지 장면 칸에서 원본의 정지 장면을 차례로 누르면, 누를 때마다 그 장면이 보이는 시간 막대의 위치로 간다(첫 번만 가던 것을 고침)', async () => {
+  const s = await screen();
+  const fps = s.cp.fps;
+  // 원본의 정지 장면 가운데 시간 막대의 클립이 쓰는 것과 그 장면이 보이는 완성 영상의 장면 번호
+  const onTl = s.frames.filter((f) => f.source === src.id).map((f) => {
+    const c = s.cp.clips.find((x) => x.source === f.source && f.at >= x.in - 1e-3 && f.at <= x.out + 1e-3);
+    return c ? { f, k: Math.floor((c.start + Math.min((f.at - c.in) / c.speed, (c.out - c.in) / c.speed - 1e-3)) * fps + 1e-6) } : null;
+  }).filter(Boolean);
+  const picks = [onTl.find((x) => x.k > 3 && x.k < 50), onTl.find((x) => x.k >= 65)].filter(Boolean);
+  assert.equal(picks.length, 2, `시간 막대 위의 원본 정지 장면 둘: ${JSON.stringify(onTl.map((x) => [x.f.id, x.f.at, x.k]))}`);
+  await clickButton('Frames for the AI');
+  await waitFor(async () => (await frame(`document.querySelectorAll('.thumbs figure').length`)) > 0, '정지 장면 칸');
+  const order = [picks[0], picks[1], picks[0], picks[1]];
+  const got = [];
+  for (const p of order) {
+    await clickAt(await pluginPoint(`document.querySelector('.thumbs img[alt="${p.f.id}"]').closest('figure')`, `정지 장면 ${p.f.id}`));
+    const d = await waitFor(async () => { const x = await drawn(); return x && Math.abs(x.frame - p.k) <= 1 ? x : null; }, `${p.f.id} 의 장면 ${p.k}`);
+    got.push(`${p.f.id}(${p.f.at}s) → ${d.frame}`);
+  }
+  await clickButton('Frames for the AI');
+  console.log(`  ${got.join(', ')}`);
+});
+
 let sel = null;
 await step('구간을 끌어 고르고 네모를 그린 뒤 말과 함께 보내면, 합성한 장면에 영역을 그려 올리고 선택에 넣으며, AI 가 read_selection 으로 구간, 원본 시각, 원본 픽셀을 읽는다', async () => {
   const r1 = await pluginPoint(`document.querySelector('[data-lane="ruler"]')`, '눈금 줄', 0.12, 0.8);

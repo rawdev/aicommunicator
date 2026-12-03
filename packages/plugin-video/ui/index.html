@@ -1799,6 +1799,7 @@ const KO = {
   'Marks ({n})': '표시({n})',
   'Name of mark {id}': '표시 {id} 의 이름',
   'Frames for the AI: {n} of {max}': 'AI 를 위한 정지 장면: {max}장 가운데 {n}장',
+  '{id} is not on the timeline: no clip uses {source} at {at}s': '{id} 는 시간 막대에 없습니다. {source} 의 {at}초를 쓰는 클립이 없습니다',
   'Automatic capture stopped at its limit. The AI can remove frames to make room.': '저절로 뜨기가 한도에 닿아 멈췄습니다. AI 가 정지 장면을 지워 자리를 만들 수 있습니다.',
   'Frames are captured on the screen where you can edit.': '정지 장면은 편집할 수 있는 화면에서 뜹니다.',
   'This screen captures frames from your videos so the AI can see them.': '이 화면이 영상에서 정지 장면을 떠서 AI 가 볼 수 있게 합니다.',
@@ -2443,6 +2444,30 @@ function setNow(tm) {
   paintPlayhead();
   renderBar();
   paintNow();
+}
+/**
+ * 원본의 장면(source, at)이 완성 영상에 보이는 시각. 그 원본 시각을 쓰는 클립 가운데 지금 위치에 가장 가까운 것이고, 어느 클립도 쓰지 않으면 null.
+ * 멈춘 클립(freeze)은 멈춘 시각이 그 장면과 같을 때만 본다.
+ */
+function timelineTimeOf(source, at) {
+  let best = null;
+  for (const c of data.cp.clips) {
+    if (c.source !== source || !(c.speed > 0)) continue;
+    let u;
+    if (c.freeze !== null && c.freeze !== undefined) { if (Math.abs(c.freeze - at) > 0.05) continue; u = 0; }
+    else if (at < c.in - 1e-3 || at > c.out + 1e-3) continue;
+    else u = c.reverse ? (c.out - at) / c.speed : (at - c.in) / c.speed;
+    const tm = clamp(c.start + u, c.start, Math.max(c.start, vcClipEnd(c) - 1e-3));
+    if (best === null || Math.abs(tm - now) < Math.abs(best - now)) best = tm;
+  }
+  return best;
+}
+/** 정지 장면을 누르면 그 장면이 보이는 곳으로 간다. 완성 영상의 장면은 그 시각, 원본의 장면은 그 원본 시각을 쓰는 클립의 시각이다. */
+function goToFrame(f) {
+  if (!f.source) { setNow(f.at); return; }
+  const tm = timelineTimeOf(f.source, f.at);
+  if (tm === null) { toast(t('{id} is not on the timeline: no clip uses {source} at {at}s', { id: f.id, source: f.source, at: r3(f.at) })); return; }
+  setNow(tm);
 }
 const stepFrames = (n) => { if (playing) stopPlay(); setNow((frameOf(now) + n) / fps() + 1e-6); };
 
@@ -3947,7 +3972,7 @@ function renderPanel() {
     const figs = [...data.frames].reverse().slice(0, 60).map((f) => {
       const img = el('img', { alt: f.id });
       thumb(f.file, img);
-      return el('figure', { title: f.source ? `${f.source} ${f.at}s` : `${t('timeline')} ${f.at}s`, on: { click: () => { if (!f.source) setNow(f.at); } } }, img, `${f.id} ${f.source ? `${f.source} ${r3(f.at)}s` : `${t('timeline')} ${r3(f.at)}s`}`);
+      return el('figure', { title: f.source ? `${f.source} ${f.at}s` : `${t('timeline')} ${f.at}s`, on: { click: () => goToFrame(f) } }, img, `${f.id} ${f.source ? `${f.source} ${r3(f.at)}s` : `${t('timeline')} ${r3(f.at)}s`}`);
     });
     out.push(el('section', { 'aria-label': t('Frames for the AI') }, el('h2', {}, t('Frames for the AI: {n} of {max}', { n: data.frames.length, max: lim.frames })),
       el('p', { class: 'note' }, autos >= lim.autoFrames ? t('Automatic capture stopped at its limit. The AI can remove frames to make room.') : ro ? t('Frames are captured on the screen where you can edit.') : t('This screen captures frames from your videos so the AI can see them.')),
