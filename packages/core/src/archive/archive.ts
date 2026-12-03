@@ -3,6 +3,8 @@
 // (archiveIn), 2번은 원래 작업에서 그 record 를 지우고 인스턴스 record 를 옮긴 표시(active false, movedTo)로 바꾼다(archiveOut). 1번을 먼저 COMMIT
 // 한다. 2번이 실패하면 원래 작업은 그대로이고 보관 작업에 사본이 있으며, 같은 moveId 로 다시 부르면 1번은 이미 넣은 것을 알고 건너뛴다. 옛 편집 과정은
 // 가져오지 않는다. 옛 이력 비우기(43.4절 3번)는 처음 범위에 없다(43.9절 3번).
+// 보관 작업은 제 작업 폴더가 없고 원래 작업의 폴더를 쓴다(work-folder.md 12절). 그래서 작업 폴더의 파일 줄은 경로 그대로 옮기고, 보관 작업이 폴더를
+// 쓰지 않는 저장소(서버 DB)에 있으면 그런 파일을 쓰는 화면은 옮기지 않는다(folder_files).
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -27,6 +29,8 @@ export const MOVE_REFUSALS = {
   referenced_by: 'A record of a screen that stays in this work points to a record of this screen',
   link_instance: 'External connection screens are not moved to the archive work. Remove them instead',
   plugin_missing: 'The plugin of this screen is not on this computer or has another data version, so it cannot be moved',
+  folder_files:
+    'This screen uses files in the work folder, and the archive work is in a database storage, which keeps files in the database and has no work folder. Move it to an archive work in a SQLite storage',
 } as const;
 
 /** 보관 작업의 이름(032 43.3절 1번). 사람이 바꿀 수 있다. */
@@ -134,6 +138,7 @@ export class Archives {
       let firstId: string | null = null;
       if (!sameStorage) {
         firstId = existing?.id ?? (await this.newId(0, storage));
+        this.refuseFolderFiles(snap, req.instances, firstId);
         await this.copyLargeOriginals(ctx.documentId, firstId, snap.files);
         blobs = await this.readBlobs(ctx.documentId, snap);
       }
@@ -233,6 +238,25 @@ export class Archives {
       }
     }
     return out;
+  }
+
+  /**
+   * 보관 작업이 작업 폴더를 쓰지 않는 저장소(서버 DB)에 있으면, 작업 폴더의 파일을 쓰는 화면은 옮기지 않는다(work-folder.md 12절, folder_files). 보관
+   * 작업은 원래 작업의 폴더를 쓰는데, 그런 저장소의 작업은 폴더의 파일을 읽지 못하기 때문이다. 같은 저장소나 다른 SQLite 저장소의 보관 작업에서는 폴더
+   * 파일의 줄이 경로 그대로 옮겨 가 원래 작업의 폴더에서 읽힌다. 하나라도 걸리면 아무것도 옮기지 않는다.
+   */
+  private refuseFolderFiles(snap: Snapshot, instances: RecordId[], archive: string): void {
+    const folders = this.engine.workFolders;
+    if (!folders || folders.uses(archive)) return;
+    const inFolder = new Set(snap.files.filter((f) => f.location === 'folder').map((f) => f.id));
+    if (inFolder.size === 0) return;
+    const refused: LeaveRefusal[] = [];
+    for (const id of instances) {
+      const used = new Set<string>();
+      for (const r of snap.owned) if (r.owner === id) collectFileIds(r.content, used);
+      if ([...used].some((f) => inFolder.has(f))) refused.push({ instance: id, reason: 'folder_files' });
+    }
+    if (refused.length) throw instancesRefused('Screens were not moved to the archive work', refused);
   }
 
   /** 다른 저장소의 보관 작업에 쓸 새 작업 id. 저장소 이름은 엔진의 newDocumentId 가 쓴다. */

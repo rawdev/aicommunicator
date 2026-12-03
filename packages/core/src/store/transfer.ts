@@ -12,6 +12,9 @@
 //
 // 화면의 작업 내보내기는 그 파일을 zip 묶음에 안내 파일과 결과물 파일과 함께 담는다(exportWorkBundle, bundle.ts, rawdev 2026-11-25).
 // 가져오기는 파일의 첫 바이트로 종류를 가려 zip 이면 그 안의 work.sqlite 만 임시 파일에 풀어 같은 가져오기를 한다.
+//
+// 작업 폴더의 파일(work-folder.md 10절)은 SQLite 파일에 들지 않는다. 묶음에는 사람이 고르면 folder/ 로 넣고(그 작업이 기록한 파일과 폴더에 쓴 결과
+// 파일만), 가져오기는 묶음에 folder/ 가 있으면 가져온 작업이 기록한 경로의 항목만 새 작업의 기본 폴더에 풀어 그 폴더를 정한다.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -19,20 +22,25 @@ import { compareVersions } from '../../../manifest/src/index.ts';
 import type { Readable } from 'node:stream';
 import { MAX_MERGED_HTML_BYTES, mergeCounts, mergedBytes, mergedStream, type MergeSource } from '../files/merge.ts';
 import {
+  BUNDLE_FOLDER,
   BUNDLE_GUIDE,
+  BUNDLE_LIMITS,
   BUNDLE_ORIGINALS,
   BUNDLE_OUTPUTS,
   BUNDLE_SQLITE,
   BundleError,
   bundleGuide,
   extensionFor,
+  extractFolderEntries,
   extractOriginals,
   extractWorkSqlite,
   fileKind,
+  listFolderEntries,
   safeOutputName,
   writeZip,
   type BundleLimits,
   type ExtractedOriginal,
+  type FolderPick,
   type ZipInput,
   type ZipStreamInput,
 } from './bundle.ts';
@@ -40,7 +48,7 @@ import { copyStorage, TableDigest, type TableCopy } from './copy.ts';
 import { largeFileExtension } from './large-files.ts';
 import { ROW_ORDER_TABLES } from './sql.ts';
 import { openStorage, type OutputFileAsset, type Storage, type TableAppend, type TableBatch } from './store.ts';
-import { secretName, secretPathProblem } from '../files/folder.ts';
+import { MARKER_FILE, portablePathProblem, secretName, secretPathProblem } from '../files/folder.ts';
 import { counted } from '../plural.ts';
 
 /**
@@ -89,6 +97,44 @@ export interface ExportResult {
   tables: TableCopy[];
   /** 파일에 넣지 않은 큰 파일 원본의 수와 바이트 합(SQLite 의 large-files 폴더, PostgreSQL 의 large_files 표). */
   largeOriginals: { files: number; bytes: number };
+  /** 파일에 들지 않은 작업 폴더의 파일 수(work-folder.md 10절 3번). 폴더의 파일 줄과 폴더에 쓴 결과 파일이고, 비밀 파일은 세지 않는다. */
+  folderFiles: number;
+}
+
+/** 작업 폴더의 기록 하나(work-folder.md 10절). 폴더의 파일 줄(kind file)이거나 폴더에 쓴 결과 파일(kind output)이다. document 는 저장소 안의 작업 id 다. */
+export interface FolderRecord {
+  document: string;
+  kind: 'file' | 'output';
+  id: string;
+  path: string;
+  digest: string;
+  bytes: number;
+}
+
+/**
+ * 작업 폴더의 기록(파일 줄과 결과 파일). 비밀 파일의 경로는 넣지 않는다(work-folder.md 7절). 결과 파일은 작업과 경로마다 가장 나중의 것만이다. 같은
+ * 경로에 다시 저장해 코어가 덮어쓴 앞의 것은 폴더에 없기 때문이다(files.ts 의 latestFolderOutputs 와 같다).
+ */
+function folderRecordsOf(files: Array<Record<string, unknown>>, outputs: Array<Record<string, unknown>>): FolderRecord[] {
+  const out: FolderRecord[] = [];
+  for (const r of files) {
+    if (r.location !== 'folder' || typeof r.path !== 'string' || secretPathProblem(r.path)) continue;
+    out.push({ document: String(r.document), kind: 'file', id: String(r.id), path: r.path, digest: String(r.digest), bytes: Number(r.bytes) });
+  }
+  const seen = new Set<string>();
+  for (const o of [...outputs].sort((a, b) => byTime(b, a))) {
+    if (typeof o.path !== 'string' || secretPathProblem(o.path)) continue;
+    const key = `${String(o.document)}\u0000${o.path.toLowerCase()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ document: String(o.document), kind: 'output', id: String(o.id), path: o.path, digest: String(o.digest), bytes: Number(o.bytes) });
+  }
+  return out;
+}
+
+/** 작업 폴더의 기록 수. 같은 작업의 같은 경로는 하나로 친다(보관 작업은 원래 작업의 폴더를 쓰지만 기록은 작업마다다). */
+function folderRecordCount(records: FolderRecord[]): number {
+  return new Set(records.map((r) => `${r.document}\u0000${r.path.toLowerCase()}`)).size;
 }
 
 /**
@@ -98,6 +144,11 @@ export interface ExportResult {
 export async function exportStorage(from: Storage, file: string): Promise<ExportResult> {
   if (fs.existsSync(file)) throw new TransferError('INVALID_INPUT', `${file} already exists. It is not overwritten`);
   let tables: TableCopy[];
+  // 작업 폴더의 파일은 이 파일에 들지 않는다. 그 수를 알린다(work-folder.md 10절 3번)
+  const folderFiles = await from.appendTables(async (s) => {
+    const read = async (table: string, columns: string[]) => (await s.select(table, columns)).map((r) => Object.fromEntries(columns.map((c, i) => [c, r[i]])));
+    return folderRecordCount(folderRecordsOf(await read('files', ['document', 'id', 'location', 'path', 'digest', 'bytes']), await read('outputs', ['document', 'id', 'path', 'digest', 'bytes', 'created_at'])));
+  });
   try {
     // 비밀 파일의 줄과 그 바이트는 넣지 않는다(work-folder.md 7절)
     const secret = await secretBlobs(from);
@@ -119,7 +170,7 @@ export async function exportStorage(from: Storage, file: string): Promise<Export
     for (const f of [file, `${file}-wal`, `${file}-shm`]) fs.rmSync(f, { force: true });
     throw e;
   }
-  return { file, works: tables.find((t) => t.table === 'documents')?.rows ?? 0, tables, largeOriginals: await from.largeFileStats() };
+  return { file, works: tables.find((t) => t.table === 'documents')?.rows ?? 0, tables, largeOriginals: await from.largeFileStats(), folderFiles };
 }
 
 /** 내보낸 작업 하나. */
@@ -142,6 +193,8 @@ export interface ExportWorkResult {
    * 하나). 원본 없이 옮긴 저장소에서 생긴다. 이런 파일은 묶음에 담지 못하고 받는 사람은 줄인 그림을 본다.
    */
   largeOriginalsMissing: number;
+  /** 작업 파일(work.sqlite)에 들지 않은 작업 폴더의 파일 수(work-folder.md 10절 3번). 묶음에서는 folder/ 에 넣지 않은 수다. */
+  folderFiles: number;
 }
 
 /**
@@ -178,14 +231,25 @@ const RESULT_BLOBS: ReadonlyArray<readonly [table: string, column: string]> = [
 export async function exportWork(from: Storage, documentId: string, file: string): Promise<ExportWorkResult> {
   const { result, batches } = await writeWork(from, documentId, file);
   const large = await largeOriginalsOf(from, documentId, batches);
-  return { ...result, largeOriginals: { files: large.present.length, bytes: large.present.reduce((n, l) => n + l.bytes, 0) }, largeOriginalsMissing: large.missing };
+  return {
+    ...result,
+    largeOriginals: { files: large.present.length, bytes: large.present.reduce((n, l) => n + l.bytes, 0) },
+    largeOriginalsMissing: large.missing,
+    // 작업 폴더의 파일은 SQLite 파일 하나에 들지 않는다(work-folder.md 10절 3번)
+    folderFiles: folderRecordCount(folderRecordsOf(rowsOf(batches, 'files'), rowsOf(batches, 'outputs'))),
+  };
 }
 
 /**
  * exportWork 와 같다. 파일에 넣은 줄(batches)도 돌려준다. 묶음이 결과물 파일을 파일과 같은 시점의 줄에서 꺼낸다. also 는 함께 넣을 같은 저장소의
  * 작업이다(원래 작업과 함께 담는 보관 작업, 032 43.3절 4번). 이름(title)은 documentId 의 것이다.
  */
-async function writeWork(from: Storage, documentId: string, file: string, also: string[] = []): Promise<{ result: Omit<ExportWorkResult, 'largeOriginals' | 'largeOriginalsMissing'>; batches: TableBatch[] }> {
+async function writeWork(
+  from: Storage,
+  documentId: string,
+  file: string,
+  also: string[] = [],
+): Promise<{ result: Omit<ExportWorkResult, 'largeOriginals' | 'largeOriginalsMissing' | 'folderFiles'>; batches: TableBatch[] }> {
   if (fs.existsSync(file)) throw new TransferError('INVALID_INPUT', `${file} already exists. It is not overwritten`);
   const tables = await from.tables();
   const columnsOf = (name: string) => tables.find((t) => t.name === name)?.columns ?? [];
@@ -314,7 +378,19 @@ export interface ExportBundleResult extends ExportWorkResult {
   reduced: number;
   /** 큰 파일의 원본. included 는 originals/ 에 넣은 수, left 는 원본이 있지만 넣지 않은 수, bytes 는 넣은 바이트 합이다. */
   originals: { included: number; left: number; bytes: number };
+  /**
+   * 작업 폴더의 파일(work-folder.md 10절 1번). included 는 folder/ 에 넣은 수, bytes 는 그 바이트 합, skipped 는 넣기로 했지만 폴더에 없거나 기록과
+   * 다르거나 다른 컴퓨터에서 쓸 수 없는 이름이라 넣지 못한 수, left 는 넣지 않기로 해서 들지 않은 수다.
+   */
+  folder: { included: number; skipped: number; left: number; bytes: number };
 }
+
+/**
+ * 묶음에 넣을 작업 폴더의 파일 하나를 여는 것(exportWorkBundle 의 folderFiles, work-folder.md 10절 1번). 켠 코어(server.ts)가 그 작업의 이 컴퓨터의
+ * 폴더에서 기록과 견주어, 같을 때만 여는 함수를 돌려준다. 폴더가 없거나 파일이 없거나 기록과 다르면 null 이다. 여는 흐름은 다 읽었을 때 digest 를 다시
+ * 견주어, 그 사이 바뀌었으면 오류로 끝난다.
+ */
+export type FolderFileOpener = (record: FolderRecord) => Promise<(() => Promise<NodeJS.ReadableStream>) | null>;
 
 /** 표의 줄을 칸 이름으로 읽는 모양으로. */
 function rowsOf(batches: TableBatch[], table: string): Array<Record<string, unknown>> {
@@ -472,13 +548,14 @@ function instancePlugins(batches: TableBatch[]): { plugins: Array<{ plugin: stri
  * from 의 작업 documentId 하나를 zip 묶음 file 로 내보낸다(rawdev 2026-11-25). 묶음에는 안내 파일(README.txt), exportWork 와 같은 작업
  * 파일(work.sqlite), 결과물을 보통 파일로 꺼낸 outputs/(결과물이 없으면 없다)가 든다. 결과물은 작업 파일에 넣은 것과 같은 시점의 줄에서
  * 꺼낸다. 파일이 이미 있으면 덮어쓰지 않는다. 작업 파일은 임시 폴더에 만들고 묶음을 쓴 뒤 지운다. 실패하면 만들던 묶음을 지운다.
- * tmpDir 는 임시 폴더를 만들 곳이다(빼면 이 컴퓨터의 임시 폴더). now 는 내보낸 때다(빼면 지금).
+ * tmpDir 는 임시 폴더를 만들 곳이다(빼면 이 컴퓨터의 임시 폴더). now 는 내보낸 때다(빼면 지금). folderFiles 를 주면(사람이 작업 폴더의 파일도
+ * 넣기로 골랐다) 그 작업과 함께 담는 보관 작업이 기록한 폴더의 파일을 folder/ 에 넣는다(work-folder.md 10절 1번).
  */
 export async function exportWorkBundle(
   from: Storage,
   documentId: string,
   file: string,
-  opts: { now?: Date; tmpDir?: string; originals?: boolean; also?: string[]; folderOutput?: FolderOutputOpener } = {},
+  opts: { now?: Date; tmpDir?: string; originals?: boolean; also?: string[]; folderOutput?: FolderOutputOpener; folderFiles?: FolderFileOpener } = {},
 ): Promise<ExportBundleResult> {
   if (fs.existsSync(file)) throw new TransferError('INVALID_INPUT', `${file} already exists. It is not overwritten`);
   const now = opts.now ?? new Date();
@@ -498,6 +575,7 @@ export async function exportWorkBundle(
     const { files, skipped, tooLarge, reduced } = outputFiles(batches, { includeOriginals: include, large: new Set(large.map((l) => l.digest)), openLarge, ...(opts.folderOutput ? { folderOutput: opts.folderOutput } : {}) });
     const originals: ZipStreamInput[] = include ? large.map((l) => ({ name: `${BUNDLE_ORIGINALS}${l.digest}${largeFileExtension(l.mediaType)}`, open: () => openLarge(l.digest) })) : [];
     const counts = { included: include ? large.length : 0, left: include ? 0 : large.length, bytes: include ? large.reduce((n, l) => n + l.bytes, 0) : 0 };
+    const { entries: folderEntries, counts: folder } = await folderFiles(batches, opts.folderFiles);
     const fromInstances = instancePlugins(batches);
     const guide = bundleGuide({
       title: result.title,
@@ -509,8 +587,9 @@ export async function exportWorkBundle(
       originals: counts,
       reducedOutputs: reduced,
       removedScreens: fromInstances.removed,
+      folder,
     });
-    await writeZip(file, [{ name: BUNDLE_GUIDE, data: Buffer.from(guide, 'utf8') }, { name: BUNDLE_SQLITE, file: sqlite }, ...files, ...originals], now).catch(rethrowBundle);
+    await writeZip(file, [{ name: BUNDLE_GUIDE, data: Buffer.from(guide, 'utf8') }, { name: BUNDLE_SQLITE, file: sqlite }, ...files, ...originals, ...folderEntries], now).catch(rethrowBundle);
     return {
       ...result,
       file,
@@ -521,10 +600,46 @@ export async function exportWorkBundle(
       originals: counts,
       largeOriginals: { files: large.length, bytes: large.reduce((n, l) => n + l.bytes, 0) },
       largeOriginalsMissing: missing,
+      folder,
+      folderFiles: folder.left,
     };
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+}
+
+/**
+ * 묶음의 folder/ 에 넣을 작업 폴더의 파일(work-folder.md 10절 1번). open 이 없으면(사람이 넣지 않기로 했다) 넣지 않고 그 수를 left 로 센다. 있으면 그
+ * 작업이 기록한 파일과 폴더에 쓴 결과 파일만, 폴더 안의 상대 경로마다 하나씩 넣는다. 함께 담는 보관 작업은 원래 작업의 폴더를 쓰므로 같은 folder/
+ * 에 든다. 같은 경로의 기록이 여럿이면(원래 작업과 보관 작업) 폴더의 파일과 맞는 것 하나를 넣는다. 비밀 파일은 기록에서 이미 뺐고, 다른 컴퓨터에서
+ * 쓸 수 없는 이름(가져오기가 거절한다)과 폴더에 없거나 기록과 다른 파일은 넣지 않고 skipped 로 센다.
+ */
+async function folderFiles(batches: TableBatch[], open: FolderFileOpener | undefined): Promise<{ entries: ZipStreamInput[]; counts: ExportBundleResult['folder'] }> {
+  const records = folderRecordsOf(rowsOf(batches, 'files'), rowsOf(batches, 'outputs'));
+  const counts = { included: 0, skipped: 0, left: 0, bytes: 0 };
+  const byPath = new Map<string, FolderRecord[]>();
+  for (const r of records) byPath.set(r.path.toLowerCase(), [...(byPath.get(r.path.toLowerCase()) ?? []), r]);
+  if (!open) return { entries: [], counts: { ...counts, left: byPath.size } };
+  const entries: ZipStreamInput[] = [];
+  for (const list of byPath.values()) {
+    let opened: { record: FolderRecord; open: () => Promise<NodeJS.ReadableStream> } | null = null;
+    for (const r of list) {
+      if (portablePathProblem(r.path) || r.path.toLowerCase() === MARKER_FILE) continue;
+      const o = await open(r);
+      if (o) {
+        opened = { record: r, open: o };
+        break;
+      }
+    }
+    if (!opened) {
+      counts.skipped += 1;
+      continue;
+    }
+    entries.push({ name: `${BUNDLE_FOLDER}${opened.record.path}`, open: opened.open });
+    counts.included += 1;
+    counts.bytes += opened.record.bytes;
+  }
+  return { entries, counts };
 }
 
 /**
@@ -568,6 +683,23 @@ export interface ImportResult {
    * 없는 것으로 적은 수다. 큰 파일이 없는 작업은 칸이 없다.
    */
   originals?: { stored: number; missing: number };
+  /**
+   * 묶음의 작업 폴더 파일(folder/, work-folder.md 10절 2번). files 와 bytes 는 새 작업의 폴더에 푼(check 면 풀) 수와 바이트 합이고, skipped 는 가져오는
+   * 작업이 기록하지 않아 풀지 않은 항목 수다. folders 는 정한 폴더(작업 id 와 경로)이고, error 는 작업은 들어왔지만 폴더를 정하지 못한 까닭이다.
+   * folder/ 가 없거나 읽지 않은 가져오기(서버 DB 저장소)에는 칸이 없다.
+   */
+  folder?: { files: number; bytes: number; skipped: number; folders?: Array<{ work: string; path: string }>; error?: string };
+}
+
+/**
+ * 가져오기가 묶음의 folder/ 를 풀 곳(work-folder.md 10절 2번). 켠 코어(server.ts)가 작업 폴더를 쓰는 저장소(SQLite)에 가져올 때 준다. 없으면 folder/
+ * 를 읽지 않고, 작업은 폴더가 정해지지 않은 채 들어온다(6절 5번). stage 는 data 폴더 안에 빈 임시 폴더를 만들고, place 는 그 폴더를 가져온 작업(저장소
+ * 안의 id)의 폴더 자리로 옮겨 정한 뒤 그 경로를 돌려주며, discard 는 임시 폴더를 지운다.
+ */
+export interface ImportFolder {
+  stage(): Promise<string>;
+  place(staged: string, work: string): Promise<string>;
+  discard(staged: string): Promise<void>;
 }
 
 /** 내보내기와 가져오기의 거절(INVALID_INPUT), 확인 실패(INVALID_STATE), 묶음의 크기 한도(RESOURCE_LIMIT). 글이 사람에게 그대로 보인다. */
@@ -641,11 +773,15 @@ async function withUpgradedCopy<T>(file: string, work: (copy: string) => Promise
   }
 }
 
-/** 가져오기의 설정. tmpDir 는 묶음의 work.sqlite 를 풀 임시 폴더를 만들 곳이고(빼면 이 컴퓨터의 임시 폴더), limits 는 묶음 읽기의 한도다. */
+/**
+ * 가져오기의 설정. tmpDir 는 묶음의 work.sqlite 를 풀 임시 폴더를 만들 곳이고(빼면 이 컴퓨터의 임시 폴더), limits 는 묶음 읽기의 한도다. folder 는 묶음의
+ * folder/ 를 풀 곳이다(ImportFolder).
+ */
 export interface ImportOptions {
   check?: boolean;
   tmpDir?: string;
   limits?: Partial<BundleLimits>;
+  folder?: ImportFolder;
 }
 
 /** importSqlite 가 받는 것. largePresent 는 가져온 뒤 원본이 이 저장소에 있을 큰 파일의 digest 다. */
@@ -683,25 +819,114 @@ export async function importStorage(into: Storage, file: string, opts: ImportOpt
     const extracted: ExtractedOriginal[] = await extractOriginals(file, dir, new Map(wanted.map((w) => [w.digest, w.bytes])), opts.limits).catch(rethrowBundle);
     const present = await alreadyStored(into, wanted);
     for (const o of extracted) present.add(o.digest);
+    // 작업 폴더의 파일(folder/). 풀 곳이 있을 때만 읽는다. 이름의 검사는 넣기 전에 모두 한다
+    const plan = opts.folder ? await folderPlan(file, inner, opts.limits) : null;
     const put: string[] = [];
+    const staged = new Map<string, string>();
+    let result: ImportResult;
     try {
       if (!opts.check) {
+        // 폴더의 파일은 data 폴더 안의 빈 임시 폴더에 먼저 푼다. 줄을 넣지 못하면 지우고, 넣으면 그 작업의 폴더 자리로 옮긴다
+        for (const [owner, picks] of plan?.groups ?? []) {
+          const stage = await opts.folder!.stage();
+          staged.set(owner, stage);
+          const all: FolderPick[] = picks.map((p) => ({ ...p, target: path.join(stage, ...p.rel.split('/')) }));
+          await extractFolderEntries(file, all, opts.limits).catch(rethrowBundle);
+        }
         for (const o of extracted) {
           if (await into.hasLargeFile('', o.digest)) continue;
           await into.putLargeFile('', o.digest, wanted.find((w) => w.digest === o.digest)!.mediaType, o.file);
           put.push(o.digest);
         }
       }
-      const result = await importSqlite(into, inner, { ...opts, largePresent: present });
-      return wanted.length ? { ...result, originals: { stored: extracted.length, missing: wanted.length - present.size } } : result;
+      result = await importSqlite(into, inner, { ...opts, largePresent: present });
     } catch (e) {
       // 줄을 넣지 못했으면 방금 넣은 원본을 지운다. 다른 작업이 쓰는 것은 deleteLargeFile 이 남긴다
       for (const d of put) await into.deleteLargeFile('', d).catch(() => undefined);
+      for (const stage of staged.values()) await opts.folder!.discard(stage).catch(() => undefined);
       throw e;
     }
+    if (wanted.length) result = { ...result, originals: { stored: extracted.length, missing: wanted.length - present.size } };
+    if (!plan) return result;
+    const folder: NonNullable<ImportResult['folder']> = { files: plan.files, bytes: plan.bytes, skipped: plan.skipped };
+    if (!opts.check) {
+      // 줄은 이미 들어갔다. 폴더를 정하지 못해도 가져오기는 그대로 두고 그 까닭을 알린다. 작업은 폴더가 정해지지 않은 작업이 된다(6절 5번)
+      const folders: Array<{ work: string; path: string }> = [];
+      const errors: string[] = [];
+      for (const [owner, stage] of staged) {
+        const work = result.works.find((w) => w.from === owner)?.id;
+        try {
+          if (!work) throw new Error(`work ${owner} of the file was not imported`);
+          folders.push({ work, path: await opts.folder!.place(stage, work) });
+        } catch (e) {
+          errors.push((e as Error).message);
+          await opts.folder!.discard(stage).catch(() => undefined);
+        }
+      }
+      folder.folders = folders;
+      if (errors.length) folder.error = errors.join('; ');
+    }
+    return { ...result, folder };
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+}
+
+/** 묶음의 folder/ 에서 풀 것. groups 는 폴더의 주인인 작업(파일 안의 id)마다 풀 항목이다. files, bytes 는 풀 수와 합, skipped 는 풀지 않을 수다. */
+interface FolderPlan {
+  groups: Map<string, Array<Omit<FolderPick, 'target'>>>;
+  files: number;
+  bytes: number;
+  skipped: number;
+}
+
+/**
+ * 묶음의 folder/ 항목을 보고 무엇을 풀지 정한다(work-folder.md 10절 2번). 남이 준 zip 은 믿지 않는 입력이다(storage.md 9절 6번). folder/ 의 항목은
+ * 하나라도 이름이 틀리면 묶음 전체를 거절한다: .., 절대 경로, 드라이브 글자, \, Windows 가 막는 글자와 이름, 비밀 파일의 이름과 . 으로 시작하는 폴더
+ * 안의 것, 표시 파일, UTF-8 이 아닌 이름, 대소문자만 다른 같은 이름. 이름이 맞아도 가져오는 작업이 기록한 경로(폴더의 파일 줄과 폴더에 쓴 결과 파일)가
+ * 아닌 항목은 풀지 않고 skipped 로 센다. 기록한 경로면 적힌 크기가 기록의 크기와 같아야 하고, 하나는 originalBytes, 모두 합쳐 originalsBytes 까지다.
+ * 내용의 sha256 은 풀 때 견준다(extractFolderEntries). 보관 작업의 기록은 원래 작업의 폴더로 간다(보관 작업은 원래 작업의 폴더를 쓴다). folder/ 가
+ * 없으면 null 이다.
+ */
+async function folderPlan(file: string, inner: string, limits: Partial<BundleLimits> = {}): Promise<FolderPlan | null> {
+  const all = { ...BUNDLE_LIMITS, ...limits };
+  const entries = await listFolderEntries(file, all).catch(rethrowBundle);
+  if (entries.length === 0) return null;
+  const { sqliteFolderRecords } = await import('./sqlite.ts');
+  const records = sqliteFolderRecords(inner);
+  const byPath = new Map<string, typeof records>();
+  for (const r of records) byPath.set(r.path, [...(byPath.get(r.path) ?? []), r]);
+  const refuse = (rel: string, why: string) =>
+    new TransferError('INVALID_INPUT', `The zip has the entry ${BUNDLE_FOLDER}${rel}, which is not accepted because ${why}. The file is damaged or forged`, 'zip_damaged');
+  const plan: FolderPlan = { groups: new Map(), files: 0, bytes: 0, skipped: 0 };
+  const seen = new Set<string>();
+  for (const e of entries) {
+    if (!e.utf8) throw refuse(e.rel, 'its name is not written in UTF-8');
+    // 폴더 항목(이름이 / 로 끝나는 빈 항목)은 풀 것이 없다. 이름의 모양만 본다
+    const folderOnly = e.rel === '' || e.rel.endsWith('/');
+    const rel = folderOnly ? e.rel.replace(/\/$/, '') : e.rel;
+    if (folderOnly && e.size !== 0) throw refuse(e.rel, 'a folder entry has content');
+    if (folderOnly && rel === '') continue;
+    const why = portablePathProblem(rel) ?? secretPathProblem(rel) ?? (rel.toLowerCase() === MARKER_FILE ? `${MARKER_FILE} is written by AIC itself` : null);
+    if (why) throw refuse(e.rel, why);
+    if (folderOnly) continue;
+    if (seen.has(rel.toLowerCase())) throw refuse(e.rel, 'the zip has the same name twice (letter case aside)');
+    seen.add(rel.toLowerCase());
+    const recs = (byPath.get(rel) ?? []).filter((r) => r.bytes === e.size);
+    if (!byPath.has(rel)) {
+      plan.skipped += 1;
+      continue;
+    }
+    if (recs.length === 0) throw refuse(e.rel, `its size (${e.size} bytes) differs from the size the work recorded`);
+    if (e.size > all.originalBytes) throw new TransferError('RESOURCE_LIMIT', `Unpacking ${BUNDLE_FOLDER}${rel} gives ${e.size} bytes, over the limit for one file (${all.originalBytes} bytes)`, 'zip_too_large');
+    if (plan.bytes + e.size > all.originalsBytes) throw new TransferError('RESOURCE_LIMIT', `Unpacking the files of the work folder goes over the limit (${all.originalsBytes} bytes)`, 'zip_too_large');
+    // 보관 작업의 기록은 그 원래 작업의 폴더로 간다(archiveOf 는 원래 작업이 같은 파일에 있을 때만 있다)
+    const digests = new Set(recs.map((r) => r.digest));
+    for (const owner of new Set(recs.map((r) => r.archiveOf ?? r.document))) plan.groups.set(owner, [...(plan.groups.get(owner) ?? []), { rel, size: e.size, digests }]);
+    plan.files += 1;
+    plan.bytes += e.size;
+  }
+  return plan;
 }
 
 /**

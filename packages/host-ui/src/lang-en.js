@@ -107,6 +107,26 @@ globalThis.AIC_LANG_EN = {
   ' 큰 파일의 원본 {count}개는 담지 않았습니다.': ' The originals of {count} large files are not in it.',
   ' 큰 파일의 원본 {count}개({size})는 이 파일에 넣지 않았습니다. 원본은 저장소에 그대로 있고, 작업 하나를 내보낼 때 원본 넣기를 고르면 담깁니다.':
     ' The originals of {count} large files ({size}) are not in this file. They stay in the storage, and they go into a single work export when you choose to include originals.',
+  // ---- 작업 폴더의 파일과 내보내기, 가져오기(work-folder.md 10절) ----
+  '이 작업의 작업 폴더에는 작업이 기록한 파일 {count}개가 있습니다. 내보내는 파일에 넣을까요? 넣으면 받는 사람이 가져올 때 그 사람의 작업 폴더에 같은 경로로 풀립니다. 폴더의 다른 파일과 비밀 파일은 넣지 않습니다.':
+    'The work folder of this work has {count} files the work recorded. Put them in the exported file? If you do, they are unpacked at the same paths in the work folder of the person who imports it. Other files in the folder and files that may hold secrets are never included.',
+  '폴더 파일 넣기': 'Include folder files',
+  '폴더 파일 빼기': 'Leave them out',
+  ' 작업 폴더의 파일 {count}개를 담았습니다.': ' It holds {count} files of the work folder.',
+  ' 작업 폴더의 파일 {count}개는 폴더에 없거나, AIC 밖에서 바뀌었거나, 다른 컴퓨터에서 쓸 수 없는 이름이라 담지 못했습니다.':
+    ' {count} files of the work folder are not in it because they are missing, were changed outside AIC, or have names other computers cannot use.',
+  ' 작업 폴더의 파일 {count}개는 담지 않았습니다.': ' {count} files of the work folder are not in it.',
+  ' 작업 폴더의 파일 {count}개는 이 파일에 들지 않습니다. 파일은 작업 폴더에 그대로 있고, 작업 하나를 내보낼 때 작업 폴더의 파일 넣기를 고르면 담깁니다.':
+    ' {count} files in work folders are not in this file. They stay in the work folders, and they go into a single work export when you choose to include folder files.',
+  '작업 폴더의 파일 {count}개({size})를 새 작업의 작업 폴더에 풉니다.': 'Will put {count} files of the work folder ({size}) in the work folder of the new work.',
+  '묶음의 folder/ 에 작업이 기록하지 않은 항목 {count}개가 있어 풀지 않습니다.': 'folder/ in the bundle has {count} entries the work does not record. They are not unpacked.',
+  '작업 폴더의 파일 {count}개를 {folder} 에 풀고 새 작업의 작업 폴더로 정했습니다.': 'Put {count} files of the work folder in {folder} and set it as the work folder of the new work.',
+  '작업은 들어왔지만 작업 폴더를 정하지 못했습니다: {message}. 작업 목록의 작업 폴더 버튼으로 정하세요.':
+    'The work was added, but its work folder could not be set: {message}. Set it with the work folder button in the work list.',
+  ' 작업 폴더의 파일 {count}개를 {folder} 에 풀었습니다.': ' Put {count} files of the work folder in {folder}.',
+  ' 작업 폴더를 정하지 못했습니다: {message}': ' Could not set its work folder: {message}',
+  '보관 작업은 원래 작업({work})의 작업 폴더를 씁니다. 여기서 정하면 원래 작업의 작업 폴더가 정해집니다.':
+    'An archive work uses the work folder of its original work ({work}). Setting it here sets the work folder of the original work.',
   '쓰지 않게 된 파일': 'Files no longer used',
   '연결이 끊겼습니다. 다시 잇는 중': 'Connection lost. Reconnecting',
   '불러오는 중': 'Loading',
@@ -1009,6 +1029,8 @@ globalThis.AIC_LANG_EN = {
   '남는 화면의 {list} 가 이 화면을 가리킵니다': '{list} of a screen that stays points to this screen',
   '외부 연결 화면은 보관 작업으로 옮기지 않습니다. 지우세요': 'External connection screens are not moved to the archive work. Remove them instead',
   '이 화면의 플러그인이 이 컴퓨터에 없거나 데이터 버전이 달라 옮기지 못합니다': 'The plugin of this screen is not on this computer or has another data version, so it cannot be moved',
+  '이 화면은 작업 폴더의 파일을 쓰는데 보관 작업이 데이터베이스 저장소에 있어 옮기지 못합니다. SQLite 저장소의 보관 작업으로 옮기세요':
+    'This screen uses files in the work folder, and the archive work is in a database storage, so it cannot be moved there. Move it to an archive work in a SQLite storage',
   "화면 {count}개를 지웁니다. 화면의 내용은 지워지지 않고 아래 '지운 화면' 에 남아 언제든 되살릴 수 있습니다":
     "Removing {count} screens. Their content is not deleted. They stay under 'Removed screens' below and can be restored at any time",
   "화면 {count}개를 지웠습니다. 아래 '지운 화면' 에서 되살릴 수 있습니다": "Removed {count} screens. You can restore them under 'Removed screens' below",

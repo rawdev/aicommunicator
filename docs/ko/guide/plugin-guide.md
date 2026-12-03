@@ -633,13 +633,14 @@ interface SequenceDraw {
 화면은 `sandbox="allow-scripts"` 인 iframe 안에서 돌아가고, 코어는 화면 파일에 다음 CSP 를 붙입니다.
 
 ```text
-default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'
+default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'
 ```
 
 그러니 화면은 다음과 같이 만듭니다.
 
 - 스크립트와 스타일은 `index.html` 안에 `<script>` 와 `<style>` 로 씁니다. 다른 파일과 CDN 의 스크립트, 스타일, 글꼴은 불러와지지 않습니다.
 - 이미지와 글꼴은 `data:` 주소로만 넣습니다.
+- 동영상과 소리는 호스트가 준 Blob(4.4절의 `readFile`)으로 내가 만든 `blob:` 주소로만 재생합니다.
 - `fetch`, `XMLHttpRequest`, `WebSocket` 은 막혀 있습니다. 데이터는 모두 메시지로 호스트에게 요청합니다.
 - `<form>` 제출은 일어나지 않습니다. 입력은 버튼의 `click` 이나 `keydown` 으로 받습니다.
 - 샌드박스에 `allow-same-origin` 이 없으므로 `localStorage` 나 쿠키에 기대지 않습니다. 무엇이 펼쳐져 있는지 같은 화면 상태는 변수에 두고, 남아야 하는 것은 record 에 둡니다.
@@ -691,7 +692,7 @@ default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-s
 | `addFile` | `{ name?, data }` | `pickFile` 과 같은 답입니다. 사람이 화면에 끌어다 놓거나 붙여 넣은 파일처럼 화면이 이미 가진 바이트를 더합니다. `data` 는 `Blob`(`File` 도 Blob 입니다), `ArrayBuffer`, 또는 `Uint8Array` 같은 형식 배열이며, 그 밖의 것은 오류입니다. `name` 은 보일 이름입니다. 빼면 `File` 의 이름을 쓰고, 그것도 없으면 `"file"` 을 씁니다. 호스트는 `pickFile` 과 같이 한도를 확인하고 large 파일이면 사람에게 묻습니다. `capabilities().files.addFile` 이 `true` 일 때만 씁니다. 오래된 호스트는 답하지 않습니다 |
 | `undo` | 없음 | 호스트의 되돌리기 버튼처럼 이 화면에서 사람이 한 마지막 변경을 되돌립니다(4.8절). 답은 코어의 응답입니다: `{ ok: true, revision, kind, step, canUndo, canRedo, undo, redo, ... }` 또는 `{ ok: false, error, reason, summary }`. 호스트는 거절을 상태 줄에 보입니다. `null` 은 되돌리기나 다시 하기를 이미 보내는 중이라는 뜻입니다 |
 | `redo` | 없음 | 이 화면에서 마지막으로 되돌린 단계를 다시 합니다. 답은 `undo` 와 같습니다 |
-| `readFile` | `{ file, original? }` | `{ ok, kind, mediaType, bytes, fileName, large, originalRemoved, width?, height?, reduced, dataUrl?, text?, card? }`. `original` 이 없으면, 그림은 줄인 그림의 `dataUrl` 을 줍니다(줄인 그림이 없고 large 파일이 아니면 원본의 것). 글 파일은 `text`(앞의 20,000자)와 `card` 를 줍니다. 그 밖의 파일은 `card` 를 줍니다. 보일 것이 없는 그림도 `card` 를 줍니다. `original: true` 이면 원본의 `dataUrl` 을 주며, large 가 아닌 파일만 됩니다. large 파일은 거절합니다 |
+| `readFile` | `{ file, original? }` | `{ ok, kind, mediaType, bytes, fileName, large, originalRemoved, width?, height?, reduced, location, path?, dataUrl?, blob?, text?, card? }`. `original` 이 없으면, 그림은 줄인 그림의 `dataUrl` 을 줍니다(줄인 그림이 없고 large 파일이 아니면 원본의 것). 글 파일은 `text`(앞의 20,000자)와 `card` 를 줍니다. 그 밖의 파일은 `card` 를 줍니다. 보일 것이 없는 그림도 `card` 를 줍니다. `original: true` 이면, 작업 폴더의 파일(`location: "folder"`)은 크기와 상관없이 원본을 `Blob` 으로 `blob` 에 주고, large 가 아니면 `dataUrl` 도 함께 줍니다. AIC 안에 둔 파일(`location: "db"`)은 large 가 아닐 때만 원본의 `dataUrl` 을 주고 large 파일은 거절합니다. 작업 폴더의 파일은 없거나 바뀌었을 수 있고, 그때의 답은 `{ ok: false, error, reason, summary }` 입니다(아래 "작업 폴더의 파일") |
 | `downloadFile` | `{ file, fileName? }` | `{ ok: true, fileName, bytes, mediaType }` 또는 `{ ok: false, error, summary }`. 호스트 창이 작업 파일의 원본 바이트를 사람을 위해 내려받습니다. 화면은 바이트에 닿지 않습니다. 이 화면 인스턴스의 지금 record 가 가리키는 파일만 내려받을 수 있습니다. 그 밖의 파일은 거절합니다. large 파일도 원본이 이 컴퓨터에 있는 동안은 내려받습니다. 원본을 지웠거나 이 컴퓨터에 없으면 호출을 거절하고 `summary` 가 그렇게 알립니다. `fileName` 은 확장자를 포함한 저장할 이름입니다. 호스트는 경로의 마지막 부분만 남기고 파일 이름에 쓸 수 없는 글자를 바꾸며, 답에는 실제로 쓴 이름이 들어 있습니다. `fileName` 이 없으면 파일 자신의 이름을 씁니다. 결과물에는 아무것도 더하지 않습니다. `capabilities().files.download` 가 `true` 일 때만 씁니다. 오래된 호스트는 답하지 않습니다 |
 | `externalState` | `{ name }` | `{ ok: true, connection, storage, defined, instance, approval, signedIn, described, choices }` 또는 `{ ok: false, error, reason, summary }`. 이 `name` 의 `requires.external[]` 가 만드는 연결(그 `connect`)의 지금 상태입니다. 바깥의 아무것도 부르지 않습니다. `storage` 는 이 작업이 들어 있는 저장소의 이름이며, 로그인은 그 저장소에 속합니다(아래를 봅니다). `defined` 는 이 컴퓨터에 그 연결이 있는지입니다. `instance` 는 그 연결에 대한 이 작업의 첫 외부 연결 화면이거나 `null` 입니다. `approval` 은 사람이 로그인해야 하는 동안 `"needed"`, 그 밖에는 `"none"` 입니다. `signedIn` 은 이 저장소에 그 연결의 로그인(토큰)이 있는지입니다. `approval` 과 `signedIn` 은 이 작업의 저장소 기준입니다. `described` 는 도구의 설명을 읽었는지입니다. `choices` 는 사람이 고르는 설정(`x-aic-chosenBy`)인 `{ field, note, chosen, chosenLabel }` 의 목록입니다. `note` 와 `chosenLabel` 은 그 회사의 글이므로 보통 글로 보입니다. 답에는 주소나 토큰이 들어 있지 않습니다 |
 | `connectExternal` | `{ name }` | `{ ok: true, state }`(`state` 는 `ok` 를 뺀 `externalState` 의 모양) 또는 `{ ok: false, error, reason, summary }`. 클릭에서 부릅니다. 이 컴퓨터에 그 연결이 없으면, 호스트는 내 플러그인의 이름과 만든 사람, 연결 이름, 전체 주소를 담은 자기 대화 상자를 보이고, 사람이 [Connect] 를 누를 때만 연결을 적습니다. 같은 주소의 연결이 있으면 대화 상자 없이 그것을 씁니다. 그다음 코어는 작업에 외부 연결 화면이 없으면 (내 화면과 같은 묶음에) 더하고 도구의 설명을 읽습니다. 도구에 로그인이 필요하면 호스트가 직접 로그인 창을 엽니다. 화면은 로그인 주소를 받지 않으며, 로그인이 끝날 때까지 `state.approval` 은 `"needed"` 입니다(끝나면 `external` 알림이 옵니다). `reason` 은 사람이 [Cancel] 을 누르면 `cancelled`, manifest 에 `name` 의 `connect` 가 없으면 `no_connect`, 이 컴퓨터에 그 이름의 다른 연결이 있으면 `connection_name_taken`, `connections.json` 을 읽거나 쓸 수 없으면 `connections_file_invalid`, 그 밖에는 설명 읽기의 이유입니다 |
@@ -711,7 +712,20 @@ default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-s
   - `pickFile` 이나 `addFile` 뒤에는 보통 `applyOperation` 으로 파일 id 를 내 record 에 넣습니다. 파일은 `readFile` 로 보입니다.
   - **그림은 원본 크기로 배치합니다.** `dataUrl` 이 줄인 그림(가장 긴 변이 1024 픽셀까지)일 때도 `width` 와 `height` 는 언제나 원본의 것입니다. 요소의 크기를 `width` 와 `height` 로 정하고 줄인 그림은 브라우저가 늘리게 하면, 저장한 파일에 원본이 쓰여도 배치가 바뀌지 않습니다.
   - `card` 는 파일 이름, 종류, 크기를 담은 작은 `data:image/svg+xml` 그림(320 x 200)입니다. 내 화면이 그림을 보이는 방법만 안다면 그림이 아닌 파일에 이것을 보입니다. 저장되지 않으며 저장한 파일에 들어가지 않습니다.
-  - 호스트는 작업의 파일이 바뀔 때까지 `readFile` 의 답을 보관하므로 다시 불러도 비용이 적습니다.
+  - 호스트는 작업의 파일이 바뀔 때까지 `readFile` 의 답을 보관하므로 다시 불러도 비용이 적습니다. 큰 `blob` 은 보관하지 않으므로 다시 읽으면 다시 흘려 받습니다.
+  - **작업 폴더의 파일.** SQLite 저장소의 작업은 재료 파일과 결과 파일을 사람의 컴퓨터에 있는 작업 폴더에 둡니다(`location: "folder"`, `path` 는 그 폴더 안의 경로). `readFile({ file, original: true })` 는 그런 파일을 크기와 상관없이 `blob` 으로 줍니다. Blob 을 그대로 쓰고, 그 바이트를 내 record 에 옮겨 담지 않습니다.
+  - **동영상과 소리 재생.** CSP 가 `media-src blob:` 를 열어 두므로(4.1절) 화면은 받은 Blob 을 재생할 수 있습니다. 주소는 화면이 직접 만들고, 요소가 사라질 때 풉니다. 바깥 주소는 여전히 막혀 있습니다.
+
+    ```js
+    const r = await call('readFile', { file, original: true });
+    if (r.ok && r.blob) {
+      const url = URL.createObjectURL(r.blob);
+      video.src = url; // <audio> 요소도 같습니다
+      // 요소가 사라질 때: URL.revokeObjectURL(url)
+    }
+    ```
+
+  - **파일이 없거나 바뀌었을 수 있습니다.** 사람은 다른 프로그램으로 작업 폴더를 바꿀 수 있습니다. 그러면 `original: true` 의 `readFile` 은 `{ ok: false, reason }` 으로 답합니다. `folder_file_changed`(AIC 밖에서 바뀜), `folder_file_missing`(없음), `folder_file_busy`(다른 프로그램이 아직 쓰는 중), `folder_not_set`(이 컴퓨터에 작업 폴더가 정해지지 않음), `folder_missing`(폴더 자체가 없음)입니다. 호스트가 AIC 화면 위쪽에 띠를 보이고 사람이 거기서 어떻게 할지 고릅니다. 화면에서 고치려 하지 말고 줄인 모양이나 `card` 를 보인 뒤, 다음 `change` 때처럼 나중에 다시 읽습니다.
   - **파일 빼기.** 파일을 지우는 호출은 없습니다. 보통 operation 으로 내 참조를 지웁니다. 그것이 large 파일을 가리키는 마지막 참조였다면 호스트가 사람에게 원본을 영구히 지울지(되돌리기로 돌아오지 않는다고 경고합니다) 남길지 묻습니다.
 
 - **외부 연결(`capabilities().external`).** `{ connect: true, disconnect: true }` 는 호스트가 `connectExternal`, `externalState`, `chooseExternalOption`, `disconnectExternal` 을 안다는 뜻입니다. 읽기만 하는 보기는 `{ connect: false, disconnect: false }` 를 주며, 거기서는 `externalState` 만 됩니다. 로그아웃이 생기기 전의 호스트는 `disconnect` 없이 `{ connect: true }` 를 줍니다. 그러면 [Log out] 버튼을 보이지 않습니다. 더 오래된 호스트에는 `external` 이 없습니다. 그러면 전처럼 연결하는 방법을 알려 주는 글만 보입니다.

@@ -1,4 +1,4 @@
-// 작업 폴더(work-folder.md, rawdev 2026-12-03)의 1단계. 재료 파일과 결과 파일은 이 컴퓨터의 작업 폴더에 두고 AIC DB 는 사실과 경로만 지닌다.
+// 작업 폴더(work-folder.md, rawdev 2026-12-03)의 1단계(컴퓨터 id 의 지문은 2단계). 재료 파일과 결과 파일은 이 컴퓨터의 작업 폴더에 두고 AIC DB 는 사실과 경로만 지닌다.
 // 사람은 실제 호스트 API 로, AI 는 MCP 로 쓴다. 시험의 엔진은 켠 코어(start.ts)처럼 작업 폴더를 쓰고(engine.workFolders), data 폴더와 기다림은
 // 시험의 것이다. 파일을 쓰는 플러그인은 시험용 패키지(tests/fixtures/file-fixture.ts)다. 큰 파일의 기준은 낮춰(64KB) 본다.
 import { after, before, test } from 'node:test';
@@ -12,7 +12,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { AI_ID, Auth, Engine, exportStorage, exportWork, HUMAN_ID, importStorage, openStorage, type Storage } from '../../packages/core/src/index.ts';
 import { startCoreServer, type CoreServer } from '../../packages/core/src/host/server.ts';
-import { computerId, gitCommit, MARKER_FILE, relativePathProblem, secretPathProblem, vcsOf, WorkFolders } from '../../packages/core/src/files/folder.ts';
+import { computerFingerprint, computerId, gitCommit, MARKER_FILE, relativePathProblem, secretPathProblem, vcsOf, WorkFolders } from '../../packages/core/src/files/folder.ts';
 import { readZipEntry } from '../../packages/core/src/store/bundle.ts';
 import { SCHEMA_VERSION } from '../../packages/core/src/store/sql.ts';
 import { stopPngRenderer } from '../../packages/core/src/render/png.ts';
@@ -139,15 +139,44 @@ test('스키마: 마이그레이션 12 가 work_folders 와 files, outputs 의 �
   }
 });
 
-test('컴퓨터 id: data 폴더에 처음 한 번 만드는 무작위 32자이고 다시 읽으면 같다', () => {
+test('컴퓨터 id: data 폴더에 처음 한 번 만드는 무작위 32자이고 다시 읽으면 같다. 옆 줄의 지문은 컴퓨터 이름과 data 폴더의 자리를 해시로만 적는다', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-computer-id-'));
   try {
     const id = computerId(dir);
     assert.match(id, /^[0-9a-f]{32}$/);
     assert.equal(computerId(dir), id);
-    assert.equal(fs.readFileSync(path.join(dir, 'computer-id'), 'utf8').trim(), id);
+    const [line1, line2] = fs.readFileSync(path.join(dir, 'computer-id'), 'utf8').split('\n');
+    assert.equal(line1, id);
+    assert.equal(line2, computerFingerprint(dir));
+    assert.ok(!fs.readFileSync(path.join(dir, 'computer-id'), 'utf8').toLowerCase().includes(os.hostname().toLowerCase()), '컴퓨터 이름을 그대로 적지 않는다');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('컴퓨터 id: data 폴더를 다른 곳이나 다른 컴퓨터로 복사하면 새 id 를 만들고, 같은 곳은 그대로다. 지문이 없는 1단계의 파일은 그 id 를 쓴다', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-computer-copy-'));
+  try {
+    const here = path.join(root, 'data');
+    const id = computerId(here, 'pc-one');
+    assert.equal(computerId(here, 'pc-one'), id, '같은 컴퓨터, 같은 곳은 그대로다');
+    // 다른 곳으로 복사한 data 폴더
+    const copy = path.join(root, 'copied');
+    fs.cpSync(here, copy, { recursive: true });
+    const moved = computerId(copy, 'pc-one');
+    assert.notEqual(moved, id, '다른 곳으로 복사하면 새 id 다');
+    assert.equal(computerId(copy, 'pc-one'), moved, '새 id 는 그 자리에서 그대로다');
+    assert.equal(computerId(here, 'pc-one'), id, '원래 자리는 그대로다');
+    // 같은 경로라도 다른 컴퓨터(컴퓨터 이름이 다름)
+    assert.notEqual(computerId(here, 'pc-two'), id, '다른 컴퓨터는 새 id 다');
+    // 1단계의 파일(id 한 줄)은 그 id 를 쓰고 지문을 더한다
+    const old = path.join(root, 'stage1');
+    fs.mkdirSync(old);
+    fs.writeFileSync(path.join(old, 'computer-id'), `${'ab'.repeat(16)}\n`);
+    assert.equal(computerId(old, 'pc-one'), 'ab'.repeat(16));
+    assert.equal(fs.readFileSync(path.join(old, 'computer-id'), 'utf8').split('\n')[1], computerFingerprint(old, 'pc-one'));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });
 

@@ -584,10 +584,11 @@ export function buildMcpServer(
         const described = { ...(await reads.describeDocument(c, archived ? { archived: true } : {})), storage: storageOf(starts.places.route(c.documentId).slot) };
         // 이 컴퓨터의 작업 폴더(work-folder.md 9절). AI 가 만든 파일을 그 안에 두고 add_file 로 그 자리에서 넣을 수 있게 알린다. 정하지 않았으면 처음
         // 파일을 쓸 때 만들 기본 폴더를 알린다
+        // 보관 작업은 원래 작업의 폴더를 쓴다(work-folder.md 12절)
         const folders = engine.workFolders;
-        if (!folders || !folders.uses(c.documentId)) return described;
+        if (!folders || !(await folders.usesFolder(c.documentId))) return described;
         const set = await folders.folderOf(c.documentId);
-        return { ...described, work_folder: set ? { path: set } : { path: null, default: folders.defaultFolder(c.documentId) } };
+        return { ...described, work_folder: set ? { path: set } : { path: null, default: await folders.defaultFolderOf(c.documentId) } };
       }),
   );
 
@@ -912,7 +913,7 @@ export function buildMcpServer(
     'set_work_folder',
     {
       description:
-        "Sets the work's folder on this computer, where the work's material and result files live (AIC writes only in its aic-files/ and aic-outputs/ and a .aic-work.json marker). Use it only when the person asks to use a particular folder. It does not move any file: it checks the recorded files by their relative paths and reports how many match, are missing or changed. Refused: a drive root or the user folder, a folder holding the AIC data folder, a folder that is, holds or is inside another work's folder, and a folder whose .aic-work.json belongs to another work. A work in a database storage has no work folder.",
+        "Sets the work's folder on this computer, where the work's material and result files live (AIC writes only in its aic-files/ and aic-outputs/ and a .aic-work.json marker). Use it only when the person asks to use a particular folder. It does not move any file: it checks the recorded files by their relative paths and reports how many match, are missing or changed. Refused: a drive root or the user folder, a folder holding the AIC data folder, a folder that is, holds or is inside another work's folder, and a folder whose .aic-work.json belongs to another work. A work in a database storage has no work folder. An archive work uses the folder of its original work, so setting it sets the folder of the original work.",
       inputSchema: {
         document: documentParam,
         path: z.string().describe('The absolute path of the folder on this computer. It is created if it does not exist'),

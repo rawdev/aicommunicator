@@ -88,29 +88,34 @@ Usage
   aic export --out <file> [--storage <name>]
                                Export every work in a storage to one SQLite file (the [Export all] button on the screen).
                                Without --storage, the default storage is used. An existing file is not overwritten.
-                               Access keys and originals of large files are left out
-  aic export <work id> --out <file> [--originals]
+                               Access keys, originals of large files and files in work folders are left out
+  aic export <work id> --out <file> [--originals] [--folder-files]
                                Export one work with its artifacts (text, files made by plugins, images in notes). If the
                                file name ends in .zip, you get the same zip bundle as the work export on the screen (the
                                guide file README.txt, the work file work.sqlite, and outputs/ with the artifacts as plain
                                files). Otherwise (.sqlite) you get one SQLite file of the same shape. With --originals,
                                originals of large files (over 10MB) go into originals/ in the bundle. Without it they are
-                               left out. You find work ids in the work list on the screen or in the AI's list_documents,
-                               not in aic status
+                               left out. With --folder-files, the files of the work folder that the work recorded go into
+                               folder/ in the bundle (never other files there or files that may hold secrets); a .sqlite
+                               file never has them. You find work ids in the work list on the screen or in the AI's
+                               list_documents, not in aic status
   aic import <file> [--storage <name>] [--yes]
                                Add every work from a file made by aic export (.sqlite) or a work bundle (.zip) to a
                                storage (Import on the screen). A file with one work works the same way. From a bundle,
-                               only work.sqlite inside it is read. It first shows what it will do and asks. If a work id
-                               is taken, the work gets a new id. If a name is taken, an "imported" mark is added to it.
-                               A file exported by an older version of aic is upgraded in a copy and imported. A file
-                               from a newer version is refused
-  aic folder <work id> [<folder>]
+                               work.sqlite inside it is read, and the originals/ and folder/ entries the work recorded.
+                               Files in folder/ go to the work folder of the new work. It first shows what it will do and
+                               asks. If a work id is taken, the work gets a new id. If a name is taken, an "imported"
+                               mark is added to it. A file exported by an older version of aic is upgraded in a copy and
+                               imported. A file from a newer version is refused
+  aic folder <work id> [<folder>] [--export-files]
                                Show or set the work folder of a work on this computer, where its material and result
                                files live (AIC writes only in aic-files/ and aic-outputs/ there). Setting it does not
                                move files: the recorded files are checked by their paths and the counts of matching,
                                missing and changed files are shown. A drive root, your user folder, a folder holding the
-                               AIC data folder, or a folder of another work is refused. Works in a database storage
-                               have no work folder
+                               AIC data folder, or a folder of another work is refused. An archive work uses the folder
+                               of its original work. Works in a database storage have no work folder. With
+                               --export-files, files whose originals are in the database are written to aic-files/ of
+                               the work folder and become files of the work folder (the database keeps its copies)
   aic login | aic logout       Get or remove the key for the plugin registry site
   aic plugin new <id> [folder] Create a new plugin folder from the starter template. Without a folder, it is
                                ./plugin-<last part of id>
@@ -567,21 +572,30 @@ async function coreFor(l: Layout, port: number, data: string): Promise<{ url: st
 
 /** 저장소 전체 내보내기(032 2.3절 6번, 화면의 [전체 내보내기])와 작업 하나 내보내기(032 35절, 작업 id 를 주었을 때). */
 async function cmdExport(l: Layout, args: string[]) {
-  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { ...COMMON, out: { type: 'string' }, storage: { type: 'string' }, originals: { type: 'boolean' } } });
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: { ...COMMON, out: { type: 'string' }, storage: { type: 'string' }, originals: { type: 'boolean' }, 'folder-files': { type: 'boolean' } },
+  });
   if (positionals.length > 1) fail('Give only one work id. Export several works one at a time, or export the whole storage (aic export --out works.sqlite)', 2);
   if (!values.out) fail('Give the file to write with --out <file> (for example --out works.sqlite)', 2);
   if (values.originals && (positionals.length !== 1 || !/\.zip$/i.test(values.out))) fail('Use --originals only when you export one work as a zip bundle (for example aic export doc-1 --out work.zip --originals)', 2);
+  // 작업 폴더의 파일은 묶음의 folder/ 에만 든다(work-folder.md 10절 1번, 3번)
+  if (values['folder-files'] && (positionals.length !== 1 || !/\.zip$/i.test(values.out))) fail('Use --folder-files only when you export one work as a zip bundle (for example aic export doc-1 --out work.zip --folder-files)', 2);
   const { port, data } = common(values);
   if (positionals.length === 1) {
     if (values.storage !== undefined) fail('Do not use --storage with a work id. The work id already points to its storage', 2);
     const core = await coreFor(l, port, data);
-    const r = await exportWorkViaCore(core.url, core.human, positionals[0], path.resolve(values.out), { originals: values.originals === true });
+    const r = await exportWorkViaCore(core.url, core.human, positionals[0], path.resolve(values.out), { originals: values.originals === true, folderFiles: values['folder-files'] === true });
     console.log(`Exported: work "${r.title}" (${positionals[0]}) to ${r.file} (${(r.bytes / 1024 / 1024).toFixed(1)}MB, ${r.blobs} artifact and image content item(s))`);
     if (r.bundle) console.log(`The zip bundle holds the guide file README.txt, the work file work.sqlite, and ${r.outputs} artifact file(s) (outputs/).`);
     if (r.originalsIncluded > 0) console.log(`Put ${r.originalsIncluded} original(s) of large files in originals/.`);
     if (r.originalsLeft > 0) console.log(`${r.originalsLeft} original(s) of large files were left out. The receiver sees the reduced images.${r.bundle ? ' To include them, add --originals.' : ' To include them, export to .zip and add --originals.'}`);
     // 줄은 원본이 있다고 하는데 저장소에 원본이 없는 것(원본 없이 옮긴 저장소). --originals 를 주어도 담지 못한다
     if (r.originalsMissing > 0) console.log(`${r.originalsMissing} original(s) of large files are not in this storage and could not be included. The receiver sees the reduced images.`);
+    if (r.folderIncluded > 0) console.log(`Put ${r.folderIncluded} file(s) of the work folder in folder/.`);
+    if (r.folderSkipped > 0) console.log(`${r.folderSkipped} file(s) of the work folder were left out because they are missing or changed in the folder, or their names cannot be used on other computers.`);
+    if (r.folderLeft > 0) console.log(`${r.folderLeft} file(s) of the work folder were left out.${r.bundle ? ' To include them, add --folder-files.' : ' A .sqlite file never has them. To include them, export to .zip and add --folder-files.'}`);
     if (r.missing > 0) console.log(`Warning: ${r.missing} content item(s) that artifacts point to are not in the storage and could not be included.`);
     console.log('After copying, the core read everything again and confirmed that row counts and bytes match for each table. Access keys and credentials of external connections were left out. Elsewhere, bring it in with aic import or Import on the screen.');
     return;
@@ -591,6 +605,7 @@ async function cmdExport(l: Layout, args: string[]) {
   const r = await exportViaCore(core.url, core.human, storage, path.resolve(values.out));
   console.log(`Exported: ${r.works} work(s) of storage ${storage} to ${r.file} (${(r.bytes / 1024 / 1024).toFixed(1)}MB)`);
   if (r.largeOriginals > 0) console.log(`${r.largeOriginals} original(s) of large files were not put in this file. The originals stay in the storage. Exporting one work with aic export <work id> --out <name>.zip --originals includes them.`);
+  if (r.folderLeft > 0) console.log(`${r.folderLeft} file(s) in work folders were not put in this file. They stay in the work folders. Exporting one work with aic export <work id> --out <name>.zip --folder-files includes them.`);
   console.log('After copying, the core read everything again and confirmed that row counts and bytes match for each table. Access keys were left out. Elsewhere, bring it in with aic import or [Import all] on the screen.');
 }
 
@@ -612,16 +627,22 @@ async function cmdImport(l: Layout, args: string[]) {
 
 /**
  * 작업 폴더를 보이거나 정한다(work-folder.md 6절 2번). 켜진 코어(없으면 뒤에서 켠다)에 사람 키로 보낸다. 거절과 견주기는 코어가 한다. 파일은 옮기지
- * 않는다.
+ * 않는다. --export-files 면 DB 에 있는 원본을 폴더의 aic-files/ 에 꺼내 쓰고 그 파일을 폴더의 파일로 바꾼다(11절 2번). DB 의 원본은 지우지 않는다.
  */
 async function cmdFolder(l: Layout, args: string[]) {
-  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { ...COMMON } });
+  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { ...COMMON, 'export-files': { type: 'boolean' } } });
+  const exportFiles = values['export-files'] === true;
   if (positionals.length < 1 || positionals.length > 2) fail('Give the work id, and the folder to set it (for example aic folder doc-1 C:\\Projects\\film)', 2);
+  if (exportFiles && positionals.length !== 1) fail('Give only the work id with --export-files (for example aic folder doc-1 --export-files). Set the folder first with aic folder <work id> <folder> if you want another place', 2);
   const { port, data } = common(values);
   const core = await coreFor(l, port, data);
   const target = `${core.url}/api/documents/${encodeURIComponent(positionals[0])}/folder`;
   const headers = { authorization: `Bearer ${core.human}`, 'content-type': 'application/json' };
-  const res = positionals.length === 1 ? await fetch(target, { headers }) : await fetch(target, { method: 'POST', headers, body: JSON.stringify({ path: path.resolve(positionals[1]) }) });
+  const res = exportFiles
+    ? await fetch(`${target}/export-files`, { method: 'POST', headers, body: '{}' })
+    : positionals.length === 1
+      ? await fetch(target, { headers })
+      : await fetch(target, { method: 'POST', headers, body: JSON.stringify({ path: path.resolve(positionals[1]) }) });
   const out = (await res.json().catch(() => null)) as {
     ok?: boolean;
     summary?: string;
@@ -629,13 +650,21 @@ async function cmdFolder(l: Layout, args: string[]) {
     uses?: boolean;
     folder?: string | null;
     defaultFolder?: string | null;
+    archiveOf?: string | null;
     mismatches?: Array<{ id: string; path: string; state: string }>;
+    files?: Array<{ id: string; path: string }>;
   } | null;
   if (!res.ok || !out || out.ok === false) fail(out?.summary ?? out?.error ?? `The core answered ${res.status}`);
+  if (exportFiles) {
+    console.log(out.summary);
+    for (const f of out.files ?? []) console.log(`  ${f.id}: ${f.path}`);
+    return;
+  }
   if (positionals.length === 1) {
     if (!out.uses) console.log(`Work ${positionals[0]} is in a database storage, which does not use a work folder.`);
     else if (out.folder) console.log(`Work folder of ${positionals[0]} on this computer: ${out.folder}`);
     else console.log(`No work folder is set for ${positionals[0]} on this computer yet. It is made at ${out.defaultFolder} the first time a file is written.`);
+    if (out.uses && out.archiveOf) console.log(`${positionals[0]} is an archive work. It uses the work folder of its original work ${out.archiveOf}.`);
   } else console.log(out.summary);
   for (const m of out.mismatches ?? []) console.log(`  ${m.state === 'missing' ? 'Missing' : 'Changed'}: ${m.path} (${m.id})`);
 }

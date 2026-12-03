@@ -739,6 +739,8 @@ async function chooseWorkFolder(doc) {
     'div',
     { class: 'folder-form' },
     h('p', { class: 'meta' }, cur.folder ? t('지금 폴더: {folder}', { folder: cur.folder }) : t('아직 정하지 않았습니다. 처음 파일을 쓸 때 {folder} 를 만듭니다.', { folder: cur.defaultFolder ?? '' })),
+    // 보관 작업은 제 폴더가 없고 원래 작업의 폴더를 쓴다(work-folder.md 12절)
+    cur.archiveOf ? h('p', { class: 'meta', 'data-folder-archive': cur.archiveOf }, t('보관 작업은 원래 작업({work})의 작업 폴더를 씁니다. 여기서 정하면 원래 작업의 작업 폴더가 정해집니다.', { work: workTitleOf(cur.archiveOf) })) : null,
     input,
     h('p', { class: 'meta' }, t('이 컴퓨터의 폴더 경로를 입력합니다. 파일은 옮기지 않습니다. AIC 는 그 폴더의 aic-files 와 aic-outputs 폴더에만 씁니다.')),
   );
@@ -2367,7 +2369,10 @@ function refusedText(r, s) {
         ? t('외부 연결 화면은 보관 작업으로 옮기지 않습니다. 지우세요')
         : r.reason === 'plugin_missing'
           ? t('이 화면의 플러그인이 이 컴퓨터에 없거나 데이터 버전이 달라 옮기지 못합니다')
-          : screenRefusal({ reason: r.reason, openGenerations: r.openGenerations }, false);
+          : // 보관 작업은 원래 작업의 작업 폴더를 쓰는데, 데이터베이스 저장소의 작업은 폴더의 파일을 읽지 못한다(work-folder.md 12절)
+            r.reason === 'folder_files'
+            ? t('이 화면은 작업 폴더의 파일을 쓰는데 보관 작업이 데이터베이스 저장소에 있어 옮기지 못합니다. SQLite 저장소의 보관 작업으로 옮기세요')
+            : screenRefusal({ reason: r.reason, openGenerations: r.openGenerations }, false);
   return `${title}(${r.instance}): ${why}`;
 }
 
@@ -7202,14 +7207,20 @@ async function pickSaveFile(suggestedName, description = t('AIC 저장소 파일
   }
 }
 
-/** 저장소 파일에 넣지 않은 큰 파일 원본의 수(x-aic-large-originals). 없으면 빈 글이다. 원본은 저장소 폴더의 large-files 에 그대로 있다. */
+/**
+ * 저장소 파일에 넣지 않은 큰 파일 원본의 수(x-aic-large-originals)와 작업 폴더의 파일 수(x-aic-folder-left, work-folder.md 10절 3번). 없으면 빈
+ * 글이다. 원본은 저장소 폴더의 large-files 에, 폴더의 파일은 작업 폴더에 그대로 있다.
+ */
 function largeOriginalsNote(res) {
   const count = Number(res.headers.get('x-aic-large-originals') ?? '0') || 0;
-  if (!count) return '';
-  return t(' 큰 파일의 원본 {count}개({size})는 이 파일에 넣지 않았습니다. 원본은 저장소에 그대로 있고, 작업 하나를 내보낼 때 원본 넣기를 고르면 담깁니다.', {
-    count,
-    size: sizeText(Number(res.headers.get('x-aic-large-originals-bytes') ?? '0') || 0),
-  });
+  const folder = Number(res.headers.get('x-aic-folder-left') ?? '0') || 0;
+  const large = count
+    ? t(' 큰 파일의 원본 {count}개({size})는 이 파일에 넣지 않았습니다. 원본은 저장소에 그대로 있고, 작업 하나를 내보낼 때 원본 넣기를 고르면 담깁니다.', {
+        count,
+        size: sizeText(Number(res.headers.get('x-aic-large-originals-bytes') ?? '0') || 0),
+      })
+    : '';
+  return large + (folder ? t(' 작업 폴더의 파일 {count}개는 이 파일에 들지 않습니다. 파일은 작업 폴더에 그대로 있고, 작업 하나를 내보낼 때 작업 폴더의 파일 넣기를 고르면 담깁니다.', { count: folder }) : '');
 }
 
 /**
@@ -7350,6 +7361,9 @@ function importBoxView(state, storageName, rerender, done) {
         h('div', { class: 'st-help' }, h('ul', null, ...p.works.map((w) => importWorkItem(w, false)))),
         added.length ? h('p', null, t('이 저장소에 없는 참여자 {v1} 을 더합니다.', { v1: added.join(', ') })) : null,
         listed.length ? h('p', null, t('이 저장소의 플러그인 목록에 {v1} 을 적습니다. 이 컴퓨터에 없는 플러그인은 코어가 받습니다.', { v1: listed.join(', ') })) : null,
+        // 묶음의 작업 폴더 파일(work-folder.md 10절 2번). 새 작업의 기본 폴더에 풀고 그 폴더를 정한다
+        p.folder?.files ? h('p', { 'data-import-folder': '' }, t('작업 폴더의 파일 {count}개({size})를 새 작업의 작업 폴더에 풉니다.', { count: p.folder.files, size: sizeText(p.folder.bytes) })) : null,
+        p.folder?.skipped ? h('p', { class: 'meta' }, t('묶음의 folder/ 에 작업이 기록하지 않은 항목 {count}개가 있어 풀지 않습니다.', { count: p.folder.skipped })) : null,
         h(
           'div',
           { class: 'actions' },
@@ -7375,6 +7389,9 @@ function importBoxView(state, storageName, rerender, done) {
         h('p', null, t('가져왔습니다. 작업물 {length}개를 이 저장소에 더했습니다.', { length: r.works.length })),
         r.upgradedFrom ? h('p', { 'data-import-upgraded': '' }, t('옛 버전의 aic 로 내보낸 파일이라 지금 버전으로 올려서 가져왔습니다.')) : null,
         h('div', { class: 'st-help' }, h('ul', null, ...r.works.map((w) => importWorkItem(w, true)))),
+        // 묶음의 작업 폴더 파일을 푼 곳(work-folder.md 10절 2번). 폴더를 정하지 못했으면 작업은 들어왔고 폴더가 정해지지 않은 작업이다
+        ...(r.folder?.folders ?? []).map((f) => h('p', { 'data-import-folder': f.work }, t('작업 폴더의 파일 {count}개를 {folder} 에 풀고 새 작업의 작업 폴더로 정했습니다.', { count: r.folder.files, folder: f.path }))),
+        r.folder?.error ? h('p', { class: 'warn-text' }, t('작업은 들어왔지만 작업 폴더를 정하지 못했습니다: {message}. 작업 목록의 작업 폴더 버튼으로 정하세요.', { message: r.folder.error })) : null,
       ),
     );
   }
@@ -8205,9 +8222,27 @@ async function exportWork(w) {
   const withArchive = archiveWork
     ? await confirmDialog(t('보관 작업도 함께 담을까요?'), [archiveWork.title], { ok: t('함께 담기'), cancel: t('이 작업만'), danger: false })
     : false;
-  // 큰 파일의 원본이 있으면 넣을지 먼저 묻는다(rawdev 2026-11-25). 파일 목록을 모르는 옛 코어면 묻지 않는다
   const files = await api(`/api/documents/${encodeURIComponent(w.id)}/files`).catch(() => null);
-  const large = (files?.files ?? []).filter((f) => f.large && f.original);
+  // 작업 폴더의 파일이 있으면 넣을지 묻는다(work-folder.md 10절 1번). 그 작업이 기록한 파일과 폴더에 쓴 결과 파일만이고, 함께 담는 보관 작업의 것도
+  // 같은 folder/ 에 든다(보관 작업은 원래 작업의 폴더를 쓴다). 폴더의 다른 파일과 비밀 파일은 코어가 넣지 않는다
+  const folderPaths = new Set();
+  for (const id of [w.id, ...(withArchive ? [archiveWork.id] : [])]) {
+    const [fl, ol] = await Promise.all([
+      id === w.id ? files : api(`/api/documents/${encodeURIComponent(id)}/files`).catch(() => null),
+      api(`/api/documents/${encodeURIComponent(id)}/outputs`).catch(() => null),
+    ]);
+    for (const f of fl?.files ?? []) if (f.location === 'folder' && f.path) folderPaths.add(f.path);
+    for (const o of ol?.outputs ?? []) if (o.path) folderPaths.add(o.path);
+  }
+  const withFolder = folderPaths.size
+    ? await confirmDialog(
+        t('이 작업의 작업 폴더에는 작업이 기록한 파일 {count}개가 있습니다. 내보내는 파일에 넣을까요? 넣으면 받는 사람이 가져올 때 그 사람의 작업 폴더에 같은 경로로 풀립니다. 폴더의 다른 파일과 비밀 파일은 넣지 않습니다.', { count: folderPaths.size }),
+        [...folderPaths].sort(),
+        { ok: t('폴더 파일 넣기'), cancel: t('폴더 파일 빼기'), danger: false },
+      )
+    : false;
+  // 큰 파일의 원본이 있으면 넣을지 먼저 묻는다(rawdev 2026-11-25). 파일 목록을 모르는 옛 코어면 묻지 않는다. 작업 폴더의 파일은 위에서 묻는다
+  const large = (files?.files ?? []).filter((f) => f.large && f.original && (f.location ?? 'db') === 'db');
   let originals = false;
   if (large.length) {
     originals = await confirmDialog(
@@ -8223,7 +8258,9 @@ async function exportWork(w) {
   renderHome();
   setStatus(t('내보낼 파일을 만드는 중입니다: {title}', { title: w.title }));
   try {
-    const res = await fetch(`/api/documents/${encodeURIComponent(w.id)}/export?bundle=1${originals ? '&originals=1' : ''}${withArchive ? '&archive=1' : ''}`, { headers: { authorization: `Bearer ${key}` } });
+    const res = await fetch(`/api/documents/${encodeURIComponent(w.id)}/export?bundle=1${originals ? '&originals=1' : ''}${withArchive ? '&archive=1' : ''}${withFolder ? '&folder=1' : ''}`, {
+      headers: { authorization: `Bearer ${key}` },
+    });
     // 거절은 JSON 으로 온다
     if (!res.ok || !(res.headers.get('content-type') ?? '').includes('zip')) {
       const out = await res.json().catch(() => null);
@@ -8246,10 +8283,17 @@ async function exportWork(w) {
     } else saveBlob(blob, name);
     const included = Number(res.headers.get('x-aic-originals') ?? '0') || 0;
     const left = Number(res.headers.get('x-aic-originals-left') ?? '0') || 0;
+    // 작업 폴더의 파일(work-folder.md 10절 1번). 담은 수, 폴더에 없거나 바뀌어 담지 못한 수, 담지 않기로 한 수
+    const folderIn = Number(res.headers.get('x-aic-folder') ?? '0') || 0;
+    const folderSkipped = Number(res.headers.get('x-aic-folder-skipped') ?? '0') || 0;
+    const folderLeft = Number(res.headers.get('x-aic-folder-left') ?? '0') || 0;
     const text =
       t('내보냈습니다: {title}. zip 파일 하나에 작업 파일, 안내 파일(README.txt), 결과물 파일 {outputs}개를 담았습니다. 작업 파일에는 지운 내용과 메모를 포함한 변경 기록이 모두 들어 있습니다. 받는 사람은 작업 목록 위의 가져오기 버튼으로 넣습니다.', { title, outputs }) +
       (included ? t(' 큰 파일의 원본 {count}개를 담았습니다.', { count: included }) : '') +
       (left ? t(' 큰 파일의 원본 {count}개는 담지 않았습니다.', { count: left }) : '') +
+      (folderIn ? t(' 작업 폴더의 파일 {count}개를 담았습니다.', { count: folderIn }) : '') +
+      (folderSkipped ? t(' 작업 폴더의 파일 {count}개는 폴더에 없거나, AIC 밖에서 바뀌었거나, 다른 컴퓨터에서 쓸 수 없는 이름이라 담지 못했습니다.', { count: folderSkipped }) : '') +
+      (folderLeft ? t(' 작업 폴더의 파일 {count}개는 담지 않았습니다.', { count: folderLeft }) : '') +
       // 보관 작업을 함께 담았는지(032 43.3절 4번). 다른 저장소의 보관 작업은 한 파일에 담지 않는다
       (res.headers.get('x-aic-archive') === 'included' ? t(' 보관 작업도 함께 담았습니다.') : '') +
       (res.headers.get('x-aic-archive') === 'other_storage' ? t(' 보관 작업은 다른 저장소에 있어 담지 않았습니다. 그 작업은 따로 내보내세요.') : '');
@@ -8294,7 +8338,13 @@ async function homeImported(r) {
     closeHomeDialog(false);
     try {
       await openDocument(one.id);
-      noteAfterOpen(t('가져왔습니다: {title}', { title: one.title }));
+      // 묶음의 작업 폴더 파일을 푼 곳(work-folder.md 10절 2번)
+      const placed = r.folder?.folders?.[0];
+      noteAfterOpen(
+        t('가져왔습니다: {title}', { title: one.title }) +
+          (placed ? t(' 작업 폴더의 파일 {count}개를 {folder} 에 풀었습니다.', { count: r.folder.files, folder: placed.path }) : '') +
+          (r.folder?.error ? t(' 작업 폴더를 정하지 못했습니다: {message}', { message: r.folder.error }) : ''),
+      );
     } catch (e) {
       setStatus(e.message, true);
     }

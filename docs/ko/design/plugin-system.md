@@ -119,8 +119,10 @@ yourname-checklist/
 화면은 `sandbox="allow-scripts"` 만 준 iframe 안에서 돌고, 코어는 화면 파일에 아래 CSP 를 붙여 내준다(`packages/core/src/host/server.ts` 의 `PLUGIN_CSP`).
 
 ```text
-default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'
+default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'
 ```
+
+`media-src blob:` 은 화면이 호스트에게 받은 작업 폴더의 파일(`readFile` 의 `blob`)로 스스로 만든 `blob:` 주소를 `<video>` 와 `<audio>` 에 거는 것만 연다([작업 폴더](work-folder.md) 9절 1번). 바깥 주소의 동영상과 소리는 여전히 막힌다.
 
 호스트 화면 자신은 `frame-src 'self'` 라 틀 안에 자기 주소만 띄운다(`HOST_CSP`). sandbox 만으로는 바깥 통신이 모두 막히지 않으므로 sandbox, CSP, 호스트의 메시지 검사를 함께 둔다([011 2.1절](../history/011_first_loop_detail_design.md)).
 

@@ -121,8 +121,10 @@ The logic file puts the functions below on `globalThis.__aicPlugin`. Types and h
 The screen runs inside an iframe with only `sandbox="allow-scripts"`, and the core serves the screen file with the CSP below (`PLUGIN_CSP` in `packages/core/src/host/server.ts`).
 
 ```text
-default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'
+default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'
 ```
+
+`media-src blob:` only lets the screen put a `blob:` address it made itself, from a work folder file the host gave it (`blob` of `readFile`), on `<video>` and `<audio>` ([Work folder](work-folder.md) section 9 item 1). Video and sound from outside addresses stay blocked.
 
 The host screen itself has `frame-src 'self'`, so it shows only its own address inside frames (`HOST_CSP`). The sandbox alone does not block all outside communication, so the sandbox, the CSP and the host's message checks are used together ([011 section 2.1](../history/011_first_loop_detail_design.md)).
 

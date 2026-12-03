@@ -6,7 +6,8 @@
 // 가져오기는 다른 사람이 준 zip 을 믿지 않는 입력으로 본다. 끝 기록과 중앙 디렉터리를 직접 읽고, 저장(0)과 deflate(8)만 받으며, 암호,
 // zip64, 여러 조각, 모르는 것은 거절한다. 맨 위의 이름이 정확히 work.sqlite 인 항목 하나만 풀고, 항목 수와 중앙 디렉터리 크기와 풀린
 // 크기에 한도를 둔다. 풀 때는 바이트를 재며 한도에서 멈추고 CRC 를 견준다. zip 안의 이름으로 파일을 만들지 않는다. 코어가 정한 임시
-// 파일에만 푼다.
+// 파일에만 푼다. 작업 폴더의 파일(folder/, work-folder.md 10절)만은 폴더 안의 경로로 풀어야 하므로, 가져오는 작업이 기록한 경로와 이름이 정확히 같고
+// 모양 검사(transfer.ts)를 지난 항목만 코어가 정한 빈 임시 폴더 안에 푼다.
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -23,6 +24,11 @@ export const BUNDLE_OUTPUTS = 'outputs/';
 export const BUNDLE_ORIGINALS = 'originals/';
 /** 가져오기가 읽는 원본 항목의 이름. 정확히 이 모양이어야 하고, 이름의 sha256 이 내용과 같아야 한다. */
 export const ORIGINAL_ENTRY = /^originals\/([0-9a-f]{64})\.([a-z0-9]{1,8})$/;
+/**
+ * 작업 폴더의 파일(work-folder.md 10절 1번). 사람이 넣기로 골랐을 때만 folder/<폴더 안의 상대 경로> 로 든다. 그 작업이 기록한 파일과 폴더에 쓴 결과
+ * 파일만이고, 폴더의 다른 파일과 비밀 파일은 넣지 않는다.
+ */
+export const BUNDLE_FOLDER = 'folder/';
 
 /**
  * 가져올 때의 한도. sqliteBytes 는 work.sqlite 를 푼 크기의 한도로, 화면이 올리는 파일의 한도(server.ts 의 IMPORT_MAX, 1GB)와 같다.
@@ -523,6 +529,85 @@ export async function extractOriginals(file: string, dir: string, wanted: Readon
   });
 }
 
+/** 묶음의 folder/ 항목 하나. rel 은 folder/ 뒤의 이름이고, utf8 이 거짓이면 이름이 UTF-8 로 적히지 않았다(AIC 가 만든 묶음이 아니다). */
+export interface FolderEntry {
+  rel: string;
+  size: number;
+  utf8: boolean;
+}
+
+/** zip 의 folder/ 항목 목록(work-folder.md 10절 2번). 이름의 바이트가 정확히 folder/ 로 시작하는 것만이다. 읽는 검사는 extractWorkSqlite 와 같다. */
+export function listFolderEntries(file: string, limits: Partial<BundleLimits> = {}): Promise<FolderEntry[]> {
+  const all = { ...BUNDLE_LIMITS, ...limits };
+  const prefix = Buffer.from(BUNDLE_FOLDER, 'utf8');
+  return withZip(file, all, async (_fd, index) =>
+    index.entries
+      .filter((e) => e.bytes.length >= prefix.length && e.bytes.subarray(0, prefix.length).equals(prefix))
+      .map((e) => {
+        const rest = e.bytes.subarray(prefix.length);
+        const rel = rest.toString('utf8');
+        // UTF-8 비트가 있으면 바이트가 바른 UTF-8 이어야 하고, 없으면 ASCII 만 받는다
+        const utf8 = e.flags & FLAG_UTF8 ? Buffer.from(rel, 'utf8').equals(rest) : rest.every((b) => b < 0x80);
+        return { rel, size: e.size, utf8 };
+      }),
+  );
+}
+
+/** 묶음에서 풀 folder/ 항목 하나(extractFolderEntries). target 은 부르는 쪽이 정한 빈 임시 폴더 안의 파일이고, digests 는 받을 수 있는 sha256 이다. */
+export interface FolderPick {
+  rel: string;
+  size: number;
+  target: string;
+  digests: ReadonlySet<string>;
+}
+
+/**
+ * zip 파일 file 의 folder/<rel> 항목을 target 에 푼다(work-folder.md 10절 2번). 이름은 바이트로 정확히 같아야 하고, 같은 이름이 둘이면 거절한다.
+ * 적힌 크기가 size 와 다르면, 푼 내용의 sha256 이 digests 에 없으면 거절한다. 하나는 originalBytes, 모두 합쳐 originalsBytes 를 넘으면 그 자리에서
+ * 멈추고 거절한다(큰 파일 원본과 같은 한도). target 의 위 폴더는 만들고, 있는 파일은 덮어쓰지 않는다. 실패하면 쓴 파일을 지운다. 푼 파일마다 그
+ * sha256 과 바이트 수를 돌려준다.
+ */
+export async function extractFolderEntries(file: string, picks: FolderPick[], limits: Partial<BundleLimits> = {}): Promise<Array<{ rel: string; digest: string; bytes: number }>> {
+  const all = { ...BUNDLE_LIMITS, ...limits };
+  if (picks.length === 0) return [];
+  return withZip(file, all, async (fd, index) => {
+    const written: string[] = [];
+    const out: Array<{ rel: string; digest: string; bytes: number }> = [];
+    let total = 0;
+    try {
+      for (const p of picks) {
+        const want = Buffer.from(`${BUNDLE_FOLDER}${p.rel}`, 'utf8');
+        const found = index.entries.filter((e) => e.bytes.equals(want));
+        if (found.length !== 1) throw bad(`The zip ${found.length === 0 ? 'has no' : 'has more than one'} ${BUNDLE_FOLDER}${p.rel}. The file is damaged or forged`);
+        const e = found[0];
+        if (e.size !== p.size) throw bad(`The size of ${e.name} (${e.size} bytes) differs from the size the work recorded (${p.size} bytes)`);
+        if (e.size > all.originalBytes) throw new BundleError('RESOURCE_LIMIT', `Unpacking ${e.name} gives ${e.size} bytes, over the limit for one file (${all.originalBytes} bytes)`);
+        if (total + e.size > all.originalsBytes) throw new BundleError('RESOURCE_LIMIT', `Unpacking the files of the work folder goes over the limit (${all.originalsBytes} bytes)`);
+        fs.mkdirSync(path.dirname(p.target), { recursive: true });
+        const fdOut = fs.openSync(p.target, 'wx');
+        written.push(p.target);
+        const hash = createHash('sha256');
+        try {
+          await inflateEntry(file, fd, index, e, Math.min(all.originalBytes, all.originalsBytes - total), (c) => {
+            hash.update(c);
+            writeAll(fdOut, c);
+          });
+        } finally {
+          fs.closeSync(fdOut);
+        }
+        const digest = hash.digest('hex');
+        if (!p.digests.has(digest)) throw bad(`The content of ${e.name} differs from the file the work recorded at that path. The file is damaged or forged`);
+        total += e.size;
+        out.push({ rel: p.rel, digest, bytes: e.size });
+      }
+    } catch (err) {
+      for (const w of written) fs.rmSync(w, { force: true });
+      throw err;
+    }
+    return out;
+  });
+}
+
 // ---- 결과물의 파일 이름 ----
 
 /** media type 에 맞는 확장자. 모르는 것은 출력 형식(format)이 짧은 영문과 숫자일 때 그것을, 아니면 .bin 이다. */
@@ -609,6 +694,11 @@ export interface BundleFacts {
   reducedOutputs?: number;
   /** 사람이 지운 화면의 수(032 41.6절). plugins 에는 들지 않는다. */
   removedScreens?: number;
+  /**
+   * 작업 폴더의 파일(work-folder.md 10절 1번). included 는 folder/ 에 넣은 수, bytes 는 그 바이트 합, skipped 는 넣기로 했지만 폴더에 없거나 기록과
+   * 달라 넣지 못한 수, left 는 넣지 않기로 해서 들지 않은 수다.
+   */
+  folder?: { included: number; skipped: number; left: number; bytes: number };
 }
 
 /** 안내 파일에 적는 크기. */
@@ -648,6 +738,7 @@ export function bundleGuide(f: BundleFacts): string {
   const left = f.originals?.left ?? 0;
   const reduced = f.reducedOutputs ?? 0;
   const removedScreens = f.removedScreens ?? 0;
+  const folder = f.folder ?? { included: 0, skipped: 0, left: 0, bytes: 0 };
   const english = [
     `AIC work: "${title}"`,
     '',
@@ -658,6 +749,9 @@ export function bundleGuide(f: BundleFacts): string {
     `- ${BUNDLE_SQLITE}: the work itself, with its full change history. Open it in AIC to keep working on it.`,
     ...(f.outputs > 0 ? [`- ${BUNDLE_OUTPUTS}: the results of the work as ordinary files. Open these if you only want to look.`] : []),
     ...(included > 0 ? [`- ${BUNDLE_ORIGINALS}: the original files of ${included} large files of the work (${guideSize(f.originals!.bytes)}). AIC keeps large originals apart from the change history.`] : []),
+    ...(folder.included > 0
+      ? [`- ${BUNDLE_FOLDER}: ${folder.included} files of the work folder (${guideSize(folder.bytes)}), the material and result files the work recorded, with their paths in the folder. When you import this zip, AIC puts them in the work folder of the new work.`]
+      : []),
     '',
     'About this work',
     `- Name: "${title}"`,
@@ -670,6 +764,10 @@ export function bundleGuide(f: BundleFacts): string {
       ? [`- Large file originals left out: ${left}. The person who exported chose not to include them. In AIC this work shows reduced pictures for them where there are any, and files saved from it use the reduced pictures.`]
       : []),
     ...(reduced > 0 ? [`- Files in ${BUNDLE_OUTPUTS} that use a reduced picture because the original was deleted or left out: ${reduced}`] : []),
+    ...(folder.skipped > 0 ? [`- Files of the work folder left out because they were missing, changed outside AIC, or named in a way other computers cannot use: ${folder.skipped}`] : []),
+    ...(folder.left > 0
+      ? [`- Files of the work folder not included: ${folder.left}. The person who exported chose not to include them. In AIC this work shows the reduced forms of those files, and asks for a work folder where the originals can be put.`]
+      : []),
     ...(pluginLines.length ? ['- Plugins it uses:', ...pluginLines] : ['- Plugins it uses: none recorded']),
     ...(removedScreens > 0 ? [`- Removed screens: ${removedScreens}. They are still in the work and can be restored in AIC.`] : []),
     '',
@@ -699,6 +797,9 @@ export function bundleGuide(f: BundleFacts): string {
     `- ${BUNDLE_SQLITE}: 작업 자체이고, 변경 기록이 모두 들어 있습니다. AIC 에서 열어 이어서 작업합니다.`,
     ...(f.outputs > 0 ? [`- ${BUNDLE_OUTPUTS}: 작업의 결과물을 보통 파일로 꺼낸 것입니다. 보기만 하려면 이 파일들을 엽니다.`] : []),
     ...(included > 0 ? [`- ${BUNDLE_ORIGINALS}: 작업의 큰 파일 ${included}개의 원본입니다(${guideSize(f.originals!.bytes)}). AIC 는 큰 원본을 변경 기록과 따로 둡니다.`] : []),
+    ...(folder.included > 0
+      ? [`- ${BUNDLE_FOLDER}: 작업 폴더의 파일 ${folder.included}개입니다(${guideSize(folder.bytes)}). 작업이 기록한 재료 파일과 결과 파일을 폴더 안의 경로 그대로 담았습니다. 이 zip 을 가져오면 AIC 가 새 작업의 작업 폴더에 풉니다.`]
+      : []),
     '',
     '이 작업',
     `- 이름: "${title}"`,
@@ -709,6 +810,10 @@ export function bundleGuide(f: BundleFacts): string {
     ...(included > 0 ? [`- 넣은 큰 파일 원본: ${included}개`] : []),
     ...(left > 0 ? [`- 넣지 않은 큰 파일 원본: ${left}개. 내보낸 사람이 넣지 않기로 골랐습니다. AIC 에서 이 작업은 그 파일의 줄인 그림이 있으면 그것을 보이고, 저장하는 파일에도 줄인 그림이 들어갑니다.`] : []),
     ...(reduced > 0 ? [`- 원본이 지워졌거나 빠져서 줄인 그림을 넣은 ${BUNDLE_OUTPUTS} 의 파일: ${reduced}개`] : []),
+    ...(folder.skipped > 0 ? [`- 폴더에 없거나, AIC 밖에서 바뀌었거나, 다른 컴퓨터에서 쓸 수 없는 이름이라 넣지 못한 작업 폴더의 파일: ${folder.skipped}개`] : []),
+    ...(folder.left > 0
+      ? [`- 넣지 않은 작업 폴더의 파일: ${folder.left}개. 내보낸 사람이 넣지 않기로 골랐습니다. AIC 에서 이 작업은 그 파일의 줄인 모양을 보이고, 원본을 둘 작업 폴더를 정하라고 알립니다.`]
+      : []),
     ...(pluginLines.length ? ['- 쓰는 플러그인:', ...pluginLines] : ['- 쓰는 플러그인: 적힌 것이 없습니다']),
     ...(removedScreens > 0 ? [`- 지운 화면 ${removedScreens}개. 작업 안에 그대로 있어 AIC 에서 되살릴 수 있습니다.`] : []),
     '',

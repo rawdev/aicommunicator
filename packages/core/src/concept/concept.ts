@@ -783,7 +783,9 @@ export class ConceptScreens {
         };
       };
       let out: Awaited<ReturnType<typeof store>> & { reduced?: number; path?: string };
-      const folders = this.foldersFor(ctx.documentId);
+      // 보관 작업은 원래 작업의 폴더에 쓴다. 원래 작업이 폴더를 쓰지 않는 저장소에 있으면 지금처럼 DB 에 둔다(work-folder.md 12절)
+      const maybe = this.foldersFor(ctx.documentId);
+      const folders = maybe && (await maybe.usesFolder(ctx.documentId)) ? maybe : null;
       if (folders) {
         // 작업 폴더를 쓰는 작업은 결과 파일을 폴더의 aic-outputs/ 에 쓰고, DB 에는 그 사실과 다시 만들 글만 둔다(work-folder.md 4절 3번, 9절 1번, 3번).
         // 폴더가 정해지지 않았으면 기본 폴더를 이때 만든다(2절 11번)

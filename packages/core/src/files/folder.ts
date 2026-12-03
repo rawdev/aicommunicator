@@ -8,7 +8,7 @@
 // 코어가 폴더에 쓰는 곳은 aic-files/, aic-outputs/ 와 맨 위의 표시 파일(.aic-work.json)뿐이다(3절 1번, 3번). 쓸 때는 같은 폴더의 임시 이름에 다
 // 쓴 뒤 이름을 바꾼다(3절 5번). 폴더 안의 경로는 / 로 나눈 상대 경로만 받고, 실제 경로(realpath)가 폴더 밖이면(.., 링크, 접합점) 거절한다.
 // 작업 폴더는 처음 파일을 써야 할 때 기본 폴더(<data 폴더>/works/<작업 id>/)를 만든다. 파일이 없는 작업도 있기 때문이다(2절 11번).
-// 서버 DB 저장소의 작업은 폴더를 쓰지 않는다(2절 9번).
+// 서버 DB 저장소의 작업은 폴더를 쓰지 않는다(2절 9번). 보관 작업은 제 폴더가 없고 원래 작업의 폴더를 그 작업의 일부로 쓴다(12절, ownerOf).
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -47,32 +47,60 @@ const READ_CHUNK = 1024 * 1024;
 // ---- 이 컴퓨터의 id ----
 
 /**
+ * 이 컴퓨터와 data 폴더의 자리의 지문(work-folder.md 12절). 컴퓨터 이름과 data 폴더의 절대 경로(실제 경로, Windows 는 작은 글자)를 합친 sha256 이다.
+ * 컴퓨터 이름을 그대로 적지 않으려고 해시로만 둔다.
+ */
+export function computerFingerprint(data: string, host: string = os.hostname()): string {
+  let place = path.resolve(data);
+  try {
+    place = fs.realpathSync.native(place);
+  } catch {
+    // 없는 폴더는 적은 경로 그대로 쓴다
+  }
+  if (process.platform === 'win32') place = place.toLowerCase();
+  return createHash('sha256').update(`aic-computer\u0000${host.trim().toLowerCase()}\u0000${place}`).digest('hex');
+}
+
+/**
  * 이 컴퓨터의 id(4절 4번). data 폴더에 처음 한 번 만드는 무작위 글이다. 컴퓨터 이름을 쓰지 않는 것은 저장소를 내보낼 때 이름이 함께 나가지 않게
  * 하려는 것이다. 한 DB 를 두 컴퓨터에서 쓰면 work_folders 의 줄이 둘이 되고, 코어는 자기 컴퓨터의 줄만 쓴다.
+ * data 폴더를 통째로 다른 컴퓨터나 다른 곳으로 복사하면 id 도 함께 간다. 그래서 id 옆 줄에 지문(computerFingerprint)을 두고, 지문이 이 컴퓨터와
+ * 이 자리의 것과 다르면 새 id 를 만든다(work-folder.md 12절). 옛 id 의 work_folders 줄은 이 컴퓨터에서 쓰지 않게 되고, 사람이 폴더를 다시
+ * 정한다(6절 5번). 지문이 없는 파일(1단계가 쓴 것)은 그 id 를 이 컴퓨터의 것으로 보고 지문을 더한다. host 는 시험이 준다.
  */
-export function computerId(data: string): string {
+export function computerId(data: string, host: string = os.hostname()): string {
   const file = path.join(data, COMPUTER_ID_FILE);
-  const read = () => {
+  const read = (): { id: string; fingerprint: string | null } | null => {
     try {
-      const v = fs.readFileSync(file, 'utf8').trim();
-      return /^[0-9a-f]{32}$/.test(v) ? v : null;
+      const [id = '', fingerprint = ''] = fs.readFileSync(file, 'utf8').split(/\r?\n/).map((l) => l.trim());
+      if (!/^[0-9a-f]{32}$/.test(id)) return null;
+      return { id, fingerprint: /^[0-9a-f]{64}$/.test(fingerprint) ? fingerprint : null };
     } catch {
       return null;
     }
   };
-  const have = read();
-  if (have) return have;
   fs.mkdirSync(data, { recursive: true });
+  const here = computerFingerprint(data, host);
+  const replace = (id: string) => {
+    // 임시 이름에 다 쓴 뒤 이름을 바꾼다(3절 5번과 같다)
+    const part = `${file}.${randomBytes(6).toString('hex')}.part`;
+    fs.writeFileSync(part, `${id}\n${here}\n`);
+    fs.renameSync(part, file);
+    return id;
+  };
+  const have = read();
+  if (have && have.fingerprint === here) return have.id;
+  if (have && have.fingerprint === null) return replace(have.id);
   const id = randomBytes(16).toString('hex');
+  if (have) return replace(id);
   try {
     // 두 코어가 같은 때에 만들면 먼저 쓴 것을 쓴다
-    fs.writeFileSync(file, `${id}\n`, { flag: 'wx' });
+    fs.writeFileSync(file, `${id}\n${here}\n`, { flag: 'wx' });
     return id;
   } catch {
     const again = read();
-    if (again) return again;
-    fs.writeFileSync(file, `${id}\n`);
-    return id;
+    if (again && again.fingerprint === here) return again.id;
+    return replace(id);
   }
 }
 
@@ -125,6 +153,22 @@ export function relativePathProblem(rel: unknown): string | null {
   const parts = rel.split('/');
   if (parts.some((p) => p === '' || p === '.' || p === '..')) return 'the path in the work folder has an empty part, . or ..';
   if (parts.some((p) => p.includes(':'))) return 'the path in the work folder has a colon';
+  return null;
+}
+
+/**
+ * 다른 컴퓨터에 그대로 쓸 수 있는 상대 경로가 아닌 까닭(work-folder.md 10절, 묶음의 folder/). relativePathProblem 에 더해, Windows 가 막는 글자와 제어
+ * 글자, 점이나 빈칸으로 끝나는 마디, 장치 이름(CON, NUL 같은 것), 255 바이트를 넘는 마디를 거절한다. 받을 수 있으면 null 이다.
+ */
+export function portablePathProblem(rel: unknown): string | null {
+  const basic = relativePathProblem(rel);
+  if (basic) return basic;
+  for (const p of (rel as string).split('/')) {
+    if (/[\u0000-\u001f\u007f<>:"|?*]/.test(p)) return `a part of the path (${JSON.stringify(p)}) has a character that Windows does not allow`;
+    if (/[ .]$/.test(p)) return `a part of the path (${JSON.stringify(p)}) ends with a dot or a space`;
+    if (RESERVED_NAME.test(p)) return `a part of the path (${p}) is a device name on Windows`;
+    if (Buffer.byteLength(p, 'utf8') > 255) return 'a part of the path is longer than 255 bytes';
+  }
   return null;
 }
 
@@ -332,6 +376,24 @@ async function hashFile(file: string): Promise<string> {
   return hash.digest('hex');
 }
 
+/**
+ * 폴더의 파일을 흘려 읽으며 sha256 을 구하고, 다 읽었을 때 digest 와 다르면 오류로 끝나는 흐름(work-folder.md 10절 1번). 내보내기가 견준 뒤 읽는
+ * 사이에 바뀐 파일을 묶음에 넣지 않게 한다. rel 은 알릴 때 쓰는 폴더 안의 경로다.
+ */
+export function verifiedStream(file: string, digest: string, rel: string): Readable {
+  async function* read(): AsyncGenerator<Buffer> {
+    const hash = createHash('sha256');
+    for await (const chunk of fs.createReadStream(file, { highWaterMark: READ_CHUNK })) {
+      hash.update(chunk as Buffer);
+      yield chunk as Buffer;
+    }
+    if (hash.digest('hex') !== digest) {
+      throw new AicError('INVALID_STATE', `${rel} in the work folder changed while it was being exported, so the bundle was not made. Export again`, 'folder_file_changed', undefined, { path: rel });
+    }
+  }
+  return Readable.from(read());
+}
+
 // ---- 작업 폴더 ----
 
 /** 기록된 파일과 폴더가 어긋난 모양(5절 1번). changed 는 digest 가 다르고 missing 은 없다. */
@@ -383,6 +445,8 @@ export interface PlacedFolder {
   created: boolean;
   /** 표시 파일을 새로 썼다. */
   marker: boolean;
+  /** 폴더를 정한 작업. 보관 작업에 정하면 그 원래 작업이다(보관 작업은 원래 작업의 폴더를 쓴다, work-folder.md 12절). */
+  owner: string;
 }
 
 /**
@@ -400,6 +464,8 @@ export class WorkFolders {
   private readonly seen = new Map<string, { size: number; mtimeMs: number; digest: string }>();
   /** 작업마다 지금 알고 있는 어긋남. 열쇠는 file:<id> 나 output:<id> 다. */
   private readonly known = new Map<string, Map<string, FolderMismatch>>();
+  /** 작업마다 그 폴더의 주인인 작업(보관 작업이면 원래 작업). 작업의 archive_of 는 만들 때 적고 바꾸지 않으므로 한 번 읽으면 기억한다. */
+  private readonly owners = new Map<string, string>();
 
   constructor(
     private readonly engine: Engine,
@@ -413,26 +479,57 @@ export class WorkFolders {
     this.settleMaxMs = opts.settleMaxMs ?? SETTLE_MAX_MS;
   }
 
-  /** 그 작업이 작업 폴더를 쓰는가. SQLite 저장소의 작업만 쓴다(2절 9번). */
+  /** 그 작업의 저장소가 작업 폴더를 쓰는가. SQLite 저장소의 작업만 쓴다(2절 9번). 보관 작업은 원래 작업도 써야 한다(usesFolder). */
   uses(documentId: string): boolean {
     const k = this.kindOf(documentId);
     return k === undefined || k === 'sqlite';
   }
 
-  /** 기본 폴더(6절 1번). 작업 id 의 경로 글자와 Windows 금지 글자를 바꾼 이름이다. */
+  /**
+   * 그 작업의 폴더의 주인인 작업(work-folder.md 12절, rawdev 2026-12-03 2단계 지시). 보관 작업(documents.archive_of)은 제 폴더가 없고 원래 작업의
+   * 폴더를 그 작업의 일부로 쓴다. 보통의 작업은 자기 자신이다. 없는 작업이면 그 id 그대로다. 저장 작업 밖에서 부른다.
+   */
+  async ownerOf(documentId: string): Promise<string> {
+    const known = this.owners.get(documentId);
+    if (known) return known;
+    const doc = await this.engine.storage.transaction(documentId, (tx) => tx.document(), { readOnly: true }).catch(() => null);
+    if (!doc) return documentId;
+    const owner = doc.archiveOf ?? documentId;
+    this.owners.set(documentId, owner);
+    return owner;
+  }
+
+  /** 그 작업이 작업 폴더를 쓰는가. 보관 작업은 자기 저장소와 원래 작업의 저장소가 모두 폴더를 써야 한다(원래 작업의 폴더를 쓰기 때문이다). */
+  async usesFolder(documentId: string): Promise<boolean> {
+    if (!this.uses(documentId)) return false;
+    const owner = await this.ownerOf(documentId);
+    return owner === documentId || this.uses(owner);
+  }
+
+  /** 기본 폴더(6절 1번). 작업 id 의 경로 글자와 Windows 금지 글자를 바꾼 이름이다. 보관 작업에는 defaultFolderOf 를 쓴다. */
   defaultFolder(documentId: string): string {
     const name = documentId.replace(/[\u0000-\u001f<>:"/\\|?*]/g, '_').replace(/^[.\s]+|[.\s]+$/g, '') || 'work';
     return path.join(this.data, WORKS_DIR, name);
   }
 
-  /** 이 컴퓨터에 정한 그 작업의 폴더(저장 작업 안). 없으면 null 이다. */
+  /** 그 작업이 쓸 기본 폴더. 보관 작업이면 원래 작업의 기본 폴더다. */
+  async defaultFolderOf(documentId: string): Promise<string> {
+    return this.defaultFolder(await this.ownerOf(documentId));
+  }
+
+  /** 이 컴퓨터에 정한 그 작업 자신의 폴더(저장 작업 안). 없으면 null 이다. 보관 작업의 폴더는 folderOf 로 읽는다. */
   async folderIn(tx: DocTx): Promise<string | null> {
     return (await tx.workFolder(this.computer))?.path ?? null;
   }
 
-  /** 이 컴퓨터에 정한 그 작업의 폴더. 없으면 null 이다. */
-  folderOf(documentId: string): Promise<string | null> {
-    return this.engine.storage.transaction(documentId, (tx) => this.folderIn(tx), { readOnly: true });
+  /**
+   * 이 컴퓨터에 정한 그 작업의 폴더. 없으면 null 이다. 보관 작업이면 원래 작업의 폴더다(보관 작업 자신의 줄은 쓰지 않는다). 원래 작업의 저장소를
+   * 열지 못했으면 null 이다.
+   */
+  async folderOf(documentId: string): Promise<string | null> {
+    const owner = await this.ownerOf(documentId);
+    const read = this.engine.storage.transaction(owner, (tx) => this.folderIn(tx), { readOnly: true });
+    return owner === documentId ? read : read.catch(() => null);
   }
 
   /** 정한 폴더의 실제 경로. 폴더가 이 컴퓨터에 없으면(지웠거나, 빼 둔 드라이브) folder_missing 으로 던진다. */
@@ -464,15 +561,17 @@ export class WorkFolders {
    * 거절한다(빼 둔 드라이브일 수 있다).
    */
   async ensure(documentId: string): Promise<string> {
-    if (!this.uses(documentId)) throw unavailable(documentId);
-    const set = await this.folderOf(documentId);
+    // 보관 작업은 원래 작업의 폴더에 쓴다. 원래 작업의 폴더가 없으면 원래 작업의 기본 폴더를 만든다(work-folder.md 12절)
+    const owner = await this.ownerOf(documentId);
+    if (!this.uses(documentId) || !this.uses(owner)) throw unavailable(documentId);
+    const set = await this.folderOf(owner);
     if (set) return this.realFolder(set);
-    const dir = this.defaultFolder(documentId);
+    const dir = this.defaultFolder(owner);
     await fs.promises.mkdir(dir, { recursive: true });
-    if (readMarker(dir) === null) await this.writeMarker(dir, documentId);
+    if (readMarker(dir) === null) await this.writeMarker(dir, owner);
     const now = new Date().toISOString();
     // 그 사이 다른 요청이 폴더를 정했으면 그것을 쓴다
-    const chosen = await this.engine.storage.transaction(documentId, async (tx) => {
+    const chosen = await this.engine.storage.transaction(owner, async (tx) => {
       const again = await this.folderIn(tx);
       if (again) return again;
       await tx.setWorkFolder(this.computer, dir, now);
@@ -627,7 +726,9 @@ export class WorkFolders {
    * 같거나 그 안이거나 그것을 품음, 표시 파일이 이 코어의 다른 작업을 가리킴. 파일은 옮기지 않는다. 표시 파일을 쓰고 work_folders 에 적는다.
    */
   async setFolder(documentId: string, given: unknown): Promise<PlacedFolder> {
-    if (!this.uses(documentId)) throw unavailable(documentId);
+    // 보관 작업은 제 폴더가 없다. 보관 작업에 정하면 원래 작업의 폴더를 정한다(work-folder.md 12절)
+    const owner = await this.ownerOf(documentId);
+    if (!this.uses(documentId) || !this.uses(owner)) throw unavailable(documentId);
     const problem = localPathProblem(given);
     if (problem) throw new AicError('INVALID_INPUT', `The work folder must be the absolute path of a folder on this computer (${problem.message})`, problem.reason);
     const wanted = await realOrPlanned(given as string);
@@ -648,11 +749,12 @@ export class WorkFolders {
     const data = await realOrPlanned(this.data);
     if (samePlace(wanted, data) || isInside(wanted, data)) throw refuse('folder_has_data', 'it holds the AIC data folder, where the AIC database is. Keep the database out of the work folder');
     if (isInside(data, wanted) && !isInside(path.join(data, WORKS_DIR), wanted)) throw refuse('folder_in_data', 'it is inside the AIC data folder');
-    // 다른 작업의 폴더와 겹치면 거절한다(2절 7번 "한폴더 여러작업도 막자")
+    // 다른 작업의 폴더와 겹치면 거절한다(2절 7번 "한폴더 여러작업도 막자"). 보관 작업은 원래 작업의 폴더를 쓰므로 보지 않는다. 작업과 그 보관 작업
+    // 사이에는 이 거절이 없고, 다른 작업의 보관 작업은 그 원래 작업으로 견준다(work-folder.md 12절)
     const docs = await this.engine.storage.listDocuments();
     for (const d of docs) {
-      if (d.id === documentId || !this.uses(d.id)) continue;
-      const other = await this.folderOf(d.id).catch(() => null);
+      if (d.id === owner || d.archiveOf || !this.uses(d.id)) continue;
+      const other = await this.engine.storage.transaction(d.id, (tx) => this.folderIn(tx), { readOnly: true }).catch(() => null);
       if (!other) continue;
       const real = await realOrPlanned(other);
       if (samePlace(real, wanted) || isInside(real, wanted) || isInside(wanted, real)) {
@@ -662,12 +764,13 @@ export class WorkFolders {
     // 표시 파일이 이 코어의 다른 작업을 가리키면 거절한다. 모르는 작업(다른 컴퓨터, 지운 작업)의 것이면 새로 쓴다
     if (exists) {
       const marker = readMarker(wanted);
-      if (marker && marker !== 'unreadable' && marker.work !== documentId) {
-        const owner = docs.find((d) => d.id === marker.work);
-        if (owner) {
+      if (marker && marker !== 'unreadable' && marker.work !== owner) {
+        const other = docs.find((d) => d.id === marker.work);
+        // 이 작업의 보관 작업이 적힌 표시 파일은 같은 작업의 것으로 본다
+        if (other && (other.archiveOf ?? other.id) !== owner) {
           throw refuse(
             'folder_other_work',
-            `its ${MARKER_FILE} says it is the folder of another work, "${owner.title}" (${owner.id}). One folder holds one work. If that is a mistake, delete ${MARKER_FILE} in the folder and set it again`,
+            `its ${MARKER_FILE} says it is the folder of another work, "${other.title}" (${other.id}). One folder holds one work. If that is a mistake, delete ${MARKER_FILE} in the folder and set it again`,
           );
         }
       }
@@ -675,11 +778,49 @@ export class WorkFolders {
     if (!exists) await fs.promises.mkdir(wanted, { recursive: true });
     const folder = await fs.promises.realpath(wanted);
     const before = readMarker(folder);
-    const marker = before === null || before === 'unreadable' || before.work !== documentId;
-    if (marker) await this.writeMarker(folder, documentId);
+    const marker = before === null || before === 'unreadable' || before.work !== owner;
+    if (marker) await this.writeMarker(folder, owner);
     const now = new Date().toISOString();
-    await this.engine.storage.transaction(documentId, (tx) => tx.setWorkFolder(this.computer, folder, now));
-    return { folder, created: !exists, marker };
+    await this.engine.storage.transaction(owner, (tx) => tx.setWorkFolder(this.computer, folder, now));
+    return { folder, created: !exists, marker, owner };
+  }
+
+  /**
+   * 가져오는 묶음의 folder/ 를 풀 빈 임시 폴더(<data 폴더>/works/.aic-import-<무작위>/, work-folder.md 10절 2번). 기본 폴더와 같은 곳에 두어, 가져오기가
+   * 끝나면 placeImported 가 이름 바꾸기 하나로 옮긴다. 가져오기가 실패하면 discardStaged 가 지운다.
+   */
+  async stageImport(): Promise<string> {
+    const dir = path.join(this.data, WORKS_DIR, `.aic-import-${randomBytes(6).toString('hex')}`);
+    await fs.promises.mkdir(dir, { recursive: true });
+    return dir;
+  }
+
+  /** stageImport 의 임시 폴더를 지운다. */
+  async discardStaged(staged: string): Promise<void> {
+    await fs.promises.rm(staged, { recursive: true, force: true });
+  }
+
+  /**
+   * 가져온 작업의 폴더 파일을 푼 임시 폴더를 그 작업의 기본 폴더(<data 폴더>/works/<작업 id>/)로 옮기고 그 작업의 폴더로 정한다(work-folder.md 10절
+   * 2번). 기본 폴더가 이미 있고 비어 있지 않으면(지운 저장소에서 같은 id 의 작업이 쓰던 것 같은) 덮어쓰지 않고 " (2)", " (3)" 을 붙인 이름으로 옮긴다.
+   * 폴더를 정하는 거절은 setFolder 와 같다.
+   */
+  async placeImported(documentId: string, staged: string): Promise<PlacedFolder> {
+    const base = this.defaultFolder(documentId);
+    let target = base;
+    for (let n = 2; ; n += 1) {
+      const inside = await fs.promises.readdir(target).catch((e: NodeJS.ErrnoException) => (e.code === 'ENOENT' ? null : ['?']));
+      if (inside === null) break;
+      if (inside.length === 0) {
+        // 빈 폴더는 지우고 그 자리로 옮긴다(Windows 는 있는 폴더 이름으로 바꾸지 못한다)
+        await fs.promises.rmdir(target);
+        break;
+      }
+      if (n > 1000) throw new AicError('RESOURCE_LIMIT', `Could not find a free folder next to ${base} for the imported work folder`);
+      target = `${base} (${n})`;
+    }
+    await fs.promises.rename(staged, target);
+    return this.setFolder(documentId, target);
   }
 }
 

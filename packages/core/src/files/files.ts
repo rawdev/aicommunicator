@@ -14,6 +14,7 @@ import type { WorkFileFacts } from '@aic/plugin-sdk';
 import type { RecordId } from '@aic/protocol';
 import { AicError, type Engine, type RequestContext } from '../engine/engine.ts';
 import type { StateView } from '../history/history.ts';
+import { counted } from '../plural.ts';
 import type { Reads } from '../reads/reads.ts';
 import { PNG_SIDE_MAX, REDUCIBLE_RASTERS } from '../render/png.ts';
 import { safeOutputName } from '../store/bundle.ts';
@@ -174,6 +175,8 @@ export interface FolderView {
   defaultFolder: string | null;
   /** 폴더의 파일이나 결과 파일이 있는데 이 컴퓨터에 폴더가 없다(6절 5번). */
   needsFolder: boolean;
+  /** 보관 작업이면 그 원래 작업. 보관 작업은 원래 작업의 폴더를 쓰고, 폴더를 정하면 원래 작업의 폴더가 정해진다(work-folder.md 12절). */
+  archiveOf: string | null;
   mismatches: FolderMismatchView[];
 }
 
@@ -362,6 +365,15 @@ export class WorkFiles {
   }
 
   /**
+   * 새 파일을 쓸 작업 폴더. foldersFor 에 더해, 보관 작업은 원래 작업도 폴더를 써야 한다(보관 작업은 원래 작업의 폴더를 쓴다, work-folder.md 12절).
+   * 아니면 null 이고 새 파일은 DB 에 둔다.
+   */
+  private async writableFolders(documentId: string): Promise<WorkFolders | null> {
+    const f = this.foldersFor(documentId);
+    return f && (await f.usesFolder(documentId)) ? f : null;
+  }
+
+  /**
    * 받은 파일의 사실. 형식은 내용으로 가리고(detect.ts), 내용이 SVG 면 SVG 검사를 지나야 받는다. 한도를 넘으면 거절한다. 줄인 모양은 만들지
    * 않는다(같은 바이트가 이미 있으면 만들 필요가 없다).
    */
@@ -429,7 +441,7 @@ export class WorkFiles {
     const raw = typeof name === 'string' ? (name.split(/[\\/]/).pop() ?? '').trim() : '';
     const fileName = safeFileName(name);
     if ((raw && secretName(raw)) || secretName(fileName)) throw secretFileError(`Adding ${raw || fileName}`, `its name (${raw || fileName}) is the name of a file that may hold keys or passwords`);
-    const folders = this.foldersFor(ctx.documentId);
+    const folders = await this.writableFolders(ctx.documentId);
     if (folders) return this.addToFolder(ctx, folders, file, fileName, null);
     const limits = this.engine.fileLimits;
     const d = await this.detect(file, fileName);
@@ -602,7 +614,7 @@ export class WorkFiles {
         summary: r.summary,
       };
     };
-    const folders = this.foldersFor(ctx.documentId);
+    const folders = await this.writableFolders(ctx.documentId);
     const set = folders ? await folders.folderOf(ctx.documentId) : null;
     if (folders && set) {
       const { real, st } = await realLocalFile(given);
@@ -817,35 +829,46 @@ export class WorkFiles {
   async setFolder(
     ctx: RequestContext,
     given: unknown,
-  ): Promise<{ folder: string; created: boolean; matched: number; missing: number; changed: number; mismatches: FolderMismatch[]; summary: string }> {
+  ): Promise<{ folder: string; created: boolean; owner: string; matched: number; missing: number; changed: number; mismatches: FolderMismatch[]; summary: string }> {
     const folders = this.needFolders(ctx.documentId);
     await this.tx(ctx, async () => undefined);
     const placed = await folders.setFolder(ctx.documentId, given);
-    const { rows, outputs, used } = await this.tx(ctx, (tx) => this.folderRows(tx));
-    folders.forgetAll(ctx.documentId);
+    // 폴더를 함께 쓰는 작업(원래 작업과 그 보관 작업)마다 그 작업이 기록한 파일을 견준다. 어긋남은 작업마다 남는다(work-folder.md 12절)
+    const family = [placed.owner, ...(await this.engine.storage.listDocuments()).filter((d) => d.archiveOf === placed.owner).map((d) => d.id)];
     let [matched, missing, changed] = [0, 0, 0];
-    const watched = [...rows.map((r) => ({ w: watchedFile(r), watch: used.has(r.id) })), ...outputs.map((o) => ({ w: watchedOutput(o), watch: true }))];
-    for (const { w, watch } of watched) {
-      // 경로가 폴더 밖을 가리키거나(링크) 쓰는 중이라 견주지 못한 것은 없는 것으로 센다
-      const r = await folders.check(ctx.documentId, placed.folder, w, watch).catch((e: unknown) => {
-        if (!(e instanceof AicError)) throw e;
-        if (watch) folders.note(ctx.documentId, w, 'missing');
-        return { state: 'missing' as const };
-      });
-      if (r.state === 'ok') matched += 1;
-      else if (r.state === 'missing') missing += 1;
-      else changed += 1;
+    let any = false;
+    for (const doc of family) {
+      const { rows, outputs, used } = await this.engine.storage.transaction(doc, (tx) => this.folderRows(tx)).catch(() => ({ rows: [], outputs: [], used: new Set<string>() }));
+      folders.forgetAll(doc);
+      const watched = [...rows.map((r) => ({ w: watchedFile(r), watch: used.has(r.id) })), ...outputs.map((o) => ({ w: watchedOutput(o), watch: true }))];
+      any ||= watched.length > 0;
+      for (const { w, watch } of watched) {
+        // 경로가 폴더 밖을 가리키거나(링크) 쓰는 중이라 견주지 못한 것은 없는 것으로 센다
+        const r = await folders.check(doc, placed.folder, w, watch).catch((e: unknown) => {
+          if (!(e instanceof AicError)) throw e;
+          if (watch) folders.note(doc, w, 'missing');
+          return { state: 'missing' as const };
+        });
+        if (r.state === 'ok') matched += 1;
+        else if (r.state === 'missing') missing += 1;
+        else changed += 1;
+      }
+      this.engine.onNotice(doc, 'file', 'folder');
     }
-    this.engine.onNotice(ctx.documentId, 'file', 'folder');
-    const counts = watched.length ? ` Recorded files: ${matched} match, ${missing} missing, ${changed} changed.` : '';
+    const counts = any ? ` Recorded files: ${matched} match, ${missing} missing, ${changed} changed.` : '';
+    const whose =
+      placed.owner === ctx.documentId
+        ? `The work folder of ${ctx.documentId}`
+        : `${ctx.documentId} is an archive work of ${placed.owner} and uses its work folder. The work folder of ${placed.owner}`;
     return {
       folder: placed.folder,
       created: placed.created,
+      owner: placed.owner,
       matched,
       missing,
       changed,
       mismatches: folders.mismatches(ctx.documentId),
-      summary: `The work folder of ${ctx.documentId} on this computer is now ${placed.folder}${placed.created ? ' (it was created)' : ''}.${counts} Files were not moved`,
+      summary: `${whose} on this computer is now ${placed.folder}${placed.created ? ' (it was created)' : ''}.${counts} Files were not moved`,
     };
   }
 
@@ -861,12 +884,15 @@ export class WorkFiles {
    */
   async folderView(ctx: RequestContext): Promise<FolderView & { folderMissing: boolean }> {
     const folders = this.engine.workFolders;
-    const none = { uses: false, folder: null, defaultFolder: null, needsFolder: false, folderMissing: false, mismatches: [] };
-    if (!folders || !folders.uses(ctx.documentId)) {
+    const none = { uses: false, folder: null, defaultFolder: null, needsFolder: false, folderMissing: false, archiveOf: null, mismatches: [] };
+    if (!folders || !(await folders.usesFolder(ctx.documentId))) {
       await this.tx(ctx, async () => undefined);
       return none;
     }
-    const { set, rows, outputs, used } = await this.tx(ctx, async (tx) => ({ set: await folders.folderIn(tx), ...(await this.folderRows(tx)) }));
+    const { rows, outputs, used } = await this.tx(ctx, (tx) => this.folderRows(tx));
+    // 보관 작업은 원래 작업의 폴더를 쓴다(work-folder.md 12절)
+    const owner = await folders.ownerOf(ctx.documentId);
+    const set = await folders.folderOf(ctx.documentId);
     const real = set ? await folders.realFolder(set).catch(() => null) : null;
     for (const m of folders.mismatches(ctx.documentId)) {
       const row = m.kind === 'file' ? rows.find((r) => r.id === m.id) : undefined;
@@ -890,18 +916,21 @@ export class WorkFiles {
     return {
       uses: true,
       folder: real ?? set,
-      defaultFolder: set ? null : folders.defaultFolder(ctx.documentId),
+      defaultFolder: set ? null : folders.defaultFolder(owner),
       needsFolder: has && !set,
       folderMissing: has && set !== null && real === null,
+      archiveOf: owner === ctx.documentId ? null : owner,
       mismatches,
     };
   }
 
   /** 지켜보는 작업 폴더 파일 하나(줄과 폴더의 실제 경로). 폴더 파일이 아니거나 폴더가 없으면 던진다. */
   private async folderFile(ctx: RequestContext, folders: WorkFolders, id: string): Promise<{ row: WorkFileRow; folder: string }> {
-    const { row, set } = await this.tx(ctx, async (tx) => ({ row: FILE_ID.test(id) ? await tx.workFile(id) : null, set: await folders.folderIn(tx) }));
+    const row = await this.tx(ctx, async (tx) => (FILE_ID.test(id) ? tx.workFile(id) : null));
     if (!row) throw new AicError('TARGET_NOT_FOUND', `File ${id} is not in this work`);
     if (row.location !== 'folder' || !row.path) throw new AicError('INVALID_INPUT', `${id} is not a file in the work folder`, 'not_folder_file');
+    // 보관 작업이면 원래 작업의 폴더다
+    const set = await folders.folderOf(ctx.documentId);
     if (!set) throw new AicError('INVALID_STATE', `No work folder is set for this work on this computer`, 'folder_not_set');
     return { row, folder: await folders.realFolder(set) };
   }
@@ -988,6 +1017,93 @@ export class WorkFiles {
     folders.note(ctx.documentId, watchedFile(row), null);
     this.engine.onNotice(ctx.documentId, 'file', id);
     return { file: view(row), summary: `Restored ${id} (${row.path}) in the work folder from the original held in AIC` };
+  }
+
+  /**
+   * DB 에 있는 원본을 작업 폴더의 aic-files/ 에 꺼내 쓰고 그 줄을 폴더의 파일로 바꾼다(work-folder.md 11절 2번, aic folder <작업 id> --export-files).
+   * 사람의 키로만 받는다(server.ts). 작은 원본(blobs)과 큰 원본(보관소) 모두이고, 꺼낸 원본은 DB 에서 지우지 않는다. 그래서 띠의 [AIC 의 내용으로
+   * 되돌리기] 가 된다. 원본을 지웠거나 보관소에 없는 파일(removed, missing)과 비밀 파일의 이름(secret)은 건너뛰고 수를 알린다. 메모에 붙인 그림은
+   * 작업 기록의 일부라 files 표에 없고 DB 에 그대로 둔다(처음 설계 3.2절). 폴더가 정해지지 않았으면 기본 폴더를 이때 만든다(보관 작업은 원래 작업의
+   * 폴더다). 같은 이름의 다른 파일이 있으면 " (2)" 를 붙이고, 같은 바이트의 파일이 그 이름에 있으면 다시 쓰지 않는다. 폴더의 파일에는 줄인 모양이
+   * 있어야 하므로(12절 11번) 없으면 만든다.
+   */
+  async exportFiles(ctx: RequestContext): Promise<{ folder: string | null; exported: number; removed: number; missing: number; secret: number; files: Array<{ id: string; path: string }>; summary: string }> {
+    const folders = this.needFolders(ctx.documentId);
+    if (!(await folders.usesFolder(ctx.documentId))) throw new AicError('UNSUPPORTED_CAPABILITY', `Work ${ctx.documentId} is an archive work whose original work is in a database storage, so it has no work folder`, 'folder_unavailable');
+    const rows = await this.tx(ctx, async (tx) => (await tx.workFiles()).filter((r) => (r.location ?? 'db') === 'db'));
+    const out = { exported: 0, removed: 0, missing: 0, secret: 0, files: [] as Array<{ id: string; path: string }> };
+    if (rows.length === 0) return { folder: await folders.folderOf(ctx.documentId), ...out, summary: `Work ${ctx.documentId} has no files whose originals are in the database. Nothing was written` };
+    const folder = await folders.ensure(ctx.documentId);
+    const dir = await folders.place(folder, FILES_DIR);
+    const commit = commitOf(folder);
+    for (const row of rows) {
+      if (secretRow(row)) {
+        out.secret += 1;
+        continue;
+      }
+      if (row.originalRemovedAt !== null) {
+        out.removed += 1;
+        continue;
+      }
+      const body = row.large
+        ? ((await this.engine.storage.readLargeFile(ctx.documentId, row.digest))?.stream ?? null)
+        : await this.engine.storage.transaction(ctx.documentId, (tx) => tx.blobBytes(row.digest), { readOnly: true });
+      if (!body) {
+        out.missing += 1;
+        continue;
+      }
+      const free = await freeName(dir, row.fileName, async (f) => (await folders.digestOf(f).catch(() => null))?.digest === row.digest);
+      const target = path.join(dir, free.name);
+      if (free.exists) {
+        if (!Buffer.isBuffer(body)) body.destroy();
+      } else {
+        const w = await writeAtomic(target, body);
+        if (w.digest !== row.digest) {
+          // AIC 의 원본이 줄과 맞지 않으면 쓰지 않는다
+          await fs.promises.rm(target, { force: true });
+          out.missing += 1;
+          continue;
+        }
+        await folders.remember(target, w.digest);
+      }
+      // 폴더의 파일은 원본이 DB 에 없는 것으로 읽으므로 작은 그림과 짧은 글도 줄인 모양이 있어야 한다(12절 11번). 만들지 못하면 원본을 청할 때처럼 읽는다
+      let made: Reduced | null = null;
+      if (!row.reduced && (row.kind === 'image' || row.kind === 'text')) {
+        made = await this.detect(target, row.fileName)
+          .then((d) => this.reduce(target, d, true))
+          .then((r) => r.reduced)
+          .catch(() => null);
+      }
+      const rel = relativeOf(folder, target);
+      const switched = await this.tx(ctx, async (tx) => {
+        const cur = await tx.workFile(row.id);
+        // 그 사이 다른 요청이 바꾼 줄은 그대로 둔다
+        if (!cur || (cur.location ?? 'db') !== 'db' || cur.digest !== row.digest) return false;
+        await tx.setWorkFileFolder({
+          ...cur,
+          location: 'folder',
+          path: rel,
+          vcsCommit: commit,
+          keptUnusedAt: null,
+          ...(made ? { reducedKind: made.kind, reduced: await tx.putBlobBytes(made.bytes) } : {}),
+        });
+        return true;
+      });
+      if (!switched) continue;
+      out.exported += 1;
+      out.files.push({ id: row.id, path: rel });
+    }
+    this.engine.onNotice(ctx.documentId, 'file', 'folder');
+    const skipped = [
+      out.removed ? `${counted(out.removed, 'file')} whose originals were deleted` : '',
+      out.missing ? `${counted(out.missing, 'file')} whose originals are not in this storage` : '',
+      out.secret ? `${counted(out.secret, 'file')} whose names are the names of files that may hold keys or passwords` : '',
+    ].filter(Boolean);
+    return {
+      folder,
+      ...out,
+      summary: `Wrote ${counted(out.exported, 'file')} of work ${ctx.documentId} from the database to ${FILES_DIR}/ of the work folder ${folder}, and they are now files in the work folder. The originals stay in the database too${skipped.length ? `. Skipped: ${skipped.join(', ')}` : ''}. Pictures attached to memos stay in the database`,
+    };
   }
 
   /** 쓰이지 않게 된 큰 파일을 남긴다. 다시 쓰였다 빠질 때까지 묻지 않는다. */

@@ -149,6 +149,51 @@ export function sqliteLargeFiles(file: string): Array<{ digest: string; bytes: n
   }
 }
 
+/** 작업 묶음의 work.sqlite 에 적힌 작업 폴더의 기록 하나(sqliteFolderRecords). */
+export interface SqliteFolderRecord {
+  document: string;
+  /** 그 작업이 보관 작업이고 원래 작업이 같은 파일에 있으면 그 원래 작업 id. 가져오기가 원래 작업과 다시 잇는 경우와 같다(transfer.ts). */
+  archiveOf: string | null;
+  path: string;
+  digest: string;
+  bytes: number;
+}
+
+/**
+ * 파일이 AIC 의 SQLite 저장소면 작업 폴더의 기록(work-folder.md 10절 2번): 폴더의 파일 줄(location folder)과 폴더에 쓴 결과 파일(outputs.path)의 경로,
+ * digest, 바이트 수와 그 작업, 그 작업의 원래 작업(보관 작업이면). 마이그레이션 12 앞의 파일이나 저장소가 아니면 빈 목록이다. 작업 묶음을 가져올 때
+ * folder/ 의 어느 항목을 풀지 정한다(transfer.ts). 파일의 값은 믿지 않으므로 경로의 모양은 부르는 쪽이 본다.
+ */
+export function sqliteFolderRecords(file: string): SqliteFolderRecord[] {
+  let db: Database.Database;
+  try {
+    db = new Database(file, { readonly: true, fileMustExist: true });
+  } catch {
+    return [];
+  }
+  try {
+    const columns = (table: string) => new Set((db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name));
+    const [files, outputs, documents] = [columns('files'), columns('outputs'), columns('documents')];
+    if (!files.has('location') || !outputs.has('path')) return [];
+    const archive = documents.has('archive_of') ? 'CASE WHEN d.archive_of IN (SELECT id FROM documents) THEN d.archive_of END' : 'NULL';
+    const rows = db
+      .prepare(
+        `SELECT f.document AS document, ${archive} AS archive_of, f.path AS path, f.digest AS digest, f.bytes AS bytes FROM files f JOIN documents d ON d.id = f.document
+         WHERE f.location = 'folder' AND f.path IS NOT NULL
+         UNION ALL
+         SELECT o.document, ${archive}, o.path, o.digest, o.bytes FROM outputs o JOIN documents d ON d.id = o.document WHERE o.path IS NOT NULL`,
+      )
+      .all() as Array<{ document: unknown; archive_of: unknown; path: unknown; digest: unknown; bytes: unknown }>;
+    return rows
+      .filter((r) => typeof r.document === 'string' && typeof r.path === 'string' && typeof r.digest === 'string')
+      .map((r) => ({ document: r.document as string, archiveOf: typeof r.archive_of === 'string' ? r.archive_of : null, path: r.path as string, digest: r.digest as string, bytes: Number(r.bytes) }));
+  } catch {
+    return [];
+  } finally {
+    db.close();
+  }
+}
+
 export async function openSqlite(file: string, options: StorageOptions = {}): Promise<Storage> {
   const db = new Database(file, { timeout: options.busyTimeoutMs ?? 5000 });
   // 큰 파일의 원본은 SQLite 파일마다의 폴더에 둔다(aic.sqlite 면 large-files, 아니면 <파일 이름>.large-files). 메모리 DB 는 임시 폴더다(large-files.ts)

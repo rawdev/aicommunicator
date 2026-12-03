@@ -38,6 +38,7 @@ import { ExternalConnections, type ExternalConnectRequest, type ExternalDisconne
 import { Links } from '../link/links.ts';
 import { Relays } from '../link/relay.ts';
 import { WorkFiles } from '../files/files.ts';
+import { verifiedStream } from '../files/folder.ts';
 import { dataMediaType } from '../files/merge.ts';
 import { exportSample, Manuals } from '../manual/manual.ts';
 import { buildMcpServer } from '../mcp/mcp.ts';
@@ -52,7 +53,18 @@ import { newAiConnection, startGuideView, type AiConnection, type SessionHooks }
 import { StorageUnavailableError } from '../store/routing.ts';
 import { StorageRequestError, type LoginInput, type StorageCatalog } from '../store/storages.ts';
 import { StoreBusyError, type ParticipantRow } from '../store/store.ts';
-import { exportStorage, exportWork, exportWorkBundle, importStorage, TransferError, type ExportBundleResult, type ExportWorkResult, type FolderOutputOpener } from '../store/transfer.ts';
+import {
+  exportStorage,
+  exportWork,
+  exportWorkBundle,
+  importStorage,
+  TransferError,
+  type ExportBundleResult,
+  type ExportWorkResult,
+  type FolderFileOpener,
+  type FolderOutputOpener,
+  type ImportFolder,
+} from '../store/transfer.ts';
 import { Switches } from '../switch/switch.ts';
 import { Undos } from '../undo/undo.ts';
 import { WorkStarts } from '../workstart/workstart.ts';
@@ -506,6 +518,8 @@ export function startCoreServer(opts: {
           // 큰 파일의 원본은 저장소 파일에 들지 않는다(SQLite 의 large-files 폴더, PostgreSQL 의 large_files 표). 그 수를 알린다
           'x-aic-large-originals': String(r.largeOriginals.files),
           'x-aic-large-originals-bytes': String(r.largeOriginals.bytes),
+          // 작업 폴더의 파일은 저장소 파일에 들지 않는다(work-folder.md 10절 3번). 그 수를 알린다
+          'x-aic-folder-left': String(r.folderFiles),
           'x-content-type-options': 'nosniff',
           'cache-control': 'no-store',
           'content-security-policy': DOWNLOAD_CSP,
@@ -514,15 +528,27 @@ export function startCoreServer(opts: {
         return undefined;
       }
       await saveBody(req, file);
+      // 묶음의 작업 폴더 파일(folder/)은 작업 폴더를 쓰는 저장소(SQLite)에 가져올 때 새 작업의 기본 폴더에 푼다(work-folder.md 10절 2번). 임시 폴더는
+      // data 폴더 안에 두고, 가져온 뒤 그 작업의 폴더 자리로 옮겨 정한다. 서버 DB 저장소면 읽지 않는다
+      const folders = engine.workFolders;
+      const folder: ImportFolder | undefined =
+        folders && slot.kind === 'sqlite'
+          ? {
+              stage: () => folders.stageImport(),
+              place: async (staged, work) => (await folders.placeImported(starts.places.outerId(slot, work), staged)).folder,
+              discard: (staged) => folders.discardStaged(staged),
+            }
+          : undefined;
       // 받은 파일이 작업 묶음(zip)이면 그 안의 work.sqlite 를 이 임시 폴더 안에 풀어 가져온다(transfer.ts)
-      const result = await importStorage(slot.storage, file, { check: url.searchParams.get('check') === '1', tmpDir: dir }).catch(rethrowTransfer);
+      const result = await importStorage(slot.storage, file, { check: url.searchParams.get('check') === '1', tmpDir: dir, ...(folder ? { folder } : {}) }).catch(rethrowTransfer);
       if (!result.checked) {
         // 새 참여자는 모든 저장소에 넣는다(032 2.4절 4번). 이 컴퓨터에 없는 플러그인은 저장소를 더할 때와 같이 받는다(032 2.4절 10번)
         if (result.participants.added.length) await starts.places.ensureParticipants(result.participants.added as ParticipantRow[]);
         if (opts.storages) void opts.storages.onOpened(slot).then(() => broadcast('storages', ''), () => undefined);
         broadcast('storages', '');
       }
-      return json(res, 200, { ok: true, result: { ...result, works: result.works.map((w) => ({ ...w, id: starts.places.outerId(slot, w.id) })) } });
+      const placed = result.folder?.folders ? { folder: { ...result.folder, folders: result.folder.folders.map((f) => ({ ...f, work: starts.places.outerId(slot, f.work) })) } } : {};
+      return json(res, 200, { ok: true, result: { ...result, works: result.works.map((w) => ({ ...w, id: starts.places.outerId(slot, w.id) })), ...placed } });
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -685,20 +711,11 @@ export function startCoreServer(opts: {
    * 작업 하나 내보내기(032 35절, aic export <작업 id>, 화면의 작업 내보내기). 사람 키로만 받는다. 임시 폴더의 새 SQLite 파일에 그 작업과
    * 결과물을 옮기고 확인한 뒤 그 파일을 보내고 지운다. 가져오기는 전체 가져오기(/api/storages/<이름>/import)와 같다.
    * bundle 이면(?bundle=1, 화면과 aic export --out <이름>.zip) 그 파일과 안내 파일과 결과물 파일을 담은 zip 묶음을 보낸다(rawdev
-   * 2026-11-25). 묻지 않으면 지금처럼 SQLite 파일이다. 옛 aic 명령이 그대로 받는다.
+   * 2026-11-25). 묻지 않으면 지금처럼 SQLite 파일이다. 옛 aic 명령이 그대로 받는다. 묶음에 ?folder=1 이면(화면에서 고름, aic export --folder-files)
+   * 작업 폴더의 파일을 folder/ 에 넣는다(work-folder.md 10절 1번). SQLite 파일 하나에는 폴더의 파일이 들지 않고 그 수를 x-aic-folder-left 로 알린다.
    */
-  const handleWorkExport = async (res: http.ServerResponse, documentId: string, bundle: boolean, originals: boolean, withArchive = false, participant?: ParticipantId) => {
+  const handleWorkExport = async (res: http.ServerResponse, documentId: string, bundle: boolean, originals: boolean, withArchive = false, participant?: ParticipantId, withFolder = false) => {
     const { slot, inner } = starts.places.route(documentId);
-    // 작업 폴더에 쓴 결과 파일(work-folder.md 9절 3번)은 내려받기와 같이 폴더의 파일이나 기록으로 다시 만든 파일을 묶음의 outputs/ 에 넣는다. 이
-    // 작업의 것만이고, 함께 담는 보관 작업의 것은 넣지 않는다(묶음의 folder/ 는 2단계다)
-    const folderOutput: FolderOutputOpener = (doc, id) =>
-      doc !== inner || !participant
-        ? null
-        : async () => {
-            const f = await concepts.outputFile({ documentId, participant, tool: { name: 'host' } }, id);
-            if (!f) throw new AicError('TARGET_NOT_FOUND', `Output ${id} could not be read, so the bundle was not made`);
-            return Buffer.isBuffer(f.body) ? Readable.from([f.body]) : f.body;
-          };
     // 원래 작업과 함께 그 보관 작업을 담는다(032 43.3절 4번, 묶음만). 같은 저장소의 보관 작업만 한 파일에 담고, 다른 저장소면 담지 않고 알린다
     let archive: 'none' | 'included' | 'other_storage' = 'none';
     const also: string[] = [];
@@ -712,11 +729,46 @@ export function startCoreServer(opts: {
         } else archive = 'other_storage';
       }
     }
+    // 묶음 안의 작업 id(저장소 안의 id)를 코어 밖 id 로. 이 작업과 함께 담는 보관 작업만이다
+    const outerOf = (doc: string) => (doc === inner || also.includes(doc) ? starts.places.outerId(slot, doc) : null);
+    // 작업 폴더에 쓴 결과 파일(work-folder.md 9절 3번)은 내려받기와 같이 폴더의 파일이나 기록으로 다시 만든 파일을 묶음의 outputs/ 에 넣는다. 함께 담는
+    // 보관 작업의 것도 넣는다(보관 작업은 원래 작업의 폴더를 쓴다, work-folder.md 12절)
+    const folderOutput: FolderOutputOpener = (doc, id) => {
+      const outer = outerOf(doc);
+      if (!outer || !participant) return null;
+      return async () => {
+        const f = await concepts.outputFile({ documentId: outer, participant, tool: { name: 'host' } }, id);
+        if (!f) throw new AicError('TARGET_NOT_FOUND', `Output ${id} could not be read, so the bundle was not made`);
+        return Buffer.isBuffer(f.body) ? Readable.from([f.body]) : f.body;
+      };
+    };
+    // 작업 폴더의 파일(?folder=1, work-folder.md 10절 1번). 그 작업의 이 컴퓨터의 폴더에서 기록과 견주어 같은 파일만 넣는다. 읽는 사이 바뀌면 묶음을
+    // 만들지 않는다. 견주기는 띠의 어긋남을 바꾸지 않는다(내보내기는 지켜보는 일이 아니다)
+    const folders = engine.workFolders;
+    const folderFiles: FolderFileOpener | undefined =
+      withFolder && folders
+        ? async (rec) => {
+            const outer = outerOf(rec.document);
+            if (!outer || !(await folders.usesFolder(outer))) return null;
+            try {
+              const set = await folders.folderOf(outer);
+              if (!set) return null;
+              const real = await folders.realFolder(set);
+              const w = { kind: rec.kind, id: rec.id, fileName: path.posix.basename(rec.path), path: rec.path, digest: rec.digest, bytes: rec.bytes, commit: null };
+              const found = await folders.check(outer, real, w, false);
+              if (found.state !== 'ok') return null;
+              return async () => verifiedStream(found.file, rec.digest, rec.path);
+            } catch (e) {
+              if (e instanceof AicError) return null;
+              throw e;
+            }
+          }
+        : undefined;
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-transfer-'));
     const file = path.join(dir, bundle ? 'work.zip' : 'work.sqlite');
     try {
-      const r: ExportWorkResult & Partial<Pick<ExportBundleResult, 'outputs' | 'skipped' | 'tooLarge' | 'reduced' | 'originals'>> = bundle
-        ? await exportWorkBundle(slot.storage!, inner, file, { tmpDir: dir, originals, also, folderOutput }).catch(rethrowTransfer)
+      const r: ExportWorkResult & Partial<Pick<ExportBundleResult, 'outputs' | 'skipped' | 'tooLarge' | 'reduced' | 'originals' | 'folder'>> = bundle
+        ? await exportWorkBundle(slot.storage!, inner, file, { tmpDir: dir, originals, also, folderOutput, ...(folderFiles ? { folderFiles } : {}) }).catch(rethrowTransfer)
         : await exportWork(slot.storage!, inner, file).catch(rethrowTransfer);
       const day = new Date().toISOString().slice(0, 10).replaceAll('-', '');
       const fileName = `aic-${fileNamePart(r.title)}-${day}.${bundle ? 'zip' : 'sqlite'}`;
@@ -739,6 +791,10 @@ export function startCoreServer(opts: {
         // 줄은 원본이 있다고 하는데 이 저장소에 원본이 없어 담지 못한 큰 파일의 수(원본 없이 옮긴 저장소). 담기를 골랐든 아니든 싣는다
         'x-aic-originals-missing': String(r.largeOriginalsMissing),
         ...(r.outputs ? { 'x-aic-reduced': String(r.reduced ?? 0), 'x-aic-too-large': String(r.tooLarge ?? 0) } : {}),
+        // 작업 폴더의 파일(work-folder.md 10절). 묶음의 folder/ 에 넣은 수와 넣기로 했지만 폴더에 없거나 달라 넣지 못한 수, 넣지 않은 수(SQLite 파일
+        // 하나로 내보내면 늘 넣지 않는다)
+        ...(r.folder ? { 'x-aic-folder': String(r.folder.included), 'x-aic-folder-skipped': String(r.folder.skipped) } : {}),
+        'x-aic-folder-left': String(r.folderFiles),
         'x-content-type-options': 'nosniff',
         'cache-control': 'no-store',
         'content-security-policy': DOWNLOAD_CSP,
@@ -982,7 +1038,15 @@ export function startCoreServer(opts: {
     if (we) {
       if (req.method !== 'GET') return json(res, 405, { error: 'GET' });
       if (await isAi(participant)) return json(res, 403, { error: 'The person exports a work on the screen or with aic export' });
-      return handleWorkExport(res, decodeURIComponent(we[1]), url.searchParams.get('bundle') === '1', url.searchParams.get('originals') === '1', url.searchParams.get('archive') === '1', participant);
+      return handleWorkExport(
+        res,
+        decodeURIComponent(we[1]),
+        url.searchParams.get('bundle') === '1',
+        url.searchParams.get('originals') === '1',
+        url.searchParams.get('archive') === '1',
+        participant,
+        url.searchParams.get('folder') === '1',
+      );
     }
     // 예제 내보내기(037 5.2절, aic export-sample). 사람 키로만 받는다. 참여자 이름과 연결 정의, 비밀값은 내보내기가 뺀다.
     const ex = /^\/api\/documents\/([^/]+)\/sample$/.exec(url.pathname);
@@ -1016,7 +1080,8 @@ export function startCoreServer(opts: {
     // - GET .../folder: 이 컴퓨터의 폴더, 기본 폴더, 폴더가 필요한지, 지금 알고 있는 어긋남과 고를 수 있는 것(FolderView)
     // - POST .../folder { path }: 폴더를 정한다. 파일은 옮기지 않고 기록된 파일을 견준 수를 답한다
     // - POST .../folder/resolve { kind: file | output, id, action: accept | restore | remake }
-    const fo = /^\/api\/documents\/([^/]+)\/folder(?:\/(resolve))?$/.exec(url.pathname);
+    // - POST .../folder/export-files: DB 의 원본을 폴더의 aic-files/ 에 꺼내 쓰고 그 줄을 폴더의 파일로 바꾼다(11절 2번, aic folder --export-files)
+    const fo = /^\/api\/documents\/([^/]+)\/folder(?:\/(resolve|export-files))?$/.exec(url.pathname);
     if (fo) {
       if (await isAi(participant)) return json(res, 403, { error: 'The person handles the work folder on the screen or with aic folder. The AI sets it with set_work_folder only when the person asks' });
       const fctx: RequestContext = { documentId: decodeURIComponent(fo[1]), participant, tool: { name: 'host' } };
@@ -1027,6 +1092,7 @@ export function startCoreServer(opts: {
         return json(res, 200, { ok: true, ...(await workFiles.setFolder(fctx, b.path)) });
       }
       if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
+      if (fo[2] === 'export-files') return json(res, 200, { ok: true, ...(await workFiles.exportFiles(fctx)) });
       const b = (await body(req)) as { kind?: unknown; id?: unknown; action?: unknown };
       const id = typeof b.id === 'string' ? b.id : '';
       if (b.kind === 'file' && b.action === 'accept') return json(res, 200, { ok: true, ...(await workFiles.acceptFile(fctx, id)) });

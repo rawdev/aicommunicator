@@ -15,8 +15,11 @@ async function failure(res: Response, what: string): Promise<Error> {
   return new Error(`${what}: ${body.summary ?? body.error ?? `the core answered ${res.status}`}`);
 }
 
-/** 그 저장소의 작업물을 모두 out 파일로 받는다. 파일이 있으면 덮어쓰지 않는다. 받다 실패하면 쓰던 파일을 지운다. */
-export async function exportViaCore(url: string, key: string, storage: string, out: string): Promise<{ file: string; works: number; bytes: number; largeOriginals: number }> {
+/**
+ * 그 저장소의 작업물을 모두 out 파일로 받는다. 파일이 있으면 덮어쓰지 않는다. 받다 실패하면 쓰던 파일을 지운다. folderLeft 는 파일에 들지 않은 작업
+ * 폴더의 파일 수다(work-folder.md 10절 3번, 옛 코어는 이 머리가 없어 0).
+ */
+export async function exportViaCore(url: string, key: string, storage: string, out: string): Promise<{ file: string; works: number; bytes: number; largeOriginals: number; folderLeft: number }> {
   if (fs.existsSync(out)) throw new Error(`${out} already exists. It is not overwritten. Give another name`);
   const res = await fetch(`${url}/api/storages/${encodeURIComponent(storage)}/export`, { headers: { authorization: `Bearer ${key}` } });
   // 거절은 JSON 으로 온다
@@ -28,7 +31,13 @@ export async function exportViaCore(url: string, key: string, storage: string, o
     throw e;
   }
   // 큰 파일의 원본은 저장소 파일에 들지 않는다. 옛 코어는 이 머리가 없다(0)
-  return { file: out, works: Number(res.headers.get('x-aic-works') ?? 0), bytes: fs.statSync(out).size, largeOriginals: Number(res.headers.get('x-aic-large-originals') ?? 0) };
+  return {
+    file: out,
+    works: Number(res.headers.get('x-aic-works') ?? 0),
+    bytes: fs.statSync(out).size,
+    largeOriginals: Number(res.headers.get('x-aic-large-originals') ?? 0),
+    folderLeft: Number(res.headers.get('x-aic-folder-left') ?? 0),
+  };
 }
 
 /**
@@ -37,19 +46,37 @@ export async function exportViaCore(url: string, key: string, storage: string, o
  * 파일(work.sqlite), 결과물 파일(outputs/)을 담은 zip 묶음을 받고(rawdev 2026-11-25), 아니면 지금처럼 SQLite 파일이다. outputs 와
  * skipped 는 묶음에 넣은 결과물 파일과 내용이 없어 넣지 못한 결과물의 수다. originals 면 묶음에 큰 파일의 원본(originals/)을 넣는다(rawdev
  * 2026-11-25). originalsIncluded 와 originalsLeft 는 넣은 원본과 원본이 있지만 넣지 않은 수다. originalsMissing 은 줄은 원본이 있다고 하는데
- * 코어의 저장소에 원본이 없어 담지 못한 수다(옛 코어는 이 머리가 없어 0).
+ * 코어의 저장소에 원본이 없어 담지 못한 수다(옛 코어는 이 머리가 없어 0). folderFiles 면 묶음에 작업 폴더의 파일(folder/)을 넣는다(work-folder.md
+ * 10절 1번). folderIncluded, folderSkipped, folderLeft 는 넣은 수, 폴더에 없거나 기록과 달라 넣지 못한 수, 넣지 않은 수다(SQLite 파일 하나에는 늘
+ * 들지 않는다).
  */
 export async function exportWorkViaCore(
   url: string,
   key: string,
   document: string,
   out: string,
-  opts: { originals?: boolean } = {},
-): Promise<{ file: string; title: string; blobs: number; missing: number; bytes: number; bundle: boolean; outputs: number; skipped: number; originalsIncluded: number; originalsLeft: number; originalsMissing: number }> {
+  opts: { originals?: boolean; folderFiles?: boolean } = {},
+): Promise<{
+  file: string;
+  title: string;
+  blobs: number;
+  missing: number;
+  bytes: number;
+  bundle: boolean;
+  outputs: number;
+  skipped: number;
+  originalsIncluded: number;
+  originalsLeft: number;
+  originalsMissing: number;
+  folderIncluded: number;
+  folderSkipped: number;
+  folderLeft: number;
+}> {
   if (fs.existsSync(out)) throw new Error(`${out} already exists. It is not overwritten. Give another name`);
   const bundle = /\.zip$/i.test(out);
   if (opts.originals && !bundle) throw new Error('Originals of large files go only into a zip bundle. Give --out a .zip name');
-  const query = bundle ? `?bundle=1${opts.originals ? '&originals=1' : ''}` : '';
+  if (opts.folderFiles && !bundle) throw new Error('Files of the work folder go only into a zip bundle. Give --out a .zip name');
+  const query = bundle ? `?bundle=1${opts.originals ? '&originals=1' : ''}${opts.folderFiles ? '&folder=1' : ''}` : '';
   const res = await fetch(`${url}/api/documents/${encodeURIComponent(document)}/export${query}`, { headers: { authorization: `Bearer ${key}` } });
   // 거절은 JSON 으로 온다. 작업 내보내기를 모르는 옛 코어는 404 다
   if (res.status === 404) throw new Error('Could not export: the running core does not know how to export a work. Restart the core and try again (aic stop, aic start)');
@@ -75,6 +102,9 @@ export async function exportWorkViaCore(
     originalsIncluded: Number(res.headers.get('x-aic-originals') ?? 0),
     originalsLeft: Number(res.headers.get('x-aic-originals-left') ?? 0),
     originalsMissing: Number(res.headers.get('x-aic-originals-missing') ?? 0),
+    folderIncluded: Number(res.headers.get('x-aic-folder') ?? 0),
+    folderSkipped: Number(res.headers.get('x-aic-folder-skipped') ?? 0),
+    folderLeft: Number(res.headers.get('x-aic-folder-left') ?? 0),
   };
 }
 
@@ -107,5 +137,12 @@ export function importLines(r: ImportResult, storage: string): string[] {
   lines.push(`Adds ${r.blobs.added} blob(s) and reuses ${r.blobs.reused} that already exist. Access keys are not imported.`);
   if (r.originals?.stored) lines.push(`${r.checked ? 'Will unpack' : 'Unpacked'} ${r.originals.stored} original(s) of large files from the bundle into this storage.`);
   if (r.originals?.missing) lines.push(`${r.originals.missing} large file(s) came without originals, so they ${r.checked ? 'will be' : 'were'} recorded as having no original. A reduced image is used if there is one.`);
+  // 묶음의 작업 폴더 파일(folder/, work-folder.md 10절 2번)
+  if (r.folder) {
+    if (r.checked) lines.push(`Will put ${r.folder.files} file(s) of the work folder (${(r.folder.bytes / 1024 / 1024).toFixed(1)}MB) in the work folder of the new work.`);
+    for (const f of r.folder.folders ?? []) lines.push(`Put ${r.folder.files} file(s) of the work folder in ${f.path}, the work folder of ${f.work} on this computer.`);
+    if (r.folder.skipped) lines.push(`${r.folder.skipped} entr${r.folder.skipped === 1 ? 'y' : 'ies'} in folder/ ${r.checked ? 'will be' : 'were'} left out because the work does not record them.`);
+    if (r.folder.error) lines.push(`The work was added, but its work folder could not be set: ${r.folder.error}. Set it with aic folder <work id> <folder>.`);
+  }
   return lines;
 }
