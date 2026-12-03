@@ -500,7 +500,7 @@ export const OPERATIONS: Record<string, Handler> = {
     const wants = m.wants.filter((w) => w.c.source === r.id);
     for (const w of wants) e.remove(w.id, 'want');
     e.remove(r.id, 'source');
-    return { changes: e.changes(), summary: `Removed source ${sourceLabel(m, r.id)}${using.length ? ` with ${many(using.length, 'clip')}` : ''}, ${many(frames.length, 'frame')} and ${many(wants.length, 'frame request')}. The file ${(r.content as SourceContent).file} stays in the work folder` };
+    return { changes: e.changes(), summary: `Removed source ${sourceLabel(m, r.id)}${using.length ? ` with ${many(using.length, 'clip')}` : ''}, ${many(frames.length, 'frame')} and ${many(wants.length, 'frame request')}. The file ${(r.content as SourceContent).file} stays with the work` };
   },
 
   'track.add': (s, input, id, ctx) => {
@@ -1113,7 +1113,7 @@ export const OPERATIONS: Record<string, Handler> = {
     if ((input.frame === undefined) === (input.frames === undefined)) throw new Reject('INVALID_INPUT', 'Give frame (one id) or frames (a list of ids)');
     const ids = input.frames !== undefined ? idList(input.frames, 'frames', MAX_FRAMES) : [need(s, input.frame, 'frame', 'frame').id];
     for (const x of ids) need(s, x, 'frame', 'frames');
-    return { changes: ids.map((x) => ({ id: x, type: 'frame', after: null })), summary: `Removed ${many(ids.length, 'frame')}. The picture files stay in the work folder` };
+    return { changes: ids.map((x) => ({ id: x, type: 'frame', after: null })), summary: `Removed ${many(ids.length, 'frame')}. The picture files stay with the work` };
   },
 
   'render.set': (s, input, id) => {
@@ -1151,11 +1151,11 @@ export const OPERATIONS: Record<string, Handler> = {
     const notes: string[] = [];
     if (!screen && (width !== m.p.width || height !== m.p.height || fps !== m.p.fps)) notes.push(`the output settings are ${m.p.width}x${m.p.height} at ${fmt(m.p.fps)} fps`);
     if (!screen && Math.abs(duration - m.length) > 1 / m.p.fps + 0.0005) notes.push(`the timeline is ${sec(m.length)} long`);
-    const old = m.render && m.render.c.file !== file ? `. The previous file ${m.render.c.file} stays in the work folder` : '';
+    const old = m.render && m.render.c.file !== file ? `. The previous file ${m.render.c.file} stays with the work` : '';
     const sound = audio === 'none' ? ', no sound' : audio ? `, ${audio === 'aac' ? 'AAC' : 'Opus'} sound` : '';
     return {
       changes,
-      summary: `Recorded the finished mp4 ${file}, made by ${screen ? "the person's screen" : 'you'}: ${width}x${height} at ${fmt(fps)} fps, ${sec(duration)}${sound}. ${digest === now ? 'It matches the current edit' : 'It was made from an older edit, so it is out of date'}${notes.length ? `. Note: ${notes.join('; ')}` : ''}${old}${screen ? '' : '. Tell the person where the file is (full_path from add_file)'}`,
+      summary: `Recorded the finished mp4 ${file}, made by ${screen ? "the person's screen" : 'you'}: ${width}x${height} at ${fmt(fps)} fps, ${sec(duration)}${sound}. ${digest === now ? 'It matches the current edit' : 'It was made from an older edit, so it is out of date'}${notes.length ? `. Note: ${notes.join('; ')}` : ''}${old}${screen ? '' : '. Tell the person the file is ready: they can save it with the download icon, and give the full_path from add_file when it had one'}`,
     };
   },
 
@@ -1163,7 +1163,7 @@ export const OPERATIONS: Record<string, Handler> = {
     onlyKeys(input, [], 'render.clear');
     const m = buildModel(s);
     if (!m.render) throw new Reject('INVALID_STATE', 'No finished mp4 is recorded, so there is nothing to clear');
-    return { changes: [{ id: m.render.id, type: 'render', after: null }], summary: `Removed the record of the finished mp4 (${m.render.c.file}). The file stays in the work folder` };
+    return { changes: [{ id: m.render.id, type: 'render', after: null }], summary: `Removed the record of the finished mp4 (${m.render.c.file}). The file stays with the work` };
   },
 };
 

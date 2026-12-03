@@ -2739,7 +2739,7 @@ async function shareSelection() {
 // ---- 완성 mp4(10절, 13절) ----
 // 미리 보기와 같은 계산(composeAt, drawFrame, audioAt)으로 장면 k 를 그 시작 시각 vcFrameTime(k, fps) 에 그려 WebCodecs 로 H.264 를 만들고,
 // 소리는 48kHz 두 채널로 섞어 AAC(이 브라우저에 없으면 Opus)로 만든다. 원본은 mp4 도구(mp4Open, mp4ReadSamples)로 Blob 의 필요한 곳만 읽어
-// VideoDecoder 와 AudioDecoder 로 푼다. 다 만든 Blob 은 addFile 로 작업의 파일이 되고(작업 폴더의 aic-files/) render.set 으로 적는다.
+// VideoDecoder 와 AudioDecoder 로 푼다. 다 만든 Blob 은 addFile 로 작업의 파일이 되고(어디에 두는지는 AIC 가 크기로 정한다) render.set 으로 적는다.
 // 사람은 downloadFile 로 받는다. 빠르기는 소리의 높이도 바꾼다(그냥 빠르게 읽는다. 높이를 지키지 않는다).
 
 const canDownload = () => Boolean(caps.files) && caps.files.download === true;

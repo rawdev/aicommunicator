@@ -89,10 +89,10 @@ Each capture is one of your changes, so Ctrl+Z right after a capture can undo it
 1. Press **Make MP4** (the film icon). A bar under the icons shows how far it is: percent, frames done and the time left. **Cancel** stops it.
 2. While it is being made you can still watch and point, but adding videos, marks, sending to the AI, undo and frame capture wait until it is done.
 3. Your screen draws every frame with the same computation as the preview and encodes H.264 video. The sound is mixed at 48 kHz in stereo and encoded as AAC (as Opus if your browser cannot make AAC). If nothing in the edit can be heard, the file has no sound. A clip played faster or slower also sounds higher or lower.
-4. When it is done, the file is kept with the work, in `aic-files/` of the work folder, named after the work. Press **Download** (or the download icon) to save it on your computer.
+4. When it is done, the file is kept with the work, named after the work. Press **Download** (or the download icon) to save it on your computer.
 5. The note in the top row says whether the mp4 matches the current edit. When you or the AI change the edit, it says the MP4 is out of date; press Make MP4 again.
 
-The AI can also make the mp4 itself with ffmpeg if it has a shell. It puts the file in the work folder, records it, and tells you where it is. Such a file matches the preview only as far as the AI copied the edit, so the button on your screen is the surer way.
+The AI can also make the mp4 itself with ffmpeg if it has a shell. It adds the file to the work, records it, and tells you it is ready. You save it with the download icon as well. Such a file matches the preview only as far as the AI copied the edit, so the button on your screen is the surer way.
 
 Limits: one file can be up to the work's file limit (1 GB); if the mp4 would be larger, making stops and says so. Videos must be mp4 or mov (webm cannot be used for the finished file). Making needs WebCodecs: it works in current Edge and Chrome when AIC is opened at `localhost` or `127.0.0.1`. Where it is not available, the top row says "MP4 cannot be made in this browser" instead of showing the button.
 
@@ -117,7 +117,7 @@ The person's frames reach the AI after it takes in the person's changes (an oper
 
 | What you see | What to do |
 | --- | --- |
-| A clip shows a gray box with a cross and "File missing" or "File changed outside AIC" | The video in the work folder was moved, deleted or changed by another program. Use the bar at the top of the AIC screen to restore it or accept the change. The screen reads it again on the next change |
+| A clip shows a gray box with a cross and "File missing" or "File changed outside AIC" | A large video kept in the work folder was moved, deleted or changed by another program. Use the bar at the top of the AIC screen to restore it or accept the change. The screen reads it again on the next change |
 | The AI says it has no frame of a moment | Keep the work open on your screen; it fills frame requests while it is open |
 | The AI cannot find a new frame | It must take in your changes first. It does that with an operation without steps |
 | A transition makes the end of a clip stand still | The source has nothing more past the clip's end. Ask the AI to trim the clips to make room, or to shorten the transition |

@@ -514,7 +514,7 @@ await step('AI 가 ffmpeg 로 만든 mp4 를 작업 폴더에 두고 add_file �
   if (added.file.bytes > engine.fileLimits.largeBytes) assert.ok(added.file.full_path, 'add_file 의 답에 full_path');
   else assert.deepEqual([added.file.location, added.file.full_path], ['db', undefined], 'DB 로 가져온 작은 파일');
   const res = await aiApply([{ op: 'render.set', input: { file: added.file.id, by: 'ai', width: 1280, height: 720, fps: 30, duration: 2.5, audio: 'aac' } }]);
-  assert.match(res.summary ?? JSON.stringify(res), /Recorded the finished mp4 file-\d+, made by you: 1280x720 at 30 fps, 2\.5s, AAC sound\. It matches the current edit\. The previous file file-\d+ stays in the work folder\. Tell the person where the file is/);
+  assert.match(res.summary ?? JSON.stringify(res), /Recorded the finished mp4 file-\d+, made by you: 1280x720 at 30 fps, 2\.5s, AAC sound\. It matches the current edit\. The previous file file-\d+ stays with the work\. Tell the person the file is ready: they can save it with the download icon/);
   const text = (await reads.readConcept(ai, null)).text;
   assert.match(text, /Finished mp4 \(rd1\)( \*)?: file file-\d+ \(ai-made\.mp4, \d+ bytes\).* made by you \(the AI\) with your own tools from the edit text: it matches the preview only as far as you reproduced the edit\. UP TO DATE/);
   await waitFor(() => frame(`(document.querySelector('#bar .mp4').getAttribute('title') || '').includes('made by the AI')`), '화면이 AI 가 만든 파일이라 알림');
