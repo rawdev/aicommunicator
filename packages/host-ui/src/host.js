@@ -3548,6 +3548,169 @@ function renderUpdates() {
   updateLineEl.hidden = false;
 }
 
+// ---- 사용 통계 보내기(rawdev 2026-12-03, registry.md 6절) ----
+// 위쪽 줄의 아이콘 버튼 하나다. 처음에 꺼져 있다. 누르면 창이 열린다. 꺼져 있으면 다음에 보낼 보고의 JSON 그대로와 [보내기], [취소] 를 보이고,
+// 사람이 [보내기] 를 눌러야 켜진다. 켜져 있으면 마지막으로 보낸 보고(때와 JSON), 다음 보고, [끄기] 를 보인다. 숫자를 모아 두는 파일의 경로도
+// 보인다. 읽기와 켜고 끄기는 사람 키만 받는 GET, POST /api/usage-stats 다. AI 는 켜지 못한다. 읽지 못하면(옛 코어) 버튼을 숨긴다.
+const statsBtn = document.getElementById('statsOpen');
+const statsDialog = document.getElementById('statsDialog');
+const statsBody = document.getElementById('statsBody');
+let statsState = null; // GET /api/usage-stats 의 답
+let statsBusy = false;
+let statsError = '';
+let statsSeq = 0;
+
+const STATS_FORCED_OFF = () => t('환경 변수 AIC_NO_STATS 로 꺼 두어 켤 수 없습니다. 모으지도 보내지도 않습니다.');
+
+async function refreshStats() {
+  const mine = ++statsSeq;
+  let r = null;
+  try {
+    r = await api('/api/usage-stats');
+  } catch {
+    // 옛 코어이거나 읽지 못했다
+  }
+  if (mine !== statsSeq) return;
+  statsState = r && r.ok !== false && typeof r.on === 'boolean' ? r : null;
+  renderStatsButton();
+  renderStatsPrompt();
+  if (!statsDialog.hidden) renderStats();
+}
+
+// 처음 화면의 사용 통계 안내(rawdev 2026-12-03 "aic page를 처음 실행할때 통계 보내기 꺼진채로 page 띄워줘"). 위쪽 줄 아래의 얇은 띠이고 작업을
+// 가리지 않는다. 코어가 ask 를 줄 때만 보인다. 꺼져 있고, [다시 보지 않기] 를 누르지 않았고, 이 코어가 켜진 동안 닫지 않았을 때다. [켜기] 는 위쪽
+// 줄의 버튼과 같은 창(보낼 JSON 을 보이고 [보내기], [취소])을 연다. 띠의 어느 버튼도 사용 통계를 켜지 않는다. [나중에] 와 [켜기] 는 이 코어가 켜진
+// 동안만 닫고, [다시 보지 않기] 는 코어가 usage-stats.json 에 적는다
+const statsPromptEl = document.getElementById('statsPrompt');
+let statsPromptClosed = false; // 이 화면에서 닫았다. 코어에 알리지 못해도 다시 보이지 않는다
+
+function renderStatsPrompt() {
+  if (!statsState?.ask || statsState.on || statsPromptClosed) {
+    statsPromptEl.hidden = true;
+    statsPromptEl.replaceChildren();
+    return;
+  }
+  statsPromptEl.replaceChildren(
+    h('span', { class: 'stats-switch', role: 'img', 'aria-label': t('사용 통계 보내기: 꺼짐') }, h('span', { class: 'track', 'aria-hidden': 'true' }), t('꺼짐')),
+    h('span', { class: 'text' }, t('사용 통계 보내기가 꺼져 있습니다. 켜 주시면 어떤 플러그인이 실제로 쓰이는지 알 수 있어 AIC 와 플러그인을 유지하고 고치는 데 도움이 됩니다. 보내는 것은 플러그인 id 와 버전, 화면을 연 횟수, aicommunicator 버전, 운영체제, AI 앱 이름뿐이고 작업의 내용은 보내지 않습니다. [켜기] 를 누르면 보낼 JSON 을 먼저 보여 드립니다.')),
+    button(t('켜기'), () => answerStatsPrompt('later', true), 'btn primary', { 'data-stats-prompt': 'on' }),
+    button(t('나중에'), () => answerStatsPrompt('later'), 'btn', { 'data-stats-prompt': 'later' }),
+    button(t('다시 보지 않기'), () => answerStatsPrompt('never'), 'btn', { 'data-stats-prompt': 'never' }),
+  );
+  statsPromptEl.hidden = false;
+}
+
+/** 띠를 닫고 코어에 알린다. open 이면 위쪽 줄의 버튼과 같은 창을 연다(켜는 것은 그 창의 [보내기] 다). */
+async function answerStatsPrompt(answer, open = false) {
+  statsPromptClosed = true;
+  renderStatsPrompt();
+  if (open) openStats();
+  try {
+    const r = await api('/api/usage-stats', { method: 'POST', body: JSON.stringify({ prompt: answer }) });
+    if (r.ok === false) throw new Error(refusalText(r));
+  } catch (e) {
+    setStatus(e.message, true);
+  }
+}
+
+/** 버튼의 이름에 켜졌는지를 넣는다. 켜져 있으면 강조색이다(index.html 의 data-stats). */
+function renderStatsButton() {
+  const s = statsState;
+  statsBtn.hidden = !s;
+  if (!s) return;
+  const label = s.forcedOff ? t('사용 통계 보내기: AIC_NO_STATS 로 꺼짐') : s.on ? t('사용 통계 보내기: 켜짐') : t('사용 통계 보내기: 꺼짐');
+  statsBtn.setAttribute('title', label);
+  statsBtn.setAttribute('aria-label', label);
+  statsBtn.setAttribute('data-stats', s.forcedOff ? 'forced' : s.on ? 'on' : 'off');
+}
+
+/** 보고를 사이트에 보내는 JSON 그대로 보인다. 글 노드로만 그린다. */
+const statsJson = (report, kind) => h('pre', { class: 'stats-json', 'data-stats-json': kind }, JSON.stringify(report, null, 2));
+
+function renderStats() {
+  const s = statsState;
+  const parts = [];
+  if (statsError) parts.push(h('p', { class: 'pl-notice', role: 'alert' }, statsError));
+  const close = button(t('닫기'), closeStats, 'btn', { disabled: statsBusy, 'data-stats-action': 'close' });
+  if (!s) {
+    statsBody.replaceChildren(...parts, h('p', { class: 'empty' }, t('불러오는 중')), h('div', { class: 'actions' }, close));
+    return;
+  }
+  const fileLine = h('p', { class: 'meta', 'data-stats-file': '' }, t('보내기 전의 숫자와 마지막으로 보낸 보고는 이 컴퓨터의 파일에 있습니다: {file}', { file: s.file }));
+  if (s.forcedOff) {
+    parts.push(h('p', null, STATS_FORCED_OFF()), fileLine, h('div', { class: 'actions' }, close));
+  } else if (!s.on) {
+    parts.push(
+      h('p', null, t('켜면 UTC(세계 표준시) 날짜가 끝난 날의 보고를 하루에 한 번 {url} 로 보냅니다. 아래는 다음에 보낼 보고의 JSON 그대로입니다. 플러그인 화면을 열면 plugins 에, 연결한 AI 앱은 ai 에 더해집니다.', { url: s.url })),
+      statsJson(s.next, 'next'),
+      h('p', { class: 'meta' }, t('작업의 내용, 문서와 파일의 이름, 경로, 작업 id, 컴퓨터 id, 설치 id, 계정은 보내지 않습니다. 이 컴퓨터에서만 쓰는 플러그인은 적지 않습니다.')),
+      fileLine,
+      h(
+        'div',
+        { class: 'actions' },
+        button(t('보내기'), () => setStats(true), 'btn primary', { disabled: statsBusy, 'data-stats-action': 'on' }),
+        button(t('취소'), closeStats, 'btn', { disabled: statsBusy, 'data-stats-action': 'cancel' }),
+      ),
+    );
+  } else {
+    parts.push(
+      h('h3', null, t('마지막으로 보낸 보고')),
+      s.lastSent
+        ? [h('p', { class: 'meta' }, t('보낸 때: {at}', { at: whenText(s.lastSent.at) })), statsJson(s.lastSent.report, 'last')]
+        : h('p', { class: 'empty', 'data-stats-json': 'last' }, t('아직 보낸 보고가 없습니다.')),
+      h('h3', null, t('다음에 보낼 보고')),
+      h('p', { class: 'meta' }, t('{after} 뒤에 AIC 가 켜져 있으면 보냅니다.', { after: whenText(s.sendAfter) })),
+      statsJson(s.next, 'next'),
+      fileLine,
+      h('div', { class: 'actions' }, button(t('끄기'), () => setStats(false), 'btn danger', { disabled: statsBusy, 'data-stats-action': 'off' }), close),
+    );
+  }
+  statsBody.replaceChildren(...parts);
+}
+
+/** [보내기] 와 [끄기]. 사람 키로 POST 한다. 답으로 받은 상태를 그대로 그린다. */
+async function setStats(on) {
+  if (statsBusy) return;
+  statsBusy = true;
+  statsError = '';
+  renderStats();
+  try {
+    const r = await api('/api/usage-stats', { method: 'POST', body: JSON.stringify({ on }) });
+    if (r.ok === false) throw new Error(r.reason === 'stats_forced_off' ? STATS_FORCED_OFF() : refusalText(r));
+    statsSeq += 1;
+    statsState = r;
+    setStatus(on ? t('사용 통계를 켰습니다') : t('사용 통계를 껐습니다'));
+  } catch (e) {
+    statsError = e.message;
+  }
+  statsBusy = false;
+  renderStatsButton();
+  renderStatsPrompt();
+  renderStats();
+}
+
+function openStats() {
+  statsDialog.hidden = false;
+  statsError = '';
+  renderStats();
+  // 다음 보고는 열 때마다 새로 읽는다
+  refreshStats();
+}
+
+function closeStats() {
+  if (statsBusy) return;
+  statsDialog.hidden = true;
+}
+
+statsBtn.addEventListener('click', openStats);
+statsDialog.addEventListener('click', (ev) => {
+  if (ev.target === statsDialog) closeStats();
+});
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape' && !statsDialog.hidden) closeStats();
+});
+// ---- 사용 통계 보내기 끝 ----
+
 /**
  * 제안과 띠의 답. base 는 화면이 마지막으로 다시 읽고 그린 revision 이다(032 3.4절). 그 뒤의 AI 변경이 있으면 코어가
  * stale_view 로 돌려주고, 화면은 다시 읽어 그린 뒤 띠를 다시 보인다. 응답을 잃으면 같은 요청 id 로 한 번 더 보낸다.
@@ -5776,6 +5939,8 @@ const requiresText = (r) => {
 // [소개] 로 여는 플러그인 하나의 소개(rawdev 2026-11-25 "플러그인 제작자 정보와 소개 표시 기능도 추가해"). 만든 곳(maker)은 코어가
 // 정한다. 이름, 소개, 예, 라이선스, 제작자의 소개와 링크는 다른 사람이 쓴 글이라 글 노드로만 그린다. 주소는 링크로 만들지 않고 글로만
 // 보인다(rawdev 2026-11-25 "링크는 클릭가능하게 하지마"). 알림으로 막은 플러그인은 만든 곳과 알림만 보이고 올린 사람의 글은 보이지 않는다.
+// 등록 사이트의 그 플러그인 쪽은 누르면 새 탭으로 열리는 링크다(rawdev 2026-12-03). 주소는 코어가 만든 곳으로 정한 page 다(manager.ts 의
+// pluginPageUrl). 사이트에서 받아 설치한 것과 공식인 것에만 있고, 만든 곳을 확인할 수 없는 것과 알림으로 막은 것에는 없다.
 
 /** 목록의 meta 줄에 붙이는 짧은 만든 곳. */
 function makerLabel(m) {
@@ -5789,6 +5954,13 @@ function makerText(m) {
   if (m?.kind === 'official') return t('AIC 공식 플러그인');
   if (m?.kind === 'account') return t('등록 사이트 계정 {account} 이 올림 ({registry})', { account: m.account, registry: m.registry });
   return t('만든 곳을 확인할 수 없음 (id 의 앞부분: {account})', { account: m?.account ?? '' });
+}
+
+/** [소개] 의 등록 사이트 링크. 코어가 준 page 가 http(s) 주소일 때만 만든다. 이 화면의 주소가 사이트에 가지 않게 noreferrer 를 단다. */
+function sitePageLink(p) {
+  const page = typeof p.page === 'string' && /^https?:\/\//i.test(p.page) ? p.page : null;
+  if (!page) return null;
+  return h('p', { class: 'pl-site' }, h('a', { href: page, target: '_blank', rel: 'noopener noreferrer', 'data-plugin-page': p.package }, t('등록 사이트에서 이 플러그인 보기')));
 }
 
 /** 목록에 보이는 소개의 첫 문장. 80자를 넘으면 자른다. 전체는 [소개] 에 있다. */
@@ -5815,6 +5987,9 @@ function introView(p, a, intro, back, locked) {
   const blocked = Boolean(p.blocked || a?.blocked);
   const kind = p.maker?.kind;
   const parts = [h('h2', { class: 'pl-intro-title' }, kindIcon(p), h('span', null, p.title)), h('p', { class: 'pl-meta' }, `${p.package} ${p.version}`), h('p', null, makerText(p.maker))];
+  // 사이트에서 받아 설치한 것과 공식인 것만 사이트의 그 플러그인 쪽으로 가는 링크를 단다. 알림으로 막은 것은 달지 않는다
+  const site = !blocked && (kind === 'account' || kind === 'official') ? sitePageLink(p) : null;
+  if (site) parts.push(site);
   const pub = intro?.publisher;
   if (kind === 'account' && !blocked) {
     if (pub === undefined) parts.push(h('p', { class: 'pl-meta', role: 'status' }, t('제작자의 소개를 등록 사이트에서 읽는 중입니다')));
@@ -6444,6 +6619,8 @@ async function listenGlobal() {
       refreshTips(false);
       // 새 버전 알림(035 14절). 코어를 다시 켜면 이 연결도 다시 이으므로 그때도 다시 읽는다
       refreshUpdates();
+      // 사용 통계 버튼(registry.md 6절). 켜졌는지를 버튼에 보인다
+      refreshStats();
       const reader = res.body.getReader();
       const dec = new TextDecoder();
       let buf = '';

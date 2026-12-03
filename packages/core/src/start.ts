@@ -9,6 +9,7 @@ import { advisoryAiLine, PluginAdvisories } from './registry/advisories.ts';
 import { registryClient, registryUrl } from './registry/client.ts';
 import { readInstalled, readPluginFolders, type InstalledRecord } from './registry/installed.ts';
 import { UpdateNotice } from './registry/updates.ts';
+import { countsPlugin, UsageStats, type UsagePromptState } from './registry/usage-stats.ts';
 import type { PluginEnv } from './registry/install.ts';
 import { PluginManager } from './registry/manager.ts';
 import { registrySource, type PluginSource } from './registry/source.ts';
@@ -76,6 +77,11 @@ export interface StartOptions {
   /** false 면 새 버전을 확인하지 않는다(aic start --no-update-check). 환경 변수 AIC_NO_UPDATE_CHECK=1 도 끈다. */
   updateCheck?: boolean;
   /**
+   * 처음 화면의 사용 통계 안내를 이 프로세스에서 닫았는가(registry.md 6절). 같은 프로세스에서 코어를 다시 켤 때 같은 것을 넘기면 방금 닫은
+   * 안내가 다시 나오지 않는다. 빼면 새로 만들고, 그러면 켤 때마다 안내가 다시 나온다(꺼져 있고 [다시 보지 않기] 를 누르지 않았을 때).
+   */
+  usagePrompt?: UsagePromptState;
+  /**
    * 내부망 연결(aic start --lan, install-and-cli.md 12절). true 면 이 컴퓨터와 192.168.0.0/16 의 연결을 받는다. 빼면 이 컴퓨터만이다.
    * aic bridge 가 뒤에서 켜는 코어와 소스의 main.ts 는 주지 않는다.
    */
@@ -92,6 +98,8 @@ export interface RunningCore {
   advisories: PluginAdvisories;
   /** 새 버전 알림(035 14절). 서버를 연 뒤 한 번 뒤에서 확인하고 GET /api/updates 가 마지막 결과를 준다. */
   updates: UpdateNotice;
+  /** 사용 보고(registry.md 6절). 사람이 화면에서 켠 동안에만 모으고, 서버를 연 뒤와 한 시간마다 보낼 것이 있는지 본다. */
+  usage: UsageStats;
   close(): Promise<void>;
 }
 
@@ -235,6 +243,7 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
   let links: Links | undefined;
   let relays: Relays | undefined;
   let advisories: PluginAdvisories | undefined;
+  let usage: UsageStats | undefined;
   try {
     // 저장소의 작업이 쓰는 플러그인 가운데 없거나 낮은 것을 받는다(032 2.4절 10번). 코어는 켤 때만 플러그인을 읽으므로 받은 뒤 다시 읽는다.
     // stats 는 사용 통계를 켠 동안 묶음 받기의 X-AIC-Client 머리글에 넣는 aic 버전이다(usage-stats.ts). 저장소를 열 때 받는 일이라 받는 까닭(via)은 넣지 않는다
@@ -356,6 +365,16 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
       registry: registryUrl(opts.data, opts.registry),
       enabled: opts.updateCheck !== false,
     });
+    // 사용 보고(rawdev 2026-12-03, registry.md 6절). 사람이 화면에서 켠 동안에만 플러그인 화면을 연 횟수와 AI 앱 이름을 모으고, 날짜가 끝난 날의
+    // 보고를 하루에 한 번 이 코어의 등록 사이트에 보낸다. 적는 플러그인은 설치 패키지에 든 aic. 과 그 사이트에서 받아 설치한 그 버전뿐이다
+    const usageRegistry = registryUrl(opts.data, opts.registry);
+    usage = new UsageStats({
+      data: opts.data,
+      registry: usageRegistry,
+      aic: opts.currentVersion ?? null,
+      countable: (p) => countsPlugin(p, engine.installedFrom(p), usageRegistry),
+      ...(opts.usagePrompt ? { prompt: opts.usagePrompt } : {}),
+    });
     const server = await startCoreServer({
       engine,
       auth,
@@ -370,6 +389,7 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
       pluginManager,
       advisories,
       updates,
+      usage,
       storages: catalog,
       session: {
         ...(opts.openScreen ? { openScreen: (port: number) => opts.openScreen!(`http://127.0.0.1:${port}/#key=${keys.human}`) } : {}),
@@ -393,6 +413,9 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
     advisories.start();
     // 서버를 연 뒤 뒤에서 한 번 확인한다. 요청마다 2초를 넘지 않고, 실패해도 켜기에 닿지 않는다
     updates.start();
+    // 사용 보고도 뒤에서 보낸다. 꺼져 있으면 아무것도 보내지 않는다
+    const usageStats = usage;
+    usageStats.start();
 
     const openLinks = links;
     const openRelays = relays;
@@ -404,9 +427,11 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
       mcpFile,
       advisories,
       updates,
+      usage: usageStats,
       // 저장소를 닫으며 WAL 이 본 파일에 합쳐진다. 그 뒤의 aic.sqlite 는 혼자 열리는 파일이라 그대로 복사해도 된다
       close: () => {
         advised.close();
+        usageStats.close();
         return server
           .close()
           .then(() => openRelays.close())
@@ -416,6 +441,7 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
     };
   } catch (e) {
     advisories?.close();
+    usage?.close();
     await relays?.close().catch(() => undefined);
     await links?.close().catch(() => undefined);
     await storage.close().catch(() => undefined);

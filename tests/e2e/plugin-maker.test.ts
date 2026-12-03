@@ -206,6 +206,12 @@ test('켠 코어: /api/plugins 와 list_plugins 의 maker 와 license. 제작자
     assert.deepEqual(maker('other.tree'), { kind: 'unverified', account: 'other' }, '다른 앞부분의 함께 든 것');
     assert.deepEqual(maker('aic.site'), { kind: 'official' }, '사이트에서 받은 aic.');
     assert.equal(overview.body.plugins.find((x: { package: string }) => x.package === 'aic.tree').license, treeManifest.license);
+    // 등록 사이트의 그 플러그인 쪽 주소(rawdev 2026-12-03). 사이트에서 받은 것은 그 사이트, 공식인 것은 기본 사이트이고 확인되지 않은 것에는 없다
+    const page = (id: string) => overview.body.plugins.find((x: { package: string }) => x.package === id)?.page;
+    assert.equal(page('rawdev.tree'), `${siteUrl}/plugins/rawdev.tree`);
+    assert.equal(page('aic.tree'), 'https://aic.aiakiv.net/plugins/aic.tree');
+    assert.equal(page('aic.site'), 'https://aic.aiakiv.net/plugins/aic.site', '사이트에서 받은 aic. 도 공식이라 기본 사이트다');
+    for (const id of ['rawdev.hand', 'rawdev.file', 'rawdev.old', 'other.tree']) assert.equal(page(id), undefined, `${id} 에는 없다`);
 
     // AI 의 list_plugins 에도 같은 maker 가 있고, 제작자의 소개와 링크는 없다
     const listed = await c.listPlugins();
@@ -258,6 +264,7 @@ test('켠 코어: /api/plugins 와 list_plugins 의 maker 와 license. 제작자
     assert.equal(blockedRow.blocked, true);
     assert.equal('about' in blockedRow, false);
     assert.equal('examples' in blockedRow, false);
+    assert.equal('page' in blockedRow, false, '사이트 쪽 주소도 싣지 않는다');
     assert.deepEqual(blockedRow.maker, { kind: 'account', account: 'rawdev', registry: siteUrl }, '만든 곳은 남는다');
     assert.deepEqual((await pub('rawdev.tree')).body, { ok: true, publisher: null });
     assert.deepEqual(site.hits, []);
@@ -316,6 +323,7 @@ function introApi(language: 'ko' | 'en' = 'ko') {
 }
 
 const HTML_ABOUT = '<img src=x onerror="alert(1)"> 나무 화면입니다. 둘째 문장.\n같은 문단의 둘째 줄\n\n<b>둘째 문단</b>';
+const PAGE = 'https://aic.aiakiv.net/plugins/rawdev.tree';
 const row = (over: Record<string, unknown> = {}) => ({
   package: 'rawdev.tree',
   title: 'Tree <script>',
@@ -325,10 +333,13 @@ const row = (over: Record<string, unknown> = {}) => ({
   requires: { os: 'any', external: [] },
   license: 'MIT <a href="x">',
   maker: { kind: 'account', account: 'rawdev', registry: 'https://aic.aiakiv.net' },
+  page: PAGE,
   ...over,
 });
+/** 링크(a) 요소. [소개] 에는 등록 사이트의 그 플러그인 쪽 하나만 있을 수 있다. */
+const linksOf = (nodes: FakeNode[]) => walk(nodes).filter((n) => n.tag === 'a');
 
-test('화면: [소개] 는 만든 곳, 라이선스, 소개 문단, 예를 글 노드로만 그린다. HTML 처럼 보이는 글도 글이고, 링크(a)를 만들지 않는다', () => {
+test('화면: [소개] 는 만든 곳, 라이선스, 소개 문단, 예를 글 노드로만 그린다. HTML 처럼 보이는 글도 글이고, 링크(a)는 등록 사이트의 그 플러그인 쪽 하나뿐이다', () => {
   const api = introApi();
   const back = () => undefined;
 
@@ -346,31 +357,48 @@ test('화면: [소개] 는 만든 곳, 라이선스, 소개 문단, 예를 글 �
   assert.ok(hasTextNode(loading, 'MIT <a href="x">'), '라이선스도 글 노드다');
   assert.match(lt, /필요한 것: 운영체제 가리지 않음/);
   const tags = new Set(walk(loading).map((n) => n.tag));
-  for (const bad of ['img', 'b', 'i', 'script', 'a']) assert.equal(tags.has(bad), false, `${bad} 요소를 만들지 않는다`);
+  for (const bad of ['img', 'b', 'i', 'script']) assert.equal(tags.has(bad), false, `${bad} 요소를 만들지 않는다`);
   assert.equal(walk(loading).filter((n) => n.tag === 'button').length, 1, '[돌아가기] 하나');
   assert.doesNotMatch(lt, /[—·]/);
   assert.doesNotMatch(lt, /단추/);
 
-  // 제작자의 소개와 링크. 링크는 글로만 보이고 누르는 요소가 없다
+  // 등록 사이트의 그 플러그인 쪽은 새 탭으로 열리는 링크 하나다(rawdev 2026-12-03)
+  const site = linksOf(loading);
+  assert.equal(site.length, 1);
+  assert.equal(site[0].props.href, PAGE);
+  assert.equal(site[0].props.target, '_blank');
+  assert.match(site[0].props.rel, /(^| )noopener( |$)/);
+  assert.equal(site[0].props['data-plugin-page'], 'rawdev.tree');
+  assert.equal(textOf(site[0]), '등록 사이트에서 이 플러그인 보기');
+
+  // 제작자의 소개와 링크. 제작자의 링크는 글로만 보이고 누르는 요소가 없다
   const pub = { name: 'rawdev', bio: '<u>나무</u>를 좋아합니다', link: 'https://example.com/rawdev' };
   const shown = api.introView(row(), undefined, { publisher: pub }, back, false) as FakeNode[];
   assert.ok(hasTextNode(shown, '<u>나무</u>를 좋아합니다'));
   assert.ok(hasTextNode(shown, 'https://example.com/rawdev'));
   assert.match(textOf(shown), /제작자의 소개: <u>나무<\/u>를 좋아합니다/);
   assert.match(textOf(shown), /제작자의 링크: https:\/\/example\.com\/rawdev/);
+  assert.deepEqual(linksOf(shown).map((n) => n.props.href), [PAGE], '제작자의 링크는 링크 요소가 아니다');
   for (const n of walk(shown)) {
-    assert.notEqual(n.tag, 'a', '링크 요소를 만들지 않는다');
-    for (const k of ['href', 'target', 'rel', 'on']) if (n.tag !== 'button') assert.equal(n.props[k], undefined, `${n.tag} 에 ${k} 가 없다`);
+    if (n.tag === 'a' || n.tag === 'button') continue;
+    for (const k of ['href', 'target', 'rel', 'on']) assert.equal(n.props[k], undefined, `${n.tag} 에 ${k} 가 없다`);
   }
   assert.doesNotMatch(textOf(api.introView(row(), undefined, { publisher: null }, back, false)), /제작자의 (소개|링크)|읽는 중/, '사이트가 주지 않으면 계정 줄만 남는다');
 
   // 공식과 확인 안 됨
-  const official = textOf(api.introView(row({ package: 'aic.tree', maker: { kind: 'official' } }), undefined, { publisher: null }, back, false));
+  const officialNodes = api.introView(row({ package: 'aic.tree', maker: { kind: 'official' }, page: 'https://aic.aiakiv.net/plugins/aic.tree' }), undefined, { publisher: null }, back, false) as FakeNode[];
+  const official = textOf(officialNodes);
   assert.match(official, /AIC 공식 플러그인/);
   assert.doesNotMatch(official, /올린 사람이 쓴 글/);
-  const unverified = textOf(api.introView(row({ maker: { kind: 'unverified', account: 'rawdev' } }), undefined, { publisher: null }, back, false));
+  assert.deepEqual(linksOf(officialNodes).map((n) => n.props.href), ['https://aic.aiakiv.net/plugins/aic.tree'], '공식 플러그인도 사이트 링크가 있다');
+  const unverifiedNodes = api.introView(row({ maker: { kind: 'unverified', account: 'rawdev' } }), undefined, { publisher: null }, back, false) as FakeNode[];
+  const unverified = textOf(unverifiedNodes);
   assert.match(unverified, /만든 곳을 확인할 수 없음 \(id 의 앞부분: rawdev\)/);
   assert.match(unverified, /올린 사람이 쓴 글/);
+  assert.deepEqual(linksOf(unverifiedNodes), [], '만든 곳을 확인할 수 없는 것은 page 가 와도 링크를 달지 않는다');
+  for (const page of [undefined, 'javascript:alert(1)', 'data:text/html,x', '//aic.aiakiv.net/plugins/x']) {
+    assert.deepEqual(linksOf(api.introView(row({ page }), undefined, { publisher: null }, back, false) as FakeNode[]), [], `page 가 ${String(page)} 면 링크가 없다`);
+  }
   assert.match(textOf(api.introView(row({ about: undefined, examples: undefined, license: undefined }), undefined, { publisher: null }, back, false)), /라이선스를 적지 않았습니다[\s\S]*소개 글이 없습니다/);
 
   // 목록의 짧은 글
@@ -395,6 +423,7 @@ test('화면: 알림으로 막은 플러그인의 [소개] 는 만든 곳과 알
     const text = textOf(nodes);
     assert.match(text, /등록 사이트 계정 rawdev 이 올림/);
     assert.match(text, /올린 사람이 쓴 소개와 예를 보이지 않습니다/);
+    assert.deepEqual(linksOf(nodes), [], '알림으로 막은 플러그인에는 사이트 링크가 없다');
     assert.match(text, a ? /긴급 제거: 알림 한 줄/ : /등록 사이트의 알림으로 막은 플러그인입니다/);
     for (const hidden of ['나무 화면입니다', '나무를 그려 줘', '제작자 소개', 'example.com']) assert.equal(text.includes(hidden), false, `${hidden} 를 보이지 않는다`);
   }
@@ -420,6 +449,7 @@ test('화면: 영어 화면의 [소개] 는 새 글이 모두 사전에 있고 �
   assert.match(text, /Maker cannot be verified \(first part of the id: rawdev\)/);
   assert.match(text, /About the maker: 나무를 좋아합니다/);
   assert.match(text, /Maker's link: https:\/\/example\.com\/rawdev/);
+  assert.match(text, /View this plugin on the registry site/);
   assert.match(text, /나무 화면입니다/, '플러그인의 글은 그대로다');
   // 사전에 없어 한국어로 남은 화면 글이 없다(플러그인과 제작자의 글은 한국어 그대로다)
   const leftover = text

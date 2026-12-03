@@ -1093,6 +1093,34 @@ globalThis.AIC_LANG_EN = {
   '{title} ({id}): {current} 에서 {latest} 로': '{title} ({id}): {current} to {latest}',
   '플러그인 바꾸는 명령': 'Plugin update command',
   'AIC 는 알리기만 하고 아무것도 설치하지 않습니다.': 'AIC only tells you. It does not install anything.',
+  // 사용 통계 보내기(registry.md 6절). 처음에 꺼져 있고 사람이 다음 보고의 JSON 을 본 뒤 켠다
+  '사용 통계 보내기': 'Send usage stats',
+  '사용 통계 보내기: 켜짐': 'Send usage stats: on',
+  '사용 통계 보내기: 꺼짐': 'Send usage stats: off',
+  '사용 통계 보내기: AIC_NO_STATS 로 꺼짐': 'Send usage stats: turned off by AIC_NO_STATS',
+  '환경 변수 AIC_NO_STATS 로 꺼 두어 켤 수 없습니다. 모으지도 보내지도 않습니다.':
+    'Usage stats are turned off by the environment variable AIC_NO_STATS, so they cannot be turned on. Nothing is collected or sent.',
+  '보내기 전의 숫자와 마지막으로 보낸 보고는 이 컴퓨터의 파일에 있습니다: {file}': 'The counts not sent yet and the last report sent are kept in a file on this computer: {file}',
+  '켜면 UTC(세계 표준시) 날짜가 끝난 날의 보고를 하루에 한 번 {url} 로 보냅니다. 아래는 다음에 보낼 보고의 JSON 그대로입니다. 플러그인 화면을 열면 plugins 에, 연결한 AI 앱은 ai 에 더해집니다.':
+    'When on, AIC sends the report of each finished UTC day to {url}, once a day. Below is the next report, exactly the JSON that will be sent. Opening a plugin screen adds to plugins, and a connected AI app is added to ai.',
+  '작업의 내용, 문서와 파일의 이름, 경로, 작업 id, 컴퓨터 id, 설치 id, 계정은 보내지 않습니다. 이 컴퓨터에서만 쓰는 플러그인은 적지 않습니다.':
+    'Work content, document and file names, paths, work ids, the computer id, install ids and accounts are never sent. Plugins used only on this computer are not counted.',
+  '마지막으로 보낸 보고': 'Last report sent',
+  '보낸 때: {at}': 'Sent at: {at}',
+  '아직 보낸 보고가 없습니다.': 'No report has been sent yet.',
+  '다음에 보낼 보고': 'Next report',
+  '{after} 뒤에 AIC 가 켜져 있으면 보냅니다.': 'It is sent after {after}, while AIC is running.',
+  '끄기': 'Turn off',
+  '사용 통계를 켰습니다': 'Usage stats are on',
+  '사용 통계를 껐습니다': 'Usage stats are off',
+  '사용 통계 안내': 'Usage stats notice',
+  '꺼짐': 'Off',
+  '사용 통계 보내기가 꺼져 있습니다. 켜 주시면 어떤 플러그인이 실제로 쓰이는지 알 수 있어 AIC 와 플러그인을 유지하고 고치는 데 도움이 됩니다. 보내는 것은 플러그인 id 와 버전, 화면을 연 횟수, aicommunicator 버전, 운영체제, AI 앱 이름뿐이고 작업의 내용은 보내지 않습니다. [켜기] 를 누르면 보낼 JSON 을 먼저 보여 드립니다.':
+    'Sending usage stats is off. If you turn it on, the maintainer can see which plugins are really used, which helps maintain and improve AIC and its plugins. It sends only plugin ids and versions, how many times their screens were opened, the aicommunicator version, the operating system and AI app names, never your work. [Turn on] shows you the exact JSON first.',
+  '켜기': 'Turn on',
+  '다시 보지 않기': 'Do not show again',
+  // 플러그인 소개의 등록 사이트 링크(rawdev 2026-12-03)
+  '등록 사이트에서 이 플러그인 보기': 'View this plugin on the registry site',
   // ---- 중개기(relay.md): 확인 창, 화면 위쪽의 표시, 호출 기록, 거절 ----
   '중개기 표시': 'Relay bar',
   '중개기 호출 기록': 'Relay call log',

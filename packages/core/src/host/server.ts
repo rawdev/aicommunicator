@@ -46,6 +46,7 @@ import { Reads } from '../reads/reads.ts';
 import type { AdvisoryStatus, PluginAdvisories } from '../registry/advisories.ts';
 import type { PluginManager } from '../registry/manager.ts';
 import type { UpdateNotice } from '../registry/updates.ts';
+import type { UsageStats } from '../registry/usage-stats.ts';
 import type { LoadedPlugin } from '../runner/runner.ts';
 import { isLanguage, LANGUAGES, LanguageSetting, type Language } from '../settings/language.ts';
 import { FolderListError, listFolders } from '../store/folders.ts';
@@ -165,6 +166,11 @@ export function startCoreServer(opts: {
    */
   updates?: UpdateNotice;
   /**
+   * 사용 보고(registry.md 6절). 사람의 화면만 GET, POST /api/usage-stats 로 읽고 켜고 끈다. 사람의 화면이 플러그인 화면을 올릴 때와 AI 앱이
+   * MCP 로 부를 때 알린다. 빼면 그 주소가 없고 아무것도 모으지 않는다.
+   */
+  usage?: UsageStats;
+  /**
    * 저장소 목록(032 2.4절). 주면 전체 설정의 저장소 화면에서 더하고 빼고, 선택창이 그 저장소들을 보인다. 없으면 엔진의 저장소 하나를
    * 기본 저장소로 보이고 더하지 못한다.
    */
@@ -270,7 +276,8 @@ export function startCoreServer(opts: {
     const s = opts.advisories?.forPlugin(plugin);
     return s ? advisoryView(s) : { id: pkg, title: plugin.manifest.title ?? pkg, blocked: true };
   };
-  const sessions = new Map<string, { transport: StreamableHTTPServerTransport; server: McpServer; participant: ParticipantId }>();
+  // ai 는 그 대화가 initialize 에서 알린 clientInfo.name 이다. 사용 보고를 켠 동안 그 대화가 부를 때마다 그날의 AI 앱 이름에 넣는다(usage-stats.ts)
+  const sessions = new Map<string, { transport: StreamableHTTPServerTransport; server: McpServer; participant: ParticipantId; ai?: unknown }>();
   // 커서를 쥔 AI 대화(MCP 세션)의 연결이 아직 열려 있는가(032 33절 12번). 닫힌 대화가 쥔 커서는 다른 대화가 가져간다
   engine.cursors.connectionOpen = (session) => sessions.has(session);
   let port = opts.port ?? 0;
@@ -349,6 +356,8 @@ export function startCoreServer(opts: {
     if (typeof sessionId === 'string' && !existing) return json(res, 404, { jsonrpc: '2.0', error: { code: -32001, message: 'There is no session. Connect again' }, id: null });
     if (existing && existing.participant !== participant) return json(res, 403, { error: 'This is another participant\'s session' });
     if (existing) {
+      // 어제 연결해 오늘도 쓰는 대화도 오늘의 AI 앱 이름에 든다. 꺼져 있으면 아무것도 적지 않는다
+      opts.usage?.sawAi(existing.ai);
       const parsed = req.method === 'POST' ? await body(req) : undefined;
       return existing.transport.handleRequest(req, res, parsed);
     }
@@ -356,7 +365,9 @@ export function startCoreServer(opts: {
     const parsed = await body(req);
     if (!isInitializeRequest(parsed)) return json(res, 400, { jsonrpc: '2.0', error: { code: -32000, message: 'Send initialize first' }, id: null });
     // 마지막으로 연결한 AI 앱 이름. 사용 통계를 켠 동안 화면에서 플러그인을 받을 때 X-AIC-Client 머리글에 넣는다(usage-stats.ts)
-    opts.pluginManager?.sawAiClient(parsed.params.clientInfo?.name);
+    const clientName: unknown = parsed.params.clientInfo?.name;
+    opts.pluginManager?.sawAiClient(clientName);
+    opts.usage?.sawAi(clientName);
     const server = buildMcpServer(engine, reads, generations, switches, links, participant, {
       watchCommand: opts.watchCommand,
       activity,
@@ -378,7 +389,7 @@ export function startCoreServer(opts: {
       sessionIdGenerator: () => randomUUID(),
       enableJsonResponse: true,
       onsessioninitialized: (id) => {
-        sessions.set(id, { transport, server, participant });
+        sessions.set(id, { transport, server, participant, ai: clientName });
         void noteMcpSession(participant);
       },
     });
@@ -985,6 +996,35 @@ export function startCoreServer(opts: {
       const { errors: _errors, ...r } = await opts.updates.view();
       return json(res, 200, { ok: true, ...r, plugins: r.plugins.map((p) => ({ ...p, title: plugins.get(p.id)?.manifest.title ?? p.id })) });
     }
+    // 사용 보고(rawdev 2026-12-03, registry.md 6절). 읽기와 켜고 끄기 모두 사람 키로만 받는다. AI 키는 403 이고, AI 에게는 켜는 도구가 없다.
+    // GET 은 켜졌는지, 파일의 경로, 마지막으로 보낸 보고, 다음에 보낼 보고의 JSON, 처음 화면의 안내를 보일지(ask)다. POST { on: true | false } 로
+    // 켜고 끈다. 사람은 화면에서 다음 보고의 JSON 을 본 뒤 [보내기] 를 눌러 켠다. AIC_NO_STATS 로 꺼 두었으면 켜지 않는다.
+    // POST { prompt: "later" | "never" } 는 처음 화면의 안내를 닫는다. 켜지는 않는다
+    if (url.pathname === '/api/usage-stats') {
+      if (await isAi(participant)) return json(res, 403, { error: 'Only the person turns usage stats on or off, on the screen' });
+      if (!opts.usage) return json(res, 404, { error: 'This core does not keep usage stats' });
+      if (req.method === 'GET') return json(res, 200, { ok: true, ...opts.usage.view() });
+      if (req.method !== 'POST') return json(res, 405, { error: 'GET, POST' });
+      const b = (await body(req)) as { on?: unknown; prompt?: unknown };
+      if (b.prompt !== undefined) {
+        if ((b.prompt !== 'later' && b.prompt !== 'never') || b.on !== undefined) throw new AicError('INVALID_INPUT', 'prompt is later or never, and is sent without on');
+        try {
+          opts.usage.closePrompt(b.prompt);
+        } catch (e) {
+          throw new AicError('INVALID_STATE', (e as Error).message, 'stats_not_saved');
+        }
+        return json(res, 200, { ok: true, ...opts.usage.view() });
+      }
+      if (typeof b.on !== 'boolean') throw new AicError('INVALID_INPUT', 'on is true or false');
+      if (b.on && opts.usage.forcedOff()) throw new AicError('INVALID_STATE', 'Usage stats are turned off by the environment variable AIC_NO_STATS, so they cannot be turned on', 'stats_forced_off');
+      try {
+        opts.usage.setOn(b.on);
+      } catch (e) {
+        // 파일을 쓰지 못했다. 화면이 까닭을 그대로 보인다
+        throw new AicError('INVALID_STATE', (e as Error).message, 'stats_not_saved');
+      }
+      return json(res, 200, { ok: true, ...opts.usage.view() });
+    }
     // 이 코어의 프로세스 번호(aic stop, aic status). 사람 키로만 읽는다. run.json 이 낡아 다른 프로세스의 번호를 적고 있으면 aic stop 이
     // 그 번호로 신호를 보내지 않도록 견준다(2026-11-30, 며칠 지난 run.json 의 번호로 신호를 보낸 일)
     if (url.pathname === '/api/process' && req.method === 'GET') {
@@ -1192,6 +1232,9 @@ export function startCoreServer(opts: {
         // 사람 키에만 싣는다
         const blocked = s.kind === 'link' ? null : blockedView(s.package);
         if (blocked) return json(res, 200, { ok: true, ...s, blocked: (await isAi(participant)) ? { id: blocked.id, title: blocked.title, blocked: true } : blocked });
+        // 사용 보고(registry.md 6절). 사람의 화면이 플러그인 화면을 올리는 때가 이 읽기다(작업을 열 때, 편집 인스턴스를 옮길 때, [보기]). 켜져 있으면
+        // 그 플러그인 버전의 그날 연 횟수를 하나 더한다. 외부 연결 화면과 막은 화면은 플러그인 화면을 올리지 않으므로 넣지 않는다
+        if (s.kind !== 'link' && opts.usage?.isOn() && !(await isAi(participant))) opts.usage.opened(plugins.get(s.package));
         return json(res, 200, { ok: true, ui: `/plugin/${encodeURIComponent(s.package)}/ui/index.html`, ...s });
       }
       case 'concept': {

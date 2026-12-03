@@ -34,6 +34,8 @@ const options: StartOptions = {
   secrets: values.secrets,
   // 다시 켜도 "AI 에게 처음 할 말" 칸이 다시 열리지 않게 이 프로세스에서 하나만 쓴다(032 25.1절)
   aiConnection: newAiConnection(),
+  // 플러그인을 설치해 다시 켜도 방금 닫은 사용 통계 안내가 다시 나오지 않게 이 프로세스에서 하나만 쓴다(registry.md 6절)
+  usagePrompt: { closed: false },
   // AI 의 start_work 가 사람의 화면을 열고(032 35절), aic stop 처럼 요청으로 끌 수 있다. AIC_NO_BROWSER 가 있으면 화면을 열지 않는다
   ...(process.env.AIC_NO_BROWSER ? {} : { openScreen: (url: string) => openInBrowser(url), openFolder: (folder: string) => openInBrowser(folder) }),
   requestStop: () => stop(),

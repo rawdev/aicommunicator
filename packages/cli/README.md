@@ -125,7 +125,21 @@ When AIC starts, it checks at most once a day whether npm has a newer `aicommuni
 
 The check sends only the package name to npm and only the plugin ids to the registry site, the same as `aic plugin list`. Each request gives up after 2 seconds, and a failed check does not stop AIC from starting. The last result is kept in `update-check.json` in the data folder. To turn the check off, start with `aic start --no-update-check` or set the environment variable `AIC_NO_UPDATE_CHECK=1`.
 
-Usage stats are off by default. Only while you have turned them on, on the screen, downloading a plugin from the registry site also sends one header, for example `X-AIC-Client: aic=1.2.0; os=win32; ai=claude-code; via=install`: the AIC version, the operating system, the name of the AI app when it is known, and whether it is an install, an update, a state sync or an install from the plugin window. It never sends keys, user names, work ids, paths or the computer name. The setting is kept in `usage-stats.json` in the data folder. The environment variable `AIC_NO_STATS=1` turns usage stats off even when they were turned on.
+## Usage stats
+
+Usage stats are off by default. Turning them on helps the maintainer see which plugins people really use, so AIC and its plugins can be maintained and improved. You turn them on with the [Send usage stats] button in the top bar of the screen. Before anything is turned on, the screen shows you the next report, exactly the JSON that will be sent, and stats are turned on only when you press [Send]. Turning them off is one press of [Turn off] in the same place. While they are off, the first screen after AIC starts shows a small band asking you to turn them on. [Later] hides it until AIC starts again, and [Do not show again] hides it for good. The AI cannot turn usage stats on.
+
+While usage stats are on, AIC sends one report a day to the registry site (`POST https://aic.aiakiv.net/api/usage` by default), only for finished UTC days, for example:
+
+```json
+{ "day": "2026-12-02", "aic": "1.2.0", "os": "win32", "ai": ["claude-code"], "plugins": [{ "id": "aic.story", "version": "0.4.8", "opens": 3 }] }
+```
+
+That is the UTC day, the AIC version, the operating system, the names of the AI apps that connected that day, and how many times a screen of each plugin was opened that day. Only plugins from the registry site and plugins that come with AIC are counted; plugins you made or installed from a file are never listed. It never sends your work, document or file names, paths, work ids, the computer id, any install id, accounts or keys, and the request carries no key and no cookie. If a report cannot be sent, it is tried again later, and counts older than 7 days are dropped.
+
+Also, only while usage stats are on, downloading a plugin from the registry site sends one header, for example `X-AIC-Client: aic=1.2.0; os=win32; ai=claude-code; via=install`: the AIC version, the operating system, the name of the AI app when it is known, and whether it is an install, an update, a state sync or an install from the plugin window.
+
+The setting, the counts not sent yet and the last report sent are kept in `usage-stats.json` in the data folder, and the screen shows its path. The environment variable `AIC_NO_STATS=1` turns usage stats off even when they were turned on.
 
 ## Plugins
 

@@ -99,6 +99,8 @@ export async function startHere(o: AppOptions & StartExtra): Promise<StartedCore
   const sharedServer = o.codexServer && !process.env.AIC_NO_CODEX_SERVER ? manageCodexServer({ log: o.log }) : undefined;
   // 화면의 "AI 에게 처음 할 말" 칸(032 25.1절)이 다시 켠 뒤에도 다시 열리지 않게 이 프로세스에서 하나만 쓴다
   const aiConnection = newAiConnection();
+  // 처음 화면의 사용 통계 안내(registry.md 6절)도 플러그인을 설치해 다시 켠 뒤 다시 나오지 않게 이 프로세스에서 하나만 쓴다
+  const usagePrompt = { closed: false };
   // Codex 대화를 깨우는 aic watch --thread(032 35절). AI 의 start_work 가 대화 번호를 넘기면 이 코어의 자식으로 켠다. 대화마다 하나다
   const watchers = new Map<string, ChildProcess>();
   const watchStates = new Map<string, CodexWatchState>();
@@ -155,6 +157,7 @@ export async function startHere(o: AppOptions & StartExtra): Promise<StartedCore
         watchCommand: watchCommand(o.layout, port, o.data),
         setupCommand: (client, actual) => setupCommand(o.layout, client as Client, actual, o.data),
         aiConnection,
+        usagePrompt,
         // AIC_NO_BROWSER 가 있으면 화면을 열지 않는다(시험, 화면이 없는 컴퓨터)
         ...(process.env.AIC_NO_BROWSER ? {} : { openScreen: (url: string) => openInBrowser(url), openFolder: (folder: string) => openInBrowser(folder) }),
         // AIC_NO_CODEX_WATCH 가 있으면 Codex 대화를 깨우는 명령을 켜지 않는다(시험이 같은 일을 이 프로세스 안에서 한다)
