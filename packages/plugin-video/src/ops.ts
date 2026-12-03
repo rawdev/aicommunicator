@@ -1171,7 +1171,7 @@ export const OPERATIONS: Record<string, Handler> = {
 function renderFileInput(s: S, m: Model, v: unknown): string {
   if (typeof v !== 'string' || !FILE_ID.test(v)) throw new Reject('INVALID_INPUT', `file is the id of a work file such as file-9: the finished mp4 (the screen adds it with Make MP4; you add your own with add_file). Got: ${got(v)}`);
   const f = s.files?.[v];
-  if (!f) throw new Reject('TARGET_NOT_FOUND', `${v} is not a file of this work. Add the mp4 first (add_file with its path inside the work folder), then send render.set with the file id it gives`);
+  if (!f) throw new Reject('TARGET_NOT_FOUND', `${v} is not a file of this work. Add the mp4 first (write it inside this screen's folder, screen_folder.full_path in describe_document, and add_file it), then send render.set with the file id it gives`);
   const type = f.mediaType.split(';')[0].trim().toLowerCase();
   if (!RENDER_TYPES.includes(type)) throw new Reject('INVALID_INPUT', `${v} (${JSON.stringify(f.fileName)}) is ${f.mediaType}, not an mp4 video. The finished file must be ${RENDER_TYPES.join(', ')}: give it a name that ends in .mp4`);
   if (f.originalRemoved) throw new Reject('INVALID_STATE', `The original of ${v} (${JSON.stringify(f.fileName)}) is not on this computer, so the person could not save it`);

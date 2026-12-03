@@ -56,7 +56,7 @@ Then type a few words in the box and press Enter or [Send to AI]. Your screen th
 
 | You on the screen | The AI |
 | --- | --- |
-| Add videos with the + button or by dropping them on the preview (`source.add`) | Add a picture or a file inside the work folder with `add_file`, then `source.add` |
+| Add videos with the + button or by dropping them on the preview (`source.add`) | Add a picture, or a file it wrote inside this screen's folder (`screen_folder.full_path`), with `add_file`, then `source.add` |
 | The screen reads a new video's length and size (`source.probe`) | Rename or remove sources (`source.rename`, `source.remove`) |
 | | Change the output size, frame rate and background (`project.set`) |
 | | Add, change, reorder and remove tracks (`track.add`, `track.update`, `track.move`, `track.remove`) |
@@ -89,7 +89,7 @@ Each capture is one of your changes, so Ctrl+Z right after a capture can undo it
 1. Press **Make MP4** (the film icon). A bar under the icons shows how far it is: percent, frames done and the time left. **Cancel** stops it.
 2. While it is being made you can still watch and point, but adding videos, marks, sending to the AI, undo and frame capture wait until it is done.
 3. Your screen draws every frame with the same computation as the preview and encodes H.264 video. The sound is mixed at 48 kHz in stereo and encoded as AAC (as Opus if your browser cannot make AAC). If nothing in the edit can be heard, the file has no sound. A clip played faster or slower also sounds higher or lower.
-4. When it is done, the file is kept with the work, named after the work. Press **Save to folder** (or the save icon) to write it into `aic-outputs/` of the work folder. If the work has no folder yet, AIC asks you to choose one first.
+4. When it is done, the file is kept with the work, named after the work. Press **Save to folder** (or the save icon) to write it into this screen's folder in the work folder (`aic-screens/aic.video/<screen id>/`). If the work has no folder yet, AIC asks you to choose one first.
 5. The note in the top row says whether the mp4 matches the current edit. When you or the AI change the edit, it says the MP4 is out of date; press Make MP4 again.
 
 The AI can also make the mp4 itself with ffmpeg if it has a shell. It adds the file to the work, records it, and tells you it is ready. You save it into the work folder with the save icon as well. Such a file matches the preview only as far as the AI copied the edit, so the button on your screen is the surer way.

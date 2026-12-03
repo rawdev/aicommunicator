@@ -61,7 +61,8 @@ test('처음: 완성 설정(1280x720, 30 fps)과 영상 줄 하나로 시작하�
   assert.match(d.aiGuide, /full_path/);
   // 완성 mp4 를 얻는 두 방법: 사람이 Make MP4 를 누르거나, AI 가 ffmpeg 로 만들어 작업 폴더에 두고 add_file 과 render.set { by: "ai" }
   assert.match(d.aiGuide, /Ask the person to press Make MP4/);
-  assert.match(d.aiGuide, /write the \.mp4 inside the work folder .* so add_file accepts it, add it with add_file, send render\.set \{ "file": "<its id>", "by": "ai" \}.* tell the person the file is ready: they can save it into the work folder with the save icon, and when the add_file answer has full_path, give that path too/);
+  assert.match(d.aiGuide, /Anything you make yourself for this screen .* inside this screen's folder first \(screen_folder\.full_path of this screen in describe_document; read describe_document again after add_instance\), never in a temp folder/);
+  assert.match(d.aiGuide, /write the \.mp4 inside this screen's folder \(screen_folder\.full_path\) so add_file accepts it, add it with add_file, send render\.set \{ "file": "<its id>", "by": "ai" \}.* tell the person the file is ready: they can save it into the work folder with the save icon, and when the add_file answer has full_path, give that path too/);
   assert.match(d.aiGuide, /matches the preview only as far as you reproduced the edit/);
 });
 
@@ -279,7 +280,7 @@ test('완성 mp4(render.set, render.clear): 화면은 지문과 값을 모두 �
   assert.match(fail(await send(w, [{ op: 'render.set', input: { file: mp4, by: 'screen', digest: 'abcdef01', ...all, audio: 'mp3' } }]), 'INVALID_INPUT').summary, /audio is aac, opus, none \(none: no sound track\)\. Got: "mp3"/);
   assert.match(fail(await send(w, [{ op: 'render.set', input: { file: png, by: 'ai' } }]), 'INVALID_INPUT').summary, /is image\/png, not an mp4 video/);
   assert.match(fail(await send(w, [{ op: 'render.set', input: { file: srcFile, by: 'ai' } }]), 'INVALID_INPUT').summary, /is the file of source src1 "interview\.mp4", not a finished video/);
-  assert.match(fail(await send(w, [{ op: 'render.set', input: { file: 'file-99', by: 'ai' } }]), 'TARGET_NOT_FOUND').summary, /not a file of this work\. Add the mp4 first \(add_file/);
+  assert.match(fail(await send(w, [{ op: 'render.set', input: { file: 'file-99', by: 'ai' } }]), 'TARGET_NOT_FOUND').summary, /not a file of this work\. Add the mp4 first \(write it inside this screen's folder, screen_folder\.full_path in describe_document, and add_file it\)/);
   assert.match(fail(await send(w, [{ op: 'render.set', input: { file: mp4, by: 'ai', digest: 'abcdef01' } }]), 'INVALID_INPUT').summary, /Leave digest out when by is "ai"/);
   assert.match(fail(await send(w, [{ op: 'render.set', input: { file: mp4, by: 'ai', codec: 'h264' } }]), 'INVALID_INPUT').summary, /Fields render\.set does not know: codec/);
   // AI 가 만든 것은 지금 편집의 지문으로 적고, 모르는 값은 완성 설정과 완성 영상의 길이로 둔다

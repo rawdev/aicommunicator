@@ -1,7 +1,7 @@
 // 실제 코어와 실제 호스트 화면으로 동영상 화면을 눌러 본다. npm test 에는 넣지 않는다.
 //   node --import tsx packages/plugin-video/check/core.check.mjs
 // 코어는 이 프로세스 안에서 임시 data 폴더의 SQLite 로 켠다(4320 서버와 data/ 는 쓰지 않는다. 포트는 AIC_PORT, 기본 4561 과 그 다음).
-// 작업 폴더를 쓰므로(engine.workFolders) 화면의 addFile 이 10MB 를 넘는 파일을 aic-files/ 에 쓰고 readFile({ original: true }) 가 Blob 을 준다. 10MB
+// 작업 폴더를 쓰므로(engine.workFolders) 화면의 addFile 이 10MB 를 넘는 파일을 그 화면의 폴더(aic-screens/aic.video/<인스턴스 id>/)에 쓰고 readFile({ original: true }) 가 Blob 을 준다. 10MB
 // 까지의 파일은 DB 에 두고 readFile 이 dataUrl 을 준다(work-folder.md 15절 1번, 2번). 이 검사의 영상은 작아서 DB 에 든다.
 // 시험 영상은 ffmpeg 로 만든다(4초, 320x240, 30 fps, testsrc 와 440 Hz 사인파, H.264 + AAC). ffmpeg 가 없으면 2 로 끝난다.
 // 논리는 src/logic.ts 를 메모리 안에서 묶어 올린다. AI 의 조작과 read_selection, read_content 는 코어의 Engine, Generations,
@@ -430,6 +430,14 @@ async function pressMake(ms) {
 }
 
 let mp4Made = null;
+/** 동영상 화면의 폴더(작업 폴더 안의 상대 경로 aic-screens/aic.video/<인스턴스 id>, 코어 f27ff49). AI 는 describe_document 의 screen_folder 로 받는다. */
+async function videoScreenFolder() {
+  const { folders } = await engine.workFolders.screenFolders(doc);
+  const all = [...folders.values()];
+  assert.equal(all.length, 1, JSON.stringify(all));
+  assert.match(all[0], /^aic-screens\/aic\.video\/[^/]+$/);
+  return all[0];
+}
 await step('AI 가 첫 클립을 두 배 빠르기로, 둘째 클립(회색 효과)을 거꾸로 바꾸고(글자와 장면 전환은 그대로) 사람이 MP4 만들기를 누르면, 진행 막대가 보이고 작업의 파일로 올린 파일(10MB 까지는 DB, 넘으면 aic-files/)을 render.set 으로 적으며 ffprobe 가 H.264, 소리, 크기, fps, 장면 수, 길이를 확인한다', async () => {
   const s0 = await screen();
   const [a, b] = s0.cp.clips.filter((c) => c.source).sort((x, y) => x.start - y.start);
@@ -450,11 +458,11 @@ await step('AI 가 첫 클립을 두 배 빠르기로, 둘째 클립(회색 효�
   const files = await storage.transaction(doc, (tx) => tx.workFiles());
   const row = files.find((r) => r.id === s.render.file);
   assert.equal(row.mediaType, 'video/mp4');
-  // 10MB 까지는 DB 에 두고 넘으면 작업 폴더의 aic-files/ 에 둔다(work-folder.md 15절 1번, 2번). DB 의 파일은 ffprobe 로 보려고 임시 파일로 꺼낸다
+  // 10MB 까지는 DB 에 두고 넘으면 이 화면의 폴더(aic-screens/aic.video/<인스턴스 id>/, 코어 f27ff49)에 둔다. DB 의 파일은 ffprobe 로 보려고 임시 파일로 꺼낸다
   let full;
   if (row.bytes > engine.fileLimits.largeBytes) {
     assert.equal(row.location, 'folder');
-    assert.match(row.path, /^aic-files\/.+\.mp4$/);
+    assert.ok(row.path.startsWith(`${await videoScreenFolder()}/`) && row.path.endsWith('.mp4'), row.path);
     full = await engine.workFolders.fullPath(doc, row.path);
     assert.ok(full && fs.existsSync(full), `작업 폴더의 파일 ${full}`);
   } else {
@@ -523,7 +531,7 @@ await step('완성 mp4 의 장면 셋(두 배 빠르기 클립과 글자, 장면
   assert.ok(Math.max(...g) - Math.min(...g) < 6, `장면 60 은 회색이다: ${g}`);
 });
 
-await step('[폴더에 저장]을 누르면 호스트의 downloadFile 이 그 파일을 원본 그대로 작업 폴더의 aic-outputs/ 에 쓰고, 화면이 저장한 경로를 알린다(코어 f439925)', async () => {
+await step('[폴더에 저장]을 누르면 호스트의 downloadFile 이 그 파일을 원본 그대로 이 화면의 폴더(aic-screens/aic.video/<인스턴스 id>/)에 쓰고, 화면이 저장한 경로를 알린다(코어 f439925, f27ff49)', async () => {
   assert.ok(mp4Made, '앞 단계의 파일');
   // 폴더가 없으면 호스트가 폴더를 정하는 창을 먼저 띄운다. 이 검사는 사람이 폴더를 정해 둔 것처럼 기본 폴더를 만든다
   const folder = await engine.workFolders.ensure(doc);
@@ -534,16 +542,19 @@ await step('[폴더에 저장]을 누르면 호스트의 downloadFile 이 그 �
   const full = path.join(folder, ...rel.split('/'));
   assert.ok(fs.existsSync(full), `작업 폴더의 파일 ${full}`);
   assert.ok(Buffer.compare(fs.readFileSync(full), fs.readFileSync(mp4Made.full)) === 0, '바이트가 같다');
-  // 10MB 까지의 파일(DB)은 aic-outputs/ 에 쓰고, 이미 폴더에 있는 큰 파일은 복사하지 않고 그 경로(aic-files/)를 준다
-  assert.match(rel, fs.statSync(mp4Made.full).size <= engine.fileLimits.largeBytes ? /^aic-outputs\/.+\.mp4$/ : /^aic-files\/.+\.mp4$/);
+  // 사람이 저장한 것은 이 화면의 폴더에 쓴다. 이미 폴더에 있는 큰 파일은 복사하지 않고 그 경로(역시 이 화면의 폴더)를 준다
+  const screenDir = await videoScreenFolder();
+  assert.ok(rel.startsWith(`${screenDir}/`) && rel.endsWith('.mp4'), `${rel} 는 ${screenDir}/ 안`);
   console.log(`  저장한 파일 ${rel} ${fs.statSync(full).size} 바이트`);
 });
 
 await step('AI 가 ffmpeg 로 만든 mp4 를 작업 폴더에 두고 add_file 로 넣은 뒤 render.set { by: "ai" } 를 보내면 받아지고, 글과 화면이 AI 가 만든 것이라 알린다', async () => {
-  // 첫 단계에서 정한 작업 폴더(AI 는 describe_document 의 work_folder.path 에 쓴다)
+  // AI 는 aiGuide 대로 이 화면의 폴더(describe_document 의 screen_folder.full_path)에 쓴다
   const folder = await engine.workFolders.ensure(doc);
   assert.ok(folder, '작업 폴더');
-  const out = path.join(folder, 'ai-made.mp4');
+  const screenDir = path.join(folder, ...(await videoScreenFolder()).split('/'));
+  fs.mkdirSync(screenDir, { recursive: true });
+  const out = path.join(screenDir, 'ai-made.mp4');
   const r = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=size=1280x720:rate=30:duration=2.5', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=2.5', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', '-movflags', '+faststart', out], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   const added = await new WorkFiles(engine, reads).addLocal(ai, out, 'ai-made.mp4');
