@@ -2,6 +2,7 @@
 // 모양의 사이트와 데이터 폴더)가 답한다. 데이터 폴더에는 그 사이트에서 받아 설치한 플러그인(rawdev.tree), 손으로 넣은 폴더(rawdev.hand),
 // 설치 기록은 있지만 설치 패키지의 것이 올라오는 플러그인(aic.tree)이 있다. 사이트에 묻는 것은 rawdev.tree 하나다. 사람 키는 GET /api/updates
 // 로 마지막 결과를 읽고, AI 키는 거절된다. 코어는 켠 뒤 뒤에서 한 번 확인하고, 다시 켜면 update-check.json 의 것을 쓰고 다시 묻지 않는다.
+// AI 의 start_work 는 읽은 지 한 시간이 지났으면 다시 묻는다(rawdev 2026-12-04). 하루마다 다시 확인하는 것은 가짜 시계로 updates.test.ts 가 본다.
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -133,6 +134,17 @@ async function get(core: RunningCore, key: string) {
 
 const pluginHits = () => site.hits.filter((h) => h.url.startsWith('/api/plugins/'));
 
+const HOUR = 60 * 60 * 1000;
+
+/** ago 밀리초 전에 읽은 update-check.json 을 둔다. npm 의 최신은 latest 이고, 사이트의 rawdev.tree 는 지금 버전이다(새 플러그인 없음). */
+function cacheFrom(data: string, ago: number, latest: string): void {
+  const checkedAt = new Date(Date.now() - ago).toISOString();
+  fs.writeFileSync(
+    updateCheckFile(data),
+    JSON.stringify({ npm: { registry: npmUrl, checkedAt, latest }, site: { registry: siteUrl, checkedAt, latest: { 'rawdev.tree': treeManifest.version } } }),
+  );
+}
+
 test('켠 코어가 뒤에서 한 번 확인하고 사람의 화면에만 마지막 결과를 준다. 다시 켜면 다시 묻지 않는다', { timeout: 60_000 }, async () => {
   const p = prepare();
   npm.hits.length = 0;
@@ -193,23 +205,17 @@ test('켠 코어가 뒤에서 한 번 확인하고 사람의 화면에만 마지
   }
 });
 
-test('끄면(--no-update-check 의 updateCheck: false, AIC_NO_UPDATE_CHECK=1) 묻지 않고 꺼졌다고 답한다. 소스로 켠 코어는 npm 에 묻지 않는다', { timeout: 60_000 }, async () => {
+test('AIC_NO_UPDATE_CHECK=1(시험이 쓴다)이면 묻지 않고 꺼졌다고 답한다. 소스로 켠 코어는 npm 에 묻지 않는다', { timeout: 60_000 }, async () => {
   npm.hits.length = 0;
   site.hits.length = 0;
   const p = prepare();
-  const off = await boot(p, { currentVersion: '0.1.0', updateCheck: false });
-  try {
-    const r = await get(off, off.keys.human);
-    assert.equal(r.body.off, true);
-    assert.equal(r.body.package, null);
-  } finally {
-    await off.close();
-  }
   process.env.AIC_NO_UPDATE_CHECK = '1';
   try {
     const envOff = await boot(p, { currentVersion: '0.1.0' });
     try {
-      assert.equal((await get(envOff, envOff.keys.human)).body.off, true);
+      const r = await get(envOff, envOff.keys.human);
+      assert.equal(r.body.off, true);
+      assert.equal(r.body.package, null);
     } finally {
       await envOff.close();
     }
@@ -298,16 +304,12 @@ test('start_work: 새 버전이 없으면 updates 칸이 없다', { timeout: 60_
   }
 });
 
-test('start_work: 확인을 끄면(--no-update-check, AIC_NO_UPDATE_CHECK=1) updates 칸이 없고 묻지 않는다', { timeout: 60_000 }, async () => {
+test('start_work: 확인을 끄면(AIC_NO_UPDATE_CHECK=1, 시험이 쓴다) updates 칸이 없고 묻지 않는다', { timeout: 60_000 }, async () => {
   npm.hits.length = 0;
   site.hits.length = 0;
   const p = prepare();
-  const off = await boot(p, { currentVersion: '0.1.0', updateCheck: false });
-  try {
-    assert.ok(!('updates' in (await startWork(off.url, off.keys.ai)).answer));
-  } finally {
-    await off.close();
-  }
+  // 읽은 지 한 시간이 지난 파일이 있어도 다시 묻지 않는다
+  cacheFrom(p.data, 2 * HOUR, '0.2.0');
   process.env.AIC_NO_UPDATE_CHECK = '1';
   try {
     const envOff = await boot(p, { currentVersion: '0.1.0' });
@@ -374,4 +376,88 @@ test('start_work: 확인이 끝나지 않으면 약 2초만 기다리고 updates
     plugins: [{ id: 'x.y', current: '1.0.0', latest: '1.1.0' }],
     lines: ['Update available: plugin x.y 1.1.0 (you have 1.0.0).', 'To update the plugins, run aic plugin update.'],
   });
+});
+
+// ---- start_work 의 다시 확인(rawdev 2026-12-04). 부팅 때 켜진 1.3.1 코어가 "aic 시작해" 에 그날 나온 1.4.0, 1.4.1 을 알리지 않았다 ----
+
+test('start_work: 읽은 지 한 시간이 지났으면 다시 묻고 새 버전을 싣는다. 켠 뒤의 확인과 화면은 하루 기준 그대로다', { timeout: 60_000 }, async () => {
+  const p = prepare();
+  // 두 시간 전에 읽은 파일에는 1.3.1 이 최신이고, 그 뒤 npm 에 1.4.1 이 나왔다
+  cacheFrom(p.data, 2 * HOUR, '1.3.1');
+  const before = npm.latest;
+  npm.latest = '1.4.1';
+  npm.hits.length = 0;
+  site.hits.length = 0;
+  try {
+    const core = await boot(p, { currentVersion: '1.3.1' });
+    try {
+      assert.equal((await get(core, core.keys.human)).body.package, null, '화면은 두 시간 된 파일을 쓴다');
+      assert.equal(npm.hits.length, 0);
+      const { answer } = await startWork(core.url, core.keys.ai);
+      assert.deepEqual(answer.updates?.package, { current: '1.3.1', latest: '1.4.1' });
+      assert.equal(answer.updates?.lines[0], 'Update available: aicommunicator 1.4.1 (you have 1.3.1). To install it, run aic stop, then npm i -g aicommunicator, then aic start.');
+      assert.deepEqual(npm.hits.map((h) => h.url), ['/aicommunicator/latest']);
+      assert.deepEqual(pluginHits().map((h) => h.url), ['/api/plugins/rawdev.tree']);
+      assert.equal(JSON.parse(fs.readFileSync(updateCheckFile(p.data), 'utf8')).npm.latest, '1.4.1');
+      // 화면도 새로 쓴 파일을 따른다
+      assert.equal((await get(core, core.keys.human)).body.package.latest, '1.4.1');
+      // 방금 읽었으므로 다음 start_work 는 묻지 않는다
+      assert.equal((await startWork(core.url, core.keys.ai)).answer.updates?.package?.latest, '1.4.1');
+      assert.equal(npm.hits.length, 1);
+    } finally {
+      await core.close();
+    }
+  } finally {
+    npm.latest = before;
+  }
+});
+
+test('start_work: 읽은 지 10분이면 다시 묻지 않는다', { timeout: 60_000 }, async () => {
+  const p = prepare();
+  cacheFrom(p.data, 10 * 60 * 1000, '1.3.1');
+  const before = npm.latest;
+  npm.latest = '1.4.1';
+  npm.hits.length = 0;
+  site.hits.length = 0;
+  try {
+    const core = await boot(p, { currentVersion: '1.3.1' });
+    try {
+      const { answer } = await startWork(core.url, core.keys.ai);
+      assert.equal(answer.ok, true);
+      assert.ok(!('updates' in answer), '파일의 1.3.1 과 견주어 새 버전이 없다');
+      assert.equal(npm.hits.length, 0);
+      assert.equal(pluginHits().length, 0);
+    } finally {
+      await core.close();
+    }
+  } finally {
+    npm.latest = before;
+  }
+});
+
+test('start_work: 함께 불려도 다시 묻는 확인은 하나만 돈다', { timeout: 60_000 }, async () => {
+  const p = prepare();
+  cacheFrom(p.data, 2 * HOUR, '1.3.1');
+  // npm 이 늦게 실패하게 한다. 확인이 둘 돌면 앞의 것이 파일을 쓰지 못해 뒤의 것이 npm 에 다시 묻는다
+  npm.delayMs = 800;
+  npm.fail = true;
+  npm.hits.length = 0;
+  site.hits.length = 0;
+  try {
+    const core = await boot(p, { currentVersion: '1.3.1' });
+    try {
+      const [a, b] = await Promise.all([startWork(core.url, core.keys.ai), startWork(core.url, core.keys.ai)]);
+      assert.equal(a.answer.ok, true);
+      assert.equal(b.answer.ok, true);
+      assert.equal(npm.hits.length, 1, 'npm 에는 한 번만 묻는다');
+      assert.equal(pluginHits().length, 1, '사이트에도 한 번만 묻는다');
+      assert.equal(a.answer.updates?.package, undefined);
+      assert.deepEqual(a.answer.updates?.plugins, [{ id: 'rawdev.tree', current: treeManifest.version, latest: '9.0.0' }]);
+    } finally {
+      await core.close();
+    }
+  } finally {
+    npm.delayMs = 0;
+    npm.fail = false;
+  }
 });

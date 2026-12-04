@@ -118,12 +118,12 @@ Logging in to an external connection still has to be done in a browser on the co
 
 ## New versions
 
-When AIC starts, it checks at most once a day whether npm has a newer `aicommunicator` and whether the registry site has newer versions of the plugins you installed from it. If there are, `aic start` prints them before the start guide, and the screen shows a small notice at the top. Click the notice to see the commands. AIC only tells you. It never installs anything by itself.
+AIC checks whether npm has a newer `aicommunicator` and whether the registry site has newer versions of the plugins you installed from it. It checks when AIC starts and once a day while it keeps running, and when you ask the AI to start working with AIC, it checks again if the last check is more than an hour old. If there are new versions, `aic start` prints them before the start guide, the screen shows a small notice at the top, and the AI tells you when it starts. Click the notice to see the commands. AIC only tells you. It never installs anything by itself.
 
 - To update AIC, run `aic stop`, then `npm i -g aicommunicator`, then `aic start`. Stop AIC first, because the install can fail while AIC is running and holding its files (this happens on Windows).
 - To update plugins, run `aic plugin update`.
 
-The check sends only the package name to npm and only the plugin ids to the registry site, the same as `aic plugin list`. Each request gives up after 2 seconds, and a failed check does not stop AIC from starting. The last result is kept in `update-check.json` in the data folder. To turn the check off, start with `aic start --no-update-check` or set the environment variable `AIC_NO_UPDATE_CHECK=1`.
+The check sends only the package name to npm and only the plugin ids to the registry site, the same as `aic plugin list`. Each request gives up after 2 seconds, and a failed check does not stop AIC from starting. The last result is kept in `update-check.json` in the data folder.
 
 ## Usage stats
 

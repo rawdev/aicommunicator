@@ -1,6 +1,7 @@
 // 시작할 때 새 버전 알리기(035 14절)의 일 시험. npm 과 등록 사이트 대신 가짜 fetch 가 답한다. 하루 동안 다시 묻지 않기, 2초 한도, 끄는 환경
-// 변수, 버전 견주기, 설치 패키지에 든 플러그인 빼기, 보내는 것, 읽지 못했을 때를 본다. 켜진 코어와 화면의 시험은 tests/e2e/updates.test.ts 에
-// 있다. npm test 는 AIC_NO_UPDATE_CHECK=1 로 돌므로(tests/test-env.mjs) 이 시험은 env 를 따로 준다.
+// 변수, 버전 견주기, 설치 패키지에 든 플러그인 빼기, 보내는 것, 읽지 못했을 때를 본다. 켜진 코어가 하루마다 다시 확인하는 것과 start_work 가
+// 한 시간마다 다시 묻는 것(rawdev 2026-12-04)은 가짜 시계로 본다. 켜진 코어와 화면의 시험은 tests/e2e/updates.test.ts 에 있다. npm test 는
+// AIC_NO_UPDATE_CHECK=1 로 돌므로(tests/test-env.mjs) 이 시험은 env 를 따로 준다.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -8,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { writeInstalled, type InstalledRecord } from './installed.ts';
 import { writeRegistryConfig } from './client.ts';
+import { START_RECHECK_MS, startUpdates } from '../mcp/mcp.ts';
 import {
   cachedUpdates,
   checkUpdates,
@@ -241,11 +243,18 @@ test('AIC_NO_UPDATE_CHECK=1 이면 묻지도 파일을 읽거나 쓰지도 않�
   assert.equal(net.state.calls.length, 0);
   assert.ok(!fs.existsSync(updateCheckFile(data)));
   assert.equal(cachedUpdates(opts(data, net, { env: { AIC_NO_UPDATE_CHECK: '1' } })).off, true);
-  // 켜진 코어의 알림도 끈다(aic start --no-update-check 는 enabled: false)
-  const notice = new UpdateNotice({ ...opts(data, net), enabled: false });
+  // 켜진 코어의 알림도 묻지 않는다. 하루가 지나도, start_work 처럼 짧은 기준을 주어도 같다(aic start --no-update-check 는 없앴다)
+  let now = T0;
+  const notice = new UpdateNotice(opts(data, net, { env: { AIC_NO_UPDATE_CHECK: '1' }, now: () => now }));
   notice.start();
   assert.equal((await notice.view()).off, true);
+  now = T0 + UPDATE_MAX_AGE_MS + 1;
+  assert.equal((await notice.view()).off, true);
+  assert.equal((await notice.view({ maxAgeMs: 0 })).off, true);
+  assert.equal(notice.cached().off, true);
+  assert.equal(await startUpdates(notice), null);
   assert.equal(net.state.calls.length, 0);
+  assert.ok(!fs.existsSync(updateCheckFile(data)));
   // npm 주소는 AIC_UPDATE_REGISTRY 가 바꾼다. 빈 값은 주지 않은 것이다
   assert.equal(updateRegistryUrl({}), 'https://registry.npmjs.org');
   assert.equal(updateRegistryUrl({ AIC_UPDATE_REGISTRY: 'http://127.0.0.1:9/' }), 'http://127.0.0.1:9');
@@ -358,4 +367,149 @@ test('같은 데이터 폴더의 확인은 한 번에 하나씩 돈다. 켜진 �
   fs.writeFileSync(updateCheckFile(fresh), JSON.stringify(saved));
   assert.equal((await notice.view()).package?.latest, '0.6.0');
   assert.equal(net2.state.calls.length, 2);
+});
+
+// ---- 며칠 켜 둔 코어와 start_work 의 다시 확인(rawdev 2026-12-04, 1.3.1 코어가 그날 나온 1.4.0 과 1.4.1 을 알리지 않음) ----
+
+const HOUR = 60 * 60 * 1000;
+
+test('maxAgeMs 를 주면 하루 대신 그만큼 지난 곳만 다시 묻는다', async () => {
+  const data = dataWith([record('rawdev.tree')]);
+  const net = fakeNet();
+  let now = T0;
+  const o = opts(data, net, { now: () => now });
+  await checkUpdates(o);
+  assert.equal(net.state.calls.length, 2);
+  net.state.npm = '0.5.0';
+  now = T0 + 10 * 60 * 1000;
+  assert.equal((await checkUpdates({ ...o, maxAgeMs: HOUR })).package?.latest, '0.4.0', '읽은 지 10분이면 한 시간 기준으로도 묻지 않는다');
+  assert.equal(net.state.calls.length, 2);
+  now = T0 + 2 * HOUR;
+  assert.equal((await checkUpdates(o)).package?.latest, '0.4.0', '하루 기준으로는 두 시간 된 것을 쓴다');
+  assert.equal(net.state.calls.length, 2);
+  const again = await checkUpdates({ ...o, maxAgeMs: HOUR });
+  assert.equal(net.state.calls.length, 4, '한 시간 기준으로는 npm 과 사이트를 다시 묻는다');
+  assert.equal(again.package?.latest, '0.5.0');
+  assert.equal(JSON.parse(fs.readFileSync(updateCheckFile(data), 'utf8')).npm.checkedAt, new Date(T0 + 2 * HOUR).toISOString());
+});
+
+test('start_work 는 읽은 지 한 시간이 지났으면 다시 묻는다. 10분이면 묻지 않는다', async () => {
+  assert.equal(START_RECHECK_MS, HOUR);
+  // 두 시간 전에 읽은 파일에는 1.3.1 이 최신이고, 그 뒤 npm 에 1.4.1 이 나왔다
+  const data = dataWith([record('rawdev.tree')]);
+  const net = fakeNet();
+  net.state.npm = '1.3.1';
+  let now = T0;
+  const o = opts(data, net, { currentVersion: '1.3.1', now: () => now });
+  await checkUpdates(o);
+  assert.equal(net.state.calls.length, 2);
+  net.state.npm = '1.4.1';
+  now = T0 + 2 * HOUR;
+  // 그때 켠 코어. 켠 뒤의 확인과 화면(view)은 하루 기준이라 묻지 않는다
+  const notice = new UpdateNotice(o);
+  notice.start();
+  assert.equal((await notice.view()).package, null);
+  assert.equal(net.state.calls.length, 2);
+  const answer = await startUpdates(notice);
+  assert.deepEqual(answer?.package, { current: '1.3.1', latest: '1.4.1' });
+  assert.equal(answer?.lines[0], 'Update available: aicommunicator 1.4.1 (you have 1.3.1). To install it, run aic stop, then npm i -g aicommunicator, then aic start.');
+  assert.deepEqual(net.state.calls.slice(2).map((c) => c.url).sort(), [`${NPM}/aicommunicator/latest`, `${SITE}/api/plugins/rawdev.tree`]);
+  // 화면도 새로 쓴 파일을 따른다
+  assert.equal((await notice.view()).package?.latest, '1.4.1');
+  // 읽은 지 10분이면 다시 묻지 않고 파일의 것을 싣는다
+  net.state.npm = '1.5.0';
+  now += 10 * 60 * 1000;
+  assert.equal((await startUpdates(notice))?.package?.latest, '1.4.1');
+  assert.equal(net.state.calls.length, 4);
+  // 켠 뒤의 확인(하루 기준)이 아직 도는 중에 start_work 가 오면 그 뒤에 이어 돌아 한 시간 기준으로 묻는다
+  now += 2 * HOUR;
+  const booting = new UpdateNotice(o);
+  booting.start();
+  assert.equal((await startUpdates(booting))?.package?.latest, '1.5.0');
+  assert.equal(net.state.calls.length, 6);
+});
+
+test('켜진 코어는 마지막 확인이 알려 준 것이 하루가 지났으면 view 에서 다시 확인한다', async () => {
+  const data = dataWith([record('rawdev.tree')]);
+  const net = fakeNet();
+  let now = T0;
+  const notice = new UpdateNotice(opts(data, net, { now: () => now }));
+  notice.start();
+  assert.equal((await notice.view()).package?.latest, '0.4.0');
+  assert.equal(net.state.calls.length, 2);
+  net.state.npm = '0.5.0';
+  now = T0 + 23 * HOUR;
+  assert.equal((await notice.view()).package?.latest, '0.4.0', '하루 안에는 묻지 않는다');
+  assert.equal(net.state.calls.length, 2);
+  now = T0 + 25 * HOUR;
+  const [a, b] = await Promise.all([notice.view(), notice.view()]);
+  assert.equal(net.state.calls.length, 4, '하루가 지나면 다시 확인한다');
+  assert.equal(a.package?.latest, '0.5.0');
+  assert.equal(b.package?.latest, '0.5.0');
+  now += HOUR;
+  await notice.view();
+  assert.equal(net.state.calls.length, 4, '다음 하루까지는 다시 묻지 않는다');
+
+  // 켤 때 파일이 23시간 된 것이었으면 켠 뒤의 확인은 묻지 않고, 그 파일이 하루가 지나면 view 가 묻는다(켠 때부터 하루를 기다리지 않는다)
+  const data2 = dataWith([record('rawdev.tree')]);
+  const net2 = fakeNet();
+  now = T0;
+  await checkUpdates(opts(data2, net2, { now: () => now }));
+  now = T0 + 23 * HOUR;
+  const late = new UpdateNotice(opts(data2, net2, { now: () => now }));
+  late.start();
+  await late.view();
+  assert.equal(net2.state.calls.length, 2);
+  now = T0 + 24 * HOUR + 1;
+  await late.view();
+  assert.equal(net2.state.calls.length, 4);
+
+  // 읽지 못했으면(닿지 않는 컴퓨터) view 가 읽을 때마다 다시 묻지 않고 하루를 기다린다
+  const net3 = fakeNet();
+  net3.state.mode = 'down';
+  now = T0;
+  const offline = new UpdateNotice(opts(dataWith([record('rawdev.tree')]), net3, { now: () => now }));
+  offline.start();
+  await offline.view();
+  assert.equal(net3.state.calls.length, 2);
+  now = T0 + 23 * HOUR;
+  await offline.view();
+  assert.equal(net3.state.calls.length, 2);
+  now = T0 + 24 * HOUR;
+  await offline.view();
+  assert.equal(net3.state.calls.length, 4);
+});
+
+test('start_work 가 함께 불려도 확인은 하나만 돈다(읽지 못해도 두 번 묻지 않는다)', async () => {
+  const net = fakeNet();
+  net.state.mode = 'down';
+  const notice = new UpdateNotice(opts(dataWith([record('rawdev.tree')]), net));
+  const [a, b] = await Promise.all([startUpdates(notice), startUpdates(notice)]);
+  assert.equal(a, null);
+  assert.equal(b, null);
+  assert.deepEqual(net.state.calls.map((c) => c.url).sort(), [`${NPM}/aicommunicator/latest`, `${SITE}/api/plugins/rawdev.tree`], 'npm 과 사이트에 한 번씩만 묻는다');
+});
+
+test('start_work 의 확인이 기다리는 시간 안에 끝나지 않으면 파일의 마지막 결과를 싣는다. 확인은 뒤에서 끝나 파일을 채운다', { timeout: 10_000 }, async () => {
+  const data = dataWith([record('rawdev.tree')]);
+  const net = fakeNet();
+  let now = T0;
+  // npm 과 사이트가 150ms 늦게 답한다
+  const slow: typeof fetch = async (input, init) => {
+    await new Promise((r) => setTimeout(r, 150));
+    return net.fetch(input, init);
+  };
+  const o = opts(data, net, { now: () => now, fetch: slow });
+  await checkUpdates(o);
+  net.state.npm = '0.5.0';
+  now = T0 + 2 * HOUR;
+  const notice = new UpdateNotice(o);
+  const answer = await startUpdates(notice, 30);
+  assert.equal(answer?.package?.latest, '0.4.0', '다시 묻는 동안에도 이미 알던 새 버전은 빠지지 않는다');
+  // 도는 확인이 끝나면 파일이 채워지고 다음 start_work 는 묻지 않고 그것을 싣는다
+  assert.equal((await notice.view()).package?.latest, '0.5.0');
+  const calls = net.state.calls.length;
+  assert.equal(calls, 4);
+  assert.equal((await startUpdates(notice, 30))?.package?.latest, '0.5.0');
+  assert.equal(net.state.calls.length, calls);
 });

@@ -36,8 +36,6 @@ export interface StartExtra {
   db?: string;
   connections?: string;
   secrets?: string;
-  /** 새 버전을 확인하지 않는다(aic start --no-update-check, 035 14절). 뒤에서 켜는 코어에도 넘긴다. */
-  noUpdateCheck?: boolean;
   /** 내부망 연결(aic start --lan, install-and-cli.md 12절). 뒤에서 켜는 코어에도 넘긴다. aic bridge 가 켜는 코어는 주지 않는다. */
   lan?: boolean;
 }
@@ -175,7 +173,6 @@ export async function startHere(o: AppOptions & StartExtra): Promise<StartedCore
         secrets: o.secrets,
         // 새 버전 알림(035 14절). 소스로 켠 aic 는 설치 패키지의 버전을 모르므로 npm 에 묻지 않는다
         currentVersion: packageVersion(o.layout),
-        updateCheck: !o.noUpdateCheck,
         // 플러그인을 바꿔 다시 켤 때도 같은 망을 연다
         lan: o.lan === true,
         log: o.log,
@@ -261,7 +258,6 @@ export async function startDetached(o: AppOptions & StartExtra): Promise<{ info:
     ...(o.db ? ['--db', o.db] : []),
     ...(o.connections ? ['--connections', o.connections] : []),
     ...(o.secrets ? ['--secrets', o.secrets] : []),
-    ...(o.noUpdateCheck ? ['--no-update-check'] : []),
     ...(o.lan ? ['--lan'] : []),
   ];
   const info = await startBackground(o.layout, o.data, o.port, extra);

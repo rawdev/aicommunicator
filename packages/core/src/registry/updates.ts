@@ -1,7 +1,8 @@
 // 시작할 때 새 버전 알리기(035 14절, rawdev 2026-12-01 "aic를 시작할때 업데이트 체크 가능해?", "둘 다 넣어줘", "알람만 해"). 설치 패키지
 // aicommunicator 는 npm 의 최신 버전을, 등록 사이트에서 받아 설치한 플러그인은 사이트의 최신 버전을 읽어 지금 버전과 견준다. 알리기만 하고 받거나
 // 바꾸지 않는다. 설치는 사람이 알린 명령으로 한다. aic start 와 켜진 코어가 이 모듈과 데이터 폴더의 update-check.json 하나를 함께 쓰고, 읽은 지
-// 24시간이 지나기 전에는 다시 묻지 않는다. 요청마다 2초를 넘으면 그만두고, 실패해도 던지지 않는다.
+// 24시간이 지나기 전에는 다시 묻지 않는다. AI 의 start_work 만은 읽은 지 한 시간이 지났으면 다시 묻는다(rawdev 2026-12-04). 요청마다 2초를
+// 넘으면 그만두고, 실패해도 던지지 않는다.
 // 보내는 것은 npm 에는 패키지 이름뿐이고(GET <npm 주소>/aicommunicator/latest), 사이트에는 aic plugin list 처럼 플러그인 id 뿐이다(GET
 // /api/plugins/<id>). 사이트의 키, 사용자, 작업은 보내지 않는다.
 import { randomBytes } from 'node:crypto';
@@ -51,6 +52,8 @@ export interface UpdateCheckOptions {
   plugins: UpdatePlugin[];
   /** 지금 때(밀리초). 시험이 바꾼다. */
   now?: () => number;
+  /** 읽은 지 이만큼 지나기 전에는 파일의 것을 쓰고 묻지 않는다. 빼면 UPDATE_MAX_AGE_MS(하루)다. start_work 는 한 시간을 준다. */
+  maxAgeMs?: number;
   fetch?: typeof fetch;
   /** 등록 사이트 주소. 빼면 aic plugin list 와 같은 registryUrl(--registry 없이)이다. */
   registry?: string;
@@ -61,7 +64,7 @@ export interface UpdateCheckOptions {
 }
 
 export interface UpdateResult {
-  /** 확인을 껐다(AIC_NO_UPDATE_CHECK, aic start --no-update-check). */
+  /** 확인을 껐다(환경 변수 AIC_NO_UPDATE_CHECK, 시험이 쓴다). aic start --no-update-check 는 없앴다(rawdev 2026-12-04). */
   off: boolean;
   /** 마지막으로 npm 이나 사이트에서 읽은 때 가운데 늦은 것. 읽은 적이 없으면 null. */
   checkedAt: string | null;
@@ -116,10 +119,10 @@ function writeUpdateFile(data: string, file: UpdateFile): void {
   }
 }
 
-/** checkedAt 이 now 에서 하루 안이다. 앞날의 때(시계가 뒤로 감)는 낡은 것으로 본다. */
-function fresh(checkedAt: string, now: number): boolean {
+/** checkedAt 이 now 에서 maxAgeMs(기본 하루) 안이다. 앞날의 때(시계가 뒤로 감)는 낡은 것으로 본다. */
+function fresh(checkedAt: string, now: number, maxAgeMs: number): boolean {
   const at = Date.parse(checkedAt);
-  return Number.isFinite(at) && at <= now && now - at < UPDATE_MAX_AGE_MS;
+  return Number.isFinite(at) && at <= now && now - at < maxAgeMs;
 }
 
 /**
@@ -252,9 +255,9 @@ function oneAtATime<T>(key: string, fn: () => Promise<T>): Promise<T> {
 }
 
 /**
- * 새 버전을 확인한다(035 14절). 파일의 것이 하루 안이고 같은 주소에서 읽은 것이면 다시 묻지 않는다. 사이트는 견줄 플러그인이 파일에 모두
- * 있을 때만 파일의 것을 쓴다. 지금 버전을 모르면 npm 에, 견줄 플러그인이 없으면 사이트에 묻지 않는다. npm 과 사이트의 요청은 함께 보내고
- * 요청마다 timeoutMs(기본 2초)를 넘으면 그만둔다. 읽지 못한 곳은 파일의 마지막 것을 그대로 쓴다. 던지지 않는다.
+ * 새 버전을 확인한다(035 14절). 파일의 것이 maxAgeMs(기본 하루) 안이고 같은 주소에서 읽은 것이면 다시 묻지 않는다. 사이트는 견줄 플러그인이
+ * 파일에 모두 있을 때만 파일의 것을 쓴다. 지금 버전을 모르면 npm 에, 견줄 플러그인이 없으면 사이트에 묻지 않는다. npm 과 사이트의 요청은 함께
+ * 보내고 요청마다 timeoutMs(기본 2초)를 넘으면 그만둔다. 읽지 못한 곳은 파일의 마지막 것을 그대로 쓴다. 던지지 않는다.
  */
 export function checkUpdates(o: UpdateCheckOptions): Promise<UpdateResult> {
   const env = o.env ?? process.env;
@@ -262,15 +265,16 @@ export function checkUpdates(o: UpdateCheckOptions): Promise<UpdateResult> {
   return oneAtATime(path.resolve(o.dataDir), async () => {
     try {
       const now = (o.now ?? Date.now)();
+      const maxAgeMs = o.maxAgeMs ?? UPDATE_MAX_AGE_MS;
       const timeoutMs = o.timeoutMs ?? UPDATE_TIMEOUT_MS;
       const fetchImpl = o.fetch ?? fetch;
       const npmBase = (o.npmRegistry ?? updateRegistryUrl(env)).replace(/\/+$/, '');
       const registry = (o.registry ?? registryUrl(o.dataDir, undefined, env)).replace(/\/+$/, '');
       const targets = siteTargets(o.dataDir, o.plugins);
       const file = readUpdateFile(o.dataDir);
-      const needNpm = o.currentVersion !== null && !(file.npm && file.npm.registry === npmBase && fresh(file.npm.checkedAt, now));
+      const needNpm = o.currentVersion !== null && !(file.npm && file.npm.registry === npmBase && fresh(file.npm.checkedAt, now, maxAgeMs));
       const ids = targets.map((p) => p.id);
-      const needSite = ids.length > 0 && !(file.site && file.site.registry === registry && fresh(file.site.checkedAt, now) && ids.every((id) => id in file.site!.latest));
+      const needSite = ids.length > 0 && !(file.site && file.site.registry === registry && fresh(file.site.checkedAt, now, maxAgeMs) && ids.every((id) => id in file.site!.latest));
       const errors: string[] = [];
       const at = new Date(now).toISOString();
       const [npm, site] = await Promise.all([
@@ -308,27 +312,67 @@ export function updateLines(r: UpdateResult): string[] {
 }
 
 /**
- * 켜진 코어의 새 버전 알림(14절 2번, 5번). 서버를 연 뒤 start 로 한 번 뒤에서 확인하고, 화면이 GET /api/updates 로 마지막 결과를 읽는다(view).
- * 결과는 읽을 때마다 파일에서 다시 견준다. aic start 가 켜진 코어 옆에서 파일을 새로 써도 화면이 따른다. 기록 줄은 남기지 않는다(aic start 가
- * 터미널에 적는다).
+ * 켜진 코어의 새 버전 알림(14절 2번, 5번). 서버를 연 뒤 start 로 한 번 뒤에서 확인하고, 화면이 GET /api/updates 로, AI 가 start_work 로 마지막
+ * 결과를 읽는다(view). 결과는 읽을 때마다 파일에서 다시 견준다. aic start 가 켜진 코어 옆에서 파일을 새로 써도 화면이 따른다. 기록 줄은 남기지
+ * 않는다(aic start 가 터미널에 적는다).
+ *
+ * 켠 뒤 한 번만 확인하면 부팅할 때 켜져 며칠 도는 코어는 그 뒤에 나온 버전을 알리지 않는다(rawdev 2026-12-04, 1.3.1 코어가 그날 나온 1.4.0 과
+ * 1.4.1 을 알리지 않음). 그래서 view 는 마지막 확인이 알려 준 것이 하루가 지났으면 뒤에서 다시 확인하고, start_work 는 maxAgeMs(한 시간)를
+ * 주어 읽은 지 그만큼 지난 곳을 다시 묻게 한다. 확인은 한 번에 하나만 돈다. 도는 확인의 기준이 같거나 짧으면 그것을 기다리고, 길면(하루) 그
+ * 뒤에 이어 돌려 앞의 것이 쓴 파일을 읽게 한다(oneAtATime).
  */
 export class UpdateNotice {
-  private pending: Promise<UpdateResult> | null = null;
+  /** 도는 확인과 그 기준(maxAgeMs). 없으면 null 이다. */
+  private pending: { maxAgeMs: number; done: Promise<UpdateResult> } | null = null;
+  /** 마지막으로 끝난 확인의 결과와 그 결과가 알려 준 것의 때(seenAt, 밀리초). */
+  private last: { result: UpdateResult; seenAt: number } | null = null;
 
-  /** enabled 가 false 면(aic start --no-update-check) 확인하지 않고 꺼진 결과를 준다. */
-  constructor(private readonly o: UpdateCheckOptions & { enabled?: boolean }) {}
+  constructor(private readonly o: UpdateCheckOptions) {}
 
-  /** 한 번만 확인을 시작한다. 기다리지 않는다. */
-  start(): void {
-    if (this.pending || this.o.enabled === false) return;
-    this.pending = checkUpdates(this.o);
+  private now(): number {
+    return (this.o.now ?? Date.now)();
   }
 
-  /** 마지막 결과. 도는 확인이 있으면 끝날 때까지(요청마다 2초 안팎) 기다린다. */
-  async view(): Promise<UpdateResult> {
-    if (this.o.enabled === false) return offResult();
-    const ran = this.pending ? await this.pending : null;
+  /** 켠 뒤 한 번만 확인을 시작한다. 기다리지 않는다. */
+  start(): void {
+    if (this.pending || this.last) return;
+    void this.run(UPDATE_MAX_AGE_MS);
+  }
+
+  /** maxAgeMs 로 확인을 시작하거나, 같거나 짧은 기준으로 도는 확인에 붙는다. 던지지 않는다(checkUpdates 가 던지지 않는다). */
+  private run(maxAgeMs: number): Promise<UpdateResult> {
+    if (this.pending && this.pending.maxAgeMs <= maxAgeMs) return this.pending.done;
+    const done: Promise<UpdateResult> = checkUpdates({ ...this.o, maxAgeMs }).then((result) => {
+      const finished = this.now();
+      // 묻지 않고 파일의 것을 썼으면 그것을 읽은 때다. 묻다가 실패했거나 견줄 것이 없으면 끝난 때로 보아, 닿지 않는 컴퓨터에서 view 가 읽을
+      // 때마다 다시 묻지 않게 한다
+      const read = result.errors.length === 0 && result.checkedAt !== null ? Date.parse(result.checkedAt) : NaN;
+      this.last = { result, seenAt: Number.isFinite(read) ? Math.min(read, finished) : finished };
+      if (this.pending?.done === done) this.pending = null;
+      return result;
+    });
+    this.pending = { maxAgeMs, done };
+    return done;
+  }
+
+  /**
+   * 마지막 결과. maxAgeMs 를 주면(start_work, 한 시간) 읽은 지 그만큼 지난 곳을 다시 묻는다. 빼면(GET /api/updates) 마지막 확인이 알려 준 것이
+   * 하루가 지났을 때만 다시 확인한다. 도는 확인이 있으면 끝날 때까지(요청마다 2초 안팎) 기다린다.
+   */
+  async view(o: { maxAgeMs?: number } = {}): Promise<UpdateResult> {
+    if (o.maxAgeMs !== undefined) void this.run(o.maxAgeMs);
+    else if (!this.pending && this.last) {
+      // 앞날의 때(시계가 뒤로 감)는 낡은 것으로 본다(fresh 와 같다)
+      const age = this.now() - this.last.seenAt;
+      if (age < 0 || age >= UPDATE_MAX_AGE_MS) void this.run(UPDATE_MAX_AGE_MS);
+    }
+    const ran = this.pending ? await this.pending.done : (this.last?.result ?? null);
     const r = cachedUpdates(this.o);
     return ran ? { ...r, errors: ran.errors } : r;
+  }
+
+  /** 기다리지 않고 파일의 마지막 결과를 견준다. start_work 가 확인을 START_UPDATE_WAIT_MS 안에 끝내지 못했을 때 쓴다. 던지지 않는다. */
+  cached(): UpdateResult {
+    return cachedUpdates(this.o);
   }
 }

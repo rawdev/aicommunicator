@@ -144,10 +144,9 @@ Common options
   --port <number>              Default ${DEFAULT_PORT}
   --data <folder>              Default ${defaultDataDir()} (AIC_HOME also changes it)
 
-start options: --db <DSN>, --connections <file>, --secrets <file>, --no-update-check (do not check npm and the registry site
-             for new versions of aicommunicator and installed plugins, once a day; AIC_NO_UPDATE_CHECK=1 also turns it off),
-             --lan (also accept the screen and AIs from other computers on 192.168.x.x. The core uses plain http, so anyone
-             on that network who sees the key can read and change your works. Use it only on a network you trust)
+start options: --db <DSN>, --connections <file>, --secrets <file>, --lan (also accept the screen and AIs from other
+             computers on 192.168.x.x. The core uses plain http, so anyone on that network who sees the key can read and
+             change your works. Use it only on a network you trust)
 setup options: --scope user|local|project (claude-code), --config <file> (claude-desktop)
 watch options: --document <work id>, --timeout <seconds> (no time limit if left out)
 watch --thread options: --remote <Codex server address>, --remote-auth-token-env <variable name>, --retry-pending (resend
@@ -190,6 +189,7 @@ async function cmdStart(l: Layout, args: string[]) {
       db: { type: 'string' },
       connections: { type: 'string' },
       secrets: { type: 'string' },
+      // 없앤 옵션(rawdev 2026-12-04). 옛 시작 명령(다른 컴퓨터의 부팅 때 켜기 같은 것)이 멈추지 않게 받기만 하고 쓰지 않는다. 도움말에는 적지 않는다
       'no-update-check': { type: 'boolean' },
       lan: { type: 'boolean' },
       // 안에서만 쓴다. startBackground 가 뒤에서 켜는 코어에 기록 파일(core.log)을 알린다. 도움말에는 적지 않는다
@@ -210,10 +210,11 @@ async function cmdStart(l: Layout, args: string[]) {
       },
     });
   }
-  const noUpdateCheck = values['no-update-check'] === true;
+  // 새 버전 확인은 끌 수 없다. 옛 옵션을 주었으면 한 줄로 알리고 평소처럼 확인한다. 뒤에서 켜는 코어에는 넘기지 않는다
+  if (values['no-update-check']) console.log('The --no-update-check option was removed; AIC checks for new versions.');
   // 내부망 연결(install-and-cli.md 12절). 고른 사람만 연다. 뒤에서 켜는 코어에도 넘긴다
   const lan = values.lan === true;
-  const extra = { db: values.db, connections: values.connections, secrets: values.secrets, noUpdateCheck, lan };
+  const extra = { db: values.db, connections: values.connections, secrets: values.secrets, lan };
   const checkServer = async (url: string) => {
     if (process.env.AIC_NO_CODEX_SERVER) return;
     const keys = readKeys(data);
@@ -243,9 +244,9 @@ async function cmdStart(l: Layout, args: string[]) {
   const already = await runningCore(data);
   // 새 버전 알리기(035 14절). 알리기만 하고 설치는 사람이 적힌 명령으로 한다. 요청마다 2초를 넘지 않고 실패해도 켜기는 그대로다.
   // 결과는 update-check.json 에 남아 곧 켜지는 코어가 다시 묻지 않고 화면에 보인다
-  const updates = noUpdateCheck ? null : checkStartUpdates(l, data, already?.info ?? null);
+  const updates = checkStartUpdates(l, data, already?.info ?? null);
   const notify = async () => {
-    if (updates) for (const line of updateLines(await updates)) console.log(line);
+    for (const line of updateLines(await updates)) console.log(line);
   };
   if (already) {
     if (logPath) noteExitReason('a core was already running for this data folder');

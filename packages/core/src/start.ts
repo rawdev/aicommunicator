@@ -82,8 +82,6 @@ export interface StartOptions {
    * 받은 플러그인만 견준다(14절 8번).
    */
   currentVersion?: string | null;
-  /** false 면 새 버전을 확인하지 않는다(aic start --no-update-check). 환경 변수 AIC_NO_UPDATE_CHECK=1 도 끈다. */
-  updateCheck?: boolean;
   /**
    * 처음 화면의 사용 통계 안내를 이 프로세스에서 닫았는가(registry.md 6절). 같은 프로세스에서 코어를 다시 켤 때 같은 것을 넘기면 방금 닫은
    * 안내가 다시 나오지 않는다. 빼면 새로 만들고, 그러면 켤 때마다 안내가 다시 나온다(꺼져 있고 [다시 보지 않기] 를 누르지 않았을 때).
@@ -104,7 +102,7 @@ export interface RunningCore {
   mcpFile: string;
   /** 등록 사이트의 알림(036 18절). 켤 때 파일로 정하고 사이트는 뒤에서 읽는다. */
   advisories: PluginAdvisories;
-  /** 새 버전 알림(035 14절). 서버를 연 뒤 한 번 뒤에서 확인하고 GET /api/updates 가 마지막 결과를 준다. */
+  /** 새 버전 알림(035 14절). 서버를 연 뒤 뒤에서 확인하고 GET /api/updates 와 start_work 가 마지막 결과를 준다. 하루가 지나면 다시 확인한다. */
   updates: UpdateNotice;
   /** 사용 보고(registry.md 6절). 사람이 화면에서 켠 동안에만 모으고, 서버를 연 뒤와 한 시간마다 보낼 것이 있는지 본다. */
   usage: UsageStats;
@@ -365,13 +363,13 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
       aic: opts.currentVersion ?? null,
     });
     // 새 버전 알림(035 14절). 알리기만 하고 받거나 바꾸지 않는다. 사이트는 이 코어가 쓰는 등록 사이트이고, 견주는 것은 올라온 플러그인 가운데
-    // 사람이 사이트에서 받아 설치한 것이다
+    // 사람이 사이트에서 받아 설치한 것이다. 사람이 끄는 옵션은 없다(rawdev 2026-12-04 aic start --no-update-check 를 없앰). 시험은 환경 변수
+    // AIC_NO_UPDATE_CHECK 로 끈다
     const updates = new UpdateNotice({
       dataDir: opts.data,
       currentVersion: opts.currentVersion ?? null,
       plugins: [...plugins.values()].map((p) => ({ id: p.manifest.id, version: p.manifest.version, origin: p.origin })),
       registry: registryUrl(opts.data, opts.registry),
-      enabled: opts.updateCheck !== false,
     });
     // 사용 보고(rawdev 2026-12-03, registry.md 6절). 사람이 화면에서 켠 동안에만 플러그인 화면을 연 횟수와 AI 앱 이름을 모으고, 날짜가 끝난 날의
     // 보고를 하루에 한 번 이 코어의 등록 사이트에 보낸다. 적는 플러그인은 설치 패키지에 든 aic. 과 그 사이트에서 받아 설치한 그 버전뿐이다

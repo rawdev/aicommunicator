@@ -1006,7 +1006,8 @@ export function startCoreServer(opts: {
       setImmediate(opts.requestStop);
       return undefined;
     }
-    // 새 버전 알림(035 14절). 사람의 화면만 읽는다. 켠 뒤의 확인이 아직 돌면 끝날 때까지(요청마다 2초 안팎) 기다린다. 알리기만 하고
+    // 새 버전 알림(035 14절). 사람의 화면만 읽는다. 마지막 확인이 하루가 지났으면 다시 확인하고(UpdateNotice.view), 도는 확인이 있으면 끝날
+    // 때까지(요청마다 2초 안팎) 기다린다. 알리기만 하고
     // 설치하는 주소는 두지 않는다. 플러그인 이름은 화면이 보이도록 붙인다
     if (url.pathname === '/api/updates' && req.method === 'GET') {
       if (await isAi(participant)) return json(res, 403, { error: 'Only the person\'s screen reads update notices' });

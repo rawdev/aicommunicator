@@ -158,17 +158,27 @@ Security
  */
 export const PLUGINS_LINE = 'Read the available plugins with list_plugins. Read it when you create a new work and when another screen seems needed.';
 
-/** start_work 가 읽는 새 버전 알림. UpdateNotice 의 view 만 쓴다. */
+/** start_work 가 읽는 새 버전 알림. UpdateNotice 의 view 와 cached 만 쓴다. */
 export interface UpdateView {
-  view(): Promise<UpdateResult>;
+  /** maxAgeMs 를 주면 읽은 지 그만큼 지난 곳을 다시 묻는다. */
+  view(o?: { maxAgeMs?: number }): Promise<UpdateResult>;
+  /** 기다리지 않고 파일의 마지막 결과를 견준다. 없으면 기다리다 끝나지 않은 확인은 싣지 않는다. */
+  cached?(): UpdateResult;
 }
 
-/** start_work 가 새 버전 확인을 기다리는 시간. 켠 뒤의 확인이 아직 돌면 이만큼만 기다리고 싣지 않는다. */
+/** start_work 가 새 버전 확인을 기다리는 시간. 확인이 이 안에 끝나지 않으면 파일의 마지막 결과를 싣는다. 확인은 뒤에서 계속 돌아 파일을 채운다. */
 export const START_UPDATE_WAIT_MS = 2000;
 
 /**
- * start_work 가 싣는 새 버전 알림(035 14절, rawdev 2026-12-03 "aic 시작해" 에 알림이 저절로 보이게). 새 버전이 없거나, 확인을 껐거나,
- * 읽지 못했거나, START_UPDATE_WAIT_MS 안에 끝나지 않으면 null 이다. 읽지 못한 까닭(errors)과 키, 경로는 싣지 않는다. 던지지 않는다.
+ * start_work 는 마지막으로 읽은 지 이만큼 지났으면 npm 과 사이트에 다시 묻는다(rawdev 2026-12-04). 부팅할 때 켜져 며칠 도는 코어도 사람이
+ * "aic 시작해" 라고 할 때 그날 나온 버전을 알리게 하려는 것이다. 켜진 코어와 aic start 는 그대로 하루(UPDATE_MAX_AGE_MS)다.
+ */
+export const START_RECHECK_MS = 60 * 60 * 1000;
+
+/**
+ * start_work 가 싣는 새 버전 알림(035 14절, rawdev 2026-12-03 "aic 시작해" 에 알림이 저절로 보이게). 읽은 지 START_RECHECK_MS 가 지났으면 다시
+ * 묻고 START_UPDATE_WAIT_MS 까지 기다린다. 그 안에 끝나지 않으면 파일의 마지막 결과를 쓴다. 다시 묻느라 이미 알던 새 버전이 빠지지 않게 하려는
+ * 것이다. 새 버전이 없거나, 확인을 껐거나, 읽지 못했으면 null 이다. 읽지 못한 까닭(errors)과 키, 경로는 싣지 않는다. 던지지 않는다.
  */
 export async function startUpdates(
   notice: UpdateView | undefined,
@@ -180,7 +190,7 @@ export async function startUpdates(
     const waited = new Promise<null>((resolve) => {
       timer = setTimeout(() => resolve(null), waitMs);
     });
-    const r = await Promise.race([notice.view(), waited]);
+    const r = (await Promise.race([notice.view({ maxAgeMs: START_RECHECK_MS }), waited])) ?? notice.cached?.() ?? null;
     if (!r || r.off) return null;
     const lines = updateLines(r);
     if (lines.length === 0) return null;

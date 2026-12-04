@@ -1,5 +1,6 @@
 // aic start 의 새 버전 알리기(035 14절). 소스로 켠 aic 의 start 가 가짜 등록 사이트에서 받은 플러그인의 새 버전을 시작 안내 앞에 적고,
-// 이미 켜져 있을 때(Already running)도 같은 줄을 적으며, --no-update-check 면 묻지도 적지도 않고 뒤에서 켠 코어에도 그것을 넘기는지 본다.
+// 이미 켜져 있을 때(Already running)도 같은 줄을 적는지 본다. 없앤 --no-update-check(rawdev 2026-12-04)는 받기만 하고 한 줄로 알린 뒤 평소처럼
+// 확인하며, 뒤에서 켠 코어에는 넘기지 않는지 본다.
 // 소스로 켠 aic 는 설치 패키지의 버전을 모르므로 npm 줄은 설치 패키지 모양의 Layout 으로 함수(checkStartUpdates)를 불러 본다.
 // npm test 는 새 버전 확인을 끄므로(tests/test-env.mjs) 이 시험은 env 를 따로 준다. 알리기만 하고 아무것도 설치하지 않는다.
 import { after, test } from 'node:test';
@@ -15,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { updateCheckFile, updateLines } from '../../core/src/registry/updates.ts';
 import { checkStartUpdates } from './app.ts';
 import { layout, type Layout } from './paths.ts';
-import { readRun, type RunInfo } from './run.ts';
+import { logFile, readRun, type RunInfo } from './run.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const packages = path.resolve(here, '../..');
@@ -79,8 +80,9 @@ function aic(l: Layout, ...args: string[]): Promise<{ status: number | null; std
 
 const PLUGIN_LINES = [`Update available: plugin rawdev.tree 9.0.0 (you have ${treeManifest.version}).`, 'To update the plugins, run aic plugin update.'];
 const GUIDE = 'In the AI chat you registered with aic setup, ask the AI to work with AIC.';
+const REMOVED = 'The --no-update-check option was removed; AIC checks for new versions.';
 
-test('aic start 는 새 버전을 시작 안내 앞에 적고, 이미 켜져 있어도 같은 줄을 적는다. --no-update-check 면 묻지도 적지도 않는다', { timeout: 180_000 }, async () => {
+test('aic start 는 새 버전을 시작 안내 앞에 적고, 이미 켜져 있어도 같은 줄을 적는다. 없앤 --no-update-check 는 한 줄로 알리고 평소처럼 확인한다', { timeout: 180_000 }, async () => {
   const l = layout(here);
   assert.equal(l.mode, 'source');
   const data = dataWithSitePlugin();
@@ -93,6 +95,7 @@ test('aic start 는 새 버전을 시작 안내 앞에 적고, 이미 켜져 있
     assert.ok(out.indexOf(PLUGIN_LINES[0]) > out.indexOf('Screen: '), out);
     assert.ok(out.indexOf(PLUGIN_LINES[1]) < out.indexOf(GUIDE), `시작 안내 앞에 적는다\n${out}`);
     assert.ok(!out.includes('aicommunicator'), '소스로 켠 aic 는 설치 패키지의 버전을 모르므로 npm 줄이 없다');
+    assert.ok(!out.includes(REMOVED), out);
     assert.deepEqual(pluginHits(), ['/api/plugins/rawdev.tree'], '함께 든 플러그인은 묻지 않는다');
     assert.ok(fs.existsSync(updateCheckFile(data)));
 
@@ -107,29 +110,36 @@ test('aic start 는 새 버전을 시작 안내 앞에 적고, 이미 켜져 있
     assert.match(again.stdout, /^Already running/m);
     assert.ok(again.stdout.indexOf(PLUGIN_LINES[0]) > again.stdout.indexOf('Screen: ') && again.stdout.indexOf(PLUGIN_LINES[1]) < again.stdout.indexOf(GUIDE), again.stdout);
 
-    const quiet = await aic(l, 'start', '--data', data, '--no-update-check');
-    assert.equal(quiet.status, 0, quiet.stderr);
-    assert.match(quiet.stdout, /^Already running/m);
-    assert.ok(!quiet.stdout.includes('Update available'), quiet.stdout);
+    // 옛 시작 명령의 --no-update-check 는 받기만 하고 쓰지 않는다. 한 줄로 알리고 같은 줄을 적는다
+    const old = await aic(l, 'start', '--data', data, '--no-update-check');
+    assert.equal(old.status, 0, old.stderr);
+    assert.match(old.stdout, /^Already running/m);
+    assert.ok(old.stdout.includes(REMOVED), old.stdout);
+    for (const line of PLUGIN_LINES) assert.ok(old.stdout.includes(line), `${line}\n${old.stdout}`);
     assert.deepEqual(pluginHits(), ['/api/plugins/rawdev.tree'], '하루 안에는 다시 묻지 않는다');
   } finally {
     const stopped = await aic(l, 'stop', '--data', data);
     assert.equal(stopped.status, 0, stopped.stderr);
   }
 
-  // --no-update-check 를 뒤에서 켜는 코어에도 넘긴다. 화면도 꺼진 것으로 읽는다
+  // --background 와 함께 주어도 평소처럼 확인하고, 뒤에서 켜는 코어에는 넘기지 않는다(core.log 에 그 줄이 없다). 화면도 결과를 읽는다
   const other = dataWithSitePlugin();
   site.hits.length = 0;
-  const off = await aic(l, 'start', '--background', '--port', '0', '--data', other, '--no-update-check');
-  assert.equal(off.status, 0, off.stderr);
+  const bg = await aic(l, 'start', '--background', '--port', '0', '--data', other, '--no-update-check');
+  assert.equal(bg.status, 0, bg.stderr);
   try {
-    assert.ok(!off.stdout.includes('Update available'), off.stdout);
+    assert.ok(bg.stdout.includes(REMOVED), bg.stdout);
+    for (const line of PLUGIN_LINES) assert.ok(bg.stdout.includes(line), `${line}\n${bg.stdout}`);
     const run = readRun(other)!;
     const keys = JSON.parse(fs.readFileSync(path.join(other, 'keys.json'), 'utf8')) as { human: string };
-    const screen = (await (await fetch(`${run.url}/api/updates`, { headers: { authorization: `Bearer ${keys.human}` } })).json()) as { off: boolean };
-    assert.equal(screen.off, true);
-    assert.deepEqual(pluginHits(), []);
-    assert.ok(!fs.existsSync(updateCheckFile(other)));
+    const screen = (await (await fetch(`${run.url}/api/updates`, { headers: { authorization: `Bearer ${keys.human}` } })).json()) as { off: boolean; plugins: Array<{ id: string; latest: string }> };
+    assert.equal(screen.off, false);
+    assert.deepEqual(screen.plugins.map((p) => `${p.id} ${p.latest}`), ['rawdev.tree 9.0.0']);
+    assert.deepEqual(pluginHits(), ['/api/plugins/rawdev.tree']);
+    assert.ok(fs.existsSync(updateCheckFile(other)));
+    const log = fs.readFileSync(logFile(other), 'utf8');
+    assert.ok(log.includes('Core started'), log);
+    assert.ok(!log.includes('no-update-check'), log);
   } finally {
     await aic(l, 'stop', '--data', other);
   }
