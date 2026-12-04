@@ -31,9 +31,17 @@
   /* 잘못된 것을 알리는 글은 줄이지 않고 다 보인다 */
   #status.bad { color: var(--warn); white-space: normal; overflow-wrap: anywhere; }
   #status.wrap { white-space: normal; overflow-wrap: anywhere; }
-  /* aic watch 표시. 켜짐은 강조색, 꺼짐은 경고색이고 잠시 꺼짐은 흐린 색이다 */
+  /* 사람이 놓치면 안 되는 안내(setStatus 의 notice, rawdev 2026-12-04). AI 에게 선택을 보낸 뒤의 안내가 흐린 13px 글이라 지나치기 쉬웠다.
+     본문 색의 굵은 글을 옅은 강조색 바탕에 보인다. 바탕은 글을 감싼 칸에만 깔고, 그 칸은 상태 줄보다 넓어지지 않아 길면 칸 안에서 줄을 바꾼다
+     (줄마다 여백을 두는 inline 칸은 좁은 창에서 여백만큼 넘쳤다). 투명과 섞은 바탕이라 밝은 화면과 어두운 화면에서 모두 맞는다.
+     class 이름은 외부 연결 알림의 .notice(테두리와 여백이 있다)와 겹치지 않게 했다 */
+  #status.has-notice { color: var(--text); font-weight: 600; }
+  #status .status-notice { display: inline-block; max-width: 100%; padding: 1px 8px; border-radius: 6px; background: color-mix(in srgb, var(--accent) 16%, transparent); }
+  /* aic watch 표시. 켜짐은 강조색, 꺼짐은 경고색이고 잠시 꺼짐은 흐린 색이다. 꺼짐은 작은 아이콘 색만으로는 눈에 띄지 않아(rawdev 2026-12-04)
+     경고색 테두리와 옅은 경고색 바탕, 굵은 선, 조금 큰 아이콘으로 보인다. 계속 움직이는 효과는 두지 않는다 */
   #watchState[data-watch="on"] { color: var(--accent); }
-  #watchState[data-watch="off"] { color: var(--warn); }
+  #watchState[data-watch="off"] { color: var(--warn); border-color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
+  #watchState[data-watch="off"] svg { width: 18px; height: 18px; stroke-width: 2; }
   .hdr-tools { display: flex; align-items: center; gap: 2px; }
   /* AiAkiv 로고(rawdev 2026-12-03). 위쪽 줄 오른쪽 끝에 작게 두고 www.aiakiv.net 을 새 탭으로 연다. 그림은 data: 로 넣는다(호스트 CSP 의 img-src) */
   .brand-link { display: inline-flex; align-items: center; height: 28px; padding: 0 4px; border-radius: 6px; opacity: .85; }

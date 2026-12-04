@@ -11,6 +11,7 @@ import { newAiConnection, START_LINE, type CodexWatchState } from '../../core/sr
 import { readPluginFolders } from '../../core/src/registry/installed.ts';
 import { checkUpdates, plannedPlugins, type UpdateCheckOptions, type UpdateResult } from '../../core/src/registry/updates.ts';
 import { prepareData, startCore, type RunningCore } from '../../core/src/start.ts';
+import { noteExitReason } from './core-log.ts';
 import { DEFAULT_PORT, defaultDataDir, isNpxCache, version, type Layout } from './paths.ts';
 import { readKeys, removeRun, startBackground, status, writeRun, type RunInfo } from './run.ts';
 import { runCommand, setup, which, type Client, type SetupEnv, type SetupResult } from './setup.ts';
@@ -27,6 +28,8 @@ export interface AppOptions {
   onStopRequest?: () => void;
   /** aic start에서만 Codex 공유 서버를 함께 관리한다. Codex가 없어도 코어는 켜진다. */
   codexServer?: boolean;
+  /** 이 프로세스의 출력이 가는 기록 파일(core.log). 뒤에서 켠 코어만 준다. AI 의 start_work 가 core_log 로 알린다(rawdev 2026-12-04). */
+  coreLog?: string;
 }
 
 export interface StartExtra {
@@ -166,6 +169,7 @@ export async function startHere(o: AppOptions & StartExtra): Promise<StartedCore
         ...(process.env.AIC_NO_CODEX_WATCH ? {} : { codexWatch }),
         ...(o.onStopRequest ? { requestStop: o.onStopRequest } : {}),
         ...(sharedServer ? { ensureCodexServer: () => sharedServer.ensure() } : {}),
+        ...(o.coreLog ? { coreLog: o.coreLog } : {}),
         db: o.db,
         connections: o.connections,
         secrets: o.secrets,
@@ -211,6 +215,7 @@ export async function startHere(o: AppOptions & StartExtra): Promise<StartedCore
       .catch((e: Error) => {
         o.log?.(`Could not restart the core: ${e.message}`);
         removeRun(o.data);
+        noteExitReason('could not restart the core');
         process.exit(1);
       })
       .finally(() => {

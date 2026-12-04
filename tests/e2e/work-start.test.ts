@@ -12,7 +12,8 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { AI_ID, Auth, Engine, HUMAN_ID, openStorage } from '../../packages/core/src/index.ts';
 import { startCoreServer } from '../../packages/core/src/host/server.ts';
 import { listZip, readZipEntry } from '../../packages/core/src/store/bundle.ts';
-import { GUIDE_CLIENTS, START_LINE, startPrompt, wakeFor, type SessionHooks } from '../../packages/core/src/host/start-guide.ts';
+import { CORE_LOG_NOTE, coreLogFor, GUIDE_CLIENTS, START_LINE, startPrompt, wakeFor, type SessionHooks } from '../../packages/core/src/host/start-guide.ts';
+import { GUIDE } from '../../packages/core/src/mcp/mcp.ts';
 import type { LoadedPlugin } from '../../packages/core/src/runner/runner.ts';
 import { runner, story } from '../conformance/helpers.ts';
 
@@ -167,6 +168,49 @@ test('start_work: 사람의 화면이 열려 있지 않을 때만 열고, aic wa
     assert.equal(r.screen, 'not_opened');
     assert.match(r.screen_note, /aic open/);
     assert.equal(r.wake.how, 'none');
+    await ai.close();
+  } finally {
+    await plain.close();
+  }
+});
+
+test('core_log 의 읽는 명령: Windows 는 PowerShell 의 Get-Content, 그 밖은 tail 이고, 셸이 푸는 글자가 든 경로는 작은따옴표로 감싼다', () => {
+  const win = coreLogFor('C:\\Users\\a b\\AppData\\Local\\aic\\core.log', 'win32');
+  assert.deepEqual(win, { path: 'C:\\Users\\a b\\AppData\\Local\\aic\\core.log', read_command: 'Get-Content "C:\\Users\\a b\\AppData\\Local\\aic\\core.log" -Tail 40 -Encoding UTF8', note: CORE_LOG_NOTE });
+  assert.equal(coreLogFor('/home/a b/.aic/core.log', 'linux').read_command, 'tail -n 40 "/home/a b/.aic/core.log"');
+  assert.equal(coreLogFor('/Users/a/.aic/core.log', 'darwin').read_command, 'tail -n 40 "/Users/a/.aic/core.log"');
+  // 큰따옴표 안에서 풀리는 글자가 있으면 그대로 읽히는 작은따옴표로 감싼다
+  assert.equal(coreLogFor("C:\\a$b\\it's\\core.log", 'win32').read_command, "Get-Content 'C:\\a$b\\it''s\\core.log' -Tail 40 -Encoding UTF8");
+  assert.equal(coreLogFor("/srv/$HOME/it's/core.log", 'linux').read_command, "tail -n 40 '/srv/$HOME/it'\\''s/core.log'");
+  // AI 가 사람에게 무엇을 알리고, 무엇을 옮기지 않는지
+  assert.match(CORE_LOG_NOTE, /Failed to fetch/);
+  assert.match(CORE_LOG_NOTE, /run read_command and tell the person/);
+  assert.match(CORE_LOG_NOTE, /Do not paste anything that looks like a key, a password or a connection string/);
+  assert.doesNotMatch(CORE_LOG_NOTE, /[—·]/);
+  // 안내문과 start_work 의 설명에 한 줄씩 있다
+  assert.ok(GUIDE.includes('- When the answer of start_work has core_log, keep its read_command.'));
+});
+
+test('start_work 의 core_log: 기록 파일을 준 코어(aic 가 뒤에서 켠 것)만 싣고, 주지 않은 코어는 싣지 않는다', async () => {
+  const file = path.join(os.tmpdir(), 'aic-work-start-log', 'core.log');
+  const logged = await core({ session: { coreLog: file } });
+  try {
+    const ai = await logged.connect(logged.aiKey);
+    const tool = (await ai.listTools()).tools.find((t) => t.name === 'start_work');
+    assert.match(tool?.description ?? '', /the answer has core_log \(path and read_command\)/);
+    const r = (await startWork(ai, { client: 'codex' })) as unknown as { core_log?: { path: string; read_command: string; note: string } };
+    assert.deepEqual(r.core_log, coreLogFor(file));
+    assert.deepEqual(Object.keys(r.core_log!).sort(), ['note', 'path', 'read_command'], '칸은 셋뿐이다');
+    assert.match(r.core_log!.read_command, process.platform === 'win32' ? /^Get-Content ".+core\.log" -Tail 40 -Encoding UTF8$/ : /^tail -n 40 ".+core\.log"$/);
+    await ai.close();
+  } finally {
+    await logged.close();
+  }
+  const plain = await core();
+  try {
+    const ai = await plain.connect(plain.aiKey);
+    const r = (await startWork(ai, { client: 'codex' })) as unknown as Record<string, unknown>;
+    assert.equal('core_log' in r, false, '앞에서 켠 코어와 aic 없이 켠 코어는 기록 파일이 없다');
     await ai.close();
   } finally {
     await plain.close();

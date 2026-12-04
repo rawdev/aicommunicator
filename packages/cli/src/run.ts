@@ -103,11 +103,15 @@ export async function status(data: string): Promise<Status> {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** 코어를 뒤에서 켜고 답할 때까지 기다린다. 기록은 데이터 폴더의 core.log 에 남는다. */
+/**
+ * 코어를 뒤에서 켜고 답할 때까지 기다린다. 기록은 데이터 폴더의 core.log 에 남는다. --log-file 로 그 파일을 코어에 알린다. 코어는 줄마다 시각을
+ * 붙여 그 파일에 쓰고, 켤 때와 끝날 때의 줄을 남기며, AI 의 start_work 에 그 파일을 알린다(core-log.ts, rawdev 2026-12-04). 표준 출력과
+ * 표준 오류도 같은 파일로 열어 두어, 코어가 감싸지 못하는 Node 의 치명적인 오류도 그 파일에 남는다.
+ */
 export async function startBackground(l: Layout, data: string, port: number, extra: string[] = [], waitMs = 30_000): Promise<RunInfo> {
   fs.mkdirSync(data, { recursive: true });
   const log = fs.openSync(logFile(data), 'a');
-  const child = spawn(process.execPath, [...l.nodeArgs, 'start', '--port', String(port), '--data', data, ...extra], {
+  const child = spawn(process.execPath, [...l.nodeArgs, 'start', '--port', String(port), '--data', data, '--log-file', logFile(data), ...extra], {
     detached: true,
     stdio: ['ignore', log, log],
     windowsHide: true,

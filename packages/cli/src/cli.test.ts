@@ -8,9 +8,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { PluginRunner } from '../../core/src/index.ts';
 import { loadPluginDirs } from '../../core/src/start.ts';
-import { GUIDE_CLIENTS } from '../../core/src/host/start-guide.ts';
+import { coreLogFor, GUIDE_CLIENTS } from '../../core/src/host/start-guide.ts';
 import { register, runningCore, setupCommand, startGuideLines, startHere } from './app.ts';
 import { defaultDataDir, layout, type Layout } from './paths.ts';
 import { notDelivered } from './bridge.ts';
@@ -392,6 +393,49 @@ test('소스로 켠 aic: start --background, status, bridge 로 describe_documen
   }
   assert.equal(JSON.parse(aic('status', '--json', '--data', data).stdout).running, false);
   assert.equal(readRun(data), null);
+});
+
+test('뒤에서 켠 코어의 기록(core.log, rawdev 2026-12-04): 줄마다 시각이 있고, 켤 때와 끝날 때(까닭)의 줄이 있으며 키는 없다. start_work 의 core_log 가 그 파일을 가리킨다', { timeout: 120_000 }, async () => {
+  const STAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}[+-]\d{2}:\d{2} /;
+  const data = tmp();
+  const l = layout(here);
+  const aic = (...args: string[]) => spawnSync(process.execPath, [...l.nodeArgs, ...args], { encoding: 'utf8', cwd: os.tmpdir() });
+  const log = path.join(data, 'core.log');
+  const started = aic('start', '--background', '--port', '0', '--data', data);
+  assert.equal(started.status, 0, started.stderr);
+  assert.ok(started.stdout.includes(`\nLog: ${log}\n`), '터미널에 기록 파일의 위치를 적는다');
+  const run = readRun(data)!;
+  const keys = readKeysOf(data);
+  try {
+    // AI 가 MCP 로 start_work 를 부르면 core_log 가 그 파일과 끝을 읽는 명령을 준다
+    const client = new Client({ name: 'cli-test', version: '0' });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${run.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${keys.ai}` } } }));
+    try {
+      const r = (await client.callTool({ name: 'start_work', arguments: { client: 'codex' } })) as { isError?: boolean; content: { text: string }[] };
+      assert.ok(!r.isError, r.content[0]?.text);
+      assert.deepEqual(JSON.parse(r.content[0].text).core_log, coreLogFor(log));
+    } finally {
+      await client.close();
+    }
+  } finally {
+    assert.match(aic('stop', '--data', data).stdout, /Stopped the core\./);
+  }
+  // aic stop 은 코어가 답하지 않을 때까지 기다린다. 프로세스가 끝나며 쓰는 마지막 줄은 조금 뒤일 수 있다
+  let text = '';
+  for (let i = 0; i < 100 && !/Core stopped: /.test(text); i += 1) {
+    await new Promise((r) => setTimeout(r, 100));
+    text = fs.readFileSync(log, 'utf8');
+  }
+  const lines = text.split(/\r?\n/).filter((line) => line !== '');
+  for (const line of lines) assert.match(line, STAMP, `시각이 없는 줄: ${line}`);
+  const bare = lines.map((line) => line.replace(STAMP, ''));
+  const literal = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  assert.match(bare[0], new RegExp(`^Core started: process ${run.pid}, aicommunicator ${literal(run.version)} \\(source\\), port 0, data folder ${literal(data)}$`));
+  assert.ok(bare.some((line) => line.startsWith('Plugins: ')), 'app.ts 의 o.log 도 시각을 붙여 적는다');
+  assert.ok(bare.some((line) => /^Screen: http:\/\/127\.0\.0\.1:\d+\/#key=<key>$/.test(line)), '화면 주소의 키는 가린다');
+  assert.equal(bare.at(-1), 'Core stopped: stop request (aic stop), exit code 0');
+  assert.ok(!text.includes(keys.human) && !text.includes(keys.ai), '키는 기록에 없다');
+  assert.ok(!bare.includes('Press Ctrl+C to stop.'), '사람에게 하는 안내는 기록에 적지 않는다');
 });
 
 test('aic bridge 는 꺼진 코어를 뒤에서 켜고, 코어가 꺼지거나 다시 켜져도 스스로 다시 붙는다(032 35절)', { timeout: 180_000 }, async () => {

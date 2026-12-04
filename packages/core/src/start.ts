@@ -56,6 +56,11 @@ export interface StartOptions {
   openScreen?: (url: string) => boolean;
   /** Codex 대화를 깨우는 aic watch --thread 를 뒤에서 켜는 방법(032 35절). aic 로 켤 때만 준다. */
   codexWatch?: (thread: string, port: number) => CodexWatchStart;
+  /**
+   * 이 코어의 출력이 가는 기록 파일의 절대 경로(rawdev 2026-12-04). aic 가 뒤에서 켠 코어만 준다(run.ts 의 startBackground). 주면 AI 의
+   * start_work 가 core_log 로 그 끝을 읽는 방법을 준다. 앞에서 켠 코어는 출력이 켠 터미널에 있으므로 빼고, 그러면 싣지 않는다.
+   */
+  coreLog?: string;
   /** 코어를 끄라는 요청(POST /api/stop, aic stop). 켠 쪽이 close 를 부르고 프로세스를 끝낸다. */
   requestStop?: () => void;
   ensureCodexServer?: () => Promise<{ status: string; note: string }>;
@@ -397,6 +402,7 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
       session: {
         ...(opts.openScreen ? { openScreen: (port: number) => opts.openScreen!(`http://127.0.0.1:${port}/#key=${keys.human}`) } : {}),
         ...(opts.codexWatch ? { codexWatch: opts.codexWatch } : {}),
+        ...(opts.coreLog ? { coreLog: opts.coreLog } : {}),
       },
       requestStop: opts.requestStop,
       ensureCodexServer: opts.ensureCodexServer,

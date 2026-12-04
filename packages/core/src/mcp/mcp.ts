@@ -26,7 +26,7 @@ import type { Switches } from '../switch/switch.ts';
 import type { PluginManager } from '../registry/manager.ts';
 import { updateLines, type UpdateResult } from '../registry/updates.ts';
 import { WorkStarts, type StartView } from '../workstart/workstart.ts';
-import { CODEX_THREAD, WORK_CLIENTS, wakeFor, type CodexWatchStart } from '../host/start-guide.ts';
+import { CODEX_THREAD, coreLogFor, WORK_CLIENTS, wakeFor, type CodexWatchStart } from '../host/start-guide.ts';
 
 // 0단계(021 5절)와 비교 실험(023 6.5절)에서 얻은 규칙을 함께 적었다.
 export const GUIDE = `You design a work together with the person. The person is looking at the "concept screen" in a browser, and you read and edit the same screen with these tools. You move what is decided in the conversation onto the concept screen. The person, you and AIC all see the outputs, but the place where decisions are kept is the concept screen. Anything that is not on the concept screen is not decided yet. Talk with the person in the person's language. Text you write into the work (memos, record content, outputs) follows the language the person uses, unless they ask for another.
@@ -34,6 +34,7 @@ export const GUIDE = `You design a work together with the person. The person is 
 When you start
 - When the person asks to work with AIC (let's start AIC, open the screen, let's continue the work, make something this tool handles), call start_work first. It opens the person's screen and returns the way of watching that fits your chat app. Do not call it in a conversation where the person has not mentioned AIC. The person is surprised when a screen opens.
 - When the answer of start_work has updates, tell the person once, in one or two sentences, which new version is available and the command in its lines. Do not install it or run the command yourself. Then continue as usual.
+- When the answer of start_work has core_log, keep its read_command. If AIC later stops answering (tool calls fail, the person says the screen shows Failed to fetch, or aic watch ends saying it cannot reach the core), run that command and tell the person what the last lines show.
 - Then call list_documents.
 - If there are no works at all, the person is using AIC for the first time. Do not create a work right away. Introduce AIC first, in two or three sentences with this meaning: "AIC is a tool where a person and an AI design a work together while looking at the same screen. The AI moves what is decided in the conversation onto the concept screen in the browser, and the person can also edit that screen directly. Each screen is a plugin, so you pick the screen that fits what you want to do." Then ask what they want to do, and ask whether they want to try a sample. If they want a sample, ask the person for one topic, pick a fitting plugin for that topic as described below, make a small work, and try it together.
 - When you create a new work (when there are no works, and when the person asks to create a new work), read list_plugins once. Listen to what the person wants to do, say in one or two sentences which plugin fits and which combination works well with it, then let the person choose, and create the work with create_document. Do not guess and recommend a plugin that is not in list_plugins or that you have not read.
@@ -336,6 +337,8 @@ export function buildMcpServer(
        * 그 작업을 알린다. 그 대화의 aic watch --thread 는 이것을 따라 지켜볼 작업을 바꾼다.
        */
       focus?: (thread: string, document: string) => void;
+      /** 이 코어의 출력이 가는 기록 파일(rawdev 2026-12-04). 주면 start_work 가 core_log 로 읽는 방법을 싣는다. aic 가 뒤에서 켠 코어만 있다. */
+      coreLog?: string;
     };
   },
 ): McpServer {
@@ -526,7 +529,7 @@ export function buildMcpServer(
     'start_work',
     {
       description:
-        'Call this once, before anything else, when the person asks to work with AIC (032 section 35). If the screen of the person is not open, it opens it in a browser (screen: opened). If it is already open, it leaves it as is (already_open). wake is how to wake your chat app. For Claude Code, it gives a command to start in the background (command). For Codex, call again with the value of the shell environment variable CODEX_THREAD_ID in codex_thread, and the core starts watching in the background. That watcher follows the work you call tools on, so when you move to another work you do not restart or stop it. AIC does not wake other chat apps by itself yet; wake.note tells how one can be made to work. If a newer aicommunicator or plugin version is available, the answer has updates (lines has the install command); tell the person once in one or two sentences, do not install it or run the command yourself, and continue as usual. Do not call this in a conversation where the person has not mentioned AIC.',
+        'Call this once, before anything else, when the person asks to work with AIC (032 section 35). If the screen of the person is not open, it opens it in a browser (screen: opened). If it is already open, it leaves it as is (already_open). wake is how to wake your chat app. For Claude Code, it gives a command to start in the background (command). For Codex, call again with the value of the shell environment variable CODEX_THREAD_ID in codex_thread, and the core starts watching in the background. That watcher follows the work you call tools on, so when you move to another work you do not restart or stop it. AIC does not wake other chat apps by itself yet; wake.note tells how one can be made to work. If a newer aicommunicator or plugin version is available, the answer has updates (lines has the install command); tell the person once in one or two sentences, do not install it or run the command yourself, and continue as usual. If the core writes its output to a log file, the answer has core_log (path and read_command); if AIC stops answering later, run read_command and tell the person what the last lines show. Do not call this in a conversation where the person has not mentioned AIC.',
       inputSchema: {
         client: z.enum(WORK_CLIENTS).describe('The chat app you are running in. If it is not in the list, other'),
         codex_thread: z.string().optional().describe('Only for Codex. The value of the shell environment variable CODEX_THREAD_ID (the conversation UUID)'),
@@ -555,6 +558,8 @@ export function buildMcpServer(
           screen_note: screenNote,
           wake,
           ...(updates ? { updates } : {}),
+          // 코어가 멈췄을 때 AI 가 까닭을 읽을 곳(rawdev 2026-12-04). 앞에서 켠 코어와 aic 없이 켠 코어는 기록 파일이 없어 싣지 않는다
+          ...(session?.coreLog ? { core_log: coreLogFor(session.coreLog) } : {}),
           next: 'After doing what the note in wake says, read the work list with list_documents. If the person said what to make, find a fitting plugin in list_plugins and call create_document, and if a work of the same kind already exists, first ask whether to use it. In each turn where you change the work, put one line of tip for the person in the tip field of the first change request of that turn (apply_operation and the like).',
         };
       }),

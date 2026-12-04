@@ -194,6 +194,66 @@ try {
     await shot('01-꺼짐');
   });
 
+  // 꺼짐이 작은 아이콘 색만으로는 눈에 띄지 않았다(rawdev 2026-12-04). 경고색 테두리, 옅은 경고색 바탕, 굵은 선, 조금 큰 아이콘이다
+  const offLook = () => hostEval(`(() => { const el = document.getElementById('watchState'); const s = getComputedStyle(el); const svg = getComputedStyle(el.querySelector('svg')); const r = el.getBoundingClientRect(); return { border: s.borderTopColor, background: s.backgroundColor, stroke: svg.strokeWidth, icon: svg.width, box: r.width + 'x' + r.height, animation: s.animationName }; })()`);
+  await step('꺼짐은 경고색 테두리와 옅은 경고색 바탕, 굵은 선, 조금 큰 아이콘이고 버튼 크기는 그대로다', async () => {
+    const look = await offLook();
+    assert.equal(look.border, await colorOf('--warn'));
+    assert.notEqual(look.background, 'rgba(0, 0, 0, 0)', '바탕이 있다');
+    assert.equal(look.stroke, '2px');
+    assert.equal(look.icon, '18px');
+    assert.equal(look.box, '28x28');
+    assert.equal(look.animation, 'none', '계속 움직이지 않는다');
+  });
+
+  // 선택을 AI 에게 보낸 뒤의 안내가 흐린 글이라 지나치기 쉬웠다(rawdev 2026-12-04). shareSelection 이 부르는 것과 같은 setStatus 를 부른다
+  const SENT = `t('선택 {selection} 을 AI 에게 보냈습니다. AI 가 반응하지 않으면 aic watch 가 켜져 있는지 AI 에게 물어보세요', { selection: 'sel-9' })`;
+  const statusLook = () => hostEval(`(() => { const s = document.getElementById('status'); const c = getComputedStyle(s); const n = s.querySelector('.status-notice'); const h = document.querySelector('header').getBoundingClientRect(); const w = document.getElementById('watchState').getBoundingClientRect(); const r = s.getBoundingClientRect(); return { notice: s.classList.contains('has-notice'), color: c.color, weight: c.fontWeight, background: n ? getComputedStyle(n).backgroundColor : null, cut: s.scrollWidth > s.clientWidth, widths: s.scrollWidth + '/' + s.clientWidth, header: Math.round(h.height), sameRow: r.top < w.bottom && r.bottom > w.top, lines: n ? Math.round((n.getBoundingClientRect().height - 2) / parseFloat(getComputedStyle(n).lineHeight)) : 0 }; })()`);
+  await step('선택을 보낸 뒤의 안내는 본문 색의 굵은 글이 옅은 강조색 바탕에 보이고, 줄지 않으며 위쪽 줄 한 줄에 든다', async () => {
+    const before = await statusLook();
+    await hostEval(`setStatus(${SENT}, false, true, null, true)`);
+    const look = await statusLook();
+    assert.equal(look.notice, true);
+    assert.equal(look.color, await colorOf('--text'));
+    assert.equal(look.weight, '600');
+    assert.notEqual(look.background, 'rgba(0, 0, 0, 0)');
+    assert.equal(look.cut, false);
+    assert.equal(look.sameRow, true, 'aic watch 표시와 같은 줄에 있다');
+    assert.equal(look.lines, 1, '넓은 창에서는 한 줄이다');
+    assert.ok(look.header <= before.header + 4, `위쪽 줄이 높아지지 않는다(${before.header} -> ${look.header})`);
+    await shot('05-선택-보냄-안내');
+  });
+
+  await step('좁은 창에서는 안내가 줄을 바꿔 다 보이고 옆으로 넘치지 않는다', async () => {
+    await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: true });
+    await sleep(300);
+    const look = await statusLook();
+    assert.equal(look.cut, false, `상태 줄이 잘린다(${look.widths})`);
+    assert.ok(look.lines >= 2, `줄을 바꾼다(${look.lines})`);
+    assert.equal(await hostEval(`document.documentElement.scrollWidth > window.innerWidth`), false, await hostEval(`document.documentElement.scrollWidth + '/' + window.innerWidth`));
+    await shot('06-선택-보냄-안내-좁은-창');
+    await send('Emulation.setDeviceMetricsOverride', WIDE);
+  });
+
+  await step('어두운 화면에서도 안내와 꺼짐 표시의 글과 테두리가 그 화면의 색이다', async () => {
+    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+    await sleep(200);
+    const look = await statusLook();
+    assert.equal(look.color, await colorOf('--text'));
+    assert.notEqual(look.background, 'rgba(0, 0, 0, 0)');
+    assert.equal((await offLook()).border, await colorOf('--warn'));
+    await shot('07-어두운-화면');
+    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+  });
+
+  await step('notice 를 주지 않은 다음 글은 원래의 흐린 글이다', async () => {
+    await hostEval(`setStatus('보통 글')`);
+    const look = await statusLook();
+    assert.equal(look.notice, false);
+    assert.equal(look.color, await colorOf('--muted'));
+    assert.equal(look.background, null);
+  });
+
   await step('aic watch 가 AI 를 깨우고 끝나면 잠시 꺼짐(흐린 색)이고, 2분이 지나면 꺼짐이다', async () => {
     // 첫 aic watch 는 작업을 시작한 결과로 AI 를 깨우고 바로 끝난다
     startWatch();

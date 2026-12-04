@@ -10,7 +10,8 @@ import { updateLines } from '../../core/src/registry/updates.ts';
 import { checkStartUpdates, lanLines, register, runningCore, screenUrl, startDetached, startGuideLines, startHere } from './app.ts';
 import { runBridge } from './bridge.ts';
 import { DEFAULT_PORT, defaultDataDir, layout, version, type Layout } from './paths.ts';
-import { coreUrl, ensureRunning, reachable, readKeys, readRun, staleRun, status, stop, stopLines } from './run.ts';
+import { installCoreLog, noteExitReason } from './core-log.ts';
+import { coreUrl, ensureRunning, logFile, reachable, readKeys, readRun, staleRun, status, stop, stopLines } from './run.ts';
 import { CLIENTS, type Client } from './setup.ts';
 import { fetchSample, writeSample } from './sample.ts';
 import { DEFAULT_STORAGE_NAME, exportViaCore, exportWorkViaCore, importLines, importViaCore } from './transfer.ts';
@@ -191,9 +192,24 @@ async function cmdStart(l: Layout, args: string[]) {
       secrets: { type: 'string' },
       'no-update-check': { type: 'boolean' },
       lan: { type: 'boolean' },
+      // 안에서만 쓴다. startBackground 가 뒤에서 켜는 코어에 기록 파일(core.log)을 알린다. 도움말에는 적지 않는다
+      'log-file': { type: 'string' },
     },
   });
   const { port, data } = common(values);
+  // 뒤에서 켠 코어(rawdev 2026-12-04). 줄마다 시각을 붙이고 켤 때와 끝날 때를 남긴다(core-log.ts). AI 의 start_work 에도 이 파일을 알린다
+  const logPath = !values.background && values['log-file'] ? path.resolve(values['log-file']) : undefined;
+  if (logPath) {
+    installCoreLog(logPath, {
+      version: `${version(l)}${l.mode === 'source' ? ' (source)' : ''}`,
+      port,
+      data,
+      secrets: () => {
+        const keys = readKeys(data);
+        return keys ? [keys.human, keys.ai] : [];
+      },
+    });
+  }
   const noUpdateCheck = values['no-update-check'] === true;
   // 내부망 연결(install-and-cli.md 12절). 고른 사람만 연다. 뒤에서 켜는 코어에도 넘긴다
   const lan = values.lan === true;
@@ -232,6 +248,7 @@ async function cmdStart(l: Layout, args: string[]) {
     if (updates) for (const line of updateLines(await updates)) console.log(line);
   };
   if (already) {
+    if (logPath) noteExitReason('a core was already running for this data folder');
     console.log(`Already running (process ${already.info.pid}).`);
     // --lan 없이 켠 코어는 이 컴퓨터만 받는다. 켠 채로 망을 열 수 없으므로 끄고 다시 켜라고 알린다(install-and-cli.md 12절 5번)
     if (lan && !already.info.lan) {
@@ -251,6 +268,8 @@ async function cmdStart(l: Layout, args: string[]) {
     const started = await startDetached({ layout: l, port, data, ...extra });
     await checkServer(started.info.url);
     console.log(`Started in the background (process ${started.info.pid}). To stop it, run aic stop.`);
+    // 코어가 멈추면 까닭은 이 파일의 끝에 있다(rawdev 2026-12-04)
+    console.log(`Log: ${logFile(data)}`);
     console.log(`Screen: ${started.screen}`);
     network(started.info);
     await notify();
@@ -260,23 +279,41 @@ async function cmdStart(l: Layout, args: string[]) {
   // 이 프로세스에서 켜는 코어는 확인과 함께 켠다. 코어의 확인은 이 확인이 끝난 뒤에 돌아 그 결과를 쓴다(updates.ts 의 oneAtATime)
   // aic stop 은 요청으로 끈다(POST /api/stop). 저장소를 닫은 뒤 끝난다(Windows 는 신호로 끄면 정리 없이 끝난다)
   let stopNow = () => undefined as void;
-  const started = await startHere({ layout: l, port, data, ...extra, codexServer: true, log: (line) => console.log(line), onStopRequest: () => stopNow() });
+  const started = await startHere({
+    layout: l,
+    port,
+    data,
+    ...extra,
+    codexServer: true,
+    ...(logPath ? { coreLog: logPath } : {}),
+    log: (line) => console.log(line),
+    onStopRequest: () => stopNow(),
+  }).catch((e: Error) => {
+    // 켜지 못한 까닭(포트, 저장소)은 main 의 fail 이 바로 앞 줄에 적는다
+    if (logPath) noteExitReason('could not start');
+    throw e;
+  });
   console.log(`Data folder: ${data}`);
   console.log(`Screen: ${started.screen}`);
   network(started.info);
   console.log(`MCP settings: ${started.core.mcpFile}`);
   await notify();
-  guide(started.info.port);
-  console.log('Press Ctrl+C to stop.');
-  const shutdown = () => {
+  // 뒤에서 켠 코어의 기록에는 사람에게 하는 안내를 적지 않는다. 그 안내는 aic start --background 가 터미널에 적었다
+  if (!logPath) {
+    guide(started.info.port);
+    console.log('Press Ctrl+C to stop.');
+  }
+  // why 는 기록 파일의 끝날 때 줄(Core stopped)에 적는 까닭이다
+  const shutdown = (why: string) => {
+    noteExitReason(why);
     started.stop().then(() => process.exit(0));
   };
-  stopNow = shutdown;
-  process.on('SIGINT', shutdown);
-  process.on('SIGTERM', shutdown);
-  process.on('SIGHUP', shutdown);
+  stopNow = () => shutdown('stop request (aic stop)');
+  process.on('SIGINT', () => shutdown('signal SIGINT'));
+  process.on('SIGTERM', () => shutdown('signal SIGTERM'));
+  process.on('SIGHUP', () => shutdown('signal SIGHUP'));
   // 창을 닫을 때(Windows 의 SIGBREAK)도 저장소를 닫고 끈다(main.ts 와 같다)
-  if (process.platform === 'win32') process.on('SIGBREAK', shutdown);
+  if (process.platform === 'win32') process.on('SIGBREAK', () => shutdown('signal SIGBREAK'));
 }
 
 async function cmdStop(args: string[]) {

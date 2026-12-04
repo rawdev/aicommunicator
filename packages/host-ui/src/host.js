@@ -317,14 +317,23 @@ let bandKey = null;
 
 /**
  * wrap 이면 줄이지 않고 다 보인다. 사람이 꼭 읽어야 하는 안내에 쓴다. action({ label, run, attrs? })을 주면 글 뒤에 버튼 하나를 둔다(작업 폴더에
- * 저장한 뒤의 [폴더 열기]). 다음 글이 오면 사라진다.
+ * 저장한 뒤의 [폴더 열기]). 다음 글이 오면 사라진다. notice 면 흐린 글이 아니라 본문 색의 굵은 글을 옅은 강조색 바탕에 보이고 줄이지 않는다
+ * (AI 에게 선택을 보낸 뒤의 안내, rawdev 2026-12-04). 바탕은 글을 감싼 칸에만 깔아 위쪽 줄 전체가 띠처럼 칠해지지 않게 한다. notice 를 주지
+ * 않은 다음 글이 오면 떨어진다.
  */
-function setStatus(text, bad = false, wrap = false, action = null) {
-  statusEl.textContent = text;
+function setStatus(text, bad = false, wrap = false, action = null, notice = false) {
+  if (notice) {
+    const span = document.createElement('span');
+    span.className = 'status-notice';
+    span.textContent = text;
+    statusEl.replaceChildren(span);
+  } else statusEl.textContent = text;
   statusEl.title = text;
   if (action) statusEl.append(' ', button(action.label, action.run, 'btn status-action', action.attrs ?? {}));
   statusEl.classList.toggle('bad', bad);
-  statusEl.classList.toggle('wrap', wrap);
+  statusEl.classList.toggle('wrap', wrap || notice);
+  // 외부 연결 알림의 .notice(테두리와 여백)와 겹치지 않는 이름이다
+  statusEl.classList.toggle('has-notice', notice);
 }
 
 function showMessage(text) {
@@ -1897,8 +1906,9 @@ const METHODS = {
     // 보낸 선택이 이 화면에서 고르기만 한 것을 대신한다. 코어가 지웠다
     if (out?.ok) {
       screenPickAt = null;
-      // AI 는 aic watch 가 켜져 있어야 깨어난다. 꺼져 있으면 아무 반응이 없으므로 무엇을 확인할지 알린다(rawdev 2026-11-29)
-      setStatus(t('선택 {selection} 을 AI 에게 보냈습니다. AI 가 반응하지 않으면 aic watch 가 켜져 있는지 AI 에게 물어보세요', { selection: out.selection }), false, true);
+      // AI 는 aic watch 가 켜져 있어야 깨어난다. 꺼져 있으면 아무 반응이 없으므로 무엇을 확인할지 알린다(rawdev 2026-11-29). 흐린 글로는
+      // 지나치기 쉬워 눈에 띄는 안내로 보인다(rawdev 2026-12-04)
+      setStatus(t('선택 {selection} 을 AI 에게 보냈습니다. AI 가 반응하지 않으면 aic watch 가 켜져 있는지 AI 에게 물어보세요', { selection: out.selection }), false, true, null, true);
     }
     return out;
   },

@@ -37,6 +37,8 @@ export interface SessionHooks {
   openScreen?: (port: number) => boolean;
   /** 그 Codex 대화를 깨우는 aic watch --thread 를 뒤에서 켠다. 같은 대화의 것이 이미 켜져 있으면 already 다. */
   codexWatch?: (thread: string, port: number) => CodexWatchStart;
+  /** 이 코어의 출력이 가는 기록 파일의 절대 경로(coreLogFor). aic 가 뒤에서 켠 코어만 준다. 앞에서 켠 코어의 출력은 켠 터미널에 있어 주지 않는다. */
+  coreLog?: string;
 }
 
 /** start_work 가 받는 대화창 종류. other 는 목록에 없는 대화창이다. */
@@ -127,6 +129,36 @@ export function wakeFor(o: { client: WorkClient; watchCommand?: string | null; c
     ready: false,
     note: 'AIC does not wake this chat by itself yet. When the person picks a switch or sends a selection on the screen and then tells you in the chat, check with list_documents and read_selection. If your chat can run a background command and call you again when it ends, or if you can build a small watcher for it, read "Waking you from the screen (aic watch)" in https://aic.aiakiv.net/install.md and the aic watch source at https://github.com/rawdev/aicommunicator/blob/main/packages/cli/src/watch.ts.',
   };
+}
+
+/** start_work 의 core_log 가 읽으라고 하는 끝 줄 수. */
+export const CORE_LOG_TAIL = 40;
+
+/**
+ * start_work 의 core_log.note(rawdev 2026-12-04). 다른 컴퓨터에서 ChatGPT/Codex 가 쓰던 중 코어가 멈췄는데 화면은 Failed to fetch 만 보였고
+ * aic watch 는 끝났다. 사람은 까닭을 알 수 없었다. 그때 AI 가 기록 파일의 끝을 읽고 사람에게 알리게 한다. 옛 버전의 기록에는 화면 주소와 함께
+ * 접속 키가 적힌 줄이 있을 수 있어, 키처럼 보이는 것을 옮기지 말라고 적는다.
+ */
+export const CORE_LOG_NOTE =
+  "If AIC stops answering (tool calls fail, the person's screen shows Failed to fetch, or aic watch ends saying it cannot reach the core), run read_command and tell the person in plain words what the last lines show. Each line starts with its time, and a \"Core stopped\" line gives the reason; if the last start has no such line after it, the core was ended from outside (for example from Task Manager or by a shutdown). Do not paste anything that looks like a key, a password or a connection string.";
+
+/** PowerShell 에 넣을 경로. 큰따옴표 안에서 풀리는 글자($, `, ")가 있으면 그대로 읽히는 작은따옴표로 감싼다. */
+function psQuote(file: string): string {
+  return /[$`"]/.test(file) ? `'${file.replace(/'/g, "''")}'` : `"${file}"`;
+}
+
+/** sh 에 넣을 경로. 큰따옴표 안에서 풀리는 글자($, `, ", \, !)가 있으면 그대로 읽히는 작은따옴표로 감싼다. */
+function shQuote(file: string): string {
+  return /[$`"\\!]/.test(file) ? `'${file.replace(/'/g, "'\\''")}'` : `"${file}"`;
+}
+
+/**
+ * start_work 의 core_log(rawdev 2026-12-04). 코어의 출력이 가는 기록 파일과 그 끝을 읽는 명령이다. Windows 는 PowerShell 의 Get-Content 이고
+ * (Windows PowerShell 5.1 은 BOM 없는 UTF-8 을 ANSI 로 읽어 한국어가 깨지므로 -Encoding UTF8 을 붙인다), 그 밖은 tail 이다. platform 은 시험이 바꿔 넣는다.
+ */
+export function coreLogFor(file: string, platform: NodeJS.Platform = process.platform): { path: string; read_command: string; note: string } {
+  const read_command = platform === 'win32' ? `Get-Content ${psQuote(file)} -Tail ${CORE_LOG_TAIL} -Encoding UTF8` : `tail -n ${CORE_LOG_TAIL} ${shQuote(file)}`;
+  return { path: file, read_command, note: CORE_LOG_NOTE };
 }
 
 /** aic watch 명령 한 줄(watchCommand)에 Codex 대화 번호를 붙인다. 대화 UUID 자리는 AI 가 채운다. */
