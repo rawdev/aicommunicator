@@ -66,6 +66,8 @@ Short videos of AIC in use, about a minute each. New episodes are added at
 | --- | --- |
 | [![Episode 1: From an idea to code on one shared screen](https://i.ytimg.com/vi/HDueCgpCDrY/mqdefault.jpg)](https://www.youtube.com/watch?v=HDueCgpCDrY)<br>[Episode 1: From an idea to code on one shared screen](https://www.youtube.com/watch?v=HDueCgpCDrY) | [![Episode 2: From a mind map to a cartoon](https://i.ytimg.com/vi/4P3Gat7cyNk/mqdefault.jpg)](https://www.youtube.com/watch?v=4P3Gat7cyNk)<br>[Episode 2: From a mind map to a cartoon](https://www.youtube.com/watch?v=4P3Gat7cyNk) |
 | [![Episode 3: Plan it, then run it](https://i.ytimg.com/vi/U8DaIM5IJTM/mqdefault.jpg)](https://www.youtube.com/watch?v=U8DaIM5IJTM)<br>[Episode 3: Plan it, then run it](https://www.youtube.com/watch?v=U8DaIM5IJTM) | [![Episode 4: From code to a flowchart](https://i.ytimg.com/vi/zX19A3Kw9HI/mqdefault.jpg)](https://www.youtube.com/watch?v=zX19A3Kw9HI)<br>[Episode 4: From code to a flowchart](https://www.youtube.com/watch?v=zX19A3Kw9HI) |
+| [![Episode 5: Design a page by pointing](https://i.ytimg.com/vi/_vxTCLhgCYw/mqdefault.jpg)](https://www.youtube.com/watch?v=_vxTCLhgCYw)<br>[Episode 5: Design a page by pointing](https://www.youtube.com/watch?v=_vxTCLhgCYw) | [![Episode 6: Make a slide deck together](https://i.ytimg.com/vi/99LcfAa-yjg/mqdefault.jpg)](https://www.youtube.com/watch?v=99LcfAa-yjg)<br>[Episode 6: Make a slide deck together](https://www.youtube.com/watch?v=99LcfAa-yjg) |
+| [![Episode 7: Write a story together](https://i.ytimg.com/vi/h-4G7WRne9s/mqdefault.jpg)](https://www.youtube.com/watch?v=h-4G7WRne9s)<br>[Episode 7: Write a story together](https://www.youtube.com/watch?v=h-4G7WRne9s) | |
 
 ## When it fits
 

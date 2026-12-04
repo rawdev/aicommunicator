@@ -63,6 +63,8 @@ AIC 를 쓰는 모습을 담은 짧은 영상입니다. 한 편이 1분쯤이고
 | --- | --- |
 | [![1편: 생각에서 코드까지](https://i.ytimg.com/vi/HDueCgpCDrY/mqdefault.jpg)](https://www.youtube.com/watch?v=HDueCgpCDrY)<br>[1편: 생각에서 코드까지 (From an idea to code on one shared screen)](https://www.youtube.com/watch?v=HDueCgpCDrY) | [![2편: 마인드맵에서 만화까지](https://i.ytimg.com/vi/4P3Gat7cyNk/mqdefault.jpg)](https://www.youtube.com/watch?v=4P3Gat7cyNk)<br>[2편: 마인드맵에서 만화까지 (From a mind map to a cartoon)](https://www.youtube.com/watch?v=4P3Gat7cyNk) |
 | [![3편: 계획 잡고 실행하기](https://i.ytimg.com/vi/U8DaIM5IJTM/mqdefault.jpg)](https://www.youtube.com/watch?v=U8DaIM5IJTM)<br>[3편: 계획 잡고 실행하기 (Plan it, then run it)](https://www.youtube.com/watch?v=U8DaIM5IJTM) | [![4편: 코드에서 순서도로](https://i.ytimg.com/vi/zX19A3Kw9HI/mqdefault.jpg)](https://www.youtube.com/watch?v=zX19A3Kw9HI)<br>[4편: 코드에서 순서도로 (From code to a flowchart)](https://www.youtube.com/watch?v=zX19A3Kw9HI) |
+| [![5편: 가리켜서 페이지 디자인하기](https://i.ytimg.com/vi/_vxTCLhgCYw/mqdefault.jpg)](https://www.youtube.com/watch?v=_vxTCLhgCYw)<br>[5편: 가리켜서 페이지 디자인하기 (Design a page by pointing)](https://www.youtube.com/watch?v=_vxTCLhgCYw) | [![6편: 발표 자료 함께 만들기](https://i.ytimg.com/vi/99LcfAa-yjg/mqdefault.jpg)](https://www.youtube.com/watch?v=99LcfAa-yjg)<br>[6편: 발표 자료 함께 만들기 (Make a slide deck together)](https://www.youtube.com/watch?v=99LcfAa-yjg) |
+| [![7편: 소설 함께 쓰기](https://i.ytimg.com/vi/h-4G7WRne9s/mqdefault.jpg)](https://www.youtube.com/watch?v=h-4G7WRne9s)<br>[7편: 소설 함께 쓰기 (Write a story together)](https://www.youtube.com/watch?v=h-4G7WRne9s) | |
 
 ## 언제 맞나
 
