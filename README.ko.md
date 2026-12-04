@@ -54,6 +54,16 @@ AIC(aicommunicator)는 작업을 브라우저의 화면에 보여 줍니다. 나
 있습니다. 다른 플러그인은 [플러그인 사이트](https://aic.aiakiv.net)에 있습니다. 누구나 플러그인을 만들어 내
 컴퓨터에서 쓰거나 그 사이트에 올릴 수 있습니다.
 
+## 영상
+
+AIC 를 쓰는 모습을 담은 짧은 영상입니다. 한 편이 1분쯤이고 영어로 되어 있습니다. 새 편은
+[aic.aiakiv.net/about](https://aic.aiakiv.net/about) 에 더해집니다.
+
+| | |
+| --- | --- |
+| [![1편: 생각에서 코드까지](https://i.ytimg.com/vi/HDueCgpCDrY/mqdefault.jpg)](https://www.youtube.com/watch?v=HDueCgpCDrY)<br>[1편: 생각에서 코드까지 (From an idea to code on one shared screen)](https://www.youtube.com/watch?v=HDueCgpCDrY) | [![2편: 마인드맵에서 만화까지](https://i.ytimg.com/vi/4P3Gat7cyNk/mqdefault.jpg)](https://www.youtube.com/watch?v=4P3Gat7cyNk)<br>[2편: 마인드맵에서 만화까지 (From a mind map to a cartoon)](https://www.youtube.com/watch?v=4P3Gat7cyNk) |
+| [![3편: 계획 잡고 실행하기](https://i.ytimg.com/vi/U8DaIM5IJTM/mqdefault.jpg)](https://www.youtube.com/watch?v=U8DaIM5IJTM)<br>[3편: 계획 잡고 실행하기 (Plan it, then run it)](https://www.youtube.com/watch?v=U8DaIM5IJTM) | [![4편: 코드에서 순서도로](https://i.ytimg.com/vi/zX19A3Kw9HI/mqdefault.jpg)](https://www.youtube.com/watch?v=zX19A3Kw9HI)<br>[4편: 코드에서 순서도로 (From code to a flowchart)](https://www.youtube.com/watch?v=zX19A3Kw9HI) |
+
 ## 언제 맞나
 
 이럴 때 잘 맞습니다.

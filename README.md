@@ -57,6 +57,16 @@ Mind Map, Tree, Task Tree and Flowchart can also record how you unfold and focus
 animated SVG. More plugins are on the [plugin site](https://aic.aiakiv.net). Anyone can make a plugin, use it on
 their own computer, or publish it there.
 
+## Videos
+
+Short videos of AIC in use, about a minute each. New episodes are added at
+[aic.aiakiv.net/about](https://aic.aiakiv.net/about).
+
+| | |
+| --- | --- |
+| [![Episode 1: From an idea to code on one shared screen](https://i.ytimg.com/vi/HDueCgpCDrY/mqdefault.jpg)](https://www.youtube.com/watch?v=HDueCgpCDrY)<br>[Episode 1: From an idea to code on one shared screen](https://www.youtube.com/watch?v=HDueCgpCDrY) | [![Episode 2: From a mind map to a cartoon](https://i.ytimg.com/vi/4P3Gat7cyNk/mqdefault.jpg)](https://www.youtube.com/watch?v=4P3Gat7cyNk)<br>[Episode 2: From a mind map to a cartoon](https://www.youtube.com/watch?v=4P3Gat7cyNk) |
+| [![Episode 3: Plan it, then run it](https://i.ytimg.com/vi/U8DaIM5IJTM/mqdefault.jpg)](https://www.youtube.com/watch?v=U8DaIM5IJTM)<br>[Episode 3: Plan it, then run it](https://www.youtube.com/watch?v=U8DaIM5IJTM) | [![Episode 4: From code to a flowchart](https://i.ytimg.com/vi/zX19A3Kw9HI/mqdefault.jpg)](https://www.youtube.com/watch?v=zX19A3Kw9HI)<br>[Episode 4: From code to a flowchart](https://www.youtube.com/watch?v=zX19A3Kw9HI) |
+
 ## When it fits
 
 AIC fits when:
