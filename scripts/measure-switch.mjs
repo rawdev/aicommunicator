@@ -47,7 +47,7 @@ async function measure(name, job) {
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const runner = await PluginRunner.create();
-const plugins = ['plugin-story', 'plugin-plan', 'plugin-tree', 'plugin-mindmap', 'plugin-svg', 'plugin-png', 'plugin-animation', 'plugin-process-log', 'plugin-sfx', 'plugin-code-viewer', 'plugin-flowchart', 'plugin-html-design', 'plugin-html-slides', 'plugin-video'].flatMap((d) => {
+const plugins = ['plugin-story', 'plugin-plan', 'plugin-tree', 'plugin-mindmap', 'plugin-svg', 'plugin-png', 'plugin-animation', 'plugin-process-log', 'plugin-sfx', 'plugin-code-viewer', 'plugin-flowchart', 'plugin-html-design', 'plugin-html-slides', 'plugin-video', 'plugin-table'].flatMap((d) => {
   try {
     return [runner.load(path.join(root, 'packages', d))];
   } catch {

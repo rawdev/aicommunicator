@@ -1,0 +1,2245 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Table &amp; Chart</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f4f6f5; --panel: #ffffff; --text: #1f2328; --muted: #5f6771; --line: #dcdfe3; --soft: #eef1f0;
+    --accent: #0f7a73; --accent-text: #ffffff; --del: #a8321f; --add: #1d7a46; --warn: #a86400;
+    --sel: #0f7a73; --sel-fill: rgba(15, 122, 115, .16); --mark-fill: rgba(194, 94, 0, .14); --head: #f7f8f8;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #181b1c; --panel: #212527; --text: #e6e8eb; --muted: #a0a8b2; --line: #373d41; --soft: #2a2f31;
+      --accent: #5cc8bd; --accent-text: #0b2725; --del: #f1a597; --add: #7bd6a0; --warn: #f0c070;
+      --sel: #5cc8bd; --sel-fill: rgba(92, 200, 189, .2); --mark-fill: rgba(255, 176, 102, .16); --head: #262b2d;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, "Malgun Gothic", sans-serif; display: flex; flex-direction: column; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  button:focus-visible, input:focus-visible, #grid:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .btn { white-space: nowrap; background: transparent; border: 1px solid var(--line); border-radius: 5px; padding: 2px 9px; font-size: 13px; }
+  .btn:hover { background: var(--soft); }
+  .btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  .btn[disabled] { opacity: .45; cursor: default; }
+
+  /* 위쪽 줄은 아이콘 한 줄이다. 이름은 title 과 aria-label 에 두고, 차트 저장과 보는 방법은 메뉴에 둔다 */
+  #bar { flex: none; position: relative; z-index: 5; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; padding: 4px 8px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  .group { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+  .cap { color: var(--muted); font-size: 12px; }
+  .reason { color: var(--del); font-size: 12px; }
+  .spacer { flex: 1; }
+  .btn.icon { width: 28px; height: 28px; padding: 0; display: inline-flex; align-items: center; justify-content: center; line-height: 1; }
+  .btn.icon svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+  .menuBox { position: relative; display: flex; }
+  .menu { position: absolute; z-index: 20; top: calc(100% + 6px); right: 0; width: max-content; min-width: 210px; max-width: calc(100vw - 16px); display: grid; gap: 8px; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0, 0, 0, .2); }
+  .menu.left { right: auto; left: 0; }
+  .menu h2 { font-size: 12px; color: var(--muted); margin: 0; font-weight: 600; }
+  .check { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; }
+
+  /* 고른 것을 AI 에게 보내는 칸. 고른 것이 있을 때만 아이콘 줄 바로 아래에 보인다 */
+  #talkBar { flex: none; margin: 6px 8px 0; background: var(--panel); border: 1px solid var(--accent); border-radius: 8px; padding: 6px 10px; display: flex; gap: 6px 10px; align-items: center; flex-wrap: wrap; }
+  #talkBar .state { margin: 0; font-size: 13px; overflow-wrap: anywhere; flex: 0 1 auto; }
+  #talkBar .state b { font-weight: 600; }
+  #talkBar .state .done { color: var(--add); font-weight: 600; }
+  #talkBar input[type=text] { flex: 1; min-width: 180px; padding: 4px 8px; }
+  #talkBar .btn { flex: none; }
+  #talkBar .btn.primary { padding: 4px 14px; font-size: 14px; }
+  .note { color: var(--muted); font-size: 12.5px; margin: 0; }
+  #help { flex: none; margin: 6px 10px 0; }
+  /* 거르기 칸. 거르기 아이콘을 누를 때만 보인다 */
+  #filterBar { flex: none; margin: 6px 8px 0; display: flex; gap: 6px; align-items: center; }
+  #filterBar input { flex: 1; max-width: 420px; }
+  input[type=text] { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 5px; padding: 3px 6px; }
+
+  /* 왼쪽은 접히는 표와 차트 목록, 오른쪽은 위에 차트, 아래에 표다 */
+  #main { flex: 1; min-height: 0; display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 8px; padding: 8px; }
+  #main[data-list="closed"] { grid-template-columns: minmax(0, 1fr); }
+  #list { min-height: 0; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+  #list h2 { font-size: 13px; color: var(--muted); margin: 0 0 6px; font-weight: 600; }
+  .list { list-style: none; margin: 0; padding: 0; }
+  .list li { border-top: 1px solid var(--line); }
+  .list li:first-child { border-top: 0; }
+  .item { display: flex; gap: 6px; align-items: center; padding: 1px 2px; }
+  .item.current { background: var(--sel-fill); }
+  .item .pick { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; background: none; border: 0; padding: 3px 2px; font-size: 13px; color: inherit; }
+  .item .len { color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; flex: none; }
+  .sub { list-style: none; margin: 0 0 4px; padding: 0 0 0 14px; }
+  .sub .pick { font-size: 12.5px; }
+  #work { min-width: 0; min-height: 0; display: grid; grid-template-rows: minmax(220px, 1.15fr) minmax(160px, 1fr); gap: 8px; }
+  #work[data-layout="chart"], #work[data-layout="table"] { grid-template-rows: minmax(0, 1fr); }
+  #empty { padding: 16px; color: var(--muted); }
+
+  /* 차트. 그림은 src/chart.js 의 계산 그대로이고(저장한 SVG 와 같다) 화면 폭에 맞춰 늘고 준다 */
+  #chartBox { min-height: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px; display: flex; flex-direction: column; }
+  #chartBox .none { margin: auto; color: var(--muted); padding: 16px; text-align: center; }
+  #chartBox svg.tc-chart { flex: 1; min-height: 0; width: 100%; height: 100%; display: block; border-radius: 4px; user-select: none; -webkit-user-select: none; }
+  .tc-chart [data-row], .tc-chart .tc-legend, .tc-chart .tc-line, .tc-chart .tc-area { cursor: pointer; }
+  .tc-chart [data-row].tc-on, .tc-chart .tc-series.tc-on > [data-row] { stroke: #111827; stroke-width: 2.5px; stroke-opacity: 1; fill-opacity: 1; }
+  .tc-chart path.tc-line.tc-on { stroke-width: 4.5px; }
+  .tc-chart path.tc-area.tc-on { fill-opacity: .4; }
+  .tc-chart .tc-legend.tc-on rect { stroke: #111827; stroke-width: 2px; }
+  .tc-chart .tc-legend.tc-on text { font-weight: 700; }
+
+  /* 표. 보이는 행만 그리고(가상 스크롤) 머리는 위에 붙는다. 칸의 폭은 표마다 한 번 정한다 */
+  #tableBox { min-height: 0; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  #tableHead { flex: none; padding: 5px 10px; border-bottom: 1px solid var(--line); display: grid; gap: 2px; font-size: 13px; }
+  #tableHead .title { display: flex; gap: 4px 10px; align-items: baseline; flex-wrap: wrap; }
+  #tableHead .title b { font-weight: 600; }
+  #tableHead .shown { color: var(--warn); font-weight: 600; font-size: 12.5px; }
+  #tableHead .missing { color: var(--del); font-size: 12.5px; }
+  #grid { flex: 1; min-height: 0; overflow: auto; position: relative; user-select: none; -webkit-user-select: none; }
+  #sheet { border-collapse: separate; border-spacing: 0; table-layout: fixed; font-size: 13px; font-variant-numeric: tabular-nums; }
+  #sheet th, #sheet td { height: 26px; padding: 0 8px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #sheet thead th { position: sticky; top: 0; z-index: 2; background: var(--head); font-weight: 600; text-align: left; cursor: pointer; }
+  #sheet thead th.corner { left: 0; z-index: 3; color: var(--muted); font-weight: 400; cursor: default; }
+  #sheet th.ch .h { display: flex; align-items: center; gap: 2px; }
+  #sheet th.ch .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  #sheet th.ch.on { background: var(--sel-fill); }
+  #sheet .sort { flex: none; width: 20px; height: 20px; padding: 0; border: 0; background: none; color: var(--muted); display: inline-flex; align-items: center; justify-content: center; border-radius: 4px; }
+  #sheet .sort:hover { background: var(--soft); }
+  #sheet .sort[data-dir="asc"], #sheet .sort[data-dir="desc"] { color: var(--accent); }
+  #sheet .sort svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+  #sheet th.rh { position: sticky; left: 0; z-index: 1; background: var(--head); color: var(--muted); font-weight: 400; text-align: right; cursor: pointer; }
+  #sheet td.num { text-align: right; }
+  #sheet td.bad { color: var(--del); text-decoration: underline dotted; }
+  #sheet tr.marked td { background: var(--mark-fill); }
+  #sheet tr.on td, #sheet td.on, #sheet td.col { background: var(--sel-fill); }
+  #sheet tr.on th.rh { background: var(--sel-fill); color: var(--text); }
+  #sheet tr.pad td { padding: 0; border: 0; height: auto; }
+  #sheet td.blank { color: var(--muted); font-style: italic; }
+
+  /* 알림은 위쪽 줄 바로 아래에 뜬다. 누르는 것은 알림을 지나간다 */
+  #toast { position: fixed; z-index: 30; left: 50%; top: 46px; transform: translateX(-50%); pointer-events: none; background: var(--text); color: var(--bg); padding: 5px 12px; border-radius: 6px; font-size: 14px; max-width: min(90vw, 640px); }
+  #toast.bad { background: var(--del); color: #fff; }
+  #error { color: var(--del); padding: 16px; }
+  [hidden] { display: none !important; }
+  @media (max-width: 760px) {
+    #main, #main[data-list="closed"] { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+    #list { max-height: 28vh; }
+  }
+</style>
+</head>
+<body>
+<div id="error" role="alert" hidden></div>
+<header id="bar" hidden></header>
+<div id="talkBar" role="group" aria-label="Send selection to the AI" hidden></div>
+<p class="note" id="help" hidden></p>
+<div id="filterBar" hidden></div>
+<main id="main" hidden>
+  <aside id="list" aria-label="Tables and charts"></aside>
+  <div id="work" data-layout="both">
+    <p id="empty" hidden></p>
+    <section id="chartBox" aria-label="Chart"></section>
+    <section id="tableBox" aria-label="Table">
+      <div id="tableHead"></div>
+      <div id="grid" tabindex="0"><table id="sheet"><colgroup id="cols"></colgroup><thead id="thead"></thead><tbody id="tbody"></tbody></table></div>
+    </section>
+  </div>
+</main>
+<div id="toast" role="status" hidden></div>
+<script>
+'use strict';
+// 표와 차트의 화면(docs/ko/plugins/table.md 7절). 호스트와는 메시지로만 이야기한다(plugin-guide 4절).
+// 차트는 논리와 같은 계산(아래 chart:begin 과 chart:end 사이, src/chart.js 와 같은 글)의 요소 나무(tcChartScene)를 DOM 요소로 옮겨 그린다.
+// 그래서 화면에서 본 차트, 저장한 SVG 와 PNG, AI 가 본 그림이 같다. CSV 저장도 같은 계산(tcCsv)으로 만든다.
+// 플러그인은 보여 주기와 고른 것 공유만 한다. 사람은 셀을 고치지 않는다. 정렬과 거르기는 이 화면의 보기만 바꾸고 조작을 보내지 않는다.
+// 사람이 보내는 조작은 CSV 저장의 csv.set 하나뿐이다. 열어 둔 표와 차트, 정렬과 거르기, 고른 것, 접힌 칸은 화면 상태라 다시 읽어도 지킨다.
+
+// chart:begin
+const TC_KINDS = ['bar', 'hbar', 'line', 'area', 'pie', 'donut', 'scatter', 'bubble'];
+const TC_TYPES = ['number', 'text', 'date', 'bool'];
+// 색약에도 구분되는 여덟 색(Okabe-Ito 의 노랑을 뺀 여섯에 갈색과 남색을 더했다). 계열 차례로 쓰고 넘치면 돌려 쓴다
+const TC_COLORS = ['#0072B2', '#E69F00', '#009E73', '#D55E00', '#CC79A7', '#56B4E9', '#8C6D1F', '#332288'];
+// 그림의 크기. 화면은 이 비율로 늘이고 줄인다
+const TC_SIZE = { width: 800, height: 480 };
+// 한도. 논리의 검사와 화면이 같은 값을 쓴다. 그림 하나가 1MB(코어의 출력 한도) 안에 들고 QuickJS 에서 2초 안에 그려지도록 정했다(13절)
+const TC_LIMITS = {
+  y: 8, // 차트 하나의 y 열
+  series: 24, // 차트 하나의 계열(묶음 열의 값마다 나뉜 것까지). 넘는 계열은 그리지 않고 그림 아래에 적는다
+  marks: 6000, // 차트 하나에 그리는 막대, 점, 조각. 넘으면 앞의 것만 그리고 적는다
+  legend: 16, // 범례에 적는 항목
+  dots: 1000, // 선과 영역 차트에서 점을 함께 그리는 점의 수. 넘으면 선만 그린다
+  titles: 1500, // 막대와 점에 마우스를 올리면 뜨는 글(title)을 다는 수
+};
+
+const tcNum = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const tcRound = (v) => Math.round(v * 10) / 10;
+
+// ---- 날짜 ----
+
+const TC_DATE = /^(\d{4})(?:-(\d{2})(?:-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|[+-]\d{2}:?\d{2})?)?)?)?$/;
+
+/** 그레고리력의 날짜를 1970-01-01 에서 잰 날 수로(Howard Hinnant 의 days_from_civil). */
+function tcDays(y, m, d) {
+  const yy = y - (m <= 2 ? 1 : 0);
+  const era = Math.floor(yy / 400);
+  const yoe = yy - era * 400;
+  const doy = Math.floor((153 * (m + (m > 2 ? -3 : 9)) + 2) / 5) + d - 1;
+  const doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy;
+  return era * 146097 + doe - 719468;
+}
+/** tcDays 의 거꾸로. [연, 월, 일]. */
+function tcCivil(days) {
+  const z = days + 719468;
+  const era = Math.floor(z / 146097);
+  const doe = z - era * 146097;
+  const yoe = Math.floor((doe - Math.floor(doe / 1460) + Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365);
+  const doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100));
+  const mp = Math.floor((5 * doy + 2) / 153);
+  const d = doy - Math.floor((153 * mp + 2) / 5) + 1;
+  const m = mp + (mp < 10 ? 3 : -9);
+  return [yoe + era * 400 + (m <= 2 ? 1 : 0), m, d];
+}
+const tcMonthDays = (y, m) => (m === 2 ? ((y % 4 === 0 && y % 100 !== 0) || y % 400 === 0 ? 29 : 28) : [4, 6, 9, 11].includes(m) ? 30 : 31);
+
+/**
+ * ISO 8601 날짜 글(2026, 2026-03, 2026-03-05, 2026-03-05T14:30, 초와 시간대까지)을 1970-01-01 00:00 UTC 에서 잰 밀리초로. 아니면 null.
+ * 시간대가 없으면 UTC 로 본다.
+ */
+function tcDateValue(v) {
+  if (typeof v !== 'string') return null;
+  const m = TC_DATE.exec(v.trim());
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = m[2] ? Number(m[2]) : 1;
+  const d = m[3] ? Number(m[3]) : 1;
+  const h = m[4] ? Number(m[4]) : 0;
+  const mi = m[5] ? Number(m[5]) : 0;
+  const s = m[6] ? Number(m[6]) : 0;
+  if (mo < 1 || mo > 12 || d < 1 || d > tcMonthDays(y, mo) || h > 23 || mi > 59 || s > 59) return null;
+  const frac = m[7] ? Number(`0.${m[7]}`) * 1000 : 0;
+  let off = 0;
+  if (m[8] && m[8] !== 'Z') {
+    const z = /^([+-])(\d{2}):?(\d{2})$/.exec(m[8]);
+    off = (z[1] === '-' ? -1 : 1) * (Number(z[2]) * 60 + Number(z[3])) * 60000;
+  }
+  return tcDays(y, mo, d) * 86400000 + h * 3600000 + mi * 60000 + s * 1000 + frac - off;
+}
+const tcPad = (n) => String(n).padStart(2, '0');
+/** 밀리초를 날짜 글로. unit 은 year, month, day, hour, minute 이다. */
+function tcDateText(ms, unit) {
+  const days = Math.floor(ms / 86400000);
+  const [y, m, d] = tcCivil(days);
+  const rest = ms - days * 86400000;
+  const h = Math.floor(rest / 3600000);
+  const mi = Math.floor((rest % 3600000) / 60000);
+  if (unit === 'year') return String(y);
+  if (unit === 'month') return `${y}-${tcPad(m)}`;
+  if (unit === 'day') return `${y}-${tcPad(m)}-${tcPad(d)}`;
+  return `${tcPad(m)}-${tcPad(d)} ${tcPad(h)}:${tcPad(mi)}`;
+}
+
+// ---- 값 ----
+
+/** 셀 값이 그 열의 종류에 맞는지. 빈 칸(null)은 맞는 것으로 본다. 글 열은 무엇이든 받는다. */
+function tcValueOk(v, type) {
+  if (v === null || v === undefined) return true;
+  if (type === 'number') return tcNum(v) !== null;
+  if (type === 'date') return tcDateValue(v) !== null;
+  if (type === 'bool') return typeof v === 'boolean';
+  return true;
+}
+
+/** 셀 값을 글로(표, CSV, 축의 이름). 빈 칸은 빈 글이다. */
+function tcCellText(v) {
+  if (v === null || v === undefined) return '';
+  if (typeof v === 'boolean') return v ? 'true' : 'false';
+  return String(v);
+}
+
+/** 정수 부분에 천 단위 쉼표를 넣는다. */
+function tcGroup(text) {
+  const neg = text.startsWith('-');
+  const body = neg ? text.slice(1) : text;
+  const dot = body.indexOf('.');
+  const int = dot < 0 ? body : body.slice(0, dot);
+  const frac = dot < 0 ? '' : body.slice(dot);
+  let out = '';
+  for (let i = 0; i < int.length; i += 1) {
+    if (i > 0 && (int.length - i) % 3 === 0) out += ',';
+    out += int[i];
+  }
+  return (neg ? '-' : '') + out + frac;
+}
+
+/**
+ * 숫자를 사람이 읽는 글로. opts.step 이 있으면 그 간격에 맞는 자릿수로(축의 눈금), 없으면 넷째 자리까지. opts.compact 면 백만 이상을
+ * 1.2M 처럼 줄인다. 아주 크거나 작은 수는 1.2e-7 처럼 적는다.
+ */
+function tcFormat(v, opts) {
+  if (tcNum(v) === null) return '';
+  const o = opts || {};
+  if (v === 0) return '0';
+  const abs = Math.abs(v);
+  if (abs >= 1e21 || abs < 1e-6) return String(Number(v.toPrecision(4)));
+  if (o.compact) {
+    const units = [[1e12, 'T'], [1e9, 'B'], [1e6, 'M']];
+    for (const [k, word] of units) {
+      if (abs >= k) {
+        const step = o.step ? o.step / k : 0;
+        const dec = step ? Math.max(0, Math.min(6, -Math.floor(Math.log10(step) + 1e-9))) : 2;
+        return `${tcGroup(Number((v / k).toFixed(dec)).toString())}${word}`;
+      }
+    }
+  }
+  const dec = o.step ? Math.max(0, Math.min(10, -Math.floor(Math.log10(o.step) + 1e-9))) : Math.max(0, Math.min(10, 3 - Math.floor(Math.log10(abs))));
+  const fixed = v.toFixed(dec);
+  return tcGroup(String(Number(fixed)) === fixed ? fixed : String(Number(fixed)));
+}
+
+/** 보기 좋은 눈금(1, 2, 2.5, 5 의 10 거듭제곱 배). 범위가 0 이면 넓힌다. count 는 바라는 칸 수다. */
+function tcNiceTicks(min, max, count) {
+  const n = count || 5;
+  let lo = tcNum(min) === null ? 0 : min;
+  let hi = tcNum(max) === null ? 1 : max;
+  if (lo > hi) [lo, hi] = [hi, lo];
+  if (lo === hi) {
+    const pad = lo === 0 ? 1 : Math.abs(lo) * 0.1;
+    lo -= pad;
+    hi += pad;
+  }
+  const raw = (hi - lo) / n;
+  const p = Math.pow(10, Math.floor(Math.log10(raw)));
+  const f = raw / p;
+  const step = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p;
+  const a = Math.floor(lo / step + 1e-9);
+  const b = Math.ceil(hi / step - 1e-9);
+  const ticks = [];
+  for (let i = a; i <= b && ticks.length < 60; i += 1) ticks.push(Number((i * step).toPrecision(12)));
+  return { min: ticks[0], max: ticks[ticks.length - 1], step, ticks };
+}
+
+const TC_UNIT_RANK = { minute: 0, hour: 1, day: 2, month: 3, year: 4 };
+
+/** 날짜 글의 정밀도: 2026 은 year, 2026-03 은 month, 2026-03-05 는 day, 시각까지 있으면 minute. 날짜가 아니면 null. */
+function tcDatePrecision(v) {
+  const m = typeof v === 'string' ? TC_DATE.exec(v.trim()) : null;
+  return !m ? null : !m[2] ? 'year' : !m[3] ? 'month' : !m[4] ? 'day' : 'minute';
+}
+
+/**
+ * 날짜 축의 눈금. 범위에 맞는 단위(해, 달, 날, 시, 분)를 고른다. floor 는 데이터의 정밀도로, 그보다 잘게 나누지 않는다(달마다의 값에
+ * 날짜 눈금을 긋지 않는다).
+ */
+function tcDateTicks(lo, hi, floor) {
+  if (lo === hi) {
+    lo -= 86400000;
+    hi += 86400000;
+  }
+  const span = hi - lo;
+  const day = 86400000;
+  const ticks = [];
+  let unit = span >= 365 * 3 * day ? 'year' : span >= 60 * day ? 'month' : span >= 3 * day ? 'day' : span >= day / 4 ? 'hour' : 'minute';
+  if (floor && TC_UNIT_RANK[floor] > TC_UNIT_RANK[unit]) unit = floor;
+  if (unit === 'year') {
+    const [y0] = tcCivil(Math.floor(lo / day));
+    const [y1] = tcCivil(Math.floor(hi / day));
+    const step = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].find((s) => (y1 - y0) / s <= 8) || 1000;
+    for (let y = Math.ceil(y0 / step) * step; y <= y1 && ticks.length < 60; y += step) {
+      const ms = tcDays(y, 1, 1) * day;
+      if (ms >= lo && ms <= hi) ticks.push(ms);
+    }
+  } else if (unit === 'month') {
+    const months = span / (30.44 * day);
+    const step = [1, 2, 3, 6, 12].find((s) => months / s <= 8) || 12;
+    const [y0, m0] = tcCivil(Math.floor(lo / day));
+    let k = y0 * 12 + (m0 - 1);
+    k = Math.ceil(k / step) * step;
+    for (; ticks.length < 60; k += step) {
+      const ms = tcDays(Math.floor(k / 12), (k % 12) + 1, 1) * day;
+      if (ms > hi) break;
+      if (ms >= lo) ticks.push(ms);
+    }
+  } else if (unit === 'day') {
+    const days = span / day;
+    const step = [1, 2, 7, 14, 28].find((s) => days / s <= 8) || Math.ceil(days / 8 / 28) * 28;
+    const d0 = Math.ceil(lo / day);
+    // 한 주 이상의 간격은 월요일에서 시작한다(1970-01-01 은 목요일이다)
+    for (let d = step >= 7 ? d0 + ((4 - (d0 % 7) + 7) % 7) : d0; d * day <= hi && ticks.length < 60; d += step) ticks.push(d * day);
+  } else {
+    const hours = span / 3600000;
+    const stepMs = unit === 'hour' ? ([1, 2, 3, 6, 12, 24].find((s) => hours / s <= 8) || 24) * 3600000 : ([1, 5, 10, 15, 30, 60].find((s) => span / 60000 / s <= 8) || 60) * 60000;
+    for (let t = Math.ceil(lo / stepMs) * stepMs; t <= hi && ticks.length < 60; t += stepMs) ticks.push(t);
+  }
+  return { min: lo, max: hi, ticks, unit };
+}
+
+// ---- CSV ----
+
+/**
+ * 표를 CSV 글로. 머리 줄은 열 이름이다. 쉼표, 따옴표, 줄바꿈이 든 칸만 따옴표로 감싼다. opts.bom 이 거짓이 아니면 앞에 BOM 을 붙이고,
+ * 줄 끝은 opts.eol(기본 CRLF)이다. 화면의 CSV 저장은 기본값으로, read_content 의 글은 BOM 없이 LF 로 쓴다.
+ */
+function tcCsv(columns, rows, opts) {
+  const o = opts || {};
+  const eol = o.eol === undefined ? '\r\n' : o.eol;
+  const cell = (v) => {
+    const s = tcCellText(v);
+    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const lines = [columns.map((c) => cell(c.name)).join(',')];
+  for (const r of rows) lines.push(columns.map((_, i) => cell(r[i] === undefined ? null : r[i])).join(','));
+  return (o.bom === false ? '' : '\ufeff') + lines.join(eol) + eol;
+}
+
+// ---- 계열 ----
+
+/** 글의 대강의 폭(px). 라틴 글자는 글자 크기의 0.58배, 넓은 글자(한글, 한자 등)는 1배로 본다. */
+function tcTextWidth(s, size) {
+  let w = 0;
+  for (const ch of String(s)) w += ch.charCodeAt(0) > 0x2e7f ? 1 : 0.58;
+  return w * size;
+}
+/** 폭 안에 들게 줄인 글. 줄이면 끝에 … 를 붙인다. */
+function tcClip(s, width, size) {
+  const text = String(s);
+  if (tcTextWidth(text, size) <= width) return text;
+  let out = '';
+  for (const ch of text) {
+    if (tcTextWidth(`${out}${ch}…`, size) > width) break;
+    out += ch;
+  }
+  return `${out}…`;
+}
+
+/**
+ * 차트가 그릴 계열. 표의 행(배열의 배열, 열의 차례)과 차트 설정에서 계열마다 점(row, cat 또는 x, y, size)을 만든다.
+ * - mode: category(막대, 글 x 의 선과 영역, 쌓은 영역), continuous(숫자나 날짜 x 의 선과 영역, 산점도, 거품), slices(원, 도넛).
+ * - 묶음 열(group)이 없으면 행마다 축의 칸 하나다. 있으면 x 값마다 칸 하나이고, 같은 칸과 계열에 행이 또 있으면 그리지 않고 repeats 에 센다.
+ * - 빈 칸이나 숫자가 아닌 값은 그리지 않고 skipped 에 센다. 그리는 값은 바꾸지 않는다(합치거나 고르는 일은 AI 가 한다).
+ */
+function tcSeries(chart, table, rows) {
+  const cols = (table && table.columns) || [];
+  const at = new Map(cols.map((c, i) => [c.key, i]));
+  const col = (k) => (typeof k === 'string' && at.has(k) ? { i: at.get(k), c: cols[at.get(k)] } : null);
+  const kind = TC_KINDS.includes(chart.kind) ? chart.kind : 'bar';
+  const xc = col(chart.x);
+  const ys = (Array.isArray(chart.y) ? chart.y : []).map(col).filter(Boolean).slice(0, TC_LIMITS.y);
+  const gc = kind === 'pie' || kind === 'donut' ? null : col(chart.group);
+  const sc = kind === 'bubble' ? col(chart.size) : null;
+  const out = { kind, mode: 'category', xType: xc ? xc.c.type : 'text', xPrecision: null, categories: [], series: [], skipped: 0, repeats: 0, droppedSeries: 0, droppedPoints: 0, problem: null };
+  const list = Array.isArray(rows) ? rows : [];
+  if (!xc) out.problem = `x column ${JSON.stringify(chart.x)} is not in the table`;
+  else if (!ys.length) out.problem = 'the chart has no y column in the table';
+  else if (kind === 'bubble' && !sc) out.problem = `size column ${JSON.stringify(chart.size)} is not in the table`;
+  if (out.problem) return out;
+  const xNum = (v) => (xc.c.type === 'date' ? tcDateValue(v) : tcNum(v));
+  const continuous = kind === 'scatter' || kind === 'bubble' || ((kind === 'line' || kind === 'area') && !chart.stacked && (xc.c.type === 'number' || xc.c.type === 'date'));
+  out.mode = kind === 'pie' || kind === 'donut' ? 'slices' : continuous ? 'continuous' : 'category';
+  if (out.mode === 'slices') {
+    const y = ys[0];
+    const s = { id: y.c.key, label: y.c.name, column: y.c.key, group: null, points: [] };
+    list.forEach((r, i) => {
+      const v = tcNum(r[y.i]);
+      if (v === null || v <= 0) out.skipped += 1;
+      else s.points.push({ row: i, label: tcCellText(r[xc.i]), y: v });
+    });
+    out.series.push(s);
+    return out;
+  }
+  // 표가 크면 차트마다 행을 다 훑으므로(논리는 2초 안에 차트 여럿을 센다) 행마다 새 객체를 덜 만들게 썼다
+  const byId = new Map();
+  const catOf = new Map();
+  const make = (id, label, y, g) => {
+    if (out.series.length >= TC_LIMITS.series) {
+      out.droppedSeries += 1;
+      return null;
+    }
+    const s = { id, label, column: y.c.key, group: g, points: [], at: gc ? new Map() : null };
+    out.series.push(s);
+    return s;
+  };
+  // 묶음 열이 없으면 계열은 y 열마다 하나로 정해져 있다
+  const fixed = gc ? null : ys.map((y) => make(y.c.key, y.c.name, y, null));
+  const slot = new Array(ys.length);
+  const date = xc.c.type === 'date';
+  for (let i = 0; i < list.length; i += 1) {
+    const r = list[i];
+    let cat = null;
+    let x = null;
+    if (out.mode === 'category') {
+      if (gc) {
+        const key = tcCellText(r[xc.i]);
+        cat = catOf.get(key);
+        if (cat === undefined) {
+          cat = out.categories.length;
+          catOf.set(key, cat);
+          out.categories.push({ label: key, row: i });
+        }
+      } else {
+        cat = out.categories.length;
+        out.categories.push({ label: tcCellText(r[xc.i]), row: i });
+      }
+    } else {
+      x = xNum(r[xc.i]);
+      // 날짜 축은 데이터의 가장 잘게 적힌 정밀도보다 잘게 나누지 않는다. 날짜로 읽힌 글이라 길이로 정밀도를 안다(4 해, 7 달, 10 날)
+      if (x !== null && date && out.xPrecision !== 'minute') {
+        const n = r[xc.i].trim().length;
+        const p = n === 4 ? 'year' : n === 7 ? 'month' : n === 10 ? 'day' : 'minute';
+        if (out.xPrecision === null || TC_UNIT_RANK[p] < TC_UNIT_RANK[out.xPrecision]) out.xPrecision = p;
+      }
+    }
+    if (gc) {
+      const g = tcCellText(r[gc.i]) || '(empty)';
+      for (let k = 0; k < ys.length; k += 1) {
+        const y = ys[k];
+        const id = ys.length === 1 ? g : `${y.c.key}:${g}`;
+        let s = byId.get(id);
+        if (s === undefined) {
+          s = make(id, ys.length === 1 ? g : `${y.c.name} (${g})`, y, g);
+          byId.set(id, s);
+        }
+        slot[k] = s;
+      }
+    }
+    const targets = gc ? slot : fixed;
+    for (let k = 0; k < ys.length; k += 1) {
+      const s = targets[k];
+      const v = tcNum(r[ys[k].i]);
+      if (s === null) {
+        if (v !== null) out.droppedPoints += 1;
+        continue;
+      }
+      if (v === null || (out.mode === 'continuous' && x === null)) {
+        out.skipped += 1;
+        continue;
+      }
+      const p = { row: i, y: v };
+      if (out.mode === 'category') {
+        // 묶음 열이 없으면 행마다 칸이 따로라 겹치지 않는다
+        if (s.at) {
+          if (s.at.has(cat)) {
+            out.repeats += 1;
+            continue;
+          }
+          s.at.set(cat, p);
+        }
+        p.cat = cat;
+      } else p.x = x;
+      if (sc) {
+        const size = tcNum(r[sc.i]);
+        if (size === null || size < 0) {
+          out.skipped += 1;
+          continue;
+        }
+        p.size = size;
+      }
+      s.points.push(p);
+    }
+  }
+  for (const s of out.series) {
+    delete s.at;
+    if (out.mode === 'continuous' && kind !== 'scatter' && kind !== 'bubble') {
+      // 이미 x 차례면(흔하다) 정렬하지 않는다
+      let sorted = true;
+      for (let k = 1; k < s.points.length && sorted; k += 1) if (s.points[k].x < s.points[k - 1].x) sorted = false;
+      if (!sorted) s.points.sort((a, b) => a.x - b.x || a.row - b.row);
+    }
+  }
+  return out;
+}
+
+// ---- 그림 ----
+
+/**
+ * 선의 점 [x, y] 목록을 줄인다. 한 픽셀 칸(x 를 반올림한 값이 같은 이웃 점들)에서 처음, 가장 위, 가장 아래, 마지막 점만 남긴다.
+ * 그림 크기에서는 보이는 선이 같고 SVG 글이 짧아진다(점이 수천 개인 선과 영역이 1MB 를 넘지 않게).
+ */
+function tcThin(pts) {
+  if (pts.length <= 4) return pts;
+  const out = [];
+  let i = 0;
+  while (i < pts.length) {
+    const col = Math.round(pts[i][0]);
+    let j = i;
+    let lo = i;
+    let hi = i;
+    while (j + 1 < pts.length && Math.round(pts[j + 1][0]) === col) {
+      j += 1;
+      if (pts[j][1] < pts[lo][1]) lo = j;
+      if (pts[j][1] > pts[hi][1]) hi = j;
+    }
+    let last = -1;
+    for (const k of [i, Math.min(lo, hi), Math.max(lo, hi), j]) {
+      if (k === last) continue;
+      out.push(pts[k]);
+      last = k;
+    }
+    i = j + 1;
+  }
+  return out;
+}
+
+const tcNode = (n, a, c) => ({ n, a: a || {}, c: c || [] });
+const tcText = (x, y, text, a) => tcNode('text', { x: tcRound(x), y: tcRound(y), ...(a || {}) }, [String(text)]);
+const tcColor = (chart, i) => {
+  const given = Array.isArray(chart.colors) ? chart.colors[i] : null;
+  return typeof given === 'string' && /^#[0-9a-fA-F]{6}$/.test(given) ? given : TC_COLORS[i % TC_COLORS.length];
+};
+
+/**
+ * 차트 하나의 요소 나무. 요소는 { n: 이름, a: 속성, c: 자식(요소나 글) } 이다. 계열마다 묶음(g, class "tc-series", data-series 는 계열의
+ * 차례)을 두고 그 안의 막대, 점, 조각에 data-row(표의 행 번호)를 단다. 범례 항목은 class "tc-legend" 와 data-series(원과 도넛은 data-row)다.
+ * 화면은 이것으로 고른 것을 알아낸다. 계열의 차례에서 계열 id 로는 돌려주는 series 로 바꾼다(속성에 긴 글을 되풀이하지 않으려는 것이다).
+ * opts: note(그림 아래에 적는 줄, 예: 큰 데이터의 보이는 부분), background("white" 가 기본, "none" 은 투명).
+ * info 는 그린 것의 수와 그리지 않은 까닭이다(논리의 글과 화면이 쓴다).
+ */
+function tcChartScene(chart, table, rows, opts) {
+  const o = opts || {};
+  const W = TC_SIZE.width;
+  const H = TC_SIZE.height;
+  const data = tcSeries(chart, table, rows);
+  const kids = [];
+  const info = { marks: 0, capped: 0, skipped: data.skipped, repeats: data.repeats, droppedSeries: data.droppedSeries, droppedPoints: data.droppedPoints, problem: data.problem };
+  const series = data.series.map((s) => ({ id: s.id, label: s.label }));
+  if (o.background !== 'none') kids.push(tcNode('rect', { x: 0, y: 0, width: W, height: H, fill: '#ffffff' }));
+  const title = typeof chart.title === 'string' && chart.title ? chart.title : chart.name || '';
+  let top = 14;
+  if (title) {
+    kids.push(tcText(W / 2, 28, tcClip(title, W - 40, 17), { 'text-anchor': 'middle', 'font-size': 17, 'font-weight': 600, fill: '#1f2328' }));
+    top = 46;
+  }
+  // 그림 아래의 줄: 주어진 줄, 그리지 않은 것
+  const notes = [];
+  if (typeof o.note === 'string' && o.note) notes.push(o.note);
+  const points = data.series.reduce((a, s) => a + s.points.length, 0);
+  // 선과 영역은 점이 많아도 선을 모두 그린다(tcThin 이 줄인다). 점 표시는 TC_LIMITS.dots 아래에서만 그린다
+  const lines = data.kind === 'line' || data.kind === 'area';
+  const limitMarks = lines ? Infinity : TC_LIMITS.marks;
+  if (points > limitMarks) {
+    info.capped = points - limitMarks;
+    notes.push(`Drew the first ${tcGroup(String(limitMarks))} of ${tcGroup(String(points))} points`);
+  }
+  const left = [];
+  if (data.skipped) left.push(`${tcGroup(String(data.skipped))} empty or not a number`);
+  if (data.repeats) left.push(`${tcGroup(String(data.repeats))} repeat an x value in the same series`);
+  if (data.droppedSeries) left.push(`${data.droppedSeries} series over ${TC_LIMITS.series}`);
+  if (left.length) notes.push(`Not drawn: ${left.join(', ')}`);
+  const bottomNotes = notes.length * 15;
+  notes.forEach((t, i) => kids.push(tcText(12, H - 8 - (notes.length - 1 - i) * 15, tcClip(t, W - 24, 11), { 'font-size': 11, fill: '#5f6771' })));
+
+  const finish = () => {
+    const svg = tcNode('svg', { xmlns: 'http://www.w3.org/2000/svg', viewBox: `0 0 ${W} ${H}`, width: W, height: H, 'font-family': 'system-ui, -apple-system, "Segoe UI", "Malgun Gothic", sans-serif', class: 'tc-chart' }, kids);
+    return { svg, info, series };
+  };
+  const empty = (why) => {
+    kids.push(tcText(W / 2, H / 2, tcClip(why, W - 40, 14), { 'text-anchor': 'middle', 'font-size': 14, fill: '#5f6771' }));
+    return finish();
+  };
+  if (data.problem) return empty(`Cannot draw: ${data.problem}`);
+  if (!points) return empty('No values to draw');
+
+  // 범례: 계열이 둘 이상이거나 원과 도넛
+  const slices = data.mode === 'slices';
+  const legendItems = slices ? data.series[0].points.map((p, i) => ({ label: p.label || '(empty)', color: tcColor(chart, i), row: p.row })) : data.series.map((s, i) => ({ label: s.label, color: tcColor(chart, i), series: i }));
+  const showLegend = slices || data.series.length > 1;
+  let legendW = 0;
+  if (showLegend) {
+    const shown = legendItems.slice(0, TC_LIMITS.legend);
+    legendW = Math.min(190, Math.max(80, ...shown.map((it) => tcTextWidth(it.label, 12) + 30)));
+    const g = [];
+    shown.forEach((it, i) => {
+      const y = top + 4 + i * 20;
+      g.push(tcNode('g', { class: 'tc-legend', ...(it.series !== undefined ? { 'data-series': it.series } : { 'data-row': it.row }) }, [
+        tcNode('rect', { x: W - legendW - 8, y, width: 12, height: 12, rx: 2, fill: it.color }),
+        tcText(W - legendW + 10, y + 10.5, tcClip(it.label, legendW - 22, 12), { 'font-size': 12, fill: '#1f2328' }),
+      ]));
+    });
+    if (legendItems.length > shown.length) g.push(tcText(W - legendW - 8, top + 4 + shown.length * 20 + 10, `+${legendItems.length - shown.length} more`, { 'font-size': 11, fill: '#5f6771' }));
+    kids.push(tcNode('g', {}, g));
+  }
+  const right = showLegend ? legendW + 20 : 20;
+  const titles = points <= TC_LIMITS.titles;
+  const short = (s) => (s.length > 60 ? `${s.slice(0, 60)}…` : s);
+  let drawn = 0;
+  const more = () => {
+    if (drawn >= limitMarks) return false;
+    drawn += 1;
+    return true;
+  };
+
+  if (slices) {
+    const s = data.series[0];
+    const total = s.points.reduce((a, p) => a + p.y, 0);
+    const cx = (W - right) / 2 + 10;
+    const cy = top + (H - top - bottomNotes - 10) / 2;
+    const r = Math.max(20, Math.min((W - right) / 2 - 30, (H - top - bottomNotes - 20) / 2));
+    const inner = data.kind === 'donut' ? r * 0.56 : 0;
+    const g = [];
+    const labels = [];
+    let a = -Math.PI / 2;
+    const pt = (ang, rad) => `${tcRound(cx + rad * Math.cos(ang))} ${tcRound(cy + rad * Math.sin(ang))}`;
+    const arc = (rad, big, sweep, ang) => `A${tcRound(rad)} ${tcRound(rad)} 0 ${big} ${sweep} ${pt(ang, rad)}`;
+    s.points.forEach((p, i) => {
+      if (!more()) return;
+      const share = p.y / total;
+      const b = a + share * Math.PI * 2;
+      const big = share > 0.5 ? 1 : 0;
+      let d;
+      if (share >= 1 - 1e-9) {
+        // 조각 하나가 전체다. 반원 둘로 그린다
+        d = `M${pt(a, r)}${arc(r, 1, 1, a + Math.PI)}${arc(r, 1, 1, a)}Z`;
+        if (inner) d += `M${pt(a, inner)}${arc(inner, 1, 0, a + Math.PI)}${arc(inner, 1, 0, a)}Z`;
+      } else if (inner) d = `M${pt(a, r)}${arc(r, big, 1, b)}L${pt(b, inner)}${arc(inner, big, 0, a)}Z`;
+      else d = `M${tcRound(cx)} ${tcRound(cy)}L${pt(a, r)}${arc(r, big, 1, b)}Z`;
+      g.push(tcNode('path', { d, fill: tcColor(chart, i), 'data-row': p.row }, titles ? [tcNode('title', {}, [`${short(p.label || '(empty)')}: ${tcFormat(p.y)} (${tcFormat(share * 100, { step: 0.1 })}%)`])] : []));
+      if (share >= 0.04) {
+        const mid = (a + b) / 2;
+        const lr = inner ? (r + inner) / 2 : r * 0.62;
+        labels.push(tcText(cx + lr * Math.cos(mid), cy + lr * Math.sin(mid) + 4, `${tcFormat(share * 100, { step: share >= 0.1 ? 1 : 0.1 })}%`, { 'text-anchor': 'middle', 'font-size': 12, fill: '#ffffff', 'font-weight': 600, 'pointer-events': 'none' }));
+      }
+      a = b;
+    });
+    kids.push(tcNode('g', { class: 'tc-series', 'data-series': 0, stroke: '#ffffff', 'stroke-width': 1, 'fill-rule': 'evenodd' }, g), tcNode('g', {}, labels));
+    info.marks = drawn;
+    return finish();
+  }
+
+  // 축이 있는 차트. 값 축의 범위
+  const horizontal = data.kind === 'hbar';
+  const stacked = Boolean(chart.stacked) && (data.kind === 'bar' || data.kind === 'hbar' || data.kind === 'area') && data.mode === 'category';
+  let vMin = Infinity;
+  let vMax = -Infinity;
+  if (stacked) {
+    const stackTop = new Map();
+    for (const s of data.series) {
+      for (const p of s.points) {
+        const cur = stackTop.get(p.cat) || { pos: 0, neg: 0 };
+        if (p.y >= 0) {
+          p.base = cur.pos;
+          cur.pos += p.y;
+          p.top = cur.pos;
+        } else {
+          p.base = cur.neg;
+          cur.neg += p.y;
+          p.top = cur.neg;
+        }
+        stackTop.set(p.cat, cur);
+        vMin = Math.min(vMin, p.top, p.base);
+        vMax = Math.max(vMax, p.top, p.base);
+      }
+    }
+  } else {
+    for (const s of data.series) {
+      for (const p of s.points) {
+        vMin = Math.min(vMin, p.y);
+        vMax = Math.max(vMax, p.y);
+      }
+    }
+  }
+  const zero = data.kind === 'bar' || data.kind === 'hbar' || data.kind === 'area';
+  if (zero) {
+    vMin = Math.min(vMin, 0);
+    vMax = Math.max(vMax, 0);
+  }
+  const vt = tcNiceTicks(vMin, vMax, 5);
+  const compact = Math.max(Math.abs(vt.min), Math.abs(vt.max)) >= 1e6;
+  const vLabel = (v) => tcFormat(v, { step: vt.step, compact });
+  // 값 축의 범위. 0 에서 시작하지 않는 차트는 위아래를 조금 띄워 점이 가장자리에 붙지 않게 한다
+  const vPad = zero ? 0 : (vt.max - vt.min) * 0.03;
+  const vLo = vt.min - vPad;
+  const vHi = vt.max + vPad;
+  // x 값 축(산점도, 거품, 숫자나 날짜 x 의 선과 영역). 양끝을 조금 띄운다
+  let xt = null;
+  if (data.mode === 'continuous') {
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const s of data.series) {
+      for (const p of s.points) {
+        lo = Math.min(lo, p.x);
+        hi = Math.max(hi, p.x);
+      }
+    }
+    if (data.xType === 'date') {
+      const pad = hi > lo ? (hi - lo) * 0.04 : 86400000;
+      const d = tcDateTicks(lo - pad, hi + pad, data.xPrecision);
+      xt = { min: d.min, max: d.max, ticks: d.ticks, label: (v) => tcDateText(v, d.unit) };
+    } else {
+      const n = tcNiceTicks(lo, hi, 6);
+      const cx = Math.max(Math.abs(n.min), Math.abs(n.max)) >= 1e6;
+      const pad = (n.max - n.min) * 0.03;
+      xt = { min: n.min - pad, max: n.max + pad, ticks: n.ticks, label: (v) => tcFormat(v, { step: n.step, compact: cx }) };
+    }
+  }
+  const cats = data.categories;
+  const catLabelW = horizontal ? Math.min(150, Math.max(30, ...cats.slice(0, 400).map((c) => tcTextWidth(c.label, 11)))) : 0;
+  const valueLabelW = Math.max(...vt.ticks.map((v) => tcTextWidth(vLabel(v), 11)));
+  const yLabel = typeof chart.yLabel === 'string' && chart.yLabel ? chart.yLabel : '';
+  const xLabel = typeof chart.xLabel === 'string' && chart.xLabel ? chart.xLabel : '';
+  const plot = {};
+  plot.x = 12 + (yLabel ? 20 : 0) + (horizontal ? catLabelW + 8 : valueLabelW + 8);
+  plot.y = top + 4;
+  plot.w = W - plot.x - right;
+  plot.h = H - plot.y - 26 - (xLabel ? 18 : 0) - bottomNotes;
+  const axis = [];
+  const ink = '#5f6771';
+  // 값 축의 자리. 가로 막대는 가로가 값이다
+  const vPos = (v) => (horizontal ? plot.x + ((v - vLo) / (vHi - vLo)) * plot.w : plot.y + plot.h - ((v - vLo) / (vHi - vLo)) * plot.h);
+  for (const v of vt.ticks) {
+    const p = tcRound(vPos(v));
+    const line = v === 0 ? '#9aa1a9' : '#e6e8eb';
+    if (horizontal) {
+      axis.push(tcNode('line', { x1: p, y1: plot.y, x2: p, y2: plot.y + plot.h, stroke: line, 'stroke-width': 1 }));
+      axis.push(tcText(p, plot.y + plot.h + 16, vLabel(v), { 'text-anchor': 'middle', 'font-size': 11, fill: ink }));
+    } else {
+      axis.push(tcNode('line', { x1: plot.x, y1: p, x2: plot.x + plot.w, y2: p, stroke: line, 'stroke-width': 1 }));
+      axis.push(tcText(plot.x - 6, p + 4, vLabel(v), { 'text-anchor': 'end', 'font-size': 11, fill: ink }));
+    }
+  }
+  // 칸 축이나 x 값 축
+  const band = cats.length ? (horizontal ? plot.h : plot.w) / cats.length : 0;
+  const catPos = (k) => (horizontal ? plot.y : plot.x) + band * (k + 0.5);
+  const xPos = xt ? (v) => plot.x + (xt.max === xt.min ? 0.5 : (v - xt.min) / (xt.max - xt.min)) * plot.w : null;
+  if (xt) {
+    for (const v of xt.ticks) {
+      const p = tcRound(xPos(v));
+      axis.push(tcNode('line', { x1: p, y1: plot.y, x2: p, y2: plot.y + plot.h, stroke: '#f0f1f3', 'stroke-width': 1 }));
+      axis.push(tcText(p, plot.y + plot.h + 16, xt.label(v), { 'text-anchor': 'middle', 'font-size': 11, fill: ink }));
+    }
+  } else if (cats.length) {
+    const room = horizontal ? 14 : 56;
+    const every = Math.max(1, Math.ceil(cats.length / Math.max(1, Math.floor((horizontal ? plot.h : plot.w) / room))));
+    for (let k = 0; k < cats.length; k += every) {
+      const p = catPos(k);
+      if (horizontal) axis.push(tcText(plot.x - 6, p + 4, tcClip(cats[k].label, catLabelW, 11), { 'text-anchor': 'end', 'font-size': 11, fill: ink }));
+      else axis.push(tcText(p, plot.y + plot.h + 16, tcClip(cats[k].label, Math.max(20, band * every - 4), 11), { 'text-anchor': 'middle', 'font-size': 11, fill: ink }));
+    }
+  }
+  axis.push(tcNode('line', { x1: plot.x, y1: plot.y + plot.h, x2: plot.x + plot.w, y2: plot.y + plot.h, stroke: '#9aa1a9', 'stroke-width': 1 }));
+  axis.push(tcNode('line', { x1: plot.x, y1: plot.y, x2: plot.x, y2: plot.y + plot.h, stroke: '#9aa1a9', 'stroke-width': 1 }));
+  if (xLabel) axis.push(tcText(plot.x + plot.w / 2, plot.y + plot.h + 34, tcClip(xLabel, plot.w, 12), { 'text-anchor': 'middle', 'font-size': 12, fill: '#1f2328' }));
+  if (yLabel) axis.push(tcText(16, plot.y + plot.h / 2, tcClip(yLabel, plot.h, 12), { 'text-anchor': 'middle', 'font-size': 12, fill: '#1f2328', transform: `rotate(-90 16 ${tcRound(plot.y + plot.h / 2)})` }));
+  kids.push(tcNode('g', { class: 'tc-axis' }, axis));
+
+  const xAt = ((table && table.columns) || []).findIndex((c) => c.key === chart.x);
+  const xName = (p) => short(data.mode === 'category' ? cats[p.cat].label : tcCellText(rows[p.row][xAt]));
+  const tip = (s, p) => (titles ? [tcNode('title', {}, [`${short(s.label)}: ${xName(p)}, ${tcFormat(p.y)}${p.size !== undefined ? `, size ${tcFormat(p.size)}` : ''}`])] : []);
+  const groups = [];
+  const zeroAt = vPos(Math.max(vt.min, Math.min(vt.max, 0)));
+  if (data.kind === 'bar' || data.kind === 'hbar') {
+    const gap = band > 4 ? band * 0.2 : 0;
+    const n = stacked ? 1 : data.series.length;
+    const sub = (band - gap) / n;
+    data.series.forEach((s, si) => {
+      const g = [];
+      for (const p of s.points) {
+        if (!more()) break;
+        const from = stacked ? vPos(p.base) : zeroAt;
+        const to = stacked ? vPos(p.top) : vPos(p.y);
+        const start = (horizontal ? plot.y : plot.x) + band * p.cat + gap / 2 + (stacked ? 0 : sub * si);
+        const len = Math.max(0.5, Math.abs(to - from));
+        const a = horizontal
+          ? { x: tcRound(Math.min(from, to)), y: tcRound(start), width: tcRound(len), height: tcRound(Math.max(0.5, sub)) }
+          : { x: tcRound(start), y: tcRound(Math.min(from, to)), width: tcRound(Math.max(0.5, sub)), height: tcRound(len) };
+        g.push(tcNode('rect', { ...a, 'data-row': p.row }, tip(s, p)));
+      }
+      groups.push(tcNode('g', { class: 'tc-series', 'data-series': si, fill: tcColor(chart, si) }, g));
+    });
+  } else if (data.kind === 'line' || data.kind === 'area') {
+    const dots = points <= TC_LIMITS.dots;
+    const fills = [];
+    const paths = [];
+    const px = (p) => (xt ? xPos(p.x) : catPos(p.cat));
+    const line = (pts) => pts.map((q, i) => `${i ? 'L' : 'M'}${tcRound(q[0])} ${tcRound(q[1])}`).join('');
+    data.series.forEach((s, si) => {
+      const color = tcColor(chart, si);
+      // 칸 축에서 빈 칸이 있으면 선을 끊는다
+      const segs = [];
+      let seg = [];
+      for (const p of s.points) {
+        if (!xt && seg.length && p.cat !== seg[seg.length - 1].cat + 1) {
+          segs.push(seg);
+          seg = [];
+        }
+        seg.push(p);
+      }
+      if (seg.length) segs.push(seg);
+      let d = '';
+      for (const sg of segs) d += line(tcThin(sg.map((p) => [px(p), vPos(stacked ? p.top : p.y)])));
+      if (data.kind === 'area') {
+        let f = '';
+        for (const sg of segs) {
+          const upper = line(tcThin(sg.map((p) => [px(p), vPos(stacked ? p.top : p.y)])));
+          // 쌓지 않은 영역의 밑은 0 의 곧은 선이라 두 끝만 적는다
+          const lower = stacked ? tcThin(sg.map((p) => [px(p), vPos(p.base)]).reverse()) : [[px(sg[sg.length - 1]), zeroAt], [px(sg[0]), zeroAt]];
+          f += `${upper}${lower.map((q) => `L${tcRound(q[0])} ${tcRound(q[1])}`).join('')}Z`;
+        }
+        fills.push(tcNode('path', { class: 'tc-area', d: f, fill: color, 'fill-opacity': 0.22, 'data-series': si }));
+      }
+      paths.push(tcNode('path', { class: 'tc-line', d, fill: 'none', stroke: color, 'stroke-width': 2, 'stroke-linejoin': 'round', 'data-series': si }));
+    });
+    groups.push(...fills, ...paths);
+    if (dots) {
+      data.series.forEach((s, si) => {
+        const g = [];
+        for (const p of s.points) {
+          if (!more()) break;
+          g.push(tcNode('circle', { cx: tcRound(xt ? xPos(p.x) : catPos(p.cat)), cy: tcRound(vPos(stacked ? p.top : p.y)), r: 3.5, 'data-row': p.row }, tip(s, p)));
+        }
+        groups.push(tcNode('g', { class: 'tc-series', 'data-series': si, fill: tcColor(chart, si), stroke: '#ffffff', 'stroke-width': 1 }, g));
+      });
+    }
+  } else {
+    // 산점도와 거품
+    let sMax = 0;
+    if (data.kind === 'bubble') for (const s of data.series) for (const p of s.points) sMax = Math.max(sMax, p.size);
+    const r0 = points > 2000 ? 2.5 : 3.5;
+    const bubble = data.kind === 'bubble';
+    data.series.forEach((s, si) => {
+      const g = [];
+      for (const p of s.points) {
+        if (!more()) break;
+        const r = bubble ? (sMax > 0 ? 3 + Math.sqrt(p.size / sMax) * 25 : 3) : r0;
+        g.push(tcNode('circle', { cx: tcRound(xPos(p.x)), cy: tcRound(vPos(p.y)), r: tcRound(r), 'data-row': p.row }, tip(s, p)));
+      }
+      const color = tcColor(chart, si);
+      groups.push(tcNode('g', { class: 'tc-series', 'data-series': si, fill: color, 'fill-opacity': bubble ? 0.55 : 0.8, ...(bubble ? { stroke: color } : {}) }, g));
+    });
+  }
+  kids.push(tcNode('g', { class: 'tc-marks' }, groups));
+  info.marks = drawn;
+  return finish();
+}
+
+/** 요소 나무를 SVG 글로. XML 에 쓰지 못하는 제어 글자는 뺀다. */
+function tcEsc(s) {
+  return String(s)
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+function tcSvgText(node) {
+  if (typeof node === 'string') return tcEsc(node);
+  let attrs = '';
+  for (const k of Object.keys(node.a)) if (node.a[k] !== null && node.a[k] !== undefined) attrs += ` ${k}="${tcEsc(node.a[k])}"`;
+  if (!node.c.length) return `<${node.n}${attrs}/>`;
+  let inner = '';
+  for (const c of node.c) inner += tcSvgText(c);
+  return `<${node.n}${attrs}>${inner}</${node.n}>`;
+}
+
+/** 차트 하나의 SVG 글(table.md 6절). */
+function tcChartSvg(chart, table, rows, opts) {
+  return tcSvgText(tcChartScene(chart, table, rows, opts).svg);
+}
+// chart:end
+
+const SELECTION_KIND = 'aic.table/selection-1';
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const MAX_RECORDS = 200;       // 코어가 받는 선택의 record 수 한도
+const MAX_PAYLOAD = 60000;     // 선택 내용의 JSON 길이. 코어의 한도(64KB)보다 조금 작게 잡는다
+const MAX_PICK_CELLS = 1500;   // 한 번에 고르는 셀. 넘으면 앞의 것만 고르고 알린다(선택 내용의 크기 한도)
+const MAX_PICK_ROWS = 5000;    // 논리가 받는 고른 행
+const MAX_PICK_MARKS = 1500;
+const ROW_H = 26;              // 표 한 행의 높이(px). CSS 의 #sheet td 와 같다
+const OVERSCAN = 12;           // 보이는 곳 위아래로 더 그리는 행
+const DRAG_PX = 4;             // 이만큼 움직여야 누르기가 아니라 끌기다
+const WIDTH_SAMPLE = 300;      // 칸의 폭을 정할 때 보는 행
+
+// ---- 화면의 언어 ----
+// 화면 글은 영어가 원문이다. 호스트가 capabilities 의 language 로 'ko' 를 주면 아래 KO 사전의 한국어를 보인다(plugin-guide 4.4절).
+// 언어는 처음 그리기 전에 한 번 정하고(start), 사람이 언어를 바꾸면 호스트가 화면을 다시 연다. AI 에게 보내는 것(선택 내용)과 논리나
+// 호스트가 준 글(summary, 오류), 차트 그림 안의 글(저장한 파일과 같다)은 바꾸지 않는다. 화면은 다른 파일을 읽지 못해 사전을 여기 둔다.
+// t() 의 첫 인자는 늘 글자 그대로의 문자열이다. src/lang.test.ts 가 쓰인 열쇠와 사전이 맞는지 본다.
+let lang = 'en';
+const KO = {
+  // 낱말
+  'number': '숫자',
+  'text': '글',
+  'date': '날짜',
+  'true or false': '참과 거짓',
+  'bar chart': '세로 막대 차트',
+  'horizontal bar chart': '가로 막대 차트',
+  'line chart': '선 차트',
+  'area chart': '영역 차트',
+  'pie chart': '원 차트',
+  'donut chart': '도넛 차트',
+  'scatter plot': '산점도',
+  'bubble chart': '거품 차트',
+  '1 table': '표 1개',
+  '{n} tables': '표 {n}개',
+  '1 row': '1행',
+  '{n} rows': '{n}행',
+  '{n} of {total} rows': '{total}행 가운데 {n}행',
+  // 쓰는 법
+  'Click a table or chart in the list to open it. Click a cell to select it, Shift-click or drag to select a range, Ctrl-click to add cells. Click a row number to select the row and a column name to select the column. In the chart, click a bar, point or slice, or a name in the legend for a whole series. Things selected in the table are marked in the chart, and the other way round. The arrows in a column name sort the rows, and the filter icon shows only rows with some text. Sorting and filtering change only your view. Row numbers start at 0, as the AI counts them. Esc clears the selection.': '목록에서 표나 차트를 누르면 엽니다. 셀을 누르면 고르고, Shift 를 누른 채 누르거나 끌면 범위를, Ctrl 을 누른 채 누르면 셀을 더 고릅니다. 행 번호를 누르면 그 행을, 열 이름을 누르면 그 열을 고릅니다. 차트에서는 막대나 점이나 조각을 누르고, 범례의 이름을 누르면 계열 하나를 통째로 고릅니다. 표에서 고른 것은 차트에도, 차트에서 고른 것은 표에도 표시됩니다. 열 이름의 화살표는 행을 정렬하고, 거르기 아이콘은 어떤 글이 든 행만 보입니다. 정렬과 거르기는 이 화면의 보기만 바꿉니다. 행 번호는 AI 처럼 0 부터 셉니다. Esc 는 고른 것 풀기입니다.',
+  'Selecting is enough: when you talk in the chat, the AI reads what you selected. To tell a waiting AI right away, select and press [Send to AI].': '고르기만 해도 대화창에서 말하면 AI 가 읽습니다. 기다리는 AI 에게 바로 알리려면 고른 뒤 [AI 에게 보내기] 를 누릅니다.',
+  'Selecting alone does not tell the AI. Select, then press [Send to AI].': '고르기만 해서는 AI 가 알지 못합니다. 고른 뒤 [AI 에게 보내기] 를 누릅니다.',
+  'This screen cannot send your selection to the AI.': '이 화면에서는 고른 것을 AI 에게 보내지 못합니다.',
+  // 고정 글(본문의 aria-label)
+  'Send selection to the AI': '고른 것을 AI 에게 보내기',
+  'Tables and charts': '표와 차트',
+  'Chart': '차트',
+  'Table': '표',
+  // 알림과 오류
+  'Could not read the work': '작업을 읽지 못했습니다',
+  'The previous operation is still being sent': '앞의 조작을 보내는 중입니다',
+  'This screen is view-only, so you cannot make changes': '보기만 하는 화면이라 고칠 수 없습니다',
+  'The operation was rejected': '조작이 거절되었습니다',
+  'What you selected was deleted, so the selection is cleared': '고른 것이 지워져 고른 것을 풀었습니다',
+  'Deleted items were taken out of your selection': '고른 것 가운데 지워진 것을 뺐습니다',
+  'Selected the first {n} cells. Select rows or columns to select more': '앞의 셀 {n}개만 골랐습니다. 더 고르려면 행이나 열을 고릅니다',
+  'Could not send the selection': '선택을 보내지 못했습니다',
+  'Sent the earlier selection as {id}. What you selected since then is not sent yet': '앞의 선택을 보냈습니다({id}). 그 뒤에 고른 것은 아직 보내지 않았습니다',
+  'Sent selection {id} and your words to the AI': 'AI 에게 고른 것과 할 말을 보냈습니다({id})',
+  'Sent selection {id} to the AI without words': 'AI 에게 할 말 없이 고른 것만 보냈습니다({id})',
+  'Saved {name} to the work folder: {path}': '{name} 을 작업 폴더에 저장했습니다: {path}',
+  'Downloaded {name}': '{name} 을 내려받았습니다',
+  'Saved: {name} ({w}×{h})': '저장했습니다: {name} ({w}×{h})',
+  'Saved: {name}': '저장했습니다: {name}',
+  'Could not save': '저장하지 못했습니다',
+  'Could not save the CSV file': 'CSV 파일을 저장하지 못했습니다',
+  'Could not add the CSV file': 'CSV 파일을 올리지 못했습니다',
+  'Made {name} ({file}) from the table': '표로 {name} 을 만들었습니다({file})',
+  'This view cannot make a new CSV file. Ask on the main screen, or ask the AI': '이 보기에서는 CSV 파일을 새로 만들지 못합니다. 원래 화면에서 하거나 AI 에게 부탁합니다',
+  'This screen cannot save files': '이 화면에서는 파일을 저장하지 못합니다',
+  'The whole data file is not on this computer, so the shown rows are saved instead': '전체 데이터 파일이 이 컴퓨터에 없어 보이는 행만 저장합니다',
+  // 위쪽 줄
+  '{name} menu': '{name} 메뉴',
+  'Table and chart list': '표와 차트 목록',
+  'Layout': '보는 방법',
+  'Chart and table': '차트와 표',
+  'Chart only': '차트만',
+  'Table only': '표만',
+  'Filter rows': '행 거르기',
+  'Show only rows that contain this text': '이 글이 든 행만 보기',
+  'Clear the filter': '거르기 풀기',
+  'Save CSV': 'CSV 저장',
+  'Save CSV: saves the whole data file {file} into this screen\'s folder in the work folder': 'CSV 저장: 전체 데이터 파일 {file} 을 작업 폴더의 이 화면 폴더에 저장합니다',
+  'Save CSV: saves the CSV file of this table ({file}) into this screen\'s folder in the work folder': 'CSV 저장: 이 표의 CSV 파일({file})을 작업 폴더의 이 화면 폴더에 저장합니다',
+  'Save CSV: makes a CSV file of this table (UTF-8, opens in spreadsheet programs) and saves it into this screen\'s folder in the work folder': 'CSV 저장: 이 표를 CSV 파일(UTF-8, 표 계산 프로그램에서 열립니다)로 만들어 작업 폴더의 이 화면 폴더에 저장합니다',
+  'Save chart': '차트 저장',
+  'Save as SVG': 'SVG 로 저장',
+  'Save as PNG': 'PNG 로 저장',
+  'Saves the open chart as an SVG picture': '열어 둔 차트를 SVG 그림으로 저장합니다',
+  'Saves the open chart as a PNG picture': '열어 둔 차트를 PNG 그림으로 저장합니다',
+  'Transparent background': '투명 바탕',
+  'Saving charts is not available on this screen': '이 화면에서는 차트를 저장하지 못합니다',
+  'Open a chart first': '차트를 먼저 엽니다',
+  'How to use': '쓰는 법',
+  'This screen is view-only. You can still select, sort, filter and save': '보기만 하는 화면입니다. 고르기, 정렬, 거르기, 저장은 됩니다',
+  'View only': '보기만',
+  // 목록
+  '{name} ({id}). Click to open this table': '{name} ({id}). 누르면 이 표를 엽니다',
+  '{name} ({id}), {kind}. Click to open this chart': '{name} ({id}), {kind}. 누르면 이 차트를 엽니다',
+  'No tables yet. Ask the AI to make a table or a chart from your data.': '표가 아직 없습니다. AI 에게 데이터로 표나 차트를 만들어 달라고 말합니다.',
+  'This table has no chart yet. Ask the AI to draw one.': '이 표에는 아직 차트가 없습니다. AI 에게 그려 달라고 말합니다.',
+  // 표
+  'Showing {n} of {total} rows: {how}': '전체 {total}행 가운데 {n}행을 보입니다: {how}',
+  'Whole data: {file}': '전체 데이터: {file}',
+  'The whole data file is not on this computer': '전체 데이터 파일이 이 컴퓨터에 없습니다',
+  '{n} shown by the filter': '거르기로 {n}행이 보입니다',
+  'sorted by {column}, low to high': '{column} 의 작은 것부터',
+  'sorted by {column}, high to low': '{column} 의 큰 것부터',
+  'Note: {note}': '메모: {note}',
+  'No rows yet': '행이 아직 없습니다',
+  'No rows contain "{text}"': '"{text}" 가 든 행이 없습니다',
+  'Row number. Click to select the row': '행 번호. 누르면 그 행을 고릅니다',
+  '{name} ({key}, {type}). Click to select the column': '{name} ({key}, {type}). 누르면 그 열을 고릅니다',
+  'Sort by {name}: low to high': '{name} 으로 정렬: 작은 것부터',
+  'Sort by {name}: high to low': '{name} 으로 정렬: 큰 것부터',
+  'Sort by {name}: back to table order': '{name} 정렬 풀기: 표의 차례로',
+  'Does not match the column type ({type})': '열의 종류({type})와 맞지 않는 값입니다',
+  // 보내는 칸
+  'Selected:': '고른 것:',
+  'sent ({id})': '보냄({id})',
+  'table {name} ({id})': '표 {name} ({id})',
+  'chart {name} ({id})': '차트 {name} ({id})',
+  '{table}, row {row}, {column}: {value}': '{table}, {row}행, {column}: {value}',
+  '{n} cells of {table}': '{table} 의 셀 {n}개',
+  'row {row} of {table}': '{table} 의 {row}행',
+  '{n} rows of {table}': '{table} 의 {n}개 행',
+  'column {column} of {table}': '{table} 의 {column} 열',
+  '{n} columns of {table}': '{table} 의 열 {n}개',
+  '{series}, {x}: {y} in {chart}': '{chart} 의 {series}, {x}: {y}',
+  '{n} marks in {chart}': '{chart} 에서 {n}개',
+  'series {series} in {chart}': '{chart} 의 계열 {series}',
+  '{n} series in {chart}': '{chart} 의 계열 {n}개',
+  '(empty)': '(빈 칸)',
+  'What to say about this selection': '이 선택에 대해 할 말',
+  'What to say about this selection (optional)': '이 선택에 대해 할 말(비워도 됩니다)',
+  'Send to AI': 'AI 에게 보내기',
+  'Clear selection': '고른 것 풀기',
+  'Clear selection (Esc)': '고른 것 풀기(Esc)',
+};
+const langMissing = new Set(); // 한국어 화면에서 사전에 없어 영어로 보인 글. 한 번만 알린다
+
+/**
+ * 사람이 읽는 화면 글. text 는 영어 원문이고 vars 의 값이 {이름} 자리에 들어간다. 한국어 화면은 사전의 글을 쓰되 없으면 원문을 쓰고
+ * 콘솔에 한 번 알린다. 값 안의 {이름} 은 다시 채우지 않는다.
+ */
+function t(text, vars) {
+  let out = text;
+  if (lang === 'ko') {
+    if (Object.prototype.hasOwnProperty.call(KO, text)) out = KO[text];
+    else if (!langMissing.has(text)) {
+      langMissing.add(text);
+      console.warn(`aic.table: no Korean text for "${text}"`);
+    }
+  }
+  if (!vars) return out;
+  return out.replace(/\{(\w+)\}/g, (whole, name) => (Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : whole));
+}
+// ---- 화면의 언어 끝 ----
+
+// 화면에 보이는 낱말
+const typeWord = (type) => ({ number: t('number'), text: t('text'), date: t('date'), bool: t('true or false') })[type] ?? String(type);
+const kindWord = (k) => ({ bar: t('bar chart'), hbar: t('horizontal bar chart'), line: t('line chart'), area: t('area chart'), pie: t('pie chart'), donut: t('donut chart'), scatter: t('scatter plot'), bubble: t('bubble chart') })[k] ?? String(k);
+const num = (n) => tcGroup(String(n));
+const rowsText = (n) => (n === 1 ? t('1 row') : t('{n} rows', { n: num(n) }));
+const tablesText = (n) => (n === 1 ? t('1 table') : t('{n} tables', { n }));
+const helpText = () => t('Click a table or chart in the list to open it. Click a cell to select it, Shift-click or drag to select a range, Ctrl-click to add cells. Click a row number to select the row and a column name to select the column. In the chart, click a bar, point or slice, or a name in the legend for a whole series. Things selected in the table are marked in the chart, and the other way round. The arrows in a column name sort the rows, and the filter icon shows only rows with some text. Sorting and filtering change only your view. Row numbers start at 0, as the AI counts them. Esc clears the selection.');
+
+const errorEl = document.getElementById('error');
+const toastEl = document.getElementById('toast');
+const barEl = document.getElementById('bar');
+const talkEl = document.getElementById('talkBar');
+const helpEl = document.getElementById('help');
+const filterEl = document.getElementById('filterBar');
+const mainEl = document.getElementById('main');
+const listEl = document.getElementById('list');
+const workEl = document.getElementById('work');
+const emptyEl = document.getElementById('empty');
+const chartEl = document.getElementById('chartBox');
+const tableBoxEl = document.getElementById('tableBox');
+const tableHeadEl = document.getElementById('tableHead');
+const gridEl = document.getElementById('grid');
+const colsEl = document.getElementById('cols');
+const theadEl = document.getElementById('thead');
+const tbodyEl = document.getElementById('tbody');
+
+let nextId = 1;
+const waiting = new Map();
+let concept = null;           // 호스트의 읽기 응답. body 는 다른 참여자의 변경까지 얹은 project 의 json 이다
+let data = { tables: [], charts: [] }; // concept.body. { tables: [{ id, name, note, columns, rows, digest, source, csv }], charts: [{ id, table, kind, x, y, ... }] }
+let caps = { edit: true };    // capabilities()
+let tableById = new Map();
+let chartById = new Map();
+let curTable = null;          // 열어 둔 표
+let curChart = null;          // 열어 둔 차트(열어 둔 표의 차트)
+let drawnBase = null;         // 지금 그렸다고 알린 revision. 선택과 저장의 기준이다
+// 지금 고른 것. 없으면 null 이다. 한 번에 한 가지(kind)를 고른다(table.md 9절).
+// - kind: table(표 전체), chart(차트 전체), cells, rows, columns, marks(차트의 막대, 점, 조각), series(범례의 계열)
+// - cells: [{ row, column }], rows: 표의 행 번호, columns: 열 key, marks: [{ series, row }], series: 계열 id. row 는 표의 행 차례(0부터)다
+// shared 는 대화로 보낸 선택 { id, said } 다. 무엇이든 다시 고르면 지워진다
+let sel = null;
+let selGen = 0;
+let pickSent = null;          // 코어에 알려 둔 고르기만 한 것(setPick)의 내용
+let talk = { said: '' };
+let layout = 'both';          // both(차트와 표), chart(차트만), table(표만)
+let listOpen = true;
+let helpOn = false;
+let filterOn = false;
+let openMenu = null;
+let transparent = false;      // 차트 저장의 투명 바탕
+const views = new Map();      // 표 id 에서 그 표의 보기 { sort: { column, desc } | null, filter } 로. 보기만 바꾸고 저장하지 않는다
+let order = null;             // 열어 둔 표의 보이는 행 차례(표의 행 번호 목록). 정렬과 거르기를 한 것
+let orderKey = null;
+let anchor = null;            // Shift 로 범위를 고를 때의 기준 { table, v, c }(v 는 보이는 차례, c 는 열 차례)
+let rowAnchor = null;         // 행 번호의 기준 { table, v }
+let colAnchor = null;         // 열 이름의 기준 { table, c }
+let drag = null;              // 셀을 끄는 동안 { a, b, x, y, moved }
+let pendingRefresh = false;
+let committing = false;
+let csvBusy = false;
+let started = false;
+let drawnChartKey = null;     // 그린 차트의 열쇠. 같으면 다시 그리지 않고 표시만 바꾼다
+let chartInfo = null;         // 그린 차트의 { series: [{ id, label }], data: tcSeries 결과, marks: [{ el, si, row }], groups, lines, legends }
+let drawnHeadKey = null;      // 그린 표 머리의 열쇠
+let widths = [];
+
+function call(method, params) {
+  return new Promise((resolve, reject) => {
+    const id = nextId++;
+    waiting.set(id, { resolve, reject });
+    parent.postMessage({ aic: 1, id, method, params }, '*');
+  });
+}
+
+window.addEventListener('message', (e) => {
+  if (e.source !== parent) return;
+  const d = e.data;
+  if (typeof d !== 'object' || d === null || d.aic !== 1) return;
+  if (d.event === 'change') {
+    // 처음 그리기(start)가 아직 위쪽 줄을 만들지 않았으면 읽지 않는다. start 가 끝에 읽는다
+    if (!started) return;
+    // 끄는 중에는 다시 그리지 않고 끝난 뒤 읽는다(plugin-guide 4.7절)
+    if (drag) pendingRefresh = true;
+    else refresh();
+    return;
+  }
+  if (d.event) return;
+  const w = waiting.get(d.id);
+  if (!w) return;
+  waiting.delete(d.id);
+  if (d.error) w.reject(new Error(d.error));
+  else w.resolve(d.result);
+});
+
+// ---- 계산 ----
+
+const cur = () => (curTable ? tableById.get(curTable) ?? null : null);
+const curCh = () => (curChart ? chartById.get(curChart) ?? null : null);
+const chartsOf = (id) => data.charts.filter((c) => c.table === id);
+const colIndex = (tb, key) => tb.columns.findIndex((c) => c.key === key);
+const colName = (c) => (c.unit ? `${c.name} (${c.unit})` : c.name);
+const nameOf = (x) => (x ? x.name || x.id : '');
+const mod = (e) => Boolean(e && (e.ctrlKey || e.metaKey));
+const closest = (n, selector) => (n && typeof n.closest === 'function' ? n.closest(selector) : null);
+/** 큰 데이터의 줄(3.3절). 차트 그림 아래에 적는 글이라 논리의 그림(shownLine)과 같은 영어다. */
+const chartNote = (tb) => (tb.source ? `Showing ${num(tb.rows.length)} of ${num(tb.source.rows)} rows: ${tb.source.shown}` : null);
+
+function readOnly() {
+  return caps.edit === false || Boolean(concept?.editing && concept.instance && concept.editing.id !== concept.instance);
+}
+const canShare = () => Boolean(caps.conceptSelection) && caps.edit !== false;
+/** 화면이 만든 바이트를 작업의 파일로 올릴 수 있는지(addFile). 보기만 하는 화면에서는 올리지 않는다. */
+const canAddFile = () => Boolean(caps.files) && caps.files.addFile === true && !readOnly();
+const canDownload = () => Boolean(caps.files) && caps.files.download === true;
+const canSaveChart = () => Boolean(caps.outputView) && Array.isArray(caps.output) && (caps.output.includes('svg') || caps.output.includes('png'));
+
+function viewOf(id) {
+  if (!views.has(id)) views.set(id, { sort: null, filter: '' });
+  return views.get(id);
+}
+const collator = typeof Intl === 'object' && typeof Intl.Collator === 'function' ? new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }) : null;
+/** 정렬할 값. g 는 묶음이다: 0 열 종류에 맞는 값, 1 그 밖의 글, 2 빈 칸. 묶음의 차례는 어느 쪽으로 정렬해도 같다(맞지 않는 값과 빈 칸은 끝). */
+function sortValue(v, type) {
+  if (v === null || v === undefined || v === '') return { g: 2, v: 0 };
+  if (typeof v === 'number' && (type === 'number' || type === 'text')) return { g: 0, v };
+  if (type === 'date' && tcDateValue(v) !== null) return { g: 0, v: tcDateValue(v) };
+  if (type === 'bool' && typeof v === 'boolean') return { g: 0, v: v ? 1 : 0 };
+  return { g: 1, v: tcCellText(v) };
+}
+function compare(a, b, desc) {
+  if (a.g !== b.g) return a.g - b.g;
+  if (a.g === 2) return 0;
+  let d;
+  if (a.g === 1) d = collator ? collator.compare(a.v, b.v) : a.v < b.v ? -1 : a.v > b.v ? 1 : 0;
+  else d = a.v < b.v ? -1 : a.v > b.v ? 1 : 0;
+  return desc ? -d : d;
+}
+/** 열어 둔 표의 보이는 행 차례(표의 행 번호). 거르기는 어느 칸에든 그 글이 든 행만 남기고(대소문자 무시), 정렬은 그 열의 값으로 한다. */
+function rowOrder(tb) {
+  const v = viewOf(tb.id);
+  const f = v.filter.trim().toLowerCase();
+  const key = `${tb.id}|${tb.digest}|${tb.rows.length}|${v.sort ? `${v.sort.column}:${v.sort.desc}` : ''}|${f}`;
+  if (order && orderKey === key) return order;
+  let idx = tb.rows.map((_, i) => i);
+  if (f) idx = idx.filter((i) => tb.rows[i].some((c) => tcCellText(c).toLowerCase().includes(f)));
+  const k = v.sort ? colIndex(tb, v.sort.column) : -1;
+  if (k >= 0) {
+    const type = tb.columns[k].type;
+    const vals = new Map(idx.map((i) => [i, sortValue(tb.rows[i][k], type)]));
+    idx.sort((a, b) => compare(vals.get(a), vals.get(b), v.sort.desc) || a - b);
+  }
+  order = idx;
+  orderKey = key;
+  return idx;
+}
+
+// ---- 고르기 ----
+
+const newSel = (table, kind, chart = null) => ({ gen: (selGen += 1), table, kind, chart, cells: [], rows: [], columns: [], marks: [], series: [], capped: false, shared: null });
+/** 고른 것을 바꾸고 표와 차트의 표시, 보내는 칸을 다시 그린다. 끄는 중에는 코어에 알리지 않고 끝날 때 알린다. */
+function setSel(next) {
+  sel = next;
+  paintSel();
+  if (!drag) notePick();
+}
+function clearSel() {
+  if (!sel) return;
+  setSel(null);
+}
+/** 표를 연다. 그 표의 첫 차트도 연다. */
+function openTable(id) {
+  if (!tableById.has(id)) return;
+  if (id !== curTable) {
+    curTable = id;
+    const first = chartsOf(id)[0];
+    curChart = first ? first.id : null;
+    if (gridEl.scrollTop) gridEl.scrollTop = 0;
+  }
+  render();
+}
+function openChart(id) {
+  const ch = chartById.get(id);
+  if (!ch || !tableById.has(ch.table)) return;
+  if (ch.table !== curTable && gridEl.scrollTop) gridEl.scrollTop = 0;
+  curTable = ch.table;
+  curChart = id;
+  render();
+}
+/** 목록에서 누른 표나 차트. 열고 그것 전체를 고른다(보내는 칸이 뜬다). */
+function pickTable(id) {
+  openTable(id);
+  if (tableById.has(id)) setSel(newSel(id, 'table'));
+}
+function pickChart(id) {
+  openChart(id);
+  const ch = chartById.get(id);
+  if (ch) setSel(newSel(ch.table, 'chart', id));
+}
+/** 보이는 차례 a 에서 b 까지, 열 차례 a.c 에서 b.c 까지의 셀. 많으면 MAX_PICK_CELLS 에서 멈춘다. */
+function pickRange(a, b) {
+  const tb = cur();
+  if (!tb || !tb.columns.length) return;
+  const idx = rowOrder(tb);
+  const v0 = Math.max(0, Math.min(a.v, b.v));
+  const v1 = Math.min(idx.length - 1, Math.max(a.v, b.v));
+  const c0 = Math.max(0, Math.min(a.c, b.c));
+  const c1 = Math.min(tb.columns.length - 1, Math.max(a.c, b.c));
+  const s = newSel(tb.id, 'cells');
+  for (let v = v0; v <= v1 && !s.capped; v += 1) {
+    for (let c = c0; c <= c1; c += 1) {
+      if (s.cells.length >= MAX_PICK_CELLS) {
+        s.capped = true;
+        break;
+      }
+      s.cells.push({ row: idx[v], column: tb.columns[c].key });
+    }
+  }
+  if (s.capped && !drag) toast(t('Selected the first {n} cells. Select rows or columns to select more', { n: num(MAX_PICK_CELLS) }));
+  setSel(s);
+}
+/** 셀 하나를 더하거나 뺀다(Ctrl). */
+function toggleCell(row, column) {
+  const tb = cur();
+  if (!tb) return;
+  const s = sel && sel.table === tb.id && sel.kind === 'cells' ? { ...sel, gen: (selGen += 1), cells: sel.cells.slice(), shared: null } : newSel(tb.id, 'cells');
+  const at = s.cells.findIndex((x) => x.row === row && x.column === column);
+  if (at >= 0) s.cells.splice(at, 1);
+  else if (s.cells.length < MAX_PICK_CELLS) s.cells.push({ row, column });
+  setSel(s.cells.length ? s : null);
+}
+/** 행을 고른다. add 는 Ctrl(더하거나 빼기), range 는 Shift(기준 행에서 이 행까지 보이는 차례로). v 는 보이는 차례다. */
+function pickRow(row, v, opts = {}) {
+  const tb = cur();
+  if (!tb) return;
+  let rows;
+  if (opts.range && rowAnchor && rowAnchor.table === tb.id) {
+    const idx = rowOrder(tb);
+    rows = [];
+    for (let x = Math.min(rowAnchor.v, v); x <= Math.max(rowAnchor.v, v) && rows.length < MAX_PICK_ROWS; x += 1) rows.push(idx[x]);
+  } else if (opts.add && sel && sel.table === tb.id && sel.kind === 'rows') {
+    rows = sel.rows.includes(row) ? sel.rows.filter((x) => x !== row) : [...sel.rows, row].slice(0, MAX_PICK_ROWS);
+    rowAnchor = { table: tb.id, v };
+  } else {
+    rows = [row];
+    rowAnchor = { table: tb.id, v };
+  }
+  if (!rows.length) { setSel(null); return; }
+  const s = newSel(tb.id, 'rows');
+  s.rows = rows;
+  setSel(s);
+}
+/** 열을 고른다. add 는 Ctrl, range 는 Shift(기준 열에서 이 열까지). */
+function pickColumn(key, opts = {}) {
+  const tb = cur();
+  if (!tb) return;
+  const c = colIndex(tb, key);
+  if (c < 0) return;
+  let cols;
+  if (opts.range && colAnchor && colAnchor.table === tb.id) cols = tb.columns.slice(Math.min(colAnchor.c, c), Math.max(colAnchor.c, c) + 1).map((x) => x.key);
+  else if (opts.add && sel && sel.table === tb.id && sel.kind === 'columns') {
+    cols = sel.columns.includes(key) ? sel.columns.filter((x) => x !== key) : [...sel.columns, key];
+    colAnchor = { table: tb.id, c };
+  } else {
+    cols = [key];
+    colAnchor = { table: tb.id, c };
+  }
+  if (!cols.length) { setSel(null); return; }
+  const s = newSel(tb.id, 'columns');
+  s.columns = cols;
+  setSel(s);
+}
+/** 차트의 막대, 점, 조각 하나. add 면 더하거나 뺀다. */
+function pickMark(series, row, add = false) {
+  const ch = curCh();
+  if (!ch || typeof series !== 'string') return;
+  const same = sel && sel.kind === 'marks' && sel.chart === ch.id;
+  const s = newSel(ch.table, 'marks', ch.id);
+  const has = same && sel.marks.some((m) => m.series === series && m.row === row);
+  s.marks = add && same ? (has ? sel.marks.filter((m) => !(m.series === series && m.row === row)) : [...sel.marks, { series, row }].slice(0, MAX_PICK_MARKS)) : [{ series, row }];
+  setSel(s.marks.length ? s : null);
+}
+/** 차트의 계열 하나(범례나 선). add 면 더하거나 뺀다. */
+function pickSeries(id, add = false) {
+  const ch = curCh();
+  if (!ch || typeof id !== 'string') return;
+  const same = sel && sel.kind === 'series' && sel.chart === ch.id;
+  const s = newSel(ch.table, 'series', ch.id);
+  s.series = add && same ? (sel.series.includes(id) ? sel.series.filter((x) => x !== id) : [...sel.series, id]) : [id];
+  setSel(s.series.length ? s : null);
+}
+
+/** 다시 읽은 뒤 열어 둔 표와 차트, 고른 것 가운데 지워진 것을 정리한다. */
+function reconcile() {
+  if (!curTable || !tableById.has(curTable)) {
+    curTable = data.tables[0]?.id ?? null;
+    curChart = null;
+  }
+  if (curChart && chartById.get(curChart)?.table !== curTable) curChart = null;
+  if (!curChart && curTable) curChart = chartsOf(curTable)[0]?.id ?? null;
+  if (!sel) return;
+  const tb = tableById.get(sel.table);
+  if (!tb || (sel.chart && !chartById.has(sel.chart))) {
+    sel = null;
+    toast(t('What you selected was deleted, so the selection is cleared'));
+    return;
+  }
+  const n = tb.rows.length;
+  const keys = new Set(tb.columns.map((c) => c.key));
+  const before = sel.cells.length + sel.rows.length + sel.columns.length + sel.marks.length;
+  sel.cells = sel.cells.filter((c) => c.row < n && keys.has(c.column));
+  sel.rows = sel.rows.filter((r) => r < n);
+  sel.columns = sel.columns.filter((k) => keys.has(k));
+  sel.marks = sel.marks.filter((m) => m.row < n);
+  const after = sel.cells.length + sel.rows.length + sel.columns.length + sel.marks.length;
+  if (after < before) {
+    if (!after && (sel.kind === 'cells' || sel.kind === 'rows' || sel.kind === 'columns' || sel.kind === 'marks')) {
+      sel = null;
+      toast(t('What you selected was deleted, so the selection is cleared'));
+      return;
+    }
+    toast(t('Deleted items were taken out of your selection'));
+  }
+}
+
+/** 보낼 선택 내용(aic.table/selection-1). 빈 칸은 뺀다. 그때의 이름(labels)과 사람이 정렬하고 거른 보기(view)를 함께 둔다. */
+function payloadOf(s) {
+  const p = { kind: SELECTION_KIND, table: s.table };
+  if (s.chart) p.chart = s.chart;
+  if (s.cells.length) p.cells = s.cells.map((c) => ({ row: c.row, column: c.column }));
+  if (s.rows.length) p.rows = s.rows.slice(0, MAX_PICK_ROWS);
+  if (s.columns.length) p.columns = s.columns.slice();
+  if (s.series.length) p.series = s.series.slice();
+  if (s.marks.length) p.marks = s.marks.map((m) => ({ series: m.series, row: m.row }));
+  const v = viewOf(s.table);
+  const f = v.filter.trim();
+  if (v.sort || f) p.view = { ...(v.sort ? { sort: { column: v.sort.column, desc: v.sort.desc } } : {}), ...(f ? { filter: f } : {}) };
+  const labels = {};
+  const tb = tableById.get(s.table);
+  if (tb) labels[tb.id] = tb.name;
+  const ch = s.chart ? chartById.get(s.chart) : null;
+  if (ch) labels[ch.id] = ch.name;
+  if (tb) for (const k of s.columns) { const c = tb.columns.find((x) => x.key === k); if (c) labels[k] = c.name; }
+  if (chartInfo && s.chart === chartInfo.chart) for (const id of s.series) { const se = chartInfo.series.find((x) => x.id === id); if (se) labels[id] = se.label; }
+  p.labels = labels;
+  // 선택 내용의 크기 한도 안으로. 가장 긴 목록을 반씩 줄인다
+  for (let guard = 0; guard < 20 && JSON.stringify(p).length > MAX_PAYLOAD; guard += 1) {
+    const lists = ['cells', 'rows', 'marks'].filter((k) => Array.isArray(p[k]) && p[k].length > 1).sort((a, b) => p[b].length - p[a].length);
+    if (!lists.length) break;
+    p[lists[0]] = p[lists[0]].slice(0, Math.ceil(p[lists[0]].length / 2));
+  }
+  return p;
+}
+const recordsOf = (p) => [...new Set([p.table, ...(p.chart ? [p.chart] : [])])].slice(0, MAX_RECORDS);
+
+/**
+ * 고르기만 하고 아직 보내지 않은 것을 코어에 알린다(setPick, plugin-guide 4.4절). AI 를 깨우지 않는다. 고른 것이 없어지면 null 로 지운다.
+ * 답을 기다리지 않는다.
+ */
+function notePick() {
+  if (!caps.conceptPick || caps.edit === false || !drawnBase) return;
+  const s = sel && !sel.shared ? sel : null;
+  const p = s ? payloadOf(s) : null;
+  const key = p ? JSON.stringify(p) : null;
+  if (key === pickSent) return;
+  pickSent = key;
+  call('setPick', p ? { base: drawnBase, payload: p, records: recordsOf(p) } : null).catch(() => {});
+}
+
+// ---- 표를 누르고 끌기 ----
+
+function cellAt(node) {
+  const td = closest(node, 'td.c');
+  const tr = td ? closest(td, 'tr') : null;
+  if (!td || !tr) return null;
+  return { v: Number(tr.getAttribute('data-v')), c: Number(td.getAttribute('data-c')), row: Number(tr.getAttribute('data-row')) };
+}
+/** 표에서 누른 곳. 셀은 끌어 범위를 고를 수 있고, 행 번호와 열 이름은 누르기로 고른다. 정렬 버튼은 click 이 맡는다. */
+function gridDown(e) {
+  if (e.button !== undefined && e.button !== 0) return;
+  const tb = cur();
+  if (!tb || closest(e.target, '.sort')) return;
+  const cell = cellAt(e.target);
+  if (cell) {
+    const key = tb.columns[cell.c]?.key;
+    if (key === undefined) return;
+    if (e.shiftKey && anchor && anchor.table === tb.id) { pickRange(anchor, cell); return; }
+    anchor = { table: tb.id, v: cell.v, c: cell.c };
+    if (mod(e)) { toggleCell(cell.row, key); return; }
+    drag = { a: cell, b: cell, x: e.clientX, y: e.clientY, moved: false };
+    pickRange(cell, cell);
+    return;
+  }
+  const rh = closest(e.target, 'th.rh');
+  if (rh) {
+    const tr = closest(rh, 'tr');
+    pickRow(Number(tr.getAttribute('data-row')), Number(tr.getAttribute('data-v')), { add: mod(e), range: e.shiftKey });
+    return;
+  }
+  const hd = closest(e.target, 'th.ch');
+  if (hd) pickColumn(hd.getAttribute('data-key'), { add: mod(e), range: e.shiftKey });
+}
+function gridMove(e) {
+  if (!drag) return;
+  if (e.buttons !== undefined && !(e.buttons & 1)) { gridUp(); return; }
+  if (!drag.moved && Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) < DRAG_PX) return;
+  drag.moved = true;
+  const hit = (typeof document.elementFromPoint === 'function' ? document.elementFromPoint(e.clientX, e.clientY) : null) || e.target;
+  const cell = cellAt(hit);
+  if (!cell || (cell.v === drag.b.v && cell.c === drag.b.c)) return;
+  drag.b = cell;
+  pickRange(drag.a, drag.b);
+}
+function gridUp() {
+  if (!drag) return;
+  const capped = drag.moved && sel && sel.capped;
+  drag = null;
+  if (capped) toast(t('Selected the first {n} cells. Select rows or columns to select more', { n: num(MAX_PICK_CELLS) }));
+  renderTalk();
+  notePick();
+  if (pendingRefresh) {
+    pendingRefresh = false;
+    refresh();
+  }
+}
+/** 열 이름의 정렬 버튼: 작은 것부터, 큰 것부터, 표의 차례로를 돌아가며 바꾼다. 보기만 바뀐다. */
+function cycleSort(key) {
+  const tb = cur();
+  if (!tb) return;
+  const v = viewOf(tb.id);
+  v.sort = !v.sort || v.sort.column !== key ? { column: key, desc: false } : !v.sort.desc ? { column: key, desc: true } : null;
+  anchor = null;
+  rowAnchor = null;
+  renderTable();
+  renderTalk();
+  notePick();
+}
+function setFilter(text) {
+  const tb = cur();
+  if (!tb) return;
+  viewOf(tb.id).filter = text;
+  anchor = null;
+  rowAnchor = null;
+  if (gridEl.scrollTop) gridEl.scrollTop = 0;
+  renderTable();
+  notePick();
+}
+
+gridEl.addEventListener('pointerdown', (e) => gridDown(e));
+window.addEventListener('pointermove', (e) => gridMove(e));
+window.addEventListener('pointerup', () => gridUp());
+window.addEventListener('pointercancel', () => gridUp());
+gridEl.addEventListener('click', (e) => {
+  const b = closest(e.target, '.sort');
+  if (b) cycleSort(b.getAttribute('data-key'));
+});
+let scrollQueued = false;
+gridEl.addEventListener('scroll', () => {
+  if (scrollQueued) return;
+  scrollQueued = true;
+  const go = () => { scrollQueued = false; renderBody(); };
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(go);
+  else go();
+});
+
+/** 차트에서 누른 곳: 범례(계열, 원과 도넛은 조각), 막대나 점이나 조각, 선이나 영역(계열). */
+function chartClick(e) {
+  const ch = curCh();
+  if (!ch || !chartInfo || chartInfo.chart !== ch.id) return;
+  const add = mod(e) || Boolean(e.shiftKey);
+  const seriesAt = (si) => chartInfo.series[Number(si)]?.id;
+  const legend = closest(e.target, '.tc-legend');
+  if (legend) {
+    if (legend.hasAttribute('data-series')) pickSeries(seriesAt(legend.getAttribute('data-series')), add);
+    else if (legend.hasAttribute('data-row')) pickMark(seriesAt(0), Number(legend.getAttribute('data-row')), add);
+    return;
+  }
+  const mark = closest(e.target, '[data-row]');
+  if (mark) {
+    const g = closest(mark, '.tc-series');
+    pickMark(seriesAt(g ? g.getAttribute('data-series') : 0), Number(mark.getAttribute('data-row')), add);
+    return;
+  }
+  const line = closest(e.target, '[data-series]');
+  if (line) pickSeries(seriesAt(line.getAttribute('data-series')), add);
+}
+chartEl.addEventListener('click', (e) => chartClick(e));
+
+const typing = (n) => Boolean(closest(n, 'input, textarea, select, [contenteditable]:not([contenteditable="false"])'));
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && openMenu) { const m = bar.menus[openMenu]; setMenu(null); m.b.focus(); return; }
+  // 되돌리기와 다시 하기 키는 호스트에게 넘긴다(plugin-guide 4.8절). 글을 쓰는 칸 안에서는 브라우저가 글을 되돌리게 둔다
+  if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+    if (e.isComposing || typing(e.target) || readOnly()) return;
+    const key = String(e.key).toLowerCase();
+    const redo = (key === 'z' && e.shiftKey) || (key === 'y' && !e.shiftKey);
+    if (key !== 'z' && !redo) return;
+    e.preventDefault();
+    call(redo ? 'redo' : 'undo').catch(() => {});
+    return;
+  }
+  if (typing(e.target)) return;
+  if (e.key === 'Escape') clearSel();
+  else return;
+  e.preventDefault();
+});
+
+// ---- 호스트 ----
+
+let inflight = null;
+let again = false;
+/** 다시 읽어 그린다. 읽는 중에 온 바뀜은 모아 두었다가 한 번만 다시 읽는다(plugin-guide 4.3절). */
+function refresh() {
+  if (inflight) { again = true; return inflight; }
+  inflight = (async () => {
+    try {
+      const c = await call('readConcept');
+      if (!c || c.ok === false) throw new Error((c && (c.summary || c.error)) || t('Could not read the work'));
+      if (drag) { pendingRefresh = true; return; }
+      errorEl.hidden = true;
+      // 다른 참여자(AI)의 아직 합쳐지지 않은 변경까지 얹은 상태를 그린다. 코어도 선택의 record 와 저장할 파일을 이 상태로 본다
+      concept = { ...c, body: c.withOthers ?? c.body };
+      setData(concept.body);
+      drawnBase = concept.base;
+      reconcile();
+      render();
+      if (typeof c.renderToken === 'string') parent.postMessage({ aic: 1, event: 'rendered', token: c.renderToken }, '*');
+      notePick();
+    } catch (err) {
+      errorEl.textContent = err.message;
+      errorEl.hidden = false;
+    }
+  })().finally(() => {
+    inflight = null;
+    if (again) { again = false; refresh(); }
+  });
+  return inflight;
+}
+
+function setData(body) {
+  const ok = body && typeof body === 'object' && Array.isArray(body.tables) && Array.isArray(body.charts);
+  data = ok ? body : { tables: [], charts: [] };
+  tableById = new Map(data.tables.map((x) => [x.id, x]));
+  chartById = new Map(data.charts.map((x) => [x.id, x]));
+  order = null;
+  orderKey = null;
+}
+
+let toastTimer = null;
+/** 보내는 칸이 보이면 알림은 그 바로 아래에 보인다. 칸의 글과 버튼을 가리지 않게 하려는 것이다. */
+function placeToast() {
+  if (toastEl.hidden || !toastEl.style) return;
+  const b = !talkEl.hidden && typeof talkEl.getBoundingClientRect === 'function' ? talkEl.getBoundingClientRect() : null;
+  toastEl.style.top = b && b.bottom > 0 ? `${Math.round(b.bottom + 6)}px` : '';
+}
+function toast(text, bad = false) {
+  toastEl.textContent = text;
+  toastEl.classList.toggle('bad', bad);
+  toastEl.hidden = false;
+  placeToast();
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toastEl.hidden = true; }, bad ? 7000 : 3500);
+}
+
+/** 조작을 보낸다. 거절되면 논리가 준 summary 를 그대로 보이고 다시 읽는다. done 을 주면 성공했을 때 summary 대신 그 글을 보인다. */
+async function send(steps, done = null) {
+  if (committing) { toast(t('The previous operation is still being sent'), true); return null; }
+  if (readOnly()) { toast(t('This screen is view-only, so you cannot make changes'), true); return null; }
+  committing = true;
+  try {
+    const res = await call('applyOperation', { base: concept.base, steps });
+    if (!res || !res.ok) { toast(res?.summary ?? res?.error ?? t('The operation was rejected'), true); await refresh(); return null; }
+    toast(done ?? res.summary);
+    await refresh();
+    return res;
+  } catch (err) {
+    toast(err.message, true);
+    return null;
+  } finally {
+    committing = false;
+  }
+}
+
+/** 저장한 파일의 알림. 작업 폴더가 있는 코어는 이 화면의 폴더에 쓰고 그 경로를 준다(savedTo). */
+function savedText(res) {
+  const name = res.fileName ?? res.artifact ?? '';
+  if (res.savedTo === 'folder') return t('Saved {name} to the work folder: {path}', { name, path: res.path ?? name });
+  if (res.savedTo === 'download') return t('Downloaded {name}', { name });
+  return res.width && res.height ? t('Saved: {name} ({w}×{h})', { name, w: res.width, h: res.height }) : t('Saved: {name}', { name });
+}
+/** 파일 이름. 표 이름에서 파일 이름에 쓰지 못하는 글자를 뺀다. */
+function csvName(tb) {
+  const base = String(tb.name || tb.id).replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+  return `${base || 'table'}.csv`;
+}
+/**
+ * 작업의 파일 하나를 호스트의 downloadFile 로 이 화면의 폴더에 원본 그대로 둔다(작업 폴더가 없는 코어는 내려받는다). 이미 작업 폴더에 있는
+ * 큰 파일은 복사하지 않고 그 경로를 받는다. 폴더를 정하는 창을 사람이 닫으면(cancelled) 호스트가 이미 알리므로 말하지 않는다.
+ */
+async function downloadCsv(file, fileName) {
+  try {
+    const res = await call('downloadFile', { file, fileName });
+    if (res?.ok) toast(savedText(res));
+    else if (!res?.cancelled) toast(res?.summary ?? res?.error ?? t('Could not save the CSV file'), true);
+    return res;
+  } catch (err) {
+    toast(err.message, true);
+    return null;
+  }
+}
+/**
+ * [CSV 저장](table.md 7절). 큰 데이터의 표(source)는 전체 파일을 그대로 둔다. 아니면 지금 행과 같은 CSV(csv.digest 가 표의 digest 와 같다)가
+ * 있으면 그것을 두고, 없으면 화면이 tcCsv 로 만든 CSV(UTF-8, BOM, CRLF)를 작업의 파일로 올리고(addFile) csv.set 으로 표에 단 뒤 둔다.
+ */
+async function saveCsv() {
+  const tb = cur();
+  if (!tb) return null;
+  if (!canDownload()) { toast(t('This screen cannot save files'), true); return null; }
+  if (csvBusy || committing) { toast(t('The previous operation is still being sent'), true); return null; }
+  const name = csvName(tb);
+  if (tb.source && !tb.source.missing) return downloadCsv(tb.source.file, name);
+  if (tb.csv && tb.csv.digest === tb.digest) return downloadCsv(tb.csv.file, name);
+  if (!canAddFile()) { toast(t('This view cannot make a new CSV file. Ask on the main screen, or ask the AI'), true); return null; }
+  if (tb.source) toast(t('The whole data file is not on this computer, so the shown rows are saved instead'));
+  const digest = tb.digest;
+  const bytes = new TextEncoder().encode(tcCsv(tb.columns, tb.rows));
+  csvBusy = true;
+  updateBar();
+  try {
+    let r;
+    try { r = await call('addFile', { name, data: bytes }); } catch (err) { toast(err.message, true); return null; }
+    if (!r || !r.ok) { if (!r?.cancelled) toast(r?.summary ?? r?.error ?? t('Could not add the CSV file'), true); return null; }
+    const res = await send([{ op: 'csv.set', input: { table: tb.id, file: r.file.id, digest } }], t('Made {name} ({file}) from the table', { name, file: r.file.id }));
+    if (res) await downloadCsv(r.file.id, name);
+    return res;
+  } finally {
+    csvBusy = false;
+    updateBar();
+  }
+}
+
+async function shareSelection() {
+  const s = sel;
+  if (!s) return;
+  const p = payloadOf(s);
+  // 역할은 고르지 않는다. 바꿀 곳인지 참고할 곳인지는 사람의 말로 AI 가 안다(rawdev 2026-11-25). 옛 호스트가 role 을 꼭 받으므로 change 를 보낸다
+  const said = talk.said;
+  try {
+    const res = await call('shareSelection', { base: drawnBase, role: 'change', said: said.trim(), payload: p, records: recordsOf(p) });
+    if (!res?.ok) { toast(res?.summary ?? res?.error ?? t('Could not send the selection'), true); return; }
+    s.shared = { id: res.selection, said: said.trim() };
+    // 선택을 보내면 코어가 이 화면의 고르기만 한 것을 지운다. 기다리는 사이 다른 것을 골랐으면 그것을 다시 알린다
+    pickSent = null;
+    if (sel !== s) { notePick(); toast(t('Sent the earlier selection as {id}. What you selected since then is not sent yet', { id: res.selection })); return; }
+    if (talk.said === said) talk = { said: '' };
+    toast(said.trim() ? t('Sent selection {id} and your words to the AI', { id: res.selection }) : t('Sent selection {id} to the AI without words', { id: res.selection }));
+    renderTalk();
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+/** 열어 둔 차트를 SVG 나 PNG 로 저장한다(saveOutput, 보기 { chart, background }). 그림은 논리의 renderOutput 이 같은 계산으로 만든다. */
+async function saveChart(format) {
+  setMenu(null);
+  const ch = curCh();
+  if (!ch) { toast(t('Open a chart first'), true); return; }
+  try {
+    const res = await call('saveOutput', { base: drawnBase, format, view: { chart: ch.id, ...(transparent ? { background: 'none' } : {}) } });
+    if (res?.ok) toast(savedText(res));
+    else if (!res?.cancelled) toast(res?.summary ?? res?.error ?? t('Could not save'), true);
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+// ---- 화면 ----
+
+function el(tag, props, ...children) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props ?? {})) {
+    if (k === 'class') { if (v) n.className = v; }
+    else if (k === 'on') for (const [ev, fn] of Object.entries(v)) n.addEventListener(ev, fn);
+    else if (k === 'value') n.value = v;
+    else if (k === 'checked') n.checked = Boolean(v);
+    else if (k === 'style') for (const [sk, sv] of Object.entries(v)) n.style[sk] = sv;
+    else if (v !== false && v !== null && v !== undefined) n.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of children.flat(Infinity)) {
+    if (c === null || c === undefined || c === false) continue;
+    n.append(c instanceof Node ? c : String(c));
+  }
+  return n;
+}
+function svgEl(tag, attrs, text) {
+  const n = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs ?? {})) if (v !== null && v !== undefined && v !== false) n.setAttribute(k, String(v));
+  if (text !== undefined) n.textContent = text;
+  return n;
+}
+/** 차트의 요소 나무(tcChartScene)를 SVG 요소로. 글은 글 마디로 넣는다(innerHTML 을 쓰지 않는다). xmlns 는 createElementNS 가 맡는다. */
+function sceneDom(node) {
+  const n = document.createElementNS(SVG_NS, node.n);
+  for (const [k, v] of Object.entries(node.a)) if (k !== 'xmlns' && v !== null && v !== undefined) n.setAttribute(k, String(v));
+  for (const c of node.c) n.append(typeof c === 'string' ? c : sceneDom(c));
+  return n;
+}
+const btn = (label, onClick, extra = {}) => el('button', { type: 'button', class: 'btn', on: { click: onClick }, ...extra }, label);
+const setOn = (n, on) => (on ? n.removeAttribute('disabled') : n.setAttribute('disabled', ''));
+
+// 위쪽 줄의 틀은 한 번만 만들고, 다시 그릴 때는 안의 내용과 상태만 바꾼다
+const bar = {};
+// 아이콘은 정해진 선 그림이다. 사람의 입력이 들어가지 않고 createElementNS 로 만든다(20×20)
+const ICONS = {
+  list: ['M3 4h14v12H3z', 'M7.5 4v12'],
+  layout: ['M3 3.5h14v13H3z', 'M3 10h14'],
+  filter: ['M3 4h14l-5.5 6.5v5l-3 1.5v-6.5z'],
+  csv: ['M3 3.5h8.5v13H3z', 'M3 8h8.5M3 12h8.5M7 3.5v13', 'M15.5 5.5v8.5M13 11.5l2.5 2.5 2.5-2.5'],
+  save: ['M10 3v9M6.5 8.5L10 12l3.5-3.5M4 14v3h12v-3'],
+  help: ['M10 2.5a7.5 7.5 0 1 0 0 15a7.5 7.5 0 1 0 0-15z', 'M7.8 8a2.2 2.2 0 1 1 3.3 1.9c-.7.4-1.1.9-1.1 1.7M10 14.3v.2'],
+  sort: ['M6.5 8l3.5-4 3.5 4', 'M6.5 12l3.5 4 3.5-4'],
+  asc: ['M6.5 8l3.5-4 3.5 4', 'M10 4.5v11.5'],
+  desc: ['M6.5 12l3.5 4 3.5-4', 'M10 4v11.5'],
+};
+function icon(name) {
+  const svg = svgEl('svg', { viewBox: '0 0 20 20', 'aria-hidden': 'true', focusable: 'false' });
+  for (const d of ICONS[name]) svg.append(svgEl('path', { d }));
+  return svg;
+}
+/** 아이콘 버튼. 이름은 읽어 주는 프로그램과 마우스를 올렸을 때의 글(title)에 둔다. */
+const iconBtn = (name, label, onClick, extra = {}) => el('button', { type: 'button', class: 'btn icon', 'aria-label': label, title: label, on: { click: onClick }, ...extra }, icon(name));
+
+function menu(key, name, label, items, left = false) {
+  const panel = el('div', { class: left ? 'menu left' : 'menu', role: 'group', 'aria-label': t('{name} menu', { name: label }) }, el('h2', {}, label), items);
+  panel.hidden = true;
+  const b = iconBtn(name, label, () => setMenu(openMenu === key ? null : key), { 'aria-haspopup': 'true', 'aria-expanded': 'false' });
+  bar.menus[key] = { b, panel };
+  return el('div', { class: 'menuBox' }, b, panel);
+}
+function setMenu(key) {
+  openMenu = key;
+  for (const [k, m] of Object.entries(bar.menus)) {
+    m.panel.hidden = k !== key;
+    m.b.setAttribute('aria-expanded', k === key ? 'true' : 'false');
+  }
+}
+window.addEventListener('pointerdown', (e) => {
+  if (openMenu && !closest(e.target, '.menuBox')) setMenu(null);
+}, true);
+
+function setLayout(next) {
+  layout = next;
+  setMenu(null);
+  render();
+}
+
+function buildBar() {
+  bar.menus = {};
+  bar.list = iconBtn('list', t('Table and chart list'), () => { listOpen = !listOpen; renderList(); updateBar(); }, { 'aria-pressed': 'true', 'aria-controls': 'list' });
+  bar.both = btn(t('Chart and table'), () => setLayout('both'), { 'aria-pressed': 'true' });
+  bar.chartOnly = btn(t('Chart only'), () => setLayout('chart'), { 'aria-pressed': 'false' });
+  bar.tableOnly = btn(t('Table only'), () => setLayout('table'), { 'aria-pressed': 'false' });
+  const view = menu('layout', 'layout', t('Layout'), [el('div', { class: 'group' }, bar.both, bar.chartOnly, bar.tableOnly)], true);
+  bar.filter = iconBtn('filter', t('Filter rows'), () => { filterOn = !filterOn; renderFilter(true); updateBar(); }, { 'aria-pressed': 'false', 'aria-controls': 'filterBar' });
+  bar.ro = el('span', { class: 'cap', title: t('This screen is view-only. You can still select, sort, filter and save') }, t('View only'));
+  bar.ro.hidden = true;
+  bar.csv = iconBtn('csv', t('Save CSV'), () => saveCsv());
+  bar.svg = btn(t('Save as SVG'), () => saveChart('svg'), { title: t('Saves the open chart as an SVG picture') });
+  bar.png = btn(t('Save as PNG'), () => saveChart('png'), { title: t('Saves the open chart as a PNG picture') });
+  bar.clear = el('input', { type: 'checkbox', 'aria-label': t('Transparent background'), on: { change: (e) => { transparent = e.target.checked; } } });
+  bar.saveWhy = el('span', { class: 'reason' }, '');
+  const save = menu('save', 'save', t('Save chart'), [el('div', { class: 'group' }, bar.svg, bar.png), el('label', { class: 'check' }, bar.clear, t('Transparent background')), bar.saveWhy]);
+  bar.help = iconBtn('help', t('How to use'), () => { helpOn = !helpOn; updateBar(); }, { 'aria-pressed': 'false' });
+  barEl.replaceChildren(bar.list, view, bar.filter, el('span', { class: 'spacer' }), bar.ro, bar.csv, save, bar.help);
+  // 거르기 칸의 틀도 한 번만 만든다. 다시 그릴 때 글 칸을 바꾸지 않아야 쓰는 중의 글과 커서가 남는다
+  bar.filterInput = el('input', { type: 'text', 'aria-label': t('Filter rows'), placeholder: t('Show only rows that contain this text'), on: { input: (e) => setFilter(e.target.value) } });
+  bar.filterClear = btn('×', () => { bar.filterInput.value = ''; setFilter(''); }, { class: 'btn icon', 'aria-label': t('Clear the filter'), title: t('Clear the filter') });
+  filterEl.replaceChildren(bar.filterInput, bar.filterClear);
+}
+
+function csvTitle(tb) {
+  if (!tb) return t('Save CSV');
+  if (tb.source && !tb.source.missing) return t('Save CSV: saves the whole data file {file} into this screen\'s folder in the work folder', { file: tb.source.fileName ?? tb.source.file });
+  if (tb.csv && tb.csv.digest === tb.digest) return t('Save CSV: saves the CSV file of this table ({file}) into this screen\'s folder in the work folder', { file: tb.csv.fileName ?? tb.csv.file });
+  if (!canAddFile()) return t('This view cannot make a new CSV file. Ask on the main screen, or ask the AI');
+  return t('Save CSV: makes a CSV file of this table (UTF-8, opens in spreadsheet programs) and saves it into this screen\'s folder in the work folder');
+}
+
+function updateBar() {
+  if (!bar.list) return;
+  const tb = cur();
+  bar.list.setAttribute('aria-pressed', listOpen ? 'true' : 'false');
+  bar.both.setAttribute('aria-pressed', layout === 'both' ? 'true' : 'false');
+  bar.chartOnly.setAttribute('aria-pressed', layout === 'chart' ? 'true' : 'false');
+  bar.tableOnly.setAttribute('aria-pressed', layout === 'table' ? 'true' : 'false');
+  bar.filter.setAttribute('aria-pressed', filterOn ? 'true' : 'false');
+  bar.ro.hidden = !readOnly();
+  // CSV 저장: 이미 있는 파일(source, 지금 행과 같은 CSV)은 보기만 하는 화면에서도 둔다. 새로 만드는 것은 고칠 수 있는 화면에서만이다
+  const csvReady = Boolean(tb) && canDownload() && ((tb.source && !tb.source.missing) || (tb.csv && tb.csv.digest === tb.digest) || canAddFile());
+  bar.csv.hidden = !canDownload();
+  setOn(bar.csv, csvReady && !csvBusy);
+  bar.csv.setAttribute('title', csvTitle(tb));
+  const out = caps.output ?? [];
+  const ch = curCh();
+  setOn(bar.svg, canSaveChart() && out.includes('svg') && Boolean(ch));
+  setOn(bar.png, canSaveChart() && out.includes('png') && Boolean(ch));
+  bar.clear.checked = transparent;
+  bar.saveWhy.textContent = !canSaveChart() ? t('Saving charts is not available on this screen') : !ch ? t('Open a chart first') : '';
+  bar.help.setAttribute('aria-pressed', helpOn ? 'true' : 'false');
+  helpEl.hidden = !helpOn;
+  if (helpOn) helpEl.textContent = `${helpText()} ${caps.conceptPick ? t('Selecting is enough: when you talk in the chat, the AI reads what you selected. To tell a waiting AI right away, select and press [Send to AI].') : canShare() ? t('Selecting alone does not tell the AI. Select, then press [Send to AI].') : t('This screen cannot send your selection to the AI.')}`;
+}
+
+/** 거르기 칸. focus 면 열 때 글 칸에 초점을 준다. 열어 둔 표의 거르기 글을 보인다. */
+function renderFilter(focus = false) {
+  filterEl.hidden = !filterOn || !cur();
+  if (filterEl.hidden) return;
+  const want = viewOf(curTable).filter;
+  if (bar.filterInput.value !== want) bar.filterInput.value = want;
+  if (focus && typeof bar.filterInput.focus === 'function') bar.filterInput.focus();
+}
+
+function renderList() {
+  listEl.hidden = !listOpen;
+  mainEl.setAttribute('data-list', listOpen ? 'open' : 'closed');
+  if (!listOpen) return;
+  const items = data.tables.map((tb) => {
+    const charts = chartsOf(tb.id).map((ch) => el('li', {},
+      el('div', { class: ch.id === curChart ? 'item current' : 'item' },
+        el('button', { type: 'button', class: 'pick', 'data-chart': ch.id, title: t('{name} ({id}), {kind}. Click to open this chart', { name: nameOf(ch), id: ch.id, kind: kindWord(ch.kind) }), on: { click: () => pickChart(ch.id) } }, nameOf(ch)))));
+    const len = tb.source ? t('{n} of {total} rows', { n: num(tb.rows.length), total: num(tb.source.rows) }) : rowsText(tb.rows.length);
+    return el('li', {},
+      el('div', { class: tb.id === curTable && !curChart ? 'item current' : 'item' },
+        el('button', { type: 'button', class: 'pick', 'data-table': tb.id, title: t('{name} ({id}). Click to open this table', { name: nameOf(tb), id: tb.id }), on: { click: () => pickTable(tb.id) } }, nameOf(tb)),
+        el('span', { class: 'len' }, len)),
+      charts.length ? el('ul', { class: 'sub' }, charts) : null);
+  });
+  listEl.replaceChildren(el('h2', {}, tablesText(data.tables.length)), items.length ? el('ul', { class: 'list' }, items) : null);
+}
+
+/** 차트를 그린다. 차트와 표의 값이 그대로면 다시 그리지 않고 고른 것의 표시만 바꾼다. */
+function renderChart() {
+  const tb = cur();
+  const ch = curCh();
+  if (!tb || !ch) {
+    drawnChartKey = null;
+    chartInfo = null;
+    chartEl.replaceChildren(el('p', { class: 'none' }, t('This table has no chart yet. Ask the AI to draw one.')));
+    return;
+  }
+  const note = chartNote(tb);
+  const key = `${JSON.stringify(ch)}|${tb.id}|${tb.digest}|${tb.rows.length}|${note ?? ''}`;
+  if (key !== drawnChartKey) {
+    const scene = tcChartScene(ch, tb, tb.rows, { note });
+    const svg = sceneDom(scene.svg);
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', `${nameOf(ch)} (${ch.id}), ${kindWord(ch.kind)}`);
+    chartEl.replaceChildren(svg);
+    // 고른 것을 표시할 요소들. 막대, 점, 조각은 계열 묶음(g.tc-series, data-series 는 계열의 차례) 안에 data-row 를 단다
+    const marks = [];
+    const groups = new Map();
+    const lines = [];
+    const legends = [];
+    const walk = (n, si) => {
+      if (!n || !n.getAttribute) return;
+      const cls = n.getAttribute('class') ?? '';
+      if (cls.includes('tc-legend')) { legends.push(n); return; }
+      let here = si;
+      if (cls.includes('tc-series')) { here = Number(n.getAttribute('data-series')); groups.set(here, n); }
+      else if (cls.includes('tc-line') || cls.includes('tc-area')) lines.push(n);
+      else if (n.getAttribute('data-row') !== null) marks.push({ el: n, si: here, row: Number(n.getAttribute('data-row')) });
+      for (const c of n.children ?? []) walk(c, here);
+    };
+    walk(svg, 0);
+    const series = tcSeries(ch, tb, tb.rows);
+    // 계열마다 그린 행. 계열을 고르면 그 행을 표에서도 표시한다
+    const rowsOf = new Map(series.series.map((s) => [s.id, new Set(s.points.map((p) => p.row))]));
+    chartInfo = { chart: ch.id, series: scene.series, data: series, rowsOf, marks, groups, lines, legends };
+    drawnChartKey = key;
+  }
+  paintChart();
+}
+
+/** 고른 것의 모음. 표와 차트가 같은 것으로 표시한다. */
+function selSets() {
+  const s = sel && sel.table === curTable ? sel : null;
+  const out = { rows: new Set(), cells: new Set(), cols: new Set(), marked: new Set(), markKeys: new Set(), series: new Set(), legendRows: new Set() };
+  if (!s) return out;
+  for (const r of s.rows) out.rows.add(r);
+  for (const c of s.cells) out.cells.add(`${c.row}:${c.column}`);
+  for (const k of s.columns) out.cols.add(k);
+  const here = chartInfo && s.chart === chartInfo.chart;
+  for (const m of s.marks) {
+    out.markKeys.add(`${m.series}|${m.row}`);
+    out.marked.add(m.row);
+    if (here && chartInfo.data.mode === 'slices') out.legendRows.add(m.row);
+  }
+  for (const id of s.series) {
+    out.series.add(id);
+    if (here) for (const r of chartInfo.rowsOf.get(id) ?? []) out.marked.add(r);
+  }
+  return out;
+}
+
+/** 차트에 고른 것을 표시한다. 표에서 고른 행(셀의 행)의 막대와 점, 차트에서 고른 막대와 점과 계열. */
+function paintChart() {
+  if (!chartInfo) return;
+  const S = selSets();
+  const rowsOn = new Set([...S.rows, ...[...S.cells].map((k) => Number(k.split(':')[0]))]);
+  const idOf = (si) => chartInfo.series[si]?.id;
+  for (const m of chartInfo.marks) m.el.classList.toggle('tc-on', rowsOn.has(m.row) || S.markKeys.has(`${idOf(m.si)}|${m.row}`));
+  for (const [si, g] of chartInfo.groups) g.classList.toggle('tc-on', S.series.has(idOf(si)));
+  for (const n of chartInfo.lines) n.classList.toggle('tc-on', S.series.has(idOf(Number(n.getAttribute('data-series')))));
+  for (const n of chartInfo.legends) {
+    const si = n.getAttribute('data-series');
+    n.classList.toggle('tc-on', si !== null ? S.series.has(idOf(Number(si))) : S.legendRows.has(Number(n.getAttribute('data-row'))));
+  }
+}
+
+/** 칸의 폭(px). 머리의 이름과 처음 몇 행의 글 길이로 정한다. */
+function columnWidths(tb) {
+  const sample = tb.rows.slice(0, WIDTH_SAMPLE);
+  const rh = 14 + 8 * String(Math.max(0, tb.rows.length - 1)).length;
+  return [Math.max(44, rh), ...tb.columns.map((c, k) => {
+    let n = colName(c).length + 3;
+    for (const r of sample) n = Math.max(n, tcCellText(r[k]).length);
+    return Math.round(Math.min(320, Math.max(64, 18 + 7.4 * n)));
+  })];
+}
+
+function renderTable() {
+  const tb = cur();
+  if (!tb) return;
+  renderTableHead(tb);
+  const v = viewOf(tb.id);
+  const headKey = `${tb.id}|${JSON.stringify(tb.columns)}|${tb.rows.length}|${v.sort ? `${v.sort.column}:${v.sort.desc}` : ''}|${lang}`;
+  if (headKey !== drawnHeadKey) {
+    widths = columnWidths(tb);
+    colsEl.replaceChildren(...widths.map((w) => el('col', { style: { width: `${w}px` } })));
+    const sheet = colsEl.parentElement;
+    if (sheet && sheet.style) sheet.style.width = `${widths.reduce((a, w) => a + w, 0)}px`;
+    const ths = tb.columns.map((c) => {
+      const dir = v.sort && v.sort.column === c.key ? (v.sort.desc ? 'desc' : 'asc') : '';
+      const next = !dir ? t('Sort by {name}: low to high', { name: c.name }) : dir === 'asc' ? t('Sort by {name}: high to low', { name: c.name }) : t('Sort by {name}: back to table order', { name: c.name });
+      return el('th', { class: 'ch', scope: 'col', 'data-key': c.key, title: t('{name} ({key}, {type}). Click to select the column', { name: colName(c), key: c.key, type: typeWord(c.type) }) },
+        el('div', { class: 'h' }, el('span', { class: 'name' }, colName(c)),
+          el('button', { type: 'button', class: 'sort', 'data-key': c.key, 'data-dir': dir || 'none', 'aria-label': next, title: next }, icon(dir || 'sort'))));
+    });
+    theadEl.replaceChildren(el('tr', {}, el('th', { class: 'corner', scope: 'col', title: t('Row number. Click to select the row') }, '#'), ths));
+    drawnHeadKey = headKey;
+  }
+  paintHead();
+  renderBody();
+}
+
+function paintHead() {
+  const S = selSets();
+  for (const th of theadEl.querySelectorAll('th.ch')) th.classList.toggle('on', S.cols.has(th.getAttribute('data-key')));
+}
+
+/** 표 위의 줄: 이름, 행 수, 거르기와 정렬, 큰 데이터의 보이는 부분(3.3절), 메모. */
+function renderTableHead(tb) {
+  const v = viewOf(tb.id);
+  const idx = rowOrder(tb);
+  const bits = [el('b', {}, nameOf(tb)), el('span', { class: 'cap' }, tb.id), el('span', {}, rowsText(tb.rows.length))];
+  if (v.filter.trim()) bits.push(el('span', { class: 'cap' }, t('{n} shown by the filter', { n: num(idx.length) })));
+  const sc = v.sort ? tb.columns.find((c) => c.key === v.sort.column) : null;
+  if (sc) bits.push(el('span', { class: 'cap' }, v.sort.desc ? t('sorted by {column}, high to low', { column: sc.name }) : t('sorted by {column}, low to high', { column: sc.name })));
+  const lines = [el('div', { class: 'title' }, bits)];
+  if (tb.source) {
+    lines.push(el('div', { class: 'shown' }, `${t('Showing {n} of {total} rows: {how}', { n: num(tb.rows.length), total: num(tb.source.rows), how: tb.source.shown })} ${t('Whole data: {file}', { file: tb.source.fileName ? `${tb.source.fileName} (${tb.source.file})` : tb.source.file })}`));
+    if (tb.source.missing) lines.push(el('div', { class: 'missing' }, t('The whole data file is not on this computer')));
+  }
+  if (tb.note) lines.push(el('div', { class: 'cap' }, t('Note: {note}', { note: tb.note })));
+  tableHeadEl.replaceChildren(...lines);
+}
+
+/** 보이는 행만 그린다(가상 스크롤). 위아래의 빈 행이 스크롤 막대의 길이를 지킨다. */
+function renderBody() {
+  const tb = cur();
+  if (!tb || tableBoxEl.hidden) return;
+  const idx = rowOrder(tb);
+  const S = selSets();
+  if (!idx.length) {
+    const f = viewOf(tb.id).filter.trim();
+    tbodyEl.replaceChildren(el('tr', {}, el('td', { class: 'blank', colspan: String(tb.columns.length + 1) }, f ? t('No rows contain "{text}"', { text: f }) : t('No rows yet'))));
+    return;
+  }
+  const h = gridEl.clientHeight || 400;
+  const top = gridEl.scrollTop || 0;
+  const first = Math.max(0, Math.floor(top / ROW_H) - OVERSCAN);
+  const last = Math.min(idx.length, Math.ceil((top + h) / ROW_H) + OVERSCAN);
+  const out = [];
+  const pad = (n) => el('tr', { class: 'pad', 'aria-hidden': 'true' }, el('td', { colspan: String(tb.columns.length + 1), style: { height: `${n * ROW_H}px` } }));
+  if (first > 0) out.push(pad(first));
+  for (let v = first; v < last; v += 1) out.push(rowEl(tb, idx[v], v, S));
+  if (last < idx.length) out.push(pad(idx.length - last));
+  tbodyEl.replaceChildren(...out);
+}
+
+function rowEl(tb, r, v, S) {
+  const row = tb.rows[r] ?? [];
+  const cls = [S.rows.has(r) ? 'on' : '', S.marked.has(r) ? 'marked' : ''].filter(Boolean).join(' ');
+  const tr = el('tr', { 'data-v': String(v), 'data-row': String(r), class: cls || null });
+  tr.append(el('th', { class: 'rh', scope: 'row' }, String(r)));
+  tb.columns.forEach((c, k) => {
+    const x = row[k] ?? null;
+    const ok = tcValueOk(x, c.type);
+    const text = tcCellText(x);
+    const name = ['c', c.type === 'number' || (typeof x === 'number' && ok) ? 'num' : '', ok ? '' : 'bad', S.cells.has(`${r}:${c.key}`) ? 'on' : '', S.cols.has(c.key) ? 'col' : ''].filter(Boolean).join(' ');
+    tr.append(el('td', { class: name, 'data-c': String(k), title: !ok ? t('Does not match the column type ({type})', { type: typeWord(c.type) }) : text.length > 30 ? text : null }, text));
+  });
+  return tr;
+}
+
+/** 차트에서 고른 것 하나의 글: 계열, x, y. */
+function markText(m) {
+  const ch = chartById.get(sel?.chart);
+  const d = chartInfo && chartInfo.chart === ch?.id ? chartInfo.data : null;
+  const se = d ? d.series.find((x) => x.id === m.series) : null;
+  const p = se ? se.points.find((x) => x.row === m.row) : null;
+  if (!se || !p) return `${m.series}, ${m.row}`;
+  const tb = tableById.get(ch.table);
+  const xk = tb ? colIndex(tb, ch.x) : -1;
+  const x = d.mode === 'slices' ? p.label || t('(empty)') : xk >= 0 ? tcCellText(tb.rows[p.row][xk]) || t('(empty)') : String(p.row);
+  return t('{series}, {x}: {y} in {chart}', { series: se.label, x, y: tcFormat(p.y), chart: nameOf(ch) });
+}
+
+/** 고른 것을 한 줄로. 보내는 칸이 쓴다. */
+function selText(s) {
+  const tb = tableById.get(s.table);
+  const table = nameOf(tb);
+  const ch = s.chart ? chartById.get(s.chart) : null;
+  if (s.kind === 'table') return t('table {name} ({id})', { name: table, id: s.table });
+  if (s.kind === 'chart') return t('chart {name} ({id})', { name: nameOf(ch), id: s.chart });
+  if (s.kind === 'cells') {
+    if (s.cells.length === 1 && tb) {
+      const c = s.cells[0];
+      const k = colIndex(tb, c.column);
+      return t('{table}, row {row}, {column}: {value}', { table, row: c.row, column: k >= 0 ? tb.columns[k].name : c.column, value: (k >= 0 ? tcCellText(tb.rows[c.row]?.[k]) : '') || t('(empty)') });
+    }
+    return t('{n} cells of {table}', { n: num(s.cells.length), table });
+  }
+  if (s.kind === 'rows') return s.rows.length === 1 ? t('row {row} of {table}', { row: s.rows[0], table }) : t('{n} rows of {table}', { n: num(s.rows.length), table });
+  if (s.kind === 'columns') {
+    const c = tb ? tb.columns.find((x) => x.key === s.columns[0]) : null;
+    return s.columns.length === 1 ? t('column {column} of {table}', { column: c ? c.name : s.columns[0], table }) : t('{n} columns of {table}', { n: s.columns.length, table });
+  }
+  if (s.kind === 'marks') return s.marks.length === 1 ? markText(s.marks[0]) : t('{n} marks in {chart}', { n: num(s.marks.length), chart: nameOf(ch) });
+  if (s.kind === 'series') {
+    const se = chartInfo && chartInfo.chart === s.chart ? chartInfo.series.find((x) => x.id === s.series[0]) : null;
+    return s.series.length === 1 ? t('series {series} in {chart}', { series: se ? se.label : s.series[0], chart: nameOf(ch) }) : t('{n} series in {chart}', { n: s.series.length, chart: nameOf(ch) });
+  }
+  return table;
+}
+
+function renderTalk() {
+  const s = sel;
+  // 끄는 동안에는 칸을 숨긴다
+  const show = Boolean(s) && canShare() && !readOnly() && !drag?.moved;
+  talkEl.hidden = !show;
+  if (!show) { talkEl.replaceChildren(); placeToast(); return; }
+  const sent = s.shared;
+  const state = el('p', { class: 'state' }, t('Selected:'), ' ', el('b', {}, selText(s)), sent ? el('span', { class: 'done' }, ` ${t('sent ({id})', { id: sent.id })}`) : '');
+  const said = el('input', { type: 'text', 'aria-label': t('What to say about this selection'), placeholder: t('What to say about this selection (optional)'), value: talk.said, on: { input: (e) => { talk.said = e.target.value; }, keydown: (e) => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); shareSelection(); } } } });
+  keepFocus(talkEl, () => talkEl.replaceChildren(state, said, btn(t('Send to AI'), () => shareSelection(), { class: 'btn primary' }), btn('×', () => clearSel(), { class: 'btn icon', 'aria-label': t('Clear selection'), title: t('Clear selection (Esc)') })));
+  placeToast();
+}
+
+/** 다시 그리는 동안 쓰던 칸의 초점과 커서를 지킨다(plugin-guide 4.7절). 칸은 aria-label 로 다시 찾는다. */
+function keepFocus(root, fn) {
+  const a = document.activeElement;
+  const label = a && root.contains && root.contains(a) && a.getAttribute ? a.getAttribute('aria-label') : null;
+  const caret = label && typeof a.selectionStart === 'number' ? [a.selectionStart, a.selectionEnd] : null;
+  fn();
+  if (!label || typeof root.querySelectorAll !== 'function') return;
+  const next = Array.from(root.querySelectorAll('[aria-label]')).find((n) => n.getAttribute('aria-label') === label);
+  if (!next || typeof next.focus !== 'function') return;
+  next.focus();
+  if (caret && typeof next.setSelectionRange === 'function') { try { next.setSelectionRange(caret[0], caret[1]); } catch { /* 글 칸이 아니다 */ } }
+}
+
+/** 고른 것이 바뀌었을 때. 표의 보이는 행, 열 머리, 차트의 표시, 보내는 칸만 다시 그린다. */
+function paintSel() {
+  if (!concept) return;
+  if (!tableBoxEl.hidden) {
+    paintHead();
+    renderBody();
+  }
+  if (!chartEl.hidden) paintChart();
+  renderTalk();
+}
+
+/** 본문에 적어 둔 고정 글(aria-label)을 화면의 언어로 적는다. 처음 한 번만 부른다. */
+function applyStaticText() {
+  if (lang === 'ko' && document.documentElement) document.documentElement.lang = 'ko';
+  talkEl.setAttribute('aria-label', t('Send selection to the AI'));
+  listEl.setAttribute('aria-label', t('Tables and charts'));
+  chartEl.setAttribute('aria-label', t('Chart'));
+  tableBoxEl.setAttribute('aria-label', t('Table'));
+}
+
+function render() {
+  if (!concept) return;
+  mainEl.hidden = false;
+  barEl.hidden = false;
+  updateBar();
+  renderList();
+  renderFilter();
+  const tb = cur();
+  emptyEl.hidden = Boolean(tb);
+  workEl.setAttribute('data-layout', layout);
+  if (!tb) {
+    emptyEl.textContent = t('No tables yet. Ask the AI to make a table or a chart from your data.');
+    chartEl.hidden = true;
+    tableBoxEl.hidden = true;
+    drawnChartKey = null;
+    chartInfo = null;
+    renderTalk();
+    return;
+  }
+  chartEl.hidden = layout === 'table';
+  tableBoxEl.hidden = layout === 'chart';
+  if (!chartEl.hidden) renderChart();
+  if (!tableBoxEl.hidden) renderTable();
+  renderTalk();
+}
+
+/**
+ * 처음 그리기. capabilities 를 먼저 받아 화면의 언어를 정한 뒤 위쪽 줄을 만들고 읽는다. 그래서 처음 그린 글부터 그 언어다.
+ * capabilities 가 실패하면 영어로 계속한다.
+ */
+async function start() {
+  try {
+    // 답이 오지 않는 호스트에서도 화면은 보이도록 3초까지만 기다린다
+    const late = new Promise((resolve) => { setTimeout(() => resolve(null), 3000); });
+    caps = { ...caps, ...((await Promise.race([call('capabilities', {}), late])) ?? {}) };
+  } catch { /* 답하지 못한 호스트다. 기본값(영어, 고칠 수 있는 화면)으로 계속한다 */ }
+  if (caps.language === 'ko') lang = 'ko';
+  applyStaticText();
+  buildBar();
+  // 표의 높이가 바뀌면 보이는 행을 다시 그린다
+  if (typeof ResizeObserver === 'function') new ResizeObserver(() => renderBody()).observe(gridEl);
+  else window.addEventListener('resize', () => renderBody());
+  started = true;
+  await refresh();
+}
+
+parent.postMessage({ aic: 1, event: 'ready', rendered: true }, '*');
+start();
+</script>
+</body>
+</html>
