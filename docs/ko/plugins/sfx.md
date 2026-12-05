@@ -109,7 +109,7 @@ AI 와 화면이 같은 조작을 쓴다. 입력의 모양과 거절 글은 영�
 - `readContent(state, { view })`: 글 한 조각과 효과음마다 파형 SVG. 글에 가장 큰 크기와 잘림을 적는다(3.1절의 낮춘 표본 수로 구한 값이라고 밝힌다).
 - `renderOutput`:
   - `svg`: 파형 그림. view 가 없으면 효과음 모두를 위아래로, 있으면 그 효과음 하나다. 코어가 이것으로 `png` 와 `read_image` 를 한다.
-  - `html`: 효과음마다 재생 버튼이 있는 한 장짜리 페이지. `synth.js` 의 같은 글과 합성 값을 담아 페이지 안에서 소리를 만든다. base64 를 쓰지 않는다.
+  - `html`: 효과음마다 재생 버튼이 있는 한 장짜리 페이지. `synth.js` 의 같은 글과 합성 값을 담아 페이지 안에서 소리를 만든다. base64 를 쓰지 않는다. 합성 값(이름 포함)은 JSON 데이터 칸(`<script type="application/json" id="sfx-data">`)에 `<`, `>`, `&`, U+2028, U+2029 를 `\u` 꼴로 적어 담는다. 실행되는 스크립트는 고정 스크립트 하나뿐이다. 빌드가 `src/synth.js` 의 `synth:begin` 과 `synth:end` 사이 글과 `src/player.js` 의 `player:begin` 과 `player:end` 사이 글로 만들어 sha256 과 함께 `src/page-script.js` 에 적고, 이 스크립트가 데이터 칸을 `JSON.parse` 로 읽는다. 효과음 이름은 보이는 목록(HTML 글자로 바꿔 적는다)과 데이터 칸에만 들어가고 스크립트에는 들어가지 않는다. charset 바로 다음의 Content-Security-Policy meta 태그가 그 스크립트 하나만 sha256 으로 허락한다: `default-src 'none'; script-src 'sha256-...'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'`. Web Audio(`AudioContext`, `createBuffer`)는 아무것도 불러오지 않아 허락할 것이 없고, 페이지에 그림이 없어 `img-src` 도 없다. 논리는 hash 함수가 없는 QuickJS 에서 돌기 때문에 hash 는 빌드할 때 계산한다. 페이지에는 바깥 주소가 없다(2026-12-05).
 - `project().json`(화면이 `readConcept` 의 `body` 와 `withOthers` 로 받아 그린다). 화면이 그대로 `sfxRender` 에 넣을 수 있게 합성 값을 빠짐없이 싣는다. 효과음과 층과 이름 붙은 시간은 차례대로다.
 
   ```json
@@ -154,7 +154,7 @@ AI 와 화면이 같은 조작을 쓴다. 입력의 모양과 거절 글은 영�
 | --- | --- | --- |
 | WAV | 화면(`synth.js`) | 작업의 파일(바이너리). 16비트, 44,100, 한 채널 |
 | SVG, PNG | 논리(`renderOutput` svg), 코어가 PNG 로 | 파형 그림 |
-| HTML | 논리(`renderOutput` html) | 재생 버튼이 있는 페이지. 같은 계산 글을 담는다 |
+| HTML | 논리(`renderOutput` html) | 재생 버튼이 있는 페이지. 같은 계산 글을 Content-Security-Policy 가 sha256 으로 허락하는 고정 스크립트 하나에 담는다 |
 
 ## 9. 선택 (aic.sfx/selection-1)
 
@@ -180,8 +180,10 @@ AI 와 화면이 같은 조작을 쓴다. 입력의 모양과 거절 글은 영�
 ## 11. 시험
 
 - `src/logic.test.ts`: 조작과 거절, 한도, project 글, renderOutput(svg, html), readContent, views, describeSelection, 화면 파일 안의 synth 글이 `src/synth.js` 와 같은지, `sfxRender` 가 두 번 같은 값을 내는지, `sfxReadWav(sfxWav(x))` 가 `sfxQuantize(x)` 와 표본 하나까지 같은지, 내장 샘플이 모두 잘리지 않는지.
+- `src/html.test.ts`: HTML 파일. `src/page-script.js` 가 `src/synth.js`, `src/player.js` 와 같고 sha256 이 맞는지, `</script>`, `<!--`, 따옴표, U+2028, U+2029 가 든 이름이 스크립트를 끝내지 못하는지(`<script` 태그가 둘이고, 데이터 칸을 읽으면 같은 값이며, 실행되는 글이 고정 스크립트와 바이트까지 같고 그 sha256 이 CSP 의 값이며, 보이는 이름은 바꿔 적는다), 바깥 주소가 없는지, 파일의 고정 스크립트를 `node:vm` 의 가짜 문서와 가짜 AudioContext 로 돌리면 화면의 `sfxQuantize(sfxRender(...))` 를 그대로 Web Audio 에 넣는지 본다.
 - `src/screen.test.ts`, `src/lang.test.ts`: 다른 플러그인과 같은 방식.
 - `check/core.check.mjs`: 실제 코어(다른 포트, `AIC_NO_BROWSER=1`, 메모리 DB)와 headless Edge. 화면이 뜨고, 효과음을 고르고, 재생하고(AudioContext 가 sandbox iframe 에서 도는지), WAV 저장이 작업의 파일을 만들고, 코어에서 받은 그 파일의 바이트가 화면이 재생한 값과 같은지, `downloadFile` 로 내려받은 파일이 그 바이트와 같은지 본다.
+- `check/html.check.mjs`: 실제 코어(포트 4556, 메모리 DB)와 headless Edge. html 출력을 `POST /api/documents/<작업>/outputs` 로 저장하고 `/outputs/<id>/file` 로 받아 임시 파일로 쓴 뒤 `file://` 로 열어 재생 버튼을 누른다. AudioContext 가 화면과 같은 표본으로 소리를 시작하는지, CSP 위반과 콘솔 오류가 없는지, 요청이 파일 하나뿐인지 본다. 대조로 스크립트를 한 글자 바꾼 사본은 CSP 가 막는다. 화면 사진은 `AIC_SHOTS` 의 폴더에 남긴다.
 
 ## 12. 코어에 요청할 것
 
@@ -193,7 +195,7 @@ AI 와 화면이 같은 조작을 쓴다. 입력의 모양과 거절 글은 영�
 ### 13.1 0.1.0 (2026-12-01)
 
 - 나눔: `src/synth.js` 와 이 문서는 효과음 세션(Opus)이 썼고, 논리와 화면은 opus-implementer 둘이 나눠 만들었다.
-- 논리 파일: `src/logic.ts`, `values.ts`(검사와 거절 글), `model.ts`, `read.ts`, `render.ts`(파형 SVG 와 그림 한도), `html.ts`(재생 페이지), `samples.ts`. HTML 페이지에 넣는 계산 글은 build.mjs 와 load.ts 가 esbuild define `__SFX_SYNTH__` 로 논리 안에 넣는다(논리는 실행 중에 파일을 읽지 못한다).
+- 논리 파일: `src/logic.ts`, `values.ts`(검사와 거절 글), `model.ts`, `read.ts`, `render.ts`(파형 SVG 와 그림 한도), `html.ts`(재생 페이지), `samples.ts`. HTML 페이지에 넣는 계산 글은 build.mjs 와 load.ts 가 esbuild define `__SFX_SYNTH__` 로 논리 안에 넣는다(논리는 실행 중에 파일을 읽지 못한다). 이 define 은 13.3 에서 `src/page-script.js` 로 바뀌었다.
 - 설계와 다르게 정한 것:
   - 코어가 `initialize` 에 늘 `{}` 를 넘기므로 내장 샘플은 조작 `sample.add { sample: "retro" }` 로 넣는다.
   - 그림 한도는 표본 120,000 에 더해 층의 일(층 길이 곱하기 무게, 배음마다 0.085, 필터 0.15, 떨림 0.1)을 합쳐 200,000 이하로 했다. 배음 32개 층 1초가 QuickJS 에서 605ms 였기 때문이다. 혼자서도 넘치는 효과음은 셈에서 빼고 글로 알린다.
@@ -209,3 +211,10 @@ AI 와 화면이 같은 조작을 쓴다. 입력의 모양과 거절 글은 영�
 - [WAV 저장] 이 WAV 를 작업의 파일로 단 뒤 호스트의 `downloadFile` 로 효과음 이름의 `.wav` 를 내려받게 한다. 전에는 코어에 없는 출력 형식 `wav` 를 `saveOutput` 으로 부르기로 해 두었다. `capabilities().files.download` 가 없는 옛 호스트에서는 내려받지 않고 전처럼 작업에 두기만 한다. 코어가 거절하면 그 까닭을 알림에 보인다.
 - 읽기 전용 보기에서는 [WAV 저장] 버튼을 전처럼 숨긴다(작업의 파일을 올릴 수 없으므로). 보기에서 이미 있는 WAV 를 내려받게 하는 것은 하지 않았다.
 - 확인: 시험 47개, `check/core.check.mjs` 7단계(headless Edge 가 실제로 `Explosion.wav` 를 내려받고 그 바이트가 코어의 파일과 같으며 출력 기록이 비어 있음).
+
+### 13.3 HTML 파일의 고정 스크립트와 CSP (2026-12-05, 버전은 아직 정하지 않음)
+
+- rawdev 가 html 출력을 새 마인드맵 html 출력과 같은 방법으로 단단히 하기로 정했다. 전에는 합성 값이 실행되는 스크립트 안(`const SOUNDS = ...`)에 있었다. 이제 합성 값은 JSON 데이터 칸에 있고, 실행되는 것은 빌드할 때 만든 고정 스크립트 하나(`src/page-script.js`, `src/synth.js` 와 새 `src/player.js` 로 만든다)이며 Content-Security-Policy meta 태그가 그 sha256 만 허락한다. 모습과 소리는 같다. 표본은 여전히 같은 값의 `sfxQuantize(sfxRender(...))` 다.
+- 논리가 `src/page-script.js` 를 불러오게 되어 esbuild define `__SFX_SYNTH__` 를 없앴다. `build.mjs` 가 묶기 전에 이 파일을 쓰고, 같으면 다시 쓰지 않는다. `src/html.test.ts` 가 원본과 같은지 본다.
+- 페이지 맨 위의 출처 주석은 붙은 `-` 둘 사이마다 빈칸을 넣어 `--` 가 남지 않게 한다.
+- 확인: `src/html.test.ts`(시험 5개)와 `check/html.check.mjs`(5단계: 코어로 저장해 `file://` 로 연 파일이 headless Edge 에서 "Explosion" 과 이름이 `</script><script>alert(1)</script> "Boom" & <!-- co` 인 효과음을 화면과 같은 표본으로 재생하고, CSP 위반과 콘솔 오류가 없으며 요청은 하나다. 스크립트를 바꾼 사본은 CSP 가 막는다).

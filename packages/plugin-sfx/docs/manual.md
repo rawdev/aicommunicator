@@ -111,7 +111,7 @@ The AI cannot hear the sounds, so it gets three things:
 ## Other saved files
 
 - **SVG and PNG**: pictures of the waveforms and layers, the same pictures the AI sees.
-- **HTML**: one page with a [Play] button for each sound. The page makes the sounds itself with the same computation as the screen, so it plays exactly what you heard. It holds no audio files.
+- **HTML**: one page with a [Play] button for each sound. The page makes the sounds itself with the same computation as the screen, so it plays exactly what you heard. It holds no audio files. It opens by itself in a browser, from a disk, an e-mail attachment or without the internet. The browser runs only the page's own player (the page allows no other script) and loads nothing from outside.
 
 ## Working together
 

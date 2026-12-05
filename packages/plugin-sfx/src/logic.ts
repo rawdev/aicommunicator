@@ -55,11 +55,6 @@ export const SELECTION_FORMAT = 'aic.sfx/selection-1';
 const SVG_MEDIA = 'image/svg+xml; charset=utf-8';
 const HTML_MEDIA = 'text/html; charset=utf-8';
 
-// build.mjs 와 load.ts 가 묶을 때 synth.js 의 "// synth:begin" 부터 "// synth:end" 바로 앞까지를 글로 넣는다(esbuild define). HTML 출력이
-// 이 글을 그대로 담아 페이지 안에서 소리를 만든다. 묶지 않고 node 에서 바로 부르면 빈 글이다.
-declare const __SFX_SYNTH__: string;
-const SYNTH = typeof __SFX_SYNTH__ === 'string' ? __SFX_SYNTH__ : '';
-
 type S = StateSnapshot;
 const soundC = (r: RecordValue) => r.content as SoundContent;
 const layerC = (r: RecordValue) => r.content as LayerContent;
@@ -823,7 +818,7 @@ function renderOutput(s: S, req: { format?: string; revision?: string; view?: un
   }
   if (!m.sounds.length) return { error: 'INVALID_STATE' as const, summary: 'There are no sounds yet. Add one with sound.add or the built-in sample with sample.add' };
   const basis = { revision: req?.revision ?? null, sounds: m.sounds.length, layers: m.sounds.reduce((a, n) => a + n.layers.length, 0) };
-  if (format === 'html') return { ok: true as const, mediaType: HTML_MEDIA, fileName: m.sounds.length === 1 ? `${soundSlug(m.sounds[0])}.html` : 'sound-effects.html', content: soundsHtml(m, SYNTH, metaOf(req)), basis };
+  if (format === 'html') return { ok: true as const, mediaType: HTML_MEDIA, fileName: m.sounds.length === 1 ? `${soundSlug(m.sounds[0])}.html` : 'sound-effects.html', content: soundsHtml(m, metaOf(req)), basis };
   const { panels, rate } = panelsOf(
     m.sounds.map((n) => ({ job: { sound: n }, from: 0, to: extent(n) })),
     m.sounds.length > 1,

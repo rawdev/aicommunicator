@@ -30,7 +30,6 @@ const made = await build({
   conditions: ['import'],
   legalComments: 'none',
   logLevel: 'warning',
-  define: { __SFX_SYNTH__: JSON.stringify(SYNTH_BLOCK) },
   write: false,
 });
 const code = made.outputFiles[0].text;

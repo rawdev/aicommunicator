@@ -205,19 +205,42 @@ export function movingSvg(m: Model, comment?: string): string | null {
   return `${out.join('\n')}\n`;
 }
 
-/** 움직이는 SVG 를 가운데에 놓은 HTML 파일. 그림을 누르면 멈추고 다시 누르면 이어진다. */
+// --- HTML 파일 ---
+
+/**
+ * HTML 파일의 고정 스크립트. 그림을 누르면 멈추고 다시 누르면 이어진다. 작업의 글이 들지 않는 변하지 않는 글이라 sha256 도 여기 적는다.
+ * 논리는 QuickJS 안에서 돌아 hash 를 잴 수 없다. html.test.ts 가 node:crypto 로 다시 재어 같은지 본다. 글을 고치면 PAUSE_SCRIPT_SHA256 도 고친다.
+ */
+export const PAUSE_SCRIPT = "\ndocument.querySelector('svg').addEventListener('click', function () { this.classList.toggle('paused'); });\n";
+/** PAUSE_SCRIPT 의 UTF-8 바이트의 sha256(base64). CSP 의 script-src 에 적는다. */
+export const PAUSE_SCRIPT_SHA256 = 'QXQD2n2fPh8uOj3HDBJE0YUAu0sL/+lTxskPMUX8XL0=';
+
+/**
+ * HTML 파일의 CSP. 스크립트는 고정 스크립트 하나(sha256)이고 꾸밈은 <style>(움직임의 @keyframes 는 SVG 안의 <style>)뿐이다. 그림은 도형과
+ * 색뿐이라 그림 파일, 글꼴, 작업의 파일(asset:)을 불러오지 않는다. 그래서 img-src 도 없다. 바깥과 주고받지 않는다.
+ */
+export const HTML_CSP = `default-src 'none'; script-src 'sha256-${PAUSE_SCRIPT_SHA256}'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'`;
+
+/** HTML 주석에 넣는 글. 바꿔 적은 뒤 -- 가 남지 않게 붙은 - 사이에 빈칸을 둔다. */
+const htmlComment = (v: string) => v.replace(/-(?=-)/g, '- ');
+
+/**
+ * 움직이는 SVG 를 가운데에 놓은 HTML 파일. 그림을 누르면 멈추고 다시 누르면 이어진다. 작업에서 온 글(제목, 부품 이름)은 esc 로 바꿔 적어
+ * <title> 과 SVG 의 속성에만 든다. 실행되는 것은 고정 스크립트(PAUSE_SCRIPT)뿐이고 CSP 가 그 sha256 만 허락한다. 바깥 주소는 하나도 없다.
+ */
 export function movingHtml(m: Model, title: string, comment?: string): string | null {
   const svg = movingSvg(m);
   if (!svg || !m.canvas) return null;
   const { width, height } = m.canvas.c;
   return [
     '<!doctype html>',
-    '<html lang="ko">',
+    '<html lang="en">',
     '<head>',
     '<meta charset="utf-8">',
+    `<meta http-equiv="Content-Security-Policy" content="${HTML_CSP}">`,
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
     `<title>${esc(title)}</title>`,
-    ...(comment ? [`<!-- ${comment.replace(/--/g, '- -')} -->`] : []),
+    ...(comment ? [`<!-- ${htmlComment(comment)} -->`] : []),
     '<style>',
     '  html, body { height: 100%; margin: 0; }',
     '  body { display: flex; align-items: center; justify-content: center; background: #f5f5f2; }',
@@ -227,9 +250,7 @@ export function movingHtml(m: Model, title: string, comment?: string): string | 
     '</head>',
     '<body>',
     svg.trimEnd(),
-    '<script>',
-    "document.querySelector('svg').addEventListener('click', function () { this.classList.toggle('paused'); });",
-    '</script>',
+    `<script>${PAUSE_SCRIPT}</script>`,
     '</body>',
     '</html>',
     '',

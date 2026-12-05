@@ -1,0 +1,121 @@
+// 혼자 열리는 HTML 파일(renderOutput 의 html, docs/ko/plugins/animation.md 9절)의 고정 스크립트와 CSP.
+// 형식과 글 바꿔 적기는 실제 코어 엔진과 격리 실행기에서 보고, 누르면 멈추는 것은 파일에 든 고정 스크립트를 node:vm 의 가짜 문서에서 그대로 돌린다.
+// 실제 브라우저에서 여는 확인은 check/html.check.mjs 가 한다(npm test 밖).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import vm from 'node:vm';
+import type { StateSnapshot } from '@aic/plugin-sdk';
+import { pluginSnapshot } from '../../core/src/index.ts';
+import { ok, runner, world, type World } from '../../../tests/conformance/helpers.ts';
+import { animationPlugin } from './load.ts';
+import { buildModel } from './model.ts';
+import { HTML_CSP, movingHtml, movingSvg, PAUSE_SCRIPT, PAUSE_SCRIPT_SHA256 } from './svg.ts';
+
+const snapOf = (w: World): Promise<StateSnapshot> => w.tx(async (t) => pluginSnapshot(await w.engine.history.view(t, w.ai.participant)));
+const callExtra = (method: string, args: unknown[]) => runner.call(animationPlugin, method as 'describe', args as []) as any;
+const sha256 = (text: string) => createHash('sha256').update(text, 'utf8').digest('base64');
+// 줄 나눔 글자 둘. 도구가 바꿔 적지 않게 수로 만든다
+const LS = String.fromCharCode(0x2028);
+const PS = String.fromCharCode(0x2029);
+const cspFor = (hash: string) => `default-src 'none'; script-src 'sha256-${hash}'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'`;
+
+/** 파일의 한 부분. 앞 글 다음부터 뒤 글 앞까지. */
+function between(text: string, start: string, end: string): string {
+  const a = text.indexOf(start);
+  assert.ok(a >= 0, `${start} 가 없다`);
+  const b = text.indexOf(end, a + start.length);
+  assert.ok(b >= 0, `${end} 가 없다`);
+  return text.slice(a + start.length, b);
+}
+const scriptBlock = (html: string) => between(html, '\n<script>', '</script>\n</body>');
+const count = (text: string, re: RegExp) => (text.match(re) ?? []).length;
+
+// 스크립트를 끝내거나 HTML 의 읽기 상태를 바꾸려는 이름들
+const NASTY = ['</script>', '</SCRIPT >', '<!--', '<script>alert(1)</script>', `"'&`, `a${LS}b${PS}c`];
+
+/** 이름이 NASTY 인 부품 여섯과, 움직이는 부품 하나. */
+async function nastyWork() {
+  const w = await world('sqlite::memory:', [animationPlugin]);
+  ok(await w.apply(w.ai, w.first, [{ op: 'canvas.start', input: { width: 100, height: 100, reason: '시험' } }]));
+  ok(await w.apply(w.ai, await w.latest(), [
+    ...NASTY.map((name, i) => ({ op: 'part.add', input: { shape: 'rect', x: 5 + i * 15, y: 10, w: 10, h: 10, fill: '#336699', name } })),
+    { op: 'part.add', as: '$b', input: { shape: 'circle', cx: 50, cy: 70, r: 8, fill: '#e53935', name: 'ball' } },
+    { op: 'key.set', input: { part: '$b', at: 0, move: [0, 0] } },
+    { op: 'key.set', input: { part: '$b', at: 0.5, move: [0, -40] } },
+  ]));
+  return w;
+}
+
+test('고정 스크립트의 sha256 이 적어 둔 값과 같고, 스크립트에 작업의 글이 들 곳이 없다', () => {
+  assert.equal(PAUSE_SCRIPT_SHA256, sha256(PAUSE_SCRIPT), 'PAUSE_SCRIPT 를 고쳤으면 svg.ts 의 PAUSE_SCRIPT_SHA256 도 고친다');
+  assert.equal(HTML_CSP, cspFor(PAUSE_SCRIPT_SHA256));
+  assert.doesNotMatch(PAUSE_SCRIPT, /<\/script|<!--|<script/i);
+});
+
+test('출력 html: 제목과 부품 이름의 </script>, <!--, 따옴표, 줄 나눔 글자가 스크립트를 끝내지 못하고, 실행되는 글은 고정 스크립트뿐이며 CSP 가 그 hash 만 허락한다', async () => {
+  const w = await nastyWork();
+  const s = await snapOf(w);
+  const out = callExtra('renderOutput', [s, { format: 'html', revision: 'h2' }]);
+  assert.equal(out.ok, true);
+  const page: string = out.content;
+  assert.match(page, /^<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta http-equiv="Content-Security-Policy" content="[^"]+">\n/);
+  assert.equal(count(page, /<script/gi), 1, 'script 는 고정 스크립트 하나뿐이다');
+  assert.equal(count(page, /<\/script/gi), 1);
+  assert.equal(count(page, /<!--/g), 1, '주석은 출처 한 줄뿐이다');
+  // 실행되는 글은 고정 스크립트와 바이트까지 같고 CSP 의 hash 가 그 글의 sha256 이다
+  const script = scriptBlock(page);
+  assert.equal(script, PAUSE_SCRIPT);
+  assert.ok(page.includes(`<meta charset="utf-8">\n<meta http-equiv="Content-Security-Policy" content="${cspFor(sha256(script))}">\n`), 'CSP 는 charset 바로 다음이다');
+  // 고정 스크립트는 데이터를 읽지 않으므로 데이터 칸이 없다
+  assert.doesNotMatch(page, /application\/json/);
+  // 부품 이름은 SVG 의 data-name 에 바꿔 적어 든다
+  const names = [...page.matchAll(/data-name="([^"]*)"/g)].map((x) => x[1]);
+  assert.deepEqual(names, ['&lt;/script&gt;', '&lt;/SCRIPT &gt;', '&lt;!--', '&lt;script&gt;alert(1)&lt;/script&gt;', '&quot;&#39;&amp;', `a${LS}b${PS}c`, 'ball']);
+  // 페이지 안의 SVG 는 SVG 출력과 같은 그리기다(출처 주석만 없다)
+  const m = buildModel(s);
+  assert.ok(page.includes(`</head>\n<body>\n${movingSvg(m)!.trimEnd()}\n<script>`));
+  assert.match(page, /@keyframes pt7-move/);
+  // 제목도 바꿔 적고, 출처 주석에 -- 가 남지 않는다
+  const titled = movingHtml(m, `${NASTY.join(' ')}`, 'aic.animation x; revision h3--->x')!;
+  assert.ok(titled.includes(`<title>&lt;/script&gt; &lt;/SCRIPT &gt; &lt;!-- &lt;script&gt;alert(1)&lt;/script&gt; &quot;&#39;&amp; a${LS}b${PS}c</title>`));
+  assert.ok(titled.includes('<!-- aic.animation x; revision h3- - ->x -->'));
+  assert.equal(count(titled, /<script/gi), 1);
+  assert.equal(count(titled, /-->/g), 1);
+});
+
+test('출력 html: 바깥 주소가 없다(SVG 의 이름공간 글 말고는 src, href, link, @import, url(), 글꼴, CDN 이 없다)', async () => {
+  const page = callExtra('renderOutput', [await snapOf(await nastyWork()), { format: 'html' }]).content as string;
+  // xmlns 는 이름일 뿐 불러오지 않는다
+  const rest = page.split(' xmlns="http://www.w3.org/2000/svg"').join('');
+  assert.equal(count(page, /xmlns="http:\/\/www\.w3\.org\/2000\/svg"/g), 1);
+  assert.doesNotMatch(rest, /https?:|\/\/[a-z0-9.-]+\.[a-z]{2,}\//i);
+  assert.doesNotMatch(rest, /\s(src|href|xlink:href|action|formaction|srcset|poster)\s*=/i);
+  assert.doesNotMatch(rest, /<link\b|<iframe\b|<object\b|<embed\b|<img\b|<image\b|<use\b|<foreignObject\b|<base\b|@import|@font-face|url\(/i);
+  assert.doesNotMatch(rest, /data:|asset:/, '그림 파일과 작업의 파일을 담지 않는다');
+});
+
+test('출력 html 의 누르기: 고정 스크립트가 그림에 누름을 달고, 누를 때마다 paused 가 붙었다 떨어진다', async () => {
+  const page = callExtra('renderOutput', [await snapOf(await nastyWork()), { format: 'html' }]).content as string;
+  const classes = new Set<string>();
+  const handlers: Array<() => void> = [];
+  const svg = {
+    classList: { toggle: (c: string) => (classes.has(c) ? classes.delete(c) : classes.add(c)), contains: (c: string) => classes.has(c) },
+    addEventListener: (type: string, f: () => void) => {
+      assert.equal(type, 'click');
+      handlers.push(f);
+    },
+  };
+  const asked: string[] = [];
+  const env = vm.createContext({ document: { querySelector: (q: string) => (asked.push(q), svg) } });
+  vm.runInContext(scriptBlock(page), env);
+  assert.deepEqual(asked, ['svg']);
+  assert.equal(handlers.length, 1);
+  assert.equal(svg.classList.contains('paused'), false);
+  handlers[0].call(svg);
+  assert.equal(svg.classList.contains('paused'), true, '누르면 멈춘다');
+  handlers[0].call(svg);
+  assert.equal(svg.classList.contains('paused'), false, '다시 누르면 이어진다');
+  // 멈춤은 CSS 가 한다. 그림과 그 안의 모든 요소의 움직임을 멈춘다
+  assert.ok(page.includes('  svg.paused, svg.paused * { animation-play-state: paused !important; }'));
+});

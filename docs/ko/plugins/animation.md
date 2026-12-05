@@ -205,7 +205,7 @@
   - 옮김, 돌림, 크기는 속성마다 키프레임의 시각과 변하는 방식이 달라, 한 요소의 `transform` 하나로는 적지 못한다. 움직이는 부품은 속성마다 감싸는 `<g>` 를 하나씩 두고 그 `<g>` 의 `transform` 을 따로 움직인다. 돌림과 크기의 `<g>` 는 기준점을 `translate(기준점) rotate(...) translate(-기준점)` 으로 적어 `transform-origin` 에 기대지 않는다.
   - 변하는 방식은 CSS 의 키프레임마다의 `animation-timing-function` 으로 적는다. 뜻이 같다(그 키프레임에서 다음 키프레임까지).
   - 요소의 속성(`transform`, `opacity`, `fill`, `stroke`)에는 첫 순간의 값을 적는다. CSS 애니메이션을 모르는 곳에서는 첫 순간의 그림이 보인다. 코어가 만드는 PNG 와 AI 의 `read_image` 가 그렇다.
-- **`html`.** 같은 SVG 를 가운데에 놓고 창 크기에 맞춘 HTML 파일 하나다. 그림을 누르면 멈추고 다시 누르면 이어진다.
+- **`html`.** 같은 SVG 를 가운데에 놓고 창 크기에 맞춘 HTML 파일 하나다. 그림을 누르면 멈추고 다시 누르면 이어진다. 스크립트는 `paused` class 를 붙였다 떼는 고정된 한 줄(`src/svg.ts` 의 `PAUSE_SCRIPT`)뿐이다. 데이터를 읽지 않으므로 JSON 데이터 칸이 없고, 작업의 글(제목과 부품 이름)은 HTML 글자로 바꿔 적어 `<title>` 과 SVG 의 속성에만 들어간다. charset 바로 다음의 Content-Security-Policy meta 태그가 그 스크립트 하나만 sha256 으로 허락한다: `default-src 'none'; script-src 'sha256-...'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'`. `style-src 'unsafe-inline'` 은 페이지의 `<style>` 과 SVG 안의 `@keyframes` 때문이다. 그림은 도형과 색뿐이라 그림 파일, 글꼴, 작업의 파일을 불러오지 않으므로 `img-src` 가 없다. 스크립트가 바뀌지 않는 글이라 sha256 을 `src/svg.ts` 에 함께 적고 `src/html.test.ts` 가 `node:crypto` 로 다시 재어 본다(논리는 hash 함수가 없는 QuickJS 에서 돈다). 파일에는 바깥 주소가 없다. SVG 의 `xmlns` 는 이름일 뿐 요청이 아니다(2026-12-05).
 - **`png`.** 코어가 svg 를 그려 만든다(032 30절 10번). 첫 순간이다.
 
 화면의 재생(8절의 계산)과 파일의 재생(CSS)이 같은지는 실제 브라우저 점검에서 본다. 저장한 SVG 를 열어 여러 순간에 부품의 행렬을 재고 논리가 계산한 행렬과 견준다.
@@ -221,7 +221,7 @@
 
 1. 논리(`src/geometry.ts`, `src/motion.js`, `src/model.ts`, `src/svg.ts`, `src/logic.ts`)와 `src/logic.test.ts`: 그리기 조작이 `aic.svg` 와 같은 입력을 받는지, 키프레임 조작과 거절, 어느 순간의 값(변하는 방식 다섯 가지), 부품을 지우면 키프레임도 지워짐, 읽기(전체, 부품, 키프레임, 이름표, 한 순간), 선택 설명(대상과 시간의 조합, 키프레임, 위치, 지워진 것), 출력(svg, html, 첫 순간의 속성).
 2. 화면(`ui/index.html`)과 `src/screen.test.ts`: 그린 기준 알림, 시작 화면, 고르기의 조합과 선택 내용, 고르기만 한 것 알리기, 키프레임 찍기와 끌어 옮기기가 보내는 조작, 재생 위치의 계산, 읽기 전용에서 도구 끔.
-3. 실제 코어와 headless 브라우저 점검(`check/core.check.mjs`): 작업 만들기, 샘플로 시작, 재생, 시간 줄에서 세밀하게 고르기, 선택을 보내 AI 가 `read_selection` 으로 같은 것을 읽기, 키프레임을 손으로 옮기기, 저장한 SVG 의 움직임이 논리의 계산과 같은지, PNG.
+3. 실제 코어와 headless 브라우저 점검(`check/core.check.mjs`): 작업 만들기, 샘플로 시작, 재생, 시간 줄에서 세밀하게 고르기, 선택을 보내 AI 가 `read_selection` 으로 같은 것을 읽기, 키프레임을 손으로 옮기기, 저장한 SVG 의 움직임이 논리의 계산과 같은지, PNG. `src/html.test.ts` 는 HTML 파일(고정 스크립트의 sha256, CSP, 제목과 부품 이름의 바꿔 적기, 바깥 주소가 없는지, `node:vm` 에서 누르면 `paused` 가 붙었다 떨어지는지)을 보고, `check/html.check.mjs` 는 실제 코어로 HTML 파일을 저장해 `/outputs/<id>/file` 로 받고 headless Edge 에서 `file://` 로 열어 눌러 멈추고 다시 이어지는지 본다(CSP 위반과 콘솔 오류가 없고 요청은 파일 하나뿐).
 4. `aic plugin pack` 검사, 설명서(`docs/manual.md`), README, 이 폴더의 README 한 줄, 999 에는 rawdev 가 정한 것만.
 
 ## 12. 구현 기록 (2026-11-24, Fable, 커밋 전)
@@ -347,3 +347,11 @@ rawdev 가 "read image도 좋지만 read contents 도 좋아. 적절하게 섞�
 - **readContent.** 앞에 글 한 조각(그림의 크기와 길이, 순간마다 키프레임 사이에서 값이 바뀌는 중인 부품과 속성), 뒤에 순간마다 SVG 한 장(`stillSvg`, read_image 의 그 순간과 같은 글)과 이름표(시각과 그 시각의 mark 이름). 보기 조건이 없으면 0초, 길이의 4분의 1마다, 끝, mark 의 시작과 끝 시각이다(mark 에 길이의 20분의 1보다 가까운 고른 시각은 뺀다. 8장을 넘으면 0초와 끝을 두고 mark 시각을 고르게 줄인다). `times`(1~8개), `mark`(범위 mark 면 고르게 다섯, 한 순간 mark 면 그 순간), `time` 하나를 받고 `part` 나 `region` 을 더할 수 있다. `part` 는 순간마다 따라가지 않고 고른 순간들에서 그 부품이 차지한 곳을 모두 담는 하나의 곳으로 맞춘다. 그래야 움직임이 보인다.
 - **보기 조건.** 코어는 read_image 와 read_content 가 같은 views 를 쓰므로 views 에 `times` 와 `mark` 를 더했고 요약에 "read_content only" 라고 적었다. renderOutput 은 `times` 나 `mark` 를 받으면 read_content 의 것이라고 거절한다.
 - **확인.** 논리 시험 하나(조건 없음, times, time, mark 두 가지, part 의 하나의 곳, region, 틀린 조건 아홉, 그림 없음, 실제 코어의 read_content 가 PNG 다섯 장)를 더했다. 실제 코어로 192 크기의 다섯 장을 파일로 내 눈으로 보았다(부품 보기에서 공이 한 곳 안에서 올라간다). 플러그인 시험 38, check 15단계, `aic plugin pack`(92,518 바이트, sha256 7a84d7df…, 묶음의 dist 가 0.1.6 이고 readContent 가 든 것을 확인) 통과. 그림 네다섯 장의 입력이 큰 그림 한 장과 비슷하다는 것은 짐작이고 재지 않았다.
+
+### 12.12 HTML 파일의 고정 스크립트와 CSP (2026-12-05, 버전은 아직 정하지 않음)
+
+- rawdev 가 html 출력을 새 마인드맵 html 출력과 같은 방법으로 단단히 하기로 정했다. 누르면 멈추는 한 줄은 이미 유일한 스크립트였고 작업의 글이 들지 않았다. 이제 이 줄은 `src/svg.ts` 의 상수(`PAUSE_SCRIPT`)이고 그 sha256(`PAUSE_SCRIPT_SHA256`)을 함께 적으며, charset 바로 다음의 Content-Security-Policy meta 태그가 그 스크립트 하나만 허락한다. 스크립트, SVG, 꾸밈의 바이트는 그대로라 모습과 움직임이 같다. svg 출력은 바뀌지 않았다.
+- `build.mjs` 가 만드는 파일 대신 상수와 시험을 골랐다. 스크립트가 원본에 있는 고정된 한 줄이고 옮겨 올 원본 구간이 없기 때문이다. 고치면 `PAUSE_SCRIPT_SHA256` 을 고칠 때까지 `src/html.test.ts` 가 실패한다.
+- 저장하는 HTML 의 `lang` 을 `ko` 에서 `en` 으로 바꿨다(12.6 에서는 `ko` 로 남겼다). 페이지에 제목(내용) 말고는 플러그인의 글이 없어 어느 쪽도 확실하지 않다. 안내 글이 영어인 다른 플러그인의 html 파일과 맞췄다.
+- 파일 맨 위의 출처 주석은 붙은 `-` 둘 사이마다 빈칸을 넣어 `--` 가 남지 않게 한다.
+- 확인: `src/html.test.ts`(시험 4개)와 `check/html.check.mjs`(5단계: 코어로 저장해 `file://` 로 연 파일이 headless Edge 에서 CSS 움직임을 돌리고, 누르면 모든 움직임이 멈추고 다시 누르면 이어지며, 이름이 `</script><script>alert(1)</script> "x" & 'y' <!-- z` 인 부품의 `data-name` 이 그대로이고, CSP 위반과 콘솔 오류가 없으며 요청은 하나다. 스크립트를 바꾼 사본은 CSP 가 막아 눌러도 멈추지 않는다).

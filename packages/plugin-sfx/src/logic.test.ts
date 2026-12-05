@@ -13,6 +13,7 @@ import { WorkFiles } from '../../core/src/files/files.ts';
 import { fail, ok, runner, world, type World } from '../../../tests/conformance/helpers.ts';
 import { decodePng } from '../../../tests/fixtures/png-decode.ts';
 import { pluginDir, sfxPlugin, SYNTH_BLOCK, synthBlock } from './load.ts';
+import { PAGE_SCRIPT } from './page-script.js';
 import type { ScreenJson, SfxSelection } from './logic.ts';
 import { buildModel, synthLayer, synthSound } from './model.ts';
 import { MIN_RATE, planRenders, SAMPLE_BUDGET, WORK_BUDGET } from './render.ts';
@@ -670,16 +671,16 @@ test('출력 html: 재생 버튼이 있는 한 장짜리 페이지에 화면과 
   assert.deepEqual([html.ok, html.mediaType, html.fileName], [true, 'text/html; charset=utf-8', 'sound-effects.html']);
   const page: string = html.content;
   assert.match(page, /^<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">[\s\S]*<title>Sound Effects<\/title>\n<!-- aic.sfx 0.1.3; revision h3 -->/);
-  assert.ok(page.includes(`<script>\n${SYNTH_BLOCK}// synth:end\nconst SOUNDS = `), '화면과 같은 계산 글을 그대로 담는다');
+  assert.ok(page.includes(`<script>${PAGE_SCRIPT}</script>`) && PAGE_SCRIPT.includes(SYNTH_BLOCK), '화면과 같은 계산 글을 고정 스크립트에 그대로 담는다');
   assert.match(page, /<button type="button" data-i="0">Play<\/button> <span class="name">Jump<\/span> <span class="meta">0\.26s<\/span>/);
   assert.match(page, /<button type="button" data-i="5" disabled>Play<\/button> <span class="name">&lt;\/script&gt;&lt;b&gt;&quot;Boom&quot; &amp; co<\/span> <span class="meta">silent<\/span>/);
-  assert.equal(page.split('</script>').length, 2, '이름에 든 </script> 는 페이지를 끊지 않는다');
+  assert.equal(page.split('</script>').length, 3, '이름에 든 </script> 는 페이지를 끊지 않는다(데이터 칸과 고정 스크립트의 닫는 태그 둘뿐이다)');
   assert.match(page, /sfxQuantize\(sfxRender\(s, s\.layers\)\)/);
   assert.match(page, /createBuffer\(1, data\.length, SFX_RATE\)/);
   assert.doesNotMatch(page, /base64|data:/);
   assert.ok(page.length < 1024 * 1024);
   // 페이지의 합성 값으로 페이지의 계산을 돌리면 화면의 소리와 표본 하나까지 같다
-  const data = JSON.parse(/const SOUNDS = (.*);\n/.exec(page)![1]);
+  const data = JSON.parse(/<script type="application\/json" id="sfx-data">(.*)<\/script>\n/.exec(page)![1]);
   const run = new Function(`${SYNTH_BLOCK}\nreturn (s) => sfxQuantize(sfxRender(s, s.layers));`)() as (x: unknown) => Float32Array;
   const sj = await screen(w);
   assert.deepEqual(Array.from(run(data[0])), Array.from(sfxQuantize(sfxRender(sj.sounds[0], sj.sounds[0].layers as any))));

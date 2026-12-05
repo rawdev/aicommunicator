@@ -1,44 +1,31 @@
 // HTML 출력(docs/ko/plugins/sfx.md 6절, 8절): 효과음마다 재생 버튼이 있는 한 장짜리 페이지. 소리는 페이지 안에서 만든다. 화면과 같은
-// 계산 글(synth.js 의 synth:begin 과 synth:end 사이)과 합성 값을 담고, 재생은 화면처럼 sfxQuantize(sfxRender(...)) 를 Web Audio 로
-// 낸다. 그래서 들리는 소리가 화면에서 듣고 저장한 WAV 와 같다. 소리 바이트(base64)는 담지 않는다.
+// 계산 글(synth.js 의 synth:begin 과 synth:end 사이)과 재생 글(player.js)로 된 고정 스크립트가, 데이터 칸의 합성 값으로 화면처럼
+// sfxQuantize(sfxRender(...)) 를 Web Audio 로 낸다. 그래서 들리는 소리가 화면에서 듣고 저장한 WAV 와 같다. 소리 바이트(base64)는 담지 않는다.
+// 작업에서 온 글(효과음 이름)은 실행되는 스크립트에 들지 않는다. 보이는 이름은 esc 로, 합성 값은 pageJson 으로 데이터 칸에 적는다.
+// 실행되는 것은 빌드 때 정한 고정 스크립트(page-script.js)뿐이고 CSP 가 그 sha256 만 허락한다. 바깥 주소는 하나도 없다.
 import type { Model } from './model.ts';
 import { synthLayer, synthSound } from './model.ts';
+import { PAGE_SCRIPT, PAGE_SCRIPT_SHA256 } from './page-script.js';
 import { esc } from './render.ts';
 import { sec } from './values.ts';
 
-/** 스크립트 안에 넣는 JSON. </script 와, 줄 끝으로 읽히는 두 글자(U+2028, U+2029)를 풀어 적는다. */
-const scriptJson = (v: unknown) => [0x2028, 0x2029].reduce((t, c) => t.split(String.fromCharCode(c)).join(`\\u${c.toString(16)}`), JSON.stringify(v).replace(/</g, '\\u003c'));
+/**
+ * <script type="application/json"> 안에 넣는 JSON. <, >, &, U+2028, U+2029 를 \u 꼴로 적어 이름의 </script> 나 <!-- 같은 글이
+ * script 를 끝내거나 HTML 의 읽기 상태를 바꾸지 못하게 한다. JSON.parse 는 같은 값으로 읽는다.
+ */
+export const pageJson = (v: unknown) => JSON.stringify(v).replace(/[<>&\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
-const PLAYER = [
-  'let sfxContext = null;',
-  'let sfxPlaying = null;',
-  'const sfxCache = new Map();',
-  'function sfxPlay(i) {',
-  '  const s = SOUNDS[i];',
-  '  let data = sfxCache.get(i);',
-  '  if (!data) {',
-  '    data = sfxQuantize(sfxRender(s, s.layers));',
-  '    sfxCache.set(i, data);',
-  '  }',
-  '  if (!data.length) return;',
-  '  if (!sfxContext) sfxContext = new (window.AudioContext || window.webkitAudioContext)();',
-  "  if (sfxContext.state === 'suspended') sfxContext.resume();",
-  '  if (sfxPlaying) {',
-  '    try { sfxPlaying.stop(); } catch (e) {}',
-  '  }',
-  '  const buffer = sfxContext.createBuffer(1, data.length, SFX_RATE);',
-  '  buffer.copyToChannel(data, 0);',
-  '  const source = sfxContext.createBufferSource();',
-  '  source.buffer = buffer;',
-  '  source.connect(sfxContext.destination);',
-  '  source.start();',
-  '  sfxPlaying = source;',
-  '}',
-  "document.querySelectorAll('button[data-i]').forEach((b) => b.addEventListener('click', () => sfxPlay(Number(b.dataset.i))));",
-];
+/**
+ * 페이지의 CSP. 스크립트는 고정 스크립트 하나(sha256)이고 꾸밈은 안의 <style> 뿐이다. 그림, 글꼴, 소리 파일을 불러오지 않고 바깥과
+ * 주고받지 않는다. Web Audio(AudioContext, createBuffer)는 무엇을 불러오지 않아 허락할 것이 없다.
+ */
+export const PAGE_CSP = `default-src 'none'; script-src 'sha256-${PAGE_SCRIPT_SHA256}'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'`;
 
-/** synth 는 synth.js 의 "// synth:begin" 부터 "// synth:end" 바로 앞까지의 글이다(빌드가 논리에 넣는다). */
-export function soundsHtml(m: Model, synth: string, comment: string): string {
+/** HTML 주석에 넣는 글. 바꿔 적은 뒤 -- 가 남지 않게 붙은 - 사이에 빈칸을 둔다. */
+const htmlComment = (v: string) => v.replace(/-(?=-)/g, '- ');
+
+/** 혼자 열리는 HTML 파일 하나의 글. comment 는 파일에만 넣는 출처 한 줄이다(만든 플러그인과 기준). */
+export function soundsHtml(m: Model, comment: string): string {
   const sounds = m.sounds.map((n) => ({ id: n.id, name: n.c.name, ...synthSound(n.c), layers: n.layers.map(synthLayer) }));
   const items = m.sounds.map((n, i) => {
     const silent = n.length === 0;
@@ -49,9 +36,10 @@ export function soundsHtml(m: Model, synth: string, comment: string): string {
     '<html lang="en">',
     '<head>',
     '<meta charset="utf-8">',
+    `<meta http-equiv="Content-Security-Policy" content="${PAGE_CSP}">`,
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
     '<title>Sound Effects</title>',
-    `<!-- ${comment.replace(/--/g, '- -')} -->`,
+    `<!-- ${htmlComment(comment)} -->`,
     '<style>',
     '  :root { color-scheme: light dark; }',
     '  body { margin: 0; padding: 24px; font-family: system-ui, sans-serif; background: #f7f8fc; color: #263238; }',
@@ -76,11 +64,8 @@ export function soundsHtml(m: Model, synth: string, comment: string): string {
     '<ul>',
     ...items,
     '</ul>',
-    '<script>',
-    `${synth}// synth:end`,
-    `const SOUNDS = ${scriptJson(sounds)};`,
-    ...PLAYER,
-    '</script>',
+    `<script type="application/json" id="sfx-data">${pageJson(sounds)}</script>`,
+    `<script>${PAGE_SCRIPT}</script>`,
     '</body>',
     '</html>',
     '',

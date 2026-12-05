@@ -23,7 +23,7 @@ The operations are `sound.add` (it can carry its `layers`), `sound.set`, `sound.
 
 Limits: 64 sounds, 32 layers per sound, 256 layers and 20,000 curve points on one screen, 256 points per curve, 32 marks per sound, 10 seconds per sound (echo tail included).
 
-The AI reads the text with `read_concept` (a sound, layer or mark id as a scope reads only that). `read_image` takes a view `{ sound, layer?, from?, to?, mark? }`. `read_content` gives the text, a waveform picture per sound (eight at most) and the measured peak of each sound. Outputs are `svg` (waveform pictures; the core makes `png` from it) and `html` (one page with a play button per sound that makes the sounds in the page).
+The AI reads the text with `read_concept` (a sound, layer or mark id as a scope reads only that). `read_image` takes a view `{ sound, layer?, from?, to?, mark? }`. `read_content` gives the text, a waveform picture per sound (eight at most) and the measured peak of each sound. Outputs are `svg` (waveform pictures; the core makes `png` from it) and `html` (one page with a play button per sound that makes the sounds in the page; one fixed script allowed by a Content-Security-Policy by its sha256, the values in a JSON data block, no outside address).
 
 ## Time limit of the logic
 
@@ -31,7 +31,9 @@ The logic runs in the core's isolated runner with 2 seconds per call. Pictures a
 
 ## Files
 
-- `src/synth.js`: the sound computation (render, WAV bytes, quantized playback values, waveform peaks, digest). It is plain JavaScript without types, and the logic and the screen use the same text. `build.mjs` puts it into `ui/index.html` between `synth:begin` and `synth:end`, and into the logic bundle as text for the HTML output. After changing it, run `node packages/plugin-sfx/build.mjs`.
+- `src/synth.js`: the sound computation (render, WAV bytes, quantized playback values, waveform peaks, digest). It is plain JavaScript without types, and the logic and the screen use the same text. `build.mjs` puts it into `ui/index.html` between `synth:begin` and `synth:end`, and, with `src/player.js`, into the fixed script of the HTML output. After changing it, run `node packages/plugin-sfx/build.mjs`.
+- `src/player.js`: the player of the HTML output (between `player:begin` and `player:end`), plain JavaScript without types. It reads the synthesis values from the page's `<script type="application/json" id="sfx-data">` block.
+- `src/page-script.js`: made by `build.mjs`, do not edit it by hand. It holds the fixed script of the HTML output (the text between `synth:begin` and `synth:end` in `src/synth.js` followed by the text between `player:begin` and `player:end` in `src/player.js`) and its sha256 for the page's Content-Security-Policy. The logic runs in QuickJS without a hash function, so the hash is made at build time. The text of the work (names) never goes into that script.
 - `src/synth.d.ts`: its types.
 - `src/logic.ts`: operations, checks, AI reading, selection descriptions, output, `describe()`.
 - `src/values.ts`: input checks, limits and number text. `src/model.ts`: sounds, layers and marks in order with length and digest. `src/read.ts`: the text the AI reads. `src/render.ts`: the waveform SVG and the sample rate budget. `src/html.ts`: the HTML page.
@@ -39,3 +41,5 @@ The logic runs in the core's isolated runner with 2 seconds per call. Pictures a
 - `ui/index.html`: the screen. `ui/icon.svg`: the icon.
 - `docs/manual.md`: the detailed manual that people and the AI read together.
 - `src/logic.test.ts`: run by `npm test`, or `node --import tsx --test packages/plugin-sfx/src/logic.test.ts`.
+- `src/html.test.ts`: run by `npm test`. It checks that `src/page-script.js` matches its sources, the escaping and the CSP of the HTML file, that it has no outside address, and runs the fixed script of the file in a fake document with a fake AudioContext to compare the samples with the screen.
+- `check/html.check.mjs`: saves an HTML file through the real core, downloads it, opens it from the disk in a headless browser and presses Play. Run it from the repository root with `node --import tsx packages/plugin-sfx/check/html.check.mjs`. `AIC_SHOTS` names the folder for the screenshots.

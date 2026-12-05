@@ -51,10 +51,11 @@ See [docs/manual.md](docs/manual.md) for details.
 - `src/logic.ts`: operations, checks, AI reading, selection descriptions, output.
 - `src/motion.js`: the computation of values at a moment (values between keyframes, ease curves, placement matrices). It is plain JavaScript without types, and the logic and the screen use the same text. `build.mjs` puts it into `ui/index.html` between `motion:begin` and `motion:end`. After changing it, run `node packages/plugin-animation/build.mjs`.
 - `src/model.ts`: collects the part tree and keyframes from the state and computes the picture at a moment.
-- `src/svg.ts`: the SVG at one moment, the self-animating SVG (CSS animation) and HTML.
+- `src/svg.ts`: the SVG at one moment, the self-animating SVG (CSS animation) and HTML. The HTML file runs only one fixed pause script (`PAUSE_SCRIPT`), allowed by a Content-Security-Policy by its sha256 (`PAUSE_SCRIPT_SHA256`, written next to it because the logic runs in QuickJS without a hash function). The text of the work goes only into `<title>` and SVG attributes, and the file has no outside address.
 - `src/geometry.ts`: shape values, path reading, placement matrices, areas. Copied from `aic.svg`.
 - `src/samples.ts`: the built-in sample "튀는 공" (bouncing ball).
 - `ui/index.html`: the screen.
 - `docs/manual.md`: the detailed manual that people and the AI read together. The manifest's `manual` points to it.
-- `src/logic.test.ts`, `src/screen.test.ts`, `src/lang.test.ts`: run by `npm test`. `lang.test.ts` checks that every `t('...')` text on the screen has Korean in the `KO` dictionary of `ui/index.html`.
+- `src/logic.test.ts`, `src/screen.test.ts`, `src/lang.test.ts`, `src/html.test.ts`: run by `npm test`. `lang.test.ts` checks that every `t('...')` text on the screen has Korean in the `KO` dictionary of `ui/index.html`. `html.test.ts` checks the sha256 of the pause script, the CSP and escaping of the HTML file, that it has no outside address, and runs the pause script in a fake document.
+- `check/html.check.mjs`: saves an HTML file through the real core, downloads it, opens it from the disk in a headless browser and clicks to pause and resume. `node --import tsx packages/plugin-animation/check/html.check.mjs`. `AIC_SHOTS` names the folder for the screenshots.
 - `check/core.check.mjs`: clicks through the screen with the real core and a headless browser. It also checks that the saved SVG moves the same way the logic computes. `node --import tsx packages/plugin-animation/check/core.check.mjs`.

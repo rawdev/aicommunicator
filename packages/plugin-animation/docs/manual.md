@@ -213,7 +213,7 @@ Selected time: from 0.3s to 0.9s (0.6s long).
 ## Saved files
 
 - **Moving SVG**: one file that moves by itself. It opens in a browser as is and plays when put in a web page as an image. It has no scripts.
-- **HTML**: the same picture, centered to fit the window. Click the picture to pause and click again to continue.
+- **HTML**: the same picture, centered to fit the window. Click the picture to pause and click again to continue. It opens by itself in a browser, from a disk, an e-mail attachment or without the internet. The browser runs only the file's own one-line pause script (the file allows no other script) and loads nothing from outside.
 - **PNG**: one picture of the first moment (0s). Empty areas are transparent.
 
 The playback on the screen and the playback of the saved file use the same computation, so they show the same picture at the same moment.

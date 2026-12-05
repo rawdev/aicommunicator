@@ -111,7 +111,7 @@ As in other plugins, ids of new records are reported as the result of the operat
 - `readContent(state, { view })`: one piece of text and a waveform SVG for each sound effect. The text gives the peak level and clipping (and says these were computed at the lowered sample count of section 3.1).
 - `renderOutput`:
   - `svg`: the waveform picture. Without a view, all sound effects stacked top to bottom; with one, that single sound effect. The core uses this for `png` and `read_image`.
-  - `html`: a single page with a play button for each sound effect. It holds the same text of `synth.js` and the synthesis values and makes the sound inside the page. It does not use base64.
+  - `html`: a single page with a play button for each sound effect. It holds the same text of `synth.js` and the synthesis values and makes the sound inside the page. It does not use base64. The synthesis values (with the names) are in a JSON data block (`<script type="application/json" id="sfx-data">`, with `<`, `>`, `&`, U+2028 and U+2029 written as `\u` escapes). The only script that runs is one fixed script that the build makes from the text between `synth:begin` and `synth:end` in `src/synth.js` and between `player:begin` and `player:end` in `src/player.js`, and writes to `src/page-script.js` with its sha256. It reads the data block with `JSON.parse`. The names of the sound effects go only into the visible list (written as HTML characters) and the data block, never into the script. A Content-Security-Policy meta tag right after the charset allows only that script by its sha256: `default-src 'none'; script-src 'sha256-...'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'`. Web Audio (`AudioContext`, `createBuffer`) loads nothing, so it needs no source, and the page has no pictures, so there is no `img-src`. The build computes the hash, because the logic runs in QuickJS without a hash function. The page has no outside address (2026-12-05).
 - `project().json` (the screen receives it as the `body` of `readConcept` with `withOthers` and draws it). It carries all synthesis values so the screen can pass them to `sfxRender` as is. Sound effects, layers and named times are in order.
 
   ```json
@@ -156,7 +156,7 @@ The plugin screen is kept simple so the work content shows wide. Explanations an
 | --- | --- | --- |
 | WAV | Screen (`synth.js`) | A work file (binary). 16 bits, 44,100, one channel |
 | SVG, PNG | Logic (`renderOutput` svg), the core makes PNG | Waveform picture |
-| HTML | Logic (`renderOutput` html) | A page with play buttons. It holds the same computation text |
+| HTML | Logic (`renderOutput` html) | A page with play buttons. It holds the same computation text in one fixed script that a Content-Security-Policy allows by its sha256 |
 
 ## 9. Selection (aic.sfx/selection-1)
 
@@ -182,8 +182,10 @@ Storing and editing audio files, multiple channels (left and right), sequences t
 ## 11. Tests
 
 - `src/logic.test.ts`: operations and rejections, limits, project text, renderOutput (svg, html), readContent, views, describeSelection, whether the synth text in the screen file is the same as `src/synth.js`, whether `sfxRender` gives the same values twice, whether `sfxReadWav(sfxWav(x))` equals `sfxQuantize(x)` down to a single sample, and whether none of the built-in samples clip.
+- `src/html.test.ts`: the HTML file. `src/page-script.js` matches `src/synth.js` and `src/player.js` and its sha256; names with `</script>`, `<!--`, quotes, U+2028 and U+2029 do not end the script (two `<script` tags, the data block reads back to the same values, the running script is byte-equal to the fixed script and its sha256 is the one in the CSP, visible names are escaped); no outside address; and the fixed script of the file, run in `node:vm` with a fake document and a fake AudioContext, puts exactly `sfxQuantize(sfxRender(...))` of the screen into Web Audio.
 - `src/screen.test.ts`, `src/lang.test.ts`: the same way as other plugins.
 - `check/core.check.mjs`: the real core (another port, `AIC_NO_BROWSER=1`, in-memory DB) and headless Edge. It checks that the screen opens, a sound effect is picked and played (whether AudioContext runs in a sandbox iframe), saving WAV creates a work file, the bytes of that file received from the core equal the values the screen played, and the file downloaded with `downloadFile` equals those bytes.
+- `check/html.check.mjs`: the real core (port 4556, in-memory DB) and headless Edge. It saves the html output with `POST /api/documents/<work>/outputs`, downloads it from `/outputs/<id>/file`, opens it from a temporary file with `file://`, presses Play, and checks that an AudioContext starts a source with the same samples as the screen, that there is no CSP violation or console error, and that the only request is the file itself. As a control, a copy with one character of the script changed is blocked by the CSP. `AIC_SHOTS` names the folder for the screenshots.
 
 ## 12. What to request from the core
 
@@ -195,7 +197,7 @@ Storing and editing audio files, multiple channels (left and right), sequences t
 ### 13.1 0.1.0 (2026-12-01)
 
 - Split: `src/synth.js` and this document were written by the sound effects session (Opus), and the logic and screen were made by two opus-implementer agents.
-- Logic files: `src/logic.ts`, `values.ts` (checks and rejection texts), `model.ts`, `read.ts`, `render.ts` (waveform SVG and the picture limit), `html.ts` (playback page), `samples.ts`. build.mjs and load.ts put the computation text for the HTML page into the logic with the esbuild define `__SFX_SYNTH__` (the logic cannot read files while running).
+- Logic files: `src/logic.ts`, `values.ts` (checks and rejection texts), `model.ts`, `read.ts`, `render.ts` (waveform SVG and the picture limit), `html.ts` (playback page), `samples.ts`. build.mjs and load.ts put the computation text for the HTML page into the logic with the esbuild define `__SFX_SYNTH__` (the logic cannot read files while running). This define was replaced by `src/page-script.js` in 13.3.
 - What was decided differently from the design:
   - The core always passes `{}` to `initialize`, so the built-in sample is added with the operation `sample.add { sample: "retro" }`.
   - The picture limit adds layer work (layer length times weight, 0.085 per harmonic, 0.15 for a filter, 0.1 for vibrato) on top of the 120,000 samples, and keeps the total at 200,000 or less. A 1-second layer with 32 harmonics took 605ms in QuickJS. A sound effect that overflows even by itself is left out of the count and reported in text.
@@ -211,3 +213,10 @@ Storing and editing audio files, multiple channels (left and right), sequences t
 - [Save WAV] attaches the WAV as a work file and then has the host's `downloadFile` download a `.wav` named after the sound effect. Before, we had planned to call `saveOutput` with the output format `wav`, which the core does not have. On old hosts without `capabilities().files.download`, it does not download and only keeps the file in the work as before. If the core rejects it, the reason is shown in a notice.
 - In the read-only view, the [Save WAV] button is hidden as before (a work file cannot be uploaded there). Downloading an existing WAV from the view was not done.
 - Checked: 47 tests, 7 steps of `check/core.check.mjs` (headless Edge actually downloads `Explosion.wav`, its bytes equal the core's file, and the output record is empty).
+
+### 13.3 HTML file: fixed script and CSP (2026-12-05, version to be decided)
+
+- rawdev decided to harden the html output the same way as the new mind map html output. The synthesis values used to sit inside the running script (`const SOUNDS = ...`). Now they are in a JSON data block, and the running script is one fixed script made at build time (`src/page-script.js`, from `src/synth.js` and the new `src/player.js`). A Content-Security-Policy meta tag allows only that script by its sha256. The look and the sound are unchanged: the samples are still `sfxQuantize(sfxRender(...))` of the same values.
+- The esbuild define `__SFX_SYNTH__` was removed, because the logic now imports `src/page-script.js`. `build.mjs` writes that file before bundling and does not rewrite it when it is the same. `src/html.test.ts` checks that it matches its sources.
+- The comment line at the top of the page now writes a space between every two touching `-`, so no `--` stays in it.
+- Checked: `src/html.test.ts` (5 tests) and `check/html.check.mjs` (5 steps: the file saved through the core and opened with `file://` in headless Edge plays "Explosion" and a sound named `</script><script>alert(1)</script> "Boom" & <!-- co` with the same samples as the screen, no CSP violation, no console error, one request; a copy with a changed script is blocked by the CSP).
