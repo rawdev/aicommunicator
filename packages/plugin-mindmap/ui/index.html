@@ -193,6 +193,7 @@
     <div class="pop" id="saveMenu" hidden>
       <button type="button" class="btn" id="saveBtn">Save as SVG</button>
       <button type="button" class="btn" id="savePngBtn" title="A PNG picture with its longest side at 2048 pixels. The background is transparent" hidden>Save as PNG</button>
+      <button type="button" class="btn" id="saveHtmlBtn" title="One HTML file that opens by itself in a browser, even without the internet. Anyone who opens it can zoom and fold branches" hidden>Save as HTML</button>
       <span class="note" id="saveNote"></span>
     </div>
   </div>
@@ -1572,6 +1573,8 @@ const KO = {
   'Save as SVG': 'SVG 로 저장',
   'A PNG picture with its longest side at 2048 pixels. The background is transparent': '가장 긴 변을 2048픽셀로 한 PNG 그림. 배경은 투명하다',
   'Save as PNG': 'PNG 로 저장',
+  'One HTML file that opens by itself in a browser, even without the internet. Anyone who opens it can zoom and fold branches': '인터넷이 없어도 브라우저에서 이 파일 하나로 열리는 HTML 파일. 여는 사람 누구나 확대하고 가지를 접고 펼 수 있다',
+  'Save as HTML': 'HTML 로 저장',
   'Mind map picture': '마인드맵 그림',
   'What to tell the AI about the selection': '고른 곳에 대해 AI 에게 할 말',
   'Tell the AI about the selection': '고른 곳에 대해 AI 에게 말하기',
@@ -1804,6 +1807,7 @@ const quickEl = $('quickTalk');
 const quickSaidEl = $('quickSaid');
 const saveBtn = $('saveBtn');
 const savePngBtn = $('savePngBtn');
+const saveHtmlBtn = $('saveHtmlBtn');
 const stickerFormEl = $('stickerForm');
 const stickerTextEl = $('stickerText');
 
@@ -2745,6 +2749,7 @@ quickSaidEl.addEventListener('keydown', (ev) => {
 $('quickSend').addEventListener('click', shareSelection);
 saveBtn.addEventListener('click', () => { closePops(); saveAs('svg'); });
 savePngBtn.addEventListener('click', () => { closePops(); saveAs('png'); });
+saveHtmlBtn.addEventListener('click', () => { closePops(); saveAs('html'); });
 $('saveMenuBtn').addEventListener('click', () => setPop('saveMenu', popOpen !== 'saveMenu'));
 $('helpBtn').addEventListener('click', () => setPop('helpBox', popOpen !== 'helpBox'));
 $('panelBtn').addEventListener('click', () => setPanel(!panelOpen));
@@ -3142,6 +3147,9 @@ function drawPanel() {
   saveBtn.disabled = !canSave || !data.root;
   savePngBtn.hidden = !(Array.isArray(caps.output) && caps.output.includes('png'));
   savePngBtn.disabled = !data.root;
+  // 혼자 열리는 HTML 파일(mindmap.md 8절). 그림 데이터와 고정 보기 스크립트를 담아 연 사람이 확대하고 접는다
+  saveHtmlBtn.hidden = !(Array.isArray(caps.output) && caps.output.includes('html'));
+  saveHtmlBtn.disabled = !data.root;
   $('saveNote').textContent = canSave ? '' : t('You can save only from the screen being edited now');
   $('saveMenuBtn').disabled = !data.root;
   drawPanelNote();

@@ -5,7 +5,7 @@
 // 노드의 위치는 저장하지 않는다. 배치는 layout.js 가 parent, 차례, side 만으로 계산하고 화면과 SVG 파일이 같은 계산을 쓴다.
 // SDK 의 PluginLogic 밖에서 코어가 있으면 부르는 함수 둘(032 30절):
 // - describeSelection(state, { selection, redrawn, current }): 화면이 만든 선택 내용(aic.mindmap/selection-1)을 AI 가 읽을 글로 옮긴다.
-// - renderOutput(state, { format, revision }): 지금 그림 전체를 SVG 파일로 만든다.
+// - renderOutput(state, { format, revision }): 지금 그림 전체를 SVG 파일이나 혼자 열리는 HTML 파일로 만든다.
 import {
   boundAfterOrder,
   orderBetween,
@@ -32,11 +32,14 @@ import {
   type SequenceWorld,
 } from '@aic/plugin-sdk/sequence';
 import { MM_COLORS, MM_SEQ_SIZE, layoutMap, mmSequenceParts, type MapLayout } from './layout.js';
+import { mmSvgFile, mmViewerHtml } from './viewer.js';
+import { VIEWER_SCRIPT, VIEWER_SCRIPT_SHA256 } from './viewer-source.js';
 
 const PACKAGE_ID = 'aic.mindmap';
 const VERSION = '0.2.8';
 export const SELECTION_FORMAT = 'aic.mindmap/selection-1';
 const OUTPUT_MEDIA_TYPE = 'image/svg+xml; charset=utf-8';
+const HTML_MEDIA_TYPE = 'text/html; charset=utf-8';
 const MAX_TITLE = 200;
 const MAX_LABEL = 100;
 const MEMO_ID = /^memo\d+$/;
@@ -901,35 +904,41 @@ function describeSelection(s: S, input: { selection: unknown; redrawn?: unknown;
 
 // --- 출력(mindmap.md 8절) ---
 
-const STROKE: Record<string, string> = { red: '#d64545', orange: '#e07b1f', yellow: '#b98c00', green: '#3a9a4a', teal: '#1f9c95', blue: '#2f7fd6', purple: '#8a55d6', gray: '#6b7280' };
-const TINT: Record<string, string> = { red: '#fde8e8', orange: '#fdeedd', yellow: '#fbf3cf', green: '#e3f4e6', teal: '#dcf3f1', blue: '#e1edfb', purple: '#eee6fb', gray: '#eceef1' };
 const xml = (v: string) => v.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /**
  * 배치 결과를 독립 SVG 파일의 글로 옮긴다. 밝은 바탕 하나로 그린다. 스티커는 넣지 않는다(글이 코어의 메모에 있다).
- * transparent 면 흰 배경 네모를 빼서 놓인 곳의 바탕이 비치게 한다.
+ * transparent 면 흰 배경 네모를 빼서 놓인 곳의 바탕이 비치게 한다. 그리기는 HTML 파일과 같은 함수(viewer.js 의 mmMapSvg)다.
  */
 export function svgText(m: MapLayout, meta: string, transparent = false): string {
-  const out: string[] = [];
-  out.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${m.width}" height="${m.height}" viewBox="0 0 ${m.width} ${m.height}" font-family="system-ui, 'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif">`);
-  out.push(`<!-- ${xml(meta).replace(/--/g, '- -')} -->`);
-  if (!transparent) out.push(`<rect width="${m.width}" height="${m.height}" fill="#ffffff"/>`);
-  for (const e of m.edges) out.push(`<path d="${e.d}" fill="none" stroke="${STROKE[e.color ?? 'gray'] ?? STROKE.gray}" stroke-width="${e.depth === 1 ? 3 : 2}" stroke-linecap="round"/>`);
-  for (const l of m.links) {
-    out.push(`<path d="${l.d}" fill="none" stroke="#6b7280" stroke-width="1.5" stroke-dasharray="5 4"/>`);
-    out.push(`<polygon points="${l.arrow}" fill="#6b7280"/>`);
-    if (l.label) out.push(`<text x="${l.lx}" y="${l.ly + 4}" text-anchor="middle" font-size="12" fill="#374151" stroke="#ffffff" stroke-width="4" paint-order="stroke" stroke-linejoin="round">${xml(l.label)}</text>`);
-  }
-  for (const n of m.nodes) {
-    const stroke = STROKE[n.color ?? 'gray'] ?? STROKE.gray;
-    const fill = n.depth === 0 ? '#1f2937' : n.depth === 1 ? (TINT[n.color ?? 'gray'] ?? TINT.gray) : '#ffffff';
-    out.push(`<rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="${n.depth === 0 ? 14 : 8}" fill="${fill}" stroke="${n.depth === 0 ? '#1f2937' : stroke}" stroke-width="${n.depth === 1 ? 2 : 1.5}"/>`);
-    const top = n.y + (n.h - n.lines.length * n.lineH) / 2;
-    const spans = n.lines.map((line, i) => `<tspan x="${Math.round((n.x + n.w / 2) * 10) / 10}" y="${Math.round((top + i * n.lineH + (n.lineH - n.size) / 2 + n.size * 0.82) * 10) / 10}">${xml(line)}</tspan>`).join('');
-    out.push(`<text text-anchor="middle" font-size="${n.size}"${n.depth === 0 ? ' font-weight="600"' : ''} fill="${n.depth === 0 ? '#ffffff' : '#111827'}">${spans}</text>`);
-  }
-  out.push('</svg>');
-  return `${out.join('\n')}\n`;
+  return mmSvgFile(m, meta, transparent);
+}
+
+/**
+ * 혼자 열리는 HTML 파일 하나(mindmap.md 8절). 그림 데이터와 AIC 가 빌드 때 정한 고정 보기 스크립트(viewer-source.js)를 담아, 파일만
+ * 브라우저로 열어도(디스크, 메일 첨부, 인터넷 없이) 확대하고 가지를 접고 편다. 처음 모습은 SVG 파일과 같은 모두 편 그림이다.
+ * 작업의 글(노드 이름, 연결선 이름, 가운데 주제)은 스크립트에 들지 않는다. 데이터 칸의 JSON 과 바꿔 적은 글로만 들어간다.
+ * 배치에 쓰지 않는 칸(order, 스티커, 재생 순서, 녹화)은 담지 않는다.
+ */
+function renderHtml(s: S, root: RecordValue, revision: string | undefined) {
+  const data = screenData(s);
+  const nodes = data.nodes.map((n) => ({ id: n.id, parent: n.parent, title: n.title, side: n.side, color: n.color }));
+  const links = data.links.map((l) => ({ id: l.id, from: l.from, to: l.to, label: l.label }));
+  const title = (root.content as NodeContent).title;
+  return {
+    ok: true as const,
+    mediaType: HTML_MEDIA_TYPE,
+    fileName: `${[...title].slice(0, 40).join('')}.html`,
+    content: mmViewerHtml({
+      title,
+      meta: `${PACKAGE_ID} ${VERSION}${revision ? `; revision ${revision}` : ''}`,
+      map: layoutMap(nodes, links, {}),
+      data: { nodes, links },
+      script: VIEWER_SCRIPT,
+      hash: VIEWER_SCRIPT_SHA256,
+    }),
+    basis: { root: root.id, revision: revision ?? null, nodes: nodes.length, links: links.length },
+  };
 }
 
 /** 재생 순서 하나의 움직이는 SVG. 공통 모듈이 스크립트 없는 SVG 하나로 만든다. transparent 면 흰 배경 네모를 그리지 않는다. */
@@ -955,9 +964,16 @@ function renderSequence(s: S, root: RecordValue, view: Record<string, unknown>, 
 }
 
 function renderOutput(s: S, req: { format?: string; revision?: string; view?: unknown }) {
-  if ((req?.format ?? 'svg') !== 'svg') return { error: 'UNSUPPORTED_CAPABILITY' as const, summary: `The mind map has one output format, svg (it does not make ${String(req?.format)})` };
+  const format = req?.format ?? 'svg';
+  if (format !== 'svg' && format !== 'html') return { error: 'UNSUPPORTED_CAPABILITY' as const, summary: `The mind map has two output formats, svg and html (it does not make ${String(req?.format)})` };
   const root = rootOf(s);
   if (!root) return { error: 'INVALID_STATE' as const, summary: 'The mind map is empty. Write the center topic first' };
+  if (format === 'html') {
+    // HTML 파일은 그림 전체를 담고, 연 사람이 접고 확대한다. 보기 조건(재생 순서, 투명 배경)은 svg 에만 있다.
+    // 형식이 보기를 받지 않는 것이므로 코어가 보기를 받지 않는 플러그인을 거절할 때(checkView 의 view_unsupported)와 같은 코드로 거절한다
+    if (req.view !== undefined && req.view !== null) return { error: 'UNSUPPORTED_CAPABILITY' as const, summary: 'The html file takes no view. It holds the whole picture, and the person who opens it zooms and folds it. A view (a playback sequence or a transparent background) is only for svg' };
+    return renderHtml(s, root, req.revision);
+  }
   let transparent = false;
   if (req.view !== undefined && req.view !== null) {
     if (typeof req.view !== 'object' || Array.isArray(req.view)) return { error: 'INVALID_INPUT' as const, summary: 'view must be an object such as { "sequence": "sq1" }' };
@@ -998,6 +1014,7 @@ const AI_GUIDE = [
   'The mind map can also play by itself. A playback sequence is a list of steps (unfold, fold, move the view, wait), and it is saved as a moving SVG file to put in a slide. The person records on the screen what to unfold, fold and zoom, and sends you the recording; you read it with read_selection and write a playback sequence with sequence.add so that it plays smoothly. You can also write one from the words of the person alone. In a sequence, "folded" and the node of unfold and fold are node ids. Folding the center topic leaves only the center topic, and folding a node without nodes under it does nothing. Change a sequence with sequence.update, giving only the fields that change. Keep the recording unless the person asks you to remove it. A full read lists the playback sequences and the recordings. Connecting lines show only while both ends are shown, and their names and the stickers are not drawn in the moving picture.',
   'How to read this screen: read it as text with read_concept. The screen places every node, so the text already holds all the content: names, parents and order, sides, colors, connecting lines, stickers and playback sequences. Read it before you change the map and again to check the result, and use a node id in scope when the map is large. A picture costs as much input as its size and adds no content, so use read_image only to see the shape: once after you first build the map or change it a lot, to check whether it leans to one side or looks crowded with long names; when the person asks how it looks; and to see the last picture of a playback sequence you wrote. Do not read the picture after a small change such as adding or renaming one node. There is no read_content for this screen.',
   'A saved picture has a white background. When it goes on a colored slide or page and the person wants no background, give "transparent": true in view, as { "sequence": "sq1", "transparent": true } for a moving SVG or { "transparent": true } alone for the still picture. The person makes the same choice with the Transparent background check box next to the save button of a playback sequence.',
+  'save_output with format "html" saves one file that opens by itself in a browser, even without the internet, where anyone can zoom and fold branches; use it when the person wants to send or share the map for others to explore. svg is for slides and pictures.',
   'When the person wants a moving picture, tell them how to record it: the red dot record button on the screen records what they unfold, fold and zoom, and clicking it again stops and sends the recording to you. They can also tell you the order in words. When the person wants the file, save it yourself with save_output and the view { "sequence": id } (add "transparent": true for no background). Then tell the person that it is in the Saved files list of the Outputs tab, where they can download it or put it in a slide. The person can also save it with the save button of the playback sequence in the side panel.',
 ].join(' ');
 const FULL_GUIDE = `${AI_GUIDE}\n\n${SEQUENCE_GUIDE}`;
@@ -1144,7 +1161,7 @@ const logic: MindmapLogic = {
   validate,
   project: (state, scope, mine) => run(() => project(state, scope, mine)),
   extractRefs: refsOf,
-  prepareGeneration: () => ({ error: 'UNSUPPORTED_CAPABILITY', summary: 'The mind map does not make an output rewritten by the AI. The picture becomes an SVG file through renderOutput' }),
+  prepareGeneration: () => ({ error: 'UNSUPPORTED_CAPABILITY', summary: 'The mind map does not make an output rewritten by the AI. The picture becomes an SVG or HTML file through renderOutput' }),
   interpretSelection(state, sel) {
     const text = sel.text.trim();
     const candidates = text === ''

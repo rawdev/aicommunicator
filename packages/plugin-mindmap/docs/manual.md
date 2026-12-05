@@ -44,7 +44,7 @@ The picture takes almost the whole screen. There is one row of icons at the top 
 | Change the view | Drag empty space to move, and use the wheel to zoom. The [Fit to screen], [Zoom in] and [Zoom out] icons are at the top | Nothing |
 | Point and tell | Select nodes or connecting lines. A box to tell the AI appears at the top left of the picture, just above the name and tools of the selection. Write your words there and press Enter or click [Send]. The same box is under "Point and tell" in the side panel, where you send with [Send selection and words]. There is no menu for what the selection is for: say in your words whether it is a place to change or only a place to refer to | Reads it with `read_selection` |
 | Select without sending | Click a node or a connecting line and do not send it. Say "this" in the chat window | It appears in `read_selection` under "화면에서 지금 고른 것(보내지 않음)" (what is selected on the screen now, not sent). Selecting alone does not wake the AI |
-| Save as a file | Click the [Save as a file] icon at the top, then [Save as SVG] or [Save as PNG] (longest side 2048 pixels, transparent background) | Nothing. You save on the screen |
+| Save as a file | Click the [Save as a file] icon at the top, then [Save as SVG], [Save as PNG] (longest side 2048 pixels, transparent background) or [Save as HTML] (one file that opens by itself in a browser, where anyone can zoom and fold branches) | Nothing. You save on the screen. The AI saves the same files with `save_output` (`format` "svg" or "html") |
 | Record | Click the [Record what you unfold, fold and zoom] button at the top (a red dot in a white circle; while it records the dot is a red square). Unfold, fold, drag and zoom as usual, then click the button again. The recording is saved and becomes the selection, so the box to tell the AI appears at the top left | Reads the recording with `read_selection` or `read_concept` |
 | Make it play smoothly | With the recording selected, write words such as "make this play smoothly" in the box at the top left and press Enter | Writes a playback sequence with `sequence.add` |
 | Play | Select a recording or a playback sequence (in "Playback" in the side panel) and click [Play] in the tools. [Play again] starts it over and [Close] or Esc closes it. A recording plays as it was recorded | Nothing. The AI reads the steps as text |
@@ -261,6 +261,14 @@ In `sequence.add` and `sequence.update`, give `start`, `steps`, `loop` and `hold
 - It is drawn on a white background, and stickers are not included. A view of `{ "transparent": true }` gives the same picture without the background.
 - You can save only from the screen being edited now. You cannot save from the view tab in the right panel.
 - The file name is the name of the center topic.
+
+## HTML file
+
+- [Save as HTML], or `save_output` with `format` "html", saves one HTML file to send or share. It opens by itself in a browser, from a disk, an e-mail attachment or without the internet, because the picture and a small viewer are inside the file.
+- It opens fully unfolded and looks the same as the SVG file. Whoever opens it zooms with the wheel, two fingers or the [Zoom in] and [Zoom out] icons, drags to move, and clicks a node, or presses Enter or Space on it, to fold or unfold the nodes under it. [Fold all] folds every branch except the center topic, [Unfold all] opens everything again, and [Fit to window] shows the whole picture. Folding does not change your mind map.
+- The file holds the names of the nodes and the connecting lines and how they are placed. Stickers, playback sequences and recordings are not in it.
+- It takes no view. A playback sequence and a transparent background are only for the SVG file, so a view with `format` "html" is refused.
+- If the browser does not run the viewer (an e-mail preview, for example), the same picture shows as a still picture.
 
 ## View only
 

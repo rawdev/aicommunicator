@@ -281,7 +281,8 @@ test('SVG 출력: 모든 노드와 연결선이 들어 있고, 글의 특수 글
   const m = layoutMap(body.nodes, body.links, {});
   for (const n of m.nodes) assert.ok(out.content.includes(`<rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}"`), `${n.id} 의 위치`);
   assert.ok(checkDeterministic(() => callExtra('renderOutput', [st, { format: 'svg', revision: 'h3' }]), (v) => JSON.stringify(v)));
-  assert.equal(callExtra('renderOutput', [st, { format: 'html' }]).error, 'UNSUPPORTED_CAPABILITY');
+  // html 은 viewer.test.ts 가 본다. 그 밖의 형식은 만들지 않는다
+  assert.equal(callExtra('renderOutput', [st, { format: 'pdf' }]).error, 'UNSUPPORTED_CAPABILITY');
   const empty = await world('sqlite::memory:', [mindmap]);
   assert.equal(callExtra('renderOutput', [await snap(empty), { format: 'svg' }]).error, 'INVALID_STATE');
 });

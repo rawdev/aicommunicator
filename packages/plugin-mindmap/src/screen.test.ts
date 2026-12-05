@@ -549,6 +549,24 @@ test('PNG 저장: 출력 형식에 png 가 있을 때만 버튼이 보이고, �
   assert.equal(off.el('savePngBtn').hidden, true);
 });
 
+test('HTML 저장: 출력 형식에 html 이 있을 때만 버튼이 보이고, 지금 기준으로 html 형식을 주어 saveOutput 을 부른다', async () => {
+  const t = await setup();
+  assert.equal(t.el('saveHtmlBtn').hidden, false);
+  assert.equal(t.el('saveHtmlBtn').disabled, false);
+  assert.match(html, /<button type="button" class="btn" id="saveHtmlBtn" title="One HTML file that opens by itself in a browser[^"]*fold branches" hidden>Save as HTML<\/button>/);
+  await t.click('saveMenuBtn');
+  await t.click('saveHtmlBtn');
+  assert.deepEqual(t.calls.find((c) => c.method === 'saveOutput')!.params, { base: await t.w.latest(), format: 'html' });
+  assert.match(t.el('toast').textContent, /Saved 새 소설의 세계\.html/);
+  assert.equal(t.el('saveMenu').hidden, true, '저장하면 닫힌다');
+  const off = await setup({ caps: { output: ['svg'] } });
+  assert.equal(off.el('saveHtmlBtn').hidden, true);
+  const view = await setup({ caps: { edit: false, conceptSelection: false, output: undefined } });
+  assert.equal(view.el('saveHtmlBtn').hidden, true);
+  const empty = await setup({ empty: true });
+  assert.equal(empty.el('saveHtmlBtn').disabled, true);
+});
+
 test('간단한 화면: 옆 칸은 숨긴 채 시작해 버튼으로 열고, 고른 것이 없으면 도구가 없으며, 도구는 아이콘 버튼이고, 쓰는 법과 저장은 접힌 칸에 있다', async () => {
   assert.match(html, /<aside id="panel" hidden>/);
   assert.match(html, /<div class="pop" id="helpBox" hidden>/);
