@@ -253,19 +253,23 @@ async function setup(opts: Opts = {}) {
 }
 
 const PAYLOAD = 'aic.table/selection-1';
+/** 차트의 요소 나무(tcChartScene)에 든 글 요소의 글. */
+const sceneTexts = (n: Json): string[] => (typeof n === 'string' ? [] : n.n === 'text' ? [n.c.filter((x: unknown) => typeof x === 'string').join('')] : n.c.flatMap(sceneTexts));
 
 // ---- 시험 ----
 
-test('간단한 화면: 위쪽 줄은 아이콘 한 줄이고, 첫 표와 그 첫 차트를 열어 그리며, 보내는 칸과 쓰는 법과 거르기 칸은 숨긴 채 시작한다', async () => {
+test('간단한 화면: 위쪽 줄은 아이콘 한 줄이고(정렬과 거르기는 없다), 첫 표와 그 첫 차트를 차트 칸의 크기로 그리며, 보내는 칸과 쓰는 법은 숨긴 채 시작한다', async () => {
   const t = await setup();
   assert.deepEqual(t.log[0], { type: 'event', event: 'ready', token: undefined }, '화면 스크립트의 끝에서 ready 를 먼저 알린다');
   const bar = t.el('bar');
   const icons = findAll(bar, (e) => e.tag === 'button' && e.className.includes('icon'));
   for (const b of icons) assert.ok(b.attrs.get('aria-label') && b.attrs.get('title'), '아이콘 버튼에는 aria-label 과 title 이 있다');
-  assert.deepEqual(icons.map((b) => b.attrs.get('aria-label')), ['Table and chart list', 'Layout', 'Filter rows', 'Save CSV', 'Save chart', 'How to use']);
+  // 사람의 버튼은 간단하게(rawdev 2026-12-05): 거르기 아이콘과 열 이름의 정렬 버튼은 0.2.0 에서 없앴다
+  assert.deepEqual(icons.map((b) => b.attrs.get('aria-label')), ['Table and chart list', 'Layout', 'Save CSV', 'Save chart', 'How to use']);
+  assert.equal(findAll(t.root, (e) => e.attrs.get('id') === 'filterBar').length, 0, '거르기 칸이 없다');
+  assert.equal(findAll(t.el('thead'), (e) => e.tag === 'button').length, 0, '열 이름에 정렬 버튼이 없다');
   assert.equal(t.el('help').hidden, true);
   assert.equal(t.el('talkBar').hidden, true, '보내는 칸은 고른 것이 있을 때만 뜬다');
-  assert.equal(t.el('filterBar').hidden, true);
   assert.equal(t.el('main').hidden, false);
   // 목록: 표마다 행 수, 그 아래 차트
   const list = t.el('list');
@@ -274,14 +278,32 @@ test('간단한 화면: 위쪽 줄은 아이콘 한 줄이고, 첫 표와 그 �
   assert.deepEqual(findAll(list, (e) => e.className === 'len').map(text), ['6 rows', '3 rows']);
   assert.equal(findAll(list, (e) => e.tag === 'button' && e.attrs.get('data-chart') === 'ch1')[0].attrs.get('title'), 'Sales by Month and Region (ch1), line chart. Click to open this chart');
   assert.deepEqual([t.get('curTable'), t.get('curChart')], ['tb1', 'ch1']);
-  // 차트: chart.js 의 요소 나무를 그대로 옮긴 SVG
+  // 차트: chart.js 의 요소 나무를 그대로 옮긴 SVG. 크기는 차트 칸의 크기(가짜 DOM 의 800×400 에서 여백 12 를 뺀 것)라 늘거나 줄지 않는다
   const svg = t.chartSvg();
-  assert.equal(svg.attrs.get('viewBox'), '0 0 800 480');
+  assert.equal(svg.attrs.get('viewBox'), '0 0 788 388');
+  assert.deepEqual([svg.attrs.get('width'), svg.attrs.get('height')], ['788', '388']);
   assert.equal(svg.attrs.get('aria-label'), 'Sales by Month and Region (ch1), line chart');
   assert.equal(svg.attrs.has('xmlns'), false, 'xmlns 는 createElementNS 가 맡는다');
   const tb = t.state().tables[0];
   const want = tcChartScene(t.state().charts[0], tb, tb.rows, {});
-  assert.equal(t.marks().length, want.info.marks, '화면의 막대와 점의 수가 같은 계산의 그림과 같다');
+  assert.equal(t.marks().length, want.info.marks, '화면의 막대와 점의 수가 같은 계산(기본 크기)의 그림과 같다');
+  const sized = tcChartScene(t.state().charts[0], tb, tb.rows, { width: 788, height: 388 });
+  assert.deepEqual(findAll(svg, (e) => e.tag === 'text').map(text), sceneTexts(sized.svg), '화면의 글은 같은 계산을 그 크기로 한 것이다');
+  // 글자 크기는 그림 단위 그대로다(늘이거나 줄이지 않으므로 화면에서도 11px 이상)
+  const sizes = findAll(svg, (e) => e.tag === 'text').map((e) => Number(e.attrs.get('font-size')));
+  assert.ok(sizes.length > 5 && sizes.every((n) => n >= 11), JSON.stringify(sizes));
+  // 칸의 크기가 바뀌면 그 크기로 다시 그린다(이 가짜 DOM 에는 ResizeObserver 가 없어 창의 resize 로 안다). 아주 작은 칸은 가장 작은 크기로 그린다
+  const resize = async (w: number, h: number) => {
+    t.el('chartBox').clientWidth = w;
+    t.el('chartBox').clientHeight = h;
+    t.fireWin('resize', {});
+    await t.settle();
+    return t.chartSvg().attrs.get('viewBox');
+  };
+  assert.equal(await resize(1212, 612), '0 0 1200 600');
+  assert.equal(await resize(200, 100), '0 0 360 220');
+  assert.equal(await resize(800, 400), '0 0 788 388');
+  assert.equal(t.ops().length + t.calls('saveOutput').length, 0, '크기는 화면의 일이다');
   assert.deepEqual(t.get('chartInfo.series'), [{ id: 'North', label: 'North' }, { id: 'South', label: 'South' }]);
   // 표: 머리(이름, 행 수, 메모), 열 이름과 단위, 0부터 세는 행 번호
   assert.match(text(t.el('tableHead')), /^Monthly salestb16 rowsNote: Made up for the test$/);
@@ -360,16 +382,19 @@ test('셀 고르기: 누르면 하나, Shift 는 범위, Ctrl 은 더하고 빼�
   await t.down(t.td(5, 0), { ctrlKey: true });
   assert.equal(t.get('sel.cells').length, 6);
   assert.ok(t.get('sel.cells').some((c: Json) => c.row === 5 && c.column === 'month'));
-  // 끌기: 누른 셀에서 끌어 간 셀까지. 끄는 동안 보내는 칸을 숨기고 코어에 알리지 않는다
+  // 끌기: 누른 셀에서 끌어 간 셀까지. 누르고 끄는 동안 보내는 칸은 그대로 두고(숨기거나 새로 그리면 표가 움직여 범위가 어긋난다) 코어에 알리지 않는다
   const n = t.picks().length;
+  const state = t.el('talkBar').children[0];
   t.el('grid').fire('pointerdown', { target: t.td(1, 0), button: 0, clientX: 10, clientY: 10 });
   t.fireWin('pointermove', { target: t.td(3, 1), clientX: 60, clientY: 80, buttons: 1 });
-  assert.equal(t.el('talkBar').hidden, true, '끄는 동안 숨긴다');
+  assert.equal(t.el('talkBar').hidden, false, '끄는 동안 숨기지 않는다');
+  assert.equal(t.el('talkBar').children[0], state, '끄는 동안 새로 그리지 않는다');
   assert.equal(t.picks().length, n, '끄는 동안은 알리지 않는다');
   t.fireWin('pointerup', { target: t.td(3, 1) });
   await t.settle();
   assert.deepEqual(t.get('sel.cells').map((c: Json) => `${c.row}:${c.column}`), ['1:month', '1:region', '2:month', '2:region', '3:month', '3:region']);
   assert.equal(t.el('talkBar').hidden, false);
+  assert.notEqual(t.el('talkBar').children[0], state, '놓으면 다시 그린다');
   assert.equal(t.picks().length, n + 1);
   // Esc 로 푼다
   t.key({ key: 'Escape' });
@@ -414,7 +439,7 @@ test('차트 고르기: 막대와 점(계열과 행), 범례와 선(계열), 원
   // Ctrl 로 하나 더
   await t.clickChart(t.marks().find((m) => m.attrs.get('data-row') === '0')!, { ctrlKey: true });
   assert.deepEqual(t.get('sel.marks'), [{ series: 'South', row: 5 }, { series: 'North', row: 0 }]);
-  assert.match(text(t.el('talkBar')), /^Selected: 2 marks in Sales by Month and Region/);
+  assert.match(text(t.el('talkBar')), /^Selected: 2 points in Sales by Month and Region/, '선 차트에서 고른 것은 점이다');
   // 범례: 계열 하나. 그 계열의 행이 모두 표에 표시된다
   const legend = findAll(t.chartSvg(), (e) => e.classList.contains('tc-legend') && e.attrs.get('data-series') === '0')[0];
   await t.clickChart(findAll(legend, (e) => e.tag === 'text')[0] ?? legend);
@@ -428,9 +453,16 @@ test('차트 고르기: 막대와 점(계열과 행), 범례와 선(계열), 원
   await t.clickChart(line);
   assert.deepEqual(t.get('sel.series'), ['South']);
   assert.equal(line.classList.contains('tc-on'), true);
-  // 표에서 고르면 차트에서 고른 것은 풀린다(한 번에 한 가지)
+  // Shift: 범례는 기준 계열에서 여기까지, 막대와 점은 기준에서 여기까지의 계열과 행 사이에 그린 것
+  await t.clickChart(legend);
+  await t.clickChart(line, { shiftKey: true });
+  assert.deepEqual(t.get('sel.series'), ['North', 'South']);
+  await t.clickChart(t.marks().find((m) => m.attrs.get('data-row') === '0')!);
+  await t.clickChart(t.marks().find((m) => m.attrs.get('data-row') === '5')!, { shiftKey: true });
+  assert.deepEqual(t.get('sel.marks').map((m: Json) => `${m.series}${m.row}`).sort(), ['North0', 'North2', 'South1', 'South5']);
+  // 그냥 누르면(Ctrl 없이) 새로 고른다: 표의 셀을 누르면 차트에서 고른 것은 풀린다
   await t.down(t.td(2, 0));
-  assert.equal(t.get('sel.kind'), 'cells');
+  assert.deepEqual([t.get('sel.cells').length, t.get('sel.marks'), t.get('sel.series'), t.get('sel.chart')], [1, [], [], null]);
   assert.equal(line.classList.contains('tc-on'), false);
   // 원: 조각과 범례 모두 그 행이다
   await t.press(t.el('list'), 'Answers');
@@ -444,48 +476,90 @@ test('차트 고르기: 막대와 점(계열과 행), 범례와 선(계열), 원
   assert.equal(pieLegend.classList.contains('tc-on'), true);
 });
 
-test('정렬과 거르기: 보기만 바꾸고 행 번호는 표의 것 그대로이며, 빈 값은 끝에 둔다. 선택 내용에 view 로 함께 간다', async () => {
+test('여러 종류를 함께 고르기: Ctrl 로 셀, 행, 열, 점, 계열을 섞어 고르고 다시 누르면 빼며, Ctrl 로 끌면 범위를 더하고, Shift 는 같은 종류의 범위다. 표와 차트가 모두 표시하고 보내는 칸이 모두 적는다', async () => {
+  // 사람은 여러 개를, 여러 종류를 한꺼번에 자세하게 고른다(rawdev 2026-12-05). 행은 언제나 표의 차례다
   const t = await setup();
-  const sortBtn = (key: string) => findAll(t.el('thead'), (e) => e.tag === 'button' && e.className === 'sort' && e.attrs.get('data-key') === key)[0];
-  t.el('grid').fire('click', { target: sortBtn('sales') });
-  await t.settle();
-  // 숫자 작은 것부터, 숫자가 아닌 글은 그 뒤, 빈 칸은 끝
-  assert.deepEqual(t.visibleRows(), [1, 0, 5, 2, 3, 4]);
-  assert.equal(sortBtn('sales').attrs.get('data-dir'), 'asc');
-  assert.equal(sortBtn('sales').attrs.get('aria-label'), 'Sort by Sales: high to low');
-  assert.match(text(t.el('tableHead')), /sorted by Sales, low to high/);
-  t.el('grid').fire('click', { target: sortBtn('sales') });
-  await t.settle();
-  assert.deepEqual(t.visibleRows(), [2, 5, 0, 1, 3, 4], '큰 것부터. 글과 빈 칸은 그대로 끝이다');
-  // 정렬한 보기에서 Shift 로 고르면 보이는 차례의 범위다
-  const rh = (row: number) => findAll(t.tr(row), (e) => e.tag === 'th')[0];
-  await t.down(rh(5));
-  await t.down(rh(1), { shiftKey: true });
-  assert.deepEqual(t.get('sel.rows'), [5, 0, 1]);
-  assert.deepEqual(t.get('payloadOf(sel)').view, { sort: { column: 'sales', desc: true } });
-  t.el('grid').fire('click', { target: sortBtn('sales') });
-  await t.settle();
-  assert.deepEqual(t.visibleRows(), [0, 1, 2, 3, 4, 5], '세 번째는 표의 차례로 돌아간다');
-  // 거르기: 어느 칸이든 그 글이 든 행만(대소문자 무시)
-  await t.press(t.el('bar'), 'Filter rows');
-  assert.equal(t.el('filterBar').hidden, false);
-  t.byAria(t.el('filterBar'), 'Filter rows').fire('input', { target: { value: 'SOUTH' } });
-  await t.settle();
-  assert.deepEqual(t.visibleRows(), [1, 3, 5]);
-  assert.match(text(t.el('tableHead')), /3 shown by the filter/);
-  assert.deepEqual(t.get('payloadOf(sel)').view, { filter: 'SOUTH' });
-  t.byAria(t.el('filterBar'), 'Filter rows').fire('input', { target: { value: 'nothing like this' } });
-  await t.settle();
-  assert.equal(text(t.el('tbody')), 'No rows contain "nothing like this"');
-  await t.press(t.el('filterBar'), 'Clear the filter');
   assert.deepEqual(t.visibleRows(), [0, 1, 2, 3, 4, 5]);
-  assert.equal(t.ops().length, 0, '정렬과 거르기는 조작을 보내지 않는다');
-  // 표마다 보기를 따로 지킨다
-  t.el('grid').fire('click', { target: sortBtn('region') });
-  await t.press(t.el('list'), 'Survey');
-  assert.deepEqual(t.visibleRows(), [0, 1, 2]);
+  const on = () => t.marks().filter((m) => m.classList.contains('tc-on')).map((m) => m.attrs.get('data-row')).sort();
+  const rh = (row: number) => findAll(t.tr(row), (e) => e.tag === 'th')[0];
+  const head = (key: string) => findAll(t.el('thead'), (e) => e.tag === 'th' && e.attrs.get('data-key') === key)[0];
+  const point = (row: number) => t.marks().find((m) => m.attrs.get('data-row') === String(row))!;
+  const legend = (si: number) => findAll(t.chartSvg(), (e) => e.classList.contains('tc-legend') && e.attrs.get('data-series') === String(si))[0];
+  // 셀(y 열 sales 의 0 행)은 그 계열의 0 행 점만 표시한다
+  await t.down(t.td(0, 2));
+  assert.deepEqual(on(), ['0']);
+  // Ctrl 로 차트의 점(South, 5 행)을 더한다. 셀은 그대로다
+  await t.clickChart(point(5), { ctrlKey: true });
+  assert.deepEqual(on(), ['0', '5']);
+  assert.match(t.tr(5).className, /\bmarked\b/);
+  assert.match(t.td(0, 2).className, /\bon\b/);
+  // Ctrl 로 행 번호(1)와 범례(North)를 더한다(맥의 Cmd 도 같다)
+  await t.down(rh(1), { metaKey: true });
+  await t.clickChart(legend(0), { ctrlKey: true });
+  assert.deepEqual(on(), ['0', '1', '5']);
+  assert.equal(legend(0).classList.contains('tc-on'), true);
+  assert.deepEqual([0, 2].map((r) => /\bmarked\b/.test(t.tr(r).className)), [true, true], 'North 계열의 행이 표에 표시된다');
+  assert.match(t.tr(1).className, /\bon\b/);
+  assert.deepEqual(t.get('payloadOf(sel)'), {
+    kind: PAYLOAD, table: 'tb1', chart: 'ch1',
+    cells: [{ row: 0, column: 'sales' }], rows: [1], series: ['North'], marks: [{ series: 'South', row: 5 }],
+    labels: { tb1: 'Monthly sales', ch1: 'Sales by Month and Region', North: 'North' },
+  });
+  assert.match(text(t.el('talkBar')), /^Selected: 1 cell, 1 row of Monthly sales, 1 point, 1 series in Sales by Month and Region/);
+  assert.deepEqual(t.picks().at(-1).records, ['tb1', 'ch1']);
+  // Ctrl 로 고른 것을 다시 누르면 뺀다
+  await t.clickChart(point(5), { ctrlKey: true });
+  assert.equal(t.get('sel.marks').length, 0);
+  assert.deepEqual(on(), ['0', '1']);
+  assert.match(text(t.el('talkBar')), /^Selected: 1 cell, 1 row of Monthly sales, 1 series in Sales by Month and Region/);
+  // 열: y 열이 아닌 month 는 표에만, y 열인 sales 는 차트의 계열 모두를 표시한다
+  await t.down(head('month'), { ctrlKey: true });
+  assert.match(head('month').className, /\bon\b/);
+  assert.equal(findAll(t.chartSvg(), (e) => e.classList.contains('tc-series') && e.classList.contains('tc-on')).length, 1, 'North 계열만');
+  await t.down(head('sales'), { ctrlKey: true });
+  assert.equal(findAll(t.chartSvg(), (e) => e.classList.contains('tc-series') && e.classList.contains('tc-on')).length, 2);
+  assert.deepEqual(t.get('sel.columns'), ['month', 'sales']);
+  assert.match(text(t.el('talkBar')), /^Selected: 1 cell, 1 row, 2 columns of Monthly sales, 1 series in Sales by Month and Region/);
+  // Shift 는 같은 종류의 범위이고 다른 종류는 그대로다: Ctrl 로 행 3 을 더하고 Shift 로 행 5 까지
+  await t.down(rh(3), { ctrlKey: true });
+  await t.down(rh(5), { shiftKey: true });
+  assert.deepEqual(t.get('sel.rows'), [1, 3, 4, 5]);
+  assert.deepEqual([t.get('sel.cells').length, t.get('sel.columns').length, t.get('sel.series')], [1, 2, ['North']]);
+  // 그냥 누르면 모두 지우고 새로 고른다
+  await t.clickChart(point(2));
+  assert.deepEqual(t.get('payloadOf(sel)'), { kind: PAYLOAD, table: 'tb1', chart: 'ch1', marks: [{ series: 'North', row: 2 }], labels: { tb1: 'Monthly sales', ch1: 'Sales by Month and Region' } });
+  // Ctrl 로 끌면 셀 범위를 더한다(고른 점은 그대로)
+  const n = t.picks().length;
+  t.el('grid').fire('pointerdown', { target: t.td(0, 0), button: 0, clientX: 10, clientY: 10, ctrlKey: true });
+  t.fireWin('pointermove', { target: t.td(1, 1), clientX: 60, clientY: 50, buttons: 1 });
+  assert.equal(t.picks().length, n, '끄는 동안은 알리지 않는다');
+  t.fireWin('pointerup', { target: t.td(1, 1) });
+  await t.settle();
+  assert.deepEqual(t.get('sel.cells').map((c: Json) => `${c.row}:${c.column}`), ['0:month', '0:region', '1:month', '1:region']);
+  assert.deepEqual(t.get('sel.marks'), [{ series: 'North', row: 2 }]);
+  assert.match(text(t.el('talkBar')), /^Selected: 4 cells of Monthly sales, 1 point in Sales by Month and Region/);
+  // y 열이 아닌 셀은 그 행의 점 모두를 표시한다(0 행 North, 1 행 South)와 고른 점(2 행)
+  assert.deepEqual(on(), ['0', '1', '2']);
+  // Ctrl 로 끈 범위를 Shift 로 넓힌다: 기준 셀(0, month)에서 (2, month)까지를 그때의 셀에 더한다
+  await t.down(t.td(2, 0), { shiftKey: true });
+  assert.deepEqual(t.get('sel.cells').map((c: Json) => `${c.row}:${c.column}`), ['0:month', '1:month', '2:month']);
+  assert.deepEqual(t.get('sel.marks'), [{ series: 'North', row: 2 }], '다른 종류는 Shift 에서도 남는다');
+  // 목록에서 고른 차트 전체에 Ctrl 로 셀을 더하면 둘 다, 점을 더하면 차트 전체 대신 그 점이다
+  await t.press(t.el('list'), 'Sales by Month and Region');
+  await t.down(t.td(3, 1), { ctrlKey: true });
+  assert.deepEqual(t.get('payloadOf(sel)'), { kind: PAYLOAD, table: 'tb1', chart: 'ch1', cells: [{ row: 3, column: 'region' }], labels: { tb1: 'Monthly sales', ch1: 'Sales by Month and Region' } });
+  assert.match(text(t.el('talkBar')), /^Selected: 1 cell of Monthly sales, chart Sales by Month and Region \(ch1\)/);
+  await t.clickChart(point(1), { ctrlKey: true });
+  assert.deepEqual([t.get('sel.whole'), t.get('sel.marks')], [null, [{ series: 'South', row: 1 }]]);
+  // 목록에서 고른 표 전체에 Ctrl 로 더하면 표 전체 대신 고른 것이다
   await t.press(t.el('list'), 'Monthly sales');
-  assert.equal(sortBtn('region').attrs.get('data-dir'), 'asc');
+  await t.down(rh(4), { ctrlKey: true });
+  assert.deepEqual(t.get('payloadOf(sel)'), { kind: PAYLOAD, table: 'tb1', rows: [4], labels: { tb1: 'Monthly sales' } });
+  assert.equal(t.ops().length, 0, '고르기는 조작을 보내지 않는다');
+  t.key({ key: 'Escape' });
+  await t.settle();
+  assert.equal(t.get('sel'), null);
+  assert.deepEqual(on(), []);
 });
 
 test('보내는 칸: Enter 로 보내되 한글 조합 중의 Enter 는 보내지 않고, 보낸 뒤 보냄을 적으며, 고르기만 한 것은 다시 알리지 않는다', async () => {
@@ -513,7 +587,7 @@ test('선택 내용의 크기: 셀은 한 번에 1,500 개까지 고르고 알�
   const cols = Array.from({ length: 30 }, (_, k) => ({ key: `c${k}_${'k'.repeat(56)}`, name: `C${k}`, type: 'number', unit: null }));
   const rows = Array.from({ length: 4000 }, (_, i) => cols.map((_, k) => i + k));
   const t = await setup({ state: { tables: [{ id: 'tb1', name: 'Big', note: '', columns: cols, rows, digest: 'cccc0003', source: null, csv: null }], charts: [] } });
-  t.run('pickRange({ v: 0, c: 0 }, { v: 999, c: 29 })');
+  t.run('pickRange({ row: 0, c: 0 }, { row: 999, c: 29 })');
   await t.settle();
   assert.equal(t.get('sel.cells.length'), 1500);
   assert.equal(text(t.el('toast')), 'Selected the first 1,500 cells. Select rows or columns to select more');
@@ -522,10 +596,19 @@ test('선택 내용의 크기: 셀은 한 번에 1,500 개까지 고르고 알�
   assert.ok(p.cells.length < 1500 && p.cells.length >= 300, `${p.cells.length}`);
   assert.deepEqual(p.cells[0], { row: 0, column: cols[0].key });
   assert.deepEqual(t.picks().at(-1).payload, p, '코어에 알리는 것도 줄인 것이다');
+  // 여러 종류를 함께 골라도 한도는 목록마다다: 셀 1,500 개에 Ctrl 로 행 4,000 개를 더하면 둘 다 고르고, 선택 내용은 가장 긴 목록(셀)부터 줄인다
+  t.run(`pickRow(0, { add: true }); pickRow(3999, { range: true })`);
+  await t.settle();
+  assert.deepEqual([t.get('sel.cells.length'), t.get('sel.rows.length')], [1500, 4000]);
+  const mixed = t.get('payloadOf(sel)');
+  assert.ok(JSON.stringify(mixed).length <= 60000, `${JSON.stringify(mixed).length}`);
+  assert.equal(mixed.rows.length, 4000);
+  assert.ok(mixed.cells.length <= p.cells.length && mixed.cells.length >= 150, `${mixed.cells.length}`);
   // 행 4,000 개는 그대로 들어간다
-  t.run(`pickRow(0, 0); pickRow(3999, 3999, { range: true })`);
+  t.run(`pickRow(0); pickRow(3999, { range: true })`);
   await t.settle();
   assert.equal(t.get('payloadOf(sel)').rows.length, 4000);
+  assert.equal(t.get('sel.cells.length'), 0, '그냥 누른 행은 새로 고른 것이다');
   // 가상 스크롤: 4,000 행 가운데 보이는 곳 근처만 그린다
   assert.ok(t.visibleRows().length < 60, `${t.visibleRows().length}`);
   const pads = findAll(t.el('tbody'), (e) => e.tag === 'tr' && e.className === 'pad');
@@ -634,7 +717,7 @@ test('차트 저장: 열어 둔 차트를 saveOutput 의 보기 { chart } 로, �
   assert.equal(findAll(svgOnly.el('bar'), (e) => e.tag === 'button' && text(e) === 'Save as SVG')[0].attrs.has('disabled'), false);
 });
 
-test('다시 읽기: 끄는 동안 온 바뀜은 놓은 뒤 읽고, 지워진 행은 고른 것에서 빠지며, 열어 둔 표와 정렬은 지킨다', async () => {
+test('다시 읽기: 끄는 동안 온 바뀜은 놓은 뒤 읽고, 지워진 행과 차트의 것은 고른 것에서 빠지며, 열어 둔 표와 차트는 지킨다', async () => {
   const t = await setup();
   await t.press(t.el('list'), 'Sales by Region');
   await t.down(t.td(1, 2));
@@ -673,9 +756,11 @@ test('다시 읽기: 끄는 동안 온 바뀜은 놓은 뒤 읽고, 지워진 �
   assert.equal(t.get('curChart'), 'ch1');
 });
 
-test('보기만 하는 화면과 되돌리기 키: 고르기, 정렬, 저장은 되고 보내는 칸은 없으며, Ctrl+Z 와 Ctrl+Y 는 고칠 수 있는 화면에서만 호스트에 넘긴다', async () => {
+test('보기만 하는 화면과 되돌리기 키: 고르기와 저장은 되고 보내는 칸은 없으며, Ctrl+Z 와 Ctrl+Y 는 고칠 수 있는 화면에서만 호스트에 넘긴다', async () => {
   const ro = await setup({ editing: 'p2' });
-  assert.equal(findAll(ro.el('bar'), (e) => e.className === 'cap' && text(e) === 'View only')[0].hidden, false);
+  const viewOnly = findAll(ro.el('bar'), (e) => e.className === 'cap' && text(e) === 'View only')[0];
+  assert.equal(viewOnly.hidden, false);
+  assert.equal(viewOnly.attrs.get('title'), 'This screen is view-only. You can still select and save');
   await ro.down(ro.td(0, 2));
   assert.equal(ro.get('sel.cells.length'), 1);
   assert.equal(ro.el('talkBar').hidden, true, '보기만 하는 화면은 보내지 않는다');
@@ -704,14 +789,21 @@ test('화면의 언어: 호스트가 language 로 ko 를 주면 처음 그린 �
   assert.equal(t.get('lang'), 'ko');
   assert.equal(t.documentElement.lang, 'ko');
   const icons = findAll(t.el('bar'), (e) => e.tag === 'button' && e.className.includes('icon'));
-  assert.deepEqual(icons.map((b) => b.attrs.get('aria-label')), ['표와 차트 목록', '보는 방법', '행 거르기', 'CSV 저장', '차트 저장', '쓰는 법']);
+  assert.deepEqual(icons.map((b) => b.attrs.get('aria-label')), ['표와 차트 목록', '보는 방법', 'CSV 저장', '차트 저장', '쓰는 법']);
   assert.equal(t.el('talkBar').attrs.get('aria-label'), '고른 것을 AI 에게 보내기');
   assert.equal(text(findAll(t.el('list'), (e) => e.tag === 'h2')[0]), '표 2개');
-  assert.match(text(t.el('tableHead')), /6행메모: Made up for the test/);
+  assert.deepEqual(findAll(t.el('list'), (e) => e.className === 'len').map(text), ['행 6개', '행 3개']);
+  assert.match(text(t.el('tableHead')), /행 6개메모: Made up for the test/);
   await t.down(t.td(0, 2));
   assert.match(text(t.el('talkBar')), /^고른 것: Monthly sales, 0행, Sales: 120/);
   assert.deepEqual(t.get('payloadOf(sel)'), { kind: PAYLOAD, table: 'tb1', cells: [{ row: 0, column: 'sales' }], labels: { tb1: 'Monthly sales' } });
   assert.equal(t.chartSvg().attrs.get('aria-label'), 'Sales by Month and Region (ch1), 선 차트');
+  // 여러 종류를 함께 고르면 종류마다의 수를 적는다
+  await t.down(t.td(1, 2), { ctrlKey: true });
+  await t.clickChart(t.marks().find((m) => m.attrs.get('data-row') === '5')!, { ctrlKey: true });
+  assert.match(text(t.el('talkBar')), /^고른 것: Monthly sales 의 셀 2개, Sales by Month and Region 의 점 1개/);
+  await t.press(t.el('bar'), '쓰는 법');
+  assert.match(text(t.el('help')), /Ctrl\(맥은 Cmd\)을 누른 채 누르거나 끌면 종류와 상관없이 더 고릅니다[\s\S]*행을 정렬하거나 일부만 보려면 AI 에게 말합니다\. 행 번호는 AI 가 쓰는 번호처럼 0 에서 시작합니다\./);
   assert.deepEqual(t.get('[...langMissing]'), [], '사전에 없는 글이 없다');
   for (const caps of [{}, { language: 'en' }, { language: 'fr' }, { language: 'KO' }]) {
     const e = await setup({ caps });
@@ -781,6 +873,13 @@ test('실제 논리: 논리가 준 JSON 으로 그리고 차트가 논리의 그
     await t.clickChart(t.marks().find((m) => m.attrs.get('data-row') === '2')!);
     const d = runner.call(tablePlugin, 'describeSelection' as 'describe', [snap, { selection: t.get('payloadOf(sel)'), redrawn: null }] as never) as Json;
     assert.match(d.text, /- bar of series "Units": x "Park", y 15 \(row 2\)/);
+    // 여러 종류를 함께 고른 선택 내용도 논리가 모든 부분을 읽는다
+    await t.down(t.td(0, 0), { ctrlKey: true });
+    await t.down(findAll(t.tr(1), (e) => e.tag === 'th')[0], { ctrlKey: true });
+    const mixed = runner.call(tablePlugin, 'describeSelection' as 'describe', [snap, { selection: t.get('payloadOf(sel)'), redrawn: null }] as never) as Json;
+    assert.match(mixed.text, /The person selected several things together: 1 cell, 1 row, 1 bar\./);
+    assert.match(mixed.text, /- row 0, shop "Shop": "Kim, & Co"[\s\S]*Selected 1 row:\n#,shop,units,price\n1,Lee,8,4[\s\S]*- bar of series "Units": x "Park", y 15 \(row 2\)/);
+    assert.match(text(t.el('talkBar')), /^Selected: 1 cell, 1 row of Shop sales, 1 bar in Units and price/);
     // CSV 저장: 작업의 파일과 csv.set, 그리고 내려받은 바이트가 표와 같은 CSV 다
     await t.press(t.el('bar'), 'Save CSV');
     const after = t.get('data').tables[0];

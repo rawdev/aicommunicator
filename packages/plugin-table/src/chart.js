@@ -9,8 +9,12 @@ const TC_KINDS = ['bar', 'hbar', 'line', 'area', 'pie', 'donut', 'scatter', 'bub
 const TC_TYPES = ['number', 'text', 'date', 'bool'];
 // 색약에도 구분되는 여덟 색(Okabe-Ito 의 노랑을 뺀 여섯에 갈색과 남색을 더했다). 계열 차례로 쓰고 넘치면 돌려 쓴다
 const TC_COLORS = ['#0072B2', '#E69F00', '#009E73', '#D55E00', '#CC79A7', '#56B4E9', '#8C6D1F', '#332288'];
-// 그림의 크기. 화면은 이 비율로 늘이고 줄인다
+// 그림의 기본 크기. 저장하는 SVG 와 PNG, AI 가 보는 그림은 이 크기다. 화면은 차트 칸의 크기(opts.width, opts.height)로 그려
+// 글자가 늘거나 줄지 않는다. 이 크기에서는 눈금의 수와 배치가 크기를 받기 전과 같아 저장한 그림이 그대로다
 const TC_SIZE = { width: 800, height: 480 };
+// 받는 크기의 한도. 너무 작으면 그림 칸이 없어지고, 너무 크면 그릴 것이 쓸데없이 커진다
+const TC_SIZE_MIN = { width: 240, height: 160 };
+const TC_SIZE_MAX = { width: 4000, height: 3000 };
 // 한도. 논리의 검사와 화면이 같은 값을 쓴다. 그림 하나가 1MB(코어의 출력 한도) 안에 들고 QuickJS 에서 2초 안에 그려지도록 정했다(13절)
 const TC_LIMITS = {
   y: 8, // 차트 하나의 y 열
@@ -178,9 +182,10 @@ function tcDatePrecision(v) {
 
 /**
  * 날짜 축의 눈금. 범위에 맞는 단위(해, 달, 날, 시, 분)를 고른다. floor 는 데이터의 정밀도로, 그보다 잘게 나누지 않는다(달마다의 값에
- * 날짜 눈금을 긋지 않는다).
+ * 날짜 눈금을 긋지 않는다). most 는 바라는 눈금의 많은 쪽 수다(기본 8, 그림이 넓으면 늘린다).
  */
-function tcDateTicks(lo, hi, floor) {
+function tcDateTicks(lo, hi, floor, most) {
+  const n = most || 8;
   if (lo === hi) {
     lo -= 86400000;
     hi += 86400000;
@@ -193,14 +198,14 @@ function tcDateTicks(lo, hi, floor) {
   if (unit === 'year') {
     const [y0] = tcCivil(Math.floor(lo / day));
     const [y1] = tcCivil(Math.floor(hi / day));
-    const step = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].find((s) => (y1 - y0) / s <= 8) || 1000;
+    const step = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].find((s) => (y1 - y0) / s <= n) || 1000;
     for (let y = Math.ceil(y0 / step) * step; y <= y1 && ticks.length < 60; y += step) {
       const ms = tcDays(y, 1, 1) * day;
       if (ms >= lo && ms <= hi) ticks.push(ms);
     }
   } else if (unit === 'month') {
     const months = span / (30.44 * day);
-    const step = [1, 2, 3, 6, 12].find((s) => months / s <= 8) || 12;
+    const step = [1, 2, 3, 6, 12].find((s) => months / s <= n) || 12;
     const [y0, m0] = tcCivil(Math.floor(lo / day));
     let k = y0 * 12 + (m0 - 1);
     k = Math.ceil(k / step) * step;
@@ -211,13 +216,13 @@ function tcDateTicks(lo, hi, floor) {
     }
   } else if (unit === 'day') {
     const days = span / day;
-    const step = [1, 2, 7, 14, 28].find((s) => days / s <= 8) || Math.ceil(days / 8 / 28) * 28;
+    const step = [1, 2, 7, 14, 28].find((s) => days / s <= n) || Math.ceil(days / n / 28) * 28;
     const d0 = Math.ceil(lo / day);
     // 한 주 이상의 간격은 월요일에서 시작한다(1970-01-01 은 목요일이다)
     for (let d = step >= 7 ? d0 + ((4 - (d0 % 7) + 7) % 7) : d0; d * day <= hi && ticks.length < 60; d += step) ticks.push(d * day);
   } else {
     const hours = span / 3600000;
-    const stepMs = unit === 'hour' ? ([1, 2, 3, 6, 12, 24].find((s) => hours / s <= 8) || 24) * 3600000 : ([1, 5, 10, 15, 30, 60].find((s) => span / 60000 / s <= 8) || 60) * 60000;
+    const stepMs = unit === 'hour' ? ([1, 2, 3, 6, 12, 24].find((s) => hours / s <= n) || 24) * 3600000 : ([1, 5, 10, 15, 30, 60].find((s) => span / 60000 / s <= n) || 60) * 60000;
     for (let t = Math.ceil(lo / stepMs) * stepMs; t <= hi && ticks.length < 60; t += stepMs) ticks.push(t);
   }
   return { min: lo, max: hi, ticks, unit };
@@ -440,13 +445,17 @@ const tcColor = (chart, i) => {
  * 차트 하나의 요소 나무. 요소는 { n: 이름, a: 속성, c: 자식(요소나 글) } 이다. 계열마다 묶음(g, class "tc-series", data-series 는 계열의
  * 차례)을 두고 그 안의 막대, 점, 조각에 data-row(표의 행 번호)를 단다. 범례 항목은 class "tc-legend" 와 data-series(원과 도넛은 data-row)다.
  * 화면은 이것으로 고른 것을 알아낸다. 계열의 차례에서 계열 id 로는 돌려주는 series 로 바꾼다(속성에 긴 글을 되풀이하지 않으려는 것이다).
- * opts: note(그림 아래에 적는 줄, 예: 큰 데이터의 보이는 부분), background("white" 가 기본, "none" 은 투명).
+ * opts: note(그림 아래에 적는 줄, 예: 큰 데이터의 보이는 부분), background("white" 가 기본, "none" 은 투명), width 와 height(그림의
+ * 크기 px. 없으면 TC_SIZE 다. 화면은 차트 칸의 크기를 주어 글자가 늘거나 줄지 않게 한다). 눈금의 수는 크기에 맞춰 늘고 준다.
  * info 는 그린 것의 수와 그리지 않은 까닭이다(논리의 글과 화면이 쓴다).
  */
 function tcChartScene(chart, table, rows, opts) {
   const o = opts || {};
-  const W = TC_SIZE.width;
-  const H = TC_SIZE.height;
+  const size = (v, d, lo, hi) => (tcNum(v) === null ? d : Math.max(lo, Math.min(hi, Math.round(v))));
+  const W = size(o.width, TC_SIZE.width, TC_SIZE_MIN.width, TC_SIZE_MAX.width);
+  const H = size(o.height, TC_SIZE.height, TC_SIZE_MIN.height, TC_SIZE_MAX.height);
+  // 눈금의 수. 기본 크기에서는 예전의 수(값 축 5, 숫자 x 축 6, 날짜 축 8)와 같다
+  const ticksFor = (base, length, full, most) => Math.max(2, Math.min(most, Math.round((base * length) / full)));
   const data = tcSeries(chart, table, rows);
   const kids = [];
   const info = { marks: 0, capped: 0, skipped: data.skipped, repeats: data.repeats, droppedSeries: data.droppedSeries, droppedPoints: data.droppedPoints, problem: data.problem };
@@ -494,7 +503,9 @@ function tcChartScene(chart, table, rows, opts) {
   const showLegend = slices || data.series.length > 1;
   let legendW = 0;
   if (showLegend) {
-    const shown = legendItems.slice(0, TC_LIMITS.legend);
+    // 낮은 그림에서는 아래로 넘치지 않을 만큼만 적는다(기본 크기에서는 TC_LIMITS.legend 그대로다)
+    const room = Math.max(1, Math.floor((H - top - bottomNotes - 30) / 20));
+    const shown = legendItems.slice(0, Math.min(TC_LIMITS.legend, room));
     legendW = Math.min(190, Math.max(80, ...shown.map((it) => tcTextWidth(it.label, 12) + 30)));
     const g = [];
     shown.forEach((it, i) => {
@@ -591,7 +602,7 @@ function tcChartScene(chart, table, rows, opts) {
     vMin = Math.min(vMin, 0);
     vMax = Math.max(vMax, 0);
   }
-  const vt = tcNiceTicks(vMin, vMax, 5);
+  const vt = tcNiceTicks(vMin, vMax, horizontal ? ticksFor(5, W, TC_SIZE.width, 12) : ticksFor(5, H, TC_SIZE.height, 12));
   const compact = Math.max(Math.abs(vt.min), Math.abs(vt.max)) >= 1e6;
   const vLabel = (v) => tcFormat(v, { step: vt.step, compact });
   // 값 축의 범위. 0 에서 시작하지 않는 차트는 위아래를 조금 띄워 점이 가장자리에 붙지 않게 한다
@@ -611,10 +622,10 @@ function tcChartScene(chart, table, rows, opts) {
     }
     if (data.xType === 'date') {
       const pad = hi > lo ? (hi - lo) * 0.04 : 86400000;
-      const d = tcDateTicks(lo - pad, hi + pad, data.xPrecision);
+      const d = tcDateTicks(lo - pad, hi + pad, data.xPrecision, ticksFor(8, W, TC_SIZE.width, 16));
       xt = { min: d.min, max: d.max, ticks: d.ticks, label: (v) => tcDateText(v, d.unit) };
     } else {
-      const n = tcNiceTicks(lo, hi, 6);
+      const n = tcNiceTicks(lo, hi, ticksFor(6, W, TC_SIZE.width, 14));
       const cx = Math.max(Math.abs(n.min), Math.abs(n.max)) >= 1e6;
       const pad = (n.max - n.min) * 0.03;
       xt = { min: n.min - pad, max: n.max + pad, ticks: n.ticks, label: (v) => tcFormat(v, { step: n.step, compact: cx }) };

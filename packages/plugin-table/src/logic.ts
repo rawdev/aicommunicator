@@ -10,7 +10,7 @@
 // - readContent(state, { revision, view }): 글과 차트 그림, 또는 표의 행을 CSV 글로.
 import { boundAfterOrder, orderBetween, type CallContext, type Description, type PlanResult, type PluginLogic, type ProjectResult, type StateSnapshot, type Violation } from '@aic/plugin-sdk';
 import type { Change, ContentRef, PendingChange, RecordValue, Scope } from '@aic/protocol';
-import { TC_KINDS, TC_LIMITS, TC_SIZE, tcCellText, tcChartScene, tcFormat, tcSeries, tcSvgText, type Cell, type ChartKind, type TcColumn, type TcNode } from './chart.js';
+import { TC_KINDS, TC_LIMITS, TC_SIZE, tcCellText, tcChartScene, tcDateValue, tcFormat, tcSeries, tcSvgText, type Cell, type ChartKind, type ColumnType, type TcColumn, type TcNode } from './chart.js';
 import { cellOf, guessType, parseCsv } from './csv.ts';
 import { all, buildModel, byKey, chartC, keyOf, partDigest, rowsC, tableC, type ChartContent, type ChartNode, type Model, type PartNode, type RowsContent, type TableContent, type TableNode } from './model.ts';
 import { bytesText, chartLabel, chartLine, columnLabel, columnStats, countBudget, csvHead, csvRow, PREVIEW_ROWS, range, READ_HEAD, rowsCsv, shownLine, statsText, tableLabel, tableLines, type Star } from './read.ts';
@@ -45,7 +45,7 @@ import {
 } from './values.ts';
 
 export const PACKAGE_ID = 'aic.table';
-export const VERSION = '0.1.0';
+export const VERSION = '0.2.0';
 /** 플러그인 이름. manifest 의 title 과 같다. */
 export const TITLE = 'Table & Chart';
 export const SELECTION_FORMAT = 'aic.table/selection-1';
@@ -147,6 +147,31 @@ function afterRows(c: TableContent, count: number): string {
   if (c.source) notes.push(`If the shown part changed, update shown with source.set (now: ${q(c.source.shown)})`);
   return notes.join('. ');
 }
+
+// --- 정렬(rows.sort) ---
+// 사람은 화면에서 정렬하거나 거르지 않는다. 행의 차례를 바꾸는 것은 AI 의 일이다(rawdev 2026-12-05, table.md 13.2절).
+
+/**
+ * rows.sort 가 견주는 값. 묶음 g 는 0 이 열 종류에 맞는 값, 1 이 맞지 않는 값, 2 가 빈 칸(null 과 빈 글)이다. 1 과 2 는 어느 쪽으로
+ * 정렬해도 끝에 두고 표의 차례를 지킨다. 글은 localeCompare 를 쓰지 않고 글자 부호로 견준다(QuickJS 와 node 에서 같은 차례가 나온다).
+ */
+function rowSortValue(v: Cell, type: ColumnType): { g: 0 | 1 | 2; k: number | string } {
+  if (v === null || v === undefined || v === '') return { g: 2, k: 0 };
+  if (type === 'number') return typeof v === 'number' ? { g: 0, k: v } : { g: 1, k: 0 };
+  if (type === 'date') {
+    const ms = tcDateValue(v);
+    return ms === null ? { g: 1, k: 0 } : { g: 0, k: ms };
+  }
+  if (type === 'bool') return typeof v === 'boolean' ? { g: 0, k: v ? 1 : 0 } : { g: 1, k: 0 };
+  return { g: 0, k: tcCellText(v) };
+}
+const SORT_WORDS: Record<ColumnType, [string, string]> = {
+  number: ['from low to high', 'from high to low'],
+  date: ['from earliest to latest', 'from latest to earliest'],
+  text: ['from A to Z by character code', 'from Z to A by character code'],
+  bool: ['false first', 'true first'],
+};
+const NOT_TYPE: Record<ColumnType, string> = { number: 'not a number', date: 'not an ISO date', bool: 'not true or false', text: '' };
 
 // --- 차트 입력 ---
 
@@ -413,6 +438,42 @@ const OPERATIONS: Record<string, Handler> = {
     return { changes, summary: `Removed ${many(drop.size, 'row')} from table ${label(s, t.r.id)}. Rows after them move up. ${afterRows(t.c, rows.length)}` };
   },
 
+  'rows.sort': (s, input, id) => {
+    onlyKeys(input, ['table', 'column', 'desc'], 'rows.sort');
+    const t = tableNow(s, input.table as string);
+    const k = columnIndex(t.c.columns, input.column);
+    if (k < 0) throw new Reject('INVALID_INPUT', `column is the key of the column to sort by. Got: ${got(input.column)}. Columns: ${columnList(t.c.columns)}`);
+    if (input.desc !== undefined && typeof input.desc !== 'boolean') throw new Reject('INVALID_INPUT', `desc is true (high to low) or false (low to high, the default). Got: ${got(input.desc)}`);
+    const col = t.c.columns[k];
+    const desc = input.desc === true;
+    const how = `by ${columnLabel(col)} ${SORT_WORDS[col.type][desc ? 1 : 0]}`;
+    const n = t.rows.length;
+    if (n < 2) return { changes: [], summary: `Table ${label(s, t.r.id)} has ${many(n, 'row')}, so there is nothing to sort` };
+    // 값을 한 번만 구해 두고 견준다. 같은 값은 표의 차례(행 번호)로 두어, 엔진의 sort 가 안정적이지 않아도 결과가 같다
+    const keys = t.rows.map((r) => rowSortValue(r[k] ?? null, col.type));
+    const sign = desc ? -1 : 1;
+    const order = range(0, n).sort((a, b) => {
+      const x = keys[a];
+      const y = keys[b];
+      if (x.g !== y.g) return x.g - y.g;
+      if (x.g === 0 && x.k !== y.k) return (x.k < y.k ? -1 : 1) * sign;
+      return a - b;
+    });
+    let moved = 0;
+    for (let i = 0; i < n; i += 1) if (order[i] !== i) moved += 1;
+    const bad = keys.filter((x) => x.g === 1).length;
+    const empty = keys.filter((x) => x.g === 2).length;
+    const tail = [bad ? `${many(bad, 'value')} that ${bad === 1 ? 'is' : 'are'} ${NOT_TYPE[col.type]}` : '', empty ? many(empty, 'empty cell') : ''].filter(Boolean);
+    const end = tail.length ? `. ${tail.join(' and ')} ${bad + empty === 1 ? 'stays' : 'stay'} at the end in table order` : '';
+    if (!moved) return { changes: [], summary: `The rows of table ${label(s, t.r.id)} are already sorted ${how}${end}. Nothing changed` };
+    // 바뀐 조각만 다시 쓴다(행 객체가 같은 자리에 그대로인 조각은 partChanges 가 건너뛴다)
+    const changes = partChanges(t.r.id, t.parts, order.map((i) => t.rows[i]), t.c.columns.length, id, 0);
+    return {
+      changes,
+      summary: `Sorted the rows of table ${label(s, t.r.id)} ${how}: ${many(moved, 'row')} moved${end}. Row numbers changed, so use the new numbers in rows.update and rows.remove${t.c.csv ? '. The CSV file the person saved is now out of date; they can save it again on the screen' : ''}`,
+    };
+  },
+
   'source.set': (s, input, _id, ctx) => {
     onlyKeys(input, ['table', 'file', 'rows', 'shown'], 'source.set');
     const t = tableNow(s, input.table as string);
@@ -463,7 +524,8 @@ const OPERATIONS: Record<string, Handler> = {
     const where = chartOrder(s, input.after);
     const base: ChartContent = { name: '', table: t.id, kind: 'bar', x: '', y: [], group: null, size: null, stacked: false, title: null, xLabel: null, yLabel: null, colors: null, order: where.order };
     const c = chartInput(input, columns, ctx, base);
-    if (!c.name) c.name = defaultName(c, columns);
+    // 이름이 없으면 제목을, 제목도 없으면 열에서 만든 이름을 쓴다(목록에 제목이 보이게, rawdev 2026-12-05)
+    if (!c.name) c.name = c.title ?? defaultName(c, columns);
     return { changes: [{ id: id(0), type: 'chart', prefix: 'ch', after: c }], summary: `Added ${c.kind} chart ${q(c.name)} of table ${label(s, t.id)} ${where.where}` };
   },
 
@@ -474,7 +536,12 @@ const OPERATIONS: Record<string, Handler> = {
     if (Object.keys(input).length === 1) throw new Reject('INVALID_INPUT', `Give at least one field to change: table, ${CHART_FIELDS.join(', ')}`);
     const t = input.table === undefined ? need(s, old.table, 'table', 'table of the chart') : need(s, input.table, 'table', 'table');
     const c = chartInput(input, tableC(t).columns, ctx, { ...old, table: t.id });
-    return { changes: [{ id: r.id, type: 'chart', after: c }], summary: `Changed chart ${label(s, r.id)}: ${Object.keys(input).filter((k) => k !== 'chart').join(', ')}` };
+    // 이름을 AI 가 따로 정하지 않았으면(제목이거나 열에서 만든 이름이면) 새 제목을 따른다. 제목을 지우면 열에서 만든 이름이다
+    const was = s.records[old.table];
+    const derived = old.name === old.title || (was?.type === 'table' && old.name === defaultName(old, tableC(was).columns));
+    if (input.title !== undefined && input.name === undefined && derived) c.name = c.title ?? defaultName(c, tableC(t).columns);
+    const renamed = c.name !== old.name ? ` (now named ${q(c.name)})` : '';
+    return { changes: [{ id: r.id, type: 'chart', after: c }], summary: `Changed chart ${label(s, r.id)}: ${Object.keys(input).filter((k) => k !== 'chart').join(', ')}${renamed}` };
   },
 
   'chart.order': (s, input) => {
@@ -652,8 +719,10 @@ function project(s: S, scope: Scope | null, mine: PendingChange[]): ProjectResul
 /**
  * 화면이 만드는 선택 내용. 호스트와 코어는 뜻을 읽지 않고 보관한다. row 는 표에 넣은 행의 차례(0부터)다. 빈 칸은 뺀다.
  * - table: 고른 곳의 표. 언제나 있다. chart: 고른 차트. cells: 고른 셀. rows: 고른 행. columns: 고른 열(key).
- * - series: 고른 계열(범례). marks: 차트에서 고른 막대, 점, 조각. view: 사람이 화면에서 정렬하고 거른 상태(보기만 바뀐 것).
+ * - series: 고른 계열(범례). marks: 차트에서 고른 막대, 점, 조각.
+ * 0.2.0 부터 사람은 Ctrl(맥은 Cmd)을 누르고 여러 종류를 함께 고른다. 그래서 위 목록이 한 선택에 함께 올 수 있다.
  * 다른 플러그인처럼 format 칸으로 와도 받는다. rev 와 labels(그때의 이름, 지워진 것을 적을 때)는 있어도 된다.
+ * 0.1.0 화면이 보내던 view(사람의 정렬과 거르기)는 없어졌다. 남은 선택에 있어도 오류로 하지 않고 읽지 않는다.
  */
 export interface TableSelection {
   kind?: typeof SELECTION_FORMAT;
@@ -666,7 +735,6 @@ export interface TableSelection {
   columns?: string[];
   series?: string[];
   marks?: Array<{ series: string; row: number }>;
-  view?: { sort?: { column: string; desc?: boolean }; filter?: string };
   labels?: Record<string, string>;
 }
 
@@ -685,12 +753,6 @@ export function selectionProblem(v: unknown): string | null {
   if (!strList(x.columns)) return 'columns of a selection is a list of column keys';
   if (!strList(x.series)) return 'series of a selection is a list of series ids';
   if (x.marks !== undefined && !(Array.isArray(x.marks) && x.marks.length <= MAX_SELECTED && x.marks.every((p) => isObject(p) && typeof p.series === 'string' && isRow(p.row)))) return 'marks of a selection is a list of { series, row }';
-  if (x.view !== undefined) {
-    if (!isObject(x.view)) return 'view of a selection is { sort, filter }';
-    const sort = x.view.sort;
-    if (sort !== undefined && !(isObject(sort) && typeof sort.column === 'string' && (sort.desc === undefined || typeof sort.desc === 'boolean'))) return 'view.sort of a selection is { column, desc }';
-    if (x.view.filter !== undefined && typeof x.view.filter !== 'string') return 'view.filter of a selection is text';
-  }
   if (x.labels !== undefined && !isObject(x.labels)) return 'labels of a selection is an object from id to text';
   return null;
 }
@@ -721,12 +783,19 @@ function describeSelection(s: S, input: { selection: unknown; redrawn?: unknown;
   lines.push(`Selected in table ${tableLabel(t)} (${many(t.rows.length, 'row')}, columns ${cols.map((c) => c.key).join(', ')}).`);
   const shown = shownLine(t);
   if (shown) lines.push(`The table holds only part of the whole data (${shown}; whole data in ${t.c.source!.file}). The rows below are rows of that part.`);
-  const view = sel.view;
-  if (view && (view.sort || view.filter)) {
-    const how: string[] = [];
-    if (view.sort) how.push(`sorted by ${view.sort.column} ${view.sort.desc ? 'from high to low' : 'from low to high'}`);
-    if (view.filter) how.push(`filtered to rows with ${q(view.filter)}`);
-    lines.push(`On the screen the person had ${how.join(' and ')}. That changes only their view. Row numbers here are table rows (from 0), not screen positions.`);
+  // 여러 종류를 함께 골랐으면 먼저 무엇을 골랐는지 한 줄로 알린다(사람은 Ctrl 로 셀, 행, 열, 막대, 계열을 섞어 고른다)
+  const selChart = sel.chart ? m.chartById.get(sel.chart) : undefined;
+  const markWord = !selChart ? 'mark' : selChart.c.kind === 'pie' || selChart.c.kind === 'donut' ? 'slice' : selChart.c.kind === 'bar' || selChart.c.kind === 'hbar' ? 'bar' : 'point';
+  const parts = [
+    [sel.cells?.length ?? 0, 'cell'],
+    [new Set(sel.rows ?? []).size, 'row'],
+    [sel.columns?.length ?? 0, 'column'],
+    [sel.marks?.length ?? 0, markWord],
+    [sel.series?.length ?? 0, 'series'],
+  ].filter(([n]) => (n as number) > 0) as Array<[number, string]>;
+  if (parts.length > 1) {
+    const words = parts.map(([n, w]) => many(n, w, w === 'series' ? w : `${w}s`));
+    lines.push(`The person selected several things together: ${words.join(', ')}. Each part is below; read them together.`);
   }
   const missingRows: number[] = [];
   const rowOk = (i: number) => {
@@ -818,7 +887,7 @@ function describeSelection(s: S, input: { selection: unknown; redrawn?: unknown;
   }
   if (missingRows.length) lines.push(`Rows ${missingRows.slice(0, 10).join(', ')}${missingRows.length > 10 ? ' and more' : ''} no longer exist (the table has ${many(t.rows.length, 'row')} now).`);
   if (!cells.length && !rows.length && !(sel.columns ?? []).length && !sel.chart) lines.push('The person selected the whole table.');
-  lines.push('Change the table with rows.update, rows.set or table.set, and the chart with chart.set. The person cannot edit cells on the screen.');
+  lines.push('Change the table with rows.update, rows.set or table.set, sort it with rows.sort, and the chart with chart.set. The person cannot edit, sort or filter on the screen; row numbers are table rows from 0.');
   return { text: lines.join('\n'), targets, gone };
 }
 
@@ -1024,13 +1093,13 @@ function readContent(s: S, req: { revision?: string; view?: Record<string, unkno
 // --- 안내 ---
 
 const AI_GUIDE = [
-  'This screen shows data tables and charts drawn from them, so you and the person look at the same numbers. You make the tables and charts; the person looks, sorts and filters their own view, selects cells, rows, columns, bars, points, slices or series, and sends them to you with a few words. The person does not edit cells. A table (tb plus a number) has columns (key, name, type number, text, date or bool, optional unit) and rows. A chart (ch plus a number) draws one table: kind, x, y and optionally group, size and stacked.',
-  `Put data in with table.add (columns and rows; a row is a list of values in column order or an object with column keys) or table.csv (CSV text with a header line; column types are guessed from the values and you can override them). Change rows with rows.set (all rows), rows.append, rows.update (some cells) and rows.remove. Dates are ISO 8601 text (2026-03, 2026-03-05, 2026-03-05T14:30). A value that does not match its column type is kept and marked, so fix it if it is wrong. The screen shows the rows in the order you give, so sort them the way they should be read.`,
+  'This screen shows data tables and charts drawn from them, so you and the person look at the same numbers. You make the tables and charts and decide how they look; the person looks, selects cells, rows, columns, bars, points, slices or series (several at once and of different kinds together), and sends them to you with a few words. The person does not edit, sort or filter on the screen. A table (tb plus a number) has columns (key, name, type number, text, date or bool, optional unit) and rows. A chart (ch plus a number) draws one table: kind, x, y and optionally group, size and stacked.',
+  `Put data in with table.add (columns and rows; a row is a list of values in column order or an object with column keys) or table.csv (CSV text with a header line; column types are guessed from the values and you can override them). Change rows with rows.set (all rows), rows.append, rows.update (some cells) and rows.remove. Dates are ISO 8601 text (2026-03, 2026-03-05, 2026-03-05T14:30). A value that does not match its column type is kept and marked, so fix it if it is wrong. The screen shows the rows in the order you give, so sort them the way they should be read: rows.sort { table, column, desc } sorts the rows by one column (numbers as numbers, dates as dates, text by character code; values that do not match the column type and empty cells go last). Sorting is stable, so to sort by two columns sort by the second one first. Row numbers change after sorting. Filtering is your job too: when the person wants to see only some rows, choose those rows and put them in the table with rows.set, or keep the whole data in a file with source.set and show the matching part.`,
   `Limits: ${num(MAX_ROWS)} rows per table, ${num(MAX_COLUMNS)} columns per table, ${num(MAX_CELLS)} cells (rows times columns) on the screen, ${MAX_TABLES} tables and ${MAX_CHARTS} charts. For larger data, keep the whole data as a CSV file and show a part: write the file inside this screen's folder (screen_folder.full_path of this screen in describe_document; create the folder if needed, never a temp folder), add it with add_file, choose the part to show in the way that fits the question (the first rows, every n-th row, a random sample, the rows that match a condition, the top rows by some value, totals per group, or anything else), put those rows in the table, and send source.set { table, file, rows: <rows in the whole file>, shown: "<how you chose, in plain English, such as every 1,000th row>" }. The screen then says "Showing 2,340 of 2,340,112 rows: every 1,000th row" above the table and under its charts, and the person can save the whole file from the screen. When the add_file answer has full_path, tell the person that path. If you cannot write files (no shell), show the first rows and say so in shown.`,
   'To chart data from another screen (for example the results of a query), move the values here as rows or CSV when they are small. If that screen added the data to the work as a CSV file, give that file id to source.set and put a chosen part of it in the table. Screens do not exchange data by themselves.',
   'Charts: bar (vertical bars) and hbar (horizontal bars) for comparing categories; line and area for change over time or order (x is a date or number column, or text in row order); pie and donut for parts of a whole (x names the slices, one y column with positive values); scatter (x and y are number or date columns) and bubble (plus size, a number column). y can be several number columns, one series each. group splits rows into one series per value of a text column (put the categories in x and one row per x and group value; rows that repeat an x value in the same series are not drawn, so add them up first). stacked stacks bars and areas. Up to 8 series colors are colorblind-safe; give colors only when the person asks. The chart draws the values as they are: make totals, bins or averages as rows yourself.',
   'How to read this screen. read_concept is the main way and costs little: every table with its columns, the count, range, sum and mean of each number column, the most common values of text columns, the first 20 rows, and every chart with what it draws and what it could not draw. Read more rows as CSV with read_content and the view { "table": "tb1", "offset": 0, "limit": 500 }. Use read_image with the view { "chart": "ch1" } only when you need to see how a chart looks (crowded labels, a wrong kind of chart), or read_content without a view for all text and the charts together. Do not read a picture after every change.',
-  'When the person says "this", "these" or "here", call read_selection first. It gives the selected cells and rows with their values, sums and ranges of the selected columns, and the x and y of the selected bars or points. Sorting and filtering on the screen change only the person\'s view; row numbers are always table rows from 0.',
+  'When the person says "this", "these" or "here", call read_selection first. It gives the selected cells and rows with their values, sums and ranges of the selected columns, and the x and y of the selected bars or points. One selection can hold several parts together (for example some cells, two bars and a row); read all of them. Row numbers are always table rows from 0.',
   'The person saves files on the screen: a table as CSV (UTF-8 with BOM, opens in spreadsheet programs) and a chart as SVG or PNG. They go into this screen\'s folder in the work folder. csv.set is for the screen: it links the CSV it made. read_concept says whether that CSV is up to date with the table.',
   'Write table names, column names, chart names and titles in the language the person uses. Keep column keys short and in English letters.',
 ].join(' ');
@@ -1045,7 +1114,7 @@ const CHART_INPUT: Record<string, string> = {
   group: 'a column key whose values split the rows into series (one per value). Not for pie and donut. null to remove',
   size: 'bubble only: a number column key for the size of each bubble',
   stacked: 'true stacks the series (bar, hbar, area). false if left out',
-  name: `the chart's name in the list, up to ${MAX_NAME} characters. Made from the columns if left out`,
+  name: `the chart's name in the list, up to ${MAX_NAME} characters. The title if left out, or made from the columns when there is no title`,
   title: 'the title drawn above the chart. The name if left out or null',
   xLabel: 'the label under the x axis. None if left out or null',
   yLabel: 'the label beside the value axis. None if left out or null',
@@ -1089,6 +1158,12 @@ const DESCRIPTION: Description & { views: typeof VIEWS } = {
     { op: 'rows.append', input: { table: 'table id', rows: 'rows to add at the end, like rows of rows.set', csv: 'or CSV text with a header line' }, summary: 'Adds rows at the end of a table', example: [{ op: 'rows.append', input: { table: 'tb1', rows: [{ month: '2026-04', region: 'North', sales: 160 }] } }] },
     { op: 'rows.update', input: { table: 'table id', cells: `a list of up to ${num(MAX_UPDATES)} items { "row": row number from 0, "column": column key, "value": new value or null }` }, summary: 'Changes some cells', example: [{ op: 'rows.update', input: { table: 'tb1', cells: [{ row: 2, column: 'sales', value: 155 }] } }] },
     { op: 'rows.remove', input: { table: 'table id', rows: 'a list of row numbers (from 0)', from: 'or the first row to remove', to: 'and the last row to remove (included). The last row if left out' }, summary: 'Removes rows. The rows after them move up', example: [{ op: 'rows.remove', input: { table: 'tb1', rows: [0, 3] } }] },
+    {
+      op: 'rows.sort',
+      input: { table: 'table id', column: 'the column key to sort by', desc: 'true sorts from high to low (latest first, Z to A). From low to high if left out' },
+      summary: 'Sorts the rows of a table by one column: numbers as numbers, dates as dates, text by character code. Values that do not match the column type and empty cells go last either way. The sort is stable, so rows with the same value keep their order; to sort by two columns, sort by the second one first. Row numbers change',
+      example: [{ op: 'rows.sort', input: { table: 'tb1', column: 'sales', desc: true } }],
+    },
     {
       op: 'source.set',
       input: { table: 'table id', file: 'the work file id of the whole data as CSV (from add_file, or a CSV file another screen added)', rows: 'the number of data rows in the whole file, without the header', shown: `how you chose the rows in the table, in plain English, up to ${MAX_SHOWN} characters, such as "every 1,000th row" or "the 50 regions with the highest sales"` },

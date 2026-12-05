@@ -157,6 +157,18 @@ const frame = (expr) => inFrame((f) => /\/plugin\/aic\.table\/ui\//.test(f.url),
 const framePos = () => main(`(() => { const b = document.getElementById('view').getBoundingClientRect(); return { x: b.left, y: b.top }; })()`);
 const mouse = (type, p, modifiers = 0) => send('Input.dispatchMouseEvent', { type, x: p.x, y: p.y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1, modifiers });
 async function clickAt(q, modifiers = 0) { await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: q.x, y: q.y, buttons: 0 }); await mouse('mousePressed', q, modifiers); await mouse('mouseReleased', q, modifiers); await sleep(150); }
+// CDP 의 modifiers 값(Alt 1, Ctrl 2, Meta 4, Shift 8)
+const CTRL = 2;
+const SHIFT = 8;
+/** from 에서 눌러 왼쪽 버튼을 누른 채 to 까지 옮긴 뒤 놓는다. */
+async function dragAt(from, to, modifiers = 0) {
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x, y: from.y, buttons: 0, modifiers });
+  await mouse('mousePressed', from, modifiers);
+  await mouse('mouseMoved', { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 }, modifiers);
+  await mouse('mouseMoved', to, modifiers);
+  await mouse('mouseReleased', to, modifiers);
+  await sleep(150);
+}
 /** 플러그인 화면 안의 요소에서 가로 비율 at, 세로 비율 v 의 곳(창의 위치). */
 async function pluginPoint(selectorExpr, what, at = 0.5, v = 0.5) {
   const b = await waitFor(() => frame(`(() => { const b = ${selectorExpr}; if (!b || b.disabled || b.hidden) return null; b.scrollIntoView({ block: 'nearest' }); const r = b.getBoundingClientRect(); return r.width > 0 ? { x: r.left + r.width * ${at}, y: r.top + r.height * ${v} } : null; })()`), what);
@@ -170,8 +182,32 @@ const talkText = () => frame(`document.getElementById('talkBar').hidden ? '' : d
 const toastText = () => frame(`document.getElementById('toast').hidden ? '' : document.getElementById('toast').textContent`);
 const drawnRev = () => main('drawnRev');
 const waitDrawn = async (rev) => waitFor(async () => (await drawnRev()) === rev && (await main(`renderedRevs.has(${JSON.stringify(rev)})`)), `화면이 ${rev} 를 그림`, 15000);
-/** 보이는 행(가상 스크롤의 빈 행은 뺀다)의 표 행 번호. */
-const visibleRows = () => frame(`[...document.querySelectorAll('#tbody tr[data-row]')].map((tr) => Number(tr.getAttribute('data-row')))`);
+// 표와 차트에서 누를 것
+const cellQ = (r, c) => `document.querySelector('#tbody tr[data-row="${r}"] td[data-c="${c}"]')`;
+const rowQ = (r) => `document.querySelector('#tbody tr[data-row="${r}"] th.rh')`;
+const markQ = (si, r) => `document.querySelector('#chartBox svg g.tc-series[data-series="${si}"] [data-row="${r}"]')`;
+const legendQ = (si) => `document.querySelector('#chartBox svg g.tc-legend[data-series="${si}"]')`;
+/**
+ * 표와 차트의 표시. cells 는 "행:열 차례", rows 는 고른 행, marked 는 차트에서 고른 것의 행, marks 는 표시된 막대와 점("계열:행"),
+ * series 는 표시된 범례(계열의 차례)다.
+ */
+const lit = async () => JSON.parse(await frame(`JSON.stringify({
+  cells: [...document.querySelectorAll('#tbody td.c.on')].map((td) => td.closest('tr').getAttribute('data-row') + ':' + td.getAttribute('data-c')),
+  rows: [...document.querySelectorAll('#tbody tr.on')].map((tr) => tr.getAttribute('data-row')),
+  marked: [...document.querySelectorAll('#tbody tr.marked')].map((tr) => tr.getAttribute('data-row')),
+  marks: [...document.querySelectorAll('#chartBox svg g.tc-series [data-row].tc-on')].map((n) => n.closest('g.tc-series').getAttribute('data-series') + ':' + n.getAttribute('data-row')),
+  series: [...document.querySelectorAll('#chartBox svg g.tc-legend.tc-on')].map((n) => n.getAttribute('data-series')),
+})`));
+/** 보내는 칸에 part 가 나올 때까지 기다린다. 끝나면 그때의 보내는 칸과 표시를 함께 알린다. */
+async function waitTalk(part, what) {
+  try {
+    return await waitFor(async () => { const x = await talkText(); return x.includes(part) ? x : null; }, what);
+  } catch (e) {
+    throw new Error(`${e.message}. 보내는 칸: ${JSON.stringify(await talkText())}, 표시: ${JSON.stringify(await lit())}`);
+  }
+}
+/** 고르기만 한 것(아직 보내지 않은 것)을 AI 가 읽은 글이 re 에 맞을 때까지 기다린다. */
+const pickRead = (re, what) => waitFor(async () => { const x = await readSelection(); return x.includes(PICK_LABEL) && re.test(x) ? x : null; }, what);
 const shot = async (name) => {
   if (!shots) return;
   fs.mkdirSync(shots, { recursive: true });
@@ -229,17 +265,20 @@ await step('화면이 뜬다: 작업 폴더 창 없이(workFolder 를 적지 않
   await waitFor(() => frame(`!document.getElementById('main').hidden && document.querySelectorAll('#tbody tr[data-row]').length === 4`), '표의 행', 20000);
   assert.equal(await main(`document.querySelector('[data-folder-required]') !== null`), false, '작업 폴더 창이 뜨지 않는다');
   await waitDrawn(await latest());
-  assert.deepEqual(await frame(`[...document.querySelectorAll('#list .pick')].map((b) => b.textContent)`), ['Sales by region', 'Sales by Region']);
+  // AI 가 제목만 주면 목록의 차트 이름도 그 제목이다(0.2.0)
+  assert.deepEqual(await frame(`[...document.querySelectorAll('#list .pick')].map((b) => b.textContent)`), ['Sales by region', 'Sales by region']);
   assert.equal(await frame(`document.querySelector('#list h2').textContent`), '1 table');
   const drawn = await frame(`(() => ({ bars: [...document.querySelectorAll('#chartBox svg g.tc-series [data-row]')].map((n) => n.tagName + n.getAttribute('data-row')), title: document.querySelector('#chartBox svg').getAttribute('aria-label'), cells: [...document.querySelectorAll('#tbody tr[data-row="3"] td')].map((td) => td.textContent), head: document.getElementById('tableHead').innerText }))()`);
   assert.deepEqual(drawn.bars, ['rect0', 'rect1', 'rect2', 'rect3'], JSON.stringify(drawn));
-  assert.equal(drawn.title, 'Sales by Region (ch1), bar chart');
+  assert.equal(drawn.title, 'Sales by region (ch1), bar chart');
   assert.deepEqual(drawn.cells, ['West, coast', '70', '5']);
   assert.match(drawn.head, /Sales by region\s+tb1\s+4 rows/);
   assert.match(drawn.head, /Note: Numbers for the check/);
   const bar = await frame(`(() => { const b = document.getElementById('bar').getBoundingClientRect(); return { h: Math.round(b.height), icons: [...document.querySelectorAll('#bar button.icon')].filter((x) => !x.hidden).map((x) => ({ label: x.getAttribute('aria-label'), title: x.getAttribute('title'), w: Math.round(x.getBoundingClientRect().width) })) }; })()`);
   assert.ok(bar.h <= 40, `위쪽 줄 높이 ${bar.h}`);
-  assert.deepEqual(bar.icons.map((x) => x.label), ['Table and chart list', 'Layout', 'Filter rows', 'Save CSV', 'Save chart', 'How to use']);
+  // 사람의 정렬과 거르기는 0.2.0 에서 없앴다(AI 의 일이다)
+  assert.deepEqual(bar.icons.map((x) => x.label), ['Table and chart list', 'Layout', 'Save CSV', 'Save chart', 'How to use']);
+  assert.equal(await frame(`document.querySelectorAll('#thead button, #filterBar').length`), 0, '열 머리에 정렬 버튼이 없고 거르는 줄이 없다');
   assert.ok(bar.icons.every((x) => x.title && x.w <= 32), JSON.stringify(bar.icons));
   await shot('table-start.png');
 });
@@ -265,7 +304,7 @@ await step('셀을 누르면 보내는 칸이 뜨고, 차트의 그 행 막대�
 
 await step('차트의 막대를 누르면 그 막대를 고르고 표에서 그 행이 표시되며, 보내면 AI 가 막대의 x 와 y 를 읽는다', async () => {
   await clickAt(await pluginPoint(`document.querySelector('#chartBox svg g.tc-series rect[data-row="0"]')`, 'North 의 막대', 0.5, 0.6));
-  await waitFor(async () => (await talkText()).includes('Sales, North: 120 in Sales by Region'), '보내는 칸에 고른 막대');
+  await waitFor(async () => (await talkText()).includes('Sales, North: 120 in Sales by region'), '보내는 칸에 고른 막대');
   assert.deepEqual(await frame(`[...document.querySelectorAll('#tbody tr.marked')].map((tr) => tr.getAttribute('data-row'))`), ['0'], '표에서 그 행이 표시된다');
   await clickButton('Send to AI');
   const sel = await waitFor(async () => { const x = await currentSelection(); return x && x.payload.marks ? x : null; }, '막대의 선택');
@@ -275,17 +314,104 @@ await step('차트의 막대를 누르면 그 막대를 고르고 표에서 그 
   await shot('table-mark.png');
 });
 
-await step('열 머리의 정렬 아이콘은 보기만 바꾼다: 작은 것부터, 큰 것부터, 표의 차례로 돌고 작업의 revision 은 그대로다', async () => {
-  const rev = await latest();
-  const sortBtn = `document.querySelector('#thead button.sort[data-key="sales"]')`;
-  await clickAt(await pluginPoint(sortBtn, 'Sales 의 정렬'));
-  await waitFor(async () => JSON.stringify(await visibleRows()) === '[3,1,0,2]', '작은 것부터');
-  await clickAt(await pluginPoint(sortBtn, 'Sales 의 정렬'));
-  await waitFor(async () => JSON.stringify(await visibleRows()) === '[2,0,1,3]', '큰 것부터');
-  assert.match(await frame(`document.getElementById('tableHead').innerText`), /sorted by Sales, high to low/);
-  await clickAt(await pluginPoint(sortBtn, 'Sales 의 정렬'));
-  await waitFor(async () => JSON.stringify(await visibleRows()) === '[0,1,2,3]', '표의 차례');
-  assert.equal(await latest(), rev, '정렬은 조작을 보내지 않는다');
+// 0.1.0 의 "열 머리의 정렬 아이콘" 단계는 0.2.0 에서 사람의 정렬을 없애며 아래 고르기 단계들로 바꿨다(정렬은 AI 의 rows.sort 다)
+await step('셀을 끌면 범위를 고르고(6칸), Ctrl 을 누른 채 끌면 범위를 더하며, 고른 칸을 Ctrl 로 다시 누르면 뺀다. 차트에서 그 행의 막대가 함께 표시되고 AI 가 고른 셀을 읽는다', async () => {
+  // 앞 단계의 보내는 칸이 떠 있는 채로 끈다. 끄는 동안 그 칸이 숨거나 바뀌면 표가 움직여 끝 칸이 어긋난다(이 검사가 처음 찾은 문제다)
+  assert.equal(await frame(`!document.getElementById('talkBar').hidden`), true, '앞 단계의 보내는 칸이 떠 있다');
+  await dragAt(await pluginPoint(cellQ(0, 1), 'North 의 Sales 칸'), await pluginPoint(cellQ(2, 2), 'East 의 Units 칸'));
+  await waitTalk('Selected: 6 cells of Sales by region', '보내는 칸에 6칸');
+  let s = await lit();
+  assert.deepEqual(s.cells, ['0:1', '0:2', '1:1', '1:2', '2:1', '2:2']);
+  assert.deepEqual(s.marks, ['0:0', '0:1', '0:2'], '차트에서 그 행의 막대가 표시된다');
+  await dragAt(await pluginPoint(cellQ(3, 0), 'West 의 Region 칸'), await pluginPoint(cellQ(3, 2), 'West 의 Units 칸'), CTRL);
+  await waitTalk('Selected: 9 cells of Sales by region', 'Ctrl 로 끌어 더한 9칸');
+  assert.deepEqual((await lit()).marks, ['0:0', '0:1', '0:2', '0:3']);
+  await clickAt(await pluginPoint(cellQ(1, 1), 'South 의 Sales 칸'), CTRL);
+  await waitTalk('Selected: 8 cells of Sales by region', 'Ctrl 로 눌러 뺀 8칸');
+  s = await lit();
+  assert.deepEqual(s.cells, ['0:1', '0:2', '1:2', '2:1', '2:2', '3:0', '3:1', '3:2']);
+  const text = await pickRead(/Selected 8 cells:/, '고른 8칸을 읽음');
+  assert.match(text, /- row 3, region "Region": "West, coast"/);
+  assert.doesNotMatch(text, /- row 1, sales/, 'Ctrl 로 뺀 칸은 없다');
+});
+
+await step('두 계열의 막대 차트에서 다른 계열의 막대를 Ctrl 로 눌러 함께 고르면 보내는 칸에 막대 2개가 나오고 표에서 두 행이 표시되며, AI 가 두 막대를 읽는다', async () => {
+  await aiApply([{ op: 'chart.add', input: { table: 'tb1', kind: 'bar', x: 'region', y: ['sales', 'units'], title: 'Sales and units' } }]);
+  await waitDrawn(await latest());
+  await clickAt(await pluginPoint(`document.querySelector('#list .pick[data-chart="ch2"]')`, '목록의 Sales and units'));
+  await waitFor(() => frame(`document.querySelector('#chartBox svg')?.getAttribute('aria-label') === 'Sales and units (ch2), bar chart'`), '두 계열의 차트를 엶');
+  await clickAt(await pluginPoint(markQ(0, 0), 'Sales 계열의 North 막대', 0.5, 0.6));
+  await clickAt(await pluginPoint(markQ(1, 2), 'Units 계열의 East 막대', 0.5, 0.6), CTRL);
+  await waitTalk('Selected: 2 bars in Sales and units', '보내는 칸에 막대 2개');
+  const s = await lit();
+  assert.deepEqual([s.marks, s.marked], [['0:0', '1:2'], ['0', '2']]);
+  const text = await pickRead(/- bar of series "Units": x "East", y 12 \(row 2\)/, '두 막대를 읽음');
+  assert.match(text, /- bar of series "Sales": x "North", y 120 \(row 0\)\n- bar of series "Units": x "East", y 12 \(row 2\)/);
+});
+
+await step('행 번호를 누르고 Shift 를 누른 채 다른 행 번호를 누르면 그 사이의 행을 모두 고르고, 차트에서 그 행의 막대가 계열마다 표시된다', async () => {
+  await clickAt(await pluginPoint(rowQ(1), '행 번호 1'));
+  await clickAt(await pluginPoint(rowQ(3), '행 번호 3'), SHIFT);
+  await waitTalk('Selected: 3 rows of Sales by region', '보내는 칸에 행 3개');
+  const s = await lit();
+  assert.deepEqual([s.rows, s.cells, s.marks], [['1', '2', '3'], [], ['0:1', '0:2', '0:3', '1:1', '1:2', '1:3']]);
+  await pickRead(/Selected 3 rows:\n#,region,sales,units\n1,South,90,8\n2,East,150,12\n3,"West, coast",70,5/, '세 행을 읽음');
+});
+
+await step('범례를 누르면 그 계열을 고르고, Ctrl 을 누른 채 다른 범례를 누르면 더하며, 고른 범례를 Ctrl 로 다시 누르면 뺀다. 표에서는 그 계열의 행이 표시된다', async () => {
+  await clickAt(await pluginPoint(legendQ(0), 'Sales 의 범례'));
+  await waitTalk('Selected: series Sales in Sales and units', '보내는 칸에 계열 하나');
+  await clickAt(await pluginPoint(legendQ(1), 'Units 의 범례'), CTRL);
+  await waitTalk('Selected: 2 series in Sales and units', '보내는 칸에 계열 둘');
+  const s = await lit();
+  assert.deepEqual([s.series, s.marked, s.rows], [['0', '1'], ['0', '1', '2', '3'], []]);
+  await pickRead(/- series "Sales" \(column sales\): 4 points[^\n]*\n- series "Units" \(column units\): 4 points/, '두 계열을 읽음');
+  await clickAt(await pluginPoint(legendQ(0), 'Sales 의 범례'), CTRL);
+  await waitTalk('Selected: series Units in Sales and units', 'Ctrl 로 뺀 뒤 계열 하나');
+  assert.deepEqual((await lit()).series, ['1']);
+});
+
+await step('여러 종류를 함께 골라 말과 함께 보낸다: 셀을 누르고 Ctrl 로 막대와 행 번호를 더하면 보내는 칸에 종류마다의 수가 나오고, 코어에 보관된 선택에 셀, 행, 막대가 함께 있으며, AI 가 말과 모든 부분을 읽는다', async () => {
+  await clickAt(await pluginPoint(cellQ(0, 1), 'North 의 Sales 칸'));
+  await clickAt(await pluginPoint(markQ(1, 2), 'Units 계열의 East 막대', 0.5, 0.6), CTRL);
+  await clickAt(await pluginPoint(rowQ(3), '행 번호 3'), CTRL);
+  await waitTalk('Selected: 1 cell, 1 row of Sales by region, 1 bar in Sales and units', '보내는 칸에 세 종류');
+  const s = await lit();
+  // 셀(Sales 열)은 Sales 계열의 그 행만, 행은 그 행의 모든 막대, 막대는 그 막대를 표시한다
+  assert.deepEqual([s.cells, s.rows, s.marks, s.marked], [['0:1'], ['3'], ['0:0', '0:3', '1:2', '1:3'], ['2']]);
+  await clickAt(await pluginPoint(`document.querySelector('#talkBar input[type=text]')`, '할 말 칸'));
+  await send('Input.insertText', { text: 'Why do these look different?' });
+  await clickButton('Send to AI');
+  const sel = await waitFor(async () => { const x = await currentSelection(); return x && x.said === 'Why do these look different?' ? x : null; }, '코어에 보관된 여러 종류의 선택');
+  assert.deepEqual(sel.payload, { kind: 'aic.table/selection-1', table: 'tb1', chart: 'ch2', cells: [{ row: 0, column: 'sales' }], rows: [3], marks: [{ series: 'units', row: 2 }], labels: { tb1: 'Sales by region', ch2: 'Sales and units' } });
+  assert.deepEqual(sel.records, ['tb1', 'ch2']);
+  const text = await readSelection();
+  assert.match(text, /Why do these look different\?/);
+  assert.match(text, /The person selected several things together: 1 cell, 1 row, 1 bar\. Each part is below; read them together\./);
+  assert.match(text, /Selected 1 cell:\n- row 0, sales "Sales": 120/);
+  assert.match(text, /Selected 1 row:\n#,region,sales,units\n3,"West, coast",70,5/);
+  assert.match(text, /- bar of series "Units": x "East", y 12 \(row 2\)/);
+  await waitFor(async () => /sent \(sel\d+\)/.test(await talkText()), '보낸 표시');
+  await shot('table-mixed.png');
+});
+
+await step('화면의 차트는 칸의 크기 그대로 그린다: svg 의 폭이 칸의 안쪽 폭과 같고 축 글자의 높이가 11px 이상이며, 창의 크기를 바꾸면 새 크기로 다시 그린다', async () => {
+  const measure = async () => JSON.parse(await frame(`(() => { const box = document.getElementById('chartBox'); const svg = box.querySelector('svg.tc-chart'); if (!svg) return ''; const r = svg.getBoundingClientRect(); const ticks = [...svg.querySelectorAll('g.tc-axis text')].map((n) => n.getBoundingClientRect().height); return JSON.stringify({ boxW: box.clientWidth, boxH: box.clientHeight, w: r.width, h: r.height, viewBox: svg.getAttribute('viewBox'), ticks: ticks.length, low: Math.min(...ticks) }); })()`));
+  // 칸의 안쪽(padding 6px 씩을 뺀 것)이 그림의 크기다. 아주 작은 칸은 360x220 으로 그린다
+  const fits = (m) => m.viewBox === `0 0 ${Math.max(360, m.boxW - 12)} ${Math.max(220, m.boxH - 12)}`;
+  const check = (m, what) => {
+    assert.ok(fits(m), `${what}: 그림의 크기가 칸의 안쪽 크기다 ${JSON.stringify(m)}`);
+    assert.ok(Math.abs(m.w - (m.boxW - 12)) <= 2, `${what}: svg 의 폭이 칸의 폭에 가깝다 ${JSON.stringify(m)}`);
+    assert.ok(m.ticks >= 4 && m.low >= 11, `${what}: 축 글자의 높이가 11px 이상이다 ${JSON.stringify(m)}`);
+  };
+  const wide = await measure();
+  check(wide, '1500x1000 창');
+  await send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 760, deviceScaleFactor: 1, mobile: false });
+  const narrow = await waitFor(async () => { const m = await measure(); return m.boxW !== wide.boxW && fits(m) ? m : null; }, '창을 줄인 뒤 다시 그림');
+  check(narrow, '1100x760 창');
+  await send('Emulation.setDeviceMetricsOverride', { width: 1500, height: 1000, deviceScaleFactor: 1, mobile: false });
+  await waitFor(async () => { const m = await measure(); return m.boxW === wide.boxW && fits(m) ? m : null; }, '창을 되돌린 뒤 다시 그림');
+  console.log(`  차트 칸 ${wide.boxW}x${wide.boxH} 에 그림 ${wide.viewBox}(svg 폭 ${wide.w}), 줄인 창의 칸 ${narrow.boxW}x${narrow.boxH} 에 ${narrow.viewBox}, 축 글자 높이의 가장 작은 값 ${wide.low.toFixed(1)}px 과 ${narrow.low.toFixed(1)}px`);
 });
 
 let csvFile = null;
@@ -353,7 +479,7 @@ await step('큰 데이터: AI 가 10MB 넘는 CSV 를 이 화면의 폴더에 �
   assert.match(r.summary, new RegExp(`now shows 400 of 400,000 rows of ${added.file.id} \\("requests\\.csv"`));
   big = { file: added.file.id, path: added.file.path, size };
   await waitDrawn(await latest());
-  await waitFor(() => frame(`document.querySelectorAll('#list .pick').length === 4`), '목록의 새 표와 차트');
+  await waitFor(() => frame(`document.querySelectorAll('#list .pick').length === 5`), '목록의 새 표와 차트');
   assert.equal(await frame(`[...document.querySelectorAll('#list .len')].map((n) => n.textContent).join('|')`), '4 rows|400 of 400,000 rows');
   await clickAt(await pluginPoint(`document.querySelector('#list .pick[data-table="tb2"]')`, '목록의 Requests'));
   const shown = await waitFor(() => frame(`document.querySelector('#tableHead .shown')?.textContent ?? ''`), '보이는 부분의 줄');
@@ -374,7 +500,7 @@ await step('큰 데이터: AI 가 10MB 넘는 CSV 를 이 화면의 폴더에 �
 await step('[Save chart]: 열어 둔 차트를 SVG 로, 투명 바탕의 PNG 로 이 화면의 폴더에 저장한다', async () => {
   const folder = await engine.workFolders.ensure(doc);
   await clickAt(await pluginPoint(`document.querySelector('#list .pick[data-chart="ch1"]')`, '목록의 Sales by region 차트'));
-  await waitFor(() => frame(`document.querySelector('#chartBox svg')?.getAttribute('aria-label') === 'Sales by Region (ch1), bar chart'`), '첫 차트를 엶');
+  await waitFor(() => frame(`document.querySelector('#chartBox svg')?.getAttribute('aria-label') === 'Sales by region (ch1), bar chart'`), '첫 차트를 엶');
   await frame(`document.getElementById('toast').hidden = true`);
   await clickButton('Save chart');
   await clickButton('Save as SVG');
@@ -384,6 +510,8 @@ await step('[Save chart]: 열어 둔 차트를 SVG 로, 투명 바탕의 PNG 로
   const svg = fs.readFileSync(path.join(folder, ...svgRel.split('/')), 'utf8');
   assert.match(svg, /^(<\?xml[^>]*>\s*)?<svg[\s>]/);
   assert.ok(svg.includes('Sales by region') && svg.includes('West, coast'), 'SVG 에 제목과 이름이 있다');
+  // 화면은 칸의 크기로 그리지만 저장하는 그림은 0.1.0 과 같은 크기다
+  assert.match(svg, /<svg[^>]* viewBox="0 0 800 480"[^>]* width="800" height="480"/, '저장한 SVG 는 800x480 이다');
   // PNG: 흰 바탕과 투명 바탕
   await frame(`document.getElementById('toast').hidden = true`);
   await clickButton('Save chart');
@@ -398,9 +526,42 @@ await step('[Save chart]: 열어 둔 차트를 SVG 로, 투명 바탕의 PNG 로
   const clearText = await waitFor(async () => { const x = await toastText(); return /^Saved .+\.png to the work folder: .+\.png$/.test(x) && x !== pngText ? x : null; }, '투명 PNG 를 저장했다는 알림', 30000);
   const clearRel = clearText.replace(/^Saved .+ to the work folder: /, '');
   const clear = pngCorner(fs.readFileSync(path.join(folder, ...clearRel.split('/'))));
+  assert.deepEqual([white.width, white.height, clear.width, clear.height], [800, 480, 800, 480], 'PNG 도 800x480 이다');
   assert.equal(white.corner.slice(0, 3).join(','), '255,255,255', `흰 바탕의 왼쪽 위 ${JSON.stringify(white)}`);
   assert.ok(clear.color === 6 && clear.corner[3] === 0, `투명 바탕의 왼쪽 위 ${JSON.stringify(clear)}`);
   console.log(`  SVG ${svgRel} ${svg.length} 글자, PNG ${white.width}x${white.height} (색 종류 ${white.color}), 투명 PNG ${clearRel} (색 종류 ${clear.color})`);
+});
+
+await step('여덟 가지 차트: AI 가 표 하나로 막대, 가로 막대, 선, 영역, 원, 도넛, 산점도, 거품 차트를 더하면 화면이 모두 그리고(글자 높이 11px 이상), 하나씩 누르면 보내는 칸에 나오며, 브라우저 오류가 없다', async () => {
+  const before = problems.length;
+  const kinds = [
+    { kind: 'bar', x: 'region', y: 'sales' },
+    { kind: 'hbar', x: 'region', y: 'sales' },
+    { kind: 'line', x: 'region', y: ['sales', 'units'] },
+    { kind: 'area', x: 'region', y: ['sales', 'units'], stacked: true },
+    { kind: 'pie', x: 'region', y: 'sales' },
+    { kind: 'donut', x: 'region', y: 'units' },
+    { kind: 'scatter', x: 'sales', y: 'units' },
+    { kind: 'bubble', x: 'sales', y: 'units', size: 'units' },
+  ];
+  await aiApply(kinds.map((k) => ({ op: 'chart.add', input: { table: 'tb1', ...k, title: `Every kind: ${k.kind}` } })));
+  await waitDrawn(await latest());
+  const charts = (await screen()).charts.filter((c) => c.name.startsWith('Every kind: '));
+  assert.deepEqual(charts.map((c) => c.kind), kinds.map((k) => k.kind));
+  const seen = [];
+  for (const c of charts) {
+    await clickAt(await pluginPoint(`document.querySelector('#list .pick[data-chart="${c.id}"]')`, `목록의 ${c.name}`));
+    const got = JSON.parse(await waitFor(() => frame(`(() => { const svg = document.querySelector('#chartBox svg.tc-chart'); if (!svg || !svg.getAttribute('aria-label').startsWith(${JSON.stringify(`${c.name} (${c.id}), `)})) return ''; const texts = [...svg.querySelectorAll('text')]; return JSON.stringify({ marks: svg.querySelectorAll('g.tc-series [data-row]').length, cannot: texts.some((n) => /^(Cannot draw|No values)/.test(n.textContent)), low: Math.min(...texts.map((n) => n.getBoundingClientRect().height).filter((h) => h > 0)) }); })()`), `${c.kind} 차트를 엶`));
+    assert.ok(got.marks >= 4 && !got.cannot, `${c.kind}: ${JSON.stringify(got)}`);
+    assert.ok(got.low >= 11, `${c.kind}: 글자 높이 ${JSON.stringify(got)}`);
+    // 원과 도넛은 조각의 가운데가 조각 밖일 수 있어 범례를 누른다(범례는 그 조각이다)
+    const target = c.kind === 'pie' || c.kind === 'donut' ? `document.querySelector('#chartBox svg g.tc-legend[data-row="2"]')` : markQ(0, 2);
+    await clickAt(await pluginPoint(target, `${c.kind} 의 행 2`));
+    const talk = await waitFor(async () => { const x = await talkText(); return x.includes(` in Every kind: ${c.kind}`) ? x : null; }, `${c.kind} 를 고른 보내는 칸`);
+    seen.push(`${c.kind} ${got.marks}개(${talk.split('\n')[0].replace(/^Selected:\s*/, '')})`);
+  }
+  assert.equal(problems.length, before, `브라우저 오류: ${problems.slice(before).join('\n')}`);
+  console.log(`  ${seen.join(', ')}`);
 });
 
 await step('다른 화면의 파일(rawdev 2026-12-04): AI 가 두 번째 표 화면(p2)을 더해 옮기고 그 표의 source.set 으로 p1 이 만든 CSV 의 파일 id 를 가리키면, p2 의 [Save CSV] 가 그 파일을 p2 의 폴더에 원본 그대로 쓴다', async () => {
@@ -434,7 +595,7 @@ await step('사람이 AIC 화면의 언어를 한국어로 바꾸면 다시 연 
   assert.equal(res.status, 200);
   const ko = () => frame(`document.documentElement.lang === 'ko' && !document.getElementById('main').hidden && document.querySelectorAll('#tbody tr[data-row]').length > 0`);
   try { await waitFor(ko, '한국어 화면', 8000); } catch { await send('Page.reload', { ignoreCache: true }); await waitFor(ko, '다시 연 한국어 화면', 15000); }
-  assert.deepEqual(await frame(`[...document.querySelectorAll('#bar button.icon')].filter((x) => !x.hidden).map((b) => b.getAttribute('aria-label'))`), ['표와 차트 목록', '보는 방법', '행 거르기', 'CSV 저장', '차트 저장', '쓰는 법']);
+  assert.deepEqual(await frame(`[...document.querySelectorAll('#bar button.icon')].filter((x) => !x.hidden).map((b) => b.getAttribute('aria-label'))`), ['표와 차트 목록', '보는 방법', 'CSV 저장', '차트 저장', '쓰는 법']);
   assert.equal(await frame(`document.querySelector('#list h2').textContent`), '표 1개');
   await shot('table-ko.png');
 });

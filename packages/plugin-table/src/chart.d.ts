@@ -76,6 +76,9 @@ export interface TcInfo {
 export interface TcOptions {
   note?: string | null;
   background?: 'white' | 'none';
+  /** 그림의 크기(px). 없으면 TC_SIZE 다. */
+  width?: number;
+  height?: number;
 }
 
 export const TC_KINDS: readonly ChartKind[];
@@ -95,7 +98,7 @@ export function tcGroup(text: string): string;
 export function tcFormat(v: number, opts?: { step?: number; compact?: boolean }): string;
 export function tcNiceTicks(min: number, max: number, count?: number): { min: number; max: number; step: number; ticks: number[] };
 export function tcDatePrecision(v: unknown): 'year' | 'month' | 'day' | 'minute' | null;
-export function tcDateTicks(lo: number, hi: number, floor?: 'year' | 'month' | 'day' | 'hour' | 'minute' | null): { min: number; max: number; ticks: number[]; unit: 'year' | 'month' | 'day' | 'hour' | 'minute' };
+export function tcDateTicks(lo: number, hi: number, floor?: 'year' | 'month' | 'day' | 'hour' | 'minute' | null, most?: number): { min: number; max: number; ticks: number[]; unit: 'year' | 'month' | 'day' | 'hour' | 'minute' };
 export function tcCsv(columns: ReadonlyArray<{ name: string }>, rows: ReadonlyArray<ReadonlyArray<Cell>>, opts?: { bom?: boolean; eol?: string }): string;
 export function tcTextWidth(s: string, size: number): number;
 export function tcClip(s: string, width: number, size: number): string;

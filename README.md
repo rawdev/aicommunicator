@@ -51,7 +51,7 @@ switch between them. AIC comes with these official plugins:
 | Process Log (`aic.process-log`) | Decisions and their reasons, written down while working and turned into a write-up. It can save the write-up to AiAkiv through an external connection. |
 | Flowchart (`aic.flowchart`) | Boxes and arrows for the flow of a task or a program, placed for you. Reads and writes Mermaid flowchart text. Saves as SVG or PNG. |
 | Video (`aic.video`) | Video editing where you point and the AI edits: clips on several tracks, keyframes, effects, transitions, titles and captions, previewed frame by frame. Your screen captures still frames so the AI can see the video. |
-| Table & Chart (`aic.table`) | Tables the AI makes from your data, and bar, line, area, pie, scatter and bubble charts drawn from them. You sort, filter and point at cells, rows or bars. For large data the screen shows a part the AI chooses. Saves CSV, SVG and PNG files. |
+| Table & Chart (`aic.table`) | Tables the AI makes from your data, and bar, line, area, pie, scatter and bubble charts drawn from them. You point at cells, rows, bars and series, several together, and the AI sorts and filters when you ask. For large data the screen shows a part the AI chooses. Saves CSV, SVG and PNG files. |
 
 Mind Map, Tree, Task Tree and Flowchart can also record how you unfold and focus the picture, and save it as an
 animated SVG. More plugins are on the [plugin site](https://aic.aiakiv.net). Anyone can make a plugin, use it on

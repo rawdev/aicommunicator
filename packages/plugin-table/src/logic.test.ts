@@ -203,13 +203,13 @@ test('점이 많은 선: 픽셀 열마다 처음, 가장 낮은 값, 가장 높�
 test('manifest, describe, 계약의 나머지 함수', async () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(pluginDir, 'manifest.json'), 'utf8'));
   const d = runner.call(tablePlugin, 'describe', []);
-  assert.deepEqual([manifest.id, manifest.version, manifest.title, manifest.dataVersion, manifest.protocol, manifest.icon, manifest.manual, manifest.logic, manifest.ui, manifest.license], ['aic.table', '0.1.0', 'Table & Chart', 1, '0.1', 'ui/icon.svg', 'docs/manual.md', 'dist/logic.js', 'ui/index.html', 'Apache-2.0']);
+  assert.deepEqual([manifest.id, manifest.version, manifest.title, manifest.dataVersion, manifest.protocol, manifest.icon, manifest.manual, manifest.logic, manifest.ui, manifest.license], ['aic.table', '0.2.0', 'Table & Chart', 1, '0.1', 'ui/icon.svg', 'docs/manual.md', 'dist/logic.js', 'ui/index.html', 'Apache-2.0']);
   assert.equal(manifest.workFolder, undefined, '작업 폴더가 없어도 쓴다');
   assert.deepEqual([d.id, d.version, d.title], [manifest.id, manifest.version, manifest.title]);
   assert.equal(manifest.examples.length, 3);
   assert.ok(fs.existsSync(path.join(pluginDir, manifest.manual)) && fs.existsSync(path.join(pluginDir, 'LICENSE')) && fs.existsSync(path.join(pluginDir, 'README.md')));
   assert.deepEqual(d.operations.map((o) => o.op), [
-    'table.add', 'table.csv', 'table.set', 'table.remove', 'rows.set', 'rows.append', 'rows.update', 'rows.remove',
+    'table.add', 'table.csv', 'table.set', 'table.remove', 'rows.set', 'rows.append', 'rows.update', 'rows.remove', 'rows.sort',
     'source.set', 'source.clear', 'csv.set', 'chart.add', 'chart.set', 'chart.order', 'chart.remove',
   ]);
   // 사람과 AI 가 읽는 글은 영어이고 줄표와 가운뎃점을 쓰지 않는다
@@ -222,7 +222,13 @@ test('manifest, describe, 계약의 나머지 함수', async () => {
     /read_image with the view \{ "chart": "ch1" \}/,
     /Do not read a picture after every change/,
     /read_selection/,
-    /The person does not edit cells/,
+    // 사람은 고치거나 정렬하거나 거르지 않는다. 정렬과 거르기는 AI 의 일이다(rawdev 2026-12-05)
+    /The person does not edit, sort or filter on the screen/,
+    /several at once and of different kinds together/,
+    /rows\.sort \{ table, column, desc \} sorts the rows by one column \(numbers as numbers, dates as dates, text by character code; values that do not match the column type and empty cells go last\)/,
+    /Sorting is stable, so to sort by two columns sort by the second one first/,
+    /Filtering is your job too: when the person wants to see only some rows, choose those rows and put them in the table with rows\.set, or keep the whole data in a file with source\.set and show the matching part/,
+    /One selection can hold several parts together/,
     /screen_folder\.full_path of this screen in describe_document/,
     /never a temp folder/,
     /add it with add_file/,
@@ -235,6 +241,10 @@ test('manifest, describe, 계약의 나머지 함수', async () => {
   ]) {
     assert.match(d.aiGuide, re);
   }
+  assert.doesNotMatch(d.aiGuide, /sorts and filters their own view|change only the person's view/, '0.1.0 의 사람의 정렬과 거르기 글은 없다');
+  const sortOp = d.operations.find((o) => o.op === 'rows.sort')!;
+  assert.deepEqual(Object.keys(sortOp.input), ['table', 'column', 'desc']);
+  assert.match(sortOp.summary, /Values that do not match the column type and empty cells go last either way\. The sort is stable/);
   assert.deepEqual(d.views!.map((v: { input: object }) => Object.keys(v.input)), [['chart', 'background'], ['table', 'offset', 'limit']]);
   const w = await blank();
   const s = await snapOf(w);
@@ -382,6 +392,72 @@ test('행 조작: rows.set, rows.append, rows.update, rows.remove. 바뀐 조각
   assert.deepEqual(same.changes, [], '같은 행이면 바꾸는 조각이 없다');
 });
 
+test('rows.sort: 열의 종류로 정렬하고(숫자, 날짜, 글자 부호, 참과 거짓), 맞지 않는 값과 빈 칸은 어느 쪽이든 끝에 두며, 같은 값은 차례를 지킨다. 바뀐 조각만 다시 쓴다', async () => {
+  // 사람은 화면에서 정렬하지 않는다. 행의 차례는 AI 가 정한다(rawdev 2026-12-05)
+  const w = await blank();
+  ok(await w.apply(w.ai, w.first, [{
+    op: 'table.add',
+    input: {
+      name: 'Mixed',
+      columns: [{ key: 'n', type: 'number' }, { key: 'd', type: 'date' }, { key: 't' }, { key: 'b', type: 'bool' }, { key: 'id', type: 'number' }],
+      rows: [
+        [10, '2026-03', 'banana', true, 0],
+        ['n/a', '2026-01-15', 'Apple', false, 1],
+        [2, null, 'apple', true, 2],
+        [null, '2025-12', '', false, 3],
+        [10, 'soon', 'Banana', null, 4],
+        [-1, '2026-01', 'ä', true, 5],
+      ],
+    },
+  }]));
+  const ids = async () => (await screen(w)).tables[0].rows.map((r) => r[4]);
+  const sort = async (input: Record<string, unknown>) => ok(await send(w, [{ op: 'rows.sort', input: { table: 'tb1', ...input } }])).summary;
+  // 숫자: 작은 것부터. 숫자가 아닌 값(n/a)과 빈 칸은 끝에 표의 차례로 둔다. 같은 값(10)은 지금 차례를 지킨다
+  assert.equal(await sort({ column: 'n' }), 'Sorted the rows of table tb1 "Mixed" by n from low to high: 6 rows moved. 1 value that is not a number and 1 empty cell stay at the end in table order. Row numbers changed, so use the new numbers in rows.update and rows.remove.');
+  assert.deepEqual(await ids(), [5, 2, 0, 4, 1, 3]);
+  assert.equal(await sort({ column: 'n', desc: true }), 'Sorted the rows of table tb1 "Mixed" by n from high to low: 4 rows moved. 1 value that is not a number and 1 empty cell stay at the end in table order. Row numbers changed, so use the new numbers in rows.update and rows.remove.');
+  assert.deepEqual(await ids(), [0, 4, 2, 5, 1, 3], '큰 것부터여도 맞지 않는 값과 빈 칸은 끝이다');
+  // 안정 정렬: 두 열로 정렬하려면 둘째 열로 먼저 정렬한다(id 큰 것부터, 그다음 n 작은 것부터면 같은 10 은 id 4 가 앞)
+  await sort({ column: 'id', desc: true });
+  await sort({ column: 'n' });
+  assert.deepEqual(await ids(), [5, 2, 4, 0, 1, 3]);
+  // 글: localeCompare 를 쓰지 않고 글자 부호로(대문자, 소문자, 그 밖의 글자 차례). 빈 글은 빈 칸이라 끝이다
+  assert.match(await sort({ column: 't' }), /^Sorted the rows of table tb1 "Mixed" by t from A to Z by character code: \d+ rows moved\. 1 empty cell stays at the end in table order\./);
+  assert.deepEqual(await ids(), [1, 4, 2, 0, 5, 3]);
+  await sort({ column: 't', desc: true });
+  assert.deepEqual(await ids(), [5, 0, 2, 4, 1, 3]);
+  // 날짜: 날짜로(2026-01 은 2026-01-15 앞). ISO 날짜가 아닌 값(soon)과 빈 칸은 끝이다
+  assert.match(await sort({ column: 'd', desc: true }), /^Sorted the rows of table tb1 "Mixed" by d from latest to earliest: \d+ rows moved\. 1 value that is not an ISO date and 1 empty cell stay at the end in table order\./);
+  assert.deepEqual(await ids(), [0, 1, 5, 3, 4, 2]);
+  await sort({ column: 'd' });
+  assert.deepEqual(await ids(), [3, 5, 1, 0, 4, 2]);
+  // 참과 거짓: 거짓 먼저
+  assert.match(await sort({ column: 'b' }), /^Sorted the rows of table tb1 "Mixed" by b false first: /);
+  assert.deepEqual(await ids(), [3, 1, 5, 0, 2, 4]);
+  // 이미 그 차례면 바꾸지 않는다
+  const same = ok(await send(w, [{ op: 'rows.sort', input: { table: 'tb1', column: 'b' } }]));
+  assert.equal(same.summary, 'The rows of table tb1 "Mixed" are already sorted by b false first. 1 empty cell stays at the end in table order. Nothing changed.');
+  assert.deepEqual(await ids(), [3, 1, 5, 0, 2, 4]);
+  // 거절
+  const bad = async (input: Record<string, unknown>, re: RegExp) => assert.match(fail(await send(w, [{ op: 'rows.sort', input: { table: 'tb1', ...input } }]), 'INVALID_INPUT').summary, re);
+  await bad({ column: 'nope' }, /column is the key of the column to sort by\. Got: "nope"\. Columns: n, d, t, b, id/);
+  await bad({}, /column is the key of the column to sort by\. Got: nothing|column is the key of the column to sort by\. Got: /);
+  await bad({ column: 'n', desc: 'yes' }, /desc is true \(high to low\) or false \(low to high, the default\)\. Got: "yes"/);
+  await bad({ column: 'n', by: 'n' }, /Fields rows\.sort does not know: by\. Fields it takes: table, column, desc/);
+  assert.match(fail(await send(w, [{ op: 'rows.sort', input: { table: 'tb9', column: 'n' } }]), 'TARGET_NOT_FOUND').summary, /Cannot find table tb9/);
+  // 행이 하나면 정렬할 것이 없다
+  ok(await send(w, [{ op: 'table.add', input: { name: 'One', columns: [{ key: 'a', type: 'number' }], rows: [[1]] } }]));
+  assert.equal(ok(await send(w, [{ op: 'rows.sort', input: { table: 'tb2', column: 'a' } }])).summary, 'Table tb2 "One" has 1 row, so there is nothing to sort.');
+  // 큰 표: 한 조각 안의 행만 차례가 바뀌면 그 조각 하나만 다시 쓴다(행 2,000, 열 10 이면 조각마다 500 행)
+  const cols = Array.from({ length: 10 }, (_, k) => ({ key: `c${k}`, type: 'number' }));
+  const rows = Array.from({ length: 2000 }, (_, i) => cols.map((_, k) => (k === 0 && i >= 1000 && i < 1500 ? 2499 - i : i + k)));
+  ok(await send(w, [{ op: 'table.add', input: { name: 'Big', columns: cols, rows } }]));
+  const s = await snapOf(w);
+  const plan = runner.call(tablePlugin, 'plan', [s, { op: 'rows.sort', input: { table: 'tb3', column: 'c0' } }, { tempNames: [], stepIndex: 0 }]) as { changes: Array<{ id: string; after: { part: number; rows: number[][] } }> };
+  assert.deepEqual(plan.changes.map((c) => c.after.part), [2], `조각 하나(행 1000 에서 1499): ${JSON.stringify(plan.changes.map((c) => c.id))}`);
+  assert.deepEqual(plan.changes[0].after.rows.slice(0, 2).map((r) => r[0]), [1000, 1001]);
+});
+
 test('source.set 과 source.clear: 큰 데이터의 전체 파일과 보이는 부분을 적고, 읽기와 화면 데이터에 "Showing ... of ... rows" 를 싣는다', async () => {
   const { w } = await sales();
   const f = await addFile(w, `month,region,sales\n${'2026-01,North,1\n'.repeat(50)}`, 'all sales.csv');
@@ -471,7 +547,9 @@ test('chart.add, chart.set, chart.order, chart.remove 와 종류마다의 거절
     { op: 'chart.add', input: { table: 'tb2', kind: 'Doughnut', x: 'shop', y: 'units', title: 'Units', colors: ['#112233', '#abcdef'] } },
     { op: 'chart.add', input: { table: 'tb2', kind: 'bubble', x: 'price', y: ['units'], size: 'size', after: null } },
   ]));
-  assert.equal(r.summary, 'Added donut chart "units by shop" of table tb2 "Shops" at the end. Added bubble chart "units vs price" of table tb2 "Shops" first.');
+  // 이름 없이 제목만 주면 목록의 이름은 제목이다(rawdev 2026-12-05). 제목도 없으면 열에서 만든다
+  assert.equal(r.summary, 'Added donut chart "Units" of table tb2 "Shops" at the end. Added bubble chart "units vs price" of table tb2 "Shops" first.');
+  assert.deepEqual((await screen(w)).charts.filter((c) => c.table === 'tb2').map((c) => [c.id, c.name, c.title]), [['ch4', 'units vs price', null], ['ch3', 'Units', 'Units']]);
   const order = async () => (await screen(w)).charts.map((c) => c.id);
   assert.deepEqual(await order(), ['ch4', 'ch1', 'ch2', 'ch3']);
   assert.deepEqual((await screen(w)).charts.find((c) => c.id === 'ch3')!.colors, ['#112233', '#ABCDEF']);
@@ -479,6 +557,16 @@ test('chart.add, chart.set, chart.order, chart.remove 와 종류마다의 거절
   assert.deepEqual(await order(), ['ch1', 'ch2', 'ch4', 'ch3']);
   ok(await send(w, [{ op: 'chart.order', input: { chart: 'ch3' } }]));
   assert.deepEqual(await order(), ['ch3', 'ch1', 'ch2', 'ch4']);
+  // chart.set 의 제목: AI 가 이름을 따로 정하지 않은 차트(이름이 제목이거나 열에서 만든 것)는 새 제목을 이름으로 따른다. 정한 이름은 그대로다
+  const names = async () => Object.fromEntries((await screen(w)).charts.map((c) => [c.id, [c.name, c.title]]));
+  assert.equal(ok(await send(w, [{ op: 'chart.set', input: { chart: 'ch3', title: 'Units sold' } }])).summary, 'Changed chart ch3 "Units": title (now named "Units sold").');
+  assert.equal(ok(await send(w, [{ op: 'chart.set', input: { chart: 'ch4', title: 'Price and units' } }])).summary, 'Changed chart ch4 "units vs price": title (now named "Price and units").');
+  assert.equal(ok(await send(w, [{ op: 'chart.set', input: { chart: 'ch2', title: 'Sales stacked by region' } }])).summary, 'Changed chart ch2 "Stacked sales": title.');
+  assert.deepEqual([(await names()).ch3, (await names()).ch4, (await names()).ch2], [['Units sold', 'Units sold'], ['Price and units', 'Price and units'], ['Stacked sales', 'Sales stacked by region']]);
+  // 제목을 지우면 열에서 만든 이름으로 돌아가고, 이름과 제목을 함께 주면 준 이름이다
+  assert.equal(ok(await send(w, [{ op: 'chart.set', input: { chart: 'ch3', title: null } }])).summary, 'Changed chart ch3 "Units sold": title (now named "units by shop").');
+  ok(await send(w, [{ op: 'chart.set', input: { chart: 'ch4', title: 'Bubbles', name: 'My bubbles' } }]));
+  assert.deepEqual([(await names()).ch3, (await names()).ch4], [['units by shop', null], ['My bubbles', 'Bubbles']]);
   // chart.set: 다른 표로 옮기려면 열이 맞아야 한다
   assert.match(fail(await send(w, [{ op: 'chart.set', input: { chart: 'ch1', table: 'tb2' } }]), 'INVALID_INPUT').summary, /x month is not a column of the table\. Columns: shop, price, units, size/);
   assert.equal(ok(await send(w, [{ op: 'chart.set', input: { chart: 'ch1', table: 'tb2', kind: 'scatter', x: 'price', y: 'units', group: null, xLabel: 'Price' } }])).summary, 'Changed chart ch1 "Sales by Month and Region": table, kind, x, y, group, xLabel.');
@@ -544,13 +632,30 @@ test('읽기: 표마다 열의 요약(수와 범위와 합과 평균, 흔한 값
   await assert.rejects(w.reads.readConcept(w.ai, { target: 'zz9' }), (e: unknown) => e instanceof AicError && e.code === 'TARGET_NOT_FOUND' && /Cannot find scope "zz9"/.test(e.message));
 });
 
-test('선택 설명: 셀(열마다 요약), 행(CSV 와 숫자 열의 요약), 열, 차트의 막대와 점과 조각, 계열, 사람의 정렬과 거르기, 지워진 것', async () => {
+test('선택 설명: 셀(열마다 요약), 행(CSV 와 숫자 열의 요약), 열, 차트의 막대와 점과 조각, 계열, 여러 종류를 함께 고른 것, 지워진 것', async () => {
   const { w } = await sales();
-  const a = await describeSel(w, { cells: [{ row: 0, column: 'sales' }, { row: 2, column: 'sales' }, { row: 1, column: 'region' }], view: { sort: { column: 'sales', desc: true }, filter: 'n' } });
+  const a = await describeSel(w, { cells: [{ row: 0, column: 'sales' }, { row: 2, column: 'sales' }, { row: 1, column: 'region' }] });
   assert.match(a.text, /^Selected in table tb1 "Monthly sales" \(6 rows, columns month, region, sales\)\./);
-  assert.match(a.text, /On the screen the person had sorted by sales from high to low and filtered to rows with "n"\. That changes only their view\. Row numbers here are table rows \(from 0\), not screen positions\./);
   assert.match(a.text, /Selected 3 cells:\n- row 0, sales "Sales": 120\n- row 2, sales "Sales": 150\n- row 1, region "Region": "South"\nSummary of the selected cells of sales "Sales": 2 numbers from 120 to 150, sum 270, mean 135\./);
+  assert.match(a.text, /Change the table with rows\.update, rows\.set or table\.set, sort it with rows\.sort, and the chart with chart\.set\. The person cannot edit, sort or filter on the screen; row numbers are table rows from 0\.$/);
+  assert.doesNotMatch(a.text, /several things together|On the screen the person had/, '한 종류만이면 함께 고른 줄이 없고, 사람의 보기(view)는 없어졌다');
   assert.deepEqual(a.targets, ['tb1']);
+  // 0.1.0 화면이 보내던 view 가 남은 선택에 있어도 오류로 하지 않고 읽지 않는다
+  const old = await describeSel(w, { cells: [{ row: 0, column: 'sales' }, { row: 2, column: 'sales' }, { row: 1, column: 'region' }], view: { sort: { column: 'sales', desc: true }, filter: 'n' } });
+  assert.equal(old.error, undefined);
+  assert.equal(old.text, a.text);
+  assert.equal((await describeSel(w, { rows: [0], view: 'anything' })).error, undefined);
+  // 여러 종류를 함께 고른 것(rawdev 2026-12-05): 무엇을 함께 골랐는지 먼저 한 줄로 알리고, 모든 부분을 적는다. 막대, 점, 조각은 차트의 종류를 따른다
+  const mix = await describeSel(w, { chart: 'ch2', cells: [{ row: 0, column: 'sales' }, { row: 1, column: 'sales' }, { row: 2, column: 'region' }], rows: [4], marks: [{ series: 'North', row: 0 }, { series: 'South', row: 1 }] });
+  assert.match(mix.text, /\nThe person selected several things together: 3 cells, 1 row, 2 bars\. Each part is below; read them together\.\n/);
+  assert.match(mix.text, /Selected 3 cells:\n- row 0, sales "Sales": 120\n- row 1, sales "Sales": 90\n- row 2, region "Region": "North"\n/);
+  assert.match(mix.text, /Selected 1 row:\n#,month,region,sales\n4,2026-03,North,170\n/);
+  assert.match(mix.text, /In chart ch2 "Stacked sales" \(bar, x month, y sales, one series per value of region\):\n- bar of series "North": x "2026-01", y 120 \(row 0\)\n- bar of series "South": x "2026-01", y 90 \(row 1\)/);
+  assert.deepEqual(mix.targets, ['tb1', 'ch2']);
+  const mix2 = await describeSel(w, { chart: 'ch1', columns: ['sales'], marks: [{ series: 'North', row: 0 }], series: ['South'] });
+  assert.match(mix2.text, /The person selected several things together: 1 column, 1 point, 1 series\./);
+  assert.match(mix2.text, /Selected column sales "Sales"[\s\S]*- point of series "North": x "2026-01", y 120 \(row 0\)\n- series "South" \(column sales where region is "South"\)/);
+  assert.match((await describeSel(w, { cells: [{ row: 0, column: 'month' }, { row: 1, column: 'month' }], columns: ['region', 'sales'] })).text, /several things together: 2 cells, 2 columns\./);
   const b = await describeSel(w, { rows: [3, 1] });
   assert.match(b.text, /Selected 2 rows:\n#,month,region,sales\n1,2026-01,South,90\n3,2026-02,South,110\nNumber columns over the selected rows:\n- sales "Sales": 2 numbers from 90 to 110, sum 200, mean 100/);
   const c = await describeSel(w, { columns: ['sales', 'gone'], labels: { gone: 'Old column' } });
@@ -586,7 +691,6 @@ test('선택 설명: 셀(열마다 요약), 행(CSV 와 숫자 열의 요약), �
   await bad({ kind: 'aic.table/selection-1' }, /The selection needs table/);
   await bad({ kind: 'aic.table/selection-1', table: 'tb1', rows: [-1] }, /rows of a selection is a list of row numbers/);
   await bad({ kind: 'aic.table/selection-1', table: 'tb1', marks: [{ series: 's' }] }, /marks of a selection is a list of \{ series, row \}/);
-  await bad({ kind: 'aic.table/selection-1', table: 'tb1', view: { sort: { column: 1 } } }, /view\.sort of a selection is \{ column, desc \}/);
 });
 
 // --- 출력 ---
@@ -598,7 +702,7 @@ test('출력 svg: 보기 없이는 차트 모두를 위아래로, 보기 { chart
   assert.equal(all.ok, true);
   assert.equal(all.fileName, 'charts.svg');
   assert.match(all.mediaType, /^image\/svg\+xml/);
-  assert.deepEqual(all.basis, { revision: 'h2', charts: ['ch1', 'ch2'], left: 0, meta: 'aic.table 0.1.0; revision h2' });
+  assert.deepEqual(all.basis, { revision: 'h2', charts: ['ch1', 'ch2'], left: 0, meta: 'aic.table 0.2.0; revision h2' });
   assert.match(all.content, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 800 960" width="800" height="960"><svg y="0" viewBox="0 0 800 480"[\s\S]*<svg y="480" viewBox="0 0 800 480"/);
   assert.ok(checkDeterministic(() => callExtra('renderOutput', [s, { format: 'svg', revision: 'h2' }]), JSON.stringify));
   const one = callExtra('renderOutput', [s, { format: 'svg', view: { chart: 'ch2' } }]);
@@ -729,6 +833,20 @@ test('가장 무거운 화면(셀 20만, 차트 40)도 실제 격리 실행기�
   timed('plan rows.update', () => runner.call(tablePlugin, 'plan', [state, { op: 'rows.update', input: { table: 'tb1', cells: [{ row: 4321, column: 'n5', value: 1 }] } }, { tempNames: [], stepIndex: 0 }]));
   timed('plan chart.add', () => runner.call(tablePlugin, 'plan', [state, { op: 'chart.add', input: { table: 'tb1', kind: 'bar', x: 'g', y: 'n1' } }, { tempNames: [], stepIndex: 0 }]));
   timed('validate', () => runner.call(tablePlugin, 'validate', [state, ['rw3']]));
+  // rows.sort(rawdev 2026-12-05): 5,000 행을 숫자, 날짜, 글 열로 정렬해도 한 번 부름 안이다. 거의 모든 조각이 바뀌므로 그 검사도 잰다
+  type Planned = { changes: Array<{ id: string; type: string; after: unknown }>; summary: string };
+  const sortPlan = (column: string, desc: boolean) => runner.call(tablePlugin, 'plan', [state, { op: 'rows.sort', input: { table: 'tb1', column, desc } }, { tempNames: [], stepIndex: 0 }]) as unknown as Planned;
+  const byNumber = timed('plan rows.sort number', () => sortPlan('n5', true));
+  timed('plan rows.sort date', () => sortPlan('d', false));
+  timed('plan rows.sort text', () => sortPlan('g', false));
+  const parts = Object.keys(records).filter((id) => id.startsWith('rw'));
+  assert.deepEqual(byNumber.changes.map((c) => c.id).sort(), parts.sort(), '행이 모두 옮겨 조각이 모두 바뀐다');
+  assert.match(byNumber.summary, /^Sorted the rows of table tb1 "Big" by n5 "Number 5 with a longer name" from high to low: [\d,]+ rows moved\. Row numbers changed/);
+  const sortedState = { records: { ...records } };
+  for (const c of byNumber.changes) sortedState.records[c.id] = { ...records[c.id], content: c.after } as RecordValue;
+  assert.deepEqual(timed('validate rows.sort', () => runner.call(tablePlugin, 'validate', [sortedState, parts])), []);
+  const firstRows = (sortedState.records.rw1.content as { rows: number[][] }).rows;
+  assert.ok(firstRows[0][7] >= firstRows[1][7] && firstRows[1][7] >= firstRows[2][7], '큰 것부터');
   for (const [name, ms] of Object.entries(took)) assert.ok(ms < 2000, `${name}: ${ms}ms`);
   // 저장하는 파일(코어의 출력 한도 1MB) 안이다
   for (const [id, r] of Object.entries(views)) assert.ok(r.ok && Buffer.byteLength(r.content) < 1024 * 1024, `${id} ${r.content?.length}`);

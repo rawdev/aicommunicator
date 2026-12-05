@@ -1,6 +1,6 @@
 {
   "id": "aic.table",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "dataVersion": 1,
   "title": "Table & Chart",
   "license": "Apache-2.0",
@@ -9,7 +9,7 @@
   "ui": "ui/index.html",
   "icon": "ui/icon.svg",
   "manual": "docs/manual.md",
-  "about": "A screen where you and the AI look at the same data: tables the AI makes and charts drawn from them. The AI puts in columns and rows, or whole CSV text, and draws bar, horizontal bar, line, area, pie, donut, scatter and bubble charts. You do not edit cells. You sort and filter your own view, select cells, rows, columns, bars, points, slices or a series, and send them to the AI with a few words. Save a table as a CSV file and a chart as SVG or PNG; they go into this screen's folder in the work folder. When the data is very large, the AI keeps the whole data as a CSV file and shows a part it chooses, such as every 1,000th row or the top 50, and the screen says which part you are looking at.",
+  "about": "A screen where you and the AI look at the same data: tables the AI makes and charts drawn from them. The AI puts in columns and rows, or whole CSV text, and draws bar, horizontal bar, line, area, pie, donut, scatter and bubble charts. You do not edit, sort or filter on the screen: ask the AI to sort the rows or to show only some of them. You select cells, rows, columns, bars, points, slices or series, several at once and of different kinds together, and send them to the AI with a few words. Save a table as a CSV file and a chart as SVG or PNG; they go into this screen's folder in the work folder. When the data is very large, the AI keeps the whole data as a CSV file and shows a part it chooses, such as every 1,000th row or the top 50, and the screen says which part you are looking at.",
   "requires": {
     "os": "any",
     "external": []
@@ -17,7 +17,7 @@
   "examples": [
     {
       "ask": "Make a table of our monthly sales by region and chart it",
-      "does": "The AI makes a table with month, region and sales columns and a line chart with one line per region. You look at it, select the month that looks wrong, and ask the AI about it."
+      "does": "The AI makes a table with month, region and sales columns and a line chart with one line per region. You select the cells and the points that look wrong together and ask the AI about them. When you ask it to sort the rows by sales or to show only one region, the AI changes the table."
     },
     {
       "ask": "This log has two million rows. Show me how the response time changes",

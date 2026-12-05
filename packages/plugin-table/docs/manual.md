@@ -4,9 +4,9 @@ This is the detailed manual that people and the AI read together. You open it fr
 
 ## What this screen does
 
-It shows data as tables and as charts drawn from them, so you and the AI look at the same numbers. The AI makes the tables and the charts from data you give it, data it finds or computes, or data from another screen. You look, sort and filter your own view, select what you mean, and tell the AI what you want with a few words. You save a table as a CSV file and a chart as an SVG or PNG picture.
+It shows data as tables and as charts drawn from them, so you and the AI look at the same numbers. The AI makes the tables and the charts from data you give it, data it finds or computes, or data from another screen. You look, select what you mean, and tell the AI what you want with a few words. You save a table as a CSV file and a chart as an SVG or PNG picture.
 
-You do not edit cells on this screen. When a value is wrong, select it and tell the AI; the AI changes it. That way the AI always knows what changed and why.
+You do not edit, sort or filter on this screen. When a value is wrong, select it and tell the AI; the AI changes it. When you want the rows in another order or only some of them, ask the AI; it sorts the table or puts the rows you want in it. That way the AI always knows what you are looking at, and the screen stays simple.
 
 ## How a table is built
 
@@ -21,7 +21,7 @@ You do not edit cells on this screen. When a value is wrong, select it and tell 
   | `bool` | `true` or `false` |
 
 - **Rows**: each row is a list of values in column order. A value is a number, text, `true` or `false`, or `null` for an empty cell. A value that does not match its column type (text in a number column) is kept and shown in red with a dotted underline, and the AI is told about it, so it can be fixed if it is wrong.
-- **Row numbers** start at 0 and follow the order of the table. Sorting on the screen does not change them.
+- **Row numbers** start at 0 and follow the order of the table. The screen always shows the rows in that order. When the AI sorts the table, the rows move and get new numbers.
 
 ## How a chart is built
 
@@ -60,20 +60,21 @@ Ask the AI for another part at any time ("show the slowest 100 requests instead"
 
 ## The screen
 
-- **Top bar** (icons; hover to see the names): the table and chart list, [Layout] (chart and table, chart only, table only), [Filter rows], [Save CSV], [Save chart] (SVG or PNG, with a transparent background if you like) and [How to use]. A view-only screen shows "View only".
+- **Top bar** (icons; hover to see the names): the table and chart list, [Layout] (chart and table, chart only, table only), [Save CSV], [Save chart] (SVG or PNG, with a transparent background if you like) and [How to use]. A view-only screen shows "View only".
 - **List** on the left: the tables, each with its charts under it. Click a table or a chart to open it; this also selects it. The list can be folded.
-- **Chart** on top: the open chart. It is the same picture you save and the AI sees.
-- **Table** below: the name, the row count, the note and the part shown, then the rows. Only the rows in view are drawn, so large tables scroll smoothly.
-- **Sorting**: the arrows in a column name sort low to high, high to low, and back to table order. Empty cells stay at the end.
-- **Filtering**: [Filter rows] shows a box; only rows that contain the text (in any column, case ignored) are shown.
+- **Chart** on top: the open chart. It is drawn at the size of its box, so the text stays readable (11px or more), and it is drawn again when you change the size of the window. It shows the same chart you save and the AI sees; saved pictures and the AI's pictures keep a fixed size of 800 by 480.
+- **Table** below: the name, the row count, the note and the part shown, then the rows in table order. Only the rows in view are drawn, so large tables scroll smoothly.
 - **Selecting**:
-  - Click a cell. Shift-click or drag selects a range, and Ctrl-click adds or removes cells.
-  - Click a row number for the row, a column name for the column. Shift and Ctrl work there too.
-  - In the chart, click a bar, point or slice. Click a line, an area or a name in the legend for the whole series. Ctrl or Shift adds more.
+  - Click a cell to select it. Drag to select a range, and Shift-click to extend the range from the last cell you clicked.
+  - Click a row number for the row, a column name for the column. Shift-click extends the range of rows or columns.
+  - In the chart, click a bar, point or slice. Click a line, an area or a name in the legend for the whole series. Shift-click extends the range there too.
+  - Hold Ctrl (Cmd on a Mac) and click or drag to add more of any kind: cells, rows, columns, bars, points, slices and series can be selected together. Ctrl-click something already selected to take it out.
+  - A plain click starts a new selection.
   - Click a table or chart in the list to select all of it.
   - Esc clears the selection.
 
-  What you select in the table is marked in the chart (the bars and points of those rows), and what you select in the chart is marked in the table (its rows). You select one kind of thing at a time.
+  What you select in the table is marked in the chart (the bars and points of those rows; for a cell in a y column, only the bar or point of that column), and what you select in the chart is marked in the table (its rows). When you select several kinds together, all of them are marked.
+- **Limits of one selection**: 1,500 cells, 5,000 rows and 1,500 bars, points or slices. If what you send is still too long (over 60,000 characters), the screen halves the list that takes the most room until it fits. Select whole rows or columns to send more.
 - **Send box**: as soon as you select something, a small box appears at the top. Write what you want and press Enter or [Send to AI]. If you only select and then talk in the chat, the AI reads what you selected too.
 - **Language**: the screen text follows the language of the AIC screen (English or Korean). The names in this manual are the English ones. What the screen sends to the AI and the text inside chart pictures stay as they are.
 
@@ -81,7 +82,7 @@ Ask the AI for another part at any time ("show the slowest 100 requests instead"
 
 - **[Save CSV]** saves the open table as a CSV file into this screen's folder in the work folder (on an AIC without a work folder, it downloads it). The file is UTF-8 with a BOM and CRLF line ends, so spreadsheet programs open it with the right letters.
   - A table with a whole data file saves that file as it is.
-  - Otherwise the screen makes the CSV from the rows (in table order, not your sorted view) and keeps it as a file of the work. The AI sees whether that CSV is up to date with the table; if the table changed, [Save CSV] makes a new one.
+  - Otherwise the screen makes the CSV from the rows (in table order) and keeps it as a file of the work. The AI sees whether that CSV is up to date with the table; if the table changed, [Save CSV] makes a new one.
   - A view-only screen saves files that already exist but does not make a new CSV.
 - **[Save chart]** saves the open chart as SVG (a picture that stays sharp at any size) or PNG, with a white or transparent background.
 - The screen tells you where the file was saved.
@@ -97,7 +98,8 @@ Ask the AI for another part at any time ("show the slowest 100 requests instead"
 | Make or change a chart | Say what you want to see | `chart.add`, `chart.set` |
 | Reorder or remove charts | Say which | `chart.order`, `chart.remove` |
 | Show a part of large data | Ask a question about the data | Writes the CSV file, then `source.set` with how it chose the part |
-| Sort and filter | The arrows in a column name, [Filter rows] | Nothing changes in the work; the AI reads your view with your selection |
+| Sort the rows | Say by which column, and high to low or low to high | `rows.sort` (numbers as numbers, dates as dates; empty cells and values that do not match the column type go last) |
+| Show only some rows | Say which rows you want to see | Puts those rows in the table with `rows.set`, or keeps the whole data in a file and shows the matching part with `source.set` |
 | Save files | [Save CSV], [Save chart] | The AI cannot save to your computer; it can ask you to |
 
 An example of what the AI sends to make a table and a chart:
@@ -122,7 +124,7 @@ An example of what the AI sends to make a table and a chart:
 1. **Text** (`read_concept`): every table with its columns, the count, range, sum and mean of each number column, the most common values of text columns, the first 20 rows as CSV, and every chart with what it draws and what it could not draw (empty values, repeated x values, series over the limit). A table or chart id as a scope reads that table with its first 50 rows.
 2. **More rows** (`read_content` with the view `{ "table": "tb1", "offset": 0, "limit": 500 }`): up to 2,000 rows as CSV in one read.
 3. **Pictures** (`read_image` with the view `{ "chart": "ch1" }`, and `read_content`): the chart exactly as you see it. The AI looks at a picture only when it needs to see how a chart looks, not after every change.
-4. **What you selected** (`read_selection`): the cells and rows with their values, sums and ranges of the selected columns, the x and y of the selected bars, points or slices (and the share of a slice), the series, and how you had sorted and filtered.
+4. **What you selected** (`read_selection`): the cells and rows with their values, sums and ranges of the selected columns, the x and y of the selected bars, points or slices (and the share of a slice), and the series. When you select several kinds together, the AI is told so and reads every part.
 
 For large screens, the AI's text counts the points of the charts up to a limit and says which charts it did not count, and pictures without a view stop after the first charts. The AI then reads one chart at a time.
 
@@ -130,7 +132,7 @@ For large screens, the AI's text counts the points of the charts up to a limit a
 
 1. You give the data or ask a question about it.
 2. The AI makes a table, picks a fitting chart, and tells you what it shows (and which part, for large data).
-3. You look, sort and filter, select what looks wrong or interesting, and send it with a few words.
+3. You look, select what looks wrong or interesting (several things together if you like), and send it with a few words. To see the rows in another order or only some of them, you ask the AI.
 4. The AI reads your selection and changes the table or the chart, or answers.
 5. When it is right, you save the CSV or the chart picture.
 
@@ -147,7 +149,7 @@ For large screens, the AI's text counts the points of the charts up to a limit a
 - **The CSV opens with wrong letters.** Use a program that reads UTF-8; the file has a BOM so most spreadsheet programs do it by themselves.
 - **[Save CSV] is off.** The screen is view-only and the table has no CSV yet. Save it on the main screen, or ask the AI.
 - **The whole data file is not on this computer.** The work was moved without its large files. [Save CSV] saves the rows on the screen instead.
-- **The AI does not know about your sorting.** Sorting and filtering change only your view. The AI sees them with your selection.
+- **There is no sort button or filter box.** Sorting and filtering are the AI's job, so the AI always knows the order you see. Ask it, for example "sort by sales, highest first" or "show only the North region".
 - **A limit is reached.** A table holds 5,000 rows and 100 columns, a screen 200,000 cells, 20 tables and 40 charts. Keep the whole data in a file and show a part.
 
 ## Not yet available
