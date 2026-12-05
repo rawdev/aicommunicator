@@ -147,7 +147,7 @@ facts as plain text, with the main MCP tools and what to read next.
 - **External links**: a plugin can send its result to another service through four MCP tools that the service
   implements. The spec is [link-tools.md](docs/en/plugins/link-tools.md).
 
-The design, by feature, is in [docs/en/design](docs/en/design/overview.md).
+The design, by feature, is in [docs/en/design](docs/en/design/overview.md). The same design on one page, with mind maps and flowcharts you can zoom, is at https://aic.aiakiv.net/design (the file is [design/aic-design.html](design/aic-design.html)).
 
 ## Run from source
 

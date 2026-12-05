@@ -141,7 +141,7 @@ Read https://aic.aiakiv.net/about.md and tell me what AIC is and whether it fits
 - **외부 연결**: 플러그인은 결과를 다른 서비스로 보낼 수 있습니다. 그 서비스가 MCP 도구 넷을 구현하면 되고,
   규격은 [link-tools.md](docs/ko/plugins/link-tools.md) 에 있습니다.
 
-기능별 설계는 [docs/ko/design](docs/ko/design/overview.md) 에 있습니다.
+기능별 설계는 [docs/ko/design](docs/ko/design/overview.md) 에 있습니다. 같은 설계를 한 장으로 모은 페이지는 https://aic.aiakiv.net/design 에 있습니다(영어, 마인드맵과 순서도를 키워 볼 수 있고 파일은 [design/aic-design.html](design/aic-design.html) 입니다).
 
 ## 소스에서 돌리기
 
