@@ -278,7 +278,7 @@ function fakeDoc(fill: boolean, observe = false) {
  * scale 을 주면 무대가 CSS transform 으로 그만큼 줄거나 커진 곳에 있다(슬라이드의 쪽). getBoundingClientRect 는 바뀐 크기를,
  * offsetWidth 와 offsetHeight 는 바뀌기 전의 크기(clientWidth 와 clientHeight 와 같다)를 준다.
  */
-function fakePart(doc: any, o: { plugin?: string; data?: string | null; stage?: boolean; acts?: string[]; img?: { width: string | null; height: string | null }; scale?: number } = {}) {
+function fakePart(doc: any, o: { plugin?: string; data?: string | null; stage?: boolean; acts?: string[]; img?: { width: string | null; height: string | null }; scale?: number; grow?: boolean } = {}) {
   const stageOn = listeners();
   const rootOn = listeners();
   const seen = { viewBox: '', captured: [] as number[] };
@@ -327,6 +327,8 @@ function fakePart(doc: any, o: { plugin?: string; data?: string | null; stage?: 
       return act ? (buttons[act[1]] ?? null) : null;
     },
   };
+  // grow 를 주면 root.closest 가 있고, true 면 부분이 data-aic-grow 를 가진 요소(화면을 넣은 발표 자료의 무대) 안에 있다
+  if (o.grow !== undefined) root.closest = (s: string) => (s === '[data-aic-grow]' && o.grow ? { grow: true } : null);
   doc.parts.push({ root });
   return {
     root,
@@ -674,6 +676,61 @@ test('숨긴 곳(display: none 인 슬라이드)에서 켠 부분: 보이게 되
   assert.equal(s.style['--aic-h'], '300px', '보이는 부분은 멈춘 그림을 잰다');
   g.seen(s.root, true);
   assert.equal(s.style['--aic-h'], '300px');
+});
+
+test('키워 채우는 곳(data-aic-grow 안): 맞출 때 작은 그림을 zoomMax 배까지 키워 무대를 채우고, 처음 높이는 무대의 너비에 맞춘 그림의 높이다. 밖은 그대로다', () => {
+  /** 문서 안의 보이는 부분 하나를 켠다. 멈춘 그림의 높이는 300, 무대는 켠 뒤 1000 x 700 이다. */
+  const visible = (grow: boolean | undefined, opts: Record<string, unknown> = {}, box = { width: 400, height: 300 }) => {
+    const d = fakeDoc(false);
+    const p = fakePart(d.doc, { grow });
+    const zoom = lib().htmlViewZoom(p.root, d.win, { content: () => box, ...opts });
+    const h = p.style['--aic-h'];
+    p.stage.clientHeight = 700;
+    zoom.fit();
+    return { d, p, zoom, h };
+  };
+  // 400 x 300 을 1000 x 700 에: 가로 2.5 배, 세로 7/3 배 가운데 작은 것으로 키우고 가운데에 놓는다
+  const g = visible(true);
+  near(g.p.view().k, 7 / 3, '키워 채움');
+  near(g.zoom.get().ty, 0, '세로를 채운다');
+  near(g.zoom.get().tx, (1000 - 400 * (7 / 3)) / 2, '가로는 가운데');
+  // 처음 높이: 멈춘 그림(300)이 아니라 무대의 너비(1000)에 맞춘 그림의 높이(750). CSS 가 한도를 둔다
+  assert.equal(g.h, '750px');
+  // 밖(closest 가 없거나 data-aic-grow 가 없음)은 1 배보다 키우지 않고 멈춘 그림의 높이를 쓴다
+  for (const grow of [undefined, false]) {
+    const n = visible(grow);
+    near(n.p.view().k, 1, `${grow}: 키우지 않는다`);
+    assert.equal(n.h, '300px', `${grow}: 멈춘 그림의 높이`);
+    assert.equal(n.p.seen.viewBox, '-300 -200 1000 700');
+  }
+  // 아주 작은 그림은 zoomMax(기본 4, 바꿀 수 있다)까지만 키우고, fitMax 는 쓰지 않는다
+  near(visible(true, {}, { width: 100, height: 50 }).p.view().k, 4, 'zoomMax 기본');
+  near(visible(true, { zoomMax: 6 }, { width: 100, height: 50 }).p.view().k, 6, 'zoomMax 6');
+  near(visible(true, { fitMax: 2 }, { width: 100, height: 50 }).p.view().k, 4, 'fitMax 는 쓰지 않는다');
+  near(visible(false, { fitMax: 2 }, { width: 100, height: 50 }).p.view().k, 2, '밖에서는 fitMax 를 쓴다');
+  // 큰 그림은 밖과 같이 줄여 맞춘다
+  near(visible(true, {}, { width: 2000, height: 1000 }).p.view().k, 0.5, '큰 그림');
+  // 키운 뒤에도 + 는 zoomMax 에서, - 는 zoomMin 에서 멈춘다
+  for (let i = 0; i < 20; i += 1) g.p.buttons['zoom-in'].click();
+  near(g.p.view().k, 4, '가장 큰 배율');
+  for (let i = 0; i < 80; i += 1) g.p.buttons['zoom-out'].click();
+  near(g.p.view().k, 0.2, '가장 작은 배율');
+  g.p.buttons['fit'].click();
+  near(g.p.view().k, 7 / 3, '맞춤은 다시 키운다');
+  // 숨긴 곳(display: none 인 슬라이드)에서 켠 부분도 처음 보일 때 무대의 너비에 맞춘 높이를 정한다. 밖은 그림이 좁으면 제 높이다
+  for (const [grow, want] of [[true, '750px'], [false, '300px']] as const) {
+    const d = fakeDoc(false, true);
+    const p = fakePart(d.doc, { grow });
+    p.stage.clientWidth = 0;
+    p.stage.clientHeight = 0;
+    lib().htmlViewZoom(p.root, d.win, { content: () => ({ width: 400, height: 300 }) }).fit();
+    assert.equal(p.style['--aic-h'], undefined);
+    p.stage.clientWidth = 1000;
+    p.stage.clientHeight = 750;
+    d.seen(p.root, true);
+    assert.equal(p.style['--aic-h'], want, `${grow}: 처음 보일 때의 높이`);
+    near(p.view().k, grow ? 2.5 : 1, `${grow}: 처음 보일 때의 맞춤`);
+  }
 });
 
 test('쪽 자신의 고정 스크립트(script, hash): 부분의 스크립트 뒤에 들고 CSP 가 그 sha256 도 허락한다. 둘은 함께 주고, 스크립트를 끝내는 글과 틀린 hash 는 거절한다', () => {

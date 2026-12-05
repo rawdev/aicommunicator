@@ -17,7 +17,7 @@ import { DECK_SCRIPT_START, deckPartGuard } from './deck-runtime.js';
 import * as DECK_SOURCE from './deck-source.js';
 import { htmlSlides } from './load.ts';
 import { VERSION } from './logic.ts';
-import { SCREEN_CSS } from './screens.ts';
+import { GROW_STAGE_OPEN, SCREEN_CSS } from './screens.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const snap = (w: World): Promise<StateSnapshot> => w.tx(async (t) => pluginSnapshot(await w.engine.history.view(t, w.ai.participant)));
@@ -80,6 +80,7 @@ test('화면 표시가 없는 발표 자료의 html 은 이 기능을 더하기 
   for (const k of ['plain', 'sample'] as const) {
     assert.ok(now[k].content === before[k].content, `${k}: content 가 바이트까지 같다`);
     assert.deepEqual(Object.keys(now[k]), ['ok', 'mediaType', 'fileName', 'content', 'basis', 'assets'], `${k}: screens 와 page 가 없다`);
+    assert.ok(!now[k].content.includes('data-aic-grow'), `${k}: 화면이 없으면 키워 채우는 표시도 없다`);
     assert.equal(JSON.stringify(now[k]), JSON.stringify(before[k]), `${k}: 나머지도 같다`);
   }
   assert.match(now.plain.content, /<script>window\.x = 1;<\/script>/, 'AI 가 쓴 스크립트는 그대로 남는다');
@@ -164,6 +165,10 @@ test('renderOutput: 표시가 있으면 screens 와 page(빌드 때 만든 이�
   assert.equal(page.hash, createHash('sha256').update(page.script, 'utf8').digest('base64'));
   assert.ok(page.script.endsWith(`deckPartGuard(document);\n${DECK_RUNTIME}\n})();\n`));
   // 자리는 표시에서만 생긴다. 글 속의 {"screen":"s1"} 은 글이다
+  // 무대는 data-aic-grow 를 가져 넣은 화면이 표시 요소를 채운다(SDK 의 htmlViewZoom 이 맞출 때 키운다). 무대 하나에만 단다
+  assert.equal(GROW_STAGE_OPEN, '<div class="aic-stage" data-aic-grow>\n');
+  assert.ok(page.body[0].startsWith(GROW_STAGE_OPEN), page.body[0].slice(0, 80));
+  assert.equal(page.body.filter((x: unknown) => typeof x === 'string').join('').split('data-aic-grow').length - 1, 1);
   const places = page.body.filter((x: unknown) => typeof x !== 'string');
   assert.deepEqual(places, [{ screen: 's1' }, { screen: 's2' }, { screen: 's3' }]);
   const text = page.body.filter((x: unknown) => typeof x === 'string').join('');
@@ -189,7 +194,7 @@ test('renderOutput: 표시가 있으면 screens 와 page(빌드 때 만든 이�
   assert.ok(out.content.includes('<script>window.bad = 1;</script>'));
 });
 
-test('renderOutput: 빈 표시만 있고 스크립트가 없는 발표 자료는 page 의 글을 이으면 지금까지의 본문과 같다(자리만 더한다)', async () => {
+test('renderOutput: 빈 표시만 있고 스크립트가 없는 발표 자료는 page 의 글을 이으면 지금까지의 본문과 같다(자리와 무대의 data-aic-grow 만 더한다)', async () => {
   const w = await world('sqlite::memory:', [htmlSlides]);
   ok(await w.apply(w.ai, w.first, [{ op: 'deck.start', input: { sample: 'light-lecture', reason: 'test' } }]));
   let s = await snap(w);
@@ -199,7 +204,8 @@ test('renderOutput: 빈 표시만 있고 스크립트가 없는 발표 자료는
   assert.deepEqual(out.screens, [{ key: 's1', instance: 'p7' }]);
   const joined = out.page.body.map((x: unknown) => (typeof x === 'string' ? x : '')).join('');
   const body = /<body>\n([\s\S]*)\n<script>/.exec(out.content)![1];
-  assert.equal(joined, body);
+  assert.ok(!body.includes('data-aic-grow'), '엮지 않고 저장하는 content 의 무대는 그대로다');
+  assert.equal(joined.replace(GROW_STAGE_OPEN, '<div class="aic-stage">\n'), body);
 });
 
 test('deck-source.js 는 deck-runtime.js 의 guard 와 이동 스크립트로 지금 만든 것과 같고 sha256 이 맞다', () => {

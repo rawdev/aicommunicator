@@ -96,6 +96,7 @@ export interface HtmlZoomOptions {
   onClick?: (ev: any) => void;
   zoomMin?: number;
   zoomMax?: number;
+  /** 맞출 때 이 배보다 키우지 않는다(기본 1). data-aic-grow 안의 부분은 이것 대신 zoomMax 까지 키워 무대를 채운다. */
   fitMax?: number;
 }
 export interface HtmlZoom {
@@ -117,6 +118,7 @@ export function htmlViewParts(doc: any, win: any, plugin: string, start: (root: 
 /**
  * 부분 하나의 확대와 옮기기. 무대의 svg 는 viewBox 로, svg 가 없고 img 가 있으면 그 CSS transform 으로 움직인다. 무대가 없으면 null.
  * CSS transform 으로 줄거나 커진 곳에서도 무대의 픽셀로 잰다. 숨긴 곳에서 켜면 처음 보일 때(IntersectionObserver, 또는 문서의
- * aic-view-shown 이벤트) 높이를 정하고 맞춘다.
+ * aic-view-shown 이벤트) 높이를 정하고 맞춘다. data-aic-grow 를 가진 요소 안의 부분은 키워 채운다(맞출 때 zoomMax 배까지, 처음 높이는
+ * 무대의 너비에 맞춘 그림의 높이).
  */
 export function htmlViewZoom(root: any, win: any, opts?: HtmlZoomOptions): HtmlZoom | null;

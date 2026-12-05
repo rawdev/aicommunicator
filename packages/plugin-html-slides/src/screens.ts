@@ -5,19 +5,25 @@
 // - 페이지마다 따로 나눈다. 한 페이지에서 닫지 않은 표시가 다음 페이지들을 삼키지 않는다.
 // - 같은 화면은 발표 자료 전체에서 처음 자리에만 넣는다. 뒤의 표시는 빈 요소로 남는다.
 // - 넣은 부분이 1920×1080 페이지 안에서 맞는 크기를 갖게 하는 CSS(SCREEN_CSS)를 더한다.
+// - 무대에 data-aic-grow 를 달아 넣은 화면이 표시 요소를 채우게 한다(SDK 의 htmlViewZoom 이 맞출 때 그림을 키운다. rawdev 2026-12-05 "채우도록 바꿔").
 // 화면을 넣은 발표 자료에서 이동 줄과 키는 빌드 때 만든 고정 스크립트(deck-source.js)가 하고, 코어가 쪽의 script 로 받아 CSP 에 적는다.
 import { composeBody, composeCss, screenMarks } from '../../plugin-html-design/src/screens.ts';
 import { BASE_CSS, deckFrames, STAGE_CLOSE, STAGE_OPEN, type DeckV3, type SlidePart } from './deck.ts';
 
 /**
  * 화면을 넣은 발표 자료의 CSS. 발표 자료 CSS 앞에 들어가 AI 의 CSS 가 이긴다.
- * 표시 요소는 세로 flex 이고 부분이 그 안을 채운다. AI 가 표시에 높이를 주면 그 높이를, 주지 않으면 그림의 높이를 쓴다.
+ * 표시 요소는 세로 flex 이고 부분이 그 안을 채운다. AI 가 표시에 높이를 주면 그 높이를, 주지 않으면 표시의 너비에 맞춘 그림의 높이를 쓴다(무대의 data-aic-grow).
  * SDK 의 부분 높이는 창 높이의 80% 를 넘지 않는데(80vh), 페이지는 창에 맞춰 줄어드는 1920×1080 이므로 창 높이가 아니라 페이지 높이로 막는다.
+ * 보기(htmlViewZoom)가 없는 부분(애니메이션)이 키워 채울 때 무대의 svg 도 페이지 높이를 넘지 않게 막는다.
  */
 export const SCREEN_CSS = `/* aic.html-slides: screens */
 :where(.aic-slide [data-aic-screen]){display:flex;flex-direction:column}
 :where(.aic-slide [data-aic-screen])>[data-aic-part]{flex:1 1 auto;min-height:0}
-:where(.aic-slide) [data-aic-part].aic-live{height:clamp(200px,var(--aic-h,480px),1080px)}`;
+:where(.aic-slide) [data-aic-part].aic-live{height:clamp(200px,var(--aic-h,480px),1080px)}
+:where(.aic-slide [data-aic-screen]) [data-aic-stage]>svg{max-height:1080px}`;
+
+/** 화면을 넣은 발표 자료의 무대. STAGE_OPEN 에 data-aic-grow 만 더했다. 그 안의 부분은 작은 그림도 키워 표시 요소를 채운다. */
+export const GROW_STAGE_OPEN = STAGE_OPEN.replace('<div class="aic-stage">', '<div class="aic-stage" data-aic-grow>');
 
 export interface ComposedDeck {
   /** 차례대로 놓을 글과 화면 자리({ screen: key }). 글은 composeSafe 로 거른 것이다. */
@@ -28,14 +34,14 @@ export interface ComposedDeck {
 }
 
 /**
- * 화면을 넣은 발표 자료의 본문과 CSS(renderOutput 의 page). 표시가 하나도 없으면 null 이다. 본문은 deckBody 와 같은 무대와 페이지 틀이고,
+ * 화면을 넣은 발표 자료의 본문과 CSS(renderOutput 의 page). 표시가 하나도 없으면 null 이다. 본문은 deckBody 와 같은 무대(data-aic-grow 를 더한다)와 페이지 틀이고,
  * 페이지 글마다 html 디자인의 composeBody 로 표시 안을 자리로 바꾸고 스크립트, on 속성, meta http-equiv 를 뺀다. 자리 이름은 s1, s2, ... 이다.
  */
 export function composeDeck(d: DeckV3, slides: SlidePart[]): ComposedDeck | null {
   const { frames, css } = deckFrames(d, slides);
   if (!frames.some((f) => screenMarks(f.html).marks.length > 0)) return null;
   const screens: ComposedDeck['screens'] = [];
-  const body: ComposedDeck['body'] = [STAGE_OPEN];
+  const body: ComposedDeck['body'] = [GROW_STAGE_OPEN];
   frames.forEach((f, i) => {
     body.push(`${i > 0 ? '\n' : ''}${f.open}`);
     const one = composeBody(f.html);

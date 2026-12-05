@@ -107,14 +107,17 @@ fs.writeFileSync(photoFile, encodePng(240, 160, { color: PHOTO }));
 const got = await call('add_file', { document: doc, path: photoFile });
 assert.equal(got.ok, true, JSON.stringify(got));
 await apply(doc, photo, [{ op: 'canvas.start', input: { image: { file: got.file.id } } }]);
-// 첫 페이지의 PNG 는 처음부터 보이는 부분이고, 나머지는 숨은 페이지에서 켜진다. 마인드맵과 PNG 의 표시는 높이가 있고 순서도는 높이가 없다
+// 첫 페이지의 PNG 는 처음부터 보이는 부분이고, 나머지는 숨은 페이지에서 켜진다. 표시는 제목 아래의 빈 곳을 채운다(AI 안내의 권고, rawdev
+// 2026-12-05 "채우도록 바꿔"). 1쪽은 제목과 글 아래 1600×540, 2쪽부터는 제목 아래 1680×840 이다(쪽 안쪽 여백 60 과 120 을 뺀 너비).
+// 순서도의 표시는 높이 없이 너비만 준다. 키워 채우는 무대(data-aic-grow)에서는 그 너비에 맞춘 그림의 높이를 얻는다(FLOW_W)
 const mark = (id, style) => `<div data-aic-screen="${id}" style="${style}"></div>`;
+const FLOW_W = 420;
 const SLIDES = [
-  `<div class="cover"><h1>Field deck</h1><p>Other screens of this work on the pages.</p>${mark(photo, 'width:640px;height:420px')}</div>`,
-  `<div class="pg"><h2>Plan</h2>${mark(map, 'width:1400px;height:760px')}</div>`,
-  `<div class="pg"><h2>Sounds</h2>${mark(sounds, 'width:900px')}</div>`,
-  `<div class="pg"><h2>Ball</h2>${mark(moving, 'width:600px')}</div>`,
-  `<div class="pg"><h2>Flow</h2>${mark(flow, 'width:1100px')}</div>`,
+  `<div class="cover"><h1>Field deck</h1><p>Other screens of this work on the pages.</p>${mark(photo, 'width:1600px;height:540px')}</div>`,
+  `<div class="pg"><h2>Plan</h2>${mark(map, 'width:1680px;height:840px')}</div>`,
+  `<div class="pg"><h2>Sounds</h2>${mark(sounds, 'width:1680px;height:840px')}</div>`,
+  `<div class="pg"><h2>Ball</h2>${mark(moving, 'width:1680px;height:840px')}</div>`,
+  `<div class="pg"><h2>Flow</h2>${mark(flow, `width:${FLOW_W}px`)}</div>`,
 ];
 const CSS = '.aic-slide{background:#ffffff;font-family:system-ui,sans-serif}.cover{padding:120px 160px}.cover h1{font-size:120px;margin:0}.cover p{font-size:40px}.pg{padding:60px 120px}.pg h2{font-size:64px;margin:0 0 32px}';
 await apply(doc, deck, [{ op: 'deck.write', input: { slides: SLIDES, css: CSS, title: TITLE, lang: 'en' } }]);
@@ -316,14 +319,18 @@ await step('파일을 file:// 로 열면 다섯 부분이 모두 켜지고, 첫 
   // 숨은 페이지의 부분은 크기가 없어 아직 높이를 정하지 않았다
   assert.deepEqual(await main(`[1, 4].map((i) => [document.querySelectorAll('[data-aic-part]')[i].querySelector('[data-aic-stage]').clientWidth, document.querySelectorAll('[data-aic-part]')[i].style.getPropertyValue('--aic-h')])`), [[0, ''], [0, '']]);
   assert.equal(await main(`document.querySelector('.aic-slide:not([hidden]) h1').textContent`), 'Field deck');
+  // 화면을 넣은 발표 자료의 무대는 data-aic-grow 를 가져 넣은 화면이 표시를 채운다
+  assert.equal(await main(`document.querySelectorAll('[data-aic-grow]').length === 1 && document.querySelector('.aic-stage').hasAttribute('data-aic-grow')`), true);
   await shot('slides-1-open.png');
 });
 
-await step('첫 페이지의 PNG: 처음부터 보이는 부분이 표시의 크기(640×420)를 채우고, 작업의 파일이 합쳐져 그 빛깔이 보이며, 확대도 된다', async () => {
+await step('첫 페이지의 PNG: 처음부터 보이는 부분이 표시의 크기(1600×540)를 채우고, 작은 그림(240×160)을 키워 무대의 높이를 채우며, 작업의 파일이 합쳐져 그 빛깔이 보이고, 확대도 된다', async () => {
   const b = await partBox(0);
-  assert.deepEqual([b.ow, b.oh], [638, 418], '표시 640×420 안에 테두리 1 픽셀씩을 뺀 무대');
+  assert.deepEqual([b.ow, b.oh], [1598, 538], '표시 1600×540 안에 테두리 1 픽셀씩을 뺀 무대');
   assert.ok(b.inside, '부분이 페이지 안에 있다');
-  assert.ok(Math.abs(b.w - 638 * 0.625) < 1, `화면에서는 0.625 배: ${b.w}`);
+  assert.ok(Math.abs(b.w - 1598 * 0.625) < 1, `화면에서는 0.625 배: ${b.w}`);
+  const k0 = scaleOf(await partView(0));
+  assert.ok(Math.abs(k0 - 538 / 160) < 1e-3, `맞춘 배율은 1 배가 아니라 무대의 높이에 맞춘 ${538 / 160}: ${k0}`);
   const img = await main(`(() => { const i = ${partQ(0)}.querySelector('img'); const r = i.getBoundingClientRect(); return { complete: i.complete, natural: i.naturalWidth, x: r.left, y: r.top, w: r.width, h: r.height }; })()`);
   assert.equal(img.complete, true);
   assert.ok(img.natural > 0, '그림이 읽혔다');
@@ -338,14 +345,20 @@ await step('첫 페이지의 PNG: 처음부터 보이는 부분이 표시의 크
 });
 
 let mapFit = null;
-await step('오른쪽 화살표로 2쪽에 가면 숨어서 켜진 마인드맵이 그 자리에서 표시의 크기(1400×760)에 맞춰진다(맞춤 버튼의 결과와 같다)', async () => {
+await step('오른쪽 화살표로 2쪽에 가면 숨어서 켜진 마인드맵이 그 자리에서 표시의 크기(1680×840)에 맞춰지고, 작은 마인드맵을 1 배보다 키워 무대를 채운다(맞춤 버튼의 결과와 같다)', async () => {
   await press('ArrowRight');
   assert.equal(await index(), 1);
   const shown = await partView(1);
   const b = await partBox(1);
-  assert.deepEqual([b.ow, b.oh, b.partH], [1398, 758, 760], '표시의 높이를 채운다');
+  assert.deepEqual([b.ow, b.oh, b.partH], [1678, 838, 840], '표시의 높이를 채운다');
   assert.ok(b.inside, '부분이 페이지 안에 있다');
-  assert.ok(Math.abs(b.w - 1398 * 0.625) < 1 && Math.abs(b.h - 758 * 0.625) < 1, `화면에서는 0.625 배: ${b.w}×${b.h}`);
+  assert.ok(Math.abs(b.w - 1678 * 0.625) < 1 && Math.abs(b.h - 838 * 0.625) < 1, `화면에서는 0.625 배: ${b.w}×${b.h}`);
+  // 키워 채우기: viewBox 의 너비가 무대보다 좁으면 1 배보다 크게 그린 것이다. 노드의 네모(rx 가 있다. 배경의 흰 네모는 없다)를 모두 감싼 네모가 무대의 너비나 높이를 거의 채운다
+  const k = 1678 / Number(shown.split(' ')[2]);
+  assert.ok(k > 1.2, `마인드맵을 1 배보다 키워 그린다: ${k} (viewBox ${shown})`);
+  const fill = await main(`(() => { const s = ${partQ(1)}.querySelector('[data-aic-stage]').getBoundingClientRect(); const rs = [...${partQ(1)}.querySelectorAll('[data-aic-stage] rect[rx]')].map((r) => r.getBoundingClientRect()); const w = Math.max(...rs.map((r) => r.right)) - Math.min(...rs.map((r) => r.left)); const h = Math.max(...rs.map((r) => r.bottom)) - Math.min(...rs.map((r) => r.top)); return { w: w / s.width, h: h / s.height }; })()`);
+  assert.ok(Math.max(fill.w, fill.h) > 0.8 && fill.w <= 1.01 && fill.h <= 1.01, `노드가 무대를 채운다: ${JSON.stringify(fill)}`);
+  results.push(`알림: 2쪽 마인드맵의 맞춘 배율 ${k.toFixed(3)}, 노드가 차지한 무대의 너비 ${(fill.w * 100).toFixed(1)}%, 높이 ${(fill.h * 100).toFixed(1)}%`);
   assert.notEqual(b.aicH, '', '보일 때 멈춘 그림의 높이를 정했다');
   await partButton(1, 'fit');
   mapFit = await partView(1);
@@ -412,18 +425,34 @@ await step('이동 줄의 다음 버튼으로 3쪽에 간다. 효과음의 Play 
   await shot('slides-6-sfx.png');
 });
 
-await step('초점이 부분 안(Play 버튼)에 있어도 오른쪽 화살표는 4쪽으로 넘긴다. 애니메이션은 움직이고, 누르면 멈추며 다시 누르면 잇는다', async () => {
+await step('초점이 부분 안(Play 버튼)에 있어도 오른쪽 화살표는 4쪽으로 넘긴다. 애니메이션은 표시(1680×840)를 채우게 키워 가운데에 그려지고, 너비만 주면 그 너비에 맞춘 높이를 얻으며, 움직이고, 누르면 멈추며 다시 누르면 잇는다', async () => {
   assert.equal(await main(`${partQ(2)}.contains(document.activeElement)`), true, '초점이 효과음 부분 안에 있다');
   await press('ArrowRight');
   assert.equal(await index(), 3);
   const states = () => main(`[...new Set(${partQ(3)}.querySelector('svg').getAnimations({ subtree: true }).map((a) => a.playState))]`);
   assert.deepEqual(await states(), ['running']);
-  const svg = await main(`(() => { const r = ${partQ(3)}.querySelector('[data-aic-stage] svg').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width }; })()`);
-  // 애니메이션 부분은 확대하지 않는 부분이라 그림이 제 크기(200)로 놓이고 표시의 너비(600)를 넘지 않는다(html 디자인의 쪽과 같다)
+  // 애니메이션 부분은 보기(htmlViewZoom)가 없고, 키워 채우는 무대(data-aic-grow) 안에서는 CSS 가 svg 를 부분에 채운다. 그림(200×120)은
+  // viewBox 의 가로세로 비를 지켜 가운데에 그려진다. drawn 의 값은 페이지 안의 픽셀이다(화면의 픽셀을 페이지 배율로 나눈다)
+  const drawn = () => main(`(() => { const s = ${partQ(3)}.querySelector('[data-aic-stage] svg'); const r = s.getBoundingClientRect(); const [x, y, w, h] = s.getAttribute('viewBox').split(' ').map(Number); const m = s.getScreenCTM(); const k = r.width / s.clientWidth; return { svgW: s.clientWidth, svgH: s.clientHeight, scale: m.a / k, left: (m.e + x * m.a - r.left) / k, top: (m.f + y * m.d - r.top) / k, cw: w, ch: h, partW: ${partQ(3)}.offsetWidth, partH: ${partQ(3)}.offsetHeight }; })()`);
+  const fits = (d, what) => {
+    assert.ok(Math.abs(d.scale - Math.min(d.svgW / d.cw, d.svgH / d.ch)) < 1e-3, `${what}: 그림을 svg 에 맞춘 배율: ${JSON.stringify(d)}`);
+    assert.ok(Math.abs(d.left - (d.svgW - d.cw * d.scale) / 2) < 1 && Math.abs(d.top - (d.svgH - d.ch * d.scale) / 2) < 1, `${what}: 가운데: ${JSON.stringify(d)}`);
+  };
   const b = await partBox(3);
   assert.ok(b.inside, '부분이 페이지 안에 있다');
-  assert.ok(Math.abs(svg.w - 200 * 0.625) < 2, `그림은 제 너비 200 의 0.625 배: ${svg.w}`);
-  assert.equal(await main(`${partQ(3)}.offsetWidth`), 600, '부분은 표시의 너비를 채운다');
+  const big = await drawn();
+  assert.deepEqual([big.partW, big.partH, big.svgW, big.svgH, big.cw, big.ch], [1680, 840, 1680, 840, 200, 120], '부분과 svg 가 표시를 채운다');
+  fits(big, '1680×840');
+  assert.ok(Math.abs(big.scale - 7) < 1e-3, `200×120 을 1680×840 에 맞추면 7 배(1 배보다 크다): ${big.scale}`);
+  results.push(`알림: 4쪽 애니메이션의 그린 배율 ${big.scale.toFixed(3)}, 가운데에 놓느라 왼쪽에 남긴 곳 ${big.left.toFixed(1)} 픽셀`);
+  // 너비만 준 표시: 그 너비(1680)에 맞춘 그림의 높이(1008)를 얻는다. 확인한 뒤 높이를 돌려놓는다
+  await main(`${partQ(3)}.parentElement.style.height = ''`);
+  const wide = await drawn();
+  assert.deepEqual([wide.partW, wide.partH, wide.svgW, wide.svgH], [1680, 1008, 1680, 1008], `너비만 준 표시: ${JSON.stringify(wide)}`);
+  fits(wide, '너비만');
+  await main(`${partQ(3)}.parentElement.style.height = '840px'`);
+  assert.deepEqual([(await drawn()).svgH, (await drawn()).partH], [840, 840], '높이를 돌려놓음');
+  const svg = await main(`(() => { const r = ${partQ(3)}.querySelector('[data-aic-stage] svg').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width }; })()`);
   await clickAt(svg);
   assert.equal(await main(`${partQ(3)}.querySelector('svg').classList.contains('paused')`), true);
   assert.deepEqual(await states(), ['paused']);
@@ -434,15 +463,19 @@ await step('초점이 부분 안(Play 버튼)에 있어도 오른쪽 화살표�
 });
 
 let flowFit = null;
-await step('다음 버튼으로 5쪽에 가면 높이가 없는 표시의 순서도가 그림의 높이를 쓰고 맞춰진다. 누른 뒤의 휠은 커서 아래 점을 두고, + 는 1.25 배다', async () => {
+await step('다음 버튼으로 5쪽에 가면 너비만 준 표시의 순서도가 그 너비에 맞춘 그림의 높이를 쓰고, 너비를 채우게 맞춰진다. 누른 뒤의 휠은 커서 아래 점을 두고, + 는 1.25 배다', async () => {
   await navButton('aic-next');
   assert.equal(await index(), 4);
   const shown = await partView(4);
   const b = await partBox(4);
   assert.ok(b.inside, '부분이 페이지 안에 있다');
+  assert.equal(b.ow, FLOW_W - 2, '표시의 너비 안에 테두리 1 픽셀씩을 뺀 무대');
   const h = Number(/^(\d+)px$/.exec(b.aicH)?.[1]);
-  assert.ok(h > 0, `멈춘 그림의 높이: ${b.aicH}`);
-  assert.equal(b.oh, Math.max(200, Math.min(1080, h)), '무대의 높이는 그림의 높이(200 과 1080 사이)다');
+  const pic = await main(`(() => { const i = ${partQ(4)}.querySelector('img'); return { w: Number(i.getAttribute('width')), h: Number(i.getAttribute('height')) }; })()`);
+  assert.equal(h, Math.round((b.ow * pic.h) / pic.w), `처음 높이는 무대의 너비 ${b.ow} 에 맞춘 그림(${pic.w}×${pic.h})의 높이다: ${b.aicH}`);
+  assert.equal(b.oh, Math.max(200, Math.min(1080, h)), '무대의 높이는 그 높이(200 과 1080 사이)다');
+  assert.ok(Math.abs(scaleOf(shown) * pic.w - b.ow) < 2, `그림이 무대의 너비를 채운다: ${shown}`);
+  results.push(`알림: 5쪽 순서도 그림 ${pic.w}×${pic.h}, 무대 ${b.ow}×${b.oh}, 맞춘 배율 ${scaleOf(shown).toFixed(3)}`);
   assert.equal(b.partH, b.oh + 2, '부분은 무대와 위아래 테두리 1 픽셀씩');
   await partButton(4, 'fit');
   flowFit = await partView(4);
@@ -511,8 +544,8 @@ await step('창 크기를 1600×900 으로 바꾸면 페이지 배율이 0.8333 
   await press('ArrowRight');
   assert.equal(await index(), 1);
   const b = await partBox(1);
-  assert.deepEqual([b.ow, b.oh], [1398, 758]);
-  assert.ok(Math.abs(b.w - 1398 * (900 / 1080)) < 1, `화면에서는 0.8333 배: ${b.w}`);
+  assert.deepEqual([b.ow, b.oh], [1678, 838]);
+  assert.ok(Math.abs(b.w - 1678 * (900 / 1080)) < 1, `화면에서는 0.8333 배: ${b.w}`);
   await clickAt({ x: b.x + 12, y: b.y + b.h - 12 });
   const cursor = { x: b.x + b.w * 0.7, y: b.y + b.h * 0.6 };
   const before = await pointUnder(1, cursor.x, cursor.y);

@@ -58,7 +58,8 @@ function htmlViewParts(doc, win, plugin, start) {
 /**
  * 부분 하나의 확대와 옮기기. 무대(data-aic-stage) 안의 svg 의 viewBox 를 바꿔서 한다. 무대의 svg 를 바꿔 그려도(innerHTML) 그대로 돈다.
  * 무대에 svg 가 없고 그림(img)이 있으면 그 그림을 CSS transform 으로 옮기고 키운다(SDK 의 그림 부분, html-picture.js).
- * 휠은 커서 아래 점을, + 와 - 는 무대 가운데를 그대로 두고, 맞춤은 그림 전체를 가운데에 놓는다(맞출 때 fitMax 배보다 키우지 않는다).
+ * 휠은 커서 아래 점을, + 와 - 는 무대 가운데를 그대로 두고, 맞춤은 그림 전체를 가운데에 놓는다(맞출 때 fitMax 배보다 키우지 않는다.
+ * 키워 채우는 곳은 아래).
  * 끌면 옮기고(HV_DRAG 픽셀 안의 흔들림은 누르기), 두 손가락은 그 사이를 따라 확대한다. 끈 뒤의 click 은 onClick 에 넘기지 않는다.
  * 창 크기가 바뀌면 사람이 확대하거나 옮기지 않았을 때만 다시 맞춘다.
  *
@@ -73,8 +74,12 @@ function htmlViewParts(doc, win, plugin, start) {
  * 맞추게 할 수 있다(화면에 한 번 틀린 모습이 보이지 않는다). 숨은 동안 무대의 크기가 바뀌었으면 보일 때 다시 맞추고, 창 크기가 바뀔 때
  * 숨은 무대는 건드리지 않는다.
  *
+ * 부분이 data-aic-grow 를 가진 요소 안에 있으면(화면을 넣은 발표 자료의 무대) 키워 채운다. 맞출 때 fitMax 대신 zoomMax 배까지 키워 무대를
+ * 채우고, 처음 높이(--aic-h)는 그림이 무대보다 좁아도 무대의 너비에 맞춘 그림의 높이다. 너비만 준 곳도 그 너비에 맞는 높이를 얻고, 높이의
+ * 한도는 CSS 가 정한다. 그 밖의 부분은 이 모드가 없을 때와 같다.
+ *
  * opts.content(): 그림의 네모 { x, y, width, height }(그림 단위, x 와 y 는 빼면 0). 접기 같은 것으로 그림이 바뀌면 다른 값을 낸다.
- * opts.onClick(ev): 끌지 않은 누르기. opts.zoomMin, opts.zoomMax, opts.fitMax: 한도(기본 0.2, 4, 1).
+ * opts.onClick(ev): 끌지 않은 누르기. opts.zoomMin, opts.zoomMax, opts.fitMax: 한도(기본 0.2, 4, 1). 키워 채우는 곳에서는 fitMax 를 쓰지 않는다.
  * 무대가 없으면 null 이다. 켜면 부분을 aic-live 로 바꾸고 도구 줄을 보인다. 그 뒤에 그림을 그리고 fit() 을 부른다.
  * 돌려주는 것: { stage, fit, show, zoomAt, zoomBy, get, set, size }. set 은 보는 곳을 바꿔도 "사람이 움직였다" 로 치지 않는다.
  */
@@ -86,7 +91,9 @@ function htmlViewZoom(root, win, opts) {
   if (!stage || !doc) return null;
   const zoomMax = o.zoomMax || HV_ZOOM_MAX;
   const zoomMin = o.zoomMin || HV_ZOOM_MIN;
-  const fitMax = o.fitMax || 1;
+  // 키워 채우는 곳(data-aic-grow 안, 화면을 넣은 발표 자료): 맞출 때 zoomMax 배까지 키우고, 처음 높이는 무대의 너비에 맞춘 그림의 높이다
+  const grow = typeof root.closest === 'function' && !!root.closest('[data-aic-grow]');
+  const fitMax = grow ? zoomMax : o.fitMax || 1;
   const fill = !!(doc.body && doc.body.classList.contains('aic-fill'));
   let view = { k: 1, tx: 0, ty: 0 };
   // 사람이 확대하거나 옮겼는가. 아니면 창 크기가 바뀔 때 다시 맞춘다
@@ -265,7 +272,7 @@ function htmlViewZoom(root, win, opts) {
   on('fit', fit);
   /**
    * 무대가 보이게 되었거나 크기가 바뀌었을 수 있다. 숨어 있으면 아무것도 하지 않는다. 숨긴 곳에서 켠 부분은 처음 보일 때 멈춘 그림의
-   * 높이(그림이 무대의 너비를 넘으면 너비에 맞춘 높이)를 --aic-h 로 정한다. 무대의 크기가 마지막으로 그린 때와 다르면(always 면 같아도)
+   * 높이(그림이 무대의 너비를 넘으면 너비에 맞춘 높이, 키워 채우는 곳은 늘 너비에 맞춘 높이)를 --aic-h 로 정한다. 무대의 크기가 마지막으로 그린 때와 다르면(always 면 같아도)
    * 사람이 움직이지 않았을 때는 다시 맞추고, 움직였으면 배율과 자리를 둔 채 다시 그린다.
    */
   function relayout(always) {
@@ -276,7 +283,7 @@ function htmlViewZoom(root, win, opts) {
       again = true;
       const c = content();
       if (c.width > 0 && c.height > 0 && root.style && typeof root.style.setProperty === 'function') {
-        root.style.setProperty('--aic-h', `${Math.round((Math.min(c.width, stage.clientWidth) * c.height) / c.width)}px`);
+        root.style.setProperty('--aic-h', `${Math.round(((grow ? stage.clientWidth : Math.min(c.width, stage.clientWidth)) * c.height) / c.width)}px`);
       }
     }
     const s = size();
@@ -293,8 +300,11 @@ function htmlViewZoom(root, win, opts) {
     }).observe(root);
   }
 
-  // 문서 안의 부분은 멈춘 그림의 높이를 잰 뒤에 보기를 켠다. 창 전체를 쓰는 부분은 쪽도 함께 바꾼다(CSS 의 aic-live)
-  const natural = fill || pending ? 0 : Math.round(stage.clientHeight || 0);
+  // 문서 안의 부분은 멈춘 그림의 높이를 잰 뒤에 보기를 켠다. 창 전체를 쓰는 부분은 쪽도 함께 바꾼다(CSS 의 aic-live).
+  // 키워 채우는 곳은 멈춘 그림(제 너비보다 커지지 않는다) 대신 무대의 너비에 맞춘 그림의 높이를 쓴다
+  const first = grow ? content() : null;
+  const wide = first && first.width > 0 && first.height > 0 ? (stage.clientWidth * first.height) / first.width : 0;
+  const natural = fill || pending ? 0 : Math.round(wide || stage.clientHeight || 0);
   if (natural > 0 && root.style && typeof root.style.setProperty === 'function') root.style.setProperty('--aic-h', `${natural}px`);
   root.classList.add('aic-live');
   if (fill) {

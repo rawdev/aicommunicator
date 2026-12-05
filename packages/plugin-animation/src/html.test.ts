@@ -182,3 +182,32 @@ test('renderPart: 다른 쪽에 넣는 부분은 id 와 @keyframes 에 인스턴
   assert.match(callExtra('renderPart', [s, { revision: 'h2', instance: '1"x' }]).part.markup, /<g id="part-pt7-move"/);
   assert.equal(callExtra('renderPart', [{ records: {} }, { revision: 'h1', instance: 'p2' }]).error, 'INVALID_STATE');
 });
+
+test('키워 채우는 곳(data-aic-grow 안, 화면을 넣은 발표 자료): 부분의 CSS 가 그림을 부분에 채우는 규칙을 더하되 모두 data-aic-grow 아래로 좁히고, 그 밖의 규칙과 파일은 전과 같다', async () => {
+  const s = await snapOf(await nastyWork());
+  const part = callExtra('renderPart', [s, { revision: 'h2', instance: 'p2' }]).part;
+  const rules = part.css.split('\n');
+  // 전부터 있던 두 줄(제 크기를 넘지 않는 그림과 누르면 멈추기)은 글자까지 같다
+  assert.deepEqual(rules.slice(0, 2), [
+    '[data-aic-part="aic.animation"] svg { display: block; max-width: 100%; height: auto; cursor: pointer; }',
+    '[data-aic-part="aic.animation"] svg.paused, [data-aic-part="aic.animation"] svg.paused * { animation-play-state: paused !important; }',
+  ]);
+  const grow = rules.slice(2);
+  assert.deepEqual(grow, [
+    '[data-aic-grow] [data-aic-part="aic.animation"] { display: flex; flex-direction: column; }',
+    '[data-aic-grow] [data-aic-part="aic.animation"] > [data-aic-stage] { flex: 1 1 auto; min-height: 0; }',
+    '[data-aic-grow] [data-aic-part="aic.animation"] > [data-aic-stage] > svg { width: 100%; height: 100%; max-width: none; }',
+  ]);
+  for (const r of grow) assert.ok(r.split(',').every((sel) => sel.trim().startsWith('[data-aic-grow] ')), `${r}: data-aic-grow 밖에는 걸리지 않는다`);
+  // 그림은 viewBox 가 있고 preserveAspectRatio 를 바꾸지 않아, 부분을 채울 때 가로세로 비를 지켜 가운데에 놓인다
+  const svg = /<svg [^>]*>/.exec(part.markup)![0];
+  assert.match(svg, /viewBox="[\d. -]+"/);
+  assert.doesNotMatch(svg, /preserveAspectRatio/);
+  // 혼자 열리는 파일과 그 쪽에는 data-aic-grow 가 없다. 그림은 전처럼 쪽의 CSS 가 정한 너비를 쓴다
+  const out = callExtra('renderOutput', [s, { format: 'html' }]);
+  assert.equal(out.ok, true);
+  // CSS 와 고정 스크립트(SDK 의 보기가 이 이름을 찾는다) 밖의 마크업에는 이 속성이 없다
+  const markup = out.content.replace(/<style>[\s\S]*?<\/style>/g, '').replace(/<script>[\s\S]*?<\/script>/g, '');
+  assert.ok(out.content.includes(grow[0]), '파일의 CSS 에도 규칙은 든다(걸리지 않을 뿐이다)');
+  assert.doesNotMatch(markup, /data-aic-grow/, '쪽의 요소에 data-aic-grow 가 없다');
+});

@@ -333,6 +333,8 @@ await step('효과음: Play 를 누르면 고정 스크립트가 AudioContext �
 
 await step('애니메이션: 그림이 움직이고, 누르면 paused 가 붙어 멈추며 다시 누르면 이어진다', async () => {
   const b = await partBox(2);
+  // html 디자인의 쪽에는 키워 채우는 표시(data-aic-grow)가 없어 그림은 전처럼 제 크기(200×120)다(발표 자료만 키운다)
+  assert.deepEqual(await main(`[document.querySelectorAll('[data-aic-grow]').length, ${partQ(2)}.querySelector('[data-aic-stage] svg').clientWidth, ${partQ(2)}.querySelector('[data-aic-stage] svg').clientHeight]`), [0, 200, 120]);
   const states = () => main(`[...new Set(${partQ(2)}.querySelector('svg').getAnimations({ subtree: true }).map((a) => a.playState))]`);
   assert.deepEqual(await states(), ['running']);
   const svg = await main(`(() => { const r = ${partQ(2)}.querySelector('[data-aic-stage] svg').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);

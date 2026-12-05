@@ -215,10 +215,16 @@ export const ANIMATION_PART = 'aic.animation';
 /**
  * 움직이는 그림 부분의 CSS. [data-aic-part="aic.animation"] 아래로 좁혀 쓴다. 그림은 제 크기를 넘지 않고 칸이 좁으면 줄어든다. 누르면 멈추는 것은
  * CSS 가 한다. 그림과 그 안의 모든 요소의 움직임을 멈춘다(고정 스크립트는 paused 만 붙였다 뗀다).
+ * 키워 채우는 곳(data-aic-grow 안, 화면을 넣은 발표 자료, rawdev 2026-12-05 "채우도록 바꿔")에서는 그림이 제 크기에서 멈추지 않고 부분을 채운다.
+ * 부분에 높이가 있으면 그 안에 그림의 가로세로 비를 지켜 가운데에 맞추고(svg 의 viewBox 와 preserveAspectRatio 의 기본값), 높이가 없으면
+ * 너비에 맞춘 그림의 높이가 부분의 높이다. 높이의 한도는 쪽의 CSS 가 정한다(발표 자료는 페이지 높이). 그 밖의 쪽에서는 전과 같다.
  */
 const PART_CSS = [
   '[data-aic-part="aic.animation"] svg { display: block; max-width: 100%; height: auto; cursor: pointer; }',
   '[data-aic-part="aic.animation"] svg.paused, [data-aic-part="aic.animation"] svg.paused * { animation-play-state: paused !important; }',
+  '[data-aic-grow] [data-aic-part="aic.animation"] { display: flex; flex-direction: column; }',
+  '[data-aic-grow] [data-aic-part="aic.animation"] > [data-aic-stage] { flex: 1 1 auto; min-height: 0; }',
+  '[data-aic-grow] [data-aic-part="aic.animation"] > [data-aic-stage] > svg { width: 100%; height: 100%; max-width: none; }',
 ].join('\n');
 
 /**
