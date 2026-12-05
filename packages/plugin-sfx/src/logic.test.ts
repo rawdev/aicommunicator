@@ -139,7 +139,7 @@ test('내장 샘플: 다섯 효과음이 모두 1 을 넘지 않고(잘리지 �
 test('manifest, describe, 계약의 나머지 함수', async () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(pluginDir, 'manifest.json'), 'utf8'));
   const d = runner.call(sfxPlugin, 'describe', []);
-  assert.deepEqual([manifest.id, manifest.version, manifest.title, manifest.dataVersion, manifest.protocol, manifest.icon, manifest.manual, manifest.logic, manifest.ui], ['aic.sfx', '0.2.0', 'Sound Effects', 1, '0.1', 'ui/icon.svg', 'docs/manual.md', 'dist/logic.js', 'ui/index.html']);
+  assert.deepEqual([manifest.id, manifest.version, manifest.title, manifest.dataVersion, manifest.protocol, manifest.icon, manifest.manual, manifest.logic, manifest.ui], ['aic.sfx', '0.2.1', 'Sound Effects', 1, '0.1', 'ui/icon.svg', 'docs/manual.md', 'dist/logic.js', 'ui/index.html']);
   assert.deepEqual([d.id, d.version, d.title], [manifest.id, manifest.version, manifest.title]);
   assert.equal(manifest.examples.length, 3);
   assert.ok(fs.existsSync(path.join(pluginDir, manifest.manual)) && fs.existsSync(path.join(pluginDir, 'LICENSE')) && fs.existsSync(path.join(pluginDir, 'README.md')));
@@ -590,7 +590,7 @@ test('출력 svg: 효과음 모두를 위아래로, 보기 조건(효과음, 층
   assert.deepEqual([all.mediaType, all.fileName], ['image/svg+xml; charset=utf-8', 'sound-effects.svg']);
   assert.deepEqual(all.basis, { revision: 'h2', sounds: 5, layers: 7, rate: 44100, drawn: ['sd1', 'sd2', 'sd3', 'sd4', 'sd5'] });
   const svg: string = all.content;
-  assert.match(svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="800" height="\d+" viewBox="0 0 800 \d+" font-family="sans-serif">\n<!-- aic.sfx 0.2.0; revision h2; drawn at 44100 samples per second -->\n<rect width="800" height="\d+" fill="#ffffff"\/>/);
+  assert.match(svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="800" height="\d+" viewBox="0 0 800 \d+" font-family="sans-serif">\n<!-- aic.sfx 0.2.1; revision h2; drawn at 44100 samples per second -->\n<rect width="800" height="\d+" fill="#ffffff"\/>/);
   assert.doesNotMatch(svg, /<script|href|on[a-z]+=|url\(/i, '스크립트와 바깥 주소가 없다');
   for (const name of ['Jump \\(sd1\\)', 'Coin \\(sd2\\)', 'Hit \\(sd3\\)', 'Laser \\(sd4\\)', 'Explosion \\(sd5\\)', 'tone square wave', 'crack noise', 'rumble triangle wave']) assert.match(svg, new RegExp(name));
   assert.ok(svg.length < 1024 * 1024);
@@ -670,7 +670,7 @@ test('출력 html: 재생 버튼이 있는 한 장짜리 페이지에 화면과 
   const html = callExtra('renderOutput', [s, { format: 'html', revision: 'h3' }]);
   assert.deepEqual([html.ok, html.mediaType, html.fileName], [true, 'text/html; charset=utf-8', 'sound-effects.html']);
   const page: string = html.content;
-  assert.match(page, /^<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">[\s\S]*<title>Sound Effects<\/title>\n<!-- aic.sfx 0.2.0; revision h3 -->/);
+  assert.match(page, /^<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">[\s\S]*<title>Sound Effects<\/title>\n<!-- aic.sfx 0.2.1; revision h3 -->/);
   assert.ok(page.includes(`<script>${HTML_SCRIPT}</script>`) && HTML_SCRIPT.includes(SYNTH_BLOCK), '화면과 같은 계산 글을 고정 스크립트에 그대로 담는다');
   assert.match(page, /<button type="button" data-i="0">Play<\/button> <span class="name">Jump<\/span> <span class="meta">0\.26s<\/span>/);
   assert.match(page, /<button type="button" data-i="5" disabled>Play<\/button> <span class="name">&lt;\/script&gt;&lt;b&gt;&quot;Boom&quot; &amp; co<\/span> <span class="meta">silent<\/span>/);

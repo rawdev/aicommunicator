@@ -78,7 +78,7 @@ import { SAMPLES, sampleById, type Sample } from './samples.ts';
 import { movingHtml, movingPart, movingSvg, stillSvg } from './svg.ts';
 
 export const PACKAGE_ID = 'aic.animation';
-export const VERSION = '0.2.0';
+export const VERSION = '0.2.1';
 export const SELECTION_FORMAT = 'aic.animation/selection-1';
 const SVG_MEDIA = 'image/svg+xml; charset=utf-8';
 const HTML_MEDIA = 'text/html; charset=utf-8';

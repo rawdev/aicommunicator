@@ -36,7 +36,7 @@ import { mmSvgFile, mmViewerHtml, mmViewerPart } from './viewer.js';
 import { HTML_SCRIPT, HTML_SCRIPT_SHA256 } from './viewer-source.js';
 
 const PACKAGE_ID = 'aic.mindmap';
-const VERSION = '0.3.1';
+const VERSION = '0.3.2';
 export const SELECTION_FORMAT = 'aic.mindmap/selection-1';
 const OUTPUT_MEDIA_TYPE = 'image/svg+xml; charset=utf-8';
 const HTML_MEDIA_TYPE = 'text/html; charset=utf-8';

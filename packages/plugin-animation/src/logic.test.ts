@@ -615,7 +615,7 @@ test('출력: 스스로 움직이는 SVG 와 HTML, 요소의 속성은 첫 순�
   assert.equal(out.fileName, 'bounce.svg');
   assert.deepEqual(out.basis, { canvas: 'cv1', source: { sample: 'bounce', version: '1', title: '튀는 공' }, revision: 'h2', parts: 5, keys: 16, duration: 1.2, loop: true });
   const svg: string = out.content;
-  assert.match(svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="160" height="120" viewBox="0 0 160 120">\n {2}<!-- aic.animation 0.2.0; canvas cv1; sample bounce@1; revision h2 -->\n {2}<style>/);
+  assert.match(svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="160" height="120" viewBox="0 0 160 120">\n {2}<!-- aic.animation 0.2.1; canvas cv1; sample bounce@1; revision h2 -->\n {2}<style>/);
   assert.doesNotMatch(svg, /<script|href|onload|url\(/i, '스크립트와 바깥 주소가 없다');
   // 옮김과 크기는 속성마다 감싸는 <g> 가 따로 움직인다. 기준점은 transform 글 안에 적는다
   assert.match(svg, /@keyframes pt3-move \{\n {6}0% \{ transform: translate\(0px, 0px\); animation-timing-function: cubic-bezier\(0, 0, 0\.58, 1\); \}\n {6}50% \{ transform: translate\(0px, -60px\); animation-timing-function: cubic-bezier\(0\.42, 0, 1, 1\); \}\n {6}100% \{ transform: translate\(0px, 0px\); \}\n {4}\}/);
