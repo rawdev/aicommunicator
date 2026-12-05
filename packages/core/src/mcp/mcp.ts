@@ -676,7 +676,7 @@ export function buildMcpServer(
   registerTool(
     'read_concept',
     {
-      description: `Reads the concept screen. The first line is the current editing instance. It also returns the base revision, your changes not yet in the shared history, changes by other participants, notices and conflicts. Reading works from any instance.`,
+      description: `Reads the concept screen. The first line is the current editing instance. It also returns the base revision, your changes not yet in the shared history, changes by other participants, notices and conflicts. Reading works from any instance. For a mind map, flowchart, tree or table this is the way to read what the screen says: it gives every node, connection, row and chart as text with exact words and ids, which a picture (read_image) cannot do reliably.`,
       inputSchema: {
         document: documentParam,
         scope: scopeParam.describe('One id or a list of ids to narrow the read to. What the ids refer to is in the plugin guide (scenes, for a story). Leave it out to read everything. A narrowed read can still be used as a base'),
@@ -864,7 +864,7 @@ export function buildMcpServer(
   registerTool(
     'read_image',
     {
-      description: `Gets an image screen (a plugin whose renderOutput produces SVG, for example SVG drawing or mind map) as PNG image content. The core renders the plugin's SVG itself, so the person's screen may be closed. Use it after a drawing operation to check overlaps, proportions and empty space with your eyes rather than as text. Getting it at a small size (for example 32) shows whether an icon is still recognizable when it is shown small. An image costs input in proportion to its size, so get it small when that is enough. The reading rules are the same as read_concept (if left out, your current state and the editing instance). If you give revision, it is the image at that time, as in read_history. For a plugin that does not produce SVG, it is UNSUPPORTED_CAPABILITY.`,
+      description: `Gets an image screen (a plugin whose renderOutput produces SVG, for example SVG drawing or mind map) as PNG image content. The core renders the plugin's SVG itself, so the person's screen may be closed. To read what a mind map, flowchart or tree says (node text and which node connects to which), use read_concept instead: in a picture small text and crossing lines are easy to misread. Use this tool to see how it looks. Use it after a drawing operation to check overlaps, proportions and empty space with your eyes rather than as text. Getting it at a small size (for example 32) shows whether an icon is still recognizable when it is shown small. An image costs input in proportion to its size, so get it small when that is enough. The reading rules are the same as read_concept (if left out, your current state and the editing instance). If you give revision, it is the image at that time, as in read_history. For a plugin that does not produce SVG, it is UNSUPPORTED_CAPABILITY.`,
       inputSchema: {
         document: documentParam,
         revision: z.string().optional().describe('The revision whose image you want to see. Leave it out for your current state'),
