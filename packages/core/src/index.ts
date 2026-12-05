@@ -17,6 +17,7 @@ export * from './switch/switch.ts';
 export * from './undo/undo.ts';
 export * from './groups/groups.ts';
 export * from './archive/archive.ts';
+export * from './link/activity.ts';
 export * from './link/connections.ts';
 export * from './link/external.ts';
 export * from './link/client.ts';

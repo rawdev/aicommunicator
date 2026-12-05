@@ -25,6 +25,7 @@ import {
   MemorySecretStore,
   Switches,
   type ConnectionDef,
+  type LinkActivityEvent,
   type LinkAuth,
   type LinkScreenRead,
   type LinksOptions,
@@ -907,6 +908,72 @@ test('다시 받아 파일에서 사라진 옛 토큰도 응답 원문과 사람
     assert.ok(raw && !raw.includes(old) && raw.includes('[secret]'), '응답 원문에 옛 토큰이 남았다');
     assert.ok(!JSON.stringify([echoed, human]).includes(old));
   } finally {
+    await t.close();
+    await t.storage.close();
+  }
+});
+
+test('바깥과 주고받는 동안의 표시(external-links.md 11절 6번): 승인 서버로 나가는 요청은 모두 알리는 호출 안이다. 돌아온 승인은 작업에 묶이지 않은 사람의 로그인으로, 로그아웃의 철회는 그 작업의 사람의 로그아웃으로 알리고, 알림에 주소와 토큰이 없다', async () => {
+  let links: Links | null = null;
+  const inCall: boolean[] = [];
+  const watched = (url: string | URL, init?: RequestInit) => {
+    inCall.push(links?.activity.inCall() ?? false);
+    return fetch(url, init);
+  };
+  const t = await oauthWorld({ as: { revocation: 'ok' }, links: { oauthFetch: watched } });
+  links = t.links;
+  const got: Array<{ doc: string | null; e: LinkActivityEvent }> = [];
+  const shown = t.links.activity.onEvent;
+  t.links.activity.onEvent = (doc, e) => {
+    got.push({ doc, e });
+    shown(doc, e);
+  };
+  // 사람의 작업 밖 알림 연결. 작업에 묶이지 않은 로그인은 여기로 온다
+  const res = await fetch(`${t.core.url}/api/events`, { headers: { authorization: `Bearer ${t.humanKey}` } });
+  const reader = res.body!.getReader();
+  let sse = '';
+  const pump = (async () => {
+    const dec = new TextDecoder();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      sse += dec.decode(value);
+    }
+  })();
+  try {
+    fail(await t.send(), 'INVALID_STATE', 'approval_required');
+    assert.equal((await t.approve()).status, 200);
+    okOf(await t.send());
+    const tokens = t.stored().vendor.oauth!.tokens!;
+    const out = await t.links.disconnect(t.human, 'vendor');
+    assert.equal(out.revoked, true);
+    assert.ok(t.as.revocationRequests.length > 0);
+
+    assert.ok(inCall.length > 0 && inCall.every(Boolean), `알리는 호출 밖에서 나간 OAuth 요청이 있다: ${JSON.stringify(inCall)}`);
+    const row = (x: { doc: string | null; e: LinkActivityEvent }) => [x.e.action, x.e.phase, x.e.ok, x.e.by, x.doc === null ? null : 'doc'];
+    assert.deepEqual(got.map(row), [
+      // 처음 보내기의 설명 읽기는 401 을 받고 승인 준비(승인 서버 찾기와 등록)까지 한 호출이다
+      ['describe', 'start', null, 'ai', 'doc'],
+      ['describe', 'end', false, 'ai', 'doc'],
+      // 돌아온 승인의 토큰 바꾸기
+      ['login', 'start', null, 'person', null],
+      ['login', 'end', true, 'person', null],
+      ['describe', 'start', null, 'ai', 'doc'],
+      ['describe', 'end', true, 'ai', 'doc'],
+      ['send', 'start', null, 'ai', 'doc'],
+      ['send', 'end', true, 'ai', 'doc'],
+      ['logout', 'start', null, 'person', 'doc'],
+      ['logout', 'end', true, 'person', 'doc'],
+    ]);
+    assert.ok(got.every((x) => x.e.connection === 'vendor' && x.e.title === '그림 도구' && (x.doc === null || x.doc === t.documentId)));
+    await new Promise((r) => setTimeout(r, 50));
+    const global = [...sse.matchAll(/^event: link-activity\ndata: (.*)$/gm)].map((m) => JSON.parse(m[1]) as LinkActivityEvent);
+    assert.deepEqual(global.map((e) => [e.action, e.phase]), [['login', 'start'], ['login', 'end']], '작업 밖 알림 연결에는 묶이지 않은 로그인만 온다');
+    const text = JSON.stringify(got) + sse;
+    for (const s of [tokens.access_token, tokens.refresh_token!, t.as.base, t.mcp.base, '127.0.0.1', 'project=p1', 'client-1']) assert.ok(!text.includes(s), `알림에 ${s} 가 있다`);
+  } finally {
+    await reader.cancel().catch(() => {});
+    await pump.catch(() => {});
     await t.close();
     await t.storage.close();
   }

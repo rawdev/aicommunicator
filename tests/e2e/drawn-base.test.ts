@@ -76,6 +76,8 @@ async function setup() {
     refreshInstances: async () => {},
     // 되돌리기 버튼(032 42.5절)은 DOM 을 쓰므로 이 시험에서는 비워 둔다
     refreshUndo: () => {},
+    // 위쪽 줄의 외부 연결 표시(external-links.md 11절 6번)도 DOM 을 쓰므로 비워 둔다
+    renderLinkLights: () => {},
     // 기다림 창은 DOM 을 쓰므로 이 시험에서는 비워 둔다
     startWait: () => {},
     endWait: () => {},
@@ -236,7 +238,7 @@ test('다른 작업의 늦은 알림: revision 번호가 같은 두 작업에서
       viewInstance: null, closeView: () => {}, refreshView: () => {},
       frame: { contentWindow: frameWindow, getAttribute: () => 'fixture.html', setAttribute: () => {} },
       window: { addEventListener: (_: unknown, fn: typeof listener) => { listener = fn; } },
-      post: () => {}, setStatus: () => {}, renderBand: () => {}, refreshMemos: () => {}, refreshInstances: async () => {}, refreshUndo: () => {},
+      post: () => {}, setStatus: () => {}, renderBand: () => {}, refreshMemos: () => {}, refreshInstances: async () => {}, refreshUndo: () => {}, renderLinkLights: () => {},
       newRequestId: () => 'human-click', currentBase: () => null,
       startWait: () => {}, endWait: () => {}, endWaitAfterDraw: () => {}, drewUpTo: () => {},
       askRequiredFolder: async () => {},
@@ -290,7 +292,7 @@ test('같은 플러그인의 화면이어도 작업이나 인스턴스가 바뀌
       setAttribute: (k: string, v: string) => { attrs[k] = v; if (k === 'src') loads.push(attrs['data-for']); },
     },
     window: { addEventListener: () => {} },
-    post: (m: unknown) => posts.push(m), setStatus: () => {}, renderBand: () => {}, refreshMemos: () => {}, refreshInstances: async () => {}, refreshUndo: () => {},
+    post: (m: unknown) => posts.push(m), setStatus: () => {}, renderBand: () => {}, refreshMemos: () => {}, refreshInstances: async () => {}, refreshUndo: () => {}, renderLinkLights: () => {},
     newRequestId: () => 'r', currentBase: () => null,
     startWait: () => {}, endWait: () => {}, endWaitAfterDraw: () => {}, drewUpTo: () => {},
     askRequiredFolder: async () => {},

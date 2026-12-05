@@ -20,6 +20,7 @@ import {
 } from '@modelcontextprotocol/sdk/client/auth.js';
 import type { OAuthClientInformationMixed, OAuthClientMetadata, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
 import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
+import { LinkActivity } from './activity.ts';
 import type { AuthChallenge, AuthStep, LinkAuth } from './client.ts';
 import {
   MIN_SECRET_LENGTH,
@@ -394,6 +395,12 @@ export class LinkOAuth implements LinkAuth {
    * 코어는 Links 가 엔진의 것으로 바꾼다.
    */
   defaultStorage: () => string = () => DEFAULT_STORAGE;
+  /**
+   * 바깥과 주고받는 동안의 표시(external-links.md 11절 6번). 승인 서버와 resource metadata 로 나가는 요청은 모두 fetchFn 을 지나며 이것에
+   * 알린다. 도구 호출 안의 요청(토큰 다시 받기, 승인 준비)은 그 호출에 들고, 밖의 것(돌아온 승인의 토큰 바꾸기, 로그아웃의 철회)은 로그인과
+   * 로그아웃으로 따로 알린다. Links 가 자기 것으로 바꾼다.
+   */
+  activity: LinkActivity = new LinkActivity();
   /** 승인 서버와 resource metadata 를 부르는 fetch. 받는 응답 하나는 4MB 까지만 읽는다(032 31.10절). */
   private readonly fetchFn: FetchLike;
 
@@ -408,7 +415,13 @@ export class LinkOAuth implements LinkAuth {
     /** 승인 서버의 호스트 이름을 주소로 푸는 함수. 시험이 바꿔 끼운다. */
     private readonly resolve: HostResolver = resolveHost,
   ) {
-    this.fetchFn = limitedFetch(fetchFn);
+    // 나가는 요청은 빠짐없이 화면의 표시에 든다. 알리는 호출 밖의 요청은 그 요청 하나를 로그인으로 알린다
+    this.fetchFn = limitedFetch((url, init) =>
+      this.activity.request(
+        () => fetchFn(url, init),
+        (res) => res.status < 400,
+      ),
+    );
   }
 
   /** 코어의 HTTP 서버 주소(http://127.0.0.1:<포트>). 돌아오는 주소는 그 아래 /oauth/callback 이다. */
@@ -562,8 +575,10 @@ export class LinkOAuth implements LinkAuth {
       timer = setTimeout(() => resolve(false), REVOKE_TIMEOUT_MS);
       timer.unref?.();
     });
+    // 철회는 로그아웃으로 화면에 알린다. 누가 어느 작업에서 했는지는 부른 쪽(Links.disconnect)이 정한다(external-links.md 11절 6번)
+    const revoking = this.activity.track(name, 'logout', () => this.revoke(def, { token, hint, clientId, clientSecret: def.clientId ? undefined : login.client?.client_secret }), (ok) => ok);
     try {
-      return await Promise.race([this.revoke(def, { token, hint, clientId, clientSecret: def.clientId ? undefined : login.client?.client_secret }).catch(() => false), late]);
+      return await Promise.race([revoking.catch(() => false), late]);
     } finally {
       clearTimeout(timer);
     }
@@ -669,7 +684,15 @@ export class LinkOAuth implements LinkAuth {
     if (params.has('error') || !code) return fail();
     const provider = new ConnectionProvider(this, p.storage, p.connection, p.generation, { serverUrl: p.serverUrl, clientId: p.clientId }, p.discovery, p.redirectUri, p.verifier);
     try {
-      const result = await auth(provider, { serverUrl: p.serverUrl, authorizationCode: code, ...(p.scope ? { scope: p.scope } : {}), fetchFn: this.fetchFn });
+      // 사람이 승인 화면에서 돌아온 것이라 사람이 시작한 로그인이다. 어느 작업에도 묶이지 않아 열린 모든 화면에 보인다(external-links.md 11절 6번)
+      const result = await this.activity.within({ document: null, by: 'person' }, () =>
+        this.activity.track(
+          p.connection,
+          'login',
+          () => auth(provider, { serverUrl: p.serverUrl, authorizationCode: code, ...(p.scope ? { scope: p.scope } : {}), fetchFn: this.fetchFn }),
+          (r) => r === 'AUTHORIZED',
+        ),
+      );
       if (result !== 'AUTHORIZED') return fail();
     } catch {
       return fail();
@@ -691,8 +714,9 @@ export class LinkOAuth implements LinkAuth {
     const key = loginKey(storage, name);
     const running = this.running.get(key);
     if (running) return running;
-    // 로그아웃이 이 승인 받기를 running 에서 뺐으면 그 뒤에 새로 시작한 것을 지우지 않는다
-    const p: Promise<AuthStep> = this.authorizeOnce(storage, name, def, challenge).finally(() => {
+    // 로그아웃이 이 승인 받기를 running 에서 뺐으면 그 뒤에 새로 시작한 것을 지우지 않는다. 나가는 요청은 이 연결의 것으로 화면에 알린다(보통은
+    // 도구 호출 안이라 그 호출에 든다)
+    const p: Promise<AuthStep> = this.activity.forConnection(name, () => this.authorizeOnce(storage, name, def, challenge)).finally(() => {
       if (this.running.get(key) === p) this.running.delete(key);
     });
     this.running.set(key, p);

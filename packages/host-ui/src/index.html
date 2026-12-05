@@ -43,6 +43,19 @@
   #watchState[data-watch="on"] { color: var(--accent); }
   #watchState[data-watch="off"] { color: var(--warn); border-color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
   #watchState[data-watch="off"] svg { width: 18px; height: 18px; stroke-width: 2; }
+  /* 외부 연결의 표시(external-links.md 11절 6번, rawdev 2026-12-05). 연결마다 이름과 등 하나다. 주고받는 동안과 끝난 뒤 잠시는 녹색, 그 밖에는
+     검은색이다. 어두운 화면에서도 검은 등이 보이도록 등에 밝은 테두리를 둔다. 색만으로 알리지 않도록 상태는 aria-label 에도 있고, 자세한 것은 title 에
+     있다. 계속 움직이는 효과는 두지 않는다 */
+  .link-lights { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; min-width: 0; }
+  .link-light { display: inline-flex; align-items: center; gap: 5px; height: 28px; max-width: 200px; padding: 0 6px; background: transparent; border: 1px solid transparent; border-radius: 6px; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }
+  .link-light:hover, .link-light:focus-visible { background: var(--bg); color: var(--text); }
+  .link-light .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .link-light .lamp { flex: none; width: 10px; height: 10px; border-radius: 50%; background: #111111; border: 1px solid #6b7280; }
+  .link-light[data-talking="true"] .lamp { background: #1f9d55; border-color: #1f9d55; }
+  @media (prefers-color-scheme: dark) {
+    .link-light .lamp { border-color: #c9d1d9; }
+    .link-light[data-talking="true"] .lamp { background: #3fcf6e; border-color: #3fcf6e; }
+  }
   .hdr-tools { display: flex; align-items: center; gap: 2px; }
   /* AiAkiv 로고(rawdev 2026-12-03). 위쪽 줄 오른쪽 끝에 작게 두고 www.aiakiv.net 을 새 탭으로 연다. 그림은 data: 로 넣는다(호스트 CSP 의 img-src) */
   .brand-link { display: inline-flex; align-items: center; height: 28px; padding: 0 4px; border-radius: 6px; opacity: .85; }
@@ -540,6 +553,8 @@
     <button type="button" class="icon-btn" id="workFolderOpen" aria-haspopup="dialog" aria-label="작업 폴더" title="작업 폴더" hidden>
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h4l1.5 1.5H14v7H2z"/></svg>
     </button>
+    <!-- 외부 연결이 바깥 도구와 주고받는 표시(external-links.md 11절 6번, rawdev 2026-12-05). 연결마다 이름과 등 하나이고 자세한 것은 title 에 있다 -->
+    <span id="linkLights" class="link-lights" role="group" aria-label="외부 연결 표시" hidden></span>
     <button type="button" class="icon-btn" id="watchState" hidden></button>
     <span class="hdr-sep" aria-hidden="true"></span>
     <button type="button" class="icon-btn" id="guideOpen" aria-controls="guidePanel" aria-expanded="false" aria-label="AI 연결" title="AI 연결">

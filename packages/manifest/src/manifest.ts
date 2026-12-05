@@ -119,7 +119,8 @@ const WINDOWS_DEVICE = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|$)/i;
 export const CONNECT_URL_MAX = 500;
 
 /**
- * connect.url 의 모양(032 44.2절). https 이고, 시험을 위해 http://127.0.0.1 과 http://localhost 는 받는다(032 31.6절과 같다). 사용자 정보(user@)와
+ * connect.url 의 모양(032 44.2절). https 이고, 이 컴퓨터에서 도는 도구를 붙이는 http://127.0.0.1 과 http://localhost 도 받는다. 이 컴퓨터의 주소로
+ * 붙이는 http 연결은 시험용이 아니라 정식 방법이다(external-links.md 10절 1번, rawdev 2026-12-05). 인터넷 주소는 https 만 받는다. 사용자 정보(user@)와
  * # 뒤는 받지 않는다. 물음표 뒤는 공개 manifest 에 있으니 비밀이 아니라 받는다. 빈칸, 제어 글자, 역빗금은 URL 이 조용히 고쳐 읽으므로 받지
  * 않는다. 문제가 있으면 "<칸> <까닭>" 의 까닭이고 없으면 null 이다. 코어도 연결을 쓰기 전에 이것으로 다시 본다.
  */

@@ -478,6 +478,8 @@ test('화면: 막은 플러그인의 화면 읽기를 받으면 플러그인 화
     showLinkScreen: () => {},
     // 되돌리기 버튼(032 42.5절)은 DOM 을 쓰므로 이 시험에서는 비워 둔다
     refreshUndo: () => {},
+    // 위쪽 줄의 외부 연결 표시(external-links.md 11절 6번)도 DOM 을 쓰므로 비워 둔다
+    renderLinkLights: () => {},
     setStatus: (t: string) => statuses.push(t),
     setTimeout: () => 0,
     post: () => {},

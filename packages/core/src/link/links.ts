@@ -83,7 +83,9 @@ import type {
   TransmissionEventRow,
   TransmissionRow,
 } from '../store/store.ts';
-import { compareVersions, LINK_PACKAGE, type InstanceContent } from '../switch/editing.ts';
+import { compareVersions, instanceRecords, LINK_PACKAGE, type InstanceContent } from '../switch/editing.ts';
+import type { LoadedPlugin } from '../runner/runner.ts';
+import { LinkActivity, type LinkActivityEvent, type LinkActivityScope } from './activity.ts';
 import { bundleText, makeBundle } from './bundle.ts';
 import { checkResponse, externalIdHint, type Checked } from './check.ts';
 import { LinkClient, type CallOutcome, type TransportFactory } from './client.ts';
@@ -356,6 +358,22 @@ export interface LinkScreenRead {
   switch_proposal?: SwitchProposalView;
 }
 
+/**
+ * 호스트 위쪽 줄의 외부 연결 표시 하나(external-links.md 11절 6번). title 은 연결 정의의 title, plugin 은 그 연결을 manifest 에 밝힌 플러그인의
+ * 이름(그 작업의 화면 가운데 첫 것, 없으면 코어에 올린 플러그인 가운데 첫 것)이고 없으면 null 이다. declared 는 그 작업의 활성 화면이 manifest 로
+ * 밝혔는지다. instance 는 그 작업에서 그 연결의 첫 활성 외부 연결 인스턴스이고, 화면은 누르면 그 외부 연결 화면(실행 기록)을 연다. 없으면 null
+ * 이다. running 은 끝나지 않은 호출의 시작 알림, last 는 마지막으로 끝난 호출의 끝 알림이다. 주소, 명령, 경로, 키는 싣지 않는다.
+ */
+export interface LinkLightView {
+  connection: string;
+  title: string | null;
+  plugin: string | null;
+  declared: boolean;
+  instance: RecordId | null;
+  running: LinkActivityEvent[];
+  last: LinkActivityEvent | null;
+}
+
 /** 외부 연결 기본 화면의 로그인 줄(032 46.6절). */
 export interface LinkLoginView {
   storage: string;
@@ -481,6 +499,11 @@ export class Links {
   /** HTTP 연결의 OAuth(032 31.6절). 승인 요청은 프로세스 안에만 있다. 로그인은 (저장소, 연결)마다다(032 46절). */
   readonly oauth: LinkOAuth;
   /**
+   * 바깥과 주고받는 동안의 표시(external-links.md 11절 6번). 도구 호출과 OAuth 의 나가는 요청마다 시작과 끝을 알린다. 코어의 HTTP 서버가
+   * onEvent 로 사람의 화면에 보낸다. 메모리에만 있다.
+   */
+  readonly activity: LinkActivity;
+  /**
    * (저장소, 연결)마다 그 로그인을 보인 작업(승인 칸, 외부 연결 화면의 로그인 줄, externalState). 승인이 필요해지거나 끝나거나 로그아웃하면 그
    * 작업들의 화면에 link 알림을 보낸다. 키는 loginKey 다.
    */
@@ -508,7 +531,11 @@ export class Links {
     this.oauth.onChange = (storage, connection) => this.approvalChanged(storage, connection);
     // 사람의 승인이 끝나면 사람이 플러그인 화면에서 연 인스턴스의 설명을 한 번 더 읽는다. 돌아오는 주소의 응답은 기다리게 하지 않는다(032 44.4절)
     this.oauth.onAuthorized = (storage, connection) => void this.afterApproval(storage, connection);
-    this.client = new LinkClient(options.transports, this.timeoutMs, this.oauth);
+    // 도구 호출과 OAuth 의 나가는 요청이 같은 표시에 알린다. 알림의 이름은 연결 정의의 title 과 그 연결을 manifest 에 밝힌 플러그인이다
+    this.activity = new LinkActivity(this.clock);
+    this.activity.names = (connection) => ({ title: this.connectionTitle(connection), plugin: this.declaringPlugin(connection) });
+    this.oauth.activity = this.activity;
+    this.client = new LinkClient(options.transports, this.timeoutMs, this.oauth, this.activity);
     // describe_document 는 Links 를 모르므로 승인을 기다리는지와 지금 연결의 지문만 engine 으로 묻는다. 승인은 그 작업의 저장소 기준이다(032 46.4절).
     engine.linkApproval = (connection, documentId) => {
       try {
@@ -616,6 +643,84 @@ export class Links {
       return connectionBinding(def, secrets);
     } catch {
       return null;
+    }
+  }
+
+  // 바깥과 주고받는 동안의 표시(external-links.md 11절 6번)
+
+  /** 연결 정의의 title. 정의가 없거나 중개기 연결이거나 파일을 읽지 못하면 null 이다. 화면의 표시에만 쓴다. 저장 작업 밖에서만 부른다. */
+  private connectionTitle(connection: string): string | null {
+    try {
+      const def = this.engine.connections.all().get(connection);
+      return def && !isRelayConnection(def) ? (def.title ?? null) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** 그 연결을 manifest(requires.external 의 connect)에 밝힌 플러그인의 이름(title, 없으면 id). 여럿이면 plugins 의 차례로 첫 것이고 없으면 null 이다. */
+  private declaringPlugin(connection: string, plugins: readonly LoadedPlugin[] = this.engine.loadedPlugins()): string | null {
+    for (const p of plugins) {
+      if ((p.manifest.requires?.external ?? []).some((t) => t.kind === 'mcp' && t.connect?.connection === connection)) return p.manifest.title ?? p.manifest.id;
+    }
+    return null;
+  }
+
+  /** 그 부름이 바깥으로 나가면 누가 어느 작업에서 시작했다고 알릴지. 부른 참여자의 종류다. 읽지 못하면 누가 했는지는 비운다. */
+  private async activityScope(ctx: RequestContext): Promise<LinkActivityScope> {
+    let by: LinkActivityScope['by'] = null;
+    try {
+      const kind = (await this.engine.storage.participant(ctx.participant))?.kind;
+      by = kind === 'ai' ? 'ai' : kind === 'human' ? 'person' : null;
+    } catch {
+      // 누가 했는지 몰라도 호출은 그대로 가고 표시도 한다
+    }
+    return { document: ctx.documentId, by };
+  }
+
+  /**
+   * 호스트 위쪽 줄의 외부 연결 표시(external-links.md 11절 6번, rawdev 2026-12-05). 그 작업의 활성 화면이 manifest 로 밝힌 연결과, 그 작업이나
+   * 작업에 묶이지 않은 호출로 지금 주고받는 연결이다. 그 창이 연 뒤 주고받은 다른 연결은 화면이 알림으로 더한다. instances 는 이 작업에서 연결마다
+   * 첫 활성 외부 연결 인스턴스다. 사람의 화면만 읽는다. 바깥을 부르지 않고, 주소, 명령, 경로, 키는 싣지 않는다.
+   */
+  async lights(ctx: RequestContext): Promise<{ ok: true; lights: LinkLightView[]; instances: Record<string, RecordId> } | OperationFail> {
+    try {
+      const seen = await this.tx(ctx, async (tx) => {
+        if ((await tx.participant(ctx.participant))?.kind !== 'human') {
+          throw new AicError('PERMISSION_DENIED', 'Only the person\'s screen reads the external connection lights', 'person_only');
+        }
+        const declared = new Map<string, string>();
+        const instances = new Map<string, RecordId>();
+        for (const r of instanceRecords(new Map((await tx.commonRecordsOfType('instance')).map((rec) => [rec.id, rec])))) {
+          const c = r.content as InstanceContent;
+          if (!c.active || c.movedTo) continue;
+          if (c.package === LINK_PACKAGE) {
+            if (c.connection && !instances.has(c.connection)) instances.set(c.connection, r.id);
+            continue;
+          }
+          const plugin = this.engine.loadedPlugin(c.package);
+          if (!plugin) continue;
+          for (const t of plugin.manifest.requires?.external ?? []) {
+            if (t.kind === 'mcp' && t.connect && !declared.has(t.connect.connection)) declared.set(t.connect.connection, plugin.manifest.title ?? plugin.manifest.id);
+          }
+        }
+        return { declared, instances };
+      });
+      const now = this.activity.view(ctx.documentId);
+      const names = new Set([...seen.declared.keys(), ...now.running.map((e) => e.connection)]);
+      const lights = [...names].map((connection) => ({
+        connection,
+        title: this.connectionTitle(connection),
+        plugin: seen.declared.get(connection) ?? this.declaringPlugin(connection),
+        declared: seen.declared.has(connection),
+        instance: seen.instances.get(connection) ?? null,
+        running: now.running.filter((e) => e.connection === connection),
+        last: now.last.find((e) => e.connection === connection) ?? null,
+      }));
+      // 화면이 알림으로 더한 다른 연결도 누르면 열 외부 연결 화면을 찾게 이 작업의 외부 연결 인스턴스를 연결마다 하나씩 싣는다
+      return { ok: true, lights, instances: Object.fromEntries(seen.instances) };
+    } catch (e) {
+      return this.engine.failure(ctx, e);
     }
   }
 
@@ -1045,7 +1150,7 @@ export class Links {
     const conn = this.resolve(connection);
     // 로그인은 이 작업이 지금 있는 저장소의 것이다(032 46.2절)
     const storage = this.loginStorage(ctx.documentId);
-    const outcome = await this.client.call(connection, conn.def, conn.secrets, 'aic_describe', { protocols: [...PROTOCOLS] }, { storage });
+    const outcome = await this.activity.within(await this.activityScope(ctx), () => this.client.call(connection, conn.def, conn.secrets, 'aic_describe', { protocols: [...PROTOCOLS] }, { storage }));
     const hidden = this.hiddenFor(conn.used);
     const hide = (s: string) => redactText(s, hidden);
     // 연결 승인이 필요하면 승인 주소는 사람의 화면에만 있다(032 31.6절).
@@ -1211,7 +1316,9 @@ export class Links {
     }
     let revoked: boolean;
     try {
-      revoked = await this.oauth.disconnect(storage, connection, def?.transport === 'http' ? def : null);
+      // 토큰 철회로 바깥에 나가면 이 작업에서 사람이 한 로그아웃으로 화면에 알린다(external-links.md 11절 6번)
+      const scope = await this.activityScope(ctx);
+      revoked = await this.activity.within(scope, () => this.oauth.disconnect(storage, connection, def?.transport === 'http' ? def : null));
     } catch (e) {
       throw new AicError('INVALID_STATE', `Could not read or write the credentials file, so the login was not removed: ${(e as Error).message}`, 'connections_invalid');
     }
@@ -1836,7 +1943,7 @@ export class Links {
         try {
           // 로그인은 이 작업이 지금 있는 저장소의 것이다(032 46.2절). 저장소를 알 수 없으면 보내지 않는다
           storage = this.loginStorage(ctx.documentId);
-          outcome = await this.client.call(connection, conn.def, conn.secrets, plan.tool, request, { storage });
+          outcome = await this.activity.within(await this.activityScope(ctx), () => this.client.call(connection, conn.def, conn.secrets, plan.tool, request, { storage }));
         } catch (e) {
           if (!(e instanceof AicError)) throw e;
           outcome = { kind: 'not_sent', message: e.message, core: true };
@@ -2103,7 +2210,7 @@ export class Links {
       }
       const args = { protocol: pre.description.protocol, externalId: pre.externalId, ...(pre.since !== null ? { since: pre.since } : {}), ...(pre.job ? { job: pre.job } : {}) };
       const storage = this.loginStorage(ctx.documentId);
-      const outcome = await this.client.call(pre.connection, conn.def, conn.secrets, 'aic_observe', args, { storage });
+      const outcome = await this.activity.within(await this.activityScope(ctx), () => this.client.call(pre.connection, conn.def, conn.secrets, 'aic_observe', args, { storage }));
       const hidden = this.hiddenFor(conn.used);
       const hide = (s: string) => redactText(s, hidden);
       if (outcome.kind === 'approval_required') throw this.approvalNeeded(ctx, storage, pre.connection, 'Could not observe');

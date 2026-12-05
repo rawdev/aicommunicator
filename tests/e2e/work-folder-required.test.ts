@@ -296,6 +296,7 @@ test('호스트 화면: 그런 화면이 있는 작업은 플러그인 화면을
     frameReady: true,
     newScreenGeneration: () => {},
     refreshUndo: () => {},
+    renderLinkLights: () => {},
     leaveLinkScreen: () => {},
     post: () => events.push('post change'),
     setTimeout: () => 0,
@@ -431,6 +432,9 @@ test('호스트 화면: 화면들의 플러그인이 바뀌면(화면을 더함)
     instancesState: null,
     instanceKinds: null,
     artifactLinkIds: '',
+    // 위쪽 줄의 외부 연결 표시(external-links.md 11절 6번)는 이 시험과 상관없다
+    linkLightsKey: '',
+    refreshLinkLights: () => {},
     frameEdit: null,
     screenLoading: null,
     shownInstance: 'p1',

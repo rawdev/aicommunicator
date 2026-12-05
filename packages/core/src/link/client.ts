@@ -10,6 +10,7 @@ import { StreamableHTTPClientTransport, StreamableHTTPError } from '@modelcontex
 import type { FetchLike, Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
+import { LinkActivity, TOOL_ACTIONS } from './activity.ts';
 import { callDef, withoutOAuth, type ConnectionDef, type ConnectionSecrets, type HttpConnectionDef } from './connections.ts';
 import { limitedFetch, RESPONSE_LIMIT_BYTES, ResponseTooLargeError, responseScope, responseTooLargeText } from './limit.ts';
 import { DEFAULT_STORAGE } from '../store/routing.ts';
@@ -164,6 +165,8 @@ export class LinkClient {
     private readonly transports: TransportFactory = defaultTransport,
     readonly timeoutMs = 60_000,
     private readonly auth: LinkAuth | null = null,
+    /** 바깥과 주고받는 동안의 표시(external-links.md 11절 6번). 도구 호출마다 시작과 끝을 알린다. */
+    readonly activity: LinkActivity = new LinkActivity(),
   ) {}
 
   /**
@@ -265,8 +268,19 @@ export class LinkClient {
    * 도구 하나를 부른다. 던지지 않고 결과의 종류로 돌려준다. HTTP 연결이 401 을 주면 OAuth 를 맡은 쪽에 묻는다. 다시 받은 토큰이면 한 번
    * 더 부르고, 그것도 401 이면 토큰을 버리고 승인을 다시 받는다. 401 은 서버가 요청을 받지 않은 것이므로 다시 불러도 두 번 적용되지 않는다.
    * 로그인과 HTTP 세션은 opts.storage 의 것이다(032 46.2절). 빼면 기본 저장소다.
+   * 바깥에 닿으면(연결을 열거나 요청을 보내거나 토큰을 다시 받으면) 호출 하나로 화면에 알린다(external-links.md 11절 6번). 응답을 받았고 그것이
+   * 도구의 오류(isError)가 아니면 성공으로 알린다. 기다리는 승인이 있어 바깥에 닿지 않고 끝나면 알리지 않는다.
    */
-  async call(name: string, def: ConnectionDef, secrets: ConnectionSecrets | null, tool: string, args: Record<string, unknown>, opts: CallOptions = {}): Promise<CallOutcome> {
+  call(name: string, def: ConnectionDef, secrets: ConnectionSecrets | null, tool: string, args: Record<string, unknown>, opts: CallOptions = {}): Promise<CallOutcome> {
+    return this.activity.track(
+      name,
+      TOOL_ACTIONS[tool] ?? 'send',
+      () => this.callOnce(name, def, secrets, tool, args, opts),
+      (out) => out.kind === 'response' && (out.result as { isError?: unknown } | null)?.isError !== true,
+    );
+  }
+
+  private async callOnce(name: string, def: ConnectionDef, secrets: ConnectionSecrets | null, tool: string, args: Record<string, unknown>, opts: CallOptions): Promise<CallOutcome> {
     const storage = opts.storage ?? this.defaultStorage();
     const timeoutMs = opts.timeoutMs ?? this.timeoutMs;
     const manual = hasAuthorization(secrets);
@@ -296,6 +310,8 @@ export class LinkClient {
   }
 
   private async attempt(key: string, slot: string, name: string, def: ConnectionDef, secrets: ConnectionSecrets | null, tool: string, args: Record<string, unknown>, timeoutMs: number): Promise<Attempt> {
+    // 여기서부터 바깥에 닿는다(표준 입출력이면 명령을 실행하고, HTTP 면 연결 주소로 보낸다)
+    this.activity.touch();
     let client: Client;
     try {
       client = await this.open(key, slot, name, def, secrets);

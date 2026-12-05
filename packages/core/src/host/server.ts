@@ -308,6 +308,13 @@ export function startCoreServer(opts: {
   engine.onNotice = (documentId, kind, id) => {
     for (const res of listeners.get(documentId) ?? []) if (!res.writableEnded) res.write(`event: ${kind}\ndata: ${id || '-'}\n\n`);
   };
+  // 외부 연결이 바깥과 주고받는 호출의 시작과 끝(external-links.md 11절 6번). 사람 키의 알림 연결에만 보낸다. AI 에게는 새로 주는 것이 없다.
+  // 작업에 묶인 호출은 그 작업을 연 화면들에, 묶이지 않은 호출(돌아온 승인의 토큰 바꾸기)은 열린 모든 화면에 보낸다. 몸은 한 줄의 JSON 이고
+  // 연결 이름과 title, 플러그인 이름, 하는 일, 누가 시작했는지, 성공 여부, 때만 있다. 기존 종류(link)를 받는 쪽은 그대로다
+  links.activity.onEvent = (documentId, e) => {
+    const line = `event: link-activity\ndata: ${JSON.stringify(e)}\n\n`;
+    for (const res of documentId === null ? screens : (personScreens.get(documentId) ?? [])) if (!res.writableEnded) res.write(line);
+  };
   // AI 의 활동은 메모리에만 둔다(032 22절 2번). MCP 도구 호출과 AI 키의 알림 연결이 바꾼다.
   const activity = new Activity((documentId, participant) => engine.onNotice(documentId, 'activity', participant));
   const isAi = async (participant: ParticipantId) => (await engine.storage.participant(participant))?.kind === 'ai';
@@ -1272,7 +1279,7 @@ export function startCoreServer(opts: {
       if (g[2] === 'selections' && req.method === 'DELETE' && g[3] === 'current') return json(res, 200, await generations.clearSelection(gctx));
       return json(res, 404, { error: 'not found' });
     }
-    const m = /^\/api\/documents\/([^/]+)\/(screen|concept|memos|changes|operations|restore|undo|redo|undo-state|history|events|instances|instance-title|instance-active|groups|archive|link-option|external|relay|relays|relay-log|switch|cursor|waiting|watch-waiting|activity)$/.exec(url.pathname);
+    const m = /^\/api\/documents\/([^/]+)\/(screen|concept|memos|changes|operations|restore|undo|redo|undo-state|history|events|instances|instance-title|instance-active|groups|archive|link-option|external|relay|relays|relay-log|link-lights|switch|cursor|waiting|watch-waiting|activity)$/.exec(url.pathname);
     if (!m) return json(res, 404, { error: 'not found' });
     const ctx: RequestContext = { documentId: decodeURIComponent(m[1]), participant, tool: { name: 'host' } };
     switch (m[2]) {
@@ -1390,6 +1397,9 @@ export function startCoreServer(opts: {
       case 'relay-log':
         // 이 작업의 중개기 호출 기록(relay.md 7절). 크기와 해시만 있고 내용은 없다. 사람 키로만 되고 AI 에게는 보이지 않는다
         return json(res, 200, await relays.logLines(ctx));
+      case 'link-lights':
+        // 위쪽 줄의 외부 연결 표시(external-links.md 11절 6번). 이 작업의 화면이 manifest 로 밝힌 연결과 지금 주고받는 연결이다. 사람 키로만 된다
+        return json(res, 200, await links.lights(ctx));
       case 'switch': {
         // { to, base } 는 사람의 제안이고, { proposal, action, base } 는 띠의 답이다. base 는 화면이 마지막으로 다시 읽고 그린 revision 이다.
         if (req.method !== 'POST') return json(res, 405, { error: 'POST' });

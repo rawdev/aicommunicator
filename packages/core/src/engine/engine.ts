@@ -470,6 +470,11 @@ export class Engine {
     return this.plugins.get(pkg);
   }
 
+  /** 코어에 올린 플러그인 모두. id 차례다. 외부 연결의 표시가 그 연결을 manifest 에 밝힌 플러그인을 찾는다(external-links.md 11절 6번). */
+  loadedPlugins(): LoadedPlugin[] {
+    return [...this.plugins.values()].sort((a, b) => (a.manifest.id < b.manifest.id ? -1 : a.manifest.id > b.manifest.id ? 1 : 0));
+  }
+
   /**
    * 등록 사이트의 알림으로 막은 플러그인이면 던진다(036 18절, 긴급 제거에 사람이 아직 답하지 않음). 그 플러그인의 코드를 부르기 전에
    * 본다. 읽기도 플러그인 코드(project, describe)를 부르므로 막는다. 작업 데이터는 건드리지 않는다. 거절의 글이 무엇이 왜 막혔는지와

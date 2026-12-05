@@ -2041,6 +2041,8 @@ async function listen(doc) {
       refreshFileBand();
       refreshUndo();
       refreshRelayBar();
+      // 끊긴 사이 놓친 호출의 끝이 있을 수 있으니 외부 연결 표시는 비우고 다시 읽는다
+      refreshLinkLights(true);
       const reader = res.body.getReader();
       const dec = new TextDecoder();
       let buf = '';
@@ -2068,7 +2070,11 @@ async function listen(doc) {
             refreshLinkViews();
             post({ event: 'external' });
             postView({ event: 'external' });
+            // 외부 연결 인스턴스가 더해졌을 수 있다. 위쪽 줄의 표시가 누르면 열 화면을 다시 읽는다
+            refreshLinkLights();
           }
+          // 외부 연결이 바깥과 주고받는 호출이 시작하거나 끝났다(external-links.md 11절 6번). 몸은 한 줄의 JSON 이다
+          else if (kind === 'link-activity') onLinkActivity(/^data: (.*)$/m.exec(block)?.[1] ?? '');
           // AI 의 활동이 바뀌었다(032 22절 2번). 기다림 상자가 열려 있을 때만 다시 읽는다
           else if (kind === 'activity') refreshActivity();
           // 작업의 파일이 더해지거나 지워졌거나, 쓰이지 않게 된 큰 파일이 있다. 목록을 다시 읽고 띠에서 지울지 묻는다
@@ -2150,6 +2156,14 @@ async function openDocument(doc) {
   // 중개기 표시는 그 작업의 것이다. 새 작업의 알림 연결이 열리면 다시 읽는다
   relayBarSeq += 1;
   renderRelayBar([], 0);
+  // 외부 연결 표시의 그 작업 몫(밝힌 연결, 열 화면, 주고받는 호출)도 비운다. 이 창이 연 뒤 주고받은 연결은 남는다. 새 작업의 알림 연결이 열리면 다시 읽는다
+  linkLightsSeq += 1;
+  for (const item of linkLightItems.values()) {
+    item.declared = false;
+    item.instance = null;
+    item.running.clear();
+  }
+  renderLinkLights();
   instancesState = null;
   conceptConflicts = 0;
   statusNote = null;
@@ -2192,6 +2206,8 @@ async function showScreen() {
   const screen = await api(`/api/documents/${encodeURIComponent(doc)}/screen`);
   if (doc !== documentId || screen.ok === false) return;
   shownInstance = screen.instance;
+  // 외부 연결 표시의 설명은 누르면 열 화면이 이미 주 화면인지에 따라 다르다
+  renderLinkLights();
   // 화면을 바꾸거나 인스턴스를 옮기면 그때까지 받은 기준과 그린 기준은 이 화면의 것이 아니다
   newScreenGeneration(true);
   // 되돌리기 버튼은 아래에서 화면의 종류를 정한 뒤 이 화면의 것으로 다시 읽는다. 외부 연결 화면에서는 숨긴다(032 42.5절)
@@ -2299,6 +2315,12 @@ async function readInstances() {
   const kinds = [...new Set(out.instances.map((i) => i.package))].sort().join(',');
   if (instanceKinds?.doc === doc && instanceKinds.kinds !== kinds) askRequiredFolder(doc).catch(() => undefined);
   instanceKinds = { doc, kinds };
+  // 화면을 더하거나 지우면 manifest 로 밝힌 연결과 누르면 열 외부 연결 화면이 바뀔 수 있다. 위쪽 줄의 외부 연결 표시를 다시 읽는다
+  const lightKey = `${doc}\n${out.instances.map((i) => `${i.id}:${i.package}:${i.active ? 1 : 0}`).join(',')}`;
+  if (lightKey !== linkLightsKey) {
+    linkLightsKey = lightKey;
+    refreshLinkLights();
+  }
   // 외부 연결 인스턴스가 더해지면 결과물 탭의 표현도 다시 읽는다
   const linkIds = out.instances.filter((i) => i.kind === 'link').map((i) => i.id).join(',');
   if (linkIds !== artifactLinkIds) {
@@ -3540,6 +3562,182 @@ function renderWatchState() {
 // 누르면 상태 줄에 줄이지 않고 다 보인다. 잠시 꺼짐은 시간이 지나면 꺼짐으로 바뀌므로 가끔 다시 그린다
 watchStateEl.addEventListener('click', () => setStatus(watchStateEl.title, false, true));
 setInterval(renderWatchState, 15_000);
+
+// ---- 외부 연결의 표시(external-links.md 11절 6번, rawdev 2026-12-05 "플러그인 이름 + 녹색등, 검은색 등 정도면 될것 같아 tooltip으로 자세히
+// 보여주고"). 위쪽 줄의 aic watch 표시 옆에 연결마다 "이름 ●" 하나를 둔다. 이름은 그 연결을 manifest 에 밝힌 플러그인의 이름이고, 없으면 연결의
+// title, 그것도 없으면 연결 이름이다. 지금 작업의 화면이 manifest 로 밝힌 연결과 이 창이 연 뒤 주고받은 연결만 보인다. 등은 주고받는 동안과
+// 마지막 호출이 끝난 뒤 linkLightHoldMs 동안 녹색이고, 그 밖에는 검은색이다. 실패해도 색은 같고 설명(title 속성)에 적는다. 누르면 이 작업에 그
+// 연결의 외부 연결 화면이 있으면 그것을 보기로 연다. 끊기 버튼은 두지 않는다. 글은 속성 값과 글 노드로만 넣고 주소, 명령, 경로, 키는 코어가 싣지 않는다.
+const linkLightsEl = document.getElementById('linkLights');
+/** 마지막 호출이 끝난 뒤 녹색을 유지하는 시간(rawdev 2026-12-05). 화면 시험은 줄인다(tests/browser/link-lights.check.mjs). */
+let linkLightHoldMs = 10_000;
+/**
+ * 연결마다의 표시. 창이 열려 있는 동안 둔다. declared, instance 는 지금 작업의 것이고 작업을 바꾸면 다시 읽는다. seen 은 이 창이 연 뒤 주고받은
+ * 적이 있는지, running 은 시작을 받고 끝을 받지 못한 호출, endedAt 은 이 창이 마지막 끝을 받은 때, last 는 마지막으로 받은 호출이다.
+ */
+const linkLightItems = new Map();
+/** 이 창이 끝을 받은 호출. 늦게 온 읽기가 끝난 호출을 다시 주고받는 중으로 되살리지 않게 한다. 오래된 것부터 버린다. */
+const linkLightEnded = new Set();
+let linkLightsSeq = 0;
+let linkLightTimer = null;
+/** 마지막으로 표시를 다시 읽게 한 작업의 화면 목록. 같으면 화면 목록을 읽을 때마다 다시 읽지 않는다. */
+let linkLightsKey = '';
+
+function linkLightItem(connection) {
+  let item = linkLightItems.get(connection);
+  if (!item) {
+    item = { connection, title: null, plugin: null, declared: false, seen: false, instance: null, running: new Set(), endedAt: null, last: null };
+    linkLightItems.set(connection, item);
+  }
+  return item;
+}
+
+/** 호출의 시작이나 끝(SSE 의 link-activity). 몸은 코어가 쓴 한 줄의 JSON 이다. 처음 보는 연결이면 이 작업의 외부 연결 화면이 있는지 읽는다. */
+function onLinkActivity(raw) {
+  let e;
+  try {
+    e = JSON.parse(raw);
+  } catch {
+    return;
+  }
+  if (!e || typeof e.connection !== 'string' || typeof e.call !== 'string' || (e.phase !== 'start' && e.phase !== 'end')) return;
+  const fresh = !linkLightItems.has(e.connection) || !linkLightItems.get(e.connection).seen;
+  const item = linkLightItem(e.connection);
+  item.seen = true;
+  // 지금 작업의 화면이 밝힌 연결이면 이름은 그 작업의 읽기(refreshLinkLights)를 따른다
+  if (!item.declared) {
+    item.title = typeof e.title === 'string' ? e.title : item.title;
+    item.plugin = typeof e.plugin === 'string' ? e.plugin : item.plugin;
+  }
+  if (e.phase === 'start') {
+    if (!linkLightEnded.has(e.call)) item.running.add(e.call);
+  } else {
+    item.running.delete(e.call);
+    linkLightEnded.add(e.call);
+    if (linkLightEnded.size > 500) linkLightEnded.delete(linkLightEnded.values().next().value);
+    item.endedAt = Date.now();
+  }
+  item.last = { action: e.action, by: e.by, ok: e.phase === 'end' ? e.ok === true : null, at: e.at };
+  renderLinkLights();
+  if (fresh) refreshLinkLights();
+}
+
+/**
+ * 지금 작업의 표시를 다시 읽는다(GET .../link-lights). reset 이면 그 작업의 것을 먼저 비운다. 작업을 바꾸거나 알림 연결을 다시 이은 때다(그 사이
+ * 놓친 끝이 있을 수 있다). 늦게 온 응답은 버린다.
+ */
+async function refreshLinkLights(reset = false) {
+  const mine = ++linkLightsSeq;
+  const doc = documentId;
+  if (reset) {
+    for (const item of linkLightItems.values()) {
+      item.declared = false;
+      item.instance = null;
+      item.running.clear();
+    }
+    renderLinkLights();
+  }
+  if (!doc) return;
+  let out;
+  try {
+    out = await api(`/api/documents/${encodeURIComponent(doc)}/link-lights`);
+  } catch {
+    return;
+  }
+  if (mine !== linkLightsSeq || doc !== documentId || !out || out.ok === false || !Array.isArray(out.lights)) return;
+  const instances = out.instances && typeof out.instances === 'object' ? out.instances : {};
+  for (const item of linkLightItems.values()) {
+    item.declared = false;
+    item.instance = typeof instances[item.connection] === 'string' ? instances[item.connection] : null;
+  }
+  for (const l of out.lights) {
+    if (!l || typeof l.connection !== 'string') continue;
+    const item = linkLightItem(l.connection);
+    item.declared = l.declared === true;
+    item.title = typeof l.title === 'string' ? l.title : null;
+    item.plugin = typeof l.plugin === 'string' ? l.plugin : null;
+    item.instance = typeof l.instance === 'string' ? l.instance : item.instance;
+    for (const e of Array.isArray(l.running) ? l.running : []) {
+      if (typeof e?.call !== 'string' || linkLightEnded.has(e.call)) continue;
+      item.running.add(e.call);
+      item.seen = true;
+      if (!item.last) item.last = { action: e.action, by: e.by, ok: null, at: e.at };
+    }
+    // 이 창을 열기 조금 전에 끝난 호출도 끝난 뒤 녹색을 유지하는 시간 안이면 녹색으로 보인다
+    if (l.last && !item.last) {
+      item.last = { action: l.last.action, by: l.last.by, ok: l.last.ok === true, at: l.last.at };
+      const ended = Date.parse(l.last.at);
+      if (item.endedAt === null && Number.isFinite(ended)) item.endedAt = ended;
+    }
+  }
+  renderLinkLights();
+}
+
+/** 그 연결의 표시에 보일 이름. 플러그인의 이름, 연결의 title, 연결 이름의 차례다. */
+function linkLightName(item) {
+  return item.plugin || item.title || item.connection;
+}
+
+/** 지금 녹색인가. 주고받는 중이거나 마지막 끝을 받은 뒤 linkLightHoldMs 가 지나지 않았다. */
+function linkLightTalking(item, now = Date.now()) {
+  return item.running.size > 0 || (item.endedAt !== null && now - item.endedAt < linkLightHoldMs);
+}
+
+const LINK_ACTION_TEXT = () => ({ describe: t('설명 읽기'), send: t('보내기'), update: t('갱신'), observe: t('관찰'), login: t('로그인'), logout: t('로그아웃') });
+
+/** 설명(title 속성). 연결 이름과 title, 마지막으로 주고받은 때와 하는 일, 시작한 쪽, 결과다. 주소, 명령, 경로, 키, 제조사의 글은 없다. */
+function linkLightTip(item) {
+  const lines = [linkLightName(item)];
+  lines.push(item.title && item.title !== item.connection ? t('연결: {connection} ({title})', { connection: item.connection, title: item.title }) : t('연결: {connection}', { connection: item.connection }));
+  if (item.running.size > 0) lines.push(t('지금 바깥 도구와 주고받는 중입니다'));
+  const last = item.last;
+  if (last) {
+    lines.push(t('마지막으로 주고받은 때: {when}', { when: whenText(last.at) }));
+    lines.push(t('하는 일: {action}', { action: LINK_ACTION_TEXT()[last.action] ?? '' }));
+    lines.push(t('시작한 쪽: {by}', { by: last.by === 'ai' ? 'AI' : last.by === 'person' ? t('사람') : '-' }));
+    lines.push(t('결과: {result}', { result: last.ok === null ? t('진행 중') : last.ok ? t('성공') : t('실패') }));
+  } else lines.push(t('이 창을 연 뒤 주고받은 적이 없습니다'));
+  // 그 외부 연결 화면이 이미 주 화면이면 누를 일이 없어 적지 않는다
+  if (item.instance && item.instance !== shownInstance) lines.push(t('누르면 이 연결의 외부 연결 화면(실행 기록)을 엽니다'));
+  return lines.join('\n');
+}
+
+/**
+ * 위쪽 줄의 표시를 그린다. 마우스를 올린 설명이 사라지지 않게 있는 버튼은 그대로 두고 속성만 바꾼다. 처음 화면에서는 aic watch 표시처럼 숨긴다.
+ * 녹색을 유지하는 시간이 끝나는 때에 다시 그린다.
+ */
+function renderLinkLights() {
+  clearTimeout(linkLightTimer);
+  linkLightTimer = null;
+  const now = Date.now();
+  const shown = documentId && homeEl.hidden ? [...linkLightItems.values()].filter((i) => i.declared || i.seen) : [];
+  linkLightsEl.hidden = shown.length === 0;
+  const keep = new Set(shown.map((i) => i.connection));
+  for (const el of [...linkLightsEl.children]) if (!keep.has(el.dataset.linkLight)) el.remove();
+  let next = Infinity;
+  for (const item of shown) {
+    let el = [...linkLightsEl.children].find((c) => c.dataset.linkLight === item.connection);
+    if (!el) {
+      el = h('button', { type: 'button', class: 'link-light', 'data-link-light': item.connection, on: { click: () => openLinkLight(item.connection) } }, h('span', { class: 'name' }), h('span', { class: 'lamp', 'aria-hidden': 'true' }));
+      linkLightsEl.append(el);
+    }
+    const talking = linkLightTalking(item, now);
+    const name = linkLightName(item);
+    el.dataset.talking = talking ? 'true' : 'false';
+    el.title = linkLightTip(item);
+    el.setAttribute('aria-label', talking ? t('{name}: 바깥 도구와 주고받는 중', { name }) : t('{name}: 쉬는 중', { name }));
+    el.firstChild.textContent = name;
+    if (item.running.size === 0 && item.endedAt !== null && now - item.endedAt < linkLightHoldMs) next = Math.min(next, item.endedAt + linkLightHoldMs);
+  }
+  if (next !== Infinity) linkLightTimer = setTimeout(renderLinkLights, Math.max(0, next - Date.now()) + 20);
+}
+
+/** 누른 표시. 이 작업에 그 연결의 외부 연결 화면이 있으면 보기로 연다. 이미 주 화면이면 그대로 둔다. 없으면 아무 일도 하지 않는다. */
+function openLinkLight(connection) {
+  const item = linkLightItems.get(connection);
+  if (!documentId || !item?.instance || item.instance === shownInstance) return;
+  openView(item.instance);
+}
 
 /**
  * AI 가 답하러 올지를 사람의 말로 고른다(032 22절 4번). 연결이 열려 있는지만 보면 aic watch 가 AI 를 깨우고 끝난 뒤와,
@@ -6918,9 +7116,12 @@ async function listenGlobal() {
         buf += dec.decode(value, { stream: true });
         let cut;
         while ((cut = buf.indexOf('\n\n')) >= 0) {
-          const kind = /^event: (\S+)/m.exec(buf.slice(0, cut))?.[1];
+          const block = buf.slice(0, cut);
+          const kind = /^event: (\S+)/m.exec(block)?.[1];
           buf = buf.slice(cut + 2);
           if (kind === 'start') refreshStart();
+          // 작업에 묶이지 않은 외부 연결 호출(돌아온 승인의 토큰 바꾸기)은 이 연결로 온다(external-links.md 11절 6번)
+          else if (kind === 'link-activity') onLinkActivity(/^data: (.*)$/m.exec(block)?.[1] ?? '');
           else if (kind === 'storages') {
             refreshStorages();
             refreshDocuments().catch(() => undefined);
@@ -8358,6 +8559,7 @@ function showHome() {
     renderHome();
   }
   renderWatchState();
+  renderLinkLights();
 }
 
 function homeView() {
