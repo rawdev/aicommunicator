@@ -1,6 +1,6 @@
 # AiCommunicator (AIC)
 
-[한국어](README.ko.md) | [Website](https://aic.aiakiv.net) | [Install](https://aic.aiakiv.net/install) | [Plugins](https://aic.aiakiv.net) | [npm](https://www.npmjs.com/package/aicommunicator)
+[한국어](README.ko.md) | [Website](https://aic.aiakiv.net) | [Install](https://aic.aiakiv.net/install) | [Plugins](https://aic.aiakiv.net) | [Design](https://aic.aiakiv.net/design) | [npm](https://www.npmjs.com/package/aicommunicator)
 
 **Work with your AI on the same screen.**
 
@@ -8,7 +8,8 @@ AIC (aicommunicator) shows your work on a screen in your browser. You and your A
 so you talk about the same thing. It is for people who work with an AI chat app (Claude Code, Claude Desktop, Codex
 or Gemini CLI). AIC runs on your own computer.
 
-A short animation of the steps below is at [aic.aiakiv.net/about](https://aic.aiakiv.net/about).
+A short animation of the steps below is at [aic.aiakiv.net/about](https://aic.aiakiv.net/about). The design of AIC on one
+page, with mind maps and flowcharts you can zoom, is at [aic.aiakiv.net/design](https://aic.aiakiv.net/design).
 
 ## Why
 

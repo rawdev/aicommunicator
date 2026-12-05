@@ -1,6 +1,6 @@
 # AiCommunicator (AIC)
 
-[English](README.md) | [사이트](https://aic.aiakiv.net) | [설치](https://aic.aiakiv.net/install) | [플러그인](https://aic.aiakiv.net) | [npm](https://www.npmjs.com/package/aicommunicator)
+[English](README.md) | [사이트](https://aic.aiakiv.net) | [설치](https://aic.aiakiv.net/install) | [플러그인](https://aic.aiakiv.net) | [설계](https://aic.aiakiv.net/design) | [npm](https://www.npmjs.com/package/aicommunicator)
 
 **AI 와 같은 화면을 보며 일합니다.**
 
@@ -9,6 +9,8 @@ AIC(aicommunicator)는 작업을 브라우저의 화면에 보여 줍니다. 나
 도구이고, 내 컴퓨터에서 돕니다.
 
 아래 과정을 보여 주는 짧은 애니메이션은 [aic.aiakiv.net/about](https://aic.aiakiv.net/about) 에 있습니다(영어).
+AIC 의 설계를 한 장으로 모은 페이지는 [aic.aiakiv.net/design](https://aic.aiakiv.net/design) 에 있고, 마인드맵과 순서도를
+키워 볼 수 있습니다(영어).
 
 ## 왜 쓰나
 
