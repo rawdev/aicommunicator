@@ -370,3 +370,32 @@ The core left to the plugin's aiGuide what to read with and when (5952746, plugi
 - To know what the page says, or when talking about images or files the person added, read read_content. Images use input in proportion to their size, so do not reread the whole thing on every edit; read just one block with view { block }.
 - This plugin outputs only HTML and the core turns only svg into images, so read_image cannot be used on this screen. Look at positions, sizes and gaps through the measurements of what the person chose (read_selection), and the person judges the overall look on screen.
 - A feature that renders HTML into an image and gives it through read_image needs a browser in the core. By rawdev's decision it is not proposed now and will be decided separately when it becomes needed.
+
+## 17. Other screens in the page (2026-12-05, rawdev)
+
+rawdev wants the AI to make one HTML file that joins the page it writes with other screens of the same work, and those screens stay interactive in the file ("바로 구현해"; "마인드 맵 뿐 아니라 다른 것들도 넣을 수 있는 것은 넣어야 해"). A plugin cannot read another screen, so this plugin only marks the places and the core joins the screens when the file is saved (032 section 30 item 15). The version number was not changed in this step; it is decided when the plugin is published.
+
+### 17.1 The mark
+
+- The AI puts an element where a screen goes, with the instance id of a screen of this work (from list_instances): `<div data-aic-screen="p3"></div>`. It gives that element the width and margins it wants. Any element works; its own open and close tags stay in the file, and what is inside it is replaced by the screen.
+- The mark is ordinary HTML, so it survives page.write, block edits and the element keys the plugin adds. A mark inside `<svg>` or `<math>`, or inside another mark, is not a place.
+- If the same screen is marked twice, only the first place gets it. A value that is not an id (letters, digits, `_` and `-`, up to 40) is not a place.
+- renderOutput returns the places as objects in a list (`screens: [{ key, instance }]` and `page.body` with `{ screen: key }` between markup strings), not as text tokens, so the text of the work cannot make or move a place. Without marks the output is exactly as before.
+
+### 17.2 What the person and the AI see
+
+- The editing screen shows each mark as a dashed box with "Screen p3: it goes here in the saved html file" (Korean screen: "화면 p3: 저장한 html 파일에서 이 자리에 들어갑니다"). The box shows only the id: the plugin gets no title of another screen, and adding that would change the core contract. The style of the box comes before the page CSS, so the AI's CSS can size it.
+- read_concept adds after the outline: "Other screens placed in the page (data-aic-screen). The editing screen shows a box in each place. When the page is saved as an html file, AIC puts that screen there at the same revision, and it stays interactive:" and one line per mark, such as `- p3 in block pb2 (element e4)`. A second mark of the same screen says that only the first place gets it, and a value that is not an id is listed with how to fix it.
+- One sentence was added to the AI guide: how to write the mark, what the box is, that saving with save_output puts the screen in and it stays interactive, what cannot be put in (a screen with no picture such as the code viewer or the process log, another HTML design or HTML slides screen, the page itself), and that in a file with screens only the fixed scripts of those screens run.
+
+### 17.3 The saved file
+
+- What goes in a place: the mind map (zoom and fold), sound effects (Play buttons that make the same samples) and animation (the moving SVG; a click pauses it) are their own interactive parts. Other screens whose plugin produces svg (tree, flowchart, plan, SVG image, PNG image, table, video) become a picture part that zooms and moves. A PNG image that uses a file of the work still shows it. Refused places are listed with the screens that can be put in, and nothing is saved.
+- The page in such a file runs only the fixed scripts of the parts, by sha256 in its Content-Security-Policy. So the plugin removes what the AI wrote that would only fail there: `<script>` elements with their content, event attributes (`on...`) and `<meta http-equiv>`. Any other `<script` text (in a comment or attribute value) is written as `&lt;script`, and `</style` and `<!--` in the CSS are written as CSS escapes. The rest of the text and the look stay the same. The page asks for `media-src data:` and `font-src data:` so that files added to the work (`asset:name`) still show; outside addresses (web fonts, pictures, videos, iframes) do not load in this file. A page without marks is saved exactly as before, with the AI's scripts.
+- The title and language of the page are the file's, and the head comment has this plugin, the page, the revision and the list of screens put in.
+
+### 17.4 Checks
+
+- Logic tests (`src/logic.test.ts`): the mark survives page.write and key assignment, the lines of read_concept, the guide sentence, `screens` and `page.body`, removing scripts, event attributes and meta refresh, escaped titles and CSS, a mark written as text not becoming a place, the same output twice, and no `screens` or `page` without marks.
+- Core: `tests/e2e/compose-output.test.ts` saves and downloads a page with two mind maps, sound effects, animation, a flowchart and a PNG image with a file, and checks the refusals and the limit of 40 screens.
+- Browser: `check/compose.check.mjs` saves through an in-process core, downloads over HTTP and opens the file from the disk in headless Edge. Every part starts, the page scrolls, the mind map zooms and folds, Play starts an AudioContext, the animation pauses on a click, the pictures zoom, the colour of the PNG file shows, and there are no CSP violations, console errors or requests besides the file. `AIC_SHOTS` names the folder for screenshots and the file.

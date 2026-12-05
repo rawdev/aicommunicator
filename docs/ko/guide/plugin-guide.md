@@ -434,6 +434,19 @@ interface SelectionCandidates { candidates: Array<{ id: string; label: string; w
 - **결과물 안의 작업 파일.** `renderOutput` 은 `content` 의 어느 곳에 무엇이 필요한지 알려 주는 목록 `assets` 도 돌려줄 수 있습니다. `{ key, present }` 항목은 전과 같습니다. 플러그인이 그 키에 필요한 것을 가졌는지 알립니다. `{ key, file: "file-3" }` 항목은 작업의 파일(3.9절)을 가리킵니다. 그 파일은 내 인스턴스의 record 가 가리키는 파일(record 내용 안의 글 값 전체가 그 id 인 것)이어야 합니다. 다른 인스턴스만 가리키는 파일처럼 그 밖의 파일을 가리키면, 저장, PNG, `read_image` 모두 재료가 없는 것으로 보고 거절합니다. 파일이 들어갈 곳에는 `content` 에 `asset:<key>` 라는 글을 넣고, 파일의 바이트를 `content` 에 넣지 않습니다. 코어는 내 글을 그대로 두고(여전히 1MB 까지), 저장한 파일을 읽을 때 파일을 넣습니다. 모든 `asset:<key>` 를 원본의 `data:` 주소로, 파일의 미디어 형식과 함께 바꿉니다. 사람이 큰 그림의 원본을 지웠으면 코어는 줄인 그림을 넣고 사람에게 알립니다. 둘 다 없는 파일이면 없는 것으로 보고 저장을 거절합니다. 키는 글자, 숫자, `_`, `-` 로 된 100자까지의 글입니다. 합친 HTML 이나 SVG 파일이 100MB 를 넘으면 거절합니다. 브라우저가 그보다 큰 페이지를 안정적으로 열지 못하기 때문입니다.
 - **`asset:<key>` 를 넣는 곳.** 코어는 그 글이 어디에 있든 바꾸며, 어디에 넣었는지 확인하지 않습니다. 결과가 코드를 실행할 수 없는 곳에만 넣습니다. 그림은 `<img src="asset:key">`(거기 넣은 SVG 그림은 스크립트를 실행하지 않습니다)나 CSS 의 `url(asset:key)` 에 넣습니다. 그림이 아닌 파일은 `<script src>`, `<iframe src>`, `<object>`, `<embed>` 에 절대 넣지 않고, `data:text/html` 이 될 수 있는 경우 `<a href>` 에도 넣지 않습니다.
 
+**선택 함수 `renderPart`**
+
+`renderPart(state, { revision, instance })` 는 작업의 다른 화면을 넣는 쪽에 들어갈 부분 하나로 화면을 줍니다(HTML 디자인 플러그인은 AI 가 `<div data-aic-screen="p3"></div>` 로 이렇게 하게 합니다). 그런 쪽을 저장할 때 코어가 쪽과 같은 상태와 기준으로 부릅니다. `{ ok: true, part }` 를 돌려주고, `part` 는 `htmlPart` 가 돌려주는 것(3.11절) `{ plugin, markup, css, script, hash, csp }` 입니다. 보일 것이 없으면 `{ error, summary }` 를 돌려줍니다(예: 빈 지도면 `INVALID_STATE`).
+
+- `part.plugin` 은 내 플러그인 id 여야 하고 `hash` 는 `script` 의 sha256 이어야 합니다. 코어가 sha256 을 스스로 재어 보고, 둘 중 하나라도 틀리면 쪽을 거절합니다. 쪽에는 플러그인 id 마다 스크립트와 CSS 가 하나씩 들어가므로 `"html"` 출력과 같은 고정 스크립트와 CSS 를 씁니다.
+- 마크업 안의 id 가 같은 쪽에 든 같은 플러그인의 다른 부분과 겹치면 안 됩니다. `instance` 는 내 화면의 id 이므로 이것으로 서로 다른 id 를 만들 수 있습니다(예: 애니메이션의 `p4-ball`).
+- `renderPart` 가 없어도 `renderOutput` 이 svg 를 내는 화면은 확대하고 옮기는 그림으로 들어갑니다(`html-picture.js`, 3.11절). 그 svg 안의 작업 파일(`asset:<key>`)도 보입니다. 코어가 svg 를 퍼센트로 적은 `data:` 주소로 쓰고, 내려받을 때 키를 채웁니다. 둘 다 없는 화면은 쪽에 넣을 수 없고, AI 에게 넣을 수 있는 화면을 알려 줍니다.
+- `renderPart` 는 형식이 아닙니다. `capabilities().output` 과 `saveOutput` 은 바뀌지 않습니다.
+
+**다른 화면을 담는 쪽(`screens` 와 `page`)**
+
+`"html"` 출력에 작업의 다른 화면을 담을 수 있는 플러그인은 `content` 와 함께 `screens: [{ key, instance }]` 와 `page: { title, lang?, meta?, css?, csp?, body }` 를 돌려줍니다. `body` 는 마크업 글과 자리 `{ screen: key }` 를 섞은 목록이고, 밝힌 key 는 꼭 한 번씩 나옵니다. 그러면 코어가 화면마다 그리고(`renderPart`, 또는 그림), `htmlPage` 로 엮어 `content` 대신 저장합니다. 쪽의 글에는 `<script` 가 없어야 하고, 엮은 파일에서는 부분의 고정 스크립트만 돕니다. 지금은 HTML 디자인 플러그인만 이렇게 합니다(032 30절 15번).
+
 **선택 함수 `readContent`**
 
 `readContent(state, { revision, view? })` 가 있으면 AI 가 MCP 도구 `read_content` 로 내 화면이 담은 것을 읽을 수 있습니다. 글, 그림, 작업의 파일을 내가 정한 순서로 함께 읽습니다. 그림과 붙인 파일이 있는 페이지나 배치가 중요한 보드처럼, AI 가 화면을 이해하는 데 `project` 의 글만으로 모자랄 때 더합니다. 이 함수가 없으면 `read_content` 는 `UNSUPPORTED_CAPABILITY` 로 답하고 AI 는 `read_concept` 와 `read_image` 를 씁니다. 이 함수가 있으면 `describe_document` 가 내 화면에 `readContent: true` 를 보입니다.
@@ -628,7 +641,7 @@ interface SequenceDraw {
 
 ### 3.11 혼자 열리는 HTML 파일(공용 모듈)
 
-`renderOutput` 의 형식 `"html"` 은 파일 하나를 돌려줍니다. 사람은 인터넷이 없어도 그 파일을 브라우저에서 열어 확대하고 옮길 수 있고, 플러그인이 넣으면 접을 수도 있습니다. 공용 모듈은 이런 파일마다 필요한 부분을 주므로, 플러그인은 자기 그림만 더하면 됩니다. 나중에는 코어가 여러 화면을 한 페이지에 엮을 예정이고, 같은 부분이 그때도 쓰이도록 만들어져 있습니다.
+`renderOutput` 의 형식 `"html"` 은 파일 하나를 돌려줍니다. 사람은 인터넷이 없어도 그 파일을 브라우저에서 열어 확대하고 옮길 수 있고, 플러그인이 넣으면 접을 수도 있습니다. 공용 모듈은 이런 파일마다 필요한 부분을 주므로, 플러그인은 자기 그림만 더하면 됩니다. 코어도 여러 화면을 한 페이지에 엮으며(3.6절의 `renderPart`), 그때도 같은 부분을 씁니다.
 
 **규칙.** 파일 안에서 실행되는 스크립트는 빌드할 때 정한 고정 코드입니다. 작업의 글은 바꿔 적은 마크업이나 부분의 JSON 데이터 칸에만 들어가고, 스크립트에는 절대 들어가지 않습니다.
 
@@ -728,7 +741,7 @@ const part = htmlPicturePart({ src: `data:image/svg+xml;base64,${base64}`, width
 const html = htmlPage({ title: 'Plan', fill: true, body: [part] });
 ```
 
-`src` 는 svg, png, jpeg, gif, webp 그림의 base64 `data:` 주소여야 하고, `width` 와 `height` 는 CSS 픽셀로 적은 그림의 크기입니다. 이 부분의 플러그인 이름은 `aic.picture` 이고, 고정 스크립트와 sha256 은 `HTML_PICTURE_SCRIPT` 와 `HTML_PICTURE_SCRIPT_SHA256` 으로도 내보냅니다.
+`src` 는 svg, png, jpeg, gif, webp 그림의 base64 `data:` 주소이거나, 퍼센트로 적은 svg 주소(`data:image/svg+xml;charset=utf-8,...`, 작업의 파일이 든 그림에 코어가 씁니다)여야 하고, `width` 와 `height` 는 CSS 픽셀로 적은 그림의 크기입니다. 이 부분의 플러그인 이름은 `aic.picture` 이고, 고정 스크립트와 sha256 은 `HTML_PICTURE_SCRIPT` 와 `HTML_PICTURE_SCRIPT_SHA256` 으로도 내보냅니다.
 
 ## 4. 화면 계약
 
@@ -1313,6 +1326,7 @@ aic plugin publish yourname-checklist
 - [ ] 작업의 파일을 쓴다면: record 에는 파일 id(`"file-3"`)만 글 값 전체로 들어 있고, 바이트나 `data:` 주소는 절대 들어 있지 않습니다(3.9절).
 - [ ] 파일을 쓴다면: AI 는 파일을 직접 읽지 않으므로, `project` 가 파일마다 AI 에게 필요한 것(이름, 종류, 글이라면 그 내용)을 알려 줍니다.
 - [ ] `renderOutput` 이 파일을 쓴다면: 곳마다 `asset:<key>` 이고 `assets` 에 `{ key, file }` 이 있으며, 키는 아무것도 실행될 수 없는 곳(`<img src>` 의 그림, 또는 CSS `url()`)에만 넣고, `<script src>`, `<iframe src>`, `<object>`, `<embed>`, `data:text/html` 을 열 수 있는 링크에는 절대 넣지 않습니다.
+- [ ] `renderPart` 를 더했다면: `part.plugin` 이 내 플러그인 id 이고, `hash` 가 `script` 의 sha256 이며, 스크립트와 CSS 가 `"html"` 출력의 것과 같고, 마크업의 id 가 `instance` 마다 다릅니다.
 - [ ] `readContent` 가 있다면: 부분마다 그 종류의 필드만 있고, file 부분은 내 record 가 가리키는 파일만 가리키며, 사람이 화면에 넣지 않은 것은 답에 들어 있지 않습니다(3.6절).
 
 **AI 안내**

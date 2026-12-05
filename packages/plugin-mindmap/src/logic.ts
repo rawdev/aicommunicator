@@ -32,7 +32,7 @@ import {
   type SequenceWorld,
 } from '@aic/plugin-sdk/sequence';
 import { MM_COLORS, MM_SEQ_SIZE, layoutMap, mmSequenceParts, type MapLayout } from './layout.js';
-import { mmSvgFile, mmViewerHtml } from './viewer.js';
+import { mmSvgFile, mmViewerHtml, mmViewerPart } from './viewer.js';
 import { HTML_SCRIPT, HTML_SCRIPT_SHA256 } from './viewer-source.js';
 
 const PACKAGE_ID = 'aic.mindmap';
@@ -921,10 +921,7 @@ export function svgText(m: MapLayout, meta: string, transparent = false): string
  * 배치에 쓰지 않는 칸(order, 스티커, 재생 순서, 녹화)은 담지 않는다.
  */
 function renderHtml(s: S, root: RecordValue, revision: string | undefined) {
-  const data = screenData(s);
-  const nodes = data.nodes.map((n) => ({ id: n.id, parent: n.parent, title: n.title, side: n.side, color: n.color }));
-  const links = data.links.map((l) => ({ id: l.id, from: l.from, to: l.to, label: l.label }));
-  const title = (root.content as NodeContent).title;
+  const { nodes, links, title } = htmlData(s, root);
   return {
     ok: true as const,
     mediaType: HTML_MEDIA_TYPE,
@@ -939,6 +936,26 @@ function renderHtml(s: S, root: RecordValue, revision: string | undefined) {
     }),
     basis: { root: root.id, revision: revision ?? null, nodes: nodes.length, links: links.length },
   };
+}
+
+/** HTML 파일과 HTML 부분이 담는 그림 데이터. 배치에 쓰지 않는 칸(order, 스티커, 재생 순서, 녹화)은 담지 않는다. */
+function htmlData(s: S, root: RecordValue) {
+  const data = screenData(s);
+  const nodes = data.nodes.map((n) => ({ id: n.id, parent: n.parent, title: n.title, side: n.side, color: n.color }));
+  const links = data.links.map((l) => ({ id: l.id, from: l.from, to: l.to, label: l.label }));
+  return { nodes, links, title: (root.content as NodeContent).title };
+}
+
+/**
+ * 다른 화면이 낸 HTML 쪽(html-design 의 쪽)에 넣는 부분 하나(코어 032 30절 15번). HTML 파일과 같은 부분(viewer.js 의 mmViewerPart)이고 처음
+ * 모습도 모두 편 그림이다. 한 쪽에 마인드맵이 여럿이어도 고정 스크립트는 하나다. 그림은 문서 전체에 걸리는 이름(id)을 쓰지 않으므로
+ * instance 를 붙일 것이 없다.
+ */
+function renderPart(s: S, req: { revision?: string; instance?: string }) {
+  const root = rootOf(s);
+  if (!root) return { error: 'INVALID_STATE' as const, summary: 'The mind map is empty. Write the center topic first' };
+  const { nodes, links, title } = htmlData(s, root);
+  return { ok: true as const, part: mmViewerPart({ title, map: layoutMap(nodes, links, {}), data: { nodes, links }, script: HTML_SCRIPT, hash: HTML_SCRIPT_SHA256 }) };
 }
 
 /** 재생 순서 하나의 움직이는 SVG. 공통 모듈이 스크립트 없는 SVG 하나로 만든다. transparent 면 흰 배경 네모를 그리지 않는다. */
@@ -1141,6 +1158,7 @@ const run = <T>(f: () => T): T | { error: Reject['code']; summary: string } => {
 export interface MindmapLogic extends PluginLogic {
   describeSelection: typeof describeSelection;
   renderOutput: typeof renderOutput;
+  renderPart: typeof renderPart;
 }
 
 const logic: MindmapLogic = {
@@ -1180,6 +1198,7 @@ const logic: MindmapLogic = {
   },
   describeSelection,
   renderOutput,
+  renderPart,
 };
 
 (globalThis as unknown as { __aicPlugin: PluginLogic }).__aicPlugin = logic;

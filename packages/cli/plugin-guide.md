@@ -433,6 +433,19 @@ They are optional. The core checks whether they exist before calling them.
 - **Files of the work in an output.** `renderOutput` may also return `assets`, a list that says which places in `content` need something. An entry `{ key, present }` works as before: the plugin says whether it has what that key needs. An entry `{ key, file: "file-3" }` names a file of the work (section 3.9). It must be a file that a record of your instance refers to (the id as a whole string value in the record's content); naming any other file, such as one only another instance refers to, is refused as missing material, for saving, for PNG and for `read_image`. Put the text `asset:<key>` in `content` where the file goes, and do not put the file's bytes in `content`. The core keeps your text as it is (still at most 1MB) and puts the file in when the saved file is read: it replaces every `asset:<key>` with a `data:` address of the original, with the file's media type. If the person deleted the original of a large picture, the core puts in the reduced picture and tells the person. If a file has neither, saving is refused as missing. A key is letters, digits, `_` and `-`, up to 100 characters. A merged HTML or SVG file over 100MB is refused, because browsers do not open larger pages reliably.
 - **Where to put `asset:<key>`.** The core replaces the text wherever it appears and does not check where you put it. Put it only where the result cannot run code: a picture goes in `<img src="asset:key">` (an SVG picture put there runs no scripts), or in CSS `url(asset:key)`. Never put a file that is not a picture in `<script src>`, `<iframe src>`, `<object>`, `<embed>`, or in `<a href>` when it could be `data:text/html`.
 
+**Optional function `renderPart`**
+
+`renderPart(state, { revision, instance })` gives your screen as one part of a page, for a page that puts other screens of the work in it (the HTML design plugin lets the AI do this with `<div data-aic-screen="p3"></div>`). The core calls it when such a page is saved, with the same state and revision as the page. It returns `{ ok: true, part }`, where `part` is what `htmlPart` returns (section 3.11): `{ plugin, markup, css, script, hash, csp }`. Return `{ error, summary }` when there is nothing to show (for example `INVALID_STATE` for an empty map).
+
+- `part.plugin` must be your plugin id, and `hash` the sha256 of `script`. The core computes the sha256 itself and refuses the page when either is wrong. Use the same fixed script and CSS as your `"html"` output, because the page holds one script and one CSS per plugin id.
+- Ids inside your markup must not meet another part of the same plugin on the page. `instance` is the id of your screen, so you can use it to make ids that differ (for example `p4-ball` for an animation).
+- Without `renderPart`, a screen whose `renderOutput` produces svg is put in as a picture that zooms and moves (`html-picture.js`, section 3.11). Files of the work in that svg (`asset:<key>`) still show: the core writes the svg as a percent-encoded `data:` address and fills the keys at download. A screen with neither cannot be put in a page, and the AI is told which screens can.
+- `renderPart` is not a format: `capabilities().output` and `saveOutput` do not change.
+
+**A page that holds other screens (`screens` and `page`)**
+
+A plugin whose `"html"` output can hold other screens of the work returns, next to `content`, `screens: [{ key, instance }]` and `page: { title, lang?, meta?, css?, csp?, body }`. `body` is a list of markup strings and places `{ screen: key }`, each named key exactly once. The core then renders each screen (with `renderPart`, or as a picture), joins them with `htmlPage` and stores that instead of `content`. Page text must have no `<script`, and the joined file runs only the fixed scripts of the parts. Only the HTML design plugin does this today (032 section 30 item 15).
+
 **Optional function `readContent`**
 
 `readContent(state, { revision, view? })` lets the AI read what your screen holds with the MCP tool `read_content`: text, pictures and files of the work together, in the order you choose. Add it when the AI needs more than the `project` text to understand the screen, for example a page with pictures and attached files, or a board where the layout matters. Without it, `read_content` answers `UNSUPPORTED_CAPABILITY` and the AI uses `read_concept` and `read_image`. When it exists, `describe_document` shows `readContent: true` for your screen.
@@ -628,7 +641,7 @@ interface SequenceDraw {
 
 ### 3.11 One HTML file that opens by itself (shared module)
 
-`renderOutput` with format `"html"` returns one file that a person opens in a browser, even without the internet, and can zoom, move and, if your plugin adds it, fold. The shared module gives the parts every such file needs, so your plugin only adds its own drawing. Later the core will also put several screens on one page; the same parts are made for that.
+`renderOutput` with format `"html"` returns one file that a person opens in a browser, even without the internet, and can zoom, move and, if your plugin adds it, fold. The shared module gives the parts every such file needs, so your plugin only adds its own drawing. The core also puts several screens on one page (see `renderPart` in section 3.6); it uses the same parts.
 
 **The rule.** The script that runs in the file is fixed code made at build time. Text of the work goes only into escaped markup or into the JSON data block of a part, never into the script.
 
@@ -728,7 +741,7 @@ const part = htmlPicturePart({ src: `data:image/svg+xml;base64,${base64}`, width
 const html = htmlPage({ title: 'Plan', fill: true, body: [part] });
 ```
 
-`src` must be a base64 `data:` address of an svg, png, jpeg, gif or webp picture, and `width` and `height` are its size in CSS pixels. The part's plugin name is `aic.picture`, and its fixed script and sha256 are also exported as `HTML_PICTURE_SCRIPT` and `HTML_PICTURE_SCRIPT_SHA256`.
+`src` must be a base64 `data:` address of an svg, png, jpeg, gif or webp picture, or a percent-encoded svg address (`data:image/svg+xml;charset=utf-8,...`, which the core uses for a picture with files of the work), and `width` and `height` are its size in CSS pixels. The part's plugin name is `aic.picture`, and its fixed script and sha256 are also exported as `HTML_PICTURE_SCRIPT` and `HTML_PICTURE_SCRIPT_SHA256`.
 
 ## 4. Screen contract
 
@@ -1315,6 +1328,7 @@ aic plugin publish yourname-checklist
 - [ ] If it uses files of the work: a record holds only the file id (`"file-3"`) as a whole string value, never the bytes or a `data:` address (section 3.9).
 - [ ] If it uses files: `project` tells the AI what it needs about each file (name, kind, and for text what it says), because the AI does not read files directly.
 - [ ] If `renderOutput` uses files: each place is `asset:<key>` with `{ key, file }` in `assets`, and a key is put only where nothing can run (a picture in `<img src>`, or CSS `url()`), never in `<script src>`, `<iframe src>`, `<object>`, `<embed>` or a link that could open `data:text/html`.
+- [ ] If you add `renderPart`: `part.plugin` is your plugin id, `hash` is the sha256 of `script`, the script and CSS are the same as in your `"html"` output, and ids in the markup differ per `instance`.
 - [ ] If it has `readContent`: every part has only the fields of its type, file parts name only files your records refer to, and nothing the person did not put on the screen is in the answer (section 3.6).
 
 **AI guidance**

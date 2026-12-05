@@ -637,7 +637,7 @@ test('출력: 스스로 움직이는 SVG 와 HTML, 요소의 속성은 첫 순�
   const html = callExtra('renderOutput', [s, { format: 'html', revision: 'h2' }]);
   assert.equal(html.mediaType, 'text/html; charset=utf-8');
   assert.equal(html.fileName, 'bounce.html');
-  assert.match(html.content, /^<!doctype html>\n<html lang="en">[\s\S]*<title>튀는 공<\/title>[\s\S]*<svg xmlns[\s\S]*@keyframes pt3-move[\s\S]*<\/svg>\n<script>\ndocument\.querySelector\('svg'\)\.addEventListener\('click'/);
+  assert.match(html.content, /^<!doctype html>\n<html lang="en">[\s\S]*<title>튀는 공<\/title>[\s\S]*<section data-aic-part="aic\.animation"[\s\S]*<svg xmlns[\s\S]*@keyframes pt3-move[\s\S]*<\/svg>\n<\/div>\n<\/section>\n<script>\n\(function \(\) \{[\s\S]*function moPartStart\(root\)/);
   assert.equal(callExtra('renderOutput', [s, { format: 'png' }]).error, 'UNSUPPORTED_CAPABILITY');
   // 빈 상태로 svg 를 청하면 형식은 받고 그림이 없다고 거절한다(코어가 이것으로 png 를 낼 수 있는지 안다)
   assert.equal(callExtra('renderOutput', [{ records: {} }, { format: 'svg' }]).error, 'INVALID_STATE');

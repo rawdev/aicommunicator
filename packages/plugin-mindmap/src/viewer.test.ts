@@ -705,3 +705,20 @@ test('한 쪽에 마인드맵 부분 둘과 글: 스크립트는 한 번만 들�
   assert.ok(!little.rootClasses.has('aic-active'));
   assert.equal(little.wheel(310, 220, -100).prevented, false);
 });
+
+test('renderPart: 다른 쪽(html 디자인)에 넣는 부분은 html 파일의 부분과 같고, 빈 마인드맵은 거절한다', async () => {
+  const w = await world('sqlite::memory:', [mindmap]);
+  await sample(w);
+  const st = await snap(w);
+  const r = callExtra('renderPart', [st, { revision: 'h3', instance: 'p2' }]);
+  assert.equal(r.ok, true);
+  assert.equal(r.part.plugin, MM_PART);
+  assert.equal(r.part.script, HTML_SCRIPT);
+  assert.equal(r.part.hash, HTML_SCRIPT_SHA256);
+  assert.equal(sha256(r.part.script), r.part.hash);
+  const html = callExtra('renderOutput', [st, { format: 'html', revision: 'h3' }]).content as string;
+  assert.ok(html.includes(r.part.markup), 'html 파일의 부분과 글자 하나 다르지 않다');
+  assert.ok(checkDeterministic(() => callExtra('renderPart', [st, { revision: 'h3', instance: 'p2' }]), (v) => JSON.stringify(v)));
+  const empty = await world('sqlite::memory:', [mindmap]);
+  assert.equal(callExtra('renderPart', [await snap(empty), { revision: 'h1', instance: 'p1' }]).error, 'INVALID_STATE');
+});

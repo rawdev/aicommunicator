@@ -20,7 +20,9 @@ import {
   type SaveOutputInput,
 } from '@aic/protocol';
 import type { SelectionDescription } from '@aic/plugin-sdk';
+import type { HtmlPart } from '@aic/plugin-sdk/html-page';
 import { AicError, MAX_ARTIFACT_BYTES, pluginSnapshot, removedLine, type Engine, type RequestContext } from '../engine/engine.ts';
+import { composeHtml, composePlan, partOf, picturePart, renameKeys, screenFailure } from './compose.ts';
 import type { StateView } from '../history/history.ts';
 import type { Reads } from '../reads/reads.ts';
 import { rasterDimensions } from '../files/detect.ts';
@@ -484,7 +486,7 @@ export class ConceptScreens {
     revision: RevisionId,
     look: Record<string, unknown> | null = null,
     files: Record<string, unknown> | null = null,
-  ): { content: string; fileName: unknown; basis: unknown; fileAssets: Array<{ key: string; file: string }> } {
+  ): { content: string; fileName: unknown; basis: unknown; fileAssets: Array<{ key: string; file: string }>; screens: unknown; page: unknown } {
     const mediaType = OUTPUT_MEDIA[format];
     // 보기 조건은 있을 때만 넘긴다. 없으면 플러그인이 받는 것은 지금까지와 같다
     const res = this.engine.runner.call(plugin, 'renderOutput', [pluginSnapshot(view, inst, files), { format, revision, ...(look ? { view: look } : {}) }]);
@@ -492,7 +494,84 @@ export class ConceptScreens {
     if ('error' in res) throw new AicError(ERROR_CODES.includes(res.error as ErrorCode) ? (res.error as ErrorCode) : 'PLUGIN_FAILURE', String(res.summary ?? res.error));
     if (res.ok !== true || typeof res.content !== 'string') throw new AicError('PLUGIN_FAILURE', 'The plugin output has no text (content)');
     if (!sameMedia(res.mediaType, mediaType)) throw new AicError('PLUGIN_FAILURE', `The format ${String(res.mediaType)} the plugin produced is not ${mediaType}`);
-    return { content: res.content, fileName: res.fileName, basis: res.basis ?? null, fileAssets: fileAssetsOf(res.assets) };
+    // 다른 화면을 넣는 쪽(032 30절 15번)은 html 에서만 받는다. 엮기는 writeOutput 이 한다
+    return { content: res.content, fileName: res.fileName, basis: res.basis ?? null, fileAssets: fileAssetsOf(res.assets), screens: format === 'html' ? res.screens : undefined, page: res.page };
+  }
+
+  /**
+   * 다른 화면을 넣은 HTML 출력을 엮는다(032 30절 15번, compose.ts). 쪽(inst)의 renderOutput 이 밝힌 화면마다, 같은 기준(revision)과 같은
+   * 보기(view)로 그 플러그인의 renderPart 를 부르거나, 없으면 renderOutput 의 svg 를 그림 부분으로 만든다. 없는 화면, 지운 화면, 옮긴 화면,
+   * 외부 연결, 쪽 자신, 그림을 내지 않는 화면(코드 보기, 과정 기록, 다른 html 쪽)은 넣을 수 있는 화면의 목록과 함께 거절한다.
+   * 넣는 화면의 파일은 겹치지 않는 키로 바꿔 쪽의 파일 목록에 더하고, 그 화면의 record 가 가리키는 파일인지 쪽의 것과 같이 본다.
+   * nested 는 퍼센트로 적은 svg 안에 들어갈 파일 키다(writeOutput 이 그 형식을 본다).
+   */
+  private async composeScreens(
+    tx: DocTx,
+    view: StateView,
+    inst: RecordId,
+    rendered: ReturnType<ConceptScreens['render']>,
+    revision: RevisionId,
+  ): Promise<{ content: string; assets: OutputFileAsset[]; nested: string[] }> {
+    const { screens, page } = composePlan(rendered.screens, rendered.page);
+    const assets = await this.fileAssetRows(tx, rendered.fileAssets, view, inst);
+    const taken = new Set(assets.map((a) => a.key));
+    const infos = await this.engine.instanceInfos(tx);
+    const capable = async (id: RecordId) => {
+      try {
+        const { plugin } = await this.engine.instanceOf(tx, id, 'read');
+        return this.engine.runner.has(plugin, 'renderPart') || rendersSvg(this.engine, plugin);
+      } catch (e) {
+        if (e instanceof AicError) return false;
+        throw e;
+      }
+    };
+    // 거절할 때만 넣을 수 있는 화면을 모은다. 화면마다 플러그인을 확인하기 때문이다
+    const refuse = async (code: ErrorCode, why: string) => {
+      const ok: string[] = [];
+      for (const i of infos) if (i.id !== inst && i.active && !i.movedTo && i.kind !== 'link' && (await capable(i.id))) ok.push(`${i.id} (${i.title}, ${i.package})`);
+      return new AicError(code, `${why}. Nothing was saved. ${ok.length ? `Screens of this work that can be put in the page: ${ok.join(', ')}` : 'No screen of this work can be put in the page'}`);
+    };
+    const parts = new Map<string, HtmlPart>();
+    const nested: string[] = [];
+    const made: string[] = [];
+    for (const s of screens) {
+      const place = `The page puts screen ${s.instance} in it (data-aic-screen="${s.instance}")`;
+      if (s.instance === inst) throw await refuse('INVALID_INPUT', `${place}, but that is this page itself`);
+      const info = infos.find((i) => i.id === s.instance);
+      if (!info) throw await refuse('TARGET_NOT_FOUND', `${place}, but there is no screen ${s.instance} in this work`);
+      if (info.movedTo) throw await refuse('TARGET_NOT_FOUND', `${place}, but it was moved to archive work ${info.movedTo.document}`);
+      if (!info.active) throw await refuse('TARGET_NOT_FOUND', `${place}, but that screen was removed`);
+      if (info.kind === 'link') throw await refuse('UNSUPPORTED_CAPABILITY', `${place}, but it is an external connection and has no picture`);
+      const { plugin } = await this.engine.instanceOf(tx, s.instance, 'read');
+      const id = plugin.manifest.id;
+      const files = await pluginFileFacts(tx, view, s.instance);
+      if (this.engine.runner.has(plugin, 'renderPart')) {
+        const res: unknown = this.engine.runner.call(plugin, 'renderPart', [pluginSnapshot(view, s.instance, files), { revision, instance: s.instance }]);
+        parts.set(s.key, partOf(res, id, s.instance));
+        made.push(`${s.instance} ${id} ${plugin.manifest.version}`);
+      } else if (rendersSvg(this.engine, plugin)) {
+        let svg: ReturnType<ConceptScreens['render']>;
+        try {
+          svg = this.render(plugin, view, s.instance, 'svg', revision, null, files);
+        } catch (e) {
+          // 그 화면의 거절(빈 그림 같은 것)은 코드를 지키고 어느 화면인지 붙인다
+          if (e instanceof AicError) throw screenFailure(e.code, e.message, id, s.instance);
+          throw e;
+        }
+        const rows = await this.fileAssetRows(tx, svg.fileAssets, view, s.instance);
+        const renames = renameKeys(s.instance, rows.map((r) => r.key), taken);
+        for (const r of rows) {
+          assets.push({ ...r, key: renames.get(r.key)! });
+          nested.push(renames.get(r.key)!);
+        }
+        parts.set(s.key, picturePart(svg.content, renames, info.title, s.instance));
+        made.push(`${s.instance} ${id} ${plugin.manifest.version} picture`);
+      } else {
+        throw await refuse('UNSUPPORTED_CAPABILITY', `${place}, but ${info.title} (${id}) has no picture that can be put in a page`);
+      }
+    }
+    const content = composeHtml(page, parts, new Set(assets.map((a) => a.key)), `screens ${made.join(', ')}`);
+    return { content, assets, nested };
   }
 
   /**
@@ -929,7 +1008,9 @@ export class ConceptScreens {
         } catch (e) {
           throw rejectedView(e, look, views, screen, 'save');
         }
-        return { inst, latest, look, ...rendered, assets: await this.fileAssetRows(tx, rendered.fileAssets, view, inst) };
+        // 다른 화면을 넣는 쪽이면 코어가 그 화면들을 같은 기준과 보기로 그려 엮는다(032 30절 15번). 엮은 글이 저장하는 글이다
+        if (rendered.screens !== undefined) return { inst, latest, look, ...rendered, ...(await this.composeScreens(tx, view, inst, rendered, latest)) };
+        return { inst, latest, look, ...rendered, assets: await this.fileAssetRows(tx, rendered.fileAssets, view, inst), nested: [] as string[] };
       };
       const store = async (tx: DocTx, made: Awaited<ReturnType<typeof prepare>>, image: Png | null) => {
         const bytes = image ? image.bytes.length : Buffer.byteLength(made.content, 'utf8');
@@ -1020,6 +1101,9 @@ export class ConceptScreens {
         } else {
           const sources = await this.files.sources(ctx, first.made.assets, 'file');
           ConceptScreens.requireSources(sources, first.made.assets);
+          // 넣은 화면의 그림 안(퍼센트로 적은 svg)에 들어갈 파일의 형식에 # 이 있으면 주소가 거기서 끊긴다(compose.ts 의 pictureSrc)
+          const broken = first.made.nested.filter((k) => dataMediaType(sources.get(k)?.mediaType ?? '').includes('#'));
+          if (broken.length) throw new AicError('INVALID_STATE', `The file type of ${broken.join(', ')} cannot be put in a picture of the page. Nothing was saved`);
           checkMergedSize(first.made.content, sources);
           out = await this.tx(ctx, (tx) => store(tx, first.made, null));
         }

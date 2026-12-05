@@ -2,7 +2,7 @@
 import type { HtmlPart } from './html-page.js';
 
 export interface HtmlPictureInput {
-  /** 그림의 data: 주소(base64). svg, png, jpeg, gif, webp. */
+  /** 그림의 data: 주소(base64). svg, png, jpeg, gif, webp. svg 는 퍼센트로 적은 것(data:image/svg+xml;charset=utf-8,...)도 받는다. */
   src: string;
   /** 그림의 크기(CSS 픽셀). */
   width: number;

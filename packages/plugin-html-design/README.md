@@ -26,10 +26,11 @@ The core program loads this package automatically once it is built. In a freshly
 - [Send to AI] sends what you picked and your message to the AI. With `read_selection`, the AI reads the values at that time together with the values the screen measured again after the change.
 - The save icon in the top bar ([Save as HTML file]) keeps the working copy as a single HTML file and downloads it at once. You can download it again from "저장한 파일" (Saved files) in the output tab.
 - Both buttons are on only when the host says it supports that feature. They are off in a view tab.
+- The page can hold other screens of the work: the AI writes `<div data-aic-screen="p3"></div>` and the editing screen shows a box there. When the page is saved as HTML, AIC puts those screens in at the same revision and they stay interactive. The logic is in `src/screens.ts`; the core joins the screens (`packages/core/src/concept/compose.ts`).
 
 ## Check scripts
 
-Two scripts in `check/` are not part of `npm test`. They need Edge or Chrome.
+The scripts in `check/` are not part of `npm test`. They need Edge or Chrome.
 
 ```bash
 node packages/plugin-html-design/check/viewport.check.mjs
@@ -43,6 +44,12 @@ This one clicks through the section 7 criteria to the end with a real core and h
 
 ```bash
 node --import tsx packages/plugin-html-design/check/core.check.mjs
+```
+
+This one saves a page with a mind map, sound effects, an animation, a flowchart and a PNG picture with a file through an in-process core, downloads it and opens the file in a headless browser (zoom, fold, Play, pause, no CSP violations). `AIC_SHOTS` names a folder for screenshots.
+
+```bash
+node --import tsx packages/plugin-html-design/check/compose.check.mjs
 ```
 
 ## Manual and sample

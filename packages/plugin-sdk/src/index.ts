@@ -1,5 +1,5 @@
 // 플러그인을 만드는 사람이 쓰는 도우미(017 3.2절). 코어도 시험에서 같은 도우미를 쓴다.
-import type { Change, ContentRef, RecordId, RecordValue, Scope, PendingChange, Notice, ErrorCode, GenerationSection, PassedArtifact, PluginContent, PluginOutput } from '@aic/protocol';
+import type { Change, ContentRef, RecordId, RecordValue, Scope, PendingChange, Notice, ErrorCode, GenerationSection, PassedArtifact, PluginContent, PluginOutput, PluginPartOutput } from '@aic/protocol';
 
 export const SEPARATOR = ' ';
 const ALPHABET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
@@ -263,6 +263,13 @@ export interface PluginLogic {
    * 값이 틀리면 TARGET_NOT_FOUND 나 INVALID_INPUT 으로 거절한다. 모르는 값을 무시하고 전체를 내지 않는다.
    */
   renderOutput?(state: StateSnapshot, req: { format: string; revision: string; view?: Record<string, unknown> }): PluginOutput | ProjectFail;
+  /**
+   * 다른 화면이 낸 HTML 파일(html-design 의 쪽)에 이 화면을 움직이는 부분 하나로 넣는다(032 30절 15번). 저장할 수 있는 형식이 아니라 코어만
+   * 부른다. state 는 req.revision 의 상태이고 req.instance 는 이 화면의 인스턴스 id 다. 한 쪽에 같은 플러그인의 부분이 여럿 들 수 있으므로
+   * 문서 전체에 걸리는 이름(svg 의 id, @keyframes)은 instance 를 붙여 겹치지 않게 한다. part 는 SDK 의 htmlPart 가 만든 것 그대로이고,
+   * 스크립트는 빌드 때 만든 고정 스크립트 하나다. 없으면 코어는 renderOutput 의 svg 를 그림 부분으로 넣는다.
+   */
+  renderPart?(state: StateSnapshot, req: { revision: string; instance: RecordId }): PluginPartOutput | ProjectFail;
   /**
    * AI 가 이 화면이 보이는 것을 읽는다(MCP read_content). 글, 그림(SVG), 작업 파일을 차례대로 담은 parts 를 돌려준다. 파일 파트는 파일 id 만
    * 적고, 코어가 그 파일의 줄인 모양을 붙인다. state 의 record 가 가리키는 파일만 실린다. req.view 는 read_image 와 같은 보기 조건이다

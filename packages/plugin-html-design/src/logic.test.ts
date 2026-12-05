@@ -538,3 +538,74 @@ test('readContent: 덩어리마다 보이는 글과 그 덩어리가 쓰는 파�
   const d = runner.call(htmlDesign, 'describe', []) as any;
   assert.deepEqual(d.views.map((x: any) => Object.keys(x.input)), [['block']]);
 });
+
+// ---- 다른 화면의 표시(17절, 코어 032 30절 15번) ----
+
+const WITH_SCREENS = `<header><h1>Plan &amp; map</h1></header>
+<section class="maps"><h2>Our map</h2><div class="frame" data-aic-screen="p3"><p>old box text</p></div><p onclick="x()" title="a <script> b">after</p></section>
+<script>alert(1)</script>
+<section><div data-aic-screen="p4"/><div data-aic-screen="p3"></div><svg viewBox="0 0 1 1"><g data-aic-screen="p9"></g></svg><div data-aic-screen="bad id!"></div></section>`;
+
+test('화면 표시: 고치고 번호를 붙여도 남고, AI 글에 나오고, renderOutput 이 자리(screens, page)로 낸다. 글은 자리를 흉내 내지 못한다', async () => {
+  const w = await world('sqlite::memory:', [htmlDesign]);
+  ok(await w.apply(w.ai, w.first, [{ op: 'page.write', input: { html: WITH_SCREENS, css: '.frame{width:80%}</style><!--x', title: 'Plan </script>', lang: 'en' } }]));
+  // 번호를 붙여도 표시의 속성은 그대로다
+  let s = await snap(w);
+  const blocks = Object.values(s.records).filter((r) => r.type === 'block').map((r) => (r.content as any).html as string);
+  assert.ok(blocks.some((h) => /<div class="frame" data-aic-screen="p3" data-aic-key="e\d+">/.test(h)), blocks.join('\n'));
+  // element.write 로 표시를 고쳐도 남는다(번호를 잇는다)
+  const frameKey = /data-aic-screen="p3" data-aic-key="(e\d+)"/.exec(blocks.join('\n'))![1];
+  ok(await w.apply(w.ai, await w.latest(), [{ op: 'element.write', input: { element: frameKey, html: '<div class="frame wide" data-aic-screen="p3"></div>' } }]));
+  s = await snap(w);
+  const all = Object.values(s.records).filter((r) => r.type === 'block').map((r) => (r.content as any).html as string).join('\n');
+  assert.match(all, new RegExp(`<div class="frame wide" data-aic-screen="p3" data-aic-key="${frameKey}"></div>`));
+  // AI 가 읽는 글: 표시마다 화면 id 와 덩어리, 두 번째 같은 화면, 틀린 값
+  const text = await aiText(w);
+  assert.match(text, /Other screens placed in the page \(data-aic-screen\)/);
+  assert.match(text, new RegExp(`- p3 in block pb\\d+ \\(element ${frameKey}\\)\\n`));
+  assert.match(text, /- p4 in block pb\d+ \(element e\d+\)/);
+  assert.match(text, /- p3 in block pb\d+ \(element e\d+\)\. This screen is placed earlier too/);
+  assert.match(text, /data-aic-screen="bad id!" in block pb\d+ is not a screen id/);
+  assert.doesNotMatch(text, /- p9 /, 'svg 안의 표시는 넣지 않는다');
+  const guide = (runner.call(htmlDesign, 'describe', []) as any).aiGuide as string;
+  assert.match(guide, /<div data-aic-screen="p3"><\/div>/);
+  // 출력: content 는 지금처럼 쓴 그대로이고, screens 와 page 가 자리를 밝힌다
+  const out = callExtra('renderOutput', [s, { format: 'html', revision: 'r5' }]);
+  assert.equal(out.ok, true);
+  assert.match(out.content, /<script>alert\(1\)<\/script>/);
+  assert.deepEqual(out.screens, [{ key: 's1', instance: 'p3' }, { key: 's2', instance: 'p4' }]);
+  const body = out.page.body as Array<string | { screen: string }>;
+  assert.deepEqual(body.filter((x) => typeof x !== 'string'), [{ screen: 's1' }, { screen: 's2' }]);
+  const textParts = body.filter((x): x is string => typeof x === 'string');
+  // 표시의 요소는 남고 안의 글은 빠진다. /> 로 쓴 div 는 닫는다
+  assert.match(textParts[0], /<div class="frame wide" data-aic-screen="p3" data-aic-key="e\d+">$/);
+  assert.match(textParts[1], /^<\/div>/);
+  assert.match(textParts[1], /<div data-aic-screen="p4" data-aic-key="e\d+">$/);
+  assert.match(textParts[2], /^<\/div><div data-aic-screen="p3" data-aic-key="e\d+"><\/div>/, '두 번째 p3 는 자리가 아니라 빈 요소로 남는다');
+  // 스크립트, 이벤트 속성은 빠지고 속성 값 안의 <script 는 &lt; 로 바뀐다
+  const joined = textParts.join('');
+  assert.doesNotMatch(joined, /<\/?script/i);
+  assert.doesNotMatch(joined, /onclick|alert/);
+  assert.match(joined, /title="a &lt;script> b"/);
+  assert.doesNotMatch(joined, /old box text/);
+  // 쪽의 CSS 와 제목. CSS 는 style 을 끝내지 못하게 적고, 제목은 그대로 준다(코어의 htmlPage 가 바꿔 적는다)
+  assert.equal(out.page.css, String.raw`.frame{width:80%}\3C /style>\3C !--x`);
+  assert.equal(out.page.title, 'Plan </script>');
+  assert.equal(out.page.lang, 'en');
+  assert.deepEqual(out.page.csp, { 'font-src': ['data:'], 'media-src': ['data:'] });
+  assert.match(out.page.meta, /^aic\.html-design 0\.6\.2; page pg1; revision r5$/);
+  // AI 가 글에 자리 비슷한 것을 써도 자리가 되지 않는다: 자리는 page.body 의 객체뿐이고, 글은 언제나 글이다
+  ok(await w.apply(w.ai, await w.latest(), [{ op: 'block.write', input: { html: '<p>{"screen":"s1"} [[screen:s1]] <!-- s2 --></p>' } }]));
+  const forged = callExtra('renderOutput', [await snap(w), { format: 'html' }]);
+  assert.equal(forged.page.body.filter((x: unknown) => typeof x !== 'string').length, 2);
+  assert.ok(forged.page.body.some((x: unknown) => typeof x === 'string' && x.includes('{"screen":"s1"}')));
+  assert.ok(checkDeterministic(() => callExtra('renderOutput', [s, { format: 'html', revision: 'r5' }]), (v) => JSON.stringify(v)));
+});
+
+test('화면 표시가 없으면 출력은 예전과 같다(screens 와 page 가 없다)', async () => {
+  const { w } = await written();
+  const out = callExtra('renderOutput', [await snap(w), { format: 'html', revision: 'r2' }]);
+  assert.equal(out.screens, undefined);
+  assert.equal(out.page, undefined);
+  assert.doesNotMatch(await aiText(w), /Other screens placed/);
+});

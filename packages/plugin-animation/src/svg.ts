@@ -4,7 +4,9 @@
 //   적어, CSS 애니메이션을 모르는 곳(코어의 PNG 만들기)에서는 첫 순간의 그림이 보인다.
 // 부품의 id 는 id 속성, 이름은 data-name, 묶음은 <g> 다. 글은 검사를 거친 record 의 숫자와 색과 다시 적은 d 로만 만든다.
 import { fmt, type Geo, type ShapeContent, type Vec } from './geometry.ts';
+import { htmlPage, htmlPart, type HtmlPart } from '@aic/plugin-sdk/html-page';
 import { frameAt, stateAt, type Model, type PartNode } from './model.ts';
+import { HTML_SCRIPT, HTML_SCRIPT_SHA256 } from './html-source.js';
 import { MO_BEZIER, type Ease, type KeyValue, type MotionState, type Prop, type TrackKey } from './motion.js';
 
 const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -36,10 +38,10 @@ function geoAttrs(shape: ShapeContent['shape'], g: Geo): string {
   return `d="${esc(String(g.d))}"`;
 }
 
-/** 요소 하나의 여는 글. transform 은 주는 대로 적는다(null 이면 없다). */
-function openTag(node: PartNode, st: MotionState, transform: string | null): { tag: string; attrs: string } {
+/** 요소 하나의 여는 글. transform 은 주는 대로 적는다(null 이면 없다). prefix 는 id 앞에 붙인다(한 쪽에 그림이 여럿일 때, movingPart). */
+function openTag(node: PartNode, st: MotionState, transform: string | null, prefix = ''): { tag: string; attrs: string } {
   const c = node.c;
-  const head = `id="${node.id}"${c.name ? ` data-name="${esc(c.name)}"` : ''}`;
+  const head = `id="${prefix}${node.id}"${c.name ? ` data-name="${esc(c.name)}"` : ''}`;
   const tail = `${st.opacity !== 1 ? ` opacity="${fmt(st.opacity)}"` : ''}${transform ? ` transform="${transform}"` : ''}`;
   if (c.kind === 'group') return { tag: 'g', attrs: `${head}${tail}` };
   const fill = c.shape === 'line' ? '' : ` fill="${st.fill ?? 'none'}"`;
@@ -152,7 +154,7 @@ function keyframesText(name: string, keys: readonly TrackKey[], duration: number
  * 옮김, 돌림, 크기는 속성마다 키프레임의 시각과 변하는 방식이 달라 한 요소의 transform 하나로 적지 못한다. 그런 키프레임이 있는
  * 부품은 속성마다 감싸는 <g>(id 는 pt3-move 같은 것)를 두고 그 <g> 의 transform 을 따로 움직인다. 기준점은 transform 글 안에 적는다.
  */
-export function movingSvg(m: Model, comment?: string): string | null {
+export function movingSvg(m: Model, comment?: string, prefix = ''): string | null {
   if (!m.canvas) return null;
   const { duration, loop } = m.canvas.c;
   const css: string[] = [];
@@ -170,7 +172,7 @@ export function movingSvg(m: Model, comment?: string): string | null {
     }
     let inner = pad;
     for (const w of wraps) {
-      const id = `${node.id}-${w}`;
+      const id = `${prefix}${node.id}-${w}`;
       body.push(`${inner}<g id="${id}" transform="${wrapTransform(w, st[w], pivotOf(st)).attr}">`);
       const keys = tracks[w];
       if (keys) {
@@ -184,12 +186,12 @@ export function movingSvg(m: Model, comment?: string): string | null {
     for (const prop of ['opacity', 'fill', 'stroke'] as Prop[]) {
       const keys = tracks[prop];
       if (!keys) continue;
-      const name = `${node.id}-${prop}`;
+      const name = `${prefix}${node.id}-${prop}`;
       css.push(keyframesText(name, keys, duration, (v) => `${prop}: ${typeof v === 'number' ? fmt(v) : String(v)};`));
       own.push(play(name));
     }
-    if (own.length) css.push(`#${node.id} { animation: ${own.join(', ')}; }`);
-    const { tag, attrs } = openTag(node, st, split ? null : transformText(st));
+    if (own.length) css.push(`#${prefix}${node.id} { animation: ${own.join(', ')}; }`);
+    const { tag, attrs } = openTag(node, st, split ? null : transformText(st), prefix);
     if (node.c.kind !== 'group' || node.children.length === 0) body.push(`${inner}<${tag} ${attrs}/>`);
     else {
       body.push(`${inner}<g ${attrs}>`);
@@ -205,54 +207,49 @@ export function movingSvg(m: Model, comment?: string): string | null {
   return `${out.join('\n')}\n`;
 }
 
-// --- HTML 파일 ---
+// --- HTML 파일과 HTML 부분 ---
+
+/** 움직이는 그림 부분의 부분 이름(data-aic-part). 플러그인 id 다. */
+export const ANIMATION_PART = 'aic.animation';
 
 /**
- * HTML 파일의 고정 스크립트. 그림을 누르면 멈추고 다시 누르면 이어진다. 작업의 글이 들지 않는 변하지 않는 글이라 sha256 도 여기 적는다.
- * 논리는 QuickJS 안에서 돌아 hash 를 잴 수 없다. html.test.ts 가 node:crypto 로 다시 재어 같은지 본다. 글을 고치면 PAUSE_SCRIPT_SHA256 도 고친다.
+ * 움직이는 그림 부분의 CSS. [data-aic-part="aic.animation"] 아래로 좁혀 쓴다. 그림은 제 크기를 넘지 않고 칸이 좁으면 줄어든다. 누르면 멈추는 것은
+ * CSS 가 한다. 그림과 그 안의 모든 요소의 움직임을 멈춘다(고정 스크립트는 paused 만 붙였다 뗀다).
  */
-export const PAUSE_SCRIPT = "\ndocument.querySelector('svg').addEventListener('click', function () { this.classList.toggle('paused'); });\n";
-/** PAUSE_SCRIPT 의 UTF-8 바이트의 sha256(base64). CSP 의 script-src 에 적는다. */
-export const PAUSE_SCRIPT_SHA256 = 'QXQD2n2fPh8uOj3HDBJE0YUAu0sL/+lTxskPMUX8XL0=';
+const PART_CSS = [
+  '[data-aic-part="aic.animation"] svg { display: block; max-width: 100%; height: auto; cursor: pointer; }',
+  '[data-aic-part="aic.animation"] svg.paused, [data-aic-part="aic.animation"] svg.paused * { animation-play-state: paused !important; }',
+].join('\n');
 
 /**
- * HTML 파일의 CSP. 스크립트는 고정 스크립트 하나(sha256)이고 꾸밈은 <style>(움직임의 @keyframes 는 SVG 안의 <style>)뿐이다. 그림은 도형과
- * 색뿐이라 그림 파일, 글꼴, 작업의 파일(asset:)을 불러오지 않는다. 그래서 img-src 도 없다. 바깥과 주고받지 않는다.
+ * 움직이는 그림 부분 하나(SDK 의 htmlPart). 그림이 없으면 null 이다. 무대에는 movingSvg 의 그림이 그대로 들고, 고정 스크립트(viewer.js 의
+ * moPartStart)는 그림에 누름을 달 뿐 데이터를 읽지 않는다. prefix 는 그림의 id 와 @keyframes 이름 앞에 붙는다. 한 쪽에 움직이는 그림이 여럿이면
+ * 그 이름이 문서 전체에 걸려 겹치므로 다른 쪽에 넣는 부분(renderPart)은 인스턴스 id 를 붙인다. 작업에서 온 글(제목, 부품 이름)은 바꿔 적는다.
  */
-export const HTML_CSP = `default-src 'none'; script-src 'sha256-${PAUSE_SCRIPT_SHA256}'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'`;
-
-/** HTML 주석에 넣는 글. 바꿔 적은 뒤 -- 가 남지 않게 붙은 - 사이에 빈칸을 둔다. */
-const htmlComment = (v: string) => v.replace(/-(?=-)/g, '- ');
+export function movingPart(m: Model, title: string, prefix = ''): HtmlPart | null {
+  const svg = movingSvg(m, undefined, prefix);
+  if (!svg) return null;
+  return htmlPart({ plugin: ANIMATION_PART, label: `Animation: ${title}`, zoom: false, content: svg.trimEnd(), css: PART_CSS, script: HTML_SCRIPT, hash: HTML_SCRIPT_SHA256 });
+}
 
 /**
- * 움직이는 SVG 를 가운데에 놓은 HTML 파일. 그림을 누르면 멈추고 다시 누르면 이어진다. 작업에서 온 글(제목, 부품 이름)은 esc 로 바꿔 적어
- * <title> 과 SVG 의 속성에만 든다. 실행되는 것은 고정 스크립트(PAUSE_SCRIPT)뿐이고 CSP 가 그 sha256 만 허락한다. 바깥 주소는 하나도 없다.
+ * 움직이는 SVG 를 가운데에 놓은 HTML 파일. 그림을 누르면 멈추고 다시 누르면 이어진다. 그림은 움직이는 그림 부분 하나(movingPart)이고 쪽은
+ * SDK 의 htmlPage 가 엮는다. 작업에서 온 글(제목, 부품 이름)은 <title> 과 SVG 의 속성에만 바꿔 적어 든다. 실행되는 것은 고정 스크립트뿐이고
+ * CSP 가 그 sha256 만 허락한다. 바깥 주소는 하나도 없다.
  */
 export function movingHtml(m: Model, title: string, comment?: string): string | null {
-  const svg = movingSvg(m);
-  if (!svg || !m.canvas) return null;
+  const part = movingPart(m, title);
+  if (!part || !m.canvas) return null;
   const { width, height } = m.canvas.c;
-  return [
-    '<!doctype html>',
-    '<html lang="en">',
-    '<head>',
-    '<meta charset="utf-8">',
-    `<meta http-equiv="Content-Security-Policy" content="${HTML_CSP}">`,
-    '<meta name="viewport" content="width=device-width, initial-scale=1">',
-    `<title>${esc(title)}</title>`,
-    ...(comment ? [`<!-- ${htmlComment(comment)} -->`] : []),
-    '<style>',
-    '  html, body { height: 100%; margin: 0; }',
-    '  body { display: flex; align-items: center; justify-content: center; background: #f5f5f2; }',
-    `  svg { display: block; width: min(96vw, calc(96vh * ${fmt(width)} / ${fmt(height)})); height: auto; cursor: pointer; }`,
-    '  svg.paused, svg.paused * { animation-play-state: paused !important; }',
-    '</style>',
-    '</head>',
-    '<body>',
-    svg.trimEnd(),
-    `<script>${PAUSE_SCRIPT}</script>`,
-    '</body>',
-    '</html>',
-    '',
-  ].join('\n');
+  return htmlPage({
+    title,
+    meta: comment,
+    css: [
+      'html, body { height: 100%; margin: 0; }',
+      'body { display: flex; align-items: center; justify-content: center; background: #f5f5f2; }',
+      `[data-aic-part="aic.animation"] { width: min(96vw, calc(96vh * ${fmt(width)} / ${fmt(height)})); }`,
+      '[data-aic-part="aic.animation"] svg { width: 100%; }',
+    ].join('\n'),
+    body: [part],
+  });
 }

@@ -1282,7 +1282,45 @@ export interface PluginOutput {
    * 가리키는 파일인지 보고 읽을 때 합친다(concept.ts 의 fileAssetsOf).
    */
   assets?: Array<{ key: string; present: boolean; bytes?: number } | { key: string; file: string }>;
+  /**
+   * HTML 출력에 넣을 같은 작업의 다른 화면(032 30절 15번). key 는 page.body 의 { screen: key } 자리이고 instance 는 그 화면의 인스턴스 id 다.
+   * 있으면 코어가 content 대신 page 로 파일을 엮는다. 화면마다 그 플러그인의 renderPart(움직이는 부분)나 svg 그림(그림 부분)을 넣는다.
+   */
+  screens?: PluginOutputScreen[];
+  /** screens 가 있을 때 엮을 쪽. 코어가 SDK 의 htmlPage 로 엮는다. */
+  page?: PluginOutputPage;
 }
+
+/** HTML 출력에 넣을 다른 화면 하나(032 30절 15번). */
+export interface PluginOutputScreen {
+  key: string;
+  instance: RecordId;
+}
+
+/**
+ * 화면을 넣는 HTML 쪽(032 30절 15번). body 는 차례대로 놓을 것이고, 글(스크립트가 없는 마크업)과 화면 자리({ screen: key })를 섞는다. 자리는 객체라
+ * 글 속에 흉내 낼 수 없다. css 는 쪽의 CSS, csp 는 더할 CSP 지시(img-src, media-src, font-src 에 data: 나 blob: 만)다.
+ */
+export interface PluginOutputPage {
+  title: string;
+  lang?: string;
+  meta?: string;
+  css?: string;
+  csp?: PluginCspExtra;
+  body: Array<string | { screen: string }>;
+}
+
+/**
+ * 플러그인의 renderPart 가 돌려주는 것(032 30절 15번). part 는 SDK 의 htmlPart 가 만든 부분 그대로다. 코어가 플러그인 id 와 스크립트의 sha256 을
+ * 다시 본다.
+ */
+export interface PluginPartOutput {
+  ok: true;
+  part: { plugin: string; markup: string; css: string; script: string; hash: string; csp: PluginCspExtra };
+}
+
+/** 쪽이나 부분이 더하는 CSP 지시. SDK 의 htmlPage 가 data: 와 blob: 만 받는다. */
+export type PluginCspExtra = Partial<Record<'img-src' | 'media-src' | 'font-src', string[]>>;
 
 /**
  * AI 가 화면의 내용을 읽을 때(MCP read_content) 플러그인의 readContent 가 돌려주는 파트 하나. text 는 글 그대로, svg 는 코어가 PNG 로

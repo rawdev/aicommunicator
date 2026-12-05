@@ -25,17 +25,21 @@ function htmlPictureStart(root, win) {
 
 /** 그림 부분의 부분 이름(data-aic-part). 플러그인 id 가 아니라 SDK 가 정한 이름이다. */
 const HTML_PICTURE_PART = 'aic.picture';
-/** 받는 그림의 data: 주소. base64 로 적은 svg, png, jpeg, gif, webp 만 받는다. */
-const HV_PICTURE_SRC = /^data:image\/(?:svg\+xml|png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
+/**
+ * 받는 그림의 data: 주소. base64 로 적은 svg, png, jpeg, gif, webp 와, 퍼센트로 바꿔 적은 svg(data:image/svg+xml;charset=utf-8,...)다.
+ * 퍼센트로 적은 svg 에는 따옴표, <, >, &, #, 빈칸이 그대로 들지 않는다(속성 값과 주소를 끝내지 않는다). 코어가 파일을 가리키는 그림을 넣을 때
+ * 이것을 쓴다. 글 속의 asset:<키> 가 그대로 남아 내려받을 때 그 자리에 파일의 data: 주소가 들어가기 때문이다(base64 안에서는 찾지 못한다).
+ */
+const HV_PICTURE_SRC = /^data:image\/(?:(?:svg\+xml|png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+={0,2}|svg\+xml;charset=utf-8,(?:[A-Za-z0-9\-._~!$'()*+,;=:@/?]|%[0-9A-Fa-f]{2})+)$/;
 
 /**
- * 그림 부분 하나(htmlPart 의 결과). p.src: 그림의 data: 주소(base64), p.width 와 p.height: 그림의 크기(CSS 픽셀, 0 보다 큰 수),
+ * 그림 부분 하나(htmlPart 의 결과). p.src: 그림의 data: 주소(base64, svg 는 퍼센트로 적은 것도), p.width 와 p.height: 그림의 크기(CSS 픽셀, 0 보다 큰 수),
  * p.title: 그림의 이름(부분의 이름과 img 의 alt, 바꿔 적는다). p.barLabel: 도구 줄의 이름(빼면 "Picture view").
  * 한 쪽에 그림 부분이 여럿이어도 고정 스크립트는 한 번만 든다.
  */
 function htmlPicturePart(p) {
   if (!p || typeof p !== 'object') throw new Error('html-picture: htmlPicturePart needs an object');
-  if (typeof p.src !== 'string' || !HV_PICTURE_SRC.test(p.src)) throw new Error('html-picture: src must be a base64 data: address of an svg, png, jpeg, gif or webp picture');
+  if (typeof p.src !== 'string' || !HV_PICTURE_SRC.test(p.src)) throw new Error('html-picture: src must be a base64 data: address of an svg, png, jpeg, gif or webp picture, or a percent-encoded svg data: address');
   for (const [name, v] of [['width', p.width], ['height', p.height]]) {
     if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) throw new Error(`html-picture: ${name} must be a number above 0`);
   }

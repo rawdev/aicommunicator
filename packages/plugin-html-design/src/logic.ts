@@ -30,6 +30,7 @@ import {
 import { assignKeys, escapeText, fromDocument, KEY, nodes, splitBlocks, textOf, type Node } from './keys.ts';
 import { assetNames, FILE_ID, FILE_NAME, fileLine, fileText, fillingImage, imageTag, isEmptyHolder, isEmptyHtml, nameFrom, outputAssets, removeImages, restParts, unitParts, type ContentPart } from './files.ts';
 import { SAMPLES, sampleById } from './samples.ts';
+import { composeBody, composeCss, screenMarks } from './screens.ts';
 
 export const PACKAGE_ID = 'aic.html-design';
 export const VERSION = '0.6.2';
@@ -573,6 +574,27 @@ function styleLines(styles: Styles, key: string): string[] {
 
 const MAX_OUTLINE = 600;
 
+/** 쪽에 둔 다른 화면의 표시(17절). AI 가 어디에 무엇을 두었는지 읽는다. 없으면 빈 목록이다. */
+function screenLines(v: View): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const b of v.blocks) {
+    const { marks, bad } = screenMarks(b.html);
+    for (const m of marks) {
+      const key = /\sdata-aic-key\s*=\s*["']?([a-z0-9-]+)/i.exec(b.html.slice(m.open[0], m.open[1]))?.[1];
+      out.push(`- ${m.instance} in block ${b.id}${key ? ` (element ${key})` : ''}${seen.has(m.instance) ? '. This screen is placed earlier too; only the first place gets it' : ''}`);
+      seen.add(m.instance);
+    }
+    for (const x of bad) out.push(`- data-aic-screen="${short(x, 40)}" in block ${b.id} is not a screen id. Write the instance id of a screen of this work, such as p3`);
+  }
+  if (!out.length) return [];
+  return [
+    '',
+    'Other screens placed in the page (data-aic-screen). The editing screen shows a box in each place. When the page is saved as an html file, AIC puts that screen there at the same revision, and it stays interactive:',
+    ...out,
+  ];
+}
+
 function conceptText(s: S, ids: string[] | null, mine: PendingChange[]): string {
   const starred = new Set(mine.flatMap((m) => m.changes.filter((c) => c.after !== null).map((c) => c.record)));
   const star = (id: string) => (starred.has(id) ? ' *' : '');
@@ -620,6 +642,7 @@ function conceptText(s: S, ids: string[] | null, mine: PendingChange[]): string 
   });
   if (count > MAX_OUTLINE) lines.push(`(${count - MAX_OUTLINE} more elements are not listed. Read a block in scope to see them.)`);
   if (v.blocks.length === 0) lines.push('(The body is empty.)');
+  lines.push(...screenLines(v));
   const table = fileTable(v);
   if (table.size) {
     lines.push('', 'Files the person added (the HTML and CSS point to a file with asset:name; you cannot open the files, this is what is known about them):');
@@ -884,6 +907,8 @@ function renderOutput(s: S, req: { format?: string; revision?: string }) {
   const table = Object.fromEntries([...fileTable(v)].map(([k, x]) => [k, x.file]));
   // 샘플을 복사해 시작했으면 샘플 id, 아니면 제목이 파일 이름이다
   const base = (v.p.sample ? v.p.sample.id : v.p.title || 'page').replace(/[\\/:*?"<>|\s]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'page';
+  // 다른 화면의 표시가 있으면 그 자리를 함께 낸다(17절). 코어가 그 화면을 그려 page 로 엮고, content 는 엮지 않는 코어가 저장하는 쪽이다
+  const composed = composeBody(body.html);
   return {
     ok: true as const,
     mediaType: 'text/html; charset=utf-8',
@@ -892,6 +917,13 @@ function renderOutput(s: S, req: { format?: string; revision?: string }) {
     basis: { page: v.page.id, sample: v.p.sample, revision: req?.revision ?? null },
     // 파일은 코어가 저장할 때 원본을 data: 주소로 합친다(코어 파일 계약). 표에 없는 이름은 빠진 자료로 알린다
     assets: outputAssets(assetNames(body.html, body.css), table),
+    ...(composed.screens.length
+      ? {
+          screens: composed.screens,
+          // 글꼴과 영상 파일도 data: 주소로 들어가므로 font-src 와 media-src 에 data: 를 더한다(그림은 SDK 의 CSP 가 이미 받는다)
+          page: { title: v.p.title || 'Page', lang: v.p.lang, meta, css: composeCss(body.css), csp: { 'font-src': ['data:'], 'media-src': ['data:'] }, body: composed.body },
+        }
+      : {}),
   };
 }
 
@@ -933,6 +965,7 @@ const AI_GUIDE = [
   'After a change, tell the person what you changed and also the side effects you see in the new measurements. The person judges the overall look on the screen.',
   'The person can add files of any kind on the screen. You cannot open them; the concept text lists each file with its name, kind, size and, for a text file, its text. Use a file with asset:name in <img src> or CSS url(). To use a file the person added in a block you write, keep its name in files of block.write.',
   'Write what you put into the work in the language the person uses, and set lang to match.',
+  'To show another screen of this work inside the page (a mind map, flowchart, table, sound effects, animation and so on), put an empty element where it goes with the instance id from list_instances, such as <div data-aic-screen="p3"></div>, and give that element the width and margins you want. The editing screen shows a box there. When the page is saved as an html file (save_output), AIC puts that screen into the box at the same revision, and it stays interactive (zoom, fold, play). A screen with no picture (code viewer, process log), another html design or html slides screen, and this page itself cannot be put in. In a file with screens, only the fixed scripts of those screens run: your scripts, event attributes such as onclick and outside addresses (web fonts, pictures, videos) do not work there, so use files the person added (asset:name) for pictures and fonts.',
 ].join(' ');
 
 const DESCRIPTION: Description = {

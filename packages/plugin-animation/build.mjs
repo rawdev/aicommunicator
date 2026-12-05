@@ -3,8 +3,22 @@ import { build } from 'esbuild';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { writeHtmlScript } from '@aic/plugin-sdk/html-script';
+import { MO_SCRIPT_START } from './src/viewer.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+// HTML 쪽(renderOutput 의 html 과 renderPart 의 부분)에 넣을 고정 스크립트. SDK 의 보기 틀(html-page.js 의 htmlview)과 누르면 멈추기
+// (viewer.js 의 pause)의 표시 사이 글을 잇고, 쪽의 움직이는 그림 부분을 모두 켜는 문장으로 끝낸다. CSP 에 적을 sha256 도 여기서 잰다.
+// 논리는 QuickJS 안에서 돌아 hash 를 잴 수 없다. 논리가 이 파일을 묶으므로 묶기 전에 만든다. 시각을 넣지 않고, 이미 같으면 쓰지 않는다.
+// html.test.ts 가 같은 목록으로 다시 만들어 이 파일과 같은지 본다(마인드맵의 viewer-source.js 와 같은 방법).
+writeHtmlScript(path.join(here, 'src/html-source.js'), {
+  parts: [
+    { file: fileURLToPath(import.meta.resolve('@aic/plugin-sdk/html-page')), region: 'htmlview' },
+    { file: path.join(here, 'src/viewer.js'), region: 'pause' },
+  ],
+  start: MO_SCRIPT_START,
+});
+
 await build({
   entryPoints: [path.join(here, 'src/logic.ts')],
   outfile: path.join(here, 'dist/logic.js'),

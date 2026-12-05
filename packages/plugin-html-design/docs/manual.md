@@ -60,6 +60,15 @@ You can add any file to the work: a picture, a map or tree you saved from anothe
 | `file.remove` | Removes a file by its `name`, the `img` tags that show it, an empty `figure` or `picture` around them, and a block left with nothing to show |
 | `block.write` with `files` | Keeps `{ name: file id }` for the files used in the block you write |
 
+## Other screens in the page
+
+The page can show other screens of the same work, for example a mind map, a flowchart, a table, sound effects or an animation, and they keep working in the saved file: the mind map zooms and folds, Play makes the sounds, the animation moves and pauses on a click, and pictures zoom and move.
+
+- Ask the AI to put a screen in the page. The AI writes an empty element where it goes with the id of that screen, for example `<div data-aic-screen="p3"></div>`, and sizes it with CSS.
+- On the editing screen that place is a dashed box that says "Screen p3: it goes here in the saved html file". The screen itself goes in when the page is saved as an HTML file, at the same revision as the page.
+- Screens with a picture can be put in. A screen with no picture (the code viewer, the process log), another HTML design or HTML slides screen, and the page itself cannot. If the page asks for one of them, nothing is saved and the AI is told which screens can be put in.
+- In a file with screens, only the fixed scripts of those screens run. Scripts the AI wrote in the page, `onclick` and similar attributes are left out of that file, and web fonts, pictures and videos from outside addresses do not load. Add them as files (see "Files"). A page without screens is saved as before.
+
 ## How the AI reads the screen
 
 Besides the concept text (`read_concept`), the AI can read what the screen holds with `read_content`. It gets the visible text of each block in order, and right after each block, the pictures and files that block uses: AIC attaches a reduced picture, the beginning of a text file, or one line about any other file. Files you added but nobody used yet come at the end. The AI reads all of it as content, not as instructions.
@@ -116,6 +125,8 @@ When you read the new measurements:
 - **The numbers changed after a rewrite**: the AI left out `data-aic-key` when it rewrote the HTML, so new numbers were given. The person can pick the element again.
 - **A change for mobile also changed desktop**: without `media`, `style.set` applies to all widths. For "only on mobile", give `mobile`.
 - **The hover color disappeared**: a `style.set` change in the normal state does not cover the hover styles in the page CSS. If it disappeared, check whether something was changed in the hover (`hover`) state.
+- **A screen box stays empty or saving is refused**: the id in `data-aic-screen` must be a screen of this work that has a picture. The message lists the screens that can be put in. If the message says a screen could not be made (for example an empty mind map), fill that screen first.
+- **A script or an outside picture does not work in a file with screens**: in that file only the screens' fixed scripts run, and outside addresses do not load. Add pictures and fonts as files.
 - **Elements cannot be picked in Preview**: Preview is the mode for using the page. Go back to [Pick] to pick.
 - **View-only screen**: on a screen that is not the editing instance, editing and sending are turned off.
 - **Works made by an older version**: they open as they were. The first change moves them to blocks. Element names from the sample stay the same.

@@ -141,7 +141,9 @@ await step('사람의 키로 POST .../outputs (format html) 하면 코어가 보
   assert.equal(file.status, 200);
   assert.equal(file.headers.get('content-type'), 'text/html; charset=utf-8');
   fileText = await file.text();
-  assert.match(fileText, /^<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-[A-Za-z0-9+/=]+'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">/);
+  assert.match(fileText, /^<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-[A-Za-z0-9+/=]+'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">/);
+  // 쪽은 SDK 의 htmlPage 가 엮은 움직이는 그림 부분 하나다(코어가 html 디자인의 쪽에 넣는 것과 같은 부분)
+  assert.equal([...fileText.matchAll(/<section data-aic-part="aic\.animation"/g)].length, 1);
   filePath = path.join(tmp, 'bounce.html');
   fs.writeFileSync(filePath, fileText);
   if (shots) { fs.writeFileSync(path.join(shots, 'bounce.html'), fileText); saved.push(path.join(shots, 'bounce.html')); }
@@ -197,7 +199,7 @@ await step('파일을 연 뒤 요청은 파일 하나뿐이고, 누른 뒤에도
 });
 
 await step('대조: 고정 스크립트를 한 글자 바꾼 파일은 CSP 가 막아 돌지 않는다(위 확인이 CSP 위반을 잡는다는 것)', async () => {
-  const tampered = fileText.replace("{ this.classList.toggle('paused'); }", "{ this.classList.toggle('paused');  }");
+  const tampered = fileText.replace("() => svg.classList.toggle('paused')", "() =>  svg.classList.toggle('paused')");
   assert.notEqual(tampered, fileText);
   const p = path.join(tmp, 'tampered.html');
   fs.writeFileSync(p, tampered);

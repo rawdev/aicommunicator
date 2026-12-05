@@ -151,7 +151,9 @@ await step('사람의 키로 POST .../outputs (format html) 하면 코어가 보
   assert.equal(file.status, 200);
   assert.equal(file.headers.get('content-type'), 'text/html; charset=utf-8');
   fileText = await file.text();
-  assert.match(fileText, /^<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-[A-Za-z0-9+/=]+'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">/);
+  assert.match(fileText, /^<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-[A-Za-z0-9+/=]+'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">/);
+  // 쪽은 SDK 의 htmlPage 가 엮은 효과음 부분 하나다(코어가 html 디자인의 쪽에 넣는 것과 같은 부분)
+  assert.equal([...fileText.matchAll(/<section data-aic-part="aic\.sfx"/g)].length, 1);
   filePath = path.join(tmp, 'sound-effects.html');
   fs.writeFileSync(filePath, fileText);
   if (shots) { fs.writeFileSync(path.join(shots, 'sound-effects.html'), fileText); saved.push(path.join(shots, 'sound-effects.html')); }
@@ -194,12 +196,6 @@ await step('Play 를 누르면 고정 스크립트가 AudioContext 를 만들고
   await sleep(300);
   assert.ok((await main('window.__audio.context.currentTime')) > t0, 'AudioContext 의 시간이 흐른다');
   await shot('sfx-html-2-played.png');
-  try {
-    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
-    await sleep(300);
-    await shot('sfx-html-3-dark.png');
-    await send('Emulation.setEmulatedMedia', { features: [] });
-  } catch { /* 사진만 못 찍는다 */ }
 });
 
 await step('파일을 연 뒤 요청은 파일 하나뿐이고, 재생 뒤에도 CSP 가 막은 것과 콘솔 오류가 없다', async () => {

@@ -75,7 +75,7 @@ import {
 } from './model.ts';
 import { MO_EASES, MO_PROPS, moValueAt, type Ease, type KeyValue, type Prop, type TrackKey } from './motion.js';
 import { SAMPLES, sampleById, type Sample } from './samples.ts';
-import { movingHtml, movingSvg, stillSvg } from './svg.ts';
+import { movingHtml, movingPart, movingSvg, stillSvg } from './svg.ts';
 
 export const PACKAGE_ID = 'aic.animation';
 export const VERSION = '0.1.8';
@@ -1476,6 +1476,18 @@ function renderOutput(s: S, req: { format?: string; revision?: string; view?: un
   return { ok: true as const, mediaType: SVG_MEDIA, fileName: `${name}.svg`, content: movingSvg(m, meta)!, basis };
 }
 
+/**
+ * 다른 화면이 낸 HTML 쪽(html 디자인의 쪽)에 넣는 부분 하나(코어 032 30절 15번). html 파일과 같은 움직이는 그림 부분(svg.ts 의 movingPart)이고
+ * 누르면 멈춘다. 그림의 id 와 @keyframes 이름은 문서 전체에 걸리므로 인스턴스 id 를 앞에 붙여 한 쪽의 다른 그림과 겹치지 않게 한다.
+ */
+function renderPart(s: S, req: { revision?: string; instance?: string }) {
+  const m = buildModel(s);
+  if (!m.canvas) return { error: 'INVALID_STATE' as const, summary: 'There is no picture. Start one with canvas.start first' };
+  const src = m.canvas.c.source;
+  const prefix = typeof req?.instance === 'string' && /^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(req.instance) ? `${req.instance}-` : 'part-';
+  return { ok: true as const, part: movingPart(m, src ? src.title : 'Animation', prefix)! };
+}
+
 // --- 여러 순간 한 번에 보기(read_content, 코어 032 38절, rawdev 2026-11-26 "글과 여러 순간 그림") ---
 
 /**
@@ -1730,6 +1742,7 @@ const run = <T>(f: () => T): T | { error: Reject['code']; summary: string } => {
 export interface AnimationLogic extends PluginLogic {
   describeSelection: typeof describeSelection;
   renderOutput: typeof renderOutput;
+  renderPart: typeof renderPart;
   readContent: typeof readContent;
 }
 
@@ -1763,6 +1776,7 @@ const logic: AnimationLogic = {
   },
   describeSelection,
   renderOutput,
+  renderPart,
   readContent,
 };
 

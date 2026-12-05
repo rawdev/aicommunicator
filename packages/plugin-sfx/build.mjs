@@ -2,11 +2,11 @@
 // (PNG 그림의 build.mjs 와 같다). HTML 출력은 화면과 같은 계산 글을 페이지의 고정 스크립트에 담는다. 그 스크립트와 sha256 은 묶기 전에
 // src/page-script.js 로 만든다(아래). src/load.ts 가 시험에서 같은 설정으로 묶는다.
 import { build } from 'esbuild';
-import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { sfxPageScript } from './src/player.js';
+import { writeHtmlScript } from '@aic/plugin-sdk/html-script';
+import { SFX_SCRIPT_START } from './src/player.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const cut = (text, name = 'synth') => {
@@ -17,21 +17,18 @@ const cut = (text, name = 'synth') => {
 const unix = (text) => text.replace(/\r\n/g, '\n');
 const src = cut(unix(fs.readFileSync(path.join(here, 'src/synth.js'), 'utf8')));
 if (!src) throw new Error('src/synth.js 에 synth:begin 과 synth:end 표시가 없다');
-const player = cut(unix(fs.readFileSync(path.join(here, 'src/player.js'), 'utf8')), 'player');
-if (!player) throw new Error('src/player.js 에 player:begin 과 player:end 표시가 없다');
-
-// HTML 파일(renderOutput 의 html)에 넣을 고정 스크립트. synth.js 와 player.js 의 표시 사이 글을 이어 붙이고 CSP 에 적을 sha256 을 여기서 잰다.
+// HTML 쪽(renderOutput 의 html 과 renderPart 의 부분)에 넣을 고정 스크립트. 소리 계산(synth.js), SDK 의 보기 틀(html-page.js 의 htmlview),
+// 재생(player.js)의 표시 사이 글을 차례로 잇고, 쪽의 효과음 부분을 모두 켜는 문장으로 끝낸다. CSP 에 적을 sha256 도 여기서 잰다.
 // 논리는 QuickJS 안에서 돌아 hash 를 잴 수 없다. 논리가 이 파일을 묶으므로 묶기 전에 만든다. 시각을 넣지 않고, 이미 같으면 쓰지 않는다.
-// html.test.ts 가 이 파일이 두 원본과 같은지 본다(마인드맵의 viewer-source.js 와 같은 방법).
-const pageScript = sfxPageScript(src.body, player.body);
-const pageSource = `${[
-  '// build.mjs 가 만든 파일이다. 손으로 고치지 않는다. src/synth.js 나 src/player.js 를 고친 뒤 node packages/plugin-sfx/build.mjs 로 다시 만든다.',
-  '// HTML 파일(renderOutput 의 html)에 넣을 고정 스크립트와 CSP 에 적을 그 sha256(base64)이다. html.test.ts 가 두 원본과 같은지 본다.',
-  `export const PAGE_SCRIPT = ${JSON.stringify(pageScript)};`,
-  `export const PAGE_SCRIPT_SHA256 = '${createHash('sha256').update(pageScript, 'utf8').digest('base64')}';`,
-].join('\n')}\n`;
-const pagePath = path.join(here, 'src/page-script.js');
-if (!fs.existsSync(pagePath) || fs.readFileSync(pagePath, 'utf8') !== pageSource) fs.writeFileSync(pagePath, pageSource);
+// html.test.ts 가 같은 목록으로 다시 만들어 이 파일과 같은지 본다(마인드맵의 viewer-source.js 와 같은 방법).
+writeHtmlScript(path.join(here, 'src/page-script.js'), {
+  parts: [
+    { file: path.join(here, 'src/synth.js'), region: 'synth' },
+    { file: fileURLToPath(import.meta.resolve('@aic/plugin-sdk/html-page')), region: 'htmlview' },
+    { file: path.join(here, 'src/player.js'), region: 'player' },
+  ],
+  start: SFX_SCRIPT_START,
+});
 
 await build({
   entryPoints: [path.join(here, 'src/logic.ts')],

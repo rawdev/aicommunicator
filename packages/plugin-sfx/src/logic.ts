@@ -9,7 +9,7 @@
 // - readContent(state, { revision, view }): 글 한 조각과 효과음마다 파형 그림.
 import { boundAfterOrder, orderBetween, type CallContext, type Description, type PlanResult, type PluginLogic, type ProjectResult, type StateSnapshot, type Violation } from '@aic/plugin-sdk';
 import type { Change, ContentRef, PendingChange, RecordValue, Scope } from '@aic/protocol';
-import { soundsHtml } from './html.ts';
+import { soundsHtml, soundsPart } from './html.ts';
 import { all, buildModel, byIdNumber, byKey, keyOf, type LayerContent, type MarkContent, type Model, type SoundContent, type SoundNode } from './model.ts';
 import { curveText, layerAt, layerLabel, layerLines, markText, READ_HEAD, soundHead, soundLabel, soundLines, type Star } from './read.ts';
 import { jobLayers, planRenders, renderJob, stackSvg, tooLongNote, type Job, type PanelInput } from './render.ts';
@@ -798,6 +798,16 @@ function panelsOf(picks: Array<{ job: Job; from: number; to: number; caption?: s
 
 const metaOf = (req: { revision?: string } | undefined, rate?: number) => `${PACKAGE_ID} ${VERSION}${req?.revision ? `; revision ${req.revision}` : ''}${rate ? `; drawn at ${rate} samples per second` : ''}`;
 
+/**
+ * 다른 화면이 낸 HTML 쪽(html 디자인의 쪽)에 넣는 부분 하나(코어 032 30절 15번). html 파일과 같은 재생 버튼 부분(html.ts 의 soundsPart)이고,
+ * 한 쪽에 효과음 부분이 여럿이어도 고정 스크립트는 하나다. 부분은 문서 전체에 걸리는 이름(id)을 쓰지 않으므로 instance 를 붙일 것이 없다.
+ */
+function renderPart(s: S, _req: { revision?: string; instance?: string }) {
+  const m = buildModel(s);
+  if (!m.sounds.length) return { error: 'INVALID_STATE' as const, summary: 'There are no sounds yet. Add one with sound.add or the built-in sample with sample.add' };
+  return { ok: true as const, part: soundsPart(m) };
+}
+
 function renderOutput(s: S, req: { format?: string; revision?: string; view?: unknown }) {
   const format = req?.format ?? 'svg';
   if (format !== 'svg' && format !== 'html') {
@@ -1000,6 +1010,7 @@ function initialize(input: unknown, ctx: { tempNames: string[]; stepIndex: numbe
 export interface SfxLogic extends PluginLogic {
   describeSelection: typeof describeSelection;
   renderOutput: typeof renderOutput;
+  renderPart: typeof renderPart;
   readContent: typeof readContent;
 }
 
@@ -1033,6 +1044,7 @@ const logic: SfxLogic = {
   },
   describeSelection,
   renderOutput,
+  renderPart,
   readContent,
 };
 
