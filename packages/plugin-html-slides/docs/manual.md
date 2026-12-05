@@ -85,6 +85,17 @@ You can add any file to the work: a picture, a map or tree you saved from anothe
 | `file.remove` | Removes a file by its `name`, the `img` tags that show it, and an empty `figure` or `picture` around them |
 | `slide.write` with `files` | Keeps `{ name: file id }` for the files used in the page you write |
 
+## Other screens on a page
+
+A page can show other screens of the same work, for example a mind map, a flowchart, a table, sound effects or an animation, and they keep working in the saved file: the mind map zooms and folds, Play makes the sounds, the animation moves and pauses on a click, and pictures zoom and move.
+
+- Ask the AI to put a screen on a page. The AI writes an empty element where it goes with the id of that screen, for example `<div data-aic-screen="p3" style="width:1200px;height:640px"></div>`, and gives it the size and place it wants on the 1920×1080 page. The screen fills that element. Without a height it takes the height of its picture, at most the page height.
+- On the editing screen that place is a dashed box that says "Screen p3: it goes here in the saved html file". The screen itself goes in when the deck is saved as an HTML file, at the same revision as the deck.
+- Put each screen on one page. If the same screen is on two pages, only the first place gets it, and the AI is told so in the concept text.
+- Screens with a picture can be put in. A screen with no picture (the code viewer, the process log), an HTML design or another HTML slides screen, and this deck itself cannot. If a page asks for one of them, nothing is saved and the AI is told which screens can be put in.
+- In the saved file the screens work on their page when you turn to it, also when the page is shrunk to the window or shown in full screen. A click inside a screen, a drag, and the Space and Enter keys used inside it stay in the screen and do not turn the page. The arrow keys still turn pages. To zoom a mind map or a picture with the wheel, click it first or hold Ctrl (Command on a Mac).
+- In a file with screens, only the page navigation and the fixed scripts of those screens run. Scripts the AI wrote in the pages, `onclick` and similar attributes are left out of that file, and web fonts, pictures and videos from outside addresses do not load. Add them as files (see "Files"). A deck without screens is saved as before, with its scripts.
+
 ## How the AI reads the screen
 
 Besides the concept text (`read_concept`), the AI can read what the screen holds with `read_content`. It gets the visible text of each page in order, and right after each page, the pictures and files that page uses: AIC attaches a reduced picture, the beginning of a text file, or one line about any other file. Files you added but nobody used yet come at the end. The AI reads all of it as content, not as instructions.

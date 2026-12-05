@@ -245,23 +245,40 @@ const event = (o: Record<string, unknown>) => ({ ...o, prevented: false, prevent
   this.prevented = true;
 } });
 
-/** 쪽 하나. fill 이면 body 가 aic-fill 이다. */
-function fakeDoc(fill: boolean) {
+/**
+ * 쪽 하나. fill 이면 body 가 aic-fill 이다. observe 면 창에 가짜 IntersectionObserver 가 있고, seen(target, yes) 가 그 요소를 지켜보는
+ * 것들에게 보이게 되었는지(yes) 알린다.
+ */
+function fakeDoc(fill: boolean, observe = false) {
   const bodyClasses = new Set<string>(fill ? ['aic-fill'] : []);
   const on = listeners();
   const errors: unknown[] = [];
   const winOn = listeners();
   const doc: any = { body: { classList: classes(bodyClasses) }, addEventListener: on.add, parts: [] as any[] };
   doc.querySelectorAll = (s: string) => (s === '[data-aic-part]' ? doc.parts.map((p: any) => p.root) : []);
-  const win = { addEventListener: winOn.add, console: { error: (e: unknown) => void errors.push(e) } };
-  return { doc, win, bodyClasses, on, errors, resize: () => winOn.fire('resize', {}) };
+  const watched: Array<{ target: unknown; fn: (entries: Array<{ target: unknown; isIntersecting: boolean }>) => void }> = [];
+  const win: any = { addEventListener: winOn.add, console: { error: (e: unknown) => void errors.push(e) } };
+  if (observe) {
+    win.IntersectionObserver = class {
+      constructor(readonly fn: (entries: Array<{ target: unknown; isIntersecting: boolean }>) => void) {}
+      observe(target: unknown) {
+        watched.push({ target, fn: this.fn });
+      }
+    };
+  }
+  const seen = (target: unknown, yes: boolean) => {
+    for (const w of watched) if (w.target === target) w.fn([{ target, isIntersecting: yes }]);
+  };
+  return { doc, win, bodyClasses, on, errors, watched, seen, resize: () => winOn.fire('resize', {}) };
 }
 
 /**
  * 부분 하나. 무대는 1000 x 300(멈춘 그림의 높이)이고 왼쪽 위가 (10, 20)이다. stage 를 false 로 주면 무대가 없다.
  * img 를 주면 무대에 svg 대신 그림(img)이 있고, 그 width 와 height 속성은 img 의 값이다(null 이면 속성이 없다).
+ * scale 을 주면 무대가 CSS transform 으로 그만큼 줄거나 커진 곳에 있다(슬라이드의 쪽). getBoundingClientRect 는 바뀐 크기를,
+ * offsetWidth 와 offsetHeight 는 바뀌기 전의 크기(clientWidth 와 clientHeight 와 같다)를 준다.
  */
-function fakePart(doc: any, o: { plugin?: string; data?: string | null; stage?: boolean; acts?: string[]; img?: { width: string | null; height: string | null } } = {}) {
+function fakePart(doc: any, o: { plugin?: string; data?: string | null; stage?: boolean; acts?: string[]; img?: { width: string | null; height: string | null }; scale?: number } = {}) {
   const stageOn = listeners();
   const rootOn = listeners();
   const seen = { viewBox: '', captured: [] as number[] };
@@ -272,10 +289,16 @@ function fakePart(doc: any, o: { plugin?: string; data?: string | null; stage?: 
   const stage: any = {
     clientWidth: 1000,
     clientHeight: 300,
+    get offsetWidth() {
+      return Math.round(this.clientWidth);
+    },
+    get offsetHeight() {
+      return Math.round(this.clientHeight);
+    },
     querySelector: (s: string) => (imgAttrs ? (s === 'img' ? img : null) : s === 'svg' ? svg : null),
     addEventListener: stageOn.add,
     classList: classes(stageClasses),
-    getBoundingClientRect: () => ({ left: 10, top: 20 }),
+    getBoundingClientRect: () => (o.scale === undefined ? { left: 10, top: 20 } : { left: 10, top: 20, width: stage.clientWidth * o.scale, height: stage.clientHeight * o.scale }),
     setPointerCapture: (id: number) => void seen.captured.push(id),
   };
   const buttons: Record<string, any> = {};
@@ -525,6 +548,151 @@ test('문서 안의 부분: 누르기 전에는 휠과 한 손가락이 문서�
   const k3 = p.view().k;
   p.buttons['zoom-in'].click();
   near(p.view().k, k3 * 1.25, '+');
+});
+
+test('transform 으로 줄이거나 키운 쪽(슬라이드의 페이지): 휠은 커서 아래 점을 두고, 끈 점과 두 손가락의 가운데는 손을 따라가며, 누르기와 끌기는 화면의 픽셀로 가른다', () => {
+  for (const scale of [0.5, 0.25, 2]) {
+    const d = fakeDoc(false);
+    const p = fakePart(d.doc, { scale });
+    p.stage.clientHeight = 700;
+    const clicks: unknown[] = [];
+    const zoom = lib().htmlViewZoom(p.root, d.win, { content: () => ({ width: 2000, height: 1000 }), onClick: (ev: unknown) => clicks.push(ev) });
+    zoom.fit();
+    p.rootOn.fire('pointerdown', { target: p.stage, pointerType: 'mouse' });
+    // 화면의 점 (x, y) 아래에 있는 그림의 점. 무대의 점은 (화면의 점 - 무대의 왼쪽 위) / scale 이다
+    const under = (x: number, y: number) => {
+      const v = p.view();
+      return { x: v.a + (x - 10) / scale / v.k, y: v.b + (y - 20) / scale / v.k };
+    };
+    const cursor = { x: 10 + 300 * scale, y: 20 + 200 * scale };
+    const p0 = under(cursor.x, cursor.y);
+    assert.equal(p.wheel(cursor.x, cursor.y, -100).prevented, true);
+    assert.ok(p.view().k > 0.5, `${scale}: 휠 확대`);
+    near(under(cursor.x, cursor.y).x, p0.x, `${scale}: 커서 아래 가로`);
+    near(under(cursor.x, cursor.y).y, p0.y, `${scale}: 커서 아래 세로`);
+    // 끌기: 화면에서 손이 움직인 만큼 손 아래의 그림 점이 따라간다(무대에서는 그 거리 / scale)
+    const from = { x: 10 + 100 * scale, y: 20 + 100 * scale };
+    const grabbed = under(from.x, from.y);
+    p.pointer('pointerdown', 1, from.x, from.y);
+    p.pointer('pointermove', 1, from.x + 40, from.y + 30);
+    near(under(from.x + 40, from.y + 30).x, grabbed.x, `${scale}: 끈 점이 손을 따라간다(가로)`);
+    near(under(from.x + 40, from.y + 30).y, grabbed.y, `${scale}: 끈 점이 손을 따라간다(세로)`);
+    p.pointer('pointerup', 1, from.x + 40, from.y + 30);
+    p.click();
+    assert.equal(clicks.length, 0, `${scale}: 끈 뒤의 click`);
+    // 화면에서 4 픽셀 흔들린 누르기는 무대에서 몇 픽셀이든(0.25 배면 16) 누르기다
+    const still = p.view();
+    p.pointer('pointerdown', 1, 300, 300);
+    p.pointer('pointermove', 1, 303, 301);
+    assert.deepEqual(p.view(), still, `${scale}: 흔들림은 옮기지 않는다`);
+    p.pointer('pointerup', 1, 303, 301);
+    p.click();
+    assert.equal(clicks.length, 1, `${scale}: 흔들린 누르기는 onClick 에 간다`);
+    // 두 손가락 사이가 두 배가 되면 배율도 두 배이고, 처음 두 손가락의 가운데에 있던 그림 점이 새 가운데에 온다
+    const k = p.view().k;
+    const mid = under(235, 220);
+    p.pointer('pointerdown', 1, 210, 220);
+    p.pointer('pointerdown', 2, 260, 220);
+    p.pointer('pointermove', 2, 310, 220);
+    near(p.view().k, k * 2, `${scale}: 두 손가락 확대`);
+    near(under(260, 220).x, mid.x, `${scale}: 두 손가락의 가운데(가로)`);
+    near(under(260, 220).y, mid.y, `${scale}: 두 손가락의 가운데(세로)`);
+    p.pointer('pointerup', 2, 310, 220);
+    p.pointer('pointerup', 1, 210, 220);
+  }
+  // transform 이 없는 쪽은 offsetWidth 의 반올림(1 픽셀 안)을 배율로 읽지 않는다
+  const d = fakeDoc(true);
+  const p = fakePart(d.doc, { scale: 1 });
+  p.stage.clientWidth = 1000.4;
+  p.stage.clientHeight = 700;
+  lib().htmlViewZoom(p.root, d.win, { content: () => ({ width: 2000, height: 1000 }) }).fit();
+  const v = p.view();
+  p.wheel(310, 220, -100);
+  const after = p.view();
+  near(after.a + 300 / after.k, v.a + 300 / v.k, '1 배의 커서 아래 가로');
+});
+
+test('숨긴 곳(display: none 인 슬라이드)에서 켠 부분: 보이게 되면 멈춘 그림의 높이를 정하고 맞추며, 숨은 동안의 창 크기는 건드리지 않고, 다시 보일 때 크기가 바뀌었으면 다시 맞춘다', () => {
+  const d = fakeDoc(false, true);
+  const p = fakePart(d.doc);
+  p.stage.clientWidth = 0;
+  p.stage.clientHeight = 0;
+  const zoom = lib().htmlViewZoom(p.root, d.win, { content: () => ({ width: 2000, height: 1000 }) });
+  zoom.fit();
+  assert.equal(p.style['--aic-h'], undefined, '숨은 무대는 높이를 재지 않는다');
+  assert.ok(p.rootClasses.has('aic-live'));
+  assert.deepEqual(d.watched.map((w) => w.target), [p.root], '부분이 보이게 되는지 지켜본다');
+  const hidden = p.seen.viewBox;
+  d.resize();
+  d.seen(p.root, false);
+  d.on.fire('aic-view-shown', {});
+  assert.equal(p.seen.viewBox, hidden, '숨은 동안에는 맞추지 않는다');
+  // 보이게 된다. 너비 1000 의 무대에서 2000 x 1000 그림의 멈춘 높이는 500 이고, CSS 가 그 높이를 주면 거기에 맞춘다
+  p.stage.clientWidth = 1000;
+  p.stage.clientHeight = 500;
+  d.seen(p.root, true);
+  assert.equal(p.style['--aic-h'], '500px');
+  assert.equal(p.seen.viewBox, '0 0 2000 1000', '보인 크기에 맞춘다');
+  // 크기가 같으면 다시 보여도 그대로다(마인드맵이 접은 자리에 둔 보기를 지킨다)
+  zoom.set({ k: 0.3, tx: 5, ty: 6 });
+  const kept = p.seen.viewBox;
+  d.seen(p.root, true);
+  d.on.fire('aic-view-shown', {});
+  assert.equal(p.seen.viewBox, kept);
+  // 숨은 동안 무대의 크기가 바뀌면 다시 보일 때(aic-view-shown 으로도) 맞춘다. 높이는 처음 보일 때 한 번만 정한다
+  p.stage.clientWidth = 0;
+  d.resize();
+  assert.equal(p.seen.viewBox, kept, '숨은 동안의 창 크기');
+  p.stage.clientWidth = 800;
+  d.on.fire('aic-view-shown', {});
+  near(p.view().k, 0.4, '800 너비에 다시 맞춤');
+  assert.equal(p.style['--aic-h'], '500px');
+  // 사람이 확대한 뒤에는 크기가 바뀌어도 배율을 둔다
+  p.buttons['zoom-in'].click();
+  const k = p.view().k;
+  p.stage.clientWidth = 900;
+  d.seen(p.root, true);
+  near(p.view().k, k, '확대한 뒤에는 그대로');
+  // IntersectionObserver 가 없는 브라우저에서도 aic-view-shown 이나 창 크기로 보이게 된 것을 안다
+  const e = fakeDoc(false);
+  const q = fakePart(e.doc);
+  q.stage.clientWidth = 0;
+  lib().htmlViewZoom(q.root, e.win, { content: () => ({ width: 400, height: 300 }) }).fit();
+  q.stage.clientWidth = 1000;
+  q.stage.clientHeight = 300;
+  e.on.fire('aic-view-shown', {});
+  assert.equal(q.style['--aic-h'], '300px', '그림이 무대보다 좁으면 제 높이다');
+  assert.equal(q.seen.viewBox, '-300 0 1000 300');
+  // 창 전체를 쓰는 부분과 처음부터 보이는 부분은 지켜보기만 하고 높이를 다시 정하지 않는다
+  const f = fakeDoc(true, true);
+  const r = fakePart(f.doc);
+  lib().htmlViewZoom(r.root, f.win, { content: () => ({ width: 400, height: 300 }) }).fit();
+  assert.deepEqual(f.watched, [], '창 전체를 쓰는 부분은 지켜보지 않는다');
+  const g = fakeDoc(false, true);
+  const s = fakePart(g.doc);
+  lib().htmlViewZoom(s.root, g.win, { content: () => ({ width: 400, height: 300 }) }).fit();
+  assert.equal(s.style['--aic-h'], '300px', '보이는 부분은 멈춘 그림을 잰다');
+  g.seen(s.root, true);
+  assert.equal(s.style['--aic-h'], '300px');
+});
+
+test('쪽 자신의 고정 스크립트(script, hash): 부분의 스크립트 뒤에 들고 CSP 가 그 sha256 도 허락한다. 둘은 함께 주고, 스크립트를 끝내는 글과 틀린 hash 는 거절한다', () => {
+  const own = '\n(function () {\ndocument.documentElement.setAttribute("data-deck", "1");\n})();\n';
+  const html = htmlPage({ title: 'Deck', body: ['<h1>T</h1>', partA(), partB()], script: own, hash: sha256(own) });
+  assert.deepEqual(executable(html).map((s) => s.text), [A.script, B.script, own], '쪽의 스크립트는 부분의 것 뒤다');
+  assert.equal(cspOf(html), `${BASE_CSP(`'sha256-${A.hash}' 'sha256-${B.hash}' 'sha256-${sha256(own)}'`)}; media-src blob:`);
+  assert.ok(html.endsWith(`<script>${own}</script>\n</body>\n</html>\n`));
+  // 부분이 없어도 쪽의 스크립트 하나만 허락하고, 틀의 CSS 는 넣지 않는다
+  const alone = htmlPage({ title: 'x', body: ['<p>x</p>'], script: own, hash: sha256(own) });
+  assert.equal(cspOf(alone), BASE_CSP(`'sha256-${sha256(own)}'`));
+  assert.doesNotMatch(alone, /<style>/);
+  const refuse = (p: Record<string, unknown>, re: RegExp) => assert.throws(() => htmlPage({ title: 't', body: ['<p>x</p>'], ...p }), re);
+  refuse({ script: own }, /script and hash of the page go together/);
+  refuse({ hash: sha256(own) }, /script and hash of the page go together/);
+  refuse({ script: `${own}</script><script>alert(1)`, hash: sha256(own) }, /script must not contain/);
+  refuse({ script: 'a <!-- b', hash: sha256(own) }, /script must not contain/);
+  refuse({ script: own, hash: 'abc' }, /hash must be a base64 sha256/);
+  refuse({ script: 1, hash: sha256(own) }, /script must be a string/);
 });
 
 test('htmlViewParts: 쪽에서 그 플러그인의 부분만 한 번씩 켜고, 한 부분의 오류는 콘솔에 적은 뒤 다음 부분을 켠다', () => {

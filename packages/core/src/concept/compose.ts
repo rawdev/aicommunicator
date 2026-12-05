@@ -5,6 +5,8 @@
 // 실행되는 것은 든 플러그인마다 하나인 고정 스크립트뿐이고, 쪽의 CSP 는 코어가 다시 잰 그 sha256 만 허락한다. 쪽은 SDK 의 htmlPage 가 엮는다.
 // 서로 다른 플러그인의 고정 스크립트도 한 문서에서 돈다. 스크립트마다 감싼 즉시 실행 함수는 이름이 섞이지 않게 할 뿐 보안의 경계가 아니다.
 // 그래서 넣는 스크립트는 코어에 올린 플러그인이 빌드 때 만든 것뿐이고, 작업의 글은 마크업과 JSON 데이터 칸으로만 들어간다.
+// 쪽도 자기 고정 스크립트를 하나 낼 수 있다(page.script 와 page.hash, html-slides.md 22절의 이동 줄과 키). 부분의 것처럼 코어가 sha256 을 다시 재고
+// CSP 가 그것만 더 허락한다. 플러그인이 빌드 때 만든 글이어야 하고 작업의 글을 담아서는 안 된다(부분의 script 와 같은 약속).
 // 이 파일은 저장 작업과 플러그인 호출을 모르는 순수한 검사와 글 만들기다. 인스턴스를 찾고 플러그인을 부르는 것은 concept.ts 가 한다.
 import { createHash } from 'node:crypto';
 import { ERROR_CODES, type ErrorCode } from '@aic/protocol';
@@ -28,6 +30,9 @@ export interface ComposePage {
   css?: string;
   csp?: unknown;
   body: Array<string | { screen: string }>;
+  /** 쪽 자신의 고정 스크립트와 그 sha256(base64). 둘은 함께 온다. */
+  script?: string;
+  hash?: string;
 }
 
 /**
@@ -44,7 +49,9 @@ export function composePlan(screens: unknown, page: unknown): { screens: Array<{
     list.push({ key: s.key, instance: s.instance });
   }
   if (!isObject(page) || typeof page.title !== 'string' || !Array.isArray(page.body)) throw fail('has no title or body');
-  for (const k of ['lang', 'meta', 'css'] as const) if (page[k] !== undefined && typeof page[k] !== 'string') throw fail(`has a ${k} that is not text`);
+  for (const k of ['lang', 'meta', 'css', 'script', 'hash'] as const) if (page[k] !== undefined && typeof page[k] !== 'string') throw fail(`has a ${k} that is not text`);
+  if ((page.script === undefined) !== (page.hash === undefined)) throw fail('has a script without its sha256 or a sha256 without its script');
+  if (typeof page.script === 'string' && scriptHash(page.script) !== page.hash) throw fail('has a script that does not match its sha256');
   const used = new Map<string, number>();
   for (const x of page.body) {
     if (typeof x === 'string') continue;
@@ -159,14 +166,17 @@ export function picturePart(svg: string, renames: ReadonlyMap<string, string>, t
 }
 
 /**
- * 쪽을 엮는다. parts 는 화면 자리 이름마다 넣을 부분이다. 파일 키(keys)가 고정 스크립트 안에 나오면 내려받을 때 스크립트가 바뀌어 CSP 의
- * sha256 과 맞지 않으므로 거절한다. htmlPage 의 거절(스크립트가 든 글, 같은 플러그인의 다른 스크립트)은 플러그인 실패로 바꾼다.
+ * 쪽을 엮는다. parts 는 화면 자리 이름마다 넣을 부분이다. 파일 키(keys)가 고정 스크립트(부분의 것과 쪽의 것) 안에 나오면 내려받을 때 스크립트가
+ * 바뀌어 CSP 의 sha256 과 맞지 않으므로 거절한다. htmlPage 의 거절(스크립트가 든 글, 같은 플러그인의 다른 스크립트)은 플러그인 실패로 바꾼다.
  */
 export function composeHtml(page: ComposePage, parts: ReadonlyMap<string, HtmlPart>, keys: ReadonlySet<string>, meta: string): string {
   for (const part of parts.values()) {
     for (const m of part.script.matchAll(TOKEN)) {
       if (keys.has(m[1])) throw new AicError('PLUGIN_FAILURE', `The script of ${part.plugin === HTML_PICTURE_PART ? 'the picture part' : part.plugin} has asset:${m[1]}, a file key of this page`);
     }
+  }
+  for (const m of (page.script ?? '').matchAll(TOKEN)) {
+    if (keys.has(m[1])) throw new AicError('PLUGIN_FAILURE', `The script of the page has asset:${m[1]}, a file key of this page`);
   }
   try {
     return htmlPage({
@@ -176,6 +186,7 @@ export function composeHtml(page: ComposePage, parts: ReadonlyMap<string, HtmlPa
       ...(page.css !== undefined ? { css: page.css } : {}),
       ...(page.csp !== undefined ? { csp: page.csp as HtmlPart['csp'] } : {}),
       body: page.body.map((x) => (typeof x === 'string' ? x : parts.get(x.screen)!)),
+      ...(page.script !== undefined ? { script: page.script, hash: page.hash } : {}),
     });
   } catch (e) {
     throw new AicError('PLUGIN_FAILURE', `Could not put the page together: ${(e as Error).message}. Nothing was saved`);

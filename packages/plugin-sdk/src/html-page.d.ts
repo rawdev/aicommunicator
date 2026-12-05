@@ -60,6 +60,9 @@ export interface HtmlPageInput {
   /** 쪽의 CSS(고정 글). */
   css?: string;
   csp?: HtmlCspExtra;
+  /** 쪽 자신의 고정 스크립트(빌드 때 만든 것, 예: 슬라이드의 이동)와 그 sha256(base64). 둘은 함께 준다. 부분의 스크립트 뒤에 든다. */
+  script?: string;
+  hash?: string;
 }
 
 /** 모든 쪽이 쓰는 CSS. htmlPage 가 부분이 있으면 넣는다. */
@@ -111,5 +114,9 @@ export function htmlViewData(root: unknown): any;
 export function htmlViewButton(root: any, act: string): any;
 /** 쪽에서 이 플러그인의 부분을 모두 켠다. */
 export function htmlViewParts(doc: any, win: any, plugin: string, start: (root: any, win: any) => void): void;
-/** 부분 하나의 확대와 옮기기. 무대의 svg 는 viewBox 로, svg 가 없고 img 가 있으면 그 CSS transform 으로 움직인다. 무대가 없으면 null. */
+/**
+ * 부분 하나의 확대와 옮기기. 무대의 svg 는 viewBox 로, svg 가 없고 img 가 있으면 그 CSS transform 으로 움직인다. 무대가 없으면 null.
+ * CSS transform 으로 줄거나 커진 곳에서도 무대의 픽셀로 잰다. 숨긴 곳에서 켜면 처음 보일 때(IntersectionObserver, 또는 문서의
+ * aic-view-shown 이벤트) 높이를 정하고 맞춘다.
+ */
 export function htmlViewZoom(root: any, win: any, opts?: HtmlZoomOptions): HtmlZoom | null;

@@ -32,13 +32,20 @@ The core program loads this package automatically once it is built. In a freshly
 - [Presentation preview] hides the side panel and fills the plugin area with the page. Turn pages with the right arrow, Space, a click on an empty spot or links inside a page, and press Esc to go back.
 - The save icon in the top bar ([Save as HTML file]) keeps a single HTML file with all pages and downloads it. Open this file in a browser to turn pages the same way, and present in full screen with the [전체화면] (Full screen) button in the navigation bar or the F key.
 - Real full screen does not work inside the AIC screen, because the host does not allow full screen for plugin screens.
+- A page can hold other screens of the work: the AI writes `<div data-aic-screen="p3"></div>` and the editing screen shows a box there. When the deck is saved as HTML, AIC puts those screens in at the same revision and they stay interactive on their pages. In that file the page navigation is a fixed script that the build makes (`src/deck-runtime.js`, written to `src/deck-source.js` by `build.mjs`), and the scripts the AI wrote are left out. The logic is in `src/screens.ts`; the core joins the screens (`packages/core/src/concept/compose.ts`).
 
-## Check script
+## Check scripts
 
 This check presses through the criteria in sections 10 and 13 of the design with a real core and host screen, including that scripts in the pages cannot reach the plugin screen or the host. It is not part of `npm test` and needs Edge or Chrome.
 
 ```bash
 node --import tsx packages/plugin-html-slides/check/core.check.mjs
+```
+
+This check saves a deck with other screens through a core in the same process, downloads the file and opens it from the disk in headless Edge or Chrome. It turns pages with the keys and the navigation bar, and checks that each screen fits on its page, zooms and moves correctly on the shrunk page, and that clicks inside a screen do not turn the page. `AIC_SHOTS` names a folder for screenshots and the file.
+
+```bash
+node --import tsx packages/plugin-html-slides/check/compose.check.mjs
 ```
 
 ## Manual and sample

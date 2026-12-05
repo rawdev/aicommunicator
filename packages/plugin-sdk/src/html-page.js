@@ -67,6 +67,12 @@ function htmlViewParts(doc, win, plugin, start) {
  * 문서를 내린다. 마우스가 부분 밖으로 나가거나 부분 밖을 누르면 다시 문서가 휠을 받는다. 문서 안의 부분 높이는 멈춘 그림의 높이에서
  * 정하고 CSS 가 200 픽셀과 창 높이의 80% 사이로 둔다(--aic-h).
  *
+ * 부분이 CSS transform 으로 줄거나 커진 곳(1920 x 1080 페이지를 창에 맞추는 슬라이드)에 있어도 휠, 끌기, 두 손가락은 무대의 픽셀로 잰다.
+ * 누르기와 끌기를 가르는 거리는 화면의 픽셀이다. 숨긴 곳(display: none 인 슬라이드)에서 켠 부분은 무대의 크기가 0 이므로, 처음 보일 때
+ * 높이를 정하고 맞춘다. 보이게 된 것은 IntersectionObserver 로 알고, 숨긴 것을 보이는 쪽은 문서에 aic-view-shown 이벤트를 보내 그 자리에서
+ * 맞추게 할 수 있다(화면에 한 번 틀린 모습이 보이지 않는다). 숨은 동안 무대의 크기가 바뀌었으면 보일 때 다시 맞추고, 창 크기가 바뀔 때
+ * 숨은 무대는 건드리지 않는다.
+ *
  * opts.content(): 그림의 네모 { x, y, width, height }(그림 단위, x 와 y 는 빼면 0). 접기 같은 것으로 그림이 바뀌면 다른 값을 낸다.
  * opts.onClick(ev): 끌지 않은 누르기. opts.zoomMin, opts.zoomMax, opts.fitMax: 한도(기본 0.2, 4, 1).
  * 무대가 없으면 null 이다. 켜면 부분을 aic-live 로 바꾸고 도구 줄을 보인다. 그 뒤에 그림을 그리고 fit() 을 부른다.
@@ -86,8 +92,14 @@ function htmlViewZoom(root, win, opts) {
   // 사람이 확대하거나 옮겼는가. 아니면 창 크기가 바뀔 때 다시 맞춘다
   let touched = false;
   let active = fill;
+  // show 가 마지막으로 쓴 무대의 크기. 숨은 동안 바뀌었으면 보일 때 다시 맞춘다
+  let shown = null;
 
   const size = () => ({ w: stage.clientWidth || 800, h: stage.clientHeight || 600 });
+  /** 무대가 그려져 크기가 있는가. 숨긴 곳(display: none) 안이면 0 이다. */
+  const laid = () => stage.clientWidth > 0;
+  // 숨긴 곳에서 켜서 멈춘 그림의 높이를 재지 못했다. 처음 보일 때 정한다
+  let pending = !fill && !laid();
   const content = () => (o.content && o.content()) || { width: 0, height: 0 };
   const fitScale = () => {
     const s = size();
@@ -99,6 +111,7 @@ function htmlViewZoom(root, win, opts) {
   // 무대에 svg 가 있으면 그 viewBox 를, 없고 img 가 있으면 그 CSS transform 을 바꾼다(그림 단위 1 이 img 의 1 픽셀이다)
   function show() {
     const s = size();
+    shown = s;
     const svg = stage.querySelector('svg');
     if (svg) {
       svg.setAttribute('viewBox', `${-view.tx / view.k} ${-view.ty / view.k} ${s.w / view.k} ${s.h / view.k}`);
@@ -138,13 +151,19 @@ function htmlViewZoom(root, win, opts) {
   let press = null;
   let pinch = null;
   let moved = false;
+  // 화면의 배율. getBoundingClientRect 는 transform 을 거친 크기를, offsetWidth 는 거치기 전의 크기를 준다. offsetWidth 는 정수로
+  // 반올림하므로 1 픽셀 안의 차이는 transform 이 아니다
+  const ratio = (seen, laidOut) => (seen > 0 && laidOut > 0 && Math.abs(seen - laidOut) > 1 ? seen / laidOut : 1);
+  /** 포인터의 자리. x 와 y 는 무대의 픽셀, cx 와 cy 는 화면의 픽셀이다. */
   const local = (ev) => {
     const r = stage.getBoundingClientRect();
-    return { x: ev.clientX - r.left, y: ev.clientY - r.top };
+    const sx = ratio(r.width, stage.offsetWidth);
+    const sy = ratio(r.height, stage.offsetHeight);
+    return { x: (ev.clientX - r.left) / sx, y: (ev.clientY - r.top) / sy, cx: ev.clientX, cy: ev.clientY };
   };
   const startPress = () => {
     const p = [...pointers.values()][0];
-    press = p ? { x: p.x, y: p.y, tx: view.tx, ty: view.ty } : null;
+    press = p ? { x: p.x, y: p.y, cx: p.cx, cy: p.cy, tx: view.tx, ty: view.ty } : null;
   };
   const startPinch = () => {
     const [a, b] = [...pointers.values()];
@@ -181,7 +200,8 @@ function htmlViewZoom(root, win, opts) {
     const p = pointers.get(ev.pointerId);
     const dx = p.x - press.x;
     const dy = p.y - press.y;
-    if (!moved && Math.abs(dx) + Math.abs(dy) < HV_DRAG) return;
+    // 손의 흔들림은 화면의 픽셀로 잰다. 페이지가 작게 줄어 있어도 누르기가 끌기로 바뀌지 않는다
+    if (!moved && Math.abs(p.cx - press.cx) + Math.abs(p.cy - press.cy) < HV_DRAG) return;
     if (!moved) {
       moved = true;
       stage.classList.add('aic-panning');
@@ -243,13 +263,38 @@ function htmlViewZoom(root, win, opts) {
   on('zoom-in', () => zoomBy(HV_STEP));
   on('zoom-out', () => zoomBy(1 / HV_STEP));
   on('fit', fit);
-  win.addEventListener('resize', () => {
+  /**
+   * 무대가 보이게 되었거나 크기가 바뀌었을 수 있다. 숨어 있으면 아무것도 하지 않는다. 숨긴 곳에서 켠 부분은 처음 보일 때 멈춘 그림의
+   * 높이(그림이 무대의 너비를 넘으면 너비에 맞춘 높이)를 --aic-h 로 정한다. 무대의 크기가 마지막으로 그린 때와 다르면(always 면 같아도)
+   * 사람이 움직이지 않았을 때는 다시 맞추고, 움직였으면 배율과 자리를 둔 채 다시 그린다.
+   */
+  function relayout(always) {
+    if (!laid()) return;
+    let again = always;
+    if (pending) {
+      pending = false;
+      again = true;
+      const c = content();
+      if (c.width > 0 && c.height > 0 && root.style && typeof root.style.setProperty === 'function') {
+        root.style.setProperty('--aic-h', `${Math.round((Math.min(c.width, stage.clientWidth) * c.height) / c.width)}px`);
+      }
+    }
+    const s = size();
+    if (!shown || s.w !== shown.w || s.h !== shown.h) again = true;
+    if (!again) return;
     if (!touched) fit();
     else show();
-  });
+  }
+  win.addEventListener('resize', () => relayout(true));
+  doc.addEventListener('aic-view-shown', () => relayout(false));
+  if (!fill && typeof win.IntersectionObserver === 'function') {
+    new win.IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) relayout(false);
+    }).observe(root);
+  }
 
   // 문서 안의 부분은 멈춘 그림의 높이를 잰 뒤에 보기를 켠다. 창 전체를 쓰는 부분은 쪽도 함께 바꾼다(CSS 의 aic-live)
-  const natural = fill ? 0 : Math.round(stage.clientHeight || 0);
+  const natural = fill || pending ? 0 : Math.round(stage.clientHeight || 0);
   if (natural > 0 && root.style && typeof root.style.setProperty === 'function') root.style.setProperty('--aic-h', `${natural}px`);
   root.classList.add('aic-live');
   if (fill) {
@@ -425,6 +470,8 @@ function hvCheckPart(part) {
  * p.body: 차례대로 놓을 것의 목록. 글(이미 안전한 마크업, 스크립트 없음)과 htmlPart 가 만든 부분을 섞는다.
  * p.fill: true 면 부분 하나가 창 전체를 쓴다(플러그인 하나의 HTML 파일). 이때 body 의 부분은 하나여야 한다.
  * p.css: 쪽의 CSS(고정 글). p.csp: 더할 CSP 지시. 부분의 csp 도 모두 더한다.
+ * p.script, p.hash: 쪽 자신의 고정 스크립트와 그 sha256(base64). 빼면 없다. 슬라이드의 이동 스크립트처럼 쪽 전체를 다루는 것이고, 빌드 때
+ * 만든 것만 준다(작업의 글은 마크업이나 JSON 데이터 칸에 둔다). 부분의 스크립트 뒤에 들어가고 CSP 가 그 sha256 도 허락한다.
  * 같은 플러그인의 부분이 여럿이면 CSS 와 고정 스크립트는 한 번만 넣는다. 같은 플러그인인데 스크립트나 CSS 가 다르면 거절한다.
  */
 function htmlPage(p) {
@@ -441,7 +488,10 @@ function htmlPage(p) {
     else if (seen.script !== part.script || seen.hash !== part.hash || seen.css !== part.css) hvFail(`parts of ${part.plugin} must share one script and one css`);
   }
   const used = [...plugins.values()];
-  const csp = htmlCsp(used.map((x) => x.hash), [...parts.map((x) => x.csp), p.csp]);
+  if ((p.script === undefined) !== (p.hash === undefined)) hvFail('script and hash of the page go together');
+  const own = p.script === undefined ? null : { script: hvClean(hvString(p.script, 'script'), HV_SCRIPT_BAD, 'script'), hash: hvString(p.hash, 'hash') };
+  if (own && !HV_HASH.test(own.hash)) hvFail('hash must be a base64 sha256');
+  const csp = htmlCsp([...used.map((x) => x.hash), ...(own ? [own.hash] : [])], [...parts.map((x) => x.csp), p.csp]);
   const css = [used.length ? HTML_VIEW_CSS : '', ...used.map((x) => x.css), p.css === undefined ? '' : hvClean(hvString(p.css, 'css'), HV_STYLE_BAD, 'css')].filter((x) => x !== '');
   const lines = [
     '<!doctype html>',
@@ -458,6 +508,7 @@ function htmlPage(p) {
   lines.push('</head>', p.fill ? '<body class="aic-fill">' : '<body>');
   for (const x of items) lines.push(typeof x === 'string' ? x : x.markup);
   for (const x of used) lines.push(`<script>${x.script}</script>`);
+  if (own) lines.push(`<script>${own.script}</script>`);
   lines.push('</body>', '</html>');
   return `${lines.join('\n')}\n`;
 }

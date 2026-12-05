@@ -102,3 +102,25 @@ test('composeHtml: CSP 는 든 스크립트의 sha256 만 적고, 플러그인�
   throwsCode(() => composeHtml({ ...page, body: ['<script>alert(1)</script>', { screen: 's1' }, { screen: 's2' }, { screen: 's3' }] }, new Map([['s1', part()], ['s2', part()], ['s3', pic]]), new Set(), ''), 'PLUGIN_FAILURE', /Could not put the page together: .*body markup/);
   throwsCode(() => composeHtml(page, new Map([['s1', part()], ['s2', part('aic.mindmap', `${SCRIPT};`)], ['s3', pic]]), new Set(), ''), 'PLUGIN_FAILURE', /parts of aic\.mindmap must share one script and one css/);
 });
+
+test('쪽 자신의 고정 스크립트(page.script 와 page.hash, html-slides.md 22절): 둘은 함께 오고 sha256 이 맞아야 하며, 부분의 스크립트 뒤에 들고 CSP 가 그것도 허락한다', () => {
+  const NAV = '(function(){document.body.setAttribute("data-deck","1");})();';
+  const screens = [{ key: 's1', instance: 'p2' }];
+  const body = ['<section>1</section>', { screen: 's1' }];
+  const ok = composePlan(screens, { title: 'Deck', body, script: NAV, hash: scriptHash(NAV) });
+  assert.equal(ok.page.script, NAV);
+  throwsCode(() => composePlan(screens, { title: 'Deck', body, script: NAV }), 'PLUGIN_FAILURE', /has a script without its sha256 or a sha256 without its script/);
+  throwsCode(() => composePlan(screens, { title: 'Deck', body, hash: scriptHash(NAV) }), 'PLUGIN_FAILURE', /has a script without its sha256 or a sha256 without its script/);
+  throwsCode(() => composePlan(screens, { title: 'Deck', body, script: `${NAV};`, hash: scriptHash(NAV) }), 'PLUGIN_FAILURE', /has a script that does not match its sha256/);
+  throwsCode(() => composePlan(screens, { title: 'Deck', body, script: 1, hash: scriptHash(NAV) }), 'PLUGIN_FAILURE', /has a script that is not text/);
+  const html = composeHtml(ok.page, new Map([['s1', part()]]), new Set(), 'screens p2');
+  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+  assert.deepEqual(scripts, [SCRIPT, NAV], '부분의 스크립트 뒤에 쪽의 것');
+  const csp = /content="(default-src[^"]*)"/.exec(html)![1];
+  assert.equal(csp.split('; ').find((d) => d.startsWith('script-src')), `script-src 'sha256-${scriptHash(SCRIPT)}' 'sha256-${scriptHash(NAV)}'`);
+  // 쪽의 파일 키가 든 쪽의 스크립트는 내려받을 때 바뀌므로 거절한다. 스크립트를 끝내는 글은 htmlPage 가 거절한다
+  const keyed = 'var a="asset:logo";';
+  throwsCode(() => composeHtml({ ...ok.page, script: keyed, hash: scriptHash(keyed) }, new Map([['s1', part()]]), new Set(['logo']), ''), 'PLUGIN_FAILURE', /The script of the page has asset:logo, a file key of this page/);
+  const closing = 'var a="</script><script>alert(1)";';
+  throwsCode(() => composeHtml({ ...ok.page, script: closing, hash: scriptHash(closing) }, new Map([['s1', part()]]), new Set(), ''), 'PLUGIN_FAILURE', /Could not put the page together: html-page: script must not contain/);
+});

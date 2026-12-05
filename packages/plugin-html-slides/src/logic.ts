@@ -7,7 +7,8 @@
 //
 // 코어 계약(SDK 의 PluginLogic) 밖에 두 함수를 더 둔다.
 // - describeSelection(state, { selection, redrawn, current }): 화면이 만든 선택 내용을 AI 가 읽을 글로 옮긴다.
-// - renderOutput(state, { format, revision }): 지금 발표 자료를 단일 HTML 파일로 직렬화한다. AI 를 거치지 않는다.
+// - renderOutput(state, { format, revision }): 지금 발표 자료를 단일 HTML 파일로 직렬화한다. AI 를 거치지 않는다. 페이지에 다른 화면의 표시
+//   (data-aic-screen, 22절)가 있으면 코어가 그 화면을 넣어 엮을 screens 와 page 도 낸다(screens.ts).
 import type { CallContext, Description, PlanResult, PluginLogic, ProjectResult, StateSnapshot, Violation } from '@aic/plugin-sdk';
 import type { Change, ContentRef, PendingChange, RecordValue, Scope } from '@aic/protocol';
 import { assignKeys, escapeText, fromDocument, KEY, nodes, splitBlocks, textOf, type Node } from '../../plugin-html-design/src/keys.ts';
@@ -36,7 +37,9 @@ import {
   type State,
   type Styles,
 } from './deck.ts';
+import { HTML_SCRIPT as DECK_SCRIPT, HTML_SCRIPT_SHA256 as DECK_SCRIPT_SHA256 } from './deck-source.js';
 import { SAMPLES, layoutOf, sampleById, type Sample } from './samples.ts';
+import { composeDeck, screenLines } from './screens.ts';
 
 export const PACKAGE_ID = 'aic.html-slides';
 export const VERSION = '0.5.2';
@@ -676,6 +679,7 @@ function conceptText(s: S, ids: string[] | null, mine: PendingChange[]): string 
     }
   });
   if (count > MAX_OUTLINE) lines.push(`(${count - MAX_OUTLINE} more elements are not listed. Read a page in scope to see them.)`);
+  lines.push(...screenLines(v.slides, short));
   const table = fileTable(v);
   if (table.size) {
     lines.push('', 'Files the person added (the HTML and CSS point to a file with asset:name; you cannot open the files, this is what is known about them):');
@@ -918,6 +922,9 @@ function renderOutput(s: S, req: { format?: string; revision?: string }) {
   const table = Object.fromEntries([...fileTable(v)].map(([k, x]) => [k, x.file]));
   // 샘플을 복사해 시작했으면 샘플 id, 아니면 제목이 파일 이름이다
   const base = (v.d.sample ? v.d.sample.id : v.d.title || 'slides').replace(/[\\/:*?"<>|\s]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'slides';
+  // 다른 화면의 표시가 있으면 그 자리를 함께 낸다(22절). 코어가 그 화면을 그려 page 로 엮고, content 는 엮지 않는 코어가 저장하는 쪽이다.
+  // 엮은 파일에서는 이동 줄과 키도 빌드 때 만든 고정 스크립트(deck-source.js)가 한다. AI 가 쓴 스크립트는 빠진다
+  const composed = composeDeck(v.d, v.slides);
   return {
     ok: true as const,
     mediaType: 'text/html; charset=utf-8',
@@ -926,6 +933,22 @@ function renderOutput(s: S, req: { format?: string; revision?: string }) {
     basis: { deck: v.deck.id, sample: v.d.sample, revision: req?.revision ?? null, pages: pageLengths(v) },
     // 파일은 코어가 저장할 때 원본을 data: 주소로 합친다(코어 파일 계약). 표에 없는 이름은 빠진 자료로 알린다
     assets: outputAssets(assetNames(body.html, body.css), table),
+    ...(composed
+      ? {
+          screens: composed.screens,
+          // 글꼴과 영상 파일도 data: 주소로 들어가므로 font-src 와 media-src 에 data: 를 더한다(그림은 SDK 의 CSP 가 이미 받는다)
+          page: {
+            title: v.d.title || 'Slides',
+            lang: v.d.lang,
+            meta,
+            css: composed.css,
+            csp: { 'font-src': ['data:'], 'media-src': ['data:'] },
+            body: composed.body,
+            script: DECK_SCRIPT,
+            hash: DECK_SCRIPT_SHA256,
+          },
+        }
+      : {}),
   };
 }
 
@@ -969,6 +992,7 @@ const AI_GUIDE = [
   'The person can add files of any kind on the screen. You cannot open them; the concept text lists each file with its name, kind, size and, for a text file, its text. Use a file with asset:name in <img src> or CSS url(). To use a file the person added on a page you write, keep its name in files of slide.write.',
   'A moving SVG picture (CSS @keyframes or SMIL) starts over each time its page shows, on the editing screen and in the saved file. This works for an SVG file used with <img src="asset:name"> and for an <svg> written in the page.',
   'Full screen presenting happens in the saved HTML file. Write what you put into the deck in the language the person uses, and set lang to match.',
+  'To show another screen of this work on a page (a mind map, flowchart, table, sound effects, animation and so on), put an empty element where it goes with the instance id from list_instances, such as <div data-aic-screen="p3" style="width:1200px;height:640px"></div>, and give that element the size and place you want on the 1920×1080 page. The screen fills that element; without a height it takes the height of its picture, at most the page height. The editing screen shows a box there. When the deck is saved as an html file (save_output), AIC puts that screen into the box at the same revision, and it stays interactive (zoom, fold, play) when its page shows. Clicks inside the screen and the keys it uses (Space and Enter) stay in it and do not turn the page. Put each screen on one page; only the first place gets it. A screen with no picture (code viewer, process log), an html design or another html slides screen, and this deck itself cannot be put in. In a deck with screens, only the page navigation and the fixed scripts of those screens run: your scripts, event attributes such as onclick and outside addresses (web fonts, pictures, videos) do not work there, so use files the person added (asset:name) for pictures and fonts.',
 ].join(' ');
 
 const DESCRIPTION: Description = {

@@ -3,6 +3,7 @@
 // 넣는다. 마인드맵, 효과음, 애니메이션은 고정 스크립트로 움직이는 부분이고, 순서도와 PNG(작업의 파일을 쓰는 그림)는 SDK 의 그림 부분이다.
 // 내려받은 파일 하나를 열어 CSP 의 sha256 이 파일 안 스크립트의 것과 같은지, 플러그인마다 스크립트가 하나인지, 데이터 칸이 JSON 인지,
 // 바깥 주소가 없는지, 작업의 글(</script> 가 든 제목)이 바꿔 적혔는지 본다. 넣을 수 없는 화면은 넣을 수 있는 화면의 목록과 함께 거절한다.
+// html 슬라이드의 발표 자료에도 같은 방법으로 넣는다(html-slides.md 22절). 그 파일에서는 이동 줄과 키도 빌드 때 만든 고정 스크립트가 한다.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -16,6 +17,8 @@ import { AI_ID, Auth, Engine, HUMAN_ID, openStorage, type Storage } from '../../
 import { startCoreServer, type CoreServer } from '../../packages/core/src/host/server.ts';
 import { MAX_SCREENS } from '../../packages/core/src/concept/compose.ts';
 import { MAX_ARTIFACT_BYTES } from '../../packages/core/src/engine/engine.ts';
+import { DECK_RUNTIME } from '../../packages/plugin-html-slides/src/deck-runtime.js';
+import { HTML_SCRIPT as DECK_SCRIPT, HTML_SCRIPT_SHA256 as DECK_SCRIPT_SHA256 } from '../../packages/plugin-html-slides/src/deck-source.js';
 import { stopPngRenderer } from '../../packages/core/src/render/png.ts';
 import { runner } from '../conformance/helpers.ts';
 import { encodePng } from '../fixtures/image-encode.ts';
@@ -271,5 +274,109 @@ test(`한 쪽에 넣는 화면은 ${MAX_SCREENS} 개까지다. 넘으면 RESOURC
   await write(w.doc, w.page, many);
   const r = await call('save_output', { document: w.doc, instance: w.page, format: 'html' });
   assert.deepEqual([r.ok, r.error, r.summary], [false, 'RESOURCE_LIMIT', `The page puts ${MAX_SCREENS + 1} screens in it (limit ${MAX_SCREENS}). Nothing was saved`]);
+  assert.deepEqual(await outputsOf(w.doc), []);
+});
+
+/** 발표 자료(html 슬라이드)의 페이지를 고쳐 쓴다. */
+const writeDeck = (doc: string, deck: string, slides: string[], title = 'Deck') =>
+  apply(doc, deck, [{ op: 'deck.write', input: { slides, title, lang: 'en', css: '.aic-slide{background:#fff;font-family:system-ui}.cover h1{font-size:96px}' } }]);
+
+test('발표 자료의 페이지에 넣은 화면이 한 파일로 저장된다(html-slides.md 22절). CSP 는 부분의 고정 스크립트와 이동 스크립트의 sha256 을 꼭 그만큼 적고, 바깥 주소가 없다', async () => {
+  const w = await world();
+  await writeDeck(w.doc, w.deck, [
+    `<div class="cover"><h1>Deck</h1><div data-aic-screen="${w.map}" style="width:1200px;height:600px"></div><script>alert(2)</script></div>`,
+    `<div class="two"><h2 onclick="alert(1)">Sounds</h2><div data-aic-screen="${w.sounds}"></div><div data-aic-screen="${w.moving}" style="width:400px"></div></div>`,
+    `<div class="three"><div data-aic-screen="${w.flow}" style="height:500px"></div><div data-aic-screen="${w.picture}" style="width:480px;height:320px"></div><a href="#first">Again</a></div>`,
+  ], 'Deck </script><script>alert(9)</script>');
+  const latest = await latestOf(w.doc);
+  const saved = await call('save_output', { document: w.doc, instance: w.deck, format: 'html' });
+  assert.equal(saved.ok, true, JSON.stringify(saved));
+  const html = await fileOf(w.doc, saved.output);
+  fs.writeFileSync(path.join(dir, 'composed-deck.html'), html);
+
+  // 스크립트: 부분의 고정 스크립트 넷과 이동 스크립트 하나. CSP 는 그 sha256 만 적는다
+  const scripts = [...html.matchAll(EXEC)].map((m) => m[1]);
+  assert.equal(scripts.length, 5, '마인드맵, 효과음, 애니메이션, 그림 부분, 이동 스크립트');
+  assert.equal(new Set(scripts).size, 5);
+  assert.equal(scripts[4], DECK_SCRIPT, '마지막은 빌드 때 만든 이동 스크립트이고 부분의 스크립트 뒤다');
+  assert.ok(scripts[4].includes(DECK_RUNTIME), '이동 스크립트를 글자 그대로 담는다');
+  const csp = /<meta http-equiv="Content-Security-Policy" content="([^"]*)">/.exec(html)?.[1];
+  assert.ok(csp, 'CSP 가 있다');
+  const scriptSrc = csp.split('; ').find((d) => d.startsWith('script-src '))!.slice('script-src '.length).split(' ');
+  assert.deepEqual(scriptSrc.sort(), scripts.map((s) => `'sha256-${sha(s)}'`).sort(), 'CSP 는 파일 안 스크립트의 sha256 을 꼭 그만큼 적는다');
+  assert.ok(scriptSrc.includes(`'sha256-${DECK_SCRIPT_SHA256}'`));
+  assert.match(csp, /^default-src 'none'; /);
+  assert.match(csp, /connect-src 'none'/);
+  for (const part of ['aic.mindmap', 'aic.sfx', 'aic.animation']) assert.equal(html.split(`<section data-aic-part="${part}"`).length - 1, 1, part);
+  assert.equal(html.split('<section data-aic-part="aic.picture"').length - 1, 2, '그림 부분은 순서도와 PNG 둘');
+
+  // 페이지와 이동 줄은 그대로이고, 부분은 표시 요소 안에 든다
+  assert.equal(html.split('<section class="aic-slide"').length - 1, 3, '페이지 셋');
+  assert.equal(html.split('<nav class="aic-nav"').length - 1, 3, '이동 줄 셋');
+  assert.match(html, new RegExp(`<div data-aic-screen="${w.map}" style="width:1200px;height:600px" data-aic-key="e\\d+">\\n<section data-aic-part="aic\\.mindmap"`));
+  assert.ok(html.includes('/* aic.html-slides: screens */'), '부분의 크기를 맞추는 CSS');
+
+  // 데이터 칸은 JSON 이고, 데이터 칸과 고정 스크립트 밖에는 script 가 없다. AI 가 쓴 스크립트와 on 속성은 빠졌다
+  for (const m of html.matchAll(DATA)) JSON.parse(m[1]);
+  assert.doesNotMatch(html.replace(DATA, '').replace(EXEC, ''), /<\/?script/i);
+  assert.ok(!html.includes('alert(2)') && !/\sonclick=/i.test(html));
+  assert.ok(!html.includes('alert(3)</script>') && !html.includes('alert(9)</script>'), '작업의 글에 든 </script> 는 바꿔 적었다');
+  assert.ok(html.includes('<title>Deck &lt;/script&gt;&lt;script&gt;alert(9)&lt;/script&gt;</title>'), html.slice(0, 900));
+
+  // 바깥 주소가 없다
+  for (const m of html.matchAll(/(?:https?|ftp)(?::|%3A)(?:\/\/|%2F%2F)([^\s"'<>%/]*)/gi)) assert.equal(m[1], 'www.w3.org', `바깥 주소: ${m[0]}`);
+  for (const m of html.matchAll(/\s(src|href|action|poster|srcset|data)\s*=\s*"([^"]*)"/gi)) assert.ok(/^(data:|#)/.test(m[2]), `${m[1]}="${m[2].slice(0, 60)}"`);
+  assert.doesNotMatch(html, /<(iframe|object|embed|link|base|form)\b/i);
+  assert.ok(html.includes('data:image/png;base64,iVBOR'), 'PNG 의 원본이 합쳐졌다');
+  assert.doesNotMatch(html, /asset:[A-Za-z0-9_-]/);
+
+  // 기준과 넣은 화면이 머리 주석에 있다. 같은 상태를 다시 저장하면 같은 글이다
+  const comment = /<!-- ([\s\S]*?) -->/.exec(html)?.[1] ?? '';
+  const v = (p: { manifest: { version: string } }) => p.manifest.version;
+  assert.ok(comment.startsWith(`aic.html-slides ${v(slides)}; deck `), comment);
+  assert.ok(comment.includes(`revision ${latest}; screens ${w.map} aic.mindmap ${v(mindmap)}, ${w.sounds} aic.sfx ${v(sfx)}, ${w.moving} aic.animation ${v(animation)}, ${w.flow} aic.flowchart ${v(flowchart)} picture, ${w.picture} aic.png ${v(png)} picture`), comment);
+  const again = await call('save_output', { document: w.doc, instance: w.deck, format: 'html' });
+  assert.equal(await fileOf(w.doc, again.output), html);
+
+  // 화면이 없는 발표 자료는 지금까지의 파일이다(CSP 없이 이동 스크립트가 그대로 들고 AI 의 스크립트도 남는다)
+  await writeDeck(w.doc, w.deck, ['<h1>plain</h1><script>window.x = 1;</script>']);
+  const plain = await call('save_output', { document: w.doc, instance: w.deck, format: 'html' });
+  const plainHtml = await fileOf(w.doc, plain.output);
+  assert.ok(!plainHtml.includes('data-aic-part') && !plainHtml.includes('Content-Security-Policy') && !plainHtml.includes('screens '), plainHtml.slice(0, 400));
+  assert.deepEqual([...plainHtml.matchAll(EXEC)].map((m) => m[1]), ['window.x = 1;', `\n${DECK_RUNTIME}\n`]);
+});
+
+/** 발표 자료에 넣을 수 없는 화면을 가리켜 저장하고 거절을 돌려준다. 출력은 늘지 않는다. */
+async function refusedInDeck(w: World, deck: string, id: string) {
+  await writeDeck(w.doc, deck, ['<h1>before</h1>', `<div data-aic-screen="${id}"></div>`]);
+  const before = (await outputsOf(w.doc)).length;
+  const r = await call('save_output', { document: w.doc, instance: deck, format: 'html' });
+  assert.equal(r.ok, false, JSON.stringify(r));
+  assert.equal((await outputsOf(w.doc)).length, before, '아무것도 남지 않는다');
+  return r as { error: string; summary: string };
+}
+
+test('발표 자료에는 html 디자인의 쪽, 다른 발표 자료, 자기 자신, 코드 보기를 넣지 못한다(코어가 기능으로 거절한다)', async () => {
+  const w = await world();
+  const listOk = `Screens of this work that can be put in the page: ${w.map} (Plan map, aic.mindmap), ${w.map2} (Second map, aic.mindmap), ${w.sounds} (Sounds, aic.sfx), ${w.moving} (Ball, aic.animation), ${w.flow} (Flow, aic.flowchart), ${w.picture} (Photo </script>, aic.png)`;
+  const place = (id: string) => `The page puts screen ${id} in it (data-aic-screen="${id}")`;
+
+  const page = await refusedInDeck(w, w.deck, w.page);
+  assert.equal(page.error, 'UNSUPPORTED_CAPABILITY');
+  assert.match(page.summary, new RegExp(`^${place(w.page).replace(/[()]/g, '\\$&')}, but .* \\(aic\\.html-design\\) has no picture that can be put in a page\\. Nothing was saved\\. `));
+  assert.ok(page.summary.endsWith(listOk), page.summary);
+
+  const self = await refusedInDeck(w, w.deck, w.deck);
+  assert.equal(self.error, 'INVALID_INPUT');
+  assert.equal(self.summary, `${place(w.deck)}, but that is this page itself. Nothing was saved. ${listOk}`);
+
+  const other = await add(w.doc, slides.manifest.id, 'Other deck', [{ op: 'deck.write', input: { slides: ['<h1>x</h1>'] } }]);
+  const deck2 = await refusedInDeck(w, w.deck, other);
+  assert.equal(deck2.error, 'UNSUPPORTED_CAPABILITY');
+  assert.equal(deck2.summary, `${place(other)}, but Other deck (aic.html-slides) has no picture that can be put in a page. Nothing was saved. ${listOk}`);
+
+  const code = await refusedInDeck(w, w.deck, w.code);
+  assert.equal(code.error, 'UNSUPPORTED_CAPABILITY');
+  assert.equal(code.summary, `${place(w.code)}, but Code (aic.code-viewer) has no picture that can be put in a page. Nothing was saved. ${listOk}`);
   assert.deepEqual(await outputsOf(w.doc), []);
 });

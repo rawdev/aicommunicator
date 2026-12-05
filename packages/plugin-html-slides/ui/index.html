@@ -172,6 +172,7 @@ const KO = {
   'Reference: {name}': '참고: {name}',
   'Sample: {name}': '샘플: {name}',
   'Could not send the new measurements: {error}': '다시 잰 값을 보내지 못했습니다: {error}',
+  'Screen {id}: it goes here in the saved html file': '화면 {id}: 저장한 html 파일에서 이 자리에 들어갑니다',
   // 위쪽 줄
   'Deck': '발표 자료',
   'View': '보는 화면',
@@ -591,6 +592,12 @@ function agentMain(cfg, computeGap) {
 // 플러그인 화면에 닿지 못하게 하고, 안쪽에서 온 메시지는 이 화면 안에서만 쓰고 호스트로 넘기지 않는다. 바깥 주소는 호스트의 화면 정책이 막는다.
 const styleText = (css) => css.replace(/<\/style/gi, '<\\/style');
 const scriptText = (s) => s.replace(/<\//g, '<\\/');
+// 다른 화면의 표시(html-slides.md 22절)는 이름을 적은 칸으로 보인다. 화면은 저장한 html 파일에서만 들어간다(코어가 넣는다).
+// html 디자인의 칸과 같고 글자와 테두리만 1920×1080 페이지에 맞게 키웠다. 발표 자료의 CSS 보다 앞에 두어 AI 가 준 크기와 자리가 이긴다
+function screenBoxCss() {
+  const [before, after] = t('Screen {id}: it goes here in the saved html file').split('{id}');
+  return `[data-aic-screen]{display:block;box-sizing:border-box;min-height:240px;padding:24px;border:4px dashed #8a94a3;border-radius:16px;background:repeating-linear-gradient(45deg,#f6f7f9 0 20px,#eef0f3 20px 40px);color:#3d4652;font:28px/1.4 system-ui,sans-serif}[data-aic-screen]::before{content:${JSON.stringify(before ?? '')} attr(data-aic-screen) ${JSON.stringify(after ?? '')}}`;
+}
 
 function srcdocFor(doc, nonce) {
   const size = concept.body.size;
@@ -598,7 +605,7 @@ function srcdocFor(doc, nonce) {
   const agent = scriptText(`(${agentMain.toString()})(${JSON.stringify(cfg)}, ${computeGap.toString()});`);
   // 이동 스크립트는 논리가 준 글자 그대로다. 저장하는 파일에 같은 글자가 들어간다
   const lang = view === 'work' ? concept.body.deck?.lang ?? 'en' : 'ko';
-  return `<!doctype html><html lang="${String(lang).replace(/[^A-Za-z0-9-]/g, '')}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${styleText(doc.css)}</style></head><body>${doc.html}<script>${scriptText(concept.body.runtime)}<\/script><script>${agent}<\/script></body></html>`;
+  return `<!doctype html><html lang="${String(lang).replace(/[^A-Za-z0-9-]/g, '')}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${styleText(screenBoxCss())}</style><style>${styleText(doc.css)}</style></head><body>${doc.html}<script>${scriptText(concept.body.runtime)}<\/script><script>${agent}<\/script></body></html>`;
 }
 
 // ---- 작업의 파일(코어 파일 계약, plugin-guide.md 3.9절, 4.4절) ----

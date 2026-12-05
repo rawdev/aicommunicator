@@ -1300,6 +1300,8 @@ export interface PluginOutputScreen {
 /**
  * 화면을 넣는 HTML 쪽(032 30절 15번). body 는 차례대로 놓을 것이고, 글(스크립트가 없는 마크업)과 화면 자리({ screen: key })를 섞는다. 자리는 객체라
  * 글 속에 흉내 낼 수 없다. css 는 쪽의 CSS, csp 는 더할 CSP 지시(img-src, media-src, font-src 에 data: 나 blob: 만)다.
+ * script 와 hash 는 쪽 자신의 고정 스크립트(빌드 때 만든 글, 예: 슬라이드의 이동 줄과 키)와 그 sha256(base64)이다. 둘은 함께 주고, 코어가
+ * sha256 을 다시 재어 CSP 에 더한다. 작업의 글을 담아서는 안 된다.
  */
 export interface PluginOutputPage {
   title: string;
@@ -1308,6 +1310,8 @@ export interface PluginOutputPage {
   css?: string;
   csp?: PluginCspExtra;
   body: Array<string | { screen: string }>;
+  script?: string;
+  hash?: string;
 }
 
 /**

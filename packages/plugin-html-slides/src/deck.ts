@@ -6,9 +6,10 @@
 import { escapeHtml } from '../../plugin-html-design/src/compose.ts';
 import { analyze, normalSpec, selectorWithSpec, type CascadeInfo } from '../../plugin-html-design/src/cascade.ts';
 import { assignKeys, nodes, textOf } from '../../plugin-html-design/src/keys.ts';
+import { DECK_RUNTIME, SLIDE_H, SLIDE_W } from './deck-runtime.js';
 
-export const SLIDE_W = 1920;
-export const SLIDE_H = 1080;
+// 페이지의 크기와 이동 스크립트(6절)는 build.mjs 도 읽으므로 deck-runtime.js 에 있다
+export { DECK_RUNTIME, SLIDE_H, SLIDE_W };
 /** 이 길이 이하인 페이지는 AiAkiv 에 저장할 수 있다(html-slides.md 8절). 넘어도 막지 않는다. */
 export const AIAKIV_MAX = 50000;
 
@@ -62,71 +63,6 @@ export const BASE_CSS = `html,body{margin:0;height:100%;background:#000;overflow
 .aic-nav{position:absolute;right:48px;bottom:36px;display:flex;gap:16px;align-items:center;z-index:10}
 .aic-nav [aria-disabled="true"]{opacity:.3;cursor:default}
 .aic-nav [hidden]{display:none}`;
-
-/**
- * 페이지를 보이고 넘기는 스크립트(6절). 화면과 저장 파일에 같은 글자로 들어간다. 바깥 변수를 쓰지 않는다.
- * 편집 화면은 window.aicDeck.go(id) 로 페이지를 고르고 aic-deck-show 이벤트로 바뀐 페이지를 안다.
- * 페이지를 보일 때 그 페이지의 움직이는 SVG 를 처음부터 다시 돌린다(replay, html-slides.md 17절). <img> 의 SVG 는 파일을 열 때
- * 움직임이 시작되어 그 페이지에 오면 이미 끝나 있기 때문이다. data:image/svg+xml 주소에 매개변수(aic-run=N)를 넣어 새 그림으로
- * 읽게 하고(Edge 에서 SMIL 과 CSS @keyframes 모두 처음부터 돈다), 문서 안의 <svg> 는 setCurrentTime(0) 으로 SMIL 을 되돌린다.
- * Edge 는 막 보이게 된 <svg> 에 바로 setCurrentTime(0) 을 하면 첫 장면에 멈춘다. 그래서 바로 한 번(끝난 장면이 보이지 않게) 하고
- * 두 프레임 뒤에 한 번 더 한다. 문서 안의 CSS 움직임은 display:none 에서 나오면 브라우저가 처음부터 돌린다.
- */
-export const DECK_RUNTIME = `(function(){
-var W=${SLIDE_W},H=${SLIDE_H},root=document.documentElement;
-var slides=Array.prototype.slice.call(document.querySelectorAll('.aic-slide'));
-var cur=-1;
-function fit(){var s=Math.min(window.innerWidth/W,window.innerHeight/H);if(!(s>0))s=.5;root.style.setProperty('--aic-scale',String(s));}
-function indexOf(id){for(var i=0;i<slides.length;i++)if(slides[i].id===id)return i;return -1;}
-var runs=0;
-function replay(s){
-runs++;
-var im=s.querySelectorAll('img[src]');
-for(var j=0;j<im.length;j++){var u=im[j].getAttribute('src')||'';if(/^data:image\\/svg\\+xml[;,]/i.test(u))im[j].setAttribute('src',u.replace(/^data:image\\/svg\\+xml(;aic-run=\\d+)?/i,'data:image/svg+xml;aic-run='+runs));}
-}
-function rewind(s){var sv=s.querySelectorAll('svg');for(var k=0;k<sv.length;k++){if(!sv[k].ownerSVGElement&&sv[k].setCurrentTime){try{sv[k].setCurrentTime(0);}catch(e){}}}}
-function show(i,fromHash){
-if(!slides.length)return;
-i=Math.max(0,Math.min(slides.length-1,i));
-if(i===cur)return;
-cur=i;
-replay(slides[i]);
-for(var k=0;k<slides.length;k++){if(k===i)slides[k].removeAttribute('hidden');else slides[k].setAttribute('hidden','');}
-rewind(slides[i]);
-var raf=function(f){if(window.requestAnimationFrame)window.requestAnimationFrame(f);else setTimeout(f,16);};raf(function(){raf(function(){if(cur===i)rewind(slides[i]);});});
-if(!fromHash){try{if(location.hash!=='#'+slides[i].id)history.replaceState(null,'','#'+slides[i].id);}catch(e){}}
-try{document.dispatchEvent(new CustomEvent('aic-deck-show',{detail:{id:slides[i].id,index:i}}));}catch(e){}
-}
-function go(x){if(typeof x==='number')show(x);else{var i=indexOf(String(x));if(i>=0)show(i);}}
-function fullscreen(){var d=document;if(d.fullscreenElement){if(d.exitFullscreen)d.exitFullscreen();return;}if(d.fullscreenEnabled&&root.requestFullscreen)root.requestFullscreen().catch(function(){});}
-document.addEventListener('click',function(e){
-if(e.defaultPrevented)return;
-var t=e.target&&e.target.closest?e.target:null;
-if(t&&t.closest('.aic-fs')){e.preventDefault();fullscreen();return;}
-var a=t?t.closest('a[href]'):null;
-if(a){var h=a.getAttribute('href')||'';if(h.charAt(0)==='#'){e.preventDefault();if(a.getAttribute('aria-disabled')==='true')return;var i=indexOf(h.slice(1));if(i>=0)show(i);}return;}
-if(t&&t.closest('button,input,select,textarea,summary,label'))return;
-if(e.button===0)show(cur+1);
-});
-document.addEventListener('keydown',function(e){
-if(e.altKey||e.ctrlKey||e.metaKey)return;
-var k=e.key;
-if(k==='ArrowRight'||k==='PageDown'||k===' '||k==='Spacebar')show(cur+1);
-else if(k==='ArrowLeft'||k==='PageUp')show(cur-1);
-else if(k==='Home')show(0);
-else if(k==='End')show(slides.length-1);
-else if(k==='f'||k==='F')fullscreen();
-else return;
-e.preventDefault();
-});
-window.addEventListener('hashchange',function(){var i=indexOf(location.hash.slice(1));if(i>=0)show(i,true);});
-window.addEventListener('resize',fit);
-if(document.fullscreenEnabled){var b=document.querySelectorAll('.aic-fs');for(var j=0;j<b.length;j++)b[j].removeAttribute('hidden');}
-fit();
-var start=indexOf(location.hash.slice(1));
-show(start>=0?start:0,true);
-window.aicDeck={go:go,next:function(){show(cur+1);},prev:function(){show(cur-1);},index:function(){return cur;},count:slides.length};
-})();`;
 
 /** 차례 낱말을 그때의 차례로 slide id 로 푼다. 차례 밖이면 그 페이지 자신이다. */
 export function resolveTarget(target: string, order: string[], self: string): string {
@@ -207,17 +143,39 @@ function navHtml(order: string[], at: number, lang: string): string {
   return `<nav class="aic-nav" aria-label="${w.label}">${link('aic-prev', prev, w.prev)}<span class="aic-num">${at + 1} / ${order.length}</span>${link('aic-next', next, w.next)}<button type="button" class="aic-fs" hidden>${w.full}</button></nav>`;
 }
 
-/** 모든 페이지를 담은 본문과 CSS. 첫 페이지 말고는 hidden 으로 둔다(스크립트가 없어도 첫 페이지가 보인다). */
-export function deckBody(d: DeckV3, slides: SlidePart[]): { html: string; css: string } {
+/** 페이지 하나의 틀. open 과 close 사이에 페이지의 HTML(차례 낱말 링크를 푼 것)이 든다. close 는 이동 줄(켰으면)과 닫는 태그다. */
+export interface SlideFrame {
+  id: string;
+  open: string;
+  html: string;
+  close: string;
+}
+
+/** 페이지들을 담는 무대의 여는 글과 닫는 글. 페이지 틀 사이에는 줄 바꿈 하나가 든다. */
+export const STAGE_OPEN = '<div class="aic-stage">\n';
+export const STAGE_CLOSE = '\n</div>';
+
+/**
+ * 차례대로 페이지의 틀과, BASE_CSS 뒤에 붙는 발표 자료의 CSS(AI 의 CSS 와 덧칠). 첫 페이지 말고는 hidden 으로 둔다(스크립트가 없어도 첫
+ * 페이지가 보인다). deckBody 와 화면을 넣은 발표 자료(screens.ts 의 composeDeck)가 같이 쓴다.
+ */
+export function deckFrames(d: DeckV3, slides: SlidePart[]): { frames: SlideFrame[]; css: string } {
   const byId = new Map(slides.map((s) => [s.id, s]));
   const order = d.order.filter((id) => byId.has(id));
   const w = navWords(d.lang);
-  const sections = order.map((id, i) => {
-    const s = byId.get(id)!;
-    return `<section class="aic-slide" id="${id}" data-aic-slide="${id}" aria-label="${w.page(i + 1)}"${i > 0 ? ' hidden' : ''}>\n${resolveLinks(s.html, order, id)}${d.nav ? `\n${navHtml(order, i, d.lang)}` : ''}\n</section>`;
-  });
-  const css = `${BASE_CSS}\n${d.css}${stylesCss(order.map((id) => byId.get(id)!), d.css)}`;
-  return { html: `<div class="aic-stage">\n${sections.join('\n')}\n</div>`, css };
+  const frames = order.map((id, i) => ({
+    id,
+    open: `<section class="aic-slide" id="${id}" data-aic-slide="${id}" aria-label="${w.page(i + 1)}"${i > 0 ? ' hidden' : ''}>\n`,
+    html: resolveLinks(byId.get(id)!.html, order, id),
+    close: `${d.nav ? `\n${navHtml(order, i, d.lang)}` : ''}\n</section>`,
+  }));
+  return { frames, css: `${d.css}${stylesCss(order.map((id) => byId.get(id)!), d.css)}` };
+}
+
+/** 모든 페이지를 담은 본문과 CSS. */
+export function deckBody(d: DeckV3, slides: SlidePart[]): { html: string; css: string } {
+  const { frames, css } = deckFrames(d, slides);
+  return { html: `${STAGE_OPEN}${frames.map((f) => `${f.open}${f.html}${f.close}`).join('\n')}${STAGE_CLOSE}`, css: `${BASE_CSS}\n${css}` };
 }
 
 export function documentHtml(title: string, body: { html: string; css: string }, meta: string, script: string | null, lang = 'ko'): string {

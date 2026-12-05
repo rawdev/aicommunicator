@@ -445,7 +445,7 @@ interface SelectionCandidates { candidates: Array<{ id: string; label: string; w
 
 **다른 화면을 담는 쪽(`screens` 와 `page`)**
 
-`"html"` 출력에 작업의 다른 화면을 담을 수 있는 플러그인은 `content` 와 함께 `screens: [{ key, instance }]` 와 `page: { title, lang?, meta?, css?, csp?, body }` 를 돌려줍니다. `body` 는 마크업 글과 자리 `{ screen: key }` 를 섞은 목록이고, 밝힌 key 는 꼭 한 번씩 나옵니다. 그러면 코어가 화면마다 그리고(`renderPart`, 또는 그림), `htmlPage` 로 엮어 `content` 대신 저장합니다. 쪽의 글에는 `<script` 가 없어야 하고, 엮은 파일에서는 부분의 고정 스크립트만 돕니다. 지금은 HTML 디자인 플러그인만 이렇게 합니다(032 30절 15번).
+`"html"` 출력에 작업의 다른 화면을 담을 수 있는 플러그인은 `content` 와 함께 `screens: [{ key, instance }]` 와 `page: { title, lang?, meta?, css?, csp?, body, script?, hash? }` 를 돌려줍니다. `body` 는 마크업 글과 자리 `{ screen: key }` 를 섞은 목록이고, 밝힌 key 는 꼭 한 번씩 나옵니다. 그러면 코어가 화면마다 그리고(`renderPart`, 또는 그림), `htmlPage` 로 엮어 `content` 대신 저장합니다. 쪽의 글에는 `<script` 가 없어야 하고, 엮은 파일에서는 부분의 고정 스크립트만 돕니다. 쪽 전체를 다루는 고정 스크립트(예: 발표 자료의 페이지 이동)가 있으면 빌드 때 만든 그 글과 sha256 을 `page.script` 와 `page.hash` 로 함께 줍니다. 코어가 sha256 을 다시 재어 CSP 에 더합니다. 지금은 HTML 디자인과 HTML 슬라이드 플러그인이 이렇게 합니다(032 30절 15번).
 
 **선택 함수 `readContent`**
 
@@ -691,6 +691,7 @@ return { ok: true, mediaType: 'text/html; charset=utf-8', fileName: `${title}.ht
 - `htmlText(value)` 는 마크업과 속성 값에 맞게 바꿔 적고, `htmlJson(value)` 은 `<script>` 칸 안에서도 안전한 JSON 을 쓰고, `htmlComment(value)` 는 HTML 주석을 끝낼 수 없는 글을 씁니다.
 - 정책은 `default-src 'none'` 이고, 스크립트는 hash 로만, 스타일은 페이지 안에 적은 것만, 그림은 `data:` 에서만 받으며, 연결과 양식과 기준 주소는 막습니다. 부분이나 페이지는 `csp` 로 `img-src`, `media-src`, `font-src` 에 `data:` 와 `blob:` 만 더할 수 있습니다. 예: `csp: { 'media-src': ['blob:'] }`.
 - `htmlPart` 와 `htmlPage` 는 규칙을 깨는 것을 거절합니다. `content` 나 페이지의 글에 든 `<script`, 고정 스크립트에 든 `</script`, `<script`, `<!--`, sha256 이 아닌 hash, 같은 플러그인 id 의 서로 다른 스크립트, 그리고 `csp` 의 다른 지시입니다. 플러그인의 CSS 는 `[data-aic-part="your.plugin"]` 아래로 좁혀 써서 다른 부분에 닿지 않게 합니다.
+- `htmlPage` 는 `script` 와 `hash` 로 쪽 자신의 고정 스크립트 하나(빌드 때 만든 것)를 받습니다. 부분의 스크립트 뒤에 들어가고 CSP 가 그 sha256 도 허락합니다. 둘은 함께 주고, 위의 고정 스크립트와 같은 규칙으로 거절합니다.
 
 **빌드 쪽.** logic 에는 hash 함수가 없으므로(3.2절) `build.mjs` 가 스크립트와 그 sha256 을 만들어 logic 이 import 하는 소스 파일에 적습니다. 스크립트는 내 파일들의 표시 줄 사이 글을 차례로 이은 것이고, 함수 하나로 감싸여 있어 같은 페이지에 든 다른 플러그인의 이름과 부딪치지 않습니다. 마지막 줄은 내 부분들을 켜는 문장입니다.
 
@@ -731,6 +732,8 @@ function yourViewerStart(part, win) {
 `htmlViewZoom` 이 공통 보기를 더합니다. 휠은 커서 아래 점을 두고 확대하고, 두 손가락은 확대하고, 끌면 옮깁니다(5 픽셀보다 덜 움직인 누르기는 클릭입니다). `+`, `-`, 맞춤은 가운데를 두고 바꿉니다. 배율은 0.2 에서 4 사이이고(`zoomMin`, `zoomMax`), 맞춤은 1 배보다 키우지 않습니다(`fitMax`). 창 크기가 바뀌면, 사람이 옮기지 않았을 때만 다시 맞춥니다. 무대에 `<svg>` 가 있으면 그 `viewBox` 를 바꾸고, `<svg>` 가 없고 `<img>` 가 있으면 CSS transform 으로 그림을 움직입니다. 돌려주는 것은 `{ stage, fit, show, zoomAt, zoomBy, size, get, set }` 이고, 다시 그린 뒤 한 점을 같은 자리에 두려면 `get` 과 `set` 을 씁니다. `htmlViewParts` 는 내 플러그인의 부분을 하나씩 한 번만 켜고, 한 부분의 오류는 콘솔에 적고 다른 부분은 계속 켭니다. 내 스크립트 안에서는 `htmlView...`, `htmlText`, `HV_` 로 시작하는 이름을 내 것으로 쓰지 않습니다.
 
 **페이지 안의 부분.** 부분 둘레에 글이 있는 페이지는 그대로 내려가야 합니다. 그래서 부분은 사람이 그 안을 클릭하거나 누른 뒤, 또는 Ctrl(맥에서는 Command)을 누르고 있는 동안에만 휠을 받습니다. 마우스가 부분 밖으로 나가거나 사람이 밖을 누르면 휠은 다시 페이지로 갑니다. 터치 화면에서는 사람이 부분을 누르기 전까지 한 손가락은 페이지를 내리고 두 손가락은 브라우저처럼 페이지를 확대합니다. 누른 뒤에는 밖을 누를 때까지 그림을 옮기고 확대합니다. 부분의 높이는 멈춘 그림의 높이와 같되, 200 픽셀보다 작지 않고 창 높이의 80% 보다 크지 않습니다. 창 전체를 쓰는 부분은 처음부터 휠을 받습니다.
+
+**줄어든 곳과 숨긴 곳의 부분.** 부분이 CSS transform 으로 줄거나 커진 곳(예: 창에 맞춰 줄어드는 1920×1080 슬라이드)에 있어도 휠, 끌기, 두 손가락, 클릭을 무대의 픽셀로 바꿔 잽니다. 끌기와 클릭을 가르는 5 픽셀은 화면의 픽셀입니다. 숨긴 곳(`display: none`)에서 켠 부분은 크기가 없어 멈춘 그림의 높이를 잴 수 없습니다. 그래서 처음 보일 때(IntersectionObserver, 또는 문서의 `aic-view-shown` 이벤트) 높이를 정하고 맞춥니다. 숨은 동안 무대의 크기가 바뀌었으면 다시 보일 때 다시 맞추고, 사람이 옮긴 뒤면 배율을 둡니다. 부분을 보이게 하는 쪽의 스크립트가 보인 바로 뒤에 `document.dispatchEvent(new Event('aic-view-shown'))` 를 보내면 그리기 전에 맞춰집니다.
 
 **그림만 있는 부분.** SVG 처럼 그림만 있는 화면을 위해 `html-picture.js` 가 이미 만든 부분을 줍니다. 도구 줄과 규칙은 같습니다. 그림은 `<img>` 안에 넣으므로, SVG 라도 스크립트를 돌리지 않고 다른 파일을 불러오지 않습니다.
 
