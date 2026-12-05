@@ -48,7 +48,7 @@ import {
 } from './values.ts';
 
 export const PACKAGE_ID = 'aic.sfx';
-export const VERSION = '0.1.3';
+export const VERSION = '0.2.0';
 /** 플러그인 이름. manifest 의 title 과 같다. */
 export const TITLE = 'Sound Effects';
 export const SELECTION_FORMAT = 'aic.sfx/selection-1';

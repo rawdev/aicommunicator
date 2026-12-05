@@ -108,7 +108,7 @@ test('출력 html: 이름의 </script>, <!--, 따옴표, 줄 나눔 글자가 �
   assert.deepEqual(names.slice(5), ['&lt;/script&gt;', '&lt;/SCRIPT &gt;', '&lt;!--', '&lt;script&gt;alert(1)&lt;/script&gt;', `&quot;'&amp;`, `a${LS}b${PS}c`]);
   // 출처 주석에 -- 가 남지 않는다
   const other = callExtra('renderOutput', [s, { format: 'html', revision: 'h3--->x' }]).content as string;
-  assert.ok(other.includes('<!-- aic.sfx 0.1.3; revision h3- - -&gt;x -->'), other.slice(0, 600));
+  assert.ok(other.includes('<!-- aic.sfx 0.2.0; revision h3- - -&gt;x -->'), other.slice(0, 600));
   assert.equal(count(other, /-->/g), 1);
 });
 
