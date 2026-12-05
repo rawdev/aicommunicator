@@ -4,6 +4,8 @@ dist/
 data/
 *.sqlite
 *.sqlite-*
+# shared AIC works, made with aic export (design/README.md)
+!design/*.sqlite
 
 # personal tool settings (kept out of the public repository)
 .mcp.json
