@@ -423,7 +423,7 @@ interface SelectionCandidates { candidates: Array<{ id: string; label: string; w
 이 함수들은 선택입니다. 코어는 부르기 전에 함수가 있는지 확인합니다.
 
 - `describeSelection(state, { selection, redrawn, current })`: 화면이 `shareSelection` 으로 가리킨 곳(`payload`)을 AI 가 읽을 글로 바꿉니다. `{ text, targets, gone }` 을 돌려줍니다. 화면이 `setPick`(4.4절)으로 알리기만 한 선택도 같은 함수로 설명합니다(`redrawn` 은 `null`). 이 함수가 없으면 AI 는 코어가 가리킨 record 목록과 사람의 말만 봅니다.
-- `renderOutput(state, { format, revision })`: 작업의 상태를 파일 하나로 바꿉니다. 형식은 `"html"` 과 `"svg"` 입니다. 플러그인이 만들지 않는 형식이면 `UNSUPPORTED_CAPABILITY` 로 거절합니다. 코어는 빈 상태로 svg 를 한 번 요청해 보고 svg 를 만드는지 알아내므로, 형식을 먼저 확인하고 다른 일보다 먼저 거절합니다. `{ ok: true, mediaType, fileName, content }` 를 돌려줍니다. 이 함수가 있으면 화면의 `capabilities().output` 에 `["html", "svg"]` 가 나오고 `saveOutput` 을 쓸 수 있습니다.
+- `renderOutput(state, { format, revision })`: 작업의 상태를 파일 하나로 바꿉니다. 형식은 `"html"` 과 `"svg"` 입니다. 플러그인이 만들지 않는 형식이면 `UNSUPPORTED_CAPABILITY` 로 거절합니다. 코어는 빈 상태로 svg 를 한 번 요청해 보고 svg 를 만드는지 알아내므로, 형식을 먼저 확인하고 다른 일보다 먼저 거절합니다. `{ ok: true, mediaType, fileName, content }` 를 돌려줍니다. 이 함수가 있으면 화면의 `capabilities().output` 에 `["html", "svg"]` 가 나오고 `saveOutput` 을 쓸 수 있습니다. `"html"` 에 쓰는 공통 부분은 3.11절에 있습니다.
 - **보기(`view`).** AI 는 전체보다 작은 것을 보려고 `read_image` 에 `view`(JSON 객체)를 넘깁니다. 부분 하나, 순간 하나, 가지 하나 같은 것이며, 필드의 뜻은 플러그인이 정합니다. 코어는 그 객체를 그대로 `renderOutput(state, { format, revision, view })` 에 넘깁니다. `view` 가 없으면 플러그인은 전과 같이 전체를 만듭니다. 플러그인 화면도 같은 `view` 를 `saveOutput` 에 넘겨 그 보기를 파일로 저장할 수 있습니다(예: 재생 순서마다 움직이는 SVG 하나). 코어는 `"png"` 에서도 같은 방식으로 확인하고 같은 방식으로 넘깁니다. `view` 를 받으면 그 보기를 구별하는 `fileName` 을 돌려주는 것이 좋습니다(예: "intro" 라는 재생 순서라면 `map-intro.svg`). 코어는 이름에 아무것도 덧붙이지 않습니다. `"png"` 이면 코어가 svg 의 `fileName` 을 가져와 픽셀 크기만 덧붙입니다(`map-intro-1200x800.png`).
   - 보기를 받으려면 `describe()` 의 `views` 에 선언합니다. 선언하지 않으면 코어가 `view` 를 거절하고 플러그인에 넘기지 않습니다. AI 는 `describe_document` 에서 이 목록을 읽고 쓰므로, `summary`, `input` 설명, `example` 은 AI 가 그대로 베껴 쓸 수 있게 씁니다.
   - 그 보기의 SVG 를 만듭니다. 부분 하나라면 `viewBox`, `width`, `height` 를 그 부분에 맞춥니다. 코어는 `size`(가장 긴 변)에 맞춰 그림을 그리므로 부분이 더 자세하게 보입니다.
@@ -625,6 +625,110 @@ interface SequenceDraw {
 **결과.** SVG 에는 스크립트가 없고 코어의 SVG 검사를 통과합니다. SMIL(`<animate>`, `<animateTransform>`, `<set>`)로 움직이므로 `<img>` 안에서 재생되고, `loop` 이면 되풀이됩니다. 모든 속성은 마지막 그림의 값을 가지므로, 움직임을 재생하지 않는 프로그램(코어의 PNG 결과물, 인쇄)은 빈 그림이 아니라 완성된 그림을 보입니다. 한 번도 보이지 않는 노드와 선은 뺍니다. 모듈은 `aicsq-` 로 시작하는 클래스 이름만 더하고, 내 id 를 `data-node` 와 `data-edge` 속성에 넣습니다. 슬라이드처럼 SVG 를 처음부터 다시 보이는 화면은 `<img>` 나 그 `src` 를 바꿉니다.
 
 **크기와 시간.** 노드 300개와 단계 100개이면 SVG 는 약 0.8MB 이고, `animatedSvg` 는 logic 실행기에서 약 0.5초가 걸립니다(한도는 2초, 3.2절). `draw` 가 돌려주는 것에 스크립트, 이벤트 속성, `<foreignObject>` 를 넣지 않습니다. 모듈이 거절합니다.
+
+### 3.11 혼자 열리는 HTML 파일(공용 모듈)
+
+`renderOutput` 의 형식 `"html"` 은 파일 하나를 돌려줍니다. 사람은 인터넷이 없어도 그 파일을 브라우저에서 열어 확대하고 옮길 수 있고, 플러그인이 넣으면 접을 수도 있습니다. 공용 모듈은 이런 파일마다 필요한 부분을 주므로, 플러그인은 자기 그림만 더하면 됩니다. 나중에는 코어가 여러 화면을 한 페이지에 엮을 예정이고, 같은 부분이 그때도 쓰이도록 만들어져 있습니다.
+
+**규칙.** 파일 안에서 실행되는 스크립트는 빌드할 때 정한 고정 코드입니다. 작업의 글은 바꿔 적은 마크업이나 부분의 JSON 데이터 칸에만 들어가고, 스크립트에는 절대 들어가지 않습니다.
+
+**파일이 있는 곳.** AIC 소스에서는 `packages/plugin-sdk/src/` 에 있고, 소스 안의 플러그인은 아래 이름으로 import 합니다.
+
+| import | 파일 | 도는 곳 |
+| --- | --- | --- |
+| `@aic/plugin-sdk/html-page` | `html-page.js`(형식은 `html-page.d.ts`) | logic(페이지 만들기)과, `// htmlview:begin` 과 `// htmlview:end` 사이는 브라우저(확대와 옮기기) |
+| `@aic/plugin-sdk/html-script` | `html-script.js` | node 에서만 돕니다. `build.mjs` 와 시험에서 고정 스크립트와 그 sha256 을 만듭니다 |
+| `@aic/plugin-sdk/html-picture` | `html-picture.js` | 그림만 있는 플러그인을 위한 이미 만든 부분(아래) |
+
+`html-page.js` 에는 import 가 없으므로, 소스 밖의 플러그인은 이 파일과 `html-script.js` 를 자기 폴더에 복사해 씁니다.
+
+**페이지의 모양.** 페이지에는 글과 부분이 놓입니다. 부분 하나가 화면 하나입니다.
+
+```html
+<section data-aic-part="your.plugin" aria-label="...">
+<div data-aic-bar role="toolbar" aria-label="..." hidden> <button data-aic-act="zoom-in">... </div>
+<div data-aic-stage> 멈춘 그림, 예를 들어 <svg> </div>
+<script type="application/json" data-aic-data>{ ... }</script>
+</section>
+```
+
+정해진 id 가 없으므로 같은 플러그인의 부분 여럿이 한 페이지에 놓일 수 있습니다. 멈춘 그림은 스크립트가 돌지 않는 곳(예: 메일 미리보기)에서도 보이고, 그때 도구 줄은 숨은 채로 있습니다. 플러그인마다 스크립트와 CSS 는 페이지에 한 번만 들어가고, 페이지의 Content-Security-Policy 는 페이지에 든 스크립트마다 그 sha256 을 적습니다.
+
+**logic 쪽.** `htmlPart` 로 부분을 만들고 `htmlPage` 로 페이지를 만듭니다.
+
+```js
+import { htmlPage, htmlPart, htmlText } from '@aic/plugin-sdk/html-page';
+import { HTML_SCRIPT, HTML_SCRIPT_SHA256 } from './viewer-source.js';   // build.mjs 가 만듭니다(아래)
+
+const part = htmlPart({
+  plugin: 'your.plugin',
+  label: `Board: ${title}`,                 // 모듈이 바꿔 적습니다
+  buttons: [{ act: 'fold', label: 'Fold all', icon: 'M7 4l5 5 5-5' }],  // +, -, 맞춤 뒤에 놓입니다
+  content: svgText,                         // 멈춘 그림. 그 안의 작업 글은 htmlText 로 바꿔 적습니다
+  data: { items },                          // 어떤 JSON 이든 됩니다. 데이터 칸에 맞게 바꿔 적습니다
+  css: '[data-aic-part="your.plugin"] .item { fill: #fff; }',
+  script: HTML_SCRIPT,
+  hash: HTML_SCRIPT_SHA256,
+});
+return { ok: true, mediaType: 'text/html; charset=utf-8', fileName: `${title}.html`,
+  content: htmlPage({ title, meta: 'your.plugin 1.0.0', fill: true, body: [part] }) };
+```
+
+- `fill: true` 는 부분 하나가 창 전체를 쓰게 합니다. 화면 하나를 저장한 파일에 맞습니다. 빼면 부분은 페이지의 글 사이에 놓입니다.
+- `htmlText(value)` 는 마크업과 속성 값에 맞게 바꿔 적고, `htmlJson(value)` 은 `<script>` 칸 안에서도 안전한 JSON 을 쓰고, `htmlComment(value)` 는 HTML 주석을 끝낼 수 없는 글을 씁니다.
+- 정책은 `default-src 'none'` 이고, 스크립트는 hash 로만, 스타일은 페이지 안에 적은 것만, 그림은 `data:` 에서만 받으며, 연결과 양식과 기준 주소는 막습니다. 부분이나 페이지는 `csp` 로 `img-src`, `media-src`, `font-src` 에 `data:` 와 `blob:` 만 더할 수 있습니다. 예: `csp: { 'media-src': ['blob:'] }`.
+- `htmlPart` 와 `htmlPage` 는 규칙을 깨는 것을 거절합니다. `content` 나 페이지의 글에 든 `<script`, 고정 스크립트에 든 `</script`, `<script`, `<!--`, sha256 이 아닌 hash, 같은 플러그인 id 의 서로 다른 스크립트, 그리고 `csp` 의 다른 지시입니다. 플러그인의 CSS 는 `[data-aic-part="your.plugin"]` 아래로 좁혀 써서 다른 부분에 닿지 않게 합니다.
+
+**빌드 쪽.** logic 에는 hash 함수가 없으므로(3.2절) `build.mjs` 가 스크립트와 그 sha256 을 만들어 logic 이 import 하는 소스 파일에 적습니다. 스크립트는 내 파일들의 표시 줄 사이 글을 차례로 이은 것이고, 함수 하나로 감싸여 있어 같은 페이지에 든 다른 플러그인의 이름과 부딪치지 않습니다. 마지막 줄은 내 부분들을 켜는 문장입니다.
+
+```js
+// build.mjs. logic 을 묶기 전에 둡니다
+import { fileURLToPath } from 'node:url';
+import { writeHtmlScript } from '@aic/plugin-sdk/html-script';
+writeHtmlScript('src/viewer-source.js', {
+  parts: [
+    { file: fileURLToPath(import.meta.resolve('@aic/plugin-sdk/html-page')), region: 'htmlview' },
+    { file: 'src/viewer.js', region: 'viewer' },   // 내 보기. // viewer:begin 과 // viewer:end 사이
+  ],
+  start: "htmlViewParts(document, window, 'your.plugin', yourViewerStart);",
+});
+```
+
+`writeHtmlScript` 는 글이 바뀐 때만 쓰고 시각을 넣지 않으므로, 같은 원본이면 같은 파일이 나옵니다. 시험에서는 같은 목록으로 `makeHtmlScript` 를 불러 그 `source` 를 파일과 견줍니다. 그러면 빌드를 잊었을 때 시험이 실패합니다.
+
+**브라우저 쪽.** 내 표시 줄 사이의 보기는 부분 하나를 켜는 함수입니다.
+
+```js
+// viewer:begin
+function yourViewerStart(part, win) {
+  const data = htmlViewData(part);              // JSON 데이터 칸. 없거나 틀리면 null
+  if (!data) return;                            // 멈춘 그림이 그대로 남습니다
+  const zoom = htmlViewZoom(part, win, {
+    content: () => ({ width: data.width, height: data.height }),   // 그림 단위로 적은 그림의 네모
+    onClick: (ev) => { /* 끌지 않은 누르기 */ },
+  });
+  if (!zoom) return;
+  const fold = htmlViewButton(part, 'fold');    // 내 도구 줄 버튼. act 로 찾습니다
+  // zoom.stage 안에 그린 뒤에
+  zoom.fit();
+}
+// viewer:end
+```
+
+`htmlViewZoom` 이 공통 보기를 더합니다. 휠은 커서 아래 점을 두고 확대하고, 두 손가락은 확대하고, 끌면 옮깁니다(5 픽셀보다 덜 움직인 누르기는 클릭입니다). `+`, `-`, 맞춤은 가운데를 두고 바꿉니다. 배율은 0.2 에서 4 사이이고(`zoomMin`, `zoomMax`), 맞춤은 1 배보다 키우지 않습니다(`fitMax`). 창 크기가 바뀌면, 사람이 옮기지 않았을 때만 다시 맞춥니다. 무대에 `<svg>` 가 있으면 그 `viewBox` 를 바꾸고, `<svg>` 가 없고 `<img>` 가 있으면 CSS transform 으로 그림을 움직입니다. 돌려주는 것은 `{ stage, fit, show, zoomAt, zoomBy, size, get, set }` 이고, 다시 그린 뒤 한 점을 같은 자리에 두려면 `get` 과 `set` 을 씁니다. `htmlViewParts` 는 내 플러그인의 부분을 하나씩 한 번만 켜고, 한 부분의 오류는 콘솔에 적고 다른 부분은 계속 켭니다. 내 스크립트 안에서는 `htmlView...`, `htmlText`, `HV_` 로 시작하는 이름을 내 것으로 쓰지 않습니다.
+
+**페이지 안의 부분.** 부분 둘레에 글이 있는 페이지는 그대로 내려가야 합니다. 그래서 부분은 사람이 그 안을 클릭하거나 누른 뒤, 또는 Ctrl(맥에서는 Command)을 누르고 있는 동안에만 휠을 받습니다. 마우스가 부분 밖으로 나가거나 사람이 밖을 누르면 휠은 다시 페이지로 갑니다. 터치 화면에서는 사람이 부분을 누르기 전까지 한 손가락은 페이지를 내리고 두 손가락은 브라우저처럼 페이지를 확대합니다. 누른 뒤에는 밖을 누를 때까지 그림을 옮기고 확대합니다. 부분의 높이는 멈춘 그림의 높이와 같되, 200 픽셀보다 작지 않고 창 높이의 80% 보다 크지 않습니다. 창 전체를 쓰는 부분은 처음부터 휠을 받습니다.
+
+**그림만 있는 부분.** SVG 처럼 그림만 있는 화면을 위해 `html-picture.js` 가 이미 만든 부분을 줍니다. 도구 줄과 규칙은 같습니다. 그림은 `<img>` 안에 넣으므로, SVG 라도 스크립트를 돌리지 않고 다른 파일을 불러오지 않습니다.
+
+```js
+import { htmlPage } from '@aic/plugin-sdk/html-page';
+import { htmlPicturePart } from '@aic/plugin-sdk/html-picture';
+const part = htmlPicturePart({ src: `data:image/svg+xml;base64,${base64}`, width: 800, height: 600, title: 'Plan' });
+const html = htmlPage({ title: 'Plan', fill: true, body: [part] });
+```
+
+`src` 는 svg, png, jpeg, gif, webp 그림의 base64 `data:` 주소여야 하고, `width` 와 `height` 는 CSS 픽셀로 적은 그림의 크기입니다. 이 부분의 플러그인 이름은 `aic.picture` 이고, 고정 스크립트와 sha256 은 `HTML_PICTURE_SCRIPT` 와 `HTML_PICTURE_SCRIPT_SHA256` 으로도 내보냅니다.
 
 ## 4. 화면 계약
 
@@ -1326,19 +1430,23 @@ AI 에게 플러그인의 일 밖의 것을 시키려는 지시를 찾습니다.
 ### 10.4 패키지를 읽는 방법
 
 - `manifest.json` 부터 읽습니다. logic 파일, 화면 파일, 설명서, 샘플의 이름이 거기 있습니다.
-- logic 파일은 스크립트 하나입니다(3.1절). esbuild 로 빌드했다면 플러그인 SDK 같은 공용 코드의 사본도 들어 있습니다. esbuild 는 소스 파일마다 시작 부분에 소스 경로를 담은 주석을 씁니다. 예를 들어 공식 마인드맵 플러그인(`aic.mindmap`)의 `dist/logic.js` 에는 다음 줄이 이 순서로 있습니다.
+- logic 파일은 스크립트 하나입니다(3.1절). esbuild 로 빌드했다면 플러그인 SDK 같은 공용 코드의 사본도 들어 있습니다. esbuild 는 소스 파일마다 시작 부분에 소스 경로를 담은 주석을 씁니다. 경로는 빌드한 폴더에서 본 것입니다. 예를 들어 공식 마인드맵 플러그인(`aic.mindmap`)의 `dist/logic.js` 에는 다음 줄이 이 순서로 있습니다.
 
   ```text
-    // packages/plugin-sdk/src/index.ts
-    // packages/plugin-sdk/src/sequence.js
-    // packages/plugin-mindmap/src/layout.js
-    // packages/plugin-mindmap/src/logic.ts
+    // ../plugin-sdk/src/index.ts
+    // ../plugin-sdk/src/sequence.js
+    // src/layout.js
+    // ../plugin-sdk/src/html-page.js
+    // src/viewer.js
+    // src/viewer-source.js
+    // src/logic.ts
   ```
 
   플러그인 자신의 코드는 보통 마지막에 있고, 파일은 `globalThis.__aicPlugin = ...` 으로 끝납니다. 이 주석 줄을 찾아 각 부분이 어디서 시작하는지 보고, 플러그인 자신의 부분은 모두 읽습니다. AIC 소스 밖에서 빌드한 플러그인은 자기 경로를 보이고, 묶지 않은 플러그인에는 이런 줄이 없습니다.
 - **표시는 보통 주석입니다.** 만든 사람의 빌드가 썼고, 누구나 꾸며 낼 수 있습니다. SDK 이름을 단 표시 아래의 코드라고 해서 그 표시 때문에 안전한 것은 아닙니다. 공용 부분도 빠르게 읽거나, 베꼈다고 말하는 파일과 견주어 봅니다.
 - 일부러 읽기 어렵게 만든 코드를 찾습니다. 긴 인코딩된 문자열, `eval`, `new Function`, `atob`, 문자 코드로 만든 글입니다. 이것들은 logic 과 화면에서 코드가 하는 일을 숨깁니다.
 - `ui/index.html` 은 `<script>` 와 `<style>` 을 안에 담은 화면 전체입니다. 어떤 공식 플러그인은 `// layout:begin` 과 `// layout:end` 같은 표시 주석 사이에 공용 코드를 복사해 넣습니다. 같은 주의가 적용됩니다. 그 사이에 있는 것을 읽습니다.
+- HTML 파일을 만드는 플러그인(3.11절)은 파일의 스크립트를 긴 문자열 하나로 담고 있습니다. 흔히 `HTML_SCRIPT` 이고 그 옆에 sha256 이 있습니다. 누군가 파일을 열면 이 문자열이 돕니다. 화면처럼 읽고, logic 이 작업의 글을 바꿔 적은 마크업이나 JSON 데이터 칸에만 넣고 스크립트에는 넣지 않는지 확인합니다.
 - 설명서, 샘플, `README.md` 는 AI 와 사람이 읽는 글입니다. 10.3절의 3번 항목과 같이 확인합니다.
 
 ### 10.5 보고하는 방법

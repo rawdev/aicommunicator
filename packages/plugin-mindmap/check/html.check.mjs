@@ -4,6 +4,7 @@
 // 코어는 이 프로세스 안에서 메모리 안의 SQLite 로 켠다(4320 서버와 data/ 는 쓰지 않는다. 포트는 AIC_PORT, 기본 4496).
 // 그림은 AI 가 코어의 Engine 으로 만든다. 사람의 저장은 실제 호스트 화면의 [Save as HTML] 을 눌러 하고, AI 의 저장은 save_output 이 부르는
 // ConceptScreens.saveOutputByAi 를 직접 부른다. 파일은 file:// 로 연다. Edge 나 Chrome 이 필요하다(AIC_BROWSER). 화면 사진은 AIC_SHOTS 의 폴더에 남긴다.
+// 마지막 단계는 SDK 의 htmlPage 로 마인드맵 부분 둘과 그림 부분 하나를 글 사이에 엮은 쪽을 만들어, 문서 안의 부분이 휠과 누르기를 받는 규칙을 본다.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -13,6 +14,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { AI_ID, Auth, Engine, HUMAN_ID, openStorage, PluginRunner, Reads } from '../../core/src/index.ts';
 import { startCoreServer } from '../../core/src/host/server.ts';
 import { ConceptScreens, safeFileName } from '../../core/src/concept/concept.ts';
+import { htmlPage } from '@aic/plugin-sdk/html-page';
+import { htmlPicturePart } from '@aic/plugin-sdk/html-picture';
+import { layoutMap } from '../src/layout.js';
+import { mmSvgFile, mmViewerPart } from '../src/viewer.js';
+import { HTML_SCRIPT, HTML_SCRIPT_SHA256 } from '../src/viewer-source.js';
 import '../src/load.ts';
 
 const pluginDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -241,12 +247,13 @@ await step('AI 의 save_output(format html)도 같은 파일을 보관하고, �
 
 // ---- 디스크의 파일을 연다 ----
 const fileUrl = screenFile ? pathToFileURL(screenFile).href : null;
-const view = () => main(`(() => { const v = document.querySelector('#mm-stage > svg').getAttribute('viewBox').split(' ').map(Number); return { x: v[0], y: v[1], w: v[2], h: v[3], k: innerWidth / v[2] }; })()`);
+const view = () => main(`(() => { const v = document.querySelector('[data-aic-stage] > svg').getAttribute('viewBox').split(' ').map(Number); return { x: v[0], y: v[1], w: v[2], h: v[3], k: innerWidth / v[2] }; })()`);
 const boxOf = (id) => main(`(() => { const g = document.querySelector('[data-node="${id}"]'); if (!g) return null; const r = g.querySelector('rect').getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height, cx: r.left + r.width / 2, cy: r.top + r.height / 2, expanded: g.getAttribute('aria-expanded') }; })()`);
-const drawn = () => main(`document.querySelectorAll('#mm-stage rect').length - 1`);
+const drawn = () => main(`document.querySelectorAll('[data-aic-stage] rect').length - 1`);
 const clickables = () => main(`[...document.querySelectorAll('[data-node]')].map((g) => g.getAttribute('data-node')).sort()`);
-const barButton = async (id) => {
-  const p = await main(`(() => { const r = document.getElementById(${JSON.stringify(id)}).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+// 도구 줄의 버튼은 data-aic-act(zoom-in, zoom-out, fit, fold, unfold)로 찾는다
+const barButton = async (act) => {
+  const p = await main(`(() => { const r = document.querySelector('[data-aic-act="${act}"]').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
   await clickAt(p);
 };
 const near = (a, b, what, d = 1) => assert.ok(Math.abs(a - b) <= d, `${what}: ${a} 와 ${b}`);
@@ -260,19 +267,19 @@ await step('파일을 file:// 로 열면 CSP 아래에서 고정 스크립트가
   problemsBefore = problems.length;
   requests.length = 0;
   await send('Page.navigate', { url: fileUrl });
-  await waitFor(() => main(`document.readyState === 'complete' && document.body.classList.contains('mm-live')`), '파일의 보기가 켜짐', 10000);
+  await waitFor(() => main(`document.readyState === 'complete' && document.body.classList.contains('aic-live')`), '파일의 보기가 켜짐', 10000);
   await sleep(300);
   assert.equal(await main(`document.title`), CENTER);
-  assert.equal(await main(`document.getElementById('mm-bar').hidden`), false);
+  assert.equal(await main(`document.querySelector('[data-aic-bar]').hidden`), false);
   assert.equal(await drawn(), nodeCount);
   assert.deepEqual(await clickables(), parentIds);
   assert.equal(await main(`document.querySelectorAll('[aria-expanded="false"]').length`), 0, '모두 편 채 시작한다');
   // 그림 전체가 창 안에 보인다
-  const all = await main(`[...document.querySelectorAll('#mm-stage rect')].slice(1).map((e) => e.getBoundingClientRect()).every((r) => r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight)`);
+  const all = await main(`[...document.querySelectorAll('[data-aic-stage] rect')].slice(1).map((e) => e.getBoundingClientRect()).every((r) => r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight)`);
   assert.equal(all, true);
   // 가운데 주제의 글은 바꿔 적은 그대로 글자로 보인다
   assert.equal(await main(`document.querySelector('[data-node="${ids.$c}"] text').textContent`), CENTER);
-  assert.equal(await main(`JSON.parse(document.getElementById('mm-data').textContent).nodes.find((n) => n.parent === null).title`), CENTER);
+  assert.equal(await main(`JSON.parse(document.querySelector('script[data-aic-data]').textContent).nodes.find((n) => n.parent === null).title`), CENTER);
   assert.equal(await main(`document.scripts.length`), 2);
   await shot('html-1-initial.png');
 });
@@ -290,7 +297,7 @@ await step('휠로 확대하면 커서 아래 노드가 그 자리에 남는다'
   near(a.cx, b.cx, '커서 아래 노드의 가로 자리', 2);
   near(a.cy, b.cy, '커서 아래 노드의 세로 자리', 2);
   await shot('html-2-wheel-zoom.png');
-  await barButton('mm-fit');
+  await barButton('fit');
   assert.deepEqual(await view(), fitView);
 });
 
@@ -319,17 +326,17 @@ await step('가지를 누르면 그 아래가 접혀 숨은 수를 적은 동그
 
 await step('[Fold all] 은 가운데를 뺀 모두를 접고 [Unfold all] 은 모두 편다. 가운데 주제는 같은 자리에 남는다', async () => {
   const c = await boxOf(ids.$c);
-  await barButton('mm-fold');
+  await barButton('fold');
   assert.equal(await drawn(), 4, '가운데와 첫 단계 가지 셋');
   assert.deepEqual(await main(`[...document.querySelectorAll('[aria-expanded="false"]')].map((g) => g.getAttribute('data-node')).sort()`), [ids.$a, ids.$b, ids.$e].sort());
   const c2 = await boxOf(ids.$c);
   near(c2.x, c.x, '가운데의 가로 자리');
   near(c2.y, c.y, '가운데의 세로 자리');
-  assert.equal(await main(`document.getElementById('mm-fold').disabled`), true);
+  assert.equal(await main(`document.querySelector('[data-aic-act="fold"]').disabled`), true);
   await shot('html-4-fold-all.png');
-  await barButton('mm-unfold');
+  await barButton('unfold');
   assert.equal(await drawn(), nodeCount);
-  assert.equal(await main(`document.getElementById('mm-unfold').disabled`), true);
+  assert.equal(await main(`document.querySelector('[data-aic-act="unfold"]').disabled`), true);
   await shot('html-5-unfold-all.png');
   // 가운데 주제를 접으면 가운데만 남는다
   const b = await boxOf(ids.$c);
@@ -337,23 +344,23 @@ await step('[Fold all] 은 가운데를 뺀 모두를 접고 [Unfold all] 은 �
   assert.equal(await drawn(), 1);
   assert.equal(await main(`document.querySelector('[data-node="${ids.$c}"] circle + text').textContent`), String(nodeCount - 1));
   await shot('html-6-center-folded.png');
-  await barButton('mm-unfold');
+  await barButton('unfold');
   assert.equal(await drawn(), nodeCount);
 });
 
 await step('+ 와 - 는 가운데를 두고 1.25 배씩 바꾸고, 맞춤은 처음 보기로 돌아가며, 끌면 옮기고 끈 뒤에는 접지 않는다', async () => {
-  await barButton('mm-fit');
+  await barButton('fit');
   const v0 = await view();
-  await barButton('mm-zoom-in');
+  await barButton('zoom-in');
   const v1 = await view();
   near(v1.k, v0.k * 1.25, '+', 1e-6);
   near(v1.x + v1.w / 2, v0.x + v0.w / 2, '+ 의 가운데', 1e-6);
-  await barButton('mm-zoom-in');
+  await barButton('zoom-in');
   await shot('html-7-zoom-in.png');
-  await barButton('mm-zoom-out');
-  await barButton('mm-zoom-out');
+  await barButton('zoom-out');
+  await barButton('zoom-out');
   near((await view()).k, v0.k, '-', 1e-6);
-  await barButton('mm-fit');
+  await barButton('fit');
   assert.deepEqual(await view(), v0);
   // 빈 곳을 끌면 그림이 옮겨진다
   const before = await boxOf(ids.$b);
@@ -365,8 +372,8 @@ await step('+ 와 - 는 가운데를 두고 1.25 배씩 바꾸고, 맞춤은 처
   const a = await boxOf(ids.$a);
   await dragPage({ x: a.cx, y: a.cy }, { x: a.cx + 60, y: a.cy + 30 });
   assert.equal((await boxOf(ids.$a)).expanded, 'true');
-  assert.equal(await main(`document.getElementById('mm-stage').classList.contains('mm-panning')`), false);
-  await barButton('mm-fit');
+  assert.equal(await main(`document.querySelector('[data-aic-stage]').classList.contains('aic-panning')`), false);
+  await barButton('fit');
 });
 
 await step('파일을 연 뒤 요청은 파일 하나뿐이고, CSP 가 막은 것도 콘솔 오류도 없다', async () => {
@@ -384,12 +391,142 @@ await step('스크립트가 돌지 않으면(메일 미리보기 같은 곳) 같
   await send('Page.navigate', { url: fileUrl });
   await waitFor(() => main(`document.readyState === 'complete'`), '파일을 다시 엶');
   await sleep(300);
-  assert.equal(await main(`document.body.classList.contains('mm-live')`), false);
-  assert.equal(await main(`getComputedStyle(document.getElementById('mm-bar')).display`), 'none');
+  assert.equal(await main(`document.body.classList.contains('aic-live')`), false);
+  assert.equal(await main(`getComputedStyle(document.querySelector('[data-aic-bar]')).display`), 'none');
   assert.equal(await drawn(), nodeCount);
   assert.equal(await main(`document.querySelectorAll('[data-node]').length`), 0, '멈춘 그림에는 누를 곳이 없다');
   await shot('html-8-no-script.png');
   await send('Emulation.setScriptExecutionDisabled', { value: false });
+});
+
+// ---- 여러 부분을 엮은 쪽 ----
+// 나중에 코어가 여러 화면을 한 쪽으로 엮는다. 그때의 모양을 SDK 의 htmlPage 로 미리 만들어 본다. 마인드맵 부분 둘(SDK 의 htmlPart),
+// 그림 부분 하나(SDK 의 htmlPicturePart, 마인드맵의 SVG 파일을 img 로), 그 사이의 글. 쪽이 창보다 길어 문서가 내려간다
+const parts = () => main(`[...document.querySelectorAll('[data-aic-part]')].map((p) => ({ plugin: p.getAttribute('data-aic-part'), h: p.getBoundingClientRect().height, bar: !p.querySelector('[data-aic-bar]').hidden, live: p.classList.contains('aic-live'), active: p.classList.contains('aic-active'), rects: p.querySelectorAll('[data-aic-stage] rect').length }))`);
+/** i 번째 부분을 창 가운데로 내리고 그 자리를 돌려준다. */
+const partBox = (i) => main(`(() => { const p = document.querySelectorAll('[data-aic-part]')[${i}]; p.scrollIntoView({ block: 'center' }); const r = p.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height, cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; })()`);
+/** i 번째 부분이 보는 곳. svg 는 viewBox, 그림은 img 의 transform 이다. */
+const partView = (i) => main(`(() => { const s = document.querySelectorAll('[data-aic-part]')[${i}].querySelector('[data-aic-stage]'); const svg = s.querySelector('svg'); return svg ? svg.getAttribute('viewBox') : s.querySelector('img').style.transform; })()`);
+const scrollY = () => main('scrollY');
+async function wheelAt(p, deltaY, modifiers = 0) {
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x, y: p.y, buttons: 0 });
+  await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: p.x, y: p.y, deltaX: 0, deltaY, modifiers });
+  await sleep(400);
+}
+const partButton = async (i, act) => {
+  const p = await main(`(() => { const r = document.querySelectorAll('[data-aic-part]')[${i}].querySelector('[data-aic-act="${act}"]').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+  await clickAt(p);
+};
+const scaleOf = (transform) => Number(/scale\(([\d.e+-]+)\)/.exec(transform)?.[1]);
+
+await step('여러 부분을 엮은 쪽(마인드맵 둘, 그림 하나, 글): 부분마다 켜지고, 누르기 전의 휠은 문서를 내리며, Ctrl 과 함께거나 누른 뒤에는 그 부분만 확대한다', async () => {
+  assert.ok(aiText, 'AI 가 저장한 파일이 있어야 한다');
+  const data = JSON.parse(/<script type="application\/json" data-aic-data>([^<]*)<\/script>/.exec(aiText)[1]);
+  const center = data.nodes.find((n) => n.parent === null);
+  const small = { nodes: data.nodes.filter((n) => n.parent === null || n.parent === center.id), links: [] };
+  const map = layoutMap(data.nodes, data.links, {});
+  const filler = (n) => `<p class="filler">${'Text between the parts. '.repeat(n)}</p>`;
+  const combined = htmlPage({
+    title: 'Combined page',
+    css: '.filler { margin: 16px 0; line-height: 1.6; } .tall { height: 900px; }',
+    body: [
+      '<h1>Combined page</h1>',
+      filler(60),
+      mmViewerPart({ title: CENTER, map, data, script: HTML_SCRIPT, hash: HTML_SCRIPT_SHA256 }),
+      filler(60),
+      htmlPicturePart({ src: `data:image/svg+xml;base64,${Buffer.from(mmSvgFile(map, 'check', false), 'utf8').toString('base64')}`, width: map.width, height: map.height, title: 'Picture of the map' }),
+      filler(60),
+      mmViewerPart({ title: 'Small map', map: layoutMap(small.nodes, [], {}), data: small, script: HTML_SCRIPT, hash: HTML_SCRIPT_SHA256 }),
+      '<div class="tall"></div>',
+    ],
+  });
+  const combinedFile = path.join(tmp, 'combined.html');
+  fs.writeFileSync(combinedFile, combined);
+  if (shots) { fs.writeFileSync(path.join(shots, 'combined.html'), combined); saved.push(path.join(shots, 'combined.html')); }
+  const combinedUrl = pathToFileURL(combinedFile).href;
+  const start = problems.length;
+  requests.length = 0;
+  await send('Page.navigate', { url: combinedUrl });
+  await waitFor(() => main(`document.readyState === 'complete' && document.querySelectorAll('[data-aic-part].aic-live').length === 3`), '세 부분이 켜짐', 10000);
+  await sleep(300);
+  // 실행되는 스크립트는 플러그인마다 하나(마인드맵, 그림), 데이터 칸은 마인드맵 부분마다 하나다. 쪽 전체는 바꾸지 않는다
+  assert.equal(await main(`[...document.scripts].filter((s) => !s.type).length`), 2);
+  assert.equal(await main(`document.querySelectorAll('script[data-aic-data]').length`), 2);
+  assert.equal(await main(`document.body.classList.contains('aic-live')`), false);
+  const first = await parts();
+  assert.deepEqual(first.map((p) => p.plugin), ['aic.mindmap', 'aic.picture', 'aic.mindmap']);
+  for (const p of first) {
+    assert.ok(p.h >= 200 && p.h <= 0.8 * H + 2, `부분의 높이 ${p.h}`);
+    assert.deepEqual([p.bar, p.live, p.active], [true, true, false]);
+  }
+  results.push(`알림: 엮은 쪽의 부분 높이 ${first.map((p) => Math.round(p.h)).join(', ')} 픽셀(창 높이 ${H})`);
+  const views = [await partView(0), await partView(1), await partView(2)];
+  // 그림 부분은 처음에 그림 전체가 무대 안에 보인다
+  assert.equal(await main(`(() => { const p = document.querySelectorAll('[data-aic-part]')[1]; p.scrollIntoView({ block: 'center' }); const s = p.querySelector('[data-aic-stage]').getBoundingClientRect(); const r = p.querySelector('img').getBoundingClientRect(); return r.left >= s.left - 1 && r.top >= s.top - 1 && r.right <= s.right + 1 && r.bottom <= s.bottom + 1 && r.width > 100; })()`), true, '그림 전체가 무대 안');
+  await shot('html-9-combined.png');
+
+  // 1. 누르기 전: 마인드맵 부분 위의 휠은 문서를 내리고 그림은 그대로다
+  let b = await partBox(0);
+  let y = await scrollY();
+  await wheelAt({ x: b.cx, y: b.cy }, 200);
+  assert.ok((await scrollY()) > y, `문서가 내려간다: ${y} 에서 ${await scrollY()}`);
+  assert.equal(await partView(0), views[0], '누르기 전의 휠은 확대하지 않는다');
+  // 2. Ctrl 과 함께면 그 부분만 확대하고 문서는 그대로다
+  b = await partBox(0);
+  y = await scrollY();
+  await wheelAt({ x: b.cx, y: b.cy }, -200, 2);
+  assert.notEqual(await partView(0), views[0], 'Ctrl 과 휠');
+  assert.equal(await scrollY(), y, 'Ctrl 과 휠은 문서를 내리지 않는다');
+  assert.equal(await main('visualViewport.scale'), 1, '브라우저의 쪽 확대도 일어나지 않는다');
+  await partButton(0, 'fit');
+  assert.equal(await partView(0), views[0]);
+  // 3. 부분의 빈 곳을 누르면 그 부분이 휠을 받는다
+  b = await partBox(0);
+  await clickAt({ x: b.x + 12, y: b.y + b.h - 12 });
+  assert.equal((await parts())[0].active, true, '누른 부분');
+  y = await scrollY();
+  await wheelAt({ x: b.cx, y: b.cy }, -200);
+  assert.notEqual(await partView(0), views[0], '누른 뒤의 휠');
+  assert.equal(await scrollY(), y, '누른 뒤의 휠은 문서를 내리지 않는다');
+  // 4. 마우스가 부분 밖으로 나가면 다시 문서가 휠을 받는다
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: b.cx, y: b.y - 30, buttons: 0 });
+  await sleep(150);
+  assert.equal((await parts())[0].active, false, '마우스가 나감');
+  const zoomed = await partView(0);
+  y = await scrollY();
+  await wheelAt({ x: b.cx, y: b.cy }, 200);
+  assert.ok((await scrollY()) > y, '나간 뒤 다시 들어와 굴린 휠은 문서를 내린다');
+  assert.equal(await partView(0), zoomed);
+  // 5. 그림 부분: 누른 뒤의 휠, + 와 맞춤은 img 의 transform 을 바꾼다. 다른 부분은 그대로다
+  b = await partBox(1);
+  await clickAt({ x: b.x + 12, y: b.y + b.h - 12 });
+  assert.deepEqual((await parts()).map((p) => p.active), [false, true, false], '그림 부분을 누르면 다른 부분은 놓는다');
+  y = await scrollY();
+  await wheelAt({ x: b.cx, y: b.cy }, -200);
+  const k1 = scaleOf(await partView(1));
+  assert.ok(k1 > scaleOf(views[1]), `그림의 휠 확대: ${views[1]} 에서 ${await partView(1)}`);
+  assert.equal(await scrollY(), y);
+  await partButton(1, 'zoom-in');
+  near(scaleOf(await partView(1)), k1 * 1.25, '그림의 +(브라우저가 transform 을 여섯 자리쯤으로 적는다)', 1e-4);
+  await shot('html-10-combined-picture-zoom.png');
+  await partButton(1, 'fit');
+  assert.equal(await partView(1), views[1], '그림의 맞춤');
+  // 6. 작은 지도의 가운데 주제를 눌러 접어도 첫 지도는 그대로다(두 부분의 노드 id 가 같아도 부분 안에서만 찾는다)
+  const c = await main(`(() => { const p = document.querySelectorAll('[data-aic-part]')[2]; p.scrollIntoView({ block: 'center' }); const r = p.querySelector('[data-node="${center.id}"] rect').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+  await clickAt(c);
+  const after = await parts();
+  assert.equal(after[2].rects, 2, '작은 지도는 가운데만 남는다(배경 네모와 가운데)');
+  assert.equal(after[0].rects, first[0].rects, '첫 지도는 그대로');
+  assert.equal(await main(`document.querySelectorAll('[data-aic-part]')[0].querySelector('[data-node="${center.id}"]').getAttribute('aria-expanded')`), 'true');
+  assert.equal(await partView(0), zoomed, '첫 지도의 보는 곳도 그대로');
+  await shot('html-11-combined-fold.png');
+  // 7. 요청은 파일과 그림의 data: 주소뿐이고, CSP 가 막은 것도 콘솔 오류도 없다
+  const other = requests.filter((u) => u !== combinedUrl && !u.startsWith('data:image/svg+xml;base64,'));
+  assert.deepEqual(other, [], `파일 밖의 요청: ${other.join(', ')}`);
+  const listen = await send('Page.createIsolatedWorld', { frameId: (await send('Page.getFrameTree')).frameTree.frame.id, worldName: 'listen' });
+  const r = await send('Runtime.evaluate', { expression: 'JSON.stringify(window.__violations || null)', contextId: listen.executionContextId, returnByValue: true });
+  assert.equal(r.result.value, '[]', 'CSP 위반');
+  assert.deepEqual(problems.slice(start), []);
 });
 
 for (const r of results) console.log(r);

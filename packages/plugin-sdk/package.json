@@ -4,6 +4,6 @@
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
-  "exports": { ".": "./src/index.ts", "./sequence": "./src/sequence.js" },
+  "exports": { ".": "./src/index.ts", "./sequence": "./src/sequence.js", "./html-page": "./src/html-page.js", "./html-picture": "./src/html-picture.js", "./html-script": "./src/html-script.js" },
   "dependencies": { "@aic/protocol": "*" }
 }

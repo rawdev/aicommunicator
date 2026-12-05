@@ -10,7 +10,8 @@ const names = fs
   .readdirSync(packages, { withFileTypes: true })
   .filter((e) => e.isDirectory() && e.name.startsWith('plugin-') && fs.existsSync(path.join(packages, e.name, 'build.mjs')))
   .map((e) => e.name)
-  .sort();
+  // plugin-sdk 를 먼저 빌드한다. 다른 플러그인이 SDK 가 만든 파일(html-picture-source.js)을 묶기 때문이다
+  .sort((a, b) => (a === 'plugin-sdk' ? -1 : b === 'plugin-sdk' ? 1 : a.localeCompare(b)));
 // aic plugin pack 과 publish 처럼 플러그인 폴더에서 따로 돌린다. esbuild 가 묶음에 적는 원본 경로 주석이 실행 폴더를
 // 기준으로 하므로, 같은 폴더에서 돌려야 사이트에 올린 묶음과 바이트가 같다(plugin-publish-status 가 견준다).
 for (const name of names) {

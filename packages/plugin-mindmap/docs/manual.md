@@ -265,7 +265,7 @@ In `sequence.add` and `sequence.update`, give `start`, `steps`, `loop` and `hold
 ## HTML file
 
 - [Save as HTML], or `save_output` with `format` "html", saves one HTML file to send or share. It opens by itself in a browser, from a disk, an e-mail attachment or without the internet, because the picture and a small viewer are inside the file.
-- It opens fully unfolded and looks the same as the SVG file. Whoever opens it zooms with the wheel, two fingers or the [Zoom in] and [Zoom out] icons, drags to move, and clicks a node, or presses Enter or Space on it, to fold or unfold the nodes under it. [Fold all] folds every branch except the center topic, [Unfold all] opens everything again, and [Fit to window] shows the whole picture. Folding does not change your mind map.
+- It opens fully unfolded and looks the same as the SVG file. Whoever opens it zooms with the wheel, two fingers or the [Zoom in] and [Zoom out] icons, drags to move, and clicks a node, or presses Enter or Space on it, to fold or unfold the nodes under it. [Fold all] folds every branch except the center topic, [Unfold all] opens everything again, and [Fit to view] shows the whole picture. Folding does not change your mind map.
 - The file holds the names of the nodes and the connecting lines and how they are placed. Stickers, playback sequences and recordings are not in it.
 - It takes no view. A playback sequence and a transparent background are only for the SVG file, so a view with `format` "html" is refused.
 - If the browser does not run the viewer (an e-mail preview, for example), the same picture shows as a still picture.

@@ -1,5 +1,6 @@
 // 혼자 열리는 HTML 파일(renderOutput 의 html, docs/ko/plugins/mindmap.md 8절)과 SVG 파일이 같이 쓰는 그리기(viewer.js).
 // 형식 고르기와 글 바꿔 적기는 실제 코어 엔진과 격리 실행기에서 보고, 보기는 파일에 든 고정 스크립트를 node:vm 의 가짜 문서에서 그대로 돌린다.
+// 쪽과 부분의 틀, 확대와 옮기기 자체는 SDK 의 html-page.test.ts 가 본다. 여기서는 마인드맵이 그것을 써서 전과 같이 도는지 본다.
 // 실제 브라우저에서 여는 확인은 check/html.check.mjs 가 한다(npm test 밖).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -7,13 +8,15 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { checkDeterministic, type StateSnapshot } from '@aic/plugin-sdk';
+import { htmlJson, htmlPage } from '@aic/plugin-sdk/html-page';
+import { makeHtmlScript } from '@aic/plugin-sdk/html-script';
 import { pluginSnapshot } from '../../core/src/index.ts';
 import { fail, ok, runner, world, type World } from '../../../tests/conformance/helpers.ts';
 import { layoutMap, type LayoutInputLink, type LayoutInputNode } from './layout.js';
 import { mindmap } from './load.ts';
 import { svgText, type ScreenData } from './logic.ts';
-import { mmMapSvg, mmViewerHtml, mmViewerJson, mmViewerScript } from './viewer.js';
-import { VIEWER_LAYOUT, VIEWER_REGION, VIEWER_SCRIPT, VIEWER_SCRIPT_SHA256 } from './viewer-source.js';
+import { MM_PART, mmMapSvg, mmViewerHtml, mmViewerPart } from './viewer.js';
+import { HTML_SCRIPT, HTML_SCRIPT_SHA256 } from './viewer-source.js';
 
 const VERSION = JSON.parse(fs.readFileSync(new URL('../manifest.json', import.meta.url), 'utf8')).version as string;
 const snap = (w: World): Promise<StateSnapshot> => w.tx(async (t) => pluginSnapshot(await w.engine.history.view(t, w.ai.participant)));
@@ -32,9 +35,12 @@ function between(text: string, start: string, end: string): string {
   assert.ok(b >= 0, `${end} 가 없다`);
   return text.slice(a + start.length, b);
 }
-const dataBlock = (html: string) => between(html, '<script type="application/json" id="mm-data">', '</script>');
+const DATA_OPEN = '<script type="application/json" data-aic-data>';
+const dataBlock = (html: string) => between(html, DATA_OPEN, '</script>');
+/** 쪽에 든 데이터 칸을 모두, 놓인 차례대로. */
+const dataBlocks = (html: string) => html.split(DATA_OPEN).slice(1).map((s) => s.slice(0, s.indexOf('</script>')));
 const scriptBlock = (html: string) => between(html, '\n<script>', '</script>\n</body>');
-const staticSvg = (html: string) => between(html, '<main id="mm-stage">\n', '\n</main>');
+const staticSvg = (html: string) => between(html, '<div data-aic-stage>\n', '\n</div>');
 const count = (text: string, re: RegExp) => (text.match(re) ?? []).length;
 
 async function sample(w: World) {
@@ -124,22 +130,24 @@ test('SVG 파일은 그리기를 HTML 파일과 나눈 뒤에도 글자 하나 �
 
 // --- 만든 파일이 원본과 같다 ---
 
-test('viewer-source.js 는 layout.js 와 viewer.js 의 표시 사이 글로 만든 것이고 sha256 이 맞다', () => {
-  const cut = (file: string, name: string) => {
-    const text = fs.readFileSync(new URL(file, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
-    const a = text.indexOf(`// ${name}:begin`);
-    const b = text.indexOf(`// ${name}:end`);
-    assert.ok(a >= 0 && b > a, `${file} 에 ${name} 표시가 없다`);
-    return text.slice(a, b);
-  };
+test('viewer-source.js 는 layout.js, SDK html-page.js, viewer.js 의 표시 사이 글로 지금 만든 것과 같고 sha256 이 맞다', () => {
+  // build.mjs 와 같은 목록이다
+  const made = makeHtmlScript({
+    parts: [
+      { file: new URL('./layout.js', import.meta.url), region: 'layout' },
+      { file: import.meta.resolve('@aic/plugin-sdk/html-page'), region: 'htmlview' },
+      { file: new URL('./viewer.js', import.meta.url), region: 'viewer' },
+    ],
+    start: `htmlViewParts(document, window, '${MM_PART}', mmViewerStart);`,
+  });
   const again = 'node packages/plugin-mindmap/build.mjs 로 viewer-source.js 를 다시 만든다';
-  assert.equal(VIEWER_LAYOUT, cut('./layout.js', 'layout'), again);
-  assert.equal(VIEWER_REGION, cut('./viewer.js', 'viewer'), again);
-  assert.ok(VIEWER_LAYOUT.includes('function layoutMap') && VIEWER_REGION.includes('function mmViewerStart'));
-  assert.equal(VIEWER_SCRIPT, mmViewerScript(VIEWER_LAYOUT, VIEWER_REGION));
-  assert.equal(sha256(VIEWER_SCRIPT), VIEWER_SCRIPT_SHA256, again);
+  assert.equal(fs.readFileSync(new URL('./viewer-source.js', import.meta.url), 'utf8'), made.source, again);
+  assert.equal(HTML_SCRIPT, made.script, again);
+  assert.equal(sha256(HTML_SCRIPT), HTML_SCRIPT_SHA256, again);
+  for (const name of ['function layoutMap', 'function htmlViewZoom', 'function htmlViewParts', 'function mmMapSvg', 'function mmViewerStart']) assert.ok(HTML_SCRIPT.includes(name), name);
+  assert.ok(HTML_SCRIPT.endsWith(`htmlViewParts(document, window, 'aic.mindmap', mmViewerStart);\n})();\n`));
   // 고정 스크립트는 HTML 의 script 를 끝내거나 읽기 상태를 바꾸는 글을 품지 않는다
-  assert.doesNotMatch(VIEWER_SCRIPT, /<\/script|<script|<!--/i);
+  assert.doesNotMatch(HTML_SCRIPT, /<\/script|<script|<!--/i);
 });
 
 // --- 형식 고르기 ---
@@ -161,6 +169,9 @@ test('형식 고르기: 기본은 전과 같은 svg, html 은 혼자 열리는 �
   assert.ok(html.content.includes(`<!-- aic.mindmap ${VERSION}; revision h3 -->`));
   assert.ok(html.content.includes('<title>새 소설의 세계</title>'));
   assert.ok(html.content.endsWith('</body>\n</html>\n'));
+  // 마인드맵 부분 하나가 창 전체를 쓰는 쪽이다(SDK 의 htmlPage, fill)
+  assert.ok(html.content.includes('<body class="aic-fill">\n<section data-aic-part="aic.mindmap" aria-label="Mind map: 새 소설의 세계">\n<div data-aic-bar role="toolbar" aria-label="Mind map view" hidden>\n'));
+  assert.deepEqual([...html.content.matchAll(/data-aic-act="([a-z-]+)"/g)].map((m) => m[1]), ['zoom-in', 'zoom-out', 'fit', 'fold', 'unfold']);
   // 처음 모습은 SVG 파일과 같은 모두 편 그림이다(이름공간과 주석만 없다)
   const { nodes, links } = await layoutInput(w);
   assert.equal(staticSvg(html.content), mmMapSvg(layoutMap(nodes, links, {})).trimEnd());
@@ -238,25 +249,25 @@ test('바꿔 적기: 작업의 글은 script 를 끝내거나 새 태그를 열�
   assert.ok(tagLike.lines.length > 1 && tagLike.lines[0] === '<iframe');
   for (const line of tagLike.lines) assert.ok(html.includes(`>${escape(line)}</tspan>`), line);
   // 실행되는 글은 빌드 때 정한 고정 스크립트와 바이트까지 같고, CSP 의 hash 가 그 sha256 이다
-  assert.equal(scriptBlock(html), VIEWER_SCRIPT);
-  assert.equal(sha256(scriptBlock(html)), VIEWER_SCRIPT_SHA256);
-  assert.ok(html.includes(`<meta http-equiv="Content-Security-Policy" content="${cspFor(VIEWER_SCRIPT_SHA256)}">`));
+  assert.equal(scriptBlock(html), HTML_SCRIPT);
+  assert.equal(sha256(scriptBlock(html)), HTML_SCRIPT_SHA256);
+  assert.ok(html.includes(`<meta http-equiv="Content-Security-Policy" content="${cspFor(HTML_SCRIPT_SHA256)}">`));
   assert.equal(count(html, /Content-Security-Policy/g), 1);
   // 작업의 글은 고정 스크립트에 들지 않는다
-  assert.ok(!VIEWER_SCRIPT.includes('Plan') && !VIEWER_SCRIPT.includes('alert'));
+  assert.ok(!HTML_SCRIPT.includes('Plan') && !HTML_SCRIPT.includes('alert'));
 });
 
 test('데이터 칸의 JSON: 위험한 글자를 \\u 꼴로 적고 JSON.parse 가 같은 값으로 읽는다', () => {
   const nasty = ['</script>', '</SCRIPT >', '<!--', '<script>alert(1)</script>', `"'&`, LS, PS, ']]>', '\\', String.fromCharCode(0), '가나다', '😀'];
   const value = { nodes: nasty.map((title, i) => ({ id: `n${i + 1}`, parent: i ? 'n1' : null, title, side: null, color: null })), links: [{ id: 'ln1', from: 'n2', to: 'n3', label: nasty.join(' ') }] };
-  const text = mmViewerJson(value);
+  const text = htmlJson(value);
   assert.doesNotMatch(text, new RegExp(`[<>&${LS}${PS}]`));
   assert.deepEqual(JSON.parse(text), value);
   const bs = String.fromCharCode(92);
   for (const code of ['003c', '003e', '0026', '2028', '2029']) assert.ok(text.includes(`${bs}u${code}`), code);
   // 같은 데이터를 담은 파일 전체도 script 와 주석의 수가 그대로다
   const m = layoutMap(value.nodes, value.links, {});
-  const html = mmViewerHtml({ title: nasty.join(' '), meta: 'aic.mindmap --x-- ---', map: m, data: value, script: VIEWER_SCRIPT, hash: VIEWER_SCRIPT_SHA256 });
+  const html = mmViewerHtml({ title: nasty.join(' '), meta: 'aic.mindmap --x-- ---', map: m, data: value, script: HTML_SCRIPT, hash: HTML_SCRIPT_SHA256 });
   assert.equal(count(html, /<script/gi), 2);
   assert.equal(count(html, /<!--/g), 1);
   assert.ok(html.includes('<!-- aic.mindmap - -x- - - - - -->'));
@@ -292,7 +303,7 @@ test('큰 그림도 1 MB 를 넘지 않는다: 노드 300 개와 연결선 10 �
   const links: LayoutInputLink[] = Array.from({ length: 10 }, (_, i) => ({ id: `ln${i + 1}`, from: `n${100 + i}`, to: `n${200 + i}`, label: `연결 ${i + 1}` }));
   const m = layoutMap(nodes, links, {});
   assert.equal(m.nodes.length, 300);
-  const html = mmViewerHtml({ title: nodes[0].title, meta: 'aic.mindmap', map: m, data: { nodes, links }, script: VIEWER_SCRIPT, hash: VIEWER_SCRIPT_SHA256 });
+  const html = mmViewerHtml({ title: nodes[0].title, meta: 'aic.mindmap', map: m, data: { nodes, links }, script: HTML_SCRIPT, hash: HTML_SCRIPT_SHA256 });
   assert.ok(Buffer.byteLength(html) < 1_000_000, `${Buffer.byteLength(html)} 바이트`);
 });
 
@@ -310,22 +321,42 @@ function listeners() {
   };
 }
 
+const classes = (set: Set<string>) => ({ add: (c: string) => void set.add(c), remove: (c: string) => void set.delete(c), contains: (c: string) => set.has(c) });
+const event = (o: Record<string, unknown>) => ({ ...o, prevented: false, preventDefault() {
+  this.prevented = true;
+} });
+
 /**
- * 파일의 고정 스크립트가 쓰는 만큼만 흉내 낸 문서. stage 의 innerHTML 에 쓴 글을 그대로 남기고, 그 글의 data-node 마다 누를 수 있는
- * 요소를 만든다. SVG 의 viewBox 를 받아 두어 화면의 어디에 무엇이 보이는지 계산한다. 창은 1000 x 700, 무대의 왼쪽 위는 (10, 20)이다.
+ * 쪽의 고정 스크립트가 쓰는 만큼만 흉내 낸 문서. 쪽의 부분(data-aic-part)마다 무대, 도구 줄, 데이터 칸을 가진 요소를 만든다. dataTexts 를
+ * 주면 그 글을 부분의 데이터 칸으로 쓴다(null 이면 칸이 없다). body 의 aic-fill 은 쪽의 글을 따른다. 고정 스크립트는 쪽에 든 그대로 한 번 돈다.
  */
-function openFile(html: string, dataText = dataBlock(html)) {
-  const script = scriptBlock(html);
-  assert.equal(script, VIEWER_SCRIPT);
-  const stageOn = listeners();
+function openPage(html: string, dataTexts: Array<string | null> = dataBlocks(html)) {
+  const scripts = html.split('\n<script>').slice(1).map((s) => s.slice(0, s.indexOf('</script>')));
+  assert.deepEqual(scripts, [HTML_SCRIPT], '실행되는 스크립트는 마인드맵의 고정 스크립트 하나다');
+  const plugins = [...html.matchAll(/<section data-aic-part="([^"]+)"/g)].map((m) => m[1]);
+  assert.equal(plugins.length, dataTexts.length);
+  const docOn = listeners();
   const winOn = listeners();
+  const errors: unknown[] = [];
+  const bodyClasses = new Set<string>(html.includes('<body class="aic-fill">') ? ['aic-fill'] : []);
+  const document: any = { body: { classList: classes(bodyClasses) }, addEventListener: docOn.add };
+  const parts = plugins.map((plugin, i) => fakePart(document, plugin, dataTexts[i]));
+  document.querySelectorAll = (s: string) => (s === '[data-aic-part]' ? parts.map((p) => p.root) : []);
+  const window = { addEventListener: winOn.add, console: { error: (e: unknown) => void errors.push(e) }, innerHeight: 800 };
+  vm.runInNewContext(scripts[0], { document, window }, { filename: 'mm-viewer.js' });
+  return { parts, bodyClasses, errors, docOn, resize: () => winOn.fire('resize', {}) };
+}
+
+/** 부분 하나의 가짜 요소들. 창은 1000 x 700, 무대의 왼쪽 위는 (10, 20)이다. */
+function fakePart(document: unknown, plugin: string, dataText: string | null) {
+  const stageOn = listeners();
+  const rootOn = listeners();
   const seen = { markup: '', writes: 0, viewBox: '', focused: null as string | null, focusOpts: null as unknown, captured: [] as number[] };
   let els: any[] = [];
   const nodeEl = (id: string) => {
     const el: any = { id, getAttribute: (n: string) => (n === 'data-node' ? id : null), closest: (s: string) => (s === '[data-node]' ? el : null), focus: (o: unknown) => ((seen.focused = id), (seen.focusOpts = o)) };
     return el;
   };
-  const classes = (set: Set<string>) => ({ add: (c: string) => void set.add(c), remove: (c: string) => void set.delete(c), contains: (c: string) => set.has(c) });
   const stageClasses = new Set<string>();
   const stage: any = {
     clientWidth: 1000,
@@ -346,25 +377,40 @@ function openFile(html: string, dataText = dataBlock(html)) {
     setPointerCapture: (id: number) => void seen.captured.push(id),
   };
   const buttons: Record<string, { disabled: boolean; addEventListener: (t: string, f: Handler) => void; click: () => void }> = {};
-  for (const id of ['mm-zoom-in', 'mm-zoom-out', 'mm-fit', 'mm-fold', 'mm-unfold']) {
+  for (const act of ['zoom-in', 'zoom-out', 'fit', 'fold', 'unfold']) {
     const on = listeners();
-    buttons[id] = { disabled: false, addEventListener: on.add, click: () => on.fire('click', {}) };
+    buttons[act] = { disabled: false, addEventListener: on.add, click: () => on.fire('click', {}) };
   }
   const bar = { hidden: true };
-  const bodyClasses = new Set<string>();
-  const elements: Record<string, unknown> = { 'mm-stage': stage, 'mm-bar': bar, 'mm-data': { textContent: dataText }, ...buttons };
-  const document = { getElementById: (id: string) => elements[id] ?? null, body: { classList: classes(bodyClasses) } };
-  const window = { addEventListener: winOn.add };
-  vm.runInNewContext(script, { document, window }, { filename: 'mm-viewer.js' });
-  const event = (o: Record<string, unknown>) => ({ ...o, prevented: false, preventDefault() {
-    this.prevented = true;
-  } });
+  const attrs = new Map([['data-aic-part', plugin]]);
+  const rootClasses = new Set<string>();
+  const style: Record<string, string> = {};
+  const root: any = {
+    ownerDocument: document,
+    getAttribute: (n: string) => attrs.get(n) ?? null,
+    hasAttribute: (n: string) => attrs.has(n),
+    setAttribute: (n: string, v: string) => void attrs.set(n, v),
+    classList: classes(rootClasses),
+    style: { setProperty: (n: string, v: string) => void (style[n] = v) },
+    addEventListener: rootOn.add,
+    contains: (t: unknown) => t === root || t === stage || els.includes(t) || Object.values(buttons).includes(t as never),
+    querySelector: (s: string) => {
+      if (s === 'script[data-aic-data]') return dataText === null ? null : { textContent: dataText };
+      if (s === '[data-aic-stage]') return stage;
+      if (s === '[data-aic-bar]') return bar;
+      const act = /^\[data-aic-act="([a-z-]+)"\]$/.exec(s);
+      return act ? (buttons[act[1]] ?? null) : null;
+    },
+  };
   return {
+    root,
+    rootClasses,
+    rootOn,
+    style,
     seen,
     stage,
     bar,
     buttons,
-    bodyClasses,
     stageClasses,
     stageOn,
     node: (id: string) => {
@@ -384,7 +430,6 @@ function openFile(html: string, dataText = dataBlock(html)) {
       return ev;
     },
     pointer: (type: string, pointerId: number, clientX: number, clientY: number) => stageOn.fire(type, { pointerId, clientX, clientY, button: 0 }),
-    resize: () => winOn.fire('resize', {}),
     /** 지금 보는 곳. k 는 배율, at 은 그림의 점이 무대의 어디에 보이는가. */
     view: () => {
       const [a, b, vw] = seen.viewBox.split(' ').map(Number);
@@ -392,6 +437,12 @@ function openFile(html: string, dataText = dataBlock(html)) {
       return { k, a, b, at: (x: number, y: number) => ({ x: (x - a) * k, y: (y - b) * k }) };
     },
   };
+}
+
+/** 마인드맵 하나만 담은 HTML 파일(창 전체를 쓰는 부분 하나)을 연다. 부분의 손잡이에 쪽의 것을 더해 돌려준다. */
+function openFile(html: string, dataText: string | null = dataBlock(html)) {
+  const page = openPage(html, [dataText]);
+  return { ...page.parts[0], bodyClasses: page.bodyClasses, errors: page.errors, resize: page.resize };
 }
 
 async function opened() {
@@ -409,7 +460,11 @@ const near = (a: number, b: number, what: string) => assert.ok(Math.abs(a - b) <
 
 test('보기를 켜면: 모두 편 그림이 창에 맞게 보이고, 그림은 SVG 파일과 같으며, 아래 노드가 있는 노드만 누를 수 있다', async () => {
   const { s, html, nodes, links, drawn, page } = await opened();
-  assert.ok(page.bodyClasses.has('mm-live'));
+  // 창 전체를 쓰는 부분이라 쪽과 부분이 함께 켜지고, 휠과 한 손가락을 처음부터 받는다
+  assert.ok(page.bodyClasses.has('aic-fill') && page.bodyClasses.has('aic-live'));
+  assert.ok(page.rootClasses.has('aic-live') && page.rootClasses.has('aic-active'));
+  assert.equal(page.root.getAttribute('data-aic-started'), '');
+  assert.deepEqual(page.errors, []);
   assert.equal(page.bar.hidden, false);
   assert.equal(page.seen.markup, drawn([]));
   assert.doesNotMatch(page.seen.markup, /aria-expanded="false"/);
@@ -427,7 +482,7 @@ test('보기를 켜면: 모두 편 그림이 창에 맞게 보이고, 그림은 
   near(v.k, Math.min(1, 1000 / m.width, 700 / m.height), '배율');
   near(v.at(0, 0).x + v.at(m.width, 0).x, 1000, '가로 가운데');
   near(v.at(0, 0).y + v.at(0, m.height).y, 700, '세로 가운데');
-  assert.deepEqual([page.buttons['mm-fold'].disabled, page.buttons['mm-unfold'].disabled], [false, true]);
+  assert.deepEqual([page.buttons['fold'].disabled, page.buttons['unfold'].disabled], [false, true]);
   for (const type of ['click', 'keydown', 'wheel', 'pointerdown', 'pointermove', 'pointerup', 'pointercancel']) assert.ok(page.stageOn.has(type), type);
 });
 
@@ -478,21 +533,21 @@ test('가운데 주제를 접으면 가운데만 남고, [Fold all] 은 가운�
   page.key(page.node(s.$가운데), 'Enter');
   assert.equal(page.seen.markup, drawn([]));
   // 모두 접기. 가운데 주제가 화면의 같은 자리에 남는다
-  page.buttons['mm-fold'].click();
+  page.buttons['fold'].click();
   const folded = [s.$가운데, s.$인물, s.$장소, s.$적대자, s.$항구].filter((id) => id !== s.$가운데);
   assert.equal(page.seen.markup, drawn(folded));
   assert.equal(count(page.seen.markup, /aria-expanded="false"/g), 2, '보이는 가지 중 접힌 것은 인물과 장소');
   const at = page.view().at(box(folded, s.$가운데).x, box(folded, s.$가운데).y);
   near(at.x, center.x, '모두 접은 뒤 가운데의 가로 자리');
   near(at.y, center.y, '모두 접은 뒤 가운데의 세로 자리');
-  assert.deepEqual([page.buttons['mm-fold'].disabled, page.buttons['mm-unfold'].disabled], [true, false]);
+  assert.deepEqual([page.buttons['fold'].disabled, page.buttons['unfold'].disabled], [true, false]);
   // 한 가지를 펴면 그 아래의 접어 둔 가지는 접힌 채 나온다
   page.click(page.node(s.$인물));
   assert.equal(page.seen.markup, drawn(folded.filter((id) => id !== s.$인물)));
   assert.match(page.seen.markup, new RegExp(`data-node="${s.$적대자}"[^>]*aria-expanded="false"`));
-  page.buttons['mm-unfold'].click();
+  page.buttons['unfold'].click();
   assert.equal(page.seen.markup, drawn([]));
-  assert.deepEqual([page.buttons['mm-fold'].disabled, page.buttons['mm-unfold'].disabled], [false, true]);
+  assert.deepEqual([page.buttons['fold'].disabled, page.buttons['unfold'].disabled], [false, true]);
 });
 
 test('키보드: 초점을 둔 노드에서 Enter 나 Space 로 접고 펴며, 다른 키와 노드 밖은 그대로 둔다', async () => {
@@ -531,18 +586,18 @@ test('확대: 휠은 커서 아래 점을 그대로 두고, + 와 - 는 가운�
   const mid = (v: ReturnType<typeof page.view>) => ({ x: v.a + 500 / v.k, y: v.b + 350 / v.k });
   const c0 = mid(page.view());
   const k2 = page.view().k;
-  page.buttons['mm-zoom-in'].click();
+  page.buttons['zoom-in'].click();
   near(page.view().k, k2 * 1.25, '+');
   near(mid(page.view()).x, c0.x, '+ 의 가운데');
-  page.buttons['mm-zoom-out'].click();
+  page.buttons['zoom-out'].click();
   near(page.view().k, k2, '-');
   near(mid(page.view()).y, c0.y, '- 의 가운데');
   // 한도. 많이 키워도 4 배, 많이 줄여도 0.2 배(또는 창에 맞춘 배율 중 작은 것)에서 멈춘다
   for (let i = 0; i < 40; i += 1) page.wheel(310, 220, -300);
   near(page.view().k, 4, '가장 큰 배율');
-  for (let i = 0; i < 80; i += 1) page.buttons['mm-zoom-out'].click();
+  for (let i = 0; i < 80; i += 1) page.buttons['zoom-out'].click();
   near(page.view().k, Math.min(0.2, k0), '가장 작은 배율');
-  page.buttons['mm-fit'].click();
+  page.buttons['fit'].click();
   assert.equal(page.seen.viewBox, first);
 });
 
@@ -555,10 +610,10 @@ test('끌어 옮기기와 두 손가락 확대: 끈 뒤의 누르기는 접지 �
   page.pointer('pointermove', 1, 150, 160);
   near(page.view().a, v0.a - 40 / v0.k, '가로로 옮김');
   near(page.view().b, v0.b - 40 / v0.k, '세로로 옮김');
-  assert.ok(page.stageClasses.has('mm-panning'));
+  assert.ok(page.stageClasses.has('aic-panning'));
   assert.deepEqual(page.seen.captured, [1]);
   page.pointer('pointerup', 1, 150, 160);
-  assert.ok(!page.stageClasses.has('mm-panning'));
+  assert.ok(!page.stageClasses.has('aic-panning'));
   const writes = page.seen.writes;
   page.click(page.node(s.$인물));
   assert.equal(page.seen.writes, writes, '끈 뒤의 click 은 접지 않는다');
@@ -587,7 +642,7 @@ test('창 크기가 바뀌면 사람이 확대하거나 옮기지 않았을 때�
   page.stage.clientWidth = 400;
   page.resize();
   near(page.view().k, Math.min(1, 400 / m.width, 700 / m.height), '좁은 창에 다시 맞춤');
-  page.buttons['mm-zoom-in'].click();
+  page.buttons['zoom-in'].click();
   const k = page.view().k;
   page.stage.clientWidth = 900;
   page.resize();
@@ -596,8 +651,57 @@ test('창 크기가 바뀌면 사람이 확대하거나 옮기지 않았을 때�
 
 test('데이터가 없거나 틀리면 보기를 켜지 않아 처음의 멈춘 그림이 그대로 남는다', async () => {
   const { html } = await opened();
-  for (const bad of ['', 'not json', '{"nodes":[]}', '{"nodes":[{"id":"n1","parent":"n9"}],"links":[]}', 'null']) {
+  for (const bad of ['', 'not json', '{"nodes":[]}', '{"nodes":[{"id":"n1","parent":"n9"}],"links":[]}', 'null', null]) {
     const page = openFile(html, bad);
-    assert.deepEqual([page.seen.writes, page.bar.hidden, page.bodyClasses.has('mm-live')], [0, true, false], bad);
+    assert.deepEqual([page.seen.writes, page.bar.hidden, page.bodyClasses.has('aic-live'), page.rootClasses.has('aic-live'), page.errors.length], [0, true, false, false, 0], String(bad));
   }
+});
+
+// --- 한 쪽에 여러 부분 ---
+
+test('한 쪽에 마인드맵 부분 둘과 글: 스크립트는 한 번만 들고 두 부분을 따로 켜며, 문서 안의 부분은 누르기 전에는 휠을 문서에 둔다', async () => {
+  const w = await world('sqlite::memory:', [mindmap]);
+  const s = await sample(w);
+  const { nodes, links } = await layoutInput(w);
+  const small = { nodes: nodes.filter((n) => [s.$가운데, s.$인물, s.$주인공].includes(n.id)), links: [] };
+  const part = (title: string, data: { nodes: LayoutInputNode[]; links: LayoutInputLink[] }) => mmViewerPart({ title, map: layoutMap(data.nodes, data.links, {}), data, script: HTML_SCRIPT, hash: HTML_SCRIPT_SHA256 });
+  const html = htmlPage({ title: '두 그림', body: ['<h1>두 그림</h1>', part('큰 그림', { nodes, links }), '<p>사이의 글</p>', part('작은 그림', small)] });
+  // 실행되는 스크립트는 하나, 데이터 칸은 부분마다 하나, CSP 의 hash 는 하나, 마인드맵 CSS 도 한 번이다
+  assert.equal(count(html, /<script>/g), 1);
+  assert.equal(count(html, /<script type="application\/json" data-aic-data>/g), 2);
+  assert.ok(html.includes(`content="${cspFor(HTML_SCRIPT_SHA256)}"`));
+  assert.equal(count(html, /\.mm-node \{ cursor: pointer; \}/g), 1);
+  assert.ok(html.includes('<body>\n<h1>두 그림</h1>\n<section data-aic-part="aic.mindmap"'));
+  const page = openPage(html);
+  assert.deepEqual(page.errors, []);
+  assert.equal(page.bodyClasses.has('aic-fill') || page.bodyClasses.has('aic-live'), false, '쪽 전체는 그대로다');
+  const [big, little] = page.parts;
+  for (const p of page.parts) {
+    assert.ok(p.rootClasses.has('aic-live') && !p.rootClasses.has('aic-active'));
+    assert.equal(p.bar.hidden, false);
+    assert.equal(p.style['--aic-h'], '700px', '문서 안의 높이는 멈춘 그림의 높이에서 정한다');
+  }
+  assert.equal(big.seen.markup, mmMapSvg(layoutMap(nodes, links, {}), { interactive: true }));
+  assert.equal(little.seen.markup, mmMapSvg(layoutMap(small.nodes, small.links, {}), { interactive: true }));
+  // 한 부분을 접어도 다른 부분은 그대로다
+  const before = little.seen.markup;
+  big.click(big.node(s.$인물));
+  assert.equal(big.seen.markup, mmMapSvg(layoutMap(nodes, links, { collapsed: [s.$인물] }), { interactive: true }));
+  assert.equal(little.seen.markup, before);
+  big.buttons['fold'].click();
+  assert.equal(little.seen.markup, before);
+  assert.equal(little.buttons['unfold'].disabled, true);
+  // 누르기 전의 휠은 문서를 내린다. Ctrl 과 함께면 확대한다. 누른 뒤에는 그 부분만 휠로 확대한다
+  const k = little.view().k;
+  assert.equal(little.wheel(310, 220, -100).prevented, false);
+  near(little.view().k, k, '누르기 전에는 그대로');
+  little.rootOn.fire('pointerdown', { target: little.root });
+  assert.ok(little.rootClasses.has('aic-active'));
+  assert.equal(little.wheel(310, 220, -100).prevented, true);
+  assert.ok(little.view().k > k);
+  assert.equal(big.wheel(310, 220, -100).prevented, false, '다른 부분은 아직 누르지 않았다');
+  // 부분 밖을 누르면 다시 문서가 휠을 받는다
+  page.docOn.fire('pointerdown', { target: { outside: true } });
+  assert.ok(!little.rootClasses.has('aic-active'));
+  assert.equal(little.wheel(310, 220, -100).prevented, false);
 });

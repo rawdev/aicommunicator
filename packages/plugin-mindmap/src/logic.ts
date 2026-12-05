@@ -33,7 +33,7 @@ import {
 } from '@aic/plugin-sdk/sequence';
 import { MM_COLORS, MM_SEQ_SIZE, layoutMap, mmSequenceParts, type MapLayout } from './layout.js';
 import { mmSvgFile, mmViewerHtml } from './viewer.js';
-import { VIEWER_SCRIPT, VIEWER_SCRIPT_SHA256 } from './viewer-source.js';
+import { HTML_SCRIPT, HTML_SCRIPT_SHA256 } from './viewer-source.js';
 
 const PACKAGE_ID = 'aic.mindmap';
 const VERSION = '0.2.8';
@@ -934,8 +934,8 @@ function renderHtml(s: S, root: RecordValue, revision: string | undefined) {
       meta: `${PACKAGE_ID} ${VERSION}${revision ? `; revision ${revision}` : ''}`,
       map: layoutMap(nodes, links, {}),
       data: { nodes, links },
-      script: VIEWER_SCRIPT,
-      hash: VIEWER_SCRIPT_SHA256,
+      script: HTML_SCRIPT,
+      hash: HTML_SCRIPT_SHA256,
     }),
     basis: { root: root.id, revision: revision ?? null, nodes: nodes.length, links: links.length },
   };

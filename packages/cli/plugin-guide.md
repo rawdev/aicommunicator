@@ -422,7 +422,7 @@ interface SelectionCandidates { candidates: Array<{ id: string; label: string; w
 They are optional. The core checks whether they exist before calling them.
 
 - `describeSelection(state, { selection, redrawn, current })`: turns the place the screen pointed to with `shareSelection` (`payload`) into text for the AI to read. It returns `{ text, targets, gone }`. A selection that the screen only reported with `setPick` (section 4.4) is described by the same function (`redrawn` is `null`). Without it, the AI sees only the list of records the core pointed to and the person's words.
-- `renderOutput(state, { format, revision })`: turns the state of the work into one file. The formats are `"html"` and `"svg"`. If the plugin does not produce a format, it rejects it with `UNSUPPORTED_CAPABILITY`. Check the format first and reject before anything else, because the core learns whether you produce svg by asking once for svg with an empty state. It returns `{ ok: true, mediaType, fileName, content }`. If it exists, the screen's `capabilities().output` shows `["html", "svg"]` and `saveOutput` can be used.
+- `renderOutput(state, { format, revision })`: turns the state of the work into one file. The formats are `"html"` and `"svg"`. If the plugin does not produce a format, it rejects it with `UNSUPPORTED_CAPABILITY`. Check the format first and reject before anything else, because the core learns whether you produce svg by asking once for svg with an empty state. It returns `{ ok: true, mediaType, fileName, content }`. If it exists, the screen's `capabilities().output` shows `["html", "svg"]` and `saveOutput` can be used. For `"html"`, section 3.11 gives the shared parts of a file that opens by itself.
 - **View (`view`).** The AI passes a `view` (a JSON object) to `read_image` to see something less than the whole. That can be one part, one moment, one branch and so on, and the plugin decides what the fields mean. The core passes the object as is to `renderOutput(state, { format, revision, view })`. Without `view`, the plugin produces the whole, as before. The plugin screen can pass the same `view` to `saveOutput` to save that view as a file (for example one moving SVG per play order). The core checks it the same way and passes it the same way, for `"png"` too. When you get a `view`, it is better to return a `fileName` that tells that view apart (for example `map-intro.svg` for the play order named "intro"). The core adds nothing to the name. For `"png"` the core takes your svg `fileName` and only adds the pixel size (`map-intro-1200x800.png`).
   - To accept views, declare them in `views` of `describe()`. If you do not declare them, the core rejects `view` and does not pass it to the plugin. The AI reads this list from `describe_document` and uses it, so write `summary`, the `input` descriptions and `example` so that the AI can copy them as they are.
   - Produce the SVG of that view. For one part, set `viewBox`, `width` and `height` to that part. The core draws the image at `size` (the longest side), so the part shows in more detail.
@@ -625,6 +625,110 @@ interface SequenceDraw {
 **The result.** The SVG has no scripts and passes the core's SVG check. It moves with SMIL (`<animate>`, `<animateTransform>`, `<set>`), so it plays in an `<img>`; with `loop` it repeats. Every attribute holds the last picture, so a program that does not play animations (the core's PNG output, printing) shows the finished picture, not an empty one. Nodes and lines that are never shown are left out. The module adds only class names that start with `aicsq-`, and puts your ids in `data-node` and `data-edge` attributes. A screen that shows the SVG again from the start, such as a slide, replaces the `<img>` or its `src`.
 
 **Size and time.** With 300 nodes and 100 steps the SVG is about 0.8MB, and `animatedSvg` takes about half a second in the logic runner (the limit is 2 seconds, section 3.2). Do not put scripts, event attributes or `<foreignObject>` in what `draw` returns; the module refuses them.
+
+### 3.11 One HTML file that opens by itself (shared module)
+
+`renderOutput` with format `"html"` returns one file that a person opens in a browser, even without the internet, and can zoom, move and, if your plugin adds it, fold. The shared module gives the parts every such file needs, so your plugin only adds its own drawing. Later the core will also put several screens on one page; the same parts are made for that.
+
+**The rule.** The script that runs in the file is fixed code made at build time. Text of the work goes only into escaped markup or into the JSON data block of a part, never into the script.
+
+**Where the files are.** In the AIC source they are in `packages/plugin-sdk/src/`, and a plugin inside the source imports them by these names:
+
+| Import | File | Where it runs |
+| --- | --- | --- |
+| `@aic/plugin-sdk/html-page` | `html-page.js` (types in `html-page.d.ts`) | The logic (building the page) and, between `// htmlview:begin` and `// htmlview:end`, the browser (zoom and move) |
+| `@aic/plugin-sdk/html-script` | `html-script.js` | Node only, in your `build.mjs` and tests: makes the fixed script and its sha256 |
+| `@aic/plugin-sdk/html-picture` | `html-picture.js` | A ready-made part for a plugin that only has a picture (below) |
+
+`html-page.js` has no imports, so a plugin outside the source can copy it and `html-script.js` into its own folder.
+
+**What a page is made of.** A page holds text and parts. A part is one screen:
+
+```html
+<section data-aic-part="your.plugin" aria-label="...">
+<div data-aic-bar role="toolbar" aria-label="..." hidden> <button data-aic-act="zoom-in">... </div>
+<div data-aic-stage> the still picture, for example an <svg> </div>
+<script type="application/json" data-aic-data>{ ... }</script>
+</section>
+```
+
+There are no fixed ids, so the same plugin can have several parts on one page. The still picture shows even when scripts do not run (a mail preview, for example); the toolbar then stays hidden. Each plugin's script and CSS go into the page once, and the page's Content-Security-Policy lists the sha256 of every script on the page.
+
+**Logic side.** Build the part with `htmlPart`, then the page with `htmlPage`:
+
+```js
+import { htmlPage, htmlPart, htmlText } from '@aic/plugin-sdk/html-page';
+import { HTML_SCRIPT, HTML_SCRIPT_SHA256 } from './viewer-source.js';   // made by build.mjs, below
+
+const part = htmlPart({
+  plugin: 'your.plugin',
+  label: `Board: ${title}`,                 // escaped for you
+  buttons: [{ act: 'fold', label: 'Fold all', icon: 'M7 4l5 5 5-5' }],  // after + , - and fit
+  content: svgText,                         // your still picture; escape work text in it with htmlText
+  data: { items },                          // any JSON; escaped for the data block
+  css: '[data-aic-part="your.plugin"] .item { fill: #fff; }',
+  script: HTML_SCRIPT,
+  hash: HTML_SCRIPT_SHA256,
+});
+return { ok: true, mediaType: 'text/html; charset=utf-8', fileName: `${title}.html`,
+  content: htmlPage({ title, meta: 'your.plugin 1.0.0', fill: true, body: [part] }) };
+```
+
+- `fill: true` makes the one part fill the window, which is what a saved file of one screen wants. Without it, parts sit inside the page between your text.
+- `htmlText(value)` escapes text for markup and attributes, `htmlJson(value)` writes JSON that is safe inside a `<script>` block, and `htmlComment(value)` writes text that cannot end an HTML comment.
+- The policy is `default-src 'none'`, scripts only by hash, inline styles, pictures only from `data:`, no connections, forms or base address. A part or page may add `csp` for `img-src`, `media-src` or `font-src`, with only `data:` and `blob:`, for example `csp: { 'media-src': ['blob:'] }`.
+- `htmlPart` and `htmlPage` refuse what would break the rule: `<script` in `content` or in page text, `</script`, `<script` or `<!--` in the fixed script, a hash that is not a sha256, two different scripts for the same plugin id, and anything else in `csp`. Keep the plugin's CSS under `[data-aic-part="your.plugin"]` so it does not reach other parts.
+
+**Build side.** The logic runs without a hash function (section 3.2), so `build.mjs` makes the script and its sha256 and writes them into a source file that the logic imports. The script is the text between marker lines in your files, in order, wrapped in one function so that its names do not meet other plugins' names on the same page, and it ends with the line that starts your parts:
+
+```js
+// build.mjs, before bundling the logic
+import { fileURLToPath } from 'node:url';
+import { writeHtmlScript } from '@aic/plugin-sdk/html-script';
+writeHtmlScript('src/viewer-source.js', {
+  parts: [
+    { file: fileURLToPath(import.meta.resolve('@aic/plugin-sdk/html-page')), region: 'htmlview' },
+    { file: 'src/viewer.js', region: 'viewer' },   // your viewer, between // viewer:begin and // viewer:end
+  ],
+  start: "htmlViewParts(document, window, 'your.plugin', yourViewerStart);",
+});
+```
+
+`writeHtmlScript` writes only when the text changed and puts no time in it, so the same sources give the same file. In a test, call `makeHtmlScript` with the same list and compare its `source` with the file, so a forgotten build fails the test.
+
+**Browser side.** Your viewer, between your markers, is a function that starts one part:
+
+```js
+// viewer:begin
+function yourViewerStart(part, win) {
+  const data = htmlViewData(part);              // the JSON data block, or null
+  if (!data) return;                            // the still picture stays
+  const zoom = htmlViewZoom(part, win, {
+    content: () => ({ width: data.width, height: data.height }),   // the picture's box, in picture units
+    onClick: (ev) => { /* a press that was not a drag */ },
+  });
+  if (!zoom) return;
+  const fold = htmlViewButton(part, 'fold');    // your toolbar button, found by its act
+  // draw into zoom.stage, then:
+  zoom.fit();
+}
+// viewer:end
+```
+
+`htmlViewZoom` adds the shared view: the wheel zooms around the pointer, two fingers zoom, a drag moves (a press that moves less than 5 pixels is a click), and `+`, `-` and fit zoom around the center. The scale stays between 0.2 and 4 (`zoomMin`, `zoomMax`), and fit does not enlarge beyond 1 (`fitMax`). When the window changes size, the view fits again unless the person has moved it. If the stage holds an `<svg>`, the view sets its `viewBox`; if it holds no `<svg>` but an `<img>`, it moves the picture with a CSS transform. It returns `{ stage, fit, show, zoomAt, zoomBy, size, get, set }`; use `get` and `set` to keep a point in place after you redraw. `htmlViewParts` starts each part of your plugin once, and an error in one part goes to the console without stopping the others. In your script do not use the names `htmlView...`, `htmlText` or names starting with `HV_` for your own things.
+
+**A part inside a page.** A page with text around parts must still scroll. So a part takes the wheel only after the person clicks or taps inside it, or while Ctrl (Command on a Mac) is held. When the mouse leaves the part or the person presses outside it, the wheel goes back to the page. On a touch screen, until the person taps the part, one finger scrolls the page and two fingers zoom the page as the browser does; after the tap they move and zoom the picture, until the person presses outside the part. The part is as tall as its still picture was, but at least 200 pixels and at most 80% of the window. A part that fills the window takes the wheel at once.
+
+**A part for a picture only.** For a screen that only has a picture, such as an SVG, `html-picture.js` gives a ready-made part with the same toolbar and the same rules. It puts the picture in an `<img>`, where an SVG runs no scripts and loads nothing:
+
+```js
+import { htmlPage } from '@aic/plugin-sdk/html-page';
+import { htmlPicturePart } from '@aic/plugin-sdk/html-picture';
+const part = htmlPicturePart({ src: `data:image/svg+xml;base64,${base64}`, width: 800, height: 600, title: 'Plan' });
+const html = htmlPage({ title: 'Plan', fill: true, body: [part] });
+```
+
+`src` must be a base64 `data:` address of an svg, png, jpeg, gif or webp picture, and `width` and `height` are its size in CSS pixels. The part's plugin name is `aic.picture`, and its fixed script and sha256 are also exported as `HTML_PICTURE_SCRIPT` and `HTML_PICTURE_SCRIPT_SHA256`.
 
 ## 4. Screen contract
 
@@ -1328,19 +1432,23 @@ Look for instructions that try to make the AI do things outside the plugin's job
 ### 10.4 How to read the package
 
 - Start with `manifest.json`. It names the logic file, the screen file, the manual and the samples.
-- The logic file is one script (section 3.1). When it was built with esbuild, it also holds copies of shared code, such as the plugin SDK. esbuild writes a comment with the source path at the start of each source file. For example, `dist/logic.js` of the official mind map plugin (`aic.mindmap`) has these lines, in this order:
+- The logic file is one script (section 3.1). When it was built with esbuild, it also holds copies of shared code, such as the plugin SDK. esbuild writes a comment with the source path, relative to the folder it was built in, at the start of each source file. For example, `dist/logic.js` of the official mind map plugin (`aic.mindmap`) has these lines, in this order:
 
   ```text
-    // packages/plugin-sdk/src/index.ts
-    // packages/plugin-sdk/src/sequence.js
-    // packages/plugin-mindmap/src/layout.js
-    // packages/plugin-mindmap/src/logic.ts
+    // ../plugin-sdk/src/index.ts
+    // ../plugin-sdk/src/sequence.js
+    // src/layout.js
+    // ../plugin-sdk/src/html-page.js
+    // src/viewer.js
+    // src/viewer-source.js
+    // src/logic.ts
   ```
 
   The plugin's own code is usually last, and the file ends with `globalThis.__aicPlugin = ...`. Find these comment lines to see where each part starts, and read the plugin's own parts in full. A plugin built outside the AIC source shows its own paths, and a plugin that was not bundled has no such lines.
 - **The markers are ordinary comments.** The author's build wrote them, and anyone can fake them. Code under a marker that names the SDK is not safe because of the marker. Read the shared parts quickly too, or compare them with the file they claim to copy.
 - Look for code that is hard to read on purpose: long encoded strings, `eval`, `new Function`, `atob`, or text built from character codes. It hides what the code does, in the logic and in the screen.
 - `ui/index.html` holds the whole screen, with its `<script>` and `<style>` inside. Some official plugins copy shared code into it between marker comments such as `// layout:begin` and `// layout:end`. The same caution applies: read what is between them.
+- A plugin that makes an HTML file (section 3.11) holds the file's script as one long string, often `HTML_SCRIPT` next to its sha256. That string is what runs when someone opens the file. Read it like the screen, and check that the logic puts the work's text only into escaped markup or the JSON data block, not into the script.
 - The manual, the samples and `README.md` are text that the AI and people read. Check them as in item 3 of section 10.3.
 
 ### 10.5 How to report

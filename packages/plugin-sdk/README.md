@@ -18,8 +18,26 @@ To make a plugin, read the plugin guide first: [packages/cli/plugin-guide.md](..
 - The shared playback module for screens that fold and unfold, such as the mind map and the tree. It checks a playback sequence (`checkSequence`), makes its timeline (`sequenceTimeline`), turns it into one moving SVG without scripts (`animatedSvg`), gives the screen a recorder for what the person unfolds, folds and zooms (`createRecording`), and turns a recording into a first sequence (`sequenceFromRecording`). It also exports `SEQUENCE_GUIDE`, `SQ_EASES`, `SQ_SECONDS`, `SQ_LIMITS` and `SQ_PREFIX`.
 - The file has no imports, so a screen can hold a copy of it between `// sequence:begin` and `// sequence:end`, and a plugin outside this repository can copy the file into its own folder. Section 3.10 of the plugin guide explains how to use it.
 
+`@aic/plugin-sdk/html-page` (`src/html-page.js`, types in `src/html-page.d.ts`):
+
+- The shared parts of one HTML file that opens by itself (`renderOutput` with format `html`), and of a page that holds several screens. The rule: the script that runs in the file is fixed code made at build time, and text of the work goes only into escaped markup or the JSON data block of a part.
+- For the logic: `htmlPart` makes one part (a `<section data-aic-part>` with its toolbar, the still picture and the JSON data block) and `htmlPage` makes the page around parts and text, with each plugin's script and CSS once and a Content-Security-Policy that lists the sha256 of every script. `htmlText`, `htmlJson`, `htmlComment` and `htmlCsp` are the escaping and policy helpers they use.
+- For the browser, between `// htmlview:begin` and `// htmlview:end`: `htmlViewParts` starts every part of one plugin on the page, `htmlViewZoom` adds zoom and move (wheel, two fingers, drag, `+`, `-` and fit) to a part whose stage holds an `<svg>` or an `<img>`, and `htmlViewData` and `htmlViewButton` read the data block and find a toolbar button. A part inside a page takes the wheel only after a click inside it or with Ctrl (Command); a part that fills the window takes it at once. The file has no imports.
+
+`@aic/plugin-sdk/html-script` (`src/html-script.js`, node only):
+
+- `writeHtmlScript(out, { parts, start })` joins the text between marker lines of several files into one fixed script, wraps it in one function, and writes it with its sha256 to a source file that the logic imports, only when the text changed. `makeHtmlScript` returns the same without writing, for a test that compares it with the file. `htmlRegion` cuts the text between one pair of markers.
+
+`@aic/plugin-sdk/html-picture` (`src/html-picture.js`):
+
+- `htmlPicturePart({ src, width, height, title })` is a ready-made part for a screen that only has a picture: it puts a base64 `data:` picture (svg, png, jpeg, gif or webp) in an `<img>` with the same toolbar and rules. Its fixed script is made by `build.mjs` in this folder into `src/html-picture-source.js` and is also exported as `HTML_PICTURE_SCRIPT` with `HTML_PICTURE_SCRIPT_SHA256`. Run `node packages/plugin-sdk/build.mjs` after changing `src/html-page.js` or `src/html-picture.js`. `npm run build:plugin` runs it too, because it runs every `packages/plugin-*/build.mjs`, but in the order of the folder names, so a plugin folder that sorts before `plugin-sdk` and bundles the picture part is built before it. Run this build first when you change those files.
+
+Section 3.11 of the plugin guide explains how to use the three.
+
 ## Tests
 
 ```bash
-node --import tsx --test packages/plugin-sdk/src/index.test.ts packages/plugin-sdk/src/sequence.test.ts
+node --import tsx --test packages/plugin-sdk/src/index.test.ts packages/plugin-sdk/src/sequence.test.ts packages/plugin-sdk/src/html-page.test.ts packages/plugin-sdk/src/html-script.test.ts
 ```
+
+`src/html-page.test.ts` also checks that `src/html-picture-source.js` matches its sources, runs the browser code in a fake document, and runs the logic side in QuickJS, the runner of the core.
