@@ -75,6 +75,7 @@ yourname-checklist/
 
 - **바깥에 닿지 못한다.** 실행기에는 파일, 네트워크, 타이머, 모듈 불러오기(`import`, `require`)가 없다. 그래서 받은 플러그인은 이 컴퓨터의 파일을 읽거나 작업 내용을 바깥으로 보내지 못한다. npm 패키지가 설치한 사람의 권한으로 무엇이든 하는 것과 다르다([036 10절](../history/036_plugin_registry_design.md)).
 - **같은 입력에 같은 결과를 낸다.** 시각(`Date`)은 지우고 `Math.random()` 은 오류를 던진다. 호출마다 새 실행 문맥을 만들고 끝나면 버려, 모듈 전역 변수에 남긴 값이 다음 호출로 넘어가지 않는다. 격리와 같은 결과는 다른 조건이라 둘 다 지킨다. 시각과 난수를 빼도 전역 변수에 상태가 남으면 같은 입력에 다른 결과가 나오기 때문이다. 필요한 상태는 모두 record 에 둔다.
+- **`extractRefs` 는 여러 record 를 한 실행 문맥에서 부를 수 있다.** 코어는 바뀐 record 의 참조를 뽑을 때 플러그인마다 실행 문맥을 하나만 만들고 logic 파일을 한 번만 올린 뒤, 그 안에서 record 마다 `extractRefs` 를 차례로 부른다(`PluginRunner.callEach`). 큰 logic 파일을 record 마다 다시 올리면 record 천 개를 들일 때 참조를 뽑는 데에만 수십 초가 걸렸기 때문이다. 그래서 `extractRefs` 는 모듈 전역 변수에 값을 남기거나 남은 값을 읽지 않고, 받은 record 하나만 보고 답한다. 시간 한도와 돌려주는 값의 한도는 record 마다 따로 보고, 메모리 한도는 그 실행 문맥 하나에 건다. 다른 함수는 지금처럼 호출마다 새 실행 문맥이다.
 
 | 무엇 | 한도 | 넘으면 |
 | --- | --- | --- |
@@ -100,7 +101,7 @@ yourname-checklist/
 | `plan(state, op, ctx)` | 예 | 조작 하나를 변경 목록과 요약으로 바꾼다. 거절은 `{ error, summary }` |
 | `validate(candidate, changed)` | 예 | 바뀐 상태가 맞는지. `error` 와 `notice` 두 수준 |
 | `project(state, scope, mine)` | 예 | AI 와 화면이 읽는 글과 JSON(`read_concept`, 화면의 `readConcept`) |
-| `extractRefs(record)` | 예 | record 가 가리키는 다른 record 와 메모. 코어가 참조 색인에 쓴다 |
+| `extractRefs(record)` | 예 | record 가 가리키는 다른 record 와 메모. 코어가 참조 색인에 쓴다. 코어가 여러 record 를 한 실행 문맥에서 부를 수 있으므로 모듈 전역 변수에 값을 남기거나 읽지 않는다(4절) |
 | `resolveTarget(state, target)` | 예 | id 가 이 화면에 있는지와 이름표 |
 | `prepareGeneration(state, scope, medium)` | 예 | 결과물을 만들 재료 글과 구간 |
 | `interpretSelection(state, selection)` | 예 | 결과물에서 고른 글이 어느 record 인지의 후보 |

@@ -1971,11 +1971,12 @@ export class Engine {
     const kept = (await this.refs.refsTo(tx, view, memo)).filter((ref) => !touched.has(ref.from) && cand.has(ref.from));
     const from = await this.refs.refsFromMany(tx, view, kept.map((ref) => ref.from));
     for (const ref of kept) refsBy.set(ref.from, from.get(ref.from)!);
-    for (const t of touched.values()) {
-      if (t.after === null || t.owner === null) continue;
-      const refs = this.runner.call(await plugin(t.owner, 'write'), 'extractRefs', [{ id: t.id, type: t.type, owner: t.owner, content: t.after }]);
-      if (refs.some((r) => r.to === memo)) refsBy.set(t.id, refs);
-    }
+    // 바꾼 record 의 참조는 플러그인마다 한 실행 문맥에서 뽑는다(extractRefsMany)
+    const mine = [...touched.values()].filter((t) => t.after !== null && t.owner !== null);
+    const got = await this.extractRefsMany(plugin, mine.map((t) => ({ id: t.id, type: t.type, owner: t.owner!, content: t.after })));
+    mine.forEach((t, i) => {
+      if (got[i].refs.some((r) => r.to === memo)) refsBy.set(t.id, got[i].refs);
+    });
     return [...refsBy]
       .filter(([id]) => cand.get(id)?.owner !== null)
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
@@ -2017,6 +2018,28 @@ export class Engine {
     return this.runner.call(await plugin(rec.owner, 'write'), 'extractRefs', [rec]);
   }
 
+  /**
+   * 플러그인 record 여럿의 참조와 그것을 뽑은 플러그인. record 마다 extractRefs 를 부른 것과 결과가 같고 recs 의 차례다. 플러그인은 recs 의
+   * 차례로 찾는다. 코드(digest)가 같은 record 는 인스턴스가 달라도 실행 문맥 하나에서 차례로 뽑는다(runner.callEach). 묶음을 record 마다
+   * 다시 올리면 record 천 개를 들일 때 참조를 뽑는 데에만 수십 초가 걸렸다(2026-12-06).
+   */
+  private async extractRefsMany(plugin: PluginGetter, recs: Array<{ id: RecordId; type: string; owner: RecordId; content: unknown }>): Promise<Array<{ refs: ContentRef[]; plugin: LoadedPlugin }>> {
+    const plugins: LoadedPlugin[] = [];
+    for (const rec of recs) plugins.push(await plugin(rec.owner, 'write'));
+    const byCode = new Map<string, number[]>();
+    plugins.forEach((p, i) => {
+      const at = byCode.get(p.digest);
+      if (at) at.push(i);
+      else byCode.set(p.digest, [i]);
+    });
+    const refs: ContentRef[][] = [];
+    for (const at of byCode.values()) {
+      const got = this.runner.callEach(plugins[at[0]], 'extractRefs', at.map((i): [(typeof recs)[number]] => [recs[i]]));
+      at.forEach((i, k) => (refs[i] = got[k]));
+    }
+    return recs.map((_, i) => ({ refs: refs[i], plugin: plugins[i] }));
+  }
+
   /** 변경을 얹은 상태를 검사한다(아래 checkState). 되돌리기(undo/undo.ts)도 이것으로 본다. */
   async checkCandidate(plugin: PluginGetter, view: StateView, changes: ChangeRow[]): Promise<Notice[]> {
     const cand: StateView = new Map(view);
@@ -2032,6 +2055,13 @@ export class Engine {
    * 상태로 플러그인의 validate 가 본다. 바뀐 record 가 쓰는 참조는 무른 것도 대상이 있어야 한다(029 6절).
    */
   private async checkState(plugin: PluginGetter, cand: StateView, changes: ChangeRow[]): Promise<Notice[]> {
+    // 플러그인 record 의 참조는 먼저 플러그인마다 한 실행 문맥에서 뽑는다(extractRefsMany). 뽑다가 실패하면 아래에서 record 마다 차례로 다시
+    // 불러, 앞선 record 의 거절(메모의 표시, 없는 대상)이 플러그인의 실패보다 먼저 나오는 지금까지의 차례를 지킨다
+    const own = changes.filter((c) => c.after !== null && !isCoreRecord(c) && c.type !== 'instance' && c.owner !== null);
+    const early = await this.extractRefsMany(plugin, own.map((c) => ({ id: c.record, type: c.type, owner: c.owner!, content: c.after }))).then(
+      (got) => new Map(own.map((c, i) => [c, got[i].refs])),
+      () => null,
+    );
     for (const c of changes) {
       if (c.after === null) continue;
       const rec = { id: c.record, type: c.type, owner: c.owner, content: c.after };
@@ -2044,7 +2074,7 @@ export class Engine {
         continue;
       }
       if (c.type === 'instance') continue;
-      for (const ref of await this.refsOfRecord(plugin, rec)) {
+      for (const ref of early?.get(c) ?? (await this.refsOfRecord(plugin, rec))) {
         if (ref.kind === 'owner' || cand.has(ref.to)) continue;
         if (isCoreId(ref.to) || ref.to.startsWith('$')) throw new AicError('TARGET_NOT_FOUND', `${ref.to} that ${c.record} points to does not exist`);
       }
@@ -2070,7 +2100,11 @@ export class Engine {
 
   /** 6번. 코어 record 의 참조는 코어가, 플러그인 record 의 참조는 그 인스턴스 플러그인의 extractRefs 가 뽑는다. */
   async indexRefs(tx: DocTx, plugin: PluginGetter, rev: RevisionId, changes: ChangeRow[]): Promise<void> {
-    // 변경마다 넣던 것을 모아 차례 그대로 한 번에 넣는다. 원격 DB 는 문장마다 왕복한다
+    // 변경마다 넣던 것을 모아 차례 그대로 한 번에 넣는다. 원격 DB 는 문장마다 왕복한다. 플러그인 record 의 참조는 플러그인마다 한 실행 문맥에서
+    // 먼저 뽑는다(extractRefsMany)
+    const own = changes.filter((c) => c.after !== null && !isCoreRecord(c) && c.type !== 'instance' && c.owner !== null);
+    const got = await this.extractRefsMany(plugin, own.map((c) => ({ id: c.record, type: c.type, owner: c.owner!, content: c.after })));
+    const extracted = new Map(own.map((c, i) => [c, got[i]]));
     const items: Array<{ revision: RevisionId; refs: ContentRef[]; extractorVersion: string }> = [];
     for (const c of changes) {
       if (c.after === null) continue;
@@ -2080,8 +2114,8 @@ export class Engine {
         continue;
       }
       if (c.type === 'instance' || c.owner === null) continue;
-      const p = await plugin(c.owner, 'write');
-      items.push({ revision: rev, refs: [...this.runner.call(p, 'extractRefs', [rec]), ...ownerRef(c.record, c.owner)], extractorVersion: p.extractorVersion });
+      const { refs, plugin: p } = extracted.get(c)!;
+      items.push({ revision: rev, refs: [...refs, ...ownerRef(c.record, c.owner)], extractorVersion: p.extractorVersion });
     }
     await this.refs.recordMany(tx, items);
   }

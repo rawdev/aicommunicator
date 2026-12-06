@@ -1,6 +1,6 @@
 // 내용 참조의 색인(017 4.3절). merge 는 플러그인을 돌리지 않고 이 색인만으로 참조 부딪힘을 찾는다.
 // 무른 참조(029 6절)는 soft 를 달고, 저장, 읽기, 복사, refsTo, rebuild 의 비교 키에서 모두 지킨다.
-import type { ContentRef, Notice, RecordId, RevisionId } from '@aic/protocol';
+import type { ContentRef, Notice, RecordId, RecordValue, RevisionId } from '@aic/protocol';
 import type { StateView, RebuildReport } from '../history/history.ts';
 import { CORE_EXTRACTOR, coreRefs, isCoreRecord } from '../memo/memo.ts';
 import type { LoadedPlugin, PluginRunner } from '../runner/runner.ts';
@@ -103,29 +103,54 @@ export class RefIndex {
   async rebuild(tx: DocTx, runner: PluginRunner, plugins: LoadedPlugin | ((owner: RecordId) => LoadedPlugin | undefined)): Promise<RebuildReport> {
     const pluginOf = typeof plugins === 'function' ? plugins : () => plugins;
     const differences: string[] = [];
-    for (const r of await tx.revisionsWithChanges(null)) {
-      const stored = await tx.refsOfRevision(r.id);
-      const changes = r.changes;
+    const revisions = await tx.revisionsWithChanges(null);
+    // revision 마다 저장된 색인을 읽고 맞는 추출기가 있는지 먼저 본다. 견줄 revision 의 플러그인 record 는 모두 모아 코드(digest)마다 한 실행
+    // 문맥에서 뽑는다(runner.callEach). record 마다 부른 것과 결과가 같고, 견주어 적는 차례는 revision 차례 그대로다
+    const stored = new Map<RevisionId, Awaited<ReturnType<DocTx['refsOfRevision']>>>();
+    const repair = new Set<RevisionId>();
+    const byCode = new Map<string, { plugin: LoadedPlugin; changes: Array<(typeof revisions)[number]['changes'][number]> }>();
+    for (const r of revisions) {
+      const s = await tx.refsOfRevision(r.id);
+      stored.set(r.id, s);
       const known = new Set([CORE_EXTRACTOR]);
       let missing = false;
-      for (const c of changes) {
+      for (const c of r.changes) {
         if (c.after === null || c.owner === null || c.type === 'instance') continue;
         const p = pluginOf(c.owner);
         if (p) known.add(p.extractorVersion);
         else missing = true;
       }
-      if (missing || stored.some((s) => !known.has(s.extractorVersion))) {
+      if (missing || s.some((x) => !known.has(x.extractorVersion))) {
+        repair.add(r.id);
+        continue;
+      }
+      for (const c of r.changes) {
+        if (c.after === null || isCoreRecord(c) || c.type === 'instance' || c.owner === null) continue;
+        const p = pluginOf(c.owner)!;
+        const group = byCode.get(p.digest);
+        if (group) group.changes.push(c);
+        else byCode.set(p.digest, { plugin: p, changes: [c] });
+      }
+    }
+    const extracted = new Map<object, ContentRef[]>();
+    for (const { plugin, changes } of byCode.values()) {
+      const got = runner.callEach(plugin, 'extractRefs', changes.map((c): [RecordValue] => [{ id: c.record, type: c.type, owner: c.owner, content: c.after }]));
+      changes.forEach((c, i) => extracted.set(c, got[i]));
+    }
+    for (const r of revisions) {
+      if (repair.has(r.id)) {
         differences.push(`${r.id}: no matching extractor, so it needs repair`);
         continue;
       }
+      const changes = r.changes;
       const expected = new Set<string>();
       for (const c of changes) {
         if (c.after === null) continue;
         const rec = { id: c.record, type: c.type, owner: c.owner, content: c.after };
-        const refs = isCoreRecord(rec) ? coreRefs(rec) : c.type === 'instance' || c.owner === null ? [] : runner.call(pluginOf(c.owner)!, 'extractRefs', [rec]);
+        const refs = isCoreRecord(rec) ? coreRefs(rec) : c.type === 'instance' || c.owner === null ? [] : extracted.get(c)!;
         for (const ref of [...refs, ...ownerRef(c.record, c.owner)]) expected.add(refKey(ref));
       }
-      const actual = new Set(stored.map(refKey));
+      const actual = new Set(stored.get(r.id)!.map(refKey));
       for (const e of expected) if (!actual.has(e)) differences.push(`${r.id}: ${e} is not in the index`);
       for (const a of actual) if (!expected.has(a)) differences.push(`${r.id}: ${a} is not in the original`);
       if (r.branch === COMMON && r.kind === 'merge') continue;

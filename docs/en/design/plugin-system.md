@@ -77,6 +77,7 @@ Plugin logic runs inside QuickJS (`quickjs-emscripten` 0.32.0), a JavaScript run
 
 - **It cannot reach the outside.** The runner has no files, network, timers or module loading (`import`, `require`). So a downloaded plugin cannot read files on this computer or send work content outside. This is different from an npm package doing anything with the installer's permissions ([036 section 10](../history/036_plugin_registry_design.md)).
 - **The same input gives the same result.** Time (`Date`) is removed and `Math.random()` throws an error. A new execution context is made for each call and thrown away at the end, so values left in module globals do not carry over to the next call. Isolation and same results are different conditions, so both are kept. Even without time and random numbers, if state remained in global variables, the same input could give different results. All needed state goes in records.
+- **`extractRefs` may be called for several records in one context.** To read the references of changed records, the core makes one execution context per plugin, loads the logic file once, and calls `extractRefs` for each record in turn inside it (`PluginRunner.callEach`). Loading a large logic file again for every record made the references of a 1000-record import take tens of seconds. So `extractRefs` must not keep values in module globals or read values left there, and must answer from the one record it is given. The time limit and the returned value limit are checked for each record, and the memory limit is for that one context. Other functions still get a new execution context for each call.
 
 | What | Limit | If exceeded |
 | --- | --- | --- |
@@ -102,7 +103,7 @@ The logic file puts the functions below on `globalThis.__aicPlugin`. Types and h
 | `plan(state, op, ctx)` | Yes | Turns one operation into a list of changes and a summary. Rejection is `{ error, summary }` |
 | `validate(candidate, changed)` | Yes | Whether the changed state is valid. Two levels: `error` and `notice` |
 | `project(state, scope, mine)` | Yes | The text and JSON that the AI and the screen read (`read_concept`, the screen's `readConcept`) |
-| `extractRefs(record)` | Yes | Other records and memos that a record points to. The core uses it for the reference index |
+| `extractRefs(record)` | Yes | Other records and memos that a record points to. The core uses it for the reference index. The core may call it for several records in one context, so it must not keep or read module state (section 4) |
 | `resolveTarget(state, target)` | Yes | Whether an id is on this screen, and its label |
 | `prepareGeneration(state, scope, medium)` | Yes | The source text and sections for making an output |
 | `interpretSelection(state, selection)` | Yes | Candidates for which record a piece of text picked in an output belongs to |

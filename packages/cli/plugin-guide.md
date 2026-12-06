@@ -220,7 +220,7 @@ The logic file is **a single script file**. It is not a module, so do not use `i
 | All operation handling for one request | 10 seconds | `RESOURCE_LIMIT` |
 | Output text passed to an operation | 1MB (UTF-8) | The core rejects it before calling |
 
-- **Each call is a new execution context.** Every time the core calls a function, it runs the logic file fresh and throws it away when done. Values put in global variables do not survive to the next call. Do not keep caches or counters in globals. Keep all needed state in records.
+- **Each call is a new execution context.** Every time the core calls a function, it runs the logic file fresh and throws it away when done. Values put in global variables do not survive to the next call. Do not keep caches or counters in globals. Keep all needed state in records. The one exception is `extractRefs`: the core may call it for several records one after another in one context (section 3.6), so there a value left in a global can be seen by the next call.
 - `Date` is removed and `Math.random()` throws an error. If you use them, that call fails with `PLUGIN_FAILURE`. `fetch`, `require` and `setTimeout` do not exist either.
 - If a function throws an error, the core rejects the request with `PLUGIN_FAILURE`. Do not throw expected rejections. Return them in the failure shape from section 3.5.
 - The core uses the sha256 of the logic file as its fingerprint. If you edit the logic file without changing the version, a notice appears (section 5).
@@ -390,6 +390,7 @@ interface PendingChange {
 
 - When it is called: every time a record changes and is saved, and when the core rebuilds its reference index.
 - What it returns: the list of other records that the record's content points to. If it points to no other record, it is `[]`.
+- Answer from the one record you are given. The core may call `extractRefs` for many records in one execution context, loading the logic file only once, because loading a large logic file for every record made a 1000-record import take tens of seconds. So do not keep values in global variables here, and do not read values left there. The 2-second limit and the return value limit apply to each record.
 
 ```ts
 interface ContentRef { from: string; to: string; kind: string; soft?: boolean }

@@ -333,6 +333,44 @@ test('큰 들이기: 가운데 아래 1000 항목의 목록(가장 무거운 꼴
   assert.equal(more.changes.length, 1000);
 });
 
+test('큰 들이기를 코어로: 1000 항목의 목록을 한 요청으로 들인다. 검사와 참조 색인의 extractRefs 를 플러그인마다 한 실행 문맥에서 부르므로(runner.callEach) record 마다 부르던 때(수십 초)보다 훨씬 빠르고, 색인은 record 마다 부른 것과 같다', async (t) => {
+  const w = await setup([mindmap, list]);
+  await w.switchTo('p2');
+  for (let i = 0; i < 1000; i += 250) await w.add(Array.from({ length: 250 }, (_, k) => ({ op: 'node.add', input: { name: `item ${i + k}` } })));
+  const listOut = await w.ex.exportData(w.ai, { instance: 'p2' });
+  await w.switchTo('p1');
+  await w.add([{ op: 'node.add', input: { title: 'Center' } }]);
+  const t0 = performance.now();
+  await w.importReal(listOut.data, { map: { name: 'title' } });
+  const importMs = performance.now() - t0;
+  const { view, stored } = await w.tx(async (tx) => {
+    const v = await w.engine.history.view(tx, w.ai.participant);
+    const ids = [...v.values()].filter((r) => r.owner === 'p1' && r.type === 'node' && (r.content as { parent: string | null }).parent !== null).map((r) => r.id);
+    return { view: v, stored: await w.engine.refs.refsFromMany(tx, v, ids) };
+  });
+  const nodes = [...stored.keys()].map((id) => {
+    const r = view.get(id)!;
+    return { id: r.id, type: r.type, owner: r.owner, content: r.content };
+  });
+  assert.equal(nodes.length, 1000);
+  // 실행기만 따로: 1000 노드를 한 실행 문맥에서 부른 시간과, 따로 부른 시간(50 개로 재어 1000 개로 늘린 값)
+  const t1 = performance.now();
+  const each = runner.callEach(mindmap, 'extractRefs', nodes.map((r): [StateSnapshot['records'][string]] => [r]));
+  const eachMs = performance.now() - t1;
+  const t2 = performance.now();
+  const oneByOne = nodes.slice(0, 50).map((r) => runner.call(mindmap, 'extractRefs', [r]));
+  const separateMs = ((performance.now() - t2) / 50) * 1000;
+  t.diagnostic(`import of 1000 list items through the core: ${importMs.toFixed(0)} ms`);
+  t.diagnostic(`extractRefs over 1000 mind map nodes: ${eachMs.toFixed(0)} ms in one context (callEach), about ${separateMs.toFixed(0)} ms as 1000 separate calls (measured over 50)`);
+  assert.deepEqual(each.slice(0, 50), oneByOne);
+  // 색인에 든 참조가 record 마다 부른 extractRefs 와 owner 참조를 합한 것과 같다(앞 50 개)
+  const key = (refs: Array<{ from: string; to: string; kind: string; soft?: boolean }>) => refs.map((r) => `${r.from}>${r.to}:${r.kind}${r.soft ? '~' : ''}`).sort();
+  nodes.slice(0, 50).forEach((r, i) => assert.deepEqual(key(stored.get(r.id)!), key([...oneByOne[i], { from: r.id, to: 'p1', kind: 'owner' }])));
+  // 넉넉한 상한. record 마다 부르던 때는 들이기가 36초에서 64초, 1000 노드의 extractRefs 만 17초쯤이었다
+  assert.ok(importMs < 10_000, `import took ${importMs.toFixed(0)} ms`);
+  assert.ok(eachMs < 3_000, `callEach took ${eachMs.toFixed(0)} ms`);
+});
+
 /**
  * 조작을 하나씩 plan 에 보내 들이기의 stepper 처럼 상태에 얹는다. 실행기가 plan 에 넘기는 상태에는 들이기의 표(TYPED, KIDS)가 없으므로
  * 처리기는 모든 record 를 훑는 길로 돈다. 들이기의 변경이 이것과 같으면 표를 쓰는 길이 훑는 길과 같은 결과를 낸다.

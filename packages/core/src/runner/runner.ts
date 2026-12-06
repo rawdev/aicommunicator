@@ -171,6 +171,65 @@ export class PluginRunner {
       rt.dispose();
     }
   }
+
+  /**
+   * 같은 함수를 입력마다 차례로 부르고 결과를 같은 차례로 돌려준다. call 과 달리 실행 문맥을 한 번만 만들고 플러그인 코드도 한 번만 올린다.
+   * 묶음을 올리는 데 호출마다 십수 ms 가 들어, record 천 개를 들이면 참조를 뽑는 데에만 수십 초가 걸렸기 때문이다(2026-12-06).
+   * 그래서 앞 입력의 호출이 모듈 전역 변수에 남긴 값을 다음 입력의 호출이 본다. 호출 사이의 모듈 상태에 기대지 않아야 하는 함수에만 쓴다.
+   * extractRefs 는 약속상 record 하나만 보고 답하는 함수다(plugin-system.md 4절, 5절). 시간 한도와 돌려주는 값의 크기는 입력마다 따로 보고,
+   * 메모리 한도는 call 처럼 실행 문맥 하나에 건다. 입력 하나가 실패하면 call 이 던졌을 오류를 그대로 던진다. 입력이 없으면 문맥을 만들지 않는다.
+   */
+  callEach<K extends keyof PluginLogic>(
+    plugin: LoadedPlugin,
+    fn: K,
+    argsList: Array<Parameters<NonNullable<PluginLogic[K]>>>,
+    limits: Limits = DEFAULT_LIMITS,
+  ): Array<ReturnType<NonNullable<PluginLogic[K]>>> {
+    if (argsList.length === 0) return [];
+    const rt = this.quickjs.newRuntime();
+    rt.setMemoryLimit(limits.memoryBytes);
+    rt.setMaxStackSize(1024 * 1024);
+    rt.setInterruptHandler(shouldInterruptAfterDeadline(Date.now() + limits.timeoutMs));
+    const vm = rt.newContext();
+    try {
+      const run = (code: string, name: string) => {
+        const res = vm.evalCode(code, name);
+        if (res.error) {
+          const dumped = vm.dump(res.error);
+          res.error.dispose();
+          throw classify(dumped);
+        }
+        return res.value;
+      };
+      run(PRELUDE, 'prelude.js').dispose();
+      run(plugin.code, 'plugin.js').dispose();
+      const out: Array<ReturnType<NonNullable<PluginLogic[K]>>> = [];
+      for (const args of argsList) {
+        // 입력마다 시간 한도를 새로 건다. 앞 입력들이 쓴 시간이 다음 입력의 한도를 줄이지 않는다
+        rt.setInterruptHandler(shouldInterruptAfterDeadline(Date.now() + limits.timeoutMs));
+        const input = vm.newString(JSON.stringify(args));
+        vm.setProp(vm.global, '__aicInput', input);
+        input.dispose();
+        const handle = run(
+          `(function () {
+            var f = globalThis.__aicPlugin && globalThis.__aicPlugin[${JSON.stringify(fn)}];
+            if (typeof f !== 'function') throw new Error('plugin has no ' + ${JSON.stringify(fn)});
+            var r = f.apply(globalThis.__aicPlugin, JSON.parse(globalThis.__aicInput));
+            return JSON.stringify(r === undefined ? null : r);
+          })()`,
+          'call.js',
+        );
+        const text = vm.getString(handle);
+        handle.dispose();
+        if (text.length > limits.maxResultBytes) throw new PluginCallError('RESOURCE_LIMIT', `The return value of plugin ${String(fn)} is too large`);
+        out.push(JSON.parse(text));
+      }
+      return out;
+    } finally {
+      vm.dispose();
+      rt.dispose();
+    }
+  }
 }
 
 function classify(dumped: unknown): PluginCallError {
