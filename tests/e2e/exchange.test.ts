@@ -1,6 +1,7 @@
 // 데이터 넘기기의 두 MCP 도구(draft_plugin_exchange.md 7절). export_data 와 import_data 는 local_only 가 아니어서 원격 AI 도 부르고, 어느 참여자의
 // 응답에도 이 컴퓨터의 경로(data 폴더, 데이터 파일의 폴더, 작업 폴더, 임시 폴더)를 싣지 않는다. 작업 폴더가 없어진 뒤의 folder_missing 도 경로 없이
-// 답한다. describe_document 는 화면마다 exports, imports, picture 를 싣는다.
+// 답한다. describe_document 는 화면마다 exports, imports, picture 를 싣고 guides 에 받는 규정을 싣는다. 대상의 규정에 맞지 않는 데이터는
+// data_not_accepted 로 거절되고, map 의 values 와 else 로 바꾸면 들어간다.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -99,6 +100,9 @@ test('원격 AI: export_data 와 import_data 를 부른다(local_only 가 아니
   const p1 = described.instances.find((i: { id: string }) => i.id === 'p1');
   assert.deepEqual([p1.exports, p1.imports, p1.picture], ['tree', ['tree', 'list', 'graph', 'table', 'file'], true]);
   assert.equal(described.guides[0].data.exports.shape, 'tree');
+  // 받는 규정(칸의 종류, 꼭 있어야 하는지, 정한 값)을 밝힌 그대로 싣는다
+  assert.equal(described.guides[0].data.imports[0].fields.name.required, true);
+  assert.deepEqual(described.guides[0].data.imports[0].fields.color.values, ['red', 'blue', 'green', 'gray']);
   const out = await call(remoteAi, 'export_data', { document: doc, instance: 'p1' });
   assert.match(out.data, /^data-\d+$/);
   assert.deepEqual(out.counts, { items: 3, roots: 1, depth: 2, byDepth: [1, 2] });
@@ -119,6 +123,51 @@ test('원격 AI: export_data 와 import_data 를 부른다(local_only 가 아니
   assert.deepEqual([row!.location, row!.path], ['folder', `aic-screens/aic.ex-tree/p2/${pic.samples[0].name}`]);
 });
 
+test('대상의 규정에 맞지 않으면 import_data 가 data_not_accepted 로 맞지 않는 것을 알리고, map 에 values 와 else 를 주면 들어간다. 대상이 받지 않는 칸은 미리보기의 dropped 에 나온다', async () => {
+  // 앞 시험이 편집 인스턴스를 p2 로 옮겼다. AI 가 p2 에 대상(p1)이 받지 않는 색의 노드를 더한다
+  const ai = { documentId: doc, participant: AI_ID };
+  const added = await engine.apply(ai, {
+    requestId: rid(),
+    base: await latest(),
+    steps: [
+      { op: 'node.add', input: { name: 'Rose', color: 'pink' } },
+      { op: 'node.add', input: { name: 'Sky', color: 'blue' } },
+    ],
+  });
+  assert.equal(added.ok, true, JSON.stringify(added));
+  const [rose, sky] = (added as { created: string[] }).created;
+  // n4 는 앞 시험에서 p1 의 n1 을 들인 노드라 src 칸이 있다. 대상은 src 를 받지 않는다
+  const out = await call(localAi, 'export_data', { document: doc, instance: 'p2', scope: { records: ['n4', rose, sky] } });
+  assert.deepEqual(out.samples.map((s: { name: string }) => s.name), ['Launch', 'Rose', 'Sky']);
+  const refused = await call(localAi, 'import_data', { document: doc, instance: 'p1', data: out.data, preview: true });
+  assert.deepEqual([refused.ok, refused.error, refused.reason], [false, 'INVALID_INPUT', 'data_not_accepted']);
+  assert.match(refused.summary, /^Screen p1 \(aic\.ex-tree\): the data does not fit what it takes, so nothing was imported\. 1 problem: [a-z0-9]+ color: "pink" is not one of the allowed values \("red", "blue", "green", "gray"\)\. Fix map/);
+  assert.deepEqual(refused.details.problems, [{ item: rose, field: 'color', value: 'pink', problem: '"pink" is not one of the allowed values ("red", "blue", "green", "gray")' }]);
+  assert.equal(refused.details.accepted.fields.color.values.length, 4);
+  // AI 가 values 와 else 로 색을 대상의 것으로 바꾼다
+  const map = { color: { to: 'color', values: { pink: 'red', blue: 'blue' }, else: 'gray' } };
+  const preview = await call(localAi, 'import_data', { document: doc, instance: 'p1', data: out.data, preview: true, instructions: { map, place: { mode: 'append' } } });
+  assert.equal(preview.ok, true, JSON.stringify(preview));
+  assert.deepEqual(preview.dropped, [{ what: 'field src', count: 1, note: 'the target does not take it' }]);
+  assert.deepEqual(preview.received, { fields: ['name', 'color'], extras: ['links'] });
+  assert.deepEqual(preview.create, { node: 3 });
+  // 사람이 p1 으로 옮긴 뒤 실제로 들인다
+  const sw = await new Switches(engine).propose({ documentId: doc, participant: HUMAN_ID }, { requestId: rid(), base: await latest(), to: 'p1' });
+  assert.equal(sw.ok, true, JSON.stringify(sw));
+  const real = await call(localAi, 'import_data', { document: doc, data: out.data, request_id: rid(), base_revision: await latest(), instructions: { map, place: { mode: 'append' } } });
+  assert.equal(real.ok, true, JSON.stringify(real));
+  assert.deepEqual(real.dropped, [{ what: 'field src', count: 1, note: 'the target does not take it' }]);
+  const colors = await storage.transaction(doc, async (tx) => {
+    const view = await engine.history.view(tx, AI_ID);
+    return Object.fromEntries([rose, sky, 'n4'].map((src) => {
+      const id = real.ids[src] as string;
+      const c = view.get(id)!.content as Record<string, unknown>;
+      return [c.name, c.color ?? null];
+    }));
+  });
+  assert.deepEqual(colors, { Rose: 'red', Sky: 'blue', Launch: null });
+});
+
 test('이 컴퓨터의 AI 도 같은 답이다. 작업 폴더가 없어지면 folder_missing 을 경로 없이 답한다(원격과 이 컴퓨터 모두). 어느 응답에도 이 컴퓨터의 경로가 없다', async () => {
   const out = await call(localAi, 'export_data', { document: doc, instance: 'p1', picture: { format: 'png', size: 500 } });
   const preview = await call(localAi, 'import_data', { document: doc, data: out.data, preview: true });
@@ -133,6 +182,6 @@ test('이 컴퓨터의 AI 도 같은 답이다. 작업 폴더가 없어지면 fo
   const places = [dataDir, folder, exchangeDir, os.tmpdir(), fs.realpathSync(os.tmpdir()), os.homedir()];
   const mentions = (text: string, p: string) => text.includes(p) || text.includes(JSON.stringify(p).slice(1, -1)) || text.includes(p.replace(/\\/g, '/'));
   const tools = answers.filter((a) => a.tool === 'export_data' || a.tool === 'import_data').map((a) => a.text);
-  assert.equal(tools.length, 9);
+  assert.equal(tools.length, 13);
   for (const text of tools) for (const p of places) assert.ok(!mentions(text, p), `${p} in ${text.slice(0, 300)}`);
 });

@@ -15,7 +15,7 @@ import {
   type RelayCause,
   type RevisionId,
 } from '@aic/protocol';
-import type { DataDeclaration, ExchangeData, ExchangeNote, ImportInstructions, WorkFileFacts } from '@aic/plugin-sdk';
+import type { DataDeclaration, ExchangeData, ExchangeNote, ImportDeclaration, ImportInstructions, WorkFileFacts } from '@aic/plugin-sdk';
 import { REMOTE_FOLDER_MISSING_TEXT } from '../auth/participants.ts';
 import { rendersSvg, type ConceptScreens } from '../concept/concept.ts';
 import { AicError, inactiveInstance, movedInstance, pluginSnapshot, type Engine, type Importer, type RequestContext } from '../engine/engine.ts';
@@ -32,18 +32,20 @@ import { DataFiles, dataNotFound, type DataFilesOptions, type DataMeta } from '.
 import {
   checkDeclaration,
   checkInstructions,
+  convertData,
   countsOf,
   cutData,
   droppedOf,
-  fieldWords,
   frameProblem,
   instructionsInvalid,
   partsOf,
   PART_MAX_ITEMS,
+  receivedFields,
   samplesOf,
   treeLevels,
   type CutResult,
   type FileItem,
+  type PreparedData,
   type TreeNode,
 } from './shapes.ts';
 
@@ -542,9 +544,9 @@ export class Exchanges {
         { accepted: accepted.map((i) => i.shape) },
       );
     }
-    const instructions = checkInstructions(input.instructions, decl.instructions);
-    // select 를 먼저 본다(틀리면 파일을 쓰기 전에 거절한다). 그림은 자른 것만 넣는다
-    const early = prepared(data, instructions, new Set(), decl);
+    const instructions = checkInstructions(input.instructions, decl);
+    // 지시를 먼저 쓰고 견준다(select, map, drop 이 틀리거나 바꾼 데이터가 대상의 규정에 맞지 않으면 파일을 쓰기 전에 거절한다). 그림은 자른 것만 넣는다
+    const early = prepared(data, instructions, new Set(), decl, where);
     const pictures = data.shape === 'file' ? (early.data.files as FileItem[]).filter((f) => f.file === undefined) : [];
     const sources = new Map<string, string>();
     for (const p of pictures) {
@@ -582,7 +584,7 @@ export class Exchanges {
         if (input.selection && !(await tx.selection(input.selection)) && !(await tx.conceptSelection(input.selection))) throw new AicError('TARGET_NOT_FOUND', `Selection ${input.selection} is not in this work`);
         const view = await this.engine.history.view(tx, ctx.participant);
         const imported = await this.state.imported.mapFor(tx, meta.instance, instance, view);
-        const cut = prepared(data, instructions, new Set(Object.keys(imported)), decl);
+        const cut = prepared(data, instructions, new Set(Object.keys(imported)), decl, where);
         // 코어가 만든 그림을 대상 화면의 작업 파일로 넣고 그 id 를 넘긴다
         const placed: Record<string, string> = {};
         for (const [key, s] of staged) placed[key] = await s.insert(tx);
@@ -670,11 +672,14 @@ export class Exchanges {
     }
   }
 
-  /** importData 를 부르는 계획(engine 의 Importer). 결과의 모양을 보고, 지시의 거절은 instructions_invalid 로 바꾼다. */
+  /**
+   * importData 를 부르는 계획(engine 의 Importer). 결과의 모양을 보고, 지시의 거절은 instructions_invalid 로 바꾼다. 버린 것은 코어가 뺀 것 뒤에
+   * 플러그인이 돌려준 것을 붙인다.
+   */
   private importer(
     where: string,
-    decl: NonNullable<DataDeclaration['imports']>[number],
-    cut: CutResult,
+    decl: ImportDeclaration,
+    cut: PreparedData,
     imported: Record<string, RecordId>,
     preview: boolean,
     facts: Record<string, WorkFileFacts> | null,
@@ -693,14 +698,14 @@ export class Exchanges {
       if ('error' in res) {
         const code = ERROR_CODES.includes(res.error as ErrorCode) ? (res.error as ErrorCode) : 'PLUGIN_FAILURE';
         const summary = String(res.summary ?? res.error);
-        if (code === 'INVALID_INPUT') throw instructionsInvalid(`${where} refused the instructions: ${summary}`, decl.instructions);
+        if (code === 'INVALID_INPUT') throw instructionsInvalid(`${where} refused the instructions: ${summary}`, decl);
         throw new AicError(code, `${where} refused the import: ${summary}`);
       }
       if (!Array.isArray(res.changes) || typeof res.summary !== 'string') throw new AicError('PLUGIN_FAILURE', `${where}: importData must return changes (a list) and summary (text)`);
       const dropped = droppedOf(res.dropped);
       if (dropped.problem) throw new AicError('PLUGIN_FAILURE', `${where}: ${dropped.problem}`);
       if (res.ids !== undefined && (!isObject(res.ids) || Object.values(res.ids).some((v) => typeof v !== 'string'))) throw new AicError('PLUGIN_FAILURE', `${where}: ids of importData must map data item ids to record ids`);
-      holder.dropped = dropped.notes;
+      holder.dropped = [...cut.dropped, ...dropped.notes];
       holder.ids = (res.ids as Record<string, string> | undefined) ?? {};
       return { changes: res.changes as never, summary: res.summary };
     };
@@ -716,7 +721,7 @@ export class Exchanges {
       meta: ExchangeMeta;
       data: ExchangeData;
       instructions: ImportInstructions;
-      decl: NonNullable<DataDeclaration['imports']>[number];
+      decl: ImportDeclaration;
       target: RecordId;
       where: string;
       pictures: FileItem[];
@@ -744,7 +749,7 @@ export class Exchanges {
         const view = await this.engine.history.view(tx, ctx.participant);
         const base = p.base ?? (await tx.latestRevision())!;
         const imported = await this.state.imported.mapFor(tx, p.meta.instance, p.target, view);
-        const cut = prepared(p.data, p.instructions, new Set(Object.keys(imported)), p.decl);
+        const cut = prepared(p.data, p.instructions, new Set(Object.keys(imported)), p.decl, p.where);
         // 그림은 넣지 않는다. 버릴 저장 작업에서 다음 파일 id 를 맡아 자리로 쓰고 그 사실을 플러그인에 넘긴다
         const placeholders: Record<string, WorkFileFacts> = {};
         const files: Array<{ key: string; name: string; bytes: number; to: 'database' | 'screen folder'; refused?: string }> = [];
@@ -791,6 +796,8 @@ export class Exchanges {
           instance: p.target,
           shape: p.data.shape,
           items: cut.items,
+          // 대상이 받는 칸 이름(코어가 map 과 drop 으로 바꾸고 대상이 받지 않는 칸을 뺀 뒤)
+          received: receivedFields(cut.data),
           summary: planned.summary,
           create: tally((c) => c.before === null),
           change: tally((c) => c.before !== null && c.after !== null),
@@ -839,11 +846,11 @@ export class Exchanges {
 }
 
 /**
- * importData 에 넘길 데이터와 지시. select 로 자르고(cutData) 칸의 말을 쓴다(fieldWords). 들이기의 세 곳(앞선 검사, 실제 들이기, 미리보기)이 모두 이것을
- * 지난다.
+ * importData 에 넘길 데이터와 지시. select 로 자르고(cutData) map 과 drop 으로 바꾸어 대상의 규정과 견준다(convertData). 들이기의 세 곳(앞선 검사,
+ * 실제 들이기, 미리보기)이 모두 이것을 지난다. where 는 거절의 글에 쓰는 대상 화면의 이름이다.
  */
-function prepared(data: ExchangeData, instructions: ImportInstructions, imported: ReadonlySet<string>, decl: NonNullable<DataDeclaration['imports']>[number]): CutResult {
-  return fieldWords(cutData(data, instructions.select, imported, instructions, decl.instructions), decl);
+function prepared(data: ExchangeData, instructions: ImportInstructions, imported: ReadonlySet<string>, decl: ImportDeclaration, where: string): PreparedData {
+  return convertData(cutData(data, instructions.select, imported, instructions, decl), decl, where);
 }
 
 /** 들인 바깥 자료의 알림 한 줄. */

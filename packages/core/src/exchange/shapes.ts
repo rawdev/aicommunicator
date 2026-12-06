@@ -1,7 +1,21 @@
 // 화면 사이에 넘기는 데이터의 모양(draft_plugin_exchange.md 3.3절, 3.5절, 4절, 6절, 8.1절). 코어는 모양과 뼈대(항목의 id, 나무의 children, 선의
 // from 과 to, 표의 열과 행, 파일의 열쇠)만 보고 칸의 뜻은 읽지 않는다. 이 모듈은 뼈대 검사, 설명(수, 표본, 나눔), describe().data 의 검사, 들이기
-// 지시의 검사와 select 로 자르기를 한다. 파일과 저장소에 닿지 않는 계산뿐이다.
-import { EXCHANGE_SHAPES, isExchangeShape, type DataDeclaration, type ExchangeData, type ExchangeNote, type ExchangeShape, type ImportInstructions } from '@aic/plugin-sdk';
+// 지시의 검사와 select 로 자르기, 그리고 지시대로 칸을 바꾸어 대상의 규정과 견주기(13절 17번)를 한다. 파일과 저장소에 닿지 않는 계산뿐이다.
+import {
+  EXCHANGE_FRAME_KEYS,
+  EXCHANGE_SHAPES,
+  IMPORT_FIELD_TYPES,
+  isExchangeShape,
+  type DataDeclaration,
+  type ExchangeData,
+  type ExchangeNote,
+  type ExchangeShape,
+  type ImportDeclaration,
+  type ImportFieldSpec,
+  type ImportFieldType,
+  type ImportInstructions,
+  type MapRule,
+} from '@aic/plugin-sdk';
 import { AicError } from '../engine/engine.ts';
 import { FILE_ID } from '../files/facts.ts';
 
@@ -30,6 +44,31 @@ const BODY_KEYS: Record<ExchangeShape, readonly string[]> = { tree: ['roots'], t
 const HEAD_KEYS = ['shape', 'fields', 'notIncluded'];
 /** 모양마다 나누는 단위(parts.unit). */
 const PART_UNITS: Record<ExchangeShape, string> = { tree: 'top branches', table: 'rows', graph: 'nodes', list: 'items', file: 'files' };
+/** 받는 쪽의 규정 하나(describe().data.imports 의 항목)와 그 안의 칸 규정, 넣는 방법, map 의 규칙이 가질 수 있는 칸(8.1절, 4절). */
+const IMPORT_KEYS = ['shape', 'summary', 'fields', 'edgeFields', 'columns', 'files', 'extras', 'place', 'options', 'example'];
+const FIELD_SPEC_KEYS = ['type', 'required', 'values', 'about'];
+const PLACE_SPEC_KEYS = ['about', 'at'];
+const MAP_RULE_KEYS = ['to', 'values', 'else', 'as'];
+/** map 의 as 가 바꾸는 종류. 정해진 값(values)도 이 종류에만 쓴다. */
+const AS_TYPES: readonly ImportFieldType[] = ['text', 'number', 'boolean'];
+/** 파일 항목의 뼈대. 파일 모양은 받는 칸을 밝히지 않으므로 이 밖의 칸은 코어가 뺀다. */
+const FILE_FRAME_KEYS = ['key', 'mediaType', 'bytes', 'name', 'width', 'height', 'file'];
+/** data_not_accepted 의 details 에 싣는 맞지 않는 것의 수, 글에 보이는 수, 글에 보이는 값의 길이(4절 4번). */
+export const PROBLEMS_SHOWN = 20;
+const PROBLEMS_IN_TEXT = 3;
+const VALUE_TEXT_MAX = 80;
+/** 코어가 뺀, 대상이 받지 않는 칸과 옆 칸의 note. */
+const NOT_TAKEN = 'the target does not take it';
+/** 값의 종류를 사람이 읽는 말로(거절의 글). */
+const TYPE_WORDS: Record<ImportFieldType, string> = {
+  text: 'text',
+  number: 'a number',
+  boolean: 'true or false',
+  id: 'an id (non-empty text)',
+  ids: 'a list of ids (non-empty text)',
+  texts: 'a list of texts',
+  json: 'a JSON value',
+};
 
 type Obj = Record<string, unknown>;
 export interface TreeNode extends Obj {
@@ -55,6 +94,26 @@ export interface FileItem extends Obj {
 const isObject = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
 const jsonBytes = (v: unknown) => Buffer.byteLength(JSON.stringify(v) ?? '', 'utf8');
 const nonEmpty = (v: unknown): v is string => typeof v === 'string' && v !== '';
+const has = (o: object, k: string) => Object.hasOwn(o, k);
+const isScalar = (v: unknown): v is string | number | boolean => typeof v === 'string' || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v));
+/** 빈 값. 꼭 있어야 하는 칸에서는 없는 것이고, 그렇지 않은 칸에서는 빼고 넘긴다. */
+const isEmpty = (v: unknown) => v === null || v === undefined || v === '';
+/** 칸 하나를 둔다. __proto__ 같은 이름도 그 객체의 칸이 되게 한다(대입은 프로토타입을 바꾼다). */
+function put(o: Obj, k: string, v: unknown): void {
+  Object.defineProperty(o, k, { value: v, enumerable: true, writable: true, configurable: true });
+}
+/** 글에 보이는 값. JSON 으로 적고 VALUE_TEXT_MAX 글자에서 자른다. */
+export function shownValue(v: unknown): string {
+  const chars = Array.from(v === undefined ? 'nothing' : (JSON.stringify(v) ?? String(v)));
+  return chars.length > VALUE_TEXT_MAX ? `${chars.slice(0, VALUE_TEXT_MAX).join('')}…` : chars.join('');
+}
+/** details 에 싣는 값. 글은 VALUE_TEXT_MAX 글자에서 자르고, 목록과 객체는 JSON 이 그보다 길면 자른 JSON 글로 싣는다. */
+function detailValue(v: unknown): unknown {
+  const chars = Array.from(typeof v === 'string' ? v : (JSON.stringify(v) ?? ''));
+  return chars.length > VALUE_TEXT_MAX ? `${chars.slice(0, VALUE_TEXT_MAX).join('')}…` : v;
+}
+/** 목록을 글로. 열 개가 넘으면 남은 수만 적는다. */
+const listText = (list: readonly string[]) => (list.length > 10 ? `${list.slice(0, 10).join(', ')} and ${list.length - 10} more` : list.join(', '));
 
 /** 나무의 노드를 위에서부터 층마다(너비 우선) 돈다. 깊이는 뿌리가 1 이다. 재귀를 쓰지 않는다(깊은 나무에서 스택이 넘지 않게). */
 export function treeLevels(roots: readonly TreeNode[]): Array<{ node: TreeNode; depth: number }> {
@@ -361,7 +420,116 @@ export function partsOf(d: ExchangeData): ExchangeParts {
 // ---------------------------------------------------------------------------------------------------------------------------------
 // describe().data(8.1절). 모양이 틀린 항목은 빼고 그 까닭을 남긴다(보기 조건 views 를 다루는 방법과 같다).
 
-/** 플러그인이 밝힌 data 를 본다. 맞는 것만 남기고 뺀 것의 까닭을 problems 에 적는다. */
+/** 값이 그 종류가 아닌 까닭. 맞으면 null 이다. */
+function typeProblem(v: unknown, type: ImportFieldType): string | null {
+  const ok =
+    type === 'text' ? typeof v === 'string'
+    : type === 'number' ? typeof v === 'number' && Number.isFinite(v)
+    : type === 'boolean' ? typeof v === 'boolean'
+    : type === 'id' ? nonEmpty(v)
+    : type === 'ids' ? Array.isArray(v) && v.every(nonEmpty)
+    : type === 'texts' ? Array.isArray(v) && v.every((x) => typeof x === 'string')
+    : true;
+  return ok ? null : `${shownValue(v)} is not ${TYPE_WORDS[type]}`;
+}
+
+/** 값이 칸 규정(종류와 정해진 값)에 맞지 않는 까닭. 맞으면 null 이다. */
+function valueProblem(v: unknown, spec: ImportFieldSpec): string | null {
+  const t = typeProblem(v, spec.type);
+  if (t) return t;
+  if (spec.values && !spec.values.some((x) => x === v)) return `${shownValue(v)} is not one of the allowed values (${listText(spec.values.map((x) => shownValue(x)))})`;
+  return null;
+}
+
+/** 칸 규정 하나가 틀린 까닭. 맞으면 null 이다. option 이면 required 를 받지 않는다. */
+function specProblem(where: string, spec: unknown, option: boolean): string | null {
+  if (!isObject(spec)) return `${where} must be an object with type and about`;
+  const unknown = Object.keys(spec).filter((k) => !FIELD_SPEC_KEYS.includes(k));
+  if (unknown.length) return `${where} has unknown keys (${unknown.join(', ')}). A field takes type, required, values and about`;
+  if (!(IMPORT_FIELD_TYPES as readonly unknown[]).includes(spec.type)) return `type of ${where} must be one of ${IMPORT_FIELD_TYPES.join(', ')}`;
+  const type = spec.type as ImportFieldType;
+  if (spec.required !== undefined) {
+    if (option) return `${where} cannot have required. An option is never required`;
+    if (typeof spec.required !== 'boolean') return `required of ${where} must be true or false`;
+  }
+  if (spec.values !== undefined) {
+    if (!AS_TYPES.includes(type)) return `values of ${where} is only for text, number and boolean, not ${type}`;
+    if (!Array.isArray(spec.values) || spec.values.length === 0) return `values of ${where} must be a non-empty list`;
+    const at = spec.values.findIndex((x) => typeProblem(x, type) !== null);
+    if (at >= 0) return `values of ${where} must all be ${TYPE_WORDS[type]}, and ${shownValue(spec.values[at])} is not`;
+  }
+  if (!nonEmpty(spec.about)) return `${where} needs about (non-empty text)`;
+  return null;
+}
+
+/** 칸 규정의 모음(fields, edgeFields, options)이 틀린 까닭. 뼈대 칸의 이름은 밝히지 못한다. */
+function specsProblem(name: string, specs: unknown, frame: readonly string[], option = false): string | null {
+  if (!isObject(specs)) return `${name} must be an object of names and their specs`;
+  for (const [k, spec] of Object.entries(specs)) {
+    if (k === '') return `${name} has an empty name`;
+    if (frame.includes(k)) return `${name} cannot declare ${k}, which is part of the frame`;
+    const p = specProblem(`${name}.${k}`, spec, option);
+    if (p) return p;
+  }
+  return null;
+}
+
+/**
+ * 받는 쪽의 규정 하나가 틀린 까닭(8.1절). 맞으면 null 이다. 나무와 목록은 fields, 그래프는 fields 와 edgeFields, 표는 fields 나 columns: "open"
+ * 가운데 하나, 파일은 files 가 있어야 하고, edgeFields 는 그래프, columns 는 표, files 는 파일에만 쓴다. 칸 규정마다 about 이 있어야 하고 values 는
+ * 그 종류의 값이다. place 는 적어도 하나다. 모르는 칸은 받지 않는다(옛 instructions 나 required 의 오타가 조용히 지나가지 않게).
+ */
+function importProblem(im: Obj): string | null {
+  const unknown = Object.keys(im).filter((k) => !IMPORT_KEYS.includes(k));
+  if (unknown.length) return `it has unknown keys (${unknown.join(', ')}). An import takes ${IMPORT_KEYS.join(', ')}`;
+  if (!isExchangeShape(im.shape)) return `shape must be one of ${EXCHANGE_SHAPES.join(', ')}`;
+  const shape = im.shape;
+  if (!nonEmpty(im.summary)) return 'summary must be non-empty text';
+  if (im.edgeFields !== undefined && shape !== 'graph') return 'edgeFields is only for graph';
+  if (im.columns !== undefined && shape !== 'table') return 'columns is only for table';
+  if (im.files !== undefined && shape !== 'file') return 'files is only for file';
+  if (shape === 'file' && im.fields !== undefined) return 'file takes files, not fields';
+  if ((shape === 'tree' || shape === 'list' || shape === 'graph') && im.fields === undefined) return `${shape} needs fields`;
+  if (shape === 'graph' && im.edgeFields === undefined) return 'graph needs edgeFields ({} when edges take no fields)';
+  if (shape === 'table') {
+    if ((im.fields === undefined) === (im.columns === undefined)) return 'table needs either fields or columns: "open"';
+    if (im.columns !== undefined && im.columns !== 'open') return 'columns must be "open"';
+  }
+  if (shape === 'file') {
+    if (!isObject(im.files)) return 'file needs files: { mediaTypes, max? }';
+    const extra = Object.keys(im.files).filter((k) => k !== 'mediaTypes' && k !== 'max');
+    if (extra.length) return `files has unknown keys (${extra.join(', ')}). It takes mediaTypes and max`;
+    const { mediaTypes, max } = im.files;
+    if (!Array.isArray(mediaTypes) || mediaTypes.length === 0 || !mediaTypes.every(nonEmpty)) return 'files.mediaTypes must be a non-empty list of media types';
+    if (max !== undefined && !(typeof max === 'number' && Number.isInteger(max) && max >= 1)) return 'files.max must be a whole number of 1 or more';
+  }
+  // 표의 열에는 뼈대 칸이 없다(행은 칸의 목록이다)
+  const frame = shape === 'table' ? [] : EXCHANGE_FRAME_KEYS;
+  const fields = im.fields === undefined ? null : specsProblem('fields', im.fields, frame);
+  if (fields) return fields;
+  const edges = im.edgeFields === undefined ? null : specsProblem('edgeFields', im.edgeFields, frame);
+  if (edges) return edges;
+  if (im.extras !== undefined) {
+    if (!isObject(im.extras) || !Object.values(im.extras).every(nonEmpty)) return 'extras must be an object of key names and their meaning (text)';
+    const body = Object.keys(im.extras).filter((k) => HEAD_KEYS.includes(k) || BODY_KEYS[shape].includes(k));
+    if (body.length) return `extras cannot name ${body.join(', ')}, which ${shape} data has in its frame`;
+  }
+  if (!isObject(im.place) || Object.keys(im.place).length === 0) return 'place must name at least one mode, such as { "append": { "about": "At the end" } }';
+  for (const [mode, spec] of Object.entries(im.place)) {
+    if (mode === '') return 'place has an empty mode name';
+    if (!isObject(spec)) return `place.${mode} must be an object with about`;
+    const extra = Object.keys(spec).filter((k) => !PLACE_SPEC_KEYS.includes(k));
+    if (extra.length) return `place.${mode} has unknown keys (${extra.join(', ')}). A mode takes about and at`;
+    if (!nonEmpty(spec.about)) return `place.${mode} needs about (non-empty text)`;
+    if (spec.at !== undefined && spec.at !== 'required' && spec.at !== 'optional') return `at of place.${mode} must be "required" or "optional", or left out when the mode takes no at`;
+  }
+  const options = im.options === undefined ? null : specsProblem('options', im.options, [], true);
+  if (options) return options;
+  if (im.example !== undefined && !isObject(im.example)) return 'example must be an object';
+  return null;
+}
+
+/** 플러그인이 밝힌 data 를 본다. 맞는 것만 남기고 뺀 것의 까닭을 problems 에 적는다. 받는 규정은 모양마다 하나다. */
 export function checkDeclaration(data: unknown): { declared: DataDeclaration; problems: string[] } {
   const problems: string[] = [];
   const declared: DataDeclaration = {};
@@ -377,19 +545,19 @@ export function checkDeclaration(data: unknown): { declared: DataDeclaration; pr
   if (data.imports !== undefined) {
     if (!Array.isArray(data.imports)) problems.push('data.imports must be a list, so it was left out');
     else {
-      const imports: NonNullable<DataDeclaration['imports']> = [];
+      const imports: ImportDeclaration[] = [];
       for (const [i, im] of data.imports.entries()) {
-        const ins = isObject(im) ? im.instructions : undefined;
-        const insOk = isObject(ins) && Object.entries(ins).every(([k, v]) => (INSTRUCTION_KEYS as readonly string[]).includes(k) && typeof v === 'string');
-        if (!isObject(im) || !isExchangeShape(im.shape) || typeof im.summary !== 'string' || !insOk || (im.example !== undefined && !isObject(im.example))) {
-          problems.push(`data.imports item ${i} must have shape, summary (text) and instructions (text for any of ${INSTRUCTION_KEYS.join(', ')}), and example must be an object, so it was left out`);
+        const problem = isObject(im) ? importProblem(im) : 'it must be a JSON object';
+        if (problem) {
+          problems.push(`data.imports item ${i}${isObject(im) && isExchangeShape(im.shape) ? ` (${im.shape})` : ''}: ${problem}, so it was left out`);
           continue;
         }
-        if (imports.some((x) => x.shape === im.shape)) {
-          problems.push(`data.imports declares shape ${im.shape} twice, so item ${i} was left out`);
+        const decl = im as unknown as ImportDeclaration;
+        if (imports.some((x) => x.shape === decl.shape)) {
+          problems.push(`data.imports declares shape ${decl.shape} twice, so item ${i} was left out`);
           continue;
         }
-        imports.push({ shape: im.shape, summary: im.summary, instructions: ins as Record<string, string>, ...(im.example !== undefined ? { example: im.example as ImportInstructions } : {}) });
+        imports.push(decl);
       }
       if (imports.length) declared.imports = imports;
     }
@@ -397,33 +565,75 @@ export function checkDeclaration(data: unknown): { declared: DataDeclaration; pr
   return { declared, problems };
 }
 
-// ---------------------------------------------------------------------------------------------------------------------------------
-// 들이기 지시(4절, 13절 16번). 코어가 말의 종류와 모양을 보고 select 로 자른다. map, drop, place, options 는 플러그인이 본다.
+/** 받는 쪽의 규정을 한 줄의 글로(지시의 거절에 붙인다). 정해진 값은 열 개까지 적는다. */
+export function declarationText(decl: ImportDeclaration): string {
+  const spec = (name: string, s: ImportFieldSpec) => `${name} (${s.type}${s.required ? ', required' : ''}${s.values ? `: ${listText(s.values.map((v) => String(v)))}` : ''})`;
+  const specs = (o: Record<string, ImportFieldSpec> | undefined) => (o && Object.keys(o).length ? Object.entries(o).map(([k, s]) => spec(k, s)).join(', ') : 'none');
+  const parts = [
+    ...(decl.fields ? [`${decl.shape === 'table' ? 'columns' : 'fields'} ${specs(decl.fields)}`] : []),
+    ...(decl.columns === 'open' ? ['any columns'] : []),
+    ...(decl.edgeFields ? [`edge fields ${specs(decl.edgeFields)}`] : []),
+    ...(decl.files ? [`files ${decl.files.mediaTypes.join(', ')}${decl.files.max !== undefined ? ` (at most ${decl.files.max} at once)` : ''}`] : []),
+    ...(decl.extras ? [`beside the items ${Object.keys(decl.extras).join(', ')}`] : []),
+    `place ${Object.entries(decl.place).map(([m, p]) => `${m}${p.at === 'required' ? ' (at required)' : p.at === 'optional' ? ' (at optional)' : ''}`).join(', ')}`,
+    `options ${specs(decl.options)}`,
+  ];
+  return `The target screen takes ${decl.shape} data with ${parts.join('; ')}`;
+}
 
-/** 지시의 거절. 받는 말과 대상이 밝힌 지시를 함께 싣는다. */
-export function instructionsInvalid(problem: string, accepted?: Record<string, string>): AicError {
-  const declared = accepted ? Object.entries(accepted).map(([k, v]) => `${k} (${v})`).join(', ') : '';
+// ---------------------------------------------------------------------------------------------------------------------------------
+// 들이기 지시(4절, 13절 16번, 17번). 코어가 말의 종류와 모양을 보고 select 로 자르고(cutData), map 과 drop 으로 칸을 바꾸어 대상의 규정과 견주며,
+// place 와 options 도 규정과 견준다(convertData). 플러그인은 규정에 맞는 데이터와 place, options 만 받는다.
+
+/** 지시의 거절. 받는 말과 대상의 규정(그 모양의 imports 항목)을 함께 싣는다. */
+export function instructionsInvalid(problem: string, decl?: ImportDeclaration): AicError {
   return new AicError(
     'INVALID_INPUT',
-    `${problem}. Nothing was imported. The instruction words are ${INSTRUCTION_KEYS.join(', ')}${declared ? `. The target screen accepts for this shape: ${declared}` : ''}`,
+    `${problem}. Nothing was imported. The instruction words are ${INSTRUCTION_KEYS.join(', ')}${decl ? `. ${declarationText(decl)}` : ''}`,
     'instructions_invalid',
     undefined,
-    { accepted: [...INSTRUCTION_KEYS], ...(accepted ? { declared: accepted } : {}) },
+    { words: [...INSTRUCTION_KEYS], ...(decl ? { accepted: decl } : {}) },
   );
 }
 
-/** 지시의 모양을 본다. 모르는 말이나 틀린 모양이면 instructions_invalid 로 던진다. 빼면 빈 지시다. */
-export function checkInstructions(given: unknown, accepted?: Record<string, string>): ImportInstructions {
+/** map 의 값 하나가 틀린 까닭. 대상 칸의 이름(글)이거나 { to, values?, else?, as? } 다. 맞으면 null 이다. */
+function mapRuleProblem(key: string, v: unknown): string | null {
+  if (typeof v === 'string') return v === '' ? `map.${key} must name a target field` : null;
+  if (!isObject(v)) return `map.${key} must be a target field name or { "to", "values"?, "else"?, "as"? }`;
+  const unknown = Object.keys(v).filter((k) => !MAP_RULE_KEYS.includes(k));
+  if (unknown.length) return `map.${key} has unknown keys (${unknown.join(', ')}). It takes to, values, else and as`;
+  if (!nonEmpty(v.to)) return `map.${key}.to must name a target field`;
+  if (v.values !== undefined && (!isObject(v.values) || !Object.values(v.values).every(isScalar))) return `map.${key}.values must be an object from data values to target values (text, number, true or false)`;
+  if (v.else !== undefined && !isScalar(v.else)) return `map.${key}.else must be text, a number, true or false`;
+  if (v.else !== undefined && v.values === undefined) return `map.${key}.else is the value for values not listed in values, so it needs values`;
+  if (v.as !== undefined && !(AS_TYPES as readonly unknown[]).includes(v.as)) return `map.${key}.as must be one of ${AS_TYPES.join(', ')}`;
+  return null;
+}
+
+/** 지시의 모양을 본다. 모르는 말이나 틀린 모양이면 instructions_invalid 로 던진다. 빼면 빈 지시다. 대상의 규정과 견주는 일은 convertData 가 한다. */
+export function checkInstructions(given: unknown, decl?: ImportDeclaration): ImportInstructions {
+  const bad = (problem: string) => instructionsInvalid(problem, decl);
   if (given === undefined || given === null) return {};
-  if (!isObject(given)) throw instructionsInvalid('instructions must be a JSON object', accepted);
+  if (!isObject(given)) throw bad('instructions must be a JSON object');
   const unknown = Object.keys(given).filter((k) => !(INSTRUCTION_KEYS as readonly string[]).includes(k));
-  if (unknown.length) throw instructionsInvalid(`instructions has unknown words: ${unknown.join(', ')}`, accepted);
+  if (unknown.length) throw bad(`instructions has unknown words: ${unknown.join(', ')}`);
   const { select, map, drop, place, options } = given;
-  if (select !== undefined && !isObject(select)) throw instructionsInvalid('select must be a JSON object', accepted);
-  if (map !== undefined && (!isObject(map) || Object.values(map).some((v) => typeof v !== 'string'))) throw instructionsInvalid('map must be an object from data field names to target field names (text)', accepted);
-  if (drop !== undefined && (!Array.isArray(drop) || drop.some((v) => typeof v !== 'string'))) throw instructionsInvalid('drop must be a list of field names', accepted);
-  if (place !== undefined && (!isObject(place) || typeof place.mode !== 'string')) throw instructionsInvalid('place must be a JSON object with mode (text), such as { "mode": "under", "at": "t3" }', accepted);
-  if (options !== undefined && !isObject(options)) throw instructionsInvalid('options must be a JSON object', accepted);
+  if (select !== undefined && !isObject(select)) throw bad('select must be a JSON object');
+  if (map !== undefined) {
+    if (!isObject(map)) throw bad('map must be an object from data field names to target field names, or to { "to", "values"?, "else"?, "as"? }');
+    for (const [k, v] of Object.entries(map)) {
+      const p = mapRuleProblem(k, v);
+      if (p) throw bad(p);
+    }
+  }
+  if (drop !== undefined && (!Array.isArray(drop) || drop.some((v) => !nonEmpty(v)))) throw bad('drop must be a list of field names');
+  if (place !== undefined) {
+    if (!isObject(place) || !nonEmpty(place.mode)) throw bad('place must be a JSON object with mode (text), such as { "mode": "under", "at": "t3" }');
+    const extra = Object.keys(place).filter((k) => k !== 'mode' && k !== 'at');
+    if (extra.length) throw bad(`place has unknown keys (${extra.join(', ')}). It takes mode and at; give other choices in options`);
+    if (place.at !== undefined && !nonEmpty(place.at)) throw bad('place.at must be a record id (text)');
+  }
+  if (options !== undefined && !isObject(options)) throw bad('options must be a JSON object');
   return given as ImportInstructions;
 }
 
@@ -493,10 +703,10 @@ function whereHolds(cell: unknown, op: (typeof WHERE_OPS)[number], value: unknow
  *   행을 자르면 원래 행 번호를 rowIndex 로 옆에 둔다. 큰 표(rowsFile)는 코어가 행을 모르므로 columns 만 쓰고 rows 와 where 는 플러그인에 넘긴다.
  * - graph: nodes(노드 id 의 목록). - list: items(항목 id 의 목록)나 range([처음, 끝]). - file: files(열쇠의 목록).
  */
-export function cutData(d: ExchangeData, select: Record<string, unknown> | undefined, imported: ReadonlySet<string>, instructions: ImportInstructions, accepted?: Record<string, string>): CutResult {
+export function cutData(d: ExchangeData, select: Record<string, unknown> | undefined, imported: ReadonlySet<string>, instructions: ImportInstructions, decl?: ImportDeclaration): CutResult {
   const shape = d.shape;
   const { select: _select, ...rest } = instructions;
-  const bad = (problem: string) => instructionsInvalid(problem, accepted);
+  const bad = (problem: string) => instructionsInvalid(problem, decl);
   if (!select || Object.keys(select).length === 0) return { data: d, instructions: rest, items: itemCount(d) };
   const wrong = Object.keys(select).filter((k) => !SELECT_KEYS[shape].includes(k));
   if (wrong.length) throw bad(`select has ${wrong.join(', ')}, which does not fit ${shape} data. For ${shape}, select takes ${SELECT_KEYS[shape].join(', ')}`);
@@ -629,13 +839,393 @@ export function cutData(d: ExchangeData, select: Record<string, unknown> | undef
   }
 }
 
+// ---------------------------------------------------------------------------------------------------------------------------------
+// 칸 바꾸기와 견주기(4절, 5.5절, 13절 17번). 대상이 밝힌 규정대로 바꾸고, 맞지 않으면 아무것도 들이지 않는다.
+
+/** data_not_accepted 에 싣는 맞지 않는 것 하나. item 은 항목 id, 파일의 열쇠, 'row 3'(원래 행 번호), 'columns', 'files' 가운데 하나다. */
+export interface DataProblem {
+  item: string;
+  field?: string;
+  value?: unknown;
+  problem: string;
+}
+
+/** importData 에 넘길 것. 자르고(cutData) 바꾸고 견준(convertData) 데이터와 지시, 그리고 코어가 넣지 않은 것이다. */
+export interface PreparedData extends CutResult {
+  /** 코어가 뺀 것(drop 의 칸, 대상이 받지 않는 칸과 옆 칸). 플러그인이 돌려준 dropped 는 이 뒤에 붙는다. */
+  dropped: ExchangeNote[];
+}
+
 /**
- * 칸의 말(map, drop)을 어디서 쓰고 검사하는가(4절, 13절 16번). 지금은 대상 플러그인이 받아 쓰고 자기가 밝힌 칸과 견주어 거절하므로(5.2절), 코어는
- * select 로 자른 데이터를 그대로 두고 map 과 drop 을 지시에 남겨 넘긴다. 코어가 칸을 바꾸고 그 결과를 대상의 선언(describe().data.imports)과 견주게
- * 바꿀 때는 이 함수만 고친다. 받는 것은 cutData 의 결과와 그 모양의 대상 선언이다.
+ * 바꾼 데이터가 대상의 규정에 맞지 않는다(5.5절). 아무것도 들이지 않았다고 말하고 앞의 몇 개를 글로 적는다. details 에는 앞의 PROBLEMS_SHOWN 개,
+ * 모두의 수, 대상의 규정을 싣는다. 값은 VALUE_TEXT_MAX 글자에서 자른다. 이 컴퓨터의 경로는 싣지 않는다(7절 5번).
  */
-export function fieldWords(cut: CutResult, _declared?: NonNullable<DataDeclaration['imports']>[number]): CutResult {
-  return cut;
+export function dataNotAccepted(problems: DataProblem[], decl: ImportDeclaration, where = 'The target screen'): AicError {
+  const line = (p: DataProblem) => `${p.item}${p.field !== undefined ? ` ${p.field}` : ''}: ${p.problem}`;
+  const more = problems.length > PROBLEMS_IN_TEXT ? `, and ${problems.length - PROBLEMS_IN_TEXT} more` : '';
+  return new AicError(
+    'INVALID_INPUT',
+    `${where}: the data does not fit what it takes, so nothing was imported. ${problems.length} ${problems.length === 1 ? 'problem' : 'problems'}: ${problems.slice(0, PROBLEMS_IN_TEXT).map(line).join('; ')}${more}. Fix map (values, else or as change values; a name renames a field) or drop, and call again. details.problems lists the first ${PROBLEMS_SHOWN} and details.accepted is what the target takes`,
+    'data_not_accepted',
+    undefined,
+    { problems: problems.slice(0, PROBLEMS_SHOWN).map((p) => (p.value !== undefined ? { ...p, value: detailValue(p.value) } : p)), count: problems.length, accepted: decl },
+  );
+}
+
+/** as 가 값을 바꾸지 못했다는 표시. */
+const NOT_CAST = Symbol('not cast');
+
+/** 값의 종류를 바꾼다(MapRule.as). 글은 수와 true, false 를 글로, 수는 유한한 수나 앞뒤 빈칸을 빼면 유한한 수인 글을, 참거짓은 true, false, "true", "false"(큰 글자 작은 글자 가리지 않는다), 1, 0 을 받는다. */
+function castValue(v: unknown, as: 'text' | 'number' | 'boolean'): unknown {
+  switch (as) {
+    case 'text':
+      return typeof v === 'string' ? v : (typeof v === 'number' && Number.isFinite(v)) || typeof v === 'boolean' ? String(v) : NOT_CAST;
+    case 'number': {
+      if (typeof v === 'number') return Number.isFinite(v) ? v : NOT_CAST;
+      if (typeof v !== 'string' || v.trim() === '') return NOT_CAST;
+      const n = Number(v.trim());
+      return Number.isFinite(n) ? n : NOT_CAST;
+    }
+    case 'boolean': {
+      if (typeof v === 'boolean') return v;
+      if (v === 1 || v === 0) return v === 1;
+      const t = typeof v === 'string' ? v.trim().toLowerCase() : null;
+      return t === 'true' ? true : t === 'false' ? false : NOT_CAST;
+    }
+  }
+}
+
+/**
+ * map 의 규칙으로 값 하나를 바꾼다(4절). as 로 종류를 바꾸고 values 로 값을 바꾸며, values 에 없는 값은 else 가 있으면 그 값이 된다. 빈 값(null, '')은
+ * as 와 else 로 바꾸지 않는다(빈 것은 빈 것이다). values 에 '' 를 적으면 빈 글은 바꾼다. as 가 바꾸지 못하면 값은 그대로이고 그 까닭을 돌려준다.
+ * 거절은 견주는 차례에 한다(대상이 받지 않아 빠지는 칸이면 거절하지 않는다).
+ */
+export function convertValue(v: unknown, rule: MapRule): { value: unknown; problem?: string } {
+  if (v === null || v === undefined) return { value: v };
+  let value: unknown = v;
+  if (rule.as !== undefined && value !== '') {
+    const cast = castValue(value, rule.as);
+    if (cast === NOT_CAST) return { value: v, problem: `${shownValue(v)} cannot be read as ${TYPE_WORDS[rule.as]}` };
+    value = cast;
+  }
+  if (rule.values !== undefined) {
+    const key = typeof value === 'string' ? value : isScalar(value) ? String(value) : (JSON.stringify(value) ?? '');
+    if (has(rule.values, key)) value = rule.values[key];
+    else if (rule.else !== undefined && value !== '') value = rule.else;
+  }
+  return { value };
+}
+
+/** 나무를 노드마다 얕게 베낀다. 칸을 고쳐도 데이터 파일에서 읽은 것은 그대로다. 재귀를 쓰지 않는다. */
+function copyTree(roots: readonly TreeNode[]): { roots: TreeNode[]; nodes: TreeNode[] } {
+  const out = roots.map((r) => ({ ...r }));
+  const nodes: TreeNode[] = [...out];
+  for (let i = 0; i < nodes.length; i += 1) {
+    const n = nodes[i];
+    if (Array.isArray(n.children)) {
+      n.children = n.children.map((c) => ({ ...c }));
+      nodes.push(...n.children);
+    }
+  }
+  return { roots: out, nodes };
+}
+
+/** 칸을 가진 항목의 무리. 그래프는 노드(fields)와 선(edgeFields)이 따로이고, 파일은 받는 칸이 없다. */
+interface ItemGroup {
+  items: Obj[];
+  specs: Record<string, ImportFieldSpec>;
+  edge: boolean;
+  label: (item: Obj) => string;
+}
+
+/**
+ * select 로 자른 데이터를 지시와 대상의 규정(그 모양의 imports 항목)대로 바꾸고 견준다(4절의 2번에서 6번). 차례는 이렇다.
+ * 1. drop 의 칸(표는 열)을 뺀다. 데이터에 없는 이름은 instructions_invalid 다. 옆 칸의 이름이면 그 옆 칸을 뺀다.
+ * 2. map 대로 칸 이름을 바꾸고, 규칙(MapRule)이면 값도 바꾼다(convertValue). 그래프는 노드와 선에 같은 map 을 쓰고, 표는 열 열쇠를 바꾸고 그 열의
+ *    칸을 바꾼다. 큰 표(rowsFile)는 코어가 행을 읽지 않으므로 값을 바꾸는 규칙은 instructions_invalid 다. 한 칸을 빼면서 바꾸거나, 두 칸이 같은
+ *    이름이 되거나, 바꾼 이름이 그대로 가는 다른 칸의 이름이면 instructions_invalid 다. 뼈대 칸은 바꾸거나 빼지 못한다.
+ * 3. 대상이 받지 않는 칸(fields, edgeFields 밖. 열이 정해진 표는 밝히지 않은 열)을 빼고 dropped 에 적는다. columns: "open" 이면 빼지 않는다.
+ * 4. 대상이 받지 않는 옆 칸(extras 밖)을 빼고 dropped 에 적는다.
+ * 5. 모든 항목을 규정과 견준다(꼭 있어야 하는 칸, 종류, 정해진 값, 파일 형식과 수). 꼭 있어야 하지 않는 칸의 빈 값(null, '')은 뺀다. 맞지 않는 것이
+ *    하나라도 있으면 모두 모아 data_not_accepted 로 던진다.
+ * 6. place 의 방법과 at, options 의 이름과 값을 규정과 견준다. 틀리면 instructions_invalid 다.
+ * 결과의 항목에는 대상이 밝힌 칸만 있고, fields 도 바꾼 이름 가운데 대상이 받는 것만 남는다. 지시에는 place, options 와 코어가 쓰지 못한 select 만
+ * 남는다. 받은 데이터는 고치지 않는다. where 는 거절의 글에 쓰는 화면의 이름이다.
+ */
+export function convertData(cut: CutResult, decl: ImportDeclaration, where?: string): PreparedData {
+  const d = cut.data;
+  const shape = d.shape;
+  const bad = (problem: string) => instructionsInvalid(problem, decl);
+  const given = cut.instructions;
+  const rules = new Map<string, MapRule>(Object.entries(given.map ?? {}).map(([k, v]) => [k, typeof v === 'string' ? { to: v } : v]));
+  const drop = [...new Set(given.drop ?? [])];
+  const frame: readonly string[] = shape === 'file' ? FILE_FRAME_KEYS : shape === 'table' ? [] : EXCHANGE_FRAME_KEYS;
+  const sides = Object.keys(d).filter((k) => !HEAD_KEYS.includes(k) && !BODY_KEYS[shape].includes(k));
+  const out: Obj = { ...d };
+  const groups: ItemGroup[] = [];
+  const byId = (x: Obj) => x.id as string;
+  let columns: TableColumn[] = [];
+  let rows: unknown[][] | null = null;
+  switch (shape) {
+    case 'tree': {
+      const t = copyTree(d.roots as TreeNode[]);
+      out.roots = t.roots;
+      groups.push({ items: t.nodes, specs: decl.fields ?? {}, edge: false, label: byId });
+      break;
+    }
+    case 'list':
+      out.items = (d.items as Obj[]).map((x) => ({ ...x }));
+      groups.push({ items: out.items as Obj[], specs: decl.fields ?? {}, edge: false, label: byId });
+      break;
+    case 'graph':
+      out.nodes = (d.nodes as Obj[]).map((x) => ({ ...x }));
+      out.edges = (d.edges as Obj[]).map((x) => ({ ...x }));
+      groups.push({ items: out.nodes as Obj[], specs: decl.fields ?? {}, edge: false, label: byId }, { items: out.edges as Obj[], specs: decl.edgeFields ?? {}, edge: true, label: byId });
+      break;
+    case 'file':
+      out.files = (d.files as Obj[]).map((x) => ({ ...x }));
+      groups.push({ items: out.files as Obj[], specs: {}, edge: false, label: (x) => x.key as string });
+      break;
+    case 'table':
+      columns = (d.columns as TableColumn[]).map((c) => ({ ...c }));
+      rows = Array.isArray(d.rows) ? (d.rows as unknown[][]).map((r) => [...r]) : null;
+      break;
+  }
+  const rowLabel = (n: number) => `row ${Array.isArray(d.rowIndex) ? (d.rowIndex as number[])[n] : n}`;
+  /** 표의 열을 뺀다. 행이 있으면 빈 값이 아닌 칸의 수를 함께 돌려준다. */
+  const removeColumns = (gone: (key: string) => boolean): Array<{ key: string; count?: number }> => {
+    const at = columns.flatMap((c, i) => (gone(c.key) ? [i] : []));
+    if (!at.length) return [];
+    const removed = at.map((i) => ({ key: columns[i].key, ...(rows ? { count: rows.filter((r) => !isEmpty(r[i])).length } : {}) }));
+    const keep = columns.flatMap((_, i) => (at.includes(i) ? [] : [i]));
+    columns = keep.map((i) => columns[i]);
+    if (rows) rows = rows.map((r) => keep.map((i) => r[i]));
+    return removed;
+  };
+
+  // 데이터의 칸 이름. 표는 열 열쇠이고, 그 밖에는 fields 에 적은 칸(옆 칸은 빼고)과 항목에 실제로 있는 칸이다. 뼈대 칸은 들지 않는다
+  const known = new Set<string>();
+  if (shape === 'table') for (const c of columns) known.add(c.key);
+  else {
+    for (const k of Object.keys(d.fields)) if (!sides.includes(k) && !frame.includes(k)) known.add(k);
+    for (const g of groups) for (const it of g.items) for (const k of Object.keys(it)) if (!frame.includes(k)) known.add(k);
+  }
+  const kindOf = (name: string): 'frame' | 'field' | 'side' | null => (frame.includes(name) ? 'frame' : known.has(name) ? 'field' : sides.includes(name) ? 'side' : null);
+  const fieldList = () => listText([...known]) || 'none';
+  for (const name of drop) {
+    const kind = kindOf(name);
+    if (kind === 'frame') throw bad(`drop names ${name}, which is part of the frame of ${shape} data and always goes`);
+    if (kind === null) throw bad(`drop names ${name}, which is not a field of the data. Its fields are ${fieldList()}`);
+  }
+  const targets = new Map<string, string>();
+  for (const [name, rule] of rules) {
+    const kind = kindOf(name);
+    if (drop.includes(name)) throw bad(`${name} is in both drop and map. Give it in one of them`);
+    if (kind === 'frame') throw bad(`map names ${name}, which is part of the frame of ${shape} data and cannot be renamed`);
+    if (kind === 'side') throw bad(`map names ${name}, which is beside the items, not a field of them. map works on fields of the items; give ${name} in drop to leave it out`);
+    if (kind === null) throw bad(`map names ${name}, which is not a field of the data. Its fields are ${fieldList()}`);
+    if (frame.includes(rule.to)) throw bad(`map.${name} goes to ${rule.to}, which is part of the frame of ${shape} data`);
+    const first = targets.get(rule.to);
+    if (first !== undefined) throw bad(`map.${first} and map.${name} both go to ${rule.to}. Give each target field once`);
+    targets.set(rule.to, name);
+    if (known.has(rule.to) && !rules.has(rule.to) && !drop.includes(rule.to)) throw bad(`map.${name} goes to ${rule.to}, but the data already has a field ${rule.to} that stays as it is. Map ${rule.to} to another name or drop it`);
+    if (shape === 'table' && !rows && (rule.as !== undefined || rule.values !== undefined)) {
+      throw bad(`map.${name} changes values, but the rows of this table are in work file ${d.rowsFile as string}, which the core does not read. Give only a new name for the column, or leave it as it is`);
+    }
+  }
+
+  const dropped: ExchangeNote[] = [];
+  // 1. drop
+  for (const name of drop) {
+    if (kindOf(name) === 'side') {
+      delete out[name];
+      dropped.push({ what: name });
+    } else if (shape === 'table') {
+      const [r] = removeColumns((k) => k === name);
+      dropped.push({ what: `field ${name}`, ...(r?.count !== undefined ? { count: r.count } : {}) });
+    } else {
+      let count = 0;
+      for (const g of groups) {
+        for (const it of g.items) {
+          if (!has(it, name)) continue;
+          delete it[name];
+          count += 1;
+        }
+      }
+      dropped.push({ what: `field ${name}`, count });
+    }
+  }
+  // 2. map. 값을 바꾸지 못한 것은 견주는 차례(5)에서 그 칸이 아직 있을 때만 거절의 까닭이 된다
+  const failed = new Map<string, DataProblem>();
+  const cellKey = (item: string, field: string) => `${item}\u0000${field}`;
+  if (shape === 'table') {
+    for (const [i, c] of columns.entries()) {
+      const rule = rules.get(c.key);
+      if (!rule) continue;
+      c.key = rule.to;
+      if (!rows || (rule.as === undefined && rule.values === undefined)) continue;
+      for (const [n, r] of rows.entries()) {
+        const res = convertValue(r[i], rule);
+        r[i] = res.value;
+        if (res.problem) failed.set(cellKey(rowLabel(n), rule.to), { item: rowLabel(n), field: rule.to, value: r[i], problem: res.problem });
+      }
+    }
+  } else if (rules.size) {
+    for (const g of groups) {
+      for (const it of g.items) {
+        // 먼저 모두 꺼낸 뒤 둔다. 두 칸의 이름을 맞바꾸는 map 도 된다
+        const moved: Array<[MapRule, unknown]> = [];
+        for (const [name, rule] of rules) {
+          if (!has(it, name)) continue;
+          moved.push([rule, it[name]]);
+          delete it[name];
+        }
+        for (const [rule, v] of moved) {
+          const res = convertValue(v, rule);
+          put(it, rule.to, res.value);
+          if (res.problem) failed.set(cellKey(g.label(it), rule.to), { item: g.label(it), field: rule.to, value: v, problem: res.problem });
+        }
+      }
+    }
+  }
+  // 3. 대상이 받지 않는 칸
+  if (shape === 'table') {
+    if (decl.fields) for (const r of removeColumns((k) => !has(decl.fields!, k))) dropped.push({ what: `field ${r.key}`, ...(r.count !== undefined ? { count: r.count } : {}), note: NOT_TAKEN });
+  } else {
+    for (const g of groups) {
+      const counts = new Map<string, number>();
+      for (const it of g.items) {
+        for (const k of Object.keys(it)) {
+          if (frame.includes(k) || has(g.specs, k)) continue;
+          delete it[k];
+          counts.set(k, (counts.get(k) ?? 0) + 1);
+        }
+      }
+      for (const [k, count] of counts) dropped.push({ what: `${g.edge ? 'edge field' : 'field'} ${k}`, count, note: NOT_TAKEN });
+    }
+  }
+  // 4. 대상이 받지 않는 옆 칸
+  for (const k of sides) {
+    if (!has(out, k) || (decl.extras && has(decl.extras, k))) continue;
+    delete out[k];
+    dropped.push({ what: k, note: NOT_TAKEN });
+  }
+  if (shape === 'table') {
+    out.columns = columns;
+    if (rows) out.rows = rows;
+  }
+  // fields 도 바꾼 이름으로, 대상이 받는 것만 남긴다
+  const taken = new Set([...Object.keys(decl.fields ?? {}), ...Object.keys(decl.edgeFields ?? {}), ...Object.keys(decl.extras ?? {}), ...(decl.columns === 'open' ? columns.map((c) => c.key) : [])]);
+  const fields: Record<string, string> = {};
+  for (const [k, meaning] of Object.entries(d.fields)) {
+    if (drop.includes(k)) continue;
+    const to = rules.get(k)?.to ?? k;
+    if (taken.has(to) && !has(fields, to)) put(fields, to, meaning);
+  }
+  out.fields = fields;
+
+  // 5. 견주기
+  const problems: DataProblem[] = [];
+  /** 빈 값이 아닌 칸 하나를 견준다. as 가 바꾸지 못한 칸이면 그 까닭이다. */
+  const checkValue = (item: string, field: string, v: unknown, spec: ImportFieldSpec | null) => {
+    const cast = failed.get(cellKey(item, field));
+    if (cast) problems.push(cast);
+    else if (spec) {
+      const p = valueProblem(v, spec);
+      if (p) problems.push({ item, field, value: v, problem: p });
+    }
+  };
+  if (shape === 'table') {
+    const specs = decl.fields;
+    if (specs) {
+      for (const [name, spec] of Object.entries(specs)) if (spec.required && !columns.some((c) => c.key === name)) problems.push({ item: 'columns', field: name, problem: 'this required column is missing' });
+    }
+    for (const [n, r] of (rows ?? []).entries()) {
+      for (const [i, c] of columns.entries()) {
+        const spec = specs && has(specs, c.key) ? specs[c.key] : null;
+        if (isEmpty(r[i])) {
+          if (spec?.required) problems.push({ item: rowLabel(n), field: c.key, problem: 'required but empty' });
+          continue;
+        }
+        checkValue(rowLabel(n), c.key, r[i], spec);
+      }
+    }
+  } else if (shape === 'file') {
+    const files = decl.files ?? { mediaTypes: [] };
+    const base = (t: string) => t.split(';')[0].trim().toLowerCase();
+    const takes = files.mediaTypes.map(base);
+    const list = groups[0].items;
+    for (const f of list) {
+      if (!takes.includes(base(f.mediaType as string))) problems.push({ item: f.key as string, field: 'mediaType', value: f.mediaType, problem: `${base(f.mediaType as string)} is not a media type the target takes (${files.mediaTypes.join(', ')})` });
+    }
+    if (files.max !== undefined && list.length > files.max) problems.push({ item: 'files', problem: `${list.length} files, but the target takes at most ${files.max} at once. Pick fewer with select.files` });
+  } else {
+    for (const g of groups) {
+      for (const it of g.items) {
+        const item = g.label(it);
+        for (const [name, spec] of Object.entries(g.specs)) {
+          const v = has(it, name) ? it[name] : undefined;
+          if (isEmpty(v)) {
+            if (spec.required) problems.push({ item, field: name, problem: 'required but missing' });
+            else if (has(it, name)) delete it[name];
+            continue;
+          }
+          checkValue(item, name, v, spec);
+        }
+      }
+    }
+  }
+  if (problems.length) throw dataNotAccepted(problems, decl, where);
+
+  // 6. place 와 options
+  const { select, place, options } = given;
+  if (place !== undefined) {
+    if (!has(decl.place, place.mode)) throw bad(`place.mode ${place.mode} is not a mode the target takes. It takes ${Object.keys(decl.place).join(', ')}`);
+    const spec = decl.place[place.mode];
+    if (spec.at === 'required' && place.at === undefined) throw bad(`place.mode ${place.mode} needs at (${spec.about})`);
+    if (spec.at === undefined && place.at !== undefined) throw bad(`place.mode ${place.mode} takes no at`);
+  }
+  if (options !== undefined) {
+    for (const [k, v] of Object.entries(options)) {
+      if (!decl.options || !has(decl.options, k)) {
+        const names = Object.keys(decl.options ?? {});
+        throw bad(`options.${k} is not an option the target takes. It takes ${names.length ? names.join(', ') : 'no options'}`);
+      }
+      const p = valueProblem(v, decl.options[k]);
+      if (p) throw bad(`options.${k}: ${p}`);
+    }
+  }
+  return {
+    data: out as ExchangeData,
+    instructions: { ...(select !== undefined ? { select } : {}), ...(place !== undefined ? { place } : {}), ...(options !== undefined ? { options } : {}) },
+    items: cut.items,
+    dropped,
+  };
+}
+
+/**
+ * 대상이 받는 칸 이름(미리보기, 5.3절). 나무와 목록의 항목과 그래프의 노드는 fields, 그래프의 선은 edgeFields, 표는 열 열쇠(fields), 옆 칸은 extras 다.
+ * 항목에 실제로 있는 칸만이고, 차례는 데이터의 fields 의 차례다.
+ */
+export function receivedFields(d: ExchangeData): { fields?: string[]; edgeFields?: string[]; extras?: string[] } {
+  const names = (items: readonly Obj[]) => {
+    const seen = new Set(items.flatMap((x) => Object.keys(x)).filter((k) => !EXCHANGE_FRAME_KEYS.includes(k)));
+    return [...Object.keys(d.fields).filter((k) => seen.has(k)), ...[...seen].filter((k) => !has(d.fields, k))];
+  };
+  const extras = Object.keys(d).filter((k) => !HEAD_KEYS.includes(k) && !BODY_KEYS[d.shape].includes(k));
+  const side = extras.length ? { extras } : {};
+  switch (d.shape) {
+    case 'tree':
+      return { fields: names(treeNodes(d)), ...side };
+    case 'list':
+      return { fields: names(d.items as Obj[]), ...side };
+    case 'graph':
+      return { fields: names(d.nodes as Obj[]), edgeFields: names(d.edges as Obj[]), ...side };
+    case 'table':
+      return { fields: (d.columns as TableColumn[]).map((c) => c.key), ...side };
+    case 'file':
+      return side;
+  }
 }
 
 /** 데이터의 항목 수(cutData 의 items 와 같은 셈). */

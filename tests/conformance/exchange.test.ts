@@ -1,7 +1,8 @@
 // 화면 사이에 데이터를 넘기는 두 단계(draft_plugin_exchange.md). 엔진과 넘기기(Exchanges)만으로 내보내기의 설명, 범위, 사람의 화면과 같은 상태,
-// 그림, 데이터 파일의 지우기, 지시의 검사, 미리보기, 실제 들이기와 되돌리기, 나눠 들이기와 다시 들이기, 실행기의 한도, 그림의 작업 파일 규칙, 바깥
-// 표시와 바깥으로 나가는 문을 본다. 원본은 p1(처음 편집 인스턴스)에 쓰고, 실제 들이기 앞에 사람이 대상 화면으로 옮긴다. MCP 와 원격 참여자, 응답의
-// 경로는 tests/e2e/exchange.test.ts 가 본다. select 로 자르는 규칙 하나하나는 packages/core/src/exchange/shapes.test.ts 가 본다.
+// 그림, 데이터 파일의 지우기, 지시의 검사, 미리보기, 실제 들이기와 되돌리기, 대상의 규정에 맞지 않는 데이터, 나눠 들이기와 다시 들이기, 실행기의 한도,
+// 그림의 작업 파일 규칙, 바깥 표시와 바깥으로 나가는 문을 본다. 원본은 p1(처음 편집 인스턴스)에 쓰고, 실제 들이기 앞에 사람이 대상 화면으로 옮긴다.
+// MCP 와 원격 참여자, 응답의 경로는 tests/e2e/exchange.test.ts 가 본다. select 로 자르는 규칙과 map, drop 으로 바꾸고 규정과 견주는 규칙 하나하나는
+// packages/core/src/exchange/shapes.test.ts 가 본다.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -102,8 +103,15 @@ test('describe().data: 맞는 선언은 describe_document 의 화면 줄(exports
   const guide = (pkg: string) => (d.guides as Array<Record<string, any>>).find((g) => g.package === pkg)!;
   assert.equal(guide('aic.ex-tree').data.exports.shape, 'tree');
   assert.equal(guide('aic.ex-tree').data.imports.length, 5);
+  // 받는 규정(8.1절)은 밝힌 그대로 싣는다
+  const treeImport = guide('aic.ex-tree').data.imports[0];
+  assert.deepEqual(treeImport.fields.name, { type: 'text', required: true, about: 'Node name' });
+  assert.deepEqual(Object.keys(treeImport.place), ['append', 'under']);
+  assert.deepEqual(guide('aic.ex-tree').data.imports[4].files, { mediaTypes: ['image/png', 'image/svg+xml'] });
   assert.match(guide('aic.ex-bad').dataNotice, /data\.exports must have shape/);
-  assert.match(guide('aic.ex-bad').dataNotice, /data\.imports item 1/);
+  assert.match(guide('aic.ex-bad').dataNotice, /data\.imports item 1 \(list\): list needs fields/);
+  // 옛 모양(instructions 로 지시의 뜻을 적던 것)은 모르는 열쇠로 뺀다
+  assert.match(guide('aic.ex-bad').dataNotice, /data\.imports item 2 \(graph\): it has unknown keys \(instructions\)/);
   assert.match(guide('aic.ex-bad').dataNotice, /declares shape tree twice/);
   assert.equal(guide('aic.fixture').data, undefined);
   // 이름만 필요한 목록(list_documents)은 넘기기를 싣지 않는다
@@ -285,7 +293,7 @@ test('데이터 파일: 없는 id, 다른 작업의 id, 코어를 끄고 켠 뒤
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('지시의 검사: 모르는 말, 틀린 모양, 모양에 맞지 않는 select, 데이터에 없는 id 는 instructions_invalid 이고 받는 말과 대상의 지시를 싣는다', async () => {
+test('지시의 검사: 모르는 말, 틀린 모양, 모양에 맞지 않는 select, 데이터에 없는 칸과 id, 대상이 밝히지 않은 place 와 options 는 instructions_invalid 이고 받는 말과 대상의 규정을 싣는다', async () => {
   const w = await setup([tree, tree]);
   await w.add(SAMPLE);
   const out = await w.ex.exportData(w.ai, { instance: 'p1' });
@@ -293,16 +301,33 @@ test('지시의 검사: 모르는 말, 틀린 모양, 모양에 맞지 않는 se
   const unknown = await thrown(pv({ where: 'x' }), 'INVALID_INPUT', 'instructions_invalid');
   assert.match(unknown.message, /unknown words: where/);
   assert.match(unknown.message, /The instruction words are select, map, drop, place, options/);
-  assert.deepEqual((unknown.details as { declared: Record<string, string> }).declared.options, 'fail, big, spin');
+  assert.match(unknown.message, /The target screen takes tree data with fields name \(text, required\), color \(text: red, blue, green, gray\); beside the items links; place append, under \(at required\); options fail \(boolean\)/);
+  const details = unknown.details as { words: string[]; accepted: Record<string, any> };
+  assert.deepEqual(details.words, ['select', 'map', 'drop', 'place', 'options']);
+  assert.equal(details.accepted.shape, 'tree');
+  assert.equal(details.accepted.options.fail.type, 'boolean');
   await thrown(pv({ map: { name: 3 } }), 'INVALID_INPUT', 'instructions_invalid');
+  await thrown(pv({ map: { color: { to: 'color', colour: 'x' } } }), 'INVALID_INPUT', 'instructions_invalid');
   await thrown(pv({ drop: 'color' }), 'INVALID_INPUT', 'instructions_invalid');
   await thrown(pv({ place: { at: 'n1' } }), 'INVALID_INPUT', 'instructions_invalid');
   assert.match((await thrown(pv({ select: { rows: [0, 1] } }), 'INVALID_INPUT', 'instructions_invalid')).message, /does not fit tree data. For tree, select takes subtree, subtrees, depth/);
   assert.match((await thrown(pv({ select: { subtree: 'n77' } }), 'INVALID_INPUT', 'instructions_invalid')).message, /not in the data: n77/);
-  // 플러그인이 지시를 거절하면 그 글과 대상의 지시를 싣는다
+  // 데이터에 없는 칸과 뼈대 칸
+  assert.match((await thrown(pv({ drop: ['size'] }), 'INVALID_INPUT', 'instructions_invalid')).message, /drop names size, which is not a field of the data/);
+  assert.match((await thrown(pv({ map: { id: 'name' } }), 'INVALID_INPUT', 'instructions_invalid')).message, /map names id, which is part of the frame of tree data/);
+  // place 는 대상이 밝힌 방법이고 at 은 그 방법이 받을 때만, options 는 밝힌 이름과 종류만
+  assert.match((await thrown(pv({ place: { mode: 'replace' } }), 'INVALID_INPUT', 'instructions_invalid')).message, /place\.mode replace is not a mode the target takes\. It takes append, under/);
+  assert.match((await thrown(pv({ place: { mode: 'under' } }), 'INVALID_INPUT', 'instructions_invalid')).message, /place\.mode under needs at \(Under the node given in at\)/);
+  assert.match((await thrown(pv({ place: { mode: 'append', at: 'n1' } }), 'INVALID_INPUT', 'instructions_invalid')).message, /place\.mode append takes no at/);
+  assert.match((await thrown(pv({ options: { keepStickers: true } }), 'INVALID_INPUT', 'instructions_invalid')).message, /options\.keepStickers is not an option the target takes\. It takes fail, big, spin, blank, note/);
+  assert.match((await thrown(pv({ options: { big: 'yes' } }), 'INVALID_INPUT', 'instructions_invalid')).message, /options\.big: "yes" is not true or false/);
+  // 플러그인이 지시를 거절하면 그 글과 대상의 규정을 싣는다. 상태를 보아야 아는 것(place.at 이 이 화면의 노드인지)은 플러그인이 본다
   const plugin = await thrown(pv({ options: { fail: true } }), 'INVALID_INPUT', 'instructions_invalid');
-  assert.match(plugin.message, /^Screen p2 \(aic\.ex-tree\) refused the instructions: options\.fail is not accepted/);
-  assert.match(plugin.message, /The target screen accepts for this shape: select/);
+  assert.match(plugin.message, /^Screen p2 \(aic\.ex-tree\) refused the instructions: options\.fail is set, so this screen refuses the import/);
+  assert.match(plugin.message, /The target screen takes tree data with fields name/);
+  assert.equal((plugin.details as { accepted: { shape: string } }).accepted.shape, 'tree');
+  const at = await thrown(pv({ place: { mode: 'under', at: 'n99' } }), 'INVALID_INPUT', 'instructions_invalid');
+  assert.match(at.message, /refused the instructions: place\.at must be a node id of this screen/);
   // 받지 않는 모양과 들이지 않는 화면
   const noImport = await setup([tree, fixture]);
   await noImport.add(SAMPLE);
@@ -327,11 +352,14 @@ test('미리보기: 같은 차례로 importData 와 validate 를 돌리고 아�
   const digest = createHash('sha256').update(sideBytes).digest('hex');
   const snapshot = () => w.tx(async (t) => ({ latest: await t.latestRevision(), revisions: (await t.allRevisions()).length, files: (await t.workFiles()).length, blob: await t.blobBytes(digest) }));
   const before = await snapshot();
-  const p = okOf(await w.ex.importData(w.ai, { data: out.data, instance: 'p2', preview: true, instructions: { select: { subtree: 'n2' }, drop: ['color'] } }));
+  const p = okOf(await w.ex.importData(w.ai, { data: out.data, instance: 'p2', preview: true, instructions: { select: { subtree: 'n2' }, drop: ['color'], options: { note: 'kept the order of the source' } } }));
   assert.deepEqual([p.preview, p.instance, p.shape, p.items], [true, 'p2', 'tree', 3]);
   assert.deepEqual([p.create, p.change, p.remove], [{ node: 3 }, {}, {}]);
   assert.deepEqual(p.newRecords, [{ type: 'node', label: 'Risks' }, { type: 'node', label: 'Delay' }, { type: 'node', label: 'Cost' }]);
-  assert.deepEqual(p.dropped, [{ what: 'fields color', count: 3 }]);
+  // 코어가 뺀 것(drop 의 color 를 지닌 항목은 Risks 하나) 뒤에 플러그인이 돌려준 것이 온다
+  assert.deepEqual(p.dropped, [{ what: 'field color', count: 1 }, { what: 'kept the order of the source' }]);
+  // 대상이 받는 칸 이름(바꾸고 뺀 뒤)
+  assert.deepEqual(p.received, { fields: ['name'], extras: ['links'] });
   assert.equal(p.summary, 'Imported 3 items (preview)');
   assert.deepEqual(p.onTarget, { changed: 0, removed: 0, records: [] });
   assert.equal(p.outside, undefined);
@@ -343,8 +371,8 @@ test('미리보기: 같은 차례로 importData 와 validate 를 돌리고 아�
   // id 번호가 앞으로 가지 않았다(미리보기가 n7, n8, n9 를 맡았다 버렸다)
   const real = await w.add([{ op: 'node.add', input: { name: 'next' } }]);
   assert.deepEqual(real.created, ['n7']);
-  // validate 의 오류는 던지지 않고 싣는다(이름을 빈 칸으로 바꾸는 map)
-  const bad = okOf(await w.ex.importData(w.ai, { data: out.data, instance: 'p2', preview: true, instructions: { map: { name: 'nothing' } } }));
+  // validate 의 오류는 던지지 않고 싣는다(이름 없는 노드를 만드는 시험용 option)
+  const bad = okOf(await w.ex.importData(w.ai, { data: out.data, instance: 'p2', preview: true, instructions: { options: { blank: true } } }));
   assert.equal(bad.errors[0].code, 'empty_name');
   assert.match(bad.refused, /would be refused/);
 });
@@ -381,6 +409,53 @@ test('실제 들이기: 편집 인스턴스에만 가고 revision 하나다. 원
   assert.deepEqual(await w.ex.importData(w.ai, { data: out.data, requestId: 'same', base: done.revision }), replay);
   ok(await w.engine.restore(w.ai, { requestId: rid(), base: await w.latest(), to: before }));
   assert.deepEqual(await w.nodes('p2'), []);
+});
+
+test('대상의 규정에 맞지 않는 데이터: 미리보기는 data_not_accepted 를 던지고 실제 들이기는 그 답을 돌려주며 아무것도 남기지 않는다. map 의 values 와 else 로 값을 바꾸면 들어간다', async () => {
+  const w = await setup([tree, tree]);
+  await w.add(SAMPLE);
+  // 대상의 color 는 red, blue, green, gray 가운데 하나다
+  await w.add([{ op: 'node.add', input: { name: 'Rose', color: 'pink' } }, { op: 'node.add', input: { name: 'Plum', color: 'purple' } }]);
+  const out = await w.ex.exportData(w.ai, { instance: 'p1' });
+  const refused = await thrown(w.ex.importData(w.ai, { data: out.data, instance: 'p2', preview: true }), 'INVALID_INPUT', 'data_not_accepted');
+  assert.match(
+    refused.message,
+    /^Screen p2 \(aic\.ex-tree\): the data does not fit what it takes, so nothing was imported\. 2 problems: n7 color: "pink" is not one of the allowed values \("red", "blue", "green", "gray"\); n8 color: "purple" is not one/,
+  );
+  assert.match(refused.message, /Fix map \(values, else or as change values; a name renames a field\) or drop, and call again/);
+  const details = refused.details as { problems: Array<Record<string, unknown>>; count: number; accepted: { shape: string; fields: Record<string, unknown> } };
+  assert.equal(details.count, 2);
+  assert.deepEqual(details.problems[0], { item: 'n7', field: 'color', value: 'pink', problem: '"pink" is not one of the allowed values ("red", "blue", "green", "gray")' });
+  assert.equal(details.accepted.shape, 'tree');
+  assert.deepEqual(Object.keys(details.accepted.fields), ['name', 'color']);
+  // 실제 들이기는 apply_operation 과 같은 거절의 답이다. revision 이 늘지 않는다
+  await w.switchTo('p2');
+  const switched = await w.latest();
+  const real = fail((await w.importReal(out.data)) as never, 'INVALID_INPUT', 'data_not_accepted') as unknown as Record<string, any>;
+  assert.equal(real.details.count, 2);
+  assert.equal(real.latest, switched);
+  assert.equal(await w.latest(), switched);
+  assert.deepEqual(await w.nodes('p2'), []);
+  // values 로 pink 를 red 로, 정하지 않은 값은 else 로 gray 로 바꾼다. 원래 맞던 red 는 values 에 그대로 둔다
+  const map = { color: { to: 'color', values: { pink: 'red', red: 'red' }, else: 'gray' } };
+  const pv = okOf(await w.ex.importData(w.ai, { data: out.data, preview: true, instructions: { map } }));
+  assert.deepEqual(pv.dropped, []);
+  assert.deepEqual(pv.received, { fields: ['name', 'color'], extras: ['links'] });
+  const done = okOf(await w.importReal(out.data, { map, options: { note: 'colors were matched to this screen' } }));
+  assert.deepEqual(done.dropped, [{ what: 'colors were matched to this screen' }]);
+  assert.deepEqual(Object.fromEntries((await w.nodes('p2')).map((x) => [x.name, x.color ?? null])), {
+    Launch: null,
+    Rose: 'red',
+    Plum: 'gray',
+    Risks: 'red',
+    Budget: null,
+    People: null,
+    Delay: null,
+    Cost: null,
+  });
+  // 원인에는 AI 가 준 지시가 그대로 남는다
+  const cause = (await w.tx((t) => t.revision(done.revision)))!.cause as Record<string, any>;
+  assert.deepEqual(cause.importData.instructions, { map, options: { note: 'colors were matched to this screen' } });
 });
 
 test('나눠 들이기: 그래프를 두 부분으로 들이면 뒤 부분의 선이 ctx.imported 로 앞 부분의 노드를 가리킨다', async () => {

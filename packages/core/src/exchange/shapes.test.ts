@@ -1,9 +1,10 @@
-// 넘기는 데이터의 모양(shapes.ts). 뼈대 검사, 수와 표본과 나눔, describe().data 의 검사, 지시의 검사, select 로 자르기를 모양마다 본다.
+// 넘기는 데이터의 모양(shapes.ts). 뼈대 검사, 수와 표본과 나눔, describe().data 의 검사, 지시의 검사, select 로 자르기, 그리고 지시대로 칸을 바꾸어 대상의
+// 규정과 견주기(drop, map 의 이름과 규칙, 받지 않는 칸과 옆 칸, 꼭 있어야 하는 칸과 종류와 정해진 값, 표의 열, 파일의 형식과 수, place 와 options)를 본다.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { ExchangeData } from '@aic/plugin-sdk';
+import type { ExchangeData, ImportDeclaration, ImportFieldSpec, ImportInstructions } from '@aic/plugin-sdk';
 import type { AicError } from '../engine/engine.ts';
-import { checkDeclaration, checkInstructions, countsOf, cutData, frameProblem, partsOf, samplesOf, PART_MAX_ITEMS } from './shapes.ts';
+import { checkDeclaration, checkInstructions, convertData, convertValue, countsOf, cutData, frameProblem, partsOf, receivedFields, samplesOf, PART_MAX_ITEMS, PROBLEMS_SHOWN, type DataProblem } from './shapes.ts';
 
 const treeData = (): ExchangeData => ({
   shape: 'tree',
@@ -33,12 +34,33 @@ const invalid = (run: () => unknown, pattern: RegExp) => {
   try {
     run();
   } catch (e) {
-    assert.equal((e as AicError).reason, 'instructions_invalid');
+    assert.equal((e as AicError).reason, 'instructions_invalid', (e as Error).message);
     assert.match((e as AicError).message, pattern);
     return;
   }
   assert.fail('no instructions_invalid');
 };
+
+/** data_not_accepted 로 거절되면 그 details 와 글. */
+const refused = (run: () => unknown): { problems: DataProblem[]; count: number; accepted: unknown; message: string } => {
+  try {
+    run();
+  } catch (e) {
+    const err = e as AicError;
+    assert.equal(err.code, 'INVALID_INPUT', err.message);
+    assert.equal(err.reason, 'data_not_accepted', err.message);
+    assert.match(err.message, /nothing was imported/);
+    return { ...(err.details as { problems: DataProblem[]; count: number; accepted: unknown }), message: err.message };
+  }
+  return assert.fail('no data_not_accepted');
+};
+
+const NOT_TAKEN = 'the target does not take it';
+const NAME: ImportFieldSpec = { type: 'text', required: true, about: 'Name' };
+/** 받는 규정 하나. 넣는 방법은 append 하나다. */
+const decl = (more: Partial<ImportDeclaration> & Pick<ImportDeclaration, 'shape'>): ImportDeclaration => ({ summary: 'Each item becomes a thing', place: { append: { about: 'At the end' } }, ...more });
+/** 자르고(cutData) 바꾸고 견준다(convertData). 들이기의 차례와 같다. */
+const convert = (d: ExchangeData, ins: ImportInstructions, dl: ImportDeclaration) => convertData(cutData(d, ins.select, new Set(), ins, dl), dl);
 
 test('뼈대 검사: id 가 비거나 겹치면, children 이 목록이 아니면, 표의 행이 열 수와 다르면, 파일에 작업 파일 id 가 없으면 그 까닭이다', () => {
   assert.equal(frameProblem(treeData(), true), null);
@@ -91,20 +113,110 @@ test('나눔: 항목 수와 바이트로 묶고, 그래프의 선은 뒤 끝의 
 });
 
 test('describe().data: 맞는 것만 남기고 뺀 것의 까닭을 적는다', () => {
-  const ok = { exports: { shape: 'tree', summary: 's', fields: { a: 'b' } }, imports: [{ shape: 'list', summary: 's', instructions: { map: 'm' }, example: { map: { a: 'b' } } }] };
+  const tree = {
+    shape: 'tree',
+    summary: 's',
+    fields: { name: NAME, color: { type: 'text', values: ['red', 'blue'], about: 'Color' } },
+    extras: { links: 'Lines' },
+    place: { append: { about: 'a' }, under: { about: 'u', at: 'required' } },
+    options: { keep: { type: 'boolean', about: 'k' } },
+    example: { place: { mode: 'under', at: 'n1' } },
+  };
+  const graph = { shape: 'graph', summary: 's', fields: {}, edgeFields: {}, place: { append: { about: 'a', at: 'optional' } } };
+  const open = { shape: 'table', summary: 's', columns: 'open', place: { append: { about: 'a' } } };
+  const numbers = { shape: 'list', summary: 's', fields: { qty: { type: 'number', values: [1, 2], about: 'q' } }, place: { append: { about: 'a' } } };
+  const file = { shape: 'file', summary: 's', files: { mediaTypes: ['image/png'], max: 1 }, place: { append: { about: 'a' } } };
+  const exports = { shape: 'tree', summary: 's', fields: { a: 'b' } };
+  const ok = { exports, imports: [tree, graph, open, numbers, file] };
   assert.deepEqual(checkDeclaration(ok), { declared: ok, problems: [] });
+  // 표의 열에는 뼈대가 없어 id 도 열 이름이 된다
+  assert.deepEqual(checkDeclaration({ imports: [{ shape: 'table', summary: 's', fields: { id: NAME }, place: { append: { about: 'a' } } }] }).problems, []);
   assert.deepEqual(checkDeclaration(undefined), { declared: {}, problems: [] });
-  const bad = checkDeclaration({ exports: { shape: 'tree' }, imports: [{ shape: 'list', summary: 's', instructions: { where: 'x' } }] });
-  assert.deepEqual(bad.declared, {});
-  assert.equal(bad.problems.length, 2);
+  const bad = checkDeclaration({ exports: { shape: 'tree' }, imports: [{ shape: 'list', summary: 's', instructions: { where: 'x' } }, tree, tree] });
+  assert.deepEqual(bad.declared.imports, [tree]);
+  assert.equal(bad.problems.length, 3);
+  assert.match(bad.problems[1], /^data\.imports item 0 \(list\): it has unknown keys \(instructions\)/);
+  assert.match(bad.problems[2], /declares shape tree twice, so item 2 was left out/);
+
+  /** 규정 하나가 빠진 까닭. */
+  const why = (im: Record<string, unknown>) => {
+    const r = checkDeclaration({ imports: [im] });
+    assert.equal(r.declared.imports, undefined, JSON.stringify(im));
+    assert.equal(r.problems.length, 1);
+    assert.match(r.problems[0], /so it was left out$/);
+    return r.problems[0];
+  };
+  const base = { summary: 's', place: { append: { about: 'a' } } };
+  // 모양마다 칸이 붙는 곳
+  assert.match(why({ ...base, shape: 'tree' }), /tree needs fields/);
+  assert.match(why({ ...base, shape: 'list' }), /list needs fields/);
+  assert.match(why({ ...base, shape: 'graph', fields: {} }), /graph needs edgeFields/);
+  assert.match(why({ ...base, shape: 'table' }), /table needs either fields or columns: "open"/);
+  assert.match(why({ ...base, shape: 'table', fields: {}, columns: 'open' }), /table needs either fields or columns/);
+  assert.match(why({ ...base, shape: 'table', columns: 'any' }), /columns must be "open"/);
+  assert.match(why({ ...base, shape: 'file' }), /file needs files/);
+  assert.match(why({ ...base, shape: 'file', files: { mediaTypes: [] } }), /files\.mediaTypes must be a non-empty list/);
+  assert.match(why({ ...base, shape: 'file', files: { mediaTypes: ['image/png', ''] } }), /files\.mediaTypes must be a non-empty list/);
+  assert.match(why({ ...base, shape: 'file', files: { mediaTypes: ['image/png'], max: 0 } }), /files\.max must be a whole number of 1 or more/);
+  assert.match(why({ ...base, shape: 'file', files: { mediaTypes: ['image/png'], count: 1 } }), /files has unknown keys \(count\)/);
+  assert.match(why({ ...base, shape: 'file', files: { mediaTypes: ['image/png'] }, fields: {} }), /file takes files, not fields/);
+  assert.match(why({ ...base, shape: 'tree', fields: {}, edgeFields: {} }), /edgeFields is only for graph/);
+  assert.match(why({ ...base, shape: 'list', fields: {}, columns: 'open' }), /columns is only for table/);
+  assert.match(why({ ...base, shape: 'graph', fields: {}, edgeFields: {}, files: { mediaTypes: ['image/png'] } }), /files is only for file/);
+  // 뼈대 칸은 밝히지 못한다
+  assert.match(why({ ...base, shape: 'tree', fields: { id: NAME } }), /fields cannot declare id, which is part of the frame/);
+  assert.match(why({ ...base, shape: 'graph', fields: {}, edgeFields: { from: NAME } }), /edgeFields cannot declare from/);
+  // 칸 규정
+  assert.match(why({ ...base, shape: 'list', fields: { a: { type: 'text', about: '' } } }), /fields\.a needs about/);
+  assert.match(why({ ...base, shape: 'list', fields: { a: { type: 'date', about: 'x' } } }), /type of fields\.a must be one of text, number, boolean, id, ids, texts, json/);
+  assert.match(why({ ...base, shape: 'list', fields: { a: { type: 'text', requried: true, about: 'x' } } }), /fields\.a has unknown keys \(requried\)/);
+  assert.match(why({ ...base, shape: 'list', fields: { a: { type: 'text', required: 'yes', about: 'x' } } }), /required of fields\.a must be true or false/);
+  assert.match(why({ ...base, shape: 'list', fields: { a: { type: 'ids', values: ['n1'], about: 'x' } } }), /values of fields\.a is only for text, number and boolean, not ids/);
+  assert.match(why({ ...base, shape: 'list', fields: { a: { type: 'number', values: [1, '2'], about: 'x' } } }), /values of fields\.a must all be a number, and "2" is not/);
+  assert.match(why({ ...base, shape: 'list', fields: { a: { type: 'text', values: [], about: 'x' } } }), /values of fields\.a must be a non-empty list/);
+  assert.match(why({ ...base, shape: 'list', fields: { a: 'text' } }), /fields\.a must be an object with type and about/);
+  // 옆 칸, 넣는 방법, 선택, 그 밖
+  assert.match(why({ ...base, shape: 'tree', fields: {}, extras: { roots: 'x' } }), /extras cannot name roots/);
+  assert.match(why({ ...base, shape: 'tree', fields: {}, extras: { links: '' } }), /extras must be an object of key names and their meaning/);
+  assert.match(why({ ...base, shape: 'list', fields: {}, place: {} }), /place must name at least one mode/);
+  assert.match(why({ ...base, shape: 'list', fields: {}, place: { under: { about: 'u', at: 'maybe' } } }), /at of place\.under must be "required" or "optional"/);
+  assert.match(why({ ...base, shape: 'list', fields: {}, place: { under: { at: 'required' } } }), /place\.under needs about/);
+  assert.match(why({ ...base, shape: 'list', fields: {}, place: { under: { about: 'u', target: 'x' } } }), /place\.under has unknown keys \(target\)/);
+  assert.match(why({ ...base, shape: 'list', fields: {}, options: { keep: { type: 'boolean', required: true, about: 'k' } } }), /options\.keep cannot have required/);
+  assert.match(why({ ...base, shape: 'list', fields: {}, example: 'append' }), /example must be an object/);
+  assert.match(why({ ...base, shape: 'list', fields: {}, summary: '' }), /summary must be non-empty text/);
+  assert.match(why({ ...base, shape: 'blob', fields: {} }), /^data\.imports item 0: shape must be one of/);
 });
 
-test('지시의 검사: 다섯 말만 받고 모양을 본다', () => {
+test('지시의 검사: 다섯 말만 받고 모양을 본다. map 의 값은 대상 칸의 이름이거나 { to, values, else, as } 다', () => {
   assert.deepEqual(checkInstructions(undefined), {});
   assert.deepEqual(checkInstructions({ select: {}, map: { a: 'b' }, drop: ['c'], place: { mode: 'under', at: 'n1' }, options: { x: 1 } }).place, { mode: 'under', at: 'n1' });
+  const rule = { to: 'kind', values: { rect: 'process', 1: 2, yes: true }, else: 'other', as: 'text' };
+  assert.deepEqual(checkInstructions({ map: { shape: rule } }).map, { shape: rule });
   invalid(() => checkInstructions({ pick: 1 }), /unknown words: pick/);
   invalid(() => checkInstructions([]), /JSON object/);
   invalid(() => checkInstructions({ place: { mode: 3 } }), /place must be/);
+  invalid(() => checkInstructions({ place: { mode: 'under', at: '' } }), /place\.at must be a record id/);
+  invalid(() => checkInstructions({ place: { mode: 'under', at: 'n1', after: 'n2' } }), /place has unknown keys \(after\)/);
+  invalid(() => checkInstructions({ drop: [''] }), /drop must be a list of field names/);
+  invalid(() => checkInstructions({ map: { a: '' } }), /map\.a must name a target field/);
+  invalid(() => checkInstructions({ map: { a: 3 } }), /map\.a must be a target field name or/);
+  invalid(() => checkInstructions({ map: { a: { values: { x: 'y' } } } }), /map\.a\.to must name a target field/);
+  invalid(() => checkInstructions({ map: { a: { to: 'b', else: 'x' } } }), /map\.a\.else .* needs values/);
+  invalid(() => checkInstructions({ map: { a: { to: 'b', as: 'date' } } }), /map\.a\.as must be one of text, number, boolean/);
+  invalid(() => checkInstructions({ map: { a: { to: 'b', values: { x: ['y'] } } } }), /map\.a\.values must be an object from data values to target values/);
+  invalid(() => checkInstructions({ map: { a: { to: 'b', values: { x: 'y' }, else: null } } }), /map\.a\.else must be text/);
+  invalid(() => checkInstructions({ map: { a: { to: 'b', type: 'text' } } }), /map\.a has unknown keys \(type\)/);
+  // 대상의 규정을 주면 거절에 싣는다
+  const dl = decl({ shape: 'list', fields: { name: NAME } });
+  try {
+    checkInstructions({ pick: 1 }, dl);
+    assert.fail('no instructions_invalid');
+  } catch (e) {
+    const err = e as AicError;
+    assert.deepEqual(err.details, { words: ['select', 'map', 'drop', 'place', 'options'], accepted: dl });
+    assert.match(err.message, /The target screen takes list data with fields name \(text, required\); place append; options none$/);
+  }
 });
 
 test('나무 자르기: subtree 와 subtrees 의 노드가 뿌리가 되고 depth 로 층을 남긴다. 옆 칸의 선은 양 끝이 자른 것이나 앞서 들인 것일 때만 간다', () => {
@@ -189,4 +301,293 @@ test('그래프, 목록, 파일 자르기: 선은 양 끝이 자른 것이나 �
   const f: ExchangeData = { shape: 'file', fields: {}, files: [{ key: 'p', mediaType: 'image/png', bytes: 1, name: 'p' }, { key: 'q', mediaType: 'image/png', bytes: 1, name: 'q' }] };
   assert.deepEqual((cut(f, { files: ['q'] }).data.files as Array<{ key: string }>).map((x) => x.key), ['q']);
   invalid(() => cut(f, { files: ['r'] }), /not in the data: r/);
+});
+
+test('칸 바꾸기: drop 의 칸을 빼고 그 칸을 가진 항목의 수를 적고, map 대로 이름을 바꾼다(맞바꾸기도 된다). 받은 데이터는 고치지 않는다', () => {
+  const d: ExchangeData = {
+    shape: 'list',
+    fields: { name: 'Name', color: 'Color', size: 'Size' },
+    items: [
+      { id: 'a', name: 'A', color: 'red', size: 1 },
+      { id: 'b', name: 'B', size: 2 },
+    ],
+  };
+  const dl = decl({ shape: 'list', fields: { title: NAME, shade: { type: 'text', about: 'Shade' }, size: { type: 'number', about: 'Size' } } });
+  const r = convert(d, { map: { name: 'title', color: 'shade' } }, dl);
+  assert.deepEqual(r.data.items, [{ id: 'a', title: 'A', shade: 'red', size: 1 }, { id: 'b', title: 'B', size: 2 }]);
+  assert.deepEqual(r.data.fields, { title: 'Name', shade: 'Color', size: 'Size' }, 'fields 도 받는 이름으로 바뀐다');
+  assert.deepEqual([r.dropped, r.instructions, r.items], [[], {}, 2]);
+  assert.deepEqual(receivedFields(r.data), { fields: ['title', 'shade', 'size'] });
+  assert.deepEqual((d.items as Array<Record<string, unknown>>)[0], { id: 'a', name: 'A', color: 'red', size: 1 }, '받은 데이터는 그대로다');
+  const dropped = convert(d, { map: { name: 'title' }, drop: ['color', 'size'] }, dl);
+  assert.deepEqual(dropped.data.items, [{ id: 'a', title: 'A' }, { id: 'b', title: 'B' }]);
+  assert.deepEqual(dropped.dropped, [{ what: 'field color', count: 1 }, { what: 'field size', count: 2 }]);
+  // 두 칸의 이름을 맞바꾼다
+  const both = decl({ shape: 'list', fields: { name: { type: 'text', about: 'n' }, color: { type: 'text', about: 'c' }, size: { type: 'number', about: 's' } } });
+  assert.deepEqual(convert(d, { map: { name: 'color', color: 'name' } }, both).data.items, [{ id: 'a', color: 'A', name: 'red', size: 1 }, { id: 'b', color: 'B', size: 2 }]);
+  // 틀린 지시
+  invalid(() => convert(d, { drop: ['weight'] }, dl), /drop names weight, which is not a field of the data. Its fields are name, color, size/);
+  invalid(() => convert(d, { drop: ['id'] }, dl), /drop names id, which is part of the frame of list data/);
+  invalid(() => convert(d, { map: { weight: 'title' } }, dl), /map names weight, which is not a field of the data/);
+  invalid(() => convert(d, { map: { id: 'title' } }, dl), /map names id, which is part of the frame/);
+  invalid(() => convert(d, { map: { name: 'title' }, drop: ['name'] }, dl), /name is in both drop and map/);
+  invalid(() => convert(d, { map: { name: 'title', color: 'title' } }, dl), /map\.name and map\.color both go to title/);
+  invalid(() => convert(d, { map: { name: 'size' } }, dl), /map\.name goes to size, but the data already has a field size that stays as it is/);
+  invalid(() => convert(d, { map: { name: 'children' } }, dl), /map\.name goes to children, which is part of the frame/);
+  // 데이터의 fields 에 없어도 항목에 있는 칸은 데이터의 칸이다
+  assert.deepEqual(convert({ ...d, fields: {} }, { map: { name: 'title' }, drop: ['color', 'size'] }, dl).data.items, [{ id: 'a', title: 'A' }, { id: 'b', title: 'B' }]);
+});
+
+test('map 의 규칙: as 는 text, number, boolean 으로 바꾸고, values 는 값을, else 는 values 에 없는 값을 바꾼다. 빈 값은 as 와 else 로 바꾸지 않는다', () => {
+  const by = (rule: Parameters<typeof convertValue>[1], ...values: unknown[]) => values.map((v) => convertValue(v, rule));
+  assert.deepEqual(by({ to: 't', as: 'text' }, 3, true, 'x', '').map((r) => r.value), ['3', 'true', 'x', '']);
+  assert.match(convertValue({ a: 1 }, { to: 't', as: 'text' }).problem!, /^\{"a":1\} cannot be read as text$/);
+  assert.match(convertValue([1], { to: 't', as: 'text' }).problem!, /cannot be read as text/);
+  assert.deepEqual(by({ to: 'n', as: 'number' }, ' 4.5 ', 7, '1e3', '-2').map((r) => r.value), [4.5, 7, 1000, -2]);
+  assert.equal(convertValue('abc', { to: 'n', as: 'number' }).problem, '"abc" cannot be read as a number');
+  assert.equal(convertValue('abc', { to: 'n', as: 'number' }).value, 'abc', '바꾸지 못한 값은 그대로다');
+  for (const v of [true, '  ', [3], '3 apples']) assert.match(convertValue(v, { to: 'n', as: 'number' }).problem!, /cannot be read as a number/, JSON.stringify(v));
+  assert.deepEqual(by({ to: 'b', as: 'boolean' }, 'TRUE', ' false ', 1, 0, false).map((r) => r.value), [true, false, true, false, false]);
+  for (const v of ['yes', 2, 'tru', {}]) assert.match(convertValue(v, { to: 'b', as: 'boolean' }).problem!, /cannot be read as true or false/, JSON.stringify(v));
+  // 빈 값은 바꾸지 않는다. values 에 '' 를 적으면 빈 글은 바꾼다
+  assert.deepEqual(by({ to: 'n', as: 'number' }, '', null).map((r) => [r.value, r.problem]), [['', undefined], [null, undefined]]);
+  const kinds = { to: 'kind', values: { rect: 'process', diamond: 'decision', '': 'none' }, else: 'other' };
+  assert.deepEqual(by(kinds, 'rect', 'circle', '', null).map((r) => r.value), ['process', 'other', 'none', null]);
+  assert.equal(convertValue('', { to: 'x', values: { a: 'b' }, else: 'z' }).value, '', '빈 글은 else 가 되지 않는다');
+  assert.equal(convertValue('circle', { to: 'x', values: { rect: 'p' } }).value, 'circle', 'else 가 없으면 그대로다');
+  // as 를 먼저 하고 values 를 본다. values 의 열쇠는 값을 글로 적은 것이다
+  assert.equal(convertValue(' 1 ', { to: 'x', as: 'number', values: { 1: 'one' } }).value, 'one');
+  assert.equal(convertValue(true, { to: 'x', values: { true: 'yes' } }).value, 'yes');
+  assert.equal(convertValue(2, { to: 'x', values: { 2: false } }).value, false);
+});
+
+test('견주기: 꼭 있어야 하는 칸, 종류, 정해진 값을 모든 항목에서 보고 맞지 않는 것을 모두 모아 data_not_accepted 로 던진다. as 가 바꾸지 못한 값도 그렇다. 꼭 있어야 하지 않는 빈 칸은 뺀다', () => {
+  const dl = decl({
+    shape: 'list',
+    fields: {
+      name: NAME,
+      kind: { type: 'text', values: ['a', 'b'], about: 'k' },
+      qty: { type: 'number', about: 'q' },
+      tags: { type: 'texts', about: 't' },
+      ref: { type: 'id', about: 'r' },
+      refs: { type: 'ids', about: 'r' },
+      ok: { type: 'boolean', about: 'o' },
+      extra: { type: 'json', about: 'j' },
+    },
+  });
+  const d: ExchangeData = {
+    shape: 'list',
+    fields: {},
+    items: [
+      { id: 'i1', name: 'One', kind: 'a', qty: 2, tags: ['x'], ref: 'n1', refs: ['n1'], ok: true, extra: { any: [1] } },
+      { id: 'i2', name: '', kind: 'c', qty: '3', tags: [1], ref: '', refs: ['n1', ''], ok: 'yes', extra: null },
+      { id: 'i3', name: 'Three', kind: null, qty: 'x' },
+      { id: 'i4', qty: 1 },
+    ],
+  };
+  const r = refused(() => convert(d, { map: { qty: { to: 'qty', as: 'number' } } }, dl));
+  assert.deepEqual(r.problems, [
+    { item: 'i2', field: 'name', problem: 'required but missing' },
+    { item: 'i2', field: 'kind', value: 'c', problem: '"c" is not one of the allowed values ("a", "b")' },
+    { item: 'i2', field: 'tags', value: [1], problem: '[1] is not a list of texts' },
+    { item: 'i2', field: 'refs', value: ['n1', ''], problem: '["n1",""] is not a list of ids (non-empty text)' },
+    { item: 'i2', field: 'ok', value: 'yes', problem: '"yes" is not true or false' },
+    { item: 'i3', field: 'qty', value: 'x', problem: '"x" cannot be read as a number' },
+    { item: 'i4', field: 'name', problem: 'required but missing' },
+  ]);
+  assert.equal(r.count, 7);
+  assert.deepEqual(r.accepted, dl);
+  assert.match(r.message, /^The target screen: the data does not fit what it takes, so nothing was imported\. 7 problems: i2 name: required but missing; i2 kind: "c" is not one of the allowed values \("a", "b"\); i2 tags: \[1\] is not a list of texts, and 4 more\. Fix map/);
+  // 꼭 있어야 하지 않는 빈 칸(null, '')은 빼고 넘긴다. 빈 목록은 빈 값이 아니다
+  const fine = convert({ shape: 'list', fields: {}, items: [{ id: 'i1', name: 'One', kind: null, qty: '', tags: [], extra: 0 }] }, {}, dl);
+  assert.deepEqual(fine.data.items, [{ id: 'i1', name: 'One', tags: [], extra: 0 }]);
+  // 받지 않아 빠지는 칸이면 as 가 바꾸지 못해도 거절하지 않는다
+  const skipped = convert({ shape: 'list', fields: {}, items: [{ id: 'i1', name: 'One', weight: 'heavy' }] }, { map: { weight: { to: 'mass', as: 'number' } } }, dl);
+  assert.deepEqual(skipped.dropped, [{ what: 'field mass', count: 1, note: NOT_TAKEN }]);
+});
+
+test('대상이 받지 않는 칸과 옆 칸: 코어가 빼고 dropped 에 칸 이름과 그 칸을 가진 항목의 수를 적는다. drop 은 옆 칸도 빼고, map 은 옆 칸을 받지 않는다', () => {
+  const d: ExchangeData = {
+    shape: 'tree',
+    fields: { name: 'Name', color: 'Color', stickers: 'Memo ids', links: 'Lines', side: 'Side' },
+    roots: [{ id: 'c', name: 'Center', children: [{ id: 'a', name: 'A', color: 'red', stickers: ['memo1'], children: [{ id: 'a1', name: 'A1', color: 'blue' }] }] }],
+    links: [{ from: 'a', to: 'a1', label: 'x' }],
+    direction: 'down',
+  };
+  const dl = decl({ shape: 'tree', fields: { title: NAME }, extras: { links: 'Lines between branches' } });
+  const r = convert(d, { map: { name: 'title' } }, dl);
+  assert.deepEqual(r.dropped, [
+    { what: 'field color', count: 2, note: NOT_TAKEN },
+    { what: 'field stickers', count: 1, note: NOT_TAKEN },
+    { what: 'direction', note: NOT_TAKEN },
+  ]);
+  assert.deepEqual(r.data.roots, [{ id: 'c', title: 'Center', children: [{ id: 'a', title: 'A', children: [{ id: 'a1', title: 'A1' }] }] }]);
+  assert.deepEqual([r.data.links, r.data.direction, r.data.fields], [[{ from: 'a', to: 'a1', label: 'x' }], undefined, { title: 'Name', links: 'Lines' }]);
+  assert.deepEqual(receivedFields(r.data), { fields: ['title'], extras: ['links'] });
+  assert.deepEqual((d.roots as Array<{ children: Array<Record<string, unknown>> }>)[0].children[0].color, 'red', '받은 데이터는 그대로다');
+  // drop 은 옆 칸도 뺀다. 옆 칸의 이름을 map 에 주면 거절한다
+  const noLinks = convert(d, { map: { name: 'title' }, drop: ['links', 'color'] }, dl);
+  assert.deepEqual(noLinks.dropped.slice(0, 2), [{ what: 'links' }, { what: 'field color', count: 2 }]);
+  assert.equal(noLinks.data.links, undefined);
+  invalid(() => convert(d, { map: { name: 'title', links: 'deps' } }, dl), /map names links, which is beside the items, not a field of them/);
+});
+
+test('그래프: 하나의 map 이 노드와 선에 함께 쓰이고 선은 edgeFields 와 견준다. values 에 없는 값은 else 로 고친다', () => {
+  const g: ExchangeData = {
+    shape: 'graph',
+    fields: { text: 'Text', shape: 'Shape', name: 'Edge name', style: 'Edge style' },
+    nodes: [
+      { id: 'a', text: 'Start', shape: 'rect' },
+      { id: 'b', text: 'Ask', shape: 'diamond' },
+      { id: 'c', text: 'End', shape: 'circle' },
+    ],
+    edges: [
+      { id: 'ab', from: 'a', to: 'b', name: 'go', style: 'dotted', weight: 2 },
+      { id: 'bc', from: 'b', to: 'c', name: 'yes', style: 'wavy' },
+    ],
+  };
+  const dl = decl({
+    shape: 'graph',
+    fields: { label: NAME, kind: { type: 'text', required: true, values: ['process', 'decision', 'end'], about: 'Box kind' } },
+    edgeFields: { title: { type: 'text', about: 'Edge text' }, line: { type: 'text', values: ['dotted', 'thick'], about: 'Line style' } },
+  });
+  const kinds = { rect: 'process', diamond: 'decision' };
+  const first = refused(() => convert(g, { map: { text: 'label', name: 'title', shape: { to: 'kind', values: kinds }, style: 'line' } }, dl));
+  assert.deepEqual(
+    first.problems.map((p) => [p.item, p.field, p.value]),
+    [
+      ['c', 'kind', 'circle'],
+      ['bc', 'line', 'wavy'],
+    ],
+  );
+  const r = convert(g, { map: { text: 'label', name: 'title', shape: { to: 'kind', values: kinds, else: 'end' }, style: { to: 'line', values: { dotted: 'dotted' }, else: 'thick' } } }, dl);
+  assert.deepEqual(r.data.nodes, [
+    { id: 'a', label: 'Start', kind: 'process' },
+    { id: 'b', label: 'Ask', kind: 'decision' },
+    { id: 'c', label: 'End', kind: 'end' },
+  ]);
+  assert.deepEqual(r.data.edges, [
+    { id: 'ab', from: 'a', to: 'b', title: 'go', line: 'dotted' },
+    { id: 'bc', from: 'b', to: 'c', title: 'yes', line: 'thick' },
+  ]);
+  assert.deepEqual(r.dropped, [{ what: 'edge field weight', count: 1, note: NOT_TAKEN }]);
+  assert.deepEqual(receivedFields(r.data), { fields: ['label', 'kind'], edgeFields: ['title', 'line'] });
+  // 노드의 칸과 선의 칸이 같은 대상 칸으로 가는 것도 한 map 이라 겹친다
+  invalid(() => convert(g, { map: { text: 'label', name: 'label' } }, dl), /map\.text and map\.name both go to label/);
+  invalid(() => convert(g, { map: { text: 'from' } }, dl), /goes to from, which is part of the frame of graph data/);
+});
+
+test('표: 열이 정해진 표는 밝히지 않은 열을 빼고 칸마다 견주며 행은 원래 행 번호로 알린다. columns: "open" 은 바꾸고 빼기만 한다. 큰 표(rowsFile)는 값을 바꾸는 map 을 받지 않는다', () => {
+  const d: ExchangeData = {
+    shape: 'table',
+    fields: { name: 'Name', qty: 'Quantity', note: 'Note' },
+    columns: [
+      { key: 'name', name: 'Name', type: 'text' },
+      { key: 'qty', name: 'Qty', type: 'text' },
+      { key: 'note', name: 'Note', type: 'text' },
+    ],
+    rows: [
+      ['apple', '3', 'x'],
+      ['pear', '', null],
+      ['plum', 'many', 'y'],
+    ],
+  };
+  const fixed = decl({ shape: 'table', fields: { title: NAME, amount: { type: 'number', about: 'Amount' } } });
+  const toNumber = { name: 'title', qty: { to: 'amount', as: 'number' as const } };
+  const bad = refused(() => convert(d, { select: { rows: [1, 2] }, map: toNumber }, fixed));
+  assert.deepEqual(bad.problems, [{ item: 'row 2', field: 'amount', value: 'many', problem: '"many" cannot be read as a number' }]);
+  const ok = convert(d, { select: { rows: [0, 1] }, map: toNumber }, fixed);
+  assert.deepEqual((ok.data.columns as Array<{ key: string; name: string }>).map((c) => [c.key, c.name]), [['title', 'Name'], ['amount', 'Qty']]);
+  assert.deepEqual(ok.data.rows, [['apple', 3], ['pear', '']], '꼭 있어야 하지 않는 빈 칸은 그대로 된다');
+  assert.deepEqual(ok.data.rowIndex, [0, 1]);
+  assert.deepEqual(ok.dropped, [{ what: 'field note', count: 1, note: NOT_TAKEN }]);
+  assert.deepEqual(ok.data.fields, { title: 'Name', amount: 'Quantity' });
+  assert.deepEqual(receivedFields(ok.data), { fields: ['title', 'amount'] });
+  assert.deepEqual(d.rows, [['apple', '3', 'x'], ['pear', '', null], ['plum', 'many', 'y']], '받은 데이터는 그대로다');
+  // 꼭 있어야 하는 열이 없거나 그 칸이 비었다. 종류가 틀린 칸
+  assert.deepEqual(refused(() => convert(d, { drop: ['name'] }, fixed)).problems, [{ item: 'columns', field: 'title', problem: 'this required column is missing' }]);
+  const strict = decl({ shape: 'table', fields: { name: NAME, qty: { type: 'text', required: true, about: 'q' }, note: { type: 'number', about: 'n' } } });
+  assert.deepEqual(refused(() => convert(d, {}, strict)).problems, [
+    { item: 'row 0', field: 'note', value: 'x', problem: '"x" is not a number' },
+    { item: 'row 1', field: 'qty', problem: 'required but empty' },
+    { item: 'row 2', field: 'note', value: 'y', problem: '"y" is not a number' },
+  ]);
+  // 열이 정해지지 않은 표: 모든 열이 가고 견주지 않는다. as 가 바꾸지 못한 값은 거절한다
+  const open = decl({ shape: 'table', columns: 'open' });
+  const o = convert(d, { map: { name: 'title' }, drop: ['note'] }, open);
+  assert.deepEqual([(o.data.columns as Array<{ key: string }>).map((c) => c.key), o.data.rows, o.dropped], [['title', 'qty'], [['apple', '3'], ['pear', ''], ['plum', 'many']], [{ what: 'field note', count: 2 }]]);
+  assert.deepEqual(o.data.fields, { title: 'Name', qty: 'Quantity' });
+  assert.deepEqual(refused(() => convert(d, { map: { qty: { to: 'qty', as: 'number' } } }, open)).problems.map((p) => p.item), ['row 2']);
+  // 큰 표: 이름 바꾸기와 빼기만 된다
+  const big: ExchangeData = { shape: 'table', fields: {}, columns: d.columns, rowsFile: 'file-9' };
+  invalid(() => convert(big, { map: toNumber }, fixed), /map\.qty changes values, but the rows of this table are in work file file-9/);
+  invalid(() => convert(big, { map: { qty: { to: 'amount', values: { 3: 'three' } } } }, open), /changes values/);
+  const renamed = convert(big, { map: { name: 'title', qty: 'amount' }, select: { rows: [0, 9] } }, fixed);
+  assert.deepEqual((renamed.data.columns as Array<{ key: string }>).map((c) => c.key), ['title', 'amount']);
+  assert.deepEqual([renamed.data.rowsFile, renamed.dropped, renamed.instructions], ['file-9', [{ what: 'field note', note: NOT_TAKEN }], { select: { rows: [0, 9] } }]);
+  assert.deepEqual(refused(() => convert(big, { map: { qty: 'amount' } }, fixed)).problems, [{ item: 'columns', field: 'title', problem: 'this required column is missing' }]);
+});
+
+test('파일: 받는 형식(charset 같은 뒤 칸은 보지 않는다)과 한 번에 받는 수를 견준다. 파일 항목의 뼈대 밖 칸은 뺀다', () => {
+  const f: ExchangeData = {
+    shape: 'file',
+    fields: { name: 'File name' },
+    files: [
+      { key: 'p', mediaType: 'image/png', bytes: 1, name: 'p.png', caption: 'x' },
+      { key: 'g', mediaType: 'image/gif', bytes: 1, name: 'g.gif' },
+      { key: 's', mediaType: 'image/svg+xml; charset=utf-8', bytes: 1, name: 's.svg' },
+    ],
+  };
+  const texture = decl({ shape: 'file', files: { mediaTypes: ['image/png', 'image/jpeg', 'image/SVG+xml'], max: 2 } });
+  const bad = refused(() => convert(f, {}, texture));
+  assert.deepEqual(bad.problems, [
+    { item: 'g', field: 'mediaType', value: 'image/gif', problem: 'image/gif is not a media type the target takes (image/png, image/jpeg, image/SVG+xml)' },
+    { item: 'files', problem: '3 files, but the target takes at most 2 at once. Pick fewer with select.files' },
+  ]);
+  const ok = convert(f, { select: { files: ['p', 's'] } }, texture);
+  assert.deepEqual(ok.data.files, [
+    { key: 'p', mediaType: 'image/png', bytes: 1, name: 'p.png' },
+    { key: 's', mediaType: 'image/svg+xml; charset=utf-8', bytes: 1, name: 's.svg' },
+  ]);
+  assert.deepEqual([ok.dropped, ok.data.fields, receivedFields(ok.data)], [[{ what: 'field caption', count: 1, note: NOT_TAKEN }], {}, {}]);
+  invalid(() => convert(f, { drop: ['name'] }, texture), /drop names name, which is part of the frame of file data/);
+});
+
+test('place 와 options: mode 는 대상이 밝힌 것이고 at 은 그 방법이 받을 때만 준다. options 는 밝힌 이름과 종류와 값만 받는다. 넘기는 지시에는 place, options 와 코어가 쓰지 못한 select 만 남는다', () => {
+  const dl = decl({
+    shape: 'list',
+    fields: { name: NAME },
+    place: { append: { about: 'a' }, under: { about: 'Under the node in at', at: 'required' }, near: { about: 'n', at: 'optional' } },
+    options: { keep: { type: 'boolean', about: 'k' }, speed: { type: 'text', values: ['fast', 'slow'], about: 's' } },
+  });
+  const l: ExchangeData = { shape: 'list', fields: { name: 'N' }, items: [{ id: 'x', name: 'X' }] };
+  const r = convert(l, { select: { items: ['x'] }, map: { name: 'name' }, drop: [], place: { mode: 'under', at: 'n1' }, options: { keep: true, speed: 'slow' } }, dl);
+  assert.deepEqual(r.instructions, { place: { mode: 'under', at: 'n1' }, options: { keep: true, speed: 'slow' } });
+  assert.deepEqual(convert(l, { place: { mode: 'near' } }, dl).instructions, { place: { mode: 'near' } });
+  assert.deepEqual(convert(l, { place: { mode: 'near', at: 'n2' } }, dl).instructions, { place: { mode: 'near', at: 'n2' } });
+  invalid(() => convert(l, { place: { mode: 'replace' } }, dl), /place\.mode replace is not a mode the target takes\. It takes append, under, near/);
+  invalid(() => convert(l, { place: { mode: 'under' } }, dl), /place\.mode under needs at \(Under the node in at\)/);
+  invalid(() => convert(l, { place: { mode: 'append', at: 'n1' } }, dl), /place\.mode append takes no at/);
+  invalid(() => convert(l, { place: { mode: 'constructor' } }, dl), /is not a mode the target takes/);
+  invalid(() => convert(l, { options: { other: 1 } }, dl), /options\.other is not an option the target takes\. It takes keep, speed/);
+  invalid(() => convert(l, { options: { keep: 'yes' } }, dl), /options\.keep: "yes" is not true or false/);
+  invalid(() => convert(l, { options: { speed: 'medium' } }, dl), /options\.speed: "medium" is not one of the allowed values \("fast", "slow"\)/);
+  invalid(() => convert(l, { options: { toString: true } }, dl), /options\.toString is not an option/);
+  invalid(() => convert(l, { options: { keep: true } }, decl({ shape: 'list', fields: { name: NAME } })), /It takes no options/);
+  // 데이터가 맞지 않으면 place 를 보기 전에 data_not_accepted 다
+  refused(() => convert({ ...l, items: [{ id: 'x' }] }, { place: { mode: 'replace' } }, dl));
+});
+
+test('맞지 않는 것은 앞 20개를 details 에 싣고 모두의 수를 적는다. 글에는 앞의 셋과 남은 수를 쓰고, 값은 80 글자에서 자른다', () => {
+  const items = Array.from({ length: 25 }, (_, i) => ({ id: `i${i}`, name: `${'x'.repeat(100)}${i}` }));
+  const dl = decl({ shape: 'list', fields: { name: { type: 'text', values: ['ok'], about: 'n' } } });
+  const r = refused(() => convertData(cutData({ shape: 'list', fields: {}, items }, undefined, new Set(), {}, dl), dl, 'Screen p2 (aic.plan)'));
+  assert.equal(r.count, 25);
+  assert.equal(r.problems.length, PROBLEMS_SHOWN);
+  assert.deepEqual(r.problems.map((p) => p.item).slice(-1), ['i19']);
+  assert.equal(r.problems[0].value, `${'x'.repeat(80)}…`);
+  assert.equal(r.problems[0].problem, `"${'x'.repeat(79)}… is not one of the allowed values ("ok")`);
+  assert.match(r.message, /^Screen p2 \(aic\.plan\): the data does not fit what it takes, so nothing was imported\. 25 problems: i0 name: "x{79}… is not one/);
+  assert.match(r.message, /i2 name: "x{79}… is not one of the allowed values \("ok"\), and 22 more\. Fix map/);
+  assert.ok(r.message.length < 800, `${r.message.length}`);
 });

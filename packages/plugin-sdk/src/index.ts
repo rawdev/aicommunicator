@@ -220,7 +220,7 @@ export interface ExchangeNote {
  * - graph: nodes: [{ id, ...칸 }], edges: [{ id, from, to, ...칸 }].
  * - list: items: [{ id, ...칸 }].
  * - file: files: [{ key, mediaType, bytes, name, width?, height?, file? }]. file 은 이미 있는 작업 파일 id 이고 바이트는 복사하지 않는다.
- * importData 가 받는 것은 코어가 select 로 자른 뒤의 데이터다.
+ * importData 가 받는 것은 코어가 select 로 자르고 map 과 drop 으로 바꾸고 대상의 규정과 견준 뒤의 데이터다. fields 도 대상이 받는 칸 이름으로 바뀐다.
  */
 export interface ExchangeData {
   shape: ExchangeShape;
@@ -230,17 +230,34 @@ export interface ExchangeData {
   [extra: string]: unknown;
 }
 
-/** AI 의 들이기 지시(4절). 말은 모든 플러그인이 함께 쓰는 작은 목록이고, 플러그인마다 다른 것은 options 에만 둔다. */
+/**
+ * map 의 값을 바꾸는 규칙(4절). 칸 이름을 to 로 바꾼 뒤 as 로 값의 종류를 바꾸고, values 로 값을 바꾼다. values 에 없는 값은 else 가 있으면 그 값이
+ * 되고, 없으면 그대로 남아 대상의 규정과 견준다. 빈 값(null, '')은 as 와 else 로 바꾸지 않는다. values 에 '' 를 적으면 빈 글은 바꾼다.
+ */
+export interface MapRule {
+  to: string;
+  /** 데이터의 값(글로 적은 것)에서 대상의 값으로. */
+  values?: Record<string, string | number | boolean>;
+  /** values 에 없는 값이 될 값. values 와 함께만 쓴다. */
+  else?: string | number | boolean;
+  /** 값의 종류를 바꾼다. 바뀌지 않는 값(글 "abc" 를 수로)은 data_not_accepted 로 거절된다. */
+  as?: 'text' | 'number' | 'boolean';
+}
+
+/**
+ * AI 의 들이기 지시(4절). 말은 모든 플러그인이 함께 쓰는 작은 목록이고, 플러그인마다 다른 것은 options 에만 둔다. select, map, drop 은 코어가 쓰고,
+ * place 와 options 는 코어가 대상의 규정(ImportDeclaration)과 견준 뒤 importData 에 넘긴다.
+ */
 export interface ImportInstructions {
-  /** 데이터의 어느 부분인가. 코어가 이것으로 잘라 넘기므로 importData 에는 코어가 쓰지 않은 부분만 남는다(표의 rowsFile 의 rows, where). */
+  /** 데이터의 어느 부분인가. 코어가 이것으로 자른다. 코어가 쓰지 못한 부분(표의 rowsFile 의 rows, where)만 importData 에 남는다. */
   select?: Record<string, unknown>;
-  /** 데이터의 칸에서 대상의 칸으로. */
-  map?: Record<string, string>;
-  /** 버릴 칸. */
+  /** 데이터의 칸 이름에서 대상의 칸 이름으로, 또는 값도 바꾸는 규칙(MapRule)으로. 그래프는 노드와 선에 같은 map 을 쓴다. 표는 열 열쇠를 바꾼다. */
+  map?: Record<string, string | MapRule>;
+  /** 넣지 않을 데이터의 칸(표는 열 열쇠). 나무 옆의 links 같은 옆 칸의 이름도 된다. */
   drop?: string[];
-  /** 어디에 넣나(append, under, replace 같은 mode 와 at). */
-  place?: { mode: string; at?: string; [k: string]: unknown };
-  /** 대상 플러그인만의 선택. */
+  /** 어디에 넣나. mode 는 대상이 place 에 밝힌 방법 가운데 하나이고, at 은 그 방법이 받을 때만 준다. */
+  place?: { mode: string; at?: string };
+  /** 대상 플러그인만의 선택. 대상이 options 에 밝힌 것만 받는다. */
   options?: Record<string, unknown>;
 }
 
@@ -268,16 +285,54 @@ export interface ExportRequest {
   scope: { records?: RecordId[]; selection?: { records: RecordId[]; payload: unknown } } | null;
 }
 
-/** describe() 의 data(8.1절). 무엇을 내보내고 무엇을 받는지. describe_document 가 모든 활성 화면에 대해 싣는다. */
+/**
+ * 받는 칸의 종류(8.1절). text 는 글, number 는 유한한 수, boolean 은 true 나 false, id 는 비지 않은 글(같은 작업의 record, 메모, 작업 파일의 id),
+ * ids 는 그런 id 의 목록, texts 는 글의 목록, json 은 코어가 모양을 보지 않는 값이다(그 모양은 about 에 적는다).
+ */
+export type ImportFieldType = 'text' | 'number' | 'boolean' | 'id' | 'ids' | 'texts' | 'json';
+export const IMPORT_FIELD_TYPES: readonly ImportFieldType[] = ['text', 'number', 'boolean', 'id', 'ids', 'texts', 'json'];
+
+/** 받는 칸 하나(8.1절). required 를 빼면 없어도 된다. values 는 text, number, boolean 에만 쓰고, 있으면 그 밖의 값은 받지 않는다. about 은 뜻(영어)이다. */
+export interface ImportFieldSpec {
+  type: ImportFieldType;
+  required?: boolean;
+  values?: Array<string | number | boolean>;
+  about: string;
+}
+
+/** 받는 넣는 방법 하나. at 이 꼭 있어야 하면 'required', 없어도 되면 'optional' 이고, at 을 받지 않으면 뺀다. */
+export interface ImportPlaceSpec {
+  about: string;
+  at?: 'required' | 'optional';
+}
+
+/**
+ * 받는 쪽의 규정(8.1절, 13절 17번). 플러그인이 받아들이는 데이터와 파일을 정확히 적는다. AI 는 이것만 보고 데이터를 바꾸는 지시를 쓰고, 코어는 지시대로
+ * 바꾼 결과를 이것과 견준다. 맞지 않으면 아무것도 들이지 않고 data_not_accepted 로 거절하므로 importData 는 규정에 맞는 데이터만 받는다.
+ * - fields: 나무는 노드, 목록은 항목, 그래프는 노드, 표는 열(열 열쇠가 칸 이름)의 칸이다. 뼈대 칸(EXCHANGE_FRAME_KEYS)은 밝히지 않는다.
+ * - edgeFields: 그래프의 선의 칸. 그래프에만 쓰고 그래프는 꼭 적는다(받는 칸이 없으면 {}).
+ * - columns: 'open' 은 열이 정해지지 않은 표(새 표, at 의 표에 맞추기). 표에만 fields 대신 쓴다. 코어는 map 과 drop 만 하고 열을 견주지 않는다.
+ * - files: file 모양에만 쓴다. 받는 형식(mediaTypes)과 한 번에 받는 수(max).
+ * - extras: 받는 옆 칸(나무 옆의 links 같은 것)과 그 뜻. 밝히지 않은 옆 칸은 코어가 빼고 dropped 에 적는다.
+ * - place: 받는 넣는 방법. 적어도 하나다. options: 받는 선택(required 는 쓰지 않는다). example: 그대로 보내면 되는 지시.
+ */
+export interface ImportDeclaration {
+  shape: ExchangeShape;
+  summary: string;
+  fields?: Record<string, ImportFieldSpec>;
+  edgeFields?: Record<string, ImportFieldSpec>;
+  columns?: 'open';
+  files?: { mediaTypes: string[]; max?: number };
+  extras?: Record<string, string>;
+  place: Record<string, ImportPlaceSpec>;
+  options?: Record<string, ImportFieldSpec>;
+  example?: ImportInstructions;
+}
+
+/** describe() 의 data(8.1절). 무엇을 내보내고 무엇을 받는지. describe_document 가 모든 활성 화면에 대해 싣는다. 받는 것은 모양마다 하나다. */
 export interface DataDeclaration {
   exports?: { shape: ExchangeShape; summary: string; fields: Record<string, string> };
-  imports?: Array<{
-    shape: ExchangeShape;
-    summary: string;
-    /** 받는 지시의 말마다 그 뜻(영어). */
-    instructions: { select?: string; map?: string; drop?: string; place?: string; options?: string };
-    example?: ImportInstructions;
-  }>;
+  imports?: ImportDeclaration[];
 }
 
 export interface Description {
@@ -365,10 +420,13 @@ export interface PluginLogic {
    */
   exportData?(state: StateSnapshot, req: ExportRequest): ExchangeData | ProjectFail;
   /**
-   * 데이터와 AI 의 지시로 이 화면의 변경을 만든다(5.2절). plan 처럼 새 record 는 임시 이름과 prefix 로 만들고 코어가 id 를 정한다. 원본 플러그인을
-   * 모르고 모양과 fields 와 지시만 본다. 지시의 모르는 칸이나 맞지 않는 값은 받는 칸과 함께 INVALID_INPUT 으로 거절한다.
+   * 데이터로 이 화면의 변경을 만든다(5.2절). plan 처럼 새 record 는 임시 이름과 prefix 로 만들고 코어가 id 를 정한다. data 는 코어가 select 로 자르고
+   * map 과 drop 으로 바꾸고 describe().data.imports 의 그 모양의 규정과 견준 것이다. 항목에는 밝힌 칸만, 밝힌 종류와 값으로 있고, 받지 않는 옆 칸은
+   * 없다. 그래서 원본 플러그인의 칸 이름을 알 필요가 없다. instructions 에는 place 와 options(이미 규정과 견주었다)와, 코어가 쓰지 못한 select(큰 표의
+   * rowsFile 의 rows, where)만 남는다. 플러그인은 place.at 의 record 가 있는지처럼 상태를 보아야 아는 것만 검사하고, 맞지 않으면 INVALID_INPUT 으로
+   * 거절한다.
    */
-  importData?(state: StateSnapshot, input: { data: ExchangeData; instructions: ImportInstructions }, ctx: ImportContext): ImportOk | ProjectFail;
+  importData?(state: StateSnapshot, input: { data: ExchangeData; instructions: Pick<ImportInstructions, 'select' | 'place' | 'options'> }, ctx: ImportContext): ImportOk | ProjectFail;
 }
 
 /** 데이터 모양의 이름인가. */
@@ -376,28 +434,11 @@ export function isExchangeShape(value: unknown): value is ExchangeShape {
   return typeof value === 'string' && (EXCHANGE_SHAPES as readonly string[]).includes(value);
 }
 
-/** 항목의 뼈대 칸. 칸 바꾸기(mapFields)가 건드리지 않는다. */
-export const EXCHANGE_FRAME_KEYS: readonly string[] = ['id', 'children', 'from', 'to'];
-
 /**
- * 데이터 항목 하나의 칸을 지시대로 바꾼다(draft_plugin_exchange.md 4절). drop 의 칸은 빼고, map 에 있는 칸은 그 이름으로 바꾸며, 나머지는 그대로
- * 둔다. 뼈대 칸(id, children, from, to)은 그대로이고, 뼈대 칸의 이름으로 바꾸라는 map 은 따르지 않는다. 두 칸이 같은 이름이 되면 뒤의 칸이
- * 남는다. 새 객체를 돌려주고 받은 항목은 고치지 않는다.
+ * 나무, 목록, 그래프 항목의 뼈대 칸. 코어가 map 과 drop 으로 바꾸지 않고, 받는 쪽의 규정(fields, edgeFields)에 밝힐 수 없다. 칸 이름을 바꾸는 일은
+ * 코어가 하므로(draft_plugin_exchange.md 4절) 플러그인에 칸 바꾸기 도우미는 두지 않는다.
  */
-export function mapFields(item: Record<string, unknown>, how: { map?: Record<string, string>; drop?: string[] } = {}, frameKeys: readonly string[] = EXCHANGE_FRAME_KEYS): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  const drop = new Set(how.drop ?? []);
-  for (const [key, value] of Object.entries(item)) {
-    if (frameKeys.includes(key)) {
-      out[key] = value;
-      continue;
-    }
-    if (drop.has(key)) continue;
-    const to = how.map && Object.prototype.hasOwnProperty.call(how.map, key) && typeof how.map[key] === 'string' ? how.map[key] : key;
-    out[frameKeys.includes(to) ? key : to] = value;
-  }
-  return out;
-}
+export const EXCHANGE_FRAME_KEYS: readonly string[] = ['id', 'children', 'from', 'to'];
 
 export interface SelectionDescription {
   text: string;

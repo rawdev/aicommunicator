@@ -469,7 +469,7 @@ type ReadContentResult = { parts: Part[]; assets?: Array<{ key: string; file: st
 
 **선택 함수 `exportData` 와 `importData`**
 
-`exportData(state, { scope })` 는 화면의 데이터를 AIC 의 다섯 모양 가운데 하나로 내놓고, `importData(state, { data, instructions }, ctx)` 는 그런 데이터를 이 화면의 변경으로 바꿉니다. 이 둘이 있으면 AI 가 `export_data` 와 `import_data` 로 같은 작업의 한 화면에서 다른 화면으로 데이터를 옮깁니다. 모양과 지시와 코어가 대신 하는 일은 3.12절에 있습니다.
+`exportData(state, { scope })` 는 화면의 데이터를 AIC 의 다섯 모양 가운데 하나로 내놓고, `importData(state, { data, instructions }, ctx)` 는 그런 데이터를 이 화면의 변경으로 바꿉니다. 내 화면이 받는 필드와 파일을 정확히 밝히면, AI 가 데이터를 그것으로 바꾸는 지시를 쓰고 코어가 바꾸어 견주므로, `importData` 는 내가 밝힌 것에 맞는 데이터와 `place`, `options` 만 받습니다. 이 둘이 있으면 AI 가 `export_data` 와 `import_data` 로 같은 작업의 한 화면에서 다른 화면으로 데이터를 옮깁니다. 모양과 받는 규정, 지시, 코어가 대신 하는 일은 3.12절에 있습니다.
 
 ### 3.7 AI 가 플러그인을 읽는 방법
 
@@ -753,19 +753,63 @@ const html = htmlPage({ title: 'Plan', fill: true, body: [part] });
 
 ### 3.12 화면 사이에 데이터 옮기기(`exportData`, `importData`)
 
-AI 는 한 화면의 데이터를 같은 작업의 다른 화면에서 쓸 수 있습니다. 예를 들어 마인드맵의 가지를 계획의 노드 아래에 넣거나, 표를 다른 표로 옮깁니다. 이 일은 서로 모르는 두 번의 호출로 합니다. `export_data` 는 원본 화면의 `exportData` 를 불러 그 결과를 AIC 안의 잠깐 쓰는 데이터 파일로 두고, AI 에게는 내용 대신 데이터 id 와 설명(모양, 수, 필드의 뜻, 표본)을 줍니다. `import_data` 는 AI 가 고른 부분을 그 파일에서 잘라 AI 의 지시와 함께 대상 화면의 `importData` 에 넘깁니다. 플러그인은 다른 플러그인과 직접 주고받지 않고, 데이터가 어디서 왔고 어디로 가는지 몰라도 됩니다. 두 함수는 선택이고, 더해도 계약 버전(`0.1`)은 그대로입니다.
+AI 는 한 화면의 데이터를 같은 작업의 다른 화면에서 쓸 수 있습니다. 예를 들어 마인드맵의 가지를 계획의 노드 아래에 넣거나, 표를 다른 표로 옮깁니다. 이 일은 서로 모르는 두 번의 호출로 합니다. `export_data` 는 원본 화면의 `exportData` 를 불러 그 결과를 AIC 안의 잠깐 쓰는 데이터 파일로 두고, AI 에게는 내용 대신 데이터 id 와 설명(모양, 수, 필드의 뜻, 표본)을 줍니다. 공통 형식은 모양과 파일뿐이고, 뜻은 AI 가 읽습니다. 대상 화면은 받는 필드와 파일을 정확히 밝힙니다. AI 는 데이터를 그것으로 바꾸는 지시를 쓰고, `import_data` 는 AI 가 고른 부분을 그 파일에서 잘라 지시대로 바꾸고 대상이 밝힌 것과 견준 뒤에야 대상 화면의 `importData` 를 부릅니다. 플러그인은 다른 플러그인과 직접 주고받지 않고, 원본의 필드 이름을 몰라도 됩니다. 두 함수는 선택이고, 더해도 계약 버전(`0.1`)은 그대로입니다.
 
-**`describe().data` 에 밝힙니다.** 코어는 이것을 `describe_document` 에 싣습니다. 화면 줄마다 `exports`(내보내는 모양), `imports`(받는 모양), `renderOutput` 이 svg 를 그리면 `picture: true` 가 붙고, 선언 전체는 `guides` 의 내 항목의 `data` 에 있습니다. 모양이 틀린 항목은 빠지고 AI 에게 `dataNotice` 로 알려집니다. 글은 모두 영어로 씁니다.
+**`describe().data` 에 밝힙니다.** 코어는 이것을 `describe_document` 에 싣습니다. 화면 줄마다 `exports`(내보내는 모양), `imports`(받는 모양), `renderOutput` 이 svg 를 그리면 `picture: true` 가 붙고, 선언 전체는 `guides` 의 내 항목의 `data` 에 있습니다. 아래 규칙에 어긋난 항목은 빠지고, AI 에게 그 까닭이 `dataNotice` 로 알려집니다. 글은 모두 영어로 씁니다.
 
 ```ts
 interface DataDeclaration {
   exports?: { shape: ExchangeShape; summary: string; fields: Record<string, string> };
-  imports?: Array<{
-    shape: ExchangeShape;   // 받는 모양마다 하나
-    summary: string;        // 항목이 내 화면에서 무엇이 되는지
-    instructions: { select?: string; map?: string; drop?: string; place?: string; options?: string };  // 지시의 말마다 내 화면에서의 뜻
-    example?: ImportInstructions;
-  }>;
+  imports?: ImportDeclaration[];   // 받는 모양마다 하나
+}
+interface ImportDeclaration {
+  shape: ExchangeShape;
+  summary: string;                                  // 항목이 내 화면에서 무엇이 되는지
+  fields?: Record<string, ImportFieldSpec>;         // tree, list, graph 의 노드: 항목의 필드. table: 열(열쇠가 열의 key)
+  edgeFields?: Record<string, ImportFieldSpec>;     // graph 만({} 도 됩니다)
+  columns?: 'open';                                 // table 만, fields 대신: 어떤 열이든
+  files?: { mediaTypes: string[]; max?: number };   // file 만
+  extras?: Record<string, string>;                  // 항목 옆에 받는 열쇠(나무의 links 같은 것)와 그 뜻
+  place: Record<string, ImportPlaceSpec>;           // 방법 하나 이상
+  options?: Record<string, ImportFieldSpec>;        // 받는 options(여기에는 required 를 쓰지 않습니다)
+  example?: ImportInstructions;
+}
+interface ImportFieldSpec { type: 'text' | 'number' | 'boolean' | 'id' | 'ids' | 'texts' | 'json'; required?: boolean; values?: Array<string | number | boolean>; about: string }
+interface ImportPlaceSpec { about: string; at?: 'required' | 'optional' }   // at 이 없으면 그 방법은 place.at 을 받지 않습니다
+```
+
+규칙은 이렇습니다. tree 와 list 는 `fields` 가, graph 는 `fields` 와 `edgeFields` 가 있어야 합니다. table 은 `fields` 와 `columns: 'open'` 가운데 하나만 씁니다. file 은 `files`(비지 않은 `mediaTypes`, `max` 를 주면 1 이상의 정수)가 있어야 하고 필드는 없습니다. `edgeFields` 는 graph 에만, `columns` 는 table 에만, `files` 는 file 에만 씁니다. 뼈대 열쇠(`id`, `children`, `from`, `to` 같은 것)는 필드로 밝히지 않습니다. `values` 는 종류에 맞아야 하고 text, number, boolean 에만 씁니다. 필드, 방법, 옆 열쇠마다 비지 않은 `about` 이나 뜻이 있어야 합니다. 종류는 이렇습니다. text 는 글, number 는 유한한 수, boolean 은 true 나 false, id 는 비지 않은 글, ids 는 그런 글의 목록, texts 는 글의 목록, json 은 무엇이든입니다.
+
+이름과 네 가지 색 가운데 하나를 가진 노드, 그리고 나무 옆의 선을 받는 나무 화면의 예입니다.
+
+```js
+data: {
+  imports: [{
+    shape: 'tree',
+    summary: 'Each item becomes a node, under its parent',
+    fields: {
+      name: { type: 'text', required: true, about: 'Node name' },
+      color: { type: 'text', values: ['red', 'blue', 'green', 'gray'], about: 'Node color' },
+    },
+    extras: { links: 'Lines between nodes: from, to, label' },
+    place: { append: { about: 'At the top level' }, under: { about: 'Under the node given in at', at: 'required' } },
+    options: { keepOrder: { type: 'boolean', about: 'Keep the order of the source instead of sorting by name' } },
+    example: { place: { mode: 'under', at: 'n3' } },
+  }],
+}
+```
+
+그림을 고른 모델의 텍스처로 받는 3D 화면의 예입니다.
+
+```js
+data: {
+  imports: [{
+    shape: 'file',
+    summary: 'The picture becomes the texture of a model',
+    files: { mediaTypes: ['image/png', 'image/jpeg'], max: 1 },
+    place: { onModel: { about: 'On the model given in at', at: 'required' } },
+    options: { repeat: { type: 'number', about: 'How many times the texture repeats across the model' } },
+  }],
 }
 ```
 
@@ -781,15 +825,26 @@ interface DataDeclaration {
 
 `exportData` 는 사람의 화면과 같은 상태(내 상태에 다른 참여자의 아직 합쳐지지 않은 변경을 얹은 것)와 `scope` 를 받습니다. `scope` 는 화면 전체면 `null`, AI 가 고른 record id 면 `{ records }`, 사람이 내 화면에서 보낸 선택이면 `{ selection: { records, payload } }` 입니다(`describeSelection` 처럼 내 `payload` 를 읽습니다). 데이터나 `{ error, summary }` 를 돌려줍니다. 뼈대가 틀리면(빠지거나 겹친 id, 목록이 아닌 `children`, 칸 수가 틀린 행, `file` 이 없는 파일 항목) 내 화면을 밝힌 `PLUGIN_FAILURE` 입니다. 화면의 그림은 코드가 필요 없습니다. AI 가 `picture` 로 내보내면 코어가 내 `renderOutput` 의 svg 를 svg 나 png 로, 원래 크기 그대로 줄이지 않고 그려 `file` 모양으로 둡니다.
 
-**지시.** 말은 모든 플러그인이 같습니다. `select`(어느 부분), `map`(데이터의 필드에서 내 필드로), `drop`(뺄 필드), `place`(`append`, record 의 `under`, `replace` 같은 `{ mode, at?, ... }`), `options`(내 플러그인에만 있는 선택)입니다. 코어는 그 밖의 말과 틀린 형식을 `instructions_invalid` 로 거절하고, `select` 는 나를 부르기 전에 스스로 써서 그 부분만 넘깁니다.
+**지시.** AI 가 쓰고, 말은 모든 플러그인이 같습니다. `select`(어느 부분), `map`(데이터의 필드 이름에서 내 필드 이름으로, 또는 `{ to, values?, else?, as? }` 로), `drop`(뺄 데이터의 필드), `place`(내가 밝힌 방법의 `{ mode, at? }`), `options`(내가 밝힌 options)입니다. 코어는 그 밖의 말과 틀린 형식을 `instructions_invalid` 로 거절하고, `select` 는 다른 일보다 먼저 스스로 써서 그 부분만 남깁니다.
 
 - tree: `subtree` 나 `subtrees`(그 항목이 아이와 함께 뿌리가 됩니다)와 `depth`(자른 뿌리부터 남길 층의 수). `from` 과 `to` 가 있는 옆 필드(`links` 같은 것)는 양 끝이 자른 것이나 앞서 들인 것이고 적어도 한 끝이 자른 것인 항목만 남습니다.
 - table: `columns`(그 차례로), `rows: [from, to]`(0 부터 센 원래 행 번호, 양 끝 포함), `where: [{ column, op, value }]`(op 는 `=`, `!=`, `<`, `<=`, `>`, `>=`, `contains`, `empty`, `notEmpty`). 행을 잘랐으면 `rows` 옆의 `rowIndex` 가 원래 번호입니다. `rowsFile` 데이터는 코어가 행을 읽지 못하므로 `columns` 만 쓰고, `rows` 와 `where` 는 `instructions.select` 에 남겨 내가 쓰거나 거절하게 합니다.
 - graph: `nodes`(그 노드와, 양 끝이 자른 것이나 앞서 들인 것이고 적어도 한 끝이 자른 것인 선). list: `items` 나 `range: [from, to]`. file: `files`(열쇠).
 
-`instructions` 는 코어가 쓴 `select` 를 뺀 채로, `map`, `drop`, `place`, `options` 는 AI 가 쓴 그대로 옵니다. 내가 밝힌 것과 견주어 모르는 필드나 틀린 값은 받는 것을 적은 summary 와 함께 `INVALID_INPUT` 으로 거절합니다. 코어는 그것을 내가 밝힌 지시와 함께 `instructions_invalid` 로 AI 에게 보입니다. SDK 의 `mapFields(item, { map, drop })` 는 필드의 이름을 바꾸고 빼며 뼈대 필드는 그대로 둡니다.
+**코어가 이어서 하는 일.** `select` 다음에 이 차례로 합니다.
 
-**`importData` 와 `ctx`.** `plan` 처럼 `{ changes, summary, dropped?, ids? }` 를 돌려줍니다. 새 record 는 임시 이름(`$~...`)과 `prefix` 로 만들고, 코어가 id 를 정하며, 내 record 만 바꾸는지 보고, `validate` 를 돌린 뒤, 결과를 revision 하나로 저장합니다. `restore` 와 사람의 Ctrl+Z 가 그것을 되돌립니다. `dropped` 는 넣지 않은 것(`{ what, count?, note? }`)입니다. `ids` 는 데이터 항목 id(파일은 열쇠)마다 그것을 담은 record(임시 이름이나 이미 있는 id)입니다. 코어는 이 표를 history 에 남기고, 같은 원본 화면에서 내 화면으로 다시 들일 때 아직 있는 record 만 `ctx.imported` 로 줍니다. 이것으로 뒤 부분의 선이 앞 부분에서 만든 노드를 찾고, 같은 화면의 새 내보내기를 다시 들일 때 새로 만들지 않고 그 record 를 고칩니다(스티커와 참조가 끊기지 않습니다). 미리보기면 `ctx.preview` 가 true 입니다. 같은 변경을 돌려주면 코어가 아무것도 저장하지 않습니다.
+1. `drop` 이 그 데이터의 필드(표는 열)를 뺍니다.
+2. `map` 이 필드 이름을 바꿉니다. 규칙이면 `as` 가 값을 text, number, boolean 으로 바꾸고, `values` 가 적힌 값을 바꾸며, `else` 는 그 밖의 값이 될 값입니다. graph 는 노드와 선에 같은 map 을 쓰고, table 은 열의 이름을 바꾸고 그 열의 칸을 바꿉니다(`rowsFile` 은 코어가 행을 읽지 않으므로 이름만 바꿉니다).
+3. 내가 밝히지 않은 필드를 뺍니다(`columns: 'open'` 이면 열을 빼지 않습니다).
+4. 항목 옆의 열쇠 가운데 `extras` 에 없는 것을 뺍니다.
+5. 모든 항목을 내 규정과 견줍니다. 꼭 있어야 하는 필드가 있는지(null, undefined, '' 는 없는 것으로 봅니다), 종류가 맞는지, `values` 안의 값인지 봅니다. 꼭 있어야 하지 않는 빈 필드는 뺍니다. 표의 칸은 그 열의 규정과 견줍니다. 파일은 `mediaTypes`(`;` 앞부분)와 `max` 와 견줍니다. 하나라도 맞지 않으면 아무것도 들이지 않고, AI 는 앞의 20개 문제(`{ item, field?, value?, problem }`)와 모두의 수, 내 규정을 담은 `data_not_accepted` 를 받아 `map` 이나 `drop` 을 고쳐 다시 부릅니다.
+6. `place.mode` 는 내가 밝힌 방법이어야 하고, `place.at` 은 그 방법이 받을 때만 줍니다. options 는 모두 내가 밝힌 것이고 그 규정에 맞아야 합니다. 아니면 `instructions_invalid` 입니다.
+
+1, 3, 4 에서 뺀 필드와 열쇠는 그것을 가진 항목의 수와 함께 AI 에게 `dropped` 로 알려집니다.
+
+**`importData` 가 받는 것.** `data` 에는 내가 밝힌 필드만, 내 이름으로, 내 규정에 맞는 값으로 있고, 뼈대와 내가 받는 `extras` 가 함께 옵니다. 그 `fields` 도 내 이름입니다. `instructions` 에는 이미 견준 `place` 와 `options` 만 있고, `select` 는 코어가 쓰지 못한 것(`rowsFile` 표의 `rows` 와 `where`)만 남습니다. `map` 과 `drop` 은 오지 않습니다. 그래서 플러그인은 내 상태를 보아야 아는 것만 봅니다. 예를 들어 `place.at` 이 내 화면의 record 이고 항목을 담을 수 있는지입니다. 그것은 필요한 것을 적은 summary 와 함께 `INVALID_INPUT` 으로 거절합니다. 코어는 그것을 내 규정과 함께 `instructions_invalid` 로 AI 에게 보입니다.
+
+**`importData` 와 `ctx`.** `plan` 처럼 `{ changes, summary, dropped?, ids? }` 를 돌려줍니다. 새 record 는 임시 이름(`$~...`)과 `prefix` 로 만들고, 코어가 id 를 정하며, 내 record 만 바꾸는지 보고, `validate` 를 돌린 뒤, 결과를 revision 하나로 저장합니다. `restore` 와 사람의 Ctrl+Z 가 그것을 되돌립니다. `dropped` 는 넣지 않은 것(`{ what, count?, note? }`)이고, AI 는 코어가 뺀 것 뒤에 이것을 봅니다. `ids` 는 데이터 항목 id(파일은 열쇠)마다 그것을 담은 record(임시 이름이나 이미 있는 id)입니다. 코어는 이 표를 history 에 남기고, 같은 원본 화면에서 내 화면으로 다시 들일 때 아직 있는 record 만 `ctx.imported` 로 줍니다. 이것으로 뒤 부분의 선이 앞 부분에서 만든 노드를 찾고, 같은 화면의 새 내보내기를 다시 들일 때 새로 만들지 않고 그 record 를 고칩니다(스티커와 참조가 끊기지 않습니다). 미리보기면 `ctx.preview` 가 true 입니다. 같은 변경을 돌려주면 코어가 아무것도 저장하지 않습니다.
 
 **그림과 파일.** AI 가 `picture` 로 내보낸 그림은 `file` 이 이미 채워진 `file` 항목으로 옵니다. 코어가 보통의 규칙(10MB 까지는 AIC 안, 그보다 크면 작업 폴더의 내 화면 폴더)대로 내 화면의 작업 파일로 넣었고, 줄이지 않았습니다. 미리보기에서는 `file` 이 자리를 맡은 id 이고 그 사실은 `state.files` 에 있습니다. 이미 있는 작업 파일을 가리키는 항목은 그 id 그대로이고 바이트는 읽지 않습니다.
 
