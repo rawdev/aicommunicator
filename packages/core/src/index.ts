@@ -44,3 +44,6 @@ export * from './registry/advisories.ts';
 export * from './registry/updates.ts';
 export * from './registry/usage-stats.ts';
 export * from './settings/language.ts';
+export * from './exchange/files.ts';
+export * from './exchange/shapes.ts';
+export * from './exchange/exchange.ts';

@@ -310,6 +310,7 @@ interface Description {
   markGuide: string;  // How to use marks in text. If you do not use them, write "Plain text."
   aiGuide: string;    // What to write where on this screen. Sent to the AI as guides in describe_document, in works that have an instance of this plugin
   views?: ViewDescription[];  // Views the AI can pass when it reads the image or the content. Leave this out if you do not accept them (see renderOutput and readContent below)
+  data?: DataDeclaration;     // What your screen exports and imports when the AI moves data between screens (section 3.12). Leave this out if it does neither
 }
 interface ViewDescription {
   summary: string;                    // One sentence on what this view shows. Example: "Shows one piece up close."
@@ -464,6 +465,10 @@ type ReadContentResult = { parts: Part[]; assets?: Array<{ key: string; file: st
 - **Strict shape.** An unknown part type, a missing field, an unknown field or a wrong type makes the whole call fail with `PLUGIN_FAILURE`. Do not add fields of your own.
 - **Limits.** One answer carries at most 40 parts, 8 pictures and 200,000 characters of text. The rest is left out and the AI is told to read less, so accept `view` (the same `views` of `describe()` as for `read_image`) if your screen can hold more than that.
 - `view` follows the same rules as for `renderOutput`: the core passes only declared field names, and you reject wrong values with `TARGET_NOT_FOUND` or `INVALID_INPUT`.
+
+**Optional functions `exportData` and `importData`**
+
+`exportData(state, { scope })` gives your screen's data in one of the five AIC shapes, and `importData(state, { data, instructions }, ctx)` turns such data into changes of your screen. With them the AI moves data from one screen to another of the same work with `export_data` and `import_data`. Section 3.12 describes the shapes, the instructions and what the core does for you.
 
 ### 3.7 How the AI reads a plugin
 
@@ -745,6 +750,50 @@ const html = htmlPage({ title: 'Plan', fill: true, body: [part] });
 ```
 
 `src` must be a base64 `data:` address of an svg, png, jpeg, gif or webp picture, or a percent-encoded svg address (`data:image/svg+xml;charset=utf-8,...`, which the core uses for a picture with files of the work), and `width` and `height` are its size in CSS pixels. The part's plugin name is `aic.picture`, and its fixed script and sha256 are also exported as `HTML_PICTURE_SCRIPT` and `HTML_PICTURE_SCRIPT_SHA256`.
+
+### 3.12 Moving data between screens (`exportData`, `importData`)
+
+The AI can use the data of one screen in another screen of the same work, for example the branches of a mind map under a node of a task tree, or a table in another table. It happens in two calls that do not know each other. `export_data` calls the `exportData` of the source screen and keeps the result as a short-lived data file inside AIC; the AI gets a data id and a description (shape, counts, field meanings, samples), not the content. `import_data` cuts the part the AI picked out of that file and calls the `importData` of the target screen with it and the AI's instructions. Your plugin never talks to another plugin and does not need to know where the data came from or goes. Both functions are optional; adding them does not change the contract version (`0.1`).
+
+**Declare it in `describe().data`.** The core puts this in `describe_document`: each screen row gets `exports` (your export shape), `imports` (the shapes you take) and `picture: true` if your `renderOutput` draws svg, and the full declaration is in `data` of your entry in `guides`. Entries with a wrong shape are left out, and the AI sees a `dataNotice`. Write every text in English.
+
+```ts
+interface DataDeclaration {
+  exports?: { shape: ExchangeShape; summary: string; fields: Record<string, string> };
+  imports?: Array<{
+    shape: ExchangeShape;   // one entry per shape you take
+    summary: string;        // what an item becomes on your screen
+    instructions: { select?: string; map?: string; drop?: string; place?: string; options?: string };  // what each instruction word means for you
+    example?: ImportInstructions;
+  }>;
+}
+```
+
+**The five shapes.** Every data object has `shape`, `fields` (field name to meaning) and `notIncluded` (what your screen has but the data does not hold, as `{ what, count?, note? }`). The body depends on the shape. Every item has an `id`, and your fields sit on the item as they are. The core reads only the frame (ids, `children`, `from`, `to`, columns and rows, file keys), never the meaning of fields.
+
+| Shape | Body |
+| --- | --- |
+| `tree` | `roots: [{ id, ...fields, children: [...] }]`. Something that does not fit in a tree, such as the lines of a mind map, goes in an extra field beside the tree (`links: [{ from, to, label }]`), with its meaning in `fields` too |
+| `table` | `columns: [{ key, name, type, unit? }]` and `rows: [[...]]` (one cell per column), or for a large table `rowsFile` (a work file id) instead of `rows` |
+| `graph` | `nodes: [{ id, ...fields }]`, `edges: [{ id, from, to, ...fields }]`. Ids are unique across nodes and edges |
+| `list` | `items: [{ id, ...fields }]` |
+| `file` | `files: [{ key, mediaType, bytes, name, width?, height?, file? }]`. From your `exportData`, every item points to a work file your records use with `file`; no bytes are copied |
+
+`exportData` receives the same state as the person's screen (your state with other participants' unmerged changes on top) and `scope`: `null` for the whole screen, `{ records }` for record ids the AI picked, or `{ selection: { records, payload } }` for a selection the person sent from your screen (read your own `payload`, as in `describeSelection`). Return the data or `{ error, summary }`. A broken frame (a missing or repeated id, `children` that is not a list, a row with the wrong number of cells, a file item without `file`) is `PLUGIN_FAILURE` naming your screen. A picture of your screen needs no code: the AI exports it with `picture`, and the core draws your `renderOutput` svg as svg or png at full size, never shrunk, as the `file` shape.
+
+**The instructions.** The words are the same for every plugin: `select` (which part), `map` (data field to your field), `drop` (fields to leave out), `place` (`{ mode, at?, ... }`, such as `append`, `under` a record, or `replace`) and `options` (choices that only your plugin has). The core refuses any other top-level word and wrong types with `instructions_invalid`, and applies `select` itself before it calls you, so you receive only the part:
+
+- tree: `subtree` or `subtrees` (those items become the roots, with their children) and `depth` (levels kept, counted from the roots of the cut). Extra fields with `from` and `to` (like `links`) keep only entries whose ends are in the cut or were imported before, with at least one end in the cut.
+- table: `columns` (in that order), `rows: [from, to]` (original row numbers from 0, both included) and `where: [{ column, op, value }]` with op `=`, `!=`, `<`, `<=`, `>`, `>=`, `contains`, `empty` or `notEmpty`. When rows were cut, `rowIndex` beside `rows` gives their original numbers. For `rowsFile` data the core cannot read the rows, so it applies `columns` only and leaves `rows` and `where` in `instructions.select` for you to apply or refuse.
+- graph: `nodes` (those nodes, plus edges whose ends are in the cut or were imported before, with at least one end in the cut). list: `items` or `range: [from, to]`. file: `files` (keys).
+
+`instructions` reaches you without the part of `select` the core applied, and with `map`, `drop`, `place` and `options` as the AI wrote them. Check them against what you declared and refuse unknown fields or wrong values with `INVALID_INPUT` and a summary that lists what you accept; the core shows it to the AI as `instructions_invalid` with your declared instructions. `mapFields(item, { map, drop })` from the SDK renames and drops fields and keeps the frame fields.
+
+**`importData` and `ctx`.** Return `{ changes, summary, dropped?, ids? }` like `plan`: new records use temporary names (`$~...`) and a `prefix`, and the core assigns the ids, checks that you change only your own records, runs `validate`, and stores the result as one revision that `restore` and the person's Ctrl+Z undo. `dropped` lists what you left out (`{ what, count?, note? }`). `ids` maps each data item id (a file key for files) to the record that holds it (a temporary name or an existing id). The core keeps that map in the history, and the next import from the same source screen into your screen gets it as `ctx.imported`, with only the records that still exist. Use it so a later part's edge finds a node made by an earlier part, and so importing a newer export of the same screen updates those records instead of making new ones (stickers and references stay attached). `ctx.preview` is true for a preview: return the same changes; the core stores nothing.
+
+**Pictures and files.** A picture the AI exported with `picture` arrives as a `file` item with `file` already set: the core added it as a work file of your screen by the usual rule (up to 10MB in AIC, larger into your screen's folder in the work folder), never shrunk. In a preview, `file` is a placeholder id whose facts are in `state.files`. Items that point to an existing work file keep its id, and no bytes are read.
+
+**Limits.** `exportData` and `importData` run in the same runner as `plan` (2 seconds, 64MB, 8MB return value, and 10 seconds for one request). When a part goes over, the AI gets `part_too_large` and splits the data with `select`; the description of an export already suggests parts of about 1,000 items or 2MB.
 
 ## 4. Screen contract
 

@@ -5,7 +5,8 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { Readable } from 'node:stream';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import {
   ERROR_CODES,
   type ErrorCode,
@@ -69,6 +70,13 @@ export const AI_SAVED_LINE =
  */
 export const AI_SAVED_FOLDER_LINE =
   'The file is on this computer at full_path in the work folder, and also in the Saved files list of the Outputs tab on the person\'s AIC screen ("저장한 파일" in the "결과물" tab on a Korean screen), so tell the person that full path';
+/** 데이터 넘기기의 그림(ConceptScreens.pictureSource). 그리기 전의 svg 와 그 화면의 record 가 가리키는 파일이다. */
+export interface PictureSource {
+  svg: string;
+  fileName: unknown;
+  look: Record<string, unknown> | null;
+  assets: OutputFileAsset[];
+}
 /** AI 가 그림으로 읽을 때(read_image) 가장 긴 변의 기본값과 한도. 작을수록 AI 의 입력이 적다. */
 export const READ_IMAGE_SIDE = { default: 512, min: 16, max: 1024 } as const;
 /** 보기 조건(view)의 크기 한도. JSON 글의 바이트다. 어느 부분을 어떻게 볼지를 적는 작은 객체다. */
@@ -1213,6 +1221,42 @@ export class ConceptScreens {
     const removedNote = made.removed ? `. ${removedLine(made.inst)}` : '';
     const text = `Picture: work ${ctx.documentId}, screen ${made.inst} (${made.plugin}${made.removed ? ', removed screen' : ''}), ${made.where}${looked}, PNG ${png.width}×${png.height} pixels (SVG original size ${png.svgWidth}×${png.svgHeight})${others}${fileNote}${removedNote}`;
     return { png, text: [text, ...relayHeadline(made.relay.marks, made.relay.relations, RELAY_WRAPPED.picture)].join('\n') };
+  }
+
+  /**
+   * 데이터 넘기기의 그림(draft_plugin_exchange.md 3.1절, 7절 3번). 저장 작업 안에서 그 상태로 renderOutput 의 svg 를 내고 그 화면의 record 가
+   * 가리키는 파일을 확인한다. 그리기는 저장 작업 밖에서 pictureFile 이 한다. 보기 조건은 read_image 와 같이 본다. 그림을 내지 않는 화면이면
+   * UNSUPPORTED_CAPABILITY 다.
+   */
+  async pictureSource(tx: DocTx, plugin: LoadedPlugin, state: StateView, inst: RecordId, revision: RevisionId, view: unknown): Promise<PictureSource> {
+    const screen = `screen ${inst} (${plugin.manifest.id})`;
+    if (!rendersSvg(this.engine, plugin)) throw new AicError('UNSUPPORTED_CAPABILITY', `The plugin of ${screen} does not draw an SVG picture, so picture cannot be used`, 'export_unsupported');
+    const views = pluginViews(this.engine, plugin);
+    const look = checkView(view, views, screen);
+    let rendered: ReturnType<ConceptScreens['render']>;
+    try {
+      rendered = this.render(plugin, state, inst, 'svg', revision, look, await pluginFileFacts(tx, state, inst));
+    } catch (e) {
+      throw rejectedView(e, look, views, screen);
+    }
+    return { svg: rendered.content, fileName: rendered.fileName, look, assets: await this.fileAssetRows(tx, rendered.fileAssets, state, inst) };
+  }
+
+  /**
+   * pictureSource 의 그림을 target 파일로 쓴다. png 는 저장(save_output)과 같은 그리기로 원래 크기(size 를 주면 그 가장 긴 변)이고, 바이트 때문에
+   * 줄이지 않는다(rawdev 2026-12-06 "파일인데 줄일 필요 있어?"). 작업 파일은 원본으로 그린다. svg 는 작업 파일을 합친 글이다. 저장 작업 밖에서 부른다.
+   */
+  async pictureFile(ctx: RequestContext, src: PictureSource, format: 'svg' | 'png', size: PngSize | null, target: string): Promise<{ mediaType: string; bytes: number; name: string; width?: number; height?: number }> {
+    const base = String(src.fileName ?? '').replace(/\.svg$/i, '');
+    if (format === 'png') {
+      if (src.assets.length) ConceptScreens.requireSources(await this.files.sources(ctx, src.assets, 'file'), src.assets);
+      const { png } = await this.drawPng(ctx, src.svg, src.assets, 'drawOriginal', size ?? { scale: 1 }, MAX_SAVED_PNG_BYTES);
+      await fs.promises.writeFile(target, png.bytes);
+      return { mediaType: 'image/png', bytes: png.bytes.length, name: safeFileName(`${base}-${png.width}x${png.height}`, 'png'), width: png.width, height: png.height };
+    }
+    const body = await this.outputBody(ctx, src.svg, src.assets, null, true);
+    await pipeline(Buffer.isBuffer(body.body) ? Readable.from([body.body]) : body.body, fs.createWriteStream(target));
+    return { mediaType: 'image/svg+xml', bytes: (await fs.promises.stat(target)).size, name: safeFileName(src.fileName, 'svg') };
   }
 
   /**

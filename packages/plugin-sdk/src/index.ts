@@ -1,5 +1,5 @@
 // 플러그인을 만드는 사람이 쓰는 도우미(017 3.2절). 코어도 시험에서 같은 도우미를 쓴다.
-import type { Change, ContentRef, RecordId, RecordValue, Scope, PendingChange, Notice, ErrorCode, GenerationSection, PassedArtifact, PluginContent, PluginOutput, PluginPartOutput } from '@aic/protocol';
+import type { Change, ContentRef, RecordId, RecordValue, Scope, PendingChange, Notice, ErrorCode, GenerationSection, PassedArtifact, PluginContent, PluginOutput, PluginPartOutput, TempName } from '@aic/protocol';
 
 export const SEPARATOR = ' ';
 const ALPHABET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
@@ -199,6 +199,87 @@ export interface ViewDescription {
   example?: Record<string, unknown>;
 }
 
+/**
+ * 화면 사이에 넘기는 데이터의 모양 다섯 가지(draft_plugin_exchange.md 3.3절). 코어는 모양과 뼈대(id, children, from, to, 표의 열과 행, 파일의
+ * 열쇠)만 보고 칸의 뜻은 읽지 않는다. 플러그인의 칸은 항목에 그대로 둔다.
+ */
+export type ExchangeShape = 'tree' | 'table' | 'graph' | 'list' | 'file';
+export const EXCHANGE_SHAPES: readonly ExchangeShape[] = ['tree', 'table', 'graph', 'list', 'file'];
+
+/** 담지 않은 것(notIncluded)과 들이지 않은 것(dropped) 하나. what 은 사람이 알아볼 영어 낱말이다. */
+export interface ExchangeNote {
+  what: string;
+  count?: number;
+  note?: string;
+}
+
+/**
+ * exportData 가 돌려주고 importData 가 받는 데이터(3.3절). 몸통은 모양마다 다르다.
+ * - tree: roots: [{ id, ...칸, children: [...] }]. 나무에 담기지 않는 것은 옆 칸에 둔다(예: links: [{ from, to, label }]). 그 칸의 뜻도 fields 에 적는다.
+ * - table: columns: [{ key, name, type, unit? }] 와 rows: [[...]], 또는 큰 표면 rows 대신 rowsFile(작업 파일 id).
+ * - graph: nodes: [{ id, ...칸 }], edges: [{ id, from, to, ...칸 }].
+ * - list: items: [{ id, ...칸 }].
+ * - file: files: [{ key, mediaType, bytes, name, width?, height?, file? }]. file 은 이미 있는 작업 파일 id 이고 바이트는 복사하지 않는다.
+ * importData 가 받는 것은 코어가 select 로 자른 뒤의 데이터다.
+ */
+export interface ExchangeData {
+  shape: ExchangeShape;
+  /** 칸 이름마다 그 뜻(영어). */
+  fields: Record<string, string>;
+  notIncluded?: ExchangeNote[];
+  [extra: string]: unknown;
+}
+
+/** AI 의 들이기 지시(4절). 말은 모든 플러그인이 함께 쓰는 작은 목록이고, 플러그인마다 다른 것은 options 에만 둔다. */
+export interface ImportInstructions {
+  /** 데이터의 어느 부분인가. 코어가 이것으로 잘라 넘기므로 importData 에는 코어가 쓰지 않은 부분만 남는다(표의 rowsFile 의 rows, where). */
+  select?: Record<string, unknown>;
+  /** 데이터의 칸에서 대상의 칸으로. */
+  map?: Record<string, string>;
+  /** 버릴 칸. */
+  drop?: string[];
+  /** 어디에 넣나(append, under, replace 같은 mode 와 at). */
+  place?: { mode: string; at?: string; [k: string]: unknown };
+  /** 대상 플러그인만의 선택. */
+  options?: Record<string, unknown>;
+}
+
+export interface ImportContext extends CallContext {
+  /** 미리보기다. 코어는 결과를 저장하지 않는다. 그림(file)의 파일 id 는 자리를 맡은 값이다. */
+  preview: boolean;
+  /**
+   * 같은 원본 화면에서 이 화면으로 앞서 들인 것이 만든 record(데이터 항목 id 나 파일 열쇠 → record id). 지금 상태에 있는 것만이다. 나눠 들일 때
+   * 뒤 부분의 선이 앞 부분의 노드를 가리키고, 다시 들일 때 같은 항목을 새로 만들지 않고 고친다(6절, 13절 16번).
+   */
+  imported: Record<string, RecordId>;
+}
+
+/** importData 의 결과. plan 과 같은 changes 와 summary 에 버린 것(dropped)과 항목마다 그것을 담은 record(ids)를 더한다. */
+export interface ImportOk {
+  changes: Change[];
+  summary: string;
+  dropped?: ExchangeNote[];
+  /** 데이터 항목 id(파일은 열쇠) → 그것을 담은 record(새 record 는 임시 이름, 있던 record 는 그 id). 코어가 원인에 남겨 다음 들이기의 imported 로 준다. */
+  ids?: Record<string, RecordId | TempName>;
+}
+
+/** exportData 의 범위. null 이면 화면 전체다. selection 은 사람이 보낸 선택의 records 와 payload 그대로다. */
+export interface ExportRequest {
+  scope: { records?: RecordId[]; selection?: { records: RecordId[]; payload: unknown } } | null;
+}
+
+/** describe() 의 data(8.1절). 무엇을 내보내고 무엇을 받는지. describe_document 가 모든 활성 화면에 대해 싣는다. */
+export interface DataDeclaration {
+  exports?: { shape: ExchangeShape; summary: string; fields: Record<string, string> };
+  imports?: Array<{
+    shape: ExchangeShape;
+    summary: string;
+    /** 받는 지시의 말마다 그 뜻(영어). */
+    instructions: { select?: string; map?: string; drop?: string; place?: string; options?: string };
+    example?: ImportInstructions;
+  }>;
+}
+
 export interface Description {
   id: string;
   version: string;
@@ -212,6 +293,8 @@ export interface Description {
    * 조건을 거절한다(032 30절 13번, 39절).
    */
   views?: ViewDescription[];
+  /** 화면 사이에 넘기는 데이터(draft_plugin_exchange.md 8.1절). 내보내지도 받지도 않으면 뺀다. */
+  data?: DataDeclaration;
 }
 
 export interface ProjectResult {
@@ -276,6 +359,44 @@ export interface PluginLogic {
    * (describe().views 에 밝힌 칸만 온다). 사람이 화면에 두지 않은 것은 넣지 않는다.
    */
   readContent?(state: StateSnapshot, req: { revision: string; view?: Record<string, unknown> }): PluginContent | ProjectFail;
+  /**
+   * 화면의 데이터를 AIC 의 모양 하나로 내보낸다(draft_plugin_exchange.md 3.2절). 데이터가 어디로 가는지 모른다. state 는 사람의 화면과 같은 상태다
+   * (다른 참여자의 아직 공통에 들지 않은 변경을 얹은 것). 칸의 뜻(fields)과 담지 않은 것(notIncluded)을 함께 적는다. 거절은 { error, summary } 다.
+   */
+  exportData?(state: StateSnapshot, req: ExportRequest): ExchangeData | ProjectFail;
+  /**
+   * 데이터와 AI 의 지시로 이 화면의 변경을 만든다(5.2절). plan 처럼 새 record 는 임시 이름과 prefix 로 만들고 코어가 id 를 정한다. 원본 플러그인을
+   * 모르고 모양과 fields 와 지시만 본다. 지시의 모르는 칸이나 맞지 않는 값은 받는 칸과 함께 INVALID_INPUT 으로 거절한다.
+   */
+  importData?(state: StateSnapshot, input: { data: ExchangeData; instructions: ImportInstructions }, ctx: ImportContext): ImportOk | ProjectFail;
+}
+
+/** 데이터 모양의 이름인가. */
+export function isExchangeShape(value: unknown): value is ExchangeShape {
+  return typeof value === 'string' && (EXCHANGE_SHAPES as readonly string[]).includes(value);
+}
+
+/** 항목의 뼈대 칸. 칸 바꾸기(mapFields)가 건드리지 않는다. */
+export const EXCHANGE_FRAME_KEYS: readonly string[] = ['id', 'children', 'from', 'to'];
+
+/**
+ * 데이터 항목 하나의 칸을 지시대로 바꾼다(draft_plugin_exchange.md 4절). drop 의 칸은 빼고, map 에 있는 칸은 그 이름으로 바꾸며, 나머지는 그대로
+ * 둔다. 뼈대 칸(id, children, from, to)은 그대로이고, 뼈대 칸의 이름으로 바꾸라는 map 은 따르지 않는다. 두 칸이 같은 이름이 되면 뒤의 칸이
+ * 남는다. 새 객체를 돌려주고 받은 항목은 고치지 않는다.
+ */
+export function mapFields(item: Record<string, unknown>, how: { map?: Record<string, string>; drop?: string[] } = {}, frameKeys: readonly string[] = EXCHANGE_FRAME_KEYS): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  const drop = new Set(how.drop ?? []);
+  for (const [key, value] of Object.entries(item)) {
+    if (frameKeys.includes(key)) {
+      out[key] = value;
+      continue;
+    }
+    if (drop.has(key)) continue;
+    const to = how.map && Object.prototype.hasOwnProperty.call(how.map, key) && typeof how.map[key] === 'string' ? how.map[key] : key;
+    out[frameKeys.includes(to) ? key : to] = value;
+  }
+  return out;
 }
 
 export interface SelectionDescription {

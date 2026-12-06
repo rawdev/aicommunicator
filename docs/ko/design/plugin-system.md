@@ -86,7 +86,7 @@ yourname-checklist/
 | 조작에 건네는 결과물 글 | 1MB(UTF-8) | 부르기 전에 거절 |
 
 - 함수가 오류를 던지면 그 요청은 `PLUGIN_FAILURE` 로 거절된다. 예상한 거절은 던지지 않고 `{ error, summary }` 모양으로 돌려준다.
-- 코어는 논리 파일의 sha256 을 그 플러그인의 지문으로 쓴다(11절). 선택 함수(`describeSelection`, `renderOutput`, `readContent`)가 있는지는 지문마다 한 번만 실제로 본다(`PluginRunner.has`).
+- 코어는 논리 파일의 sha256 을 그 플러그인의 지문으로 쓴다(11절). 선택 함수(`describeSelection`, `renderOutput`, `readContent`, `exportData`, `importData`)가 있는지는 지문마다 한 번만 실제로 본다(`PluginRunner.has`).
 - 외부 연결(`aic.link`)은 예외다. 바깥 MCP 서버와 이야기해야 하므로 코어(Node) 안의 MCP 클라이언트로 돌고, 플러그인 계약의 일부가 아니다. 자세한 것은 [external-links.md](external-links.md) 에 있다. 플러그인 화면이 코어를 거쳐 따로 만든 MCP 서버와 데이터를 주고받는 중개기는 [relay.md](relay.md) 에 있다(설계만, 구현 전).
 
 ## 5. 논리 계약과 plugin SDK
@@ -95,7 +95,7 @@ yourname-checklist/
 
 | 함수 | 꼭 있나 | 하는 일 |
 | --- | --- | --- |
-| `describe()` | 예 | id, 버전, 이름, 조작 목록(`operations`: 이름, 입력 설명, 요약, 예), 글 속 표시 쓰는 법(`markGuide`), 화면 사용법(`aiGuide`), 보기 조건(`views`, 8절) |
+| `describe()` | 예 | id, 버전, 이름, 조작 목록(`operations`: 이름, 입력 설명, 요약, 예), 글 속 표시 쓰는 법(`markGuide`), 화면 사용법(`aiGuide`), 보기 조건(`views`, 8절), 화면이 내보내고 받는 데이터(`data`, 아래) |
 | `initialize(input, ctx)` | 예 | 인스턴스를 처음 만들 때의 record |
 | `plan(state, op, ctx)` | 예 | 조작 하나를 변경 목록과 요약으로 바꾼다. 거절은 `{ error, summary }` |
 | `validate(candidate, changed)` | 예 | 바뀐 상태가 맞는지. `error` 와 `notice` 두 수준 |
@@ -107,10 +107,13 @@ yourname-checklist/
 | `describeSelection(state, input)` | 아니오 | 화면에서 가리킨 곳을 AI 가 읽을 글로 옮긴다(6.3절) |
 | `renderOutput(state, req)` | 아니오 | 지금 상태를 파일 하나(html, svg)로 만든다(7절) |
 | `readContent(state, req)` | 아니오 | AI 가 화면의 내용을 글, 그림, 파일 조각으로 읽는다(8절) |
+| `exportData(state, { scope })` | 아니오 | 화면의 데이터(사람의 화면과 같은 상태, 전체나 record id 나 보낸 선택)를 AIC 의 다섯 모양(tree, table, graph, list, file) 가운데 하나로 낸다. `export_data` 가 부른다 |
+| `importData(state, { data, instructions }, ctx)` | 아니오 | 코어가 `select` 로 자른 데이터를 `plan` 처럼 변경으로 바꾸고 `dropped` 와 `ids`(데이터 항목에서 record 로)를 더한다. `ctx.preview` 와 `ctx.imported`(같은 원본 화면에서 앞서 들여 만든 record 가운데 아직 있는 것)를 받는다. `import_data` 가 부른다 |
 
 - `state` 는 `{ records, files? }` 다. `files` 는 이 인스턴스의 record 가 가리키는 작업 파일의 사실(종류, 형식, 크기, 이름, 큰 파일인지, 원본이 지워졌는지, 그림 크기, 글 파일의 처음 20,000자)이고 바이트는 들어 있지 않다. AI 는 파일을 직접 읽지 않고 플러그인이 보이는 것으로 읽기 때문에, 모르는 파일을 설명하는 것은 그 파일을 쓰는 플러그인의 일이다([999 3.4절](../history/999_decisions.md), 자세한 것은 [memos-and-files.md](memos-and-files.md)).
 - 플러그인은 다른 인스턴스의 record 와 코어의 record(메모, 작업 의도)를 읽거나 바꾸지 못한다. 메모는 id(예: `memo3`)로 가리키기만 한다.
-- SDK 의 도우미: 순서 값 만들기(`orderBetween`), 글 속 표시 읽고 쓰기(`parseMarks`, `formatMarks`, `plainText`), 결정성 확인(`checkDeterministic`), 여러 플러그인이 함께 쓰는 재생 순서 모듈(`@aic/plugin-sdk/sequence`, 마인드맵이나 트리의 펴기, 접기, 확대를 정해 둔 차례대로 재생하는 SVG 를 만든다. [032 39절](../history/032_common_protocol_detail_design.md)).
+- 화면 사이에 데이터를 옮긴다([draft_plugin_exchange.md](../history/draft_plugin_exchange.md)). `describe().data` 에 `exports`(`shape`, `summary`, `fields`)와 `imports`(모양마다 `summary`, 지시의 말마다의 뜻, `example`)를 밝힌다. 코어는 `views` 를 보는 곳에서 이것을 본다. 틀린 항목은 빼고 `describe_document` 에 `dataNotice` 로 알리며, 그 화면 줄마다 `exports`, `imports`, `picture` 를 단다. 코어는 내보낸 데이터의 뼈대(id, `children`, `from`, `to`, 열과 행, 파일의 열쇠)만 보고 필드의 뜻은 읽지 않는다. `select` 는 코어가 스스로 쓰고, `map`, `drop`, `place`, `options` 는 `importData` 에 넘기며, 플러그인은 받지 않는 것을 `INVALID_INPUT` 으로 거절한다. 들이기는 `apply_operation` 과 같은 길(임시 이름, owner 검사, `validate`, history)을 지나 revision 하나가 된다. 선택 함수라 계약 버전은 `0.1` 그대로다(12절).
+- SDK 의 도우미: 순서 값 만들기(`orderBetween`), 글 속 표시 읽고 쓰기(`parseMarks`, `formatMarks`, `plainText`), 결정성 확인(`checkDeterministic`), 넘기는 항목의 필드 이름 바꾸기와 빼기(`mapFields`, `isExchangeShape`), 여러 플러그인이 함께 쓰는 재생 순서 모듈(`@aic/plugin-sdk/sequence`, 마인드맵이나 트리의 펴기, 접기, 확대를 정해 둔 차례대로 재생하는 SVG 를 만든다. [032 39절](../history/032_common_protocol_detail_design.md)).
 
 ## 6. 화면
 

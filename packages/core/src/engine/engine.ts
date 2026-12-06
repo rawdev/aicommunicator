@@ -60,6 +60,7 @@ import { DEFAULT_STORAGE } from '../store/routing.ts';
 import { collectFileIds, planFileFacts } from '../files/facts.ts';
 // 작업 폴더는 엔진의 AicError 를 쓰므로 형식만 가져온다(실행할 때 두 모듈이 서로 부르는 고리가 생기지 않는다)
 import type { WorkFolders } from '../files/folder.ts';
+import type { ExchangeState } from '../exchange/exchange.ts';
 import {
   compareVersions,
   creatingInstance,
@@ -81,6 +82,7 @@ import {
 import { CONNECTION_NAME, fixedConnections, isRelayConnection, type ConnectionBook, type ConnectionDef } from '../link/connections.ts';
 import { pluginDocs, pluginIcon } from '../manual/files.ts';
 import { ScreenPicks } from '../concept/picks.ts';
+import { noteRelayPackages } from '../link/relay-marks.ts';
 import { counted } from '../plural.ts';
 
 export interface RequestContext {
@@ -334,6 +336,12 @@ export function removedLine(instance: RecordId): string {
 
 type Touched = Change & { owner: RecordId | null };
 
+/**
+ * 데이터 들이기의 계획(draft_plugin_exchange.md 5.2절). 그 인스턴스의 상태(코어 record 와 다른 인스턴스의 record 는 빠진 것)와 쓰기 검사를 지난
+ * 플러그인을 받아 importData 를 부르고 변경과 요약을 돌려준다. 거절은 던진다.
+ */
+export type Importer = (state: StateSnapshot, plugin: LoadedPlugin) => { changes: Change[]; summary: string };
+
 /** 한 요청의 plan, validate, extractRefs 를 합친 상한(017 6절). */
 const REQUEST_BUDGET_MS = 10_000;
 /** 인스턴스 이름의 최대 길이(032 24절). 화면의 탭과 띠에 보이는 이름이다. */
@@ -439,6 +447,11 @@ export class Engine {
    * 서버)은 null 이고, 그러면 새 파일과 결과 파일도 지금처럼 DB 에 둔다.
    */
   workFolders: WorkFolders | null = null;
+  /**
+   * 화면 사이에 넘기는 데이터 파일과 앞서 들인 것의 표(draft_plugin_exchange.md 3.4절, 6절). 켠 코어(start.ts)가 data 폴더의 exchange/ 로 만든다.
+   * 엔진만 만들어 쓰는 곳(시험, 플러그인 개발 서버)은 처음 쓸 때(exchange/exchange.ts) 이 컴퓨터의 임시 폴더로 만든다.
+   */
+  exchange: ExchangeState | null = null;
   /** 사람이 화면에서 고르기만 하고 보내지 않은 것(032 30절 11번). 메모리에만 두고 알림을 보내지 않는다. */
   readonly picks = new ScreenPicks();
   /** 이 컴퓨터의 연결 정의(032 4.2절). 사람이 쓴 파일에서만 온다. 저장 작업 밖에서만 읽는다. */
@@ -492,6 +505,8 @@ export class Engine {
     this.refs = new RefIndex();
     this.merge = new Merge(this.history, this.refs);
     for (const p of plugins.values()) checkPluginDescription(runner, p);
+    // 중개기를 쓰는 화면이 있는 작업만 데이터 들이기의 바깥 표시를 읽는다(relay-marks.ts 의 relayCauses)
+    noteRelayPackages([...plugins.values()].map((p) => p.manifest));
     // 커서를 끈 엔진은 커서의 모양도 예전 그대로 보인다
     this.cursors.enabled = () => this.cursorOn;
     this.cursors.screenOpen = (documentId, participant) => this.presence.people(documentId).includes(participant);
@@ -975,15 +990,26 @@ export class Engine {
    * 조작이 가는 인스턴스(032 3.3절). 빼면 편집 인스턴스다. 개념 record 를 쓰는 조작(플러그인 조작)만 편집 인스턴스를
    * 요구한다. 코어 조작(core.memo.*, core.intent.set)과 조작 없이 고르기만 하는 보정은 어느 인스턴스에서나 된다.
    */
-  private async targetInstance(tx: DocTx, req: OperationRequest): Promise<RecordId> {
+  private targetInstance(tx: DocTx, req: OperationRequest): Promise<RecordId> {
+    return this.target(tx, req.instance, req.steps.some((s) => !s.op.startsWith(CORE_OP_PREFIX)));
+  }
+
+  /**
+   * 개념 record 를 쓰는 요청이 가는 인스턴스(apply_operation 의 플러그인 조작과 같은 검사). 데이터 들이기(draft_plugin_exchange.md 5.4절 1번)가 쓴다.
+   * 빼면 편집 인스턴스이고, 편집 인스턴스가 아니면 not_editing_instance 다.
+   */
+  writeTarget(tx: DocTx, instance?: RecordId): Promise<RecordId> {
+    return this.target(tx, instance, true);
+  }
+
+  private async target(tx: DocTx, instance: RecordId | undefined, writesConcept: boolean): Promise<RecordId> {
     const editing = await this.editing(tx);
     const common = await this.history.commonState(tx);
-    if (req.instance !== undefined) {
-      const rec = common.get(req.instance);
-      if (!rec || rec.type !== 'instance') throw new AicError('TARGET_NOT_FOUND', `Cannot find instance ${req.instance}`);
+    if (instance !== undefined) {
+      const rec = common.get(instance);
+      if (!rec || rec.type !== 'instance') throw new AicError('TARGET_NOT_FOUND', `Cannot find instance ${instance}`);
     }
-    const target = req.instance ?? editing;
-    const writesConcept = req.steps.some((s) => !s.op.startsWith(CORE_OP_PREFIX));
+    const target = instance ?? editing;
     const content = common.get(target)?.content as InstanceContent | undefined;
     // 지운 화면의 개념은 고치지 않는다(032 41.3절). 지운 화면으로는 옮길 수도 없으므로 옮기라는 안내보다 먼저 알린다. 보관 작업으로 옮긴 화면은
     // 그 작업에서 고친다(43.5절 3번)
@@ -1818,13 +1844,13 @@ export class Engine {
    * 플러그인의 plan 이 계산한다. 앞 조작의 결과를 뒤 조작이 임시 이름으로 본다. 플러그인에는 코어 record 와 다른 인스턴스의
    * record 를 넘기지 않는다.
    */
-  private async planSteps(tx: DocTx, plugin: PluginGetter, view: StateView, steps: OperationStep[], instance: RecordId, artifact?: PassedArtifact) {
+  private async planSteps(tx: DocTx, plugin: PluginGetter, view: StateView, steps: OperationStep[], instance: RecordId, artifact?: PassedArtifact, importer?: Importer) {
     const tempNames = steps.flatMap((s) => (s.as ? [s.as] : []));
     if (new Set(tempNames).size !== tempNames.length) throw new AicError('INVALID_INPUT', 'The same temporary name cannot be used twice');
     // 쓰기 버전 검사와 버전 올리기는 계획 앞에 한다(033 4.3절). 플러그인 조작이 쓰는 인스턴스는 instance 하나다. 버전 올리기는 참여자마다
     // overlay 를 다시 만드는 DB 일이라 원격 DB 에서는 몇 초가 걸리므로 아래 플러그인 실행 시간의 상한에 넣지 않는다. 아래 조작의 plugin 호출은
     // lazyPlugin 이 기억한 것을 그대로 쓴다. 코어 조작만 있는 요청은 플러그인을 불러오지 않는다(029 4.1절).
-    if (steps.some((s) => !s.op.startsWith(CORE_OP_PREFIX))) await plugin(instance, 'write');
+    if (importer || steps.some((s) => !s.op.startsWith(CORE_OP_PREFIX))) await plugin(instance, 'write');
     const started = Date.now();
     const budget = () => {
       if (Date.now() - started > REQUEST_BUDGET_MS) throw new AicError('RESOURCE_LIMIT', 'The plugin run time for one request was exceeded');
@@ -1870,6 +1896,23 @@ export class Engine {
       }
     };
     const where = (i: number, step: OperationStep, text: string) => (steps.length > 1 ? `Operation ${i + 1} (${step.op}): ${text}` : text);
+    // 플러그인이 낸 변경을 후보 상태에 얹는다. plan 과 importData 가 같은 검사를 지난다
+    const takeChanges = (changes: Change[]) => {
+      for (const c of changes) {
+        if (typeof c.id !== 'string' || typeof c.type !== 'string') throw new AicError('PLUGIN_FAILURE', `The plugin produced an invalid change: ${JSON.stringify(c)}`);
+        const existing = cand.get(c.id);
+        const earlier = touched.get(c.id);
+        // owner 는 실행 경로가 정한다. 플러그인은 자기 인스턴스의 record 만 바꾼다(029 4절 4).
+        if (c.type === 'instance' || existing?.type === 'instance') throw new AicError('PLUGIN_FAILURE', 'The plugin tried to change an instance record');
+        if ((existing && existing.owner !== instance) || (earlier && earlier.owner !== instance) || isCoreId(c.id)) {
+          throw new AicError('PLUGIN_FAILURE', `The plugin tried to change record ${c.id} that is not its own`);
+        }
+        if (!existing && !c.id.startsWith('$') && !earlier) throw new AicError('PLUGIN_FAILURE', `The plugin tried to change record ${c.id} that does not exist`);
+        if (c.id.startsWith('$') && !existing && !earlier && !c.prefix) throw new AicError('PLUGIN_FAILURE', `New record ${c.id} has no id prefix`);
+        if (c.prefix && CORE_ID_PREFIXES.includes(c.prefix)) throw new AicError('PLUGIN_FAILURE', `The id prefix ${c.prefix} is reserved by the core`);
+        put({ ...c, owner: instance });
+      }
+    };
 
     for (const [i, step] of steps.entries()) {
       budget();
@@ -1903,20 +1946,15 @@ export class Engine {
       const files = await planFiles(step);
       const res = this.runner.call(await plugin(instance, 'write'), 'plan', [files ? { ...pluginState(), files } : pluginState(), step, { tempNames, stepIndex: i, ...(artifact ? { artifact } : {}) }]);
       if ('error' in res) throw new AicError(res.error, where(i, step, res.summary));
-      for (const c of res.changes) {
-        if (typeof c.id !== 'string' || typeof c.type !== 'string') throw new AicError('PLUGIN_FAILURE', `The plugin produced an invalid change: ${JSON.stringify(c)}`);
-        const existing = cand.get(c.id);
-        const earlier = touched.get(c.id);
-        // owner 는 실행 경로가 정한다. 플러그인은 자기 인스턴스의 record 만 바꾼다(029 4절 4).
-        if (c.type === 'instance' || existing?.type === 'instance') throw new AicError('PLUGIN_FAILURE', 'The plugin tried to change an instance record');
-        if ((existing && existing.owner !== instance) || (earlier && earlier.owner !== instance) || isCoreId(c.id)) {
-          throw new AicError('PLUGIN_FAILURE', `The plugin tried to change record ${c.id} that is not its own`);
-        }
-        if (!existing && !c.id.startsWith('$') && !earlier) throw new AicError('PLUGIN_FAILURE', `The plugin tried to change record ${c.id} that does not exist`);
-        if (c.id.startsWith('$') && !existing && !earlier && !c.prefix) throw new AicError('PLUGIN_FAILURE', `New record ${c.id} has no id prefix`);
-        if (c.prefix && CORE_ID_PREFIXES.includes(c.prefix)) throw new AicError('PLUGIN_FAILURE', `The id prefix ${c.prefix} is reserved by the core`);
-        put({ ...c, owner: instance });
-      }
+      takeChanges(res.changes);
+      summaries.push(res.summary);
+    }
+    // 데이터 들이기는 조작 대신 플러그인의 importData 가 계획이다(draft_plugin_exchange.md 5.2절). 임시 이름, owner 검사, id 정하기, 검증이 조작과 같다
+    if (importer) {
+      budget();
+      const res = importer(pluginState(), await plugin(instance, 'write'));
+      if (!Array.isArray(res.changes)) throw new AicError('PLUGIN_FAILURE', 'importData returned no list of changes');
+      takeChanges(res.changes);
       summaries.push(res.summary);
     }
     budget();
@@ -2113,8 +2151,8 @@ export class Engine {
     return rows;
   }
 
-  private async planned(tx: DocTx, plugin: PluginGetter, view: StateView, req: OperationRequest, participant: ParticipantId, instance: RecordId, artifact?: PassedArtifact): Promise<Planned> {
-    const { touched, summary } = await this.planSteps(tx, plugin, view, req.steps, instance, artifact);
+  private async planned(tx: DocTx, plugin: PluginGetter, view: StateView, req: OperationRequest, participant: ParticipantId, instance: RecordId, artifact?: PassedArtifact, importer?: Importer): Promise<Planned & { temp: Map<string, string> }> {
+    const { touched, summary } = await this.planSteps(tx, plugin, view, req.steps, instance, artifact, importer);
     const { resolved, temp } = await this.assignIds(tx, touched);
     const changes = this.toChangeRows(view, resolved);
     const created = changes.filter((c) => c.before === null).map((c) => c.record);
@@ -2123,12 +2161,75 @@ export class Engine {
     if (missing.length > 0) throw new AicError('INVALID_STATE', `Position references ${missing.join(', ')} disappeared within this request`);
     const notices = [...(await this.checkCandidate(plugin, view, changes)), ...(await this.positionNoticesAfterBase(tx, participant, req.base, changes))];
     const ids = Object.fromEntries([...temp].filter(([k]) => !k.startsWith('$~')));
-    return { changes, ids, created, summary: replaceInText(summary, temp), notices };
+    return { changes, ids, created, summary: replaceInText(summary, temp), notices, temp };
   }
 
   private async applyOps(ctx: RequestContext, tx: DocTx, plugin: PluginGetter, req: OperationRequest, cause: Cause, merged: MergeResult, instance: RecordId, artifact?: PassedArtifact): Promise<OperationOk> {
     const view = await this.history.view(tx, ctx.participant);
     const planned = await this.planned(tx, plugin, view, req, ctx.participant, instance, artifact);
+    return this.commitPlanned(ctx, tx, plugin, req, cause, merged, planned);
+  }
+
+  /**
+   * 데이터 들이기의 실제 쓰기(draft_plugin_exchange.md 5.4절). event 안에서 부른다. apply_operation 의 조작과 같은 길이고 계획만 플러그인의 importData
+   * 다. 임시 이름과 prefix, owner 검사, id 정하기, validate, 참조 색인, history 를 지나 revision 하나로 남고 restore 와 사람의 되돌리기가 그것을
+   * 되돌린다. 원인은 사람의 말과 선택(apply_operation 과 같다)에 importData 를 더한 것이고, importCause 가 id 를 정한 뒤의 임시 이름 표로 만든다.
+   */
+  async applyImport(
+    ctx: RequestContext,
+    tx: DocTx,
+    plugin: PluginGetter,
+    merged: MergeResult,
+    req: { requestId: string; base: RevisionId; humanWords?: string; selection?: string },
+    instance: RecordId,
+    importer: Importer,
+    importCause: (temp: ReadonlyMap<string, string>) => Pick<Cause, 'importData' | 'relay'>,
+  ): Promise<{ out: OperationOk; changes: ChangeRow[] }> {
+    const op: OperationRequest = { requestId: req.requestId, base: req.base, steps: [], ...(req.humanWords ? { humanWords: req.humanWords } : {}), ...(req.selection ? { selection: req.selection } : {}) };
+    const view = await this.history.view(tx, ctx.participant);
+    const planned = await this.planned(tx, plugin, view, op, ctx.participant, instance, undefined, importer);
+    // 조작이 없으므로 ops 는 남기지 않는다
+    const { ops: _ops, ...rest } = await this.causeOf(tx, ctx, op);
+    const out = await this.commitPlanned(ctx, tx, plugin, op, { ...rest, ...importCause(planned.temp) }, merged, planned);
+    return { out, changes: planned.changes };
+  }
+
+  /**
+   * 데이터 들이기의 미리보기(draft_plugin_exchange.md 5.3절). 실제 들이기와 같은 차례로 importData 를 부르고 id 를 정하고 validate 를 돌린다.
+   * 저장 작업은 부르는 쪽이 버린다(그래서 id 의 번호도 남지 않는다). validate 의 오류는 던지지 않고 errors 에 담는다. candidate 는 바뀐 뒤의 상태다.
+   */
+  async previewImport(
+    tx: DocTx,
+    plugin: PluginGetter,
+    view: StateView,
+    participant: ParticipantId,
+    base: RevisionId,
+    instance: RecordId,
+    importer: Importer,
+  ): Promise<{ changes: ChangeRow[]; summary: string; notices: Notice[]; errors: Array<{ code: string; message: string }>; candidate: StateView }> {
+    const { touched, summary } = await this.planSteps(tx, plugin, view, [], instance, undefined, importer);
+    const { resolved, temp } = await this.assignIds(tx, touched);
+    const changes = this.toChangeRows(view, resolved);
+    await this.rejectStale(tx, participant, base, new Set(changes.map((c) => c.record)));
+    const candidate: StateView = new Map(view);
+    for (const c of changes) {
+      if (c.after === null) candidate.delete(c.record);
+      else candidate.set(c.record, { id: c.record, type: c.type, owner: c.owner, content: c.after, rev: '' });
+    }
+    let notices: Notice[] = [];
+    const errors: Array<{ code: string; message: string }> = [];
+    try {
+      notices = await this.checkState(plugin, candidate, changes);
+    } catch (e) {
+      // 검사의 거절(validate 의 오류, 없는 대상을 가리킴)은 미리보기의 답에 싣는다. 실행기의 한도와 플러그인 실패는 그대로 던진다
+      if (!(e instanceof AicError) || e.code === 'RESOURCE_LIMIT' || e.code === 'PLUGIN_FAILURE') throw e;
+      errors.push({ code: e.reason ?? e.code, message: e.message });
+    }
+    return { changes, summary: replaceInText(summary, temp), notices, errors, candidate };
+  }
+
+  /** 계획한 변경을 그 참여자의 revision 하나로 남기고 성공 응답을 만든다(applyOps, applyImport). */
+  private async commitPlanned(ctx: RequestContext, tx: DocTx, plugin: PluginGetter, req: OperationRequest, cause: Cause, merged: MergeResult, planned: Planned): Promise<OperationOk> {
     const rev = await this.history.appendParticipantRevision(tx, ctx.participant, {
       kind: 'op',
       participant: ctx.participant,

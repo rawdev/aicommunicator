@@ -1,0 +1,529 @@
+// 화면 사이에 데이터를 넘기는 두 단계(draft_plugin_exchange.md). 엔진과 넘기기(Exchanges)만으로 내보내기의 설명, 범위, 사람의 화면과 같은 상태,
+// 그림, 데이터 파일의 지우기, 지시의 검사, 미리보기, 실제 들이기와 되돌리기, 나눠 들이기와 다시 들이기, 실행기의 한도, 그림의 작업 파일 규칙, 바깥
+// 표시와 바깥으로 나가는 문을 본다. 원본은 p1(처음 편집 인스턴스)에 쓰고, 실제 들이기 앞에 사람이 대상 화면으로 옮긴다. MCP 와 원격 참여자, 응답의
+// 경로는 tests/e2e/exchange.test.ts 가 본다. select 로 자르는 규칙 하나하나는 packages/core/src/exchange/shapes.test.ts 가 본다.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { ExchangeState, Exchanges, fixedConnections, Switches, type AicError, type LoadedPlugin } from '../../packages/core/src/index.ts';
+import { ConceptScreens } from '../../packages/core/src/concept/concept.ts';
+import { REMOTE_FOLDER_MISSING_TEXT } from '../../packages/core/src/auth/participants.ts';
+import { WorkFiles } from '../../packages/core/src/files/files.ts';
+import { WorkFolders } from '../../packages/core/src/files/folder.ts';
+import { screenRelayMarks } from '../../packages/core/src/link/relay-marks.ts';
+import { stopPngRenderer } from '../../packages/core/src/render/png.ts';
+import { exchangePlugin } from '../fixtures/exchange-fixture.ts';
+import { fixture } from '../fixtures/fixture-plugin.ts';
+import { decodePng } from '../fixtures/png-decode.ts';
+import { fail, ok, world } from './helpers.ts';
+
+const tree = exchangePlugin('tree');
+const graph = exchangePlugin('graph');
+const list = exchangePlugin('list');
+const table = exchangePlugin('table');
+const RELAY = { name: 'Company DB', kind: 'relay', account: 'none', install: true, relay: { connection: 'company-db', actions: ['read_view'] } };
+const MCP_DOOR = { name: 'Vendor', kind: 'mcp', account: 'free', install: false };
+/** 중개기 항목과 MCP 항목을 밝힌 나무 패키지(바깥 표시와 바깥으로 나가는 문의 시험). */
+const relayTree = exchangePlugin('tree', { id: 'aic.ex-relay', manifest: { requires: { os: 'any', external: [RELAY, MCP_DOOR] } } as never });
+
+let n = 0;
+const rid = () => `x-${(n += 1)}`;
+test.after(() => stopPngRenderer());
+
+type Step = { op: string; as?: string; input?: Record<string, unknown> };
+
+/** 작업 하나. 첫 플러그인이 p1(편집 인스턴스)이고 나머지를 차례로 p2, p3 으로 더한다. */
+async function setup(plugins: LoadedPlugin[] = [tree, tree], state?: ExchangeState) {
+  const w = await world(undefined, plugins);
+  for (const p of plugins.slice(1)) ok(await w.engine.addInstance(w.ai, { requestId: rid(), base: await w.latest(), package: p.manifest.id }));
+  if (state) w.engine.exchange = state;
+  const concepts = new ConceptScreens(w.engine, w.reads);
+  const ex = new Exchanges(w.engine, w.reads, concepts, new WorkFiles(w.engine, w.reads));
+  /** 편집 인스턴스에 조작을 보낸다. */
+  const add = async (steps: Step[], who: typeof w.ai | typeof w.human = w.ai, extra: object = {}) => ok(await w.apply(who, await w.latest(), steps, extra));
+  /** 사람이 화면에서 그 화면으로 바로 옮긴다(mode direct). */
+  const switchTo = async (to: string) => {
+    const r = await new Switches(w.engine).propose(w.human, { requestId: rid(), base: await w.latest(), to });
+    assert.equal(r.ok && (r as { switched?: boolean }).switched, true, JSON.stringify(r));
+  };
+  /** AI 의 상태에서 그 화면의 노드. */
+  const nodes = async (instance: string) => {
+    const view = await w.tx((t) => w.engine.history.view(t, w.ai.participant));
+    return [...view.values()].filter((r) => r.owner === instance && r.type === 'node').map((r) => ({ id: r.id, ...(r.content as Record<string, unknown>) }) as Record<string, any>);
+  };
+  /** 실제 들이기(편집 인스턴스로). */
+  const importReal = async (data: string, instructions?: Record<string, unknown>, extra: object = {}) =>
+    ex.importData(w.ai, { data, requestId: rid(), base: await w.latest(), ...(instructions ? { instructions } : {}), ...extra });
+  return { ...w, ex, concepts, add, switchTo, nodes, importReal };
+}
+
+type World = Awaited<ReturnType<typeof setup>>;
+
+/** p1 의 노드 여섯(가운데 아래 셋, 첫 가지 아래 둘)과 선 하나. 노드 id 는 n1 부터다. */
+const SAMPLE: Step[] = [
+  { op: 'node.add', as: '$c', input: { name: 'Launch' } },
+  { op: 'node.add', as: '$a', input: { name: 'Risks', parent: '$c', color: 'red' } },
+  { op: 'node.add', as: '$b', input: { name: 'Budget', parent: '$c' } },
+  { op: 'node.add', as: '$d', input: { name: 'People', parent: '$c' } },
+  { op: 'node.add', input: { name: 'Delay', parent: '$a' } },
+  { op: 'node.add', input: { name: 'Cost', parent: '$a' } },
+  { op: 'edge.add', input: { from: '$b', to: '$d', label: 'pays' } },
+];
+
+const thrown = async (p: Promise<unknown>, code: string, reason?: string): Promise<AicError> => {
+  try {
+    await p;
+  } catch (e) {
+    const err = e as AicError;
+    assert.equal(err.code, code, err.message);
+    if (reason) assert.equal(err.reason, reason, err.message);
+    return err;
+  }
+  return assert.fail(`no ${code}`);
+};
+const okOf = (r: unknown) => {
+  assert.equal((r as { ok?: boolean }).ok, true, JSON.stringify(r));
+  return r as Record<string, any>;
+};
+
+test('describe().data: 맞는 선언은 describe_document 의 화면 줄(exports, imports, picture)과 guides 의 data 에 싣고, 틀린 항목은 빼고 dataNotice 로 알린다', async () => {
+  const bad = exchangePlugin('list', { id: 'aic.ex-bad', badData: true });
+  const w = await setup([tree, bad, fixture]);
+  const d = await w.reads.describeDocument(w.ai);
+  const row = (id: string) => d.instances.find((i) => i.id === id) as unknown as Record<string, unknown>;
+  assert.deepEqual([row('p1').exports, row('p1').imports, row('p1').picture], ['tree', ['tree', 'list', 'graph', 'table', 'file'], true]);
+  // 틀린 exports 는 빠지고 맞는 imports 하나만 남는다
+  assert.deepEqual([row('p2').exports, row('p2').imports], [undefined, ['tree']]);
+  // 내보내지도 받지도 그리지도 않는 화면에는 칸이 없다
+  assert.deepEqual([row('p3').exports, row('p3').imports, row('p3').picture], [undefined, undefined, undefined]);
+  const guide = (pkg: string) => (d.guides as Array<Record<string, any>>).find((g) => g.package === pkg)!;
+  assert.equal(guide('aic.ex-tree').data.exports.shape, 'tree');
+  assert.equal(guide('aic.ex-tree').data.imports.length, 5);
+  assert.match(guide('aic.ex-bad').dataNotice, /data\.exports must have shape/);
+  assert.match(guide('aic.ex-bad').dataNotice, /data\.imports item 1/);
+  assert.match(guide('aic.ex-bad').dataNotice, /declares shape tree twice/);
+  assert.equal(guide('aic.fixture').data, undefined);
+  // 이름만 필요한 목록(list_documents)은 넘기기를 싣지 않는다
+  const brief = await w.reads.describeDocument(w.ai, { guides: false });
+  assert.equal((brief.instances[0] as unknown as Record<string, unknown>).exports, undefined);
+});
+
+test('외부 연결 화면: 내보내기와 들이기는 export_unsupported, import_unsupported 이고 describe_document 에 넘기기 칸이 없다', async () => {
+  const w = await setup([tree]);
+  w.engine.connections = fixedConnections({ vendor: { transport: 'http', url: 'http://vendor.test/mcp', title: 'Vendor' } });
+  ok(await w.engine.addInstance(w.ai, { requestId: rid(), base: await w.latest(), connection: 'vendor' }));
+  await thrown(w.ex.exportData(w.ai, { instance: 'p2' }), 'UNSUPPORTED_CAPABILITY', 'export_unsupported');
+  await w.add(SAMPLE);
+  const out = await w.ex.exportData(w.ai, { instance: 'p1' });
+  await thrown(w.ex.importData(w.ai, { data: out.data, instance: 'p2', preview: true }), 'UNSUPPORTED_CAPABILITY', 'import_unsupported');
+  const link = (await w.reads.describeDocument(w.ai)).instances.find((i) => i.id === 'p2') as unknown as Record<string, unknown>;
+  assert.deepEqual([link.kind, link.exports, link.imports, link.picture], ['link', undefined, undefined, undefined]);
+});
+
+test('내보내기: 나무의 설명은 수, 층마다의 수, 너비 우선의 표본(아이 수), fields, notIncluded 와 나눔이다. 데이터 파일에 만든 작업과 참여자를 적는다', async () => {
+  const w = await setup([tree, tree]);
+  await w.add(SAMPLE);
+  const out = await w.ex.exportData(w.ai, { instance: 'p1' });
+  assert.match(out.data, /^data-\d+$/);
+  assert.deepEqual(out.from, { instance: 'p1', plugin: 'aic.ex-tree', revision: await w.latest(), scope: null });
+  assert.equal(out.shape, 'tree');
+  assert.deepEqual(out.counts, { items: 6, roots: 1, depth: 3, byDepth: [1, 3, 2] });
+  assert.deepEqual(
+    (out.samples as Array<Record<string, unknown>>).map((s) => [s.name, s.children]),
+    [['Launch', 3], ['Risks', 2], ['Budget', 0], ['People', 0], ['Delay', 0]],
+  );
+  assert.equal(out.fields.links, 'Lines between nodes: from, to, label');
+  assert.deepEqual(out.notIncluded, [{ what: 'playback sequences', count: 0 }]);
+  assert.deepEqual(out.parts, { suggested: 1, unit: 'top branches' });
+  assert.equal(out.note, undefined);
+  const stored = await w.engine.exchange!.files.read(out.data, w.documentId);
+  assert.deepEqual([stored.meta.document, stored.meta.participant, stored.meta.instance, stored.meta.shape], [w.documentId, w.ai.participant, 'p1', 'tree']);
+});
+
+test('내보내기: 표, 그래프, 목록의 수와 표본. 긴 글은 200 자에서 자른다', async () => {
+  const checks: Array<[LoadedPlugin, (o: any) => void]> = [
+    [table, (o) => { assert.deepEqual(o.counts, { rows: 3, columns: 2 }); assert.equal(o.samples.columns.length, 2); assert.equal(o.samples.rows.length, 3); assert.equal(o.parts.unit, 'rows'); }],
+    [graph, (o) => { assert.deepEqual(o.counts, { nodes: 3, edges: 1 }); assert.equal(o.samples.nodes.length, 3); assert.equal(o.samples.edges[0].label, 'x'); }],
+    [list, (o) => { assert.deepEqual(o.counts, { items: 3 }); assert.equal([...o.samples[0].name].length, 201); assert.ok(o.samples[0].name.endsWith('…')); }],
+  ];
+  for (const [plugin, check] of checks) {
+    const w = await setup([plugin]);
+    await w.add([
+      { op: 'node.add', as: '$a', input: { name: 'L'.repeat(500) } },
+      { op: 'node.add', as: '$b', input: { name: 'B', color: 'blue' } },
+      { op: 'node.add', input: { name: 'C' } },
+      { op: 'edge.add', input: { from: '$a', to: '$b', label: 'x' } },
+    ]);
+    check(await w.ex.exportData(w.ai, { instance: 'p1' }));
+  }
+});
+
+test('내보내기의 나눔: 큰 나무는 하나뿐인 뿌리를 첫 부분으로 하고 위쪽 가지를 묶고, 큰 목록은 항목 구간이다', async () => {
+  const w = await setup([tree]);
+  // 뿌리 n1 과 가지 n2, n3, n4. 가지마다 잎 450 을 요청 여럿으로 나눠 더한다(요청 하나의 실행 시간 상한 안에서)
+  await w.add([{ op: 'node.add', as: '$root', input: { name: 'root' } }, ...[0, 1, 2].map((b) => ({ op: 'node.add', input: { name: `branch ${b}`, parent: '$root' } }))]);
+  for (const parent of ['n2', 'n3', 'n4']) {
+    for (let k = 0; k < 3; k += 1) await w.add(Array.from({ length: 150 }, (_, i) => ({ op: 'node.add', input: { name: `leaf ${parent}.${k * 150 + i}`, parent } })));
+  }
+  const out = await w.ex.exportData(w.ai, { instance: 'p1' });
+  const parts = out.parts as { suggested: number; selects: Array<Record<string, unknown>>; note: string };
+  assert.equal((out.counts as { items: number }).items, 1354);
+  // 뿌리 하나, 가지 둘(902), 가지 하나(451)
+  assert.equal(parts.suggested, 3);
+  assert.deepEqual(parts.selects[0], { subtree: 'n1', depth: 1 });
+  assert.deepEqual(parts.selects[1], { subtrees: ['n2', 'n3'] });
+  assert.deepEqual(parts.selects[2], { subtree: 'n4' });
+  assert.match(parts.note, /single root n1 alone/);
+  const l = await setup([list]);
+  for (let k = 0; k < 1300; k += 260) await l.add(Array.from({ length: 260 }, (_, i) => ({ op: 'node.add', input: { name: `i${k + i}` } })));
+  const lp = (await l.ex.exportData(l.ai, { instance: 'p1' })).parts as { suggested: number; selects: unknown[] };
+  assert.deepEqual(lp, { suggested: 2, unit: 'items', selects: [{ range: [0, 999] }, { range: [1000, 1299] }] });
+});
+
+test('내보내기의 범위: record id 는 그 화면의 것이어야 하고, 선택은 이 작업의 그 화면의 것이며 그 records 와 payload 가 플러그인에 그대로 간다', async () => {
+  const w = await setup([tree, tree]);
+  await w.add(SAMPLE);
+  const byRecords = await w.ex.exportData(w.ai, { instance: 'p1', scope: { records: ['n2', 'n5'] } });
+  assert.deepEqual(byRecords.counts, { items: 2, roots: 1, depth: 2, byDepth: [1, 1] });
+  assert.deepEqual(byRecords.from.scope, { records: ['n2', 'n5'] });
+  await thrown(w.ex.exportData(w.ai, { instance: 'p1', scope: { records: ['n2', 'zz9'] } }), 'TARGET_NOT_FOUND');
+  // 사람이 p1 에서 고르고 보낸 선택(payload 의 nodes 를 플러그인이 읽는다)
+  const sel = (await w.concepts.shareSelection(w.human, null, { base: await w.latest(), payload: { nodes: ['n3', 'n4'] }, records: ['n3'], said: 'these' } as never)) as { selection: string };
+  const bySel = await w.ex.exportData(w.ai, { instance: 'p1', scope: { selection: sel.selection } });
+  assert.deepEqual((bySel.samples as Array<{ name: string }>).map((s) => s.name), ['Budget', 'People']);
+  assert.deepEqual(bySel.from.scope, { selection: sel.selection });
+  await thrown(w.ex.exportData(w.ai, { instance: 'p2', scope: { selection: sel.selection } }), 'INVALID_INPUT', 'selection_other_screen');
+  await thrown(w.ex.exportData(w.ai, { instance: 'p1', scope: { selection: 'sel999' } }), 'TARGET_NOT_FOUND');
+  await thrown(w.ex.exportData(w.ai, { instance: 'p1', scope: { records: [] } }), 'INVALID_INPUT');
+});
+
+test('내보내기는 사람의 화면과 같은 상태다: 다른 참여자의 아직 공통에 들지 않은 변경을 얹고 note 에 그 revision 을 적는다. 읽기라 아무것도 쓰지 않는다', async () => {
+  const w = await setup([tree, tree]);
+  await w.add(SAMPLE);
+  const human = await w.add([{ op: 'node.add', input: { name: 'Made by the person' } }], w.human);
+  const before = await w.latest();
+  const out = await w.ex.exportData(w.ai, { instance: 'p1' });
+  assert.equal((out.counts as { items: number }).items, 7);
+  assert.equal(out.note, `Included changes by other participants not yet merged: ${human.revision}`);
+  const stored = await w.engine.exchange!.files.read(out.data, w.documentId);
+  assert.deepEqual(stored.meta.overlaid, [human.revision]);
+  assert.equal(await w.latest(), before);
+});
+
+test('내보내기의 거절: exportData 도 그림도 없으면 export_unsupported, 플러그인의 거절은 그 코드와 화면, 틀린 뼈대는 PLUGIN_FAILURE 다', async () => {
+  const w = await setup([tree, fixture]);
+  await thrown(w.ex.exportData(w.ai, { instance: 'p2' }), 'UNSUPPORTED_CAPABILITY', 'export_unsupported');
+  await thrown(w.ex.exportData(w.ai, { instance: 'p2', picture: { format: 'png' } }), 'UNSUPPORTED_CAPABILITY', 'export_unsupported');
+  await thrown(w.ex.exportData(w.ai, { instance: 'p9' }), 'TARGET_NOT_FOUND');
+  await thrown(w.ex.exportData(w.ai, { instance: 'p1', scope: { records: ['n1'] }, picture: { format: 'png' } }), 'INVALID_INPUT');
+  const boom = await w.add([{ op: 'node.add', input: { name: 'boom' } }]);
+  const refused = await thrown(w.ex.exportData(w.ai, { instance: 'p1' }), 'INVALID_STATE');
+  assert.match(refused.message, /^Screen p1 \(aic\.ex-tree\) refused the export: the screen has a boom node/);
+  ok(await w.apply(w.ai, boom.revision, [{ op: 'node.update', input: { node: 'n1', name: 'broken' } }]));
+  const broken = await thrown(w.ex.exportData(w.ai, { instance: 'p1' }), 'PLUGIN_FAILURE');
+  assert.match(broken.message, /^Screen p1 \(aic\.ex-tree\) exported data with a broken frame: id n1 appears twice/);
+});
+
+test('그림 내보내기: exportData 를 부르지 않고 코어가 svg 와 png 를 원래 크기로 그린다. 줄이지 않는다', async () => {
+  const w = await setup([tree, tree]);
+  await w.add([{ op: 'node.add', input: { name: 'wide' } }, { op: 'node.add', input: { name: 'b' } }]);
+  const png = await w.ex.exportData(w.ai, { instance: 'p1', picture: { format: 'png' } });
+  assert.equal(png.shape, 'file');
+  assert.deepEqual(png.from.picture, { format: 'png' });
+  const item = (png.samples as Array<Record<string, any>>)[0];
+  assert.deepEqual([item.key, item.mediaType, item.width, item.height, item.name], ['picture', 'image/png', 3000, 100, 'ex-3000x100.png']);
+  assert.deepEqual(png.counts, { files: 1, bytes: item.bytes });
+  const stored = await w.engine.exchange!.files.read(png.data, w.documentId);
+  const side = w.engine.exchange!.files.sidecarFile(stored.meta, 'picture')!;
+  assert.equal(path.basename(side), `${png.data}.0.png`);
+  const decoded = decodePng(fs.readFileSync(side));
+  assert.deepEqual([decoded.width, decoded.height], [3000, 100], '읽기 그림의 한도(1024)보다 커도 줄이지 않는다');
+  const sized = await w.ex.exportData(w.ai, { instance: 'p1', picture: { format: 'png', size: 600 } });
+  assert.equal((sized.samples as Array<Record<string, any>>)[0].width, 600, 'size 를 주었을 때만 그 크기다');
+  const svg = await w.ex.exportData(w.ai, { instance: 'p1', picture: { format: 'svg' } });
+  const svgItem = (svg.samples as Array<Record<string, any>>)[0];
+  assert.deepEqual([svgItem.mediaType, svgItem.name], ['image/svg+xml', 'ex.svg']);
+  const svgFile = w.engine.exchange!.files.sidecarFile((await w.engine.exchange!.files.read(svg.data, w.documentId)).meta, 'picture')!;
+  assert.match(fs.readFileSync(svgFile, 'utf8'), /^<svg[^>]*width="3000"/);
+  await thrown(w.ex.exportData(w.ai, { instance: 'p1', picture: { format: 'svg', size: 100 } }), 'INVALID_INPUT');
+  await thrown(w.ex.exportData(w.ai, { instance: 'p1', picture: { format: 'gif' } }), 'INVALID_INPUT');
+});
+
+test('데이터 파일: 없는 id, 다른 작업의 id, 코어를 끄고 켠 뒤, 마지막으로 쓴 뒤 하루가 지난 뒤에는 data_not_found 이고 다시 내보내라고 한다', async () => {
+  let clock = Date.now();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-exchange-test-'));
+  const state = new ExchangeState({ dir, now: () => clock });
+  await state.open();
+  const w = await setup([tree, tree], state);
+  await w.add(SAMPLE);
+  const out = await w.ex.exportData(w.ai, { instance: 'p1' });
+  const missing = await thrown(w.ex.importData(w.ai, { data: 'data-999', preview: true, instance: 'p2' }), 'TARGET_NOT_FOUND', 'data_not_found');
+  assert.match(missing.message, /Export it again with export_data/);
+  await thrown(w.ex.importData(w.ai, { data: '../keys.json', preview: true, instance: 'p2' }), 'TARGET_NOT_FOUND', 'data_not_found');
+  // 다른 작업(같은 코어, 같은 데이터 폴더)
+  const other = await w.engine.createDocument({ participant: w.ai.participant }, { title: 'other', plugin: 'aic.ex-tree' });
+  await thrown(w.ex.importData({ ...w.ai, documentId: other.documentId }, { data: out.data, preview: true }), 'TARGET_NOT_FOUND', 'data_not_found');
+  // 들이면 마지막으로 쓴 때가 고쳐진다. 하루 가까이 지나도 들인 뒤로는 남는다
+  clock += 23 * 3600_000;
+  okOf(await w.ex.importData(w.ai, { data: out.data, preview: true, instance: 'p2' }));
+  clock += 23 * 3600_000;
+  assert.deepEqual(await state.files.sweep(), []);
+  okOf(await w.ex.importData(w.ai, { data: out.data, preview: true, instance: 'p2' }));
+  // 마지막으로 쓴 뒤 하루가 지나면 지운다
+  clock += 25 * 3600_000;
+  assert.deepEqual(await state.files.sweep(), [out.data]);
+  await thrown(w.ex.importData(w.ai, { data: out.data, preview: true, instance: 'p2' }), 'TARGET_NOT_FOUND', 'data_not_found');
+  // 끄고 켜면 폴더를 비운다
+  const again = await w.ex.exportData(w.ai, { instance: 'p1' });
+  await state.close();
+  await state.open();
+  await thrown(w.ex.importData(w.ai, { data: again.data, preview: true, instance: 'p2' }), 'TARGET_NOT_FOUND', 'data_not_found');
+  await state.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('지시의 검사: 모르는 말, 틀린 모양, 모양에 맞지 않는 select, 데이터에 없는 id 는 instructions_invalid 이고 받는 말과 대상의 지시를 싣는다', async () => {
+  const w = await setup([tree, tree]);
+  await w.add(SAMPLE);
+  const out = await w.ex.exportData(w.ai, { instance: 'p1' });
+  const pv = (instructions: unknown) => w.ex.importData(w.ai, { data: out.data, instance: 'p2', preview: true, instructions });
+  const unknown = await thrown(pv({ where: 'x' }), 'INVALID_INPUT', 'instructions_invalid');
+  assert.match(unknown.message, /unknown words: where/);
+  assert.match(unknown.message, /The instruction words are select, map, drop, place, options/);
+  assert.deepEqual((unknown.details as { declared: Record<string, string> }).declared.options, 'fail, big, spin');
+  await thrown(pv({ map: { name: 3 } }), 'INVALID_INPUT', 'instructions_invalid');
+  await thrown(pv({ drop: 'color' }), 'INVALID_INPUT', 'instructions_invalid');
+  await thrown(pv({ place: { at: 'n1' } }), 'INVALID_INPUT', 'instructions_invalid');
+  assert.match((await thrown(pv({ select: { rows: [0, 1] } }), 'INVALID_INPUT', 'instructions_invalid')).message, /does not fit tree data. For tree, select takes subtree, subtrees, depth/);
+  assert.match((await thrown(pv({ select: { subtree: 'n77' } }), 'INVALID_INPUT', 'instructions_invalid')).message, /not in the data: n77/);
+  // 플러그인이 지시를 거절하면 그 글과 대상의 지시를 싣는다
+  const plugin = await thrown(pv({ options: { fail: true } }), 'INVALID_INPUT', 'instructions_invalid');
+  assert.match(plugin.message, /^Screen p2 \(aic\.ex-tree\) refused the instructions: options\.fail is not accepted/);
+  assert.match(plugin.message, /The target screen accepts for this shape: select/);
+  // 받지 않는 모양과 들이지 않는 화면
+  const noImport = await setup([tree, fixture]);
+  await noImport.add(SAMPLE);
+  const d2 = await noImport.ex.exportData(noImport.ai, { instance: 'p1' });
+  await thrown(noImport.ex.importData(noImport.ai, { data: d2.data, instance: 'p2', preview: true }), 'UNSUPPORTED_CAPABILITY', 'import_unsupported');
+  const narrow = await setup([tree, exchangePlugin('list', { id: 'aic.ex-bad', badData: true })]);
+  await narrow.add([{ op: 'node.add', input: { name: 'x' } }]);
+  const d3 = await narrow.ex.exportData(narrow.ai, { instance: 'p1', picture: { format: 'png' } });
+  const shape = await thrown(narrow.ex.importData(narrow.ai, { data: d3.data, instance: 'p2', preview: true }), 'UNSUPPORTED_CAPABILITY', 'shape_not_accepted');
+  assert.deepEqual(shape.details, { accepted: ['tree'] });
+});
+
+test('미리보기: 같은 차례로 importData 와 validate 를 돌리고 아무것도 남기지 않는다(revision, history, id 번호, blob, 파일 줄). 커서를 쥐지 않고 어느 화면에서나 된다', async () => {
+  const w = await setup([tree, tree]);
+  w.engine.cursorOn = true;
+  await w.add(SAMPLE);
+  w.engine.cursors.release(w.documentId, w.ai.participant);
+  assert.equal(w.engine.cursors.view(w.documentId, w.ai).holder, null);
+  const out = await w.ex.exportData(w.ai, { instance: 'p1' });
+  const pic = await w.ex.exportData(w.ai, { instance: 'p1', picture: { format: 'png' } });
+  const sideBytes = fs.readFileSync(w.engine.exchange!.files.sidecarFile((await w.engine.exchange!.files.read(pic.data, w.documentId)).meta, 'picture')!);
+  const digest = createHash('sha256').update(sideBytes).digest('hex');
+  const snapshot = () => w.tx(async (t) => ({ latest: await t.latestRevision(), revisions: (await t.allRevisions()).length, files: (await t.workFiles()).length, blob: await t.blobBytes(digest) }));
+  const before = await snapshot();
+  const p = okOf(await w.ex.importData(w.ai, { data: out.data, instance: 'p2', preview: true, instructions: { select: { subtree: 'n2' }, drop: ['color'] } }));
+  assert.deepEqual([p.preview, p.instance, p.shape, p.items], [true, 'p2', 'tree', 3]);
+  assert.deepEqual([p.create, p.change, p.remove], [{ node: 3 }, {}, {}]);
+  assert.deepEqual(p.newRecords, [{ type: 'node', label: 'Risks' }, { type: 'node', label: 'Delay' }, { type: 'node', label: 'Cost' }]);
+  assert.deepEqual(p.dropped, [{ what: 'fields color', count: 3 }]);
+  assert.equal(p.summary, 'Imported 3 items (preview)');
+  assert.deepEqual(p.onTarget, { changed: 0, removed: 0, records: [] });
+  assert.equal(p.outside, undefined);
+  assert.equal(p.outsideDoors, undefined);
+  const f = okOf(await w.ex.importData(w.ai, { data: pic.data, instance: 'p2', preview: true }));
+  assert.deepEqual(f.files, [{ key: 'picture', name: (pic.samples as Array<{ name: string }>)[0].name, bytes: sideBytes.length, to: 'database' }]);
+  assert.deepEqual(await snapshot(), before);
+  assert.equal(w.engine.cursors.view(w.documentId, w.ai).holder, null, '미리보기는 커서를 쥐지 않는다');
+  // id 번호가 앞으로 가지 않았다(미리보기가 n7, n8, n9 를 맡았다 버렸다)
+  const real = await w.add([{ op: 'node.add', input: { name: 'next' } }]);
+  assert.deepEqual(real.created, ['n7']);
+  // validate 의 오류는 던지지 않고 싣는다(이름을 빈 칸으로 바꾸는 map)
+  const bad = okOf(await w.ex.importData(w.ai, { data: out.data, instance: 'p2', preview: true, instructions: { map: { name: 'nothing' } } }));
+  assert.equal(bad.errors[0].code, 'empty_name');
+  assert.match(bad.refused, /would be refused/);
+});
+
+test('실제 들이기: 편집 인스턴스에만 가고 revision 하나다. 원인에 importData 를 남기고 restore 로 되돌린다. 편집 인스턴스가 아니면 not_editing_instance 다', async () => {
+  const w = await setup([tree, tree]);
+  await w.add(SAMPLE);
+  const out = await w.ex.exportData(w.ai, { instance: 'p1' });
+  const refused = (await w.importReal(out.data, undefined, { instance: 'p2' })) as Record<string, any>;
+  fail(refused as never, 'INVALID_STATE', 'not_editing_instance');
+  assert.equal(refused.editing.id, 'p1');
+  const noBase = fail((await w.ex.importData(w.ai, { data: out.data, instance: 'p2' })) as never, 'INVALID_INPUT');
+  assert.match(noBase.summary, /base_revision and request_id are required/);
+  await w.switchTo('p2');
+  const before = await w.latest();
+  const done = okOf(await w.importReal(out.data, { select: { subtree: 'n2' }, place: { mode: 'append' } }, { humanWords: 'put the risks there' }));
+  assert.equal(await w.latest(), done.revision);
+  assert.deepEqual(done.ids, { n2: 'n7', n5: 'n8', n6: 'n9' });
+  assert.equal(done.newRecords, 'New records: n7(node), n8(node), n9(node)');
+  assert.deepEqual(done.dropped, []);
+  const rev = await w.tx((t) => t.revision(done.revision));
+  const changes = await w.tx((t) => t.changesOf(done.revision));
+  assert.equal(rev!.kind, 'op');
+  assert.equal(changes.length, 3);
+  const cause = rev!.cause as Record<string, any>;
+  assert.deepEqual(cause.importData, { data: out.data, from: { instance: 'p1', plugin: 'aic.ex-tree', revision: out.from.revision }, instructions: { select: { subtree: 'n2' }, place: { mode: 'append' } }, ids: { n2: 'n7', n5: 'n8', n6: 'n9' } });
+  assert.equal(cause.humanWords[0].text, 'put the risks there');
+  assert.equal(cause.ops, undefined);
+  assert.deepEqual((await w.nodes('p2')).map((x) => [x.id, x.name, x.parent]), [['n7', 'Risks', null], ['n8', 'Delay', 'n7'], ['n9', 'Cost', 'n7']]);
+  // 같은 요청을 다시 보내면 같은 응답이다(데이터 파일이 지워졌어도)
+  const replay = await w.ex.importData(w.ai, { data: out.data, requestId: 'same', base: done.revision });
+  ok(replay as never);
+  await w.engine.exchange!.files.remove(out.data);
+  assert.deepEqual(await w.ex.importData(w.ai, { data: out.data, requestId: 'same', base: done.revision }), replay);
+  ok(await w.engine.restore(w.ai, { requestId: rid(), base: await w.latest(), to: before }));
+  assert.deepEqual(await w.nodes('p2'), []);
+});
+
+test('나눠 들이기: 그래프를 두 부분으로 들이면 뒤 부분의 선이 ctx.imported 로 앞 부분의 노드를 가리킨다', async () => {
+  const w = await setup([graph, graph]);
+  await w.add([
+    { op: 'node.add', as: '$a', input: { name: 'A' } },
+    { op: 'node.add', as: '$b', input: { name: 'B' } },
+    { op: 'node.add', as: '$c', input: { name: 'C' } },
+    { op: 'node.add', as: '$d', input: { name: 'D' } },
+    { op: 'edge.add', input: { from: '$a', to: '$b', label: 'ab' } },
+    { op: 'edge.add', input: { from: '$b', to: '$c', label: 'bc' } },
+    { op: 'edge.add', input: { from: '$c', to: '$d', label: 'cd' } },
+  ]);
+  const out = await w.ex.exportData(w.ai, { instance: 'p1' });
+  await w.switchTo('p2');
+  const one = okOf(await w.importReal(out.data, { select: { nodes: ['n1', 'n2'] } }));
+  assert.deepEqual(one.ids, { n1: 'n5', n2: 'n6', e1: 'e4' });
+  const two = okOf(await w.importReal(out.data, { select: { nodes: ['n3', 'n4'] } }));
+  assert.deepEqual(two.ids, { n3: 'n7', n4: 'n8', e2: 'e5', e3: 'e6' });
+  const view = await w.tx((t) => w.engine.history.view(t, w.ai.participant));
+  assert.deepEqual(view.get('e5')!.content, { from: 'n6', to: 'n7', label: 'bc', src: 'e2' }, '앞 부분의 B(n6)를 가리킨다');
+});
+
+test('다시 들이기: 새로 내보낸 같은 원본을 다시 들이면 같은 record 를 고친다(코어를 다시 켠 뒤에도). 들이기를 되돌린 뒤에는 옛 id 를 넘기지 않는다', async () => {
+  const w = await setup([tree, tree]);
+  await w.add(SAMPLE);
+  const first = await w.ex.exportData(w.ai, { instance: 'p1', scope: { records: ['n2', 'n5'] } });
+  await w.switchTo('p2');
+  const base0 = await w.latest();
+  const a = okOf(await w.importReal(first.data));
+  assert.deepEqual(a.ids, { n2: 'n7', n5: 'n8' });
+  // 원본을 고친다(원본 화면으로 옮겨 고치고 대상으로 돌아온다)
+  await w.switchTo('p1');
+  await w.add([{ op: 'node.update', input: { node: 'n2', name: 'Risks v2' } }]);
+  await w.switchTo('p2');
+  // 코어를 다시 켠 것처럼 넘기기의 상태를 새로 만든다. 앞서 들인 것의 표는 history 에서 다시 읽는다
+  w.engine.exchange = new ExchangeState();
+  const ex2 = new Exchanges(w.engine, w.reads, w.concepts, new WorkFiles(w.engine, w.reads));
+  const second = await ex2.exportData(w.ai, { instance: 'p1', scope: { records: ['n2', 'n5'] } });
+  const b = okOf(await ex2.importData(w.ai, { data: second.data, requestId: rid(), base: await w.latest() }));
+  assert.deepEqual(b.ids, { n2: 'n7', n5: 'n8' });
+  assert.equal(b.newRecords, 'New records: none');
+  assert.deepEqual((await w.nodes('p2')).map((x) => [x.id, x.name]), [['n7', 'Risks v2'], ['n8', 'Delay']]);
+  // 두 들이기를 되돌리면 그 record 가 없으므로 옛 id 를 넘기지 않고 새로 만든다
+  ok(await w.engine.restore(w.ai, { requestId: rid(), base: await w.latest(), to: base0 }));
+  const c = okOf(await ex2.importData(w.ai, { data: second.data, requestId: rid(), base: await w.latest() }));
+  assert.deepEqual(c.ids, { n2: 'n9', n5: 'n10' });
+});
+
+test('실행기의 한도: importData 의 돌려주는 값이 한도를 넘으면 part_too_large 이고 나눌 수를 싣는다. 아무것도 남지 않는다', async () => {
+  const w = await setup([tree, tree]);
+  await w.add(SAMPLE);
+  const out = await w.ex.exportData(w.ai, { instance: 'p1' });
+  const preview = await thrown(w.ex.importData(w.ai, { data: out.data, instance: 'p2', preview: true, instructions: { options: { big: true } } }), 'RESOURCE_LIMIT', 'part_too_large');
+  assert.deepEqual(preview.details, { suggestedParts: 2 });
+  assert.match(preview.message, /Split it with select into at least 2 parts/);
+  await w.switchTo('p2');
+  const before = await w.latest();
+  const real = (await w.importReal(out.data, { options: { big: true } })) as Record<string, unknown>;
+  fail(real as never, 'RESOURCE_LIMIT', 'part_too_large');
+  assert.deepEqual(real.details, { suggestedParts: 2 });
+  assert.equal(await w.latest(), before);
+});
+
+test('그림 들이기: 10MB 까지는 DB 의 작업 파일, 넘으면 대상 화면의 폴더에 줄이지 않고 쓴다. 거절되면 쓴 파일을 지운다. 폴더가 없으면 folder_missing(경로 없음), 폴더 기능이 없으면 folder_unavailable', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-exchange-files-'));
+  try {
+    const w = await setup([tree, tree]);
+    await w.add([{ op: 'node.add', input: { name: 'wide' } }, { op: 'node.add', input: { name: 'b' } }]);
+    const pic = await w.ex.exportData(w.ai, { instance: 'p1', picture: { format: 'png' } });
+    const bytes = (pic.samples as Array<{ bytes: number }>)[0].bytes;
+    await w.switchTo('p2');
+    // 폴더 기능이 없는 코어에서 큰 그림
+    w.engine.fileLimits = { ...w.engine.fileLimits, largeBytes: 64 };
+    fail((await w.importReal(pic.data)) as never, 'UNSUPPORTED_CAPABILITY', 'folder_unavailable');
+    w.engine.fileLimits = { ...w.engine.fileLimits, largeBytes: 10 * 1024 * 1024 };
+    const small = okOf(await w.importReal(pic.data));
+    const row = await w.tx((t) => t.workFile(small.files.picture));
+    assert.deepEqual([row!.location, row!.bytes, row!.width, row!.height], ['db', bytes, 3000, 100]);
+    assert.equal((await w.nodes('p2'))[0].file, small.files.picture);
+    // 작업 폴더를 쓰는 코어에서 10MB(여기서는 낮춘 한도)를 넘는 그림
+    w.engine.workFolders = new WorkFolders(w.engine, { data, computer: 'c'.repeat(32), settleMs: 50, settleMaxMs: 500 });
+    w.engine.fileLimits = { ...w.engine.fileLimits, largeBytes: 64 };
+    const other = await w.ex.exportData(w.ai, { instance: 'p1', picture: { format: 'png', size: 900 } });
+    // 플러그인이 거절하면 폴더에 쓴 파일은 지운다
+    const refused = (await w.importReal(other.data, { options: { fail: true } })) as Record<string, unknown>;
+    fail(refused as never, 'INVALID_INPUT', 'instructions_invalid');
+    const folder = (await w.engine.workFolders.folderOf(w.documentId))!;
+    const screenDir = path.join(folder, 'aic-screens', 'aic.ex-tree', 'p2');
+    assert.deepEqual(fs.existsSync(screenDir) ? fs.readdirSync(screenDir) : [], []);
+    assert.equal((await w.tx((t) => t.workFiles())).length, 1);
+    const big = okOf(await w.importReal(other.data));
+    const bigRow = await w.tx((t) => t.workFile(big.files.picture));
+    assert.deepEqual([bigRow!.location, bigRow!.path, bigRow!.width], ['folder', 'aic-screens/aic.ex-tree/p2/ex-900x30.png', 900]);
+    assert.equal(fs.statSync(path.join(screenDir, 'ex-900x30.png')).size, (other.samples as Array<{ bytes: number }>)[0].bytes);
+    // 정한 폴더가 이 컴퓨터에 없다
+    const third = await w.ex.exportData(w.ai, { instance: 'p1', picture: { format: 'png', size: 800 } });
+    fs.rmSync(folder, { recursive: true, force: true });
+    const missing = (await w.importReal(third.data)) as Record<string, unknown>;
+    fail(missing as never, 'INVALID_STATE', 'folder_missing');
+    assert.equal(missing.summary, REMOTE_FOLDER_MISSING_TEXT);
+    assert.equal(missing.details, undefined);
+    assert.ok(!JSON.stringify(missing).includes(folder));
+    const missingPreview = okOf(await w.ex.importData(w.ai, { data: third.data, preview: true }));
+    assert.equal(missingPreview.files[0].refused, 'folder_missing');
+    assert.equal(missingPreview.files[0].to, 'screen folder');
+  } finally {
+    fs.rmSync(data, { recursive: true, force: true });
+  }
+});
+
+test('바깥 표시: 내보낸 항목 가운데 중개기 데이터로 만든 record 의 것은 표본을 감싸고 outside 에 적으며 데이터 파일이 그 항목과 중개기를 지닌다. 들이면 그 수를 알리고 들인 record 가 표시를 갖는다. 대상의 바깥으로 나가는 문을 알린다', async () => {
+  const w = await setup([relayTree, relayTree]);
+  await w.add([{ op: 'node.add', as: '$a', input: { name: 'Inside' } }]);
+  const marked = await w.add([{ op: 'node.add', input: { name: 'From the company DB' } }], w.human, { relay: 'Company DB' });
+  const out = await w.ex.exportData(w.ai, { instance: 'p1' });
+  assert.equal(typeof out.samples, 'string');
+  assert.match(out.samples as string, /Relay data/);
+  assert.deepEqual([out.outside!.items, out.outside!.itemCount], [['n2'], 1]);
+  assert.match(out.outside!.note, /^Outside data: n2 was made or changed by the person's screen from data received through relay company-db/);
+  const stored = await w.engine.exchange!.files.read(out.data, w.documentId);
+  const relay = { name: 'Company DB', connection: 'company-db', plugin: 'aic.ex-relay' };
+  assert.deepEqual((stored.meta as unknown as { outside: unknown }).outside, { all: false, items: { n2: relay }, relays: [relay] });
+  // 그림도 머리 줄을 단다
+  const pic = await w.ex.exportData(w.ai, { instance: 'p1', picture: { format: 'svg' } });
+  assert.match(pic.outside!.note, /The picture shows them/);
+  assert.deepEqual(pic.outside!.items, ['picture']);
+  // 미리보기와 실제 들이기가 바깥 자료의 수와 대상의 바깥으로 나가는 문을 알린다
+  const doors = { entries: [{ name: 'Company DB', kind: 'relay', connection: 'company-db' }, { name: 'Vendor', kind: 'mcp' }] };
+  const p = okOf(await w.ex.importData(w.ai, { data: out.data, instance: 'p2', preview: true }));
+  assert.deepEqual([p.outside.items, p.outside.relays], [1, [relay]]);
+  assert.deepEqual(p.outsideDoors.entries, doors.entries);
+  assert.match(p.outsideDoors.note, /can send its content outside AIC through Company DB \(relay, connection company-db\), Vendor \(mcp\)/);
+  const inside = okOf(await w.ex.importData(w.ai, { data: out.data, instance: 'p2', preview: true, instructions: { select: { subtree: 'n1' } } }));
+  assert.equal(inside.outside, undefined, '바깥 자료가 아닌 항목만 들이면 알리지 않는다');
+  await w.switchTo('p2');
+  const done = okOf(await w.importReal(out.data));
+  assert.deepEqual([done.outside.items, done.outsideDoors.entries], [1, doors.entries]);
+  const cause = (await w.tx((t) => t.revision(done.revision)))!.cause as Record<string, any>;
+  assert.deepEqual(cause.relay, relay);
+  assert.deepEqual(cause.importData.relays, [relay]);
+  // 안전한 쪽: 이 들이기가 바꾼 record 가 모두 표시를 갖는다(n3, n4). 사람의 원래 record(n2)도 그대로다
+  const marks = await w.tx(async (t) => (await screenRelayMarks(t, await w.engine.history.view(t, w.ai.participant), 'p2')).marks);
+  assert.deepEqual([...marks.keys()].sort(), ['n3', 'n4']);
+  assert.ok(marked.revision);
+});

@@ -24,7 +24,7 @@ import {
   type SwitchProposalView,
   type WaitingRead,
 } from '@aic/protocol';
-import type { ProjectFail, ProjectResult } from '@aic/plugin-sdk';
+import type { DataDeclaration, ProjectFail, ProjectResult } from '@aic/plugin-sdk';
 import { AicError, pluginPending, pluginSnapshot, removedLine, switchText, type Engine, type RequestContext } from '../engine/engine.ts';
 import { conceptSelectionLine, pickLines } from '../concept/concept.ts';
 import { pluginFileFacts } from '../files/files.ts';
@@ -32,7 +32,8 @@ import { SCREENS_DIR, type FolderChange } from '../files/folder.ts';
 import { connectionInfos, type ConnectionInfo } from '../link/connections.ts';
 import { linkSummary } from '../link/links.ts';
 import { relayCauses, relayHeadline, relayLine, relayMarks, relayMarksAnd, relayRelations, relayWrapped } from '../link/relay-marks.ts';
-import type { LoadedPlugin } from '../runner/runner.ts';
+import { PluginCallError, type LoadedPlugin } from '../runner/runner.ts';
+import { pluginExchange, screenExchange } from '../exchange/exchange.ts';
 import { isUploaded, UPLOADER_NOTE, uploaderText } from '../manual/uploader.ts';
 import { creatingInstance, editingAt, lastSwitch, LINK_PACKAGE, type InstanceContent } from '../switch/editing.ts';
 import { liveRevisions, toPendingChange, withdrawnIn, type StateView } from '../history/history.ts';
@@ -1041,7 +1042,8 @@ export class Reads {
       const common = {
         editingText: [editingLine(editing, instances), ...(proposal ? [proposalLine(proposal)] : [])].join('\n'),
         document: ctx.documentId,
-        instances,
+        // 화면마다 무엇을 내보내고 받는지(draft_plugin_exchange.md 8.1절). 이름만 필요한 곳(list_documents)에는 싣지 않는다
+        instances: opts.guides === false ? instances : instances.map((i) => ({ ...i, ...this.exchangeOf(i) })),
         ...screens,
         editing,
         switch_proposal: proposal,
@@ -1118,10 +1120,34 @@ export class Reads {
     });
   }
 
-  /** 그 패키지의 화면을 read_content 로 읽을 수 있으면 readContent 를 단다. 편집 인스턴스가 아닌 화면도 read_content 로 읽을 수 있기 때문이다. */
-  private readable<T extends { package: string }>(guide: T): T & { readContent?: true } {
+  /**
+   * 그 패키지의 화면을 read_content 로 읽을 수 있으면 readContent 를 단다. 편집 인스턴스가 아닌 화면도 read_content 로 읽을 수 있기 때문이다. 화면
+   * 사이에 넘기는 데이터의 선언(describe().data)이 있으면 data 를 단다(draft_plugin_exchange.md 8.1절). 패키지마다 한 번이다. 모양이 틀려 뺀 것이
+   * 있으면 dataNotice 에 그 까닭을 적는다.
+   */
+  private readable<T extends { package: string }>(guide: T): T & { readContent?: true; data?: DataDeclaration; dataNotice?: string } {
     const plugin = this.engine.loadedPlugin(guide.package);
-    return plugin && this.engine.runner.has(plugin, 'readContent') ? { ...guide, readContent: true } : guide;
+    if (!plugin) return guide;
+    const ex = pluginExchange(this.engine, plugin);
+    const data = { ...(ex.canExport && ex.declared.exports ? { exports: ex.declared.exports } : {}), ...(ex.canImport && ex.declared.imports ? { imports: ex.declared.imports } : {}) };
+    return {
+      ...guide,
+      ...(this.engine.runner.has(plugin, 'readContent') ? { readContent: true as const } : {}),
+      ...(Object.keys(data).length ? { data } : {}),
+      ...(ex.problems.length ? { dataNotice: `Parts of the data declaration of ${guide.package} were left out: ${ex.problems.join('. ')}` } : {}),
+    };
+  }
+
+  /** 화면 한 줄의 exports, imports, picture(exchange.ts 의 screenExchange). 외부 연결 화면, 없는 플러그인, 알림으로 막은 플러그인에는 없다. */
+  private exchangeOf(i: InstanceInfo): { exports?: string; imports?: string[]; picture?: true } {
+    const plugin = i.kind === 'concept' ? this.engine.loadedPlugin(i.package) : undefined;
+    if (!plugin || this.engine.blockedLine(i.package)) return {};
+    try {
+      return screenExchange(this.engine, plugin);
+    } catch (e) {
+      if (e instanceof AicError || e instanceof PluginCallError) return {};
+      throw e;
+    }
   }
 
   /** 사람이 설치한 플러그인의 화면 사용법은 올린 사람의 글이다. 감싸고 origin 을 붙인다(036 15절). 함께 든 플러그인은 그대로다. */

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { AI_ID, Auth, Engine, FileConnectionBook, FileRelayApprovals, FileRelayLog, FileSecretStore, HUMAN_ID, Links, loadPluginPackages, openStorage, PluginRunner, Relays, type LoadedPlugin } from './index.ts';
 import { startCoreServer, type CoreServer } from './host/server.ts';
+import { ExchangeState } from './exchange/exchange.ts';
 import { computerId, WorkFolders } from './files/folder.ts';
 import type { PickFolder } from './host/pick-folder.ts';
 import type { AiConnection, CodexWatchStart } from './host/start-guide.ts';
@@ -250,6 +251,7 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
   let relays: Relays | undefined;
   let advisories: PluginAdvisories | undefined;
   let usage: UsageStats | undefined;
+  let exchange: ExchangeState | undefined;
   try {
     // 저장소의 작업이 쓰는 플러그인 가운데 없거나 낮은 것을 받는다(032 2.4절 10번). 코어는 켤 때만 플러그인을 읽으므로 받은 뒤 다시 읽는다.
     // stats 는 사용 통계를 켠 동안 묶음 받기의 X-AIC-Client 머리글에 넣는 aic 버전이다(usage-stats.ts). 저장소를 열 때 받는 일이라 받는 까닭(via)은 넣지 않는다
@@ -317,6 +319,10 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
       computer: computerId(opts.data),
       storageName: (id) => engine.storageOf(id),
     });
+    // 화면 사이에 넘기는 데이터 파일(draft_plugin_exchange.md 3.4절). data 폴더의 exchange/ 에만 두고 켤 때와 끌 때 비운다
+    exchange = new ExchangeState({ dir: path.join(opts.data, 'exchange') });
+    await exchange.open();
+    engine.exchange = exchange;
     // 등록 사이트의 알림(036 18절). 켤 때 파일로 먼저 정하므로 사이트에 닿지 못한 채 켜도 막은 플러그인은 막은 채다. 사이트는 서버를
     // 연 뒤 뒤에서 읽는다(켜기를 늦추지 않는다)
     advisories = new PluginAdvisories({ data: opts.data, registry: registryUrl(opts.data, opts.registry), plugins, log });
@@ -429,6 +435,7 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
 
     const openLinks = links;
     const openRelays = relays;
+    const openExchange = exchange;
     return {
       server,
       url: server.url,
@@ -446,6 +453,7 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
           .close()
           .then(() => openRelays.close())
           .then(() => openLinks.close())
+          .then(() => openExchange.close().catch(() => undefined))
           .then(() => storage.close());
       },
     };
@@ -454,6 +462,7 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
     usage?.close();
     await relays?.close().catch(() => undefined);
     await links?.close().catch(() => undefined);
+    await exchange?.close().catch(() => undefined);
     await storage.close().catch(() => undefined);
     throw e;
   }

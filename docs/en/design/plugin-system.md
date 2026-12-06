@@ -88,7 +88,7 @@ Plugin logic runs inside QuickJS (`quickjs-emscripten` 0.32.0), a JavaScript run
 | Output text passed to an operation | 1MB (UTF-8) | Rejected before calling |
 
 - If a function throws an error, the request is rejected with `PLUGIN_FAILURE`. An expected rejection is not thrown; it is returned in the shape `{ error, summary }`.
-- The core uses the sha256 of the logic file as that plugin's fingerprint (section 11). Whether the optional functions (`describeSelection`, `renderOutput`, `readContent`) exist is actually checked only once per fingerprint (`PluginRunner.has`).
+- The core uses the sha256 of the logic file as that plugin's fingerprint (section 11). Whether the optional functions (`describeSelection`, `renderOutput`, `readContent`, `exportData`, `importData`) exist is actually checked only once per fingerprint (`PluginRunner.has`).
 - External connections (`aic.link`) are the exception. They must talk to outside MCP servers, so they run as an MCP client inside the core (Node) and are not part of the plugin contract. Details are in [external-links.md](external-links.md). The relay, through which a plugin screen exchanges data with a separately made MCP server through the core, is in [relay.md](relay.md) (design only, not yet implemented).
 
 ## 5. The logic contract and the plugin SDK
@@ -97,7 +97,7 @@ The logic file puts the functions below on `globalThis.__aicPlugin`. Types and h
 
 | Function | Required | What it does |
 | --- | --- | --- |
-| `describe()` | Yes | id, version, name, operation list (`operations`: name, input description, summary, examples), how to write marks in text (`markGuide`), screen usage (`aiGuide`), view conditions (`views`, section 8) |
+| `describe()` | Yes | id, version, name, operation list (`operations`: name, input description, summary, examples), how to write marks in text (`markGuide`), screen usage (`aiGuide`), view conditions (`views`, section 8), data the screen exports and imports (`data`, below) |
 | `initialize(input, ctx)` | Yes | The records when an instance is first created |
 | `plan(state, op, ctx)` | Yes | Turns one operation into a list of changes and a summary. Rejection is `{ error, summary }` |
 | `validate(candidate, changed)` | Yes | Whether the changed state is valid. Two levels: `error` and `notice` |
@@ -109,10 +109,13 @@ The logic file puts the functions below on `globalThis.__aicPlugin`. Types and h
 | `describeSelection(state, input)` | No | Turns what was pointed at on the screen into text the AI reads (section 6.3) |
 | `renderOutput(state, req)` | No | Makes the current state into one file (html, svg) (section 7) |
 | `readContent(state, req)` | No | The AI reads the screen's content as pieces of text, images and files (section 8) |
+| `exportData(state, { scope })` | No | Gives the screen's data (the person's view; whole, record ids or a sent selection) in one of five AIC shapes: tree, table, graph, list, file. Used by `export_data` |
+| `importData(state, { data, instructions }, ctx)` | No | Turns data the core cut with `select` into changes, like `plan`, with `dropped` and `ids` (data item to record). `ctx.preview` and `ctx.imported` (records made by earlier imports from the same source screen that still exist). Used by `import_data` |
 
 - `state` is `{ records, files? }`. `files` holds facts about the work files that this instance's records point to (kind, format, size, name, whether it is a large file, whether the original was deleted, image size, the first 20,000 characters of a text file), and contains no bytes. The AI does not read files directly but reads them as the plugin shows them, so describing an unknown file is the job of the plugin that uses that file ([999 section 3.4](../history/999_decisions.md), details in [memos-and-files.md](memos-and-files.md)).
 - A plugin cannot read or change other instances' records or the core's records (memos, work intent). It only points to memos by id (for example `memo3`).
-- SDK helpers: making order values (`orderBetween`), reading and writing marks in text (`parseMarks`, `formatMarks`, `plainText`), checking determinism (`checkDeterministic`), and a playback order module shared by several plugins (`@aic/plugin-sdk/sequence`, which makes an SVG that plays expanding, collapsing and zooming of a mind map or tree in a set order, [032 section 39](../history/032_common_protocol_detail_design.md)).
+- Moving data between screens ([draft_plugin_exchange.md](../history/draft_plugin_exchange.md)). `describe().data` declares `exports` (`shape`, `summary`, `fields`) and `imports` (per shape: `summary`, the meaning of each instruction word, `example`). The core checks it where it checks `views`: wrong entries are left out and `describe_document` shows a `dataNotice`, and each screen row there gets `exports`, `imports` and `picture`. The core checks the frame of exported data (ids, `children`, `from`, `to`, columns and rows, file keys) and never reads field meanings; it applies `select` itself and passes `map`, `drop`, `place` and `options` to `importData`, which refuses what it does not accept with `INVALID_INPUT`. An import runs through the same path as `apply_operation` (temporary names, owner checks, `validate`, history) as one revision. These are optional functions, so the contract version stays `0.1` (section 12).
+- SDK helpers: making order values (`orderBetween`), reading and writing marks in text (`parseMarks`, `formatMarks`, `plainText`), checking determinism (`checkDeterministic`), renaming and dropping fields of exchanged items (`mapFields`, `isExchangeShape`), and a playback order module shared by several plugins (`@aic/plugin-sdk/sequence`, which makes an SVG that plays expanding, collapsing and zooming of a mind map or tree in a set order, [032 section 39](../history/032_common_protocol_detail_design.md)).
 
 ## 6. Screen
 

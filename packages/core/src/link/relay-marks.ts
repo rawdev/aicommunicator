@@ -25,8 +25,27 @@ export function relayCauseIn(cause: unknown): RelayCause | null {
 }
 
 /**
+ * 중개기 항목(kind relay)을 manifest 에 밝힌 패키지. 엔진이 플러그인을 올릴 때 적는다(noteRelayPackages). 그런 화면이 있는 작업만 바깥 표시가 생길
+ * 수 있으므로, 사람이 아닌 참여자의 들이기 revision 의 원인은 그런 작업에서만 읽는다. 프로세스 안의 여러 엔진의 것을 합쳐도 원인을 더 읽을 뿐 틀리지 않는다.
+ */
+const relayPackages = new Set<string>();
+
+/** 올린 플러그인 가운데 중개기 항목을 밝힌 것을 적는다. */
+export function noteRelayPackages(manifests: Iterable<{ id: string; requires?: { external?: Array<{ kind: string }> } }>): void {
+  for (const m of manifests) if (m.requires?.external?.some((e) => e.kind === 'relay')) relayPackages.add(m.id);
+}
+
+/** 그 작업에 중개기 항목을 밝힌 패키지의 화면(지운 화면 포함)이 있는가. 인스턴스 record 만 읽는다. */
+async function workUsesRelay(tx: DocTx): Promise<boolean> {
+  if (!relayPackages.size) return false;
+  return (await tx.commonRecordsOfType('instance')).some((r) => relayPackages.has(String((r.content as { package?: unknown } | null)?.package)));
+}
+
+/**
  * revision 들의 relay 원인. 사람의 op 와 redo 만 볼 수 있으므로 그 밖의 revision 은 원인을 읽지 않는다. redo 는 다시 한 revision 을 따라간다.
  * 원인이 없는 revision 은 결과에 없다. revision 마다 묻지 않고 한 번에 읽는다(032 2.2절). 다시 하기를 따라가는 것도 단계마다 한 번에 읽는다.
+ * 데이터 들이기(draft_plugin_exchange.md 5.4절)가 바깥 자료를 들인 revision 은 AI 의 op 여도 원인에 relay 가 있다. 그 원인은 코어가 적은
+ * importData 가 함께 있을 때만 받고, 중개기를 쓰는 화면이 있는 작업에서만 읽는다(workUsesRelay).
  */
 export async function relayCauses(tx: DocTx, revisions: RevisionId[]): Promise<Map<RevisionId, RelayCause>> {
   const out = new Map<RevisionId, RelayCause>();
@@ -34,10 +53,13 @@ export async function relayCauses(tx: DocTx, revisions: RevisionId[]): Promise<M
   if (!ids.length) return out;
   const humans = new Set((await tx.participants()).filter((p) => p.kind === 'human').map((p) => p.id));
   const infos = await tx.revisionInfos(ids);
-  const wanted = ids.filter((id) => {
+  const byPerson = (id: RevisionId) => {
     const info = infos.get(id);
     return !!info?.participant && humans.has(info.participant) && (info.kind === 'op' || info.kind === 'redo');
-  });
+  };
+  const notPerson = ids.filter((id) => !byPerson(id) && infos.get(id)?.kind === 'op' && !!infos.get(id)?.participant);
+  const imports = new Set(notPerson.length && (await workUsesRelay(tx)) ? notPerson : []);
+  const wanted = ids.filter((id) => byPerson(id) || imports.has(id));
   // 물어본 revision 마다 지금 따라가는 revision
   let at = new Map(wanted.map((id) => [id, id]));
   for (let depth = 0; at.size && depth <= REDO_DEPTH; depth += 1) {
@@ -52,7 +74,7 @@ export async function relayCauses(tx: DocTx, revisions: RevisionId[]): Promise<M
         continue;
       }
       const relay = relayCauseIn(r.cause);
-      if (relay) out.set(asked, relay);
+      if (relay && (!imports.has(asked) || (r.cause as { importData?: unknown } | null)?.importData)) out.set(asked, relay);
     }
     at = next;
   }

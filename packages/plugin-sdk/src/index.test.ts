@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { canonicalJson, checkOperationRequest } from '@aic/protocol';
-import { orderBetween, sortKey, boundAfterOrder, parseMarks, formatMarks, type Segment } from './index.ts';
+import { orderBetween, sortKey, boundAfterOrder, parseMarks, formatMarks, mapFields, isExchangeShape, EXCHANGE_SHAPES, type Segment } from './index.ts';
 
 // 어떤 새 id 를 붙여도 사이에 드는지 본다. 긴 id, 앞이 같은 id, 작은 글자와 큰 글자를 모두 넣는다.
 const IDS = ['s1', 's9', 's99', 's100', 'f1', 'l1', 'mp1', 'A1', 'z9', 'a0', '0a', 'ZZ9', 'zzzzzz999'];
@@ -137,4 +137,15 @@ test('parseMarks 와 formatMarks 를 오가도 내용이 같다', () => {
     row: () => '장면 9',
   };
   assert.equal(formatMarks(segs, names), text);
+});
+
+test('데이터 넘기기: mapFields 는 drop 의 칸을 빼고 map 대로 이름을 바꾸며 뼈대 칸(id, children, from, to)은 그대로 둔다', () => {
+  const item = { id: 'n1', name: 'Risks', color: 'red', side: 'left', children: [{ id: 'n2' }] };
+  const out = mapFields(item, { map: { name: 'title', id: 'other', side: 'children' }, drop: ['color', 'id'] });
+  assert.deepEqual(out, { id: 'n1', title: 'Risks', side: 'left', children: [{ id: 'n2' }] });
+  assert.deepEqual(item.name, 'Risks', '받은 항목은 고치지 않는다');
+  assert.deepEqual(mapFields({ id: 'e', from: 'a', to: 'b', label: 'x' }), { id: 'e', from: 'a', to: 'b', label: 'x' });
+  assert.deepEqual(EXCHANGE_SHAPES, ['tree', 'table', 'graph', 'list', 'file']);
+  assert.equal(isExchangeShape('graph'), true);
+  assert.equal(isExchangeShape('blob'), false);
 });

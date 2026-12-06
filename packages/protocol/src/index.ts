@@ -380,6 +380,19 @@ export interface Cause {
    * 바꾼 record 는 바깥 표시가 붙은 것으로 보고, AI 에게는 바깥에서 온 자료로 감싸 보인다. 사람이나 AI 가 그 record 를 다시 고치면 표시가 사라진다.
    */
   relay?: RelayCause;
+  /**
+   * 데이터 들이기(draft_plugin_exchange.md 5.4절 3번). 데이터 파일은 곧 지워지므로 history 에는 이 원인과 바뀐 record 만 남는다. ids 는 데이터 항목
+   * id(파일은 열쇠)에서 그것을 담은 record id 로의 표이고, 같은 원본 화면에서 같은 화면으로 다시 들일 때 플러그인의 ctx.imported 가 된다(6절, 13절 16번).
+   */
+  importData?: ImportDataCause;
+}
+
+/** cause.importData. from 은 내보낸 화면과 그 플러그인, 그때의 revision 이다. instructions 는 AI 의 지시 그대로다. */
+export interface ImportDataCause {
+  data: string;
+  from: { instance: RecordId; plugin: string; revision: RevisionId };
+  instructions: unknown;
+  ids: Record<string, RecordId>;
 }
 
 /** cause.relay(relay.md 8.2절). name 은 manifest 의 requires.external[].name, connection 은 연결 이름, plugin 은 화면의 패키지 id 다. */

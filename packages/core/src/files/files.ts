@@ -334,6 +334,17 @@ export interface DrawFile {
  */
 export type MergeMode = 'file' | 'draw' | 'drawOriginal';
 
+/**
+ * 데이터 들이기가 넣을 작업 파일(WorkFiles.stage). 저장 작업 밖의 일(형식 가리기, 줄인 모양, 큰 파일을 폴더에 쓰기)은 끝났고, insert 가 부르는 쪽의
+ * 저장 작업 안에서 줄을 넣고 파일 id 를 돌려준다. 요청이 거절되면 discard 가 이번에 폴더에 쓴 파일을 지운다.
+ */
+export interface StagedFile {
+  bytes: number;
+  location: WorkFileLocation;
+  insert(tx: DocTx): Promise<string>;
+  discard(): Promise<void>;
+}
+
 export class WorkFiles {
   constructor(
     private readonly engine: Engine,
@@ -508,43 +519,143 @@ export class WorkFiles {
 
     const { reduced, note } = await this.reduce(file, d, false);
     if (large) await this.engine.storage.putLargeFile(ctx.documentId, digest, mediaType, file);
-    const row = await this.tx(ctx, async (tx) => {
-      const again = await tx.workFileByDigest(digest);
-      if (again) return { row: again, existed: true };
-      const id = await tx.nextId('file-');
-      const now = new Date().toISOString();
-      if (!large) await tx.putBlobBytes(fs.readFileSync(file));
-      const reducedDigest = reduced ? await tx.putBlobBytes(reduced.bytes) : null;
-      const r: WorkFileRow = {
-        id,
-        digest,
-        mediaType,
-        kind,
-        encoding,
-        bytes: size,
-        fileName,
-        width: dims?.width ?? null,
-        height: dims?.height ?? null,
-        reducedKind: reduced?.kind ?? null,
-        reduced: reducedDigest,
-        large,
-        originalRemovedAt: null,
-        // 새 파일은 아직 어느 record 도 쓰지 않는다. 쓰였다가 빠질 때 묻도록 처음에는 남기기로 둔다(쓰이면 sync 가 지운다)
-        keptUnusedAt: now,
-        createdBy: ctx.participant,
-        createdAt: now,
-        location: 'db',
-        path: null,
-        vcsCommit: null,
-      };
-      await tx.insertWorkFile(r);
-      return { row: r, existed: false };
-    });
+    const row = await this.tx(ctx, (tx) => this.insertInDb(tx, ctx, d, fileName, large ? null : fs.readFileSync(file), reduced));
     // 넣는 사이 다른 작업이 같은 원본을 지웠으면(그 작업의 마지막 줄을 지운 때) 다시 넣는다
     if (large && !(await this.engine.storage.hasLargeFile(ctx.documentId, digest))) await this.engine.storage.putLargeFile(ctx.documentId, digest, mediaType, file);
     const r = row.row;
     const what = `${r.id}: ${r.fileName} (${r.kind}, ${r.mediaType}, ${sizeText(r.bytes)}${r.large ? ', a large file, so the original is kept outside the change history' : ''})`;
     return { file: view(r), existed: row.existed, summary: row.existed ? `The same file already exists: ${what}` : `Added a file: ${what}`, ...(note ? { note } : {}) };
+  }
+
+  /**
+   * DB 에 두는 파일의 줄을 넣는다(add 와 stage). 같은 바이트의 파일이 이미 있으면 그 줄이다. original 은 원본의 바이트이고, 큰 원본 보관소에 둔
+   * 파일이면 null 이다. 저장 작업 안에서 부른다.
+   */
+  private async insertInDb(tx: DocTx, ctx: RequestContext, d: Detected, fileName: string, original: Buffer | null, reduced: Reduced | null): Promise<{ row: WorkFileRow; existed: boolean }> {
+    const again = await tx.workFileByDigest(d.digest);
+    if (again) return { row: again, existed: true };
+    const id = await tx.nextId('file-');
+    const now = new Date().toISOString();
+    if (original) await tx.putBlobBytes(original);
+    const reducedDigest = reduced ? await tx.putBlobBytes(reduced.bytes) : null;
+    const r: WorkFileRow = {
+      id,
+      digest: d.digest,
+      mediaType: d.mediaType,
+      kind: d.kind,
+      encoding: d.encoding,
+      bytes: d.size,
+      fileName,
+      width: d.dims?.width ?? null,
+      height: d.dims?.height ?? null,
+      reducedKind: reduced?.kind ?? null,
+      reduced: reducedDigest,
+      large: d.large,
+      originalRemovedAt: null,
+      // 새 파일은 아직 어느 record 도 쓰지 않는다. 쓰였다가 빠질 때 묻도록 처음에는 남기기로 둔다(쓰이면 sync 가 지운다)
+      keptUnusedAt: now,
+      createdBy: ctx.participant,
+      createdAt: now,
+      location: 'db',
+      path: null,
+      vcsCommit: null,
+    };
+    await tx.insertWorkFile(r);
+    return { row: r, existed: false };
+  }
+
+  /**
+   * 데이터 들이기가 넣는 작업 파일(draft_plugin_exchange.md 3.3절, 5.4절, rawdev 2026-12-06 "파일인데 줄일 필요 있어?"). add 와 같은 규칙이고 줄이지
+   * 않는다. 10MB(largeBytes)까지는 원본을 DB 에 넣고, 넘으면 저장 작업 밖에서 그 화면의 폴더(aic-screens/<플러그인 id>/<인스턴스 id>/)에 쓴다. 폴더
+   * 기능이 없는 코어면 folder_unavailable, 정한 폴더가 이 컴퓨터에 없으면 folder_missing 이다. 줄은 부르는 쪽의 저장 작업 안에서 넣는다(insert).
+   * 그래서 그 요청이 거절되면 줄과 blob 이 함께 버려지고, 이번에 폴더에 쓴 파일은 discard 가 지운다. file 은 코어의 파일이고 부르는 쪽이 지운다.
+   */
+  async stage(ctx: RequestContext, file: string, name: string, instance: RecordId): Promise<StagedFile> {
+    const fileName = safeFileName(name);
+    if (secretName(fileName)) throw secretFileError(`Adding ${fileName}`, `its name (${fileName}) is the name of a file that may hold keys or passwords`);
+    const size = (await fs.promises.stat(file)).size;
+    const folders = this.engine.workFolders;
+    const nothing = async () => undefined;
+    if (size <= this.engine.fileLimits.largeBytes) {
+      const d = await this.detect(file, fileName);
+      const { reduced } = await this.reduce(file, d, false);
+      const original = await fs.promises.readFile(file);
+      this.noFilesUntil.delete(ctx.documentId);
+      return { bytes: d.size, location: 'db', insert: async (tx) => (await this.insertInDb(tx, ctx, d, fileName, original, reduced)).row.id, discard: nothing };
+    }
+    if (!folders) throw new AicError('UNSUPPORTED_CAPABILITY', `The file is ${sizeText(size)}, over ${sizeText(this.engine.fileLimits.largeBytes)}, and this core does not use work folders, so it cannot be added`, 'folder_unavailable');
+    const d = await this.detect(file, fileName);
+    this.noFilesUntil.delete(ctx.documentId);
+    const existing = await this.tx(ctx, (tx) => tx.workFileByDigest(d.digest));
+    const same = async (tx: DocTx) => {
+      const again = await tx.workFileByDigest(d.digest);
+      if (!again) throw new AicError('INVALID_STATE', 'The work file changed while the data was imported. Import again');
+      return again.id;
+    };
+    if (existing) return { bytes: d.size, location: existing.location ?? 'db', insert: same, discard: nothing };
+    const { reduced } = await this.reduce(file, d, true);
+    const placed = await this.writeIntoFolder(ctx, folders, file, fileName, d, instance);
+    const commit = commitOf(placed.folder);
+    return {
+      bytes: d.size,
+      location: 'folder',
+      insert: async (tx) => (await this.insertInFolder(tx, ctx, d, fileName, reduced, placed.rel, commit)).row.id,
+      discard: async () => {
+        if (placed.wrote) await fs.promises.rm(placed.target, { force: true }).catch(() => undefined);
+      },
+    };
+  }
+
+  /**
+   * 파일의 바이트를 작업 폴더에 쓴다(addToFolder 와 stage). 쓰는 곳은 instance 가 있으면 그 화면의 폴더(12절 33번)이고 없으면 aic-files/ 다. 폴더가 정해지지
+   * 않았으면 기본 폴더를 이때 만든다(2절 11번). 같은 이름의 다른 파일이 있으면 " (2)" 를 붙인 이름에 쓰고, 같은 바이트의 파일이 그 이름에 있으면 다시 쓰지
+   * 않는다(wrote 가 거짓이다).
+   */
+  private async writeIntoFolder(ctx: RequestContext, folders: WorkFolders, file: string, fileName: string, d: Detected, instance: RecordId | null): Promise<{ folder: string; rel: string; target: string; wrote: boolean }> {
+    // 화면이 더한 파일은 그 화면의 폴더에 쓴다. id 를 경로로 쓸 수 없으면 폴더를 만들기 전에 거절한다
+    const sub = (await folders.screenFolder(ctx.documentId, instance)) ?? FILES_DIR;
+    const folder = await folders.ensure(ctx.documentId);
+    const dir = await folders.place(folder, sub);
+    const free = await freeName(dir, fileName, async (f) => (await folders.digestOf(f).catch(() => null))?.digest === d.digest);
+    const target = path.join(dir, free.name);
+    if (!free.exists) {
+      const w = await writeAtomic(target, { file });
+      if (w.digest !== d.digest) throw new AicError('INVALID_STATE', 'The file changed while it was written to the work folder. Add it again');
+      await folders.remember(target, w.digest);
+    }
+    return { folder, rel: relativeOf(folder, target), target, wrote: !free.exists };
+  }
+
+  /** 작업 폴더에 둔 파일의 줄을 넣는다(addToFolder 와 stage). 같은 바이트의 파일이 이미 있으면 그 줄이다. 저장 작업 안에서 부른다. */
+  private async insertInFolder(tx: DocTx, ctx: RequestContext, d: Detected, fileName: string, reduced: Reduced | null, rel: string, commit: string | null): Promise<{ row: WorkFileRow; existed: boolean }> {
+    const again = await tx.workFileByDigest(d.digest);
+    if (again) return { row: again, existed: true };
+    const id = await tx.nextId('file-');
+    const now = new Date().toISOString();
+    const r: WorkFileRow = {
+      id,
+      digest: d.digest,
+      mediaType: d.mediaType,
+      kind: d.kind,
+      encoding: d.encoding,
+      bytes: d.size,
+      fileName,
+      width: d.dims?.width ?? null,
+      height: d.dims?.height ?? null,
+      reducedKind: reduced?.kind ?? null,
+      reduced: reduced ? await tx.putBlobBytes(reduced.bytes) : null,
+      large: d.large,
+      originalRemovedAt: null,
+      // 작업 폴더의 파일은 쓰이지 않게 되어도 지울지 묻지 않는다. 폴더의 파일을 지우는 것은 사람이 한다
+      keptUnusedAt: null,
+      createdBy: ctx.participant,
+      createdAt: now,
+      location: 'folder',
+      path: rel,
+      vcsCommit: commit,
+    };
+    await tx.insertWorkFile(r);
+    return { row: r, existed: false };
   }
 
   /**
@@ -579,51 +690,9 @@ export class WorkFiles {
       }
       ({ folder, rel } = inPlace);
       await folders.remember(file, d.digest);
-    } else {
-      // 화면이 더한 파일은 그 화면의 폴더에 쓴다. id 를 경로로 쓸 수 없으면 폴더를 만들기 전에 거절한다
-      const sub = (await folders.screenFolder(ctx.documentId, instance)) ?? FILES_DIR;
-      folder = await folders.ensure(ctx.documentId);
-      const dir = await folders.place(folder, sub);
-      const free = await freeName(dir, fileName, async (f) => (await folders.digestOf(f).catch(() => null))?.digest === d.digest);
-      const target = path.join(dir, free.name);
-      if (!free.exists) {
-        const w = await writeAtomic(target, { file });
-        if (w.digest !== d.digest) throw new AicError('INVALID_STATE', 'The file changed while it was written to the work folder. Add it again');
-        await folders.remember(target, w.digest);
-      }
-      rel = relativeOf(folder, target);
-    }
+    } else ({ folder, rel } = await this.writeIntoFolder(ctx, folders, file, fileName, d, instance));
     const commit = commitOf(folder);
-    const row = await this.tx(ctx, async (tx) => {
-      const again = await tx.workFileByDigest(d.digest);
-      if (again) return { row: again, existed: true };
-      const id = await tx.nextId('file-');
-      const now = new Date().toISOString();
-      const r: WorkFileRow = {
-        id,
-        digest: d.digest,
-        mediaType: d.mediaType,
-        kind: d.kind,
-        encoding: d.encoding,
-        bytes: d.size,
-        fileName,
-        width: d.dims?.width ?? null,
-        height: d.dims?.height ?? null,
-        reducedKind: reduced?.kind ?? null,
-        reduced: reduced ? await tx.putBlobBytes(reduced.bytes) : null,
-        large: d.large,
-        originalRemovedAt: null,
-        // 작업 폴더의 파일은 쓰이지 않게 되어도 지울지 묻지 않는다. 폴더의 파일을 지우는 것은 사람이 한다
-        keptUnusedAt: null,
-        createdBy: ctx.participant,
-        createdAt: now,
-        location: 'folder',
-        path: rel,
-        vcsCommit: commit,
-      };
-      await tx.insertWorkFile(r);
-      return { row: r, existed: false };
-    });
+    const row = await this.tx(ctx, (tx) => this.insertInFolder(tx, ctx, d, fileName, reduced, rel, commit));
     const r = row.row;
     const what = `${r.id}: ${r.fileName} (${r.kind}, ${r.mediaType}, ${sizeText(r.bytes)}), in the work folder at ${r.path ?? rel}`;
     return { file: view(r), existed: row.existed, summary: row.existed ? `The same file already exists: ${what}` : `Added a file: ${what}`, ...(note ? { note } : {}) };

@@ -311,6 +311,7 @@ interface Description {
   markGuide: string;  // 글 안에서 표시를 쓰는 방법. 쓰지 않으면 "Plain text." 라고 씁니다
   aiGuide: string;    // 이 화면의 어디에 무엇을 쓰는지. 이 플러그인의 인스턴스가 있는 작업에서 describe_document 의 guides 로 AI 에게 갑니다
   views?: ViewDescription[];  // AI 가 그림이나 내용을 읽을 때 넘길 수 있는 보기. 받지 않으면 뺍니다(아래 renderOutput 과 readContent 를 봅니다)
+  data?: DataDeclaration;     // AI 가 화면 사이에 데이터를 넘길 때 이 화면이 내보내는 것과 받는 것(3.12절). 둘 다 하지 않으면 뺍니다
 }
 interface ViewDescription {
   summary: string;                    // 이 보기가 보이는 것을 한 문장으로. 예: "Shows one piece up close."
@@ -465,6 +466,10 @@ type ReadContentResult = { parts: Part[]; assets?: Array<{ key: string; file: st
 - **모양을 엄격하게 봅니다.** 모르는 부분 종류, 빠진 필드, 모르는 필드, 틀린 형식이 있으면 호출 전체가 `PLUGIN_FAILURE` 로 실패합니다. 내 마음대로 필드를 더하지 않습니다.
 - **한도.** 답 하나에는 부분 40개, 그림 8개, 글 200,000자까지 들어갑니다. 나머지는 빠지고 AI 에게 더 적게 읽으라고 알려 줍니다. 그러니 화면이 그보다 많이 담을 수 있다면 `view`(`read_image` 와 같은 `describe()` 의 `views`)를 받게 합니다.
 - `view` 는 `renderOutput` 과 같은 규칙을 따릅니다. 코어는 선언된 필드 이름만 넘기고, 틀린 값은 플러그인이 `TARGET_NOT_FOUND` 나 `INVALID_INPUT` 으로 거절합니다.
+
+**선택 함수 `exportData` 와 `importData`**
+
+`exportData(state, { scope })` 는 화면의 데이터를 AIC 의 다섯 모양 가운데 하나로 내놓고, `importData(state, { data, instructions }, ctx)` 는 그런 데이터를 이 화면의 변경으로 바꿉니다. 이 둘이 있으면 AI 가 `export_data` 와 `import_data` 로 같은 작업의 한 화면에서 다른 화면으로 데이터를 옮깁니다. 모양과 지시와 코어가 대신 하는 일은 3.12절에 있습니다.
 
 ### 3.7 AI 가 플러그인을 읽는 방법
 
@@ -745,6 +750,50 @@ const html = htmlPage({ title: 'Plan', fill: true, body: [part] });
 ```
 
 `src` 는 svg, png, jpeg, gif, webp 그림의 base64 `data:` 주소이거나, 퍼센트로 적은 svg 주소(`data:image/svg+xml;charset=utf-8,...`, 작업의 파일이 든 그림에 코어가 씁니다)여야 하고, `width` 와 `height` 는 CSS 픽셀로 적은 그림의 크기입니다. 이 부분의 플러그인 이름은 `aic.picture` 이고, 고정 스크립트와 sha256 은 `HTML_PICTURE_SCRIPT` 와 `HTML_PICTURE_SCRIPT_SHA256` 으로도 내보냅니다.
+
+### 3.12 화면 사이에 데이터 옮기기(`exportData`, `importData`)
+
+AI 는 한 화면의 데이터를 같은 작업의 다른 화면에서 쓸 수 있습니다. 예를 들어 마인드맵의 가지를 계획의 노드 아래에 넣거나, 표를 다른 표로 옮깁니다. 이 일은 서로 모르는 두 번의 호출로 합니다. `export_data` 는 원본 화면의 `exportData` 를 불러 그 결과를 AIC 안의 잠깐 쓰는 데이터 파일로 두고, AI 에게는 내용 대신 데이터 id 와 설명(모양, 수, 필드의 뜻, 표본)을 줍니다. `import_data` 는 AI 가 고른 부분을 그 파일에서 잘라 AI 의 지시와 함께 대상 화면의 `importData` 에 넘깁니다. 플러그인은 다른 플러그인과 직접 주고받지 않고, 데이터가 어디서 왔고 어디로 가는지 몰라도 됩니다. 두 함수는 선택이고, 더해도 계약 버전(`0.1`)은 그대로입니다.
+
+**`describe().data` 에 밝힙니다.** 코어는 이것을 `describe_document` 에 싣습니다. 화면 줄마다 `exports`(내보내는 모양), `imports`(받는 모양), `renderOutput` 이 svg 를 그리면 `picture: true` 가 붙고, 선언 전체는 `guides` 의 내 항목의 `data` 에 있습니다. 모양이 틀린 항목은 빠지고 AI 에게 `dataNotice` 로 알려집니다. 글은 모두 영어로 씁니다.
+
+```ts
+interface DataDeclaration {
+  exports?: { shape: ExchangeShape; summary: string; fields: Record<string, string> };
+  imports?: Array<{
+    shape: ExchangeShape;   // 받는 모양마다 하나
+    summary: string;        // 항목이 내 화면에서 무엇이 되는지
+    instructions: { select?: string; map?: string; drop?: string; place?: string; options?: string };  // 지시의 말마다 내 화면에서의 뜻
+    example?: ImportInstructions;
+  }>;
+}
+```
+
+**다섯 모양.** 모든 데이터는 `shape`, `fields`(필드 이름과 그 뜻), `notIncluded`(내 화면에는 있지만 데이터에 담지 않은 것, `{ what, count?, note? }`)를 가집니다. 몸통은 모양마다 다릅니다. 항목마다 `id` 가 있고 내 필드는 항목에 그대로 둡니다. 코어는 뼈대(id, `children`, `from`, `to`, 열과 행, 파일의 열쇠)만 읽고 필드의 뜻은 읽지 않습니다.
+
+| 모양 | 몸통 |
+| --- | --- |
+| `tree` | `roots: [{ id, ...필드, children: [...] }]`. 마인드맵의 선처럼 나무에 담기지 않는 것은 나무 옆의 필드(`links: [{ from, to, label }]`)에 두고, 그 뜻도 `fields` 에 적습니다 |
+| `table` | `columns: [{ key, name, type, unit? }]` 와 `rows: [[...]]`(열마다 칸 하나), 큰 표는 `rows` 대신 `rowsFile`(작업 파일 id) |
+| `graph` | `nodes: [{ id, ...필드 }]`, `edges: [{ id, from, to, ...필드 }]`. id 는 노드와 선을 통틀어 겹치지 않습니다 |
+| `list` | `items: [{ id, ...필드 }]` |
+| `file` | `files: [{ key, mediaType, bytes, name, width?, height?, file? }]`. 내 `exportData` 가 내는 항목은 모두 내 record 가 쓰는 작업 파일을 `file` 로 가리키고, 바이트는 복사하지 않습니다 |
+
+`exportData` 는 사람의 화면과 같은 상태(내 상태에 다른 참여자의 아직 합쳐지지 않은 변경을 얹은 것)와 `scope` 를 받습니다. `scope` 는 화면 전체면 `null`, AI 가 고른 record id 면 `{ records }`, 사람이 내 화면에서 보낸 선택이면 `{ selection: { records, payload } }` 입니다(`describeSelection` 처럼 내 `payload` 를 읽습니다). 데이터나 `{ error, summary }` 를 돌려줍니다. 뼈대가 틀리면(빠지거나 겹친 id, 목록이 아닌 `children`, 칸 수가 틀린 행, `file` 이 없는 파일 항목) 내 화면을 밝힌 `PLUGIN_FAILURE` 입니다. 화면의 그림은 코드가 필요 없습니다. AI 가 `picture` 로 내보내면 코어가 내 `renderOutput` 의 svg 를 svg 나 png 로, 원래 크기 그대로 줄이지 않고 그려 `file` 모양으로 둡니다.
+
+**지시.** 말은 모든 플러그인이 같습니다. `select`(어느 부분), `map`(데이터의 필드에서 내 필드로), `drop`(뺄 필드), `place`(`append`, record 의 `under`, `replace` 같은 `{ mode, at?, ... }`), `options`(내 플러그인에만 있는 선택)입니다. 코어는 그 밖의 말과 틀린 형식을 `instructions_invalid` 로 거절하고, `select` 는 나를 부르기 전에 스스로 써서 그 부분만 넘깁니다.
+
+- tree: `subtree` 나 `subtrees`(그 항목이 아이와 함께 뿌리가 됩니다)와 `depth`(자른 뿌리부터 남길 층의 수). `from` 과 `to` 가 있는 옆 필드(`links` 같은 것)는 양 끝이 자른 것이나 앞서 들인 것이고 적어도 한 끝이 자른 것인 항목만 남습니다.
+- table: `columns`(그 차례로), `rows: [from, to]`(0 부터 센 원래 행 번호, 양 끝 포함), `where: [{ column, op, value }]`(op 는 `=`, `!=`, `<`, `<=`, `>`, `>=`, `contains`, `empty`, `notEmpty`). 행을 잘랐으면 `rows` 옆의 `rowIndex` 가 원래 번호입니다. `rowsFile` 데이터는 코어가 행을 읽지 못하므로 `columns` 만 쓰고, `rows` 와 `where` 는 `instructions.select` 에 남겨 내가 쓰거나 거절하게 합니다.
+- graph: `nodes`(그 노드와, 양 끝이 자른 것이나 앞서 들인 것이고 적어도 한 끝이 자른 것인 선). list: `items` 나 `range: [from, to]`. file: `files`(열쇠).
+
+`instructions` 는 코어가 쓴 `select` 를 뺀 채로, `map`, `drop`, `place`, `options` 는 AI 가 쓴 그대로 옵니다. 내가 밝힌 것과 견주어 모르는 필드나 틀린 값은 받는 것을 적은 summary 와 함께 `INVALID_INPUT` 으로 거절합니다. 코어는 그것을 내가 밝힌 지시와 함께 `instructions_invalid` 로 AI 에게 보입니다. SDK 의 `mapFields(item, { map, drop })` 는 필드의 이름을 바꾸고 빼며 뼈대 필드는 그대로 둡니다.
+
+**`importData` 와 `ctx`.** `plan` 처럼 `{ changes, summary, dropped?, ids? }` 를 돌려줍니다. 새 record 는 임시 이름(`$~...`)과 `prefix` 로 만들고, 코어가 id 를 정하며, 내 record 만 바꾸는지 보고, `validate` 를 돌린 뒤, 결과를 revision 하나로 저장합니다. `restore` 와 사람의 Ctrl+Z 가 그것을 되돌립니다. `dropped` 는 넣지 않은 것(`{ what, count?, note? }`)입니다. `ids` 는 데이터 항목 id(파일은 열쇠)마다 그것을 담은 record(임시 이름이나 이미 있는 id)입니다. 코어는 이 표를 history 에 남기고, 같은 원본 화면에서 내 화면으로 다시 들일 때 아직 있는 record 만 `ctx.imported` 로 줍니다. 이것으로 뒤 부분의 선이 앞 부분에서 만든 노드를 찾고, 같은 화면의 새 내보내기를 다시 들일 때 새로 만들지 않고 그 record 를 고칩니다(스티커와 참조가 끊기지 않습니다). 미리보기면 `ctx.preview` 가 true 입니다. 같은 변경을 돌려주면 코어가 아무것도 저장하지 않습니다.
+
+**그림과 파일.** AI 가 `picture` 로 내보낸 그림은 `file` 이 이미 채워진 `file` 항목으로 옵니다. 코어가 보통의 규칙(10MB 까지는 AIC 안, 그보다 크면 작업 폴더의 내 화면 폴더)대로 내 화면의 작업 파일로 넣었고, 줄이지 않았습니다. 미리보기에서는 `file` 이 자리를 맡은 id 이고 그 사실은 `state.files` 에 있습니다. 이미 있는 작업 파일을 가리키는 항목은 그 id 그대로이고 바이트는 읽지 않습니다.
+
+**한도.** `exportData` 와 `importData` 는 `plan` 과 같은 실행기에서 돕니다(2초, 64MB, 돌려주는 값 8MB, 요청 하나에 10초). 한 부분이 넘으면 AI 가 `part_too_large` 를 받고 `select` 로 나눕니다. 내보내기의 설명은 이미 1,000 항목이나 2MB 쯤의 부분을 권합니다.
 
 ## 4. 화면 계약
 
