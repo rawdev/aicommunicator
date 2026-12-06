@@ -50,6 +50,8 @@ export const COMPUTER_ID_FILE = 'computer-id';
 export const SETTLE_MS = 2000;
 /** 수정 시각이 바뀌는 파일을 기다리는 가장 긴 시간. 넘으면 folder_file_busy 로 거절한다. */
 export const SETTLE_MAX_MS = 10_000;
+/** 수정 시각이 시계보다 이만큼 앞서도 막 쓴 파일로 본다(어떤 시스템은 막 쓴 파일의 수정 시각이 시계보다 조금 앞선다). 더 앞서면 다 쓴 파일로 본다. */
+export const FUTURE_MTIME_SLACK_MS = 500;
 
 /** 원본을 흘려 읽을 때 한 번에 읽는 바이트. */
 const READ_CHUNK = 1024 * 1024;
@@ -820,7 +822,7 @@ export class WorkFolders {
       const known = this.seen.get(file);
       if (known && known.size === st.size && known.mtimeMs === st.mtimeMs) return { digest: known.digest, bytes: known.size };
       const age = Date.now() - st.mtimeMs;
-      if (age >= 0 && age < this.settleMs) {
+      if (age > -FUTURE_MTIME_SLACK_MS && age < this.settleMs) {
         if (Date.now() - started > this.settleMaxMs) throw busy(file);
         await sleep(Math.min(this.settleMs - age + 20, this.settleMs));
         continue;
@@ -847,7 +849,7 @@ export class WorkFolders {
       const st = await fs.promises.stat(file).catch(() => null);
       if (!st) throw new AicError('TARGET_NOT_FOUND', 'The file at the path does not exist', 'path_not_found');
       const age = Date.now() - st.mtimeMs;
-      if (age < 0 || age >= this.settleMs) return st;
+      if (age <= -FUTURE_MTIME_SLACK_MS || age >= this.settleMs) return st;
       if (Date.now() - started > this.settleMaxMs) throw busy(file);
       await sleep(Math.min(this.settleMs - age + 20, this.settleMs));
     }

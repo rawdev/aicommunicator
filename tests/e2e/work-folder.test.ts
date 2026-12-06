@@ -662,6 +662,41 @@ test('어긋남: 바뀐 파일, 없는 파일, 계속 바뀌는 파일은 그 �
   assert.equal(await res.text(), text.toString('utf8'));
 });
 
+test('수정 시각이 시계보다 조금 앞선 파일(Windows 에서 막 쓴 파일이 그렇기도 하다)도 쓰는 중으로 보고 기다린다. 많이 앞선 파일(시계가 틀린 컴퓨터에서 온 파일)은 다 쓴 파일로 보아 끝없이 기다리지 않는다', async () => {
+  // 이 시험만의 WorkFolders 다. 본 파일의 digest 를 다른 시험과 나누지 않고, 시험 프로세스가 잠깐 늦어져도 쓰는 중으로 보게 settleMs 를 넉넉히 둔다
+  const wf = new WorkFolders(engine, { data: dataDir, computer: COMPUTER, settleMs: 300, settleMaxMs: 900 });
+  const dir = path.join(outside, 'future-mtime');
+  fs.mkdirSync(dir, { recursive: true });
+  // 40ms 마다 다시 쓰고 수정 시각을 100ms 앞으로 둔다. 볼 때마다 수정 시각이 시계보다 앞서므로, 앞선 것을 다 쓴 것으로 보면 기다리지 않고 받는다
+  const writing = path.join(dir, 'writing.txt');
+  const rewrite = () => {
+    fs.writeFileSync(writing, `쓰는 중 ${Date.now()}`);
+    const ahead = new Date(Date.now() + 100);
+    fs.utimesSync(writing, ahead, ahead);
+  };
+  rewrite();
+  const timer = setInterval(rewrite, 40);
+  try {
+    const busy = (e: unknown) => (e as { reason?: string }).reason === 'folder_file_busy';
+    await assert.rejects(wf.digestOf(writing), busy);
+    await assert.rejects(wf.waitSettled(writing), busy);
+  } finally {
+    clearInterval(timer);
+  }
+  // 5초 앞선 수정 시각의 파일은 바뀌지 않으면 settleMaxMs 까지 기다리지 않고 받는다
+  const copied = path.join(dir, 'copied.txt');
+  const body = '다른 컴퓨터에서 옴';
+  fs.writeFileSync(copied, body);
+  const future = new Date(Date.now() + 5000);
+  fs.utimesSync(copied, future, future);
+  let started = Date.now();
+  assert.equal((await wf.digestOf(copied))?.digest, sha(body));
+  assert.ok(Date.now() - started < wf.settleMaxMs, `digestOf 가 ${Date.now() - started}ms 기다렸다`);
+  started = Date.now();
+  assert.equal((await wf.waitSettled(copied)).size, Buffer.byteLength(body));
+  assert.ok(Date.now() - started < wf.settleMaxMs, `waitSettled 가 ${Date.now() - started}ms 기다렸다`);
+});
+
 test('폴더에만 있는 큰 파일이 없을 때(15절 6번): 띠와 화면의 읽기와 AI 의 답이 알리고 그 파일이 필요한 일만 멈춘다. AIC 는 되살리지 못하므로 사람에게 되살려 달라고 하고 git 커밋 id 를 알린다', async () => {
   const doc = await work('없는 큰 파일');
   const repo = path.join(outside, 'repo-missing');
