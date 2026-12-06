@@ -2,7 +2,7 @@
 
 > English translation of [the Korean original](../../ko/history/draft_plugin_exchange.md). The Korean file is the source.
 
-Status: decided (2026-12-06), not built yet. The same day, rawdev read the first draft (a `transfer` call in which the core joins two plugins at once) and decided again on "two steps that end once the data is handed over, under AI supervision". The decisions are in section 13. Anything marked "proposal" is an idea rawdev has not decided yet, and the open points are collected in section 12. 999, 032 and the design documents will be updated once things are decided.
+Status: decided (2026-12-06), not built yet. The same day, rawdev read the first draft (a `transfer` call in which the core joins two plugins at once) and decided again on "two steps that end once the data is handed over, under AI supervision". The decisions are in section 13. Anything marked "proposal" is a detail to refine while building it. No open points remain in section 12. 999, 032 and the design documents will be updated once things are decided.
 
 ## 0. Summary
 
@@ -162,7 +162,7 @@ Example: the person picks the "Risks" branch in a mind map, sends it, and says "
 }
 ```
 
-Whether the instruction words are a small list shared by all plugins or free for each plugin is decided in section 12 item 1.
+The instruction words are a small list shared by all plugins (`select`, `map`, `drop`, `place`), and what differs per plugin goes only in `options` (section 13 item 16).
 
 ## 5. Import (`import_data`)
 
@@ -348,13 +348,11 @@ Installing a Claude Code skill at install time was put off (install-and-cli.md).
 
 ## 12. Open questions
 
-1. **The instruction language.** Either a small common list such as `select`, `map`, `drop`, `place` and `options`, with only `options` free per plugin, or instructions that are entirely free per plugin. A common list means less for the AI to learn per screen; free instructions let a plugin express more. Whether table filtering (rows matching a condition) is part of the common words belongs here too.
-2. **Ids on re-import.** Importing the same data, or newly exported data, again with `replace` gives the target records new ids, and stickers, memo references and task tree `link`s attached to them break. It must be decided whether the table "from data item id to the record id made" of section 6 is also used on re-import, so that the same item is treated as an update.
-3. **`data-aic-screen` and live links.** The other screens inside HTML files, decided on 2026-12-05, put in the current look of that screen at each save. This is similar in part to the link rejected this time. This draft reads it as something that is woven in only when a file is saved, and so keeps it, but rawdev needs to confirm.
+None. The last three (the instruction language, ids on re-import, `data-aic-screen`) were decided in section 13 item 16.
 
 ## 13. Decisions (rawdev 2026-12-06)
 
-These are the decisions on the first draft (items 1 to 6) and those made the same day after reading it (items 7 to 15). Where a later item differs from an earlier one, the later one applies.
+These are the decisions on the first draft (items 1 to 6) and those made the same day after reading it (items 7 to 16). Where a later item differs from an earlier one, the later one applies.
 
 1. **Plugins working together is one of AIC's strongest features.** Examples: reusing the content of a mind map or a flowchart somewhere else, putting other plugins' results into HTML design or HTML slides, and using what was picked on one screen as the scope of work on another screen.
 2. **No live links.** A link that changes when its source changes is too much. When needed, the AI hands the data over again.
@@ -371,3 +369,7 @@ These are the decisions on the first draft (items 1 to 6) and those made the sam
 13. **Revise the draft in this direction.** rawdev: "맞아 그 방향으로 초안 고쳐줘". ("Right, revise the draft in that direction.")
 14. **Narrow the scope of data sharing. No database.** rawdev: "데이터 공유의 범위를 좁히자. 데이터를 주고 받는데 데이터베이스를 써야할 이유를 모르겠어." ("Let's narrow the scope of data sharing. I don't see why a database is needed to hand data back and forth.") A data file is a short-lived file kept only in a temporary folder inside AIC's data folder. It is never kept in the database, the work's storage or the work folder. It is deleted when the core starts or stops and when one day has passed since it was last used, and not right after an import. Export and import happen on the same core. Data files are not shown on any screen, and history keeps only the cause of an import and its changes (section 3.4).
 15. **Pictures are not shrunk.** Asked whether a large picture should be drawn smaller on export or the import refused, rawdev answered "파일인데 줄일 필요 있어?" ("It's a file. Why would it need shrinking?") and, after seeing the proposal, "수정해." ("Change it.") A picture is never shrunk or refused for its size. When a target imports a `file`, it is stored by the normal work file rule: up to 10MB in the database, and over 10MB the core writes it into that screen's folder in the work folder (`aic-screens/<plugin id>/<instance id>/`), with a limit of 1GB. 3D textures are the same. So "never writes to the work folder" was narrowed to "remote participants never give or receive a path of this PC, and data files live only in the temporary folder" (sections 3.3 and 7).
+16. **The last three go as recommended.** rawdev: "추천대로 하고 푸시해". ("Do as recommended and push.")
+    - The instruction words are a small common list (`select`, `map`, `drop`, `place`), and what differs per plugin goes only in `options`. This keeps what the AI must learn per screen small. Table filtering is part of the common `select` words too.
+    - On re-import, the table "from data item id to the record id made" of section 6 is kept and used again, so the same item is updated instead of made anew. This keeps stickers, memo references and task tree `link`s attached to it.
+    - `data-aic-screen` stays. It puts in the current look of that screen only when an HTML file is saved, and is not a live link that follows changes in the source.

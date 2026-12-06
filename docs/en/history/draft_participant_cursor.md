@@ -58,6 +58,7 @@ Anything that touches a path, folder, storage, or installed code on the PC runni
    - MCP tools: `add_file` and `set_work_folder`, which take paths, and writing to the folder in `save_output` (`to_folder`).
    - Screen: setting the work folder and the folder picker, opening a folder, and any field that shows or takes a file path on this PC.
    - Screen: adding a new storage, switching or removing storages, moving between storages.
+   - Screen: importing a work file, because the import puts files in this PC's work folder (rawdev 2026-12-06 "Do as recommended and push").
    - Screen: installing, updating, and removing plugins, because plugin code runs inside the core and in everyone's browser.
    - Screen: issuing participants (section 2.1, already blocked).
 3. **Kept for remote participants.** Making a new work, plugin screens and what they do, picking and telling the AI, memos, reading.
