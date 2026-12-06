@@ -234,12 +234,13 @@ test('t(): 한국어는 원문 그대로 {이름} 만 채우고, 영어는 사�
   assert.equal(ko.t('결과물 칸(artifact)의 모양이 맞지 않습니다. { id, keys } 로 보냅니다'), '결과물 칸(artifact)의 모양이 맞지 않습니다. { id, keys } 로 보냅니다');
   // 템플릿 문자열의 ${x} 처럼 값을 String 으로 넣고, 값 안의 {이름} 은 다시 채우지 않는다
   assert.equal(ko.t('{a}/{b}', { a: undefined, b: '{a}' }), 'undefined/{a}');
-  assert.equal(ko.tIn('cursor', '가져오기'), '가져오기');
+  // 커서의 [가져오기] 는 [강제로 가져오기] 로 바뀌어 두 뜻이 아니게 되었다(032 47절 6-1번). 두 뜻인 [지우기] 로 본다
+  assert.equal(ko.tIn('screen', '지우기'), '지우기');
   assert.equal(ko.dateLocale(), 'ko-KR');
   const en = hostLang('en');
   assert.equal(en.t('코어가 {status} 로 답했습니다', { status: 503 }), 'The core answered 503');
-  assert.equal(en.tIn('cursor', '가져오기'), 'Take back');
-  assert.equal(en.t('가져오기'), 'Import');
+  assert.equal(en.tIn('screen', '지우기'), 'Remove');
+  assert.equal(en.t('지우기'), 'Delete');
   assert.equal(en.t('사전에 없는 글 {n}', { n: 1 }), '사전에 없는 글 1');
   en.t('사전에 없는 글 {n}', { n: 2 });
   assert.equal(en.warnings.length, 1, '없는 글은 한 번만 알린다');
@@ -629,6 +630,9 @@ test('커서 띠와 거절 글: 커서를 쥔 AI 대화의 이름이 있으면 �
   ].join('\n');
   const cursor = { holder: 'ai', participant: 'ai-1', since: 't', app: 'claude-code', label: 'claude-code (conversation 1)' };
   const old = { holder: 'ai', participant: 'ai-1', since: 't' };
+  // 사람이 쥔 커서(032 47절). 이름이 없으면 참여자 id 다
+  const person = { holder: 'human', participant: 'remote-1', since: 't', name: 'Mina' };
+  const nameless = { holder: 'human', participant: 'remote-1', since: 't' };
   const render = (language: 'ko' | 'en') => {
     const l = hostLang(language);
     // 거절 글은 저장소와 옮기기의 거절 표를 함께 펼친다. 이 시험에는 쓰지 않으므로 빈 표를 준다
@@ -640,17 +644,38 @@ test('커서 띠와 거절 글: 커서를 쥔 AI 대화의 이름이 있으면 �
       band: [api.aiWorkingText(cursor), api.aiWorkingText(old), api.aiWorkingText({ ...cursor, label: '' })],
       refusal: [api.refusalText({ ok: false, reason: 'cursor_with_ai', cursor }), api.refusalText({ ok: false, reason: 'cursor_with_ai', cursor: old })],
       undo: [api.undoRefusal({ reason: 'cursor_with_ai', cursor }, 'undo'), api.undoRefusal({ reason: 'cursor_with_ai' }, 'undo')],
+      // 사람이 쥔 커서의 거절(032 47절 6번)
+      person: [
+        api.refusalText({ ok: false, reason: 'cursor_with_other_person', cursor: person }),
+        api.refusalText({ ok: false, reason: 'cursor_with_other_person', cursor: nameless }),
+        api.refusalText({ ok: false, reason: 'cursor_request_declined', cursor: person }),
+        api.refusalText({ ok: false, reason: 'cursor_request_unknown', cursor: person }),
+        api.undoRefusal({ reason: 'cursor_with_other_person', cursor: person }, 'undo'),
+      ],
     };
   };
+  // [가져오기] 는 [강제로 가져오기](Force take back)로 바뀌었고, 사람의 쓰기는 AI 에게 커서를 요청한다(032 47절 6-1번, rawdev 2026-12-06)
   const ko = render('ko');
   assert.deepEqual(ko.band, ['claude-code (conversation 1) 작업 중', 'AI 작업 중', 'AI 작업 중']);
-  assert.match(ko.refusal[0], /^claude-code \(conversation 1\) 작업 중입니다\. 끝나면 커서가 돌아옵니다\..*그 AI 대화창에서 AI 를 중지시킵니다/);
-  assert.match(ko.refusal[1], /^AI 작업 중입니다\. 끝나면 커서가 돌아옵니다\./);
-  assert.deepEqual(ko.undo, ['claude-code (conversation 1) 작업 중이라 되돌리거나 다시 할 수 없습니다. 끝나기를 기다리거나 [가져오기] 를 누르세요', 'AI 작업 중이라 되돌리거나 다시 할 수 없습니다. 끝나기를 기다리거나 [가져오기] 를 누르세요']);
+  assert.match(ko.refusal[0], /^claude-code \(conversation 1\) 작업 중입니다\. AI 에게 커서를 요청했고, AI 가 끝내면 커서가 비어 고칠 수 있습니다\..*\[강제로 가져오기\].*그 AI 대화창에서 AI 를 중지시킵니다/);
+  assert.match(ko.refusal[1], /^AI 작업 중입니다\. AI 에게 커서를 요청했고/);
+  assert.deepEqual(ko.undo, ['claude-code (conversation 1) 작업 중이라 되돌리거나 다시 할 수 없습니다. 끝나기를 기다리거나 [강제로 가져오기] 를 누르세요', 'AI 작업 중이라 되돌리거나 다시 할 수 없습니다. 끝나기를 기다리거나 [강제로 가져오기] 를 누르세요']);
+  assert.match(ko.person[0], /^Mina 님이 고치는 중입니다\. Mina 님에게 커서를 요청했고/);
+  assert.match(ko.person[1], /^remote-1 님이 고치는 중입니다/);
+  assert.match(ko.person[2], /^Mina 님이 커서 요청을 거절했습니다/);
+  assert.equal(ko.person[3], '그 요청이 이미 없습니다. 화면을 다시 읽습니다');
+  assert.match(ko.person[4], /^Mina 님이 고치는 중이라 되돌리거나 다시 할 수 없습니다/);
   const en = render('en');
   assert.deepEqual(en.band, ['claude-code (conversation 1) is working', 'AI is working', 'AI is working']);
-  assert.match(en.refusal[0], /^claude-code \(conversation 1\) is working\. The cursor comes back when it finishes\..*stop the AI in that AI chat/);
-  assert.match(en.refusal[1], /^The AI is working\. The cursor comes back when it finishes\./);
-  assert.deepEqual(en.undo, ['claude-code (conversation 1) is working, so you cannot undo or redo now. Wait until it finishes, or press [Take back]', 'The AI is working, so you cannot undo or redo now. Wait until it finishes, or press [Take back]']);
+  assert.match(en.refusal[0], /^claude-code \(conversation 1\) is working\. You asked the AI for the cursor; when the AI finishes, the cursor is free and you can edit\..*\[Force take back\].*stop the AI in that AI chat/);
+  assert.match(en.refusal[1], /^The AI is working\. You asked the AI for the cursor/);
+  assert.deepEqual(en.undo, ['claude-code (conversation 1) is working, so you cannot undo or redo now. Wait until it finishes, or press [Force take back]', 'The AI is working, so you cannot undo or redo now. Wait until it finishes, or press [Force take back]']);
+  assert.deepEqual(en.person, [
+    'Mina is editing. You asked Mina for the cursor, and it comes to you when they allow it. Memos can be used even now',
+    'remote-1 is editing. You asked remote-1 for the cursor, and it comes to you when they allow it. Memos can be used even now',
+    'Mina declined your request for the cursor. Editing again sends a new request',
+    'That request is no longer there. Reading the screen again',
+    'Mina is editing, so you cannot undo or redo now. You asked Mina for the cursor',
+  ]);
   assert.deepEqual(en.warnings, [], '영어 사전에 빠진 글이 없다');
 });

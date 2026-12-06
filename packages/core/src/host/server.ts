@@ -31,6 +31,7 @@ import { Tips } from '../activity/tips.ts';
 import { Archives } from '../archive/archive.ts';
 import { ScreenGroups } from '../groups/groups.ts';
 import { Auth, checkLocalRequest, lanPeerAllowed } from '../auth/auth.ts';
+import { LOCAL_ONLY, LOCAL_ONLY_TEXT, onThisComputer, ParticipantError, Participants, participantsRefusal, REMOTE_FOLDER_MISSING_TEXT, withoutFolderPath } from '../auth/participants.ts';
 import { ConceptScreens } from '../concept/concept.ts';
 import { AicError, Engine, type RequestContext } from '../engine/engine.ts';
 import { Generations } from '../generation/generation.ts';
@@ -69,7 +70,7 @@ import {
 } from '../store/transfer.ts';
 import { Switches } from '../switch/switch.ts';
 import { Undos } from '../undo/undo.ts';
-import { WorkStarts } from '../workstart/workstart.ts';
+import { WorkStarts, type StartView } from '../workstart/workstart.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const HOST_UI_DIR = path.resolve(here, '../../../host-ui/src');
@@ -99,6 +100,15 @@ const IMPORT_MAX = 1024 * 1024 * 1024;
 function rethrowTransfer(e: unknown): never {
   if (e instanceof TransferError) throw new AicError(e.code, e.message, e.reason, undefined, e.details);
   throw e;
+}
+
+/**
+ * 원격 참여자에게 가는 거절에서 이 컴퓨터의 폴더 경로를 뺀다(draft_participant_cursor.md 2.3절). 작업 폴더가 이 컴퓨터에 없다는 거절(folder_missing)만
+ * 글과 details 에 경로를 싣는다. 플러그인 화면이 작업 폴더의 파일을 읽다가 원격 참여자에게도 갈 수 있다.
+ */
+function forRemote(e: unknown): unknown {
+  if (!(e instanceof AicError) || e.reason !== 'folder_missing') return e;
+  return new AicError(e.code, REMOTE_FOLDER_MISSING_TEXT, e.reason);
 }
 // OAuth 의 돌아오는 주소가 보이는 한 줄(032 31.6절). 아무것도 불러오거나 실행하지 않는다.
 const CALLBACK_CSP = "default-src 'none'";
@@ -245,6 +255,18 @@ export function startCoreServer(opts: {
   // 그 가운데 사람 키의 알림 연결. 작업마다다. 중개기는 그 작업의 사람 화면이 열려 있는 동안에만 부른다(relay.md 5절 2번)
   const personScreens = new Map<string, Set<http.ServerResponse>>();
   relays.screenOpen = (documentId) => [...(personScreens.get(documentId) ?? [])].some((r) => !r.writableEnded);
+  // 참여자마다 열린 알림 연결(작업의 것과 작업에 매이지 않는 것). 원격 참여자의 키를 거두면 곧바로 끊는다(032 47절 4번). 알림 연결은 요청을
+  // 다시 보내지 않으므로 끊지 않으면 거둔 키로 연 연결이 알림을 계속 받는다
+  const streams = new Map<ParticipantId, Set<http.ServerResponse>>();
+  const keepStream = (participant: ParticipantId, res: http.ServerResponse) => {
+    const set = streams.get(participant) ?? new Set();
+    streams.set(participant, set);
+    set.add(res);
+    res.on('close', () => set.delete(res));
+  };
+  // 원격 참여자(032 47절). 화면의 설정에서 더하고 키를 내고 뺀다
+  const participants = new Participants(engine.storage, auth);
+  const participantsReady = participants.load();
   // 작업에 매이지 않는 알림(시작할 작업, 저장소 목록)을 듣는 연결. 작업이 하나도 없어도 화면과 aic watch 가 듣는다(032 2.4절 5번).
   const globalListeners = new Set<http.ServerResponse>();
   // 그 가운데 사람 키의 연결. 사람의 화면이 지금 열려 있는지를 이것으로 본다(032 35절). aic watch 는 AI 키라 들지 않는다.
@@ -278,6 +300,11 @@ export function startCoreServer(opts: {
   const tips = new Tips(() => broadcast('tips', ''));
   /** 화면(사람 키)이 보는 알림 하나. 까닭은 원문이고 화면은 글자로만 그린다. */
   const advisoryView = (s: AdvisoryStatus) => ({ ...s, title: plugins.get(s.id)?.manifest.title ?? s.id });
+  /**
+   * 원격 참여자에게 보이는 알림(draft_participant_cursor.md 2.3절). [지우기] 와 [계속 쓰기] 는 이 컴퓨터의 참여자만 답하므로 묻는 것(question, pending,
+   * askSerial)을 빼고 상태와 까닭만 둔다. 화면은 묻지 않고 상태만 보인다.
+   */
+  const remoteAdvisory = <T extends object>(v: T): T => ('question' in v ? { ...v, question: false, pending: null, askSerial: null } : v);
   /** 알림으로 막은 패키지면 화면이 보일 알림. 아니면 null 이다. */
   const blockedView = (pkg: string) => {
     const plugin = plugins.get(pkg);
@@ -318,6 +345,19 @@ export function startCoreServer(opts: {
   // AI 의 활동은 메모리에만 둔다(032 22절 2번). MCP 도구 호출과 AI 키의 알림 연결이 바꾼다.
   const activity = new Activity((documentId, participant) => engine.onNotice(documentId, 'activity', participant));
   const isAi = async (participant: ParticipantId) => (await engine.storage.participant(participant))?.kind === 'ai';
+  /**
+   * 이 요청이 이 컴퓨터의 참여자의 것인가(draft_participant_cursor.md 2.3절). 기본 참여자(human-1, ai-1)이고 이 컴퓨터에서 연결한 것이다. 아니면
+   * 원격이고, 이 컴퓨터의 경로, 폴더, 저장소, 설치한 코드에 닿는 요청은 localOnly 로 거절한다.
+   */
+  const localCaller = (req: http.IncomingMessage, participant: ParticipantId) => onThisComputer(participant, req.socket.remoteAddress);
+  /** 원격 참여자에게 막은 일의 거절(draft_participant_cursor.md 2.3절 4번). 화면은 reason 으로 고른 언어의 글을 보이고 그 버튼은 숨긴다. */
+  const localOnly = (res: http.ServerResponse) => json(res, 403, { ok: false, error: 'PERMISSION_DENIED', reason: LOCAL_ONLY, summary: LOCAL_ONLY_TEXT });
+  /** 원격 참여자에게 보이는 시작할 작업. 작업 폴더는 이 컴퓨터의 경로라 뺀다. */
+  const startFor = (v: StartView | null, local: boolean): StartView | null => {
+    if (!v || local) return v;
+    const { workFolder: _workFolder, ...rest } = v;
+    return rest;
+  };
   /** AI 참여자가 MCP 세션을 열었다. 이 코어가 켜진 뒤 처음이면 그때를 적고 화면에 알린다. 사람 키의 세션은 넣지 않는다. */
   const noteMcpSession = async (participant: ParticipantId) => {
     if (aiConnection.at || !(await isAi(participant).catch(() => false)) || aiConnection.at) return;
@@ -429,9 +469,12 @@ export function startCoreServer(opts: {
     const manager = opts.pluginManager;
     if (!manager) return json(res, 404, { error: 'This core does not use the plugin window' });
     if (url.pathname === '/api/plugins' && req.method === 'GET') {
-      // 사람의 화면에는 등록 사이트의 알림(원문의 까닭)을 함께 싣는다(036 18절). AI 키에는 싣지 않는다
+      // 사람의 화면에는 등록 사이트의 알림(원문의 까닭)을 함께 싣는다(036 18절). AI 키에는 싣지 않는다.
+      // canInstall 은 이 컴퓨터의 참여자인가다. 원격 화면은 [설치] 와 알림의 답을 숨기고 목록, 소개, 설명서, 찾기만 쓴다(draft_participant_cursor.md 2.3절)
       const human = !(await isAi(participant));
-      return json(res, 200, { ...(await manager.overview(engine)), ...(human ? { advisories: (opts.advisories?.list() ?? []).map(advisoryView) } : {}) });
+      const local = localCaller(req, participant);
+      const advisories = (opts.advisories?.list() ?? []).map(advisoryView).map((a) => (local ? a : remoteAdvisory(a)));
+      return json(res, 200, { ...(await manager.overview(engine)), canInstall: local, ...(human ? { advisories } : {}) });
     }
     if (url.pathname === '/api/plugins/search' && req.method === 'GET') return json(res, 200, await manager.search(url.searchParams.get('q') ?? ''));
     // 올린 계정이 사이트에 쓴 소개와 링크(publisher.ts). 사람이 [소개] 를 열 때만 읽는다. AI 에게는 건네지 않는다
@@ -442,6 +485,8 @@ export function startCoreServer(opts: {
       return json(res, 200, { ok: true, publisher: await manager.publisher(engine, id) });
     }
     if (req.method !== 'POST') return json(res, 404, { error: 'not found' });
+    // 설치, 맞추기, 지우기는 이 컴퓨터의 참여자만 한다(draft_participant_cursor.md 2.3절). 플러그인 코드는 코어 안과 모두의 브라우저에서 돈다
+    if (!localCaller(req, participant)) return localOnly(res);
     if (await isAi(participant)) return json(res, 403, { error: 'The person installs and removes plugins on the screen' });
     const b = (await body(req)) as { id?: unknown; version?: unknown; state?: unknown; confirm?: unknown };
     const wanted = () => {
@@ -472,10 +517,15 @@ export function startCoreServer(opts: {
     const advisories = opts.advisories;
     if (url.pathname === '/api/plugins/advisories' && req.method === 'GET') {
       advisories?.reload();
-      return json(res, 200, { ok: true, registry: advisories?.registry ?? null, fetchedAt: advisories?.fetchedAt ?? null, advisories: (advisories?.list() ?? []).map(advisoryView) });
+      // 원격 화면에는 묻는 것을 빼고 싣는다. 답은 이 컴퓨터의 참여자만 한다(draft_participant_cursor.md 2.3절)
+      const local = localCaller(req, participant);
+      const list = (advisories?.list() ?? []).map(advisoryView).map((a) => (local ? a : remoteAdvisory(a)));
+      return json(res, 200, { ok: true, registry: advisories?.registry ?? null, fetchedAt: advisories?.fetchedAt ?? null, advisories: list });
     }
     if (url.pathname === '/api/plugins/advisories/keep') {
       if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
+      // [계속 쓰기] 는 막은 플러그인 코드를 다시 돌게 하므로 설치와 같이 이 컴퓨터의 참여자만 한다(draft_participant_cursor.md 2.3절)
+      if (!localCaller(req, participant)) return localOnly(res);
       if (!advisories) return json(res, 404, { error: 'This core does not use notices from the registry site' });
       const b = (await body(req)) as { id?: unknown; serial?: unknown };
       return json(res, 200, { ok: true, advisory: advisoryView(advisories.keep(b.id, b.serial)) });
@@ -594,13 +644,16 @@ export function startCoreServer(opts: {
    */
   const handleStorages = async (req: http.IncomingMessage, res: http.ServerResponse, url: URL, participant: ParticipantId) => {
     const human = !(await isAi(participant));
+    const local = localCaller(req, participant);
     if (url.pathname === '/api/storages' && req.method === 'GET') {
       const views = await storageViews();
-      // AI 키에는 폴더의 전체 경로와 서버 DB 의 로그인을 싣지 않는다(032 2.4절 8번, 45.2절 5번)
-      return json(res, 200, { ok: true, storages: human ? views : views.map(({ folder: _folder, login: _login, ...v }) => v), canAdd: opts.storages !== undefined });
+      // AI 키에는 폴더의 전체 경로와 서버 DB 의 로그인을 싣지 않는다(032 2.4절 8번, 45.2절 5번). 원격 참여자에게도 싣지 않는다(draft_participant_cursor.md 2.3절)
+      return json(res, 200, { ok: true, storages: human && local ? views : views.map(({ folder: _folder, login: _login, ...v }) => v), canAdd: opts.storages !== undefined && local });
     }
     const docs = /^\/api\/storages\/([^/]+)\/documents$/.exec(url.pathname);
     if (docs && req.method === 'GET') return json(res, 200, { ok: true, documents: await starts.documentsIn(decodeURIComponent(docs[1])) });
+    // 나머지(저장소 더하기, 바꾸기, 빼기, 시험, 폴더 열기, 저장소 사이 옮기기인 내보내기와 가져오기, 이 컴퓨터의 폴더 목록)는 이 컴퓨터의 참여자만 한다
+    if (!local) return localOnly(res);
     if (!human) return json(res, 403, { error: 'The person chooses storages and folders on the screen' });
     const transfer = /^\/api\/storages\/([^/]+)\/(export|import)$/.exec(url.pathname);
     if (transfer) return handleTransfer(req, res, url, decodeURIComponent(transfer[1]), transfer[2] as 'export' | 'import');
@@ -652,7 +705,7 @@ export function startCoreServer(opts: {
    */
   const handleStarts = async (req: http.IncomingMessage, res: http.ServerResponse, url: URL, participant: ParticipantId) => {
     if (url.pathname === '/api/starts/current' && req.method === 'GET') {
-      return json(res, 200, { ok: true, start: starts.current(), plugins: engine.availablePlugins().map((p) => ({ package: p.package, title: p.title, version: p.version })) });
+      return json(res, 200, { ok: true, start: startFor(starts.current(), localCaller(req, participant)), plugins: engine.availablePlugins().map((p) => ({ package: p.package, title: p.title, version: p.version })) });
     }
     if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
     if (await isAi(participant)) return json(res, 403, { error: 'The person chooses the storage and the work name in the dialog on the screen' });
@@ -661,16 +714,18 @@ export function startCoreServer(opts: {
       if (v !== undefined && typeof v !== 'string') throw new AicError('INVALID_INPUT', `${what} is text`);
       return v as string | undefined;
     };
-    if (url.pathname === '/api/starts') return json(res, 200, { ok: true, start: await starts.open({ participant, tool: { name: 'host' } }, { title: opt(b.title, 'title') ?? '', fromScreen: true }) });
+    // 새 작업은 원격 참여자도 연다(draft_participant_cursor.md 2.3절 3번). 작업 폴더가 꼭 있어야 하는 작업이면 코어가 정한 이 컴퓨터의 폴더는 원격에게 싣지 않는다
+    const local = localCaller(req, participant);
+    if (url.pathname === '/api/starts') return json(res, 200, { ok: true, start: startFor(await starts.open({ participant, tool: { name: 'host' } }, { title: opt(b.title, 'title') ?? '', fromScreen: true }), local) });
     const m = /^\/api\/starts\/([^/]+)\/(choose|cancel)$/.exec(url.pathname);
     if (!m) return json(res, 404, { error: 'not found' });
     const id = decodeURIComponent(m[1]);
-    if (m[2] === 'cancel') return json(res, 200, { ok: true, start: starts.cancel(id) });
+    if (m[2] === 'cancel') return json(res, 200, { ok: true, start: startFor(starts.cancel(id), local) });
     const plugin = opt(b.plugin, 'plugin');
     const document = opt(b.document, 'document');
     return json(res, 200, {
       ok: true,
-      start: await starts.choose(id, { storage: opt(b.storage, 'storage'), title: opt(b.title, 'title'), ...(document !== undefined ? { document } : {}), ...(plugin ? { plugin } : {}) }),
+      start: startFor(await starts.choose(id, { storage: opt(b.storage, 'storage'), title: opt(b.title, 'title'), ...(document !== undefined ? { document } : {}), ...(plugin ? { plugin } : {}) }), local),
     });
   };
 
@@ -681,6 +736,7 @@ export function startCoreServer(opts: {
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
     res.write(': connected\n\n');
     globalListeners.add(res);
+    keepStream(participant, res);
     if (human) screens.add(res);
     req.on('close', () => {
       globalListeners.delete(res);
@@ -694,22 +750,24 @@ export function startCoreServer(opts: {
    * 인스턴스의 플러그인이고, 마지막으로 고친 때가 같으면 다시 읽지 않는다. 폴더 경로와 키는 싣지 않는다.
    */
   const kindCache = new Map<string, { changedAt: string | null; plugin: string | null }>();
-  const readHome = async (participant: ParticipantId) => {
+  const readHome = async (participant: ParticipantId, local: boolean) => {
     // 사람의 화면에는 SQLite 저장소의 폴더 경로를 싣는다. 작업물이 이 컴퓨터의 어디에 있는지 사람이 알아야 하기 때문이다(032 35.5절).
-    // AI 키에는 싣지 않는다(032 2.4절 8번)
+    // AI 키와 원격 참여자에게는 싣지 않는다(032 2.4절 8번, draft_participant_cursor.md 2.3절)
     const human = !(await isAi(participant).catch(() => true));
-    const storages = (await storageViews()).map((v) => ({ name: v.name, kind: v.kind, isDefault: v.isDefault, open: v.open, ...(human ? { folder: v.folder } : {}) }));
+    const storages = (await storageViews()).map((v) => ({ name: v.name, kind: v.kind, isDefault: v.isDefault, open: v.open, ...(human && local ? { folder: v.folder } : {}) }));
     const documents: Array<{ id: string; title: string; storage: string; createdAt: string; changedAt: string | null; plugin: string | null; importedAt?: string; archiveOf?: string }> = [];
     for (const s of storages) {
       if (!s.open) continue;
       for (const d of await starts.places.documentsIn(s.name).catch(() => [])) {
         let kind = kindCache.get(d.id);
         if (!kind || kind.changedAt !== d.changedAt) {
+          // 원격 참여자는 처음 보는 작업에 갈래가 없다(032 47절 8번 가). 읽지 못한 종류는 기억하지 않고 다음에 다시 읽는다
+          await engine.joinWork(d.id, participant).catch(() => undefined);
           const r = await reads.readInstances({ documentId: d.id, participant, tool: { name: 'host' } }).catch(() => null);
           const editing = r?.editing as { package?: string } | null | undefined;
           const first = r?.instances[0] as { package?: string } | undefined;
           kind = { changedAt: d.changedAt, plugin: editing?.package ?? first?.package ?? null };
-          kindCache.set(d.id, kind);
+          if (r) kindCache.set(d.id, kind);
         }
         // 파일에서 가져온 작업은 줄에 작은 표시를 단다(가져온 때)
         // 보관 작업은 원래 작업 아래에 접혀 나온다(032 43.3절 3번). 화면이 archiveOf 로 묶는다
@@ -737,12 +795,15 @@ export function startCoreServer(opts: {
       plugins: kinds,
       storages,
       ai: { since: aiConnection.since, connectedAt: aiConnection.at },
+      // 이 컴퓨터의 참여자인가(draft_participant_cursor.md 2.3절). false 면 화면이 이 컴퓨터의 경로, 폴더, 저장소, 플러그인 설치에 닿는 버튼과 칸을
+      // 숨긴다. 숨기는 것은 보호가 아니고, 같은 요청은 코어가 local_only 로 거절한다. 작업 폴더와 폴더 열기, 코어 끄기도 원격에게는 없다고 알린다
+      local,
       features: {
         workExport: true,
-        stop: opts.requestStop !== undefined,
-        openFolder: opts.openFolder !== undefined,
-        workFolder: engine.workFolders !== null,
-        pickFolder: opts.pickFolder !== undefined,
+        stop: opts.requestStop !== undefined && local,
+        openFolder: opts.openFolder !== undefined && local,
+        workFolder: engine.workFolders !== null && local,
+        pickFolder: opts.pickFolder !== undefined && local,
       },
     };
   };
@@ -920,7 +981,8 @@ export function startCoreServer(opts: {
       return notFound(e);
     });
     if (content instanceof AicError) {
-      return json(res, content.reason === 'secret_file' ? 403 : 409, { ok: false, error: content.code, reason: content.reason, summary: content.message, ...(content.details !== undefined ? { details: content.details } : {}) });
+      const e = localCaller(req, participant) ? content : (forRemote(content) as AicError);
+      return json(res, e.reason === 'secret_file' ? 403 : 409, { ok: false, error: e.code, reason: e.reason, summary: e.message, ...(e.details !== undefined ? { details: e.details } : {}) });
     }
     if (!content) return json(res, 404, { error: 'not found' });
     const r = content.row;
@@ -944,7 +1006,57 @@ export function startCoreServer(opts: {
     return undefined;
   };
 
+  /**
+   * 키를 거둔 참여자의 연결을 끊는다(032 47절 4번). 알림 연결을 닫고 MCP 세션을 닫는다. 닫힌 세션의 대화가 쥔 커서는 빈 상태가 된다.
+   * 거둔 키의 다음 요청은 키 확인에서 거절되므로(Auth.identify 는 요청마다 읽는다) 이것은 열려 있던 연결만 다룬다.
+   */
+  const cutConnections = async (id: ParticipantId) => {
+    for (const r of streams.get(id) ?? []) r.end();
+    streams.delete(id);
+    for (const s of [...sessions.values()]) if (s.participant === id) await s.transport.close().catch(() => undefined);
+  };
+  /**
+   * 참여자 화면(032 47절 4번). 목록, 더하기({ kind, name }), 새 키(/<id>/key), 빼기(/<id>/remove)다. 이 컴퓨터의 사람(human-1)이 이 컴퓨터에서
+   * 보낸 요청만 받는다(participantsRefusal). 키는 더하기와 새 키의 응답에 한 번만 싣고 파일과 기록에 쓰지 않는다. 저장하는 것은 해시뿐이다.
+   */
+  const handleParticipants = async (req: http.IncomingMessage, res: http.ServerResponse, url: URL, participant: ParticipantId) => {
+    // 원격 참여자(원격 키, 다른 컴퓨터의 연결)는 local_only 다(draft_participant_cursor.md 2.3절). 이 컴퓨터의 AI 키와 다른 Host 는 아래에서 거절한다
+    if (!localCaller(req, participant)) return localOnly(res);
+    const refused = participantsRefusal(participant, req.socket.remoteAddress, { origin: req.headers.origin, host: req.headers.host }, port);
+    if (refused) return json(res, 403, { error: refused });
+    if (url.pathname === '/api/participants' && req.method === 'GET') return json(res, 200, { ok: true, participants: participants.list() });
+    if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
+    const viewOf = (id: ParticipantId) => participants.list().find((p) => p.id === id) ?? null;
+    try {
+      if (url.pathname === '/api/participants') {
+        const b = (await body(req)) as { kind?: unknown; name?: unknown };
+        const added = await participants.add(b.kind, b.name);
+        return json(res, 200, { ok: true, participant: added.participant, key: added.key });
+      }
+      const one = /^\/api\/participants\/([^/]+)\/(key|remove)$/.exec(url.pathname);
+      if (!one) return json(res, 404, { error: 'not found' });
+      const id = decodeURIComponent(one[1]);
+      if (one[2] === 'key') {
+        const key = await participants.newKey(id);
+        // 옛 키로 연 연결은 끊는다. 같은 참여자라 쥔 커서는 그대로이고, 새 키로 15초 안에 화면을 다시 열면 놓이지 않는다
+        await cutConnections(id);
+        return json(res, 200, { ok: true, participant: viewOf(id), key });
+      }
+      await participants.remove(id);
+      // 화면(알림 연결)을 닫으면 붙어 있는 표시가 지워지고, 그 사람이 쥔 커서는 15초 뒤 빈 상태가 된다(draft_participant_cursor.md 3.5절).
+      // 그 참여자의 요청과 대화 기록은 곧바로 지우고, AI 가 쥔 커서는 세션이 닫힌 것처럼 곧바로 빈 상태가 된다
+      await cutConnections(id);
+      engine.presence.dropParticipant(id);
+      engine.cursors.dropParticipant(id);
+      return json(res, 200, { ok: true, participant: viewOf(id) });
+    } catch (e) {
+      if (e instanceof ParticipantError) return json(res, 200, { ok: false, error: e.code, summary: e.message });
+      throw e;
+    }
+  };
+
   const handleApi = async (req: http.IncomingMessage, res: http.ServerResponse, url: URL, participant: ParticipantId) => {
+    if (url.pathname === '/api/participants' || url.pathname.startsWith('/api/participants/')) return handleParticipants(req, res, url, participant);
     if (url.pathname === '/api/capabilities') {
       // 작업과 인스턴스를 주면 그 화면이 쓸 수 있는 개념 화면 선택과 출력 형식을 더한다(032 30절)
       // 플러그인 화면이 따를 수 있게 호스트 화면의 언어를 함께 싣는다(rawdev 2026-11-25 "넣기")
@@ -954,7 +1066,11 @@ export function startCoreServer(opts: {
       const cctx: RequestContext = { documentId: doc, participant, tool: { name: 'host' } };
       return json(res, 200, { ...CAPABILITIES, ...(await concepts.capabilities(cctx, url.searchParams.get('instance'))), language });
     }
-    if (url.pathname === '/api/whoami') return json(res, 200, await engine.storage.participant(participant));
+    // local 은 이 컴퓨터의 참여자인가다(draft_participant_cursor.md 2.3절). 화면은 /api/home 의 같은 값으로 버튼을 숨긴다
+    if (url.pathname === '/api/whoami') {
+      const row = await engine.storage.participant(participant);
+      return json(res, 200, row ? { ...row, local: localCaller(req, participant) } : row);
+    }
     // 화면의 언어(settings.json). 읽기는 키가 있으면 되고, 바꾸기는 사람 키로만 받는다. 바꾸면 열린 화면들에 settings 알림을 보낸다
     if (url.pathname === '/api/settings' && req.method === 'GET') {
       const { language, chosen } = languages.current();
@@ -971,6 +1087,8 @@ export function startCoreServer(opts: {
     }
     // "AI 에게 처음 할 말" 칸(032 25.1절). 사람의 화면만 읽는다. 키는 싣지 않는다(watch 와 setup 명령은 키를 데이터 폴더에서 읽는다)
     if (url.pathname === '/api/start-guide' && req.method === 'GET') {
+      // 이 컴퓨터에서 AI 를 붙이는 명령(이 컴퓨터의 경로가 든다)이라 원격 참여자에게는 주지 않는다(draft_participant_cursor.md 2.3절)
+      if (!localCaller(req, participant)) return localOnly(res);
       if (await isAi(participant)) return json(res, 403, { error: 'Only the person\'s screen reads the first words to the AI' });
       return json(res, 200, { ok: true, ...startGuideView({ connection: aiConnection, port, watchCommand: opts.watchCommand, setupCommand: opts.setupCommand }) });
     }
@@ -995,11 +1113,13 @@ export function startCoreServer(opts: {
     if (url.pathname === '/api/storages' || url.pathname.startsWith('/api/storages/') || url.pathname === '/api/folders') return handleStorages(req, res, url, participant);
     if (url.pathname === '/api/starts' || url.pathname.startsWith('/api/starts/')) return handleStarts(req, res, url, participant);
     if (url.pathname === '/api/events' && req.method === 'GET') return handleGlobalEvents(req, res, participant);
-    if (url.pathname === '/api/home' && req.method === 'GET') return json(res, 200, await readHome(participant));
+    if (url.pathname === '/api/home' && req.method === 'GET') return json(res, 200, await readHome(participant, localCaller(req, participant)));
     // AI 의 팁(rawdev 2026-11-26). 화면의 팁 줄이 읽는다. 최근 것이 앞이다. AI 가 적은 것이라 AI 키로 읽어도 된다
     if (url.pathname === '/api/tips' && req.method === 'GET') return json(res, 200, { ok: true, tips: tips.view() });
     if (url.pathname === '/api/codex-server') {
       if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
+      // 이 컴퓨터에 프로세스를 켜는 일이다(draft_participant_cursor.md 2.3절)
+      if (!localCaller(req, participant)) return localOnly(res);
       if (await isAi(participant)) return json(res, 403, { error: 'Human key required' });
       if (!opts.ensureCodexServer) return json(res, 404, { error: 'This core does not manage a Codex shared server' });
       return json(res, 200, { ok: true, ...await opts.ensureCodexServer() });
@@ -1007,6 +1127,8 @@ export function startCoreServer(opts: {
     // 코어 끄기(aic stop). 사람 키로만 받는다. 답한 뒤 켠 쪽이 저장소를 닫고 끝낸다
     if (url.pathname === '/api/stop') {
       if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
+      // 이 컴퓨터의 코어를 끄는 일이다(draft_participant_cursor.md 2.3절)
+      if (!localCaller(req, participant)) return localOnly(res);
       if (await isAi(participant)) return json(res, 403, { error: 'The person stops the core' });
       if (!opts.requestStop) return json(res, 404, { error: 'This core does not stop on request' });
       json(res, 200, { ok: true });
@@ -1017,6 +1139,8 @@ export function startCoreServer(opts: {
     // 때까지(요청마다 2초 안팎) 기다린다. 알리기만 하고
     // 설치하는 주소는 두지 않는다. 플러그인 이름은 화면이 보이도록 붙인다
     if (url.pathname === '/api/updates' && req.method === 'GET') {
+      // 이 컴퓨터에 설치한 코어와 플러그인의 업데이트 알림이다. 업데이트는 이 컴퓨터의 사람이 하므로 원격에게는 주지 않는다(draft_participant_cursor.md 2.3절)
+      if (!localCaller(req, participant)) return localOnly(res);
       if (await isAi(participant)) return json(res, 403, { error: 'Only the person\'s screen reads update notices' });
       if (!opts.updates) return json(res, 200, { ok: true, off: true, checkedAt: null, package: null, plugins: [] });
       const { errors: _errors, ...r } = await opts.updates.view();
@@ -1027,6 +1151,8 @@ export function startCoreServer(opts: {
     // 켜고 끈다. 사람은 화면에서 다음 보고의 JSON 을 본 뒤 [보내기] 를 눌러 켠다. AIC_NO_STATS 로 꺼 두었으면 켜지 않는다.
     // POST { prompt: "later" | "never" } 는 처음 화면의 안내를 닫는다. 켜지는 않는다
     if (url.pathname === '/api/usage-stats') {
+      // 이 컴퓨터의 설정 파일과 그 경로를 다룬다(draft_participant_cursor.md 2.3절)
+      if (!localCaller(req, participant)) return localOnly(res);
       if (await isAi(participant)) return json(res, 403, { error: 'Only the person turns usage stats on or off, on the screen' });
       if (!opts.usage) return json(res, 404, { error: 'This core does not keep usage stats' });
       if (req.method === 'GET') return json(res, 200, { ok: true, ...opts.usage.view() });
@@ -1054,6 +1180,8 @@ export function startCoreServer(opts: {
     // 이 코어의 프로세스 번호(aic stop, aic status). 사람 키로만 읽는다. run.json 이 낡아 다른 프로세스의 번호를 적고 있으면 aic stop 이
     // 그 번호로 신호를 보내지 않도록 견준다(2026-11-30, 며칠 지난 run.json 의 번호로 신호를 보낸 일)
     if (url.pathname === '/api/process' && req.method === 'GET') {
+      // 이 컴퓨터의 aic 명령이 읽는다(draft_participant_cursor.md 2.3절)
+      if (!localCaller(req, participant)) return localOnly(res);
       if (await isAi(participant)) return json(res, 403, { error: 'The person reads the core\'s process number with the aic command' });
       return json(res, 200, { ok: true, pid: process.pid });
     }
@@ -1064,7 +1192,9 @@ export function startCoreServer(opts: {
     }
     if ((url.pathname === '/api/waiting' || url.pathname === '/api/watch-waiting') && req.method === 'GET') {
       // aic watch 가 작업을 고르지 못했을 때 읽는다(032 2.4절 5번). 요청한 참여자가 연 시작할 작업의 결과는 한 번만 싣는다.
-      return json(res, 200, { ok: true, start: starts.outcomeFor(participant, url.pathname === '/api/waiting'), waiting: starts.waitingFor(participant) });
+      // 작업 폴더(이 컴퓨터의 경로)는 원격 참여자에게 싣지 않는다(draft_participant_cursor.md 2.3절)
+      const local = localCaller(req, participant);
+      return json(res, 200, { ok: true, start: startFor(starts.outcomeFor(participant, url.pathname === '/api/waiting'), local), waiting: startFor(starts.waitingFor(participant), local) });
     }
     if (url.pathname === '/api/documents' && req.method === 'GET') return json(res, 200, await engine.storage.listDocuments());
     if (url.pathname === '/api/documents' && req.method === 'POST') {
@@ -1082,6 +1212,9 @@ export function startCoreServer(opts: {
       if (same.length > 0) throw new AicError('INVALID_INPUT', `Storage ${storage} already has a work named "${title}"`, 'duplicate_title', undefined, { documents: same });
       return json(res, 200, await engine.createDocument({ participant, tool: { name: 'host' } }, { title: b.title, ...(b.plugin !== undefined ? { plugin: b.plugin } : {}), storage }));
     }
+    // 원격 참여자가 이 작업에 처음 요청하면 공통의 끝에서 갈래를 만든다(032 47절 8번 가). 기본 참여자와 없는 작업은 아무것도 하지 않는다
+    const work = /^\/api\/documents\/([^/]+)\//.exec(url.pathname);
+    if (work) await engine.joinWork(decodeURIComponent(work[1]), participant);
     // 외부 연결 기본 화면과 메모의 그림(032 10.3절). 읽기는 옮기기가 아니므로 편집 인스턴스가 아니어도 된다.
     const r = /^\/api\/documents\/([^/]+)\/(link|blobs)\/([^/]+)$/.exec(url.pathname);
     if (r && req.method === 'GET') {
@@ -1168,6 +1301,8 @@ export function startCoreServer(opts: {
     //   처음 파일을 쓸 때처럼 만들고, 코어가 AI 를 위해 이미 정한 기본 폴더면 그대로 쓴다
     const fo = /^\/api\/documents\/([^/]+)\/folder(?:\/(resolve|export-files|open|save|pick|default))?$/.exec(url.pathname);
     if (fo) {
+      // 작업 폴더는 이 컴퓨터의 폴더라 이 컴퓨터의 참여자만 보고 다룬다(draft_participant_cursor.md 2.3절). 원격 화면의 downloadFile 은 브라우저로 내려받는다
+      if (!localCaller(req, participant)) return localOnly(res);
       if (await isAi(participant)) return json(res, 403, { error: 'The person handles the work folder on the screen or with aic folder. The AI sets it with set_work_folder only when the person asks' });
       const fctx: RequestContext = { documentId: decodeURIComponent(fo[1]), participant, tool: { name: 'host' } };
       if (!fo[2]) {
@@ -1236,7 +1371,9 @@ export function startCoreServer(opts: {
       }
       if (cs[2] === 'outputs' && req.method === 'POST' && !id) {
         const b = (await body(req)) as SaveOutputInput & { instance?: string };
-        return json(res, 200, await concepts.saveOutput(cctx, typeof b.instance === 'string' ? b.instance : null, b));
+        const saved = await concepts.saveOutput(cctx, typeof b.instance === 'string' ? b.instance : null, b);
+        // 10MB 를 넘어 작업 폴더에 쓰려다 폴더가 없으면 그 거절에 이 컴퓨터의 경로가 든다. 원격 참여자에게는 뺀다(draft_participant_cursor.md 2.3절)
+        return json(res, 200, localCaller(req, participant) ? saved : withoutFolderPath(saved));
       }
       if (cs[2] === 'outputs' && req.method === 'GET' && !id) return json(res, 200, { ok: true, outputs: await concepts.listOutputs(cctx) });
       if (cs[2] === 'outputs' && req.method === 'GET' && id && cs[4] === 'file') {
@@ -1281,7 +1418,8 @@ export function startCoreServer(opts: {
     }
     const m = /^\/api\/documents\/([^/]+)\/(screen|concept|memos|changes|operations|restore|undo|redo|undo-state|history|events|instances|instance-title|instance-active|groups|archive|link-option|external|relay|relays|relay-log|link-lights|switch|cursor|waiting|watch-waiting|activity)$/.exec(url.pathname);
     if (!m) return json(res, 404, { error: 'not found' });
-    const ctx: RequestContext = { documentId: decodeURIComponent(m[1]), participant, tool: { name: 'host' } };
+    // 원격 참여자의 요청이면 local 을 false 로 둔다. 읽기의 답에 이 컴퓨터의 경로를 싣지 않는다(read_changes 의 작업 폴더 알림, draft_participant_cursor.md 2.3절)
+    const ctx: RequestContext = { documentId: decodeURIComponent(m[1]), participant, tool: { name: 'host' }, ...(localCaller(req, participant) ? {} : { local: false }) };
     switch (m[2]) {
       case 'screen': {
         // 주 화면은 편집 인스턴스의 화면이다(032 10.1절). instance 를 주면 그 인스턴스의 화면 주소를 돌려준다.
@@ -1289,7 +1427,11 @@ export function startCoreServer(opts: {
         // 알림으로 막은 플러그인(036 18절)의 화면은 올리지 않는다. ui 대신 blocked 를 주고, 화면은 그 자리에 경고를 보인다. 원문의 까닭은
         // 사람 키에만 싣는다
         const blocked = s.kind === 'link' ? null : blockedView(s.package);
-        if (blocked) return json(res, 200, { ok: true, ...s, blocked: (await isAi(participant)) ? { id: blocked.id, title: blocked.title, blocked: true } : blocked });
+        // 원격 화면에는 답할 것을 빼고 싣는다(draft_participant_cursor.md 2.3절). 막았다는 것만 보인다
+        if (blocked) {
+          const shown = (await isAi(participant)) ? { id: blocked.id, title: blocked.title, blocked: true } : ctx.local === false ? remoteAdvisory(blocked) : blocked;
+          return json(res, 200, { ok: true, ...s, blocked: shown });
+        }
         // 사용 보고(registry.md 6절). 사람의 화면이 플러그인 화면을 올리는 때가 이 읽기다(작업을 열 때, 편집 인스턴스를 옮길 때, [보기]). 켜져 있으면
         // 그 플러그인 버전의 그날 연 횟수를 하나 더한다. 외부 연결 화면과 막은 화면은 플러그인 화면을 올리지 않으므로 넣지 않는다
         if (s.kind !== 'link' && opts.usage?.isOn() && !(await isAi(participant))) opts.usage.opened(plugins.get(s.package));
@@ -1377,9 +1519,15 @@ export function startCoreServer(opts: {
         // POST { action: 'call', instance, name, call, input } 는 화면의 relayCall 이다. 호스트가 요청을 끊으면(화면이 닫힘) 코어가 호출을 취소한다.
         // POST { action: 'approve', instance, name, digest, tools? } 는 사람이 확인 창에서 [연결] 을 누른 것이다.
         // POST { action: 'disconnect', connection } 는 화면 표시의 [끊기] 다.
-        if (req.method === 'GET') return json(res, 200, await relays.view(ctx, { instance: url.searchParams.get('instance'), name: url.searchParams.get('name') }));
+        // 확인 창(이 컴퓨터에서 실행할 명령을 보인다)과 [연결] 은 이 컴퓨터의 참여자만 한다. 이 컴퓨터에서 프로그램을 돌리게 허락하는 일이기 때문이다
+        // (draft_participant_cursor.md 2.3절). 이미 허락한 중개기의 호출과 [끊기] 는 플러그인 화면의 일이라 원격에게도 둔다
+        if (req.method === 'GET') {
+          if (ctx.local === false) return localOnly(res);
+          return json(res, 200, await relays.view(ctx, { instance: url.searchParams.get('instance'), name: url.searchParams.get('name') }));
+        }
         if (req.method !== 'POST') return json(res, 405, { error: 'GET or POST' });
         const b = (await body(req)) as { action?: unknown; instance?: unknown; name?: unknown; call?: unknown; input?: unknown; digest?: unknown; tools?: unknown; connection?: unknown };
+        if (b.action === 'approve' && ctx.local === false) return localOnly(res);
         if (b.action === 'call') {
           const gone = new AbortController();
           res.on('close', () => {
@@ -1409,11 +1557,15 @@ export function startCoreServer(opts: {
         return json(res, 200, await switches.act(ctx, { requestId, base: b.base as string, proposal: b.proposal as string, action: b.action as SwitchAction }));
       }
       case 'cursor': {
-        // 사람이 커서를 도로 가져온다(032 33절). { action: 'take' } 뿐이고 사람 키로만 받는다(코어가 본다). 저장하지 않는 상태라 기준이 없다.
+        // 화면의 커서 버튼(032 33절, 47절). take 는 [Force take back], edit 는 [Edit], done 은 [Done], allow 와 decline 은 쥔 사람의 답이고
+        // { request } 로 요청을 고른다. cancel 은 자기 요청을 거둔다. 사람 키로만 받는다(코어가 본다). 저장하지 않는 상태라 기준이 없다.
         if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
-        const b = (await body(req)) as { action?: unknown };
-        if (b.action !== 'take') throw new AicError('INVALID_INPUT', 'action is take');
-        return json(res, 200, await engine.takeCursorBack(ctx));
+        const b = (await body(req)) as { action?: unknown; request?: unknown };
+        if (b.action === 'take') return json(res, 200, await engine.takeCursorBack(ctx));
+        if (b.action === 'edit' || b.action === 'done' || b.action === 'allow' || b.action === 'decline' || b.action === 'cancel') {
+          return json(res, 200, await engine.cursorAction(ctx, { action: b.action, ...(typeof b.request === 'string' ? { request: b.request } : {}) }));
+        }
+        throw new AicError('INVALID_INPUT', 'action is take, edit, done, allow, decline or cancel');
       }
       case 'memos': {
         // 메모함은 플러그인 없이 읽는다(029 4.1절). ids 를 주면 그 메모들을, 주지 않으면 메모함 전체를 돌려준다.
@@ -1431,7 +1583,7 @@ export function startCoreServer(opts: {
           const { selection: sel, ...waiting } = await generations.readWatch(ctx);
           const fresh = sel && sel.id !== activity.seenSelection(ctx.documentId, ctx.participant) && sel.at >= activity.startedAt ? sel : null;
           // 요청한 참여자가 연 시작할 작업의 결과(032 2.4절 5번). 한 번만 싣는다.
-          return json(res, 200, { ok: true, ...waiting, selection: fresh, start: starts.outcomeFor(ctx.participant, m[2] === 'waiting') });
+          return json(res, 200, { ok: true, ...waiting, selection: fresh, start: startFor(starts.outcomeFor(ctx.participant, m[2] === 'waiting'), ctx.local !== false) });
         }
       case 'activity': {
         // 화면의 기다림 상자(032 22절 4번). 이 작업의 AI 참여자마다 메모리의 활동을 붙인다.
@@ -1474,12 +1626,18 @@ export function startCoreServer(opts: {
         listeners.set(ctx.documentId, set);
         set.add(res);
         req.on('close', () => set.delete(res));
-        // 사람 키의 연결은 그 작업의 사람 화면이 열려 있다는 표시다. 중개기는 이 동안에만 부른다(relay.md 5절 2번)
+        keepStream(participant, res);
+        // 사람 키의 연결은 그 작업의 사람 화면이 열려 있다는 표시다. 중개기는 이 동안에만 부른다(relay.md 5절 2번).
+        // 그 사람이 작업에 붙어 있다는 표시이기도 하다(032 47절). 한 사람의 화면이 여럿이어도 하나이고, 처음 열고 마지막을 닫을 때 presence 알림이 간다
         if (!ai) {
           const open = personScreens.get(ctx.documentId) ?? new Set();
           personScreens.set(ctx.documentId, open);
           open.add(res);
-          res.on('close', () => open.delete(res));
+          const detach = engine.presence.attach(ctx.documentId, participant);
+          res.on('close', () => {
+            open.delete(res);
+            detach();
+          });
         }
         if (ai) {
           activity.open(ctx.documentId, participant);
@@ -1544,7 +1702,11 @@ export function startCoreServer(opts: {
     const participant = await auth.identifyHeader(req.headers.authorization);
     if (!participant) return json(res, 401, { error: 'An access key is required' });
     if (url.pathname === '/mcp') return handleMcp(req, res, participant);
-    return handleApi(req, res, url, participant);
+    // 원격 참여자에게 가는 거절에는 이 컴퓨터의 폴더 경로를 싣지 않는다(draft_participant_cursor.md 2.3절)
+    if (localCaller(req, participant)) return handleApi(req, res, url, participant);
+    return handleApi(req, res, url, participant).catch((e: unknown) => {
+      throw forRemote(e);
+    });
   };
 
   const server = http.createServer((req, res) => {
@@ -1582,7 +1744,8 @@ export function startCoreServer(opts: {
   });
   server.on('request', (req) => silent.delete(req.socket));
 
-  return new Promise((resolve, reject) => {
+  // 원격 참여자 목록을 읽은 뒤에 받는다. 참여자 화면의 목록과 뺀 참여자의 표시가 첫 요청부터 맞아야 한다
+  return participantsReady.then(() => new Promise<CoreServer>((resolve, reject) => {
     server.once('error', reject);
     const host = lan ? '0.0.0.0' : '127.0.0.1';
     server.listen(opts.port ?? 0, host, () => {
@@ -1608,5 +1771,5 @@ export function startCoreServer(opts: {
         },
       });
     });
-  });
+  }));
 }

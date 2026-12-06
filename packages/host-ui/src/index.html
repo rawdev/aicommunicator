@@ -95,6 +95,17 @@
   #band .ai-working::before { content: ''; flex: none; width: 8px; height: 8px; border-radius: 50%; background: currentColor; animation: ai-working 1.2s ease-in-out infinite; }
   @keyframes ai-working { 50% { opacity: 0.2; } }
   @media (prefers-reduced-motion: reduce) { #band .ai-working::before { animation: none; } }
+  /* 붙어 있는 참여자(032 47절). 이름의 첫 글자를 담은 동그라미이고, 커서를 쥔 쪽은 테두리가 굵으며, 쥔 AI 는 깜빡인다 */
+  .presence-marks { display: inline-flex; align-items: center; gap: 3px; }
+  .presence-mark { display: inline-flex; align-items: center; justify-content: center; flex: none; box-sizing: border-box; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line); background: var(--bg); color: var(--text); font-size: 12px; font-weight: 600; cursor: default; }
+  .presence-mark[data-kind="ai"] { color: var(--accent); }
+  .presence-mark[data-holding="true"] { border: 2px solid var(--accent); }
+  .presence-mark[data-kind="ai"][data-holding="true"] { animation: ai-working 1.2s ease-in-out infinite; }
+  @media (prefers-reduced-motion: reduce) { .presence-mark[data-holding="true"] { animation: none; } }
+  .cursor-btn { height: 28px; padding: 0 10px; }
+  .cursor-btn[data-cursor="done"] { border-color: var(--accent); color: var(--accent); }
+  #band .person-editing { font-weight: 700; overflow-wrap: anywhere; }
+  .participant-key { width: 100%; box-sizing: border-box; font-family: ui-monospace, monospace; }
   #band .btn { border-color: var(--memo-line); }
   #band .btn.primary { color: var(--panel); }
   /* 옮기기 띠가 AI 의 확인을 기다릴 때 띠 아래에 보이는 기다림 상자(032 22절 4번) */
@@ -553,6 +564,10 @@
     <button type="button" class="icon-btn" id="workFolderOpen" aria-haspopup="dialog" aria-label="작업 폴더" title="작업 폴더" hidden>
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h4l1.5 1.5H14v7H2z"/></svg>
     </button>
+    <!-- 붙어 있는 참여자와 커서 버튼(032 47절, rawdev 2026-12-06). 표시는 이 화면의 사람 말고 다른 사람이나 AI 가 붙어 있을 때만 보인다. 버튼은
+         커서가 비었거나 다른 쪽이 쥐면 [고치기], 이 사람이 쥐면 [완료] 다. 커서를 끈 코어에서는 둘 다 숨는다 -->
+    <span id="presenceMarks" class="presence-marks" role="group" aria-label="붙어 있는 참여자" hidden></span>
+    <button type="button" class="btn cursor-btn" id="cursorBtn" hidden></button>
     <!-- 외부 연결이 바깥 도구와 주고받는 표시(external-links.md 11절 6번, rawdev 2026-12-05). 연결마다 이름과 등 하나이고 자세한 것은 title 에 있다 -->
     <span id="linkLights" class="link-lights" role="group" aria-label="외부 연결 표시" hidden></span>
     <button type="button" class="icon-btn" id="watchState" hidden></button>

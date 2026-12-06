@@ -199,17 +199,61 @@ export interface EditingInfo {
  * since 는 지금 쥔 쪽이 쥔 때이고, 한 번도 넘어간 적이 없으면 null 이다. 코어의 메모리에만 있다.
  * 커서를 쥐는 것은 AI 대화(MCP 세션)이고(032 33절 12번), 그 대화가 MCP 로 왔으면 app, label, ip 가 붙는다. 옛 코어와 MCP 가 아닌 AI 요청에는
  * 없으므로 화면은 없을 때 "AI" 로 보인다.
+ * 사람도 참여자마다 커서를 쥔다(032 47절, rawdev 2026-12-06). 사람이 쥐면 holder 가 human 이고 participant 와 name 이 그 사람이다. 아무도
+ * 쥐지 않은 빈 상태는 holder 와 participant 가 null 이고, 처음은 빈 상태다. 커서를 끈 코어(AIC_CURSOR=off)와 옛 코어는 holder 가 human 이고
+ * participant 가 null 이다. 화면은 이 모양이면 [Edit] 을 보이지 않는다.
  */
 export interface CursorView {
-  holder: 'human' | 'ai';
+  holder: 'human' | 'ai' | null;
   participant: ParticipantId | null;
   since: string | null;
+  /** 쥔 사람의 보이는 이름. 사람이 쥐었을 때만 있다. AI 는 label 이다. */
+  name?: string;
+  /** 쥔 사람에게 온 요청(032 47절 6번). 온 차례다. 쥔 사람 자신이 읽을 때만 싣는다. */
+  requests?: CursorRequestView[];
+  /** 읽는 쪽이 쥔 사람에게 보내 놓고 답을 기다리는 요청. 요청한 쪽이 읽을 때만 싣는다. */
+  requested?: { id: string; at: string };
   /** 쥔 대화의 앱 이름(MCP initialize 의 clientInfo.name, 없으면 AI). 앱이 스스로 알리는 값이다. */
   app?: string;
   /** 쥔 대화의 보이는 이름 "<앱> (conversation <n>)". n 은 코어를 켠 뒤 그 앱의 연결을 처음 본 차례다. */
   label?: string;
   /** 쥔 대화의 IP. 이 컴퓨터(loopback)가 아닐 때만 있다. */
   ip?: string;
+}
+
+/**
+ * 사람이 쥔 커서에 온 요청 하나(032 47절 6번). AI 나 다른 사람이 쓰려 하면 거절하면서 접수한다. 한 쪽(사람은 참여자, AI 는 대화)에 하나다.
+ * id 로 수락하거나 거절한다. 주소와 키는 싣지 않는다.
+ */
+export interface CursorRequestView {
+  id: string;
+  participant: ParticipantId;
+  kind: 'human' | 'ai';
+  /** 요청한 참여자의 보이는 이름. */
+  name: string;
+  /** 요청한 AI 대화의 보이는 이름 "<앱> (conversation <n>)". MCP 연결일 때만 있다. */
+  label?: string;
+  at: string;
+}
+
+/**
+ * 작업에 붙어 있는 참여자 하나(032 47절). 사람은 그 사람의 키로 작업의 알림(SSE)을 받는 화면이 하나 이상 있으면 붙어 있다. AI 는 코어를 켠 뒤
+ * 그 작업에 요청을 보냈고 MCP 연결이 열려 있는 대화 하나가 한 줄이다. 커서를 쥔 쪽은 붙어 있지 않아도 넣는다. 코어의 메모리에만 있다.
+ * 주소와 키는 싣지 않는다.
+ */
+export interface PresenceView {
+  participant: ParticipantId;
+  kind: 'human' | 'ai';
+  /** 참여자의 보이는 이름. */
+  name: string;
+  /** AI 대화의 보이는 이름 "<앱> (conversation <n>)". MCP 연결일 때만 있다. */
+  label?: string;
+  /** 지금 커서를 쥐었는가. */
+  holding: boolean;
+  /** 읽는 쪽 자신인가. 사람은 같은 참여자, AI 는 같은 참여자의 같은 MCP 연결이다. */
+  self: boolean;
+  /** AI 대화가 doing 칸에 마지막으로 적은 한 줄과 그때. */
+  doing?: { text: string; at: string };
 }
 
 export type SwitchStatus = 'waiting_human' | 'waiting_ai' | 'needs_resolution' | 'committed' | 'declined' | 'replaced' | 'cancelled';

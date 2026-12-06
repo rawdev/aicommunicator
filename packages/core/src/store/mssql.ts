@@ -35,7 +35,9 @@ import {
   notePlugin,
   participant,
   participants,
+  keyedParticipants,
   revokeKey,
+  revokeKeysOf,
   selectRows,
   storagePlugins,
   tableRowCounts,
@@ -625,6 +627,14 @@ class MssqlStorage implements Storage {
 
   revokeKey(hash: string, at: string): Promise<void> {
     return this.inside.run(() => this.withTx(this.globalLock, (c) => revokeKey(c, hash, at)));
+  }
+
+  revokeKeysOf(participant: string, at: string): Promise<number> {
+    return this.inside.run(() => this.withTx(this.globalLock, (c) => revokeKeysOf(c, participant, at)));
+  }
+
+  keyedParticipants(): Promise<string[]> {
+    return this.read((c) => keyedParticipants(c));
   }
 
   storagePlugins(): Promise<StoragePluginRow[]> {

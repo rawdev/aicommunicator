@@ -461,6 +461,8 @@ test('호스트 화면: addFile 은 지금 보이는 화면(shownInstance)을 �
     shownInstance: p2,
     folderState: { doc, view: { uses: true } },
     aiHoldsCursor: () => false,
+    // addFile 은 AI 나 다른 사람이 커서를 쥐었는지 본다(032 47절). 예전에는 aiHoldsCursor 만 봤다
+    othersHoldCursor: () => false,
     confirmDialog: async (text: string) => {
       asked.push(text);
       return true;

@@ -27,8 +27,10 @@ import {
   notePlugin,
   participant,
   participants,
+  keyedParticipants,
   readMark,
   revokeKey,
+  revokeKeysOf,
   selectRows,
   storagePlugins,
   tableRowCounts,
@@ -327,6 +329,14 @@ class SqliteStorage implements Storage {
 
   revokeKey(hash: string, at: string): Promise<void> {
     return this.run(() => revokeKey(this.c, hash, at));
+  }
+
+  revokeKeysOf(participant: string, at: string): Promise<number> {
+    return this.run(() => revokeKeysOf(this.c, participant, at));
+  }
+
+  keyedParticipants(): Promise<string[]> {
+    return this.run(() => keyedParticipants(this.c));
   }
 
   storagePlugins(): Promise<StoragePluginRow[]> {

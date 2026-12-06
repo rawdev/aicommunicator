@@ -23,6 +23,7 @@ import {
   type ArtifactSectionText,
   type ContentRef,
   type Conflict,
+  type CursorRequestView,
   type CursorView,
   type EditingInfo,
   type ErrorCode,
@@ -38,6 +39,7 @@ import {
   type ParticipantId,
   type PassedArtifact,
   type PendingChange,
+  type PresenceView,
   type RecordId,
   type RestoreRequest,
   type RevisionId,
@@ -45,7 +47,9 @@ import {
   type SwitchProposalView,
 } from '@aic/protocol';
 import type { StateSnapshot, Violation } from '@aic/plugin-sdk';
-import { Cursors, type RequestConnection } from '../cursor/cursor.ts';
+import { Cursors, type CursorParty, type RequestConnection } from '../cursor/cursor.ts';
+import { Presence } from '../cursor/presence.ts';
+import { REMOTE_PREFIX } from '../auth/participants.ts';
 import { History, snapshotOf, toPendingChange, type StateView } from '../history/history.ts';
 import { causeOps, CORE_EXTRACTOR, CoreReject, coreRefs, isCoreRecord, memoTargets, planCore, type CoreState } from '../memo/memo.ts';
 import { CorrectionError, Merge, type MergeResult } from '../merge/merge.ts';
@@ -88,6 +92,11 @@ export interface RequestContext {
    * 없고, 그러면 참여자마다 대화 하나다.
    */
   connection?: RequestConnection;
+  /**
+   * false 면 원격 참여자의 요청이다(draft_participant_cursor.md 2.3절, onThisComputer). 답에 이 컴퓨터의 경로(작업 폴더, full_path)를 싣지 않는다.
+   * 서버와 MCP 가 연결마다 정하고, 빼면 이 컴퓨터의 요청이다(코어 안의 요청과 시험).
+   */
+  local?: boolean;
 }
 
 export class AicError extends Error {
@@ -101,7 +110,7 @@ export class AicError extends Error {
      * 응답에 함께 싣는 칸. 편집 인스턴스에 걸린 거절의 editing 과 switch_proposal 이다(032 3.3절). 화면 지우기의 generation_open 거절에는
      * 그 화면의 끝나지 않은 생성 openGenerations 가 든다(032 41.9절 1번).
      */
-    readonly extra?: { editing?: EditingInfo; switch_proposal?: SwitchProposalView; cursor?: CursorView; openGenerations?: OpenGenerationView[] },
+    readonly extra?: { editing?: EditingInfo; switch_proposal?: SwitchProposalView; cursor?: CursorView; cursorRequest?: CursorRequestView; openGenerations?: OpenGenerationView[] },
   ) {
     super(message);
   }
@@ -393,14 +402,34 @@ export class Engine {
    * 저장하지 않는 AI 의 활동이 바뀐 것이고 id 는 그 참여자다(032 22절 2번). relay 는 그 작업의 화면이 쓰는 중개기의 프로세스, 호출, 허락이
    * 바뀐 것이고 id 는 연결 이름이다(relay.md 6절). 호스트 화면이 띠를 다시 그린다.
    */
-  onNotice: (documentId: string, kind: 'artifact' | 'selection' | 'switch' | 'link' | 'activity' | 'output' | 'cursor' | 'file' | 'relay', id: string) => void = () => {};
+  onNotice: (documentId: string, kind: 'artifact' | 'selection' | 'switch' | 'link' | 'activity' | 'output' | 'cursor' | 'presence' | 'file' | 'relay', id: string) => void = () => {};
   /** 누가 개념을 고치는지(커서, 032 33절). 메모리에만 두고, 쥔 쪽이 바뀌면 종류 cursor 의 알림을 보낸다. */
   /**
    * 커서로 쓰기를 막는가. 켠 코어(start.ts)가 켜고, 환경 변수 AIC_CURSOR=off 로 끈다. 엔진만 만들어 쓰는 곳(시험, 플러그인 개발 서버)은
    * 꺼진 채라 사람과 AI 가 번갈아 고칠 수 있다. 꺼져 있으면 커서는 늘 사람에게 있는 것으로 보인다.
    */
   cursorOn = false;
-  readonly cursors: Cursors = new Cursors((documentId) => this.onNotice(documentId, 'cursor', this.cursors.view(documentId).holder));
+  /**
+   * 알림의 id 는 쥔 쪽의 종류(human, ai)이고 빈 상태는 empty 다(032 47절). 쥔 쪽이 바뀌면 cursor 를, 그와 함께 붙어 있는 참여자 표시의 쥔
+   * 쪽도 바뀌므로 presence 도 보낸다.
+   */
+  readonly cursors: Cursors = new Cursors((documentId) => {
+    this.onNotice(documentId, 'cursor', this.cursorNoticeId(documentId));
+    this.onNotice(documentId, 'presence', '-');
+  });
+  /**
+   * 작업에 붙어 있는 사람(032 47절). 서버가 사람 키의 알림 연결로 넣고 뺀다. 바뀌면 종류 presence 의 알림을 보낸다. 커서를 쥔 사람의 화면이
+   * 모두 닫히면 커서가 15초 뒤에 풀리도록 커서에 알린다.
+   */
+  readonly presence = new Presence((documentId, participant, attached) => {
+    if (attached) this.cursors.screenSeen(documentId, participant);
+    else this.cursors.screensClosed(documentId, participant);
+    this.onNotice(documentId, 'presence', '-');
+  });
+  /** 커서의 기록 한 줄(누가 [Force take back] 을 눌렀는지). 켠 코어(start.ts)가 코어의 출력으로 보낸다. 엔진만 쓰는 곳은 버린다. 키와 주소는 쓰지 않는다. */
+  cursorLog: (line: string) => void = () => {};
+  /** 원격 참여자가 처음 요청한 작업에 갈래를 만든 것(joinWork). 작업마다 참여자다. 코어의 메모리에만 둔다. */
+  private readonly joined = new Map<string, Set<ParticipantId>>();
   /** 조작에 건네는 결과물 구간 글의 UTF-8 바이트 합의 한도(033 4.1절). */
   maxArtifactBytes = MAX_ARTIFACT_BYTES;
   /** 작업 파일의 한도. 시험은 10MB 짜리 파일 없이 큰 파일을 보려고 largeBytes 와 maxBytes 를 낮춘다. */
@@ -463,6 +492,13 @@ export class Engine {
     this.refs = new RefIndex();
     this.merge = new Merge(this.history, this.refs);
     for (const p of plugins.values()) checkPluginDescription(runner, p);
+    // 커서를 끈 엔진은 커서의 모양도 예전 그대로 보인다
+    this.cursors.enabled = () => this.cursorOn;
+    this.cursors.screenOpen = (documentId, participant) => this.presence.people(documentId).includes(participant);
+    // 붙어 있는 AI 대화가 바뀌었다(처음 요청, 연결 닫힘). 화면의 표시가 다시 읽는다
+    this.cursors.onPresence = (documentId) => this.onNotice(documentId, 'presence', '-');
+    // 쥔 쪽에게 온 요청이 바뀌었다. 쥔 사람의 화면과 기다리는 사람의 화면이 다시 읽는다
+    this.cursors.onRequests = (documentId) => this.onNotice(documentId, 'cursor', this.cursorNoticeId(documentId));
   }
 
   /** 코어에 올린 그 패키지의 플러그인. 없으면 undefined 다. */
@@ -980,69 +1016,231 @@ export class Engine {
   }
 
   /**
-   * 커서가 필요한 쓰기 앞에서 부른다(032 33절). 개념 record 를 쓰는 조작, 되돌리기, 옮기기, 외부 연결의 보내기와 갱신과 관찰이다.
-   * 사람의 요청은 커서가 AI 에게 있으면 거절한다. AI 의 요청은 사람이 커서를 가져간 뒤 다시 읽지 않았으면 거절하고, 다른 AI 대화가 쥐고
-   * 있고 그 연결이 아직 열려 있으면 거절하며(33절 12번), 아니면 커서를 쥔다. 거절은 모두 아무것도 저장하지 않는다.
-   * 메모와 작업 의도, 읽기, 생성, 열린 제안에 대한 답은 부르지 않는다.
+   * 커서가 필요한 쓰기 앞에서 부른다(032 33절, 47절). 개념 record 를 쓰는 조작, 되돌리기, 옮기기, 외부 연결의 보내기와 갱신과 관찰이다.
+   * 커서가 비어 있거나 이미 그 쪽에 있으면 된다. 비어 있으면 그 쪽이 쥔다. AI 도 묻지 않는다. 다른 쪽이 쥐고 있으면 거절하고 쥔 쪽에게 요청을
+   * 접수한다(cursorGate). 거절은 모두 아무것도 저장하지 않는다. 메모와 작업 의도, 읽기, 생성, 열린 제안에 대한 답은 부르지 않는다.
    */
   async requireCursor(tx: DocTx, ctx: RequestContext): Promise<void> {
     if (!this.cursorOn) return;
-    const kind = (await tx.participant(ctx.participant))?.kind ?? 'ai';
-    const extra = async () => ({ editing: await this.editingInfo(tx), cursor: this.cursors.view(ctx.documentId) });
-    if (kind === 'human') {
-      if (!this.cursors.heldByAi(ctx.documentId)) return;
-      const label = this.cursors.view(ctx.documentId).label;
-      throw new AicError(
-        'INVALID_STATE',
-        `The AI is working.${label ? ` ${label} is editing.` : ''} The cursor comes back when it finishes. To not wait, press [Take back]. To stop the work, stop the AI in the AI chat. Memos can be used even now`,
-        'cursor_with_ai',
-        undefined,
-        undefined,
-        await extra(),
-      );
-    }
-    if (this.cursors.mustReread(ctx.documentId, ctx.participant, ctx.connection)) {
-      throw new AicError(
-        'INVALID_STATE',
-        'The person took the cursor. This request changed nothing. Stop what you were doing, read what the person changed with read_changes, then tell the person how far you got. Send again only when the person tells you to continue',
-        'cursor_taken',
-        undefined,
-        undefined,
-        await extra(),
-      );
-    }
-    // 모든 AI 가 참여자 하나라서 대화마다 가른다(33절 12번). 쥔 대화의 연결이 닫혔으면 이 대화가 쥔다
-    const other = this.cursors.heldByOther(ctx.documentId, ctx.participant, ctx.connection);
-    if (other) {
-      throw new AicError(
-        'INVALID_STATE',
-        `Another AI conversation${other.label ? `, ${other.label},` : ''} is editing this work and holds the cursor. This request changed nothing. Wait until it finishes, or ask the person to press [Take back] on the screen, then send again. Memos can be used even now`,
-        'cursor_with_other_ai',
-        undefined,
-        undefined,
-        await extra(),
-      );
-    }
-    this.cursors.take(ctx.documentId, ctx.participant, ctx.connection);
+    const party = await this.cursorParty(tx, ctx);
+    await this.cursorGate(ctx, party, async (more = {}) => ({ editing: await this.editingInfo(tx), cursor: this.cursors.view(ctx.documentId, ctx), ...more }));
+    if (party.kind === 'human') this.cursors.takeByPerson(ctx.documentId, ctx.participant, party.name);
+    else this.cursors.take(ctx.documentId, ctx.participant, ctx.connection);
   }
 
-  /** 사람이 커서를 도로 가져온다(화면의 [가져오기]). 그 작업의 사람 참여자만 한다. 이미 사람에게 있으면 그대로다. */
+  /** 커서를 쥐거나 요청하는 쪽. 참여자의 종류와 이름은 그 작업의 저장 작업에서 읽는다. 모르는 참여자는 AI 로 본다(지금과 같다). */
+  private async cursorParty(tx: DocTx, ctx: RequestContext): Promise<CursorParty> {
+    const row = await tx.participant(ctx.participant);
+    return { kind: row?.kind ?? 'ai', participant: ctx.participant, ...(ctx.connection ? { connection: ctx.connection } : {}), name: row?.name ?? ctx.participant };
+  }
+
+  /**
+   * 그 쪽이 지금 커서를 쥐거나 이미 쥐고 있으면 돌아오고, 아니면 거절한다(032 47절).
+   * - 사람: AI 가 쥐고 있으면 cursor_with_ai 로 거절하고 그 AI 대화에 요청을 접수한다. 요청은 그 대화의 다음 응답에 실린다.
+   * - AI: 사람이 강제로 가져간 뒤 다시 읽지 않았으면 cursor_taken, 다른 AI 대화가 쥐고 그 연결이 열려 있으면 cursor_with_other_ai 다. 둘 다
+   *   요청을 접수하지 않는다(지금과 같다).
+   * - 다른 사람이 쥐고 있으면 AI 는 cursor_with_person, 사람은 cursor_with_other_person 으로 거절하고 쥔 사람에게 요청을 접수한다. 쥔 사람이 그
+   *   쪽의 요청을 거절했으면 이번 한 번은 cursor_request_declined 이고 요청을 접수하지 않는다.
+   * 거절에는 cursor(그 쪽에서 본 모양)와 접수한 요청(cursorRequest)을 싣는다.
+   */
+  private async cursorGate(ctx: RequestContext, party: CursorParty, extra: (more?: object) => Promise<object>): Promise<void> {
+    const doc = ctx.documentId;
+    const c = this.cursors;
+    const refuse = async (text: string, reason: string, request: CursorRequestView | null = null) =>
+      new AicError('INVALID_STATE', text, reason, undefined, undefined, (await extra(request ? { cursorRequest: request } : {})) as AicError['extra']);
+    if (party.kind === 'human') {
+      if (c.heldByAi(doc)) {
+        const request = c.request(doc, party);
+        const label = c.view(doc).label;
+        throw await refuse(
+          `The AI is working.${label ? ` ${label} is editing.` : ''} The cursor comes back when it finishes. A request for the cursor was sent to the AI; it sees the request in its next response and gives the cursor back with done. To not wait, press [Force take back]. To stop the work, stop the AI in the AI chat. Memos can be used even now`,
+          'cursor_with_ai',
+          request,
+        );
+      }
+    } else {
+      if (c.mustReread(doc, party.participant, party.connection)) {
+        const by = c.forcedBy(doc);
+        throw await refuse(
+          `The person took the cursor${by ? ` (${by.name} pressed Force take back)` : ''}. This request changed nothing. Stop what you were doing, read what the person changed with read_changes, then tell the person how far you got. Send again only when the person tells you to continue`,
+          'cursor_taken',
+        );
+      }
+      // 모든 AI 가 참여자 하나라서 대화마다 가른다(33절 12번). 쥔 대화의 연결이 닫혔으면 이 대화가 쥔다
+      const other = c.heldByOther(doc, party.participant, party.connection);
+      if (other) {
+        throw await refuse(
+          `Another AI conversation${other.label ? `, ${other.label},` : ''} is editing this work and holds the cursor. This request changed nothing. Wait until it finishes, or ask the person to press [Force take back] on the screen, then send again. Memos can be used even now`,
+          'cursor_with_other_ai',
+        );
+      }
+    }
+    const person = c.heldByOtherPerson(doc, party.participant);
+    if (!person) return;
+    if (c.takeDeclined(doc, party.participant, party.connection)) {
+      throw await refuse(
+        `${person.name} declined the request for the cursor. This request changed nothing.${party.kind === 'ai' ? ' Tell your user.' : ''} Trying again sends a new request. Memos can be used even now`,
+        'cursor_request_declined',
+      );
+    }
+    const request = c.request(doc, party);
+    if (party.kind === 'ai') {
+      throw await refuse(
+        `${person.name} is editing this work on the screen and holds the cursor. This request changed nothing. A request for the cursor was sent to ${person.name}. Tell your user that you are waiting for ${person.name} to allow it, and send again when it is allowed. Memos can be used even now`,
+        'cursor_with_person',
+        request,
+      );
+    }
+    throw await refuse(
+      `${person.name} is editing this work and holds the cursor. This request changed nothing. A request for the cursor was sent to ${person.name}; the cursor comes to you when ${person.name} allows it. Memos can be used even now`,
+      'cursor_with_other_person',
+      request,
+    );
+  }
+
+  /** 화면의 커서 버튼을 누른 사람. 그 작업의 사람 참여자만 된다. */
+  private async screenPerson(ctx: RequestContext): Promise<CursorParty> {
+    return this.storage.transaction(
+      ctx.documentId,
+      async (tx) => {
+        if (!(await tx.documentExists())) throw new AicError('TARGET_NOT_FOUND', `Cannot find work ${ctx.documentId}`);
+        if (!(await tx.branch(ctx.participant))) throw new AicError('PERMISSION_DENIED', `${ctx.participant} is not a participant of this work`);
+        const party = await this.cursorParty(tx, ctx);
+        if (party.kind !== 'human') throw new AicError('PERMISSION_DENIED', 'The person takes the cursor on the screen. The AI gives it back by writing done on its last request');
+        return party;
+      },
+      { readOnly: true },
+    );
+  }
+
+  /**
+   * [Force take back](032 47절 6-1번, 지금까지의 [Take back]). 화면이 확인 창을 거친 뒤 부른다. AI 가 쥐고 있을 때만 가져오고, 그 작업의 사람
+   * 참여자 누구나 한다(원격 사람도). 가져온 사람이 쥐고, 그 작업에 요청을 보낸 AI 대화는 다시 읽어야 쓴다. 누가 가져갔는지 코어의 기록(cursorLog)
+   * 에 한 줄 남기고, 그 AI 의 cursor_taken 거절 글에 적는다. 사람이 쥔 커서는 가져오지 않고 cursor_with_other_person 으로 거절한다(요청은
+   * [Edit] 으로 한다). 빈 상태이거나 이미 자기가 쥐었으면 그대로다.
+   */
   async takeCursorBack(ctx: RequestContext): Promise<{ ok: true; cursor: CursorView; taken: boolean } | OperationFail> {
     try {
-      await this.storage.transaction(
-        ctx.documentId,
-        async (tx) => {
-          if (!(await tx.documentExists())) throw new AicError('TARGET_NOT_FOUND', `Cannot find work ${ctx.documentId}`);
-          if (!(await tx.branch(ctx.participant))) throw new AicError('PERMISSION_DENIED', `${ctx.participant} is not a participant of this work`);
-          if ((await tx.participant(ctx.participant))?.kind !== 'human') throw new AicError('PERMISSION_DENIED', 'The person takes the cursor on the screen. The AI gives it back by writing done on its last request');
-        },
-        { readOnly: true },
-      );
+      const party = await this.screenPerson(ctx);
+      const person = this.cursors.heldByOtherPerson(ctx.documentId, ctx.participant);
+      if (person) {
+        throw new AicError(
+          'INVALID_STATE',
+          `${person.name} is editing this work and holds the cursor. A cursor held by a person is not taken back by force. Press [Edit] to send a request`,
+          'cursor_with_other_person',
+          undefined,
+          undefined,
+          { cursor: this.cursors.view(ctx.documentId, ctx) },
+        );
+      }
+      const from = this.cursors.holderOf(ctx.documentId);
+      const taken = this.cursors.takeBack(ctx.documentId, { participant: party.participant, name: party.name });
+      if (taken && from) this.cursorLog(`Cursor: ${party.name} (${party.participant}) pressed Force take back on work ${ctx.documentId}; ${from.label ?? from.participant} had the cursor`);
+      return { ok: true, cursor: this.cursors.view(ctx.documentId, ctx), taken };
     } catch (e) {
       return this.failure(ctx, e);
     }
-    const taken = this.cursors.takeBack(ctx.documentId);
-    return { ok: true, cursor: this.cursors.view(ctx.documentId), taken };
+  }
+
+  /**
+   * 화면의 다른 커서 버튼(032 47절). 그 작업의 사람 참여자만 한다. 저장하지 않는 상태라 기준이 없다. changed 는 무엇이 바뀌었는지다.
+   * - edit([Edit]): 비어 있으면 쥔다. 다른 쪽이 쥐고 있으면 가져오지 않고, 쓰기와 같이 거절하며 요청을 접수한다.
+   * - done([Done]): 자기가 쥐고 있으면 빈 상태로 돌린다.
+   * - allow, decline([Allow], [Not now]): 쥔 사람이 request 의 요청에 답한다. 수락하면 요청한 쪽이 쥔다.
+   * - cancel([Cancel]): 자기가 보낸 요청을 거둔다.
+   * 커서를 끈 코어에서는 아무것도 바꾸지 않는다.
+   */
+  async cursorAction(ctx: RequestContext, input: { action: 'edit' | 'done' | 'allow' | 'decline' | 'cancel'; request?: string }): Promise<{ ok: true; cursor: CursorView; changed: boolean } | OperationFail> {
+    try {
+      const party = await this.screenPerson(ctx);
+      const doc = ctx.documentId;
+      const answer = (changed: boolean) => ({ ok: true as const, cursor: this.cursors.view(doc, ctx), changed });
+      if (!this.cursorOn) return answer(false);
+      switch (input.action) {
+        case 'edit':
+          await this.cursorGate(ctx, party, async (more = {}) => ({ cursor: this.cursors.view(doc, ctx), ...more }));
+          return answer(this.cursors.takeByPerson(doc, party.participant, party.name));
+        case 'done':
+          return answer(this.cursors.giveBack(doc, party.participant));
+        case 'cancel':
+          return answer(this.cursors.cancelRequest(doc, party.participant));
+        case 'allow':
+        case 'decline': {
+          const id = input.request ?? '';
+          const done = input.action === 'allow' ? this.cursors.allow(doc, party.participant, id) : this.cursors.decline(doc, party.participant, id);
+          if (!done) throw new AicError('INVALID_STATE', 'There is no such request for a cursor you hold. Read the cursor again', 'cursor_request_unknown', undefined, undefined, { cursor: this.cursors.view(doc, ctx) });
+          return answer(true);
+        }
+      }
+    } catch (e) {
+      return this.failure(ctx, e);
+    }
+  }
+
+  /** 커서 알림의 id. 쥔 쪽의 종류이고 빈 상태는 empty 다. */
+  private cursorNoticeId(documentId: string): string {
+    return this.cursors.view(documentId).holder ?? 'empty';
+  }
+
+  /**
+   * 원격 참여자가 이미 있는 작업에 처음 요청한다(032 47절 8번 가). 엔진은 작업을 만들 때 그때의 참여자에게만 갈래를 만드므로, 그 뒤에 더한
+   * 참여자는 갈래가 없어 모든 요청이 PERMISSION_DENIED 로 거절된다. 갈래가 없으면 공통 history 의 끝에서 만든다. 다른 참여자의 합쳐지지 않은
+   * revision 이 아니라 공통의 끝이어야 남의 작업 중인 변경을 자기 것으로 들이지 않는다. 설정의 참여자 화면에서 더한 원격 참여자(remote-<n>)만
+   * 들인다. 기본 참여자(human-1, ai-1)는 작업을 만들 때 늘 갈래가 있고, 그 밖에 저장소에 따로 넣은 참여자는 지금처럼 작업의 참여자가 아니면
+   * 거절된다(유효한 키여도 갈래가 없는 작업은 읽지 못한다). 한 번 본 작업과 참여자는 메모리에 두어 다시 읽지 않는다. 없는 작업이나 모르는
+   * 참여자는 아무것도 하지 않고, 이어지는 요청이 제 거절을 낸다.
+   */
+  async joinWork(documentId: string, participant: ParticipantId): Promise<void> {
+    if (!participant.startsWith(REMOTE_PREFIX)) return;
+    if (this.joined.get(documentId)?.has(participant)) return;
+    const done = await this.storage.transaction(documentId, async (tx) => {
+      if (!(await tx.documentExists()) || !(await tx.participant(participant))) return false;
+      if (!(await tx.branch(participant))) await tx.insertBranch(participant, await this.history.commonEnd(tx));
+      return true;
+    });
+    if (!done) return;
+    const set = this.joined.get(documentId) ?? new Set<ParticipantId>();
+    set.add(participant);
+    this.joined.set(documentId, set);
+  }
+
+  /**
+   * 작업에 붙어 있는 참여자(032 47절). 화면이 위쪽 줄의 표시로, AI 가 describe_document 로 읽는다. 사람은 그 사람의 키로 작업의 알림을 받는
+   * 화면이 있는 참여자이고, AI 는 코어를 켠 뒤 이 작업에 요청을 보냈고 MCP 연결이 열려 있는 대화다. 커서를 쥔 쪽은 붙어 있지 않아도 넣는다.
+   * 사람이 먼저이고 id 차례, AI 대화는 처음 본 차례다. self 는 읽는 쪽 자신이다. 주소와 키는 싣지 않는다. 이름은 그 작업의 저장 작업에서 읽는다.
+   */
+  async presenceRows(tx: DocTx, viewer: { documentId: string; participant: ParticipantId; connection?: RequestConnection }): Promise<PresenceView[]> {
+    const documentId = viewer.documentId;
+    const holder = this.cursors.holderOf(documentId);
+    const people = this.presence.people(documentId);
+    if (holder?.kind === 'human' && !people.includes(holder.participant)) people.push(holder.participant);
+    const ai = this.cursors.conversations(documentId);
+    if (holder?.kind === 'ai' && !ai.some((c) => c.participant === holder.participant && c.session === holder.session)) {
+      ai.push({ participant: holder.participant, session: holder.session, label: holder.label, doing: holder.doing });
+    }
+    if (people.length === 0 && ai.length === 0) return [];
+    const names = new Map((await tx.participants()).map((p) => [p.id, p.name]));
+    const nameOf = (id: ParticipantId) => names.get(id) ?? id;
+    const rows: PresenceView[] = people.map((p) => ({
+      participant: p,
+      kind: 'human',
+      name: nameOf(p),
+      holding: holder?.kind === 'human' && holder.participant === p,
+      self: viewer.participant === p,
+    }));
+    const viewerSession = viewer.connection?.session ?? null;
+    for (const c of ai) {
+      rows.push({
+        participant: c.participant,
+        kind: 'ai',
+        name: nameOf(c.participant),
+        ...(c.label !== null ? { label: c.label } : {}),
+        holding: holder?.kind === 'ai' && holder.participant === c.participant && holder.session === c.session,
+        self: viewer.participant === c.participant && viewerSession === c.session,
+        ...(c.doing ? { doing: c.doing } : {}),
+      });
+    }
+    return rows;
   }
 
   /** 열린 제안이 있으면 응답에 싣는 칸. */

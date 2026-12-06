@@ -776,7 +776,8 @@ export class Reads {
         }
       } else lines.push('New changes: none');
       if (myEarlierPending.length) lines.push('My changes left from before', ...(await this.pendingText(tx, myEarlierPending, false)));
-      const folder = folderChange ? { path: folderChange.folder, by: await this.name(tx, folderChange.by), message: folderChangeText(folderChange, await this.name(tx, folderChange.by)) } : null;
+      // 원격 참여자에게는 싣지 않는다. 이 컴퓨터의 경로이고 원격은 작업 폴더를 쓰지 않는다(draft_participant_cursor.md 2.3절)
+      const folder = folderChange && ctx.local !== false ? { path: folderChange.folder, by: await this.name(tx, folderChange.by), message: folderChangeText(folderChange, await this.name(tx, folderChange.by)) } : null;
       if (notices.length || folder) lines.push('Notices', ...notices.map((n) => `- ${n.message}`), ...(folder ? [`- ${folder.message}`] : []));
       if (conflicts.length) lines.push('Conflicts the person must choose', ...(await this.conflictLines(tx, conflicts)));
       lines.push(await this.selectionLine(tx));
@@ -813,7 +814,9 @@ export class Reads {
         lastSwitch: last ? { revision: last.id, ...(last.cause as SwitchCause) } : null,
         latest: (await tx.latestRevision())!,
         // 누가 개념을 고치는지(032 33절). 화면의 띠가 읽는다
-        cursor: this.engine.cursors.view(ctx.documentId),
+        cursor: this.engine.cursors.view(ctx.documentId, ctx),
+        // 작업에 붙어 있는 참여자(032 47절). 화면 위쪽 줄의 표시가 읽는다
+        presence: await this.engine.presenceRows(tx, ctx),
       };
       // 옮긴 뒤 화면이 이것과 화면 읽기를 함께 부른다. 읽기 전용이라 서버 DB 에서 다른 요청의 차례를 기다리지 않는다(032 22절 9번)
     }, true);
@@ -1047,6 +1050,9 @@ export class Reads {
         ...(connectionsError ? { connectionsError } : {}),
         links,
         memoDataVersion: MEMO_DATA_VERSION,
+        // 누가 개념을 고치는지와 붙어 있는 참여자(032 33절, 47절). 쥔 쪽이 사람이면 name, AI 대화면 label 이 그 이름이다
+        cursor: this.engine.cursors.view(ctx.documentId, ctx),
+        presence: await this.engine.presenceRows(tx, ctx),
       };
       // 화면 사용법은 패키지마다 한 번이다. 편집 인스턴스의 것은 이미 부른 describe 의 글을 쓴다(037 4절).
       const editingPackage = editing.kind === 'link' ? LINK_PACKAGE : (instances.find((i) => i.id === editing.id)?.package ?? '');

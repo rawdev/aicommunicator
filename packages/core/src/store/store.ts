@@ -876,6 +876,10 @@ export interface Storage {
   insertKey(hash: string, participant: string, createdAt: string): Promise<void>;
   findKey(hash: string): Promise<{ participant: string; revokedAt: string | null } | null>;
   revokeKey(hash: string, at: string): Promise<void>;
+  /** 그 참여자의 거두지 않은 접속 키를 모두 거두고 거둔 수를 돌려준다(032 47절의 [새 키] 와 [빼기]). */
+  revokeKeysOf(participant: string, at: string): Promise<number>;
+  /** 거두지 않은 접속 키가 하나라도 있는 참여자 id(032 47절). id 차례다. */
+  keyedParticipants(): Promise<string[]>;
   /** 이 저장소의 작업이 쓰는 플러그인과 버전(032 2.4절 10번). 플러그인 id 차례다. */
   storagePlugins(): Promise<StoragePluginRow[]>;
   /** 작업마다 마지막 revision 의 시각. revision 이 없는 작업은 없다. 선택창이 같은 이름의 작업을 고르게 할 때 쓴다(032 2.4절 5번). */

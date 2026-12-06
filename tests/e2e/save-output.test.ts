@@ -289,6 +289,9 @@ test('save_output 은 사람이 커서를 쥔 동안에도 되고 커서를 가�
   const { doc, c } = await sequenceWork('aic.tree', 'node.add', '커서와 저장');
   const events = await listen(doc);
   try {
+    // 커서는 빈 상태로 시작한다(032 47절 2번, rawdev 2026-12-06). 예전에는 사람에게 있었으므로 이 시험은 사람이 [Edit] 으로 먼저 쥔다
+    assert.equal((await cursorOf(doc)).holder, null);
+    assert.equal((await api(`/api/documents/${doc}/cursor`, { action: 'edit' })).ok, true);
     assert.equal((await cursorOf(doc)).holder, 'human');
     const saved = await call('save_output', { document: doc, view: { sequence: 'sq1' } });
     assert.equal(saved.ok, true, JSON.stringify(saved));
@@ -296,8 +299,10 @@ test('save_output 은 사람이 커서를 쥔 동안에도 되고 커서를 가�
     // 사람은 곧바로 고친다(AI 가 커서를 가져갔다면 cursor_with_ai 로 거절된다)
     const human = await api(`/api/documents/${doc}/operations`, { requestId: rid(), base: await latestOf(doc), steps: [{ op: 'node.add', input: { parent: c, title: '사람이 더함' } }] });
     assert.equal(human.ok, true, JSON.stringify(human));
+    // 사람이 쥔 동안 AI 의 고침은 수락을 기다리므로(032 47절 6번) 사람이 [Done] 으로 먼저 돌려준다. 예전에는 AI 가 바로 썼다
+    assert.equal((await api(`/api/documents/${doc}/cursor`, { action: 'done' })).ok, true);
 
-    // AI 가 고치는 중에 사람이 커서를 도로 가져왔다. 그 AI 의 쓰기는 다시 읽을 때까지 거절되지만 저장은 개념을 바꾸지 않으므로 된다
+    // AI 가 고치는 중에 사람이 커서를 도로 가져왔다([Force take back]). 그 AI 의 쓰기는 다시 읽을 때까지 거절되지만 저장은 개념을 바꾸지 않으므로 된다
     const edit = await call('apply_operation', { document: doc, request_id: rid(), base_revision: await latestOf(doc), steps: [{ op: 'node.add', input: { parent: c, title: 'AI 가 더함' } }] });
     assert.equal(edit.ok, true, JSON.stringify(edit));
     assert.equal((await cursorOf(doc)).holder, 'ai');
@@ -309,17 +314,18 @@ test('save_output 은 사람이 커서를 쥔 동안에도 되고 커서를 가�
     const text = (await fileOf(doc, afterTake.output)).toString('utf8');
     assert.ok(text.includes('사람이 더함') && text.includes('AI 가 더함'), text.slice(0, 200));
     await sleep(50);
-    // 커서 알림은 AI 의 고침(ai)과 사람이 가져온 것(human) 둘뿐이다. 저장은 커서를 바꾸지 않았다
-    assert.deepEqual(events.of('cursor'), ['ai', 'human']);
+    // 커서 알림은 사람의 [Edit](human), [Done](empty), AI 의 고침(ai), 사람이 가져온 것(human) 넷뿐이다. 저장은 커서를 바꾸지 않았다
+    assert.deepEqual(events.of('cursor'), ['human', 'empty', 'ai', 'human']);
 
-    // AI 가 커서를 쥔 동안 done 을 적으면 다른 도구처럼 돌려준다
+    // AI 가 커서를 쥔 동안 done 을 적으면 다른 도구처럼 빈 상태로 돌려준다. 가져온 사람이 [Done] 으로 먼저 돌려준다
     await callRaw('read_changes', { document: doc });
+    assert.equal((await api(`/api/documents/${doc}/cursor`, { action: 'done' })).ok, true);
     const again = await call('apply_operation', { document: doc, request_id: rid(), base_revision: await latestOf(doc), steps: [{ op: 'node.add', input: { parent: c, title: '다시 더함' } }] });
     assert.equal(again.ok, true, JSON.stringify(again));
     assert.equal((await cursorOf(doc)).holder, 'ai');
     const released = await call('save_output', { document: doc, done: true });
     assert.equal(released.ok, true, JSON.stringify(released));
-    assert.equal((await cursorOf(doc)).holder, 'human');
+    assert.equal((await cursorOf(doc)).holder, null);
   } finally {
     await events.close();
   }

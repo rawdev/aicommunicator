@@ -268,6 +268,9 @@ test('emergency: 사람과 AI 의 조작을 까닭과 함께 거절하고 화면
     // 사람의 조작
     const human = (await c.human(`/api/documents/${work.documentId}/operations`, { requestId: 'h1', base: work.revision, steps: rootAdd('사람') })).body;
     assert.deepEqual([human.ok, human.reason], [false, 'plugin_blocked'], JSON.stringify(human));
+    // 빈 커서는 사람의 쓰기가 쥔다(032 47절 5번, rawdev 2026-12-06). 거절된 쓰기도 AI 의 쓰기처럼 커서를 쥐므로, AI 의 조작이 커서가 아니라
+    // 알림 때문에 거절되는지 보려고 [Done] 으로 돌려준다. 예전에는 커서가 늘 사람에게 있는 것으로 보여 AI 가 바로 썼다
+    assert.equal((await c.human(`/api/documents/${work.documentId}/cursor`, { action: 'done' })).body.changed, true);
 
     // AI 의 조작과 읽기
     const refused = await ai.call('apply_operation', { document: work.documentId, request_id: 'e1', base_revision: aiBase, steps: rootAdd('둘째') });

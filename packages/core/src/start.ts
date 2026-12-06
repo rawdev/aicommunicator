@@ -296,6 +296,8 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
     const engine = new Engine(storage, runner, plugins);
     // 누가 개념을 고치는지를 커서로 정한다(032 33절). 이상하면 rawdev 가 이 환경 변수로 바로 끈다
     engine.cursorOn = process.env.AIC_CURSOR !== 'off';
+    // 누가 [Force take back] 을 눌렀는지는 코어의 출력에 남긴다(032 47절 6-1번)
+    engine.cursorLog = log;
     // 새 작업은 고른 저장소에 만든다. 기본 저장소가 아닌 저장소의 작업 id 에는 저장소의 앞 글자가 붙는다(032 2.4절 3번).
     engine.newDocumentId = (attempt, name) => storage.newDocumentId(name ?? storage.main.name, attempt);
     // 보관 작업은 기본으로 원래 작업과 같은 저장소에 만든다(032 43.3절 2번). 열지 못한 저장소의 작업이면 모른다

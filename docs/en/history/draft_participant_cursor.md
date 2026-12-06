@@ -2,7 +2,7 @@
 
 > English translation of [the Korean original](../../ko/history/draft_participant_cursor.md). The Korean file is the source.
 
-Status: decided (2026-12-06), not built yet. What was decided is in section 7 and in 032 section 47. design/cursor.md will be updated after it is built. This text remains as the record of the reasons.
+Status: decided (2026-12-06), not built yet. The person's cursor rules (section 3) were decided again the same day, from a 1-minute automatic release to [Edit] and requests. What was decided is in section 7 and in 032 section 47. design/cursor.md will be updated after it is built. This text remains as the record of the reasons.
 
 ## 0. Summary
 
@@ -49,6 +49,21 @@ Status: decided (2026-12-06), not built yet. What was decided is in section 7 an
 
 When a new participant sends its first request to an existing work, that participant needs a branch. This is the part postponed as "a big job" on 12-01. Before building, confirm when the engine makes a branch for a new participant. If it does not, make the branch from the common end on the first request.
 
+### 2.3 Things done only on this PC
+
+Anything that touches a path, folder, storage, or installed code on the PC running the core is done only by participants on this PC (rawdev 2026-12-06). Today's tools and screens assume the AI and the person are both on this PC, so opening them to remote participants would let them read this PC's files. For a remote person it is also confusing whether something is on their own PC or the core's PC.
+
+1. **A participant on this PC.** A default participant (`human-1`, `ai-1`) whose connection comes from this PC (loopback). If either is not true, the participant is remote.
+2. **Blocked for remote participants.**
+   - MCP tools: `add_file` and `set_work_folder`, which take paths, and writing to the folder in `save_output` (`to_folder`).
+   - Screen: setting the work folder and the folder picker, opening a folder, and any field that shows or takes a file path on this PC.
+   - Screen: adding a new storage, switching or removing storages, moving between storages.
+   - Screen: installing, updating, and removing plugins, because plugin code runs inside the core and in everyone's browser.
+   - Screen: issuing participants (section 2.1, already blocked).
+3. **Kept for remote participants.** Making a new work, plugin screens and what they do, picking and telling the AI, memos, reading.
+4. **How it is blocked.** The screen hides the buttons and fields. The core refuses the same requests with `local_only`, because hiding them on the screen alone still lets someone call the address directly.
+5. If a remote participant needs to add a file, a way to send the file's contents instead of a path is decided later.
+
 ## 3. Cursor state and rules
 
 ### 3.1 State
@@ -56,26 +71,40 @@ When a new participant sends its first request to an existing work, that partici
 | Field | Now | After the change |
 | --- | --- | --- |
 | Holder | One AI conversation, or null (the person) | One person, one AI conversation, or the empty state |
-| At first | The person | That person if there is one person. The empty state if there are two or more |
+| At first | The person | The empty state |
 
-While there is one person, "the empty state" and "that person" mean the same thing, so the current behavior stays.
+A person rarely holds the cursor. When rawdev worked alone, most of the time ended with picking things and telling the AI (2026-12-06). So the cursor is usually empty, and a person holds it only while editing.
 
 ### 3.2 Taking
 
-1. When a write that needs the cursor arrives (the list in cursor.md section 4 as it is), that side takes the cursor if it is empty or already with that side.
-2. **An AI's write.** The AI takes it even if a person holds it (same as now). If another AI conversation holds it, the write is rejected with `cursor_with_other_ai` (same as now).
-3. **A person's write.** If an AI holds it, the write is rejected with `cursor_with_ai` (same as now). If another person holds it, the write is rejected with the new reason `cursor_with_other_person`. The rejection text includes the holder's name.
+1. A write that needs the cursor (the list in cursor.md section 4, unchanged) goes through at once if the cursor is empty or already held by that side. If it is empty, that side takes it. An AI also takes it at once without asking. There is no reason for a person to approve giving an empty cursor to an AI (rawdev 2026-12-06).
+2. **A person.** Takes it with the [Edit] button at the top. Editing directly on the screen while the cursor is empty is the same as pressing [Edit]. While another side holds it, [Edit] does not take it and becomes a request.
+3. **A write by an AI.** If another AI conversation holds it, it is rejected with `cursor_with_other_ai`, as now. If a person holds it, it is rejected with `cursor_with_person` and a request is filed (section 3.4).
+4. **A write by a person.** If an AI holds it, it is rejected with `cursor_with_ai`, as now, and a request is filed (section 3.5). If another person holds it, it is rejected with `cursor_with_other_person` and a request is filed.
 
 ### 3.3 Giving back
 
-1. An AI gives it back as now, with `done`, after 5 minutes without a request, or when the MCP session closes.
-2. A person gives it back automatically 1 minute after their last edit (section 7 item 2). With one person this was not needed, so it does not exist now.
-3. When an AI gives it back, the cursor goes to the empty state, not to "the person". With one person, the result is the same as now.
+1. An AI gives it back as now: `done`, no request for 5 minutes, or the MCP session closing. The cursor becomes empty.
+2. A person does not give it back by time, because there can be time spent thinking in the middle of an edit (rawdev 2026-12-06). It is given back when the person presses [Done], accepts a request, or closes all of their screens. So that reloading a screen does not release it, the core waits 15 seconds after the last screen closes.
 
-### 3.4 [Take back]
+### 3.4 Requests and accepting
 
-1. A person can take it back from an AI at any time (same as now). After that, the AI conversation must read again before writing (`cursor_taken`, same as now).
-2. It is not taken from another person. The person waits until the holder's 1 minute passes and the cursor becomes empty (section 7 item 3).
+1. When an AI or another person tries to write while a person holds the cursor, the write is rejected and a request is filed automatically. The holder's screen shows "<name> requests write access" with [Allow] [Not now]. Several requests are shown in the order they came. Repeated tries from the same side stay one request.
+2. [Allow] passes the cursor to the side that asked. For an AI, that conversation holds it and its next write goes through.
+3. [Not now] removes the request, and the side that asked gets `cursor_request_declined` on its next try. A later write attempt after that is a new request.
+4. From the rejection, the AI knows a request was filed and tells its user "Waiting for <name> to accept". Once accepted, it writes again.
+5. The screen of a person who asked shows "Waiting for <name>" with [Cancel].
+6. There is no time limit on a request that gets no answer.
+
+### 3.5 Getting the cursor from an AI
+
+With several AIs attached, a person taking an AI's cursor at any moment cuts off the work that AI was doing. So there are three ways to get the cursor from an AI (rawdev 2026-12-06).
+
+1. **Saying it in the chat.** The person tells that AI to give it back, and the AI calls `done`.
+2. **A request.** When a person tries to write or presses [Edit], a request is filed, and the next response to that AI conversation carries "<name> asked for the cursor". The AI finishes what it was doing and calls `done`, or asks its user. An AI cannot press a button, so its accepting is `done`. The screen of the person who asked shows "Waiting for <AI name>" with [Cancel].
+3. **Force take back.** While an AI holds it, press [Force take back] in the band. Any attached person can press it, because a person must be able to stop AI work at any time. A confirmation box comes first, and who took it back is kept in the record. After that, the AI conversation must read again before writing (`cursor_taken`, as now). Today's [Take back] becomes this.
+
+A cursor held by another person cannot be force taken. You ask and wait for the holder to accept. If the holder is remote and does not answer, the person on this PC can remove that person in the "Participants" section of the settings. Their keys are revoked, their screens close, and the cursor becomes empty 15 seconds later (section 3.3). There is no separate way to override.
 
 ## 4. What is shown
 
@@ -91,13 +120,17 @@ While there is one person, "the empty state" and "that person" mean the same thi
    - The side holding the cursor gets a darker border, and an AI blinks as now.
    - Hovering over a mark shows the name, whether it is a person or an AI, the time since it took the cursor, and for an AI the last request (`doing`). Addresses and keys are not shown.
    - Your own mark gets "You".
-2. The current band ("<name> working", [Take back], the waiting box) stays. When another person holds the cursor, the same band shows "<name> is editing".
+2. The current band ("<name> working", the waiting box) stays, and [Take back] becomes [Force take back] (section 3.5). When another person holds the cursor, the same band shows "<name> is editing".
+   - An [Edit] button is at the top. When you hold the cursor, it turns into [Done]. It is shown even when you are alone. Pressing it while another side holds the cursor makes a request.
+   - Requests appear on the holder's screen (section 3.4), and the person who asked sees a waiting band.
 3. If there is only the one person on this PC and no attached AI conversation, the marks are hidden (section 7 item 4).
 
 ### 4.3 What the AI sees
 
 1. The `cursor` of `describe_document` and of responses rejected because of the cursor includes the holder's name and kind.
 2. The list of attached participants is added to `describe_document`. This is so the AI can know and say that "another person is looking right now".
+3. When an AI tries to write while a person holds the cursor, the rejection includes the holder's name and that a request was filed. The AI uses this to tell its user that it is waiting.
+4. When a person asks for a cursor held by an AI, the next response to that AI conversation carries the name of the person who asked (section 3.5 item 2).
 
 ## 5. Changes to the contract
 
@@ -105,23 +138,28 @@ While there is one person, "the empty state" and "that person" mean the same thi
    - `holder`: `"human"`, `"ai"`, `null` (the empty state)
    - `participant`: the id of the holding participant. Now it is present only for an AI, but it will also be set for a person
    - `name`: the name of the holding person. For an AI, `label` as now
+   - `requests`: requests made to the holder (the asking participant, name, time). For a person, sent only to that person's screen; for an AI, carried in the next response to that conversation
    - The rest (`since`, `app`, `label`, `ip`) stays
 2. `presence` of `GET /api/documents/:id/instances`: the list of attached participants. Each row has `participant`, `kind`, `name` or `label`, `holding`, and `self`.
 3. A `presence` kind is added to the notices (SSE). It is sent when a participant attaches or leaves, and when the cursor changes hands.
-4. The rejection reason `cursor_with_other_person` is added. It also goes into the screen's translation dictionary.
+4. The rejection reasons `cursor_with_person`, `cursor_with_other_person`, and `cursor_request_declined` are added. They also go into the screen's translation dictionary. A rejection says whether a request was filed.
 5. A core with the cursor turned off (`AIC_CURSOR=off`) and places that use only the engine stay as they are.
+6. Calls from the screen: take the cursor or ask for it ([Edit]), give it back ([Done]), accept or decline a request, cancel a request, force take back ([Force take back], only while an AI holds it).
 
 ## 6. Build order
 
-1. Widen the cursor state to "one person, one AI conversation, the empty state". With one person, every existing test must still pass as it is.
+1. Widen the cursor state to "one person, one AI conversation, the empty state", and make it start empty. With one person, the one thing that changes is that an AI must go through accepting when it tries to write after the person took the cursor. Existing tests that change because of this are updated with the reason written down.
 2. The list of attached participants and the `presence` notice.
-3. The marks on the screen and the band text.
+3. The marks on the screen, the band text, the [Edit] [Done] button, and the request box.
 4. Issuing and removing remote participants in the "Participants" section of the screen (section 2.1), and the branch of a new participant (section 2.2).
-5. Tests: a scenario where two people and two AI conversations attach to one work and take and give back the cursor in turn. With one person, whether the screen and the responses are the same as now.
+5. Tests: a scenario where two people and two AI conversations attach to one work and take and give back the cursor in turn. With one person, whether an AI takes an empty cursor at once, and whether it becomes empty again after [Done].
 
 ## 7. Decisions (rawdev 2026-12-06)
 
 1. **How to add remote participants.** The person on this PC issues and removes them on the screen, and AIC is not restarted (section 2.1).
-2. **How a person gives the cursor back.** 1 minute after the person's last edit, it becomes empty automatically. There is no button, because people forget to press "done". With one person, the empty state and that person mean the same thing, so nothing visible changes.
-3. **A cursor held by another person.** There is no button to take it. When 1 minute has passed since the holder's last edit and it becomes empty, anyone can write. Until then the screen shows "<name> is editing" and the person waits. People should settle turns by talking, and the screen should not create fights. [Take back] is used, as now, only to take the cursor from an AI.
+2. **How a person gets and gives back the cursor.** With [Edit] at the top to get it and [Done] to give it back. Editing directly while the cursor is empty also gets it. It is not given back by time; accepting a request or closing all of that person's screens also gives it back. It was first set to 1 minute after the last edit, and was changed because there can be time spent thinking in the middle of an edit.
+3. **Asking the holder.** When an AI or another person tries to write, a request is filed, and the cursor passes when the holder accepts. Nobody takes a cursor held by another person by force.
 4. **Marks when alone.** If there is only the one person on this PC and no attached AI conversation, the marks at the top are hidden.
+5. **An AI takes an empty cursor at once.** There is no reason for a person to approve it. A person rarely holds the cursor; most of the time ends with picking things and telling the AI (rawdev 2026-12-06).
+6. **Getting the cursor from an AI.** Tell it in the chat to give it back, or the request is carried in the AI's next response and the AI calls `done`, or any attached person presses [Force take back]. A person taking it at any moment without asking is not offered, because with several AIs it cuts off the work an AI was doing (rawdev 2026-12-06).
+7. **Things done only on this PC.** MCP tools and screens that touch this PC's paths, folders, storages, or plugin installation are used only by participants on this PC. Remote participants do not see them on the screen, and the core refuses them with `local_only`. Making a new work and plugin screens stay available to remote participants (section 2.3).

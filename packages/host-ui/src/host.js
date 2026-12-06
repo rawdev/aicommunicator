@@ -34,7 +34,7 @@ function fillText(text, vars) {
   return text.replace(/\{(\w+)\}/g, (whole, name) => (Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : whole));
 }
 
-/** 같은 한국어가 두 뜻일 때. 영어 사전에서 "문맥|원문" 을 먼저 찾는다(예: 커서의 [가져오기] 와 파일의 [가져오기]). */
+/** 같은 한국어가 두 뜻일 때. 영어 사전에서 "문맥|원문" 을 먼저 찾는다(예: 화면의 [지우기] 와 메모의 [지우기]). */
 function tIn(context, text, vars) {
   const key = `${context}|${text}`;
   return lang === 'en' && Object.prototype.hasOwnProperty.call(LANG_EN, key) ? fillText(LANG_EN[key], vars) : t(text, vars);
@@ -141,6 +141,9 @@ const pickToggle = document.getElementById('pickToggle');
 const groupAddBtn = document.getElementById('groupAdd');
 const band = document.getElementById('band');
 const waitBox = document.getElementById('waitBox');
+// 위쪽 줄의 붙어 있는 참여자 표시와 [고치기] [완료] 버튼(032 47절)
+const presenceEl = document.getElementById('presenceMarks');
+const cursorBtn = document.getElementById('cursorBtn');
 const linkView = document.getElementById('linkView');
 // 등록 사이트의 알림으로 막은 플러그인(036 18절)의 화면 자리에 보이는 경고
 const blockedViewEl = document.getElementById('blockedView');
@@ -350,6 +353,11 @@ function showMessage(text) {
 async function api(path, init = {}) {
   const res = await fetch(path, { ...init, headers: { authorization: `Bearer ${key}`, ...(init.body ? { 'content-type': 'application/json' } : {}) } });
   if (res.status === 401) throw new Error(t('접속 키가 맞지 않습니다. 코어를 켤 때 나온 주소로 다시 여세요.'));
+  // 원격 참여자에게 막은 일(draft_participant_cursor.md 2.3절)은 403 의 reason 으로 온다. 고른 언어의 까닭을 보인다
+  if (res.status === 403) {
+    const refused = await res.json().catch(() => null);
+    if (refused?.reason === 'local_only') throw new Error(refusalText(refused));
+  }
   if (!res.ok) throw new Error(t('코어가 {status} 로 답했습니다', { status: res.status }));
   return res.json();
 }
@@ -700,7 +708,8 @@ workFolderBtn.addEventListener('click', () => (documentId ? chooseWorkFolder(doc
 async function refreshFolderBand() {
   const mine = ++folderSeq;
   const doc = documentId;
-  if (!doc) {
+  // 폴더 기능이 없는 코어와 원격 화면(코어가 features.workFolder 를 끈다, draft_participant_cursor.md 2.3절)은 읽지 않는다. 작업이 없으면 homeData 를 읽지 않는다
+  if (!doc || homeData?.features?.workFolder === false) {
     folderState = null;
     renderFolderBand();
     renderWorkFolderButton();
@@ -1731,8 +1740,8 @@ const METHODS = {
     if (!documentId) return api('/api/capabilities');
     const q = new URLSearchParams({ document: documentId, ...(shownInstance ? { instance: shownInstance } : {}) });
     const { files, ...caps } = await api(`/api/capabilities?${q}`);
-    // 커서가 AI 에게 있는 동안 주 화면은 보조 보기처럼 읽기만 한다. 고치는 도구가 숨고, 고르기와 선택 보내기도 하지 않는다
-    frameEdit = !aiHoldsCursor();
+    // 커서가 AI 나 다른 사람에게 있는 동안 주 화면은 보조 보기처럼 읽기만 한다. 고치는 도구가 숨고, 고르기와 선택 보내기도 하지 않는다
+    frameEdit = !othersHoldCursor();
     return {
       ...caps,
       ...(frameEdit ? {} : { edit: false }),
@@ -1776,7 +1785,7 @@ const METHODS = {
   async pickFile(params) {
     const doc = documentId;
     if (!doc) throw new Error(t('작업이 열려 있지 않습니다'));
-    if (aiHoldsCursor()) throw new Error(t('AI 가 작업하는 동안에는 파일을 더하지 않습니다'));
+    if (othersHoldCursor()) throw new Error(heldElsewhereText());
     // 고르는 동안 화면이 바뀌어도 처음의 화면의 파일로 더한다
     const inst = shownInstance;
     const limits = await addableFileLimits(doc);
@@ -1793,7 +1802,7 @@ const METHODS = {
   async addFile(params) {
     const doc = documentId;
     if (!doc) throw new Error(t('작업이 열려 있지 않습니다'));
-    if (aiHoldsCursor()) throw new Error(t('AI 가 작업하는 동안에는 파일을 더하지 않습니다'));
+    if (othersHoldCursor()) throw new Error(heldElsewhereText());
     const data = params?.data;
     let blob;
     if (data instanceof Blob) blob = data;
@@ -2060,8 +2069,9 @@ async function listen(doc) {
           if (kind === 'artifact') refreshArtifacts(true);
           else if (kind === 'selection') loadArtifact();
           else if (kind === 'switch') refreshInstances();
-          // 커서를 쥔 쪽이 바뀌었다(032 33절). 띠와 기다림 상자가 인스턴스 읽기의 cursor 칸으로 그린다
-          else if (kind === 'cursor') refreshInstances();
+          // 커서를 쥔 쪽이나 쥔 쪽에게 온 요청이 바뀌었다(032 33절, 47절). 띠와 기다림 상자가 인스턴스 읽기의 cursor 칸으로 그린다.
+          // 붙어 있는 참여자가 바뀌어도(presence) 같은 읽기의 presence 칸으로 위쪽 줄의 표시를 다시 그린다
+          else if (kind === 'cursor' || kind === 'presence') refreshInstances();
           // 플러그인 출력 파일이 더해졌다(032 30절)
           else if (kind === 'output') refreshOutputs();
           // 외부 연결 기록이 더해졌다(실행 기록, 관찰, 보고, 처리). revision 이 아니므로 기본 화면과 보기, 결과물 탭의 표현만 다시 읽는다.
@@ -2328,7 +2338,7 @@ async function readInstances() {
     loadArtifactLinks();
   }
   // 커서를 쥔 쪽이 바뀌어 플러그인이 받은 편집 가능 여부와 달라졌으면 주 화면을 다시 올린다(032 33절 7번)
-  if (frameEdit !== null && frameEdit === aiHoldsCursor() && screenKind !== 'link' && frame.getAttribute('src')) {
+  if (frameEdit !== null && frameEdit === othersHoldCursor() && screenKind !== 'link' && frame.getAttribute('src')) {
     frameEdit = null;
     frameReady = false;
     newScreenGeneration();
@@ -2895,12 +2905,18 @@ function screenRefusal(res, active) {
 function refusalText(res) {
   const d = res?.details && typeof res.details === 'object' ? res.details : {};
   const known = {
-    // 커서를 쥔 AI 대화의 이름이 있으면 그 이름으로 적는다(032 33절 12번)
+    // 커서를 쥔 AI 대화의 이름이 있으면 그 이름으로 적는다(032 33절 12번). 사람의 쓰기는 그 대화에 요청을 남긴다(032 47절 6-1번)
     cursor_with_ai: () =>
       cursorLabel(res.cursor)
-        ? t('{label} 작업 중입니다. 끝나면 커서가 돌아옵니다. 기다리지 않으려면 [가져오기] 를 누르고, 작업을 중지하려면 그 AI 대화창에서 AI 를 중지시킵니다. 메모는 지금도 쓸 수 있습니다', { label: cursorLabel(res.cursor) })
-        : t('AI 작업 중입니다. 끝나면 커서가 돌아옵니다. 기다리지 않으려면 [가져오기] 를 누르고, 작업을 중지하려면 AI 대화창에서 AI 를 중지시킵니다. 메모는 지금도 쓸 수 있습니다'),
+        ? t('{label} 작업 중입니다. AI 에게 커서를 요청했고, AI 가 끝내면 커서가 비어 고칠 수 있습니다. 기다리지 않으려면 [강제로 가져오기] 를 누르고, 작업을 중지하려면 그 AI 대화창에서 AI 를 중지시킵니다. 메모는 지금도 쓸 수 있습니다', { label: cursorLabel(res.cursor) })
+        : t('AI 작업 중입니다. AI 에게 커서를 요청했고, AI 가 끝내면 커서가 비어 고칠 수 있습니다. 기다리지 않으려면 [강제로 가져오기] 를 누르고, 작업을 중지하려면 AI 대화창에서 AI 를 중지시킵니다. 메모는 지금도 쓸 수 있습니다'),
+    // 다른 사람이 쥐었다(032 47절 6번). 요청을 보냈고 그 사람이 허락하면 커서가 온다
+    cursor_with_other_person: () => t('{name} 님이 고치는 중입니다. {name} 님에게 커서를 요청했고, 허락하면 커서가 옵니다. 메모는 지금도 쓸 수 있습니다', { name: cursorPersonName(res.cursor) }),
+    cursor_request_declined: () => t('{name} 님이 커서 요청을 거절했습니다. 다시 고치면 새 요청을 보냅니다', { name: cursorPersonName(res.cursor) }),
+    cursor_request_unknown: () => t('그 요청이 이미 없습니다. 화면을 다시 읽습니다'),
     instance_inactive: () => t('지운 화면입니다. 되살린 뒤에 고칠 수 있습니다'),
+    // 원격 참여자에게 막은 일(draft_participant_cursor.md 2.3절). 화면은 그 버튼을 숨기지만 주소를 직접 부르면 코어가 거절한다
+    local_only: () => t('코어를 켠 컴퓨터의 사람과 AI 만 할 수 있습니다. 그 컴퓨터의 경로, 폴더, 저장소, 설치한 코드에 닿는 일이기 때문입니다'),
     // 화면 그룹과 보관 작업(032 43절)
     moved: () => t('보관 작업으로 옮긴 화면입니다. 보관 작업에서 엽니다'),
     group_name_taken: () => t('같은 이름의 그룹이 이미 있습니다'),
@@ -3157,22 +3173,39 @@ async function sendRename(inst, value) {
 }
 
 function renderBand() {
+  renderCursorTop();
   const p = instancesState?.proposal;
   const aiCursor = aiHoldsCursor();
-  const key = JSON.stringify([p ?? null, conceptConflicts, aiCursor ? instancesState.cursor : null]);
+  const cursor = instancesState?.cursor ?? null;
+  // 사람이 쥔 커서도 띠에 보인다(032 47절). 다른 사람이 쥐었거나, 이 사람이 쥐고 요청을 받았을 때다
+  const personBand = !aiCursor && (othersHoldCursor() || (iHoldCursor() && (cursor?.requests?.length ?? 0) > 0));
+  const key = JSON.stringify([p ?? null, conceptConflicts, aiCursor || personBand ? cursor : null, personBand ? iHoldCursor() : null]);
   if (key === bandKey) return;
   bandKey = key;
   if (!p) {
     if (aiCursor) {
-      // 커서가 AI 에게 있다(032 33절). 사람은 개념을 고치거나 화면을 옮기지 못하고, 기다리거나 가져온다. 맨 앞에 "AI 작업 중" 을
-      // 눈에 띄게 보이고, AIC 는 AI 를 멈추지 못하므로 멈추려면 AI 대화창에서 중지시키라고 알린다(rawdev 2026-11-25)
+      // 커서가 AI 에게 있다(032 33절). 사람은 개념을 고치거나 화면을 옮기지 못하고, 기다리거나 강제로 가져온다. 맨 앞에 "AI 작업 중" 을
+      // 눈에 띄게 보이고, AIC 는 AI 를 멈추지 못하므로 멈추려면 AI 대화창에서 중지시키라고 알린다(rawdev 2026-11-25). 사람이 고치려 해서
+      // 그 대화에 요청을 남겼으면 AI 가 다음 응답에서 본다고 알린다(032 47절 6-1번)
       band.hidden = false;
       band.replaceChildren(
-        h('span', { class: 'ai-working', 'data-cursor': 'working' }, aiWorkingText(instancesState.cursor)),
-        h('span', { class: 'text' }, t('끝나면 다시 고칠 수 있습니다. 작업을 중지하려면 AI 대화창에서 AI 를 중지시키세요. 메모는 지금도 쓸 수 있습니다.')),
-        button(tIn('cursor', '가져오기'), takeCursor, 'btn', { 'data-cursor': 'take', title: t('AI 를 기다리지 않고 지금 고칩니다. AI 는 하던 일을 멈추고 다시 읽습니다') }),
+        h('span', { class: 'ai-working', 'data-cursor': 'working' }, aiWorkingText(cursor)),
+        h(
+          'span',
+          { class: 'text' },
+          cursor.requested
+            ? t('커서를 요청했습니다. AI 가 다음 응답에서 요청을 보고, 끝내면 커서가 비어 고칠 수 있습니다. 작업을 중지하려면 AI 대화창에서 AI 를 중지시키세요.')
+            : t('끝나면 다시 고칠 수 있습니다. 작업을 중지하려면 AI 대화창에서 AI 를 중지시키세요. 메모는 지금도 쓸 수 있습니다.'),
+        ),
+        button(t('강제로 가져오기'), takeCursor, 'btn', { 'data-cursor': 'take', title: t('AI 를 기다리지 않고 지금 고칩니다. AI 는 하던 일을 멈추고 다시 읽습니다') }),
       );
       openWaitBox();
+      return;
+    }
+    if (personBand) {
+      band.hidden = false;
+      band.replaceChildren(...personBandParts(cursor));
+      closeWaitBox();
       return;
     }
     band.hidden = true;
@@ -3224,10 +3257,54 @@ function aiWorkingText(cursor) {
   return label ? t('{label} 작업 중', { label }) : t('AI 작업 중');
 }
 
+/** 커서를 쥔 사람의 보이는 이름(032 47절). 코어가 주지 않으면 참여자 id 이고, 그것도 없으면 "다른 사람" 이다. */
+function cursorPersonName(cursor) {
+  if (typeof cursor?.name === 'string' && cursor.name !== '') return cursor.name;
+  return typeof cursor?.participant === 'string' && cursor.participant !== '' ? cursor.participant : t('다른 사람');
+}
+
+/**
+ * 커서를 끈 코어(와 옛 코어)의 모양인가. 그때 커서는 늘 사람에게 있는 것으로 보이고(holder human, participant null) 커서 버튼과 사람의 띠를
+ * 보이지 않는다.
+ */
+function cursorOff() {
+  const c = instancesState?.cursor;
+  return !c || (c.holder === 'human' && c.participant === null);
+}
+
+/** 이 화면의 사람이 커서를 쥐었는가. 쥔 사람에게만 오는 요청 칸이나, 붙어 있는 참여자의 자기 줄로 안다. */
+function iHoldCursor() {
+  const c = instancesState?.cursor;
+  if (!c || c.holder !== 'human' || c.participant === null) return false;
+  if (Array.isArray(c.requests)) return true;
+  const rows = Array.isArray(instancesState?.presence) ? instancesState.presence : [];
+  return rows.some((r) => r.self && r.kind === 'human' && r.holding);
+}
+
+/** 커서가 AI 나 다른 사람에게 있는가(032 47절). 그동안 주 화면은 읽기만 한다. */
+function othersHoldCursor() {
+  const c = instancesState?.cursor;
+  if (!c) return false;
+  return c.holder === 'ai' || (c.holder === 'human' && c.participant !== null && !iHoldCursor());
+}
+
+/** 파일을 더하지 않는 까닭. 쥔 쪽이 AI 인지 사람인지로 고른다. */
+function heldElsewhereText() {
+  return aiHoldsCursor() ? t('AI 가 작업하는 동안에는 파일을 더하지 않습니다') : t('{name} 님이 고치는 동안에는 파일을 더하지 않습니다', { name: cursorPersonName(instancesState?.cursor) });
+}
+
 let cursorBusy = false;
-/** [가져오기]. 사람이 커서를 도로 가져온다. 저장하지 않는 상태라 기준을 보내지 않는다. */
+
+/**
+ * [강제로 가져오기](032 47절 6-1번). AI 가 쥔 커서만 가져온다. 확인 창을 먼저 띄운다. 누가 가져왔는지는 코어가 기록하고 AI 에게 가는 글에
+ * 적는다. 저장하지 않는 상태라 기준을 보내지 않는다.
+ */
 async function takeCursor() {
   if (cursorBusy || !documentId) return;
+  const yes = await confirmDialog(t('AI 에게서 커서를 강제로 가져옵니다'), [t('AI 는 하던 일을 멈추고, 바뀐 것을 다시 읽은 뒤에야 다시 씁니다'), t('누가 가져왔는지 코어의 기록과 AI 에게 가는 글에 남습니다')], {
+    ok: t('강제로 가져오기'),
+  });
+  if (!yes || cursorBusy || !documentId) return;
   cursorBusy = true;
   try {
     const res = await api(`/api/documents/${encodeURIComponent(documentId)}/cursor`, { method: 'POST', body: JSON.stringify({ action: 'take' }) });
@@ -3239,6 +3316,113 @@ async function takeCursor() {
     cursorBusy = false;
   }
   await refreshInstances();
+}
+
+/** 커서 버튼이 한 일을 알리는 글. edit 는 쥔 때만 쓰고, 쥔 쪽이 있어 요청이 된 때는 코어의 거절로 알린다. */
+const CURSOR_ACTION_TEXT = () => ({
+  edit: t('커서를 쥐었습니다. 다 고치면 [완료] 를 누릅니다'),
+  done: t('커서를 돌려주었습니다'),
+  allow: t('커서를 넘겼습니다'),
+  decline: t('요청을 거절했습니다'),
+  cancel: t('요청을 거두었습니다'),
+});
+
+/**
+ * 화면의 커서 버튼(032 47절). edit 는 [고치기](비었으면 쥐고, 쥔 쪽이 있으면 요청을 보낸다), done 은 [완료], allow 와 decline 은 쥔 사람의
+ * [허락] [지금은 안 됨], cancel 은 기다리는 사람의 [요청 취소] 다. 쥔 쪽이 있어 요청이 된 것은 거절의 모양으로 오지만 잘못이 아니므로
+ * 상태 줄에 보통 글로 보인다.
+ */
+async function sendCursorAction(action, request) {
+  if (cursorBusy || !documentId) return;
+  cursorBusy = true;
+  renderCursorTop();
+  try {
+    const res = await api(`/api/documents/${encodeURIComponent(documentId)}/cursor`, { method: 'POST', body: JSON.stringify({ action, ...(request ? { request } : {}) }) });
+    if (res && res.ok === false) setStatus(refusalText(res), !['cursor_with_ai', 'cursor_with_other_person'].includes(res.reason));
+    else if (res && res.changed !== false) setStatus(CURSOR_ACTION_TEXT()[action]);
+  } catch (err) {
+    setStatus(err.message, true);
+  } finally {
+    cursorBusy = false;
+  }
+  await refreshInstances();
+}
+
+cursorBtn.addEventListener('click', () => sendCursorAction(iHoldCursor() ? 'done' : 'edit'));
+
+/**
+ * 사람이 쥔 커서의 띠(032 47절). 이 사람이 쥐고 요청을 받았으면 요청마다 [허락] [지금은 안 됨] 이고(온 차례), 다른 사람이 쥐었으면 "<이름> 님이
+ * 고치는 중" 과, 요청을 보냈으면 [요청 취소] 다.
+ */
+function personBandParts(cursor) {
+  if (iHoldCursor()) {
+    return (cursor.requests ?? []).flatMap((q) => [
+      h('span', { class: 'text', 'data-cursor-request': q.id }, t('{name} 님이 커서를 요청합니다', { name: q.kind === 'ai' && q.label ? q.label : q.name })),
+      button(t('허락'), () => sendCursorAction('allow', q.id), 'btn primary', { 'data-cursor': 'allow' }),
+      button(t('지금은 안 됨'), () => sendCursorAction('decline', q.id), 'btn', { 'data-cursor': 'decline' }),
+    ]);
+  }
+  const name = cursorPersonName(cursor);
+  const head = h('span', { class: 'person-editing', 'data-cursor': 'person' }, t('{name} 님이 고치는 중', { name }));
+  if (cursor.requested) return [head, h('span', { class: 'text' }, t('{name} 님의 허락을 기다립니다', { name })), button(t('요청 취소'), () => sendCursorAction('cancel'), 'btn', { 'data-cursor': 'cancel' })];
+  return [head, h('span', { class: 'text' }, t('고치려면 [고치기] 를 눌러 {name} 님에게 커서를 요청합니다. 메모는 지금도 쓸 수 있습니다.', { name }))];
+}
+
+/** 붙어 있는 참여자 표시 하나의 설명. 이름과 종류, 커서를 쥔 지 얼마나 됐는지, AI 가 적은 하는 일이다. 자기 줄은 "나" 다. */
+function presenceTitle(r) {
+  const who = r.self ? t('나') : r.kind === 'ai' && r.label ? `${r.name}, ${r.label}` : r.name;
+  const lines = [`${who} (${r.kind === 'ai' ? 'AI' : t('사람')})`];
+  const since = instancesState?.cursor?.since;
+  if (r.holding) lines.push(since ? t('커서를 쥐고 있습니다. {span} 전부터', { span: spanText(Date.now() - Date.parse(since)) }) : t('커서를 쥐고 있습니다'));
+  if (r.doing) lines.push(t('하는 일: {text}, {span} 전', { text: r.doing.text, span: spanText(Date.now() - Date.parse(r.doing.at)) }));
+  return lines.join('\n');
+}
+
+/**
+ * 위쪽 줄의 붙어 있는 참여자 표시와 커서 버튼(032 47절). 표시는 이름의 첫 글자를 담은 동그라미이고(AI 는 대화 이름의 첫 글자), 쥔 쪽은 테두리가
+ * 굵고 쥔 AI 는 깜빡인다. 이 화면의 사람 말고 아무도 없으면 숨긴다. 버튼은 사람이 혼자여도 보인다. 커서를 끈 코어에서는 둘 다 숨는다.
+ */
+function renderCursorTop() {
+  const cursor = instancesState?.cursor ?? null;
+  if (!documentId || !cursor || cursorOff()) {
+    cursorBtn.hidden = true;
+    presenceEl.hidden = true;
+    presenceEl.replaceChildren();
+    return;
+  }
+  const mine = iHoldCursor();
+  cursorBtn.hidden = false;
+  cursorBtn.dataset.cursor = mine ? 'done' : 'edit';
+  cursorBtn.textContent = mine ? t('완료') : t('고치기');
+  cursorBtn.title = mine ? t('커서를 돌려줍니다. 기다리는 쪽이 고칠 수 있습니다') : cursor.holder === null ? t('커서를 쥐고 고칩니다') : t('커서를 쥔 쪽에게 요청을 보냅니다');
+  cursorBtn.disabled = cursorBusy;
+  const rows = Array.isArray(instancesState.presence) ? instancesState.presence : [];
+  const shown = rows.some((r) => !(r.self && r.kind === 'human'));
+  presenceEl.hidden = !shown;
+  presenceEl.replaceChildren(
+    ...(shown
+      ? rows.map((r) => {
+          const letter = ([...String((r.kind === 'ai' && r.label) || r.name || r.participant || '?').trim()][0] ?? '?').toUpperCase();
+          const title = presenceTitle(r);
+          return h(
+            'span',
+            {
+              class: 'presence-mark',
+              role: 'img',
+              'data-presence': r.participant,
+              'data-kind': r.kind,
+              'data-holding': String(r.holding === true),
+              ...(r.self ? { 'data-self': 'true' } : {}),
+              title,
+              'aria-label': title,
+              // 쥔 지 얼마나 됐는지는 볼 때마다 다시 적는다
+              on: { pointerenter: (e) => { e.currentTarget.title = presenceTitle(r); } },
+            },
+            letter,
+          );
+        })
+      : []),
+  );
 }
 
 // ---- 코어가 쓰는 변경 요약과 상태 글(999 4.2절, rawdev 2026-11-30) ----
@@ -3397,8 +3581,10 @@ function undoRefusal(res, action) {
     open_conflicts: t('이 변경이 풀리지 않은 부딪힘에 걸려 있어 되돌리지 않았습니다. 먼저 부딪힘을 푸세요'),
     instance_inactive: t('지운 화면은 되돌리거나 다시 할 수 없습니다'),
     cursor_with_ai: cursorLabel(res.cursor)
-      ? t('{label} 작업 중이라 되돌리거나 다시 할 수 없습니다. 끝나기를 기다리거나 [가져오기] 를 누르세요', { label: cursorLabel(res.cursor) })
-      : t('AI 작업 중이라 되돌리거나 다시 할 수 없습니다. 끝나기를 기다리거나 [가져오기] 를 누르세요'),
+      ? t('{label} 작업 중이라 되돌리거나 다시 할 수 없습니다. 끝나기를 기다리거나 [강제로 가져오기] 를 누르세요', { label: cursorLabel(res.cursor) })
+      : t('AI 작업 중이라 되돌리거나 다시 할 수 없습니다. 끝나기를 기다리거나 [강제로 가져오기] 를 누르세요'),
+    cursor_with_other_person: t('{name} 님이 고치는 중이라 되돌리거나 다시 할 수 없습니다. {name} 님에게 커서를 요청했습니다', { name: cursorPersonName(res.cursor) }),
+    cursor_request_declined: t('{name} 님이 커서 요청을 거절했습니다. 다시 누르면 새 요청을 보냅니다', { name: cursorPersonName(res.cursor) }),
   }[res.reason];
   return known ?? res.summary ?? res.error;
 }
@@ -3770,7 +3956,7 @@ function renderWaitBox() {
     const callAt = call ? Date.parse(call.at) : NaN;
     if (p) rows.push(h('div', { 'data-wait': 'watching' }, waitState(ai, since, now, call, callAt)));
     // AI 가 돌려주는 것을 잊었을 수 있다. 한동안 요청이 없으면 가져오라고 알린다
-    else if (now - (call && callAt > since ? callAt : since) >= RECENT_CALL_MS) rows.push(h('div', { 'data-wait': 'idle' }, t('AI 의 요청이 2분 넘게 없습니다. 끝난 것 같으면 [가져오기] 를 누릅니다')));
+    else if (now - (call && callAt > since ? callAt : since) >= RECENT_CALL_MS) rows.push(h('div', { 'data-wait': 'idle' }, t('AI 의 요청이 2분 넘게 없습니다. 끝난 것 같으면 [강제로 가져오기] 를 누릅니다')));
     if (call && (callAt >= since || now - callAt < RECENT_CALL_MS)) {
       rows.push(h('div', { 'data-wait': 'call' }, t('AI 의 마지막 요청: {v1}, {v2} 전', { v1: TOOL_WORDS()[call.tool] ?? call.tool, v2: spanText(now - callAt) })));
     }
@@ -3802,7 +3988,7 @@ const BUILTIN_TIPS = () => [
   t('Claude Code 와 Codex 가 아닌 대화창에서는 화면에서 보낸 것이 AI 에게 저절로 전달되지 않습니다. 보낸 뒤 대화창에서 AI 에게 "화면에서 보낸 것 읽어 줘" 라고 말하세요.'),
   t('이 컴퓨터에 맞는 플러그인이 없으면 AI 에게 등록 사이트에서 찾아 달라고 하세요.'),
   t('AI 가 작업하는 동안에도 메모는 쓸 수 있습니다.'),
-  t('AI 가 작업하는 동안 기다리지 않고 지금 고치려면 위쪽 띠의 [가져오기] 를 누르세요.'),
+  t('AI 가 작업하는 동안 기다리지 않고 지금 고치려면 위쪽 띠의 [강제로 가져오기] 를 누르세요.'),
   t('Mind Map, Tree, Task Tree 화면에서 녹화를 켜고 펴거나 보는 곳을 옮긴 뒤 AI 에게 부드럽게 이어 달라고 하세요. [움직이는 SVG 저장] 으로 슬라이드에 넣을 움직이는 그림을 만들 수 있습니다.'),
 ];
 let aiTips = []; // GET /api/tips 의 팁 [{ text, at }]. 최근 것이 앞이다
@@ -3934,6 +4120,7 @@ function closedUpdateKeys() {
 
 /** 마지막 확인 결과를 읽는다. 늦게 온 응답은 버린다. 읽지 못하면 알림을 보이지 않는다. */
 async function refreshUpdates() {
+  if (!localScreen()) return;
   const mine = ++updateSeq;
   let r = null;
   try {
@@ -4031,6 +4218,7 @@ let statsSeq = 0;
 const STATS_FORCED_OFF = () => t('환경 변수 AIC_NO_STATS 로 꺼 두어 켤 수 없습니다. 모으지도 보내지도 않습니다.');
 
 async function refreshStats() {
+  if (!localScreen()) return;
   const mine = ++statsSeq;
   let r = null;
   try {
@@ -6729,8 +6917,10 @@ function renderPlugins() {
     if (o.unopenable.length) {
       parts.push(h('h2', null, t('열리지 않는 작업')), ...o.unopenable.map((u) => h('div', { class: 'pl-notice' }, t('{documentTitle} 의 {title}: {notice}', { documentTitle: u.documentTitle, title: u.title, notice: u.notice }))));
     }
+    // canInstall 이 false 면 원격 화면이다(draft_participant_cursor.md 2.3절). 코어를 켠 컴퓨터의 플러그인을 읽기만 하고 [설치] 와 상태 id 안내는 없다
+    const remote = o.canInstall === false;
     parts.push(
-      h('h2', null, t('이 컴퓨터의 플러그인')),
+      h('h2', null, remote ? t('코어를 켠 컴퓨터의 플러그인') : t('이 컴퓨터의 플러그인')),
       ...o.plugins.map((p) =>
         h(
           'div',
@@ -6748,7 +6938,9 @@ function renderPlugins() {
           advisoryRowView(o.advisories?.find((a) => a.id === p.package), answerAdvisory, locked || Boolean(advisoryState.busy)),
         ),
       ),
-      h('p', { class: 'pl-meta' }, t('이 구성의 상태 id 는 {v1} 입니다. 셸에서 aic plugin state 로 사이트에 올리면 다른 컴퓨터에서 aic plugin sync {v2} 로 같은 구성을 만듭니다.', { v1: o.stateId ?? t('없음'), v2: o.stateId ?? '' })),
+      remote
+        ? h('p', { class: 'pl-meta', 'data-plugin-remote': '' }, t('플러그인 설치, 업데이트, 지우기는 코어를 켠 컴퓨터에서 합니다.'))
+        : h('p', { class: 'pl-meta' }, t('이 구성의 상태 id 는 {v1} 입니다. 셸에서 aic plugin state 로 사이트에 올리면 다른 컴퓨터에서 aic plugin sync {v2} 로 같은 구성을 만듭니다.', { v1: o.stateId ?? t('없음'), v2: o.stateId ?? '' })),
     );
   }
   const input = h('input', { type: 'search', value: pluginState.query, placeholder: t('하려는 일(예: 소설 장면, 일정표)'), 'aria-label': t('등록 사이트에서 찾기') });
@@ -6776,7 +6968,7 @@ function renderPlugins() {
           p.about ? h('div', null, aboutLine(p.about)) : null,
           p.installed ? h('div', { class: 'pl-meta' }, t('이 컴퓨터에 {installed} 이 있습니다', { installed: p.installed })) : null,
           p.compatible ? null : h('div', { class: 'pl-meta' }, t('이 코어와 계약 버전이 맞지 않습니다')),
-          p.compatible && !p.installed ? button(t('설치'), () => askPlugin('install', p.package), 'btn', { disabled: locked }) : null,
+          p.compatible && !p.installed && o?.canInstall !== false ? button(t('설치'), () => askPlugin('install', p.package), 'btn', { disabled: locked, 'data-plugin-install': p.package }) : null,
         ),
       );
     }
@@ -7186,6 +7378,7 @@ function syncAiButton() {
 }
 
 async function refreshGuide() {
+  if (!localScreen()) return;
   const seq = ++guideSeq;
   let r;
   try {
@@ -7931,13 +8124,159 @@ function renderChooser() {
 async function openSettings() {
   settings = { mode: null, folder: newFolderPick(), db: newDatabaseForms(), help: { provider: PROVIDERS[0].name, copied: false }, row: {}, error: '' };
   settingsDialog.hidden = false;
+  people = null;
+  // 참여자 칸은 이 컴퓨터의 화면에만 있다. 원격 화면은 묻지 않는다(코어도 local_only 로 거절한다)
+  if (localScreen()) refreshParticipants().catch(() => undefined);
   await refreshStorages();
   renderSettings();
 }
 
 function closeSettings() {
   settings = null;
+  // 낸 키는 창을 닫으면 버린다. 다시 보이지 않는다
+  people = null;
   settingsDialog.hidden = true;
+}
+
+// ---- 전체 설정의 참여자(032 47절 4번, rawdev 2026-12-06). 이 컴퓨터의 사람이 다른 컴퓨터의 사람과 AI 를 더하고 키를 낸다. 코어가 이 컴퓨터의
+// 사람 키로 이 컴퓨터에서 연 화면에만 답하므로, 원격 사람의 화면과 옛 코어에서는 이 칸이 없다. 키는 낼 때 한 번만 보이고 창을 닫으면 버린다.
+
+let people = null; // { list, adding: null | 'human' | 'ai', name, issued: null | { id, name, key }, busy, error }. 전체 설정이 열려 있고 코어가 답할 때만 있다
+
+async function refreshParticipants() {
+  let list;
+  try {
+    const r = await api('/api/participants');
+    if (r.ok === false) throw new Error(refusalText(r));
+    list = r.participants;
+  } catch {
+    people = null;
+    if (settings) renderSettings();
+    return;
+  }
+  if (!settings) return;
+  people = { adding: null, name: '', issued: null, busy: false, error: '', ...(people ?? {}), list };
+  renderSettings();
+}
+
+/** 참여자 일 하나. 하는 동안 버튼을 막고, 끝나면 목록을 다시 읽는다. 거절은 그 칸에 보인다. */
+async function participantAction(run) {
+  if (!people || people.busy) return;
+  people.busy = true;
+  people.error = '';
+  renderSettings();
+  try {
+    await run();
+  } catch (e) {
+    if (people) people.error = e.message;
+  } finally {
+    if (people) people.busy = false;
+  }
+  await refreshParticipants();
+}
+
+/** 코어가 거절한 까닭. 이름은 화면이 먼저 보므로 나머지는 코어의 글이다. */
+function participantRefusal(r) {
+  return r.summary ?? r.error ?? t('하지 못했습니다');
+}
+
+function addParticipant() {
+  const name = (people?.name ?? '').trim();
+  if (!name || [...name].length > 40) {
+    people.error = t('이름을 1자에서 40자까지 적으세요');
+    renderSettings();
+    return;
+  }
+  return participantAction(async () => {
+    const r = await api('/api/participants', { method: 'POST', body: JSON.stringify({ kind: people.adding, name }) });
+    if (r.ok === false) throw new Error(participantRefusal(r));
+    people.issued = { id: r.participant.id, name: r.participant.name, key: r.key };
+    people.adding = null;
+    people.name = '';
+  });
+}
+
+async function newParticipantKey(p) {
+  const yes = await confirmDialog(t('새 키: {name}', { name: p.name }), [t('옛 키는 곧바로 쓰지 못하고, 옛 키로 연 화면과 연결은 닫힙니다'), t('새 키는 지금 한 번만 보입니다')], { ok: t('새 키'), danger: false });
+  if (!yes) return;
+  await participantAction(async () => {
+    const r = await api(`/api/participants/${encodeURIComponent(p.id)}/key`, { method: 'POST', body: '{}' });
+    if (r.ok === false) throw new Error(participantRefusal(r));
+    people.issued = { id: p.id, name: p.name, key: r.key };
+  });
+}
+
+async function removeParticipant(p) {
+  const yes = await confirmDialog(t('빼기: {name}', { name: p.name }), [t('키를 모두 거두고, 열린 화면과 연결을 닫습니다'), t('그 참여자가 쥔 커서는 화면이 닫히고 15초 뒤에 빈 상태가 됩니다'), t('그 참여자가 남긴 기록은 그대로 둡니다')], { ok: t('빼기') });
+  if (!yes) return;
+  await participantAction(async () => {
+    const r = await api(`/api/participants/${encodeURIComponent(p.id)}/remove`, { method: 'POST', body: '{}' });
+    if (r.ok === false) throw new Error(participantRefusal(r));
+    if (people.issued?.id === p.id) people.issued = null;
+  });
+}
+
+/** 전체 설정의 참여자 칸. 참여자마다 이름, 종류, [새 키] [빼기] 이고, 아래에 [사람 더하기] [AI 더하기] 와 방금 낸 키가 있다. */
+function participantsView() {
+  if (!people) return null;
+  const kindText = (k) => (k === 'ai' ? 'AI' : t('사람'));
+  const stateText = (p) => (p.local ? t('{kind}, 이 컴퓨터', { kind: kindText(p.kind) }) : p.active ? kindText(p.kind) : t('{kind}, 뺌', { kind: kindText(p.kind) }));
+  const rows = people.list.map((p) =>
+    h(
+      'div',
+      { class: 'st-head', 'data-participant': p.id },
+      h('strong', null, p.name),
+      h('span', { class: 'meta' }, `${p.id}, ${stateText(p)}`),
+      p.local
+        ? null
+        : h(
+            'span',
+            { class: 'st-tools' },
+            button(t('새 키'), () => newParticipantKey(p), 'btn', { disabled: people.busy, 'data-participant-key': p.id }),
+            p.active ? button(t('빼기'), () => removeParticipant(p), 'btn danger', { disabled: people.busy, 'data-participant-remove': p.id }) : null,
+          ),
+    ),
+  );
+  const adding = people.adding
+    ? h(
+        'div',
+        { class: 'st-box', 'data-participant-add': people.adding },
+        h(
+          'label',
+          { class: 'st-label' },
+          people.adding === 'ai' ? t('AI 의 이름') : t('사람의 이름'),
+          h('input', { type: 'text', class: 'st-input', maxlength: '40', value: people.name, autocomplete: 'off', 'data-participant-name': '', on: { input: (ev) => (people.name = ev.target.value) } }),
+        ),
+        h('div', { class: 'actions' }, button(t('더하기'), () => addParticipant(), 'btn primary', { disabled: people.busy }), button(t('취소'), () => { people.adding = null; people.name = ''; people.error = ''; renderSettings(); }, 'btn')),
+      )
+    : null;
+  const issued = people.issued
+    ? h(
+        'div',
+        { class: 'st-warn', 'data-participant-issued': people.issued.id },
+        h('p', null, t('{name} 의 키입니다. 지금 한 번만 보입니다. 상대에게 안전하게 건네세요. 상대는 이 키로 이 코어의 화면을 열거나 AI 를 붙입니다.', { name: people.issued.name })),
+        h('input', { type: 'text', class: 'st-input participant-key', readonly: true, value: people.issued.key, 'aria-label': t('참여자 키'), 'data-participant-secret': '', on: { focus: (ev) => ev.target.select() } }),
+        h('div', { class: 'actions' }, button(t('닫기'), () => { people.issued = null; renderSettings(); }, 'btn')),
+      )
+    : null;
+  return h(
+    'div',
+    { 'data-participants': '' },
+    h('h2', null, t('참여자')),
+    h('p', { class: 'meta' }, t('다른 컴퓨터의 사람과 AI 를 더하고 키를 냅니다. 사람이 고치는 동안 커서를 쥐고, 다른 쪽은 요청을 보냅니다.')),
+    ...rows,
+    issued,
+    adding,
+    people.adding
+      ? null
+      : h(
+          'div',
+          { class: 'st-row' },
+          button([lineIcon('plus'), t('사람')], () => { people.adding = 'human'; people.error = ''; renderSettings(); }, 'btn st-add', { title: t('사람 더하기'), 'aria-label': t('사람 더하기'), disabled: people.busy, 'data-participant-new': 'human' }),
+          button([lineIcon('plus'), 'AI'], () => { people.adding = 'ai'; people.error = ''; renderSettings(); }, 'btn st-add', { title: t('AI 더하기'), 'aria-label': t('AI 더하기'), disabled: people.busy, 'data-participant-new': 'ai' }),
+        ),
+    people.error ? h('div', { class: 'warn-text', role: 'alert' }, people.error) : null,
+  );
 }
 
 /** 저장소 하나의 일(접속 시험, 접속 주소 바꾸기, 다시 열기, 목록에서 빼기). 결과 글은 그 줄에 보인다. */
@@ -8316,6 +8655,12 @@ function languageView() {
 
 function renderSettings() {
   if (!settings) return;
+  // 원격 화면(draft_participant_cursor.md 2.3절)에는 저장소와 참여자 칸이 없다. 코어를 켠 컴퓨터의 저장소를 더하고 바꾸고 빼고 옮기는 일, 참여자를 더하는
+  // 일은 그 컴퓨터에서 한다. 화면의 언어는 바꿀 수 있다
+  if (!localScreen()) {
+    settingsBody.replaceChildren(h('div', null, languageView(), h('p', { class: 'meta', 'data-remote-note': '' }, t('저장소, 참여자, 플러그인 설치는 코어를 켠 컴퓨터에서 다룹니다.'))));
+    return;
+  }
   const rerender = () => renderSettings();
   const toggle = (mode) => {
     const leaving = settings.mode === 'database';
@@ -8354,6 +8699,7 @@ function renderSettings() {
   else if (settings.mode === 'help') modeView = storageHelpView(settings.help, rerender);
   settingsBody.replaceChildren(h('div', null,
     languageView(),
+    participantsView(),
     // 설명 글은 ? 버튼의 저장 장소 알아보기 칸으로 옮기고, 저장소 줄의 버튼은 아이콘으로 했다(rawdev 2026-11-27 "이 화면 너무 글자가 많아")
     h(
       'div',
@@ -8412,6 +8758,33 @@ const ICONS = {
   eyeOff: ['M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z', 'M2.5 13.5l11-11'],
 };
 let homeData = null; // /api/home 의 응답. 옛 코어면 화면이 만든 것이고 legacy 가 true 다
+
+/**
+ * 이 화면이 코어를 켠 컴퓨터의 참여자의 것인가(draft_participant_cursor.md 2.3절). /api/home 의 local 이다. 원격 화면이면 그 컴퓨터의 경로, 폴더,
+ * 저장소, 플러그인 설치에 닿는 버튼과 칸을 숨긴다. 숨기는 것은 보호가 아니고, 같은 요청은 코어가 local_only 로 거절한다. 아직 읽지 않았거나 옛
+ * 코어면 이 컴퓨터의 화면으로 본다. 작업 폴더와 폴더 열기는 코어가 features 로 따로 끈다.
+ */
+function localScreen() {
+  return homeData?.local !== false;
+}
+
+/**
+ * 원격 화면에서 위쪽 줄의 AI 연결(이 컴퓨터에서 AI 를 붙이는 명령)과 사용 통계 버튼, 그 안내 띠를 숨긴다. /api/home 을 읽을 때마다 부른다.
+ * 두 버튼의 읽기는 코어가 local_only 로 거절하므로 원격 화면은 묻지 않는다(refreshGuide, refreshStats, refreshUpdates).
+ */
+function applyLocalScreen() {
+  if (localScreen()) {
+    guideOpenEl.hidden = false;
+    return;
+  }
+  guideOpenEl.hidden = true;
+  if (!guidePanel.hidden) closeGuide(false);
+  statsState = null;
+  renderStatsButton();
+  renderStatsPrompt();
+  updateState = null;
+  renderUpdates();
+}
 let homeDataKey = null;
 let homeSeq = 0;
 let homeOpener = null; // 창을 연 버튼. 닫으면 그 버튼으로 초점을 돌린다
@@ -8497,6 +8870,7 @@ async function loadHome() {
       renderInstances();
       // 위쪽 줄의 작업 폴더 버튼은 features.workFolder 를 본다
       renderWorkFolderButton();
+      applyLocalScreen();
     }
   }
   return data;
@@ -8584,6 +8958,8 @@ function storageFilePath(folder) {
  * 열린 저장소마다 한 줄이고, 이 컴퓨터의 파일이면 전체 경로를 보인다.
  */
 function storagePlaceView() {
+  // 원격 화면에는 보이지 않는다. 코어를 켠 컴퓨터의 파일 경로와 저장소 전체의 사본 저장이다(draft_participant_cursor.md 2.3절)
+  if (!localScreen()) return null;
   const open = (homeData?.storages ?? []).filter((s) => s.open);
   if (open.length === 0) return null;
   const local = open.some((s) => s.kind === 'sqlite');
@@ -8925,7 +9301,10 @@ function workListView() {
             },
           })
         : null,
-      iconButton('import', t('작업 가져오기(받은 파일을 여기에 끌어다 놓아도 됩니다)'), toggleImport, { 'aria-label': t('작업 가져오기'), 'aria-expanded': String(Boolean(s.importing)), 'data-home-import': '', 'data-home-field': 'import' }),
+      // 가져오기는 코어를 켠 컴퓨터의 저장소에 넣는 일이라 원격 화면에는 없다(draft_participant_cursor.md 2.3절)
+      localScreen()
+        ? iconButton('import', t('작업 가져오기(받은 파일을 여기에 끌어다 놓아도 됩니다)'), toggleImport, { 'aria-label': t('작업 가져오기'), 'aria-expanded': String(Boolean(s.importing)), 'data-home-import': '', 'data-home-field': 'import' })
+        : null,
     ),
     // 기본 저장소로 가져온다. 다른 저장소로 가져오려면 전체 설정의 그 저장소 줄의 [전체 가져오기] 를 쓴다
     s.importing ? importBoxView(s.importing, defaultStorageName(), () => renderHome(), homeImported) : null,
@@ -9121,7 +9500,7 @@ function toggleImport() {
 
 /** 받은 파일을 끌어다 놓았다. 가져오기 칸을 그 파일로 열고 무엇을 넣을지 먼저 살펴본다(check=1). */
 function dropImport(file) {
-  if (!file || homeState.importing?.busy) return;
+  if (!file || homeState.importing?.busy || !localScreen()) return;
   const state = newImportState(defaultStorageName());
   homeState.importing = state;
   // 이름으로는 뜻밖의 파일을 놓은 것만 먼저 알린다. 무엇을 가져올 수 있는지는 코어가 파일의 첫 바이트로 가린다

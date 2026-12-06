@@ -243,6 +243,9 @@ test('시작 틀로 만든 플러그인을 코어에 올려 describe 의 조작 
     assert.equal(changed.ok, true, JSON.stringify(changed));
     const final = ['item3 달걀', 'item5 사과', 'item4 두부 한 모'];
     assert.deepEqual(rows((await concept(human)).body), final);
+    // 가져온 사람이 커서를 쥐고 있다. 아래의 AI 조작이 커서가 아니라 조작 때문에 거절되는지 보려고 [Done] 으로 돌려준다(032 47절 5번,
+    // rawdev 2026-12-06). 예전에는 커서가 늘 사람에게 있는 것으로 보여 AI 가 바로 썼다
+    assert.equal((await call(human, `/api/documents/${id}/cursor`, { action: 'done' })).changed, true);
     // AI 의 읽기: 화면이 그리는 withOthers 에는 바로 보이고, 합친 뒤에는 AI 가 읽는 글에도 보인다
     assert.deepEqual(rows((await concept(ai)).withOthers), final);
     assert.equal((await op(ai, [])).ok, true);

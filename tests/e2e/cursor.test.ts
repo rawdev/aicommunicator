@@ -1,5 +1,6 @@
-// 커서의 끝에서 끝까지(032 33절). AI 는 MCP 도구의 done 으로 돌려주고, 사람은 호스트 API 의 /cursor 로 가져오며, 화면은 /instances 의
-// cursor 칸과 종류 cursor 의 알림으로 안다.
+// 커서의 끝에서 끝까지(032 33절, 47절). 처음은 빈 상태다. AI 는 MCP 도구의 done 으로 빈 상태로 돌려주고, 사람은 호스트 API 의 /cursor 로
+// 쥐고([Edit]) 돌려주며([Done]) 요청에 답하고([Allow] [Not now]) AI 에게서 가져온다([Force take back]). 화면은 /instances 의 cursor 칸과
+// 종류 cursor 의 알림으로 안다.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -45,7 +46,7 @@ const api = async (p: string, body?: unknown, key = humanKey) =>
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })).json();
 
-test('AI 의 고침이 커서를 쥐고 done 으로 돌려준다. 사람이 가져오면 AI 는 다시 읽은 뒤에야 쓴다. 화면에는 cursor 알림이 간다', async () => {
+test('AI 의 고침이 빈 커서를 쥐고 done 으로 빈 상태로 돌려준다. 사람이 [Force take back] 으로 가져오면 AI 는 다시 읽고 사람이 수락한 뒤에야 쓴다. 화면에는 cursor 알림이 간다', async () => {
   const ai = new Client({ name: 'cursor-ai', version: '1.0' });
   await ai.connect(new StreamableHTTPClientTransport(new URL(`${server.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${aiKey}` } } }));
   const call = async (tool: string, args: Record<string, unknown>) => {
@@ -70,7 +71,8 @@ test('AI 의 고침이 커서를 쥐고 done 으로 돌려준다. 사람이 가�
   const node = (name: string) => [{ op: 'node.add', input: { name, kind: '인물' } }];
   const humanOp = async (name: string) => api(`${path}/operations`, { requestId: `h-${name}`, base: (await api(`${path}/instances`)).latest, steps: node(name) });
 
-  assert.equal((await cursor()).holder, 'human');
+  // 처음은 빈 상태다(032 47절 2번, rawdev 2026-12-06). 예전에는 사람에게 있었다
+  assert.equal((await cursor()).holder, null);
   // AI 가 고치면 커서가 AI 로 간다. 사람의 고침과 옮기기는 거절된다
   let r = await call('apply_operation', { document: doc, request_id: 'a1', base_revision: made.revision, steps: node('철수') });
   assert.equal(r.ok, true, JSON.stringify(r));
@@ -79,25 +81,37 @@ test('AI 의 고침이 커서를 쥐고 done 으로 돌려준다. 사람이 가�
   assert.equal(refused.reason, 'cursor_with_ai', JSON.stringify(refused));
   // AIC 는 AI 를 멈추지 못하므로 멈추는 방법을 함께 알린다(rawdev 2026-11-25)
   assert.match(String(refused.message ?? refused.summary), /The AI is working\..*To stop the work, stop the AI in the AI chat/);
+  // 사람의 고침은 그 AI 대화에 요청을 접수한다(032 47절 6-1번)
+  assert.equal(refused.cursorRequest.participant, HUMAN_ID, JSON.stringify(refused));
 
   // 거절된 요청의 done 은 돌려주지 않는다
   const bad = await call('apply_operation', { document: doc, request_id: 'a2', base_revision: r.revision, steps: [{ op: 'node.update', input: { node: 'n-없음', name: 'x' } }], done: true });
   assert.equal(bad.ok, false, JSON.stringify(bad));
   assert.equal((await cursor()).holder, 'ai');
+  // 사람의 요청은 그 대화의 다음 응답(거절된 응답이어도)에 한 번 실린다. 그 다음 응답에는 다시 싣지 않는다
+  assert.equal(bad.cursorRequests?.length, 1, JSON.stringify(bad));
+  assert.equal(bad.cursorRequests[0].participant, HUMAN_ID);
+  assert.match(bad.cursorRequests[0].text, /asked for the cursor.*Finish what you are doing and call done, or ask your user\./);
+  const quiet = await call('read_changes', { document: doc });
+  assert.equal(String(quiet.text ?? JSON.stringify(quiet)).includes('asked for the cursor'), false, '같은 요청은 한 번만 싣는다');
   // 마지막 요청에 done 을 적으면 돌아온다
   r = await call('apply_operation', { document: doc, request_id: 'a3', base_revision: r.revision, steps: node('민수'), done: true });
   assert.equal(r.ok, true, JSON.stringify(r));
-  assert.equal((await cursor()).holder, 'human');
+  // done 은 빈 상태로 돌려준다(032 47절 2번). 기다리던 사람이 고치면 사람이 쥐고, [Done] 으로 돌려준다
+  assert.equal((await cursor()).holder, null);
   assert.equal((await humanOp('영희')).ok, true);
+  assert.deepEqual({ holder: (await cursor()).holder, participant: (await cursor()).participant }, { holder: 'human', participant: HUMAN_ID });
+  const gave = await api(`${path}/cursor`, { action: 'done' });
+  assert.deepEqual({ ok: gave.ok, changed: gave.changed, holder: gave.cursor.holder }, { ok: true, changed: true, holder: null });
 
   // 읽기 도구의 done 으로도 돌려준다
   r = await call('apply_operation', { document: doc, request_id: 'a4', base_revision: (await api(`${path}/instances`)).latest, steps: node('지수') });
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal((await cursor()).holder, 'ai');
   await call('read_changes', { document: doc, done: true });
-  assert.equal((await cursor()).holder, 'human');
+  assert.equal((await cursor()).holder, null);
 
-  // 사람이 가져온다. AI 키로는 가져오지 못한다
+  // 사람이 가져온다([Force take back]). AI 키로는 가져오지 못한다
   r = await call('apply_operation', { document: doc, request_id: 'a5', base_revision: (await api(`${path}/instances`)).latest, steps: node('현수') });
   assert.equal((await cursor()).holder, 'ai');
   assert.equal((await api(`${path}/cursor`, { action: 'take' }, aiKey)).error, 'PERMISSION_DENIED');
@@ -107,22 +121,31 @@ test('AI 의 고침이 커서를 쥐고 done 으로 돌려준다. 사람이 가�
   // 그 AI 의 이어지는 쓰기는 다시 읽을 때까지 거절된다
   const stopped = await call('apply_operation', { document: doc, request_id: 'a6', base_revision: r.revision, steps: node('잇던 일') });
   assert.equal(stopped.reason, 'cursor_taken', JSON.stringify(stopped));
+  // 누가 가져갔는지 AI 의 거절 글에 적는다
+  assert.match(stopped.summary, /^The person took the cursor \(.+ pressed Force take back\)\./);
   assert.equal((await cursor()).holder, 'human');
   assert.equal((await humanOp('사람이 고침')).ok, true);
   await call('read_changes', { document: doc });
-  const resumed = await call('apply_operation', { document: doc, request_id: 'a7', base_revision: (await api(`${path}/instances`)).latest, steps: node('다시 이음'), done: true });
+  // 가져온 사람이 쥐고 있으므로 다시 읽은 AI 의 쓰기도 cursor_with_person 으로 거절되고 요청이 접수된다(032 47절 6번). 예전에는 다시 읽으면 바로 썼다
+  const waiting = await call('apply_operation', { document: doc, request_id: 'a7', base_revision: (await api(`${path}/instances`)).latest, steps: node('다시 이음'), done: true });
+  assert.equal(waiting.reason, 'cursor_with_person', JSON.stringify(waiting));
+  const asked = (await cursor()).requests;
+  assert.equal(asked.length, 1, '쥔 사람의 화면에 요청이 보인다');
+  const allowed = await api(`${path}/cursor`, { action: 'allow', request: asked[0].id });
+  assert.deepEqual({ ok: allowed.ok, holder: allowed.cursor.holder }, { ok: true, holder: 'ai' });
+  const resumed = await call('apply_operation', { document: doc, request_id: 'a8', base_revision: (await api(`${path}/instances`)).latest, steps: node('다시 이음'), done: true });
   assert.equal(resumed.ok, true, JSON.stringify(resumed));
-  assert.equal((await cursor()).holder, 'human');
+  assert.equal((await cursor()).holder, null);
 
-  // 화면에 간 알림: 쥔 쪽이 바뀔 때마다 한 번
+  // 화면에 간 알림: 쥔 쪽이 바뀔 때와 쥔 쪽에게 온 요청이 바뀔 때. id 는 쥔 쪽의 종류이고 빈 상태는 empty 다
   await new Promise((res) => setTimeout(res, 50));
   const kinds = [...sse.matchAll(/event: cursor\ndata: (\S+)/g)].map((m) => m[1]);
-  assert.deepEqual(kinds, ['ai', 'human', 'ai', 'human', 'ai', 'human', 'ai', 'human']);
+  assert.deepEqual(kinds, ['ai', 'ai', 'empty', 'human', 'empty', 'ai', 'empty', 'ai', 'human', 'human', 'ai', 'empty']);
   await reader.cancel();
   await ai.close();
 });
 
-test('여러 AI 대화(032 33절 12번): 같은 AI 키의 두 MCP 연결은 커서를 따로 쥔다. 다른 대화의 쓰기는 cursor_with_other_ai 로 거절되고, done 과 연결 닫기로 풀리며, 사람이 가져오면 두 대화 모두 다시 읽어야 쓴다', async () => {
+test('여러 AI 대화(032 33절 12번): 같은 AI 키의 두 MCP 연결은 커서를 따로 쥔다. 다른 대화의 쓰기는 cursor_with_other_ai 로 거절되고, done 과 연결 닫기로 풀리며, 사람이 가져오면 두 대화 모두 다시 읽어야 하고 사람이 수락해야 쓴다', async () => {
   /** 같은 AI 키로 MCP 연결 하나(대화 하나)를 연다. name 은 initialize 의 clientInfo.name 이다. */
   const connect = async (name: string) => {
     const transport = new StreamableHTTPClientTransport(new URL(`${server.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${aiKey}` } } });
@@ -169,7 +192,8 @@ test('여러 AI 대화(032 33절 12번): 같은 AI 키의 두 MCP 연결은 커�
   assert.equal(refused.reason, 'cursor_with_other_ai', JSON.stringify(refused));
   assert.equal(refused.error, 'INVALID_STATE');
   assert.match(refused.summary, /^Another AI conversation, claude-code \(conversation 1\), is editing this work and holds the cursor\. This request changed nothing\./);
-  assert.match(refused.summary, /ask the person to press \[Take back\] on the screen, then send again\. Memos can be used even now/);
+  // [Take back] 은 [Force take back] 으로 이름이 바뀌었다(032 47절 6-1번)
+  assert.match(refused.summary, /ask the person to press \[Force take back\] on the screen, then send again\. Memos can be used even now/);
   assert.equal(refused.cursor.label, 'claude-code (conversation 1)');
   assert.equal(await latest(), before, '거절된 요청은 아무것도 저장하지 않는다');
   r = await b.call('apply_operation', { document: doc, request_id: 'multi-memo', base_revision: await latest(), steps: [{ op: 'core.memo.add', input: { text: '코덱스의 메모' } }] });
@@ -183,7 +207,8 @@ test('여러 AI 대화(032 33절 12번): 같은 AI 키의 두 MCP 연결은 커�
   await b.call('read_changes', { document: doc, done: true });
   assert.equal((await cursor()).label, 'claude-code (conversation 1)');
   await a.call('read_changes', { document: doc, done: true });
-  assert.equal((await cursor()).holder, 'human');
+  // done 은 빈 상태로 돌려준다(032 47절 2번). 예전에는 사람에게 돌아갔다
+  assert.equal((await cursor()).holder, null);
   // 이제 B 가 쥔다
   r = await write(b, '영희');
   assert.equal(r.ok, true, JSON.stringify(r));
@@ -192,15 +217,15 @@ test('여러 AI 대화(032 33절 12번): 같은 AI 키의 두 MCP 연결은 커�
   assert.equal(r.reason, 'cursor_with_other_ai', JSON.stringify(r));
   assert.match(r.summary, /codex \(conversation 1\)/);
   await b.call('read_changes', { document: doc, done: true });
-  assert.equal((await cursor()).holder, 'human');
+  assert.equal((await cursor()).holder, null);
 
-  // A 가 쥔 채로 A 의 연결이 닫히면(DELETE) 사람에게 돌아가고, B 가 쓴다
+  // A 가 쥔 채로 A 의 연결이 닫히면(DELETE) 빈 상태가 되고, B 가 쓴다
   r = await write(a, '민수');
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal((await write(b, '막힘')).reason, 'cursor_with_other_ai');
   await a.transport.terminateSession();
   await a.client.close();
-  assert.equal((await cursor()).holder, 'human');
+  assert.equal((await cursor()).holder, null);
   r = await write(b, '연결이 닫힌 뒤');
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal((await cursor()).label, 'codex (conversation 1)');
@@ -215,8 +240,14 @@ test('여러 AI 대화(032 33절 12번): 같은 AI 키의 두 MCP 연결은 커�
   assert.equal((await write(a2, '읽기만 한 대화')).reason, 'cursor_taken');
   assert.equal(await latest(), afterTake);
   assert.equal((await cursor()).holder, 'human');
-  // 다시 읽은 대화만 풀린다
+  // 다시 읽은 대화만 풀린다. 가져온 사람이 쥐고 있으므로 다시 읽은 대화의 쓰기는 cursor_with_person 으로 요청이 되고, 사람이 수락하면 그 대화가
+  // 쥔다(032 47절 6번). 예전에는 다시 읽으면 바로 썼다
   await a2.call('read_changes', { document: doc });
+  r = await write(a2, '다시 읽고 씀');
+  assert.equal(r.reason, 'cursor_with_person', JSON.stringify(r));
+  const asked = (await cursor()).requests as Array<{ id: string; kind: string; label?: string }>;
+  assert.deepEqual(asked.map((q) => [q.kind, q.label]), [['ai', 'claude-code (conversation 2)']]);
+  assert.equal((await api(`${path}/cursor`, { action: 'allow', request: asked[0].id })).ok, true);
   r = await write(a2, '다시 읽고 씀');
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal((await cursor()).label, 'claude-code (conversation 2)', '같은 앱의 둘째 대화다');
@@ -224,18 +255,19 @@ test('여러 AI 대화(032 33절 12번): 같은 AI 키의 두 MCP 연결은 커�
   await b.call('read_changes', { document: doc });
   assert.equal((await write(b, '읽은 뒤')).reason, 'cursor_with_other_ai');
   await a2.call('read_changes', { document: doc, done: true });
-  assert.equal((await cursor()).holder, 'human');
+  assert.equal((await cursor()).holder, null);
 
-  // 화면에 간 알림: 쥔 쪽이 바뀔 때마다 한 번. 여섯째는 A 의 연결이 닫혀 돌아간 것이다
+  // 화면에 간 알림: 쥔 쪽이 바뀔 때와 쥔 쪽에게 온 요청이 바뀔 때. id 는 쥔 쪽의 종류이고 빈 상태는 empty 다. 둘째는 사람의 거절된 고침이
+  // A 에게 요청을 접수한 것이고, 일곱째는 A 의 연결이 닫혀 빈 상태가 된 것이며, 열째는 a2 의 요청이 접수된 것이다
   await new Promise((res) => setTimeout(res, 50));
   const kinds = [...sse.matchAll(/event: cursor\ndata: (\S+)/g)].map((m) => m[1]);
-  assert.deepEqual(kinds, ['ai', 'human', 'ai', 'human', 'ai', 'human', 'ai', 'human', 'ai', 'human']);
+  assert.deepEqual(kinds, ['ai', 'ai', 'empty', 'ai', 'empty', 'ai', 'empty', 'ai', 'human', 'human', 'ai', 'empty']);
   await reader.cancel();
   await b.client.close();
   await a2.client.close();
 });
 
-test('대화창이 bridge 를 닫으면(표준 입력을 닫음) bridge 가 코어의 MCP 세션을 닫아, 그 대화가 쥔 커서가 바로 사람에게 돌아간다(032 33절 12번)', { timeout: 60_000 }, async () => {
+test('대화창이 bridge 를 닫으면(표준 입력을 닫음) bridge 가 코어의 MCP 세션을 닫아, 그 대화가 쥔 커서가 바로 빈 상태가 된다(032 33절 12번, 47절 2번)', { timeout: 60_000 }, async () => {
   // 대화창이 하듯 bridge 를 띄운다. packages/stdio-bridge 는 aic bridge 와 같은 runBridge 를 쓴다
   const bridge = new StdioClientTransport({
     command: process.execPath,
@@ -261,10 +293,11 @@ test('대화창이 bridge 를 닫으면(표준 입력을 닫음) bridge 가 코�
   await client.close();
   const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
   for (let i = 0; i < 50 && (await cursor()).holder === 'ai'; i++) await sleep(20);
-  assert.deepEqual(await cursor(), { holder: 'human', participant: null, since: (await cursor()).since });
+  // 예전에는 사람에게 돌아갔다. 지금은 빈 상태다(032 47절 2번)
+  assert.deepEqual(await cursor(), { holder: null, participant: null, since: (await cursor()).since });
 });
 
-test('코어를 끄고 같은 데이터 폴더로 다시 켜면 커서는 사람에게서 시작한다(032 33절 1번, rawdev 2026-12-01)', { timeout: 120_000 }, async () => {
+test('코어를 끄고 같은 데이터 폴더로 다시 켜면 커서는 빈 상태로 시작한다(032 33절 1번 rawdev 2026-12-01, 47절 2번 rawdev 2026-12-06)', { timeout: 120_000 }, async () => {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-cursor-restart-'));
   const options = { layout: layout(), port: 0, data, log: () => undefined };
   const call = async (c: Client, tool: string, args: Record<string, unknown>) => {
@@ -293,8 +326,9 @@ test('코어를 끄고 같은 데이터 폴더로 다시 켜면 커서는 사람
     const second = await startHere(options);
     try {
       const instances = await read(second.core.url, second.core.keys.human, `/api/documents/${documentId}/instances`);
-      assert.deepEqual(instances.cursor, { holder: 'human', participant: null, since: null }, '다시 켠 코어는 커서를 사람에게서 시작한다');
-      // 사람은 바로 고친다
+      // 예전에는 사람에게서 시작했다. 지금은 사람이 한 명이어도 빈 상태로 시작한다(032 47절 2번)
+      assert.deepEqual(instances.cursor, { holder: null, participant: null, since: null }, '다시 켠 코어는 커서를 빈 상태로 시작한다');
+      // 사람은 바로 고친다(빈 커서를 쥔다)
       const human = await fetch(`${second.core.url}/api/documents/${documentId}/operations`, {
         method: 'POST',
         headers: { authorization: `Bearer ${second.core.keys.human}`, 'content-type': 'application/json' },

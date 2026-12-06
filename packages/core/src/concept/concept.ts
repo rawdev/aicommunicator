@@ -678,8 +678,8 @@ export class ConceptScreens {
       return { ...rest, path: copied.path, ...(copied.full_path ? { full_path: copied.full_path } : {}), summary: `${rest.summary}. ${copied.summary}. ${copied.full_path ? AI_SAVED_FOLDER_LINE : AI_SAVED_LINE}` };
     }
     // 작업 폴더에 썼으면 이 컴퓨터의 절대 경로도 준다(work-folder.md 12절 26번). 사람의 화면이 부른 저장(saveOutput)의 답에는 싣지 않는다. 그 답은
-    // 플러그인 화면으로 가기 때문이다. DB 에 둔 출력에는 없다
-    const full = rest.path ? ((await this.engine.workFolders?.fullPath(ctx.documentId, rest.path)) ?? null) : null;
+    // 플러그인 화면으로 가기 때문이다. DB 에 둔 출력에는 없다. 원격 AI 에게도 싣지 않는다(draft_participant_cursor.md 2.3절). 결과물 탭의 목록에서 받는다
+    const full = rest.path && ctx.local !== false ? ((await this.engine.workFolders?.fullPath(ctx.documentId, rest.path)) ?? null) : null;
     return { ...rest, ...(full ? { full_path: full } : {}), summary: `${rest.summary}. ${full ? AI_SAVED_FOLDER_LINE : AI_SAVED_LINE}` };
   }
 

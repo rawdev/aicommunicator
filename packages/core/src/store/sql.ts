@@ -630,6 +630,17 @@ export async function revokeKey(c: SqlConn, hash: string, at: string): Promise<v
   await c.run('UPDATE access_keys SET revoked_at = ? WHERE hash = ?', at, hash);
 }
 
+/** 그 참여자의 거두지 않은 키를 모두 거두고 거둔 수를 돌려준다(032 47절의 [새 키] 와 [빼기]). */
+export async function revokeKeysOf(c: SqlConn, participant: string, at: string): Promise<number> {
+  return c.run('UPDATE access_keys SET revoked_at = ? WHERE participant = ? AND revoked_at IS NULL', at, participant);
+}
+
+/** 거두지 않은 키가 하나라도 있는 참여자 id(032 47절). 원격 참여자를 뺐는지 이것으로 안다. id 차례다. */
+export async function keyedParticipants(c: SqlConn): Promise<string[]> {
+  const ids = (await c.all('SELECT DISTINCT participant FROM access_keys WHERE revoked_at IS NULL')).map((r) => r.participant as string);
+  return ids.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
 export async function storagePlugins(c: SqlConn): Promise<StoragePluginRow[]> {
   return (await c.all('SELECT plugin, version FROM storage_plugins ORDER BY plugin')).map((r) => ({ plugin: r.plugin as string, version: r.version as string }));
 }
