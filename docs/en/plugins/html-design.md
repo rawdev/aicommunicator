@@ -399,3 +399,26 @@ rawdev wants the AI to make one HTML file that joins the page it writes with oth
 - Logic tests (`src/logic.test.ts`): the mark survives page.write and key assignment, the lines of read_concept, the guide sentence, `screens` and `page.body`, removing scripts, event attributes and meta refresh, escaped titles and CSS, a mark written as text not becoming a place, the same output twice, and no `screens` or `page` without marks.
 - Core: `tests/e2e/compose-output.test.ts` saves and downloads a page with two mind maps, sound effects, animation, a flowchart and a PNG image with a file, and checks the refusals and the limit of 40 screens.
 - Browser: `check/compose.check.mjs` saves through an in-process core, downloads over HTTP and opens the file from the disk in headless Edge. Every part starts, the page scrolls, the mind map zooms and folds, Play starts an AudioContext, the animation pauses on a click, the pictures zoom, the colour of the PNG file shows, and there are no CSP violations, console errors or requests besides the file. `AIC_SHOTS` names the folder for screenshots and the file.
+
+## 18. Moving data (2026-12-06, core exchange step 2)
+
+The core moves data between screens with export_data and import_data (`draft_plugin_exchange.md`, plugin guide section 3.12). This plugin takes pictures and gives no data, as the instructions for this step decided: a page is HTML the AI writes, not a table, tree or list that another screen could take.
+
+### 18.1 What it takes (importData)
+
+- The declaration takes file data with the media types `image/png`, `image/jpeg`, `image/svg+xml`, `image/webp` and `image/gif`, at most 20 files at a time. This is mostly a picture another screen exported with `export_data picture`, or picture files of the work another screen gives. `file.add` itself takes any file; the five types are the ones an `<img>` shows.
+- Each picture becomes what `file.add` with `insert: image` makes, by calling that operation: an img with `asset:name` and the file in the block's file table. The core has already put the file into this screen's work files, so the plugin gets a file id.
+- Places: `block` (at the end of the block given in `at`) and `element` (after the element given in `at`, or inside it when it is an empty box, filling it as in section 14). Without a place, a picture goes where `file.add` puts it without a place: a new figure block at the bottom of the page. Several pictures after one element keep the order of the data. An `at` that is not on the page is refused as a wrong instruction.
+- Options: `alt` (the file name if left out), `name` (the asset name, only when the data has one picture) and `insert` (`image` by default here, or `none`, which only lists the file as `asset:name`). PNG pictures get `width` and `height` from the data.
+- `ids` gives, for each picture key, the block that holds it.
+- Without a working copy the import is refused with INVALID_STATE ("Start one with page.write first").
+
+### 18.2 Importing again
+
+- When a picture with the same key comes again from the same screen, the core passes the block it went into before (`imported`). The plugin finds the earlier asset in that block (by `options.name`, else by the file name, else by the name without the size and number parts such as `-400x100`), puts the new file under that name in every block that uses it, and updates `width` and `height` of its img. The img keeps its place and its alt, and the summary says which file it replaced.
+- If that block was removed, the picture is placed again as new. If the earlier asset cannot be found in the block (for example it was renamed), the picture is placed as new too.
+- So one picture from one screen is in one place. To show the same picture a second time, the AI uses `file.add` with its file id; the AI guide says so.
+
+### 18.3 Checks
+
+- `src/exchange.test.ts` (6 tests): `describe().data`; the helpers in `src/files.ts` (`earlierAsset`, `resizeImages`, `imageNode`); `block` with preview, a re-import that replaces the file and keeps the place, and a new placement after the block is removed; `element` with an empty box, a PNG imported again at another size, and no place; two picture files of the work after one element in order, the refusal of `options.name` with two pictures, of a missing element and of a text file (the core refuses its media type); no working copy.

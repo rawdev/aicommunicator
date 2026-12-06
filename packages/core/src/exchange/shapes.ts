@@ -1038,8 +1038,9 @@ export function convertData(cut: CutResult, decl: ImportDeclaration, where?: str
   // 1. drop
   for (const name of drop) {
     if (kindOf(name) === 'side') {
+      const v = out[name];
       delete out[name];
-      dropped.push({ what: name });
+      dropped.push({ what: name, ...(Array.isArray(v) ? { count: v.length } : {}) });
     } else if (shape === 'table') {
       const [r] = removeColumns((k) => k === name);
       dropped.push({ what: `field ${name}`, ...(r?.count !== undefined ? { count: r.count } : {}) });
@@ -1107,8 +1108,11 @@ export function convertData(cut: CutResult, decl: ImportDeclaration, where?: str
   // 4. 대상이 받지 않는 옆 칸
   for (const k of sides) {
     if (!has(out, k) || (decl.extras && has(decl.extras, k))) continue;
+    const v = out[k];
     delete out[k];
-    dropped.push({ what: k, note: NOT_TAKEN });
+    // 빈 목록은 버린 것이 없으므로 적지 않는다. 목록이면 그 수를 적는다
+    if (Array.isArray(v) && v.length === 0) continue;
+    dropped.push({ what: k, ...(Array.isArray(v) ? { count: v.length } : {}), note: NOT_TAKEN });
   }
   if (shape === 'table') {
     out.columns = columns;

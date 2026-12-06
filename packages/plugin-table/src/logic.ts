@@ -8,7 +8,24 @@
 // - describeSelection(state, { selection, redrawn, current }): 화면이 만든 선택 내용(aic.table/selection-1)을 AI 가 읽을 글로 옮긴다.
 // - renderOutput(state, { format, revision, view }): 차트의 SVG 그림. PNG 는 코어가 이 SVG 로 그린다.
 // - readContent(state, { revision, view }): 글과 차트 그림, 또는 표의 행을 CSV 글로.
-import { boundAfterOrder, orderBetween, type CallContext, type Description, type PlanResult, type PluginLogic, type ProjectResult, type StateSnapshot, type Violation } from '@aic/plugin-sdk';
+import {
+  boundAfterOrder,
+  orderBetween,
+  type CallContext,
+  type Description,
+  type ExchangeData,
+  type ExchangeNote,
+  type ExportRequest,
+  type ImportContext,
+  type ImportDeclaration,
+  type ImportInstructions,
+  type ImportOk,
+  type PlanResult,
+  type PluginLogic,
+  type ProjectResult,
+  type StateSnapshot,
+  type Violation,
+} from '@aic/plugin-sdk';
 import type { Change, ContentRef, PendingChange, RecordValue, Scope } from '@aic/protocol';
 import { TC_KINDS, TC_LIMITS, TC_SIZE, tcCellText, tcChartScene, tcDateValue, tcFormat, tcSeries, tcSvgText, type Cell, type ChartKind, type ColumnType, type TcColumn, type TcNode } from './chart.js';
 import { cellOf, guessType, parseCsv } from './csv.ts';
@@ -23,6 +40,7 @@ import {
   FILE_ID,
   got,
   isObject,
+  KEY,
   lineInput,
   many,
   MAX_CELLS,
@@ -32,6 +50,7 @@ import {
   MAX_ROWS,
   MAX_SHOWN,
   MAX_TABLES,
+  MAX_UNIT,
   MAX_UPDATES,
   nameInput,
   noteInput,
@@ -1090,13 +1109,283 @@ function readContent(s: S, req: { revision?: string; view?: Record<string, unkno
   };
 }
 
+// --- 데이터 넘기기(draft_plugin_exchange.md, plugin-guide.md 3.12절) ---
+// 내보내기는 표 하나를 열과 행으로 낸다. 큰 데이터의 표(source)는 행 대신 그 작업 파일 id(rowsFile)를 낸다. 들이기는 열이 정해지지 않은 표
+// (columns: 'open')를 받아 새 표를 만들거나, at 의 표에 열 key 로 맞춰 행을 더하거나 바꾼다. 표와 행은 조작(table.add, table.set, rows.append,
+// rows.set, source.set)을 그대로 불러 쓰므로 한도와 검사가 같다. 표의 행에는 id 가 없어 다시 들여도 같은 행을 찾아 고치지 않는다(바꾸려면 replace).
+
+interface ExColumn {
+  key: string;
+  name: string;
+  type: string;
+  unit?: string;
+}
+
+const NEW_TABLE_NAME = 'Imported table';
+const IMPORT_SHOWN = 'no rows chosen yet (imported from another screen)';
+/** 거절 글에 적는 맞지 않는 셀의 수. */
+const BAD_CELLS_SHOWN = 5;
+const isEmptyCell = (v: unknown) => v === null || v === undefined || v === '';
+
+const EXTRA_MEANING = {
+  tableName: 'Name of the table',
+  rowsFileInfo: '{ rows, shown }: the number of data rows in rowsFile and how the table chose the rows it shows from that file',
+};
+
+/** 조작이 낸 변경을 얹은 상태. 다음 조작이 앞 조작의 결과를 본다. */
+function applied(s: S, changes: Change[]): S {
+  const records = { ...s.records };
+  for (const c of changes) {
+    if (c.after === null) delete records[c.id];
+    else records[c.id] = { id: c.id, type: c.type, owner: s.records[c.id]?.owner ?? null, content: c.after };
+  }
+  return { ...s, records };
+}
+
+/** 같은 record 의 변경은 뒤의 것으로 합친다. 새로 만드는 record 의 prefix 는 지킨다. 만들고 바로 지운 record 는 뺀다(HTML 디자인의 merge 와 같다). */
+function merge(a: Change[], b: Change[]): Change[] {
+  const out = [...a];
+  for (const c of b) {
+    const at = out.findIndex((x) => x.id === c.id);
+    if (at < 0) out.push(c);
+    else out[at] = { ...out[at], ...c, ...(out[at].prefix && !c.prefix ? { prefix: out[at].prefix } : {}) };
+  }
+  return out.filter((c) => !(c.after === null && c.prefix));
+}
+
+const columnMeaning = (c: TcColumn) => `${c.name} (${c.type}${c.unit ? `, in ${c.unit}` : ''})`;
+
+/**
+ * 표 하나를 내보낸다. 범위가 없으면 화면의 하나뿐인 표이고, 표가 여럿이면 표 id 를 달라고 거절한다. records 는 표나 그 차트, 행 조각의 id 이고 표
+ * 하나여야 한다. 사람이 보낸 선택은 그것이 닿는 행(행, 셀, 막대의 행)과 열(열, 셀의 열)만 내고, 행을 골랐으면 원래 행 번호를 rowIndex 로 둔다.
+ * 큰 데이터의 표는 행을 고르지 않았으면 rowsFile 로 그 파일을 가리킨다.
+ */
+function exportData(s: S, req: ExportRequest): ExchangeData {
+  const m = buildModel(s);
+  const scope = req?.scope ?? null;
+  const ask = (id: string) => `Export one table at a time: give scope { "records": ["${id}"] }`;
+  let t: TableNode | undefined;
+  let rowPick: number[] | null = null;
+  let colPick: Set<string> | null = null;
+  if (scope?.selection) {
+    const problem = selectionProblem(scope.selection.payload);
+    if (problem) throw new Reject('INVALID_INPUT', `${problem}. Export a table with scope { "records": [table id] } instead`);
+    const sel = scope.selection.payload as TableSelection;
+    t = m.byId.get(sel.table);
+    if (!t) throw new Reject('TARGET_NOT_FOUND', `Table ${sel.table} of the selection is no longer on this screen. Ask the person to select again, or export a table with scope { "records": [table id] }`);
+    const n = t.rows.length;
+    const rows = new Set([...(sel.rows ?? []), ...(sel.cells ?? []).map((c) => c.row), ...(sel.marks ?? []).map((p) => p.row)]);
+    const cols = new Set([...(sel.columns ?? []), ...(sel.cells ?? []).map((c) => c.column)]);
+    if (rows.size) {
+      rowPick = [...rows].filter((r) => r < n).sort((a, b) => a - b);
+      if (!rowPick.length) throw new Reject('TARGET_NOT_FOUND', `The selected rows are no longer in table ${label(s, t.id)} (it has ${many(n, 'row')}). Ask the person to select again`);
+    }
+    if (cols.size) {
+      colPick = new Set(t.c.columns.filter((c) => cols.has(c.key)).map((c) => c.key));
+      if (!colPick.size) throw new Reject('TARGET_NOT_FOUND', `The selected columns are no longer in table ${label(s, t.id)}. Columns: ${columnList(t.c.columns)}`);
+    }
+  } else if (scope?.records?.length) {
+    const tables = new Set<string>();
+    for (const id of scope.records) {
+      const r = s.records[id];
+      if (!r) throw new Reject('TARGET_NOT_FOUND', `Cannot find ${id} on this screen`);
+      tables.add(r.type === 'chart' ? chartC(r).table : r.type === 'rows' ? rowsC(r).table : r.id);
+    }
+    if (tables.size > 1) throw new Reject('INVALID_INPUT', `scope names ${many(tables.size, 'table')} (${[...tables].map((id) => label(s, id)).join(', ')}). ${ask([...tables][0])}`);
+    t = m.byId.get([...tables][0]);
+    if (!t) throw new Reject('INVALID_INPUT', `${scope.records[0]} is not a table, a chart or rows of a table. ${ask(m.tables[0]?.id ?? 'tb1')}`);
+  } else {
+    if (!m.tables.length) throw new Reject('INVALID_STATE', 'This screen has no table to export');
+    if (m.tables.length > 1) throw new Reject('INVALID_INPUT', `This screen has ${many(m.tables.length, 'table')}: ${m.tables.map((x) => label(s, x.id)).join(', ')}. ${ask(m.tables[0].id)}`);
+    t = m.tables[0];
+  }
+  const cols = colPick ? t.c.columns.filter((c) => colPick!.has(c.key)) : t.c.columns;
+  const at = cols.map((c) => t!.c.columns.indexOf(c));
+  const fields: Record<string, string> = Object.fromEntries(cols.map((c) => [c.key, columnMeaning(c)]));
+  const extra = (k: keyof typeof EXTRA_MEANING) => {
+    if (!(k in fields)) fields[k] = EXTRA_MEANING[k];
+  };
+  extra('tableName');
+  const columns = cols.map((c): ExColumn => ({ key: c.key, name: c.name, type: c.type, ...(c.unit ? { unit: c.unit } : {}) }));
+  const notIncluded: ExchangeNote[] = t.charts.length ? [{ what: 'charts', count: t.charts.length, note: 'Charts are drawn from the table on this screen and do not go with the data' }] : [];
+  const source = t.c.source;
+  if (source && !rowPick) {
+    extra('rowsFileInfo');
+    notIncluded.push({ what: 'rows shown in the table', count: t.rows.length, note: `The table shows rows chosen from the file (${source.shown}). Only the file goes with the data; send a selection of rows to export the shown rows` });
+    return { shape: 'table', fields, columns, rowsFile: source.file, tableName: t.c.name, rowsFileInfo: { rows: source.rows, shown: source.shown }, notIncluded };
+  }
+  if (source) notIncluded.push({ what: 'whole data file', note: `The table shows a part of work file ${source.file} (${many(source.rows, 'row')}): ${source.shown}. Export the table without picking rows to point to the whole file` });
+  const rows = (rowPick ?? range(0, t.rows.length)).map((i) => at.map((k) => t!.rows[i][k] ?? null));
+  return { shape: 'table', fields, columns, rows, ...(rowPick ? { rowIndex: rowPick } : {}), tableName: t.c.name, ...(notIncluded.length ? { notIncluded } : {}) };
+}
+
+/** 한 줄의 이름으로(새 표와 열의 이름). 줄 바꿈과 제어 글자는 빈칸으로 바꾸고 길면 자른다. */
+const oneLine = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, max).trim() : '');
+
+/**
+ * 데이터의 열을 table.add 와 table.set 이 받는 열로. key 가 열 key 의 규칙에 맞지 않으면 빼서 이름에서 만들게 한다. 이름이 없으면 key 를 쓰고,
+ * 이름이 겹치면(표의 열 이름은 하나씩이다) 뒤에 key 를 붙인다. taken 은 이미 쓰는 이름이다.
+ */
+function newColumns(columns: ExColumn[], taken: Iterable<string> = []): Array<Record<string, unknown>> {
+  const names = new Set(taken);
+  return columns.map((c) => {
+    const base = oneLine(c.name, MAX_NAME) || oneLine(c.key, MAX_NAME) || 'Column';
+    let name = base;
+    for (let n = 1; names.has(name); n += 1) name = oneLine(`${base} (${n === 1 ? c.key : `${c.key} ${n}`})`, MAX_NAME);
+    names.add(name);
+    const unit = oneLine(c.unit, MAX_UNIT);
+    return { ...(KEY.test(c.key) ? { key: c.key } : {}), name, type: c.type, ...(unit ? { unit } : {}) };
+  });
+}
+
+/**
+ * 데이터의 행을 표의 셀로. types 는 데이터의 열마다 들어갈 열의 종류이고, null 이면 그 열은 들이지 않는다. 글 셀은 CSV 의 칸처럼 열 종류로 읽고
+ * (cellOf, 숫자 열의 "120" 은 수), 모든 셀을 rows.append 와 같은 규칙(cellInput)으로 본다. 맞지 않는 셀은 모아 앞의 몇 개를 적어 거절한다.
+ */
+function importCells(rows: unknown[][], types: Array<ColumnType | null>, keys: string[], rowIndex: number[] | null, ctx: CallContext): Cell[][] {
+  const bad: string[] = [];
+  let count = 0;
+  const out = rows.map((r, i) =>
+    types.map((type, k) => {
+      if (type === null) return null;
+      const v = r[k];
+      try {
+        return cellInput(typeof v === 'string' && type !== 'text' ? cellOf(v, type) : v, `data row ${rowIndex ? rowIndex[i] : i}, column ${keys[k]}`, ctx);
+      } catch (e) {
+        if (!(e instanceof Reject)) throw e;
+        count += 1;
+        if (bad.length < BAD_CELLS_SHOWN) bad.push(e.message);
+        return null;
+      }
+    }),
+  );
+  if (count) {
+    throw new Reject('INVALID_INPUT', `${many(count, 'cell')} of the data cannot go into a table: ${bad.join('; ')}${count > bad.length ? `; and ${num(count - bad.length)} more` : ''}. Change them with map (as or values) or leave the column out with drop, and import again`);
+  }
+  return out;
+}
+
+/**
+ * 데이터를 표로 들인다. place 가 없으면 new 다.
+ * - new: 데이터의 열과 행으로 새 표(table.add). 이름은 options.name, 데이터의 tableName, 아니면 "Imported table" 이다.
+ * - append, replace: at 의 표에 열 key 로 맞춰 행을 더하거나(rows.append) 모두 바꾼다(rows.set). 표에 없는 데이터의 열은 options.addColumns 이면
+ *   table.set 으로 더하고, 아니면 빼고 dropped 에 적는다. 데이터에 없는 표의 열은 빈 칸이다.
+ * - rowsFile(큰 표): 행을 읽지 못하므로 new 만 되고, 새 표가 source.set 으로 그 파일을 가리킨다. 보일 부분은 AI 가 넣는다.
+ */
+function importData(s: S, input: { data: ExchangeData; instructions: Pick<ImportInstructions, 'select' | 'place' | 'options'> }, ctx: ImportContext): ImportOk {
+  const d = input.data;
+  if (d.shape !== 'table') throw new Reject('INVALID_INPUT', `This screen takes table data, not ${d.shape}`);
+  const ins = input.instructions ?? {};
+  const mode = ins.place?.mode ?? 'new';
+  const opt = ins.options ?? {};
+  const columns = d.columns as ExColumn[];
+  const keys = columns.map((c) => c.key);
+  // 조작마다 임시 이름의 번호를 나눈다(앞 조작이 만든 조각과 겹치지 않게)
+  const step = (n: number) => (k: number) => `$~${ctx.stepIndex}.${n * 1000 + k}`;
+  const end = (t: string) => (/[.?!]$/.test(t) ? t : `${t}.`);
+  const tableName = () => oneLine(opt.name, 1000) || oneLine(d.tableName, MAX_NAME) || NEW_TABLE_NAME;
+  if (!['new', 'append', 'replace'].includes(mode)) throw new Reject('INVALID_INPUT', `place.mode is new, append or replace. Got: ${got(mode)}`);
+
+  if (typeof d.rowsFile === 'string') {
+    const file = d.rowsFile;
+    if (ins.select) throw new Reject('INVALID_INPUT', `The rows of this table are in work file ${file}, which this screen does not read, so select.rows and select.where cannot pick rows here. Leave them out to import a new table that points to the file, or export a selection of rows on the source screen`);
+    if (mode !== 'new') {
+      throw new Reject('INVALID_INPUT', `The rows of this table are in work file ${file} (a large table), which this screen does not read, so they cannot be added to table ${ins.place?.at ?? ''}. Import a smaller part (export a selection of rows on the source screen), or import it with place new: the new table points to the whole file (source.set) and you put the part to show in it`);
+    }
+    const info = d.rowsFileInfo;
+    if (!isObject(info) || !Number.isInteger(info.rows) || (info.rows as number) < 0) {
+      throw new Reject('INVALID_INPUT', `The data does not say how many rows work file ${file} has (rowsFileInfo.rows), so this screen cannot point a new table to it. Make the table with table.add and send source.set { table, file, rows, shown } yourself`);
+    }
+    const add = OPERATIONS['table.add'](s, { name: tableName(), columns: newColumns(columns) }, step(0), ctx);
+    const src = OPERATIONS['source.set'](applied(s, add.changes), { table: step(0)(0), file, rows: info.rows, shown: IMPORT_SHOWN }, step(1), ctx);
+    return { changes: merge(add.changes, src.changes), summary: `${end(add.summary)} ${end(src.summary)} Put the part of the file to show in the table with rows.set, and say how you chose it with source.set.` };
+  }
+
+  const rows = d.rows as unknown[][];
+  const rowIndex = Array.isArray(d.rowIndex) ? (d.rowIndex as number[]) : null;
+  if (mode === 'new') {
+    const defs = newColumns(columns);
+    const made = columnsInput(defs, ctx).columns;
+    const cells = importCells(rows, made.map((c) => c.type), keys, rowIndex, ctx);
+    const add = OPERATIONS['table.add'](s, { name: tableName(), columns: defs, rows: cells }, step(0), ctx);
+    return { changes: add.changes, summary: end(add.summary) };
+  }
+
+  const target = need(s, ins.place?.at, 'table', 'place.at');
+  const t = tableNow(s, target.id);
+  let state = s;
+  let changes: Change[] = [];
+  const summaries: string[] = [];
+  const dropped: ExchangeNote[] = [];
+  const missing = columns.filter((c) => !t.c.columns.some((x) => x.key === c.key));
+  if (!rows.length) {
+    throw new Reject('INVALID_INPUT', mode === 'append' ? 'The data has no rows, so there is nothing to append' : `The data has no rows. Replacing would empty table ${label(s, t.r.id)}; send rows.set with rows [] if that is what the person wants`);
+  }
+  if (missing.length && opt.addColumns === true) {
+    const added = newColumns(missing, t.c.columns.map((c) => c.name));
+    const set = OPERATIONS['table.set'](s, { table: t.r.id, columns: [...t.c.columns.map((c) => ({ key: c.key })), ...added] }, step(0), ctx);
+    changes = set.changes;
+    summaries.push(set.summary);
+    state = applied(s, set.changes);
+  } else if (missing.length) {
+    for (const c of missing) {
+      const k = columns.indexOf(c);
+      dropped.push({ what: `field ${c.key}`, count: rows.filter((r) => !isEmptyCell(r[k])).length, note: `table ${t.r.id} has no column ${c.key}. Map it to a column key, or give options.addColumns true to add it` });
+    }
+  }
+  // 더한 열은 표의 끝에 데이터의 차례로 붙는다. key 가 열 key 의 규칙에 맞지 않아 새로 만든 열도 그 자리로 찾는다
+  const tableCols = tableC(state.records[t.r.id]).columns;
+  const grew = tableCols.length > t.c.columns.length;
+  const at = columns.map((c) => {
+    const k = t.c.columns.findIndex((x) => x.key === c.key);
+    return k >= 0 ? k : grew ? t.c.columns.length + missing.indexOf(c) : -1;
+  });
+  if (!at.some((k) => k >= 0)) {
+    throw new Reject('INVALID_INPUT', `None of the data columns (${keys.join(', ')}) is a column of table ${label(s, t.r.id)} (${columnList(t.c.columns)}). Give map from the data columns to the column keys of the table, or options.addColumns true`);
+  }
+  const cells = importCells(rows, at.map((k) => (k >= 0 ? tableCols[k].type : null)), keys, rowIndex, ctx);
+  const full = cells.map((r) => {
+    const out: Cell[] = new Array(tableCols.length).fill(null);
+    at.forEach((k, j) => {
+      if (k >= 0) out[k] = r[j];
+    });
+    return out;
+  });
+  const put = OPERATIONS[mode === 'append' ? 'rows.append' : 'rows.set'](state, { table: t.r.id, rows: full }, step(1), ctx);
+  changes = merge(changes, put.changes);
+  summaries.push(put.summary);
+  const left = missing.length && opt.addColumns !== true ? ` ${many(missing.length, 'data column')} ${missing.length === 1 ? 'is' : 'are'} not in the table and ${missing.length === 1 ? 'was' : 'were'} left out (${missing.map((c) => c.key).join(', ')}); see dropped.` : '';
+  return { changes, summary: `${summaries.map(end).join(' ')}${left}`, ...(dropped.length ? { dropped } : {}) };
+}
+
+const TABLE_IMPORT: ImportDeclaration = {
+  shape: 'table',
+  summary: 'A table with any columns becomes a new table, or rows added to or replacing the rows of a table here. Data columns match the columns of the table by key, so rename them with map. Text cells in number, bool and date columns are read like CSV cells; a value that does not match its column type is kept and marked',
+  columns: 'open',
+  extras: {
+    tableName: 'Name of the table in the data. A new table takes it when options.name is left out',
+    rowsFileInfo: '{ rows, shown } of a large table (rowsFile): the number of rows in the file. A large table can only be imported with place new; the new table points to the file',
+  },
+  place: {
+    new: { about: 'A new table with the columns and rows of the data. This is the default when place is left out' },
+    append: { about: 'Rows added at the end of the table given in at (a table id)', at: 'required' },
+    replace: { about: 'All rows of the table given in at (a table id) replaced by the rows of the data. Its columns and charts stay', at: 'required' },
+  },
+  options: {
+    name: { type: 'text', about: `Name of a new table, 1 to ${MAX_NAME} characters` },
+    addColumns: { type: 'boolean', about: 'With append or replace: add data columns the table does not have as new columns. Without it they are left out and listed in dropped' },
+  },
+  example: { place: { mode: 'append', at: 'tb1' }, map: { qty: 'units' } },
+};
+
 // --- 안내 ---
 
 const AI_GUIDE = [
   'This screen shows data tables and charts drawn from them, so you and the person look at the same numbers. You make the tables and charts and decide how they look; the person looks, selects cells, rows, columns, bars, points, slices or series (several at once and of different kinds together), and sends them to you with a few words. The person does not edit, sort or filter on the screen. A table (tb plus a number) has columns (key, name, type number, text, date or bool, optional unit) and rows. A chart (ch plus a number) draws one table: kind, x, y and optionally group, size and stacked.',
   `Put data in with table.add (columns and rows; a row is a list of values in column order or an object with column keys) or table.csv (CSV text with a header line; column types are guessed from the values and you can override them). Change rows with rows.set (all rows), rows.append, rows.update (some cells) and rows.remove. Dates are ISO 8601 text (2026-03, 2026-03-05, 2026-03-05T14:30). A value that does not match its column type is kept and marked, so fix it if it is wrong. The screen shows the rows in the order you give, so sort them the way they should be read: rows.sort { table, column, desc } sorts the rows by one column (numbers as numbers, dates as dates, text by character code; values that do not match the column type and empty cells go last). Sorting is stable, so to sort by two columns sort by the second one first. Row numbers change after sorting. Filtering is your job too: when the person wants to see only some rows, choose those rows and put them in the table with rows.set, or keep the whole data in a file with source.set and show the matching part.`,
   `Limits: ${num(MAX_ROWS)} rows per table, ${num(MAX_COLUMNS)} columns per table, ${num(MAX_CELLS)} cells (rows times columns) on the screen, ${MAX_TABLES} tables and ${MAX_CHARTS} charts. For larger data, keep the whole data as a CSV file and show a part: write the file inside this screen's folder (screen_folder.full_path of this screen in describe_document; create the folder if needed, never a temp folder), add it with add_file, choose the part to show in the way that fits the question (the first rows, every n-th row, a random sample, the rows that match a condition, the top rows by some value, totals per group, or anything else), put those rows in the table, and send source.set { table, file, rows: <rows in the whole file>, shown: "<how you chose, in plain English, such as every 1,000th row>" }. The screen then says "Showing 2,340 of 2,340,112 rows: every 1,000th row" above the table and under its charts, and the person can save the whole file from the screen. When the add_file answer has full_path, tell the person that path. If you cannot write files (no shell), show the first rows and say so in shown.`,
-  'To chart data from another screen (for example the results of a query), move the values here as rows or CSV when they are small. If that screen added the data to the work as a CSV file, give that file id to source.set and put a chosen part of it in the table. Screens do not exchange data by themselves.',
+  'To chart data from another screen (for example the results of a query), move it with export_data and import_data when that screen exports data, or move the values here as rows or CSV when they are small. If that screen added the data to the work as a CSV file, give that file id to source.set and put a chosen part of it in the table. Screens do not exchange data by themselves.',
+  'Moving data: export_data gives one table with columns (key, name, type, unit) and rows; a table that shows a part of a large CSV file gives rowsFile, that work file id, instead of rows. With several tables give scope { "records": [table id] }; a sent selection exports only the rows and columns it touches. import_data takes a table: a new table (place new, the default; options.name names it), or rows added to (append) or replacing (replace) the rows of the table given in at. Data columns match the columns of the table by key, so give map from the data column keys to the table column keys (a map rule with as or values changes the cells too); options.addColumns adds the columns the table does not have, otherwise they are left out and listed in dropped. A large table (rowsFile) comes in only as a new table that points to the file.',
   'Charts: bar (vertical bars) and hbar (horizontal bars) for comparing categories; line and area for change over time or order (x is a date or number column, or text in row order); pie and donut for parts of a whole (x names the slices, one y column with positive values); scatter (x and y are number or date columns) and bubble (plus size, a number column). y can be several number columns, one series each. group splits rows into one series per value of a text column (put the categories in x and one row per x and group value; rows that repeat an x value in the same series are not drawn, so add them up first). stacked stacks bars and areas. Up to 8 series colors are colorblind-safe; give colors only when the person asks. The chart draws the values as they are: make totals, bins or averages as rows yourself.',
   'How to read this screen. read_concept is the main way and costs little: every table with its columns, the count, range, sum and mean of each number column, the most common values of text columns, the first 20 rows, and every chart with what it draws and what it could not draw. Read more rows as CSV with read_content and the view { "table": "tb1", "offset": 0, "limit": 500 }. Use read_image with the view { "chart": "ch1" } only when you need to see how a chart looks (crowded labels, a wrong kind of chart), or read_content without a view for all text and the charts together. Do not read a picture after every change.',
   'When the person says "this", "these" or "here", call read_selection first. It gives the selected cells and rows with their values, sums and ranges of the selected columns, and the x and y of the selected bars or points. One selection can hold several parts together (for example some cells, two bars and a row); read all of them. Row numbers are always table rows from 0.',
@@ -1127,6 +1416,17 @@ const DESCRIPTION: Description & { views: typeof VIEWS } = {
   title: TITLE,
   aiGuide: AI_GUIDE,
   views: VIEWS,
+  data: {
+    exports: {
+      shape: 'table',
+      summary: 'One table: its columns (key, name, type, unit) and rows. A table that shows a part of a large CSV file gives that work file as rowsFile instead of rows. scope records takes one table id (or a chart or rows of it); a sent selection exports only the rows and columns it touches, with rowIndex',
+      fields: {
+        'column key': 'Each column of the table is a field named by its key; its meaning gives the column name, type (number, text, date or bool) and unit',
+        ...EXTRA_MEANING,
+      },
+    },
+    imports: [TABLE_IMPORT],
+  },
   markGuide: 'Names and cells are plain text. Do not use marks inside text. For a table made in the same request, give "as" a $name and use it in table of later operations.',
   operations: [
     {
@@ -1238,6 +1538,8 @@ const logic: TableLogic = {
   describeSelection,
   renderOutput,
   readContent,
+  exportData: (state, req) => run(() => exportData(state, req)),
+  importData: (state, input, ctx) => run(() => importData(state, input, ctx)),
 };
 
 (globalThis as unknown as { __aicPlugin: PluginLogic }).__aicPlugin = logic;

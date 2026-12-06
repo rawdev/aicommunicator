@@ -265,3 +265,35 @@ CSV 읽기: RFC 4180(따옴표, 따옴표 안의 줄바꿈, 두 따옴표), 쉼�
   - 맥의 Cmd 키(Windows 의 headless Edge 로만 돌렸다).
   - 1100x760 창에서는 칸의 안쪽 높이가 206 이라 그림을 220 높이로 그려 조금 줄여 보였다(글자 높이는 13px 이었다).
   - 실제 AI 앱에서 MCP 로 `rows.sort` 를 보낸 것.
+
+## 14. 데이터 옮기기 (2026-12-06, 코어의 데이터 넘기기 2단계)
+
+코어는 export_data 와 import_data 로 화면 사이에 데이터를 옮긴다(`draft_plugin_exchange.md`, 플러그인 안내 3.12절). 이 플러그인은 표를 내보내고 표를 받는다. 받을 때는 조작 `table.add`, `table.set`, `rows.append`, `rows.set`, `source.set` 을 그대로 불러 쓰므로, 한도와 검사는 AI 가 그 조작을 보낼 때와 같다.
+
+### 14.1 내보내는 것 (exportData)
+
+- 표 하나를 낸다. `columns`(key, 이름, 종류, 단위)와 표의 차례대로인 `rows`, 그리고 `tableName` 이다. `fields` 에는 열 key 마다 뜻을 "Sales (number, in USD)" 처럼 적는다.
+- 범위가 없으면 화면에 하나뿐인 표를 낸다. 표가 여럿이면 내보내기를 거절하고(INVALID_INPUT), 보낼 범위 `{ "records": ["tb1"] }` 를 글에 적는다. `records` 에는 표, 그 표의 차트, 그 표의 행 조각을 줄 수 있지만 표는 하나여야 한다.
+- 사람이 보낸 선택이 있으면 그 선택이 닿는 행(고른 행, 고른 셀의 행, 고른 막대나 점의 행)과 열(고른 열, 고른 셀의 열)만 낸다. 행을 골랐으면 `rowIndex` 에 표 안의 행 번호를 담는다.
+- 큰 CSV 파일의 일부를 보이는 표(`source.set`, 3.3절)는 행 대신 그 작업 파일의 id 인 `rowsFile` 과 `rowsFileInfo` `{ rows, shown }` 을 낸다. 행을 고른 선택이면 보이는 행을 내고, 파일 전체는 가지 않았다고 적는다.
+- `notIncluded` 에 차트와 그 수를 적는다. 차트는 이 화면에서 표로 그리는 것이라 데이터와 함께 가지 않는다.
+
+### 14.2 받는 것 (importData)
+
+- 규정은 열이 정해지지 않은 표(`columns: 'open'`), 덧붙는 값 `tableName` 과 `rowsFileInfo`, 놓는 방법 `new`(기본), `append`, `replace`(둘 다 `at` 에 표 id), 옵션 `name` 과 `addColumns` 를 받는다.
+- `new` 는 데이터의 열과 행으로 새 표를 만든다. 이름은 `options.name`, 없으면 데이터의 `tableName`, 그것도 없으면 "Imported table" 이다. 열 key 의 규칙에 맞지 않는 key 는 이름에서 다시 만들고, 같은 이름이 또 나오면 뒤에 key 를 붙인다.
+- `append` 와 `replace` 는 데이터의 열을 표의 열에 key 로 맞춘다. 이름이 다르면 AI 가 `map` 으로 바꿔 준다. 데이터에 없는 표의 열은 빈 칸이 된다. 표에 없는 데이터의 열은 빼고 빈 칸이 아닌 셀의 수와 함께 `dropped` 에 적거나, `options.addColumns` 를 주면 표의 끝에 새 열로 더한다. 맞는 열이 하나도 없으면 거절한다. 행이 없는 데이터도 거절한다. `replace` 라면 표를 비우게 되기 때문이고, 사람이 정말 비우기를 바라면 AI 가 `rows.set` 에 `rows []` 를 보낸다.
+- 셀은 `rows.append` 와 같은 규칙으로 본다. 숫자, 참거짓, 날짜 열의 글 셀은 CSV 의 칸처럼 읽으므로 "120" 은 수가 된다. 열 종류에 맞지 않는 값은 이 플러그인의 다른 곳처럼 그대로 넣고 표시한다. 표에 담을 수 없는 셀(객체나 길이 한도를 넘는 글 같은 것)이 있으면 들이기를 INVALID_INPUT 으로 거절하고, 앞의 다섯 개와 나머지의 수를 글에 적는다.
+- 큰 표(`rowsFile`)는 `new` 로만 받는다. 새 표가 `source.set` 으로 그 파일을 가리키고 "no rows chosen yet (imported from another screen)" 이라고 보인다. 이 화면은 그 파일을 읽지 않으므로, 그런 데이터의 `append`, `replace`, `select` 는 더 작은 부분을 들이는 방법을 적어 거절한다.
+- 목록 모양은 받지 않는다. 목록에는 열의 종류가 없고, AI 가 `table.add` 로 표를 만들 수 있기 때문이다.
+
+### 14.3 이번에 정한 것
+
+- 표의 행에는 id 가 없다. 그래서 들이기는 `ids` 를 내지 않고, 다시 들여도 앞서 넣은 행을 고치지 않는다. 표를 새로 하려면 AI 가 `replace` 와 `at` 으로 들인다.
+- 열은 key 로만 맞춘다. 이름이나 차례로 맞추는 방법은 넣지 않았다. 잘못 짐작하면 값이 다른 열에 들어가기 때문이고, `map` 을 쓰면 무엇을 어디에 맞추는지 분명하다.
+- `rowsFile` 로 만든 새 표는 데이터의 열을 표의 열로 둔다. 파일의 머리 줄이 그와 달라도 화면의 [CSV 저장]은 파일을 원본 그대로 쓴다.
+
+### 14.4 확인
+
+- `src/exchange.test.ts`(시험 8개): `describe().data`, 하나뿐인 표와 `records`(표, 차트, 행 조각)와 선택(`rowIndex`)의 내보내기와 거절, 큰 표의 내보내기, 미리보기와 `received` 와 `options.name` 과 `tableName` 과 글을 바꾸는 map 이 있는 `new`, `dropped` 와 `map` 과 `select` 와 `addColumns` 가 있는 `append` 와 `replace`, 맞지 않는 셀의 거절과 숫자 글 읽기, `new` 로만 받는 `rowsFile`, 행 5,000 열 40 의 표.
+- 행 5,000 열 40 의 표에서 부름 한 번에 걸린 시간(QuickJS 의 실제 격리 실행기, 따로 돌림): exportData 160ms, importData 825ms, 코어를 거친 import_data 전체 2,747ms. 플러그인 부름 하나하나는 2초 한도 안이다. 다만 모든 시험이 함께 돌면 두 배쯤 걸릴 수 있어(13.1절) 그때 importData 의 여유가 작다.

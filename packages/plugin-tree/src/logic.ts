@@ -6,7 +6,14 @@ import {
   orderBetween,
   sortKey,
   type CallContext,
+  type DataDeclaration,
   type Description,
+  type ExchangeData,
+  type ExchangeNote,
+  type ExportRequest,
+  type ImportContext,
+  type ImportFieldSpec,
+  type ImportOk,
   type PlanResult,
   type PluginLogic,
   type ProjectResult,
@@ -77,8 +84,48 @@ class Reject extends Error {
 }
 
 type S = StateSnapshot;
-const all = (s: S, type: string) => Object.values(s.records).filter((r) => r.type === type);
+/**
+ * 들이기의 상태(stepper)에 붙이는 표. 노드를 더할 때마다 모든 record 를 훑으면 1000 항목의 들이기가 실행기의 시간 한도(2초)에 가까웠다.
+ * - TYPED: all 이 낸 종류별 목록. stepper 가 record 를 바꿀 때 같은 차례(Object.values 의 차례)를 지키며 고친다.
+ * - KIDS: 부모마다 아이 노드를 childrenOf 의 차례(keyOf)로 든 목록. stepper 가 노드를 바꿀 때마다 고친다.
+ * 상태를 바꾸는 곳은 stepper 하나다. 표가 없는 상태(코어가 넘긴 것)에서는 이전처럼 훑는다(마인드맵과 같다).
+ */
+interface Kids {
+  list: RecordValue[];
+  keys: string[];
+}
+const TYPED = new WeakMap<S, Map<string, RecordValue[]>>();
+const KIDS = new WeakMap<S, Map<string | null, Kids>>();
+const all = (s: S, type: string): RecordValue[] => {
+  const typed = TYPED.get(s);
+  if (!typed) return Object.values(s.records).filter((r) => r.type === type);
+  let list = typed.get(type);
+  if (!list) typed.set(type, (list = Object.values(s.records).filter((r) => r.type === type)));
+  // 부르는 쪽이 정렬해 바꾸므로 사본을 준다
+  return list.slice();
+};
 const keyOf = (r: RecordValue) => sortKey((r.content as { order: string }).order, r.id);
+/** KIDS 에 노드를 넣거나(1) 뺀다(-1). 키에 id 가 들어 있어 같은 키는 없으므로 정렬한 차례와 같다. */
+function kidsPut(kids: Map<string | null, Kids>, r: RecordValue, sign: 1 | -1): void {
+  const c = r.content as NodeContent;
+  let e = kids.get(c.parent);
+  if (!e) kids.set(c.parent, (e = { list: [], keys: [] }));
+  const key = keyOf(r);
+  let lo = 0;
+  let hi = e.keys.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (e.keys[mid] < key) lo = mid + 1;
+    else hi = mid;
+  }
+  if (sign > 0) {
+    e.list.splice(lo, 0, r);
+    e.keys.splice(lo, 0, key);
+  } else if (e.keys[lo] === key) {
+    e.list.splice(lo, 1);
+    e.keys.splice(lo, 1);
+  }
+}
 const byKey = (a: RecordValue, b: RecordValue): number => (keyOf(a) < keyOf(b) ? -1 : 1);
 const byIdNumber = (a: RecordValue, b: RecordValue) => {
   const na = Number(a.id.replace(/\D/g, ''));
@@ -91,7 +138,14 @@ function rootOf(s: S): RecordValue | undefined {
   return all(s, 'node').filter((r) => (r.content as NodeContent).parent === null).sort(byIdNumber)[0];
 }
 function childrenOf(s: S, parent: string): RecordValue[] {
-  return all(s, 'node').filter((r) => (r.content as NodeContent).parent === parent).sort(byKey);
+  const kids = KIDS.get(s);
+  if (kids) return kids.get(parent)?.list.slice() ?? [];
+  // byKey 와 같은 차례다. 정렬 키는 노드마다 한 번만 만들고, 이미 차례대로면 정렬하지 않는다
+  const keyed = all(s, 'node')
+    .filter((r) => (r.content as NodeContent).parent === parent)
+    .map((r) => [keyOf(r), r] as const);
+  if (keyed.some((x, i) => i > 0 && keyed[i - 1][0] > x[0])) keyed.sort((a, b) => (a[0] < b[0] ? -1 : 1));
+  return keyed.map((x) => x[1]);
 }
 function stickersOf(s: S, nodeId: string): RecordValue[] {
   return all(s, 'sticker').filter((r) => (r.content as StickerContent).node === nodeId).sort(byIdNumber);
@@ -149,7 +203,7 @@ function afterInput(input: Record<string, unknown>): string | null | undefined {
 
 /** 형제 사이에 들 순서 값. afterId 가 undefined 면 맨 뒤, null 이면 맨 앞이다(작업 트리와 같다). */
 function newOrder(sibs: RecordValue[], afterId: string | null | undefined, self?: string): string {
-  const list = sibs.filter((r) => r.id !== self);
+  const list = self === undefined ? sibs : sibs.filter((r) => r.id !== self);
   let leftIdx: number;
   if (afterId === undefined) leftIdx = list.length - 1;
   else if (afterId === null) leftIdx = -1;
@@ -729,6 +783,268 @@ function describeSelection(s: S, input: { selection: unknown; redrawn?: unknown;
   return { text: lines.join('\n'), targets, gone };
 }
 
+// --- 화면 사이에 넘기는 데이터(plugin-guide 3.12절, draft_plugin_exchange.md) ---
+// 내보내기는 뿌리나 고른 노드를 뿌리로 하는 나무다. 들이기는 조작 처리기(OPERATIONS)를 plan 처럼 차례로 불러 변경을 만든다.
+// 그래서 들인 노드와 스티커의 검사가 조작으로 만든 것과 같다(마인드맵과 같은 모양이고, 색과 쪽과 연결선이 없다).
+
+/** 내보내는 칸과 그 뜻. describe().data.exports 와 exportData 가 같이 쓴다. */
+const EXPORT_FIELDS: Record<string, string> = {
+  title: 'Node name',
+  stickers: 'Memo ids of the stickers on the node (memos in the memo box of this work)',
+};
+
+/** 나무와 목록의 항목 하나. 들일 때는 코어가 규정에 맞춘 칸만 있다. */
+interface TreeItem {
+  id: string;
+  title: string;
+  stickers?: string[];
+  children?: TreeItem[];
+}
+
+/**
+ * 내보낼 뿌리 노드. 범위가 없으면 트리의 뿌리이고, 있으면 고른 노드다. 고른 다른 노드 아래에 든 노드는 빼고(바깥 노드가 그 아래를 함께 담는다)
+ * 트리를 읽는 차례로 둔다. 사람이 보낸 선택은 화면이 적은 nodes 를 읽고, 그 뒤 지워진 노드와 노드가 아닌 것은 건너뛴다.
+ */
+function exportRoots(s: S, root: RecordValue, scope: ExportRequest['scope']): string[] {
+  if (!scope) return [root.id];
+  const sel = scope.selection;
+  const ids = sel ? (selectionProblem(sel.payload) === null ? (sel.payload as TreeSelection).nodes : sel.records ?? []) : scope.records ?? [];
+  const picked: string[] = [];
+  const gone: string[] = [];
+  for (const id of ids) {
+    const r = s.records[id];
+    if (!r) gone.push(id);
+    else if (r.type === 'node') picked.push(id);
+    else if (!sel) throw new Reject('INVALID_INPUT', `${id} is a ${r.type}, not a node. Give node ids in records; each node goes with everything under it`);
+  }
+  if (picked.length === 0) {
+    if (gone.length) throw new Reject('TARGET_NOT_FOUND', `The selected nodes were removed since: ${gone.join(', ')}. Export the whole tree, or give node ids that exist`);
+    throw new Reject('INVALID_INPUT', 'The selection has no node. Select nodes on the screen, give node ids in records, or leave scope out for the whole tree');
+  }
+  const set = new Set(picked);
+  const order = new Map(subtree(s, root.id).map((id, i) => [id, i]));
+  const at = (id: string) => order.get(id) ?? order.size;
+  return [...set].filter((id) => !ancestors(s, id).some((a) => set.has(a))).sort((a, b) => at(a) - at(b) || (a < b ? -1 : 1));
+}
+
+function exportData(s: S, req: ExportRequest): ExchangeData {
+  const root = rootOf(s);
+  if (!root) throw new Reject('INVALID_STATE', 'The tree is empty. There is nothing to export');
+  const item = (id: string): TreeItem => {
+    const memos = stickersOf(s, id).map((x) => (x.content as StickerContent).memo);
+    return { id, title: node(s, id).title, ...(memos.length ? { stickers: memos } : {}), children: childrenOf(s, id).map((k) => item(k.id)) };
+  };
+  const roots = exportRoots(s, root, req?.scope ?? null).map(item);
+  const missing: Array<[number, string]> = [
+    [sequencesOf(s).length, 'playback sequences'],
+    [recordingsOf(s).length, 'recordings'],
+    [orphanStickers(s).length, 'stickers left on removed nodes'],
+  ];
+  return { shape: 'tree', fields: EXPORT_FIELDS, roots, notIncluded: missing.filter(([n]) => n > 0).map(([n, what]) => ({ what, count: n })) };
+}
+
+/**
+ * 들이기가 조작 처리기를 차례로 부르는 틀. plan 이 한 요청의 조작을 차례로 보듯 앞 단계의 변경을 얹은 상태를 다음 단계에 주고, 임시 이름은 plan 과
+ * 같은 꼴($~단계.번호)이다. 처리기의 거절에는 어느 데이터 항목인지 붙인다. run 은 처리기가 만든 첫 record(새 노드면 그 임시 이름)를 돌려준다.
+ * 상태에는 TYPED 와 KIDS 를 붙이고, 변경을 얹을 때 함께 고친다.
+ */
+function stepper(s: S) {
+  const state: S = { records: { ...s.records } };
+  const typed = new Map<string, RecordValue[]>();
+  const kids = new Map<string | null, Kids>();
+  for (const r of Object.values(state.records)) if (r.type === 'node') kidsPut(kids, r, 1);
+  TYPED.set(state, typed);
+  KIDS.set(state, kids);
+  const changes: Change[] = [];
+  let step = 0;
+  const run = (op: string, input: Record<string, unknown>, item?: string): string => {
+    const i = step;
+    step += 1;
+    let out: Out;
+    try {
+      out = OPERATIONS[op](state, input, (k) => `$~${i}.${k}`, { tempNames: [], stepIndex: i });
+    } catch (e) {
+      if (e instanceof Reject && item !== undefined) throw new Reject(e.code, `Item ${item}: ${e.message}`);
+      throw e;
+    }
+    for (const c of out.changes) {
+      const old = state.records[c.id];
+      const r: RecordValue | undefined = c.after === null ? undefined : { id: c.id, type: c.type, owner: s.records[c.id]?.owner ?? null, content: c.after };
+      if (r) state.records[c.id] = r;
+      else delete state.records[c.id];
+      if (old?.type === 'node') kidsPut(kids, old, -1);
+      if (r?.type === 'node') kidsPut(kids, r, 1);
+      // 종류별 목록은 Object 의 차례를 따른다. 있던 키는 제자리에서 바뀌고, 새 키는 맨 뒤에 붙고, 지운 키는 빠진다
+      if (old && r && old.type !== r.type) {
+        typed.delete(old.type);
+        typed.delete(r.type);
+        continue;
+      }
+      const list = typed.get((old ?? r)?.type ?? '');
+      if (!list) continue;
+      const at = old ? list.indexOf(old) : -1;
+      if (!r) {
+        if (at >= 0) list.splice(at, 1);
+      } else if (at >= 0) list[at] = r;
+      else list.push(r);
+    }
+    changes.push(...out.changes);
+    return out.changes[0]?.id ?? '';
+  };
+  return { state, changes, run };
+}
+
+/** 나무를 위에서 아래로 읽는 차례(앞 차례)로 편 항목들. */
+function flatItems(roots: TreeItem[]): TreeItem[] {
+  const out: TreeItem[] = [];
+  const walk = (list: TreeItem[]) => {
+    for (const x of list) {
+      out.push(x);
+      walk(x.children ?? []);
+    }
+  };
+  walk(roots);
+  return out;
+}
+
+const STICKERS_LEFT = 'Not attached. Give options.keepStickers to attach the memos again as stickers; ask the person first';
+
+/**
+ * 데이터로 노드를 만든다(plugin-guide 3.12절). 데이터의 뿌리는 place 의 노드 아래에 들고, 그 아래는 데이터의 차례대로 붙는다.
+ * - append: 뿌리 아래. under: at 의 노드 아래. replace: 뿌리와 그 이름은 두고 그 아래 노드를 모두 지운 뒤 뿌리 아래.
+ *   트리가 비어 있으면(append 와 replace) 데이터의 뿌리 하나가 트리의 뿌리가 된다. 뿌리가 여럿이면 거절한다.
+ * - 같은 원본 화면에서 앞서 들인 항목(ctx.imported)은 새로 만들지 않고 그 노드의 이름을 고친다. append 와 under 에서는 그 자리에 두고,
+ *   replace 에서는 데이터의 자리로 옮긴다.
+ * - 스티커는 options.keepStickers 일 때만 붙이고, 아니면 dropped 에 적는다(마인드맵과 같다).
+ */
+function importData(s: S, input: { data: ExchangeData; instructions?: { place?: { mode: string; at?: string }; options?: Record<string, unknown> } }, ctx: ImportContext): ImportOk {
+  const d = input.data;
+  if (d.shape !== 'tree' && d.shape !== 'list') throw new Reject('INVALID_INPUT', `The tree takes tree or list data, not ${d.shape}`);
+  const tree = d.shape === 'tree';
+  const roots: TreeItem[] = tree ? (d.roots as TreeItem[]) : (d.items as TreeItem[]).map((x) => ({ id: x.id, title: x.title }));
+  const mode = input.instructions?.place?.mode ?? 'append';
+  const keepStickers = input.instructions?.options?.keepStickers === true;
+  const imported = ctx?.imported ?? {};
+  const st = stepper(s);
+  const top = rootOf(s);
+  let anchor: string | null;
+  if (mode === 'under') {
+    const at = input.instructions?.place?.at;
+    if (typeof at !== 'string' || s.records[at]?.type !== 'node') throw new Reject('INVALID_INPUT', `place.at must be a node id of this tree${typeof at === 'string' ? `; ${at} is not` : ''}`);
+    anchor = at;
+  } else if (top) anchor = top.id;
+  else if (!tree) throw new Reject('INVALID_INPUT', 'The tree is empty. Write the root first (node.add without parent), then import the list under it');
+  else if (roots.length !== 1) throw new Reject('INVALID_INPUT', `The tree is empty, so the one root of the data becomes the root of the tree, but the data has ${many(roots.length, 'root')}. Select one subtree with select, or write the root first`);
+  else anchor = null;
+
+  // 앞서 들인 항목이 만든 노드. 같은 노드를 두 항목이 쓰지 않는다
+  const items = flatItems(roots);
+  const kept = new Map<string, string>();
+  const taken = new Set<string>();
+  for (const x of items) {
+    const rec = imported[x.id];
+    if (rec && !taken.has(rec) && s.records[rec]?.type === 'node') {
+      kept.set(x.id, rec);
+      taken.add(rec);
+    }
+  }
+  const before = new Set(all(s, 'node').map((r) => r.id));
+  // replace: 남길 노드(뿌리와 앞서 들인 노드)를 품지 않은 가지는 먼저 지운다. 품은 가지는 남길 노드를 옮긴 뒤에 지운다
+  const keep = new Set([...(top ? [top.id] : []), ...taken]);
+  const holds = new Set<string>();
+  if (mode === 'replace' && top) {
+    for (const k of taken) for (const a of ancestors(s, k)) holds.add(a);
+    const clear = (id: string) => {
+      for (const k of childrenOf(st.state, id)) {
+        if (keep.has(k.id) || holds.has(k.id)) clear(k.id);
+        else st.run('node.remove', { node: k.id });
+      }
+    };
+    clear(top.id);
+  }
+
+  const ids: Record<string, string> = {};
+  let added = 0;
+  const put = (x: TreeItem, parent: string | null) => {
+    const rec = kept.get(x.id);
+    let at: string;
+    if (rec) {
+      const c = node(st.state, rec);
+      if (x.title.trim() !== c.title) st.run('node.update', { node: rec, title: x.title }, x.id);
+      if (mode === 'replace' && parent !== null && c.parent !== null) st.run('node.move', { node: rec, parent }, x.id);
+      at = rec;
+    } else {
+      at = st.run('node.add', { ...(parent !== null ? { parent } : {}), title: x.title }, x.id);
+      added += 1;
+    }
+    ids[x.id] = at;
+    for (const k of x.children ?? []) put(k, at);
+  };
+  for (const r of roots) put(r, anchor);
+  if (mode === 'replace' && top) for (const h of [...holds].sort()) if (!keep.has(h) && st.state.records[h]?.type === 'node') st.run('node.remove', { node: h });
+  const removed = [...before].filter((id) => !st.state.records[id]).length;
+
+  // 스티커. 메모 id 만 받고, 그 노드에 이미 붙은 메모는 다시 붙이지 않는다
+  const dropped: ExchangeNote[] = [];
+  let attached = 0;
+  const memos = items.reduce((n, x) => n + (x.stickers?.length ?? 0), 0);
+  if (memos && !keepStickers) dropped.push({ what: 'stickers', count: memos, note: STICKERS_LEFT });
+  else if (memos) {
+    let notMemo = 0;
+    for (const x of items) {
+      for (const memo of x.stickers ?? []) {
+        if (!MEMO_ID.test(memo)) {
+          notMemo += 1;
+          continue;
+        }
+        if (all(st.state, 'sticker').some((r) => (r.content as StickerContent).memo === memo && (r.content as StickerContent).node === ids[x.id])) continue;
+        st.run('sticker.add', { memo, node: ids[x.id] }, x.id);
+        attached += 1;
+      }
+    }
+    if (notMemo) dropped.push({ what: 'stickers', count: notMemo, note: 'Not memo ids of this work (such as memo3)' });
+  }
+
+  const where = anchor === null ? 'with the one root as the root of the tree' : `under ${label(s, anchor)}`;
+  const parts = [`Imported ${many(items.length, 'item')} into the tree ${where}: ${many(added, 'new node')}`];
+  if (kept.size) parts.push(`${many(kept.size, 'node')} imported before kept and updated`);
+  if (removed) parts.push(`${many(removed, 'node')} removed`);
+  if (attached) parts.push(`${many(attached, 'sticker')} attached`);
+  return { changes: st.changes, summary: `${parts.join(', ')}.`, dropped, ids };
+}
+
+const TITLE_SPEC: ImportFieldSpec = { type: 'text', required: true, about: 'Node name' };
+const UNDER_SPEC = { about: 'Under the node given in at', at: 'required' as const };
+const EMPTY_NOTE = 'If the tree is empty, the one root of the data becomes the root of the tree';
+
+const DATA: DataDeclaration = {
+  exports: { shape: 'tree', summary: 'The tree: the root, or the picked nodes as roots, each with everything under it', fields: EXPORT_FIELDS },
+  imports: [
+    {
+      shape: 'tree',
+      summary: 'Each item becomes a node under its parent; the roots of the data go under the place. Items imported before from the same screen are updated instead of added again',
+      fields: {
+        title: TITLE_SPEC,
+        stickers: { type: 'ids', about: 'Memo ids of this work (memo3). Attached as stickers only with options.keepStickers' },
+      },
+      place: {
+        append: { about: `Under the root of the tree. ${EMPTY_NOTE}` },
+        under: UNDER_SPEC,
+        replace: { about: `Removes every node under the root, keeps the root and its name, and puts the roots of the data under it. ${EMPTY_NOTE}` },
+      },
+      options: { keepStickers: { type: 'boolean', about: 'Attach the memos in stickers to the nodes as stickers. Ask the person first' } },
+      example: { place: { mode: 'append' } },
+    },
+    {
+      shape: 'list',
+      summary: 'Each item becomes a node, in order. Items imported before from the same screen are updated instead of added again',
+      fields: { title: TITLE_SPEC },
+      place: { append: { about: 'Under the root of the tree. The tree must have one' }, under: UNDER_SPEC },
+      example: { place: { mode: 'append' } },
+    },
+  ],
+};
+
 const AI_GUIDE = [
   'This screen splits nodes that have only a name into a tree. You add stickers to nodes to write down thoughts.',
   'Write the topic the person gave as the name of the root, in the meaning you understood, and split it into nodes under the root. The person can add, move and remove nodes at any time. Do not hold on to the shape you made first.',
@@ -742,6 +1058,7 @@ const AI_GUIDE = [
   'When the person selects nodes on the screen and sends them with words, read them with read_selection. The description is the tree the person sees now. If a node was collapsed when the person selected it, the person spoke without seeing the nodes under it.',
   'The tree can also play by itself. A playback sequence is a list of steps (unfold, fold, move the view, wait), and it is saved as a moving SVG file to put in a slide. The moving picture is the same picture as the saved still SVG: one node per row, indented under its parent, and the rows below move up when a branch is folded. The person records on the screen what to unfold and fold, and sends you the recording; you read it with read_selection and write a playback sequence with sequence.add so that it plays smoothly. You can also write one from the words of the person alone. The tree screen has no zoom. While recording, the person moves the view with "Focus here" on a row and "Show all", and the recording writes each as a box; replace a box with a node target ({ "node": id, "with": "branch" }) or "all" where the box covers the same rows. In a sequence, "folded" and the node of unfold and fold are node ids. Folding the root hides everything under it, and folding a node without nodes under it does nothing. Change a sequence with sequence.update, giving only the fields that change. Keep the recording unless the person asks you to remove it. A full read lists the playback sequences and the recordings. Stickers are not drawn in the moving picture.',
   'When the person wants a moving picture, tell them how to record it: the record button on the screen records what they unfold and fold and where they move the view with "Focus here" and "Show all", and clicking it again stops and sends the recording to you. They can also tell you the order in words. When the person wants the file, save it yourself with save_output and the view { "sequence": id } (add "transparent": true for no background). Then tell the person that it is in the Saved files list of the Outputs tab, where they can download it or put it in a slide. The person can also save it with the save button of the playback sequence in the side panel.',
+  'Moving data to and from other screens: export_data gives a tree of nodes with title and stickers (memo ids). import_data takes a tree or a list whose items have this tree\'s fields: title (required) and stickers. Give map for a field with another name (such as name or label to title). Place the items under the root (append), under a node id given in at (under), or replace every node under the root (replace, tree only); an empty tree takes one root as its root. Stickers are attached only with options.keepStickers, after asking the person. Importing again from the same screen updates the nodes made before instead of adding new ones.',
 ].join(' ');
 const FULL_GUIDE = `${AI_GUIDE}\n\n${SEQUENCE_GUIDE}`;
 /** 보기의 transparent 칸(rawdev 2026-11-26). 움직이는 SVG 와 멈춘 그림에서 같은 뜻이다. */
@@ -752,6 +1069,7 @@ const DESCRIPTION: Description = {
   version: VERSION,
   title: 'Tree',
   aiGuide: FULL_GUIDE,
+  data: DATA,
   views: [
     {
       summary: 'The moving SVG of one playback sequence. A still image cannot play, so read_image shows the last picture of the sequence.',
@@ -961,6 +1279,8 @@ const logic: TreeLogic = {
     const r = state.records[target.id];
     return r ? { found: true, label: resolveLabel(state, r.id) } : { found: false };
   },
+  exportData: (state, req) => run(() => exportData(state, req)),
+  importData: (state, input, ctx) => run(() => importData(state, input, ctx)),
   describeSelection,
   renderOutput,
 };

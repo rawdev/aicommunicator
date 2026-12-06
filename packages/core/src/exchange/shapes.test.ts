@@ -427,7 +427,11 @@ test('대상이 받지 않는 칸과 옆 칸: 코어가 빼고 dropped 에 칸 �
   assert.deepEqual((d.roots as Array<{ children: Array<Record<string, unknown>> }>)[0].children[0].color, 'red', '받은 데이터는 그대로다');
   // drop 은 옆 칸도 뺀다. 옆 칸의 이름을 map 에 주면 거절한다
   const noLinks = convert(d, { map: { name: 'title' }, drop: ['links', 'color'] }, dl);
-  assert.deepEqual(noLinks.dropped.slice(0, 2), [{ what: 'links' }, { what: 'field color', count: 2 }]);
+  assert.deepEqual(noLinks.dropped.slice(0, 2), [{ what: 'links', count: 1 }, { what: 'field color', count: 2 }]);
+  // 받지 않는 옆 칸이 목록이면 그 수를 적고, 빈 목록이면 적지 않는다
+  const noExtras = decl({ shape: 'tree', fields: { title: NAME } });
+  assert.deepEqual(convert(d, { map: { name: 'title' }, drop: ['color', 'stickers', 'side'] }, noExtras).dropped.filter((x) => x.what === 'links'), [{ what: 'links', count: 1, note: NOT_TAKEN }]);
+  assert.deepEqual(convert({ ...d, links: [] }, { map: { name: 'title' }, drop: ['color', 'stickers', 'side'] }, noExtras).dropped.filter((x) => x.what === 'links'), []);
   assert.equal(noLinks.data.links, undefined);
   invalid(() => convert(d, { map: { name: 'title', links: 'deps' } }, dl), /map names links, which is beside the items, not a field of them/);
 });

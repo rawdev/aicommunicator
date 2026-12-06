@@ -234,8 +234,8 @@ test('manifest, describe, 계약의 나머지 함수', async () => {
     /add it with add_file/,
     /source\.set \{ table, file, rows: <rows in the whole file>, shown: /,
     /Showing 2,340 of 2,340,112 rows: every 1,000th row/,
-    // 다른 화면의 데이터(rawdev 2026-12-04)
-    /To chart data from another screen \(for example the results of a query\), move the values here as rows or CSV when they are small\. If that screen added the data to the work as a CSV file, give that file id to source\.set/,
+    // 다른 화면의 데이터(rawdev 2026-12-04). 데이터 넘기기(2026-12-06, table.md 14절) 뒤로는 export_data 와 import_data 를 먼저 말한다
+    /To chart data from another screen \(for example the results of a query\), move it with export_data and import_data when that screen exports data, or move the values here as rows or CSV when they are small\. If that screen added the data to the work as a CSV file, give that file id to source\.set/,
     /Screens do not exchange data by themselves/,
     /UTF-8 with BOM/,
   ]) {

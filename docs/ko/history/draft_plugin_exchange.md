@@ -311,10 +311,10 @@
 
 | 플러그인 | 내보내는 모양과 칸 | 받는 것 | 담지 않는 것 |
 | --- | --- | --- | --- |
-| `aic.mindmap` | `tree`: `name`, `color`, `side`(가운데 바로 아래만), `stickers`(메모 id). 옆 칸 `links`(`from`, `to`, `label`) | `tree`, `list`(항목마다 가지) | 재생 순서, 녹화 |
-| `aic.tree` | `tree`: `name`, `stickers`(메모 id) | `tree`, `list` | 재생 순서, 녹화 |
+| `aic.mindmap` | `tree`: `title`, `color`, `side`(가운데 바로 아래만), `stickers`(메모 id). 옆 칸 `links`(`from`, `to`, `label`) | `tree`, `list`(항목마다 가지) | 재생 순서, 녹화 |
+| `aic.tree` | `tree`: `title`, `stickers`(메모 id) | `tree`, `list` | 재생 순서, 녹화 |
 | `aic.plan` | `tree`: `title`, `aim`, `conditions`, `method`, `status`, `questions`(질문과 대안), `results`. 옆 칸 `deps`(`from`, `to`, `note`) | `tree`, `list`(가지로, `map` 으로 `title`, `aim`, `method` 를 맞춘다) | 다른 화면의 대상(`link`), 재생 순서, 녹화 |
-| `aic.flowchart` | `graph`: 노드 `text`, `kind`(start, end, process, decision, io 등), 선 `from`, `to`, `name`, `style`(dotted, thick). 옆 칸 `direction` | `graph`, `list`(차례대로 이은 상자), `tree`(위에서 아래로 갈라지는 흐름) | 재생 순서, 녹화 |
+| `aic.flowchart` | `graph`: 노드 `label`, `kind`(정해진 목록이 없다), 선 `from`, `to`, `label`, `line`. 옆 칸 `direction` | `graph`, `list`(차례대로 이은 상자), `tree`(위에서 아래로 갈라지는 흐름) | 재생 순서, 녹화 |
 | `aic.table` | `table`: 열 `key`, `name`, `type`, `unit`, 행. 큰 표는 `rowsFile`. 선택으로 고른 행과 열만 | `table`(새 표, 또는 `at` 의 표에 행 더하기와 바꾸기, 열 맞추기), `list`(항목마다 행) | 차트 정의, 보이는 부분의 설명 |
 | `aic.html-design` | 나중(`list`: 블록의 글) | `file`(그림을 `at` 의 블록에, 3.3절) | |
 | `aic.html-slides` | 나중(`list`: 페이지의 글) | `file`(그림을 `at` 의 페이지에), `list`(항목마다 페이지, 나중) | |
@@ -328,7 +328,7 @@
 | `aic.code-viewer` | `list`: 조각 `name`, `language`, `text`(원문 그대로) | `list`(항목마다 조각 하나, 원문 그대로) | |
 
 - 스티커는 내용이 코어 메모이고 플러그인은 그 글을 읽지 못한다. 그래서 메모 id 로 내보내고, 같은 작업의 마인드맵과 트리는 같은 메모 id 를 받아 다시 붙일 수 있다(`options.keepStickers`). 스티커를 붙이기 전에 사람에게 묻는 지금 규칙은 그대로다.
-- 플러그인의 칸 이름과 뜻은 구현할 때 각 플러그인 세션이 `fields` 로 밝힌다. 받는 것은 8.1절의 규정으로 칸마다 종류와 정해진 값까지 적는다. 위 표는 지금 문서에서 읽은 것이다.
+- 마인드맵, 트리, 순서도의 칸 이름은 구현한 이름으로 고쳤다(2026-12-06). 플러그인의 칸 이름과 뜻은 구현할 때 각 플러그인 세션이 `fields` 로 밝힌다. 받는 것은 8.1절의 규정으로 칸마다 종류와 정해진 값까지 적는다. 위 표는 지금 문서에서 읽은 것이다.
 
 ## 9. AIC 밖과의 표준 형식
 

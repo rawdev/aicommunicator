@@ -6,7 +6,22 @@
 // SDK 의 PluginLogic 밖에서 코어가 있으면 부르는 함수 둘(032 30절):
 // - describeSelection(state, { selection, redrawn, current }): 화면이 만든 선택 내용(aic.flowchart/selection-1)을 AI 가 읽을 글로 옮긴다.
 // - renderOutput(state, { format, revision, view }): 지금 순서도 전체를 SVG 파일로 만든다. view 의 sequence 를 주면 그 재생 순서의 움직이는 SVG 다.
-import type { CallContext, Description, PlanResult, PluginLogic, ProjectResult, StateSnapshot, Violation } from '@aic/plugin-sdk';
+import type {
+  CallContext,
+  DataDeclaration,
+  Description,
+  ExchangeData,
+  ExchangeNote,
+  ExportRequest,
+  ImportContext,
+  ImportFieldSpec,
+  ImportOk,
+  PlanResult,
+  PluginLogic,
+  ProjectResult,
+  StateSnapshot,
+  Violation,
+} from '@aic/plugin-sdk';
 import type { Change, ContentRef, PendingChange, RecordValue, Scope } from '@aic/protocol';
 import {
   SEQUENCE_GUIDE,
@@ -381,7 +396,8 @@ const OPERATIONS: Record<string, Handler> = {
   'node.add': (s, input, id, ctx) => {
     const [kind, said] = input.kind === undefined || input.kind === null ? ['process', null] : kindInput(input.kind);
     const label = labelInput(input.label, ctx);
-    if (nodesOf(s).length >= MAX_NODES) throw new Reject('INVALID_INPUT', `A flowchart can hold up to ${MAX_NODES} nodes`);
+    // 수만 보므로 차례로 늘어놓지 않는다(들이기처럼 한 번에 많이 더할 때 정렬이 시간의 대부분이다)
+    if (all(s, 'node').length >= MAX_NODES) throw new Reject('INVALID_INPUT', `A flowchart can hold up to ${MAX_NODES} nodes`);
     let key = id(0);
     let keyNote = '';
     if (input.key !== undefined && input.key !== null) {
@@ -423,7 +439,7 @@ const OPERATIONS: Record<string, Handler> = {
   'edge.add': (s, input, id, ctx) => {
     const from = nodeRef(s, input.from, 'the node the edge starts from (from)').id;
     const to = nodeRef(s, input.to, 'the node the edge goes to (to)').id;
-    if (edgesOf(s).length >= MAX_EDGES) throw new Reject('INVALID_INPUT', `A flowchart can hold up to ${MAX_EDGES} edges`);
+    if (all(s, 'edge').length >= MAX_EDGES) throw new Reject('INVALID_INPUT', `A flowchart can hold up to ${MAX_EDGES} edges`);
     const label = edgeLabelInput(input.label, ctx);
     const line = input.line === undefined || input.line === null ? 'solid' : lineInput(input.line);
     const content: EdgeContent = { from, to, label, line };
@@ -1122,6 +1138,308 @@ function renderOutput(s: S, req: { format?: string; revision?: string; view?: un
   };
 }
 
+// --- 화면 사이에 넘기는 데이터(plugin-guide 3.12절, draft_plugin_exchange.md) ---
+// 내보내기는 노드와 화살표의 그래프이고, 방향은 그 옆의 direction 이다. key(Mermaid 글의 이름)는 넘기지 않고 들일 때 새 노드의 id 로 정한다.
+// 들이기는 조작 처리기(OPERATIONS)를 plan 처럼 차례로 불러 변경을 만든다. 그래서 들인 상자와 화살표도 글, 종류, 선의 검사와 한도(노드 300, 화살표 600)가
+// 조작으로 만든 것과 같다.
+
+/** 내보내는 칸과 그 뜻. describe().data.exports 와 exportData 가 같이 쓴다. */
+const EXPORT_FIELDS: Record<string, string> = {
+  label: 'Nodes: the text in the box, with its line breaks. Edges: the name of the arrow. Left out when empty',
+  kind: `Node kind: ${FC_KINDS.join(', ')}, or another short name (drawn as a process box)`,
+  line: `Edge line: ${LINES.join(', ')}`,
+  direction: 'Beside the nodes and edges: the direction of the chart, TB (top to bottom), BT, LR (left to right) or RL',
+};
+
+/** 그래프의 노드, 목록과 나무의 항목. 들일 때는 코어가 규정에 맞춘 칸만 있다. */
+interface FlowItem {
+  id: string;
+  label?: string;
+  kind?: string;
+  children?: FlowItem[];
+}
+/** 그래프의 선. 목록과 나무를 잇는 화살표는 데이터에 없으므로 id 가 빈 글이다. */
+interface FlowEdge {
+  id: string;
+  from: string;
+  to: string;
+  label?: string;
+  line?: string;
+}
+
+/**
+ * 내보낼 노드. 범위가 없으면 전부다. records 와 선택의 화살표 id 는 그 두 끝 노드다(읽기의 범위와 같다). 사람이 보낸 선택은 화면이 적은 nodes 와
+ * edges 를 읽고, 그 뒤 지워진 것과 노드나 화살표가 아닌 것은 건너뛴다.
+ */
+function exportNodes(s: S, scope: ExportRequest['scope']): Set<string> {
+  if (!scope) return new Set(nodesOf(s).map((r) => r.id));
+  const sel = scope.selection;
+  const payload = sel && selectionProblem(sel.payload) === null ? (sel.payload as FlowchartSelection) : null;
+  const ids = sel ? (payload ? [...payload.nodes, ...payload.edges] : sel.records ?? []) : scope.records ?? [];
+  const picked = new Set<string>();
+  const gone: string[] = [];
+  for (const id of ids) {
+    const r = s.records[id];
+    if (!r) gone.push(id);
+    else if (r.type === 'node') picked.add(id);
+    else if (r.type === 'edge') {
+      picked.add(edgeOf(r).from);
+      picked.add(edgeOf(r).to);
+    } else if (!sel) throw new Reject('INVALID_INPUT', `${id} is a ${r.type}. Give node ids or edge ids in records; an edge id means its two nodes`);
+  }
+  if (picked.size === 0) {
+    if (gone.length) throw new Reject('TARGET_NOT_FOUND', `The selected boxes and arrows were deleted since: ${gone.join(', ')}. Export the whole chart, or give ids that exist`);
+    throw new Reject('INVALID_INPUT', 'The selection has no box or arrow. Select boxes on the screen, give node ids in records, or leave scope out for the whole chart');
+  }
+  return picked;
+}
+
+function exportData(s: S, req: ExportRequest): ExchangeData {
+  if (all(s, 'node').length === 0) throw new Reject('INVALID_STATE', 'The flowchart is empty. There is nothing to export');
+  const inside = exportNodes(s, req?.scope ?? null);
+  const nodes = nodesOf(s)
+    .filter((r) => inside.has(r.id))
+    .map((r) => ({ id: r.id, ...(nodeOf(r).label ? { label: nodeOf(r).label } : {}), kind: nodeOf(r).kind }));
+  const edges = edgesOf(s)
+    .filter((r) => inside.has(edgeOf(r).from) && inside.has(edgeOf(r).to))
+    .map((r) => ({ id: r.id, from: edgeOf(r).from, to: edgeOf(r).to, ...(edgeOf(r).label ? { label: edgeOf(r).label } : {}), line: edgeOf(r).line }));
+  const halfway = edgesOf(s).filter((r) => inside.has(edgeOf(r).from) !== inside.has(edgeOf(r).to)).length;
+  const c = chartContent(s);
+  const missing: Array<[number, string]> = [
+    [sequencesOf(s).length, 'playback sequences'],
+    [recordingsOf(s).length, 'recordings'],
+    [halfway, 'edges with one end outside the exported nodes'],
+  ];
+  const notIncluded: ExchangeNote[] = [...(c.title ? [{ what: 'chart title' }] : []), ...missing.filter(([n]) => n > 0).map(([n, what]) => ({ what, count: n }))];
+  return { shape: 'graph', fields: EXPORT_FIELDS, nodes, edges, direction: c.direction, notIncluded };
+}
+
+/**
+ * 들이기가 조작 처리기를 차례로 부르는 틀. plan 이 한 요청의 조작을 차례로 보듯 앞 단계의 변경을 얹은 상태를 다음 단계에 주고, 임시 이름은 plan 과
+ * 같은 꼴($~단계.번호)이다. 처리기의 거절에는 어느 데이터 항목인지 붙인다. run 은 처리기가 만든 첫 record(새 노드면 그 임시 이름)를 돌려준다.
+ */
+function stepper(s: S) {
+  const state: S = { records: { ...s.records } };
+  const changes: Change[] = [];
+  let step = 0;
+  const run = (op: string, input: Record<string, unknown>, item?: string): string => {
+    const i = step;
+    step += 1;
+    let out: Out;
+    try {
+      out = OPERATIONS[op](state, input, (k) => `$~${i}.${k}`, { tempNames: [], stepIndex: i });
+    } catch (e) {
+      if (e instanceof Reject && item !== undefined) throw new Reject(e.code, `Item ${item}: ${e.message}`);
+      throw e;
+    }
+    for (const c of out.changes) {
+      if (c.after === null) delete state.records[c.id];
+      else state.records[c.id] = { id: c.id, type: c.type, owner: s.records[c.id]?.owner ?? null, content: c.after };
+    }
+    changes.push(...out.changes);
+    return out.changes[0]?.id ?? '';
+  };
+  return { state, changes, run };
+}
+
+/** 나무를 위에서 아래로 읽는 차례(앞 차례)로 편 항목들. */
+function flatItems(roots: FlowItem[]): FlowItem[] {
+  const out: FlowItem[] = [];
+  const walk = (list: FlowItem[]) => {
+    for (const x of list) {
+      out.push(x);
+      walk(x.children ?? []);
+    }
+  };
+  walk(roots);
+  return out;
+}
+
+/**
+ * 데이터로 상자와 화살표를 만든다(plugin-guide 3.12절).
+ * - graph: 노드는 상자, 선은 화살표다. list: 항목을 차례로 상자로 만들고 앞 상자에서 다음 상자로 잇는다. tree: 부모 상자에서 아이 상자로 잇는다.
+ * - append: 순서도에 더한다. replace: 데이터가 순서도 전체가 된다. 데이터에 없는 상자와 화살표를 지우고, 제목과 재생 순서와 녹화는 둔다.
+ *   그래프 옆의 direction 은 replace 일 때만 쓴다.
+ * - 같은 원본 화면에서 앞서 들인 항목(ctx.imported)은 새로 만들지 않고 그 상자나 화살표를 고친다. 데이터에 종류나 선이 없으면 그것은 그대로 둔다.
+ * - 화살표의 두 끝은 이번에 들인 노드나 앞서 들인 노드다. list 와 tree 를 잇는 화살표는 두 상자 사이에 같은 쪽으로 이미 있으면 다시 긋지 않는다.
+ */
+function importData(s: S, input: { data: ExchangeData; instructions?: { place?: { mode: string; at?: string }; options?: Record<string, unknown> } }, ctx: ImportContext): ImportOk {
+  const d = input.data;
+  if (d.shape !== 'graph' && d.shape !== 'list' && d.shape !== 'tree') throw new Reject('INVALID_INPUT', `The flowchart takes graph, list or tree data, not ${d.shape}`);
+  const mode = input.instructions?.place?.mode ?? 'append';
+  const imported = ctx?.imported ?? {};
+  const st = stepper(s);
+  let items: FlowItem[];
+  let joins: FlowEdge[];
+  if (d.shape === 'graph') {
+    items = d.nodes as FlowItem[];
+    joins = d.edges as FlowEdge[];
+  } else if (d.shape === 'list') {
+    items = d.items as FlowItem[];
+    joins = items.slice(1).map((x, i) => ({ id: '', from: items[i].id, to: x.id }));
+  } else {
+    items = flatItems(d.roots as FlowItem[]);
+    joins = items.flatMap((x) => (x.children ?? []).map((k) => ({ id: '', from: x.id, to: k.id })));
+  }
+
+  // 앞서 들인 항목이 만든 상자와 화살표. 같은 record 를 두 항목이 쓰지 않는다
+  const kept = new Map<string, string>();
+  const taken = new Set<string>();
+  for (const x of [...items, ...joins.filter((e) => e.id !== '')]) {
+    const rec = imported[x.id];
+    const type = 'from' in x ? 'edge' : 'node';
+    if (rec && !taken.has(rec) && s.records[rec]?.type === type) {
+      kept.set(x.id, rec);
+      taken.add(rec);
+    }
+  }
+  const nodesBefore = new Set(nodesOf(s).map((r) => r.id));
+  const edgesBefore = new Set(edgesOf(s).map((r) => r.id));
+  // replace: 남길 화살표(앞서 들인 것과, 목록과 나무에서 앞서 들인 두 상자를 다시 잇는 것)가 아닌 화살표를 먼저 지우고, 남길 상자가 아닌 상자를 지운다
+  if (mode === 'replace') {
+    const wanted = new Map<string, number>();
+    for (const e of joins) {
+      if (e.id !== '' || !kept.has(e.from) || !kept.has(e.to)) continue;
+      const pair = `${kept.get(e.from)}>${kept.get(e.to)}`;
+      wanted.set(pair, (wanted.get(pair) ?? 0) + 1);
+    }
+    for (const r of edgesOf(s)) {
+      const pair = `${edgeOf(r).from}>${edgeOf(r).to}`;
+      if (taken.has(r.id)) continue;
+      if ((wanted.get(pair) ?? 0) > 0) {
+        wanted.set(pair, wanted.get(pair)! - 1);
+        continue;
+      }
+      st.run('edge.remove', { edge: r.id });
+    }
+    for (const r of nodesOf(s)) if (!taken.has(r.id)) st.run('node.remove', { node: r.id });
+  }
+
+  const ids: Record<string, string> = {};
+  let added = 0;
+  let keptNodes = 0;
+  let keptEdges = 0;
+  for (const x of items) {
+    const rec = kept.get(x.id);
+    const text = x.label ?? '';
+    const kind = x.kind !== undefined ? { kind: x.kind } : {};
+    if (rec) {
+      const c = nodeOf(st.state.records[rec]);
+      if (nodeLabel(text) !== c.label || (x.kind !== undefined && fcKindName(x.kind) !== c.kind)) st.run('node.update', { node: rec, label: text, ...kind }, x.id);
+      ids[x.id] = rec;
+      keptNodes += 1;
+    } else {
+      ids[x.id] = st.run('node.add', { label: text, ...kind }, x.id);
+      added += 1;
+    }
+  }
+
+  const nodeFor = (item: string): string | null => {
+    if (ids[item] !== undefined) return ids[item];
+    const rec = imported[item];
+    return rec && st.state.records[rec]?.type === 'node' ? rec : null;
+  };
+  let away = 0;
+  let drawn = 0;
+  let joined = 0;
+  for (const e of joins) {
+    const a = nodeFor(e.from);
+    const b = nodeFor(e.to);
+    if (!a || !b) {
+      away += 1;
+      continue;
+    }
+    const item = e.id === '' ? undefined : e.id;
+    const rec = item === undefined ? undefined : kept.get(item);
+    // 앞서 들인 화살표가 지운 상자와 함께 지워졌으면 다시 긋는다
+    if (rec && st.state.records[rec]?.type === 'edge') {
+      const c = edgeOf(st.state.records[rec]);
+      const text = e.label ?? '';
+      if (c.from !== a || c.to !== b || oneLine(text) !== c.label || (e.line !== undefined && e.line !== c.line)) {
+        st.run('edge.update', { edge: rec, from: a, to: b, label: text, ...(e.line !== undefined ? { line: e.line } : {}) }, item);
+      }
+      ids[item!] = rec;
+      keptEdges += 1;
+      continue;
+    }
+    if (item === undefined && all(st.state, 'edge').some((r) => edgeOf(r).from === a && edgeOf(r).to === b)) {
+      joined += 1;
+      continue;
+    }
+    const made = st.run('edge.add', { from: a, to: b, ...(e.label !== undefined ? { label: e.label } : {}), ...(e.line !== undefined ? { line: e.line } : {}) }, item);
+    if (item !== undefined) ids[item] = made;
+    drawn += 1;
+  }
+
+  const dropped: ExchangeNote[] = [];
+  if (away) dropped.push({ what: 'edges', count: away, note: 'An end is not in this import or an earlier import from the same screen' });
+  if (d.shape === 'graph' && d.direction !== undefined) {
+    const want = directionName(d.direction);
+    const now = chartContent(st.state).direction;
+    if (!want) dropped.push({ what: 'direction', note: `Not TB, BT, LR or RL; the chart keeps ${now}` });
+    else if (want !== now && mode === 'replace') st.run('chart.update', { direction: want });
+    else if (want !== now) dropped.push({ what: 'direction', note: `${want} is applied only with place replace; the chart keeps ${now}` });
+  }
+
+  const removedNodes = [...nodesBefore].filter((id) => !st.state.records[id]).length;
+  const removedEdges = [...edgesBefore].filter((id) => !st.state.records[id]).length;
+  const what = d.shape === 'graph' ? `${count(items.length, 'node')} and ${count(joins.length, 'edge')}` : count(items.length, 'item');
+  const parts = [`Imported ${what} into the flowchart (${mode}): ${count(added, 'new node')}, ${count(drawn, 'new edge')}`];
+  if (keptNodes || keptEdges) parts.push(`${count(keptNodes, 'node')} and ${count(keptEdges, 'edge')} imported before kept and updated`);
+  if (joined) parts.push(`${count(joined, 'joining edge')} already there`);
+  if (removedNodes || removedEdges) parts.push(`${count(removedNodes, 'node')} and ${count(removedEdges, 'edge')} deleted`);
+  if (d.shape === 'graph' && mode === 'replace' && chartContent(st.state).direction !== chartContent(s).direction) parts.push(`direction ${DIRECTION_WORD[chartContent(s).direction]} to ${DIRECTION_WORD[chartContent(st.state).direction]}`);
+  const notes = checkFlow(
+    nodesOf(st.state).map((r) => ({ id: r.id, ...nodeOf(r) })),
+    edgesOf(st.state).map((r) => edgeOf(r)),
+  );
+  return { changes: st.changes, summary: `${parts.join(', ')}.${notes.length ? ` Check: ${notes.join(' ')}` : ''}`, dropped, ids };
+}
+
+const LIST_FIELDS: Record<string, ImportFieldSpec> = {
+  label: { type: 'text', required: true, about: `Text in the box, up to ${MAX_LABEL} characters; line breaks are kept` },
+  kind: { type: 'text', about: `Box kind: ${FC_KINDS.join(', ')}; another short name is kept and drawn as a process box. Left out: process` },
+};
+const PLACE = {
+  append: { about: 'Adds the boxes and arrows to the chart' },
+  replace: { about: 'The data becomes the whole chart: boxes and arrows that are not in it are deleted. The title, playback sequences and recordings stay' },
+};
+
+const DATA: DataDeclaration = {
+  exports: { shape: 'graph', summary: 'The chart as boxes (nodes) and arrows (edges): all of them, or the picked boxes with the arrows between them', fields: EXPORT_FIELDS },
+  imports: [
+    {
+      shape: 'graph',
+      summary: 'Each node becomes a box and each edge an arrow. Nodes and edges imported before from the same screen are updated instead of added again',
+      fields: {
+        label: { type: 'text', about: `Text in the box, up to ${MAX_LABEL} characters; line breaks are kept. Left out: a box without text` },
+        kind: LIST_FIELDS.kind,
+      },
+      edgeFields: {
+        label: { type: 'text', about: `Name of the arrow, one line of up to ${MAX_EDGE_LABEL} characters` },
+        line: { type: 'text', values: [...LINES], about: 'Line of the arrow. Left out: solid' },
+      },
+      extras: { direction: 'Direction of the chart: TB, BT, LR or RL. Applied only with place replace' },
+      place: PLACE,
+      example: { place: { mode: 'append' } },
+    },
+    {
+      shape: 'list',
+      summary: 'Each item becomes a box, in order, and each box is joined to the next one by an arrow',
+      fields: LIST_FIELDS,
+      place: PLACE,
+      example: { place: { mode: 'append' } },
+    },
+    {
+      shape: 'tree',
+      summary: 'Each item becomes a box, and each box is joined to the boxes of its children by arrows (a flow that splits)',
+      fields: LIST_FIELDS,
+      place: PLACE,
+      example: { place: { mode: 'append' } },
+    },
+  ],
+};
+
 // --- 안내 ---
 
 const AI_GUIDE = [
@@ -1143,6 +1461,7 @@ const AI_GUIDE = [
   'In a sequence, the ids in "folded", the node of unfold and fold, and the node of a view target are node ids; a key is changed to its node id when saved. Edges cannot be folded or targeted. Edge names are drawn in the moving picture and appear and hide with their arrows. The moving picture uses the direction of the chart when it is saved or read, so after the direction changes every sequence plays in the new direction. Box targets and recordings are in layout units of the direction they were made in, so after a direction change replace box targets with node targets.',
   'A saved picture has a white background. When it goes on a colored slide or page and the person wants no background, give "transparent": true in view, as { "sequence": "sq1", "transparent": true } for a moving SVG or { "transparent": true } alone for the still picture. The person makes the same choice with the Transparent background check box next to the save button of a playback sequence.',
   'When the person wants a moving picture, tell them how to record it: the red dot record button on the screen records what they fold, unfold and zoom (the round fold marks on the boxes, Fold all and Unfold all, dragging, the wheel and the zoom buttons), and clicking it again stops and sends the recording to you. They can also tell you the order in words. When the person wants the file, save it yourself with save_output and the view { "sequence": id } (add "transparent": true for no background). Then tell the person that it is in the Saved files list of the Outputs tab, where they can download it or put it in a slide. The person can also save it with the save button of the playback sequence in the side panel.',
+  'Moving data to and from other screens: export_data gives a graph of nodes (label, kind) and edges (label, line), with direction beside it; keys are not exported and imported boxes get new keys. import_data takes a graph, a list (each box joined to the next) or a tree (each box joined to its children) whose items have this chart\'s fields: label (required in a list or tree) and kind, and label and line on graph edges. Give map for a field with another name (such as title or name to label) and values or else for kinds or lines this chart does not have. Place: append adds to the chart, replace makes the data the whole chart (the title, sequences and recordings stay); direction is applied only with replace. Importing again from the same screen updates the boxes and arrows made before instead of adding new ones.',
 ].join(' ');
 const FULL_GUIDE = `${AI_GUIDE}\n\n${SEQUENCE_GUIDE}`;
 
@@ -1161,6 +1480,7 @@ const DESCRIPTION: Description = {
   version: VERSION,
   title: 'Flowchart',
   aiGuide: FULL_GUIDE,
+  data: DATA,
   views: [
     {
       summary: 'The moving SVG of one playback sequence, drawn in the current direction of the chart. A still image cannot play, so read_image shows the last picture of the sequence.',
@@ -1315,6 +1635,8 @@ const logic: FlowchartLogic = {
     const r = state.records[target.id];
     return r ? { found: true, label: resolveLabel(state, r.id) } : { found: false };
   },
+  exportData: (state, req) => run(() => exportData(state, req)),
+  importData: (state, input, ctx) => run(() => importData(state, input, ctx)),
   describeSelection,
   renderOutput,
 };

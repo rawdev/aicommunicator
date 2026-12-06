@@ -8,7 +8,7 @@
 // 코어 계약(SDK 의 PluginLogic) 밖에 두 함수를 더 둔다(html-design.md 8절).
 // - describeSelection(state, { selection, redrawn, current }): 화면이 만든 선택 내용을 AI 가 읽을 글로 옮긴다.
 // - renderOutput(state, { format, revision }): 지금 작업본을 단일 HTML 파일로 직렬화한다. AI 를 거치지 않는다.
-import type { CallContext, Description, PlanResult, PluginLogic, ProjectResult, StateSnapshot, Violation } from '@aic/plugin-sdk';
+import type { CallContext, Description, ExchangeData, ImportContext, ImportDeclaration, ImportInstructions, ImportOk, PlanResult, PluginLogic, ProjectResult, StateSnapshot, Violation } from '@aic/plugin-sdk';
 import type { Change, ContentRef, PendingChange, RecordValue, Scope } from '@aic/protocol';
 import {
   composePage,
@@ -28,7 +28,28 @@ import {
   type State,
 } from './compose.ts';
 import { assignKeys, escapeText, fromDocument, KEY, nodes, splitBlocks, textOf, type Node } from './keys.ts';
-import { assetNames, FILE_ID, FILE_NAME, fileLine, fileText, fillingImage, imageTag, isEmptyHolder, isEmptyHtml, nameFrom, outputAssets, removeImages, restParts, unitParts, type ContentPart } from './files.ts';
+import {
+  assetNames,
+  earlierAsset,
+  FILE_ID,
+  FILE_NAME,
+  fileLine,
+  fileText,
+  fillingImage,
+  IMAGE_TYPES,
+  imageNode,
+  imageTag,
+  isEmptyHolder,
+  isEmptyHtml,
+  MAX_IMPORT_FILES,
+  nameFrom,
+  outputAssets,
+  removeImages,
+  resizeImages,
+  restParts,
+  unitParts,
+  type ContentPart,
+} from './files.ts';
 import { SAMPLES, sampleById } from './samples.ts';
 import { composeBody, composeCss, screenMarks } from './screens.ts';
 
@@ -952,6 +973,135 @@ function readContent(s: S, req: { revision?: string; view?: Record<string, unkno
   return { parts };
 }
 
+// --- 데이터 넘기기(draft_plugin_exchange.md, plugin-guide.md 3.12절) ---
+// 다른 화면의 그림(export_data 의 picture 로 내보낸 file 데이터)을 받는다. 그림마다 file.add 를 insert image 로 부른 것과 같다. 파일 id 는 코어가
+// 이 화면의 작업 파일로 넣은 것이고, 미리보기에서는 자리를 맡은 id 와 그 사실이다. 같은 원본 화면에서 같은 열쇠의 그림을 다시 들이면(ctx.imported)
+// 앞서 넣은 그림의 파일만 바꾸고 자리는 그대로 둔다. 데이터를 내보내지는 않는다.
+
+interface ExFile {
+  key: string;
+  mediaType: string;
+  bytes: number;
+  name: string;
+  width?: number;
+  height?: number;
+  file?: string;
+}
+
+/** 변경을 얹은 상태. 그림을 하나씩 넣을 때 다음 file.add 가 앞의 것을 본다. */
+function applied(s: S, changes: Change[]): S {
+  const records = { ...s.records };
+  for (const c of changes) {
+    if (c.after === null) delete records[c.id];
+    else records[c.id] = { id: c.id, type: c.type, owner: s.records[c.id]?.owner ?? null, content: c.after };
+  }
+  return { ...s, records };
+}
+
+const sentence = (t: string) => (/[.?!]$/.test(t) ? t : `${t}.`);
+
+/**
+ * 그림을 들인다. place 가 block 이면 그 덩어리 끝에, element 면 그 요소 뒤(빈 틀이면 안)에 놓고, 없으면 file.add 처럼 맨 아래 새 덩어리에 놓는다.
+ * 요소 뒤에 여럿을 놓으면 데이터의 차례를 지킨다. ids 는 그림의 열쇠마다 그것을 담은 덩어리다.
+ */
+function importData(s: S, input: { data: ExchangeData; instructions: Pick<ImportInstructions, 'select' | 'place' | 'options'> }, ctx: ImportContext): ImportOk {
+  const d = input.data;
+  if (d.shape !== 'file') throw new Reject('INVALID_INPUT', `This screen takes pictures (file data), not ${d.shape}`);
+  const files = d.files as ExFile[];
+  const ins = input.instructions ?? {};
+  const opt = ins.options ?? {};
+  const place = ins.place;
+  if (!files.length) throw new Reject('INVALID_INPUT', 'The data has no pictures');
+  if (opt.name !== undefined && files.length > 1) throw new Reject('INVALID_INPUT', `options.name names one picture, but the data has ${files.length}. Leave it out, or pick one picture with select.files`);
+  // 그림마다 임시 이름의 번호를 나눈다(file.add 가 새 덩어리를 만들 때 겹치지 않게)
+  const step = (i: number) => (k: number) => `$~${ctx.stepIndex}.${i * 10000 + k}`;
+  const first = working(s, step(0));
+  if (!first) throw new Reject('INVALID_STATE', 'There is no working copy. Start one with page.write first');
+  // at 이 이 작업본에 있는지 먼저 본다. 지시의 잘못이므로 INVALID_INPUT 으로 알린다
+  const check = (find: () => unknown) => {
+    try {
+      find();
+    } catch (e) {
+      if (e instanceof Reject && e.code === 'TARGET_NOT_FOUND') throw new Reject('INVALID_INPUT', e.message);
+      throw e;
+    }
+  };
+  if (place?.mode === 'block') check(() => findBlock(first.v, place.at, 'place.at'));
+  else if (place?.mode === 'element') check(() => findNode(first.v, place.at, 'place.at'));
+  else if (place) throw new Reject('INVALID_INPUT', `place.mode is block or element. Got: ${String(place.mode)}`);
+  const given = typeof opt.name === 'string' ? opt.name : undefined;
+  let state = s;
+  let changes: Change[] = [];
+  const summaries: string[] = [];
+  const ids: Record<string, string> = {};
+  let element = place?.mode === 'element' ? place.at : undefined;
+  for (const [i, f] of files.entries()) {
+    if (typeof f.file !== 'string') throw new Reject('INVALID_STATE', `Picture ${f.key} has no work file`);
+    const w = working(state, step(i))!;
+    const dims = f.width && f.height ? { width: f.width, height: f.height } : null;
+    // 다시 들이기: 앞서 이 열쇠의 그림을 담은 덩어리에서 그 asset 을 찾아 파일만 바꾼다. 같은 이름을 지닌 덩어리 모두를 바꾼다(이름은 작업본에 하나다)
+    const was = ctx.imported[f.key];
+    const holder = was ? w.v.blocks.find((b) => b.id === was) : undefined;
+    const old = holder ? earlierAsset(holder.files, s.files, f.name, given) : null;
+    if (holder && old) {
+      const out: Change[] = [];
+      for (const b of w.v.blocks) {
+        if (!(old in b.files)) continue;
+        const html = dims ? resizeImages(b.html, old, dims.width, dims.height) : b.html;
+        out.push({ id: b.id, type: 'block', after: { page: w.v.page.id, html, files: { ...b.files, [old]: f.file } } satisfies BlockContent });
+      }
+      const swapped = merge(w.changes, out);
+      changes = merge(changes, swapped);
+      state = applied(state, swapped);
+      ids[f.key] = holder.id;
+      summaries.push(`Picture ${f.file} ("${f.name}") replaced the earlier picture of asset:${old} (was ${holder.files[old]}) in block ${holder.id}. It keeps its place`);
+      continue;
+    }
+    const name = given ?? nameFrom(f.name || f.file, new Set(fileTable(w.v).keys()));
+    const out = OPERATIONS['file.add'](
+      state,
+      {
+        file: f.file,
+        fileName: f.name.slice(0, 300),
+        name,
+        insert: typeof opt.insert === 'string' ? opt.insert : 'image',
+        ...(typeof opt.alt === 'string' ? { alt: opt.alt } : {}),
+        ...(dims ?? {}),
+        ...(element !== undefined ? { element } : place?.mode === 'block' ? { block: place.at } : {}),
+      },
+      step(i),
+      ctx,
+    );
+    changes = merge(changes, out.changes);
+    state = applied(state, out.changes);
+    summaries.push(out.summary);
+    const b = viewOf(state)?.blocks.find((x) => x.files[name] === f.file);
+    if (b) ids[f.key] = b.id;
+    // 요소 뒤에 여럿을 놓을 때 차례를 지킨다. 다음 그림은 방금 놓은 img 뒤다. 빈 틀 안에 넣었으면 그 틀 뒤다
+    if (element !== undefined && b) {
+      const img = imageNode(b.html, name);
+      if (img && img.parent !== element) element = img.key;
+    }
+  }
+  return { changes, summary: summaries.map(sentence).join(' '), ids };
+}
+
+const FILE_IMPORT: ImportDeclaration = {
+  shape: 'file',
+  summary: 'Pictures, such as a picture another screen exported with picture. Each becomes an img with asset:name, the way file.add with insert image adds it. Without place each goes into a new block at the end. A picture with the same key imported again from the same screen replaces the file of the earlier picture and keeps its place',
+  files: { mediaTypes: IMAGE_TYPES, max: MAX_IMPORT_FILES },
+  place: {
+    block: { about: 'At the end of the block given in at (a block id, or an element number in it)', at: 'required' },
+    element: { about: 'After the element given in at (an element number), or inside it when it is an empty box such as a div or figure', at: 'required' },
+  },
+  options: {
+    alt: { type: 'text', about: 'Alt text of the img. The file name if left out' },
+    name: { type: 'text', about: 'Asset name: lowercase letters, digits and -, up to 60 characters. Only when the data has one picture. Made from the file name if left out' },
+    insert: { type: 'text', values: ['image', 'none'], about: 'image (the default here) adds an img; none only lists the file as asset:name for you to use in HTML or CSS' },
+  },
+  example: { place: { mode: 'block', at: 'pb2' }, options: { alt: 'Mind map of the launch plan' } },
+};
+
 const AI_GUIDE = [
   'This screen shows a web page that you write, and shares with you what the person points to on it. You write the HTML, CSS and scripts yourself. The screen does not limit what you write.',
   'Start with page.write: give html (the body, or a whole document), css, title and lang. If the person picks one of the built-in samples, copy it with page.write sample and change it from there. The samples are only references.',
@@ -966,6 +1116,7 @@ const AI_GUIDE = [
   'The person can add files of any kind on the screen. You cannot open them; the concept text lists each file with its name, kind, size and, for a text file, its text. Use a file with asset:name in <img src> or CSS url(). To use a file the person added in a block you write, keep its name in files of block.write.',
   'Write what you put into the work in the language the person uses, and set lang to match.',
   'To show another screen of this work inside the page (a mind map, flowchart, table, sound effects, animation and so on), put an empty element where it goes with the instance id from list_instances, such as <div data-aic-screen="p3"></div>, and give that element the width and margins you want. The editing screen shows a box there. When the page is saved as an html file (save_output), AIC puts that screen into the box at the same revision, and it stays interactive (zoom, fold, play). A screen with no picture (code viewer, process log), another html design or html slides screen, and this page itself cannot be put in. In a file with screens, only the fixed scripts of those screens run: your scripts, event attributes such as onclick and outside addresses (web fonts, pictures, videos) do not work there, so use files the person added (asset:name) for pictures and fonts.',
+  'Moving data: import_data takes a file, such as a picture another screen exported with export_data picture, and puts it into the block given in at (place block) or after the element given in at (place element) as an img with asset:name; options alt, name and insert work as in file.add. Importing a picture from the same screen again replaces the earlier picture and keeps its place; to show it in a second place, use file.add with its file id. A picture moved this way is fixed at that moment; use data-aic-screen when the screen should be placed as it is at save time and stay interactive.',
 ].join(' ');
 
 const DESCRIPTION: Description = {
@@ -975,6 +1126,7 @@ const DESCRIPTION: Description = {
   aiGuide: AI_GUIDE,
   markGuide: 'html and css are written as they are. text in text.set is plain text.',
   views: [{ summary: 'Read one block of the working copy in read_content', input: { block: 'Block id (pb number) or an element number in it' }, example: { block: 'pb2' } }],
+  data: { imports: [FILE_IMPORT] },
   operations: [
     {
       op: 'page.write',
@@ -1096,6 +1248,7 @@ const logic: HtmlDesignLogic = {
   describeSelection,
   renderOutput,
   readContent: (state, req) => run(() => readContent(state, req)),
+  importData: (state, input, ctx) => run(() => importData(state, input, ctx)),
 };
 
 (globalThis as unknown as { __aicPlugin: PluginLogic }).__aicPlugin = logic;

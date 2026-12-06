@@ -3,7 +3,7 @@
 // 저장할 때는 renderOutput 의 assets 에 { key: 이름, file } 을 적고, 코어가 원본을 data: 주소로 넣는다.
 // 화면은 readFile 이 준 줄인 그림(dataUrl)이나 카드로 바꿔 그린다. AI 는 파일을 직접 읽지 못하므로 project 글이 파일의 사실을 적는다.
 import type { WorkFileFacts } from '@aic/plugin-sdk';
-import { textOf } from './keys.ts';
+import { nodes, textOf, type Node } from './keys.ts';
 
 export const FILE_ID = /^file-[1-9][0-9]*$/;
 /** 파일 이름(asset 키). 코어의 키 규칙(글자, 숫자, _, -, 100자)보다 좁게 소문자, 숫자, - 로 둔다. */
@@ -99,6 +99,43 @@ export function isEmptyHolder(html: string, node: { tag: string; inner: [number,
 /** 빈 틀 안에 넣는 그림. 틀을 채우고 비율을 지킨다. 원본 크기의 width, height 속성은 남긴다. */
 export function fillingImage(tag: string): string {
   return `${tag.replace(/ style="[^"]*"/, '').slice(0, -1)} style="display:block;width:100%;height:100%;object-fit:contain">`;
+}
+
+// --- 데이터 넘기기로 받는 그림(draft_plugin_exchange.md, plugin-guide.md 3.12절) ---
+
+/** 데이터 넘기기로 받는 그림의 형식. img 로 편집 화면과 저장한 HTML 에 보이는 것만이다. file.add 자체는 형식을 가리지 않는다. */
+export const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/svg+xml', 'image/webp', 'image/gif'];
+/** 한 번에 받는 그림의 수. */
+export const MAX_IMPORT_FILES = 20;
+
+const assetSrc = (name: string) => new RegExp(`\\ssrc\\s*=\\s*(["'])asset:${name.replace(/[^a-z0-9-]/g, '')}\\1`, 'i');
+
+/** html 에서 asset:이름 을 보이는 img 요소. 여럿이면 처음 것이다. 번호가 없는 img 는 찾지 않는다. */
+export function imageNode(html: string, name: string): Node | undefined {
+  const src = assetSrc(name);
+  return nodes(html).find((n) => n.tag === 'img' && src.test(html.slice(n.start, n.end)));
+}
+
+/** asset:이름 을 보이는 img 의 width 와 height 속성을 새 크기로 바꾼다(다시 들인 그림의 크기가 바뀌었을 때). 속성이 없는 img 는 그대로 둔다. */
+export function resizeImages(html: string, name: string, width: number, height: number): string {
+  const src = assetSrc(name);
+  return html.replace(/<img\b[^>]*>/gi, (tag) => (src.test(tag) ? tag.replace(/(\swidth\s*=\s*)("[^"]*"|'[^']*'|[^\s"'>]+)/i, `$1"${width}"`).replace(/(\sheight\s*=\s*)("[^"]*"|'[^']*'|[^\s"'>]+)/i, `$1"${height}"`) : tag));
+}
+
+/**
+ * 같은 원본 화면에서 다시 들인 그림이 바꿀 앞의 asset 이름. 앞서 그 그림을 담은 덩어리나 페이지의 파일 표(files)에서 찾는다. given(options.name)이
+ * 있으면 그 이름만 본다. 아니면 파일 이름에서 만든 이름이 같거나 원래 파일 이름(facts 의 fileName)이 같은 것이고, 없으면 이름 끝의 번호와 크기
+ * (-2, -800x600)를 뺀 줄기가 같은 것이다. 여럿이면 뒤의 것이다. 찾지 못하면 null 이고, 그때는 새로 넣는다.
+ */
+export function earlierAsset(files: Record<string, string>, facts: Record<string, WorkFileFacts> | undefined, fileName: string, given: string | undefined): string | null {
+  const names = Object.keys(files);
+  if (given !== undefined) return names.includes(given) ? given : null;
+  const base = nameFrom(fileName, new Set());
+  const exact = names.filter((n) => n === base || facts?.[files[n]]?.fileName === fileName);
+  if (exact.length) return exact[exact.length - 1];
+  const stem = (n: string) => n.replace(/-\d+x\d+(-\d+)?$/, '').replace(/-\d+$/, '');
+  const loose = names.filter((n) => stem(n) === stem(base));
+  return loose.length ? loose[loose.length - 1] : null;
 }
 
 /** read_content 의 조각(코어 032 38절). 이 플러그인은 글과 파일 조각만 낸다. */

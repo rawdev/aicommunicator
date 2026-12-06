@@ -267,3 +267,35 @@ Nothing (the current core's `add_file`, `readFile`, `addFile`, `downloadFile` an
   - The Cmd key on a Mac (only headless Edge on Windows was run).
   - In the 1100x760 window, the inner height of the box was 206, so the picture was drawn 220 high and shown a little shrunk (the text was 13px high).
   - Sending `rows.sort` through MCP from a real AI app.
+
+## 14. Moving data (2026-12-06, core exchange step 2)
+
+The core moves data between screens with export_data and import_data (`draft_plugin_exchange.md`, plugin guide section 3.12). This plugin gives a table and takes a table. The import uses the operations `table.add`, `table.set`, `rows.append`, `rows.set` and `source.set` as they are, so the limits and checks are the same as when the AI sends them.
+
+### 14.1 What it gives (exportData)
+
+- One table: `columns` (key, name, type and unit) and `rows` in table order, plus `tableName`. `fields` says what each column key means, such as "Sales (number, in USD)".
+- With no scope, the only table on the screen. With several tables the export is refused (INVALID_INPUT) and the message gives the scope to send, `{ "records": ["tb1"] }`. `records` may name a table, one of its charts or one of its row parts, but only one table.
+- A sent selection gives only the rows it touches (picked rows, rows of picked cells and rows of picked bars or points) and the columns it touches (picked columns and columns of picked cells). When rows are picked, `rowIndex` keeps their row numbers in the table.
+- A table that shows a part of a large CSV file (`source.set`, section 3.3) gives `rowsFile`, the work file id, and `rowsFileInfo` `{ rows, shown }` instead of rows. A selection with rows gives the shown rows instead, and says that the whole file did not go.
+- `notIncluded` lists the charts with their count. Charts are drawn from the table on this screen and do not go with the data.
+
+### 14.2 What it takes (importData)
+
+- The declaration takes a table with any columns (`columns: 'open'`), the extras `tableName` and `rowsFileInfo`, the places `new` (the default), `append` and `replace` (both with `at`, a table id), and the options `name` and `addColumns`.
+- `new` makes a table with the columns and rows of the data. Its name is `options.name`, else the data's `tableName`, else "Imported table". A column key that does not fit the key rule is made again from the name, and a repeated name gets the key added.
+- `append` and `replace` match data columns to the table's columns by key; the AI renames them with `map`. Table columns missing from the data get empty cells. Data columns missing from the table are left out and listed in `dropped` with the count of non-empty cells, or added at the end of the table with `options.addColumns`. When no data column matches, the import is refused. Empty data is refused too, because `replace` would empty the table; the AI sends `rows.set` with `rows []` when that is what the person wants.
+- Cells are checked by the same rule as `rows.append`. A text cell in a number, bool or date column is read like a CSV cell, so "120" becomes a number. A value that does not match its column type is kept and marked, as in the rest of this plugin. A cell the table cannot hold at all (for example an object, or text over the length limit) refuses the import with INVALID_INPUT, which lists the first five such cells and the count of the rest.
+- A large table (`rowsFile`) comes in only with `new`: the new table points to the file with `source.set` and shows "no rows chosen yet (imported from another screen)". This screen does not read the file, so `append`, `replace` and `select` on such data are refused with a message on how to import a smaller part.
+- The list shape is not taken. A list has no column types, and the AI can make a table from it with `table.add`.
+
+### 14.3 Decided in this step
+
+- Table rows have no ids, so the import returns no `ids`, and importing again does not update earlier rows. To refresh a table the AI imports with `replace` and `at`.
+- Columns match strictly by key. Matching by name or by order was not added, because a wrong guess would put values in the wrong column; `map` makes the match explicit.
+- A new table made from `rowsFile` keeps the data's columns as the declared columns of the table. If the file's header differs from them, the screen's [Save CSV] still writes the file as it is.
+
+### 14.4 Checks
+
+- `src/exchange.test.ts` (8 tests): `describe().data`; export of the only table, of `records` (a table, a chart and a row part), of a selection with `rowIndex`, and the refusals; the large table export; `new` with preview, `received`, `options.name`, `tableName` and a map that changes text; `append` and `replace` with `dropped`, `map`, `select` and `addColumns`; the refusal of bad cells and the reading of number text; `rowsFile` only with `new`; a table of 5,000 rows by 40 columns.
+- Time of one call for the 5,000 by 40 table (QuickJS in the real isolated runner, run alone): exportData 160ms, importData 825ms, and the whole import_data through the core 2,747ms. Each plugin call is within the 2-second limit, but when all tests run together the calls may take about twice as long (section 13.1), so importData has little room there.

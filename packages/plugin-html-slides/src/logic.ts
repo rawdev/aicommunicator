@@ -9,10 +9,30 @@
 // - describeSelection(state, { selection, redrawn, current }): 화면이 만든 선택 내용을 AI 가 읽을 글로 옮긴다.
 // - renderOutput(state, { format, revision }): 지금 발표 자료를 단일 HTML 파일로 직렬화한다. AI 를 거치지 않는다. 페이지에 다른 화면의 표시
 //   (data-aic-screen, 22절)가 있으면 코어가 그 화면을 넣어 엮을 screens 와 page 도 낸다(screens.ts).
-import type { CallContext, Description, PlanResult, PluginLogic, ProjectResult, StateSnapshot, Violation } from '@aic/plugin-sdk';
+import type { CallContext, Description, ExchangeData, ImportContext, ImportDeclaration, ImportInstructions, ImportOk, PlanResult, PluginLogic, ProjectResult, StateSnapshot, Violation } from '@aic/plugin-sdk';
 import type { Change, ContentRef, PendingChange, RecordValue, Scope } from '@aic/protocol';
 import { assignKeys, escapeText, fromDocument, KEY, nodes, splitBlocks, textOf, type Node } from '../../plugin-html-design/src/keys.ts';
-import { assetNames, FILE_ID, FILE_NAME, fileLine, fileText, fillingImage, imageTag, isEmptyHolder, nameFrom, outputAssets, removeImages, restParts, unitParts, type ContentPart } from '../../plugin-html-design/src/files.ts';
+import {
+  assetNames,
+  earlierAsset,
+  FILE_ID,
+  FILE_NAME,
+  fileLine,
+  fileText,
+  fillingImage,
+  IMAGE_TYPES,
+  imageNode,
+  imageTag,
+  isEmptyHolder,
+  MAX_IMPORT_FILES,
+  nameFrom,
+  outputAssets,
+  removeImages,
+  resizeImages,
+  restParts,
+  unitParts,
+  type ContentPart,
+} from '../../plugin-html-design/src/files.ts';
 import {
   AIAKIV_MAX,
   deckBody,
@@ -978,6 +998,135 @@ function readContent(s: S, req: { revision?: string; view?: Record<string, unkno
   return { parts };
 }
 
+// --- 데이터 넘기기(draft_plugin_exchange.md, plugin-guide.md 3.12절) ---
+// 다른 화면의 그림(export_data 의 picture 로 내보낸 file 데이터)을 받는다. 그림마다 file.add 를 insert image 로 부른 것과 같다. 파일 id 는 코어가
+// 이 화면의 작업 파일로 넣은 것이고, 미리보기에서는 자리를 맡은 id 와 그 사실이다. 같은 원본 화면에서 같은 열쇠의 그림을 다시 들이면(ctx.imported)
+// 앞서 넣은 그림의 파일만 바꾸고 자리는 그대로 둔다. 데이터를 내보내지는 않는다. HTML 디자인의 importData 와 같은 모양이다.
+
+interface ExFile {
+  key: string;
+  mediaType: string;
+  bytes: number;
+  name: string;
+  width?: number;
+  height?: number;
+  file?: string;
+}
+
+/** 변경을 얹은 상태. 그림을 하나씩 넣을 때 다음 file.add 가 앞의 것을 보고, lengthNote 가 바뀐 뒤의 길이를 잰다. */
+function applied(before: S, changes: Change[]): S {
+  const after: S = { ...before, records: { ...before.records } };
+  for (const c of changes) {
+    if (c.after === null) delete after.records[c.id];
+    else after.records[c.id] = { id: c.id, type: c.type, owner: before.records[c.id]?.owner ?? null, content: c.after };
+  }
+  return after;
+}
+
+const sentence = (t: string) => (/[.?!]$/.test(t) ? t : `${t}.`);
+
+/**
+ * 그림을 들인다. place 가 slide 면 그 페이지 끝에, element 면 그 요소 뒤(빈 틀이면 안)에 놓고, 없으면 file.add 처럼 마지막 페이지 끝에 놓는다.
+ * 요소 뒤에 여럿을 놓으면 데이터의 차례를 지킨다. ids 는 그림의 열쇠마다 그것을 담은 페이지다.
+ */
+function importData(s: S, input: { data: ExchangeData; instructions: Pick<ImportInstructions, 'select' | 'place' | 'options'> }, ctx: ImportContext): ImportOk {
+  const d = input.data;
+  if (d.shape !== 'file') throw new Reject('INVALID_INPUT', `This screen takes pictures (file data), not ${d.shape}`);
+  const files = d.files as ExFile[];
+  const ins = input.instructions ?? {};
+  const opt = ins.options ?? {};
+  const place = ins.place;
+  if (!files.length) throw new Reject('INVALID_INPUT', 'The data has no pictures');
+  if (opt.name !== undefined && files.length > 1) throw new Reject('INVALID_INPUT', `options.name names one picture, but the data has ${files.length}. Leave it out, or pick one picture with select.files`);
+  const first = working(s);
+  if (!first) throw new Reject('INVALID_STATE', 'There is no deck. Start one with deck.write first');
+  if (!first.v.slides.length) throw new Reject('INVALID_STATE', 'The deck has no pages. Add one with slide.write first');
+  // at 이 이 발표 자료에 있는지 먼저 본다. 지시의 잘못이므로 INVALID_INPUT 으로 알린다
+  const check = (find: () => unknown) => {
+    try {
+      find();
+    } catch (e) {
+      if (e instanceof Reject && e.code === 'TARGET_NOT_FOUND') throw new Reject('INVALID_INPUT', e.message);
+      throw e;
+    }
+  };
+  if (place?.mode === 'slide') check(() => findSlide(first.v, place.at, 'place.at'));
+  else if (place?.mode === 'element') check(() => findNode(first.v, place.at, 'place.at'));
+  else if (place) throw new Reject('INVALID_INPUT', `place.mode is slide or element. Got: ${String(place.mode)}`);
+  const given = typeof opt.name === 'string' ? opt.name : undefined;
+  const none = (k: number) => `$~${ctx.stepIndex}.${k}`;
+  let state = s;
+  let changes: Change[] = [];
+  const summaries: string[] = [];
+  const ids: Record<string, string> = {};
+  let element = place?.mode === 'element' ? place.at : undefined;
+  for (const f of files) {
+    if (typeof f.file !== 'string') throw new Reject('INVALID_STATE', `Picture ${f.key} has no work file`);
+    const w = working(state)!;
+    const dims = f.width && f.height ? { width: f.width, height: f.height } : null;
+    // 다시 들이기: 앞서 이 열쇠의 그림을 담은 페이지에서 그 asset 을 찾아 파일만 바꾼다. 같은 이름을 지닌 페이지 모두를 바꾼다(이름은 발표 자료에 하나다)
+    const was = ctx.imported[f.key];
+    const holder = was ? w.v.slides.find((x) => x.id === was) : undefined;
+    const old = holder ? earlierAsset(holder.files, s.files, f.name, given) : null;
+    if (holder && old) {
+      const out: Change[] = [];
+      for (const x of w.v.slides) {
+        if (!(old in x.files)) continue;
+        const html = dims ? resizeImages(x.html, old, dims.width, dims.height) : x.html;
+        out.push({ id: x.id, type: 'slide', after: { deck: w.v.deck.id, html, files: { ...x.files, [old]: f.file }, styles: x.styles } satisfies SlideV3 });
+      }
+      const swapped = merge(w.changes, out);
+      changes = merge(changes, swapped);
+      state = applied(state, swapped);
+      ids[f.key] = holder.id;
+      summaries.push(`Picture ${f.file} ("${f.name}") replaced the earlier picture of asset:${old} (was ${holder.files[old]}) on ${pageNo(w.v, holder.id)}. It keeps its place`);
+      continue;
+    }
+    const name = given ?? nameFrom(f.name || f.file, new Set(fileTable(w.v).keys()));
+    const out = OPERATIONS['file.add'](
+      state,
+      {
+        file: f.file,
+        fileName: f.name.slice(0, 300),
+        name,
+        insert: typeof opt.insert === 'string' ? opt.insert : 'image',
+        ...(typeof opt.alt === 'string' ? { alt: opt.alt } : {}),
+        ...(dims ?? {}),
+        ...(element !== undefined ? { element } : place?.mode === 'slide' ? { slide: place.at } : {}),
+      },
+      none,
+      ctx,
+    );
+    changes = merge(changes, out.changes);
+    state = applied(state, out.changes);
+    summaries.push(out.summary);
+    const x = viewOf(state)?.slides.find((y) => y.files[name] === f.file);
+    if (x) ids[f.key] = x.id;
+    // 요소 뒤에 여럿을 놓을 때 차례를 지킨다. 다음 그림은 방금 놓은 img 뒤다. 빈 틀 안에 넣었으면 그 틀 뒤다
+    if (element !== undefined && x) {
+      const img = imageNode(x.html, name);
+      if (img && img.parent !== element) element = img.key;
+    }
+  }
+  return { changes, summary: `${summaries.map(sentence).join(' ')}${lengthNote(s, { changes, summary: '' })}`, ids };
+}
+
+const FILE_IMPORT: ImportDeclaration = {
+  shape: 'file',
+  summary: 'Pictures, such as a picture another screen exported with picture. Each becomes an img with asset:name, the way file.add with insert image adds it. Without place each goes at the end of the last page. A picture with the same key imported again from the same screen replaces the file of the earlier picture and keeps its place',
+  files: { mediaTypes: IMAGE_TYPES, max: MAX_IMPORT_FILES },
+  place: {
+    slide: { about: 'At the end of the page given in at (a page id, or an element number on it)', at: 'required' },
+    element: { about: 'After the element given in at (an element number), or inside it when it is an empty box such as a div or figure', at: 'required' },
+  },
+  options: {
+    alt: { type: 'text', about: 'Alt text of the img. The file name if left out' },
+    name: { type: 'text', about: 'Asset name: lowercase letters, digits and -, up to 60 characters. Only when the data has one picture. Made from the file name if left out' },
+    insert: { type: 'text', values: ['image', 'none'], about: 'image (the default here) adds an img; none only lists the file as asset:name for you to use in HTML or CSS' },
+  },
+  example: { place: { mode: 'slide', at: 'sl3' }, options: { alt: 'Mind map of the launch plan' } },
+};
+
 const AI_GUIDE = [
   'This screen shows a presentation deck that you write, and shares with you what the person points to on it. Pages are fixed at 1920×1080 CSS px. You write the HTML of each page, the CSS of the deck and any scripts yourself. The screen does not limit what you write.',
   'Start with deck.write: give slides (one HTML per page), css, title and lang. If the person picks one of the built-in samples, copy it with deck.write sample and change it from there. The samples are only references.',
@@ -993,6 +1142,7 @@ const AI_GUIDE = [
   'A moving SVG picture (CSS @keyframes or SMIL) starts over each time its page shows, on the editing screen and in the saved file. This works for an SVG file used with <img src="asset:name"> and for an <svg> written in the page.',
   'Full screen presenting happens in the saved HTML file. Write what you put into the deck in the language the person uses, and set lang to match.',
   'To show another screen of this work on a page (a mind map, flowchart, table, sound effects, animation and so on), put an empty element where it goes with the instance id from list_instances, such as <div data-aic-screen="p3" style="width:1600px;height:760px"></div>, and give that element the size and place you want on the 1920×1080 page. The screen is drawn large enough to fill that element (a small mind map is enlarged, not left small in the middle), so give it the free area of the page, for example all the space under the title, with both a width and a height; without a height it takes the height its picture needs at that width, at most the page height. The editing screen shows a box there. When the deck is saved as an html file (save_output), AIC puts that screen into the box at the same revision, and it stays interactive (zoom, fold, play) when its page shows. Clicks inside the screen and the keys it uses (Space and Enter) stay in it and do not turn the page. Put each screen on one page; only the first place gets it. A screen with no picture (code viewer, process log), an html design or another html slides screen, and this deck itself cannot be put in. In a deck with screens, only the page navigation and the fixed scripts of those screens run: your scripts, event attributes such as onclick and outside addresses (web fonts, pictures, videos) do not work there, so use files the person added (asset:name) for pictures and fonts.',
+  'Moving data: import_data takes a file, such as a picture another screen exported with export_data picture, and puts it on the page given in at (place slide) or after the element given in at (place element) as an img with asset:name; options alt, name and insert work as in file.add. Importing a picture from the same screen again replaces the earlier picture and keeps its place; to show it in a second place, use file.add with its file id. A picture moved this way is fixed at that moment; use data-aic-screen when the screen should be placed as it is at save time and stay interactive.',
 ].join(' ');
 
 const DESCRIPTION: Description = {
@@ -1002,6 +1152,7 @@ const DESCRIPTION: Description = {
   aiGuide: AI_GUIDE,
   markGuide: 'html and css are written as they are. text in text.set is plain text.',
   views: [{ summary: 'Read one page of the deck in read_content', input: { slide: 'Page id (sl number) or an element number on it' }, example: { slide: 'sl3' } }],
+  data: { imports: [FILE_IMPORT] },
   operations: [
     {
       op: 'deck.write',
@@ -1102,12 +1253,7 @@ export interface HtmlSlidesLogic extends PluginLogic {
 
 /** 조작 뒤 5만자를 넘게 된 페이지가 있으면 요약 끝에 알린다(8절). 막지는 않는다. */
 function lengthNote(before: S, out: Out): string {
-  const after: S = { ...before, records: { ...before.records } };
-  for (const c of out.changes) {
-    if (c.after === null) delete after.records[c.id];
-    else after.records[c.id] = { id: c.id, type: c.type, owner: before.records[c.id]?.owner ?? null, content: c.after };
-  }
-  const v = viewOf(after);
+  const v = viewOf(applied(before, out.changes));
   if (!v) return '';
   const vb = viewOf(before);
   const was = vb ? new Map(pageLengths(vb).map((x) => [x.id, x.aiakiv])) : new Map<string, boolean>();
@@ -1157,6 +1303,7 @@ const logic: HtmlSlidesLogic = {
   describeSelection,
   renderOutput,
   readContent: (state, req) => run(() => readContent(state, req)),
+  importData: (state, input, ctx) => run(() => importData(state, input, ctx)),
 };
 
 (globalThis as unknown as { __aicPlugin: PluginLogic }).__aicPlugin = logic;

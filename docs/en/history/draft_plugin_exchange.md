@@ -313,10 +313,10 @@ This was decided after reading each plugin's `describe()` and `aiGuide` (read fr
 
 | Plugin | Export shape and fields | Accepts | Not included |
 | --- | --- | --- | --- |
-| `aic.mindmap` | `tree`: `name`, `color`, `side` (directly under the center only), `stickers` (memo ids). Extra field `links` (`from`, `to`, `label`) | `tree`, `list` (a branch per item) | Playback sequences, recordings |
-| `aic.tree` | `tree`: `name`, `stickers` (memo ids) | `tree`, `list` | Playback sequences, recordings |
+| `aic.mindmap` | `tree`: `title`, `color`, `side` (directly under the center only), `stickers` (memo ids). Extra field `links` (`from`, `to`, `label`) | `tree`, `list` (a branch per item) | Playback sequences, recordings |
+| `aic.tree` | `tree`: `title`, `stickers` (memo ids) | `tree`, `list` | Playback sequences, recordings |
 | `aic.plan` | `tree`: `title`, `aim`, `conditions`, `method`, `status`, `questions` (questions and options), `results`. Extra field `deps` (`from`, `to`, `note`) | `tree`, `list` (as branches; `map` matches `title`, `aim`, `method`) | Targets on other screens (`link`), playback sequences, recordings |
-| `aic.flowchart` | `graph`: nodes `text`, `kind` (start, end, process, decision, io and so on), edges `from`, `to`, `name`, `style` (dotted, thick). Extra field `direction` | `graph`, `list` (boxes joined in order), `tree` (a flow that splits downward) | Playback sequences, recordings |
+| `aic.flowchart` | `graph`: nodes `label`, `kind` (no fixed list), edges `from`, `to`, `label`, `line`. Extra field `direction` | `graph`, `list` (boxes joined in order), `tree` (a flow that splits downward) | Playback sequences, recordings |
 | `aic.table` | `table`: columns `key`, `name`, `type`, `unit`, and rows. A large table gives `rowsFile`. A selection gives only the picked rows and columns | `table` (a new table, or rows added to or replacing the table in `at`, with column matching), `list` (a row per item) | Chart definitions, the description of the shown part |
 | `aic.html-design` | Later (`list`: text of blocks) | `file` (a picture into the block in `at`, section 3.3) | |
 | `aic.html-slides` | Later (`list`: text of pages) | `file` (a picture onto the page in `at`), `list` (a page per item, later) | |
@@ -330,7 +330,7 @@ This was decided after reading each plugin's `describe()` and `aiGuide` (read fr
 | `aic.code-viewer` | `list`: snippets `name`, `language`, `text` (source kept exactly) | `list` (one snippet per item, source kept exactly) | |
 
 - The content of a sticker is a core memo, and a plugin cannot read its text. So stickers are exported as memo ids, and a mind map or tree in the same work can take the same memo ids and attach them again (`options.keepStickers`). The current rule of asking the person before attaching a sticker stays.
-- Each plugin session declares its field names and meanings in `fields` when it builds this. For what it accepts, it writes the rules of section 8.1, with the type and allowed values of each field. The table above is what was read from the current documents.
+- The field names of the mind map, tree and flowchart are now the built names (2026-12-06). Each plugin session declares its field names and meanings in `fields` when it builds this. For what it accepts, it writes the rules of section 8.1, with the type and allowed values of each field. The table above is what was read from the current documents.
 
 ## 9. Standard formats for the outside of AIC
 
