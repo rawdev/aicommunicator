@@ -2,7 +2,7 @@
 
 > English translation of [the Korean original](../../ko/history/draft_plugin_exchange.md). The Korean file is the source.
 
-Status: decided (2026-12-06), not built yet. The same day, rawdev read the first draft (a `transfer` call in which the core joins two plugins at once) and decided again on "two steps that end once the data is handed over, under AI supervision". The decisions are in section 13. Anything marked "proposal" is a detail to refine while building it. No open points remain in section 12. 999, 032 and the design documents will be updated once things are decided.
+Status: decided (2026-12-06). After the core was built (f0195ea), section 13 item 17 changed the rules for the receiving side. The same day, rawdev read the first draft (a `transfer` call in which the core joins two plugins at once) and decided again on "two steps that end once the data is handed over, under AI supervision". The decisions are in section 13. Anything marked "proposal" is a detail to refine while building it. No open points remain in section 12. 999, 032 and the design documents will be updated once things are decided.
 
 ## 0. Summary
 
@@ -11,7 +11,8 @@ Status: decided (2026-12-06), not built yet. The same day, rawdev read the first
   - The source plugin exports the data and is done. It does not know where the data goes.
   - The target plugin imports from the data file and the AI's instructions. It does not need to know the source plugin.
 - **Flow.** The AI exports with `export_data`. The core returns a data id and a description. The AI reads the description and writes import instructions (JSON). It calls `import_data` as a preview to see what would be created, changed and dropped. It imports for real. It reads the target to check, and tells the person.
-- **Shape of the data.** A plugin exports in one of five AIC JSON shapes (tree, table, graph, list, file), and the plugin decides the fields inside. Standard formats (Markdown, CSV, OPML and so on) are not used between plugins.
+- **Shape of the data.** A plugin exports in one of five AIC JSON shapes (tree, table, graph, list, file), and the plugin decides the fields inside. Standard formats (Markdown, CSV, OPML and so on) are not used between plugins. The common format goes only as far as the shape of the data and files. The AI is the one that interprets what the fields mean.
+- **The receiving side states what it accepts, and the AI converts the data to match.** The target plugin states exactly, in `describe()`, the fields it accepts (type, whether required, allowed values) and the files it accepts (formats). The AI writes instructions that turn the data into data that fits those rules. The core converts the fields as instructed, checks the result against the rules, and imports nothing if it does not fit. The target plugin receives only data that fits its rules (sections 4 and 8.1, section 13 item 17).
 - **No size limit.** Data moves as files inside AIC's temporary folder, and the AI handles only the id and the description. The only real limit is the memory and time of the plugin runner, and large data is imported in parts (section 6).
 - **A short-lived hand-off file.** A data file lives only in a temporary folder inside AIC's data folder (`<AIC data folder>/exchange/`). It is never kept in the database, the work's storage or the work folder. It is deleted when the core starts or stops, and when one day has passed since it was last used. It is not shown on any screen and is not kept in history (section 3.4, rawdev 2026-12-06).
 - **An internal function of AIC.** No path on this PC is taken or returned, so remote participants can use both tools too (section 7). Data files live only in the temporary folder. When an imported picture is over 10MB, the core writes it into that screen's folder in the work folder by the normal work file rule, but the path is never shown to anyone.
@@ -141,28 +142,41 @@ A data file is a temporary file that exists only while data is handed from one s
 
 ## 4. The AI's job: import instructions
 
-The AI looks at the description and the target screen's import guidance (`imports` in section 8) and writes instructions as JSON. The fields below are recommended (proposal), and the target plugin declares in `describe()` which fields it accepts and what they mean.
+The AI is the one that interprets what the data means. The target screen states exactly what it accepts (section 8.1). The AI looks at the description (section 3.5) and those rules, and writes instructions as JSON that turn the data into data that fits the rules. The core converts the data as instructed and checks it against the rules. The instruction words are a small list shared by all plugins, and what differs per plugin goes only in `options` (section 13 item 16).
 
-| Field | Meaning | Example |
-| --- | --- | --- |
-| `select` | Which part of the data | `{ "subtree": "n2" }`, `{ "rows": [0, 499] }`, `{ "items": ["it3", "it4"] }`, `{ "depth": 2 }` |
-| `map` | Data fields to target fields | `{ "name": "title", "note": "method" }` |
-| `drop` | Fields to leave out | `["color", "side"]` |
-| `place` | Where it goes | `{ "mode": "append" }`, `{ "mode": "replace", "at": "tb2" }`, `{ "mode": "under", "at": "t3" }` |
-| `options` | Choices of the target plugin only | `{ "keepStickers": true }`, `{ "pagePerItem": true }` |
+| Field | Meaning | Who does it | Example |
+| --- | --- | --- | --- |
+| `select` | Which part of the data | The core cuts it | `{ "subtree": "n2" }`, `{ "rows": [0, 499] }`, `{ "items": ["it3", "it4"] }`, `{ "depth": 2 }` |
+| `map` | Data fields to target fields, changing the values too when needed | The core converts | `{ "name": "title" }`, `{ "shape": { "to": "kind", "values": { "rect": "process", "diamond": "decision" }, "else": "process" } }` |
+| `drop` | Data fields not to put in. Even a field the target accepts is left out if the person does not want it | The core leaves them out | `["color"]` |
+| `place` | Where it goes. One of the ways the target states | The core checks it against the rules, and the plugin puts the data in | `{ "mode": "append" }`, `{ "mode": "replace", "at": "tb2" }`, `{ "mode": "under", "at": "t3" }` |
+| `options` | Choices of the target plugin only. Only those the target states | The core checks them against the rules, and the plugin uses them | `{ "keepStickers": true }` |
 
-Example: the person picks the "Risks" branch in a mind map, sends it, and says "put this under launch preparation in the task tree".
+A value in `map` is the name of a target field, or, when the values change too, `{ to, values?, else?, as? }` (proposal).
+
+- `to`: the name of the target field.
+- `values`: from data values to target values. Used when the target field has a list of allowed values.
+- `else`: the value to use when a value not in `values` comes. Without it, that item is refused as not fitting the rules.
+- `as`: one of `text`, `number` and `boolean`, to change the type of the value. A value that cannot be changed (the text "abc" to a number) is refused.
+
+The core works in this order.
+
+1. It cuts with `select` (section 6).
+2. It leaves out the fields in `drop` and changes field names and values as `map` says. Leaving out a field while also mapping it, or mapping two fields to the same target field, means the instructions are wrong. A field not in `map` keeps its name. The frame (`id`, `children`, `from`, `to`, anything outside the column keys of a table, the keys of a file) is not touched.
+3. Fields and extra fields the target did not state are left out by the core, which lists the field names and counts in `dropped`. This is so the AI does not have to list every field to leave out one by one, and the preview shows what was left out.
+4. It checks every item against the rules. If a required field is missing, a type is wrong, a value is outside the allowed values, or a file format is not accepted, it imports nothing and refuses with `data_not_accepted` (section 5.5). The refusal includes the first 20 items, fields and values that do not fit. The AI fixes `map` and calls again.
+5. It checks the way given in `place` and the names and types in `options` against the rules.
+6. It hands only the data that fits the rules, with `place` and `options`, to the target plugin.
+
+Example: the person picks the "Risks" branch in a mind map, sends it, and says "put this under launch preparation in the task tree". If the task tree states `title` as required text and does not accept `color` or `stickers`, the core leaves those two out and lists them in `dropped`.
 
 ```json
 {
   "select": { "subtree": "n2" },
   "map": { "name": "title" },
-  "drop": ["color", "stickers"],
   "place": { "mode": "under", "at": "t3" }
 }
 ```
-
-The instruction words are a small list shared by all plugins (`select`, `map`, `drop`, `place`), and what differs per plugin goes only in `options` (section 13 item 16).
 
 ## 5. Import (`import_data`)
 
@@ -188,8 +202,8 @@ The instruction words are a small list shared by all plugins (`select`, `map`, `
 
 `importData(state, { data, instructions }, ctx)` is added as an optional function.
 
-- `data` is the JSON of the data file. When importing in parts, the core cuts out only the part given in `select` (section 6).
-- `instructions` are the AI's instructions as they are. The plugin checks them and refuses unknown fields or wrong values with `INVALID_INPUT`, listing the fields it accepts. This is the same way view conditions are handled (plugin-system.md section 8).
+- `data` is the data after the core has cut, converted and checked it in the order of section 4. Items hold only the fields the target stated, with the stated types and values. So the plugin does not need to know the field names of other plugins.
+- `instructions` keep only `place` and `options` (a `select` the core could not cut, such as `rowsFile` of a large table, stays). Both have already been checked against the rules. The plugin checks only what it can know by looking at its state, such as whether the record in `place.at` exists, and refuses with `INVALID_INPUT` if it does not fit.
 - It returns the same `{ changes, summary }` as `plan`, plus `dropped` (what it left out, `{ what, count?, note? }`). New records are made with temporary names and a `prefix`, as in `plan`, and the core sets the ids.
 - The target plugin does not know the source plugin. It sees only the shape, the `fields` and the instructions.
 
@@ -216,7 +230,8 @@ The instruction words are a small list shared by all plugins (`select`, `map`, `
 | `import_unsupported` | `UNSUPPORTED_CAPABILITY` | The target has no `importData` |
 | `data_not_found` | `TARGET_NOT_FOUND` | The data id does not belong to this work, or it was already deleted (the core restarted, or a day passed). The AI exports again |
 | `shape_not_accepted` | `UNSUPPORTED_CAPABILITY` | The target does not accept that shape. `details` lists the shapes it accepts |
-| `instructions_invalid` | `INVALID_INPUT` | The plugin refused the instructions. The plugin's text and the fields it accepts are included |
+| `instructions_invalid` | `INVALID_INPUT` | The instructions have the wrong shape, the way in `place` or the `options` are not ones the target states, or the plugin refused the instructions. The target's rules are included |
+| `data_not_accepted` | `INVALID_INPUT` | The converted data does not fit the target's rules (a required field is missing, a type is wrong, a value is outside the allowed values, a file format is not accepted). The first 20 items, fields and values that do not fit are included, with the target's rules |
 | `part_too_large` | `RESOURCE_LIMIT` | The chosen part is over the runner's limits. The number of parts to split into is included (section 6) |
 | `not_editing_instance` | `INVALID_STATE` | The target is not the editing instance (real import only) |
 | `folder_missing` | `INVALID_STATE` | A file over 10MB is imported, but the work folder that was set is not on this PC (real import only). Remote participants get the message without the folder path (draft_participant_cursor.md section 2.3) |
@@ -252,19 +267,45 @@ Remote participants cannot use tools and screens that touch the paths, folders, 
 
 ### 8.1 `data` in `describe()` (proposal)
 
+The receiving side's rules (`imports`) state exactly what data and files the plugin accepts. The AI must be able to convert the data by looking only at these, and the core uses them to check the converted result (section 4, section 13 item 17).
+
 ```json
 {
   "data": {
     "exports": { "shape": "tree", "summary": "Branches as a tree", "fields": { "name": "Branch name", "color": "...", "stickers": "..." } },
     "imports": [
-      { "shape": "tree", "summary": "Each item becomes a node", "instructions": { "select": "subtree, depth", "map": "target fields: name, color, stickers", "place": "append, under a node id, replace the whole map", "options": "keepStickers" }, "example": { "select": { "subtree": "n2" }, "place": { "mode": "under", "at": "n7" } } },
-      { "shape": "list", "summary": "Each item becomes a child node", "instructions": { "map": "the item field to use as the name" } }
+      {
+        "shape": "tree",
+        "summary": "Each item becomes a branch",
+        "fields": {
+          "name": { "type": "text", "required": true, "about": "Branch text" },
+          "color": { "type": "text", "values": ["red", "orange", "yellow", "green", "teal", "blue", "purple", "gray"], "about": "Branch color" },
+          "stickers": { "type": "ids", "about": "Memo ids of this work, kept only with options.keepStickers" }
+        },
+        "extras": { "links": "Lines between branches: from, to, label" },
+        "place": {
+          "append": { "about": "Under the center" },
+          "under": { "about": "Under the branch given in at", "at": "required" },
+          "replace": { "about": "Replace the whole map" }
+        },
+        "options": { "keepStickers": { "type": "boolean", "about": "Attach the stickers again. Ask the person first" } },
+        "example": { "select": { "subtree": "n2" }, "place": { "mode": "under", "at": "n7" } }
+      },
+      { "shape": "list", "summary": "Each item becomes a branch", "fields": { "name": { "type": "text", "required": true, "about": "Branch text" } }, "place": { "append": { "about": "Under the center" } } }
     ]
   }
 }
 ```
 
-The core puts this in `describe_document` for every active screen of the work, so the AI can see at once which screen can hand data to which screen.
+- **`fields`** are the fields an item can have. For each field it gives `type` (`text`, `number`, `boolean`, `id`, `ids`, `texts`, `json`), `required` (if left out, the field may be missing), `values` (a list of allowed values; if given, other values are not accepted) and `about` (the meaning, in English). `id` and `ids` are ids of records, memos or work files of the same work. `json` is a value whose shape the core does not check, and its shape is described in `about`.
+- **Where fields attach in each shape.** In a tree they attach to nodes, and in a list to items. In a graph, `fields` are for nodes and `edgeFields` for edges. In a table, `fields` are the columns and the column keys are the field names. A table whose columns are not fixed (making a new table, or matching the table in `at`) gives `columns: "open"` instead of `fields`. Then the core only applies `map` and `drop` and does not check the columns. Matching the columns is done by the table plugin, looking at the table in `at`.
+- **`files`** are used only for the `file` shape. They give the accepted formats and how many are accepted at once, like `{ "mediaTypes": ["image/png", "image/jpeg", "image/svg+xml"], "max": 1 }`. For a 3D model screen, the picture formats it accepts as textures go here. The AI exports the source picture in that format with `picture.format` of `export_data`.
+- **`extras`** are the extra fields it accepts (such as `links` beside a tree) and what they mean. Extra fields that are not stated are left out by the core and listed in `dropped`.
+- **`place`** gives the ways of putting data in that it accepts, and what they mean. If `at` is required, it gives `"at": "required"`; if `at` may be missing, `"optional"`; if `at` is not accepted, it is left out.
+- **`options`** are the choices it accepts and their types. Choices that are not stated are not accepted.
+- `example` is a set of instructions that can be sent as it is.
+
+The core puts this in `describe_document` for every active screen of the work, so the AI can see at once which screen can hand data to which screen. Entries with wrong rules are left out by the core, which says why (the same way view conditions `views` are handled).
 
 ### 8.2 The current plugins (proposal)
 
@@ -289,7 +330,7 @@ This was decided after reading each plugin's `describe()` and `aiGuide` (read fr
 | `aic.code-viewer` | `list`: snippets `name`, `language`, `text` (source kept exactly) | `list` (one snippet per item, source kept exactly) | |
 
 - The content of a sticker is a core memo, and a plugin cannot read its text. So stickers are exported as memo ids, and a mind map or tree in the same work can take the same memo ids and attach them again (`options.keepStickers`). The current rule of asking the person before attaching a sticker stays.
-- Each plugin session declares its field names and meanings in `fields` when it builds this. The table above is what was read from the current documents.
+- Each plugin session declares its field names and meanings in `fields` when it builds this. For what it accepts, it writes the rules of section 8.1, with the type and allowed values of each field. The table above is what was read from the current documents.
 
 ## 9. Standard formats for the outside of AIC
 
@@ -308,7 +349,7 @@ Add "Moving data between screens" after "Instances and switching" in the paragra
 Moving data between screens
 - To use data of one screen in another screen of this work (a mind map in a task tree, a table in another table, a picture on a slide, branches the person picked under a node), do it in steps. describe_document lists what each screen exports and what it imports.
 - 1) export_data with the source screen and a scope: the whole screen, record ids, or a selection the person sent you. It returns a data id and a description (shape, counts, fields and their meaning, samples, what was not included), not the content. Use picture to export a picture of the screen.
-- 2) Read the description and the target screen's imports, and write instructions: which part (select), which field goes where (map), what to drop, where to put it (place: append, replace, or under a record) and options.
+- 2) Read the description and the target screen's imports: the fields (type, required, allowed values), files, place and options it accepts. Write instructions that turn the data into exactly that: which part (select), which data field becomes which target field (map; give to, values, else or as to change values), which data fields to leave out (drop), where to put it (place, one of the target's modes) and options. The core converts, leaves out fields the target does not take (listed in dropped), and refuses with data_not_accepted, listing what does not fit; fix map and call again.
 - 3) import_data with preview first. Check what would be created, changed and dropped. Ask the person before you replace or remove what they made.
 - 4) import_data without preview. It is a normal write: it takes the cursor and can be undone with restore. For large data, follow parts in the description and import one part at a time.
 - 5) Read the target screen to check, then tell the person in one or two sentences what went in and what did not.
@@ -352,7 +393,7 @@ None. The last three (the instruction language, ids on re-import, `data-aic-scre
 
 ## 13. Decisions (rawdev 2026-12-06)
 
-These are the decisions on the first draft (items 1 to 6) and those made the same day after reading it (items 7 to 16). Where a later item differs from an earlier one, the later one applies.
+These are the decisions on the first draft (items 1 to 6) and those made the same day after reading it (items 7 to 16), and the one made after the core was built (item 17). Where a later item differs from an earlier one, the later one applies.
 
 1. **Plugins working together is one of AIC's strongest features.** Examples: reusing the content of a mind map or a flowchart somewhere else, putting other plugins' results into HTML design or HTML slides, and using what was picked on one screen as the scope of work on another screen.
 2. **No live links.** A link that changes when its source changes is too much. When needed, the AI hands the data over again.
@@ -373,3 +414,8 @@ These are the decisions on the first draft (items 1 to 6) and those made the sam
     - The instruction words are a small common list (`select`, `map`, `drop`, `place`), and what differs per plugin goes only in `options`. This keeps what the AI must learn per screen small. Table filtering is part of the common `select` words too.
     - On re-import, the table "from data item id to the record id made" of section 6 is kept and used again, so the same item is updated instead of made anew. This keeps stickers, memo references and task tree `link`s attached to it.
     - `data-aic-screen` stays. It puts in the current look of that screen only when an HTML file is saved, and is not a live link that follows changes in the source.
+17. **The common format goes only as far as the shape of the data and files. The receiving side states what it accepts, and the AI converts the data to match.** rawdev: "데이터는 공통 형식이야. 공통 형식은 [데이터 포맷 + file] 이 한계인 것 같아. 그리고 데이터의 해석은 ai가 해야해. 예를 들어 3d 모델 툴과 플러그인이 존재하면, 이 플러그인이 받아 들일 수 있는 형식은 정해져 있어. 기껏해야 텍스쳐 경로일 거야. 데이터 교환은 플러그인이 받아 들일 수 있는 파일이나 데이터를 명확히 규정하고 ai가 그것대로 바꿔서 전달할 수 있어야 해." ("Data is a common format. I think the common format can go only as far as [data format + file]. And the AI has to interpret the data. For example, if there is a 3D model tool and a plugin for it, the formats this plugin can accept are fixed. At most it will be a texture path. Data exchange must clearly define the files or data a plugin can accept, and the AI must be able to convert the data to that and hand it over.") rawdev then said to apply that summary ("Yes, apply it").
+    - The target plugin states, in `describe().data.imports`, the type of each field it accepts, whether it is required, the allowed values, and the file formats it accepts (section 8.1).
+    - The AI changes field names and values with `map`, and the core converts as instructed and checks the result against the rules. If it does not fit, the core imports nothing and refuses with `data_not_accepted`. Fields the target does not accept are left out by the core and listed in `dropped` (sections 4 and 5.5).
+    - The target plugin receives only data that fits its rules, so it does not need to know the field names of other plugins (section 5.2).
+    - Plugins tied to outside tools are the same. A 3D model screen states the picture formats it accepts as textures, and the AI exports the source as a picture in that format and hands it over. The file is handed over as an AIC work file id, and no path on this PC is used (section 7).

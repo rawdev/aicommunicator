@@ -1,6 +1,6 @@
 # 플러그인 화면 사이에 데이터를 넘기는 설계 초안
 
-상태: 정함(2026-12-06), 구현 전. 같은 날 rawdev 가 첫 초안(코어가 두 플러그인을 한 번에 잇는 `transfer`)을 읽고 "내보내고 끝나는 두 단계와 AI 의 감독" 으로 다시 정했다. 정한 것은 13절에 있다. "제안" 이라 적은 것은 구현하며 다듬을 세부안이다. 12절에 남은 정할 것은 없다. 999 와 032 와 design 문서는 정한 뒤 고친다.
+상태: 정함(2026-12-06), 코어 구현(f0195ea) 뒤 13절 17번으로 받는 쪽 규정을 고침. 같은 날 rawdev 가 첫 초안(코어가 두 플러그인을 한 번에 잇는 `transfer`)을 읽고 "내보내고 끝나는 두 단계와 AI 의 감독" 으로 다시 정했다. 정한 것은 13절에 있다. "제안" 이라 적은 것은 구현하며 다듬을 세부안이다. 12절에 남은 정할 것은 없다. 999 와 032 와 design 문서는 정한 뒤 고친다.
 
 ## 0. 요약
 
@@ -9,7 +9,8 @@
   - 원본 플러그인은 데이터를 내보내고 끝난다. 그 데이터가 어디로 가는지 모른다.
   - 대상 플러그인은 데이터 파일과 AI 의 지시로 들인다. 원본 플러그인을 몰라도 된다.
 - **흐름.** AI 가 `export_data` 로 내보낸다. 코어가 데이터 id 와 설명을 준다. AI 가 설명을 읽고 들이기 지시(JSON)를 쓴다. `import_data` 를 미리보기로 불러 무엇이 생기고 바뀌고 빠지는지 본다. 실제로 들인다. 대상을 읽어 확인하고 사람에게 말한다.
-- **데이터의 모양.** 플러그인은 AIC 의 JSON 모양 다섯 가지(나무, 표, 그래프, 목록, 파일) 가운데 하나로 내보내고, 그 안의 칸은 플러그인이 정한다. 플러그인 사이에는 표준 형식(Markdown, CSV, OPML 등)을 쓰지 않는다.
+- **데이터의 모양.** 플러그인은 AIC 의 JSON 모양 다섯 가지(나무, 표, 그래프, 목록, 파일) 가운데 하나로 내보내고, 그 안의 칸은 플러그인이 정한다. 플러그인 사이에는 표준 형식(Markdown, CSV, OPML 등)을 쓰지 않는다. 공통 형식은 데이터의 모양과 파일까지이고, 칸의 뜻을 해석하는 것은 AI 다.
+- **받는 쪽이 받는 것을 밝히고 AI 가 그대로 바꾼다.** 대상 플러그인은 받는 칸(종류, 꼭 있어야 하는지, 정해진 값)과 받는 파일(형식)을 `describe()` 에 정확히 밝힌다. AI 는 데이터를 그 규정에 맞게 바꾸는 지시를 쓰고, 코어는 지시대로 칸을 바꾼 뒤 규정과 견주어 맞지 않으면 들이지 않는다. 대상 플러그인은 규정에 맞는 데이터만 받는다(4절, 8.1절, 13절 17번).
 - **크기 한도를 두지 않는다.** 데이터는 AIC 의 임시 폴더 안에서 파일로 움직이고 AI 는 id 와 설명만 다룬다. 실제 한도는 플러그인 실행기의 메모리와 시간뿐이고, 큰 데이터는 나눠 들인다(6절).
 - **잠깐 쓰고 버리는 파일이다.** 데이터 파일은 AIC 의 data 폴더 안의 임시 폴더(`<AIC data 폴더>/exchange/`)에만 있다. DB, 작업의 저장소, 작업 폴더에는 두지 않는다. 코어를 켜거나 끌 때, 그리고 마지막으로 쓴 뒤 하루가 지나면 지운다. 화면에 보이지 않고 history 에도 들지 않는다(3.4절, rawdev 2026-12-06).
 - **AIC 의 내부 기능이다.** 이 PC 의 경로를 받거나 돌려주지 않으므로 원격 참여자도 두 도구를 쓴다(7절). 데이터 파일은 임시 폴더에만 있다. 들인 그림이 10MB 를 넘으면 코어가 보통의 작업 파일 규칙대로 작업 폴더의 그 화면 폴더에 쓰지만, 그 경로는 누구에게도 보이지 않는다.
@@ -139,28 +140,41 @@
 
 ## 4. AI 의 일: 들이기 지시
 
-AI 는 설명과 대상 화면의 들이기 안내(8절의 `imports`)를 보고 지시를 JSON 으로 쓴다. 지시의 칸은 아래를 권하고(제안), 대상 플러그인이 받는 칸과 뜻을 `describe()` 에 밝힌다.
+데이터의 뜻을 해석하는 것은 AI 다. 대상 화면은 받는 것을 정확히 밝히고(8.1절), AI 는 설명(3.5절)과 그 규정을 보고 데이터를 규정에 맞게 바꾸는 지시를 JSON 으로 쓴다. 코어는 지시대로 바꾸고 규정과 견준다. 지시의 말은 모든 플러그인이 함께 쓰는 작은 목록이고, 플러그인마다 다른 것은 `options` 에만 둔다(13절 16번).
 
-| 칸 | 뜻 | 예 |
-| --- | --- | --- |
-| `select` | 데이터의 어느 부분인가 | `{ "subtree": "n2" }`, `{ "rows": [0, 499] }`, `{ "items": ["it3", "it4"] }`, `{ "depth": 2 }` |
-| `map` | 데이터의 칸을 대상의 칸으로 | `{ "name": "title", "note": "method" }` |
-| `drop` | 버릴 칸 | `["color", "side"]` |
-| `place` | 어디에 넣나 | `{ "mode": "append" }`, `{ "mode": "replace", "at": "tb2" }`, `{ "mode": "under", "at": "t3" }` |
-| `options` | 대상 플러그인만의 선택 | `{ "keepStickers": true }`, `{ "pagePerItem": true }` |
+| 칸 | 뜻 | 누가 쓰나 | 예 |
+| --- | --- | --- | --- |
+| `select` | 데이터의 어느 부분인가 | 코어가 자른다 | `{ "subtree": "n2" }`, `{ "rows": [0, 499] }`, `{ "items": ["it3", "it4"] }`, `{ "depth": 2 }` |
+| `map` | 데이터의 칸을 대상의 칸으로, 필요하면 값도 바꾼다 | 코어가 바꾼다 | `{ "name": "title" }`, `{ "shape": { "to": "kind", "values": { "rect": "process", "diamond": "decision" }, "else": "process" } }` |
+| `drop` | 넣지 않을 데이터의 칸. 대상이 받는 칸이라도 사람이 원하지 않으면 뺀다 | 코어가 뺀다 | `["color"]` |
+| `place` | 어디에 넣나. 대상이 밝힌 방법 가운데 하나 | 코어가 규정과 견주고 플러그인이 넣는다 | `{ "mode": "append" }`, `{ "mode": "replace", "at": "tb2" }`, `{ "mode": "under", "at": "t3" }` |
+| `options` | 대상 플러그인만의 선택. 대상이 밝힌 것만 | 코어가 규정과 견주고 플러그인이 쓴다 | `{ "keepStickers": true }` |
 
-예: 사람이 마인드맵에서 "위험" 가지를 골라 보내고 "이걸 계획의 출시 준비 아래에 넣어 줘" 라고 했을 때.
+`map` 의 값은 대상 칸의 이름이거나, 값도 바꿀 때는 `{ to, values?, else?, as? }` 다(제안).
+
+- `to`: 대상 칸의 이름.
+- `values`: 데이터의 값에서 대상의 값으로. 대상 칸에 정해진 값의 목록이 있을 때 쓴다.
+- `else`: `values` 에 없는 값이 왔을 때 쓸 값. 없으면 그 항목은 규정에 맞지 않는 것으로 거절된다.
+- `as`: `text`, `number`, `boolean` 가운데 하나로 값의 종류를 바꾼다. 바뀌지 않는 값(글 "abc" 를 수로)은 거절된다.
+
+코어가 하는 일은 이 차례다.
+
+1. `select` 로 자른다(6절).
+2. `drop` 의 칸을 빼고 `map` 대로 칸 이름과 값을 바꾼다. 한 칸을 빼면서 바꾸거나, 두 칸을 같은 대상 칸으로 바꾸면 지시가 틀린 것이다. `map` 에 없는 칸은 이름이 그대로 간다. 뼈대(`id`, `children`, `from`, `to`, 표의 열 열쇠 밖의 것, 파일의 열쇠)는 건드리지 않는다.
+3. 대상이 밝히지 않은 칸과 옆 칸은 코어가 빼고 `dropped` 에 칸 이름과 수를 적는다. AI 가 모든 칸을 하나하나 버리라고 적지 않아도 되게 하려는 것이고, 무엇이 빠졌는지는 미리보기에서 보인다.
+4. 모든 항목을 규정과 견준다. 꼭 있어야 하는 칸이 없거나, 종류가 다르거나, 정해진 값 밖의 값이거나, 받지 않는 파일 형식이면 아무것도 들이지 않고 `data_not_accepted` 로 거절한다(5.5절). 거절에는 맞지 않는 항목과 칸과 값을 앞 20개까지 싣는다. AI 는 `map` 을 고쳐 다시 부른다.
+5. `place` 의 방법과 `options` 의 이름과 종류를 규정과 견준다.
+6. 규정에 맞는 데이터와 `place`, `options` 만 대상 플러그인에 넘긴다.
+
+예: 사람이 마인드맵에서 "위험" 가지를 골라 보내고 "이걸 계획의 출시 준비 아래에 넣어 줘" 라고 했을 때. 계획이 `title` 은 꼭 있어야 하는 글로 밝혔고 `color` 와 `stickers` 는 받지 않는다면, 코어가 그 둘을 빼고 `dropped` 에 적는다.
 
 ```json
 {
   "select": { "subtree": "n2" },
   "map": { "name": "title" },
-  "drop": ["color", "stickers"],
   "place": { "mode": "under", "at": "t3" }
 }
 ```
-
-지시의 말은 모든 플러그인이 함께 쓰는 작은 목록(`select`, `map`, `drop`, `place`)이고, 플러그인마다 다른 것은 `options` 에만 둔다(13절 16번).
 
 ## 5. 들이기(`import_data`)
 
@@ -186,8 +200,8 @@ AI 는 설명과 대상 화면의 들이기 안내(8절의 `imports`)를 보고 
 
 `importData(state, { data, instructions }, ctx)` 를 선택 함수로 더한다.
 
-- `data` 는 데이터 파일의 JSON 이다. 나눠 들일 때는 코어가 `select` 의 부분만 잘라 준다(6절).
-- `instructions` 는 AI 의 지시 그대로다. 플러그인이 지시를 검사하고, 모르는 칸이나 맞지 않는 값은 받는 칸의 목록과 함께 `INVALID_INPUT` 으로 거절한다. 보기 조건을 다루는 방식과 같다(plugin-system.md 8절).
+- `data` 는 코어가 4절의 차례로 자르고 바꾸고 견준 데이터다. 항목에는 대상이 밝힌 칸만, 밝힌 종류와 값으로 있다. 그래서 플러그인은 다른 플러그인의 칸 이름을 알 필요가 없다.
+- `instructions` 에는 `place` 와 `options` 만 남는다(큰 표의 `rowsFile` 처럼 코어가 자르지 못한 `select` 는 남긴다). 둘 다 이미 규정과 견주었다. 플러그인은 `place.at` 의 record 가 있는지처럼 상태를 보아야 아는 것만 검사하고, 맞지 않으면 `INVALID_INPUT` 으로 거절한다.
 - 돌려주는 것은 `plan` 과 같은 `{ changes, summary }` 에 `dropped`(버린 것, `{ what, count?, note? }`)를 더한 것이다. 새 record 는 `plan` 처럼 임시 이름과 `prefix` 로 만들고 코어가 id 를 정한다.
 - 대상 플러그인은 원본 플러그인을 모른다. 모양과 `fields` 와 지시만 본다.
 
@@ -214,7 +228,8 @@ AI 는 설명과 대상 화면의 들이기 안내(8절의 `imports`)를 보고 
 | `import_unsupported` | `UNSUPPORTED_CAPABILITY` | 대상에 `importData` 가 없다 |
 | `data_not_found` | `TARGET_NOT_FOUND` | 데이터 id 가 이 작업의 것이 아니거나 이미 지워졌다(코어를 다시 켰거나 하루가 지났다). AI 는 다시 내보낸다 |
 | `shape_not_accepted` | `UNSUPPORTED_CAPABILITY` | 대상이 그 모양을 받지 않는다. `details` 에 받는 모양을 싣는다 |
-| `instructions_invalid` | `INVALID_INPUT` | 플러그인이 지시를 거절했다. 플러그인의 글과 받는 칸을 싣는다 |
+| `instructions_invalid` | `INVALID_INPUT` | 지시의 모양이 틀렸거나, `place` 의 방법이나 `options` 가 대상이 밝힌 것이 아니거나, 플러그인이 지시를 거절했다. 대상의 규정을 싣는다 |
+| `data_not_accepted` | `INVALID_INPUT` | 바꾼 데이터가 대상의 규정에 맞지 않는다(꼭 있어야 하는 칸이 없다, 종류가 다르다, 정해진 값 밖이다, 받지 않는 파일 형식이다). 맞지 않는 항목과 칸과 값을 앞 20개까지, 그리고 대상의 규정을 싣는다 |
 | `part_too_large` | `RESOURCE_LIMIT` | 고른 부분이 실행기의 한도를 넘었다. 나눌 수를 함께 알린다(6절) |
 | `not_editing_instance` | `INVALID_STATE` | 대상이 편집 인스턴스가 아니다(실제 들이기만) |
 | `folder_missing` | `INVALID_STATE` | 10MB 를 넘는 파일을 들이는데 정한 작업 폴더가 이 PC 에 없다(실제 들이기만). 원격 참여자에게는 폴더 경로를 뺀 글로 답한다(draft_participant_cursor.md 2.3절) |
@@ -250,19 +265,45 @@ AI 는 설명과 대상 화면의 들이기 안내(8절의 `imports`)를 보고 
 
 ### 8.1 `describe()` 의 `data`(제안)
 
+받는 쪽의 규정(`imports`)은 플러그인이 받아들이는 데이터와 파일을 정확히 적은 것이다. AI 는 이것만 보고 데이터를 바꿀 수 있어야 하고, 코어는 이것으로 바꾼 결과를 검사한다(4절, 13절 17번).
+
 ```json
 {
   "data": {
     "exports": { "shape": "tree", "summary": "Branches as a tree", "fields": { "name": "Branch name", "color": "...", "stickers": "..." } },
     "imports": [
-      { "shape": "tree", "summary": "Each item becomes a node", "instructions": { "select": "subtree, depth", "map": "target fields: name, color, stickers", "place": "append, under a node id, replace the whole map", "options": "keepStickers" }, "example": { "select": { "subtree": "n2" }, "place": { "mode": "under", "at": "n7" } } },
-      { "shape": "list", "summary": "Each item becomes a child node", "instructions": { "map": "the item field to use as the name" } }
+      {
+        "shape": "tree",
+        "summary": "Each item becomes a branch",
+        "fields": {
+          "name": { "type": "text", "required": true, "about": "Branch text" },
+          "color": { "type": "text", "values": ["red", "orange", "yellow", "green", "teal", "blue", "purple", "gray"], "about": "Branch color" },
+          "stickers": { "type": "ids", "about": "Memo ids of this work, kept only with options.keepStickers" }
+        },
+        "extras": { "links": "Lines between branches: from, to, label" },
+        "place": {
+          "append": { "about": "Under the center" },
+          "under": { "about": "Under the branch given in at", "at": "required" },
+          "replace": { "about": "Replace the whole map" }
+        },
+        "options": { "keepStickers": { "type": "boolean", "about": "Attach the stickers again. Ask the person first" } },
+        "example": { "select": { "subtree": "n2" }, "place": { "mode": "under", "at": "n7" } }
+      },
+      { "shape": "list", "summary": "Each item becomes a branch", "fields": { "name": { "type": "text", "required": true, "about": "Branch text" } }, "place": { "append": { "about": "Under the center" } } }
     ]
   }
 }
 ```
 
-코어는 이것을 `describe_document` 에 작업의 모든 활성 화면에 대해 싣는다. AI 가 어느 화면에서 어느 화면으로 넘길 수 있는지 한 번에 보게 하려는 것이다.
+- **`fields`** 는 항목이 가질 수 있는 칸이다. 칸마다 `type`(`text`, `number`, `boolean`, `id`, `ids`, `texts`, `json`), `required`(빼면 없어도 된다), `values`(정해진 값의 목록, 있으면 그 밖의 값은 받지 않는다), `about`(뜻, 영어)을 적는다. `id` 와 `ids` 는 같은 작업의 record, 메모, 작업 파일의 id 다. `json` 은 모양을 코어가 보지 않는 값이고, 그 모양은 `about` 에 적는다.
+- **모양마다 칸이 붙는 곳.** 나무는 노드, 목록은 항목이다. 그래프는 `fields` 가 노드이고 `edgeFields` 가 선이다. 표는 `fields` 가 열이고 열 열쇠가 칸 이름이다. 열이 정해지지 않은 표(새 표를 만들거나 `at` 의 표에 맞추는 것)는 `fields` 대신 `columns: "open"` 을 적고, 그때 코어는 `map` 과 `drop` 만 하고 열을 견주지 않는다. 열을 맞추는 것은 표 플러그인이 `at` 의 표를 보고 한다.
+- **`files`** 는 `file` 모양에만 쓴다. `{ "mediaTypes": ["image/png", "image/jpeg", "image/svg+xml"], "max": 1 }` 처럼 받는 형식과 한 번에 받는 수를 적는다. 3D 모델 화면이라면 텍스처로 받는 그림 형식을 여기에 적는다. AI 는 원본 그림을 `export_data` 의 `picture.format` 으로 그 형식에 맞춰 내보낸다.
+- **`extras`** 는 받는 옆 칸(나무 옆의 `links` 같은 것)과 그 뜻이다. 밝히지 않은 옆 칸은 코어가 빼고 `dropped` 에 적는다.
+- **`place`** 는 받는 넣는 방법과 그 뜻이다. `at` 이 꼭 있어야 하면 `"at": "required"`, 없어도 되면 `"optional"`, 받지 않으면 뺀다.
+- **`options`** 는 받는 선택과 그 종류다. 밝히지 않은 선택은 받지 않는다.
+- `example` 은 그대로 보내면 되는 지시다.
+
+코어는 이것을 `describe_document` 에 작업의 모든 활성 화면에 대해 싣는다. AI 가 어느 화면에서 어느 화면으로 넘길 수 있는지 한 번에 보게 하려는 것이다. 규정이 틀린 항목은 코어가 빼고 그 까닭을 알린다(보기 조건 `views` 를 다루는 방법과 같다).
 
 ### 8.2 지금 플러그인의 목록(제안)
 
@@ -287,7 +328,7 @@ AI 는 설명과 대상 화면의 들이기 안내(8절의 `imports`)를 보고 
 | `aic.code-viewer` | `list`: 조각 `name`, `language`, `text`(원문 그대로) | `list`(항목마다 조각 하나, 원문 그대로) | |
 
 - 스티커는 내용이 코어 메모이고 플러그인은 그 글을 읽지 못한다. 그래서 메모 id 로 내보내고, 같은 작업의 마인드맵과 트리는 같은 메모 id 를 받아 다시 붙일 수 있다(`options.keepStickers`). 스티커를 붙이기 전에 사람에게 묻는 지금 규칙은 그대로다.
-- 플러그인의 칸 이름과 뜻은 구현할 때 각 플러그인 세션이 `fields` 로 밝힌다. 위 표는 지금 문서에서 읽은 것이다.
+- 플러그인의 칸 이름과 뜻은 구현할 때 각 플러그인 세션이 `fields` 로 밝힌다. 받는 것은 8.1절의 규정으로 칸마다 종류와 정해진 값까지 적는다. 위 표는 지금 문서에서 읽은 것이다.
 
 ## 9. AIC 밖과의 표준 형식
 
@@ -306,7 +347,7 @@ ai-tools.md 3절의 단락 표에 "Moving data between screens" 를 "Instances a
 Moving data between screens
 - To use data of one screen in another screen of this work (a mind map in a task tree, a table in another table, a picture on a slide, branches the person picked under a node), do it in steps. describe_document lists what each screen exports and what it imports.
 - 1) export_data with the source screen and a scope: the whole screen, record ids, or a selection the person sent you. It returns a data id and a description (shape, counts, fields and their meaning, samples, what was not included), not the content. Use picture to export a picture of the screen.
-- 2) Read the description and the target screen's imports, and write instructions: which part (select), which field goes where (map), what to drop, where to put it (place: append, replace, or under a record) and options.
+- 2) Read the description and the target screen's imports: the fields (type, required, allowed values), files, place and options it accepts. Write instructions that turn the data into exactly that: which part (select), which data field becomes which target field (map; give to, values, else or as to change values), which data fields to leave out (drop), where to put it (place, one of the target's modes) and options. The core converts, leaves out fields the target does not take (listed in dropped), and refuses with data_not_accepted, listing what does not fit; fix map and call again.
 - 3) import_data with preview first. Check what would be created, changed and dropped. Ask the person before you replace or remove what they made.
 - 4) import_data without preview. It is a normal write: it takes the cursor and can be undone with restore. For large data, follow parts in the description and import one part at a time.
 - 5) Read the target screen to check, then tell the person in one or two sentences what went in and what did not.
@@ -350,7 +391,7 @@ Moving data between screens
 
 ## 13. 정한 것(rawdev 2026-12-06)
 
-첫 초안에서 정한 것(1번에서 6번)과, 같은 날 그 초안을 읽고 다시 정한 것(7번에서 16번)이다. 뒤의 것이 앞의 것과 다르면 뒤의 것을 따른다.
+첫 초안에서 정한 것(1번에서 6번)과, 같은 날 그 초안을 읽고 다시 정한 것(7번에서 16번), 코어를 만든 뒤 정한 것(17번)이다. 뒤의 것이 앞의 것과 다르면 뒤의 것을 따른다.
 
 1. **플러그인끼리 함께 일하는 것은 AIC 의 가장 강한 기능 가운데 하나다.** 마인드맵이나 순서도의 내용을 다른 곳에서 다시 쓰는 것, 다른 플러그인의 결과를 HTML 디자인이나 HTML 슬라이드에 넣는 것, 한 화면에서 고른 것을 다른 화면의 작업 범위로 쓰는 것이 그 예다.
 2. **살아 있는 연결은 하지 않는다.** 원본이 바뀌면 따라 바뀌는 연결은 너무 크다. 필요하면 AI 가 다시 넘긴다.
@@ -371,3 +412,8 @@ Moving data between screens
     - 지시의 말은 공통의 작은 목록(`select`, `map`, `drop`, `place`)으로 두고, 플러그인마다 다른 것은 `options` 에만 둔다. AI 가 화면마다 새로 배울 것이 적기 때문이다. 표의 거르기도 `select` 의 공통 말로 둔다.
     - 다시 들일 때는 6절의 "데이터 항목 id 에서 만든 record id 로" 의 표를 이어 써서, 같은 항목은 새로 만들지 않고 고친다. 거기 붙인 스티커, 메모의 참조, 계획의 `link` 가 끊기지 않게 하기 때문이다.
     - `data-aic-screen` 은 그대로 둔다. 저장한 HTML 파일을 만들 때만 그 화면의 지금 모습을 넣는 것이고, 원본이 바뀔 때 따라 바뀌는 살아 있는 연결이 아니기 때문이다.
+17. **공통 형식은 데이터의 모양과 파일까지이고, 받는 쪽이 받는 것을 밝히고 AI 가 그대로 바꾼다.** rawdev: "데이터는 공통 형식이야. 공통 형식은 [데이터 포맷 + file] 이 한계인 것 같아. 그리고 데이터의 해석은 ai가 해야해. 예를 들어 3d 모델 툴과 플러그인이 존재하면, 이 플러그인이 받아 들일 수 있는 형식은 정해져 있어. 기껏해야 텍스쳐 경로일 거야. 데이터 교환은 플러그인이 받아 들일 수 있는 파일이나 데이터를 명확히 규정하고 ai가 그것대로 바꿔서 전달할 수 있어야 해." 그 정리를 적용하라고 했다("Yes, apply it").
+    - 대상 플러그인은 받는 칸의 종류, 꼭 있어야 하는지, 정해진 값과 받는 파일 형식을 `describe().data.imports` 에 밝힌다(8.1절).
+    - AI 가 `map` 으로 칸 이름과 값을 바꾸고, 코어가 지시대로 바꾼 뒤 규정과 견준다. 맞지 않으면 아무것도 들이지 않고 `data_not_accepted` 로 거절한다. 대상이 받지 않는 칸은 코어가 빼고 `dropped` 에 적는다(4절, 5.5절).
+    - 대상 플러그인은 규정에 맞는 데이터만 받으므로 다른 플러그인의 칸 이름을 알지 않아도 된다(5.2절).
+    - 외부 도구와 이어진 플러그인도 같다. 3D 모델 화면이라면 텍스처로 받는 그림 형식을 밝히고, AI 는 원본을 그 형식의 그림으로 내보내 넘긴다. 파일은 AIC 의 작업 파일 id 로 넘기고 이 PC 의 경로는 쓰지 않는다(7절).
