@@ -106,35 +106,45 @@ export class History {
 
   /** 과거 보기와 생성 기준. 공통 끝과 참여자 끝 두 revision 으로 복원한다(011 8절). */
   async pastView(tx: DocTx, common: RevisionId, participantEnd: RevisionId): Promise<StateView> {
+    const end = await tx.revisionInfo(participantEnd);
+    return this.stateAt(tx, common, end && end.branch !== COMMON ? { branch: end.branch, seq: end.seq } : null);
+  }
+
+  /**
+   * 공통 history 를 common 까지 따라간 상태 위에, branch 의 revision 가운데 그때까지 공통에 들지 않은 것(seq 까지)을 얹는다. 그때까지 거둔
+   * revision 은 그때 그 참여자가 보던 내용에 없다(032 42.2절).
+   */
+  private async stateAt(tx: DocTx, common: RevisionId, own: { branch: ParticipantId; seq: number } | null): Promise<StateView> {
     const commonSeq = revisionSeq(common);
     const state: StateView = new Map();
     for (const r of await tx.revisionsWithChanges(COMMON, 0, commonSeq)) {
       for (const c of r.changes) applyChange(state, c, r.id);
     }
-    const end = await tx.revisionInfo(participantEnd);
-    if (!end || end.branch === COMMON) return state;
+    if (!own) return state;
     let appliedSeq = 0;
     const merges = await tx.mergesUpTo(commonSeq);
     const infos = await tx.revisionInfos(merges.map((m) => m.participantRevision));
     for (const m of merges) {
       const pr = infos.get(m.participantRevision);
-      if (pr && pr.branch === end.branch) appliedSeq = Math.max(appliedSeq, pr.seq);
+      if (pr && pr.branch === own.branch) appliedSeq = Math.max(appliedSeq, pr.seq);
     }
-    // 그때까지 거둔 revision 은 그때 그 참여자가 보던 내용에 없다(032 42.2절)
-    for (const r of liveRevisions(await tx.revisionsWithChanges(end.branch, appliedSeq, end.seq))) {
+    for (const r of liveRevisions(await tx.revisionsWithChanges(own.branch, appliedSeq, own.seq))) {
       for (const c of r.changes) applyChange(state, c, r.id);
     }
     return state;
   }
 
-  /** 참여자 revision 이 만들어졌을 때 그 참여자가 본 상태. */
-  async viewAtRevision(tx: DocTx, rev: RevisionId): Promise<StateView> {
+  /**
+   * 참여자 revision 이 만들어졌을 때 그 참여자가 본 상태. 공통 revision 이면 공통 history 의 그때 상태이고, viewer 를 주면 그 위에 viewer 의
+   * 그때까지 공통에 들지 않은 revision 을 얹은 것, 곧 viewer 가 그때 보던 상태다. restore 는 요청자를 viewer 로 준다. 공통 상태만 쓰면
+   * 사람이 화면을 열지 않아 아직 공통에 들지 않은 AI 의 변경이 다른 화면에서까지 지워진다(2026-12-06, exchange.check 6단계).
+   */
+  async viewAtRevision(tx: DocTx, rev: RevisionId, viewer?: ParticipantId): Promise<StateView> {
     const r = await tx.revisionInfo(rev);
     if (!r) throw new Error(`Revision ${rev} does not exist`);
-    let commonAt = r.branch === COMMON ? rev : (await tx.branch(COMMON))!.forkedFrom;
-    if (r.branch !== COMMON) {
-      for (const c of await tx.revisionsOf(COMMON, 0, r.seq)) commonAt = c.id;
-    }
+    if (r.branch === COMMON) return this.stateAt(tx, rev, viewer && viewer !== COMMON ? { branch: viewer, seq: r.seq } : null);
+    let commonAt = (await tx.branch(COMMON))!.forkedFrom;
+    for (const c of await tx.revisionsOf(COMMON, 0, r.seq)) commonAt = c.id;
     return this.pastView(tx, commonAt, rev);
   }
 

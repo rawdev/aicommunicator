@@ -1604,7 +1604,7 @@ export class Engine {
       if (!(await tx.revisionInfo(req.to))) throw new AicError('TARGET_NOT_FOUND', `Revision ${req.to} to go back to does not exist`);
       await this.requireCursor(tx, ctx);
       const view = await this.history.view(tx, ctx.participant);
-      const target = await this.history.viewAtRevision(tx, req.to);
+      const target = await this.history.viewAtRevision(tx, req.to, ctx.participant);
       const only = req.records ? new Set(req.records) : null;
       // 지운 화면의 record 는 지금 그대로 둔다(032 41.3절 3번). 지운 화면은 쓰기를 거절하기 때문이다. 둔 것이 있으면 요약에 적는다. 보관 작업으로
       // 옮긴 화면(43.4절 2번)도 비활성이라 그 record 를 되살리지 않고, 요약에는 옮긴 화면으로 따로 적는다

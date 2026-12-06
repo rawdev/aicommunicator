@@ -87,6 +87,7 @@ AIC 에서 작업의 내용은 history 다. 지금의 내용은 history 를 처�
 1. "아까 그 상태로 돌려" 는 지난 revision 의 내용을 다시 쓰는 새 revision 이다. history 를 지우지 않는다. commit 뒤에도, 편집 인스턴스를 옮긴 뒤에도 작업 전체를 되돌릴 수 있다.
 2. MCP 도구 `restore { document, request_id, base_revision, to_revision, records?, chosen_by_human? }` 와 화면 API `POST /api/documents/:id/restore` 가 같다. 돌아갈 revision(`to_revision`)과 기준 revision 이 따로 있고, 기준은 다른 이벤트와 같은 기준 검사를 거친다. `records` 를 주면 그 record 들만, 빼면 작업 전체를 돌린다. 돌아갈 revision 에도 지금에도 없는 record 를 주면 `TARGET_NOT_FOUND` 다.
 3. 결과는 요청자의 history 에 `restore` revision 으로 쌓인다. 원인에 돌아간 revision 과 고른 record 를 적는다.
+    - **돌아갈 내용.** 요청자가 그 revision 때 보던 상태다. 공통 revision 이면 그때의 공통 상태 위에 요청자의 그때까지 공통에 들지 않은 revision 을 얹은 것이고, 참여자 revision 이면 그 참여자가 그때 본 상태다. 사람의 화면이 열리지 않으면 AI 의 변경은 공통에 들지 않으므로, 공통 상태만 쓰면 옮기기 같은 공통 revision 으로 돌아갈 때 AI 가 그 앞에 쓴 것이 다른 화면에서까지 지워진다(2026-12-06).
 4. **되돌리지 않는 것.** 인스턴스 record 와 화면 그룹 record 는 공통에만 있으므로 되돌리지 않는다. 그래서 `restore` 는 편집 인스턴스를 옮기지 않고 플러그인 버전을 낮추지 않는다. 앞 화면으로 가려면 다시 옮긴다. 지운 화면과 보관 작업으로 옮긴 화면의 record 도 지금 그대로 두고 요약에 적는다. 지운 화면은 쓰기를 거절하기 때문이다.
 5. **사람의 변경 보호.** AI 의 되돌리기가 공통 history 에서 사람이 마지막으로 바꾼 칸의 값을 바꾸게 되면 `chosen_by_human` 이 있어야 한다. 없으면 `human_change_discarded` 다. AI 자신의 변경을 되돌리는 것은 그대로 된다. 사람이 부른 되돌리기에는 이 검사가 없다.
 6. 개념을 고치는 일이므로 커서가 필요하다. 커서가 다른 쪽에 있으면 거절된다.
@@ -123,7 +124,7 @@ AIC 에서 작업의 내용은 history 다. 지금의 내용은 history 를 처�
 - `packages/core/src/undo/undo.ts`: 사람의 되돌리기와 다시 하기.
 - `packages/core/src/reads/reads.ts`: `readChanges`, `readHistory`.
 - `packages/core/src/mcp/mcp.ts`: MCP 도구의 입력과 설명.
-- 시험: `packages/core/src/history/history.test.ts`, `tests/e2e/undo.test.ts`.
+- 시험: `packages/core/src/history/history.test.ts`, `tests/e2e/undo.test.ts`, `tests/conformance/restore.test.ts`.
 
 ## 11. 결정 기록
 

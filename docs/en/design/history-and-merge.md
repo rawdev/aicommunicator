@@ -89,6 +89,7 @@ In AIC, the content of a work is its history. The current content is the result 
 1. "Put it back the way it was" is a new revision that writes the content of an earlier revision again. It does not delete history. The whole work can be put back even after a commit or after the editing instance has been switched.
 2. The MCP tool `restore { document, request_id, base_revision, to_revision, records?, chosen_by_human? }` and the screen API `POST /api/documents/:id/restore` are the same. The revision to go back to (`to_revision`) and the base revision are separate, and the base goes through the same base check as other events. If `records` is given, only those records are put back. Without it, the whole work is. Giving a record that exists neither in the target revision nor now is `TARGET_NOT_FOUND`.
 3. The result is stacked in the requester's history as a `restore` revision. The cause records the revision gone back to and the chosen records.
+    - **The content gone back to.** It is the state the requester saw at that revision. For a shared revision, it is the shared state at that time with the requester's revisions not yet in the shared history by then on top. For a participant revision, it is the state that participant saw then. While no person's screen is open, the AI's changes do not enter the shared history, so using only the shared state would erase what the AI wrote before a shared revision such as a switch, even on other screens (2026-12-06).
 4. **What is not put back.** Instance records and screen group records exist only in the shared history, so they are not put back. So `restore` does not switch the editing instance and does not lower a plugin version. To go to an earlier screen, switch again. The records of deleted screens and of screens moved to archived work are also left as they are now and noted in the summary. This is because deleted screens refuse writes.
 5. **Protecting the person's changes.** If the AI's undo would change the value of a field that the person last changed in the shared history, `chosen_by_human` is required. Without it, it is `human_change_discarded`. Undoing the AI's own changes goes through as is. An undo called by the person has no such check.
 6. This edits the concept, so it needs the cursor. If the cursor is on the other side, it is refused.
@@ -125,7 +126,7 @@ On the screen, the person undoes and redoes the change they just made, one step 
 - `packages/core/src/undo/undo.ts`: the person's undo and redo.
 - `packages/core/src/reads/reads.ts`: `readChanges`, `readHistory`.
 - `packages/core/src/mcp/mcp.ts`: input and descriptions of the MCP tools.
-- Tests: `packages/core/src/history/history.test.ts`, `tests/e2e/undo.test.ts`.
+- Tests: `packages/core/src/history/history.test.ts`, `tests/e2e/undo.test.ts`, `tests/conformance/restore.test.ts`.
 
 ## 11. Decision records
 

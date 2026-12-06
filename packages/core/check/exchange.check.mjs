@@ -457,10 +457,9 @@ await step('5. 미리보기는 아무것도 쓰지 않는다(마지막 revision,
 
 // 6 --------------------------------------------------------------------------------------------------------------------------------
 await step('6. 실제 들이기는 revision 하나이고, 그 앞 revision 으로 restore 하면 대상이 돌아온다', async () => {
+  // 옮기기의 revision(공통의 revision)으로 restore 한다. 사람의 화면이 없는 이 검사에서는 AI 의 변경이 공통에 들지 않는다. restore 는 그때 이 AI 가
+  // 보던 상태로 돌아가므로 앞 단계에서 다른 화면에 쓴 것이 그대로 남아야 한다(2026-12-06 에 고침. 그 앞에는 그때의 공통 상태로 돌아가 모두 지워졌다)
   await switchTo(inst.tableB);
-  // 들이기 바로 앞의 revision 을 이 AI 의 revision 으로 둔다. 옮기기의 revision(공통의 revision)으로 restore 하면 이 AI 의 아직 공통에 들지 않은
-  // 변경이 다른 화면의 것까지 모두 지워진다(그때의 공통 상태로 돌아간다). 사람의 화면이 없는 이 검사에서는 AI 의 변경이 공통에 들지 않는다
-  await apply([{ op: 'table.set', input: { table: tableB, note: 'Before the ten rows' } }]);
   const others = {};
   for (const k of ['map', 'tree1', 'tree2', 'tableA', 'flowA', 'slides']) others[k] = await body(ai, 'local', inst[k]);
   const before = await body(ai, 'local', inst.tableB);
