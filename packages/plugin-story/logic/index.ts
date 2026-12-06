@@ -23,11 +23,13 @@ import type { Change, ContentRef, PendingChange, RecordValue, Scope } from '@aic
 import { EARTH, EARTH_ID, checkCalendar, exampleText, formatAt, formatGap, formatSpan, parseTime, withBase, type CalendarData } from './calendar.ts';
 
 const PACKAGE_ID = 'aic.story';
-const VERSION = '0.4.8';
+const VERSION = '0.5.0';
 /** 화면이 보내는 선택의 모양(032 30절). 화면 ui/index.html 의 SELECTION_FORMAT 과 같다. */
 const SELECTION_FORMAT = 'aic.story/selection-1';
 /** 선택 설명에 옮겨 적는 줄 수의 한도. 넘으면 나머지 수만 적는다. */
 const SELECTION_LINES = 12;
+/** 선택 설명에 옮겨 적는 문단 글의 글자 수 한도(novel.md 24절). 넘으면 앞부분만 적고 장면을 범위에 넣어 읽으라고 적는다. */
+const SELECTION_PARA_CHARS = 800;
 
 interface NodeContent {
   name: string;
@@ -1775,7 +1777,7 @@ function interpretSelection(s: StateSnapshot, sel: { text: string; targets: stri
 }
 
 /**
- * 화면에서 고른 줄(사실이나 장면)과 인물이나 장소를 AI 가 읽을 글로 옮긴다(032 30절). 선택은 화면이 보낸 그대로이고,
+ * 화면에서 고른 줄(사실이나 장면), 인물이나 장소, 본문 문단을 AI 가 읽을 글로 옮긴다(032 30절, novel.md 24절). 선택은 화면이 보낸 그대로이고,
  * 지금 상태로 다시 읽는다. 그 뒤에 지워진 것은 gone 에 넣는다.
  */
 function describeSelection(s: StateSnapshot, input: { selection: unknown; redrawn?: unknown; current?: unknown }) {
@@ -1809,6 +1811,20 @@ function describeSelection(s: StateSnapshot, input: { selection: unknown; redraw
       targets.push(id);
       const c = r.content as NodeContent;
       out.push(`Selected ${c.kind || 'node'}: [${c.name}](${id})${c.note ? `. Note: ${c.note}` : ''}`);
+    } else if (r?.type === 'para') {
+      // 고른 본문 문단(novel.md 24절). 든 장면(번호와 제목), 장면 안의 차례, 지금 글을 적고 para.update 로 고치라고 적는다.
+      // 글은 줄처럼 표시를 뺀 글이다. 표시가 있거나 길어 잘랐으면 고치기 전에 장면을 범위에 넣어 읽으라고 적는다
+      targets.push(id);
+      const c = r.content as ParaContent;
+      const paras = parasOf(s, c.scene);
+      const chars = Array.from(plainText(c.text, n));
+      const cut = chars.length > SELECTION_PARA_CHARS;
+      const marked = c.text.some((x) => typeof x !== 'string');
+      out.push(`Selected body paragraph (${id}): paragraph ${paras.findIndex((b) => b.id === id) + 1} of ${paras.length} in [${rowLabel(s, c.scene) ?? c.scene}](${c.scene}).`);
+      out.push(`  Text: ${cut ? `${chars.slice(0, SELECTION_PARA_CHARS).join('')} ... (${chars.length - SELECTION_PARA_CHARS} more characters)` : chars.join('')}`);
+      const notes = [cut ? 'is cut short' : '', marked ? 'leaves out its marks' : ''].filter(Boolean).join(' and ');
+      if (notes) out.push(`  The text above ${notes}. Read it with scene ${c.scene} in scope before you change it.`);
+      out.push(`  To change it, use para.update with para ${id}.`);
     } else {
       gone.push(id);
       out.push(`${typeof labels[id] === 'string' ? labels[id] : id} (${id}) was selected but has been removed since.`);

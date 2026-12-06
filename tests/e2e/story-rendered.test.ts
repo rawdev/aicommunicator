@@ -383,3 +383,99 @@ test('Ctrl, Cmd, Shift 누르기로 줄과 이름을 여럿 골라 누른 차례
     await t.w.storage.close();
   }
 });
+
+test('Ctrl, Cmd, Shift 누르기로 본문 문단을 골라 줄과 함께 누른 차례로 보내고, 다시 누르면 빼고, 그냥 누르기는 고치는 칸을 연다(novel.md 24절, rawdev 2026-12-05)', async () => {
+  const t = await setup();
+  try {
+    const { $장면1: s1, $장면2: s2, $영희: yh } = t.s;
+    const r = ok(await t.w.apply(t.w.ai, t.s.rev, [
+      { op: 'para.add', as: '$b1', input: { scene: s1, text: '역 앞은 눈이었다. [영희](' + yh + ')는 늦었다.' } },
+      { op: 'para.add', as: '$b2', input: { scene: s1, text: '기차가 들어왔다.' } },
+      { op: 'para.add', as: '$b3', input: { scene: s2, text: '그날의 눈을 떠올린다.' } },
+    ]));
+    const { $b1: b1, $b2: b2, $b3: b3 } = r.ids;
+    type Sent = { records: string[]; payload: { format: string; records: string[]; labels: Record<string, string> } };
+    let sent: Sent | null = null;
+    t.answers.shareSelection = async (p) => { sent = p as unknown as Sent; return { ok: true, selection: 'sel3' }; };
+    t.run('caps = { edit: true, conceptSelection: true }');
+    await t.refresh();
+    t.run(`storyTab = 'scene'; render()`);
+    const find = (want: (e: FakeEl) => boolean): FakeEl => {
+      const walk = (n: unknown): FakeEl | null => {
+        if (!(n instanceof FakeEl)) return null;
+        if (want(n)) return n;
+        for (const c of n.children) { const f = walk(c); if (f) return f; }
+        return null;
+      };
+      const found = walk(t.run('stage'));
+      assert.ok(found, '찾는 요소가 그려져 있다');
+      return found!;
+    };
+    const row = (id: string) => find((e) => e.getAttribute('data-row') === id);
+    const para = (id: string) => find((e) => e.getAttribute('data-para') === id && /^para\b/.test(e.className));
+    const paraText = (id: string) => para(id).children.find((e): e is FakeEl => e instanceof FakeEl && e.className === 'para-text')!;
+    // 누르기가 줄로 올라갔는지(stopPropagation 을 불렀는지)도 본다. 실제 화면에서는 올라가면 그 줄을 고른다
+    let stopped = 0;
+    const click = (e: FakeEl, keys: { ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean } = {}) =>
+      e.listeners.get('click')!({ ...keys, target: e, currentTarget: e, stopPropagation() { stopped += 1; }, preventDefault() {} });
+    const records = () => [...(t.run('pickedRecords()') as string[])];
+
+    // 목록 보기에서 접힌 장면 2 를 Ctrl 로 고르고, 이어 읽기에서 장면 2 의 문단과 장면 1 의 문단을 Cmd, Shift 로 고른다
+    click(row(s2), { ctrlKey: true });
+    t.run('reading = true; render()');
+    click(para(b3), { metaKey: true });
+    click(para(b1), { shiftKey: true });
+    assert.deepEqual(records(), [s2, b3, b1], '화면의 차례가 아니라 누른 차례로 고른다');
+    assert.equal(stopped, 2, '문단 누르기는 그 문단이 든 줄로 올라가지 않는다');
+    assert.equal(t.run('openRow'), null, '줄을 펼치지 않는다');
+    assert.equal(t.run('editor'), null, '고치는 칸을 열지 않는다');
+    assert.match(para(b1).className, /\bpicked\b/, '고른 문단은 고른 줄과 같은 테두리를 받는다');
+    assert.match(para(b3).className, /\bpicked\b/);
+    assert.doesNotMatch(para(b2).className, /\bpicked\b/);
+    assert.equal(t.run('quickEl.hidden'), false);
+    assert.equal(String(t.run('quickSaidEl.placeholder')), 'Tell the AI about Scene 2 and Scene 2, paragraph 1 and Scene 1, paragraph 1');
+
+    // 보내면 줄과 문단이 누른 차례로 가고, 이름표는 AI 가 읽는 영어 글이다
+    t.run(`quickSaidEl.value = '셋을 맞춰'`);
+    await t.run('shareQuick()');
+    const p = sent as unknown as Sent;
+    assert.deepEqual([...p.records], [s2, b3, b1]);
+    assert.equal(p.payload.format, 'aic.story/selection-1');
+    assert.deepEqual([...p.payload.records], [s2, b3, b1]);
+    assert.equal(p.payload.labels[b3], 'Scene 2, paragraph 1');
+    assert.equal(p.payload.labels[b1], 'Scene 1, paragraph 1');
+    assert.equal(p.payload.labels[s2], 'Scene 2');
+
+    // 다시 누르면 뺀다
+    click(para(b3), { ctrlKey: true });
+    assert.deepEqual(records(), [s2, b1]);
+    assert.doesNotMatch(para(b3).className, /\bpicked\b/);
+
+    // 다른 참여자의 확정 전 문단($ 임시 id)은 고른 것에 있어도 보내지 않는다
+    t.run(`extraPicks.push('$b9')`);
+    assert.deepEqual(records(), [s2, b1]);
+
+    // Esc 로 비운다. 목록 보기에서 펼친 줄의 문단도 Ctrl 로 고르고, 그 줄은 펼친 줄 하나로만 남는다
+    t.run(`pickKeydown({ key: 'Escape', target: null })`);
+    assert.deepEqual(records(), []);
+    t.run('reading = false; render()');
+    click(row(s1));
+    t.run(`openBodies.add('${s1}'); render()`);
+    click(para(b2), { ctrlKey: true });
+    assert.deepEqual(records(), [s1, b2]);
+    assert.equal(t.run('openRow'), s1);
+    assert.equal(t.run('editor'), null);
+
+    // 그냥 누르기는 지금처럼 그 문단의 고치는 칸을 연다. 고른 것은 그대로다
+    click(paraText(b1));
+    assert.equal(t.run('editor?.key'), `para-${b1}`);
+    assert.deepEqual(records(), [s1, b2]);
+    t.run('closeEditor()');
+
+    // Shift 는 사이의 것을 한꺼번에 고르지 않는다. 문단 하나만 더한다
+    click(para(b1), { shiftKey: true });
+    assert.deepEqual(records(), [s1, b2, b1]);
+  } finally {
+    await t.w.storage.close();
+  }
+});
