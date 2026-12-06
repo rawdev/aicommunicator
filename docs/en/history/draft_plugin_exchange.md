@@ -1,0 +1,373 @@
+# Draft design for handing data between plugin screens
+
+> English translation of [the Korean original](../../ko/history/draft_plugin_exchange.md). The Korean file is the source.
+
+Status: decided (2026-12-06), not built yet. The same day, rawdev read the first draft (a `transfer` call in which the core joins two plugins at once) and decided again on "two steps that end once the data is handed over, under AI supervision". The decisions are in section 13. Anything marked "proposal" is an idea rawdev has not decided yet, and the open points are collected in section 12. 999, 032 and the design documents will be updated once things are decided.
+
+## 0. Summary
+
+- **Goal.** Data of one screen is used in another screen of the same work. The data moves as a file inside AIC. The AI does not read all of it, but it knows what the data is and instructs how to put it in.
+- **Two steps.** Export and import are two calls that do not know each other. The only thing between them is one data file.
+  - The source plugin exports the data and is done. It does not know where the data goes.
+  - The target plugin imports from the data file and the AI's instructions. It does not need to know the source plugin.
+- **Flow.** The AI exports with `export_data`. The core returns a data id and a description. The AI reads the description and writes import instructions (JSON). It calls `import_data` as a preview to see what would be created, changed and dropped. It imports for real. It reads the target to check, and tells the person.
+- **Shape of the data.** A plugin exports in one of five AIC JSON shapes (tree, table, graph, list, file), and the plugin decides the fields inside. Standard formats (Markdown, CSV, OPML and so on) are not used between plugins.
+- **No size limit.** Data moves as files inside AIC's temporary folder, and the AI handles only the id and the description. The only real limit is the memory and time of the plugin runner, and large data is imported in parts (section 6).
+- **A short-lived hand-off file.** A data file lives only in a temporary folder inside AIC's data folder (`<AIC data folder>/exchange/`). It is never kept in the database, the work's storage or the work folder. It is deleted when the core starts or stops, and when one day has passed since it was last used. It is not shown on any screen and is not kept in history (section 3.4, rawdev 2026-12-06).
+- **An internal function of AIC.** No path on this PC is taken or returned, so remote participants can use both tools too (section 7). Data files live only in the temporary folder. When an imported picture is over 10MB, the core writes it into that screen's folder in the work folder by the normal work file rule, but the path is never shown to anyone.
+- **Pictures are never shrunk or refused.** A picture is a file, so it is never drawn smaller or refused for its size. The target stores it by the normal work file rule (up to 10MB in the database, over 10MB in the work folder, limit 1GB) (section 3.3, rawdev 2026-12-06).
+- **What stays.**
+  - Plugins show and share, and the AI makes things (rawdev 2026-11-25, 2026-12-05). Export is sharing, and the AI decides what goes where and how.
+  - Plugins do not exchange anything directly (rawdev 2026-12-04, table.md). A plugin cannot read the records of another instance.
+  - Imported content goes through the check (`validate`), the history and the cursor like any operation.
+  - There is no "live link" that changes when its source changes. When needed, the AI exports and imports again.
+
+## 1. Now
+
+1. **The AI moves structure.** The AI reads one screen with `read_concept` or `read_content` and builds it again on another screen with `apply_operation`. That is fine for small things. For a mind map with 200 branches or a table with 500 rows it is slow, it uses a lot of AI input and output, and mistakes can creep in along the way.
+2. **Pictures, sound and video move as work files.** When a record points to a file id (`file-3`), another screen can point to the same id. For example, `source.set` on the table screen takes the id of a CSV file that another screen added to the work (table.md section 3.3, rawdev 2026-12-04).
+3. **Picks travel as text.** A selection the person picks and sends reaches the AI as text written by that plugin's `describeSelection` (032 section 30). Turning that text into the scope of work on another screen is the AI's job.
+4. **A connection that already exists.** HTML design and HTML slides put another screen of the same work into the saved HTML file with a `data-aic-screen` mark. When the file is saved, the core weaves in that screen at the same revision (032 section 30 item 15, html-design.md section 17, html-slides.md section 22, rawdev 2026-12-05).
+5. **Requests that were waiting.** Animation asked for a core contract to take in the picture of an SVG picture screen (animation.md section 10 item 2). HTML design put taking in past outputs (`page.adopt`) on its later list (html-design.md section 1).
+
+The missing piece is a way to hand over data that has structure.
+
+## 2. Two steps
+
+```text
+source screen --export_data--> data file (data-4) + description
+                                 |
+                   the AI reads the description and writes instructions
+                                 |
+target screen <--import_data(data-4, instructions, preview)-- check the preview
+target screen <--import_data(data-4, instructions)-- one revision
+                                 |
+                   the AI reads the target to check and tells the person
+```
+
+1. **Export is a read.** It needs no cursor and writes nothing on the source screen (section 3).
+2. **The AI gives instructions.** Another plugin cannot take everything that comes out of one plugin. The AI looks at the description and decides which part, which field goes to which field, what to drop and where to put it (section 4).
+3. **Import is a normal write.** It is checked first with a preview. The real import takes the cursor like `apply_operation`, goes through the check and the history, and can be undone with `restore` (section 5).
+4. **The two are called separately.** One data file can be imported into two screens, or exported and never imported. There is no tool that joins the source and the target in one call.
+
+## 3. Export (`export_data`)
+
+### 3.1 The tool (proposal)
+
+```json
+{
+  "document": "d1",
+  "instance": "p2",
+  "scope": { "selection": "sel12" },
+  "doing": "Exporting the picked branches"
+}
+```
+
+- `scope` is one of three, or absent.
+  - Absent: the whole screen.
+  - `{ "records": ["n3", "n4"] }`: ids the AI read with `read_concept` and chose. The core checks that they are records of that instance.
+  - `{ "selection": "sel12" }`: a selection the person sent to this AI (`shareSelection`, `read_selection`). A selection already has a sender and a receiving AI conversation, so "whose pick" does not need deciding. The core passes the selection's `records` and `payload` to the plugin as they are. Picks that are not records (table cells, HTML elements, story paragraphs) are read by the plugin from `payload`.
+- With `picture: { format: "svg" | "png", size?, view? }`, the core does not call the plugin's export function. It makes a picture with the current `renderOutput` and PNG drawing, and exports it in the `file` shape (section 3.3). Any screen that makes a picture can do this.
+- Export is a read, so it needs no cursor and works on a screen that is not the editing instance.
+- **Which state is exported.** The same state as the person's screen: the AI's state with other participants' changes that are not yet in the shared history laid on top. This is the same rule as for describing a selection (`describeSelection`, 032 section 30 item 3). Branches the person just made, picked and sent must not be missing from the data. If such changes were laid on top, the description lists their revisions.
+
+### 3.2 The plugin function (proposal)
+
+`exportData(state, { scope })` is added as an optional function (plugin-system.md section 5). It returns one of the shapes in section 3.3, along with the meaning of its fields and what it left out of the data.
+
+```json
+{
+  "shape": "tree",
+  "fields": { "name": "Branch name", "color": "Branch color: red, orange, yellow, green, teal, blue, purple, gray, or none", "stickers": "Memo ids attached as stickers" },
+  "roots": [ { "id": "n1", "name": "Launch", "children": [ { "id": "n2", "name": "Risks", "color": "red", "children": [] } ] } ],
+  "notIncluded": [ { "what": "playback sequences", "count": 2 }, { "what": "recordings", "count": 1 } ]
+}
+```
+
+- `fields` lists the fields the items of this data have, with their meaning. The target plugin and the AI use it to match fields.
+- `notIncluded` lists what the source had but the data does not hold. Each item is `{ what, count?, note? }`, and `what` is an English word a person can understand.
+- A refusal is `{ error, summary }` as now (for example an empty screen, or a selection that holds only removed records).
+- Adding an optional function is a compatible change, so the contract version stays `0.1` (plugin-system.md section 12).
+
+### 3.3 AIC JSON shapes (proposal)
+
+Every data file has `{ shape, fields, notIncluded, ... }`, and the body depends on the shape. Every item has an `id`, and the plugin's fields sit on the item as they are. The core looks only at the shape and the frame (`id`, `children`, `from`, `to`) and does not read the meaning of fields.
+
+| Shape | Body | Used by |
+| --- | --- | --- |
+| `tree` | `roots: [{ id, ...fields, children: [...] }]` | Mind map, tree, task tree |
+| `table` | `columns: [{ key, name, type, unit? }]`, `rows: [[...]]`, or for a large table `rowsFile` (a work file id) | Table |
+| `graph` | `nodes: [{ id, ...fields }]`, `edges: [{ id, from, to, ...fields }]` | Flowchart |
+| `list` | `items: [{ id, ...fields }]` | Story scenes and paragraphs, process log, code snippets, parts of SVG pictures and animations, sound effects, video captions |
+| `file` | `files: [{ key, mediaType, bytes, name, width?, height?, file? }]` | Pictures (made by the core), existing work files (WAV, video sources, PNG originals) |
+
+- What does not fit in a tree, such as the connecting lines of a mind map, the plugin puts in an extra field beside the tree (for example `links: [{ from, to, label }]`). That field's meaning also goes into `fields`.
+- When an item in `file` has `file`, it points to an existing work file by id and no bytes are copied. Without it, it is a picture the core made, and that picture is also a temporary file in the temporary folder, next to the data file.
+- A picture is never shrunk or refused for its size, because it is a file (rawdev 2026-12-06). When a target screen imports a `file`, the picture is stored by the normal work file rule. Up to 10MB it goes into the database. Over 10MB the core writes it into that screen's folder in the work folder (`aic-screens/<plugin id>/<instance id>/`). The limit is 1GB (work-folder.md section 2 item 14, section 12 item 33). The same goes for other files such as 3D textures.
+- `rowsFile` of a table is not copied either; it points to a work file id. This is the same way the table screen handles large data today (`source`).
+
+### 3.4 Data files (proposal)
+
+A data file is a temporary file that exists only while data is handed from one side to the other, because there is no reason to use a database to hand data over (rawdev 2026-12-06).
+
+1. **Where.** The core puts the exported JSON as a file in a temporary folder inside AIC's data folder (for example `<AIC data folder>/exchange/`). A picture made with `picture` is a temporary file in the same place. Nothing is kept in the database, the work's storage or the work folder.
+2. **Id.** A number in order within this core, written like `data-4`. The file also records the work it came from, who made it, the source instance, the revision at that time, the scope and the shape.
+3. **When it is deleted.** The folder is emptied when the core starts and when it stops. In between, a file is deleted when one day has passed since it was last exported or imported. It is not deleted right after an import, because the AI may import one data file into several screens, or in parts.
+4. **Used only on the same core.** The AI calls both `export_data` and `import_data` on the core it is connected to, so a data file is used only on the core that made it. Other cores that share the same server database storage never need it.
+5. **Not shown, not kept.** Data files are not shown on any screen and are not kept in history. History records only that an import happened (the cause) and the changes it made (section 5.4 item 3). An import with a data id that was already deleted is refused with `data_not_found`, and the AI exports again.
+
+### 3.5 The description
+
+`export_data` returns a description, not the content of the data. The core knows the shapes, so it makes the counts and samples itself, and it copies the meaning of fields from the plugin's `fields`.
+
+```json
+{
+  "data": "data-4",
+  "from": { "instance": "p2", "plugin": "aic.mindmap", "revision": "h120", "scope": { "selection": "sel12" } },
+  "shape": "tree",
+  "counts": { "items": 214, "roots": 1, "depth": 5, "byDepth": [1, 6, 31, 98, 78] },
+  "fields": { "name": "Branch name", "color": "Branch color ...", "stickers": "Memo ids attached as stickers" },
+  "samples": [ { "id": "n1", "name": "Launch" }, { "id": "n2", "name": "Risks", "color": "red", "stickers": ["memo3"] } ],
+  "notIncluded": [ { "what": "playback sequences", "count": 2 } ],
+  "parts": { "suggested": 1 },
+  "note": "Included changes by other participants not yet merged: h121"
+}
+```
+
+- `counts` depends on the shape: for a tree, the number of items, the depth and the number at each depth; for a table, rows and columns; for a graph, nodes and edges; for a list, items; for files, the number of files and bytes.
+- `samples` are the first few items (proposal: five, with long text cut at 200 characters). For a tree, the top two levels come first.
+- `parts` says how many parts are recommended when the data is too large to import at once (section 6).
+- When the AI needs to see more of the content, it reads the source screen with `read_concept` as now. There is no tool that returns the whole data file.
+
+## 4. The AI's job: import instructions
+
+The AI looks at the description and the target screen's import guidance (`imports` in section 8) and writes instructions as JSON. The fields below are recommended (proposal), and the target plugin declares in `describe()` which fields it accepts and what they mean.
+
+| Field | Meaning | Example |
+| --- | --- | --- |
+| `select` | Which part of the data | `{ "subtree": "n2" }`, `{ "rows": [0, 499] }`, `{ "items": ["it3", "it4"] }`, `{ "depth": 2 }` |
+| `map` | Data fields to target fields | `{ "name": "title", "note": "method" }` |
+| `drop` | Fields to leave out | `["color", "side"]` |
+| `place` | Where it goes | `{ "mode": "append" }`, `{ "mode": "replace", "at": "tb2" }`, `{ "mode": "under", "at": "t3" }` |
+| `options` | Choices of the target plugin only | `{ "keepStickers": true }`, `{ "pagePerItem": true }` |
+
+Example: the person picks the "Risks" branch in a mind map, sends it, and says "put this under launch preparation in the task tree".
+
+```json
+{
+  "select": { "subtree": "n2" },
+  "map": { "name": "title" },
+  "drop": ["color", "stickers"],
+  "place": { "mode": "under", "at": "t3" }
+}
+```
+
+Whether the instruction words are a small list shared by all plugins or free for each plugin is decided in section 12 item 1.
+
+## 5. Import (`import_data`)
+
+### 5.1 The tool (proposal)
+
+```json
+{
+  "document": "d1",
+  "instance": "p5",
+  "data": "data-4",
+  "instructions": { "select": { "subtree": "n2" }, "map": { "name": "title" }, "place": { "mode": "under", "at": "t3" } },
+  "preview": true,
+  "base_revision": "h121",
+  "request_id": "r-32",
+  "human_words": "put the risks under launch preparation in the plan"
+}
+```
+
+- With `preview: true`, nothing is written and only the result is returned. Without it, the import is real.
+- The common fields of write tools (`request_id`, `base_revision`, `doing`, `done`, `tip`) and the cause fields (`human_words`, `selection`) are the same as `apply_operation` (ai-tools.md section 1).
+
+### 5.2 The plugin function (proposal)
+
+`importData(state, { data, instructions }, ctx)` is added as an optional function.
+
+- `data` is the JSON of the data file. When importing in parts, the core cuts out only the part given in `select` (section 6).
+- `instructions` are the AI's instructions as they are. The plugin checks them and refuses unknown fields or wrong values with `INVALID_INPUT`, listing the fields it accepts. This is the same way view conditions are handled (plugin-system.md section 8).
+- It returns the same `{ changes, summary }` as `plan`, plus `dropped` (what it left out, `{ what, count?, note? }`). New records are made with temporary names and a `prefix`, as in `plan`, and the core sets the ids.
+- The target plugin does not know the source plugin. It sees only the shape, the `fields` and the instructions.
+
+### 5.3 Preview
+
+1. The core calls `importData` in the same order as a real import and runs `validate`, but stores nothing.
+2. It returns: the number of records to be created, changed and removed for each kind, the names of the first few new things, `dropped`, notices and errors from `validate`, and what changes on the current target screen (for example how many table rows `replace` would remove).
+3. A preview does not take the cursor, because it writes nothing.
+4. The AI checks that the preview matches what the person meant. If it would remove or change something the person made, the AI asks first.
+
+### 5.4 The real import
+
+1. It is the same kind of write as `apply_operation`. It merges other participants' changes up to the base, takes the cursor (cursor.md section 4), and the target must be the editing instance (otherwise `not_editing_instance`; the AI switches first with `propose_switch`).
+2. The changes go through the target plugin's `validate`, the reference index and the history, and are stored as one revision. That one revision can be undone (`restore`, the person's Ctrl+Z).
+3. The revision's cause (`cause`) records `importData: { data, from: { instance, plugin, revision }, instructions }`. The data file is deleted soon, so what stays in history is only this cause and the changed records. The `tool` field stays the AI's chat app name, as now.
+4. Response: the new revision (the base for the next request), a summary, `dropped`, and the new records (the same shape as `New records` in `read_changes`).
+5. After the import, the AI reads the target with `read_concept` or the way the screen's aiGuide recommends, checks it, and tells the person in one or two sentences what went in and what did not.
+
+### 5.5 Refusals (proposal)
+
+| reason | Code | When |
+| --- | --- | --- |
+| `export_unsupported` | `UNSUPPORTED_CAPABILITY` | The source has no `exportData` and `picture` was not given |
+| `import_unsupported` | `UNSUPPORTED_CAPABILITY` | The target has no `importData` |
+| `data_not_found` | `TARGET_NOT_FOUND` | The data id does not belong to this work, or it was already deleted (the core restarted, or a day passed). The AI exports again |
+| `shape_not_accepted` | `UNSUPPORTED_CAPABILITY` | The target does not accept that shape. `details` lists the shapes it accepts |
+| `instructions_invalid` | `INVALID_INPUT` | The plugin refused the instructions. The plugin's text and the fields it accepts are included |
+| `part_too_large` | `RESOURCE_LIMIT` | The chosen part is over the runner's limits. The number of parts to split into is included (section 6) |
+| `not_editing_instance` | `INVALID_STATE` | The target is not the editing instance (real import only) |
+| `folder_missing` | `INVALID_STATE` | A file over 10MB is imported, but the work folder that was set is not on this PC (real import only). Remote participants get the message without the folder path (draft_participant_cursor.md section 2.3) |
+| `folder_unavailable` | `UNSUPPORTED_CAPABILITY` | A file over 10MB is imported and this core has no work folders (real import only) |
+| (cursor) | `INVALID_STATE` | The same as `apply_operation`: `cursor_with_other_ai`, `cursor_with_person` and so on (cursor.md section 5) |
+| (plugin refusal) | The code the plugin gave | `exportData` or `importData` refused. As in 032 section 30 item 15, the screen is named |
+
+Data is imported only within the work that made it (proposal), because works can live in different storages (032 section 2).
+
+## 6. Size and importing in parts
+
+1. **No limit like 1MB.** Data moves as files inside AIC's temporary folder, and the AI handles only the id and the description. The AI's input and output do not grow with the size of the data.
+2. **The real limit is the plugin runner.** `exportData` and `importData` run in the current sandbox. One call has 2 seconds, 64MB and an 8MB return value, and handling the operations of one request has 10 seconds (plugin-system.md section 4). This is an implementation matter, not a limit people see.
+3. **How to import in parts (proposal).** The AI splits the data with `select` in the instructions and imports several times.
+   - On export, the core works out from the data file's bytes and item count a recommended number of parts (`parts.suggested`) and the unit to split by (top branches for a tree, row ranges for a table, groups of nodes for a graph, item ranges for a list), and puts them in the description.
+   - On import, the core cuts only the `select` part out of the data file and passes it to `importData`. The plugin does not receive the whole.
+   - Each part is one revision. The person and the AI can check and undo each part.
+   - If one part is still too large, the import is refused with `part_too_large` and the AI is told to split it further.
+   - When a later part points to items of an earlier part, as in a graph, the core keeps a table "from data item id to the record id made", per data id and target instance, in the cause of the imported revision, and passes it to the next `importData` as `ctx.imported`. So an edge can point to a node made earlier.
+4. The core could also cut the data and call several times by itself. This draft proposes that the AI splits instead, so that it can look at the preview of each part and supervise.
+
+## 7. Remote participants and things done only on this PC
+
+Remote participants cannot use tools and screens that touch the paths, folders, storages and plugin installation of the PC running the core (draft_participant_cursor.md section 2.3, `local_only`). The blocked MCP tools are `add_file`, `set_work_folder`, and `save_output` with `to_folder`. Handing over data is data sharing, so it must work for remote participants too and must not clash with this rule (rawdev 2026-12-06). So it is kept as an internal function of AIC (rawdev 2026-12-06).
+
+1. **Remote people and remote AIs can use it.** `export_data` and `import_data` are not on the `local_only` list. They only keep a screen's data as a file inside the core and hand it to another screen, and they never take or return a path on this PC.
+2. **It works only inside AIC.** Data files are only in the temporary folder inside AIC's data folder (section 3.4), and the result of an import is the work's records and work files. This is the same whether called from this PC or remotely. Remote participants never give or receive a path of this PC. When an imported file is over 10MB, the core writes it into that screen's folder in its own work folder by the normal work file rule (section 3.3). The core picks the path, and the caller neither gives nor sees it, so this is fine for remote callers too. The core never touches the file system outside AIC's data folder and the work folder's `aic-` folders.
+3. **The core makes pictures.** A picture exported with `picture` is made by the core with `renderOutput` and put in the temporary folder. It does not depend on `add_file`, `to_folder` of `save_output`, or the screen folder's `full_path`. So export, and imports up to 10MB, work the same on a core or a work without a work folder. A file over 10MB is refused the same way as any other large work file: `folder_missing` when the work folder that was set is not on this PC, and `folder_unavailable` on a core without work folders (section 5.5, work-folder.md section 15 item 8).
+4. **Existing work files are pointed to by id only.** Large work files in the work folder (WAV, video sources, large CSV) go into the data only as ids, and their bytes are not read or copied. The target screen points to the same id.
+5. **Responses carry no paths on this PC.** Descriptions, previews, responses and refusal texts give only instance ids, record ids, data ids, file ids and file names. Folder paths, screen folder paths, data folder paths and storage connection details are left out even for participants on this PC, because the same response also goes to remote callers.
+
+## 8. The plugin contract and the current plugins
+
+### 8.1 `data` in `describe()` (proposal)
+
+```json
+{
+  "data": {
+    "exports": { "shape": "tree", "summary": "Branches as a tree", "fields": { "name": "Branch name", "color": "...", "stickers": "..." } },
+    "imports": [
+      { "shape": "tree", "summary": "Each item becomes a node", "instructions": { "select": "subtree, depth", "map": "target fields: name, color, stickers", "place": "append, under a node id, replace the whole map", "options": "keepStickers" }, "example": { "select": { "subtree": "n2" }, "place": { "mode": "under", "at": "n7" } } },
+      { "shape": "list", "summary": "Each item becomes a child node", "instructions": { "map": "the item field to use as the name" } }
+    ]
+  }
+}
+```
+
+The core puts this in `describe_document` for every active screen of the work, so the AI can see at once which screen can hand data to which screen.
+
+### 8.2 The current plugins (proposal)
+
+This was decided after reading each plugin's `describe()` and `aiGuide` (read from the current code, 2026-12-06) and its document in docs/ko/plugins. Besides this, every screen that makes a picture can give the `file` shape with `picture` (section 3.1).
+
+| Plugin | Export shape and fields | Accepts | Not included |
+| --- | --- | --- | --- |
+| `aic.mindmap` | `tree`: `name`, `color`, `side` (directly under the center only), `stickers` (memo ids). Extra field `links` (`from`, `to`, `label`) | `tree`, `list` (a branch per item) | Playback sequences, recordings |
+| `aic.tree` | `tree`: `name`, `stickers` (memo ids) | `tree`, `list` | Playback sequences, recordings |
+| `aic.plan` | `tree`: `title`, `aim`, `conditions`, `method`, `status`, `questions` (questions and options), `results`. Extra field `deps` (`from`, `to`, `note`) | `tree`, `list` (as branches; `map` matches `title`, `aim`, `method`) | Targets on other screens (`link`), playback sequences, recordings |
+| `aic.flowchart` | `graph`: nodes `text`, `kind` (start, end, process, decision, io and so on), edges `from`, `to`, `name`, `style` (dotted, thick). Extra field `direction` | `graph`, `list` (boxes joined in order), `tree` (a flow that splits downward) | Playback sequences, recordings |
+| `aic.table` | `table`: columns `key`, `name`, `type`, `unit`, and rows. A large table gives `rowsFile`. A selection gives only the picked rows and columns | `table` (a new table, or rows added to or replacing the table in `at`, with column matching), `list` (a row per item) | Chart definitions, the description of the shown part |
+| `aic.html-design` | Later (`list`: text of blocks) | `file` (a picture into the block in `at`, section 3.3) | |
+| `aic.html-slides` | Later (`list`: text of pages) | `file` (a picture onto the page in `at`), `list` (a page per item, later) | |
+| `aic.svg` | `list`: parts `kind`, shape values, `fill`, `stroke`, `name`, groups | None (it does not take in outside SVG, svg.md section 1) | Piece reading, nodes |
+| `aic.animation` | `list`: parts and keyframes | `list` (parts of an SVG picture; the part operations take the same input, animation.md sections 3 and 10 item 2) | Marks (named moments) |
+| `aic.png` | `file` (the picture), `list`: names of pieces and regions | Later (a `file` picture as a new canvas; whether the current operations allow it needs checking) | The record of erased and restored areas |
+| `aic.sfx` | `list`: sounds `name`, `gain`, layers (`wave`, `length`, `pitch`, `volume` and so on), `wav` (work file id) | Later (adding sounds from a `list`) | Named times |
+| `aic.video` | `list`: `start`, `end`, `text` of captions and text clips, and marks | Later (a `list` through `captions.add`; the shape of the caption fields needs checking) | Clips, effects, keyframes |
+| `aic.story` | `list`: scenes `name`, `time`, `lines`, body paragraphs, and facts (told apart by `kind`). A selection gives only the picked paragraphs | Later (adding scenes or lines from a `list`) | Stickers, world lines and calendars, relations |
+| `aic.process-log` | `list`: per memo, the decision, the reason, code, and the sent mark | None | |
+| `aic.code-viewer` | `list`: snippets `name`, `language`, `text` (source kept exactly) | `list` (one snippet per item, source kept exactly) | |
+
+- The content of a sticker is a core memo, and a plugin cannot read its text. So stickers are exported as memo ids, and a mind map or tree in the same work can take the same memo ids and attach them again (`options.keepStickers`). The current rule of asking the person before attaching a sticker stays.
+- Each plugin session declares its field names and meanings in `fields` when it builds this. The table above is what was read from the current documents.
+
+## 9. Standard formats for the outside of AIC
+
+This design is about moves between plugins. Standard formats for exchange with tools outside AIC are separate from this design, and the plugins that already have them keep using them: the flowchart's Mermaid reading and writing, the table's CSV import and saving, and SVG and PNG saving of picture screens. Between plugins, data is not converted to a standard format; it moves as an AIC JSON shape plus the AI's instructions. So OPML and the Markdown list of the first draft are dropped.
+
+- `aic.parts-1` from the first draft is not kept as a separate format. The animation can take the `list` of an SVG picture.
+- `srt` from the first draft is not needed between plugins either. It moves as the video's `list`. Reading and writing outside caption files is for the video plugin to decide separately, if needed.
+
+## 10. AI guidance (proposal)
+
+### 10.1 Paragraph to add to the core guide text (GUIDE)
+
+Add "Moving data between screens" after "Instances and switching" in the paragraph table of ai-tools.md section 3. The guide text is in English, so the addition is in English.
+
+```text
+Moving data between screens
+- To use data of one screen in another screen of this work (a mind map in a task tree, a table in another table, a picture on a slide, branches the person picked under a node), do it in steps. describe_document lists what each screen exports and what it imports.
+- 1) export_data with the source screen and a scope: the whole screen, record ids, or a selection the person sent you. It returns a data id and a description (shape, counts, fields and their meaning, samples, what was not included), not the content. Use picture to export a picture of the screen.
+- 2) Read the description and the target screen's imports, and write instructions: which part (select), which field goes where (map), what to drop, where to put it (place: append, replace, or under a record) and options.
+- 3) import_data with preview first. Check what would be created, changed and dropped. Ask the person before you replace or remove what they made.
+- 4) import_data without preview. It is a normal write: it takes the cursor and can be undone with restore. For large data, follow parts in the description and import one part at a time.
+- 5) Read the target screen to check, then tell the person in one or two sentences what went in and what did not.
+- Moving is a copy. A later change in the source does not change the target. When the person wants the newer content, export and import again.
+- For a few items, reading the source and writing with apply_operation is also fine.
+- These tools work the same for people and AIs on other computers. No path of this computer is given or returned. Pictures are never shrunk for size: the target stores them like any work file.
+```
+
+### 10.2 What each plugin's `aiGuide` adds
+
+Each plugin's aiGuide gets one or two sentences on its export shape and fields, and the shapes and instructions it accepts. This is the draft for the first set (section 11).
+
+| Plugin | Text to add (English) |
+| --- | --- |
+| `aic.mindmap` | export_data gives a tree with name, color, side and stickers (memo ids), and links beside it. import_data takes a tree or a list: map a field to name, place under a node id, append under the center, or replace the whole map. Stickers are kept only with options.keepStickers and after asking the person. |
+| `aic.tree` | export_data gives a tree with name and stickers (memo ids). import_data takes a tree or a list: map a field to name and place under a node id or append under the root. |
+| `aic.flowchart` | export_data gives a graph: nodes with text and kind, edges with from, to, name and style. import_data takes a graph, a list (boxes joined in order) or a tree (a flow that splits downward); map the text field and, if you can, the kind. |
+| `aic.table` | export_data gives a table with columns (key, name, type, unit) and rows; a large table gives rowsFile, a work file id. A sent selection exports only the picked rows and columns. import_data takes a table or a list: a new table, or rows added to or replacing the table given in at, with map from data columns to table columns. |
+| `aic.html-design` | import_data takes a file (a picture exported with picture) and puts it into the block given in at as an img with asset:name. A picture moved this way is fixed at that moment; use data-aic-screen when the screen should be placed as it is at save time and stay interactive. |
+| `aic.html-slides` | import_data takes a file (a picture exported with picture) and puts it on the page given in at as an img with asset:name. A picture moved this way is fixed at that moment; use data-aic-screen when the screen should be placed as it is at save time and stay interactive. |
+
+### 10.3 Claude Code skill
+
+Installing a Claude Code skill at install time was put off (install-and-cli.md). This addition goes into the core guide text and the aiGuide. Every chat app reads the MCP guide text and `describe_document`, so nothing extra is needed per chat app.
+
+## 11. Build order (proposal)
+
+1. **Core.** SDK types for `exportData` and `importData`, checking `describe().data` and putting it in `describe_document`, data files in the temporary folder and their deletion (section 3.4), making descriptions (counts and samples per shape), `export_data` (with `picture`), `import_data` (preview, real import, cutting parts, `ctx.imported`), the GUIDE paragraph (section 10.1), and the description of the shapes in the plugin guide.
+2. **First set.**
+   - Mind map and tree: export `tree`, import `tree` and `list`.
+   - Flowchart: export `graph`, import `graph`, `list` and `tree`.
+   - Table: export `table` (including rows and columns picked in a selection), import `table` and `list`.
+   - HTML design and HTML slides: import `file` pictures (by the work file rule in section 3.3).
+   - Tests: hand a mind map with 200 branches to a tree, branches picked and sent from a mind map under a node of a task tree or a tree, a 500-row table to another table with column matching, and a flowchart picture to a slide page. Check that a preview writes nothing, that a real import is undone as one revision, that when importing in parts an edge in a later part points to a node from an earlier part, that both tools work with a remote participant's key, that a picture up to 10MB goes into the database and a larger one is not shrunk and is written only into that screen's folder, that a missing work folder gives `folder_missing` with no path in a remote participant's message, and that responses hold no paths.
+3. **Second set.** Export and import for task tree, story, process log and code viewer. Handing parts from SVG picture to animation.
+4. **Third set.** Sound effects, video, PNG picture. Only what turns out to be needed after use.
+
+## 12. Open questions
+
+1. **The instruction language.** Either a small common list such as `select`, `map`, `drop`, `place` and `options`, with only `options` free per plugin, or instructions that are entirely free per plugin. A common list means less for the AI to learn per screen; free instructions let a plugin express more. Whether table filtering (rows matching a condition) is part of the common words belongs here too.
+2. **Ids on re-import.** Importing the same data, or newly exported data, again with `replace` gives the target records new ids, and stickers, memo references and task tree `link`s attached to them break. It must be decided whether the table "from data item id to the record id made" of section 6 is also used on re-import, so that the same item is treated as an update.
+3. **`data-aic-screen` and live links.** The other screens inside HTML files, decided on 2026-12-05, put in the current look of that screen at each save. This is similar in part to the link rejected this time. This draft reads it as something that is woven in only when a file is saved, and so keeps it, but rawdev needs to confirm.
+
+## 13. Decisions (rawdev 2026-12-06)
+
+These are the decisions on the first draft (items 1 to 6) and those made the same day after reading it (items 7 to 15). Where a later item differs from an earlier one, the later one applies.
+
+1. **Plugins working together is one of AIC's strongest features.** Examples: reusing the content of a mind map or a flowchart somewhere else, putting other plugins' results into HTML design or HTML slides, and using what was picked on one screen as the scope of work on another screen.
+2. **No live links.** A link that changes when its source changes is too much. When needed, the AI hands the data over again.
+3. **The core moves the data.** rawdev: "좋네. 코어가 옮기고 표준 위주로 하자." ("Good. Let the core move it, and go mainly with standards.") "Mainly with standards" was changed by items 11 and 12. Between plugins, AIC JSON shapes and the AI's instructions are used, and standard formats only for exchange with the outside of AIC.
+4. **Add a little to the AI guidance.** rawdev: "그리고 ai 스킬에 관련된 내용을 조금 보강하면 될것 같아." ("And I think it is enough to add a little about this to the AI skills.") "AI skills" is read here as the core's guide text (ai-tools.md) and each plugin's `aiGuide`. Installing a Claude Code skill at install time stays put off, as before (install-and-cli.md).
+5. **Handing over works remotely too.** rawdev: "아까 원격은 로컬 파일 막는 부분과 부딪히지 않게 해줘. 데이터 공유는 원격에서도 실행가능해야 할 것 같아." ("Make the remote part from earlier not clash with blocking local files. I think data sharing should be able to run remotely too.") The two tools never take or return a path on this PC, and remote people and remote AIs can use them (section 7, draft_participant_cursor.md section 2.3).
+6. **An internal function of AIC.** rawdev: "aic의 내부 기능으로 둬". ("Keep it as an internal function of AIC.") Whether called from this PC or remotely, everything made or carried stays only inside AIC (the work's records and work files, and this core's data folder). Remote participants never give or receive a path of this PC. Data files are only in the temporary folder. A file over 10MB that is imported is written by the core into that screen's folder in the work folder by the normal work file rule, and the path is not shown (item 15). The core never touches the file system outside AIC's data folder and the work folder's `aic-` folders.
+7. **Do not entangle two plugins. Handing over the data ends it.** rawdev: "네 설계는 2개의 플러그인이 얽혀 있는 것으로 읽혀. 난 데이터를 넘겨주고 끝날 줄 알았거든?" ("Your design reads as two plugins entangled. I thought it would end once the data was handed over.") Export and import are two separately called steps, with only a data file between them. There is no `transfer` that joins the source and the target in one call (section 2).
+8. **A pick is already fixed per AI conversation.** rawdev: "'여러 사람의 요청'을 이해못하겠어. 커서와 작업의 단위를 고려하면 넘기면 끝 아닌가?" ("I don't understand 'requests from several people'. Given the cursor and the unit of work, isn't it over once it is handed over?") The scope is the whole screen, record ids, or a selection the person sent to this AI. Whose pick it is needs no separate decision (section 3.1).
+9. **The AI knows what the data is and instructs how to put it in.** rawdev: "데이터 연결에 ai의 역할이 안보이네. ai가 데이터를 모두 볼 수 없지만, 어떤 것인지는 알아야 할것 아냐? 한 플러그인에서 나온 데이터 모두를 다른 플러그인에서 넣을 수 없잖아. json 형태로 데이터가 나오고 ai가 넣는 방법을 지시해야 하지 않겠어?" ("I don't see the AI's role in connecting data. The AI cannot see all the data, but shouldn't it know what it is? Another plugin cannot take everything that comes out of one plugin. Shouldn't the data come out as JSON and the AI instruct how to put it in?") Data comes out as a JSON shape, the core gives a description instead of the content, and the AI writes import instructions (sections 3.5 and 4).
+10. **The AI supervises.** rawdev: "aic 내부 기능이지만 ai의 감독은 필요해 보여." ("It is an internal function of AIC, but it seems to need the AI's supervision.") An import is checked with a preview first, and after the real import the AI reads the target to check and tells the person (section 5).
+11. **OPML is not needed.** rawdev: "3번으로 가면 OPML이 필요 없어 보여." ("If we go with item 3, OPML does not seem needed.") Between plugins, AIC JSON shapes are used (section 9).
+12. **No size limit; data moves by file.** rawdev: "1MB 같은 제한을 두지 않고 aic의 실행 경로를 중심으로 파일 단위로 데이터를 움직이면 사이즈 제한을 둘 필요 있는지 모르겠네." ("If data moves by file, centered on AIC's own execution path, without a limit like 1MB, I am not sure a size limit is needed.") Data moves by id inside AIC's temporary folder, and the runner's limits are handled by importing in parts (section 6).
+13. **Revise the draft in this direction.** rawdev: "맞아 그 방향으로 초안 고쳐줘". ("Right, revise the draft in that direction.")
+14. **Narrow the scope of data sharing. No database.** rawdev: "데이터 공유의 범위를 좁히자. 데이터를 주고 받는데 데이터베이스를 써야할 이유를 모르겠어." ("Let's narrow the scope of data sharing. I don't see why a database is needed to hand data back and forth.") A data file is a short-lived file kept only in a temporary folder inside AIC's data folder. It is never kept in the database, the work's storage or the work folder. It is deleted when the core starts or stops and when one day has passed since it was last used, and not right after an import. Export and import happen on the same core. Data files are not shown on any screen, and history keeps only the cause of an import and its changes (section 3.4).
+15. **Pictures are not shrunk.** Asked whether a large picture should be drawn smaller on export or the import refused, rawdev answered "파일인데 줄일 필요 있어?" ("It's a file. Why would it need shrinking?") and, after seeing the proposal, "수정해." ("Change it.") A picture is never shrunk or refused for its size. When a target imports a `file`, it is stored by the normal work file rule: up to 10MB in the database, and over 10MB the core writes it into that screen's folder in the work folder (`aic-screens/<plugin id>/<instance id>/`), with a limit of 1GB. 3D textures are the same. So "never writes to the work folder" was narrowed to "remote participants never give or receive a path of this PC, and data files live only in the temporary folder" (sections 3.3 and 7).

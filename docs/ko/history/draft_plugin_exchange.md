@@ -1,0 +1,371 @@
+# 플러그인 화면 사이에 데이터를 넘기는 설계 초안
+
+상태: 정함(2026-12-06), 구현 전. 같은 날 rawdev 가 첫 초안(코어가 두 플러그인을 한 번에 잇는 `transfer`)을 읽고 "내보내고 끝나는 두 단계와 AI 의 감독" 으로 다시 정했다. 정한 것은 13절에 있다. "제안" 이라 적은 것은 rawdev 가 아직 정하지 않은 안이고, 정할 것은 12절에 모았다. 999 와 032 와 design 문서는 정한 뒤 고친다.
+
+## 0. 요약
+
+- **목표.** 한 화면의 데이터를 같은 작업의 다른 화면에서 쓴다. 데이터는 AIC 안에서 파일로 움직이고, AI 는 데이터 전체를 읽지 않고도 그것이 무엇인지 알고 넣는 방법을 지시한다.
+- **두 단계로 나눈다.** 내보내기와 들이기는 서로 모르는 두 번의 호출이고, 둘 사이에 있는 것은 데이터 파일 하나뿐이다.
+  - 원본 플러그인은 데이터를 내보내고 끝난다. 그 데이터가 어디로 가는지 모른다.
+  - 대상 플러그인은 데이터 파일과 AI 의 지시로 들인다. 원본 플러그인을 몰라도 된다.
+- **흐름.** AI 가 `export_data` 로 내보낸다. 코어가 데이터 id 와 설명을 준다. AI 가 설명을 읽고 들이기 지시(JSON)를 쓴다. `import_data` 를 미리보기로 불러 무엇이 생기고 바뀌고 빠지는지 본다. 실제로 들인다. 대상을 읽어 확인하고 사람에게 말한다.
+- **데이터의 모양.** 플러그인은 AIC 의 JSON 모양 다섯 가지(나무, 표, 그래프, 목록, 파일) 가운데 하나로 내보내고, 그 안의 칸은 플러그인이 정한다. 플러그인 사이에는 표준 형식(Markdown, CSV, OPML 등)을 쓰지 않는다.
+- **크기 한도를 두지 않는다.** 데이터는 AIC 의 임시 폴더 안에서 파일로 움직이고 AI 는 id 와 설명만 다룬다. 실제 한도는 플러그인 실행기의 메모리와 시간뿐이고, 큰 데이터는 나눠 들인다(6절).
+- **잠깐 쓰고 버리는 파일이다.** 데이터 파일은 AIC 의 data 폴더 안의 임시 폴더(`<AIC data 폴더>/exchange/`)에만 있다. DB, 작업의 저장소, 작업 폴더에는 두지 않는다. 코어를 켜거나 끌 때, 그리고 마지막으로 쓴 뒤 하루가 지나면 지운다. 화면에 보이지 않고 history 에도 들지 않는다(3.4절, rawdev 2026-12-06).
+- **AIC 의 내부 기능이다.** 이 PC 의 경로를 받거나 돌려주지 않으므로 원격 참여자도 두 도구를 쓴다(7절). 데이터 파일은 임시 폴더에만 있다. 들인 그림이 10MB 를 넘으면 코어가 보통의 작업 파일 규칙대로 작업 폴더의 그 화면 폴더에 쓰지만, 그 경로는 누구에게도 보이지 않는다.
+- **그림은 줄이거나 거절하지 않는다.** 그림도 파일이므로 크기 때문에 작게 그리거나 들이기를 거절하지 않는다. 대상은 보통의 작업 파일 규칙(10MB 까지 DB, 넘으면 작업 폴더, 한도 1GB)대로 저장한다(3.3절, rawdev 2026-12-06).
+- **그대로 두는 것.**
+  - 플러그인은 보여 주고 공유하며, 만드는 일은 AI 가 한다(rawdev 2026-11-25, 2026-12-05). 내보내기는 공유이고, 무엇을 어디에 어떻게 넣을지는 AI 가 정한다.
+  - 플러그인끼리 직접 주고받지 않는다(rawdev 2026-12-04, table.md). 플러그인은 다른 인스턴스의 record 를 읽지 못한다.
+  - 들인 내용은 보통의 조작과 같이 검사(`validate`), 변경 기록, 커서를 거친다.
+  - 원본이 바뀌면 따라 바뀌는 "살아 있는 연결" 은 하지 않는다. 필요하면 AI 가 다시 내보내고 들인다.
+
+## 1. 지금
+
+1. **구조는 AI 가 옮긴다.** AI 가 한 화면을 `read_concept` 나 `read_content` 로 읽고, 다른 화면에서 `apply_operation` 으로 다시 만든다. 작은 것은 이것으로 충분하다. 가지 200개짜리 마인드맵이나 500행 표에서는 느리고, AI 의 입력과 출력을 많이 쓰고, 옮기는 동안 틀릴 수 있다.
+2. **그림, 소리, 영상은 작업 파일로 옮긴다.** record 가 파일 id(`file-3`)를 가리키면 다른 화면도 같은 id 를 가리킬 수 있다. 예를 들어 표 화면의 `source.set` 은 다른 화면이 작업에 넣은 CSV 파일의 id 를 받는다(table.md 3.3절, rawdev 2026-12-04).
+3. **고른 것은 글로 간다.** 사람이 화면에서 골라 보낸 선택은 그 플러그인의 `describeSelection` 이 쓴 글로 AI 에게 간다(032 30절). 그 글을 다른 화면의 범위로 쓰는 것은 AI 의 일이다.
+4. **이미 있는 연결.** HTML 디자인과 HTML 슬라이드는 `data-aic-screen` 표시로 같은 작업의 다른 화면을 저장한 HTML 파일 안에 넣는다. 파일을 저장할 때 코어가 그 화면의 같은 기준 상태를 엮는다(032 30절 15번, html-design.md 17절, html-slides.md 22절, rawdev 2026-12-05).
+5. **기다리던 요청.** 애니메이션은 SVG 그림 화면의 그림을 들이는 코어 계약을 요청해 두었고(animation.md 10절 2번), HTML 디자인은 지난 결과물 들이기(`page.adopt`)를 후속으로 두었다(html-design.md 1절).
+
+빠진 것은 구조를 가진 데이터를 넘기는 방법이다.
+
+## 2. 두 단계
+
+```text
+원본 화면 --export_data--> 데이터 파일(data-4) + 설명
+                                 |
+                       AI 가 설명을 읽고 지시를 쓴다
+                                 |
+대상 화면 <--import_data(data-4, 지시, preview)-- 미리보기 확인
+대상 화면 <--import_data(data-4, 지시)-- revision 하나
+                                 |
+                       AI 가 대상을 읽어 확인하고 사람에게 말한다
+```
+
+1. **내보내기는 읽기다.** 커서가 필요 없고 원본 화면에 아무것도 적지 않는다(3절).
+2. **AI 가 지시한다.** 한 플러그인에서 나온 데이터를 다른 플러그인이 모두 받을 수는 없다. 어느 부분을, 어느 칸을 어느 칸으로, 무엇을 버리고, 어디에 넣을지는 AI 가 설명을 보고 정한다(4절).
+3. **들이기는 보통의 쓰기다.** 미리보기로 먼저 보고, 실제 들이기는 `apply_operation` 처럼 커서를 쥐고 검사와 변경 기록을 거치며 `restore` 로 되돌릴 수 있다(5절).
+4. **둘은 따로 부른다.** 한 데이터를 두 화면에 들일 수도 있고, 내보내기만 하고 들이지 않을 수도 있다. 원본과 대상을 한 번에 잇는 도구는 두지 않는다.
+
+## 3. 내보내기(`export_data`)
+
+### 3.1 도구(제안)
+
+```json
+{
+  "document": "d1",
+  "instance": "p2",
+  "scope": { "selection": "sel12" },
+  "doing": "Exporting the picked branches"
+}
+```
+
+- `scope` 는 셋 가운데 하나이거나 없다.
+  - 없으면 화면 전체.
+  - `{ "records": ["n3", "n4"] }`: AI 가 `read_concept` 로 읽고 고른 id. 코어가 그 인스턴스의 record 인지 확인한다.
+  - `{ "selection": "sel12" }`: 사람이 이 AI 에게 보낸 선택(`shareSelection`, `read_selection`). 선택은 이미 보낸 사람과 받는 AI 대화가 정해진 것이므로 "누구의 고른 것인가" 를 따로 정하지 않는다. 코어는 선택의 `records` 와 `payload` 를 그대로 플러그인에 넘긴다. record 로 나타나지 않는 고른 것(표의 셀, HTML 요소, 스토리의 문단)은 `payload` 로 플러그인이 읽는다.
+- `picture: { format: "svg" | "png", size?, view? }` 를 주면 플러그인의 내보내기 함수 대신 지금의 `renderOutput` 과 PNG 그리기로 그림을 만들어 `file` 모양으로 내보낸다(3.3절). 그림을 내는 화면이면 모두 된다.
+- 내보내기는 읽기이므로 커서가 필요 없고, 편집 인스턴스가 아닌 화면에서도 된다.
+- **어느 상태를 내보내나.** 사람 화면과 같은 상태, 곧 AI 의 상태에 다른 참여자의 아직 공통에 들지 않은 변경을 얹은 상태다. 선택을 설명할 때(`describeSelection`)와 같은 규칙이다(032 30절 3번). 사람이 방금 만든 가지를 고르고 보냈는데 내보낸 데이터에 없으면 안 되기 때문이다. 얹은 변경이 있으면 설명에 그 revision 들을 적는다.
+
+### 3.2 플러그인 함수(제안)
+
+`exportData(state, { scope })` 를 선택 함수로 더한다(plugin-system.md 5절). 돌려주는 것은 3.3절의 모양 가운데 하나이고, 칸의 뜻과 데이터에 담지 않은 것을 함께 적는다.
+
+```json
+{
+  "shape": "tree",
+  "fields": { "name": "Branch name", "color": "Branch color: red, orange, yellow, green, teal, blue, purple, gray, or none", "stickers": "Memo ids attached as stickers" },
+  "roots": [ { "id": "n1", "name": "Launch", "children": [ { "id": "n2", "name": "Risks", "color": "red", "children": [] } ] } ],
+  "notIncluded": [ { "what": "playback sequences", "count": 2 }, { "what": "recordings", "count": 1 } ]
+}
+```
+
+- `fields` 는 이 데이터의 항목이 가진 칸과 그 뜻이다. 대상 플러그인과 AI 가 이것을 보고 칸을 맞춘다.
+- `notIncluded` 는 원본에 있었지만 데이터에 담지 않은 것이다. 항목은 `{ what, count?, note? }` 이고 `what` 은 사람이 알아볼 영어 낱말이다.
+- 거절은 지금처럼 `{ error, summary }` 다(예: 빈 화면, 지워진 record 만 고른 선택).
+- 선택 함수를 더하는 것은 호환되는 변경이므로 계약 버전 `0.1` 은 그대로 둔다(plugin-system.md 12절).
+
+### 3.3 AIC 의 JSON 모양(제안)
+
+모든 데이터는 `{ shape, fields, notIncluded, ... }` 를 지니고, 몸통은 모양마다 다르다. 항목마다 `id` 를 두고 플러그인의 칸은 항목의 칸으로 그대로 둔다. 코어는 모양과 `id` 와 `children`, `from`, `to` 같은 뼈대만 보고 칸의 뜻은 읽지 않는다.
+
+| 모양 | 몸통 | 쓰는 화면 |
+| --- | --- | --- |
+| `tree` | `roots: [{ id, ...칸, children: [...] }]` | 마인드맵, 트리, 계획 |
+| `table` | `columns: [{ key, name, type, unit? }]`, `rows: [[...]]`, 또는 큰 표면 `rowsFile`(작업 파일 id) | 표 |
+| `graph` | `nodes: [{ id, ...칸 }]`, `edges: [{ id, from, to, ...칸 }]` | 순서도 |
+| `list` | `items: [{ id, ...칸 }]` | 스토리의 장면과 문단, 과정 기록, 코드 조각, SVG 그림과 애니메이션의 부품, 효과음, 영상의 자막 |
+| `file` | `files: [{ key, mediaType, bytes, name, width?, height?, file? }]` | 그림(코어가 만든 것), 이미 있는 작업 파일(WAV, 영상 원본, PNG 원본) |
+
+- 마인드맵의 잇는 선처럼 나무에 담기지 않는 것은 플러그인이 나무 옆에 칸을 더해 담는다(예: `links: [{ from, to, label }]`). 그 칸도 `fields` 에 뜻을 적는다.
+- `file` 의 항목에 `file` 이 있으면 이미 있는 작업 파일을 id 로 가리키는 것이고 바이트를 복사하지 않는다. 없으면 코어가 만든 그림이고, 그 그림도 데이터 파일과 함께 임시 폴더에 있는 임시 파일이다.
+- 그림은 크기 때문에 줄이거나 거절하지 않는다. 파일이기 때문이다(rawdev 2026-12-06). 대상 화면이 `file` 을 들이면 그 그림은 보통의 작업 파일 규칙대로 저장된다. 10MB 까지는 DB 에 들고, 10MB 를 넘으면 코어가 작업 폴더 안 그 화면의 폴더(`aic-screens/<플러그인 id>/<인스턴스 id>/`)에 쓴다. 한도는 1GB 다(work-folder.md 2절 14번, 12절 33번). 3D 텍스처 같은 다른 파일도 같다.
+- 표의 `rowsFile` 도 복사하지 않고 작업 파일 id 를 가리킨다. 지금 표 화면이 큰 데이터를 다루는 방법(`source`)과 같다.
+
+### 3.4 데이터 파일(제안)
+
+데이터 파일은 한쪽에서 다른 쪽으로 건네는 동안만 있는 임시 파일이다. 데이터를 주고받는 데 데이터베이스를 쓸 까닭이 없기 때문이다(rawdev 2026-12-06).
+
+1. **두는 곳.** 코어가 내보낸 JSON 을 AIC 의 data 폴더 안의 임시 폴더(예: `<AIC data 폴더>/exchange/`)에 파일로 둔다. `picture` 로 만든 그림도 같은 곳의 임시 파일이다. DB, 작업의 저장소, 작업 폴더에는 두지 않는다.
+2. **id.** 이 코어 안의 차례 번호로 `data-4` 처럼 쓴다. 파일에는 만든 작업, 만든 참여자, 원본 인스턴스, 그때의 revision, 범위, 모양을 함께 적는다.
+3. **지우는 때.** 코어를 켤 때와 끌 때 폴더를 비운다. 그 사이에는 마지막으로 내보내거나 들인 뒤 하루가 지난 파일을 지운다. 들인 바로 뒤에는 지우지 않는다. AI 가 한 데이터를 여러 화면에 들이거나 나눠 들일 수 있기 때문이다.
+4. **같은 코어에서만 쓴다.** AI 는 자기가 붙은 코어에서 `export_data` 와 `import_data` 를 모두 부르므로, 한 데이터 파일은 만든 코어에서만 쓰인다. 같은 서버 DB 저장소를 쓰는 다른 코어는 이 파일이 필요 없다.
+5. **보이지 않고 남지 않는다.** 데이터 파일은 어느 화면에도 보이지 않고 history 에도 들지 않는다. history 에는 들이기가 있었다는 것(원인)과 그로 생긴 변경만 남는다(5.4절 3번). 지운 뒤에 그 데이터 id 로 들이려 하면 `data_not_found` 로 거절하고, AI 는 다시 내보낸다.
+
+### 3.5 설명
+
+`export_data` 는 데이터의 내용이 아니라 설명을 돌려준다. 코어가 모양을 알기 때문에 숫자와 표본은 코어가 만들고, 칸의 뜻은 플러그인의 `fields` 를 옮긴다.
+
+```json
+{
+  "data": "data-4",
+  "from": { "instance": "p2", "plugin": "aic.mindmap", "revision": "h120", "scope": { "selection": "sel12" } },
+  "shape": "tree",
+  "counts": { "items": 214, "roots": 1, "depth": 5, "byDepth": [1, 6, 31, 98, 78] },
+  "fields": { "name": "Branch name", "color": "Branch color ...", "stickers": "Memo ids attached as stickers" },
+  "samples": [ { "id": "n1", "name": "Launch" }, { "id": "n2", "name": "Risks", "color": "red", "stickers": ["memo3"] } ],
+  "notIncluded": [ { "what": "playback sequences", "count": 2 } ],
+  "parts": { "suggested": 1 },
+  "note": "Included changes by other participants not yet merged: h121"
+}
+```
+
+- `counts` 는 모양마다 다르다. 나무는 항목 수, 깊이, 깊이마다의 수, 표는 행과 열의 수, 그래프는 노드와 선의 수, 목록은 항목 수, 파일은 파일 수와 바이트다.
+- `samples` 는 앞의 몇 항목이다(제안: 다섯, 긴 글은 200자에서 자른다). 나무는 위쪽 두 층을 먼저 보인다.
+- `parts` 는 한 번에 들이기에 큰 데이터를 몇으로 나누기를 권하는지다(6절).
+- AI 가 내용을 더 보아야 하면 원본 화면을 지금처럼 `read_concept` 로 읽는다. 데이터 파일 전체를 돌려주는 도구는 두지 않는다.
+
+## 4. AI 의 일: 들이기 지시
+
+AI 는 설명과 대상 화면의 들이기 안내(8절의 `imports`)를 보고 지시를 JSON 으로 쓴다. 지시의 칸은 아래를 권하고(제안), 대상 플러그인이 받는 칸과 뜻을 `describe()` 에 밝힌다.
+
+| 칸 | 뜻 | 예 |
+| --- | --- | --- |
+| `select` | 데이터의 어느 부분인가 | `{ "subtree": "n2" }`, `{ "rows": [0, 499] }`, `{ "items": ["it3", "it4"] }`, `{ "depth": 2 }` |
+| `map` | 데이터의 칸을 대상의 칸으로 | `{ "name": "title", "note": "method" }` |
+| `drop` | 버릴 칸 | `["color", "side"]` |
+| `place` | 어디에 넣나 | `{ "mode": "append" }`, `{ "mode": "replace", "at": "tb2" }`, `{ "mode": "under", "at": "t3" }` |
+| `options` | 대상 플러그인만의 선택 | `{ "keepStickers": true }`, `{ "pagePerItem": true }` |
+
+예: 사람이 마인드맵에서 "위험" 가지를 골라 보내고 "이걸 계획의 출시 준비 아래에 넣어 줘" 라고 했을 때.
+
+```json
+{
+  "select": { "subtree": "n2" },
+  "map": { "name": "title" },
+  "drop": ["color", "stickers"],
+  "place": { "mode": "under", "at": "t3" }
+}
+```
+
+지시의 말을 모든 플러그인이 함께 쓰는 작은 목록으로 둘지, 플러그인마다 자유롭게 둘지는 12절 1번에서 정한다.
+
+## 5. 들이기(`import_data`)
+
+### 5.1 도구(제안)
+
+```json
+{
+  "document": "d1",
+  "instance": "p5",
+  "data": "data-4",
+  "instructions": { "select": { "subtree": "n2" }, "map": { "name": "title" }, "place": { "mode": "under", "at": "t3" } },
+  "preview": true,
+  "base_revision": "h121",
+  "request_id": "r-32",
+  "human_words": "put the risks under launch preparation in the plan"
+}
+```
+
+- `preview: true` 면 쓰지 않고 결과만 돌려준다. 빼면 실제로 들인다.
+- 쓰기 도구의 공통 칸(`request_id`, `base_revision`, `doing`, `done`, `tip`)과 원인 칸(`human_words`, `selection`)은 `apply_operation` 과 같다(ai-tools.md 1절).
+
+### 5.2 플러그인 함수(제안)
+
+`importData(state, { data, instructions }, ctx)` 를 선택 함수로 더한다.
+
+- `data` 는 데이터 파일의 JSON 이다. 나눠 들일 때는 코어가 `select` 의 부분만 잘라 준다(6절).
+- `instructions` 는 AI 의 지시 그대로다. 플러그인이 지시를 검사하고, 모르는 칸이나 맞지 않는 값은 받는 칸의 목록과 함께 `INVALID_INPUT` 으로 거절한다. 보기 조건을 다루는 방식과 같다(plugin-system.md 8절).
+- 돌려주는 것은 `plan` 과 같은 `{ changes, summary }` 에 `dropped`(버린 것, `{ what, count?, note? }`)를 더한 것이다. 새 record 는 `plan` 처럼 임시 이름과 `prefix` 로 만들고 코어가 id 를 정한다.
+- 대상 플러그인은 원본 플러그인을 모른다. 모양과 `fields` 와 지시만 본다.
+
+### 5.3 미리보기
+
+1. 코어는 실제 들이기와 같은 차례로 `importData` 를 부르고 `validate` 까지 돌린 뒤 저장하지 않는다.
+2. 돌려주는 것: 만들고 바꾸고 지울 record 의 종류마다의 수, 새로 생길 것의 앞 몇 개의 이름, `dropped`, `validate` 의 알림과 오류, 지금 대상 화면에서 바뀌는 곳(예: `replace` 로 사라질 표의 행 수).
+3. 미리보기는 커서를 쥐지 않는다. 쓰지 않기 때문이다.
+4. AI 는 미리보기가 사람의 뜻과 맞는지 보고, 사람이 만든 것을 지우거나 바꾸게 되면 먼저 묻는다.
+
+### 5.4 실제 들이기
+
+1. `apply_operation` 과 같은 쓰기다. 기준까지 다른 참여자의 변경을 합치고, 커서를 쥐며(cursor.md 4절), 대상은 편집 인스턴스여야 한다(아니면 `not_editing_instance`, AI 는 먼저 `propose_switch` 로 옮긴다).
+2. 받은 변경은 대상 플러그인의 `validate`, 참조 색인, 변경 기록을 지나 revision 하나로 저장된다. 그 revision 하나로 되돌릴 수 있다(`restore`, 사람의 Ctrl+Z).
+3. revision 의 원인(`cause`)에 `importData: { data, from: { instance, plugin, revision }, instructions }` 를 적는다. 데이터 파일은 곧 지워지므로 history 에 남는 것은 이 원인과 바뀐 record 뿐이다. `tool` 칸은 지금처럼 AI 의 대화창 이름이다.
+4. 응답: 새 revision(다음 요청의 기준), 요약, `dropped`, 새로 생긴 record(`read_changes` 의 `New records` 와 같은 모양).
+5. 들인 뒤 AI 는 대상을 `read_concept` 나 화면의 aiGuide 가 권하는 방법으로 읽어 확인하고, 무엇을 넣었고 무엇이 빠졌는지 사람에게 한두 문장으로 말한다.
+
+### 5.5 거절(제안)
+
+| reason | 코드 | 때 |
+| --- | --- | --- |
+| `export_unsupported` | `UNSUPPORTED_CAPABILITY` | 원본에 `exportData` 가 없고 `picture` 도 주지 않았다 |
+| `import_unsupported` | `UNSUPPORTED_CAPABILITY` | 대상에 `importData` 가 없다 |
+| `data_not_found` | `TARGET_NOT_FOUND` | 데이터 id 가 이 작업의 것이 아니거나 이미 지워졌다(코어를 다시 켰거나 하루가 지났다). AI 는 다시 내보낸다 |
+| `shape_not_accepted` | `UNSUPPORTED_CAPABILITY` | 대상이 그 모양을 받지 않는다. `details` 에 받는 모양을 싣는다 |
+| `instructions_invalid` | `INVALID_INPUT` | 플러그인이 지시를 거절했다. 플러그인의 글과 받는 칸을 싣는다 |
+| `part_too_large` | `RESOURCE_LIMIT` | 고른 부분이 실행기의 한도를 넘었다. 나눌 수를 함께 알린다(6절) |
+| `not_editing_instance` | `INVALID_STATE` | 대상이 편집 인스턴스가 아니다(실제 들이기만) |
+| `folder_missing` | `INVALID_STATE` | 10MB 를 넘는 파일을 들이는데 정한 작업 폴더가 이 PC 에 없다(실제 들이기만). 원격 참여자에게는 폴더 경로를 뺀 글로 답한다(draft_participant_cursor.md 2.3절) |
+| `folder_unavailable` | `UNSUPPORTED_CAPABILITY` | 10MB 를 넘는 파일을 들이는데 이 코어에 작업 폴더 기능이 없다(실제 들이기만) |
+| (커서) | `INVALID_STATE` | `apply_operation` 과 같은 `cursor_with_other_ai`, `cursor_with_person` 등(cursor.md 5절) |
+| (플러그인의 거절) | 플러그인이 낸 코드 | `exportData` 나 `importData` 가 거절했다. 032 30절 15번처럼 어느 화면인지 붙인다 |
+
+데이터는 만든 작업 안에서만 들인다(제안). 작업마다 저장소가 다를 수 있기 때문이다(032 2절).
+
+## 6. 크기와 나눠 들이기
+
+1. **1MB 같은 한도를 두지 않는다.** 데이터는 AIC 의 임시 폴더 안에서 파일로 움직이고, AI 는 id 와 설명만 다룬다. AI 의 입력과 출력이 데이터 크기를 따라 늘지 않는다.
+2. **실제 한도는 플러그인 실행기다.** `exportData` 와 `importData` 는 지금의 격리 실행기 안에서 돈다. 한 번의 호출은 2초, 64MB, 돌려주는 값 8MB 이고, 요청 하나의 조작 처리는 10초다(plugin-system.md 4절). 이것은 구현의 문제이고 사람에게 보이는 한도가 아니다.
+3. **나눠 들이는 방법(제안).** AI 가 지시의 `select` 로 부분을 나눠 여러 번 들인다.
+   - 코어는 내보낼 때 데이터 파일의 바이트와 항목 수로 권하는 나눔(`parts.suggested`)과 나누는 단위(나무는 위쪽 가지, 표는 행 구간, 그래프는 노드 묶음, 목록은 항목 구간)를 설명에 적는다.
+   - 들일 때 코어는 데이터 파일에서 `select` 의 부분만 잘라 `importData` 에 넘긴다. 플러그인은 전체를 받지 않는다.
+   - 부분마다 revision 하나다. 사람과 AI 가 부분마다 확인하고 되돌릴 수 있다.
+   - 한 부분이 그래도 크면 `part_too_large` 로 거절하고 더 잘게 나누라고 알린다.
+   - 그래프처럼 뒤 부분이 앞 부분의 항목을 가리키면, 코어가 데이터 id 와 대상 인스턴스마다 "데이터 항목 id 에서 만든 record id 로" 의 표를 들인 revision 의 원인에 남기고 다음 `importData` 에 `ctx.imported` 로 넘긴다. 그래서 선이 앞에서 만든 노드를 가리킬 수 있다.
+4. 코어가 저절로 잘라 여러 번 부르는 방법도 있지만, AI 가 부분마다 미리보기를 보고 감독할 수 있도록 AI 가 나누는 쪽을 제안한다.
+
+## 7. 원격 참여자와 이 PC 에서만 하는 일
+
+원격 참여자는 코어를 켠 PC 의 경로, 폴더, 저장소, 플러그인 설치에 닿는 도구와 화면을 쓰지 못한다(draft_participant_cursor.md 2.3절, `local_only`). 막힌 MCP 도구는 `add_file`, `set_work_folder`, 그리고 `save_output` 의 `to_folder` 다. 데이터를 넘기는 일은 데이터 공유라서 원격에서도 되어야 하고, 이 규칙과 부딪히지 않아야 한다(rawdev 2026-12-06). 그래서 AIC 의 내부 기능으로 둔다(rawdev 2026-12-06).
+
+1. **원격 사람과 원격 AI 도 쓴다.** `export_data` 와 `import_data` 는 `local_only` 목록에 넣지 않는다. 코어 안에서 화면의 데이터를 파일로 두고 다른 화면에 넘길 뿐이고, 이 PC 의 경로를 받지도 돌려주지도 않는다.
+2. **AIC 안에서만 일한다.** 데이터 파일은 AIC 의 data 폴더 안의 임시 폴더에만 있고(3.4절), 들인 결과는 작업의 record 와 작업 파일이다. 이 PC 에서 부르든 원격에서 부르든 같다. 원격 참여자는 이 PC 의 경로를 주지도 받지도 않는다. 들인 파일이 10MB 를 넘으면 코어가 보통의 작업 파일 규칙대로 자기 작업 폴더의 그 화면 폴더에 쓴다(3.3절). 경로는 코어가 정하고 부른 쪽이 주지도 보지도 않으므로 원격에서 불러도 된다. 코어는 AIC 의 data 폴더와 작업 폴더의 `aic-` 폴더 밖의 파일 시스템에 닿지 않는다.
+3. **그림은 코어가 만든다.** `picture` 로 내보낸 그림은 코어가 `renderOutput` 으로 만들어 임시 폴더에 둔다. `add_file`, `save_output` 의 `to_folder`, 화면 폴더의 `full_path` 에 기대지 않는다. 그래서 내보내기와 10MB 까지의 들이기는 작업 폴더가 없는 코어와 작업에서도 같게 돈다. 10MB 를 넘는 파일을 들일 때는 다른 큰 작업 파일과 같은 거절을 쓴다. 정한 작업 폴더가 이 PC 에 없으면 `folder_missing`, 폴더 기능이 없는 코어면 `folder_unavailable` 이다(5.5절, work-folder.md 15절 8번).
+4. **이미 있는 작업 파일은 id 로만 가리킨다.** 작업 폴더에 있는 큰 작업 파일(WAV, 영상 원본, 큰 CSV)은 데이터에 id 로만 들고 바이트를 읽거나 복사하지 않는다. 대상 화면도 그 id 를 가리킨다.
+5. **답에 이 PC 의 경로를 싣지 않는다.** 설명, 미리보기, 응답, 거절의 글에는 인스턴스 id, record id, 데이터 id, 파일 id, 파일 이름만 적는다. 폴더 경로, 화면 폴더의 경로, data 폴더의 경로, 저장소의 접속 정보는 이 PC 의 참여자에게도 싣지 않는다. 같은 응답이 원격에도 가기 때문이다.
+
+## 8. 플러그인 쪽 계약과 지금 플러그인의 목록
+
+### 8.1 `describe()` 의 `data`(제안)
+
+```json
+{
+  "data": {
+    "exports": { "shape": "tree", "summary": "Branches as a tree", "fields": { "name": "Branch name", "color": "...", "stickers": "..." } },
+    "imports": [
+      { "shape": "tree", "summary": "Each item becomes a node", "instructions": { "select": "subtree, depth", "map": "target fields: name, color, stickers", "place": "append, under a node id, replace the whole map", "options": "keepStickers" }, "example": { "select": { "subtree": "n2" }, "place": { "mode": "under", "at": "n7" } } },
+      { "shape": "list", "summary": "Each item becomes a child node", "instructions": { "map": "the item field to use as the name" } }
+    ]
+  }
+}
+```
+
+코어는 이것을 `describe_document` 에 작업의 모든 활성 화면에 대해 싣는다. AI 가 어느 화면에서 어느 화면으로 넘길 수 있는지 한 번에 보게 하려는 것이다.
+
+### 8.2 지금 플러그인의 목록(제안)
+
+각 플러그인의 `describe()` 와 `aiGuide`(지금 코드에서 읽음, 2026-12-06)와 docs/ko/plugins 의 문서를 읽고 정했다. 모든 그림 화면은 이 밖에 `picture` 로 `file` 모양을 낼 수 있다(3.1절).
+
+| 플러그인 | 내보내는 모양과 칸 | 받는 것 | 담지 않는 것 |
+| --- | --- | --- | --- |
+| `aic.mindmap` | `tree`: `name`, `color`, `side`(가운데 바로 아래만), `stickers`(메모 id). 옆 칸 `links`(`from`, `to`, `label`) | `tree`, `list`(항목마다 가지) | 재생 순서, 녹화 |
+| `aic.tree` | `tree`: `name`, `stickers`(메모 id) | `tree`, `list` | 재생 순서, 녹화 |
+| `aic.plan` | `tree`: `title`, `aim`, `conditions`, `method`, `status`, `questions`(질문과 대안), `results`. 옆 칸 `deps`(`from`, `to`, `note`) | `tree`, `list`(가지로, `map` 으로 `title`, `aim`, `method` 를 맞춘다) | 다른 화면의 대상(`link`), 재생 순서, 녹화 |
+| `aic.flowchart` | `graph`: 노드 `text`, `kind`(start, end, process, decision, io 등), 선 `from`, `to`, `name`, `style`(dotted, thick). 옆 칸 `direction` | `graph`, `list`(차례대로 이은 상자), `tree`(위에서 아래로 갈라지는 흐름) | 재생 순서, 녹화 |
+| `aic.table` | `table`: 열 `key`, `name`, `type`, `unit`, 행. 큰 표는 `rowsFile`. 선택으로 고른 행과 열만 | `table`(새 표, 또는 `at` 의 표에 행 더하기와 바꾸기, 열 맞추기), `list`(항목마다 행) | 차트 정의, 보이는 부분의 설명 |
+| `aic.html-design` | 나중(`list`: 블록의 글) | `file`(그림을 `at` 의 블록에, 3.3절) | |
+| `aic.html-slides` | 나중(`list`: 페이지의 글) | `file`(그림을 `at` 의 페이지에), `list`(항목마다 페이지, 나중) | |
+| `aic.svg` | `list`: 부품 `kind`, 도형 값, `fill`, `stroke`, `name`, 묶음 | 없음(바깥 SVG 를 들이지 않는다, svg.md 1절) | 조각 읽기, node |
+| `aic.animation` | `list`: 부품과 키프레임 | `list`(SVG 그림의 부품, 부품 조작의 입력이 같다. animation.md 3절, 10절 2번) | 표시(이름 붙은 순간) |
+| `aic.png` | `file`(그림), `list`: 조각과 영역의 이름 | 나중(`file` 그림을 새 그림판으로, 지금 조작으로 되는지 확인 필요) | 지운 곳과 되살린 곳의 기록 |
+| `aic.sfx` | `list`: 효과음 `name`, `gain`, 층(`wave`, `length`, `pitch`, `volume` 등), `wav`(작업 파일 id) | 나중(`list` 로 효과음 더하기) | 이름 붙은 시간 |
+| `aic.video` | `list`: 자막과 글자 클립의 `start`, `end`, `text`, 표시 | 나중(`list` 를 `captions.add` 로, 자막 칸의 모양은 확인 필요) | 클립, 효과, 키프레임 |
+| `aic.story` | `list`: 장면 `name`, `time`, `lines`, 본문 문단, 그리고 사실(`kind` 로 가른다). 선택으로 고른 문단만 | 나중(`list` 로 장면이나 줄 더하기) | 스티커, 세계선과 달력, 관계 |
+| `aic.process-log` | `list`: 메모마다 정한 것, 까닭, 코드, 보낸 표시 | 없음 | |
+| `aic.code-viewer` | `list`: 조각 `name`, `language`, `text`(원문 그대로) | `list`(항목마다 조각 하나, 원문 그대로) | |
+
+- 스티커는 내용이 코어 메모이고 플러그인은 그 글을 읽지 못한다. 그래서 메모 id 로 내보내고, 같은 작업의 마인드맵과 트리는 같은 메모 id 를 받아 다시 붙일 수 있다(`options.keepStickers`). 스티커를 붙이기 전에 사람에게 묻는 지금 규칙은 그대로다.
+- 플러그인의 칸 이름과 뜻은 구현할 때 각 플러그인 세션이 `fields` 로 밝힌다. 위 표는 지금 문서에서 읽은 것이다.
+
+## 9. AIC 밖과의 표준 형식
+
+이 설계는 플러그인 사이의 일이다. AIC 밖의 도구와 주고받는 표준 형식은 이 설계와 따로이고, 이미 가진 플러그인이 그대로 쓴다. 순서도의 Mermaid 읽고 쓰기, 표의 CSV 들이기와 저장, 그림 화면의 SVG 와 PNG 저장이 그것이다. 플러그인 사이에서는 표준 형식으로 바꾸지 않고 AIC 의 JSON 모양과 AI 의 지시로 넘긴다. 그래서 첫 초안의 OPML 과 Markdown 목록은 뺀다.
+
+- 첫 초안의 `aic.parts-1` 은 따로 두지 않는다. SVG 그림의 `list` 를 애니메이션이 받으면 된다.
+- 첫 초안의 `srt` 도 플러그인 사이에는 필요 없다. 영상의 `list` 로 넘긴다. 바깥의 자막 파일을 읽고 쓰는 일은 필요하면 영상 플러그인이 따로 정한다.
+
+## 10. AI 안내(제안)
+
+### 10.1 코어 안내문(GUIDE)에 더할 단락
+
+ai-tools.md 3절의 단락 표에 "Moving data between screens" 를 "Instances and switching" 뒤에 더한다. 안내문은 영어이므로 더할 글도 영어로 적는다.
+
+```text
+Moving data between screens
+- To use data of one screen in another screen of this work (a mind map in a task tree, a table in another table, a picture on a slide, branches the person picked under a node), do it in steps. describe_document lists what each screen exports and what it imports.
+- 1) export_data with the source screen and a scope: the whole screen, record ids, or a selection the person sent you. It returns a data id and a description (shape, counts, fields and their meaning, samples, what was not included), not the content. Use picture to export a picture of the screen.
+- 2) Read the description and the target screen's imports, and write instructions: which part (select), which field goes where (map), what to drop, where to put it (place: append, replace, or under a record) and options.
+- 3) import_data with preview first. Check what would be created, changed and dropped. Ask the person before you replace or remove what they made.
+- 4) import_data without preview. It is a normal write: it takes the cursor and can be undone with restore. For large data, follow parts in the description and import one part at a time.
+- 5) Read the target screen to check, then tell the person in one or two sentences what went in and what did not.
+- Moving is a copy. A later change in the source does not change the target. When the person wants the newer content, export and import again.
+- For a few items, reading the source and writing with apply_operation is also fine.
+- These tools work the same for people and AIs on other computers. No path of this computer is given or returned. Pictures are never shrunk for size: the target stores them like any work file.
+```
+
+### 10.2 플러그인마다 `aiGuide` 에 더할 것
+
+각 플러그인의 aiGuide 에 내보내는 모양과 칸, 받는 모양과 지시를 한두 문장으로 더한다. 첫 묶음(11절)의 초안이다.
+
+| 플러그인 | 더할 글(영어) |
+| --- | --- |
+| `aic.mindmap` | export_data gives a tree with name, color, side and stickers (memo ids), and links beside it. import_data takes a tree or a list: map a field to name, place under a node id, append under the center, or replace the whole map. Stickers are kept only with options.keepStickers and after asking the person. |
+| `aic.tree` | export_data gives a tree with name and stickers (memo ids). import_data takes a tree or a list: map a field to name and place under a node id or append under the root. |
+| `aic.flowchart` | export_data gives a graph: nodes with text and kind, edges with from, to, name and style. import_data takes a graph, a list (boxes joined in order) or a tree (a flow that splits downward); map the text field and, if you can, the kind. |
+| `aic.table` | export_data gives a table with columns (key, name, type, unit) and rows; a large table gives rowsFile, a work file id. A sent selection exports only the picked rows and columns. import_data takes a table or a list: a new table, or rows added to or replacing the table given in at, with map from data columns to table columns. |
+| `aic.html-design` | import_data takes a file (a picture exported with picture) and puts it into the block given in at as an img with asset:name. A picture moved this way is fixed at that moment; use data-aic-screen when the screen should be placed as it is at save time and stay interactive. |
+| `aic.html-slides` | import_data takes a file (a picture exported with picture) and puts it on the page given in at as an img with asset:name. A picture moved this way is fixed at that moment; use data-aic-screen when the screen should be placed as it is at save time and stay interactive. |
+
+### 10.3 Claude Code 스킬
+
+설치 때 Claude Code 스킬을 넣는 일은 미뤄 두었다(install-and-cli.md). 이번 보강은 코어 안내문과 aiGuide 로 한다. 모든 대화창이 MCP 안내문과 `describe_document` 를 읽으므로 대화창마다 따로 할 일이 없다.
+
+## 11. 만드는 순서(제안)
+
+1. **코어.** `exportData` 와 `importData` 의 SDK 타입, `describe().data` 의 검사와 `describe_document` 에 싣기, 임시 폴더의 데이터 파일과 지우기(3.4절), 설명 만들기(모양마다의 숫자와 표본), `export_data`(`picture` 포함), `import_data`(미리보기, 실제 들이기, 부분 자르기, `ctx.imported`), GUIDE 단락(10.1절), 플러그인 지침서의 모양 설명.
+2. **첫 묶음.**
+   - 마인드맵과 트리: `tree` 내보내기, `tree` 와 `list` 들이기.
+   - 순서도: `graph` 내보내기, `graph`, `list`, `tree` 들이기.
+   - 표: `table` 내보내기(선택으로 고른 행과 열 포함), `table` 과 `list` 들이기.
+   - HTML 디자인과 HTML 슬라이드: `file` 그림 들이기(3.3절의 작업 파일 규칙).
+   - 시험: 가지 200개 마인드맵을 트리로, 마인드맵에서 골라 보낸 가지를 계획이나 트리의 노드 아래로, 500행 표를 다른 표로 열을 맞춰, 순서도 그림을 슬라이드 페이지로 넘긴다. 미리보기가 아무것도 쓰지 않는지, 실제 들이기가 revision 하나로 되돌려지는지, 나눠 들일 때 뒤 부분의 선이 앞 부분의 노드를 가리키는지, 원격 참여자의 키로 두 도구가 되는지, 10MB 까지의 그림은 DB 에 들고 그보다 큰 그림은 줄이지 않고 그 화면의 폴더에만 쓰이는지, 작업 폴더가 없으면 `folder_missing` 이고 원격 참여자의 글에는 경로가 없는지, 응답에 경로가 없는지 본다.
+3. **둘째 묶음.** 계획, 스토리, 과정 기록, 코드 보기의 내보내기와 들이기. SVG 그림에서 애니메이션으로 부품 넘기기.
+4. **셋째 묶음.** 효과음, 영상, PNG 그림. 써 본 뒤 필요한 것만 한다.
+
+## 12. 정할 것
+
+1. **지시의 말.** `select`, `map`, `drop`, `place`, `options` 같은 작은 공통 목록을 두고 플러그인은 `options` 만 자유롭게 할지, 지시 전체를 플러그인마다 자유롭게 둘지 정해야 한다. 공통 목록이면 AI 가 화면마다 새로 배울 것이 적고, 자유롭게 두면 플러그인이 표현할 수 있는 것이 넓다. 표의 거르기(조건에 맞는 행)를 공통 말로 둘지도 여기에 든다.
+2. **다시 들일 때의 id.** 같은 데이터나 새로 내보낸 데이터를 `replace` 로 다시 들이면 대상의 record 가 새 id 로 바뀌어 거기 붙인 스티커, 메모의 참조, 계획의 `link` 가 끊긴다. 6절의 "데이터 항목 id 에서 만든 record id 로" 의 표를 다시 들일 때도 써서 같은 항목은 고치기로 다룰지 정해야 한다.
+3. **`data-aic-screen` 과 살아 있는 연결.** 2026-12-05 에 정한 HTML 파일 안의 다른 화면은 저장할 때마다 그 화면의 지금 모습을 넣는다. 이번에 물리친 연결과 비슷한 점이 있다. 저장한 파일을 만들 때만 엮는 것이라 그대로 두는 것으로 읽었는데, rawdev 의 확인이 필요하다.
+
+## 13. 정한 것(rawdev 2026-12-06)
+
+첫 초안에서 정한 것(1번에서 6번)과, 같은 날 그 초안을 읽고 다시 정한 것(7번에서 15번)이다. 뒤의 것이 앞의 것과 다르면 뒤의 것을 따른다.
+
+1. **플러그인끼리 함께 일하는 것은 AIC 의 가장 강한 기능 가운데 하나다.** 마인드맵이나 순서도의 내용을 다른 곳에서 다시 쓰는 것, 다른 플러그인의 결과를 HTML 디자인이나 HTML 슬라이드에 넣는 것, 한 화면에서 고른 것을 다른 화면의 작업 범위로 쓰는 것이 그 예다.
+2. **살아 있는 연결은 하지 않는다.** 원본이 바뀌면 따라 바뀌는 연결은 너무 크다. 필요하면 AI 가 다시 넘긴다.
+3. **코어가 옮긴다.** rawdev: "좋네. 코어가 옮기고 표준 위주로 하자." "표준 위주" 는 11번과 12번으로 바뀌었다. 플러그인 사이에는 AIC 의 JSON 모양과 AI 의 지시를 쓰고, 표준 형식은 AIC 밖과 주고받을 때만 쓴다.
+4. **AI 안내를 조금 보강한다.** rawdev: "그리고 ai 스킬에 관련된 내용을 조금 보강하면 될것 같아." 여기서 "AI 스킬" 은 코어의 안내문(ai-tools.md)과 플러그인마다의 `aiGuide` 로 읽었다. 설치 때 Claude Code 스킬을 넣는 일은 전에 미룬 그대로다(install-and-cli.md).
+5. **원격에서도 넘긴다.** rawdev: "아까 원격은 로컬 파일 막는 부분과 부딪히지 않게 해줘. 데이터 공유는 원격에서도 실행가능해야 할 것 같아." 두 도구는 이 PC 의 경로를 받거나 돌려주지 않고, 원격 사람과 원격 AI 도 쓴다(7절, draft_participant_cursor.md 2.3절).
+6. **AIC 의 내부 기능이다.** rawdev: "aic의 내부 기능으로 둬". 넘기며 만들거나 나르는 것은 이 PC 에서 부르든 원격에서 부르든 AIC 안(작업의 record 와 작업 파일, 이 코어의 data 폴더)에만 남는다. 원격 참여자는 이 PC 의 경로를 주지도 받지도 않는다. 데이터 파일은 임시 폴더에만 있다. 10MB 를 넘게 들인 파일은 코어가 보통의 작업 파일 규칙대로 작업 폴더의 그 화면 폴더에 쓰고 경로는 보이지 않는다(15번). 코어는 AIC 의 data 폴더와 작업 폴더의 `aic-` 폴더 밖의 파일 시스템에 닿지 않는다.
+7. **두 플러그인을 얽지 않는다. 데이터를 넘기면 끝난다.** rawdev: "네 설계는 2개의 플러그인이 얽혀 있는 것으로 읽혀. 난 데이터를 넘겨주고 끝날 줄 알았거든?" 내보내기와 들이기는 따로 부르는 두 단계이고, 둘 사이에는 데이터 파일 하나만 있다. 원본과 대상을 한 번에 잇는 `transfer` 는 두지 않는다(2절).
+8. **고른 것은 이미 AI 대화마다 정해져 있다.** rawdev: "'여러 사람의 요청'을 이해못하겠어. 커서와 작업의 단위를 고려하면 넘기면 끝 아닌가?" 범위는 화면 전체, record id, 또는 사람이 이 AI 에게 보낸 선택이다. 누구의 고른 것인가는 따로 정하지 않는다(3.1절).
+9. **AI 가 데이터가 무엇인지 알고 넣는 방법을 지시한다.** rawdev: "데이터 연결에 ai의 역할이 안보이네. ai가 데이터를 모두 볼 수 없지만, 어떤 것인지는 알아야 할것 아냐? 한 플러그인에서 나온 데이터 모두를 다른 플러그인에서 넣을 수 없잖아. json 형태로 데이터가 나오고 ai가 넣는 방법을 지시해야 하지 않겠어?" 데이터는 JSON 모양으로 나오고, 코어는 내용 대신 설명을 주며, AI 가 들이기 지시를 쓴다(3.5절, 4절).
+10. **AI 가 감독한다.** rawdev: "aic 내부 기능이지만 ai의 감독은 필요해 보여." 들이기는 미리보기를 먼저 보고, 실제 들이기 뒤에 대상을 읽어 확인하고 사람에게 말한다(5절).
+11. **OPML 은 필요 없다.** rawdev: "3번으로 가면 OPML이 필요 없어 보여." 플러그인 사이에는 AIC 의 JSON 모양을 쓴다(9절).
+12. **크기 한도를 두지 않고 파일 단위로 넘긴다.** rawdev: "1MB 같은 제한을 두지 않고 aic의 실행 경로를 중심으로 파일 단위로 데이터를 움직이면 사이즈 제한을 둘 필요 있는지 모르겠네." 데이터는 AIC 의 임시 폴더 안에서 id 로 움직이고, 실행기의 한도는 나눠 들이는 것으로 다룬다(6절).
+13. **이 방향으로 초안을 고친다.** rawdev: "맞아 그 방향으로 초안 고쳐줘".
+14. **데이터 공유의 범위를 좁힌다. 데이터베이스를 쓰지 않는다.** rawdev: "데이터 공유의 범위를 좁히자. 데이터를 주고 받는데 데이터베이스를 써야할 이유를 모르겠어." 데이터 파일은 AIC 의 data 폴더 안의 임시 폴더에만 두는 잠깐 쓰는 파일이다. DB, 작업의 저장소, 작업 폴더에 두지 않는다. 코어를 켜거나 끌 때와 마지막으로 쓴 뒤 하루가 지났을 때 지우고, 들인 바로 뒤에는 지우지 않는다. 내보내기와 들이기는 같은 코어에서 한다. 화면에 보이지 않고 history 에는 들이기의 원인과 변경만 남는다(3.4절).
+15. **그림은 줄이지 않는다.** 큰 그림을 내보낼 때 작게 그릴지, 들이기를 거절할지 물었더니 rawdev 가 "파일인데 줄일 필요 있어?" 라고 답했고, 제안을 보고 "수정해." 라고 했다. 그림은 크기 때문에 줄이거나 거절하지 않는다. 대상이 `file` 을 들이면 보통의 작업 파일 규칙대로 10MB 까지는 DB 에, 넘으면 코어가 작업 폴더 안 그 화면의 폴더(`aic-screens/<플러그인 id>/<인스턴스 id>/`)에 쓰고, 한도는 1GB 다. 3D 텍스처도 같다. 그래서 "작업 폴더에 쓰지 않는다" 는 "원격 참여자는 이 PC 의 경로를 주고받지 않고, 데이터 파일은 임시 폴더에만 있다" 로 좁혔다(3.3절, 7절).
