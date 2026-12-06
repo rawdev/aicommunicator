@@ -517,7 +517,7 @@ test('SVG 출력: 모든 상자와 화살표와 이름이 들어 있고, 글의 
   assert.equal(out.mediaType, 'image/svg+xml; charset=utf-8');
   assert.equal(out.fileName, 'Reset- -v2- & -more-.svg');
   assert.match(out.content, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="[\d.]+" height="[\d.]+"/);
-  assert.match(out.content, /<title>Reset: &lt;v2&gt; &amp; &quot;more&quot;<\/title>\n<!-- aic\.flowchart 0\.2\.0; revision h3 -->/);
+  assert.match(out.content, /<title>Reset: &lt;v2&gt; &amp; &quot;more&quot;<\/title>\n<!-- aic\.flowchart 0\.3\.0; revision h3 -->/);
   for (const t of ['Start', 'Enter email', 'Account exists?', 'Send reset link', 'Show an error', 'Done', 'yes', 'no', 'try again', 'prepare']) assert.ok(out.content.includes(`>${t}<`), t);
   assert.ok(out.content.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
   assert.equal((out.content.match(/<polygon /g) ?? []).length, 6);
@@ -562,7 +562,7 @@ test('함수는 결정적이고, 결과물 생성은 하지 않으며, 안내의
   assert.equal((runner.call(flowchart, 'prepareGeneration', [st, null, 'text'] as never) as any).error, 'UNSUPPORTED_CAPABILITY');
   assert.deepEqual(runner.call(flowchart, 'interpretSelection', [st, { text: 'Enter email', targets: [] }] as never), { candidates: [{ id: 'n2', label: 'Node n2 ask: Enter email', why: 'The selected text overlaps the node text' }] });
   const d = runner.call(flowchart, 'describe', []) as any;
-  assert.deepEqual([d.id, d.version, d.title], ['aic.flowchart', '0.2.0', 'Flowchart']);
+  assert.deepEqual([d.id, d.version, d.title], ['aic.flowchart', '0.3.0', 'Flowchart']);
   assert.deepEqual(d.operations.map((o: any) => o.op), ['flow.mermaid', 'chart.update', 'node.add', 'node.update', 'node.remove', 'edge.add', 'edge.update', 'edge.remove', 'sequence.add', 'sequence.update', 'sequence.remove', 'recording.add', 'recording.remove']);
   const guide = String(d.aiGuide);
   assert.match(guide, /Write node text and edge names in the language the person uses\./);

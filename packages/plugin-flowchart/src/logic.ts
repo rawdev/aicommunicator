@@ -71,7 +71,7 @@ import {
 } from './rules.ts';
 
 const PACKAGE_ID = 'aic.flowchart';
-const VERSION = '0.2.0';
+const VERSION = '0.3.0';
 export const SELECTION_FORMAT = 'aic.flowchart/selection-1';
 const OUTPUT_MEDIA_TYPE = 'image/svg+xml; charset=utf-8';
 // 재생 순서와 녹화의 한도는 마인드맵과 같다

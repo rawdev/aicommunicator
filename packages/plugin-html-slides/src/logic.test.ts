@@ -368,7 +368,7 @@ test('renderOutput: 모든 페이지, 이동 스크립트, 전체화면 버튼�
   for (let i = 1; i <= 4; i += 1) assert.match(out.content, new RegExp(`<section class="aic-slide" id="${slide(i)}"`));
   assert.ok(out.content.includes(DECK_RUNTIME));
   assert.match(out.content, /<button type="button" class="aic-fs" hidden>전체화면<\/button>/);
-  assert.match(out.content, /generator" content="aic\.html-slides 0\.6\.0; deck dk1; sample dark-keynote@1; revision r2"/);
+  assert.match(out.content, /generator" content="aic\.html-slides 0\.7\.0; deck dk1; sample dark-keynote@1; revision r2"/);
   assert.doesNotMatch(out.content, /asset:/);
   assert.deepEqual(out.assets, []);
   assert.equal(out.basis.pages.length, 4);

@@ -130,9 +130,9 @@
 // 못하므로, 클릭, 드래그, 측정은 이 화면이 srcdoc 에 함께 넣는 스크립트(agentMain)가 안쪽에서 하고 postMessage 로 알린다.
 // 사람이 화면에서 고치는 것도 모두 조작으로 바뀌어 AI 와 같은 경로로 저장된다. 보는 샘플, 폭, 모드, 선택은 화면 상태다.
 'use strict';
-const PLUGIN_VERSION = '0.7.0';
+const PLUGIN_VERSION = '0.8.0';
 const SELECTION_FORMAT = 'aic.html-design/selection-1';
-const RENDERER = 'aic.html-design 0.7.0, srcdoc iframe';
+const RENDERER = 'aic.html-design 0.8.0, srcdoc iframe';
 // 이름은 화면의 언어를 정한 뒤 부를 때마다 t() 로 낸다
 const WIDTHS = { mobile: { width: 390, height: 760, label: () => t('Mobile 390') }, desktop: { width: 1280, height: 800, label: () => t('Desktop 1280') } };
 const PROPERTIES = ['margin-top', 'margin-bottom', 'padding-top', 'padding-bottom', 'gap', 'font-size', 'font-weight', 'line-height', 'letter-spacing', 'color', 'background-color', 'border-radius', 'text-align', 'width', 'max-width', 'height'];

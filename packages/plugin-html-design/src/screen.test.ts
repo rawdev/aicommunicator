@@ -256,7 +256,7 @@ test('문구를 바꾸면 다시 그린 뒤 같은 대상을 다시 재고, 당�
   assert.equal(report.params.selection, 'sel1');
   assert.equal(report.params.payload.rev, newRev);
   assert.deepEqual(report.params.payload.measured, { [cta]: { x: 16, y: 600, width: 168, height: 48, lines: 1 } });
-  assert.equal(report.params.payload.renderer, 'aic.html-design 0.7.0, srcdoc iframe');
+  assert.equal(report.params.payload.renderer, 'aic.html-design 0.8.0, srcdoc iframe');
   const s = text(t.side());
   assert.match(s, new RegExp(`When picked ${firstRev}`));
   assert.match(s, new RegExp(`Redrawn ${newRev}`));
