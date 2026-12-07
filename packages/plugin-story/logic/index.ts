@@ -2,6 +2,7 @@
 // 0.2.0 은 장면마다 본문 문단(para)을 더했다(docs/ko/plugins/novel.md).
 // 0.3.0 은 시각, 세계선, 달력, 메타데이터를, 0.3.1 은 장면의 세계선(meta.worlds)을 더했다(novel.md 16절, 16.13절).
 // 0.4.0 은 장면을 폴더처럼 여러 단계로 묶는 묶음(group)을 더했다(novel.md 18절).
+// 화면 사이에 넘기는 데이터(exportData, importData)는 draft_plugin_exchange.md 11절 3번의 둘째 묶음이다(story.md 9절).
 import {
   boundAfterOrder,
   orderBetween,
@@ -10,7 +11,13 @@ import {
   formatMarks,
   sortKey,
   type CallContext,
+  type DataDeclaration,
   type Description,
+  type ExchangeData,
+  type ExchangeNote,
+  type ExportRequest,
+  type ImportContext,
+  type ImportOk,
   type MarkNames,
   type PlanResult,
   type PluginLogic,
@@ -115,7 +122,30 @@ class Reject extends Error {
   }
 }
 
-const all = (s: StateSnapshot, type: string) => Object.values(s.records).filter((r) => r.type === type);
+/**
+ * 들이기(importData)가 상태에 붙이는 표(트리와 같은 방법, plugin-guide 3.12절). 들이기는 조작 처리기를 문단마다 부르므로, 처리기마다 모든 record 를
+ * 훑으면 장면 300개에 문단 6000개를 들이는 데 실행기의 한도를 넘는다. stepper 가 변경을 얹을 때마다 표를 함께 고친다. 코어가 넘긴 상태에는 표가
+ * 없어 전처럼 훑는다.
+ * - TYPED: all 이 낸 종류별 목록. Object.values 의 차례를 지킨다(있던 키는 제자리, 새 키는 맨 뒤, 지운 키는 빠진다).
+ * - KIDS: 글 줄은 든 줄(parent)마다, 문단은 든 장면(scene)마다 linesOf, parasOf 의 차례(keyOf)로 든 목록과 그 키.
+ * - NEST: 묶음(맨 위 단계는 null)마다 그 안에 든 장면과 묶음을 keyOf 차례로. sceneTree 의 children 과 같다. 장면을 더할 때마다 나무를 다시 지어
+ *   정렬하지 않게 한다. 고리에 든 묶음이 있는 상태에는 붙이지 않는다(그때는 나무를 지어야 차례가 나온다).
+ */
+interface Kids {
+  list: RecordValue[];
+  keys: string[];
+}
+const TYPED = new WeakMap<StateSnapshot, Map<string, RecordValue[]>>();
+const KIDS = new WeakMap<StateSnapshot, Map<string, Kids>>();
+const NEST = new WeakMap<StateSnapshot, Map<string | null, Kids>>();
+const all = (s: StateSnapshot, type: string): RecordValue[] => {
+  const typed = TYPED.get(s);
+  if (!typed) return Object.values(s.records).filter((r) => r.type === type);
+  let list = typed.get(type);
+  if (!list) typed.set(type, (list = Object.values(s.records).filter((r) => r.type === type)));
+  // 부르는 쪽이 정렬해 바꾸므로 사본을 준다
+  return list.slice();
+};
 const byIdNumber = (a: RecordValue, b: RecordValue) => {
   const na = Number(a.id.replace(/\D/g, ''));
   const nb = Number(b.id.replace(/\D/g, ''));
@@ -123,7 +153,57 @@ const byIdNumber = (a: RecordValue, b: RecordValue) => {
 };
 const keyOf = (r: RecordValue) => sortKey((r.content as { order: string }).order, r.id);
 
+/** KIDS 의 칸 이름. 글 줄과 문단이 아니면 null 이다. */
+function kidsKey(r: RecordValue): string | null {
+  if (r.type === 'line') return `line ${(r.content as LineContent).parent}`;
+  if (r.type === 'para') return `para ${(r.content as ParaContent).scene}`;
+  return null;
+}
+
+/** KIDS 에 글 줄이나 문단을 넣거나(1) 뺀다(-1). */
+function kidsPut(kids: Map<string, Kids>, r: RecordValue, sign: 1 | -1): void {
+  const k = kidsKey(r);
+  if (k !== null) sortedPut(slot(kids, k), r, sign);
+}
+
+/** 표의 한 칸. 없으면 빈 칸을 만든다. */
+function slot<K>(table: Map<K, Kids>, k: K): Kids {
+  let e = table.get(k);
+  if (!e) table.set(k, (e = { list: [], keys: [] }));
+  return e;
+}
+
+/** 표의 한 칸에 record 를 keyOf 차례로 넣거나(1) 뺀다(-1). 키에 id 가 들어 있어 같은 키는 없으므로 정렬한 차례와 같다. */
+function sortedPut(e: Kids, r: RecordValue, sign: 1 | -1): void {
+  const key = keyOf(r);
+  let lo = 0;
+  let hi = e.keys.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (e.keys[mid] < key) lo = mid + 1;
+    else hi = mid;
+  }
+  if (sign > 0) {
+    e.list.splice(lo, 0, r);
+    e.keys.splice(lo, 0, key);
+  } else if (e.keys[lo] === key) {
+    e.list.splice(lo, 1);
+    e.keys.splice(lo, 1);
+  }
+}
+
+/** 들이기의 표에 든 글 줄이나 문단(차례대로). 표가 없으면 null 이다. */
+function kidsOf(s: StateSnapshot, type: 'line' | 'para', parent: string): RecordValue[] | null {
+  const kids = KIDS.get(s);
+  return kids ? (kids.get(`${type} ${parent}`)?.list ?? []).slice() : null;
+}
+
+/** 들이기의 표: 사실 목록(keyOf 차례). 사실을 더할 때마다 모든 줄을 정렬하지 않게 한다. */
+const FACTS = new WeakMap<StateSnapshot, Kids>();
+
 function rowsOf(s: StateSnapshot, list: 'fact' | 'scene'): RecordValue[] {
+  const facts = list === 'fact' ? FACTS.get(s) : undefined;
+  if (facts) return facts.list.slice();
   return all(s, 'row')
     .filter((r) => (r.content as RowContent).list === list)
     .sort((a, b) => (keyOf(a) < keyOf(b) ? -1 : 1));
@@ -154,14 +234,19 @@ interface SceneTree {
 /** 장면 목록의 나무(novel.md 18절). 묶음이 없으면 scenes 는 order 차례 그대로다. */
 function sceneTree(s: StateSnapshot): SceneTree {
   const children = new Map<string | null, RecordValue[]>();
-  for (const r of Object.values(s.records)) {
-    if (!isSceneOrGroup(r)) continue;
-    const c = containerOf(s, r);
-    const xs = children.get(c);
-    if (xs) xs.push(r);
-    else children.set(c, [r]);
+  const nest = NEST.get(s);
+  // 들이기의 표가 있으면 이미 차례대로 든 목록을 베낀다
+  if (nest) for (const [c, e] of nest) children.set(c, e.list.slice());
+  else {
+    for (const r of Object.values(s.records)) {
+      if (!isSceneOrGroup(r)) continue;
+      const c = containerOf(s, r);
+      const xs = children.get(c);
+      if (xs) xs.push(r);
+      else children.set(c, [r]);
+    }
+    for (const xs of children.values()) xs.sort((a, b) => (keyOf(a) < keyOf(b) ? -1 : 1));
   }
-  for (const xs of children.values()) xs.sort((a, b) => (keyOf(a) < keyOf(b) ? -1 : 1));
   const scenes: RecordValue[] = [];
   const groups: RecordValue[] = [];
   const depth = new Map<string, number>();
@@ -189,8 +274,8 @@ function sceneTree(s: StateSnapshot): SceneTree {
   walk(null, 0);
   // 두 사람이 두 묶음을 동시에 서로의 안으로 옮기면 합친 상태에 고리가 남을 수 있다. 코어의 합치기는 같은 record 와 지운 대상만
   // 부딪힘으로 보기 때문이다. 고리에 든 묶음은 id 차례로 맨 위 단계의 맨 뒤에 펼쳐 잃지 않게 한다. 그 묶음을 한 번 옮기면 풀린다
-  const stray = Object.values(s.records)
-    .filter((r) => r.type === 'group' && !seen.has(r.id))
+  const stray = all(s, 'group')
+    .filter((r) => !seen.has(r.id))
     .sort(byIdNumber);
   for (const r of stray) {
     if (seen.has(r.id)) continue;
@@ -206,6 +291,27 @@ function sceneTree(s: StateSnapshot): SceneTree {
 
 /** 읽는 차례의 장면. */
 const scenesOf = (s: StateSnapshot) => sceneTree(s).scenes;
+
+/** 묶음(맨 위 단계는 null) 안에 든 장면과 묶음, 차례대로. 들이기의 표가 있으면 나무를 짓지 않는다. */
+function childrenOf(s: StateSnapshot, container: string | null): RecordValue[] {
+  const nest = NEST.get(s);
+  return nest ? (nest.get(container)?.list ?? []).slice() : (sceneTree(s).children.get(container) ?? []);
+}
+
+/** 읽는 차례의 마지막 장면. 들이기의 표가 있으면 나무를 짓지 않고 맨 위 단계의 끝에서 묶음 안으로 내려가며 찾는다(고리가 없어 같은 장면이다). */
+function lastScene(s: StateSnapshot): RecordValue | undefined {
+  const nest = NEST.get(s);
+  if (!nest) return scenesOf(s).at(-1);
+  const down = (container: string | null): RecordValue | undefined => {
+    const xs = nest.get(container)?.list ?? [];
+    for (let i = xs.length - 1; i >= 0; i -= 1) {
+      const found = xs[i].type === 'group' ? down(xs[i].id) : xs[i];
+      if (found) return found;
+    }
+    return undefined;
+  };
+  return down(null);
+}
 
 /** container 가 group 자신이거나 그 안에 든 묶음인가. 묶음을 자기 안으로 옮기지 못하게 한다. */
 function within(s: StateSnapshot, container: string | null, group: string): boolean {
@@ -267,15 +373,21 @@ function placeInput(
 }
 
 function linesOf(s: StateSnapshot, parent: string): RecordValue[] {
-  return all(s, 'line')
-    .filter((r) => (r.content as LineContent).parent === parent)
-    .sort((a, b) => (keyOf(a) < keyOf(b) ? -1 : 1));
+  return (
+    kidsOf(s, 'line', parent) ??
+    all(s, 'line')
+      .filter((r) => (r.content as LineContent).parent === parent)
+      .sort((a, b) => (keyOf(a) < keyOf(b) ? -1 : 1))
+  );
 }
 
 function parasOf(s: StateSnapshot, scene: string): RecordValue[] {
-  return all(s, 'para')
-    .filter((r) => (r.content as ParaContent).scene === scene)
-    .sort((a, b) => (keyOf(a) < keyOf(b) ? -1 : 1));
+  return (
+    kidsOf(s, 'para', scene) ??
+    all(s, 'para')
+      .filter((r) => (r.content as ParaContent).scene === scene)
+      .sort((a, b) => (keyOf(a) < keyOf(b) ? -1 : 1))
+  );
 }
 
 /** 장면 id 인가. 본문은 장면에만 있다. */
@@ -335,7 +447,17 @@ function guardTemp(text: string, ctx: CallContext) {
   if (ctx.tempNames.includes(text)) throw new Reject('INVALID_INPUT', `"${text}" is the same as a temporary name in this request, so it cannot be used as text`);
 }
 
+/**
+ * 들이기가 조작 처리기에 넘기는 문맥. 이 문맥으로 부른 처리기는 글을 표시로 읽지 않고 보통 글 한 조각으로 둔다. 다른 화면의 글에 [Mina](n1) 같은
+ * 모양이 있어도 이 화면의 node 를 가리키는 것이 아니기 때문이다. 코어가 plan 에 넘기는 문맥은 여기에 들지 않는다.
+ */
+const PLAIN = new WeakSet<CallContext>();
+
 function toSegments(s: StateSnapshot, text: string, ctx: CallContext): Segment[] {
+  if (PLAIN.has(ctx)) {
+    guardTemp(text, ctx);
+    return [text];
+  }
   const out: Segment[] = [];
   for (const part of parseMarks(text)) {
     if (typeof part === 'string') {
@@ -372,7 +494,8 @@ const ATTACHED_POS: [number, number] = [1, 0];
 const DETACHED_POS: [number, number] = [0.95, 0.05];
 
 function newOrder(sibs: RecordValue[], afterId: string | null | undefined, self?: string): string {
-  const list = sibs.filter((r) => r.id !== self);
+  // 새로 놓는 것(self 없음)은 거를 것이 없다. 들이기가 문단을 수천 번 더하므로 그때는 목록을 다시 만들지 않는다
+  const list = self === undefined ? sibs : sibs.filter((r) => r.id !== self);
   let leftIdx: number;
   if (afterId === undefined) leftIdx = list.length - 1;
   else if (afterId === null) leftIdx = -1;
@@ -970,7 +1093,7 @@ const OPERATIONS: Record<string, Handler> = {
     const place =
       list === 'scene'
         ? placeInput(s, input, 'group', null, () => {
-            const last = scenesOf(s).at(-1);
+            const last = lastScene(s);
             return last ? { container: containerOf(s, last), after: last.id } : { container: null, after: undefined };
           })
         : null;
@@ -980,13 +1103,14 @@ const OPERATIONS: Record<string, Handler> = {
     const label = list === 'fact' ? `fact ${rowId}` : 'the new scene';
     const m = metaInput(s, list, input.meta, undefined, label, ctx);
     const time = list === 'fact' ? timeInput(s, input.time, liveWorlds(s, m.meta?.worlds)[0] ?? null, ctx) : undefined;
-    const order = place ? newOrder(sceneTree(s).children.get(place.container) ?? [], place.after) : newOrder(rowsOf(s, list), after);
+    const order = place ? newOrder(childrenOf(s, place.container), place.after) : newOrder(rowsOf(s, list), after);
     const content: RowContent = withGroup(withMeta({ list, order, ...(title ? { title } : {}) }, m.meta, time), place?.container ?? null);
     const changes: Change[] = [{ id: rowId, type: 'row', prefix: list === 'fact' ? 'f' : 's', after: content, refs: posRefs(after) }]; // 위치 기준은 준 after 뿐이다. 빼서 마지막 장면 뒤에 둔 것은 그 장면에 기대지 않는다
     const texts = input.lines === undefined ? [] : input.lines;
     if (!Array.isArray(texts)) throw new Reject('INVALID_INPUT', 'lines must be a list of text');
     let prevOrder: string | undefined;
-    const planning: StateSnapshot = { records: { ...s.records, [rowId]: { id: rowId, type: 'row', owner: null, content } } };
+    // 들이기(PLAIN)의 글은 표시로 읽지 않아 상태를 보지 않으므로 모든 record 의 사본을 만들지 않는다. 장면마다 만들면 큰 들이기가 느려진다
+    const planning: StateSnapshot = PLAIN.has(ctx) ? s : { records: { ...s.records, [rowId]: { id: rowId, type: 'row', owner: null, content } } };
     texts.forEach((t, i) => {
       if (typeof t !== 'string' || t.trim() === '') throw new Reject('INVALID_INPUT', 'A line is empty');
       const order = orderBetween(prevOrder === undefined ? undefined : boundAfterOrder(prevOrder), undefined);
@@ -1200,6 +1324,8 @@ const OPERATIONS: Record<string, Handler> = {
     const r = need(s, input.para, ['para'], 'paragraph');
     const c = r.content as ParaContent;
     const text = toSegments(s, textInput(input, 'text', ctx, 'text'), ctx);
+    // 들이기(PLAIN)는 단계마다의 요약을 쓰지 않으므로 바뀐 곳을 찾지 않는다. 문단 수천 개를 고치면 그것만으로 실행기의 한도에 가까워진다
+    if (PLAIN.has(ctx)) return { changes: [{ id: r.id, type: 'para', after: { ...c, text } }], summary: `${r.id}: rewritten` };
     const was = plainText(c.text, names(s));
     const now = plainText(text, names(s));
     // 같은 글을 보내도 line.update 처럼 받는다. 보이는 글이 같으면 바뀐 곳이 없으니 그렇다고 적는다
@@ -1843,6 +1969,397 @@ function targetText(s: StateSnapshot, id: string): string {
   return `line ${id}`;
 }
 
+// ── 화면 사이에 넘기는 데이터(plugin-guide 3.12절, draft_plugin_exchange.md 11절 3번, story.md 9절) ──────────────────────
+// 내보내기는 줄(사실과 장면)의 목록이다. 사실을 보이는 차례(일어난 차례)로 먼저, 장면을 읽는 차례로 그 뒤에 둔다. 글 줄과 본문은 표시를 보이는 이름으로
+// 바꾼 보통 글이다. 들이기는 조작 처리기(OPERATIONS)를 plan 처럼 차례로 불러 변경을 만든다. 그래서 놓는 곳과 차례, 빈 글의 거절이 조작과 같다.
+// 다만 글은 표시로 읽지 않고 보통 글 한 조각으로 둔다(PLAIN). 시각과 묶음은 받지 않는다. 시각은 이 작품의 달력이 있어야 읽히고, 묶음은 이 이야기의
+// 구조이기 때문이다.
+
+/** 내보내는 칸과 그 뜻. describe().data.exports 와 exportData 가 같이 쓴다. */
+const EXPORT_FIELDS: Record<string, string> = {
+  kind: 'fact or scene. Facts come first in the order shown (order of events, then facts without a time), then scenes in reading order',
+  title: 'Title of the row, when it has one',
+  time: 'Time in the story as the person wrote it, for a fact and for a scene with its own time. A scene whose time comes from its facts has none',
+  group: 'Title of the group that holds the scene, when it is in one',
+  lines: 'Lines of the row in order, as plain text: marks are written as the names they show, without ids',
+  body: 'Body paragraphs of a scene in order, as plain text like lines. Facts have no body',
+};
+
+/** 목록의 항목 하나. 들일 때는 코어가 규정에 맞춘 칸만 있다(time 과 group 은 받지 않는다). */
+interface StoryItem {
+  id: string;
+  kind?: string;
+  title?: string;
+  time?: string;
+  group?: string;
+  lines?: string[];
+  body?: string[];
+}
+
+/** 내보낼 줄 하나에서 담을 것. whole 이면 글 줄과 본문 전부이고, 아니면 고른 글 줄과 문단만이다. */
+interface ExportPick {
+  whole: boolean;
+  lines: Set<string>;
+  paras: Set<string>;
+}
+
+/**
+ * 범위에서 내보낼 줄. 범위가 없으면 null(전체)이다. 줄 id 는 그 줄 전부, 글 줄 id 는 그 줄의 그 글 줄만, 문단 id 는 그 장면의 그 문단만이다. 같은 줄을
+ * 통째로도 고르면 통째다. 사람이 보낸 선택은 화면이 적은 records(줄, 인물과 장소, 문단)를 읽고, 그 뒤 지워진 것과 인물과 장소는 건너뛴다.
+ */
+function exportPicks(s: StateSnapshot, scope: ExportRequest['scope']): Map<string, ExportPick> | null {
+  if (!scope) return null;
+  const sel = scope.selection;
+  const payload = sel?.payload as { format?: unknown; records?: unknown } | null | undefined;
+  const ids = sel
+    ? payload?.format === SELECTION_FORMAT && Array.isArray(payload.records)
+      ? payload.records.filter((x): x is string => typeof x === 'string')
+      : (sel.records ?? [])
+    : (scope.records ?? []);
+  const picks = new Map<string, ExportPick>();
+  const pick = (row: string) => {
+    let p = picks.get(row);
+    if (!p) picks.set(row, (p = { whole: false, lines: new Set(), paras: new Set() }));
+    return p;
+  };
+  const gone: string[] = [];
+  for (const id of ids) {
+    const r = s.records[id];
+    if (!r) gone.push(id);
+    else if (r.type === 'row') pick(id).whole = true;
+    else if (r.type === 'line' && s.records[(r.content as LineContent).parent]?.type === 'row') pick((r.content as LineContent).parent).lines.add(id);
+    else if (r.type === 'para' && isScene(s, (r.content as ParaContent).scene)) pick((r.content as ParaContent).scene).paras.add(id);
+    else if (!sel) throw new Reject('INVALID_INPUT', `${id} is a ${r.type}, not a row, line or paragraph. Give fact and scene row ids, line ids or paragraph ids in records; characters, places and groups are not exported`);
+  }
+  if (picks.size === 0) {
+    if (gone.length) throw new Reject('TARGET_NOT_FOUND', `The picked rows and paragraphs were removed since: ${gone.join(', ')}. Export the whole story, or give ids that exist`);
+    throw new Reject('INVALID_INPUT', 'The selection has no fact, scene or paragraph. Select rows or paragraphs on the screen, give row, line or paragraph ids in records, or leave scope out for the whole story');
+  }
+  return picks;
+}
+
+function exportData(s: StateSnapshot, req: ExportRequest): ExchangeData {
+  const rows = [...factsInTimeOrder(s), ...scenesOf(s)];
+  if (rows.length === 0) throw new Reject('INVALID_STATE', 'The story has no facts or scenes. There is nothing to export');
+  const picks = exportPicks(s, req?.scope ?? null);
+  // 줄을 가리키는 표시의 이름("Scene 3: ...")은 장면의 차례를 다시 읽어 만든다. 같은 줄은 한 번만 만든다
+  const base = names(s);
+  const labels = new Map<string, string | undefined>();
+  const n: MarkNames = {
+    node: base.node,
+    row: (id) => {
+      if (!labels.has(id)) labels.set(id, base.row(id));
+      return labels.get(id);
+    },
+  };
+  // 담은 줄, 글 줄, 문단. 범위가 있으면 그것에 붙은 스티커만 센다
+  const shown = new Set<string>();
+  let marks = 0;
+  let meta = 0;
+  const texts = (rs: RecordValue[]) =>
+    rs.map((r) => {
+      const t = (r.content as LineContent | ParaContent).text;
+      shown.add(r.id);
+      marks += t.filter((x) => typeof x !== 'string').length;
+      return plainText(t, n);
+    });
+  const items: StoryItem[] = [];
+  for (const r of rows) {
+    const p = picks?.get(r.id);
+    if (picks && !p) continue;
+    const whole = !p || p.whole;
+    const c = r.content as RowContent;
+    const item: StoryItem = { id: r.id, kind: c.list };
+    if (c.title) item.title = c.title;
+    const time = c.list === 'fact' ? c.time : c.meta?.time;
+    if (time) item.time = time.written.text;
+    const g = c.list === 'scene' ? containerOf(s, r) : null;
+    if (g) item.group = (s.records[g].content as GroupContent).title;
+    if (whole || p!.lines.size) item.lines = texts(linesOf(s, r.id).filter((l) => whole || p!.lines.has(l.id)));
+    if (c.list === 'scene' && (whole || p!.paras.size)) item.body = texts(parasOf(s, r.id).filter((b) => whole || p!.paras.has(b.id)));
+    shown.add(r.id);
+    const m = c.meta;
+    if ((m?.facts ?? []).some((f) => s.records[f]) || (m?.pov !== undefined && s.records[m.pov] !== undefined) || liveWorlds(s, m?.worlds).length) meta += 1;
+    items.push(item);
+  }
+  const stickers = all(s, 'sticker').filter((x) => !picks || shown.has((x.content as StickerContent).target ?? '')).length;
+  const missing: ExchangeNote[] = [
+    { what: 'characters and places', count: all(s, 'node').length },
+    { what: 'relations', count: all(s, 'relation').length },
+    { what: 'stickers', count: stickers },
+    { what: 'world lines', count: all(s, 'world').length },
+    { what: 'calendars', count: all(s, 'calendar').length },
+    { what: 'row metadata', count: meta, note: 'The facts a scene covers, its point of view, and the world lines of rows' },
+    { what: 'marks turned into plain text', count: marks, note: 'Marks that pointed to characters, places, facts and scenes are written as the names they showed' },
+  ];
+  return { shape: 'list', fields: EXPORT_FIELDS, items, notIncluded: missing.filter((x) => (x.count ?? 0) > 0) };
+}
+
+/**
+ * 들이기가 조작 처리기를 차례로 부르는 틀(트리와 같다). plan 이 한 요청의 조작을 차례로 보듯 앞 단계의 변경을 얹은 상태를 다음 단계에 주고, 임시 이름은
+ * plan 과 같은 꼴($~단계.번호)이다. 처리기의 거절에는 어느 데이터 항목인지 붙인다. run 은 처리기가 만든 첫 record(새 줄이면 그 임시 이름)를 돌려준다.
+ * 처리기에 넘기는 문맥은 PLAIN 에 넣어 글을 보통 글로 둔다. 상태에는 TYPED 와 KIDS 를 붙이고, 변경을 얹을 때 함께 고친다.
+ */
+function stepper(s: StateSnapshot) {
+  const state: StateSnapshot = { records: { ...s.records } };
+  const typed = new Map<string, RecordValue[]>();
+  const kids = new Map<string, Kids>();
+  const facts: Kids = { list: [], keys: [] };
+  let nest: Map<string | null, Kids> | undefined = new Map();
+  for (const r of Object.values(state.records)) {
+    kidsPut(kids, r, 1);
+    if (r.type === 'row' && (r.content as RowContent).list === 'fact') sortedPut(facts, r, 1);
+    else if (isSceneOrGroup(r)) sortedPut(slot(nest, containerOf(state, r)), r, 1);
+  }
+  // 맨 위 단계에서 닿지 않는 묶음(고리)이 있으면 NEST 를 쓰지 않는다. 그런 묶음의 차례는 sceneTree 가 정한다
+  let reached = 0;
+  const reach = (container: string | null) => {
+    for (const r of nest!.get(container)?.list ?? []) {
+      if (r.type !== 'group') continue;
+      reached += 1;
+      reach(r.id);
+    }
+  };
+  reach(null);
+  if (reached !== all(s, 'group').length) nest = undefined;
+  TYPED.set(state, typed);
+  KIDS.set(state, kids);
+  FACTS.set(state, facts);
+  if (nest) NEST.set(state, nest);
+  const changes: Change[] = [];
+  let step = 0;
+  const run = (op: string, input: Record<string, unknown>, item?: string): string => {
+    const i = step;
+    step += 1;
+    const ctx: CallContext = { tempNames: [], stepIndex: i };
+    PLAIN.add(ctx);
+    let out: { changes: Change[]; summary: string };
+    try {
+      out = OPERATIONS[op](state, input, (k) => `$~${i}.${k}`, ctx);
+    } catch (e) {
+      if (e instanceof Reject && item !== undefined) throw new Reject(e.code, `Item ${item}: ${e.message}`);
+      throw e;
+    }
+    for (const c of out.changes) {
+      const old = state.records[c.id];
+      const r: RecordValue | undefined = c.after === null ? undefined : { id: c.id, type: c.type, owner: s.records[c.id]?.owner ?? null, content: c.after };
+      if (r) state.records[c.id] = r;
+      else delete state.records[c.id];
+      if (old) kidsPut(kids, old, -1);
+      if (r) kidsPut(kids, r, 1);
+      // 사실 목록과 묶음의 목록. 묶음 record 가 바뀌면 그 안의 장면이 든 곳이 바뀌므로 NEST 를 버린다(들이기는 묶음을 바꾸지 않는다)
+      for (const [x, sign] of [[old, -1], [r, 1]] as const) {
+        if (x?.type === 'row' && (x.content as RowContent).list === 'fact') sortedPut(facts, x, sign);
+      }
+      if (nest && (old?.type === 'group' || r?.type === 'group')) {
+        NEST.delete(state);
+        nest = undefined;
+      }
+      if (nest) {
+        if (old && isSceneOrGroup(old)) sortedPut(slot(nest, containerOf(state, old)), old, -1);
+        if (r && isSceneOrGroup(r)) sortedPut(slot(nest, containerOf(state, r)), r, 1);
+      }
+      // 종류별 목록은 Object 의 차례를 따른다. 있던 키는 제자리에서 바뀌고, 새 키는 맨 뒤에 붙고, 지운 키는 빠진다
+      if (old && r && old.type !== r.type) {
+        typed.delete(old.type);
+        typed.delete(r.type);
+        continue;
+      }
+      const list = typed.get((old ?? r)?.type ?? '');
+      if (!list) continue;
+      const at = old ? list.indexOf(old) : -1;
+      if (!r) {
+        if (at >= 0) list.splice(at, 1);
+      } else if (at >= 0) list[at] = r;
+      else list.push(r);
+    }
+    changes.push(...out.changes);
+    return out.changes[0]?.id ?? '';
+  };
+  return { state, changes, run };
+}
+
+/** 이 들이기가 짓는 임시 이름의 꼴. 코어는 내용에서 임시 이름과 똑같은 글을 진짜 id 로 바꾸므로 그런 글은 받지 않는다(guardTemp 와 같은 까닭). */
+const IMPORT_TEMP = /^\$~\d+\.\d+$/;
+
+/**
+ * 데이터로 사실과 장면을 만든다(plugin-guide 3.12절). 항목마다 row.add(제목과 글 줄)와 para.add(본문)를 데이터의 차례로 부른다.
+ * - append: 사실은 사실 목록의 끝, 장면은 읽는 차례의 마지막 장면 바로 뒤(row.add 의 기본). after: at 의 줄이나 묶음 뒤에 차례로. at 이 사실이면 사실이,
+ *   장면이나 묶음이면 장면이 그 뒤에 들고, 다른 목록의 항목은 append 처럼 둔다. group: 장면은 at 의 묶음 끝에, 사실은 사실 목록의 끝에 둔다. 사실은
+ *   묶지 않으므로 거절하지 않고 사실 목록에 둔다. 데이터 하나를 사실과 장면으로 나눠 두 번 들이지 않아도 되게 하려는 것이다.
+ * - 같은 원본 화면에서 앞서 들인 항목(ctx.imported)은 새로 만들지 않고 그 줄을 고친다. 데이터에 있는 제목, 글 줄, 본문만 바꾸고 없는 것은 그대로 둔다.
+ *   글 줄과 문단은 자리마다 견주어 보이는 글이 같으면 표시까지 그대로 두고, 다르면 고치고, 남으면 지우고, 모자라면 뒤에 더한다. 그래서 바뀌지 않은
+ *   글 줄과 문단의 id 와 거기 붙은 스티커가 남는다. 지운 글 줄과 문단의 스티커는 지우는 조작처럼 그대로 남고, 요약에 그 수를 적는다. 줄은 제자리에 둔다.
+ * - 빈 글 줄과 문단, 사실의 본문, 제목도 글 줄도 본문도 없는 새 항목은 만들지 않고 dropped 에 적는다.
+ */
+function importData(s: StateSnapshot, input: { data: ExchangeData; instructions?: { place?: { mode: string; at?: string } } }, ctx: ImportContext): ImportOk {
+  const d = input.data;
+  if (d.shape !== 'list') throw new Reject('INVALID_INPUT', `The story takes list data, not ${d.shape}`);
+  const mode = input.instructions?.place?.mode ?? 'append';
+  const at = input.instructions?.place?.at;
+  const imported = ctx?.imported ?? {};
+  let afterFact: string | null = null;
+  let afterScene: string | null = null;
+  let inGroup: string | null = null;
+  if (mode === 'after') {
+    const r = typeof at === 'string' ? s.records[at] : undefined;
+    if (r?.type === 'row' && (r.content as RowContent).list === 'fact') afterFact = r.id;
+    else if (r?.type === 'row' || r?.type === 'group') afterScene = r.id;
+    else throw new Reject('INVALID_INPUT', `place.at must be a fact, scene or group id of this story${typeof at === 'string' ? `; ${at} is not` : ''}`);
+  } else if (mode === 'group') {
+    if (typeof at !== 'string' || s.records[at]?.type !== 'group') throw new Reject('INVALID_INPUT', `place.at must be a group id of this story${typeof at === 'string' ? `; ${at} is not` : ''}`);
+    inGroup = at;
+  } else if (mode !== 'append') throw new Reject('INVALID_INPUT', `place.mode must be append, after or group, not ${mode}`);
+  const firstFact = afterFact;
+  const firstScene = afterScene;
+
+  // 빈 글 줄과 문단은 만들지 않는다(조작이 거절한다). 사실의 본문은 버린다. 글은 적은 그대로 두고 앞뒤 공백도 지우지 않는다
+  let blank = 0;
+  let factBody = 0;
+  const filled = (list: string[] | undefined) => {
+    if (list === undefined) return undefined;
+    const out = list.filter((t) => t.trim() !== '');
+    blank += list.length - out.length;
+    return out;
+  };
+  const items = (d.items as StoryItem[]).map((x) => {
+    for (const t of [x.title ?? '', ...(x.lines ?? []), ...(x.body ?? [])]) {
+      if (IMPORT_TEMP.test(t)) throw new Reject('INVALID_INPUT', `Item ${x.id}: "${t}" is the same as a temporary name of this import, so it cannot be used as text`);
+    }
+    const kind: 'fact' | 'scene' = x.kind === 'fact' ? 'fact' : 'scene';
+    if (kind === 'fact') factBody += x.body?.length ?? 0;
+    return { id: x.id, kind, title: x.title, lines: filled(x.lines), body: kind === 'scene' ? filled(x.body) : undefined };
+  });
+
+  // 앞서 들인 항목이 만든 줄. 같은 줄을 두 항목이 쓰지 않는다. 사실과 장면은 서로 바뀌지 않는다
+  const kept = new Map<string, string>();
+  const taken = new Set<string>();
+  for (const x of items) {
+    const rec = imported[x.id];
+    const r = rec ? s.records[rec] : undefined;
+    if (r?.type !== 'row' || taken.has(r.id)) continue;
+    const list = (r.content as RowContent).list;
+    if (list !== x.kind) throw new Reject('INVALID_INPUT', `Item ${x.id} was imported before as the ${list} ${r.id}, and a row cannot change between fact and scene. Map kind to ${list}, or remove ${r.id} first`);
+    kept.set(x.id, r.id);
+    taken.add(r.id);
+  }
+
+  const st = stepper(s);
+  const hadScenes = scenesOf(s).length > 0;
+  const ids: Record<string, string> = {};
+  const made = { facts: 0, scenes: 0, lines: 0, paras: 0 };
+  // 앞서 들인 줄에서 바꾼 것. 글 줄과 문단은 고친 것, 더한 것, 지운 것
+  const redo = { titles: 0, line: { update: 0, add: 0, remove: 0 }, para: { update: 0, add: 0, remove: 0 } };
+  const removed = new Set<string>();
+  let empty = 0;
+  const replace = (type: 'line' | 'para', row: string, next: string[], item: string) => {
+    const cur = type === 'line' ? linesOf(st.state, row) : parasOf(st.state, row);
+    const n = names(st.state);
+    for (let i = 0; i < Math.max(cur.length, next.length); i += 1) {
+      const r = cur[i];
+      if (r && i < next.length) {
+        if (plainText((r.content as LineContent | ParaContent).text, n) === next[i]) continue;
+        st.run(type === 'line' ? 'line.update' : 'para.update', type === 'line' ? { line: r.id, text: next[i] } : { para: r.id, text: next[i] }, item);
+        redo[type].update += 1;
+      } else if (r) {
+        st.run(type === 'line' ? 'line.remove' : 'para.remove', type === 'line' ? { line: r.id } : { para: r.id }, item);
+        removed.add(r.id);
+        redo[type].remove += 1;
+      } else {
+        st.run(type === 'line' ? 'line.add' : 'para.add', type === 'line' ? { parent: row, text: next[i] } : { scene: row, text: next[i] }, item);
+        redo[type].add += 1;
+      }
+    }
+  };
+  for (const x of items) {
+    const rec = kept.get(x.id);
+    if (rec) {
+      const title = (st.state.records[rec].content as RowContent).title ?? '';
+      if (x.title !== undefined && x.title !== title) {
+        st.run('row.update', { row: rec, title: x.title }, x.id);
+        redo.titles += 1;
+      }
+      if (x.lines) replace('line', rec, x.lines, x.id);
+      if (x.body) replace('para', rec, x.body, x.id);
+      ids[x.id] = rec;
+      continue;
+    }
+    if (!x.title && !x.lines?.length && !x.body?.length) {
+      empty += 1;
+      continue;
+    }
+    const add: Record<string, unknown> = { list: x.kind, ...(x.title ? { title: x.title } : {}), ...(x.lines?.length ? { lines: x.lines } : {}) };
+    if (x.kind === 'fact' && afterFact) add.after = afterFact;
+    if (x.kind === 'scene' && afterScene) add.after = afterScene;
+    if (x.kind === 'scene' && inGroup) add.group = inGroup;
+    const id = st.run('row.add', add, x.id);
+    if (x.kind === 'fact') {
+      made.facts += 1;
+      if (afterFact) afterFact = id;
+    } else {
+      made.scenes += 1;
+      if (afterScene) afterScene = id;
+    }
+    made.lines += x.lines?.length ?? 0;
+    for (const t of x.body ?? []) st.run('para.add', { scene: id, text: t }, x.id);
+    made.paras += x.body?.length ?? 0;
+    ids[x.id] = id;
+  }
+  if (Object.keys(ids).length === 0) {
+    throw new Reject('INVALID_INPUT', `Nothing to import: ${items.length ? 'no item has a title, lines or body' : 'the data has no items'}. Map a field of the data to title, lines or body`);
+  }
+
+  const dropped: ExchangeNote[] = [];
+  if (empty) dropped.push({ what: 'empty items', count: empty, note: 'No title, lines or body, so no row was made. Map a field of the data to title, lines or body' });
+  if (blank) dropped.push({ what: 'blank lines and paragraphs', count: blank, note: 'A line or a paragraph needs text, so none was made' });
+  if (factBody) dropped.push({ what: 'body paragraphs of facts', count: factBody, note: 'A fact has no body text. Put what matters in its lines' });
+
+  const parts: string[] = [];
+  if (made.facts) parts.push(`${countOf(made.facts, 'new fact')} ${firstFact ? `after ${firstFact}` : 'at the end of the facts'}`);
+  if (made.scenes) parts.push(`${countOf(made.scenes, 'new scene')} ${inGroup ? `at the end of ${groupName(s, inGroup)}` : firstScene ? `after ${firstScene}` : hadScenes ? 'after the last scene in reading order' : 'in the scene list'}`);
+  const texts = [...(made.lines ? [countOf(made.lines, 'line')] : []), ...(made.paras ? [countOf(made.paras, 'body paragraph')] : [])];
+  if (texts.length) parts.push(`with ${texts.join(' and ')}`);
+  if (kept.size) {
+    const what = (type: 'line' | 'para', word: string) =>
+      (['update', 'add', 'remove'] as const).filter((k) => redo[type][k]).map((k) => `${countOf(redo[type][k], word)} ${k === 'update' ? 'rewritten' : k === 'add' ? 'added' : 'removed'}`);
+    const done = [...(redo.titles ? [countOf(redo.titles, 'title')] : []), ...what('line', 'line'), ...what('para', 'body paragraph')];
+    parts.push(`${countOf(kept.size, 'row')} imported before updated (${done.join(', ') || 'nothing changed'})`);
+  }
+  const left = removed.size ? all(s, 'sticker').filter((x) => removed.has((x.content as StickerContent).target ?? '')).length : 0;
+  if (left) parts.push(`${countOf(left, 'sticker')} left on the removed lines and paragraphs, as removing them does (the memos stay in the memo box)`);
+  return { changes: st.changes, summary: `Imported ${countOf(items.length, 'item')} into the story: ${parts.join(', ')}.`, dropped, ids };
+}
+
+const DATA: DataDeclaration = {
+  exports: {
+    shape: 'list',
+    summary: 'Facts, then scenes in reading order, with their lines and body as plain text. Record ids or a selection of rows, lines or paragraphs export only those',
+    fields: EXPORT_FIELDS,
+  },
+  imports: [
+    {
+      shape: 'list',
+      summary: 'Each item becomes a fact row or a scene row with its lines, and a scene gets its body paragraphs, all as plain text. Items imported before from the same screen update those rows instead of adding new ones',
+      fields: {
+        title: { type: 'text', about: 'Title of the row' },
+        kind: { type: 'text', values: ['fact', 'scene'], about: 'fact or scene. A scene if left out' },
+        lines: { type: 'texts', about: 'Lines of the row in order, each as plain text' },
+        body: { type: 'texts', about: 'Body paragraphs of a scene in order, each as plain text. A fact has no body, so it is dropped there' },
+      },
+      place: {
+        append: { about: 'Facts at the end of the facts, scenes right after the last scene in reading order (in its group), as row.add does' },
+        after: { about: 'After the row or group given in at, in order: facts after a fact, scenes after a scene or group (like after of row.add). Items of the other list go to the end of their list', at: 'required' },
+        group: { about: 'Scenes at the end of the group given in at. Facts are not grouped, so they go to the end of the facts', at: 'required' },
+      },
+      example: { place: { mode: 'append' } },
+    },
+  ],
+};
+
+/** 화면 사이에 데이터를 넘기는 AI 지침(story.md 9절). */
+const EXCHANGE_GUIDE =
+  ' Moving data to and from other screens: export_data gives a list of rows, the facts in the order shown and then the scenes in reading order, with kind, title, time (as written), group (its title), lines and body (scenes), where marks become the names they show. Record ids or a selection of rows, lines or paragraphs export only those. import_data takes a list whose items have title, kind (fact or scene, a scene if left out), lines and body; give map for fields with other names. Place the items at the end (append), after the row or group given in at (after), or at the end of the group given in at (group); facts always go into the fact list. Time and group are not imported and the text stays plain, so add marks, times and metadata with operations afterwards if the person wants them. Importing again from the same screen updates those rows instead of adding new ones: a title, lines or body in the data replace theirs, and what the data leaves out stays.';
+
 /** 본문의 AI 지침(novel.md 8절). 들이기 문장은 결과물을 건네는 코어 계약(033 4.1절)을 쓴다. */
 const BODY_GUIDE =
   ' The lines of a scene settle what happens in that scene, and the body text is the prose of that scene. Both are settled. When you write the body text for the first time or rewrite a whole scene, make an output with begin_generation so the person can look at it. When you change one or two sentences in a scene that already has body text, change them with para.update. Keep the "Settled body" in the material as it is, unless the person asked you to rewrite that part. A full read shows only the start of the body text. If you need the body text, read again with the scene ids in scope. If you change the lines of a scene and the body text no longer matches them, ask the person whether to change the body text too. Sentences in the body text are not fact rows. To make something written in the body text a fact of the world, copy it to a fact row. Write the body text in the language the person writes in, which is the language of the facts and lines. Do not switch it to English.';
@@ -1867,7 +2384,7 @@ const DESCRIPTION: Description = {
   title: 'Story List',
   aiGuide:
     'Read this screen with read_concept only. It is all text, so there is no picture to read. A full read shows the lists and the start of each body. Put scene ids in scope when you need the body text or a closer look at some scenes. ' +
-    "What the person says or corrects is settled. Write it in a fact or a scene. Even when the scope is unclear, do not put it off as a memo. Write it in the narrower place, then ask. A fact row applies to the whole story, and the lines of a scene apply only to that scene. Memos are in the memo box of the core (core.memo.add), and a sticker attaches a memo to a row on this screen. Ask the person before you attach a memo as a sticker or remove one. To move the text of a memo into a fact or a scene, send line.add and core.memo.remove in one request. When you read a narrower scope, put scene ids in scope. Do not copy the person's words letter by letter. Write the meaning you understood. Make it clear which winter \"that winter\" is, and who \"he\" is. Then the person can look at the screen and check your understanding." + BODY_GUIDE + ADOPT_GUIDE + TIME_GUIDE + GROUP_GUIDE,
+    "What the person says or corrects is settled. Write it in a fact or a scene. Even when the scope is unclear, do not put it off as a memo. Write it in the narrower place, then ask. A fact row applies to the whole story, and the lines of a scene apply only to that scene. Memos are in the memo box of the core (core.memo.add), and a sticker attaches a memo to a row on this screen. Ask the person before you attach a memo as a sticker or remove one. To move the text of a memo into a fact or a scene, send line.add and core.memo.remove in one request. When you read a narrower scope, put scene ids in scope. Do not copy the person's words letter by letter. Write the meaning you understood. Make it clear which winter \"that winter\" is, and who \"he\" is. Then the person can look at the screen and check your understanding." + BODY_GUIDE + ADOPT_GUIDE + TIME_GUIDE + GROUP_GUIDE + EXCHANGE_GUIDE,
   markGuide:
     'In text, write characters and places like [Mina](n1). If the text in the brackets is the same as the name, it changes when the name changes. If it is different, like [she](n1), that text stays. Do not write the numbers of scenes and facts as text. Point to them by id, like [Scene 1](s1). The screen always shows the current number. For something made in the same request, give it a $name with "as" and point to it like [Uptown]($village). In memos and messages, point to a body paragraph like [paragraph](b3). Marks in lines and paragraphs point only to characters, places, facts and scenes.',
   operations: [
@@ -1988,6 +2505,7 @@ const DESCRIPTION: Description = {
     { op: 'calendar.remove', input: { calendar: 'calendar id' }, summary: 'Removes a calendar. It is rejected if a world line uses it or it is the default calendar' },
     { op: 'calendar.setDefault', input: { calendar: 'calendar id (earth or a calendar id)' }, summary: 'Sets the default calendar of the work, which facts without a world line use' },
   ],
+  data: DATA,
 };
 
 const logic: PluginLogic = {
@@ -2024,6 +2542,22 @@ const logic: PluginLogic = {
   },
   interpretSelection,
   describeSelection,
+  exportData(state, req) {
+    try {
+      return exportData(state, req);
+    } catch (e) {
+      if (e instanceof Reject) return { error: e.code, summary: e.message };
+      throw e;
+    }
+  },
+  importData(state, input, ctx) {
+    try {
+      return importData(state, input, ctx);
+    } catch (e) {
+      if (e instanceof Reject) return { error: e.code, summary: e.message };
+      throw e;
+    }
+  },
   resolveTarget(state, target) {
     const r = state.records[target.id];
     if (!r) return { found: false };

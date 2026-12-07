@@ -163,7 +163,9 @@ test('list_plugins 에 작업을 주면 전체와 소개, 예 전부, 실행 환
   const described = await call(ai, 'describe_document', { document: doc });
   assert.equal('availablePlugins' in described, false, '설치된 플러그인 전체는 list_plugins 에만 있다');
   assert.equal('aiGuide' in described, false, '편집 인스턴스의 쓰는 법도 guides 에 한 번만 있다');
-  assert.deepEqual(described.guides, [{ package: 'aic.story', title: story.manifest.title, aiGuide: storyGuide }]);
+  // 스토리는 넘기는 데이터를 밝히므로 사용법에 data 가 함께 실린다
+  const storyData = (runner.call(story, 'describe', []) as { data: unknown }).data;
+  assert.deepEqual(described.guides, [{ package: 'aic.story', title: story.manifest.title, aiGuide: storyGuide, data: storyData }]);
 
   // 더하면 그 응답에 더한 화면의 쓰는 법이 있고, 같은 패키지를 둘 더해도 describe_document 에는 한 번이다
   const added = await call(ai, 'add_instance', { document: doc, request_id: 'add-fixture-1', base_revision: made.revision, package: 'aic.fixture' });

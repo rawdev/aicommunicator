@@ -5,7 +5,14 @@ import {
   orderBetween,
   sortKey,
   type CallContext,
+  type DataDeclaration,
   type Description,
+  type ExchangeData,
+  type ExchangeNote,
+  type ExportRequest,
+  type ImportContext,
+  type ImportFieldSpec,
+  type ImportOk,
   type PlanResult,
   type PluginLogic,
   type ProjectResult,
@@ -135,8 +142,46 @@ const question = (s: S, id: string) => s.records[id]?.content as QuestionContent
 function rootOf(s: S): RecordValue | undefined {
   return all(s, 'task').filter((r) => (r.content as TaskContent).parent === null).sort(byIdNumber)[0];
 }
+/**
+ * 들이기의 상태(stepper)에 붙이는 표(트리의 KIDS 와 같다). 부모마다 아이 가지를 childrenOf 의 차례(keyOf)로 든 목록이고, stepper 가 가지를 바꿀
+ * 때마다 고친다. 가지를 더할 때마다 모든 record 를 훑으면, 가지가 1000 개인 계획의 목표 아래에 1000 항목을 들이는 데 실행기의 시간 한도(2초)를
+ * 넘었다. 상태를 바꾸는 곳은 stepper 하나다. 표가 없는 상태(코어가 넘긴 것)에서는 이전처럼 훑는다.
+ */
+interface Kids {
+  list: RecordValue[];
+  keys: string[];
+}
+const KIDS = new WeakMap<S, Map<string | null, Kids>>();
+/** KIDS 에 가지를 넣거나(1) 뺀다(-1). 키에 id 가 들어 있어 같은 키는 없으므로 정렬한 차례와 같다. */
+function kidsPut(kids: Map<string | null, Kids>, r: RecordValue, sign: 1 | -1): void {
+  const c = r.content as TaskContent;
+  let e = kids.get(c.parent);
+  if (!e) kids.set(c.parent, (e = { list: [], keys: [] }));
+  const key = keyOf(r);
+  let lo = 0;
+  let hi = e.keys.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (e.keys[mid] < key) lo = mid + 1;
+    else hi = mid;
+  }
+  if (sign > 0) {
+    e.list.splice(lo, 0, r);
+    e.keys.splice(lo, 0, key);
+  } else if (e.keys[lo] === key) {
+    e.list.splice(lo, 1);
+    e.keys.splice(lo, 1);
+  }
+}
 function childrenOf(s: S, parent: string): RecordValue[] {
-  return all(s, 'task').filter((r) => (r.content as TaskContent).parent === parent).sort(byKey);
+  const kids = KIDS.get(s);
+  if (kids) return kids.get(parent)?.list.slice() ?? [];
+  // byKey 와 같은 차례다. 정렬 키는 가지마다 한 번만 만들고, 이미 차례대로면 정렬하지 않는다(트리와 같다)
+  const keyed = all(s, 'task')
+    .filter((r) => (r.content as TaskContent).parent === parent)
+    .map((r) => [keyOf(r), r] as const);
+  if (keyed.some((x, i) => i > 0 && keyed[i - 1][0] > x[0])) keyed.sort((a, b) => (a[0] < b[0] ? -1 : 1));
+  return keyed.map((x) => x[1]);
 }
 function questionsOf(s: S, taskId: string): RecordValue[] {
   return all(s, 'question').filter((r) => (r.content as QuestionContent).task === taskId).sort(byKey);
@@ -1369,6 +1414,333 @@ function renderOutput(s: S, req: { format?: string; revision?: string; view?: un
   };
 }
 
+// --- 화면 사이에 넘기는 데이터(plugin-guide 3.12절, draft_plugin_exchange.md) ---
+// 내보내기는 목표나 고른 가지를 뿌리로 하는 나무이고, 의존은 나무 옆의 deps 에 둔다. 들이기는 조작 처리기(OPERATIONS)를 plan 처럼 차례로 불러
+// 변경을 만든다. 그래서 들인 가지와 의존의 검사가 조작으로 만든 것과 같다(트리와 같은 모양이다). 질문과 답, 결과는 내보내기만 하고 받지 않는다.
+// 답은 그 계획에서 사람이 정한 것이라 다른 계획에 옮겨 적으면 사람이 정하지 않은 답이 되기 때문이다.
+
+/** 내보내는 칸과 그 뜻. describe().data.exports 와 exportData 가 같이 쓴다. */
+const EXPORT_FIELDS: Record<string, string> = {
+  title: 'Branch name',
+  aim: 'What the branch should achieve',
+  conditions: 'Conditions to keep',
+  method: 'The chosen method and a short reason',
+  status: 'Progress: todo, doing or done',
+  questions:
+    'Questions on the branch in order (json): [{ text, why?, impact?, options?: [{ title, detail? }], answer }]. answer is null while the question waits for the person, otherwise { choice, text, delegated }: choice is the title of the chosen option or null, text is the words given with the answer, delegated is true when the person left it to the AI. Empty parts are left out',
+  results: 'Results connected to the branch in order (json): [{ text, check, note? }]. check is unchecked, meets, partial or differs',
+  deps: 'Dependencies beside the tree: [{ from, to, note? }]. from waits for to (from needs the result of to first) and note says why. Only dependencies whose two ends are exported',
+};
+
+/** 나무와 목록의 항목 하나. 들일 때는 코어가 규정에 맞춘 칸만 있다. */
+interface PlanItem {
+  id: string;
+  title: string;
+  aim?: string;
+  conditions?: string;
+  method?: string;
+  status?: Status;
+  children?: PlanItem[];
+}
+const TEXT_FIELDS = ['title', 'aim', 'conditions', 'method'] as const;
+
+/**
+ * 내보낼 뿌리 가지. 범위가 없으면 목표이고, 있으면 고른 가지다. 고른 다른 가지 아래에 든 가지는 빼고(바깥 가지가 그 아래를 함께 담는다)
+ * 계획을 읽는 차례로 둔다. 사람이 보낸 선택은 화면이 적은 tasks 를 읽고, 그 뒤 지워진 가지와 가지가 아닌 것은 건너뛴다(트리와 같다).
+ */
+function exportRoots(s: S, root: RecordValue, scope: ExportRequest['scope']): string[] {
+  if (!scope) return [root.id];
+  const sel = scope.selection;
+  const ids = sel ? (selectionProblem(sel.payload) === null ? (sel.payload as PlanSelection).tasks : sel.records ?? []) : scope.records ?? [];
+  const picked: string[] = [];
+  const gone: string[] = [];
+  for (const id of ids) {
+    const r = s.records[id];
+    if (!r) gone.push(id);
+    else if (r.type === 'task') picked.push(id);
+    else if (!sel) throw new Reject('INVALID_INPUT', `${id} is a ${r.type}, not a branch. Give branch ids in records; each branch goes with everything under it, its questions and its results`);
+  }
+  if (picked.length === 0) {
+    if (gone.length) throw new Reject('TARGET_NOT_FOUND', `The selected branches were removed since: ${gone.join(', ')}. Export the whole plan, or give branch ids that exist`);
+    throw new Reject('INVALID_INPUT', 'The selection has no branch (a selected question goes with its branch, so select the branch). Select branches on the screen, give branch ids in records, or leave scope out for the whole plan');
+  }
+  const set = new Set(picked);
+  const order = new Map(subtree(s, root.id).map((id, i) => [id, i]));
+  const at = (id: string) => order.get(id) ?? order.size;
+  return [...set].filter((id) => !ancestors(s, id).some((a) => set.has(a))).sort((a, b) => at(a) - at(b) || (a < b ? -1 : 1));
+}
+
+/** 질문 하나를 내보내는 모양으로. 답의 choice 는 고른 대안의 이름이다(대안 id 는 다른 화면에 뜻이 없다). */
+function questionItem(s: S, r: RecordValue) {
+  const q = r.content as QuestionContent;
+  const options = optionsOf(s, r.id).map((o) => {
+    const oc = o.content as OptionContent;
+    return { title: oc.title, ...(oc.detail ? { detail: oc.detail } : {}) };
+  });
+  const a = q.answer;
+  const choice = a?.choice ? ((s.records[a.choice]?.content as OptionContent | undefined)?.title ?? null) : null;
+  return {
+    text: q.text,
+    ...(q.why ? { why: q.why } : {}),
+    ...(q.impact ? { impact: q.impact } : {}),
+    ...(options.length ? { options } : {}),
+    answer: a === null ? null : { choice, text: a.text, delegated: a.delegated },
+  };
+}
+
+function exportData(s: S, req: ExportRequest): ExchangeData {
+  const root = rootOf(s);
+  if (!root) throw new Reject('INVALID_STATE', 'The plan is empty. There is nothing to export');
+  const inside = new Set<string>();
+  const item = (id: string): PlanItem & { questions?: unknown[]; results?: unknown[] } => {
+    inside.add(id);
+    const c = task(s, id);
+    const questions = questionsOf(s, id).map((q) => questionItem(s, q));
+    const results = resultsOf(s, id).map((r) => {
+      const rc = r.content as ResultContent;
+      return { text: rc.text, check: rc.check, ...(rc.note ? { note: rc.note } : {}) };
+    });
+    return {
+      id,
+      title: c.title,
+      ...(c.aim ? { aim: c.aim } : {}),
+      ...(c.conditions ? { conditions: c.conditions } : {}),
+      ...(c.method ? { method: c.method } : {}),
+      status: c.status,
+      ...(questions.length ? { questions } : {}),
+      ...(results.length ? { results } : {}),
+      children: childrenOf(s, id).map((k) => item(k.id)),
+    };
+  };
+  const roots = exportRoots(s, root, req?.scope ?? null).map(item);
+  const depList = all(s, 'dep').sort(byIdNumber).map((r) => r.content as DepContent);
+  const deps = depList.filter((d) => inside.has(d.from) && inside.has(d.to)).map((d) => ({ from: d.from, to: d.to, ...(d.note ? { note: d.note } : {}) }));
+  const halfway = depList.filter((d) => inside.has(d.from) !== inside.has(d.to)).length;
+  const links = all(s, 'link').filter((r) => inside.has((r.content as LinkContent).task)).length;
+  const missing: Array<[number, string]> = [
+    [links, 'links to other screens'],
+    [sequencesOf(s).length, 'playback sequences'],
+    [recordingsOf(s).length, 'recordings'],
+    [halfway, 'dependencies with one end outside the exported branches'],
+  ];
+  return { shape: 'tree', fields: EXPORT_FIELDS, roots, deps, notIncluded: missing.filter(([n]) => n > 0).map(([n, what]) => ({ what, count: n })) };
+}
+
+/**
+ * 들이기가 조작 처리기를 차례로 부르는 틀(트리와 같다). plan 이 한 요청의 조작을 차례로 보듯 앞 단계의 변경을 얹은 상태를 다음 단계에 주고, 임시
+ * 이름은 plan 과 같은 꼴($~단계.번호)이다. 처리기의 거절에는 어느 데이터 항목인지 붙인다. run 은 처리기가 만든 첫 record(새 가지면 그 임시 이름)를
+ * 돌려준다. 상태에는 KIDS 를 붙이고, 변경을 얹을 때 함께 고친다.
+ */
+function stepper(s: S) {
+  const state: S = { records: { ...s.records } };
+  const kids = new Map<string | null, Kids>();
+  for (const r of Object.values(state.records)) if (r.type === 'task') kidsPut(kids, r, 1);
+  KIDS.set(state, kids);
+  const changes: Change[] = [];
+  let step = 0;
+  const run = (op: string, input: Record<string, unknown>, item?: string): string => {
+    const i = step;
+    step += 1;
+    let out: Out;
+    try {
+      out = OPERATIONS[op](state, input, (k) => `$~${i}.${k}`, { tempNames: [], stepIndex: i });
+    } catch (e) {
+      if (e instanceof Reject && item !== undefined) throw new Reject(e.code, `Item ${item}: ${e.message}`);
+      throw e;
+    }
+    for (const c of out.changes) {
+      const old = state.records[c.id];
+      const r: RecordValue | undefined = c.after === null ? undefined : { id: c.id, type: c.type, owner: s.records[c.id]?.owner ?? null, content: c.after };
+      if (r) state.records[c.id] = r;
+      else delete state.records[c.id];
+      if (old?.type === 'task') kidsPut(kids, old, -1);
+      if (r?.type === 'task') kidsPut(kids, r, 1);
+    }
+    changes.push(...out.changes);
+    return out.changes[0]?.id ?? '';
+  };
+  return { state, changes, run };
+}
+
+/** 나무를 위에서 아래로 읽는 차례(앞 차례)로 편 항목들. */
+function flatItems(roots: PlanItem[]): PlanItem[] {
+  const out: PlanItem[] = [];
+  const walk = (list: PlanItem[]) => {
+    for (const x of list) {
+      out.push(x);
+      walk(x.children ?? []);
+    }
+  };
+  walk(roots);
+  return out;
+}
+
+/** 항목의 가지 칸(task.add 와 task.update 의 입력). 데이터에 없는 칸은 넣지 않는다. */
+function taskInput(x: PlanItem): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const f of TEXT_FIELDS) if (typeof x[f] === 'string') out[f] = x[f];
+  if (x.status !== undefined) out.status = x.status;
+  return out;
+}
+
+/**
+ * 앞서 들인 가지에 데이터가 바꾸는 칸만. 글은 task.update 처럼 앞뒤 빈칸을 뺀 값으로 견준다. 데이터에 없는 칸은 그대로 둔다. 비운 칸과 AI 가
+ * drop 으로 뺀 칸을 데이터로는 가를 수 없어서, 사람이 적은 글을 지우지 않는 쪽을 골랐다.
+ */
+function changedInput(c: TaskContent, x: PlanItem): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const f of TEXT_FIELDS) if (typeof x[f] === 'string' && x[f]!.trim() !== c[f]) out[f] = x[f];
+  if (x.status !== undefined && x.status !== c.status) out.status = x.status;
+  return out;
+}
+
+/**
+ * 데이터로 가지를 만든다(plugin-guide 3.12절). 데이터의 뿌리는 place 의 가지 아래에 들고, 그 아래는 데이터의 차례대로 붙는다.
+ * - append: 목표(뿌리) 아래. under: at 의 가지 아래. 바꾸기(replace)는 두지 않는다. 계획에 있던 질문과 답, 결과를 지우게 되기 때문이다.
+ *   계획이 비어 있으면(append) 데이터의 뿌리 하나가 목표가 된다. 뿌리가 여럿이거나 목록이면 거절한다.
+ * - 같은 원본 화면에서 앞서 들인 항목(ctx.imported)은 새로 만들지 않고 그 가지에서 바뀐 칸만 task.update 로 고친다. 자리는 그대로 둔다.
+ * - 나무 옆의 deps 는 양 끝이 이번에 들였거나 앞서 들인 가지일 때만 dep.add 로 더한다. 계획의 규칙(순환, 조상과 자손)으로 거절된 것은 들이기 전체를
+ *   거절하지 않고 까닭과 함께 dropped 에 적는다. 같은 의존이 이미 있으면 데이터에 설명이 있고 다를 때만 dep.update 로 고친다.
+ */
+function importData(s: S, input: { data: ExchangeData; instructions?: { place?: { mode: string; at?: string }; options?: Record<string, unknown> } }, ctx: ImportContext): ImportOk {
+  const d = input.data;
+  if (d.shape !== 'tree' && d.shape !== 'list') throw new Reject('INVALID_INPUT', `The plan takes tree or list data, not ${d.shape}`);
+  const tree = d.shape === 'tree';
+  const roots: PlanItem[] = tree ? (d.roots as PlanItem[]) : (d.items as PlanItem[]).map((x) => ({ id: x.id, title: x.title, ...taskInput(x) }));
+  const mode = input.instructions?.place?.mode ?? 'append';
+  const imported = ctx?.imported ?? {};
+  const st = stepper(s);
+  const top = rootOf(s);
+  let anchor: string | null;
+  if (mode === 'under') {
+    const at = input.instructions?.place?.at;
+    if (typeof at !== 'string' || s.records[at]?.type !== 'task') throw new Reject('INVALID_INPUT', `place.at must be a branch id of this plan${typeof at === 'string' ? `; ${at} is not` : ''}`);
+    anchor = at;
+  } else if (top) anchor = top.id;
+  else if (!tree) throw new Reject('INVALID_INPUT', 'The plan is empty. Write the goal first (task.add without parent), then import the list under it');
+  else if (roots.length !== 1) throw new Reject('INVALID_INPUT', `The plan is empty, so the one root of the data becomes the goal of the plan, but the data has ${count(roots.length, 'root', 'roots')}. Select one subtree with select, or write the goal first`);
+  else anchor = null;
+
+  // 앞서 들인 항목이 만든 가지. 같은 가지를 두 항목이 쓰지 않는다
+  const items = flatItems(roots);
+  const kept = new Map<string, string>();
+  const taken = new Set<string>();
+  for (const x of items) {
+    const rec = imported[x.id];
+    if (rec && !taken.has(rec) && s.records[rec]?.type === 'task') {
+      kept.set(x.id, rec);
+      taken.add(rec);
+    }
+  }
+  const ids: Record<string, string> = {};
+  let added = 0;
+  let updated = 0;
+  const put = (x: PlanItem, parent: string | null) => {
+    const rec = kept.get(x.id);
+    let at: string;
+    if (rec) {
+      const change = changedInput(task(st.state, rec), x);
+      if (Object.keys(change).length) {
+        st.run('task.update', { task: rec, ...change }, x.id);
+        updated += 1;
+      }
+      at = rec;
+    } else {
+      at = st.run('task.add', { ...(parent !== null ? { parent } : {}), ...taskInput(x) }, x.id);
+      added += 1;
+    }
+    ids[x.id] = at;
+    for (const k of x.children ?? []) put(k, at);
+  };
+  for (const r of roots) put(r, anchor);
+
+  // 의존. 거절의 까닭에 든 임시 이름은 데이터 항목 id 로 바꿔 적는다(AI 는 데이터의 id 로 생각한다)
+  const dropped: ExchangeNote[] = [];
+  const taskOf = (item: string): string | null => {
+    if (ids[item] !== undefined) return ids[item];
+    const rec = imported[item];
+    return rec && st.state.records[rec]?.type === 'task' ? rec : null;
+  };
+  const itemOf = new Map(Object.entries(ids).filter(([, rec]) => rec.startsWith('$')).map(([item, rec]) => [rec, item]));
+  const named = (text: string) => text.replace(/\$~\d+\.\d+/g, (t) => (itemOf.has(t) ? `item ${itemOf.get(t)}` : t));
+  let linked = 0;
+  if (tree && Array.isArray(d.deps)) {
+    let away = 0;
+    const refused: string[] = [];
+    for (const x of d.deps as Array<{ from?: unknown; to?: unknown; note?: unknown }>) {
+      if (typeof x?.from !== 'string' || typeof x?.to !== 'string') {
+        refused.push('from and to must be data item ids');
+        continue;
+      }
+      const a = taskOf(x.from);
+      const b = taskOf(x.to);
+      if (!a || !b) {
+        away += 1;
+        continue;
+      }
+      const note = typeof x.note === 'string' ? x.note : '';
+      const twin = all(st.state, 'dep').find((r) => (r.content as DepContent).from === a && (r.content as DepContent).to === b);
+      try {
+        if (!twin) st.run('dep.add', { from: a, to: b, note });
+        else if (note.trim() !== '' && note.trim() !== (twin.content as DepContent).note) st.run('dep.update', { dep: twin.id, note });
+        else continue;
+        linked += 1;
+      } catch (e) {
+        if (!(e instanceof Reject)) throw e;
+        refused.push(`${x.from} to ${x.to}: ${named(e.message)}`);
+      }
+    }
+    if (away) dropped.push({ what: 'dependencies', count: away, note: 'An end is not in this import or an earlier import from the same screen' });
+    if (refused.length) {
+      const more = refused.length > 3 ? `; and ${refused.length - 3} more` : '';
+      dropped.push({ what: 'dependencies', count: refused.length, note: `Not added by the dependency rules of the plan: ${refused.slice(0, 3).join('; ')}${more}` });
+    }
+  }
+
+  const where = anchor === null ? 'with the one root as the goal of the plan' : `under ${label(s, anchor)}`;
+  const parts = [`Imported ${count(items.length, 'item', 'items')} into the plan ${where}: ${count(added, 'new branch', 'new branches')}`];
+  if (kept.size) parts.push(`${count(kept.size, 'branch', 'branches')} imported before kept in place (${updated} updated)`);
+  if (linked) parts.push(`${count(linked, 'dependency', 'dependencies')} added or updated`);
+  return { changes: st.changes, summary: `${parts.join(', ')}.`, dropped, ids };
+}
+
+const TASK_SPECS: Record<string, ImportFieldSpec> = {
+  title: { type: 'text', required: true, about: 'Branch name' },
+  aim: { type: 'text', about: 'What the branch should achieve' },
+  conditions: { type: 'text', about: 'Conditions to keep' },
+  method: { type: 'text', about: 'The chosen method and a short reason' },
+  status: { type: 'text', values: ['todo', 'doing', 'done'], about: 'Progress. todo if left out' },
+};
+const UNDER_SPEC = { about: 'Under the branch given in at', at: 'required' as const };
+const KEPT_NOTE = 'Items imported before from the same screen are updated in place instead of added again; fields the data does not carry stay as they are';
+const NOT_IMPORTED = "Questions, answers and results are not imported (an answer is the person's decision in the plan where it was made), so they are listed in dropped";
+
+const DATA: DataDeclaration = {
+  exports: { shape: 'tree', summary: 'The plan: the goal, or the picked branches as roots, each with everything under it, its questions and results, and the dependencies between the exported branches', fields: EXPORT_FIELDS },
+  imports: [
+    {
+      shape: 'tree',
+      summary: `Each item becomes a branch under its parent; the roots of the data go under the place. ${KEPT_NOTE}. ${NOT_IMPORTED}`,
+      fields: TASK_SPECS,
+      extras: {
+        deps: 'Dependencies between items: [{ from, to, note? }]. from waits for to (from needs the result of to first); from and to are data item ids. One is added only when both ends are imported now or were imported before from the same screen. One the plan refuses (a cycle, or ends that are ancestor and descendant) is left out and listed in dropped with the reason',
+      },
+      place: {
+        append: { about: 'Under the goal (the root). If the plan is empty, the one root of the data becomes the goal' },
+        under: UNDER_SPEC,
+      },
+      example: { place: { mode: 'under', at: 't3' } },
+    },
+    {
+      shape: 'list',
+      summary: `Each item becomes a branch, in order. ${KEPT_NOTE}`,
+      fields: TASK_SPECS,
+      place: { append: { about: 'Under the goal (the root). The plan must have one' }, under: UNDER_SPEC },
+      example: { place: { mode: 'append' } },
+    },
+  ],
+};
+
 const AI_GUIDE = [
   'This screen is Task Tree. The person sets the outline (the goal and conditions at the root), you break it down into branches of an action plan, and you attach questions only where the person needs to decide.',
   'Write what you write into the work (names, aims, conditions, methods, questions, options, results) in the language the person uses.',
@@ -1392,6 +1764,7 @@ const AI_GUIDE = [
   'The person records on the screen: the record button, then expanding and collapsing branches and the focus icon on a branch, which moves the view to that branch and what is shown under it. You read the recording with read_selection and write a playback sequence with sequence.add so that it plays smoothly. Where a box of a recording covers a branch and what is shown under it, use the target { "node": id, "with": "branch" } instead. You can also write a sequence from the words of the person alone. Change a sequence with sequence.update, giving only the fields that change. Keep the recording unless the person asks you to remove it. A full read lists the playback sequences and the recordings.',
   'When the person wants a moving picture, tell them how to record it: the round record button on the screen records the branches they expand and collapse and the focus icon they press on a branch, and pressing it again stops and sends the recording to you. They can also tell you the order in words. When the person wants the file, save it yourself with save_output and the view { "sequence": id } (add "transparent": true for no background). Then tell the person that it is in the Saved files list of the Outputs tab, where they can download it or put it in a slide. The person can also save it with the save button of the playback sequence on the screen. Add "transparent": true to the view for an SVG with no background, so that it sits on the slide or page behind it; leave it out for a white background.',
   'How to read this screen: read the plan with read_concept. That text has everything: branches, status, questions and answers, dependencies, results, links, playback sequences and recordings. The picture shows only branch names and status marks, and its layout is automatic, so do not read the image after ordinary edits. Use read_image only to check a playback sequence after you write or change it (view { "sequence": id } shows its last picture), or when the person asks how the picture or a saved file looks; without sequence it shows the whole plan unfolded. For a large plan, read one branch with a branch id as scope. Read a recording with read_selection.',
+  'Moving data to and from other screens: export_data gives a tree of branches with title, aim, conditions, method, status, questions (with options and answers) and results, and deps beside it (dependencies whose two ends are exported). import_data takes a tree or a list whose items have this plan\'s fields: title (required), aim, conditions, method and status (todo, doing or done), and deps beside a tree (from and to are data item ids). Give map for a field with another name (such as name or label to title) and values or else for other status words. Place the items under the goal (append) or under a branch id given in at (under); an empty plan takes one root as its goal. Questions, answers and results are not imported, because an answer is the person\'s decision in the plan where it was made; ask the person again in this plan when it needs a decision. Importing again from the same screen updates the branches made before in place instead of adding new ones.',
 ].join(' ');
 // 재생 순서의 안내 글(공통 모듈)은 모든 화면이 같은 글을 그대로 넣는다
 const FULL_GUIDE = `${AI_GUIDE}\n\n${SEQUENCE_GUIDE}`;
@@ -1402,6 +1775,7 @@ const DESCRIPTION: Description = {
   version: VERSION,
   title: 'Task Tree',
   aiGuide: FULL_GUIDE,
+  data: DATA,
   views: [
     {
       summary: 'The moving SVG of one playback sequence. A still image cannot play, so read_image shows the last picture of the sequence. Without view the output is the whole plan, every branch unfolded.',
@@ -1538,6 +1912,8 @@ const logic: PluginLogic = {
     const r = state.records[target.id];
     return r ? { found: true, label: resolveLabel(state, r.id) } : { found: false };
   },
+  exportData: (state, req) => run(() => exportData(state, req)),
+  importData: (state, input, ctx) => run(() => importData(state, input, ctx)),
 };
 
 (globalThis as unknown as { __aicPlugin: PluginLogic }).__aicPlugin = logic;

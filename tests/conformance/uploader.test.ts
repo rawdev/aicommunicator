@@ -102,6 +102,8 @@ test('화면 사용법과 플러그인 목록: 사람이 설치한 플러그인�
   };
   const guideOf = (p: LoadedPlugin) => runner.call(p, 'describe', []).aiGuide as string;
   const storyTitle = story.manifest.title ?? 'aic.story';
+  // 스토리는 넘기는 데이터를 밝히므로 describe_document 의 사용법에는 data 가 함께 실린다(add_instance 의 사용법에는 없다)
+  const storyData = { data: runner.call(story, 'describe', []).data };
 
   // 함께 든 것만: 지금까지와 같다
   const a = await open([fixture, story]);
@@ -122,7 +124,7 @@ test('화면 사용법과 플러그인 목록: 사람이 설치한 플러그인�
   // 함께 든 다른 플러그인의 사용법은 그대로다
   await b.engine.addInstance(b.ai, { requestId: 'add', base: await b.latest(), package: 'aic.story' });
   const both = await b.reads.describeDocument(b.ai);
-  assert.deepEqual(both.guides![1], { package: 'aic.story', title: storyTitle, aiGuide: guideOf(story) });
+  assert.deepEqual(both.guides![1], { package: 'aic.story', title: storyTitle, aiGuide: guideOf(story), ...storyData });
   // 목록에는 알림을 한 번 싣고, 항목의 origin 이 어느 것인지 말한다
   const list = await b.reads.listPlugins();
   assert.equal(list.uploaderNote, UPLOADER_NOTE);

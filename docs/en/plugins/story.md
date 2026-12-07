@@ -197,6 +197,7 @@ The `aiGuide` of `describe()` is in English and runs in this order.
 4. Adopting: adopt with `body.adopt` only when the person says to go with that output. Attach `artifact` to the request and put only the scenes to adopt in `keys`.
 5. Time: the rules of section 4. A calendar is a matter of the work's world, so unless the person says otherwise, write in the Earth calendar and say that you did. If the person wants a special calendar, make it without asking permission first, then tell them its shape. If the person says "that happens after the war", change the time of the fact, not the order of scenes.
 6. Groups: use `items` of `group.add` to group a few scenes. If the person did not ask for grouping, first show how you would group them and ask.
+7. Moving data: section 9. It says what fields the list from `export_data` has, what fields `import_data` takes and its three places, that time, groups and marks are not imported so the AI adds them with operations afterwards if the person wants them, and that importing again from the same screen updates the rows made before.
 
 `markGuide` is the mark rules of section 2.1. The manual's "What to ask the person first" section gathers what to ask the person first: adopting an output, editing body text the person did not ask to be rewritten, when changing lines makes them differ from the body, attaching and detaching stickers, removing a memo that has stickers, making groups the person did not ask for, and dropping the person's change in a conflict.
 
@@ -234,7 +235,17 @@ This plugin makes no file output. There is no `renderOutput`, so the screen has 
 
 The outputs of this screen are text outputs made by the core's generation tools. The AI gets material with `begin_generation`, and puts into `finish_generation` text that starts each scene with a `<<scene id>>` marker line. The output appears in the host's output tab, and the AI reads it again with `read_artifact`. Several consecutive scenes are made at once as a list, so that the connections between scenes go into the material. When a person asks to fix an output, the AI does not edit the output's text but edits facts or scenes and makes it again. A remade output gets a new id, and the body does not change. An output becomes part of the work only after the adoption in sections 7 and 3.
 
-## 9. Versions
+## 9. Moving data (2026-12-07, core exchange, second batch)
+
+The story gives a list of rows (facts and scenes) and takes a list of the same shape. This is not the same as adopting an output into the body (`body.adopt` in section 3). The import calls `row.add`, `row.update`, `line.add`, `line.update`, `line.remove`, `para.add`, `para.update` and `para.remove` one after another, as a plan does, so places, order and the refusal of empty text are the same as for operations.
+
+- **What it gives.** A list with the facts first, in the order the screen shows them (facts with a time in the order of events, then facts without a time), and then the scenes in reading order. Each item has `kind` (`fact` or `scene`), `title` (only when there is one), `time` (the text as the person wrote it, only for facts and for scenes with their own time), `group` (title of the group that holds the scene), `lines` and `body` (the body paragraphs of a scene). Lines and body are plain text in which marks are written as the names they show, without ids. Scopes: row ids in `records` (the whole row), line ids (only those lines of their row), paragraph ids (only those paragraphs of their scene), or a selection the person sent, read from the rows and paragraphs the screen wrote; characters and places in it are skipped. `notIncluded` lists, only when there are some, characters and places, relations, stickers, world lines, calendars, row metadata (facts covered, point of view, world lines) and marks turned into plain text.
+- **What it takes.** A list with `title`, `kind` (`fact` or `scene`, a scene when left out), `lines` and `body`. `title` is not required, because facts on this screen often have no title. Time and group are not taken, so the core drops them: a time has to be read with this work's calendars, and groups are the structure of this story. Text is not read for marks and stays one plain text segment, because `[Mina](n1)` from another screen does not point to a character of this screen. There are three places. `append` puts facts at the end of the facts and scenes right after the last scene in reading order (inside that scene's group), the same as the default of `row.add`. `after` puts facts after `at` when it is a fact, and scenes after `at` when it is a scene or a group, in the order of the data. `group` puts scenes at the end of the group in `at`. Items of the other list (for example facts in data imported with `group`) are not refused but go to the end of their list, and the summary says where they went, so that one piece of data need not be split into facts and scenes and imported twice. Blank lines and paragraphs, the body of facts, and items with no title, lines or body are not made and are listed in `dropped`. Text exactly equal to a temporary name of this import (like `$~0.1`) is refused, because the core would turn it into an id.
+- **Importing again** from the same screen updates the rows made before instead of adding new ones. Only the title, lines and body that the data has are changed; fields the data does not have stay as they are. Lines and paragraphs are compared first with first, second with second: when the shown text is the same they are kept with their marks, when it differs they are rewritten, extra ones are removed and missing ones are added at the end. So unchanged lines and paragraphs keep their ids and the stickers on them. Stickers on removed lines and paragraphs stay, as with the remove operations, and the summary gives their count. Rows are not moved. Importing as a scene what was made as a fact before, or the other way round, is refused.
+- **Speed.** As in the tree, the import's state (`stepper`) carries four tables, updated with every change: `TYPED` (records of each type), `KIDS` (the lines of each row and the paragraphs of each scene, in order), `NEST` (the scenes and groups in each group, in order) and `FACTS` (the facts in order). So adding a scene does not rebuild and sort the scene tree. States from the core have no tables and are scanned as before. Also, only when the import calls them, `row.add` does not copy every record and `para.update` does not look for the changed part for its summary. 300 scenes with 20 paragraphs each (6000 paragraphs) take about 0.4 s in the runner on this computer, and importing them again with every paragraph changed about 0.35 s (the limit is 2 s per call). Without `NEST` and `FACTS`, 600 scenes with no paragraphs went over the limit. When the data is too large for one import, the core says to split it with `part_too_large`.
+- **Checks.** `logic/exchange.test.ts` (9 tests): the declaration; the order of the export and `notIncluded`; scopes (rows, lines, paragraphs, a selection, a removed selection); importing into another story and importing again (stickers that stay, and nothing changed when the same data comes again); a list from another screen with `map`, and a wrong `at` refused; the order for each place; plain text, `dropped` and refusals; 6000 paragraphs within the runner's default limits, then `validate`, and importing them again with every paragraph changed; the import's changes against the same operations sent one at a time to `plan` (which has no tables and scans).
+
+## 10. Versions
 
 `dataVersion` has been 1 from the start, because added record kinds and fields keep old records readable as they are. With the same `dataVersion`, the core opens a work even if the package version differs, and when new code writes for the first time it puts a version revision in the common history and raises the instance's version. The version is never lowered ([033 section 4.3](../history/033_shared_artifacts_detail_design.md)).
 
@@ -256,21 +267,22 @@ The outputs of this screen are text outputs made by the core's generation tools.
 
 The registry site cannot change the bundle of a version once uploaded, so the version is raised whenever what the site shows changes, such as the introduction or icon, even if the logic does not change.
 
-## 10. Code and tests
+## 11. Code and tests
 
 | File | Content |
 | --- | --- |
 | `packages/plugin-story/manifest.json` | id, version, `dataVersion`, introduction (`about`, `examples`), `requires` (`os: "any"`, no outside tools), manual and samples |
-| `packages/plugin-story/logic/index.ts` | records, 32 operations, `validate`, `extractRefs`, `project`, `prepareGeneration`, `interpretSelection`, `describeSelection`, `resolveTarget`, aiGuide |
+| `packages/plugin-story/logic/index.ts` | records, 32 operations, `validate`, `extractRefs`, `project`, `prepareGeneration`, `interpretSelection`, `describeSelection`, `resolveTarget`, `exportData`, `importData`, aiGuide |
+| `packages/plugin-story/logic/exchange.test.ts` | tests of moving data (section 9) |
 | `packages/plugin-story/logic/calendar.ts` | checking calendar data, reading and writing time text, the built-in Earth calendar |
 | `packages/plugin-story/build.mjs` | bundles the logic into one file (`dist/logic.js`) to put into QuickJS |
 | `packages/plugin-story/ui/index.html` | screen |
 | `packages/plugin-story/docs/manual.md` | detailed manual. People read it with [Manual] in the plugin window, and the AI with `read_plugin_manual` |
 | `packages/plugin-story/samples/` | two examples exported with `aic export-sample` from real work: `scene-body` (writing the setting, making a body and adopting it) and `time-and-groups` (writing times on facts and grouping scenes) |
 
-The tests are `story-body`, `story-calendar`, `story-group`, `story-lang`, `story-rendered`, `story-selection` and `story-time` in `tests/e2e/`, and they are part of `npm test`. `story-lang` checks that every source text given to `t()` has a Korean entry, that there are no unused entries, and that `{name}` positions match.
+The tests are `story-body`, `story-calendar`, `story-group`, `story-lang`, `story-rendered`, `story-selection` and `story-time` in `tests/e2e/`, and they are part of `npm test`. `story-lang` checks that every source text given to `t()` has a Korean entry, that there are no unused entries, and that `{name}` positions match. Moving data is checked by `packages/plugin-story/logic/exchange.test.ts`, which is part of `npm test` too.
 
-## 11. Not decided yet
+## 12. Not decided yet
 
 - Adopting only one part of an output, and adopting an output that is not text (a picture) into the body ([033 section 9](../history/033_shared_artifacts_detail_design.md)).
 - The "settled things" of media that are not text, such as video storyboards or game dialogue. To be decided when record kinds for those media are needed.
@@ -278,7 +290,7 @@ The tests are `story-body`, `story-calendar`, `story-group`, `story-lang`, `stor
 - Weekdays, days outside months, moon phases and seasons in calendars.
 - Sharing a time standard with other works. To be looked at after reading between plugins is decided.
 
-## 12. Decision records
+## 13. Decision records
 
 - The concept screen and the data and operations of the first loop: [011 sections 3, 5 and 6](../history/011_first_loop_detail_design.md), modules: [017 section 5.3](../history/017_first_loop_module_design.md)
 - Moving memos to the core and keeping stickers: [029](../history/029_core_memo_detail_design.md)
@@ -290,3 +302,4 @@ The tests are `story-body`, `story-calendar`, `story-group`, `story-lang`, `stor
 - Screen language: [032 section 36](../history/032_common_protocol_detail_design.md)
 - The plugin writes in aiGuide what to read with and when: [032 section 38](../history/032_common_protocol_detail_design.md)
 - Principles for sharing and adopting outputs: [999 section 2](../history/999_decisions.md), official plugins and license: [999 section 4.2](../history/999_decisions.md)
+- Moving data between screens (`exportData`, `importData`): [data exchange draft, section 11 item 3](../history/draft_plugin_exchange.md), `packages/cli/plugin-guide.md` section 3.12

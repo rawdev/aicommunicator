@@ -2,7 +2,21 @@
 // record 는 과정 메모(log) 하나뿐이다. AI 가 메모 여럿으로 기록 글을 써서 생성 결과물을 만들고, 코어의 외부 연결이 그 결과물을
 // AiAkiv 로 보낸다. 이 플러그인은 네트워크와 AiAkiv 를 모른다. 어느 메모를 보냈는지는 AI 가 보낸 뒤 log.markSent 로 적은 표시만 안다
 // (0.1.9, rawdev 2026-12-01 "코어는 가능하면 플러그인의 흐름과 연관이 없어야 해", 설계 3.4절).
-import type { CallContext, Description, GenerationPrep, PlanResult, PluginLogic, ProjectResult, StateSnapshot, Violation } from '@aic/plugin-sdk';
+import type {
+  CallContext,
+  DataDeclaration,
+  Description,
+  ExchangeData,
+  ExportRequest,
+  GenerationPrep,
+  ImportContext,
+  ImportOk,
+  PlanResult,
+  PluginLogic,
+  ProjectResult,
+  StateSnapshot,
+  Violation,
+} from '@aic/plugin-sdk';
 import type { Change, PendingChange, RecordValue, Scope } from '@aic/protocol';
 
 const PACKAGE_ID = 'aic.process-log';
@@ -65,8 +79,24 @@ const chars = (s: string) => [...s].length;
 const idNumber = (id: string) => Number(id.replace(/\D/g, '') || '0');
 const orderOf = (r: RecordValue) => (r.content as LogContent).order;
 const byOrder = (a: RecordValue, b: RecordValue) => orderOf(a) - orderOf(b) || idNumber(a.id) - idNumber(b.id) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+/**
+ * 들이기 동안의 목록 차례. 들이기의 stepper 가 만든 상태에만 있고 변경을 얹을 때마다 함께 고친다. log.add 가 메모마다 모든 record 를 다시
+ * 정렬하면 1000 메모가 있는 기록에 1000 항목을 들일 때 실행기의 시간 한도(2초)를 넘었다.
+ */
+const LISTS = new WeakMap<S, RecordValue[]>();
 /** 목록의 차례. 순서 값이 같으면(두 참여자가 동시에 더한 때) id 번호 차례다. */
-const logsOf = (s: S) => Object.values(s.records).filter((r) => r.type === TYPE).sort(byOrder);
+const logsOf = (s: S) => LISTS.get(s)?.slice() ?? Object.values(s.records).filter((r) => r.type === TYPE).sort(byOrder);
+/** 차례대로인 list 에서 r 이 들 자리(byOrder 로 r 보다 앞인 것의 수). r 이 list 에 있으면 그 자리다. */
+function listAt(list: RecordValue[], r: RecordValue): number {
+  let lo = 0;
+  let hi = list.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (byOrder(list[mid], r) < 0) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
 const log = (s: S, id: string) => s.records[id].content as LogContent;
 
 /** 순서 값을 뺀 메모의 칸. 선택 칸의 null 과 undefined 는 "없음" 이다. */
@@ -464,6 +494,167 @@ function describeSelection(s: S, input: { selection: unknown; redrawn?: unknown;
   return { text: lines.join('\n'), targets, gone };
 }
 
+// --- 화면 사이에 넘기는 데이터(plugin-guide 3.12절, draft_plugin_exchange.md) ---
+// 메모 하나가 목록의 항목 하나다. 보낸 표시(sent)는 이 기록을 AiAkiv 로 보낸 일이라 내보내지 않고 notIncluded 에 수만 적는다. 들이기는 log.add 와
+// log.update 를 plan 처럼 차례로 불러 변경을 만든다. 그래서 칸의 검사와 한도, 줄바꿈 맞추기가 조작으로 만든 것과 같고, 들인 메모에는 보낸 표시가
+// 없다(이 기록에서 보낸 적이 없다).
+
+/** 내보내는 칸과 그 뜻. describe().data.exports 와 exportData 가 같이 쓴다. */
+const EXPORT_FIELDS: Record<Field, string> = {
+  title: 'One-line name of the memo',
+  decided: 'What was decided or done',
+  why: 'The reason for the decision. Left out when there is none',
+  code: 'Code or commands kept with the memo. Left out when there is none',
+};
+
+/** 내보낼 메모. 범위가 없으면 모두이고, 있으면 고른 메모다. 어느 쪽이든 목록의 차례다. 사람이 보낸 선택은 화면이 적은 logs 를 읽는다. */
+function exportLogs(s: S, scope: ExportRequest['scope']): RecordValue[] {
+  const list = logsOf(s);
+  if (!scope) return list;
+  const sel = scope.selection;
+  const ids = sel ? (selectionProblem(sel.payload) === null ? (sel.payload as LogSelection).logs : sel.records ?? []) : scope.records ?? [];
+  const want = new Set<string>();
+  const gone: string[] = [];
+  for (const id of ids) {
+    const r = s.records[id];
+    if (r?.type === TYPE) want.add(id);
+    else if (!r) gone.push(id);
+    else if (!sel) throw new Reject('INVALID_INPUT', `${id} is not a process memo. Give memo ids in records`);
+  }
+  if (!want.size) {
+    if (gone.length) throw new Reject('TARGET_NOT_FOUND', `The selected memos were removed since: ${gone.join(', ')}. Export all memos, or give memo ids that exist`);
+    throw new Reject('INVALID_INPUT', 'The selection has no memo. Select memos on the screen, give memo ids in records, or leave scope out for all memos');
+  }
+  return list.filter((r) => want.has(r.id));
+}
+
+function exportData(s: S, req: ExportRequest): ExchangeData {
+  if (!logsOf(s).length) throw new Reject('INVALID_STATE', 'There are no process memos to export');
+  const picked = exportLogs(s, req?.scope ?? null);
+  const items = picked.map((r) => {
+    const c = r.content as LogContent;
+    return { id: r.id, title: c.title, decided: c.decided, ...(c.why ? { why: c.why } : {}), ...(c.code ? { code: c.code } : {}) };
+  });
+  const marked = picked.filter((r) => (r.content as LogContent).sent).length;
+  const note = 'Whether the memo was saved to AiAkiv from this log (log.markSent). Imported memos have none';
+  return { shape: 'list', fields: EXPORT_FIELDS, items, notIncluded: marked ? [{ what: 'sent marks', count: marked, note }] : [] };
+}
+
+/**
+ * 들이기가 조작 처리기를 차례로 부르는 틀(트리의 stepper 와 같다). 앞 단계의 변경을 얹은 상태를 다음 단계에 주고, 임시 이름은 plan 과 같은
+ * 꼴($~단계.번호)이다. 처리기의 거절에는 어느 데이터 항목인지 붙인다. try 는 처리기의 결과만 내고, keep 이 그 결과를 상태에 얹는다. 앞서 들인
+ * 메모를 고칠 때 아무 칸도 바뀌지 않으면 얹지 않으려는 것이다.
+ */
+function stepper(s: S) {
+  const state: S = { records: { ...s.records } };
+  const list = logsOf(s);
+  LISTS.set(state, list);
+  const changes: Change[] = [];
+  let step = 0;
+  const attempt = (op: string, input: Record<string, unknown>, item: string): Out => {
+    const i = step;
+    step += 1;
+    try {
+      return OPERATIONS[op](state, input, (k) => `$~${i}.${k}`, { tempNames: [], stepIndex: i });
+    } catch (e) {
+      if (e instanceof Reject) throw new Reject(e.code, `Item ${item}: ${e.message}`);
+      throw e;
+    }
+  };
+  const keep = (out: Out) => {
+    // 바뀐 메모를 목록 차례에서 먼저 모두 빼고 새 모양을 넣는다. 순서 값을 다시 매긴 변경은 여럿이 한꺼번에 바뀌어, 하나씩 바꾸면 그 사이에 차례가 어긋난다
+    for (const c of out.changes) {
+      const old = state.records[c.id];
+      if (old?.type !== TYPE) continue;
+      const i = listAt(list, old);
+      if (list[i]?.id === c.id) list.splice(i, 1);
+    }
+    for (const c of out.changes) {
+      if (c.after === null) {
+        delete state.records[c.id];
+        continue;
+      }
+      const r = { id: c.id, type: c.type, owner: s.records[c.id]?.owner ?? null, content: c.after };
+      state.records[c.id] = r;
+      if (r.type === TYPE) list.splice(listAt(list, r), 0, r);
+    }
+    changes.push(...out.changes);
+  };
+  return { state, changes, attempt, keep };
+}
+
+interface LogItem {
+  id: string;
+  title: string;
+  decided: string;
+  why?: string;
+  code?: string;
+}
+
+/**
+ * 데이터로 메모를 만든다(plugin-guide 3.12절). 항목마다 목록 끝에 메모 하나이고 보낸 표시는 없다. 같은 원본 화면에서 앞서 들인 항목(ctx.imported)은
+ * 새로 만들지 않고 log.update 로 고친다. log.update 는 바뀐 칸만 바뀐 것으로 적고, 보낸 표시가 있던 메모의 칸이 바뀌면 "보낸 뒤 고침" 으로 바꾼다.
+ * 데이터에 없는 칸(why, code)은 그대로 둔다. 비운 칸과 AI 가 drop 으로 뺀 칸을 데이터로는 가를 수 없어서, 적은 글을 지우지 않는 쪽을 골랐다.
+ */
+function importData(s: S, input: { data: ExchangeData }, ctx: ImportContext): ImportOk {
+  const d = input.data;
+  if (d.shape !== 'list') throw new Reject('INVALID_INPUT', `The process log takes list data, not ${d.shape}`);
+  const items = d.items as LogItem[];
+  const imported = ctx?.imported ?? {};
+  const st = stepper(s);
+  const ids: Record<string, string> = {};
+  const taken = new Set<string>();
+  let added = 0;
+  let kept = 0;
+  let updated = 0;
+  let wasSent = 0;
+  for (const x of items) {
+    const fields = { title: x.title, decided: x.decided, ...(x.why !== undefined ? { why: x.why } : {}), ...(x.code !== undefined ? { code: x.code } : {}) };
+    const rec = imported[x.id];
+    if (rec && !taken.has(rec) && st.state.records[rec]?.type === TYPE) {
+      taken.add(rec);
+      kept += 1;
+      ids[x.id] = rec;
+      const before = log(st.state, rec);
+      const out = st.attempt('log.update', { log: rec, ...fields }, x.id);
+      const after = out.changes[0].after as LogContent;
+      if (FIELDS.every((f) => (before[f] ?? '') === (after[f] ?? ''))) continue;
+      st.keep(out);
+      updated += 1;
+      if (before.sent) wasSent += 1;
+    } else {
+      const out = st.attempt('log.add', fields, x.id);
+      st.keep(out);
+      // 순서 값을 다시 매기면 새 메모의 변경이 첫째가 아닐 수 있다. 새 record 는 prefix 를 가진 것 하나다
+      ids[x.id] = out.changes.find((c) => c.prefix !== undefined)!.id;
+      added += 1;
+    }
+  }
+  const parts = [`Imported ${count(items.length, 'item')} into the process log: ${count(added, 'new memo')} at the end`];
+  if (kept) parts.push(`${count(kept, 'memo')} imported before kept (${updated} updated)`);
+  const sentNote = wasSent ? ` ${count(wasSent, 'updated memo')} had been saved to AiAkiv, so ${wasSent === 1 ? 'it now shows' : 'they now show'} edited after saving.` : '';
+  return { changes: st.changes, summary: `${parts.join(', ')}. Imported memos have no sent mark.${sentNote}`, dropped: [], ids };
+}
+
+const DATA: DataDeclaration = {
+  exports: { shape: 'list', summary: 'The process memos in list order; sent marks are not exported', fields: EXPORT_FIELDS },
+  imports: [
+    {
+      shape: 'list',
+      summary:
+        'Each item becomes a process memo at the end of the list, with no sent mark (it was not sent from this log). Items imported before from the same screen are updated instead of added again; a field the data does not carry stays as it is, and an updated memo that was saved to AiAkiv shows edited after saving',
+      fields: {
+        title: { type: 'text', required: true, about: `One-line name of the memo, up to ${LIMITS.title} characters` },
+        decided: { type: 'text', required: true, about: `What was decided or done, up to ${LIMITS.decided} characters` },
+        why: { type: 'text', about: `The reason for the decision, up to ${LIMITS.why} characters` },
+        code: { type: 'text', about: `Code or commands to keep with the memo, up to ${LIMITS.code} characters` },
+      },
+      place: { append: { about: 'At the end of the list' } },
+      example: { place: { mode: 'append' } },
+    },
+  ],
+};
+
 const AI_GUIDE = [
   'This screen is for writing down, as process memos, what the person and you decided while working and why, and for turning several memos into one write-up as an output. The write-up is saved to AiAkiv through the AiAkiv external connection.',
   'Two different requests: writing a memo here and saving to AiAkiv. A memo (log.add) stays in this AIC work only. It reaches AiAkiv only after steps 2 to 6 below. When the person says to note, write down or log something in the process log, write a memo only. When the person says to save it to AiAkiv, to keep it in AiAkiv, or ak save while this screen is in use, do all the steps below, including the send. If you cannot tell which one the person means, write the memo and ask whether to save it to AiAkiv now. Never tell the person a memo is saved to AiAkiv until the send succeeded.',
@@ -481,6 +672,7 @@ const AI_GUIDE = [
   'Read this screen as text with read_concept. It has no picture, so read_image and read_content do not apply here.',
   'A full read shows only the start of each field. To read one memo in full, give its memo id in the scope of read_concept.',
   'When the person selects memos on the screen and sends them with words, read them with read_selection. The words are about those memos, for example what to fix in them.',
+  'Moving data to and from other screens: export_data gives the memos as a list with title, decided, why and code, in list order; the sent marks are not exported, because they record saves from this log. import_data takes a list with title and decided (both required), why and code, and adds each item as a memo at the end with no sent mark. Importing again from the same screen updates the memos made before instead of adding new ones; a field the data does not carry stays as it is, and an updated memo that was saved to AiAkiv shows edited after saving. An imported memo is not saved to AiAkiv until you do steps 2 to 6.',
 ].join(' ');
 
 const DESCRIPTION: Description = {
@@ -539,6 +731,7 @@ const DESCRIPTION: Description = {
       example: [{ op: 'log.markSent', input: { logs: ['lg1', 'lg2'], representation: 'r-1a2b3c', at: '2026-12-01 20:58' } }],
     },
   ],
+  data: DATA,
 };
 
 const run = <T>(f: () => T): T | { error: Reject['code']; summary: string } => {
@@ -580,6 +773,8 @@ const logic: PluginLogic = {
     return r && r.type === TYPE ? { found: true, label: `Memo ${r.id}: ${(r.content as LogContent).title}` } : { found: false };
   },
   describeSelection: (state, input) => run(() => describeSelection(state, input)),
+  exportData: (state, req) => run(() => exportData(state, req)),
+  importData: (state, input, ctx) => run(() => importData(state, input, ctx)),
 };
 
 (globalThis as unknown as { __aicPlugin: PluginLogic }).__aicPlugin = logic;

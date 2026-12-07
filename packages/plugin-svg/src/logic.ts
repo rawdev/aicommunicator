@@ -2,10 +2,25 @@
 // 그림 한 장(canvas)을 부품(part)으로 나누어 두고, 사람과 AI 가 이야기하려고 이름을 붙여 남긴 곳을 node 로 둔다.
 // quad tree 의 조각은 저장하지 않고 그림의 크기에서 계산한다(packages/image-quad). AI 는 조각을 읽기만 한다.
 //
-// 코어 계약(SDK 의 PluginLogic)의 선택 함수 둘도 둔다.
+// 코어 계약(SDK 의 PluginLogic)의 선택 함수 셋도 둔다.
 // - describeSelection(state, { selection, redrawn, current }): 화면이 만든 선택 내용(aic.svg/selection-1)을 AI 가 읽을 글로 옮긴다.
 // - renderOutput(state, { format, revision }): 그림을 SVG 파일로 만든다. 화면이 그리는 SVG 와 같은 함수에서 나온다.
-import { boundAfterOrder, orderBetween, type CallContext, type Description, type PlanResult, type PluginLogic, type ProjectResult, type StateSnapshot, type Violation } from '@aic/plugin-sdk';
+// - exportData(state, { scope }): 부품을 다른 화면에 넘기는 목록으로 낸다. 애니메이션 화면(aic.animation)이 그대로 들인다.
+import {
+  boundAfterOrder,
+  orderBetween,
+  type CallContext,
+  type DataDeclaration,
+  type Description,
+  type ExchangeData,
+  type ExchangeNote,
+  type ExportRequest,
+  type PlanResult,
+  type PluginLogic,
+  type ProjectResult,
+  type StateSnapshot,
+  type Violation,
+} from '@aic/plugin-sdk';
 import type { Change, ContentRef, PendingChange, RecordValue, Scope } from '@aic/protocol';
 import { deepestPieceAt, overlaps, pieceProblem, pieceRect, smallestPieceContaining, type Grid, type Rect } from '../../image-quad/src/index.ts';
 import {
@@ -37,6 +52,7 @@ import {
   SHAPE_WORD,
   SHAPES,
   union,
+  UNIT,
   vecInput,
   type CanvasContent,
   type Geo,
@@ -853,6 +869,130 @@ function renderOutput(s: S, req: { format?: string; revision?: string; view?: un
   };
 }
 
+// --- 화면 사이에 넘기는 데이터(plugin-guide 3.12절, draft_plugin_exchange.md) ---
+// 내보내기만 한다. 바깥 SVG 를 들이지 않으므로(svg.md 1절) 들이기는 밝히지 않는다. 부품 하나가 목록의 항목 하나이고 그리는 차례(묶음이 안의
+// 부품보다 앞)다. 칸의 이름과 값은 record 와 같아서 애니메이션 화면(aic.animation)이 같은 이름으로 받는다(animation.md 3절).
+
+/** 내보내는 칸과 그 뜻. describe().data.exports 와 exportData 가 같이 쓴다. 옆 칸 canvas 의 뜻도 적는다. */
+const EXPORT_FIELDS: Record<string, string> = {
+  kind: 'shape or group',
+  name: 'Part name. Left out when the part has no name',
+  parent: 'Item id of the group that holds the part. Left out at the top level, and when that group is not exported',
+  shape: `Shape kind, one of ${SHAPES.join(', ')}. Shapes only`,
+  x: 'rect: left edge',
+  y: 'rect: top edge',
+  w: 'rect: width',
+  h: 'rect: height',
+  rx: 'rect: corner radius. ellipse: horizontal radius',
+  cx: 'circle and ellipse: center x',
+  cy: 'circle and ellipse: center y',
+  r: 'circle: radius',
+  ry: 'ellipse: vertical radius',
+  x1: 'line: start x',
+  y1: 'line: start y',
+  x2: 'line: end x',
+  y2: 'line: end y',
+  points: 'polygon: corner points [[x, y], ...]',
+  d: 'path: path data with only M L H V C S Q T Z',
+  fill: 'Fill color (#rgb, #rrggbb, #rrggbbaa or none). Shapes except line',
+  stroke: 'Stroke color (#rgb, #rrggbb, #rrggbbaa or none). Shapes only',
+  strokeWidth: 'Stroke width. Shapes only',
+  opacity: 'Opacity from 0 to 1',
+  place: 'Placement inside its group: { move: [x, y], rotate: degrees clockwise, scale: [horizontal, vertical], pivot: [x, y] or null }',
+  canvas: 'The picture size beside the items: { width, height }',
+};
+
+/** 목록의 항목 하나. 칸은 EXPORT_FIELDS 를 따른다. */
+type PartItem = { id: string; kind: 'shape' | 'group'; name?: string; parent?: string; [field: string]: unknown };
+
+/**
+ * 범위가 고른 부품. 범위가 없으면 null(모든 부품)이다. 사람이 보낸 선택은 화면이 적은 내용(aic.svg/selection-1)을 읽는다. 누른 부품, 함께 고른 부품,
+ * 끌어 고른 영역에 걸친 부품, 점에 맨 위로 그려진 부품이다. 영역과 점은 화면이 부품을 적지 않았으면 지금 그림에서 다시 구한다. 선택의 내용을 읽지
+ * 못하면 선택의 records 를 쓴다. 그 뒤 지워진 부품과 부품이 아닌 것은 건너뛴다.
+ */
+function exportPicks(s: S, m: Model, scope: ExportRequest['scope']): string[] | null {
+  if (!scope) return null;
+  const sel = scope.selection;
+  let ids: string[];
+  if (sel && selectionProblem(sel.payload) === null) {
+    const p = sel.payload as SvgSelection;
+    if (p.kind === 'part') ids = [p.part!];
+    else if (p.kind === 'parts') ids = p.parts!;
+    else if (p.kind === 'area') ids = p.parts?.length ? p.parts : m.order.filter((n) => n.c.kind === 'shape' && n.box && overlaps(n.box, p.area!)).map((n) => n.id);
+    else ids = p.parts?.length ? [p.parts[0]] : shapesAt(m, p.point!.x, p.point!.y).slice(0, 1).map((n) => n.id);
+  } else ids = (sel ? sel.records : scope.records) ?? [];
+  const picked: string[] = [];
+  const gone: string[] = [];
+  for (const id of ids) {
+    const r = s.records[id];
+    if (!r) gone.push(id);
+    else if (r.type === 'part') picked.push(id);
+    else if (!sel) throw new Reject('INVALID_INPUT', `${id} is a ${r.type}, not a part. Give part ids in records; a group goes with everything inside it`);
+  }
+  if (picked.length === 0) {
+    if (gone.length) throw new Reject('TARGET_NOT_FOUND', `The selected parts were removed since: ${gone.join(', ')}. Export the whole picture, or give part ids that exist`);
+    throw new Reject('INVALID_INPUT', 'The selection has no part. Select parts on the screen, give part ids in records, or leave scope out for the whole picture');
+  }
+  return picked;
+}
+
+/**
+ * 부품을 목록으로 낸다. 고른 부품은 그 안의 부품을 모두 함께 낸다. 감싼 묶음을 내보내지 않는 부품에는 그 묶음들의 배치와 투명도를 적어
+ * 그림에서 같아 보이게 한다(part.ungroup 과 같은 계산). 돌림과 가로세로 다른 크기가 섞여 배치 하나로 적지 못하면 자기 배치를 두고 notIncluded 에 적는다.
+ */
+function exportData(s: S, req: ExportRequest): ExchangeData {
+  const m = buildModel(s);
+  if (!m.canvas) throw new Reject('INVALID_STATE', 'There is no picture yet. There is nothing to export');
+  const picks = exportPicks(s, m, req?.scope ?? null);
+  const inside = new Set<string>();
+  const take = (n: PartNode) => {
+    inside.add(n.id);
+    n.children.forEach(take);
+  };
+  for (const id of picks ?? []) take(m.byId.get(id)!);
+  const around = new Set<string>();
+  let unwritten = 0;
+  const items = (picks ? m.order.filter((n) => inside.has(n.id)) : m.order).map((n): PartItem => {
+    const c = n.c;
+    const parent = n.parent && (!picks || inside.has(n.parent.id)) ? n.parent.id : null;
+    let place = c.place;
+    let opacity = c.opacity;
+    if (n.parent && parent === null) {
+      for (let g: PartNode | null = n.parent; g; g = g.parent) {
+        around.add(g.id);
+        opacity = r3(opacity * g.c.opacity);
+      }
+      const written = placeUnder(s, n.id, n.parent.world, UNIT);
+      if (written) place = written;
+      else unwritten += 1;
+    }
+    const item: PartItem = { id: n.id, kind: c.kind, ...(c.name ? { name: c.name } : {}), ...(parent ? { parent } : {}) };
+    if (c.kind === 'shape') {
+      item.shape = c.shape;
+      for (const k of GEO_FIELDS[c.shape]) item[k] = c.geo[k];
+      if (c.shape !== 'line') item.fill = c.fill ?? 'none';
+      item.stroke = c.stroke ?? 'none';
+      item.strokeWidth = c.strokeWidth;
+    }
+    item.opacity = opacity;
+    item.place = place;
+    return item;
+  });
+  const missing: ExchangeNote[] = [];
+  if (m.nodes.length) missing.push({ what: 'nodes (named places)', count: m.nodes.length });
+  if (around.size) missing.push({ what: 'groups around the exported parts', count: around.size, note: 'Their placement and opacity are written into the exported parts, so the parts look the same' });
+  if (unwritten) missing.push({ what: 'group placements', count: unwritten, note: 'Not written into these parts: rotation mixed with unequal horizontal and vertical scales cannot be one placement. Export the group too' });
+  return { shape: 'list', fields: EXPORT_FIELDS, items, canvas: { width: m.canvas.c.width, height: m.canvas.c.height }, notIncluded: missing };
+}
+
+const DATA: DataDeclaration = {
+  exports: {
+    shape: 'list',
+    summary: 'The parts in drawing order, a group before the parts inside it: all parts, or the picked parts each with everything inside it. The Animation screen (aic.animation) takes this list as it is',
+    fields: EXPORT_FIELDS,
+  },
+};
+
 // --- 안내 ---
 
 const AI_GUIDE = [
@@ -866,6 +1006,7 @@ const AI_GUIDE = [
   'To move, scale or rotate a whole group, do not edit the parts inside one by one. Send part.place to the group. The values of part.place set the placement. They are not added to it. If you do not give an anchor point (pivot), the center of the part\'s area is set as the anchor point the first time you rotate or scale it.',
   'Read what the person pointed at on the screen with read_selection. What the person only selected and did not send comes with it too, as "화면에서 지금 고른 것(보내지 않음)" (picked on screen now, not sent). So when the person says "this" or "the selected one" in the conversation, call read_selection first. That description is the picture the person sees now, so it includes what the person just moved or made. If the person says "only this", edit only the part pointed at. If the person pointed at several parts together, all of them are the target.',
   'Use only #rgb, #rrggbb, #rrggbbaa and none for colors. The d of a path uses only M L H V C S Q T Z and their lowercase forms. Write arcs (A) with C or Q. Positions are in picture units, y grows downward, and rotation is in degrees clockwise.',
+  'Moving data to other screens: export_data gives a list of the parts in drawing order (a group before the parts inside it) with the fields of the records: kind, name, parent, shape, the shape values, fill, stroke, strokeWidth, opacity and place, and the picture size in canvas. Give part ids in scope, or a selection, to export only those parts, each with everything inside it. A part whose group is not exported gets that group\'s placement and opacity written in, so it looks the same. The Animation screen (aic.animation) takes this list with import_data as it is, so to animate this picture, export it and import it there instead of reading it and drawing it again. This screen does not import data.',
 ].join(' ');
 
 const GEO_HELP = 'rect: x, y, w, h, rx (0 if left out). circle: cx, cy, r. ellipse: cx, cy, rx, ry. line: x1, y1, x2, y2. polygon: points ([[x, y], ...]). path: d';
@@ -876,6 +1017,7 @@ const DESCRIPTION: Description & { views: typeof VIEWS } = {
   title: 'SVG Image',
   aiGuide: AI_GUIDE,
   views: VIEWS,
+  data: DATA,
   markGuide: 'Names and notes are plain text. Do not use marks inside them. For a part made in the same request, give a $name in "as" and point to it from the input of other operations (part, parts, parent, above, below).',
   operations: [
     {
@@ -989,6 +1131,7 @@ const logic: SvgLogic = {
   },
   describeSelection,
   renderOutput,
+  exportData: (state, req) => run(() => exportData(state, req)),
 };
 
 (globalThis as unknown as { __aicPlugin: PluginLogic }).__aicPlugin = logic;

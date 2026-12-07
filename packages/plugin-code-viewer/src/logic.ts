@@ -1,7 +1,21 @@
 // Code Viewer 의 논리(docs/ko/plugins/code-viewer.md). QuickJS 안에서 돌아가는 순수 함수들이다.
 // 다른 PC 에서 만든 logic.js(aic.code-viewer 0.1.0)를 그대로 옮겨 타입만 붙였다. 동작은 같다.
 // 조각(snippet) 하나가 record 하나이고, 내용은 { title, language, source } 이다. 글은 실행하지 않는 글로만 다룬다.
-import type { CallContext, Description, PlanResult, PluginLogic, ProjectFail, ProjectResult, StateSnapshot, Violation } from '@aic/plugin-sdk';
+import type {
+  CallContext,
+  DataDeclaration,
+  Description,
+  ExchangeData,
+  ExportRequest,
+  ImportContext,
+  ImportOk,
+  PlanResult,
+  PluginLogic,
+  ProjectFail,
+  ProjectResult,
+  StateSnapshot,
+  Violation,
+} from '@aic/plugin-sdk';
 import type { Change, RecordValue, Scope } from '@aic/protocol';
 
 const PACKAGE_ID = 'aic.code-viewer';
@@ -59,7 +73,7 @@ const MAX_SOURCE_LENGTH = 200000;
 const MAX_LINES = 10000;
 const PREFIX = 'code';
 
-const fail = (error: 'INVALID_INPUT' | 'TARGET_NOT_FOUND' | 'UNSUPPORTED_CAPABILITY', summary: string) => ({ error, summary });
+const fail = (error: 'INVALID_INPUT' | 'TARGET_NOT_FOUND' | 'INVALID_STATE' | 'UNSUPPORTED_CAPABILITY', summary: string) => ({ error, summary });
 
 function find(state: StateSnapshot, id: unknown): RecordValue | null {
   if (typeof id !== 'string' || !Object.hasOwn(state.records, id)) return null;
@@ -102,6 +116,141 @@ const FIELDS: Record<keyof SnippetContent, string> = {
   source: 'The exact source text, including indentation and line endings.',
 };
 
+/** 조작 하나(snippet.add, snippet.update)의 변경. plan 과 들이기(importData)가 같이 쓴다. */
+function planSnippet(state: StateSnapshot, step: { op: string; as?: string; input?: Record<string, unknown> }, ctx: CallContext): PlanResult {
+  const input = step.input ?? {};
+  const update = step.op === 'snippet.update';
+  if (!update && step.op !== 'snippet.add') return fail('INVALID_INPUT', 'Use snippet.add or snippet.update.');
+  const existing = update ? find(state, input.snippet) : null;
+  if (update && !existing) return fail('TARGET_NOT_FOUND', 'Choose an existing snippet id.');
+  const before = (existing?.content ?? {}) as Record<string, unknown>;
+  const content: Record<string, unknown> = {};
+  for (const field of Object.keys(FIELDS)) content[field] = Object.hasOwn(input, field) ? input[field] : before[field];
+  if (typeof content.title === 'string') content.title = content.title.trim();
+  if (!update && (content.language === undefined || content.language === null || content.language === '')) {
+    content.language = guessLanguage(content.title);
+  } else {
+    // 틀린 모양은 그대로 두어 problem() 이 고치는 방법을 적게 한다
+    content.language = normalizeLanguage(content.language) ?? content.language;
+  }
+  const issue = problem(content, ctx.tempNames);
+  if (issue) return fail('INVALID_INPUT', issue);
+  const id = existing?.id ?? step.as ?? `$~${ctx.stepIndex}`;
+  const change: Change = { id, type: 'snippet', after: content };
+  if (!update) change.prefix = PREFIX;
+  return { changes: [change], summary: `${update ? 'Updated ' : 'Added '}${content.title as string} (${id}).` };
+}
+
+// --- 화면 사이에 넘기는 데이터(plugin-guide 3.12절, draft_plugin_exchange.md) ---
+// 조각 하나가 목록의 항목 하나이고, 글은 저장한 그대로 내보낸다. 들이기는 planSnippet(snippet.add, snippet.update)을 plan 처럼 차례로 불러 변경을
+// 만든다. 그래서 이름, 언어, 글의 검사와 한도(200,000자, 10,000줄)가 조작으로 만든 것과 같다. 이 화면에는 고르기(선택)가 없다.
+
+/** 내보내는 칸과 그 뜻. describe().data.exports 와 exportData 가 같이 쓴다. */
+const EXPORT_FIELDS: Record<keyof SnippetContent, string> = {
+  title: 'One-line snippet name, such as a procedure or file name',
+  language: 'Short language name, such as sql, cpp, python or text (text is plain text)',
+  source: 'The source text exactly as stored, including indentation, spaces and line endings',
+};
+
+/** 목록의 차례(id 번호)로 둔 조각. */
+const snippetsOf = (state: StateSnapshot) => Object.values(state.records).filter((r) => r.type === 'snippet').sort(byNumber);
+
+function exportData(state: StateSnapshot, req: ExportRequest): ExchangeData | ProjectFail {
+  const scope = req?.scope ?? null;
+  if (scope?.selection) return fail('INVALID_INPUT', 'Code Viewer has no selection to export. Give snippet ids in records, or leave scope out for all snippets');
+  const all = snippetsOf(state);
+  if (!all.length) return fail('INVALID_STATE', 'There are no snippets to export');
+  let picked = all;
+  if (scope?.records) {
+    const want = new Set(scope.records);
+    const missing = [...want].filter((id) => !find(state, id));
+    if (missing.length) return fail('TARGET_NOT_FOUND', `Not snippets of this screen: ${missing.join(', ')}. Give snippet ids from the code list (such as code1), or leave scope out for all snippets`);
+    picked = all.filter((r) => want.has(r.id));
+  }
+  const items = picked.map((r) => {
+    const c = r.content as SnippetContent;
+    return { id: r.id, title: c.title, language: c.language, source: c.source };
+  });
+  return { shape: 'list', fields: EXPORT_FIELDS, items, notIncluded: [] };
+}
+
+interface SnippetItem {
+  id: string;
+  title: string;
+  language?: string;
+  source: string;
+}
+
+/**
+ * 데이터로 조각을 만든다(plugin-guide 3.12절). 항목마다 목록 끝에 조각 하나이고 글은 받은 그대로 둔다. 언어가 없으면 snippet.add 처럼 이름의
+ * 확장자로 짐작한다. 같은 원본 화면에서 앞서 들인 항목(ctx.imported)은 새로 만들지 않고 바뀐 칸만 snippet.update 로 고친다. 데이터에 없는 칸(언어)은
+ * 그대로 둔다. 한도를 넘거나 틀린 항목은 어느 항목인지 붙여 거절하고, 그러면 아무것도 들이지 않는다.
+ */
+function importData(state: StateSnapshot, input: { data: ExchangeData }, ctx: ImportContext): ImportOk | ProjectFail {
+  const d = input.data;
+  if (d.shape !== 'list') return fail('INVALID_INPUT', `Code Viewer takes list data, not ${d.shape}`);
+  const imported = ctx?.imported ?? {};
+  const records = { ...state.records };
+  const changes: Change[] = [];
+  const ids: Record<string, string> = {};
+  const taken = new Set<string>();
+  let added = 0;
+  let kept = 0;
+  let updated = 0;
+  for (const x of d.items as SnippetItem[]) {
+    const rec = imported[x.id];
+    const existing = rec && !taken.has(rec) ? find({ records }, rec) : null;
+    let step: { op: string; input: Record<string, unknown> };
+    if (existing) {
+      taken.add(existing.id);
+      kept += 1;
+      ids[x.id] = existing.id;
+      const c = existing.content as SnippetContent;
+      const change: Record<string, unknown> = {};
+      if (x.title.trim() !== c.title) change.title = x.title;
+      if (x.language !== undefined && (normalizeLanguage(x.language) ?? x.language) !== c.language) change.language = x.language;
+      if (x.source !== c.source) change.source = x.source;
+      if (!Object.keys(change).length) continue;
+      step = { op: 'snippet.update', input: { snippet: existing.id, ...change } };
+    } else {
+      step = { op: 'snippet.add', input: { title: x.title, ...(x.language !== undefined ? { language: x.language } : {}), source: x.source } };
+    }
+    const out = planSnippet({ records }, step, { tempNames: [], stepIndex: changes.length });
+    if ('error' in out) return { error: out.error, summary: `Item ${x.id}: ${out.summary}` };
+    for (const c of out.changes) records[c.id] = { id: c.id, type: c.type, owner: state.records[c.id]?.owner ?? null, content: c.after };
+    changes.push(...out.changes);
+    if (existing) updated += 1;
+    else {
+      ids[x.id] = out.changes[0].id;
+      added += 1;
+    }
+  }
+  const items = (d.items as SnippetItem[]).length;
+  const parts = [`Imported ${items} ${items === 1 ? 'item' : 'items'} into the code list: ${added} new ${added === 1 ? 'snippet' : 'snippets'}`];
+  if (kept) parts.push(`${kept} ${kept === 1 ? 'snippet' : 'snippets'} imported before kept (${updated} updated)`);
+  return { changes, summary: `${parts.join(', ')}.`, dropped: [], ids };
+}
+
+const DATA: DataDeclaration = {
+  exports: { shape: 'list', summary: 'The snippets in list order, each with its full source as stored', fields: EXPORT_FIELDS },
+  imports: [
+    {
+      shape: 'list',
+      summary: 'Each item becomes a snippet at the end of the list, with its source kept exactly. Items imported before from the same screen are updated instead of added again; a field the data does not carry stays as it is',
+      fields: {
+        title: { type: 'text', required: true, about: 'One-line snippet name, up to 120 characters' },
+        language: {
+          type: 'text',
+          about: 'Short language name of lowercase letters, digits and + # . _ - (up to 30 characters), such as sql, cpp, python or text. Common names such as mssql, c++ or js are changed. Left out: guessed from the extension at the end of the title (text if none)',
+        },
+        source: { type: 'text', required: true, about: 'The source text, kept exactly as given, including indentation, spaces and line endings. Up to 200,000 characters and 10,000 lines; split longer source into several items' },
+      },
+      place: { append: { about: 'At the end of the list' } },
+      example: { place: { mode: 'append' } },
+    },
+  ],
+};
+
 const logic: PluginLogic = {
   describe(): Description {
     return {
@@ -110,7 +259,9 @@ const logic: PluginLogic = {
       title: 'Code Viewer',
       markGuide: 'Snippet titles and source are plain text. A core memo can refer to a snippet by its record id.',
       aiGuide:
-        'Use one snippet for each stored procedure, file or source excerpt, in any language. Give language as a short name (see snippet.add); a name the screen does not color is shown as plain text, so never refuse a language. Preserve the supplied source exactly. Add code with snippet.add and replace only requested fields with snippet.update. Read the list first, then use a snippet id in read_concept scope to read its full text. Source is inert text and is never run.',
+        'Use one snippet for each stored procedure, file or source excerpt, in any language. Give language as a short name (see snippet.add); a name the screen does not color is shown as plain text, so never refuse a language. Preserve the supplied source exactly. Add code with snippet.add and replace only requested fields with snippet.update. Read the list first, then use a snippet id in read_concept scope to read its full text. Source is inert text and is never run. ' +
+        'Moving data to and from other screens: export_data gives a list of snippets with title, language and source exactly as stored, all of them or the snippet ids given in records; this screen has no selection. import_data takes a list whose items have title (required), language and source (required, kept exactly, line endings and spaces included). Give map for a field with another name (such as name to title or text to source). Each item becomes a snippet at the end of the list (append); a missing language is guessed from the title. Importing again from the same screen updates the snippets made before instead of adding new ones.',
+      data: DATA,
       operations: [
         {
           op: 'snippet.add',
@@ -125,29 +276,7 @@ const logic: PluginLogic = {
 
   initialize: () => [],
 
-  plan(state: StateSnapshot, step, ctx: CallContext): PlanResult {
-    const input = step.input ?? {};
-    const update = step.op === 'snippet.update';
-    if (!update && step.op !== 'snippet.add') return fail('INVALID_INPUT', 'Use snippet.add or snippet.update.');
-    const existing = update ? find(state, input.snippet) : null;
-    if (update && !existing) return fail('TARGET_NOT_FOUND', 'Choose an existing snippet id.');
-    const before = (existing?.content ?? {}) as Record<string, unknown>;
-    const content: Record<string, unknown> = {};
-    for (const field of Object.keys(FIELDS)) content[field] = Object.hasOwn(input, field) ? input[field] : before[field];
-    if (typeof content.title === 'string') content.title = content.title.trim();
-    if (!update && (content.language === undefined || content.language === null || content.language === '')) {
-      content.language = guessLanguage(content.title);
-    } else {
-      // 틀린 모양은 그대로 두어 problem() 이 고치는 방법을 적게 한다
-      content.language = normalizeLanguage(content.language) ?? content.language;
-    }
-    const issue = problem(content, ctx.tempNames);
-    if (issue) return fail('INVALID_INPUT', issue);
-    const id = existing?.id ?? step.as ?? `$~${ctx.stepIndex}`;
-    const change: Change = { id, type: 'snippet', after: content };
-    if (!update) change.prefix = PREFIX;
-    return { changes: [change], summary: `${update ? 'Updated ' : 'Added '}${content.title as string} (${id}).` };
-  },
+  plan: (state: StateSnapshot, step, ctx: CallContext): PlanResult => planSnippet(state, step, ctx),
 
   validate(candidate: StateSnapshot, changed: string[]): Violation[] {
     return changed.flatMap((id) => {
@@ -184,6 +313,8 @@ const logic: PluginLogic = {
   },
   prepareGeneration: () => fail('UNSUPPORTED_CAPABILITY', 'Code Viewer does not generate output.'),
   interpretSelection: () => ({ candidates: [] }),
+  exportData,
+  importData,
 };
 
 (globalThis as unknown as { __aicPlugin: PluginLogic }).__aicPlugin = logic;

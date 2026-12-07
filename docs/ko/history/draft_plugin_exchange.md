@@ -313,22 +313,23 @@
 | --- | --- | --- | --- |
 | `aic.mindmap` | `tree`: `title`, `color`, `side`(가운데 바로 아래만), `stickers`(메모 id). 옆 칸 `links`(`from`, `to`, `label`) | `tree`, `list`(항목마다 가지) | 재생 순서, 녹화 |
 | `aic.tree` | `tree`: `title`, `stickers`(메모 id) | `tree`, `list` | 재생 순서, 녹화 |
-| `aic.plan` | `tree`: `title`, `aim`, `conditions`, `method`, `status`, `questions`(질문과 대안), `results`. 옆 칸 `deps`(`from`, `to`, `note`) | `tree`, `list`(가지로, `map` 으로 `title`, `aim`, `method` 를 맞춘다) | 다른 화면의 대상(`link`), 재생 순서, 녹화 |
+| `aic.plan` | `tree`: `title`, `aim`, `conditions`, `method`, `status`, `questions`(질문, 대안, 답), `results`. 옆 칸 `deps`(`from`, `to`, `note`) | `tree`, `list`(칸 `title`(꼭 있어야 한다), `aim`, `conditions`, `method`, `status`(todo, doing, done). 나무에는 옆 칸 `deps`). 넣는 방법은 `append`(목표 아래)와 `under`. `replace` 는 두지 않는다. 사람이 쓴 질문과 답, 결과를 지우게 되기 때문이다. 질문과 결과는 받지 않는다. 답은 그 계획에서 사람이 정한 것이라 다른 계획에 옮기면 사람이 하지 않은 결정이 되기 때문이다 | 다른 화면의 대상(`link`), 재생 순서, 녹화 |
 | `aic.flowchart` | `graph`: 노드 `label`, `kind`(정해진 목록이 없다), 선 `from`, `to`, `label`, `line`. 옆 칸 `direction` | `graph`, `list`(차례대로 이은 상자), `tree`(위에서 아래로 갈라지는 흐름) | 재생 순서, 녹화 |
 | `aic.table` | `table`: 열 `key`, `name`, `type`, `unit`, 행. 큰 표는 `rowsFile`. 선택으로 고른 행과 열만 | `table`(새 표 `new`, `at` 의 표에 행 더하기 `append`, 모든 행 바꾸기 `replace`, 열쇠 열로 맞춰 고치기 `update`. 열은 key 로 맞춘다). `update` 는 `options.key` 의 열로 데이터 행과 표 행을 맞추고, 열쇠가 되풀이되거나 비면 아무것도 들이지 않고 거절한다. 데이터에 없는 표 행은 `options.removeMissing` 일 때만 지운다(13절 18번). `append` 의 `options.skipExisting` 은 모든 열이 같은 행이 표에 이미 있으면 더하지 않는다. 목록은 받지 않는다(table.md 14.2절) | 차트 정의, 보이는 부분의 설명 |
 | `aic.html-design` | 나중(`list`: 블록의 글) | `file`(그림을 `at` 의 블록에, 3.3절) | |
 | `aic.html-slides` | 나중(`list`: 페이지의 글) | `file`(그림을 `at` 의 페이지에), `list`(항목마다 페이지, 나중) | |
-| `aic.svg` | `list`: 부품 `kind`, 도형 값, `fill`, `stroke`, `name`, 묶음 | 없음(바깥 SVG 를 들이지 않는다, svg.md 1절) | 조각 읽기, node |
-| `aic.animation` | `list`: 부품과 키프레임 | `list`(SVG 그림의 부품, 부품 조작의 입력이 같다. animation.md 3절, 10절 2번) | 표시(이름 붙은 순간) |
+| `aic.svg` | `list`: 부품 `kind`, `name`, `parent`, `shape`, 도형 값, `fill`, `stroke`, `strokeWidth`, `opacity`, `place`. 옆 칸 `canvas`(`width`, `height`). 감싼 묶음을 빼고 내보내면 묶음의 배치와 투명도를 부품에 계산해 적는다 | 없음(바깥 SVG 를 들이지 않는다, svg.md 1절) | 이름 붙인 곳(node) |
+| `aic.animation` | `list`: SVG 그림의 칸과 `keys`(속성마다 키프레임). 옆 칸 `canvas`(`width`, `height`, `duration`, `loop`) | `list`(SVG 그림과 애니메이션의 부품. 칸은 내보내는 칸과 같고 `kind` 가 꼭 있어야 한다. `parent` 는 같은 데이터의 묶음 항목 id). 넣는 방법은 `append` 와 `group`(`at` 이 꼭 있어야 한다). 부품은 `part.add`, 묶음은 `part.group`, 키프레임은 `key.set` 으로 만든다 | 표시(이름 붙은 순간) |
 | `aic.png` | `file`(그림), `list`: 조각과 영역의 이름 | 나중(`file` 그림을 새 그림판으로, 지금 조작으로 되는지 확인 필요) | 지운 곳과 되살린 곳의 기록 |
 | `aic.sfx` | `list`: 효과음 `name`, `gain`, 층(`wave`, `length`, `pitch`, `volume` 등), `wav`(작업 파일 id) | 나중(`list` 로 효과음 더하기) | 이름 붙은 시간 |
 | `aic.video` | `list`: 자막과 글자 클립의 `start`, `end`, `text`, 표시 | 나중(`list` 를 `captions.add` 로, 자막 칸의 모양은 확인 필요) | 클립, 효과, 키프레임 |
-| `aic.story` | `list`: 장면 `name`, `time`, `lines`, 본문 문단, 그리고 사실(`kind` 로 가른다). 선택으로 고른 문단만 | 나중(`list` 로 장면이나 줄 더하기) | 스티커, 세계선과 달력, 관계 |
-| `aic.process-log` | `list`: 메모마다 정한 것, 까닭, 코드, 보낸 표시 | 없음 | |
-| `aic.code-viewer` | `list`: 조각 `name`, `language`, `text`(원문 그대로) | `list`(항목마다 조각 하나, 원문 그대로) | |
+| `aic.story` | `list`: 사실을 보이는 차례로, 그 뒤에 장면을 읽는 차례로. 칸 `kind`(fact, scene), `title`, `time`(적은 글), `group`(묶음 이름), `lines`, `body`. 표시는 보이는 글자로만 적는다. record id 나 선택으로 고른 줄과 문단만 낼 수 있다 | `list`(칸 `title`, `kind`(없으면 장면), `lines`, `body`). 넣는 방법은 `append`, `after`, `group`. 사실은 언제나 사실 목록으로 간다. 시각과 묶음은 받지 않는다. 시각은 이 작업의 달력에, 묶음은 이 이야기의 구조에 매이기 때문이다. 글은 보통 글로 넣고 표시로 바꾸지 않는다. `title` 은 꼭 있어야 하는 칸이 아니다. 사실에는 제목이 드물어서 이 화면이 내보낸 사실을 다시 받을 수 없게 되기 때문이다 | 인물과 장소, 관계, 스티커, 세계선과 달력 |
+| `aic.process-log` | `list`: 메모 `title`, `decided`, `why`, `code` | `list`(같은 칸, `title` 과 `decided` 는 꼭 있어야 한다). 넣는 방법은 `append`. 들인 메모에는 보낸 표시가 없다. 이 기록에서 AiAkiv 로 보낸 것이 아니기 때문이다 | 보낸 표시 |
+| `aic.code-viewer` | `list`: 조각 `title`, `language`, `source`(원문 그대로) | `list`(칸 `title` 과 `source` 는 꼭 있어야 한다, `language` 는 없으면 제목으로 짐작한다). 넣는 방법은 `append`. 원문은 바이트 그대로 둔다 | |
 
 - 스티커는 내용이 코어 메모이고 플러그인은 그 글을 읽지 못한다. 그래서 메모 id 로 내보내고, 같은 작업의 마인드맵과 트리는 같은 메모 id 를 받아 다시 붙일 수 있다(`options.keepStickers`). 스티커를 붙이기 전에 사람에게 묻는 지금 규칙은 그대로다.
 - 마인드맵, 트리, 순서도의 칸 이름은 구현한 이름으로 고쳤다(2026-12-06). 플러그인의 칸 이름과 뜻은 구현할 때 각 플러그인 세션이 `fields` 로 밝힌다. 받는 것은 8.1절의 규정으로 칸마다 종류와 정해진 값까지 적는다. 위 표는 지금 문서에서 읽은 것이다.
+- 둘째 묶음(계획, 스토리, 과정 기록, 코드 보기, SVG 그림, 애니메이션)의 칸 이름과 받는 것도 구현한 것으로 고쳤다(2026-12-07). 다시 들일 때 데이터에 없는 칸은 지우지 않는다. 사람이 비운 칸과 AI 가 `drop` 으로 뺀 칸을 데이터로는 가를 수 없어서, 적은 글을 지우지 않는 쪽을 골랐다. 과정 기록은 처음에 받는 것이 없다고 적었지만 목록 받기를 더했다.
 
 ## 9. AIC 밖과의 표준 형식
 
@@ -358,7 +359,7 @@ Moving data between screens
 
 ### 10.2 플러그인마다 `aiGuide` 에 더할 것
 
-각 플러그인의 aiGuide 에 내보내는 모양과 칸, 받는 모양과 지시를 한두 문장으로 더한다. 첫 묶음(11절)의 초안이다.
+각 플러그인의 aiGuide 에 내보내는 모양과 칸, 받는 모양과 지시를 한두 문장으로 더한다. 첫 묶음과 둘째 묶음(11절)에서 넣은 글이다. 실제 aiGuide 의 글은 이보다 조금 길다.
 
 | 플러그인 | 더할 글(영어) |
 | --- | --- |
@@ -368,6 +369,12 @@ Moving data between screens
 | `aic.table` | export_data gives a table with columns (key, name, type, unit) and rows; a large table gives rowsFile, a work file id. A sent selection exports only the picked rows and columns. import_data takes a table or a list: a new table, or rows added to or replacing the table given in at, with map from data columns to table columns. |
 | `aic.html-design` | import_data takes a file (a picture exported with picture) and puts it into the block given in at as an img with asset:name. A picture moved this way is fixed at that moment; use data-aic-screen when the screen should be placed as it is at save time and stay interactive. |
 | `aic.html-slides` | import_data takes a file (a picture exported with picture) and puts it on the page given in at as an img with asset:name. A picture moved this way is fixed at that moment; use data-aic-screen when the screen should be placed as it is at save time and stay interactive. |
+| `aic.plan` | export_data gives a tree of branches with title, aim, conditions, method, status, questions (with options and answers) and results, and deps beside it. import_data takes a tree or a list with title (required), aim, conditions, method and status (todo, doing or done), and deps beside a tree; place append (under the goal) or under a branch id. Questions, answers and results are not imported: an answer is the person's decision in the plan where it was made. |
+| `aic.story` | export_data gives a list of facts and then scenes with kind, title, time (as written), group, lines and body; marks become the names they show. import_data takes a list with title, kind (fact or scene), lines and body; place append, after a row or group, or into a group. Time and group are not imported and the text stays plain. |
+| `aic.process-log` | export_data gives the memos with title, decided, why and code; sent marks are not exported. import_data takes a list with title and decided (required), why and code, and adds each at the end with no sent mark. |
+| `aic.code-viewer` | export_data gives the snippets with title, language and source exactly as stored. import_data takes a list with title and source (required) and language; the source is kept exactly. |
+| `aic.svg` | export_data gives the parts in drawing order with kind, name, parent, shape, the shape values, fill, stroke, strokeWidth, opacity and place, and canvas. The Animation screen takes this list as it is; export and import instead of reading and drawing again. This screen does not import. |
+| `aic.animation` | export_data gives the parts with the SVG fields and keys (keyframes per property), and canvas. import_data takes a list with the same fields, such as the parts of an SVG picture; kind is required and parent is a group item id of the same data; place append or into a group id. |
 
 ### 10.3 Claude Code 스킬
 
@@ -382,7 +389,7 @@ Moving data between screens
    - 표: `table` 내보내기(선택으로 고른 행과 열 포함), `table` 과 `list` 들이기.
    - HTML 디자인과 HTML 슬라이드: `file` 그림 들이기(3.3절의 작업 파일 규칙).
    - 시험: 가지 200개 마인드맵을 트리로, 마인드맵에서 골라 보낸 가지를 계획이나 트리의 노드 아래로, 500행 표를 다른 표로 열을 맞춰, 순서도 그림을 슬라이드 페이지로 넘긴다. 미리보기가 아무것도 쓰지 않는지, 실제 들이기가 revision 하나로 되돌려지는지, 나눠 들일 때 뒤 부분의 선이 앞 부분의 노드를 가리키는지, 원격 참여자의 키로 두 도구가 되는지, 10MB 까지의 그림은 DB 에 들고 그보다 큰 그림은 줄이지 않고 그 화면의 폴더에만 쓰이는지, 작업 폴더가 없으면 `folder_missing` 이고 원격 참여자의 글에는 경로가 없는지, 응답에 경로가 없는지 본다.
-3. **둘째 묶음.** 계획, 스토리, 과정 기록, 코드 보기의 내보내기와 들이기. SVG 그림에서 애니메이션으로 부품 넘기기.
+3. **둘째 묶음(2026-12-07 만듦).** 계획, 스토리, 과정 기록, 코드 보기의 내보내기와 들이기. SVG 그림에서 애니메이션으로 부품 넘기기. 받는 것은 8.2절의 표와 같다. 시험은 플러그인마다의 넘기기 시험과, 임시 코어에서 MCP 도구로 계획, 스토리, 과정 기록, 코드 보기, SVG 그림, 애니메이션 사이를 넘겨 보는 점검(packages/core/check/exchange2.check.mjs)이다.
 4. **셋째 묶음.** 효과음, 영상, PNG 그림. 써 본 뒤 필요한 것만 한다.
 
 ## 12. 정할 것

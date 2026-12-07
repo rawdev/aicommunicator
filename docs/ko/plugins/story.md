@@ -195,6 +195,7 @@ Group (g1) "Chapter 1 Winter": 1 scene
 4. 들이기: 사람이 그 결과물로 하자고 할 때만 `body.adopt` 로 들인다. 요청에 `artifact` 를 붙이고 들일 장면만 `keys` 에 넣는다.
 5. 시각: 4절의 규칙. 달력은 작품 세계의 문제이므로 사람이 따로 말하지 않으면 지구 달력으로 적고 그렇게 했다고 알린다. 사람이 특별한 달력을 원하면 먼저 허락을 구하지 않고 만든 뒤 그 모양을 알린다. 사람이 "그건 전쟁 뒤의 일이야" 라고 하면 장면의 차례가 아니라 사실의 시각을 바꾼다.
 6. 묶음: 장면 몇 개를 묶을 때 `group.add` 의 `items` 를 쓴다. 사람이 묶자고 하지 않았으면 어떻게 묶을지 먼저 보여 주고 묻는다.
+7. 데이터 옮기기: 9절. `export_data` 가 주는 목록의 칸, `import_data` 가 받는 칸과 놓는 곳 셋, 시각과 묶음과 표시는 받지 않으니 사람이 원하면 받은 뒤 조작으로 더하라는 것, 같은 화면에서 다시 받으면 앞서 만든 줄을 고친다는 것을 적는다.
 
 `markGuide` 는 2.1절의 표시 규칙이다. 설명서의 "What to ask the person first" 절이 사람에게 먼저 물을 것을 모아 둔다: 결과물 들이기, 다시 써 달라고 하지 않은 본문 고치기, 글 줄을 바꿔 본문과 어긋날 때, 스티커 붙이기와 떼기, 스티커가 붙은 메모 지우기, 사람이 청하지 않은 묶음 만들기, 부딪힘에서 사람의 변경을 버리기.
 
@@ -232,7 +233,17 @@ Group (g1) "Chapter 1 Winter": 1 scene
 
 이 화면의 결과물은 코어의 생성 도구가 만드는 글 결과물이다. AI 가 `begin_generation` 으로 재료를 받고, `finish_generation` 에 장면마다 `<<장면 id>>` 표시 줄로 시작하는 글을 넣는다. 결과물은 호스트의 결과물 탭에 보이고 AI 는 `read_artifact` 로 다시 읽는다. 이어지는 여러 장면은 목록으로 한 번에 만든다. 장면 사이의 이어짐이 재료에 들어가게 하려는 것이다. 사람이 결과물을 고쳐 달라고 하면 결과물의 글을 고치지 않고 사실이나 장면을 고쳐 다시 만든다. 다시 만든 결과물은 새 id 를 받고 본문은 바뀌지 않는다. 결과물이 작품이 되는 것은 7절과 3절의 들이기를 거친 뒤다.
 
-## 9. 버전
+## 9. 데이터 옮기기 (2026-12-07, 코어의 데이터 넘기기 둘째 묶음)
+
+이야기는 줄(사실과 장면)의 목록을 내보내고 같은 모양의 목록을 받는다. 결과물을 본문으로 들이는 일(3절의 `body.adopt`)과는 다르다. 받을 때는 `row.add`, `row.update`, `line.add`, `line.update`, `line.remove`, `para.add`, `para.update`, `para.remove` 를 plan 처럼 차례로 불러 쓴다. 그래서 놓는 곳과 차례, 빈 글의 거절이 조작과 같다.
+
+- **내보내는 것.** 사실을 화면에 보이는 차례(시각이 있는 사실은 일어난 차례, 그 뒤에 시각이 없는 사실)로 먼저 두고, 장면을 읽는 차례로 그 뒤에 둔 목록이다. 항목마다 `kind`(`fact` 나 `scene`), `title`(있을 때만), `time`(사람이 적은 그대로의 글이고, 사실과 자기 시각이 있는 장면에만 있다), `group`(장면이 든 묶음의 제목), `lines`(글 줄), `body`(장면의 본문 문단)가 있다. 글 줄과 본문은 표시를 보이는 이름으로 바꾼 보통 글이고 id 는 담지 않는다. 범위는 `records` 에 준 줄 id(그 줄 전부), 글 줄 id(그 줄의 그 글 줄만), 문단 id(그 장면의 그 문단만)이거나, 사람이 보낸 선택이다. 선택은 화면이 적은 줄과 문단을 읽고 인물과 장소는 건너뛴다. `notIncluded` 에는 인물과 장소, 관계, 스티커, 세계선, 달력, 줄의 메타데이터(다루는 사실, 시점, 세계선), 보통 글로 바꾼 표시의 수를 있을 때만 적는다.
+- **받는 것.** `title`, `kind`(`fact` 나 `scene`, 없으면 장면), `lines`, `body` 를 가진 목록이다. 이 화면의 사실에는 제목이 없는 것이 흔하므로 `title` 은 꼭 있어야 하는 칸으로 두지 않았다. 시각과 묶음은 받지 않으므로 코어가 뺀다. 시각은 이 작품의 달력으로 읽어야 하고, 묶음은 이 이야기의 구조이기 때문이다. 글은 표시로 읽지 않고 보통 글 한 조각으로 둔다. 다른 화면의 `[Mina](n1)` 은 이 화면의 인물을 가리키는 것이 아니기 때문이다. 놓는 곳은 셋이다. `append` 는 사실을 사실 목록의 끝에, 장면을 읽는 차례의 마지막 장면 바로 뒤(그 장면의 묶음 안)에 둔다. `row.add` 의 기본과 같다. `after` 는 `at` 이 사실이면 그 뒤에 사실을, `at` 이 장면이나 묶음이면 그 뒤에 장면을 데이터의 차례로 둔다. `group` 은 장면을 `at` 의 묶음 끝에 둔다. 다른 목록의 항목(예를 들어 `group` 으로 받는 데이터의 사실)은 거절하지 않고 그 목록의 끝에 두고, 요약에 어디에 두었는지 적는다. 데이터 하나를 사실과 장면으로 나눠 두 번 받지 않아도 되게 하려는 것이다. 빈 글 줄과 문단, 사실의 본문, 제목도 글 줄도 본문도 없는 항목은 만들지 않고 `dropped` 에 적는다. 이 받기가 쓰는 임시 이름(`$~0.1` 꼴)과 똑같은 글은 거절한다. 코어가 그런 글을 id 로 바꾸기 때문이다.
+- **다시 받기.** 같은 원본 화면에서 다시 받으면 앞서 만든 줄을 고치고 새로 만들지 않는다. 데이터에 있는 제목, 글 줄, 본문만 바꾸고 데이터에 없는 칸은 그대로 둔다. 글 줄과 문단은 첫째는 첫째와, 둘째는 둘째와 견준다. 보이는 글이 같으면 표시까지 그대로 두고, 다르면 고치고, 남으면 지우고, 모자라면 뒤에 더한다. 그래서 바뀌지 않은 글 줄과 문단은 id 와 거기 붙은 스티커가 그대로 남는다. 지운 글 줄과 문단에 붙은 스티커는 지우는 조작을 할 때처럼 남고, 요약에 그 수를 적는다. 줄은 옮기지 않는다. 앞서 사실로 만든 것을 장면으로 받거나 그 반대이면 거절한다.
+- **빠르기.** 트리와 같은 방법으로, 받을 때의 상태(`stepper`)가 표 넷을 들고 변경을 얹을 때마다 함께 고친다. `TYPED`(종류마다 record), `KIDS`(줄마다 글 줄, 장면마다 문단을 차례대로), `NEST`(묶음마다 든 장면과 묶음을 차례대로), `FACTS`(사실 목록을 차례대로)다. 그래서 장면을 하나 더할 때마다 장면 나무를 다시 지어 정렬하지 않는다. 코어가 넘긴 상태에는 표가 없어 전처럼 훑는다. 또 받기가 부를 때는 `row.add` 가 모든 record 의 사본을 만들지 않고, `para.update` 가 요약에 쓸 바뀐 곳을 찾지 않는다. 장면 300개에 문단 20개씩(문단 6000개)을 실행기 안에서 한 번에 받는 데 이 컴퓨터에서 0.4초쯤, 그 문단을 모두 고쳐 다시 받는 데 0.35초쯤 걸린다(한도는 호출마다 2초). `NEST` 와 `FACTS` 가 없을 때는 문단 없는 장면 600개만으로 한도를 넘었다. 데이터가 한 번에 받기에 너무 크면 코어가 `part_too_large` 로 나눠 받으라고 알린다.
+- **확인.** `logic/exchange.test.ts`(9개): 선언, 내보내기의 차례와 `notIncluded`, 범위(줄, 글 줄, 문단, 선택, 지워진 선택), 다른 이야기에 받기와 다시 받기(스티커가 남는 것, 같은 데이터를 다시 받으면 바뀌는 것이 없는 것), 다른 화면의 목록을 `map` 으로 받고 틀린 `at` 을 거절하는 것, 놓는 곳마다의 차례, 보통 글과 `dropped` 와 거절, 실행기의 기본 한도 안에서 문단 6000개를 받고 `validate` 를 통과하는 것과 그 문단을 모두 고쳐 다시 받는 것, 받기의 변경과 같은 조작을 하나씩 `plan` 에 보내 얻은 변경이 같은 것(표가 없어 훑는 방법과 같은 결과인지).
+
+## 10. 버전
 
 `dataVersion` 은 처음부터 1 이다. 더한 record 종류와 칸은 옛 record 를 그대로 읽히게 했기 때문이다. 코어는 같은 `dataVersion` 이면 패키지 버전이 달라도 작업을 열고, 새 코드가 처음 쓸 때 공통 history 에 버전 revision 을 넣어 인스턴스의 버전을 올린다. 버전은 낮추지 않는다([033 4.3절](../history/033_shared_artifacts_detail_design.md)).
 
@@ -254,21 +265,22 @@ Group (g1) "Chapter 1 Winter": 1 scene
 
 등록 사이트는 올린 버전의 묶음을 바꾸지 못하므로, 소개나 아이콘처럼 논리가 바뀌지 않아도 사이트에 보일 것이 바뀌면 버전을 올린다.
 
-## 10. 코드와 시험
+## 11. 코드와 시험
 
 | 파일 | 내용 |
 | --- | --- |
 | `packages/plugin-story/manifest.json` | id, 버전, `dataVersion`, 소개(`about`, `examples`), `requires`(`os: "any"`, 바깥 도구 없음), 설명서와 샘플 |
-| `packages/plugin-story/logic/index.ts` | record, 조작 32개, `validate`, `extractRefs`, `project`, `prepareGeneration`, `interpretSelection`, `describeSelection`, `resolveTarget`, aiGuide |
+| `packages/plugin-story/logic/index.ts` | record, 조작 32개, `validate`, `extractRefs`, `project`, `prepareGeneration`, `interpretSelection`, `describeSelection`, `resolveTarget`, `exportData`, `importData`, aiGuide |
+| `packages/plugin-story/logic/exchange.test.ts` | 데이터 옮기기의 시험(9절) |
 | `packages/plugin-story/logic/calendar.ts` | 달력 자료의 검사, 시각 글 읽기와 쓰기, 내장 지구 달력 |
 | `packages/plugin-story/build.mjs` | 논리를 QuickJS 에 넣을 파일 하나(`dist/logic.js`)로 묶는다 |
 | `packages/plugin-story/ui/index.html` | 화면 |
 | `packages/plugin-story/docs/manual.md` | 상세 설명서. 사람은 플러그인 창의 [설명서] 로, AI 는 `read_plugin_manual` 로 읽는다 |
 | `packages/plugin-story/samples/` | 실제로 한 작업을 `aic export-sample` 로 내보낸 예제 둘: `scene-body`(설정을 적고 본문을 만들어 들이기), `time-and-groups`(사실에 시각을 적고 장면 묶기) |
 
-시험은 `tests/e2e/` 의 `story-body`, `story-calendar`, `story-group`, `story-lang`, `story-rendered`, `story-selection`, `story-time` 이고 `npm test` 에 든다. `story-lang` 은 `t()` 에 준 원문마다 한국어 항목이 있는지, 쓰지 않는 항목이 없는지, `{name}` 위치가 같은지 본다.
+시험은 `tests/e2e/` 의 `story-body`, `story-calendar`, `story-group`, `story-lang`, `story-rendered`, `story-selection`, `story-time` 이고 `npm test` 에 든다. `story-lang` 은 `t()` 에 준 원문마다 한국어 항목이 있는지, 쓰지 않는 항목이 없는지, `{name}` 위치가 같은지 본다. 데이터 옮기기는 `packages/plugin-story/logic/exchange.test.ts` 가 보고, 이것도 `npm test` 에 든다.
 
-## 11. 정하지 않은 것
+## 12. 정하지 않은 것
 
 - 결과물의 한 부분만 골라 들이기, 글이 아닌 결과물(그림)을 본문으로 들이기([033 9절](../history/033_shared_artifacts_detail_design.md)).
 - 영상 콘티나 게임 대사처럼 글이 아닌 매체의 "정한 것". 그 매체의 record 종류가 필요해질 때 정한다.
@@ -276,7 +288,7 @@ Group (g1) "Chapter 1 Winter": 1 scene
 - 달력의 요일, 달 밖의 날, 달의 모양과 계절.
 - 다른 작품과 시간 기준을 함께 쓰는 것. 플러그인 사이의 읽기가 정해진 뒤에 본다.
 
-## 12. 결정 기록
+## 13. 결정 기록
 
 - 개념 화면과 첫 한 바퀴의 데이터와 조작: [011 3절, 5절, 6절](../history/011_first_loop_detail_design.md), 모듈: [017 5.3절](../history/017_first_loop_module_design.md)
 - 메모를 코어로 옮기고 스티커를 둠: [029](../history/029_core_memo_detail_design.md)
@@ -288,3 +300,4 @@ Group (g1) "Chapter 1 Winter": 1 scene
 - 화면의 언어: [032 36절](../history/032_common_protocol_detail_design.md)
 - 무엇으로 언제 읽을지는 플러그인이 aiGuide 에 적음: [032 38절](../history/032_common_protocol_detail_design.md)
 - 결과물의 공유와 들이기의 원칙: [999 2절](../history/999_decisions.md), 공식 플러그인과 라이선스: [999 4.2절](../history/999_decisions.md)
+- 화면 사이에 데이터 넘기기(`exportData`, `importData`): [데이터 넘기기 초안 11절 3번](../history/draft_plugin_exchange.md), `packages/cli/plugin-guide.md` 3.12절

@@ -5,7 +5,25 @@
 // 코어 계약(SDK 의 PluginLogic)의 선택 함수 둘도 둔다.
 // - describeSelection(state, { selection, redrawn, current }): 화면이 만든 선택 내용(aic.animation/selection-1)을 AI 가 읽을 글로 옮긴다.
 // - renderOutput(state, { format, revision, view }): 스스로 움직이는 SVG 파일이나 HTML 파일을 만든다. view 에 time(초)이 있으면 그 순간의 SVG 를 낸다.
-import { boundAfterOrder, orderBetween, type CallContext, type Description, type PlanResult, type PluginLogic, type ProjectResult, type StateSnapshot, type Violation } from '@aic/plugin-sdk';
+// 다른 화면과 데이터를 넘기는 함수 둘(exportData, importData)도 둔다. SVG 그림 화면의 부품을 그대로 들인다.
+import {
+  boundAfterOrder,
+  orderBetween,
+  type CallContext,
+  type DataDeclaration,
+  type Description,
+  type ExchangeData,
+  type ExchangeNote,
+  type ExportRequest,
+  type ImportContext,
+  type ImportFieldSpec,
+  type ImportOk,
+  type PlanResult,
+  type PluginLogic,
+  type ProjectResult,
+  type StateSnapshot,
+  type Violation,
+} from '@aic/plugin-sdk';
 import type { Change, ContentRef, PendingChange, RecordValue, Scope } from '@aic/protocol';
 import { glyphMap, GLYPH_OVERFLOW, GLYPHS, overlaps, type Rect } from '../../image-quad/src/index.ts';
 import {
@@ -66,6 +84,7 @@ import {
   shapesAt,
   stateAt,
   subtreeOf,
+  TYPED,
   type Frame,
   type KeyContent,
   type KeyNode,
@@ -334,9 +353,88 @@ function propProblem(c: PartContent, id: string, prop: Prop): string | null {
 
 // --- 그리는 순서(SVG 그림과 같은 방법) ---
 
+/**
+ * 들이기의 상태(stepper)에 붙이는 표. 모델의 TYPED 와 같은 까닭이다(부품을 더할 때마다 모든 부품을 훑어 정렬하고, key.set 이 모델 전체를 다시 만들었다).
+ * - KIDS: 묶음(null 이면 맨 위)마다 자식 부품을 kidsOf 의 차례(keyOf)로 든 목록.
+ * - KEYS: 부품마다 그 부품을 가리키는 키프레임 record.
+ * 상태를 바꾸는 곳은 stepper 하나다. 표가 없는 상태(코어가 plan 에 넘긴 것)에서는 이전처럼 훑는다.
+ */
+interface Kids {
+  list: RecordValue[];
+  keys: string[];
+}
+const KIDS = new WeakMap<S, Map<string | null, Kids>>();
+const KEYS = new WeakMap<S, Map<string, RecordValue[]>>();
+/** KIDS 에 부품을 넣거나(1) 뺀다(-1). 키에 id 가 들어 있어 같은 키는 없으므로 정렬한 차례와 같다(트리와 같다). */
+function kidsPut(kids: Map<string | null, Kids>, r: RecordValue, sign: 1 | -1): void {
+  const parent = partC(r).parent;
+  let e = kids.get(parent);
+  if (!e) kids.set(parent, (e = { list: [], keys: [] }));
+  const key = keyOf(r);
+  let lo = 0;
+  let hi = e.keys.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (e.keys[mid] < key) lo = mid + 1;
+    else hi = mid;
+  }
+  if (sign > 0) {
+    e.list.splice(lo, 0, r);
+    e.keys.splice(lo, 0, key);
+  } else if (e.keys[lo] === key) {
+    e.list.splice(lo, 1);
+    e.keys.splice(lo, 1);
+  }
+}
+/** KEYS 에 키프레임을 넣거나(1) 뺀다(-1). 부품 안의 차례는 쓰는 곳(nodeOf)이 정한다. */
+function keysPut(keys: Map<string, RecordValue[]>, r: RecordValue, sign: 1 | -1): void {
+  const part = (r.content as KeyContent).part;
+  const list = keys.get(part);
+  if (sign > 0) {
+    if (list) list.push(r);
+    else keys.set(part, [r]);
+  } else if (list) {
+    const at = list.findIndex((x) => x.id === r.id);
+    if (at >= 0) list.splice(at, 1);
+  }
+}
+/** 부품 하나를 가리키는 키프레임 record. */
+function partKeys(s: S, part: string): RecordValue[] {
+  const keys = KEYS.get(s);
+  if (keys) return keys.get(part)?.slice() ?? [];
+  return all(s, 'key').filter((r) => (r.content as KeyContent).part === part);
+}
+
 /** 묶음 하나(null 이면 맨 위)의 자식 record. 아래에 깔린 것부터다. */
 function kidsOf(s: S, parent: string | null, except: ReadonlySet<string> = new Set()): RecordValue[] {
+  const kids = KIDS.get(s);
+  if (kids) return (kids.get(parent)?.list ?? []).filter((r) => !except.has(r.id));
   return all(s, 'part').filter((r) => partC(r).parent === parent && !except.has(r.id)).sort(byKey);
+}
+
+/**
+ * 부품 하나의 PartNode(키프레임과 안의 부품까지). 표(KIDS, KEYS)가 없으면 buildModel 이 만든 것이고, 있으면 그 부품의 것만 같은 차례로 만든다.
+ * 표로 만든 것은 parent 가 없고 z 와 depth 가 그 부품에서 센 값이다. 그래서 키프레임과 안의 부품만 쓰는 곳(part.set, part.place, key.set)에만 쓴다.
+ */
+function nodeOf(s: S, id: string): PartNode {
+  const kids = KIDS.get(s);
+  const keys = KEYS.get(s);
+  if (!kids || !keys) return buildModel(s).byId.get(id)!;
+  const seen = new Set<string>();
+  const make = (r: RecordValue, parent: PartNode | null, depth: number): PartNode => {
+    seen.add(r.id);
+    const node: PartNode = { id: r.id, c: partC(r), parent, children: [], z: 0, depth, tracks: {}, keyCount: 0 };
+    // buildModel 과 같은 차례: 속성의 차례, 시각, id 의 번호
+    const own: KeyNode[] = (keys.get(r.id) ?? []).map((k) => ({ id: k.id, c: k.content as KeyContent })).filter((k) => propIndex(k.c.prop) >= 0);
+    own.sort((a, b) => propIndex(a.c.prop) - propIndex(b.c.prop) || a.c.t - b.c.t || byIdNumber(a, b));
+    for (const k of own) {
+      (node.tracks[k.c.prop] ??= []).push({ id: k.id, t: k.c.t, value: k.c.value, ease: k.c.ease });
+      node.keyCount += 1;
+    }
+    if (node.c.kind === 'group') for (const k of kids.get(r.id)?.list ?? []) if (!seen.has(k.id)) node.children.push(make(k, node, depth + 1));
+    return node;
+  };
+  return make(s.records[id], null, 0);
 }
 const leftKey = (r: RecordValue | undefined) => (r ? (r.id.startsWith('$') ? boundAfterOrder(partC(r).order) : keyOf(r)) : undefined);
 const rightKey = (r: RecordValue | undefined) => (r ? (r.id.startsWith('$') ? partC(r).order : keyOf(r)) : undefined);
@@ -452,16 +550,21 @@ function sampleChanges(sample: Sample, canvasId: string, reason: string, ctx: Ca
   return changes;
 }
 
-/** key.shift 와 key.remove 가 받는 키프레임 고르기: key 하나, keys 목록, 또는 part 와 prop 과 from, to. */
-function keysInput(s: S, m: Model, input: Record<string, unknown>, op: string): KeyNode[] {
+/**
+ * key.shift 와 key.remove 가 받는 키프레임 고르기: key 하나, keys 목록, 또는 part 와 prop 과 from, to. 모델은 part 로 고를 때만 만든다
+ * (id 로 고른 키프레임은 record 그대로이고 모델의 keyById 와 같다). 들이기가 다시 들인 부품의 키프레임을 지울 때 모델 전체를 만들지 않으려는 것이다.
+ */
+function keysInput(s: S, model: () => Model, input: Record<string, unknown>, op: string): KeyNode[] {
   const ways = [input.key !== undefined, input.keys !== undefined, input.part !== undefined].filter(Boolean).length;
   if (ways !== 1) throw new Reject('INVALID_INPUT', `Give ${op} one of: key (one keyframe id), keys (a list of ids), or part (that part's keyframes, narrowed with prop, from and to)`);
   if (input.part === undefined && (input.prop !== undefined || input.from !== undefined || input.to !== undefined)) throw new Reject('INVALID_INPUT', 'Give prop, from and to together with part');
-  if (input.key !== undefined) return [m.keyById.get(need(s, input.key, 'key', 'keyframe').id)!];
+  const keyNode = (r: RecordValue): KeyNode => ({ id: r.id, c: r.content as KeyContent });
+  if (input.key !== undefined) return [keyNode(need(s, input.key, 'key', 'keyframe'))];
   if (input.keys !== undefined) {
     if (!Array.isArray(input.keys) || input.keys.length === 0) throw new Reject('INVALID_INPUT', 'keys is a list of keyframe ids');
-    return [...new Set(input.keys as unknown[])].map((x) => m.keyById.get(need(s, x, 'key', 'keyframe').id)!);
+    return [...new Set(input.keys as unknown[])].map((x) => keyNode(need(s, x, 'key', 'keyframe')));
   }
+  const m = model();
   const part = need(s, input.part, 'part', 'part');
   const node = m.byId.get(part.id)!;
   const duration = needCanvas(s).c.duration;
@@ -560,7 +663,7 @@ const OPERATIONS: Record<string, Handler> = {
   'part.set': (s, input, _id, ctx) => {
     const r = need(s, input.part, 'part', 'part');
     const c = partC(r);
-    const node = buildModel(s).byId.get(r.id)!;
+    const node = nodeOf(s, r.id);
     // 키프레임이 있는 속성은 부품에 적힌 값이 그림에 보이지 않는다. 조용히 받으면 바뀌지 않는 그림을 두고 헤맨다
     for (const p of ['opacity', 'fill', 'stroke'] as Prop[]) {
       if (input[p] !== undefined && node.tracks[p]) throw new Reject('INVALID_STATE', `${r.id} has keyframes for ${propName(p)} (${keyIds(node, [p]).join(', ')}), so the value written on the part does not show in the picture. To change the value at a moment use key.set or key.update. To remove the motion use key.remove`);
@@ -594,7 +697,7 @@ const OPERATIONS: Record<string, Handler> = {
     onlyKeys(input, ['part', ...PLACE_KEYS], 'part.place');
     if (!PLACE_KEYS.some((k) => input[k] !== undefined)) throw new Reject('INVALID_INPUT', 'Give at least one of move, rotate, scale and pivot');
     const c = partC(r);
-    const node = buildModel(s).byId.get(r.id)!;
+    const node = nodeOf(s, r.id);
     for (const p of TURN_PROPS) {
       if (input[p] !== undefined && node.tracks[p]) throw new Reject('INVALID_STATE', `${r.id} has keyframes for ${propName(p)} (${keyIds(node, [p]).join(', ')}), so the placement written on the part does not show in the picture. To change the value at a moment use key.set or key.update. To remove the motion use key.remove`);
     }
@@ -713,7 +816,7 @@ const OPERATIONS: Record<string, Handler> = {
     const props = MO_PROPS.filter((p) => input[p] !== undefined);
     if (props.length === 0) throw new Reject('INVALID_INPUT', `Give at least one value for that moment: ${PROP_HELP}. Example: { part: "${r.id}", at: ${fmt(t)}, rotate: 30 }`);
     const ease = input.ease === undefined ? undefined : easeInput(input.ease);
-    const node = buildModel(s).byId.get(r.id)!;
+    const node = nodeOf(s, r.id);
     const changes: Change[] = [];
     const words: string[] = [];
     let fresh = 0;
@@ -766,7 +869,7 @@ const OPERATIONS: Record<string, Handler> = {
     onlyKeys(input, ['key', 'keys', 'part', 'prop', 'from', 'to', 'by'], 'key.shift');
     const { c: cv } = needCanvas(s);
     const m = buildModel(s);
-    const picked = keysInput(s, m, input, 'key.shift');
+    const picked = keysInput(s, () => m, input, 'key.shift');
     if (typeof input.by !== 'number' || !Number.isFinite(input.by) || r3(input.by) === 0) throw new Reject('INVALID_INPUT', 'by is the time to move, in seconds. Positive moves later, negative moves earlier. 0 is not accepted');
     const by = r3(input.by);
     const set = new Set(picked.map((k) => k.id));
@@ -785,8 +888,7 @@ const OPERATIONS: Record<string, Handler> = {
 
   'key.remove': (s, input) => {
     onlyKeys(input, ['key', 'keys', 'part', 'prop', 'from', 'to'], 'key.remove');
-    const m = buildModel(s);
-    const picked = keysInput(s, m, input, 'key.remove');
+    const picked = keysInput(s, () => buildModel(s), input, 'key.remove');
     return {
       changes: picked.map((k) => ({ id: k.id, type: 'key', after: null })),
       summary: `Removed ${picked.length} keyframes: ${picked.map((k) => `${k.id} (${k.c.part} ${k.c.prop} ${sec(k.c.t)})`).slice(0, 12).join(', ')}${picked.length > 12 ? ' and more' : ''}`,
@@ -1616,6 +1718,476 @@ function readContent(s: S, req: { revision?: string; view?: Record<string, unkno
   return { parts };
 }
 
+// --- 화면 사이에 넘기는 데이터(plugin-guide 3.12절, draft_plugin_exchange.md) ---
+// 부품 하나가 목록의 항목 하나이고 그리는 차례(묶음이 안의 부품보다 앞)다. 칸의 이름과 값은 record 와 SVG 그림(aic.svg)의 내보내기와 같아서, AI 는
+// SVG 그림의 부품을 읽고 다시 그리지 않고 그대로 들인다(animation.md 3절). 들이기는 조작 처리기(OPERATIONS)를 plan 처럼 차례로 불러 변경을 만든다.
+// 그래서 들인 부품과 키프레임의 검사가 조작으로 만든 것과 같다.
+
+const many = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/** 도형 값의 칸과 그 뜻. 칸 이름은 record 의 geo 와 같고 rx 는 rect 와 ellipse 가 함께 쓴다. */
+const GEO_ABOUT: Record<string, string> = {
+  x: 'rect: left edge',
+  y: 'rect: top edge',
+  w: 'rect: width',
+  h: 'rect: height',
+  rx: 'rect: corner radius. ellipse: horizontal radius',
+  cx: 'circle and ellipse: center x',
+  cy: 'circle and ellipse: center y',
+  r: 'circle: radius',
+  ry: 'ellipse: vertical radius',
+  x1: 'line: start x',
+  y1: 'line: start y',
+  x2: 'line: end x',
+  y2: 'line: end y',
+  points: 'polygon: corner points [[x, y], ...]',
+  d: 'path: path data with only M L H V C S Q T Z',
+};
+const GEO_KEYS = [...new Set(SHAPES.flatMap((k) => GEO_FIELDS[k]))];
+const KEYS_ABOUT = `Keyframes per property as stored: { prop: [{ t: seconds, value, ease }] }. prop is one of ${MO_PROPS.join(', ')} and ease one of ${MO_EASES.join(', ')}`;
+
+/** 내보내는 칸과 그 뜻. describe().data.exports 와 exportData 가 같이 쓴다. 옆 칸 canvas 의 뜻도 적는다. 부품의 칸은 SVG 그림의 내보내기와 같다. */
+const EXPORT_FIELDS: Record<string, string> = {
+  kind: 'shape or group',
+  name: 'Part name. Left out when the part has no name',
+  parent: 'Item id of the group that holds the part. Left out at the top level, and when that group is not exported',
+  shape: `Shape kind, one of ${SHAPES.join(', ')}. Shapes only`,
+  ...GEO_ABOUT,
+  fill: 'Fill color (#rgb, #rrggbb, #rrggbbaa or none). Shapes except line',
+  stroke: 'Stroke color (#rgb, #rrggbb, #rrggbbaa or none). Shapes only',
+  strokeWidth: 'Stroke width. Shapes only',
+  opacity: 'Opacity from 0 to 1',
+  place: 'Placement inside its group: { move: [x, y], rotate: degrees clockwise, scale: [horizontal, vertical], pivot: [x, y] or null }',
+  keys: `${KEYS_ABOUT}. {} when the part does not move`,
+  canvas: 'The picture beside the items: { width, height, duration: length in seconds, loop }',
+};
+
+/** 목록의 항목 하나. 들일 때는 코어가 규정에 맞춘 칸만 있다. */
+type PartItem = { id: string; kind: 'shape' | 'group'; name?: string; parent?: string; shape?: string; opacity?: number; place?: unknown; keys?: unknown; [field: string]: unknown };
+
+/**
+ * 범위가 고른 부품. 범위가 없으면 null(모든 부품)이다. 사람이 보낸 선택은 read_selection 의 설명이 가리키는 부품이고(고른 대상, 점과 영역에 걸친
+ * 부품), 키프레임은 그 부품으로 읽는다. 선택의 내용을 읽지 못하면 선택의 records 를 쓴다. 그 뒤 지워진 부품과 부품이 아닌 것은 건너뛴다.
+ */
+function exportPicks(s: S, scope: ExportRequest['scope']): string[] | null {
+  if (!scope) return null;
+  const sel = scope.selection;
+  let ids = (sel ? sel.records : scope.records) ?? [];
+  if (sel) {
+    const d = describeSelection(s, { selection: sel.payload });
+    if (!('error' in d)) ids = [...d.targets.map((id) => (s.records[id]?.type === 'key' ? (s.records[id].content as KeyContent).part : id)), ...d.gone];
+  }
+  const picked: string[] = [];
+  const gone: string[] = [];
+  for (const id of new Set(ids)) {
+    const r = s.records[id];
+    if (!r) gone.push(id);
+    else if (r.type === 'part') picked.push(id);
+    else if (!sel) throw new Reject('INVALID_INPUT', `${id} is a ${r.type}, not a part. Give part ids in records; a group goes with everything inside it`);
+  }
+  if (picked.length === 0) {
+    if (gone.length) throw new Reject('TARGET_NOT_FOUND', `The selected parts were removed since: ${gone.join(', ')}. Export the whole picture, or give part ids that exist`);
+    throw new Reject('INVALID_INPUT', 'The selection has no part. Select parts on the screen, give part ids in records, or leave scope out for the whole picture');
+  }
+  return picked;
+}
+
+/**
+ * 부품을 목록으로 낸다. 고른 부품은 그 안의 부품을 모두 함께 낸다. 키프레임은 부품마다 속성별로 적힌 그대로(시각, 값, ease)이고 움직이지 않는 부품은
+ * {} 다. 감싼 묶음의 움직임은 부품 하나의 배치로 옮겨 적을 수 없어서, 감싼 묶음을 내보내지 않는 부품은 그대로 두고 notIncluded 에 적는다.
+ */
+function exportData(s: S, req: ExportRequest): ExchangeData {
+  const m = buildModel(s);
+  if (!m.canvas) throw new Reject('INVALID_STATE', 'There is no picture yet. There is nothing to export');
+  const picks = exportPicks(s, req?.scope ?? null);
+  const inside = new Set<string>();
+  const take = (n: PartNode) => {
+    inside.add(n.id);
+    n.children.forEach(take);
+  };
+  for (const id of picks ?? []) take(m.byId.get(id)!);
+  const around = new Set<string>();
+  const items = (picks ? m.order.filter((n) => inside.has(n.id)) : m.order).map((n): PartItem => {
+    const c = n.c;
+    const parent = n.parent && (!picks || inside.has(n.parent.id)) ? n.parent.id : null;
+    for (let g = parent === null ? n.parent : null; g; g = g.parent) around.add(g.id);
+    const item: PartItem = { id: n.id, kind: c.kind, ...(c.name ? { name: c.name } : {}), ...(parent ? { parent } : {}) };
+    if (c.kind === 'shape') {
+      item.shape = c.shape;
+      for (const k of GEO_FIELDS[c.shape]) item[k] = c.geo[k];
+      if (c.shape !== 'line') item.fill = c.fill ?? 'none';
+      item.stroke = c.stroke ?? 'none';
+      item.strokeWidth = c.strokeWidth;
+    }
+    item.opacity = c.opacity;
+    item.place = c.place;
+    item.keys = Object.fromEntries(MO_PROPS.filter((p) => n.tracks[p]).map((p) => [p, n.tracks[p]!.map((k) => ({ t: k.t, value: k.value, ease: k.ease }))]));
+    return item;
+  });
+  const missing: ExchangeNote[] = [];
+  if (m.marks.length) missing.push({ what: 'marks (named moments)', count: m.marks.length });
+  if (around.size) missing.push({ what: 'groups around the exported parts', count: around.size, note: 'Not exported, with their placement, opacity and keyframes, so the parts may look and move differently. Export the groups too' });
+  const cv = m.canvas.c;
+  return { shape: 'list', fields: EXPORT_FIELDS, items, canvas: { width: cv.width, height: cv.height, duration: cv.duration, loop: cv.loop }, notIncluded: missing };
+}
+
+/**
+ * 들이기가 조작 처리기를 차례로 부르는 틀(트리와 같다). plan 이 한 요청의 조작을 차례로 보듯 앞 단계의 변경을 얹은 상태를 다음 단계에 주고, 임시 이름은
+ * plan 과 같은 꼴($~단계.번호)이다. 처리기의 거절에는 where(어느 데이터 항목인지)를 붙인다. run 은 처리기가 만든 첫 record 의 id 를 돌려준다.
+ * add 는 조작이 없는 변경 하나(빈 묶음)를 같은 차례로 얹는다. 상태에는 TYPED, KIDS, KEYS 를 붙이고, 변경을 얹을 때 함께 고친다.
+ */
+function stepper(s: S) {
+  const state: S = { records: { ...s.records } };
+  const typed = new Map<string, RecordValue[]>();
+  const kids = new Map<string | null, Kids>();
+  const keys = new Map<string, RecordValue[]>();
+  for (const r of Object.values(state.records)) {
+    if (r.type === 'part') kidsPut(kids, r, 1);
+    else if (r.type === 'key') keysPut(keys, r, 1);
+  }
+  TYPED.set(state, typed);
+  KIDS.set(state, kids);
+  KEYS.set(state, keys);
+  const changes: Change[] = [];
+  let step = 0;
+  const take = (list: Change[]) => {
+    for (const c of list) {
+      const old = state.records[c.id];
+      const r: RecordValue | undefined = c.after === null ? undefined : { id: c.id, type: c.type, owner: s.records[c.id]?.owner ?? null, content: c.after };
+      if (r) state.records[c.id] = r;
+      else delete state.records[c.id];
+      if (old?.type === 'part') kidsPut(kids, old, -1);
+      if (r?.type === 'part') kidsPut(kids, r, 1);
+      if (old?.type === 'key') keysPut(keys, old, -1);
+      if (r?.type === 'key') keysPut(keys, r, 1);
+      // 종류별 목록은 Object 의 차례를 따른다. 있던 키는 제자리에서 바뀌고, 새 키는 맨 뒤에 붙고, 지운 키는 빠진다
+      if (old && r && old.type !== r.type) {
+        typed.delete(old.type);
+        typed.delete(r.type);
+        continue;
+      }
+      const same = typed.get((old ?? r)?.type ?? '');
+      if (!same) continue;
+      const at = old ? same.indexOf(old) : -1;
+      if (!r) {
+        if (at >= 0) same.splice(at, 1);
+      } else if (at >= 0) same[at] = r;
+      else same.push(r);
+    }
+    changes.push(...list);
+  };
+  const run = (op: string, input: Record<string, unknown>, where?: string): string => {
+    const i = step;
+    step += 1;
+    let out: Out;
+    try {
+      out = OPERATIONS[op](state, input, (k) => `$~${i}.${k}`, { tempNames: [], stepIndex: i });
+    } catch (e) {
+      if (e instanceof Reject && where !== undefined) throw new Reject(e.code, `${where}: ${e.message}`);
+      throw e;
+    }
+    take(out.changes);
+    return out.changes[0]?.id ?? '';
+  };
+  const add = (type: string, prefix: string, content: PartContent): string => {
+    const id = `$~${step}.0`;
+    step += 1;
+    take([{ id, type, prefix, after: content }]);
+    return id;
+  };
+  return { state, changes, run, add };
+}
+
+/**
+ * 안에 든 것이 없는 묶음의 내용. 묶음을 만드는 조작(part.group)은 묶을 부품이 있어야 하므로, 데이터의 빈 묶음(나눠 들일 때 부분의 끝에 온 묶음도)만
+ * part.group 이 만드는 것과 같은 내용으로 level 의 맨 위에 둔다. 이름, 투명도, 배치는 뒤에 조작으로 정한다.
+ */
+function emptyGroup(s: S, level: string | null): GroupContent {
+  const sibs = kidsOf(s, level);
+  return { kind: 'group', name: '', parent: level, order: orderBetween(leftKey(sibs[sibs.length - 1]), undefined), opacity: 1, place: IDENTITY };
+}
+
+type KeyIn = { prop: Prop; t: number; value: unknown; ease?: unknown };
+const KEYS_FORM = 'keys must be an object like { "rotate": [{ "t": 0, "value": 0, "ease": "linear" }] }';
+const SHAPE_ONLY = ['shape', ...GEO_KEYS, 'fill', 'stroke', 'strokeWidth'];
+const CANVAS_REASON = 'Started for the parts imported from another screen';
+
+/** 항목의 place. 넷 가운데 준 칸만 돌려주고, 모르는 칸이 있으면 거절한다. 값은 part.add 와 part.place 가 본다. */
+function itemPlace(x: PartItem): Record<string, unknown> | undefined {
+  if (x.place === undefined) return undefined;
+  const p = x.place as Record<string, unknown>;
+  if (!p || typeof p !== 'object' || Array.isArray(p)) throw new Reject('INVALID_INPUT', `Item ${x.id}: place must be an object { move, rotate, scale, pivot }`);
+  const extra = Object.keys(p).filter((k) => !(PLACE_KEYS as readonly string[]).includes(k));
+  if (extra.length) throw new Reject('INVALID_INPUT', `Item ${x.id}: place has fields it does not know: ${extra.join(', ')}. Its fields: ${PLACE_KEYS.join(', ')}`);
+  return Object.fromEntries(PLACE_KEYS.filter((k) => p[k] !== undefined).map((k) => [k, p[k]]));
+}
+
+/** 항목의 keys 를 키프레임 하나씩으로 편다. 시각은 key.set 처럼 천분의 일 초로 맞춰 같은 속성의 같은 시각 둘을 막는다. 값과 ease 는 key.set 이 본다. */
+function itemKeys(x: PartItem): KeyIn[] | undefined {
+  if (x.keys === undefined) return undefined;
+  const v = x.keys;
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Reject('INVALID_INPUT', `Item ${x.id}: ${KEYS_FORM}`);
+  const out: KeyIn[] = [];
+  const seen = new Set<string>();
+  for (const [prop, list] of Object.entries(v)) {
+    if (propIndex(prop) < 0) throw new Reject('INVALID_INPUT', `Item ${x.id}: keys has ${JSON.stringify(prop)}, which is not a property. Properties: ${PROP_HELP}`);
+    if (!Array.isArray(list)) throw new Reject('INVALID_INPUT', `Item ${x.id}: ${KEYS_FORM}`);
+    for (const k of list as unknown[]) {
+      if (!k || typeof k !== 'object' || Array.isArray(k)) throw new Reject('INVALID_INPUT', `Item ${x.id}: ${KEYS_FORM}`);
+      const key = k as Record<string, unknown>;
+      const extra = Object.keys(key).filter((f) => f !== 't' && f !== 'value' && f !== 'ease');
+      if (extra.length) throw new Reject('INVALID_INPUT', `Item ${x.id}: a keyframe in keys has only t, value and ease (it has ${extra.join(', ')})`);
+      if (typeof key.t !== 'number' || !Number.isFinite(key.t)) throw new Reject('INVALID_INPUT', `Item ${x.id}: each keyframe in keys needs t, the time in seconds`);
+      const t = r3(key.t);
+      if (seen.has(`${prop} ${t}`)) throw new Reject('INVALID_INPUT', `Item ${x.id}: keys has two ${prop} keyframes at ${sec(t)}`);
+      seen.add(`${prop} ${t}`);
+      out.push({ prop: prop as Prop, t, value: key.value, ...(key.ease !== undefined ? { ease: key.ease } : {}) });
+    }
+  }
+  return out;
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const colorOf = (v: unknown) => (v === null || v === 'none' ? null : typeof v === 'string' ? v.trim().toLowerCase() : v);
+
+/**
+ * 데이터로 부품을 만든다(plugin-guide 3.12절). 항목마다 그 조작으로 만든다. 도형은 part.add, 묶음은 안의 부품을 묶음이 놓일 곳에 먼저 만든 뒤
+ * part.group 으로 묶고 투명도와 배치를 part.set 과 part.place 로 정한다. 키프레임은 key.set 이다. 데이터의 차례대로 만들어 그리는 차례가 같다.
+ * - append: 맨 위 층의 맨 위. group: at 의 묶음 안의 맨 위. parent 가 데이터 밖의 항목이면 같은 원본 화면에서 앞서 들인 묶음 안의 맨 위다.
+ * - 빈 애니메이션은 데이터의 canvas 크기(와 길이, 되풀이)로 시작한다. 그림이 있으면 크기를 바꾸지 않고, 크기가 다르면 요약에 적는다.
+ * - 같은 원본 화면에서 앞서 들인 항목(ctx.imported)은 새로 만들지 않고 그 부품을 고친다. 준 칸 가운데 다른 것만 part.set 과 part.place 로 고치고
+ *   자리(묶음과 그리는 차례)는 그대로 둔다. keys 가 있으면 그 부품의 키프레임이 데이터의 것이 된다. keys 가 없으면 이 화면의 키프레임은 그대로이고,
+ *   키프레임이 있는 속성의 값은 고치지 않고 dropped 에 적는다.
+ * - 부품 한도(MAX_PARTS)와 키프레임 한도(MAX_KEYS)는 아무것도 만들기 전에 본다.
+ */
+function importData(s: S, input: { data: ExchangeData; instructions?: { place?: { mode: string; at?: string }; options?: Record<string, unknown> } }, ctx: ImportContext): ImportOk {
+  const d = input.data;
+  if (d.shape !== 'list') throw new Reject('INVALID_INPUT', `The animation takes list data, not ${d.shape}`);
+  const items = d.items as PartItem[];
+  const imported = ctx?.imported ?? {};
+  const isGroup = (id: unknown): id is string => typeof id === 'string' && s.records[id]?.type === 'part' && partC(s.records[id]).kind === 'group';
+  let top: string | null = null;
+  if ((input.instructions?.place?.mode ?? 'append') === 'group') {
+    const at = input.instructions?.place?.at;
+    if (!isGroup(at)) throw new Reject('INVALID_INPUT', `place.at must be the id of a group part of this animation${typeof at === 'string' ? `; ${at} is not` : ''}`);
+    top = at;
+  }
+
+  // 앞서 들인 항목이 만든 부품. 같은 부품을 두 항목이 쓰지 않는다
+  const kept = new Map<string, string>();
+  const taken = new Set<string>();
+  for (const x of items) {
+    const rec = imported[x.id];
+    if (!rec || taken.has(rec) || s.records[rec]?.type !== 'part') continue;
+    if (partC(s.records[rec]).kind !== x.kind) throw new Reject('INVALID_INPUT', `Item ${x.id} was imported before as ${label(s, rec)}, but the data now says ${x.kind}. Remove ${rec} with part.remove first to import it again as a new part`);
+    kept.set(x.id, rec);
+    taken.add(rec);
+  }
+
+  // 항목을 먼저 모두 읽는다. 틀린 항목이 있으면 아무것도 만들기 전에 거절한다
+  const places = new Map<string, Record<string, unknown> | undefined>();
+  const keyLists = new Map<string, KeyIn[] | undefined>();
+  for (const x of items) {
+    if (x.kind === 'group') {
+      const extra = SHAPE_ONLY.filter((k) => x[k] !== undefined);
+      if (extra.length) throw new Reject('INVALID_INPUT', `Item ${x.id}: a group has no ${extra.join(', ')}. A group takes name, parent, opacity, place and keys`);
+    }
+    places.set(x.id, itemPlace(x));
+    keyLists.set(x.id, itemKeys(x));
+  }
+
+  // 묶음의 나무. 데이터 안에 없는 parent 는 같은 원본 화면에서 앞서 들인 묶음이어야 한다
+  const byId = new Map(items.map((x) => [x.id, x]));
+  const kids = new Map<string, PartItem[]>();
+  const roots: Array<{ x: PartItem; level: string | null }> = [];
+  for (const x of items) {
+    if (x.parent === undefined) {
+      roots.push({ x, level: top });
+      continue;
+    }
+    const p = byId.get(x.parent);
+    const outside = imported[x.parent];
+    if (p) {
+      if (p.kind !== 'group') throw new Reject('INVALID_INPUT', `Item ${x.id}: its parent ${x.parent} is a shape, not a group`);
+      const list = kids.get(p.id);
+      if (list) list.push(x);
+      else kids.set(p.id, [x]);
+    } else if (isGroup(outside)) roots.push({ x, level: outside });
+    else throw new Reject('INVALID_INPUT', `Item ${x.id}: its parent ${x.parent} is not a group in the data or one imported before from the same screen. Select that group too, or drop parent to put the items at the place of the import`);
+  }
+  const reached = new Set<string>();
+  const reach = (x: PartItem) => {
+    reached.add(x.id);
+    for (const k of kids.get(x.id) ?? []) reach(k);
+  };
+  for (const r of roots) reach(r.x);
+  const loop = items.find((x) => !reached.has(x.id));
+  if (loop) throw new Reject('INVALID_INPUT', `Item ${loop.id}: its groups hold each other in a loop (parent ${loop.parent})`);
+
+  // 한도
+  const parts = all(s, 'part').length;
+  const fresh = items.length - kept.size;
+  if (parts + fresh > MAX_PARTS) throw new Reject('INVALID_STATE', `This import would add ${many(fresh, 'part')} to the ${parts} in the picture, over the limit of ${MAX_PARTS} parts. Import fewer items with select, or remove parts first`);
+  const replaced = new Set([...kept].filter(([id]) => keyLists.get(id)).map(([, rec]) => rec));
+  const keysAfter = all(s, 'key').filter((r) => !replaced.has((r.content as KeyContent).part)).length + items.reduce((n, x) => n + (keyLists.get(x.id)?.length ?? 0), 0);
+  if (keysAfter > MAX_KEYS) throw new Reject('INVALID_STATE', `This import would leave ${keysAfter} keyframes in the picture, over the limit of ${MAX_KEYS}. Import fewer items with select, or remove keyframes first`);
+
+  // 그림. 빈 애니메이션은 데이터의 canvas 로 시작하고, 그림이 있으면 크기를 그대로 둔다
+  const st = stepper(s);
+  const notes: string[] = [];
+  const dropped: ExchangeNote[] = [];
+  const cv = canvasRecord(s)?.content as CanvasContent | undefined;
+  const dc = d.canvas as Record<string, unknown> | undefined;
+  const sized = !!dc && typeof dc === 'object' && !Array.isArray(dc) && typeof dc.width === 'number' && typeof dc.height === 'number';
+  if (!cv) {
+    if (!sized) throw new Reject('INVALID_STATE', 'The animation has no picture yet, and the data has no canvas { width, height } to start one. Start the picture with canvas.start first, then import');
+    const length = typeof dc.duration === 'number' ? { duration: dc.duration } : {};
+    st.run('canvas.start', { width: dc.width, height: dc.height, ...length, ...(typeof dc.loop === 'boolean' ? { loop: dc.loop } : {}), reason: CANVAS_REASON }, 'The canvas of the data');
+    notes.push(`Started the picture at the size of the data, ${fmt(dc.width as number)}×${fmt(dc.height as number)}.`);
+  } else if (sized && (dc.width !== cv.width || dc.height !== cv.height)) {
+    notes.push(`The canvas of the data is ${fmt(dc.width as number)}×${fmt(dc.height as number)} and this picture is ${cv.width}×${cv.height}. The size stays and the parts keep their positions, so some may sit outside the picture or leave space.`);
+  } else if (dc !== undefined && !sized) dropped.push({ what: 'canvas', note: 'Not { width, height } with numbers, so it was not used' });
+
+  const ids: Record<string, string> = {};
+  let added = 0;
+  let updated = 0;
+  let keysSet = 0;
+  let hidden = 0;
+  const at = (x: PartItem) => `Item ${x.id}`;
+
+  // key.set 은 한 시각의 여러 속성을 한 ease 로 받는다. 시각과 ease 가 같은 것끼리 한 번에 보낸다
+  const setKeys = (x: PartItem, part: string) => {
+    const list = keyLists.get(x.id);
+    if (!list?.length) return;
+    const calls = new Map<string, Record<string, unknown>>();
+    for (const k of list) {
+      const slot = `${k.t} ${JSON.stringify(k.ease ?? null)}`;
+      const call = calls.get(slot) ?? { part, at: k.t, ...(k.ease !== undefined ? { ease: k.ease } : {}) };
+      call[k.prop] = k.value;
+      calls.set(slot, call);
+    }
+    for (const call of calls.values()) st.run('key.set', call, at(x));
+    keysSet += list.length;
+  };
+
+  const update = (x: PartItem, rec: string) => {
+    const from = st.changes.length;
+    const list = keyLists.get(x.id);
+    const own = () => partKeys(st.state, rec);
+    if (list) {
+      const want = new Set(list.map((k) => `${k.prop} ${k.t}`));
+      const stale = own().filter((r) => !want.has(`${(r.content as KeyContent).prop} ${(r.content as KeyContent).t}`)).map((r) => r.id);
+      if (stale.length) st.run('key.remove', { keys: stale }, at(x));
+    }
+    // 키프레임이 있는 속성의 값은 부품에 적어도 그림에 보이지 않고 part.set 과 part.place 가 받지 않는다. 데이터의 keys 가 정하는 속성은 건너뛰고,
+    // keys 가 없는 항목인데 이 화면에서 움직이는 속성은 고치지 않고 센 수를 dropped 에 적는다
+    const moving = new Set(own().map((r) => (r.content as KeyContent).prop));
+    const coming = new Set(list?.map((k) => k.prop) ?? []);
+    const base = (p: Prop, put: () => void) => {
+      if (coming.has(p)) return;
+      if (moving.has(p)) hidden += 1;
+      else put();
+    };
+    const c = partC(st.state.records[rec]);
+    const set: Record<string, unknown> = {};
+    if (x.name !== undefined && x.name !== c.name) set.name = x.name;
+    if (c.kind === 'shape') {
+      if (x.shape !== undefined && x.shape !== c.shape) set.shape = x.shape;
+      for (const k of GEO_KEYS) if (x[k] !== undefined && !same(x[k], c.geo[k])) set[k] = x[k];
+      for (const p of ['fill', 'stroke'] as const) if (x[p] !== undefined && colorOf(x[p]) !== c[p]) base(p, () => (set[p] = x[p]));
+      if (x.strokeWidth !== undefined && x.strokeWidth !== c.strokeWidth) set.strokeWidth = x.strokeWidth;
+    }
+    if (x.opacity !== undefined && x.opacity !== c.opacity) base('opacity', () => (set.opacity = x.opacity));
+    if (Object.keys(set).length) st.run('part.set', { part: rec, ...set }, at(x));
+    const pl = places.get(x.id);
+    const place: Record<string, unknown> = {};
+    for (const k of PLACE_KEYS) {
+      if (pl?.[k] === undefined || same(pl[k], c.place[k])) continue;
+      if (k === 'pivot') place.pivot = pl.pivot;
+      else base(k, () => (place[k] = pl[k]));
+    }
+    if (Object.keys(place).length) st.run('part.place', { part: rec, ...place }, at(x));
+    setKeys(x, rec);
+    // 들이기 앞의 내용과 다른 record 가 하나라도 생겼을 때만 고친 부품으로 센다(같은 값을 다시 적은 것은 고친 것이 아니다)
+    if (st.changes.slice(from).some((c) => !same(c.after ?? null, s.records[c.id]?.content ?? null))) updated += 1;
+  };
+
+  // 항목 하나를 level(null 이면 맨 위 층) 안에 만든다. 새로 만든 부품의 id 를 돌려주고, 앞서 들인 부품이면 null 이다(제자리에 둔다)
+  const build = (x: PartItem, level: string | null): string | null => {
+    const rec = kept.get(x.id);
+    if (rec) {
+      update(x, rec);
+      ids[x.id] = rec;
+      for (const k of kids.get(x.id) ?? []) build(k, rec);
+      return null;
+    }
+    let made: string;
+    if (x.kind === 'shape') {
+      const fields: Record<string, unknown> = { shape: x.shape };
+      for (const k of [...GEO_KEYS, ...PAINT_KEYS, 'name']) if (x[k] !== undefined) fields[k] = x[k];
+      made = st.run('part.add', { ...fields, ...(level !== null ? { parent: level } : {}), ...places.get(x.id) }, at(x));
+    } else {
+      const members = (kids.get(x.id) ?? []).map((k) => build(k, level)).filter((v): v is string => v !== null);
+      if (members.length) made = st.run('part.group', { parts: members, ...(x.name !== undefined ? { name: x.name } : {}) }, at(x));
+      else {
+        made = st.add('part', 'pt', emptyGroup(st.state, level));
+        if (x.name !== undefined) st.run('part.set', { part: made, name: x.name }, at(x));
+      }
+      if (x.opacity !== undefined && x.opacity !== 1) st.run('part.set', { part: made, opacity: x.opacity }, at(x));
+      const pl = places.get(x.id);
+      if (pl && PLACE_KEYS.some((k) => pl[k] !== undefined && !same(pl[k], IDENTITY[k]))) st.run('part.place', { part: made, ...pl }, at(x));
+    }
+    ids[x.id] = made;
+    added += 1;
+    setKeys(x, made);
+    return made;
+  };
+  for (const r of roots) build(r.x, r.level);
+
+  if (hidden) dropped.push({ what: 'values of properties that move with keyframes', count: hidden, note: 'These items have no keys, so the keyframes in this animation stay and the values written on those parts were not changed' });
+  const where = top === null ? 'at the top level' : `inside ${label(s, top)}`;
+  const bits = [`Imported ${many(items.length, 'item')} into the animation ${where}: ${many(added, 'new part')}`];
+  if (kept.size) bits.push(`${many(kept.size, 'part')} imported before kept (${updated} updated)`);
+  if (keysSet) bits.push(`${many(keysSet, 'keyframe')} set`);
+  return { changes: st.changes, summary: `${bits.join(', ')}.${notes.map((n) => ` ${n}`).join('')}`, dropped, ids };
+}
+
+const num = (about: string): ImportFieldSpec => ({ type: 'number', about });
+
+const DATA: DataDeclaration = {
+  exports: {
+    shape: 'list',
+    summary: 'The parts in drawing order, a group before the parts inside it, each with its keyframes: all parts, or the picked parts each with everything inside it',
+    fields: EXPORT_FIELDS,
+  },
+  imports: [
+    {
+      shape: 'list',
+      summary:
+        'Each item becomes a part, in order: a shape with part.add, a group with part.group around its parts, keyframes with key.set. The SVG Image screen (aic.svg) exports this list. Items imported before from the same screen are updated instead of added again',
+      fields: {
+        kind: { type: 'text', required: true, values: ['shape', 'group'], about: 'shape or group' },
+        name: { type: 'text', about: 'Part name' },
+        parent: { type: 'text', about: 'Item id of the group that holds the part: a group in the same data, or one imported before from the same screen. The place of the import if left out' },
+        shape: { type: 'text', values: [...SHAPES], about: 'Shape kind. Required for a shape' },
+        ...Object.fromEntries(Object.entries(GEO_ABOUT).map(([k, about]): [string, ImportFieldSpec] => [k, k === 'points' ? { type: 'json', about } : k === 'd' ? { type: 'text', about: `${about}. Write arcs with C or Q` } : num(about)])),
+        fill: { type: 'text', about: 'Fill color (#rgb, #rrggbb, #rrggbbaa or none). Not for line' },
+        stroke: { type: 'text', about: 'Stroke color (#rgb, #rrggbb, #rrggbbaa or none). Required for line' },
+        strokeWidth: num('Stroke width. 1 if left out'),
+        opacity: num('Opacity from 0 to 1. 1 if left out'),
+        place: { type: 'json', about: 'Placement inside its group: { move: [x, y], rotate, scale, pivot }, as in part.place. Each can be left out' },
+        keys: { type: 'json', about: `${KEYS_ABOUT}. Set with key.set. On a part imported before, keys replace its keyframes; without keys its keyframes stay` },
+      },
+      extras: { canvas: 'The picture { width, height }, and duration and loop if given. An empty animation starts with it; otherwise the size stays and a different size is written in the summary' },
+      place: {
+        append: { about: 'At the top level, drawn on top of what is there' },
+        group: { about: 'Inside the group given in at, drawn on top of the parts in it', at: 'required' },
+      },
+      example: { place: { mode: 'append' } },
+    },
+  ],
+};
+
 // --- 안내 ---
 
 const AI_GUIDE = [
@@ -1629,6 +2201,7 @@ const AI_GUIDE = [
   'Read what the person pointed at on the screen with read_selection. The person can select parts, properties, a moment, a time range, keyframes and spots on the picture, alone or together. The description always includes the moment the person was looking at, and its values are computed from the screen state the person sees now. Things the person selected but did not send also appear, as the current selection on the screen (not sent). So when the person says "this", "here" or "this moment" in the conversation, call read_selection first. If the person selected a time range or properties, change only those properties in that range and do not touch keyframes outside it.',
   'Use only #rgb, #rrggbb, #rrggbbaa and none for colors. Keyframe colors use only #rgb or #rrggbb. The d of a path uses only M L H V C S Q T Z and their lowercase forms. Write arcs (A) as C or Q. Positions are in picture units, y grows downward, and rotation is in degrees clockwise.',
   'Write names, notes and reasons in the language the person uses.',
+  'Moving data to and from other screens: export_data gives a list of the parts in drawing order (a group before the parts inside it) with kind, name, parent, shape, the shape values, fill, stroke, strokeWidth, opacity, place and keys (the keyframes per property), and the picture in canvas. import_data takes a list with the same fields, such as the parts exported from the SVG Image screen (aic.svg): to animate an SVG picture, export it there and import it here instead of reading it and drawing it again. kind is required, and parent is the item id of a group in the same data. Shapes are made with part.add, groups with part.group and keyframes with key.set, so the same checks hold. Place the items at the top level (append) or inside a group id given in at (group). An empty animation starts with the size in canvas; otherwise the size stays and the parts keep their positions. Importing again from the same screen updates the parts made before instead of adding new ones; an item with keys replaces that part\'s keyframes.',
 ].join(' ');
 
 const GEO_HELP = 'rect: x, y, w, h, rx (0 if left out). circle: cx, cy, r. ellipse: cx, cy, rx, ry. line: x1, y1, x2, y2. polygon: points ([[x, y], ...]). path: d';
@@ -1640,6 +2213,7 @@ const DESCRIPTION: Description & { views: typeof VIEWS } = {
   title: 'Animation',
   aiGuide: AI_GUIDE,
   views: VIEWS,
+  data: DATA,
   markGuide: 'Names and notes are plain text. Do not use marks inside text. For a part made in the same request, give "as" a $name and point to it from the input of other operations (part, parts, parent, above, below). When key.set makes several keyframes, "as" names the first keyframe.',
   operations: [
     {
@@ -1778,6 +2352,8 @@ const logic: AnimationLogic = {
   renderOutput,
   renderPart,
   readContent,
+  exportData: (state, req) => run(() => exportData(state, req)),
+  importData: (state, input, ctx) => run(() => importData(state, input, ctx)),
 };
 
 (globalThis as unknown as { __aicPlugin: PluginLogic }).__aicPlugin = logic;

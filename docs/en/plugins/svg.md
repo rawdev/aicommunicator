@@ -185,7 +185,17 @@ The screen is one file, `ui/index.html`, and draws by putting the SVG directly i
 - The plugin does not make PNG. The size list and [Save as PNG] appear only when `output` has `png`, and the screen sends `format: "png"` with `scale` (1, 2, 4 or 8 times) or `size` (long side 256, 512 or 1024). Scales whose long side would exceed 4096 are left out of the list. The core draws the SVG to make the PNG.
 - Saving on the screen does not use `view`.
 
-## 10. Samples and examples
+## 10. Moving data (2026-12-07, core exchange step 2)
+
+The SVG image only exports data. It does not take in outside SVG (section 1), so it declares no imports, and the core refuses an import into this screen. The Animation screen (`aic.animation`) takes the exported list as it is. So to animate a picture, the AI does not read it and draw it again: it exports it here with `export_data` and imports it on the Animation screen with `import_data` ([animation.md section 13](animation.md)).
+
+- **What it gives.** A list (`list`) with one item per part, in drawing order, a group before the parts inside it. The field names and values are those of the record: `kind`, `name` (only when there is one), `parent` (the item id of the group that holds the part; left out at the top level and when that group is not exported), `shape`, the shape values (`x`, `y`, `w`, `h`, `rx`, `cx`, `cy`, `r`, `ry`, `x1`, `y1`, `x2`, `y2`, `points`, `d`; `rx` is shared by rect and ellipse), `fill` (not for lines), `stroke`, `strokeWidth`, `opacity` and `place`. A missing color is `none`. The side key `canvas` holds the picture size `{ width, height }`.
+- **Scope.** Without a scope, all parts. Part ids in `records`, or a selection the person sent, give the picked parts, each with every part inside it. A selection is read from what the screen wrote in it: the clicked part, the parts picked together, the parts over a dragged area (found in the current picture if the screen did not list them) and the part drawn on top at a point. An id in `records` that is not a part (a node) is refused, and if all the picked parts were removed it is `TARGET_NOT_FOUND`.
+- **Groups around.** When parts are exported without the groups that hold them, the placement and opacity of those groups are computed into the parts so they look the same in the picture. It is the same computation as ungrouping with `part.ungroup`. When rotation mixed with unequal horizontal and vertical scales cannot be one placement, the part keeps its own placement and `notIncluded` says so.
+- **`notIncluded`.** Nodes (named places), groups around the exported parts that were not exported, and group placements that could not be written, each only when there are some.
+- **Checks.** `src/exchange.test.ts` (7 tests): the declaration and how the core takes it (`describe_document` shows only `exports` and no `dataNotice`, and an import into this screen is `import_unsupported`), whole exports of the two examples (order, fields, values equal to the records), the `records` scope and its refusal, the placement and opacity of groups around (equal to the parts after ungrouping) and the case that cannot be written, the four kinds of selection and a selection that cannot be read, a removed selection, and no picture. The test that moves pictures to the Animation screen is in `packages/plugin-animation/src/exchange.test.ts`.
+
+## 11. Samples and examples
 
 **Built-in samples** (`src/samples.ts`, `sample` of `canvas.start`):
 
@@ -201,7 +211,7 @@ The names of parts inside the sample pictures are not changed. If they were, the
 - `rocket-icon`: the person starts with the rocket icon, the AI gives a pivot and stretches the flame group to twice its size only downward, changes the color of only the window pointed to, and draws a star at the dragged place. The AI reads the star the person moved, adds a small star and groups them.
 - `yard-cat`: the AI bundles 52 unnamed parts by object and names them, keeps a target shape node, scales the head group by 1.25, widens the collar, removes the target shape, draws a flower, and scales up only the one flower the person picked.
 
-## 11. Versions
+## 12. Versions
 
 `dataVersion` has been 1 from the start.
 
@@ -219,7 +229,7 @@ The names of parts inside the sample pictures are not changed. If they were, the
 
 The registry site cannot change the bundle of a version once uploaded, so the version is raised whenever what the site shows changes.
 
-## 12. Code and tests
+## 13. Code and tests
 
 | File | Content |
 | --- | --- |
@@ -238,14 +248,14 @@ The registry site cannot change the bundle of a version once uploaded, so the ve
 
 Tests: `src/logic.test.ts`, `src/view.test.ts`, `src/screen.test.ts` (runs the screen script on a fake DOM, with the real core engine answering) and `src/screen-lang.test.ts` (missing and extra entries in the Korean dictionary and `{name}` positions) are part of `npm test`. Checks that click in a real browser are `check/screen.check.mjs` (fake host, including the speed of a 2,000-part picture) and `check/core.check.mjs` (real core and real host screen); they are not part of `npm test` and need Edge or Chrome (`AIC_BROWSER`).
 
-## 13. Not decided yet
+## 14. Not decided yet
 
 - Changing the picture size after starting, and the arc command of curves (`A`). These remained after the first real use, and they mean editing the logic, so they will be decided separately ([image-editing.md section 12.7](image-editing.md)).
 - Whether moving up and down through pieces while editing really works better for pictures with more than 80 parts, and how much the letter map helps. The experiments so far used a 52-part picture.
 - `capabilities().output` reports all of the core's output formats regardless of the plugin. The screen checks only its own formats, so there is no problem now; it is for the core to decide.
 - When seeing parts and nodes with a margin, the exact position of the visible area is not in the response text of `read_image`. When the core gets a way for a plugin to add a line to the response text, `basis.view.label` will be included.
 
-## 14. Decision records
+## 15. Decision records
 
 - Direction of image editing, pieces and nodes, starting with SVG: [image-editing.md sections 1 to 9](image-editing.md)
 - Scope and detail design of the first version: [image-editing.md sections 10 and 11](image-editing.md)

@@ -68,7 +68,19 @@ export type Frame = Map<string, Pose>;
 
 const idNumber = (id: string) => Number(id.replace(/\D/g, ''));
 export const byIdNumber = (a: { id: string }, b: { id: string }) => idNumber(a.id) - idNumber(b.id) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-export const all = (s: StateSnapshot, type: string) => Object.values(s.records).filter((r) => r.type === type);
+/**
+ * 들이기의 상태(logic.ts 의 stepper)에 붙이는 종류별 record 목록. 부품을 더할 때마다 모든 record 를 훑으면 부품 1000개의 들이기가 실행기의 시간
+ * 한도(2초)를 몇 배 넘었다(트리와 같은 방법). stepper 가 record 를 바꿀 때 Object.values 의 차례를 지키며 고친다. 표가 없는 상태(코어가 넘긴 것)는 훑는다.
+ */
+export const TYPED = new WeakMap<StateSnapshot, Map<string, RecordValue[]>>();
+export const all = (s: StateSnapshot, type: string): RecordValue[] => {
+  const typed = TYPED.get(s);
+  if (!typed) return Object.values(s.records).filter((r) => r.type === type);
+  let list = typed.get(type);
+  if (!list) typed.set(type, (list = Object.values(s.records).filter((r) => r.type === type)));
+  // 부르는 쪽이 정렬해 바꾸므로 사본을 준다
+  return list.slice();
+};
 export const keyOf = (r: { id: string; content: unknown }) => sortKey((r.content as { order: string }).order, r.id);
 export const byKey = (a: { id: string; content: unknown }, b: { id: string; content: unknown }) => (keyOf(a) < keyOf(b) ? -1 : keyOf(a) > keyOf(b) ? 1 : 0);
 export const propIndex = (p: string) => (MO_PROPS as readonly string[]).indexOf(p);

@@ -58,3 +58,12 @@ Languages that get colors: sql (T-SQL, MS SQL, MySQL and PostgreSQL in one gramm
 
 - Sending picked lines to the AI (`shareSelection`, `setPick`).
 - Taking a large file as a work file and holding it as snippets.
+
+## 8. Moving data (2026-12-07, core exchange batch 2)
+
+The code viewer gives a list and takes a list. The import calls `snippet.add` and `snippet.update` one after another, as a plan does, so language name aliases, guessing the language from the extension, and the limits (section 3) are the same as for operations. One sentence about this was added to aiGuide.
+
+- **What it gives.** In list order, each snippet's `id`, `title`, `language` and `source`. `source` is exactly as stored (line endings, tabs, trailing spaces, leading and trailing blank lines). Scopes are the whole list and `records` (snippet ids). This screen has no way for a person to pick lines, so a `selection` is refused with a request to give snippet ids. Nothing is left out, so `notIncluded` is empty. With no snippets, the export is refused because there is nothing to export.
+- **What it takes.** A list with `title` (required), `language` and `source` (required). The only place is `append` (at the end of the list). Without `language`, the language is guessed from the extension in `title`. An item over a limit refuses the whole import with `snippet.add`'s message after "Item <item id>:".
+- **Importing again** from the same screen changes only the changed fields of the snippets made before, with `snippet.update`. `title` is compared without surrounding spaces, `language` after the aliases, and `source` byte for byte. A field the data does not carry (such as `language` removed by the AI with `drop`) stays as it is.
+- **Checks.** `src/exchange.test.ts` (4 tests): the declaration and aiGuide; export and its scopes (refusals for an empty screen and for a selection); moving to another code viewer keeps text with CRLF, tabs, trailing spaces and leading and trailing blank lines byte for byte, and importing again (it fails if the logic removes CR); a list from another screen with `map`; the core's refusal when `source` is missing; refusal of an item with 10,001 lines; guessed languages.
