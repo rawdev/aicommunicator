@@ -1,6 +1,6 @@
 # Draft: the AI points at a place and shows it on the screen
 
-Status: draft (2026-12-07). rawdev asked "ai가 사람에게 알리고 싶을 때 선택하고 화면에서 그것을 보여주는 거야. 가능할까? 때로는 확대까지 되어야 해" (when the AI wants to tell the person something, it picks it and the screen shows it; is that possible? sometimes it should also zoom in). The core session answered that the current structure can do it, and rawdev then said "초안으로 정리해" (write it up as a draft) and "정할것은 추천대로 해" (decide the open points as recommended). The decisions are in section 11. Items marked "proposal" are details to refine during implementation.
+Status: draft (2026-12-07). rawdev asked "ai가 사람에게 알리고 싶을 때 선택하고 화면에서 그것을 보여주는 거야. 가능할까? 때로는 확대까지 되어야 해" (when the AI wants to tell the person something, it picks it and the screen shows it; is that possible? sometimes it should also zoom in). The core session answered that the current structure can do it, and rawdev then said "초안으로 정리해" (write it up as a draft) and "정할것은 추천대로 해" (decide the open points as recommended). The decisions are in section 11. Items marked "proposal" are details to refine during implementation. The first stage is being implemented (2026-12-07). The core's `show_on_screen` and five plugin screens (aic.mindmap, aic.tree, aic.flowchart, aic.plan, aic.process-log) came first; the band on the host screen and aic.story, aic.html-design and aic.html-slides come next.
 
 ## 0. Summary
 

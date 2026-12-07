@@ -24,6 +24,7 @@ class FakeEl extends FakeNode {
   value = '';
   className = '';
   classList = { add() {}, remove() {}, toggle() {}, contains: () => false };
+  scrolled = 0;
   constructor(public tag: string, private log: string[] = []) { super(); }
   append(...c: unknown[]) { this.children.push(...c); }
   replaceChildren(...c: unknown[]) { this.children = c; this.log.push('draw'); }
@@ -38,7 +39,7 @@ class FakeEl extends FakeNode {
   querySelectorAll() { return []; }
   closest() { return null; }
   focus() {}
-  scrollIntoView() {}
+  scrollIntoView() { this.scrolled += 1; }
   setSelectionRange() {}
   getBoundingClientRect() { return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }; }
 }
@@ -161,7 +162,8 @@ const listed = (t: T) => findAll(t.stage(), (e) => e.dataset.log !== undefined).
 test('화면은 ready 에 rendered 를 밝히고, 다 그린 뒤에만 표를 돌려준다', async () => {
   const t = await setup();
   try {
-    assert.deepEqual({ ...t.posted[0] }, { aic: 1, event: 'ready', rendered: true });
+    // supports 의 배열은 화면 쪽 것이라 JSON 으로 옮겨 견준다
+    assert.deepEqual(JSON.parse(JSON.stringify(t.posted[0])), { aic: 1, event: 'ready', rendered: true, supports: ['show'] });
     await t.refresh();
     const base = await t.w.latest();
     assert.deepEqual(t.log, ['draw', `rendered ${base}`]);
@@ -369,6 +371,60 @@ test('AI 가 바꾸고 아직 확정되지 않은 메모에 표시가 붙고, �
     t.send({ event: 'focus', targets: [t.ids.$백업] });
     assert.match(t.card(t.ids.$백업).className, /\bfocus\b/);
     assert.doesNotMatch(t.card(t.ids.$저장).className, /\bfocus\b/);
+  } finally {
+    await closeAll(t.w);
+  }
+});
+
+test('AI 가 보인 곳(show): 그 메모를 AI 색으로 칠하고 맨 위의 것으로 한 번 스크롤한다. 사람의 고른 것과 작업은 그대로이고, 다른 곳을 누르거나 그 id 의 show-clear 가 오면 지운다', async () => {
+  const t = await setup({ caps: { conceptSelection: true, conceptPick: true } });
+  try {
+    await t.refresh();
+    await t.settle();
+    const ai = (id: string) => /\bai-show\b/.test(t.card(id).className);
+    // 사람은 저장 메모를 골라 둔다
+    await t.card(t.ids.$저장).handlers.get('click')!({ target: null });
+    await t.settle();
+    const picks = t.calls.length;
+
+    // 이름, 백업 차례로 보여도 목록 차례로 위에 있는 백업으로 스크롤한다. 모르는 id 는 뺀다
+    t.send({ event: 'show', id: 's1', targets: [t.ids.$이름, t.ids.$백업, 'zz'], zoom: true });
+    assert.ok(ai(t.ids.$이름) && ai(t.ids.$백업) && !ai(t.ids.$저장));
+    assert.equal(t.card(t.ids.$백업).scrolled, 1);
+    assert.equal(t.card(t.ids.$이름).scrolled, 0);
+    assert.match(t.card(t.ids.$저장).className, /\bpicked\b/, '사람의 고른 것은 그대로다');
+    assert.equal(t.calls.length, picks, '고르기를 다시 알리지 않는다');
+    assert.deepEqual(t.sent, [], '조작을 보내지 않는다');
+    // 다시 그려도 다시 스크롤하지 않는다. 같은 id 는 무시한다
+    t.run('render()');
+    assert.equal(t.card(t.ids.$백업).scrolled, 0);
+    t.send({ event: 'show', id: 's1', targets: [t.ids.$저장] });
+    assert.ok(!ai(t.ids.$저장));
+
+    // 보인 메모 안을 누르면 그대로, 다른 메모나 빈 곳을 누르면 지운다
+    const stageClick = (el: FakeEl | null) => t.stage().handlers.get('click')!({ target: { closest: (sel: string) => (sel === '[data-log]' ? el : null) } });
+    stageClick(t.card(t.ids.$백업));
+    assert.ok(ai(t.ids.$백업));
+    stageClick(t.card(t.ids.$저장));
+    assert.ok(!ai(t.ids.$백업) && !ai(t.ids.$이름));
+    t.send({ event: 'show', id: 's2', targets: [t.ids.$이름] });
+    stageClick(null);
+    assert.ok(!ai(t.ids.$이름));
+    // show-clear 는 그 id 일 때만 지운다
+    t.send({ event: 'show', id: 's3', targets: [t.ids.$이름] });
+    t.send({ event: 'show-clear', id: 's2' });
+    assert.ok(ai(t.ids.$이름));
+    t.send({ event: 'show-clear', id: 's3' });
+    assert.ok(!ai(t.ids.$이름));
+
+    // 아직 읽지 않은 메모는 변경을 읽은 뒤에 칠하고 스크롤한다
+    const made = ok(await t.w.apply(t.w.ai, await t.w.latest(), [{ op: 'log.add', as: '$새', input: { title: 'AI 가 적은 메모', decided: '정함' } }])).ids.$새 as string;
+    t.send({ event: 'show', id: 's4', targets: [made] });
+    assert.equal(t.card(made), undefined);
+    await t.refresh();
+    await t.settle();
+    assert.ok(ai(made));
+    assert.equal(t.card(made).scrolled, 1);
   } finally {
     await closeAll(t.w);
   }

@@ -39,7 +39,8 @@ class FakeEl extends FakeNode {
   querySelectorAll() { return []; }
   closest() { return null; }
   focus() {}
-  scrollIntoView() {}
+  scrolled = 0;
+  scrollIntoView() { this.scrolled += 1; }
   setSelectionRange() {}
   getBoundingClientRect() { return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }; }
 }
@@ -152,7 +153,9 @@ async function setup(opts: { edit?: boolean; caps?: Record<string, unknown>; sto
   };
   // 글자 버튼은 글로, 아이콘 버튼은 aria-label 로 찾는다
   const button = (label: string) => (e: FakeEl) => e.tag === 'button' && (text(e) === label || e.getAttribute('aria-label') === label);
-  return { w, ids: seeded.ids, log, posted, answers, sent, shared, picks, saved, els, env, run, stage, press, button, refresh: () => run('refresh()') as Promise<void> };
+  /** 호스트가 보내는 알림(focus, show 같은 것)을 받은 것처럼 한다. */
+  const emit = (d: Record<string, unknown>) => listener!({ source: parent, data: { aic: 1, ...d } });
+  return { w, ids: seeded.ids, log, posted, answers, sent, shared, picks, saved, els, env, run, stage, press, button, emit, refresh: () => run('refresh()') as Promise<void> };
 }
 
 const closeAll = async (w: World) => w.storage.close();
@@ -162,7 +165,8 @@ const view = (t: Awaited<ReturnType<typeof setup>>) => t.w.tx((x) => t.w.engine.
 test('트리 화면은 ready 에 rendered 를 밝히고, 메모까지 같은 기준으로 다 그린 뒤에만 표를 돌려준다', async () => {
   const t = await setup();
   try {
-    assert.deepEqual({ ...t.posted[0] }, { aic: 1, event: 'ready', rendered: true });
+    // 화면 쪽(vm)의 배열이라 JSON 으로 옮겨 견준다
+    assert.deepEqual(JSON.parse(JSON.stringify(t.posted[0])), { aic: 1, event: 'ready', rendered: true, supports: ['show'] });
     await t.refresh();
     const base = await t.w.latest();
     assert.deepEqual(t.log, ['draw', `rendered ${base}`]);
@@ -1138,5 +1142,60 @@ test('투명 배경: [Save the moving SVG] 옆에 하나만 있고, 켰을 때�
     assert.equal(text(findAll(playback(ko), (e) => e.className === 'check')[0]), '투명 배경');
   } finally {
     await closeAll(ko.w);
+  }
+});
+
+test('AI 가 보인 곳(show): 접힌 줄을 펴고 AI 색으로 칠하며 그 줄로 스크롤한다. 확대는 없다. 사람의 고른 것은 그대로이고 다른 곳을 누르면 지운다', async () => {
+  const t = await setup({ caps: { conceptSelection: true, conceptPick: true } });
+  try {
+    await t.refresh();
+    const ids = t.ids as Record<string, string>;
+    const isAi = (id: string) => (rowOf(t, id)?.className ?? '').split(' ').includes('ai-show');
+    assert.equal(rowOf(t, ids.$서명), undefined, '둘째 단계는 접혀 있다');
+    await clickRow(t, ids.$알림);
+    await settle();
+    t.emit({ event: 'show', id: 't1', targets: [ids.$서명, 'zz'], zoom: true });
+    await settle();
+    assert.ok(rowOf(t, ids.$서명), '접힌 줄을 폈다');
+    assert.ok(isAi(ids.$서명) && !isAi(ids.$알림));
+    assert.equal(rowOf(t, ids.$서명).scrolled, 1, '그 줄로 스크롤한다');
+    assert.deepEqual(JSON.parse(t.run('JSON.stringify(picked)')), [ids.$알림], '사람의 고른 것은 그대로다');
+    assert.ok(rowOf(t, ids.$알림).className.split(' ').includes('picked'));
+    assert.deepEqual(t.sent, [], '조작을 보내지 않는다');
+    // 다시 그려도 다시 스크롤하지 않는다. 같은 id 는 무시한다
+    t.run('render()');
+    assert.equal(rowOf(t, ids.$서명).scrolled, 0, '새로 그린 줄이다');
+    t.emit({ event: 'show', id: 't1', targets: [ids.$알림] });
+    await settle();
+    assert.ok(isAi(ids.$서명) && !isAi(ids.$알림));
+    // 스티커는 붙은 노드의 줄을 칠한다
+    t.emit({ event: 'show', id: 't2', targets: [ids.$st] });
+    await settle();
+    assert.ok(isAi(ids.$서명));
+    assert.equal(rowOf(t, ids.$서명).scrolled, 1);
+    // 보인 줄 안을 누르면 그대로, 다른 곳을 누르면 지운다
+    const stageClick = (row: unknown) => t.stage().handlers.get('click')!({ target: { closest: () => row } });
+    stageClick(rowOf(t, ids.$서명));
+    assert.equal(t.run('aiShow?.id'), 't2');
+    stageClick(rowOf(t, ids.$알림));
+    assert.equal(t.run('aiShow'), null);
+    assert.ok(!isAi(ids.$서명));
+    // show-clear 는 그 id 일 때만 지운다
+    t.emit({ event: 'show', id: 't3', targets: [ids.$설치] });
+    t.emit({ event: 'show-clear', id: 't2' });
+    assert.equal(t.run('aiShow?.id'), 't3');
+    t.emit({ event: 'show-clear', id: 't3' });
+    assert.equal(t.run('aiShow'), null);
+    // 아직 읽지 않은 노드는 변경을 읽은 뒤에 칠하고 스크롤한다
+    const made = ok(await t.w.apply(t.w.ai, await t.w.latest(), [{ op: 'node.add', as: '$새', input: { parent: ids.$서명, title: '인증서' } }])).ids.$새 as string;
+    t.emit({ event: 'show', id: 't4', targets: [made] });
+    await settle();
+    assert.equal(t.run('aiShow.placed'), false);
+    await t.refresh();
+    assert.equal(t.run('aiShow.placed'), true);
+    assert.ok(isAi(made));
+    assert.equal(rowOf(t, made).scrolled, 1);
+  } finally {
+    await closeAll(t.w);
   }
 });

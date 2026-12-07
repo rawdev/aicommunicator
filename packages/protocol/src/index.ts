@@ -339,6 +339,55 @@ export interface AiActivityView {
   watchingOther: { id: string; title: string } | null;
 }
 
+/**
+ * AI 가 사람의 화면에서 가리켜 보인 곳 하나(draft_ai_show_on_screen.md 4절, MCP show_on_screen). 작업을 바꾸지 않고 코어의 메모리에만 있다.
+ * 그 작업의 사람 알림 연결에 `event: show` 의 data(JSON 한 줄)로 가고, GET /api/documents/:id/show 가 2분 안의 것을 돌려준다.
+ */
+export interface ShowNotice {
+  /** 보인 것마다 새로 만드는 id. 화면은 같은 id 가 다시 오면 무시한다. */
+  id: string;
+  /** 보인 AI 참여자와 그 이름. 띠가 "<이름>: <said>" 로 보인다. */
+  participant: ParticipantId;
+  name: string;
+  /** 보인 화면(인스턴스). records 는 모두 그 화면의 record 다. */
+  instance: RecordId;
+  records: RecordId[];
+  /** 사람에게 하는 한 줄. */
+  said: string;
+  /** 참이면 화면이 그 record 들에 맞춰 확대한다. 거짓이면 보이게 옮기기만 한다. */
+  zoom: boolean;
+  at: string;
+}
+
+/**
+ * 호스트가 플러그인 화면에 넘기는 보이기(draft_ai_show_on_screen.md 6절). 화면이 ready 의 supports 에 "show" 를 적었을 때만 보낸다.
+ * 같은 id 가 다시 오면 화면은 무시한다.
+ */
+export interface ScreenShowMessage {
+  aic: 1;
+  event: 'show';
+  targets: RecordId[];
+  zoom: boolean;
+  id: string;
+}
+
+/** 사람이 띠를 닫았다. 화면은 지금 보이는 것이 그 id 일 때만 AI 의 강조를 지운다. */
+export interface ScreenShowClearMessage {
+  aic: 1;
+  event: 'show-clear';
+  id: string;
+}
+
+/**
+ * 화면이 처음 그린 뒤 보내는 ready. supports 는 화면이 아는 호스트 메시지의 이름이다. "show" 가 없으면 호스트는 보이기를 넘기지 않고 띠만 보인다.
+ */
+export interface ScreenReadyMessage {
+  aic: 1;
+  event: 'ready';
+  rendered?: boolean;
+  supports?: string[];
+}
+
 /** switch revision 의 원인(032 3.4절 commit 5번). */
 export interface SwitchCause {
   proposal: string;

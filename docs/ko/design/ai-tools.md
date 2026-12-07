@@ -87,6 +87,19 @@ AI 는 자기 대화창(Claude Code, Claude Desktop, Codex, Gemini CLI 등)에�
 
 없는 도구도 정해져 있다. 화면 지우기와 되살리기, 그룹 만들기와 바꾸기, 보관 작업으로 옮기기, 작업 파일 지우기, 플러그인 설치, 등록 사이트의 경고에 답하기는 사람만 화면에서 한다.
 
+### 2.8 사람의 화면에 보이기
+
+| 도구 | 하는 일 |
+| --- | --- |
+| `show_on_screen` | AI 가 사람에게 알리고 싶은 곳(가지, 상자, 행, 슬라이드 같은 record)을 사람의 화면에서 AI 강조색으로 칠해 보인다. 사람이 골라 AI 에게 보내는 선택의 반대 방향이다. 입력은 `document`, `instance`(빼면 편집 인스턴스), `records`(그 화면의 record id 1개에서 200개), `said`(사람에게 할 한 줄, 500자까지), `zoom`(빼면 거짓)이다. 작업을 바꾸지 않아 revision 을 만들지 않고 history 에 남지 않으며 커서를 쥐지 않는다. 이 컴퓨터의 경로를 받거나 돌려주지 않으므로 원격 AI 도 쓴다 |
+
+1. **답.** `{ ok, shown, showing, instance, replaced?, note?, summary }` 다. `shown` 은 알림을 받은 사람 화면의 연결 수이고, 한 사람이 탭 두 개로 열었으면 2 다. 0 이면 사람이 그 작업을 열지 않은 것이고 `note` 가 대화에서 말하라고 적는다. `showing` 은 이번 보여 주기의 id 다.
+2. **거절.** 그 화면의 record 가 아니면 `INVALID_INPUT`(이유 `not_in_instance`)이고, `details` 에 앞의 20개 id(`records`)와 모두의 수(`count`)가 있다. 지운 화면은 `INVALID_STATE`(이유 `instance_inactive`)다. `records` 가 비었거나 `said` 가 빈칸뿐이면 `INVALID_INPUT`, record 가 200개를 넘거나 `said` 가 500자를 넘으면 `RESOURCE_LIMIT` 이다. 사람 키의 MCP 연결이 부르면 `PERMISSION_DENIED`(이유 `not_ai`)다. 거절된 요청은 아무것도 보내지 않는다.
+3. **보내는 곳.** 코어는 작업과 AI 참여자마다 마지막 보여 주기 하나만 메모리에 둔다. 그 작업을 연 사람 화면의 알림 연결(이 컴퓨터의 사람과 원격 사람)에 `event: show` 를 보내고, data 는 `{ id, participant, name, instance, records, said, zoom, at }` 다. `name` 은 띠에 보일 AI 의 이름이다. AI 키의 알림 연결(aic watch)에는 보내지 않으므로 AI 를 깨우지 않는다. 코어를 다시 켜면 사라진다.
+4. **1초 한도.** 같은 AI 가 같은 작업에 1초 안에 다시 부르면 앞의 것을 바꾸기만 하고, 그 1초가 끝날 때 마지막 것 하나만 보낸다. 답에는 `replaced: true` 와 그 뜻의 `note` 가 붙는다. 띠가 쉼 없이 바뀌지 않게 하려는 것이다.
+5. **나중에 연 화면.** 사람 화면은 `GET /api/documents/<id>/show` 로 2분이 지나지 않은 보여 주기를 AI 마다 하나씩, 나중의 것부터 읽는다. AI 키로 부르면 403 이다.
+6. **화면이 하는 일.** 플러그인 화면이 `ready` 에 `supports: ["show"]` 를 실으면 호스트가 `show` 와 `show-clear` 메시지를 넘긴다([plugin-system.md](plugin-system.md) 6.2절). 화면은 칠하고, 접힌 곳이면 펴고, 화면 밖이면 그곳으로 옮기며, `zoom` 이면 그곳에 맞춰 확대한다. 강조는 사람이 다른 곳을 누르거나 띠를 닫거나 다음 보여 주기가 올 때까지 남는다.
+
 ## 3. GUIDE 의 단락
 
 GUIDE 는 영어 글이고 아래 단락으로 나뉜다. 각 단락의 요지만 적는다.
@@ -96,7 +109,7 @@ GUIDE 는 영어 글이고 아래 단락으로 나뉜다. 각 단락의 요지�
 | (머리) | 사람과 함께 작업을 설계한다. 대화에서 정한 것은 개념 화면으로 옮기고, 개념 화면에 없는 것은 아직 정해지지 않은 것이다 |
 | When you start | `start_work`, `list_documents`, 처음 온 사람과 다시 온 사람(6절) |
 | Work order | `read_changes` 와 `read_concept` 로 시작, `describe_document` 한 번, 앞 응답의 revision 을 기준으로, `human_words`, `doing`, 턴마다 팁 한 줄 |
-| In the conversation | 화면의 내용을 답에 되풀이하지 않는다, 선택 읽기, 화면을 무엇으로 읽을지는 aiGuide 를 따른다, 결과물은 AIC 작업으로 만든다 |
+| In the conversation | 화면의 내용을 답에 되풀이하지 않는다, 선택 읽기, 사람에게 화면의 곳을 보일 때는 `show_on_screen`(`shown` 이 0 이면 대화에서 말한다), 화면을 무엇으로 읽을지는 aiGuide 를 따른다, 결과물은 AIC 작업으로 만든다 |
 | Storage places | 저장소 이름과 `label`, 접속 주소를 대화에 붙여 넣게 하지 않는다 |
 | Memo box and work intent | 메모는 지시가 아니다, 스티커는 묻고 붙인다, 메모가 많으면 `read_memos` |
 | Conflicts | 부딪힘은 늘 짚는다, 묻지 않고 해도 되는 두 가지, 사람의 변경을 버리게 되면 묻는다 |
@@ -228,8 +241,10 @@ AIC 는 작업의 종류를 가리지 않으므로 코어가 내용의 뜻을 �
 - `packages/core/src/concept/concept.ts`: `read_image`, `read_content`(`READ_CONTENT_LIMITS`, `READ_IMAGE_SIDE`).
 - `packages/core/src/workstart/workstart.ts`: `create_document` 의 시작.
 - `packages/core/src/activity/`: AI 의 활동과 팁.
+- `packages/core/src/show/show.ts`: `show_on_screen` 의 확인, 마지막 보여 주기, 1초 한도(`Showings`, `SHOW_SAID_MAX`, `SHOW_REPLACE_MS`, `SHOW_RECENT_MS`). 사람 화면에 보내는 것과 `GET .../show` 는 `packages/core/src/host/server.ts` 에 있다.
+- `packages/plugin-sdk/src/show.js`: 화면이 `show` 메시지를 읽고 보는 곳을 계산하는 공통 글(`showRead`, `showClears`, `showBox`, `showView`). 플러그인의 build.mjs 가 화면 파일에 넣는다.
 - `packages/cli/src/bridge.ts`, `packages/cli/src/watch.ts`, `packages/cli/src/watch-codex.ts`, `packages/cli/src/codex-server.ts`: bridge, watch, Codex.
-- 시험: `tests/e2e/work-start.test.ts`, `tests/e2e/start-guide.test.ts`, `tests/e2e/read-content.test.ts`, `tests/e2e/brought-in.test.ts`, `tests/e2e/tips.test.ts`, `packages/cli/src/watch.test.ts`, `packages/cli/src/watch-read.test.ts`.
+- 시험: `tests/e2e/work-start.test.ts`, `tests/e2e/start-guide.test.ts`, `tests/e2e/read-content.test.ts`, `tests/e2e/brought-in.test.ts`, `tests/e2e/tips.test.ts`, `tests/e2e/show-on-screen.test.ts`, `packages/core/src/show/show.test.ts`, `packages/plugin-sdk/src/show.test.ts`, `packages/cli/src/watch.test.ts`, `packages/cli/src/watch-read.test.ts`.
 
 ## 결정 기록
 
@@ -243,4 +258,5 @@ AIC 는 작업의 종류를 가리지 않으므로 코어가 내용의 뜻을 �
 - [032 38절 read_content 와 보안 알림](../history/032_common_protocol_detail_design.md)
 - [032 40절 팁](../history/032_common_protocol_detail_design.md)
 - [037 플러그인 설명서](../history/037_plugin_manual_design.md)
+- [AI 가 화면에서 가리켜 보여 주기 초안](../history/draft_ai_show_on_screen.md)(`show_on_screen`, 11절의 정한 것)
 - [999 4절 화면과 입력](../history/999_decisions.md)

@@ -44,6 +44,7 @@ import { dataMediaType } from '../files/merge.ts';
 import { exportSample, Manuals } from '../manual/manual.ts';
 import { buildMcpServer } from '../mcp/mcp.ts';
 import { Reads } from '../reads/reads.ts';
+import { Showings } from '../show/show.ts';
 import type { AdvisoryStatus, PluginAdvisories } from '../registry/advisories.ts';
 import type { PluginManager } from '../registry/manager.ts';
 import type { UpdateNotice } from '../registry/updates.ts';
@@ -384,6 +385,19 @@ export function startCoreServer(opts: {
   };
   // 선택을 맡은 대화의 연결이 닫혔으면 다음에 읽는 대화가 맡는다(rawdev 2026-12-07)
   activity.connectionOpen = (session) => sessions.has(session);
+  // AI 가 사람의 화면에서 가리켜 보이는 곳(draft_ai_show_on_screen.md). 메모리에만 두고, 그 작업의 사람 알림 연결(이 컴퓨터의 사람과 원격 사람)에만
+  // 보낸다. engine.onNotice 로 보내지 않는 것은 AI 키의 연결(aic watch)을 깨우지 않기 위해서다(4절 5번). 몸은 한 줄의 JSON 이다
+  const showings = new Showings(engine, reads);
+  const showTo = (documentId: string) => [...(personScreens.get(documentId) ?? [])].filter((r) => !r.writableEnded);
+  showings.screens = {
+    send: (documentId, showing) => {
+      const open = showTo(documentId);
+      const line = `event: show\ndata: ${JSON.stringify(showing)}\n\n`;
+      for (const res of open) res.write(line);
+      return open.length;
+    },
+    count: (documentId) => showTo(documentId).length,
+  };
   const isAi = async (participant: ParticipantId) => (await engine.storage.participant(participant))?.kind === 'ai';
   /**
    * 이 요청이 이 컴퓨터의 참여자의 것인가(draft_participant_cursor.md 2.3절). 기본 참여자(human-1, ai-1)이고 이 컴퓨터에서 연결한 것이다. 아니면
@@ -469,6 +483,7 @@ export function startCoreServer(opts: {
       activity,
       tips,
       workFiles,
+      showings,
       pluginManager: opts.pluginManager,
       starts,
       language: () => languages.language,
@@ -1460,7 +1475,7 @@ export function startCoreServer(opts: {
       if (g[2] === 'selections' && req.method === 'DELETE' && g[3] === 'current') return json(res, 200, await generations.clearSelection(gctx));
       return json(res, 404, { error: 'not found' });
     }
-    const m = /^\/api\/documents\/([^/]+)\/(screen|concept|memos|changes|operations|restore|undo|redo|undo-state|history|events|instances|instance-title|instance-active|groups|archive|link-option|external|relay|relays|relay-log|link-lights|switch|cursor|waiting|watch-waiting|activity)$/.exec(url.pathname);
+    const m = /^\/api\/documents\/([^/]+)\/(screen|concept|memos|changes|operations|restore|undo|redo|undo-state|history|events|instances|instance-title|instance-active|groups|archive|link-option|external|relay|relays|relay-log|link-lights|switch|cursor|waiting|watch-waiting|activity|show)$/.exec(url.pathname);
     if (!m) return json(res, 404, { error: 'not found' });
     // 원격 참여자의 요청이면 local 을 false 로 둔다. 읽기의 답에 이 컴퓨터의 경로를 싣지 않는다(read_changes 의 작업 폴더 알림, draft_participant_cursor.md 2.3절)
     const ctx: RequestContext = { documentId: decodeURIComponent(m[1]), participant, tool: { name: 'host' }, ...(localCaller(req, participant) ? {} : { local: false }) };
@@ -1668,6 +1683,15 @@ export function startCoreServer(opts: {
         if (await isAi(participant)) return json(res, 403, { error: 'Only the person\'s screen reads the undo state' });
         return json(res, 200, await undos.state(ctx, url.searchParams.get('instance')));
       }
+      case 'show': {
+        // AI 가 보인 것 가운데 2분이 지나지 않은 것(draft_ai_show_on_screen.md 4절 3번). 나중에 연 화면과 다시 붙은 화면이 띠로 보인다.
+        // 나중의 것이 앞이다. 사람 키만 받는다. 작업이 없으면 다른 읽기처럼 TARGET_NOT_FOUND 로 거절한다
+        if (req.method !== 'GET') return json(res, 405, { error: 'GET' });
+        if (await isAi(participant)) return json(res, 403, { error: 'Only the person\'s screen reads what the AI showed' });
+        const known = await engine.storage.transaction(ctx.documentId, (tx) => tx.documentExists(), { readOnly: true });
+        if (!known) throw new AicError('TARGET_NOT_FOUND', `Cannot find work ${ctx.documentId}`);
+        return json(res, 200, { ok: true, showings: showings.recent(ctx.documentId) });
+      }
       case 'events': {
         // AI 키의 연결이 열려 있는 동안 그 AI 가 지켜보는 것으로 본다(032 22절 2번). 사람 키의 연결은 넣지 않는다.
         const ai = await isAi(participant);
@@ -1816,6 +1840,7 @@ export function startCoreServer(opts: {
           for (const set of listeners.values()) for (const r of set) r.end();
           for (const r of globalListeners) r.end();
           for (const s of sessions.values()) await s.transport.close();
+          showings.close();
           if (!opts.relays) await relays.close();
           if (!opts.links) await links.close();
           await new Promise<void>((done) => {

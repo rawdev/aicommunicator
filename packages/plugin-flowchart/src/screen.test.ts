@@ -190,7 +190,7 @@ async function setup(opts: Opts = {}) {
 
 test('ready 에 rendered 를 밝히고, 그린 뒤 표를 돌려주며, 상자와 화살표와 화살표 이름을 그린다', async () => {
   const t = await setup();
-  assert.deepEqual(t.posted[0], { aic: 1, event: 'ready', rendered: true });
+  assert.deepEqual(t.posted[0], { aic: 1, event: 'ready', rendered: true, supports: ['show'] });
   const rendered = t.posted.filter((p) => p.event === 'rendered');
   assert.equal(rendered.length, 1);
   assert.equal(t.tokens.get(rendered[0].token), await t.w.latest());
@@ -426,6 +426,52 @@ test('호스트가 출력 글의 대상을 알리면 그 상자와 화살표를 
   t.docHandlers.get('keydown')!({ key: 'z', ctrlKey: true, target: { tagName: 'INPUT' }, preventDefault() {} });
   await t.settle();
   assert.deepEqual(t.calls.filter((c) => c.method === 'undo' || c.method === 'redo').map((c) => c.method), ['undo', 'redo', 'redo']);
+});
+
+test('AI 가 보인 곳(show): 접힌 곳을 펴고 상자와 화살표를 AI 색으로 칠하며, zoom 은 3배에서 멈추고, 사람의 고른 것은 그대로다. 다른 곳을 누르면 지운다', async () => {
+  const t = await setup();
+  const isAi = (e: FakeEl) => (e.attrs.get('class') ?? '').split(' ').includes('ai');
+  const rings = () => findAll(t.el('world'), (e) => e.attrs.get('class') === 'ai-ring').length;
+  await t.click('foldBtn');
+  assert.ok(!t.drawnNodes().includes('n6'));
+  await t.tap(t.nodeEl('n1'));
+  const opsBefore = t.ops().length;
+  // 접힌 곳 뒤의 상자(done)와 화살표(send -> done)를 보인다
+  await t.emit({ event: 'show', id: 'f1', targets: ['n6', 'e6', 'zz'], zoom: true });
+  assert.ok(t.drawnNodes().includes('n6') && t.drawnEdges().includes('e6'), '접힌 곳을 폈다');
+  assert.ok(isAi(t.nodeEl('n6')) && isAi(t.edgeEl('e6')));
+  assert.ok(!isAi(t.nodeEl('n4')), '화살표의 다른 끝은 칠하지 않는다');
+  assert.equal(rings(), 1);
+  assert.deepEqual(t.get('selNodes'), ['n1'], '사람의 고른 것은 그대로다');
+  assert.equal(t.ops().length, opsBefore);
+  const v = t.get('view') as { k: number; tx: number; ty: number };
+  assert.ok(v.k > 1 && v.k <= 3, String(v.k));
+  for (const id of ['n4', 'n6']) {
+    const b = t.lay().nodes.find((n) => n.id === id)!;
+    assert.ok(b.x * v.k + v.tx >= 0 && (b.x + b.w) * v.k + v.tx <= 1000 && b.y * v.k + v.ty >= 0 && (b.y + b.h) * v.k + v.ty <= 700, id);
+  }
+  // 상자 하나는 3배에서 멈춘다. 같은 id 는 무시한다
+  await t.emit({ event: 'show', id: 'f2', targets: ['n3'], zoom: true });
+  assert.equal((t.get('view') as { k: number }).k, 3);
+  await t.emit({ event: 'show', id: 'f2', targets: ['n1'], zoom: true });
+  assert.deepEqual(t.get('aiShow.targets'), ['n3']);
+  // 보인 상자를 누르면 그대로, 끌어 옮기기만 해도 그대로, 다른 상자를 누르면 지운다
+  await t.tap(t.nodeEl('n3'));
+  assert.equal(t.get('aiShow.id'), 'f2');
+  await t.tap(null, { move: 40 });
+  assert.equal(t.get('aiShow.id'), 'f2');
+  await t.tap(t.nodeEl('n2'));
+  assert.equal(t.get('aiShow'), null);
+  assert.equal(rings(), 0);
+  // 빈 곳을 눌러도 지운다. show-clear 는 그 id 일 때만 지운다
+  await t.emit({ event: 'show', id: 'f3', targets: ['e1'] });
+  await t.tap(null);
+  assert.equal(t.get('aiShow'), null);
+  await t.emit({ event: 'show', id: 'f4', targets: ['n2'] });
+  await t.emit({ event: 'show-clear', id: 'f3' });
+  assert.equal(t.get('aiShow.id'), 'f4');
+  await t.emit({ event: 'show-clear', id: 'f4' });
+  assert.equal(t.get('aiShow'), null);
 });
 
 test('부딪힘: 사람과 AI 가 같은 chart 를 다르게 바꾸면 칸이 뜨고, 고르면 resolves 와 take 로 보낸다', async () => {

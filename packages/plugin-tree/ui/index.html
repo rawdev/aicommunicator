@@ -11,6 +11,7 @@
     --accent: #1f6a8c; --accent-text: #ffffff; --focus-bg: #e2f0f6;
     --note: #5c4a00; --note-bg: #fff6c9; --note-line: #e6d27a;
     --add: #1d7a46; --add-bg: #e3f4e9; --upd: #8f5b00; --upd-bg: #fbf0d9; --mov: #3b5bb5; --mov-bg: #e6ebfa; --del: #a8321f; --del-bg: #fae6e2;
+    --ai-show: #c2255c; --ai-show-bg: rgba(194, 37, 92, 0.12);
   }
   @media (prefers-color-scheme: dark) {
     :root {
@@ -18,6 +19,7 @@
       --accent: #7cc0dd; --accent-text: #10222b; --focus-bg: #1f3a46;
       --note: #f1dc8e; --note-bg: #3a3317; --note-line: #6f6125;
       --add: #7bd6a0; --add-bg: #17392a; --upd: #eec26e; --upd-bg: #41331a; --mov: #a5b9f4; --mov-bg: #252f4f; --del: #f1a597; --del-bg: #472420;
+      --ai-show: #f06595; --ai-show-bg: rgba(240, 101, 149, 0.2);
     }
   }
   * { box-sizing: border-box; }
@@ -59,6 +61,8 @@
   .row { position: relative; display: flex; align-items: flex-start; gap: 4px; padding: 3px 4px; border-radius: 6px; border-left: 3px solid transparent; }
   .row.root .title { font-size: 17px; font-weight: 650; }
   .row.focus { outline: 2px solid var(--accent); }
+  /* AI 가 보인 곳(show). 사람이 고른 것과 다른 색이고 함께 보일 수 있다 */
+  .row.ai-show { background: var(--ai-show-bg); box-shadow: inset 0 0 0 2px var(--ai-show); }
   .row.drop-before::before, .row.drop-after::after { content: ""; position: absolute; left: 0; right: 0; height: 2px; background: var(--accent); }
   .row.drop-before::before { top: -2px; }
   .row.drop-after::after { bottom: -2px; }
@@ -280,6 +284,10 @@ const armed = new Map();
 // 화면 상태라 저장하지 않는다. 고른 것이 있으면 위쪽에 AI 에게 말할 칸이 뜬다
 let picked = [];
 let caps = {};                // capabilities(). conceptSelection 이 있어야 선택을 보낸다
+// AI 가 보인 곳(호스트의 show 메시지). { id, targets, zoom, placed }. 트리에는 확대가 없어 zoom 은 쓰지 않고, 펴고 그 줄로 스크롤만 한다.
+// placed 는 그렇게 했는지다. 사람이 다른 곳을 누르거나 띠를 닫거나(show-clear) 다음 것이 오면 바뀐다. 시간이 지나도 지우지 않는다(rawdev 2026-12-07)
+let aiShow = null;
+const showSeen = [];          // 받은 show 의 id. 같은 것이 다시 오면 무시한다
 const SELECTION_FORMAT = 'aic.tree/selection-1';
 // 녹화와 재생 순서(032 39절, 마인드맵 0.2.0 과 같은 방식). 사람이 녹화를 켜고 펴고 접으면 화면이 시각과 함께 적어 record 로 둔다.
 // 트리 화면에는 확대가 없다. 녹화하는 동안 줄의 [Focus here] 와 도구 줄의 [Show all] 이 보는 곳 바꾸기를 적는다. 스크롤은 적지 않는다.
@@ -1359,6 +1367,87 @@ function createRecording(start) {
 const SEQUENCE_GUIDE = SQ_GUIDE;
 // sequence:end
 
+// AI 가 보인 곳(show)의 메시지 읽기. build.mjs 가 @aic/plugin-sdk/show 의 표시 사이 글을 넣는다(SDK 의 show.test.ts 가 같은지 본다)
+// show:begin
+/** 보인 곳에 맞출 때의 가장 큰 확대 배율(6절 4번). 화면의 확대 한도가 더 작으면 그것을 쓴다. */
+const SHOW_ZOOM_MAX = 4;
+/** 보인 곳을 옮기거나 맞출 때 둘레에 남기는 여백(화면 픽셀). */
+const SHOW_PADDING = 40;
+/** 같은 id 를 다시 받지 않으려고 기억하는 보인 것의 수. */
+const SHOW_SEEN_KEPT = 50;
+/** 한 번에 받는 record 수와 id 의 길이. 코어의 show_on_screen 한도(200)와 같다. */
+const SHOW_LIMITS = { targets: 200, idLength: 200 };
+
+/**
+ * 호스트가 넘긴 show 메시지를 읽는다. 모양이 틀렸거나 이미 받은 id 면 null 이다. seen 은 화면이 지니는 배열이고 받은 id 를 여기에 적는다.
+ * targets 는 글자인 것만 남기고 같은 것은 한 번만 둔다.
+ */
+function showRead(d, seen) {
+  if (!d || typeof d !== 'object' || d.event !== 'show') return null;
+  if (typeof d.id !== 'string' || d.id === '' || d.id.length > SHOW_LIMITS.idLength) return null;
+  if (!Array.isArray(d.targets)) return null;
+  if (seen.includes(d.id)) return null;
+  seen.push(d.id);
+  if (seen.length > SHOW_SEEN_KEPT) seen.splice(0, seen.length - SHOW_SEEN_KEPT);
+  const targets = [];
+  for (const t of d.targets) {
+    if (typeof t !== 'string' || t === '' || t.length > SHOW_LIMITS.idLength || targets.includes(t)) continue;
+    targets.push(t);
+    if (targets.length >= SHOW_LIMITS.targets) break;
+  }
+  return { id: d.id, targets, zoom: d.zoom === true };
+}
+
+/** 사람이 띠를 닫은 show-clear 가 지금 보이는 것(current, showRead 의 결과나 null)을 지우는가. */
+function showClears(d, current) {
+  return !!current && !!d && typeof d === 'object' && d.event === 'show-clear' && d.id === current.id;
+}
+
+/** 배치 좌표의 네모들({ x, y, w, h })을 모두 둘러싼 네모. 없으면 null 이다. */
+function showBox(boxes) {
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (const b of boxes) {
+    if (!b || !Number.isFinite(b.x) || !Number.isFinite(b.y)) continue;
+    const w = Number.isFinite(b.w) ? Math.max(0, b.w) : 0;
+    const h = Number.isFinite(b.h) ? Math.max(0, b.h) : 0;
+    x0 = Math.min(x0, b.x);
+    y0 = Math.min(y0, b.y);
+    x1 = Math.max(x1, b.x + w);
+    y1 = Math.max(y1, b.y + h);
+  }
+  return x0 === Infinity ? null : { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+
+/**
+ * 보인 곳(box, 배치 좌표)을 보이게 하는 보는 곳. view 는 { k, tx, ty }(화면 = 배치 * k + t), size 는 그리는 곳의 { w, h }(화면 픽셀)다.
+ * zoom 이면 둘레에 여백을 두고 그 네모를 보는 곳에 맞추고 가운데에 둔다. 배율은 SHOW_ZOOM_MAX 와 opts.max 가운데 작은 것을 넘지 않고 opts.min 보다
+ * 작아지지 않는다. zoom 이 아니면 배율을 그대로 두고, 이미 여백 안에 다 보이면 움직이지 않으며, 아니면 그 네모를 가운데로 옮긴다.
+ */
+function showView(view, box, size, opts) {
+  const o = opts || {};
+  const pad = Number.isFinite(o.padding) ? o.padding : SHOW_PADDING;
+  const W = Math.max(1, size.w);
+  const H = Math.max(1, size.h);
+  const bw = Math.max(1, box.w);
+  const bh = Math.max(1, box.h);
+  let k = view.k;
+  if (o.zoom) {
+    const cap = Math.min(SHOW_ZOOM_MAX, Number.isFinite(o.max) ? o.max : SHOW_ZOOM_MAX);
+    k = Math.min(cap, Math.max(1, W - 2 * pad) / bw, Math.max(1, H - 2 * pad) / bh);
+    if (Number.isFinite(o.min)) k = Math.max(o.min, k);
+  } else {
+    const sx0 = box.x * k + view.tx;
+    const sy0 = box.y * k + view.ty;
+    const inside = sx0 >= pad && sy0 >= pad && sx0 + box.w * k <= W - pad && sy0 + box.h * k <= H - pad;
+    if (inside) return { k: view.k, tx: view.tx, ty: view.ty };
+  }
+  return { k, tx: W / 2 - (box.x + box.w / 2) * k, ty: H / 2 - (box.y + box.h / 2) * k };
+}
+// show:end
+
 // 화면 글의 언어(plugin-guide 3.7절, 4.4절). 코드의 영어 글이 원문이고, capabilities().language 가 "ko" 일 때만 아래 사전의 한국어를 보인다.
 // 다른 값이거나 없으면(옛 호스트) 영어다. 사람이 언어를 바꾸면 호스트가 화면을 다시 열므로 처음 한 번만 읽는다.
 // 값은 {name} 자리에 넣는다. 논리가 낸 글(요약, 거절 문장)과 코어가 준 글은 사전을 지나지 않고 그대로 보인다.
@@ -1613,6 +1702,22 @@ window.addEventListener('message', (e) => {
     render();
     return;
   }
+  // AI 가 보인 곳. 사람의 고른 것은 건드리지 않고 따로 칠한다. 펴고 스크롤하는 것은 다음에 그릴 때 한다(아직 읽지 않은 record 면 그 뒤에)
+  if (d.event === 'show') {
+    const s = showRead(d, showSeen);
+    if (s) {
+      aiShow = { ...s, placed: false };
+      render();
+    }
+    return;
+  }
+  if (d.event === 'show-clear') {
+    if (showClears(d, aiShow)) {
+      aiShow = null;
+      render();
+    }
+    return;
+  }
   const w = waiting.get(d.id);
   if (!w) return;
   waiting.delete(d.id);
@@ -1819,6 +1924,24 @@ function openPathTo(id) {
   if (!t) return;
   for (const a of ancestorsOf(m, t)) expanded.add(a);
 }
+/** AI 가 보인 record 가 칠하는 노드 줄. 노드는 그 줄, 스티커는 붙은 노드의 줄이다. 이 화면에 없는 id 는 뺀다. */
+function showRowsOf(m) {
+  const out = new Set();
+  for (const id of aiShow?.targets ?? []) {
+    const t = nodeOfRecord(m, id);
+    if (t) out.add(t);
+  }
+  return out;
+}
+// 사람이 화면의 다른 곳을 누르면 AI 가 보인 것의 강조를 지운다(rawdev 2026-12-07). 보인 줄 안을 누른 것은 그대로 둔다. 줄의 고르기와 버튼은
+// 그 줄의 click 이 먼저 한다
+stage.addEventListener('click', (ev) => {
+  if (!aiShow || !concept) return;
+  const row = ev.target?.closest?.('[data-node]');
+  if (row && showRowsOf(model()).has(row.getAttribute('data-node'))) return;
+  aiShow = null;
+  render();
+});
 
 /** 처음 보는 노드만 펼칠지 정한다. 뿌리 아래 첫 단계만 펼친다 */
 function autoExpand(m) {
@@ -2080,6 +2203,11 @@ function render() {
   if (selPlay && !playItem(selPlay)) selPlay = null;
   const { marks, removed, held } = computeMarks();
   autoExpand(m);
+  // AI 가 보인 줄. 아직 옮기지 않은 것이면 그 위를 펴고, 그린 뒤 맨 위의 것으로 스크롤한다(focus 처럼 녹화에는 적지 않는다)
+  const aiRows = aiShow ? showRowsOf(m) : null;
+  const placing = Boolean(aiShow && !aiShow.placed && aiRows.size);
+  if (placing) for (const id of aiRows) for (const a of ancestorsOf(m, id)) expanded.add(a);
+  let showRow = null;
   // 편집 인스턴스가 아니거나 읽기만 하는 보조 보기(capabilities().edit 가 거짓)면 고치는 도구를 숨긴다
   const readOnly = !canEdit || Boolean(c.editing && c.instance && c.editing.id !== c.instance);
   const conflictsOn = (id) => c.conflicts.filter((x) => x.record === id);
@@ -2176,7 +2304,7 @@ function render() {
     const sticking = editor?.key === key('sticker');
     const canOpen = kids.length > 0;
     const row = el('div', {
-      class: `row${isRoot ? ' root' : ''}${focused.has(t.id) ? ' focus' : ''}${picked.includes(t.id) ? ' picked' : ''}${markClass(t.id)}`,
+      class: `row${isRoot ? ' root' : ''}${focused.has(t.id) ? ' focus' : ''}${picked.includes(t.id) ? ' picked' : ''}${aiRows?.has(t.id) ? ' ai-show' : ''}${markClass(t.id)}`,
       title: readOnly || !caps.conceptSelection ? null : tr('Click an empty part of the row to select the node and tell the AI about it. Ctrl+click or Shift+click selects more than one'),
       'data-node': t.id, 'data-target': t.id,
       on: readOnly ? {} : {
@@ -2254,6 +2382,8 @@ function render() {
         readOnly || isRoot ? null : deleteButton(key('del'), tr('Remove node'), () => send([{ op: 'node.remove', input: { node: t.id } }])),
       ),
     );
+    // 위에서부터 그리므로 처음 만나는 보인 줄이 맨 위의 것이다
+    if (placing && !showRow && aiRows.has(t.id)) showRow = row;
     return el('li', { class: 'node', 'data-li': t.id },
       row,
       beforeView(t.id),
@@ -2410,6 +2540,10 @@ function render() {
   if (!ask) stickerAsk = null;
   stage.classList.toggle('with-side', sideOpen || playOpen);
   stage.replaceChildren(...[main, side, ask].filter(Boolean));
+  if (placing) {
+    aiShow.placed = true;
+    showRow?.scrollIntoView?.({ block: 'nearest' });
+  }
   if (ask) {
     // 창이 떠 있는 동안은 창 안에 초점을 둔다. 다시 그려도 누르던 버튼을 잃지 않게 같은 버튼으로 돌려놓는다
     const was = document.activeElement?.dataset?.ask;
@@ -2798,7 +2932,8 @@ document.getElementById('playerAgain').addEventListener('click', () => { playRun
 document.getElementById('playerClose').addEventListener('click', () => closePlayer());
 document.getElementById('player').addEventListener('click', (ev) => { if (ev.target === ev.currentTarget) closePlayer(); });
 
-parent.postMessage({ aic: 1, event: 'ready', rendered: true }, '*');
+// supports 의 show: 호스트가 AI 가 보인 곳(show, show-clear)을 넘긴다. 없으면 호스트는 띠만 보인다(draft_ai_show_on_screen.md 5절 3번)
+parent.postMessage({ aic: 1, event: 'ready', rendered: true, supports: ['show'] }, '*');
 
 // 읽기만 하는 보조 보기는 capabilities().edit 가 거짓이다. 한 화면은 편집이거나 보조 보기로 정해져 열리므로 시작할 때 한 번 읽는다(스토리 화면과 같다)
 call('capabilities', {}).then((cap) => {

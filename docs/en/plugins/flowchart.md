@@ -235,3 +235,14 @@ The core moves data between screens with export_data and import_data (`draft_plu
 - **Refusals.** A refusal by an operation (text over 500 characters, a kind that is not a short name, the 301st box) refuses the whole import, with the item id in front.
 - **Speed.** `node.add` and `edge.add` sorted every node or edge only to count them. They now count without sorting; the check is the same. An import of 250 boxes joined as a list took about 1.7 s in the runner, close to its 2 s limit, and now takes about 0.1 s; 300 boxes with 299 arrows take about 0.14 s.
 - **Checks.** `src/exchange.test.ts` (7 tests): the declaration; export, its scopes and refusals; graph import with `append` and `replace`, keys, direction and importing again; a split import whose later arrows point at boxes from the earlier part; a list joined in order and imported again; a mind map tree with `map`; refusals and `dropped`; 300 boxes and 299 arrows within the runner's default limits, then `validate`.
+
+## 14. Places the AI shows (2026-12-07, first stage of show_on_screen)
+
+When the AI shows records of the flowchart with `show_on_screen`, the screen paints them in the AI highlight color (`draft_ai_show_on_screen.md`, plugin system section 6.2 item 5). The screen puts `supports: ["show"]` in `ready`.
+
+- **What it paints.** A box gets a tinted background and a ring around it; an arrow gets its line and head painted. Showing an arrow paints only the arrow, not its two end boxes. The color is a CSS value of the screen (`--ai-show`, `#c2255c` on a light screen, `#f06595` on a dark one) and differs from the person's pick. The person's pick is not touched.
+- **Bringing it into view.** If the place is behind a fold, the screen opens up to it; for an arrow it also unfolds the box the arrow leaves. An arrow uses its two end boxes for the view. Without `zoom` the scale stays; if the place already shows fully inside the edge margin (40 pixels) nothing moves, otherwise the place is moved to the center. With `zoom` the view zooms to fit the place and stops at 3x, this screen's largest scale (the shared module's cap is 4x).
+- **When it clears.** It clears when the person clicks an empty spot or a box or arrow that is not painted. Clicking a painted box keeps it, and so does dragging the view. A `show-clear` (the person closed the band) and the next `show` also clear it. Time alone does not clear it.
+- **Records the screen does not know yet.** A box the screen has not read yet is opened and moved to after the screen reads the next change.
+- **Recording.** While recording, the moved view is recorded as if the person moved it. Opened places are not recorded, as with `focus`.
+- **Checks.** One test in `src/screen.test.ts`: opening a folded place; painting boxes and arrows, and not painting an arrow's other end; `zoom` stopping at 3x; ignoring the same id; clicking a shown box, dragging the view, and clicking another box or an empty spot; `show-clear`.

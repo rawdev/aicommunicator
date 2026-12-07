@@ -182,7 +182,7 @@ async function setup(opts: Opts = {}) {
 
 test('ready 에 rendered 를 밝히고, 그린 뒤 표를 돌려주며, 노드와 가지 선과 연결선을 그린다', async () => {
   const t = await setup();
-  assert.deepEqual(t.posted[0], { aic: 1, event: 'ready', rendered: true });
+  assert.deepEqual(t.posted[0], { aic: 1, event: 'ready', rendered: true, supports: ['show'] });
   const rendered = t.posted.filter((p) => p.event === 'rendered');
   assert.equal(rendered.length, 1);
   assert.equal(t.tokens.get(rendered[0].token), await t.w.latest());
@@ -317,6 +317,99 @@ test('끌어 옮기기: 노드 위에 놓으면 그 아래로, 형제 사이에 
   await tap('n5', 2200);
   assert.deepEqual(t.get('entry'), { kind: 'rename', node: 'n5' });
   assert.equal(t.el('nameInput').value, '적대자');
+});
+
+test('AI 가 보인 곳(show): 접힌 곳을 펴고 AI 색으로 칠하며 zoom 이면 3배까지 맞춘다. 사람의 고른 것과 작업은 그대로다. 같은 id 는 무시한다', async () => {
+  const t = await setup();
+  const fitK = (t.get('view') as { k: number }).k;
+  // 인물(n2)을 접어 주인공(n4)을 숨기고, 사람은 항구 도시(n6)를 골라 둔다
+  t.run("toggleCollapse('n2')");
+  await t.settle();
+  assert.equal(t.box('n4'), undefined);
+  await t.select('n6');
+  const before = t.calls.length;
+  const opsBefore = t.ops().length;
+  const isAi = (e: FakeEl) => (e.attrs.get('class') ?? '').split(' ').includes('ai');
+  const rings = () => findAll(t.el('world'), (e) => e.attrs.get('class') === 'ai-ring').length;
+
+  await t.emit({ event: 'show', id: 's1', targets: ['n4', 'ln1', 'nope'], zoom: true });
+  assert.ok(t.box('n4'), '접힌 곳을 폈다');
+  assert.ok(isAi(t.nodeEl('n4')));
+  assert.equal(rings(), 1, '노드 하나에 띠를 두른다. 연결선의 두 끝은 칠하지 않는다');
+  assert.ok(isAi(findAll(t.el('world'), (e) => e.attrs.get('data-link') === 'ln1')[0]));
+  assert.ok(!isAi(t.nodeEl('n5')));
+  assert.deepEqual(t.get('selNodes'), ['n6'], '사람의 고른 것은 그대로다');
+  assert.ok(t.nodeEl('n6').attrs.get('class')!.split(' ').includes('sel'));
+  assert.equal(t.ops().length, opsBefore, '조작을 보내지 않는다');
+  assert.ok(!t.calls.slice(before).some((c) => c.method === 'applyOperation'));
+  // 주인공과 연결선의 두 끝(적대자, 항구 도시)이 다 보이게 맞춘다
+  const v = t.get('view') as { k: number; tx: number; ty: number };
+  assert.ok(v.k > fitK && v.k <= 3, String(v.k));
+  for (const id of ['n4', 'n5', 'n6']) {
+    const b = t.box(id);
+    assert.ok(b.x * v.k + v.tx >= 0 && (b.x + b.w) * v.k + v.tx <= 1000 && b.y * v.k + v.ty >= 0 && (b.y + b.h) * v.k + v.ty <= 700, id);
+  }
+  assert.equal(t.get('viewTouched'), true);
+  // 같은 id 가 다시 오면 무시한다
+  await t.emit({ event: 'show', id: 's1', targets: ['n1'], zoom: false });
+  assert.deepEqual(t.get('aiShow.targets'), ['n4', 'ln1', 'nope']);
+  // 작은 노드 하나는 이 화면의 가장 큰 확대(3배)에서 멈춘다
+  await t.emit({ event: 'show', id: 's2', targets: ['n5'], zoom: true });
+  assert.equal((t.get('view') as { k: number }).k, 3);
+  assert.ok(isAi(t.nodeEl('n5')) && !isAi(t.nodeEl('n4')), '다음 것이 앞의 것을 바꾼다');
+  // zoom 이 아니면 배율은 그대로 두고 보이게 옮기기만 한다
+  await t.emit({ event: 'show', id: 's3', targets: ['n1'] });
+  const v3 = t.get('view') as { k: number; tx: number; ty: number };
+  assert.equal(v3.k, 3);
+  const r = t.box('n1');
+  assert.ok(r.x * v3.k + v3.tx >= 40 && (r.x + r.w) * v3.k + v3.tx <= 960, '가운데 주제가 보인다');
+  // 다른 id 의 show-clear 는 지우지 않는다. 그 id 면 지운다
+  await t.emit({ event: 'show-clear', id: 's2' });
+  assert.equal(t.get('aiShow.id'), 's3');
+  await t.emit({ event: 'show-clear', id: 's3' });
+  assert.equal(t.get('aiShow'), null);
+  assert.equal(rings(), 0);
+});
+
+test('AI 가 보인 곳(show): 사람이 다른 곳을 누르면 지우고, 보인 노드를 누르거나 끌어 옮기기만 하면 그대로다. 아직 모르는 노드는 변경을 읽은 뒤 편다', async () => {
+  const t = await setup();
+  const canvas = t.el('canvas');
+  const mid = (id: string) => { const b = t.box(id); return t.client(b.x + b.w / 2, b.y + b.h / 2); };
+  const tapNode = async (id: string) => {
+    t.nodeEl(id).handlers.get('pointerdown')!({ button: 0, pointerId: 1, ...mid(id), stopPropagation() {} });
+    canvas.handlers.get('pointerup')!({ ...mid(id), target: {} });
+    await t.settle();
+  };
+  await t.emit({ event: 'show', id: 'a1', targets: ['n2'] });
+  await tapNode('n2');
+  assert.equal(t.get('aiShow.id'), 'a1', '보인 노드를 누르면 그대로다');
+  assert.deepEqual(t.get('selNodes'), ['n2']);
+  await tapNode('n3');
+  assert.equal(t.get('aiShow'), null, '다른 노드를 누르면 지운다');
+  // 끌어 옮기기만 하면 그대로다
+  await t.emit({ event: 'show', id: 'a2', targets: ['n2'] });
+  canvas.handlers.get('pointerdown')!({ button: 0, pointerId: 1, clientX: 5, clientY: 5, target: {} });
+  canvas.handlers.get('pointermove')!({ clientX: 60, clientY: 40 });
+  canvas.handlers.get('pointerup')!({ clientX: 60, clientY: 40, target: {} });
+  await t.settle();
+  assert.equal(t.get('aiShow.id'), 'a2');
+  // 빈 곳을 누르면 고른 것과 함께 지운다
+  canvas.handlers.get('pointerdown')!({ button: 0, pointerId: 1, clientX: 5, clientY: 5, target: {} });
+  canvas.handlers.get('pointerup')!({ clientX: 5, clientY: 5, target: {} });
+  await t.settle();
+  assert.equal(t.get('aiShow'), null);
+  assert.deepEqual(t.get('selNodes'), []);
+
+  // AI 가 방금 더한 노드를 보이면 화면은 변경 알림을 받은 뒤에 그 노드를 안다. 그때 펴고 옮긴다
+  t.run("toggleCollapse('n3')");
+  await t.settle();
+  const made = ok(await t.w.apply(t.w.ai, await t.w.latest(), [{ op: 'node.add', as: '$새', input: { parent: 'n6', title: '등대' } }])).ids.$새 as string;
+  await t.emit({ event: 'show', id: 'a3', targets: [made], zoom: true });
+  assert.equal(t.get('aiShow.placed'), false, '아직 모르는 노드다');
+  await t.emit({ event: 'change', rev: null });
+  assert.equal(t.get('aiShow.placed'), true);
+  assert.ok(t.box(made), '접힌 장소(n3) 아래를 폈다');
+  assert.ok(t.nodeEl(made).attrs.get('class')!.split(' ').includes('ai'));
 });
 
 test('화면 파일: 숨긴 요소는 display 를 준 스타일보다 앞서 숨고, 바깥 파일을 부르지 않는다', () => {

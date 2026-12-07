@@ -139,10 +139,11 @@ default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-s
 
 모든 메시지는 `window.postMessage` 로 가고 `aic: 1` 을 싣는다. 화면은 `e.source === parent` 이고 `e.data.aic === 1` 인 메시지만 받는다.
 
-1. 화면은 스크립트 끝에 `{ aic: 1, event: "ready", rendered: true }` 를 보낸다. 5초 안에 오지 않으면 호스트가 "화면을 불러오지 못했다" 를 보인다.
+1. 화면은 스크립트 끝에 `{ aic: 1, event: "ready", rendered: true }` 를 보낸다. 5초 안에 오지 않으면 호스트가 "화면을 불러오지 못했다" 를 보인다. AI 가 보인 곳을 받는 화면은 `supports: ["show"]` 도 싣는다(5번).
 2. 호스트가 `{ event: "change", rev }` 를 보내고, 화면은 `readConcept` 를 불러 그린다.
 3. 그린 뒤 응답의 `renderToken` 을 `{ event: "rendered", token }` 으로 돌려준다. 호스트는 이것으로 사람이 무엇을 보았는지 안다. 이 값이 화면에서 한 동의(옮기기)와 `shareSelection`, `setPick`, `saveOutput` 의 기준이 된다.
 4. 그 뒤로 새 revision 마다 `change` 가 온다. 다른 알림은 `focus`(결과물 글에서 사람이 누른 구간의 record), `external`(외부 연결의 상태가 바뀜)이다.
+5. **AI 가 보인 곳.** `ready` 에 `supports: ["show"]` 를 실은 화면에만 호스트가 `{ event: "show", id, targets, zoom }` 를 넘긴다. AI 가 `show_on_screen` 으로 보인 것이다([ai-tools.md](ai-tools.md) 2.8절). `targets` 는 그 화면의 record id 목록이다. 화면은 같은 `id` 를 다시 받으면 무시하고, 사람의 고른 것과 다른 AI 강조색으로 칠하며, 접힌 곳이면 펴고, 화면 밖이면 그곳이 보이게 옮긴다. `zoom` 이 참이면 그곳에 맞춰 확대하고, 확대가 없는 목록 모양의 화면은 옮기기만 한다. 강조는 사람이 화면의 다른 곳을 누르거나 다음 `show` 가 올 때까지 둔다. 사람이 띠를 닫으면 `{ event: "show-clear", id }` 가 오고, 화면은 지금 보이는 것과 `id` 가 같을 때만 지운다. 펴기, 옮기기, 확대는 화면만의 상태라 저장하지 않고 커서를 쥐지 않는다. 메시지 읽기와 보는 곳의 계산은 `@aic/plugin-sdk/show` 에 있고, 화면은 다른 파일을 불러오지 못하므로 플러그인의 build.mjs 가 그 글을 화면 파일에 넣는다. `supports` 가 없는 옛 화면에는 넘기지 않고 호스트가 띠만 보인다.
 
 화면이 부를 수 있는 것은 `readConcept`, `readMemos`, `readChanges`, `readArtifacts`, `applyOperation`, `capabilities`, `shareSelection`, `setPick`, `reportMeasurement`, `saveOutput`, `pickFile`, `addFile`, `readFile`, `downloadFile`, `undo`, `redo`, `externalState`, `connectExternal`, `chooseExternalOption`, `disconnectExternal` 이다. 각 입력과 답은 지침서 4.4절에 있다. 화면은 처음에 `capabilities()` 를 한 번 불러 무엇을 쓸 수 있는지 본다.
 

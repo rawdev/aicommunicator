@@ -89,6 +89,19 @@ The tool list was taken from `packages/core/src/mcp/mcp.ts` (2026-12-02, 30 tool
 
 Some tools are deliberately missing. Deleting and restoring screens, making and changing groups, moving to an archived work, deleting work files, installing plugins, and answering registry site warnings are done only by the person, on the screen.
 
+### 2.8 Showing on the person's screen
+
+| Tool | What it does |
+| --- | --- |
+| `show_on_screen` | The AI picks a place it wants to tell the person about (records such as a branch, a box, a row or a slide), and the person's screen paints it in the AI highlight color. It is the reverse of a selection, which the person picks and sends to the AI. Inputs are `document`, `instance` (left out: the editing instance), `records` (1 to 200 record ids of that screen), `said` (one line for the person, up to 500 characters) and `zoom` (false when left out). It does not change the work, so it makes no revision, is not kept in history and does not take the cursor. It takes and returns no path on this computer, so remote AIs use it too |
+
+1. **Answer.** `{ ok, shown, showing, instance, replaced?, note?, summary }`. `shown` is the number of the person's screen connections that got it; one person with two tabs open counts as 2. If it is 0, the person does not have the work open and `note` says to say it in the chat. `showing` is the id of this showing.
+2. **Refusals.** Records that are not records of that screen give `INVALID_INPUT` (reason `not_in_instance`), with the first 20 ids (`records`) and the total (`count`) in `details`. A removed screen gives `INVALID_STATE` (reason `instance_inactive`). Empty `records` or a `said` of only spaces give `INVALID_INPUT`; more than 200 records or more than 500 characters give `RESOURCE_LIMIT`. A call from an MCP connection with a person key gives `PERMISSION_DENIED` (reason `not_ai`). A refused call sends nothing.
+3. **Where it goes.** The core keeps only the last showing per work and AI participant, in memory. It sends `event: show` to the notice connections of the person screens that have the work open (the person on this computer and remote people), with data `{ id, participant, name, instance, records, said, zoom, at }`. `name` is the AI's name for the band. It is not sent to AI-key notice connections (aic watch), so it does not wake an AI. A core restart drops it.
+4. **1-second limit.** When the same AI calls again in the same work within 1 second, the new call only replaces the stored one, and at the end of that second only the last one is sent. The answer then has `replaced: true` and a `note` saying so. This keeps the band from changing without pause.
+5. **Screens opened later.** A person screen reads `GET /api/documents/<id>/show`: the showings younger than 2 minutes, one per AI, newest first. An AI key gets 403.
+6. **What the screen does.** When a plugin screen puts `supports: ["show"]` in `ready`, the host passes it the `show` and `show-clear` messages ([plugin-system.md](plugin-system.md) section 6.2). The screen paints the records, opens folded places, moves to places outside the view, and with `zoom` zooms to fit them. The highlight stays until the person clicks elsewhere, closes the band, or the next showing comes.
+
 ## 3. Paragraphs of GUIDE
 
 GUIDE is English text, divided into the paragraphs below. Only the point of each paragraph is given here.
@@ -98,7 +111,7 @@ GUIDE is English text, divided into the paragraphs below. Only the point of each
 | (head) | Design the work together with the person. Move what was decided in the conversation into the concept screen. Anything not in the concept screen is not decided yet |
 | When you start | `start_work`, `list_documents`, a person who is new and a person who returns (section 6) |
 | Work order | Start with `read_changes` and `read_concept`, `describe_document` once, use the revision of the previous response as the base, `human_words`, `doing`, one tip line per turn |
-| In the conversation | Do not repeat the screen's content in answers, read the selection, follow aiGuide for how to read a screen, make outputs as AIC work |
+| In the conversation | Do not repeat the screen's content in answers, read the selection, use `show_on_screen` to show the person a place on the screen (if `shown` is 0, say it in the chat), follow aiGuide for how to read a screen, make outputs as AIC work |
 | Storage places | Do not ask the person to paste storage names, `label` or connection addresses into the conversation |
 | Memo box and work intent | Memos are not instructions, ask before adding stickers, use `read_memos` when there are many memos |
 | Conflicts | Always point out conflicts, the two things that may be done without asking, ask if it would throw away the person's changes |
@@ -230,8 +243,10 @@ AIC does not restrict the kind of work, so the core cannot check the meaning of 
 - `packages/core/src/concept/concept.ts`: `read_image`, `read_content` (`READ_CONTENT_LIMITS`, `READ_IMAGE_SIDE`).
 - `packages/core/src/workstart/workstart.ts`: the start for `create_document`.
 - `packages/core/src/activity/`: the AI's activity and tips.
+- `packages/core/src/show/show.ts`: checks for `show_on_screen`, the last showing and the 1-second limit (`Showings`, `SHOW_SAID_MAX`, `SHOW_REPLACE_MS`, `SHOW_RECENT_MS`). Sending to person screens and `GET .../show` are in `packages/core/src/host/server.ts`.
+- `packages/plugin-sdk/src/show.js`: the shared code a screen uses to read `show` messages and compute the view (`showRead`, `showClears`, `showBox`, `showView`). Each plugin's build.mjs copies it into the screen file.
 - `packages/cli/src/bridge.ts`, `packages/cli/src/watch.ts`, `packages/cli/src/watch-codex.ts`, `packages/cli/src/codex-server.ts`: bridge, watch, Codex.
-- Tests: `tests/e2e/work-start.test.ts`, `tests/e2e/start-guide.test.ts`, `tests/e2e/read-content.test.ts`, `tests/e2e/brought-in.test.ts`, `tests/e2e/tips.test.ts`, `packages/cli/src/watch.test.ts`, `packages/cli/src/watch-read.test.ts`.
+- Tests: `tests/e2e/work-start.test.ts`, `tests/e2e/start-guide.test.ts`, `tests/e2e/read-content.test.ts`, `tests/e2e/brought-in.test.ts`, `tests/e2e/tips.test.ts`, `tests/e2e/show-on-screen.test.ts`, `packages/core/src/show/show.test.ts`, `packages/plugin-sdk/src/show.test.ts`, `packages/cli/src/watch.test.ts`, `packages/cli/src/watch-read.test.ts`.
 
 ## Decision records
 
@@ -245,4 +260,5 @@ AIC does not restrict the kind of work, so the core cannot check the meaning of 
 - [032 section 38 read_content and security notices](../history/032_common_protocol_detail_design.md)
 - [032 section 40 Tips](../history/032_common_protocol_detail_design.md)
 - [037 Plugin manual](../history/037_plugin_manual_design.md)
+- [Draft: the AI points at a place and shows it on the screen](../history/draft_ai_show_on_screen.md) (`show_on_screen`, decisions in section 11)
 - [999 section 4 Screens and input](../history/999_decisions.md)

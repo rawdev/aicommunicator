@@ -88,6 +88,7 @@ test('MCP 로 한 바퀴를 돈다. 새 연결이 앞 연결의 변경을 이어
     'send_artifact',
     'set_work_folder',
     'settle_reports',
+    'show_on_screen',
     'start_work',
     'update_representation',
   ]);

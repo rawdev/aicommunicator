@@ -20,6 +20,7 @@
     --man-fill: #fdeedd; --man-line: #e07b1f;
     --note-fill: #fff6c9; --note-line: #b9932a;
     --unk-fill: #f3f4f6; --unk-line: #6b7280;
+    --ai-show: #c2255c; --ai-show-bg: rgba(194, 37, 92, 0.14);
   }
   @media (prefers-color-scheme: dark) {
     :root {
@@ -36,6 +37,7 @@
       --man-fill: #47311d; --man-line: #f0a35c;
       --note-fill: #3a3317; --note-line: #d9bf5e;
       --unk-fill: #2b2f35; --unk-line: #9aa3ae;
+      --ai-show: #f06595; --ai-show-bg: rgba(240, 101, 149, 0.22);
     }
   }
   * { box-sizing: border-box; }
@@ -113,6 +115,10 @@
   .edge.sel .edge-line { stroke: var(--accent); stroke-width: 2.5; }
   .edge.sel.s-thick .edge-line { stroke-width: 4; }
   .edge.sel .edge-arrow { fill: var(--accent); }
+  /* AI 가 보인 곳(show). 사람이 고른 것(accent)과 다른 색으로 상자 둘레에 띠를 두른다. 고른 것과 함께 보일 수 있다 */
+  .ai-ring { fill: var(--ai-show-bg); stroke: var(--ai-show); stroke-width: 3; pointer-events: none; }
+  .edge.ai .edge-line { stroke: var(--ai-show); stroke-width: 3; }
+  .edge.ai .edge-arrow { fill: var(--ai-show); }
   .edge-label { fill: var(--edge-text); font-size: 12px; stroke: var(--map-bg); stroke-width: 4; paint-order: stroke; stroke-linejoin: round; pointer-events: none; }
   .edge-label.sel { fill: var(--accent); font-weight: 600; }
   /* 접기 표시. 흐름이 나가는 쪽에 작은 동그라미이고, 접으면 커져 숨은 상자의 수를 적는다(마인드맵과 같은 모양) */
@@ -2213,6 +2219,87 @@ function createRecording(start) {
 const SEQUENCE_GUIDE = SQ_GUIDE;
 // sequence:end
 
+// AI 가 보인 곳(show)의 메시지 읽기와 보는 곳 계산. build.mjs 가 @aic/plugin-sdk/show 의 표시 사이 글을 넣는다(SDK 의 show.test.ts 가 같은지 본다)
+// show:begin
+/** 보인 곳에 맞출 때의 가장 큰 확대 배율(6절 4번). 화면의 확대 한도가 더 작으면 그것을 쓴다. */
+const SHOW_ZOOM_MAX = 4;
+/** 보인 곳을 옮기거나 맞출 때 둘레에 남기는 여백(화면 픽셀). */
+const SHOW_PADDING = 40;
+/** 같은 id 를 다시 받지 않으려고 기억하는 보인 것의 수. */
+const SHOW_SEEN_KEPT = 50;
+/** 한 번에 받는 record 수와 id 의 길이. 코어의 show_on_screen 한도(200)와 같다. */
+const SHOW_LIMITS = { targets: 200, idLength: 200 };
+
+/**
+ * 호스트가 넘긴 show 메시지를 읽는다. 모양이 틀렸거나 이미 받은 id 면 null 이다. seen 은 화면이 지니는 배열이고 받은 id 를 여기에 적는다.
+ * targets 는 글자인 것만 남기고 같은 것은 한 번만 둔다.
+ */
+function showRead(d, seen) {
+  if (!d || typeof d !== 'object' || d.event !== 'show') return null;
+  if (typeof d.id !== 'string' || d.id === '' || d.id.length > SHOW_LIMITS.idLength) return null;
+  if (!Array.isArray(d.targets)) return null;
+  if (seen.includes(d.id)) return null;
+  seen.push(d.id);
+  if (seen.length > SHOW_SEEN_KEPT) seen.splice(0, seen.length - SHOW_SEEN_KEPT);
+  const targets = [];
+  for (const t of d.targets) {
+    if (typeof t !== 'string' || t === '' || t.length > SHOW_LIMITS.idLength || targets.includes(t)) continue;
+    targets.push(t);
+    if (targets.length >= SHOW_LIMITS.targets) break;
+  }
+  return { id: d.id, targets, zoom: d.zoom === true };
+}
+
+/** 사람이 띠를 닫은 show-clear 가 지금 보이는 것(current, showRead 의 결과나 null)을 지우는가. */
+function showClears(d, current) {
+  return !!current && !!d && typeof d === 'object' && d.event === 'show-clear' && d.id === current.id;
+}
+
+/** 배치 좌표의 네모들({ x, y, w, h })을 모두 둘러싼 네모. 없으면 null 이다. */
+function showBox(boxes) {
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (const b of boxes) {
+    if (!b || !Number.isFinite(b.x) || !Number.isFinite(b.y)) continue;
+    const w = Number.isFinite(b.w) ? Math.max(0, b.w) : 0;
+    const h = Number.isFinite(b.h) ? Math.max(0, b.h) : 0;
+    x0 = Math.min(x0, b.x);
+    y0 = Math.min(y0, b.y);
+    x1 = Math.max(x1, b.x + w);
+    y1 = Math.max(y1, b.y + h);
+  }
+  return x0 === Infinity ? null : { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+
+/**
+ * 보인 곳(box, 배치 좌표)을 보이게 하는 보는 곳. view 는 { k, tx, ty }(화면 = 배치 * k + t), size 는 그리는 곳의 { w, h }(화면 픽셀)다.
+ * zoom 이면 둘레에 여백을 두고 그 네모를 보는 곳에 맞추고 가운데에 둔다. 배율은 SHOW_ZOOM_MAX 와 opts.max 가운데 작은 것을 넘지 않고 opts.min 보다
+ * 작아지지 않는다. zoom 이 아니면 배율을 그대로 두고, 이미 여백 안에 다 보이면 움직이지 않으며, 아니면 그 네모를 가운데로 옮긴다.
+ */
+function showView(view, box, size, opts) {
+  const o = opts || {};
+  const pad = Number.isFinite(o.padding) ? o.padding : SHOW_PADDING;
+  const W = Math.max(1, size.w);
+  const H = Math.max(1, size.h);
+  const bw = Math.max(1, box.w);
+  const bh = Math.max(1, box.h);
+  let k = view.k;
+  if (o.zoom) {
+    const cap = Math.min(SHOW_ZOOM_MAX, Number.isFinite(o.max) ? o.max : SHOW_ZOOM_MAX);
+    k = Math.min(cap, Math.max(1, W - 2 * pad) / bw, Math.max(1, H - 2 * pad) / bh);
+    if (Number.isFinite(o.min)) k = Math.max(o.min, k);
+  } else {
+    const sx0 = box.x * k + view.tx;
+    const sy0 = box.y * k + view.ty;
+    const inside = sx0 >= pad && sy0 >= pad && sx0 + box.w * k <= W - pad && sy0 + box.h * k <= H - pad;
+    if (inside) return { k: view.k, tx: view.tx, ty: view.ty };
+  }
+  return { k, tx: W / 2 - (box.x + box.w / 2) * k, ty: H / 2 - (box.y + box.h / 2) * k };
+}
+// show:end
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const SELECTION_FORMAT = 'aic.flowchart/selection-1';
 const DIRECTION_WORD = { TB: 'top to bottom', BT: 'bottom to top', LR: 'left to right', RL: 'right to left' };
@@ -2256,6 +2343,10 @@ let rec = null;                 // 녹화 중이면 { recorder, t0, viewAt, view
 let selPlay = null;             // 고른 녹화나 재생 순서. { kind: 'recording' | 'sequence', id }
 let playing = null;             // 미리보기 중인 것. { kind, id, title, svg, seconds, skipped, clear }
 let playRuns = 0;               // 같은 그림을 처음부터 다시 돌릴 때마다 주소를 바꾼다
+// AI 가 보인 곳(호스트의 show 메시지). { id, targets, zoom, placed }. placed 는 그곳으로 펴고 옮겼는지다. 사람이 다른 곳을 누르거나 띠를
+// 닫거나(show-clear) 다음 것이 오면 바뀐다. 시간이 지나도 지우지 않는다(rawdev 2026-12-07)
+let aiShow = null;
+const showSeen = [];            // 받은 show 의 id. 같은 것이 다시 오면 무시한다
 // 움직이는 SVG 를 투명 배경으로 저장할지. 그 브라우저에만 기억한다(작업 데이터에는 넣지 않는다). 기억을 읽지 못하면 꺼짐이다
 const CLEAR_BG_KEY = 'aic.flowchart.transparent';
 let clearBg = (() => { try { return localStorage.getItem(CLEAR_BG_KEY) === '1'; } catch { return false; } })();
@@ -2289,6 +2380,22 @@ window.addEventListener('message', (e) => {
       selNodes = ns;
       selEdges = es;
       selPlay = null;
+      render();
+    }
+    return;
+  }
+  // AI 가 보인 곳. 사람의 고른 것은 건드리지 않고 따로 칠한다. 아직 읽지 않은 record 면 다음에 그릴 때 편다
+  if (d.event === 'show') {
+    const s = showRead(d, showSeen);
+    if (s) {
+      aiShow = { ...s, placed: false };
+      render();
+    }
+    return;
+  }
+  if (d.event === 'show-clear') {
+    if (showClears(d, aiShow)) {
+      aiShow = null;
       render();
     }
     return;
@@ -2566,6 +2673,42 @@ function openTo(id) {
   for (const x of seen) if (x !== id) folded.delete(x);
 }
 
+// ---- AI 가 보인 곳 ----
+
+/** AI 가 보인 record 가 칠하는 것. 상자는 그 상자, 화살표는 그 화살표를 칠한다. near 는 보이게 할 상자다(화살표면 두 끝). 이 화면에 없는 id 는 뺀다. */
+function showMarked() {
+  const nodes = new Set();
+  const edges = new Set();
+  const near = new Set();
+  for (const id of aiShow?.targets ?? []) {
+    if (nodeById.has(id)) { nodes.add(id); near.add(id); continue; }
+    const e = edgeById.get(id);
+    if (e) { edges.add(id); near.add(e.from); near.add(e.to); }
+  }
+  for (const id of near) if (!nodeById.has(id)) near.delete(id);
+  return { nodes, edges, near };
+}
+/** 사람이 화면의 다른 곳을 눌렀다. AI 가 보인 것을 누른 것이 아니면 강조를 지운다(rawdev 2026-12-07). 다시 그리기는 부르는 쪽이 한다. */
+function showLeave(id) {
+  if (!aiShow) return;
+  const m = showMarked();
+  if (id && (m.nodes.has(id) || m.edges.has(id))) return;
+  aiShow = null;
+}
+/**
+ * 보인 곳으로 보는 곳을 옮긴다. zoom 이면 그 둘레에 맞추되 이 화면의 가장 큰 확대(3배)를 넘지 않는다. 한 번만 한다. 녹화 중이면 보는 곳의
+ * 바뀜을 적는다. 편 것은 focus 처럼 적지 않는다.
+ */
+function placeShow(near) {
+  aiShow.placed = true;
+  const boxes = new Map(lay.nodes.map((b) => [b.id, b]));
+  const box = showBox([...near].map((id) => boxes.get(id)));
+  if (!box) return;
+  view = showView(view, box, { w: canvasEl.clientWidth || 800, h: canvasEl.clientHeight || 600 }, { zoom: aiShow.zoom, max: 3, min: 0.15 });
+  viewTouched = true;
+  noteView();
+}
+
 // ---- 방향 바꾸기 ----
 
 // 위에서 아래(TB, BT)와 왼쪽에서 오른쪽(LR, RL)을 오간다. 사람이 고친 것은 chart.update 로 보내 AI 에게도 보인다
@@ -2607,6 +2750,8 @@ function endPress(cancelled) {
   press = null;
   canvasEl.classList.remove('panning');
   if (!p || p.moved || cancelled) return;
+  // 누른 것이 AI 가 보인 상자나 화살표가 아니면 그 강조를 지운다. 빈 곳을 누르면 고른 것과 함께 지운다. 끌어 옮기기만 했으면 그대로다
+  showLeave(p.target?.node ?? p.target?.edge ?? null);
   if (p.target?.node) selectNode(p.target.node, p.additive);
   else if (p.target?.edge) selectEdge(p.target.edge, p.additive);
   else clearSelection();
@@ -2976,12 +3121,14 @@ function drawMap() {
   const boxes = [];
   const labels = [];
   const toggles = [];
+  // AI 가 보인 곳은 사람의 고른 것과 따로 칠한다
+  const shown = aiShow ? showMarked() : null;
   for (const e of lay.edges) {
     // 접힌 곳에서 나가거나 숨은 상자에 닿은 화살표는 그리지 않는다
     if (!shownNow.edges.has(e.id)) continue;
     const sel = selEdges.includes(e.id);
     const title = svg('title', {}, `(${e.id}) ${edgeText(edgeById.get(e.id))}${others.has(e.id) ? ' (unmerged change by another participant)' : ''}`);
-    lines.push(svg('g', { class: `edge s-${e.style}${sel ? ' sel' : ''}${others.has(e.id) ? ' others' : ''}`, 'data-edge': e.id, 'data-from': e.from, 'data-to': e.to },
+    lines.push(svg('g', { class: `edge s-${e.style}${sel ? ' sel' : ''}${shown?.edges.has(e.id) ? ' ai' : ''}${others.has(e.id) ? ' others' : ''}`, 'data-edge': e.id, 'data-from': e.from, 'data-to': e.to },
       svg('path', { class: 'edge-line', d: e.d }),
       svg('polygon', { class: 'edge-arrow', points: e.arrow }),
       svg('path', { class: 'edge-hit', d: e.d }),
@@ -2993,10 +3140,11 @@ function drawMap() {
     if (!shownNow.boxes.has(b.id)) continue;
     const n = nodeById.get(b.id);
     const p = fcShapePaths(b);
-    const cls = ['node', `k-${b.shape}`, b.tag ? 'unknown' : '', selNodes.includes(b.id) ? 'sel' : '', others.has(b.id) ? 'others' : ''].filter(Boolean).join(' ');
+    const cls = ['node', `k-${b.shape}`, b.tag ? 'unknown' : '', selNodes.includes(b.id) ? 'sel' : '', shown?.nodes.has(b.id) ? 'ai' : '', others.has(b.id) ? 'others' : ''].filter(Boolean).join(' ');
     const tag = fcTagRow(b);
     const rows = fcTextRows(b);
     boxes.push(svg('g', { class: cls, 'data-node': b.id },
+      shown?.nodes.has(b.id) ? svg('rect', { class: 'ai-ring', x: b.x - 6, y: b.y - 6, width: b.w + 12, height: b.h + 12, rx: 10 }) : null,
       svg('path', { class: 'box', d: p.d }),
       p.detail ? svg('path', { class: 'detail', d: p.detail }) : null,
       tag ? svg('text', { class: 'tag', x: tag.x, y: tag.y }, tag.text) : null,
@@ -3128,7 +3276,15 @@ let lastToken = null;
 function render() {
   if (!concept) return;
   readModel();
+  // AI 가 보인 곳이 아직 옮기지 않은 것이면 접힌 곳을 편다(focus 와 같다). 이 화면이 아직 모르는 record 뿐이면 다음에 그릴 때 다시 본다
+  const showing = aiShow && !aiShow.placed ? showMarked() : null;
+  if (showing?.near.size) {
+    for (const id of showing.near) openTo(id);
+    for (const id of showing.edges) folded.delete(edgeById.get(id).from);
+    readModel();
+  }
   if (!viewTouched) fitView();
+  if (showing?.near.size) placeShow(showing.near);
   drawMap();
   drawEmpty();
   drawPicked();
@@ -3146,7 +3302,8 @@ function render() {
   syncPick();
 }
 
-parent.postMessage({ aic: 1, event: 'ready', rendered: true }, '*');
+// supports 의 show: 호스트가 AI 가 보인 곳(show, show-clear)을 넘긴다. 없으면 호스트는 띠만 보인다(draft_ai_show_on_screen.md 5절 3번)
+parent.postMessage({ aic: 1, event: 'ready', rendered: true, supports: ['show'] }, '*');
 call('capabilities', {}).then((c) => {
   if (c && typeof c === 'object') caps = c;
   if (concept) render();
