@@ -22,6 +22,8 @@ class FakeEl extends FakeNode {
   handlers = new Map<string, (e: unknown) => unknown>();
   hidden = false;
   textContent = '';
+  /** 화면이 선으로 그린 아이콘을 넣는 곳(ui/index.html 의 iconBtn). 넣은 글을 그대로 쥐어 시험이 읽는다. */
+  innerHTML = '';
   value = '';
   className = '';
   classList = { add() {}, remove() {}, toggle() {}, contains: () => false };

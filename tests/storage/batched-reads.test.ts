@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 import type { OperationFail, OperationOk, RecordId, RevisionId, SwitchOk } from '@aic/protocol';
-import { COMMON, Generations, pairKey, Switches, type DocTx, type RevisionRow } from '../../packages/core/src/index.ts';
+import { COMMON, Generations, pairKey, Switches, type DocTx, type RevisionRow, type StorageOptions } from '../../packages/core/src/index.ts';
 import { ok, runner, world, type World } from '../conformance/helpers.ts';
 import { type TestSchema } from './pg-schema.ts';
 import { SERVER_DBS } from './server-dbs.ts';
@@ -48,6 +48,12 @@ async function statements(job: () => Promise<unknown>): Promise<{ other: number;
   }
   return { other: counted, participants: byParticipant, records: wholeRecords, revisionRows: revisionsById };
 }
+
+// 문장 수를 재는 작업은 캐시 확인(AIC_CACHE_CHECK=1)을 끄고 연다. 확인은 캐시가 메모리에서 답한 것마다 DB 에서도 읽어 견주므로(sql.ts 의
+// shadow) 문장이 는다. 되돌리기는 revision 마다 revisionInfo 를 메모리에서 답하므로 확인의 문장이 revision 수를 따라 는다. 확인 밖의 문장은
+// 확인을 끈 것과 차례까지 같으므로, 확인을 끄고 재면 AIC_CACHE_CHECK=1 npm test 에서도 보통 코어가 보내는 문장을 지킨다. 캐시를 끄는
+// AIC_CACHE=off 는 그대로 따른다.
+const measuring: StorageOptions = process.env.AIC_CACHE === 'off' ? {} : { cache: { check: false } };
 
 const latest = (w: World) => w.latest();
 
@@ -389,7 +395,7 @@ describe('읽기 한 번의 문장 수는 revision 수와 함께 늘지 않는�
 
   before(async () => {
     for (const rounds of sizes) {
-      const w = await world('sqlite::memory:', [tree]);
+      const w = await world('sqlite::memory:', [tree], measuring);
       const built = await build(w, rounds);
       const out: (typeof counts)[number] = { revisions: (await w.tx((t) => t.allRevisions())).length, reads: {} };
       for (const [name, job] of Object.entries(reads)) out.reads[name] = await statements(() => job(w, built));
@@ -529,7 +535,7 @@ describe('aic watch 의 읽기 한 번은 history 가 늘어도 문장 수가 �
 
   before(async () => {
     for (const rounds of sizes) {
-      const w = await world('sqlite::memory:', [tree]);
+      const w = await world('sqlite::memory:', [tree], measuring);
       const built = await build(w, rounds);
       const gens = new Generations(w.engine, w.reads);
       const added = ok(await w.engine.addInstance(w.ai, { requestId: `watch-add-${rounds}`, base: await latest(w), package: 'aic.tree', title: '둘째' })) as OperationOk & { instance: RecordId };
@@ -583,7 +589,7 @@ describe('저장 작업 안에서 이미 읽은 revision 의 줄은 id 로 다�
   // read_changes 는 보여 줄 revision 을 allRevisions 로 읽은 뒤, 사람이 바꾼 revision 의 원인을 중개기의 바깥 표시(relay-marks.ts 의
   // relayCauses)로 다시 본다. 그 원인을 revisionRows 로 다시 물으면 원격 DB 에서 왕복이 하나 는다(round-trips.test.ts 의 read_changes 한도 4).
   test('사람의 변경이 있는 read_changes 는 revision 을 id 로 다시 읽지 않는다. 처음 보는 revision 은 한 문장으로 읽는다', async () => {
-    const w = await world('sqlite::memory:', [tree]);
+    const w = await world('sqlite::memory:', [tree], measuring);
     try {
       await build(w, 4);
       let read!: Awaited<ReturnType<typeof w.reads.readChanges>>;

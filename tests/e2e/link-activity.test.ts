@@ -66,7 +66,13 @@ function activities(text: string): LinkActivityEvent[] {
   return [...text.matchAll(/^event: link-activity\ndata: (.*)$/gm)].map((m) => JSON.parse(m[1]) as LinkActivityEvent);
 }
 
-async function until(cond: () => boolean, what: string, ms = 3000) {
+/**
+ * cond 가 맞을 때까지 기다린다. 맞으면 바로 돌아오므로 메모리 안의 SQLite 에서는 빠르다. world 는 AIC_TEST_PG_WORLD 이면 원격 서버 DB 에
+ * 만들어지고, 보내기는 외부 호출에 닿기 전에 저장 작업을 거치므로 3초로는 모자랄 수 있다(link-update.test.ts 와 같다). 그래서 넉넉히 기다린다.
+ */
+const UNTIL_MS = 30_000;
+
+async function until(cond: () => boolean, what: string, ms = UNTIL_MS) {
   const end = Date.now() + ms;
   while (!cond()) {
     if (Date.now() > end) throw new Error(`기다리다 끝남: ${what}`);
