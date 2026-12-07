@@ -83,7 +83,8 @@ ws.onmessage = (e) => {
   if (m.method === 'Target.detachedFromTarget') sessions.delete(m.params.sessionId);
   if (m.method === 'Runtime.exceptionThrown') problems.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
   if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') problems.push(m.params.args.map((a) => a.value ?? a.description).join(' '));
-  if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error' && !/favicon/.test(m.params.entry.url ?? '')) problems.push(m.params.entry.text);
+  // 검사의 코어는 사용 통계를 두지 않아(startCoreServer 에 usage 가 없다) AIC 화면이 읽는 /api/usage-stats 가 404 다. 플러그인과 상관없다
+  if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error' && !/favicon|\/api\/usage-stats$/.test(m.params.entry.url ?? '')) problems.push(`${m.params.entry.text}${m.params.entry.url ? ` (${m.params.entry.url})` : ''}`);
 };
 await send('Runtime.enable');
 await send('Page.enable');
@@ -217,7 +218,8 @@ await step('기준 2: 버튼을 눌러 "이 문구만 바꿔" 를 보내면 AI �
   await clickInner({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
   await waitFor(async () => /Picked element[\s\S]*a "자세히 보기" \(cta\)/.test(await sideText()), '가리킨 요소');
   // 보내기 전에도 AI 는 고른 것을 read_selection 으로 읽는다(032 30절 11번). 선택 id 는 없고 보내면 사라진다
-  const picked = await waitFor(async () => { const t = await readSelection(); return /화면에서 지금 고른 것\(보내지 않음\)/.test(t) ? t : null; }, '고른 것을 AI 가 읽음');
+  // AI 가 읽는 글은 영어다(concept.ts 의 PICK_LABEL)
+  const picked = await waitFor(async () => { const t = await readSelection(); return /Picked on screen now \(not sent\)/.test(t) ? t : null; }, '고른 것을 AI 가 읽음');
   assert.match(picked, /Pointed element: \[cta\] a "자세히 보기", text at that time "자세히 보기"/);
   await typeInto('Message to the AI about what you picked', '이 문구만 바꿔');
   await clickButton('Send to AI');
@@ -227,7 +229,7 @@ await step('기준 2: 버튼을 눌러 "이 문구만 바꿔" 를 보내면 AI �
   const text = await readSelection();
   assert.match(text, /Pointed element: \[cta\] a "자세히 보기", text at that time "자세히 보기"/);
   assert.match(text, /Other elements with the same text: \[about-cta\] a "자세히 보기"\. To change only this element, send the operation to cta only/);
-  assert.match(text, /다시 잰 값: 아직 없음/);
+  assert.match(text, /Measured values: none yet/);
   assert.match(text, /No redrawn values/);
   assert.match(await main('document.body.innerText'), /지금 선택|sel/);
 });
@@ -318,7 +320,7 @@ await step('기준 3: 화면을 닫은 뒤 AI 가 고치면 새 측정값이 없
   await sleep(800);
   assert.equal(await redrawnAt(), at, '닫힌 화면은 다시 재지 않는다');
   const text = await readSelection();
-  assert.match(text, new RegExp(`다시 잰 값: ${at.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} 에 받음`));
+  assert.match(text, new RegExp(`Measured values: received at ${at.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
   // 코어가 지금 기준(current)을 넘기므로 플러그인이 옛 값이라고 적는다(html-design.md 8.4절, 032 30절 3번)
   const old = /Redrawn values: base (h\d+)/.exec(text)?.[1];
   assert.ok(old, text);
@@ -392,14 +394,22 @@ await step('선택 설명의 상태: 사람이 제목을 고친 직후 그 제�
   assert.match(text, /Pointed element: \[title\] h1 "사람이 고친 제목", text at that time "사람이 고친 제목"/);
   // AI 자기 상태로 설명하면 지금 문구가 옛 것이라 다르다고 나온다
   assert.doesNotMatch(text, /Text now:/);
-  assert.match(text, new RegExp(`설명한 상태: 사람 화면과 같다\\. 아직 공통 history 에 들지 않은 다른 참여자의 변경\\(${humanRev}\\)을 얹었고`));
+  assert.match(text, new RegExp(`Described state: same as the person's screen\\. Changes by other participants not yet in the shared history \\(${humanRev}\\) were laid on top`));
   // AI 가 응답의 기준으로 고치면 사람의 변경이 합쳐지고, 그 뒤의 설명에는 얹은 변경이 없다
   await aiApply([{ op: 'text.set', input: { element: title, text: '짧은 제목' } }]);
   await waitDrawn(await latest());
   const after = await readSelection(sel.id);
-  assert.doesNotMatch(after, /설명한 상태:/);
+  assert.doesNotMatch(after, /Described state:/);
   assert.match(after, /Text now: "짧은 제목"/);
 });
+
+// 화면 사진은 작업 화면이 열려 있을 때 찍는다. 아래 언어 단계는 끝에 about:blank 로 옮기는데, 그 뒤에 찍으면 빈 화면이고 브라우저가
+// "Not attached to an active page" 로 거절해 결과를 적기 전에 스크립트가 멈췄다
+if (shots) {
+  fs.mkdirSync(shots, { recursive: true });
+  const shot = await send('Page.captureScreenshot', { format: 'png' });
+  fs.writeFileSync(path.join(shots, 'html-design-core.png'), Buffer.from(shot.data, 'base64'));
+}
 
 await step('언어: 한국어로 켠 코어에서는 화면의 lang 이 ko 이고 보내는 칸과 주요 버튼이 한국어다. 샘플의 글은 그대로다(plugin-guide.md 4.4절)', async () => {
   const ko = await startCoreServer({ engine, auth, plugins, port: PORT + 2, language: 'ko' });
@@ -426,12 +436,6 @@ await step('언어: 한국어로 켠 코어에서는 화면의 lang 이 ko 이�
     await ko.close();
   }
 });
-
-if (shots) {
-  fs.mkdirSync(shots, { recursive: true });
-  const shot = await send('Page.captureScreenshot', { format: 'png' });
-  fs.writeFileSync(path.join(shots, 'html-design-core.png'), Buffer.from(shot.data, 'base64'));
-}
 
 for (const r of results) console.log(r);
 if (problems.length) { console.log(`브라우저 오류 ${problems.length}개:\n${problems.join('\n')}`); process.exitCode = 1; }

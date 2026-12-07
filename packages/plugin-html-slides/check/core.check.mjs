@@ -85,7 +85,8 @@ ws.onmessage = (e) => {
   if (m.method === 'Target.detachedFromTarget') sessions.delete(m.params.sessionId);
   if (m.method === 'Runtime.exceptionThrown') problems.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
   if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') problems.push(m.params.args.map((a) => a.value ?? a.description).join(' '));
-  if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error' && !/favicon/.test(m.params.entry.url ?? '')) problems.push(m.params.entry.text);
+  // 검사의 코어는 사용 통계를 두지 않아(startCoreServer 에 usage 가 없다) AIC 화면이 읽는 /api/usage-stats 가 404 다. 플러그인과 상관없다
+  if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error' && !/favicon|\/api\/usage-stats$/.test(m.params.entry.url ?? '')) problems.push(`${m.params.entry.text}${m.params.entry.url ? ` (${m.params.entry.url})` : ''}`);
 };
 await send('Runtime.enable');
 await send('Page.enable');
@@ -300,7 +301,8 @@ await step('기준 3: 표지의 제목과 부제 사이를 끌어 보내면 AI �
   await dragInner({ x: b[titleId].x - 20, y: y - 2 }, { x: b[titleId].x + 200, y: y + 2 });
   await waitFor(async () => /Picked area \(page 1\)/.test(await sideText()), '가리킨 영역');
   // 보내기 전에도 AI 는 고른 것을 read_selection 으로 읽는다(032 30절 11번). 선택 id 는 없고 보내면 사라진다
-  const picked = await waitFor(async () => { const t = await readSelection(); return /화면에서 지금 고른 것\(보내지 않음\)/.test(t) ? t : null; }, '고른 것을 AI 가 읽음');
+  // AI 가 읽는 글은 영어다(concept.ts 의 PICK_LABEL)
+  const picked = await waitFor(async () => { const t = await readSelection(); return /Picked on screen now \(not sent\)/.test(t) ? t : null; }, '고른 것을 AI 가 읽음');
   assert.match(picked, new RegExp(`vertical gap between \\[${titleId}\\] h1 "빛으로 그리는 풍경" and \\[${subId}\\] p "색과 거리의 기초"`));
   await typeInto('What to tell the AI about the picked place', '여기가 좁아');
   await clickButton('Send to AI');
@@ -506,13 +508,13 @@ await step('선택 설명의 상태: 사람이 페이지를 옮기고 제목을 
   assert.doesNotMatch(text, /Text now:/);
   assert.match(text, new RegExp(`page ${moved} \\(page 3\\)`));
   assert.doesNotMatch(text, /page \d+ then, page \d+ now/);
-  assert.match(text, /설명한 상태: 사람 화면과 같다\. 아직 공통 history 에 들지 않은 다른 참여자의 변경\([^)]*\)을 얹었고/);
-  assert.match(text, new RegExp(`변경\\([^)]*${humanRev}[^)]*\\)`));
+  assert.match(text, /Described state: same as the person's screen\. Changes by other participants not yet in the shared history \([^)]*\) were laid on top/);
+  assert.match(text, new RegExp(`shared history \\([^)]*${humanRev}[^)]*\\) were laid on top`));
   // AI 가 응답의 기준으로 고치면 사람의 변경이 합쳐지고, 그 뒤의 설명에는 얹은 변경이 없다
   await aiApply([{ op: 'text.set', input: { element: heading, text: '짧은 제목' } }]);
   await waitDrawn(await latest());
   const after = await readSelection(sel.id);
-  assert.doesNotMatch(after, /설명한 상태:/);
+  assert.doesNotMatch(after, /Described state:/);
   assert.match(after, /Text now: "짧은 제목"/);
   assert.match(after, new RegExp(`page ${moved} \\(page 3\\)`));
 });
