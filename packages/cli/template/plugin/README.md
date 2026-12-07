@@ -10,6 +10,21 @@ This plugin was made from the AIC plugin starter template. It has a list screen 
 - `docs/manual.md`: the detailed manual. The person opens it with [Manual] in the plugin window of the AIC screen, and the AI reads it with `read_plugin_manual`. The `manual` field of the manifest points to this file.
 - `LICENSE`: the full text of Apache-2.0. To use another license, change this file and the license field of the manifest together.
 
+## Supported features
+
+Agree on this list with the person before you change the code, and keep it up to date (section 1.2 of `aic plugin guide`). Mark each feature yes, no or later. If the content lives in an outside tool, write what the tool does for each one.
+
+- Records the AI reads and changes: yes
+- The AI shows a place (show): no
+- Focus from an output: yes
+- Sending a selection: no
+- Data between screens (exportData, importData): no
+- Outputs: no
+- Playback, one HTML file: no
+- Files of the work: no
+- Outside data (relay, external connection): no
+- Undo keys inside the screen: no
+
 ## Order of work
 
 1. Write the title, about and examples in `manifest.json` to fit what this plugin does.

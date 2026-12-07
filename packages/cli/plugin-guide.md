@@ -7,10 +7,11 @@ This guide is for a person who installed AIC with npm and for that person's codi
 When an AI reads this guide and works from it, the order is as follows.
 
 1. Ask the person what screen they need, and use section 1 to check whether the job fits a plugin.
-2. Make a starter template with `aic plugin new <id> [folder]` (section 7).
-3. Edit `manifest.json`, the logic file and the screen file to follow the contracts in sections 2 to 4.
-4. Check and install with `aic plugin pack` and `aic plugin install <folder>`, then restart the core and try the plugin (section 7).
-5. If the person wants, publish it to the registry site (sections 8 and 9).
+2. Before you write code, agree with the person which AIC features the plugin supports, and write the list in `README.md` (section 1.2).
+3. Make a starter template with `aic plugin new <id> [folder]` (section 7).
+4. Edit `manifest.json`, the logic file and the screen file to follow the contracts in sections 2 to 4.
+5. Check and install with `aic plugin pack` and `aic plugin install <folder>`, then restart the core and try the plugin (section 7).
+6. If the person wants, publish it to the registry site (sections 8 and 9).
 
 ## 1. What a plugin is
 
@@ -43,6 +44,27 @@ A plugin cannot do the following.
 - A plugin cannot load and use another plugin's code. `dependencies` only guarantees that the other plugin is installed too.
 
 One work can have several instances. One instance is one screen of one plugin, and the core sets its id, like `p1` or `p2`. If one work has two instances of the same plugin, their records are separate too.
+
+### 1.2 Decide what the plugin supports before you build it
+
+A plugin can take part in many AIC features, and each one is work in the logic, in the screen, and sometimes in an outside tool. A feature added late often does not fit what is already built. For example, if one record does not match one thing the person sees, the AI cannot point at that thing or receive it in a selection. So agree on the list first.
+
+1. Ask the person what the screen is for. Then go through the table below with them and mark each feature "yes", "no" or "later". For each one, say what you recommend and why, in one line.
+2. If the content lives in an outside tool (a game engine, a design tool, an editor), the person who makes the plugin and the tool's side must also agree, for each "yes", on what the outside tool does (the last column) and who builds that part.
+3. Write the list in `README.md` under "Supported features", with what the outside tool does if there is one. Build only what is on the list. When the person wants another feature later, add it to the list first.
+
+| Feature | What the person and the AI get | What the plugin builds | If the content lives in an outside tool |
+|---|---|---|---|
+| Records | The AI reads and changes the same content as the person | Record types, operations, `project` and `aiGuide` (section 3) | One record for each object the person can see in the tool, holding the tool's own id. The features below can point at an object in the tool only when this holds |
+| The AI shows a place | The AI calls `show_on_screen` with records and one line. The screen highlights them, unfolds and scrolls to them, and zooms if asked | `supports: ["show"]` in `ready`, and the `show` and `show-clear` messages (section 4.2) | The screen passes the records to the tool with `relayCall` (section 4.9), and the tool selects and frames those objects. The AI never calls the relay. The screen decides |
+| Focus from an output | The person clicks a part of an output text, and the screen marks its records | The `focus` message (section 4.2) and the keys of `prepareGeneration` | The same as showing a place, if the tool should select them too |
+| Sending a selection | The person picks things and sends them to the AI with words | `setPick`, `shareSelection` (section 4.4) and `describeSelection` (section 3.6) | The screen reads what the person picked in the tool with a relay read action and calls `setPick`. Sending still needs the person's click on the screen |
+| Data between screens | Data moves between this screen and other screens of the work | `exportData`, `importData` and their declarations (section 3.12) | Usually nothing, because the records already mirror the tool |
+| Outputs | Files made from the work | `prepareGeneration`, `renderOutput` (section 3.6) | Decide which side makes the real output, the plugin or the tool |
+| Playback, one HTML file | A sequence the person plays, or a page that opens by itself | The shared modules (sections 3.10 and 3.11) | Usually nothing |
+| Files of the work | Pictures, sounds and other files inside the work | File ids in records (section 3.9) | Decide whether files are copied into the work or stay in the tool |
+| Outside data | The screen reads or sends outside data | A relay (section 4.9) or an external connection (`connect`, section 2.1) | This is where the tool's side is built: the relay program, or the tool's own MCP server |
+| Undo keys | Ctrl+Z works inside the screen | Forward the keys to `undo` and `redo` (section 4.8) | The tool keeps its own undo. Say in the README which one the person should use for what |
 
 ## 2. Folder and files
 
@@ -1262,6 +1284,8 @@ The starter template is a "list" plugin that runs if you install it as it is. It
 
 ### 7.2 Change it
 
+Build what the "Supported features" list in `README.md` says (section 1.2). If you find while building that a feature on the list does not fit, tell the person and change the list before you change the plan.
+
 1. Write the `title`, `about` and `examples` in `manifest.json` to fit the screen the person wants.
 2. In the logic file, decide the record types and the shape of their content. Put everything needed to redraw the record in its content.
 3. Decide the operations. Names shaped like `type.verb` (`item.add`, `item.move`) are easy to read. Make what the person does on the screen and what the AI does use the same operations.
@@ -1404,6 +1428,11 @@ aic plugin publish yourname-checklist
 - Other people get it with `aic plugin install yourname.checklist` or `aic plugin install yourname.checklist@0.1.0`. Dependencies are fetched too.
 
 ## 9. Checklist before publishing
+
+**Supported features**
+
+- [ ] `README.md` has the "Supported features" list agreed with the person (section 1.2), and every feature marked "yes" works.
+- [ ] If the content lives in an outside tool, the README says, for each feature, what the tool must do and where to get the tool's part.
 
 **manifest**
 
