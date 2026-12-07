@@ -6,15 +6,25 @@ import type { AiActivityView, ParticipantId } from '@aic/protocol';
 /** doing 한 줄의 한도(코드 포인트). 넘으면 자른다. */
 export const DOING_MAX = 120;
 
+/** 작업과 참여자마다 기억하는, 선택을 맡은 대화의 수. 넘으면 오래된 것부터 버린다. */
+export const CLAIMS_KEPT = 50;
+
 interface Entry {
   /** 그 참여자의 키로 열린 알림 연결(events)의 수. */
   watching: number;
+  /** 연결의 수가 0 에서 1 이 된 때. 다른 작업을 지켜보는 연결이 여럿이면 가장 나중에 시작한 것을 보인다. */
+  watchStartedAt?: string;
   /** 마지막 연결이 닫힌 때. aic watch 는 깨울 제안을 찾으면 끝나므로, 제안 뒤에 닫혔으면 AI 를 깨운 것이다. */
   watchEndedAt?: string;
   lastCall?: { tool: string; at: string };
   doing?: { text: string; at: string };
   /** read_selection 으로 마지막에 읽은 선택 id. aic watch 가 같은 선택으로 다시 깨우지 않게 한다(rawdev 2026-11-18). */
   seenSelection?: string;
+  /**
+   * 보낸 선택마다 그것을 먼저 읽어 맡은 대화(MCP 세션 번호, 세션이 없는 연결은 null). 같은 AI 키의 다른 대화가 같은 선택으로 함께 일하지
+   * 않게 한다(rawdev 2026-12-07 "먼저 읽은 대화가 맡습니다").
+   */
+  claims?: Map<string, string | null>;
 }
 
 /** AI 가 적은 doing 을 한 줄로 모으고 한도에서 자른다. 빈 글은 적지 않은 것으로 본다. */
@@ -28,6 +38,15 @@ export class Activity {
   private readonly docs = new Map<string, Map<ParticipantId, Entry>>();
   /** 이 코어가 켜진 때. 읽은 선택은 메모리에만 두므로, 코어를 다시 켜기 전의 선택으로는 깨우지 않는다. */
   readonly startedAt: string;
+
+  /**
+   * 그 참여자가 지켜보는지가 바뀌면(연결의 수가 0 에서 1 이 되거나 1 에서 0 이 됨) changed 와 함께 부른다. 서버가 그 작업 밖의 열린 화면에도
+   * 알려, 다른 작업의 눈 아이콘이 "다른 작업을 지켜보는 중" 을 고친다(rawdev 2026-12-07).
+   */
+  onWatch: (documentId: string, participant: ParticipantId) => void = () => {};
+
+  /** 그 MCP 세션이 아직 열려 있는가. 서버가 준다. 닫힌 대화가 맡은 선택은 다음에 읽는 대화가 맡는다. */
+  connectionOpen: (session: string) => boolean = () => true;
 
   /** 바뀌면 부른다. 서버가 event: activity 알림으로 보낸다. */
   constructor(
@@ -45,6 +64,25 @@ export class Activity {
   /** 그 참여자가 마지막으로 읽은 선택 id. */
   seenSelection(documentId: string, participant: ParticipantId): string | null {
     return this.docs.get(documentId)?.get(participant)?.seenSelection ?? null;
+  }
+
+  /**
+   * 그 대화(session)가 선택을 맡는다. 같은 참여자의 다른 대화가 먼저 맡았고 그 대화의 연결이 아직 열려 있으면 맡지 못하고 false 다. 맡았거나 이미
+   * 이 대화의 것이면 true 다. 참여자마다 따로 두므로 다른 AI 참여자(다른 키)가 맡은 것과는 상관없다. 화면에 보이는 활동이 아니므로 알리지 않는다.
+   */
+  claimSelection(documentId: string, participant: ParticipantId, selection: string, session: string | null): boolean {
+    const e = this.entry(documentId, participant);
+    const claims = (e.claims ??= new Map());
+    if (claims.has(selection)) {
+      const owner = claims.get(selection) ?? null;
+      if (owner === session) return true;
+      // 세션이 없는 연결(시험의 메모리 연결)은 닫혔는지 알 수 없어 그대로 맡은 것으로 본다
+      if (owner === null || this.connectionOpen(owner)) return false;
+      claims.delete(selection);
+    }
+    claims.set(selection, session);
+    if (claims.size > CLAIMS_KEPT) claims.delete(claims.keys().next().value!);
+    return true;
   }
 
   private entry(documentId: string, participant: ParticipantId): Entry {
@@ -65,7 +103,11 @@ export class Activity {
   open(documentId: string, participant: ParticipantId): void {
     const e = this.entry(documentId, participant);
     e.watching += 1;
-    if (e.watching === 1) this.changed(documentId, participant);
+    if (e.watching === 1) {
+      e.watchStartedAt = this.now();
+      this.changed(documentId, participant);
+      this.onWatch(documentId, participant);
+    }
   }
 
   /** 알림 연결이 닫혔다. */
@@ -76,7 +118,23 @@ export class Activity {
     if (e.watching === 0) {
       e.watchEndedAt = this.now();
       this.changed(documentId, participant);
+      this.onWatch(documentId, participant);
     }
+  }
+
+  /**
+   * 그 참여자가 이 작업 밖에서 지켜보는 작업 하나(rawdev 2026-12-07). 여럿이면 가장 나중에 지켜보기 시작한 것이고, 없으면 null 이다. 화면의 눈
+   * 아이콘이 "watch 가 다른 작업을 지켜보는 중" 과 "watch 가 꺼짐" 을 가른다.
+   */
+  watchingElsewhere(documentId: string, participant: ParticipantId): string | null {
+    let found: { document: string; at: string } | null = null;
+    for (const [doc, entries] of this.docs) {
+      const e = doc === documentId ? undefined : entries.get(participant);
+      if (!e || e.watching === 0) continue;
+      const at = e.watchStartedAt ?? '';
+      if (!found || at > found.at) found = { document: doc, at };
+    }
+    return found?.document ?? null;
   }
 
   /** MCP 도구를 불렀다. doing 이 있으면 그 글도 바꾼다. 없으면 앞의 doing 을 그대로 둔다. */

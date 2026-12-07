@@ -43,6 +43,9 @@
   #watchState[data-watch="on"] { color: var(--accent); }
   #watchState[data-watch="off"] { color: var(--warn); border-color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
   #watchState[data-watch="off"] svg { width: 18px; height: 18px; stroke-width: 2; }
+  /* 이 AI 의 aic watch 가 다른 작업을 지켜보는 중(rawdev 2026-12-07). 눈은 뜬 아이콘 그대로이고, 이 작업에서는 바로 닿지 않으므로 경고색과 점선
+     테두리로 켜짐과 꺼짐 사이로 보인다 */
+  #watchState[data-watch="other"] { color: var(--warn); border-color: var(--warn); border-style: dashed; }
   /* 외부 연결의 표시(external-links.md 11절 6번, rawdev 2026-12-05). 연결마다 이름과 등 하나다. 주고받는 동안과 끝난 뒤 잠시는 녹색, 그 밖에는
      검은색이다. 어두운 화면에서도 검은 등이 보이도록 등에 밝은 테두리를 둔다. 색만으로 알리지 않도록 상태는 aria-label 에도 있고, 자세한 것은 title 에
      있다. 계속 움직이는 효과는 두지 않는다 */
@@ -119,6 +122,9 @@
   #tipLine .tip-text { flex: 1; min-width: 0; line-height: 1.4; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
   #tipLine .tip-from { flex: none; font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 8px; padding: 0 6px; }
   #tipLine .btn { flex: none; }
+  /* 이 사람이 커서를 쥐고 있다는 한 줄(rawdev 2026-12-07). 팁 줄 바로 아래이고 팁이 없으면 같은 곳이다. 닫기 버튼은 없고 커서를 돌려주거나
+     넘기거나 빼앗기면 사라진다. 강조색 왼쪽 선과 옅은 강조색 바탕으로 팁과 구분한다 */
+  #cursorNote { box-sizing: border-box; padding: 5px 8px 5px 13px; border-left: 3px solid var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--panel)); color: var(--text); border-bottom: 1px solid var(--line); font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
   #main { flex: 1; min-height: 0; display: flex; position: relative; }
   #view { flex: 1; min-width: 0; border: 0; display: block; background: var(--bg); }
   /* 사람의 조작을 저장하고 화면을 다시 그리는 동안의 기다림 창. 짧으면 띄우지 않는다 */
@@ -611,6 +617,7 @@
   <button type="button" class="btn" data-tip="next" title="다음 팁">다음</button>
   <button type="button" class="btn" data-tip="close" title="팁 닫기">닫기</button>
 </div>
+<div id="cursorNote" role="status" aria-live="polite" hidden></div>
 <section id="guidePanel" aria-labelledby="guideTitle" hidden>
   <div class="guide-head"><h2 id="guideTitle">AI 연결</h2><button type="button" class="btn" id="guideClose">닫기</button></div>
   <div id="guideBody"></div>

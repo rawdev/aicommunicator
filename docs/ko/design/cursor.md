@@ -184,6 +184,12 @@
 3. 그래서 대화창을 닫으면 그 대화가 쥔 커서가 바로 빈 상태가 된다. 예전에는 bridge 가 입력이 끝난 것을 알지 못해 정리 없이 끝났고, 다른 대화가 5분이나 사람의 [가져오기] 를 기다렸다.
 4. Windows 의 강제 종료처럼 bridge 가 알 수 없게 끝나면 세션이 닫히지 않으므로 5분과 [강제로 가져오기] 가 남는다.
 
+### 12.7 보낸 선택도 대화마다 맡는다(2026-12-07)
+
+1. 사람이 보낸 선택은 같은 AI 키의 대화 가운데 `read_selection` 으로 먼저 읽은 대화가 맡는다. 다른 대화는 "이미 다른 대화가 맡았다" 는 한 줄만 받는다. 대화를 가리는 단위는 12.2절과 같은 MCP 세션이다. rawdev 의 말은 "“고치는 방법(제안) : 먼저 읽은 대화가 맡습니다.” 으로 수정" 이다.
+2. 맡은 대화의 세션이 코어에서 닫히면(12.5절 1번, 12.6절) 다음에 읽는 대화가 맡는다. 커서처럼 5분으로 풀리지는 않는다. 선택은 커서와 달리 쓰기를 막지 않으므로 다른 대화를 기다리게 하지 않기 때문이다.
+3. 자세한 동작과 한계는 [ai-tools.md](ai-tools.md) 5.6절에 있다.
+
 ## 13. 원격 참여자(2026-12-06)
 
 1. **누가 더하나.** 이 컴퓨터의 사람이 전체 설정의 "참여자" 칸에서 사람이나 AI 를 더한다. 작업자가 스스로 붙는 방법은 없다. AIC 를 다시 켜지 않는다.
@@ -236,6 +242,7 @@
 8. **알림.** 화면은 알림 `cursor` 와 `presence` 를 받으면 `/instances` 를 다시 읽는다.
 9. **참여자 칸.** 전체 설정에 "참여자" 칸이 있다. 줄마다 이름, id, 종류(기본 참여자는 "이 컴퓨터", 뺀 참여자는 "뺌")와 원격 참여자의 [새 키] [빼기] 가 있고, 아래에 [+ 사람] [+ AI] 가 있다. 더하거나 새 키를 내면 키가 한 번 보인다(읽기만 하는 칸, 누르면 모두 선택). [새 키] 와 [빼기] 는 확인 창을 먼저 띄운다.
 10. **영어 화면.** 화면의 글은 한국어 원문을 열쇠로 두고 영어 글은 `lang-en.js` 에 있다. [고치기] 는 "Edit", [완료] 는 "Done", [강제로 가져오기] 는 "Force take back", "<이름> 님이 커서를 요청합니다" 는 "<name> requests write access", [허락] 은 "Allow", [지금은 안 됨] 은 "Not now", "<이름> 님의 허락을 기다립니다" 는 "Waiting for <name>", [요청 취소] 는 "Cancel", 자기 자신은 "You" 다. 앞에서 [가져오기] 는 파일의 [가져오기] 와 다른 영어로 옮기려고 문맥 `cursor` 를 붙여 찾았지만, [강제로 가져오기] 는 두 뜻이 아니므로 문맥 없이 찾는다.
+11. **커서를 쥐고 있다는 줄(2026-12-07).** 이 사람이 연 작업의 커서를 쥐고 있는 동안 팁 줄 바로 아래에 "지금 이 작업의 커서를 쥐고 있습니다. 쥐고 있는 동안 AI 는 고칠 수 없고, 커서는 저절로 AI 에게 넘어가지 않습니다. 다 고쳤으면 [완료] 를 누르세요." 를 한 줄로 보인다. 팁 줄이 닫혀 있어도 같은 곳에 나온다. [완료] 는 1번 버튼의 실제 이름을 넣고, 영어 화면에서는 "You hold the cursor of this work. While you hold it, the AI cannot edit, and the cursor does not pass to the AI by itself. Press [Done] when you finish." 다. 닫기 버튼은 없고, [완료] 로 돌려주거나 [허락] 으로 넘기거나 참여자를 빼서(13절 6번) 이 사람이 쥐지 않게 되면 사라진다. 5번의 요청 띠가 함께 나와도 둘 다 둔다. 사람의 커서는 시간으로 돌려주지 않는데(6절 2번) 1번의 [완료] 만으로는 쥐고 있는 줄 알아채기 어려워서, rawdev 가 08:50 부터 09:20 까지 모르고 쥐고 있다가 Codex 의 쓰기로 요청 띠가 떴다. rawdev 의 말은 "현재 팁보여주는 화면 바로 밑에 현재 편집권를 쥐고 있고 자동으로 ai에게 넘어가지 않는다고 말해주는게 좋을 것 같아" 다. 자세한 모양은 [host-screen.md](host-screen.md) 5절 6번에 있다.
 
 ## 15. AI 의 안내문
 
@@ -270,6 +277,7 @@ GUIDE 의 "Cursor" 단락이 AI 에게 알리는 것은 다섯이다.
 - `packages/core/src/auth/participants.ts`: 원격 참여자(`Participants`), 이름 검사(`participantName`), 참여자 API 를 받는 조건(`participantsRefusal`), 이 컴퓨터의 참여자인가(`onThisComputer`), `local_only` 의 글(`LOCAL_ONLY_TEXT`), 원격에게 가는 거절에서 폴더 경로 빼기(`withoutFolderPath`).
 - `packages/core/src/engine/engine.ts`: 쓰기 검사(`requireCursor`, `cursorGate`), 화면의 커서 버튼(`cursorAction`), [강제로 가져오기](`takeCursorBack`, `cursorLog`), 붙어 있는 참여자(`presenceRows`), 원격 참여자의 갈래(`joinWork`), 켜고 끄는 값(`cursorOn`).
 - `packages/core/src/start.ts`: `AIC_CURSOR` 를 읽어 켜고, `cursorLog` 를 코어의 기록으로 보낸다.
+- `packages/core/src/activity/activity.ts`: 보낸 선택을 맡은 대화(`claimSelection`, `CLAIMS_KEPT`).
 - `packages/core/src/mcp/mcp.ts`: 대화 정보(`connection`), `done` 처리(`releaseCursor`), 요청 싣기(`cursorRequests`), 요청마다 `touch`, 원격 AI 의 거절과 빼기(`local`, `localOnlyError`, `remoteReply`).
 - `packages/core/src/reads/reads.ts`: `read_concept` 와 `read_changes` 의 다시 읽기(`reread`), `/instances` 와 `describe_document` 의 `cursor` 와 `presence` 칸.
 - `packages/core/src/switch/switch.ts`, `packages/core/src/undo/undo.ts`, `packages/core/src/link/links.ts`: 옮기기, 사람의 되돌리기, 외부 연결 갱신과 관찰의 커서 검사(`Links.requireEditing`).
@@ -277,8 +285,8 @@ GUIDE 의 "Cursor" 단락이 AI 에게 알리는 것은 다섯이다.
 - `packages/core/src/store/routing.ts`: 열린 모든 저장소의 참여자(`allParticipants`), 키 거두기(`revokeKeysOf`), 키가 있는 참여자(`keyedParticipants`).
 - `packages/cli/src/bridge.ts`: 끝날 때 세션 닫기(`endSession`, `END_SESSION_TIMEOUT_MS`).
 - `packages/protocol/src/index.ts`: `CursorView`, `CursorRequestView`, `PresenceView`.
-- `packages/host-ui/src/host.js`: 위쪽 줄의 버튼과 표시(`renderCursorTop`), 띠(`renderBand`, `personBandParts`), 기다림 상자(`renderWaitBox`), [강제로 가져오기](`takeCursor`), 커서 버튼(`sendCursorAction`), 참여자 칸(`participantsView`), 주 화면 다시 올리기, 원격 화면에서 숨기기(`localScreen`, `applyLocalScreen`).
-- 시험: `tests/conformance/cursor.test.ts`, `tests/conformance/cursor-people.test.ts`, `tests/e2e/cursor.test.ts`, `tests/e2e/participants.test.ts`, `tests/e2e/local-only.test.ts`(이 컴퓨터에서만 하는 일), `tests/e2e/host-lang.test.ts`(화면의 글), `packages/cli/src/bridge.test.ts`.
+- `packages/host-ui/src/host.js`: 위쪽 줄의 버튼과 표시(`renderCursorTop`), 커서를 쥐고 있다는 줄(`renderCursorNote`), 띠(`renderBand`, `personBandParts`), 기다림 상자(`renderWaitBox`), [강제로 가져오기](`takeCursor`), 커서 버튼(`sendCursorAction`), 참여자 칸(`participantsView`), 주 화면 다시 올리기, 원격 화면에서 숨기기(`localScreen`, `applyLocalScreen`).
+- 시험: `tests/conformance/cursor.test.ts`, `tests/conformance/cursor-people.test.ts`, `tests/e2e/cursor.test.ts`, `tests/e2e/participants.test.ts`, `tests/e2e/local-only.test.ts`(이 컴퓨터에서만 하는 일), `tests/e2e/host-lang.test.ts`(화면의 글), `tests/e2e/selection-claim.test.ts`(보낸 선택을 맡는 대화), `packages/cli/src/bridge.test.ts`, `tests/browser/tips.check.mjs`(커서를 쥐고 있다는 줄).
 
 ## 결정 기록
 

@@ -35,6 +35,8 @@ test('대화창을 깨우는 방법: Claude Code 는 백그라운드 명령, Cod
   const code = wakeFor({ client: 'claude-code', watchCommand: WATCH });
   assert.deepEqual([code.how, code.ready, code.command], ['background_command', false, WATCH]);
   assert.match(code.note, /Start the command above in the background now/);
+  // aic watch 는 작업 하나를 지켜본다(rawdev 2026-12-07). --document 없이 켜면 사람이 화면에서 마지막으로 연 작업이다
+  assert.match(code.note, /It watches one work; start one for each work you work in, adding --document <work id>\. Without --document it watches the work the person opened last on the screen \(or the only work\)\.$/);
   assert.equal(wakeFor({ client: 'claude-code', watchCommand: null }).how, 'none', 'aic 로 켜지 않은 코어는 명령이 없다');
 
   // Codex: 대화 번호가 없으면 넣어 다시 부르라고 하고, 모양이 틀리면 알린다
@@ -171,6 +173,121 @@ test('start_work: 사람의 화면이 열려 있지 않을 때만 열고, aic wa
     await ai.close();
   } finally {
     await plain.close();
+  }
+});
+
+test('start_work 의 open_on_screen: 사람이 화면에서 연 작업을 마지막으로 연 것부터 싣고 먼저 읽으라고 한다. 연 작업이 없으면 싣지 않는다(rawdev 2026-12-07)', async () => {
+  // Codex 에서 "aic 시작" 을 했는데 AI 가 아무 작업도 읽지 않아 그 대화의 watch 가 사람이 보던 작업을 지켜보지 않았다
+  const c = await core();
+  const screens: AbortController[] = [];
+  /** 사람의 화면이 그 작업을 연 것처럼 사람 키로 작업의 알림 연결을 연다. */
+  const openScreen = async (doc: string) => {
+    const ctl = new AbortController();
+    const res = await fetch(`${c.server.url}/api/documents/${doc}/events`, { headers: { authorization: `Bearer ${c.humanKey}` }, signal: ctl.signal });
+    const reader = res.body!.getReader();
+    await reader.read();
+    void (async () => {
+      for (;;) if ((await reader.read()).done) return;
+    })().catch(() => undefined);
+    screens.push(ctl);
+    return ctl;
+  };
+  type Open = { works: Array<{ id: string; title: string }>; note: string };
+  try {
+    const a = (await c.post('/api/documents', { title: '첫 작업', plugin: story.manifest.id })).documentId as string;
+    const b = (await c.post('/api/documents', { title: '둘째 작업', plugin: story.manifest.id })).documentId as string;
+    const ai = await c.connect(c.aiKey);
+    const tool = (await ai.listTools()).tools.find((t) => t.name === 'start_work');
+    assert.match(tool?.description ?? '', /open_on_screen lists them \(id and title, most recently opened first\)/);
+
+    // 연 작업이 없으면 칸이 없다
+    assert.equal('open_on_screen' in (await startWork(ai, { client: 'claude-code' })), false);
+
+    // 하나
+    await openScreen(b);
+    const one = ((await startWork(ai, { client: 'claude-code' })) as unknown as { open_on_screen: Open }).open_on_screen;
+    assert.deepEqual(one.works, [{ id: b, title: '둘째 작업' }]);
+    assert.equal(one.note, `The person has work ${b} "둘째 작업" open on the screen now. Unless the person asks for another work, continue in this work, and read it first as in Work order (describe_document when you first open it in this conversation, then read_changes and read_concept).`);
+
+    // 둘이면 마지막으로 연 것이 앞이다. Codex 면 그 대화의 watch 가 따라간다는 까닭을 붙인다
+    await openScreen(a);
+    const two = ((await startWork(ai, { client: 'codex' })) as unknown as { open_on_screen: Open }).open_on_screen;
+    assert.deepEqual(two.works.map((w) => w.id), [a, b]);
+    assert.match(two.note, /^The person has 2 works open on the screen now, most recently opened first\. Unless the person asks for another work, continue in the first one, and read it first/);
+    assert.match(two.note, /, so that the watcher of this conversation follows it\.$/);
+    assert.doesNotMatch(two.note, /[—·]/);
+
+    // 닫으면 빠진다
+    screens[1].abort();
+    await new Promise((r) => setTimeout(r, 100));
+    assert.deepEqual(((await startWork(ai, { client: 'claude-code' })) as unknown as { open_on_screen: Open }).open_on_screen.works.map((w) => w.id), [b]);
+    await ai.close();
+  } finally {
+    for (const s of screens) s.abort();
+    await c.close();
+  }
+});
+
+test('/api/watch-focus: 대화의 AI 가 작업 도구를 부르기 전에는 사람이 화면에서 마지막으로 연 작업(from: screen)이고, 부른 뒤에는 그 작업(from: ai)이 먼저다(rawdev 2026-12-07)', async () => {
+  const c = await core();
+  const screens: AbortController[] = [];
+  const openScreen = async (doc: string) => {
+    const ctl = new AbortController();
+    const res = await fetch(`${c.server.url}/api/documents/${doc}/events`, { headers: { authorization: `Bearer ${c.humanKey}` }, signal: ctl.signal });
+    const reader = res.body!.getReader();
+    await reader.read();
+    void (async () => {
+      for (;;) if ((await reader.read()).done) return;
+    })().catch(() => undefined);
+    screens.push(ctl);
+  };
+  // aic watch 처럼 AI 키로 작업의 알림 연결과 작업에 매이지 않는 연결을 열어 focus 알림을 모은다
+  const collect = async (p: string) => {
+    const ctl = new AbortController();
+    const res = await fetch(`${c.server.url}${p}`, { headers: { authorization: `Bearer ${c.aiKey}` }, signal: ctl.signal });
+    const reader = res.body!.getReader();
+    const state = { text: '' };
+    void (async () => {
+      const dec = new TextDecoder();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return;
+        state.text += dec.decode(value);
+      }
+    })().catch(() => undefined);
+    screens.push(ctl);
+    return state;
+  };
+  const focusOf = async (thread?: string) => c.json(`/api/watch-focus${thread ? `?thread=${thread}` : ''}`, c.aiKey);
+  try {
+    const a = (await c.post('/api/documents', { title: '첫 작업', plugin: story.manifest.id })).documentId as string;
+    const b = (await c.post('/api/documents', { title: '둘째 작업', plugin: story.manifest.id })).documentId as string;
+    assert.deepEqual(await focusOf(THREAD), { ok: true, document: null, from: null });
+    const onDoc = await collect(`/api/documents/${a}/events`);
+    const global = await collect('/api/events');
+    await openScreen(b);
+    // 사람의 화면이 바뀐 것은 data 가 screen 인 focus 알림으로 작업의 알림 연결과 작업에 매이지 않는 연결 둘 다에 간다
+    for (let i = 0; i < 50 && !(onDoc.text.includes('event: focus\ndata: screen') && global.text.includes('event: focus\ndata: screen')); i++) await new Promise((r) => setTimeout(r, 20));
+    assert.ok(onDoc.text.includes('event: focus\ndata: screen\n\n'), onDoc.text);
+    assert.ok(global.text.includes('event: focus\ndata: screen\n\n'), global.text);
+    assert.deepEqual(await focusOf(THREAD), { ok: true, document: b, from: 'screen' });
+    assert.deepEqual(await focusOf(), { ok: true, document: b, from: 'screen' }, '대화 번호 없이(--document 없이 켠 aic watch) 읽어도 같다');
+
+    // AI 키의 알림 연결(aic watch)은 사람의 화면이 아니다
+    assert.deepEqual(await focusOf(), { ok: true, document: b, from: 'screen' });
+
+    // 그 대화의 AI 가 a 의 도구를 부르면 a 가 먼저다. 그 뒤 사람이 b 를 다시 열어도 바뀌지 않는다
+    const ai = await c.connect(c.aiKey);
+    await startWork(ai, { client: 'codex', codex_thread: THREAD });
+    await ai.callTool({ name: 'read_concept', arguments: { document: a } });
+    assert.deepEqual(await focusOf(THREAD), { ok: true, document: a, from: 'ai' });
+    await openScreen(b);
+    assert.deepEqual(await focusOf(THREAD), { ok: true, document: a, from: 'ai' });
+    assert.deepEqual(await focusOf(), { ok: true, document: b, from: 'screen' });
+    await ai.close();
+  } finally {
+    for (const s of screens) s.abort();
+    await c.close();
   }
 });
 

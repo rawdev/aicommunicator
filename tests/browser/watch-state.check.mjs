@@ -287,6 +287,34 @@ try {
     await waitFor(async () => (await state()) === 'busy', '잠시 꺼짐', 15000);
   });
 
+  // 이 AI 의 aic watch 가 돌고 있지만 다른 작업을 지켜보는 때(rawdev 2026-12-07). Codex 에서 "aic 시작" 뒤 watch 가 사람이 보던 작업을 지켜보지 않았는데
+  // 눈 아이콘은 꺼짐이라 watch 가 돌고 있는지조차 알 수 없었다
+  let otherWatcher = null;
+  const eyeOpen = () => hostEval(`!document.querySelector('#watchState svg').innerHTML.includes('l11-11')`);
+  await step('이 AI 의 aic watch 가 다른 작업을 지켜보면 그 작업의 이름과 함께 "다른 작업을 지켜보는 중" 이다. 눈은 뜨고 경고색 점선 테두리다', async () => {
+    const other = await api('/api/documents', { title: '다른 작업', plugin: 'aic.story' });
+    assert.ok(other.documentId, JSON.stringify(other));
+    otherWatcher = spawn(process.execPath, ['--import', 'tsx', 'packages/cli/src/aic.ts', 'watch', '--document', other.documentId, '--port', String(PORT), '--data', data], { cwd: root, stdio: 'ignore', env: { ...process.env, AIC_KEY: '', AIC_URL: '' } });
+    await waitFor(async () => (await state()) === 'other', '다른 작업을 지켜보는 중', 20000);
+    assert.equal(await label(), 'aic watch 가 다른 작업(다른 작업)을 지켜보는 중입니다. 이 작업에서 보낸 것은 AI 가 바로 알지 못합니다. AI 에게 이 작업에서 일해 달라고 하세요');
+    assert.equal(await eyeOpen(), true, '눈은 뜬 아이콘이다');
+    assert.equal(await iconColor(), await colorOf('--warn'));
+    const look = await hostEval(`(() => { const s = getComputedStyle(document.getElementById('watchState')); return { border: s.borderTopColor, style: s.borderTopStyle, box: document.getElementById('watchState').getBoundingClientRect().width }; })()`);
+    assert.deepEqual(look, { border: await colorOf('--warn'), style: 'dashed', box: 28 });
+    await shot('08-다른-작업');
+    // 이 작업도 지켜보면 켜짐이 먼저다
+    startWatch();
+    await waitFor(async () => (await state()) === 'on', '켜짐이 먼저', 20000);
+    watcher.kill();
+    await waitFor(async () => (await state()) !== 'on', '이 작업의 watch 가 끝남', 15000);
+  });
+
+  await step('다른 작업의 aic watch 도 끝나면 "다른 작업" 이 아니다(어느 작업에서도 돌지 않음)', async () => {
+    otherWatcher.kill();
+    await waitFor(async () => ['busy', 'off'].includes(await state()), '다른 작업의 watch 가 끝남', 15000);
+    assert.equal(await eyeOpen(), false);
+  });
+
   await step('좁은 창에서도 표시가 보이고 화면이 옆으로 넘치지 않는다', async () => {
     await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: true });
     await sleep(300);

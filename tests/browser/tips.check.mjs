@@ -2,7 +2,8 @@
 //   node tests/browser/tips.check.mjs
 // 빈 데이터 폴더로 aic start(소스)를 켜고, 화면을 열자마자 대표 팁이 보이는지, [다음] 과 [닫기], 12초마다 바뀌고 포커스가 있으면 멈추는지,
 // AI 가 커서를 쥐면(사람이 기다리면) 닫은 줄이 다시 열리고 띠에 쥔 AI 대화의 이름이 나오는지, AI 가 tip 칸에 적은 팁이 "AI" 표시로 앞에 나오는지, 커서가 돌아오면 그
-// 기다림 때문에 연 줄이 닫히는지, 좁은 창에서 넘치지 않는지 본다. Edge 나 Chrome 이 필요하다. 다른 곳에 있으면 AIC_BROWSER 에 경로를
+// 기다림 때문에 연 줄이 닫히는지, 좁은 창에서 넘치지 않는지 본다. 사람이 커서를 쥐면 팁 줄 바로 아래에 쥐고 있다는 줄이 보이고 요청 띠와 함께
+// 남으며 [완료] 로만 사라지는지도 본다(rawdev 2026-12-07). Edge 나 Chrome 이 필요하다. 다른 곳에 있으면 AIC_BROWSER 에 경로를
 // 적는다. 포트는 AIC_PORT(기본 4451)와 그다음 번호(브라우저 조종)를 쓴다. 화면 사진은 AIC_SHOTS 폴더에 남긴다.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -298,6 +299,58 @@ try {
     // AI 의 팁(최근 것 먼저)이 앞이다
     assert.equal(await tipFrom(), 'AI');
     assert.equal(await tipText(), '짧은 팁');
+  });
+
+  // 사람이 쥔 커서의 한 줄(rawdev 2026-12-07 "현재 팁보여주는 화면 바로 밑에 현재 편집권를 쥐고 있고 자동으로 ai에게 넘어가지 않는다고 말해주는게
+  // 좋을 것 같아"). 옮기기를 고르면 커서를 쥐고 사람의 커서는 시간이 지나도 돌아가지 않아, 위쪽 줄의 [완료] 만 보고는 쥔 줄 몰랐다
+  const CURSOR_NOTE = '지금 이 작업의 커서를 쥐고 있습니다. 쥐고 있는 동안 AI 는 고칠 수 없고, 커서는 저절로 AI 에게 넘어가지 않습니다. 다 고쳤으면 [완료] 를 누르세요.';
+  const noteText = () => hostEval(`document.getElementById('cursorNote').textContent`);
+  await step('사람이 [고치기] 로 커서를 쥐면 팁 줄 바로 아래에 커서를 쥐고 있다는 줄이 보이고, 닫기 버튼은 없다', async () => {
+    assert.equal(await visible('#cursorNote'), false, '쥐기 전에는 없다');
+    await hostClick('#cursorBtn');
+    await waitFor(() => visible('#cursorNote'), '커서를 쥔 줄', 10000);
+    assert.equal(await noteText(), CURSOR_NOTE);
+    assert.equal(await hostEval(`document.getElementById('cursorBtn').textContent`), '완료', '글 속의 버튼 이름과 위쪽 줄의 버튼 이름이 같다');
+    assert.equal(await hostEval(`document.getElementById('tipLine').nextElementSibling.id`), 'cursorNote');
+    const gap = await hostEval(`document.getElementById('cursorNote').getBoundingClientRect().top - document.getElementById('tipLine').getBoundingClientRect().bottom`);
+    assert.ok(Math.abs(gap) <= 0.5, `팁 줄 바로 아래가 아니다(${gap}px)`);
+    const below = await hostEval(`document.getElementById('main').getBoundingClientRect().top - document.getElementById('cursorNote').getBoundingClientRect().bottom`);
+    assert.ok(below >= -0.5, `플러그인 화면과 겹친다(${below}px)`);
+    assert.equal(await hostEval(`document.querySelectorAll('#cursorNote button, #cursorNote a').length`), 0, '닫기 버튼이 없다');
+    await shot('05-커서를-쥠');
+    await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: true });
+    await sleep(300);
+    // 줄 자신이 넘치지 않고 글이 감싸지는지 본다. 위쪽 줄의 넘침(757cf54 의 로고 뒤로 좁은 창에서 넘친다)과는 따로 본다
+    const fit = await hostEval(`(() => { const el = document.getElementById('cursorNote'); const r = el.getBoundingClientRect(); return { inside: r.right <= document.documentElement.clientWidth + 0.5, cut: el.scrollWidth > el.clientWidth, lines: Math.round((r.height - 11) / parseFloat(getComputedStyle(el).lineHeight)) }; })()`);
+    assert.equal(fit.inside, true, '줄이 창 밖으로 나간다');
+    assert.equal(fit.cut, false, '줄의 글이 잘린다');
+    assert.ok(fit.lines >= 2, `좁은 창에서 글을 감싼다(${fit.lines})`);
+    await shot('06-커서를-쥠-좁은-창');
+    await send('Emulation.setDeviceMetricsOverride', WIDE);
+  });
+
+  await step('쥐고 있는 동안 AI 가 고치려 하면 요청 띠가 함께 보이고 줄은 그대로다. [지금은 안 됨] 뒤에도 남는다', async () => {
+    const r = await mcp('apply_operation', { document: doc, request_id: 'tip-ai-2', base_revision: base, steps: [{ op: 'node.add', input: { name: '영희' } }] });
+    assert.notEqual(r.ok, true, JSON.stringify(r));
+    await waitFor(() => visible('#band [data-cursor="allow"]'), '요청 띠', 10000);
+    assert.equal(await visible('#cursorNote'), true);
+    assert.equal(await noteText(), CURSOR_NOTE);
+    await shot('07-요청-띠와-함께');
+    await hostClick('#band [data-cursor="decline"]');
+    await waitFor(async () => !(await visible('#band [data-cursor="allow"]')), '요청 띠가 닫힘', 10000);
+    assert.equal(await visible('#cursorNote'), true, '아직 쥐고 있다');
+  });
+
+  await step('팁 줄을 닫아도 같은 곳에 남고, [완료] 를 누르면 사라진다', async () => {
+    await hostClick('#tipLine [data-tip="close"]');
+    await waitFor(async () => !(await visible('#tipLine')), '팁 줄이 닫힘');
+    assert.equal(await visible('#cursorNote'), true);
+    const below = await hostEval(`document.getElementById('main').getBoundingClientRect().top - document.getElementById('cursorNote').getBoundingClientRect().bottom`);
+    assert.ok(Math.abs(below) <= 0.5, `플러그인 화면 바로 위가 아니다(${below}px)`);
+    await shot('08-팁-없이');
+    await hostClick('#cursorBtn');
+    await waitFor(async () => !(await visible('#cursorNote')), '커서를 돌려주면 사라짐', 10000);
+    assert.equal(await hostEval(`document.getElementById('cursorBtn').textContent`), '고치기');
   });
 
   await step('화면에 스크립트 오류가 없다', async () => {

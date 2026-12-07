@@ -255,13 +255,33 @@ async function watch(o: WatchOptions, observe?: { pending?: string }): Promise<W
     }
   };
 
-  /** 작업을 고른다. 고르지 못하면 code 2 의 결과다. */
+  /**
+   * 사람이 화면에서 마지막으로 연 작업(rawdev 2026-12-07). 코어의 /api/watch-focus 가 대화 번호 없이 주는 것이다. 열린 작업이 없거나 그 칸이 없는
+   * 옛 코어면 null 이다.
+   */
+  const screenWork = async (): Promise<string | null> => {
+    const res = await fetch(`${base}/api/watch-focus`, { headers, signal });
+    if (res.status === 401) throw new KeyRefused();
+    if (!res.ok) return null;
+    const r = (await res.json()) as { document?: unknown; from?: unknown };
+    return r.from === 'screen' && typeof r.document === 'string' ? r.document : null;
+  };
+
+  /**
+   * 작업을 고른다. 작업이 하나면 그것이고, 여럿이면 사람이 화면에서 마지막으로 연 작업이다(rawdev 2026-12-07). 고르지 못하면 code 2 의 결과다.
+   * Codex 쪽(observe)은 화면을 보지 않는다. 그 대화의 AI 가 일하는 작업이 화면보다 먼저이고, 그것은 대화 번호를 아는 followFocus 가 정한다.
+   */
   const pickDocument = async (): Promise<string | WatchResult> => {
     const docs = (await getJson('/api/documents')) as { id: string; title: string }[];
     if (docs.length === 1) return docs[0].id;
     if (docs.length === 0) return { code: 2, line: 'There is no work. Create a work, then run this again.' };
-    return { code: 2, line: `There are several works (${docs.map((d) => `${d.id} ${d.title}`).join(', ')}). Pick one with --document <work id>.` };
+    const shown = observe ? null : await screenWork();
+    if (shown && docs.some((d) => d.id === shown)) return shown;
+    return { code: 2, line: `There are several works (${docs.map((d) => `${d.id} ${d.title}`).join(', ')}) and none of them is open on the person's screen. Pick one with --document <work id>.` };
   };
+
+  /** --document 없이 켠 aic watch 는 사람이 화면에서 다른 작업을 열면 그 작업으로 옮긴다(rawdev 2026-12-07). Codex 쪽은 followFocus 가 정한다. */
+  const followScreen = !observe && !o.document;
 
   /** 답의 재료(032 22절 1번). 읽지 못하면 null 이고, 그때는 예전 한 줄로 깨운다. 멈춘 것만 그대로 던진다. */
   const waitingOf = async (documentId: string): Promise<(WaitingRead & { start?: StartOutcome | null }) | null> => {
@@ -305,8 +325,11 @@ async function watch(o: WatchOptions, observe?: { pending?: string }): Promise<W
     return null;
   };
 
-  /** 연결이 끊길 때까지 듣는다. 깨울 결과가 있으면 그것을, 끊기면 null 이다. 이어진 뒤에는 failures 를 0 으로 돌린다. */
-  const listen = async (documentId: string, connected: () => void): Promise<WatchResult | null> => {
+  /**
+   * 연결이 끊길 때까지 듣는다. 깨울 결과가 있으면 그것을, 끊기면 null 이다. 사람이 화면에서 다른 작업을 열어 그쪽으로 옮겨야 하면 { moveTo } 다.
+   * 이어진 뒤에는 failures 를 0 으로 돌린다.
+   */
+  const listen = async (documentId: string, connected: () => void): Promise<WatchResult | { moveTo: string } | null> => {
     const res = await fetch(`${base}/api/documents/${encodeURIComponent(documentId)}/events`, { headers, signal });
     if (res.status === 401) throw new KeyRefused();
     if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
@@ -316,6 +339,11 @@ async function watch(o: WatchOptions, observe?: { pending?: string }): Promise<W
     try {
       const first = await check(documentId);
       if (first) return first;
+      // 고른 뒤 연결을 열기 전에 사람이 다른 작업을 열었으면 그 알림을 놓쳤다. 한 번 더 읽는다
+      if (followScreen) {
+        const shown = await screenWork();
+        if (shown && shown !== documentId) return { moveTo: shown };
+      }
       if (observe) connected();
       stopRefresh = refresh(() => check(documentId));
       const decoder = new TextDecoder();
@@ -330,6 +358,12 @@ async function watch(o: WatchOptions, observe?: { pending?: string }): Promise<W
           buffer = buffer.slice(cut + 2);
           // 종류 없는 알림은 revision 이다. 옮기기 제안, 사람의 선택, 시작할 작업이 바뀐 알림만 본다.
           const kind = block.split('\n').find((line) => line.startsWith('event:'))?.slice('event:'.length).trim();
+          // 사람이 화면에서 마지막으로 연 작업이 바뀌었다. 작업의 알림 연결에는 그 알림만 온다
+          if (kind === 'focus' && followScreen) {
+            const shown = await screenWork();
+            if (shown && shown !== documentId) return { moveTo: shown };
+            continue;
+          }
           if (kind !== 'switch' && kind !== 'selection' && kind !== 'start') continue;
           const found = await check(documentId);
           if (found) return found;
@@ -360,6 +394,11 @@ async function watch(o: WatchOptions, observe?: { pending?: string }): Promise<W
         const found = await listen(documentId, () => {
           failures = 0;
         });
+        if (found && 'moveTo' in found) {
+          // 기다리지 않고 바로 그 작업을 듣는다
+          documentId = found.moveTo;
+          continue;
+        }
         if (found) return ending.end(found);
       } catch (e) {
         if (signal.aborted) return ending.result ?? STOPPED;

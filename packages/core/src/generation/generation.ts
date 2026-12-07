@@ -499,9 +499,10 @@ export class Generations {
    * MCP read_selection 의 글(030 6.2절, 032 30절). 선택 id 가 개념 화면 선택이면(지금 선택이 개념 화면 선택이어도) 그것을, 아니면
    * 글 결과물의 선택을 읽는다. 지금 선택은 두 종류를 합쳐 하나라 사람의 지금 선택은 둘 가운데 하나에만 있다.
    */
-  async readAnySelection(ctx: RequestContext, id: string | null = null): Promise<{ text: string; selection: string | null }> {
-    const sent = await this.readSentSelection(ctx, id);
-    if (id) return sent;
+  async readAnySelection(ctx: RequestContext, id: string | null = null, taken?: (selection: string) => string | null): Promise<{ text: string; selection: string | null }> {
+    const sent = await this.readSentSelection(ctx, id, taken);
+    // 다른 대화가 맡은 선택이면 그 한 줄만 준다. 이 대화가 할 일이 없다
+    if (id || sent.taken) return { text: sent.text, selection: sent.selection };
     // 선택 id 를 주지 않았으면 사람이 화면에서 고르기만 한 것도 나누어 붙인다(032 30절 11번). 보낸 선택이 없어도 보인다
     const picks = await this.tx(ctx, async (tx) => {
       const blocks: string[][] = [];
@@ -513,11 +514,21 @@ export class Generations {
     return { text: [text, ...picks.flatMap((b) => ['', ...b])].join('\n'), selection: sent.selection };
   }
 
-  /** 보낸 선택(선택 id 가 있는 것)의 글. 개념 화면 선택이면 그것을, 아니면 글 결과물의 선택을 읽는다. */
-  private async readSentSelection(ctx: RequestContext, id: string | null): Promise<{ text: string; selection: string | null }> {
-    const concept = await this.tx(ctx, async (tx) => {
+  /**
+   * 보낸 선택(선택 id 가 있는 것)의 글. 개념 화면 선택이면 그것을, 아니면 글 결과물의 선택을 읽는다. taken 은 읽을 선택의 id 를 받아 다른 대화가
+   * 이미 맡았으면 선택 대신 돌려줄 한 줄을, 아니면 null 을 준다(rawdev 2026-12-07 "먼저 읽은 대화가 맡습니다"). 그 한 줄이면 selection 은 null 이다.
+   */
+  private async readSentSelection(ctx: RequestContext, id: string | null, taken?: (selection: string) => string | null): Promise<{ text: string; selection: string | null; taken?: true }> {
+    const concept = await this.tx(ctx, async (tx): Promise<{ text: string; selection: string | null; taken?: true } | null> => {
       const sel = id ? await tx.conceptSelection(id) : await humanConceptSelection(tx);
-      if (!sel) return null;
+      if (!sel) {
+        // 글 결과물의 선택도 설명을 만들기 전에 맡은 대화를 본다
+        const text = taken ? (id ? await tx.selection(id) : await this.humanSelection(tx)) : null;
+        const line = text ? taken!(text.id) : null;
+        return line ? { text: line, selection: null, taken: true } : null;
+      }
+      const line = taken?.(sel.id);
+      if (line) return { text: line, selection: null, taken: true };
       const { tail } = await this.selectionTail(tx, ctx.participant);
       const d = await describeConceptSelection(this.engine, this.reads, tx, ctx.participant, sel);
       return { text: [...d.lines, ...tail, '', d.body ?? `Description of the pointed place: could not be read because of a plugin error (${d.problem?.code ?? 'PLUGIN_FAILURE'})`].join('\n'), selection: sel.id };

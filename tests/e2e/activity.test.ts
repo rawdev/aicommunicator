@@ -79,7 +79,15 @@ async function openEvents(doc: string, key: string) {
   };
 }
 
-type ActivityRow = { participant: string; name: string; watching: boolean; watchEndedAt: string | null; lastCall: { tool: string; at: string } | null; doing: { text: string; at: string } | null };
+type ActivityRow = {
+  participant: string;
+  name: string;
+  watching: boolean;
+  watchEndedAt: string | null;
+  lastCall: { tool: string; at: string } | null;
+  doing: { text: string; at: string } | null;
+  watchingOther: { id: string; title: string } | null;
+};
 const activityOf = async (doc: string, key = humanKey) => {
   const r = (await api(`/api/documents/${doc}/activity`, undefined, key)) as { ok: boolean; ai: ActivityRow[] };
   assert.equal(r.ok, true, JSON.stringify(r));
@@ -148,7 +156,7 @@ test('/activity: AI 키의 알림 연결만 지켜보기로 보고, 바뀌면 ev
   const doc = made.documentId;
   await ai.close();
 
-  assert.deepEqual(await activityOf(doc), [{ participant: AI_ID, name: 'AI', watching: false, watchEndedAt: null, lastCall: null, doing: null }]);
+  assert.deepEqual(await activityOf(doc), [{ participant: AI_ID, name: 'AI', watching: false, watchEndedAt: null, lastCall: null, doing: null, watchingOther: null }]);
   const screen = await openEvents(doc, humanKey);
   const second = await openEvents(doc, humanKey);
   await sleep(100);
@@ -179,6 +187,39 @@ test('/activity: AI 키의 알림 연결만 지켜보기로 보고, 바뀌면 ev
   await sleep(100);
   assert.equal(screen.state.text.split('event: activity').length, count);
   await screen.close();
+});
+
+test('/activity: 그 AI 의 watch 가 다른 작업을 지켜보면 watchingOther 에 그 작업의 id 와 이름이 있고, 이 작업의 화면에도 활동 알림이 간다(rawdev 2026-12-07)', async () => {
+  const ai = await connect();
+  const a = (await choose(server.url, humanKey, await call(ai, 'create_document', { title: '지켜보는 작업' }))).documentId;
+  const b = (await choose(server.url, humanKey, await call(ai, 'create_document', { title: '사람이 보는 작업' }))).documentId;
+  await ai.close();
+  const screen = await openEvents(b, humanKey);
+  try {
+    assert.equal((await activityOf(b))[0].watchingOther, null, '어디서도 지켜보지 않으면 없다(화면은 꺼짐)');
+    const before = screen.state.text.split('event: activity').length;
+    const watcherA = await openEvents(a, aiKey);
+    await waitFor(async () => (await activityOf(b))[0].watchingOther?.id === a, '다른 작업을 지켜봄');
+    assert.deepEqual((await activityOf(b))[0].watchingOther, { id: a, title: '지켜보는 작업' });
+    assert.equal((await activityOf(b))[0].watching, false);
+    await waitFor(async () => screen.state.text.split('event: activity').length > before, '다른 작업의 지켜보기도 이 화면에 알린다');
+    // 그 작업 자신에서는 다른 작업이 아니다
+    assert.equal((await activityOf(a))[0].watchingOther, null);
+    assert.equal((await activityOf(a))[0].watching, true);
+    // 이 작업도 지켜보면 켜짐이다. 화면은 켜짐을 먼저 본다
+    const watcherB = await openEvents(b, aiKey);
+    await waitFor(async () => (await activityOf(b))[0].watching, '이 작업도 지켜봄');
+    await watcherB.close();
+    await waitFor(async () => !(await activityOf(b))[0].watching, '이 작업의 연결을 닫음');
+    assert.equal((await activityOf(b))[0].watchingOther?.id, a);
+    // 다른 작업의 연결도 닫히면 없다. 이 화면에 다시 알린다
+    const closing = screen.state.text.split('event: activity').length;
+    await watcherA.close();
+    await waitFor(async () => (await activityOf(b))[0].watchingOther === null, '다른 작업의 연결을 닫음');
+    await waitFor(async () => screen.state.text.split('event: activity').length > closing, '닫힐 때도 이 화면에 알린다');
+  } finally {
+    await screen.close();
+  }
 });
 
 test('MCP 도구를 부르면 lastCall 과 doing 이 남는다. doing 은 한 줄로 모으고 120자에서 자르며, 요청의 같음 검사와 저장에 들지 않는다', async () => {

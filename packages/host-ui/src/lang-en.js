@@ -26,6 +26,8 @@ globalThis.AIC_LANG_EN = {
   'records 는 record id 목록이어야 합니다': 'records must be a list of record ids',
   '선택의 기준이 이 화면이 그렸다고 알린 revision 이 아닙니다. 다시 그린 뒤 가리킵니다': 'The base of the selection is not a revision this screen reported as drawn. Point again after the screen redraws',
   'aic watch 켜짐: 화면에서 보낸 선택과 옮기기 제안이 AI 에게 바로 갑니다': 'aic watch is on: selections and screen-switch proposals you send reach the AI right away',
+  'aic watch 가 다른 작업({title})을 지켜보는 중입니다. 이 작업에서 보낸 것은 AI 가 바로 알지 못합니다. AI 에게 이 작업에서 일해 달라고 하세요':
+    'aic watch is watching another work ({title}). The AI does not learn right away what you send from this work. Ask the AI to work in this work',
   'AI 가 일하는 중이라 aic watch 가 잠시 꺼져 있습니다. 일을 마친 뒤에도 꺼져 있으면 AI 에게 aic watch 를 켜 달라고 하세요': 'aic watch is off for a moment while the AI works. If it is still off after the AI finishes, ask the AI to turn aic watch on',
   'aic watch 꺼짐: 화면에서 보낸 것을 AI 가 바로 알지 못합니다. AI 에게 aic watch 를 켜 달라고 하세요': 'aic watch is off: the AI does not learn right away what you send from the screen. Ask the AI to turn aic watch on',
   // ---- host.js: 외부 연결의 표시(external-links.md 11절 6번) ----
@@ -211,6 +213,8 @@ globalThis.AIC_LANG_EN = {
   // 위쪽 줄의 붙어 있는 참여자와 커서 버튼, 사람이 쥔 커서의 띠(032 47절)
   '붙어 있는 참여자': 'Participants here',
   '완료': 'Done',
+  '지금 이 작업의 커서를 쥐고 있습니다. 쥐고 있는 동안 AI 는 고칠 수 없고, 커서는 저절로 AI 에게 넘어가지 않습니다. 다 고쳤으면 [{done}] 를 누르세요.':
+    'You hold the cursor of this work. While you hold it, the AI cannot edit, and the cursor does not pass to the AI by itself. Press [{done}] when you finish.',
   '커서를 돌려줍니다. 기다리는 쪽이 고칠 수 있습니다': 'Give the cursor back. Whoever is waiting can edit',
   '커서를 쥐고 고칩니다': 'Take the cursor and edit',
   '커서를 쥔 쪽에게 요청을 보냅니다': 'Send a request to whoever holds the cursor',

@@ -332,6 +332,11 @@ export interface AiActivityView {
   watchEndedAt: string | null;
   lastCall: { tool: string; at: string } | null;
   doing: { text: string; at: string } | null;
+  /**
+   * 이 작업은 지켜보지 않지만 그 AI 의 watch 가 지켜보는 다른 작업(rawdev 2026-12-07). 여럿이면 가장 나중에 지켜보기 시작한 것이다. 없으면 null 이다.
+   * 화면의 눈 아이콘이 "다른 작업을 지켜보는 중" 을 그 이름과 함께 보인다.
+   */
+  watchingOther: { id: string; title: string } | null;
 }
 
 /** switch revision 의 원인(032 3.4절 commit 5번). */

@@ -73,9 +73,13 @@ export async function runCodexWatch(o: CodexWatchOptions) {
     let following: boolean | null = o.document ? false : null;
     let followChanged: () => void = () => undefined;
     const follower = o.document ? Promise.resolve() : followFocus({ url: o.url, key: o.key, thread: o.thread, signal: stopAll.signal }, {
-      change: (document) => {
+      change: (document, from) => {
         if (document === binding.document) return;
-        o.log(`The AI of this conversation is working in work ${document}. Watching that work.`);
+        o.log(
+          from === 'screen'
+            ? `The AI of this conversation has not called a work tool yet, and the person opened work ${document} on the screen last. Watching that work.`
+            : `The AI of this conversation is working in work ${document}. Watching that work.`,
+        );
         // 앞 작업에 보낸 알림의 처리는 더 기다리지 않는다. 처리하지 않은 선택은 그 작업으로 돌아오면 다시 보낸다
         binding.document = document;
         delete binding.pending;
@@ -95,7 +99,7 @@ export async function runCodexWatch(o: CodexWatchOptions) {
         if (round.signal.aborted) continue;
         // 작업이 여럿인데 아직 어느 작업인지 모르면 끝내지 않고 이 대화의 AI 가 작업 도구를 부르기를 기다린다
         if (result.code === 2 && following !== false) {
-          o.log(`${result.line} When the AI of this conversation calls a work tool, that work will be watched.`);
+          o.log(`${result.line} When the AI of this conversation calls a work tool, or the person opens a work on the screen, that work will be watched.`);
           await new Promise<void>((resolve) => {
             const done = () => resolve();
             followChanged = () => {
@@ -157,24 +161,27 @@ export async function runCodexWatch(o: CodexWatchOptions) {
 
 /**
  * 이 Codex 대화의 AI 가 지금 일하는 작업을 코어에서 읽고(/api/watch-focus), 작업에 매이지 않는 알림 연결의 focus 알림마다 다시 읽는다.
- * 작업이 바뀌면 change 를 부른다. 옛 코어라 그 주소가 없으면 known(false) 를 부르고 그만둔다. 연결이 끊기면 다시 잇는다.
+ * AI 가 아직 작업 도구를 부르지 않았으면 코어는 사람이 화면에서 마지막으로 연 작업을 준다(from: screen, rawdev 2026-12-07). AI 의 작업이 생기면
+ * 그것이 먼저이고, 그 뒤로는 화면에서 다른 작업을 열어도 바뀌지 않는다. 작업이 바뀌면 change 를 부른다. 옛 코어라 그 주소가 없으면 known(false) 를
+ * 부르고 그만둔다. 연결이 끊기면 다시 잇는다.
  */
 async function followFocus(
   o: { url: string; key: string; thread: string; signal: AbortSignal },
-  on: { change: (document: string) => void; known: (yes: boolean) => void },
+  on: { change: (document: string, from: 'ai' | 'screen') => void; known: (yes: boolean) => void },
 ): Promise<void> {
   const base = o.url.replace(/\/+$/, '');
   const headers = { authorization: `Bearer ${o.key}` };
   let last: string | null = null;
-  /** 읽고 바뀌었으면 알린다. 옛 코어면 false 다. */
+  /** 읽고 바뀌었으면 알린다. 옛 코어면 false 다. from 이 없는 옛 코어의 답은 AI 의 작업이다. */
   const read = async (): Promise<boolean> => {
     const res = await fetch(`${base}/api/watch-focus?thread=${encodeURIComponent(o.thread)}`, { headers, signal: o.signal });
     if (res.status === 404) return false;
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const document = ((await res.json()) as { document?: string | null }).document ?? null;
+    const r = (await res.json()) as { document?: string | null; from?: string | null };
+    const document = r.document ?? null;
     if (document && document !== last) {
       last = document;
-      on.change(document);
+      on.change(document, r.from === 'screen' ? 'screen' : 'ai');
     }
     return true;
   };
@@ -212,7 +219,8 @@ async function followFocus(
             buffer = buffer.slice(cut + 2);
             const kind = lines.find((l) => l.startsWith('event:'))?.slice('event:'.length).trim();
             const data = lines.find((l) => l.startsWith('data:'))?.slice('data:'.length).trim();
-            if (kind === 'focus' && data === o.thread) await read();
+            // 이 대화의 AI 가 작업을 바꿨거나(data 는 대화 번호), 사람이 화면에서 다른 작업을 열었다(data 는 screen)
+            if (kind === 'focus' && (data === o.thread || data === 'screen')) await read();
           }
         }
       } finally {

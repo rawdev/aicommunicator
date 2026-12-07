@@ -100,7 +100,7 @@ export function wakeFor(o: { client: WorkClient; watchCommand?: string | null; c
       how: 'background_command',
       ready: false,
       command: o.watchCommand,
-      note: 'Start the command above in the background now (in PowerShell, put & at the very front). When the person picks a switch or sends a selection on the screen, this command prints one line and ends, and you are called again. Do what is needed, then start it again.',
+      note: 'Start the command above in the background now (in PowerShell, put & at the very front). When the person picks a switch or sends a selection on the screen, this command prints one line and ends, and you are called again. Do what is needed, then start it again. It watches one work; start one for each work you work in, adding --document <work id>. Without --document it watches the work the person opened last on the screen (or the only work).',
     };
   }
   if (o.client === 'codex') {

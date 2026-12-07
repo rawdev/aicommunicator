@@ -30,7 +30,7 @@ import { Activity } from '../activity/activity.ts';
 import { Tips } from '../activity/tips.ts';
 import { Archives } from '../archive/archive.ts';
 import { ScreenGroups } from '../groups/groups.ts';
-import { Auth, checkLocalRequest, lanPeerAllowed } from '../auth/auth.ts';
+import { Auth, checkLocalRequest, HUMAN_ID, lanPeerAllowed } from '../auth/auth.ts';
 import { LOCAL_ONLY, LOCAL_ONLY_TEXT, onThisComputer, ParticipantError, Participants, participantsRefusal, REMOTE_FOLDER_MISSING_TEXT, withoutFolderPath } from '../auth/participants.ts';
 import { ConceptScreens } from '../concept/concept.ts';
 import { AicError, Engine, type RequestContext } from '../engine/engine.ts';
@@ -279,19 +279,52 @@ export function startCoreServer(opts: {
    */
   // 화면의 언어(settings.json). 화면이 처음 그리기 전에 읽고, 사람이 바꾸면 열린 화면들이 settings 알림을 받고 다시 연다
   const languages = new LanguageSetting({ data: opts.data, fallback: opts.language });
+  // 사람이 화면에서 마지막으로 연 작업이 바뀐 것을 알리는 focus 알림의 data. 대화 번호(UUID)와 겹치지 않는다
+  const SCREEN_FOCUS = 'screen';
+  /** start 와 사람의 화면이 바뀐 focus 는 작업의 알림 연결에도 보낸다. --document 없이 켠 aic watch 는 작업 하나를 들으며 둘을 기다린다. */
   const broadcast = (kind: 'start' | 'storages' | 'ai' | 'advisories' | 'settings' | 'tips' | 'focus', id: string) => {
     const line = `event: ${kind}\ndata: ${id || '-'}\n\n`;
     for (const res of globalListeners) if (!res.writableEnded) res.write(line);
-    if (kind === 'start') for (const set of listeners.values()) for (const res of set) if (!res.writableEnded) res.write(line);
+    if (kind === 'start' || (kind === 'focus' && id === SCREEN_FOCUS)) for (const set of listeners.values()) for (const res of set) if (!res.writableEnded) res.write(line);
   };
   starts.onChange = (v) => broadcast('start', v.id);
   // Codex 대화마다 AI 가 지금 일하는 작업(rawdev 2026-11-29). 메모리에만 둔다. 바뀌면 focus 알림(data 는 대화 번호)을 보내고, 그 대화의
-  // aic watch --thread 가 /api/watch-focus 로 읽어 지켜볼 작업을 바꾼다. 코어를 다시 켜면 비고, 그때 watch 는 마지막에 지켜본 작업을 쓴다.
+  // aic watch --thread 가 /api/watch-focus 로 읽어 지켜볼 작업을 바꾼다. 코어를 다시 켜면 비고, 그때 watch 는 사람이 화면에서 연 작업을, 그것도
+  // 없으면 마지막에 지켜본 작업을 쓴다.
   const focus = new Map<string, string>();
   const setFocus = (thread: string, document: string) => {
     if (focus.get(thread) === document) return;
     focus.set(thread, document);
     broadcast('focus', thread);
+  };
+  /**
+   * 이 컴퓨터의 사람(human-1)이 화면에서 연 작업(rawdev 2026-12-07). 작업마다 그 사람 키의 열린 알림 연결과 마지막으로 연 차례를 메모리에만 둔다.
+   * 아직 따라갈 작업이 없는 watch(작업 도구를 부르지 않은 Codex 대화의 watch, --document 없이 켠 aic watch)가 마지막으로 연 작업을 지켜보고,
+   * start_work 가 AI 에게 알린다. 원격 참여자의 화면은 넣지 않는다. 이 컴퓨터의 AI 대화는 이 컴퓨터의 사람과 일하기 때문이다.
+   */
+  const ownScreens = new Map<string, { open: Set<http.ServerResponse>; order: number }>();
+  let screenOrder = 0;
+  let lastScreenWork: string | undefined;
+  /** 사람이 화면에서 연 작업들. 마지막으로 연 것이 앞이다. */
+  const screenWorks = () => [...ownScreens.entries()].sort((a, b) => b[1].order - a[1].order).map(([doc]) => doc);
+  /** 마지막으로 연 작업이 바뀌면 focus 알림을 보낸다. 닫혀서 연 작업이 없어진 것은 알리지 않는다. 따라갈 것이 없고 watch 는 지켜보던 작업을 둔다. */
+  const screenChanged = () => {
+    const head = screenWorks()[0];
+    if (head === lastScreenWork) return;
+    lastScreenWork = head;
+    if (head) broadcast('focus', SCREEN_FOCUS);
+  };
+  const openOwnScreen = (documentId: string, res: http.ServerResponse) => {
+    const s = ownScreens.get(documentId) ?? { open: new Set<http.ServerResponse>(), order: 0 };
+    ownScreens.set(documentId, s);
+    s.open.add(res);
+    s.order = ++screenOrder;
+    screenChanged();
+    res.on('close', () => {
+      s.open.delete(res);
+      if (s.open.size === 0 && ownScreens.get(documentId) === s) ownScreens.delete(documentId);
+      screenChanged();
+    });
   };
   if (opts.storages) opts.storages.onChange = () => broadcast('storages', '');
   // 등록 사이트의 알림이 바뀌면(뒤에서 다시 읽었거나 사람이 답함) 화면이 알림 목록을 다시 읽는다(036 18절)
@@ -344,6 +377,13 @@ export function startCoreServer(opts: {
   };
   // AI 의 활동은 메모리에만 둔다(032 22절 2번). MCP 도구 호출과 AI 키의 알림 연결이 바꾼다.
   const activity = new Activity((documentId, participant) => engine.onNotice(documentId, 'activity', participant));
+  // AI 가 어느 작업을 지켜보기 시작하거나 그만두면 사람 화면이 열린 다른 작업에도 알린다. 그 작업의 눈 아이콘이 "다른 작업을 지켜보는 중" 을
+  // 고친다(rawdev 2026-12-07)
+  activity.onWatch = (documentId, participant) => {
+    for (const doc of personScreens.keys()) if (doc !== documentId) engine.onNotice(doc, 'activity', participant);
+  };
+  // 선택을 맡은 대화의 연결이 닫혔으면 다음에 읽는 대화가 맡는다(rawdev 2026-12-07)
+  activity.connectionOpen = (session) => sessions.has(session);
   const isAi = async (participant: ParticipantId) => (await engine.storage.participant(participant))?.kind === 'ai';
   /**
    * 이 요청이 이 컴퓨터의 참여자의 것인가(draft_participant_cursor.md 2.3절). 기본 참여자(human-1, ai-1)이고 이 컴퓨터에서 연결한 것이다. 아니면
@@ -440,6 +480,7 @@ export function startCoreServer(opts: {
         ...(opts.session?.codexWatch ? { codexWatch: (thread: string) => opts.session!.codexWatch!(thread, port) } : {}),
         ...(opts.session?.coreLog ? { coreLog: opts.session.coreLog } : {}),
         focus: setFocus,
+        screenWorks,
       },
     });
     const transport = new StreamableHTTPServerTransport({
@@ -1186,9 +1227,12 @@ export function startCoreServer(opts: {
       return json(res, 200, { ok: true, pid: process.pid });
     }
     if (url.pathname === '/api/watch-focus' && req.method === 'GET') {
-      // 그 Codex 대화의 AI 가 지금 일하는 작업. 아직 작업 도구를 부르지 않았으면 null 이다
+      // 그 Codex 대화의 AI 가 지금 일하는 작업(from: ai). 아직 작업 도구를 부르지 않았거나 대화 번호가 없으면(--document 없이 켠 aic watch) 사람이
+      // 화면에서 마지막으로 연 작업이고(from: screen, rawdev 2026-12-07), 그것도 없으면 null 이다. 사람의 화면은 이 컴퓨터의 참여자에게만 알린다
       const thread = (url.searchParams.get('thread') ?? '').toLowerCase();
-      return json(res, 200, { ok: true, document: focus.get(thread) ?? null });
+      const mine = thread ? focus.get(thread) : undefined;
+      const screen = localCaller(req, participant) ? screenWorks()[0] : undefined;
+      return json(res, 200, { ok: true, document: mine ?? screen ?? null, from: mine ? 'ai' : screen ? 'screen' : null });
     }
     if ((url.pathname === '/api/waiting' || url.pathname === '/api/watch-waiting') && req.method === 'GET') {
       // aic watch 가 작업을 고르지 못했을 때 읽는다(032 2.4절 5번). 요청한 참여자가 연 시작할 작업의 결과는 한 번만 싣는다.
@@ -1587,7 +1631,15 @@ export function startCoreServer(opts: {
         }
       case 'activity': {
         // 화면의 기다림 상자(032 22절 4번). 이 작업의 AI 참여자마다 메모리의 활동을 붙인다.
-        const ai: AiActivityView[] = (await reads.aiParticipants(ctx)).map((a) => ({ ...a, ...activity.view(ctx.documentId, a.participant) }));
+        // 그 AI 의 watch 가 다른 작업을 지켜보고 있으면 그 작업의 id 와 이름도 붙인다(rawdev 2026-12-07). 이름은 그때만 작업 목록에서 읽는다.
+        // 다른 작업의 이름이므로 이 컴퓨터의 참여자에게만 싣는다. 원격 참여자는 그 작업에 들지 않았을 수 있다(draft_participant_cursor.md 2.3절)
+        let titles: Map<string, string> | null = null;
+        const ai: AiActivityView[] = [];
+        for (const a of await reads.aiParticipants(ctx)) {
+          const other = ctx.local !== false ? activity.watchingElsewhere(ctx.documentId, a.participant) : null;
+          if (other) titles ??= new Map((await engine.storage.listDocuments()).map((d) => [d.id, d.title]));
+          ai.push({ ...a, ...activity.view(ctx.documentId, a.participant), watchingOther: other ? { id: other, title: titles?.get(other) ?? other } : null });
+        }
         return json(res, 200, { ok: true, ai });
       }
       case 'history':
@@ -1638,6 +1690,8 @@ export function startCoreServer(opts: {
             open.delete(res);
             detach();
           });
+          // 이 컴퓨터의 사람이 그 작업을 화면에서 열었다. 아직 따라갈 작업이 없는 watch 가 마지막으로 연 작업을 지켜본다(rawdev 2026-12-07)
+          if (participant === HUMAN_ID) openOwnScreen(ctx.documentId, res);
         }
         if (ai) {
           activity.open(ctx.documentId, participant);

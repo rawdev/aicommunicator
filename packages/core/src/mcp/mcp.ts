@@ -224,12 +224,13 @@ export async function startUpdates(
  */
 export function watchGuideText(command: string): string {
   return `Watching for switches and selections
-- Even while you are not talking, the person can answer your switch proposal on the screen, or point at the screen or an output and send a selection with words. When the person switches screens on their own, it does not wait for your answer, so it does not wake you. If your chat app runs shell commands in the background and calls you again when the command ends (Claude Code and others), start the command below in the background once when you start work. If it has no such feature, do not start it, and learn about these as before, from switch_proposal in responses and "Current selection" in read_concept.
+- Even while you are not talking, the person can answer your switch proposal on the screen, or point at the screen or an output and send a selection with words. When the person switches screens on their own, it does not wait for your answer, so it does not wake you. If your chat app runs shell commands in the background and calls you again when the command ends (Claude Code and others), start the command below in the background when you start working in a work. If it has no such feature, do not start it, and learn about these as before, from switch_proposal in responses and "Current selection" in read_concept.
+- aic watch watches one work. Keep one command running for each work you work in, started with --document <work id>. When you start working in another work, start a command for that work too. Without --document, it watches the only work, or the work the person opened last on the screen and moves when the person opens another.
 - Codex: do not start or stop this command yourself. Call start_work with codex_thread instead. The core then runs a watcher for your conversation in the background, and it follows the work you call tools on. When you move to another work, just call that work's tools; you do not restart the watcher.
 - Command: ${command}
-  In PowerShell, put & at the very front. If there are several works, add --document <work id>.
+  In PowerShell, put & at the very front. Add --document <work id> for the work you work in.
 - When a proposal that needs your answer appears, the command prints the base revision and a summary of the changes you have not seen yet, and ends. If there are no changes, call answer_switch right away with that base. If there are changes, judge from the summary, and call read_changes only when you need to see more. If the command tells you to call read_changes and read_concept without a summary, do so. Tell the person in one or two sentences what you did, and start the command again.
-- The command also ends when the person makes a selection you have not read with read_selection yet. Then read that selection with read_selection, work as the person's words say, tell them what you did, and start the command again. A selection you have already read does not wake you again.
+- The command also ends when the person makes a selection you have not read with read_selection yet. Then read that selection with read_selection, work as the person's words say, tell them what you did, and start the command again. A selection you have already read does not wake you again. If read_selection says another conversation already took the selection, there is nothing to do for it.
 - What the command prints is only a notice. The consent to the switch was given by the person on the screen, and your answer is a confirmation up to that base revision. Opposing it does not stop the switch.
 - If you opened a pending start with create_document, the command also ends when the person chooses or cancels in the dialog. It waits for that result even when there are no works or several. Work with the work id the command reports, and start the command again.
 - If the command ends saying it cannot reach the core, do not start it again now. Start it again the next time you use a tool.`;
@@ -303,6 +304,18 @@ function localOnlyError(): AicError {
 /** start_work 의 next. */
 const START_NEXT =
   'After doing what the note in wake says, read the work list with list_documents. If the person said what to make, find a fitting plugin in list_plugins and call create_document, and if a work of the same kind already exists, first ask whether to use it. In each turn where you change the work, put one line of tip for the person in the tip field of the first change request of that turn (apply_operation and the like).';
+/**
+ * start_work 의 open_on_screen.note(rawdev 2026-12-07). Codex 에서 "aic 시작" 뒤 AI 가 아무 작업도 읽지 않아 그 대화의 watch 가 따라갈 작업이 없었고,
+ * 사람이 화면에 연 작업에서 보낸 선택이 AI 를 깨우지 못했다. 사람이 연 작업을 먼저 읽게 해 watch 가 그 작업을 따라가게 한다. codex 면 그 까닭을 붙인다.
+ */
+export function openOnScreenNote(works: Array<{ id: string; title: string }>, codex: boolean): string {
+  const head =
+    works.length === 1
+      ? `The person has work ${works[0].id} "${works[0].title}" open on the screen now. Unless the person asks for another work, continue in this work`
+      : `The person has ${works.length} works open on the screen now, most recently opened first. Unless the person asks for another work, continue in the first one`;
+  return `${head}, and read it first as in Work order (describe_document when you first open it in this conversation, then read_changes and read_concept)${codex ? ', so that the watcher of this conversation follows it' : ''}.`;
+}
+
 /** 원격 AI 의 start_work 의 wake.note(draft_participant_cursor.md 2.3절). aic watch 는 코어가 도는 컴퓨터의 명령이라 원격 AI 를 깨우지 않는다. */
 const REMOTE_WAKE_NOTE =
   'You are connected from another computer, so AIC does not wake you from the screen. When the person tells you in the chat that they picked a switch or sent a selection on the screen, check with list_documents and read_selection.';
@@ -392,6 +405,8 @@ export function buildMcpServer(
       focus?: (thread: string, document: string) => void;
       /** 이 코어의 출력이 가는 기록 파일(rawdev 2026-12-04). 주면 start_work 가 core_log 로 읽는 방법을 싣는다. aic 가 뒤에서 켠 코어만 있다. */
       coreLog?: string;
+      /** 이 컴퓨터의 사람이 지금 화면에서 연 작업의 id(rawdev 2026-12-07). 마지막으로 연 것이 앞이다. start_work 가 open_on_screen 으로 싣는다. */
+      screenWorks?: () => string[];
     };
   },
 ): McpServer {
@@ -462,27 +477,29 @@ export function buildMcpServer(
     }) as never);
   // 한 도구 호출 동안 ctx 가 정한 작업 id. 응답에 watch 꺼짐 알림을 붙일 때 쓴다(032 26절).
   const callStore = new AsyncLocalStorage<{ documentId?: string; done?: boolean }>();
-  // 한 번도 켜지 않은 watch 를 이 연결에서 이미 알렸는가. MCP 서버는 연결(MCP 세션)마다 따로 만든다.
-  let neverWatchedNoted = false;
+  // 한 번도 켜지 않은 watch 를 이 연결에서 이미 알린 작업. MCP 서버는 연결(MCP 세션)마다 따로 만든다. aic watch 는 작업 하나를 지켜보므로
+  // 작업마다 한 번 알린다(rawdev 2026-12-07). 둘째 작업으로 옮긴 AI 가 그 작업의 watch 를 켜지 않은 것을 모르기 때문이다
+  const neverWatchedNoted = new Set<string>();
 
   /**
-   * AI 가 이 코어에서 aic watch 를 켠 적이 있는데 지금 꺼져 있으면 응답 끝에 알린다(032 26절 7번). 한 번도 켜지 않았으면 연결마다 한 번 알린다. watch 는 끝나는 것으로 AI 를
+   * AI 가 이 코어에서 aic watch 를 켠 적이 있는데 지금 꺼져 있으면 응답 끝에 알린다(032 26절 7번). 한 번도 켜지 않았으면 연결과 작업마다 한 번 알린다. watch 는 끝나는 것으로 AI 를
    * 깨우므로 스스로 다시 켤 수 없고, 답한 뒤 AI 가 다시 켜야 한다. 그것을 잊으면 사람의 옮기기에 아무도 답하지 않는다.
    */
   const watchOffNote = async (): Promise<string | null> => {
     const documentId = callStore.getStore()?.documentId;
-    // 원격 AI 는 이 컴퓨터의 aic watch 를 켜지 못한다(명령에 이 컴퓨터의 경로가 든다, draft_participant_cursor.md 2.3절)
-    if (!local || !documentId || !opts?.activity || !(await aiKind)) return null;
+    // 원격 AI 는 이 컴퓨터의 aic watch 를 켜지 못한다(명령에 이 컴퓨터의 경로가 든다, draft_participant_cursor.md 2.3절).
+    // start_work 로 대화 번호를 알린 Codex 대화는 코어가 켠 watch 가 작업을 따라가므로 AI 가 켜라는 알림이 맞지 않는다
+    if (!local || codexThread || !documentId || !opts?.activity || !(await aiKind)) return null;
     const v = opts.activity.view(documentId, participant);
     if (v.watching) return null;
     if (v.watchEndedAt === null) {
-      // 한 번도 켜지 않았다(rawdev 2026-11-18). 지침의 글을 놓쳤을 수 있으므로 이 연결에서 한 번만 알린다. 백그라운드 명령이 없는
+      // 한 번도 켜지 않았다(rawdev 2026-11-18). 지침의 글을 놓쳤을 수 있으므로 이 연결에서 작업마다 한 번만 알린다. 백그라운드 명령이 없는
       // 대화창(Claude Desktop)에서는 켤 수 없으니 되풀이하지 않는다. 지침에 명령을 넣은 코어(aic 로 켠 코어)만 알린다.
-      if (!opts.watchCommand || neverWatchedNoted) return null;
-      neverWatchedNoted = true;
-      return `watch is not running yet. If your chat app runs shell commands in the background and calls you again when the command ends (Claude Code and others), start ${opts.watchCommand} in the background when you finish what you are doing now. If you do not start it, you cannot know when the person picks a switch or sends a selection on the screen. If your chat app has no such feature, skip this notice. This connection does not show this notice again.`;
+      if (!opts.watchCommand || neverWatchedNoted.has(documentId)) return null;
+      neverWatchedNoted.add(documentId);
+      return `watch is not running yet for work ${documentId}. If your chat app runs shell commands in the background and calls you again when the command ends (Claude Code and others), start ${opts.watchCommand} --document ${documentId} in the background when you finish what you are doing now. aic watch watches one work, so keep one running for each work you work in. If you do not start it, you cannot know when the person picks a switch or sends a selection on the screen of this work. If your chat app has no such feature, skip this notice. This connection does not show this notice again for this work.`;
     }
-    return `watch is off (the last connection closed at ${v.watchEndedAt}). When you finish what you are doing now, start the aic watch command in the background again. While it is off, you cannot know when the person picks a switch or sends a selection on the screen.`;
+    return `watch is off (the last connection closed at ${v.watchEndedAt}). When you finish what you are doing now, start the aic watch command with --document ${documentId} in the background again. While it is off, you cannot know when the person picks a switch or sends a selection on the screen.`;
   };
   /**
    * done 을 적은 요청이 거절되지 않았으면 커서를 사람에게 돌려준다(032 33절). 거절된 요청은 AI 가 다시 보낼 것이므로 돌려주지 않는다.
@@ -607,7 +624,7 @@ export function buildMcpServer(
     'start_work',
     {
       description:
-        'Call this once, before anything else, when the person asks to work with AIC (032 section 35). If the screen of the person is not open, it opens it in a browser (screen: opened). If it is already open, it leaves it as is (already_open). wake is how to wake your chat app. For Claude Code, it gives a command to start in the background (command). For Codex, call again with the value of the shell environment variable CODEX_THREAD_ID in codex_thread, and the core starts watching in the background. That watcher follows the work you call tools on, so when you move to another work you do not restart or stop it. AIC does not wake other chat apps by itself yet; wake.note tells how one can be made to work. If a newer aicommunicator or plugin version is available, the answer has updates (lines has the install command); tell the person once in one or two sentences, do not install it or run the command yourself, and continue as usual. If the core writes its output to a log file, the answer has core_log (path and read_command); if AIC stops answering later, run read_command and tell the person what the last lines show. Do not call this in a conversation where the person has not mentioned AIC.',
+        'Call this once, before anything else, when the person asks to work with AIC (032 section 35). If the screen of the person is not open, it opens it in a browser (screen: opened). If it is already open, it leaves it as is (already_open). wake is how to wake your chat app. For Claude Code, it gives a command to start in the background (command). For Codex, call again with the value of the shell environment variable CODEX_THREAD_ID in codex_thread, and the core starts watching in the background. That watcher follows the work you call tools on, so when you move to another work you do not restart or stop it. If the person has works open on the screen, open_on_screen lists them (id and title, most recently opened first) and its note says which one to read first. AIC does not wake other chat apps by itself yet; wake.note tells how one can be made to work. If a newer aicommunicator or plugin version is available, the answer has updates (lines has the install command); tell the person once in one or two sentences, do not install it or run the command yourself, and continue as usual. If the core writes its output to a log file, the answer has core_log (path and read_command); if AIC stops answering later, run read_command and tell the person what the last lines show. Do not call this in a conversation where the person has not mentioned AIC.',
       inputSchema: {
         client: z.enum(WORK_CLIENTS).describe('The chat app you are running in. If it is not in the list, other'),
         codex_thread: z.string().optional().describe('Only for Codex. The value of the shell environment variable CODEX_THREAD_ID (the conversation UUID)'),
@@ -641,10 +658,19 @@ export function buildMcpServer(
               ? 'The person\'s screen is already open.'
               : 'Could not open the screen. Tell the person to run aic open in a terminal.';
         const updates = await startUpdates(opts?.updates);
+        // 사람이 지금 화면에서 연 작업(rawdev 2026-12-07). 마지막으로 연 것이 앞이고 작업 목록에 있는 것만 싣는다. 없으면 싣지 않는다
+        const screenIds = session?.screenWorks?.() ?? [];
+        let openOnScreen: { works: Array<{ id: string; title: string }>; note: string } | null = null;
+        if (screenIds.length > 0) {
+          const titles = new Map((await engine.storage.listDocuments()).map((d) => [d.id, d.title]));
+          const works = screenIds.filter((id) => titles.has(id)).map((id) => ({ id, title: titles.get(id)! }));
+          if (works.length > 0) openOnScreen = { works, note: openOnScreenNote(works, client === 'codex') };
+        }
         return {
           ok: true,
           screen,
           screen_note: screenNote,
+          ...(openOnScreen ? { open_on_screen: openOnScreen } : {}),
           wake,
           ...(updates ? { updates } : {}),
           // 코어가 멈췄을 때 AI 가 까닭을 읽을 곳(rawdev 2026-12-04). 앞에서 켠 코어와 aic 없이 켠 코어는 기록 파일이 없어 싣지 않는다
@@ -929,15 +955,22 @@ export function buildMcpServer(
   registerTool(
     'read_selection',
     {
-      description: `Reads what the person picked in an output or the place they pointed at on the concept screen. For a selection in an output, it returns the picked text, the words the person wrote on the screen, the current concept of the linked scenes, node candidates whose names appear, and what changed after the output was made. For a selection on the concept screen, it returns the person's words, whether it is a place to change or a place to refer to, the records it covers, and the description written by the plugin of that screen (the values at the time of pointing and the values redrawn after edits). For operations that edit the concept, put the selection id in apply_operation's selection. You can use the base revision in the response as the next base. If you leave out selection, "${PICK_LABEL}" (picked on screen now, not sent) also appears below the sent selection. It is something the person only picked on the screen and did not send, and the time it was picked is written with it. It has no selection id, so do not set selection for operations you make because of it.`,
+      description: `Reads what the person picked in an output or the place they pointed at on the concept screen. For a selection in an output, it returns the picked text, the words the person wrote on the screen, the current concept of the linked scenes, node candidates whose names appear, and what changed after the output was made. For a selection on the concept screen, it returns the person's words, whether it is a place to change or a place to refer to, the records it covers, and the description written by the plugin of that screen (the values at the time of pointing and the values redrawn after edits). For operations that edit the concept, put the selection id in apply_operation's selection. You can use the base revision in the response as the next base. If you leave out selection, "${PICK_LABEL}" (picked on screen now, not sent) also appears below the sent selection. It is something the person only picked on the screen and did not send, and the time it was picked is written with it. It has no selection id, so do not set selection for operations you make because of it. A sent selection is taken by the first conversation of an AI that reads it; when another conversation of the same AI reads it later, it gets only a short note that the selection was already taken, and there is nothing to do for it.`,
       inputSchema: { document: documentParam, selection: z.string().optional().describe('Selection id. Leave it out for the current selection of the person and what the person only picked on the screen'), doing: doingParam, done: doneParam },
     },
     async ({ document, selection, doing, done }) =>
       answered(async () => {
         const c = await ctx(document, { tool: 'read_selection', doing, done });
-        const r = await generations.readAnySelection(c, selection ?? null);
+        const activity = opts?.activity && (await aiCaller()) ? opts.activity : null;
+        // 보낸 선택은 먼저 읽은 대화(MCP 세션)가 맡는다(rawdev 2026-12-07 "먼저 읽은 대화가 맡습니다"). 같은 AI 키의 두 대화가 같은 watch 알림에
+        // 함께 깨어 같은 선택으로 함께 일하지 않게 한다. 다른 대화가 맡은 선택이면 설명 대신 한 줄만 준다
+        const session = connection()?.session ?? null;
+        const taken = activity
+          ? (id: string) => (activity.claimSelection(c.documentId, participant, id, session) ? null : `Selection ${id} was already taken by another conversation of this AI, which read it first. There is nothing to do for it in this conversation.`)
+          : undefined;
+        const r = await generations.readAnySelection(c, selection ?? null, taken);
         // 읽은 선택을 적어 aic watch 가 같은 선택으로 다시 깨우지 않게 한다(rawdev 2026-11-18).
-        if (r.selection && opts?.activity && (await aiKind)) opts.activity.sawSelection(c.documentId, participant, r.selection);
+        if (r.selection && activity) activity.sawSelection(c.documentId, participant, r.selection);
         return r.text;
       }),
   );

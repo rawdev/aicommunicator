@@ -165,7 +165,7 @@ test('watch 꺼짐 알림: 켠 적이 없으면 붙이지 않고, 켰다가 꺼�
   for (let i = 0; i < 100 && (await watching()); i++) await new Promise((r) => setTimeout(r, 20));
 
   const text = await callText(ai, 'read_changes', { document: doc });
-  assert.match(text, /\n\nNotice: watch is off \(the last connection closed at .+\)\. When you finish what you are doing now, start the aic watch command in the background again/);
+  assert.match(text, new RegExp(`\\n\\nNotice: watch is off \\(the last connection closed at .+\\)\\. When you finish what you are doing now, start the aic watch command with --document ${doc} in the background again`));
   const obj = await call(ai, 'apply_operation', { document: doc, request_id: 'w', base_revision: made.revision, steps: [{ op: 'node.add', input: { name: '철수' } }] });
   assert.equal(obj.ok, true);
   assert.match(obj.watch_off, /^watch is off/);
@@ -174,7 +174,7 @@ test('watch 꺼짐 알림: 켠 적이 없으면 붙이지 않고, 켰다가 꺼�
   await ai.close();
 });
 
-test('watch 를 한 번도 켜지 않았으면, 지침에 명령을 넣은 코어는 연결마다 첫 작업 도구 응답에 한 번 알린다(rawdev 2026-11-18)', async () => {
+test('watch 를 한 번도 켜지 않았으면, 지침에 명령을 넣은 코어는 연결과 작업마다 첫 작업 도구 응답에 한 번 알린다(rawdev 2026-11-18, 작업마다는 2026-12-07)', async () => {
   const st = await openStorage('sqlite::memory:');
   const auth = new Auth(st);
   await auth.ensureDefaults();
@@ -195,11 +195,25 @@ test('watch 를 한 번도 켜지 않았으면, 지침에 명령을 넣은 코�
     const made = await choose(srv.url, human, await call(ai, 'create_document', { title: '처음', plugin: 'aic.story' }));
     const doc = made.documentId;
     const first = await callText(ai, 'read_changes', { document: doc });
-    assert.match(first, new RegExp(`\\n\\nNotice: watch is not running yet\\. .+ start ${command} in the background`));
-    assert.ok(!(await callText(ai, 'read_changes', { document: doc })).includes('watch is not running yet'), '같은 연결에서는 한 번만');
+    assert.match(first, new RegExp(`\\n\\nNotice: watch is not running yet for work ${doc}\\. .+ start ${command} --document ${doc} in the background`));
+    assert.match(first, /aic watch watches one work, so keep one running for each work you work in/);
+    assert.ok(!(await callText(ai, 'read_changes', { document: doc })).includes('watch is not running yet'), '같은 연결의 같은 작업에서는 한 번만');
     const obj = await call(ai, 'apply_operation', { document: doc, request_id: 'n1', base_revision: made.revision, steps: [{ op: 'node.add', input: { name: '철수' } }] });
     assert.equal(obj.watch_off, undefined);
+
+    // 같은 연결이라도 다른 작업으로 옮기면 그 작업에서 한 번 더 알린다(rawdev 2026-12-07). aic watch 는 작업 하나를 지켜본다
+    const other = (await choose(srv.url, human, await call(ai, 'create_document', { title: '둘째', plugin: 'aic.story' }))).documentId;
+    const second = await callText(ai, 'read_changes', { document: other });
+    assert.match(second, new RegExp(`Notice: watch is not running yet for work ${other}\\. .+ start ${command} --document ${other} in the background`));
+    assert.ok(!(await callText(ai, 'read_changes', { document: other })).includes('watch is not running yet'), '둘째 작업에서도 한 번만');
+    assert.ok(!(await callText(ai, 'read_changes', { document: doc })).includes('watch is not running yet'), '첫 작업으로 돌아가도 다시 알리지 않는다');
     await ai.close();
+
+    // start_work 로 대화 번호를 알린 Codex 대화는 코어가 켠 watch 가 작업을 따라가므로 알리지 않는다
+    const codex = await open();
+    await call(codex, 'start_work', { client: 'codex', codex_thread: '019a0000-0000-7000-8000-000000000001' });
+    assert.ok(!(await callText(codex, 'read_changes', { document: doc })).includes('watch is not running yet'), 'Codex 대화에는 없다');
+    await codex.close();
 
     // 새 연결이면 다시 한 번. 객체 응답이면 watch_off 칸이다
     const again = await open();

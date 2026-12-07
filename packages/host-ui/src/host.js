@@ -141,6 +141,8 @@ const pickToggle = document.getElementById('pickToggle');
 const groupAddBtn = document.getElementById('groupAdd');
 const band = document.getElementById('band');
 const waitBox = document.getElementById('waitBox');
+// 이 사람이 커서를 쥐고 있다는 한 줄. 팁 줄 바로 아래다(rawdev 2026-12-07)
+const cursorNoteEl = document.getElementById('cursorNote');
 // 위쪽 줄의 붙어 있는 참여자 표시와 [고치기] [완료] 버튼(032 47절)
 const presenceEl = document.getElementById('presenceMarks');
 const cursorBtn = document.getElementById('cursorBtn');
@@ -2135,6 +2137,7 @@ async function openDocument(doc) {
   homeEl.hidden = true;
   updateWorkButton();
   renderWatchState();
+  renderCursorNote();
   frame.hidden = false;
   // 앞 작업의 막은 화면 경고는 내린다. 이 작업의 화면 읽기가 다시 정한다
   if (blockedShown) leaveBlockedScreen();
@@ -3368,6 +3371,23 @@ function personBandParts(cursor) {
   return [head, h('span', { class: 'text' }, t('고치려면 [고치기] 를 눌러 {name} 님에게 커서를 요청합니다. 메모는 지금도 쓸 수 있습니다.', { name }))];
 }
 
+/**
+ * 이 사람이 커서를 쥐고 있다는 한 줄(rawdev 2026-12-07 "현재 팁보여주는 화면 바로 밑에 현재 편집권를 쥐고 있고 자동으로 ai에게 넘어가지 않는다고
+ * 말해주는게 좋을 것 같아"). 옮기기를 고르면 커서를 쥐고, 사람의 커서는 시간이 지나도 돌아가지 않는다(cursor.md 6절 2번). 위쪽 줄의 [완료] 만으로는
+ * 알아채기 어려워 08:50 부터 09:20 까지 쥔 줄 모르고 있었다. 팁 줄 바로 아래(#cursorNote)에 두고, 닫기 버튼 없이 커서를 돌려주거나 넘기거나
+ * 빼앗기면 사라진다. 요청 띠와 함께 보일 수 있다. 처음 화면에서는 보이지 않는다.
+ */
+function renderCursorNote() {
+  const show = Boolean(documentId) && homeEl.hidden && !cursorOff() && iHoldCursor();
+  if (!show) {
+    cursorNoteEl.hidden = true;
+    return;
+  }
+  const text = t('지금 이 작업의 커서를 쥐고 있습니다. 쥐고 있는 동안 AI 는 고칠 수 없고, 커서는 저절로 AI 에게 넘어가지 않습니다. 다 고쳤으면 [{done}] 를 누르세요.', { done: t('완료') });
+  if (cursorNoteEl.textContent !== text) cursorNoteEl.textContent = text;
+  cursorNoteEl.hidden = false;
+}
+
 /** 붙어 있는 참여자 표시 하나의 설명. 이름과 종류, 커서를 쥔 지 얼마나 됐는지, AI 가 적은 하는 일이다. 자기 줄은 "나" 다. */
 function presenceTitle(r) {
   const who = r.self ? t('나') : r.kind === 'ai' && r.label ? `${r.name}, ${r.label}` : r.name;
@@ -3383,6 +3403,7 @@ function presenceTitle(r) {
  * 굵고 쥔 AI 는 깜빡인다. 이 화면의 사람 말고 아무도 없으면 숨긴다. 버튼은 사람이 혼자여도 보인다. 커서를 끈 코어에서는 둘 다 숨는다.
  */
 function renderCursorTop() {
+  renderCursorNote();
   const cursor = instancesState?.cursor ?? null;
   if (!documentId || !cursor || cursorOff()) {
     cursorBtn.hidden = true;
@@ -3717,15 +3738,22 @@ async function refreshActivity() {
 // ---- aic watch 표시(rawdev 2026-11-29 "aic watch가 켜져 있는지 사용자가 명확히 인지할 필요가 있어"). AI 는 aic watch 가 이 작업을
 // 지켜보고 있어야 화면에서 보낸 것으로 깨어난다. 코어는 AI 키의 알림 연결이 열려 있는 동안을 지켜보는 것으로 본다(032 22절 2번).
 // Claude Code 의 aic watch 는 AI 를 깨우면 끝나고 AI 가 일을 마친 뒤 다시 켜므로, 그 사이는 꺼짐과 따로 보인다.
+// 이 AI 의 aic watch 가 돌고 있지만 다른 작업을 지켜보면 그 작업의 이름과 함께 따로 보인다(rawdev 2026-12-07). 꺼짐은 이 AI 의 aic watch 가
+// 어느 작업에서도 돌지 않을 때다.
 function watchStateNow(ai, now = Date.now()) {
   if (ai.some((a) => a.watching)) return 'on';
+  if (ai.some((a) => a.watchingOther)) return 'other';
   const recent = newest([...ai.map((a) => (a.watchEndedAt ? { at: a.watchEndedAt } : null)), ...ai.map((a) => a.lastCall)]);
   if (recent && now - Date.parse(recent.at) < RECENT_CALL_MS) return 'busy';
   return 'off';
 }
 
-const WATCH_TEXT = () => ({
+const WATCH_TEXT = (title) => ({
   on: t('aic watch 켜짐: 화면에서 보낸 선택과 옮기기 제안이 AI 에게 바로 갑니다'),
+  other: t(
+    'aic watch 가 다른 작업({title})을 지켜보는 중입니다. 이 작업에서 보낸 것은 AI 가 바로 알지 못합니다. AI 에게 이 작업에서 일해 달라고 하세요',
+    { title },
+  ),
   busy: t('AI 가 일하는 중이라 aic watch 가 잠시 꺼져 있습니다. 일을 마친 뒤에도 꺼져 있으면 AI 에게 aic watch 를 켜 달라고 하세요'),
   off: t('aic watch 꺼짐: 화면에서 보낸 것을 AI 가 바로 알지 못합니다. AI 에게 aic watch 를 켜 달라고 하세요'),
 });
@@ -3737,12 +3765,13 @@ function renderWatchState() {
     return;
   }
   const state = watchStateNow(ai);
-  const text = WATCH_TEXT()[state];
+  const other = ai.find((a) => a.watchingOther)?.watchingOther;
+  const text = WATCH_TEXT(other ? other.title : '')[state];
   watchStateEl.hidden = false;
   watchStateEl.dataset.watch = state;
   watchStateEl.title = text;
   watchStateEl.setAttribute('aria-label', text);
-  watchStateEl.replaceChildren(lineIcon(state === 'on' ? 'eye' : 'eyeOff'));
+  watchStateEl.replaceChildren(lineIcon(state === 'on' || state === 'other' ? 'eye' : 'eyeOff'));
 }
 
 // 누르면 상태 줄에 줄이지 않고 다 보인다. 잠시 꺼짐은 시간이 지나면 꺼짐으로 바뀌므로 가끔 다시 그린다
@@ -8933,6 +8962,7 @@ function showHome() {
     renderHome();
   }
   renderWatchState();
+  renderCursorNote();
   renderLinkLights();
 }
 

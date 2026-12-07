@@ -186,6 +186,12 @@ The session number is long and meaningless, so it is not shown. After the core s
 3. So when a chat window is closed, the cursor held by that conversation becomes empty right away. Before, the bridge did not notice that input had ended and exited without cleanup, and other conversations had to wait 5 minutes or for the person's [Take back].
 4. If the bridge ends in a way it cannot notice, such as a forced kill on Windows, the session is not closed, so the 5 minutes and [Force take back] remain.
 
+### 12.7 Sent selections are taken per conversation too (2026-12-07)
+
+1. A selection the person sent is taken by the conversation, among those with the same AI key, that reads it first with `read_selection`. Other conversations get only one line saying another conversation already took it. Conversations are told apart by the MCP session, as in section 12.2. rawdev's words: "“고치는 방법(제안) : 먼저 읽은 대화가 맡습니다.” 으로 수정" (change it to the suggested fix: the conversation that reads it first takes it).
+2. When the session of the conversation that took it closes in the core (section 12.5 item 1, section 12.6), the next conversation that reads it takes it. Unlike the cursor, it is not released after 5 minutes. A selection does not block writes the way the cursor does, so it never makes another conversation wait.
+3. The details and limits are in [ai-tools.md](ai-tools.md) section 5.6.
+
 ## 13. Remote participants (2026-12-06)
 
 1. **Who adds them.** The person on this computer adds people or AIs in the "Participants" section of the settings. There is no way for a worker to attach on their own. AIC is not restarted.
@@ -238,6 +244,7 @@ The session number is long and meaningless, so it is not shown. After the core s
 8. **Notices.** On a `cursor` or `presence` notice, the screen reads `/instances` again.
 9. **The participants section.** The settings have a "Participants" section. Each row has the name, the id, the kind ("this computer" for default participants, "removed" for removed ones), and [New key] [Remove] for remote participants, with [+ person] [+ AI] below. After adding or issuing a new key, the key is shown once (a read-only field that selects all on focus). [New key] and [Remove] show a confirmation box first.
 10. **Text.** The screen's text uses the Korean original as the key, with English in `lang-en.js`. Before, [Take back] (가져오기) was looked up with the context `cursor` so it could be translated differently from the [Import] for files, but [Force take back] (강제로 가져오기) has only one meaning, so it is looked up without context.
+11. **The line saying that you hold the cursor (2026-12-07).** While this person holds the cursor of the open work, one line appears right below the tip line: "You hold the cursor of this work. While you hold it, the AI cannot edit, and the cursor does not pass to the AI by itself. Press [Done] when you finish." It appears in the same place when the tip line is closed. [Done] is filled with the real name of the button in item 1, and the Korean screen shows "지금 이 작업의 커서를 쥐고 있습니다. 쥐고 있는 동안 AI 는 고칠 수 없고, 커서는 저절로 AI 에게 넘어가지 않습니다. 다 고쳤으면 [완료] 를 누르세요." There is no close button. It goes away when this person no longer holds the cursor: given back with [Done], passed with [Allow], or lost when the participant is removed (section 13 item 6). When the request band of item 5 appears too, both stay. A person's cursor is not given back by time (section 6 item 2), and the [Done] of item 1 alone made it hard to notice that you hold it, so rawdev held it from 08:50 to 09:20 without knowing until a write by Codex showed the request band. rawdev's words: "현재 팁보여주는 화면 바로 밑에 현재 편집권를 쥐고 있고 자동으로 ai에게 넘어가지 않는다고 말해주는게 좋을 것 같아" (it would be good to say, right below the tip line, that I hold the edit right now and it does not pass to the AI by itself). The look is in [host-screen.md](host-screen.md) section 5 item 6.
 
 ## 15. The AI's instructions
 
@@ -272,6 +279,7 @@ What to do on receiving `cursor_with_other_ai` is not in the GUIDE separately. T
 - `packages/core/src/auth/participants.ts`: remote participants (`Participants`), the name check (`participantName`), the conditions for the participants API (`participantsRefusal`), whether a participant is on this computer (`onThisComputer`), the `local_only` text (`LOCAL_ONLY_TEXT`), leaving the folder path out of refusals for remote callers (`withoutFolderPath`).
 - `packages/core/src/engine/engine.ts`: the write check (`requireCursor`, `cursorGate`), the screen's cursor buttons (`cursorAction`), [Force take back] (`takeCursorBack`, `cursorLog`), attached participants (`presenceRows`), a remote participant's branch (`joinWork`), the on/off value (`cursorOn`).
 - `packages/core/src/start.ts`: reads `AIC_CURSOR` and turns it on, and sends `cursorLog` to the core log.
+- `packages/core/src/activity/activity.ts`: the conversation that took a sent selection (`claimSelection`, `CLAIMS_KEPT`).
 - `packages/core/src/mcp/mcp.ts`: conversation information (`connection`), handling `done` (`releaseCursor`), carrying requests (`cursorRequests`), `touch` on every request, refusals and removals for a remote AI (`local`, `localOnlyError`, `remoteReply`).
 - `packages/core/src/reads/reads.ts`: reading again in `read_concept` and `read_changes` (`reread`), the `cursor` and `presence` fields of `/instances` and `describe_document`.
 - `packages/core/src/switch/switch.ts`, `packages/core/src/undo/undo.ts`, `packages/core/src/link/links.ts`: cursor checks for switching, the person's undo, and updating and observing external links (`Links.requireEditing`).
@@ -279,8 +287,8 @@ What to do on receiving `cursor_with_other_ai` is not in the GUIDE separately. T
 - `packages/core/src/store/routing.ts`: participants of every open storage (`allParticipants`), revoking keys (`revokeKeysOf`), participants with keys (`keyedParticipants`).
 - `packages/cli/src/bridge.ts`: closing the session on exit (`endSession`, `END_SESSION_TIMEOUT_MS`).
 - `packages/protocol/src/index.ts`: `CursorView`, `CursorRequestView`, `PresenceView`.
-- `packages/host-ui/src/host.js`: the top bar button and marks (`renderCursorTop`), the band (`renderBand`, `personBandParts`), the waiting box (`renderWaitBox`), [Force take back] (`takeCursor`), the cursor buttons (`sendCursorAction`), the participants section (`participantsView`), reloading the main screen, hiding things on a remote screen (`localScreen`, `applyLocalScreen`).
-- Tests: `tests/conformance/cursor.test.ts`, `tests/conformance/cursor-people.test.ts`, `tests/e2e/cursor.test.ts`, `tests/e2e/participants.test.ts`, `tests/e2e/local-only.test.ts` (things done only on this computer), `tests/e2e/host-lang.test.ts` (screen text), `packages/cli/src/bridge.test.ts`.
+- `packages/host-ui/src/host.js`: the top bar button and marks (`renderCursorTop`), the line saying that you hold the cursor (`renderCursorNote`), the band (`renderBand`, `personBandParts`), the waiting box (`renderWaitBox`), [Force take back] (`takeCursor`), the cursor buttons (`sendCursorAction`), the participants section (`participantsView`), reloading the main screen, hiding things on a remote screen (`localScreen`, `applyLocalScreen`).
+- Tests: `tests/conformance/cursor.test.ts`, `tests/conformance/cursor-people.test.ts`, `tests/e2e/cursor.test.ts`, `tests/e2e/participants.test.ts`, `tests/e2e/local-only.test.ts` (things done only on this computer), `tests/e2e/host-lang.test.ts` (screen text), `tests/e2e/selection-claim.test.ts` (the conversation that takes a sent selection), `packages/cli/src/bridge.test.ts`, `tests/browser/tips.check.mjs` (the line saying that you hold the cursor).
 
 ## Decision records
 

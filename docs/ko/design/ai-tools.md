@@ -21,7 +21,7 @@ AI 는 자기 대화창(Claude Code, Claude Desktop, Codex, Gemini CLI 등)에�
 
 | 도구 | 하는 일 |
 | --- | --- |
-| `start_work` | 사람이 AIC 로 일하자고 할 때 맨 먼저 한 번 부른다. 사람의 화면을 열고 그 대화창에 맞는 깨우기 방법(`wake`)을 준다(4절). 입력은 `client`(`claude-code`, `claude-desktop`, `codex`, `gemini-cli`, `other`)와 Codex 의 `codex_thread` |
+| `start_work` | 사람이 AIC 로 일하자고 할 때 맨 먼저 한 번 부른다. 사람의 화면을 열고 그 대화창에 맞는 깨우기 방법(`wake`)을 준다. 사람이 화면에서 연 작업이 있으면 `open_on_screen` 으로 알린다(4절). 입력은 `client`(`claude-code`, `claude-desktop`, `codex`, `gemini-cli`, `other`)와 Codex 의 `codex_thread` |
 | `list_documents` | 작업 목록. 작업마다 저장소, 마지막 변경(`lastChange`), 열린 옮기기 제안(`switchPending`), 가져온 때(`importedAt`), 보관 작업이면 `archiveOf`. 저장소 목록과 `create_document` 로 연 시작의 결과(`start`)도 담는다 |
 | `create_document` | 새 작업을 시작한다. 바로 만들지 않고 사람의 화면에 저장 장소와 이름을 고르는 창을 띄운다. 사람이 고르면 새 작업(`created`)이거나, 같은 이름의 작업이 있으면 그 작업을 잇는다(`resumed`). 열린 시작은 하나다 |
 | `describe_document` | 작업의 저장소, 활성 화면 목록과 그룹, 지금 편집 인스턴스, 열린 옮기기 제안, 편집 인스턴스의 조작 목록과 예, 화면마다의 사용법(`guides`), 이 컴퓨터의 연결 이름. `archived: true` 면 지운 화면과 옮긴 화면도 싣는다. 작업을 처음 열 때 한 번 부른다 |
@@ -41,7 +41,7 @@ AI 는 자기 대화창(Claude Code, Claude Desktop, Codex, Gemini CLI 등)에�
 | `read_concept` | 개념 화면을 글로 읽는다. 첫 줄은 지금 편집 인스턴스이고, 기준 revision, 내 아직 공통에 들지 않은 변경, 다른 참여자의 변경, 알림, 부딪힘을 함께 준다. `scope`, `instance`, `form`(`text`, `json`), `memos`(7절) |
 | `read_changes` | 마지막으로 읽은 뒤의 새 변경과 전부터 남은 내 변경을 나눠 준다. 일을 시작할 때 먼저 부른다 |
 | `read_memos` | 메모함을 쪽으로 나눠 읽거나 찾는다(`ids`, `query`, `offset`, `limit`) |
-| `read_selection` | 사람이 결과물에서 고르거나 개념 화면에서 가리켜 보낸 선택. 선택을 빼면 지금 선택과 화면에서 고르기만 하고 보내지 않은 것(`Picked on screen now (not sent)`)도 준다 |
+| `read_selection` | 사람이 결과물에서 고르거나 개념 화면에서 가리켜 보낸 선택. 선택을 빼면 지금 선택과 화면에서 고르기만 하고 보내지 않은 것(`Picked on screen now (not sent)`)도 준다. 보낸 선택은 같은 AI 의 대화 가운데 먼저 읽은 대화가 맡는다(5.6절) |
 | `read_image` | 그림을 내는 화면(SVG 그리기, 마인드맵 등)을 PNG 그림으로 받는다. 코어가 그리므로 사람의 화면이 닫혀 있어도 된다. `size` 는 16 부터 1024, 기본 512. `revision` 을 주면 그때의 그림이다 |
 | `read_content` | 화면의 글, 그림, 작업의 파일을 플러그인이 고른 차례로 섞어 읽는다(8절) |
 | `read_history` | revision 을 주면 그때의 상태, 바뀐 것, 원인. record 를 주면 그 record 를 바꾼 revision 들 |
@@ -119,12 +119,13 @@ GUIDE 는 영어 글이고 아래 단락으로 나뉜다. 각 단락의 요지�
 
    | 대화창 | how | 하는 일 |
    | --- | --- | --- |
-   | Claude Code | `background_command` | `command` 의 `aic watch` 를 백그라운드로 켠다(PowerShell 이면 앞에 &). `aic` 로 켜지 않은 코어면 명령이 없다 |
+   | Claude Code | `background_command` | `command` 의 `aic watch` 를 백그라운드로 켠다(PowerShell 이면 앞에 &). note 에는 명령 하나가 작업 하나를 지켜보므로 일하는 작업마다 `--document <작업 id>` 를 붙여 하나씩 켜라는 글이 있다(2026-12-07). `aic` 로 켜지 않은 코어면 명령이 없다 |
    | Codex | `codex_watch` | 셸의 `CODEX_THREAD_ID` 를 `codex_thread` 로 넘겨 다시 부르면 코어가 `aic watch --thread` 를 자식 프로세스로 켠다. 대화마다 하나다. 연결 확인이 끝나야 `ready` 가 true 다 |
    | 그 밖 | `none` | 밖에서 깨울 방법이 없다. 사람이 대화창에서 말하면 `list_documents` 와 `read_selection` 으로 확인한다 |
 
-5. **응답의 `next`.** wake 의 안내를 따른 뒤 `list_documents` 를 읽고, 사람이 만들 것을 말했으면 `list_plugins` 에서 맞는 플러그인을 찾아 `create_document` 를 부르며, 같은 종류의 작업이 있으면 먼저 묻고, 턴마다 첫 변경 요청에 팁 한 줄을 넣으라고 적는다.
-6. **사람이 보낼 글.** 화면은 AI 가 연결하지 않았을 때만 한 줄 `Please start working in AIC. Call start_work of the aic MCP server first.` 를 보인다([host-screen.md](host-screen.md) 7절).
+5. **사람이 화면에서 연 작업(`open_on_screen`, 2026-12-07).** 이 컴퓨터의 사람이 화면에서 연 작업이 있으면 응답에 `open_on_screen: { works, note }` 를 싣는다. `works` 는 작업의 `id` 와 `title` 이고 마지막으로 연 것이 앞이다. `note` 는 사람이 다른 작업을 말하지 않으면 그 작업(여럿이면 첫 작업)에서 이어 하고 Work order 대로 먼저 읽으라고 적고, Codex 면 그래야 그 대화의 watch 가 그 작업을 따라간다는 까닭을 붙인다. 연 작업이 없으면 칸이 없다. Codex 에서 "aic 시작" 을 했는데 AI 가 아무 작업도 읽지 않아 그 대화의 watch 가 따라갈 작업이 없었고, 사람이 화면에 연 작업에서 보낸 선택이 AI 를 깨우지 못했다(rawdev "aic 시작을 했는데, 내가 하던 작업을 감시하지 않고 있어").
+6. **응답의 `next`.** wake 의 안내를 따른 뒤 `list_documents` 를 읽고, 사람이 만들 것을 말했으면 `list_plugins` 에서 맞는 플러그인을 찾아 `create_document` 를 부르며, 같은 종류의 작업이 있으면 먼저 묻고, 턴마다 첫 변경 요청에 팁 한 줄을 넣으라고 적는다.
+7. **사람이 보낼 글.** 화면은 AI 가 연결하지 않았을 때만 한 줄 `Please start working in AIC. Call start_work of the aic MCP server first.` 를 보인다([host-screen.md](host-screen.md) 7절).
 
 ## 5. 깨우기와 aic watch
 
@@ -138,6 +139,8 @@ MCP 서버는 쉬고 있는 AI 를 다시 부를 수 없다. 사람은 AI 가 �
 2. **AI 가 아직 `read_selection` 으로 읽지 않은 사람의 선택.** 읽은 선택으로는 다시 깨우지 않고, 코어가 켜지기 전에 만든 선택으로도 깨우지 않는다. 제안과 선택이 함께 있으면 제안이 먼저다.
 3. **`create_document` 창의 결과.** 사람이 고르거나 취소하면 명령이 결과와 작업 id 를 알리고 끝난다.
 
+명령 하나는 작업 하나를 지켜본다. AI 는 일하는 작업마다 `--document <작업 id>` 를 붙여 하나씩 켜 두고, 다른 작업에서 일을 시작하면 그 작업의 명령도 켠다(GUIDE 의 "Watching for switches and selections", 2026-12-07). `--document` 없이 켠 명령은 작업이 하나면 그 작업을, 여럿이면 사람이 화면에서 마지막으로 연 작업을 지켜보고, 사람이 다른 작업을 열면 그 작업으로 옮긴다. 화면에서 연 작업이 없을 때만 코드 2 로 끝난다. 사람이 연 작업은 이 컴퓨터의 사람(`human-1`)이 작업의 알림 연결을 연 것으로 알고 메모리에만 둔다. GUIDE 와 Claude Code 의 깨우기 안내("It watches one work; start one for each work you work in.")의 문장은 코어 세션이 제안한 것을 rawdev 가 그대로 골랐다("“고칠 문장(제안)” 추천대로 수정").
+
 깨우지 않는 것: 사람이 화면에서 바로 옮긴 것, 화면에서 고르기만 한 것(`setPick`), 메모와 보고 처리, 팁, 화면 지우기. 깨어날 때마다 AI 가 한 차례를 쓰고 사람은 화면에서 자주 누르기 때문이다.
 
 ### 5.3 읽는 방법
@@ -147,15 +150,26 @@ MCP 서버는 쉬고 있는 AI 를 다시 부를 수 없다. 사람은 AI 가 �
 ### 5.4 꺼진 watch 알리기
 
 1. 코어가 대신 watch 를 켜지 않는다. watch 는 AI 의 대화창이 켠 명령이 끝나는 것으로 AI 를 깨우므로 서버가 켠 명령은 아무도 깨우지 않는다(Codex 는 예외로 코어가 켠다, 5.5절).
-2. AI 가 이 코어에서 watch 를 켠 적이 있는데 지금 꺼져 있으면 작업 도구의 응답마다 `watch_off` 알림("watch is off ... start the aic watch command in the background again")을 붙인다. watch 는 끝나는 것으로 AI 를 깨우므로 AI 가 스스로 다시 켜야 하고, 그것을 잊지 않게 하려는 것이다.
-3. 한 번도 켜지 않았으면, `aic` 로 켠 코어만 연결(MCP 세션)마다 작업 도구의 첫 응답에 한 번 알린다. 켤 수 없는 대화창(Claude Desktop)에서 같은 알림이 되풀이되지 않게 한 번으로 그친다.
+2. AI 가 이 코어에서 그 작업의 watch 를 켠 적이 있는데 지금 꺼져 있으면 작업 도구의 응답마다 `watch_off` 알림("watch is off ... start the aic watch command with --document <작업 id> in the background again")을 붙인다. watch 는 끝나는 것으로 AI 를 깨우므로 AI 가 스스로 다시 켜야 하고, 그것을 잊지 않게 하려는 것이다.
+3. 그 작업에서 한 번도 켜지 않았으면, `aic` 로 켠 코어만 연결(MCP 세션)과 작업마다 작업 도구의 첫 응답에 한 번 알린다("watch is not running yet for work <작업 id>. ... start <명령> --document <작업 id> in the background ... aic watch watches one work, so keep one running for each work you work in."). 켤 수 없는 대화창(Claude Desktop)에서 같은 알림이 되풀이되지 않게 한 작업에서 한 번으로 그친다. 2026-12-07 전에는 연결마다 한 번이라 둘째 작업으로 옮긴 AI 가 그 작업의 watch 를 켜지 않은 것을 몰랐다.
+4. `start_work` 로 대화 번호를 알린 Codex 대화에는 2번과 3번의 알림을 붙이지 않는다. 코어가 켠 watch 가 그 대화의 작업을 따라가므로 AI 가 켤 것이 없다.
 
 ### 5.5 Codex
 
 1. Claude Code 와 Codex 는 같은 명령 이름 `aic watch` 를 쓴다(rawdev 2026-11-29). `--thread` 같은 Codex 용 옵션이 있으면 그 Codex 대화에 알림을 넣고 계속 기다리는 쪽이 돈다. 옛 이름 `aic watch-codex` 는 같은 일을 하도록 남았다.
 2. 코어가 켠 `aic watch --thread` 는 그 대화의 AI 가 일하는 작업을 따라간다. `start_work` 가 대화 번호를 받은 MCP 연결에서 AI 가 작업 도구를 부르면, 코어가 그 대화의 지금 작업을 메모리에 적고 `focus` 알림을 보낸다. watch 는 `GET /api/watch-focus?thread=<대화 번호>` 로 읽고 프로세스를 그대로 둔 채 지켜볼 작업만 바꾼다. 대화마다 자기 작업의 알림만 받는다.
+   - 그 대화의 AI 가 아직 작업 도구를 부르지 않았으면 `/api/watch-focus` 는 사람이 화면에서 마지막으로 연 작업을 준다(`from: "screen"`, AI 의 작업이면 `from: "ai"`). 사람이 다른 작업을 열면 코어가 `focus` 알림(data 는 `screen`)을 작업에 매이지 않는 연결과 작업의 알림 연결 둘 다에 보내고, watch 는 다시 읽어 따라간다. AI 가 작업 도구를 부르면 그 작업이 먼저이고, 그 뒤 사람이 화면에서 다른 작업을 열어도 옮기지 않는다(2026-12-07). 사람의 화면은 이 컴퓨터의 참여자가 읽을 때만 준다. 대화 번호 없이 읽으면(`--document` 없이 켠 `aic watch`) 사람의 화면만 준다.
 3. `aic start` 는 Codex 를 찾으면 기존 Codex 공유 서버에 먼저 읽기로 연결하고, 연결되지 않으면 `codex app-server --listen unix://` 를 AIC 의 자식으로 켜 둔다. 이미 켜진 AIC 에는 사람 키로 `POST /api/codex-server` 를 보내 다시 켠다. AIC 가 끝날 때는 자기가 켠 서버만 끈다. `AIC_NO_CODEX_SERVER=1` 로 이 관리를 끈다. `aic watch --check-codex [--thread <UUID>]` 는 서버와 대화를 읽기만 하는 진단이다.
 4. 전달의 실패, 불명, 멈춤은 사람의 AI 연결 칸에 보이고, 자세한 오류는 데이터 폴더의 `watch-codex.log` 에 있다.
+
+### 5.6 먼저 읽은 대화가 선택을 맡는다
+
+1. 같은 AI 키의 대화 둘이 같은 작업을 지켜보면 둘 다 같은 선택 알림에 깨어 같은 선택으로 함께 일했다. rawdev 가 "그것도 확인해줘" 라고 해서 확인한 일이다(2026-12-07). 고치는 방법은 rawdev 의 말 "“고치는 방법(제안) : 먼저 읽은 대화가 맡습니다.” 으로 수정" 대로 정했다.
+2. 보낸 선택(선택 id 가 있는 것)은 `read_selection` 으로 먼저 읽은 대화(MCP 세션, [cursor.md](cursor.md) 12절의 대화 단위)가 맡는다. 같은 AI 의 다른 대화가 그 선택을 읽으면 선택 id 를 주든 빼든 `Selection <id> was already taken by another conversation of this AI, which read it first. There is nothing to do for it in this conversation.` 한 줄만 받는다. 고르기만 한 것도 붙지 않는다.
+3. 맡은 대화는 다시 읽어도 그대로 읽는다. 맡은 대화의 MCP 세션이 코어에서 닫히면(대화를 닫아 `aic bridge` 가 세션을 닫을 때) 다음에 읽는 대화가 맡는다. 세션이 닫힌 것을 코어가 모르면 그 선택은 맡은 채 남는다. 사람이 새 선택을 보내면 새로 맡는다.
+4. 맡은 것은 작업과 참여자마다 메모리에만 두고 최근 50개까지 기억한다(`CLAIMS_KEPT`). 코어를 다시 켜면 비어서 시작한다.
+5. 다른 AI 키(원격 AI 참여자)는 지금처럼 따로 읽는다. 맡는 것은 참여자 안의 대화끼리만이다.
+6. watch 쪽: 깨울 선택은 참여자마다 마지막으로 읽은 선택으로 거르므로, 어느 대화든 먼저 읽으면 같은 AI 키의 다른 watch 는 그 선택으로 다시 깨우지 않는다. 두 watch 가 같은 알림에 함께 깨는 것(읽기 전)은 막지 않는다. 늦게 읽은 대화는 위의 한 줄을 받고, GUIDE 는 그때 할 일이 없다고 적는다.
 
 ## 6. 대화를 시작할 때
 
