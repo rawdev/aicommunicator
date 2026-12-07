@@ -217,6 +217,34 @@ test('다른 화면의 데이터: 목록의 name 을 map 으로 title 로 바꿔
   assert.deepEqual(order, [['', ''], ['The flood', ''], ['Snow road', ''], ['First', ''], ['Second', ''], ['Night', 'Part 1']]);
 });
 
+test('임시 이름과 똑같은 글: 이 들이기가 쓴 임시 이름과 같은 글 줄과 제목은 코어가 data_not_accepted 로 거절해 글이 id 로 바뀌지 않고, 같은 꼴이라도 쓰지 않은 이름이면 글 그대로 들어간다', async () => {
+  const w = await setup();
+  // 조작의 임시 이름($~0.0, $~1.0, $~1.1 ...)과 겹치지 않게 둘째와 셋째 조작에서 쓴다
+  await w.add([
+    { op: 'node.add', input: { name: 'Mina', kind: 'character' } },
+    { op: 'row.add', input: { list: 'scene', title: 'Clash', lines: ['$~0.1'] } },
+    { op: 'row.add', input: { list: 'scene', title: '$~9.0', lines: ['Fine'] } },
+  ]);
+  const out = await w.ex.exportData(w.ai, { instance: 'p1' });
+  assert.deepEqual((await w.data(out.data)).items, [
+    { id: 's1', kind: 'scene', title: 'Clash', lines: ['$~0.1'], body: [] },
+    { id: 's2', kind: 'scene', title: '$~9.0', lines: ['Fine'], body: [] },
+  ]);
+  // 첫 항목의 줄이 $~0.0, 그 글 줄이 $~0.1 이다. 코어가 바꾸면 글 줄의 글이 그 글 줄의 id 가 된다
+  const p = await thrown(w.preview(out.data, 'p2'), 'INVALID_INPUT', 'data_not_accepted');
+  assert.match(p.message, /^Screen p2 \(aic\.story\): the data does not fit what it takes, so nothing was imported\. 1 problem: s1 lines: "\$~0\.1" is exactly the temporary name of a new record in this import/);
+  assert.deepEqual((p.details as { problems: Array<Record<string, unknown>> }).problems.map((x) => [x.item, x.field, x.value]), [['s1', 'lines', '$~0.1']]);
+  await w.switchTo('p2');
+  const latest = await w.latest();
+  const real = (await w.ex.importData(w.ai, { data: out.data, requestId: rid(), base: latest })) as Record<string, any>;
+  assert.deepEqual([real.ok, real.error, real.reason, real.summary], [false, 'INVALID_INPUT', 'data_not_accepted', p.message]);
+  assert.equal(await w.latest(), latest);
+  assert.deepEqual(await w.records('p2', 'row'), []);
+  // 둘째 항목만 들이면 $~9.0 은 이 들이기가 쓰지 않은 이름이라 제목 그대로다
+  const done = await w.importReal(out.data, { select: { items: ['s2'] } });
+  assert.deepEqual((await w.exported('p2')).items, [{ id: done.ids.s2, kind: 'scene', title: '$~9.0', lines: ['Fine'], body: [] }]);
+});
+
 // --- 실행기에 바로 부르는 시험 ---
 
 const snap = async (w: W): Promise<StateSnapshot> => w.tx(async (t) => pluginSnapshot(await w.engine.history.view(t, w.ai.participant)));
@@ -276,7 +304,7 @@ test('놓는 곳: append 는 사실 목록의 끝과 마지막 장면 뒤(그 �
   ]);
 });
 
-test('importData: 글은 표시로 읽지 않는다. 빈 글 줄과 문단, 사실의 본문, 빈 항목은 dropped 에. 사실과 장면은 서로 바뀌지 않고, 임시 이름과 같은 글과 빈 데이터는 거절한다', async () => {
+test('importData: 글은 표시로 읽지 않는다. 빈 글 줄과 문단, 사실의 본문, 빈 항목은 dropped 에. 사실과 장면은 서로 바뀌지 않고 빈 데이터는 거절한다. 임시 이름 꼴의 글도 보통 글로 둔다', async () => {
   const w = await setup([story]);
   await sample(w);
   const s = await snap(w);
@@ -295,8 +323,10 @@ test('importData: 글은 표시로 읽지 않는다. 빈 글 줄과 문단, 사�
   assert.deepEqual(Object.keys(plain.ids), ['a', 'b']);
   const kind = importOf(s, [{ id: 'a', kind: 'scene', title: 'x' }], {}, { a: 'f1' });
   assert.deepEqual([kind.error, /Item a was imported before as the fact f1, and a row cannot change between fact and scene/.test(kind.summary)], ['INVALID_INPUT', true]);
+  // 글 줄의 record 가 $~0.1 이고 그 글도 $~0.1 이다. 스토리는 거절하지 않고 글 그대로 둔다. 이 들이기가 쓴 임시 이름과 똑같은 글은 코어가 거절한다(아래 시험)
   const temp = importOf(s, [{ id: 'a', lines: ['$~0.1'] }]);
-  assert.deepEqual([temp.error, /Item a: "\$~0\.1" is the same as a temporary name of this import/.test(temp.summary)], ['INVALID_INPUT', true]);
+  assert.equal(temp.error, undefined, temp.summary);
+  assert.deepEqual(temp.changes.filter((c: any) => c.type === 'line').map((c: any) => [c.id, c.after.text]), [['$~0.1', ['$~0.1']]]);
   const none = importOf(s, [{ id: 'a', lines: [' '] }]);
   assert.deepEqual([none.error, none.summary], ['INVALID_INPUT', 'Nothing to import: no item has a title, lines or body. Map a field of the data to title, lines or body']);
   // 앞서 들인 줄이 지워졌으면 새로 만든다

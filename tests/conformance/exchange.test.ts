@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { ExchangeState, Exchanges, fixedConnections, Switches, type AicError, type LoadedPlugin } from '../../packages/core/src/index.ts';
 import { ConceptScreens } from '../../packages/core/src/concept/concept.ts';
 import { REMOTE_FOLDER_MISSING_TEXT } from '../../packages/core/src/auth/participants.ts';
@@ -19,7 +20,7 @@ import { stopPngRenderer } from '../../packages/core/src/render/png.ts';
 import { exchangePlugin } from '../fixtures/exchange-fixture.ts';
 import { fixture } from '../fixtures/fixture-plugin.ts';
 import { decodePng } from '../fixtures/png-decode.ts';
-import { fail, ok, world } from './helpers.ts';
+import { fail, ok, runner, story, world } from './helpers.ts';
 
 const tree = exchangePlugin('tree');
 const graph = exchangePlugin('graph');
@@ -633,4 +634,151 @@ test('바깥 표시: 내보낸 항목 가운데 중개기 데이터로 만든 re
   const marks = await w.tx(async (t) => (await screenRelayMarks(t, await w.engine.history.view(t, w.ai.participant), 'p2')).marks);
   assert.deepEqual([...marks.keys()].sort(), ['n3', 'n4']);
   assert.ok(marked.revision);
+});
+
+/** 임시 이름과 같은 글의 거절에서 맞지 않는 것 하나의 까닭. */
+const sameAsTemp = (v: string) => `"${v}" is exactly the temporary name of a new record in this import, and the core cannot tell such text from a reference to that record`;
+
+test('임시 이름과 똑같은 글: 이 들이기가 쓴 임시 이름과 같은 데이터의 글은 바뀌지 않게 data_not_accepted 로 거절하고(미리보기와 실제 들이기), 같은 꼴이라도 쓰지 않은 이름이면 글 그대로 들인다', async () => {
+  const w = await setup([list, tree]);
+  // 시험 화면의 조작은 $~0, $~1 을 쓰므로 이름과 겹치지 않는다. 받는 쪽의 importData 는 노드마다 $~n1, $~n2 를 쓴다
+  await w.add([{ op: 'node.add', input: { name: 'A' } }, { op: 'node.add', input: { name: '$~n2' } }, { op: 'node.add', input: { name: '$~n9' } }]);
+  const out = await w.ex.exportData(w.ai, { instance: 'p1' });
+  const snapshot = () => w.tx(async (t) => ({ latest: await t.latestRevision(), revisions: (await t.allRevisions()).length }));
+  const before = await snapshot();
+  // 둘째 항목의 노드가 $~n2 이고 그 이름도 $~n2 다. 코어가 바꾸면 이름이 새 노드의 id 가 된다
+  const p = await thrown(w.ex.importData(w.ai, { data: out.data, instance: 'p2', preview: true }), 'INVALID_INPUT', 'data_not_accepted');
+  assert.match(p.message, /^Screen p2 \(aic\.ex-tree\): the data does not fit what it takes, so nothing was imported\. 1 problem: n2 name: "\$~n2" is exactly the temporary name of a new record in this import/);
+  const details = p.details as { problems: unknown[]; count: number; accepted: { shape: string } };
+  assert.deepEqual([details.problems, details.count, details.accepted.shape], [[{ item: 'n2', field: 'name', value: '$~n2', problem: sameAsTemp('$~n2') }], 1, 'list']);
+  assert.deepEqual(await snapshot(), before);
+  await w.switchTo('p2');
+  const switched = await snapshot();
+  const real = fail((await w.importReal(out.data)) as never, 'INVALID_INPUT', 'data_not_accepted') as unknown as Record<string, any>;
+  assert.equal(real.summary, p.message);
+  assert.deepEqual(await snapshot(), switched);
+  assert.deepEqual(await w.nodes('p2'), []);
+  // 둘째 항목을 빼면 $~n9 는 이 들이기가 쓰지 않은 이름이라 글 그대로 들어간다($~n1, $~n2 만 쓴다)
+  const done = okOf(await w.importReal(out.data, { select: { items: ['n1', 'n3'] } }));
+  assert.deepEqual(done.ids, { n1: 'n4', n3: 'n5' });
+  assert.deepEqual((await w.nodes('p2')).map((x) => [x.id, x.name, x.src]), [['n4', 'A', 'n1'], ['n5', '$~n9', 'n3']]);
+});
+
+test('임시 이름과 똑같은 글은 플러그인마다 같다: 트리와 스토리가 목록의 이름을 제목으로 받을 때 그 들이기의 임시 이름($~1.0)과 같은 제목은 거절하고, 쓰지 않은 이름($~7.0)은 글 그대로 둔다', async () => {
+  const realTree = runner.load(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../packages/plugin-tree'));
+  const w = await setup([list, realTree, story]);
+  await w.add([{ op: 'node.add', input: { name: 'Alpha' } }, { op: 'node.add', input: { name: '$~1.0' } }, { op: 'node.add', input: { name: '$~7.0' } }]);
+  const out = await w.ex.exportData(w.ai, { instance: 'p1' });
+  const map = { name: 'title' };
+  /** 그 화면에 들이고 미리보기와 실제 들이기의 거절을 본 뒤, 둘째 항목을 빼고 들인 두 record 의 제목. */
+  const check = async (instance: string, pkg: string) => {
+    const p = await thrown(w.ex.importData(w.ai, { data: out.data, instance, preview: true, instructions: { map } }), 'INVALID_INPUT', 'data_not_accepted');
+    assert.ok(p.message.startsWith(`Screen ${instance} (${pkg}): the data does not fit what it takes, so nothing was imported. 1 problem: n2 title: "$~1.0" is exactly the temporary name`), p.message);
+    assert.deepEqual((p.details as { problems: unknown[] }).problems, [{ item: 'n2', field: 'title', value: '$~1.0', problem: sameAsTemp('$~1.0') }]);
+    const latest = await w.latest();
+    const real = fail((await w.importReal(out.data, { map })) as never, 'INVALID_INPUT', 'data_not_accepted');
+    assert.equal(real.summary, p.message);
+    assert.equal(await w.latest(), latest);
+    const done = okOf(await w.importReal(out.data, { map, select: { items: ['n1', 'n3'] } }));
+    const view = await w.tx((t) => w.engine.history.view(t, w.ai.participant));
+    return [done.ids.n1, done.ids.n3].map((id: string) => (view.get(id)!.content as { title: string }).title);
+  };
+  // 트리는 목록을 뿌리 아래에 받고 항목마다 node.add 한 단계라 둘째 항목의 노드가 $~1.0 이다
+  await w.switchTo('p2');
+  await w.add([{ op: 'node.add', input: { title: 'Root' } }]);
+  assert.deepEqual(await check('p2', 'aic.tree'), ['Alpha', '$~7.0']);
+  // 스토리는 항목마다 row.add 한 단계라 둘째 항목의 줄이 $~1.0 이다
+  await w.switchTo('p3');
+  assert.deepEqual(await check('p3', 'aic.story'), ['Alpha', '$~7.0']);
+});
+
+test('미리보기도 실제 들이기처럼 기준을 본다: 없는 기준, 옮긴 뒤에 도착한 옛 기준, 내 history 의 끝보다 앞선 기준은 같은 코드와 까닭과 글로 거절하고 아무것도 남기지 않는다. 다른 참여자의 남은 변경이 있어도 같다', async () => {
+  const w = await setup([tree, tree]);
+  await w.add(SAMPLE);
+  const out = await w.ex.exportData(w.ai, { instance: 'p1' });
+  const beforeSwitch = await w.latest();
+  await w.switchTo('p2');
+  const switched = await w.latest();
+  // AI 가 대상 화면에 쓴다. AI 의 history 의 끝이 옮긴 revision 뒤로 간다. 사람도 쓴다(AI 에게는 아직 합치지 않은 변경)
+  await w.add([{ op: 'node.add', input: { name: 'Mine' } }]);
+  await w.add([{ op: 'node.add', input: { name: 'Holder' } }], w.human);
+  const snapshot = () => w.tx(async (t) => ({ latest: await t.latestRevision(), revisions: (await t.allRevisions()).length }));
+  const before = await snapshot();
+  const instructions = { select: { subtree: 'n2' } };
+  const cases: Array<[string, string, string]> = [
+    ['h9999', 'INVALID_INPUT', 'base_unknown'],
+    [beforeSwitch, 'INVALID_STATE', 'switched_since_base'],
+    [switched, 'STALE_BASE', 'base_behind_own_end'],
+  ];
+  for (const [base, code, reason] of cases) {
+    const p = await thrown(w.ex.importData(w.ai, { data: out.data, preview: true, base, instructions }), code, reason);
+    const real = fail((await w.ex.importData(w.ai, { data: out.data, requestId: rid(), base, instructions })) as never, code, reason);
+    assert.equal(real.summary, p.message);
+  }
+  assert.deepEqual(await snapshot(), before);
+  assert.deepEqual((await w.nodes('p2')).map((x) => x.name), ['Mine']);
+  // 지금의 기준이면 미리보기가 사람의 남은 변경을 합친 상태에서 계획하고, 실제 들이기도 된다
+  const base = await w.latest();
+  const p = okOf(await w.ex.importData(w.ai, { data: out.data, preview: true, base, instructions }));
+  assert.deepEqual([p.base, p.create], [base, { node: 3 }]);
+  assert.deepEqual(await snapshot(), before);
+  okOf(await w.importReal(out.data, instructions));
+});
+
+test('map 의 as lines 와 text: 과정 기록의 decided(글)를 스토리의 lines(글의 목록)로 줄마다 나눠 들이고, 스토리의 lines 를 과정 기록의 decided(글)로 이어 들인다', async () => {
+  const processLog = runner.load(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../packages/plugin-process-log'));
+  const w = await setup([processLog, story]);
+  const items = async (instance: string) => (await w.engine.exchange!.files.read((await w.ex.exportData(w.ai, { instance })).data, w.documentId)).data.items as Array<Record<string, unknown>>;
+  // 과정 기록은 글의 줄바꿈을 \n 으로 고치고 앞뒤 빈칸을 빼고 둔다. \r\n 과 끝의 줄바꿈은 shapes.test.ts 가 본다
+  await w.add([
+    { op: 'log.add', input: { title: 'Storage', decided: 'Keep data files in the temp folder\nDelete them after a day', why: 'They are only for handing over' } },
+    { op: 'log.add', input: { title: 'Gaps', decided: 'First\n\nThird' } },
+  ]);
+  const logOut = await w.ex.exportData(w.ai, { instance: 'p1' });
+  await w.switchTo('p2');
+  // as 없이는 글을 글의 목록 칸에 넣지 못한다. 미리보기도 실제 들이기도 거절하고 아무것도 남기지 않는다
+  const asIs = { map: { decided: 'lines' } };
+  const plain = await thrown(w.ex.importData(w.ai, { data: logOut.data, instance: 'p2', preview: true, instructions: asIs }), 'INVALID_INPUT', 'data_not_accepted');
+  assert.deepEqual((plain.details as { problems: Array<Record<string, unknown>> }).problems.map((x) => [x.field, x.problem]), [
+    ['lines', '"Keep data files in the temp folder\\nDelete them after a day" is not a list of texts'],
+    ['lines', '"First\\n\\nThird" is not a list of texts'],
+  ]);
+  const latest = await w.latest();
+  assert.equal(fail((await w.importReal(logOut.data, asIs)) as never, 'INVALID_INPUT', 'data_not_accepted').summary, plain.message);
+  assert.equal(await w.latest(), latest);
+  // as lines 는 줄마다 나누고 가운데의 빈 줄은 빈 글로 둔다. why 는 스토리가 받지 않아 코어가 뺀다
+  const toStory = { map: { decided: { to: 'lines', as: 'lines' } } };
+  const preview = okOf(await w.ex.importData(w.ai, { data: logOut.data, instance: 'p2', preview: true, instructions: toStory }));
+  assert.deepEqual(preview.received, { fields: ['title', 'lines'] });
+  const done = okOf(await w.importReal(logOut.data, toStory));
+  // 코어는 빈 줄을 빈 글로 넘기고, 빈 글 줄을 만들지 않는 스토리가 그것을 빼고 dropped 에 적는다
+  assert.deepEqual(done.dropped, [
+    { what: 'field why', count: 1, note: 'the target does not take it' },
+    { what: 'blank lines and paragraphs', count: 1, note: 'A line or a paragraph needs text, so none was made' },
+  ]);
+  assert.deepEqual(
+    (await items('p2')).map((x) => [x.title, x.lines]),
+    [
+      ['Storage', ['Keep data files in the temp folder', 'Delete them after a day']],
+      ['Gaps', ['First', 'Third']],
+    ],
+  );
+
+  // 거꾸로: 스토리의 lines 를 as text 로 \n 으로 이어 과정 기록의 decided 로 들인다
+  await w.add([{ op: 'row.add', input: { list: 'scene', title: 'Opening', lines: ['Mina waits.', 'The train is late.'] } }]);
+  const storyOut = await w.ex.exportData(w.ai, { instance: 'p2' });
+  await w.switchTo('p1');
+  const toLog = { map: { lines: { to: 'decided', as: 'text' } } };
+  const back = okOf(await w.importReal(storyOut.data, toLog));
+  assert.equal(Object.keys(back.ids).length, 3);
+  assert.deepEqual(
+    (await items('p1')).map((x) => [x.title, x.decided]),
+    [
+      ['Storage', 'Keep data files in the temp folder\nDelete them after a day'],
+      ['Gaps', 'First\n\nThird'],
+      ['Storage', 'Keep data files in the temp folder\nDelete them after a day'],
+      ['Gaps', 'First\nThird'],
+      ['Opening', 'Mina waits.\nThe train is late.'],
+    ],
+  );
 });

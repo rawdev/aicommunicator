@@ -185,3 +185,33 @@ test('이 컴퓨터의 AI 도 같은 답이다. 작업 폴더가 없어지면 fo
   assert.equal(tools.length, 13);
   for (const text of tools) for (const p of places) assert.ok(!mentions(text, p), `${p} in ${text.slice(0, 300)}`);
 });
+
+test('원격 AI 의 미리보기도 실제 들이기처럼 기준을 본다: 내 history 의 끝보다 앞선 기준, 옮긴 뒤에 도착한 옛 기준, 없는 기준은 실제 들이기와 같은 코드와 까닭과 글로 거절되고 아무것도 남지 않는다', async () => {
+  // 앞 시험들이 편집 인스턴스를 p1 으로 옮겼다. 사람이 p1 에 쓴다(원격 AI 에게는 아직 합치지 않은 변경)
+  const human = { documentId: doc, participant: HUMAN_ID };
+  assert.equal((await engine.apply(human, { requestId: rid(), base: await latest(), steps: [{ op: 'node.add', input: { name: 'Held' } }] })).ok, true);
+  const old = await latest();
+  const out = await call(remoteAi, 'export_data', { document: doc, instance: 'p2' });
+  const instructions = { select: { subtree: 'n4', depth: 1 } };
+  // 원격 AI 가 들인다. 그 history 의 끝이 old 뒤로 간다
+  const done = await call(remoteAi, 'import_data', { document: doc, data: out.data, request_id: rid(), base_revision: old, instructions });
+  assert.equal(done.ok, true, JSON.stringify(done));
+  const before = await latest();
+  const cases: Array<[string, string, string]> = [
+    [old, 'STALE_BASE', 'base_behind_own_end'],
+    ['h1', 'INVALID_STATE', 'switched_since_base'],
+    ['h99999', 'INVALID_INPUT', 'base_unknown'],
+  ];
+  for (const [base, error, reason] of cases) {
+    const preview = await call(remoteAi, 'import_data', { document: doc, data: out.data, preview: true, base_revision: base, instructions });
+    const real = await call(remoteAi, 'import_data', { document: doc, data: out.data, request_id: rid(), base_revision: base, instructions });
+    assert.deepEqual([preview.ok, preview.error, preview.reason], [false, error, reason], JSON.stringify(preview));
+    assert.deepEqual([real.ok, real.error, real.reason], [false, error, reason], JSON.stringify(real));
+    assert.equal(preview.summary, real.summary);
+  }
+  assert.equal(await latest(), before);
+  // 지금의 기준이면 미리보기가 된다(앞서 들인 노드를 고칠 것이 없어 바뀌는 것은 없다)
+  const preview = await call(remoteAi, 'import_data', { document: doc, data: out.data, preview: true, base_revision: before, instructions });
+  assert.deepEqual([preview.ok, preview.base, preview.items], [true, before, 1], JSON.stringify(preview));
+  assert.equal(await latest(), before);
+});

@@ -338,9 +338,11 @@ type Touched = Change & { owner: RecordId | null };
 
 /**
  * 데이터 들이기의 계획(draft_plugin_exchange.md 5.2절). 그 인스턴스의 상태(코어 record 와 다른 인스턴스의 record 는 빠진 것)와 쓰기 검사를 지난
- * 플러그인을 받아 importData 를 부르고 변경과 요약을 돌려준다. 거절은 던진다.
+ * 플러그인을 받아 importData 를 부르고 변경과 요약을 돌려준다. 거절은 던진다. sameAsTemp 는 id 를 정할 때 내용에서 진짜 id 로 바꾼 임시 이름을
+ * 받아, 그 가운데 들인 데이터의 글과 똑같은 것이 있으면 그 거절을 돌려준다(5.2절). 코어는 내용의 그 글이 데이터의 글인지 새 record 를 가리키는
+ * 임시 이름인지 가를 수 없기 때문이다.
  */
-export type Importer = (state: StateSnapshot, plugin: LoadedPlugin) => { changes: Change[]; summary: string };
+export type Importer = (state: StateSnapshot, plugin: LoadedPlugin) => { changes: Change[]; summary: string; sameAsTemp?: (replaced: ReadonlySet<string>) => AicError | null };
 
 /** 한 요청의 plan, validate, extractRefs 를 합친 상한(017 6절). */
 const REQUEST_BUDGET_MS = 10_000;
@@ -1950,16 +1952,18 @@ export class Engine {
       summaries.push(res.summary);
     }
     // 데이터 들이기는 조작 대신 플러그인의 importData 가 계획이다(draft_plugin_exchange.md 5.2절). 임시 이름, owner 검사, id 정하기, 검증이 조작과 같다
+    let sameAsTemp: ReturnType<Importer>['sameAsTemp'];
     if (importer) {
       budget();
       const res = importer(pluginState(), await plugin(instance, 'write'));
       if (!Array.isArray(res.changes)) throw new AicError('PLUGIN_FAILURE', 'importData returned no list of changes');
       takeChanges(res.changes);
       summaries.push(res.summary);
+      sameAsTemp = res.sameAsTemp;
     }
     budget();
     // 단계마다의 요약을 마침표로 나눈다. 빈칸만으로 이으면 어디서 끊기는지 알 수 없다(스토리 0.3.0 손 실험).
-    return { touched, summary: joinSummaries(summaries) };
+    return { touched, summary: joinSummaries(summaries), sameAsTemp };
   }
 
   /**
@@ -1987,8 +1991,11 @@ export class Engine {
       }));
   }
 
-  /** 임시 이름을 진짜 id 로 바꾼다. 거절되면 저장 작업과 함께 번호도 사라진다. */
-  private async assignIds(tx: DocTx, touched: Map<string, Touched>): Promise<{ resolved: Map<string, Touched>; temp: Map<string, string> }> {
+  /**
+   * 임시 이름을 진짜 id 로 바꾼다. 거절되면 저장 작업과 함께 번호도 사라진다. replaced 는 내용에서 실제로 진짜 id 로 바꾼 임시 이름이다(들이기의
+   * sameAsTemp 가 본다).
+   */
+  private async assignIds(tx: DocTx, touched: Map<string, Touched>): Promise<{ resolved: Map<string, Touched>; temp: Map<string, string>; replaced: Set<string> }> {
     const temp = new Map<string, string>();
     for (const [id, c] of touched) {
       if (c.owner !== null && c.prefix && CORE_ID_PREFIXES.includes(c.prefix)) throw new AicError('PLUGIN_FAILURE', `The id prefix ${c.prefix} is reserved by the core`);
@@ -2002,13 +2009,14 @@ export class Engine {
       temp.set(id, real);
     }
     const out = new Map<string, Touched>();
+    const replaced = new Set<string>();
     for (const [id, c] of touched) {
       if (id.startsWith('$') && c.after === null) continue;
       const real = temp.get(id) ?? id;
       const refs = Object.fromEntries(Object.entries(c.refs ?? {}).map(([k, v]) => [k, temp.get(v) ?? v]));
-      out.set(real, { ...c, id: real, after: replaceTemps(c.after, temp), refs });
+      out.set(real, { ...c, id: real, after: replaceTemps(c.after, temp, replaced), refs });
     }
-    return { resolved: out, temp };
+    return { resolved: out, temp, replaced };
   }
 
   /** record 의 참조. 코어 record 는 코어가, 플러그인 record 는 그 인스턴스의 플러그인이 뽑는다. */
@@ -2186,8 +2194,10 @@ export class Engine {
   }
 
   private async planned(tx: DocTx, plugin: PluginGetter, view: StateView, req: OperationRequest, participant: ParticipantId, instance: RecordId, artifact?: PassedArtifact, importer?: Importer): Promise<Planned & { temp: Map<string, string> }> {
-    const { touched, summary } = await this.planSteps(tx, plugin, view, req.steps, instance, artifact, importer);
-    const { resolved, temp } = await this.assignIds(tx, touched);
+    const { touched, summary, sameAsTemp } = await this.planSteps(tx, plugin, view, req.steps, instance, artifact, importer);
+    const { resolved, temp, replaced } = await this.assignIds(tx, touched);
+    const clash = sameAsTemp?.(replaced);
+    if (clash) throw clash;
     const changes = this.toChangeRows(view, resolved);
     const created = changes.filter((c) => c.before === null).map((c) => c.record);
     await this.rejectStale(tx, participant, req.base, new Set(changes.map((c) => c.record)));
@@ -2241,8 +2251,11 @@ export class Engine {
     instance: RecordId,
     importer: Importer,
   ): Promise<{ changes: ChangeRow[]; summary: string; notices: Notice[]; errors: Array<{ code: string; message: string }>; candidate: StateView }> {
-    const { touched, summary } = await this.planSteps(tx, plugin, view, [], instance, undefined, importer);
-    const { resolved, temp } = await this.assignIds(tx, touched);
+    const { touched, summary, sameAsTemp } = await this.planSteps(tx, plugin, view, [], instance, undefined, importer);
+    const { resolved, temp, replaced } = await this.assignIds(tx, touched);
+    // 데이터의 글이 임시 이름과 같은 거절은 실제 들이기(planned)와 같은 차례에 던진다
+    const clash = sameAsTemp?.(replaced);
+    if (clash) throw clash;
     const changes = this.toChangeRows(view, resolved);
     await this.rejectStale(tx, participant, base, new Set(changes.map((c) => c.record)));
     const candidate: StateView = new Map(view);
@@ -2516,12 +2529,20 @@ function fieldOf(content: unknown, field: string): unknown {
   return (content as Record<string, unknown> | null)?.[field] ?? null;
 }
 
-/** 내용에서 임시 이름과 똑같은 글을 진짜 id 로 바꾼다. */
-function replaceTemps(value: unknown, temp: Map<string, string>): unknown {
-  if (typeof value === 'string') return temp.get(value) ?? value;
-  if (Array.isArray(value)) return value.map((v) => replaceTemps(v, temp));
+/**
+ * 내용에서 임시 이름과 똑같은 글을 진짜 id 로 바꾼다. 코어는 플러그인 내용의 뜻을 모르므로 글 값 전체가 임시 이름과 같으면 모두 바꾼다. 바꾼 임시
+ * 이름은 replaced 에 모은다.
+ */
+function replaceTemps(value: unknown, temp: Map<string, string>, replaced: Set<string>): unknown {
+  if (typeof value === 'string') {
+    const real = temp.get(value);
+    if (real === undefined) return value;
+    replaced.add(value);
+    return real;
+  }
+  if (Array.isArray(value)) return value.map((v) => replaceTemps(v, temp, replaced));
   if (value && typeof value === 'object') {
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, replaceTemps(v, temp)]));
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, replaceTemps(v, temp, replaced)]));
   }
   return value;
 }

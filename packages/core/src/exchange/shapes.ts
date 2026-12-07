@@ -49,8 +49,10 @@ const IMPORT_KEYS = ['shape', 'summary', 'fields', 'edgeFields', 'columns', 'fil
 const FIELD_SPEC_KEYS = ['type', 'required', 'values', 'about'];
 const PLACE_SPEC_KEYS = ['about', 'at'];
 const MAP_RULE_KEYS = ['to', 'values', 'else', 'as'];
-/** map 의 as 가 바꾸는 종류. 정해진 값(values)도 이 종류에만 쓴다. */
+/** map 의 as 가 바꾸는 칸의 종류. 정해진 값(values)도 이 종류에만 쓴다. */
 const AS_TYPES: readonly ImportFieldType[] = ['text', 'number', 'boolean'];
+/** map 의 as 에 적는 말. AS_TYPES 에 글을 줄마다 나눠 글의 목록(texts)으로 하는 lines 를 더한 것이다(rawdev 2026-12-07). */
+const MAP_AS: readonly string[] = [...AS_TYPES, 'lines'];
 /** 파일 항목의 뼈대. 파일 모양은 받는 칸을 밝히지 않으므로 이 밖의 칸은 코어가 뺀다. */
 const FILE_FRAME_KEYS = ['key', 'mediaType', 'bytes', 'name', 'width', 'height', 'file'];
 /** data_not_accepted 의 details 에 싣는 맞지 않는 것의 수, 글에 보이는 수, 글에 보이는 값의 길이(4절 4번). */
@@ -606,7 +608,9 @@ function mapRuleProblem(key: string, v: unknown): string | null {
   if (v.values !== undefined && (!isObject(v.values) || !Object.values(v.values).every(isScalar))) return `map.${key}.values must be an object from data values to target values (text, number, true or false)`;
   if (v.else !== undefined && !isScalar(v.else)) return `map.${key}.else must be text, a number, true or false`;
   if (v.else !== undefined && v.values === undefined) return `map.${key}.else is the value for values not listed in values, so it needs values`;
-  if (v.as !== undefined && !(AS_TYPES as readonly unknown[]).includes(v.as)) return `map.${key}.as must be one of ${AS_TYPES.join(', ')}`;
+  if (v.as !== undefined && !(MAP_AS as readonly unknown[]).includes(v.as)) return `map.${key}.as must be one of ${MAP_AS.join(', ')}`;
+  // values 는 값 하나를 다른 값 하나로 바꾸므로, 글의 목록을 만드는 lines 와는 함께 쓰지 않는다(else 는 values 와만 쓴다)
+  if (v.as === 'lines' && v.values !== undefined) return `map.${key}.values changes one value into another, so it cannot be used with as lines, which makes a list of texts`;
   return null;
 }
 
@@ -872,14 +876,84 @@ export function dataNotAccepted(problems: DataProblem[], decl: ImportDeclaration
   );
 }
 
+/**
+ * 데이터에서 names(id 를 정할 때 내용에서 진짜 id 로 바꾼 임시 이름) 가운데 하나와 똑같은 글 값(5.2절). 코어는 플러그인 내용의 뜻을 모르므로 내용에서
+ * 그런 글이 데이터에서 온 글인지 새 record 를 가리키는 임시 이름인지 가를 수 없다. 그래서 하나라도 있으면 들이기를 data_not_accepted 로 거절한다.
+ * 임시 이름과 같은 꼴이라도 이 들이기가 쓰지 않은 이름이면 바뀌지 않으므로 여기에 들지 않는다. 항목의 칸은 항목 id(파일은 열쇠, 표는 행 번호)와
+ * 칸 이름으로, 몸통 밖의 칸(fields 의 뜻, notIncluded, 옆 칸)은 그 칸 이름을 item 으로 적는다. 칸 안의 목록과 객체도 본다. 재귀를 쓰지 않는다.
+ */
+export function sameAsTempText(d: ExchangeData, names: ReadonlySet<string>): DataProblem[] {
+  const out: DataProblem[] = [];
+  if (!names.size) return out;
+  const scan = (item: string, field: string | undefined, value: unknown) => {
+    const stack: unknown[] = [value];
+    while (stack.length) {
+      const v = stack.pop();
+      if (typeof v === 'string') {
+        if (names.has(v)) out.push({ item, ...(field !== undefined ? { field } : {}), value: v, problem: `"${v}" is exactly the temporary name of a new record in this import, and the core cannot tell such text from a reference to that record` });
+      } else if (Array.isArray(v)) {
+        for (let i = v.length - 1; i >= 0; i -= 1) stack.push(v[i]);
+      } else if (isObject(v)) {
+        const values = Object.values(v);
+        for (let i = values.length - 1; i >= 0; i -= 1) stack.push(values[i]);
+      }
+    }
+  };
+  const items = (list: readonly Obj[], label: (x: Obj) => string, skip?: string) => {
+    for (const x of list) for (const [k, v] of Object.entries(x)) if (k !== skip) scan(label(x), k, v);
+  };
+  const byId = (x: Obj) => String(x.id);
+  switch (d.shape) {
+    case 'tree':
+      items(treeNodes(d), byId, 'children');
+      break;
+    case 'list':
+      items(d.items as Obj[], byId);
+      break;
+    case 'graph':
+      items(d.nodes as Obj[], byId);
+      items(d.edges as Obj[], byId);
+      break;
+    case 'file':
+      items(d.files as Obj[], (x) => String(x.key));
+      break;
+    case 'table': {
+      const columns = d.columns as TableColumn[];
+      for (const c of columns) scan('columns', c.key, c);
+      const rowLabel = (n: number) => `row ${Array.isArray(d.rowIndex) ? (d.rowIndex as number[])[n] : n}`;
+      for (const [n, r] of ((d.rows as unknown[][] | undefined) ?? []).entries()) for (const [i, v] of r.entries()) scan(rowLabel(n), columns[i]?.key ?? String(i), v);
+      break;
+    }
+  }
+  for (const [k, v] of Object.entries(d)) if (k !== 'shape' && !BODY_KEYS[d.shape].includes(k)) scan(k, undefined, v);
+  return out;
+}
+
 /** as 가 값을 바꾸지 못했다는 표시. */
 const NOT_CAST = Symbol('not cast');
 
-/** 값의 종류를 바꾼다(MapRule.as). 글은 수와 true, false 를 글로, 수는 유한한 수나 앞뒤 빈칸을 빼면 유한한 수인 글을, 참거짓은 true, false, "true", "false"(큰 글자 작은 글자 가리지 않는다), 1, 0 을 받는다. */
-function castValue(v: unknown, as: 'text' | 'number' | 'boolean'): unknown {
+/** 글의 목록(texts)인가. */
+const isTexts = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
+
+/**
+ * 값의 종류를 바꾼다(MapRule.as). 글은 수와 true, false 를 글로, 글의 목록을 줄바꿈("\n")으로 이은 한 글로 받는다. 수는 유한한 수나 앞뒤 빈칸을 빼면
+ * 유한한 수인 글을, 참거짓은 true, false, "true", "false"(큰 글자 작은 글자 가리지 않는다), 1, 0 을 받는다. lines 는 글을 줄바꿈(\r\n 과 \n)에서
+ * 나눠 글의 목록으로 한다. 끝의 줄바꿈이 만드는 마지막 빈 줄 하나는 빼고, 가운데의 빈 줄은 빈 글로 둔다(texts 는 빈 글을 막지 않는다). 이미 글의
+ * 목록이면 그대로 두고, 수와 true, false 는 한 줄의 목록이 된다.
+ */
+function castValue(v: unknown, as: NonNullable<MapRule['as']>): unknown {
   switch (as) {
     case 'text':
+      if (isTexts(v)) return v.join('\n');
       return typeof v === 'string' ? v : (typeof v === 'number' && Number.isFinite(v)) || typeof v === 'boolean' ? String(v) : NOT_CAST;
+    case 'lines': {
+      if (isTexts(v)) return v;
+      if ((typeof v === 'number' && Number.isFinite(v)) || typeof v === 'boolean') return [String(v)];
+      if (typeof v !== 'string') return NOT_CAST;
+      const lines = v.split(/\r?\n/);
+      if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
+      return lines;
+    }
     case 'number': {
       if (typeof v === 'number') return Number.isFinite(v) ? v : NOT_CAST;
       if (typeof v !== 'string' || v.trim() === '') return NOT_CAST;
@@ -905,7 +979,7 @@ export function convertValue(v: unknown, rule: MapRule): { value: unknown; probl
   let value: unknown = v;
   if (rule.as !== undefined && value !== '') {
     const cast = castValue(value, rule.as);
-    if (cast === NOT_CAST) return { value: v, problem: `${shownValue(v)} cannot be read as ${TYPE_WORDS[rule.as]}` };
+    if (cast === NOT_CAST) return { value: v, problem: `${shownValue(v)} cannot be read as ${rule.as === 'lines' ? 'lines of text' : TYPE_WORDS[rule.as]}` };
     value = cast;
   }
   if (rule.values !== undefined) {

@@ -2179,9 +2179,6 @@ function stepper(s: StateSnapshot) {
   return { state, changes, run };
 }
 
-/** 이 들이기가 짓는 임시 이름의 꼴. 코어는 내용에서 임시 이름과 똑같은 글을 진짜 id 로 바꾸므로 그런 글은 받지 않는다(guardTemp 와 같은 까닭). */
-const IMPORT_TEMP = /^\$~\d+\.\d+$/;
-
 /**
  * 데이터로 사실과 장면을 만든다(plugin-guide 3.12절). 항목마다 row.add(제목과 글 줄)와 para.add(본문)를 데이터의 차례로 부른다.
  * - append: 사실은 사실 목록의 끝, 장면은 읽는 차례의 마지막 장면 바로 뒤(row.add 의 기본). after: at 의 줄이나 묶음 뒤에 차례로. at 이 사실이면 사실이,
@@ -2222,10 +2219,8 @@ function importData(s: StateSnapshot, input: { data: ExchangeData; instructions?
     blank += list.length - out.length;
     return out;
   };
+  // 이 들이기가 쓴 임시 이름과 똑같은 글은 코어가 거절한다(draft_plugin_exchange.md 5.2절). 그런 꼴이라도 쓰지 않은 이름이면 글 그대로 둔다
   const items = (d.items as StoryItem[]).map((x) => {
-    for (const t of [x.title ?? '', ...(x.lines ?? []), ...(x.body ?? [])]) {
-      if (IMPORT_TEMP.test(t)) throw new Reject('INVALID_INPUT', `Item ${x.id}: "${t}" is the same as a temporary name of this import, so it cannot be used as text`);
-    }
     const kind: 'fact' | 'scene' = x.kind === 'fact' ? 'fact' : 'scene';
     if (kind === 'fact') factBody += x.body?.length ?? 0;
     return { id: x.id, kind, title: x.title, lines: filled(x.lines), body: kind === 'scene' ? filled(x.body) : undefined };

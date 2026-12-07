@@ -835,7 +835,7 @@ data: {
 **코어가 이어서 하는 일.** `select` 다음에 이 차례로 합니다.
 
 1. `drop` 이 그 데이터의 필드(표는 열)를 뺍니다.
-2. `map` 이 필드 이름을 바꿉니다. 규칙이면 `as` 가 값을 text, number, boolean 으로 바꾸고, `values` 가 적힌 값을 바꾸며, `else` 는 그 밖의 값이 될 값입니다. graph 는 노드와 선에 같은 map 을 쓰고, table 은 열의 이름을 바꾸고 그 열의 칸을 바꿉니다(`rowsFile` 은 코어가 행을 읽지 않으므로 이름만 바꿉니다).
+2. `map` 이 필드 이름을 바꿉니다. 규칙이면 `as` 가 값을 text, number, boolean 으로 바꾸고, `values` 가 적힌 값을 바꾸며, `else` 는 그 밖의 값이 될 값입니다. `as` 의 `lines` 는 글을 줄바꿈에서 나눠 글의 목록(texts)으로 하고(끝의 빈 줄 하나는 빼고 가운데의 빈 줄은 빈 글로 둡니다), `text` 는 글의 목록을 줄바꿈으로 이어 한 글로 합니다. 그래서 texts 를 받는 플러그인이 빈 글을 받지 않는다면 그 줄을 빼고 `dropped` 에 적습니다. graph 는 노드와 선에 같은 map 을 쓰고, table 은 열의 이름을 바꾸고 그 열의 칸을 바꿉니다(`rowsFile` 은 코어가 행을 읽지 않으므로 이름만 바꿉니다).
 3. 내가 밝히지 않은 필드를 뺍니다(`columns: 'open'` 이면 열을 빼지 않습니다).
 4. 항목 옆의 열쇠 가운데 `extras` 에 없는 것을 뺍니다.
 5. 모든 항목을 내 규정과 견줍니다. 꼭 있어야 하는 필드가 있는지(null, undefined, '' 는 없는 것으로 봅니다), 종류가 맞는지, `values` 안의 값인지 봅니다. 꼭 있어야 하지 않는 빈 필드는 뺍니다. 표의 칸은 그 열의 규정과 견줍니다. 파일은 `mediaTypes`(`;` 앞부분)와 `max` 와 견줍니다. 하나라도 맞지 않으면 아무것도 들이지 않고, AI 는 앞의 20개 문제(`{ item, field?, value?, problem }`)와 모두의 수, 내 규정을 담은 `data_not_accepted` 를 받아 `map` 이나 `drop` 을 고쳐 다시 부릅니다.
@@ -845,7 +845,7 @@ data: {
 
 **`importData` 가 받는 것.** `data` 에는 내가 밝힌 필드만, 내 이름으로, 내 규정에 맞는 값으로 있고, 뼈대와 내가 받는 `extras` 가 함께 옵니다. 그 `fields` 도 내 이름입니다. `instructions` 에는 이미 견준 `place` 와 `options` 만 있고, `select` 는 코어가 쓰지 못한 것(`rowsFile` 표의 `rows` 와 `where`)만 남습니다. `map` 과 `drop` 은 오지 않습니다. 그래서 플러그인은 내 상태를 보아야 아는 것만 봅니다. 예를 들어 `place.at` 이 내 화면의 record 이고 항목을 담을 수 있는지입니다. 그것은 필요한 것을 적은 summary 와 함께 `INVALID_INPUT` 으로 거절합니다. 코어는 그것을 내 규정과 함께 `instructions_invalid` 로 AI 에게 보입니다.
 
-**`importData` 와 `ctx`.** `plan` 처럼 `{ changes, summary, dropped?, ids? }` 를 돌려줍니다. 새 record 는 임시 이름(`$~...`)과 `prefix` 로 만들고, 코어가 id 를 정하며, 내 record 만 바꾸는지 보고, `validate` 를 돌린 뒤, 결과를 revision 하나로 저장합니다. `restore` 와 사람의 Ctrl+Z 가 그것을 되돌립니다. `dropped` 는 넣지 않은 것(`{ what, count?, note? }`)이고, AI 는 코어가 뺀 것 뒤에 이것을 봅니다. `ids` 는 데이터 항목 id(파일은 열쇠)마다 그것을 담은 record(임시 이름이나 이미 있는 id)입니다. 코어는 이 표를 history 에 남기고, 같은 원본 화면에서 내 화면으로 다시 들일 때 아직 있는 record 만 `ctx.imported` 로 줍니다. 이것으로 뒤 부분의 선이 앞 부분에서 만든 노드를 찾고, 같은 화면의 새 내보내기를 다시 들일 때 새로 만들지 않고 그 record 를 고칩니다(스티커와 참조가 끊기지 않습니다). 미리보기면 `ctx.preview` 가 true 입니다. 같은 변경을 돌려주면 코어가 아무것도 저장하지 않습니다.
+**`importData` 와 `ctx`.** `plan` 처럼 `{ changes, summary, dropped?, ids? }` 를 돌려줍니다. 새 record 는 임시 이름(`$~...`)과 `prefix` 로 만들고, 코어가 id 를 정하며, 내 record 만 바꾸는지 보고, `validate` 를 돌린 뒤, 결과를 revision 하나로 저장합니다. `restore` 와 사람의 Ctrl+Z 가 그것을 되돌립니다. `dropped` 는 넣지 않은 것(`{ what, count?, note? }`)이고, AI 는 코어가 뺀 것 뒤에 이것을 봅니다. `ids` 는 데이터 항목 id(파일은 열쇠)마다 그것을 담은 record(임시 이름이나 이미 있는 id)입니다. 코어는 이 표를 history 에 남기고, 같은 원본 화면에서 내 화면으로 다시 들일 때 아직 있는 record 만 `ctx.imported` 로 줍니다. 이것으로 뒤 부분의 선이 앞 부분에서 만든 노드를 찾고, 같은 화면의 새 내보내기를 다시 들일 때 새로 만들지 않고 그 record 를 고칩니다(스티커와 참조가 끊기지 않습니다). 미리보기면 `ctx.preview` 가 true 입니다. 같은 변경을 돌려주면 코어가 아무것도 저장하지 않습니다. 데이터의 글이 이 들이기에서 진짜 id 로 바뀐 임시 이름과 똑같으면 코어가 `data_not_accepted` 로 거절하므로, 들이는 글을 `ctx.tempNames` 로 따로 거절하지 않아도 됩니다.
 
 **그림과 파일.** AI 가 `picture` 로 내보낸 그림은 `file` 이 이미 채워진 `file` 항목으로 옵니다. 코어가 보통의 규칙(10MB 까지는 AIC 안, 그보다 크면 작업 폴더의 내 화면 폴더)대로 내 화면의 작업 파일로 넣었고, 줄이지 않았습니다. 미리보기에서는 `file` 이 자리를 맡은 id 이고 그 사실은 `state.files` 에 있습니다. 이미 있는 작업 파일을 가리키는 항목은 그 id 그대로이고 바이트는 읽지 않습니다.
 

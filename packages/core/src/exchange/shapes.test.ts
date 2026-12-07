@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { ExchangeData, ImportDeclaration, ImportFieldSpec, ImportInstructions } from '@aic/plugin-sdk';
 import type { AicError } from '../engine/engine.ts';
-import { checkDeclaration, checkInstructions, convertData, convertValue, countsOf, cutData, frameProblem, partsOf, receivedFields, samplesOf, PART_MAX_ITEMS, PROBLEMS_SHOWN, type DataProblem } from './shapes.ts';
+import { checkDeclaration, checkInstructions, convertData, convertValue, countsOf, cutData, frameProblem, partsOf, receivedFields, sameAsTempText, samplesOf, PART_MAX_ITEMS, PROBLEMS_SHOWN, type DataProblem } from './shapes.ts';
 
 const treeData = (): ExchangeData => ({
   shape: 'tree',
@@ -361,7 +361,54 @@ test('map 의 규칙: as 는 text, number, boolean 으로 바꾸고, values 는 
   assert.equal(convertValue(2, { to: 'x', values: { 2: false } }).value, false);
 });
 
-test('견주기: 꼭 있어야 하는 칸, 종류, 정해진 값을 모든 항목에서 보고 맞지 않는 것을 모두 모아 data_not_accepted 로 던진다. as 가 바꾸지 못한 값도 그렇다. 꼭 있어야 하지 않는 빈 칸은 뺀다', () => {
+test('map 의 as lines 와 text: lines 는 글을 \\r\\n 과 \\n 에서 나눠 글의 목록으로 하고 끝의 빈 줄 하나만 뺀다. text 는 글의 목록을 \\n 으로 잇는다. 바꾼 뒤 대상의 규정과 견준다', () => {
+  const lines = (v: unknown) => convertValue(v, { to: 'l', as: 'lines' });
+  assert.deepEqual(lines('one\ntwo\r\nthree').value, ['one', 'two', 'three']);
+  assert.deepEqual(lines('one\n').value, ['one'], '끝의 줄바꿈이 만드는 빈 줄은 뺀다');
+  assert.deepEqual(lines('one\n\n').value, ['one', ''], '빼는 것은 마지막 빈 줄 하나뿐이다');
+  assert.deepEqual(lines('one\n\nthree').value, ['one', '', 'three'], '가운데의 빈 줄은 빈 글로 둔다');
+  assert.deepEqual(lines('\r\n').value, ['']);
+  assert.deepEqual(lines('single').value, ['single']);
+  assert.deepEqual(lines(['a', '', 'b']).value, ['a', '', 'b'], '이미 글의 목록이면 그대로다');
+  assert.deepEqual(lines([]).value, []);
+  assert.deepEqual([lines(3).value, lines(false).value], [['3'], ['false']]);
+  for (const v of [{ a: 1 }, ['a', 1], Number.NaN]) assert.match(lines(v).problem!, /cannot be read as lines of text$/, String(v));
+  // 빈 값은 다른 as 처럼 바꾸지 않는다. 그래서 꼭 있어야 하지 않는 칸이면 빠지고, 꼭 있어야 하는 칸이면 없는 것으로 거절된다
+  assert.deepEqual([lines('').value, lines(null).value], ['', null]);
+  const text = (v: unknown) => convertValue(v, { to: 't', as: 'text' });
+  assert.equal(text(['one', '', 'three']).value, 'one\n\nthree');
+  assert.equal(text([]).value, '');
+  assert.equal(text(lines('a\r\nb\n').value).value, 'a\nb', '나눈 것을 다시 이으면 줄바꿈은 \\n 이고 끝의 줄바꿈은 없다');
+  assert.match(text(['a', 2]).problem!, /cannot be read as text$/);
+
+  // 지시의 검사: lines 를 받고, 값 하나를 바꾸는 values 와 함께는 받지 않는다
+  assert.deepEqual(checkInstructions({ map: { a: { to: 'b', as: 'lines' } } }).map, { a: { to: 'b', as: 'lines' } });
+  invalid(() => checkInstructions({ map: { a: { to: 'b', as: 'lines', values: { x: 'y' } } } }), /map\.a\.values changes one value into another, so it cannot be used with as lines/);
+  invalid(() => checkInstructions({ map: { a: { to: 'b', as: 'line' } } }), /map\.a\.as must be one of text, number, boolean, lines\. Nothing was imported/);
+
+  // 들이기의 차례: 바꾼 값을 대상의 규정과 견준다. 글의 목록을 받는 칸에 나눈 줄이 가고, 글을 받는 칸에 이은 글이 간다
+  const dl = decl({ shape: 'list', fields: { title: NAME, lines: { type: 'texts', about: 'Lines' }, decided: { type: 'text', about: 'Decided' } } });
+  const d: ExchangeData = {
+    shape: 'list',
+    fields: {},
+    items: [
+      { id: 'i1', name: 'One', text: 'a\r\nb\n', said: ['x', '', 'y'] },
+      { id: 'i2', name: 'Two', text: '', said: [] },
+    ],
+  };
+  const out = convert(d, { map: { name: 'title', text: { to: 'lines', as: 'lines' }, said: { to: 'decided', as: 'text' } } }, dl);
+  assert.deepEqual(out.data.items, [
+    { id: 'i1', title: 'One', lines: ['a', 'b'], decided: 'x\n\ny' },
+    { id: 'i2', title: 'Two' },
+  ]);
+  // as 없이 글을 글의 목록 칸에 넣으면 지금처럼 거절된다. lines 로 바꾼 값이 글을 받는 칸에 가도 거절된다
+  const plain = refused(() => convert(d, { map: { name: 'title', text: 'lines' } }, dl));
+  assert.deepEqual(plain.problems, [{ item: 'i1', field: 'lines', value: 'a\r\nb\n', problem: '"a\\r\\nb\\n" is not a list of texts' }]);
+  const wrong = refused(() => convert(d, { map: { name: 'title', text: { to: 'decided', as: 'lines' } } }, dl));
+  assert.deepEqual(wrong.problems, [{ item: 'i1', field: 'decided', value: ['a', 'b'], problem: '["a","b"] is not text' }]);
+});
+
+test('견주기:꼭 있어야 하는 칸, 종류, 정해진 값을 모든 항목에서 보고 맞지 않는 것을 모두 모아 data_not_accepted 로 던진다. as 가 바꾸지 못한 값도 그렇다. 꼭 있어야 하지 않는 빈 칸은 뺀다', () => {
   const dl = decl({
     shape: 'list',
     fields: {
@@ -594,4 +641,36 @@ test('맞지 않는 것은 앞 20개를 details 에 싣고 모두의 수를 적�
   assert.match(r.message, /^Screen p2 \(aic\.plan\): the data does not fit what it takes, so nothing was imported\. 25 problems: i0 name: "x{79}… is not one/);
   assert.match(r.message, /i2 name: "x{79}… is not one of the allowed values \("ok"\), and 22 more\. Fix map/);
   assert.ok(r.message.length < 800, `${r.message.length}`);
+});
+
+test('임시 이름과 같은 글: 받은 임시 이름 가운데 하나와 똑같은 글 값만 항목과 칸과 함께 찾는다. 칸 안의 목록과 객체, 표의 행과 열, 몸통 밖의 칸도 본다', () => {
+  const names = new Set(['$~1.0', '$~0.1']);
+  const problem = (v: string) => `"${v}" is exactly the temporary name of a new record in this import, and the core cannot tell such text from a reference to that record`;
+  // 같은 꼴이라도 받은 이름이 아니거나(더 긴 글, 다른 번호) 글이 아닌 값은 들지 않는다
+  const list: ExchangeData = {
+    shape: 'list',
+    fields: { title: 'Title', lines: 'Lines' },
+    items: [
+      { id: 'a', title: '$~1.0', lines: ['ok', '$~0.1'] },
+      { id: 'b', title: '$~1.0 ', lines: ['$~9.9'], meta: { deep: [{ x: '$~0.1' }] } },
+      { id: 'c', title: 10 },
+    ],
+  };
+  assert.deepEqual(sameAsTempText(list, names), [
+    { item: 'a', field: 'title', value: '$~1.0', problem: problem('$~1.0') },
+    { item: 'a', field: 'lines', value: '$~0.1', problem: problem('$~0.1') },
+    { item: 'b', field: 'meta', value: '$~0.1', problem: problem('$~0.1') },
+  ]);
+  assert.deepEqual(sameAsTempText(list, new Set()), []);
+  // 나무는 children 을 따라 모든 노드를, 옆 칸(links)은 그 칸 이름으로 적는다
+  const tree: ExchangeData = { shape: 'tree', fields: { name: 'Name' }, roots: [{ id: 'r', name: 'R', children: [{ id: 'k', name: '$~1.0' }] }], links: [{ from: 'r', to: 'k', label: '$~0.1' }] };
+  assert.deepEqual(sameAsTempText(tree, names).map((p) => [p.item, p.field]), [['k', 'name'], ['links', undefined]]);
+  // 표는 행 번호(rowIndex 가 있으면 원래 번호)와 열 열쇠, 열의 이름은 columns 로 적는다
+  const table: ExchangeData = { shape: 'table', fields: {}, columns: [{ key: 'a', name: '$~0.1', type: 'text' }, { key: 'b', name: 'B', type: 'text' }], rows: [['x', '$~1.0'], ['$~0.1', 'y']], rowIndex: [4, 7] };
+  assert.deepEqual(sameAsTempText(table, names).map((p) => [p.item, p.field]), [['columns', 'a'], ['row 4', 'b'], ['row 7', 'a']]);
+  // 그래프의 선과 파일의 이름도 본다. fields 의 뜻도 플러그인에 가는 글이다
+  const graph: ExchangeData = { shape: 'graph', fields: { name: '$~1.0' }, nodes: [{ id: 'n', name: 'N' }], edges: [{ id: 'e', from: 'n', to: 'n', label: '$~0.1' }] };
+  assert.deepEqual(sameAsTempText(graph, names).map((p) => [p.item, p.field]), [['e', 'label'], ['fields', undefined]]);
+  const file: ExchangeData = { shape: 'file', fields: {}, files: [{ key: 'k', mediaType: 'image/png', bytes: 3, name: '$~1.0', file: 'file-1' }] };
+  assert.deepEqual(sameAsTempText(file, names).map((p) => [p.item, p.field]), [['k', 'name']]);
 });

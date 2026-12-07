@@ -35,12 +35,14 @@ import {
   convertData,
   countsOf,
   cutData,
+  dataNotAccepted,
   droppedOf,
   frameProblem,
   instructionsInvalid,
   partsOf,
   PART_MAX_ITEMS,
   receivedFields,
+  sameAsTempText,
   samplesOf,
   treeLevels,
   type CutResult,
@@ -217,9 +219,10 @@ function outsideOf(d: ExchangeData, marks: ReadonlyMap<RecordId, RelayMark>, scr
 }
 
 /**
- * 바깥 표시를 들인 record 에 어떻게 옮길지(relay.md 8.2절). rawdev 가 정하기 전까지는 안전한 쪽으로, 들인 항목 가운데 바깥 자료가 하나라도 있으면 이
- * 들이기 revision 의 원인에 relay 를 남겨 그 revision 이 바꾼 record 가 모두 표시를 갖게 한다. 원인의 relay 는 하나라(relayCauseIn) 처음 것을 두고,
- * 모두는 importData.relays 에 둔다. 표시를 옮기는 방법을 바꿀 때는 이 함수만 고친다.
+ * 바깥 표시를 들인 record 에 어떻게 옮길지(relay.md 8.2절). 들인 항목 가운데 바깥 자료가 하나라도 있으면 이 들이기 revision 의 원인에 relay 를 남겨
+ * 그 revision 이 바꾼 record 가 모두 표시를 갖게 한다. 표시는 record 를 마지막으로 바꾼 revision 의 원인에서 오고 들이기 하나는 revision 하나라서, 항목마다
+ * 가르려면 표시를 record 마다 저장해야 한다. 그래서 이대로 두기로 정했다(draft_plugin_exchange.md 13절 19번, rawdev 2026-12-07). 원인의 relay 는
+ * 하나라(relayCauseIn) 처음 것을 두고, 모두는 importData.relays 에 둔다. 표시를 옮기는 방법을 바꿀 때는 이 함수만 고친다.
  */
 function importRelayMark(relays: RelayCause[]): Pick<Cause, 'relay'> {
   return relays.length ? { relay: relays[0] } : {};
@@ -707,13 +710,21 @@ export class Exchanges {
       if (res.ids !== undefined && (!isObject(res.ids) || Object.values(res.ids).some((v) => typeof v !== 'string'))) throw new AicError('PLUGIN_FAILURE', `${where}: ids of importData must map data item ids to record ids`);
       holder.dropped = [...cut.dropped, ...dropped.notes];
       holder.ids = (res.ids as Record<string, string> | undefined) ?? {};
-      return { changes: res.changes as never, summary: res.summary };
+      return {
+        changes: res.changes as never,
+        summary: res.summary,
+        // 코어가 내용에서 진짜 id 로 바꾼 임시 이름과 똑같은 글이 데이터에 있으면 아무것도 들이지 않는다(5.2절). 그 글이 바뀌지 않게 하려는 것이다
+        sameAsTemp: (replaced) => {
+          const problems = sameAsTempText(cut.data, replaced);
+          return problems.length ? dataNotAccepted(problems, decl, where) : null;
+        },
+      };
     };
   }
 
   /**
-   * 미리보기(5.3절). 실제 들이기와 같은 차례로 importData 와 validate 를 돌리고 저장 작업을 버린다. 그래서 id 의 번호, blob, 파일 줄, history 가 남지
-   * 않는다. 커서를 쥐지 않고 어느 화면에서나 된다. 그림은 넣지 않고 자리를 맡은 파일 id 와 사실을 넘기며, 넣을 곳(DB 나 화면의 폴더)만 알린다.
+   * 미리보기(5.3절). 실제 들이기와 같은 차례로 기준을 보고 importData 와 validate 를 돌리고 저장 작업을 버린다. 그래서 id 의 번호, blob, 파일 줄,
+   * history 가 남지 않는다. 커서를 쥐지 않고 어느 화면에서나 된다. 그림은 넣지 않고 자리를 맡은 파일 id 와 사실을 넘기며, 넣을 곳(DB 나 화면의 폴더)만 알린다.
    */
   private async preview(
     ctx: RequestContext,
@@ -746,6 +757,9 @@ export class Exchanges {
         if (!(await tx.branch(ctx.participant))) throw new AicError('PERMISSION_DENIED', `${ctx.participant} is not a participant of this work`);
         await this.screen(tx, p.target, 'import');
         const getPlugin = this.engine.lazyPlugin(tx, ctx);
+        // 준 기준은 실제 들이기(engine.event 의 기준 검사)처럼 본다. 없는 기준, 옮긴 뒤에 도착한 옛 기준, 내 history 의 끝이나 앞선 요청이 합치기에 쓴
+        // 기준보다 앞선 기준이면 같은 코드와 까닭으로 던진다. 기준을 빼면 가장 새 revision 이므로 볼 것이 없다
+        if (p.base !== undefined) await this.engine.checkBase(tx, ctx.participant, p.base);
         const base = p.base ?? (await tx.latestRevision())!;
         // 미리보기는 실제 들이기가 계획할 상태와 같은 상태에서 계획해야 한다. 실제 들이기(engine.event)는 다른 참여자의 남은 변경을 기준까지 먼저
         // 합치므로 여기서도 같은 기준으로 합친다. 합친 revision 은 이 저장 작업과 함께 버려진다(Rollback)

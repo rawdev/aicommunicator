@@ -240,8 +240,11 @@ export interface MapRule {
   values?: Record<string, string | number | boolean>;
   /** values 에 없는 값이 될 값. values 와 함께만 쓴다. */
   else?: string | number | boolean;
-  /** 값의 종류를 바꾼다. 바뀌지 않는 값(글 "abc" 를 수로)은 data_not_accepted 로 거절된다. */
-  as?: 'text' | 'number' | 'boolean';
+  /**
+   * 값의 종류를 바꾼다. 바뀌지 않는 값(글 "abc" 를 수로)은 data_not_accepted 로 거절된다. lines 는 글을 줄바꿈(\r\n, \n)에서 나눠 글의 목록으로 하고
+   * (끝의 빈 줄 하나는 빼고 가운데의 빈 줄은 빈 글로 둔다, 이미 목록이면 그대로), text 는 글의 목록을 "\n" 으로 이어 한 글로 한다. lines 는 values 와 함께 쓰지 않는다.
+   */
+  as?: 'text' | 'number' | 'boolean' | 'lines';
 }
 
 /**

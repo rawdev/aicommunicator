@@ -155,7 +155,7 @@
 - `to`: 대상 칸의 이름.
 - `values`: 데이터의 값에서 대상의 값으로. 대상 칸에 정해진 값의 목록이 있을 때 쓴다.
 - `else`: `values` 에 없는 값이 왔을 때 쓸 값. 없으면 그 항목은 규정에 맞지 않는 것으로 거절된다.
-- `as`: `text`, `number`, `boolean` 가운데 하나로 값의 종류를 바꾼다. 바뀌지 않는 값(글 "abc" 를 수로)은 거절된다.
+- `as`: `text`, `number`, `boolean`, `lines` 가운데 하나로 값의 종류를 바꾼다. 바뀌지 않는 값(글 "abc" 를 수로)은 거절된다. `lines` 는 글을 줄바꿈(`\r\n` 과 `\n`)에서 나눠 글의 목록(`texts`)으로 한다. 글 끝의 줄바꿈이 만드는 마지막 빈 줄 하나는 빼고, 가운데의 빈 줄은 빈 글로 남긴다. 빈 글을 받지 않는 대상은 플러그인이 그 줄을 빼고 `dropped` 에 적는다(스토리가 그렇다). 이미 글의 목록이면 그대로 두고, 수와 true, false 는 한 줄의 목록이 된다. 거꾸로 `text` 는 글의 목록을 `\n` 으로 이어 한 글로 한다. 그래서 과정 기록의 `decided`(글)를 스토리의 `lines`(글의 목록)로, 스토리의 `lines` 를 과정 기록의 `decided` 로 넘길 수 있다. `lines` 는 값 하나를 바꾸는 `values` 와 함께 쓰지 않는다(13절 20번).
 
 코어가 하는 일은 이 차례다.
 
@@ -203,11 +203,12 @@
 - `data` 는 코어가 4절의 차례로 자르고 바꾸고 견준 데이터다. 항목에는 대상이 밝힌 칸만, 밝힌 종류와 값으로 있다. 그래서 플러그인은 다른 플러그인의 칸 이름을 알 필요가 없다.
 - `instructions` 에는 `place` 와 `options` 만 남는다(큰 표의 `rowsFile` 처럼 코어가 자르지 못한 `select` 는 남긴다). 둘 다 이미 규정과 견주었다. 플러그인은 `place.at` 의 record 가 있는지처럼 상태를 보아야 아는 것만 검사하고, 맞지 않으면 `INVALID_INPUT` 으로 거절한다.
 - 돌려주는 것은 `plan` 과 같은 `{ changes, summary }` 에 `dropped`(버린 것, `{ what, count?, note? }`)를 더한 것이다. 새 record 는 `plan` 처럼 임시 이름과 `prefix` 로 만들고 코어가 id 를 정한다.
+- **임시 이름과 똑같은 글.** 코어는 저장할 때 내용 안의 글 값 가운데 새 record 의 임시 이름과 정확히 같은 것을 진짜 id 로 바꾼다(`apply_operation` 과 같다). 들이는 글은 다른 화면에서 사람이 쓴 것이라, 그런 글이 우연히 있으면 id 로 바뀐다. 코어는 그 글과 record 를 가리키는 값을 가리지 못한다. 그래서 데이터의 글 값 가운데 이 들이기에서 진짜 id 로 바뀐 임시 이름과 똑같은 것이 있으면 아무것도 들이지 않고 `data_not_accepted` 로 거절하며, 그 항목과 칸과 값을 싣는다. 미리보기와 실제 들이기가 같다. 같은 꼴이라도 이 들이기가 쓰지 않은 이름이면 글 그대로 들어간다. 이 검사는 모든 플러그인에 같으므로 플러그인이 들이는 글을 따로 거절하지 않아도 된다(2026-12-07, 스토리가 하던 거절은 뺐다).
 - 대상 플러그인은 원본 플러그인을 모른다. 모양과 `fields` 와 지시만 본다.
 
 ### 5.3 미리보기
 
-1. 코어는 실제 들이기와 같은 차례로 `importData` 를 부르고 `validate` 까지 돌린 뒤 저장하지 않는다.
+1. 코어는 실제 들이기와 같은 차례로 `importData` 를 부르고 `validate` 까지 돌린 뒤 저장하지 않는다. `base_revision` 을 주면 실제 들이기처럼 먼저 기준을 보고, 쓸 수 없는 기준(없는 기준, 옮긴 뒤에 도착한 옛 기준, 내 history 의 끝보다 앞선 기준 같은 것)이면 실제 들이기와 같은 코드와 까닭과 글로 거절한다. 이때도 아무것도 쓰지 않는다. 그래서 미리보기가 된 기준으로 실제 들이기가 기준 때문에 거절되는 일이 없다. 빼면 가장 새 revision 이다.
 2. 돌려주는 것: 만들고 바꾸고 지울 record 의 종류마다의 수, 새로 생길 것의 앞 몇 개의 이름, `dropped`, `validate` 의 알림과 오류, 지금 대상 화면에서 바뀌는 곳(예: `replace` 로 사라질 표의 행 수).
 3. 미리보기는 커서를 쥐지 않는다. 쓰지 않기 때문이다.
 4. AI 는 미리보기가 사람의 뜻과 맞는지 보고, 사람이 만든 것을 지우거나 바꾸게 되면 먼저 묻는다.
@@ -229,12 +230,13 @@
 | `data_not_found` | `TARGET_NOT_FOUND` | 데이터 id 가 이 작업의 것이 아니거나 이미 지워졌다(코어를 다시 켰거나 하루가 지났다). AI 는 다시 내보낸다 |
 | `shape_not_accepted` | `UNSUPPORTED_CAPABILITY` | 대상이 그 모양을 받지 않는다. `details` 에 받는 모양을 싣는다 |
 | `instructions_invalid` | `INVALID_INPUT` | 지시의 모양이 틀렸거나, `place` 의 방법이나 `options` 가 대상이 밝힌 것이 아니거나, 플러그인이 지시를 거절했다. 대상의 규정을 싣는다 |
-| `data_not_accepted` | `INVALID_INPUT` | 바꾼 데이터가 대상의 규정에 맞지 않는다(꼭 있어야 하는 칸이 없다, 종류가 다르다, 정해진 값 밖이다, 받지 않는 파일 형식이다). 맞지 않는 항목과 칸과 값을 앞 20개까지, 그리고 대상의 규정을 싣는다 |
+| `data_not_accepted` | `INVALID_INPUT` | 바꾼 데이터가 대상의 규정에 맞지 않는다(꼭 있어야 하는 칸이 없다, 종류가 다르다, 정해진 값 밖이다, 받지 않는 파일 형식이다). 데이터의 글이 이 들이기에서 진짜 id 로 바뀐 임시 이름과 똑같을 때도 그렇다(5.2절). 맞지 않는 항목과 칸과 값을 앞 20개까지, 그리고 대상의 규정을 싣는다 |
 | `part_too_large` | `RESOURCE_LIMIT` | 고른 부분이 실행기의 한도를 넘었다. 나눌 수를 함께 알린다(6절) |
 | `not_editing_instance` | `INVALID_STATE` | 대상이 편집 인스턴스가 아니다(실제 들이기만) |
 | `folder_missing` | `INVALID_STATE` | 10MB 를 넘는 파일을 들이는데 정한 작업 폴더가 이 PC 에 없다(실제 들이기만). 원격 참여자에게는 폴더 경로를 뺀 글로 답한다(draft_participant_cursor.md 2.3절) |
 | `folder_unavailable` | `UNSUPPORTED_CAPABILITY` | 10MB 를 넘는 파일을 들이는데 이 코어에 작업 폴더 기능이 없다(실제 들이기만) |
 | (커서) | `INVALID_STATE` | `apply_operation` 과 같은 `cursor_with_other_ai`, `cursor_with_person` 등(cursor.md 5절) |
+| (기준) | `apply_operation` 과 같다 | `base_unknown`, `switched_since_base`, `base_behind_own_end`, `base_regressed`. 미리보기도 `base_revision` 을 주면 같은 코드와 까닭으로 거절한다(5.3절) |
 | (플러그인의 거절) | 플러그인이 낸 코드 | `exportData` 나 `importData` 가 거절했다. 032 30절 15번처럼 어느 화면인지 붙인다 |
 
 데이터는 만든 작업 안에서만 들인다(제안). 작업마다 저장소가 다를 수 있기 때문이다(032 2절).
@@ -348,7 +350,7 @@ ai-tools.md 3절의 단락 표에 "Moving data between screens" 를 "Instances a
 Moving data between screens
 - To use data of one screen in another screen of this work (a mind map in a task tree, a table in another table, a picture on a slide, branches the person picked under a node), do it in steps. describe_document lists what each screen exports and what it imports.
 - 1) export_data with the source screen and a scope: the whole screen, record ids, or a selection the person sent you. It returns a data id and a description (shape, counts, fields and their meaning, samples, what was not included), not the content. Use picture to export a picture of the screen.
-- 2) Read the description and the target screen's imports: the fields (type, required, allowed values), files, place and options it accepts. Write instructions that turn the data into exactly that: which part (select), which data field becomes which target field (map; give to, values, else or as to change values), which data fields to leave out (drop), where to put it (place, one of the target's modes) and options. The core converts, leaves out fields the target does not take (listed in dropped), and refuses with data_not_accepted, listing what does not fit; fix map and call again.
+- 2) Read the description and the target screen's imports: the fields (type, required, allowed values), files, place and options it accepts. Write instructions that turn the data into exactly that: which part (select), which data field becomes which target field (map; give to, values, else or as to change values, and as lines to split text into lines or as text to join lines), which data fields to leave out (drop), where to put it (place, one of the target's modes) and options. The core converts, leaves out fields the target does not take (listed in dropped), and refuses with data_not_accepted, listing what does not fit; fix map and call again.
 - 3) import_data with preview first. Check what would be created, changed and dropped. Ask the person before you replace or remove what they made.
 - 4) import_data without preview. It is a normal write: it takes the cursor and can be undone with restore. For large data, follow parts in the description and import one part at a time.
 - 5) Read the target screen to check, then tell the person in one or two sentences what went in and what did not.
@@ -398,7 +400,7 @@ Moving data between screens
 
 ## 13. 정한 것(rawdev 2026-12-06, 2026-12-07)
 
-첫 초안에서 정한 것(1번에서 6번)과, 같은 날 그 초안을 읽고 다시 정한 것(7번에서 16번), 코어를 만든 뒤 정한 것(17번), 표를 열쇠로 고치는 것을 2026-12-07 에 정한 것(18번)이다. 뒤의 것이 앞의 것과 다르면 뒤의 것을 따른다.
+첫 초안에서 정한 것(1번에서 6번)과, 같은 날 그 초안을 읽고 다시 정한 것(7번에서 16번), 코어를 만든 뒤 정한 것(17번), 표를 열쇠로 고치는 것을 2026-12-07 에 정한 것(18번), 같은 날 바깥 표시와 `map` 의 `as` 를 정한 것(19번과 20번)이다. 뒤의 것이 앞의 것과 다르면 뒤의 것을 따른다.
 
 1. **플러그인끼리 함께 일하는 것은 AIC 의 가장 강한 기능 가운데 하나다.** 마인드맵이나 순서도의 내용을 다른 곳에서 다시 쓰는 것, 다른 플러그인의 결과를 HTML 디자인이나 HTML 슬라이드에 넣는 것, 한 화면에서 고른 것을 다른 화면의 작업 범위로 쓰는 것이 그 예다.
 2. **살아 있는 연결은 하지 않는다.** 원본이 바뀌면 따라 바뀌는 연결은 너무 크다. 필요하면 AI 가 다시 넘긴다.
@@ -435,3 +437,11 @@ Moving data between screens
     - 열쇠는 들이기가 셀을 읽는 것처럼 열 종류로 읽은 값으로 견준다. 숫자는 수로 견주고, 글은 쓴 그대로 견주며 대소문자나 빈칸을 고치지 않는다.
     - `skipExisting` 은 `append` 에만 쓴다. 데이터 안에서 되풀이되는 행은 그대로 더하고, 건너뛴 수를 요약에 적는다.
     - 큰 표(`rowsFile`)는 지금처럼 `new` 로만 받으므로 `update` 와 `skipExisting` 도 받지 않는다.
+19. **바깥 표시는 들이기가 바꾼 record 모두에 붙는 지금 방법을 그대로 둔다(rawdev 2026-12-07).** rawdev: "2개 모두 추천대로 해줘"(이 항목과 20번).
+    - 들인 항목 가운데 중개기 데이터로 만든 record 에서 온 것(바깥 자료, relay.md 8.2절)이 하나라도 있으면, 코어는 그 들이기 revision 의 원인에 중개기를 적는다. 그래서 그 revision 이 바꾼 record 는 바깥 자료가 아닌 항목으로 만든 것까지 모두 바깥 표시를 갖는다.
+    - 표시는 record 를 마지막으로 바꾼 revision 의 원인에서 오고, 들이기 하나는 revision 하나이기 때문이다. 항목마다 표시를 가르려면 표시를 record 마다 저장해야 하는데, 그것은 바깥 표시 전체의 저장 방법을 바꾸는 일이라 하지 않는다. 넓게 붙는 쪽이 안전하기도 하다. 바깥 표시가 붙은 내용은 AI 가 지시가 아닌 자료로 읽기 때문이다.
+    - 응답의 `outside` 는 바깥 자료였던 항목의 수와 중개기를 알리고, 원인의 `importData.relays` 는 그 중개기를 모두 지닌다. 사람이나 AI 가 그 record 를 직접 고치면 표시가 사라지는 것은 다른 바깥 표시와 같다.
+20. **`map` 의 `as` 에 `lines` 를 더하고, `text` 는 글의 목록을 잇는다(rawdev 2026-12-07).** 같은 말("2개 모두 추천대로 해줘")로 정했다. 과정 기록의 `decided` 는 글이고 스토리의 `lines` 는 글의 목록이라, 전에는 AI 가 둘 사이에서 줄을 나누거나 이을 방법이 없었다.
+    - `as: "lines"` 는 코어가 글을 줄바꿈(`\r\n` 과 `\n`)에서 나눠 글의 목록으로 한다. 글 끝의 줄바꿈이 만드는 마지막 빈 줄 하나만 빼고, 가운데의 빈 줄은 빈 글로 남긴다. 받는 칸의 규정(`texts`)이 빈 글을 막지 않기 때문이다. 빈 글 줄을 만들지 않는 대상(스토리)은 플러그인이 그 줄을 빼고 `dropped` 에 적는다. 이미 글의 목록이면 그대로 둔다.
+    - `as: "text"` 는 글의 목록을 `\n` 으로 이어 한 글로 한다. 그래서 거꾸로도 넘길 수 있다.
+    - 바꾸는 것은 대상의 규정과 견주기 전이다(4절의 2번에서 4번). `lines` 는 값 하나를 다른 값 하나로 바꾸는 `values` 와 함께 쓰지 않는다. 빈 값(`null`, 빈 글)은 다른 `as` 처럼 바꾸지 않는다.
