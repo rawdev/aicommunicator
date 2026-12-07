@@ -1,7 +1,7 @@
 // 데이터 넘기기의 두 MCP 도구(draft_plugin_exchange.md 7절). export_data 와 import_data 는 local_only 가 아니어서 원격 AI 도 부르고, 어느 참여자의
 // 응답에도 이 컴퓨터의 경로(data 폴더, 데이터 파일의 폴더, 작업 폴더, 임시 폴더)를 싣지 않는다. 작업 폴더가 없어진 뒤의 folder_missing 도 경로 없이
 // 답한다. describe_document 는 화면마다 exports, imports, picture 를 싣고 guides 에 받는 규정을 싣는다. 대상의 규정에 맞지 않는 데이터는
-// data_not_accepted 로 거절되고, map 의 values 와 else 로 바꾸면 들어간다.
+// data_not_accepted 로 거절되고, map 의 values 와 else 로 바꾸면 들어간다. 원격 AI 는 AI 가 쓴 데이터(data_json, 사람이 올린 JSON 파일의 data_file)도 들인다.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -214,4 +214,49 @@ test('원격 AI 의 미리보기도 실제 들이기처럼 기준을 본다: 내
   const preview = await call(remoteAi, 'import_data', { document: doc, data: out.data, preview: true, base_revision: before, instructions });
   assert.deepEqual([preview.ok, preview.base, preview.items], [true, before, 1], JSON.stringify(preview));
   assert.equal(await latest(), before);
+});
+
+test('원격 AI 가 쓴 데이터: data_json(객체와 그 글)과 사람이 올린 JSON 파일의 data_file 로 들인다. 같은 항목 id 면 앞서 만든 record 를 고친다. 1MB 를 넘는 data_json 은 data_json_too_large 이고, 응답에 이 컴퓨터의 경로가 없다', async () => {
+  const tools = (await remoteAi.listTools()).tools;
+  const tool = tools.find((t) => t.name === 'import_data')!;
+  assert.deepEqual(['data', 'data_json', 'data_file'].map((k) => k in (tool.inputSchema.properties ?? {})), [true, true, true]);
+  assert.match(tool.description!, /a result from outside AIC \(such as a CLI you ran or a file the person gave\) that should go into a screen with the screen's import rules/);
+  const from = answers.length;
+  // 앞 시험이 작업 폴더를 지웠다. 사람이 올리는 작은 JSON 파일은 DB 의 작업 파일로 넣는다
+  engine.fileLimits = { ...engine.fileLimits, largeBytes: 10 * 1024 * 1024 };
+  const data = { shape: 'list', fields: { name: 'Check name' }, items: [{ id: 'lint', name: 'Lint' }, { id: 'unit', name: 'Unit tests' }] };
+  const preview = await call(remoteAi, 'import_data', { document: doc, data_json: data, preview: true });
+  assert.equal(preview.ok, true, JSON.stringify(preview));
+  assert.match(preview.data, /^data-\d+$/);
+  assert.deepEqual([preview.create, preview.description.counts], [{ node: 2 }, { items: 2 }]);
+  const real = await call(remoteAi, 'import_data', { document: doc, data_json: JSON.stringify(data), request_id: rid(), base_revision: await latest() });
+  assert.equal(real.ok, true, JSON.stringify(real));
+  assert.equal(real.data, preview.data, '객체와 같은 JSON 의 글은 같은 데이터다');
+  const lint = real.ids.lint as string;
+  // 사람이 AIC 화면에서 JSON 파일을 올리고 원격 AI 가 그 파일 id 로 들인다
+  const json = JSON.stringify({ ...data, items: [{ id: 'lint', name: 'Lint (passed)' }, { id: 'e2e', name: 'End to end' }] });
+  const res = await fetch(`${server.url}/api/documents/${doc}/files?name=checks.json`, { method: 'POST', headers: { authorization: `Bearer ${humanKey}`, 'content-type': 'application/octet-stream' }, body: json });
+  assert.equal(res.status, 200);
+  const file = ((await res.json()) as { file: { id: string } }).file.id;
+  const fromFile = await call(remoteAi, 'import_data', { document: doc, data_file: file, request_id: rid(), base_revision: await latest() });
+  assert.equal(fromFile.ok, true, JSON.stringify(fromFile));
+  assert.equal(fromFile.ids.lint, lint, '같은 항목 id 라 앞서 만든 record 를 고친다');
+  assert.match(fromFile.newRecords, /^New records: [a-z0-9]+\(node\)$/);
+  const changed = await storage.transaction(doc, async (tx) => (await tx.changesOf(fromFile.revision)).find((c) => c.record === lint)!);
+  assert.deepEqual([(changed.before as { name: string }).name, (changed.after as { name: string }).name], ['Lint', 'Lint (passed)']);
+  // 한도를 넘는 글과 틀린 데이터
+  const big = await call(remoteAi, 'import_data', { document: doc, data_json: JSON.stringify({ ...data, items: [{ id: 'x', name: 'y'.repeat(1024 * 1024) }] }), preview: true });
+  assert.deepEqual([big.ok, big.error, big.reason], [false, 'RESOURCE_LIMIT', 'data_json_too_large'], JSON.stringify(big).slice(0, 300));
+  assert.match(big.summary, /add it with add_file and give its file id in data_file/);
+  const twice = await call(remoteAi, 'import_data', { document: doc, data_json: { ...data, items: [{ id: 'a', name: 'A' }, { id: 'a', name: 'B' }] }, preview: true });
+  assert.deepEqual([twice.ok, twice.reason], [false, 'data_invalid']);
+  assert.match(twice.summary, /id a appears twice/);
+  const missing = await call(remoteAi, 'import_data', { document: doc, data_file: 'file-999', preview: true });
+  assert.deepEqual([missing.ok, missing.reason], [false, 'data_file_not_found']);
+  // 이 시험의 응답에 이 컴퓨터의 경로가 없다
+  const places = [dataDir, await engine.exchange!.files.folder(), os.tmpdir(), fs.realpathSync(os.tmpdir()), os.homedir()];
+  const mentions = (text: string, p: string) => text.includes(p) || text.includes(JSON.stringify(p).slice(1, -1)) || text.includes(p.replace(/\\/g, '/'));
+  const texts = answers.slice(from).map((a) => a.text);
+  assert.equal(texts.length, 6);
+  for (const text of texts) for (const p of places) assert.ok(!mentions(text, p), `${p} in ${text.slice(0, 300)}`);
 });

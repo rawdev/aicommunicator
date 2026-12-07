@@ -1,14 +1,18 @@
 // 화면 사이에 데이터를 넘기는 두 단계(draft_plugin_exchange.md, rawdev 2026-12-06 "데이터를 넘겨주고 끝날 줄 알았거든?"). 내보내기(export_data)는
 // 원본 화면의 데이터를 AIC 의 모양 하나로 데이터 파일에 두고 설명을 돌려주는 읽기다. 들이기(import_data)는 그 파일과 AI 의 지시로 대상 화면의 변경을
 // 만드는 보통의 쓰기다(미리보기는 아무것도 남기지 않는다). 둘은 서로 모르고, 둘 사이에는 데이터 파일 하나만 있다. 두 도구는 이 컴퓨터의 경로를 받거나
-// 돌려주지 않으므로 원격 참여자도 쓴다(7절). 코어는 바깥에 아무것도 보내지 않는다(외부 연결, 중개기를 부르지 않는다).
+// 돌려주지 않으므로 원격 참여자도 쓴다(7절). 코어는 바깥에 아무것도 보내지 않는다(외부 연결, 중개기를 부르지 않는다). 들이기는 AI 가 AIC 밖에서 얻은
+// 결과를 AIC 의 데이터 모양으로 쓴 것(인자의 data_json 이나 작업 파일의 data_file)도 받는다(14절, 13절 21번). 코어는 그것을 데이터 파일로 두고 그 뒤는
+// 내보낸 데이터와 같게 들인다. 코어는 아무것도 실행하지 않는다.
 import { createHash } from 'node:crypto';
+import type { Readable } from 'node:stream';
 import {
   canonicalJson,
   ERROR_CODES,
   isRevisionId,
   type Cause,
   type ErrorCode,
+  type ImportDataCause,
   type OperationFail,
   type OperationOk,
   type RecordId,
@@ -19,8 +23,8 @@ import type { DataDeclaration, ExchangeData, ExchangeNote, ImportDeclaration, Im
 import { REMOTE_FOLDER_MISSING_TEXT } from '../auth/participants.ts';
 import { rendersSvg, type ConceptScreens } from '../concept/concept.ts';
 import { AicError, inactiveInstance, movedInstance, pluginSnapshot, type Engine, type Importer, type RequestContext } from '../engine/engine.ts';
-import { planFileFacts } from '../files/facts.ts';
-import { fileIdsInState, pluginFileFacts, type StagedFile, type WorkFiles } from '../files/files.ts';
+import { FILE_ID, planFileFacts } from '../files/facts.ts';
+import { fileIdsInState, pluginFileFacts, type FileContent, type StagedFile, type WorkFiles } from '../files/files.ts';
 import type { StateView } from '../history/history.ts';
 import { RELAY_WRAPPED, relayHeadline, relayWrapped, screenRelayMarks, type RelayMark } from '../link/relay-marks.ts';
 import { pngSize, PNG_SIDE_MAX, PNG_SIDE_MIN, type PngSize } from '../render/png.ts';
@@ -45,6 +49,7 @@ import {
   sameAsTempText,
   samplesOf,
   treeLevels,
+  writtenProblem,
   type CutResult,
   type FileItem,
   type PreparedData,
@@ -60,6 +65,13 @@ const OUTSIDE_SHOWN = 100;
 /** 미리보기가 이름을 보이는 새 record 와 바뀌는 record 의 수. */
 const PREVIEW_NEW = 5;
 const PREVIEW_TARGET = 20;
+/**
+ * AI 가 import_data 의 인자에 직접 쓰는 데이터(data_json)의 한도(1MB). UTF-8 바이트로 잰다. 인자의 글은 AI 가 대화에서 그대로 써서 보내므로 데이터가
+ * 클수록 AI 의 입력과 출력이 함께 커지기 때문이다(14절 2번). 작업 파일(data_file)에는 새 한도가 없다(13절 21번).
+ */
+export const DATA_JSON_MAX_BYTES = 1024 * 1024;
+/** 앞서 들인 것의 표에서 AI 가 쓴 데이터를 묶는 원본의 이름. 인스턴스 id(p1 같은 것)와 겹치지 않는다. */
+const WRITTEN_SOURCE = ':written';
 
 /** 바깥 표시(relay.md 8.2절)가 있는 record 에서 온 데이터 항목. all 이면 항목을 가를 수 없어 데이터 전체가 바깥 자료다. */
 export interface DataOutside {
@@ -78,6 +90,11 @@ type ExchangeMeta = DataMeta & { outside?: DataOutside };
 export class ExchangeState {
   readonly files: DataFiles;
   readonly imported = new ImportedIds();
+  /**
+   * AI 가 쓴 데이터로 만든 데이터 파일의 id. 작업과, 인자의 글의 해시나 작업 파일 id 마다 하나다. 같은 데이터를 다시 주면(미리보기 뒤의 실제 들이기)
+   * 그 데이터 파일을 다시 쓴다. 작업 파일 id 는 같은 작업에서 같은 바이트에만 같으므로 바뀐 파일이 옛 데이터로 들어가지 않는다.
+   */
+  readonly written = new Map<string, string>();
   constructor(opts: DataFilesOptions = {}) {
     this.files = new DataFiles(opts);
   }
@@ -89,24 +106,37 @@ export class ExchangeState {
   }
 }
 
-/** 들인 revision 하나의 원인에서 읽은 것. */
+/** 들인 revision 하나의 원인에서 읽은 것. source 는 원본 화면의 id 이고, AI 가 쓴 데이터면 WRITTEN_SOURCE 다. */
 interface ImportEntry {
   seq: number;
-  source: RecordId;
+  source: string;
   ids: Record<string, RecordId>;
 }
 
 /** 원인(cause.importData)에서 들이기를 읽는다. 모양이 맞지 않으면 null 이다. */
 function importEntry(r: { seq: number; cause: unknown }): ImportEntry | null {
   const c = (r.cause as { importData?: unknown } | null)?.importData;
-  if (!isObject(c) || !isObject(c.from) || typeof c.from.instance !== 'string' || !isObject(c.ids)) return null;
+  if (!isObject(c) || !isObject(c.from) || !isObject(c.ids)) return null;
+  const source = typeof c.from.instance === 'string' ? c.from.instance : c.from.written === 'text' || c.from.written === 'file' ? WRITTEN_SOURCE : null;
+  if (source === null) return null;
   const ids = Object.fromEntries(Object.entries(c.ids).filter(([, v]) => typeof v === 'string')) as Record<string, RecordId>;
-  return { seq: r.seq, source: c.from.instance, ids };
+  return { seq: r.seq, source, ids };
+}
+
+/** 앞서 들인 것의 표에서 이 데이터의 원본. 내보낸 데이터는 원본 화면이고, AI 가 쓴 데이터는 글이든 작업 파일이든 모두 하나다(14절 2번). */
+function sourceOf(meta: DataMeta): string {
+  return meta.written ? WRITTEN_SOURCE : (meta.instance as RecordId);
+}
+
+/** 들인 revision 의 원인에 적는 from. AI 가 쓴 데이터면 글인지 작업 파일인지만 적는다. */
+function causeFrom(meta: DataMeta): ImportDataCause['from'] {
+  return meta.written ?? { instance: meta.instance as RecordId, plugin: meta.plugin as string, revision: meta.revision as RevisionId };
 }
 
 /**
  * 앞서 들인 것의 표(6절 3번, 13절 16번). 들인 revision 의 원인(cause.importData.ids)이 "데이터 항목 id → 만든 record id" 를 지니고, 같은 원본 화면에서
- * 같은 화면으로 들일 때 그것을 모아 ctx.imported 로 넘긴다. 뒤에 들인 것이 앞의 것을 이기고, 지금 상태에 그 화면의 record 로 있는 것만 넘긴다. 그래서
+ * 같은 화면으로 들일 때 그것을 모아 ctx.imported 로 넘긴다. AI 가 쓴 데이터는 모두 한 원본으로 본다. 그래서 AI 가 같은 항목에 같은 id 를 쓰면 글로
+ * 주든 작업 파일로 주든 앞서 만든 record 를 고친다(14절 2번). 뒤에 들인 것이 앞의 것을 이기고, 지금 상태에 그 화면의 record 로 있는 것만 넘긴다. 그래서
  * 되돌린 들이기가 만든 id 는 넘기지 않는다. 작업마다 history 를 한 번 읽어 메모리에 두고, 뒤로는 새 revision 만 읽는다. 메모리에는 읽기 전용 저장 작업이
  * 읽은 것(COMMIT 된 것)만 넣는다. 코어를 다시 켜면 처음부터 다시 읽는다.
  */
@@ -126,8 +156,8 @@ export class ImportedIds {
     this.docs.set(documentId, { seq: Math.max(known.seq, ...rows.map((r) => r.seq)), entries });
   }
 
-  /** 저장 작업 안에서 source 화면에서 target 화면으로 앞서 들인 것. 메모리 뒤의 revision 은 이 저장 작업에서 읽고 메모리에 넣지 않는다. */
-  async mapFor(tx: DocTx, source: RecordId, target: RecordId, state: StateView): Promise<Record<string, RecordId>> {
+  /** 저장 작업 안에서 source(원본 화면이나 WRITTEN_SOURCE)에서 target 화면으로 앞서 들인 것. 메모리 뒤의 revision 은 이 저장 작업에서 읽고 메모리에 넣지 않는다. */
+  async mapFor(tx: DocTx, source: string, target: RecordId, state: StateView): Promise<Record<string, RecordId>> {
     const known = this.docs.get(tx.documentId) ?? { seq: 0, entries: [] };
     const later = (await tx.allRevisions(known.seq)).map(importEntry).filter((e): e is ImportEntry => e !== null);
     const out: Record<string, RecordId> = {};
@@ -270,6 +300,95 @@ function partTooLarge(where: string, items: number, why: string): AicError {
     undefined,
     { suggestedParts },
   );
+}
+
+/** AI 가 쓴 데이터를 어떻게 써야 하는지(data_invalid 의 글 끝). 항목 id 는 다시 들일 때 같은 record 를 찾는 열쇠다(14절 2번). */
+const WRITTEN_HELP =
+  'Write it like export_data data: { "shape", "fields": { field: meaning }, ... } with roots (tree), items (list), nodes and edges (graph), columns and rows (table), or files (file, each pointing to a work file id in file). Give every item an id that is unique in the data and stays the same for the same item of the source (a file name or a row key, for example), so that importing it again updates the records made before';
+
+/** AI 가 쓴 데이터가 AIC 의 데이터 모양이 아니다(14절 2번). 아무것도 들이지 않았고 무엇을 고칠지 함께 적는다. where 는 data_json 이나 data_file 과 그 id 다. */
+function dataInvalid(where: string, problem: string): AicError {
+  return new AicError('INVALID_INPUT', `${where} is not data in an AIC JSON shape: ${problem}. Nothing was imported. ${WRITTEN_HELP}`, 'data_invalid');
+}
+
+/**
+ * import_data 의 data_json(AI 가 인자에 쓴 데이터)을 JSON 의 글로. JSON 객체이면 그 JSON 이고, 글이면 그 글이다. 한도(DATA_JSON_MAX_BYTES)는 그 글의
+ * UTF-8 바이트로 잰다. 넘으면 화면의 폴더에 JSON 파일로 쓰고 add_file 로 넣어 data_file 로 주라고 알린다(14절 2번).
+ */
+function jsonArgument(v: unknown): string {
+  const text = typeof v === 'string' ? v : isObject(v) ? JSON.stringify(v) : null;
+  if (text === null) throw new AicError('INVALID_INPUT', 'data_json must be the data itself: a JSON object such as { "shape": "list", "fields": { ... }, "items": [ ... ] }, or that JSON as text', 'data_invalid');
+  const bytes = Buffer.byteLength(text, 'utf8');
+  if (bytes > DATA_JSON_MAX_BYTES) {
+    throw new AicError(
+      'RESOURCE_LIMIT',
+      `data_json is ${bytes} bytes of JSON, over ${DATA_JSON_MAX_BYTES} bytes (1MB), the limit for data written in the argument. Nothing was imported. Write the same JSON to a file in the folder of the target screen (screen_folder in describe_document), add it with add_file and give its file id in data_file; a file has no such limit. If you are not on the computer that runs AIC, ask the person to add the file on the AIC screen`,
+      'data_json_too_large',
+      undefined,
+      { bytes, max: DATA_JSON_MAX_BYTES },
+    );
+  }
+  return text;
+}
+
+/** data_file 의 작업 파일을 읽지 못한 까닭. 작업 폴더 안의 경로를 싣는 거절을 경로 없는 글로 바꾼다(7절 5번). */
+const READ_REFUSED: Record<string, string> = {
+  secret_file: 'it may hold keys or passwords, so AIC does not read it',
+  folder_not_set: 'it is a file in the work folder, and no work folder is set for this work on this computer. The person sets the folder on the AIC screen',
+  folder_unavailable: 'it is a file in a work folder, and this core does not use work folders',
+  folder_file_missing: 'it is missing from the work folder. Ask the person to put it back, or write the JSON file again and add it with add_file',
+  folder_file_changed: 'it was changed in the work folder outside AIC and no longer matches the record. Add the changed JSON file again with add_file and give its new id',
+};
+
+/** 작업 파일 읽기(WorkFiles.content)의 거절을 data_file 의 거절로. folder_missing 은 clean 이 경로 없는 글로 바꾼다. 모르는 까닭은 글을 싣지 않는다. */
+function readRefused(e: unknown, id: string): unknown {
+  if (!(e instanceof AicError) || !e.reason || e.reason === 'folder_missing') return e;
+  const why = READ_REFUSED[e.reason];
+  return new AicError(e.code, why ? `Work file ${id} was not read as data, because ${why}. Nothing was imported` : `Work file ${id} was not read as data (${e.reason}). Nothing was imported`, e.reason);
+}
+
+/** 흘려 읽는 원본(큰 작업 파일)을 바이트로. */
+async function readAll(stream: Readable): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  for await (const c of stream) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c as Uint8Array));
+  return Buffer.concat(chunks);
+}
+
+/** AI 가 쓴 데이터의 설명(import_data 응답의 description). export_data 의 설명(3.5절)과 같은 칸에, 데이터 id 를 다시 쓰라는 note 를 붙인다. */
+export interface WrittenDescription {
+  shape: ExchangeData['shape'];
+  counts: unknown;
+  fields: Record<string, string>;
+  samples: unknown;
+  notIncluded: ExchangeNote[];
+  parts: unknown;
+  note: string;
+}
+
+function writtenDescription(id: string, data: ExchangeData, rows: ReadonlyMap<string, { bytes: number }>): WrittenDescription {
+  return {
+    shape: data.shape,
+    counts: countsOf(data, data.shape === 'table' && typeof data.rowsFile === 'string' ? (rows.get(data.rowsFile)?.bytes ?? null) : null),
+    fields: data.fields,
+    samples: samplesOf(data),
+    notIncluded: data.notIncluded ?? [],
+    parts: partsOf(data),
+    note: `Your data is kept in AIC as ${id}. To import it again, into another screen, or in parts with the selects in parts, give data: "${id}" instead of sending it again. It is deleted one day after its last use and when the core restarts`,
+  };
+}
+
+/** AI 가 쓴 데이터로 데이터 파일을 만든 뒤의 거절에 붙이는 글. 같은 데이터를 다시 보내지 않고 데이터 id 로 고쳐 부르게 한다. */
+const keptText = (id: string) => `The data you gave is kept in AIC as ${id}; call again with data: "${id}" instead of sending it again`;
+const withKept = (summary: string, id: string) => `${summary.replace(/\.\s*$/, '')}. ${keptText(id)}`;
+const keptDetails = (details: unknown, id: string) => (details === undefined ? { data: id } : isObject(details) ? { ...details, data: id } : details);
+
+function keptError(e: AicError, id: string): AicError {
+  return new AicError(e.code, withKept(e.message, id), e.reason, e.conflicts, keptDetails(e.details, id), e.extra);
+}
+
+function keptFail(f: OperationFail, id: string | null): OperationFail {
+  if (!id) return f;
+  return { ...f, summary: withKept(f.summary, id), details: keptDetails(f.details, id) } as OperationFail;
 }
 
 /** 미리보기의 저장 작업을 버리는 신호. 담은 값이 미리보기의 답이다. */
@@ -490,15 +609,33 @@ export class Exchanges {
   // -------------------------------------------------------------------------------------------------------------------------------
   // 들이기(5절)
 
+  /**
+   * 들이기. 데이터는 셋 가운데 하나다. data 는 export_data 나 앞선 import_data 가 준 데이터 id, dataJson 은 AI 가 인자에 쓴 데이터(JSON 객체나 그 글,
+   * 1MB 까지), dataFile 은 AI 가 쓴 JSON 파일의 작업 파일 id 다(14절). 뒤의 둘은 데이터 파일로 두고 그 id 와 설명을 응답에 싣는다.
+   */
   async importData(
     ctx: RequestContext,
-    input: { instance?: string; data?: unknown; instructions?: unknown; preview?: boolean; requestId?: string; base?: string; humanWords?: string; selection?: string },
+    input: {
+      instance?: string;
+      data?: unknown;
+      dataJson?: unknown;
+      dataFile?: unknown;
+      instructions?: unknown;
+      preview?: boolean;
+      requestId?: string;
+      base?: string;
+      humanWords?: string;
+      selection?: string;
+    },
   ): Promise<unknown> {
+    // AI 가 쓴 데이터로 데이터 파일을 만든 뒤의 거절에는 그 데이터 id 를 붙인다. 같은 데이터를 다시 보내지 않고 고쳐 부르게 하려는 것이다
+    const made: { id: string | null } = { id: null };
     try {
-      const out = await this.importIn(ctx, input);
-      return isObject(out) && out.ok === false ? cleanFail(out as unknown as OperationFail) : out;
+      const out = await this.importIn(ctx, input, made);
+      return isObject(out) && out.ok === false ? keptFail(cleanFail(out as unknown as OperationFail), made.id) : out;
     } catch (e) {
-      const c = clean(e, 'import the data');
+      let c = clean(e, 'import the data');
+      if (made.id && c instanceof AicError) c = keptError(c, made.id);
       // 실제 들이기의 거절은 apply_operation 과 같은 답(latest, editing 같은 칸)으로 돌려준다. 미리보기는 읽기처럼 던진다
       if (input.preview !== true && (c instanceof AicError || c instanceof PluginCallError)) return cleanFail(await this.engine.failure(ctx, c));
       throw c;
@@ -507,23 +644,62 @@ export class Exchanges {
 
   private async importIn(
     ctx: RequestContext,
-    input: { instance?: string; data?: unknown; instructions?: unknown; preview?: boolean; requestId?: string; base?: string; humanWords?: string; selection?: string },
+    input: {
+      instance?: string;
+      data?: unknown;
+      dataJson?: unknown;
+      dataFile?: unknown;
+      instructions?: unknown;
+      preview?: boolean;
+      requestId?: string;
+      base?: string;
+      humanWords?: string;
+      selection?: string;
+    },
+    made: { id: string | null },
   ): Promise<unknown> {
     const preview = input.preview === true;
     if (input.base !== undefined && !isRevisionId(input.base)) throw new AicError('INVALID_INPUT', 'base_revision must be a revision id such as h17');
     if (!preview && (!input.requestId || !input.base)) throw new AicError('INVALID_INPUT', 'base_revision and request_id are required for a real import. A preview (preview: true) can leave them out');
+    const given = [input.data, input.dataJson, input.dataFile].filter((v) => v !== undefined).length;
+    if (given !== 1) {
+      throw new AicError(
+        'INVALID_INPUT',
+        `${given ? 'Give only one of data, data_json and data_file' : 'Give the data to import'}: data is a data id from export_data or from an earlier import_data, data_json is data you wrote in an AIC JSON shape (up to 1MB), and data_file is the work file id of a JSON file in that shape`,
+      );
+    }
+    // 인자에 쓴 데이터는 먼저 크기를 본다. 같은 요청인지는 그 글의 해시로 본다(글 전체를 요청의 해시에 넣지 않는다)
+    const jsonText = input.dataJson !== undefined ? jsonArgument(input.dataJson) : null;
+    const jsonHash = jsonText !== null ? createHash('sha256').update(jsonText).digest('hex') : null;
     const eventReq = {
       requestId: input.requestId ?? '',
       base: input.base ?? '',
-      importData: { instance: input.instance ?? null, data: input.data ?? null, instructions: input.instructions ?? null, humanWords: input.humanWords ?? null, selection: input.selection ?? null },
+      importData: {
+        instance: input.instance ?? null,
+        data: input.data ?? null,
+        instructions: input.instructions ?? null,
+        humanWords: input.humanWords ?? null,
+        selection: input.selection ?? null,
+        // 데이터 id 로 준 요청의 해시는 전과 같게 둔다(응답을 받지 못해 다시 보낸 옛 요청도 같은 요청으로 본다)
+        ...(jsonHash !== null ? { dataJson: jsonHash } : {}),
+        ...(input.dataFile !== undefined ? { dataFile: input.dataFile } : {}),
+      },
     };
     // 같은 요청을 다시 보냈으면(응답을 받지 못한 AI) 데이터 파일이 지워졌어도 남긴 응답을 돌려준다
     if (!preview) {
       const seen = await this.replayed(ctx, eventReq);
       if (seen !== null) return seen;
     }
-    const { meta, data } = (await this.state.files.read(input.data, ctx.documentId)) as { meta: ExchangeMeta; data: ExchangeData };
-    await this.state.files.touch(meta.id);
+    let meta: ExchangeMeta;
+    let data: ExchangeData;
+    let described: WrittenDescription | null = null;
+    if (input.data !== undefined) {
+      ({ meta, data } = (await this.state.files.read(input.data, ctx.documentId)) as { meta: ExchangeMeta; data: ExchangeData });
+      await this.state.files.touch(meta.id);
+    } else {
+      ({ meta, data, described } = await this.written(ctx, jsonText !== null && jsonHash !== null ? { text: jsonText, hash: jsonHash } : { file: input.dataFile }));
+      made.id = meta.id;
+    }
     const pre = await this.read(ctx, async (tx) => {
       const target = input.instance ?? (await this.engine.editing(tx));
       await this.screen(tx, target, 'import');
@@ -559,7 +735,7 @@ export class Exchanges {
     }
     const doors = outsideDoors(plugin);
     await this.state.imported.refresh(this.engine, ctx.documentId);
-    if (preview) return this.preview(ctx, { meta, data, instructions, decl, target, where, pictures, doors, base: input.base });
+    if (preview) return this.preview(ctx, { meta, data, instructions, decl, target, where, pictures, doors, base: input.base, described });
 
     // 실제 들이기. 그림은 저장 작업 밖에서 넣을 준비를 하고(10MB 를 넘으면 화면의 폴더에 쓴다) 줄은 들이기의 저장 작업 안에서 넣는다
     const staged = new Map<string, StagedFile>();
@@ -586,7 +762,7 @@ export class Exchanges {
         await this.engine.requireCursor(tx, ctx);
         if (input.selection && !(await tx.selection(input.selection)) && !(await tx.conceptSelection(input.selection))) throw new AicError('TARGET_NOT_FOUND', `Selection ${input.selection} is not in this work`);
         const view = await this.engine.history.view(tx, ctx.participant);
-        const imported = await this.state.imported.mapFor(tx, meta.instance, instance, view);
+        const imported = await this.state.imported.mapFor(tx, sourceOf(meta), instance, view);
         const cut = prepared(data, instructions, new Set(Object.keys(imported)), decl, where);
         // 코어가 만든 그림을 대상 화면의 작업 파일로 넣고 그 id 를 넘긴다
         const placed: Record<string, string> = {};
@@ -610,13 +786,13 @@ export class Exchanges {
                 if (real) holder.real[item] = real;
               }
               return {
-                importData: { data: meta.id, from: { instance: meta.instance, plugin: meta.plugin, revision: meta.revision }, instructions: input.instructions ?? {}, ids: holder.real, ...(relays.length ? { relays } : {}) },
+                importData: { data: meta.id, from: causeFrom(meta), instructions: input.instructions ?? {}, ids: holder.real, ...(relays.length ? { relays } : {}) },
                 ...importRelayMark(relays),
               };
             },
           ),
         );
-        return this.importAnswer(ok, changes, holder, placed, doors);
+        return this.importAnswer(ok, changes, holder, placed, doors, meta, described);
       });
     } catch (e) {
       await discard();
@@ -631,19 +807,124 @@ export class Exchanges {
     return out;
   }
 
-  /** 실제 들이기의 응답(5.4절 4번). 새 revision, 요약, 버린 것, 새로 생긴 record(read_changes 의 New records 와 같은 모양), 항목마다의 record. */
+  /**
+   * AI 가 쓴 데이터를 데이터 파일로 둔다(14절, 13절 21번). 인자의 글(text, 1MB 까지는 jsonArgument 가 보았다)이나 작업 파일(file)의 JSON 을 읽고, 내보낸
+   * 데이터 파일과 같은 뼈대인지(writtenProblem) 본 뒤 데이터 id 를 준다. 항목 id 가 없거나 겹치면 data_invalid 다. 파일 항목의 형식과 바이트는 작업
+   * 파일에서 채운다. 바깥 표시는 붙이지 않는다(apply_operation 과 같다, 14절 4번). 같은 작업에서 같은 글이나 같은 작업 파일을 다시 주면 그 데이터 파일을
+   * 다시 쓴다(ExchangeState.written). 이 컴퓨터의 경로는 받지도 싣지도 않는다(7절).
+   */
+  private async written(
+    ctx: RequestContext,
+    given: { text: string; hash: string } | { file: unknown },
+  ): Promise<{ meta: ExchangeMeta; data: ExchangeData; described: WrittenDescription }> {
+    if ('file' in given && (typeof given.file !== 'string' || !FILE_ID.test(given.file))) {
+      throw new AicError('INVALID_INPUT', 'data_file must be the id of a work file of this work, such as file-7. Add a JSON file with add_file to get one', 'data_invalid');
+    }
+    const files = this.state.files;
+    const fileId = 'file' in given ? (given.file as string) : null;
+    // 작업 파일의 줄은 파일 항목의 사실을 채우고, 가리킨 파일이 이 작업의 것인지 보고, 큰 표의 rowsFile 의 크기를 설명에 싣는 데 쓴다
+    const rows = await this.read(ctx, async (tx) => new Map((await tx.workFiles()).map((r) => [r.id, r])));
+    const key = `${ctx.documentId}\u0000${fileId !== null ? `file ${fileId}` : `json ${(given as { hash: string }).hash}`}`;
+    const known = this.state.written.get(key);
+    if (known) {
+      try {
+        const kept = (await files.read(known, ctx.documentId)) as { meta: ExchangeMeta; data: ExchangeData };
+        await files.touch(known);
+        return { meta: kept.meta, data: kept.data, described: writtenDescription(known, kept.data, rows) };
+      } catch (e) {
+        if (!(e instanceof AicError && e.reason === 'data_not_found')) throw e;
+        this.state.written.delete(key);
+      }
+    }
+    const where = fileId !== null ? `data_file ${fileId}` : 'data_json';
+    const text = fileId !== null ? await this.workFileText(ctx, fileId) : (given as { text: string }).text;
+    let data: unknown;
+    try {
+      data = JSON.parse(text);
+    } catch (e) {
+      throw dataInvalid(where, `it is not JSON (${Array.from(String((e as Error).message)).slice(0, 200).join('')})`);
+    }
+    const problem = writtenProblem(data, rows);
+    if (problem) throw dataInvalid(where, problem);
+    const written = data as ExchangeData;
+    const id = await files.nextId();
+    const meta: ExchangeMeta = {
+      id,
+      document: ctx.documentId,
+      participant: ctx.participant,
+      instance: null,
+      plugin: null,
+      revision: null,
+      scope: null,
+      shape: written.shape,
+      createdAt: new Date(files.now()).toISOString(),
+      overlaid: [],
+      sidecars: {},
+      written: fileId !== null ? { written: 'file', file: fileId } : { written: 'text' },
+    };
+    try {
+      await files.write(meta, written);
+    } catch (e) {
+      await files.remove(id);
+      throw e;
+    }
+    this.state.written.set(key, id);
+    return { meta, data: written, described: writtenDescription(id, written, rows) };
+  }
+
+  /**
+   * data_file 의 작업 파일을 글로 읽는다(14절 2번). 코어의 작업 파일 읽기(WorkFiles.content)로 원본을 읽으므로 작업 파일의 규칙(10MB 까지는 DB, 넘으면
+   * 작업 폴더와 견준 뒤 흘려 읽기, 비밀 파일 거절)이 그대로이고 새 한도는 없다. 글은 그 파일의 인코딩으로 푼다. 한 글로 풀 수 없을 만큼 크면(이 실행
+   * 환경의 글 길이 한도) 여러 파일로 나누라고 알린다. 거절의 글에 작업 폴더 안의 경로를 싣지 않는다(7절 5번).
+   */
+  private async workFileText(ctx: RequestContext, id: string): Promise<string> {
+    let got: FileContent | null;
+    try {
+      got = await this.workFiles.content(ctx, id, false);
+    } catch (e) {
+      throw readRefused(e, id);
+    }
+    if (!got) {
+      throw new AicError('TARGET_NOT_FOUND', `Work file ${id} is not in this work, or its original is no longer in AIC. Nothing was imported. Add the JSON file again with add_file and give its new id in data_file`, 'data_file_not_found');
+    }
+    const { row, body } = got;
+    if (row.encoding === null) {
+      if (!Buffer.isBuffer(body)) body.destroy();
+      throw new AicError('INVALID_INPUT', `Work file ${id} (${row.fileName}, ${row.mediaType}) is not text. Nothing was imported. data_file takes a JSON file in an AIC JSON shape`, 'data_invalid');
+    }
+    const bytes = Buffer.isBuffer(body) ? body : await readAll(body);
+    try {
+      return new TextDecoder(row.encoding).decode(bytes);
+    } catch (e) {
+      if (!(e instanceof RangeError) && (e as NodeJS.ErrnoException).code !== 'ERR_STRING_TOO_LONG') throw e;
+      throw new AicError(
+        'RESOURCE_LIMIT',
+        `Work file ${id} (${bytes.length} bytes) is too large to read as one JSON text. Nothing was imported. Split the data into several JSON files that keep the same item ids, add each with add_file and import them one at a time; later files find the records made from earlier ones`,
+        'data_file_too_large',
+      );
+    }
+  }
+
+  /**
+   * 실제 들이기의 응답(5.4절 4번). 새 revision, 요약, 들인 데이터 id, 버린 것, 새로 생긴 record(read_changes 의 New records 와 같은 모양), 항목마다의
+   * record. AI 가 쓴 데이터면 그 설명(description)도 싣는다.
+   */
   private importAnswer(
     ok: OperationOk,
     changes: ChangeRow[],
     holder: { dropped: ExchangeNote[]; real: Record<string, RecordId>; outside: { items: number; relays: RelayCause[] } },
     placed: Record<string, string>,
     doors: ReturnType<typeof outsideDoors>,
+    meta: ExchangeMeta,
+    described: WrittenDescription | null,
   ): OperationOk {
     const { ids: _temp, created: _created, ...rest } = ok;
     const entries = Object.entries(holder.real);
     const added = changes.filter((c) => c.before === null).map((c) => ({ record: c.record, type: c.type, owner: c.owner, action: 'add' as const, before: null, after: c.after }));
     return {
       ...rest,
+      data: meta.id,
+      ...(described ? { description: described } : {}),
       // 데이터 항목 id → 그것을 담은 record. 나눠 들일 때 다음 부분을 둘 곳(place.at)을 고를 때 쓴다
       ids: Object.fromEntries(entries.slice(0, IDS_SHOWN)),
       ...(entries.length > IDS_SHOWN ? { idsMore: entries.length - IDS_SHOWN } : {}),
@@ -738,6 +1019,8 @@ export class Exchanges {
       pictures: FileItem[];
       doors: ReturnType<typeof outsideDoors>;
       base?: string;
+      /** AI 가 쓴 데이터면 그 설명. */
+      described: WrittenDescription | null;
     },
   ): Promise<unknown> {
     const folders = this.engine.workFolders;
@@ -766,7 +1049,7 @@ export class Exchanges {
         const merged = await this.engine.merge.mergeUpTo(tx, ctx.participant, base);
         await this.engine.checkMergedPlugins(tx, getPlugin, merged);
         const view = await this.engine.history.view(tx, ctx.participant);
-        const imported = await this.state.imported.mapFor(tx, p.meta.instance, p.target, view);
+        const imported = await this.state.imported.mapFor(tx, sourceOf(p.meta), p.target, view);
         const cut = prepared(p.data, p.instructions, new Set(Object.keys(imported)), p.decl, p.where);
         // 그림은 넣지 않는다. 버릴 저장 작업에서 다음 파일 id 를 맡아 자리로 쓰고 그 사실을 플러그인에 넘긴다
         const placeholders: Record<string, WorkFileFacts> = {};
@@ -811,6 +1094,7 @@ export class Exchanges {
           ok: true,
           preview: true,
           data: p.meta.id,
+          ...(p.described ? { description: p.described } : {}),
           instance: p.target,
           shape: p.data.shape,
           items: cut.items,

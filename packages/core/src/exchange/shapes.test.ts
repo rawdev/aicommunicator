@@ -1,10 +1,27 @@
-// 넘기는 데이터의 모양(shapes.ts). 뼈대 검사, 수와 표본과 나눔, describe().data 의 검사, 지시의 검사, select 로 자르기, 그리고 지시대로 칸을 바꾸어 대상의
+// 넘기는 데이터의 모양(shapes.ts). 뼈대 검사(AI 가 쓴 데이터의 것도), 수와 표본과 나눔, describe().data 의 검사, 지시의 검사, select 로 자르기, 그리고 지시대로 칸을 바꾸어 대상의
 // 규정과 견주기(drop, map 의 이름과 규칙, 받지 않는 칸과 옆 칸, 꼭 있어야 하는 칸과 종류와 정해진 값, 표의 열, 파일의 형식과 수, place 와 options)를 본다.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { ExchangeData, ImportDeclaration, ImportFieldSpec, ImportInstructions } from '@aic/plugin-sdk';
 import type { AicError } from '../engine/engine.ts';
-import { checkDeclaration, checkInstructions, convertData, convertValue, countsOf, cutData, frameProblem, partsOf, receivedFields, sameAsTempText, samplesOf, PART_MAX_ITEMS, PROBLEMS_SHOWN, type DataProblem } from './shapes.ts';
+import {
+  checkDeclaration,
+  checkInstructions,
+  convertData,
+  convertValue,
+  countsOf,
+  cutData,
+  frameProblem,
+  partsOf,
+  receivedFields,
+  sameAsTempText,
+  samplesOf,
+  writtenProblem,
+  PART_MAX_ITEMS,
+  PROBLEMS_SHOWN,
+  type DataProblem,
+  type WrittenFileFacts,
+} from './shapes.ts';
 
 const treeData = (): ExchangeData => ({
   shape: 'tree',
@@ -77,6 +94,41 @@ test('뼈대 검사: id 가 비거나 겹치면, children 이 목록이 아니�
   assert.match(frameProblem({ shape: 'file', fields: {}, files: [{ key: 'p', mediaType: 'image/png', bytes: 3, name: 'p.png' }] }, true)!, /no work file id/);
   assert.equal(frameProblem({ shape: 'file', fields: {}, files: [{ key: 'p', mediaType: 'image/png', bytes: 3, name: 'p.png' }] }, false), null);
   assert.match(frameProblem({ shape: 'list', fields: {}, items: [{ id: 'x' }], notIncluded: [{ count: 1 }] }, true)!, /what/);
+});
+
+test('AI 가 쓴 데이터의 뼈대(writtenProblem): 내보낸 데이터와 같은 검사에 더해, 파일 항목은 이 작업의 작업 파일을 가리키고 그 사실로 채운다. rowIndex 와 없는 rowsFile 은 거절한다', () => {
+  const files = new Map<string, WrittenFileFacts>([
+    ['file-2', { mediaType: 'image/png', bytes: 120, fileName: 'chart.png', width: 40, height: 30 }],
+    ['file-3', { mediaType: 'text/csv', bytes: 5000, fileName: 'rows.csv', width: null, height: null }],
+  ]);
+  assert.equal(writtenProblem({ shape: 'list', fields: { name: 'Name' }, items: [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }] }, files), null);
+  // 항목 id 가 없거나 겹치면 내보낸 데이터의 검사와 같은 까닭이다
+  assert.match(writtenProblem({ shape: 'list', fields: {}, items: [{ id: 'a' }, { id: 'a' }] }, files)!, /^id a appears twice$/);
+  assert.match(writtenProblem({ shape: 'list', fields: {}, items: [{ name: 'no id' }] }, files)!, /must have an id/);
+  assert.match(writtenProblem({ shape: 'graph', fields: {}, nodes: [{ id: 'n' }], edges: [{ id: 'n', from: 'n', to: 'n' }] }, files)!, /id n appears twice/);
+  assert.match(writtenProblem([1, 2], files)!, /must be a JSON object/);
+  assert.match(writtenProblem({ shape: 'csv', fields: {} }, files)!, /shape must be one of/);
+  // 파일 항목: 형식, 바이트, 크기는 작업 파일의 것으로 바꾸고(AI 가 적은 값은 믿지 않는다) 이름이 없으면 파일의 이름이다
+  const file = { shape: 'file', fields: {}, files: [{ key: 'chart', file: 'file-2', mediaType: 'text/plain', bytes: 1, width: 9999 }, { key: 'named', file: 'file-2', name: 'Mine.png' }] };
+  assert.equal(writtenProblem(file, files), null);
+  assert.deepEqual(file.files, [
+    { key: 'chart', file: 'file-2', mediaType: 'image/png', bytes: 120, name: 'chart.png', width: 40, height: 30 },
+    { key: 'named', file: 'file-2', name: 'Mine.png', mediaType: 'image/png', bytes: 120, width: 40, height: 30 },
+  ]);
+  const csv = { shape: 'file', fields: {}, files: [{ key: 'rows', file: 'file-3', width: 10, height: 10 }] };
+  assert.equal(writtenProblem(csv, files), null);
+  assert.deepEqual(csv.files[0], { key: 'rows', file: 'file-3', mediaType: 'text/csv', bytes: 5000, name: 'rows.csv' }, '그림이 아닌 파일에는 크기를 두지 않는다');
+  // 작업 파일을 가리키지 않거나 이 작업에 없는 작업 파일을 가리키면 그 까닭이다
+  assert.match(writtenProblem({ shape: 'file', fields: {}, files: [{ key: 'p', mediaType: 'image/png', bytes: 3, name: 'p.png' }] }, files)!, /^file p has no work file id \(file\)\. A file item points to a work file of this work by its id, because data you write carries no bytes; add the file with add_file first$/);
+  assert.match(writtenProblem({ shape: 'file', fields: {}, files: [{ key: 'p', file: 'file-9' }, { key: 'q', file: 'file-8' }] }, files)!, /^file-9, file-8 are not work files of this work\. Add the file with add_file first/);
+  assert.match(writtenProblem({ shape: 'file', fields: {}, files: [{ key: 'p', file: 'file-2' }, { key: 'p', file: 'file-3' }] }, files)!, /file key p appears twice/);
+  // 표: rowIndex 는 코어만 만들고, 큰 표의 rowsFile 은 이 작업의 작업 파일이어야 한다
+  const columns = [{ key: 'a', name: 'A', type: 'text' }];
+  assert.equal(writtenProblem({ shape: 'table', fields: {}, columns, rows: [['x']] }, files), null);
+  assert.match(writtenProblem({ shape: 'table', fields: {}, columns, rows: [['x']], rowIndex: [3] }, files)!, /rowIndex is made by the core/);
+  assert.equal(writtenProblem({ shape: 'table', fields: {}, columns, rowsFile: 'file-3' }, files), null);
+  assert.match(writtenProblem({ shape: 'table', fields: {}, columns, rowsFile: 'file-7' }, files)!, /^file-7 is not a work file of this work/);
+  assert.match(writtenProblem({ shape: 'table', fields: {}, columns, rows: [['x', 'y']] }, files)!, /row 0 has 2 cells/);
 });
 
 test('수와 표본: 나무는 층마다의 수와 너비 우선의 앞 다섯(아이 수), 표는 열 전체와 앞 행, 그래프는 앞 노드와 앞 선이다', () => {

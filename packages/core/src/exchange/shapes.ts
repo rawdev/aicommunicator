@@ -1,5 +1,5 @@
 // 화면 사이에 넘기는 데이터의 모양(draft_plugin_exchange.md 3.3절, 3.5절, 4절, 6절, 8.1절). 코어는 모양과 뼈대(항목의 id, 나무의 children, 선의
-// from 과 to, 표의 열과 행, 파일의 열쇠)만 보고 칸의 뜻은 읽지 않는다. 이 모듈은 뼈대 검사, 설명(수, 표본, 나눔), describe().data 의 검사, 들이기
+// from 과 to, 표의 열과 행, 파일의 열쇠)만 보고 칸의 뜻은 읽지 않는다. 이 모듈은 뼈대 검사(AI 가 쓴 데이터의 것도), 설명(수, 표본, 나눔), describe().data 의 검사, 들이기
 // 지시의 검사와 select 로 자르기, 그리고 지시대로 칸을 바꾸어 대상의 규정과 견주기(13절 17번)를 한다. 파일과 저장소에 닿지 않는 계산뿐이다.
 import {
   EXCHANGE_FRAME_KEYS,
@@ -243,6 +243,60 @@ export function frameProblem(data: unknown, fromPlugin: boolean): string | null 
       return null;
     }
   }
+}
+
+/** 작업 파일의 사실 가운데 AI 가 쓴 데이터의 파일 항목에 채우는 것. 작업 파일의 줄(WorkFileRow)이 이것을 가진다. */
+export interface WrittenFileFacts {
+  mediaType: string;
+  bytes: number;
+  fileName: string;
+  width: number | null;
+  height: number | null;
+}
+
+/**
+ * AI 가 쓴 데이터(draft_plugin_exchange.md 14절 2번)의 뼈대가 틀린 까닭. 맞으면 null 이다. files 는 이 작업의 작업 파일이다.
+ * 1. 파일 항목의 file 이 이 작업의 작업 파일이면 형식, 바이트, 크기를 그 작업 파일의 것으로 바꾸고, 이름이 없으면 파일의 이름을 둔다. AI 가 적은 값을
+ *    믿지 않는다(대상은 형식으로 파일을 견준다). 이 작업에 없는 작업 파일을 가리키면 틀린 것이다.
+ * 2. 내보낸 데이터 파일과 같은 검사(frameProblem)를 한다. 항목 id 가 없거나 겹치면 여기서 틀린다.
+ * 3. 코어만 만드는 표의 rowIndex, 작업 파일을 가리키지 않는 파일 항목(AI 의 데이터는 바이트를 담지 않는다), 이 작업에 없는 큰 표의 rowsFile 을 거절한다.
+ * data 를 고친다(1번). data 는 부르는 쪽이 방금 JSON 에서 읽은 것이다.
+ */
+export function writtenProblem(data: unknown, files: ReadonlyMap<string, WrittenFileFacts>): string | null {
+  const absent = new Set<string>();
+  const bare: string[] = [];
+  if (isObject(data) && data.shape === 'file' && Array.isArray(data.files)) {
+    for (const f of data.files) {
+      if (!isObject(f)) continue;
+      if (f.file === undefined) bare.push(nonEmpty(f.key) ? f.key : '(no key)');
+      if (typeof f.file !== 'string') continue;
+      const facts = files.get(f.file);
+      if (!facts) {
+        absent.add(f.file);
+        continue;
+      }
+      f.mediaType = facts.mediaType;
+      f.bytes = facts.bytes;
+      if (!nonEmpty(f.name)) f.name = facts.fileName;
+      delete f.width;
+      delete f.height;
+      if (facts.width && facts.height) Object.assign(f, { width: facts.width, height: facts.height });
+    }
+  }
+  const notHere = (ids: Iterable<string>) => {
+    const list = [...ids];
+    return `${listText(list)} ${list.length === 1 ? 'is not a work file' : 'are not work files'} of this work. Add the file with add_file first and use the id it gives`;
+  };
+  if (bare.length) return `file ${listText(bare)} has no work file id (file). A file item points to a work file of this work by its id, because data you write carries no bytes; add the file with add_file first`;
+  if (absent.size) return notHere(absent);
+  const frame = frameProblem(data, false);
+  if (frame) return frame;
+  const d = data as ExchangeData;
+  if (d.shape === 'table') {
+    if (d.rowIndex !== undefined) return 'rowIndex is made by the core when it cuts rows. Leave it out';
+    if (typeof d.rowsFile === 'string' && !files.has(d.rowsFile)) return notHere([d.rowsFile]);
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------

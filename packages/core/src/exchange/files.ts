@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { ExchangeData } from '@aic/plugin-sdk';
-import type { ParticipantId, RecordId, RevisionId } from '@aic/protocol';
+import type { ImportWrittenFrom, ParticipantId, RecordId, RevisionId } from '@aic/protocol';
 import { AicError } from '../engine/engine.ts';
 
 /** 데이터 id 의 모양. 이 코어 안의 차례 번호다. 이 모양이 아닌 id 로는 파일 시스템에 닿지 않는다. */
@@ -24,11 +24,11 @@ export interface DataMeta {
   document: string;
   /** 만든 참여자. */
   participant: ParticipantId;
-  /** 원본 인스턴스와 그 플러그인. */
-  instance: RecordId;
-  plugin: string;
-  /** 내보낸 때의 마지막 revision. */
-  revision: RevisionId;
+  /** 원본 인스턴스와 그 플러그인. AI 가 쓴 데이터(written)면 null 이다. */
+  instance: RecordId | null;
+  plugin: string | null;
+  /** 내보낸 때의 마지막 revision. AI 가 쓴 데이터면 null 이다. */
+  revision: RevisionId | null;
   /** 범위. 없으면 화면 전체다. */
   scope: unknown;
   /** 그림이면 그 형식과 크기와 보기 조건. */
@@ -39,6 +39,11 @@ export interface DataMeta {
   overlaid: RevisionId[];
   /** 함께 둔 파일(코어가 만든 그림)의 이름. 열쇠마다 하나다. */
   sidecars: Record<string, string>;
+  /**
+   * AI 가 import_data 에 쓴 데이터(draft_plugin_exchange.md 14절). 인자에 글로 주었으면 text, 작업 파일로 주었으면 file 과 그 id 다. 화면에서
+   * 내보낸 데이터에는 없다.
+   */
+  written?: ImportWrittenFrom;
 }
 
 /** 지운 데이터, 없는 데이터, 다른 작업의 데이터(3.4절 5번). 어느 작업의 것인지는 알리지 않는다. */

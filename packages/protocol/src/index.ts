@@ -441,13 +441,19 @@ export interface Cause {
   importData?: ImportDataCause;
 }
 
-/** cause.importData. from 은 내보낸 화면과 그 플러그인, 그때의 revision 이다. instructions 는 AI 의 지시 그대로다. */
+/**
+ * cause.importData. from 은 내보낸 화면과 그 플러그인, 그때의 revision 이다. AI 가 쓴 데이터(draft_plugin_exchange.md 14절)면 written 이고, 인자에
+ * 글로 주었으면 text, 작업 파일로 주었으면 file 과 그 파일 id 다. instructions 는 AI 의 지시 그대로다.
+ */
 export interface ImportDataCause {
   data: string;
-  from: { instance: RecordId; plugin: string; revision: RevisionId };
+  from: { instance: RecordId; plugin: string; revision: RevisionId } | ImportWrittenFrom;
   instructions: unknown;
   ids: Record<string, RecordId>;
 }
+
+/** AI 가 쓴 데이터의 출처(cause.importData.from). 이 컴퓨터의 경로는 적지 않는다. */
+export type ImportWrittenFrom = { written: 'text' } | { written: 'file'; file: string };
 
 /** cause.relay(relay.md 8.2절). name 은 manifest 의 requires.external[].name, connection 은 연결 이름, plugin 은 화면의 패키지 id 다. */
 export interface RelayCause {

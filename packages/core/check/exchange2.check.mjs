@@ -1,4 +1,5 @@
 // 화면 사이에 데이터를 넘기는 두 도구(export_data, import_data)의 둘째 묶음(계획, 이야기, 과정 기록, 코드 보기, SVG 그림, 애니메이션)을 실제 코어로 해 본다.
+// 11번은 AI 가 AIC 밖에서 얻은 결과를 AIC 의 데이터 모양으로 써서 들이는 것(data_json, data_file, draft_plugin_exchange.md 14절)이다.
 // npm test 에는 넣지 않는다. 첫 묶음은 exchange.check.mjs 이고, 그 도우미(코어 켜기와 끄기, MCP, 들이기, 경로 검사)를 그대로 옮겨 왔다.
 //   AIC_NO_BROWSER=1 node --import tsx packages/core/check/exchange2.check.mjs
 // 코어는 소스의 main.ts 를 자식 프로세스로 켠다(포트는 AIC_PORT, 기본 4422). data 폴더는 새 임시 폴더이고 4320 의 코어와 저장소의 data/ 는 쓰지 않는다.
@@ -27,7 +28,7 @@ const PLUGINS = ['plan', 'story', 'process-log', 'code-viewer', 'svg', 'animatio
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-exchange2-check-'));
 const dataDir = path.join(tmp, 'data');
-/** 이 검사는 작업 폴더를 정하지 않는다. 12번의 경로 검사가 첫 묶음과 같은 경로를 보도록 이름만 둔다. */
+/** 작업 폴더. 11-2 에서 정하고, AI 가 쓴 JSON 파일을 그 안의 화면 폴더에 둔다. 12번의 경로 검사가 이 경로도 본다. */
 const workDir = path.join(tmp, 'work');
 
 // ---- 결과 ----
@@ -83,7 +84,7 @@ async function stopCore(humanKey) {
 }
 
 // ---- MCP ----
-/** 모든 MCP 응답(누가, 어느 도구, 글 전체). 11번이 경로가 없는지 본다. */
+/** 모든 MCP 응답(누가, 어느 도구, 글 전체). 12번이 경로가 없는지 본다. */
 const answers = [];
 async function mcp(key, name) {
   const c = new Client({ name, version: '1.0' });
@@ -173,6 +174,8 @@ let doc = null;
 /** 다음 쓰기 요청의 기준. 모든 쓰기 응답의 revision 으로 고친다. */
 let base = null;
 const inst = {};
+/** 4-4 에서 메모(항목 id)로 만든 둘째 이야기의 장면. 4-5 가 다시 들여 고친다. */
+let logScenes = null;
 
 const setup = await step('준비: 임시 코어를 켜고 작업과 화면(계획 둘, 마인드맵, 트리, 이야기 둘, 과정 기록 둘, 코드 보기 둘, SVG 그림, 애니메이션 셋)을 만든다', async () => {
   await startCore();
@@ -516,7 +519,24 @@ await step('4-4. 과정 기록의 메모를 이야기에 들인다. 지시서의
   const made = items.filter((x) => Object.values(real.ids).includes(x.id));
   assert.deepEqual(made.map((x) => [x.kind, x.title, x.lines, x.body]), data.items.map((x) => ['scene', x.title, [], []]), short(made));
   assert.deepEqual(items.slice(-3).map((x) => x.id), data.items.map((x) => real.ids[x.id]), '메모의 장면이 이야기의 끝에 차례대로 있지 않다');
+  logScenes = real.ids;
   return `decided -> lines 의 거절: "${tried.details.problems[0].problem}". title 만: 장면 ${made.length}개가 끝에 생겼다(dropped: ${droppedList(real).map(([w, c]) => `${w} ${c}`).join(', ')})`;
+});
+
+await step('4-5. 같은 메모를 map 의 as lines(decided -> { to: lines, as: lines })로 다시 들이면 4-4 의 장면을 고쳐 decided 가 글 줄의 목록으로 들어간다', async () => {
+  assert.ok(logScenes, '4-4 에서 메모의 장면을 만들지 못했다');
+  const { out, data } = await exported(inst.log1);
+  // 4-4 가 둘째 이야기로 옮겼다
+  const ins = { map: { title: 'title', decided: { to: 'lines', as: 'lines' } }, place: { mode: 'append' } };
+  const pre = await preview(ai, 'local', { data: out.data, instructions: ins });
+  assert.deepEqual(pre.received?.fields, ['title', 'lines'], short(pre.received));
+  assert.equal(pre.create?.row, undefined, `다시 들이기인데 새 장면을 만든다: ${short(pre.create)}`);
+  const real = await importReal(ai, 'local', { data: out.data, instructions: ins });
+  assert.deepEqual(real.ids, logScenes, '4-4 의 장면을 고치지 않고 새로 만들었다');
+  const items = (await exported(inst.story2)).data.items;
+  const made = data.items.map((x) => items.find((y) => y.id === logScenes[x.id]));
+  assert.deepEqual(made.map((x) => [x.kind, x.title, x.lines]), data.items.map((x) => ['scene', x.title, x.decided.split('\n')]), short(made));
+  return `미리보기 create ${short(pre.create)}, change ${short(pre.change)}. 장면 ${made.length}개의 lines: ${made.map((x) => x.lines.length).join(', ')}줄`;
 });
 
 // 5 --------------------------------------------------------------------------------------------------------------------------------
@@ -764,6 +784,94 @@ await step('10-2. 같은 원격 참여자가 실제로 들이면(쓰기 요청�
 });
 
 // 11 -------------------------------------------------------------------------------------------------------------------------------
+/** AI 가 AIC 밖에서 얻은 결과(CI 실행 기록)를 쓴 데이터의 칸과 들이는 지시. notes 는 줄마다 글 줄이 된다. */
+const CI_FIELDS = { title: 'CI run', notes: 'What the run printed, one line per check' };
+const ciIns = { map: { notes: { to: 'lines', as: 'lines' } }, place: { mode: 'append' } };
+/** 11-1 의 들이기 응답과 11-2 의 작업 파일 id. */
+let ciFirst = null;
+let ciFile = null;
+/** 둘째 이야기에서 항목 id 의 장면을 [제목, 글 줄]로. */
+async function ciScenes(ids, keys) {
+  const items = (await exported(inst.story2)).data.items;
+  return keys.map((k) => {
+    const x = items.find((y) => y.id === ids[k]);
+    return x ? [x.title, x.lines] : null;
+  });
+}
+/** 임시 코어의 SQLite 에서 그 revision 의 원인(cause). */
+const causeOf = (revision) => withDb((d) => JSON.parse(d.prepare('SELECT cause FROM revisions WHERE document = ? AND id = ?').get(doc, revision).cause));
+
+await step('11-1. AI 가 AIC 밖에서 얻은 결과를 data_json 으로 둘째 이야기에 들인다. 응답에 데이터 id 와 설명이 있고, 실제 들이기는 미리보기와 같은 데이터 id 이며, 원인에는 written text 만 남는다', async () => {
+  await switchTo(inst.story2);
+  const data = {
+    shape: 'list',
+    fields: CI_FIELDS,
+    items: [
+      { id: 'run-101', title: 'CI run 101', notes: 'lint passed\ntests passed' },
+      { id: 'run-102', title: 'CI run 102', notes: 'lint passed\r\ntests failed: 2\r\n' },
+    ],
+  };
+  const pre = await preview(ai, 'local', { data_json: data, instructions: ciIns });
+  assert.match(String(pre.data), /^data-\d+$/, short(pre));
+  assert.deepEqual([pre.description?.shape, pre.description?.counts], ['list', { items: 2 }], short(pre.description));
+  assert.deepEqual([pre.create?.row, pre.received?.fields], [2, ['title', 'lines']], short(pre));
+  const stored = dataFile(pre.data);
+  assert.deepEqual([stored.meta.written, stored.meta.instance, stored.meta.plugin], [{ written: 'text' }, null, null], short(stored.meta));
+  const real = await importReal(ai, 'local', { data_json: data, instructions: ciIns });
+  assert.equal(real.data, pre.data, '미리보기 뒤에 같은 데이터를 주었는데 데이터 id 가 다르다');
+  assert.deepEqual(await ciScenes(real.ids, ['run-101', 'run-102']), [['CI run 101', ['lint passed', 'tests passed']], ['CI run 102', ['lint passed', 'tests failed: 2']]]);
+  const cause = causeOf(real.revision).importData;
+  assert.deepEqual([cause.data, cause.from, cause.ids], [pre.data, { written: 'text' }, real.ids], short(cause));
+  ciFirst = real;
+  return `${real.data}: "${real.summary}", 장면 ${Object.keys(real.ids).length}개`;
+});
+
+await step('11-2. 작업 폴더를 정하고 둘째 이야기의 화면 폴더에 JSON 파일을 써서 add_file 과 data_file 로 들인다. 같은 항목 id 는 11-1 의 장면을 고치고, 원인에는 파일 id 만 남는다', async () => {
+  assert.ok(ciFirst, '11-1 에서 들이지 못했다');
+  const set = await call(ai, 'local', 'set_work_folder', { document: doc, path: workDir });
+  assert.equal(set.ok, true, short(set));
+  const described = await call(ai, 'local', 'describe_document', { document: doc });
+  const folder = described.instances.find((i) => i.id === inst.story2)?.screen_folder;
+  assert.ok(folder?.full_path, `둘째 이야기의 screen_folder 가 없다: ${short(folder)}`);
+  fs.mkdirSync(folder.full_path, { recursive: true });
+  const file = path.join(folder.full_path, 'ci-runs.json');
+  const items = [
+    { id: 'run-102', title: 'CI run 102 (rerun)', notes: 'lint passed\ntests passed' },
+    { id: 'run-103', title: 'CI run 103', notes: 'lint passed' },
+  ];
+  fs.writeFileSync(file, JSON.stringify({ shape: 'list', fields: CI_FIELDS, items }, null, 2));
+  const added = await call(ai, 'local', 'add_file', { document: doc, path: file });
+  assert.equal(added.ok, true, short(added));
+  ciFile = added.file.id;
+  const pre = await preview(ai, 'local', { data_file: ciFile, instructions: ciIns });
+  assert.equal(pre.create?.row, 1, `새 장면은 run-103 하나다: ${short(pre.create)}`);
+  const real = await importReal(ai, 'local', { data_file: ciFile, instructions: ciIns });
+  assert.equal(real.data, pre.data);
+  assert.equal(real.ids['run-102'], ciFirst.ids['run-102'], '같은 항목 id 인데 새 장면을 만들었다');
+  assert.notEqual(real.ids['run-103'], undefined);
+  assert.deepEqual(await ciScenes({ ...ciFirst.ids, ...real.ids }, ['run-101', 'run-102', 'run-103']), [
+    ['CI run 101', ['lint passed', 'tests passed']],
+    ['CI run 102 (rerun)', ['lint passed', 'tests passed']],
+    ['CI run 103', ['lint passed']],
+  ]);
+  assert.deepEqual(causeOf(real.revision).importData.from, { written: 'file', file: ciFile });
+  assert.deepEqual(dataFile(real.data).meta.written, { written: 'file', file: ciFile });
+  return `${ciFile}(${added.file.location}) 에서 ${real.data}: "${real.summary}"`;
+});
+
+await step('11-3. 원격 참여자도 작업 파일 id 로 미리보기를 하고(경로를 주고받지 않는다), 1MB 를 넘는 data_json 은 data_json_too_large 로 작업 파일을 쓰라고 알린다. 틀린 데이터는 data_invalid 다', async () => {
+  assert.ok(remote && ciFile, '10-1 의 원격 참여자나 11-2 의 작업 파일이 없다');
+  const pre = await call(remote, 'remote', 'import_data', { document: doc, instance: inst.story2, data_file: ciFile, instructions: ciIns, preview: true });
+  assert.equal(pre.ok, true, short(pre));
+  assert.deepEqual([pre.create?.row, pre.description?.counts], [undefined, { items: 2 }], short(pre));
+  const big = await call(remote, 'remote', 'import_data', { document: doc, instance: inst.story2, data_json: JSON.stringify({ shape: 'list', fields: CI_FIELDS, items: [{ id: 'huge', title: 'x'.repeat(1024 * 1024) }] }), preview: true });
+  assert.deepEqual([big.ok, big.error, big.reason], [false, 'RESOURCE_LIMIT', 'data_json_too_large'], short(big));
+  const twice = await call(remote, 'remote', 'import_data', { document: doc, instance: inst.story2, data_json: { shape: 'list', fields: CI_FIELDS, items: [{ id: 'a', title: 'A' }, { id: 'a', title: 'B' }] }, preview: true });
+  assert.deepEqual([twice.ok, twice.reason], [false, 'data_invalid'], short(twice));
+  return `원격 미리보기 "${pre.summary}". 한도: "${big.summary.slice(0, 120)}…". 틀린 데이터: "${twice.summary.slice(0, 120)}…"`;
+});
+
+// 12 -------------------------------------------------------------------------------------------------------------------------------
 /** 글 안의 이 컴퓨터의 경로: 임시 폴더(그 안의 data 와 작업 폴더도), 그리고 드라이브 문자로 시작하는 경로. JSON 의 겹친 \ 도 본다. */
 function pathsIn(text) {
   const found = [];
@@ -775,7 +883,7 @@ function pathsIn(text) {
   return [...new Set(found)];
 }
 
-await step('11. 1번에서 10번까지의 모든 MCP 응답에 임시 폴더, data 폴더, 드라이브 문자 경로가 없다(이 컴퓨터의 AI 에게 경로를 주도록 정한 set_work_folder, add_file, describe_document 는 뺀다)', async () => {
+await step('12. 1번에서 11번까지의 모든 MCP 응답에 임시 폴더, data 폴더, 드라이브 문자 경로가 없다(이 컴퓨터의 AI 에게 경로를 주도록 정한 set_work_folder, add_file, describe_document 는 뺀다)', async () => {
   const byDesign = (a) => a.who === 'local' && ['set_work_folder', 'add_file', 'describe_document'].includes(a.tool);
   const checked = answers.filter((a) => !byDesign(a));
   const bad = checked.map((a) => ({ who: a.who, tool: a.tool, paths: pathsIn(a.text) })).filter((a) => a.paths.length);

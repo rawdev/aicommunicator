@@ -1,6 +1,6 @@
 // 화면 사이에 데이터를 넘기는 두 단계(draft_plugin_exchange.md). 엔진과 넘기기(Exchanges)만으로 내보내기의 설명, 범위, 사람의 화면과 같은 상태,
 // 그림, 데이터 파일의 지우기, 지시의 검사, 미리보기, 실제 들이기와 되돌리기, 대상의 규정에 맞지 않는 데이터, 나눠 들이기와 다시 들이기, 실행기의 한도,
-// 그림의 작업 파일 규칙, 바깥 표시와 바깥으로 나가는 문을 본다. 원본은 p1(처음 편집 인스턴스)에 쓰고, 실제 들이기 앞에 사람이 대상 화면으로 옮긴다.
+// 그림의 작업 파일 규칙, 바깥 표시와 바깥으로 나가는 문, AI 가 쓴 데이터(data_json, data_file)를 본다. 원본은 p1(처음 편집 인스턴스)에 쓰고, 실제 들이기 앞에 사람이 대상 화면으로 옮긴다.
 // MCP 와 원격 참여자, 응답의 경로는 tests/e2e/exchange.test.ts 가 본다. select 로 자르는 규칙과 map, drop 으로 바꾸고 규정과 견주는 규칙 하나하나는
 // packages/core/src/exchange/shapes.test.ts 가 본다.
 import { test } from 'node:test';
@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { ExchangeState, Exchanges, fixedConnections, Switches, type AicError, type LoadedPlugin } from '../../packages/core/src/index.ts';
 import { ConceptScreens } from '../../packages/core/src/concept/concept.ts';
 import { REMOTE_FOLDER_MISSING_TEXT } from '../../packages/core/src/auth/participants.ts';
+import { DATA_JSON_MAX_BYTES } from '../../packages/core/src/exchange/exchange.ts';
 import { WorkFiles } from '../../packages/core/src/files/files.ts';
 import { WorkFolders } from '../../packages/core/src/files/folder.ts';
 import { screenRelayMarks } from '../../packages/core/src/link/relay-marks.ts';
@@ -781,4 +782,236 @@ test('map 의 as lines 와 text: 과정 기록의 decided(글)를 스토리의 l
       ['Opening', 'Mina waits.\nThe train is late.'],
     ],
   );
+});
+
+// -------------------------------------------------------------------------------------------------------------------------------
+// AI 가 쓴 데이터(14절, 13절 21번). 내보낸 데이터 id 대신 data_json(인자의 JSON, 1MB 까지)이나 data_file(작업 파일의 JSON)을 준다
+
+/** AI 가 쓴 목록 데이터. 항목 id 는 원본(CLI 의 결과 같은 것)의 열쇠다. */
+const written = (items: Array<Record<string, unknown>>) => ({ shape: 'list', fields: { name: 'Task name', color: 'Status color' }, items });
+
+test('AI 가 쓴 데이터(data_json): 객체나 그 글을 받아 데이터 id 와 설명을 준다. 미리보기는 데이터 파일 말고 아무것도 남기지 않고, 실제 들이기는 원인에 written 을 남기며 바깥 표시가 없다', async () => {
+  const w = await setup([tree]);
+  const data = written([{ id: 'job-1', name: 'Build', color: 'red' }, { id: 'job-2', name: 'Test' }]);
+  const snapshot = () => w.tx(async (t) => ({ latest: await t.latestRevision(), revisions: (await t.allRevisions()).length, files: (await t.workFiles()).length }));
+  const before = await snapshot();
+  const p = okOf(await w.ex.importData(w.ai, { dataJson: data, preview: true }));
+  assert.match(p.data, /^data-\d+$/);
+  assert.deepEqual([p.preview, p.instance, p.shape, p.items, p.create], [true, 'p1', 'list', 2, { node: 2 }]);
+  assert.deepEqual(p.newRecords, [{ type: 'node', label: 'Build' }, { type: 'node', label: 'Test' }]);
+  // 설명은 export_data 의 설명과 같은 칸이고, 데이터 id 를 다시 쓰라고 적는다
+  const d = p.description as Record<string, any>;
+  assert.deepEqual([d.shape, d.counts, d.fields, d.notIncluded, d.parts], ['list', { items: 2 }, data.fields, [], { suggested: 1, unit: 'items' }]);
+  assert.deepEqual((d.samples as Array<{ name: string }>).map((s) => s.name), ['Build', 'Test']);
+  assert.ok(d.note.startsWith(`Your data is kept in AIC as ${p.data}. To import it again, into another screen, or in parts with the selects in parts, give data: "${p.data}"`), d.note);
+  assert.deepEqual(await snapshot(), before);
+  const stored = await w.engine.exchange!.files.read(p.data, w.documentId);
+  assert.deepEqual(
+    [stored.meta.instance, stored.meta.plugin, stored.meta.revision, stored.meta.written, stored.meta.participant, stored.meta.shape],
+    [null, null, null, { written: 'text' }, w.ai.participant, 'list'],
+  );
+  // 같은 JSON 을 글로 주어도 같은 데이터 파일이다
+  assert.equal(okOf(await w.ex.importData(w.ai, { dataJson: JSON.stringify(data), preview: true })).data, p.data);
+  const base = await w.latest();
+  const done = okOf(await w.ex.importData(w.ai, { dataJson: data, requestId: 'same-json', base }));
+  assert.equal(done.data, p.data, '미리보기 뒤에 같은 데이터를 주면 그 데이터 파일을 다시 쓴다');
+  assert.deepEqual(done.description, p.description);
+  assert.deepEqual(done.ids, { 'job-1': 'n1', 'job-2': 'n2' });
+  assert.equal(done.newRecords, 'New records: n1(node), n2(node)');
+  const cause = (await w.tx((t) => t.revision(done.revision)))!.cause as Record<string, any>;
+  assert.deepEqual(cause.importData, { data: p.data, from: { written: 'text' }, instructions: {}, ids: { 'job-1': 'n1', 'job-2': 'n2' } });
+  assert.equal(cause.relay, undefined);
+  assert.equal(done.outside, undefined);
+  const marks = await w.tx(async (t) => (await screenRelayMarks(t, await w.engine.history.view(t, w.ai.participant), 'p1')).marks);
+  assert.equal(marks.size, 0, 'apply_operation 처럼 바깥 표시를 붙이지 않는다');
+  assert.deepEqual((await w.nodes('p1')).map((x) => [x.id, x.name, x.color ?? null, x.src]), [['n1', 'Build', 'red', 'job-1'], ['n2', 'Test', null, 'job-2']]);
+  // 같은 요청을 다시 보내면 같은 응답이다(데이터 파일이 지워졌어도). 같은 요청 id 에 다른 데이터는 REQUEST_ID_REUSED 다
+  await w.engine.exchange!.files.remove(p.data);
+  assert.deepEqual(await w.ex.importData(w.ai, { dataJson: data, requestId: 'same-json', base }), done);
+  fail((await w.ex.importData(w.ai, { dataJson: written([{ id: 'job-1', name: 'Other' }]), requestId: 'same-json', base })) as never, 'REQUEST_ID_REUSED');
+  assert.equal(await w.latest(), done.revision);
+  // 같은 항목 id 로 다시 쓰면 앞서 만든 record 를 고치고 새 id 는 새로 만든다
+  const again = okOf(await w.ex.importData(w.ai, { dataJson: written([{ id: 'job-1', name: 'Build v2' }, { id: 'job-3', name: 'Deploy' }]), requestId: rid(), base: await w.latest() }));
+  assert.notEqual(again.data, p.data);
+  assert.deepEqual(again.ids, { 'job-1': 'n1', 'job-3': 'n3' });
+  assert.equal(again.newRecords, 'New records: n3(node)');
+  assert.deepEqual((await w.nodes('p1')).map((x) => [x.id, x.name]), [['n1', 'Build v2'], ['n2', 'Test'], ['n3', 'Deploy']]);
+});
+
+test('data_json 의 한도: UTF-8 로 1MB(1048576 바이트)까지 받고 1 바이트라도 넘으면 data_json_too_large 이며 작업 파일(data_file)로 주라고 알린다. 글자 수가 아니라 바이트로 잰다', async () => {
+  const w = await setup([tree]);
+  assert.equal(DATA_JSON_MAX_BYTES, 1024 * 1024);
+  const folder = await w.engine.exchange!.files.folder();
+  /** 이름 하나로 그 바이트를 채운 목록의 JSON 글. 한글 한 글자는 UTF-8 로 3 바이트다. */
+  const sized = (bytes: number) => {
+    const head = '{"shape":"list","fields":{"name":"Name"},"items":[{"id":"big","name":"';
+    const tail = '"}]}';
+    const room = bytes - Buffer.byteLength(head + tail);
+    const text = head + '가'.repeat(Math.floor(room / 3)) + 'x'.repeat(room % 3) + tail;
+    assert.equal(Buffer.byteLength(text, 'utf8'), bytes);
+    return text;
+  };
+  const at = okOf(await w.ex.importData(w.ai, { dataJson: sized(DATA_JSON_MAX_BYTES), preview: true }));
+  assert.deepEqual([at.items, at.create], [1, { node: 1 }]);
+  const files = fs.readdirSync(folder);
+  const over = await thrown(w.ex.importData(w.ai, { dataJson: sized(DATA_JSON_MAX_BYTES + 1), preview: true }), 'RESOURCE_LIMIT', 'data_json_too_large');
+  assert.deepEqual(over.details, { bytes: DATA_JSON_MAX_BYTES + 1, max: DATA_JSON_MAX_BYTES });
+  assert.match(over.message, /^data_json is 1048577 bytes of JSON, over 1048576 bytes \(1MB\), the limit for data written in the argument\. Nothing was imported\./);
+  assert.match(over.message, /Write the same JSON to a file in the folder of the target screen \(screen_folder in describe_document\), add it with add_file and give its file id in data_file; a file has no such limit/);
+  // 객체로 주어도 그 JSON 의 바이트로 잰다. 글자 수(35 만)는 한도 아래이지만 바이트(105 만)는 넘는다
+  const wide = { shape: 'list', fields: {}, items: [{ id: 'k', name: '가'.repeat(350_000) }] };
+  assert.ok(JSON.stringify(wide).length < DATA_JSON_MAX_BYTES);
+  const obj = await thrown(w.ex.importData(w.ai, { dataJson: wide, preview: true }), 'RESOURCE_LIMIT', 'data_json_too_large');
+  assert.equal((obj.details as { bytes: number }).bytes, Buffer.byteLength(JSON.stringify(wide), 'utf8'));
+  // 실제 들이기는 apply_operation 과 같은 거절의 답이다. 넘는 데이터는 데이터 파일을 만들지 않고 revision 도 늘지 않는다
+  const base = await w.latest();
+  const real = fail((await w.ex.importData(w.ai, { dataJson: sized(DATA_JSON_MAX_BYTES + 1), requestId: rid(), base })) as never, 'RESOURCE_LIMIT', 'data_json_too_large');
+  assert.equal(real.summary, over.message);
+  assert.equal(await w.latest(), base);
+  assert.deepEqual(fs.readdirSync(folder), files);
+});
+
+test('AI 가 쓴 데이터의 거절: JSON 이 아니거나, 뼈대가 틀리거나, 항목 id 가 없거나 겹치면 data_invalid 이고 고칠 것을 적는다. 데이터 파일을 만들지 않고 미리보기와 실제 들이기가 같다', async () => {
+  const w = await setup([tree]);
+  const folder = await w.engine.exchange!.files.folder();
+  const files = fs.readdirSync(folder);
+  const cases: Array<[unknown, RegExp]> = [
+    ['{"shape":"list",', /^data_json is not data in an AIC JSON shape: it is not JSON \(.+\)\. Nothing was imported\./],
+    [{ shape: 'list', fields: {}, items: [{ id: 'a', name: 'A' }, { id: 'a', name: 'B' }] }, /^data_json is not data in an AIC JSON shape: id a appears twice\. Nothing was imported\. Write it like export_data data/],
+    [{ shape: 'list', fields: {}, items: [{ id: 'a', name: 'A' }, { name: 'B' }] }, /: each list item must have an id \(non-empty text\)\. Nothing was imported/],
+    [{ shape: 'tree', fields: {}, roots: [{ id: 'r', children: [{ id: '' }] }] }, /: each tree item must have an id/],
+    [{ shape: 'graph', fields: {}, nodes: [{ id: 'n', name: 'N' }], edges: [{ id: 'e', from: 'n' }] }, /: edge e must have from and to \(text\)/],
+    [{ shape: 'rows', fields: {}, items: [] }, /: shape must be one of tree, table, graph, list, file/],
+    [{ shape: 'list', items: [] }, /: fields must be an object/],
+    [{ shape: 'table', fields: {}, columns: [{ key: 'name', name: 'Name', type: 'text' }], rows: [['a']], rowIndex: [0] }, /: rowIndex is made by the core when it cuts rows/],
+    [{ shape: 'file', fields: {}, files: [{ key: 'p', name: 'p.png', mediaType: 'image/png', bytes: 3 }] }, /: file p has no work file id \(file\)/],
+    [{ shape: 'file', fields: {}, files: [{ key: 'p', file: 'file-40' }] }, /: file-40 is not a work file of this work\. Add the file with add_file first/],
+  ];
+  for (const [dataJson, pattern] of cases) {
+    const p = await thrown(w.ex.importData(w.ai, { dataJson, preview: true }), 'INVALID_INPUT', 'data_invalid');
+    assert.match(p.message, pattern);
+    assert.match(p.message, /Give every item an id that is unique in the data and stays the same for the same item of the source \(a file name or a row key, for example\), so that importing it again updates the records made before$/);
+    const base = await w.latest();
+    const real = fail((await w.ex.importData(w.ai, { dataJson, requestId: rid(), base })) as never, 'INVALID_INPUT', 'data_invalid');
+    assert.equal(real.summary, p.message);
+    assert.equal(await w.latest(), base);
+  }
+  assert.deepEqual(fs.readdirSync(folder), files, '틀린 데이터는 데이터 파일을 만들지 않는다');
+  assert.match((await thrown(w.ex.importData(w.ai, { dataJson: 42, preview: true }), 'INVALID_INPUT', 'data_invalid')).message, /^data_json must be the data itself/);
+  // 데이터는 셋 가운데 하나만 준다
+  assert.match((await thrown(w.ex.importData(w.ai, { preview: true }), 'INVALID_INPUT')).message, /^Give the data to import: data is a data id from export_data or from an earlier import_data, data_json is data you wrote/);
+  assert.match((await thrown(w.ex.importData(w.ai, { data: 'data-1', dataJson: written([]), preview: true }), 'INVALID_INPUT')).message, /^Give only one of data, data_json and data_file/);
+  assert.match((await thrown(w.ex.importData(w.ai, { dataJson: written([]), dataFile: 'file-1', preview: true }), 'INVALID_INPUT')).message, /^Give only one of/);
+});
+
+test('AI 가 쓴 데이터(data_file): 작업 파일의 JSON 을 코어의 작업 파일 읽기로 읽고 원인에는 그 파일 id 만 남긴다. 글로 준 것과 같은 항목 id 면 앞서 만든 record 를 고친다. 작업 폴더의 큰 파일도 새 한도 없이 읽고, 읽지 못하면 경로 없이 알린다', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-written-'));
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-written-data-'));
+  try {
+    const w = await setup([tree]);
+    const workFiles = new WorkFiles(w.engine, w.reads);
+    const put = async (name: string, content: string | Buffer) => {
+      const f = path.join(dir, name);
+      fs.writeFileSync(f, content);
+      return (await workFiles.add(w.ai, f, name)).file;
+    };
+    // 글로 먼저 들인다
+    const first = okOf(await w.ex.importData(w.ai, { dataJson: written([{ id: 'job-1', name: 'Build' }, { id: 'job-2', name: 'Test' }]), requestId: rid(), base: await w.latest() }));
+    assert.deepEqual(first.ids, { 'job-1': 'n1', 'job-2': 'n2' });
+    // 같은 원본의 새 결과를 JSON 파일로 준다(앞의 BOM 은 글로 풀 때 빠진다)
+    const json = await put('cli.json', `﻿${JSON.stringify(written([{ id: 'job-2', name: 'Test v2', color: 'green' }, { id: 'job-3', name: 'Deploy' }]))}`);
+    const p = okOf(await w.ex.importData(w.ai, { dataFile: json.id, preview: true }));
+    assert.deepEqual([p.create, p.change, p.description.counts], [{ node: 1 }, { node: 1 }, { items: 2 }]);
+    const done = okOf(await w.ex.importData(w.ai, { dataFile: json.id, requestId: rid(), base: await w.latest() }));
+    assert.equal(done.data, p.data);
+    assert.deepEqual(done.ids, { 'job-2': 'n2', 'job-3': 'n3' });
+    assert.equal(done.newRecords, 'New records: n3(node)');
+    const cause = (await w.tx((t) => t.revision(done.revision)))!.cause as Record<string, any>;
+    assert.deepEqual(cause.importData.from, { written: 'file', file: json.id });
+    assert.deepEqual((await w.engine.exchange!.files.read(done.data, w.documentId)).meta.written, { written: 'file', file: json.id });
+    assert.deepEqual((await w.nodes('p1')).map((x) => [x.id, x.name, x.color ?? null]), [['n1', 'Build', null], ['n2', 'Test v2', null], ['n3', 'Deploy', null]]);
+    // 파일 항목은 작업 파일을 가리키고, 형식과 바이트는 작업 파일의 것이다
+    const png = await put('chart.png', fs.readFileSync(w.engine.exchange!.files.sidecarFile((await w.engine.exchange!.files.read((await w.ex.exportData(w.ai, { instance: 'p1', picture: { format: 'png' } })).data, w.documentId)).meta, 'picture')!));
+    const pic = okOf(await w.ex.importData(w.ai, { dataJson: { shape: 'file', fields: {}, files: [{ key: 'chart', file: png.id, mediaType: 'text/plain', bytes: 1 }] }, preview: true }));
+    assert.deepEqual(pic.description.samples, [{ key: 'chart', file: png.id, mediaType: 'image/png', bytes: png.bytes, name: 'chart.png', width: png.width, height: png.height }]);
+    assert.deepEqual(pic.create, { node: 1 });
+    // 거절. 작업 파일 id 의 모양이 아니거나, 이 작업에 없거나, 글이 아니거나, 뼈대가 틀린 파일
+    assert.match((await thrown(w.ex.importData(w.ai, { dataFile: '../cli.json', preview: true }), 'INVALID_INPUT', 'data_invalid')).message, /^data_file must be the id of a work file of this work, such as file-7/);
+    assert.match((await thrown(w.ex.importData(w.ai, { dataFile: 'file-999', preview: true }), 'TARGET_NOT_FOUND', 'data_file_not_found')).message, /^Work file file-999 is not in this work/);
+    const bin = await put('blob.bin', Buffer.from([0, 1, 2, 3, 255, 254, 0, 0, 7, 9]));
+    assert.match((await thrown(w.ex.importData(w.ai, { dataFile: bin.id, preview: true }), 'INVALID_INPUT', 'data_invalid')).message, new RegExp(`^Work file ${bin.id} \\(blob\\.bin, .+\\) is not text`));
+    const broken = await put('broken.json', '{"shape":"list","fields":{},"items":[{"id":"a"},{"id":"a"}]}');
+    assert.match((await thrown(w.ex.importData(w.ai, { dataFile: broken.id, preview: true }), 'INVALID_INPUT', 'data_invalid')).message, new RegExp(`^data_file ${broken.id} is not data in an AIC JSON shape: id a appears twice`));
+
+    // 작업 폴더를 쓰는 코어에서 10MB(여기서는 낮춘 한도)를 넘는 JSON 파일. 작업 파일의 규칙대로 폴더에 두고, 들일 때 폴더와 견준 뒤 흘려 읽는다
+    w.engine.workFolders = new WorkFolders(w.engine, { data, computer: 'c'.repeat(32), settleMs: 50, settleMaxMs: 500 });
+    w.engine.fileLimits = { ...w.engine.fileLimits, largeBytes: 256 };
+    const many = Array.from({ length: 40 }, (_, i) => ({ id: `job-${i + 1}`, name: `Job ${i + 1}` }));
+    const bigJson = await put('big.json', JSON.stringify(written(many)));
+    const bigRow = await w.tx((t) => t.workFile(bigJson.id));
+    assert.deepEqual([bigRow!.location, bigRow!.bytes > 256], ['folder', true]);
+    const big = okOf(await w.ex.importData(w.ai, { dataFile: bigJson.id, requestId: rid(), base: await w.latest() }));
+    assert.deepEqual([big.ids['job-1'], big.ids['job-2'], big.ids['job-3'], big.ids['job-4']], ['n1', 'n2', 'n3', 'n4']);
+    assert.equal((await w.nodes('p1')).length, 40);
+    // 폴더에서 사라진 파일과 폴더 밖에서 바뀐 파일은 경로 없이 알린다
+    const folder = (await w.engine.workFolders.folderOf(w.documentId))!;
+    const gone = await put('gone.json', JSON.stringify(written(many.map((x) => ({ ...x, name: `${x.name} gone` })))));
+    const goneRow = (await w.tx((t) => t.workFile(gone.id)))!;
+    fs.rmSync(path.join(folder, goneRow.path!));
+    const missing = await thrown(w.ex.importData(w.ai, { dataFile: gone.id, preview: true }), 'INVALID_STATE', 'folder_file_missing');
+    assert.equal(missing.message, `Work file ${gone.id} was not read as data, because it is missing from the work folder. Ask the person to put it back, or write the JSON file again and add it with add_file. Nothing was imported`);
+    assert.equal(missing.details, undefined);
+    const changed = await put('changed.json', JSON.stringify(written(many.map((x) => ({ ...x, name: `${x.name} changed` })))));
+    const changedRow = (await w.tx((t) => t.workFile(changed.id)))!;
+    fs.writeFileSync(path.join(folder, changedRow.path!), JSON.stringify(written([{ id: 'other', name: 'Written outside AIC' }])));
+    const outside = await thrown(w.ex.importData(w.ai, { dataFile: changed.id, preview: true }), 'INVALID_STATE', 'folder_file_changed');
+    for (const e of [missing, outside]) {
+      assert.ok(!e.message.includes(folder) && !e.message.includes('aic-files') && !e.message.includes('.json'), e.message);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(data, { recursive: true, force: true });
+  }
+});
+
+test('AI 가 쓴 데이터를 나눠 들이기: 그래프를 글로 한 번 주고 응답의 데이터 id 로 뒤 부분을 들이면, 뒤 부분의 선이 앞 부분의 노드를 가리킨다', async () => {
+  const w = await setup([graph]);
+  const data = {
+    shape: 'graph',
+    fields: { name: 'Service name', label: 'What the call does' },
+    nodes: [{ id: 'api', name: 'API' }, { id: 'db', name: 'DB' }, { id: 'queue', name: 'Queue' }, { id: 'worker', name: 'Worker' }],
+    edges: [{ id: 'api-db', from: 'api', to: 'db', label: 'reads' }, { id: 'db-queue', from: 'db', to: 'queue', label: 'feeds' }, { id: 'queue-worker', from: 'queue', to: 'worker', label: 'runs' }],
+  };
+  const one = okOf(await w.ex.importData(w.ai, { dataJson: data, instructions: { select: { nodes: ['api', 'db'] } }, requestId: rid(), base: await w.latest() }));
+  assert.deepEqual(one.ids, { api: 'n1', db: 'n2', 'api-db': 'e1' });
+  assert.deepEqual(one.description.counts, { nodes: 4, edges: 3 });
+  const two = okOf(await w.ex.importData(w.ai, { data: one.data, instructions: { select: { nodes: ['queue', 'worker'] } }, requestId: rid(), base: await w.latest() }));
+  assert.deepEqual(two.ids, { queue: 'n3', worker: 'n4', 'db-queue': 'e2', 'queue-worker': 'e3' });
+  assert.equal(two.data, one.data);
+  assert.equal(two.description, undefined, '데이터 id 로 들이면 설명을 다시 싣지 않는다');
+  const view = await w.tx((t) => w.engine.history.view(t, w.ai.participant));
+  assert.deepEqual(view.get('e2')!.content, { from: 'n2', to: 'n3', label: 'feeds', src: 'db-queue' }, '앞 부분의 DB(n2)를 가리킨다');
+  const cause = (await w.tx((t) => t.revision(two.revision)))!.cause as Record<string, any>;
+  assert.deepEqual([cause.importData.data, cause.importData.from], [one.data, { written: 'text' }]);
+});
+
+test('데이터 파일을 만든 뒤의 거절은 그 데이터 id 를 붙여 같은 데이터를 다시 보내지 않고 고쳐 부르게 한다(미리보기와 실제 들이기). 데이터 id 로 준 들이기의 거절에는 붙이지 않는다', async () => {
+  const w = await setup([tree]);
+  const data = written([{ id: 'a', name: 'Pink', color: 'pink' }]);
+  const p = await thrown(w.ex.importData(w.ai, { dataJson: data, preview: true }), 'INVALID_INPUT', 'data_not_accepted');
+  const details = p.details as { data: string; count: number; problems: unknown[] };
+  assert.match(details.data, /^data-\d+$/);
+  assert.equal(details.count, 1, '원래의 details 는 그대로 둔다');
+  assert.ok(p.message.startsWith('Screen p1 (aic.ex-tree): the data does not fit what it takes, so nothing was imported. 1 problem: a color'), p.message);
+  assert.ok(p.message.endsWith(`. The data you gave is kept in AIC as ${details.data}; call again with data: "${details.data}" instead of sending it again`), p.message);
+  const base = await w.latest();
+  const real = fail((await w.ex.importData(w.ai, { dataJson: data, requestId: rid(), base })) as never, 'INVALID_INPUT', 'data_not_accepted');
+  assert.equal((real.details as { data: string }).data, details.data);
+  assert.equal(real.summary, p.message);
+  assert.equal(await w.latest(), base);
+  // 데이터 id 로 고쳐 부르면 들어간다
+  const done = okOf(await w.ex.importData(w.ai, { data: details.data, instructions: { map: { color: { to: 'color', values: { red: 'red' }, else: 'gray' } } }, requestId: rid(), base }));
+  assert.deepEqual([done.data, done.ids], [details.data, { a: 'n1' }]);
+  const plain = await thrown(w.ex.importData(w.ai, { data: details.data, preview: true }), 'INVALID_INPUT', 'data_not_accepted');
+  assert.ok(!plain.message.includes('kept in AIC'), plain.message);
 });
