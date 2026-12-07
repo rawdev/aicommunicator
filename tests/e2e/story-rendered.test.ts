@@ -154,7 +154,7 @@ function screen(t: Awaited<ReturnType<typeof setup>>) {
 test('스토리 화면은 ready 에 rendered 를 밝히고, 개념을 다 그린 뒤에만 그 읽기의 표를 돌려준다', async () => {
   const t = await setup();
   try {
-    assert.deepEqual({ ...t.posted[0] }, { aic: 1, event: 'ready', rendered: true });
+    assert.deepEqual(JSON.parse(JSON.stringify(t.posted[0])), { aic: 1, event: 'ready', rendered: true, supports: ['show'] });
     await t.refresh();
     const base = await t.w.latest();
     assert.deepEqual(t.log, ['draw', `rendered ${base}`], '그린 다음에 알린다');

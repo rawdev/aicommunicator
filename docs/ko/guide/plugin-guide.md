@@ -900,13 +900,16 @@ default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-s
 
 | 방향 | 모양 | 뜻 |
 | --- | --- | --- |
-| 화면에서 호스트로 | `{ aic: 1, event: "ready", rendered: true }` | 화면이 다 불러와졌습니다. `rendered: true` 는 그린 뒤에 `rendered` 를 보내겠다는 약속입니다 |
+| 화면에서 호스트로 | `{ aic: 1, event: "ready", rendered: true, supports? }` | 화면이 다 불러와졌습니다. `rendered: true` 는 그린 뒤에 `rendered` 를 보내겠다는 약속입니다. `supports` 는 기본 메시지 밖에 화면이 알아듣는 호스트 메시지의 목록입니다. 지금 값은 `"show"` 하나입니다. 화면이 `show` 와 `show-clear` 를 처리할 때만 `supports: ["show"]` 를 넣습니다(1.2절). 없으면 호스트는 그 둘을 보내지 않습니다 |
 | 화면에서 호스트로 | `{ aic: 1, event: "rendered", token }` | 화면이 `readConcept` 응답의 `renderToken` 을 다 그렸습니다 |
+| 화면에서 호스트로 | `{ aic: 1, event: "show-clear", id }` | 사람이 화면의 다른 곳을 눌러 화면이 이 `id` 의 AI 강조를 지웠습니다. 호스트는 그 보여 주기의 띠를 닫습니다. 강조한 곳 안을 누른 것에는 보내지 않고, 호스트에서 온 `show-clear` 에 되돌려 보내지도 않습니다 |
 | 화면에서 호스트로 | `{ aic: 1, id, method, params }` | 호출입니다. `id` 는 화면이 고르는 번호이고 `method` 는 4.4절의 이름입니다 |
 | 호스트에서 화면으로 | `{ aic: 1, id, result }` | 호출에 대한 답입니다 |
 | 호스트에서 화면으로 | `{ aic: 1, id, error }` | 실패한 호출입니다. `error` 는 사람이 읽는 글입니다 |
 | 호스트에서 화면으로 | `{ aic: 1, event: "change", rev }` | 다시 읽으라는 알림입니다. `rev` 는 새 revision id 이거나 `null` 입니다 |
 | 호스트에서 화면으로 | `{ aic: 1, event: "focus", targets }` | 사람이 결과물 글에서 한 부분을 눌렀습니다. `targets` 는 그 부분의 키 목록이고, 키는 보통 `prepareGeneration` 이 정한 record id 입니다. 화면은 그 record 들을 눈에 띄게 보입니다 |
+| 호스트에서 화면으로 | `{ aic: 1, event: "show", id, targets, zoom }` | AI 가 `show_on_screen` 을 불러 이 화면의 한 곳을 사람에게 보입니다. `ready` 에 `supports: ["show"]` 가 있던 화면에만 옵니다. `targets` 는 이 화면의 record id 목록입니다. 그것들을 AI 색(`#c2255c`)으로 강조하되 사람이 고른 것과 따로 보이고, 사람이 고른 것은 그대로 둡니다. 첫 것이 보이도록 펴고 스크롤하며, `zoom` 이 `true` 이고 확대하는 화면이면 그 둘레를 화면에 맞춥니다(최대 4배). 이미 받은 `id` 는 무시합니다. 새 `show` 는 앞의 것을 바꿉니다. 강조는 사람이 다른 곳을 누를 때(그때 `show-clear` 를 보냅니다)나 호스트에서 `show-clear` 가 올 때까지 남습니다. 화면에만 있는 상태라 커서를 쥐지 않고 저장하지 않습니다. 공통 모듈 `@aic/plugin-sdk/show` 가 메시지를 읽고 보는 곳을 계산합니다 |
+| 호스트에서 화면으로 | `{ aic: 1, event: "show-clear", id }` | 사람이 띠를 닫았거나 더 나중의 보여 주기가 앞의 것을 바꿨습니다. `id` 가 지금 보이는 것일 때만 강조를 지웁니다 |
 | 호스트에서 화면으로 | `{ aic: 1, event: "external" }` | 이 작업의 외부 연결에 관한 무언가가 바뀌었습니다. 로그인이 끝났거나 필요해졌을 때, 사람이 로그아웃했을 때, 설명을 읽었을 때, 사람이 고르는 설정이 바뀌었을 때입니다. `externalState` 를 쓰는 화면은 그것을 다시 부릅니다. 다른 화면은 무시합니다 |
 
 코어가 거절로 답한 것(`{ ok: false, ... }`)은 `error` 가 아니라 `result` 로 옵니다. `error` 는 호스트가 호출을 처리하지 못했다는 뜻입니다.

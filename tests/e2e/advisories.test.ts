@@ -483,6 +483,9 @@ test('화면: 막은 플러그인의 화면 읽기를 받으면 플러그인 화
     refreshUndo: () => {},
     // 위쪽 줄의 외부 연결 표시(external-links.md 11절 6번)도 DOM 을 쓰므로 비워 둔다
     renderLinkLights: () => {},
+    // AI 가 보인 곳의 띠(draft_ai_show_on_screen.md 5절)도 DOM 을 쓴다. tests/e2e/host-show.test.ts 가 본다
+    renderAiShowBand: () => {},
+    resendShow: () => {},
     setStatus: (t: string) => statuses.push(t),
     setTimeout: () => 0,
     post: () => {},

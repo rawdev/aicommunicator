@@ -182,15 +182,19 @@ test('AI 가 보인 곳(show): 답한 질문은 펼쳐 칠하고, 대안은 그 
 
     // 보인 질문 안을 누르면 그대로, 다른 가지를 누르면 지운다
     const stageClick = (el: FakeEl | null) => t.stage().handlers.get('click')!({ target: { closest: (sel: string) => (sel === '[data-target]' ? el : null) } });
+    const clears = () => t.posted.filter((p) => p.event === 'show-clear');
     stageClick(questionEl(t, t.ids.$질문));
     assert.equal(t.get('aiShow?.id'), 'q1');
+    assert.deepEqual(clears(), [], '보인 질문을 누를 때는 호스트에 알리지 않는다');
     stageClick(taskEl(t, t.ids.$목표));
     assert.equal(t.get('aiShow'), null);
     assert.ok(!isAi(questionEl(t, t.ids.$질문)));
+    assert.deepEqual(clears(), [{ aic: 1, event: 'show-clear', id: 'q1' }], '지운 id 를 호스트에 알려 띠도 닫게 한다');
     // 빈 곳을 눌러도 지운다
     await t.emit({ event: 'show', id: 'q2', targets: [t.ids.$알리기] });
     stageClick(null);
     assert.equal(t.get('aiShow'), null);
+    assert.deepEqual(clears().map((p) => p.id), ['q1', 'q2']);
     // show-clear 는 그 id 일 때만 지운다
     await t.emit({ event: 'show', id: 'q3', targets: [t.ids.$알리기] });
     await t.emit({ event: 'show-clear', id: 'q2' });
@@ -198,6 +202,7 @@ test('AI 가 보인 곳(show): 답한 질문은 펼쳐 칠하고, 대안은 그 
     await t.emit({ event: 'show-clear', id: 'q3' });
     assert.equal(t.get('aiShow'), null);
     assert.ok(!isAi(taskEl(t, t.ids.$알리기)));
+    assert.equal(clears().length, 2, '호스트가 보낸 show-clear 는 되돌려 보내지 않는다');
   } finally {
     await closeAll(t.w);
   }

@@ -1175,17 +1175,21 @@ test('AI 가 보인 곳(show): 접힌 줄을 펴고 AI 색으로 칠하며 그 �
     assert.equal(rowOf(t, ids.$서명).scrolled, 1);
     // 보인 줄 안을 누르면 그대로, 다른 곳을 누르면 지운다
     const stageClick = (row: unknown) => t.stage().handlers.get('click')!({ target: { closest: () => row } });
+    const clears = () => JSON.parse(JSON.stringify(t.posted.filter((p) => p.event === 'show-clear')));
     stageClick(rowOf(t, ids.$서명));
     assert.equal(t.run('aiShow?.id'), 't2');
+    assert.deepEqual(clears(), [], '보인 줄을 누를 때는 호스트에 알리지 않는다');
     stageClick(rowOf(t, ids.$알림));
     assert.equal(t.run('aiShow'), null);
     assert.ok(!isAi(ids.$서명));
+    assert.deepEqual(clears(), [{ aic: 1, event: 'show-clear', id: 't2' }], '지운 id 를 호스트에 알려 띠도 닫게 한다');
     // show-clear 는 그 id 일 때만 지운다
     t.emit({ event: 'show', id: 't3', targets: [ids.$설치] });
     t.emit({ event: 'show-clear', id: 't2' });
     assert.equal(t.run('aiShow?.id'), 't3');
     t.emit({ event: 'show-clear', id: 't3' });
     assert.equal(t.run('aiShow'), null);
+    assert.equal(clears().length, 1, '호스트가 보낸 show-clear 는 되돌려 보내지 않는다');
     // 아직 읽지 않은 노드는 변경을 읽은 뒤에 칠하고 스크롤한다
     const made = ok(await t.w.apply(t.w.ai, await t.w.latest(), [{ op: 'node.add', as: '$새', input: { parent: ids.$서명, title: '인증서' } }])).ids.$새 as string;
     t.emit({ event: 'show', id: 't4', targets: [made] });

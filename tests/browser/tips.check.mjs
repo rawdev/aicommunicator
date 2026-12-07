@@ -311,7 +311,8 @@ try {
     await waitFor(() => visible('#cursorNote'), '커서를 쥔 줄', 10000);
     assert.equal(await noteText(), CURSOR_NOTE);
     assert.equal(await hostEval(`document.getElementById('cursorBtn').textContent`), '완료', '글 속의 버튼 이름과 위쪽 줄의 버튼 이름이 같다');
-    assert.equal(await hostEval(`document.getElementById('tipLine').nextElementSibling.id`), 'cursorNote');
+    // 사이의 숨긴 줄(AI 가 보인 곳의 띠)은 건너뛰고 본다
+    assert.equal(await hostEval(`(() => { let e = document.getElementById('tipLine').nextElementSibling; while (e && e.hidden) e = e.nextElementSibling; return e && e.id; })()`), 'cursorNote');
     const gap = await hostEval(`document.getElementById('cursorNote').getBoundingClientRect().top - document.getElementById('tipLine').getBoundingClientRect().bottom`);
     assert.ok(Math.abs(gap) <= 0.5, `팁 줄 바로 아래가 아니다(${gap}px)`);
     const below = await hostEval(`document.getElementById('main').getBoundingClientRect().top - document.getElementById('cursorNote').getBoundingClientRect().bottom`);

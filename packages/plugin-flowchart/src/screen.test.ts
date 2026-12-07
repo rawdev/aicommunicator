@@ -460,9 +460,12 @@ test('AI 가 보인 곳(show): 접힌 곳을 펴고 상자와 화살표를 AI �
   assert.equal(t.get('aiShow.id'), 'f2');
   await t.tap(null, { move: 40 });
   assert.equal(t.get('aiShow.id'), 'f2');
+  const clears = () => t.posted.filter((p) => p.event === 'show-clear');
+  assert.deepEqual(clears(), [], '보인 상자를 누르거나 끌어 옮길 때는 호스트에 알리지 않는다');
   await t.tap(t.nodeEl('n2'));
   assert.equal(t.get('aiShow'), null);
   assert.equal(rings(), 0);
+  assert.deepEqual(clears(), [{ aic: 1, event: 'show-clear', id: 'f2' }], '지운 id 를 호스트에 알려 띠도 닫게 한다');
   // 빈 곳을 눌러도 지운다. show-clear 는 그 id 일 때만 지운다
   await t.emit({ event: 'show', id: 'f3', targets: ['e1'] });
   await t.tap(null);
@@ -472,6 +475,7 @@ test('AI 가 보인 곳(show): 접힌 곳을 펴고 상자와 화살표를 AI �
   assert.equal(t.get('aiShow.id'), 'f4');
   await t.emit({ event: 'show-clear', id: 'f4' });
   assert.equal(t.get('aiShow'), null);
+  assert.deepEqual(clears().map((p) => p.id), ['f2', 'f3'], '빈 곳을 눌러 지울 때도 알리고, 호스트가 보낸 show-clear 는 되돌려 보내지 않는다');
 });
 
 test('부딪힘: 사람과 AI 가 같은 chart 를 다르게 바꾸면 칸이 뜨고, 고르면 resolves 와 take 로 보낸다', async () => {

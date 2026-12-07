@@ -384,8 +384,10 @@ test('AI 가 보인 곳(show): 사람이 다른 곳을 누르면 지우고, 보�
   await tapNode('n2');
   assert.equal(t.get('aiShow.id'), 'a1', '보인 노드를 누르면 그대로다');
   assert.deepEqual(t.get('selNodes'), ['n2']);
+  assert.ok(!t.posted.some((p) => p.event === 'show-clear'), '보인 노드를 눌렀을 때는 호스트에 알리지 않는다');
   await tapNode('n3');
   assert.equal(t.get('aiShow'), null, '다른 노드를 누르면 지운다');
+  assert.deepEqual(t.posted.filter((p) => p.event === 'show-clear'), [{ aic: 1, event: 'show-clear', id: 'a1' }], '지운 id 를 호스트에 알려 띠도 닫게 한다');
   // 끌어 옮기기만 하면 그대로다
   await t.emit({ event: 'show', id: 'a2', targets: ['n2'] });
   canvas.handlers.get('pointerdown')!({ button: 0, pointerId: 1, clientX: 5, clientY: 5, target: {} });
@@ -399,6 +401,7 @@ test('AI 가 보인 곳(show): 사람이 다른 곳을 누르면 지우고, 보�
   await t.settle();
   assert.equal(t.get('aiShow'), null);
   assert.deepEqual(t.get('selNodes'), []);
+  assert.deepEqual(t.posted.filter((p) => p.event === 'show-clear').map((p) => p.id), ['a1', 'a2'], '끌어 옮길 때는 알리지 않고, 빈 곳을 누를 때 알린다');
 
   // AI 가 방금 더한 노드를 보이면 화면은 변경 알림을 받은 뒤에 그 노드를 안다. 그때 펴고 옮긴다
   t.run("toggleCollapse('n3')");

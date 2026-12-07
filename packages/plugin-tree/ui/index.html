@@ -1390,9 +1390,10 @@ function showRead(d, seen) {
   seen.push(d.id);
   if (seen.length > SHOW_SEEN_KEPT) seen.splice(0, seen.length - SHOW_SEEN_KEPT);
   const targets = [];
-  for (const t of d.targets) {
-    if (typeof t !== 'string' || t === '' || t.length > SHOW_LIMITS.idLength || targets.includes(t)) continue;
-    targets.push(t);
+  // 화면의 말 바꾸기 함수 t() 를 가리지 않게 t 라는 이름을 쓰지 않는다(html-design 의 lang.test.ts)
+  for (const one of d.targets) {
+    if (typeof one !== 'string' || one === '' || one.length > SHOW_LIMITS.idLength || targets.includes(one)) continue;
+    targets.push(one);
     if (targets.length >= SHOW_LIMITS.targets) break;
   }
   return { id: d.id, targets, zoom: d.zoom === true };
@@ -1939,6 +1940,8 @@ stage.addEventListener('click', (ev) => {
   if (!aiShow || !concept) return;
   const row = ev.target?.closest?.('[data-node]');
   if (row && showRowsOf(model()).has(row.getAttribute('data-node'))) return;
+  // 호스트는 그 띠도 닫는다(draft_ai_show_on_screen.md 5절 2번)
+  parent.postMessage({ aic: 1, event: 'show-clear', id: aiShow.id }, '*');
   aiShow = null;
   render();
 });

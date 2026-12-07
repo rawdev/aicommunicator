@@ -411,6 +411,92 @@ if (shots) {
   fs.writeFileSync(path.join(shots, 'html-design-core.png'), Buffer.from(shot.data, 'base64'));
 }
 
+// AI 가 보인 곳(draft_ai_show_on_screen.md 7절, rawdev 2026-12-07). AI 가 MCP 의 show_on_screen 으로 덩어리를 보이면 호스트의 띠가 보이고, 화면이
+// 그 덩어리의 맨 바깥 요소를 AI 색으로 칠하고 첫 요소로 안쪽 문서를 옮긴다. 칠한 요소 안을 누르면 그대로, 다른 요소를 누르면 칠한 것과 띠가
+// 함께 사라진다. 띠의 × 도 지운다. 칠한 네모는 안쪽 문서의 닫힌 shadow 안이라 여기서는 덩어리 목록의 줄과 옮긴 곳과 띠로 본다
+const aiKey = await auth.issue(AI_ID);
+let mcpSession = null;
+let mcpNo = 0;
+async function mcp(tool, args) {
+  const headers = { authorization: `Bearer ${aiKey}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
+  if (!mcpSession) {
+    const init = await fetch(`${server.url}/mcp`, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: (mcpNo += 1), method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'design-check', version: '1' } } }) });
+    mcpSession = init.headers.get('mcp-session-id');
+    await init.text();
+    await (await fetch(`${server.url}/mcp`, { method: 'POST', headers: { ...headers, 'mcp-session-id': mcpSession }, body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) })).text();
+  }
+  const j = await (await fetch(`${server.url}/mcp`, { method: 'POST', headers: { ...headers, 'mcp-session-id': mcpSession }, body: JSON.stringify({ jsonrpc: '2.0', id: (mcpNo += 1), method: 'tools/call', params: { name: tool, arguments: args } }) })).json();
+  if (j.error) throw new Error(JSON.stringify(j.error));
+  const text = j.result.content[0].text;
+  return text.startsWith('{') ? JSON.parse(text) : { text };
+}
+const bandShown = () => main(`(() => { const b = document.getElementById('aiShowBand'); return b.hidden ? null : b.querySelector('.text').textContent; })()`);
+const aiRows = () => plugin_(`[...document.querySelectorAll('li.ai-show[data-ai-show]')].map((x) => x.getAttribute('data-ai-show'))`);
+
+await step('AI 가 보인 곳: 덩어리를 보이면 띠가 보이고, 덩어리 목록의 그 줄을 칠하며, 안쪽 문서를 그 덩어리의 첫 요소로 옮긴다', async () => {
+  await (async () => { try { await clickButton('Pick'); } catch {} })();
+  await inner('(window.scrollTo(0, 0), true)');
+  // 페이지의 맨 아래 덩어리를 보인다. 위에 있으면 옮기지 않아도 보여서 옮긴 것을 알 수 없다
+  const els = (await reads.readConcept(ai, null, null, { forScreen: true })).body.elements;
+  const target = els.filter((e) => !e.parent).at(-1).block;
+  const first = els.find((e) => !e.parent && e.block === target).key;
+  const out = await mcp('show_on_screen', { document: doc, records: [target], said: 'Look at the last part of the page' });
+  assert.equal(out.ok, true, JSON.stringify(out));
+  // 앞 단계에서 화면을 닫았다 다시 열어 알림 연결이 하나 더 남아 있을 수 있다
+  assert.ok(out.shown >= 1, `사람의 화면이 받는다(${out.shown})`);
+  await waitFor(async () => (await bandShown()) === 'AI: Look at the last part of the page', '띠', 10000);
+  await waitFor(async () => JSON.stringify(await aiRows()) === JSON.stringify([target]), '덩어리 목록의 칠한 줄', 10000);
+  await waitFor(() => inner(`(() => { const r = document.querySelector('[data-aic-key=${JSON.stringify(first)}]').getBoundingClientRect(); return scrollY > 0 && r.bottom > 0 && r.top < innerHeight; })()`), '안쪽 문서가 그 요소로 옮김', 10000);
+  if (shots) await send('Page.captureScreenshot', { format: 'png' }).then((r) => fs.writeFileSync(path.join(shots, 'design-show.png'), Buffer.from(r.data, 'base64')));
+  globalThis.showTarget = { target, first };
+});
+
+await step('AI 가 보인 곳: 칠한 요소 안을 누르면 그대로이고, 다른 요소를 누르면 칠한 것과 띠가 함께 사라진다', async () => {
+  const { target, first } = globalThis.showTarget;
+  // 요소가 안쪽 화면보다 클 수 있고, 위에 붙은 머리글이 그 위를 덮을 수 있다. 그 요소 안으로 잡히는 보이는 점을 찾아 누른다
+  const at = await inner(`(() => {
+    const want = ${JSON.stringify(first)};
+    const r = document.querySelector('[data-aic-key="' + want + '"]').getBoundingClientRect();
+    for (let y = Math.max(r.top, 0) + 10; y < Math.min(r.bottom, innerHeight) - 5; y += 20) for (let x = r.left + 10; x < r.right - 5; x += 40) {
+      for (let e = document.elementFromPoint(x, y)?.closest('[data-aic-key]'); e; e = e.parentElement?.closest('[data-aic-key]')) if (e.getAttribute('data-aic-key') === want) return { x, y };
+    }
+    return null;
+  })()`);
+  assert.ok(at, `${first} 안의 보이는 점이 없다`);
+  await clickInner(at);
+  await sleep(500);
+  assert.deepEqual(await aiRows(), [target], '칠한 것이 남는다');
+  assert.equal(await bandShown(), 'AI: Look at the last part of the page', '띠가 남는다');
+  // 보인 덩어리 밖의 요소(위에 붙은 머리글 같은 다른 덩어리)를 누른다
+  const outside = await inner(`(() => {
+    const want = ${JSON.stringify(first)};
+    for (let y = 10; y < innerHeight - 5; y += 20) for (let x = 10; x < innerWidth - 5; x += 40) {
+      const keys = [];
+      for (let e = document.elementFromPoint(x, y)?.closest('[data-aic-key]'); e; e = e.parentElement?.closest('[data-aic-key]')) keys.push(e.getAttribute('data-aic-key'));
+      if (keys.length && !keys.includes(want)) return { x, y, keys };
+    }
+    return null;
+  })()`);
+  assert.ok(outside, '보인 덩어리 밖의 요소가 보이지 않는다');
+  await clickInner(outside);
+  await waitFor(async () => (await aiRows()).length === 0, '칠한 줄이 사라짐', 5000);
+  await waitFor(async () => (await bandShown()) === null, '띠가 닫힘', 5000);
+});
+
+await step('AI 가 보인 곳: 띠의 × 를 누르면 화면의 칠한 것도 지운다', async () => {
+  const { target } = globalThis.showTarget;
+  // 같은 AI 의 1초 안의 부름은 앞의 것을 바꿀 뿐이라 조금 기다린다
+  await sleep(1100);
+  const out = await mcp('show_on_screen', { document: doc, records: [target], said: 'One more look' });
+  assert.equal(out.ok, true, JSON.stringify(out));
+  await waitFor(async () => (await bandShown()) === 'AI: One more look', '새 띠', 10000);
+  await waitFor(async () => (await aiRows()).length === 1, '칠한 줄', 10000);
+  const p = await main(`(() => { const r = document.querySelector('#aiShowBand [data-ai-show="close"]').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+  await clickAt(p);
+  await waitFor(async () => (await bandShown()) === null, '띠가 닫힘', 5000);
+  await waitFor(async () => (await aiRows()).length === 0, '칠한 줄이 사라짐', 5000);
+});
+
 await step('언어: 한국어로 켠 코어에서는 화면의 lang 이 ko 이고 보내는 칸과 주요 버튼이 한국어다. 샘플의 글은 그대로다(plugin-guide.md 4.4절)', async () => {
   const ko = await startCoreServer({ engine, auth, plugins, port: PORT + 2, language: 'ko' });
   try {

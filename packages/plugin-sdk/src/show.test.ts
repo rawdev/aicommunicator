@@ -1,4 +1,4 @@
-// AI 가 보인 곳의 공통 모듈(show.js)의 시험. 메시지 읽기와 보는 곳 계산을 보고, 다섯 화면 파일에 넣은 글이 이 파일의 것과 같은지 본다.
+// AI 가 보인 곳의 공통 모듈(show.js)의 시험. 메시지 읽기와 보는 곳 계산을 보고, 화면 파일들에 넣은 글이 이 파일의 것과 같은지 본다.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -84,13 +84,13 @@ test('showView: zoom 이 아니면 배율을 두고, 이미 여백 안에 보이
   assert.deepEqual(showView(view, edge, size, { padding: 0 }), view, '여백을 0 으로 주면 그대로다');
 });
 
-test('표시 사이는 import, export, DOM 없이 혼자 돌고, 다섯 화면 파일에 넣은 글이 이 파일의 것과 같다', () => {
+test('표시 사이는 import, export, DOM 없이 혼자 돌고, 화면 파일들에 넣은 글이 이 파일의 것과 같다', () => {
   const body = cut(fs.readFileSync(path.join(here, 'show.js'), 'utf8'));
   assert.doesNotMatch(body, /\bimport\b|\bexport\b|document\.|window\.|parent\./, '표시 사이는 혼자 돈다');
   const ctx = vm.createContext({});
   vm.runInContext(`${body}\nglobalThis.out = showRead({ event: 'show', id: 'v', targets: ['a'] }, []);`, ctx);
   assert.equal(JSON.stringify(ctx.out), JSON.stringify({ id: 'v', targets: ['a'], zoom: false }));
-  for (const plugin of ['plugin-mindmap', 'plugin-tree', 'plugin-flowchart', 'plugin-plan', 'plugin-process-log']) {
+  for (const plugin of ['plugin-mindmap', 'plugin-tree', 'plugin-flowchart', 'plugin-plan', 'plugin-process-log', 'plugin-story', 'plugin-html-design', 'plugin-html-slides']) {
     const ui = fs.readFileSync(path.join(here, '../..', plugin, 'ui/index.html'), 'utf8');
     assert.equal(cut(ui), body, `${plugin} 의 ui/index.html 이 다르다. node packages/${plugin}/build.mjs 로 다시 넣는다`);
   }

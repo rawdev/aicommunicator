@@ -403,19 +403,24 @@ test('AI 가 보인 곳(show): 그 메모를 AI 색으로 칠하고 맨 위의 �
 
     // 보인 메모 안을 누르면 그대로, 다른 메모나 빈 곳을 누르면 지운다
     const stageClick = (el: FakeEl | null) => t.stage().handlers.get('click')!({ target: { closest: (sel: string) => (sel === '[data-log]' ? el : null) } });
+    const clears = () => JSON.parse(JSON.stringify(t.posted.filter((p) => p.event === 'show-clear')));
     stageClick(t.card(t.ids.$백업));
     assert.ok(ai(t.ids.$백업));
+    assert.deepEqual(clears(), [], '보인 메모를 누를 때는 호스트에 알리지 않는다');
     stageClick(t.card(t.ids.$저장));
     assert.ok(!ai(t.ids.$백업) && !ai(t.ids.$이름));
+    assert.deepEqual(clears(), [{ aic: 1, event: 'show-clear', id: 's1' }], '지운 id 를 호스트에 알려 띠도 닫게 한다');
     t.send({ event: 'show', id: 's2', targets: [t.ids.$이름] });
     stageClick(null);
     assert.ok(!ai(t.ids.$이름));
+    assert.deepEqual(clears().map((p: { id: string }) => p.id), ['s1', 's2']);
     // show-clear 는 그 id 일 때만 지운다
     t.send({ event: 'show', id: 's3', targets: [t.ids.$이름] });
     t.send({ event: 'show-clear', id: 's2' });
     assert.ok(ai(t.ids.$이름));
     t.send({ event: 'show-clear', id: 's3' });
     assert.ok(!ai(t.ids.$이름));
+    assert.equal(clears().length, 2, '호스트가 보낸 show-clear 는 되돌려 보내지 않는다');
 
     // 아직 읽지 않은 메모는 변경을 읽은 뒤에 칠하고 스크롤한다
     const made = ok(await t.w.apply(t.w.ai, await t.w.latest(), [{ op: 'log.add', as: '$새', input: { title: 'AI 가 적은 메모', decided: '정함' } }])).ids.$새 as string;

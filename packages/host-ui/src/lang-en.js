@@ -215,6 +215,11 @@ globalThis.AIC_LANG_EN = {
   '완료': 'Done',
   '지금 이 작업의 커서를 쥐고 있습니다. 쥐고 있는 동안 AI 는 고칠 수 없고, 커서는 저절로 AI 에게 넘어가지 않습니다. 다 고쳤으면 [{done}] 를 누르세요.':
     'You hold the cursor of this work. While you hold it, the AI cannot edit, and the cursor does not pass to the AI by itself. Press [{done}] when you finish.',
+  // ---- host.js: AI 가 보인 곳의 띠(draft_ai_show_on_screen.md 5절) ----
+  'AI 가 보인 곳': 'What the AI showed',
+  'AI 가 보인 곳 닫기': 'Close what the AI showed',
+  '{title} 화면 보기': 'View the {title} screen',
+  '{title} 화면을 오른쪽 칸의 보기 탭으로 엽니다. 화면을 옮기지 않고 커서도 쥐지 않습니다': 'Opens the {title} screen in the View tab on the right. It does not switch screens or take the cursor',
   '커서를 돌려줍니다. 기다리는 쪽이 고칠 수 있습니다': 'Give the cursor back. Whoever is waiting can edit',
   '커서를 쥐고 고칩니다': 'Take the cursor and edit',
   '커서를 쥔 쪽에게 요청을 보냅니다': 'Send a request to whoever holds the cursor',

@@ -16,7 +16,7 @@
 위에서 아래로 이렇다.
 
 1. **위쪽 줄**(2절).
-2. **알림 줄들.** 필요할 때만 나온다. 저장소 알림(`#storageNote`), 새 버전 알림(`#updateLine`), 옮기기 제안이나 "AI 작업 중" 의 띠(`#band`), 쓰지 않게 된 큰 파일을 지울지 묻는 띠(`#fileBand`), 기다림 상자(`#waitBox`, 4절), 팁 줄(`#tipLine`, 5절), 이 사람이 커서를 쥐고 있다는 줄(`#cursorNote`, 5절 6번), AI 연결 칸(`#guidePanel`, 7절).
+2. **알림 줄들.** 필요할 때만 나온다. 저장소 알림(`#storageNote`), 새 버전 알림(`#updateLine`), 옮기기 제안이나 "AI 작업 중" 의 띠(`#band`), 쓰지 않게 된 큰 파일을 지울지 묻는 띠(`#fileBand`), 기다림 상자(`#waitBox`, 4절), 팁 줄(`#tipLine`, 5절), AI 가 보인 곳의 띠(`#aiShowBand`, 5절 7번), 이 사람이 커서를 쥐고 있다는 줄(`#cursorNote`, 5절 6번), AI 연결 칸(`#guidePanel`, 7절).
 3. **본문.** 왼쪽의 화면 목록(`#switchMenuWrap`), 가운데의 주 화면, 오른쪽 칸(`#side`, 3절).
    - 주 화면은 작업을 열지 않았으면 처음 화면(`#home`, 새 작업과 작업 열기), 개념 플러그인이면 플러그인 iframe, 외부 연결이면 호스트가 그린 기본 화면(`#linkView`), 등록 사이트가 막은 플러그인이면 막은 화면(`#blockedView`)이다.
 4. 화면 이름 "개념 화면" 은 읽어 주는 프로그램에만 남긴다(`h1.sr-only`).
@@ -84,6 +84,12 @@
 4. **내장 팁.** 지금 코드에는 여덟 개가 있다. 앞의 셋이 대표 팁이다: 지금 작업에 더 쓸 만한 플러그인을 AI 에게 묻기, "마인드맵을 더해 줘" 처럼 말해 플러그인 더하기, 화면에서 고르면 AI 에게 말할 칸이 나타남. 나머지는 Claude Code 와 Codex 가 아닌 대화창에서는 보낸 것을 AI 에게 말로 알리기, 등록 사이트에서 찾아 달라고 하기, AI 가 작업하는 동안에도 메모 쓰기, [가져오기], 녹화와 [움직이는 SVG 저장] 이다.
 5. **AI 의 팁.** 모든 MCP 도구에 선택 칸 `tip` 이 있다(`buildMcpServer` 의 `registerTool` 이 모든 도구에 붙인다). 코어는 AI 참여자의 것만 받고, 공백을 정리해 120자에서 자르며, 코어 하나에 최근 20개를 메모리에만 둔다. 같은 글이 다시 오면 시각만 새로 해 앞으로 옮긴다. 바뀌면 작업에 매이지 않는 알림에 `event: tips` 를 보내고, 화면은 `GET /api/tips`(`{ ok, tips: [{ text, at }] }`)로 읽는다. `aic watch` 는 이 알림에 깨지 않는다. GUIDE 는 작업을 바꾸는 턴마다 첫 변경 요청과 `start_work` 에 팁 한 줄을 넣으라고 적는다([ai-tools.md](ai-tools.md)).
 6. **커서를 쥐고 있다는 줄(2026-12-07).** 이 사람이 지금 연 작업의 커서를 쥐고 있는 동안 팁 줄 바로 아래에 한 줄(`#cursorNote`)을 보인다. 팁 줄이 닫혀 있으면 같은 곳에 나온다. 글은 "지금 이 작업의 커서를 쥐고 있습니다. 쥐고 있는 동안 AI 는 고칠 수 없고, 커서는 저절로 AI 에게 넘어가지 않습니다. 다 고쳤으면 [완료] 를 누르세요." 이고, [완료] 에는 위쪽 줄 버튼의 실제 이름을 넣는다. 닫기 버튼은 없고, 커서를 돌려주거나 넘기거나 빼앗기면 사라진다. 요청 띠(`#band`)가 함께 나와도 둘 다 둔다. 처음 화면과 커서를 끈 코어에서는 보이지 않는다. 옮기기를 고르면 사람이 커서를 쥐고 사람의 커서는 시간이 지나도 돌아가지 않는데([cursor.md](cursor.md) 6절 2번), 위쪽 줄의 [완료] 만으로는 알아채기 어려워 rawdev 가 08:50 부터 09:20 까지 쥔 줄 모르고 있었다. 그 뒤 Codex 의 쓰기가 요청 띠를 띄웠다. rawdev 의 말은 "현재 팁보여주는 화면 바로 밑에 현재 편집권를 쥐고 있고 자동으로 ai에게 넘어가지 않는다고 말해주는게 좋을 것 같아" 다. 줄은 강조색 왼쪽 선과 옅은 강조색 바탕이다.
+7. **AI 가 보인 곳의 띠(2026-12-07).** AI 가 `show_on_screen` 으로 이 작업의 record 를 보이면([ai-tools.md](ai-tools.md) 2.8절) 팁 줄 바로 아래, 커서를 쥐고 있다는 줄 위에 한 줄(`#aiShowBand`)을 보인다. 팁 줄이 닫혀 있으면 같은 곳에 나온다. 글은 "<AI 이름>: <AI 가 한 말>" 이고 `textContent` 로만 넣는다. 끝에 닫기 버튼(×)이 있다. 줄은 AI 강조색(`--ai-show`, 밝은 화면은 `#c2255c`, 어두운 화면은 `#f06595`) 왼쪽 선과 옅은 같은 색 바탕이고, 글이 길면 줄을 바꾼다.
+   - **주 화면의 것이면** 호스트가 플러그인 화면에 `{ event: "show", id, targets, zoom }` 를 넘기고, 화면이 그 record 를 칠하고 펴고 옮긴다([plugin-system.md](plugin-system.md) 6.2절 5번). `ready` 에 `supports: ["show"]` 를 밝히지 않은 화면에는 넘기지 않고 띠만 보인다. 모르는 메시지로 옛 화면이 틀린 것을 그리지 않게 하려는 것이다.
+   - **같은 작업의 다른 화면의 것이면** 끝에 [보기] 를 붙인다. [보기] 는 그 화면을 오른쪽 칸의 보기 탭(3절)으로 열고, 보기 탭의 화면이 `supports` 를 밝혔으면 그 화면에 넘긴다. 주 화면을 옮기지 않고 커서도 쥐지 않는다. 사람이 보던 화면이 갑자기 바뀌지 않게 하려는 것이다(초안 11절 1번).
+   - **사라지는 때.** 사람이 ×를 누를 때, 화면이 사람이 다른 곳을 눌러 스스로 지웠다고 `{ event: "show-clear", id }` 로 알릴 때, 다음 것이 올 때다. 시간으로는 지우지 않는다(초안 11절 2번). ×와 다음 것으로 바뀔 때는 넘긴 화면들에 `show-clear` 를 보내고, 화면이 스스로 지웠을 때는 알려 온 화면에는 되돌려 보내지 않는다.
+   - **다시 열 때.** 작업을 열 때와 알림 연결을 다시 이을 때 `GET /api/documents/<id>/show` 로 2분 안의 것 가운데 가장 나중의 것을 보인다. 사람이 이미 닫은 것은 다시 보이지 않고, 그때 그 앞의 것도 꺼내지 않는다. 읽는 사이 알림으로 더 나중의 것이 왔으면 그대로 둔다. 처음 화면에서는 띠를 숨긴다.
+   - **좁은 창.** 띠는 위쪽 줄 밖의 줄이라 위쪽 줄의 규칙(2.1절, 상태 글의 320px 과 도구 묶음의 줄 바꿈)에 닿지 않는다. 390px, 768px, 1300px 창에서 한국어와 영어 모두 위쪽 줄과 띠가 옆으로 넘치지 않는 것을 `tests/browser/show.check.mjs` 가 본다.
 
 ## 6. watch 상태 아이콘
 
@@ -135,13 +141,13 @@
 ## 11. 코드 위치
 
 - `packages/host-ui/src/index.html`: 화면의 틀, 위쪽 줄의 버튼, 스타일.
-- `packages/host-ui/src/host.js`: 띠(`renderBand`), 기다림 상자(`renderWaitBox`), 팁 줄(`BUILTIN_TIPS`, `TIP_TURN_MS`), watch 아이콘(`watchStateNow`, `renderWatchState`), 커서를 쥐고 있다는 줄(`renderCursorNote`), AI 연결 칸(`refreshGuide`), 옆 칸과 화면 목록의 숨기기, 언어(`t`, `tIn`).
+- `packages/host-ui/src/host.js`: 띠(`renderBand`), 기다림 상자(`renderWaitBox`), 팁 줄(`BUILTIN_TIPS`, `TIP_TURN_MS`), watch 아이콘(`watchStateNow`, `renderWatchState`), 커서를 쥐고 있다는 줄(`renderCursorNote`), AI 가 보인 곳의 띠(`receiveShow`, `closeAiShow`, `renderAiShowBand`, `refreshShowings`), AI 연결 칸(`refreshGuide`), 옆 칸과 화면 목록의 숨기기, 언어(`t`, `tIn`).
 - `packages/host-ui/src/lang-en.js`: 영어 사전.
 - `packages/core/src/activity/activity.ts`: AI 의 활동(`DOING_MAX`), `packages/core/src/activity/tips.ts`: AI 의 팁(`TIP_MAX`, `TIPS_KEPT`).
 - `packages/core/src/settings/language.ts`: 언어 설정.
 - `packages/core/src/host/start-guide.ts`: AI 연결 칸의 내용(`START_LINE`).
 - `packages/cli/plugin-guide.md` 4.4절과 9절: 보내는 칸의 권유 사항.
-- 시험: `tests/e2e/tips.test.ts`, `tests/e2e/host-lang.test.ts`, `tests/e2e/start-guide.test.ts`, `tests/browser/tips.check.mjs`, `tests/browser/start-guide.check.mjs`, `tests/browser/watch-state.check.mjs`.
+- 시험: `tests/e2e/tips.test.ts`, `tests/e2e/host-lang.test.ts`, `tests/e2e/start-guide.test.ts`, `tests/e2e/host-show.test.ts`, `tests/browser/show.check.mjs`, `tests/browser/tips.check.mjs`, `tests/browser/start-guide.check.mjs`, `tests/browser/watch-state.check.mjs`.
 
 ## 결정 기록
 
@@ -154,4 +160,5 @@
 - [032 35절 4번 watch 상태와 35.2절 처음 화면](../history/032_common_protocol_detail_design.md)
 - [032 36절 화면의 언어](../history/032_common_protocol_detail_design.md)
 - [032 40절 팁](../history/032_common_protocol_detail_design.md)
+- [AI 가 보인 곳 초안 5절과 11절](../history/draft_ai_show_on_screen.md)
 - [999 4절 화면과 입력](../history/999_decisions.md)

@@ -66,8 +66,10 @@ async function setup() {
     setPick: async () => ({ ok: true }),
     reportMeasurement: async () => ({ ok: true }),
   };
+  // 호스트에 보낸 알림(ready, rendered, show-clear 같은)
+  const posted: Array<Record<string, unknown>> = [];
   parent.postMessage = (msg: Record<string, any>) => {
-    if (typeof msg.method !== 'string') return;
+    if (typeof msg.method !== 'string') { posted.push(clone(msg)); return; }
     calls.push({ method: msg.method, params: clone(msg.params) });
     const id = msg.id;
     last = answers[msg.method](msg.params).then(
@@ -130,8 +132,13 @@ async function setup() {
     void hit[0].handlers.get('click')!({});
     await settle();
   };
+  /** 호스트가 보내는 알림(show, show-clear 같은)을 흉내 낸다. */
+  const host = async (msg: Record<string, unknown>) => {
+    listener!({ source: parent, data: { aic: 1, ...msg } });
+    await settle();
+  };
   await settle();
-  return { w, calls, toAgent, run, get, settle, agent, answerMeasure, press, side: () => els.get('side')!, talk: () => els.get('talkBar')! };
+  return { w, calls, posted, toAgent, run, get, settle, agent, answerMeasure, press, host, side: () => els.get('side')!, talk: () => els.get('talkBar')! };
 }
 
 const VP = { width: 1920, height: 1080, scale: 0.5 };
@@ -245,4 +252,80 @@ test('여러 요소: 영역 뒤 Shift 로 누르면 목록으로 바꾸고, Shif
   assert.equal(q.element, 'start');
   assert.equal(q.rev, await t.w.latest());
   assert.deepEqual(Object.keys(q.measured).sort(), ['page', 'start']);
+});
+
+test('AI 가 보인 곳(show): ready 에 supports 를 밝히고, 그 페이지로 넘겨 AI 색 둘레로 칠한다. 사람의 고른 것은 그대로이고 확대는 없다', async () => {
+  const t = await setup();
+  assert.deepEqual(t.posted[0], { aic: 1, event: 'ready', rendered: true, supports: ['show'] });
+  await t.agent({ type: 'ready', slide: 'sl1', m: m('sl1', {}) });
+  await t.agent({ type: 'pick', path: ['title', 'page'], m: m('sl1', { title: box(160, 380), page: box(0, 0, 1920, 1080) }, { title: '빛으로 그리는 풍경' }) });
+  const slides = t.get('concept.body.slides.map((s) => s.id)') as string[];
+  assert.ok(slides.length >= 2);
+  const deck = t.get('concept.body.deck.id') as string;
+  const n = t.toAgent.length;
+  await t.host({ event: 'show', id: 'p1', targets: [deck, slides[1], 'zz'], zoom: true });
+  const after = t.toAgent.slice(n);
+  assert.deepEqual(after.filter((x) => x.type === 'go').map((x) => x.id), [slides[1]], '보인 첫 페이지로 넘긴다');
+  assert.equal(t.get('slideId'), slides[1]);
+  assert.deepEqual(lastMarks(t).ai, [slides[1]], '페이지만 칠한다. 발표 자료 자체와 모르는 id 는 칠하지 않는다');
+  assert.deepEqual(lastMarks(t).keys, ['title'], '사람의 고른 것은 그대로다');
+  assert.equal(t.get('aiShow.placed'), true);
+  assert.equal(t.calls.filter((c) => c.method === 'applyOperation').length, 0, '조작을 보내지 않는다');
+  // 페이지 목록에도 따로 표시한다
+  t.run('sideOpen = true; render()');
+  const rows = findAll(t.side(), (e) => e.tag === 'li' && e.attrs.get('data-ai-show') === slides[1]);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].className, 'ai-show');
+  // 같은 id 는 무시하고, 사람이 다른 페이지로 넘긴 뒤 다시 그려도 다시 넘기지 않는다
+  await t.agent({ type: 'slide', id: slides[0] });
+  const k = t.toAgent.length;
+  await t.host({ event: 'show', id: 'p1', targets: [slides[1]] });
+  await t.agent({ type: 'ready', slide: slides[0], m: m(slides[0], {}) });
+  assert.deepEqual(t.toAgent.slice(k).filter((x) => x.type === 'go'), []);
+  assert.deepEqual(lastMarks(t).ai, [slides[1]], '다시 올린 안쪽 문서에도 알린다. 그 페이지를 볼 때 칠한다');
+});
+
+test('AI 가 보인 곳(show): 보인 페이지를 누르면 그대로, 다른 페이지를 누르면 지우고 호스트에 알린다. 호스트의 show-clear 는 그 id 일 때만 지운다', async () => {
+  const t = await setup();
+  await t.agent({ type: 'ready', slide: 'sl1', m: m('sl1', {}) });
+  const slides = t.get('concept.body.slides.map((s) => s.id)') as string[];
+  const clears = () => t.posted.filter((x) => x.event === 'show-clear');
+  await t.host({ event: 'show', id: 'p2', targets: [slides[0]] });
+  await t.agent({ type: 'touch', slide: slides[0] });
+  assert.equal(t.get('aiShow.id'), 'p2');
+  assert.deepEqual(clears(), []);
+  await t.agent({ type: 'touch', slide: slides[1] });
+  assert.equal(t.get('aiShow'), null);
+  assert.deepEqual(clears(), [{ aic: 1, event: 'show-clear', id: 'p2' }], '지운 id 를 호스트에 알려 띠도 닫게 한다');
+  assert.equal(lastMarks(t), null, '칠한 것을 지운다');
+  await t.host({ event: 'show', id: 'p3', targets: [slides[0]] });
+  await t.host({ event: 'show-clear', id: 'p2' });
+  assert.equal(t.get('aiShow.id'), 'p3');
+  await t.host({ event: 'show-clear', id: 'p3' });
+  assert.equal(t.get('aiShow'), null);
+  assert.equal(clears().length, 1, '호스트가 보낸 show-clear 는 되돌려 보내지 않는다');
+});
+
+test('AI 가 보인 곳(show): 발표 미리보기 중에는 넘기지도 칠하지도 않고 고르기로 돌아올 때 한다. 아직 모르는 페이지는 다시 읽은 뒤에 넘긴다', async () => {
+  const t = await setup();
+  await t.agent({ type: 'ready', slide: 'sl1', m: m('sl1', {}) });
+  const slides = t.get('concept.body.slides.map((s) => s.id)') as string[];
+  t.run("setMode('present')");
+  const n = t.toAgent.length;
+  await t.host({ event: 'show', id: 'p4', targets: [slides[1]] });
+  assert.deepEqual(t.toAgent.slice(n).filter((x) => x.type === 'go'), [], '발표를 흔들지 않는다');
+  assert.equal(lastMarks(t), null);
+  assert.equal(t.get('aiShow.placed'), false);
+  t.run("setMode('select')");
+  assert.deepEqual(t.toAgent.slice(n).filter((x) => x.type === 'go').map((x) => x.id), [slides[1]]);
+  assert.deepEqual(lastMarks(t).ai, [slides[1]]);
+  // AI 가 방금 더한 페이지
+  const made = ok(await t.w.apply(t.w.ai, await t.w.latest(), [{ op: 'slide.add', as: '$새', input: { layout: 'list' } }])).ids.$새 as string;
+  const k = t.toAgent.length;
+  await t.host({ event: 'show', id: 'p5', targets: [made] });
+  assert.equal(t.get('aiShow.placed'), false, '아직 모르는 페이지다');
+  await t.host({ event: 'change', rev: null });
+  await t.agent({ type: 'ready', slide: slides[1], m: m(slides[1], {}) });
+  assert.equal(t.get('aiShow.placed'), true);
+  assert.deepEqual(t.toAgent.slice(k).filter((x) => x.type === 'go').map((x) => x.id).at(-1), made);
 });

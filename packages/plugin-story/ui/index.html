@@ -12,6 +12,7 @@
     --node: #17607f; --node-bg: #e2f0f6; --hit: #fff1b8; --hit-line: #c99a00;
     --add: #1d7a46; --add-bg: #e3f4e9; --upd: #8f5b00; --upd-bg: #fbf0d9; --mov: #3b5bb5; --mov-bg: #e6ebfa; --del: #a8321f; --del-bg: #fae6e2;
     --memo: #fff6c2; --memo-text: #453a00; --memo-line: #e6d67a; --shadow: 0 1px 3px rgba(0, 0, 0, .18);
+    --ai-show: #c2255c; --ai-show-bg: rgba(194, 37, 92, 0.12);
   }
   @media (prefers-color-scheme: dark) {
     :root {
@@ -20,6 +21,7 @@
       --node: #8ed0ea; --node-bg: #1f3a46; --hit: #5a4c10; --hit-line: #e2c23f;
       --add: #7bd6a0; --add-bg: #17392a; --upd: #eec26e; --upd-bg: #41331a; --mov: #a5b9f4; --mov-bg: #252f4f; --del: #f1a597; --del-bg: #472420;
       --memo: #453d17; --memo-text: #f4e9ae; --memo-line: #6d6125; --shadow: 0 1px 3px rgba(0, 0, 0, .6);
+      --ai-show: #f06595; --ai-show-bg: rgba(240, 101, 149, 0.2);
     }
   }
   * { box-sizing: border-box; }
@@ -208,6 +210,8 @@
   .scard:hover { border-color: var(--accent); }
   .scard small { color: var(--muted); margin-left: 4px; }
   .scard.focus { background: var(--node-bg); }
+  /* AI 가 보인 곳(draft_ai_show_on_screen.md 6절 2번). 사람이 고른 것(picked)과 다른 색으로 칠하고 둘이 함께 보일 수 있다 */
+  .ai-show { outline: 2px solid var(--ai-show); outline-offset: 1px; background: var(--ai-show-bg); }
   .occur ol { margin-bottom: 4px; }
 
   /* 읽기만 하는 보조 보기(032 10.2절). 고치는 도구를 숨긴다. 보기를 바꾸는 것(목록과 이어 읽기, 차례, 칩, 본문 펼치기)은 남는다. */
@@ -675,6 +679,94 @@ let renderWanted = false;
 let drawPending = false;
 let suppressBlur = false;
 const armed = new Map(); // 두 번 눌러야 지운다
+// AI 가 보인 곳(호스트의 show 메시지, draft_ai_show_on_screen.md 6절과 7절). { id, targets, zoom, placed }. 목록이라 확대가 없어 zoom 은 쓰지 않고
+// 옮기기만 한다. 사실, 장면, 글 줄, 본문 문단, 장면 묶음, 인물과 장소, 관계를 칠한다. placed 는 그곳을 보이게 했는지다. 처음 그릴 때 그 탭으로 옮기고,
+// 접힌 묶음, 줄, 본문을 펴고, 검색이나 세계선이 가렸으면 풀고, 그것이 든 쪽으로 넘긴 뒤 첫 것으로 스크롤한다. 사람이 다른 곳을 누르거나 띠를
+// 닫거나(show-clear) 다음 것이 오면 바뀐다. 시간이 지나도 지우지 않는다(rawdev 2026-12-07)
+let aiShow = null;
+const showSeen = [];     // 받은 show 의 id. 같은 것이 다시 오면 무시한다
+
+// AI 가 보인 곳의 공통 모듈. build.mjs 가 @aic/plugin-sdk/show 의 표시 사이를 그대로 넣는다(손으로 고치지 않는다)
+// show:begin
+/** 보인 곳에 맞출 때의 가장 큰 확대 배율(6절 4번). 화면의 확대 한도가 더 작으면 그것을 쓴다. */
+const SHOW_ZOOM_MAX = 4;
+/** 보인 곳을 옮기거나 맞출 때 둘레에 남기는 여백(화면 픽셀). */
+const SHOW_PADDING = 40;
+/** 같은 id 를 다시 받지 않으려고 기억하는 보인 것의 수. */
+const SHOW_SEEN_KEPT = 50;
+/** 한 번에 받는 record 수와 id 의 길이. 코어의 show_on_screen 한도(200)와 같다. */
+const SHOW_LIMITS = { targets: 200, idLength: 200 };
+
+/**
+ * 호스트가 넘긴 show 메시지를 읽는다. 모양이 틀렸거나 이미 받은 id 면 null 이다. seen 은 화면이 지니는 배열이고 받은 id 를 여기에 적는다.
+ * targets 는 글자인 것만 남기고 같은 것은 한 번만 둔다.
+ */
+function showRead(d, seen) {
+  if (!d || typeof d !== 'object' || d.event !== 'show') return null;
+  if (typeof d.id !== 'string' || d.id === '' || d.id.length > SHOW_LIMITS.idLength) return null;
+  if (!Array.isArray(d.targets)) return null;
+  if (seen.includes(d.id)) return null;
+  seen.push(d.id);
+  if (seen.length > SHOW_SEEN_KEPT) seen.splice(0, seen.length - SHOW_SEEN_KEPT);
+  const targets = [];
+  // 화면의 말 바꾸기 함수 t() 를 가리지 않게 t 라는 이름을 쓰지 않는다(html-design 의 lang.test.ts)
+  for (const one of d.targets) {
+    if (typeof one !== 'string' || one === '' || one.length > SHOW_LIMITS.idLength || targets.includes(one)) continue;
+    targets.push(one);
+    if (targets.length >= SHOW_LIMITS.targets) break;
+  }
+  return { id: d.id, targets, zoom: d.zoom === true };
+}
+
+/** 사람이 띠를 닫은 show-clear 가 지금 보이는 것(current, showRead 의 결과나 null)을 지우는가. */
+function showClears(d, current) {
+  return !!current && !!d && typeof d === 'object' && d.event === 'show-clear' && d.id === current.id;
+}
+
+/** 배치 좌표의 네모들({ x, y, w, h })을 모두 둘러싼 네모. 없으면 null 이다. */
+function showBox(boxes) {
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (const b of boxes) {
+    if (!b || !Number.isFinite(b.x) || !Number.isFinite(b.y)) continue;
+    const w = Number.isFinite(b.w) ? Math.max(0, b.w) : 0;
+    const h = Number.isFinite(b.h) ? Math.max(0, b.h) : 0;
+    x0 = Math.min(x0, b.x);
+    y0 = Math.min(y0, b.y);
+    x1 = Math.max(x1, b.x + w);
+    y1 = Math.max(y1, b.y + h);
+  }
+  return x0 === Infinity ? null : { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+
+/**
+ * 보인 곳(box, 배치 좌표)을 보이게 하는 보는 곳. view 는 { k, tx, ty }(화면 = 배치 * k + t), size 는 그리는 곳의 { w, h }(화면 픽셀)다.
+ * zoom 이면 둘레에 여백을 두고 그 네모를 보는 곳에 맞추고 가운데에 둔다. 배율은 SHOW_ZOOM_MAX 와 opts.max 가운데 작은 것을 넘지 않고 opts.min 보다
+ * 작아지지 않는다. zoom 이 아니면 배율을 그대로 두고, 이미 여백 안에 다 보이면 움직이지 않으며, 아니면 그 네모를 가운데로 옮긴다.
+ */
+function showView(view, box, size, opts) {
+  const o = opts || {};
+  const pad = Number.isFinite(o.padding) ? o.padding : SHOW_PADDING;
+  const W = Math.max(1, size.w);
+  const H = Math.max(1, size.h);
+  const bw = Math.max(1, box.w);
+  const bh = Math.max(1, box.h);
+  let k = view.k;
+  if (o.zoom) {
+    const cap = Math.min(SHOW_ZOOM_MAX, Number.isFinite(o.max) ? o.max : SHOW_ZOOM_MAX);
+    k = Math.min(cap, Math.max(1, W - 2 * pad) / bw, Math.max(1, H - 2 * pad) / bh);
+    if (Number.isFinite(o.min)) k = Math.max(o.min, k);
+  } else {
+    const sx0 = box.x * k + view.tx;
+    const sy0 = box.y * k + view.ty;
+    const inside = sx0 >= pad && sy0 >= pad && sx0 + box.w * k <= W - pad && sy0 + box.h * k <= H - pad;
+    if (inside) return { k: view.k, tx: view.tx, ty: view.ty };
+  }
+  return { k, tx: W / 2 - (box.x + box.w / 2) * k, ty: H / 2 - (box.y + box.h / 2) * k };
+}
+// show:end
 
 // 호스트 연결
 function call(method, params) {
@@ -703,6 +795,22 @@ window.addEventListener('message', (e) => {
     render();
     const first = [...focused].map((id) => stage.querySelector(`[data-row="${CSS.escape(id)}"]`)).find(Boolean);
     first?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    return;
+  }
+  // AI 가 보인 곳. 사람의 고른 것은 건드리지 않고 따로 칠한다. 펴고 옮기기는 다음에 그릴 때 한다(아직 읽지 않은 것이면 그 뒤에)
+  if (d.event === 'show') {
+    const s = showRead(d, showSeen);
+    if (s) {
+      aiShow = { ...s, placed: false };
+      render();
+    }
+    return;
+  }
+  if (d.event === 'show-clear') {
+    if (showClears(d, aiShow)) {
+      aiShow = null;
+      render();
+    }
     return;
   }
   const w = waiting.get(d.id);
@@ -874,6 +982,17 @@ function pickBlankClick(ev) {
 }
 document.addEventListener?.('keydown', pickKeydown);
 document.addEventListener?.('click', pickBlankClick);
+// 사람이 화면의 다른 곳을 누르면 AI 가 보인 것의 강조를 지운다(rawdev 2026-12-07). 칠한 곳 안을 누른 것은 그대로 둔다. 줄의 고르기와 버튼은
+// 그 줄의 click 이 먼저 한다. 그 click 이 다시 그려 누른 요소가 떨어져 나가도 떨어진 나무 안에서 closest 로 찾는다
+stage.addEventListener('click', (ev) => {
+  if (!aiShow || !concept) return;
+  const hit = ev.target?.closest?.('[data-ai-show]');
+  if (hit && aiShow.targets.includes(hit.getAttribute('data-ai-show'))) return;
+  // 호스트는 그 띠도 닫는다(draft_ai_show_on_screen.md 5절 2번)
+  parent.postMessage({ aic: 1, event: 'show-clear', id: aiShow.id }, '*');
+  aiShow = null;
+  render();
+});
 function selectionPayload(ids) {
   const n = names();
   const paras = paraPlaces();
@@ -1369,6 +1488,35 @@ function conflictCard(c) {
   );
 }
 
+/**
+ * AI 가 보인 것(aiShow.targets) 가운데 이 화면이 아는 것. marks 는 칠할 record 의 id, rows 는 그것이 든 사실이나 장면(record 가 줄 자신이면 그 줄)의 id,
+ * places 는 targets 의 차례로 { id, kind, row, list, group } 이다. kind 는 row, line, para, group, node, relation 이다. 아직 읽지 않았거나 칠할 곳이
+ * 없는 종류(스티커, 세계선, 달력)는 뺀다.
+ */
+function showMarksOf(body) {
+  const out = { marks: new Set(), rows: new Set(), places: [] };
+  if (!aiShow) return out;
+  const where = new Map();
+  for (const [list, rows] of [['fact', body.facts ?? []], ['scene', body.scenes ?? []]]) {
+    for (const r of rows) {
+      where.set(r.id, { kind: 'row', row: r, list });
+      for (const l of r.lines ?? []) where.set(l.id, { kind: 'line', row: r, list });
+      for (const b of r.body ?? []) where.set(b.id, { kind: 'para', row: r, list });
+    }
+  }
+  for (const g of body.groups ?? []) where.set(g.id, { kind: 'group', group: g, list: 'scene' });
+  for (const nd of body.nodes ?? []) where.set(nd.id, { kind: 'node' });
+  for (const r of body.relations ?? []) where.set(r.id, { kind: 'relation' });
+  for (const id of aiShow.targets) {
+    const w = where.get(id);
+    if (!w) continue;
+    out.marks.add(id);
+    if (w.row) out.rows.add(w.row.id);
+    out.places.push({ id, ...w });
+  }
+  return out;
+}
+
 function render() {
   if (!concept) return;
   if (composing || dragging || committing) {
@@ -1391,6 +1539,13 @@ function render() {
   const { marks, removed, held } = computeMarks();
   const n = names();
   const conflictsOn = (id) => c.conflicts.filter((x) => x.record === id);
+  // AI 가 보인 것. 칠한 요소에는 ai-show 와 data-ai-show(그 record id)를 단다. 처음 그릴 때(placing) 그곳이 보이게 하고 스크롤한다
+  const aiShown = showMarksOf(body);
+  const aiClass = (id) => (aiShown.marks.has(id) ? ' ai-show' : '');
+  const aiAttr = (id) => (aiShown.marks.has(id) ? id : null);
+  const placing = Boolean(aiShow && !aiShow.placed && aiShown.places.length);
+  // 쪽을 넘길 때 찾는 것: 칠한 것이 든 사실이나 장면, 묶음, 인물, 관계
+  const showWanted = new Set(aiShown.places.map((p) => p.row?.id ?? p.id));
 
   const markClass = (id) => {
     const m = marks.get(id);
@@ -1443,7 +1598,7 @@ function render() {
     const canToggle = m && m.action === 'update' && m.before;
     const showing = canToggle && openBefore.has(l.id);
     return el('div', {},
-      el('div', { class: `line${markClass(l.id)}${mentions(l.text) ? ' hit' : ''}`, 'data-target': l.id },
+      el('div', { class: `line${markClass(l.id)}${mentions(l.text) ? ' hit' : ''}${aiClass(l.id)}`, 'data-target': l.id, 'data-ai-show': aiAttr(l.id) },
         el('div', { class: 'line-text', tabindex: 0, role: 'button', 'aria-label': t('Edit line: {text}', { text: l.display }), on: {
           click: (ev) => {
             // Ctrl, Cmd, Shift 누르기는 고치지 않고 줄로 넘겨 그 줄을 고른다. 그냥 누르기는 고치는 칸을 열고, 줄로 올라가 그 줄 하나만 고른다
@@ -1489,9 +1644,10 @@ function render() {
     const paras = r.body ?? [];
     return el('div', { class: 'para-wrap' },
       el('div', {
-        class: `para${markClass(b.id)}${mentions(b.text) ? ' hit' : ''}${focused.has(r.id) ? ' focus' : ''}${picked.has(b.id) ? ' picked' : ''}`,
+        class: `para${markClass(b.id)}${mentions(b.text) ? ' hit' : ''}${focused.has(r.id) ? ' focus' : ''}${picked.has(b.id) ? ' picked' : ''}${aiClass(b.id)}`,
         'data-target': b.id,
         'data-para': b.id,
+        'data-ai-show': aiAttr(b.id),
         on: {
           // 문단을 누르면 이 문단을 고른다(novel.md 24절, 25절). Ctrl, Cmd 는 더하거나 빼고, Shift 는 기준부터 이 문단까지 읽는 차례로 고르며
           // 둘 다 고치는 칸을 열지 않는다. 그냥 누르기는 이 문단 하나만 고르고, 글 위였으면 .para-text 가 고치는 칸도 연다.
@@ -1815,7 +1971,7 @@ function render() {
       return el('div', {},
         el('button', {
           // 읽기만 하는 보기에서는 끌지 않는다. 놓아도 보내지 못하므로 끌리는 모양부터 없앤다.
-          type: 'button', class: `scard${focused.has(s.id) ? ' focus' : ''}`, draggable: canEdit ? 'true' : 'false', 'data-card': s.id, 'aria-expanded': open ? 'true' : 'false',
+          type: 'button', class: `scard${focused.has(s.id) ? ' focus' : ''}${aiClass(s.id)}`, draggable: canEdit ? 'true' : 'false', 'data-card': s.id, 'data-ai-show': aiAttr(s.id), 'aria-expanded': open ? 'true' : 'false',
           title: canEdit ? t('Click to expand. Drag next to a fact to make this scene cover that fact') : t('Click to expand'),
           on: {
             click: () => { if (open) openCards.delete(s.id); else openCards.add(s.id); render(); },
@@ -1874,7 +2030,7 @@ function render() {
   // fixed 면 순서를 바꾸는 도구를 두지 않는다. 시각이 있는 사실과 일어난 차례 보기의 장면이 그렇다(16.2.4절, 16.5.2절)
   // 줄을 접어 보이는 모양. 제목과 글 줄의 앞 세 줄만 보이고, 누르면 펼쳐 지금까지의 모든 조작이 나온다.
   // 고치는 중이거나, 결과물에서 고른 줄이거나, 부딪힘이 있는 줄은 접지 않는다.
-  const isRowOpen = (r) => openRow === r.id || focused.has(r.id) || conflictsOn(r.id).length > 0 || (editor !== null && String(editor.key ?? '').includes(r.id));
+  const isRowOpen = (r) => openRow === r.id || focused.has(r.id) || aiShown.rows.has(r.id) || conflictsOn(r.id).length > 0 || (editor !== null && String(editor.key ?? '').includes(r.id));
   const closedBody = (r, path) => {
     const text = [...(r.lines ?? []).map((l) => plain(l.text))].filter(Boolean).join(' ');
     return el('div', { class: 'row-body row-preview' },
@@ -1892,10 +2048,11 @@ function render() {
     const fixed = inOccur || (listName === 'fact' && !!r.time);
     const open = inOccur || isRowOpen(r);
     return el('li', {
-      class: `row${listName === 'scene' ? ' scene-row' : ''}${open ? '' : ' row-closed'}${markClass(r.id)}${focused.has(r.id) ? ' focus' : ''}${picked.has(r.id) ? ' picked' : ''}`,
+      class: `row${listName === 'scene' ? ' scene-row' : ''}${open ? '' : ' row-closed'}${markClass(r.id)}${focused.has(r.id) ? ' focus' : ''}${picked.has(r.id) ? ' picked' : ''}${aiClass(r.id)}`,
       'data-row': r.id,
       'data-list': listName,
       'data-target': r.id,
+      'data-ai-show': aiAttr(r.id),
       ...(depth ? { style: `margin-left:${depth * 1.4}em` } : {}),
       ...(open ? {} : { 'aria-expanded': 'false' }),
       on: {
@@ -1996,9 +2153,10 @@ function render() {
       return y < 0.3 ? 'before' : y > 0.7 && !open ? 'after' : 'into';
     };
     return el('li', {
-      class: `row group-row${markClass(g.id)}`,
+      class: `row group-row${markClass(g.id)}${aiClass(g.id)}`,
       'data-group': g.id,
       'data-target': g.id,
+      'data-ai-show': aiAttr(g.id),
       ...(depth ? { style: `margin-left:${depth * 1.4}em` } : {}),
       on: {
         dragover: (ev) => {
@@ -2088,7 +2246,7 @@ function render() {
 
   // 이어 읽기. 장면의 글 줄을 숨기고 제목과 본문만 차례로 보인다. 문단은 여기서도 눌러 고친다(novel.md 7.2절).
   const readView = (r, number) =>
-    el('li', { class: `row${markClass(r.id)}${focused.has(r.id) ? ' focus' : ''}`, 'data-row': r.id, 'data-list': 'scene', 'data-target': r.id },
+    el('li', { class: `row${markClass(r.id)}${focused.has(r.id) ? ' focus' : ''}${aiClass(r.id)}`, 'data-row': r.id, 'data-list': 'scene', 'data-target': r.id, 'data-ai-show': aiAttr(r.id) },
       el('div', { class: 'row-body' },
         el('h3', { class: 'read-title' }, r.title ? `${number}. ${r.title}` : `${number}.`),
         bodyView(r, true),
@@ -2108,8 +2266,15 @@ function render() {
     const words = listQuery[key].toLowerCase().split(/\s+/).filter(Boolean);
     return words.length ? items.filter((it) => { const t = textOf(it).toLowerCase(); return words.every((w) => t.includes(w)); }) : items;
   };
+  // 목록의 한 칸이 가리키는 사실, 장면, 묶음, 인물, 관계의 id. 장면 검색은 [장면, 번호], 묶음이 있는 장면 목록은 { r } 나 { g } 다
+  const itemId = (it) => (Array.isArray(it) ? it[0]?.id : it?.r?.id ?? it?.g?.id ?? it?.id);
   const listWindow = (key, found, size = LIST_PAGE) => {
     const pages = Math.max(1, Math.ceil(found.length / size));
+    // AI 가 보인 것을 처음 그릴 때는 그 가운데 첫 것이 든 쪽으로 넘긴다
+    if (placing) {
+      const at = found.findIndex((it) => showWanted.has(itemId(it)));
+      if (at >= 0) listPage[key] = Math.floor(at / size);
+    }
     listPage[key] = Math.min(Math.max(0, listPage[key]), pages - 1);
     const page = listPage[key];
     return { shown: found.slice(page * size, (page + 1) * size), pages, page, found: found.length };
@@ -2144,6 +2309,44 @@ function render() {
       btn(t('Next'), () => go(win.page + 1), 'btn', { disabled: win.page >= win.pages - 1 }),
       btn(t('Last'), () => go(win.pages - 1), 'btn', { disabled: win.page >= win.pages - 1 }));
   };
+
+  // AI 가 보인 것을 처음 그릴 때 그곳이 보이게 한다(draft_ai_show_on_screen.md 6절 3번). 첫 것의 탭으로 옮기고, 든 묶음과 본문을 펴고, 첫 것을
+  // 검색이나 세계선이 가렸으면 푼다. 쪽은 listWindow 가 넘기고, 스크롤은 그린 뒤에 한다. 펼친 것은 사람이 편 것처럼 남는다
+  if (placing) {
+    const first = aiShown.places.find((p) => p.list) ?? null;
+    if (first) {
+      storyTab = first.list;
+      // 이어 읽기는 글 줄을 숨기고, 일어난 차례 보기에는 묶음이 없다
+      if (first.kind === 'line' && first.list === 'scene') reading = false;
+      if (first.kind === 'group') occurred = false;
+      if (first.row && !reading && !occurred) openRow = first.row.id;
+      const hidden = first.kind === 'group' ? !groupScenes(first.id).some(sceneInFilter) : first.list === 'fact' ? !inFilter(first.row) : !sceneInFilter(first.row);
+      if (worldFilter && hidden) worldFilter = null;
+      // 검색 중이면 묶음은 보이지 않는다. 장면이나 사실은 검색어에 맞지 않을 때만 검색을 푼다
+      const searched = listQuery[first.list].trim() !== '';
+      if (searched && (first.kind === 'group' || !listFilter(first.list, [first.row], rowText).length)) {
+        listQuery[first.list] = '';
+        keepInputs.fields.delete(`find-${first.list}`);
+      }
+    }
+    for (const p of aiShown.places) {
+      if (p.kind === 'node' || p.kind === 'relation') sideOpen = true;
+      if (p.kind === 'para') openBodies.add(p.row.id);
+      if (p.list === 'scene' && p.row && occurred) openCards.add(p.row.id);
+      for (let g = p.kind === 'group' ? p.group.parent : p.list === 'scene' ? p.row.group : null; g && groupById.has(g); g = groupById.get(g).parent) openGroups.add(g);
+    }
+    // 인물과 장소, 관계도 첫 것을 검색이 가렸으면 푼다
+    const side = aiShown.places.find((p) => p.kind === 'node' || p.kind === 'relation');
+    if (side && listQuery[side.kind].trim() !== '') {
+      const nd = side.kind === 'node' ? body.nodes.find((x) => x.id === side.id) : null;
+      const rel = side.kind === 'relation' ? body.relations.find((x) => x.id === side.id) : null;
+      const text = nd ? `${nd.name} ${nd.kind} ${nd.note ?? ''}` : `${n.node.get(rel.a) ?? rel.a} ${n.node.get(rel.b) ?? rel.b} ${rel.name}`;
+      if (!listFilter(side.kind, [text], (x) => x).length) {
+        listQuery[side.kind] = '';
+        keepInputs.fields.delete(`find-${side.kind}`);
+      }
+    }
+  }
 
   const newRowKey = (list) => `newrow-${list}`;
   // 세계선으로 거르면 그 세계선의 장면만 남는다. 번호는 전체 목록의 번호를 그대로 둔다(16.13절)
@@ -2183,7 +2386,7 @@ function render() {
           const entries = sceneEntries(true);
           pickOrder.para = entries.flatMap((x) => (x.r?.body ?? []).map((b) => b.id));
           return el('ol', { class: 'reading' }, entries.map((x) => x.g
-            ? el('li', { class: 'read-group', 'data-group': x.g.id, style: `margin-left:${x.depth * 1.4}em;font-size:${Math.max(13, 17 - x.depth * 2)}px` }, x.g.title)
+            ? el('li', { class: `read-group${aiClass(x.g.id)}`, 'data-group': x.g.id, 'data-ai-show': aiAttr(x.g.id), style: `margin-left:${x.depth * 1.4}em;font-size:${Math.max(13, 17 - x.depth * 2)}px` }, x.g.title)
             : readView(x.r, sceneNum.get(x.r.id))));
         }
         if (listName === 'scene' && occurred) return occurView();
@@ -2348,7 +2551,7 @@ function render() {
       body.nodes.length === 0 && editor?.key !== 'newnode' ? el('p', { class: 'empty' }, t('None yet. You can make one by writing [name] in a line.')) : null,
       editor?.key === 'newnode' ? nodeForm(null) : null,
       listTools('node', body.nodes.length, nodeWin, t('Search characters and places'), 6),
-      nodeWin.shown.map((nd) => editor?.key === nodeEditKey(nd.id) ? nodeForm(nd) : el('div', { 'data-target': nd.id, class: 'has-mini' },
+      nodeWin.shown.map((nd) => editor?.key === nodeEditKey(nd.id) ? nodeForm(nd) : el('div', { 'data-target': nd.id, 'data-ai-show': aiAttr(nd.id), class: `has-mini${aiClass(nd.id)}` },
         el('div', { class: `node-row${markClass(nd.id)}` },
           nodeButton(nd.id, nd.name), el('span', { class: 'kind' }, nd.kind), tag(nd.id),
           el('span', { class: 'mini', style: 'margin-left:auto;display:inline-flex' },
@@ -2372,7 +2575,7 @@ function render() {
       listTools('relation', body.relations.length, relWin, t('Search relations'), 6),
       relWin.shown.map((r) => editor?.key === `rel-${r.id}`
         ? el('div', { class: 'rel' }, editBox(t('Relation name'), { hint: t('Enter to save, Esc to cancel.') }))
-        : el('div', { class: `rel has-mini${markClass(r.id)}` },
+        : el('div', { class: `rel has-mini${markClass(r.id)}${aiClass(r.id)}`, 'data-ai-show': aiAttr(r.id) },
             nodeButton(r.a, n.node.get(r.a) ?? r.a), ', ', nodeButton(r.b, n.node.get(r.b) ?? r.b), `: ${r.name}`, tag(r.id),
             el('span', { class: 'mini', style: 'display:inline-flex' },
               btn(t('Edit'), () => startEdit({ key: `rel-${r.id}`, draft: r.name, plain: true, unchanged: r.name, build: (name) => [{ op: 'relation.update', input: { relation: r.id, name } }] }), 'icon', { 'aria-label': t('Rename relation'), title: t('Edit') }),
@@ -2423,6 +2626,12 @@ function render() {
   }
   updateQuick();
   suppressBlur = false;
+  // AI 가 보인 것 가운데 그린 첫 것으로 한 번 스크롤한다. 다시 그려도 다시 스크롤하지 않는다
+  if (placing) {
+    aiShow.placed = true;
+    const at = aiShown.places.map((p) => stage.querySelector(`[data-ai-show="${CSS.escape(p.id)}"]`)).find(Boolean);
+    at?.scrollIntoView?.({ block: 'nearest' });
+  }
   if (drawPending) {
     drawPending = false;
     parent.postMessage({ aic: 1, event: 'rendered', token: c.renderToken }, '*');
@@ -2916,7 +3125,8 @@ function endDrag() {
 
 window.addEventListener('resize', () => { if (concept && !dragging) layoutMemos(); });
 
-parent.postMessage({ aic: 1, event: 'ready', rendered: true }, '*');
+// supports 의 show: 호스트가 AI 가 보인 곳(show, show-clear)을 넘긴다. 없으면 호스트는 띠만 보인다(draft_ai_show_on_screen.md 5절 3번)
+parent.postMessage({ aic: 1, event: 'ready', rendered: true, supports: ['show'] }, '*');
 
 // 읽기만 하는 보조 보기(999 3.1절, 032 10.2절)는 capabilities().edit 가 거짓이다. 한 화면은 편집이거나 보조 보기로 정해져 열리므로
 // 시작할 때 한 번 읽는다(코어 세션과 맞춤, 2026-11-09). 지금 코어는 늘 참을 주므로 바뀌는 것이 없다.

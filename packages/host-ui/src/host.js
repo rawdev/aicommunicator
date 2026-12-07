@@ -1987,6 +1987,7 @@ function validMessage(d) {
   if (typeof d !== 'object' || d === null || d.aic !== 1) return false;
   if (d.event === 'ready') return true;
   if (d.event === 'rendered') return typeof d.token === 'string';
+  if (d.event === 'show-clear') return typeof d.id === 'string';
   return typeof d.id === 'number' && typeof d.method === 'string' && Object.prototype.hasOwnProperty.call(METHODS, d.method);
 }
 
@@ -1996,11 +1997,20 @@ window.addEventListener('message', async (e) => {
     frameReady = true;
     // 새로 올린 화면이다. 그린 기준 알림을 보내는지는 화면이 밝힌다(032 10.3절).
     pluginRenders = e.data.rendered === true;
+    // AI 가 보인 곳을 받는 화면인지도 화면이 밝힌다(draft_ai_show_on_screen.md 5절 3번)
+    mainShowOk = readySupportsShow(e.data);
     // 기본 화면이 주 화면인 동안에는 숨긴 플러그인 화면이 세대와 그린 기준을 바꾸지 않는다
     if (screenKind === 'link') return;
     frameRenders = pluginRenders;
     newScreenGeneration();
     if (documentId) post({ event: 'change', rev: latestRev });
+    // 다시 올린 화면은 칠한 것을 잃었다. 띠가 남아 있으면 다시 넘긴다
+    resendShow('main');
+    return;
+  }
+  // 화면이 AI 가 보인 것을 스스로 지웠다(사람이 화면의 다른 곳을 누름). 그 것이면 띠도 닫는다
+  if (e.data.event === 'show-clear') {
+    closeAiShow(e.data.id, 'main');
     return;
   }
   if (e.data.event === 'rendered') {
@@ -2052,6 +2062,8 @@ async function listen(doc) {
       refreshFileBand();
       refreshUndo();
       refreshRelayBar();
+      // 끊긴 사이에 AI 가 보인 곳이 있으면 띠로 보인다(2분 안의 것)
+      refreshShowings();
       // 끊긴 사이 놓친 호출의 끝이 있을 수 있으니 외부 연결 표시는 비우고 다시 읽는다
       refreshLinkLights(true);
       const reader = res.body.getReader();
@@ -2093,6 +2105,14 @@ async function listen(doc) {
           else if (kind === 'file') refreshFileBand();
           // 이 작업의 화면이 쓰는 중개기의 프로세스, 호출, 허락이 바뀌었다(relay.md 6절). 화면 위쪽의 표시를 다시 그린다
           else if (kind === 'relay') refreshRelayBar();
+          // AI 가 show_on_screen 으로 이 작업의 곳을 보였다(draft_ai_show_on_screen.md). 몸은 한 줄의 JSON 이고 말에 빈칸이 있다
+          else if (kind === 'show') {
+            try {
+              receiveShow(JSON.parse(/^data: (.*)$/m.exec(block)?.[1] ?? 'null'));
+            } catch {
+              // 모양이 틀린 알림은 버린다
+            }
+          }
           // 모르는 종류의 알림도 revision 으로 읽지 않는다
           else if (!kind && m) {
             // 작업을 연 뒤 한 번만 보이는 알림("가져왔습니다" 같은 것)은 다음 변경에서 지운다
@@ -2138,6 +2158,8 @@ async function openDocument(doc) {
   updateWorkButton();
   renderWatchState();
   renderCursorNote();
+  // 앞 작업에서 AI 가 보인 곳의 띠는 내린다. 새 작업의 것은 알림 연결이 열리면 읽는다
+  forgetAiShow();
   frame.hidden = false;
   // 앞 작업의 막은 화면 경고는 내린다. 이 작업의 화면 읽기가 다시 정한다
   if (blockedShown) leaveBlockedScreen();
@@ -2221,6 +2243,8 @@ async function showScreen() {
   shownInstance = screen.instance;
   // 외부 연결 표시의 설명은 누르면 열 화면이 이미 주 화면인지에 따라 다르다
   renderLinkLights();
+  // AI 가 보인 곳의 띠에 [보기] 를 붙일지는 그것이 주 화면의 것인지에 따라 다르다
+  renderAiShowBand();
   // 화면을 바꾸거나 인스턴스를 옮기면 그때까지 받은 기준과 그린 기준은 이 화면의 것이 아니다
   newScreenGeneration(true);
   // 되돌리기 버튼은 아래에서 화면의 종류를 정한 뒤 이 화면의 것으로 다시 읽는다. 외부 연결 화면에서는 숨긴다(032 42.5절)
@@ -2238,6 +2262,8 @@ async function showScreen() {
     return;
   }
   if (screenKind === 'link') leaveLinkScreen();
+  // 외부 연결 화면에서 돌아왔으면 위에서 그린 띠의 [보기] 가 맞지 않는다
+  renderAiShowBand();
   refreshUndo();
   frame.setAttribute('title', screen.title);
   // 같은 플러그인의 화면이어도 작업이나 인스턴스가 바뀌면 다시 올린다. 화면은 펼친 것, 고른 것, 처음 본 것 같은 자기 상태를 지니는데,
@@ -2251,7 +2277,11 @@ async function showScreen() {
     setTimeout(() => {
       if (!frameReady) setStatus(t('화면을 올리지 못했습니다. 이 브라우저가 sandbox iframe 을 막는지 확인하세요.'), true);
     }, 5000);
-  } else post({ event: 'change', rev: null });
+  } else {
+    post({ event: 'change', rev: null });
+    // 외부 연결 화면에서 돌아온 같은 화면이면 그동안 넘기지 않은 AI 가 보인 곳을 넘긴다. 이미 받은 id 면 화면이 무시한다
+    resendShow('main');
+  }
 }
 
 // 위쪽 줄의 "지금: 이름(id)", [옮기기 ▾] 와 열린 제안의 띠(032 10.1절).
@@ -2323,6 +2353,8 @@ async function readInstances() {
   if (mine !== instancesSeq || doc !== documentId || out.ok === false) return;
   instancesState = out;
   renderInstances();
+  // 띠의 [보기] 설명에 쓰는 화면 이름이 바뀌었을 수 있다
+  if (aiShowing) renderAiShowBand();
   // 작업 폴더를 꼭 써야 하는 화면을 더했으면 폴더를 정하게 한다(work-folder.md 12절 32번). 화면들의 플러그인이 바뀔 때만 코어에 묻는다. 작업을 연
   // 뒤 처음 읽을 때는 묻지 않는다. 화면을 올리기 전에 showScreen 이 물었다
   const kinds = [...new Set(out.instances.map((i) => i.package))].sort().join(',');
@@ -3387,6 +3419,126 @@ function renderCursorNote() {
   if (cursorNoteEl.textContent !== text) cursorNoteEl.textContent = text;
   cursorNoteEl.hidden = false;
 }
+
+// ---- AI 가 보인 곳(draft_ai_show_on_screen.md 5절과 11절, rawdev 2026-12-07) ----
+// AI 가 show_on_screen 으로 이 작업의 record 를 보이면 코어가 사람 화면의 알림 연결로 event: show 를 보낸다. 팁 줄 바로 아래(#aiShowBand)에
+// "<AI 이름>: <말>" 한 줄을 보이고, 그 화면이 주 화면이면 플러그인 화면에 { event: "show", id, targets, zoom } 를 넘긴다. 같은 작업의 다른 화면이면
+// [보기] 를 붙인다. [보기] 는 오른쪽 칸의 보기 탭으로 열고, 화면을 옮기지 않으며 커서를 쥐지 않는다(11절 1번). 플러그인 화면에는 ready 에
+// supports: ["show"] 를 밝힌 것에만 넘긴다. 옛 화면은 모르는 메시지를 받지 않고 띠만 보인다(5절 3번). 띠는 사람이 닫거나(×), 화면이 사람이 다른
+// 곳을 눌러 지웠다고 알리거나(show-clear), 다음 것이 오면 사라진다. 시간으로는 지우지 않는다(11절 2번). 닫을 때와 다음 것으로 바뀔 때 넘긴 화면에
+// show-clear 를 보낸다. 작업을 열 때와 알림 연결을 다시 이을 때 GET .../show 로 2분 안의 것 가운데 가장 나중의 것을 보인다(4절 3번).
+const aiShowBandEl = document.getElementById('aiShowBand');
+/** 지금 띠에 보이는 것. 코어의 알림 { id, participant, name, instance, records, said, zoom, at } 이다. 없으면 null 이다. */
+let aiShowing = null;
+/** 사람이 닫았거나 화면이 지운 것의 id. 다시 이을 때 GET .../show 가 같은 것을 돌려줘도 다시 보이지 않는다. */
+const aiShowGone = new Set();
+/** 주 화면과 보기 탭의 화면이 ready 에 supports: ["show"] 를 밝혔는지. 화면을 다시 올리면 ready 가 다시 정한다. */
+let mainShowOk = false;
+let viewShowOk = false;
+let aiShowReadSeq = 0;
+
+/** ready 메시지가 AI 가 보인 곳을 받는다고 밝혔는지. */
+const readySupportsShow = (d) => Array.isArray(d?.supports) && d.supports.includes('show');
+
+/** 코어가 보낸 알림의 모양을 확인한다. 띠의 글은 글자로만 넣으므로 글자인지만 본다. */
+function validShowing(s) {
+  return !!s && typeof s === 'object' && typeof s.id === 'string' && s.id !== '' && typeof s.instance === 'string' && typeof s.name === 'string'
+    && typeof s.said === 'string' && Array.isArray(s.records) && s.records.every((r) => typeof r === 'string');
+}
+
+/** 보인 것이 지금 주 화면의 것인지. 외부 연결의 기본 화면이 주 화면이면 플러그인 화면은 숨어 있다. */
+const showOnMain = (s) => s.instance === shownInstance && screenKind !== 'link';
+
+/** 그 화면을 띄운 곳(주 화면, 보기 탭)에 msg 를 넘긴다. supports 를 밝히지 않은 화면에는 넘기지 않는다. except 는 알려 온 쪽이다. */
+function passToShowScreens(s, msg, except = null) {
+  if (except !== 'main' && showOnMain(s) && mainShowOk) post(msg);
+  if (except !== 'view' && viewInstance?.id === s.instance && viewShowOk) postView(msg);
+}
+
+const aiShowMessage = (s) => ({ event: 'show', id: s.id, targets: s.records, zoom: s.zoom === true });
+
+/** 코어의 알림이나 GET .../show 의 것을 받는다. 이미 보이거나 지운 것은 다시 보이지 않는다. 앞의 것이 있으면 그 화면에서 지운다. */
+function receiveShow(s) {
+  if (!validShowing(s) || aiShowGone.has(s.id) || aiShowing?.id === s.id) return;
+  if (aiShowing) passToShowScreens(aiShowing, { event: 'show-clear', id: aiShowing.id });
+  aiShowing = s;
+  renderAiShowBand();
+  passToShowScreens(s, aiShowMessage(s));
+}
+
+/**
+ * 띠를 닫는다. from 이 'person' 이면 사람이 × 를 누른 것이고 넘긴 화면들에 show-clear 를 보낸다. 'main' 이나 'view' 면 그 화면이 스스로 지운
+ * 것이고(사람이 화면의 다른 곳을 누름), 다른 쪽 화면에만 보낸다. 지금 보이는 것과 id 가 다르면 아무것도 하지 않는다.
+ */
+function closeAiShow(id, from = 'person') {
+  const s = aiShowing;
+  if (!s || s.id !== id) return;
+  aiShowGone.add(s.id);
+  aiShowing = null;
+  passToShowScreens(s, { event: 'show-clear', id: s.id }, from === 'person' ? null : from);
+  renderAiShowBand();
+}
+
+/** 화면이 다시 올라와 ready 를 보냈을 때 지금 띠의 것을 다시 넘긴다. 화면은 다시 올리면 칠한 것을 잃는다. */
+function resendShow(where) {
+  const s = aiShowing;
+  if (!s) return;
+  if (where === 'main' && showOnMain(s) && mainShowOk) post(aiShowMessage(s));
+  if (where === 'view' && viewInstance?.id === s.instance && viewShowOk) postView(aiShowMessage(s));
+}
+
+function renderAiShowBand() {
+  const s = aiShowing;
+  if (!s || !documentId || !homeEl.hidden) {
+    aiShowBandEl.hidden = true;
+    aiShowBandEl.replaceChildren();
+    return;
+  }
+  const title = instancesState?.instances?.find((i) => i.id === s.instance)?.title ?? s.instance;
+  const parts = [h('span', { class: 'text' }, h('span', { class: 'who' }, s.name), `: ${s.said}`)];
+  // replaceChildren 은 null 도 "null" 이라는 글로 넣으므로 [보기] 는 있을 때만 더한다
+  if (!showOnMain(s)) {
+    parts.push(
+      button(t('보기'), () => openView(s.instance), 'btn', {
+        'data-ai-show': 'view',
+        title: t('{title} 화면을 오른쪽 칸의 보기 탭으로 엽니다. 화면을 옮기지 않고 커서도 쥐지 않습니다', { title }),
+        'aria-label': t('{title} 화면 보기', { title }),
+      }),
+    );
+  }
+  parts.push(button('×', () => closeAiShow(s.id), 'icon-btn', { 'data-ai-show': 'close', title: t('AI 가 보인 곳 닫기'), 'aria-label': t('AI 가 보인 곳 닫기') }));
+  aiShowBandEl.replaceChildren(...parts);
+  aiShowBandEl.hidden = false;
+}
+
+/**
+ * 작업을 열 때와 알림 연결을 다시 이을 때. 2분 안의 것 가운데 가장 나중의 것을 보인다. 그것을 사람이 이미 닫았으면 그 앞의 것을 꺼내지 않는다.
+ * 읽는 사이 알림으로 더 나중의 것이 왔으면 그대로 둔다. 읽지 못하면(옛 코어) 띠는 그대로다.
+ */
+async function refreshShowings() {
+  const doc = documentId;
+  if (!doc) return;
+  const mine = ++aiShowReadSeq;
+  let out = null;
+  try {
+    out = await api(`/api/documents/${encodeURIComponent(doc)}/show`);
+  } catch {
+    return;
+  }
+  if (mine !== aiShowReadSeq || doc !== documentId || !Array.isArray(out?.showings)) return;
+  const newest = out.showings.find(validShowing);
+  if (!newest || aiShowGone.has(newest.id)) return;
+  if (aiShowing && typeof aiShowing.at === 'string' && typeof newest.at === 'string' && newest.at < aiShowing.at) return;
+  receiveShow(newest);
+}
+
+/** 작업을 바꾸면 앞 작업의 띠는 내린다. 화면에는 알리지 않는다. 화면도 새 작업으로 다시 올라온다. */
+function forgetAiShow() {
+  aiShowReadSeq += 1;
+  aiShowing = null;
+  renderAiShowBand();
+}
+// ---- AI 가 보인 곳 끝 ----
 
 /** 붙어 있는 참여자 표시 하나의 설명. 이름과 종류, 커서를 쥔 지 얼마나 됐는지, AI 가 적은 하는 일이다. 자기 줄은 "나" 다. */
 function presenceTitle(r) {
@@ -6147,6 +6299,7 @@ function closeView() {
   viewInstance = null;
   viewFrameEl = null;
   viewFrameReady = false;
+  viewShowOk = false;
   viewLinkState = null;
   linkKeys.delete('view');
   viewBody.replaceChildren();
@@ -6249,7 +6402,15 @@ window.addEventListener('message', async (e) => {
   if (typeof d !== 'object' || d === null || d.aic !== 1) return;
   if (d.event === 'ready') {
     viewFrameReady = true;
+    viewShowOk = readySupportsShow(d);
     postView({ event: 'change', rev: null });
+    // 띠의 [보기] 로 연 화면이면 AI 가 보인 곳을 넘긴다
+    resendShow('view');
+    return;
+  }
+  // 보기의 화면이 AI 가 보인 것을 스스로 지웠다
+  if (d.event === 'show-clear') {
+    if (typeof d.id === 'string') closeAiShow(d.id, 'view');
     return;
   }
   // 보기의 그린 기준 알림은 받지 않는다. 옮기기의 확인은 주 화면이 그린 것까지다
@@ -8963,6 +9124,7 @@ function showHome() {
   }
   renderWatchState();
   renderCursorNote();
+  renderAiShowBand();
   renderLinkLights();
 }
 

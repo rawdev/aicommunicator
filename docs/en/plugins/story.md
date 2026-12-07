@@ -245,7 +245,18 @@ The story gives a list of rows (facts and scenes) and takes a list of the same s
 - **Speed.** As in the tree, the import's state (`stepper`) carries four tables, updated with every change: `TYPED` (records of each type), `KIDS` (the lines of each row and the paragraphs of each scene, in order), `NEST` (the scenes and groups in each group, in order) and `FACTS` (the facts in order). So adding a scene does not rebuild and sort the scene tree. States from the core have no tables and are scanned as before. Also, only when the import calls them, `row.add` does not copy every record and `para.update` does not look for the changed part for its summary. 300 scenes with 20 paragraphs each (6000 paragraphs) take about 0.4 s in the runner on this computer, and importing them again with every paragraph changed about 0.35 s (the limit is 2 s per call). Without `NEST` and `FACTS`, 600 scenes with no paragraphs went over the limit. When the data is too large for one import, the core says to split it with `part_too_large`.
 - **Checks.** `logic/exchange.test.ts` (9 tests): the declaration; the order of the export and `notIncluded`; scopes (rows, lines, paragraphs, a selection, a removed selection); importing into another story and importing again (stickers that stay, and nothing changed when the same data comes again); a list from another screen with `map`, and a wrong `at` refused; the order for each place; plain text, `dropped` and refusals; 6000 paragraphs within the runner's default limits, then `validate`, and importing them again with every paragraph changed; the import's changes against the same operations sent one at a time to `plan` (which has no tables and scans).
 
-## 10. Versions
+## 10. Places the AI shows (2026-12-07, first stage of show_on_screen)
+
+When the AI shows records of this screen with `show_on_screen`, the screen paints them in the AI highlight color, unfolds them and scrolls to them (`draft_ai_show_on_screen.md`, plugin system section 6.2 item 5). The screen puts `supports: ["show"]` in `ready`. It is a list screen without zoom, so `zoom` is not used.
+
+- **What it paints.** A fact or a scene paints its row, a line paints that line, a body paragraph paints that paragraph, and a scene group paints the group's head. A character or place paints its item in the side panel, and a relation paints that relation there. The color is a CSS value of the screen (`--ai-show`, `#c2255c` on a light screen, `#f06595` on a dark one) and differs from the person's pick. The person's pick and the work are not touched. Records this screen has no place to paint, such as stickers, are left out; if none is left, only the band shows.
+- **Bringing it into view.** It happens once, at the first drawing. The screen moves to the tab (facts or scenes) of the first record, opens that row, and opens the folded groups above it. For a body paragraph it opens the body; for a character, place or relation it opens the side panel. If the row is on another page of the list, the screen goes to that page, and a search or world filter that hides it is cleared. Then it scrolls to the first painted place in the order the AI gave. Painted rows stay open while painted. What it opened stays open, as if the person had opened it.
+- **When it clears.** It clears when the person clicks anywhere on the screen outside the painted places, and the screen sends `{ event: "show-clear", id }` to the host, so the band closes too. Clicking inside a painted place keeps it. A `show-clear` (the person closed the band) and the next `show` also clear it. Time alone does not clear it.
+- **Records the screen does not know yet.** A record the screen has not read yet is brought into view and painted after the screen reads the next change.
+- **Shared module.** Reading the message is in `@aic/plugin-sdk/show`, and `build.mjs` copies it between `// show:begin` and `// show:end` in `ui/index.html`, the same way as the five other screens.
+- **Checks.** `tests/e2e/story-show.test.ts` (6 tests): `supports` in `ready`; a line in a folded group while the facts tab is shown (switching the tab, opening the group, scrolling once, the pick staying the same, ignoring the same id); a paragraph, a character and a relation (opening the body and the side panel, scrolling to the first one); a fact on another page and one hidden by a search; clicking elsewhere versus inside a painted place, and `show-clear`; a record not known yet. `tests/e2e/story-rendered.test.ts` checks the shape of `ready`.
+
+## 11. Versions
 
 `dataVersion` has been 1 from the start, because added record kinds and fields keep old records readable as they are. With the same `dataVersion`, the core opens a work even if the package version differs, and when new code writes for the first time it puts a version revision in the common history and raises the instance's version. The version is never lowered ([033 section 4.3](../history/033_shared_artifacts_detail_design.md)).
 
@@ -267,7 +278,7 @@ The story gives a list of rows (facts and scenes) and takes a list of the same s
 
 The registry site cannot change the bundle of a version once uploaded, so the version is raised whenever what the site shows changes, such as the introduction or icon, even if the logic does not change.
 
-## 11. Code and tests
+## 12. Code and tests
 
 | File | Content |
 | --- | --- |
@@ -275,14 +286,14 @@ The registry site cannot change the bundle of a version once uploaded, so the ve
 | `packages/plugin-story/logic/index.ts` | records, 32 operations, `validate`, `extractRefs`, `project`, `prepareGeneration`, `interpretSelection`, `describeSelection`, `resolveTarget`, `exportData`, `importData`, aiGuide |
 | `packages/plugin-story/logic/exchange.test.ts` | tests of moving data (section 9) |
 | `packages/plugin-story/logic/calendar.ts` | checking calendar data, reading and writing time text, the built-in Earth calendar |
-| `packages/plugin-story/build.mjs` | bundles the logic into one file (`dist/logic.js`) to put into QuickJS |
+| `packages/plugin-story/build.mjs` | bundles the logic into one file (`dist/logic.js`) to put into QuickJS, and copies the shared module for places the AI shows into the screen file (section 10) |
 | `packages/plugin-story/ui/index.html` | screen |
 | `packages/plugin-story/docs/manual.md` | detailed manual. People read it with [Manual] in the plugin window, and the AI with `read_plugin_manual` |
 | `packages/plugin-story/samples/` | two examples exported with `aic export-sample` from real work: `scene-body` (writing the setting, making a body and adopting it) and `time-and-groups` (writing times on facts and grouping scenes) |
 
-The tests are `story-body`, `story-calendar`, `story-group`, `story-lang`, `story-rendered`, `story-selection` and `story-time` in `tests/e2e/`, and they are part of `npm test`. `story-lang` checks that every source text given to `t()` has a Korean entry, that there are no unused entries, and that `{name}` positions match. Moving data is checked by `packages/plugin-story/logic/exchange.test.ts`, which is part of `npm test` too.
+The tests are `story-body`, `story-calendar`, `story-group`, `story-lang`, `story-rendered`, `story-selection`, `story-show` and `story-time` in `tests/e2e/`, and they are part of `npm test`. `story-lang` checks that every source text given to `t()` has a Korean entry, that there are no unused entries, and that `{name}` positions match. Moving data is checked by `packages/plugin-story/logic/exchange.test.ts`, which is part of `npm test` too.
 
-## 12. Not decided yet
+## 13. Not decided yet
 
 - Adopting only one part of an output, and adopting an output that is not text (a picture) into the body ([033 section 9](../history/033_shared_artifacts_detail_design.md)).
 - The "settled things" of media that are not text, such as video storyboards or game dialogue. To be decided when record kinds for those media are needed.
@@ -290,7 +301,7 @@ The tests are `story-body`, `story-calendar`, `story-group`, `story-lang`, `stor
 - Weekdays, days outside months, moon phases and seasons in calendars.
 - Sharing a time standard with other works. To be looked at after reading between plugins is decided.
 
-## 13. Decision records
+## 14. Decision records
 
 - The concept screen and the data and operations of the first loop: [011 sections 3, 5 and 6](../history/011_first_loop_detail_design.md), modules: [017 section 5.3](../history/017_first_loop_module_design.md)
 - Moving memos to the core and keeping stickers: [029](../history/029_core_memo_detail_design.md)

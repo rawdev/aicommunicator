@@ -9,11 +9,13 @@
     color-scheme: light dark;
     --bg: #f5f5f2; --panel: #ffffff; --text: #1f2328; --muted: #5f6771; --line: #dcdfe3; --soft: #f0f1f3;
     --accent: #1f6a8c; --accent-text: #ffffff; --del: #a8321f; --add: #1d7a46;
+    --ai-show: #c2255c; --ai-show-bg: rgba(194, 37, 92, 0.12);
   }
   @media (prefers-color-scheme: dark) {
     :root {
       --bg: #191b1e; --panel: #22252a; --text: #e6e8eb; --muted: #a0a8b2; --line: #383d44; --soft: #2b2f35;
       --accent: #7cc0dd; --accent-text: #10222b; --del: #f1a597; --add: #7bd6a0;
+      --ai-show: #f06595; --ai-show-bg: rgba(240, 101, 149, 0.2);
     }
   }
   * { box-sizing: border-box; }
@@ -78,6 +80,9 @@
   .outline button:hover, .pages button.pick:hover { background: var(--soft); }
   .outline button[aria-current="true"], .pages button.pick[aria-current="true"] { background: var(--accent); color: var(--accent-text); }
   .outline .id, .pages .id { color: var(--muted); font-size: 11px; margin-left: 4px; }
+  /* AI 가 보인 페이지(draft_ai_show_on_screen.md 6절 2번). 지금 보는 페이지의 표시(aria-current)는 그대로 두고 왼쪽 줄로 따로 보인다 */
+  .pages li.ai-show button.pick { box-shadow: inset 4px 0 0 var(--ai-show); }
+  .pages li.ai-show button.pick:not([aria-current="true"]) { background: var(--ai-show-bg); }
   .sections { list-style: none; margin: 0 0 6px; padding: 0; }
   .sections li { display: flex; align-items: center; gap: 2px; border-top: 1px solid var(--line); padding: 2px 0; }
   .sections li:first-child { border-top: 0; }
@@ -404,6 +409,94 @@ let drawn = { key: null, nonce: null, ready: false, base: null };
 let measureSeq = 0;
 const measureWaits = new Map();
 let committing = false;
+// AI 가 보인 곳(호스트의 show 메시지, draft_ai_show_on_screen.md 6절과 7절). { id, targets, zoom, placed }. 페이지 단위다(7절): targets 가운데
+// 페이지(slide) record 를 AI 색 둘레로 칠하고, 처음 그릴 때 그 첫 페이지로 넘긴다. 쪽을 키우지 않아 zoom 은 쓰지 않는다. 발표 미리보기 중에는
+// 발표를 흔들지 않으려고 넘기지도 칠하지도 않고, 고르기로 돌아오면 한다. placed 는 넘겼는지다. 사람이 다른 곳을 누르거나 띠를 닫거나(show-clear)
+// 다음 것이 오면 바뀐다. 시간이 지나도 지우지 않는다(rawdev 2026-12-07)
+let aiShow = null;
+const showSeen = [];          // 받은 show 의 id. 같은 것이 다시 오면 무시한다
+
+// AI 가 보인 곳의 공통 모듈. build.mjs 가 @aic/plugin-sdk/show 의 표시 사이를 그대로 넣는다(손으로 고치지 않는다)
+// show:begin
+/** 보인 곳에 맞출 때의 가장 큰 확대 배율(6절 4번). 화면의 확대 한도가 더 작으면 그것을 쓴다. */
+const SHOW_ZOOM_MAX = 4;
+/** 보인 곳을 옮기거나 맞출 때 둘레에 남기는 여백(화면 픽셀). */
+const SHOW_PADDING = 40;
+/** 같은 id 를 다시 받지 않으려고 기억하는 보인 것의 수. */
+const SHOW_SEEN_KEPT = 50;
+/** 한 번에 받는 record 수와 id 의 길이. 코어의 show_on_screen 한도(200)와 같다. */
+const SHOW_LIMITS = { targets: 200, idLength: 200 };
+
+/**
+ * 호스트가 넘긴 show 메시지를 읽는다. 모양이 틀렸거나 이미 받은 id 면 null 이다. seen 은 화면이 지니는 배열이고 받은 id 를 여기에 적는다.
+ * targets 는 글자인 것만 남기고 같은 것은 한 번만 둔다.
+ */
+function showRead(d, seen) {
+  if (!d || typeof d !== 'object' || d.event !== 'show') return null;
+  if (typeof d.id !== 'string' || d.id === '' || d.id.length > SHOW_LIMITS.idLength) return null;
+  if (!Array.isArray(d.targets)) return null;
+  if (seen.includes(d.id)) return null;
+  seen.push(d.id);
+  if (seen.length > SHOW_SEEN_KEPT) seen.splice(0, seen.length - SHOW_SEEN_KEPT);
+  const targets = [];
+  // 화면의 말 바꾸기 함수 t() 를 가리지 않게 t 라는 이름을 쓰지 않는다(html-design 의 lang.test.ts)
+  for (const one of d.targets) {
+    if (typeof one !== 'string' || one === '' || one.length > SHOW_LIMITS.idLength || targets.includes(one)) continue;
+    targets.push(one);
+    if (targets.length >= SHOW_LIMITS.targets) break;
+  }
+  return { id: d.id, targets, zoom: d.zoom === true };
+}
+
+/** 사람이 띠를 닫은 show-clear 가 지금 보이는 것(current, showRead 의 결과나 null)을 지우는가. */
+function showClears(d, current) {
+  return !!current && !!d && typeof d === 'object' && d.event === 'show-clear' && d.id === current.id;
+}
+
+/** 배치 좌표의 네모들({ x, y, w, h })을 모두 둘러싼 네모. 없으면 null 이다. */
+function showBox(boxes) {
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (const b of boxes) {
+    if (!b || !Number.isFinite(b.x) || !Number.isFinite(b.y)) continue;
+    const w = Number.isFinite(b.w) ? Math.max(0, b.w) : 0;
+    const h = Number.isFinite(b.h) ? Math.max(0, b.h) : 0;
+    x0 = Math.min(x0, b.x);
+    y0 = Math.min(y0, b.y);
+    x1 = Math.max(x1, b.x + w);
+    y1 = Math.max(y1, b.y + h);
+  }
+  return x0 === Infinity ? null : { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+
+/**
+ * 보인 곳(box, 배치 좌표)을 보이게 하는 보는 곳. view 는 { k, tx, ty }(화면 = 배치 * k + t), size 는 그리는 곳의 { w, h }(화면 픽셀)다.
+ * zoom 이면 둘레에 여백을 두고 그 네모를 보는 곳에 맞추고 가운데에 둔다. 배율은 SHOW_ZOOM_MAX 와 opts.max 가운데 작은 것을 넘지 않고 opts.min 보다
+ * 작아지지 않는다. zoom 이 아니면 배율을 그대로 두고, 이미 여백 안에 다 보이면 움직이지 않으며, 아니면 그 네모를 가운데로 옮긴다.
+ */
+function showView(view, box, size, opts) {
+  const o = opts || {};
+  const pad = Number.isFinite(o.padding) ? o.padding : SHOW_PADDING;
+  const W = Math.max(1, size.w);
+  const H = Math.max(1, size.h);
+  const bw = Math.max(1, box.w);
+  const bh = Math.max(1, box.h);
+  let k = view.k;
+  if (o.zoom) {
+    const cap = Math.min(SHOW_ZOOM_MAX, Number.isFinite(o.max) ? o.max : SHOW_ZOOM_MAX);
+    k = Math.min(cap, Math.max(1, W - 2 * pad) / bw, Math.max(1, H - 2 * pad) / bh);
+    if (Number.isFinite(o.min)) k = Math.max(o.min, k);
+  } else {
+    const sx0 = box.x * k + view.tx;
+    const sy0 = box.y * k + view.ty;
+    const inside = sx0 >= pad && sy0 >= pad && sx0 + box.w * k <= W - pad && sy0 + box.h * k <= H - pad;
+    if (inside) return { k: view.k, tx: view.tx, ty: view.ty };
+  }
+  return { k, tx: W / 2 - (box.x + box.w / 2) * k, ty: H / 2 - (box.y + box.h / 2) * k };
+}
+// show:end
 
 function call(method, params) {
   return new Promise((resolve, reject) => {
@@ -453,7 +546,7 @@ function agentMain(cfg, computeGap) {
   host.setAttribute('data-aic-overlay', '');
   host.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;pointer-events:none;z-index:2147483647';
   const shadow = host.attachShadow({ mode: 'closed' });
-  shadow.innerHTML = '<style>.b{position:fixed;border:2px solid #1f9bd1;background:rgba(31,155,209,.10);pointer-events:none;box-sizing:border-box}.d{border-style:dashed}.g{position:fixed;background:rgba(224,122,139,.5);pointer-events:none}.t{position:fixed;font:12px/1.4 system-ui,sans-serif;background:#1f6a8c;color:#fff;padding:0 4px;border-radius:3px;white-space:nowrap}</style><div id="l"></div>';
+  shadow.innerHTML = '<style>.b{position:fixed;border:2px solid #1f9bd1;background:rgba(31,155,209,.10);pointer-events:none;box-sizing:border-box}.a{border:4px solid #c2255c;background:rgba(194,37,92,.06)}.d{border-style:dashed}.g{position:fixed;background:rgba(224,122,139,.5);pointer-events:none}.t{position:fixed;font:12px/1.4 system-ui,sans-serif;background:#1f6a8c;color:#fff;padding:0 4px;border-radius:3px;white-space:nowrap}</style><div id="l"></div>';
   const layer = shadow.getElementById('l');
   document.documentElement.appendChild(host);
   let marks = null;
@@ -500,8 +593,7 @@ function agentMain(cfg, computeGap) {
   }
   function draw() {
     layer.textContent = '';
-    if (!marks || (marks.slide && marks.slide !== slideNow())) return;
-    const f = frameOf();
+    if (!marks) return;
     const add = (cls, b, text) => {
       const d = document.createElement('div');
       d.className = cls;
@@ -510,6 +602,11 @@ function agentMain(cfg, computeGap) {
       layer.appendChild(d);
     };
     const client = (e) => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height }; };
+    // AI 가 보인 페이지(ai)면 그 페이지의 둘레를 AI 색으로 먼저 그린다. 고른 것의 표시는 그 위에 온다
+    const now = current();
+    if (now && marks.ai && marks.ai.indexOf(now.id) >= 0) add('b a', client(now));
+    if (marks.slide && marks.slide !== slideNow()) return;
+    const f = frameOf();
     for (const k of marks.keys || []) { const e = byKey(k); if (e) { const b = client(e); add('b', b); add('t', b, marks.labels && marks.labels[k] || k); } }
     if (marks.rect) add('b d', marks.slideRect ? toClient(marks.rect, f) : marks.rect);
     if (marks.gap) {
@@ -532,11 +629,13 @@ function agentMain(cfg, computeGap) {
   let start = null, dragging = false, picked = [];
   const adding = (e) => Boolean(e.shiftKey || e.ctrlKey || e.metaKey);
   addEventListener('pointerdown', (e) => {
+    // AI 가 보인 페이지가 있으면 누른 페이지를 알린다. 바깥 화면이 다른 페이지를 눌렀으면 지운다
+    if (marks && marks.ai && marks.ai.length) post({ type: 'touch', slide: slideNow() });
     if (mode !== 'select' || e.button !== 0) return;
     const add = adding(e);
-    // 더하며 끄는 동안에는 이 페이지에서 지금 고른 요소의 표시를 남겨 둔다
+    // 더하며 끄는 동안에는 이 페이지에서 지금 고른 요소의 표시를 남겨 둔다. AI 가 보인 페이지의 표시도 남긴다
     const keep = add && marks && (!marks.slide || marks.slide === slideNow());
-    start = { x: e.clientX, y: e.clientY, add: add, kept: keep ? { slide: marks.slide, keys: marks.keys, labels: marks.labels } : null };
+    start = { x: e.clientX, y: e.clientY, add: add, kept: keep ? { slide: marks.slide, keys: marks.keys, labels: marks.labels, ai: marks.ai } : marks && marks.ai ? { ai: marks.ai } : null };
     dragging = false;
     e.preventDefault();
   }, true);
@@ -728,6 +827,23 @@ window.addEventListener('message', (e) => {
   if (e.source !== parent) return;
   if (typeof d !== 'object' || d === null || d.aic !== 1) return;
   if (d.event === 'change') { refresh(); return; }
+  // AI 가 보인 곳. 사람의 고른 것은 건드리지 않고 따로 칠한다. 아직 읽지 않은 페이지면 다시 읽은 뒤에 넘긴다
+  if (d.event === 'show') {
+    const s = showRead(d, showSeen);
+    if (s) {
+      aiShow = { ...s, placed: false };
+      // 참고 샘플을 보고 있으면 발표 자료로 옮긴다. 보인 것은 발표 자료의 것이다
+      if (view !== 'work' && concept?.body?.deck && showSlidesOf().length) switchView('work');
+      else render();
+      pushMarks();
+      placeShow();
+    }
+    return;
+  }
+  if (d.event === 'show-clear') {
+    if (showClears(d, aiShow)) { aiShow = null; pushMarks(); render(); }
+    return;
+  }
   const w = waiting.get(d.id);
   if (!w) return;
   waiting.delete(d.id);
@@ -744,6 +860,7 @@ function onAgent(d) {
     toAgent({ type: 'mode', mode });
     if (mode === 'present') toAgent({ type: 'focus' });
     pushMarks();
+    placeShow();
     render();
     afterDraw();
     return;
@@ -758,6 +875,7 @@ function onAgent(d) {
     return;
   }
   if (d.type === 'escape') { if (mode === 'present') setMode('select'); return; }
+  if (d.type === 'touch') { showTouched(typeof d.slide === 'string' ? d.slide : null); return; }
   if (d.type === 'pick') { if (Array.isArray(d.path) && d.path.length) onPick(d.path, d.m, d.add === true); return; }
   if (d.type === 'area' && d.rect) onArea(d);
 }
@@ -957,22 +1075,51 @@ function selectionKeys(p) {
   return [...new Set(ids)];
 }
 
+/** AI 가 보인 페이지 id. targets 가운데 발표 자료의 페이지만 targets 의 차례로 둔다. 발표 자료(deck) 자체를 보이면 칠할 페이지가 없다(띠만 보인다). */
+function showSlidesOf() {
+  if (!aiShow || !concept?.body?.deck) return [];
+  return aiShow.targets.filter((id) => slideById(id));
+}
+
+/** 보인 곳을 처음 그릴 때 그 첫 페이지로 넘긴다. 발표 미리보기 중이거나 아직 모르는 페이지면 다음에 한다. */
+function placeShow() {
+  if (!aiShow || aiShow.placed || !drawn.ready || view !== 'work' || mode === 'present') return;
+  const list = showSlidesOf();
+  if (!list.length) return;
+  aiShow.placed = true;
+  if (!list.includes(slideId)) goSlide(list[0]);
+}
+
+/** 사람이 화면의 다른 곳을 누르면 지운다(rawdev 2026-12-07). slide 는 안쪽 문서에서 누른 페이지이고, 보인 페이지면 그대로 둔다. */
+function showTouched(slide) {
+  if (!aiShow) return;
+  if (slide && showSlidesOf().includes(slide)) return;
+  // 호스트는 그 띠도 닫는다(draft_ai_show_on_screen.md 5절 2번)
+  parent.postMessage({ aic: 1, event: 'show-clear', id: aiShow.id }, '*');
+  aiShow = null;
+  pushMarks();
+  render();
+}
+
 function pushMarks() {
   if (!drawn.ready) return;
   if (mode === 'present') { toAgent({ type: 'marks', marks: null }); return; }
   if (view !== 'work') { toAgent({ type: 'marks', marks: null }); return; }
+  // AI 가 보인 페이지는 고른 것과 따로 그린다(ai)
+  const ai = showSlidesOf();
   const p = selection?.payload;
-  if (!p) { toAgent({ type: 'marks', marks: null }); return; }
+  if (!p) { toAgent({ type: 'marks', marks: ai.length ? { keys: [], labels: {}, picked: [], ai } : null }); return; }
   const labels = {};
   for (const id of Object.keys(p.labels)) { const e = elById(id); if (e) labels[id] = `${e.label} ${id}`; }
   // 끈 사각형은 그때 그린 화면의 좌표다. 다시 그린 뒤에는 숨기고 같은 두 요소 사이의 간격만 표시한다
   const rect = p.rev === (drawn.base ?? concept.base) ? p.area : null;
   // picked 는 안쪽 문서가 더하며 고를 때 함께 잴 지금 고른 요소들이다(0.5.0)
   const picked = selectionKeys(p).filter((x) => elById(x));
+  const withAi = ai.length ? { ai } : {};
   toAgent({ type: 'marks', marks: p.kind === 'element'
-    ? { slide: p.slide, keys: [p.element].filter((x) => elById(x)), labels, picked }
-    : p.kind === 'elements' ? { slide: p.slide, keys: picked, labels, picked }
-    : { slide: p.slide, rect, slideRect: true, gap: p.gap && elById(p.gap.a) && elById(p.gap.b) ? p.gap : null, keys: [], labels, picked } });
+    ? { slide: p.slide, keys: [p.element].filter((x) => elById(x)), labels, picked, ...withAi }
+    : p.kind === 'elements' ? { slide: p.slide, keys: picked, labels, picked, ...withAi }
+    : { slide: p.slide, rect, slideRect: true, gap: p.gap && elById(p.gap.a) && elById(p.gap.b) ? p.gap : null, keys: [], labels, picked, ...withAi } });
 }
 
 /** 그린 뒤에 할 일: 그린 기준을 호스트에 알리고, 선택이 있으면 같은 대상을 다시 잰다. */
@@ -982,6 +1129,8 @@ async function afterDraw() {
     drawn.base = concept.base;
     parent.postMessage({ aic: 1, event: 'rendered', token: concept.renderToken }, '*');
   }
+  // 다시 읽어 새 페이지를 알게 되었으면 AI 가 보인 곳을 칠하고 넘긴다
+  if (aiShow) { pushMarks(); placeShow(); }
   await remeasure();
   await checkPlaced();
 }
@@ -1113,6 +1262,14 @@ function fold(key, open, summary, children, extra = {}, summaryProps = {}) {
 document.addEventListener?.('click', (e) => {
   for (const d of document.querySelectorAll('details.menu[open]')) if (!d.contains(e.target)) { d.open = false; folds[d.dataset.fold] = false; }
 });
+// 사람이 이 화면의 다른 곳(위쪽 줄, 오른쪽 칸)을 누르면 AI 가 보인 곳을 지운다. 안쪽 문서를 누른 것은 안쪽 문서가 touch 로 알린다.
+// 오른쪽 칸의 페이지 목록에서 보인 페이지의 줄을 누른 것은 그대로 둔다
+document.addEventListener?.('click', (e) => {
+  if (!aiShow) return;
+  const row = e.target?.closest?.('[data-ai-show]');
+  if (row && aiShow.targets.includes(row.getAttribute('data-ai-show'))) return;
+  showTouched(null);
+});
 
 // 오른쪽 편집 칸(발표 자료 정보, 페이지 목록과 페이지 도구, 고른 것의 잰 값, 문구와 스타일 고치기, 요소 목록). 발표 자료 화면에서는
 // 닫힌 채 시작하고 위쪽 줄 오른쪽 버튼으로 연다. 샘플 고르기와 참고 샘플 화면에서는 그 칸이 그 화면의 할 일(시작하기, 돌아가기)이라
@@ -1166,6 +1323,8 @@ function setMode(m) {
   endShow.hidden = m !== 'present';
   toAgent({ type: 'mode', mode });
   pushMarks();
+  // 발표 미리보기 중에 온 AI 가 보인 곳은 고르기로 돌아올 때 넘긴다
+  placeShow();
   sizeFrame();
   render();
   if (m === 'present') { frame?.focus(); toAgent({ type: 'focus' }); }
@@ -1490,7 +1649,9 @@ function pagesSection() {
   const b = concept.body;
   const max = b.aiakivMax;
   const can = caps.edit !== false;
-  const list = el('ul', { class: 'pages' }, b.slides.map((s) => el('li', {},
+  // AI 가 보인 페이지에도 따로 표시한다
+  const shown = new Set(showSlidesOf());
+  const list = el('ul', { class: 'pages' }, b.slides.map((s) => el('li', shown.has(s.id) ? { class: 'ai-show', 'data-ai-show': s.id } : {},
     el('button', { type: 'button', class: 'pick', 'aria-current': s.id === slideId ? 'true' : 'false', on: { click: () => goSlide(s.id) } },
       `${s.number}. ${s.title || t('(no title)')}`, el('span', { class: 'id' }, s.id),
       el('span', { class: `len${s.aiakiv ? '' : ' over'}` }, s.aiakiv
@@ -1598,7 +1759,8 @@ function render() {
 
 window.addEventListener('resize', () => { if (concept) sizeFrame(); });
 
-parent.postMessage({ aic: 1, event: 'ready', rendered: true }, '*');
+// supports 의 show: 호스트가 AI 가 보인 곳(show, show-clear)을 넘긴다. 없으면 호스트는 띠만 보인다(draft_ai_show_on_screen.md 5절 3번)
+parent.postMessage({ aic: 1, event: 'ready', rendered: true, supports: ['show'] }, '*');
 // 언어를 먼저 정한 뒤 처음 그린다. 호스트가 늦게 답하거나 답하지 않으면 기다리지 않고 영어로 그리고, 답이 오면 그때 언어를 맞춰 다시 그린다
 let started = false;
 const start = () => { if (!started) { started = true; refresh(); } };

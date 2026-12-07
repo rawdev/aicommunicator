@@ -297,6 +297,9 @@ test('호스트 화면: 그런 화면이 있는 작업은 플러그인 화면을
     newScreenGeneration: () => {},
     refreshUndo: () => {},
     renderLinkLights: () => {},
+    // AI 가 보인 곳의 띠는 DOM 을 쓴다. tests/e2e/host-show.test.ts 가 본다
+    renderAiShowBand: () => {},
+    resendShow: () => {},
     leaveLinkScreen: () => {},
     post: () => events.push('post change'),
     setTimeout: () => 0,
@@ -442,6 +445,9 @@ test('호스트 화면: 화면들의 플러그인이 바뀌면(화면을 더함)
     api: async () => ({ ok: true, instances, editing: { id: 'p1' } }),
     setStatus: () => {},
     renderInstances: () => {},
+    // AI 가 보인 곳의 띠(화면 제목을 쓴다)는 보이는 것이 없다. tests/e2e/host-show.test.ts 가 본다
+    aiShowing: null,
+    renderAiShowBand: () => {},
     loadArtifactLinks: () => {},
     askRequiredFolder: async (doc: string) => {
       asked.push(doc);

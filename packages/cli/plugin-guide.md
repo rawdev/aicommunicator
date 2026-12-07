@@ -900,13 +900,16 @@ All messages are sent with `window.postMessage` and carry `aic: 1`. The screen a
 
 | Direction | Shape | Meaning |
 | --- | --- | --- |
-| Screen to host | `{ aic: 1, event: "ready", rendered: true }` | The screen has loaded. `rendered: true` is a promise to send `rendered` after drawing |
+| Screen to host | `{ aic: 1, event: "ready", rendered: true, supports? }` | The screen has loaded. `rendered: true` is a promise to send `rendered` after drawing. `supports` lists the host messages the screen understands beyond the basic ones. Today the only value is `"show"`: put `supports: ["show"]` only when the screen handles `show` and `show-clear` (section 1.2). Without it, the host never sends them |
 | Screen to host | `{ aic: 1, event: "rendered", token }` | The screen finished drawing the `renderToken` of a `readConcept` response |
+| Screen to host | `{ aic: 1, event: "show-clear", id }` | The person clicked elsewhere on the screen, so the screen removed the AI's highlight with this `id`. The host closes its band for that showing. Do not send it for a click inside a highlighted place, and do not send it back for a `show-clear` that came from the host |
 | Screen to host | `{ aic: 1, id, method, params }` | A call. `id` is a number the screen chooses, and `method` is a name from section 4.4 |
 | Host to screen | `{ aic: 1, id, result }` | The answer to a call |
 | Host to screen | `{ aic: 1, id, error }` | A failed call. `error` is text for people |
 | Host to screen | `{ aic: 1, event: "change", rev }` | A notice to read again. `rev` is the new revision id or `null` |
 | Host to screen | `{ aic: 1, event: "focus", targets }` | The person clicked a section in the output text. `targets` is the list of keys of that section, and a key is usually a record id set by `prepareGeneration`. The screen makes those records stand out |
+| Host to screen | `{ aic: 1, event: "show", id, targets, zoom }` | The AI called `show_on_screen` to show the person a place on this screen. Only sent to a screen whose `ready` had `supports: ["show"]`. `targets` is a list of record ids of this screen. Highlight them in the AI color (`#c2255c`), apart from the person's selection, which stays as it is. Unfold and scroll so the first one is visible, and if `zoom` is `true` and the screen zooms, fit the area around them (at most 4 times). Ignore an `id` you already received. A new `show` replaces the earlier one. The highlight stays until the person clicks elsewhere (then send `show-clear`) or a `show-clear` comes from the host. It is screen-only state: it takes no cursor and is not stored. The shared module `@aic/plugin-sdk/show` reads the message and computes the view |
+| Host to screen | `{ aic: 1, event: "show-clear", id }` | The person closed the band, or a newer showing replaced it. Remove the highlight only if `id` is the one you show now |
 | Host to screen | `{ aic: 1, event: "external" }` | Something about an external connection of this work changed: a login finished or became needed, the person logged out, the description was read, or a setting the person chooses changed. A screen that uses `externalState` calls it again. Other screens ignore it |
 
 A rejection answered by the core (`{ ok: false, ... }`) comes as `result`, not `error`. `error` means the host could not handle the call.

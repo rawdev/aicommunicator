@@ -243,7 +243,18 @@ Group (g1) "Chapter 1 Winter": 1 scene
 - **빠르기.** 트리와 같은 방법으로, 받을 때의 상태(`stepper`)가 표 넷을 들고 변경을 얹을 때마다 함께 고친다. `TYPED`(종류마다 record), `KIDS`(줄마다 글 줄, 장면마다 문단을 차례대로), `NEST`(묶음마다 든 장면과 묶음을 차례대로), `FACTS`(사실 목록을 차례대로)다. 그래서 장면을 하나 더할 때마다 장면 나무를 다시 지어 정렬하지 않는다. 코어가 넘긴 상태에는 표가 없어 전처럼 훑는다. 또 받기가 부를 때는 `row.add` 가 모든 record 의 사본을 만들지 않고, `para.update` 가 요약에 쓸 바뀐 곳을 찾지 않는다. 장면 300개에 문단 20개씩(문단 6000개)을 실행기 안에서 한 번에 받는 데 이 컴퓨터에서 0.4초쯤, 그 문단을 모두 고쳐 다시 받는 데 0.35초쯤 걸린다(한도는 호출마다 2초). `NEST` 와 `FACTS` 가 없을 때는 문단 없는 장면 600개만으로 한도를 넘었다. 데이터가 한 번에 받기에 너무 크면 코어가 `part_too_large` 로 나눠 받으라고 알린다.
 - **확인.** `logic/exchange.test.ts`(9개): 선언, 내보내기의 차례와 `notIncluded`, 범위(줄, 글 줄, 문단, 선택, 지워진 선택), 다른 이야기에 받기와 다시 받기(스티커가 남는 것, 같은 데이터를 다시 받으면 바뀌는 것이 없는 것), 다른 화면의 목록을 `map` 으로 받고 틀린 `at` 을 거절하는 것, 놓는 곳마다의 차례, 보통 글과 `dropped` 와 거절, 실행기의 기본 한도 안에서 문단 6000개를 받고 `validate` 를 통과하는 것과 그 문단을 모두 고쳐 다시 받는 것, 받기의 변경과 같은 조작을 하나씩 `plan` 에 보내 얻은 변경이 같은 것(표가 없어 훑는 방법과 같은 결과인지).
 
-## 10. 버전
+## 10. AI 가 보인 곳 (2026-12-07, show_on_screen 첫 단계)
+
+AI 가 `show_on_screen` 으로 이 화면의 record 를 보이면 화면이 그곳을 AI 강조색으로 칠하고, 접힌 곳을 펴고, 그곳으로 스크롤한다(`draft_ai_show_on_screen.md`, 플러그인 시스템 6.2절 5번). 화면은 `ready` 에 `supports: ["show"]` 를 싣는다. 목록 화면이라 확대는 없어서 `zoom` 은 쓰지 않는다.
+
+- **칠하는 것.** 사실과 장면은 그 줄을, 글 줄은 그 글 줄을, 본문 문단은 그 문단을, 장면 묶음은 묶음의 머리를 칠한다. 인물과 장소는 옆 칸의 그 항목을, 관계는 옆 칸의 그 관계를 칠한다. 색은 화면의 CSS 값(`--ai-show`, 밝은 화면은 `#c2255c`, 어두운 화면은 `#f06595`)이고 사람의 고른 것과 다른 색이다. 사람의 고른 것과 작업은 건드리지 않는다. 스티커처럼 이 화면이 칠할 곳이 없는 record 는 빼고, 하나도 없으면 띠만 보인다.
+- **보이게 하기.** 처음 그릴 때 한 번만 한다. 첫 record 가 있는 탭(사실이나 장면)으로 옮기고, 그 줄을 펴며, 그 위의 접힌 묶음을 편다. 본문 문단이면 본문을, 인물과 장소나 관계면 옆 칸을 연다. 목록의 다른 쪽에 있으면 그 쪽으로 넘기고, 검색이나 세계선 거르기가 그 줄을 가리면 푼다. 그다음 칠한 곳 가운데 AI 가 준 차례의 첫 것으로 스크롤한다. 칠한 줄은 칠한 동안 펴진 채 둔다. 편 것은 사람이 편 것처럼 남는다.
+- **지우는 때.** 사람이 화면에서 칠한 곳 밖을 누르면 지우고, 호스트에 `{ event: "show-clear", id }` 를 보내 띠도 닫힌다. 칠한 곳 안을 누르는 것은 그대로 둔다. 띠를 닫으면 오는 `show-clear` 와 다음 `show` 도 지운다. 시간이 지나도 지우지 않는다.
+- **아직 모르는 record.** 화면이 아직 읽지 않은 record 면 다음 변경을 읽은 뒤에 옮기고 칠한다.
+- **공통 모듈.** 메시지 읽기는 `@aic/plugin-sdk/show` 이고, `build.mjs` 가 그 글을 `ui/index.html` 의 `// show:begin` 과 `// show:end` 사이에 넣는다. 다섯 화면과 같은 방법이다.
+- **확인.** `tests/e2e/story-show.test.ts`(6개): `ready` 의 `supports`, 사실 탭을 보던 중 접힌 묶음 안의 글 줄(탭 옮기기, 묶음 펴기, 스크롤 한 번, 고른 것이 그대로인 것, 같은 id 무시), 문단과 인물과 관계(본문과 옆 칸 열기, 첫 것으로 스크롤), 다른 쪽과 검색에 가린 사실, 다른 곳을 누를 때와 칠한 곳 안을 누를 때와 `show-clear`, 아직 모르는 record. `tests/e2e/story-rendered.test.ts` 는 `ready` 의 모양을 본다.
+
+## 11. 버전
 
 `dataVersion` 은 처음부터 1 이다. 더한 record 종류와 칸은 옛 record 를 그대로 읽히게 했기 때문이다. 코어는 같은 `dataVersion` 이면 패키지 버전이 달라도 작업을 열고, 새 코드가 처음 쓸 때 공통 history 에 버전 revision 을 넣어 인스턴스의 버전을 올린다. 버전은 낮추지 않는다([033 4.3절](../history/033_shared_artifacts_detail_design.md)).
 
@@ -265,7 +276,7 @@ Group (g1) "Chapter 1 Winter": 1 scene
 
 등록 사이트는 올린 버전의 묶음을 바꾸지 못하므로, 소개나 아이콘처럼 논리가 바뀌지 않아도 사이트에 보일 것이 바뀌면 버전을 올린다.
 
-## 11. 코드와 시험
+## 12. 코드와 시험
 
 | 파일 | 내용 |
 | --- | --- |
@@ -273,14 +284,14 @@ Group (g1) "Chapter 1 Winter": 1 scene
 | `packages/plugin-story/logic/index.ts` | record, 조작 32개, `validate`, `extractRefs`, `project`, `prepareGeneration`, `interpretSelection`, `describeSelection`, `resolveTarget`, `exportData`, `importData`, aiGuide |
 | `packages/plugin-story/logic/exchange.test.ts` | 데이터 옮기기의 시험(9절) |
 | `packages/plugin-story/logic/calendar.ts` | 달력 자료의 검사, 시각 글 읽기와 쓰기, 내장 지구 달력 |
-| `packages/plugin-story/build.mjs` | 논리를 QuickJS 에 넣을 파일 하나(`dist/logic.js`)로 묶는다 |
+| `packages/plugin-story/build.mjs` | 논리를 QuickJS 에 넣을 파일 하나(`dist/logic.js`)로 묶고, AI 가 보인 곳의 공통 모듈을 화면 파일에 넣는다(10절) |
 | `packages/plugin-story/ui/index.html` | 화면 |
 | `packages/plugin-story/docs/manual.md` | 상세 설명서. 사람은 플러그인 창의 [설명서] 로, AI 는 `read_plugin_manual` 로 읽는다 |
 | `packages/plugin-story/samples/` | 실제로 한 작업을 `aic export-sample` 로 내보낸 예제 둘: `scene-body`(설정을 적고 본문을 만들어 들이기), `time-and-groups`(사실에 시각을 적고 장면 묶기) |
 
-시험은 `tests/e2e/` 의 `story-body`, `story-calendar`, `story-group`, `story-lang`, `story-rendered`, `story-selection`, `story-time` 이고 `npm test` 에 든다. `story-lang` 은 `t()` 에 준 원문마다 한국어 항목이 있는지, 쓰지 않는 항목이 없는지, `{name}` 위치가 같은지 본다. 데이터 옮기기는 `packages/plugin-story/logic/exchange.test.ts` 가 보고, 이것도 `npm test` 에 든다.
+시험은 `tests/e2e/` 의 `story-body`, `story-calendar`, `story-group`, `story-lang`, `story-rendered`, `story-selection`, `story-show`, `story-time` 이고 `npm test` 에 든다. `story-lang` 은 `t()` 에 준 원문마다 한국어 항목이 있는지, 쓰지 않는 항목이 없는지, `{name}` 위치가 같은지 본다. 데이터 옮기기는 `packages/plugin-story/logic/exchange.test.ts` 가 보고, 이것도 `npm test` 에 든다.
 
-## 12. 정하지 않은 것
+## 13. 정하지 않은 것
 
 - 결과물의 한 부분만 골라 들이기, 글이 아닌 결과물(그림)을 본문으로 들이기([033 9절](../history/033_shared_artifacts_detail_design.md)).
 - 영상 콘티나 게임 대사처럼 글이 아닌 매체의 "정한 것". 그 매체의 record 종류가 필요해질 때 정한다.
@@ -288,7 +299,7 @@ Group (g1) "Chapter 1 Winter": 1 scene
 - 달력의 요일, 달 밖의 날, 달의 모양과 계절.
 - 다른 작품과 시간 기준을 함께 쓰는 것. 플러그인 사이의 읽기가 정해진 뒤에 본다.
 
-## 13. 결정 기록
+## 14. 결정 기록
 
 - 개념 화면과 첫 한 바퀴의 데이터와 조작: [011 3절, 5절, 6절](../history/011_first_loop_detail_design.md), 모듈: [017 5.3절](../history/017_first_loop_module_design.md)
 - 메모를 코어로 옮기고 스티커를 둠: [029](../history/029_core_memo_detail_design.md)

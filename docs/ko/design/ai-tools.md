@@ -98,7 +98,7 @@ AI 는 자기 대화창(Claude Code, Claude Desktop, Codex, Gemini CLI 등)에�
 3. **보내는 곳.** 코어는 작업과 AI 참여자마다 마지막 보여 주기 하나만 메모리에 둔다. 그 작업을 연 사람 화면의 알림 연결(이 컴퓨터의 사람과 원격 사람)에 `event: show` 를 보내고, data 는 `{ id, participant, name, instance, records, said, zoom, at }` 다. `name` 은 띠에 보일 AI 의 이름이다. AI 키의 알림 연결(aic watch)에는 보내지 않으므로 AI 를 깨우지 않는다. 코어를 다시 켜면 사라진다.
 4. **1초 한도.** 같은 AI 가 같은 작업에 1초 안에 다시 부르면 앞의 것을 바꾸기만 하고, 그 1초가 끝날 때 마지막 것 하나만 보낸다. 답에는 `replaced: true` 와 그 뜻의 `note` 가 붙는다. 띠가 쉼 없이 바뀌지 않게 하려는 것이다.
 5. **나중에 연 화면.** 사람 화면은 `GET /api/documents/<id>/show` 로 2분이 지나지 않은 보여 주기를 AI 마다 하나씩, 나중의 것부터 읽는다. AI 키로 부르면 403 이다.
-6. **화면이 하는 일.** 플러그인 화면이 `ready` 에 `supports: ["show"]` 를 실으면 호스트가 `show` 와 `show-clear` 메시지를 넘긴다([plugin-system.md](plugin-system.md) 6.2절). 화면은 칠하고, 접힌 곳이면 펴고, 화면 밖이면 그곳으로 옮기며, `zoom` 이면 그곳에 맞춰 확대한다. 강조는 사람이 다른 곳을 누르거나 띠를 닫거나 다음 보여 주기가 올 때까지 남는다.
+6. **화면이 하는 일.** 플러그인 화면이 `ready` 에 `supports: ["show"]` 를 실으면 호스트가 `show` 와 `show-clear` 메시지를 넘긴다([plugin-system.md](plugin-system.md) 6.2절). 화면은 칠하고, 접힌 곳이면 펴고, 화면 밖이면 그곳으로 옮기며, `zoom` 이면 그곳에 맞춰 확대한다. 강조는 사람이 다른 곳을 누르거나 띠를 닫거나 다음 보여 주기가 올 때까지 남는다. 사람이 화면의 다른 곳을 눌러 지우면 띠도 함께 닫힌다. 띠와 [보기] 는 [host-screen.md](host-screen.md) 5절 7번에 있다.
 
 ## 3. GUIDE 의 단락
 

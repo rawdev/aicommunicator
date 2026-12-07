@@ -161,7 +161,12 @@ async function setup(opts: Opts = {}) {
   };
   await settle();
   const idOf = (key: string) => (run('concept').body.elements as Array<{ id: string; key: string }>).find((e) => e.key === key)!.id;
-  return { answers, w, calls, posted, toAgent, tokens, run, get, settle, side, bar, talk, frame: () => frame!, nonce, agent, answerMeasure, press, type, idOf, statics, documentElement };
+  /** 호스트가 보내는 알림(show, show-clear 같은)을 흉내 낸다. */
+  const host = async (msg: Record<string, unknown>) => {
+    listener!({ source: parent, data: { aic: 1, ...msg } });
+    await settle();
+  };
+  return { answers, w, calls, posted, toAgent, tokens, run, get, settle, side, bar, talk, frame: () => frame!, nonce, agent, answerMeasure, press, type, idOf, statics, documentElement, host };
 }
 
 const VP = { width: 390, height: 760, innerWidth: 390, innerHeight: 760, clientWidth: 375, scrollY: 0 };
@@ -875,4 +880,87 @@ test('여러 요소: 요소 목록과 고른 요소의 칩도 Shift, Ctrl, Cmd �
   const add = t.calls.filter((c) => c.method === 'applyOperation').at(-1)!.params.steps[0];
   assert.equal(add.op, 'file.add');
   assert.equal(add.input.element, cta);
+});
+
+test('AI 가 보인 곳(show): ready 에 supports 를 밝히고, 덩어리의 맨 바깥 요소를 AI 색으로 따로 칠하며 첫 요소로 한 번 옮긴다. 사람의 고른 것은 그대로다', async () => {
+  const t = await setup();
+  assert.deepEqual(t.posted[0], { aic: 1, event: 'ready', rendered: true, supports: ['show'] });
+  await t.agent({ type: 'ready', m: { measured: {}, missing: [], texts: {}, viewport: VP, open: [] } });
+  // 사람은 cta 를 골라 둔다
+  await t.agent({ type: 'pick', path: ['cta', 'hero'], m: { measured: { cta: { x: 16, y: 600, width: 130, height: 48 } }, missing: [], texts: {}, viewport: VP, open: [] } });
+  const blocks = t.get('concept.body.blocks') as Array<{ id: string }>;
+  assert.ok(blocks.length >= 2, '샘플은 덩어리 여럿으로 시작한다');
+  const b = blocks[1].id;
+  const tops = t.get(`concept.body.elements.filter((e) => e.block === ${JSON.stringify(b)} && !e.parent).map((e) => e.key)`) as string[];
+  assert.ok(tops.length > 0);
+  const sent = t.toAgent.length;
+  await t.host({ event: 'show', id: 'h1', targets: [b, 'zz'], zoom: true });
+  const after = t.toAgent.slice(sent);
+  const marks = after.filter((m) => m.type === 'marks').at(-1)!;
+  assert.deepEqual(marks.marks.ai, tops, '덩어리의 맨 바깥 요소를 칠한다');
+  assert.deepEqual(marks.marks.keys, ['cta'], '사람의 고른 것은 그대로다');
+  assert.deepEqual(after.filter((m) => m.type === 'show').map((m) => m.key), [tops[0]], '첫 요소로 옮긴다. 확대는 하지 않는다');
+  assert.equal(t.get('aiShow.placed'), true);
+  assert.equal(t.calls.filter((c) => c.method === 'applyOperation').length, 0, '조작을 보내지 않는다');
+  // 오른쪽 칸의 덩어리 목록에도 따로 표시한다
+  t.run('sideOpen = true; render()');
+  const rows = findAll(t.side(), (e) => e.tag === 'li' && e.attrs.get('data-ai-show') === b);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].className, 'ai-show');
+  // 같은 id 는 무시하고, 다시 그려도 다시 옮기지 않는다
+  const n = t.toAgent.length;
+  await t.host({ event: 'show', id: 'h1', targets: [blocks[0].id] });
+  await t.agent({ type: 'ready', m: { measured: {}, missing: [], texts: {}, viewport: VP, open: [] } });
+  assert.deepEqual(t.toAgent.slice(n).filter((m) => m.type === 'show'), []);
+  assert.deepEqual(t.toAgent.slice(n).filter((m) => m.type === 'marks').at(-1)!.marks.ai, tops, '다시 올린 안쪽 문서에도 칠한다');
+});
+
+test('AI 가 보인 곳(show): 보인 요소 안을 누르면 그대로, 다른 곳을 누르면 지우고 호스트에 알린다. 호스트의 show-clear 는 그 id 일 때만 지운다', async () => {
+  const t = await setup();
+  await t.agent({ type: 'ready', m: { measured: {}, missing: [], texts: {}, viewport: VP, open: [] } });
+  const blocks = t.get('concept.body.blocks') as Array<{ id: string }>;
+  const b = blocks[0].id;
+  const tops = t.get(`concept.body.elements.filter((e) => e.block === ${JSON.stringify(b)} && !e.parent).map((e) => e.key)`) as string[];
+  const other = t.get(`concept.body.elements.find((e) => e.block !== ${JSON.stringify(b)}).key`) as string;
+  const clears = () => t.posted.filter((m) => m.event === 'show-clear');
+  await t.host({ event: 'show', id: 'h2', targets: [b] });
+  // 안쪽 문서가 알린 누른 곳. 보인 요소 안이면 그대로다
+  await t.agent({ type: 'touch', path: ['inner-not-known', tops[0]] });
+  assert.equal(t.get('aiShow.id'), 'h2');
+  assert.deepEqual(clears(), []);
+  await t.agent({ type: 'touch', path: [other] });
+  assert.equal(t.get('aiShow'), null);
+  assert.deepEqual(clears(), [{ aic: 1, event: 'show-clear', id: 'h2' }], '지운 id 를 호스트에 알려 띠도 닫게 한다');
+  assert.equal(t.toAgent.filter((m) => m.type === 'marks').at(-1)!.marks, null, '칠한 것을 지운다');
+  // 호스트가 보낸 show-clear 는 그 id 일 때만 지우고 되돌려 보내지 않는다
+  await t.host({ event: 'show', id: 'h3', targets: [b] });
+  await t.host({ event: 'show-clear', id: 'h2' });
+  assert.equal(t.get('aiShow.id'), 'h3');
+  await t.host({ event: 'show-clear', id: 'h3' });
+  assert.equal(t.get('aiShow'), null);
+  assert.equal(clears().length, 1);
+});
+
+test('AI 가 보인 곳(show): 참고 샘플을 보고 있으면 작업본으로 옮겨 칠하고, 아직 모르는 덩어리는 다시 읽은 뒤에 칠한다', async () => {
+  const t = await setup();
+  await t.agent({ type: 'ready', m: { measured: {}, missing: [], texts: {}, viewport: VP, open: [] } });
+  const sample = t.get('concept.body.catalog[1].id') as string;
+  t.run(`switchView(${JSON.stringify(sample)})`);
+  await t.agent({ type: 'ready', m: { measured: {}, missing: [], texts: {}, viewport: VP, open: [] } });
+  const b = (t.get('concept.body.blocks') as Array<{ id: string }>)[0].id;
+  await t.host({ event: 'show', id: 'h4', targets: [b] });
+  assert.equal(t.get('view'), 'work');
+  await t.agent({ type: 'ready', m: { measured: {}, missing: [], texts: {}, viewport: VP, open: [] } });
+  assert.ok((t.toAgent.filter((m) => m.type === 'marks').at(-1)!.marks.ai as string[]).length > 0);
+  assert.equal(t.get('aiShow.placed'), true);
+  // AI 가 방금 더한 덩어리
+  const made = ok(await t.w.apply(t.w.ai, await t.w.latest(), [{ op: 'block.write', as: '$새', input: { html: '<section><h2>새 덩어리</h2></section>' } }])).ids.$새 as string;
+  const n = t.toAgent.length;
+  await t.host({ event: 'show', id: 'h5', targets: [made] });
+  assert.equal(t.get('aiShow.placed'), false, '아직 모르는 덩어리다');
+  await t.host({ event: 'change', rev: null });
+  await t.agent({ type: 'ready', m: { measured: {}, missing: [], texts: {}, viewport: VP, open: [] } });
+  assert.equal(t.get('aiShow.placed'), true);
+  const key = t.get(`concept.body.elements.find((e) => e.block === ${JSON.stringify(made)} && !e.parent).key`) as string;
+  assert.deepEqual(t.toAgent.slice(n).filter((m) => m.type === 'show').map((m) => m.key), [key]);
 });

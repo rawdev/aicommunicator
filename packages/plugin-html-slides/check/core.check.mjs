@@ -600,6 +600,80 @@ await step('파일 넣기: 고른 요소가 빈 틀이면 그림을 그 안에 �
   }
 });
 
+// AI 가 보인 곳(draft_ai_show_on_screen.md 7절 "by slide", rawdev 2026-12-07). AI 가 MCP 의 show_on_screen 으로 페이지를 보이면 호스트의 띠가 보이고,
+// 화면이 그 페이지로 넘어가 페이지 목록의 줄을 칠한다(페이지 둘레의 AI 색 테두리는 안쪽 문서의 닫힌 shadow 안이라 여기서는 넘어간 페이지와 목록의
+// 줄과 띠로 본다). 그 페이지 안을 누르면 그대로, 화면의 다른 곳을 누르면 칠한 것과 띠가 함께 사라진다. 발표 미리보기 중에는 넘기지 않고
+// 돌아올 때 넘긴다
+const aiKey = await auth.issue(AI_ID);
+let mcpSession = null;
+let mcpNo = 0;
+async function mcp(tool, args) {
+  const headers = { authorization: `Bearer ${aiKey}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
+  if (!mcpSession) {
+    const init = await fetch(`${server.url}/mcp`, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: (mcpNo += 1), method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'slides-check', version: '1' } } }) });
+    mcpSession = init.headers.get('mcp-session-id');
+    await init.text();
+    await (await fetch(`${server.url}/mcp`, { method: 'POST', headers: { ...headers, 'mcp-session-id': mcpSession }, body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) })).text();
+  }
+  const j = await (await fetch(`${server.url}/mcp`, { method: 'POST', headers: { ...headers, 'mcp-session-id': mcpSession }, body: JSON.stringify({ jsonrpc: '2.0', id: (mcpNo += 1), method: 'tools/call', params: { name: tool, arguments: args } }) })).json();
+  if (j.error) throw new Error(JSON.stringify(j.error));
+  const text = j.result.content[0].text;
+  return text.startsWith('{') ? JSON.parse(text) : { text };
+}
+const bandShown = () => main(`(() => { const b = document.getElementById('aiShowBand'); return b.hidden ? null : b.querySelector('.text').textContent; })()`);
+const aiRows = () => plugin_(`[...document.querySelectorAll('li.ai-show[data-ai-show]')].map((x) => x.getAttribute('data-ai-show'))`);
+
+await step('AI 가 보인 곳: 페이지를 보이면 띠가 보이고 화면이 그 페이지로 넘어가 목록의 줄을 칠한다. 그 페이지 안을 누르면 그대로다', async () => {
+  const j = await screenJson();
+  await clickPage(1);
+  await waitFor(async () => (await visibleSlide()) === j.slides[0].id, '첫 페이지');
+  const out = await mcp('show_on_screen', { document: doc, records: [j.slides[2].id], said: 'This page needs a picture' });
+  assert.equal(out.ok, true, JSON.stringify(out));
+  await waitFor(async () => (await bandShown()) === 'AI: This page needs a picture', '띠', 10000);
+  await waitFor(async () => (await visibleSlide()) === j.slides[2].id, '셋째 페이지로 넘어감', 10000);
+  await waitFor(async () => JSON.stringify(await aiRows()) === JSON.stringify([j.slides[2].id]), '목록의 칠한 줄', 10000);
+  if (shots) {
+    fs.mkdirSync(shots, { recursive: true });
+    const r = await send('Page.captureScreenshot', { format: 'png' });
+    fs.writeFileSync(path.join(shots, 'slides-show.png'), Buffer.from(r.data, 'base64'));
+  }
+  // 페이지 안의 빈 곳을 누른다. 같은 페이지라 그대로다
+  await clickInner({ x: 40, y: 40 });
+  await sleep(500);
+  assert.deepEqual(await aiRows(), [j.slides[2].id], '칠한 것이 남는다');
+  assert.equal(await bandShown(), 'AI: This page needs a picture', '띠가 남는다');
+});
+
+await step('AI 가 보인 곳: 화면의 다른 곳(목록의 다른 페이지)을 누르면 칠한 것과 띠가 함께 사라진다', async () => {
+  const j = await screenJson();
+  await clickPage(1);
+  await waitFor(async () => (await visibleSlide()) === j.slides[0].id, '첫 페이지');
+  await waitFor(async () => (await aiRows()).length === 0, '칠한 줄이 사라짐', 5000);
+  await waitFor(async () => (await bandShown()) === null, '띠가 닫힘', 5000);
+});
+
+await step('AI 가 보인 곳: 발표 미리보기 중에는 넘기지 않고, 고르기로 돌아오면 그 페이지로 넘어가 칠한다. 띠의 × 로 지운다', async () => {
+  const j = await screenJson();
+  await clickButton('Presentation preview');
+  await waitFor(() => plugin_(`document.body.classList.contains('present')`), '발표 미리보기');
+  // 같은 AI 의 1초 안의 부름은 앞의 것을 바꿀 뿐이라 조금 기다린다
+  await sleep(1100);
+  const out = await mcp('show_on_screen', { document: doc, records: [j.slides[3].id], said: 'Check the fourth page' });
+  assert.equal(out.ok, true, JSON.stringify(out));
+  await waitFor(async () => (await bandShown()) === 'AI: Check the fourth page', '띠', 10000);
+  await sleep(500);
+  assert.equal(await visibleSlide(), j.slides[0].id, '발표 중에는 넘기지 않는다');
+  await key('Escape');
+  await waitFor(() => plugin_(`!document.body.classList.contains('present')`), 'Esc 로 돌아옴');
+  await waitFor(async () => (await visibleSlide()) === j.slides[3].id, '넷째 페이지로 넘어감', 10000);
+  await waitFor(async () => JSON.stringify(await aiRows()) === JSON.stringify([j.slides[3].id]), '목록의 칠한 줄', 10000);
+  const p = await main(`(() => { const r = document.querySelector('#aiShowBand [data-ai-show="close"]').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+  await clickAt(p);
+  await waitFor(async () => (await bandShown()) === null, '띠가 닫힘', 5000);
+  await waitFor(async () => (await aiRows()).length === 0, '칠한 줄이 사라짐', 5000);
+  assert.equal(await visibleSlide(), j.slides[3].id, '지워도 보던 페이지는 그대로다');
+});
+
 await step('샘플을 보고 있을 때 AI 가 발표 자료를 처음 쓰면 화면이 발표 자료로 옮겨 간다(html-slides.md 18절)', async () => {
   // 빈 작업 하나만 있는 코어를 따로 켠다. 화면은 처음에 참고 샘플을 보인다
   const storage2 = await openStorage('sqlite::memory:');
