@@ -2,7 +2,7 @@
 
 > English translation of [the Korean original](../../ko/history/draft_plugin_exchange.md). The Korean file is the source.
 
-Status: decided (2026-12-06). After the core was built (f0195ea), section 13 item 17 changed the rules for the receiving side. The same day, rawdev read the first draft (a `transfer` call in which the core joins two plugins at once) and decided again on "two steps that end once the data is handed over, under AI supervision". The decisions are in section 13. Anything marked "proposal" is a detail to refine while building it. No open points remain in section 12. 999, 032 and the design documents will be updated once things are decided.
+Status: decided (2026-12-06). After the core was built (f0195ea), section 13 item 17 changed the rules for the receiving side. The same day, rawdev read the first draft (a `transfer` call in which the core joins two plugins at once) and decided again on "two steps that end once the data is handed over, under AI supervision". The decisions are in section 13. Anything marked "proposal" is a detail to refine while building it. No open points remain in section 12; section 14 is a proposal written on 2026-12-07 and not decided. 999, 032 and the design documents will be updated once things are decided.
 
 ## 0. Summary
 
@@ -398,7 +398,7 @@ Installing a Claude Code skill at install time was put off (install-and-cli.md).
 
 ## 12. Open questions
 
-None. The last three (the instruction language, ids on re-import, `data-aic-screen`) were decided in section 13 item 16.
+None. The last three (the instruction language, ids on re-import, `data-aic-screen`) were decided in section 13 item 16. The proposal in section 14 (importing data the AI wrote) has four open questions.
 
 ## 13. Decisions (rawdev 2026-12-06, 2026-12-07)
 
@@ -447,3 +447,25 @@ These are the decisions on the first draft (items 1 to 6) and those made the sam
     - With `as: "lines"` the core splits text at line breaks (`\r\n` and `\n`) into a list of texts. Only the one last empty line made by a line break at the end of the text is left out, and empty lines in the middle stay as empty texts, because the rules of the receiving field (`texts`) do not forbid empty texts. A target that does not make empty lines (the story) leaves them out in its plugin and lists them in `dropped`. A value that is already a list of texts stays as it is.
     - `as: "text"` joins a list of texts into one text with `\n`. So data can also move the other way.
     - The conversion happens before the check against the target's rules (steps 2 to 4 of section 4). `lines` is not used with `values`, which changes one value into another. Empty values (`null`, empty text) are not converted, as with the other `as`.
+
+## 14. Proposal: import data the AI wrote (not decided, 2026-12-07)
+
+rawdev said "데이터 교환이 가능하다는 것은 cli를 ai가 실행시키고 그 결과를 플러그인에 넣는게 가능하다는 뜻이잖아" (being able to exchange data means the AI can run a CLI and put the result into a plugin), and the core session answered that today this is only half true. rawdev then asked "우리 보안에 위배되지 않는데?" (this does not break our security, does it?) and, after the core session's answer (item 3 below), said "초안에 제안으로 적어줘" (write it in the draft as a proposal).
+
+1. **Today.** `import_data` takes only a data id that `export_data` made from a screen (section 5.1). Data from outside AIC, such as the result of running a CLI, goes in when the AI reads it and writes records with `apply_operation` or adds files with `add_file`. That way has no check against the target's rules, no preview, no import in parts, and no update of the same items on re-import (section 13 item 16).
+2. **Proposal.** `import_data` also takes, instead of a data id, data the AI wrote in an AIC JSON shape (section 3.3). Everything after that stays the same: `select`, `map`, `drop`, `place`, the check against the rules, preview, one revision, and undo with restore.
+   - Small data comes as text in the argument (proposed limit 1MB). Larger data comes as a work file id: the AI writes a JSON file in the screen folder of the work folder and adds it with `add_file`. No path of this computer is taken (section 7).
+   - The core first checks that the data has the same shape as a data file, and refuses it if item ids are missing or repeated.
+   - To find the same items on re-import, the AI must give the same item ids for the same source (for example the file name or the row key in the CLI result). The core guide text and `aiGuide` say so.
+   - The data it takes also gets a data id, so it can be used again for several screens or for parts.
+3. **Security.** The current boundary does not change.
+   - The AI app runs the CLI, and that app's permission prompts decide whether it runs. AIC runs nothing.
+   - The plugin's logic and screen still cannot reach files, the network or programs. The only way out is a relay the person approved, and the AI cannot call a relay (relay.md).
+   - What AIC newly takes is only text and values, the same as the AI can already write with `apply_operation`. The core takes it after the check against the rules.
+   - Because no path is taken, the `add_file` rules (outside the work folder only pictures, files that may hold secrets refused) still hold, and remote AIs use it the same way.
+4. **Outside marks.** A CLI result can contain text that reads like instructions, such as text from the web. Relay data carries an outside mark, so the AI reads it as material, not as instructions (relay.md section 8.2). The proposal is to add no mark, as with `apply_operation`. The same text put in through another tool has no mark, so marking only this way would be inconsistent. This is a risk that exists today, not a new one.
+5. **Open questions.**
+   1. Whether to do this.
+   2. The limit for data given as text (proposed 1MB).
+   3. Whether to leave out the outside mark.
+   4. Whether data taken this way also gets a data id.
