@@ -28,7 +28,7 @@ If the AI does not start, send the line below. The speech bubble button (AI conn
 Please start working in AIC. Call start_work of the aic MCP server first.
 ```
 
-To open only the screen yourself, run `aic open`. Before you shut down the computer, stop AIC with `aic stop` so that it finishes saving.
+To open only the screen yourself, run `aic open`. The address of the screen carries an access key, so the page at `http://127.0.0.1:4320` alone shows no work. If the screen does not open, you closed it, or it says there is no access key, `aic open` opens it with the key. Before you shut down the computer, stop AIC with `aic stop` so that it finishes saving.
 
 Your works are stored only in one file on this computer (`aic.sqlite`), and there is no automatic backup. The location of that file is shown under the work list on the screen, and the [Save a copy] button next to it saves everything into one file.
 

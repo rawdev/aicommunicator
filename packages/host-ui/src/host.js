@@ -354,7 +354,7 @@ function showMessage(text) {
 
 async function api(path, init = {}) {
   const res = await fetch(path, { ...init, headers: { authorization: `Bearer ${key}`, ...(init.body ? { 'content-type': 'application/json' } : {}) } });
-  if (res.status === 401) throw new Error(t('접속 키가 맞지 않습니다. 코어를 켤 때 나온 주소로 다시 여세요.'));
+  if (res.status === 401) throw new Error(t('접속 키가 맞지 않습니다. 터미널에서 aic open 을 실행해 화면을 다시 여세요.'));
   // 원격 참여자에게 막은 일(draft_participant_cursor.md 2.3절)은 403 의 reason 으로 온다. 고른 언어의 까닭을 보인다
   if (res.status === 403) {
     const refused = await res.json().catch(() => null);
@@ -4741,7 +4741,7 @@ async function start() {
   await loadLanguage();
   if (!key) {
     setStatus(t('접속 키 없음'), true);
-    showMessage(t('접속 키가 없습니다. 코어를 켤 때 나온 주소로 여세요.'));
+    showMessage(t('접속 키가 없습니다. 터미널에서 aic open 을 실행하면 접속 키가 붙은 주소로 화면이 열립니다. AI 에게 AIC 를 시작해 달라고 말해도 됩니다.'));
     return;
   }
   // 시작할 작업과 저장소 목록은 작업에 매이지 않으므로 따로 듣는다(032 2.4절 5번)
@@ -9052,7 +9052,7 @@ function sameTitleDocs() {
 async function loadHome() {
   const mine = ++homeSeq;
   const res = await fetch('/api/home', { headers: { authorization: `Bearer ${key}` } });
-  if (res.status === 401) throw new Error(t('접속 키가 맞지 않습니다. 코어를 켤 때 나온 주소로 다시 여세요.'));
+  if (res.status === 401) throw new Error(t('접속 키가 맞지 않습니다. 터미널에서 aic open 을 실행해 화면을 다시 여세요.'));
   let data;
   if (res.status === 404) data = await legacyHome();
   else {
