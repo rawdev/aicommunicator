@@ -439,7 +439,7 @@ test('움직이는 SVG 결과물: view 의 sequence 로 고르고, 스크립트�
   assert.equal(out.ok, true, JSON.stringify(out).slice(0, 300));
   assert.equal(out.mediaType, 'image/svg+xml; charset=utf-8');
   assert.equal(out.fileName, 'Reset-flow-Step by step.svg');
-  assert.match(out.content, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="1280" height="720" viewBox="0 0 1280 720">\n<!-- aic\.flowchart 0\.3\.0; revision h3; sequence sq1 -->/);
+  assert.match(out.content, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="1280" height="720" viewBox="0 0 1280 720">\n<!-- aic.flowchart 0.4.0; revision h3; sequence sq1 -->/);
   assert.deepEqual(out.basis, { revision: 'h3', sequence: 'sq1', seconds: 6.9, skipped: [], direction: 'TB' });
   assert.deepEqual(checkSvg(out.content), { width: 1280, height: 720 });
   assert.doesNotMatch(out.content, /<script|NaN|undefined|Infinity/);
