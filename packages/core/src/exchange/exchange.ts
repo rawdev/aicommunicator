@@ -746,8 +746,12 @@ export class Exchanges {
         if (!(await tx.branch(ctx.participant))) throw new AicError('PERMISSION_DENIED', `${ctx.participant} is not a participant of this work`);
         await this.screen(tx, p.target, 'import');
         const getPlugin = this.engine.lazyPlugin(tx, ctx);
-        const view = await this.engine.history.view(tx, ctx.participant);
         const base = p.base ?? (await tx.latestRevision())!;
+        // 미리보기는 실제 들이기가 계획할 상태와 같은 상태에서 계획해야 한다. 실제 들이기(engine.event)는 다른 참여자의 남은 변경을 기준까지 먼저
+        // 합치므로 여기서도 같은 기준으로 합친다. 합친 revision 은 이 저장 작업과 함께 버려진다(Rollback)
+        const merged = await this.engine.merge.mergeUpTo(tx, ctx.participant, base);
+        await this.engine.checkMergedPlugins(tx, getPlugin, merged);
+        const view = await this.engine.history.view(tx, ctx.participant);
         const imported = await this.state.imported.mapFor(tx, p.meta.instance, p.target, view);
         const cut = prepared(p.data, p.instructions, new Set(Object.keys(imported)), p.decl, p.where);
         // 그림은 넣지 않는다. 버릴 저장 작업에서 다음 파일 id 를 맡아 자리로 쓰고 그 사실을 플러그인에 넘긴다

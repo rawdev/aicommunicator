@@ -377,6 +377,38 @@ test('미리보기: 같은 차례로 importData 와 validate 를 돌리고 아�
   assert.match(bad.refused, /would be refused/);
 });
 
+test('미리보기는 다른 참여자의 남은 변경을 실제 들이기처럼 합친 상태에서 계획하고, 합친 것은 남기지 않는다', async () => {
+  const w = await setup([tree, tree]);
+  await w.add(SAMPLE);
+  const out = await w.ex.exportData(w.ai, { instance: 'p1' });
+  await w.switchTo('p2');
+  // 사람이 대상 화면에 노드를 쓴다. AI 의 상태에는 아직 합쳐지지 않았다
+  const held = await w.add([{ op: 'node.add', input: { name: 'Holder' } }], w.human);
+  const holder = held.created![0];
+  assert.deepEqual(await w.nodes('p2'), []);
+  const snapshot = () => w.tx(async (t) => ({ latest: await t.latestRevision(), revisions: (await t.allRevisions()).length }));
+  const before = await snapshot();
+  const instructions = { select: { subtree: 'n2' }, place: { mode: 'under', at: holder } };
+  // 사람의 노드 아래에 넣는 들이기. 합치지 않고 계획하면 place.at 이 없는 노드라 거절된다
+  const p = okOf(await w.ex.importData(w.ai, { data: out.data, instance: 'p2', preview: true, instructions }));
+  assert.deepEqual([p.create, p.change, p.remove], [{ node: 3 }, {}, {}]);
+  assert.deepEqual(p.newRecords, [{ type: 'node', label: 'Risks' }, { type: 'node', label: 'Delay' }, { type: 'node', label: 'Cost' }]);
+  assert.equal(p.errors, undefined);
+  // 미리보기의 합치기는 버려진다. revision 도, AI 의 상태도 그대로다
+  assert.deepEqual(await snapshot(), before);
+  assert.deepEqual(await w.nodes('p2'), []);
+  // 실제 들이기는 미리보기가 말한 대로 한다
+  const done = okOf(await w.importReal(out.data, instructions));
+  const changes = await w.tx((t) => t.changesOf(done.revision));
+  assert.equal(changes.length, 3);
+  assert.equal(done.summary, p.summary.replace(' (preview)', ''));
+  const after = await w.nodes('p2');
+  assert.deepEqual(
+    after.filter((x) => x.id !== holder).map((x) => [x.name, x.parent === holder ? 'holder' : after.find((y) => y.id === x.parent)?.name]).sort(),
+    [['Cost', 'Risks'], ['Delay', 'Risks'], ['Risks', 'holder']],
+  );
+});
+
 test('실제 들이기: 편집 인스턴스에만 가고 revision 하나다. 원인에 importData 를 남기고 restore 로 되돌린다. 편집 인스턴스가 아니면 not_editing_instance 다', async () => {
   const w = await setup([tree, tree]);
   await w.add(SAMPLE);
