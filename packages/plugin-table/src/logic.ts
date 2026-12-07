@@ -1112,7 +1112,8 @@ function readContent(s: S, req: { revision?: string; view?: Record<string, unkno
 // --- 데이터 넘기기(draft_plugin_exchange.md, plugin-guide.md 3.12절) ---
 // 내보내기는 표 하나를 열과 행으로 낸다. 큰 데이터의 표(source)는 행 대신 그 작업 파일 id(rowsFile)를 낸다. 들이기는 열이 정해지지 않은 표
 // (columns: 'open')를 받아 새 표를 만들거나, at 의 표에 열 key 로 맞춰 행을 더하거나 바꾼다. 표와 행은 조작(table.add, table.set, rows.append,
-// rows.set, source.set)을 그대로 불러 쓰므로 한도와 검사가 같다. 표의 행에는 id 가 없어 다시 들여도 같은 행을 찾아 고치지 않는다(바꾸려면 replace).
+// rows.set, source.set)을 그대로 불러 쓰므로 한도와 검사가 같다. 표의 행에는 id 가 없으므로 다시 들여 같은 행을 고치려면 AI 가 열쇠 열
+// (options.key)을 주고 update 로 들인다. 열쇠가 되풀이되거나 비면 짐작하지 않고 거절한다(rawdev 2026-12-07, draft_plugin_exchange.md 13절 18번).
 
 interface ExColumn {
   key: string;
@@ -1125,7 +1126,12 @@ const NEW_TABLE_NAME = 'Imported table';
 const IMPORT_SHOWN = 'no rows chosen yet (imported from another screen)';
 /** 거절 글에 적는 맞지 않는 셀의 수. */
 const BAD_CELLS_SHOWN = 5;
+/** update 의 거절 글에 적는 열쇠의 수(모든 까닭을 합쳐)와, 되풀이된 열쇠 하나에 적는 행 번호의 수. */
+const BAD_KEYS_SHOWN = 20;
+const KEY_ROWS_SHOWN = 5;
 const isEmptyCell = (v: unknown) => v === null || v === undefined || v === '';
+/** 방법 하나에만 쓰는 options. 다른 방법에 주면 거절한다. */
+const OPTION_MODE: Record<string, string> = { key: 'update', removeMissing: 'update', skipExisting: 'append' };
 
 const EXTRA_MEANING = {
   tableName: 'Name of the table',
@@ -1266,10 +1272,87 @@ function importCells(rows: unknown[][], types: Array<ColumnType | null>, keys: s
 }
 
 /**
+ * 열쇠와 같은 행을 견줄 때의 셀 값. 들이기가 셀을 읽는 것처럼 열 종류로 읽는다(숫자 열의 글 "12" 는 수 12, 날짜 열은 앞뒤 빈칸을 뺀다).
+ * 글 열의 수와 참거짓은 화면에 보이는 그 글로 본다. 글은 쓴 그대로이고 대소문자나 빈칸을 고치지 않는다. 빈 칸은 null 이다.
+ */
+function sameValue(v: Cell | undefined, type: ColumnType): Cell {
+  if (isEmptyCell(v)) return null;
+  if (typeof v === 'string') return type === 'text' ? v : cellOf(v, type);
+  return type === 'text' ? String(v) : (v as Cell);
+}
+/** 견줄 값들을 하나의 글로. JSON 이라 수 12 와 글 "12" 가 다르다. */
+const valuesKey = (values: Cell[]) => JSON.stringify(values);
+const shownValue = (v: Cell) => JSON.stringify(typeof v === 'string' && v.length > 40 ? `${v.slice(0, 40)}...` : v);
+const shownKey = (values: Cell[]) => (values.length === 1 ? shownValue(values[0]) : `(${values.map(shownValue).join(', ')})`);
+const rowList = (word: string, rows: number[]) =>
+  `${word} ${rows.length > KEY_ROWS_SHOWN ? `${rows.slice(0, KEY_ROWS_SHOWN).join(', ')} and ${num(rows.length - KEY_ROWS_SHOWN)} more` : rows.length === 1 ? rows[0] : `${rows.slice(0, -1).join(', ')} and ${rows[rows.length - 1]}`}`;
+
+/**
+ * update 의 열쇠. 행마다 열쇠 열(at 은 표의 열 차례)의 값을 읽어 하나의 글로 만든다. 빈 열쇠 칸과 되풀이된 열쇠를 모은다.
+ * label 은 행 번호(거절 글에 적는 것)이고, 되풀이는 처음 나온 차례로 둔다.
+ */
+function rowKeys(rows: Cell[][], at: number[], types: ColumnType[], names: string[], label: (i: number) => number) {
+  const keys: string[] = new Array(rows.length);
+  const empty: Array<{ row: number; columns: string[] }> = [];
+  const first = new Map<string, number>();
+  const repeats = new Map<string, { values: Cell[]; rows: number[] }>();
+  rows.forEach((r, i) => {
+    const values = at.map((k) => sameValue(r[k], types[k]));
+    const blank = names.filter((_, j) => values[j] === null);
+    if (blank.length) {
+      empty.push({ row: label(i), columns: blank });
+      return;
+    }
+    const key = valuesKey(values);
+    keys[i] = key;
+    const was = first.get(key);
+    if (was === undefined) first.set(key, i);
+    else {
+      const rep = repeats.get(key);
+      if (rep) rep.rows.push(label(i));
+      else repeats.set(key, { values, rows: [label(was), label(i)] });
+    }
+  });
+  return { keys, empty, repeats: [...repeats.values()], first };
+}
+
+/**
+ * 열쇠가 비었거나 되풀이된 곳을 모아 거절한다. 모든 까닭을 합쳐 앞의 20개를 적고, 데이터의 행과 표의 행이 어떻게 번호를 매기는지 밝힌다.
+ * 아무것도 들이지 않는다. 짐작해서 맞추면 다른 행의 값을 덮어쓸 수 있기 때문이다(rawdev 2026-12-07).
+ */
+function keyRefusal(table: string, keyWord: string, data: ReturnType<typeof rowKeys>, now: ReturnType<typeof rowKeys>): Reject | null {
+  let room = BAD_KEYS_SHOWN;
+  const part = (what: string, entries: string[]) => {
+    if (!entries.length) return [];
+    const shown = entries.slice(0, Math.max(0, room));
+    room -= shown.length;
+    const more = entries.length - shown.length;
+    return [shown.length ? `${what}: ${shown.join(', ')}${more ? `, and ${num(more)} more` : ''}` : `${what} too (${num(more)} more)`];
+  };
+  const emptyEntry = (word: string) => (e: { row: number; columns: string[] }) => `${word} ${e.row} (${e.columns.join(', ')})`;
+  const repeatEntry = (word: string) => (e: { values: Cell[]; rows: number[] }) => `${shownKey(e.values)} at ${rowList(word, e.rows)}`;
+  const parts = [
+    ...part('the key is empty in the data', data.empty.map(emptyEntry('data row'))),
+    ...part('the key repeats in the data', data.repeats.map(repeatEntry('data rows'))),
+    ...part(`the key is empty in table ${table}`, now.empty.map(emptyEntry('table row'))),
+    ...part(`the key repeats in table ${table}`, now.repeats.map(repeatEntry('table rows'))),
+  ];
+  if (!parts.length) return null;
+  return new Reject(
+    'INVALID_INPUT',
+    `Cannot update table ${table} by key ${keyWord}, because a key must name one row and must not be empty: ${parts.join('; ')}. Nothing was imported. Choose more key columns in options.key so that each row has its own key, or ask the person to clean the data. Data row numbers count from 0, or are the rowIndex of the data when it has one (after select.rows, the row numbers before the cut); table row numbers count from 0, as the screen shows them`,
+  );
+}
+
+/**
  * 데이터를 표로 들인다. place 가 없으면 new 다.
  * - new: 데이터의 열과 행으로 새 표(table.add). 이름은 options.name, 데이터의 tableName, 아니면 "Imported table" 이다.
  * - append, replace: at 의 표에 열 key 로 맞춰 행을 더하거나(rows.append) 모두 바꾼다(rows.set). 표에 없는 데이터의 열은 options.addColumns 이면
- *   table.set 으로 더하고, 아니면 빼고 dropped 에 적는다. 데이터에 없는 표의 열은 빈 칸이다.
+ *   table.set 으로 더하고, 아니면 빼고 dropped 에 적는다. 데이터에 없는 표의 열은 빈 칸이다. append 에 options.skipExisting 을 주면 모든 열의
+ *   값이 표의 어느 행과 같은 데이터 행은 더하지 않는다. 데이터 안에서 되풀이되는 행은 그대로 더한다(실제 데이터에 같은 행이 있을 수 있다).
+ * - update: options.key 의 열(map 뒤의 표 열 key)로 데이터 행과 표 행을 맞춘다. 맞는 행은 데이터에 있는 열의 셀만 바꾸고, 새 열쇠의 행은 끝에
+ *   더하고, 데이터에 없는 표 행은 남긴다(options.removeMissing 이면 지운다). 열쇠가 데이터나 표 안에서 되풀이되거나 열쇠 칸이 비면 아무것도
+ *   들이지 않고 거절한다. 미리보기도 같은 검사를 지나므로 AI 는 쓰기 전에 안다. 쓰기는 rows.set 하나다.
  * - rowsFile(큰 표): 행을 읽지 못하므로 new 만 되고, 새 표가 source.set 으로 그 파일을 가리킨다. 보일 부분은 AI 가 넣는다.
  */
 function importData(s: S, input: { data: ExchangeData; instructions: Pick<ImportInstructions, 'select' | 'place' | 'options'> }, ctx: ImportContext): ImportOk {
@@ -1284,13 +1367,16 @@ function importData(s: S, input: { data: ExchangeData; instructions: Pick<Import
   const step = (n: number) => (k: number) => `$~${ctx.stepIndex}.${n * 1000 + k}`;
   const end = (t: string) => (/[.?!]$/.test(t) ? t : `${t}.`);
   const tableName = () => oneLine(opt.name, 1000) || oneLine(d.tableName, MAX_NAME) || NEW_TABLE_NAME;
-  if (!['new', 'append', 'replace'].includes(mode)) throw new Reject('INVALID_INPUT', `place.mode is new, append or replace. Got: ${got(mode)}`);
+  if (!['new', 'append', 'replace', 'update'].includes(mode)) throw new Reject('INVALID_INPUT', `place.mode is new, append, replace or update. Got: ${got(mode)}`);
+  for (const [k, only] of Object.entries(OPTION_MODE)) {
+    if (opt[k] !== undefined && mode !== only) throw new Reject('INVALID_INPUT', `options.${k} is only for place ${only}. Leave it out with place ${mode}`);
+  }
 
   if (typeof d.rowsFile === 'string') {
     const file = d.rowsFile;
     if (ins.select) throw new Reject('INVALID_INPUT', `The rows of this table are in work file ${file}, which this screen does not read, so select.rows and select.where cannot pick rows here. Leave them out to import a new table that points to the file, or export a selection of rows on the source screen`);
     if (mode !== 'new') {
-      throw new Reject('INVALID_INPUT', `The rows of this table are in work file ${file} (a large table), which this screen does not read, so they cannot be added to table ${ins.place?.at ?? ''}. Import a smaller part (export a selection of rows on the source screen), or import it with place new: the new table points to the whole file (source.set) and you put the part to show in it`);
+      throw new Reject('INVALID_INPUT', `The rows of this table are in work file ${file} (a large table), which this screen does not read, so they cannot be ${mode === 'update' ? 'matched with the rows of' : 'added to'} table ${ins.place?.at ?? ''}. Import a smaller part (export a selection of rows on the source screen), or import it with place new: the new table points to the whole file (source.set) and you put the part to show in it`);
     }
     const info = d.rowsFileInfo;
     if (!isObject(info) || !Number.isInteger(info.rows) || (info.rows as number) < 0) {
@@ -1319,7 +1405,24 @@ function importData(s: S, input: { data: ExchangeData; instructions: Pick<Import
   const dropped: ExchangeNote[] = [];
   const missing = columns.filter((c) => !t.c.columns.some((x) => x.key === c.key));
   if (!rows.length) {
-    throw new Reject('INVALID_INPUT', mode === 'append' ? 'The data has no rows, so there is nothing to append' : `The data has no rows. Replacing would empty table ${label(s, t.r.id)}; send rows.set with rows [] if that is what the person wants`);
+    throw new Reject(
+      'INVALID_INPUT',
+      mode === 'append' ? 'The data has no rows, so there is nothing to append'
+      : mode === 'update' ? 'The data has no rows, so there is nothing to update'
+      : `The data has no rows. Replacing would empty table ${label(s, t.r.id)}; send rows.set with rows [] if that is what the person wants`,
+    );
+  }
+  // update 의 열쇠 열. 표에도 데이터에도 있어야 한다(더할 열은 표의 행에 값이 없으므로 열쇠가 되지 못한다)
+  let keyCols: string[] = [];
+  if (mode === 'update') {
+    const howKey = 'options.key is the list of table column keys (after map) that together name one row, such as ["id"] or ["month", "region"]';
+    if (opt.key === undefined) throw new Reject('INVALID_INPUT', `place update needs options.key. Table rows have no ids, so update matches data rows to table rows by key columns. ${howKey}. To add rows use append, to rewrite all rows use replace`);
+    if (!Array.isArray(opt.key) || opt.key.length === 0 || !opt.key.every((k) => typeof k === 'string')) throw new Reject('INVALID_INPUT', `${howKey}. Got: ${got(opt.key)}`);
+    keyCols = [...new Set(opt.key as string[])];
+    for (const k of keyCols) {
+      if (!t.c.columns.some((c) => c.key === k)) throw new Reject('INVALID_INPUT', `options.key names ${k}, which is not a column key of table ${label(s, t.r.id)}. Columns: ${columnList(t.c.columns)}`);
+      if (!keys.includes(k)) throw new Reject('INVALID_INPUT', `options.key names ${k}, which is not a column of the data after map and drop (data columns: ${keys.join(', ')}). Map the data column that holds the key to ${k}`);
+    }
   }
   if (missing.length && opt.addColumns === true) {
     const added = newColumns(missing, t.c.columns.map((c) => c.name));
@@ -1351,16 +1454,86 @@ function importData(s: S, input: { data: ExchangeData; instructions: Pick<Import
     });
     return out;
   });
-  const put = OPERATIONS[mode === 'append' ? 'rows.append' : 'rows.set'](state, { table: t.r.id, rows: full }, step(1), ctx);
-  changes = merge(changes, put.changes);
-  summaries.push(put.summary);
   const left = missing.length && opt.addColumns !== true ? ` ${many(missing.length, 'data column')} ${missing.length === 1 ? 'is' : 'are'} not in the table and ${missing.length === 1 ? 'was' : 'were'} left out (${missing.map((c) => c.key).join(', ')}); see dropped.` : '';
-  return { changes, summary: `${summaries.map(end).join(' ')}${left}`, ...(dropped.length ? { dropped } : {}) };
+  /** 행을 쓰는 조작(없으면 행은 그대로)의 변경을 더하고 요약을 맺는다. */
+  const finish = (put: { changes: Change[] } | null, summary: string): ImportOk => {
+    if (put) changes = merge(changes, put.changes);
+    summaries.push(summary);
+    return { changes, summary: `${summaries.map(end).join(' ')}${left}`, ...(dropped.length ? { dropped } : {}) };
+  };
+  const types = tableCols.map((c) => c.type);
+  const name = label(s, t.r.id);
+
+  if (mode === 'update') {
+    const now = tableNow(state, t.r.id).rows;
+    const kAt = keyCols.map((k) => tableCols.findIndex((c) => c.key === k));
+    const keyWord = keyCols.length === 1 ? keyCols[0] : `(${keyCols.join(', ')})`;
+    const inData = rowKeys(full, kAt, types, keyCols, (i) => (rowIndex ? rowIndex[i] : i));
+    const inTable = rowKeys(now, kAt, types, keyCols, (i) => i);
+    const refused = keyRefusal(name, keyWord, inData, inTable);
+    if (refused) throw refused;
+    const has = [...new Set(at.filter((k) => k >= 0))];
+    const u = updateRows(now, full, inData.keys, inTable.first, has, opt.removeMissing === true);
+    const counts = `${many(u.changed, 'row')} changed, ${many(u.same, 'row')} already the same, ${many(u.added, 'row')} added at the end, ${many(u.kept, 'row')} not in the data kept, ${many(u.removed, 'row')} removed`;
+    const ask = u.kept ? `. options.removeMissing true would remove the ${many(u.kept, 'row')} not in the data; ask the person first` : '';
+    const untouched = tableCols.filter((_, k) => !has.includes(k)).map((c) => c.key);
+    const keep = untouched.length && (u.changed || u.added) ? `. Table columns the data does not have (${untouched.join(', ')}) keep their values${u.added ? ' and are empty in the added rows' : ''}` : '';
+    const head = `Updated table ${name} by key ${keyWord}: ${counts}${ask}${keep}`;
+    if (!u.changed && !u.added && !u.removed) return finish(null, `${head}. Nothing changed in the rows`);
+    return finish(OPERATIONS['rows.set'](state, { table: t.r.id, rows: u.next }, step(1), ctx), `${head}. ${afterRows(t.c, u.next.length)}`);
+  }
+
+  if (mode === 'append' && opt.skipExisting === true) {
+    // 표의 모든 열이 같은 행만 뺀다. 데이터 안에서 되풀이되는 행은 견주지 않는다(실제 데이터에 같은 행이 있을 수 있다)
+    const same = (r: Cell[]) => valuesKey(r.map((v, k) => sameValue(v, types[k])));
+    const there = new Set(tableNow(state, t.r.id).rows.map(same));
+    const fresh = full.filter((r) => !there.has(same(r)));
+    const skipped = full.length - fresh.length;
+    if (!fresh.length) return finish(null, `Appended nothing to table ${name}: all ${many(full.length, 'data row')} are already in the table (the same in every column)`);
+    const put = OPERATIONS['rows.append'](state, { table: t.r.id, rows: fresh }, step(1), ctx);
+    return finish(put, `${end(put.summary)} Skipped ${many(skipped, 'data row')} already in the table (the same in every column)`);
+  }
+
+  const put = OPERATIONS[mode === 'append' ? 'rows.append' : 'rows.set'](state, { table: t.r.id, rows: full }, step(1), ctx);
+  return finish(put, put.summary);
+}
+
+/**
+ * update 의 새 행. now 는 표의 지금 행(더한 열까지 늘인 것), full 은 표의 열 차례로 놓은 데이터 행, keys 는 데이터 행마다의 열쇠, index 는 표의
+ * 열쇠에서 행 차례로의 표, has 는 데이터에 있는 표 열의 차례다. 맞는 행은 그 자리에서 has 의 셀만 바꾸고(나머지 열은 그대로), 새 열쇠의 행은
+ * 데이터의 차례로 끝에 더하고, 데이터에 없는 표 행은 remove 이면 뺀다. 행이 그대로인 조각은 rows.set 이 지문을 견주어 다시 쓰지 않는다.
+ */
+function updateRows(now: Cell[][], full: Cell[][], keys: string[], index: Map<string, number>, has: number[], remove: boolean) {
+  const rows = now.slice();
+  const matched: boolean[] = new Array(now.length).fill(false);
+  const added: Cell[][] = [];
+  let changed = 0;
+  let same = 0;
+  full.forEach((r, i) => {
+    const j = index.get(keys[i]);
+    if (j === undefined) {
+      added.push(r);
+      return;
+    }
+    matched[j] = true;
+    const was = now[j];
+    if (has.every((k) => was[k] === r[k])) {
+      same += 1;
+      return;
+    }
+    const out = was.slice();
+    for (const k of has) out[k] = r[k];
+    rows[j] = out;
+    changed += 1;
+  });
+  const missing = matched.filter((m) => !m).length;
+  const next = (remove && missing ? rows.filter((_, j) => matched[j]) : rows).concat(added);
+  return { next, changed, same, added: added.length, kept: remove ? 0 : missing, removed: remove ? missing : 0 };
 }
 
 const TABLE_IMPORT: ImportDeclaration = {
   shape: 'table',
-  summary: 'A table with any columns becomes a new table, or rows added to or replacing the rows of a table here. Data columns match the columns of the table by key, so rename them with map. Text cells in number, bool and date columns are read like CSV cells; a value that does not match its column type is kept and marked',
+  summary: 'A table with any columns becomes a new table, or rows added to, replacing or updating the rows of a table here. Data columns match the columns of the table by key, so rename them with map. Text cells in number, bool and date columns are read like CSV cells; a value that does not match its column type is kept and marked. Table rows have no ids: update matches rows by the key columns in options.key',
   columns: 'open',
   extras: {
     tableName: 'Name of the table in the data. A new table takes it when options.name is left out',
@@ -1370,10 +1543,17 @@ const TABLE_IMPORT: ImportDeclaration = {
     new: { about: 'A new table with the columns and rows of the data. This is the default when place is left out' },
     append: { about: 'Rows added at the end of the table given in at (a table id)', at: 'required' },
     replace: { about: 'All rows of the table given in at (a table id) replaced by the rows of the data. Its columns and charts stay', at: 'required' },
+    update: {
+      about: 'Rows of the table given in at (a table id) matched to data rows by the key columns in options.key (required). A matched row takes the values of the columns the data has, and its other columns keep their values. A data row with a new key is added at the end. Table rows whose key is not in the data stay, unless options.removeMissing. Refused, with nothing written, when a key repeats in the data or in the table, or a key cell is empty',
+      at: 'required',
+    },
   },
   options: {
     name: { type: 'text', about: `Name of a new table, 1 to ${MAX_NAME} characters` },
-    addColumns: { type: 'boolean', about: 'With append or replace: add data columns the table does not have as new columns. Without it they are left out and listed in dropped' },
+    addColumns: { type: 'boolean', about: 'With append, replace or update: add data columns the table does not have as new columns. Without it they are left out and listed in dropped' },
+    key: { type: 'texts', about: 'With update, required: the table column keys (after map) that together name one row, such as ["id"] or ["month", "region"]. Each must be a column of the table and of the data. Numbers are compared as numbers and text exactly as written' },
+    removeMissing: { type: 'boolean', about: 'With update: remove the table rows whose key is not in the data. The preview says how many; ask the person before removing' },
+    skipExisting: { type: 'boolean', about: 'With append: leave out a data row that is the same as a table row in every column of the table. Rows repeated inside the data are still added, because real data can have the same row twice' },
   },
   example: { place: { mode: 'append', at: 'tb1' }, map: { qty: 'units' } },
 };
@@ -1385,7 +1565,7 @@ const AI_GUIDE = [
   `Put data in with table.add (columns and rows; a row is a list of values in column order or an object with column keys) or table.csv (CSV text with a header line; column types are guessed from the values and you can override them). Change rows with rows.set (all rows), rows.append, rows.update (some cells) and rows.remove. Dates are ISO 8601 text (2026-03, 2026-03-05, 2026-03-05T14:30). A value that does not match its column type is kept and marked, so fix it if it is wrong. The screen shows the rows in the order you give, so sort them the way they should be read: rows.sort { table, column, desc } sorts the rows by one column (numbers as numbers, dates as dates, text by character code; values that do not match the column type and empty cells go last). Sorting is stable, so to sort by two columns sort by the second one first. Row numbers change after sorting. Filtering is your job too: when the person wants to see only some rows, choose those rows and put them in the table with rows.set, or keep the whole data in a file with source.set and show the matching part.`,
   `Limits: ${num(MAX_ROWS)} rows per table, ${num(MAX_COLUMNS)} columns per table, ${num(MAX_CELLS)} cells (rows times columns) on the screen, ${MAX_TABLES} tables and ${MAX_CHARTS} charts. For larger data, keep the whole data as a CSV file and show a part: write the file inside this screen's folder (screen_folder.full_path of this screen in describe_document; create the folder if needed, never a temp folder), add it with add_file, choose the part to show in the way that fits the question (the first rows, every n-th row, a random sample, the rows that match a condition, the top rows by some value, totals per group, or anything else), put those rows in the table, and send source.set { table, file, rows: <rows in the whole file>, shown: "<how you chose, in plain English, such as every 1,000th row>" }. The screen then says "Showing 2,340 of 2,340,112 rows: every 1,000th row" above the table and under its charts, and the person can save the whole file from the screen. When the add_file answer has full_path, tell the person that path. If you cannot write files (no shell), show the first rows and say so in shown.`,
   'To chart data from another screen (for example the results of a query), move it with export_data and import_data when that screen exports data, or move the values here as rows or CSV when they are small. If that screen added the data to the work as a CSV file, give that file id to source.set and put a chosen part of it in the table. Screens do not exchange data by themselves.',
-  'Moving data: export_data gives one table with columns (key, name, type, unit) and rows; a table that shows a part of a large CSV file gives rowsFile, that work file id, instead of rows. With several tables give scope { "records": [table id] }; a sent selection exports only the rows and columns it touches. import_data takes a table: a new table (place new, the default; options.name names it), or rows added to (append) or replacing (replace) the rows of the table given in at. Data columns match the columns of the table by key, so give map from the data column keys to the table column keys (a map rule with as or values changes the cells too); options.addColumns adds the columns the table does not have, otherwise they are left out and listed in dropped. A large table (rowsFile) comes in only as a new table that points to the file.',
+  'Moving data: export_data gives one table with columns (key, name, type, unit) and rows; a table that shows a part of a large CSV file gives rowsFile, that work file id, instead of rows. With several tables give scope { "records": [table id] }; a sent selection exports only the rows and columns it touches. import_data takes a table: a new table (place new, the default; options.name names it), or rows added to (append) or replacing (replace) the rows of the table given in at. Data columns match the columns of the table by key, so give map from the data column keys to the table column keys (a map rule with as or values changes the cells too); options.addColumns adds the columns the table does not have, otherwise they are left out and listed in dropped. Table rows have no ids, so importing the same data again with append adds the rows again, and replace rewrites every row. To bring a table up to date, use place update with options.key, the table column keys (after map) that together name one row, such as ["id"] or ["month", "region"]: a row whose key is already in the table takes the values of the columns the data has (its other columns keep their values), a row with a new key is added at the end, and table rows whose key is not in the data stay. options.removeMissing true removes those rows; the preview says how many rows would be changed, added, kept and removed, so ask the person before removing. If a key repeats in the data or in the table, or a key cell is empty, nothing is imported and the refusal lists the rows: choose more key columns, or ask the person to clean the data. Without a key column that names each row, use new, append or replace. With append, options.skipExisting true leaves out data rows that are the same as a table row in every column; rows repeated inside the data are still added. A large table (rowsFile) comes in only as a new table that points to the file.',
   'Charts: bar (vertical bars) and hbar (horizontal bars) for comparing categories; line and area for change over time or order (x is a date or number column, or text in row order); pie and donut for parts of a whole (x names the slices, one y column with positive values); scatter (x and y are number or date columns) and bubble (plus size, a number column). y can be several number columns, one series each. group splits rows into one series per value of a text column (put the categories in x and one row per x and group value; rows that repeat an x value in the same series are not drawn, so add them up first). stacked stacks bars and areas. Up to 8 series colors are colorblind-safe; give colors only when the person asks. The chart draws the values as they are: make totals, bins or averages as rows yourself.',
   'How to read this screen. read_concept is the main way and costs little: every table with its columns, the count, range, sum and mean of each number column, the most common values of text columns, the first 20 rows, and every chart with what it draws and what it could not draw. Read more rows as CSV with read_content and the view { "table": "tb1", "offset": 0, "limit": 500 }. Use read_image with the view { "chart": "ch1" } only when you need to see how a chart looks (crowded labels, a wrong kind of chart), or read_content without a view for all text and the charts together. Do not read a picture after every change.',
   'When the person says "this", "these" or "here", call read_selection first. It gives the selected cells and rows with their values, sums and ranges of the selected columns, and the x and y of the selected bars or points. One selection can hold several parts together (for example some cells, two bars and a row); read all of them. Row numbers are always table rows from 0.',

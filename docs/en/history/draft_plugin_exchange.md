@@ -317,7 +317,7 @@ This was decided after reading each plugin's `describe()` and `aiGuide` (read fr
 | `aic.tree` | `tree`: `title`, `stickers` (memo ids) | `tree`, `list` | Playback sequences, recordings |
 | `aic.plan` | `tree`: `title`, `aim`, `conditions`, `method`, `status`, `questions` (questions and options), `results`. Extra field `deps` (`from`, `to`, `note`) | `tree`, `list` (as branches; `map` matches `title`, `aim`, `method`) | Targets on other screens (`link`), playback sequences, recordings |
 | `aic.flowchart` | `graph`: nodes `label`, `kind` (no fixed list), edges `from`, `to`, `label`, `line`. Extra field `direction` | `graph`, `list` (boxes joined in order), `tree` (a flow that splits downward) | Playback sequences, recordings |
-| `aic.table` | `table`: columns `key`, `name`, `type`, `unit`, and rows. A large table gives `rowsFile`. A selection gives only the picked rows and columns | `table` (a new table, or rows added to or replacing the table in `at`, with column matching), `list` (a row per item) | Chart definitions, the description of the shown part |
+| `aic.table` | `table`: columns `key`, `name`, `type`, `unit`, and rows. A large table gives `rowsFile`. A selection gives only the picked rows and columns | `table` (a new table with `new`, rows added to the table in `at` with `append`, all its rows replaced with `replace`, or rows matched by key columns and updated with `update`; columns match by key). `update` matches data rows to table rows by the columns in `options.key`, and imports nothing and refuses when a key repeats or is empty. Table rows not in the data are removed only with `options.removeMissing` (section 13 item 18). With `append`, `options.skipExisting` leaves out rows that are already in the table with the same value in every column. The list shape is not taken (table.md section 14.2) | Chart definitions, the description of the shown part |
 | `aic.html-design` | Later (`list`: text of blocks) | `file` (a picture into the block in `at`, section 3.3) | |
 | `aic.html-slides` | Later (`list`: text of pages) | `file` (a picture onto the page in `at`), `list` (a page per item, later) | |
 | `aic.svg` | `list`: parts `kind`, shape values, `fill`, `stroke`, `name`, groups | None (it does not take in outside SVG, svg.md section 1) | Piece reading, nodes |
@@ -391,9 +391,9 @@ Installing a Claude Code skill at install time was put off (install-and-cli.md).
 
 None. The last three (the instruction language, ids on re-import, `data-aic-screen`) were decided in section 13 item 16.
 
-## 13. Decisions (rawdev 2026-12-06)
+## 13. Decisions (rawdev 2026-12-06, 2026-12-07)
 
-These are the decisions on the first draft (items 1 to 6) and those made the same day after reading it (items 7 to 16), and the one made after the core was built (item 17). Where a later item differs from an earlier one, the later one applies.
+These are the decisions on the first draft (items 1 to 6) and those made the same day after reading it (items 7 to 16), the one made after the core was built (item 17), and the one on updating tables by key made on 2026-12-07 (item 18). Where a later item differs from an earlier one, the later one applies.
 
 1. **Plugins working together is one of AIC's strongest features.** Examples: reusing the content of a mind map or a flowchart somewhere else, putting other plugins' results into HTML design or HTML slides, and using what was picked on one screen as the scope of work on another screen.
 2. **No live links.** A link that changes when its source changes is too much. When needed, the AI hands the data over again.
@@ -419,3 +419,14 @@ These are the decisions on the first draft (items 1 to 6) and those made the sam
     - The AI changes field names and values with `map`, and the core converts as instructed and checks the result against the rules. If it does not fit, the core imports nothing and refuses with `data_not_accepted`. Fields the target does not accept are left out by the core and listed in `dropped` (sections 4 and 5.5).
     - The target plugin receives only data that fits its rules, so it does not need to know the field names of other plugins (section 5.2).
     - Plugins tied to outside tools are the same. A 3D model screen states the picture formats it accepts as textures, and the AI exports the source as a picture in that format and hands it over. The file is handed over as an AIC work file id, and no path on this PC is used (section 7).
+18. **Tables are updated by matching key columns. When keys are ambiguous, the import is refused instead of guessed (rawdev 2026-12-07).** Table rows are kept in parts and have no ids. So importing the same source again with `append` adds the rows again, and `replace` rewrites every row; the "update the same item instead of making it anew" of item 16 does not reach tables. rawdev: "표 문제는 key가 없다면 해결이 안되는 거네" ("So the table problem cannot be solved without a key."). rawdev then asked "키가 없다면 (중복 행이 존재한다면) 오류로 처리하는거야?" ("If there is no key (if duplicate rows exist), is that treated as an error?"), and after seeing the proposal below said "응 초안에 적어둬. 수정해." ("Yes, write it in the draft. Change it.").
+    - When a key repeats in the data or in the table, or a key cell is empty, nothing is imported and the import is refused. The refusal lists up to the first 20 keys at fault with their row numbers, and tells the AI to choose more key columns or ask the person to clean the data. The preview goes through the same check, so the AI learns it before writing.
+    - Without a key, `update` is not available; `new`, `append` and `replace` stay as they are.
+    - Skipping rows that are the same in every column is an option the AI must turn on (`options.skipExisting`), because real data can have identical rows.
+
+    So the table takes `update` (section 8.2, table.md section 14.5).
+    - `options.key` is a list of table column keys after `map`, and `update` requires it. With several columns, their values together make one key. Each column must be in the table and in the data.
+    - A row whose key is in the table changes only the cells of the columns the data has; table columns the data does not have keep their values. A row with a new key is added at the end. Table rows whose key is not in the data stay, or are removed with `options.removeMissing`. The preview summary gives the number of rows that would be changed, added, kept and removed, so the AI asks the person before removing.
+    - Keys are compared after the cells are read with the column type, the way the import reads cells: numbers as numbers, and text exactly as written, with no change of case or spaces.
+    - `skipExisting` is only for `append`. Rows repeated inside the data are still added, and the summary gives the number skipped.
+    - A large table (`rowsFile`) still comes in only with `new`, so `update` and `skipExisting` are not taken for it either.
