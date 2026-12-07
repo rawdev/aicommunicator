@@ -147,8 +147,10 @@ test('HTTP 입구: AI 키는 모두 person_only 다. 사람의 화면(사람 키
 
 test('HTTP 입구: 호스트가 요청을 끊으면(화면이 닫힘) 코어가 호출을 취소하고 중개기에 취소 알림이 간다', async () => {
   const t = await relayCore();
-  const screen = await t.openScreen();
+  // 화면 열기도 try 안에서 한다. 실패해도 코어를 닫아야 시험 실행이 멈추지 않는다
+  let screen: Awaited<ReturnType<typeof t.openScreen>> | null = null;
   try {
+    screen = await t.openScreen();
     const view = await t.api(t.humanKey, 'GET', 'relay', undefined, { instance: t.screen, name: 'Company DB' });
     await t.api(t.humanKey, 'POST', 'relay', { action: 'approve', instance: t.screen, name: 'Company DB', digest: view.digest });
     const ctl = new AbortController();
@@ -166,7 +168,7 @@ test('HTTP 입구: 호스트가 요청을 끊으면(화면이 닫힘) 코어가 
     await until(async () => (await t.api(t.humanKey, 'GET', 'relay-log')).lines.at(-1)?.result === 'cancelled', '기록의 취소');
     assert.ok(log.ok);
   } finally {
-    screen.close();
+    screen?.close();
     await t.close();
   }
 });
@@ -273,8 +275,10 @@ async function hostHarness(t: Awaited<ReturnType<typeof relayCore>>) {
 
 test('호스트 화면: relayCall 은 허락이 없으면 iframe 밖의 확인 창을 띄우고, [연결] 뒤에 다시 부른다. 화면에는 받은 데이터만 간다. [취소] 하면 같은 화면에서는 다시 묻지 않는다', async () => {
   const t = await relayCore();
-  const screen = await t.openScreen();
+  // 화면 열기도 try 안에서 한다. 실패해도 코어를 닫아야 시험 실행이 멈추지 않는다
+  let screen: Awaited<ReturnType<typeof t.openScreen>> | null = null;
   try {
+    screen = await t.openScreen();
     const host = await hostHarness(t);
     const pending = host.run(`relayCallFor(documentId, shownInstance, { name: 'Company DB', action: 'read_view', input: { view: 'orders' } })`);
     await until(() => host.dialogs.length === 1, '확인 창');
@@ -367,15 +371,17 @@ test('호스트 화면: relayCall 은 허락이 없으면 iframe 밖의 확인 �
     assert.deepEqual([gone.reason, gone.summary], ['relay_cancelled', '화면이 바뀌어 중개기 호출을 그만두었습니다']);
     await until(() => t.events().some((e) => e.event === 'cancelled'), '중개기가 받은 취소 알림');
   } finally {
-    screen.close();
+    screen?.close();
     await t.close();
   }
 });
 
 test('호스트 화면: 일반 MCP 서버의 확인 창은 맨 위에 AIC 용이 아니라는 경고, 아무것도 골라 두지 않음, 위험한 도구의 경고, 고른 도구마다의 글, 하나 이상 고른 뒤의 [연결] 이다', async () => {
   const t = await relayCore();
-  const screen = await t.openScreen();
+  // 화면 열기도 try 안에서 한다. 실패해도 코어를 닫아야 시험 실행이 멈추지 않는다
+  let screen: Awaited<ReturnType<typeof t.openScreen>> | null = null;
   try {
+    screen = await t.openScreen();
     const host = await hostHarness(t);
     const pending = host.run(`relayCallFor(documentId, shownInstance, { name: 'Tools', action: 'query', input: { sql: 'select 1' } })`);
     await until(() => host.dialogs.length === 1, '확인 창');
@@ -419,7 +425,7 @@ test('호스트 화면: 일반 MCP 서버의 확인 창은 맨 위에 AIC 용이
     await assert.rejects(async () => host.run(`relayCallFor(documentId, shownInstance, { action: 'query' })`), /name 은 manifest 의 requires\.external 에 있는 중개기 항목의 이름이어야 합니다/);
     await assert.rejects(async () => host.run(`relayCallFor(documentId, shownInstance, { name: 'Tools' })`), /action 은 중개기의 action 이름/);
   } finally {
-    screen.close();
+    screen?.close();
     await t.close();
   }
 });

@@ -2,7 +2,7 @@
 
 AI 는 자기 대화창(Claude Code, Claude Desktop, Codex, Gemini CLI 등)에서 MCP 서버 `aic` 로 AIC 코어에 붙어, 사람이 브라우저로 보는 것과 같은 작업을 읽고 고친다. 이 문서는 코어가 AI 에게 주는 도구 목록과 각 도구가 하는 일, 안내문(GUIDE), 작업을 시작하는 차례, 쉬고 있는 AI 를 깨우는 방법(`aic watch`), 대화를 시작할 때 AI 가 하는 일, 큰 작업에서 읽다 막히지 않게 하는 장치, 화면의 내용을 섞어 읽는 `read_content` 를 적는다. 읽는 사람은 AIC 를 고치는 개발자와, AI 가 왜 그렇게 행동하는지 알고 싶은 사람이다.
 
-도구 목록은 `packages/core/src/mcp/mcp.ts` 에서 뽑았다(2026-12-02, 도구 30개). 커서와 `done` 은 [cursor.md](cursor.md), 화면과 옮기기는 [instances-and-switching.md](instances-and-switching.md) 에 자세히 있다.
+도구 목록은 `packages/core/src/mcp/mcp.ts` 에서 뽑았다(2026-12-07, 도구 35개). 커서와 `done` 은 [cursor.md](cursor.md), 화면과 옮기기는 [instances-and-switching.md](instances-and-switching.md) 에 자세히 있다.
 
 ## 1. 연결과 공통 규칙
 
@@ -53,7 +53,8 @@ AI 는 자기 대화창(Claude Code, Claude Desktop, Codex, Gemini CLI 등)에�
 | --- | --- |
 | `apply_operation` | 개념 화면을 고친다. 조작은 모두 revision 하나로 저장되거나 모두 거절된다. 플러그인 조작은 편집 인스턴스로만 가고 `core.` 조작(메모, 작업 의도)은 어디서나 된다. `human_words`, `selection`, `reports`, `artifact`, 부딪힘을 푸는 `resolves`, `take`, `chosen_by_human` 을 받는다. `steps` 가 비고 `resolves` 도 없으면 합치기만 한다(7절) |
 | `restore` | 앞 revision 의 내용으로 돌아가는 새 revision 을 만든다. history 는 그대로 남는다 |
-| `add_file` | 이 컴퓨터의 그림 파일(PNG, JPEG, GIF, WebP)을 경로로 작업에 넣는다. 응답은 파일 id 와 사실뿐이고 바이트는 돌려주지 않는다. 커서를 쥐지 않는다 |
+| `add_file` | 이 컴퓨터의 파일을 경로로 작업에 넣는다. 작업 폴더 안의 파일은 어떤 종류든 되고, 밖의 파일은 그림(PNG, JPEG, GIF, WebP)만 된다. 10MB 이하는 AIC 에 복사하고, 더 큰 것은 작업 폴더에 둔다. 비밀이 들어 있을 수 있는 파일과 네트워크 경로는 거절한다. 응답은 파일 id 와 사실뿐이고 바이트는 돌려주지 않는다. 커서를 쥐지 않는다 |
+| `set_work_folder` | 이 컴퓨터에서 작업의 폴더를 정한다. 사람이 시킬 때만 쓴다. 파일을 옮기지 않고, 기록된 파일이 맞는지, 없는지, 바뀌었는지의 수를 알린다. 드라이브의 맨 위, 사용자 폴더, 다른 작업의 폴더는 거절한다([work-folder.md](work-folder.md)) |
 | `export_data` | 화면의 데이터(화면 전체, `scope.records`, `scope.selection`)를 다섯 모양(tree, table, graph, list, file) 가운데 하나로 AIC 안의 잠깐 쓰는 데이터 파일에 두고, 데이터 id 와 설명을 돌려준다. 설명은 모양, 수, 필드의 뜻, 표본, `notIncluded`, `parts`(부분마다 권하는 `select`), `note`(얹은 다른 참여자의 아직 합쳐지지 않은 변경)다. 읽기라 커서가 필요 없고 어느 화면에서나 된다. `picture` 는 코어가 그린 그림(svg 나 png, 원래 크기, 줄이지 않음)을 file 모양으로 내보낸다. 바깥 자료 표시가 있는 record 의 데이터는 `outside` 가 붙고 표본을 감싼다([draft_plugin_exchange.md](../history/draft_plugin_exchange.md) 3절) |
 | `import_data` | 데이터 파일을 `instructions`(`select`, `map`, `drop`, `place`, `options`)대로 화면에 들인다. 대상의 imports 는 받는 필드, 파일, place 의 방법, options 를 정확히 밝힌다. `map` 은 필드 이름을 바꾸거나, 값을 바꾸려면 `{ to, values?, else?, as? }` 를 준다. 코어가 데이터를 바꾸고, 대상이 받지 않는 것을 빼서 `dropped` 에 적고, 모든 항목을 견준다. 하나라도 맞지 않으면 아무것도 들이지 않고 `data_not_accepted`(앞의 20개 문제, 모두의 수, 대상의 규정)로 거절한다. `preview` 면 아무것도 저장하지 않고 커서를 쥐지 않으며 어느 화면에서나 되고, 종류마다 만들고 바꾸고 지울 수, 앞의 새 record, `onTarget`, 대상이 받는 필드 이름(`received`), `dropped`, 검사 결과, 넣을 파일을 돌려준다. `preview` 가 없으면 `base_revision` 과 `request_id` 로 편집 인스턴스에 하는 보통의 쓰기이고 `restore` 가 되돌리는 revision 하나다. 뒤 부분과 같은 원본을 다시 들이는 것은 들이기의 원인으로 앞서 만든 record 를 찾는다. 데이터는 `export_data` 의 데이터 id(`data`) 말고도 AI 가 AIC 의 데이터 모양으로 쓴 것을 받는다. 인자의 `data_json`(JSON 객체나 그 글, UTF-8 로 1MB 까지, 넘으면 `data_json_too_large`)이나, 화면 폴더에 쓴 JSON 파일을 `add_file` 로 더한 작업 파일 id 의 `data_file`(새 한도 없음)이다. 코어는 내보낸 데이터 파일과 같은 뼈대인지 보고(항목 id 가 없거나 겹치면 `data_invalid`) 데이터 id 를 주며, 응답에 그 id(`data`)와 내보내기와 같은 설명(`description`)을 싣는다. 그 뒤는 내보낸 데이터와 같고, AI 가 같은 항목에 같은 id 를 쓰면 다시 들일 때 앞서 만든 record 를 고친다. 바깥 표시는 붙이지 않는다(같은 초안 14절). 두 도구는 원격 참여자도 쓰고 이 컴퓨터의 경로를 받거나 돌려주지 않는다(같은 초안 5절에서 7절) |
 
