@@ -23,26 +23,30 @@ let counted = 0;
 let byParticipant = 0;
 // 작업의 records 전체를 읽은 문장. other 에도 든다
 let wholeRecords = 0;
+// revision 의 줄(원인과 요약 포함)을 id 로 읽은 문장(revisionRows). other 에도 든다
+let revisionsById = 0;
 for (const m of ['get', 'all', 'run'] as const) {
   const original = statement[m];
   statement[m] = function (this: { source: string }, ...a: unknown[]) {
     if (counting && /FROM participants WHERE id = \?/.test(this.source)) byParticipant += 1;
     else if (counting) counted += 1;
     if (counting && /FROM records WHERE document = \? ORDER BY id/.test(this.source)) wholeRecords += 1;
+    if (counting && /SELECT \* FROM revisions WHERE document = \? AND id IN/.test(this.source)) revisionsById += 1;
     return original.apply(this, a);
   };
 }
-async function statements(job: () => Promise<unknown>): Promise<{ other: number; participants: number; records: number }> {
+async function statements(job: () => Promise<unknown>): Promise<{ other: number; participants: number; records: number; revisionRows: number }> {
   counted = 0;
   byParticipant = 0;
   wholeRecords = 0;
+  revisionsById = 0;
   counting = true;
   try {
     await job();
   } finally {
     counting = false;
   }
-  return { other: counted, participants: byParticipant, records: wholeRecords };
+  return { other: counted, participants: byParticipant, records: wholeRecords, revisionRows: revisionsById };
 }
 
 const latest = (w: World) => w.latest();
@@ -184,6 +188,33 @@ for (const target of targets) {
       await w.tx(compareAll);
     });
 
+    test('id 로 읽은 revision 의 줄은 처음 읽을 때(DB)와 저장 작업 안에서 이미 읽은 뒤(기억)가 같고 하나씩 읽은 것과 같다', async () => {
+      const ids = (await w.tx((t) => t.allRevisions())).map((r) => r.id);
+      // 없는 id 와 겹친 id 를 섞는다
+      const asked = [...ids.slice().reverse(), 'h9999', ids[0]];
+      const one = await w.tx(async (t) => {
+        const out = new Map<RevisionId, RevisionRow>();
+        for (const id of ids) out.set(id, (await t.revision(id))!);
+        return out;
+      });
+      assert.deepEqual(await w.tx((t) => t.revisionRows(asked)), one, '처음 읽을 때');
+      assert.deepEqual(
+        await w.tx(async (t) => {
+          await t.allRevisions();
+          return t.revisionRows(asked);
+        }),
+        one,
+        'allRevisions 로 읽은 뒤',
+      );
+      // 받은 객체를 고쳐도 다음 읽기에 남지 않는다
+      await w.tx(async (t) => {
+        const first = (await t.revisionRows([w.first])).get(w.first)!;
+        first.summary = '바뀐 요약';
+        first.parents.push('h9999');
+        assert.deepEqual((await t.revisionRows([w.first])).get(w.first), one.get(w.first));
+      });
+    });
+
     test('저장 작업 안에서 기억한 records 와 참여자는 쓰면 쓴 것이 보이고, 받은 객체를 고쳐도 다음 읽기에 남지 않는다', async () => {
       await assert.rejects(
         w.tx(async (t) => {
@@ -215,10 +246,12 @@ for (const target of targets) {
         await t.commonRecords();
         await t.participant(w.ai.participant);
         await t.revisionInfo(w.first);
+        await t.revisionRows([w.first]);
       });
       await assert.rejects(kept.commonRecords(), /has already ended/);
       await assert.rejects(kept.participant(w.ai.participant), /has already ended/);
       await assert.rejects(kept.revisionInfo(w.first), /has already ended/);
+      await assert.rejects(kept.revisionRows([w.first]), /has already ended/);
     });
 
     test('종류마다 읽은 records 는 전체에서 거른 것과 같고 쓰면 새로 읽는다. 읽기 전용 저장 작업은 같은 것을 읽고 쓰기는 거절한다', async () => {
@@ -544,4 +577,28 @@ describe('aic watch 의 읽기 한 번은 history 가 늘어도 문장 수가 �
       if (name === 'watch') assert.ok(a.other <= 10, `읽기 한 번이 ${a.other}문장이다`);
     });
   }
+});
+
+describe('저장 작업 안에서 이미 읽은 revision 의 줄은 id 로 다시 묻지 않는다(SQLite 에서 잼)', () => {
+  // read_changes 는 보여 줄 revision 을 allRevisions 로 읽은 뒤, 사람이 바꾼 revision 의 원인을 중개기의 바깥 표시(relay-marks.ts 의
+  // relayCauses)로 다시 본다. 그 원인을 revisionRows 로 다시 물으면 원격 DB 에서 왕복이 하나 는다(round-trips.test.ts 의 read_changes 한도 4).
+  test('사람의 변경이 있는 read_changes 는 revision 을 id 로 다시 읽지 않는다. 처음 보는 revision 은 한 문장으로 읽는다', async () => {
+    const w = await world('sqlite::memory:', [tree]);
+    try {
+      await build(w, 4);
+      let read!: Awaited<ReturnType<typeof w.reads.readChanges>>;
+      const counts = await statements(async () => (read = await w.reads.readChanges(w.ai, null)));
+      assert.ok(read.newChanges.some((c) => c.participant === w.human.participant), '사람의 변경이 있어 바깥 표시를 보려고 그 원인을 읽는다');
+      assert.equal(counts.revisionRows, 0, `revision 을 id 로 읽은 문장 ${counts.revisionRows}`);
+
+      const ids = (await w.tx((t) => t.allRevisions())).map((r) => r.id);
+      assert.ok(ids.length < 100, `revision 이 ${ids.length}개다`);
+      await w.tx(async (t) => {
+        assert.equal((await statements(() => t.revisionRows(ids))).revisionRows, 1, '처음 보는 revision 은 한 문장으로 읽는다');
+        assert.equal((await statements(() => t.revisionRows(ids))).other, 0, '읽은 revision 은 다시 묻지 않는다');
+      });
+    } finally {
+      await w.storage.close();
+    }
+  });
 });

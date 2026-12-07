@@ -630,7 +630,7 @@ export interface DocTx {
   revisionInfo(id: RevisionId): Promise<RevisionInfo | null>;
   /** 여러 revision 의 revisionInfo. 없는 id 는 결과에 없다. */
   revisionInfos(ids: RevisionId[]): Promise<Map<RevisionId, RevisionInfo>>;
-  /** 여러 revision 의 revision(원인과 요약 포함). 없는 id 는 결과에 없다. 하나씩 묻지 않고 한 번에 읽는다(032 2.2절). */
+  /** 여러 revision 의 revision(원인과 요약 포함). 없는 id 는 결과에 없다. 하나씩 묻지 않고 한 번에 읽는다(032 2.2절). 저장 작업 안에서 이미 읽은 revision 은 다시 묻지 않는다. */
   revisionRows(ids: RevisionId[]): Promise<Map<RevisionId, RevisionRow>>;
   revisionsOf(branch: string, afterSeq?: number, upToSeq?: number): Promise<RevisionRow[]>;
   allRevisions(afterSeq?: number, upToSeq?: number): Promise<RevisionRow[]>;

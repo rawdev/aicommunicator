@@ -701,6 +701,8 @@ export class SqlDocTx implements DocTx {
   // 종류마다 읽은 records 는 버리고, 갈래는 이 저장 작업이 바꾸면 함께 바꾼다. 돌려줄 때는 늘 새 객체로 만들어 부르는 쪽이 고쳐도 남지 않는다.
   // 아래의 기억은 null 이 아니면 언제나 이 저장 작업이 보는 DB 의 상태(자기 쓰기 포함)와 같다. 모를 때 쓰면 모르는 채로 둔다.
   private readonly infos = new Map<RevisionId, RevisionInfo>();
+  /** 이 저장 작업이 읽은 revision 의 줄(원인과 요약 포함). revisionRows 가 이것은 다시 묻지 않는다. */
+  private readonly revisionRowsRead = new Map<RevisionId, Row>();
   private readonly participantRows = new Map<string, ParticipantRow>();
   private recordRows: Row[] | null = null;
   /** 종류마다 읽은 records(commonRecordsOfType). records 와 함께 쓰면 버린다. */
@@ -1096,10 +1098,11 @@ export class SqlDocTx implements DocTx {
     }
   }
 
-  /** revision 의 줄을 옮기면서 그 차례, 갈래, 종류, 참여자를 기억한다. 다음 revisionInfo 는 묻지 않는다. */
+  /** revision 의 줄을 옮기면서 그 줄과 차례, 갈래, 종류, 참여자를 기억한다. 다음 revisionInfo 와 revisionRows 는 묻지 않는다. */
   private toRevision(row: Row): RevisionRow {
     const info = this.toInfo(row);
     this.infos.set(info.id, info);
+    this.revisionRowsRead.set(info.id, row);
     return {
       ...info,
       parents: JSON.parse(row.parents as string),
@@ -1179,11 +1182,20 @@ export class SqlDocTx implements DocTx {
 
   /**
    * 여러 revision 의 줄(원인과 요약 포함). 없는 id 는 결과에 없다. revision 마다 묻지 않고 100개씩 한 문장으로 묻는다(032 2.2절). 중개기의 바깥
-   * 표시(link/relay-marks.ts)가 record 를 마지막으로 바꾼 revision 의 원인을 볼 때 쓴다.
+   * 표시(link/relay-marks.ts)가 record 를 마지막으로 바꾼 revision 의 원인을 볼 때 쓴다. revision 의 줄은 넣은 뒤 바뀌지 않으므로 이 저장 작업이
+   * 이미 읽은 줄(allRevisions, revisionsOf 같은 것)은 묻지 않는다. read_changes 는 보여 줄 revision 을 allRevisions 로 읽은 뒤 그 원인을 다시
+   * 보므로, 캐시가 맞으면 왕복이 없다(tests/storage/round-trips.test.ts).
    */
   async revisionRows(ids: RevisionId[]): Promise<Map<RevisionId, RevisionRow>> {
+    this.conn();
     const out = new Map<RevisionId, RevisionRow>();
-    for (const part of chunks([...new Set(ids)], IN_LIST)) {
+    const missing: RevisionId[] = [];
+    for (const id of new Set(ids)) {
+      const row = this.revisionRowsRead.get(id);
+      if (row) out.set(id, this.toRevision(row));
+      else missing.push(id);
+    }
+    for (const part of chunks(missing, IN_LIST)) {
       for (const r of await this.all(`SELECT * FROM revisions WHERE document = ? AND id IN (${IN_MARKS})`, this.documentId, ...part)) out.set(r.id as string, this.toRevision(r));
     }
     return out;

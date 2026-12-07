@@ -49,7 +49,13 @@ function observed(rep: Rep, list: unknown[]) {
   return { content: [], structuredContent: { version: rep.version, checkedAt: new Date().toISOString(), coverage: { complete: true }, pieces: rep.pieces, mapping: rep.mapping, reports: list } };
 }
 
-async function until(cond: () => boolean, ms = 3000) {
+/**
+ * cond 가 맞을 때까지 기다린다. 맞으면 바로 돌아오므로 메모리 안의 SQLite 에서는 빠르다. 원격 서버 DB(AIC_TEST_PG_WORLD)에서는 외부 호출에
+ * 닿기 전의 저장 작업마다 왕복이 있어 3초로는 모자랐다. 그래서 넉넉히 기다린다.
+ */
+const UNTIL_MS = 30_000;
+
+async function until(cond: () => boolean, ms = UNTIL_MS) {
   const end = Date.now() + ms;
   while (!cond()) {
     if (Date.now() > end) throw new Error('기다리던 일이 일어나지 않았다');
