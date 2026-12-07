@@ -6249,6 +6249,9 @@ let viewSeq = 0;
 // 보기의 link 다시 읽기(viewSeq)와 따로 둔다. 열린 보기의 다시 읽기가 사람이 고른 새 보기를 지우면 안 되기 때문이다.
 let viewOpenSeq = 0;
 let viewLinkState = null;
+// [보기] 가 숨겨 둔 오른쪽 칸을 열었는지. 그랬으면 보기를 닫을 때 칸을 다시 숨긴다(rawdev 2026-12-07 "플러그인 보기 -> 닫기 -> 메모함/결과물
+// 창이 남아 있음"). 보기를 여는 동안 사람이 다른 탭으로 옮겼으면 그 칸을 쓰는 것이라 그대로 둔다
+let viewOpenedSide = false;
 
 function postView(msg) {
   if (viewFrameReady && viewFrameEl?.contentWindow) viewFrameEl.contentWindow.postMessage({ aic: 1, ...msg }, '*');
@@ -6270,7 +6273,10 @@ async function openView(id) {
     setStatus(refusalText(screen), true);
     return;
   }
-  closeView();
+  // 다른 보기로 바꿀 때는 앞 보기가 칸을 열었는지를 이어 받는다
+  const openedSide = sideClosed() || (viewInstance !== null && viewOpenedSide);
+  closeView(false);
+  viewOpenedSide = openedSide;
   viewInstance = { id: screen.instance, kind: screen.kind, title: screen.title };
   tabView.hidden = false;
   viewHead.replaceChildren(
@@ -6293,7 +6299,10 @@ async function openView(id) {
   showTab('view');
 }
 
-function closeView() {
+/** 보기를 닫는다. restoreSide 면(새 보기로 바꾸는 때가 아니면) 보기가 열었던 칸을 다시 숨긴다. */
+function closeView(restoreSide = true) {
+  const hideSide = restoreSide && viewOpenedSide && sideTab === 'view' && !sideClosed();
+  viewOpenedSide = false;
   viewSeq += 1;
   viewOpenSeq += 1;
   viewInstance = null;
@@ -6306,6 +6315,7 @@ function closeView() {
   viewHead.replaceChildren();
   tabView.hidden = true;
   if (sideTab === 'view') showTab('memo');
+  if (hideSide) setSideClosed(true);
 }
 
 /** 주 화면을 옮긴 뒤에도 남은 보기는 다시 읽는다. */

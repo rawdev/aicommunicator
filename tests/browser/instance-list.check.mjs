@@ -268,12 +268,18 @@ try {
     await shot('05-지운-화면-칸');
   });
 
-  await step('지운 화면의 [보기] 는 오른쪽 칸에서 읽기만 하며 연다', async () => {
+  await step('지운 화면의 [보기] 는 오른쪽 칸에서 읽기만 하며 연다. 숨겨 둔 칸을 열었으면 [닫기] 가 칸을 다시 숨긴다', async () => {
+    const sideClosed = () => hostEval(`document.getElementById('side').classList.contains('closed')`);
+    await hostEval(`setSideClosed(true), true`);
     await hostEval(`document.querySelector('[data-removed-view="p2"]').click(), true`);
     await waitFor(() => hostEval(`!document.getElementById('tabView').hidden && document.getElementById('viewHead').textContent.includes('생각 정리(p2)')`), '보기 탭');
     assert.equal(await hostEval(`Boolean(document.querySelector('#viewBody iframe'))`), true);
+    assert.equal(await sideClosed(), false, '보기가 숨겨 둔 칸을 연다');
     await shot('06-지운-화면-보기');
     await hostEval(`document.querySelector('[data-close-view]').click(), true`);
+    // rawdev 2026-12-07 "플러그인 보기 -> 닫기 -> 메모함/결과물 창이 남아 있음"
+    await waitFor(sideClosed, '보기를 닫으면 칸이 다시 숨음');
+    assert.equal(await hostEval(`document.getElementById('tabView').hidden`), true);
   });
 
   await step('[되살리기] 는 묻지 않고 되살린다. 화면은 목록으로 돌아오고 지운 화면 칸은 없어진다', async () => {

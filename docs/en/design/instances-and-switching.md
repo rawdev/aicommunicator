@@ -119,7 +119,7 @@ When the person picks a destination or clicks [Switch] or [Stop waiting], the sc
 
 You can look at another screen's content without switching. The only thing that changes the person's main screen is a switch.
 
-1. In the screen list on the left, clicking [View] on a row that is not the current main screen opens that screen in the "View" tab of the right panel. It sits next to the memo box and results tabs, and the panel widens as it does for the results tab. The tab is shown only while a view is open and is closed with [Close]. If the right panel is hidden, clicking [View] opens it.
+1. In the screen list on the left, clicking [View] on a row that is not the current main screen opens that screen in the "View" tab of the right panel. It sits next to the memo box and results tabs, and the panel widens as it does for the results tab. The tab is shown only while a view is open and is closed with [Close]. If the right panel is hidden, clicking [View] opens it, and closing the view hides it again.
 2. For a concept instance, that plugin screen is shown in a second sandbox iframe, and `capabilities()` gives `{ edit: false, selection: false }`. `applyOperation` is refused. The notice text is "You are only viewing this plugin's content. To edit it, switch the working plugin on the main screen."
 3. The view of an external link instance shows the default screen drawn by the host, without the action buttons and the reason field.
 4. When the work changes, the view closes. If you switch to the screen being viewed and it becomes the main screen, the view closes. If you switch to another screen, the view is read again. Deleted screens can also be opened with [View].
