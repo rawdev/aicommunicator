@@ -203,7 +203,7 @@ test('점이 많은 선: 픽셀 열마다 처음, 가장 낮은 값, 가장 높�
 test('manifest, describe, 계약의 나머지 함수', async () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(pluginDir, 'manifest.json'), 'utf8'));
   const d = runner.call(tablePlugin, 'describe', []);
-  assert.deepEqual([manifest.id, manifest.version, manifest.title, manifest.dataVersion, manifest.protocol, manifest.icon, manifest.manual, manifest.logic, manifest.ui, manifest.license], ['aic.table', '0.3.0', 'Table & Chart', 1, '0.1', 'ui/icon.svg', 'docs/manual.md', 'dist/logic.js', 'ui/index.html', 'Apache-2.0']);
+  assert.deepEqual([manifest.id, manifest.version, manifest.title, manifest.dataVersion, manifest.protocol, manifest.icon, manifest.manual, manifest.logic, manifest.ui, manifest.license], ['aic.table', '0.4.0', 'Table & Chart', 1, '0.1', 'ui/icon.svg', 'docs/manual.md', 'dist/logic.js', 'ui/index.html', 'Apache-2.0']);
   assert.equal(manifest.workFolder, undefined, '작업 폴더가 없어도 쓴다');
   assert.deepEqual([d.id, d.version, d.title], [manifest.id, manifest.version, manifest.title]);
   assert.equal(manifest.examples.length, 3);
@@ -702,7 +702,7 @@ test('출력 svg: 보기 없이는 차트 모두를 위아래로, 보기 { chart
   assert.equal(all.ok, true);
   assert.equal(all.fileName, 'charts.svg');
   assert.match(all.mediaType, /^image\/svg\+xml/);
-  assert.deepEqual(all.basis, { revision: 'h2', charts: ['ch1', 'ch2'], left: 0, meta: 'aic.table 0.3.0; revision h2' });
+  assert.deepEqual(all.basis, { revision: 'h2', charts: ['ch1', 'ch2'], left: 0, meta: 'aic.table 0.4.0; revision h2' });
   assert.match(all.content, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 800 960" width="800" height="960"><svg y="0" viewBox="0 0 800 480"[\s\S]*<svg y="480" viewBox="0 0 800 480"/);
   assert.ok(checkDeterministic(() => callExtra('renderOutput', [s, { format: 'svg', revision: 'h2' }]), JSON.stringify));
   const one = callExtra('renderOutput', [s, { format: 'svg', view: { chart: 'ch2' } }]);

@@ -525,7 +525,7 @@ test('화면 데이터(json): 범위와 상관없이 그림 전체, 부품마다
   const full = await screen(w);
   assert.deepEqual(scoped, full, '범위를 주어도 화면 데이터는 같다');
   assert.deepEqual(Object.keys(full), ['package', 'selectionFormat', 'canvas', 'svg', 'parts', 'nodes', 'samples', 'limits']);
-  assert.deepEqual(full.package, { id: 'aic.svg', version: '0.1.9' });
+  assert.deepEqual(full.package, { id: 'aic.svg', version: '0.2.0' });
   assert.equal(full.selectionFormat, 'aic.svg/selection-1');
   assert.deepEqual(full.canvas, { id: 'cv1', width: 64, height: 64, source: { sample: 'icon', version: '1', digest: SAMPLES[0].digest, title: 'Rocket icon' }, reason: '샘플을 써 보려고', depth: 3, minPieceSide: 8 });
   assert.equal(full.parts.length, 13);
@@ -612,7 +612,7 @@ test('출력: 지금 그림을 SVG 파일로 만든다. node 는 넣지 않고, 
   assert.equal(out.ok, true);
   assert.equal(out.mediaType, 'image/svg+xml; charset=utf-8');
   assert.equal(out.fileName, 'icon.svg');
-  assert.match(out.content, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="64" height="64" viewBox="0 0 64 64">\n {2}<!-- aic\.svg 0.1.9; canvas cv1; sample icon@1; revision h3 -->\n/);
+  assert.match(out.content, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="64" height="64" viewBox="0 0 64 64">\n {2}<!-- aic.svg 0.2.0; canvas cv1; sample icon@1; revision h3 -->\n/);
   assert.match(out.content, /<polygon id="pt1" data-name="날개 &lt;왼쪽&gt; &amp; &quot;끝&quot;" points="22,34 12,50 22,47" fill="#e64a19"\/>/);
   assert.match(out.content, /<g id="pt3" data-name="불꽃" transform="translate\(32 50\.25\) scale\(1 1\.5\) translate\(-32 -50\.25\)">/);
   assert.match(out.content, /<line id="pt12" data-name="반짝임 세로" x1="11" y1="9" x2="11" y2="17" stroke="#fbc02d" stroke-width="1\.5"\/>/);

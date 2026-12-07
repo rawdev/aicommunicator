@@ -19,7 +19,7 @@ import type {
 import type { Change, RecordValue, Scope } from '@aic/protocol';
 
 const PACKAGE_ID = 'aic.code-viewer';
-const VERSION = '0.2.2';
+const VERSION = '0.3.0';
 
 export interface SnippetContent {
   title: string;

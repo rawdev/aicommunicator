@@ -20,7 +20,7 @@ import type {
 import type { Change, PendingChange, RecordValue, Scope } from '@aic/protocol';
 
 const PACKAGE_ID = 'aic.process-log';
-const VERSION = '0.1.11';
+const VERSION = '0.2.0';
 const TYPE = 'log';
 const PREFIX = 'lg';
 

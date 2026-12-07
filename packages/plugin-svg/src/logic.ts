@@ -73,7 +73,7 @@ import { svgText } from './svg.ts';
 import { VIEWS, viewTarget, type ViewTarget } from './view.ts';
 
 export const PACKAGE_ID = 'aic.svg';
-export const VERSION = '0.1.9';
+export const VERSION = '0.2.0';
 export const SELECTION_FORMAT = 'aic.svg/selection-1';
 export const OUTPUT_MEDIA_TYPE = 'image/svg+xml; charset=utf-8';
 

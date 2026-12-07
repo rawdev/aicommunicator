@@ -36,7 +36,7 @@ import {
 import { TP_SIZE, taskPictureParts, type PictureTask } from './picture.js';
 
 const PACKAGE_ID = 'aic.plan';
-const VERSION = '0.2.7';
+const VERSION = '0.3.0';
 const OUTPUT_MEDIA_TYPE = 'image/svg+xml; charset=utf-8';
 const MAX_NAME = 80;
 const MAX_SEQUENCES = 30;
