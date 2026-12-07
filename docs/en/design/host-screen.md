@@ -43,6 +43,7 @@ It is one thin row. From the left:
 | Settings | `settingsOpen` | Opens the global settings (language, stores) |
 
 - **Rules for the status text.** Normally it is shortened to one line. Text that reports a problem (`bad`) is not shortened and is shown in full. Text the person must read (for example, the guidance after sending a selection, or when the watch icon was clicked) is not shortened either.
+- **Narrow windows.** When the top bar does not fit in one row, the button group on the right moves to the next row, and when the window is narrower than the group, the buttons wrap inside the group. No button is hidden and the screen does not overflow sideways (2026-12-07). While text the person must read is shown, the status text keeps at least 320px. When that much is not left, the button group moves to the next row and the text uses the whole row. Before this, in medium-width windows the status text could shrink to about 60px and the text grew to more than ten lines. rawdev chose this option out of three: "가 안으로" (go with option A, 2026-12-07).
 - Guidance when there is no work refers to icons by name, such as "the + button (New work) in the top bar".
 
 ## 3. The right panel (hidden side panel)

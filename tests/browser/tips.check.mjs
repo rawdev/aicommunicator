@@ -320,7 +320,7 @@ try {
     await shot('05-커서를-쥠');
     await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: true });
     await sleep(300);
-    // 줄 자신이 넘치지 않고 글이 감싸지는지 본다. 위쪽 줄의 넘침(757cf54 의 로고 뒤로 좁은 창에서 넘친다)과는 따로 본다
+    // 줄 자신이 넘치지 않고 글이 감싸지는지 본다. 화면 전체가 옆으로 넘치지 않는지는 앞의 좁은 창 단계가 본다(위쪽 줄의 버튼 묶음이 줄을 바꾼다)
     const fit = await hostEval(`(() => { const el = document.getElementById('cursorNote'); const r = el.getBoundingClientRect(); return { inside: r.right <= document.documentElement.clientWidth + 0.5, cut: el.scrollWidth > el.clientWidth, lines: Math.round((r.height - 11) / parseFloat(getComputedStyle(el).lineHeight)) }; })()`);
     assert.equal(fit.inside, true, '줄이 창 밖으로 나간다');
     assert.equal(fit.cut, false, '줄의 글이 잘린다');

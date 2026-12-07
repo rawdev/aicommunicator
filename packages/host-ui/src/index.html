@@ -22,8 +22,9 @@
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; }
   body { display: flex; flex-direction: column; background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, "Malgun Gothic", sans-serif; }
-  /* 위쪽 줄은 한 줄로 얇게 둔다(rawdev 2026-11-24). 화면 이름은 읽어 주는 프로그램에만 남기고, 버튼은 아이콘으로 둔다(이름은 title 과 aria-label) */
-  header { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; padding: 3px 8px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  /* 위쪽 줄은 한 줄로 얇게 둔다(rawdev 2026-11-24). 화면 이름은 읽어 주는 프로그램에만 남기고, 버튼은 아이콘으로 둔다(이름은 title 과 aria-label).
+     요소 사이와 구분선 옆의 여백은 좁게 둔다. [고치기](cursor.md) 가 더해진 뒤 1300px 창에서 선택을 보낸 뒤의 안내가 상태 줄에 5px 모자라 두 줄이 됐다(2026-12-07) */
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; padding: 3px 8px; background: var(--panel); border-bottom: 1px solid var(--line); }
   h1 { margin: 0; font-size: 15px; font-weight: 600; }
   .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   label { color: var(--muted); }
@@ -36,8 +37,10 @@
      본문 색의 굵은 글을 옅은 강조색 바탕에 보인다. 바탕은 글을 감싼 칸에만 깔고, 그 칸은 상태 줄보다 넓어지지 않아 길면 칸 안에서 줄을 바꾼다
      (줄마다 여백을 두는 inline 칸은 좁은 창에서 여백만큼 넘쳤다). 투명과 섞은 바탕이라 밝은 화면과 어두운 화면에서 모두 맞는다.
      class 이름은 외부 연결 알림의 .notice(테두리와 여백이 있다)와 겹치지 않게 했다 */
-  #status.has-notice { color: var(--text); font-weight: 600; }
-  #status .status-notice { display: inline-block; max-width: 100%; padding: 1px 8px; border-radius: 6px; background: color-mix(in srgb, var(--accent) 16%, transparent); }
+  /* 안내가 떠 있는 동안 상태 줄은 적어도 320px 를 쓴다(rawdev 2026-12-07 "가 안으로"). 그만큼 남지 않는 창에서는 오른쪽 버튼 묶음이 다음 줄로
+     내려가고 안내가 한 줄을 다 쓴다. 전에는 중간 너비 창에서 상태 줄이 60px 남짓까지 좁아져 안내가 열 줄 넘게 늘어났다 */
+  #status.has-notice { flex-basis: 320px; color: var(--text); font-weight: 600; }
+  #status .status-notice { display: inline-block; max-width: 100%; padding: 1px 6px; border-radius: 6px; background: color-mix(in srgb, var(--accent) 16%, transparent); }
   /* aic watch 표시. 켜짐은 강조색, 꺼짐은 경고색이고 잠시 꺼짐은 흐린 색이다. 꺼짐은 작은 아이콘 색만으로는 눈에 띄지 않아(rawdev 2026-12-04)
      경고색 테두리와 옅은 경고색 바탕, 굵은 선, 조금 큰 아이콘으로 보인다. 계속 움직이는 효과는 두지 않는다 */
   #watchState[data-watch="on"] { color: var(--accent); }
@@ -59,14 +62,16 @@
     .link-light .lamp { border-color: #c9d1d9; }
     .link-light[data-talking="true"] .lamp { background: #3fcf6e; border-color: #3fcf6e; }
   }
-  .hdr-tools { display: flex; align-items: center; gap: 2px; }
+  /* 오른쪽 버튼 묶음. 창이 묶음보다 좁으면 묶음 안에서 줄을 바꾼다. 줄을 바꾸지 않던 때는 버튼이 늘면서 좁은 창에서 묶음이 창 밖으로
+     넘쳤다(390px 창에서 144px, 2026-12-07) */
+  .hdr-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
   /* AiAkiv 로고(rawdev 2026-12-03). 위쪽 줄 오른쪽 끝에 작게 두고 www.aiakiv.net 을 새 탭으로 연다. 그림은 data: 로 넣는다(호스트 CSP 의 img-src) */
   .brand-link { display: inline-flex; align-items: center; height: 28px; padding: 0 4px; border-radius: 6px; opacity: .85; }
   .brand-link:hover, .brand-link:focus-visible { opacity: 1; background: var(--bg); }
   .brand-link img { display: block; height: 18px; width: auto; }
   .brand-link .logo-dark { display: none; }
   @media (prefers-color-scheme: dark) { .brand-link .logo-light { display: none; } .brand-link .logo-dark { display: block; } }
-  .hdr-sep { width: 1px; height: 18px; margin: 0 4px; background: var(--line); }
+  .hdr-sep { width: 1px; height: 18px; margin: 0 2px; background: var(--line); }
   .icon-btn { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; width: 28px; height: 28px; padding: 0; background: transparent; border: 1px solid transparent; border-radius: 6px; color: var(--muted); }
   .icon-btn:hover { background: var(--bg); color: var(--text); }
   .icon-btn[aria-expanded="true"], .icon-btn[aria-pressed="true"] { background: var(--bg); border-color: var(--line); color: var(--accent); }
