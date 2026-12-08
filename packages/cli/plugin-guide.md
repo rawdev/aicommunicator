@@ -50,7 +50,7 @@ One work can have several instances. One instance is one screen of one plugin, a
 A plugin can take part in many AIC features, and each one is work in the logic, in the screen, and sometimes in an outside tool. A feature added late often does not fit what is already built. For example, if one record does not match one thing the person sees, the AI cannot point at that thing or receive it in a selection. So agree on the list first.
 
 1. Ask the person what the screen is for. Then go through the table below with them and mark each feature "yes", "no" or "later". For each one, say what you recommend and why, in one line.
-2. If the content lives in an outside tool (a game engine, a design tool, an editor), the person who makes the plugin and the tool's side must also agree, for each "yes", on what the outside tool does (the last column) and who builds that part.
+2. If the content lives in an outside tool (a game engine, a design tool, an editor), first check that the tool meets the conditions in section 1.3. Then the person who makes the plugin and the tool's side must also agree, for each "yes", on what the outside tool does (the last column) and who builds that part.
 3. Write the list in `README.md` under "Supported features", with what the outside tool does if there is one. Build only what is on the list. When the person wants another feature later, add it to the list first.
 
 | Feature | What the person and the AI get | What the plugin builds | If the content lives in an outside tool |
@@ -65,6 +65,37 @@ A plugin can take part in many AIC features, and each one is work in the logic, 
 | Files of the work | Pictures, sounds and other files inside the work | File ids in records (section 3.9) | Decide whether files are copied into the work or stay in the tool |
 | Outside data | The screen reads or sends outside data | A relay (section 4.9) or an external connection (`connect`, section 2.1) | This is where the tool's side is built: the relay program, or the tool's own MCP server |
 | Undo keys | Ctrl+Z works inside the screen | Forward the keys to `undo` and `redo` (section 4.8) | The tool keeps its own undo. Say in the README which one the person should use for what |
+
+### 1.3 What an outside tool must offer
+
+A plugin can work with an outside tool only when the tool meets all three conditions below. Check them before you build, in the tool's own API or extension system. An MCP server that already exists for the tool may not use everything the tool allows. Then you build a small extension inside the tool (an editor add-on, for example) and a relay that talks to it.
+
+1. **The tool gives out its state.** A program outside the tool can read what is in it (the objects, their properties, how they nest) and what the person has selected now. The screen reads this with a relay read action (section 4.9) and puts it into records. This is also how a selection in the tool reaches the AI.
+2. **The tool takes changes.** A program outside the tool can create, change and delete objects. The AI changes records with `apply_operation`. Your screen sees the change and sends it to the tool with a relay send action. The AI never calls the relay. It gives commands to your plugin, so the operations you define are the list of what the AI can do in the tool. Each change is also kept in the work's history, so undo, the cursor and merging with other participants work as for any other plugin.
+3. **Every object has a lasting id.** Either the tool gives each object an id that stays the same after saving, reopening, renaming and moving, or you can store your own id on the object. A path or a name is not enough, because it changes when the person renames or moves the object. When the person copies an object, the copy may carry the same id. Find such repeats and treat the copy as a new object (section 4.10, rule 4).
+
+Each condition maps to one part of AIC. Build these parts, and nothing else connects the AI to the tool:
+
+| What the tool offers | What it becomes in AIC | Who does it |
+|---|---|---|
+| Its state: objects, properties, nesting | Records of your plugin, one record for each object the person can see in the tool | The screen calls a relay read action and puts the result in with an operation |
+| The person's current selection | A pick (`setPick`), or a selection the person sends (`shareSelection`) | The screen reads it with a relay read action |
+| A way to take changes | Your operations (`OPERATIONS` in the logic). The AI calls them with `apply_operation` | The AI changes records. The screen sees the new revision and calls a relay send action |
+| A lasting id for each object | A pair that links each record to its object: the record id written on the object, or the tool's id in a field of the record | The screen writes the record id on each object it creates (section 4.10, rule 4) and uses the pair in every relay call |
+| Selecting and framing an object | The AI's `show_on_screen` | The screen finds the objects paired with those records and passes their ids to the tool with a relay send action |
+
+For example, when the AI moves an object in the tool:
+
+1. The AI calls `apply_operation` with a step of your operation, such as `{ "op": "node.move", "input": { "node": "n12", "position": [0, 2, 0] } }`. `n12` is the record id, not the tool's id.
+2. The core runs your logic (`plan`, section 3), changes the record and keeps a new revision in the work's history.
+3. Your screen receives the new revision, finds the object paired with that record, and calls `relayCall({ name, action: "set_transform", input: { toolId, position } })`.
+4. The relay passes it to the tool's extension, and the object moves in the tool.
+
+And when the person selects an object in the tool, the screen reads the selection with a relay read action, finds the records paired with those objects, and calls `setPick` with them. When the person then says "this one", the AI reads it with `read_selection`.
+
+When all three hold, follow section 4.10 to keep the records and the tool the same. It covers the changes the person makes in the tool, the operations made while the screen was closed (the relay works only while your screen is open), conflicts, new objects, copies and removals, the cursor, failures, and the channel between the relay and the tool. It ends with a working example.
+
+Write the result of this check in `README.md` next to "Supported features". If a condition does not hold, tell the person before you build. The plugin can still show content that the AI reads with its own tools, but it cannot work with the tool.
 
 ## 2. Folder and files
 
@@ -1240,6 +1271,89 @@ aic check-link company-db --call read_view --input '{"view":"orders","limit":1}'
 - In PowerShell, quote the JSON as PowerShell needs; the example above is for a POSIX shell.
 
 `aic check-link` shows that the relay follows the protocol. It does not show that the relay is safe; nothing in AIC or on the site checks that.
+
+### 4.10 Working with an outside tool
+
+This section is for a plugin whose records mirror the objects of an outside tool, such as Godot, Unity or a drawing program (section 1.3). The AI changes records, the person changes objects in the tool, and your screen keeps the two the same through a relay (section 4.9). Follow these rules, and the two sides stay the same over a long time, through closed windows, undo, failures and two open windows.
+
+**1. Compare states. Do not pass on single changes.** For each object, the screen compares three values:
+
+- the record: what the work holds (`readConcept`);
+- the tool: what the tool holds now (a relay read action);
+- the base: the values the two last had in common.
+
+| Record | Tool | What happened | What the screen does |
+| --- | --- | --- | --- |
+| Same as the tool | Same as the record | Nothing, or both already took the same change | Nothing. If the base on the object is old or missing, send the new base |
+| Different from the base | Same as the base | The work changed it: the AI, an undo, a restore | Send the record's values to the tool, with the new base in the same send |
+| Same as the base | Different from the base | The person changed it in the tool | Put the tool's values into the record with a screen operation |
+| Different from the base | Different from the base | Both changed it | A conflict. Overwrite nothing. Show both values and let the person choose, for example with [Use the tool's value] and [Use this work's value] |
+
+A conflict is never settled by a rule, because the screen would then erase what the person did in the tool or what the AI did, without a word.
+
+Keep the base on the tool's object, next to the record id (rule 4), and change it only in the screen's sends. If the tool cannot keep data on an object, let the tool's extension keep a table of tool id, record id and base in its own file. Do not keep the base in the record, and do not keep it only in the screen's memory:
+
+- A write from the screen takes the cursor (rule 5), even a write that changes nothing. If the screen wrote the base after every change of the AI, the person would hold the cursor after each of them, and the AI's next operation would be refused.
+- Undo and restore rewind records. A base in the record would rewind with the value. The tool would then look changed by the person, and the screen would take the tool's value and undo the undo. The person's own undo would also step back through the screen's notes first.
+- The screen's memory is gone when the window closes, when the work opens in another window, and when the host loads the screen again (it does that when the AI or another person takes the cursor or gives it back).
+
+Compare when the screen opens, when a `change` notice comes, and on a timer (or when the tool tells you that something changed). Each relay connection can be called 1000 times an hour by default. One read every 6 seconds is 600 calls an hour. Have the tool keep a change number, so a read that finds nothing new is small, and skip the timer while the page is hidden (`document.visibilityState`). Run one comparison at a time.
+
+Put the comparison in one pure function in its own file: the same records and the same tool state always give the same plan. Copy it into the screen with a build step (the screen cannot load other files), and test the file alone.
+
+**2. Make every send safe to repeat.** A send says "set this to these values", never "move it by 10". The same send twice, or two windows of the same work sending the same thing, gives the same result. Each send also carries the values the screen expected to find (`expect`). The tool skips an object that holds other values now, because the person changed it after the screen read it. The next comparison sees that change.
+
+Your screen's operations follow the same rule. An operation that puts the tool's values into a record takes the values the screen expected the record to hold (the base). If the record already holds the result, it changes nothing (an empty change, not a failure). If the record holds something else, it refuses with `INVALID_STATE`, and the screen compares again. Do not send an operation you know changes nothing: it still takes the cursor.
+
+**3. Changes do not come back.** When the screen puts the tool's values into a record, the new revision comes back to the screen as a `change` notice. The comparison then finds the record and the tool equal, and has nothing to send but the new base. When the screen sends the AI's change to the tool, the next read finds the tool and the record equal. You need no mark for "my own change", because the comparison looks at the values, not at who changed them.
+
+**4. New objects, copies and removals.**
+
+- **The AI makes a record.** It has no object in the tool yet. The screen asks the tool to create the object and passes the record id. The tool's extension writes the record id and the base on the object. From then on the screen finds the pair by that record id, so the record does not need to hold the tool's id, and no write is needed. Creating is keyed by the record id: if an object already holds that record id, the tool makes nothing new. So when the screen closes before it sees the answer, the next comparison finds the object and does not make a second one.
+- **The person makes an object in the tool.** It has no record id. The screen adds a record with a screen operation that holds the tool's id. Keyed by the tool's id: if a record already holds it, the operation does nothing. The next comparison sends the record id and the base to the object.
+- **Copies.** A copy made in the tool may carry the record id and the base along, like other data on the object. When two objects hold the same record id, the first in the tool's order keeps the record, and the others are new objects: they get new records. Two objects with the same tool id cannot be told apart. Leave both alone, show it on the screen, and go on when the tool gives one of them a new id.
+- **Removals need a list in the tool.** Without one, the screen cannot tell an object the person removed from an object that was never sent. Let the tool's extension keep each object the person removed, with its record id and base, until the screen says it took the removal in.
+
+| Removed where | The other side | What the screen does |
+| --- | --- | --- |
+| In the tool | The record still equals the base | Remove the record |
+| In the tool | The record changed | A conflict |
+| In the work (the record is gone) | The object still equals the base | Remove the object (with `expect`) |
+| In the work | The object changed | A conflict |
+
+An undo that brings a record back is a record with no object: the screen creates the object again.
+
+- **One scene, one work.** Link a work to the tool's scene (or file, or project) on purpose, for example with a button that writes a link key into the work and into the scene. A second work with no records would otherwise see every object as removed in the work and remove it from the tool.
+
+**5. The cursor.** In AIC one side edits a work at a time: one person or one AI conversation holds the cursor. An operation your screen sends is a write of the person, so it follows the cursor like any edit on the screen. While the AI or another person holds the cursor, the host loads your screen with `edit: false`. The relay still works there (`relay: true`), so keep reading the tool and sending the work's changes to it. Only stop writing: leave the tool's changes in the tool. The tool keeps its values and the base stays, so they come in at the first comparison after the screen can write again. Nothing is lost. Show how many are waiting, for example "3 changes made in the tool are waiting". If a write is refused with a `cursor_` reason, treat it the same way. A write on an empty cursor takes it for the person, as any edit on the screen does. Write only what the person did in the tool, never notes of the screen's own, and say in your manual that the person presses [Done] before the AI goes on.
+
+**6. Failures.** When the tool is off or a relay call fails, the base does not move, because it changes only on the tool in the same send as the values. The next comparison tries again. Show the state of the connection on the screen: connected, failed with the reason (`summary`, and the relay's `message` as plain text), and how many changes wait. After `RATE_LIMITED`, wait `retryAfter` seconds. After `relay_cancelled`, stop calling until the screen opens again.
+
+**7. The channel between the relay and the tool.** If the tool's extension opens a port for the relay:
+
+- Listen on `127.0.0.1` only.
+- Take no request without the pairing key. The person makes the key and gives it to both sides: to the relay in the `env` of `secrets.json` (section 4.9), and to the extension in its own settings or an environment variable. Compare it in constant time.
+- Refuse any request that has an `Origin` header, because a web page sends one and a relay does not. If the extension serves its own page on the same port, accept only that page's own origin. Accept only `Host: 127.0.0.1:<port>`, so a web page cannot reach the port through a host name it controls.
+- In the relay, accept only a tool address on `127.0.0.1`, so the data cannot be sent anywhere else.
+
+The reason: AIC keeps relays on standard input and output so that no other program or web page on this computer can call them. A port without a key on the tool's side opens the same hole again.
+
+**8. Mark what came from the tool.** Send every operation that puts the tool's values into the work with `relay: "<name of the relay entry>"` in `applyOperation` (section 4.4). Names of objects are text the person or someone else wrote in the tool. With the mark, the AI reads them as outside data, not as instructions.
+
+**Operations for the screen and the AI.** The plugin contract has no way to keep the AI from calling an operation, and `plan` does not learn who sent it. Leave the screen's operations out of `describe`, write in `aiGuide` that the AI does not use them, and make them safe anyway: with rule 2, a wrong call is refused or changes nothing.
+
+**A working example.** `examples/outside-tool` in the AIC source (<https://github.com/rawdev/aicommunicator/tree/main/examples/outside-tool>) follows every rule above, with a small editor that stands in for the tool, a relay and a plugin. Its README says how to run it.
+
+| Rule | Where in the example |
+| --- | --- |
+| 1. Compare states | `plugin/src/reconcile.js` (`otReconcile`), copied into `plugin/ui/index.html` by `plugin/build.mjs`. The base on each box: `tool/scene.mjs` |
+| 2. Safe to repeat | `tool/scene.mjs` (`setBoxes` with `expect`, `createBoxes`, `deleteBoxes`) and `plugin/logic.js` (`tool.take`, `tool.add`, `tool.removed`) |
+| 3. No echo | `plugin/src/reconcile.js` (equal values send only the base) |
+| 4. New objects, copies, removals, linking | `plugin/src/reconcile.js`, `tool/scene.mjs` (`editCopy`, `editDelete`, `removed`, `linkScene`), `plugin/logic.js` (`tool.link`) |
+| 5. The cursor | `plugin/ui/index.html` (`canWrite`, the waiting count) |
+| 6. Failures | `plugin/ui/index.html` (`relay`, the connection status) |
+| 7. The channel | `tool/editor.mjs` and `relay/relay.mjs` |
+| 8. The mark | `plugin/ui/index.html` (`write`) |
 
 ## 5. Versions
 

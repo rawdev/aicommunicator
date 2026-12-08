@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Example editor</title>
+<style>
+  :root { color-scheme: light dark; --bg: #f4f4f1; --panel: #fff; --text: #1f2328; --muted: #5f6771; --line: #d6d9de; --sel: #1f6a8c; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #18191c; --panel: #22252a; --text: #e6e8eb; --muted: #a0a8b2; --line: #3a3f46; --sel: #7cc0dd; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, sans-serif; }
+  header { display: flex; gap: 8px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--panel); flex-wrap: wrap; }
+  header h1 { font-size: 15px; margin: 0 12px 0 0; }
+  main { display: flex; gap: 12px; padding: 12px; align-items: flex-start; flex-wrap: wrap; }
+  #board { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; width: min(100%, 1000px); height: auto; touch-action: none; }
+  #side { width: 240px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 10px; }
+  #side label { display: block; margin: 6px 0 2px; color: var(--muted); font-size: 12px; }
+  #side input, #side select { width: 100%; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; }
+  button { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 3px 10px; cursor: pointer; }
+  button:disabled { opacity: 0.45; cursor: default; }
+  .muted { color: var(--muted); }
+  #error { color: #c0392b; }
+  .box rect { stroke: rgba(0, 0, 0, 0.35); stroke-width: 1; }
+  .box.sel rect { stroke: var(--sel); stroke-width: 4; }
+  .box text { font: 15px system-ui, sans-serif; fill: #fff; pointer-events: none; }
+  .box { cursor: grab; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Example editor</h1>
+  <button id="new" type="button">New box</button>
+  <button id="copy" type="button" disabled>Copy</button>
+  <button id="delete" type="button" disabled>Delete</button>
+  <span id="error" role="alert"></span>
+</header>
+<main>
+  <svg id="board" viewBox="0 0 1120 648" aria-label="Boxes"></svg>
+  <aside id="side">
+    <p id="none" class="muted">Click a box to select it. Shift-click selects more. Drag a box to move it.</p>
+    <div id="props" hidden>
+      <label for="name">Name</label>
+      <input id="name" type="text" maxlength="80">
+      <label for="color">Color</label>
+      <select id="color"></select>
+      <p class="muted" id="where"></p>
+    </div>
+  </aside>
+</main>
+<script>
+'use strict';
+// The page of the example editor. The key comes after # in the address that editor.mjs printed. It is sent in the Authorization header.
+const COLORS = { gray: '#6b7280', red: '#c0392b', orange: '#d9822b', yellow: '#b7950b', green: '#2e8b57', blue: '#2f6fb0', purple: '#7d4fb0' };
+const W = 120;
+const H = 48;
+const key = new URLSearchParams(location.hash.slice(1)).get('key') ?? '';
+const $ = (id) => document.getElementById(id);
+let view = null;
+let selected = [];
+let drag = null;
+let frame = 0;
+
+async function api(path, body) {
+  const res = await fetch(path, {
+    method: body ? 'POST' : 'GET',
+    headers: { authorization: `Bearer ${key}`, ...(body ? { 'content-type': 'application/json' } : {}) },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  const out = await res.json();
+  if (!res.ok) throw new Error(out.error ?? `HTTP ${res.status}`);
+  return out;
+}
+
+const edit = (body) => api('/api/edit', body).then(load).catch((e) => ($('error').textContent = e.message));
+
+async function load() {
+  if (!key) {
+    $('error').textContent = 'Open the address that the editor printed in the terminal. It ends with #key=...';
+    return;
+  }
+  try {
+    const v = await api('/api/page');
+    $('error').textContent = '';
+    if (drag) return;
+    view = v;
+    selected = v.selected;
+    if (v.frame !== frame) {
+      frame = v.frame;
+      const first = view.boxes.find((b) => b.id === selected[0]);
+      if (first) $('board').scrollIntoView({ block: 'nearest' });
+    }
+    draw();
+  } catch (e) {
+    $('error').textContent = e.message;
+  }
+}
+
+function svg(tag, attrs, ...children) {
+  const n = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+  n.append(...children);
+  return n;
+}
+
+function draw() {
+  const board = $('board');
+  board.replaceChildren(...view.boxes.map((b) => {
+    const g = svg('g', { class: `box${selected.includes(b.id) ? ' sel' : ''}`, 'data-id': b.id, transform: `translate(${b.x} ${b.y})` },
+      svg('rect', { width: W, height: H, rx: 6, fill: COLORS[b.color] ?? COLORS.gray }),
+      svg('text', { x: 10, y: 29 }, b.name.length > 14 ? `${b.name.slice(0, 13)}…` : b.name));
+    g.addEventListener('pointerdown', (e) => startDrag(e, b));
+    return g;
+  }));
+  const one = selected.length === 1 ? view.boxes.find((b) => b.id === selected[0]) : null;
+  $('props').hidden = !one;
+  $('none').hidden = !!one;
+  $('copy').disabled = selected.length === 0;
+  $('delete').disabled = selected.length === 0;
+  if (one) {
+    if (document.activeElement !== $('name')) $('name').value = one.name;
+    $('color').value = one.color;
+    $('where').textContent = `${one.id} at x ${one.x}, y ${one.y}`;
+  }
+}
+
+function toBoard(e) {
+  const p = $('board').createSVGPoint();
+  p.x = e.clientX;
+  p.y = e.clientY;
+  return p.matrixTransform($('board').getScreenCTM().inverse());
+}
+
+function startDrag(e, b) {
+  e.preventDefault();
+  const ids = e.shiftKey ? (selected.includes(b.id) ? selected.filter((x) => x !== b.id) : [...selected, b.id]) : [b.id];
+  if (ids.join() !== selected.join()) {
+    selected = ids;
+    api('/api/edit', { do: 'select', ids }).catch(() => {});
+    draw();
+  }
+  if (e.shiftKey) return;
+  const at = toBoard(e);
+  drag = { id: b.id, dx: at.x - b.x, dy: at.y - b.y, x: b.x, y: b.y, moved: false };
+  // Capture on the board: draw() replaces the box elements, and a removed element cannot hold the pointer
+  $('board').setPointerCapture?.(e.pointerId);
+}
+
+window.addEventListener('pointermove', (e) => {
+  if (!drag) return;
+  const at = toBoard(e);
+  drag.x = Math.max(0, Math.min(1000, Math.round(at.x - drag.dx)));
+  drag.y = Math.max(0, Math.min(600, Math.round(at.y - drag.dy)));
+  drag.moved = true;
+  const b = view.boxes.find((x) => x.id === drag.id);
+  if (b) {
+    b.x = drag.x;
+    b.y = drag.y;
+    draw();
+  }
+});
+window.addEventListener('pointerup', () => {
+  if (!drag) return;
+  const d = drag;
+  drag = null;
+  if (d.moved) edit({ do: 'set', id: d.id, x: d.x, y: d.y });
+});
+
+$('board').addEventListener('pointerdown', (e) => {
+  if (e.target === $('board') && selected.length > 0) {
+    selected = [];
+    api('/api/edit', { do: 'select', ids: [] }).catch(() => {});
+    draw();
+  }
+});
+for (const c of Object.keys(COLORS)) $('color').append(new Option(c, c));
+$('name').addEventListener('change', () => {
+  const name = $('name').value.trim();
+  if (name && selected.length === 1) edit({ do: 'set', id: selected[0], name });
+});
+$('color').addEventListener('change', () => {
+  if (selected.length === 1) edit({ do: 'set', id: selected[0], color: $('color').value });
+});
+$('new').addEventListener('click', () => {
+  const n = view ? view.boxes.length : 0;
+  edit({ do: 'create', name: `Box ${n + 1}`, x: 40 + (n % 6) * 150, y: 40 + (Math.floor(n / 6) % 8) * 70, color: 'blue' });
+});
+$('copy').addEventListener('click', () => edit({ do: 'copy', ids: selected }));
+$('delete').addEventListener('click', () => edit({ do: 'delete', ids: selected }));
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Delete' && selected.length > 0 && document.activeElement?.tagName !== 'INPUT') edit({ do: 'delete', ids: selected });
+});
+
+load();
+setInterval(load, 1000);
+</script>
+</body>
+</html>

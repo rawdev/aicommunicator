@@ -1,0 +1,39 @@
+{
+  "id": "example.outside-tool",
+  "version": "0.1.0",
+  "dataVersion": 1,
+  "protocol": "0.1",
+  "title": "Outside tool example",
+  "license": "Apache-2.0",
+  "logic": "logic.js",
+  "ui": "ui/index.html",
+  "icon": "ui/icon.svg",
+  "manual": "docs/manual.md",
+  "about": "A reference example of a screen that works with an outside editor. The boxes you place in the example editor and the boxes the AI changes in AIC stay the same on both sides. It is not published; it shows how to build such a plugin.",
+  "examples": [
+    {
+      "ask": "I want the AI to lay out boxes in my editor while I keep editing there",
+      "does": "The AI adds, moves and renames boxes in AIC, and the screen sends each change to the editor. What you change in the editor comes back into AIC."
+    },
+    {
+      "ask": "I want to point at a box in my editor and ask the AI about it",
+      "does": "Select the box in the editor and say \"this one\". The AI reads your selection."
+    }
+  ],
+  "requires": {
+    "os": "any",
+    "external": [
+      {
+        "name": "Example editor",
+        "kind": "relay",
+        "account": "none",
+        "install": true,
+        "note": "Run the example editor and register its relay as outside-tool-example. See examples/outside-tool/README.md.",
+        "relay": {
+          "connection": "outside-tool-example",
+          "actions": ["read_scene", "read_selection", "set_boxes", "create_boxes", "delete_boxes", "reveal", "link_scene"]
+        }
+      }
+    ]
+  }
+}
