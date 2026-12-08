@@ -177,7 +177,7 @@ The fields of `requires` are as follows.
 | Field | Shape | Meaning |
 | --- | --- | --- |
 | `connection` | Up to 64 characters of English letters, digits, `.`, `_` and `-`, starting with a letter or digit. Not a name Windows keeps for a device (`con`, `nul`, `com1` and so on) | The connection name written into `connections.json` |
-| `url` | An `https` address, up to 500 characters. No user information (`user@`), no `#`, no spaces or backslashes. The part after `?` is accepted. `http://127.0.0.1` and `http://localhost` are accepted for tests | The address of the MCP server. The manifest is public, so do not put a secret in it |
+| `url` | An `https` address, up to 500 characters. No user information (`user@`), no `#`, no spaces or backslashes. The part after `?` is accepted. `http://127.0.0.1` and `http://localhost` are accepted for a tool that runs on this computer | The address of the MCP server. The manifest is public, so do not put a secret in it |
 | `title` | Text, up to 100 characters (optional) | The name of the connection and of the external connection screen the core adds |
 | `messages` | A relative path to a `.json` file inside the folder (optional) | The vendor's message table (`aic-link-messages/1`). When the connection is made, the core copies it next to `connections.json` as `messages/<connection>.json` |
 
