@@ -1,0 +1,173 @@
+// 플러그인의 AI 쪽 MCP 서버(requires.external[].ai, rawdev 2026-12-08, AK evt_4aeadcbe)를 AI 에게 알리는 시험. list_plugins, describe_document,
+// start_work 가 ai_servers(서버 이름, 도구, 그 대화창의 aic plugin mcp 명령)를 싣고, 그 칸이 없는 플러그인, 원격 AI, 알림으로 막은 플러그인에는 싣지
+// 않는다. aic 로 켠 코어처럼 등록 명령을 바꿔 넣으면 그 명령이 가고, 임시 데이터 폴더에 설치한 플러그인의 ai 칸이 코어까지 그대로 간다.
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { AI_ID, Generations, Links, PluginRunner, Switches } from '../../packages/core/src/index.ts';
+import { buildMcpServer, GUIDE } from '../../packages/core/src/mcp/mcp.ts';
+import { startCore } from '../../packages/core/src/start.ts';
+import type { LoadedPlugin } from '../../packages/core/src/runner/runner.ts';
+import { checkManifest, type ExternalTool } from '../../packages/manifest/src/index.ts';
+import { installFolder, newPlugin } from '../../packages/cli/src/plugins.ts';
+import { layout } from '../../packages/cli/src/paths.ts';
+import { runner, story, world, type World } from '../conformance/helpers.ts';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const tree = runner.load(path.join(root, 'packages/plugin-tree'));
+const temps: string[] = [];
+const tmp = () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-ai-server-'));
+  temps.push(d);
+  return d;
+};
+after(() => {
+  for (const d of temps) fs.rmSync(d, { recursive: true, force: true });
+});
+
+const ENTRY: ExternalTool = {
+  name: 'Acme Tools',
+  kind: 'mcp',
+  account: 'none',
+  install: true,
+  note: 'Gives the AI the Acme tools.',
+  ai: { server: 'acme-tools', command: 'npx', args: ['-y', '@acme/mcp@1.4.2'], tools: ['acme_read', 'acme_write'] },
+};
+/** 스토리 플러그인에 AI 쪽 MCP 서버를 밝힌 것. 나무 플러그인은 그 칸이 없다. */
+const storyAi: LoadedPlugin = { ...story, manifest: { ...story.manifest, requires: { os: 'any', external: [ENTRY] } } };
+const TOOLS = ['acme_read', 'acme_write'];
+const setupAll = (pkg: string) => ({
+  'claude-code': `aic plugin mcp ${pkg} --client claude-code`,
+  'claude-desktop': `aic plugin mcp ${pkg} --client claude-desktop`,
+  codex: `aic plugin mcp ${pkg} --client codex`,
+  'gemini-cli': `aic plugin mcp ${pkg} --client gemini-cli`,
+});
+
+type Json = Record<string, any>;
+
+async function mcp(w: World, opts: Parameters<typeof buildMcpServer>[6] = {}) {
+  const links = new Links(w.engine);
+  const server = buildMcpServer(w.engine, w.reads, new Generations(w.engine, w.reads), new Switches(w.engine), links, w.ai.participant, opts);
+  const client = new Client({ name: 'ai-server-test', version: '1' });
+  const [c, s] = InMemoryTransport.createLinkedPair();
+  await server.connect(s);
+  await client.connect(c);
+  const call = async (name: string, args: Record<string, unknown>): Promise<Json> => {
+    const r = (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: { text: string }[] };
+    assert.ok(!r.isError, r.content[0]?.text);
+    return JSON.parse(r.content[0].text) as Json;
+  };
+  return {
+    client,
+    call,
+    close: async () => {
+      await client.close();
+      await server.close();
+      await links.close();
+    },
+  };
+}
+
+const plugin = (listed: Json, pkg: string) => (listed.plugins as Json[]).find((p) => p.package === pkg)!;
+const guide = (described: Json, pkg: string) => (described.guides as Json[]).find((g) => g.package === pkg)!;
+
+test('MCP 안내문은 AI 쪽 MCP 서버를 스스로 확인하고, 없으면 사람에게 한 번 명령을 알리고, 명령을 돌리지 말라고 한다', () => {
+  const line = GUIDE.split('\n').find((x) => x.includes('ai_servers'));
+  assert.ok(line, 'ai_servers 줄이 있다');
+  assert.match(line, /check whether you have the tools listed there\. If you do not, tell the person once which server is missing and the command in setup for this chat app, and that they restart the chat app after running it\. Never run that command yourself\. Until then, work only with the tools you have and say what you cannot do\.$/);
+  assert.doesNotMatch(line, /[—·]/);
+  // 시작할 때의 차례 안에 있다
+  const start = GUIDE.indexOf('When you start');
+  assert.ok(start >= 0 && GUIDE.indexOf(line) > start && GUIDE.indexOf(line) < GUIDE.indexOf('- Then call list_documents.'));
+});
+
+test('list_plugins, describe_document, start_work: ai_servers 와 대화창마다의 aic plugin mcp 명령을 싣는다. 그 칸이 없는 플러그인, 연 작업이 쓰지 않는 플러그인, 막은 플러그인, 원격 AI 의 명령은 싣지 않는다', async () => {
+  assert.equal(checkManifest(storyAi.manifest), null);
+  const w = await world(undefined, [storyAi, tree]);
+  const treeDoc = (await w.engine.createDocument({ participant: AI_ID }, { title: '나무 작업', plugin: tree.manifest.id })).documentId;
+  let onScreen: string[] = [];
+  const local = await mcp(w, { ip: '127.0.0.1', session: { screens: () => 1, screenWorks: () => onScreen } });
+  try {
+    const tools = (await local.client.listTools()).tools;
+    for (const name of ['list_plugins', 'describe_document', 'start_work']) assert.match(tools.find((t) => t.name === name)?.description ?? '', /ai_servers/, name);
+
+    // start_work 전에는 대화창을 모르므로 네 대화창의 명령을 모두 싣는다. list_plugins 에는 note 가 없다(requires 에 이미 있다)
+    const listed = await local.call('list_plugins', {});
+    assert.deepEqual(plugin(listed, 'aic.story').ai_servers, [{ server: 'acme-tools', tools: TOOLS, setup: setupAll('aic.story') }]);
+    assert.equal('ai_servers' in plugin(listed, tree.manifest.id), false, '그 칸이 없는 플러그인의 답은 전과 같다');
+    // describe_document 의 화면 사용법에는 note 도 싣는다
+    const described = await local.call('describe_document', { document: w.documentId });
+    assert.deepEqual(guide(described, 'aic.story').ai_servers, [{ server: 'acme-tools', tools: TOOLS, note: 'Gives the AI the Acme tools.', setup: setupAll('aic.story') }]);
+    const treeDescribed = await local.call('describe_document', { document: treeDoc });
+    assert.ok((treeDescribed.guides as Json[]).every((g) => !('ai_servers' in g)));
+
+    // start_work 는 사람이 화면에 연 작업이 쓰는 플러그인의 것만 싣는다
+    assert.equal('ai_servers' in (await local.call('start_work', { client: 'codex' })), false, '연 작업이 없다');
+    onScreen = [treeDoc];
+    assert.equal('ai_servers' in (await local.call('start_work', { client: 'codex' })), false, '연 작업이 그 칸이 없는 플러그인만 쓴다');
+    onScreen = [treeDoc, w.documentId];
+    const started = await local.call('start_work', { client: 'codex' });
+    assert.deepEqual(started.ai_servers, [{ plugin: 'aic.story', server: 'acme-tools', tools: TOOLS, note: 'Gives the AI the Acme tools.', setup: { codex: 'aic plugin mcp aic.story --client codex' } }]);
+    // start_work 뒤에는 그 대화창의 명령만 싣는다
+    assert.deepEqual(plugin(await local.call('list_plugins', {}), 'aic.story').ai_servers[0].setup, { codex: 'aic plugin mcp aic.story --client codex' });
+    assert.deepEqual(guide(await local.call('describe_document', { document: w.documentId }), 'aic.story').ai_servers[0].setup, { codex: 'aic plugin mcp aic.story --client codex' });
+    // 목록에 없는 대화창은 --client 없이 네 대화창의 명령을 모두 보이는 명령이다
+    assert.deepEqual((await local.call('start_work', { client: 'other' })).ai_servers[0].setup, { other: 'aic plugin mcp aic.story' });
+
+    // 등록 사이트의 알림으로 막은 플러그인의 서버는 들이라고 권하지 않는다
+    w.engine.advisory = (p) => (p.manifest.id === 'aic.story' ? { blocked: true, line: 'Blocked by a registry site advisory' } : null);
+    assert.equal('ai_servers' in plugin(await local.call('list_plugins', {}), 'aic.story'), false);
+    assert.equal('ai_servers' in (await local.call('start_work', { client: 'codex' })), false);
+    w.engine.advisory = () => null;
+  } finally {
+    await local.close();
+  }
+
+  // 원격 AI(ip 가 없는 연결)에게는 이 컴퓨터의 aic 명령을 싣지 않는다. 서버 이름과 도구만 간다
+  const remote = await mcp(w);
+  try {
+    assert.deepEqual(plugin(await remote.call('list_plugins', {}), 'aic.story').ai_servers, [{ server: 'acme-tools', tools: TOOLS }]);
+    assert.deepEqual(guide(await remote.call('describe_document', { document: w.documentId }), 'aic.story').ai_servers, [{ server: 'acme-tools', tools: TOOLS, note: 'Gives the AI the Acme tools.' }]);
+  } finally {
+    await remote.close();
+    await w.storage.close();
+  }
+});
+
+test('aic 로 켠 코어처럼 등록 명령을 바꿔 넣으면 그 명령이 간다. 임시 데이터 폴더에 설치한 플러그인의 ai 칸이 코어까지 그대로 간다', { timeout: 120_000 }, async () => {
+  const data = tmp();
+  const dir = path.join(tmp(), 'plugin-acme');
+  newPlugin(layout(path.join(root, 'packages/cli/src')).templateDir, 'test.acme', dir);
+  const file = path.join(dir, 'manifest.json');
+  const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+  manifest.requires = { os: 'any', external: [ENTRY] };
+  fs.writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
+  installFolder({ data, bundled: [] }, dir, await PluginRunner.create(), false, () => {});
+
+  const core = await startCore({
+    port: 0,
+    data,
+    language: 'en',
+    pluginDirs: [path.join(data, 'plugins')],
+    log: () => {},
+    error: () => {},
+    pluginMcpCommand: (pkg, client) => `"/usr/bin/node" "/opt/aic/bin/aic.js" plugin mcp ${pkg} --client ${client} --data /srv/aic`,
+  });
+  const client = new Client({ name: 'ai-server-http-test', version: '1' });
+  try {
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${core.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${core.keys.ai}` } } }));
+    const r = (await client.callTool({ name: 'list_plugins', arguments: {} })) as { content: { text: string }[] };
+    const listed = JSON.parse(r.content[0].text) as Json;
+    assert.deepEqual(plugin(listed, 'test.acme').requires.external, [ENTRY]);
+    assert.deepEqual(plugin(listed, 'test.acme').ai_servers[0].setup['gemini-cli'], '"/usr/bin/node" "/opt/aic/bin/aic.js" plugin mcp test.acme --client gemini-cli --data /srv/aic');
+  } finally {
+    await client.close();
+    await core.close();
+  }
+});

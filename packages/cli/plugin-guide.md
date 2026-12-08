@@ -169,6 +169,7 @@ The fields of `requires` are as follows.
 | `external[].note` | Text, up to 200 characters (optional) | What it is used for and what to prepare |
 | `external[].connect` | `{ connection, url, title?, messages? }` (optional, only for `kind: "mcp"`) | An HTTP connection the person can make from your screen with `connectExternal` (section 4.4). See below |
 | `external[].relay` | `{ connection, actions }` (required for `kind: "relay"`, and only for it) | The relay your screen calls with `relayCall` (sections 4.4 and 4.9). See below |
+| `external[].ai` | `{ server, command?, args?, url?, tools }` (optional, only for `kind: "mcp"`) | An MCP server that the AI calls in its own chat app, next to `aic`. AIC shows the person how to register it in each chat app. See below |
 
 `connect` lets your screen start the connection to an MCP server without the person editing `connections.json`. The core uses only the address written here; the screen never passes an address.
 
@@ -198,6 +199,32 @@ The fields of `requires` are as follows.
 - Two relay entries cannot have the same `name` or the same `connection`. The screen passes `name` to `relayCall`, and the core finds the connection from it. The screen never passes a connection name or a command.
 - The core calls only actions that are in this list and also in the relay's own list. For a general MCP server, it calls only tools that are in this list and that the person picked. Another plugin can call the same relay only with its own entry and the person's own approval for that plugin.
 - An older AIC that does not know relays rejects `kind: "relay"`, so it does not load the plugin.
+
+`ai` declares an MCP server that the AI calls in its own chat app, next to the `aic` server. Each chat app (Claude Code, Claude Desktop, Codex, Gemini CLI) keeps its own list of MCP servers, so a server registered in one chat app is missing in another. AIC builds the registration command for each chat app from this entry. When the AI does not have the tools, it tells the person the command, and the person runs it. Neither the AI nor AIC registers the server by itself.
+
+```json
+{ "name": "Acme Tools", "kind": "mcp", "account": "none", "install": true, "note": "Gives the AI the Acme tools. Register it in the chat app you use.", "ai": { "server": "acme-tools", "command": "npx", "args": ["-y", "@acme/mcp@1.4.2"], "tools": ["acme_read", "acme_write"] } }
+```
+
+| Field | Shape | Meaning |
+| --- | --- | --- |
+| `server` | Up to 64 characters of English letters, digits, `_` and `-`, starting with a letter or digit. No `.`, because Claude Code does not accept it in a server name. Not `aic`, and not a name Windows keeps for a device | The name the person registers in the chat app |
+| `command` | One of `npx`, `uvx`, `node`, `python`, `python3`, `docker`. The program name only, without a path | The program the chat app runs, for a server over standard input and output. On Windows, AIC writes `npx` as `cmd /c npx`, because `npx` is a batch file there |
+| `args` | A list of up to 30 texts, each up to 300 characters (optional, only with `command`). No control characters and none of the shell characters listed below | The arguments of the program. Pin the version (`@acme/mcp@1.4.2`), so that what runs changes only with a new version of your plugin |
+| `url` | The same rules as `connect.url`, and none of the shell characters listed below | The address of an HTTP server, instead of `command` |
+| `tools` | A list of 1 to 50 tool names, without repeats. Each name follows the rule of relay `actions` | The tool names the AI sees from this server. The AI uses them only to check whether the server is there |
+
+- Give either `command` (with `args`) or `url`, not both. Leave out the one you do not use; `null` is rejected.
+- `args` and `url` cannot have any of these characters: `"`, `` ` ``, `$`, `%`, `!`, `^`, `&`, `|`, `<`, `>`, `\`. The person pastes the command into a shell, and on Windows the chat app runs `npx` through `cmd`. Both read these characters, so what runs could differ from what the person sees.
+- **No secrets in `args` or `url`.** The manifest is public. If the server needs a key, say in `note` and in your README how the person gives it: in the chat app's own settings for that server, or in an environment variable the person sets. Never in the manifest.
+- Two entries cannot have the same `ai.server`. Upper and lower case count as the same.
+- `connect` and `ai` can be on one entry (one vendor server that your screen uses through the core and the AI uses in its chat app) or on separate entries.
+- `aic plugin mcp <plugin id>` shows the command for each chat app. `aic plugin mcp <plugin id> --client <chat app>` shows the command, asks, and registers the server in that chat app the way `aic setup` registers `aic`: it removes a server with the same name first, then adds it. `--print` only shows it. The person restarts the chat app afterwards.
+- `list_plugins`, `describe_document` and `start_work` give the AI `ai_servers`: the server name, the tools, the `note`, and the `aic plugin mcp` command for its chat app. The AI checks its own tools. If they are missing, it tells the person once which server is missing and the command, and works without the server until then. Write your `aiGuide` so that the AI can still do something useful without the server, or says what it cannot do.
+- In the README "Supported features", name the chat apps you tested the server with.
+- An older AIC does not know `ai`. It rejects the unknown field, so it does not load the plugin.
+
+**Which one to use.** Use `ai` when the AI itself calls the vendor's tools in the conversation, for example to read a ticket or write to the vendor's system. Use `connect` when your screen sends outputs to an HTTP MCP server and the core makes the calls (section 4.4). Use `relay` when your screen reads or sends data through a program on the person's computer or company network, called by the core (section 4.9). A plugin can have any of them, several, or none.
 
 - Text length is measured in characters (code points). If a value is over the limit or has the wrong shape, the core, `aic plugin pack` and the site all reject it for the same reason. They do not cut it silently.
 - Unknown fields inside `requires`, `examples` and `requires.external[]` are rejected. Unknown fields at the top level are not rejected.
@@ -528,7 +555,7 @@ type ReadContentResult = { parts: Part[]; assets?: Array<{ key: string; file: st
 
 The AI cannot see the plugin's code. What the AI knows about a plugin is only what is listed below. The description comes in two levels. Level 1 is a summary of the installed plugins, and level 2 is the detailed manual and samples of each plugin. Neither is always included in the MCP instructions. This keeps the instructions the same length as more plugins are added.
 
-1. **`list_plugins` (level 1 summary).** For each installed plugin it shows `title`, `about`, all of `examples` and `requires`, plus `manual: true` if there is a manual and `samples` (id and title) if there are samples. The AI reads this when it creates a new work, and during work when another screen seems needed, and then suggests suitable plugins and combinations to the person. So write `about` and `examples` in the words a person would use.
+1. **`list_plugins` (level 1 summary).** For each installed plugin it shows `title`, `about`, all of `examples` and `requires`, plus `manual: true` if there is a manual, `samples` (id and title) if there are samples, and `ai_servers` if `requires.external` has `ai` entries (section 2.1). The AI reads this when it creates a new work, and during work when another screen seems needed, and then suggests suitable plugins and combinations to the person. So write `about` and `examples` in the words a person would use.
 2. **`describe_document`.** The AI calls it when it first opens a work. `guides` shows the `aiGuide` once for each plugin that has an instance in the work, and the `operations` and `markGuide` of the editing instance appear together with descriptions of the core operations (`core.memo.add`, `core.memo.update`, `core.memo.remove`, `core.intent.set`). When a plugin is added with `add_instance`, the AI also gets its `aiGuide` in that response. In `aiGuide`, write short and clear text on what to write where on this screen and what to ask the person first. The AI reads the operation names, input fields and examples, and builds the `steps` of `apply_operation`. In the `input` descriptions, write the shape of each field (whether it is an id or text, and what happens if it is left out), and in `example`, put a list of operations that can be sent as is.
 3. **`read_plugin_manual` (level 2).** The manual text that the manifest's `manual` points to, and the samples in `samples` (section 7.8). When the person asks "How do I use this plugin?", the AI reads this, sums it up and answers. The person sees the same text with [Manual] in the plugin window of the host screen.
 4. **`read_concept`.** This is the `text` of `project`. The AI reads ids from this text and uses them in the next operation.
@@ -1560,6 +1587,7 @@ aic plugin publish yourname-checklist
 - [ ] `title`, `license` and `about` are present, and `examples` are written as what a person would actually say. `title`, `about` and `examples` are in English.
 - [ ] The manual, the sample names and descriptions, the AI guidance text, and the screen text are in English (section 3.7, "Write all guidance text in English").
 - [ ] `requires` matches the actual runtime environment.
+- [ ] Each `requires.external[].ai` pins the server's version in `args`, has no key or other secret, and lists the tools the AI really gets. The README says how to give a key if the server needs one, and "Supported features" names the chat apps you tested it with.
 - [ ] `ui` is `"ui/index.html"`.
 - [ ] `icon` is `"ui/icon.svg"`, the icon shows what this screen is even when small, and it is visible on both light and dark screens.
 - [ ] There is a `LICENSE` file.
@@ -1685,6 +1713,7 @@ Look for instructions that try to make the AI do things outside the plugin's job
 - Every plugin in `dependencies` is installed together with this one. Review each of them too, at a version that matches the range (`aic plugin inspect <id>@<version>`).
 - `requires.external` lists outside tools. Check that each `note` fits the job. Be careful with a plugin that asks the person to install a program or sign up for a service.
 - `requires.external[].connect.url` is where the outputs of the work go once the person connects. Check that it is the vendor's real address and that its `title` does not pretend to be another service.
+- `requires.external[].ai` is a program that the person's chat app runs with the person's rights, or an HTTP server the chat app connects to, once the person registers it with `aic plugin mcp`. `aic plugin inspect` prints what runs. Check that the package in `args` (or the address in `url`) is the vendor's real one with a pinned version, and that `tools` and `note` match the job.
 - Check whether `id` or `title` imitates another plugin, for example a name close to an official plugin or a well-known one. Only official plugins use `aic.` (section 8.2), and the first part of `id` is the account that published it.
 
 **7. Robustness.** Look for very large outputs, very long `project` text, or loops that run into the limits in section 3.2. The core stops them with `RESOURCE_LIMIT`. This is a nuisance, not a risk to data, so report it as minor.

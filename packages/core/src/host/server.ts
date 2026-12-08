@@ -194,6 +194,8 @@ export function startCoreServer(opts: {
   aiConnection?: AiConnection;
   /** 그 대화창의 aic setup 명령(032 25.1절). aic 로 켠 코어만 준다. port 는 실제로 연 포트다. */
   setupCommand?: (client: string, port: number) => string;
+  /** 플러그인의 AI 쪽 MCP 서버를 그 대화창에 등록하는 명령(rawdev 2026-12-08). MCP 의 list_plugins, describe_document, start_work 가 싣는다. */
+  pluginMcpCommand?: (plugin: string, client: string) => string;
   /**
    * 작업 시작(032 35절). AI 의 start_work 가 쓴다. openScreen 은 사람의 화면을 브라우저로 열고 열었는지를 돌려준다. codexWatch 는 그 Codex
    * 대화를 깨우는 aic watch --thread 를 뒤에서 켠다. 켠 쪽(aic start, main.ts)이 준다. 빼면 그 일을 하지 않고 AI 에게 그렇다고 알린다.
@@ -481,6 +483,7 @@ export function startCoreServer(opts: {
     opts.usage?.sawAi(clientName);
     const server = buildMcpServer(engine, reads, generations, switches, links, participant, {
       watchCommand: opts.watchCommand,
+      ...(opts.pluginMcpCommand ? { pluginMcpCommand: opts.pluginMcpCommand } : {}),
       activity,
       tips,
       workFiles,

@@ -29,7 +29,7 @@ import type { Switches } from '../switch/switch.ts';
 import type { PluginManager } from '../registry/manager.ts';
 import { updateLines, type UpdateResult } from '../registry/updates.ts';
 import { WorkStarts, type StartView } from '../workstart/workstart.ts';
-import { CODEX_THREAD, coreLogFor, WORK_CLIENTS, wakeFor, type CodexWatchStart } from '../host/start-guide.ts';
+import { CODEX_THREAD, coreLogFor, WORK_CLIENTS, wakeFor, type CodexWatchStart, type WorkClient } from '../host/start-guide.ts';
 
 // 0단계(021 5절)와 비교 실험(023 6.5절)에서 얻은 규칙을 함께 적었다.
 export const GUIDE = `You design a work together with the person. The person is looking at the "concept screen" in a browser, and you read and edit the same screen with these tools. You move what is decided in the conversation onto the concept screen. The person, you and AIC all see the outputs, but the place where decisions are kept is the concept screen. Anything that is not on the concept screen is not decided yet. Talk with the person in the person's language. Text you write into the work (memos, record content, outputs) follows the language the person uses, unless they ask for another.
@@ -40,6 +40,7 @@ When you start
 - When the answer of start_work has updates, tell the person once, in one or two sentences, which new version is available and the command in its lines. Do not install it or run the command yourself. Then continue as usual.
 - When the answer of start_work has core_log, keep its read_command. If AIC later stops answering (tool calls fail, the person says the screen shows Failed to fetch, or aic watch ends saying it cannot reach the core), run that command and tell the person what the last lines show.
 - When the answer of start_work has data_folder_warning, tell the person once, as it is. Do not move or delete the folders yourself.
+- Some plugins need their own MCP server in your chat app, next to aic. When start_work, list_plugins or describe_document lists ai_servers, check whether you have the tools listed there. If you do not, tell the person once which server is missing and the command in setup for this chat app, and that they restart the chat app after running it. Never run that command yourself. Until then, work only with the tools you have and say what you cannot do.
 - Then call list_documents.
 - If there are no works at all, the person is using AIC for the first time. Do not create a work right away. Introduce AIC first, in two or three sentences with this meaning: "AIC is a tool where a person and an AI design a work together while looking at the same screen. The AI moves what is decided in the conversation onto the concept screen in the browser, and the person can also edit that screen directly. Each screen is a plugin, so you pick the screen that fits what you want to do." Then ask what they want to do, and ask whether they want to try a sample. If they want a sample, ask the person for one topic, pick a fitting plugin for that topic as described below, make a small work, and try it together.
 - When you create a new work (when there are no works, and when the person asks to create a new work), read list_plugins once. Listen to what the person wants to do, say in one or two sentences which plugin fits and which combination works well with it, then let the person choose, and create the work with create_document. Do not guess and recommend a plugin that is not in list_plugins or that you have not read.
@@ -306,6 +307,17 @@ function localOnlyError(): AicError {
   return new AicError('PERMISSION_DENIED', LOCAL_ONLY_TEXT, LOCAL_ONLY);
 }
 
+/**
+ * 플러그인의 AI 쪽 MCP 서버(requires.external[].ai, rawdev 2026-12-08, AK evt_4aeadcbe)를 그 대화창에 등록하는 명령의 기본 모양. aic 로 켠 코어는
+ * 데이터 폴더와 aic 의 위치를 맞춘 것(app.ts 의 pluginMcpCommand)을 준다. other 는 --client 없이 네 대화창의 명령을 모두 보인다.
+ */
+export function defaultPluginMcpCommand(plugin: string, client: string): string {
+  return `aic plugin mcp ${plugin}${client === 'other' ? '' : ` --client ${client}`}`;
+}
+
+/** 등록 명령이 있는 대화창(aic setup 의 넷). start_work 를 부르기 전의 list_plugins 와 describe_document 는 넷의 명령을 모두 싣는다. */
+const AI_SERVER_CLIENTS = WORK_CLIENTS.filter((c) => c !== 'other');
+
 /** start_work 의 next. */
 const START_NEXT =
   'After doing what the note in wake says, read the work list with list_documents. If the person said what to make, find a fitting plugin in list_plugins and call create_document, and if a work of the same kind already exists, first ask whether to use it. In each turn where you change the work, put one line of tip for the person in the tip field of the first change request of that turn (apply_operation and the like).';
@@ -382,6 +394,11 @@ export function buildMcpServer(
   participant: ParticipantId,
   opts?: {
     watchCommand?: string;
+    /**
+     * 플러그인의 AI 쪽 MCP 서버를 그 대화창에 등록하는 명령(rawdev 2026-12-08, AK evt_4aeadcbe). list_plugins, describe_document, start_work 가
+     * ai_servers 의 setup 에 싣는다. 빼면 defaultPluginMcpCommand 다.
+     */
+    pluginMcpCommand?: (plugin: string, client: string) => string;
     activity?: Activity;
     /** AI 의 팁(rawdev 2026-11-26). 코어에 하나이고 서버가 준다. 빼면(시험) 이 MCP 서버의 것을 만든다. */
     tips?: Tips;
@@ -465,6 +482,31 @@ export function buildMcpServer(
   let aiKind: Promise<boolean> | null = null;
   /** 이 MCP 연결의 Codex 대화 번호. start_work 가 받는다. Codex 는 대화마다 MCP 연결을 따로 연다. */
   let codexThread: string | null = null;
+  /** 이 MCP 연결의 대화창. start_work 가 받는다. 받은 뒤의 ai_servers 는 그 대화창의 명령만 싣는다. */
+  let workClient: WorkClient | null = null;
+  /**
+   * 그 플러그인의 AI 쪽 MCP 서버(rawdev 2026-12-08, AK evt_4aeadcbe). AI 는 tools 로 자기에게 그 서버가 있는지 보고, 없으면 사람에게 setup 의
+   * 명령을 알린다. AI 는 명령을 돌리지 않는다. setup 은 이 컴퓨터의 aic 명령이라 원격 AI 에게는 싣지 않는다. 알림으로 막은 플러그인(036 18절)은
+   * 싣지 않는다. 사이트가 위험하다고 본 플러그인의 서버를 들이라고 권하지 않으려는 것이다. 없으면 null 이다. 키는 manifest 에 없다.
+   */
+  const aiServers = (pkg: string, note: boolean) => {
+    const external = engine.loadedPlugin(pkg)?.manifest.requires?.external ?? [];
+    if (!external.some((t) => t.ai) || engine.blockedLine(pkg)) return null;
+    const clients = workClient ? [workClient] : AI_SERVER_CLIENTS;
+    const command = opts?.pluginMcpCommand ?? defaultPluginMcpCommand;
+    return external.flatMap((t) =>
+      t.ai
+        ? [
+            {
+              server: t.ai.server,
+              tools: t.ai.tools,
+              ...(note && t.note !== undefined ? { note: t.note } : {}),
+              ...(local ? { setup: Object.fromEntries(clients.map((c) => [c, command(pkg, c)])) } : {}),
+            },
+          ]
+        : [],
+    );
+  };
   /** 이 연결의 참여자가 AI 인가. 처음 물을 때 한 번 읽는다. 읽지 못하면 AI 가 아닌 것으로 본다. */
   const aiCaller = () => (aiKind ??= engine.storage.participant(participant).then((p) => p?.kind === 'ai').catch(() => false));
   /**
@@ -637,7 +679,7 @@ export function buildMcpServer(
     'start_work',
     {
       description:
-        'Call this once, before anything else, when the person asks to work with AIC (032 section 35). If the screen of the person is not open, it opens it in a browser (screen: opened). If it is already open, it leaves it as is (already_open). Never open the screen address yourself: it needs the access key of the person, which you do not have. If the person closed the screen or sees a page saying there is no access key, call start_work again, or tell the person to run aic open in a terminal. wake is how to wake your chat app. For Claude Code, it gives a command to start in the background (command). For Codex, call again with the value of the shell environment variable CODEX_THREAD_ID in codex_thread, and the core starts watching in the background. That watcher follows the work you call tools on, so when you move to another work you do not restart or stop it. If the person has works open on the screen, open_on_screen lists them (id and title, most recently opened first) and its note says which one to read first. AIC does not wake other chat apps by itself yet; wake.note tells how one can be made to work. If a newer aicommunicator or plugin version is available, the answer has updates (lines has the install command); tell the person once in one or two sentences, do not install it or run the command yourself, and continue as usual. If the core writes its output to a log file, the answer has core_log (path and read_command); if AIC stops answering later, run read_command and tell the person what the last lines show. If the data folder is split by a Microsoft Store app, the answer has data_folder_warning; tell the person once, as it is. Do not call this in a conversation where the person has not mentioned AIC.',
+        'Call this once, before anything else, when the person asks to work with AIC (032 section 35). If the screen of the person is not open, it opens it in a browser (screen: opened). If it is already open, it leaves it as is (already_open). Never open the screen address yourself: it needs the access key of the person, which you do not have. If the person closed the screen or sees a page saying there is no access key, call start_work again, or tell the person to run aic open in a terminal. wake is how to wake your chat app. For Claude Code, it gives a command to start in the background (command). For Codex, call again with the value of the shell environment variable CODEX_THREAD_ID in codex_thread, and the core starts watching in the background. That watcher follows the work you call tools on, so when you move to another work you do not restart or stop it. If the person has works open on the screen, open_on_screen lists them (id and title, most recently opened first) and its note says which one to read first. AIC does not wake other chat apps by itself yet; wake.note tells how one can be made to work. If a newer aicommunicator or plugin version is available, the answer has updates (lines has the install command); tell the person once in one or two sentences, do not install it or run the command yourself, and continue as usual. If the core writes its output to a log file, the answer has core_log (path and read_command); if AIC stops answering later, run read_command and tell the person what the last lines show. If the data folder is split by a Microsoft Store app, the answer has data_folder_warning; tell the person once, as it is. If a work open on the screen uses a plugin that needs its own MCP server in your chat app, the answer has ai_servers (plugin, server, the tools it gives you, note, and setup: the command the person runs for this chat app); if you do not have those tools, tell the person once and do not run the command yourself. Do not call this in a conversation where the person has not mentioned AIC.',
       inputSchema: {
         client: z.enum(WORK_CLIENTS).describe('The chat app you are running in. If it is not in the list, other'),
         codex_thread: z.string().optional().describe('Only for Codex. The value of the shell environment variable CODEX_THREAD_ID (the conversation UUID)'),
@@ -663,6 +705,7 @@ export function buildMcpServer(
         else if (session?.openScreen?.()) screen = 'opened';
         // 이 연결이 어느 Codex 대화의 것인지 적어 둔다. 그 대화의 aic watch 가 AI 가 일하는 작업을 따라간다(rawdev 2026-11-29)
         if (client === 'codex' && codex_thread && CODEX_THREAD.test(codex_thread)) codexThread = codex_thread.toLowerCase();
+        workClient = client;
         const wake = wakeFor({ client, watchCommand: opts?.watchCommand ?? null, ...(codex_thread ? { codexThread: codex_thread } : {}), ...(session?.codexWatch ? { codexWatch: session.codexWatch } : {}) });
         const screenNote =
           screen === 'opened'
@@ -679,11 +722,24 @@ export function buildMcpServer(
           const works = screenIds.filter((id) => titles.has(id)).map((id) => ({ id, title: titles.get(id)! }));
           if (works.length > 0) openOnScreen = { works, note: openOnScreenNote(works, client === 'codex') };
         }
+        // 사람이 화면에 연 작업이 쓰는 플러그인의 AI 쪽 MCP 서버(rawdev 2026-12-08). 설치한 플러그인 모두가 아니라 연 작업의 것만 싣는다. 쓰지 않는
+        // 플러그인의 서버까지 알리면 사람이 할 일이 아닌 것을 듣게 된다. 다른 작업과 새 작업의 것은 describe_document 와 list_plugins 가 싣는다
+        const aiServersOnScreen: Array<{ plugin: string; server: string; tools: string[] }> = [];
+        for (const w of openOnScreen?.works ?? []) {
+          const packages = await engine.storage
+            .transaction(w.id, async (tx) => (await engine.instanceInfos(tx)).filter((i) => i.active).map((i) => i.package), { readOnly: true })
+            .catch(() => [] as string[]);
+          for (const pkg of new Set(packages)) {
+            if (aiServersOnScreen.some((a) => a.plugin === pkg)) continue;
+            for (const a of aiServers(pkg, true) ?? []) aiServersOnScreen.push({ plugin: pkg, ...a });
+          }
+        }
         return {
           ok: true,
           screen,
           screen_note: screenNote,
           ...(openOnScreen ? { open_on_screen: openOnScreen } : {}),
+          ...(aiServersOnScreen.length > 0 ? { ai_servers: aiServersOnScreen } : {}),
           wake,
           ...(updates ? { updates } : {}),
           // 코어가 멈췄을 때 AI 가 까닭을 읽을 곳(rawdev 2026-12-04). 앞에서 켠 코어와 aic 없이 켠 코어는 기록 파일이 없어 싣지 않는다
@@ -718,10 +774,21 @@ export function buildMcpServer(
     'list_plugins',
     {
       description:
-        'Returns every plugin loaded in the core on this computer (package id, name, version, introduction, all examples, runtime environment). A plugin with a detailed manual has manual: true, and one with samples has samples (id, title); read them with read_plugin_manual. A plugin whose screen needs a work folder has workFolder: "required". You can call it even when there are no works. If you give document, each entry in plugins has instances with the ids of the instances already in that work. Read it when you create a new work, when another screen seems needed during the work, and when the person asks which plugins they can use.',
+        'Returns every plugin loaded in the core on this computer (package id, name, version, introduction, all examples, runtime environment). A plugin with a detailed manual has manual: true, and one with samples has samples (id, title); read them with read_plugin_manual. A plugin whose screen needs a work folder has workFolder: "required". A plugin that needs its own MCP server in your chat app has ai_servers (server, the tools it gives you, and setup: the command the person runs, for each chat app or, after start_work, for yours); if you do not have those tools, tell the person once and do not run the command yourself. You can call it even when there are no works. If you give document, each entry in plugins has instances with the ids of the instances already in that work. Read it when you create a new work, when another screen seems needed during the work, and when the person asks which plugins they can use.',
       inputSchema: { document: z.string().optional().describe('Work id. If given, the ids of the instances already in that work are included'), doing: doingParam, done: doneParam },
     },
-    async ({ document, doing, done }) => answered(async () => (document ? reads.listPlugins(await ctx(document, { tool: 'list_plugins', doing, done })) : reads.listPlugins())),
+    async ({ document, doing, done }) =>
+      answered(async () => {
+        const listed = document ? await reads.listPlugins(await ctx(document, { tool: 'list_plugins', doing, done })) : await reads.listPlugins();
+        // AI 쪽 MCP 서버가 있는 플러그인에만 ai_servers 를 붙인다(rawdev 2026-12-08). 없는 플러그인의 답은 전과 같다
+        return {
+          ...listed,
+          plugins: listed.plugins.map((p) => {
+            const servers = aiServers(p.package, false);
+            return servers ? { ...p, ai_servers: servers } : p;
+          }),
+        };
+      }),
   );
 
   registerTool(
@@ -757,7 +824,7 @@ export function buildMcpServer(
     'describe_document',
     {
       description:
-        'Returns the storage the work is in (storage: name, kind, and for SQLite the last part of the folder path), the list of active screens (instances: kind, name, connection name, group, a notice if it does not open, and screen_folder, the folder of that screen in the work folder where you write files you make for it), the screen groups (groups) and screensText, which lists the active screens by group and ends with the number of archived screens (archivedCount) and of screens moved to the archive work (moved: the archive work id and the count), the current editing instance, open switch proposals, the input structure and examples for each operation of the editing instance, and how to write marks in text. With archived: true it also lists the archived screens (archived) and the moved screens (movedScreens, with where they are now). guides is the screen usage (aiGuide) of each plugin that has an active screen in this work, with the one for the editing instance first. Call it once when you first open a work. connections is the list of connection names on this computer, and links is, for each external connection instance, a summary of the saved description and its support level. Read all installed plugins with list_plugins. An operation with usesArtifact uses the output passed in the artifact field of apply_operation. cursor is who edits the concept now (holder, and the name of the person or the label of the AI conversation), and presence lists who is attached to this work now: people with the screen open and AI conversations that sent a request, with holding and self (you). For moving data between screens, each screen in instances has exports (the shape export_data gives), imports (the shapes import_data takes) and picture: true when export_data can export its picture; data in guides has the full declarations of each plugin (for imports, the fields, files, place modes and options each shape takes, and examples).',
+        'Returns the storage the work is in (storage: name, kind, and for SQLite the last part of the folder path), the list of active screens (instances: kind, name, connection name, group, a notice if it does not open, and screen_folder, the folder of that screen in the work folder where you write files you make for it), the screen groups (groups) and screensText, which lists the active screens by group and ends with the number of archived screens (archivedCount) and of screens moved to the archive work (moved: the archive work id and the count), the current editing instance, open switch proposals, the input structure and examples for each operation of the editing instance, and how to write marks in text. With archived: true it also lists the archived screens (archived) and the moved screens (movedScreens, with where they are now). guides is the screen usage (aiGuide) of each plugin that has an active screen in this work, with the one for the editing instance first. A guide of a plugin that needs its own MCP server in your chat app has ai_servers (server, the tools it gives you, note, and setup: the command the person runs); if you do not have those tools, tell the person once and do not run the command yourself. Call it once when you first open a work. connections is the list of connection names on this computer, and links is, for each external connection instance, a summary of the saved description and its support level. Read all installed plugins with list_plugins. An operation with usesArtifact uses the output passed in the artifact field of apply_operation. cursor is who edits the concept now (holder, and the name of the person or the label of the AI conversation), and presence lists who is attached to this work now: people with the screen open and AI conversations that sent a request, with holding and self (you). For moving data between screens, each screen in instances has exports (the shape export_data gives), imports (the shapes import_data takes) and picture: true when export_data can export its picture; data in guides has the full declarations of each plugin (for imports, the fields, files, place modes and options each shape takes, and examples).',
       inputSchema: {
         document: documentParam,
         archived: z.boolean().optional().describe('true to also list the archived (removed) screens and the screens moved to the archive work. Leave it out for active screens only'),
@@ -769,7 +836,13 @@ export function buildMcpServer(
       answered(async () => {
         const c = await ctx(document, { tool: 'describe_document', doing, done });
         // 저장소 이름과 SQLite 폴더의 마지막 이름(032 2.4절 8번)
-        const described = { ...(await reads.describeDocument(c, archived ? { archived: true } : {})), storage: storageOf(starts.places.route(c.documentId).slot) };
+        const read = await reads.describeDocument(c, archived ? { archived: true } : {});
+        // 화면 사용법에 그 플러그인의 AI 쪽 MCP 서버를 붙인다(rawdev 2026-12-08). 없는 플러그인의 것은 그대로다
+        const guides = read.guides?.map((g) => {
+          const servers = aiServers(g.package, true);
+          return servers ? { ...g, ai_servers: servers } : g;
+        });
+        const described = { ...read, ...(guides ? { guides } : {}), storage: storageOf(starts.places.route(c.documentId).slot) };
         // 이 컴퓨터의 작업 폴더(work-folder.md 9절). AI 가 만든 파일을 그 안에 두고 add_file 로 넣을 수 있게 알린다. 정하지 않았으면 처음
         // 파일을 쓸 때 만들 기본 폴더를 알린다. 저장소 종류와 상관없이 모든 작업에 있다(2절 17번)
         // 보관 작업은 원래 작업의 폴더를 쓴다(work-folder.md 12절)

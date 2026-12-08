@@ -596,6 +596,8 @@ globalThis.AIC_LANG_EN = {
   '(설치)': '(install)',
   '(유료 회원)': '(paid account)',
   '(회원 가입)': '(sign-up)',
+  '(AI 의 MCP 서버 {v1})': '(MCP server {v1} for the AI)',
+  ', 대화창에 등록하는 명령: {v1}': ', command to register it in your chat app: {v1}',
   '찾는 중입니다': 'Searching',
   '등록 사이트에서 찾지 못했습니다: {message}': 'Could not search the registry site: {message}',
   '할 일을 정하는 중입니다': 'Working out what to do',

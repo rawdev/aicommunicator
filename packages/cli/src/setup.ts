@@ -56,7 +56,7 @@ export function setup(input: SetupInput, e: SetupEnv): SetupResult {
   }
 }
 
-function runOrThrow(e: SetupEnv, file: string, args: string[], what: string): void {
+export function runOrThrow(e: SetupEnv, file: string, args: string[], what: string): void {
   const r = e.run(file, args, e.cwd);
   if (r.status !== 0) throw new Error(`${what} failed (exit code ${r.status}).\n${(r.stderr || r.stdout).trim()}`);
 }
@@ -104,8 +104,11 @@ export function desktopEntry(input: SetupInput): { command: string; args: string
   return { command: input.bridge.command, args: input.bridge.args };
 }
 
-/** 설정 파일에 aic 항목만 더하거나 바꾼다. 다른 서버와 다른 칸은 그대로 둔다. 파일이 JSON 이 아니면 고치지 않는다. */
-export function mergeDesktopConfig(text: string | null, entry: { command: string; args: string[] }): string {
+/**
+ * 설정 파일에 aic 항목만 더하거나 바꾼다. 다른 서버와 다른 칸은 그대로 둔다. 파일이 JSON 이 아니면 고치지 않는다. name 은 플러그인의 AI 쪽 MCP
+ * 서버(plugin-mcp.ts)를 넣을 때 준다.
+ */
+export function mergeDesktopConfig(text: string | null, entry: { command: string; args: string[] }, name: string = SERVER_NAME): string {
   let config: Record<string, unknown> = {};
   // 메모장 같은 편집기가 붙이는 BOM 은 JSON 이 아니므로 떼고 읽는다.
   if (text !== null) text = text.replace(/^﻿/, '');
@@ -116,7 +119,7 @@ export function mergeDesktopConfig(text: string | null, entry: { command: string
   }
   const servers = config.mcpServers;
   if (servers !== undefined && (typeof servers !== 'object' || servers === null || Array.isArray(servers))) throw new Error('mcpServers in the settings file is not an object');
-  config.mcpServers = { ...(servers as Record<string, unknown> | undefined), [SERVER_NAME]: entry };
+  config.mcpServers = { ...(servers as Record<string, unknown> | undefined), [name]: entry };
   return `${JSON.stringify(config, null, 2)}\n`;
 }
 
@@ -172,12 +175,12 @@ function gemini(input: SetupInput, e: SetupEnv): SetupResult {
   return { outcome: 'registered' };
 }
 
-function tomlString(s: string): string {
+export function tomlString(s: string): string {
   // 작은따옴표 글은 역슬래시를 그대로 둔다. 작은따옴표가 들어 있으면 큰따옴표 글로 쓴다.
   return s.includes("'") ? JSON.stringify(s) : `'${s}'`;
 }
 
-function quoteForDisplay(s: string): string {
+export function quoteForDisplay(s: string): string {
   return /^[\w./:@=-]+$/.test(s) ? s : `"${s.replace(/"/g, '\\"')}"`;
 }
 

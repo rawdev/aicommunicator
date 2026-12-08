@@ -7,6 +7,10 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 import {
+  AI_SERVER_ARG_CHARS,
+  AI_SERVER_ARGS_MAX,
+  AI_SERVER_COMMANDS,
+  AI_SERVER_TOOLS_MAX,
   BUNDLE_MAX_BYTES,
   BUNDLE_MAX_FILES,
   BundleError,
@@ -622,6 +626,74 @@ test('requires.external[].relay: kind relay 와 relay 칸이 짝이고, connecti
   assert.match(checkManifest(withConnect({ ...RELAY_TOOL, relay: RELAY }, [{ ...RELAY_TOOL, name: 'Other', relay: RELAY }])) ?? '', /two relay entries for the connection company-db/);
   // 모르는 kind 의 글에 relay 가 든다
   assert.match(checkManifest(withConnect({ ...RELAY_TOOL, kind: 'cli', relay: RELAY })) ?? '', /kind must be one of program, web, mcp, relay/);
+});
+
+// ---- AI 가 자기 대화창에서 부르는 MCP 서버(rawdev 2026-12-08, AK evt_4aeadcbe) ----
+
+const AI_TOOL = { name: 'Acme Tools', kind: 'mcp', account: 'none', install: true, note: 'Gives the AI the Acme tools.' };
+const AI = { server: 'acme-tools', command: 'npx', args: ['-y', '@acme/mcp@1.4.2'], tools: ['acme_read', 'acme_write'] };
+
+test('requires.external[].ai: command 모양과 url 모양은 받고, 이름, 프로그램, args, url, tools, kind, 겹치는 서버마다 까닭이 나온다', () => {
+  assert.equal(checkManifest(withConnect({ ...AI_TOOL, ai: AI })), null);
+  assert.equal(checkManifest(withConnect({ ...AI_TOOL, ai: { server: 'A_1', command: 'uvx', tools: ['x'] } })), null, 'args 는 없어도 된다');
+  for (const command of AI_SERVER_COMMANDS) assert.equal(checkManifest(withConnect({ ...AI_TOOL, ai: { ...AI, command } })), null, command);
+  assert.equal(checkManifest(withConnect({ ...AI_TOOL, ai: { server: 'acme-http', url: 'https://mcp.acme.test/mcp?team=a', tools: ['acme_read'] } })), null, 'HTTP 서버');
+  assert.equal(checkManifest(withConnect({ ...AI_TOOL, ai: { server: 'acme-local', url: 'http://127.0.0.1:4555/mcp', tools: ['acme_read'] } })), null, '시험용 loopback http');
+  // 한 서버를 화면(connect)과 AI(ai) 둘 다 쓸 수 있고, 따로 둔 항목도 된다
+  assert.equal(checkManifest(withConnect({ ...AI_TOOL, connect: CONNECT, ai: AI })), null);
+  assert.equal(checkManifest(withConnect({ ...AI_TOOL, ai: AI }, [{ ...MCP_TOOL, connect: CONNECT }, { ...RELAY_TOOL, relay: RELAY }])), null);
+  assert.equal(checkManifest(withConnect({ ...AI_TOOL, ai: { ...AI, args: Array.from({ length: AI_SERVER_ARGS_MAX }, () => 'a'.repeat(AI_SERVER_ARG_CHARS)) } })), null, '한도까지는 받는다');
+  assert.equal(checkManifest(withConnect({ ...AI_TOOL, ai: { ...AI, tools: Array.from({ length: AI_SERVER_TOOLS_MAX }, (_, i) => `t${i}`) } })), null);
+  const cases: Array<[string, Record<string, unknown>, RegExp]> = [
+    ['mcp 아닌 kind', { ...AI_TOOL, kind: 'program', ai: AI }, /ai is only for kind "mcp"/],
+    ['relay 항목', { ...RELAY_TOOL, relay: RELAY, ai: AI }, /ai is only for kind "mcp"/],
+    ['ai 가 객체가 아님', { ...AI_TOOL, ai: 'acme-tools' }, /ai must be an object/],
+    ['모르는 칸', { ...AI_TOOL, ai: { ...AI, env: { KEY: 'x' } } }, /ai has unknown fields: env/],
+    ['server 없음', { ...AI_TOOL, ai: { command: 'npx', tools: ['x'] } }, /ai\.server must be up to 64 characters/],
+    ['server 에 점', { ...AI_TOOL, ai: { ...AI, server: 'acme.tools' } }, /ai\.server must be/],
+    ['server 가 - 로 시작', { ...AI_TOOL, ai: { ...AI, server: '-acme' } }, /ai\.server must be/],
+    ['server 에 빈칸', { ...AI_TOOL, ai: { ...AI, server: 'acme tools' } }, /ai\.server must be/],
+    ['server 65자', { ...AI_TOOL, ai: { ...AI, server: 'a'.repeat(65) } }, /ai\.server must be/],
+    ['server 가 aic', { ...AI_TOOL, ai: { ...AI, server: 'aic' } }, /ai\.server must not be aic/],
+    ['server 가 대문자 AIC', { ...AI_TOOL, ai: { ...AI, server: 'AIC' } }, /ai\.server must not be aic/],
+    ['Windows 장치 이름', { ...AI_TOOL, ai: { ...AI, server: 'nul' } }, /a name Windows keeps for a device/],
+    ['command 와 url 둘 다', { ...AI_TOOL, ai: { ...AI, url: 'https://mcp.acme.test/mcp' } }, /has both command and url/],
+    ['command 도 url 도 없음', { ...AI_TOOL, ai: { server: 'acme-tools', tools: ['x'] } }, /needs command \(with args\) .* or url/],
+    ['url 이 null', { ...AI_TOOL, ai: { ...AI, url: null } }, /ai\.url must be the address as text/],
+    ['command 가 null', { ...AI_TOOL, ai: { server: 'acme-tools', command: null, url: 'https://mcp.acme.test/mcp', tools: ['x'] } }, /ai\.command must be the program name as text/],
+    ['목록에 없는 command', { ...AI_TOOL, ai: { ...AI, command: 'bash' } }, /ai\.command must be one of npx, uvx, node, python, python3, docker/],
+    ['경로가 든 command', { ...AI_TOOL, ai: { ...AI, command: '/usr/bin/npx' } }, /ai\.command must be one of/],
+    ['Windows 경로 command', { ...AI_TOOL, ai: { ...AI, command: 'C:\\tools\\npx.cmd' } }, /ai\.command must be one of/],
+    ['빈칸이 든 command', { ...AI_TOOL, ai: { ...AI, command: 'npx -y' } }, /ai\.command must be one of/],
+    ['args 가 목록이 아님', { ...AI_TOOL, ai: { ...AI, args: '-y @acme/mcp' } }, /ai\.args must be a list of text/],
+    ['args 31개', { ...AI_TOOL, ai: { ...AI, args: Array.from({ length: AI_SERVER_ARGS_MAX + 1 }, () => 'a') } }, /ai\.args can have up to 30 entries \(31 given\)/],
+    ['args 301자', { ...AI_TOOL, ai: { ...AI, args: ['a'.repeat(AI_SERVER_ARG_CHARS + 1)] } }, /ai\.args\[0\] is over 300 characters/],
+    ['args 에 빈 글', { ...AI_TOOL, ai: { ...AI, args: ['-y', ''] } }, /ai\.args\[1\] must be non-empty text/],
+    ['args 에 숫자', { ...AI_TOOL, ai: { ...AI, args: [1] } }, /ai\.args\[0\] must be non-empty text/],
+    ['args 에 줄바꿈', { ...AI_TOOL, ai: { ...AI, args: ['-y\n@acme/mcp'] } }, /ai\.args\[0\] must not have control characters/],
+    ['args 에 탭', { ...AI_TOOL, ai: { ...AI, args: ['\t'] } }, /must not have control characters/],
+    ['args 에 &', { ...AI_TOOL, ai: { ...AI, args: ['-y', '@acme/mcp&calc'] } }, /ai\.args\[1\] must not have any of/],
+    ['args 에 $', { ...AI_TOOL, ai: { ...AI, args: ['$HOME'] } }, /must not have any of/],
+    ['args 에 %', { ...AI_TOOL, ai: { ...AI, args: ['%APPDATA%'] } }, /must not have any of/],
+    ['args 에 큰따옴표', { ...AI_TOOL, ai: { ...AI, args: ['a"b'] } }, /must not have any of/],
+    ['args 에 역빗금', { ...AI_TOOL, ai: { ...AI, args: ['C:\\x'] } }, /must not have any of/],
+    ['args 에 |', { ...AI_TOOL, ai: { ...AI, args: ['a|b'] } }, /must not have any of/],
+    ['url 에 args', { ...AI_TOOL, ai: { server: 'acme-http', url: 'https://mcp.acme.test/mcp', args: ['-y'], tools: ['x'] } }, /ai\.args goes with command/],
+    ['http 주소', { ...AI_TOOL, ai: { server: 'acme-http', url: 'http://mcp.acme.test/mcp', tools: ['x'] } }, /ai\.url must be https/],
+    ['사용자 정보가 든 주소', { ...AI_TOOL, ai: { server: 'acme-http', url: 'https://user:key@mcp.acme.test/mcp', tools: ['x'] } }, /ai\.url must not have user information/],
+    ['주소에 &', { ...AI_TOOL, ai: { server: 'acme-http', url: 'https://mcp.acme.test/mcp?a=1&b=2', tools: ['x'] } }, /ai\.url must not have any of/],
+    ['주소에 %', { ...AI_TOOL, ai: { server: 'acme-http', url: 'https://mcp.acme.test/a%20b', tools: ['x'] } }, /ai\.url must not have any of/],
+    ['tools 없음', { ...AI_TOOL, ai: { server: 'acme-tools', command: 'npx' } }, /ai\.tools must be a non-empty list/],
+    ['tools 가 빈 목록', { ...AI_TOOL, ai: { ...AI, tools: [] } }, /ai\.tools must be a non-empty list/],
+    ['tools 51개', { ...AI_TOOL, ai: { ...AI, tools: Array.from({ length: AI_SERVER_TOOLS_MAX + 1 }, (_, i) => `t${i}`) } }, /ai\.tools can have up to 50 entries \(51 given\)/],
+    ['tool 에 빈칸', { ...AI_TOOL, ai: { ...AI, tools: ['acme read'] } }, /ai\.tools has "acme read", but a tool name is/],
+    ['tool 이 글이 아님', { ...AI_TOOL, ai: { ...AI, tools: [1] } }, /ai\.tools has 1/],
+    ['같은 tool 두 번', { ...AI_TOOL, ai: { ...AI, tools: ['a', 'b', 'a'] } }, /ai\.tools repeats the same tool: a/],
+  ];
+  for (const [what, tool, reason] of cases) assert.match(checkManifest(withConnect(tool)) ?? '받아들임', reason, what);
+  // 대화창에 같은 이름으로 둘을 등록할 수 없다. 대소문자만 다른 것도 겹친 것으로 본다
+  assert.match(checkManifest(withConnect({ ...AI_TOOL, ai: AI }, [{ ...AI_TOOL, name: 'Other', ai: { ...AI, server: 'Acme-Tools' } }])) ?? '', /two entries with the AI server Acme-Tools/);
+  assert.equal(checkManifest(withConnect({ ...AI_TOOL, ai: AI }, [{ ...AI_TOOL, name: 'Other', ai: { ...AI, server: 'acme-other' } }])), null);
 });
 
 test('묶음의 외부 연결 메시지 표: connect.messages 가 가리키는 파일만 들어가고, 없거나 표 검사를 지나지 못하면 거절한다', () => {

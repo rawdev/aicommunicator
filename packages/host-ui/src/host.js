@@ -6802,13 +6802,20 @@ function manualView() {
 
 const ORIGIN_TEXT = () => ({ bundled: t('함께 든 것'), installed: t('설치함') });
 const firstSentence = (s) => (s ? s.split(/(?<=[.!?。])\s/)[0] : '');
-const requiresText = (r) => {
+// pkg 를 주면(이 컴퓨터에 있는 플러그인의 소개) AI 쪽 MCP 서버(requires.external[].ai, rawdev 2026-12-08)를 대화창에 등록하는 명령을 글로 덧붙인다.
+// 사람이 터미널에서 돌린다. 화면은 명령을 돌리지 않는다
+const requiresText = (r, pkg) => {
   const os = !r || r.os === 'any' ? t('운영체제 가리지 않음') : t('운영체제 {v1}', { v1: r.os.join(', ') });
   const tools = r?.external ?? [];
   const ext = tools.length
-    ? t(', 바깥 도구 {v1}', { v1: tools.map((x) => `${x.name}${x.install ? t('(설치)') : ''}${x.account === 'paid' ? t('(유료 회원)') : x.account === 'free' ? t('(회원 가입)') : ''}`).join(', ') })
+    ? t(', 바깥 도구 {v1}', {
+        v1: tools
+          .map((x) => `${x.name}${x.install ? t('(설치)') : ''}${x.account === 'paid' ? t('(유료 회원)') : x.account === 'free' ? t('(회원 가입)') : ''}${x.ai ? t('(AI 의 MCP 서버 {v1})', { v1: x.ai.server }) : ''}`)
+          .join(', '),
+      })
     : '';
-  return os + ext;
+  const ai = pkg && tools.some((x) => x.ai) ? t(', 대화창에 등록하는 명령: {v1}', { v1: `aic plugin mcp ${pkg}` }) : '';
+  return os + ext + ai;
 };
 
 // ---- 플러그인 소개(만든 곳과 소개 글) ----
@@ -6896,7 +6903,7 @@ function introView(p, a, intro, back, locked) {
         ),
       );
     }
-    parts.push(h('p', { class: 'pl-meta' }, t('필요한 것: {v1}', { v1: requiresText(p.requires) }), p.osNote ? t(', 이 컴퓨터의 운영체제에서는 돌지 않음') : ''));
+    parts.push(h('p', { class: 'pl-meta' }, t('필요한 것: {v1}', { v1: requiresText(p.requires, p.package) }), p.osNote ? t(', 이 컴퓨터의 운영체제에서는 돌지 않음') : ''));
   }
   parts.push(h('div', { class: 'actions' }, button(t('돌아가기'), back, 'btn', { disabled: locked })));
   return parts;

@@ -23,6 +23,7 @@ Agree on this list with the person before you change the code, and keep it up to
 - Playback, one HTML file: no
 - Files of the work: no
 - Outside data (relay, external connection): no
+- An MCP server for the AI in its chat app (requires.external[].ai): no. If yes, name the chat apps you tested it with
 - Undo keys inside the screen: no
 
 ## Order of work

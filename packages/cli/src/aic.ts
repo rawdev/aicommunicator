@@ -13,7 +13,8 @@ import { DEFAULT_PORT, defaultDataDir, layout, version, type Layout } from './pa
 import { installCoreLog, noteExitReason } from './core-log.ts';
 import { coreUrl, ensureRunning, logFile, reachable, readKeys, readRun, refuseIfKeyRejected, staleRun, status, stop, stopLines } from './run.ts';
 import { checkDataFolder, dataFolderNote, dataFolderWarning, storageFolderNotes } from './appdata.ts';
-import { CLIENTS, type Client } from './setup.ts';
+import { CLIENTS, desktopConfigPath, type Client } from './setup.ts';
+import { aiServerHint, aiServerLines, CLIENT_TITLES, findAiServers, localSetupEnv, registerAiServers } from './plugin-mcp.ts';
 import { fetchSample, writeSample } from './sample.ts';
 import { DEFAULT_STORAGE_NAME, exportViaCore, exportWorkViaCore, importLines, importViaCore } from './transfer.ts';
 import { runWatch } from './watch.ts';
@@ -135,6 +136,11 @@ Usage
                                install). It checks the package like install does, does not download dependencies, and
                                needs no login. Without a folder, it is ./aic-inspect-<id>-<version>. Does nothing if an
                                existing folder is not empty. What to check is in section 10 of aic plugin guide
+  aic plugin mcp <id> [--client <chat app>] [--print]
+                               Show how to register the MCP server that a plugin gives the AI (requires.external[].ai) in
+                               each chat app, since each chat app keeps its own list. With --client (claude-code,
+                               claude-desktop, codex, gemini-cli) it shows the command, asks, and registers it in that chat
+                               app the way aic setup registers aic. --print only shows it. Restart the chat app afterwards
   aic plugin update [id]       Update installed plugins to new versions
   aic plugin remove <id>       Remove an installed plugin (work data stays)
   aic plugin list              Installed plugins and the latest versions on the site
@@ -158,7 +164,8 @@ check-link options: --yes (also runs send and update), --connections <file>, --s
 plugin options: --registry <URL> (AIC_REGISTRY also changes it), --yes (do it without asking), --restart (restart a running
              core without asking), --force (allow a lower version), --exact (sync: remove installed plugins that are
              not in the state), --no-upload (state: do not upload), --out <file> (pack), <folder> (inspect),
-             --title <name> (new: the name shown on the screen, the last part of the id if left out). Only while usage
+             --title <name> (new: the name shown on the screen, the last part of the id if left out), --client <chat app>,
+             --print and --config <file> (mcp: --config is the Claude Desktop settings file). Only while usage
              stats are on (off by default, turned on on the screen), downloads send an X-AIC-Client header with the aic
              version, OS, AI app name and why it downloads; AIC_NO_STATS=1 turns usage stats off
 `;
@@ -759,6 +766,9 @@ const PLUGIN_OPTIONS = {
   'no-upload': { type: 'boolean' },
   out: { type: 'string' },
   title: { type: 'string' },
+  client: { type: 'string' },
+  print: { type: 'boolean' },
+  config: { type: 'string' },
 } as const;
 
 /** 사람에게 묻는다. --yes 면 묻지 않는다. 터미널이 아니면 물을 수 없으므로 하지 않는다. */
@@ -899,6 +909,31 @@ async function cmdPlugin(l: Layout, args: string[]) {
       unpackForInspect(dir, got.bundle);
       // 등록 사이트의 알림(036 18절). install 처럼 짧게 기다리고, 받지 못해도 명령은 실패하지 않는다. 알림 파일에는 쓰지 않는다
       for (const line of inspectLines(dir, got, await inspectAdvisories(c.url, got.bundle))) log(line);
+      return;
+    }
+    case 'mcp': {
+      // 플러그인의 AI 쪽 MCP 서버를 대화창에 등록한다(rawdev 2026-12-08, AK evt_4aeadcbe). --client 를 준 사람의 실행에서만 등록하고, 대화창이
+      // 켤 명령을 먼저 보이고 묻는다. 남이 올린 프로그램을 대화창이 켜게 되기 때문이다. --client 가 없거나 --print 면 보이기만 한다
+      if (positionals.length !== 1) fail('Give one plugin id (for example aic plugin mcp rawdev.reading-list)', 2);
+      const id = positionals[0];
+      const target = values.client as Client | undefined;
+      if (target !== undefined && !CLIENTS.includes(target)) fail(`--client must be one of ${CLIENTS.join(', ')}`, 2);
+      const found = findAiServers(l.pluginsDir, data, id);
+      if (!found) fail(`Plugin ${id} is not on this computer (data folder ${data}). Install it first with aic plugin install ${id}.`);
+      if (found.servers.length === 0) fail(`${id} ${found.version} does not declare an MCP server for the AI (requires.external[].ai), so there is nothing to register.`);
+      const e = localSetupEnv(log);
+      const desktop = values.config ? path.resolve(values.config) : desktopConfigPath(e.platform, e.env, e.home);
+      for (const line of aiServerLines(id, found.version, found.servers, target ?? null, e.platform, desktop)) log(line);
+      if (!target || values.print) {
+        log(aiServerHint(id, found.servers.length, target ?? null));
+        return;
+      }
+      const names = found.servers.map((s) => s.ai.server).join(', ');
+      if (!(await confirm(`Register ${names} in ${CLIENT_TITLES[target]}? A server already registered there with the same name is replaced.`))) {
+        log('Nothing was registered.');
+        return;
+      }
+      registerAiServers(found.servers, target, e, values.config ? { config: path.resolve(values.config) } : {});
       return;
     }
     case 'update': {

@@ -167,6 +167,7 @@ export async function startHere(o: AppOptions & StartExtra): Promise<StartedCore
         // 포트 0 으로 켜면 실제 포트를 아직 모르므로 명령에 포트를 붙이지 않는다. 0 이 아니면 켠 포트가 실제 포트다.
         watchCommand: watchCommand(o.layout, port, o.data),
         setupCommand: (client, actual) => setupCommand(o.layout, client as Client, actual, o.data),
+        pluginMcpCommand: (plugin, client) => pluginMcpCommand(o.layout, plugin, client, o.data),
         aiConnection,
         usagePrompt,
         // AIC_NO_BROWSER 가 있으면 화면을 열지 않는다(시험, 화면이 없는 컴퓨터). 폴더 고르는 창도 같고, 창을 띄울 도구가 없는 컴퓨터면 folderPicker 가
@@ -290,6 +291,19 @@ export function setupCommand(l: Layout, client: Client, port: number, data: stri
   const head = l.mode === 'installed' && !isNpxCache(l) ? ['aic'] : [process.execPath, ...l.nodeArgs];
   const args = [...head, 'setup', client];
   if (port !== DEFAULT_PORT && port !== 0) args.push('--port', String(port));
+  if (path.resolve(data) !== path.resolve(defaultDataDir())) args.push('--data', data);
+  return args.map(shellWord).join(' ');
+}
+
+/**
+ * 플러그인의 AI 쪽 MCP 서버를 그 대화창에 등록하는 aic plugin mcp 명령(rawdev 2026-12-08, AK evt_4aeadcbe). AI 가 사람에게 알리는 명령이고 AI 는
+ * 돌리지 않는다. setupCommand 처럼 기본값과 다른 데이터 폴더만 붙이고, npm 으로 설치한 aic 가 아니면 node 와 파일 경로를 그대로 적는다. client 가
+ * other(목록에 없는 대화창)면 --client 를 붙이지 않는다. 그러면 네 대화창의 명령을 모두 보인다. 키는 들지 않는다.
+ */
+export function pluginMcpCommand(l: Layout, plugin: string, client: string, data: string): string {
+  const head = l.mode === 'installed' && !isNpxCache(l) ? ['aic'] : [process.execPath, ...l.nodeArgs];
+  const args = [...head, 'plugin', 'mcp', plugin];
+  if (client !== 'other') args.push('--client', client);
   if (path.resolve(data) !== path.resolve(defaultDataDir())) args.push('--data', data);
   return args.map(shellWord).join(' ');
 }

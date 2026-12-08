@@ -62,6 +62,21 @@ export interface ExternalTool {
   connect?: ExternalConnect;
   /** 플러그인 화면이 코어를 거쳐 부르는 중개기(relay.md 5절 1번). kind 가 relay 인 항목에만 있고, 그 항목에는 꼭 있다. */
   relay?: ExternalRelay;
+  /** AI 가 자기 대화창에서 부르는 MCP 서버(rawdev 2026-12-08, AK evt_4aeadcbe). kind 가 mcp 인 항목에만 있다. 코어는 이 서버를 부르지 않는다. */
+  ai?: ExternalAi;
+}
+
+/**
+ * AI 쪽 MCP 서버 하나(rawdev 2026-12-08, AK evt_4aeadcbe). 대화창마다 MCP 목록이 따로라서, AIC 는 이 선언으로 대화창마다 등록 명령을 만들어
+ * 사람에게 보이고 사람이 돌린다. AI 도 AIC 도 스스로 등록하지 않는다. command 와 args 로 대화창이 켜는 프로그램이거나 url 의 HTTP 서버이고
+ * 둘 다는 아니다. tools 는 AI 가 그 서버가 붙었는지 자기 도구 목록에서 확인할 때만 쓴다. manifest 는 공개되므로 키는 넣지 않는다.
+ */
+export interface ExternalAi {
+  server: string;
+  command?: string;
+  args?: string[];
+  url?: string;
+  tools: string[];
 }
 
 /**
@@ -191,6 +206,70 @@ function relayProblem(where: string, value: unknown): string | null {
   return null;
 }
 
+/**
+ * AI 쪽 MCP 서버의 이름(requires.external[].ai.server). 대화창에 이 이름으로 등록한다. connect.connection 과 같되 `.` 은 받지 않는다. Claude Code 가
+ * 서버 이름에 영어 글자, 숫자, - 와 _ 만 받기 때문이다(2026-12-08 이 PC 의 claude 에서 확인).
+ */
+export const AI_SERVER_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+/** AI 쪽 MCP 서버의 command 로 받는 프로그램. 경로 없는 이름 하나만 받고, 사람이 무엇이 도는지 한눈에 알 수 있게 짧은 목록으로 둔다. */
+export const AI_SERVER_COMMANDS: readonly string[] = ['npx', 'uvx', 'node', 'python', 'python3', 'docker'];
+/** AI 쪽 MCP 서버의 args 의 수와 하나의 글자 수 한도. */
+export const AI_SERVER_ARGS_MAX = 30;
+export const AI_SERVER_ARG_CHARS = 300;
+/** AI 쪽 MCP 서버의 tools 의 수 한도. */
+export const AI_SERVER_TOOLS_MAX = 50;
+/**
+ * args 와 url 에 받지 않는 글자. 사람이 등록 명령을 셸(bash, PowerShell, cmd)에 붙여 넣고, Windows 에서는 대화창이 npx 를 cmd /c 로 부른다.
+ * 큰따옴표 안에서도 셸이 바꿔 읽거나 cmd 가 명령을 나누는 글자라 받지 않는다. 받으면 보이는 명령과 실제로 도는 것이 달라질 수 있다.
+ */
+export const AI_SERVER_SHELL_CHARS = /["`$%!^&|<>\\]/;
+const AI_SERVER_SHELL_TEXT = '" ` $ % ! ^ & | < > \\';
+
+/** requires.external[].ai 의 모양(rawdev 2026-12-08, AK evt_4aeadcbe). */
+function aiProblem(where: string, value: unknown): string | null {
+  const shape = objectProblem(where, value, ['server', 'command', 'args', 'url', 'tools']);
+  if (shape) return shape;
+  const a = value as Record<string, unknown>;
+  if (typeof a.server !== 'string' || !AI_SERVER_NAME.test(a.server)) {
+    return `${where}.server must be up to 64 characters of English letters, digits, _ and -, starting with a letter or digit. It is the name the person registers in the chat app`;
+  }
+  if (a.server.toLowerCase() === 'aic') return `${where}.server must not be aic. That is the name of AIC's own MCP server`;
+  if (WINDOWS_DEVICE.test(a.server)) return `${where}.server ${a.server} is a name Windows keeps for a device, so it cannot be used`;
+  // null 은 빠진 것으로 보지 않는다. 받으면 읽는 곳마다 null 과 빠진 것을 같이 다뤄야 한다
+  if (a.url !== undefined && typeof a.url !== 'string') return `${where}.url must be the address as text. Leave url out when the chat app runs a program (command)`;
+  if (a.command !== undefined && typeof a.command !== 'string') return `${where}.command must be the program name as text. Leave command out when the server has a url`;
+  if (a.command !== undefined && a.url !== undefined) return `${where} has both command and url. Give command (with args) for a program the chat app runs, or url for an HTTP server, not both`;
+  if (a.command === undefined && a.url === undefined) return `${where} needs command (with args) for a program the chat app runs, or url for an HTTP server`;
+  if (a.command !== undefined) {
+    if (typeof a.command !== 'string' || !AI_SERVER_COMMANDS.includes(a.command)) {
+      return `${where}.command must be one of ${AI_SERVER_COMMANDS.join(', ')}. Write the program name only, without a path`;
+    }
+    if (a.args !== undefined) {
+      if (!Array.isArray(a.args)) return `${where}.args must be a list of text`;
+      if (a.args.length > AI_SERVER_ARGS_MAX) return `${where}.args can have up to ${AI_SERVER_ARGS_MAX} entries (${a.args.length} given)`;
+      for (const [i, arg] of a.args.entries()) {
+        if (typeof arg !== 'string' || arg === '') return `${where}.args[${i}] must be non-empty text`;
+        if (chars(arg) > AI_SERVER_ARG_CHARS) return `${where}.args[${i}] is over ${AI_SERVER_ARG_CHARS} characters (${chars(arg)} characters)`;
+        if (/[\x00-\x1f\x7f]/.test(arg)) return `${where}.args[${i}] must not have control characters`;
+        if (AI_SERVER_SHELL_CHARS.test(arg)) return `${where}.args[${i}] must not have any of ${AI_SERVER_SHELL_TEXT}. The person pastes the command into a shell, which reads these characters`;
+      }
+    }
+  } else {
+    if (a.args !== undefined) return `${where}.args goes with command. An HTTP server (url) has no args`;
+    const url = connectUrlProblem(a.url);
+    if (url) return `${where}.url ${url}`;
+    if (AI_SERVER_SHELL_CHARS.test(a.url as string)) return `${where}.url must not have any of ${AI_SERVER_SHELL_TEXT}. The person pastes the command into a shell, which reads these characters`;
+  }
+  if (!Array.isArray(a.tools) || a.tools.length === 0) return `${where}.tools must be a non-empty list of the tool names the AI sees from this server`;
+  if (a.tools.length > AI_SERVER_TOOLS_MAX) return `${where}.tools can have up to ${AI_SERVER_TOOLS_MAX} entries (${a.tools.length} given)`;
+  for (const t of a.tools) {
+    if (typeof t !== 'string' || !RELAY_ACTION_NAME.test(t)) return `${where}.tools has ${JSON.stringify(t)}, but a tool name is up to 128 characters of English letters, digits, _, - and .`;
+  }
+  const twice = (a.tools as string[]).filter((t, i, all) => all.indexOf(t) !== i);
+  if (twice.length > 0) return `${where}.tools repeats the same tool: ${[...new Set(twice)].join(', ')}`;
+  return null;
+}
+
 /** `계정이름.플러그인이름` 모양인가. 각 부분은 영어 소문자, 숫자, `-` 이고 2자에서 40자다(036 4절). */
 export function isPluginId(id: unknown): id is string {
   if (typeof id !== 'string') return false;
@@ -257,9 +336,11 @@ function requiresProblem(value: unknown): string | null {
     // 화면은 relayCall 에 name 을 주고 코어는 relay.connection 의 중개기를 부른다. 같은 이유로 둘 다 겹치지 않게 한다(relay.md 5절 2번)
     const relayNames = new Set<string>();
     const relayConnections = new Set<string>();
+    // AI 쪽 MCP 서버는 대화창에 이 이름으로 등록한다. 같은 이름이 둘이면 뒤의 것이 앞의 것을 덮는다. 대화창에 따라 대소문자를 가리지 않을 수 있어 소문자로 견준다
+    const aiServers = new Set<string>();
     for (const [i, t] of r.external.entries()) {
       const where = `requires.external[${i}]`;
-      const shape = objectProblem(where, t, ['name', 'kind', 'account', 'install', 'note', 'connect', 'relay']);
+      const shape = objectProblem(where, t, ['name', 'kind', 'account', 'install', 'note', 'connect', 'relay', 'ai']);
       if (shape) return shape;
       const tool = t as Record<string, unknown>;
       const name = textProblem(`${where}.name`, tool.name, 100);
@@ -291,6 +372,14 @@ function requiresProblem(value: unknown): string | null {
         if (relayConnections.has(rl.connection)) return `requires.external has two relay entries for the connection ${rl.connection}`;
         relayNames.add(tool.name as string);
         relayConnections.add(rl.connection);
+      }
+      if (tool.ai !== undefined) {
+        if (tool.kind !== 'mcp') return `${where}.ai is only for kind "mcp" (an MCP server the AI calls in its chat app)`;
+        const ai = aiProblem(`${where}.ai`, tool.ai);
+        if (ai) return ai;
+        const server = (tool.ai as ExternalAi).server.toLowerCase();
+        if (aiServers.has(server)) return `requires.external has two entries with the AI server ${(tool.ai as ExternalAi).server}`;
+        aiServers.add(server);
       }
     }
   }

@@ -48,6 +48,11 @@ export interface StartOptions {
   watchCommand?: string;
   /** 그 대화창의 aic setup 명령(032 25.1절). aic 로 켤 때만 준다. port 는 실제로 연 포트다. */
   setupCommand?: (client: string, port: number) => string;
+  /**
+   * 플러그인의 AI 쪽 MCP 서버를 그 대화창에 등록하는 명령(rawdev 2026-12-08, AK evt_4aeadcbe). aic 로 켤 때만 준다. 빼면 MCP 가 aic plugin mcp 의
+   * 기본 모양을 쓴다.
+   */
+  pluginMcpCommand?: (plugin: string, client: string) => string;
   /** 이 프로세스가 켜진 때와 AI 가 처음 연결한 때. 같은 프로세스에서 코어를 다시 켤 때 같은 것을 넘긴다(032 25.1절). */
   aiConnection?: AiConnection;
   /**
@@ -404,6 +409,7 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
       hostUiDir: opts.hostUiDir,
       watchCommand: opts.watchCommand,
       setupCommand: opts.setupCommand,
+      ...(opts.pluginMcpCommand ? { pluginMcpCommand: opts.pluginMcpCommand } : {}),
       aiConnection: opts.aiConnection,
       pluginManager,
       advisories,

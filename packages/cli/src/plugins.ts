@@ -519,6 +519,11 @@ export function inspectLines(dir: string, src: InspectSource, adv: { advisories:
   lines.push(`Runtime (requires): operating system ${req.os === 'any' ? 'any' : req.os.join(', ')}, external tools ${req.external.length === 0 ? 'none' : `${req.external.length}`}`);
   for (const t of req.external) {
     lines.push(`  ${plainReason(t.name)}: kind ${t.kind}, account ${t.account}, ${t.install ? 'the person installs it' : 'no install'}${t.note !== undefined ? `, note "${plainReason(t.note)}"` : ''}`);
+    // AI 가 대화창에서 부르는 MCP 서버(rawdev 2026-12-08). 등록하면 대화창이 무엇을 켜는지 설치 전에 보이게 한다
+    if (t.ai) {
+      const runs = t.ai.command !== undefined ? `the chat app runs ${plainReason([t.ai.command, ...(t.ai.args ?? [])].join(' '))}` : `the chat app connects to ${plainReason(t.ai.url ?? '')}`;
+      lines.push(`    MCP server for the AI ${plainReason(t.ai.server)}: ${runs}, tools ${plainReason(t.ai.tools.join(', '))}. It is registered only when you run aic plugin mcp ${m.id} --client <chat app>`);
+    }
   }
   const deps = Object.entries(m.dependencies ?? {});
   if (deps.length === 0) lines.push('Dependencies: none');
