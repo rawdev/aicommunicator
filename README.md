@@ -117,7 +117,8 @@ aic setup claude-desktop   # or claude-code, codex, gemini-cli
 Restart your AI chat app and tell the AI something like "Let's make a presentation with AIC". The AI opens the
 screen in your browser. The address of the screen carries an access key, so the page at `http://127.0.0.1:4320` alone
 shows no work. If the screen does not open, or it says there is no access key, run `aic open` in a terminal: it
-opens the screen with the key. Your data folder is `%LOCALAPPDATA%\aic` on Windows and `~/.aic` on macOS and Linux.
+opens the screen with the key. Your data folder is `%USERPROFILE%\.aic` on Windows (an older install keeps using
+`%LOCALAPPDATA%\aic` if it is already there) and `~/.aic` on macOS and Linux.
 
 You can also let your AI install it. Give it this line:
 

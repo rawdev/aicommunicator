@@ -30,8 +30,19 @@ const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'aic-cli-'));
 const readKeysOf = (data: string) => JSON.parse(fs.readFileSync(path.join(data, 'keys.json'), 'utf8')) as { human: string; ai: string };
 
 test('기본 데이터 폴더는 운영체제마다 사용자 폴더 아래다', () => {
-  assert.equal(defaultDataDir('win32', { LOCALAPPDATA: 'C:\\Users\\a\\AppData\\Local' }, 'C:\\Users\\a'), 'C:\\Users\\a\\AppData\\Local\\aic');
-  assert.equal(defaultDataDir('win32', {}, 'C:\\Users\\a'), 'C:\\Users\\a\\AppData\\Local\\aic');
+  // Windows(2026-12-08): AIC_HOME, 있는 %USERPROFILE%\.aic, 있는 옛 폴더 %LOCALAPPDATA%\aic, 둘 다 없으면 %USERPROFILE%\.aic 차례다.
+  // Store 판 앱이 AppData 아래를 사본으로 갈라 놓아서 AppData 밖으로 옮겼고, 옛 폴더를 쓰던 사람은 그대로 옛 폴더를 쓴다
+  const local = 'C:\\Users\\a\\AppData\\Local';
+  const dot = 'C:\\Users\\a\\.aic';
+  const legacy = 'C:\\Users\\a\\AppData\\Local\\aic';
+  const only = (...dirs: string[]) => (dir: string) => dirs.includes(dir);
+  assert.equal(defaultDataDir('win32', { AIC_HOME: 'D:\\aic-data', LOCALAPPDATA: local }, 'C:\\Users\\a', only(dot, legacy)), 'D:\\aic-data', 'AIC_HOME 이 먼저다');
+  assert.equal(defaultDataDir('win32', { LOCALAPPDATA: local }, 'C:\\Users\\a', only(dot, legacy)), dot, '둘 다 있으면 .aic 다');
+  assert.equal(defaultDataDir('win32', { LOCALAPPDATA: local }, 'C:\\Users\\a', only(dot)), dot);
+  assert.equal(defaultDataDir('win32', { LOCALAPPDATA: local }, 'C:\\Users\\a', only(legacy)), legacy, '옛 폴더만 있으면 옛 폴더다(말없이 사라진 것처럼 보이지 않게)');
+  assert.equal(defaultDataDir('win32', {}, 'C:\\Users\\a', only(legacy)), legacy, 'LOCALAPPDATA 가 없으면 사용자 폴더의 AppData\\Local 이다');
+  assert.equal(defaultDataDir('win32', { LOCALAPPDATA: local }, 'C:\\Users\\a', only()), dot, '둘 다 없으면 .aic 다');
+  assert.equal(defaultDataDir('darwin', {}, '/Users/a', only('/Users/a/AppData/Local/aic')), '/Users/a/.aic', 'Windows 밖에서는 옛 폴더를 보지 않는다');
   assert.equal(defaultDataDir('darwin', {}, '/Users/a'), '/Users/a/.aic');
   assert.equal(defaultDataDir('linux', {}, '/home/a'), '/home/a/.aic');
   assert.equal(defaultDataDir('linux', { XDG_DATA_HOME: '/home/a/.local/share' }, '/home/a'), '/home/a/.local/share/aic');
@@ -436,6 +447,64 @@ test('뒤에서 켠 코어의 기록(core.log, rawdev 2026-12-04): 줄마다 시
   assert.equal(bare.at(-1), 'Core stopped: stop request (aic stop), exit code 0');
   assert.ok(!text.includes(keys.human) && !text.includes(keys.ai), '키는 기록에 없다');
   assert.ok(!bare.includes('Press Ctrl+C to stop.'), '사람에게 하는 안내는 기록에 적지 않는다');
+});
+
+test('AppData 아래 데이터 폴더의 사본과 AppData 아래로 등록한 저장소(2026-12-08): 켤 때의 로그와 aic status 에 적고, start_work 는 사본만 data_folder_warning 으로 싣는다. 저장소는 그대로 연다', { timeout: 120_000, skip: process.platform !== 'win32' ? 'Windows 경로의 시험' : false }, async () => {
+  // 이 PC 의 실제 %LOCALAPPDATA% 를 건드리지 않게 임시 폴더를 사용자 폴더, LOCALAPPDATA, APPDATA 로 준다. MSIX 로 켠 프로세스가 아니므로
+  // 표시 파일은 실제 폴더에 쓰여 "This program itself" 는 없다
+  const home = tmp();
+  const local = path.join(home, 'AppData', 'Local');
+  const roaming = path.join(home, 'AppData', 'Roaming');
+  const data = path.join(local, 'aic');
+  const copy = path.join(local, 'Packages', 'Claude_test', 'LocalCache', 'Local', 'aic');
+  const works = path.join(roaming, 'works');
+  for (const dir of [data, copy, works]) fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(data, 'storages.json'), JSON.stringify({ storages: [{ name: 'Works', kind: 'sqlite', folder: works, prefix: 's1' }], prefixes: {} }));
+  const env = { ...process.env, USERPROFILE: home, LOCALAPPDATA: local, APPDATA: roaming, AIC_HOME: '', AIC_KEY: '', AIC_URL: '' };
+  const l = layout(here);
+  const aic = (...args: string[]) => spawnSync(process.execPath, [...l.nodeArgs, ...args], { encoding: 'utf8', cwd: os.tmpdir(), env });
+  const copyLine = `The data folder ${data} is under AppData, and a Microsoft Store app keeps a separate copy of it at ${copy}, so `;
+  const storageLine = `The folder ${works} of storage "Works" is under AppData, where chat apps installed from the Microsoft Store can keep a separate copy of it.`;
+  const started = aic('start', '--background', '--port', '0', '--data', data);
+  assert.equal(started.status, 0, started.stderr);
+  const run = readRun(data)!;
+  const keys = readKeysOf(data);
+  try {
+    const log = fs.readFileSync(path.join(data, 'core.log'), 'utf8');
+    assert.ok(log.includes(`Warning: ${copyLine}`), log);
+    assert.ok(log.includes(`Warning: ${storageLine}`), log);
+    assert.ok(!log.includes('This program itself'), '이 프로세스는 사본에 쓰지 않는다');
+
+    const text = aic('status', '--data', data);
+    assert.equal(text.status, 0, text.stderr);
+    assert.ok(text.stdout.includes(`Warning: ${copyLine}`), text.stdout);
+    assert.ok(text.stdout.includes(`Warning: ${storageLine}`), text.stdout);
+    const st = JSON.parse(aic('status', '--json', '--data', data).stdout) as { running: boolean; dataFolderWarning?: string; storageFolderWarnings?: string[] };
+    assert.equal(st.running, true);
+    assert.ok(st.dataFolderWarning?.startsWith(copyLine), st.dataFolderWarning);
+    assert.equal(st.storageFolderWarnings?.length, 1);
+    assert.ok(st.storageFolderWarnings![0].startsWith(storageLine));
+
+    const client = new Client({ name: 'cli-test', version: '0' });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${run.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${keys.ai}` } } }));
+    try {
+      const r = (await client.callTool({ name: 'start_work', arguments: { client: 'other' } })) as { isError?: boolean; content: { text: string }[] };
+      assert.ok(!r.isError, r.content[0]?.text);
+      const warning = JSON.parse(r.content[0].text).data_folder_warning as string;
+      assert.ok(warning.startsWith(copyLine), warning);
+      assert.ok(!warning.includes('storage "Works"'), '등록한 저장소의 글은 start_work 에 싣지 않는다');
+    } finally {
+      await client.close();
+    }
+    // 등록한 저장소는 막지 않고 연다
+    const storages = (await (await fetch(`${run.url}/api/storages`, { headers: { Authorization: `Bearer ${keys.human}` } })).json()) as { storages: { name: string; open: boolean }[] };
+    assert.equal(storages.storages.find((s) => s.name === 'Works')?.open, true, JSON.stringify(storages));
+    assert.deepEqual(fs.readdirSync(data).filter((n) => n.startsWith('.aic-virt-probe-')), [], '표시 파일은 지웠다');
+  } finally {
+    assert.match(aic('stop', '--data', data).stdout, /Stopped the core\./);
+  }
+  // 끝나는 코어가 core.log 의 마지막 줄을 조금 뒤에 쓸 수 있어 몇 번 다시 해 본다
+  fs.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 });
 
 test('aic bridge 는 꺼진 코어를 뒤에서 켜고, 코어가 꺼지거나 다시 켜져도 스스로 다시 붙는다(032 35절)', { timeout: 180_000 }, async () => {

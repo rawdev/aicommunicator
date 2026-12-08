@@ -91,6 +91,18 @@ export function syncServiceOf(folder: string, probe: SyncProbe = systemProbe()):
   return null;
 }
 
+/**
+ * 그 폴더가 %USERPROFILE%\AppData 아래인가(Windows, rawdev 2026-12-08). Microsoft Store 에서 설치한 앱(MSIX, Claude 데스크톱 같은 것)과 그 앱이 띄운
+ * 프로세스는 이 아래에 쓰는 파일을 앱 전용 사본에 써서, 이 아래의 SQLite 저장소는 실제 폴더와 사본 두 벌로 갈라진다(packages/cli/src/appdata.ts).
+ * %LOCALAPPDATA%, %APPDATA%, 그 밖의 AppData 아래(LocalLow 같은 것) 모두다. %LOCALAPPDATA% 나 %APPDATA% 를 다른 곳으로 옮겨 두었으면 그 아래도
+ * 본다. 대소문자와 구분자를 가리지 않는다. Windows 가 아니면 false 다.
+ */
+export function underAppData(folder: string, probe: SyncProbe = systemProbe()): boolean {
+  if (probe.platform !== 'win32') return false;
+  const roots = [path.win32.join(probe.home, 'AppData'), probe.env.LOCALAPPDATA, probe.env.APPDATA].filter((d): d is string => !!d);
+  return roots.some((root) => inside(folder, root, probe.platform));
+}
+
 export interface FolderEntry {
   name: string;
   path: string;

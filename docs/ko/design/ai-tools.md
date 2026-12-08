@@ -138,8 +138,9 @@ GUIDE 는 영어 글이고 아래 단락으로 나뉜다. 각 단락의 요지�
    | 그 밖 | `none` | 밖에서 깨울 방법이 없다. 사람이 대화창에서 말하면 `list_documents` 와 `read_selection` 으로 확인한다 |
 
 5. **사람이 화면에서 연 작업(`open_on_screen`, 2026-12-07).** 이 컴퓨터의 사람이 화면에서 연 작업이 있으면 응답에 `open_on_screen: { works, note }` 를 싣는다. `works` 는 작업의 `id` 와 `title` 이고 마지막으로 연 것이 앞이다. `note` 는 사람이 다른 작업을 말하지 않으면 그 작업(여럿이면 첫 작업)에서 이어 하고 Work order 대로 먼저 읽으라고 적고, Codex 면 그래야 그 대화의 watch 가 그 작업을 따라간다는 까닭을 붙인다. 연 작업이 없으면 칸이 없다. Codex 에서 "aic 시작" 을 했는데 AI 가 아무 작업도 읽지 않아 그 대화의 watch 가 따라갈 작업이 없었고, 사람이 화면에 연 작업에서 보낸 선택이 AI 를 깨우지 못했다(rawdev "aic 시작을 했는데, 내가 하던 작업을 감시하지 않고 있어").
-6. **응답의 `next`.** wake 의 안내를 따른 뒤 `list_documents` 를 읽고, 사람이 만들 것을 말했으면 `list_plugins` 에서 맞는 플러그인을 찾아 `create_document` 를 부르며, 같은 종류의 작업이 있으면 먼저 묻고, 턴마다 첫 변경 요청에 팁 한 줄을 넣으라고 적는다.
-7. **사람이 보낼 글.** 화면은 AI 가 연결하지 않았을 때만 한 줄 `Please start working in AIC. Call start_work of the aic MCP server first.` 를 보인다([host-screen.md](host-screen.md) 7절).
+6. **데이터 폴더의 사본(`data_folder_warning`, 2026-12-08).** Windows 에서 데이터 폴더가 AppData 아래이고 Microsoft Store 에서 설치한 앱이 그 폴더의 사본을 따로 두고 있으면, 응답에 사람에게 전할 영어 글 한 줄 `data_folder_warning` 을 싣는다. 무엇이 문제인지와 고치는 차례(시작 메뉴에서 연 PowerShell 에서 `aic stop`, 두 폴더 백업, AppData 밖으로 옮기거나 `AIC_HOME`, 대화창 앱을 다시 켜기)이고, 경로만 있고 키는 없다. GUIDE 의 "When you start" 는 그 글을 사람에게 한 번 그대로 알리고 폴더를 직접 옮기거나 지우지 말라고 적는다. 사본이 없으면 칸이 없다. 옛 기본 폴더를 쓰는 중이라는 권유와 AppData 아래로 등록한 저장소의 알림은 코어 시작 로그와 `aic status` 에만 있다([install-and-cli.md](install-and-cli.md) 3.1절).
+7. **응답의 `next`.** wake 의 안내를 따른 뒤 `list_documents` 를 읽고, 사람이 만들 것을 말했으면 `list_plugins` 에서 맞는 플러그인을 찾아 `create_document` 를 부르며, 같은 종류의 작업이 있으면 먼저 묻고, 턴마다 첫 변경 요청에 팁 한 줄을 넣으라고 적는다.
+8. **사람이 보낼 글.** 화면은 AI 가 연결하지 않았을 때만 한 줄 `Please start working in AIC. Call start_work of the aic MCP server first.` 를 보인다([host-screen.md](host-screen.md) 7절).
 
 ## 5. 깨우기와 aic watch
 

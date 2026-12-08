@@ -11,7 +11,8 @@ import { checkStartUpdates, lanLines, register, runningCore, screenUrl, startDet
 import { runBridge } from './bridge.ts';
 import { DEFAULT_PORT, defaultDataDir, layout, version, type Layout } from './paths.ts';
 import { installCoreLog, noteExitReason } from './core-log.ts';
-import { coreUrl, ensureRunning, logFile, reachable, readKeys, readRun, staleRun, status, stop, stopLines } from './run.ts';
+import { coreUrl, ensureRunning, logFile, reachable, readKeys, readRun, refuseIfKeyRejected, staleRun, status, stop, stopLines } from './run.ts';
+import { checkDataFolder, dataFolderNote, dataFolderWarning, storageFolderNotes } from './appdata.ts';
 import { CLIENTS, type Client } from './setup.ts';
 import { fetchSample, writeSample } from './sample.ts';
 import { DEFAULT_STORAGE_NAME, exportViaCore, exportWorkViaCore, importLines, importViaCore } from './transfer.ts';
@@ -263,6 +264,12 @@ async function cmdStart(l: Layout, args: string[]) {
     guide(already.info.port);
     return;
   }
+  // run.json 의 주소나 켤 포트에서 코어가 답하는데 이 데이터 폴더의 키를 거절하면 새로 켜지 않는다(2026-12-08). 꺼진 것이 아니라 다른 데이터
+  // 폴더로 켠 코어이거나, Store 판 앱이 갈라 놓은 사본의 키다. 켜면 한 데이터 폴더에 코어가 둘이 되거나 사본의 저장소를 연다
+  await refuseIfKeyRejected(data, port).catch((e: Error) => {
+    if (logPath) noteExitReason('a core that does not accept the key of this data folder answers');
+    throw e;
+  });
   if (values.background) {
     // 뒤에서 켜는 코어는 다른 프로세스라, 확인을 끝내고 켜야 그 코어가 같은 것을 다시 묻지 않는다
     await updates;
@@ -322,8 +329,11 @@ async function cmdStop(args: string[]) {
   const { data } = common(values);
   const result = await stop(data);
   for (const line of stopLines(result)) console.log(line);
+  // 키를 거절한 까닭이 Store 판 앱의 사본이면 그 안내를 붙인다(appdata.ts)
+  const warning = result.outcome === 'refused' ? dataFolderWarning(checkDataFolder(data)) : null;
+  if (warning) console.log(`Warning: ${warning}`);
   // 코어가 아직 켜져 있을 수 있다
-  if (result.outcome === 'unconfirmed') process.exitCode = 1;
+  if (result.outcome === 'unconfirmed' || result.outcome === 'refused') process.exitCode = 1;
 }
 
 function openBrowser(url: string): void {
@@ -348,15 +358,44 @@ async function cmdStatus(args: string[]) {
   const info = st.running ? st.info : null;
   // run.json 이 낡아 그 주소에서 다른 프로세스의 코어가 답하면 run.json 의 번호를 켜진 코어로 보이지 않는다
   const stale = staleRun(st) ? { runPid: st.info!.pid, answeredPid: st.answered!, url: st.info!.url } : null;
+  // run.json 의 주소에서 코어가 답하는데 이 데이터 폴더의 키를 거절한다(2026-12-08). 켜진 코어로 보이지 않고, 새로 켜지도 않는다
+  const refused = st.refused && st.info ? { runPid: st.info.pid, url: st.info.url } : null;
+  // 데이터 폴더가 Store 판 앱의 사본으로 갈라졌거나 옛 기본 폴더(AppData 아래)를 쓰는 중이면 알린다(appdata.ts)
+  const note = dataFolderNote(checkDataFolder(data));
+  // 그 전에 AppData 아래로 등록한 SQLite 저장소도 같은 까닭으로 알린다(rawdev 2026-12-08). --db 는 run.json 에 없어 켤 때의 로그에만 적는다
+  const storageNotes = storageFolderNotes(data);
   if (values.json) {
-    console.log(JSON.stringify({ running: st.running, data, ...(info ? { pid: info.pid, port: info.port, url: info.url, mcp: `${info.url}/mcp`, lan: info.lan === true, version: info.version, startedAt: info.startedAt, plugins: info.plugins } : {}), ...(stale ? { stale } : {}) }, null, 2));
+    console.log(
+      JSON.stringify(
+        {
+          running: st.running,
+          data,
+          ...(info ? { pid: info.pid, port: info.port, url: info.url, mcp: `${info.url}/mcp`, lan: info.lan === true, version: info.version, startedAt: info.startedAt, plugins: info.plugins } : {}),
+          ...(stale ? { stale } : {}),
+          ...(refused ? { refused } : {}),
+          ...(note ? { dataFolderWarning: note } : {}),
+          ...(storageNotes.length > 0 ? { storageFolderWarnings: storageNotes } : {}),
+        },
+        null,
+        2,
+      ),
+    );
     return;
   }
   console.log(`Data folder: ${data}`);
+  if (note) console.log(`Warning: ${note}`);
+  for (const line of storageNotes) console.log(`Warning: ${line}`);
   // 등록 사이트의 알림에 답할 것(036 18절). 화면을 닫았어도 여기서 알게 한다. 마지막으로 받은 알림 파일만 읽고 사이트에는 묻지 않는다
   const asks = advisoryQuestionLines(data);
   if (stale) {
     console.log(`run.json is stale. The core that answered at its address (${stale.url}) is process ${stale.answeredPid}, not process ${stale.runPid} from run.json. aic stop will not stop that core.`);
+    for (const line of asks) console.log(line);
+    return;
+  }
+  if (refused) {
+    console.log(
+      `The core at ${refused.url} (process ${refused.runPid} in run.json) answers, but it does not accept the key of this data folder. It may be a core started with a different data folder, or a Microsoft Store chat app may be using its own copy of this data folder. AIC does not start a new core while it answers, and aic stop will not stop it.`,
+    );
     for (const line of asks) console.log(line);
     return;
   }
@@ -539,7 +578,7 @@ async function cmdExportSample(l: Layout, args: string[]) {
   // AIC_URL 이나 --port 의 주소가 답하면 그 코어에서 받고, 아니면 aic open 처럼 뒤에서 켠다.
   const known = readKeys(data);
   const direct = process.env.AIC_URL?.replace(/\/mcp\/?$/, '') || `http://127.0.0.1:${port}`;
-  const url = known && (await reachable(direct, known.human)) ? direct : (await ensureRunning(l, data, port)).url;
+  const url = known && (await reachable(direct, known.human)) === 'ok' ? direct : (await ensureRunning(l, data, port)).url;
   const keys = known ?? readKeys(data);
   if (!keys) fail(`The key file is missing: ${data}`);
   const r = writeSample(path.resolve(values.out), await fetchSample(url, keys.human, document));
@@ -576,7 +615,7 @@ async function cmdCopyDb(args: string[]) {
     if (running) fail(`The core of data folder ${folder} is running (process ${running.info.pid}). Stop it with aic stop, then copy`);
     const keys = readKeys(folder);
     const direct = `http://127.0.0.1:${port}`;
-    if (keys && (await reachable(direct, keys.human))) fail(`The core at ${direct} answers with the key of data folder ${folder}. Stop that core, then copy`);
+    if (keys && (await reachable(direct, keys.human)) === 'ok') fail(`The core at ${direct} answers with the key of data folder ${folder}. Stop that core, then copy`);
   }
   const source = await openStorage(from);
   try {
@@ -605,7 +644,7 @@ async function cmdCopyDb(args: string[]) {
 async function coreFor(l: Layout, port: number, data: string): Promise<{ url: string; human: string }> {
   const known = readKeys(data);
   const direct = process.env.AIC_URL?.replace(/\/mcp\/?$/, '') || `http://127.0.0.1:${port}`;
-  const url = known && (await reachable(direct, known.human)) ? direct : (await ensureRunning(l, data, port)).url;
+  const url = known && (await reachable(direct, known.human)) === 'ok' ? direct : (await ensureRunning(l, data, port)).url;
   const keys = known ?? readKeys(data);
   if (!keys) fail(`The key file is missing: ${data}`);
   return { url, human: keys.human };

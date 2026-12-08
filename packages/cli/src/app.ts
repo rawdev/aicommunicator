@@ -12,6 +12,7 @@ import { readPluginFolders } from '../../core/src/registry/installed.ts';
 import { checkUpdates, plannedPlugins, type UpdateCheckOptions, type UpdateResult } from '../../core/src/registry/updates.ts';
 import { prepareData, startCore, type RunningCore } from '../../core/src/start.ts';
 import { noteExitReason } from './core-log.ts';
+import { checkDataFolder, dataFolderNote, dataFolderWarning, storageFolderNotes } from './appdata.ts';
 import { DEFAULT_PORT, defaultDataDir, isNpxCache, version, type Layout } from './paths.ts';
 import { readKeys, removeRun, startBackground, status, writeRun, type RunInfo } from './run.ts';
 import { runCommand, setup, which, type Client, type SetupEnv, type SetupResult } from './setup.ts';
@@ -106,6 +107,14 @@ export async function startHere(o: AppOptions & StartExtra): Promise<StartedCore
   // Codex 대화를 깨우는 aic watch --thread(032 35절). AI 의 start_work 가 대화 번호를 넘기면 이 코어의 자식으로 켠다. 대화마다 하나다
   const watchers = new Map<string, ChildProcess>();
   const watchStates = new Map<string, CodexWatchState>();
+  // 데이터 폴더가 Store 판 앱의 사본으로 갈라졌거나 옛 기본 폴더(AppData 아래)를 쓰는 중이면 켤 때 한 줄을 적는다(2026-12-08, appdata.ts).
+  // 뒤에서 켠 코어는 그 줄이 시각과 함께 core.log 에 남는다. AI 의 start_work 에는 사본이 있을 때만 사람에게 전할 글을 싣는다
+  const dataFolder = checkDataFolder(o.data);
+  const dataNote = dataFolderNote(dataFolder);
+  if (dataNote) o.log?.(`Warning: ${dataNote}`);
+  // 그 전에 AppData 아래로 등록한 SQLite 저장소와 --db 로 준 AppData 아래 파일은 막지 않고 열되 같은 까닭을 한 줄씩 적는다(rawdev 2026-12-08)
+  for (const note of storageFolderNotes(o.data, { db: o.db })) o.log?.(`Warning: ${note}`);
+  const dataWarning = dataFolderWarning(dataFolder);
   const watchState = (thread: string, status: CodexWatchState['status'], note: string) => {
     watchStates.set(thread, { thread, status, note });
     aiConnection.codexWatches = [...watchStates.values()];
@@ -168,6 +177,7 @@ export async function startHere(o: AppOptions & StartExtra): Promise<StartedCore
         ...(o.onStopRequest ? { requestStop: o.onStopRequest } : {}),
         ...(sharedServer ? { ensureCodexServer: () => sharedServer.ensure() } : {}),
         ...(o.coreLog ? { coreLog: o.coreLog } : {}),
+        ...(dataWarning ? { dataFolderWarning: dataWarning } : {}),
         db: o.db,
         connections: o.connections,
         secrets: o.secrets,

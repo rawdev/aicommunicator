@@ -2,6 +2,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { checkDataFolder, dataFolderWarning } from './appdata.ts';
 import type { Layout } from './paths.ts';
 
 export interface RunInfo {
@@ -53,13 +54,20 @@ export function removeRun(data: string, pid = process.pid): void {
   if (info && info.pid === pid) fs.rmSync(runFile(data), { force: true });
 }
 
-/** 키를 단 요청에 코어가 답하는가. 다른 프로그램이 같은 포트를 쓰면 false 다. */
-export async function reachable(url: string, key: string): Promise<boolean> {
+/**
+ * 키를 단 요청에 코어가 답하는가. ok 는 그 키로 답했다. refused 는 답했지만 그 키를 거절했다(401, 403). 다른 데이터 폴더로 켠 코어이거나 Store 판
+ * 앱이 갈라 놓은 사본의 키다(2026-12-08, appdata.ts). none 은 답이 없거나 다른 프로그램이 같은 포트를 쓴다. 전에는 거절도 none 과 같게 보아서,
+ * bridge 가 꺼진 줄 알고 새 코어를 켰고 그 코어가 손상된 사본을 열다가 끝났다.
+ */
+export type Reach = 'ok' | 'refused' | 'none';
+
+export async function reachable(url: string, key: string): Promise<Reach> {
   try {
     const res = await fetch(`${url}/api/capabilities`, { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(2000) });
-    return res.ok;
+    if (res.ok) return 'ok';
+    return res.status === 401 || res.status === 403 ? 'refused' : 'none';
   } catch {
-    return false;
+    return 'none';
   }
 }
 
@@ -84,6 +92,11 @@ export interface Status {
    * run.json 의 pid 와 다르면 run.json 은 낡은 것이다. 그때 running 은 false 다(run.json 없이 main.ts 로 켠 코어와 같게 본다).
    */
   answered: number | null;
+  /**
+   * run.json 의 주소에서 코어가 답했지만 이 데이터 폴더의 키를 거절했다(reachable 의 refused). 그때 running 은 false 다. 그 코어는 켜져 있으므로
+   * 꺼진 것으로 보고 새로 켜지 않는다(KeyRefusedError).
+   */
+  refused: boolean;
 }
 
 /** run.json 은 있는데 그 주소에서 다른 프로세스의 코어가 답한다(run.json 이 낡았다). */
@@ -94,11 +107,47 @@ export function staleRun(st: Status): boolean {
 export async function status(data: string): Promise<Status> {
   const info = readRun(data);
   const keys = readKeys(data);
-  if (!info || !keys || !(await reachable(info.url, keys.human))) return { running: false, info, answered: null };
+  if (!info || !keys) return { running: false, info, answered: null, refused: false };
+  const reach = await reachable(info.url, keys.human);
+  if (reach !== 'ok') return { running: false, info, answered: null, refused: reach === 'refused' };
   // run.json 의 프로세스가 끝난 뒤 다른 코어가 같은 주소에서 같은 키로 답할 수 있다(2026-11-30, 소스의 main.ts 로 켠 코어).
   // 그 코어가 알린 번호가 run.json 과 다르면 run.json 의 코어가 아니다. 번호를 알리지 않는 옛 코어면 전처럼 run.json 의 코어로 본다
   const answered = await corePid(info.url, keys.human);
-  return { running: answered === null || answered === info.pid, info, answered };
+  return { running: answered === null || answered === info.pid, info, answered, refused: false };
+}
+
+/**
+ * 코어가 답하는데 이 데이터 폴더의 키를 거절할 때의 오류(2026-12-08). 꺼져 있으면 켜는 곳(bridge 의 coreUrl, aic open 의 ensureRunning, aic start,
+ * 뒤에서 켜기)은 새 코어를 켜지 않고 이 오류를 낸다. 데이터 폴더가 Store 판 앱의 사본으로 갈라졌으면 그 안내를 붙인다(appdata.ts).
+ */
+export class KeyRefusedError extends Error {
+  constructor(
+    readonly url: string,
+    readonly data: string,
+  ) {
+    const warning = dataFolderWarning(checkDataFolder(data));
+    super(
+      [
+        `The core at ${url} answers, but it does not accept the key of this data folder (${data}), so a new core was not started.`,
+        'It may be a core started with a different data folder, or a Microsoft Store chat app may be using its own copy of this data folder. Stop that core where it was started, or make it use the same data folder.',
+        ...(warning ? [warning] : []),
+      ].join('\n'),
+    );
+    this.name = 'KeyRefusedError';
+  }
+}
+
+/**
+ * 새 코어를 켜기 전에 본다. run.json 의 주소나 켤 포트에서 코어가 답하는데 이 데이터 폴더의 키를 거절하면 KeyRefusedError 를 던진다. 그 코어를
+ * 그대로 두고 새 코어를 켜면 한 데이터 폴더에 코어가 둘이 되거나, 사본의 키로 거절당한 Store 판 앱 쪽이 사본의 저장소를 연다(2026-12-08).
+ * 포트 0 은 빈 포트를 고르라는 뜻이라 묻지 않는다.
+ */
+export async function refuseIfKeyRejected(data: string, port: number): Promise<void> {
+  const st = await status(data);
+  if (st.refused && st.info) throw new KeyRefusedError(st.info.url, data);
+  const keys = readKeys(data);
+  const direct = `http://127.0.0.1:${port}`;
+  if (keys && port !== 0 && direct !== st.info?.url && (await reachable(direct, keys.human)) === 'refused') throw new KeyRefusedError(direct, data);
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -107,8 +156,11 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * 코어를 뒤에서 켜고 답할 때까지 기다린다. 기록은 데이터 폴더의 core.log 에 남는다. --log-file 로 그 파일을 코어에 알린다. 코어는 줄마다 시각을
  * 붙여 그 파일에 쓰고, 켤 때와 끝날 때의 줄을 남기며, AI 의 start_work 에 그 파일을 알린다(core-log.ts, rawdev 2026-12-04). 표준 출력과
  * 표준 오류도 같은 파일로 열어 두어, 코어가 감싸지 못하는 Node 의 치명적인 오류도 그 파일에 남는다.
+ * 이 데이터 폴더의 키를 거절하는 코어가 답하면 켜지 않는다(refuseIfKeyRejected). 켜지 못하면 데이터 폴더가 Store 판 앱의 사본으로 갈라졌을 때
+ * 그 안내를 오류 글에 붙인다(appdata.ts). bridge 가 켜다 실패하면 이 글을 표준 오류(처음 붙을 때)나 JSON-RPC 오류(다시 붙을 때)로 대화창에 낸다.
  */
 export async function startBackground(l: Layout, data: string, port: number, extra: string[] = [], waitMs = 30_000): Promise<RunInfo> {
+  await refuseIfKeyRejected(data, port);
   fs.mkdirSync(data, { recursive: true });
   const log = fs.openSync(logFile(data), 'a');
   const child = spawn(process.execPath, [...l.nodeArgs, 'start', '--port', String(port), '--data', data, '--log-file', logFile(data), ...extra], {
@@ -130,26 +182,33 @@ export async function startBackground(l: Layout, data: string, port: number, ext
     if (exited !== null) break;
   }
   const tail = fs.existsSync(logFile(data)) ? fs.readFileSync(logFile(data), 'utf8').split(/\r?\n/).slice(-8).join('\n') : '';
-  throw new Error(`Could not start the core in the background (${logFile(data)}).\n${tail}`);
+  const warning = dataFolderWarning(checkDataFolder(data));
+  throw new Error(`Could not start the core in the background (${logFile(data)}).\n${tail}${warning ? `\n${warning}` : ''}`);
 }
 
-/** 켜져 있으면 그대로, 꺼져 있으면 뒤에서 켠다. */
+/** 켜져 있으면 그대로, 꺼져 있으면 뒤에서 켠다. 코어가 답하는데 이 데이터 폴더의 키를 거절하면 켜지 않고 KeyRefusedError 를 던진다. */
 export async function ensureRunning(l: Layout, data: string, port: number): Promise<RunInfo> {
   const st = await status(data);
   if (st.running && st.info) return st.info;
+  if (st.refused && st.info) throw new KeyRefusedError(st.info.url, data);
   return startBackground(l, data, port);
 }
 
 /**
  * 코어의 주소. run.json 의 코어가 답하면 그 주소다. run.json 이 없어도 이 데이터 폴더의 키로 그 포트가 답하면(소스의 main.ts 로 켠 코어)
- * 그 주소를 쓴다. 둘 다 아니면 뒤에서 켠다. aic bridge 가 붙을 곳을 구할 때 쓴다.
+ * 그 주소를 쓴다. 둘 다 아니면 뒤에서 켠다. aic bridge 가 붙을 곳을 구할 때 쓴다. run.json 의 주소나 그 포트에서 코어가 답하는데 이 데이터
+ * 폴더의 키를 거절하면 켜지 않고 KeyRefusedError 를 던진다. bridge 는 그 글을 대화창에 돌려주고, 다시 붙을 때마다 이 함수를 부르므로 그때도
+ * 새 코어를 켜지 않는다.
  */
 export async function coreUrl(l: Layout, data: string, port: number): Promise<string> {
   const st = await status(data);
   if (st.running && st.info) return st.info.url;
+  if (st.refused && st.info) throw new KeyRefusedError(st.info.url, data);
   const keys = readKeys(data);
   const direct = `http://127.0.0.1:${port}`;
-  if (keys && (await reachable(direct, keys.human))) return direct;
+  const reach = keys ? await reachable(direct, keys.human) : 'none';
+  if (reach === 'ok') return direct;
+  if (reach === 'refused') throw new KeyRefusedError(direct, data);
   return (await startBackground(l, data, port)).url;
 }
 
@@ -158,7 +217,12 @@ export type StopResult =
   /** run.json 의 주소에서 다른 프로세스(pid)의 코어가 답한다. 낡은 run.json 만 지우고 그 코어는 끄지 않는다. */
   | { outcome: 'other-core'; pid: number; runPid: number; url: string }
   /** 요청으로 꺼지지 않았고, 답한 코어가 프로세스 번호를 알리지 않아 run.json 의 프로세스인지 확인하지 못했다. 신호를 보내지 않았다. */
-  | { outcome: 'unconfirmed'; runPid: number; url: string };
+  | { outcome: 'unconfirmed'; runPid: number; url: string }
+  /**
+   * run.json 의 주소에서 코어가 답했지만 이 데이터 폴더의 키를 거절했다(Status 의 refused). 이 키로는 끄는 요청을 보낼 수 없고 그 코어가 run.json 의
+   * 프로세스인지도 알 수 없어 신호를 보내지 않았다. run.json 도 남긴다. Store 판 앱의 사본에서 부른 aic stop 이면 run.json 은 실제 폴더의 코어의 것이다.
+   */
+  | { outcome: 'refused'; runPid: number; url: string; data: string };
 
 /** aic stop 의 결과를 사람에게 보일 글. 끄지 않았으면 왜 끄지 않았는지와 어느 프로세스가 답했는지 적는다. */
 export function stopLines(r: StopResult): string[] {
@@ -177,6 +241,11 @@ export function stopLines(r: StopResult): string[] {
         `The core at ${r.url} did not stop on request. It did not report its process number, so it could not be confirmed as process ${r.runPid} from run.json.`,
         'No signal was sent, because it could stop a different program. Stop that core from the window where you started it.',
       ];
+    case 'refused':
+      return [
+        `The core at ${r.url} answers, but it does not accept the key of this data folder (${r.data}), so it was not stopped and run.json was left as it is.`,
+        `It may be a core started with a different data folder, or a Microsoft Store chat app may be using its own copy of this data folder. Stop that core where it was started (process ${r.runPid} in run.json).`,
+      ];
   }
 }
 
@@ -193,16 +262,19 @@ export async function stop(data: string, waitMs = 10_000): Promise<StopResult> {
     fs.rmSync(runFile(data), { force: true });
     return { outcome: 'other-core', pid: st.answered!, runPid: st.info!.pid, url: st.info!.url };
   }
+  // 그 주소의 코어가 이 데이터 폴더의 키를 거절한다. 꺼진 것이 아니므로 run.json 을 지우지 않고 끄지도 않는다
+  if (st.refused && st.info) return { outcome: 'refused', runPid: st.info.pid, url: st.info.url, data };
   if (!st.running || !st.info) {
     fs.rmSync(runFile(data), { force: true });
     return { outcome: 'not-running' };
   }
   const keys = readKeys(data);
   const info = st.info;
+  const answers = async () => keys !== null && (await reachable(info.url, keys.human)) === 'ok';
   const gone = async (ms: number) => {
     const until = Date.now() + ms;
-    while (Date.now() < until && keys && (await reachable(info.url, keys.human))) await sleep(200);
-    return !keys || !(await reachable(info.url, keys.human));
+    while (Date.now() < until && (await answers())) await sleep(200);
+    return !(await answers());
   };
   let asked = false;
   if (keys) {
@@ -221,7 +293,7 @@ export async function stop(data: string, waitMs = 10_000): Promise<StopResult> {
   // 신호 앞에서 다시 묻는다. 그 주소의 코어가 자기 번호로 run.json 의 프로세스임을 밝혀야 보낸다
   const answered = keys ? await corePid(info.url, keys.human) : null;
   if (answered !== info.pid) {
-    if (keys && !(await reachable(info.url, keys.human))) {
+    if (keys && !(await answers())) {
       // 그사이 스스로 끝났다
       fs.rmSync(runFile(data), { force: true });
       return { outcome: 'stopped' };
@@ -238,7 +310,7 @@ export async function stop(data: string, waitMs = 10_000): Promise<StopResult> {
     // 이미 끝났다.
   }
   const until = Date.now() + waitMs;
-  while (Date.now() < until && keys && (await reachable(info.url, keys.human))) await sleep(200);
+  while (Date.now() < until && (await answers())) await sleep(200);
   fs.rmSync(runFile(data), { force: true });
   return { outcome: 'stopped' };
 }

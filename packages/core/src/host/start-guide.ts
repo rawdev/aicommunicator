@@ -39,6 +39,11 @@ export interface SessionHooks {
   codexWatch?: (thread: string, port: number) => CodexWatchStart;
   /** 이 코어의 출력이 가는 기록 파일의 절대 경로(coreLogFor). aic 가 뒤에서 켠 코어만 준다. 앞에서 켠 코어의 출력은 켠 터미널에 있어 주지 않는다. */
   coreLog?: string;
+  /**
+   * 데이터 폴더가 Microsoft Store 판 앱의 사본으로 갈라졌을 때 사람에게 전할 글(2026-12-08, packages/cli/src/appdata.ts). aic 가 켠 코어가 사본을
+   * 찾았을 때만 준다. start_work 가 data_folder_warning 으로 싣는다.
+   */
+  dataFolderWarning?: string;
 }
 
 /** start_work 가 받는 대화창 종류. other 는 목록에 없는 대화창이다. */

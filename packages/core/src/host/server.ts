@@ -198,6 +198,7 @@ export function startCoreServer(opts: {
    * 작업 시작(032 35절). AI 의 start_work 가 쓴다. openScreen 은 사람의 화면을 브라우저로 열고 열었는지를 돌려준다. codexWatch 는 그 Codex
    * 대화를 깨우는 aic watch --thread 를 뒤에서 켠다. 켠 쪽(aic start, main.ts)이 준다. 빼면 그 일을 하지 않고 AI 에게 그렇다고 알린다.
    * coreLog 는 이 코어의 출력이 가는 기록 파일이다. 주면 start_work 가 core_log 로 그 끝을 읽는 방법을 준다(aic 가 뒤에서 켠 코어만).
+   * dataFolderWarning 은 데이터 폴더가 Store 판 앱의 사본으로 갈라졌을 때 사람에게 전할 글이다. 주면 start_work 가 data_folder_warning 으로 싣는다.
    */
   session?: SessionHooks;
   /** 코어를 끄라는 요청(POST /api/stop, aic stop). 켠 쪽이 저장소를 닫은 뒤 끝낸다. 빼면 그 주소가 없다. */
@@ -494,6 +495,7 @@ export function startCoreServer(opts: {
         ...(opts.session?.openScreen ? { openScreen: () => opts.session!.openScreen!(port) } : {}),
         ...(opts.session?.codexWatch ? { codexWatch: (thread: string) => opts.session!.codexWatch!(thread, port) } : {}),
         ...(opts.session?.coreLog ? { coreLog: opts.session.coreLog } : {}),
+        ...(opts.session?.dataFolderWarning ? { dataFolderWarning: opts.session.dataFolderWarning } : {}),
         focus: setFocus,
         screenWorks,
       },

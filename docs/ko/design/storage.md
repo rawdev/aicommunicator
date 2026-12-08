@@ -18,7 +18,7 @@
 ### 2.1 SQLite 폴더
 
 - 고른 폴더에 `aic.sqlite` 파일 하나가 저장소다. 파일이 없으면 만들고, 있으면 열어서 그 안의 작업을 목록에 더한다. 한 폴더는 한 저장소다.
-- 기본 저장소는 데이터 폴더의 `aic.sqlite` 다(`--db` 를 주면 그것). 데이터 폴더는 Windows 에서 `%LOCALAPPDATA%\aic`, macOS 에서 `~/.aic`, Linux 에서 `$XDG_DATA_HOME/aic`(없으면 `~/.aic`)이고, `AIC_HOME` 이나 `--data` 로 바꾼다.
+- 기본 저장소는 데이터 폴더의 `aic.sqlite` 다(`--db` 를 주면 그것). 데이터 폴더는 Windows 에서 `%USERPROFILE%\.aic`(그 폴더가 없고 옛 기본 폴더 `%LOCALAPPDATA%\aic` 가 있으면 옛 폴더, [install-and-cli.md](install-and-cli.md) 3.1절), macOS 에서 `~/.aic`, Linux 에서 `$XDG_DATA_HOME/aic`(없으면 `~/.aic`)이고, `AIC_HOME` 이나 `--data` 로 바꾼다.
 - 따로 설치하거나 가입할 것이 없다. 대신 그 컴퓨터에서만 열리고 자동 백업이 없다(10절).
 - 한 SQLite 파일은 프로세스 하나가 쓴다. 프로세스 안의 모든 저장 호출은 차례대로 하나씩 돈다. better-sqlite3 의 연결 하나에서는 transaction 이 겹칠 수 없기 때문이다. 다른 프로세스가 같은 파일을 쓰고 있으면 5초 기다린 뒤 `STORE_BUSY` 로 거절한다. 데이터는 깨지지 않지만 권하는 운영은 아니다.
 - 10MB 를 넘는 파일의 원본은 SQLite 파일 옆의 `large-files` 폴더(파일 이름이 `aic.sqlite` 가 아니면 `<파일 이름>.large-files`)에 둔다. 자세한 것은 [메모와 파일](memos-and-files.md) 7절이다.
@@ -64,7 +64,7 @@
 6. **접속 주소와 로그인 바꾸기.** PostgreSQL 은 접속 주소 바꾸기(`dsn`), MySQL 과 SQL Server 는 로그인 바꾸기(`login`)다. 같은 곳의 키가 바뀌면 그 저장소에 묶인 외부 연결 로그인을 모두 지운다. 비밀번호만 바꾸면 같은 데이터베이스이므로 로그인을 그대로 둔다(11절).
 7. **쉬운 설명.** 선택창과 저장소 화면의 ? 버튼("저장 장소 알아보기")이 저장 장소의 차이를 쉬운 말로 설명한다. 클라우드 DB 업체로 Neon 과 Supabase 의 홈페이지를 소개하고, 가입이 필요하고 돈이 들 수 있다고 알리며, AI 에게 물어볼 프롬프트를 복사 버튼과 함께 보인다. AIC 는 IT 를 모르는 사람도 쓸 수 있어야 하기 때문이다. AI 에게는 접속 주소를 대화에 붙여 넣으라고 하지 말고 화면의 저장소 칸에 넣으라고 안내하게 한다.
 8. **화면 API.** 읽기는 `GET /api/storages`(사람 키에만 SQLite 폴더의 전체 경로와 서버 DB 의 로그인 정보), `GET /api/storages/<이름>/documents`, `GET /api/home` 이다. 사람 키만 받는 것은 `POST /api/storages`(종류가 sqlite 면 `folder`, postgres 면 `name` 과 `dsn`, mysql 과 mssql 이면 로그인 칸), `POST /api/storages/databases`(데이터베이스 목록), `POST /api/storages/test`, `POST /api/storages/<이름>/dsn`, `login`, `reopen`, `remove`, `open-folder` 다.
-9. **거절 이유.** `sync_folder`(동기화 폴더 안, 5절), `has_documents`, `duplicate_title`, `connect_failed`, `login_failed`, `login_rejected`(SQL Server 의 목록 읽기), `server_too_old`, `kind_unknown`, `host_required`, `host_bad`, `port_bad`, `user_required`, `database_required`, `database_bad`, `database_taken`, `login_not_saved`, `login_change_failed`. 오류 글에는 접속 주소의 형식, 호스트, 포트, DB 이름만 적고 사용자와 비밀번호는 적지 않는다(`describeDsn`, `hideDsn`).
+9. **거절 이유.** `sync_folder`(동기화 폴더 안, 5절), `appdata_folder`(Windows 의 AppData 아래, 5.1절), `has_documents`, `duplicate_title`, `connect_failed`, `login_failed`, `login_rejected`(SQL Server 의 목록 읽기), `server_too_old`, `kind_unknown`, `host_required`, `host_bad`, `port_bad`, `user_required`, `database_required`, `database_bad`, `database_taken`, `login_not_saved`, `login_change_failed`. 오류 글에는 접속 주소의 형식, 호스트, 포트, DB 이름만 적고 사용자와 비밀번호는 적지 않는다(`describeDsn`, `hideDsn`).
 
 ## 5. 동기화 폴더 경고
 
@@ -72,6 +72,13 @@
 - 사람이 [그래도 이 폴더 쓰기] 를 눌러야 고른다(API 는 `confirmSync` 없이 보내면 `sync_folder` 로 거절한다).
 - 알아보는 방법은 경로가 알려진 동기화 폴더(구글 드라이브의 "내 드라이브" 와 "My Drive", 환경 변수 `OneDrive`, `OneDriveConsumer`, `OneDriveCommercial` 의 폴더, Dropbox 의 `info.json` 이 가리키는 폴더) 안인지 보는 것이다(`store/folders.ts` 의 `syncServiceOf`). 못 알아본 경우까지 막는다는 약속은 아니다.
 - 이 경고는 AIC 의 백업 기능과 상관없다. AIC 가 동기화 폴더로 백업하던 기능은 없앴다(10절).
+
+### 5.1 AppData 아래 폴더는 거절한다(Windows, rawdev 2026-12-08)
+
+- 사람이 고른 SQLite 폴더가 `%USERPROFILE%\AppData` 아래이면 `appdata_folder` 로 거절한다. `%LOCALAPPDATA%`, `%APPDATA%`, LocalLow 같은 그 밖의 AppData 아래가 모두 들고, 다른 곳으로 옮겨 둔 `%LOCALAPPDATA%` 와 `%APPDATA%` 아래도 든다. 대소문자, 구분자, `..` 는 정리하고 본다(`store/folders.ts` 의 `underAppData`).
+- Microsoft Store 에서 설치한 앱(Claude 데스크톱 같은 것)과 그 앱이 띄운 프로세스는 그 아래에 쓰는 파일을 앱 전용 사본에 써서, 저장소가 둘로 나뉘기 때문이다([install-and-cli.md](install-and-cli.md) 3.1절). 동기화 폴더와 달리 사람이 감수할 위험이 아니라 데이터가 나뉘는 일이라 [그래도 쓰기] 가 없고, `confirmSync` 를 보내도 거절한다. 동기화 폴더 검사보다 먼저 보므로 둘 다에 걸리는 폴더는 `appdata_folder` 다.
+- SQLite 저장소가 새로 생기는 곳은 저장소 화면의 "+ 폴더"(`POST /api/storages`, `addSqlite`) 하나다. 폴더 목록 API(`GET /api/folders`)는 폴더를 보여 주기만 하고, 작업 폴더에는 SQLite 파일이 생기지 않아 막지 않는다.
+- 이미 AppData 아래로 등록한 저장소는 사람이 작업을 잃은 것처럼 보이지 않게 그대로 열고, 코어 시작 로그와 `aic status` 에 옮기기를 권하는 글을 적는다. 같은 상대 경로의 사본이 있으면 그 경로와 고치는 차례까지 적는다. 데이터 폴더의 기본 저장소는 설치 문서 3.1절이 다루고, `--db sqlite:<AppData 아래 경로>` 는 시작 로그에 알리기만 한다.
 
 ## 6. 잠금과 기다림
 

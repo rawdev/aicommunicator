@@ -1424,7 +1424,7 @@ aic plugin pack yourname-checklist
 aic plugin install yourname-checklist
 ```
 
-`aic plugin install <folder>` 는 폴더를 묶어 바로 설치합니다. `build.mjs` 는 실행하지 않으므로 먼저 빌드합니다(`node build.mjs`, 또는 그것을 실행하는 `aic plugin pack`). 설치 위치는 데이터 폴더의 `plugins/plugin-<id>/` 입니다(데이터 폴더는 Windows 에서 `%LOCALAPPDATA%\aic`, 그 밖에서는 `~/.aic` 이고, `AIC_HOME` 이나 `--data` 로 바꿉니다). `pack` 과 같은 검사를 통과한 것만 설치합니다. 사이트에 게시할 때만 필요한 필드가 빠졌으면 알림만 줍니다. 같은 버전을 다시 설치하면 덮어씁니다. 이미 설치된 것보다 버전이 낮으면 설치하지 않습니다.
+`aic plugin install <folder>` 는 폴더를 묶어 바로 설치합니다. `build.mjs` 는 실행하지 않으므로 먼저 빌드합니다(`node build.mjs`, 또는 그것을 실행하는 `aic plugin pack`). 설치 위치는 데이터 폴더의 `plugins/plugin-<id>/` 입니다(데이터 폴더는 Windows 에서 `%USERPROFILE%\.aic` 이고 예전에 설치해 `%LOCALAPPDATA%\aic` 가 이미 있으면 그 폴더이며, 그 밖에서는 `~/.aic` 이고, `AIC_HOME` 이나 `--data` 로 바꿉니다). `pack` 과 같은 검사를 통과한 것만 설치합니다. 사이트에 게시할 때만 필요한 필드가 빠졌으면 알림만 줍니다. 같은 버전을 다시 설치하면 덮어씁니다. 이미 설치된 것보다 버전이 낮으면 설치하지 않습니다.
 
 ### 7.4 코어 다시 켜기
 

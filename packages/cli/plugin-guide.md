@@ -1426,7 +1426,7 @@ If the folder has a `build.mjs` file, `aic plugin pack` and `aic plugin publish`
 aic plugin install yourname-checklist
 ```
 
-`aic plugin install <folder>` packs the folder and installs it right away. It does not run `build.mjs`, so build first (`node build.mjs`, or `aic plugin pack`, which runs it). The install location is `plugins/plugin-<id>/` in the data folder (the data folder is `%LOCALAPPDATA%\aic` on Windows and `~/.aic` elsewhere, and you change it with `AIC_HOME` or `--data`). It installs only what passes the same checks as `pack`. If fields needed only to publish to the site are missing, it only gives a notice. Installing the same version again overwrites it. If the version is lower than the one already installed, it does not install.
+`aic plugin install <folder>` packs the folder and installs it right away. It does not run `build.mjs`, so build first (`node build.mjs`, or `aic plugin pack`, which runs it). The install location is `plugins/plugin-<id>/` in the data folder (the data folder is `%USERPROFILE%\.aic` on Windows, or `%LOCALAPPDATA%\aic` if an older install already made it there, and `~/.aic` elsewhere, and you change it with `AIC_HOME` or `--data`). It installs only what passes the same checks as `pack`. If fields needed only to publish to the site are missing, it only gives a notice. Installing the same version again overwrites it. If the version is lower than the one already installed, it does not install.
 
 ### 7.4 Restart the core
 

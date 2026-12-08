@@ -100,7 +100,7 @@ To continue stored history in Terminal 2, use `codex resume --remote ws://127.0.
 | `aic export <work id> --out <file>` | Exports one work with its artifacts. If the file name ends in `.zip`, it makes the same zip file as the export button in the work list on the screen. Otherwise it makes one SQLite file. Originals of large files (over 10MB) in the work are included only when you add `--originals` to a zip |
 | `aic import <file> [--storage <name>]` | Adds every work in a file exported that way (zip or SQLite) to a storage. It first shows what it will do and asks. Same as Import on the screen |
 
-Data is stored in `%LOCALAPPDATA%\aic` on Windows, in `~/.aic` on macOS, and in `$XDG_DATA_HOME/aic` on Linux (`~/.aic` when `XDG_DATA_HOME` is not set). You can change it with `--data` or the environment variable `AIC_HOME`. The port is 4320, and you change it with `--port`.
+Data is stored in `%USERPROFILE%\.aic` on Windows (an older install keeps using `%LOCALAPPDATA%\aic` if it is already there), in `~/.aic` on macOS, and in `$XDG_DATA_HOME/aic` on Linux (`~/.aic` when `XDG_DATA_HOME` is not set). You can change it with `--data` or the environment variable `AIC_HOME`. The port is 4320, and you change it with `--port`.
 
 ## Using AIC from another computer on your network
 

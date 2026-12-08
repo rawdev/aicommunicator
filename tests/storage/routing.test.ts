@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import { AI_ID, Auth, Engine, HUMAN_ID, MemorySecretStore, describeDsn, openStorage, Reads, type Storage } from '../../packages/core/src/index.ts';
-import { syncServiceOf, type SyncProbe } from '../../packages/core/src/store/folders.ts';
+import { syncServiceOf, underAppData, type SyncProbe } from '../../packages/core/src/store/folders.ts';
 import { DEFAULT_STORAGE, RoutedStorage, StorageUnavailableError } from '../../packages/core/src/store/routing.ts';
 import { StorageCatalog, StorageRequestError } from '../../packages/core/src/store/storages.ts';
 import { loginDsn, targetOfDsn } from '../../packages/core/src/store/server-db.ts';
@@ -157,6 +157,76 @@ describe('여러 저장소를 함께 여는 층', () => {
     } finally {
       await storage.close();
     }
+  });
+
+  test('AppData 아래 폴더는 [그래도 쓰기] 없이 appdata_folder 로 거절하고, 동기화 폴더 검사보다 먼저 본다(rawdev 2026-12-08)', async () => {
+    const home = tmp('home');
+    const local = path.join(home, 'AppData', 'Local');
+    const roaming = path.join(home, 'AppData', 'Roaming');
+    // OneDrive 가 AppData 아래에 있으면 두 검사에 모두 걸린다. 그래도 appdata_folder 다
+    const drive = path.join(local, 'OneDrive');
+    const moved = tmp('moved-local');
+    const folders = [path.join(local, 'Store'), path.join(roaming, 'aic-works'), path.join(home, 'AppData', 'LocalLow', 'x'), path.join(drive, 'work'), path.join(moved, 'aic')];
+    for (const f of folders) fs.mkdirSync(f, { recursive: true });
+    const outsideDrive = tmp('OneDrive-out');
+    const syncInside = path.join(outsideDrive, 'work');
+    fs.mkdirSync(syncInside);
+    const probe: SyncProbe = { env: { LOCALAPPDATA: local, APPDATA: roaming, OneDrive: drive, OneDriveCommercial: outsideDrive }, home, platform: 'win32', readFile: () => null };
+    const { catalog, storage } = await setup(undefined, { probe });
+    // %LOCALAPPDATA% 를 사용자 폴더 밖으로 옮겨 둔 컴퓨터
+    const movedCatalog = await setup(undefined, { probe: { ...probe, env: { ...probe.env, LOCALAPPDATA: moved } } });
+    try {
+      const refused = (folder: string) => (e: StorageRequestError) => e.reason === 'appdata_folder' && (e.details as { folder: string }).folder === path.resolve(folder) && /under AppData/.test(e.message);
+      for (const f of folders.slice(0, 4)) {
+        await assert.rejects(catalog.addSqlite(f), refused(f), f);
+        await assert.rejects(catalog.addSqlite(f, { confirmSync: true }), refused(f), `[그래도 쓰기] 를 보내도 거절한다: ${f}`);
+        assert.equal(fs.existsSync(path.join(f, 'aic.sqlite')), false, 'SQLite 파일을 만들지 않는다');
+      }
+      // 끝의 구분자와 .. 를 정리하고 본다. Windows 는 대소문자도 가리지 않는다
+      await assert.rejects(catalog.addSqlite(`${folders[0]}${path.sep}`), refused(folders[0]));
+      await assert.rejects(catalog.addSqlite(path.join(local, 'x', '..', 'Store')), refused(folders[0]));
+      if (process.platform === 'win32') await assert.rejects(catalog.addSqlite(folders[1].toUpperCase()), (e: StorageRequestError) => e.reason === 'appdata_folder');
+      await assert.rejects(movedCatalog.catalog.addSqlite(folders[4]), refused(folders[4]));
+      assert.equal(catalog.views().length, 1, '거절한 폴더는 목록에 없다');
+      // AppData 밖의 동기화 폴더는 그대로 sync_folder 이고 확인을 받으면 더한다
+      await assert.rejects(catalog.addSqlite(syncInside), (e: StorageRequestError) => e.reason === 'sync_folder');
+      assert.equal((await catalog.addSqlite(syncInside, { confirmSync: true })).open, true);
+    } finally {
+      await storage.close();
+      await movedCatalog.storage.close();
+    }
+  });
+
+  test('이미 AppData 아래로 등록한 SQLite 저장소는 막지 않고 연다(rawdev 2026-12-08)', async () => {
+    const home = tmp('home');
+    const local = path.join(home, 'AppData', 'Local');
+    const old = path.join(local, 'old-works');
+    fs.mkdirSync(old, { recursive: true });
+    const data = tmp('data');
+    const before = await openStorage(`sqlite:${path.join(old, 'aic.sqlite')}`);
+    await before.close();
+    fs.writeFileSync(path.join(data, 'storages.json'), JSON.stringify({ storages: [{ name: 'Old', kind: 'sqlite', folder: old, prefix: 's1' }], prefixes: {} }));
+    const { catalog, storage } = await setup(data, { probe: { env: { LOCALAPPDATA: local }, home, platform: 'win32', readFile: () => null } });
+    try {
+      const view = catalog.views().find((v) => v.name === 'Old');
+      assert.equal(view?.open, true, JSON.stringify(catalog.views()));
+    } finally {
+      await storage.close();
+    }
+  });
+
+  test('AppData 아래인지: %USERPROFILE%\\AppData, 옮겨 둔 %LOCALAPPDATA% 와 %APPDATA%, 대소문자와 구분자와 .. 를 가리지 않는다. Windows 가 아니면 false', () => {
+    const win = (env: Record<string, string> = {}): SyncProbe => ({ env, home: 'C:\\Users\\me', platform: 'win32', readFile: () => null });
+    assert.equal(underAppData('C:\\Users\\me\\AppData\\Local\\aic', win()), true);
+    assert.equal(underAppData('c:\\users\\ME\\appdata\\roaming\\x\\', win()), true);
+    assert.equal(underAppData('C:\\Users\\me/AppData/LocalLow/x', win()), true);
+    assert.equal(underAppData('C:\\Users\\me\\AppData', win()), true);
+    assert.equal(underAppData('C:\\Users\\me\\AppDataX\\x', win()), false, '이름이 이어지는 다른 폴더는 아니다');
+    assert.equal(underAppData('C:\\Users\\me\\AppData\\..\\Documents\\aic', win()), false);
+    assert.equal(underAppData('C:\\Users\\me\\.aic', win()), false);
+    assert.equal(underAppData('D:\\Profiles\\me\\Local\\aic', win({ LOCALAPPDATA: 'D:\\Profiles\\me\\Local' })), true);
+    assert.equal(underAppData('E:\\Roam\\aic', win({ APPDATA: 'E:\\Roam' })), true);
+    assert.equal(underAppData('/Users/me/AppData/Local/aic', { env: {}, home: '/Users/me', platform: 'darwin', readFile: () => null }), false);
   });
 
   test('동기화 폴더 알아보기: 구글 드라이브의 이름, OneDrive 의 환경 변수, Dropbox 의 info.json. 아니면 null', () => {

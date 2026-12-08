@@ -22,7 +22,7 @@ AI 와 AIC 의 통신은 MCP 하나다. CLI 는 AI 가 쓰는 통로가 아니�
 
 | 운영체제 | 기본 폴더 |
 | --- | --- |
-| Windows | `%LOCALAPPDATA%\aic` |
+| Windows | `%USERPROFILE%\.aic`. 그 폴더가 없고 옛 기본 폴더 `%LOCALAPPDATA%\aic` 가 이미 있으면 옛 폴더를 그대로 쓴다(3.1절) |
 | macOS | `~/.aic` |
 | Linux | `$XDG_DATA_HOME/aic`, 그 변수가 없으면 `~/.aic` |
 
@@ -41,6 +41,21 @@ AI 와 AIC 의 통신은 MCP 하나다. CLI 는 AI 가 쓰는 통로가 아니�
 | `usage-stats.json` | 사용 통계를 켰는지, 아직 보내지 않은 날짜의 숫자, 마지막으로 보낸 보고(7절, [registry.md](registry.md) 6절). 처음에는 없다 |
 | `plugins/` | 사람이 설치한 플러그인, 설치 기록 `installed.json`, 알림 `advisories.json`, 바꾸기 전의 옛 폴더 `.old/` |
 | `watch-codex.log` | 코어가 켠 Codex 지켜보기의 기록 |
+
+### 3.1 Microsoft Store 앱이 만드는 AppData 사본(Windows, 2026-12-08)
+
+1. **무엇이 일어났나.** Microsoft Store 에서 설치한 앱(MSIX, Claude 데스크톱 같은 것)과 그 앱이 띄운 프로세스(대화창이 켜는 `aic bridge`, bridge 가 뒤에서 켠 코어)는 `%USERPROFILE%\AppData` 아래에 쓰는 파일을 실제 폴더가 아니라 앱 전용 사본(`%LOCALAPPDATA%\Packages\<패키지>\LocalCache\Local`, Roaming 은 `LocalCache\Roaming`)에 쓴다. 읽을 때는 사본에 있는 파일은 사본에서, 없는 파일은 실제 폴더에서 읽는다. 다른 PC 에서 옛 기본 폴더 `%LOCALAPPDATA%\aic` 가 이렇게 갈라졌다. Store 에서 설치한 Claude 쪽은 사본의 `aic.sqlite` 와 `keys.json` 을 실제 폴더의 `run.json` 과 WAL 파일과 함께 읽었고, 그 때문에 DB 가 깨진 것으로 보인다. 그 bridge 는 실제 폴더의 `run.json` 이 가리키는 코어에 사본의 키로 붙다가 401 을 받았다.
+2. **기본 폴더를 AppData 밖으로 옮겼다.** 차례는 `AIC_HOME`, 이미 있는 `%USERPROFILE%\.aic`, 이미 있는 옛 `%LOCALAPPDATA%\aic`, 둘 다 없으면 `%USERPROFILE%\.aic` 다(`paths.ts` 의 `defaultDataDir`). 옛 폴더를 저절로 옮기지 않는다. Store 앱 안에서 옮기면 사본과 실제 폴더가 섞인 내용을 옮기게 되기 때문이다. 옮기기는 사람이 한다.
+3. **갈라진 사본을 알린다.** 데이터 폴더가 `%LOCALAPPDATA%` 나 `%APPDATA%` 아래이면 `Packages\*\LocalCache\Local`(`%APPDATA%` 면 `Roaming`) 아래에 같은 상대 경로의 폴더가 있는지 본다. Packages 를 읽지 못하면 사본이 없는 것으로 본다. 사본이 있으면 데이터 폴더에 표시 파일 `.aic-virt-probe-<프로세스 번호>` 를 써 보고, 그 파일이 사본 쪽에 나타나는지로 이 프로세스가 사본에 쓰는지 본 뒤 지운다. 사본이 없으면 표시 파일을 쓰지 않는다. 사본에 쓰는 프로세스라면 그 쓰기가 사본 폴더를 새로 만들기 때문이다. 이 확인이 실패해도 코어는 그대로 켜진다.
+   - 사본이 있으면 코어 시작 로그(한 줄), `aic status`(`--json` 은 `dataFolderWarning`), `start_work` 의 `data_folder_warning`, bridge 와 `aic open` 이 코어를 켜지 못했을 때의 글에 같은 영어 안내를 적는다. 안내는 무엇이 문제인지 한 문장과 고치는 차례다. 시작 메뉴에서 연 PowerShell(대화창 안의 터미널이 아닌 것)에서 `aic stop` 을 부르고, 데이터 폴더와 사본 폴더를 백업하고, 데이터 폴더를 `%USERPROFILE%\.aic` 로 옮기거나 `AIC_HOME` 을 AppData 밖의 폴더로 정하고, 대화창 앱을 모두 다시 켠다.
+   - 사본은 없고 옛 폴더를 쓰는 중이면 코어 시작 로그와 `aic status` 에만 옮기기를 권하는 짧은 글을 적는다.
+   - 화면은 바꾸지 않았다.
+4. **키가 거절되면 코어를 새로 켜지 않는다.** `run.json` 의 주소(없으면 그 포트)에서 코어가 답하는데 이 데이터 폴더의 키를 거절하면(401, 403) 꺼진 것으로 보지 않는다. 다른 데이터 폴더로 켠 코어이거나, Store 앱이 사본의 키를 읽은 것일 수 있다. 그대로 새 코어를 켜면 한 데이터 폴더에 코어가 둘이 되거나 사본의 DB 를 열게 된다.
+   - `aic status` 는 켜졌다고도 꺼졌다고도 하지 않고 그 까닭을 적는다(`--json` 은 `refused`).
+   - `aic start`, `aic open`, `aic bridge` 는 코어를 켜지 않고 까닭을 적은 오류로 끝난다. bridge 가 이미 대화창과 붙은 뒤 다시 붙을 때도 켜지 않고 그 글을 JSON-RPC 오류로 돌려준다. 사본이 있으면 3번의 안내를 붙인다.
+   - `aic stop` 은 그 코어에 끄는 요청을 보내지 않고 `run.json` 도 남긴다. 왜 끄지 않았는지 적고 끝 코드 1 로 끝난다.
+5. **AppData 아래 폴더는 SQLite 저장소로 고르지 못한다(rawdev 2026-12-08).** 같은 사본 문제가 생기기 때문이다([storage.md](storage.md) 4절 9번의 `appdata_folder`, 5절). 이미 AppData 아래로 등록한 저장소와 `--db sqlite:<AppData 아래 경로>` 는 막지 않고, 코어 시작 로그와 `aic status`(`--json` 은 `storageFolderWarnings`)에 알린다. `--db` 는 `run.json` 에 남지 않아 시작 로그에만 적는다.
+6. **시험.** 이 PC 에는 MSIX 로 켠 프로세스가 없어 실제 사본 쓰기는 확인하지 못했다. 시험은 임시 폴더에 LOCALAPPDATA 와 Packages 아래의 사본을 만들어 흉내 낸다(`packages/cli/src/appdata.test.ts`).
 
 ## 4. 명령
 
@@ -103,7 +118,7 @@ AI 와 AIC 의 통신은 MCP 하나다. CLI 는 AI 가 쓰는 통로가 아니�
 작업은 AI 대화창에서 시작한다. 예전에는 사람이 코어를 따로 켜고 화면에서 긴 글을 복사해 AI 에게 보냈으나, 그 순서를 없앴다([999 4절](../history/999_decisions.md), [032 35.1절](../history/032_common_protocol_detail_design.md)).
 
 1. **대화창이 켜지면 bridge 가 코어를 켠다.** 대화창이 `aic bridge` 를 부르고, bridge 는 코어가 꺼져 있으면 뒤에서 켠다. 셸이 없는 사람이 매번 `aic start` 를 부를 수 없기 때문이다. 그 코어는 대화창을 닫아도 남고 `aic stop` 으로 끈다. 컴퓨터를 켤 때 코어를 저절로 켜는 방법(작업 스케줄러, launchd)은 만들지 않았다.
-2. **bridge 는 스스로 다시 붙는다.** 코어가 다시 켜지면(플러그인 설치, `aic stop` 뒤) 예전 MCP 세션을 모른다(404). 코어가 꺼져 있으면 연결을 받지 않는다. bridge 는 이 둘일 때만 주소를 다시 구하고(꺼져 있으면 뒤에서 켠다), 대화창이 처음 보낸 initialize 와 initialized 를 다시 보낸 뒤 그 요청을 한 번 더 보낸다. 보내는 도중에 끊긴 요청은 코어가 이미 처리했을 수 있어 다시 보내지 않는다. `run.json` 이 없어도 그 포트가 이 데이터 폴더의 키로 답하면(소스로 켠 코어) 그 코어에 붙는다.
+2. **bridge 는 스스로 다시 붙는다.** 코어가 다시 켜지면(플러그인 설치, `aic stop` 뒤) 예전 MCP 세션을 모른다(404). 코어가 꺼져 있으면 연결을 받지 않는다. bridge 는 이 둘일 때만 주소를 다시 구하고(꺼져 있으면 뒤에서 켠다), 대화창이 처음 보낸 initialize 와 initialized 를 다시 보낸 뒤 그 요청을 한 번 더 보낸다. 보내는 도중에 끊긴 요청은 코어가 이미 처리했을 수 있어 다시 보내지 않는다. `run.json` 이 없어도 그 포트가 이 데이터 폴더의 키로 답하면(소스로 켠 코어) 그 코어에 붙는다. 그 코어가 이 데이터 폴더의 키를 거절하면 새 코어를 켜지 않는다(3.1절 4번).
 3. **대화창이 닫히면 bridge 가 세션을 닫는다.** 표준 입력이 끝나거나 신호를 받으면 코어의 MCP 세션을 닫고(DELETE, 1.5초 한도) 끝난다. 코어는 세션이 닫히면 그 대화가 쥔 커서를 사람에게 돌려준다. 닫지 않으면 다른 대화가 5분이나 사람의 [가져오기] 를 기다리기 때문이다([cursor.md](cursor.md)). 1.5초는 대화창이 표준 입력을 닫고 2초 뒤 프로세스를 끄기 전에 끝나게 하려는 값이다.
 4. **사람이 AIC 로 일하자고 하면 AI 가 `start_work` 를 부른다.** MCP 안내문의 "시작할 때" 첫 줄이다. 사람이 AIC 를 말하지 않은 대화에서는 부르지 않는다. 화면이 갑자기 열리면 사람이 놀라기 때문이다. 코어는 사람 키의 알림 연결(`/api/events`)이 하나도 없을 때만 화면을 브라우저로 연다(`screen`: `opened`, `already_open`, `not_opened`). `aic watch` 의 연결은 AI 키라 화면으로 보지 않는다. 환경 변수 `AIC_NO_BROWSER` 가 있으면 화면을 열지 않는다.
 5. **깨우는 방법은 `start_work` 의 응답(`wake`)이 준다.** 대화창마다 다르기 때문이다. Claude Code 는 백그라운드로 켤 `aic watch` 명령을 받는다. Codex 는 셸의 `CODEX_THREAD_ID` 를 `codex_thread` 로 넘겨 `start_work` 를 다시 부르고, 코어가 `aic watch --thread` 를 자식 프로세스로 켠다(대화마다 하나).
@@ -172,6 +187,7 @@ AI 와 AIC 의 통신은 MCP 하나다. CLI 는 AI 가 쓰는 통로가 아니�
 | --- | --- |
 | 명령 해석과 도움말 | `packages/cli/src/aic.ts` |
 | 켜기와 등록 논리 | `packages/cli/src/app.ts`, `run.ts`, `paths.ts` |
+| AppData 사본 알리기(3.1절) | `packages/cli/src/appdata.ts` |
 | 대화창 등록 | `packages/cli/src/setup.ts` |
 | 표준 입출력 연결 | `packages/cli/src/bridge.ts`(`packages/stdio-bridge` 와 같은 일) |
 | 지켜보기 | `packages/cli/src/watch.ts`, `watch-codex.ts`, `codex-server.ts` |

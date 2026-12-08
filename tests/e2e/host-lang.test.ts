@@ -355,6 +355,7 @@ test('코어의 거절: 저장소, 폴더, 내보내기와 가져오기의 reaso
     [{ reason: 'name_taken', details: { name: '회사' }, summary: 'Storage name "회사" already exists. Please enter another name' }, '저장소 이름 "회사" 은 이미 있습니다. 다른 이름을 적어 주세요', 'Storage name "회사" already exists. Please enter another name'],
     [{ reason: 'connect_failed', details: { place: 'postgres @ db.test/aic', message: 'ECONNREFUSED' } }, '접속하지 못했습니다(postgres @ db.test/aic): ECONNREFUSED', 'Could not connect (postgres @ db.test/aic): ECONNREFUSED'],
     [{ reason: 'default_folder' }, '이 폴더는 기본 저장소입니다. 목록에서 "로컬" 을 고르세요', 'This folder is the default storage. Choose "Local" in the list'],
+    [{ reason: 'appdata_folder', details: { folder: 'C:\\Users\\me\\AppData\\Local\\works' } }, '폴더 C:\\Users\\me\\AppData\\Local\\works 은 AppData 아래에 있어 쓸 수 없습니다', 'Folder C:\\Users\\me\\AppData\\Local\\works is under AppData, so it cannot be used. Apps installed from the Microsoft Store (such as Claude Desktop) can keep a separate copy of it. Choose a folder outside AppData'],
     [{ reason: 'has_documents', details: { name: 'Default', documents: 3 } }, '저장소 "로컬" 에 작업이 3개 있습니다', 'Storage "Local" has works: 3'],
     [{ reason: 'reopen_failed', details: { message: 'The folder does not exist. It was deleted or moved', why: 'folder_gone' } }, '다시 열지 못했습니다: 폴더가 없습니다. 지워졌거나 옮겨졌습니다', 'Could not open it again: The folder does not exist. It was deleted or moved'],
     [{ reason: 'folder_slow', details: { folder: 'D:\\', seconds: 3 } }, 'D:\\ 이 3초 안에 답하지 않았습니다', 'Folder D:\\ did not answer within 3 seconds'],

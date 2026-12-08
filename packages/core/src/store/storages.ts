@@ -8,7 +8,7 @@ import path from 'node:path';
 import { describeDsn, openStorage, type Storage } from './store.ts';
 import { DEFAULT_STORAGE, defaultStorageName, isDefaultStorageName, PREFIX_PATTERN, RoutedStorage, type StorageKind, type StorageSlot } from './routing.ts';
 import { DEFAULT_PORT, ServerOpenError, loginDsn, loginKindOfDsn, targetOfDsn, type DatabaseList, type LoginKind, type ServerLogin } from './server-db.ts';
-import { STORE_FILE, syncServiceOf, systemProbe, type SyncProbe } from './folders.ts';
+import { STORE_FILE, syncServiceOf, systemProbe, underAppData, type SyncProbe } from './folders.ts';
 import { counted } from '../plural.ts';
 
 /** storages.json 의 저장소 하나. folder 는 SQLite 만 있다. */
@@ -377,6 +377,8 @@ export class StorageCatalog {
 
   /**
    * SQLite 폴더를 더한다(032 2.4절 2번). 폴더에 aic.sqlite 가 없으면 만들고 있으면 연다. 기본 폴더나 이미 목록에 있는 폴더는 거절한다.
+   * %USERPROFILE%\AppData 아래 폴더는 reason appdata_folder 로 거절한다(rawdev 2026-12-08). Store 에서 설치한 앱이 그 아래를 앱 전용 사본으로 갈라 저장소가 둘로
+   * 나뉘기 때문이다. 사람이 감수할 위험이 아니라 데이터가 나뉘는 일이라 [그래도 쓰기] 는 없고, 동기화 폴더 검사보다 먼저 본다. confirmSync 를 주어도 거절한다.
    * 파일 동기화 폴더 안이면 confirmSync 가 없을 때 reason sync_folder 로 거절하고 사람이 [그래도 이 폴더 쓰기] 를 누르면 다시 부른다(11번).
    */
   async addSqlite(folderInput: string, opts: { name?: string; confirmSync?: boolean } = {}): Promise<StorageView> {
@@ -389,6 +391,7 @@ export class StorageCatalog {
     const c = this.readConfig();
     const same = c.storages.find((s) => s.kind === 'sqlite' && s.folder && folderKey(s.folder) === key);
     if (same) throw new StorageRequestError(`This folder is already storage "${same.name}"`, 'folder_taken', { name: same.name });
+    if (underAppData(folder, this.probe)) throw new StorageRequestError(`Folder ${folder} is under AppData, so it cannot be used. Apps installed from the Microsoft Store (such as Claude Desktop) can keep a separate copy of it. Choose a folder outside AppData`, 'appdata_folder', { folder });
     const service = syncServiceOf(folder, this.probe);
     if (service && !opts.confirmSync) throw new StorageRequestError(`It is inside a ${service} folder`, 'sync_folder', { service });
     const name = opts.name ? this.checkName(opts.name) : this.nameFromFolder(folder);

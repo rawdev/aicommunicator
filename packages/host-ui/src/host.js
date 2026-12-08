@@ -3042,6 +3042,8 @@ const STORAGE_REFUSALS = (d) => ({
   folder_missing: () => t('폴더 {folder} 이 없습니다. 있는 폴더를 골라 주세요', { folder: d.folder }),
   default_folder: () => t('이 폴더는 기본 저장소입니다. 목록에서 "{local}" 을 고르세요', { local: t('로컬') }),
   folder_taken: () => t('이 폴더는 이미 저장소 "{name}" 입니다', { name: storageLabelOf(d.name) }),
+  // AppData 아래 폴더(rawdev 2026-12-08). Store 에서 설치한 앱이 사본을 따로 만들어 저장소가 둘로 나뉘므로 [그래도 쓰기] 는 없다
+  appdata_folder: () => t('폴더 {folder} 은 AppData 아래에 있어 쓸 수 없습니다. Microsoft Store 에서 설치한 앱(Claude 데스크톱 같은 것)이 이 폴더의 사본을 따로 만들 수 있기 때문입니다. AppData 밖의 폴더를 고르세요', { folder: d.folder }),
   folder_open_failed: () => t('폴더 {folder} 에 저장소를 열지 못했습니다: {message}', { folder: d.folder, message: d.message }),
   dsn_taken: () => t('이 접속 주소의 데이터베이스는 이미 목록에 있습니다'),
   dsn_required: () => t('접속 주소를 넣어 주세요'),

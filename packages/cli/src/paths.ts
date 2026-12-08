@@ -6,11 +6,33 @@ import { fileURLToPath } from 'node:url';
 
 export const DEFAULT_PORT = 4320;
 
-/** 설치해 쓸 때의 기본 데이터 폴더. AIC_HOME 이 있으면 그것이다. */
-export function defaultDataDir(platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env, home = os.homedir()): string {
+/** Windows 의 옛 기본 데이터 폴더(%LOCALAPPDATA%\aic). 2026-12-08 전에는 언제나 이것이었다. */
+export function legacyDataDir(env: NodeJS.ProcessEnv = process.env, home = os.homedir()): string {
+  return path.win32.join(env.LOCALAPPDATA ?? path.win32.join(home, 'AppData', 'Local'), 'aic');
+}
+
+/**
+ * 설치해 쓸 때의 기본 데이터 폴더. AIC_HOME 이 있으면 그것이다.
+ * Windows 는 %USERPROFILE%\.aic 다(home 은 os.homedir() 이고 Windows 에서는 %USERPROFILE% 다). Microsoft Store 판 앱(MSIX)과 그 앱이 띄운
+ * 프로세스는 %USERPROFILE%\AppData 아래에 쓰는 파일을 앱 전용 사본에 써서, 옛 기본 폴더 %LOCALAPPDATA%\aic 가 두 벌로 갈라졌다(2026-12-08,
+ * appdata.ts). 그래서 AppData 밖으로 옮겼다. 차례는 AIC_HOME, 있는 %USERPROFILE%\.aic, 있는 옛 폴더, 둘 다 없으면 %USERPROFILE%\.aic 다.
+ * 옛 폴더를 이미 쓰는 사람의 작업이 말없이 사라진 것처럼 보이지 않게 옛 폴더가 있으면 그것을 쓰고, 옮기기는 사람이 한다(appdata.ts 의 안내).
+ * MSIX 앱 안에서 옮기면 사본과 실제 폴더가 섞인 내용을 옮기게 되기 때문이다. exists 는 시험이 바꿔 넣는다.
+ */
+export function defaultDataDir(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+  home = os.homedir(),
+  exists: (dir: string) => boolean = fs.existsSync,
+): string {
   const p = platform === 'win32' ? path.win32 : path.posix;
   if (env.AIC_HOME) return p.resolve(env.AIC_HOME);
-  if (platform === 'win32') return p.join(env.LOCALAPPDATA ?? p.join(home, 'AppData', 'Local'), 'aic');
+  if (platform === 'win32') {
+    const dot = p.join(home, '.aic');
+    if (exists(dot)) return dot;
+    const legacy = legacyDataDir(env, home);
+    return exists(legacy) ? legacy : dot;
+  }
   if (platform === 'linux' && env.XDG_DATA_HOME) return p.join(env.XDG_DATA_HOME, 'aic');
   return p.join(home, '.aic');
 }

@@ -62,6 +62,11 @@ export interface StartOptions {
    * start_work 가 core_log 로 그 끝을 읽는 방법을 준다. 앞에서 켠 코어는 출력이 켠 터미널에 있으므로 빼고, 그러면 싣지 않는다.
    */
   coreLog?: string;
+  /**
+   * 데이터 폴더가 Microsoft Store 판 앱의 사본으로 갈라졌을 때 사람에게 전할 글(2026-12-08, packages/cli/src/appdata.ts). aic 가 켤 때 사본이
+   * 있으면 준다. 주면 AI 의 start_work 가 data_folder_warning 으로 싣는다. 경로만 담고 키는 담지 않는다.
+   */
+  dataFolderWarning?: string;
   /** 코어를 끄라는 요청(POST /api/stop, aic stop). 켠 쪽이 close 를 부르고 프로세스를 끝낸다. */
   requestStop?: () => void;
   ensureCodexServer?: () => Promise<{ status: string; note: string }>;
@@ -409,6 +414,7 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
         ...(opts.openScreen ? { openScreen: (port: number) => opts.openScreen!(`http://127.0.0.1:${port}/#key=${keys.human}`) } : {}),
         ...(opts.codexWatch ? { codexWatch: opts.codexWatch } : {}),
         ...(opts.coreLog ? { coreLog: opts.coreLog } : {}),
+        ...(opts.dataFolderWarning ? { dataFolderWarning: opts.dataFolderWarning } : {}),
       },
       requestStop: opts.requestStop,
       ensureCodexServer: opts.ensureCodexServer,
