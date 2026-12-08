@@ -267,6 +267,18 @@ await step('빈 화면에서 사람이 루트와 노드를 적으면 실제 코�
   await waitDrawn(await latest());
   await clickButton('Expand all nodes');
   await waitFor(async () => (await drawnNodes()).length === 6, '여섯 노드가 모두 그려짐');
+  // AI 가 더한 줄의 새로 생김 표시는 바탕을 칠하지 않고 --add 색(보라) 테두리를 두른다(rawdev 2026-12-08). 왼쪽은 줄의 3px 왼쪽 선이다
+  const added = await trFrame(`(() => {
+    const hex = getComputedStyle(document.documentElement).getPropertyValue('--add').trim();
+    const add = 'rgb(' + [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ') + ')';
+    const r = document.querySelector('.row[data-node="n3"]');
+    const s = getComputedStyle(r);
+    return { add, cls: r.className, bg: s.backgroundColor, left: s.borderLeftColor, shadow: s.boxShadow };
+  })()`);
+  assert.match(added.cls, /\bm-add\b/, added.cls);
+  assert.equal(added.bg, 'rgba(0, 0, 0, 0)', '새로 생긴 줄은 바탕을 칠하지 않는다');
+  assert.equal(added.left, added.add);
+  assert.equal(added.shadow, `${added.add} 0px 2px 0px 0px inset, ${added.add} -2px 0px 0px 0px inset, ${added.add} 0px -2px 0px 0px inset`);
   keep('tree-1-nodes.png', Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
 });
 

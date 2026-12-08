@@ -9,13 +9,15 @@
   :root {
     color-scheme: light dark;
     --bg: #f6f6f4; --panel: #ffffff; --text: #1f2328; --muted: #626a73; --line: #dcdfe3; --accent: #2f6f8f; --warn: #a4471f;
-    --memo: #fff6c2; --memo-text: #453a00; --memo-line: #e6d67a;
+    --memo: #e3f4e9; --memo-text: #1d4d31; --memo-line: #a9d8b8;
+    --band: #fff6c2; --band-text: #453a00; --band-line: #e6d67a;
     --danger: #b3261e; --danger-bg: #fdecea;
     --ai-show: #c2255c;
   }
   @media (prefers-color-scheme: dark) {
     :root { --bg: #191b1e; --panel: #22252a; --text: #e6e8eb; --muted: #9aa3ad; --line: #363b42; --accent: #7cc0dd; --warn: #eb9a78;
-      --memo: #453d17; --memo-text: #f4e9ae; --memo-line: #6d6125; --danger: #ff8a80; --danger-bg: #3d1b19; --ai-show: #f06595; }
+      --memo: #17392a; --memo-text: #c6ecd4; --memo-line: #2f6a4b;
+      --band: #453d17; --band-text: #f4e9ae; --band-line: #6d6125; --danger: #ff8a80; --danger-bg: #3d1b19; --ai-show: #f06595; }
   }
   /* 화면의 언어를 코어에서 읽을 때까지 숨긴다(영어 화면에서 한국어가 비치지 않게). host.js 가 읽으면 lang-wait 를 떼고, 읽지 못해도 1.5초 뒤에는 보인다 */
   html.lang-wait body { visibility: hidden; animation: lang-show 0s 1.5s forwards; }
@@ -92,9 +94,10 @@
 
   /* 옮기기(032 10.1절). 지금 편집 인스턴스(#editing)는 읽어 주는 프로그램에만 남기고 눈으로는 왼쪽 화면 목록에서 본다 */
   /* 쓰이지 않게 된 큰 파일의 띠(#fileBand)도 같은 모양이다. 원본을 지울지 남길지 묻는다. 작업 폴더의 띠(#folderBand)는 폴더의 파일이 기록과 어긋났거나 폴더가 정해지지 않았을 때 보인다 */
-  #band, #fileBand, #folderBand { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 16px; background: var(--memo); color: var(--memo-text); border-bottom: 1px solid var(--memo-line); }
+  /* 띠는 알림이라 노란색을 그대로 둔다. 메모는 녹색이 되어(rawdev 2026-12-08) 띠의 색은 --band 로 따로 둔다 */
+  #band, #fileBand, #folderBand { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 16px; background: var(--band); color: var(--band-text); border-bottom: 1px solid var(--band-line); }
   #band .text, #fileBand .text, #folderBand .text { flex: 1; min-width: 200px; overflow-wrap: anywhere; }
-  #fileBand .btn, #folderBand .btn { border-color: var(--memo-line); }
+  #fileBand .btn, #folderBand .btn { border-color: var(--band-line); }
   #folderBand { border-left: 4px solid var(--warn); }
   #dialog .folder-form input.folder-input { width: 100%; box-sizing: border-box; margin: 4px 0 8px; font: inherit; padding: 4px 6px; }
   /* 경로 입력 칸과 [찾아보기](work-folder.md 12절 30번). 버튼이 없는 코어에서는 입력 칸이 줄을 다 쓴다 */
@@ -120,7 +123,7 @@
   .cursor-btn[data-cursor="done"] { border-color: var(--accent); color: var(--accent); }
   #band .person-editing { font-weight: 700; overflow-wrap: anywhere; }
   .participant-key { width: 100%; box-sizing: border-box; font-family: ui-monospace, monospace; }
-  #band .btn { border-color: var(--memo-line); }
+  #band .btn { border-color: var(--band-line); }
   #band .btn.primary { color: var(--panel); }
   /* 옮기기 띠가 AI 의 확인을 기다릴 때 띠 아래에 보이는 기다림 상자(032 22절 4번) */
   #waitBox { display: flex; flex-direction: column; gap: 2px; padding: 6px 16px; background: var(--panel); color: var(--text); border-bottom: 1px solid var(--line); font-size: 13px; overflow-wrap: anywhere; }

@@ -16,7 +16,7 @@ There is no task status, due date or question card. If you need those, Task Tree
 ## How the screen looks
 
 - The tree uses most of the screen. Each node row has a collapse toggle, a drag handle (⠿) and the name. Tool buttons and the node number (like `n3`) show when you point at the row.
-- Stickers show as yellow notes under their node row. The memo number of a sticker also shows when you point at it.
+- Stickers show as green notes under their node row. The memo number of a sticker also shows when you point at it.
 - A row of icons floats at the top right. From the left, they are [Collapse all memos], [Expand all nodes], [Collapse all nodes], [Record what you unfold and fold], [Playback], [Save as a file] and [Changes and notices]. Point at an icon to see its name. When the AI changed something that is not confirmed yet, a question mark icon also shows, and its text explains the marks.
 - The side panel has the list of changes and "Stickers on removed nodes", which gathers stickers whose node was removed. The side panel starts hidden, and [Changes and notices] opens and closes it. When something new needs your attention (stickers on removed nodes, conflicts, notices), the side panel opens by itself. If you close it, the icon keeps showing the count. When the AI makes a new change while the panel is hidden, a dot shows on the icon, and it goes away when you open the panel.
 - When you select nodes, a small box for telling the AI shows at the top of the screen, left of the icon row. It stays at the top while you scroll. It goes away when nothing is selected.

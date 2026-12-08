@@ -347,6 +347,16 @@ try {
 
   await step('AI 의 변경에 표시가 붙는다', async () => {
     assert.ok(await frameEval(`document.querySelectorAll('.m-add').length >= 3`), '장면 세 줄');
+    // 새로 생김은 바탕을 칠하지 않고 --add 색(보라) 테두리를 두른다(rawdev 2026-12-08). 줄은 왼쪽 3px 선에 위, 오른쪽, 아래 안쪽 2px 다
+    const added = await frameEval(`(() => {
+      const hex = getComputedStyle(document.documentElement).getPropertyValue('--add').trim();
+      const add = 'rgb(' + [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ') + ')';
+      const s = getComputedStyle(document.querySelector('.row.m-add'));
+      return { add, bg: s.backgroundColor, left: s.borderLeftColor, shadow: s.boxShadow };
+    })()`);
+    assert.equal(added.bg, 'rgba(0, 0, 0, 0)', '새로 생긴 줄은 바탕을 칠하지 않는다');
+    assert.equal(added.left, added.add);
+    assert.equal(added.shadow, `${added.add} 0px 2px 0px 0px inset, ${added.add} -2px 0px 0px 0px inset, ${added.add} 0px -2px 0px 0px inset`);
     await showTab('fact');
     assert.ok(await frameEval(`document.querySelectorAll('.m-add').length >= 1`), '사실 한 줄');
   });
@@ -903,6 +913,10 @@ try {
     const ids = (await sceneBody(bodyScene)).map((b) => b.id);
     await waitFor(async () => JSON.stringify(await shownParas(bodyScene)) === JSON.stringify(ids), 'AI 의 문단');
     assert.equal(await frameEval(`document.querySelectorAll('[data-body="${bodyScene}"] .para.m-add').length`), 2, 'AI 가 더한 문단에 표시가 붙는다');
+    // 문단의 새로 생김 표시는 바탕 없이 네 쪽 2px 테두리다(rawdev 2026-12-08)
+    const para = await frameEval(`(() => { const s = getComputedStyle(document.querySelector('[data-body="${bodyScene}"] .para.m-add')); return { bg: s.backgroundColor, shadow: s.boxShadow }; })()`);
+    assert.equal(para.bg, 'rgba(0, 0, 0, 0)', '새로 생긴 문단은 바탕을 칠하지 않는다');
+    assert.match(para.shadow, /^rgb\(\d+, \d+, \d+\) 0px 0px 0px 2px inset$/, para.shadow);
     await shot('20-본문-AI');
     await click(`[data-para="${ids[1]}"] .para-text`);
     await waitFor(() => frameEval(`!!document.querySelector('[data-editor="para-${ids[1]}"]')`), '문단 고치는 칸');

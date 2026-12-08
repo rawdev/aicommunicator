@@ -121,7 +121,7 @@ What the person does is as follows. Everything is sent as the operations of sect
 | Save to a file | `Save as SVG`, `Save as PNG` | `saveOutput` |
 | Pick only | Tell the host every time the pick changes (section 11) | `setPick` |
 
-- A node with stickers shows a small yellow mark with the memo count at its top right. Drawing memo text on the picture would weaken the advantage of seeing it as one page, so the text shows under "Stickers" in the side panel when the node is picked. Stickers are collapsed to show only the first three lines and expand on click. Stickers left on deleted nodes show separately under "Stickers of deleted nodes" in the side panel and are moved or detached there.
+- A node with stickers shows a small green mark with the memo count at its top right. Drawing memo text on the picture would weaken the advantage of seeing it as one page, so the text shows under "Stickers" in the side panel when the node is picked. Stickers are collapsed to show only the first three lines and expand on click. Stickers left on deleted nodes show separately under "Stickers of deleted nodes" in the side panel and are moved or detached there.
 - In a read-only view (`capabilities().edit` is false) and when it is not the editing instance, editing tools are hidden and only viewing, collapsing and zooming remain.
 - Changes by other participants not yet merged are drawn with `withOthers`, and newly created nodes get a small mark. If there is a conflict, choice buttons are placed at the top (the same as the starter template).
 - If a `change` arrives while a name is being typed, the typed text and cursor are kept, and redrawing is delayed during dragging (plugin-guide section 4.7).
