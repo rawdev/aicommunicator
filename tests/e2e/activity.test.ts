@@ -87,6 +87,7 @@ type ActivityRow = {
   lastCall: { tool: string; at: string } | null;
   doing: { text: string; at: string } | null;
   watchingOther: { id: string; title: string } | null;
+  wakes: { plain: number; codex: Array<{ thread: string; status: string | null; note: string | null }>; chats: { codex: number; other: number } };
 };
 const activityOf = async (doc: string, key = humanKey) => {
   const r = (await api(`/api/documents/${doc}/activity`, undefined, key)) as { ok: boolean; ai: ActivityRow[] };
@@ -156,7 +157,10 @@ test('/activity: AI 키의 알림 연결만 지켜보기로 보고, 바뀌면 ev
   const doc = made.documentId;
   await ai.close();
 
-  assert.deepEqual(await activityOf(doc), [{ participant: AI_ID, name: 'AI', watching: false, watchEndedAt: null, lastCall: null, doing: null, watchingOther: null }]);
+  // wakes 는 이 컴퓨터의 화면에만 가는 깨우기 연결의 종류다(2026-12-08). 닫은 MCP 세션도 코어에 남아 대화창 수는 앞의 시험에 따라 다르다
+  const [{ wakes, ...row }] = await activityOf(doc);
+  assert.deepEqual(row, { participant: AI_ID, name: 'AI', watching: false, watchEndedAt: null, lastCall: null, doing: null, watchingOther: null });
+  assert.deepEqual([wakes.plain, wakes.codex], [0, []]);
   const screen = await openEvents(doc, humanKey);
   const second = await openEvents(doc, humanKey);
   await sleep(100);
@@ -298,5 +302,70 @@ test('MCP: 작업을 받는 도구마다 doing 칸이 있고, 작업을 받지 �
     assert.match(ai.getInstructions() ?? '', /While you do something the person is waiting for \(such as confirming a switch\), write in the request's doing field/);
   } finally {
     await ai.close();
+  }
+});
+
+test('/activity 의 wakes: 코어가 켠 Codex watcher 의 연결(?watch=codex&thread=)과 aic watch 의 연결을 나누고, 그 AI 의 대화창이 Codex 인지 센다(2026-12-08)', async () => {
+  const store = await openStorage('sqlite::memory:');
+  const auth = new Auth(store);
+  await auth.ensureDefaults();
+  const ai = await auth.issue(AI_ID);
+  const human = await auth.issue(HUMAN_ID);
+  const plugins = new Map([[story.manifest.id, story]]);
+  const thread = '00000000-0000-4000-8000-00000000000a';
+  // packages/cli/src/app.ts 가 적는 Codex watcher 의 상태
+  const aiConnection = { since: new Date().toISOString(), at: null, codexWatches: [{ thread, status: 'failed' as const, note: 'Codex connection was not verified.' }] };
+  const own = await startCoreServer({ engine: new Engine(store, runner, plugins), auth, plugins, port: 0, aiConnection });
+  const chat = async (name: string) => {
+    const client = new Client({ name, version: '1.0' });
+    const transport = new StreamableHTTPClientTransport(new URL(`${own.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${ai}` } } });
+    await client.connect(transport);
+    return { client, end: async () => { await transport.terminateSession(); await client.close(); } };
+  };
+  const events = async (doc: string, query = '') => {
+    const ctl = new AbortController();
+    const res = await fetch(`${own.url}/api/documents/${doc}/events${query}`, { headers: { authorization: `Bearer ${ai}` }, signal: ctl.signal });
+    assert.equal(res.status, 200);
+    void res.body!.getReader().read().catch(() => undefined);
+    return () => ctl.abort();
+  };
+  const codex = await chat('codex-mcp-client');
+  const other = await chat('generic-chat');
+  try {
+    const doc = (await choose(own.url, human, await call(codex.client, 'create_document', { title: '깨우기' }))).documentId;
+    const wakes = async () => {
+      const r = (await (await fetch(`${own.url}/api/documents/${doc}/activity`, { headers: { authorization: `Bearer ${human}` } })).json()) as { ai: ActivityRow[] };
+      return r.ai[0].wakes;
+    };
+    // 대화창: 연결할 때의 이름이 Codex 이면 Codex 다. start_work 가 받은 client 가 그보다 먼저다
+    assert.deepEqual((await wakes()).chats, { codex: 1, other: 1 });
+    await call(other.client, 'start_work', { client: 'codex' });
+    assert.deepEqual((await wakes()).chats, { codex: 2, other: 0 });
+    await call(other.client, 'start_work', { client: 'claude-code' });
+    assert.deepEqual((await wakes()).chats, { codex: 1, other: 1 });
+
+    // 표시 없는 연결은 aic watch 이고, 표시한 연결은 그 대화의 watcher 이며 코어가 아는 상태와 글을 함께 준다
+    const plain = await events(doc);
+    await waitFor(async () => (await wakes()).plain === 1, 'aic watch 의 연결');
+    assert.deepEqual((await wakes()).codex, []);
+    const marked = await events(doc, `?watch=codex&thread=${thread}`);
+    await waitFor(async () => (await wakes()).codex.length === 1, 'watcher 의 연결');
+    assert.deepEqual(await wakes(), { plain: 1, codex: [{ thread, status: 'failed', note: 'Codex connection was not verified.' }], chats: { codex: 1, other: 1 } });
+    // 대화 번호의 모양이 아니면 표시로 보지 않는다
+    const odd = await events(doc, '?watch=codex&thread=abc');
+    await waitFor(async () => (await wakes()).plain === 2, '모양이 틀린 표시는 aic watch 로 본다');
+    odd();
+    plain();
+    await waitFor(async () => (await wakes()).plain === 0, '닫힘');
+    marked();
+    await waitFor(async () => (await wakes()).codex.length === 0, 'watcher 의 연결 닫힘');
+    // 대화를 닫으면(DELETE) 세지 않는다
+    await other.end();
+    assert.deepEqual((await wakes()).chats, { codex: 1, other: 0 });
+  } finally {
+    await codex.end();
+    await other.end().catch(() => undefined);
+    await own.close();
+    await store.close();
   }
 });

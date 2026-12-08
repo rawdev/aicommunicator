@@ -5,9 +5,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { isLanIpv4 } from '../../core/src/auth/auth.ts';
+import { assertDataWritable } from '../../core/src/data-folder.ts';
 import { openInBrowser } from '../../core/src/host/open-browser.ts';
 import { folderPicker } from '../../core/src/host/pick-folder.ts';
-import { newAiConnection, START_LINE, type CodexWatchState } from '../../core/src/host/start-guide.ts';
+import { codexServerDownText, codexWatchNextStep, newAiConnection, START_LINE, type CodexWatchState } from '../../core/src/host/start-guide.ts';
 import { readPluginFolders } from '../../core/src/registry/installed.ts';
 import { checkUpdates, plannedPlugins, type UpdateCheckOptions, type UpdateResult } from '../../core/src/registry/updates.ts';
 import { prepareData, startCore, type RunningCore } from '../../core/src/start.ts';
@@ -93,8 +94,13 @@ export interface StartedCore {
   stop(): Promise<void>;
 }
 
+/** Codex 를 깨우지 못하는 watcher 의 상태. 이 상태의 글에는 다음 할 일을 붙인다. */
+const WATCH_TROUBLE: readonly CodexWatchState['status'][] = ['failed', 'uncertain', 'stopped'];
+
 /** 이 프로세스 안에서 코어를 켜고 run.json 을 쓴다. 이미 켜져 있는지는 부르는 쪽이 runningCore 로 먼저 본다. */
 export async function startHere(o: AppOptions & StartExtra): Promise<StartedCore> {
+  // 다른 일(Codex 공유 서버, 표시 파일)보다 먼저 데이터 폴더에 쓸 수 있는지 본다. Codex 의 샌드박스 안이면 밖에서 켜는 방법을 적은 글로 멈춘다(2026-12-08)
+  assertDataWritable(o.data);
   let core!: RunningCore;
   let info!: RunInfo;
   let stopped: Promise<void> | null = null;
@@ -115,44 +121,82 @@ export async function startHere(o: AppOptions & StartExtra): Promise<StartedCore
   // 그 전에 AppData 아래로 등록한 SQLite 저장소와 --db 로 준 AppData 아래 파일은 막지 않고 열되 같은 까닭을 한 줄씩 적는다(rawdev 2026-12-08)
   for (const note of storageFolderNotes(o.data, { db: o.db })) o.log?.(`Warning: ${note}`);
   const dataWarning = dataFolderWarning(dataFolder);
-  const watchState = (thread: string, status: CodexWatchState['status'], note: string) => {
-    watchStates.set(thread, { thread, status, note });
+  // 공유 서버를 다시 켜고 watcher 를 다시 켜려는 대화. 그동안 start_work 가 watcher 를 또 켜지 않는다
+  const recovering = new Set<string>();
+  const watchState = (thread: string, status: CodexWatchState['status'], note: string, next = true) => {
+    // 실패, 확인되지 않음, 멈춤에는 다음에 할 일을 붙인다(rawdev 2026-12-08). AI 가 실패만 전하고 멈춘 일이 있었다. 다음 할 일을 이미 담은 글은 next 가 false 다
+    const full = next && WATCH_TROUBLE.includes(status) ? `${note} ${codexWatchNextStep(thread)}` : note;
+    watchStates.set(thread, { thread, status, note: full });
     aiConnection.codexWatches = [...watchStates.values()];
-    o.log?.(`Codex watch ${thread}: ${status}: ${note}`);
+    o.log?.(`Codex watch ${thread}: ${status}: ${full}`);
     core?.server.notifyAiConnection();
+  };
+  /**
+   * aic watch --thread 를 이 코어의 자식으로 켠다. Codex 에 닿지 못한 실패(failed, 아무것도 보내지 않은 실패)는 알리기 전에 공유 서버를 한 번
+   * 확인하고(없으면 켠다) watcher 를 다시 켠다(rawdev 2026-12-08). 코어가 켠 공유 서버가 멈추면 aic start 를 다시 하기 전에는 돌아오지 않았다.
+   * 다시 켠 watcher 가 또 실패하면 그대로 알린다. 연결된 뒤(ready, waiting)의 실패는 다시 한 번 그렇게 한다.
+   */
+  const spawnWatcher = (thread: string, port: number, retry: boolean) => {
+    watchState(thread, 'connecting', 'Checking the Codex connection. Automatic notification delivery is not ready yet. Call start_work again to check; until then, tell the AI to read_selection in chat.');
+    const out = fs.openSync(path.join(o.data, 'watch-codex.log'), 'a');
+    const child = spawn(process.execPath, [...o.layout.nodeArgs, 'watch', '--thread', thread, '--port', String(port), '--data', o.data], { stdio: ['ignore', out, out, 'ipc'], windowsHide: true });
+    fs.closeSync(out);
+    let canRetry = retry && sharedServer !== undefined;
+    let retrying = false;
+    child.on('message', (message) => {
+      const m = message as { type?: string; status?: CodexWatchState['status']; note?: string };
+      if (watchers.get(thread) !== child || m?.type !== 'aic-codex-watch' || !['connecting', 'ready', 'waiting', 'failed', 'uncertain'].includes(m.status ?? '') || typeof m.note !== 'string') return;
+      if (m.status === 'failed' && canRetry) {
+        retrying = true;
+        watchState(thread, 'connecting', 'The Codex connection failed. AIC is checking the Codex shared server and will try once more.');
+        return;
+      }
+      if (m.status === 'ready' || m.status === 'waiting') canRetry = sharedServer !== undefined;
+      watchState(thread, m.status!, m.note);
+    });
+    child.on('error', (e) => {
+      if (watchers.get(thread) === child) watchState(thread, 'failed', `Could not start aic watch --thread: ${e.message}. Check watch-codex.log.`);
+    });
+    child.on('exit', () => {
+      if (watchers.get(thread) !== child) return;
+      watchers.delete(thread);
+      if (retrying) return recover(thread, port);
+      if (['connecting', 'ready', 'waiting'].includes(watchStates.get(thread)?.status ?? '')) {
+        watchState(thread, 'stopped', 'Codex notification delivery stopped. Check watch-codex.log and run start_work again after restoring the connection.');
+      }
+    });
+    watchers.set(thread, child);
+  };
+  /** 공유 서버를 확인하고(없으면 켠다) watcher 를 한 번 더 켠다. 공유 서버를 켜지 못하면 그 까닭과 AIC 를 다시 켜는 방법을 알린다. */
+  const recover = (thread: string, port: number) => {
+    recovering.add(thread);
+    const done = (server: { status: string; note: string }) => {
+      recovering.delete(thread);
+      if (stopped) return;
+      if (server.status !== 'ready') return watchState(thread, 'failed', codexServerDownText(server.note), false);
+      try {
+        spawnWatcher(thread, port, false);
+      } catch (e) {
+        watchState(thread, 'failed', (e as Error).message);
+      }
+    };
+    sharedServer!.ensure().then(done, (e: Error) => done({ status: 'failed', note: e.message }));
   };
   const codexWatch = (thread: string, port: number) => {
     const running = watchers.get(thread);
-    if (running && running.exitCode === null && running.signalCode === null) {
+    if (recovering.has(thread) || (running && running.exitCode === null && running.signalCode === null)) {
       const state = watchStates.get(thread);
       return { started: false, already: true, ready: state?.status === 'ready', note: state?.note };
     }
+    // 앞의 watcher 가 실패했거나 멈췄으면 다시 켜면서 그 까닭을 함께 돌려준다. 다시 켜면 상태가 connecting 으로 바뀌어 AI 가 실패를 보지 못한다
+    const before = watchStates.get(thread);
+    const previous = before && WATCH_TROUBLE.includes(before.status) ? ` The previous watcher ended (${before.status}): ${before.note}` : '';
     try {
-      watchState(thread, 'connecting', 'Checking the Codex connection. Automatic notification delivery is not ready yet. Call start_work again to check; until then, tell the AI to read_selection in chat.');
-      const out = fs.openSync(path.join(o.data, 'watch-codex.log'), 'a');
-      const child = spawn(process.execPath, [...o.layout.nodeArgs, 'watch', '--thread', thread, '--port', String(port), '--data', o.data], { stdio: ['ignore', out, out, 'ipc'], windowsHide: true });
-      fs.closeSync(out);
-      child.on('message', (message) => {
-        const m = message as { type?: string; status?: CodexWatchState['status']; note?: string };
-        if (watchers.get(thread) === child && m?.type === 'aic-codex-watch' && ['connecting', 'ready', 'waiting', 'failed', 'uncertain'].includes(m.status ?? '') && typeof m.note === 'string') {
-          watchState(thread, m.status!, m.note);
-        }
-      });
-      child.on('error', (e) => {
-        if (watchers.get(thread) === child) watchState(thread, 'failed', `Could not start aic watch --thread: ${e.message}. Check watch-codex.log.`);
-      });
-      child.on('exit', () => {
-        if (watchers.get(thread) !== child) return;
-        watchers.delete(thread);
-        if (['connecting', 'ready', 'waiting'].includes(watchStates.get(thread)?.status ?? '')) {
-          watchState(thread, 'stopped', 'Codex notification delivery stopped. Check watch-codex.log and run start_work again after restoring the connection.');
-        }
-      });
-      watchers.set(thread, child);
-      return { started: true, ready: false, note: watchStates.get(thread)!.note };
+      spawnWatcher(thread, port, true);
+      return { started: true, ready: false, note: `${watchStates.get(thread)!.note}${previous}` };
     } catch (e) {
       watchState(thread, 'failed', (e as Error).message);
-      return { started: false, ready: false, note: (e as Error).message };
+      return { started: false, ready: false, note: watchStates.get(thread)!.note };
     }
   };
   const boot = async (port: number) => {

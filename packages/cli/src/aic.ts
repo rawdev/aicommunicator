@@ -18,7 +18,10 @@ import { aiServerHint, aiServerLines, CLIENT_TITLES, findAiServers, localSetupEn
 import { fetchSample, writeSample } from './sample.ts';
 import { DEFAULT_STORAGE_NAME, exportViaCore, exportWorkViaCore, importLines, importViaCore } from './transfer.ts';
 import { runWatch } from './watch.ts';
-import { inspectCodexConnection, queueCodexWake, resolveCodex, runCodexWatch } from './watch-codex.ts';
+import { askCoreForCodexWatch, inspectCodexConnection, queueCodexWake, resolveCodex, runCodexWatch } from './watch-codex.ts';
+import { codexSandboxAccount, codexShellNextSteps, codexThreadId } from '../../core/src/data-folder.ts';
+import { askCoreToEnsureCodexServer } from './codex-server.ts';
+import { CODEX_THREAD } from '../../core/src/host/start-guide.ts';
 import {
   advisoryNoticeLines,
   advisoryQuestionLines,
@@ -67,12 +70,15 @@ Usage
                                chat apps: ${CLIENTS.join(', ')}
   aic bridge                   Connect a standard input/output chat app to the core (the chat app runs this)
   aic watch [--document <id>]  Print one line and exit when a switch proposal needs the AI's answer or a person's selection
-                               has not been read by the AI (the AI runs this in the background)
+                               has not been read by the AI (the AI runs this in the background). In a Codex shell
+                               (CODEX_THREAD_ID is set), it does not wait: it asks the running core to wake that
+                               conversation and exits
   aic watch --thread <UUID> [--document <id>]
                                Pass AIC notifications to the given Codex conversation and keep waiting (the core starts
                                Codex in the background)
   aic watch --check-codex [--thread <UUID>]
-                               Check the Codex shared server and optional conversation, without watching or queueing
+                               Check the Codex shared server and optional conversation, without watching or queueing.
+                               If the server does not answer, it asks the running core to start it and checks once more
   aic check-link <connection> [--yes]
                                Check that the server of an external connection follows the aic-link rules (for makers).
                                With --yes, it really creates a test representation. For a relay connection ("relay": true),
@@ -474,10 +480,24 @@ async function cmdWatch(args: string[]) {
   const url = process.env.AIC_URL?.replace(/\/mcp\/?$/, '') || readRun(data)?.url || `http://127.0.0.1:${port}`;
   const key = process.env.AIC_KEY || readKeys(data)?.ai;
   if (!key) fail(`Could not find the key. Set the AIC_KEY environment variable, or run aic start once with ${data}.`, 2);
+  // Codex 의 셸이다(2026-12-08). 이 명령이 끝나도 Codex 는 깨지 않으므로 기다리지 않고 코어에 그 대화의 watcher 를 켜 달라고 한다
+  const codexThread = codexThreadId();
+  if (codexThread) return watchFromCodex(url, key, codexThread);
   const result = await runWatch({ url, key, document: values.document, timeoutMs });
   // 출력을 다 내보낸 뒤에 끝낸다.
   process.stdout.write(`${result.line}
 `, () => process.exit(result.code));
+}
+
+/**
+ * Codex 의 셸에서 부른 aic watch, 또는 Codex 의 샌드박스 계정이 부른 aic watch --thread(2026-12-08). 기다리지 않고 켜진 코어에 그 대화를 깨우는
+ * watcher 를 켜 달라고 한 뒤 한 줄로 알리고 끝낸다(watch-codex.ts 의 askCoreForCodexWatch). 코어에 닿지 못했거나 코어가 켜지 못했으면 1 이다.
+ */
+async function watchFromCodex(url: string, key: string, thread: string): Promise<void> {
+  if (!CODEX_THREAD.test(thread)) fail(`This is Codex, but CODEX_THREAD_ID (${thread}) is not a conversation UUID, so nothing was asked. Call start_work of the aic MCP server with codex_thread instead.`, 2);
+  const r = await askCoreForCodexWatch({ url, key, thread: thread.toLowerCase() });
+  // 출력을 다 내보낸 뒤에 끝낸다
+  process.stdout.write(`${r.lines.join('\n')}\n`, () => process.exit(r.code));
 }
 
 /** aic watch 에서 Codex 대화로 보내는 쪽을 고르는 옵션들. */
@@ -497,8 +517,38 @@ async function cmdWatchCodex(args: string[]) {
   if (tokenEnv !== undefined && (!values.remote || !/^[a-z_][a-z_0-9]*$/i.test(tokenEnv) || !process.env[tokenEnv])) {
     fail('Give --remote-auth-token-env the name of an environment variable that has a value, and set --remote.', 2);
   }
+  // Codex 의 Windows 샌드박스 계정이다(2026-12-08). 그 계정의 Codex 는 사람 계정의 공유 서버가 아니라 샌드박스 계정의 집 폴더에서 소켓을 찾다가
+  // 실패한다(os error 10061). 그래서 Codex 를 부르지 않는다. 대화 번호만 준 --thread 는 사람의 계정으로 도는 코어에 맡기고, 점검과 다른 옵션은
+  // 샌드박스 밖에서 돌리라는 글로 멈춘다
+  const sandbox = codexSandboxAccount();
+  if (sandbox) {
+    if (values['check-codex'] || remote !== undefined || tokenEnv !== undefined || values['retry-pending'] || values.document !== undefined || !thread) {
+      fail(
+        `This ran inside Codex's sandbox (Windows account ${sandbox}), which cannot reach the Codex shared server of the person's account or write the AIC data folder, so ${values['check-codex'] ? 'nothing was checked' : 'no watcher was started'}.\n${codexShellNextSteps(thread ?? codexThreadId())}`,
+      );
+    }
+    const { port, data } = common(values);
+    const url = process.env.AIC_URL?.replace(/\/mcp\/?$/, '') || readRun(data)?.url || `http://127.0.0.1:${port}`;
+    const key = process.env.AIC_KEY || readKeys(data)?.ai;
+    if (!key) fail(`Could not find the key. Set the AIC_KEY environment variable, or run aic start once with ${data}.`, 2);
+    return watchFromCodex(url, key, thread);
+  }
   if (values['check-codex']) {
-    const result = await inspectCodexConnection({ codex: resolveCodex(), thread, remote, tokenEnv, signal: AbortSignal.timeout(10000) });
+    const check = () => inspectCodexConnection({ codex: resolveCodex(), thread, remote, tokenEnv, signal: AbortSignal.timeout(10000) });
+    let result: Awaited<ReturnType<typeof check>>;
+    try {
+      result = await check();
+    } catch (e) {
+      // 고른 서버(--remote)가 아니면, 이 데이터 폴더로 켠 코어에 공유 서버를 확인하고 없으면 켜 달라고 한 뒤 한 번 더 점검한다(rawdev 2026-12-08).
+      // 코어가 켠 공유 서버가 멈추면 aic start 를 다시 하기 전에는 돌아오지 않았다. 사람 키는 aic start 가 같은 요청에 쓰는 것이다
+      if (remote !== undefined) throw e;
+      const { data } = common(values);
+      const asked = await askCoreToEnsureCodexServer({ url: process.env.AIC_URL?.replace(/\/mcp\/?$/, '') || readRun(data)?.url, key: readKeys(data)?.human });
+      // 무엇을 해 보았는지(점검의 첫 줄)와 다음에 할 일을 적는다
+      if (!asked.ready) fail(`${(e as Error).message.split('\n')[0]}\n${asked.line}`);
+      console.log(asked.line);
+      result = await check();
+    }
     console.log('Codex shared server: reachable.');
     if (result.serverAgent) console.log(`Server: ${result.serverAgent}`);
     if (result.thread) console.log(`Conversation ${result.thread}: ${result.loaded === true ? 'loaded on this server' : result.loaded === false ? 'stored, but not loaded on this server' : 'found; loaded state unavailable'}.`);
@@ -538,6 +588,8 @@ async function cmdWatchCodex(args: string[]) {
   } catch (e) {
     if (!stop.signal.aborted) {
       state((e as { notSent?: boolean }).notSent ? 'failed' : 'uncertain', (e as Error).message);
+      // Codex 의 셸에서 AI 가 직접 켠 것이면 다음에 할 일을 붙인다(rawdev 2026-12-08). 코어가 켠 watcher(IPC 가 있다)는 코어가 붙인다
+      if (!process.send && codexThreadId()) throw new Error(`${(e as Error).message}\n${codexShellNextSteps(thread)}`);
       throw e;
     }
     console.log('Stopped the connection. A notification that was being sent is checked for handling in AIC when you run this again.');

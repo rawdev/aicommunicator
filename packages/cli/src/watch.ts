@@ -133,12 +133,15 @@ export function runWatch(o: WatchOptions): Promise<WatchResult> {
   return watch(o);
 }
 
-/** 어댑터는 시작 결과를 미리 보기만 한다. pending 이 사라지면 다음 작업으로 넘어갈 수 있게 알린다. */
-export function observeWatch(o: WatchOptions, pending?: string): Promise<WatchResult & WatchObservation> {
-  return watch(o, { pending });
+/**
+ * 어댑터는 시작 결과를 미리 보기만 한다. pending 이 사라지면 다음 작업으로 넘어갈 수 있게 알린다. thread 는 Codex 대화 번호다. 주면 작업의 알림 연결에
+ * ?watch=codex&thread=<대화 번호> 를 붙여, 코어가 이 연결을 그 대화의 watcher 로 알아보게 한다(2026-12-08, 화면의 눈 아이콘).
+ */
+export function observeWatch(o: WatchOptions, pending?: string, thread?: string): Promise<WatchResult & WatchObservation> {
+  return watch(o, { pending, thread });
 }
 
-async function watch(o: WatchOptions, observe?: { pending?: string }): Promise<WatchResult & WatchObservation> {
+async function watch(o: WatchOptions, observe?: { pending?: string; thread?: string }): Promise<WatchResult & WatchObservation> {
   const base = o.url.replace(/\/+$/, '');
   const retryMs = o.retryMs ?? 2000;
   const maxRetries = o.maxRetries ?? 5;
@@ -330,7 +333,8 @@ async function watch(o: WatchOptions, observe?: { pending?: string }): Promise<W
    * 이어진 뒤에는 failures 를 0 으로 돌린다.
    */
   const listen = async (documentId: string, connected: () => void): Promise<WatchResult | { moveTo: string } | null> => {
-    const res = await fetch(`${base}/api/documents/${encodeURIComponent(documentId)}/events`, { headers, signal });
+    const mark = observe?.thread ? `?watch=codex&thread=${encodeURIComponent(observe.thread)}` : '';
+    const res = await fetch(`${base}/api/documents/${encodeURIComponent(documentId)}/events${mark}`, { headers, signal });
     if (res.status === 401) throw new KeyRefused();
     if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
     if (!observe) connected();

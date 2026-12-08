@@ -2,6 +2,7 @@
 // AI 가 aic watch 를 켜지 않거나 AIC 를 부르지 않는 일이 실제로 있어서, 화면이 대화창마다 맞춘 첫 말을 보이고 사람이 복사해 보낸다.
 // 코어는 이 코어가 켜진 뒤 AI 참여자가 MCP 세션을 처음 연 때를 메모리에 적고, 화면은 그때까지만 이 칸을 스스로 연다.
 // 키는 어디에도 싣지 않는다. watch 명령과 등록 명령은 키를 데이터 폴더에서 읽는다.
+import { outsideCodex } from '../data-folder.ts';
 
 /** 이 코어(프로세스)가 켜진 때와 AI 가 처음 연결한 때. 같은 프로세스에서 코어를 다시 켜도(플러그인 설치) 같은 것을 쓴다. */
 export interface AiConnection {
@@ -87,6 +88,24 @@ export function startPrompt(_o?: { background?: boolean; codexWatch?: boolean; w
 
 export const CODEX_THREAD = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 
+/** Codex 를 깨우지 못하는 동안 읽는 방법. */
+const READ_UNTIL = 'Until then, the AI reads what the person sends from the screen with read_selection when the person says so.';
+
+/**
+ * Codex 대화를 깨우는 watcher 가 실패했거나(failed), 알림이 갔는지 모르거나(uncertain), 멈췄을 때(stopped) 그 글 뒤에 붙이는 다음 할 일(rawdev 2026-12-08).
+ * AI 가 실패만 전하고 멈춘 일이 있었다. 이 글은 start_work 의 답과 화면의 연결 정보에 함께 보이므로 AI 와 사람이 다 읽을 수 있게 쓴다. 점검 명령은
+ * 공유 서버가 없으면 켜진 코어에 켜 달라고도 한다(aic.ts 의 --check-codex).
+ */
+export function codexWatchNextStep(thread: string, platform: NodeJS.Platform = process.platform): string {
+  return `Next: run aic watch --check-codex --thread ${thread} ${outsideCodex(platform)} to see what is wrong (an AI in Codex asks the person to, or runs it outside the sandbox through Codex's approval); it also asks AIC to start the Codex shared server if it is not running. Then call start_work again with codex_thread. ${READ_UNTIL}`;
+}
+
+/** 코어가 Codex 의 공유 서버를 다시 켜지 못했을 때의 글(rawdev 2026-12-08). detail 은 manageCodexServer 가 준 까닭이다. */
+export function codexServerDownText(detail: string, platform: NodeJS.Platform = process.platform): string {
+  const why = detail.trim().replace(/\.*$/, '.');
+  return `The Codex shared server is not running and AIC could not start it: ${why === '.' ? 'no reason was given.' : why} Restart AIC (aic stop, then aic open ${outsideCodex(platform)}), then call start_work again with codex_thread. ${READ_UNTIL}`;
+}
+
 /**
  * start_work 의 응답 가운데 "그 대화창을 깨우는 방법"(032 35절). 대화창이 밖에서 깨울 수 있는 종류인지에 따라 다르다.
  * - Claude Code: aic watch 를 AI 가 백그라운드로 켠다. 그 명령이 끝나면 Claude Code 가 AI 를 다시 부른다.
@@ -124,8 +143,10 @@ export function wakeFor(o: { client: WorkClient; watchCommand?: string | null; c
           : 'This core was not started with the aic command, so there is no command to wake Codex. Check what the person did on the screen when the person tells you.',
       };
     }
-    const r = o.codexWatch(o.codexThread.toLowerCase());
-    if (!r.started && !r.already) return { how: 'codex_watch', ready: false, note: `Could not start aic watch --thread${r.note ? `: ${r.note}` : ''}. Check what the person did on the screen when the person tells you.` };
+    const thread = o.codexThread.toLowerCase();
+    const r = o.codexWatch(thread);
+    // 코어(app.ts)가 주는 실패의 글에는 다음 할 일이 이미 붙어 있다. 글이 없으면 여기서 붙인다
+    if (!r.started && !r.already) return { how: 'codex_watch', ready: false, note: r.note ? `Could not start aic watch --thread: ${r.note}` : `Could not start aic watch --thread. ${codexWatchNextStep(thread)}` };
     if (r.ready !== true) return { how: 'codex_watch', ready: false, note: r.note ?? 'Codex connection is being checked. Automatic notification delivery is not ready. Call start_work again to check the result; until then, read_selection when the person tells you.' };
     return { how: 'codex_watch', ready: true, note: `${r.already ? 'aic watch --thread, which wakes this conversation, is already running' : 'Started aic watch --thread in the background, which wakes this conversation'}. When the person picks a switch or sends a selection on the screen, a notice comes to this conversation. The command follows the work you call tools on, so when you move to another work, just call that work's tools. You do not need to start it, stop it, or restart it with --document.` };
   }

@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import Database from 'better-sqlite3';
+import { codexShellNextSteps } from '../../core/src/data-folder.ts';
 import { observeWatch, type WatchOptions, type WatchWake } from './watch.ts';
 
 const exec = promisify(execFile);
@@ -94,7 +95,7 @@ export async function runCodexWatch(o: CodexWatchOptions) {
     try {
       for (;;) {
         round = new AbortController();
-        const result = await observeWatch({ ...o, signal: AbortSignal.any([stopAll.signal, round.signal]), document: binding.document }, binding.pending?.key);
+        const result = await observeWatch({ ...o, signal: AbortSignal.any([stopAll.signal, round.signal]), document: binding.document }, binding.pending?.key, o.thread);
         if (o.signal?.aborted) return result;
         if (round.signal.aborted) continue;
         // 작업이 여럿인데 아직 어느 작업인지 모르면 끝내지 않고 이 대화의 AI 가 작업 도구를 부르기를 기다린다
@@ -231,6 +232,61 @@ async function followFocus(
     }
     await pause(2000);
   }
+}
+
+export interface AskCodexWatch {
+  /** 코어 주소. http://127.0.0.1:4320 같은 것. */
+  url: string;
+  /** aic watch 가 쓰는 키(AIC_KEY 나 keys.json 의 AI 키). */
+  key: string;
+  thread: string;
+  /** 시험이 바꿔 넣는다. */
+  fetch?: typeof fetch;
+  platform?: NodeJS.Platform;
+}
+
+/**
+ * Codex 의 셸에서 부른 aic watch(2026-12-08). 셸의 명령은 끝나도 Codex 를 깨우지 못하므로 기다리지 않고, 켜진 코어에 그 대화를 깨우는 watcher 를
+ * 켜 달라고 한다(POST /api/codex-watch, start_work 의 codex_thread 와 같은 일). 코어는 사람의 계정으로 돌므로 Codex 의 샌드박스 계정에서 불러도
+ * 사람 계정의 Codex 공유 서버를 쓴다. code 0 은 코어가 켰거나 이미 켜 두었고, 1 은 코어에 닿지 못했거나 코어가 켜지 못했다. 던지지 않는다.
+ */
+export async function askCoreForCodexWatch(o: AskCodexWatch): Promise<{ code: 0 | 1; lines: string[] }> {
+  const call = o.fetch ?? fetch;
+  // 코어에 닿지 못했거나 코어가 켜지 못했을 때 AI 가 차례로 할 일(rawdev 2026-12-08). 셸의 명령 대신 MCP 로 같은 일을 하게 한다
+  const nextSteps = codexShellNextSteps(o.thread, o.platform);
+  let res: Response;
+  try {
+    res = await call(`${o.url.replace(/\/+$/, '')}/api/codex-watch`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${o.key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ thread: o.thread }),
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch (e) {
+    return { code: 1, lines: [`This is Codex, so aic watch does not wait here. It could not reach AIC at ${o.url} to ask it to wake this conversation (${(e as Error).message}).`, nextSteps] };
+  }
+  const out = (await res.json().catch(() => null)) as { ok?: boolean; started?: boolean; already?: boolean; ready?: boolean; note?: string; summary?: string; error?: string } | null;
+  if (res.status === 401 || res.status === 403) {
+    return { code: 1, lines: [`This is Codex, so aic watch does not wait here. AIC at ${o.url} did not accept the request (${out?.summary ?? out?.error ?? `HTTP ${res.status}`}).`, nextSteps] };
+  }
+  if (res.status === 404) return { code: 1, lines: ['This is Codex, so aic watch does not wait here. The running core is older and cannot start the Codex watcher on request. Stop it and start AIC again with this version.', nextSteps] };
+  if (!res.ok || !out || out.ok !== true) {
+    return { code: 1, lines: [`This is Codex, so aic watch does not wait here. AIC could not start the watcher that wakes this conversation: ${out?.summary ?? out?.error ?? `HTTP ${res.status}`}`, nextSteps] };
+  }
+  if (!out.started && !out.already) {
+    return { code: 1, lines: [`This is Codex, so aic watch does not wait here. AIC could not start the watcher that wakes this conversation${out.note ? `: ${out.note}` : '.'}`, nextSteps] };
+  }
+  const head = out.already
+    ? 'This is Codex. AIC is already waking this conversation through the Codex shared server; you do not need to run aic watch.'
+    : 'This is Codex. Asked AIC to wake this conversation through the Codex shared server; you do not need to run aic watch.';
+  return {
+    code: 0,
+    lines: [
+      head,
+      ...(out.ready !== true && out.note ? [`Status: ${out.note}`] : []),
+      'If you have not done it yet, call start_work with codex_thread set to CODEX_THREAD_ID, so that the watcher follows the work you call tools on.',
+    ],
+  };
 }
 
 export function codexWakeMessage(wake: WatchWake): string {

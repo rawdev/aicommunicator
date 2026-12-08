@@ -2,6 +2,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { assertDataWritable } from '../../core/src/data-folder.ts';
 import { checkDataFolder, dataFolderWarning } from './appdata.ts';
 import type { Layout } from './paths.ts';
 
@@ -166,6 +167,9 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  */
 export async function startBackground(l: Layout, data: string, port: number, extra: string[] = [], waitMs = 30_000): Promise<RunInfo> {
   await refuseIfKeyRejected(data, port);
+  // 이 프로세스가 데이터 폴더에 쓰지 못하면(Codex 의 샌드박스 같은 것) core.log 를 열다 EPERM 으로 끝나지 않고 무엇을 하면 되는지 적은 글로
+  // 멈춘다(2026-12-08, core/src/data-folder.ts). bridge 는 이 글을 대화창에 낸다
+  assertDataWritable(data);
   fs.mkdirSync(data, { recursive: true });
   const log = fs.openSync(logFile(data), 'a');
   const child = spawn(process.execPath, [...l.nodeArgs, 'start', '--port', String(port), '--data', data, '--log-file', logFile(data), ...extra], {

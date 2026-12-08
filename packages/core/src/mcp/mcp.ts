@@ -230,14 +230,16 @@ export async function startUpdates(
 
 /**
  * GUIDE 바로 뒤에 두는 "옮기기와 선택 지켜보기"(032 3.4절). 사람은 AI 가 말하지 않는 동안에도 화면에서 AI 의 제안에 답하고 선택을 보낸다. MCP 서버는
- * AI 를 깨울 수 없으므로, 셸 명령을 백그라운드로 돌리는 대화창에서는 aic watch 가 끝나는 것으로 AI 를 다시 부른다.
+ * AI 를 깨울 수 없으므로, 셸 명령을 백그라운드로 돌리는 대화창에서는 aic watch 가 끝나는 것으로 AI 를 다시 부른다. Codex 의 줄을 맨 앞에 두고 명령
+ * 줄에 Codex 의 것이 아니라고 적는다(2026-12-08, Codex 의 AI 가 이 명령을 그대로 돌렸다). 실제로 막는 것은 명령 쪽이다(aic watch 가 Codex 의 셸에서는
+ * 기다리지 않고 코어에 그 대화의 watcher 를 켜 달라고 한다).
  */
 export function watchGuideText(command: string): string {
   return `Watching for switches and selections
+- Codex: do not start or stop this command yourself. Call start_work with codex_thread instead. The core then runs a watcher for your conversation in the background, and it follows the work you call tools on. When you move to another work, just call that work's tools; you do not restart the watcher.
 - Even while you are not talking, the person can answer your switch proposal on the screen, or point at the screen or an output and send a selection with words. When the person switches screens on their own, it does not wait for your answer, so it does not wake you. If your chat app runs shell commands in the background and calls you again when the command ends (Claude Code and others), start the command below in the background when you start working in a work. If it has no such feature, do not start it, and learn about these as before, from switch_proposal in responses and "Current selection" in read_concept.
 - aic watch watches one work. Keep one command running for each work you work in, started with --document <work id>. When you start working in another work, start a command for that work too. Without --document, it watches the only work, or the work the person opened last on the screen and moves when the person opens another.
-- Codex: do not start or stop this command yourself. Call start_work with codex_thread instead. The core then runs a watcher for your conversation in the background, and it follows the work you call tools on. When you move to another work, just call that work's tools; you do not restart the watcher.
-- Command: ${command}
+- Command (Claude Code and other apps that call you again when a background command ends. Not for Codex): ${command}
   In PowerShell, put & at the very front. Add --document <work id> for the work you work in.
 - When a proposal that needs your answer appears, the command prints the base revision and a summary of the changes you have not seen yet, and ends. If there are no changes, call answer_switch right away with that base. If there are changes, judge from the summary, and call read_changes only when you need to see more. If the command tells you to call read_changes and read_concept without a summary, do so. Tell the person in one or two sentences what you did, and start the command again.
 - The command also ends when the person makes a selection you have not read with read_selection yet. Then read that selection with read_selection, work as the person's words say, tell them what you did, and start the command again. A selection you have already read does not wake you again. If read_selection says another conversation already took the selection, there is nothing to do for it.
@@ -440,6 +442,8 @@ export function buildMcpServer(
       dataFolderWarning?: string;
       /** 이 컴퓨터의 사람이 지금 화면에서 연 작업의 id(rawdev 2026-12-07). 마지막으로 연 것이 앞이다. start_work 가 open_on_screen 으로 싣는다. */
       screenWorks?: () => string[];
+      /** start_work 가 받은 대화창(2026-12-08). 서버가 이 MCP 대화의 것으로 적고, 화면의 눈 아이콘이 그 AI 의 대화가 모두 Codex 인지 본다. */
+      noteClient?: (client: WorkClient) => void;
     };
   },
 ): McpServer {
@@ -710,6 +714,7 @@ export function buildMcpServer(
         // 이 연결이 어느 Codex 대화의 것인지 적어 둔다. 그 대화의 aic watch 가 AI 가 일하는 작업을 따라간다(rawdev 2026-11-29)
         if (client === 'codex' && codex_thread && CODEX_THREAD.test(codex_thread)) codexThread = codex_thread.toLowerCase();
         workClient = client;
+        session?.noteClient?.(client);
         const wake = wakeFor({ client, watchCommand: opts?.watchCommand ?? null, ...(codex_thread ? { codexThread: codex_thread } : {}), ...(session?.codexWatch ? { codexWatch: session.codexWatch } : {}) });
         const screenNote =
           screen === 'opened'

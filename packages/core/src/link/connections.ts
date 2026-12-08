@@ -4,6 +4,7 @@
 // 이 모듈은 DB 를 모른다. 파일 읽기는 저장 작업 밖에서만 부른다(032 2.2절 "transaction 안에서는 외부를 부르지 않는다").
 import fs from 'node:fs';
 import path from 'node:path';
+import { ownerOnly } from '../data-folder.ts';
 
 /**
  * 연결 하나. 표준 입출력 연결은 이 컴퓨터에서 명령을 실행하는 것이므로 사람이 쓴 파일에서만 온다. messages 는 제조사가 내놓은 메시지
@@ -512,7 +513,8 @@ export class FileSecretStore implements SecretStore {
     } finally {
       fs.rmSync(tmp, { force: true });
     }
-    fs.chmodSync(this.file, 0o600);
+    // Windows 에서는 하지 않고, 그 밖에서도 실패하면 경고만 한다. 쓴 것은 그대로다(data-folder.ts)
+    ownerOnly(this.file);
   }
 
   values(): string[] {

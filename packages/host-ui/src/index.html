@@ -50,6 +50,8 @@
   /* 이 AI 의 aic watch 가 다른 작업을 지켜보는 중(rawdev 2026-12-07). 눈은 뜬 아이콘 그대로이고, 이 작업에서는 바로 닿지 않으므로 경고색과 점선
      테두리로 켜짐과 꺼짐 사이로 보인다 */
   #watchState[data-watch="other"] { color: var(--warn); border-color: var(--warn); border-style: dashed; }
+  /* 켜져 있지만 이 대화창을 깨우지 못함(rawdev 2026-12-08). 연결은 있으므로 눈은 뜬 아이콘이고, 꺼짐처럼 경고색 테두리와 옅은 경고색 바탕으로 보인다 */
+  #watchState[data-watch="stuck"] { color: var(--warn); border-color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
   /* 외부 연결의 표시(external-links.md 11절 6번, rawdev 2026-12-05). 연결마다 이름과 등 하나다. 주고받는 동안과 끝난 뒤 잠시는 녹색, 그 밖에는
      검은색이다. 어두운 화면에서도 검은 등이 보이도록 등에 밝은 테두리를 둔다. 색만으로 알리지 않도록 상태는 aria-label 에도 있고, 자세한 것은 title 에
      있다. 계속 움직이는 효과는 두지 않는다 */

@@ -53,7 +53,7 @@ import type { LoadedPlugin } from '../runner/runner.ts';
 import { isLanguage, LANGUAGES, LanguageSetting, type Language } from '../settings/language.ts';
 import { FolderListError, listFolders } from '../store/folders.ts';
 import type { PickFolder } from './pick-folder.ts';
-import { newAiConnection, startGuideView, type AiConnection, type SessionHooks } from './start-guide.ts';
+import { CODEX_THREAD, newAiConnection, startGuideView, type AiConnection, type SessionHooks } from './start-guide.ts';
 import { StorageUnavailableError } from '../store/routing.ts';
 import { StorageRequestError, type LoginInput, type StorageCatalog } from '../store/storages.ts';
 import { StoreBusyError, type ParticipantRow } from '../store/store.ts';
@@ -350,7 +350,7 @@ export function startCoreServer(opts: {
     return s ? advisoryView(s) : { id: pkg, title: plugin.manifest.title ?? pkg, blocked: true };
   };
   // ai 는 그 대화가 initialize 에서 알린 clientInfo.name 이다. 사용 보고를 켠 동안 그 대화가 부를 때마다 그날의 AI 앱 이름에 넣는다(usage-stats.ts)
-  const sessions = new Map<string, { transport: StreamableHTTPServerTransport; server: McpServer; participant: ParticipantId; ai?: unknown }>();
+  const sessions = new Map<string, { transport: StreamableHTTPServerTransport; server: McpServer; participant: ParticipantId; ai?: unknown; chat?: { client: string | null } }>();
   // 커서를 쥔 AI 대화(MCP 세션)의 연결이 아직 열려 있는가(032 33절 12번). 닫힌 대화가 쥔 커서는 다른 대화가 가져간다
   engine.cursors.connectionOpen = (session) => sessions.has(session);
   let port = opts.port ?? 0;
@@ -388,6 +388,30 @@ export function startCoreServer(opts: {
   };
   // 선택을 맡은 대화의 연결이 닫혔으면 다음에 읽는 대화가 맡는다(rawdev 2026-12-07)
   activity.connectionOpen = (session) => sessions.has(session);
+  /**
+   * 그 AI 의 지켜보기가 대화창을 깨울 수 있는지 가르는 재료(AiActivityView 의 wakes, 2026-12-08). 이 작업에 열린 연결의 종류, Codex watcher 마다 코어가
+   * 아는 상태(aiConnection.codexWatches, packages/cli/src/app.ts 가 적는다), 그 AI 의 열린 MCP 대화가 Codex 인지다. 대화창은 start_work 가 받은 client 를
+   * 먼저 보고, 없으면 initialize 의 앱 이름에 codex 가 드는지 본다(Codex 는 codex-mcp-client).
+   */
+  const wakesOf = (documentId: string, participant: ParticipantId): NonNullable<AiActivityView['wakes']> => {
+    const kinds = activity.watchKinds(documentId, participant);
+    const states = aiConnection.codexWatches ?? [];
+    const chats = { codex: 0, other: 0 };
+    for (const s of sessions.values()) {
+      if (s.participant !== participant) continue;
+      const codex = s.chat?.client ? s.chat.client === 'codex' : /codex/i.test(typeof s.ai === 'string' ? s.ai : '');
+      if (codex) chats.codex += 1;
+      else chats.other += 1;
+    }
+    return {
+      plain: kinds.plain,
+      codex: kinds.codex.map((thread) => {
+        const state = states.find((w) => w.thread === thread);
+        return { thread, status: state?.status ?? null, note: state?.note ?? null };
+      }),
+      chats,
+    };
+  };
   // AI 가 사람의 화면에서 가리켜 보이는 곳(draft_ai_show_on_screen.md). 메모리에만 두고, 그 작업의 사람 알림 연결(이 컴퓨터의 사람과 원격 사람)에만
   // 보낸다. engine.onNotice 로 보내지 않는 것은 AI 키의 연결(aic watch)을 깨우지 않기 위해서다(4절 5번). 몸은 한 줄의 JSON 이다
   const showings = new Showings(engine, reads);
@@ -481,6 +505,8 @@ export function startCoreServer(opts: {
     const clientName: unknown = parsed.params.clientInfo?.name;
     opts.pluginManager?.sawAiClient(clientName);
     opts.usage?.sawAi(clientName);
+    // 이 대화가 start_work 에 알린 대화창(2026-12-08). 화면의 눈 아이콘이 그 AI 의 대화가 모두 Codex 인지 본다
+    const chat: { client: string | null } = { client: null };
     const server = buildMcpServer(engine, reads, generations, switches, links, participant, {
       watchCommand: opts.watchCommand,
       ...(opts.pluginMcpCommand ? { pluginMcpCommand: opts.pluginMcpCommand } : {}),
@@ -501,13 +527,16 @@ export function startCoreServer(opts: {
         ...(opts.session?.dataFolderWarning ? { dataFolderWarning: opts.session.dataFolderWarning } : {}),
         focus: setFocus,
         screenWorks,
+        noteClient: (client: string) => {
+          chat.client = client;
+        },
       },
     });
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => randomUUID(),
       enableJsonResponse: true,
       onsessioninitialized: (id) => {
-        sessions.set(id, { transport, server, participant, ai: clientName });
+        sessions.set(id, { transport, server, participant, ai: clientName, chat });
         void noteMcpSession(participant);
       },
     });
@@ -1185,6 +1214,20 @@ export function startCoreServer(opts: {
       if (!opts.ensureCodexServer) return json(res, 404, { error: 'This core does not manage a Codex shared server' });
       return json(res, 200, { ok: true, ...await opts.ensureCodexServer() });
     }
+    // Codex 의 셸에서 돌린 aic watch 가 그 대화를 깨우는 watcher 를 켜 달라고 한다(2026-12-08). start_work 의 codex_thread 와 같은 일이고 같은
+    // codexWatch 를 부른다. 셸의 명령은 Codex 를 깨우지 못하고, Codex 의 샌드박스 계정은 사람 계정의 Codex 공유 서버를 찾지 못하므로 코어(사람의
+    // 계정)가 켠다. 이 컴퓨터에 프로세스를 켜는 일이라 이 컴퓨터의 참여자만 받는다. 키는 다른 요청처럼 먼저 확인했다(aic watch 는 AI 키로 부른다)
+    if (url.pathname === '/api/codex-watch') {
+      if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
+      if (!localCaller(req, participant)) return localOnly(res);
+      const b = (await body(req)) as { thread?: unknown };
+      if (typeof b.thread !== 'string' || !CODEX_THREAD.test(b.thread)) throw new AicError('INVALID_INPUT', 'thread is the UUID of the Codex conversation (CODEX_THREAD_ID)');
+      const start = opts.session?.codexWatch;
+      if (!start) {
+        return json(res, 200, { ok: false, reason: 'unavailable', summary: 'This core cannot start the Codex watcher, because it was not started with the aic command (or AIC_NO_CODEX_WATCH is set).' });
+      }
+      return json(res, 200, { ok: true, ...start(b.thread.toLowerCase(), port) });
+    }
     // 코어 끄기(aic stop). 사람 키로만 받는다. 답한 뒤 켠 쪽이 저장소를 닫고 끝낸다
     if (url.pathname === '/api/stop') {
       if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
@@ -1653,12 +1696,19 @@ export function startCoreServer(opts: {
         // 화면의 기다림 상자(032 22절 4번). 이 작업의 AI 참여자마다 메모리의 활동을 붙인다.
         // 그 AI 의 watch 가 다른 작업을 지켜보고 있으면 그 작업의 id 와 이름도 붙인다(rawdev 2026-12-07). 이름은 그때만 작업 목록에서 읽는다.
         // 다른 작업의 이름이므로 이 컴퓨터의 참여자에게만 싣는다. 원격 참여자는 그 작업에 들지 않았을 수 있다(draft_participant_cursor.md 2.3절)
+        // 지켜보기가 대화창을 깨울 수 있는지 가르는 재료(wakes, 2026-12-08)도 이 컴퓨터의 참여자에게만 싣는다. Codex 대화 번호와 watcher 의 글은 이
+        // 컴퓨터의 것이다
         let titles: Map<string, string> | null = null;
         const ai: AiActivityView[] = [];
         for (const a of await reads.aiParticipants(ctx)) {
           const other = ctx.local !== false ? activity.watchingElsewhere(ctx.documentId, a.participant) : null;
           if (other) titles ??= new Map((await engine.storage.listDocuments()).map((d) => [d.id, d.title]));
-          ai.push({ ...a, ...activity.view(ctx.documentId, a.participant), watchingOther: other ? { id: other, title: titles?.get(other) ?? other } : null });
+          ai.push({
+            ...a,
+            ...activity.view(ctx.documentId, a.participant),
+            watchingOther: other ? { id: other, title: titles?.get(other) ?? other } : null,
+            ...(ctx.local !== false ? { wakes: wakesOf(ctx.documentId, a.participant) } : {}),
+          });
         }
         return json(res, 200, { ok: true, ai });
       }
@@ -1723,10 +1773,14 @@ export function startCoreServer(opts: {
           if (participant === HUMAN_ID) openOwnScreen(ctx.documentId, res);
         }
         if (ai) {
-          activity.open(ctx.documentId, participant);
+          // Codex 대화의 watcher(aic watch --thread)는 ?watch=codex&thread=<대화 번호> 를 붙여 연다(2026-12-08). 붙이지 않은 것은 aic watch 다.
+          // 화면의 눈 아이콘이 둘을 가른다. 옛 watcher 는 붙이지 않으므로 aic watch 로 보인다
+          const thread = (url.searchParams.get('thread') ?? '').toLowerCase();
+          const codex = url.searchParams.get('watch') === 'codex' && CODEX_THREAD.test(thread) ? thread : undefined;
+          activity.open(ctx.documentId, participant, codex);
           res.on('close', () => {
             set.delete(res);
-            activity.close(ctx.documentId, participant);
+            activity.close(ctx.documentId, participant, codex);
           });
         }
         return undefined;

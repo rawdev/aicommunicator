@@ -12,7 +12,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { AI_ID, Auth, Engine, HUMAN_ID, openStorage } from '../../packages/core/src/index.ts';
 import { startCoreServer } from '../../packages/core/src/host/server.ts';
 import { listZip, readZipEntry } from '../../packages/core/src/store/bundle.ts';
-import { CORE_LOG_NOTE, coreLogFor, GUIDE_CLIENTS, START_LINE, startPrompt, wakeFor, type SessionHooks } from '../../packages/core/src/host/start-guide.ts';
+import { codexServerDownText, codexWatchNextStep, CORE_LOG_NOTE, coreLogFor, GUIDE_CLIENTS, START_LINE, startPrompt, wakeFor, type SessionHooks } from '../../packages/core/src/host/start-guide.ts';
 import { GUIDE } from '../../packages/core/src/mcp/mcp.ts';
 import type { LoadedPlugin } from '../../packages/core/src/runner/runner.ts';
 import { runner, story } from '../conformance/helpers.ts';
@@ -29,6 +29,22 @@ test('사람이 AI 에게 보낼 글은 대화창과 상관없이 한 줄이고 
   assert.match(START_LINE, /start_work/);
   assert.ok(!START_LINE.includes('\n'));
   assert.doesNotMatch(START_LINE, /[—·]/);
+});
+
+test('Codex watcher 가 깨우지 못할 때의 다음 할 일: 점검 명령, 다시 start_work, 그동안 read_selection. 공유 서버를 켜지 못하면 AIC 를 다시 켜라고 한다(rawdev 2026-12-08)', () => {
+  const thread = THREAD.toLowerCase();
+  assert.equal(
+    codexWatchNextStep(thread, 'win32'),
+    `Next: run aic watch --check-codex --thread ${thread} in PowerShell from the Start menu to see what is wrong (an AI in Codex asks the person to, or runs it outside the sandbox through Codex's approval); it also asks AIC to start the Codex shared server if it is not running. Then call start_work again with codex_thread. Until then, the AI reads what the person sends from the screen with read_selection when the person says so.`,
+  );
+  assert.match(codexWatchNextStep(thread, 'linux'), /--thread \S+ in a terminal outside Codex to see/);
+  assert.equal(
+    codexServerDownText('Codex was not found. AIC and Claude watch remain available.', 'win32'),
+    'The Codex shared server is not running and AIC could not start it: Codex was not found. AIC and Claude watch remain available. Restart AIC (aic stop, then aic open in PowerShell from the Start menu), then call start_work again with codex_thread. Until then, the AI reads what the person sends from the screen with read_selection when the person says so.',
+  );
+  assert.match(codexServerDownText('connection refused (os error 10061)', 'win32'), /could not start it: connection refused \(os error 10061\)\. Restart AIC/);
+  assert.match(codexServerDownText('  ', 'win32'), /could not start it: no reason was given\. Restart/);
+  for (const text of [codexWatchNextStep(thread), codexServerDownText('x')]) assert.doesNotMatch(text, /[—·]/);
 });
 
 test('대화창을 깨우는 방법: Claude Code 는 백그라운드 명령, Codex 는 대화 번호를 받아 코어가 켜는 지켜보기, 그 밖은 없다', () => {
@@ -54,6 +70,9 @@ test('대화창을 깨우는 방법: Claude Code 는 백그라운드 명령, Cod
   const failed = wakeFor({ client: 'codex', codexThread: THREAD, codexWatch: () => ({ started: false, note: '명령이 없다' }) });
   assert.equal(failed.ready, false);
   assert.match(failed.note, /Could not start aic watch --thread: 명령이 없다/);
+  // 까닭의 글이 없으면 다음 할 일을 여기서 붙인다(rawdev 2026-12-08). 코어(app.ts)가 주는 글에는 이미 붙어 있다
+  const bare = wakeFor({ client: 'codex', codexThread: THREAD, codexWatch: () => ({ started: false }) });
+  assert.equal(bare.note, `Could not start aic watch --thread. ${codexWatchNextStep(THREAD.toLowerCase())}`);
   const checking = wakeFor({ client: 'codex', codexThread: THREAD, codexWatch: () => ({ started: true, ready: false, note: 'Checking the connection' }) });
   assert.equal(checking.ready, false, '프로세스 spawn만으로 전달 준비 완료가 아니다');
   assert.equal(checking.note, 'Checking the connection');

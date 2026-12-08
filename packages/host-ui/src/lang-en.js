@@ -30,6 +30,7 @@ globalThis.AIC_LANG_EN = {
     'aic watch is watching another work ({title}). The AI does not learn right away what you send from this work. Ask the AI to work in this work',
   'AI 가 일하는 중이라 aic watch 가 잠시 꺼져 있습니다. 일을 마친 뒤에도 꺼져 있으면 AI 에게 aic watch 를 켜 달라고 하세요': 'aic watch is off for a moment while the AI works. If it is still off after the AI finishes, ask the AI to turn aic watch on',
   'aic watch 꺼짐: 화면에서 보낸 것을 AI 가 바로 알지 못합니다. AI 에게 aic watch 를 켜 달라고 하세요': 'aic watch is off: the AI does not learn right away what you send from the screen. Ask the AI to turn aic watch on',
+  'aic watch 가 켜져 있지만 이 대화창을 깨우지 못합니다. 화면에서 보낸 것은 대화창에서 AI 에게 직접 말해 주세요': 'aic watch is on, but it cannot wake this chat. Tell the AI in the chat about what you send from the screen',
   // ---- host.js: 외부 연결의 표시(external-links.md 11절 6번) ----
   '외부 연결 표시': 'External connection lights',
   '{name}: 바깥 도구와 주고받는 중': '{name}: talking',

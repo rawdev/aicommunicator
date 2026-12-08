@@ -128,3 +128,69 @@ test('index.html: 안내는 본문 색의 굵은 글을 옅은 강조색 바탕�
   assert.equal(rule('#watchState[data-watch="on"]').trim(), 'color: var(--accent);', '켜짐은 그대로다');
   for (const body of [notice, box, off, icon]) assert.doesNotMatch(body, /animation/, '계속 움직이는 효과는 두지 않는다');
 });
+
+/** host.js 의 aic watch 표시 계산(watchCanWake, watchStuckNote, watchStateNow, WATCH_TEXT)을 한국어로 돌린다. */
+function watchStateCode(lang: Record<string, unknown> = koreanHost()) {
+  const env = vm.createContext({ ...lang });
+  vm.runInContext(
+    [
+      slice('const RECENT_CALL_MS', '\n\nfunction waitingProposal()'),
+      slice('/** 여러 AI 의 것 가운데 가장 나중의 것. */', '\n\nfunction openWaitBox()'),
+      slice('/** 코어가 켠 Codex watcher 의 상태 가운데', '\nfunction renderWatchState()'),
+      'this.out = { watchCanWake, watchStuckNote, watchStateNow, WATCH_TEXT };',
+    ].join('\n'),
+    env,
+  );
+  return (env as unknown as { out: { watchCanWake: (a: unknown) => boolean; watchStuckNote: (ai: unknown[]) => string; watchStateNow: (ai: unknown[], now?: number) => string; WATCH_TEXT: (title: string) => Record<string, string> } }).out;
+}
+
+const THREAD = '00000000-0000-4000-8000-0000000000e1';
+const row = (over: Record<string, unknown> = {}) => ({ participant: 'ai', name: 'AI', watching: true, watchEndedAt: null, lastCall: null, doing: null, watchingOther: null, ...over });
+const wakes = (plain: number, codex: Array<{ status: string | null; note?: string | null }>, chats: { codex: number; other: number }) => ({
+  plain,
+  codex: codex.map((c) => ({ thread: THREAD, status: c.status, note: c.note ?? null })),
+  chats,
+});
+
+test('aic watch 표시의 stuck: 연결은 열렸지만 대화창을 깨우지 못하면(Codex 대화의 끝나면서 깨우는 aic watch, 실패한 Codex watcher) 켜짐이 아니다(rawdev 2026-12-08)', () => {
+  const { watchStateNow, watchStuckNote, WATCH_TEXT } = watchStateCode();
+  // wakes 가 없으면(원격 화면, 옛 코어) 지금처럼 켜짐이다
+  assert.equal(watchStateNow([row()]), 'on');
+  // 1. 대화가 Codex 뿐인데 열린 것은 끝나면서 깨우는 aic watch 다
+  assert.equal(watchStateNow([row({ wakes: wakes(1, [], { codex: 1, other: 0 }) })]), 'stuck');
+  // 같은 AI 에게 Codex 가 아닌 대화도 있거나(Claude Code), 대화를 모르면 그 aic watch 가 깨울 수 있다
+  assert.equal(watchStateNow([row({ wakes: wakes(1, [], { codex: 1, other: 1 }) })]), 'on');
+  assert.equal(watchStateNow([row({ wakes: wakes(1, [], { codex: 0, other: 0 }) })]), 'on');
+  // 2. 코어가 켠 Codex watcher 가 실패, 확인되지 않음, 멈춤이면 깨우지 못한다. 연결 확인 중, 준비, 기다림, 상태를 모름은 지금처럼 켜짐이다
+  for (const status of ['failed', 'uncertain', 'stopped']) assert.equal(watchStateNow([row({ wakes: wakes(0, [{ status }], { codex: 1, other: 0 }) })]), 'stuck', status);
+  for (const status of ['connecting', 'ready', 'waiting', null]) assert.equal(watchStateNow([row({ wakes: wakes(0, [{ status }], { codex: 1, other: 0 }) })]), 'on', String(status));
+  // 깨우는 연결이 하나라도 있으면 켜짐이다(실패한 watcher 와 Claude Code 의 aic watch, AI 가 둘일 때 한쪽)
+  assert.equal(watchStateNow([row({ wakes: wakes(1, [{ status: 'failed' }], { codex: 1, other: 1 }) })]), 'on');
+  assert.equal(watchStateNow([row({ wakes: wakes(1, [], { codex: 1, other: 0 }) }), row({ participant: 'ai2', wakes: wakes(1, [], { codex: 0, other: 1 }) })]), 'on');
+  // 연결이 없으면 stuck 이 아니라 지금의 상태(다른 작업, 잠시 꺼짐, 꺼짐)다. 실패한 watcher 의 연결이 닫힌 것도 같다
+  assert.equal(watchStateNow([row({ watching: false, wakes: wakes(0, [], { codex: 1, other: 0 }) })]), 'off');
+  assert.equal(watchStateNow([row({ watching: false, watchingOther: { id: 'doc-2', title: '다른' }, wakes: wakes(0, [], { codex: 1, other: 0 }) })]), 'other');
+  assert.equal(watchStateNow([row({ watching: false, lastCall: { tool: 'read_selection', at: new Date().toISOString() }, wakes: wakes(0, [], { codex: 1, other: 0 }) })]), 'busy');
+
+  // 글: Codex watcher 의 글은 실패한 것만 붙인다
+  const failed = [row({ wakes: wakes(0, [{ status: 'failed', note: 'Codex connection was not verified. Next: run aic watch --check-codex' }], { codex: 1, other: 0 }) })];
+  assert.equal(watchStuckNote(failed), 'Codex connection was not verified. Next: run aic watch --check-codex');
+  assert.equal(watchStuckNote([row({ wakes: wakes(1, [{ status: 'ready', note: 'Connected' }], { codex: 1, other: 0 }) })]), '');
+  assert.equal(watchStuckNote([row({ watching: false, wakes: wakes(0, [{ status: 'failed', note: 'x' }], { codex: 1, other: 0 }) })]), '', '닫힌 연결의 글은 쓰지 않는다');
+  assert.equal(WATCH_TEXT('').stuck, 'aic watch 가 켜져 있지만 이 대화창을 깨우지 못합니다. 화면에서 보낸 것은 대화창에서 AI 에게 직접 말해 주세요');
+});
+
+test('aic watch 표시의 stuck: 영어 화면의 글과, 아이콘 모양은 그대로 둔 채 경고색으로 보이는 규칙', async () => {
+  const { hostLang } = await import('./host-lang.ts');
+  const en = hostLang('en');
+  const { WATCH_TEXT } = watchStateCode({ t: en.t, tIn: en.tIn, fillText: en.fillText, dateLocale: en.dateLocale, LANGUAGE_NAMES: en.LANGUAGE_NAMES, lang: 'en' });
+  assert.equal(WATCH_TEXT('').stuck, 'aic watch is on, but it cannot wake this chat. Tell the AI in the chat about what you send from the screen');
+  assert.deepEqual(en.warnings, []);
+  const stuck = rule('#watchState[data-watch="stuck"]');
+  assert.match(stuck, /color: var\(--warn\)/);
+  assert.match(stuck, /border-color: var\(--warn\)/);
+  assert.match(stuck, /background: color-mix\(in srgb, var\(--warn\) \d+%, transparent\)/);
+  assert.doesNotMatch(stuck, /animation/);
+  // 아이콘은 켜짐과 같은 눈이다
+  assert.match(slice('function renderWatchState()', '\n}\n'), /state === 'on' \|\| state === 'other' \|\| state === 'stuck' \? 'eye' : 'eyeOff'/);
+});

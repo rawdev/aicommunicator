@@ -337,6 +337,19 @@ export interface AiActivityView {
    * 화면의 눈 아이콘이 "다른 작업을 지켜보는 중" 을 그 이름과 함께 보인다.
    */
   watchingOther: { id: string; title: string } | null;
+  /**
+   * 그 AI 의 지켜보기가 대화창을 깨울 수 있는지 가르는 재료(2026-12-08). 이 컴퓨터의 참여자에게만 싣고, 원격 참여자의 화면에는 없다. 화면의 눈 아이콘이
+   * "켜져 있지만 이 대화창을 깨우지 못함" 을 가른다.
+   * - plain: 이 작업에 열린 aic watch 의 연결 수. 끝나면서 대화창을 다시 부르게 하는 명령이라 Codex 는 깨우지 못한다.
+   * - codex: 이 작업에 열린, 코어가 켠 Codex 대화의 watcher(aic watch --thread) 마다 대화 번호와 코어가 아는 상태와 글. 코어가 켜지 않은 것(사람이
+   *   터미널에서 켠 것)은 status 와 note 가 null 이다.
+   * - chats: 그 AI 의 열린 MCP 대화 가운데 Codex 인 것(start_work 의 client 가 codex 이거나 앱 이름에 codex 가 든 것)과 그 밖의 것의 수.
+   */
+  wakes?: {
+    plain: number;
+    codex: Array<{ thread: string; status: string | null; note: string | null }>;
+    chats: { codex: number; other: number };
+  };
 }
 
 /**

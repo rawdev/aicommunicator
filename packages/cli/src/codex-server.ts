@@ -1,4 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { outsideCodex } from '../../core/src/data-folder.ts';
+import { codexServerDownText } from '../../core/src/host/start-guide.ts';
 import { inspectCodexConnection, resolveCodex, type CodexCommand } from './watch-codex.ts';
 
 export interface CodexServerResult {
@@ -81,4 +83,35 @@ export function manageCodexServer(o: { log?: (line: string) => void; codex?: Cod
       await stopOwned();
     },
   };
+}
+
+/**
+ * 켜진 코어에 Codex 의 공유 서버를 확인하고 없으면 켜 달라고 한다(POST /api/codex-server, 사람 키). aic watch --check-codex 가 공유 서버에 닿지
+ * 못했을 때 실패를 알리기 전에 한 번 부른다(rawdev 2026-12-08). 그 코어는 사람의 계정으로 돌고 이미 답하는 서버는 그대로 쓴다. aic start 가 같은
+ * 요청을 사람 키로 보낸다. ready 가 아니면 line 이 무엇을 했고 다음에 무엇을 할지다. 던지지 않는다.
+ */
+export async function askCoreToEnsureCodexServer(o: {
+  /** 켜진 코어의 주소. 없으면 이 데이터 폴더로 켠 코어가 없다. */
+  url?: string | null;
+  /** 그 데이터 폴더의 사람 키. */
+  key?: string | null;
+  platform?: NodeJS.Platform;
+  /** 시험이 바꿔 넣는다. */
+  fetch?: typeof fetch;
+}): Promise<{ ready: boolean; line: string }> {
+  const where = outsideCodex(o.platform);
+  const restart = `Restart AIC (aic stop, then aic open ${where}), then run this check again.`;
+  const noCore = { ready: false, line: `The Codex shared server did not answer, and no AIC core is running for this data folder to start it. Start AIC with aic open ${where}, then run this check again.` };
+  if (!o.url || !o.key) return noCore;
+  let res: Response;
+  try {
+    res = await (o.fetch ?? fetch)(`${o.url.replace(/\/+$/, '')}/api/codex-server`, { method: 'POST', headers: { authorization: `Bearer ${o.key}` }, signal: AbortSignal.timeout(15_000) });
+  } catch {
+    return noCore;
+  }
+  if (res.status === 404) return { ready: false, line: `The running AIC cannot start the Codex shared server on request (it is an older version, or it runs without the shared server). ${restart}` };
+  const out = (await res.json().catch(() => null)) as { status?: string; note?: string; error?: string } | null;
+  if (!res.ok || typeof out?.status !== 'string') return { ready: false, line: `AIC did not start the Codex shared server (${out?.error ?? `HTTP ${res.status}`}). ${restart}` };
+  if (out.status !== 'ready') return { ready: false, line: codexServerDownText(out.note ?? '', o.platform) };
+  return { ready: true, line: `AIC checked the Codex shared server: ${out.note ?? 'ready.'}` };
 }

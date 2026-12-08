@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Manifest, PluginExample, PluginRequires, StateEntry } from '../../../manifest/src/index.ts';
+import { ownerOnly } from '../data-folder.ts';
 
 /** 사이트 주소를 정하지 않았을 때 쓰는 주소. 공개 플러그인 등록 사이트다(rawdev 2026-11-18, 036 13절). 시험용 사이트는 --registry 나 AIC_REGISTRY 로 준다. */
 export const DEFAULT_REGISTRY_URL = 'https://aic.aiakiv.net';
@@ -188,7 +189,8 @@ export function readRegistryConfig(data: string): RegistryConfig {
 export function writeRegistryConfig(data: string, config: RegistryConfig): void {
   fs.mkdirSync(data, { recursive: true });
   fs.writeFileSync(registryFile(data), `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
-  fs.chmodSync(registryFile(data), 0o600);
+  // Windows 에서는 하지 않고, 그 밖에서도 실패하면 경고만 한다(data-folder.ts)
+  ownerOnly(registryFile(data));
 }
 
 /** 사이트 주소는 --registry, 환경 변수 AIC_REGISTRY, registry.json 의 url, 기본 주소 차례로 본다(036 6절). 빈 값은 주지 않은 것으로 본다. */

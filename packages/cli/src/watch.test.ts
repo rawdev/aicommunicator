@@ -951,10 +951,12 @@ test('MCP 안내: aic 로 켠 코어는 옮기기와 선택 지켜보기와 watc
   try {
     const text = ai.getInstructions() ?? '';
     assert.ok(text.includes('Watching for switches and selections'), text.slice(0, 200));
-    assert.ok(text.includes(`Command: ${watchCommand(l, 0, data)}`), `${text.slice(text.indexOf('- Command: '), text.indexOf('- Command: ') + 400)}\n기대: ${watchCommand(l, 0, data)}`);
+    // 명령 줄에는 Codex 의 것이 아니라고 적는다(2026-12-08, Codex 의 AI 가 이 명령을 그대로 돌렸다)
+    const commandLine = `- Command (Claude Code and other apps that call you again when a background command ends. Not for Codex): ${watchCommand(l, 0, data)}`;
+    assert.ok(text.includes(commandLine), `${text.slice(text.indexOf('- Command'), text.indexOf('- Command') + 400)}\n기대: ${commandLine}`);
     assert.ok(text.includes('"watch" "--data"'));
-    // Codex 의 AI 는 이 명령을 스스로 켜거나 끄지 않는다. 코어가 켠 watch 가 작업을 따라간다(rawdev 2026-11-29)
-    assert.ok(text.includes('- Codex: do not start or stop this command yourself.'), text.slice(0, 400));
+    // Codex 의 AI 는 이 명령을 스스로 켜거나 끄지 않는다. 코어가 켠 watch 가 작업을 따라간다(rawdev 2026-11-29). 그 줄이 맨 앞이다(2026-12-08)
+    assert.ok(text.includes('Watching for switches and selections\n- Codex: do not start or stop this command yourself. Call start_work with codex_thread instead.'), text.slice(0, 400));
     // aic watch 는 작업 하나를 지켜보므로 일하는 작업마다 --document 로 하나씩 켠다(rawdev 2026-12-07 "고칠 문장(제안)" 추천대로)
     assert.ok(text.includes('start the command below in the background when you start working in a work.'), text.slice(0, 900));
     assert.ok(text.includes('- aic watch watches one work. Keep one command running for each work you work in, started with --document <work id>. When you start working in another work, start a command for that work too.'));
@@ -1017,7 +1019,8 @@ test('소스로 켠 aic watch --timeout 1 은 run.json 의 주소로 붙어 한 
       const child = execFile(
         process.execPath,
         [...l.nodeArgs, 'watch', '--timeout', '1', '--data', data],
-        { encoding: 'utf8', cwd: os.tmpdir(), env: { ...process.env, AIC_KEY: '', AIC_URL: '' }, timeout: 30_000 },
+        // Codex 의 셸에서 시험을 돌려도 기다리는 쪽을 본다(CODEX_THREAD_ID 가 있으면 aic watch 는 기다리지 않는다)
+        { encoding: 'utf8', cwd: os.tmpdir(), env: { ...process.env, AIC_KEY: '', AIC_URL: '', CODEX_THREAD_ID: '' }, timeout: 30_000 },
         (_e, stdout, stderr) => resolve({ code: child.exitCode, stdout, stderr }),
       );
     });

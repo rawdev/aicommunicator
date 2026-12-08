@@ -3898,8 +3898,34 @@ async function refreshActivity() {
 // Claude Code 의 aic watch 는 AI 를 깨우면 끝나고 AI 가 일을 마친 뒤 다시 켜므로, 그 사이는 꺼짐과 따로 보인다.
 // 이 AI 의 aic watch 가 돌고 있지만 다른 작업을 지켜보면 그 작업의 이름과 함께 따로 보인다(rawdev 2026-12-07). 꺼짐은 이 AI 의 aic watch 가
 // 어느 작업에서도 돌지 않을 때다.
+// 연결은 열려 있지만 대화창을 깨우지 못하면 따로 보인다(stuck, rawdev 2026-12-08). Codex 에서 AI 가 끝나면서 깨우는 aic watch 를 돌렸는데 화면은
+// 켜짐이라 사람이 알 수 없었다. 코어가 실은 wakes(연결의 종류, Codex watcher 의 상태, 그 AI 의 대화가 Codex 인지)로 가른다.
+
+/** 코어가 켠 Codex watcher 의 상태 가운데 그 대화를 깨운다고 볼 수 없는 것. 시작 칸의 WATCH_PROBLEMS 와 같다. */
+const WATCH_STUCK = ['failed', 'uncertain', 'stopped'];
+
+/**
+ * 이 작업에 열린 그 AI 의 지켜보기가 대화창을 깨울 수 있는가. 코어가 wakes 를 싣지 않았으면(원격 화면) 지금처럼 깨운다고 본다.
+ * 1. 코어가 켠 Codex watcher 가운데 문제가 없는 것(연결 확인 중과 상태를 모르는 것도)이 있으면 깨운다.
+ * 2. 끝나면서 깨우는 aic watch 는 Codex 를 깨우지 못한다. 그 AI 의 열린 대화가 모두 Codex 면 깨울 대화창이 없다.
+ */
+function watchCanWake(a) {
+  const w = a.wakes;
+  if (!w || (w.plain === 0 && w.codex.length === 0)) return true;
+  if (w.codex.some((c) => !WATCH_STUCK.includes(c.status))) return true;
+  return w.plain > 0 && !(w.chats.codex > 0 && w.chats.other === 0);
+}
+
+/** 깨우지 못하는 Codex watcher 가 남긴 글. stuck 의 글 뒤에 붙인다. 없으면 빈 글이다. */
+function watchStuckNote(ai) {
+  for (const a of ai) for (const c of (a.watching && a.wakes?.codex) || []) if (WATCH_STUCK.includes(c.status) && c.note) return c.note;
+  return '';
+}
+
 function watchStateNow(ai, now = Date.now()) {
-  if (ai.some((a) => a.watching)) return 'on';
+  const watching = ai.filter((a) => a.watching);
+  if (watching.some(watchCanWake)) return 'on';
+  if (watching.length > 0) return 'stuck';
   if (ai.some((a) => a.watchingOther)) return 'other';
   const recent = newest([...ai.map((a) => (a.watchEndedAt ? { at: a.watchEndedAt } : null)), ...ai.map((a) => a.lastCall)]);
   if (recent && now - Date.parse(recent.at) < RECENT_CALL_MS) return 'busy';
@@ -3914,6 +3940,7 @@ const WATCH_TEXT = (title) => ({
   ),
   busy: t('AI 가 일하는 중이라 aic watch 가 잠시 꺼져 있습니다. 일을 마친 뒤에도 꺼져 있으면 AI 에게 aic watch 를 켜 달라고 하세요'),
   off: t('aic watch 꺼짐: 화면에서 보낸 것을 AI 가 바로 알지 못합니다. AI 에게 aic watch 를 켜 달라고 하세요'),
+  stuck: t('aic watch 가 켜져 있지만 이 대화창을 깨우지 못합니다. 화면에서 보낸 것은 대화창에서 AI 에게 직접 말해 주세요'),
 });
 
 function renderWatchState() {
@@ -3924,12 +3951,14 @@ function renderWatchState() {
   }
   const state = watchStateNow(ai);
   const other = ai.find((a) => a.watchingOther)?.watchingOther;
-  const text = WATCH_TEXT(other ? other.title : '')[state];
+  // Codex watcher 가 깨우지 못하는 까닭은 코어의 글(영어)이다. 그대로 뒤에 붙인다
+  const note = state === 'stuck' ? watchStuckNote(ai) : '';
+  const text = WATCH_TEXT(other ? other.title : '')[state] + (note ? ` (${note})` : '');
   watchStateEl.hidden = false;
   watchStateEl.dataset.watch = state;
   watchStateEl.title = text;
   watchStateEl.setAttribute('aria-label', text);
-  watchStateEl.replaceChildren(lineIcon(state === 'on' || state === 'other' ? 'eye' : 'eyeOff'));
+  watchStateEl.replaceChildren(lineIcon(state === 'on' || state === 'other' || state === 'stuck' ? 'eye' : 'eyeOff'));
 }
 
 // 누르면 상태 줄에 줄이지 않고 다 보인다. 잠시 꺼짐은 시간이 지나면 꺼짐으로 바뀌므로 가끔 다시 그린다
@@ -7531,8 +7560,11 @@ async function listenGlobal() {
             refreshStorages();
             refreshDocuments().catch(() => undefined);
           }
-          // 이 코어가 켜진 뒤 AI 가 처음 연결했다(032 25.1절)
-          else if (kind === 'ai') refreshGuide();
+          // 이 코어가 켜진 뒤 AI 가 처음 연결했다(032 25.1절). Codex watcher 의 상태가 바뀐 것도 이것이라 눈 아이콘도 다시 읽는다(2026-12-08)
+          else if (kind === 'ai') {
+            refreshGuide();
+            refreshActivity();
+          }
           // 등록 사이트의 알림이 바뀌었다(036 18절)
           else if (kind === 'advisories') refreshAdvisories();
           // 다른 창에서 화면의 언어를 바꿨다

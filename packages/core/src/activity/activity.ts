@@ -12,6 +12,11 @@ export const CLAIMS_KEPT = 50;
 interface Entry {
   /** 그 참여자의 키로 열린 알림 연결(events)의 수. */
   watching: number;
+  /**
+   * 그 가운데 Codex 대화의 watcher(aic watch --thread)가 연 것의 대화 번호마다의 수(2026-12-08). 나머지(watching 에서 뺀 것)는 끝나면서 대화창을 다시
+   * 부르게 하는 aic watch 다. 화면의 눈 아이콘이 "켜져 있지만 이 대화창을 깨우지 못함" 을 가른다.
+   */
+  codex?: Map<string, number>;
   /** 연결의 수가 0 에서 1 이 된 때. 다른 작업을 지켜보는 연결이 여럿이면 가장 나중에 시작한 것을 보인다. */
   watchStartedAt?: string;
   /** 마지막 연결이 닫힌 때. aic watch 는 깨울 제안을 찾으면 끝나므로, 제안 뒤에 닫혔으면 AI 를 깨운 것이다. */
@@ -99,22 +104,35 @@ export class Activity {
     return e;
   }
 
-  /** 알림 연결을 열었다. 지켜보는지가 바뀔 때만 알린다. */
-  open(documentId: string, participant: ParticipantId): void {
+  /**
+   * 알림 연결을 열었다. 지켜보는지가 바뀔 때만 알린다. codex 는 Codex 대화의 watcher 가 연 연결의 대화 번호다. 지켜보는지는 그대로이고 종류만 바뀌면
+   * 화면의 눈 아이콘이 다시 읽도록 그때도 알린다.
+   */
+  open(documentId: string, participant: ParticipantId, codex?: string): void {
     const e = this.entry(documentId, participant);
     e.watching += 1;
+    if (codex) {
+      e.codex ??= new Map();
+      e.codex.set(codex, (e.codex.get(codex) ?? 0) + 1);
+    }
     if (e.watching === 1) {
       e.watchStartedAt = this.now();
       this.changed(documentId, participant);
       this.onWatch(documentId, participant);
-    }
+    } else if (codex && e.codex?.get(codex) === 1) this.changed(documentId, participant);
   }
 
-  /** 알림 연결이 닫혔다. */
-  close(documentId: string, participant: ParticipantId): void {
+  /** 알림 연결이 닫혔다. codex 는 open 에 준 것과 같다. */
+  close(documentId: string, participant: ParticipantId, codex?: string): void {
     const e = this.entry(documentId, participant);
     if (e.watching === 0) return;
     e.watching -= 1;
+    if (codex && e.codex?.has(codex)) {
+      const left = e.codex.get(codex)! - 1;
+      if (left > 0) e.codex.set(codex, left);
+      else e.codex.delete(codex);
+      if (left === 0 && e.watching > 0) this.changed(documentId, participant);
+    }
     if (e.watching === 0) {
       e.watchEndedAt = this.now();
       this.changed(documentId, participant);
@@ -145,6 +163,17 @@ export class Activity {
     const text = doingLine(doing);
     if (text) e.doing = { text, at };
     this.changed(documentId, participant);
+  }
+
+  /**
+   * 이 작업에 열린 그 참여자의 알림 연결을 종류로 나눈 것(2026-12-08). plain 은 aic watch 의 연결 수, codex 는 연결을 연 Codex 대화의 watcher 의
+   * 대화 번호들이다.
+   */
+  watchKinds(documentId: string, participant: ParticipantId): { plain: number; codex: string[] } {
+    const e = this.docs.get(documentId)?.get(participant);
+    if (!e) return { plain: 0, codex: [] };
+    const codex = [...(e.codex?.entries() ?? [])].filter(([, n]) => n > 0);
+    return { plain: Math.max(0, e.watching - codex.reduce((sum, [, n]) => sum + n, 0)), codex: codex.map(([thread]) => thread) };
   }
 
   /** 그 참여자의 지금 활동. 아무것도 없었으면 지켜보지 않고 요청도 없다. */

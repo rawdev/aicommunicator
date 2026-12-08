@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { AI_ID, Auth, Engine, FileConnectionBook, FileRelayApprovals, FileRelayLog, FileSecretStore, HUMAN_ID, Links, loadPluginPackages, openStorage, PluginRunner, Relays, type LoadedPlugin } from './index.ts';
+import { assertDataWritable, ownerOnly } from './data-folder.ts';
 import { startCoreServer, type CoreServer } from './host/server.ts';
 import { ExchangeState } from './exchange/exchange.ts';
 import { computerId, WorkFolders } from './files/folder.ts';
@@ -372,6 +373,8 @@ export async function prepareData(data: string, db?: string): Promise<Keys> {
 export async function startCore(opts: StartOptions): Promise<RunningCore> {
   const log = opts.log ?? ((line) => console.log(line));
   const error = opts.error ?? ((line) => console.error(line));
+  // 저장소를 열기 전에 이 프로세스가 데이터 폴더에 쓸 수 있는지 본다(data-folder.ts). 못 하면 뒤의 EPERM 대신 무엇을 하면 되는지 적은 글로 멈춘다
+  assertDataWritable(opts.data);
 
   // 특별한 플러그인은 없다. 준 폴더의 plugin-* 가운데 빌드가 있는 것을 모두 올린다(034 5절).
   const runner = await PluginRunner.create();
@@ -381,9 +384,10 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
 
   fs.mkdirSync(opts.data, { recursive: true });
   // 저장소를 모두 연다(032 2.4절 1번). 기본 저장소를 열지 못하면 켜지 않고, 목록의 다른 저장소는 열지 못하면 건너뛰고 알린다.
-  // 인증 정보 파일은 keys.json 처럼 소유자만 읽게 둔다. PostgreSQL 저장소의 접속 주소도 이 파일에 있다.
+  // 인증 정보 파일은 keys.json 처럼 소유자만 읽게 둔다. PostgreSQL 저장소의 접속 주소도 이 파일에 있다. Windows 에서는 chmod 가 읽는 사람을 막지
+  // 못하므로 하지 않고, 그 밖에서도 실패하면 경고만 하고 켠다(data-folder.ts 의 ownerOnly)
   const secretsFile = opts.secrets ?? path.join(opts.data, 'secrets.json');
-  if (fs.existsSync(secretsFile)) fs.chmodSync(secretsFile, 0o600);
+  if (fs.existsSync(secretsFile)) ownerOnly(secretsFile, { warn: error });
   const secrets = new FileSecretStore(secretsFile);
   const catalog = await StorageCatalog.openAll({ data: opts.data, defaultDsn: storageDsn(opts.data, opts.db), secrets, log });
   const storage = catalog.routed;

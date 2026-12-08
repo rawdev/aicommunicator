@@ -2,3 +2,6 @@
 // 한다(035 14절). 새 버전 확인을 보는 시험(packages/core/src/registry/updates.test.ts, tests/e2e/updates.test.ts, cli.test.ts 의 그 시험)은
 // 이 값을 지우거나 env 를 따로 주고 가짜 npm 과 가짜 사이트를 쓴다. 시험 프로세스와 그 아래에서 켜는 프로세스가 이 값을 물려받는다.
 process.env.AIC_NO_UPDATE_CHECK = '1';
+// Codex 의 셸에서 시험을 돌려도 aic watch 와 데이터 폴더 확인이 Codex 의 셸에서 부른 것으로 보지 않게 한다(2026-12-08). Codex 의 셸을 보는 시험은
+// env 를 따로 준다
+delete process.env.CODEX_THREAD_ID;
