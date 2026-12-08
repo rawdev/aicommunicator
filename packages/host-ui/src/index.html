@@ -86,6 +86,9 @@
   .work-btn:hover, .work-btn[aria-expanded="true"] { background: var(--bg); }
   .work-btn #workTitle { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .work-btn svg { flex: none; width: 12px; height: 12px; fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+  /* 작업 이름 뒤의 저장소 표시(rawdev 2026-12-08). 자리가 모자라면 이름이 줄고 이것은 그대로다. 종류와 위치는 title 에 둔다 */
+  .work-btn .work-storage { display: inline-flex; align-items: center; gap: 3px; flex: none; margin-left: 2px; color: var(--muted); font-size: .85em; font-weight: 400; white-space: nowrap; }
+  .work-btn .work-storage[hidden] { display: none; }
 
   /* 옮기기(032 10.1절). 지금 편집 인스턴스(#editing)는 읽어 주는 프로그램에만 남기고 눈으로는 왼쪽 화면 목록에서 본다 */
   /* 쓰이지 않게 된 큰 파일의 띠(#fileBand)도 같은 모양이다. 원본을 지울지 남길지 묻는다. 작업 폴더의 띠(#folderBand)는 폴더의 파일이 기록과 어긋났거나 폴더가 정해지지 않았을 때 보인다 */
@@ -563,6 +566,7 @@
   </button>
   <button type="button" class="work-btn" id="workOpen" aria-haspopup="dialog" aria-expanded="false" aria-controls="homeDialog" aria-label="작업 열기" title="작업 열기" hidden>
     <span id="workTitle"></span>
+    <span id="workStorage" class="work-storage" hidden></span>
     <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
   </button>
   <span id="editing" class="sr-only" hidden></span>

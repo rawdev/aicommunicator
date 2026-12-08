@@ -264,6 +264,31 @@ try {
     await waitFor(async () => /^기준 h\d+$/.test(await text('#status')), '다음 변경에서 알림이 지워짐');
   });
 
+  await step('작업 이름 뒤에 저장소 표시(데이터베이스 아이콘과 "로컬")가 저장소가 하나여도 보이고, title 은 SQLite 파일 경로다. 이름이 길면 이름만 줄어든다', async () => {
+    await waitFor(async () => (await text('#workStorage')) === '로컬', '저장소 표시');
+    assert.equal(await hostEval(`document.getElementById('workStorage').hidden`), false);
+    assert.equal(await hostEval(`!!document.querySelector('#workStorage svg path')`), true, '데이터베이스 아이콘');
+    const st = (await api('/api/storages')).storages.find((s) => s.isDefault);
+    assert.ok(st?.folder, JSON.stringify(st));
+    const sep = st.folder.includes('\\') ? '\\' : '/';
+    assert.equal(await hostEval(`document.getElementById('workStorage').title`), `저장소 로컬: SQLite 파일 ${st.folder}${st.folder.endsWith(sep) ? '' : sep}aic.sqlite`);
+    // 이름을 아주 길게 하면 이름은 말줄임으로 줄고 저장소 표시는 다 보인다
+    const fit = await hostEval(`(() => {
+      const title = document.getElementById('workTitle');
+      const label = document.getElementById('workStorage');
+      title.textContent = '아주 긴 작업 이름 '.repeat(20);
+      const r = { titleCut: title.scrollWidth > title.clientWidth, labelWhole: label.scrollWidth <= label.clientWidth + 1, labelWidth: label.getBoundingClientRect().width, inside: label.getBoundingClientRect().right <= document.getElementById('workOpen').getBoundingClientRect().right + 0.5 };
+      updateWorkButton();
+      return r;
+    })()`);
+    assert.equal(fit.titleCut, true, JSON.stringify(fit));
+    assert.equal(fit.labelWhole, true, JSON.stringify(fit));
+    assert.equal(fit.inside, true, JSON.stringify(fit));
+    assert.ok(fit.labelWidth > 20, JSON.stringify(fit));
+    assert.equal(await text('#workTitle'), name1, '다시 그리면 이름이 돌아온다');
+    await shot('02b-저장소-표시');
+  });
+
   await step('위쪽 줄의 작업 이름을 누르면 작업 열기 목록이 열리고, 지금 작업이 표시되며, 줄을 눌러 다른 작업으로 옮긴다', async () => {
     const made = await api('/api/documents', { title: '둘째 작업', plugin: other.package });
     assert.ok(made.documentId, JSON.stringify(made));

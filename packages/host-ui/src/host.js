@@ -115,6 +115,7 @@ const homeDialog = document.getElementById('homeDialog');
 const homeBody = document.getElementById('homeBody');
 const workOpenEl = document.getElementById('workOpen');
 const workTitleEl = document.getElementById('workTitle');
+const workStorageEl = document.getElementById('workStorage');
 const frame = document.getElementById('view');
 const side = document.getElementById('side');
 const intentEl = document.getElementById('intent');
@@ -7500,6 +7501,8 @@ async function refreshStorages() {
   const failed = storageList.filter((s) => !s.open);
   storageNoteEl.textContent = failed.length ? t('열지 못한 저장소: {v1}. 그 저장소의 작업은 목록에 없습니다. 전체 설정에서 다시 열 수 있습니다.', { v1: failed.map((s) => `${storageLabel(s)}(${storageErrorText(s)})`).join(', ') }) : '';
   storageNoteEl.hidden = failed.length === 0;
+  // 위쪽 줄의 저장소 표시는 이 목록의 이름과 위치를 쓴다
+  updateWorkButton();
   if (chooser) renderChooser();
   if (settings) renderSettings();
 }
@@ -9115,6 +9118,8 @@ async function loadHome() {
       renderInstances();
       // 위쪽 줄의 작업 폴더 버튼은 features.workFolder 를 본다
       renderWorkFolderButton();
+      // 위쪽 줄의 저장소 표시도 이 목록의 저장소를 본다
+      updateWorkButton();
       applyLocalScreen();
     }
   }
@@ -9793,6 +9798,32 @@ function updateWorkButton() {
   workTitleEl.textContent = title;
   workOpenEl.title = t('작업 id {documentId}{v2}. 누르면 작업 목록을 엽니다', { documentId, v2: d?.storage ? t(', 저장소 {storage}', { storage: storageLabelOf(d.storage) }) : '' });
   workOpenEl.setAttribute('aria-label', t('지금 작업: {title}. 작업 목록 열기', { title }));
+  updateWorkStorage(d ? (d.storage ?? defaultStorageName()) : null);
+}
+
+/**
+ * 작업 이름 뒤의 저장소 표시(rawdev 2026-12-08). 저장소가 하나뿐이어도 늘 보인다. 저장소가 여럿인 줄 모를 때 헷갈리기 때문이다.
+ * title 에는 종류와 위치를 둔다. SQLite 는 파일 경로, 서버 DB 는 서버와 DB 이름만이다. 사용자, 비밀번호, 접속 주소는 넣지 않는다.
+ */
+function updateWorkStorage(name) {
+  workStorageEl.hidden = !name;
+  if (!name) return;
+  const label = storageLabelOf(name);
+  workStorageEl.replaceChildren(lineIcon('database'), h('span', { class: 'work-storage-name' }, label));
+  workStorageEl.title = workStorageTip(name, label);
+  workStorageEl.setAttribute('data-work-storage', name);
+}
+
+/** 저장소 표시의 title. 폴더와 로그인은 이 컴퓨터의 사람 화면에만 오므로(server.ts handleStorages) 없으면 종류만 보인다. */
+function workStorageTip(name, label) {
+  const listed = storageList.find((x) => x.name === name);
+  const s = listed ?? homeStorages().find((x) => x.name === name);
+  if (!s) return t('저장소 {name}', { name: label });
+  const kind = { sqlite: 'SQLite', postgres: 'PostgreSQL', mysql: 'MySQL', mssql: 'SQL Server' }[s.kind] ?? s.kind;
+  const folder = s.folder ?? homeStorages().find((x) => x.name === name)?.folder ?? null;
+  if (s.kind === 'sqlite' && folder) return t('저장소 {name}: SQLite 파일 {path}', { name: label, path: storageFilePath(folder) });
+  if (listed?.login?.host && listed.login.database) return t('저장소 {name}: {kind}, 서버 {host}, 데이터베이스 {database}', { name: label, kind, host: listed.login.host, database: listed.login.database });
+  return t('저장소 {name}: {kind}', { name: label, kind });
 }
 
 /** focus 가 'new' 면 첫 종류 아이콘에, 아니면 찾기 칸이나 지금 작업의 줄에 초점을 둔다. */

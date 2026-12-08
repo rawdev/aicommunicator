@@ -930,6 +930,9 @@ globalThis.AIC_LANG_EN = {
   '작업 id {documentId}{v2}. 누르면 작업 목록을 엽니다': 'Work id {documentId}{v2}. Click to open the work list',
   ', 저장소 {storage}': ', storage {storage}',
   '지금 작업: {title}. 작업 목록 열기': 'Current work: {title}. Open the work list',
+  '저장소 {name}: SQLite 파일 {path}': 'Storage {name}: SQLite file {path}',
+  '저장소 {name}: {kind}, 서버 {host}, 데이터베이스 {database}': 'Storage {name}: {kind}, server {host}, database {database}',
+  '저장소 {name}: {kind}': 'Storage {name}: {kind}',
 
   // ---- index.html 의 고정 글 ----
   'AIC 개념 화면': 'AIC concept screen',
