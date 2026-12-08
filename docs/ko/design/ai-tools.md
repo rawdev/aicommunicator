@@ -176,6 +176,7 @@ MCP 서버는 쉬고 있는 AI 를 다시 부를 수 없다. 사람은 AI 가 �
    - 그 대화의 AI 가 아직 작업 도구를 부르지 않았으면 `/api/watch-focus` 는 사람이 화면에서 마지막으로 연 작업을 준다(`from: "screen"`, AI 의 작업이면 `from: "ai"`). 사람이 다른 작업을 열면 코어가 `focus` 알림(data 는 `screen`)을 작업에 매이지 않는 연결과 작업의 알림 연결 둘 다에 보내고, watch 는 다시 읽어 따라간다. AI 가 작업 도구를 부르면 그 작업이 먼저이고, 그 뒤 사람이 화면에서 다른 작업을 열어도 옮기지 않는다(2026-12-07). 사람의 화면은 이 컴퓨터의 참여자가 읽을 때만 준다. 대화 번호 없이 읽으면(`--document` 없이 켠 `aic watch`) 사람의 화면만 준다.
 3. `aic start` 는 Codex 를 찾으면 기존 Codex 공유 서버에 먼저 읽기로 연결하고, 연결되지 않으면 `codex app-server --listen unix://` 를 AIC 의 자식으로 켜 둔다. 이미 켜진 AIC 에는 사람 키로 `POST /api/codex-server` 를 보내 다시 켠다. AIC 가 끝날 때는 자기가 켠 서버만 끈다. `AIC_NO_CODEX_SERVER=1` 로 이 관리를 끈다. `aic watch --check-codex [--thread <UUID>]` 는 서버와 대화를 읽기만 하는 진단이다.
 4. 전달의 실패, 불명, 멈춤은 사람의 AI 연결 칸에 보이고, 자세한 오류는 데이터 폴더의 `watch-codex.log` 에 있다.
+5. Codex 가 코어와 같은 컴퓨터에 있을 때만 된다. 다른 컴퓨터의 Codex(`aic start --lan`)는 아직 깨우지 못한다([install-and-cli 12절](install-and-cli.md) 7번).
 
 ### 5.6 먼저 읽은 대화가 선택을 맡는다
 
