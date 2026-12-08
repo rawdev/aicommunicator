@@ -30,7 +30,7 @@ import type { Change, ContentRef, PendingChange, RecordValue, Scope } from '@aic
 import { EARTH, EARTH_ID, checkCalendar, exampleText, formatAt, formatGap, formatSpan, parseTime, withBase, type CalendarData } from './calendar.ts';
 
 const PACKAGE_ID = 'aic.story';
-const VERSION = '0.6.0';
+const VERSION = '0.6.1';
 /** 화면이 보내는 선택의 모양(032 30절). 화면 ui/index.html 의 SELECTION_FORMAT 과 같다. */
 const SELECTION_FORMAT = 'aic.story/selection-1';
 /** 선택 설명에 옮겨 적는 줄 수의 한도. 넘으면 나머지 수만 적는다. */
