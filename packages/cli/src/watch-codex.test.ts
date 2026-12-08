@@ -87,12 +87,63 @@ test('resolveCodex: 아무것도 찾지 못하면 이름 codex 로 두고 AIC_CO
   // codex.cmd 만 있고 codex.js 가 없는 폴더도 찾지 못한 것이다
   const cmdOnly = tmp();
   fs.writeFileSync(path.join(cmdOnly, 'codex.cmd'), '');
-  for (const env of [{ PATH: `${empty};${cmdOnly}` }, {}]) {
-    const r = resolveCodex(env, 'win32', { node: NODE });
+  // 이 PC 에 설치된 Codex 데스크톱 앱을 찾지 않도록 LOCALAPPDATA 와 home 을 빈 폴더로 둔다
+  const local = tmp();
+  for (const env of [{ PATH: `${empty};${cmdOnly}`, LOCALAPPDATA: local }, {}]) {
+    const r = resolveCodex(env, 'win32', { node: NODE, home: tmp() });
     assert.equal(r.command, 'codex');
     assert.deepEqual(r.args, []);
     assert.match(r.hint ?? '', /Set the AIC_CODEX_BIN environment variable to the absolute path of codex\.exe/);
+    assert.match(r.hint ?? '', /no codex\.exe from the Codex desktop app under .*OpenAI\\Codex\\bin\\<folder>\\codex\.exe/);
   }
+  assert.ok(resolveCodex({ LocalAppData: local }, 'win32', { home: tmp() }).hint!.includes(path.join(local, 'OpenAI', 'Codex', 'bin')));
+});
+
+/** Codex 데스크톱 앱의 폴더 모양을 파일 없이 흉내 낸다. files 는 경로마다 고친 때(ms)다. */
+function fakeDisk(files: Record<string, number>) {
+  return {
+    exists: (p: string) => p in files,
+    list: (dir: string) => {
+      const names = new Set<string>();
+      for (const f of Object.keys(files)) if (path.dirname(path.dirname(f)) === dir) names.add(path.basename(path.dirname(f)));
+      if (!names.size) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+      return [...names];
+    },
+    modified: (p: string) => { if (!(p in files)) throw new Error('ENOENT'); return files[p]!; },
+  };
+}
+
+test('resolveCodex: PATH 에 없으면 Codex 데스크톱 앱의 폴더에서 codex.exe 를 찾고, 해시 폴더가 여럿이면 가장 나중에 고친 것을 쓴다', () => {
+  const local = path.join('C:\\', 'Users', 'someone', 'AppData', 'Local');
+  const bin = path.join(local, 'OpenAI', 'Codex', 'bin');
+  const older = path.join(bin, '01c8f4c53ff523b3', 'codex.exe');
+  const newer = path.join(bin, '79f2a96ec42073e9', 'codex.exe');
+  const empty = tmp();
+  const r = resolveCodex({ PATH: empty, LOCALAPPDATA: local }, 'win32', { node: NODE, ...fakeDisk({ [older]: 1000 }) });
+  assert.deepEqual([r.command, r.args, r.hint], [older, [], undefined]);
+  assert.equal(r.from, `${older} from the Codex desktop app`);
+  // 이름 순서와 상관없이 고친 때가 늦은 것
+  assert.equal(resolveCodex({ PATH: empty, LOCALAPPDATA: local }, 'win32', fakeDisk({ [older]: 2000, [newer]: 3000 })).command, newer);
+  assert.equal(resolveCodex({ PATH: empty, LOCALAPPDATA: local }, 'win32', fakeDisk({ [older]: 3000, [newer]: 2000 })).command, older);
+  // codex.exe 가 없는 해시 폴더는 건너뛴다
+  const disk = fakeDisk({ [newer]: 5 });
+  const withEmptyFolder = { ...disk, list: () => ['aaaa', '79f2a96ec42073e9'] };
+  assert.equal(resolveCodex({ PATH: empty, LOCALAPPDATA: local }, 'win32', withEmptyFolder).command, newer);
+  // env 에 LOCALAPPDATA 가 없으면 <home>\AppData\Local 을 본다
+  const home = path.join('C:\\', 'Users', 'someone');
+  assert.equal(resolveCodex({ PATH: empty }, 'win32', { home, ...fakeDisk({ [newer]: 1 }) }).command, newer);
+});
+
+test('resolveCodex: 데스크톱 앱의 codex.exe 가 있어도 PATH 와 AIC_CODEX_BIN 이 먼저다', () => {
+  const local = path.join('C:\\', 'Users', 'someone', 'AppData', 'Local');
+  const desktop = path.join(local, 'OpenAI', 'Codex', 'bin', '79f2a96ec42073e9', 'codex.exe');
+  const onPath = path.join('C:\\', 'tools', 'codex.exe');
+  const disk = fakeDisk({ [desktop]: 9, [onPath]: 1 });
+  assert.equal(resolveCodex({ PATH: path.dirname(onPath), LOCALAPPDATA: local }, 'win32', disk).command, onPath);
+  const bin = path.join('D:\\', 'codex', 'codex.exe');
+  const r = resolveCodex({ AIC_CODEX_BIN: bin, PATH: path.dirname(onPath), LOCALAPPDATA: local }, 'win32', disk);
+  assert.equal(r.command, bin);
+  assert.ok(r.from.includes('AIC_CODEX_BIN'), r.from);
 });
 
 test('resolveCodex: AIC_CODEX_BIN 이 있으면 그것을 부르고, .cmd 나 .bat 이면 그 옆의 codex.js 를 찾으며 없으면 보내지 않은 오류다', () => {
@@ -156,7 +207,7 @@ test('queueCodexWake: Codex 가 오류로 끝나면 보냈는지 모르는 실�
   assert.ok(fs.existsSync(path.join(path.dirname(js), 'args.json')), '가짜 codex.js 가 불렸다');
 
   // 실행 파일이 없다(ENOENT). 찾지 못한 경우의 안내가 오류 글에 들어간다
-  const missing = { ...resolveCodex({ Path: tmp() }, 'win32'), command: path.join(tmp(), 'gone', 'codex.exe') };
+  const missing = { ...resolveCodex({ Path: tmp(), LOCALAPPDATA: tmp() }, 'win32'), command: path.join(tmp(), 'gone', 'codex.exe') };
   const notFound = await queueCodexWake({ codex: missing, thread: THREAD, remote: 'unix://', signal }, wake).then(() => null, (e: Error) => e);
   assert.ok(notFound instanceof CodexNotSentError, String(notFound));
   assert.equal(notFound.notSent, true);

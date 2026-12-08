@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { manageCodexServer } from './codex-server.ts';
+import { codexServerDownText } from '../../core/src/host/start-guide.ts';
 
 const exec = promisify(execFile);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -82,6 +83,32 @@ test('공유 서버가 종료되면 다시 시작할 수 있고 실행 실패는
   const absent = manageCodexServer({ codex: { command: 'codex', args: [], from: 'PATH', hint: 'not installed' } });
   assert.equal((await absent.ensure()).status, 'unavailable');
   await absent.close();
+});
+
+test('Codex 를 찾지 못한 글은 까닭과 고치는 방법을 담고, ensure 는 부를 때마다 Codex 를 다시 찾는다', { skip: process.platform !== 'win32' && 'Windows 에서만 찾지 못한 안내를 붙인다' }, async () => {
+  const f = fixture();
+  const names = ['AIC_CODEX_BIN', 'PATH', 'LOCALAPPDATA'] as const;
+  const before = Object.fromEntries(names.map((n) => [n, process.env[n]]));
+  delete process.env.AIC_CODEX_BIN;
+  // 이 PC 의 PATH 와 Codex 데스크톱 앱을 찾지 않도록 빈 폴더만 둔다
+  process.env.PATH = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-empty-'));
+  process.env.LOCALAPPDATA = fs.mkdtempSync(path.join(os.tmpdir(), 'aic-local-'));
+  const server = manageCodexServer();
+  try {
+    const absent = await server.ensure();
+    assert.equal(absent.status, 'unavailable');
+    assert.match(absent.note, /^Codex was not found\. Found neither codex\.exe nor npm's codex\.cmd and codex\.js on PATH, and no codex\.exe from the Codex desktop app under .*\\OpenAI\\Codex\\bin\\<folder>\\codex\.exe\. Set the AIC_CODEX_BIN environment variable to the absolute path of codex\.exe\. Then restart AIC \(aic stop, then aic open in PowerShell from the Start menu\)\. AIC and Claude watch remain available\.$/);
+    // AI 가 받는 글은 다시 켜는 방법을 되풀이하지 않는다
+    const down = codexServerDownText(absent.note, 'win32');
+    assert.equal(down.match(/restart AIC/gi)?.length, 1, down);
+    assert.match(down, /AIC and Claude watch remain available\. After that, call start_work again with codex_thread\./);
+    // AIC 를 다시 켜지 않아도 다음 ensure 가 새로 찾은 Codex 로 공유 서버를 켠다
+    process.env.AIC_CODEX_BIN = path.join(f.dir, 'codex.cmd');
+    assert.equal((await server.ensure()).status, 'ready');
+  } finally {
+    await server.close();
+    for (const n of names) { if (before[n] === undefined) delete process.env[n]; else process.env[n] = before[n]; }
+  }
 });
 
 test('실제 aic start가 서버를 켜고, 재호출로 복구하며, aic stop으로 소유 서버도 끈다', { timeout: 40_000 }, async () => {

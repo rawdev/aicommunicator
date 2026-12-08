@@ -100,10 +100,20 @@ export function codexWatchNextStep(thread: string, platform: NodeJS.Platform = p
   return `Next: run aic watch --check-codex --thread ${thread} ${outsideCodex(platform)} to see what is wrong (an AI in Codex asks the person to, or runs it outside the sandbox through Codex's approval); it also asks AIC to start the Codex shared server if it is not running. Then call start_work again with codex_thread. ${READ_UNTIL}`;
 }
 
-/** 코어가 Codex 의 공유 서버를 다시 켜지 못했을 때의 글(rawdev 2026-12-08). detail 은 manageCodexServer 가 준 까닭이다. */
+/** AIC 를 다시 켜는 방법(문장 가운데에 넣는 소문자). */
+export function restartAicText(platform: NodeJS.Platform = process.platform): string {
+  return `restart AIC (aic stop, then aic open ${outsideCodex(platform)})`;
+}
+
+/**
+ * 코어가 Codex 의 공유 서버를 다시 켜지 못했을 때의 글(rawdev 2026-12-08). detail 은 manageCodexServer 가 준 까닭이다. Codex 를 찾지 못한 까닭은
+ * 고치는 방법(AIC_CODEX_BIN)과 다시 켜는 방법을 이미 담으므로 다시 켜는 방법을 되풀이하지 않는다.
+ */
 export function codexServerDownText(detail: string, platform: NodeJS.Platform = process.platform): string {
   const why = detail.trim().replace(/\.*$/, '.');
-  return `The Codex shared server is not running and AIC could not start it: ${why === '.' ? 'no reason was given.' : why} Restart AIC (aic stop, then aic open ${outsideCodex(platform)}), then call start_work again with codex_thread. ${READ_UNTIL}`;
+  const restart = restartAicText(platform);
+  const next = why.includes(restart) ? 'After that, call start_work again with codex_thread.' : `${restart[0].toUpperCase()}${restart.slice(1)}, then call start_work again with codex_thread.`;
+  return `The Codex shared server is not running and AIC could not start it: ${why === '.' ? 'no reason was given.' : why} ${next} ${READ_UNTIL}`;
 }
 
 /**

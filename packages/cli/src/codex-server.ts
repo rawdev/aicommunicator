@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { outsideCodex } from '../../core/src/data-folder.ts';
-import { codexServerDownText } from '../../core/src/host/start-guide.ts';
+import { codexServerDownText, restartAicText } from '../../core/src/host/start-guide.ts';
 import { inspectCodexConnection, resolveCodex, type CodexCommand } from './watch-codex.ts';
 
 export interface CodexServerResult {
@@ -39,7 +39,8 @@ export function manageCodexServer(o: { log?: (line: string) => void; codex?: Cod
     let codex: CodexCommand;
     try { codex = o.codex ?? resolveCodex(); }
     catch (e) { return report('failed', (e as Error).message); }
-    if (codex.hint) return report('unavailable', 'Codex was not found. AIC and Claude watch remain available.');
+    // 찾지 못한 곳과 고치는 방법(AIC_CODEX_BIN 과 AIC 다시 켜기)을 함께 적는다. 이 글은 aic start 의 출력과 AI 가 받는 글(codexServerDownText)에 들어간다
+    if (codex.hint) return report('unavailable', `Codex was not found. ${codex.hint} Then ${restartAicText()}. AIC and Claude watch remain available.`);
     if (await connected(codex)) return report('ready', 'Using the existing server. Live delivery is checked separately.');
     if (closed) return report('failed', 'AIC is stopping.');
     // 우리가 소유한 서버가 살아 있지만 응답하지 않으면 먼저 정리한다. 외부 서버의 PID나 파일은 건드리지 않는다.

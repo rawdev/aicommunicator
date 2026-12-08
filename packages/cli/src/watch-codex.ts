@@ -3,6 +3,7 @@ import { Duplex } from 'node:stream';
 import type { Socket } from 'node:net';
 import WebSocket from 'ws';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import Database from 'better-sqlite3';
@@ -326,17 +327,53 @@ function npmCodexJs(dir: string, exists: (p: string) => boolean): string | undef
   return exists(js) ? js : undefined;
 }
 
+/** Windows 의 환경 변수 이름은 대소문자를 가리지 않는다. 받은 env 가 보통 객체일 때도 Path, LocalAppData 같은 이름을 찾는다. */
+function envValue(env: NodeJS.ProcessEnv, name: string): string | undefined {
+  const key = Object.keys(env).find((k) => k.toUpperCase() === name);
+  return key ? env[key] : undefined;
+}
+
+/**
+ * Codex 데스크톱 앱이 둔 codex.exe 가운데 파일을 가장 나중에 고친 것. 앱은 <LOCALAPPDATA>\OpenAI\Codex\bin\<해시>\codex.exe 에 두고 PATH 에는
+ * 넣지 않는다(rawdev 의 다른 PC, 2026-12-08). 앱이 버전을 올리면 해시 폴더가 늘어나므로 가장 새 것을 쓴다. 읽지 못한 폴더와 파일은 건너뛴다.
+ */
+function desktopCodex(dir: string, exists: (p: string) => boolean, list: (dir: string) => string[], modified: (p: string) => number): string | undefined {
+  let names: string[];
+  try { names = list(dir); } catch { return undefined; }
+  let best: { exe: string; at: number } | undefined;
+  for (const name of [...names].sort()) {
+    const exe = path.join(dir, name, 'codex.exe');
+    if (!exists(exe)) continue;
+    let at: number;
+    try { at = modified(exe); } catch { continue; }
+    if (!best || at > best.at) best = { exe, at };
+  }
+  return best?.exe;
+}
+
 /**
  * Codex 를 부를 방법을 정한다. 셸은 쓰지 않는다(알림 글이 셸에 들어가면 안 된다). Node 는 셸 없이 .cmd 와 .bat 를 실행하지 못하고
  * 이름만 주면 PATH 에서 .exe 만 찾으므로, Windows 에서 npm 으로 설치해 codex.cmd 만 있으면 그 옆의 codex.js 를 node 로 부른다.
+ * Windows 에서 순서는 AIC_CODEX_BIN, PATH, Codex 데스크톱 앱의 폴더다. 부를 때마다 다시 찾으므로 AIC 를 켠 뒤 설치한 Codex 도 찾는다.
  */
 export function resolveCodex(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
-  o: { node?: string; exists?: (p: string) => boolean } = {},
+  o: {
+    node?: string;
+    exists?: (p: string) => boolean;
+    /** 폴더의 이름 목록. 시험이 바꿔 넣는다. */
+    list?: (dir: string) => string[];
+    /** 파일을 고친 때(ms). 시험이 바꿔 넣는다. */
+    modified?: (p: string) => number;
+    /** env 에 LOCALAPPDATA 가 없을 때 <home>\AppData\Local 을 쓴다. */
+    home?: string;
+  } = {},
 ): CodexCommand {
   const node = o.node ?? process.execPath;
   const exists = o.exists ?? ((p: string) => fs.existsSync(p));
+  const list = o.list ?? ((d: string) => fs.readdirSync(d));
+  const modified = o.modified ?? ((p: string) => fs.statSync(p).mtimeMs);
   const bin = env.AIC_CODEX_BIN;
   if (bin) {
     if (platform === 'win32' && /\.(?:cmd|bat)$/i.test(bin)) {
@@ -348,9 +385,7 @@ export function resolveCodex(
   }
   if (platform !== 'win32') return { command: 'codex', args: [], from: 'codex on PATH' };
 
-  // Windows 의 환경 변수 이름은 대소문자를 가리지 않는다. 받은 env 가 보통 객체일 때도 Path 를 찾는다
-  const pathKey = Object.keys(env).find((k) => k.toUpperCase() === 'PATH');
-  const dirs = (pathKey ? env[pathKey] ?? '' : '').split(';').map((d) => d.trim().replace(/^"(.*)"$/, '$1')).filter(Boolean);
+  const dirs = (envValue(env, 'PATH') ?? '').split(';').map((d) => d.trim().replace(/^"(.*)"$/, '$1')).filter(Boolean);
   for (const dir of dirs) {
     const exe = path.join(dir, 'codex.exe');
     if (exists(exe)) return { command: exe, args: [], from: `${exe} on PATH` };
@@ -360,7 +395,13 @@ export function resolveCodex(
     const js = npmCodexJs(dir, exists);
     if (js) return { command: node, args: [js], from: `${js} called by ${path.join(dir, 'codex.cmd')} on PATH` };
   }
-  return { command: 'codex', args: [], from: 'codex on PATH', hint: `Found neither codex.exe nor npm's codex.cmd and codex.js on PATH. ${SET_CODEX_BIN}` };
+  const appBin = path.join(envValue(env, 'LOCALAPPDATA') || path.join(o.home ?? os.homedir(), 'AppData', 'Local'), 'OpenAI', 'Codex', 'bin');
+  const desktop = desktopCodex(appBin, exists, list, modified);
+  if (desktop) return { command: desktop, args: [], from: `${desktop} from the Codex desktop app` };
+  return {
+    command: 'codex', args: [], from: 'codex on PATH',
+    hint: `Found neither codex.exe nor npm's codex.cmd and codex.js on PATH, and no codex.exe from the Codex desktop app under ${path.join(appBin, '<folder>', 'codex.exe')}. ${SET_CODEX_BIN}`,
+  };
 }
 
 /** 실행 자체가 되지 않은 오류(execFile 이 프로세스를 띄우지 못함). 이때는 Codex 에 아무것도 가지 않았다. */
