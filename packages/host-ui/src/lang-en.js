@@ -1012,6 +1012,12 @@ globalThis.AIC_LANG_EN = {
   '홈 폴더': 'Home folder',
   // 저장소의 알림(StorageView 의 noteItems)
   '플러그인 {plugin} {version} 을 받지 못해 그 화면을 쓸 수 없습니다': 'Could not download plugin {plugin} {version}, so its screens cannot be used',
+  '플러그인 {plugin} {version} 은 이 컴퓨터가 쓰는 등록 사이트가 아닌 곳({address})에서 받는 것이라 저절로 받지 않았습니다. 그 곳을 확인한 뒤 이 명령으로 설치하세요: {command}':
+    'Plugin {plugin} {version} comes from a place other than the registry site this computer uses ({address}), so it was not downloaded automatically. Check that place, then install it with: {command}',
+  '플러그인 {plugin} {version} 은 다른 컴퓨터에서 파일({address})로 설치한 것이라 받을 수 없습니다. 그 화면을 쓰려면 그 묶음 파일을 구해 aic plugin install <파일> 로 설치하세요':
+    'Plugin {plugin} {version} was installed from a file on another computer ({address}), so it cannot be downloaded. To use its screens, get that package file and install it with aic plugin install <file>',
+  '이 컴퓨터의 플러그인 {plugin} {version} 은 저장소에 적힌 묶음과 sha256 이 다릅니다. 만든 사람이 같은 버전을 다시 만들었거나 묶음이 바뀌었습니다. 쓰기 전에 확인하세요':
+    'Plugin {plugin} {version} on this computer is not the package recorded in the storage (the sha256 differs). The maker may have rebuilt the same version, or the package was changed. Check it before using it',
   '받은 플러그인을 쓰려고 코어를 다시 켭니다': 'Restarting the core to use the downloaded plugins',
   '받은 플러그인은 코어를 다시 켠 뒤에 쓸 수 있습니다': 'The downloaded plugins can be used after the core restarts',
   // 내보내기와 가져오기의 거절(store/transfer.ts)

@@ -2,6 +2,7 @@
 import type { Readable } from 'node:stream';
 import type { ContentRef, RecordId, RevisionId, ParticipantId, Notice, Conflict, SwitchMode, SwitchStatus, KeyOutcome, LinkCost, TransmissionStatus, VendorMessageView } from '@aic/protocol';
 import type { CacheOptions } from './cache.ts';
+import type { StoredPlace } from '../registry/place.ts';
 
 export const COMMON = '';
 
@@ -582,6 +583,8 @@ export interface DocumentRow {
 export interface StoragePluginRow {
   plugin: string;
   version: string;
+  /** 그 버전을 받은 곳과 묶음의 sha256(plugin-source-updates 4절). 적힌 것이 없거나 읽지 못하면 없다. */
+  place?: StoredPlace;
 }
 
 /** 인스턴스 record(type instance)의 content 에서 플러그인과 버전을 읽는다. 모양이 다르면 null 이다. */
@@ -819,9 +822,10 @@ export interface DocTx {
   settlementsByRequest(participant: ParticipantId, requestId: string): Promise<ReportSettlementRow[]>;
   /**
    * 이 저장소의 작업이 그 플러그인의 그 버전을 쓴다고 적는다(032 2.4절 10번). 없으면 넣고, 적힌 버전보다 높을 때만 바꾼다. 작업 하나에 매인
-   * 표가 아니지만 인스턴스를 쓰는 저장 작업과 함께 저장되고 함께 버려지도록 이 저장 작업 안에서 적는다.
+   * 표가 아니지만 인스턴스를 쓰는 저장 작업과 함께 저장되고 함께 버려지도록 이 저장 작업 안에서 적는다. place 는 그 버전을 받은 곳과 sha256 의
+   * JSON 이다(sql.ts 의 notePlugin, registry/place.ts). 모르면 null 이다.
    */
-  notePlugin(plugin: string, version: string): Promise<void>;
+  notePlugin(plugin: string, version: string, place?: string | null): Promise<void>;
 }
 
 /** 표 하나의 줄 묶음(저장소 옮기기). 칸은 이름 차례이고 값은 글, 수, null, 바이트(Buffer)다. */
@@ -847,7 +851,7 @@ export interface TableAppend {
   /** 줄을 넣는다. 칸은 그 표의 모든 칸(이름 차례)이어야 한다. 키가 겹치면 던진다. */
   put(batch: TableBatch): Promise<void>;
   /** 저장소의 플러그인 목록에 적는다. 없으면 넣고, 적힌 버전보다 높을 때만 바꾼다(DocTx.notePlugin 과 같다). */
-  notePlugin(plugin: string, version: string): Promise<void>;
+  notePlugin(plugin: string, version: string, place?: string | null): Promise<void>;
 }
 
 /** 저장 작업의 설정. */

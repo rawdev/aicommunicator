@@ -204,6 +204,8 @@ export async function startHere(o: AppOptions & StartExtra): Promise<StartedCore
       plugins: [...core.plugins.values()].map((p) => ({ id: p.manifest.id, version: p.manifest.version, title: p.manifest.title, origin: p.origin })),
       // url 은 이 컴퓨터의 도구가 쓰는 주소라 --lan 이어도 127.0.0.1 이다
       ...(o.lan ? { lan: true } : {}),
+      // 저장소의 플러그인 알림(plugin-source-updates 4절). aic status 가 보인다
+      ...(core.pluginNotes().length > 0 ? { pluginNotes: core.pluginNotes() } : {}),
     };
     writeRun(info);
   };

@@ -30,6 +30,17 @@ export interface Manifest {
    * 이 컴퓨터의 작업 폴더를 반드시 둔다. 없으면 작업 폴더는 처음 파일을 쓸 때 만든다(2절 11번).
    */
   workFolder?: typeof WORK_FOLDER_REQUIRED;
+  /**
+   * 등록 사이트 밖에서 나누는 플러그인의 새 버전을 찾는 곳(plugin-source-updates 1절). index(목록 파일 주소)와 registry(같은 API 의 다른 등록
+   * 사이트) 중 하나만 적는다. 파일, 주소, 폴더로 설치할 때만 쓴다. 등록 사이트에서 받아 설치하면 그 사이트가 곳이다.
+   */
+  updates?: PluginUpdates;
+}
+
+/** manifest 의 updates(plugin-source-updates 1절). 칸은 둘 중 하나만 있다. */
+export interface PluginUpdates {
+  index?: string;
+  registry?: string;
 }
 
 /** manifest 의 workFolder 가 받는 값(work-folder.md 12절 32번). */
@@ -154,6 +165,69 @@ export function connectUrlProblem(value: unknown): string | null {
   if (u.protocol === 'https:') return null;
   if (u.protocol === 'http:' && (u.hostname === '127.0.0.1' || u.hostname === 'localhost')) return null;
   return 'must be https (http is accepted only for 127.0.0.1 and localhost, for tests)';
+}
+
+/**
+ * 플러그인을 받는 곳의 주소에 쓰는 글자. 다른 컴퓨터의 알림에 이 주소를 넣은 설치 명령이 보인다. 사람이 그 명령을 붙여 넣었을 때 셸이 다른 뜻으로
+ * 읽는 글자($, 따옴표, ;, & 같은 것)를 받지 않는다. [ 와 ] 는 IPv6 주소 때문에 받고, 명령에 넣을 때는 따옴표로 감싼다.
+ */
+export const PLACE_URL_CHARS = /^(?:[A-Za-z0-9._~:/@+=[\]-]|%[0-9A-Fa-f]{2})+$/;
+
+/**
+ * 사설망의 주소인가(rawdev 2026-12-08, 회사 안의 등록 사이트와 목록 파일). IP 로 적은 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 127.0.0.0/8, ::1,
+ * fc00::/7 와 이름 localhost 만이다. 다른 이름(build.corp 같은 것)은 어디를 가리키는지 주소만으로 알 수 없으므로 사설망으로 보지 않는다. hostname 은
+ * URL 이 고친 모양(IPv4 는 점 넷의 십진수, IPv6 는 [ ] 안의 줄인 모양)이다.
+ */
+export function isPrivateHost(hostname: string): boolean {
+  if (hostname === 'localhost') return true;
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(hostname);
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    return a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+  }
+  const v6 = /^\[([0-9a-f:.]+)\]$/i.exec(hostname);
+  if (!v6) return false;
+  if (v6[1] === '::1') return true;
+  const first = v6[1].startsWith('::') ? 0 : parseInt(v6[1].split(':')[0], 16);
+  return (first & 0xfe00) === 0xfc00;
+}
+
+/**
+ * 플러그인을 받는 곳의 주소 모양(plugin-source-updates 1절, 2절). manifest 의 updates, 목록 파일의 주소와 그 안의 묶음 주소에 쓴다. connect.url 과 따로
+ * 둔다(connectUrlProblem 은 바꾸지 않는다). https 이고, http 는 사설망의 주소(isPrivateHost)만 받는다(rawdev 2026-12-08). 물음표 뒤를 받지 않는다. 이
+ * 주소는 설치 기록과 저장소에 남아 저장소를 함께 쓰는 사람에게 보이는데, 물음표 뒤에는 토큰 같은 비밀이 들기 쉽기 때문이다. 글자는 PLACE_URL_CHARS 만이다.
+ */
+export function placeUrlProblem(value: unknown): string | null {
+  if (typeof value !== 'string' || value === '') return 'must be an https address';
+  if (chars(value) > CONNECT_URL_MAX) return `is over ${CONNECT_URL_MAX} characters (${chars(value)} characters)`;
+  if (/[\s\x00-\x1f\x7f\\]/.test(value)) return 'must not have spaces, control characters or backslashes';
+  if (value.includes('#')) return 'must not have # (the part after # is not sent to the server)';
+  if (value.includes('?')) return 'must not have ? (the part after ? often holds a key, and this address is shown to everyone who shares the storage)';
+  if (!PLACE_URL_CHARS.test(value)) {
+    return 'may use only letters, digits, . _ ~ : / @ + = - [ ] and %XX (the install command with this address is shown to others, and other characters can change what a command line does)';
+  }
+  let u: URL;
+  try {
+    u = new URL(value);
+  } catch {
+    return 'is not an address';
+  }
+  if (u.username !== '' || u.password !== '' || /^[^:/?]+:\/\/[^/?]*@/.test(value)) return 'must not have user information (user@)';
+  if (u.protocol === 'https:') return null;
+  if (u.protocol === 'http:' && isPrivateHost(u.hostname)) return null;
+  return 'must be https. http is accepted only for a private network address written as an IP (10.x.x.x, 172.16.x.x to 172.31.x.x, 192.168.x.x, 127.x.x.x, ::1, fc00::/7) or localhost. A host name cannot be checked as private, so it needs https';
+}
+
+/** manifest 의 updates 의 모양. index 와 registry 중 하나만 받는다. */
+function updatesProblem(value: unknown): string | null {
+  const shape = objectProblem('updates', value, ['index', 'registry']);
+  if (shape) return shape;
+  const u = value as Record<string, unknown>;
+  const given = (['index', 'registry'] as const).filter((k) => u[k] !== undefined);
+  if (given.length !== 1) return 'updates must have exactly one of index (the address of an index file) or registry (the address of a registry site)';
+  const key = given[0];
+  const problem = placeUrlProblem(u[key]);
+  return problem ? `updates.${key} ${problem}` : null;
 }
 
 /** requires.external[].connect 의 모양(032 44.2절). */
@@ -487,6 +561,10 @@ export function checkManifest(manifest: unknown): string | null {
   }
   if (m.dependencies !== undefined) {
     const problem = dependenciesProblem(id, m.dependencies);
+    if (problem) return problem;
+  }
+  if (m.updates !== undefined) {
+    const problem = updatesProblem(m.updates);
     if (problem) return problem;
   }
   return manualProblem(m);

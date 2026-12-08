@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { ContentRef, RecordId, RevisionId, Notice, Conflict } from '@aic/protocol';
 import { compareVersions } from '../../../manifest/src/index.ts';
+import { readStoredPlace } from '../registry/place.ts';
 import { listBytes as rowsBytes, MARK_ROWS_MAX_BYTES, MARK_ROWS_ONE_MAX_BYTES, markRowsBytes, type StorageCache, type VersionMark } from './cache.ts';
 import {
   COMMON,
@@ -262,8 +263,21 @@ export interface Migration {
   pgDdl?: string;
 }
 
-/** 그 플러그인의 줄을 넣거나, 적힌 버전보다 높을 때만 바꾼다. */
-export async function notePlugin(c: SqlConn, plugin: string, version: string, at: string): Promise<void> {
+/**
+ * 그 플러그인의 줄을 넣거나, 적힌 버전보다 높을 때만 바꾼다. place 는 그 버전을 받은 곳과 묶음의 sha256 을 담은 JSON 이다(plugin-source-updates
+ * 4절, registry/place.ts 의 storedPlaceText). 버전을 올리면 place 도 바꾸고(모르면 null), 같은 버전이면 적힌 곳이 없거나 읽지 못할 때만 채운다.
+ * 먼저 적은 컴퓨터의 곳을 다른 컴퓨터가 덮지 않는다.
+ */
+export async function notePlugin(c: SqlConn, plugin: string, version: string, at: string, place: string | null = null): Promise<void> {
+  const row = await c.get('SELECT version, place FROM storage_plugins WHERE plugin = ?', plugin);
+  if (!row) await c.run('INSERT INTO storage_plugins (plugin, version, updated_at, place) VALUES (?, ?, ?, ?)', plugin, version, at, place);
+  else if (compareVersions(version, row.version as string) > 0) await c.run('UPDATE storage_plugins SET version = ?, updated_at = ?, place = ? WHERE plugin = ?', version, at, place, plugin);
+  // 적힌 곳이 없거나 읽지 못하거나 다른 버전의 것(옛 AIC 가 버전만 올렸다)이면 채운다
+  else if (place !== null && version === row.version && readStoredPlace(row.place)?.version !== version) await c.run('UPDATE storage_plugins SET place = ? WHERE plugin = ?', place, plugin);
+}
+
+/** 마이그레이션 8 의 채우기가 쓴다. place 칸(마이그레이션 14) 앞이므로 그 칸을 부르지 않는다. */
+async function notePluginVersion(c: SqlConn, plugin: string, version: string, at: string): Promise<void> {
   const row = await c.get('SELECT version FROM storage_plugins WHERE plugin = ?', plugin);
   if (!row) await c.run('INSERT INTO storage_plugins (plugin, version, updated_at) VALUES (?, ?, ?)', plugin, version, at);
   else if (compareVersions(version, row.version as string) > 0) await c.run('UPDATE storage_plugins SET version = ?, updated_at = ? WHERE plugin = ?', version, at, plugin);
@@ -274,7 +288,7 @@ async function fillStoragePlugins(c: SqlConn): Promise<void> {
   const at = new Date().toISOString();
   for (const r of await c.all("SELECT content FROM records WHERE type = 'instance' ORDER BY document, id")) {
     const p = instancePlugin(parse(r.content as string));
-    if (p) await notePlugin(c, p.plugin, p.version, at);
+    if (p) await notePluginVersion(c, p.plugin, p.version, at);
   }
 }
 
@@ -317,6 +331,9 @@ export const MIGRATIONS: Migration[] = [
   // 결과물의 사본(work-folder.md 15절 4번, 5번, rawdev 2026-12-03 "사용자가 ai 결과물을 저장하고 싶으면 작업 폴더에 저장해"). DB 의 결과물을 작업 폴더에
   // 쓴 사본의 목록(JSON, 컴퓨터마다 하나)이다. 옛 줄과 사본이 없는 줄은 null 이다
   { version: 13, columns: [['outputs', ['copies TEXT']]] },
+  // 플러그인을 받은 곳과 묶음의 sha256(plugin-source-updates 4절, rawdev 2026-12-08). 작업이 쓰는 버전의 것이고 JSON 이다(registry/place.ts).
+  // 다른 컴퓨터가 이 저장소를 열 때 어디서 받을지와 같은 묶음인지를 안다. 옛 줄과 곳을 모르는 줄은 null 이고, 지금처럼 이 컴퓨터의 등록 사이트에서 받는다
+  { version: 14, columns: [['storage_plugins', ['place TEXT']]] },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
@@ -641,8 +658,13 @@ export async function keyedParticipants(c: SqlConn): Promise<string[]> {
   return ids.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
+/** 저장소의 플러그인 목록. 받은 곳은 읽을 수 있는 것만 place 에 담는다(저장소를 함께 쓰는 사람이 적은 값이라 registry/place.ts 가 검사한다). */
 export async function storagePlugins(c: SqlConn): Promise<StoragePluginRow[]> {
-  return (await c.all('SELECT plugin, version FROM storage_plugins ORDER BY plugin')).map((r) => ({ plugin: r.plugin as string, version: r.version as string }));
+  return (await c.all('SELECT plugin, version, place FROM storage_plugins ORDER BY plugin')).map((r) => {
+    // 곳은 그 줄의 버전의 것만 쓴다. 옛 AIC 가 버전만 올렸으면 곳은 옛 버전의 것이라 버린다
+    const place = readStoredPlace(r.place);
+    return { plugin: r.plugin as string, version: r.version as string, ...(place && place.version === r.version ? { place } : {}) };
+  });
 }
 
 /**
@@ -2761,7 +2783,7 @@ export class SqlDocTx implements DocTx {
   }
 
   // 저장소의 플러그인 목록(032 2.4절 10번)
-  async notePlugin(plugin: string, version: string): Promise<void> {
-    await notePlugin(this.conn(), plugin, version, new Date().toISOString());
+  async notePlugin(plugin: string, version: string, place?: string | null): Promise<void> {
+    await notePlugin(this.conn(), plugin, version, new Date().toISOString(), place ?? null);
   }
 }

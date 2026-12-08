@@ -10,6 +10,7 @@ import type { AiConnection, CodexWatchStart } from './host/start-guide.ts';
 import { advisoryAiLine, PluginAdvisories } from './registry/advisories.ts';
 import { registryClient, registryUrl } from './registry/client.ts';
 import { readInstalled, readPluginFolders, type InstalledRecord } from './registry/installed.ts';
+import { installCommand, isHomePlace, placeText, recordPlace, storedPlaceText, type StoredPlace } from './registry/place.ts';
 import { UpdateNotice } from './registry/updates.ts';
 import { countsPlugin, UsageStats, type UsagePromptState } from './registry/usage-stats.ts';
 import type { PluginEnv } from './registry/install.ts';
@@ -117,8 +118,16 @@ export interface RunningCore {
   updates: UpdateNotice;
   /** 사용 보고(registry.md 6절). 사람이 화면에서 켠 동안에만 모으고, 서버를 연 뒤와 한 시간마다 보낼 것이 있는지 본다. */
   usage: UsageStats;
+  /**
+   * 저장소의 플러그인 알림 글(영어). 받지 못한 것, 저절로 받지 않은 것(곳과 명령), sha256 이 다른 것이다(plugin-source-updates 4절). aic 가 run.json 에
+   * 적어 aic status 가 보인다.
+   */
+  pluginNotes(): string[];
   close(): Promise<void>;
 }
+
+/** 플러그인에 관한 저장소 알림의 종류. 다시 켜기 알림은 빼고 aic status 에 보인다. */
+const PLUGIN_NOTE_KINDS: readonly string[] = ['plugin_unavailable', 'plugin_elsewhere', 'plugin_from_file', 'plugin_sha256_differs'];
 
 /**
  * 폴더 여러 곳의 플러그인을 올린다(036 7절). installedDir 와 같은 폴더의 것은 사람이 설치한 것이고 나머지는 설치 패키지(소스로
@@ -216,12 +225,133 @@ function pluginUnavailable(plugin: string, version: string): StorageNote {
   return { kind: 'plugin_unavailable', plugin, version, text: `Could not download plugin ${plugin} ${version}, so its screens cannot be used` };
 }
 
-function notePluginFailures(catalog: StorageCatalog, bySlot: Array<{ slot: StorageSlot; plugins: StoragePluginRow[] }>, failed: Array<StoragePluginRow & { reason: string }>) {
+/**
+ * 저장소에 적힌 곳에서 저절로 받을 것인가(plugin-source-updates 4절, rawdev 2026-12-08). 적힌 곳이 이 컴퓨터가 쓰는 등록 사이트이거나 적힌 곳이 없으면
+ * (옛 저장소, 설치 패키지에 든 플러그인) 지금처럼 받는다. 다른 등록 사이트, 목록 파일, 묶음 주소, 파일이면 받지 않는다. 저장소를 함께 쓰는 사람이
+ * 적은 주소에서 이 컴퓨터가 코드를 받게 하지 않기 위해서다.
+ */
+export function downloadsAutomatically(row: StoragePluginRow, home: string): boolean {
+  return !row.place || isHomePlace(row.place, home);
+}
+
+/**
+ * 저절로 받지 않는 플러그인의 알림. 곳과 사람이 확인한 뒤 실행할 명령을 적는다. 파일에서 설치한 것은 다른 컴퓨터에서 받을 수 없으므로 그 경로와
+ * 묶음 파일이 있어야 한다는 것을 적는다. AI 는 이 알림을 사람에게 한 번 전하고 명령을 실행하지 않는다.
+ */
+export function pluginElsewhere(row: StoragePluginRow & { place: StoredPlace }): StorageNote {
+  const { plugin, version, place } = row;
+  const command = installCommand(place, plugin, version);
+  if (command === null) {
+    return {
+      kind: 'plugin_from_file',
+      plugin,
+      version,
+      address: place.address,
+      text: `Plugin ${plugin} ${version} was installed from a file on another computer (${place.address}), so it cannot be downloaded. To use its screens, get that package file and install it with aic plugin install <file>`,
+    };
+  }
+  return {
+    kind: 'plugin_elsewhere',
+    plugin,
+    version,
+    address: place.address,
+    command,
+    text: `Plugin ${plugin} ${version} comes from ${placeText(place)}, not from the registry site this computer uses, so it was not downloaded automatically. Check that place, then install it with: ${command}`,
+  };
+}
+
+/** 이 컴퓨터의 그 버전이 저장소에 적힌 묶음과 sha256 이 다르다는 알림. 설치는 막지 않고 알리기만 한다(같은 버전을 다시 만든 것일 수 있다). */
+function pluginSha256Differs(plugin: string, version: string): StorageNote {
+  return {
+    kind: 'plugin_sha256_differs',
+    plugin,
+    version,
+    text: `Plugin ${plugin} ${version} on this computer is not the package recorded in the storage (the sha256 differs). The maker may have rebuilt the same version, or the package was changed. Check it before using it`,
+  };
+}
+
+/**
+ * 저장소마다 플러그인의 알림. 받지 못한 것(failed), 저절로 받지 않은 것(elsewhere), 이 컴퓨터에 있는 같은 버전이 저장소에 적힌 sha256 과 다른 것이다.
+ * 같은 버전의 sha256 은 사람이 설치한 것(설치 기록이 있는 것)만 견준다.
+ */
+export function pluginNotesFor(
+  plugins: StoragePluginRow[],
+  o: { failed: StoragePluginRow[]; elsewhere: StoragePluginRow[]; loaded: Map<string, LoadedPlugin>; records: Map<string, InstalledRecord> },
+): StorageNote[] {
+  const lines: StorageNote[] = [];
+  for (const p of plugins) {
+    const failed = o.failed.find((f) => f.plugin === p.plugin);
+    if (failed) {
+      lines.push(pluginUnavailable(failed.plugin, failed.version));
+      continue;
+    }
+    const away = o.elsewhere.find((e) => e.plugin === p.plugin);
+    if (away?.place) {
+      lines.push(pluginElsewhere({ ...away, place: away.place }));
+      continue;
+    }
+    const have = o.loaded.get(p.plugin);
+    const r = o.records.get(p.plugin);
+    if (p.place && have?.origin === 'installed' && have.manifest.version === p.version && r?.version === p.version && r.sha256 !== p.place.sha256) {
+      lines.push(pluginSha256Differs(p.plugin, p.version));
+    }
+  }
+  return lines;
+}
+
+function setPluginNotes(catalog: StorageCatalog, bySlot: Array<{ slot: StorageSlot; plugins: StoragePluginRow[] }>, o: Parameters<typeof pluginNotesFor>[1]) {
   for (const { slot, plugins } of bySlot) {
-    const lines = failed.filter((f) => plugins.some((p) => p.plugin === f.plugin)).map((f) => pluginUnavailable(f.plugin, f.version));
+    const lines = pluginNotesFor(plugins, o);
     if (lines.length) catalog.notes.set(slot.name, lines);
     else catalog.notes.delete(slot.name);
   }
+}
+
+/**
+ * AI 가 읽는 한 줄(describe_document 의 인스턴스 알림). 저장소에 적힌 곳과 사람이 실행할 명령이다. AI 는 사람에게 한 번 전하고 실행하지 않는다.
+ */
+export function storedPluginHint(row: StoragePluginRow & { place: StoredPlace }): string {
+  const command = installCommand(row.place, row.plugin, row.version);
+  if (command === null) return `The storage records that ${row.plugin} ${row.version} was installed from a file on another computer (${row.place.address}). Tell the person once that they need that package file to install it`;
+  return `The storage records that ${row.plugin} ${row.version} comes from ${placeText(row.place)}, which this computer does not download from automatically. Tell the person once that they can check it and install it with ${command}. Do not run the command yourself`;
+}
+
+/**
+ * 곳이 적히지 않은 줄을 채운다. 이 컴퓨터에 같은 버전이 설치되어 있고 곳을 아는 것만이다. 이 기능 앞에 만든 작업도 다른 컴퓨터가 곳을 알게 한다.
+ * 적지 못해도(읽기만 하는 DB) 켜기를 막지 않는다.
+ */
+async function fillStoredPlaces(bySlot: Array<{ slot: StorageSlot; plugins: StoragePluginRow[] }>, plugins: Map<string, LoadedPlugin>, records: Map<string, InstalledRecord>): Promise<void> {
+  for (const { slot, plugins: rows } of bySlot) {
+    const fill = rows.filter((r) => !r.place).map((r) => ({ ...r, text: placeOfLoaded(plugins, records, r.plugin, r.version) })).filter((r) => r.text !== null);
+    if (fill.length === 0 || !slot.storage) continue;
+    try {
+      await slot.storage.appendTables(async (t) => {
+        for (const r of fill) await t.notePlugin(r.plugin, r.version, r.text);
+      });
+    } catch {
+      // 다음에 켤 때나 작업이 그 플러그인을 쓸 때 다시 적는다
+    }
+  }
+}
+
+/** 설치 기록. 읽지 못하면 빈 기록이다(켜기를 막지 않는다). */
+function installedQuietly(data: string): Map<string, InstalledRecord> {
+  try {
+    return readInstalled(data);
+  } catch {
+    return new Map();
+  }
+}
+
+/**
+ * 플러그인의 그 버전을 받은 곳과 sha256 의 JSON(History.pluginPlace). 올라온 그 버전이 사람이 설치한 것이고 설치 기록이 같은 버전일 때만이다.
+ * 설치 패키지에 든 것과 손으로 넣은 것은 곳을 모르므로 null 이다.
+ */
+export function placeOfLoaded(plugins: Map<string, LoadedPlugin>, records: Map<string, InstalledRecord>, plugin: string, version: string): string | null {
+  const have = plugins.get(plugin);
+  const r = records.get(plugin);
+  if (!have || have.origin !== 'installed' || have.manifest.version !== version || r?.version !== version) return null;
+  return storedPlaceText(recordPlace(r), r.sha256, version);
 }
 
 /** 코어를 켜지 않고 데이터 폴더와 키만 준비한다. keys.json 이 이미 있으면 저장소를 열지 않는다. */
@@ -272,26 +402,40 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
       stats: opts.currentVersion ? { aic: opts.currentVersion } : {},
     });
     const source = opts.pluginSource ?? registrySource(registryClient(opts.data, opts.registry));
+    // 저절로 받는 곳은 이 컴퓨터가 쓰는 등록 사이트뿐이다(plugin-source-updates 4절). 다른 곳에 적힌 것은 받지 않고 곳과 명령을 알린다
+    const home = registryUrl(opts.data, opts.registry);
     const bySlot = await storage.pluginsBySlot();
-    const wanted = missingPlugins(await storage.storagePlugins(), found.plugins);
+    const missing = missingPlugins(await storage.storagePlugins(), found.plugins);
+    const wanted = missing.filter((r) => downloadsAutomatically(r, home));
+    const elsewhere = missing.filter((r) => !downloadsAutomatically(r, home));
+    let failed: StoragePluginRow[] = [];
     if (wanted.length > 0) {
       const fetched = await fetchPlugins(source, env(), wanted, log);
       if (fetched.installed.length > 0) {
         found = loadPluginDirs(runner, opts.pluginDirs, installedDir);
         for (const line of found.skipped) log(line);
       }
-      notePluginFailures(catalog, bySlot, missingPlugins(fetched.failed, found.plugins).map((w) => ({ ...w, reason: fetched.failed.find((f) => f.plugin === w.plugin)?.reason ?? '' })));
+      failed = missingPlugins(fetched.failed, found.plugins);
     }
+    const installedRecords = installedQuietly(opts.data);
+    setPluginNotes(catalog, bySlot, { failed, elsewhere, loaded: found.plugins, records: installedRecords });
+    for (const r of elsewhere) if (r.place) log(pluginElsewhere({ ...r, place: r.place }).text);
     const plugins = found.plugins;
     log(`Plugins: ${[...plugins.values()].map((p) => `${p.manifest.id} ${p.manifest.version}${p.origin === 'installed' ? ' (installed)' : ''}`).join(', ') || 'none'}`);
     // 켠 뒤에 더한 저장소에 없는 플러그인이 있으면 받고, 받았으면 코어를 다시 켜 달라고 한다. 다시 켤 수 없으면 알림으로 남긴다.
     catalog.onOpened = async (slot) => {
       if (!slot.storage) return;
       const rows = await slot.storage.storagePlugins();
-      const need = missingPlugins(rows, plugins);
-      if (need.length === 0) return;
+      const missingHere = missingPlugins(rows, plugins);
+      const need = missingHere.filter((r) => downloadsAutomatically(r, home));
+      const away = missingHere.filter((r) => !downloadsAutomatically(r, home));
+      const placeLines = pluginNotesFor(rows, { failed: [], elsewhere: away, loaded: plugins, records: installedRecords });
+      if (need.length === 0) {
+        if (placeLines.length > 0) catalog.notes.set(slot.name, placeLines);
+        return;
+      }
       const fetched = await fetchPlugins(source, env(), need, log);
-      const lines = fetched.failed.map((f) => pluginUnavailable(f.plugin, f.version));
+      const lines = [...fetched.failed.map((f) => pluginUnavailable(f.plugin, f.version)), ...placeLines];
       if (fetched.installed.length > 0) {
         lines.push(opts.requestRestart ? { kind: 'restarting', text: 'Restarting the core to use the downloaded plugins' } : { kind: 'restart_needed', text: 'The downloaded plugins can be used after the core restarts' });
         if (opts.requestRestart) setTimeout(opts.requestRestart, 300).unref?.();
@@ -343,16 +487,26 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
     };
     for (const line of advisories.lines()) log(line);
     // 등록 사이트에서 받아 설치한 플러그인의 만든 곳(올린 계정). 코어는 켤 때만 플러그인을 읽으므로 설치 기록도 켤 때 읽은 것을 쓴다.
-    // 기록을 읽지 못하면 사이트에서 받은 것을 알 수 없으므로 모두 id 와 origin 으로만 정한다
-    let installedRecords = new Map<string, InstalledRecord>();
-    try {
-      installedRecords = readInstalled(opts.data);
-    } catch {
-      // 위의 알림과 같이 맞추지 않는다
-    }
+    // 기록을 읽지 못하면 사이트에서 받은 것을 알 수 없으므로 모두 id 와 origin 으로만 정한다(installedQuietly 가 빈 기록을 준다)
     engine.installedFrom = (p) => {
       const r = installedRecords.get(p.manifest.id);
       return r?.registry && p.origin === 'installed' && r.version === p.manifest.version && plugins.get(r.id) === p ? r.registry : null;
+    };
+    // 작업이 쓰는 플러그인을 받은 곳과 sha256 을 저장소에 적는다(plugin-source-updates 4절). 이 컴퓨터에 그 버전이 설치되어 있고 설치 기록이 있을 때만이다
+    engine.history.pluginPlace = (plugin, version) => placeOfLoaded(plugins, installedRecords, plugin, version);
+    await fillStoredPlaces(bySlot, plugins, installedRecords);
+    // 저절로 받지 않은 플러그인의 곳과 명령(plugin-source-updates 4절). AI 가 describe_document 의 인스턴스 알림으로 읽는다. 나중에 연 저장소의 것도 더한다
+    const away = new Map(elsewhere.map((r) => [r.plugin, r]));
+    const onOpened = catalog.onOpened;
+    catalog.onOpened = async (slot) => {
+      await onOpened?.(slot);
+      if (!slot.storage) return;
+      for (const r of missingPlugins(await slot.storage.storagePlugins(), plugins)) if (!downloadsAutomatically(r, home) && !away.has(r.plugin)) away.set(r.plugin, r);
+    };
+    engine.storagePluginNotes = () => [...new Set([...catalog.notes.values()].flat().filter((n) => n.kind === 'plugin_elsewhere' || n.kind === 'plugin_from_file' || n.kind === 'plugin_sha256_differs').map((n) => n.text))];
+    engine.pluginElsewhere = (plugin) => {
+      const r = away.get(plugin);
+      return r?.place ? storedPluginHint({ ...r, place: r.place }) : null;
     };
     // 작업에 적힌 플러그인이 없거나 낮거나 데이터 버전이 다르면 그 작업이 열리지 않는다. 켤 때 한 줄씩 알린다(036 14.4절)
     for (const u of await engine.unopenableInstances()) log(`Work that does not open: ${u.title} (${u.instance}) of ${u.documentTitle} (${u.document}). ${u.notice}`);
@@ -457,6 +611,7 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
       advisories,
       updates,
       usage: usageStats,
+      pluginNotes: () => [...new Set([...catalog.notes.values()].flat().filter((n) => PLUGIN_NOTE_KINDS.includes(n.kind)).map((n) => n.text))],
       // 저장소를 닫으며 WAL 이 본 파일에 합쳐진다. 그 뒤의 aic.sqlite 는 혼자 열리는 파일이라 그대로 복사해도 된다
       close: () => {
         advised.close();

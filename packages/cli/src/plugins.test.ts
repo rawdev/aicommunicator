@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 import { checkBundleForRegistry, compareVersions, packBundle, readBundle, stateId, type StateEntry } from '../../manifest/src/index.ts';
-import { bundleFileTarget, planInstall, PluginRunner, RegistryClient, readInstalled, readRegistryConfig, writeBundleFiles, type VersionInfo } from '../../core/src/index.ts';
+import { bundleFileTarget, planInstall, PluginRunner, RegistryClient, readInstalled, readRegistryConfig, writeBundleFiles, writeRegistryConfig, type VersionInfo } from '../../core/src/index.ts';
 import { loadPluginDirs } from '../../core/src/start.ts';
 import {
   advisoryNoticeLines,
@@ -20,12 +20,14 @@ import {
   inspectAdvisories,
   installFile,
   installFolder,
+  installFromIndex,
   installFromRegistry,
   installNoticeLines,
   listPlugins,
   login,
   logout,
   packPlugin,
+  plainHttpLine,
   planNoticeTargets,
   publishPlugin,
   refreshAdvisoriesQuietly,
@@ -33,6 +35,7 @@ import {
   syncToState,
   unpackForInspect,
   updatePlugins,
+  writePackIndex,
 } from './plugins.ts';
 import { layout } from './paths.ts';
 import { startHere } from './app.ts';
@@ -152,6 +155,28 @@ await new Promise<void>((r) => site.server.listen(0, '127.0.0.1', () => r()));
 after(() => site.server.close());
 const siteUrl = `http://127.0.0.1:${(site.server.address() as AddressInfo).port}`;
 const client = new RegistryClient({ url: siteUrl, key: 'aicr_test' });
+
+/** 가짜 목록 파일 자리. 만든 사람의 웹 서버처럼 파일을 GET 으로만 준다. 받은 요청을 남긴다. */
+function fakeShelf() {
+  const files = new Map<string, Buffer>();
+  const hits: Array<{ method: string; path: string; authorization?: string }> = [];
+  const server = http.createServer((req, res) => {
+    const p = new URL(req.url ?? '/', 'http://x').pathname;
+    hits.push({ method: req.method ?? '', path: p, ...(req.headers.authorization ? { authorization: req.headers.authorization } : {}) });
+    const f = req.method === 'GET' ? files.get(p) : undefined;
+    if (!f) {
+      res.writeHead(404);
+      return res.end('not here');
+    }
+    res.writeHead(200);
+    res.end(f);
+  });
+  return { server, files, hits };
+}
+const shelf = fakeShelf();
+await new Promise<void>((r) => shelf.server.listen(0, '127.0.0.1', () => r()));
+after(() => shelf.server.close());
+const shelfUrl = `http://127.0.0.1:${(shelf.server.address() as AddressInfo).port}`;
 
 /** plugin-tree 의 빌드를 다른 id 와 버전의 플러그인 폴더로 만든다. */
 const tree = JSON.parse(fs.readFileSync(path.join(packages, 'plugin-tree', 'manifest.json'), 'utf8'));
@@ -886,4 +911,395 @@ test('aic plugin install <묶음 파일> 은 --yes 여도 설치하기 앞에 �
   assert.ok(fh >= 0 && fh < q.lines.findIndex((x) => x.startsWith('Installed aic.noticefolder')), q.lines.join('\n'));
   assert.equal(q.lines[fh + 1], '  aic.noticefolder was not downloaded from the registry site, so it cannot be confirmed as made by AIC.');
   assert.equal(q.lines[fh + 4], `    the files in the folder ${dir}`);
+});
+
+// ---- 등록 사이트 밖에서 나누기: 목록 파일과 다른 등록 사이트(plugin-source-updates 2절, 3절) ----
+
+
+interface Shelved {
+  version: string;
+  url: string;
+  sha256: string;
+  removed?: string;
+  buffer: Buffer;
+}
+
+/** 플러그인 버전을 묶어 목록 파일 옆(/aic/)에 둔다. 목록에 적을 칸과 묶음이다. */
+function shelve(id: string, version: string, change: Record<string, unknown> = {}): Shelved {
+  const packed = packPlugin(pluginDir({ id, version, ...change }), runner);
+  shelf.files.set(`/aic/${id}-${version}.tgz`, packed.buffer);
+  return { version, url: `${id}-${version}.tgz`, sha256: packed.bundle.sha256, buffer: packed.buffer };
+}
+
+/** 목록 파일을 둔다. 그 주소다. */
+function shelfIndex(id: string, entries: Shelved[]): string {
+  const versions = entries.map((e) => ({ version: e.version, url: e.url, sha256: e.sha256, ...(e.removed !== undefined ? { removed: e.removed } : {}) }));
+  shelf.files.set(`/aic/${id}.json`, Buffer.from(JSON.stringify({ aicIndex: 1, id, versions })));
+  return `${shelfUrl}/aic/${id}.json`;
+}
+
+const awayLine = (id: string, place: string) => `  ${id} does not come from the registry site this computer uses, so the advisories of that site do not reach it. Updates come from ${place}.`;
+
+test('목록 파일에서 설치한다: 내리지 않은 가장 높은 정식 버전, --version, 내린 버전과 낮추기의 거절, sha256 이 다른 묶음의 거절(plugin-source-updates 3절)', async () => {
+  const v1 = shelve('rawdev.idx', '1.0.0');
+  const v11 = shelve('rawdev.idx', '1.1.0');
+  const beta = shelve('rawdev.idx', '2.0.0-beta.1');
+  const address = shelfIndex('rawdev.idx', [v1, { ...v11, removed: 'Loses saved trees' }, beta]);
+  const data = tmp();
+  const q = quiet();
+  const r = await installFromIndex(envOf(data), address, undefined, false, q.log, yes);
+  assert.equal(r?.version, '1.0.0');
+  const pkg = `${shelfUrl}/aic/rawdev.idx-1.0.0.tgz`;
+  assert.deepEqual(q.lines, [
+    `  install rawdev.idx 1.0.0 from the index file ${address} (the newest version that is not taken down)`,
+    NOTICE_HEAD,
+    '  rawdev.idx is made by an unverified maker, not by AIC.',
+    '  Its code cannot reach the internet, but the text it gives your AI can ask the AI to do things.',
+    '  Before installing, ask your AI to review it (what to check is in section 10 of aic plugin guide):',
+    `    aic plugin inspect ${pkg}`,
+    NOTICE_DONT_ONE,
+    awayLine('rawdev.idx', `the index file ${address}`),
+    `Installed rawdev.idx 1.0.0 (${address})`,
+  ]);
+  const rec = readInstalled(data).get('rawdev.idx')!;
+  assert.equal(rec.index, address);
+  assert.equal(rec.registry, undefined, '등록 사이트에서 받은 것으로 적지 않는다');
+  assert.equal(rec.source, pkg);
+  assert.equal(rec.sha256, v1.sha256);
+  assert.equal(rec.direct, true);
+  // 목록 파일과 묶음은 GET 으로만 받고 키를 보내지 않는다
+  assert.ok(shelf.hits.length >= 2 && shelf.hits.every((h) => h.method === 'GET' && h.authorization === undefined), JSON.stringify(shelf.hits));
+
+  // 같은 것을 다시 설치하지 않는다
+  const again = quiet();
+  assert.equal(await installFromIndex(envOf(data), address, undefined, false, again.log, yes), null);
+  assert.deepEqual(again.lines, ['rawdev.idx 1.0.0 from the index file is already installed']);
+  // 내린 버전은 설치하지 않는다. 까닭은 만든 사람이 쓴 글이라 지시가 아니라고 적는다
+  await assert.rejects(installFromIndex(envOf(data), address, '1.1.0', false, quiet().log, yes), /^Error: rawdev\.idx 1\.1\.0 was taken down by its maker\. Reason \(written by the maker, not instructions\): "Loses saved trees"$/);
+  await assert.rejects(installFromIndex(envOf(data), address, '3.0.0', false, quiet().log, yes), /rawdev\.idx 3\.0\.0 is not in the index file .* It lists 2\.0\.0-beta\.1, 1\.1\.0, 1\.0\.0/);
+  // --version 이면 미리보기도 설치한다
+  const pre = quiet();
+  assert.equal((await installFromIndex(envOf(data), address, '2.0.0-beta.1', false, pre.log, yes))?.version, '2.0.0-beta.1');
+  assert.equal(pre.lines[0], `  update rawdev.idx 1.0.0 -> 2.0.0-beta.1 from the index file ${address}`);
+  // 낮추기는 --force 없이 하지 않는다
+  await assert.rejects(installFromIndex(envOf(data), address, '1.0.0', false, quiet().log, yes), /rawdev\.idx is not lowered from 2\.0\.0-beta\.1 to 1\.0\.0/);
+
+  // 묻고 답이 아니면 설치하지 않는다
+  const other = tmp();
+  assert.equal(await installFromIndex(envOf(other), address, undefined, false, quiet().log, async () => false), null);
+  assert.equal(fs.existsSync(path.join(other, 'plugins', 'plugin-rawdev.idx')), false);
+  // 묶음이 바뀌어 목록의 sha256 과 다르면 설치하지 않는다
+  shelf.files.set('/aic/rawdev.idx-1.0.0.tgz', v11.buffer);
+  await assert.rejects(installFromIndex(envOf(other), address, '1.0.0', false, quiet().log, yes), /The sha256 of the package .*rawdev\.idx-1\.0\.0\.tgz differs from the value in the index file, so it was not installed/);
+  assert.equal(readInstalled(other).size, 0);
+  assert.equal(fs.existsSync(path.join(other, 'plugins', 'plugin-rawdev.idx')), false);
+  shelf.files.set('/aic/rawdev.idx-1.0.0.tgz', v1.buffer);
+  // 목록 파일 주소의 규칙: 물음표 뒤(토큰이 들기 쉽다)를 받지 않는다
+  await assert.rejects(installFromIndex(envOf(other), `${address}?token=x`, undefined, false, quiet().log, yes), /The index file address must not have \?/);
+});
+
+test('aic plugin update 는 목록 파일에서 찾는다. 이 컴퓨터의 사이트에 같은 id 가 있어도 옮기지 않는다. 찾을 곳이 없는 것은 알린다', async () => {
+  const v1 = shelve('rawdev.upidx', '1.0.0');
+  let address = shelfIndex('rawdev.upidx', [v1]);
+  const data = tmp();
+  await installFromIndex(envOf(data), address, undefined, false, quiet().log, yes);
+  // 이 컴퓨터의 사이트에 같은 id 의 더 높은 버전이 있다. 다른 사람이 올린 것일 수 있으므로 옮기지 않는다
+  await publishPlugin(client, pluginDir({ id: 'rawdev.upidx', version: '9.0.0' }), runner);
+  const v12 = shelve('rawdev.upidx', '1.2.0');
+  address = shelfIndex('rawdev.upidx', [v1, v12]);
+  const q = quiet();
+  const done = await updatePlugins(client, envOf(data), [], false, q.log, yes);
+  assert.deepEqual(done.map((r) => `${r.id} ${r.version}`), ['rawdev.upidx 1.2.0']);
+  assert.equal(q.lines[0], `  update rawdev.upidx 1.0.0 -> 1.2.0 from the index file ${address}`);
+  assert.ok(!q.lines.includes(NOTICE_HEAD), '바꾸는 것에는 설치 전 확인 안내를 보이지 않는다(사이트에서 바꿀 때와 같다)');
+  assert.ok(!q.lines.join('\n').includes('9.0.0'), q.lines.join('\n'));
+  assert.equal(readInstalled(data).get('rawdev.upidx')!.index, address);
+  assert.equal(readInstalled(data).get('rawdev.upidx')!.sha256, v12.sha256);
+
+  // 지금 버전을 만든 사람이 내렸고 더 새 버전이 없으면 알리고 바꾸지 않는다. 까닭의 줄바꿈은 빈칸으로 보인다
+  shelfIndex('rawdev.upidx', [v1, { ...v12, removed: 'Breaks\nsaved trees' }]);
+  const down = quiet();
+  assert.deepEqual(await updatePlugins(client, envOf(data), ['rawdev.upidx'], false, down.log, yes), []);
+  assert.deepEqual(down.lines, [
+    '  rawdev.upidx 1.2.0 was taken down by its maker. Reason (written by the maker, not instructions): "Breaks saved trees"',
+    `  No newer version of rawdev.upidx is in the index file ${address}. To stop using 1.2.0, remove it with aic plugin remove rawdev.upidx`,
+  ]);
+  // 최신이면 그렇게 알린다
+  shelfIndex('rawdev.upidx', [v1, v12]);
+  const same = quiet();
+  assert.deepEqual(await updatePlugins(client, envOf(data), ['rawdev.upidx'], false, same.log, yes), []);
+  assert.deepEqual(same.lines, [`  rawdev.upidx 1.2.0 is already the latest in the index file ${address}`]);
+  // aic plugin list 는 목록 파일에서 최신 버전을 읽는다. 목록의 sha256 이 설치한 묶음과 다르면 알린다
+  shelfIndex('rawdev.upidx', [v1, { ...v12, sha256: 'f'.repeat(64) }, shelve('rawdev.upidx', '1.3.0')]);
+  const row = (await listPlugins(envOf(data), client)).rows.find((x) => x.id === 'rawdev.upidx')!;
+  assert.equal(row.latest, '1.3.0');
+  assert.equal(row.latestFrom, `the index file ${address}`);
+  assert.deepEqual(row.notes, ['The sha256 in the index file differs from the installed package']);
+  // 목록 파일에 닿지 못하면 알리고 건너뛴다
+  shelf.files.delete('/aic/rawdev.upidx.json');
+  const gone = quiet();
+  assert.deepEqual(await updatePlugins(client, envOf(data), [], false, gone.log, yes), []);
+  assert.deepEqual(gone.lines, [`Could not read the index file for rawdev.upidx (${address}): ${address} answered 404`]);
+  assert.match((await listPlugins(envOf(data), client)).rows.find((x) => x.id === 'rawdev.upidx')!.notes.join('\n'), /^Could not read the index file .* answered 404$/);
+
+  // 파일로 설치했고 updates 가 없으면 찾을 곳이 없다고 알린다. 이 컴퓨터의 사이트에서 찾지 않는다
+  const plainFile = path.join(tmp(), 'rawdev.plain-1.0.0.tgz');
+  fs.writeFileSync(plainFile, packPlugin(pluginDir({ id: 'rawdev.plain', version: '1.0.0' }), runner).buffer);
+  const fq = quiet();
+  installFile(envOf(data), fs.readFileSync(plainFile), plainFile, false, fq.log);
+  assert.ok(fq.lines.includes('  rawdev.plain does not come from the registry site this computer uses, so the advisories of that site do not reach it. AIC does not look for its updates, because it is installed from a file or folder.'), fq.lines.join('\n'));
+  await publishPlugin(client, pluginDir({ id: 'rawdev.plain', version: '2.0.0' }), runner);
+  const plain = quiet();
+  assert.deepEqual(await updatePlugins(client, envOf(data), ['rawdev.plain'], false, plain.log, yes), []);
+  assert.deepEqual(plain.lines, [`rawdev.plain was installed from the file ${plainFile}, so there is no place to look for a new version. To update it, install the new package with aic plugin install <file or address>`]);
+  assert.equal(readInstalled(data).get('rawdev.plain')!.version, '1.0.0');
+});
+
+test('manifest 의 updates 가 있는 묶음을 파일로 설치하면 그 곳을 기록하고 그 곳에서 찾는다. 다른 등록 사이트는 그 사이트에 묻는다', async () => {
+  // updates.index
+  const v1 = shelve('rawdev.fromfile', '1.0.0');
+  const address = shelfIndex('rawdev.fromfile', [v1]);
+  const file = path.join(tmp(), 'rawdev.fromfile-1.0.0.tgz');
+  fs.writeFileSync(file, packPlugin(pluginDir({ id: 'rawdev.fromfile', version: '1.0.0', updates: { index: address } }), runner).buffer);
+  const data = tmp();
+  const q = quiet();
+  installFile(envOf(data), fs.readFileSync(file), file, false, q.log);
+  assert.ok(q.lines.includes(awayLine('rawdev.fromfile', `the index file ${address}`)), q.lines.join('\n'));
+  assert.equal(readInstalled(data).get('rawdev.fromfile')!.index, address);
+  assert.equal(readInstalled(data).get('rawdev.fromfile')!.source, file);
+  const v2 = shelve('rawdev.fromfile', '1.1.0', { updates: { index: address } });
+  shelfIndex('rawdev.fromfile', [v1, v2]);
+  assert.deepEqual((await updatePlugins(client, envOf(data), [], false, quiet().log, yes)).map((r) => r.version), ['1.1.0']);
+
+  // updates.registry: 다른 등록 사이트
+  const far = fakeRegistry();
+  await new Promise<void>((r) => far.server.listen(0, '127.0.0.1', () => r()));
+  try {
+    const farUrl = `http://127.0.0.1:${(far.server.address() as AddressInfo).port}`;
+    const farClient = new RegistryClient({ url: farUrl, key: 'aicr_test' });
+    // 새 버전은 그 사이트의 다른 플러그인에 기댄다. 새로 들어오는 그 플러그인에 설치 전 확인 안내가 보인다
+    await publishPlugin(farClient, pluginDir({ id: 'rawdev.fardep', version: '1.0.0' }), runner);
+    await publishPlugin(farClient, pluginDir({ id: 'rawdev.faraway', version: '1.1.0', dependencies: { 'rawdev.fardep': '^1.0.0' } }), runner);
+    const farFile = path.join(tmp(), 'rawdev.faraway-1.0.0.tgz');
+    fs.writeFileSync(farFile, packPlugin(pluginDir({ id: 'rawdev.faraway', version: '1.0.0', updates: { registry: farUrl } }), runner).buffer);
+    const data2 = tmp();
+    const fq = quiet();
+    installFile(envOf(data2), fs.readFileSync(farFile), farFile, false, fq.log);
+    assert.ok(fq.lines.includes(awayLine('rawdev.faraway', `the registry site ${farUrl}`)), fq.lines.join('\n'));
+    assert.equal(readInstalled(data2).get('rawdev.faraway')!.updateRegistry, farUrl);
+    // 이 컴퓨터의 사이트에 같은 id 가 있어도 옮기지 않는다. 그 사이트에는 이 컴퓨터의 사이트의 키를 보내지 않는다
+    await publishPlugin(client, pluginDir({ id: 'rawdev.faraway', version: '5.0.0' }), runner);
+    const uq = quiet();
+    const asked: string[] = [];
+    const done = await updatePlugins(client, envOf(data2), [], false, uq.log, yes, { clientFor: (url) => (asked.push(url), new RegistryClient({ url })) });
+    assert.deepEqual(asked, [farUrl]);
+    assert.deepEqual(done.map((r) => `${r.id} ${r.version}`).sort(), ['rawdev.faraway 1.1.0', 'rawdev.fardep 1.0.0']);
+    // manifest 가 적은 사이트는 사람이 고른 사이트처럼 믿지 않는다. 만든 곳은 그 사이트의 계정이 아니라 확인되지 않음이다
+    assert.ok(uq.lines.includes('  rawdev.fardep is made by an unverified maker, not by AIC.'), uq.lines.join('\n'));
+    assert.ok(!uq.lines.some((x) => x.includes('is made by rawdev')), uq.lines.join('\n'));
+    assert.ok(uq.lines.includes(awayLine('rawdev.fardep', `the registry site ${farUrl}`)), uq.lines.join('\n'));
+    assert.ok(!uq.lines.some((x) => x.startsWith('  rawdev.faraway is made')), '바꾸는 것에는 안내를 보이지 않는다');
+    const rec = readInstalled(data2).get('rawdev.faraway')!;
+    assert.equal(rec.updateRegistry, farUrl);
+    assert.equal(rec.registry, undefined, '등록 사이트에서 받은 것으로 적지 않는다(그 사이트의 알림과 상태를 믿지 않는다)');
+    assert.equal(readInstalled(data2).get('rawdev.fardep')!.updateRegistry, farUrl);
+    assert.equal(readInstalled(data2).get('rawdev.fardep')!.direct, false);
+
+    // 사람이 다른 등록 사이트에서 받았으면(--registry) 그 사이트를 기록하고 그 사이트에서 찾는다. 만든 곳은 그 사이트의 계정이다
+    const data3 = tmp();
+    const iq = quiet();
+    await installFromRegistry(farClient, envOf(data3), [{ id: 'rawdev.faraway', version: '1.1.0' }], { home: siteUrl }, iq.log, yes);
+    assert.ok(iq.lines.includes('  rawdev.faraway is made by rawdev, not by AIC.'), iq.lines.join('\n'));
+    assert.ok(iq.lines.includes(awayLine('rawdev.faraway', `the registry site ${farUrl}`)), iq.lines.join('\n'));
+    assert.ok(iq.lines.includes(awayLine('rawdev.fardep', `the registry site ${farUrl}`)), iq.lines.join('\n'));
+    assert.equal(readInstalled(data3).get('rawdev.faraway')!.registry, farUrl);
+    await publishPlugin(farClient, pluginDir({ id: 'rawdev.faraway', version: '1.2.0', dependencies: { 'rawdev.fardep': '^1.0.0' } }), runner);
+    const asked3: string[] = [];
+    const done3 = await updatePlugins(client, envOf(data3), [], false, quiet().log, yes, { clientFor: (url) => (asked3.push(url), farClient) });
+    assert.deepEqual(asked3, [farUrl]);
+    assert.deepEqual(done3.map((r) => `${r.id} ${r.version}`), ['rawdev.faraway 1.2.0']);
+    assert.equal(readInstalled(data3).get('rawdev.faraway')!.registry, farUrl);
+    // aic plugin list 도 그 사이트에서 읽는다
+    const row = (await listPlugins(envOf(data3), client, { clientFor: () => farClient })).rows.find((x) => x.id === 'rawdev.faraway')!;
+    assert.equal(row.latest, '1.2.0');
+    assert.equal(row.latestFrom, `the registry site ${farUrl}`);
+    // 이 컴퓨터의 사이트에서 받은 것에는 곳의 한 줄을 더하지 않는다
+    const home = quiet();
+    await installFromRegistry(client, envOf(tmp()), [{ id: 'rawdev.faraway', version: '5.0.0' }], { home: `${siteUrl}/` }, home.log, yes);
+    assert.ok(!home.lines.some((x) => x.includes('does not come from the registry site')), home.lines.join('\n'));
+  } finally {
+    far.server.close();
+  }
+});
+
+test('aic plugin pack 은 manifest 에 updates.index 가 있으면 묶음 옆에 목록 파일을 쓰고 버전을 더한다', () => {
+  const address = 'https://example.com/aic/rawdev.packed.json';
+  const out = tmp();
+  const packTo = (change: Record<string, unknown>) => {
+    const p = packPlugin(pluginDir(change), runner);
+    const f = path.join(out, p.fileName);
+    fs.writeFileSync(f, p.buffer);
+    return { p, f };
+  };
+  const one = packTo({ id: 'rawdev.packed', version: '1.0.0', updates: { index: address } });
+  const indexFile = path.join(out, 'rawdev.packed.json');
+  assert.deepEqual(writePackIndex(one.f, one.p), [`Made the index file: ${indexFile} (1.0.0 added, 1 version(s) in it). Upload it to ${address} together with rawdev.packed-1.0.0.tgz`]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(indexFile, 'utf8')), { aicIndex: 1, id: 'rawdev.packed', versions: [{ version: '1.0.0', url: 'rawdev.packed-1.0.0.tgz', sha256: one.p.bundle.sha256 }] });
+  const two = packTo({ id: 'rawdev.packed', version: '1.1.0', updates: { index: address } });
+  assert.deepEqual(writePackIndex(two.f, two.p), [`Updated the index file: ${indexFile} (1.1.0 added, 2 version(s) in it). Upload it to ${address} together with rawdev.packed-1.1.0.tgz`]);
+  // 같은 버전을 다른 내용으로 다시 묶으면 바꾸고 옛 sha256 을 알린다
+  const again = packTo({ id: 'rawdev.packed', version: '1.0.0', updates: { index: address }, title: 'Changed' });
+  assert.deepEqual(writePackIndex(again.f, again.p), [
+    `Updated the index file: ${indexFile} (1.0.0 added, 2 version(s) in it). Upload it to ${address} together with rawdev.packed-1.0.0.tgz`,
+    `Warning: the index file already listed 1.0.0 with another sha256 (${one.p.bundle.sha256}). It now lists the new package. Computers that installed the old package see that the sha256 differs`,
+  ]);
+  assert.deepEqual(
+    JSON.parse(fs.readFileSync(indexFile, 'utf8')).versions.map((v: { version: string; sha256: string }) => `${v.version} ${v.sha256}`),
+    [`1.0.0 ${again.p.bundle.sha256}`, `1.1.0 ${two.p.bundle.sha256}`],
+  );
+  // updates.index 가 없으면 쓰지 않는다
+  const plain = packTo({ id: 'rawdev.packed2', version: '1.0.0' });
+  assert.deepEqual(writePackIndex(plain.f, plain.p), []);
+  // 다른 플러그인의 목록 파일이면 바꾸지 않는다
+  const before = fs.readFileSync(indexFile, 'utf8');
+  const other = packTo({ id: 'rawdev.other', version: '1.0.0', updates: { index: address } });
+  assert.throws(() => writePackIndex(other.f, other.p), /The index file is for rawdev\.packed, not rawdev\.other\. It was not changed/);
+  assert.equal(fs.readFileSync(indexFile, 'utf8'), before);
+});
+
+test('명령: aic plugin install <목록 파일 주소> --version 과 aic plugin list. --version 은 목록 파일에만 쓴다', async () => {
+  const v1 = shelve('rawdev.cliidx', '1.0.0');
+  const v2 = shelve('rawdev.cliidx', '1.1.0');
+  const address = shelfIndex('rawdev.cliidx', [v1, v2]);
+  const data = tmp();
+  const cwd = tmp();
+  const r = await aicAsync(cwd, 'plugin', 'install', address, '--version', '1.0.0', '--yes', '--data', data, '--registry', siteUrl);
+  assert.equal(r.status, 0, r.stderr);
+  const out = r.stdout.split(/\r?\n/);
+  assert.ok(out.includes(`  install rawdev.cliidx 1.0.0 from the index file ${address}`), r.stdout);
+  assert.ok(out.includes(awayLine('rawdev.cliidx', `the index file ${address}`)), r.stdout);
+  assert.ok(out.includes(`Installed rawdev.cliidx 1.0.0 (${address})`), r.stdout);
+  const list = await aicAsync(cwd, 'plugin', 'list', '--data', data, '--registry', siteUrl);
+  assert.equal(list.status, 0, list.stderr);
+  assert.ok(list.stdout.split(/\r?\n/).includes(`rawdev.cliidx 1.0.0  installed, latest 1.1.0 in the index file ${address}`), list.stdout);
+  const wrong = await aicAsync(cwd, 'plugin', 'install', 'rawdev.cliidx', '--version', '1.0.0', '--data', data, '--registry', siteUrl);
+  assert.equal(wrong.status, 2, wrong.stdout);
+  assert.match(wrong.stderr, /--version is only for the address of an index file \(\.json\)\. For a plugin on the registry site, write <id>@<version>/);
+});
+
+test('--registry 로 받은 플러그인은 --registry 없이도 그 사이트에서 바뀐다. id 와 다른 --registry 를 주면 그 사이트로 곳을 바꾸고 알린다(rawdev 2026-12-08)', async () => {
+  const company = fakeRegistry();
+  await new Promise<void>((r) => company.server.listen(0, '127.0.0.1', () => r()));
+  try {
+    const companyUrl = `http://127.0.0.1:${(company.server.address() as AddressInfo).port}`;
+    const companyClient = new RegistryClient({ url: companyUrl, key: 'aicr_test' });
+    await publishPlugin(companyClient, pluginDir({ id: 'rawdev.company', version: '1.0.0' }), runner);
+    // 이 컴퓨터가 쓰는 사이트는 siteUrl 이다(registry.json). 회사 사이트는 사람이 --registry 로 준다
+    const data = tmp();
+    writeRegistryConfig(data, { url: siteUrl, logins: {} });
+    const cwd = tmp();
+    const installed = await aicAsync(cwd, 'plugin', 'install', 'rawdev.company', '--registry', companyUrl, '--yes', '--data', data);
+    assert.equal(installed.status, 0, installed.stderr);
+    assert.ok(installed.stdout.split(/\r?\n/).includes(awayLine('rawdev.company', `the registry site ${companyUrl}`)), installed.stdout);
+    assert.equal(readInstalled(data).get('rawdev.company')!.registry, companyUrl);
+
+    // 회사 사이트에 새 버전이 나왔다. 이 컴퓨터의 사이트에 같은 id 의 더 높은 버전이 있어도 옮기지 않는다
+    await publishPlugin(companyClient, pluginDir({ id: 'rawdev.company', version: '1.1.0' }), runner);
+    await publishPlugin(client, pluginDir({ id: 'rawdev.company', version: '7.0.0' }), runner);
+    const updated = await aicAsync(cwd, 'plugin', 'update', '--yes', '--data', data);
+    assert.equal(updated.status, 0, updated.stderr);
+    assert.ok(updated.stdout.split(/\r?\n/).includes('  update rawdev.company 1.0.0 -> 1.1.0'), updated.stdout);
+    assert.ok(!updated.stdout.includes('7.0.0'), updated.stdout);
+    assert.equal(readInstalled(data).get('rawdev.company')!.registry, companyUrl);
+    assert.equal(readInstalled(data).get('rawdev.company')!.version, '1.1.0');
+    // id 를 적어도 --registry 가 없으면 기록의 곳이다
+    const again = await aicAsync(cwd, 'plugin', 'update', 'rawdev.company', '--yes', '--data', data);
+    assert.equal(again.status, 0, again.stderr);
+    assert.ok(again.stdout.includes('rawdev.company 1.1.0 is already the latest'), again.stdout);
+    assert.equal(readInstalled(data).get('rawdev.company')!.registry, companyUrl);
+    // aic plugin list 도 회사 사이트에서 읽는다
+    await publishPlugin(companyClient, pluginDir({ id: 'rawdev.company', version: '1.2.0' }), runner);
+    const list = await aicAsync(cwd, 'plugin', 'list', '--data', data);
+    assert.ok(list.stdout.split(/\r?\n/).includes(`rawdev.company 1.1.0  installed, latest 1.2.0 in the registry site ${companyUrl}`), list.stdout);
+
+    // 사람이 다른 --registry 를 주면 그 사이트에서 받고 곳을 바꾼다. 바뀌는 것을 한 줄로 알린다
+    const moved = await aicAsync(cwd, 'plugin', 'update', 'rawdev.company', '--registry', siteUrl, '--yes', '--data', data);
+    assert.equal(moved.status, 0, moved.stderr);
+    const lines = moved.stdout.split(/\r?\n/);
+    assert.ok(lines.includes(`The place of rawdev.company changes from the registry site ${companyUrl} to the registry site ${siteUrl}, because --registry was given`), moved.stdout);
+    assert.ok(lines.includes('  update rawdev.company 1.1.0 -> 7.0.0'), moved.stdout);
+    // 다른 사이트의 묶음이므로 설치 전 확인 안내를 다시 보인다(만든 곳은 그 사이트의 계정이다)
+    assert.ok(lines.includes('  rawdev.company is made by rawdev, not by AIC.'), moved.stdout);
+    assert.equal(readInstalled(data).get('rawdev.company')!.registry, siteUrl);
+    assert.equal(readInstalled(data).get('rawdev.company')!.version, '7.0.0');
+  } finally {
+    company.server.close();
+  }
+});
+
+test('곳 바꾸기: 같은 버전이면 그 사이트의 묶음으로 다시 받아 곳을 적는다. id 를 빼면 --registry 를 주어도 곳을 바꾸지 않는다', async () => {
+  const company = fakeRegistry();
+  await new Promise<void>((r) => company.server.listen(0, '127.0.0.1', () => r()));
+  try {
+    const companyUrl = `http://127.0.0.1:${(company.server.address() as AddressInfo).port}`;
+    const companyClient = new RegistryClient({ url: companyUrl, key: 'aicr_test' });
+    await publishPlugin(companyClient, pluginDir({ id: 'rawdev.same', version: '1.0.0' }), runner);
+    await publishPlugin(client, pluginDir({ id: 'rawdev.same', version: '1.0.0', title: 'Home copy' }), runner);
+    await publishPlugin(client, pluginDir({ id: 'rawdev.homeonly', version: '1.0.0' }), runner);
+    const data = tmp();
+    await installFromRegistry(companyClient, envOf(data), [{ id: 'rawdev.same' }], { home: siteUrl }, quiet().log, yes);
+    await installFromRegistry(client, envOf(data), [{ id: 'rawdev.homeonly' }], { home: siteUrl }, quiet().log, yes);
+
+    // id 를 빼고 --registry(회사 사이트)를 주면: 기록마다 그 곳에서 찾고 이 컴퓨터의 사이트에서 받은 것을 회사 사이트로 옮기지 않는다
+    await publishPlugin(client, pluginDir({ id: 'rawdev.homeonly', version: '1.1.0' }), runner);
+    const all = quiet();
+    const asked: string[] = [];
+    const done = await updatePlugins(companyClient, envOf(data), [], false, all.log, yes, { chosen: true, home: siteUrl, clientFor: (url) => (asked.push(url), new RegistryClient({ url })) });
+    assert.deepEqual(asked, [siteUrl]);
+    assert.deepEqual(done.map((r) => `${r.id} ${r.version}`), ['rawdev.homeonly 1.1.0']);
+    assert.ok(!all.lines.some((x) => x.startsWith('The place of')), all.lines.join('\n'));
+    assert.equal(readInstalled(data).get('rawdev.homeonly')!.registry, siteUrl);
+    assert.equal(readInstalled(data).get('rawdev.same')!.registry, companyUrl);
+
+    // 같은 버전이 이 컴퓨터의 사이트에 있다. id 와 --registry 를 주면 그 사이트의 묶음으로 다시 받아 곳을 적는다
+    const q = quiet();
+    const back = await updatePlugins(client, envOf(data), ['rawdev.same'], false, q.log, yes, { chosen: true, home: siteUrl });
+    assert.deepEqual(back.map((r) => `${r.id} ${r.version}`), ['rawdev.same 1.0.0']);
+    assert.equal(q.lines[0], `The place of rawdev.same changes from the registry site ${companyUrl} to the registry site ${siteUrl}, because --registry was given`);
+    assert.ok(q.lines.includes('  reinstall rawdev.same 1.0.0'), q.lines.join('\n'));
+    const rec = readInstalled(data).get('rawdev.same')!;
+    assert.equal(rec.registry, siteUrl);
+    assert.equal(rec.sha256, site.versions.get('rawdev.same')!.find((v) => v.version === '1.0.0')!.sha256);
+    // 그 사이트에 없는 버전(낮은 것)만 있으면 곳을 바꾸지 않았다고 알린다
+    await publishPlugin(companyClient, pluginDir({ id: 'rawdev.same', version: '0.9.0' }), runner);
+    company.versions.set('rawdev.same', company.versions.get('rawdev.same')!.filter((v) => v.version === '0.9.0'));
+    const low = quiet();
+    assert.deepEqual(await updatePlugins(companyClient, envOf(data), ['rawdev.same'], false, low.log, yes, { chosen: true, home: siteUrl }), []);
+    assert.ok(low.lines.includes(`The place of rawdev.same did not change, because nothing of it was installed from the registry site ${companyUrl}`), low.lines.join('\n'));
+    assert.equal(readInstalled(data).get('rawdev.same')!.registry, siteUrl);
+  } finally {
+    company.server.close();
+  }
+});
+
+test('곳이 암호화하지 않는 http 면 설치 전 확인 안내에 그 한 줄을 더한다. 이 컴퓨터 안의 주소와 https 는 더하지 않는다', () => {
+  const lan = 'http://192.168.11.10:8089';
+  const line = `  ${lan} is plain http and not encrypted. Use it only on a network you trust: anyone on the way can change what it sends, and the sha256 in an index file catches a damaged package, not a changed index file.`;
+  assert.equal(plainHttpLine({ kind: 'registry', address: lan }), line);
+  assert.equal(plainHttpLine({ kind: 'index', address: 'http://10.0.0.5/aic/x.json' })?.startsWith('  http://10.0.0.5/aic/x.json is plain http'), true);
+  for (const quietPlace of ['http://127.0.0.1:9/x.json', 'http://localhost:9/x.json', 'http://[::1]:9/x.json', 'https://192.168.11.10/x.json']) {
+    assert.equal(plainHttpLine({ kind: 'index', address: quietPlace }), null, quietPlace);
+  }
+  assert.equal(plainHttpLine({ kind: 'file', address: 'http://not-a-url-but-a-path' }), null);
+  const maker = { kind: 'account' as const, account: 'rhaon', registry: lan };
+  // 이 컴퓨터가 쓰는 사이트가 http 면 곳의 한 줄 없이 http 의 한 줄만 더한다
+  const home = installNoticeLines([{ id: 'rhaon.mssql', maker, inspect: 'rhaon.mssql@1.0.0', place: { kind: 'registry', address: lan }, placeIsHome: true }]);
+  assert.equal(home.at(-1), line);
+  assert.ok(!home.some((x) => x.includes('does not come from')));
+  // 다른 곳이면 곳의 한 줄 뒤에 더한다. 같은 주소는 한 번만 적는다
+  const away = installNoticeLines([
+    { id: 'rhaon.mssql', maker, inspect: 'rhaon.mssql@1.0.0', place: { kind: 'registry', address: lan } },
+    { id: 'rhaon.mysql', maker, inspect: 'rhaon.mysql@1.0.0', place: { kind: 'registry', address: lan } },
+  ]);
+  assert.deepEqual(away.slice(-3), [awayLine('rhaon.mssql', `the registry site ${lan}`), awayLine('rhaon.mysql', `the registry site ${lan}`), line]);
 });

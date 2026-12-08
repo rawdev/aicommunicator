@@ -67,6 +67,12 @@ function applyChange(state: StateView, c: ChangeRow, rev: RevisionId) {
 }
 
 export class History {
+  /**
+   * 플러그인의 그 버전을 받은 곳과 sha256 의 JSON(plugin-source-updates 4절). 켤 때 start.ts 가 이 컴퓨터의 설치 기록으로 정한다. 모르면
+   * (설치 패키지에 든 것, 손으로 넣은 것) null 이고 저장소에는 곳 없이 적힌다.
+   */
+  pluginPlace: (plugin: string, version: string) => string | null = () => null;
+
   constructor(private readonly now: () => string = () => new Date().toISOString()) {}
 
   async commonEnd(tx: DocTx): Promise<RevisionId> {
@@ -196,7 +202,7 @@ export class History {
     for (const c of r.changes) {
       // 인스턴스를 만들거나 버전을 올리면 저장소의 플러그인 목록에 같은 저장 작업으로 적는다(032 2.4절 10번). 코어 안의 외부 연결은 받을 것이 아니라 뺀다.
       const plugin = c.type === 'instance' && c.after !== null ? instancePlugin(c.after) : null;
-      if (plugin && plugin.plugin !== LINK_PACKAGE) await tx.notePlugin(plugin.plugin, plugin.version);
+      if (plugin && plugin.plugin !== LINK_PACKAGE) await tx.notePlugin(plugin.plugin, plugin.version, this.pluginPlace(plugin.plugin, plugin.version));
     }
     await tx.setBranchEnd(COMMON, id);
     await tx.insertMerges(

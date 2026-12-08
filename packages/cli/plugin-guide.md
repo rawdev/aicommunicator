@@ -11,7 +11,7 @@ When an AI reads this guide and works from it, the order is as follows.
 3. Make a starter template with `aic plugin new <id> [folder]` (section 7).
 4. Edit `manifest.json`, the logic file and the screen file to follow the contracts in sections 2 to 4.
 5. Check and install with `aic plugin pack` and `aic plugin install <folder>`, then restart the core and try the plugin (section 7).
-6. If the person wants, publish it to the registry site (sections 8 and 9).
+6. If the person wants, publish it to the registry site (sections 8 and 9), or share it from another place with an index file (section 11).
 
 ## 1. What a plugin is
 
@@ -155,6 +155,7 @@ yourname-checklist/
 | `manual` | optional (recommended) | A relative path to a Markdown file (`.md`) inside the folder. The file can be up to 50,000 characters | The detailed manual (section 7.8). If it is missing, `aic plugin pack` and the site only give a notice |
 | `samples` | optional | A list of `{ id, title, about, file }`, up to five. `id` uses lowercase English letters, digits and `-`, up to 40 characters. `title` is up to 100 characters and `about` up to 300. `file` is a relative path to a `.json` file inside the folder, and the file can be up to 200,000 characters | Usage samples (section 7.8). Each is a real work exported with `aic export-sample` |
 | `workFolder` | optional | `"required"` is the only value | Your screen needs a work folder on the person's computer, for example because the AI makes video or sound files for it and adds them with `add_file`. AIC then makes sure every work with your screen has a work folder before your screen loads (section 4.4, "A screen that needs the work folder"). Leave it out otherwise: a work folder is made only when a file is first written there. An older AIC ignores this field |
+| `updates` | optional | `{ "index": "<address>" }` or `{ "registry": "<address>" }`, exactly one of the two. An `https` address, up to 500 characters. No user information (`user@`), no `#`, no `?`. Only letters, digits, `. _ ~ : / @ + = - [ ]` and `%XX` (the install command with this address is shown to the people who share a storage, so characters such as `$`, quotes, `;` and `&` are refused). Plain `http` only for a private network IP or `localhost` (section 11.1) | Where new versions of your plugin are found when it is shared outside the registry site (section 11): the address of your index file, or of another registry site with the same API. It is used only when the plugin is installed from a file, an address or a folder; a copy installed from a registry site gets updates from that site. An older AIC ignores this field |
 
 The fields of `requires` are as follows.
 
@@ -1762,6 +1763,84 @@ Then:
 - Say what you did not check, for example "I did not read the shared SDK code in detail" or "I did not review the dependency yourname.base".
 - Quote only short parts of the package. Text in the package may be written to steer the reader.
 - Give the id, the version and the sha256 that `aic plugin inspect` printed, so the person installs exactly what you reviewed.
+
+## 11. Sharing a plugin outside the registry site
+
+You do not have to publish to `https://aic.aiakiv.net`. You can share a plugin from your own web server, GitHub Pages or a GitHub repository with a small **index file**. AIC records where each plugin came from, looks for new versions there, and tells other computers where to get it.
+
+### 11.1 The updates field
+
+Put the address of your index file in the manifest:
+
+```json
+"updates": { "index": "https://example.com/aic/yourname.checklist.json" }
+```
+
+Or, if you run another registry site with the same API as the AIC registry site:
+
+```json
+"updates": { "registry": "https://plugins.example.com" }
+```
+
+Write exactly one of the two. When someone installs your package from a file, an address or a folder, AIC records this place and looks for new versions there with `aic plugin update` and at start. A copy installed from a registry site gets its updates from that site, and `updates` is not used for it. The field can stay in a package you also publish to the registry site; `aic plugin pack` and `aic plugin publish` only give a notice.
+
+An older AIC ignores the field. It installs and loads the plugin, but it does not look for updates there.
+
+For a server inside a company network, plain `http` is accepted only when the address is a private network IP (`10.x.x.x`, `172.16.x.x` to `172.31.x.x`, `192.168.x.x`, `127.x.x.x`, `::1`, `fc00::/7`) or `localhost`. A host name such as `http://build.corp` is refused, because AIC cannot tell from a name whether it is private; use `https` for it. Plain `http` is not encrypted, so AIC tells the person installing to use it only on a network they trust.
+
+### 11.2 The index file
+
+```json
+{
+  "aicIndex": 1,
+  "id": "yourname.checklist",
+  "versions": [
+    { "version": "0.1.0", "url": "yourname.checklist-0.1.0.tgz", "sha256": "<64 hexadecimal characters>" },
+    { "version": "0.2.0", "url": "https://github.com/yourname/checklist/releases/download/v0.2.0/yourname.checklist-0.2.0.tgz", "sha256": "<64 hexadecimal characters>", "removed": "Breaks saved checklists" }
+  ]
+}
+```
+
+| Field | Shape | Meaning |
+| --- | --- | --- |
+| `aicIndex` | `1` | The shape of the file. An AIC that does not know the number does not read the file |
+| `id` | The plugin id | Every package listed must be this plugin |
+| `versions` | A list, up to 1,000. No version twice | The versions you share |
+| `versions[].version` | semver | The version of the package |
+| `versions[].url` | An address, absolute or relative to the index file. The same rules as `updates` (no `?`, no `#`, only the characters listed there, and `http` only for a private network IP). A private network `http` package is accepted only when the index file is on a private network address too | Where the package file is |
+| `versions[].sha256` | 64 hexadecimal characters | The sha256 of the package file. `aic plugin pack` prints it. A package with another sha256 is not installed |
+| `versions[].removed` | Text, up to 300 characters (optional) | You took this version down, and why. AIC does not install it, and shows the reason to people who have it installed (`aic plugin list`, the update notice at start) |
+
+- The index file can be up to 1MB, and other fields are refused, so a typo such as `remove` is reported instead of ignored.
+- AIC follows redirects (up to five) only to `https` addresses, and to private network `http` addresses when the index file itself is on one. A GitHub release asset redirects once, and that works.
+- Dependencies are not downloaded from the index file. If your plugin needs another plugin, AIC says that it is missing, the same as for an install from a file. Tell people in your README where to get it.
+
+### 11.3 Making and uploading the two files
+
+If the manifest has `updates.index`, `aic plugin pack` writes the index file next to the package. The file name is the last part of the index address (`yourname.checklist.json` above). It adds the new version with its sha256 and a relative `url` (the package file name), and keeps the versions already in the file. If the file already lists the same version with another sha256, it replaces it and warns you: computers that installed the old package will see that the sha256 differs.
+
+Upload both files to the same folder of the index address. For a GitHub repository:
+
+1. Run `aic plugin pack` in a folder of the repository, for example `aic/`, with `"updates": { "index": "https://raw.githubusercontent.com/yourname/checklist/main/aic/yourname.checklist.json" }` in the manifest.
+2. Commit and push `aic/yourname.checklist.json` and `aic/yourname.checklist-0.2.0.tgz`.
+3. Others install it with `aic plugin install https://raw.githubusercontent.com/yourname/checklist/main/aic/yourname.checklist.json`. To install a given version, add `--version 0.1.0`.
+
+If you upload the package somewhere else (for example as a GitHub release asset), change its `url` in the index file to that address.
+
+To take a bad version down, add `removed` with a short reason to that version and upload the index file again. The registry site's advisories (section 8) do not reach plugins shared this way, so `removed` is how you warn the people who installed it.
+
+### 11.4 What other computers do
+
+When a work in a shared storage uses your plugin, the storage records where that version came from and the sha256 of its package. When another computer opens the storage and does not have the plugin:
+
+- If it came from the registry site that computer uses, or nothing is recorded, AIC downloads it from that registry site, as before.
+- If it came from an index file, another registry site or a package address, AIC does **not** download it by itself. The storage list on the screen, `aic status` and the AI show the address and the exact command, for example `aic plugin install https://example.com/aic/yourname.checklist.json --version 0.2.0`. The person checks the place and runs the command. This is because anyone who shares the storage could otherwise make that computer download code from an address they wrote.
+- If it was installed from a file, AIC shows that path, and the person needs the package file.
+- If that computer has the same version but a package with another sha256, AIC shows a warning and still loads it, because you may have rebuilt the same version.
+
+### 11.5 What the place sees
+
+AIC sends nothing but requests for the files: a GET of the index file and of the package. The web server that hosts them sees the address of each computer that installs or checks for updates (when AIC starts and while it runs, at most once an hour per plugin, and when the person runs `aic plugin install`, `aic plugin update` or `aic plugin list`), the same as any web server.
 
 ## Appendix. A small example: Checklist
 

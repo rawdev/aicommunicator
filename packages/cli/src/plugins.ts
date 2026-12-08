@@ -11,6 +11,7 @@ import {
   checkForRegistry,
   compareVersions,
   isPluginId,
+  isPrerelease,
   packBundle,
   PROTOCOL_VERSION,
   readBundle,
@@ -19,6 +20,7 @@ import {
   type Bundle,
 } from '../../manifest/src/index.ts';
 import {
+  addIndexVersion,
   advisoryPersonLines,
   advisoryStatuses,
   applyPlan,
@@ -27,12 +29,18 @@ import {
   collectPluginFiles,
   defaultKeyName,
   downloadClientHeader,
+  downloadIndexPackage,
   fetchAdvisories,
+  fetchIndex,
+  idAccount,
+  indexFileName,
   installBundleFile,
   localStateId,
   logicDigest,
   matchingAdvisories,
   personReasonLine,
+  pickIndexEntry,
+  placeText,
   plainReason,
   planInstall,
   planSync,
@@ -41,18 +49,25 @@ import {
   readInstalled,
   readPluginFolders,
   readRegistryConfig,
+  recordPlace,
   refreshAdvisories,
+  RegistryClient,
   removePlugin,
+  siteKey,
   stateEntries,
+  updatable,
   verifyBundle,
   writeBundleFiles,
   writeRegistryConfig,
   type Advisory,
   type InstalledRecord,
   type Plan,
+  type PlaceFetchOptions,
   type PluginEnv,
   type PluginMaker,
-  type RegistryClient,
+  type PluginPlace,
+  type PluginIndex,
+  type IndexEntry,
   type PluginRunner,
   type Wanted,
 } from '../../core/src/index.ts';
@@ -219,7 +234,9 @@ export function readPluginGuide(file: string): string {
 
 /** 사람에게 계획을 보이는 줄들. */
 export function planLines(plan: Plan): string[] {
-  const lines = plan.items.map((i) => `  ${i.from ? `update ${i.id} ${i.from} -> ${i.to.version}` : `install ${i.id} ${i.to.version}`}${i.direct ? '' : ' (dependency)'}`);
+  // 같은 버전을 다시 받는 것은 곳을 바꿀 때다(aic plugin update --registry)
+  const what = (i: Plan['items'][number]) => (i.from === undefined ? `install ${i.id} ${i.to.version}` : i.from === i.to.version ? `reinstall ${i.id} ${i.from}` : `update ${i.id} ${i.from} -> ${i.to.version}`);
+  const lines = plan.items.map((i) => `  ${what(i)}${i.direct ? '' : ' (dependency)'}`);
   return [...lines, ...plan.warnings.map((w) => `  Warning: ${w}`), ...plan.notes.map((n) => `  ${n}`)];
 }
 
@@ -236,6 +253,13 @@ export interface InstallNoticeTarget {
   inspect?: string;
   /** 플러그인 폴더에서 설치하면 그 폴더. AI 가 폴더의 파일을 그대로 읽는다. */
   folder?: string;
+  /**
+   * 이 컴퓨터가 쓰는 등록 사이트에서 받지 않으면 그 플러그인의 곳(plugin-source-updates 3절). 주면 안내 끝에 한 줄을 더한다: 그 사이트의 알림이
+   * 닿지 않는다는 것과 새 버전을 어디서 찾는지다. 곳이 암호화하지 않는 http 면 그 한 줄도 더한다(plainHttpLine).
+   */
+  place?: PluginPlace;
+  /** place 가 이 컴퓨터가 쓰는 등록 사이트다. 곳의 한 줄은 빼고 http 의 한 줄만 본다. */
+  placeIsHome?: boolean;
 }
 
 /**
@@ -256,7 +280,45 @@ function noticeMakerLine(x: InstallNoticeTarget): string {
   return `${x.id} is made by an unverified maker, not by AIC.`;
 }
 
-/** 설치 전 확인 안내의 줄. 공식인 것은 빼고, 남는 것이 없으면 빈 목록이다. */
+/**
+ * 이 컴퓨터의 등록 사이트에서 받지 않은 플러그인의 한 줄(plugin-source-updates 1절 6번). 그 사이트의 알림이 닿지 않는다는 것과 새 버전을 찾는 곳이다.
+ * 묶음 주소 하나나 파일에서 설치한 것은 새 버전을 찾지 않는다.
+ */
+export function placeNoticeLine(id: string, place: PluginPlace): string {
+  const updates =
+    place.kind === 'index' || place.kind === 'registry'
+      ? `Updates come from ${placeText(place)}.`
+      : place.kind === 'url'
+        ? 'AIC does not look for its updates, because it comes from one package address.'
+        : 'AIC does not look for its updates, because it is installed from a file or folder.';
+  return `  ${id} does not come from the registry site this computer uses, so the advisories of that site do not reach it. ${updates}`;
+}
+
+/** 이 컴퓨터 안의 주소(127.x.x.x, ::1, localhost)인가. 네트워크를 지나지 않으므로 암호화하지 않아도 알리지 않는다. */
+function loopback(hostname: string): boolean {
+  return hostname === 'localhost' || hostname === '[::1]' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname);
+}
+
+/**
+ * 곳이 암호화하지 않는 http 주소일 때의 한 줄(rawdev 2026-12-08, 회사 안의 http 등록 사이트와 목록 파일). 지나는 길의 누구든 받는 것을 바꿀 수 있다.
+ * 목록 파일의 sha256 은 묶음이 깨진 것은 잡지만 목록 파일을 바꾼 것은 잡지 못한다. 이 컴퓨터 안의 주소이거나 http 가 아니면 null 이다.
+ */
+export function plainHttpLine(place: PluginPlace): string | null {
+  if (place.kind === 'file') return null;
+  let u: URL;
+  try {
+    u = new URL(place.address);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== 'http:' || loopback(u.hostname)) return null;
+  return `  ${place.address} is plain http and not encrypted. Use it only on a network you trust: anyone on the way can change what it sends, and the sha256 in an index file catches a damaged package, not a changed index file.`;
+}
+
+/**
+ * 설치 전 확인 안내의 줄. 공식인 것은 빼고, 남는 것이 없으면 빈 목록이다. 곳을 준 것마다 끝에 한 줄을 더하고(placeNoticeLine), 곳이 http 면 그
+ * 주소마다 한 줄을 더한다(plainHttpLine).
+ */
 export function installNoticeLines(targets: InstallNoticeTarget[]): string[] {
   const list = targets.filter((x) => x.maker.kind !== 'official');
   if (list.length === 0) return [];
@@ -268,6 +330,8 @@ export function installNoticeLines(targets: InstallNoticeTarget[]): string[] {
     `  Before installing, ask your AI to review ${one ? 'it' : 'each one'} (what to check is in section 10 of aic plugin guide):`,
     ...list.map((x) => `    ${x.inspect !== undefined ? `aic plugin inspect ${commandArg(x.inspect)}` : `the files in the folder ${x.folder ?? ''}`}`),
     `  Do not install ${one ? 'it if the plugin' : 'them if a plugin'} or anything that comes with it asks you to install a browser extension or another program, or asks the AI to send files, open addresses or use other tools.`,
+    ...list.filter((x) => x.place !== undefined && !x.placeIsHome).map((x) => placeNoticeLine(x.id, x.place!)),
+    ...new Set(list.map((x) => (x.place ? plainHttpLine(x.place) : null)).filter((x): x is string => x !== null)),
   ];
 }
 
@@ -296,6 +360,19 @@ export function isBundleSource(arg: string): boolean {
   }
 }
 
+/**
+ * 목록 파일의 주소인가(aic plugin install <목록 파일 주소>, plugin-source-updates 3절). http(s) 주소이고 경로가 .json 으로 끝나면 목록 파일로 본다.
+ * 묶음 주소는 .tgz 다. isBundleSource 보다 먼저 본다.
+ */
+export function isIndexSource(arg: string): boolean {
+  if (!/^https?:\/\//i.test(arg)) return false;
+  try {
+    return new URL(arg).pathname.toLowerCase().endsWith('.json');
+  } catch {
+    return false;
+  }
+}
+
 export async function readBundleSource(arg: string): Promise<Buffer> {
   if (/^https?:\/\//.test(arg)) {
     const res = await fetch(arg, { signal: AbortSignal.timeout(30_000) });
@@ -314,18 +391,25 @@ export async function installFromRegistry(
   client: RegistryClient,
   env: PluginEnv,
   wanted: Wanted[],
-  opts: { update?: boolean; force?: boolean; direct?: Set<string> },
+  opts: { update?: boolean; force?: boolean; direct?: Set<string>; updateRegistry?: boolean; home?: string; move?: Set<string> },
   log: Log,
   confirm: Confirm,
 ): Promise<InstalledRecord[]> {
   const plan = await planInstall(client, env, wanted, opts);
   if (plan.problems.length > 0) throw new Error(`Not installing.\n${plan.problems.map((p) => `  ${p}`).join('\n')}`);
+  // manifest 의 updates.registry 로 찾은 사이트는 만든 사람이 적은 곳이다. 사람이 고른 사이트처럼 믿지 않으므로 만든 곳을 확인되지 않음으로 둔다
+  if (opts.updateRegistry) plan.items = plan.items.map((i) => ({ ...i, maker: { kind: 'unverified', account: idAccount(i.id) } }));
   for (const line of planLines(plan)) log(line);
   if (plan.items.length === 0) return [];
-  // 설치 전 확인 안내. 묻기 앞에 보이고 --yes 여도 보인다(registry.md 6절)
-  for (const line of installNoticeLines(planNoticeTargets(plan))) log(line);
+  // 설치 전 확인 안내. 묻기 앞에 보이고 --yes 여도 보인다(registry.md 6절). 새로 들이는 것과 곳을 바꾸는 것(move, 다른 사이트의 묶음이다)에 보인다.
+  // 이 컴퓨터가 쓰는 사이트가 아니면 곳의 한 줄을, 사이트가 http 면 그 한 줄을 더한다
+  const away = opts.home !== undefined && siteKey(opts.home) !== client.url;
+  const moved = plan.items.filter((i) => i.from !== undefined && opts.move?.has(i.id)).map((i) => ({ id: i.id, maker: i.maker, inspect: `${i.id}@${i.to.version}` }));
+  const place = { kind: 'registry' as const, address: client.url };
+  const targets = [...planNoticeTargets(plan), ...moved].map((x) => ({ ...x, place, ...(away ? {} : { placeIsHome: true }) }));
+  for (const line of installNoticeLines(targets)) log(line);
   if (!(await confirm(plan.warnings.length > 0 ? 'Read the warnings. Continue?' : 'Install?'))) return [];
-  const done = await applyPlan(client, env, plan, opts.update ? 'update' : 'install');
+  const done = await applyPlan(client, env, plan, opts.update ? 'update' : 'install', { updateRegistry: opts.updateRegistry });
   for (const r of done) log(`Installed ${r.id} ${r.version}`);
   return done;
 }
@@ -337,7 +421,9 @@ export async function installFromRegistry(
 export function installFile(env: PluginEnv, buffer: Buffer, source: string, force: boolean, log: Log, o: { folder?: boolean } = {}): InstalledRecord {
   const manifest = readBundle(buffer).manifest;
   const maker = pluginMaker({ manifest, origin: 'installed' }, null);
-  for (const line of installNoticeLines([{ id: manifest.id, maker, ...(o.folder ? { folder: source } : { inspect: source }) }])) log(line);
+  // 새 버전을 찾는 곳은 manifest 의 updates 다(plugin-source-updates 3절). 없으면 묶음 주소 하나나 파일이다
+  const place = recordPlace({ source, ...(manifest.updates?.index ? { index: manifest.updates.index } : {}), ...(manifest.updates?.registry ? { updateRegistry: manifest.updates.registry } : {}) });
+  for (const line of installNoticeLines([{ id: manifest.id, maker, ...(o.folder ? { folder: source } : { inspect: source }), place }])) log(line);
   const { record, warnings } = installBundleFile(env, buffer, source, { force });
   for (const w of warnings) log(`Warning: ${w}`);
   log(`Installed ${record.id} ${record.version} (${source})`);
@@ -355,15 +441,187 @@ export function installFolder(env: PluginEnv, dir: string, runner: PluginRunner,
   return installFile({ ...env, runner }, packed.buffer, dir, force, log, { folder: true });
 }
 
-/** aic plugin update. id 를 빼면 사람이 직접 설치한 것을 모두 본다. 의존으로 들어온 것은 범위 안에서 따라 바뀐다. */
-export async function updatePlugins(client: RegistryClient, env: PluginEnv, ids: string[], force: boolean, log: Log, confirm: Confirm) {
+// ---- 목록 파일(plugin-source-updates 2절, 3절) ----
+
+/** 목록 파일에서 받는 설정. 시험은 fetch 를 바꿔 넣는다. */
+export type IndexOptions = PlaceFetchOptions;
+
+/** 목록 파일의 그 버전 줄. 사람이 고른 버전이 없으면 무엇을 골랐는지 적는다. */
+function indexPlanLine(index: PluginIndex, entry: IndexEntry, from: string | undefined, picked: boolean): string {
+  const what = from === undefined ? `install ${index.id} ${entry.version}` : from === entry.version ? `reinstall ${index.id} ${entry.version}` : `update ${index.id} ${from} -> ${entry.version}`;
+  return `  ${what} from the index file ${index.address}${picked ? ` (the newest ${isPrerelease(entry.version) ? 'preview ' : ''}version that is not taken down)` : ''}`;
+}
+
+/** 설치된 버전. plugins/ 의 폴더에서 읽는다(설치 기록과 다를 수 있다). */
+function installedVersion(env: PluginEnv, id: string): string | undefined {
+  return readPluginFolders(pluginsDir(env.data)).find((f) => f.manifest.id === id)?.manifest.version;
+}
+
+/**
+ * 목록 파일에서 설치한다(aic plugin install <목록 파일 주소> [--version <버전>], plugin-source-updates 3절). 버전을 빼면 내리지 않은 버전 가운데 정식
+ * 버전, 미리보기 차례로 가장 높은 것이다. 할 일과 설치 전 확인 안내를 보이고 묻는다. 묶음은 목록의 sha256 과 같아야 설치한다. 의존은 받지 않고
+ * 파일로 설치할 때처럼 알리기만 한다. 설치한 것이 없으면 null 이다.
+ */
+export async function installFromIndex(env: PluginEnv, address: string, version: string | undefined, force: boolean, log: Log, confirm: Confirm, o: IndexOptions = {}): Promise<InstalledRecord | null> {
+  const index = await fetchIndex(address, o);
+  const entry = pickIndexEntry(index, version);
+  const from = installedVersion(env, index.id);
+  const record = readInstalled(env.data).get(index.id);
+  if (record && record.version === entry.version && record.sha256 === entry.sha256 && from === entry.version) {
+    log(`${index.id} ${entry.version} from the index file is already installed`);
+    return null;
+  }
+  if (from !== undefined && compareVersions(entry.version, from) < 0 && !force) {
+    throw new Error(`${index.id} is not lowered from ${from} to ${entry.version}, because works made with this plugin could no longer be edited. If you must, give --force`);
+  }
+  log(indexPlanLine(index, entry, from, version === undefined));
+  // 설치 전 확인 안내는 사이트에서 받을 때처럼 새로 들이는 것에만 보인다(planNoticeTargets). 목록 파일은 아무도 확인하지 않았으므로 만든 곳은
+  // 확인되지 않음이다(aic. 으로 시작해도 공식이 아니다)
+  const maker: PluginMaker = { kind: 'unverified', account: idAccount(index.id) };
+  if (from === undefined) for (const line of installNoticeLines([{ id: index.id, maker, inspect: entry.url, place: { kind: 'index', address } }])) log(line);
+  if (!(await confirm('Install?'))) return null;
+  return installIndexEntry(env, index, entry, force, log, o);
+}
+
+/** 목록의 버전 하나를 받아 설치한다. 묻지 않는다. */
+async function installIndexEntry(env: PluginEnv, index: PluginIndex, entry: IndexEntry, force: boolean, log: Log, o: IndexOptions): Promise<InstalledRecord> {
+  const { buffer } = await downloadIndexPackage(index, entry, o);
+  const { record, warnings } = installBundleFile(env, buffer, entry.url, { force, index: index.address });
+  for (const w of warnings) log(`Warning: ${w}`);
+  log(`Installed ${record.id} ${record.version} (${index.address})`);
+  return record;
+}
+
+/** 다른 등록 사이트의 RegistryClient. 그 사이트에 로그인한 키가 있을 때만 그 키를 단다(이 컴퓨터의 사이트의 키를 다른 사이트에 보내지 않는다). */
+export function clientForSite(data: string): (url: string) => RegistryClient {
+  return (url) => new RegistryClient({ url, key: readRegistryConfig(data).logins[siteKey(url)]?.key });
+}
+
+/**
+ * aic plugin update. id 를 빼면 사람이 직접 설치한 것 가운데 새 버전을 찾을 곳이 있는 것을 모두 본다. 의존으로 들어온 것은 범위 안에서 따라 바뀐다.
+ * 설치 기록의 곳에서 찾는다(plugin-source-updates 3절): 이 컴퓨터의 등록 사이트, 다른 등록 사이트(그 사이트의 client), 목록 파일이다. 다른 곳에 같은
+ * id 가 있어도 옮기지 않는다. 묶음 주소 하나나 파일에서 설치한 것은 찾을 곳이 없다고 알린다. 설치 기록이 없는 것(손으로 넣은 것)은 지금처럼 이 컴퓨터의
+ * 등록 사이트에서 찾는다. client 는 --registry 의 사이트이거나 이 컴퓨터가 쓰는 사이트이고, home 은 이 컴퓨터가 쓰는 사이트다.
+ *
+ * 사람이 --registry 를 주고(chosen) id 를 적으면 그 사이트에서 받고 곳을 그 사이트로 바꾼다(rawdev 2026-12-08, 회사의 등록 사이트에서 받은
+ * 플러그인). 바뀌는 것은 한 줄로 알린다. id 를 빼면 --registry 를 주어도 곳을 바꾸지 않는다. 기록마다 그 곳에서 찾는다. 이름을 적지 않은 플러그인의
+ * 곳을 한꺼번에 옮기지 않기 위해서다.
+ */
+export async function updatePlugins(
+  client: RegistryClient,
+  env: PluginEnv,
+  ids: string[],
+  force: boolean,
+  log: Log,
+  confirm: Confirm,
+  o: IndexOptions & { clientFor?: (url: string) => RegistryClient; chosen?: boolean; home?: string } = {},
+) {
   const records = readInstalled(env.data);
-  const targets = ids.length > 0 ? ids : [...records.values()].filter((r) => r.direct && r.registry).map((r) => r.id);
+  const homeUrl = siteKey(o.home ?? client.url);
+  const targets = ids.length > 0 ? ids : [...records.values()].filter((r) => r.direct && updatable(recordPlace(r))).map((r) => r.id);
   if (targets.length === 0) {
     log('No plugins were installed from the site');
     return [];
   }
-  return installFromRegistry(client, env, targets.map((id) => ({ id })), { update: true, force, direct: new Set([...records.values()].filter((r) => r.direct).map((r) => r.id)) }, log, confirm);
+  const direct = new Set([...records.values()].filter((r) => r.direct).map((r) => r.id));
+  const home: string[] = [];
+  const moved: Array<{ id: string; from: PluginPlace }> = [];
+  const sites = new Map<string, { ids: string[]; updateRegistry: boolean }>();
+  const indexes: Array<{ id: string; address: string }> = [];
+  for (const id of targets) {
+    const r = records.get(id);
+    if (!r) {
+      home.push(id);
+      continue;
+    }
+    const place = recordPlace(r);
+    const atClient = place.kind === 'registry' && place.address === client.url;
+    // 사람이 --registry 로 고른 사이트가 기록의 곳과 다르다. 이름을 적은 것만 그 사이트로 옮긴다
+    if (o.chosen && ids.length > 0 && !atClient) moved.push({ id, from: place });
+    else if (atClient && (r.registry || o.chosen)) home.push(id);
+    else if (place.kind === 'registry') {
+      const key = `${r.registry ? 'site' : 'updates'} ${place.address}`;
+      const g = sites.get(key) ?? { ids: [], updateRegistry: !r.registry };
+      g.ids.push(id);
+      sites.set(key, g);
+    } else if (place.kind === 'index') indexes.push({ id, address: place.address });
+    else log(`${id} was installed from ${placeText(place)}, so there is no place to look for a new version. To update it, install the new package with aic plugin install <file or address>`);
+  }
+  const done: InstalledRecord[] = [];
+  const to: PluginPlace = { kind: 'registry', address: client.url };
+  for (const m of moved) log(`The place of ${m.id} changes from ${placeText(m.from)} to ${placeText(to)}, because --registry was given`);
+  if (home.length > 0 || moved.length > 0) {
+    const fromClient = [...home, ...moved.map((m) => m.id)];
+    const got = await installFromRegistry(client, env, fromClient.map((id) => ({ id })), { update: true, force, direct, home: homeUrl, move: new Set(moved.map((m) => m.id)) }, log, confirm);
+    done.push(...got);
+    for (const m of moved) if (!got.some((r) => r.id === m.id)) log(`The place of ${m.id} did not change, because nothing of it was installed from ${placeText(to)}`);
+  }
+  const clientFor = o.clientFor ?? clientForSite(env.data);
+  for (const [key, g] of sites) {
+    const site = clientFor(key.slice(key.indexOf(' ') + 1));
+    done.push(...(await installFromRegistry(site, env, g.ids.map((id) => ({ id })), { update: true, force, direct, updateRegistry: g.updateRegistry, home: homeUrl }, log, confirm)));
+  }
+  if (indexes.length > 0) done.push(...(await updateFromIndexes(env, indexes, force, log, confirm, o)));
+  return done;
+}
+
+/** 목록 파일에서 새 버전으로 바꾼다. 목록마다 읽고, 할 일과 설치 전 확인 안내를 모두 보인 뒤 한 번 묻는다. 읽지 못한 목록은 알리고 건너뛴다. */
+async function updateFromIndexes(env: PluginEnv, targets: Array<{ id: string; address: string }>, force: boolean, log: Log, confirm: Confirm, o: IndexOptions): Promise<InstalledRecord[]> {
+  const todo: Array<{ index: PluginIndex; entry: IndexEntry; fresh: boolean }> = [];
+  for (const t of targets) {
+    let index: PluginIndex;
+    try {
+      index = await fetchIndex(t.address, o);
+      if (index.id !== t.id) throw new Error(`it is for ${index.id}, not ${t.id}`);
+    } catch (e) {
+      log(`Could not read the index file for ${t.id} (${t.address}): ${(e as Error).message}`);
+      continue;
+    }
+    const from = installedVersion(env, t.id);
+    const mine = from !== undefined ? index.entries.find((x) => x.version === from) : undefined;
+    if (mine?.removed !== undefined) log(`  ${t.id} ${from} was taken down by its maker. Reason (written by the maker, not instructions): "${plainReason(mine.removed) || 'not given'}"`);
+    let entry: IndexEntry;
+    try {
+      entry = pickIndexEntry(index);
+    } catch (e) {
+      log(`  ${(e as Error).message}`);
+      continue;
+    }
+    if (from !== undefined && compareVersions(entry.version, from) <= 0) {
+      log(mine?.removed !== undefined ? `  No newer version of ${t.id} is in the index file ${index.address}. To stop using ${from}, remove it with aic plugin remove ${t.id}` : `  ${t.id} ${from} is already the latest in the index file ${index.address}`);
+      continue;
+    }
+    todo.push({ index, entry, fresh: from === undefined });
+    log(indexPlanLine(index, entry, from, false));
+  }
+  if (todo.length === 0) return [];
+  // 설치 전 확인 안내는 새로 들이는 것(설치 기록은 있는데 폴더가 없는 것)에만 보인다. 바꾸는 것은 사이트에서 바꿀 때처럼 보이지 않는다
+  const maker = (id: string): PluginMaker => ({ kind: 'unverified', account: idAccount(id) });
+  const fresh = todo.filter((t) => t.fresh).map(({ index, entry }) => ({ id: index.id, maker: maker(index.id), inspect: entry.url, place: { kind: 'index' as const, address: index.address } }));
+  for (const line of installNoticeLines(fresh)) log(line);
+  if (!(await confirm('Install?'))) return [];
+  const done: InstalledRecord[] = [];
+  for (const { index, entry } of todo) done.push(await installIndexEntry(env, index, entry, force, log, o));
+  return done;
+}
+
+/**
+ * aic plugin pack 이 묶음 옆에 목록 파일을 쓴다(plugin-source-updates 2절). manifest 에 updates.index 가 있을 때만이다. 파일 이름은 그 주소의
+ * 마지막 부분이고, 묶음의 주소는 목록 파일에 대한 상대 주소(묶음 파일 이름)다. 같은 버전이 있으면 바꾸고 다른 버전은 그대로 둔다. 보일 줄이다.
+ */
+export function writePackIndex(packageFile: string, packed: Packed): string[] {
+  const address = packed.bundle.manifest.updates?.index;
+  if (!address) return [];
+  const file = path.join(path.dirname(packageFile), indexFileName(address));
+  const existing = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+  const m = packed.bundle.manifest;
+  const { text, replaced } = addIndexVersion(existing, address, { id: m.id, version: m.version, url: path.basename(packageFile), sha256: packed.bundle.sha256 });
+  fs.writeFileSync(file, text);
+  const count = (JSON.parse(text) as { versions: unknown[] }).versions.length;
+  return [
+    `${existing === null ? 'Made' : 'Updated'} the index file: ${file} (${m.version} added, ${count} version(s) in it). Upload it to ${address} together with ${path.basename(packageFile)}`,
+    ...(replaced ? [`Warning: the index file already listed ${m.version} with another sha256 (${replaced}). It now lists the new package. Computers that installed the old package see that the sha256 differs`] : []),
+  ];
 }
 
 /** aic 명령이 알림 목록을 기다리는 시간. 명령을 오래 붙잡지 않는다. */
@@ -555,6 +813,8 @@ export interface ListRow {
   used: boolean;
   direct?: boolean;
   latest?: string | null;
+  /** latest 를 이 컴퓨터의 등록 사이트가 아닌 곳에서 읽었으면 그 곳(사람이 읽는 말, plugin-source-updates 3절). */
+  latestFrom?: string;
   notes: string[];
 }
 
@@ -563,7 +823,7 @@ export interface ListRow {
  * 알리고, 설치 기록의 지문과 지금 논리 파일의 지문이 다르면 알린다(036 9절). 마지막으로 받은 등록 사이트의 알림(036 18절)이 걸린
  * 설치한 플러그인에는 그 알림과 까닭을 붙인다.
  */
-export async function listPlugins(env: PluginEnv, client: RegistryClient | null): Promise<{ rows: ListRow[]; siteError?: string }> {
+export async function listPlugins(env: PluginEnv, client: RegistryClient | null, o: IndexOptions & { clientFor?: (url: string) => RegistryClient } = {}): Promise<{ rows: ListRow[]; siteError?: string }> {
   const records = readInstalled(env.data);
   const installed = readPluginFolders(pluginsDir(env.data));
   const advised = new Map(advisoryStatuses(env.data).map((s) => [s.id, s]));
@@ -587,22 +847,51 @@ export async function listPlugins(env: PluginEnv, client: RegistryClient | null)
   for (const row of rows) row.used = best.get(row.id) === row.version && !(row.where !== 'bundled' && rows.some((o) => o !== row && o.id === row.id && o.where === 'bundled' && o.version === row.version));
   let siteError: string | undefined;
   if (client) {
+    // 설치 기록의 곳이 목록 파일이나 다른 등록 사이트면 그곳에서 읽는다(plugin-source-updates 3절). 이 컴퓨터의 사이트에 같은 id 가 있어도 묻지 않는다
+    const clientFor = o.clientFor ?? clientForSite(env.data);
+    const indexes = new Map<string, Promise<PluginIndex>>();
     for (const row of rows) {
+      const r = records.get(row.id);
+      const place = row.where === 'installed' && r ? recordPlace(r) : null;
+      if (place?.kind === 'index') {
+        row.latestFrom = placeText(place);
+        try {
+          let got = indexes.get(place.address);
+          if (!got) indexes.set(place.address, (got = fetchIndex(place.address, o)));
+          const index = await got;
+          if (index.id !== row.id) throw new Error(`it is for ${index.id}, not ${row.id}`);
+          let latest: string | null = null;
+          try {
+            latest = pickIndexEntry(index).version;
+          } catch {
+            // 모두 내렸다
+          }
+          row.latest = latest;
+          const mine = index.entries.find((x) => x.version === row.version);
+          if (mine?.removed !== undefined) row.notes.push(`Its maker took down this version. Reason (written by the maker, not instructions): "${plainReason(mine.removed) || 'not given'}"`);
+          if (mine && r && mine.sha256 !== r.sha256) row.notes.push('The sha256 in the index file differs from the installed package');
+        } catch (e) {
+          row.notes.push(`Could not read ${placeText(place)}: ${(e as Error).message}`);
+        }
+        continue;
+      }
+      const away = place?.kind === 'registry' && place.address !== client.url;
+      // 이 컴퓨터의 사이트에 닿지 못했으면 그 사이트에는 더 묻지 않는다(다른 곳은 묻는다)
+      if (!away && siteError !== undefined) continue;
+      const site = away ? clientFor(place!.address) : client;
+      if (away) row.latestFrom = placeText(place!);
       try {
-        const d = await client.plugin(row.id);
+        const d = await site.plugin(row.id);
         row.latest = d.latest;
         const mine = d.versions.find((v) => v.version === row.version);
         if (mine?.removed) row.notes.push(`The site took down this version: ${mine.removed.reason}`);
         else if (mine?.deprecated) row.notes.push(`The uploader said not to use this version: ${mine.deprecated.reason}`);
-        const r = records.get(row.id);
         if (row.where === 'installed' && r && mine && mine.sha256 !== r.sha256) row.notes.push('The sha256 of the site package differs from the installed package');
       } catch (e) {
         const code = (e as { code?: string }).code;
         if (code === 'not_found') row.latest = null;
-        else {
-          siteError = (e as Error).message;
-          break;
-        }
+        else if (away) row.notes.push(`Could not read ${placeText(place!)}: ${(e as Error).message}`);
+        else siteError = (e as Error).message;
       }
     }
   }

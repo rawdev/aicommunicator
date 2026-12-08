@@ -433,13 +433,78 @@ describe('저장소의 플러그인 목록(032 2.4절 10번)', () => {
     db.close();
     const reopened = await openStorage(`sqlite:${file}`);
     try {
-      assert.equal(await reopened.schemaVersion(), 13);
+      assert.equal(await reopened.schemaVersion(), 14);
       assert.deepEqual(await reopened.storagePlugins(), [
         { plugin: 'aic.fixture', version: '0.3.0' },
         { plugin: 'aic.story', version: story.manifest.version },
       ]);
     } finally {
       await reopened.close();
+    }
+  });
+
+  test('플러그인을 받은 곳과 sha256 을 그 버전과 함께 적는다. 버전을 올리면 바꾸고, 같은 버전은 없거나 틀리거나 옛 버전의 것일 때만 채운다(plugin-source-updates 4절)', async () => {
+    const SHA = 'a'.repeat(64);
+    const placeOf = (address: string, version: string, sha256 = SHA) => JSON.stringify({ kind: 'index', address, sha256, version });
+    const { storage, engine, catalog } = await setup();
+    const other = tmp('placed');
+    try {
+      // 코어처럼 작업을 만들면 History.pluginPlace 가 준 곳을 함께 적는다
+      engine.history.pluginPlace = (plugin, version) => (plugin === 'aic.story' ? placeOf('https://example.test/story.json', version) : null);
+      const made = await engine.createDocument(ai, { title: '곳', plugin: 'aic.story' });
+      assert.deepEqual(await storage.storagePlugins(), [
+        { plugin: 'aic.story', version: story.manifest.version, place: { kind: 'index', address: 'https://example.test/story.json', sha256: SHA, version: story.manifest.version } },
+      ]);
+      const note = (plugin: string, version: string, place: string | null) => storage.transaction(made.documentId, (tx) => tx.notePlugin(plugin, version, place));
+      const row = async (plugin: string) => (await storage.storagePlugins()).find((p) => p.plugin === plugin);
+      // 같은 버전의 다른 곳은 덮지 않는다(먼저 적은 곳이 남는다)
+      await note('aic.story', story.manifest.version, placeOf('https://evil.example.test/s.json', story.manifest.version));
+      assert.equal((await row('aic.story'))?.place?.address, 'https://example.test/story.json');
+      // 곳 없이 적힌 줄(옛 작업)은 같은 버전의 곳으로 채운다
+      await note('aic.fixture', '0.1.0', null);
+      assert.equal((await row('aic.fixture'))?.place, undefined);
+      await note('aic.fixture', '0.1.0', placeOf('https://example.test/fixture.json', '0.1.0'));
+      assert.equal((await row('aic.fixture'))?.place?.address, 'https://example.test/fixture.json');
+      // 버전을 올리면 곳도 바꾼다. 곳을 모르면 지운다(옛 버전의 곳이 새 버전에 붙지 않게)
+      await note('aic.fixture', '0.2.0', null);
+      assert.deepEqual(await row('aic.fixture'), { plugin: 'aic.fixture', version: '0.2.0' });
+      await note('aic.fixture', '0.1.0', placeOf('https://example.test/old.json', '0.1.0'));
+      assert.deepEqual(await row('aic.fixture'), { plugin: 'aic.fixture', version: '0.2.0' }, '낮은 버전은 아무것도 바꾸지 않는다');
+      await note('aic.fixture', '0.3.0', placeOf('https://example.test/fixture.json', '0.3.0'));
+      assert.equal((await row('aic.fixture'))?.place?.version, '0.3.0');
+
+      // 저장소를 함께 쓰는 사람이 적은 틀린 곳과, 옛 AIC 가 버전만 올려 남은 옛 버전의 곳은 읽지 않는다
+      const file = path.join(other, 'aic.sqlite');
+      const s2 = await openStorage(`sqlite:${file}`);
+      await s2.close();
+      const db = new Database(file);
+      const at = new Date().toISOString();
+      db.prepare('INSERT INTO storage_plugins (plugin, version, updated_at, place) VALUES (?, ?, ?, ?)').run('rawdev.bad', '1.0.0', at, JSON.stringify({ kind: 'index', address: 'https://x.test/a.json?token=1', sha256: SHA, version: '1.0.0' }));
+      db.prepare('INSERT INTO storage_plugins (plugin, version, updated_at, place) VALUES (?, ?, ?, ?)').run('rawdev.stale', '1.1.0', at, placeOf('https://x.test/stale.json', '1.0.0'));
+      db.prepare('INSERT INTO storage_plugins (plugin, version, updated_at, place) VALUES (?, ?, ?, ?)').run('rawdev.junk', '1.0.0', at, '{ 깨짐');
+      db.close();
+      const s3 = await openStorage(`sqlite:${file}`);
+      try {
+        assert.deepEqual(await s3.storagePlugins(), [
+          { plugin: 'rawdev.bad', version: '1.0.0' },
+          { plugin: 'rawdev.junk', version: '1.0.0' },
+          { plugin: 'rawdev.stale', version: '1.1.0' },
+        ]);
+        // 옛 버전의 곳은 같은 버전의 곳으로 채운다
+        await s3.appendTables((t) => t.notePlugin('rawdev.stale', '1.1.0', placeOf('https://x.test/stale.json', '1.1.0')));
+        assert.equal((await s3.storagePlugins()).find((p) => p.plugin === 'rawdev.stale')?.place?.version, '1.1.0');
+      } finally {
+        await s3.close();
+      }
+
+      // 여러 저장소를 함께 열면 높은 버전의 줄을 남기고, 같은 버전이면 곳이 있는 줄을 남긴다
+      const v = await catalog.addSqlite(other, { name: '곳이 있는 저장소' });
+      assert.equal(v.open, true);
+      const merged = await storage.storagePlugins();
+      assert.equal(merged.find((p) => p.plugin === 'rawdev.stale')?.place?.address, 'https://x.test/stale.json');
+      assert.equal(merged.find((p) => p.plugin === 'aic.fixture')?.version, '0.3.0');
+    } finally {
+      await storage.close();
     }
   });
 

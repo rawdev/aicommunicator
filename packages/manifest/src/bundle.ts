@@ -104,13 +104,15 @@ export function iconFileProblem(manifest: Pick<Manifest, 'icon'>, files: Readonl
 }
 
 /**
- * 묶음에 대한 알림. 거절하지 않고 알리기만 한다. 설명서가 없을 때 한 줄(037 7절 3번: 등록 사이트는 설명서를 권하되 요구하지 않는다)과
- * 대표 아이콘이 없을 때 한 줄(036 16절)이다.
+ * 묶음에 대한 알림. 거절하지 않고 알리기만 한다. 설명서가 없을 때 한 줄(037 7절 3번: 등록 사이트는 설명서를 권하되 요구하지 않는다),
+ * 대표 아이콘이 없을 때 한 줄(036 16절), updates 가 있을 때 한 줄(plugin-source-updates 1절)이다. updates 가 있어도 등록 사이트에 올릴 수 있다.
+ * 사이트에서 받아 설치한 것은 그 사이트에서 새 버전을 찾으므로 updates 는 파일, 주소, 폴더로 설치한 것에만 쓰인다는 것을 알린다.
  */
-export function bundleNotices(manifest: Pick<Manifest, 'manual' | 'icon'>): string[] {
+export function bundleNotices(manifest: Pick<Manifest, 'manual' | 'icon'> & { updates?: Manifest['updates'] }): string[] {
   return [
     ...(manifest.manual === undefined ? ['There is no manual (manual in the manifest). The registry site recommends a manual. The plugin can be uploaded without one'] : []),
     ...(manifest.icon === undefined ? ['There is no icon (icon in the manifest). The screen for choosing plugins shows the first letter of the name instead. The plugin can be uploaded without one'] : []),
+    ...(manifest.updates !== undefined ? ['The manifest has updates. Copies installed from a registry site get updates from that site, so updates is used only when the package is installed from a file, an address or a folder'] : []),
   ];
 }
 

@@ -16,6 +16,17 @@ export interface InstalledRecord {
   source: string;
   /** 사이트에서 받았으면 그 사이트 주소. 파일로 설치했으면 없다. 상태(14절)에는 이것이 있는 것만 넣는다. */
   registry?: string;
+  /**
+   * 새 버전을 찾는 목록 파일 주소(plugin-source-updates 3절). 목록 파일에서 설치했거나, 파일, 주소, 폴더로 설치한 묶음의 manifest 에
+   * updates.index 가 있으면 적는다. 옛 기록에는 없다.
+   */
+  index?: string;
+  /**
+   * 새 버전을 찾는 등록 사이트(파일, 주소, 폴더로 설치한 묶음의 manifest 의 updates.registry, 또는 그 사이트에서 바꾼 것). registry 와 따로 두는
+   * 것은 registry 가 만든 곳(engine.ts 의 pluginMaker), 사이트의 알림, 상태에 쓰이기 때문이다. 만든 사람이 manifest 에 적은 사이트를 사람이
+   * 고른 사이트처럼 믿지 않는다.
+   */
+  updateRegistry?: string;
   /** 사람이 직접 설치했으면 true, 의존으로 들어왔으면 false. */
   direct: boolean;
   installedAt: string;

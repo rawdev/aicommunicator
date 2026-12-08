@@ -116,7 +116,7 @@ describe('저장소 옮기기', () => {
     const check = await openStorage(to);
     assert.deepEqual(await check.listDocuments(), [], '넣은 것이 남지 않았다');
     await check.close();
-    await assert.rejects(copy(src.dsn, to, (s) => override(s, { schemaVersion: async () => 6 })), /schema versions of the two DBs differ \(source 13, destination 6\)/);
+    await assert.rejects(copy(src.dsn, to, (s) => override(s, { schemaVersion: async () => 6 })), /schema versions of the two DBs differ \(source 14, destination 6\)/);
     // 버린 뒤에는 비어 있으므로 다시 옮길 수 있다
     assert.equal((await copy(src.dsn, to)).find((t) => t.table === 'documents')?.rows, 2);
   });

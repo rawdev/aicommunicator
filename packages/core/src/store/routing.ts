@@ -305,17 +305,18 @@ export class RoutedStorage implements Storage {
     });
   }
 
-  /** 열린 저장소 전체에서 플러그인마다 가장 높은 버전. */
+  /** 열린 저장소 전체에서 플러그인마다 가장 높은 버전. 받은 곳은 그 버전에 처음 곳이 적힌 저장소의 것이다. */
   storagePlugins(): Promise<StoragePluginRow[]> {
     return this.guard(async () => {
-      const best = new Map<string, string>();
+      const best = new Map<string, StoragePluginRow>();
       for (const { plugins } of await this.pluginsBySlot()) {
         for (const p of plugins) {
           const have = best.get(p.plugin);
-          if (!have || compareVersions(p.version, have) > 0) best.set(p.plugin, p.version);
+          if (!have || compareVersions(p.version, have.version) > 0) best.set(p.plugin, p);
+          else if (p.version === have.version && !have.place && p.place) best.set(p.plugin, p);
         }
       }
-      return [...best].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([plugin, version]) => ({ plugin, version }));
+      return [...best.values()].sort((a, b) => (a.plugin < b.plugin ? -1 : a.plugin > b.plugin ? 1 : 0)).map((p) => ({ plugin: p.plugin, version: p.version, ...(p.place ? { place: p.place } : {}) }));
     });
   }
 

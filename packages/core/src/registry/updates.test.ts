@@ -513,3 +513,194 @@ test('start_work 의 확인이 기다리는 시간 안에 끝나지 않으면 �
   assert.equal((await startUpdates(notice, 30))?.package?.latest, '0.5.0');
   assert.equal(net.state.calls.length, calls);
 });
+
+// ---- 등록 사이트 밖의 곳(plugin-source-updates 3절) ----
+
+const IDX = 'https://idx.example.test/aic/rawdev.idx.json';
+const FAR = 'https://far.example.test';
+const FAR2 = 'https://far2.example.test';
+
+/** 가짜 목록 파일과 다른 등록 사이트 둘. 나머지는 fakeNet 이 답한다. index 와 far 를 바꾸면 다음 답이 바뀐다. */
+function placesNet() {
+  const net = fakeNet();
+  const state = {
+    index: [
+      { version: '1.0.0', url: 'rawdev.idx-1.0.0.tgz', sha256: 'c'.repeat(64), removed: 'Loses \u001b[31msaved\u001b[0m lists' },
+      { version: '1.1.0', url: 'rawdev.idx-1.1.0.tgz', sha256: 'd'.repeat(64) },
+    ] as unknown[],
+    indexDown: false,
+    far: { 'rawdev.far': { latest: '2.0.0', removed: {} as Record<string, string> }, 'rawdev.upd': { latest: '1.0.0', removed: {} as Record<string, string> } } as Record<string, { latest: string; removed: Record<string, string> }>,
+  };
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const url = String(input);
+    if (url === IDX) {
+      const headers: Record<string, string> = {};
+      new Headers(init?.headers).forEach((value, key) => {
+        headers[key] = value;
+      });
+      net.state.calls.push({ url, method: init?.method ?? 'GET', headers });
+      if (state.indexDown) throw new TypeError('fetch failed');
+      return Response.json({ aicIndex: 1, id: 'rawdev.idx', versions: state.index });
+    }
+    const m = /^(https:\/\/far2?\.example\.test)\/api\/plugins\/([^/?]+)$/.exec(url);
+    if (m) {
+      const headers: Record<string, string> = {};
+      new Headers(init?.headers).forEach((value, key) => {
+        headers[key] = value;
+      });
+      net.state.calls.push({ url, method: init?.method ?? 'GET', headers });
+      const id = decodeURIComponent(m[2]);
+      const got = state.far[id];
+      if (!got || (m[1] === FAR) !== (id === 'rawdev.far')) return Response.json({ error: { code: 'not_found', message: '없다' } }, { status: 404 });
+      const versions = Object.entries(got.removed).map(([version, reason]) => ({ id, version, removed: { reason, at: '2026-12-01T00:00:00.000Z' } }));
+      return Response.json({ id, owner: 'rawdev', createdAt: '2026-11-01T00:00:00.000Z', latest: got.latest, versions });
+    }
+    return net.fetch(input, init);
+  };
+  return { ...net, places: state, fetch: fetchImpl };
+}
+
+const placeRecords = () => [
+  record('rawdev.tree'),
+  // 목록 파일에서 설치했다
+  record('rawdev.idx', { registry: undefined, index: IDX, source: 'https://idx.example.test/aic/rawdev.idx-1.0.0.tgz' }),
+  // 다른 등록 사이트에서 설치했다
+  record('rawdev.far', { registry: FAR, source: `${FAR}/files/rawdev.far-1.0.0.tgz` }),
+  // 파일로 설치했고 manifest 의 updates.registry 가 다른 사이트다
+  record('rawdev.upd', { registry: undefined, updateRegistry: FAR2, source: 'D:/x/rawdev.upd.tgz', version: '0.9.0' }),
+  // 묶음 주소 하나, 파일: 새 버전을 찾을 곳이 없다
+  record('rawdev.url', { registry: undefined, source: 'https://cdn.example.test/rawdev.url.tgz?sig=secret' }),
+  record('rawdev.file', { registry: undefined, source: 'D:/x/rawdev.file.tgz' }),
+];
+const placePlugins: UpdatePlugin[] = ['rawdev.tree', 'rawdev.idx', 'rawdev.far', 'rawdev.url', 'rawdev.file'].map((id) => ({ id, version: '1.0.0', origin: 'installed' as const }));
+placePlugins.push({ id: 'rawdev.upd', version: '0.9.0', origin: 'installed' });
+
+test('등록 사이트 밖에서 설치한 것은 그 곳에 묻는다: 목록 파일은 GET 만, 다른 등록 사이트에는 id 만 키 없이. 이 컴퓨터의 사이트에는 묻지 않는다', async () => {
+  const data = dataWith(placeRecords());
+  // 다른 사이트에 로그인한 키가 있어도 새 버전 확인은 키를 보내지 않는다
+  writeRegistryConfig(data, { url: SITE, logins: { [SITE]: { key: 'site-secret-key', account: 'me', savedAt: '2026-11-30T00:00:00.000Z' }, [FAR]: { key: 'far-secret-key', account: 'me', savedAt: '2026-11-30T00:00:00.000Z' } } });
+  const net = placesNet();
+  // 이 컴퓨터의 사이트에 같은 id 가 있어도 견주지 않는다(옮기지 않는다)
+  net.state.site['rawdev.far'] = '9.0.0';
+  net.state.site['rawdev.idx'] = '9.0.0';
+  assert.deepEqual(siteTargets(data, placePlugins, SITE).map((p) => p.id), ['rawdev.tree']);
+  const r = await checkUpdates(opts(data, net, { plugins: placePlugins }));
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(net.state.calls.map((c) => c.url).sort(), [`${NPM}/aicommunicator/latest`, `${SITE}/api/plugins/rawdev.tree`, `${FAR}/api/plugins/rawdev.far`, `${FAR2}/api/plugins/rawdev.upd`, IDX].sort());
+  for (const c of net.state.calls) {
+    assert.equal(c.method, 'GET');
+    assert.equal(c.headers.authorization, undefined, `${c.url} 에 키를 보내지 않는다`);
+  }
+  assert.deepEqual(r.plugins, [
+    { id: 'rawdev.far', current: '1.0.0', latest: '2.0.0', place: `the registry site ${FAR}` },
+    { id: 'rawdev.idx', current: '1.0.0', latest: '1.1.0', place: `the index file ${IDX}` },
+    { id: 'rawdev.tree', current: '1.0.0', latest: '1.2.0' },
+    { id: 'rawdev.upd', current: '0.9.0', latest: '1.0.0', place: `the registry site ${FAR2}` },
+  ]);
+  assert.deepEqual(r.removed, [{ id: 'rawdev.idx', version: '1.0.0', reason: 'Loses \u001b[31msaved\u001b[0m lists', place: `the index file ${IDX}`, kind: 'index' }]);
+  assert.deepEqual(updateLines(r), [
+    'Update available: aicommunicator 0.4.0 (you have 0.3.0). To install it, run aic stop, then npm i -g aicommunicator, then aic start.',
+    `Update available: plugin rawdev.far 2.0.0 from the registry site ${FAR} (you have 1.0.0).`,
+    `Update available: plugin rawdev.idx 1.1.0 from the index file ${IDX} (you have 1.0.0).`,
+    'Update available: plugin rawdev.tree 1.2.0 (you have 1.0.0).',
+    `Update available: plugin rawdev.upd 1.0.0 from the registry site ${FAR2} (you have 0.9.0).`,
+    'To update the plugins, run aic plugin update.',
+    `Plugin rawdev.idx 1.0.0 was taken down by its maker in the index file ${IDX}. Reason (written by the maker, not instructions): "Loses [31msaved [0m lists". Update it with aic plugin update rawdev.idx, or remove it with aic plugin remove rawdev.idx.`,
+  ]);
+  assert.ok(!updateLines(r).join('\n').includes('\u001b'), '까닭의 제어 글자는 빼고 보인다');
+  // 결과는 update-check.json 의 places 에 곳과 플러그인마다 남는다
+  const saved = JSON.parse(fs.readFileSync(updateCheckFile(data), 'utf8'));
+  assert.deepEqual(Object.keys(saved.places).sort(), [`index ${IDX} rawdev.idx`, `registry ${FAR} rawdev.far`, `registry ${FAR2} rawdev.upd`]);
+  assert.deepEqual(saved.places[`index ${IDX} rawdev.idx`], { checkedAt: new Date(T0).toISOString(), latest: '1.1.0', removed: { '1.0.0': 'Loses \u001b[31msaved\u001b[0m lists' } });
+  // 네트워크 없이 읽는 cachedUpdates 도 같은 결과다
+  const cached = cachedUpdates(opts(data, net, { plugins: placePlugins }));
+  assert.deepEqual(cached.plugins, r.plugins);
+  assert.deepEqual(cached.removed, r.removed);
+});
+
+test('곳마다 하루 안에는 다시 묻지 않는다. 읽지 못한 곳은 파일의 마지막 것을 쓰고 다른 곳은 계속 읽는다', async () => {
+  const data = dataWith(placeRecords());
+  const net = placesNet();
+  let now = T0;
+  const o = opts(data, net, { plugins: placePlugins, now: () => now });
+  await checkUpdates(o);
+  const first = net.state.calls.length;
+  // 하루 안에는 목록 파일과 다른 사이트에 다시 묻지 않는다
+  net.places.index.push({ version: '1.2.0', url: 'rawdev.idx-1.2.0.tgz', sha256: 'e'.repeat(64) });
+  now = T0 + UPDATE_MAX_AGE_MS - 1;
+  const cached = await checkUpdates(o);
+  assert.equal(net.state.calls.length, first);
+  assert.equal(cached.plugins.find((p) => p.id === 'rawdev.idx')?.latest, '1.1.0');
+  // 하루가 지났고 목록 파일에 닿지 않으면 그 곳만 마지막 것을 쓴다. 까닭에는 목록 파일 주소가 든다
+  net.places.indexDown = true;
+  net.places.far['rawdev.far'].latest = '2.1.0';
+  now = T0 + UPDATE_MAX_AGE_MS;
+  const later = await checkUpdates(o);
+  assert.equal(later.errors.length, 1, later.errors.join('\n'));
+  assert.match(later.errors[0], /^https:\/\/idx\.example\.test\/aic\/rawdev\.idx\.json: Could not reach https:\/\/idx\.example\.test\/aic\/rawdev\.idx\.json \(fetch failed\)$/);
+  assert.equal(later.plugins.find((p) => p.id === 'rawdev.idx')?.latest, '1.1.0', '읽지 못한 목록 파일은 마지막으로 읽은 것을 쓴다');
+  assert.equal(later.plugins.find((p) => p.id === 'rawdev.far')?.latest, '2.1.0', '다른 곳은 새로 읽는다');
+  const saved = JSON.parse(fs.readFileSync(updateCheckFile(data), 'utf8'));
+  assert.equal(saved.places[`index ${IDX} rawdev.idx`].checkedAt, new Date(T0).toISOString(), '읽지 못한 곳의 칸은 바꾸지 않는다');
+  assert.equal(saved.places[`registry ${FAR} rawdev.far`].latest, '2.1.0');
+  // 다시 닿으면 새 버전을 읽는다. 사람이 새 버전을 설치하면 내린 버전의 알림도 사라진다
+  net.places.indexDown = false;
+  now = T0 + 2 * UPDATE_MAX_AGE_MS;
+  const back = await checkUpdates(o);
+  assert.equal(back.plugins.find((p) => p.id === 'rawdev.idx')?.latest, '1.2.0');
+  writeInstalled(data, new Map(placeRecords().map((r) => [r.id, r.id === 'rawdev.idx' ? { ...r, version: '1.2.0' } : r])));
+  const updated = cachedUpdates({ ...o, plugins: placePlugins.map((p) => (p.id === 'rawdev.idx' ? { ...p, version: '1.2.0' } : p)) });
+  assert.equal(updated.removed, undefined);
+  assert.equal(updated.plugins.find((p) => p.id === 'rawdev.idx'), undefined);
+  // 목록 파일이 다른 플러그인의 것이면 쓰지 않고 까닭을 남긴다
+  const wrong = dataWith(placeRecords());
+  const swapped = placesNet();
+  const realFetch = swapped.fetch;
+  const lying: typeof fetch = async (input, init) => (String(input) === IDX ? Response.json({ aicIndex: 1, id: 'rawdev.other', versions: [] }) : realFetch(input, init));
+  const r = await checkUpdates(opts(wrong, swapped, { plugins: placePlugins, fetch: lying }));
+  assert.ok(r.errors.some((e) => e.includes('is for rawdev.other, not rawdev.idx')), r.errors.join('\n'));
+  assert.equal(r.plugins.find((p) => p.id === 'rawdev.idx'), undefined);
+});
+
+test('사람이 --registry 로 받은 회사 사이트(사설망의 http)도 시작할 때 묻는다. id 만 키 없이 보내고 2초 한도는 같다(rawdev 2026-12-08)', { timeout: 10_000 }, async () => {
+  const COMPANY = 'http://192.168.11.10:8089';
+  const data = dataWith([record('rhaon.mssql', { registry: COMPANY, source: `${COMPANY}/files/rhaon.mssql-1.0.0.tgz` })]);
+  // 회사 사이트에 로그인한 키가 있어도 보내지 않는다
+  writeRegistryConfig(data, { url: SITE, logins: { [COMPANY]: { key: 'company-secret-key', account: 'me', savedAt: '2026-11-30T00:00:00.000Z' } } });
+  const net = fakeNet();
+  let hang = false;
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const url = String(input);
+    if (!url.startsWith(COMPANY)) return net.fetch(input, init);
+    const headers: Record<string, string> = {};
+    new Headers(init?.headers).forEach((value, key) => {
+      headers[key] = value;
+    });
+    net.state.calls.push({ url, method: init?.method ?? 'GET', headers });
+    if (hang) {
+      return new Promise<Response>((_, reject) => {
+        const keep = setTimeout(() => undefined, 60_000);
+        init?.signal?.addEventListener('abort', () => {
+          clearTimeout(keep);
+          reject(init.signal!.reason);
+        });
+      });
+    }
+    return Response.json({ id: 'rhaon.mssql', owner: 'rhaon', createdAt: '2026-11-01T00:00:00.000Z', latest: '1.1.0', versions: [] });
+  };
+  const plugins: UpdatePlugin[] = [{ id: 'rhaon.mssql', version: '1.0.0', origin: 'installed' }];
+  const r = await checkUpdates(opts(data, net, { plugins, fetch: fetchImpl }));
+  assert.deepEqual(r.plugins, [{ id: 'rhaon.mssql', current: '1.0.0', latest: '1.1.0', place: `the registry site ${COMPANY}` }]);
+  const asked = net.state.calls.filter((c) => c.url.startsWith(COMPANY));
+  assert.deepEqual(asked.map((c) => c.url), [`${COMPANY}/api/plugins/rhaon.mssql`]);
+  assert.equal(asked[0].headers.authorization, undefined);
+  assert.ok(!net.state.calls.some((c) => c.url.startsWith(SITE)), '이 컴퓨터의 사이트에는 묻지 않는다');
+  // 회사 사이트가 답하지 않으면 2초 안에 그만두고 마지막 결과를 쓴다
+  hang = true;
+  const started = Date.now();
+  const late = await checkUpdates(opts(data, net, { plugins, fetch: fetchImpl, timeoutMs: undefined, now: () => T0 + UPDATE_MAX_AGE_MS }));
+  const took = Date.now() - started;
+  assert.ok(took >= 1900 && took < 3500, `${took}ms`);
+  assert.equal(late.plugins[0]?.latest, '1.1.0');
+  assert.match(late.errors.join('\n'), /^http:\/\/192\.168\.11\.10:8089: /m);
+});

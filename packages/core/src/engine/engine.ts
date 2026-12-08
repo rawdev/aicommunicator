@@ -479,6 +479,16 @@ export class Engine {
    * 만든 곳은 id 의 앞부분과 origin 으로만 정한다(pluginMaker).
    */
   installedFrom: (plugin: LoadedPlugin) => string | null = () => null;
+  /**
+   * 저장소에 적힌 곳이 이 컴퓨터가 쓰는 등록 사이트가 아니라 저절로 받지 않은 플러그인이면 AI 에게 줄 한 줄(곳과 사람이 실행할 명령), 아니면 null 이다
+   * (plugin-source-updates 4절). 켠 코어(start.ts)가 정한다. 엔진만 만들어 쓰는 곳은 늘 null 이다.
+   */
+  pluginElsewhere: (plugin: string) => string | null = () => null;
+  /**
+   * 저장소의 플러그인 알림 가운데 사람이 할 일이 있는 것(저절로 받지 않은 곳과 명령, 파일에서 설치한 것, sha256 이 다른 것)의 영어 글. AI 의
+   * start_work 가 싣는다(plugin-source-updates 4절). 켠 코어(start.ts)가 정한다.
+   */
+  storagePluginNotes: () => string[] = () => [];
   /** 코어에 든 aic.link 의 버전. 외부 연결 인스턴스를 더할 때 적고, 보내기와 관찰이 이것으로 버전을 검사한다(033 4.3절 끝). */
   linkPackage: { version: string; dataVersion: number } = { version: LINK_VERSION, dataVersion: LINK_DATA_VERSION };
   /**
@@ -771,13 +781,15 @@ export class Engine {
   instanceNotice(c: InstanceContent): { notice?: string; unopenable?: boolean } {
     if (c.package === LINK_PACKAGE) return {};
     const plugin = this.plugins.get(c.package);
-    if (!plugin) return { unopenable: true, notice: `Plugin ${c.package} is not on this computer, so it does not open. Install it with aic plugin install ${c.package}` };
+    // 저장소에 적힌 곳이 이 컴퓨터의 등록 사이트가 아니면 그 곳과 명령을 알린다(plugin-source-updates 4절). 등록 사이트의 id 로 설치하라고 하지 않는다
+    const away = this.pluginElsewhere(c.package);
+    if (!plugin) return { unopenable: true, notice: `Plugin ${c.package} is not on this computer, so it does not open. ${away ?? `Install it with aic plugin install ${c.package}`}` };
     const v = plugin.manifest.version;
     if (plugin.manifest.dataVersion !== c.dataVersion) {
       return { unopenable: true, notice: `The instance was written with ${c.package} data version ${c.dataVersion}, and ${c.package} ${v} on this computer has data version ${plugin.manifest.dataVersion}, so it does not open` };
     }
     const cmp = compareVersions(v, c.version);
-    if (cmp < 0) return { unopenable: true, notice: `The instance was written with ${c.package} ${c.version}, and this computer has ${v}, so it cannot be edited. Change it with aic plugin update ${c.package}` };
+    if (cmp < 0) return { unopenable: true, notice: `The instance was written with ${c.package} ${c.version}, and this computer has ${v}, so it cannot be edited. ${away ?? `Change it with aic plugin update ${c.package}`}` };
     const advised = this.advisory(plugin)?.line;
     const changed = cmp === 0 && c.digest && c.digest !== plugin.digest ? `${c.package} ${v} is the same version as when this instance was written, but its code changed` : null;
     const notice = [changed, advised].filter(Boolean).join('. ');

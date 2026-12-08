@@ -381,6 +381,25 @@ test('코어의 거절: 저장소, 폴더, 내보내기와 가져오기의 reaso
   assert.deepEqual(ko.storageNoteTexts(notes), ['플러그인 a.b 1.0.0 을 받지 못해 그 화면을 쓸 수 없습니다', '받은 플러그인을 쓰려고 코어를 다시 켭니다', 'new note']);
   assert.deepEqual(en.storageNoteTexts(notes), ['Could not download plugin a.b 1.0.0, so its screens cannot be used', 'Restarting the core to use the downloaded plugins', 'new note']);
   assert.deepEqual(ko.storageNoteTexts({ notes: ['old core text'] }), ['old core text']);
+  // 저절로 받지 않은 플러그인(곳과 명령), 파일로 설치한 것, sha256 이 다른 것(plugin-source-updates 4절)
+  const placed = {
+    notes: ['a', 'b', 'c'],
+    noteItems: [
+      { kind: 'plugin_elsewhere', plugin: 'rhaon.mssql', version: '1.2.0', address: 'http://192.168.11.10:8089', command: 'aic plugin install rhaon.mssql@1.2.0 --registry http://192.168.11.10:8089' },
+      { kind: 'plugin_from_file', plugin: 'rawdev.x', version: '0.1.0', address: 'C:/plugins/x.aicplugin' },
+      { kind: 'plugin_sha256_differs', plugin: 'rawdev.y', version: '2.0.0' },
+    ],
+  };
+  assert.deepEqual(ko.storageNoteTexts(placed), [
+    '플러그인 rhaon.mssql 1.2.0 은 이 컴퓨터가 쓰는 등록 사이트가 아닌 곳(http://192.168.11.10:8089)에서 받는 것이라 저절로 받지 않았습니다. 그 곳을 확인한 뒤 이 명령으로 설치하세요: aic plugin install rhaon.mssql@1.2.0 --registry http://192.168.11.10:8089',
+    '플러그인 rawdev.x 0.1.0 은 다른 컴퓨터에서 파일(C:/plugins/x.aicplugin)로 설치한 것이라 받을 수 없습니다. 그 화면을 쓰려면 그 묶음 파일을 구해 aic plugin install <파일> 로 설치하세요',
+    '이 컴퓨터의 플러그인 rawdev.y 2.0.0 은 저장소에 적힌 묶음과 sha256 이 다릅니다. 만든 사람이 같은 버전을 다시 만들었거나 묶음이 바뀌었습니다. 쓰기 전에 확인하세요',
+  ]);
+  assert.deepEqual(en.storageNoteTexts(placed), [
+    'Plugin rhaon.mssql 1.2.0 comes from a place other than the registry site this computer uses (http://192.168.11.10:8089), so it was not downloaded automatically. Check that place, then install it with: aic plugin install rhaon.mssql@1.2.0 --registry http://192.168.11.10:8089',
+    'Plugin rawdev.x 0.1.0 was installed from a file on another computer (C:/plugins/x.aicplugin), so it cannot be downloaded. To use its screens, get that package file and install it with aic plugin install <file>',
+    'Plugin rawdev.y 2.0.0 on this computer is not the package recorded in the storage (the sha256 differs). The maker may have rebuilt the same version, or the package was changed. Check it before using it',
+  ]);
   assert.deepEqual([...ko.warnings, ...en.warnings], [], '영어 사전에 빠진 글이 없다');
 
   // 코어의 저장소, 폴더, 내보내기와 가져오기가 내는 reason 이 모두 화면에 있다. 새 reason 을 더하면 여기서 잡힌다

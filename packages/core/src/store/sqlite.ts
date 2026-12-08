@@ -445,7 +445,7 @@ class SqliteStorage implements Storage {
             const insert = this.db.prepare(`INSERT INTO ${batch.table} (${batch.columns.join(', ')}) VALUES (${batch.columns.map(() => '?').join(', ')})`);
             for (const row of batch.rows) insert.run(...row);
           },
-          notePlugin: (plugin, version) => notePlugin(this.c, plugin, version, new Date().toISOString()),
+          notePlugin: (plugin, version, place) => notePlugin(this.c, plugin, version, new Date().toISOString(), place ?? null),
         });
       });
       // 더한 작업은 새 id 라 캐시와 겹치지 않지만, 저장소를 통째로 바꾸는 일이므로 캐시를 비운다. 다음 저장 작업이 새로 읽는다

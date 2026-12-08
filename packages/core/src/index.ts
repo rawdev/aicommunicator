@@ -40,6 +40,8 @@ export * from './manual/uploader.ts';
 export * from './registry/installed.ts';
 export * from './registry/client.ts';
 export * from './registry/install.ts';
+export * from './registry/index-file.ts';
+export * from './registry/place.ts';
 export * from './registry/advisories.ts';
 export * from './registry/updates.ts';
 export * from './registry/usage-stats.ts';

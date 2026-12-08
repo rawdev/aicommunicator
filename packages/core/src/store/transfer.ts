@@ -19,6 +19,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { compareVersions } from '../../../manifest/src/index.ts';
+import { readStoredPlace, storedPlaceText } from '../registry/place.ts';
 import type { Readable } from 'node:stream';
 import { MAX_MERGED_HTML_BYTES, mergeCounts, mergedBytes, mergedStream, type MergeSource } from '../files/merge.ts';
 import {
@@ -988,9 +989,15 @@ async function importSqlite(into: Storage, file: string, opts: SqliteImportOptio
     const haveBlobs = new Set((await target.select('blobs', ['digest'], { column: 'digest', values: blobs.rows.map((r) => r[digestAt]) })).map((r) => r[0] as string));
     const newBlobs = blobs.rows.filter((r) => !haveBlobs.has(r[digestAt] as string));
 
-    // 플러그인 목록은 더 높은 버전을 남긴다
+    // 플러그인 목록은 더 높은 버전을 남긴다. 받은 곳(place, plugin-source-updates 4절)은 검사를 지난 것만 함께 적는다(notePlugin 의 규칙)
     const sourcePlugins = table('storage_plugins');
-    const [plAt, pvAt] = [col(sourcePlugins.columns, 'plugin'), col(sourcePlugins.columns, 'version')];
+    const [plAt, pvAt, ppAt] = [col(sourcePlugins.columns, 'plugin'), col(sourcePlugins.columns, 'version'), sourcePlugins.columns.indexOf('place')];
+    const placeOf = new Map<string, string>();
+    for (const r of sourcePlugins.rows) {
+      const place = ppAt >= 0 ? readStoredPlace(r[ppAt]) : null;
+      const text = place && place.version === r[pvAt] ? storedPlaceText(place, place.sha256, place.version) : null;
+      if (text) placeOf.set(r[plAt] as string, text);
+    }
     const targetPlugins = new Map((await target.select('storage_plugins', ['plugin', 'version'])).map((r) => [r[0] as string, r[1] as string]));
     const plugins: ImportResult['plugins'] = sourcePlugins.rows.map((r) => {
       const [plugin, version] = [r[plAt] as string, r[pvAt] as string];
@@ -1057,7 +1064,7 @@ async function importSqlite(into: Storage, file: string, opts: SqliteImportOptio
     if (addedPeople.length) await target.put({ table: 'participants', columns: people.columns, rows: addedPeople });
     if (newBlobs.length) await target.put({ table: 'blobs', columns: blobs.columns, rows: newBlobs });
     for (const b of rewritten) if (b.rows.length) await target.put(b);
-    for (const p of plugins) await target.notePlugin(p.plugin, p.version);
+    for (const p of plugins) await target.notePlugin(p.plugin, p.version, placeOf.get(p.plugin) ?? null);
     await verify(target, rewritten, works, people, participants, blobs, plugins);
     return result;
   });

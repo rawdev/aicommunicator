@@ -367,6 +367,55 @@ describe('작업 하나 내보내기(032 35절)', () => {
       await target.close();
     }
   });
+
+  test('플러그인을 받은 곳과 sha256 도 함께 옮긴다. 그 버전의 것이 아니거나 읽지 못하는 곳은 옮기지 않는다(plugin-source-updates 4절)', async () => {
+    const SHA = 'b'.repeat(64);
+    const placeOf = (address: string, version: string) => JSON.stringify({ kind: 'index', address, sha256: SHA, version });
+    const fromPath = file('place-source');
+    const from = await openStorage(`sqlite:${fromPath}`);
+    const out = file('place-work');
+    try {
+      await from.transaction('doc-p', async (tx) => {
+        await tx.insertDocument('곳이 있는 작업', T);
+        await tx.putCommonRecord({ id: 'p1', type: 'instance', owner: null, content: { package: 'aic.tree', version: '0.1.0' }, rev: 'h1' });
+        await tx.putCommonRecord({ id: 'p2', type: 'instance', owner: null, content: { package: 'rawdev.old', version: '1.1.0' }, rev: 'h1' });
+        await tx.notePlugin('aic.tree', '0.1.0', placeOf('https://example.test/tree.json', '0.1.0'));
+        await tx.notePlugin('rawdev.old', '1.1.0', null);
+      });
+    } finally {
+      await from.close();
+    }
+    // 옛 AIC 가 버전만 올려 1.0.0 의 곳이 남은 줄
+    const db = new Database(fromPath);
+    db.prepare('UPDATE storage_plugins SET place = ? WHERE plugin = ?').run(placeOf('https://example.test/old.json', '1.0.0'), 'rawdev.old');
+    db.close();
+    const again = await openStorage(`sqlite:${fromPath}`);
+    try {
+      await exportWork(again, 'doc-p', out);
+    } finally {
+      await again.close();
+    }
+    const placed = new Database(out, { readonly: true });
+    try {
+      assert.equal(JSON.parse((placed.prepare('SELECT place FROM storage_plugins WHERE plugin = ?').get('aic.tree') as { place: string }).place).address, 'https://example.test/tree.json');
+    } finally {
+      placed.close();
+    }
+    // 같은 버전이 곳 없이 적힌 저장소에 가져오면 곳을 채우고, 옛 버전의 곳은 옮기지 않는다
+    const target = await openStorage(`sqlite:${file('place-target')}`);
+    try {
+      await target.appendTables((t) => t.notePlugin('aic.tree', '0.1.0', null));
+      await importStorage(target, out);
+      assert.deepEqual(await target.storagePlugins(), [
+        { plugin: 'aic.tree', version: '0.1.0', place: { kind: 'index', address: 'https://example.test/tree.json', sha256: SHA, version: '0.1.0' } },
+        { plugin: 'rawdev.old', version: '1.1.0' },
+      ]);
+      const raw = await target.appendTables((t) => t.select('storage_plugins', ['plugin', 'place']));
+      assert.deepEqual(raw.find((r) => r[0] === 'rawdev.old')?.[1], null, '옛 버전의 곳은 가져온 저장소에 적지 않는다');
+    } finally {
+      await target.close();
+    }
+  });
 });
 
 describe('화면 API 의 전체 내보내기와 가져오기', () => {

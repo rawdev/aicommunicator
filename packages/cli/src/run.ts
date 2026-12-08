@@ -17,6 +17,11 @@ export interface RunInfo {
   plugins: { id: string; version: string; title?: string; origin?: 'bundled' | 'installed' }[];
   /** aic start --lan 으로 켜서 192.168.0.0/16 의 연결도 받는다(install-and-cli.md 12절). url 은 그래도 127.0.0.1 이다. 이 컴퓨터만이면 없다. */
   lan?: boolean;
+  /**
+   * 켤 때의 저장소 플러그인 알림(영어 글). 받지 못한 것, 저장소에 적힌 곳이 이 컴퓨터의 등록 사이트가 아니라 받지 않은 것(곳과 명령), sha256 이 다른
+   * 것이다(plugin-source-updates 4절). aic status 가 보인다. 없으면 칸이 없다.
+   */
+  pluginNotes?: string[];
 }
 
 export interface Keys {

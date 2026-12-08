@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline/promises';
 import { parseArgs } from 'node:util';
-import { checkLink, copyDatabase, describeDsn, openStorage, PluginRunner, registryClient } from '../../core/src/index.ts';
+import { checkLink, copyDatabase, describeDsn, openStorage, PluginRunner, registryClient, registryUrl } from '../../core/src/index.ts';
 import { openInBrowser } from '../../core/src/host/open-browser.ts';
 import { defaultStorageIn } from '../../core/src/store/storages.ts';
 import { updateLines } from '../../core/src/registry/updates.ts';
@@ -30,8 +30,10 @@ import {
   INSPECT_GUIDE_SECTION,
   installFile,
   installFolder,
+  installFromIndex,
   installFromRegistry,
   isBundleSource,
+  isIndexSource,
   isPluginFolder,
   listPlugins,
   login,
@@ -50,6 +52,7 @@ import {
   syncToState,
   unpackForInspect,
   updatePlugins,
+  writePackIndex,
 } from './plugins.ts';
 
 const HELP = `aic: AiCommunicator, where an AI and a person work while looking at the same concept screen
@@ -125,12 +128,14 @@ Usage
                                ./plugin-<last part of id>
   aic plugin guide             Show the guide for building plugins
   aic plugin pack [folder]     Check a plugin folder and make a package file (.tgz). If the folder has build.mjs, it runs
-                               first
+                               first. If the manifest has updates.index, it also writes or updates that index file next to
+                               the package (section 11 of aic plugin guide)
   aic plugin publish [folder]  Make a package and upload it to the registry site. Like pack, it runs build.mjs first
   aic plugin search <text>     Search the registry site
-  aic plugin install <id>[@version] | <package file or URL> | <plugin folder>
+  aic plugin install <id>[@version] | <package file or URL> | <plugin folder> | <index file URL> [--version <v>]
                                Download and install. Dependencies are downloaded too. A folder is checked and packed
-                               first, then installed
+                               first, then installed. An address ending in .json is an index file: it installs the newest
+                               version that is not taken down, or the version given with --version
   aic plugin inspect <id>[@version] | <package file or URL> [--out <folder>]
                                Download and unpack into a folder without installing (a security review before you
                                install). It checks the package like install does, does not download dependencies, and
@@ -141,9 +146,10 @@ Usage
                                each chat app, since each chat app keeps its own list. With --client (claude-code,
                                claude-desktop, codex, gemini-cli) it shows the command, asks, and registers it in that chat
                                app the way aic setup registers aic. --print only shows it. Restart the chat app afterwards
-  aic plugin update [id]       Update installed plugins to new versions
+  aic plugin update [id]       Update installed plugins to new versions, from the place each was installed from. With an
+                               id and --registry, it updates from that site instead and records it as the new place
   aic plugin remove <id>       Remove an installed plugin (work data stays)
-  aic plugin list              Installed plugins and the latest versions on the site
+  aic plugin list              Installed plugins and the latest versions on the site or the place they came from
   aic plugin state             Show the state id of the current setup and upload it to the site
   aic plugin sync <state id>   Make the setup of this computer exactly match that state
 
@@ -164,6 +170,7 @@ check-link options: --yes (also runs send and update), --connections <file>, --s
 plugin options: --registry <URL> (AIC_REGISTRY also changes it), --yes (do it without asking), --restart (restart a running
              core without asking), --force (allow a lower version), --exact (sync: remove installed plugins that are
              not in the state), --no-upload (state: do not upload), --out <file> (pack), <folder> (inspect),
+             --version <version> (install from an index file),
              --title <name> (new: the name shown on the screen, the last part of the id if left out), --client <chat app>,
              --print and --config <file> (mcp: --config is the Claude Desktop settings file). Only while usage
              stats are on (off by default, turned on on the screen), downloads send an X-AIC-Client header with the aic
@@ -377,7 +384,7 @@ async function cmdStatus(args: string[]) {
         {
           running: st.running,
           data,
-          ...(info ? { pid: info.pid, port: info.port, url: info.url, mcp: `${info.url}/mcp`, lan: info.lan === true, version: info.version, startedAt: info.startedAt, plugins: info.plugins } : {}),
+          ...(info ? { pid: info.pid, port: info.port, url: info.url, mcp: `${info.url}/mcp`, lan: info.lan === true, version: info.version, startedAt: info.startedAt, plugins: info.plugins, ...(info.pluginNotes?.length ? { pluginNotes: info.pluginNotes } : {}) } : {}),
           ...(stale ? { stale } : {}),
           ...(refused ? { refused } : {}),
           ...(note ? { dataFolderWarning: note } : {}),
@@ -417,6 +424,8 @@ async function cmdStatus(args: string[]) {
   console.log(`Network: ${info.lan ? 'this computer and 192.168.x.x (started with --lan)' : 'this computer only'}`);
   console.log(`MCP: ${info.url}/mcp`);
   console.log(`Plugins: ${info.plugins.map((p) => `${p.id} ${p.version}${p.title ? ` (${p.title})` : ''}${p.origin === 'installed' ? ' [installed]' : ''}`).join(', ') || 'none'}`);
+  // 저장소의 작업이 쓰는데 이 컴퓨터에 없는 플러그인(plugin-source-updates 4절). 저장소에 적힌 곳이 이 컴퓨터의 등록 사이트가 아니면 곳과 명령을 적는다
+  for (const n of info.pluginNotes ?? []) console.log(`Storage: ${n}`);
   for (const line of asks) console.log(line);
 }
 
@@ -765,6 +774,7 @@ const PLUGIN_OPTIONS = {
   exact: { type: 'boolean' },
   'no-upload': { type: 'boolean' },
   out: { type: 'string' },
+  version: { type: 'string' },
   title: { type: 'string' },
   client: { type: 'string' },
   print: { type: 'boolean' },
@@ -817,8 +827,10 @@ async function cmdLogin(args: string[], out: boolean) {
   await login(client, data, (line) => console.log(line), { open: openBrowser });
 }
 
-function latestText(version: string, latest: string | null | undefined): string {
+function latestText(version: string, latest: string | null | undefined, from?: string): string {
   if (latest === undefined) return '';
+  // 등록 사이트 밖의 곳에서 읽은 최신 버전(plugin-source-updates 3절)
+  if (from !== undefined) return latest === null ? `, no version to install in ${from}` : version === latest ? ', latest' : `, latest ${latest} in ${from}`;
   if (latest === null) return ', not on the site';
   return version === latest ? ', latest' : `, latest on the site ${latest}`;
 }
@@ -850,6 +862,8 @@ async function cmdPlugin(l: Layout, args: string[]) {
       const out = path.resolve(values.out ?? packed.fileName);
       fs.writeFileSync(out, packed.buffer);
       log(`Made the package: ${out} (${packed.buffer.length} bytes, ${packed.bundle.files.size} file(s), sha256 ${packed.bundle.sha256})`);
+      // manifest 의 updates.index 가 있으면 묶음 옆의 목록 파일에 이 버전을 넣는다(plugin-source-updates 2절)
+      for (const line of writePackIndex(out, packed)) log(line);
       if (packed.registryProblem) log(`Fix before uploading to the site: ${packed.registryProblem}`);
       for (const n of packed.notices) log(`Notice: ${n}`);
       return;
@@ -874,20 +888,27 @@ async function cmdPlugin(l: Layout, args: string[]) {
     }
     case 'install': {
       if (positionals.length === 0) fail('Give a plugin id, a package file, or a plugin folder to install', 2);
+      // --version 은 목록 파일에서 고르는 버전이다. 사이트의 id 는 id@버전으로 쓴다
+      if (values.version !== undefined && !positionals.some(isIndexSource)) fail('--version is only for the address of an index file (.json). For a plugin on the registry site, write <id>@<version>', 2);
       const runner = await PluginRunner.create();
       const env = pluginEnv(l, data, runner);
       let changed = false;
       const touched = new Set<string>();
-      // 폴더는 pack 과 같은 검사를 거쳐 묶은 뒤 설치하고, 묶음 파일이나 주소는 그대로 설치한다. 나머지는 사이트의 id 다
+      // 폴더는 pack 과 같은 검사를 거쳐 묶은 뒤 설치하고, 목록 파일은 그 목록에서 고른 버전을, 묶음 파일이나 주소는 그대로 설치한다. 나머지는 사이트의 id 다
       for (const source of positionals) {
         if (isPluginFolder(source)) touched.add(installFolder(env, path.resolve(source), runner, values.force ?? false, log).id);
-        else if (isBundleSource(source)) touched.add(installFile(env, await readBundleSource(source), source, values.force ?? false, log).id);
+        else if (isIndexSource(source)) {
+          const r = await installFromIndex(env, source, values.version, values.force ?? false, log, confirm);
+          if (!r) continue;
+          touched.add(r.id);
+        } else if (isBundleSource(source)) touched.add(installFile(env, await readBundleSource(source), source, values.force ?? false, log).id);
         else continue;
         changed = true;
       }
       const ids = positionals.filter((p) => !isPluginFolder(p) && !isBundleSource(p));
       if (ids.length > 0) {
-        const done = await installFromRegistry(client(), env, ids.map(parseWanted), { force: values.force }, log, confirm);
+        // --registry 로 이 컴퓨터가 쓰는 사이트가 아닌 곳에서 받으면 설치 전 확인 안내에 그 곳의 한 줄을 더한다(plugin-source-updates 3절)
+        const done = await installFromRegistry(client(), env, ids.map(parseWanted), { force: values.force, home: registryUrl(data) }, log, confirm);
         for (const r of done) touched.add(r.id);
         changed = done.length > 0 || changed;
       }
@@ -938,7 +959,8 @@ async function cmdPlugin(l: Layout, args: string[]) {
     }
     case 'update': {
       const env = pluginEnv(l, data, await PluginRunner.create());
-      const done = await updatePlugins(client(), env, positionals, values.force ?? false, log, confirm);
+      // 기록마다 받은 곳에서 찾는다. --registry 를 주고 id 를 적으면 그 사이트로 곳을 바꾼다(rawdev 2026-12-08)
+      const done = await updatePlugins(client(), env, positionals, values.force ?? false, log, confirm, { chosen: values.registry !== undefined, home: registryUrl(data) });
       await refreshAdvisoriesQuietly(data, client().url, log);
       for (const line of advisoryNoticeLines(data, new Set(done.map((r) => r.id)))) log(line);
       if (done.length > 0) await offerRestart(l, data, values.restart, values.yes);
@@ -957,7 +979,7 @@ async function cmdPlugin(l: Layout, args: string[]) {
       const { rows, siteError } = await listPlugins(pluginEnv(l, data), client());
       const where = { installed: 'installed', bundled: 'bundled', hand: 'added by hand' } as const;
       for (const r of rows) {
-        log(`${r.id} ${r.version}  ${where[r.where]}${r.direct === false ? ' (dependency)' : ''}${r.used ? '' : ', not used'}${latestText(r.version, r.latest)}`);
+        log(`${r.id} ${r.version}  ${where[r.where]}${r.direct === false ? ' (dependency)' : ''}${r.used ? '' : ', not used'}${latestText(r.version, r.latest, r.latestFrom)}`);
         for (const n of r.notes) log(`    ${n}`);
       }
       if (rows.length === 0) log('No plugins');

@@ -201,6 +201,10 @@ export const START_RECHECK_MS = 60 * 60 * 1000;
  * 묻고 START_UPDATE_WAIT_MS 까지 기다린다. 그 안에 끝나지 않으면 파일의 마지막 결과를 쓴다. 다시 묻느라 이미 알던 새 버전이 빠지지 않게 하려는
  * 것이다. 새 버전이 없거나, 확인을 껐거나, 읽지 못했으면 null 이다. 읽지 못한 까닭(errors)과 키, 경로는 싣지 않는다. 던지지 않는다.
  */
+/** start_work 의 plugin_notes 에 붙는 글. 명령은 사람이 곳을 확인하고 실행한다. */
+export const PLUGIN_NOTES_NOTE =
+  'Works in a storage use these plugins, but this computer did not download them by itself, because the storage records a place other than the registry site this computer uses, or the package differs. Tell the person once, as it is. The person checks the place and runs the command; do not run it yourself.';
+
 export async function startUpdates(
   notice: UpdateView | undefined,
   waitMs = START_UPDATE_WAIT_MS,
@@ -679,7 +683,7 @@ export function buildMcpServer(
     'start_work',
     {
       description:
-        'Call this once, before anything else, when the person asks to work with AIC (032 section 35). If the screen of the person is not open, it opens it in a browser (screen: opened). If it is already open, it leaves it as is (already_open). Never open the screen address yourself: it needs the access key of the person, which you do not have. If the person closed the screen or sees a page saying there is no access key, call start_work again, or tell the person to run aic open in a terminal. wake is how to wake your chat app. For Claude Code, it gives a command to start in the background (command). For Codex, call again with the value of the shell environment variable CODEX_THREAD_ID in codex_thread, and the core starts watching in the background. That watcher follows the work you call tools on, so when you move to another work you do not restart or stop it. If the person has works open on the screen, open_on_screen lists them (id and title, most recently opened first) and its note says which one to read first. AIC does not wake other chat apps by itself yet; wake.note tells how one can be made to work. If a newer aicommunicator or plugin version is available, the answer has updates (lines has the install command); tell the person once in one or two sentences, do not install it or run the command yourself, and continue as usual. If the core writes its output to a log file, the answer has core_log (path and read_command); if AIC stops answering later, run read_command and tell the person what the last lines show. If the data folder is split by a Microsoft Store app, the answer has data_folder_warning; tell the person once, as it is. If a work open on the screen uses a plugin that needs its own MCP server in your chat app, the answer has ai_servers (plugin, server, the tools it gives you, note, and setup: the command the person runs for this chat app); if you do not have those tools, tell the person once and do not run the command yourself. Do not call this in a conversation where the person has not mentioned AIC.',
+        'Call this once, before anything else, when the person asks to work with AIC (032 section 35). If the screen of the person is not open, it opens it in a browser (screen: opened). If it is already open, it leaves it as is (already_open). Never open the screen address yourself: it needs the access key of the person, which you do not have. If the person closed the screen or sees a page saying there is no access key, call start_work again, or tell the person to run aic open in a terminal. wake is how to wake your chat app. For Claude Code, it gives a command to start in the background (command). For Codex, call again with the value of the shell environment variable CODEX_THREAD_ID in codex_thread, and the core starts watching in the background. That watcher follows the work you call tools on, so when you move to another work you do not restart or stop it. If the person has works open on the screen, open_on_screen lists them (id and title, most recently opened first) and its note says which one to read first. AIC does not wake other chat apps by itself yet; wake.note tells how one can be made to work. If a newer aicommunicator or plugin version is available, the answer has updates (lines has the install command); tell the person once in one or two sentences, do not install it or run the command yourself, and continue as usual. If the core writes its output to a log file, the answer has core_log (path and read_command); if AIC stops answering later, run read_command and tell the person what the last lines show. If the data folder is split by a Microsoft Store app, the answer has data_folder_warning; tell the person once, as it is. If works in a storage use a plugin that this computer did not download because the storage records another place for it, or a different package, the answer has plugin_notes (lines has the place and the install command); tell the person once, as it is, and do not run the commands yourself. If a work open on the screen uses a plugin that needs its own MCP server in your chat app, the answer has ai_servers (plugin, server, the tools it gives you, note, and setup: the command the person runs for this chat app); if you do not have those tools, tell the person once and do not run the command yourself. Do not call this in a conversation where the person has not mentioned AIC.',
       inputSchema: {
         client: z.enum(WORK_CLIENTS).describe('The chat app you are running in. If it is not in the list, other'),
         codex_thread: z.string().optional().describe('Only for Codex. The value of the shell environment variable CODEX_THREAD_ID (the conversation UUID)'),
@@ -714,6 +718,7 @@ export function buildMcpServer(
               ? 'The person\'s screen is already open. If the person cannot find it, tell them to run aic open in a terminal. Do not open the address yourself; it needs the person\'s access key.'
               : 'Could not open the screen. Tell the person to run aic open in a terminal. Do not open the address yourself; it needs the person\'s access key.';
         const updates = await startUpdates(opts?.updates);
+        const pluginNotes = engine.storagePluginNotes();
         // 사람이 지금 화면에서 연 작업(rawdev 2026-12-07). 마지막으로 연 것이 앞이고 작업 목록에 있는 것만 싣는다. 없으면 싣지 않는다
         const screenIds = session?.screenWorks?.() ?? [];
         let openOnScreen: { works: Array<{ id: string; title: string }>; note: string } | null = null;
@@ -746,6 +751,8 @@ export function buildMcpServer(
           ...(session?.coreLog ? { core_log: coreLogFor(session.coreLog) } : {}),
           // 데이터 폴더가 Store 판 앱의 사본으로 갈라졌다(2026-12-08). AI 가 사람에게 한 번 그대로 알린다. 경로만 있고 키는 없다
           ...(session?.dataFolderWarning ? { data_folder_warning: session.dataFolderWarning } : {}),
+          // 저장소에 적힌 곳에서 저절로 받지 않은 플러그인(plugin-source-updates 4절). AI 는 사람에게 한 번 전하고 명령을 실행하지 않는다
+          ...(pluginNotes.length > 0 ? { plugin_notes: { lines: pluginNotes, note: PLUGIN_NOTES_NOTE } } : {}),
           next: START_NEXT,
         };
       }),

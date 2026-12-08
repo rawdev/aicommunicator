@@ -51,8 +51,19 @@ export interface StorageView {
   noteItems: StorageNoteItem[];
 }
 
-/** 저장소의 알림 하나의 종류와 값. plugin_unavailable 은 받지 못한 플러그인, restarting 과 restart_needed 는 받은 플러그인을 쓰려고 다시 켜는 것이다. */
-export type StorageNoteItem = { kind: 'plugin_unavailable'; plugin: string; version: string } | { kind: 'restarting' } | { kind: 'restart_needed' };
+/**
+ * 저장소의 알림 하나의 종류와 값. plugin_unavailable 은 받지 못한 플러그인, restarting 과 restart_needed 는 받은 플러그인을 쓰려고 다시 켜는 것이다.
+ * plugin_elsewhere 는 저장소에 적힌 곳이 이 컴퓨터가 쓰는 등록 사이트가 아니라 저절로 받지 않은 플러그인(곳의 주소와 설치 명령), plugin_from_file 은
+ * 다른 컴퓨터에서 파일로 설치해 받을 수 없는 플러그인(그 경로), plugin_sha256_differs 는 이 컴퓨터의 같은 버전이 저장소에 적힌 묶음과 sha256 이 다른
+ * 것이다(plugin-source-updates 4절).
+ */
+export type StorageNoteItem =
+  | { kind: 'plugin_unavailable'; plugin: string; version: string }
+  | { kind: 'plugin_elsewhere'; plugin: string; version: string; address: string; command: string }
+  | { kind: 'plugin_from_file'; plugin: string; version: string; address: string }
+  | { kind: 'plugin_sha256_differs'; plugin: string; version: string }
+  | { kind: 'restarting' }
+  | { kind: 'restart_needed' };
 
 /** 저장소의 알림. text 는 영어 글(로그와 AI), 나머지는 화면이 쓰는 값이다. */
 export type StorageNote = StorageNoteItem & { text: string };

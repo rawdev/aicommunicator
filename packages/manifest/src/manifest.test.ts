@@ -26,6 +26,7 @@ import {
   connectFilesProblem,
   connectMessageFiles,
   connectUrlProblem,
+  placeUrlProblem,
   ICON_MAX_BYTES,
   MESSAGE_TABLE_FORMAT,
   iconFileProblem,
@@ -712,4 +713,89 @@ test('묶음의 외부 연결 메시지 표: connect.messages 가 가리키는 �
   rejects('표 파일 없음', (f) => f.delete('link/messages.json'), /The message table file link\/messages\.json is missing/);
   rejects('표 검사를 지나지 못함', (f) => f.set('link/messages.json', Buffer.from('{"format":"x"}')), /link\/messages\.json: .*format must be aic-link-messages\/1/);
   rejects('가리키지 않는 파일', (f) => f.set('link/other.json', Buffer.from(TABLE)), /has files that cannot go into it: link\/other\.json/);
+});
+
+test('manifest 의 updates: index 나 registry 하나만 받고, 둘, 없음, 틀린 주소, 물음표, 안의 모르는 칸마다 까닭이 나온다(plugin-source-updates 1절)', () => {
+  assert.equal(checkManifest({ ...base, updates: { index: 'https://example.com/aic/test.plugin.json' } }), null);
+  assert.equal(checkManifest({ ...base, updates: { registry: 'https://plugins.example.com' } }), null);
+  assert.equal(checkManifest({ ...base, updates: { index: 'http://127.0.0.1:8080/test.plugin.json' } }), null, '시험용으로 이 컴퓨터의 http 는 받는다');
+  const cases: [string, unknown, RegExp][] = [
+    ['둘 다', { index: 'https://example.com/a.json', registry: 'https://plugins.example.com' }, /updates must have exactly one of index .* or registry/],
+    ['둘 다 없음', {}, /updates must have exactly one of index/],
+    ['글', 'https://example.com/a.json', /updates must be an object/],
+    ['목록', ['https://example.com/a.json'], /updates must be an object/],
+    ['null', null, /updates must be an object/],
+    ['안의 모르는 칸', { index: 'https://example.com/a.json', branch: 'main' }, /updates has unknown fields: branch/],
+    ['http 인터넷 주소', { index: 'http://example.com/a.json' }, /updates\.index must be https/],
+    ['사용자 정보', { registry: 'https://user:pw@plugins.example.com' }, /updates\.registry must not have user information/],
+    ['#', { index: 'https://example.com/a.json#v2' }, /updates\.index must not have #/],
+    ['물음표', { index: 'https://example.com/a.json?token=abc' }, /updates\.index must not have \? \(the part after \? often holds a key/],
+    ['빈칸', { index: 'https://example.com/a b.json' }, /updates\.index must not have spaces/],
+    ['주소 아님', { registry: 'plugins.example.com' }, /updates\.registry is not an address/],
+    ['숫자', { index: 7 }, /updates\.index must be an https address/],
+    ['너무 긺', { index: `https://example.com/${'a'.repeat(CONNECT_URL_MAX)}` }, /updates\.index is over 500 characters/],
+    // 다른 컴퓨터의 알림에 이 주소를 넣은 설치 명령이 보인다. 셸이 다른 뜻으로 읽는 글자는 받지 않는다
+    ['$( )', { index: 'https://example.com/$(calc).json' }, /updates\.index may use only letters, digits/],
+    ['따옴표와 ;', { index: 'https://example.com/a";calc;".json' }, /updates\.index may use only letters, digits/],
+    ['&', { registry: 'https://example.com/a&calc' }, /updates\.registry may use only letters, digits/],
+    ['백틱', { index: 'https://example.com/`calc`.json' }, /updates\.index may use only letters, digits/],
+    ['% 뒤가 16진이 아님', { index: 'https://example.com/%USERPROFILE%.json' }, /updates\.index may use only letters, digits/],
+  ];
+  for (const [what, updates, reason] of cases) assert.match(checkManifest({ ...base, updates }) ?? '받아들임', reason, what);
+  assert.equal(placeUrlProblem('https://example.com/a.json'), null);
+  assert.equal(placeUrlProblem('https://raw.githubusercontent.com/me/repo/main/aic/me.tool-1.0.0+build.json'), null);
+  assert.equal(placeUrlProblem('https://example.com/%EA%B0%80/~me/a_b=c@d.json'), null, '%XX 와 ~ _ = @ 는 받는다');
+  assert.match(placeUrlProblem('https://example.com/a.json?x=1') ?? '', /must not have \?/);
+  assert.equal(connectUrlProblem('https://example.com/a.json?x=1'), null, 'connect.url 은 물음표 뒤를 그대로 받는다');
+  // http 는 사설망의 IP 와 localhost 만 받는다(rawdev 2026-12-08). 범위의 처음과 끝, 바로 바깥을 본다
+  const privateHttp = [
+    'http://10.0.0.1/a.json',
+    'http://10.255.255.254:8089/a.json',
+    'http://172.16.0.1/a.json',
+    'http://172.31.255.1/a.json',
+    'http://192.168.0.1/a.json',
+    'http://192.168.11.10:8089',
+    'http://127.0.0.1:8080/a.json',
+    'http://127.8.9.10/a.json',
+    'http://localhost:8080/a.json',
+    'http://[::1]:8080/a.json',
+    'http://[fc00::1]/a.json',
+    'http://[fd12:3456::7]/a.json',
+  ];
+  for (const url of privateHttp) assert.equal(placeUrlProblem(url), null, url);
+  const publicHttp = [
+    'http://8.8.8.8/a.json',
+    'http://11.0.0.1/a.json',
+    'http://172.15.0.1/a.json',
+    'http://172.32.0.1/a.json',
+    'http://192.169.0.1/a.json',
+    'http://169.254.1.1/a.json',
+    'http://0.0.0.0/a.json',
+    'http://[fe80::1]/a.json',
+    'http://[2001:db8::1]/a.json',
+    'http://[::ffff:192.168.0.1]/a.json',
+    'http://build.corp/a.json',
+    'http://intranet/a.json',
+    'http://192.168.0.1.nip.io/a.json',
+  ];
+  for (const url of publicHttp) assert.match(placeUrlProblem(url) ?? '받아들임', /^must be https\. http is accepted only for a private network address .* A host name cannot be checked as private, so it needs https$/, url);
+  for (const url of ['https://8.8.8.8/a.json', 'https://build.corp/a.json', 'https://192.168.0.1/a.json', 'https://[2001:db8::1]/a.json']) assert.equal(placeUrlProblem(url), null, url);
+  assert.equal(checkManifest({ ...base, updates: { registry: 'http://192.168.11.10:8089' } }), null);
+  assert.equal(checkManifest({ ...base, updates: { index: 'http://10.0.0.5/aic/test.plugin.json' } }), null);
+  // connect.url 의 규칙은 바꾸지 않았다. 사설망의 http 도 받지 않는다
+  assert.match(connectUrlProblem('http://192.168.11.10:8089') ?? '', /must be https \(http is accepted only for 127\.0\.0\.1 and localhost/);
+
+  // 사이트에 올릴 수 있고(사이트에서 받은 것은 사이트에서 새 버전을 찾는다), 묶음과 pack 은 칸을 그대로 둔다. 알림이 한 줄 붙는다
+  const site = { ...base, ui: 'ui/index.html', protocol: '0.1', license: 'MIT', title: '시험', about: '시험 화면', manual: undefined, icon: undefined };
+  const f = goodFiles();
+  f.set('manifest.json', Buffer.from(JSON.stringify({ ...JSON.parse(f.get('manifest.json')!.toString('utf8')), updates: { index: 'https://example.com/test.plugin.json' } })));
+  const bundle = readBundle(packBundle(f));
+  assert.deepEqual(bundle.manifest.updates, { index: 'https://example.com/test.plugin.json' });
+  assert.equal(checkBundleForRegistry(bundle), null);
+  assert.equal(checkForRegistry({ ...site, updates: { registry: 'https://plugins.example.com' } }), null);
+  assert.ok(bundleNotices(bundle.manifest).includes('The manifest has updates. Copies installed from a registry site get updates from that site, so updates is used only when the package is installed from a file, an address or a folder'));
+  assert.equal(bundleNotices({ manual: 'docs/manual.md', icon: 'ui/icon.svg' }).length, 0);
+  const bad = goodFiles();
+  bad.set('manifest.json', Buffer.from(JSON.stringify({ ...JSON.parse(bad.get('manifest.json')!.toString('utf8')), updates: { index: 'http://example.com/x.json' } })));
+  assert.throws(() => readBundle(packBundle(bad)), (e: unknown) => e instanceof BundleError && e.code === 'bad_manifest' && /updates\.index must be https/.test(e.message));
 });

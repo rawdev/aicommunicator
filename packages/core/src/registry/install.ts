@@ -81,6 +81,11 @@ export interface PlanOptions {
   force?: boolean;
   /** 의존이 아니라 사람이 고른 것으로 적는다. 빼면 wanted 에 든 것이 그렇다. */
   direct?: Set<string>;
+  /**
+   * 곳을 이 사이트로 바꾸는 것(aic plugin update <id> --registry, plugin-source-updates). 같은 버전이어도 이 사이트의 묶음으로 다시 받아 설치 기록에
+   * 이 사이트를 적는다.
+   */
+  move?: Set<string>;
 }
 
 /** 지금 이 데이터 폴더에서 쓰이는 버전들. 설치된 것과 설치 패키지에 든 것 가운데 높은 쪽을 코어가 올린다(036 7절 1번). */
@@ -183,7 +188,8 @@ export async function planInstall(client: RegistryClient, env: PluginEnv, wanted
         );
         continue;
       }
-      if (now !== undefined && compareVersions(pickV.version, now) <= 0 && need.every((r) => satisfies(now, r))) {
+      const again = opts.move?.has(id) && now !== undefined && compareVersions(pickV.version, now) === 0;
+      if (now !== undefined && compareVersions(pickV.version, now) <= 0 && need.every((r) => satisfies(now, r)) && !again) {
         if (isWanted) plan.notes.push(`${id} ${now} is already the latest`);
         chosen.delete(id);
         continue;
@@ -385,7 +391,7 @@ function cleanup(staged: Staged[]): void {
  * 정한 것을 받아 설치한다. 모두 받고 풀어 확인한 뒤에 한꺼번에 넣는다. via 는 받는 까닭이다. 사용 통계를 켠 동안에만 env.stats 와 함께
  * X-AIC-Client 머리글로 보낸다(usage-stats.ts).
  */
-export async function applyPlan(client: RegistryClient, env: PluginEnv, plan: Plan, via?: DownloadVia): Promise<InstalledRecord[]> {
+export async function applyPlan(client: RegistryClient, env: PluginEnv, plan: Plan, via?: DownloadVia, o: { updateRegistry?: boolean } = {}): Promise<InstalledRecord[]> {
   if (plan.problems.length > 0) throw new Error(plan.problems.join('\n'));
   fs.mkdirSync(pluginsDir(env.data), { recursive: true });
   const header = downloadClientHeader(env.data, { ...env.stats, ...(via ? { via } : {}) });
@@ -393,7 +399,9 @@ export async function applyPlan(client: RegistryClient, env: PluginEnv, plan: Pl
   try {
     for (const item of plan.items) {
       const buffer = await client.download(item.to.file, header);
-      staged.push(stage(env, buffer, { source: `${client.url}${item.to.file}`, registry: client.url, direct: item.direct }, { id: item.id, sha256: item.to.sha256 }));
+      // manifest 의 updates.registry 로 찾은 사이트에서 받으면 updateRegistry 에 적는다(installed.ts). 사람이 고른 사이트처럼 믿지 않는다
+      const place = o.updateRegistry ? { updateRegistry: client.url } : { registry: client.url };
+      staged.push(stage(env, buffer, { source: `${client.url}${item.to.file}`, ...place, direct: item.direct }, { id: item.id, sha256: item.to.sha256 }));
     }
     for (const s of staged) {
       if (s.record.version !== plan.items.find((i) => i.id === s.record.id)!.to.version) throw new Error(`The version of the downloaded ${s.record.id} is ${s.record.version}`);
@@ -405,8 +413,12 @@ export async function applyPlan(client: RegistryClient, env: PluginEnv, plan: Pl
   return commit(env, staged);
 }
 
-/** 사이트 없이 묶음 파일 하나를 설치한다(036 6절). 의존은 받지 않고, 쓰이는 버전이 범위에 맞지 않으면 알리기만 한다. */
-export function installBundleFile(env: PluginEnv, buffer: Buffer, source: string, opts: { force?: boolean } = {}): { record: InstalledRecord; warnings: string[] } {
+/**
+ * 사이트 없이 묶음 파일 하나를 설치한다(036 6절). 의존은 받지 않고, 쓰이는 버전이 범위에 맞지 않으면 알리기만 한다. 새 버전을 찾는 곳은
+ * opts.index(목록 파일에서 받았으면 그 주소)이고, 없으면 묶음의 manifest 의 updates 다(plugin-source-updates 3절). 사람이 받은 목록 파일이
+ * manifest 에 적힌 것보다 앞선다. 실제로 받은 곳이기 때문이다.
+ */
+export function installBundleFile(env: PluginEnv, buffer: Buffer, source: string, opts: { force?: boolean; index?: string } = {}): { record: InstalledRecord; warnings: string[] } {
   const cur = currentVersions(env);
   const bundle = readBundle(buffer);
   const m = bundle.manifest;
@@ -423,7 +435,8 @@ export function installBundleFile(env: PluginEnv, buffer: Buffer, source: string
     if (!have || !satisfies(have, range)) warnings.push(`${m.id} needs ${dep} ${range}, but ${have ? `${have} is installed` : 'it is not installed'}. The core does not load this plugin`);
   }
   fs.mkdirSync(pluginsDir(env.data), { recursive: true });
-  const staged = stage(env, buffer, { source, direct: true });
+  const place = opts.index ? { index: opts.index } : m.updates?.index ? { index: m.updates.index } : m.updates?.registry ? { updateRegistry: m.updates.registry.replace(/\/+$/, '') } : {};
+  const staged = stage(env, buffer, { source, ...place, direct: true });
   return { record: commit(env, [staged])[0], warnings };
 }
 

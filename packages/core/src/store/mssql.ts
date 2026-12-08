@@ -756,7 +756,7 @@ class MssqlStorage implements Storage {
         return work({
           select: (table, cols, where) => selectRows(c, table, cols, where),
           put: (batch) => this.putRows(tx, columns, batch),
-          notePlugin: (plugin, version) => notePlugin(c, plugin, version, new Date().toISOString()),
+          notePlugin: (plugin, version, place) => notePlugin(c, plugin, version, new Date().toISOString(), place ?? null),
         });
       });
       this.cache?.clear();
