@@ -170,6 +170,7 @@ yourname-checklist/
 | `external[].note` | 글, 200자까지(선택) | 무엇에 쓰는지, 무엇을 준비해야 하는지입니다 |
 | `external[].connect` | `{ connection, url, title?, messages? }` (선택, `kind: "mcp"` 일 때만) | 사람이 내 화면에서 `connectExternal` 로 만들 수 있는 HTTP 연결입니다(4.4절). 아래를 봅니다 |
 | `external[].relay` | `{ connection, actions }` (`kind: "relay"` 이면 필수이고, 그때만 씁니다) | 내 화면이 `relayCall` 로 부르는 중개기입니다(4.4절과 4.9절). 아래를 봅니다 |
+| `external[].ai` | `{ server, command?, args?, url?, tools }` (선택, `kind: "mcp"` 일 때만) | AI 가 `aic` 와 함께 자기 AI 앱에서 부르는 MCP 서버입니다. AIC 는 AI 앱마다 그 서버를 등록하는 방법을 사람에게 보입니다. 아래를 봅니다 |
 
 `connect` 가 있으면 사람이 `connections.json` 을 고치지 않아도 내 화면에서 MCP 서버 연결을 시작할 수 있습니다. 코어는 여기 적힌 주소만 씁니다. 화면은 주소를 넘기지 않습니다.
 
@@ -199,6 +200,32 @@ yourname-checklist/
 - 중개기 항목 두 개가 같은 `name` 이나 같은 `connection` 을 가질 수 없습니다. 화면은 `relayCall` 에 `name` 을 주고, 코어가 그것으로 연결을 찾습니다. 화면은 연결 이름이나 실행 명령을 넘기지 않습니다.
 - 코어는 이 목록에 있고 중개기 자신의 목록에도 있는 action 만 부릅니다. 일반 MCP 서버면 이 목록에 있고 사람이 고른 도구만 부릅니다. 다른 플러그인이 같은 중개기를 부르려면 그 플러그인의 항목과 그 플러그인에 대한 사람의 허락이 따로 있어야 합니다.
 - 중개기를 모르는 오래된 AIC 는 `kind: "relay"` 를 거절하므로 그 플러그인을 불러오지 않습니다.
+
+`ai` 는 AI 가 `aic` 서버와 함께 자기 AI 앱에서 부르는 MCP 서버를 적습니다. AI 앱(Claude Code, Claude Desktop, Codex, Gemini CLI)은 저마다 MCP 서버 목록을 따로 가지므로, 한 AI 앱에 등록한 서버가 다른 AI 앱에는 없습니다. AIC 는 이 항목으로 AI 앱마다의 등록 명령을 만듭니다. AI 에게 그 도구가 없으면 AI 는 사람에게 명령을 알리고, 사람이 그 명령을 실행합니다. AI 도 AIC 도 스스로 서버를 등록하지 않습니다.
+
+```json
+{ "name": "Acme Tools", "kind": "mcp", "account": "none", "install": true, "note": "Gives the AI the Acme tools. Register it in the chat app you use.", "ai": { "server": "acme-tools", "command": "npx", "args": ["-y", "@acme/mcp@1.4.2"], "tools": ["acme_read", "acme_write"] } }
+```
+
+| 필드 | 모양 | 뜻 |
+| --- | --- | --- |
+| `server` | 영어 글자, 숫자, `_`, `-` 로 된 64자까지의 글이며 글자나 숫자로 시작합니다. Claude Code 가 서버 이름에 `.` 을 받지 않으므로 `.` 은 안 됩니다. `aic` 와 Windows 가 장치 이름으로 쓰는 이름은 안 됩니다 | 사람이 AI 앱에 등록하는 이름입니다 |
+| `command` | `npx`, `uvx`, `node`, `python`, `python3`, `docker` 가운데 하나입니다. 경로 없이 프로그램 이름만 씁니다 | 표준 입력과 출력으로 도는 서버에서 AI 앱이 실행하는 프로그램입니다. Windows 에서는 `npx` 가 배치 파일이므로 AIC 가 `npx` 를 `cmd /c npx` 로 적습니다 |
+| `args` | 글 30개까지의 목록이며 글마다 300자까지입니다(선택, `command` 와 함께일 때만). 제어 문자와 아래에 적은 셸 문자는 안 됩니다 | 프로그램의 인자입니다. 버전을 고정합니다(`@acme/mcp@1.4.2`). 그래야 실행되는 것이 내 플러그인의 새 버전으로만 바뀝니다 |
+| `url` | `connect.url` 과 같은 규칙이고, 아래에 적은 셸 문자는 안 됩니다 | `command` 대신 쓰는 HTTP 서버의 주소입니다 |
+| `tools` | 도구 이름 1개에서 50개의 목록이며 같은 이름을 두 번 쓰지 않습니다. 이름마다 중개기 `actions` 의 규칙을 따릅니다 | AI 가 이 서버에서 보는 도구 이름입니다. AI 는 서버가 있는지 확인하는 데에만 이것을 씁니다 |
+
+- `command`(와 `args`)나 `url` 가운데 하나만 씁니다. 둘 다 쓰지 않습니다. 쓰지 않는 쪽은 빼며, `null` 은 거절합니다.
+- `args` 와 `url` 에는 다음 문자를 쓸 수 없습니다: `"`, `` ` ``, `$`, `%`, `!`, `^`, `&`, `|`, `<`, `>`, `\`. 사람은 명령을 셸에 붙여 넣고, Windows 에서는 AI 앱이 `npx` 를 `cmd` 로 실행합니다. 둘 다 이 문자들을 해석하므로, 실행되는 것이 사람이 본 것과 달라질 수 있습니다.
+- **`args` 나 `url` 에 비밀 값을 넣지 않습니다.** manifest 는 공개됩니다. 서버에 키가 필요하면 사람이 그 키를 어떻게 주는지를 `note` 와 README 에 적습니다. 그 서버에 대한 AI 앱 자체의 설정이나, 사람이 정하는 환경 변수로 줍니다. manifest 에는 절대 넣지 않습니다.
+- 항목 두 개가 같은 `ai.server` 를 가질 수 없습니다. 대문자와 소문자는 같은 것으로 봅니다.
+- `connect` 와 `ai` 는 한 항목에 함께 둘 수도 있고(내 화면은 코어를 거쳐 쓰고 AI 는 자기 AI 앱에서 쓰는 그 회사의 서버 하나), 따로 둘 수도 있습니다.
+- `aic plugin mcp <plugin id>` 는 AI 앱마다의 명령을 보입니다. `aic plugin mcp <plugin id> --client <AI 앱>` 은 명령을 보이고, 묻고, `aic setup` 이 `aic` 를 등록하는 방법대로 그 AI 앱에 서버를 등록합니다. 같은 이름의 서버를 먼저 지우고 더합니다. `--print` 는 보이기만 합니다. 사람은 그 뒤에 AI 앱을 다시 켭니다.
+- `list_plugins`, `describe_document`, `start_work` 는 AI 에게 `ai_servers` 를 줍니다. 서버 이름, 도구, `note`, 그 AI 앱에 맞는 `aic plugin mcp` 명령입니다. AI 는 자기 도구를 확인합니다. 도구가 없으면 어느 서버가 없는지와 명령을 사람에게 한 번 알리고, 그때까지는 서버 없이 일합니다. 서버가 없어도 AI 가 쓸모 있는 일을 하거나, 할 수 없는 일을 말하도록 `aiGuide` 를 씁니다.
+- README 의 "Supported features" 에 서버를 시험한 AI 앱을 적습니다.
+- 오래된 AIC 는 `ai` 를 모릅니다. 모르는 필드를 거절하므로 그 플러그인을 불러오지 않습니다.
+
+**어느 것을 쓸지.** AI 자신이 대화 안에서 그 회사의 도구를 부를 때 `ai` 를 씁니다. 예를 들어 티켓을 읽거나 그 회사의 시스템에 쓸 때입니다. 내 화면이 결과물을 HTTP MCP 서버로 보내고 코어가 호출할 때는 `connect` 를 씁니다(4.4절). 내 화면이 사람의 컴퓨터나 회사 네트워크에 있는 프로그램을 거쳐 데이터를 읽거나 보내고, 그 프로그램을 코어가 부를 때는 `relay` 를 씁니다(4.9절). 플러그인은 이 가운데 하나를 가져도, 여럿을 가져도, 하나도 갖지 않아도 됩니다.
 
 - 글 길이는 글자(code point) 수로 잽니다. 값이 한도를 넘거나 모양이 틀리면 코어, `aic plugin pack`, 사이트가 모두 같은 이유로 거절합니다. 말없이 잘라 내지 않습니다.
 - `requires`, `examples`, `requires.external[]` 안의 모르는 필드는 거절합니다. 맨 위 단계의 모르는 필드는 거절하지 않습니다.
@@ -529,7 +556,7 @@ type ReadContentResult = { parts: Part[]; assets?: Array<{ key: string; file: st
 
 AI 는 플러그인의 코드를 볼 수 없습니다. AI 가 플러그인에 대해 아는 것은 아래에 적은 것뿐입니다. 설명은 두 단계로 옵니다. 1단계는 설치된 플러그인들의 요약이고, 2단계는 플러그인마다의 자세한 설명서와 샘플입니다. 어느 것도 MCP 안내에 늘 들어가지는 않습니다. 그래서 플러그인이 늘어도 안내의 길이는 그대로입니다.
 
-1. **`list_plugins`(1단계 요약).** 설치된 플러그인마다 `title`, `about`, `examples` 전체, `requires` 를 보이고, 설명서가 있으면 `manual: true`, 샘플이 있으면 `samples`(id 와 제목)를 함께 보입니다. AI 는 새 작업을 만들 때와, 작업 중에 다른 화면이 필요해 보일 때 이것을 읽고 알맞은 플러그인과 조합을 사람에게 제안합니다. 그러니 `about` 과 `examples` 는 사람이 쓸 말로 씁니다.
+1. **`list_plugins`(1단계 요약).** 설치된 플러그인마다 `title`, `about`, `examples` 전체, `requires` 를 보이고, 설명서가 있으면 `manual: true`, 샘플이 있으면 `samples`(id 와 제목), `requires.external` 에 `ai` 항목이 있으면 `ai_servers`(2.1절)를 함께 보입니다. AI 는 새 작업을 만들 때와, 작업 중에 다른 화면이 필요해 보일 때 이것을 읽고 알맞은 플러그인과 조합을 사람에게 제안합니다. 그러니 `about` 과 `examples` 는 사람이 쓸 말로 씁니다.
 2. **`describe_document`.** AI 가 작업을 처음 열 때 부릅니다. `guides` 는 작업에 인스턴스가 있는 플러그인마다 `aiGuide` 를 한 번씩 보이고, 고치는 인스턴스의 `operations` 와 `markGuide` 가 코어 operation(`core.memo.add`, `core.memo.update`, `core.memo.remove`, `core.intent.set`)의 설명과 함께 나옵니다. `add_instance` 로 플러그인을 더하면 AI 는 그 응답에서도 `aiGuide` 를 받습니다. `aiGuide` 에는 이 화면의 어디에 무엇을 쓰는지, 사람에게 먼저 무엇을 물을지를 짧고 분명하게 씁니다. AI 는 operation 이름, 입력 필드, 예를 읽고 `apply_operation` 의 `steps` 를 만듭니다. `input` 설명에는 필드마다의 모양(id 인지 글인지, 빼면 어떻게 되는지)을 쓰고, `example` 에는 그대로 보낼 수 있는 operation 목록을 넣습니다.
 3. **`read_plugin_manual`(2단계).** manifest 의 `manual` 이 가리키는 설명서 글과 `samples` 의 샘플입니다(7.8절). 사람이 "이 플러그인은 어떻게 써요?" 하고 물으면 AI 는 이것을 읽고 요약해 답합니다. 사람은 호스트 화면의 플러그인 창에서 [Manual] 로 같은 글을 봅니다.
 4. **`read_concept`.** `project` 의 `text` 입니다. AI 는 이 글에서 id 를 읽어 다음 operation 에 씁니다.
@@ -1558,6 +1585,7 @@ aic plugin publish yourname-checklist
 - [ ] `title`, `license`, `about` 이 있고, `examples` 는 사람이 실제로 할 말로 썼습니다. `title`, `about`, `examples` 는 영어입니다.
 - [ ] 설명서, 샘플의 이름과 설명, AI 안내 글, 화면 글이 영어입니다(3.7절, "안내 글은 모두 영어로 씁니다").
 - [ ] `requires` 가 실제 실행 환경과 맞습니다.
+- [ ] `requires.external[].ai` 마다 `args` 에 서버의 버전을 고정했고, 키나 다른 비밀 값이 없으며, AI 가 실제로 받는 도구를 적었습니다. 서버에 키가 필요하면 README 가 키를 주는 방법을 적고, "Supported features" 가 시험한 AI 앱을 적습니다.
 - [ ] `ui` 가 `"ui/index.html"` 입니다.
 - [ ] `icon` 이 `"ui/icon.svg"` 이고, 아이콘이 작게 보여도 이 화면이 무엇인지 보이며, 밝은 화면과 어두운 화면 모두에서 보입니다.
 - [ ] `LICENSE` 파일이 있습니다.
@@ -1683,6 +1711,7 @@ AI 에게 플러그인의 일 밖의 것을 시키려는 지시를 찾습니다.
 - `dependencies` 의 모든 플러그인은 이 플러그인과 함께 설치됩니다. 범위에 맞는 버전으로 그것들도 하나씩 검토합니다(`aic plugin inspect <id>@<version>`).
 - `requires.external` 은 바깥 도구를 적습니다. `note` 마다 그 일에 맞는지 확인합니다. 사람에게 프로그램을 설치하거나 서비스에 가입하라고 하는 플러그인은 조심합니다.
 - `requires.external[].connect.url` 은 사람이 연결하면 작업의 결과물이 가는 곳입니다. 그 회사의 진짜 주소인지, `title` 이 다른 서비스인 척하지 않는지 확인합니다.
+- `requires.external[].ai` 는 사람이 `aic plugin mcp` 로 등록하면 사람의 AI 앱이 사람의 권한으로 실행하는 프로그램이거나, AI 앱이 연결하는 HTTP 서버입니다. `aic plugin inspect` 가 무엇이 실행되는지 보입니다. `args` 의 패키지(또는 `url` 의 주소)가 버전을 고정한 그 회사의 진짜 것인지, `tools` 와 `note` 가 그 일에 맞는지 확인합니다.
 - `id` 나 `title` 이 다른 플러그인을 흉내 내는지 확인합니다. 예를 들어 공식 플러그인이나 잘 알려진 플러그인과 비슷한 이름입니다. `aic.` 는 공식 플러그인만 쓰고(8.2절), `id` 의 앞부분은 게시한 계정입니다.
 
 **7. 튼튼함.** 아주 큰 결과물, 아주 긴 `project` 글, 3.2절의 한도에 걸리는 반복을 찾습니다. 코어가 `RESOURCE_LIMIT` 으로 멈추게 합니다. 이것은 귀찮은 일이지 데이터에 대한 위험이 아니므로 가벼운 문제로 보고합니다.
