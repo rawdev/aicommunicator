@@ -3,6 +3,8 @@
 // aic start(소스)로 코어를 켜서 보낼 한 줄과 접힌 대화창 등록 명령이 있는 모양을 본다. Edge 나 Chrome 이 필요하다. 다른 곳에 있으면
 // AIC_BROWSER 에 경로를 적는다. 포트는 AIC_PORT(기본 4395)와 그다음 번호(브라우저 조종)를 쓴다. 화면 사진은 AIC_SHOTS 폴더에 남긴다.
 // 2026-11-25 에 대화창마다 다르던 긴 글이 한 줄(START)이 되어, 대화창마다 글을 견주던 것을 등록 명령만 견주는 것으로 바꿨다.
+// 2026-12-09 에 사람이 닫은 칸이 같은 대화의 상태가 바뀌어도 다시 열리지 않는 것, 문제로 연 칸이 문제가 풀리면 닫히는 것, 말풍선 버튼의 경고색 점을
+// 더했다(rawdev "닫기를 눌러도 수시로 나오네"). 진짜 watcher 로 만들기 어려운 상태(연결됨, 멈춤, 불명)는 브라우저 조종(Fetch)으로 코어의 응답을 바꿔 본다.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -56,6 +58,22 @@ function send(method, params = {}) {
     waiting.set(i, (m) => (m.error ? reject(new Error(`${method}: ${m.error.message}`)) : resolve(m.result)));
     ws.send(JSON.stringify({ id: i, method, params }));
   });
+}
+
+// 화면이 읽는 GET /api/start-guide 의 응답을 브라우저 조종(Fetch)으로 바꾼다. rewriteGuide 가 null 이면 그대로 넘긴다. 코어에는 시험만을 위한 길을 두지 않는다
+let rewriteGuide = null;
+async function onGuidePaused(p) {
+  let body = '';
+  try {
+    const r = await send('Fetch.getResponseBody', { requestId: p.requestId });
+    body = r.base64Encoded ? Buffer.from(r.body, 'base64').toString('utf8') : r.body;
+    if (rewriteGuide && p.responseStatusCode === 200) body = JSON.stringify(rewriteGuide(JSON.parse(body)));
+  } catch (e) {
+    problems.push(`응답 바꾸기: ${e.message}`);
+  }
+  const headers = (p.responseHeaders ?? []).filter((x) => !/^content-(length|encoding)$/i.test(x.name));
+  // 화면을 다시 여는 사이 끊긴 요청이면 넘기지 못해도 된다
+  await send('Fetch.fulfillRequest', { requestId: p.requestId, responseCode: p.responseStatusCode ?? 200, responseHeaders: headers, body: Buffer.from(body).toString('base64') }).catch(() => undefined);
 }
 
 async function finish() {
@@ -154,6 +172,7 @@ try {
       waiting.delete(m.id);
     }
     if (m.method === 'Runtime.exceptionThrown') problems.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
+    if (m.method === 'Fetch.requestPaused') onGuidePaused(m.params);
   };
   await send('Runtime.enable');
   await send('Page.enable');
@@ -169,6 +188,41 @@ try {
   // 접힌 details 안은 상자가 남아 있어 checkVisibility 로 본다
   const visible = (selector) => hostEval(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); return !!el && el.checkVisibility(); })()`);
   const setupOf = (client) => `setup ${client} --port ${PORT} --data ${dataArg.includes(' ') ? `"${dataArg}"` : dataArg}`;
+  const C1 = '00000000-0000-4000-8000-0000000000c1';
+  const C2 = '00000000-0000-4000-8000-0000000000c2';
+  const C3 = '00000000-0000-4000-8000-0000000000c3';
+  const PROBLEM_TITLE = 'Codex 알림 전달을 확인해 주세요';
+  // 밝은 화면의 --warn 과 --accent(index.html)
+  const WARN = 'rgb(164, 71, 31)';
+  const ACCENT = 'rgb(47, 111, 143)';
+  const title = () => hostEval(`document.getElementById('guideOpen').title`);
+  const dot = () => hostEval(`(() => { const d = document.getElementById('aiDot'); return { shown: !d.hidden, warn: d.classList.contains('warn'), color: getComputedStyle(d).backgroundColor }; })()`);
+  /** 코어가 지금 아는 Codex 대화의 상태(사람 키로 읽는다). */
+  const watchStatuses = async () => Object.fromEntries((await (await fetch(`${U}/api/start-guide`, { headers: { authorization: `Bearer ${keys.human}` } })).json()).codexWatches.map((w) => [w.thread, w.status]));
+  const allFailed = async (threads) => {
+    const s = await watchStatuses();
+    return threads.every((t) => s[t] === 'failed');
+  };
+  /**
+   * 그 Codex 대화들로 start_work 를 잇달아 부른다. 코어는 실패한 watcher 를 다시 켜고, 그 대화는 연결 확인 중(문제가 아님)이 되었다가 Codex 가
+   * 없어 다시 실패한다. rawdev 가 본 "멈춤, 연결 확인 중, 연결됨" 의 오감과 같은 모양이다.
+   */
+  const codexStart = async (name, threads) => {
+    const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+    const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
+    const ai = new Client({ name, version: '1' });
+    await ai.connect(new StreamableHTTPClientTransport(new URL(`${U}/mcp`), { requestInit: { headers: { authorization: `Bearer ${keys.ai}` } } }));
+    try {
+      for (const thread of threads) await ai.callTool({ name: 'start_work', arguments: { client: 'codex', codex_thread: thread } });
+    } finally { await ai.close(); }
+  };
+  /** 화면을 정말로 다시 읽고(같은 문서로 가는 이동이 아니게 Page.reload), 말풍선 버튼의 이름이 expected 가 될 때까지 기다린다. */
+  const reload = async (expected) => {
+    await hostEval(`(window.__guideCheck = true)`);
+    await send('Page.reload');
+    await waitFor(() => hostEval(`!window.__guideCheck && document.getElementById('status')?.textContent !== '연결하는 중'`), '다시 읽은 화면');
+    await waitFor(async () => (await title()) === expected, `다시 읽은 화면의 버튼 이름 ${expected}`);
+  };
 
   await step('AI 가 연결하기 전에는 "AI 연결" 칸이 저절로 열리고 보낼 한 줄이 있다. 대화창 등록은 접혀 있고 펼치면 aic setup 명령이 있다', async () => {
     await waitFor(panelOpen, 'AI 연결 칸', 15000);
@@ -263,7 +317,7 @@ try {
       assert.equal(await panelOpen(), true, 'MCP가 연결돼 있어도 전달 실패를 자동으로 알린다');
       assert.match(await body(), /대화창에서 AI 에게 화면의 선택을 읽어 달라고/);
       await hostEval(`document.querySelector('[data-codex-watch] details').open = true`);
-      assert.match(await body(), /no notification was sent/);
+      assert.match(await body(), /no notification was (?:sent|queued)/);
       await hostEval(`document.querySelector('[data-codex-watch] details').open = false`);
       assert.equal(await hostEval(`document.getElementById('aiDot').hidden`), false, 'MCP 연결 표시는 유지하고 Codex 전달 실패만 따로 보인다');
       await shot('04-Codex-알림-연결-실패');
@@ -287,6 +341,91 @@ try {
       await waitFor(panelOpen, '새 문제로 다시 열림', 15000);
       await waitFor(async () => (await hostEval(`document.querySelectorAll('[data-codex-watch="failed"]').length`)) === 2, '두 대화의 실패', 15000);
     } finally { await ai.close(); }
+  });
+
+  await step('Codex 전달 문제로 저절로 열린 칸은 문제가 모두 풀리면 저절로 닫히고, 사람이 닫지 않은 대화가 다시 실패하면 다시 연다', async () => {
+    await waitFor(() => allFailed([C1, C2]), '두 대화의 실패', 20000);
+    assert.equal(await panelOpen(), true, '앞 단계에서 c2 의 새 문제로 열린 채다');
+    // 두 대화의 watcher 를 다시 켠다. 둘 다 연결 확인 중인 동안에는 문제가 없다
+    await codexStart('codex-watch-screen-check-3', [C1, C2]);
+    await waitFor(async () => !(await panelOpen()), '문제가 모두 풀리면 닫힘', 15000);
+    await shot('05-문제가-풀려-닫힘');
+    // 다시 실패한다. c1 은 사람이 닫을 때 목록에 있었고, c2 는 사람이 닫지 않았으므로 칸이 한 번 열린다
+    await waitFor(() => allFailed([C1, C2]), '두 대화의 다시 실패', 20000);
+    await waitFor(panelOpen, '사람이 닫지 않은 c2 의 문제로 다시 열림', 15000);
+  });
+
+  await step('사람이 닫으면 그때 목록에 있던 대화는 문제가 풀렸다가 다시 실패해도 칸을 열지 않고, 말풍선 버튼의 점이 경고색으로 문제를 알린다(rawdev 2026-12-09)', async () => {
+    await hostClick('#guideClose');
+    await waitFor(async () => !(await panelOpen()), '닫기');
+    assert.equal(await title(), PROBLEM_TITLE);
+    assert.deepEqual(await dot(), { shown: true, warn: true, color: WARN }, '닫아도 점이 경고색으로 문제를 알린다');
+    await codexStart('codex-watch-screen-check-4', [C1, C2]);
+    // 화면이 문제가 풀린 상태를 읽었다(버튼 이름과 점이 돌아온다). 곧 다시 실패하므로 이름과 점을 한 번에 읽는다
+    const cleared = await waitFor(async () => {
+      const s = await hostEval(`(() => { const d = document.getElementById('aiDot'); return { title: document.getElementById('guideOpen').title, dot: { shown: !d.hidden, warn: d.classList.contains('warn'), color: getComputedStyle(d).backgroundColor } }; })()`);
+      return /^AI 연결됨: .+/.test(s.title) ? s : null;
+    }, '문제가 풀린 동안의 버튼 이름', 15000);
+    assert.deepEqual(cleared.dot, { shown: true, warn: false, color: ACCENT }, '문제가 없으면 강조색 점');
+    assert.equal(await panelOpen(), false);
+    await waitFor(() => allFailed([C1, C2]), '두 대화의 다시 실패', 20000);
+    await waitFor(async () => (await title()) === PROBLEM_TITLE, '다시 실패한 뒤의 버튼 이름', 15000);
+    await sleep(1000);
+    assert.equal(await panelOpen(), false, '사람이 닫은 대화가 풀렸다가 다시 실패해도 열지 않는다');
+    assert.deepEqual(await dot(), { shown: true, warn: true, color: WARN });
+    await reload(PROBLEM_TITLE);
+    await sleep(1000);
+    assert.equal(await panelOpen(), false, '화면을 다시 읽어도 열지 않는다');
+    assert.deepEqual(await dot(), { shown: true, warn: true, color: WARN });
+    await shot('06-닫은-뒤-경고색-점');
+  });
+
+  await step('코어의 응답을 바꿔 본다: 닫을 때 연결돼 있던 대화가 나중에 멈추거나 닫은 대화의 상태만 바뀌어도 열지 않는다. AI 가 연결하지 않았어도 문제가 있으면 점이 경고색이다. 사람이 버튼으로 연 칸은 문제가 풀려도 그대로다', async () => {
+    const w = (thread, status) => ({ thread, status, note: 'rewritten by start-guide.check' });
+    const refresh = () => hostEval(`refreshGuide().then(() => true)`); // ai 알림이 오면 화면이 하는 일
+    rewriteGuide = (v) => ({ ...v, codexWatches: [w(C1, 'failed'), w(C2, 'failed'), w(C3, 'ready')] });
+    await send('Fetch.enable', { patterns: [{ urlPattern: '*/api/start-guide*', requestStage: 'Response' }] });
+    try {
+      await reload(PROBLEM_TITLE);
+      // 사람이 버튼으로 열어 c3 가 연결된 것을 보고 닫는다. 닫을 때 목록에 있던 c1, c2, c3 가 모두 닫은 기록에 들어간다. 앞 단계가 실패해 칸이
+      // 열려 있어도 이 단계는 따로 본다
+      if (!(await panelOpen())) await hostClick('#guideOpen');
+      await waitFor(async () => (await hostEval(`document.querySelectorAll('[data-codex-watch]').length`)) === 3, '세 대화');
+      assert.equal(await hostEval(`document.querySelectorAll('[data-codex-watch="ready"]').length`), 1);
+      await hostClick('#guideClose');
+      await waitFor(async () => !(await panelOpen()), '닫기');
+      // 같은 대화의 상태만 바뀐다(c1 은 실패에서 멈춤, c2 는 실패에서 불명). 연결돼 있던 c3 는 멈춘다
+      rewriteGuide = (v) => ({ ...v, codexWatches: [w(C1, 'stopped'), w(C2, 'uncertain'), w(C3, 'stopped')] });
+      await refresh();
+      assert.equal(await panelOpen(), false, '상태만 바뀐 문제와 닫을 때 연결돼 있던 대화의 멈춤');
+      await reload(PROBLEM_TITLE);
+      await sleep(800);
+      assert.equal(await panelOpen(), false, '화면을 다시 읽어도 열지 않는다');
+      // AI 가 아직 연결하지 않았어도 문제가 있으면 점이 경고색으로 보이고, 문제가 없으면 점이 없다
+      rewriteGuide = (v) => ({ ...v, aiConnectedAt: null, codexWatches: [w(C1, 'failed')] });
+      await refresh();
+      assert.equal(await title(), PROBLEM_TITLE);
+      assert.deepEqual(await dot(), { shown: true, warn: true, color: WARN }, 'AI 가 연결하지 않았어도 문제를 알린다');
+      rewriteGuide = (v) => ({ ...v, aiConnectedAt: null, codexWatches: [w(C1, 'connecting')] });
+      await refresh();
+      assert.equal((await dot()).shown, false, 'AI 가 연결하지 않았고 문제도 없으면 점이 없다');
+      assert.equal(await panelOpen(), false, '사람이 닫았으므로 AI 연결 안내로도 열지 않는다');
+      // 사람이 버튼으로 연 칸은 문제가 모두 풀려도 닫지 않는다
+      rewriteGuide = (v) => ({ ...v, codexWatches: [w(C1, 'failed'), w(C2, 'failed'), w(C3, 'stopped')] });
+      await refresh();
+      await hostClick('#guideOpen');
+      await waitFor(panelOpen, '버튼으로 열기');
+      rewriteGuide = (v) => ({ ...v, codexWatches: [w(C1, 'ready'), w(C2, 'ready'), w(C3, 'ready')] });
+      await refresh();
+      await sleep(300);
+      assert.equal(await panelOpen(), true, '사람이 버튼으로 연 칸은 그대로다');
+      assert.deepEqual(await dot(), { shown: true, warn: false, color: ACCENT });
+      await shot('07-버튼으로-연-칸');
+      await hostClick('#guideClose');
+    } finally {
+      rewriteGuide = null;
+      await send('Fetch.disable');
+    }
   });
 
   await step('화면에 스크립트 오류가 없다', async () => {

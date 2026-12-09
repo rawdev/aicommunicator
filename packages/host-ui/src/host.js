@@ -7659,8 +7659,8 @@ async function listenGlobal() {
 
 // ---- AI 연결(032 25.1절, 35.2절 7번). AI 대화창에서 AIC 로 일하자고 하면 AI 가 start_work 를 부르고 시작한다. 이 코어가 켜진 뒤 AI 가
 // 아직 연결하지 않았으면 위쪽 줄 아래에 이 칸을 스스로 열어 AI 에게 보낼 한 줄을 보이고, AI 가 연결하면(ai 알림) 닫는다. 위쪽 줄의
-// 말풍선 버튼으로 언제든 다시 열고, 그 버튼에는 AI 가 연결했는지 점으로 보인다. 플러그인 화면을 가리지 않게 겹쳐 띄우지 않는다. 사람이
-// 닫으면 이 코어가 켜져 있는 동안 이 창에서는 스스로 열지 않는다.
+// 말풍선 버튼으로 언제든 다시 열고, 그 버튼에는 AI 가 연결했는지 점으로 보인다. Codex 알림 전달에 문제가 있으면 점이 경고색이다(rawdev
+// 2026-12-09). 플러그인 화면을 가리지 않게 겹쳐 띄우지 않는다. 사람이 닫으면 이 코어가 켜져 있는 동안 이 창에서는 스스로 열지 않는다.
 const guidePanel = document.getElementById('guidePanel');
 const guideBody = document.getElementById('guideBody');
 const guideOpenEl = document.getElementById('guideOpen');
@@ -7671,14 +7671,24 @@ let guideState = null; // GET /api/start-guide
 let guideSeq = 0;
 let guideRegisterOpen = false; // 접힌 "대화창 등록" 을 펼쳐 두었는가. 칸을 다시 그려도 그대로 둔다(renderGuide 가 그리기 직전에 읽는다)
 
-const GUIDE_WATCH_SEEN = 'aic-guide-watch-seen'; // 사람이 칸을 닫을 때 있던 Codex 전달 문제의 열쇠들(JSON 배열)
+const GUIDE_WATCH_SEEN = 'aic-guide-watch-seen'; // 사람이 칸을 닫을 때 목록에 있던 Codex 대화의 열쇠들(JSON 배열)
 const WATCH_PROBLEMS = ['failed', 'uncertain', 'stopped'];
+let guideByProblem = false; // 칸을 Codex 전달 문제로 스스로 열었는가. 사람이 버튼으로 열었거나 AI 가 아직 연결하지 않아 열었으면 false 다
 
-/** 지금의 Codex 전달 문제마다 하나의 열쇠. 코어가 다시 켜지면(since) 다른 열쇠가 된다. */
-function watchProblemKeys(g) {
-  return (g?.codexWatches ?? []).filter((w) => WATCH_PROBLEMS.includes(w.status)).map((w) => `${g.since}|${w.thread}|${w.status}`);
+/**
+ * Codex 대화마다 하나의 열쇠. 코어가 다시 켜지면(since) 다른 열쇠가 된다. 상태는 넣지 않는다(rawdev 2026-12-09 "닫기를 눌러도 수시로 나오네").
+ * watcher 는 자주 멈추고 start_work 로 다시 켜져 멈춤, 연결 확인 중, 연결됨을 오가는데, 상태가 바뀔 때마다 새 열쇠가 되어 닫은 칸이 다시 열렸다.
+ */
+function watchKey(since, thread) {
+  return `${since}|${thread}`;
 }
 
+/** 지금 문제(실패, 불명, 멈춤)가 있는 Codex 대화의 열쇠들. */
+function watchProblemKeys(g) {
+  return (g?.codexWatches ?? []).filter((w) => WATCH_PROBLEMS.includes(w.status)).map((w) => watchKey(g.since, w.thread));
+}
+
+/** 사람이 닫은 대화의 열쇠들. 읽지 못하거나 옛 모양(상태를 붙인 열쇠)이면 맞는 것이 없는 것으로 본다. */
 function seenWatchProblems() {
   try {
     const v = JSON.parse(storageGet(GUIDE_WATCH_SEEN) ?? '[]');
@@ -7688,14 +7698,18 @@ function seenWatchProblems() {
   }
 }
 
-/** 말풍선 버튼의 이름과 점. AI 가 연결했으면 연결한 때를 title 에 둔다. */
+/**
+ * 말풍선 버튼의 이름과 점. AI 가 연결했으면 연결한 때를 title 에 둔다. Codex 전달에 문제가 있으면 점을 경고색으로 보인다. 사람이 칸을 닫아
+ * 스스로 열지 않는 동안에도 문제를 알 수 있게 AI 가 연결하지 않았어도 보인다(rawdev 2026-12-09).
+ */
 function syncAiButton() {
   const at = guideState?.aiConnectedAt ?? null;
-  const failed = guideState?.codexWatches?.some((w) => WATCH_PROBLEMS.includes(w.status));
+  const failed = !!guideState?.codexWatches?.some((w) => WATCH_PROBLEMS.includes(w.status));
   const label = failed ? t('Codex 알림 전달을 확인해 주세요') : at ? t('AI 연결됨: {at}', { at: whenText(at) }) : t('AI 연결');
   guideOpenEl.title = label;
   guideOpenEl.setAttribute('aria-label', label);
-  aiDotEl.hidden = !at;
+  aiDotEl.hidden = !at && !failed;
+  aiDotEl.classList.toggle('warn', failed);
 }
 
 async function refreshGuide() {
@@ -7711,16 +7725,18 @@ async function refreshGuide() {
   const before = guideState;
   guideState = r;
   syncAiButton();
-  // Codex 전달 문제는 새로 생겼을 때 한 번만 연다(032 35.7절 3번). 이 창이 이미 보였거나 사람이 닫아 본 문제로는 다시 열지 않는다.
-  // 풀린 문제는 닫은 기록에서 지워, 같은 대화가 다시 실패하면 새 문제로 연다
+  // Codex 전달 문제는 새로 생겼을 때 한 번만 연다(032 35.7절 3번). 바로 앞에도 문제가 있던 대화나 사람이 칸을 닫을 때 목록에 있던 대화로는
+  // 다시 열지 않는다. 닫은 기록은 문제가 풀려도 지우지 않아, 상태가 바뀌거나 풀렸다가 다시 실패해도 이 코어가 켜져 있는 동안은 닫힌 채다.
+  // 닫을 때 목록에 없던 대화에 문제가 생기면 한 번 연다(rawdev 2026-12-09)
   const problems = watchProblemKeys(r);
-  const seen = seenWatchProblems().filter((k) => problems.includes(k));
-  storageSet(GUIDE_WATCH_SEEN, JSON.stringify(seen));
+  const seen = seenWatchProblems();
   const shown = watchProblemKeys(before);
   if (problems.some((k) => !shown.includes(k) && !seen.includes(k))) {
-    openGuide();
+    openGuide(true);
     return;
   }
+  // 문제로 스스로 연 칸은 문제가 모두 풀리면 닫는다. 사람이 버튼으로 연 칸은 그대로 둔다(rawdev 2026-12-09)
+  if (guideByProblem && !guidePanel.hidden && problems.length === 0) closeGuide(false);
   if (!r.aiConnectedAt) {
     if (guidePanel.hidden && storageGet(GUIDE_CLOSED) !== r.since) openGuide();
     else if (!guidePanel.hidden) renderGuide();
@@ -7731,19 +7747,27 @@ async function refreshGuide() {
   else if (!guidePanel.hidden) renderGuide();
 }
 
-function openGuide() {
+/** byProblem 이면 Codex 전달 문제로 스스로 연 것이다. 이미 열려 있던 칸은 연 까닭을 바꾸지 않는다. */
+function openGuide(byProblem = false) {
+  if (guidePanel.hidden) guideByProblem = byProblem;
   guidePanel.hidden = false;
   guideOpenEl.setAttribute('aria-expanded', 'true');
   renderGuide();
 }
 
-/** byPerson 이면 사람이 닫은 것이라 이 코어가 켜져 있는 동안 스스로 다시 열지 않는다. */
+/**
+ * byPerson 이면 사람이 닫은 것이라 이 코어가 켜져 있는 동안 스스로 다시 열지 않는다. 그때 목록에 있던 Codex 대화는 상태와 상관없이 모두
+ * 적어, 지금 연결된 대화가 나중에 멈춰도 다시 열지 않는다(rawdev 2026-12-09). 다른 코어(since)의 열쇠는 맞지 않으므로 버린다.
+ */
 function closeGuide(byPerson) {
   guidePanel.hidden = true;
   guideOpenEl.setAttribute('aria-expanded', 'false');
+  guideByProblem = false;
   if (byPerson && guideState) {
-    storageSet(GUIDE_CLOSED, guideState.since);
-    storageSet(GUIDE_WATCH_SEEN, JSON.stringify([...new Set([...seenWatchProblems(), ...watchProblemKeys(guideState)])]));
+    const g = guideState;
+    storageSet(GUIDE_CLOSED, g.since);
+    const kept = seenWatchProblems().filter((k) => typeof k === 'string' && k.startsWith(`${g.since}|`));
+    storageSet(GUIDE_WATCH_SEEN, JSON.stringify([...new Set([...kept, ...(g.codexWatches ?? []).map((w) => watchKey(g.since, w.thread))])]));
   }
 }
 

@@ -82,6 +82,8 @@
   .icon-btn[aria-expanded="true"], .icon-btn[aria-pressed="true"] { background: var(--bg); border-color: var(--line); color: var(--accent); }
   .icon-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
   .icon-btn .dot { position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+  /* 말풍선 버튼의 점은 Codex 알림 전달에 문제가 있으면 경고색이다(host-screen.md 7절 1번, rawdev 2026-12-09) */
+  .icon-btn .dot.warn { background: var(--warn); }
   .icon-btn:disabled { opacity: .45; cursor: default; }
   /* 위쪽 줄의 지금 작업 이름(032 35.2절 5번). 누르면 작업 열기 목록이 열린다. id 와 저장소는 title 에 둔다 */
   .work-btn { display: inline-flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 0; max-width: 320px; height: 28px; padding: 0 6px 0 8px; background: transparent; border: 1px solid var(--line); border-radius: 6px; color: var(--text); font-weight: 600; }
