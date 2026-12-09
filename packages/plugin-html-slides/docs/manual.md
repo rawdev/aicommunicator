@@ -37,6 +37,7 @@ Each page is fixed at 1920×1080 CSS px. On the screen it shrinks to fit the win
 | Write a deck | Ask the AI in words | Gives `deck.write` the `slides` (one HTML per page), `css`, `title` and `lang`. It can also give one document in `html`, where each outermost element of the body is one page |
 | Start from a sample | Look at a sample, optionally write why you like it, and press [Start a deck from this sample] | Gives `deck.write` the `sample` (light-lecture, dark-keynote) and `reason` |
 | Rewrite or add a page | Ask the AI | `slide.write` with `slide` rewrites that page. Without `slide` it adds a new page after `after` |
+| Change part of the CSS or a page | Ask the AI | `css.edit` (deck CSS) or `slide.edit` (one page) with `edits`, a list of `{ find, replace, all? }`. `find` is text copied exactly from what the AI read (the page HTML, not the page source). If a `find` is not there, or is in more than one place without `all: true`, nothing changes. Element numbers and style changes stay as with `slide.write` |
 | Add a sample layout | Pick a layout and press [Add a sample layout after this page] | `slide.add` with `layout` (cover, list, picture, closing) copies that layout of a sample as a new page |
 | Move a page | Press [Move earlier] or [Move later] | `slide.move` with `slide` and `after` (`null` for the front) |
 | Remove a page | Press [Remove this page], then [Remove] to confirm or [Cancel]. You cannot remove the last remaining page | Asks you first, then sends `slide.remove`. Links that pointed to that page are listed in the summary |
@@ -52,13 +53,15 @@ Each page is fixed at 1920×1080 CSS px. On the screen it shrinks to fit the win
 
 You can limit a style to a state: normal (`none`), hover (`hover`), keyboard focus (`focus`) and while pressed (`active`). When you change the normal state, the hover and other state styles in the deck CSS stay as they are. To change a state style too, change it in that state separately.
 
-The property list on the screen is a short list for quick changes. The AI can use any CSS property. A value cannot contain `;`, `{`, `}` or `<`, because those would leave the declaration. Longer CSS goes into the deck CSS with `deck.write`.
+The property list on the screen is a short list for quick changes. The AI can use any CSS property. A value cannot contain `;`, `{`, `}` or `<`, because those would leave the declaration. Longer CSS goes into the deck CSS with `css.edit`.
 
 ## Element numbers
 
 The screen gives every element a number in the `data-aic-key` attribute, such as `e12`. The numbers are unique in the whole deck, so the same title on two pages has two numbers. Elements copied from a sample keep the sample's names, such as `title` and `start`, on the first page where they appear. Scripts, styles, line breaks and the parts inside an SVG picture get no number. You see the numbers in the element list, and the AI sees them in the outline of the concept text. When the AI rewrites HTML and keeps the numbers, you and the AI keep pointing at the same elements. New elements get new numbers.
 
 The AI reads an outline: pages with their ids, and the elements in each page with their tag, number, short text and link. To read the full HTML and source of a page, the AI gives the page id in `scope`. To read the deck CSS, it gives the deck id.
+
+To change a word or one rule, the AI does not send the whole page or the whole CSS again. It uses `slide.edit` or `css.edit` with the exact text it read and the new text. The edits apply in order, and if one of them does not match, nothing changes, so a place you changed on the screen in the meantime is not overwritten. The response shows only the changed places and the numbers of any new elements.
 
 ## Pages and navigation
 
@@ -146,6 +149,7 @@ The selection is described in the same state as your screen. Even when changes y
 
 - The AI writes the deck it thinks fits your request. Nothing on this screen limits which tags, styles or scripts it uses.
 - The AI keeps the `data-aic-key` numbers when it rewrites HTML.
+- To change part of the CSS or a page, the AI uses `css.edit` or `slide.edit` with text copied exactly from a read, and uses `deck.write` with `css`, or `slide.write`, only to rewrite the whole thing. It does not need to read again after an edit.
 - When the AI changes something you asked for, it copies your words into `human_words`. When a selection you sent is the cause, it adds the selection id to `selection` and does not copy your words again.
 - If there are no redrawn values, the AI does not guess and says it is waiting for measurement. New measurements do not come when the screen is closed, when it has not drawn the new revision yet, or when you are looking at another page.
 - After a change, the AI tells you about the intended change and also about side effects, such as other elements being pushed or the line count changing. You judge the overall look on the screen.

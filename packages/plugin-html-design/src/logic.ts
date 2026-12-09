@@ -8,7 +8,26 @@
 // 코어 계약(SDK 의 PluginLogic) 밖에 두 함수를 더 둔다(html-design.md 8절).
 // - describeSelection(state, { selection, redrawn, current }): 화면이 만든 선택 내용을 AI 가 읽을 글로 옮긴다.
 // - renderOutput(state, { format, revision }): 지금 작업본을 단일 HTML 파일로 직렬화한다. AI 를 거치지 않는다.
-import type { CallContext, Description, ExchangeData, ImportContext, ImportDeclaration, ImportInstructions, ImportOk, PlanResult, PluginLogic, ProjectResult, StateSnapshot, Violation } from '@aic/plugin-sdk';
+import {
+  applyTextEdits,
+  readTextEdits,
+  textEditFailText,
+  TEXT_EDITS_MAX,
+  type CallContext,
+  type Description,
+  type ExchangeData,
+  type ImportContext,
+  type ImportDeclaration,
+  type ImportInstructions,
+  type ImportOk,
+  type PlanResult,
+  type PluginLogic,
+  type ProjectResult,
+  type StateSnapshot,
+  type TextEdit,
+  type TextEditChange,
+  type Violation,
+} from '@aic/plugin-sdk';
 import type { Change, ContentRef, PendingChange, RecordValue, Scope } from '@aic/protocol';
 import {
   composePage,
@@ -290,6 +309,42 @@ function htmlInput(v: unknown, what: string, ctx: CallContext, allowEmpty = fals
   return h;
 }
 
+// --- 찾아 바꾸기(css.edit, block.edit, rawdev 2026-12-09) ---
+// 코어의 core.memo.edit 와 같은 SDK 함수를 쓴다. 고칠 곳은 차례대로 적용하고, all 이 없으면 find 는 한 곳에만 맞아야 한다.
+// 하나라도 실패하면 아무것도 바꾸지 않는다. 요약에는 바뀐 곳과 그 둘레만 적고 글 전체는 넣지 않는다.
+
+/** 요약에 적는 바뀐 곳의 수. 나머지는 수만 적는다(core.memo.edit 와 같다). */
+const EDIT_SNIPPETS_SHOWN = 10;
+
+function editsInput(v: unknown): TextEdit[] {
+  const read = readTextEdits(v);
+  if (!read.ok) throw new Reject('INVALID_INPUT', read.message);
+  return read.edits;
+}
+
+/** 찾아 바꾼 글과 바뀐 곳. 실패하면 몇 번째가 왜 실패했고 몇 곳에 맞았는지 알리고 거절한다. reread 는 그 글을 다시 읽는 방법이다. */
+function editsApplied(text: string, edits: TextEdit[], reread: string): { text: string; changes: TextEditChange[] } {
+  const res = applyTextEdits(text, edits);
+  if (!res.ok) throw new Reject('INVALID_INPUT', textEditFailText(res, reread));
+  return res;
+}
+
+/** "Block pb2: 2 edits: "...바뀐 곳..."; "...바뀐 곳..." (3 places)". */
+function editSummary(what: string, changes: TextEditChange[]): string {
+  const shown = changes.slice(0, EDIT_SNIPPETS_SHOWN).map((c) => `"${c.snippet}"${c.count > 1 ? ` (${c.count} places)` : ''}`);
+  const more = changes.length > shown.length ? `; ${changes.length - shown.length} more not shown` : '';
+  return `${what}: ${changes.length} ${changes.length === 1 ? 'edit' : 'edits'}: ${shown.join('; ')}${more}`;
+}
+
+/** 고친 뒤 새로 붙은 요소 번호. AI 가 쓴 글에는 없던 번호라 요약에 적어, 다시 읽지 않고도 그 요소를 가리키게 한다. */
+function newKeysNote(before: string, after: string): string {
+  const had = new Set(nodes(before).map((n) => n.key));
+  const fresh = nodes(after).filter((n) => !had.has(n.key)).map((n) => `${n.key} ${n.tag}`);
+  if (!fresh.length) return '';
+  const shown = fresh.slice(0, EDIT_SNIPPETS_SHOWN);
+  return `. New elements got numbers (data-aic-key): ${shown.join(', ')}${fresh.length > shown.length ? ` and ${fresh.length - shown.length} more` : ''}`;
+}
+
 // --- 조작 ---
 
 type Out = { changes: Change[]; summary: string };
@@ -310,6 +365,16 @@ const blockLabel = (b: Block) => {
   const words = textOf(b.html);
   return `${first ? `${first.tag} [${first.key}]` : 'text'}${words ? ` "${short(words, 30)}"` : ''}`;
 };
+
+/**
+ * 덩어리 하나를 새 HTML 로 바꾼다. block.write 와 block.edit 가 같이 쓴다. 있던 번호는 지키고, 번호가 없거나 다른 덩어리의 번호와 겹치는
+ * 요소에는 새 번호를 붙인다.
+ */
+function rewriteBlock(w: Working, b: Block, html: string, files: Record<string, string>): { change: Change; html: string; keys: string[] } {
+  const taken = allKeys(w.v.blocks.filter((x) => x.id !== b.id));
+  const keyed = assignKeys(html, taken, nextNumber(allKeys(w.v.blocks), html));
+  return { change: { id: b.id, type: 'block', after: { page: w.v.page.id, html: keyed.html, files } satisfies BlockContent }, html: keyed.html, keys: keyed.keys };
+}
 
 const OPERATIONS: Record<string, Handler> = {
   'page.write': (s, input, id, ctx) => {
@@ -381,6 +446,20 @@ const OPERATIONS: Record<string, Handler> = {
     if (typeof input.sample !== 'string') throw new Reject('INVALID_INPUT', `Give a built-in sample id in sample: ${SAMPLES.map((x) => x.id).join(', ')}`);
     return OPERATIONS['page.write'](s, { sample: input.sample, ...(input.reason !== undefined ? { reason: input.reason } : {}) }, id, ctx);
   },
+  // 작업본 CSS 의 일부를 찾아 바꾼다. 찾기는 read_concept 에 작업본 id 를 주어 읽은 CSS 그대로에서 하고, 결과는 page.write css 와 같은
+  // 길(textInput, MAX_CSS)로 다시 읽는다. style.set 의 덧칠은 그대로 둔다
+  'css.edit': (s, input, id, ctx) => {
+    const w = working(s, id);
+    if (!w) throw new Reject('INVALID_STATE', 'There is no working copy. Start one with page.write first');
+    const pageId = w.v.page.id;
+    if (input.page !== undefined && input.page !== null && input.page !== pageId) throw new Reject('TARGET_NOT_FOUND', `${String(input.page)} is not the working copy. The working copy is ${pageId}`);
+    const res = editsApplied(w.v.p.css, editsInput(input.edits), `Read the CSS again with read_concept (scope: "${pageId}")`);
+    const css = textInput(res.text, 'The CSS after the edits', ctx, MAX_CSS);
+    return {
+      changes: merge(w.changes, [{ id: pageId, type: 'page', after: { ...w.v.p, css } satisfies PageV3 }]),
+      summary: `${editSummary(`CSS of ${pageId}`, res.changes)}. CSS ${css.length} characters`,
+    };
+  },
   'block.write': (s, input, id, ctx) => {
     const w = working(s, id);
     if (!w) throw new Reject('INVALID_STATE', 'There is no working copy. Start one with page.write first');
@@ -389,10 +468,8 @@ const OPERATIONS: Record<string, Handler> = {
     const changes: Change[] = [];
     if (input.block !== undefined && input.block !== null) {
       const b = findBlock(w.v, input.block, 'block');
-      const taken = allKeys(w.v.blocks.filter((x) => x.id !== b.id));
-      const keyed = assignKeys(html, taken, nextNumber(allKeys(w.v.blocks), html));
-      changes.push({ id: b.id, type: 'block', after: { page: w.v.page.id, html: keyed.html, files: files ?? b.files } satisfies BlockContent });
-      return { changes: merge(w.changes, changes), summary: `Block ${b.id} rewritten: ${keyed.keys.length} elements` };
+      const out = rewriteBlock(w, b, html, files ?? b.files);
+      return { changes: merge(w.changes, [out.change]), summary: `Block ${b.id} rewritten: ${out.keys.length} elements` };
     }
     const keyed = assignKeys(html, allKeys(w.v.blocks), nextNumber(allKeys(w.v.blocks), html));
     const bid = id(0);
@@ -400,6 +477,17 @@ const OPERATIONS: Record<string, Handler> = {
     changes.push({ id: bid, type: 'block', prefix: 'pb', after: { page: w.v.page.id, html: keyed.html, files: files ?? {} } satisfies BlockContent });
     changes.push({ id: w.v.page.id, type: 'page', after: { ...w.v.p, order } satisfies PageV3 });
     return { changes: merge(w.changes, changes), summary: `Block added (${bid}): block ${order.indexOf(bid) + 1} of ${order.length}, ${keyed.keys.length} elements` };
+  },
+  // 덩어리 하나의 일부를 찾아 바꾼다. 찾기는 read_concept 에 덩어리 id 를 주어 읽은 HTML 그대로(data-aic-key 포함)에서 하고, 결과는
+  // block.write 와 같은 길(htmlInput, rewriteBlock)로 다시 읽는다. 그래서 번호를 지키는 것도 block.write 와 같고, 파일 표는 그대로 둔다
+  'block.edit': (s, input, id, ctx) => {
+    const w = working(s, id);
+    if (!w) throw new Reject('INVALID_STATE', 'There is no working copy. Start one with page.write first');
+    const b = findBlock(w.v, input.block, 'block');
+    const res = editsApplied(b.html, editsInput(input.edits), `Read the block again with read_concept (scope: "${b.id}")`);
+    if (res.text.trim() === '') throw new Reject('INVALID_INPUT', `The edits leave block ${b.id} empty. To remove the block, use block.remove. Nothing was changed`);
+    const out = rewriteBlock(w, b, htmlInput(res.text, 'The block HTML after the edits', ctx), b.files);
+    return { changes: merge(w.changes, [out.change]), summary: `${editSummary(`Block ${b.id}`, res.changes)}${newKeysNote(b.html, out.html)}` };
   },
   'block.remove': (s, input, id) => {
     const w = working(s, id);
@@ -536,7 +624,7 @@ const OPERATIONS: Record<string, Handler> = {
     if (typeof input.value !== 'string') throw new Reject('INVALID_INPUT', 'value is text. To remove this change, give empty text');
     const value = input.value.trim();
     // 선언 하나 밖으로 나가는 글자만 막는다. 무슨 값을 쓰는지는 막지 않는다
-    if (value.length > 2000 || /[;{}<]/.test(value)) throw new Reject('INVALID_INPUT', `The value "${short(value, 60)}" leaves the declaration (it has ; { } or <). Put longer CSS in page.write css`);
+    if (value.length > 2000 || /[;{}<]/.test(value)) throw new Reject('INVALID_INPUT', `The value "${short(value, 60)}" leaves the declaration (it has ; { } or <). Put longer CSS in the page CSS with css.edit`);
     const media = oneOf(input.media, MEDIA, 'media', 'all');
     const state = oneOf(input.state, STATES, 'state', 'none');
     const cond = condKey(media, state);
@@ -1106,6 +1194,7 @@ const AI_GUIDE = [
   'This screen shows a web page that you write, and shares with you what the person points to on it. You write the HTML, CSS and scripts yourself. The screen does not limit what you write.',
   'Start with page.write: give html (the body, or a whole document), css, title and lang. If the person picks one of the built-in samples, copy it with page.write sample and change it from there. The samples are only references.',
   'The body is split into blocks from top to bottom. Change one block with block.write, add one with block.write without block, and remove or move one with block.remove and block.move. Change one element with element.write, the text of an element that has no elements inside with text.set, and one style under a width or state condition with style.set.',
+  'To change part of the CSS or of a block, use css.edit or block.edit with find text copied exactly from a read; use page.write css or block.write only to rewrite the whole thing. You do not need to read again after an edit.',
   'The screen gives every element a number in data-aic-key. Keep the numbers when you rewrite HTML, so the person and you keep pointing at the same elements. New elements get new numbers. Point to elements and blocks by these numbers.',
   'The editing screen does not load anything from outside addresses (web fonts, outside pictures, videos, requests). They work in the saved file. Fonts and pictures that the person adds as files show on the editing screen too.',
   'If the person says "only this button", send the operation to that element only. For "only on mobile", give mobile in the media of style.set.',
@@ -1124,7 +1213,7 @@ const DESCRIPTION: Description = {
   version: VERSION,
   title: 'HTML Design',
   aiGuide: AI_GUIDE,
-  markGuide: 'html and css are written as they are. text in text.set is plain text.',
+  markGuide: 'html and css are written as they are, and so are find and replace in css.edit and block.edit. text in text.set is plain text.',
   views: [{ summary: 'Read one block of the working copy in read_content', input: { block: 'Block id (pb number) or an element number in it' }, example: { block: 'pb2' } }],
   data: { imports: [FILE_IMPORT] },
   operations: [
@@ -1133,7 +1222,7 @@ const DESCRIPTION: Description = {
       input: {
         sample: `Built-in sample id to copy (${SAMPLES.map((x) => x.id).join(', ')}). Leave it out to write your own`,
         html: 'The body HTML, or a whole document (its style and title are used too). Replaces all blocks',
-        css: 'The page CSS. Replaces the CSS',
+        css: 'The page CSS. Replaces the whole CSS. To change part of it, use css.edit',
         title: 'The page title',
         lang: 'Language tag such as ko or en',
         reason: 'Why the person picked this start, if they said',
@@ -1142,10 +1231,28 @@ const DESCRIPTION: Description = {
       example: [{ op: 'page.write', input: { html: '<header><h1>Studio Noon</h1></header>\n<section><p>Hello</p></section>', css: 'body{margin:0;font-family:system-ui}', title: 'Studio Noon', lang: 'en' } }],
     },
     {
+      op: 'css.edit',
+      input: {
+        edits: `List of { find, replace, all? }, up to ${TEXT_EDITS_MAX}. find is exact text of the page CSS as read_concept shows it with the working copy id in scope. Without all, find must match one place; all: true changes every place. Edits apply in order`,
+        page: 'The working copy id. It can be left out, as there is only one',
+      },
+      summary: 'Changes part of the page CSS without sending the whole CSS. If a find does not match, nothing changes. The response shows only the changed places, so you do not need to read the CSS again. Style changes from style.set stay as they are',
+      example: [{ op: 'css.edit', input: { edits: [{ find: '.hero h1{font-size:40px}', replace: '.hero h1{font-size:48px}' }] } }],
+    },
+    {
       op: 'block.write',
       input: { block: 'Block id or an element number in it. Leave it out to add a new block', html: 'The HTML of the block', after: 'For a new block: the block before it (id or element number). Leave it out for the end, null for the top', files: '{ name: file id } for asset:name in the HTML' },
-      summary: 'Rewrites one block or adds a block',
+      summary: 'Rewrites one block or adds a block. To change part of a block, use block.edit',
       example: [{ op: 'block.write', input: { html: '<section class="news"><h2>News</h2><p>Open on Sunday</p></section>', after: 'e12' } }],
+    },
+    {
+      op: 'block.edit',
+      input: {
+        block: 'Block id or an element number in it',
+        edits: `List of { find, replace, all? }, up to ${TEXT_EDITS_MAX}. find is exact text of the block HTML as read_concept shows it with the block id in scope, data-aic-key included. Without all, find must match one place; all: true changes every place. Edits apply in order`,
+      },
+      summary: 'Changes part of one block without sending its whole HTML. Element numbers stay as in block.write, and new elements get new numbers, which the response lists. If a find does not match, nothing changes. You do not need to read the block again',
+      example: [{ op: 'block.edit', input: { block: 'pb2', edits: [{ find: '>Open on Sunday<', replace: '>Open every day<' }] } }],
     },
     {
       op: 'block.remove',

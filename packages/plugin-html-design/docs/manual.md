@@ -23,6 +23,7 @@ HTML Design (`aic.html-design`) is a screen where the AI writes a web page and t
 | Write a page | Ask the AI in words | Gives `html` (the body, or a whole document), `css`, `title` and `lang` to `page.write` |
 | Start from a sample | Look at a sample, optionally write why you like it, and click [Start a working copy from this sample] | Gives `sample` (photo-first, title-first) and `reason` to `page.write` |
 | Rewrite or add a block | Ask the AI | `block.write` with `block` rewrites that block. Without `block` it adds a new one after `after` |
+| Change part of the CSS or a block | Ask the AI | `css.edit` (page CSS) or `block.edit` (one block) with `edits`, a list of `{ find, replace, all? }`. `find` is text copied exactly from what the AI read. If a `find` is not there, or is in more than one place without `all: true`, nothing changes. Element numbers stay as with `block.write` |
 | Move a block | Click the up or down arrow of a row in [Blocks] | `block.move` with `block` and `after` (`null` for the top) |
 | Remove a block | Click the bin icon of a row in [Blocks], then [Remove] to confirm or [Cancel] | `block.remove` |
 | Rewrite one element | Ask the AI | `element.write` with the element number and new HTML. Empty HTML removes the element |
@@ -40,6 +41,8 @@ The body of the page is split into blocks from top to bottom. Each outermost ele
 The screen gives every element a number in the `data-aic-key` attribute, such as `e12`. Elements that came from a sample keep the sample's names, such as `title` and `cta`. Scripts, styles, line breaks and the parts inside an SVG picture get no number. You see the numbers in the elements list, and the AI sees them in the outline of the concept text. When the AI rewrites HTML and keeps the numbers, you and the AI keep pointing at the same elements. New elements get new numbers.
 
 The AI reads an outline: blocks with their ids, and the elements in each block with their tag, number and short text. To read the full HTML of a block, the AI gives the block id in `scope`. To read the CSS, it gives the working copy id.
+
+To change a word or one rule, the AI does not send the whole block or the whole CSS again. It uses `block.edit` or `css.edit` with the exact text it read and the new text. The edits apply in order, and if one of them does not match, nothing changes, so a place you changed on the screen in the meantime is not overwritten. The response shows only the changed places and the numbers of any new elements.
 
 Removing a block cannot be undone in this version, so the screen asks once more.
 
@@ -113,6 +116,7 @@ When you read the new measurements:
 
 - Write the page you think fits the person's request. Nothing on this screen limits which tags, styles or scripts you use.
 - Keep the `data-aic-key` numbers when you rewrite HTML.
+- To change part of the CSS or a block, use `css.edit` or `block.edit` with text copied exactly from a read. Use `page.write` with `css`, or `block.write`, only to rewrite the whole thing. You do not need to read again after an edit.
 - When you change something the person asked for, copy their words into `human_words`. If a selection the person sent is the cause, put the selection id in `selection` and do not copy the person's words again.
 - If there are no new measurements, do not guess. Say you are waiting for measurement.
 - After a change, tell the person what you changed and also the side effects you see in the new measurements. The person judges the overall look on the screen.

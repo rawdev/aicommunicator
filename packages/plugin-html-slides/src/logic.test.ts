@@ -6,6 +6,7 @@ import { checkDeterministic, type StateSnapshot } from '@aic/plugin-sdk';
 import { pluginSnapshot } from '../../core/src/index.ts';
 import { fail, ok, runner, world, type World } from '../../../tests/conformance/helpers.ts';
 import { keysIn, leafText, parentsIn } from '../../plugin-html-design/src/compose.ts';
+import { nodes } from '../../plugin-html-design/src/keys.ts';
 import { canonicalSample, LINK_WORDS, SAMPLES } from './samples.ts';
 import { AIAKIV_MAX, DECK_RUNTIME, pageSource, resolveLinks, resolveTarget, slideTitle, type DeckV3 } from './deck.ts';
 import { htmlSlides } from './load.ts';
@@ -549,4 +550,160 @@ test('readContent: 페이지마다 보이는 글과 그 페이지가 쓰는 파�
   assert.equal((runner.call(htmlSlides, 'readContent', [s, { revision: 'r2', view: { slide: 'sl999' } }]) as any).error, 'TARGET_NOT_FOUND');
   const empty = await world('sqlite::memory:', [htmlSlides]);
   assert.match((runner.call(htmlSlides, 'readContent', [await snap(empty), { revision: 'r1' }]) as any).parts[0].text, /no deck yet/);
+});
+
+// ---- 찾아 바꾸기(css.edit, slide.edit, rawdev 2026-12-09) ----
+// 읽은 글 그대로를 찾아 바꾸고, 결과는 deck.write css, slide.write 와 같은 길을 지난다. 실패하면 아무것도 바꾸지 않는다
+
+/** 범위를 좁혀 읽은 글에서 페이지의 HTML(한 줄). */
+const pageHtmlRead = (text: string) => text.split(' HTML:\n')[1].split('\n')[0];
+
+test('css.edit: 읽은 CSS 그대로를 찾아 차례대로 바꾼다. 못 찾거나 여러 곳에 맞으면 아무것도 바꾸지 않고, all 은 모두 바꾼다', async () => {
+  const { w, deck, slide, json } = await written();
+  const css = async () => (await content(w, deck))!.css as string;
+  const was = await css();
+  const today = keyByText(json, 2, 'Today');
+  ok(await w.apply(w.ai, await w.latest(), [{ op: 'style.set', input: { element: today, property: 'color', value: 'navy' } }]));
+  // 발표 자료 id 로 읽은 CSS 에서 찾는다. 두 번째 고칠 곳은 첫 번째를 적용한 글에서 찾는다
+  assert.ok((await aiText(w, deck)).includes(`CSS of the deck (${was.length} characters):\n${was}\n`));
+  const r1 = ok(await w.apply(w.ai, await w.latest(), [{
+    op: 'css.edit',
+    input: { deck, edits: [{ find: '.cover{padding:160px}', replace: '.cover{padding:120px}' }, { find: 'padding:120px}', replace: 'padding:120px;color:#222}' }] },
+  }]));
+  const now = was.replace('.cover{padding:160px}', '.cover{padding:120px;color:#222}');
+  assert.equal(await css(), now);
+  assert.match(r1.summary, new RegExp(`^CSS of ${deck}: 2 edits: "[^"]*padding:120px[^"]*"; "[^"]*padding:120px;color:#222[^"]*"\\. CSS ${now.length} characters\\.$`));
+  assert.deepEqual((await content(w, slide(2)))!.styles, { [today]: { none: { color: 'navy' } } }, 'style.set 의 덧칠은 그대로다');
+  // 여러 곳에 맞으면 거절하고, all 이면 모두 바꾼다
+  let f = fail(await w.apply(w.ai, await w.latest(), [{ op: 'css.edit', input: { edits: [{ find: '.go', replace: '.go-link' }] } }]), 'INVALID_INPUT');
+  assert.match(f.summary, /^edits\[0\]: find matches 2 places\. .*all: true.*Nothing was changed/);
+  const r2 = ok(await w.apply(w.ai, await w.latest(), [{ op: 'css.edit', input: { edits: [{ find: '.go', replace: '.go-link', all: true }] } }]));
+  assert.match(r2.summary, /" \(2 places\)\. CSS \d+ characters\.$/);
+  assert.equal(await css(), now.replaceAll('.go', '.go-link'));
+  // 두 번째가 실패하면 첫 번째도 적용하지 않는다
+  f = fail(await w.apply(w.ai, await w.latest(), [{ op: 'css.edit', input: { edits: [{ find: 'system-ui', replace: 'serif' }, { find: 'padding:160px', replace: 'x' }] } }]), 'INVALID_INPUT');
+  assert.match(f.summary, new RegExp(`^edits\\[1\\]: find matches no place \\(0 matches\\)\\. Edits apply in order, so it was searched in the text after edits\\[0\\]\\..* Read the CSS again with read_concept \\(scope: "${deck}"\\), then copy .*Nothing was changed`));
+  assert.match(await css(), /system-ui/);
+  // 입력의 모양
+  fail(await w.apply(w.ai, await w.latest(), [{ op: 'css.edit', input: {} }]), 'INVALID_INPUT');
+  assert.match(fail(await w.apply(w.ai, await w.latest(), [{ op: 'css.edit', input: { edits: [{ old_string: 'a', new_string: 'b' }] } }]), 'INVALID_INPUT').summary, /edits\[0\] has unknown fields: old_string, new_string/);
+  fail(await w.apply(w.ai, await w.latest(), [{ op: 'css.edit', input: { deck: slide(1), edits: [{ find: 'system-ui', replace: 'serif' }] } }]), 'TARGET_NOT_FOUND');
+  // 크기 한도는 deck.write css 와 같다(200,000자). 한도까지는 받고 넘으면 거절한다
+  const s = await snap(w);
+  const cur = await css();
+  const grow = (n: number) => plan(s, 'css.edit', { edits: [{ find: 'system-ui', replace: `system-ui/*${'x'.repeat(n)}*/` }] });
+  const fit = grow(200_000 - cur.length - 4);
+  assert.equal(fit.error, undefined, fit.summary);
+  assert.equal((fit.changes.find((c: any) => c.type === 'deck').after.css as string).length, 200_000);
+  // deck.write 처럼 페이지 소스가 5만자를 넘게 되면 요약에 알린다
+  assert.match(fit.summary, /are now over 50,000 characters and cannot use AiAkiv\.$/);
+  const over = grow(200_000 - cur.length - 3);
+  assert.equal(over.error, 'INVALID_INPUT');
+  assert.match(over.summary, /The CSS after the edits is longer than 200000 characters/);
+  // 요약은 바뀐 곳만 보인다
+  ok(await w.apply(w.ai, await w.latest(), [{ op: 'deck.write', input: { css: `${'.x{color:red}'.repeat(400)}.target{color:red}${'.y{color:red}'.repeat(400)}` } }]));
+  const r3 = ok(await w.apply(w.ai, await w.latest(), [{ op: 'css.edit', input: { edits: [{ find: '.target{color:red}', replace: '.target{color:green}' }] } }]));
+  assert.ok(r3.summary.length < 200, r3.summary);
+  assert.match(r3.summary, new RegExp(`^CSS of ${deck}: 1 edit: "\\.\\.\\..*\\.target\\{color:green\\}.*\\.\\.\\."\\. CSS \\d+ characters\\.$`));
+  assert.match(callExtra('renderOutput', [await snap(w), { format: 'html' }]).content, /\.target\{color:green\}/);
+  assert.deepEqual(await w.rebuild(), { ok: true, differences: [] });
+  const empty = await world('sqlite::memory:', [htmlSlides]);
+  fail(await empty.apply(empty.ai, empty.first, [{ op: 'css.edit', input: { edits: [{ find: 'a', replace: 'b' }] } }]), 'INVALID_STATE');
+});
+
+test('slide.edit: 읽은 페이지 HTML 그대로를 찾아 바꾼다. 번호와 덧칠은 slide.write 처럼 지키고, 새 요소의 번호를 요약에 적는다', async () => {
+  const { w, slide, json } = await written();
+  const html = async (id: string) => (await content(w, id))!.html as string;
+  const keys = (h: string) => nodes(h).map((n) => n.key);
+  const two = slide(2);
+  const before = await html(two);
+  // 페이지 id 로 읽은 HTML 이 고치는 글과 같다
+  assert.equal(pageHtmlRead(await aiText(w, two)), before);
+  const today = keyByText(json, 2, 'Today');
+  const shadow = keyByText(json, 2, 'Shadow');
+  ok(await w.apply(w.ai, await w.latest(), [
+    { op: 'style.set', input: { element: today, property: 'color', value: 'navy' } },
+    { op: 'style.set', input: { element: shadow, property: 'color', value: 'gray' } },
+  ]));
+  // slide 에 요소 번호를 주면 그 요소가 든 페이지다. 번호와 덧칠은 그대로다
+  const r1 = ok(await w.apply(w.ai, await w.latest(), [{ op: 'slide.edit', input: { slide: today, edits: [{ find: '>Light<', replace: '>Light and color<' }] } }]));
+  assert.match(r1.summary, new RegExp(`^Page ${two} \\(page 2\\): 1 edit: ".*>Light and color<.*"\\.$`));
+  assert.equal(await html(two), before.replace('>Light<', '>Light and color<'));
+  assert.deepEqual(keys(await html(two)), keys(before));
+  assert.deepEqual((await content(w, two))!.styles, { [today]: { none: { color: 'navy' } }, [shadow]: { none: { color: 'gray' } } });
+  // 새 요소에는 새 번호를 붙이고 요약에 적는다. 다른 페이지의 번호를 베껴 써도 새로 준다. 지운 요소의 덧칠은 slide.write 처럼 뺀다
+  const one = await html(slide(1));
+  const titleKey = nodes(one).find((n) => n.tag === 'h1')!.key;
+  const r2 = ok(await w.apply(w.ai, await w.latest(), [{
+    op: 'slide.edit',
+    input: { slide: two, edits: [{ find: `<li data-aic-key="${shadow}">Shadow</li>`, replace: `<li>Color</li><li data-aic-key="${titleKey}">Copy</li>` }] },
+  }]));
+  const now = await html(two);
+  const fresh = nodes(now).filter((n) => !keys(before).includes(n.key));
+  assert.deepEqual(fresh.map((n) => n.tag), ['li', 'li']);
+  assert.ok(!fresh.some((n) => n.key === titleKey), '다른 페이지가 쓰는 번호는 새로 준다');
+  assert.equal(await html(slide(1)), one, '다른 페이지는 그대로다');
+  assert.match(r2.summary, new RegExp(`\\. New elements got numbers \\(data-aic-key\\): ${fresh[0].key} li, ${fresh[1].key} li\\.$`));
+  assert.deepEqual((await content(w, two))!.styles, { [today]: { none: { color: 'navy' } } });
+  const all = (await screen(w)).slides.flatMap((x: any) => x.elements.map((e: any) => e.key));
+  assert.equal(new Set(all).size, all.length, '번호는 발표 자료 안에서 하나다');
+  // 여러 곳에 맞으면 거절하고, all 이면 모두 바꾼다
+  let f = fail(await w.apply(w.ai, await w.latest(), [{ op: 'slide.edit', input: { slide: two, edits: [{ find: '</li>', replace: '.</li>' }] } }]), 'INVALID_INPUT');
+  assert.match(f.summary, /^edits\[0\]: find matches 3 places\./);
+  const r3 = ok(await w.apply(w.ai, await w.latest(), [{ op: 'slide.edit', input: { slide: two, edits: [{ find: '</li>', replace: '.</li>', all: true }] } }]));
+  assert.match(r3.summary, /\(3 places\)\.$/);
+  assert.equal(await html(two), now.replaceAll('</li>', '.</li>'));
+  // 페이지 소스에서 베낀 글(링크를 풀어 쓴 href)은 HTML 에 없으므로 찾지 못한다. 다시 읽을 곳을 알린다
+  const cover = await html(slide(1));
+  f = fail(await w.apply(w.ai, await w.latest(), [{ op: 'slide.edit', input: { slide: slide(1), edits: [{ find: `href="#${two}"`, replace: 'href="#last"' }] } }]), 'INVALID_INPUT');
+  assert.match(f.summary, new RegExp(`^edits\\[0\\]: find matches no place \\(0 matches\\)\\..* Read the page HTML again with read_concept \\(scope: "${slide(1)}"\\), not the page source, then copy .*Nothing was changed`));
+  f = fail(await w.apply(w.ai, await w.latest(), [{ op: 'slide.edit', input: { slide: slide(1), edits: [{ find: cover, replace: '' }] } }]), 'INVALID_INPUT');
+  assert.match(f.summary, new RegExp(`The edits leave page ${slide(1)} empty\\. To remove the page, use slide\\.remove`));
+  fail(await w.apply(w.ai, await w.latest(), [{ op: 'slide.edit', input: { slide: 'sl999', edits: [{ find: 'a', replace: 'b' }] } }]), 'TARGET_NOT_FOUND');
+  fail(await w.apply(w.ai, await w.latest(), [{ op: 'slide.edit', input: { edits: [{ find: 'a', replace: 'b' }] } }]), 'INVALID_INPUT');
+  fail(await w.apply(w.ai, await w.latest(), [{ op: 'slide.edit', input: { slide: two, edits: [] } }]), 'INVALID_INPUT');
+  assert.equal(await html(slide(1)), cover);
+  // 바꾼 페이지의 링크는 지금 차례로 풀린다
+  ok(await w.apply(w.ai, await w.latest(), [{ op: 'slide.edit', input: { slide: slide(1), edits: [{ find: '>Start<', replace: '>Begin<' }] } }]));
+  assert.match(section((await screen(w)).current.html, slide(1)), new RegExp(`href="#${two}" data-aic-key="e\\d+">Begin</a>`));
+  // 크기 한도는 slide.write 와 같다(400,000자)
+  const s = await snap(w);
+  const page3 = await html(slide(3));
+  const grow = (n: number) => plan(s, 'slide.edit', { slide: slide(3), edits: [{ find: '>Thanks<', replace: `>${'x'.repeat(n)}<` }] });
+  const fit = grow(400_000 - page3.length + 6);
+  assert.equal(fit.error, undefined, fit.summary);
+  assert.equal((fit.changes[0].after.html as string).length, 400_000);
+  const over = grow(400_000 - page3.length + 7);
+  assert.equal(over.error, 'INVALID_INPUT');
+  assert.match(over.summary, /The page HTML after the edits is longer than 400000 characters/);
+  // 요약은 바뀐 곳만 보인다
+  const longPage = ok(await w.apply(w.ai, await w.latest(), [{ op: 'slide.write', as: '$x', input: { html: `<p>${'a'.repeat(3000)}MID${'b'.repeat(3000)}</p>` } }])).ids.$x as string;
+  const r4 = ok(await w.apply(w.ai, await w.latest(), [{ op: 'slide.edit', input: { slide: longPage, edits: [{ find: 'MID', replace: 'CENTER' }] } }]));
+  assert.equal(r4.summary, `Page ${longPage} (page 4): 1 edit: "...${'a'.repeat(30)}CENTER${'b'.repeat(30)}...".`);
+  // 출력에도 들어가고, 검사를 지나며, 다시 쌓아도 같다
+  const out = callExtra('renderOutput', [await snap(w), { format: 'html' }]);
+  assert.match(out.content, /Light and color\./);
+  assert.match(out.content, />Begin</);
+  assert.deepEqual(runner.call(htmlSlides, 'validate', [await snap(w), [two, slide(1)]]), []);
+  assert.deepEqual(await w.rebuild(), { ok: true, differences: [] });
+  const empty = await world('sqlite::memory:', [htmlSlides]);
+  fail(await empty.apply(empty.ai, empty.first, [{ op: 'slide.edit', input: { slide: 'sl1', edits: [{ find: 'a', replace: 'b' }] } }]), 'INVALID_STATE');
+});
+
+test('찾아 바꾸기: 옛 작업은 처음 고칠 때 옮기고 읽은 HTML 그대로를 고친다. 안내와 조작 설명에 고치기가 있다', () => {
+  const s = legacySnapshot();
+  const shown = (runner.call(htmlSlides, 'project', [s, { target: 'sl2' }, []]) as any).text as string;
+  assert.match(shown, />옛 제목</);
+  const out = plan(s, 'slide.edit', { slide: 'sl2', edits: [{ find: '>옛 제목<', replace: '>새 제목<' }] });
+  assert.equal(out.error, undefined, out.summary);
+  const deck = out.changes.find((c: any) => c.id === 'dk1');
+  assert.equal(deck.after.v, 3);
+  const sl2 = out.changes.find((c: any) => c.id === 'sl2');
+  assert.match(sl2.after.html, /data-aic-key="se\d+">새 제목</, '옛 번호(element record id)를 지킨다');
+  assert.ok(out.changes.some((c: any) => c.type === 'element' && c.after === null), '옛 element record 는 지운다');
+  const d = runner.call(htmlSlides, 'describe', []) as any;
+  assert.match(d.aiGuide, /use css\.edit or slide\.edit with find text copied exactly from a read \(the page HTML, not its source\); use deck\.write css or slide\.write only to rewrite the whole thing\. You do not need to read again after an edit\./);
+  const ops = d.operations.map((o: any) => o.op);
+  for (const op of ['css.edit', 'slide.edit']) assert.ok(ops.includes(op), op);
+  assert.deepEqual(Object.keys(d.operations.find((o: any) => o.op === 'slide.edit').input).sort(), ['edits', 'slide']);
 });

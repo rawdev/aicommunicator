@@ -9,7 +9,26 @@
 // - describeSelection(state, { selection, redrawn, current }): 화면이 만든 선택 내용을 AI 가 읽을 글로 옮긴다.
 // - renderOutput(state, { format, revision }): 지금 발표 자료를 단일 HTML 파일로 직렬화한다. AI 를 거치지 않는다. 페이지에 다른 화면의 표시
 //   (data-aic-screen, 22절)가 있으면 코어가 그 화면을 넣어 엮을 screens 와 page 도 낸다(screens.ts).
-import type { CallContext, Description, ExchangeData, ImportContext, ImportDeclaration, ImportInstructions, ImportOk, PlanResult, PluginLogic, ProjectResult, StateSnapshot, Violation } from '@aic/plugin-sdk';
+import {
+  applyTextEdits,
+  readTextEdits,
+  textEditFailText,
+  TEXT_EDITS_MAX,
+  type CallContext,
+  type Description,
+  type ExchangeData,
+  type ImportContext,
+  type ImportDeclaration,
+  type ImportInstructions,
+  type ImportOk,
+  type PlanResult,
+  type PluginLogic,
+  type ProjectResult,
+  type StateSnapshot,
+  type TextEdit,
+  type TextEditChange,
+  type Violation,
+} from '@aic/plugin-sdk';
 import type { Change, ContentRef, PendingChange, RecordValue, Scope } from '@aic/protocol';
 import { assignKeys, escapeText, fromDocument, KEY, nodes, splitBlocks, textOf, type Node } from '../../plugin-html-design/src/keys.ts';
 import {
@@ -272,6 +291,42 @@ function htmlInput(v: unknown, what: string, ctx: CallContext, allowEmpty = fals
   return h;
 }
 
+// --- 찾아 바꾸기(css.edit, slide.edit, rawdev 2026-12-09) ---
+// 코어의 core.memo.edit 와 같은 SDK 함수를 쓴다(HTML 디자인의 css.edit, block.edit 와 같다). 고칠 곳은 차례대로 적용하고, all 이 없으면
+// find 는 한 곳에만 맞아야 한다. 하나라도 실패하면 아무것도 바꾸지 않는다. 요약에는 바뀐 곳과 그 둘레만 적고 글 전체는 넣지 않는다.
+
+/** 요약에 적는 바뀐 곳의 수. 나머지는 수만 적는다(core.memo.edit 와 같다). */
+const EDIT_SNIPPETS_SHOWN = 10;
+
+function editsInput(v: unknown): TextEdit[] {
+  const read = readTextEdits(v);
+  if (!read.ok) throw new Reject('INVALID_INPUT', read.message);
+  return read.edits;
+}
+
+/** 찾아 바꾼 글과 바뀐 곳. 실패하면 몇 번째가 왜 실패했고 몇 곳에 맞았는지 알리고 거절한다. reread 는 그 글을 다시 읽는 방법이다. */
+function editsApplied(text: string, edits: TextEdit[], reread: string): { text: string; changes: TextEditChange[] } {
+  const res = applyTextEdits(text, edits);
+  if (!res.ok) throw new Reject('INVALID_INPUT', textEditFailText(res, reread));
+  return res;
+}
+
+/** "Page sl3: 2 edits: "...바뀐 곳..."; "...바뀐 곳..." (3 places)". */
+function editSummary(what: string, changes: TextEditChange[]): string {
+  const shown = changes.slice(0, EDIT_SNIPPETS_SHOWN).map((c) => `"${c.snippet}"${c.count > 1 ? ` (${c.count} places)` : ''}`);
+  const more = changes.length > shown.length ? `; ${changes.length - shown.length} more not shown` : '';
+  return `${what}: ${changes.length} ${changes.length === 1 ? 'edit' : 'edits'}: ${shown.join('; ')}${more}`;
+}
+
+/** 고친 뒤 새로 붙은 요소 번호. AI 가 쓴 글에는 없던 번호라 요약에 적어, 다시 읽지 않고도 그 요소를 가리키게 한다. */
+function newKeysNote(before: string, after: string): string {
+  const had = new Set(nodes(before).map((n) => n.key));
+  const fresh = nodes(after).filter((n) => !had.has(n.key)).map((n) => `${n.key} ${n.tag}`);
+  if (!fresh.length) return '';
+  const shown = fresh.slice(0, EDIT_SNIPPETS_SHOWN);
+  return `. New elements got numbers (data-aic-key): ${shown.join(', ')}${fresh.length > shown.length ? ` and ${fresh.length - shown.length} more` : ''}`;
+}
+
 // --- 조작 ---
 
 type Out = { changes: Change[]; summary: string };
@@ -295,6 +350,16 @@ const slideLabel = (s: SlidePart) => {
   const title = slideTitle(s.html);
   return title ? `"${short(title, 40)}"` : '(no title)';
 };
+
+/**
+ * 페이지 하나를 새 HTML 로 바꾼다. slide.write 와 slide.edit 가 같이 쓴다. 있던 번호는 지키고, 번호가 없거나 다른 페이지의 번호와 겹치는
+ * 요소에는 새 번호를 붙인다. 덧칠은 남은 번호의 것만 둔다.
+ */
+function rewriteSlide(w: Working, x: SlidePart, html: string, files: Record<string, string>): { change: Change; html: string; keys: string[] } {
+  const keyed = assignKeys(html, keysOf(w.v.slides.filter((y) => y.id !== x.id)), nextNumber(keysOf(w.v.slides), html));
+  const after: SlideV3 = { deck: w.v.deck.id, html: keyed.html, files, styles: keepStyles(x.styles, keyed.html) };
+  return { change: { id: x.id, type: 'slide', after }, html: keyed.html, keys: keyed.keys };
+}
 
 /** 새 페이지 하나를 더한다. slide.write 와 slide.add 가 쓴다. */
 function addSlide(w: Working, html: string, files: Record<string, string>, input: Record<string, unknown>, id: (k: number) => string): { changes: Change[]; sid: string; order: string[]; count: number } {
@@ -394,6 +459,20 @@ const OPERATIONS: Record<string, Handler> = {
     if (typeof input.sample !== 'string') throw new Reject('INVALID_INPUT', `Give a built-in sample id in sample: ${SAMPLES.map((x) => x.id).join(', ')}`);
     return OPERATIONS['deck.write'](s, { sample: input.sample, ...(input.reason !== undefined ? { reason: input.reason } : {}) }, id, ctx);
   },
+  // 발표 자료 CSS 의 일부를 찾아 바꾼다. 찾기는 read_concept 에 발표 자료 id 를 주어 읽은 CSS 그대로에서 하고, 결과는 deck.write css 와
+  // 같은 길(textInput, MAX_CSS)로 다시 읽는다. 페이지마다의 덧칠(style.set)은 그대로 둔다
+  'css.edit': (s, input, _id, ctx) => {
+    const w = working(s);
+    if (!w) throw new Reject('INVALID_STATE', 'There is no deck. Start one with deck.write first');
+    const deckId = w.v.deck.id;
+    if (input.deck !== undefined && input.deck !== null && input.deck !== deckId) throw new Reject('TARGET_NOT_FOUND', `${String(input.deck)} is not the deck. The deck is ${deckId}`);
+    const res = editsApplied(w.v.d.css, editsInput(input.edits), `Read the CSS again with read_concept (scope: "${deckId}")`);
+    const css = textInput(res.text, 'The CSS after the edits', ctx, MAX_CSS);
+    return {
+      changes: merge(w.changes, [{ id: deckId, type: 'deck', after: { ...w.v.d, css } satisfies DeckV3 }]),
+      summary: `${editSummary(`CSS of ${deckId}`, res.changes)}. CSS ${css.length} characters`,
+    };
+  },
   'slide.write': (s, input, id, ctx) => {
     const w = working(s);
     if (!w) throw new Reject('INVALID_STATE', 'There is no deck. Start one with deck.write first');
@@ -401,12 +480,22 @@ const OPERATIONS: Record<string, Handler> = {
     const files = filesInput(input.files);
     if (input.slide !== undefined && input.slide !== null) {
       const x = findSlide(w.v, input.slide, 'slide');
-      const keyed = assignKeys(html, keysOf(w.v.slides.filter((y) => y.id !== x.id)), nextNumber(keysOf(w.v.slides), html));
-      const after: SlideV3 = { deck: w.v.deck.id, html: keyed.html, files: files ?? x.files, styles: keepStyles(x.styles, keyed.html) };
-      return { changes: merge(w.changes, [{ id: x.id, type: 'slide', after }]), summary: `Page ${x.id} (${pageNo(w.v, x.id)}) rewritten: ${keyed.keys.length} elements` };
+      const out = rewriteSlide(w, x, html, files ?? x.files);
+      return { changes: merge(w.changes, [out.change]), summary: `Page ${x.id} (${pageNo(w.v, x.id)}) rewritten: ${out.keys.length} elements` };
     }
     const add = addSlide(w, html, files ?? {}, input, id);
     return { changes: merge(w.changes, add.changes), summary: `Page added (${add.sid}): page ${add.order.indexOf(add.sid) + 1} of ${add.order.length}, ${add.count} elements` };
+  },
+  // 페이지 하나의 일부를 찾아 바꾼다. 찾기는 read_concept 에 페이지 id 를 주어 읽은 HTML 그대로(data-aic-key 포함, 소스가 아니다)에서 하고,
+  // 결과는 slide.write 와 같은 길(htmlInput, rewriteSlide)로 다시 읽는다. 그래서 번호와 덧칠을 지키는 것도 slide.write 와 같고, 파일 표는 그대로 둔다
+  'slide.edit': (s, input, _id, ctx) => {
+    const w = working(s);
+    if (!w) throw new Reject('INVALID_STATE', 'There is no deck. Start one with deck.write first');
+    const x = findSlide(w.v, input.slide, 'slide');
+    const res = editsApplied(x.html, editsInput(input.edits), `Read the page HTML again with read_concept (scope: "${x.id}"), not the page source`);
+    if (res.text.trim() === '') throw new Reject('INVALID_INPUT', `The edits leave page ${x.id} empty. To remove the page, use slide.remove. Nothing was changed`);
+    const out = rewriteSlide(w, x, htmlInput(res.text, 'The page HTML after the edits', ctx), x.files);
+    return { changes: merge(w.changes, [out.change]), summary: `${editSummary(`Page ${x.id} (${pageNo(w.v, x.id)})`, res.changes)}${newKeysNote(x.html, out.html)}` };
   },
   // 샘플의 구성 하나를 복사해 페이지를 더한다. 사람이 화면에서 페이지를 더할 때 쓴다
   'slide.add': (s, input, id) => {
@@ -481,7 +570,7 @@ const OPERATIONS: Record<string, Handler> = {
     if (input.media !== undefined && input.media !== null && input.media !== 'all') throw new Reject('INVALID_INPUT', 'Slide pages are fixed at 1920×1080, so there is no media');
     const value = input.value.trim();
     // 선언 하나 밖으로 나가는 글자만 막는다. 무슨 값을 쓰는지는 막지 않는다
-    if (value.length > 2000 || /[;{}<]/.test(value)) throw new Reject('INVALID_INPUT', `The value "${short(value, 60)}" leaves the declaration (it has ; { } or <). Put longer CSS in deck.write css`);
+    if (value.length > 2000 || /[;{}<]/.test(value)) throw new Reject('INVALID_INPUT', `The value "${short(value, 60)}" leaves the declaration (it has ; { } or <). Put longer CSS in the deck CSS with css.edit`);
     const state = oneOf(input.state, STATES, 'state', 'none');
     const styles: Styles = JSON.parse(JSON.stringify(slide.styles));
     const decl = ((styles[node.key] ??= {})[state] ??= {});
@@ -1131,6 +1220,7 @@ const AI_GUIDE = [
   'This screen shows a presentation deck that you write, and shares with you what the person points to on it. Pages are fixed at 1920×1080 CSS px. You write the HTML of each page, the CSS of the deck and any scripts yourself. The screen does not limit what you write.',
   'Start with deck.write: give slides (one HTML per page), css, title and lang. If the person picks one of the built-in samples, copy it with deck.write sample and change it from there. The samples are only references.',
   'Rewrite one page with slide.write and slide, add one with slide.write without slide, and remove or move one with slide.remove and slide.move. slide.add copies a layout of a built-in sample as a new page. Change one element with element.write, the text of an element that has no elements inside with text.set, one style under a state with style.set, and where a link goes with link.set.',
+  'To change part of the deck CSS or of a page, use css.edit or slide.edit with find text copied exactly from a read (the page HTML, not its source); use deck.write css or slide.write only to rewrite the whole thing. You do not need to read again after an edit.',
   'The screen gives every element a number in data-aic-key. The numbers are unique in the deck. Keep them when you rewrite HTML, so the person and you keep pointing at the same elements. New elements get new numbers.',
   'A navigation bar with previous, page number and next is added to every page and follows the order. Turn it off with deck.write nav false if you make your own. Links to #next, #prev, #first and #last follow the current order, and #<page id> goes to that page even after pages move.',
   'The editing screen does not load anything from outside addresses (web fonts, outside pictures, videos, requests). They work in the saved file. Fonts and pictures that the person adds as files show on the editing screen too.',
@@ -1150,7 +1240,7 @@ const DESCRIPTION: Description = {
   version: VERSION,
   title: 'HTML Slides',
   aiGuide: AI_GUIDE,
-  markGuide: 'html and css are written as they are. text in text.set is plain text.',
+  markGuide: 'html and css are written as they are, and so are find and replace in css.edit and slide.edit. text in text.set is plain text.',
   views: [{ summary: 'Read one page of the deck in read_content', input: { slide: 'Page id (sl number) or an element number on it' }, example: { slide: 'sl3' } }],
   data: { imports: [FILE_IMPORT] },
   operations: [
@@ -1160,7 +1250,7 @@ const DESCRIPTION: Description = {
         sample: `Built-in sample id to copy (${SAMPLES.map((x) => x.id).join(', ')}). Leave it out to write your own`,
         slides: 'List of page HTML, one item per page. Replaces all pages',
         html: 'Or one document whose outermost elements in the body are the pages (its style, title and lang are used too). Replaces all pages',
-        css: 'The deck CSS. Replaces the CSS',
+        css: 'The deck CSS. Replaces the whole CSS. To change part of it, use css.edit',
         title: 'The deck title',
         lang: 'Language tag such as ko or en',
         nav: 'true (default) adds the previous, page number and next bar to every page',
@@ -1170,10 +1260,28 @@ const DESCRIPTION: Description = {
       example: [{ op: 'deck.write', input: { slides: ['<div class="cover"><h1>Light and color</h1><p>Week 1</p></div>', '<div class="list"><h2>Today</h2><ul><li>Light</li><li>Shadow</li></ul></div>'], css: '.aic-slide{background:#fff;font-family:system-ui}.cover{padding:160px}', title: 'Light and color', lang: 'en' } }],
     },
     {
+      op: 'css.edit',
+      input: {
+        edits: `List of { find, replace, all? }, up to ${TEXT_EDITS_MAX}. find is exact text of the deck CSS as read_concept shows it with the deck id in scope. Without all, find must match one place; all: true changes every place. Edits apply in order`,
+        deck: 'The deck id. It can be left out, as there is only one',
+      },
+      summary: 'Changes part of the deck CSS without sending the whole CSS. If a find does not match, nothing changes. The response shows only the changed places, so you do not need to read the CSS again. Style changes from style.set stay as they are',
+      example: [{ op: 'css.edit', input: { edits: [{ find: '.cover{padding:160px}', replace: '.cover{padding:120px}' }] } }],
+    },
+    {
       op: 'slide.write',
       input: { slide: 'Page id or an element number in it. Leave it out to add a new page', html: 'The HTML of the page', after: 'For a new page: the page before it (id or element number). Leave it out for the end, null for the front', files: '{ name: file id } for asset:name in the HTML' },
-      summary: 'Rewrites one page or adds a page',
+      summary: 'Rewrites one page or adds a page. To change part of a page, use slide.edit',
       example: [{ op: 'slide.write', input: { html: '<div class="list"><h2>Questions</h2></div>', after: 'sl3' } }],
+    },
+    {
+      op: 'slide.edit',
+      input: {
+        slide: 'Page id or an element number in it',
+        edits: `List of { find, replace, all? }, up to ${TEXT_EDITS_MAX}. find is exact text of the page HTML as read_concept shows it with the page id in scope (not the page source), data-aic-key included. Without all, find must match one place; all: true changes every place. Edits apply in order`,
+      },
+      summary: 'Changes part of one page without sending its whole HTML. Element numbers and style changes stay as in slide.write, and new elements get new numbers, which the response lists. If a find does not match, nothing changes. You do not need to read the page again',
+      example: [{ op: 'slide.edit', input: { slide: 'sl3', edits: [{ find: '>Shadow<', replace: '>Shadow and light<' }] } }],
     },
     {
       op: 'slide.add',

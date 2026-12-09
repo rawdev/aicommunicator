@@ -609,3 +609,150 @@ test('화면 표시가 없으면 출력은 예전과 같다(screens 와 page 가
   assert.equal(out.page, undefined);
   assert.doesNotMatch(await aiText(w), /Other screens placed/);
 });
+
+// ---- 찾아 바꾸기(css.edit, block.edit, rawdev 2026-12-09) ----
+// 읽은 글 그대로를 찾아 바꾸고, 결과는 page.write css, block.write 와 같은 길을 지난다. 실패하면 아무것도 바꾸지 않는다
+
+/** 범위를 좁혀 읽은 글에서 덩어리의 HTML. */
+const blockHtmlRead = (text: string) => text.split(' HTML:\n')[1].split('\n')[0];
+
+test('css.edit: 읽은 CSS 그대로를 찾아 차례대로 바꾼다. 못 찾거나 여러 곳에 맞으면 아무것도 바꾸지 않고, all 은 모두 바꾼다', async () => {
+  const { w, page } = await written();
+  const css = async () => (await content(w, page))!.css as string;
+  const h1 = (await screenJson(w)).elements.find((e: any) => e.tag === 'h1').key;
+  ok(await w.apply(w.ai, await w.latest(), [{ op: 'style.set', input: { element: h1, property: 'color', value: 'navy' } }]));
+  // 작업본 id 로 읽은 CSS 에서 찾는다. 두 번째 고칠 곳은 첫 번째를 적용한 글에서 찾는다
+  assert.match(await aiText(w, page), /CSS of the working copy \(38 characters\):\nbody\{margin:0\}\.hero h1\{font-size:40px\}\n/);
+  const r1 = ok(await w.apply(w.ai, await w.latest(), [{
+    op: 'css.edit',
+    input: { page, edits: [{ find: 'font-size:40px', replace: 'font-size:48px' }, { find: '.hero h1{font-size:48px}', replace: '.hero h1{font-size:48px}\n.a{color:red}\n.b{color:red}' }] },
+  }]));
+  assert.equal(await css(), 'body{margin:0}.hero h1{font-size:48px}\n.a{color:red}\n.b{color:red}');
+  assert.equal(r1.summary, 'CSS of pg1: 2 edits: "body{margin:0}.hero h1{font-size:48px}"; "body{margin:0}.hero h1{font-size:48px}⏎.a{color:red}⏎.b{color:red}". CSS 66 characters.');
+  assert.deepEqual((await content(w, page))!.styles, { [h1]: { 'all/none': { color: 'navy' } } }, 'style.set 의 덧칠은 그대로다');
+  // 여러 곳에 맞으면 거절하고, all 이면 모두 바꾼다
+  let f = fail(await w.apply(w.ai, await w.latest(), [{ op: 'css.edit', input: { edits: [{ find: 'color:red', replace: 'color:blue' }] } }]), 'INVALID_INPUT');
+  assert.match(f.summary, /^edits\[0\]: find matches 2 places\. .*all: true.*Nothing was changed/);
+  const r2 = ok(await w.apply(w.ai, await w.latest(), [{ op: 'css.edit', input: { edits: [{ find: 'color:red', replace: 'color:blue', all: true }] } }]));
+  assert.match(r2.summary, /^CSS of pg1: 1 edit: ".*color:blue.*" \(2 places\)\. CSS 68 characters\.$/);
+  assert.equal(await css(), 'body{margin:0}.hero h1{font-size:48px}\n.a{color:blue}\n.b{color:blue}');
+  // 두 번째가 실패하면 첫 번째도 적용하지 않는다
+  f = fail(await w.apply(w.ai, await w.latest(), [{ op: 'css.edit', input: { edits: [{ find: 'margin:0', replace: 'margin:4px' }, { find: 'font-size:40px', replace: 'x' }] } }]), 'INVALID_INPUT');
+  assert.match(f.summary, /^edits\[1\]: find matches no place \(0 matches\)\. Edits apply in order, so it was searched in the text after edits\[0\]\..* Read the CSS again with read_concept \(scope: "pg1"\), then copy .*Nothing was changed/);
+  assert.match(await css(), /margin:0/);
+  // 입력의 모양
+  fail(await w.apply(w.ai, await w.latest(), [{ op: 'css.edit', input: {} }]), 'INVALID_INPUT');
+  f = fail(await w.apply(w.ai, await w.latest(), [{ op: 'css.edit', input: { edits: [{ old_string: 'a', new_string: 'b' }] } }]), 'INVALID_INPUT');
+  assert.match(f.summary, /edits\[0\] has unknown fields: old_string, new_string/);
+  assert.match(fail(await w.apply(w.ai, await w.latest(), [{ op: 'css.edit', input: { edits: [{ find: '', replace: 'x' }] } }]), 'INVALID_INPUT').summary, /find is empty/);
+  fail(await w.apply(w.ai, await w.latest(), [{ op: 'css.edit', input: { page: 'pb1', edits: [{ find: 'margin:0', replace: 'margin:1px' }] } }]), 'TARGET_NOT_FOUND');
+  // 크기 한도는 page.write css 와 같다(200,000자). 한도까지는 받고 넘으면 거절한다
+  const s = await snap(w);
+  const cur = await css();
+  const grow = (n: number) => plan(s, 'css.edit', { edits: [{ find: 'margin:0', replace: `margin:0/*${'x'.repeat(n)}*/` }] });
+  const fit = grow(200_000 - cur.length - 4);
+  assert.equal(fit.error, undefined, fit.summary);
+  assert.equal((fit.changes.find((c: any) => c.type === 'page').after.css as string).length, 200_000);
+  const over = grow(200_000 - cur.length - 3);
+  assert.equal(over.error, 'INVALID_INPUT');
+  assert.match(over.summary, /The CSS after the edits is longer than 200000 characters/);
+  // 요약은 바뀐 곳만 보인다. 긴 CSS 를 다시 보내지 않는다
+  const long = `${'.x{color:red}'.repeat(400)}.target{color:red}${'.y{color:red}'.repeat(400)}`;
+  ok(await w.apply(w.ai, await w.latest(), [{ op: 'page.write', input: { css: long } }]));
+  const r3 = ok(await w.apply(w.ai, await w.latest(), [{ op: 'css.edit', input: { edits: [{ find: '.target{color:red}', replace: '.target{color:green}' }] } }]));
+  assert.ok(r3.summary.length < 200, r3.summary);
+  assert.match(r3.summary, /^CSS of pg1: 1 edit: "\.\.\..*\.target\{color:green\}.*\.\.\."\. CSS \d+ characters\.$/);
+  // 출력에도 들어가고, 다시 쌓아도 같다
+  assert.match(callExtra('renderOutput', [await snap(w), { format: 'html' }]).content, /\.target\{color:green\}/);
+  assert.deepEqual(await w.rebuild(), { ok: true, differences: [] });
+  const empty = await world('sqlite::memory:', [htmlDesign]);
+  fail(await empty.apply(empty.ai, empty.first, [{ op: 'css.edit', input: { edits: [{ find: 'a', replace: 'b' }] } }]), 'INVALID_STATE');
+});
+
+test('block.edit: 읽은 HTML 그대로를 찾아 바꾼다. 있던 번호는 지키고, 새 요소에는 block.write 처럼 새 번호를 붙여 요약에 적는다', async () => {
+  const { w, page } = await written();
+  const [header, hero] = (await content(w, page))!.order as string[];
+  const html = async (id: string) => (await content(w, id))!.html as string;
+  const keys = (h: string) => nodes(h).map((n) => n.key);
+  const before = await html(hero);
+  // 덩어리 id 로 읽은 HTML 이 고치는 글과 같다
+  assert.equal(blockHtmlRead(await aiText(w, hero)), before);
+  const h1 = nodes(before).find((n) => n.tag === 'h1')!.key;
+  const p = nodes(before).find((n) => n.tag === 'p')!.key;
+  // block 에 요소 번호를 주면 그 요소가 든 덩어리다. 번호가 든 여는 태그를 그대로 찾아 바꿔도 번호는 그대로다
+  const r1 = ok(await w.apply(w.ai, await w.latest(), [{ op: 'block.edit', input: { block: h1, edits: [{ find: `<p data-aic-key="${p}">Since 2019</p>`, replace: `<p data-aic-key="${p}">Since 2018</p>` }] } }]));
+  assert.match(r1.summary, new RegExp(`^Block ${hero}: 1 edit: ".*<p data-aic-key="${p}">Since 2018</p>.*"\\.$`));
+  assert.equal(await html(hero), before.replace('Since 2019', 'Since 2018'));
+  assert.deepEqual(keys(await html(hero)), keys(before));
+  // 새 요소에는 새 번호를 붙이고 요약에 적는다. 다른 덩어리의 번호를 베껴 써도 겹치지 않게 새로 준다
+  const headerBefore = await html(header);
+  const headerKey = nodes(headerBefore)[0].key;
+  const r2 = ok(await w.apply(w.ai, await w.latest(), [{ op: 'block.edit', input: { block: hero, edits: [{ find: 'Start</button>', replace: `Start</button><p class="note">Open <b>daily</b><i data-aic-key="${headerKey}">copy</i></p>` }] } }]));
+  const now = await html(hero);
+  const fresh = nodes(now).filter((n) => !keys(before).includes(n.key));
+  assert.deepEqual(fresh.map((n) => n.tag), ['p', 'b', 'i']);
+  assert.ok(!fresh.some((n) => n.key === headerKey), '다른 덩어리가 쓰는 번호는 새로 준다');
+  assert.equal(await html(header), headerBefore, '다른 덩어리는 그대로다');
+  assert.match(r2.summary, new RegExp(`\\. New elements got numbers \\(data-aic-key\\): ${fresh[0].key} p, ${fresh[1].key} b, ${fresh[2].key} i\\.$`));
+  assert.match(now, new RegExp(`<p class="note" data-aic-key="${fresh[0].key}">Open <b data-aic-key="${fresh[1].key}">daily</b><i data-aic-key="${fresh[2].key}">copy</i></p></section>$`));
+  const all = (await screenJson(w)).elements.map((e: any) => e.key);
+  assert.equal(new Set(all).size, all.length, '번호는 작업본 안에서 하나다');
+  // 여러 곳에 맞으면 거절하고, all 이면 모두 바꾼다. 번호는 그대로다
+  const list = ok(await w.apply(w.ai, await w.latest(), [{ op: 'block.write', as: '$l', input: { html: '<ul class="menu"><li>Tea</li><li>Tea</li><li>Coffee</li></ul>' } }])).ids.$l as string;
+  const listBefore = await html(list);
+  let f = fail(await w.apply(w.ai, await w.latest(), [{ op: 'block.edit', input: { block: list, edits: [{ find: '>Tea<', replace: '>Green tea<' }] } }]), 'INVALID_INPUT');
+  assert.match(f.summary, /^edits\[0\]: find matches 2 places\./);
+  const r3 = ok(await w.apply(w.ai, await w.latest(), [{ op: 'block.edit', input: { block: list, edits: [{ find: '>Tea<', replace: '>Green tea<', all: true }] } }]));
+  assert.match(r3.summary, /\(2 places\)\.$/);
+  assert.equal(await html(list), listBefore.replaceAll('>Tea<', '>Green tea<'));
+  assert.deepEqual(keys(await html(list)), keys(listBefore));
+  // 못 찾으면, 덩어리를 비우면, 없는 덩어리면 거절하고 아무것도 바꾸지 않는다
+  const was = await html(hero);
+  f = fail(await w.apply(w.ai, await w.latest(), [{ op: 'block.edit', input: { block: hero, edits: [{ find: 'Since 2019', replace: 'x' }] } }]), 'INVALID_INPUT');
+  assert.match(f.summary, new RegExp(`^edits\\[0\\]: find matches no place \\(0 matches\\)\\..* Read the block again with read_concept \\(scope: "${hero}"\\), then copy .*Nothing was changed`));
+  f = fail(await w.apply(w.ai, await w.latest(), [{ op: 'block.edit', input: { block: hero, edits: [{ find: was, replace: ' ' }] } }]), 'INVALID_INPUT');
+  assert.match(f.summary, new RegExp(`The edits leave block ${hero} empty\\. To remove the block, use block\\.remove`));
+  fail(await w.apply(w.ai, await w.latest(), [{ op: 'block.edit', input: { block: 'pb99', edits: [{ find: 'a', replace: 'b' }] } }]), 'TARGET_NOT_FOUND');
+  fail(await w.apply(w.ai, await w.latest(), [{ op: 'block.edit', input: { edits: [{ find: 'a', replace: 'b' }] } }]), 'INVALID_INPUT');
+  fail(await w.apply(w.ai, await w.latest(), [{ op: 'block.edit', input: { block: hero, edits: [] } }]), 'INVALID_INPUT');
+  assert.equal(await html(hero), was);
+  // 크기 한도는 block.write 와 같다(400,000자)
+  const s = await snap(w);
+  const grow = (n: number) => plan(s, 'block.edit', { block: hero, edits: [{ find: '>copy<', replace: `>${'x'.repeat(n)}<` }] });
+  const fit = grow(400_000 - was.length + 4);
+  assert.equal(fit.error, undefined, fit.summary);
+  assert.equal((fit.changes[0].after.html as string).length, 400_000);
+  const over = grow(400_000 - was.length + 5);
+  assert.equal(over.error, 'INVALID_INPUT');
+  assert.match(over.summary, /The block HTML after the edits is longer than 400000 characters/);
+  // 요약은 바뀐 곳만 보인다
+  const longBlock = ok(await w.apply(w.ai, await w.latest(), [{ op: 'block.write', as: '$x', input: { html: `<p>${'a'.repeat(3000)}MID${'b'.repeat(3000)}</p>` } }])).ids.$x as string;
+  const r4 = ok(await w.apply(w.ai, await w.latest(), [{ op: 'block.edit', input: { block: longBlock, edits: [{ find: 'MID', replace: 'CENTER' }] } }]));
+  assert.equal(r4.summary, `Block ${longBlock}: 1 edit: "...${'a'.repeat(30)}CENTER${'b'.repeat(30)}...".`);
+  // 출력에도 들어가고, 검사를 지나며, 다시 쌓아도 같다
+  const out = callExtra('renderOutput', [await snap(w), { format: 'html' }]);
+  assert.match(out.content, /Since 2018/);
+  assert.match(out.content, /Green tea/);
+  assert.deepEqual(runner.call(htmlDesign, 'validate', [await snap(w), [hero, list]]), []);
+  assert.deepEqual(await w.rebuild(), { ok: true, differences: [] });
+  const empty = await world('sqlite::memory:', [htmlDesign]);
+  fail(await empty.apply(empty.ai, empty.first, [{ op: 'block.edit', input: { block: 'pb1', edits: [{ find: 'a', replace: 'b' }] } }]), 'INVALID_STATE');
+});
+
+test('찾아 바꾸기: 옛 작업은 처음 고칠 때 옮기고 읽은 CSS 그대로를 고친다. 안내와 조작 설명에 고치기가 있다', () => {
+  const s = legacySnapshot();
+  const shown = (runner.call(htmlDesign, 'project', [s, { target: 'pg1' }, []]) as any).text as string;
+  const legacyCss = shown.split(/CSS \(\d+ characters\):\n/)[1];
+  const find = legacyCss.slice(0, 60);
+  const out = plan(s, 'css.edit', { edits: [{ find, replace: `${find}/* edited */` }] });
+  assert.equal(out.error, undefined, out.summary);
+  const pg = out.changes.find((c: any) => c.id === 'pg1');
+  assert.equal(pg.after.v, 3);
+  assert.equal(pg.after.css, legacyCss.replace(find, `${find}/* edited */`));
+  assert.ok(out.changes.some((c: any) => c.type === 'block' && c.prefix === 'pb'), '덩어리로 옮긴다');
+  const d = runner.call(htmlDesign, 'describe', []) as any;
+  assert.match(d.aiGuide, /use css\.edit or block\.edit with find text copied exactly from a read; use page\.write css or block\.write only to rewrite the whole thing\. You do not need to read again after an edit\./);
+  const ops = d.operations.map((o: any) => o.op);
+  for (const op of ['css.edit', 'block.edit']) assert.ok(ops.includes(op), op);
+  assert.deepEqual(Object.keys(d.operations.find((o: any) => o.op === 'block.edit').input).sort(), ['block', 'edits']);
+});
