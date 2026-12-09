@@ -237,7 +237,7 @@ The result summary of `apply_operation` and `read_changes` show the ids of new n
 | `recording.add` | `name`, `start`, `events` | Saves what the person recorded. The screen sends this |
 | `recording.remove` | `recording` | Removes a recording. Ask the person first |
 
-Making and editing memos is done with the core operations `core.memo.add` and `core.memo.update`.
+Memos are made with the core operation `core.memo.add`. To change part of a memo, use `core.memo.edit` with the exact text. Use `core.memo.update` only to rewrite the whole memo.
 
 Here is an example that makes a new memo and adds it.
 
