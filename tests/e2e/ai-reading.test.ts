@@ -197,6 +197,8 @@ test('watch 를 한 번도 켜지 않았으면, 지침에 명령을 넣은 코�
     const first = await callText(ai, 'read_changes', { document: doc });
     assert.match(first, new RegExp(`\\n\\nNotice: watch is not running yet for work ${doc}\\. .+ start ${command} --document ${doc} in the background`));
     assert.match(first, /aic watch watches one work, so keep one running for each work you work in/);
+    // 끝날 때마다 같은 작업을 --document 로 붙여 다시 켠다(rawdev 2026-12-09)
+    assert.match(first, new RegExp(`Each time it ends, start it again the same way, with --document ${doc}\\.`));
     assert.ok(!(await callText(ai, 'read_changes', { document: doc })).includes('watch is not running yet'), '같은 연결의 같은 작업에서는 한 번만');
     const obj = await call(ai, 'apply_operation', { document: doc, request_id: 'n1', base_revision: made.revision, steps: [{ op: 'node.add', input: { name: '철수' } }] });
     assert.equal(obj.watch_off, undefined);

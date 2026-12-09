@@ -40,8 +40,24 @@ export interface StartView {
   closedAt?: string;
 }
 
+/**
+ * 시작할 작업을 연 AI 대화(rawdev 2026-12-09). MCP 세션 번호, 그때의 Codex 대화 번호, 그 대화창이 Codex 인지다. 같은 AI 키의 다른 대화(Claude Code 와
+ * Codex)가 연 시작의 결과가 이 대화의 watch 를 깨우거나 그 작업을 화면에서 가져가지 않게 가른다. 화면의 [새 작업] 과 세션 번호가 없는 연결(시험의
+ * 메모리 연결)에는 없다.
+ */
+export interface StartOpener {
+  session: string;
+  thread: string | null;
+  codex: boolean;
+}
+
+/** 그 시작을 연 대화가 읽는 쪽의 대화인가. opener 가 null 이면 어느 대화가 열었는지 모르는 시작이다. */
+export type StartMine = (opener: StartOpener | null) => boolean;
+
 interface StartRecord extends StartView {
   tool?: unknown;
+  /** 연 AI 대화. 없으면 null 이다. */
+  opener: StartOpener | null;
   /** 연 쪽에 결과를 알렸는가(aic watch 의 /waiting 이나 list_documents). 한 번만 알린다. */
   delivered: boolean;
 }
@@ -67,7 +83,7 @@ export class WorkStarts {
   ) {}
 
   private view(r: StartRecord): StartView {
-    const { tool: _tool, delivered: _delivered, ...v } = r;
+    const { tool: _tool, delivered: _delivered, opener: _opener, ...v } = r;
     return { ...v };
   }
 
@@ -86,7 +102,7 @@ export class WorkStarts {
    * 시작할 작업을 연다. 플러그인은 바로 만들 때와 같은 규칙으로 먼저 본다(034 5절). 그래서 AI 는 고를 수 없는 플러그인을 사람이 고르기 전에
    * 안다. 화면의 [새 작업] 은 플러그인을 비워 두고 선택창에서 고른다. 앞에 열린 것은 replaced 로 닫는다.
    */
-  async open(ctx: { participant: ParticipantId; tool?: unknown }, input: { title?: string; plugin?: string; fromScreen?: boolean }): Promise<StartView> {
+  async open(ctx: { participant: ParticipantId; tool?: unknown; opener?: StartOpener }, input: { title?: string; plugin?: string; fromScreen?: boolean }): Promise<StartView> {
     const kind = (await this.engine.storage.participant(ctx.participant))?.kind ?? 'ai';
     const title = trimTitle(input.title);
     if (!input.fromScreen && !title) throw new AicError('INVALID_INPUT', 'title is required');
@@ -101,7 +117,7 @@ export class WorkStarts {
       this.onChange(this.view(r));
     }
     this.seq += 1;
-    const r: StartRecord = { id: `start-${this.seq}`, title, plugin, openedBy: ctx.participant, openedByKind: kind, openedAt: at, status: 'waiting', tool: ctx.tool, delivered: false };
+    const r: StartRecord = { id: `start-${this.seq}`, title, plugin, openedBy: ctx.participant, openedByKind: kind, openedAt: at, status: 'waiting', tool: ctx.tool, opener: ctx.opener ?? null, delivered: false };
     this.records.push(r);
     // 오래 켜 둔 코어에서 쌓이지 않게 끝난 것은 뒤의 50개만 둔다
     while (this.records.length > 50 && this.records[0].status !== 'waiting') this.records.shift();
@@ -195,23 +211,37 @@ export class WorkStarts {
   /**
    * 그 참여자가 마지막으로 연 시작할 작업의 결과 가운데 아직 알리지 않은 것(032 2.4절 5번). 알리면(take) 다시 알리지 않는다. aic watch 가
    * /waiting 으로 읽고 깨운다. 마지막 것이 아직 열려 있으면 앞의 결과는 알리지 않는다. 연 쪽에는 마지막 요청만 뜻이 있기 때문이다.
+   * mine 을 주면 읽는 쪽의 대화가 연 것만 본다(rawdev 2026-12-09). 같은 AI 키의 다른 대화가 연 시작의 결과로 이 대화를 깨우지 않는다.
    */
-  outcomeFor(participant: ParticipantId, take: boolean): StartView | null {
-    const r = [...this.records].reverse().find((x) => x.openedBy === participant);
+  outcomeFor(participant: ParticipantId, take: boolean, mine?: StartMine): StartView | null {
+    const r = this.lastOf(participant, mine);
     if (!r || r.status === 'waiting' || r.delivered) return null;
     if (take) r.delivered = true;
     return this.view(r);
   }
 
-  /** 그 참여자가 연 것 가운데 가장 나중 것(열려 있거나 닫힌 것). list_documents 가 싣는다. */
-  latestFor(participant: ParticipantId): StartView | null {
-    const r = [...this.records].reverse().find((x) => x.openedBy === participant);
+  /** 그 참여자가 연 것 가운데 가장 나중 것(열려 있거나 닫힌 것). list_documents 가 싣는다. mine 은 outcomeFor 와 같다. */
+  latestFor(participant: ParticipantId, mine?: StartMine): StartView | null {
+    const r = this.lastOf(participant, mine);
     return r ? this.view(r) : null;
   }
 
-  /** 그 참여자가 열어 둔 것이 있는가. aic watch 가 작업을 고르지 못해도 결과를 기다린다. */
-  waitingFor(participant: ParticipantId): StartView | null {
-    const r = this.records.find((x) => x.openedBy === participant && x.status === 'waiting');
+  /** 그 참여자가 열어 둔 것이 있는가. aic watch 가 작업을 고르지 못해도 결과를 기다린다. mine 은 outcomeFor 와 같다. */
+  waitingFor(participant: ParticipantId, mine?: StartMine): StartView | null {
+    const r = this.records.find((x) => x.openedBy === participant && x.status === 'waiting' && (!mine || mine(x.opener)));
     return r ? this.view(r) : null;
+  }
+
+  /**
+   * 그 작업을 만들었거나 이어서 하게 한 시작 가운데 가장 나중 것을 누가 열었는가(rawdev 2026-12-09). 아직 작업이 없는 watch 가 사람의 화면에서
+   * 작업을 고를 때, 다른 AI 대화가 create_document 로 연 작업을 건너뛴다. 그런 시작이 없으면(사람이 바로 만든 작업, 코어를 다시 켠 뒤) null 이다.
+   */
+  openerOf(documentId: string): { participant: ParticipantId; kind: 'human' | 'ai'; opener: StartOpener | null } | null {
+    const r = [...this.records].reverse().find((x) => x.document === documentId);
+    return r ? { participant: r.openedBy, kind: r.openedByKind, opener: r.opener } : null;
+  }
+
+  private lastOf(participant: ParticipantId, mine?: StartMine): StartRecord | undefined {
+    return [...this.records].reverse().find((x) => x.openedBy === participant && (!mine || mine(x.opener)));
   }
 }

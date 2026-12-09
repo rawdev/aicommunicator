@@ -11,6 +11,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { AI_ID, Auth, Engine, HUMAN_ID, openStorage } from '../../core/src/index.ts';
 import { codexShellNextSteps } from '../../core/src/data-folder.ts';
 import { startCoreServer } from '../../core/src/host/server.ts';
@@ -19,7 +21,9 @@ import { runner, story } from '../../../tests/conformance/helpers.ts';
 import { startHere } from './app.ts';
 import { askCoreToEnsureCodexServer } from './codex-server.ts';
 import { layout } from './paths.ts';
-import { askCoreForCodexWatch } from './watch-codex.ts';
+import { askCoreForCodexWatch, runCodexWatch } from './watch-codex.ts';
+import type { WatchWake } from './watch.ts';
+import { choose } from '../../../tests/e2e/start-helper.ts';
 
 const exec = promisify(execFile);
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -147,10 +151,11 @@ test('POST /api/codex-watch: 키가 있어야 하고, 대화 번호의 모양이
     const bad = (await (await post(core.url, core.ai, { thread: 'abc' })).json()) as { ok: boolean; error: string };
     assert.deepEqual([bad.ok, bad.error], [false, 'INVALID_INPUT']);
     assert.deepEqual(calls, [], '모양이 틀리면 부르지 않는다');
-    assert.deepEqual(await (await post(core.url, core.ai, { thread: THREAD.toUpperCase() })).json(), { ok: true, started: true, ready: false, note: 'Checking.' });
+    // link 는 그 watcher 를 이 대화의 MCP 연결에 이었는지다(rawdev 2026-12-09). MCP 연결이 없으면 none 이다
+    assert.deepEqual(await (await post(core.url, core.ai, { thread: THREAD.toUpperCase() })).json(), { ok: true, started: true, ready: false, note: 'Checking.', link: 'none' });
     assert.deepEqual(calls, [THREAD]);
     // 이 컴퓨터의 키면 사람 키도 받는다(aic watch 는 AI 키로 부른다)
-    assert.deepEqual(await (await post(core.url, core.human, { thread: THREAD })).json(), { ok: true, started: false, already: true, ready: true });
+    assert.deepEqual(await (await post(core.url, core.human, { thread: THREAD })).json(), { ok: true, started: false, already: true, ready: true, link: 'none' });
     const none = (await (await post(bare.url, bare.ai, { thread: THREAD })).json()) as { ok: boolean; reason: string };
     assert.deepEqual([none.ok, none.reason], [false, 'unavailable']);
   } finally {
@@ -214,6 +219,111 @@ test('Codex 의 셸(CODEX_THREAD_ID)에서 aic watch 는 기다리지 않고 코
   } finally {
     await core.close();
     await bare.close();
+  }
+});
+
+test('POST /api/codex-watch: codex_thread 없이 붙은 Codex 대화가 꼭 하나면 그 MCP 연결에 watcher 를 잇고, watcher 는 그 대화가 일하는 작업을 따른다. 없거나 여럿이면 짐작하지 않는다(rawdev 2026-12-09)', { timeout: 90_000 }, async () => {
+  const data = tmp();
+  const T = '00000000-0000-4000-8000-0000000000e1';
+  const OTHER = '00000000-0000-4000-8000-0000000000e2';
+  const stop = new AbortController();
+  const sent: WatchWake[] = [];
+  const logs: string[] = [];
+  let watcher = null as Promise<unknown> | null;
+  // Codex 의 셸에서 켠 aic watch 가 코어에 부탁하면 코어가 켜는 watcher 를 이 프로세스 안에서 돌린다. T 만 켜고 다른 번호는 켠 것으로만 답한다
+  const core = await fakeCore((thread) => {
+    if (thread === T) {
+      const first = watcher === null;
+      watcher ??= runCodexWatch({ url: core.url, key: core.ai, data, thread, signal: stop.signal, log: (l) => { logs.push(l); }, send: async (w) => { sent.push(w); } });
+      return first ? { started: true, ready: true } : { started: false, already: true, ready: true };
+    }
+    return { started: true, ready: true };
+  });
+  const clients: Array<{ client: Client; transport: StreamableHTTPClientTransport }> = [];
+  const connect = async (name: string) => {
+    const client = new Client({ name, version: '0' });
+    const transport = new StreamableHTTPClientTransport(new URL(`${core.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${core.ai}` } } });
+    await client.connect(transport);
+    clients.push({ client, transport });
+    return { client, transport };
+  };
+  const call = async (c: Client, tool: string, args: Record<string, unknown>) => JSON.parse(((await c.callTool({ name: tool, arguments: args })) as { content: Array<{ text: string }> }).content[0].text);
+  const asPerson = async (p: string, body?: unknown) =>
+    (await fetch(`${core.url}${p}`, { method: body === undefined ? 'GET' : 'POST', headers: { authorization: `Bearer ${core.human}`, 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })).json();
+  const ask = async (thread: string) => (await (await fetch(`${core.url}/api/codex-watch`, { method: 'POST', headers: { authorization: `Bearer ${core.ai}`, 'content-type': 'application/json' }, body: JSON.stringify({ thread }) })).json()) as { link?: string };
+  const focusOf = async (thread: string) => (await (await fetch(`${core.url}/api/watch-focus?thread=${thread}`, { headers: { authorization: `Bearer ${core.ai}` } })).json()) as { document: string | null; from: string | null };
+  const screens: AbortController[] = [];
+  const openScreen = async (doc: string) => {
+    const ctl = new AbortController();
+    const res = await fetch(`${core.url}/api/documents/${doc}/events`, { headers: { authorization: `Bearer ${core.human}` }, signal: ctl.signal });
+    const reader = res.body!.getReader();
+    await reader.read();
+    void (async () => {
+      for (;;) if ((await reader.read()).done) return;
+    })().catch(() => undefined);
+    screens.push(ctl);
+  };
+  const select = async (doc: string, said: string) => {
+    const base = (await asPerson(`/api/documents/${doc}/instances`)).latest;
+    const r = await asPerson(`/api/documents/${doc}/concept-selections`, { base, role: 'change', said, payload: { format: 'test/1' }, records: [] });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    return r.selection as string;
+  };
+  const waitFor = async (fn: () => boolean, what: string) => {
+    for (let i = 0; i < 200 && !fn(); i++) await sleep(50);
+    assert.ok(fn(), `${what}: ${JSON.stringify(logs)}`);
+  };
+  try {
+    const A = (await asPerson('/api/documents', { title: 'Codex 의 작업', plugin: story.manifest.id })).documentId as string;
+    // 연결이 없으면 none, codex_thread 가 없는 Codex 대화가 둘이면 several 이고 어느 쪽에도 잇지 않는다. Codex 가 아닌 대화는 세지 않는다
+    assert.equal((await ask(OTHER)).link, 'none');
+    const codex = await connect('codex-mcp-client');
+    const second = await connect('codex-mcp-client');
+    const claude = await connect('claude-code');
+    assert.equal((await ask(OTHER)).link, 'several');
+    await second.transport.terminateSession();
+    await second.client.close();
+    // Codex 대화가 codex_thread 없이 A 에서 일한다. Codex 의 셸에서 켠 watcher 를 그 연결에 이으면 바로 A 를 따른다
+    await codex.client.callTool({ name: 'read_concept', arguments: { document: A } });
+    assert.equal((await ask(T)).link, 'linked');
+    assert.deepEqual(await focusOf(T), { ok: true, document: A, from: 'ai' });
+    await waitFor(() => logs.some((l) => l.includes(`is working in work ${A}. Watching that work.`)), 'A 를 따름');
+    assert.equal((await ask(T)).link, 'known', '이미 이은 대화 번호다');
+    // 이은 뒤의 start_work 는 codex_thread 가 없어도 그 대화 번호로 watcher 의 상태를 알린다
+    const again = await call(codex.client, 'start_work', { client: 'codex' });
+    assert.deepEqual([again.wake.how, again.wake.ready], ['codex_watch', true], JSON.stringify(again.wake));
+
+    // Claude 가 새 작업 B 를 만들고 화면이 B 를 열어도 Codex 의 watcher 는 A 에 머문다. B 의 선택과 Claude 의 시작 결과로 깨지 않는다
+    const opened = await call(claude.client, 'create_document', { title: 'Claude 의 작업', plugin: story.manifest.id });
+    const B = (await choose(core.url, core.human, opened)).documentId;
+    await openScreen(B);
+    const sb = await select(B, 'B 를 고쳐');
+    const sa = await select(A, 'A 를 고쳐');
+    await waitFor(() => sent.some((x) => x.document === A && x.id === sa), 'A 의 선택');
+    assert.ok(!sent.some((x) => x.document === B || x.id === opened.start), JSON.stringify(sent));
+    assert.ok(!logs.some((l) => l.includes(B)), JSON.stringify(logs));
+    await codex.client.callTool({ name: 'read_selection', arguments: { document: A, selection: sa } });
+    // Codex 가 B 의 도구를 부르면 B 로 옮긴다
+    await codex.client.callTool({ name: 'read_concept', arguments: { document: B } });
+    await waitFor(() => logs.some((l) => l.includes(`is working in work ${B}. Watching that work.`)), 'B 로 옮김');
+    await waitFor(() => sent.some((x) => x.document === B && x.id === sb), '옮긴 뒤 B 의 선택');
+  } finally {
+    stop.abort();
+    await watcher?.catch(() => undefined);
+    for (const s of screens) s.abort();
+    for (const c of clients) await c.client.close().catch(() => undefined);
+    await core.close();
+  }
+});
+
+test('askCoreForCodexWatch: 코어가 watcher 를 그 대화에 이었는지에 따라 마지막 줄이 다르다(rawdev 2026-12-09)', async () => {
+  const answer = (body: unknown) => (async () => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })) as typeof fetch;
+  const last = async (link?: string) => (await askCoreForCodexWatch({ url: 'http://127.0.0.1:9', key: 'k', thread: THREAD, fetch: answer({ ok: true, started: true, ready: true, ...(link ? { link } : {}) }) })).lines.at(-1);
+  assert.equal(await last('linked'), 'AIC linked this watcher to the AIC connection of this conversation, so it follows the work you call tools on. If you call start_work again, pass codex_thread set to CODEX_THREAD_ID.');
+  assert.equal(await last('known'), 'The watcher follows the work you call tools on.');
+  assert.equal(await last('several'), 'Several Codex conversations are connected to AIC without codex_thread, so AIC cannot tell which one is this. Call start_work with codex_thread set to CODEX_THREAD_ID, so that the watcher follows the work you call tools on.');
+  for (const link of ['none', undefined]) {
+    assert.equal(await last(link), 'If you have not done it yet, call start_work with codex_thread set to CODEX_THREAD_ID, so that the watcher follows the work you call tools on.', String(link));
   }
 });
 

@@ -202,10 +202,10 @@ test('needsAiAnswer: waiting_ai 가운데 AI 가 반대하지 않은 제안만 �
   assert.equal(needsAiAnswer(undefined), false);
 });
 
-test('wakeLine 은 제안 id, 작업, 목적지, 누가 시작했는지, 이유를 한 줄로 적는다', () => {
+test('wakeLine 은 제안 id, 작업, 목적지, 누가 시작했는지, 이유를 한 줄로 적는다. 다시 켤 때는 그 작업을 --document 로 붙이라고 한다(rawdev 2026-12-09)', () => {
   assert.equal(
     wakeLine('d1', proposal()),
-    'Switch proposal sw3 is waiting for the AI to confirm (work d1, from p1 to p2 스토리 목록, started by a person). Read the person\'s changes with read_changes, get the base with read_concept, answer with answer_switch, then run this command again.',
+    'Switch proposal sw3 is waiting for the AI to confirm (work d1, from p1 to p2 스토리 목록, started by a person). Read the person\'s changes with read_changes, get the base with read_concept, answer with answer_switch, then run this command again with --document d1.',
   );
   const line = wakeLine('d1', proposal({ reason: '장면을 고친다' }));
   assert.ok(line.includes('started by a person, reason: 장면을 고친다)'), line);
@@ -219,7 +219,7 @@ test('wakeLine 에 답의 재료가 있으면 기준 hN 과 아직 보지 않은
   // 사람의 변경이 없으면 그 기준으로 바로 답하게 한다
   assert.equal(
     wakeLine('d1', proposal(), { latest: 'h9', pending: [], more: 0 }),
-    `${head} The person has no new changes. Call answer_switch right away with base_revision h9. After you answer, run this command again.`,
+    `${head} The person has no new changes. Call answer_switch right away with base_revision h9. After you answer, run this command again with --document d1.`,
   );
   // 있으면 줄마다 revision, 이름, 요약이다. 요약 속 줄바꿈은 한 줄로 모은다
   const two = wakeLine('d1', proposal(), {
@@ -236,7 +236,7 @@ test('wakeLine 에 답의 재료가 있으면 기준 hN 과 아직 보지 않은
       `${head} 2 change(s) you have not seen yet:`,
       '- h12 사람: 장면 s2 를 고쳤다',
       '- h13 사람: 메모를 더했다 둘째 줄',
-      'If this summary is enough to decide, call answer_switch with base_revision h14. If you need more, call read_changes. After you answer, run this command again.',
+      'If this summary is enough to decide, call answer_switch with base_revision h14. If you need more, call read_changes. After you answer, run this command again with --document d1.',
     ].join('\n'),
   );
   // 열 개를 넘으면 나머지는 개수만 적고, 앞의 수는 전체다
@@ -246,7 +246,7 @@ test('wakeLine 에 답의 재료가 있으면 기준 hN 과 아직 보지 않은
   assert.equal(many.filter((l) => l.startsWith('- h')).length, 10);
   assert.equal(many[11], '- Read the other 3 with read_changes.');
   assert.ok(many[12].includes('call answer_switch with base_revision h30.'), many[12]);
-  assert.ok(many[12].endsWith('After you answer, run this command again.'));
+  assert.ok(many[12].endsWith('After you answer, run this command again with --document d1.'));
 });
 
 test('runWatch: /waiting 을 읽지 못하면 예전 한 줄로 깨운다', { timeout: 20_000 }, async () => {
@@ -288,8 +288,9 @@ test('watchCommand 는 인자마다 큰따옴표로 감싸고 역슬래시를 �
 
 type Started = Awaited<ReturnType<typeof startHere>>;
 
-async function connectAi(started: Started) {
-  const client = new Client({ name: 'watch-test', version: '0' });
+/** name 은 initialize 의 앱 이름이다. Codex 의 대화로 보이려면 codex 가 든 이름(Codex 는 codex-mcp-client)을 준다. */
+async function connectAi(started: Started, name = 'watch-test') {
+  const client = new Client({ name, version: '0' });
   await client.connect(new StreamableHTTPClientTransport(new URL(`${started.core.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${started.core.keys.ai}` } } }));
   return client;
 }
@@ -412,7 +413,8 @@ test('runWatch 와 실제 코어: 옛 코어가 남긴 AI 의 확인을 기다�
     assert.equal(declined.ok, true, JSON.stringify(declined));
     assert.equal(declined.proposal.status, 'waiting_ai');
     const quiet = await runWatch({ url, key, document: doc, timeoutMs: 800 });
-    assert.deepEqual(quiet, { code: 4, line: 'While waiting, there was no switch proposal to answer, no new selection, and no result for a work to start.' });
+    // 끝날 때 지켜본 작업을 적어, 다시 켤 때 --document 로 붙이게 한다(rawdev 2026-12-09)
+    assert.deepEqual(quiet, { code: 4, line: `While waiting, there was no switch proposal to answer, no new selection, and no result for a work to start. It was watching work ${doc}; when you run it again, add --document ${doc}.` });
 
     // AI 가 연 제안(waiting_human)에도 깨우지 않는다
     const cancelled = await human(started, `/api/documents/${doc}/switch`, { proposal: proposed.proposal.id, action: 'cancel', base: (await human(started, `/api/documents/${doc}/instances`)).latest });
@@ -512,13 +514,13 @@ test('runWatch 와 실제 코어: 사람이 선택과 말을 보내면 깨우고
     const woke = await watching;
     assert.equal(woke.code, 0, woke.line);
     assert.equal(woke.line.split('\n')[0], `Person sent selection ${first} (work ${doc}, pointed at on screen p1, said: "여기를 고쳐").`);
-    assert.ok(woke.line.endsWith(`Read selection ${first} with read_selection and do what the person said. Tell the person what you did in one or two sentences, then run this command again.`), woke.line);
+    assert.ok(woke.line.endsWith(`Read selection ${first} with read_selection and do what the person said. Tell the person what you did in one or two sentences, then run this command again with --document ${doc}.`), woke.line);
 
     // 읽기 전에 다시 켜면 바로 깨운다. read_selection 으로 읽은 뒤에는 깨우지 않는다
     assert.equal((await runWatch({ url, key, document: doc, timeoutMs: 5_000 })).code, 0);
     const read = (await ai.callTool({ name: 'read_selection', arguments: { document: doc } })) as { content: Array<{ text: string }> };
     assert.match(read.content[0].text, new RegExp(`^Selection ${first} \\(current selection\\), `));
-    assert.deepEqual(await runWatch({ url, key, document: doc, timeoutMs: 800 }), { code: 4, line: 'While waiting, there was no switch proposal to answer, no new selection, and no result for a work to start.' });
+    assert.deepEqual(await runWatch({ url, key, document: doc, timeoutMs: 800 }), { code: 4, line: `While waiting, there was no switch proposal to answer, no new selection, and no result for a work to start. It was watching work ${doc}; when you run it again, add --document ${doc}.` });
 
     // 사람이 바꾼 뒤 새 선택을 보내면 그 변경의 요약을 함께 싣는다
     const memo = await human(started, `/api/documents/${doc}/operations`, { requestId: 'h-memo', base: await latest(), steps: [{ op: 'core.memo.add', input: { text: '사람의 메모' } }] });
@@ -567,7 +569,7 @@ test('runWatch 와 실제 코어: 사람이 화면에서 고르기만 한 것으
       const r = await human(started, `/api/documents/${doc}/picks`, { pick });
       assert.equal(r.ok, true, JSON.stringify(r));
     }
-    assert.deepEqual(await watching, { code: 4, line: 'While waiting, there was no switch proposal to answer, no new selection, and no result for a work to start.' });
+    assert.deepEqual(await watching, { code: 4, line: `While waiting, there was no switch proposal to answer, no new selection, and no result for a work to start. It was watching work ${doc}; when you run it again, add --document ${doc}.` });
     // 켜자마자 읽는 /waiting 에도 들지 않는다
     assert.equal((await runWatch({ url, key, document: doc, timeoutMs: 800 })).code, 4);
     // AI 는 read_selection 으로 읽는다
@@ -590,7 +592,8 @@ test('runWatch 와 실제 코어: 사람이 화면에서 고르기만 한 것으
 test('watch-codex 는 다시 켜도 같은 알림을 한 번만 보내고 AIC 응답 뒤 다음 알림을 보낸다', { timeout: 30_000 }, async () => {
   const data = tmp();
   const started = await startWithoutCursor({ layout: layout(here), port: 0, data, log: () => undefined });
-  const ai = await connectAi(started);
+  // 시작할 작업을 여는 것은 그 Codex 대화다. Codex 가 아닌 대화(Claude Code 같은 것)가 연 시작의 결과는 Codex 의 watcher 에 오지 않는다(rawdev 2026-12-09)
+  const ai = await connectAi(started, 'codex-mcp-client');
   const sent: WatchWake[] = [];
   const logs: string[] = [];
   const resumeWarning = 'Codex 재개 경고';
@@ -624,7 +627,8 @@ test('watch-codex 는 다시 켜도 같은 알림을 한 번만 보내고 AIC �
     await assert.rejects(runCodexWatch(options), /is already being watched/);
     stop.abort();
     assert.equal((await watching).code, 4);
-    const peek = async () => (await fetch(`${options.url}/api/watch-waiting`, { headers: { authorization: `Bearer ${options.key}` } })).json();
+    // 이 Codex 대화의 watcher 가 읽는 것처럼 대화 번호를 붙인다. 번호 없이 읽는 것(--document 없이 켠 aic watch)에는 Codex 대화가 연 시작이 오지 않는다(rawdev 2026-12-09)
+    const peek = async () => (await fetch(`${options.url}/api/watch-waiting?thread=${options.thread}`, { headers: { authorization: `Bearer ${options.key}` } })).json();
     assert.equal((await peek()).start.id, opened.start, 'Codex 에 넣는 것만으로 시작 결과를 소비하지 않는다');
     assert.equal((await peek()).start.id, opened.start);
     stop = new AbortController();
@@ -683,7 +687,7 @@ test('watch-codex: Codex 를 실행하지 못해 보내지 못한 알림은 기�
   for (const notSent of [true, false]) {
     const data = tmp();
     const started = await startWithoutCursor({ layout: layout(here), port: 0, data, log: () => undefined });
-    const ai = await connectAi(started);
+    const ai = await connectAi(started, 'codex-mcp-client');
     const logs: string[] = [];
     const base = { url: started.core.url, key: started.core.keys.ai, data, thread, log: (line: string) => { logs.push(line); } };
     const tried: WatchWake[] = [];
@@ -848,7 +852,7 @@ async function sendSelection(started: Started, doc: string, said: string): Promi
   return r.selection as string;
 }
 
-test('--document 없이 켠 aic watch 는 작업이 여럿이면 사람이 화면에서 마지막으로 연 작업을 지켜보고, 다른 작업을 열면 옮긴다. 연 작업이 없을 때만 code 2 다(rawdev 2026-12-07)', { timeout: 60_000 }, async () => {
+test('--document 없이 켠 aic watch 는 작업이 여럿이면 사람이 화면에서 마지막으로 연 작업을 고르고(rawdev 2026-12-07), 고른 뒤에는 다른 작업을 열어도 옮기지 않는다(rawdev 2026-12-09). 연 작업이 없을 때만 code 2 다', { timeout: 60_000 }, async () => {
   const data = tmp();
   const started = await startHere({ layout: layout(here), port: 0, data, log: () => undefined });
   const ai = await connectAi(started);
@@ -892,16 +896,27 @@ test('--document 없이 켠 aic watch 는 작업이 여럿이면 사람이 화�
     assert.ok(woke.line.startsWith(`Person sent selection ${sb} (work ${B},`), woke.line);
     await ai.callTool({ name: 'read_selection', arguments: { document: B } });
 
-    // 지켜보는 동안 사람이 A 를 열면 다시 켜지 않고 A 로 옮긴다. A 에서 보낸 선택으로 깨운다
-    const moving = runWatch({ url, key, timeoutMs: 20_000 });
+    // 깨우는 글은 다시 켤 때 그 작업을 --document 로 붙이라고 한다(rawdev 2026-12-09)
+    assert.ok(woke.line.endsWith(`then run this command again with --document ${B}.`), woke.line);
+
+    // 지켜보는 동안 사람이 A 를 열어도 B 에 머문다(rawdev 2026-12-09). 같은 코어의 다른 AI 대화가 화면에 연 작업으로 가지 않게 하려는 것이다.
+    // A 에서 보낸 선택으로는 깨우지 않고 B 에서 보낸 선택으로 깨운다
+    const staying = runWatch({ url, key, timeoutMs: 20_000 });
     await until(() => watchingOf(B), '다시 B 를 지켜봄');
     closing.push(await openScreen(started, A));
-    await until(async () => (await watchingOf(A)) && !(await watchingOf(B)), 'A 로 옮김');
-    assert.equal(await Promise.race([moving.then(() => 'ended'), sleep(300).then(() => 'waiting')]), 'waiting', '옮길 때 끝나지 않는다');
+    await sleep(600);
+    assert.equal(await watchingOf(A), false, '사람이 A 를 열자 A 로 옮겼다');
+    assert.equal(await watchingOf(B), true);
     const sa = await sendSelection(started, A, 'A 의 여기');
-    const movedWoke = await moving;
-    assert.equal(movedWoke.code, 0, movedWoke.line);
-    assert.ok(movedWoke.line.startsWith(`Person sent selection ${sa} (work ${A},`), movedWoke.line);
+    assert.equal(await Promise.race([staying.then(() => 'ended'), sleep(600).then(() => 'waiting')]), 'waiting', 'A 의 선택으로 깨웠다');
+    const sb2 = await sendSelection(started, B, 'B 의 다른 곳');
+    const stayedWoke = await staying;
+    assert.equal(stayedWoke.code, 0, stayedWoke.line);
+    assert.ok(stayedWoke.line.startsWith(`Person sent selection ${sb2} (work ${B},`), stayedWoke.line);
+    await ai.callTool({ name: 'read_selection', arguments: { document: B } });
+    // 새로 켠 watch 는 그때 화면에서 마지막으로 연 A 를 고르고 아직 읽지 않은 A 의 선택으로 깨운다
+    const fresh = await runWatch({ url, key, timeoutMs: 5_000 });
+    assert.ok(fresh.line.startsWith(`Person sent selection ${sa} (work ${A},`), fresh.line);
     await ai.callTool({ name: 'read_selection', arguments: { document: A } });
 
     // --document 로 정한 watch 는 사람이 다른 작업을 열어도 옮기지 않는다
@@ -936,10 +951,10 @@ test('Codex 의 aic watch 는 그 대화의 AI 가 아직 작업 도구를 부�
   const helper = await connectAi(started);
   const ai = await connectAi(started);
   const closing: Array<() => Promise<void>> = [];
+  // 사람이 만든 작업이다. 다른 AI 대화가 create_document 로 연 작업은 이 대화의 watcher 가 화면에서 고르지 않는다(rawdev 2026-12-09, 아래 시험)
   const make = async (title: string) => {
-    const made = await choose(started.core.url, started.core.keys.human, await call(helper, 'create_document', { title, plugin: 'aic.story' }));
-    assert.equal(made.ok, true, JSON.stringify(made));
-    await call(helper, 'list_documents', {});
+    const made = await human(started, '/api/documents', { title, plugin: 'aic.story' });
+    assert.ok(made.documentId, JSON.stringify(made));
     return made.documentId as string;
   };
   const focusOf = async (thread?: string) =>
@@ -1004,10 +1019,214 @@ test('Codex 의 aic watch 는 그 대화의 AI 가 아직 작업 도구를 부�
   }
 });
 
+/** AIC_NO_CODEX_WATCH 로 켠 코어. start_work 의 codex_thread 가 Codex 를 깨우는 명령을 켜지 않고, 시험이 runCodexWatch 를 이 프로세스 안에서 돌린다. */
+async function startWithoutCodexWatch(data: string): Promise<Started> {
+  const before = process.env.AIC_NO_CODEX_WATCH;
+  process.env.AIC_NO_CODEX_WATCH = '1';
+  try {
+    return await startHere({ layout: layout(here), port: 0, data, log: () => undefined });
+  } finally {
+    if (before === undefined) delete process.env.AIC_NO_CODEX_WATCH;
+    else process.env.AIC_NO_CODEX_WATCH = before;
+  }
+}
+
+/** 이 프로세스 안에서 돈 Codex 대화의 watcher. 보낸 알림과 남긴 줄을 모은다. */
+function codexWatcher(started: Started, data: string, thread: string) {
+  const w = { stop: new AbortController(), sent: [] as WatchWake[], logs: [] as string[], done: Promise.resolve() as Promise<unknown> };
+  w.done = runCodexWatch({
+    url: started.core.url, key: started.core.keys.ai, data, thread, signal: w.stop.signal,
+    log: (line: string) => { w.logs.push(line); },
+    send: async (wake: WatchWake) => { w.sent.push(wake); },
+  });
+  return w;
+}
+const waitFor = async (fn: () => boolean | Promise<boolean>, what: string) => {
+  for (let i = 0; i < 200; i++) {
+    if (await fn()) return;
+    await sleep(50);
+  }
+  assert.fail(`${what} 을 기다리다 끝났다`);
+};
+
+test('한 코어에 Codex 와 Claude Code: Claude 가 새 작업을 만들고 화면이 그 작업을 열어도 Codex 의 watcher 는 Codex 의 작업에 머물고, Claude 의 시작 결과와 그 작업의 선택으로 깨지 않는다. Codex 가 그 작업의 도구를 부르면 옮긴다(rawdev 2026-12-09)', { timeout: 90_000 }, async () => {
+  const data = tmp();
+  const started = await startWithoutCodexWatch(data);
+  const T = '55555555-5555-4555-8555-555555555555';
+  const codex = await connectAi(started, 'codex-mcp-client');
+  const claude = await connectAi(started, 'claude-code');
+  const closing: Array<() => Promise<void>> = [];
+  const focusOf = async (thread?: string) =>
+    (await (await fetch(`${started.core.url}/api/watch-focus${thread ? `?thread=${thread}` : ''}`, { headers: { authorization: `Bearer ${started.core.keys.ai}` } })).json()) as { document: string | null; from: string | null; skipped?: string[] };
+  let w: ReturnType<typeof codexWatcher> | null = null;
+  try {
+    // Codex 가 codex_thread 로 start_work 를 부르고 작업 A 를 만들어 일한다. 화면은 A 를 연다
+    assert.equal((await call(codex, 'start_work', { client: 'codex', codex_thread: T })).ok, true);
+    const madeA = await choose(started.core.url, started.core.keys.human, await call(codex, 'create_document', { title: 'Codex 의 작업', plugin: 'aic.story' }));
+    const A = madeA.documentId;
+    assert.equal((await call(codex, 'list_documents', {})).start.document, A);
+    closing.push(await openScreen(started, A));
+    await codex.callTool({ name: 'read_concept', arguments: { document: A } });
+    w = codexWatcher(started, data, T);
+    const watcher = w;
+    await waitFor(() => watcher.logs.some((l) => l.includes(`is working in work ${A}. Watching that work.`)), 'A 를 지켜봄');
+
+    // Claude Code 가 같은 코어에서 start_work 를 부르고 작업 B 를 만든다. 사람이 선택창에서 고르고 화면이 B 를 연다
+    assert.equal((await call(claude, 'start_work', { client: 'claude-code' })).ok, true);
+    const opened = await call(claude, 'create_document', { title: 'Claude 의 작업', plugin: 'aic.story' });
+    const B = (await choose(started.core.url, started.core.keys.human, opened)).documentId;
+    closing.push(await openScreen(started, B));
+    await sleep(1500);
+    assert.ok(!watcher.logs.some((l) => l.includes(B)), `Codex 의 watcher 가 B 로 옮겼다: ${JSON.stringify(watcher.logs)}`);
+    assert.ok(!watcher.sent.some((x) => x.kind === 'start' && x.id === opened.start), 'Claude 의 시작 결과로 Codex 를 깨웠다');
+    assert.deepEqual(await focusOf(T), { ok: true, document: A, from: 'ai' });
+    // Claude 의 시작 결과는 Claude 에게 간다. --document 없이 켠 Claude 의 aic watch 는 화면의 B 를 고른다
+    assert.equal((await call(claude, 'list_documents', {})).start.document, B);
+    assert.deepEqual(await focusOf(), { ok: true, document: B, from: 'screen' });
+    // Codex 의 list_documents 는 Claude 의 시작을 싣지 않고 자기가 연 A 의 시작을 싣는다
+    assert.equal((await call(codex, 'list_documents', {})).start?.document, A);
+
+    // B 에서 보낸 선택은 Codex 를 깨우지 않고, A 에서 보낸 선택은 깨운다
+    const sb = await sendSelection(started, B, 'B 를 고쳐');
+    const sa = await sendSelection(started, A, 'A 를 고쳐');
+    await waitFor(() => watcher.sent.some((x) => x.kind === 'selection' && x.document === A && x.id === sa), 'A 의 선택');
+    assert.ok(!watcher.sent.some((x) => x.document === B), 'B 의 선택이 Codex 에 왔다');
+    await codex.callTool({ name: 'read_selection', arguments: { document: A, selection: sa } });
+
+    // Codex 가 B 의 도구를 부르면 그때 B 로 옮기고, 아직 읽지 않은 B 의 선택이 온다
+    await codex.callTool({ name: 'read_concept', arguments: { document: B } });
+    await waitFor(() => watcher.logs.some((l) => l.includes(`is working in work ${B}. Watching that work.`)), 'B 로 옮김');
+    await waitFor(() => watcher.sent.some((x) => x.kind === 'selection' && x.document === B && x.id === sb), '옮긴 뒤 B 의 선택');
+  } finally {
+    w?.stop.abort();
+    await w?.done.catch(() => undefined);
+    for (const close of closing) await close();
+    for (const c of [codex, claude]) await c.close();
+    await started.stop();
+  }
+});
+
+test('아직 작업이 없는 Codex 의 watcher 는 화면에서 처음 작업을 고르고 그 뒤 화면을 따라 옮기지 않는다. 다른 AI 대화가 create_document 로 연 작업은 고르지 않고 다음 작업을 고른다(rawdev 2026-12-09)', { timeout: 90_000 }, async () => {
+  const data = tmp();
+  const started = await startWithoutCodexWatch(data);
+  const T = '66666666-6666-4666-8666-666666666666';
+  const claude = await connectAi(started, 'claude-code');
+  const codex = await connectAi(started, 'codex-mcp-client');
+  const closing: Array<() => Promise<void>> = [];
+  const focusOf = async (thread?: string) =>
+    (await (await fetch(`${started.core.url}/api/watch-focus${thread ? `?thread=${thread}` : ''}`, { headers: { authorization: `Bearer ${started.core.keys.ai}` } })).json()) as { document: string | null; from: string | null; skipped?: string[] };
+  const byPerson = async (title: string) => (await human(started, '/api/documents', { title, plugin: 'aic.story' })).documentId as string;
+  let w: ReturnType<typeof codexWatcher> | null = null;
+  try {
+    const A = await byPerson('사람의 작업 A');
+    const C = await byPerson('사람의 작업 C');
+    // Claude 가 만든 작업 B 를 화면이 연다. 대화 번호가 T 인 watcher 는 그 작업을 건너뛰고, 화면에 다른 작업이 없으니 기다린다
+    assert.equal((await call(claude, 'start_work', { client: 'claude-code' })).ok, true);
+    const B = (await choose(started.core.url, started.core.keys.human, await call(claude, 'create_document', { title: 'Claude 의 작업', plugin: 'aic.story' }))).documentId;
+    await call(claude, 'list_documents', {});
+    closing.push(await openScreen(started, B));
+    assert.deepEqual(await focusOf(T), { ok: true, document: null, from: null, skipped: [B] });
+    w = codexWatcher(started, data, T);
+    const watcher = w;
+    await sleep(1000);
+    assert.ok(!watcher.logs.some((l) => l.includes('Watching that work.')), JSON.stringify(watcher.logs));
+    assert.equal(await Promise.race([watcher.done.then(() => 'ended'), sleep(100).then(() => 'running')]), 'running');
+    // --document 없이 켠 aic watch(Claude 의 것)는 B 를 고른다. 자기 대화가 연 작업이다
+    assert.deepEqual(await focusOf(), { ok: true, document: B, from: 'screen' });
+
+    // 사람이 A 를 열면 그 작업을 고른다
+    closing.push(await openScreen(started, A));
+    await waitFor(() => watcher.logs.some((l) => l.includes(`the person opened work ${A} on the screen last. Watching that work.`)), '화면의 A 를 고름');
+    // 그 뒤 사람이 C 를 열어도 A 에 머문다. C 의 선택은 오지 않고 A 의 선택이 온다
+    closing.push(await openScreen(started, C));
+    await sleep(800);
+    assert.ok(!watcher.logs.some((l) => l.includes(C)), `화면을 따라 C 로 옮겼다: ${JSON.stringify(watcher.logs)}`);
+    const sc = await sendSelection(started, C, 'C 를 고쳐');
+    const sa = await sendSelection(started, A, 'A 를 고쳐');
+    await waitFor(() => watcher.sent.some((x) => x.document === A && x.id === sa), 'A 의 선택');
+    assert.ok(!watcher.sent.some((x) => x.document === C), 'C 의 선택이 왔다');
+
+    // 이 대화의 AI 가 C 의 도구를 부르면 C 로 옮긴다
+    assert.equal((await call(codex, 'start_work', { client: 'codex', codex_thread: T })).ok, true);
+    await codex.callTool({ name: 'read_concept', arguments: { document: C } });
+    await waitFor(() => watcher.logs.some((l) => l.includes(`is working in work ${C}. Watching that work.`)), 'C 로 옮김');
+    await waitFor(() => watcher.sent.some((x) => x.document === C && x.id === sc), '옮긴 뒤 C 의 선택');
+  } finally {
+    w?.stop.abort();
+    await w?.done.catch(() => undefined);
+    for (const close of closing) await close();
+    for (const c of [codex, claude]) await c.close();
+    await started.stop();
+  }
+});
+
+test('Codex 의 watcher 가 지켜보던 작업을 읽지 못하게 되면(저장소를 목록에서 뺌) 그 작업을 놓고 화면에서 다시 고른다(rawdev 2026-12-09)', { timeout: 30_000 }, async () => {
+  // 작업을 읽지 못하는 코어를 흉내 낸 작은 서버. 지금 코어에는 작업을 지우는 요청이 없고, 저장소를 빼는 시험은 AppData 밖의 폴더가 있어야 한다.
+  // 읽지 못한 작업은 지금 코어처럼 200 과 ok: false 로 답한다
+  const state = { focus: { document: 'G', from: 'screen' } as { document: string | null; from: string | null }, gone: new Set<string>() };
+  const globals = new Set<http.ServerResponse>();
+  const streams = new Map<string, Set<http.ServerResponse>>();
+  const srv = http.createServer((req, res) => {
+    const u = new URL(req.url ?? '/', 'http://core');
+    const json = (b: unknown) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(b));
+    };
+    const sse = (set: Set<http.ServerResponse>) => {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write(': connected\n\n');
+      set.add(res);
+      req.on('close', () => set.delete(res));
+    };
+    if (u.pathname === '/api/events') return sse(globals);
+    if (u.pathname === '/api/watch-focus') return json({ ok: true, ...state.focus });
+    if (u.pathname === '/api/watch-waiting') return json({ ok: true, start: null, waiting: null });
+    if (u.pathname === '/api/documents') return json([{ id: 'A', title: '남는 작업' }, { id: 'G', title: '뺄 작업' }].filter((d) => !state.gone.has(d.id)));
+    const m = /^\/api\/documents\/([^/]+)\/(events|watch-waiting|instances)$/.exec(u.pathname);
+    if (m && m[2] === 'events') {
+      const set = streams.get(m[1]) ?? new Set<http.ServerResponse>();
+      streams.set(m[1], set);
+      return sse(set);
+    }
+    if (m && state.gone.has(m[1])) return json({ ok: false, error: 'NOT_FOUND', summary: `There is no work ${m[1]}` });
+    if (m) return json({ ok: true, latest: 'h1', pending: [], more: 0, proposal: null, selection: null, start: null });
+    res.writeHead(404, { 'content-type': 'application/json' });
+    res.end('{}');
+  });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()));
+  const data = tmp();
+  const stop = new AbortController();
+  const logs: string[] = [];
+  const url = `http://127.0.0.1:${(srv.address() as { port: number }).port}`;
+  const done = runCodexWatch({ url, key: 'k', data, thread: '77777777-7777-4777-8777-777777777777', signal: stop.signal, log: (l) => { logs.push(l); }, send: async () => undefined });
+  const push = (set: Set<http.ServerResponse> | undefined, kind: string, d: string) => {
+    for (const res of set ?? []) res.write(`event: ${kind}\ndata: ${d}\n\n`);
+  };
+  try {
+    await waitFor(() => logs.some((l) => l.includes('opened work G on the screen last. Watching that work.')) && (streams.get('G')?.size ?? 0) > 0, '화면의 G 를 고름');
+    // G 를 읽지 못하게 된 뒤 그 작업의 알림 연결에 알림이 오면 다시 읽다가 읽지 못한다. watcher 는 끝나지 않고 G 를 놓는다
+    state.gone.add('G');
+    push(streams.get('G'), 'start', 'start-1');
+    await waitFor(() => logs.some((l) => l.includes('Stopped watching work G.')), 'G 를 놓음');
+    assert.equal(logs.find((l) => l.includes('Stopped watching work G.')), 'Could not read work G: There is no work G. Stopped watching work G.');
+    assert.equal(await Promise.race([done.then(() => 'ended'), sleep(200).then(() => 'running')]), 'running');
+    // 사람이 화면에서 A 를 열면 그 작업을 고른다
+    state.focus = { document: 'A', from: 'screen' };
+    push(globals, 'focus', 'screen');
+    await waitFor(() => logs.some((l) => l.includes('opened work A on the screen last. Watching that work.')), '화면의 A 를 고름');
+  } finally {
+    stop.abort();
+    await done.catch(() => undefined);
+    srv.closeAllConnections();
+    await new Promise<void>((r) => srv.close(() => r()));
+  }
+});
+
 test('runWatch: 닿지 않는 주소는 정한 횟수만큼 다시 이어 본 뒤 code 3 이다', async () => {
   const t0 = Date.now();
   const r = await runWatch({ url: 'http://127.0.0.1:1', key: 'k', document: 'd1', retryMs: 20, maxRetries: 2 });
-  assert.deepEqual(r, { code: 3, line: 'Cannot reach the core. Run this again after the core starts.' });
+  // 지켜보던 작업을 적어, 다시 켤 때 --document 로 붙이게 한다(rawdev 2026-12-09)
+  assert.deepEqual(r, { code: 3, line: 'Cannot reach the core. Run this again after the core starts. It was watching work d1; when you run it again, add --document d1.' });
   assert.ok(Date.now() - t0 < 10_000);
   // 작업을 고르는 읽기도 같은 규칙이다
   assert.equal((await runWatch({ url: 'http://127.0.0.1:1', key: 'k', retryMs: 20, maxRetries: 1 })).code, 3);
@@ -1031,6 +1250,9 @@ test('MCP 안내: aic 로 켠 코어는 옮기기와 선택 지켜보기와 watc
     assert.ok(text.includes('start the command below in the background when you start working in a work.'), text.slice(0, 900));
     assert.ok(text.includes('- aic watch watches one work. Keep one command running for each work you work in, started with --document <work id>. When you start working in another work, start a command for that work too.'));
     assert.ok(text.includes('Add --document <work id> for the work you work in.'));
+    // --document 없이 켠 명령은 고른 작업에 머물고, 다시 켤 때는 적힌 작업이나 도구를 부르는 작업을 --document 로 붙인다(rawdev 2026-12-09)
+    assert.ok(text.includes('Without --document, it picks the only work, or the work the person opened last on the screen, and stays on it when the person opens another work. Each time it ends, start it again with --document and the work id it printed, or the id of the work you call tools on.'));
+    assert.ok(!text.includes('moves when the person opens another'), '옛 문장이 남았다');
     assert.ok(!text.includes('once when you start work') && !text.includes('If there are several works, add --document'), '옛 문장과 어긋나지 않는다');
     // 다른 대화가 먼저 읽어 맡은 선택은 할 일이 없다(rawdev 2026-12-07 "먼저 읽은 대화가 맡습니다")
     assert.ok(text.includes('If read_selection says another conversation already took the selection, there is nothing to do for it.'));
@@ -1095,7 +1317,7 @@ test('소스로 켠 aic watch --timeout 1 은 run.json 의 주소로 붙어 한 
       );
     });
     assert.equal(result.code, 4, result.stderr);
-    assert.equal(result.stdout, 'While waiting, there was no switch proposal to answer, no new selection, and no result for a work to start.\n');
+    assert.equal(result.stdout, `While waiting, there was no switch proposal to answer, no new selection, and no result for a work to start. It was watching work ${made.documentId}; when you run it again, add --document ${made.documentId}.\n`);
   } finally {
     await started.stop();
   }

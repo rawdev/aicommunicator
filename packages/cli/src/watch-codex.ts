@@ -66,7 +66,9 @@ export async function runCodexWatch(o: CodexWatchOptions) {
     if (binding.pending) o.log(`Waiting for AIC to handle the previous ${binding.pending.kind} ${binding.pending.id} notification.`);
 
     // 이 대화의 AI 가 일하는 작업을 따라간다(rawdev 2026-11-29). 작업이 바뀌면 지금 듣던 것을 멈추고 그 작업을 다시 듣는다. 프로세스는 그대로다.
-    // 사람이 --document 로 작업을 정해 켰으면 그 작업만 지켜본다
+    // 사람이 --document 로 작업을 정해 켰으면 그 작업만 지켜본다. 사람의 화면은 지켜볼 작업이 없을 때 처음 고르는 데만 쓴다(rawdev 2026-12-09).
+    // 작업을 가진 뒤(AI 의 작업이든 화면에서 고른 것이든)에는 화면을 따라 옮기지 않고, 이 대화의 AI 가 다른 작업의 도구를 부를 때만 옮긴다. 같은
+    // 코어의 다른 AI 대화(Claude Code 같은 것)가 새 작업을 화면에 열었을 때 이 watcher 가 그 작업으로 가 버린 일이 있었다
     const stopAll = new AbortController();
     const onStop = () => stopAll.abort();
     o.signal?.addEventListener('abort', onStop, { once: true });
@@ -74,19 +76,28 @@ export async function runCodexWatch(o: CodexWatchOptions) {
     /** 코어가 대화의 작업을 알려 주는가. 처음 읽기 전에는 모르고(null), 옛 코어면 false 다. */
     let following: boolean | null = o.document ? false : null;
     let followChanged: () => void = () => undefined;
+    /** 코어가 마지막으로 알려 준 작업. 지켜보던 작업을 읽지 못하게 되었을 때 다시 고르는 데 쓴다. */
+    type Focus = { document: string; from: 'ai' | 'screen' };
+    let latest = null as Focus | null;
+    const watchWork = (document: string, from: 'ai' | 'screen') => {
+      o.log(
+        from === 'screen'
+          ? `The AI of this conversation has not called a work tool yet, and the person opened work ${document} on the screen last. Watching that work.`
+          : `The AI of this conversation is working in work ${document}. Watching that work.`,
+      );
+      // 앞 작업에 보낸 알림의 처리는 더 기다리지 않는다. 처리하지 않은 선택은 그 작업으로 돌아오면 다시 보낸다
+      binding.document = document;
+      delete binding.pending;
+      save.run(JSON.stringify(binding), o.thread);
+      round.abort();
+    };
     const follower = o.document ? Promise.resolve() : followFocus({ url: o.url, key: o.key, thread: o.thread, signal: stopAll.signal }, {
       change: (document, from) => {
+        latest = { document, from };
         if (document === binding.document) return;
-        o.log(
-          from === 'screen'
-            ? `The AI of this conversation has not called a work tool yet, and the person opened work ${document} on the screen last. Watching that work.`
-            : `The AI of this conversation is working in work ${document}. Watching that work.`,
-        );
-        // 앞 작업에 보낸 알림의 처리는 더 기다리지 않는다. 처리하지 않은 선택은 그 작업으로 돌아오면 다시 보낸다
-        binding.document = document;
-        delete binding.pending;
-        save.run(JSON.stringify(binding), o.thread);
-        round.abort();
+        // 지켜보는 작업이 있으면 화면이 바뀐 것으로 옮기지 않는다
+        if (from === 'screen' && binding.document) return;
+        watchWork(document, from);
       },
       known: (yes) => {
         following = yes;
@@ -99,6 +110,19 @@ export async function runCodexWatch(o: CodexWatchOptions) {
         const result = await observeWatch({ ...o, signal: AbortSignal.any([stopAll.signal, round.signal]), document: binding.document }, binding.pending?.key, o.thread);
         if (o.signal?.aborted) return result;
         if (round.signal.aborted) continue;
+        // 지켜보던 작업을 읽지 못한다(저장소를 목록에서 뺐거나 열지 못한다). 그 작업을 놓고, 코어가 마지막으로 알려 준 다른 작업이 있으면 그것을,
+        // 없으면 아래처럼 AI 의 작업이나 화면에서 연 작업을 기다린다(rawdev 2026-12-09)
+        if (result.code === 2 && binding.document && !o.document && following !== false) {
+          const gone = binding.document;
+          o.log(`${result.line.replace(/\.?$/, '.')} Stopped watching work ${gone}.`);
+          delete binding.document;
+          delete binding.pending;
+          save.run(JSON.stringify(binding), o.thread);
+          if (latest && latest.document !== gone) {
+            watchWork(latest.document, latest.from);
+            continue;
+          }
+        }
         // 작업이 여럿인데 아직 어느 작업인지 모르면 끝내지 않고 이 대화의 AI 가 작업 도구를 부르기를 기다린다
         if (result.code === 2 && following !== false) {
           o.log(`${result.line} When the AI of this conversation calls a work tool, or the person opens a work on the screen, that work will be watched.`);
@@ -164,8 +188,9 @@ export async function runCodexWatch(o: CodexWatchOptions) {
 /**
  * 이 Codex 대화의 AI 가 지금 일하는 작업을 코어에서 읽고(/api/watch-focus), 작업에 매이지 않는 알림 연결의 focus 알림마다 다시 읽는다.
  * AI 가 아직 작업 도구를 부르지 않았으면 코어는 사람이 화면에서 마지막으로 연 작업을 준다(from: screen, rawdev 2026-12-07). AI 의 작업이 생기면
- * 그것이 먼저이고, 그 뒤로는 화면에서 다른 작업을 열어도 바뀌지 않는다. 작업이 바뀌면 change 를 부른다. 옛 코어라 그 주소가 없으면 known(false) 를
- * 부르고 그만둔다. 연결이 끊기면 다시 잇는다.
+ * 그것이 먼저이고, 그 뒤로는 화면에서 다른 작업을 열어도 바뀌지 않는다. 작업이나 from 이 바뀌면 change 를 부른다. 화면에서 고른 작업과 같은
+ * 작업의 도구를 AI 가 불러도(from 만 바뀌어도) 알린다. 화면의 것은 옮기지 않고 AI 의 것은 옮기므로 부르는 쪽이 둘을 가린다(rawdev 2026-12-09).
+ * 옛 코어라 그 주소가 없으면 known(false) 를 부르고 그만둔다. 연결이 끊기면 다시 잇는다.
  */
 async function followFocus(
   o: { url: string; key: string; thread: string; signal: AbortSignal },
@@ -181,9 +206,10 @@ async function followFocus(
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const r = (await res.json()) as { document?: string | null; from?: string | null };
     const document = r.document ?? null;
-    if (document && document !== last) {
-      last = document;
-      on.change(document, r.from === 'screen' ? 'screen' : 'ai');
+    const from = r.from === 'screen' ? 'screen' : 'ai';
+    if (document && `${from} ${document}` !== last) {
+      last = `${from} ${document}`;
+      on.change(document, from);
     }
     return true;
   };
@@ -266,7 +292,16 @@ export async function askCoreForCodexWatch(o: AskCodexWatch): Promise<{ code: 0 
   } catch (e) {
     return { code: 1, lines: [`This is Codex, so aic watch does not wait here. It could not reach AIC at ${o.url} to ask it to wake this conversation (${(e as Error).message}).`, nextSteps] };
   }
-  const out = (await res.json().catch(() => null)) as { ok?: boolean; started?: boolean; already?: boolean; ready?: boolean; note?: string; summary?: string; error?: string } | null;
+  const out = (await res.json().catch(() => null)) as {
+    ok?: boolean;
+    started?: boolean;
+    already?: boolean;
+    ready?: boolean;
+    note?: string;
+    summary?: string;
+    error?: string;
+    link?: 'known' | 'linked' | 'none' | 'several';
+  } | null;
   if (res.status === 401 || res.status === 403) {
     return { code: 1, lines: [`This is Codex, so aic watch does not wait here. AIC at ${o.url} did not accept the request (${out?.summary ?? out?.error ?? `HTTP ${res.status}`}).`, nextSteps] };
   }
@@ -280,13 +315,19 @@ export async function askCoreForCodexWatch(o: AskCodexWatch): Promise<{ code: 0 
   const head = out.already
     ? 'This is Codex. AIC is already waking this conversation through the Codex shared server; you do not need to run aic watch.'
     : 'This is Codex. Asked AIC to wake this conversation through the Codex shared server; you do not need to run aic watch.';
+  // 코어가 이 대화의 MCP 연결에 watcher 를 이었는가(rawdev 2026-12-09). 잇지 못했으면 codex_thread 로 start_work 를 부르라고 한다. 그래야
+  // watcher 가 사람의 화면이 아니라 AI 가 도구를 부르는 작업을 따른다
+  const follow =
+    out.link === 'linked'
+      ? 'AIC linked this watcher to the AIC connection of this conversation, so it follows the work you call tools on. If you call start_work again, pass codex_thread set to CODEX_THREAD_ID.'
+      : out.link === 'known'
+        ? 'The watcher follows the work you call tools on.'
+        : out.link === 'several'
+          ? 'Several Codex conversations are connected to AIC without codex_thread, so AIC cannot tell which one is this. Call start_work with codex_thread set to CODEX_THREAD_ID, so that the watcher follows the work you call tools on.'
+          : 'If you have not done it yet, call start_work with codex_thread set to CODEX_THREAD_ID, so that the watcher follows the work you call tools on.';
   return {
     code: 0,
-    lines: [
-      head,
-      ...(out.ready !== true && out.note ? [`Status: ${out.note}`] : []),
-      'If you have not done it yet, call start_work with codex_thread set to CODEX_THREAD_ID, so that the watcher follows the work you call tools on.',
-    ],
+    lines: [head, ...(out.ready !== true && out.note ? [`Status: ${out.note}`] : []), follow],
   };
 }
 

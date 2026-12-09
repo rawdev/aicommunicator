@@ -28,7 +28,7 @@ import { LINK_PACKAGE } from '../switch/editing.ts';
 import type { Switches } from '../switch/switch.ts';
 import type { PluginManager } from '../registry/manager.ts';
 import { updateLines, type UpdateResult } from '../registry/updates.ts';
-import { WorkStarts, type StartView } from '../workstart/workstart.ts';
+import { WorkStarts, type StartMine, type StartView } from '../workstart/workstart.ts';
 import { CODEX_THREAD, coreLogFor, WORK_CLIENTS, wakeFor, type CodexWatchStart, type WorkClient } from '../host/start-guide.ts';
 
 // 0단계(021 5절)와 비교 실험(023 6.5절)에서 얻은 규칙을 함께 적었다.
@@ -232,19 +232,20 @@ export async function startUpdates(
  * GUIDE 바로 뒤에 두는 "옮기기와 선택 지켜보기"(032 3.4절). 사람은 AI 가 말하지 않는 동안에도 화면에서 AI 의 제안에 답하고 선택을 보낸다. MCP 서버는
  * AI 를 깨울 수 없으므로, 셸 명령을 백그라운드로 돌리는 대화창에서는 aic watch 가 끝나는 것으로 AI 를 다시 부른다. Codex 의 줄을 맨 앞에 두고 명령
  * 줄에 Codex 의 것이 아니라고 적는다(2026-12-08, Codex 의 AI 가 이 명령을 그대로 돌렸다). 실제로 막는 것은 명령 쪽이다(aic watch 가 Codex 의 셸에서는
- * 기다리지 않고 코어에 그 대화의 watcher 를 켜 달라고 한다).
+ * 기다리지 않고 코어에 그 대화의 watcher 를 켜 달라고 한다). --document 없이 켠 명령은 처음 고른 작업에 머문다(rawdev 2026-12-09). 다시 켤 때마다
+ * --document 없이 켜면 다른 AI 대화가 화면에 연 작업을 가져갈 수 있어, 명령이 끝나며 적은 작업이나 도구를 부르는 작업으로 다시 켜라고 적는다.
  */
 export function watchGuideText(command: string): string {
   return `Watching for switches and selections
 - Codex: do not start or stop this command yourself. Call start_work with codex_thread instead. The core then runs a watcher for your conversation in the background, and it follows the work you call tools on. When you move to another work, just call that work's tools; you do not restart the watcher.
 - Even while you are not talking, the person can answer your switch proposal on the screen, or point at the screen or an output and send a selection with words. When the person switches screens on their own, it does not wait for your answer, so it does not wake you. If your chat app runs shell commands in the background and calls you again when the command ends (Claude Code and others), start the command below in the background when you start working in a work. If it has no such feature, do not start it, and learn about these as before, from switch_proposal in responses and "Current selection" in read_concept.
-- aic watch watches one work. Keep one command running for each work you work in, started with --document <work id>. When you start working in another work, start a command for that work too. Without --document, it watches the only work, or the work the person opened last on the screen and moves when the person opens another.
+- aic watch watches one work. Keep one command running for each work you work in, started with --document <work id>. When you start working in another work, start a command for that work too. Without --document, it picks the only work, or the work the person opened last on the screen, and stays on it when the person opens another work. Each time it ends, start it again with --document and the work id it printed, or the id of the work you call tools on.
 - Command (Claude Code and other apps that call you again when a background command ends. Not for Codex): ${command}
   In PowerShell, put & at the very front. Add --document <work id> for the work you work in.
 - When a proposal that needs your answer appears, the command prints the base revision and a summary of the changes you have not seen yet, and ends. If there are no changes, call answer_switch right away with that base. If there are changes, judge from the summary, and call read_changes only when you need to see more. If the command tells you to call read_changes and read_concept without a summary, do so. Tell the person in one or two sentences what you did, and start the command again.
 - The command also ends when the person makes a selection you have not read with read_selection yet. Then read that selection with read_selection, work as the person's words say, tell them what you did, and start the command again. A selection you have already read does not wake you again. If read_selection says another conversation already took the selection, there is nothing to do for it.
 - What the command prints is only a notice. The consent to the switch was given by the person on the screen, and your answer is a confirmation up to that base revision. Opposing it does not stop the switch.
-- If you opened a pending start with create_document, the command also ends when the person chooses or cancels in the dialog. It waits for that result even when there are no works or several. Work with the work id the command reports, and start the command again.
+- If you opened a pending start with create_document, the command also ends when the person chooses or cancels in the dialog. It waits for that result even when there are no works or several. Work with the work id the command reports, and start the command again with --document and that work id.
 - If the command ends saying it cannot reach the core, do not start it again now. Start it again the next time you use a tool.`;
 }
 
@@ -444,6 +445,17 @@ export function buildMcpServer(
        * 그 작업을 알린다. 그 대화의 aic watch --thread 는 이것을 따라 지켜볼 작업을 바꾼다.
        */
       focus?: (thread: string, document: string) => void;
+      /**
+       * 이 MCP 연결의 Codex 대화 번호(rawdev 2026-12-09). start_work 가 받은 것이거나, Codex 의 셸에서 켠 watcher 를 코어가 이 연결에 이은 것이다
+       * (POST /api/codex-watch). 서버가 연결마다 메모리에만 둔다. 없으면 null 이다.
+       */
+      codexThread?: () => string | null;
+      /** start_work 가 받은 Codex 대화 번호를 서버에 적는다. */
+      noteCodexThread?: (thread: string) => void;
+      /** AI 가 작업 도구를 부른 작업. 서버가 이 연결의 마지막 작업으로 적어 두고, 나중에 watcher 를 이 연결에 이을 때 그 작업을 따르게 한다. */
+      noteWork?: (document: string) => void;
+      /** 그 MCP 세션이 아직 열려 있는가. 시작할 작업을 연 대화가 닫혔으면 이 대화가 다시 이은 것일 수 있다. */
+      sessionOpen?: (session: string) => boolean;
       /** 이 코어의 출력이 가는 기록 파일(rawdev 2026-12-04). 주면 start_work 가 core_log 로 읽는 방법을 싣는다. aic 가 뒤에서 켠 코어만 있다. */
       coreLog?: string;
       /** 데이터 폴더가 Store 판 앱의 사본으로 갈라졌을 때 사람에게 전할 글(2026-12-08). 주면 start_work 가 data_folder_warning 으로 싣는다. */
@@ -498,6 +510,8 @@ export function buildMcpServer(
   let aiKind: Promise<boolean> | null = null;
   /** 이 MCP 연결의 Codex 대화 번호. start_work 가 받는다. Codex 는 대화마다 MCP 연결을 따로 연다. */
   let codexThread: string | null = null;
+  /** 지금의 Codex 대화 번호. start_work 가 받은 것이 없으면 코어가 이 연결에 이은 것이다(rawdev 2026-12-09). */
+  const threadNow = (): string | null => codexThread ?? opts?.session?.codexThread?.() ?? null;
   /** 이 MCP 연결의 대화창. start_work 가 받는다. 받은 뒤의 ai_servers 는 그 대화창의 명령만 싣는다. */
   let workClient: WorkClient | null = null;
   /**
@@ -533,6 +547,22 @@ export function buildMcpServer(
     const session = server.server.transport?.sessionId;
     return session ? { session, app: appName(server.server.getClientVersion()?.name), ...(opts?.ip ? { ip: opts.ip } : {}) } : undefined;
   };
+  /**
+   * 이 대화가 연 시작할 작업인가(rawdev 2026-12-09). list_documents 의 start 와 결과 알림은 이 대화가 연 것만이다. 같은 AI 키의 다른 대화(예를 들어
+   * Codex 와 Claude Code)가 연 시작의 결과를 읽어 그 작업으로 옮기거나 그 대화보다 먼저 결과를 가져가지 않게 한다. 같은 MCP 세션이거나 같은
+   * Codex 대화 번호면 이 대화다. 연 세션이 닫혔으면 이 대화가 다시 이은 것일 수 있어, 둘 다 Codex 이거나 둘 다 Codex 가 아니면 이 대화의 것으로 둔다.
+   * 어느 대화가 열었는지 모르는 시작과 세션 번호가 없는 연결(시험의 메모리 연결)은 전처럼 그 참여자의 것이다.
+   */
+  const ownStart: StartMine = (opener) => {
+    const session = connection()?.session;
+    if (!opener || !session || opener.session === session) return true;
+    const thread = threadNow();
+    if (thread && opener.thread) return opener.thread === thread;
+    if (opts?.session?.sessionOpen?.(opener.session) !== false) return false;
+    return opener.codex === codexChat();
+  };
+  /** 이 대화가 Codex 인가. start_work 가 받은 대화창을 먼저 보고, 없으면 initialize 의 앱 이름에 codex 가 드는지 본다(서버의 isCodexChat 과 같다). */
+  const codexChat = () => (workClient ? workClient === 'codex' : /codex/i.test(server.server.getClientVersion()?.name ?? ''));
   /**
    * 쓰기에 적은 선택(selection)을 이 대화가 맡는다(rawdev 2026-12-09). read_selection 을 부르지 않고 apply_operation 에 선택 id 만 적은 대화도 그
    * 선택을 다룬 것이다. 그 뒤에 같은 AI 의 다른 대화가 같은 선택을 다시 다루지 않게 read_selection 처럼 맡는다(claimSelection). 다른 대화가 먼저
@@ -573,7 +603,7 @@ export function buildMcpServer(
     const documentId = callStore.getStore()?.documentId;
     // 원격 AI 는 이 컴퓨터의 aic watch 를 켜지 못한다(명령에 이 컴퓨터의 경로가 든다, draft_participant_cursor.md 2.3절).
     // start_work 로 대화 번호를 알린 Codex 대화는 코어가 켠 watch 가 작업을 따라가므로 AI 가 켜라는 알림이 맞지 않는다
-    if (!local || codexThread || !documentId || !opts?.activity || !(await aiKind)) return null;
+    if (!local || threadNow() || !documentId || !opts?.activity || !(await aiKind)) return null;
     const v = opts.activity.view(documentId, participant);
     if (v.watching) return null;
     if (v.watchEndedAt === null) {
@@ -581,7 +611,7 @@ export function buildMcpServer(
       // 대화창(Claude Desktop)에서는 켤 수 없으니 되풀이하지 않는다. 지침에 명령을 넣은 코어(aic 로 켠 코어)만 알린다.
       if (!opts.watchCommand || neverWatchedNoted.has(documentId)) return null;
       neverWatchedNoted.add(documentId);
-      return `watch is not running yet for work ${documentId}. If your chat app runs shell commands in the background and calls you again when the command ends (Claude Code and others), start ${opts.watchCommand} --document ${documentId} in the background when you finish what you are doing now. aic watch watches one work, so keep one running for each work you work in. If you do not start it, you cannot know when the person picks a switch or sends a selection on the screen of this work. If your chat app has no such feature, skip this notice. This connection does not show this notice again for this work.`;
+      return `watch is not running yet for work ${documentId}. If your chat app runs shell commands in the background and calls you again when the command ends (Claude Code and others), start ${opts.watchCommand} --document ${documentId} in the background when you finish what you are doing now. Each time it ends, start it again the same way, with --document ${documentId}. aic watch watches one work, so keep one running for each work you work in. If you do not start it, you cannot know when the person picks a switch or sends a selection on the screen of this work. If your chat app has no such feature, skip this notice. This connection does not show this notice again for this work.`;
     }
     return `watch is off (the last connection closed at ${v.watchEndedAt}). When you finish what you are doing now, start the aic watch command with --document ${documentId} in the background again. While it is off, you cannot know when the person picks a switch or sends a selection on the screen.`;
   };
@@ -669,9 +699,12 @@ export function buildMcpServer(
     // 적은 doing 은 붙어 있는 참여자 표시에 그 대화의 한 줄로 보인다(47절)
     if (ai) engine.cursors.touch(documentId, participant, conn, call.doing);
     const activity = opts?.activity;
-    if ((activity || (codexThread && opts?.session?.focus)) && ai) {
+    if (ai) {
       activity?.called(documentId, participant, call.tool, call.doing);
-      if (codexThread) opts?.session?.focus?.(codexThread, documentId);
+      // 이 연결의 마지막 작업. 나중에 코어가 Codex 의 셸에서 켠 watcher 를 이 연결에 이으면 그 watcher 가 바로 이 작업을 따른다(rawdev 2026-12-09)
+      opts?.session?.noteWork?.(documentId);
+      const thread = threadNow();
+      if (thread) opts?.session?.focus?.(thread, documentId);
     }
     const client = server.server.getClientVersion();
     // 원격 AI 의 요청이면 local 을 false 로 둔다. 답에 이 컴퓨터의 경로를 싣지 않는다(save_output 의 full_path, read_changes 의 작업 폴더 알림)
@@ -698,8 +731,9 @@ export function buildMcpServer(
         }
         const storages = starts.places.list().map((slot) => ({ ...storageOf(slot), open: slot.storage !== null, ...(slot.error ? { error: slot.error } : {}) }));
         // 이 목록으로 결과를 읽었으면 aic watch 가 같은 결과로 다시 깨우지 않는다
-        const latest = starts.latestFor(participant);
-        if (latest && latest.status !== 'waiting') starts.outcomeFor(participant, true);
+        // 이 대화가 연 것만 싣고 읽은 것으로 한다(rawdev 2026-12-09). 다른 대화의 결과를 먼저 가져가면 그 대화의 watch 가 깨지 않는다
+        const latest = starts.latestFor(participant, ownStart);
+        if (latest && latest.status !== 'waiting') starts.outcomeFor(participant, true, ownStart);
         return { documents, storages, ...(latest ? { start: startOf(latest) } : {}) };
       }),
   );
@@ -733,10 +767,15 @@ export function buildMcpServer(
         if (session && session.screens() > 0) screen = 'already_open';
         else if (session?.openScreen?.()) screen = 'opened';
         // 이 연결이 어느 Codex 대화의 것인지 적어 둔다. 그 대화의 aic watch 가 AI 가 일하는 작업을 따라간다(rawdev 2026-11-29)
-        if (client === 'codex' && codex_thread && CODEX_THREAD.test(codex_thread)) codexThread = codex_thread.toLowerCase();
+        if (client === 'codex' && codex_thread && CODEX_THREAD.test(codex_thread)) {
+          codexThread = codex_thread.toLowerCase();
+          session?.noteCodexThread?.(codexThread);
+        }
         workClient = client;
         session?.noteClient?.(client);
-        const wake = wakeFor({ client, watchCommand: opts?.watchCommand ?? null, ...(codex_thread ? { codexThread: codex_thread } : {}), ...(session?.codexWatch ? { codexWatch: session.codexWatch } : {}) });
+        // codex_thread 를 넘기지 않았어도 코어가 Codex 의 셸에서 켠 watcher 를 이 연결에 이었으면 그 대화 번호를 쓴다(rawdev 2026-12-09)
+        const thread = codex_thread ?? (client === 'codex' ? threadNow() : null);
+        const wake = wakeFor({ client, watchCommand: opts?.watchCommand ?? null, ...(thread ? { codexThread: thread } : {}), ...(session?.codexWatch ? { codexWatch: session.codexWatch } : {}) });
         const screenNote =
           screen === 'opened'
             ? 'Opened the person\'s screen in the browser. If the person does not see it, run aic open in a shell or tell them to run it; it prints the address with the key, which you may give them. Do not open the address in your own browser tool.'
@@ -840,7 +879,10 @@ export function buildMcpServer(
     async ({ title, plugin }) => {
       const client = server.server.getClientVersion();
       return answered(async () => {
-        const opened = await starts.open({ participant, tool: client }, { title, ...(plugin !== undefined ? { plugin } : {}) });
+        // 이 시작을 연 대화(rawdev 2026-12-09). 그 결과와 그 작업은 이 대화의 것이고, 같은 AI 키의 다른 대화의 watch 가 가져가지 않는다
+        const session = connection()?.session;
+        const opener = session ? { session, thread: threadNow(), codex: codexChat() } : undefined;
+        const opened = await starts.open({ participant, tool: client, ...(opener ? { opener } : {}) }, { title, ...(plugin !== undefined ? { plugin } : {}) });
         return {
           ok: true,
           start: opened.id,

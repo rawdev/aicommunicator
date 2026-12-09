@@ -56,15 +56,22 @@ export function needsAiAnswer(p: SwitchProposalView | null | undefined): boolean
 export function wakeLine(documentId: string, p: SwitchProposalView, waiting?: WaitingRead | null): string {
   const who = p.proposedByKind === 'human' ? 'started by a person' : 'started by an AI';
   const head = `Switch proposal ${p.id} is waiting for the AI to confirm (work ${documentId}, from ${p.from} to ${p.to} ${p.toTitle}, ${who}${p.reason ? `, reason: ${p.reason}` : ''}).`;
-  if (!waiting) return `${head} Read the person's changes with read_changes, get the base with read_concept, answer with answer_switch, then run this command again.`;
+  const again = runAgain(documentId);
+  if (!waiting) return `${head} Read the person's changes with read_changes, get the base with read_concept, answer with answer_switch, then ${again}`;
   const total = waiting.pending.length + waiting.more;
-  if (total === 0) return `${head} The person has no new changes. Call answer_switch right away with base_revision ${waiting.latest}. After you answer, run this command again.`;
+  if (total === 0) return `${head} The person has no new changes. Call answer_switch right away with base_revision ${waiting.latest}. After you answer, ${again}`;
   const lines = [`${head} ${total} change(s) you have not seen yet:`];
   for (const c of waiting.pending) lines.push(`- ${c.revision} ${c.name}: ${c.summary.replace(/\s*\n\s*/g, ' ')}`);
   if (waiting.more > 0) lines.push(`- Read the other ${waiting.more} with read_changes.`);
-  lines.push(`If this summary is enough to decide, call answer_switch with base_revision ${waiting.latest}. If you need more, call read_changes. After you answer, run this command again.`);
+  lines.push(`If this summary is enough to decide, call answer_switch with base_revision ${waiting.latest}. If you need more, call read_changes. After you answer, ${again}`);
   return lines.join('\n');
 }
+
+/**
+ * 다시 켜는 방법(rawdev 2026-12-09). 지켜본 작업을 --document 로 붙여 다시 켜게 한다. --document 없이 다시 켜면 그때 사람의 화면에서 마지막으로 연
+ * 작업을 고르므로, 다른 AI 대화가 화면에 연 작업을 이 대화가 지켜보게 된다.
+ */
+const runAgain = (documentId: string) => `run this command again with --document ${documentId}.`;
 
 /** 한 줄로 모은다. */
 const oneLine = (s: string) => s.replace(/\s*\n\s*/g, ' ');
@@ -81,7 +88,7 @@ export function selectionWakeLine(documentId: string, s: WaitingSelection, waiti
   const lines = [total === 0 ? head : `${head} ${total} change(s) you have not seen yet:`];
   for (const c of waiting.pending) lines.push(`- ${c.revision} ${c.name}: ${oneLine(c.summary)}`);
   if (waiting.more > 0) lines.push(`- Read the other ${waiting.more} with read_changes.`);
-  lines.push(`Read selection ${s.id} with read_selection and do what the person said. Tell the person what you did in one or two sentences, then run this command again.`);
+  lines.push(`Read selection ${s.id} with read_selection and do what the person said. Tell the person what you did in one or two sentences, then ${runAgain(documentId)}`);
   return lines.join('\n');
 }
 
@@ -98,10 +105,11 @@ export interface StartOutcome {
 
 /**
  * 시작할 작업의 결과로 깨우는 글(032 2.4절 5번). 새로 만든 작업이면 describe_document 부터, 이어서 하는 작업이면 read_changes 와
- * read_concept 부터 하라고 한다. 다시 켤 명령에는 그 작업 id 를 붙이라고 한다.
+ * read_concept 부터 하라고 한다. 다시 켤 명령에는 그 작업 id 를 붙이라고 한다. 작업이 없는 결과(취소, 다른 요청으로 닫힘)는 지켜보던 작업
+ * (watched)이 있으면 그 작업을 붙이라고 한다(rawdev 2026-12-09).
  */
-export function startWakeLine(s: StartOutcome): string {
-  const again = s.document ? ` When you run this command again, add --document ${s.document}.` : ' Run this command again.';
+export function startWakeLine(s: StartOutcome, watched?: string): string {
+  const again = s.document ? ` When you run this command again, add --document ${s.document}.` : watched ? ` Run this command again with --document ${watched}.` : ' Run this command again.';
   const where = s.document ? `work ${s.document} "${oneLine(s.documentTitle ?? '')}", storage ${s.storage ?? ''}` : '';
   if (s.status === 'created') return `The person created a new work in the chooser (work to start ${s.id}, ${where}). Call describe_document with document ${s.document} and start working.${again}`;
   if (s.status === 'resumed') {
@@ -152,7 +160,16 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
   o.signal?.addEventListener('abort', onAbort, { once: true });
   const timer = o.timeoutMs !== undefined ? setTimeout(() => ending.end(TIMED_OUT), o.timeoutMs) : undefined;
   const headers = { authorization: `Bearer ${o.key}` };
-  const waitingPath = observe ? 'watch-waiting' : 'waiting';
+  // Codex 대화의 watcher 는 대화 번호를 붙여, 그 대화가 연 시작할 작업의 결과만 받는다(rawdev 2026-12-09)
+  const waitingPath = observe ? `watch-waiting${observe.thread ? `?thread=${encodeURIComponent(observe.thread)}` : ''}` : 'waiting';
+  /** 지켜보는 작업. 끝날 때 그 작업을 --document 로 붙여 다시 켜라고 적는다(rawdev 2026-12-09). */
+  let watched = o.document;
+  /**
+   * 코어에 닿지 않거나 시간이 다 되어 끝날 때도 지켜본 작업을 적는다(rawdev 2026-12-09). 깨우는 글(code 0)은 글마다 적는다. Codex 쪽(observe)은
+   * 다시 켜지 않으므로 붙이지 않는다.
+   */
+  const finish = <T extends WatchResult>(r: T): T =>
+    !observe && watched && (r.code === 3 || r.code === 4) ? { ...r, line: `${r.line} It was watching work ${watched}; when you run it again, add --document ${watched}.` } : r;
 
   const startWake = (s: StartOutcome): WatchWake => ({
     kind: 'start', key: JSON.stringify(['start', s.id, s.closedAt]), id: s.id, document: s.document, status: s.status,
@@ -169,7 +186,7 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
     const readSignal = observe ? AbortSignal.any([signal, AbortSignal.timeout(8000)]) : signal;
     const res = await fetch(`${base}${p}`, { headers, signal: readSignal });
     if (res.status === 401) throw new KeyRefused();
-    if (res.status === 404 && p.endsWith('/watch-waiting')) throw new WatchApiUnavailable();
+    if (res.status === 404 && p.split('?')[0].endsWith('/watch-waiting')) throw new WatchApiUnavailable();
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return res.json();
   };
@@ -260,31 +277,40 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
 
   /**
    * 사람이 화면에서 마지막으로 연 작업(rawdev 2026-12-07). 코어의 /api/watch-focus 가 대화 번호 없이 주는 것이다. 열린 작업이 없거나 그 칸이 없는
-   * 옛 코어면 null 이다.
+   * 옛 코어면 document 가 null 이다. skipped 는 화면에 열렸지만 다른 AI 대화가 create_document 로 열어 코어가 주지 않은 작업이다(rawdev 2026-12-09).
    */
-  const screenWork = async (): Promise<string | null> => {
+  const screenWork = async (): Promise<{ document: string | null; skipped: string[] }> => {
     const res = await fetch(`${base}/api/watch-focus`, { headers, signal });
     if (res.status === 401) throw new KeyRefused();
-    if (!res.ok) return null;
-    const r = (await res.json()) as { document?: unknown; from?: unknown };
-    return r.from === 'screen' && typeof r.document === 'string' ? r.document : null;
+    if (!res.ok) return { document: null, skipped: [] };
+    const r = (await res.json()) as { document?: unknown; from?: unknown; skipped?: unknown };
+    const skipped = Array.isArray(r.skipped) ? r.skipped.filter((d): d is string => typeof d === 'string') : [];
+    return { document: r.from === 'screen' && typeof r.document === 'string' ? r.document : null, skipped };
   };
 
   /**
    * 작업을 고른다. 작업이 하나면 그것이고, 여럿이면 사람이 화면에서 마지막으로 연 작업이다(rawdev 2026-12-07). 고르지 못하면 code 2 의 결과다.
-   * Codex 쪽(observe)은 화면을 보지 않는다. 그 대화의 AI 가 일하는 작업이 화면보다 먼저이고, 그것은 대화 번호를 아는 followFocus 가 정한다.
+   * 한 번 고르면 사람이 화면에서 다른 작업을 열어도 옮기지 않는다(rawdev 2026-12-09). 같은 코어에 붙은 다른 AI 대화가 새 작업을 화면에 열어도 이
+   * 대화의 watch 가 그 작업으로 가지 않게 하려는 것이다. Codex 쪽(observe)은 화면을 보지 않는다. 그 대화의 AI 가 일하는 작업이 화면보다 먼저이고,
+   * 그것은 대화 번호를 아는 followFocus 가 정한다.
    */
   const pickDocument = async (): Promise<string | WatchResult> => {
     const docs = (await getJson('/api/documents')) as { id: string; title: string }[];
     if (docs.length === 1) return docs[0].id;
     if (docs.length === 0) return { code: 2, line: 'There is no work. Create a work, then run this again.' };
-    const shown = observe ? null : await screenWork();
-    if (shown && docs.some((d) => d.id === shown)) return shown;
-    return { code: 2, line: `There are several works (${docs.map((d) => `${d.id} ${d.title}`).join(', ')}) and none of them is open on the person's screen. Pick one with --document <work id>.` };
+    const shown = observe ? { document: null, skipped: [] } : await screenWork();
+    if (shown.document && docs.some((d) => d.id === shown.document)) return shown.document;
+    const list = docs.map((d) => `${d.id} ${d.title}`).join(', ');
+    const others = shown.skipped.filter((id) => docs.some((d) => d.id === id));
+    if (others.length > 0) {
+      const them = others.length === 1 ? `work ${others[0]}` : `works ${others.join(', ')}`;
+      return {
+        code: 2,
+        line: `There are several works (${list}). The person's screen shows ${them}, which another AI conversation started, so this command does not pick ${others.length === 1 ? 'it' : 'them'}. Pick the work you call tools on with --document <work id>.`,
+      };
+    }
+    return { code: 2, line: `There are several works (${list}) and none of them is open on the person's screen. Pick one with --document <work id>.` };
   };
-
-  /** --document 없이 켠 aic watch 는 사람이 화면에서 다른 작업을 열면 그 작업으로 옮긴다(rawdev 2026-12-07). Codex 쪽은 followFocus 가 정한다. */
-  const followScreen = !observe && !o.document;
 
   /** 답의 재료(032 22절 1번). 읽지 못하면 null 이고, 그때는 예전 한 줄로 깨운다. 멈춘 것만 그대로 던진다. */
   const waitingOf = async (documentId: string): Promise<(WaitingRead & { start?: StartOutcome | null }) | null> => {
@@ -323,16 +349,13 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
       return observed(wakes, documentId);
     }
     if (needsAiAnswer(r.proposal)) return { code: 0, line: wakeLine(documentId, r.proposal!, waiting) };
-    if (waiting?.start) return { code: 0, line: startWakeLine(waiting.start) };
+    if (waiting?.start) return { code: 0, line: startWakeLine(waiting.start, documentId) };
     if (waiting?.selection) return { code: 0, line: selectionWakeLine(documentId, waiting.selection, waiting) };
     return null;
   };
 
-  /**
-   * 연결이 끊길 때까지 듣는다. 깨울 결과가 있으면 그것을, 끊기면 null 이다. 사람이 화면에서 다른 작업을 열어 그쪽으로 옮겨야 하면 { moveTo } 다.
-   * 이어진 뒤에는 failures 를 0 으로 돌린다.
-   */
-  const listen = async (documentId: string, connected: () => void): Promise<WatchResult | { moveTo: string } | null> => {
+  /** 연결이 끊길 때까지 듣는다. 깨울 결과가 있으면 그것을, 끊기면 null 이다. 이어진 뒤에는 failures 를 0 으로 돌린다. */
+  const listen = async (documentId: string, connected: () => void): Promise<WatchResult | null> => {
     const mark = observe?.thread ? `?watch=codex&thread=${encodeURIComponent(observe.thread)}` : '';
     const res = await fetch(`${base}/api/documents/${encodeURIComponent(documentId)}/events${mark}`, { headers, signal });
     if (res.status === 401) throw new KeyRefused();
@@ -343,11 +366,6 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
     try {
       const first = await check(documentId);
       if (first) return first;
-      // 고른 뒤 연결을 열기 전에 사람이 다른 작업을 열었으면 그 알림을 놓쳤다. 한 번 더 읽는다
-      if (followScreen) {
-        const shown = await screenWork();
-        if (shown && shown !== documentId) return { moveTo: shown };
-      }
       if (observe) connected();
       stopRefresh = refresh(() => check(documentId));
       const decoder = new TextDecoder();
@@ -362,12 +380,6 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
           buffer = buffer.slice(cut + 2);
           // 종류 없는 알림은 revision 이다. 옮기기 제안, 사람의 선택, 시작할 작업이 바뀐 알림만 본다.
           const kind = block.split('\n').find((line) => line.startsWith('event:'))?.slice('event:'.length).trim();
-          // 사람이 화면에서 마지막으로 연 작업이 바뀌었다. 작업의 알림 연결에는 그 알림만 온다
-          if (kind === 'focus' && followScreen) {
-            const shown = await screenWork();
-            if (shown && shown !== documentId) return { moveTo: shown };
-            continue;
-          }
           if (kind !== 'switch' && kind !== 'selection' && kind !== 'start') continue;
           const found = await check(documentId);
           if (found) return found;
@@ -380,41 +392,35 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
   };
 
   try {
-    let documentId = o.document;
     let failures = 0;
     for (;;) {
       try {
-        if (!documentId) {
+        if (!watched) {
           const picked = await pickDocument();
           if (typeof picked !== 'string') {
             // 작업을 고르지 못해도 연 시작할 작업이 있으면 그 결과를 기다린다
             const started = await waitForStart(() => {
               failures = 0;
             });
-            return ending.end(started ?? picked);
+            return finish(ending.end(started ?? picked));
           }
-          documentId = picked;
+          watched = picked;
         }
-        const found = await listen(documentId, () => {
+        const found = await listen(watched, () => {
           failures = 0;
         });
-        if (found && 'moveTo' in found) {
-          // 기다리지 않고 바로 그 작업을 듣는다
-          documentId = found.moveTo;
-          continue;
-        }
-        if (found) return ending.end(found);
+        if (found) return finish(ending.end(found));
       } catch (e) {
-        if (signal.aborted) return ending.result ?? STOPPED;
-        if (e instanceof KeyRefused) return ending.end(BAD_KEY);
+        if (signal.aborted) return finish(ending.result ?? STOPPED);
+        if (e instanceof KeyRefused) return finish(ending.end(BAD_KEY));
         if (e instanceof WatchApiUnavailable) return ending.end({ code: 3, line: 'This core does not support aic watch --thread. Update the core and aic together.' });
         failures += 1;
         // 처음 잇기에 더해 maxRetries 번 다시 이어 봐도 안 되면 그만둔다.
-        if (failures > maxRetries) return ending.end(UNREACHABLE);
+        if (failures > maxRetries) return finish(ending.end(UNREACHABLE));
       }
-      if (signal.aborted) return ending.result ?? STOPPED;
+      if (signal.aborted) return finish(ending.result ?? STOPPED);
       await sleep(retryMs);
-      if (signal.aborted) return ending.result ?? STOPPED;
+      if (signal.aborted) return finish(ending.result ?? STOPPED);
     }
   } finally {
     clearTimeout(timer);

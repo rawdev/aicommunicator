@@ -51,8 +51,10 @@ test('대화창을 깨우는 방법: Claude Code 는 백그라운드 명령, Cod
   const code = wakeFor({ client: 'claude-code', watchCommand: WATCH });
   assert.deepEqual([code.how, code.ready, code.command], ['background_command', false, WATCH]);
   assert.match(code.note, /Start the command above in the background now/);
-  // aic watch 는 작업 하나를 지켜본다(rawdev 2026-12-07). --document 없이 켜면 사람이 화면에서 마지막으로 연 작업이다
-  assert.match(code.note, /It watches one work; start one for each work you work in, adding --document <work id>\. Without --document it watches the work the person opened last on the screen \(or the only work\)\.$/);
+  // aic watch 는 작업 하나를 지켜본다(rawdev 2026-12-07). --document 없이 켜면 사람이 화면에서 마지막으로 연 작업을 고르고 그 작업에 머문다.
+  // 다시 켤 때는 적힌 작업이나 도구를 부르는 작업을 --document 로 붙인다(rawdev 2026-12-09)
+  assert.match(code.note, /Do what is needed, then start it again with --document and the work id it printed, or the id of the work you call tools on\./);
+  assert.match(code.note, /It watches one work; start one for each work you work in, adding --document <work id>\. Without --document it picks the work the person opened last on the screen \(or the only work\) and stays on it\.$/);
   assert.equal(wakeFor({ client: 'claude-code', watchCommand: null }).how, 'none', 'aic 로 켜지 않은 코어는 명령이 없다');
 
   // Codex: 대화 번호가 없으면 넣어 다시 부르라고 하고, 모양이 틀리면 알린다
@@ -285,10 +287,11 @@ test('/api/watch-focus: 대화의 AI 가 작업 도구를 부르기 전에는 �
     const onDoc = await collect(`/api/documents/${a}/events`);
     const global = await collect('/api/events');
     await openScreen(b);
-    // 사람의 화면이 바뀐 것은 data 가 screen 인 focus 알림으로 작업의 알림 연결과 작업에 매이지 않는 연결 둘 다에 간다
-    for (let i = 0; i < 50 && !(onDoc.text.includes('event: focus\ndata: screen') && global.text.includes('event: focus\ndata: screen')); i++) await new Promise((r) => setTimeout(r, 20));
-    assert.ok(onDoc.text.includes('event: focus\ndata: screen\n\n'), onDoc.text);
+    // 사람의 화면이 바뀐 것은 data 가 screen 인 focus 알림으로 작업에 매이지 않는 연결에 간다. 작업의 알림 연결에는 보내지 않는다(rawdev 2026-12-09).
+    // 작업을 가진 watch 는 화면을 따라 옮기지 않기 때문이다
+    for (let i = 0; i < 50 && !global.text.includes('event: focus\ndata: screen'); i++) await new Promise((r) => setTimeout(r, 20));
     assert.ok(global.text.includes('event: focus\ndata: screen\n\n'), global.text);
+    assert.ok(!onDoc.text.includes('event: focus'), onDoc.text);
     assert.deepEqual(await focusOf(THREAD), { ok: true, document: b, from: 'screen' });
     assert.deepEqual(await focusOf(), { ok: true, document: b, from: 'screen' }, '대화 번호 없이(--document 없이 켠 aic watch) 읽어도 같다');
 
