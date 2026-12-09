@@ -1,0 +1,299 @@
+{
+ "format": "aic-sample/1",
+ "title": "Database migration",
+ "plugins": [
+  {
+   "package": "aic.log",
+   "version": "0.1.0",
+   "title": "Log"
+  }
+ ],
+ "instances": [
+  {
+   "id": "p1",
+   "package": "aic.log",
+   "title": "Log"
+  }
+ ],
+ "revisions": [
+  {
+   "revision": "h1",
+   "who": "AI",
+   "kind": "init",
+   "summary": "Created the work: Database migration",
+   "changes": [
+    {
+     "record": "p1",
+     "type": "instance",
+     "owner": null,
+     "before": null,
+     "after": {
+      "package": "aic.log",
+      "version": "0.1.0",
+      "digest": "21e6fa1d5b221bcd816ac38cb01275dd2d71c7b4b9c1141a1192238effcd841b",
+      "dataVersion": 1,
+      "active": true
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h2",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "humanWords": [
+     {
+      "text": "Copy the three tables to the new database and show me the steps in the log.",
+      "source": "relayed_by_ai"
+     }
+    ]
+   },
+   "summary": "Added 4 lines to the log lg1 (a1 to a4). Set the format of the log lg1 to custom pattern \"Migration steps\": ^\\[(?<time>\\d{2}:\\d{2}:\\d{2})\\] (?<level>[IWE]) (?<text>.*)$, level words {\"I\":\"info\",\"W\":\"warn\",\"E\":\"error\"}. The screen reads all lines again. 4 of the last 4 added lines match it. Read the log with read_concept and check a few parsed lines.",
+   "operations": [
+    {
+     "op": "line.append",
+     "input": {
+      "lines": [
+       "[10:00:00] I Starting the migration of 3 tables",
+       "[10:00:02] I customers: 1,200 rows copied",
+       "[10:00:05] W orders: 3 rows skipped (no customer with that id)",
+       "[10:00:06] I orders: 8,411 rows copied"
+      ]
+     }
+    },
+    {
+     "op": "format.set",
+     "input": {
+      "pattern": "^\\[(?<time>\\d{2}:\\d{2}:\\d{2})\\] (?<level>[IWE]) (?<text>.*)$",
+      "levels": {
+       "I": "info",
+       "W": "warn",
+       "E": "error"
+      },
+      "name": "Migration steps"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "lg1",
+     "type": "log",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "format": {
+       "pattern": "^\\[(?<time>\\d{2}:\\d{2}:\\d{2})\\] (?<level>[IWE]) (?<text>.*)$",
+       "levels": {
+        "I": "info",
+        "W": "warn",
+        "E": "error"
+       },
+       "name": "Migration steps"
+      },
+      "file": null,
+      "lines": null,
+      "tail": null,
+      "seq": 5
+     }
+    },
+    {
+     "record": "lc1",
+     "type": "chunk",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "start": 1,
+      "lines": [
+       "[10:00:00] I Starting the migration of 3 tables",
+       "[10:00:02] I customers: 1,200 rows copied",
+       "[10:00:05] W orders: 3 rows skipped (no customer with that id)",
+       "[10:00:06] I orders: 8,411 rows copied"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h3",
+   "who": "AI",
+   "kind": "op",
+   "summary": "Added 3 lines to the log lg1 (a5 to a7).",
+   "operations": [
+    {
+     "op": "line.append",
+     "input": {
+      "lines": [
+       "[10:00:09] E payments: foreign key check failed for 2 rows",
+       "[10:00:09] I payments: rolled back",
+       "[10:00:10] W Finished with 1 table not copied"
+      ]
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "lg1",
+     "type": "log",
+     "owner": "p1",
+     "before": {
+      "format": {
+       "pattern": "^\\[(?<time>\\d{2}:\\d{2}:\\d{2})\\] (?<level>[IWE]) (?<text>.*)$",
+       "levels": {
+        "I": "info",
+        "W": "warn",
+        "E": "error"
+       },
+       "name": "Migration steps"
+      },
+      "file": null,
+      "lines": null,
+      "tail": null,
+      "seq": 5
+     },
+     "after": {
+      "format": {
+       "pattern": "^\\[(?<time>\\d{2}:\\d{2}:\\d{2})\\] (?<level>[IWE]) (?<text>.*)$",
+       "levels": {
+        "I": "info",
+        "W": "warn",
+        "E": "error"
+       },
+       "name": "Migration steps"
+      },
+      "file": null,
+      "lines": null,
+      "tail": null,
+      "seq": 8
+     }
+    },
+    {
+     "record": "lc1",
+     "type": "chunk",
+     "owner": "p1",
+     "before": {
+      "start": 1,
+      "lines": [
+       "[10:00:00] I Starting the migration of 3 tables",
+       "[10:00:02] I customers: 1,200 rows copied",
+       "[10:00:05] W orders: 3 rows skipped (no customer with that id)",
+       "[10:00:06] I orders: 8,411 rows copied"
+      ]
+     },
+     "after": {
+      "start": 1,
+      "lines": [
+       "[10:00:00] I Starting the migration of 3 tables",
+       "[10:00:02] I customers: 1,200 rows copied",
+       "[10:00:05] W orders: 3 rows skipped (no customer with that id)",
+       "[10:00:06] I orders: 8,411 rows copied",
+       "[10:00:09] E payments: foreign key check failed for 2 rows",
+       "[10:00:09] I payments: rolled back",
+       "[10:00:10] W Finished with 1 table not copied"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h4",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "selection": {
+     "kind": "concept",
+     "instance": "p1",
+     "role": "change",
+     "said": "I fixed the missing customers. Retry only these two.",
+     "records": [
+      "lc1"
+     ]
+    }
+   },
+   "summary": "Added 4 lines to the log lg1 (a8 to a11).",
+   "operations": [
+    {
+     "op": "line.append",
+     "input": {
+      "lines": [
+       "[10:20:00] I Retrying orders and payments",
+       "[10:20:01] I orders: 3 rows copied",
+       "[10:20:03] I payments: 540 rows copied",
+       "[10:20:03] I Migration finished: 3 of 3 tables"
+      ]
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "lg1",
+     "type": "log",
+     "owner": "p1",
+     "before": {
+      "format": {
+       "pattern": "^\\[(?<time>\\d{2}:\\d{2}:\\d{2})\\] (?<level>[IWE]) (?<text>.*)$",
+       "levels": {
+        "I": "info",
+        "W": "warn",
+        "E": "error"
+       },
+       "name": "Migration steps"
+      },
+      "file": null,
+      "lines": null,
+      "tail": null,
+      "seq": 8
+     },
+     "after": {
+      "format": {
+       "pattern": "^\\[(?<time>\\d{2}:\\d{2}:\\d{2})\\] (?<level>[IWE]) (?<text>.*)$",
+       "levels": {
+        "I": "info",
+        "W": "warn",
+        "E": "error"
+       },
+       "name": "Migration steps"
+      },
+      "file": null,
+      "lines": null,
+      "tail": null,
+      "seq": 12
+     }
+    },
+    {
+     "record": "lc1",
+     "type": "chunk",
+     "owner": "p1",
+     "before": {
+      "start": 1,
+      "lines": [
+       "[10:00:00] I Starting the migration of 3 tables",
+       "[10:00:02] I customers: 1,200 rows copied",
+       "[10:00:05] W orders: 3 rows skipped (no customer with that id)",
+       "[10:00:06] I orders: 8,411 rows copied",
+       "[10:00:09] E payments: foreign key check failed for 2 rows",
+       "[10:00:09] I payments: rolled back",
+       "[10:00:10] W Finished with 1 table not copied"
+      ]
+     },
+     "after": {
+      "start": 1,
+      "lines": [
+       "[10:00:00] I Starting the migration of 3 tables",
+       "[10:00:02] I customers: 1,200 rows copied",
+       "[10:00:05] W orders: 3 rows skipped (no customer with that id)",
+       "[10:00:06] I orders: 8,411 rows copied",
+       "[10:00:09] E payments: foreign key check failed for 2 rows",
+       "[10:00:09] I payments: rolled back",
+       "[10:00:10] W Finished with 1 table not copied",
+       "[10:20:00] I Retrying orders and payments",
+       "[10:20:01] I orders: 3 rows copied",
+       "[10:20:03] I payments: 540 rows copied",
+       "[10:20:03] I Migration finished: 3 of 3 tables"
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}

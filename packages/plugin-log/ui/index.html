@@ -1,0 +1,1168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Log</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f7f7f5; --panel: #ffffff; --text: #1f2328; --muted: #5f6771; --line: #dcdfe3; --soft: #eef0f2;
+    --accent: #1f6a8c; --accent-text: #ffffff; --pick: #d9ebf5; --pick-line: #1f6a8c;
+    --err: #a8321f; --err-bg: #fbe4df; --warn: #8f5b00; --warn-bg: #fcf3df; --added: #6b4fa0;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #191b1e; --panel: #22252a; --text: #e6e8eb; --muted: #a0a8b2; --line: #383d44; --soft: #2b2f35;
+      --accent: #7cc0dd; --accent-text: #10222b; --pick: #1f3a46; --pick-line: #7cc0dd;
+      --err: #f1a597; --err-bg: #47241f; --warn: #eec26e; --warn-bg: #3a2f19; --added: #c9a6f2;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, "Malgun Gothic", sans-serif; display: flex; flex-direction: column; overflow: hidden; }
+  /* 위쪽 줄은 찾기 칸과 수준 버튼만 크게 두고, 형식과 줄 수는 작게, 파일 열기와 메뉴는 아이콘으로 둔다(rawdev 2026-11-24, 화면은 간단하게) */
+  #bar { flex: none; position: relative; display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  #search { flex: 0 1 320px; min-width: 120px; font: inherit; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); }
+  .lv { font: 12px/1 ui-monospace, Consolas, monospace; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: var(--muted); cursor: pointer; }
+  .lv[aria-pressed="true"] { color: var(--accent-text); }
+  #lvError[aria-pressed="true"] { background: var(--err); border-color: var(--err); }
+  #lvWarn[aria-pressed="true"] { background: var(--warn); border-color: var(--warn); }
+  .small { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #fmt { max-width: 220px; }
+  #fmt.unset { font-style: italic; }
+  .grow { flex: 1; }
+  .icon-btn { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 28px; height: 28px; padding: 0; background: transparent; border: 1px solid transparent; border-radius: 6px; color: var(--muted); cursor: pointer; }
+  .icon-btn:hover { background: var(--soft); color: var(--text); }
+  .icon-btn[aria-expanded="true"] { background: var(--soft); border-color: var(--line); color: var(--accent); }
+  .icon-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .menu { position: absolute; z-index: 20; right: 10px; top: 38px; min-width: 220px; max-width: 320px; padding: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 16px rgba(0, 0, 0, .16); }
+  .menu p { margin: 4px 6px 8px; font-size: 13px; }
+  .menu .row-btns { display: flex; gap: 6px; justify-content: flex-end; }
+  .btn { font: inherit; font-size: 13px; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--text); cursor: pointer; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  .btn.danger { background: var(--err); border-color: var(--err); color: #fff; }
+  .menu .item { display: block; width: 100%; text-align: left; border: 0; background: transparent; }
+  .menu .item:hover { background: var(--soft); }
+  /* 고른 줄을 AI 에게 보내는 칸(트리의 quickTalk 와 같다). 줄을 가리지 않게 위쪽 줄 아래에 둔다 */
+  #quickTalk { flex: none; display: flex; gap: 4px; margin: 6px 10px 0; background: var(--panel); border: 1px solid var(--accent); border-radius: 8px; padding: 5px 6px; }
+  #quickTalk[hidden] { display: none; }
+  #quickTalk input { flex: 1; min-width: 0; font: inherit; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); }
+  #quickTalk .count { flex: none; align-self: center; max-width: 40%; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 12px; white-space: nowrap; }
+  #notice, #error { flex: none; margin: 6px 10px 0; padding: 4px 8px; border-radius: 6px; font-size: 12px; background: var(--soft); color: var(--muted); }
+  #error { background: var(--err-bg); color: var(--err); }
+  [hidden] { display: none !important; }
+  /* 줄은 가상 스크롤로 그린다. 높이가 같은 줄을 보이는 만큼만 만든다 */
+  #viewport { flex: 1; position: relative; overflow: auto; margin-top: 6px; outline: none; font: 12.5px/22px ui-monospace, Consolas, "D2Coding", monospace; }
+  #spacer { position: relative; }
+  #rows { position: absolute; left: 0; right: 0; top: 0; }
+  .row { display: grid; grid-template-columns: var(--nw, 6ch) var(--tw, 24ch) 6ch minmax(0, 1fr); column-gap: 10px; height: 22px; padding: 0 10px; white-space: pre; cursor: default; border-left: 3px solid transparent; }
+  #viewport.raw .row { grid-template-columns: var(--nw, 6ch) minmax(0, 1fr); }
+  #viewport.raw .row .t, #viewport.raw .row .l { display: none; }
+  .row > span { overflow: hidden; text-overflow: ellipsis; }
+  .row .n { color: var(--muted); text-align: right; user-select: none; }
+  .row.added .n { color: var(--added); }
+  .row .t { color: var(--muted); }
+  .row .l { font-weight: 600; }
+  .row.cont .x { padding-left: 2ch; color: var(--muted); }
+  .row.lv-error { background: var(--err-bg); }
+  .row.lv-error .l, .row.lv-error:not(.cont) .x { color: var(--err); }
+  .row.lv-warn { background: var(--warn-bg); }
+  .row.lv-warn .l { color: var(--warn); }
+  .row:hover { background: var(--soft); }
+  .row.picked { background: var(--pick); border-left-color: var(--pick-line); }
+  #empty { padding: 24px 16px; color: var(--muted); font: 14px/1.6 system-ui, "Malgun Gothic", sans-serif; }
+  body.dropping #viewport { outline: 2px dashed var(--accent); outline-offset: -6px; }
+  #toast { position: fixed; z-index: 30; left: 50%; bottom: 14px; transform: translateX(-50%); max-width: min(560px, calc(100% - 24px)); padding: 6px 12px; border-radius: 8px; background: var(--text); color: var(--bg); font-size: 13px; }
+  #toast.bad { background: var(--err); color: #fff; }
+</style>
+</head>
+<body>
+<header id="bar">
+  <input id="search" type="search" autocomplete="off" aria-label="Search the log" placeholder="Search">
+  <button type="button" class="lv" id="lvError" aria-pressed="false" title="Show only errors">error</button>
+  <button type="button" class="lv" id="lvWarn" aria-pressed="false" title="Show only warnings">warn</button>
+  <span id="fmt" class="small"></span>
+  <span id="count" class="small"></span>
+  <span class="grow"></span>
+  <button type="button" class="icon-btn" id="openFile" aria-label="Open a log file" title="Open a log file" hidden><svg viewBox="0 0 24 24"><path d="M3 7h6l2 2h10v10H3z M3 7V5h6"/></svg></button>
+  <button type="button" class="icon-btn" id="menuBtn" aria-label="More" title="More" aria-expanded="false" hidden><svg viewBox="0 0 24 24"><path d="M6 12h.01 M12 12h.01 M18 12h.01"/></svg></button>
+  <div id="menu" class="menu" hidden></div>
+</header>
+<div id="quickTalk" hidden>
+  <span class="count" id="quickCount"></span>
+  <input id="quickSaid" type="text" autocomplete="off" aria-label="What to tell the AI about the selected lines" placeholder="Tell the AI about the selected lines">
+  <button type="button" class="btn primary" id="quickSend" title="Send the selected lines and your words to the AI">Send</button>
+</div>
+<div id="notice" hidden></div>
+<div id="error" hidden></div>
+<div id="viewport"><div id="spacer"><div id="rows"></div></div><div id="empty" hidden></div></div>
+<div id="toast" hidden></div>
+<script>
+'use strict';
+// 로그 화면. 파일의 줄은 화면이 작업 파일에서 직접 읽고(readFile), AI 가 더한 줄은 개념(chunk)에서 읽는다. 둘을 이어 마지막 20,000 줄을 보인다.
+// 형식은 논리와 같은 계산(아래 parse:begin 과 parse:end 사이, src/parse.js 를 build.mjs 가 넣는다)으로 읽는다.
+// 사람의 직접 행동 하나만 조작 하나로 저장한다(파일 열기, 모두 지우기). 찾기, 수준 거르기, 고르기는 저장하지 않는다.
+
+// parse:begin
+const LOG_LEVELS = ['error', 'warn', 'info', 'debug'];
+const LOG_PRESET_NAMES = ['iso', 'space-date', 'syslog', 'access', 'json'];
+// 형식의 정규식에 주는 한 줄의 앞부분. 나머지는 글 뒤에 그대로 붙인다. 정규식이 되짚는 일을 이 길이 안으로 묶는다
+const LOG_MATCH_CHARS = 1000;
+const LOG_PATTERN_CHARS = 300;
+// 정규식의 . 을 * 나 + 로 되풀이하는 곳(.* 같은 것)의 수. 셋부터는 맞지 않는 줄에서 되짚기가 세제곱으로 늘어 화면이 멈춘다
+const LOG_MAX_DOTS = 2;
+// *, +, {n,} 로 끝없이 되풀이하는 곳의 수
+const LOG_MAX_REPEATS = 12;
+const LOG_NAME_CHARS = 40;
+const LOG_LEVEL_KEYS = 50;
+const LOG_LEVEL_KEY_CHARS = 40;
+const LOG_FORMAT_KEYS = ['preset', 'pattern', 'levels', 'join', 'ignoreCase', 'name'];
+// 표준 수준 낱말(대소문자 무시). 화면의 수준은 error, warn, info, debug 넷뿐이다
+const LOG_WORDS = {
+  error: 'error', err: 'error', fatal: 'error', critical: 'error', crit: 'error', severe: 'error', emerg: 'error', emergency: 'error', alert: 'error', panic: 'error',
+  warn: 'warn', warning: 'warn',
+  info: 'info', information: 'info', informational: 'info', notice: 'info',
+  debug: 'debug', dbg: 'debug', trace: 'debug', verbose: 'debug', fine: 'debug', finer: 'debug', finest: 'debug',
+};
+const logHas = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+
+/** 수준 낱말 하나를 error, warn, info, debug 가운데 하나로. 모르면 빈 글이다. 형식의 levels 가 먼저이고, 수는 HTTP 상태(100~599)와 pino(10~60)로 읽는다. */
+function logLevelOf(word, map) {
+  if (word === undefined || word === null) return '';
+  const w = String(word).trim();
+  if (w === '') return '';
+  if (map) {
+    if (logHas(map, w)) return map[w];
+    const lower = w.toLowerCase();
+    for (const k of Object.keys(map)) if (k.toLowerCase() === lower) return map[k];
+  }
+  const lower = w.toLowerCase();
+  if (logHas(LOG_WORDS, lower)) return LOG_WORDS[lower];
+  if (/^\d{2,3}$/.test(w)) {
+    const n = Number(w);
+    if (n >= 100 && n <= 599) return n >= 500 ? 'error' : n >= 400 ? 'warn' : 'info';
+    if (n >= 10 && n <= 60) return n >= 50 ? 'error' : n >= 40 ? 'warn' : n >= 30 ? 'info' : 'debug';
+  }
+  return '';
+}
+
+// 시각 뒤 맨 앞의 수준 낱말: [WARN], <error>, (info), Error:, 대문자 INFO
+const LOG_LEAD = /^(?:\[\s*([A-Za-z]+)\s*\]|<([A-Za-z]+)>|\(([A-Za-z]+)\)|([A-Za-z]+):|([A-Z]+)(?=\s|$))\s*/;
+const LOG_KEY_VALUE = /(?:^|[\s,{])"?(?:level|lvl|severity)"?\s*[=:]\s*"?([A-Za-z]+|\d+)/i;
+const LOG_UPPER_WORD = /(?:^|[^A-Za-z0-9_])(ERROR|ERR|FATAL|CRITICAL|CRIT|SEVERE|WARNING|WARN|INFO|NOTICE|DEBUG|TRACE)(?![A-Za-z0-9_])/;
+
+/**
+ * 시각 뒤의 글에서 수준을 찾는다. 맨 앞의 낱말이 수준이면 글에서 뺀다. 아니면 앞 120자 안의 level=..., 또는 대문자로 쓴 수준 낱말을 찾고
+ * (log4j 의 "[main] ERROR", 파이썬의 "- name - WARNING -") 글은 그대로 둔다.
+ */
+function logLeadLevel(rest, map) {
+  const m = LOG_LEAD.exec(rest);
+  if (m) {
+    const level = logLevelOf(m[1] || m[2] || m[3] || m[4] || m[5], map);
+    if (level) return { level, text: rest.slice(m[0].length) };
+  }
+  const head = rest.slice(0, 120);
+  const kv = LOG_KEY_VALUE.exec(head);
+  if (kv) {
+    const level = logLevelOf(kv[1], map);
+    if (level) return { level, text: rest };
+  }
+  const up = LOG_UPPER_WORD.exec(head);
+  return { level: up ? LOG_WORDS[up[1].toLowerCase()] : '', text: rest };
+}
+
+/** 초나 밀리초의 유닉스 시각을 ISO 8601(UTC)로. Date 를 쓰지 않는다. 1973년보다 앞이거나 9999년보다 뒤면 수 그대로다. */
+function logEpoch(n) {
+  if (!Number.isFinite(n) || n < 1e8) return String(n);
+  const ms = Math.round(n >= 1e11 ? n : n * 1000);
+  if (ms > 253402300799999) return String(n);
+  const days = Math.floor(ms / 86400000);
+  let rem = ms - days * 86400000;
+  // 날 수에서 연월일로(Howard Hinnant 의 civil_from_days)
+  const z = days + 719468;
+  const era = Math.floor(z / 146097);
+  const doe = z - era * 146097;
+  const yoe = Math.floor((doe - Math.floor(doe / 1460) + Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365);
+  const doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100));
+  const mp = Math.floor((5 * doy + 2) / 153);
+  const d = doy - Math.floor((153 * mp + 2) / 5) + 1;
+  const mo = mp < 10 ? mp + 3 : mp - 9;
+  const y = yoe + era * 400 + (mo <= 2 ? 1 : 0);
+  const hh = Math.floor(rem / 3600000);
+  rem -= hh * 3600000;
+  const mi = Math.floor(rem / 60000);
+  rem -= mi * 60000;
+  const ss = Math.floor(rem / 1000);
+  const p = (v, k) => String(v).padStart(k, '0');
+  return `${p(y, 4)}-${p(mo, 2)}-${p(d, 2)}T${p(hh, 2)}:${p(mi, 2)}:${p(ss, 2)}.${p(rem - ss * 1000, 3)}Z`;
+}
+
+/** 시각으로 시작하는 줄. 시각 뒤의 수준 낱말은 logLeadLevel 로 찾는다. */
+function logTimeFirst(re) {
+  return (raw, map) => {
+    const m = re.exec(raw);
+    if (!m) return null;
+    const lead = logLeadLevel(raw.slice(m[0].length), map);
+    return { time: m[1], level: lead.level, text: lead.text };
+  };
+}
+
+const LOG_SYSLOG = /^(?:<(\d{1,3})>)?([A-Z][a-z]{2} [ \d]\d \d{2}:\d{2}:\d{2})(?:\s+|$)/;
+const LOG_ACCESS = /^(\S+ \S+ \S+ )\[([^\]]+)\] ("[^"]*" (\d{3})(?: .*)?)$/;
+const LOG_JSON_TIME = ['time', 'timestamp', 'ts', '@timestamp', '@t', 'datetime', 'date'];
+const LOG_JSON_LEVEL = ['level', 'severity', 'lvl', 'levelname', 'loglevel', 'log.level', '@l'];
+const LOG_JSON_TEXT = ['msg', 'message', 'text', '@m', '@mt', 'event'];
+
+/** JSON 한 줄. 시각, 수준, 글의 칸을 빼고 남은 칸은 글 뒤에 JSON 으로 붙인다. */
+function logJsonLine(raw, map) {
+  const t = raw.trim();
+  if (t[0] !== '{') return null;
+  let o;
+  try {
+    o = JSON.parse(t);
+  } catch {
+    return null;
+  }
+  if (o === null || typeof o !== 'object' || Array.isArray(o)) return null;
+  const take = (keys) => {
+    for (const k of keys) {
+      if (logHas(o, k) && o[k] !== null && typeof o[k] !== 'object') {
+        const v = o[k];
+        delete o[k];
+        return v;
+      }
+    }
+    return undefined;
+  };
+  const time = take(LOG_JSON_TIME);
+  const level = take(LOG_JSON_LEVEL);
+  const msg = take(LOG_JSON_TEXT);
+  const rest = Object.keys(o).length ? JSON.stringify(o) : '';
+  const head = msg === undefined ? '' : String(msg);
+  return {
+    time: time === undefined ? '' : typeof time === 'number' ? logEpoch(time) : String(time),
+    level: logLevelOf(level, map),
+    text: head && rest ? `${head} ${rest}` : head || rest,
+  };
+}
+
+const LOG_PRESETS = {
+  // 2026-12-09T10:00:00Z INFO text, 2026-12-09T10:00:00.123+09:00 [WARN] text
+  iso: logTimeFirst(/^\[?(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?:Z|[+-]\d{2}(?::?\d{2})?)?)\]?(?:\s+|$)/),
+  // 2026-12-09 10:00:00,123 [WARN] text (파이썬 logging, log4j)
+  'space-date': logTimeFirst(/^\[?(\d{4}[-/]\d{2}[-/]\d{2} \d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?)\]?(?:\s+|$)/),
+  // Dec  9 10:00:00 host app[123]: text. <PRI> 가 있으면 그 심각도로, 없으면 메시지 앞의 수준 낱말로
+  syslog: (raw, map) => {
+    const m = LOG_SYSLOG.exec(raw);
+    if (!m) return null;
+    const text = raw.slice(m[0].length);
+    let level;
+    if (m[1] !== undefined) {
+      const sev = Number(m[1]) % 8;
+      level = sev <= 3 ? 'error' : sev === 4 ? 'warn' : sev <= 6 ? 'info' : 'debug';
+    } else {
+      const at = text.indexOf(': ');
+      level = logLeadLevel(at >= 0 ? text.slice(at + 2) : text, map).level;
+    }
+    return { time: m[2], level, text };
+  },
+  // Apache 와 nginx 의 combined(와 common) 접근 로그. 5xx 는 error, 4xx 는 warn. 글은 시각을 뺀 줄이다
+  access: (raw) => {
+    const m = LOG_ACCESS.exec(raw);
+    if (!m) return null;
+    const status = Number(m[4]);
+    return { time: m[2], level: status >= 500 ? 'error' : status >= 400 ? 'warn' : 'info', text: m[1] + m[3] };
+  },
+  json: logJsonLine,
+};
+
+/**
+ * 정규식이 쓸 수 있는지와 안전한지. 길이, 문법, 이름 붙은 묶음(time, level, text 만, text 는 꼭), 역참조, 묶음의 되풀이, . 의 되풀이 수를 본다.
+ * 묶음을 되풀이하지 않고 역참조가 없으면 되짚기는 거듭제곱으로만 늘고, 그 차수는 끝없는 되풀이의 수로 묶인다. 한 줄은 앞 1000자만 준다.
+ */
+function logPatternProblem(pattern, ignoreCase) {
+  if (typeof pattern !== 'string' || pattern === '') return 'pattern must be a regular expression as text';
+  if (pattern.length > LOG_PATTERN_CHARS) return `pattern is ${pattern.length} characters. The limit is ${LOG_PATTERN_CHARS}`;
+  try {
+    new RegExp(pattern, ignoreCase ? 'iy' : 'y');
+  } catch (e) {
+    return `pattern is not a valid regular expression: ${e && e.message ? e.message : String(e)}`;
+  }
+  const names = [];
+  for (const m of pattern.matchAll(/\(\?<([A-Za-z_$][\w$]*)>/g)) names.push(m[1]);
+  const other = names.filter((n) => n !== 'time' && n !== 'level' && n !== 'text');
+  if (other.length) return `pattern has a named group ${other[0]}. Named groups can only be time, level and text. Use (?: ) for other groups`;
+  if (!names.includes('text')) return 'pattern needs a named group text, such as (?<text>.*)';
+  let dots = 0;
+  let repeats = 0;
+  let inClass = false;
+  let last = null; // 앞의 것: 'dot', 'group', 'atom' 이거나 없음
+  for (let i = 0; i < pattern.length; ) {
+    const c = pattern[i];
+    if (c === '\\') {
+      const n = pattern[i + 1];
+      if (!inClass && ((n >= '1' && n <= '9') || n === 'k')) return 'pattern cannot use back references such as \\1 or \\k<name>';
+      i += 2;
+      if (!inClass) last = 'atom';
+      continue;
+    }
+    if (inClass) {
+      if (c === ']') {
+        inClass = false;
+        last = 'atom';
+      }
+      i += 1;
+      continue;
+    }
+    if (c === '[') {
+      inClass = true;
+      i += 1;
+      if (pattern[i] === '^') i += 1;
+      if (pattern[i] === ']') i += 1;
+      continue;
+    }
+    if (c === '(') {
+      i += 1;
+      if (pattern[i] === '?') {
+        if (pattern[i + 1] === '<' && pattern[i + 2] !== '=' && pattern[i + 2] !== '!') i = pattern.indexOf('>', i) + 1;
+        else i += pattern[i + 1] === '<' ? 3 : 2;
+      }
+      last = null;
+      continue;
+    }
+    if (c === ')') {
+      i += 1;
+      last = 'group';
+      continue;
+    }
+    if (c === '*' || c === '+' || c === '?' || c === '{') {
+      let len = 1;
+      let many = c !== '?';
+      let endless = c !== '?';
+      if (c === '{') {
+        const q = /^\{(\d+)(,(\d*))?\}/.exec(pattern.slice(i));
+        if (!q) {
+          i += 1;
+          last = 'atom';
+          continue;
+        }
+        len = q[0].length;
+        endless = q[2] !== undefined && q[3] === '';
+        many = endless || Number(q[2] !== undefined ? q[3] : q[1]) > 1;
+      }
+      if (last === 'group' && many) return 'pattern cannot repeat a group with *, + or {n,m}. Only ? may follow a group. Repeat a single part instead, such as \\S+ or [^\\]]*';
+      if (endless) {
+        repeats += 1;
+        if (last === 'dot') dots += 1;
+      }
+      i += len;
+      if (pattern[i] === '?') i += 1;
+      last = null;
+      continue;
+    }
+    last = c === '.' ? 'dot' : 'atom';
+    i += 1;
+  }
+  if (dots > LOG_MAX_DOTS) return `pattern repeats . with * or + ${dots} times. At most ${LOG_MAX_DOTS} are allowed. Use a narrower part such as \\S+ or [^\\]]+`;
+  if (repeats > LOG_MAX_REPEATS) return `pattern has ${repeats} parts repeated with *, + or {n,}. At most ${LOG_MAX_REPEATS} are allowed`;
+  return null;
+}
+
+/** 형식이 맞는지. 맞으면 null, 틀리면 고칠 것을 적은 영어 글이다. 논리의 format.set 과 화면이 같은 검사를 쓴다. */
+function logFormatProblem(f) {
+  if (f === null || typeof f !== 'object' || Array.isArray(f)) return 'The format must be an object such as { "preset": "iso" } or { "pattern": "^(?<time>\\\\S+) (?<text>.*)$" }';
+  for (const k of Object.keys(f)) if (!LOG_FORMAT_KEYS.includes(k)) return `The format has an unknown field ${k}. The fields are ${LOG_FORMAT_KEYS.join(', ')}`;
+  if ((f.preset === undefined) === (f.pattern === undefined)) return 'Give either preset or pattern (one of them)';
+  if (f.preset !== undefined && !LOG_PRESET_NAMES.includes(f.preset)) return `Unknown preset ${JSON.stringify(f.preset)}. The presets are ${LOG_PRESET_NAMES.join(', ')}`;
+  if (f.ignoreCase !== undefined && (typeof f.ignoreCase !== 'boolean' || f.pattern === undefined)) return 'ignoreCase is true or false, and goes only with pattern';
+  if (f.pattern !== undefined) {
+    const p = logPatternProblem(f.pattern, f.ignoreCase === true);
+    if (p) return p;
+  }
+  if (f.join !== undefined && typeof f.join !== 'boolean') return 'join must be true or false';
+  if (f.name !== undefined && (typeof f.name !== 'string' || f.name.trim() === '' || f.name.length > LOG_NAME_CHARS)) return `name must be text of 1 to ${LOG_NAME_CHARS} characters`;
+  if (f.levels !== undefined) {
+    if (f.levels === null || typeof f.levels !== 'object' || Array.isArray(f.levels)) return 'levels must be an object from a word to a level, such as { "E": "error", "W": "warn" }';
+    const keys = Object.keys(f.levels);
+    if (keys.length === 0 || keys.length > LOG_LEVEL_KEYS) return `levels must have 1 to ${LOG_LEVEL_KEYS} words`;
+    for (const k of keys) {
+      if (k.trim() === '' || k.length > LOG_LEVEL_KEY_CHARS) return `Each word in levels must be 1 to ${LOG_LEVEL_KEY_CHARS} characters`;
+      if (!LOG_LEVELS.includes(f.levels[k])) return `levels.${k} must be one of ${LOG_LEVELS.join(', ')}`;
+    }
+  }
+  return null;
+}
+
+/** 화면과 읽기 글에 보이는 형식의 이름. */
+function logFormatName(f) {
+  if (!f) return '';
+  return f.preset !== undefined ? f.preset : f.name !== undefined ? f.name : 'custom pattern';
+}
+
+/** 형식으로 한 줄을 읽는 함수. 형식이 없거나 틀렸으면 null 이다. line 은 맞지 않는 줄에 null 을 돌려준다. */
+function logCompile(f) {
+  if (!f || logFormatProblem(f) !== null) return null;
+  const map = f.levels || null;
+  const join = f.join === true;
+  if (f.preset !== undefined) {
+    const read = LOG_PRESETS[f.preset];
+    return { join, line: (raw) => read(raw, map) };
+  }
+  const re = new RegExp(f.pattern, f.ignoreCase === true ? 'iy' : 'y');
+  return {
+    join,
+    line: (raw) => {
+      const head = raw.length > LOG_MATCH_CHARS ? raw.slice(0, LOG_MATCH_CHARS) : raw;
+      re.lastIndex = 0;
+      const m = re.exec(head);
+      if (!m) return null;
+      const g = m.groups || {};
+      // 정규식에 주지 않은 뒷부분은 글 뒤에 그대로 붙인다
+      const text = (g.text === undefined ? '' : g.text) + (head.length < raw.length ? raw.slice(head.length) : '');
+      return { time: g.time === undefined ? '' : g.time, level: logLevelOf(g.level, map), text };
+    },
+  };
+}
+
+/**
+ * 줄들을 차례대로 읽는다. 줄마다 { time, level, text, cont, eff } 이고, cont 는 윗줄에 이어 붙은 줄(형식의 join, 스택 트레이스),
+ * eff 는 거르기에 쓰는 수준이다(이어 붙은 줄은 그 항목의 수준). 형식이 없으면 모든 줄이 그대로다.
+ * budget 을 주면({ now, ms }) 256 줄마다 흐른 시간을 보고, 넘으면 나머지 줄은 읽지 않고 그대로 둔다. 그때 stoppedAt 이 그 줄의 차례다.
+ */
+function logParse(raws, f, budget) {
+  const p = logCompile(f);
+  const rows = new Array(raws.length);
+  let eff = '';
+  let stoppedAt = -1;
+  const start = budget ? budget.now() : 0;
+  for (let i = 0; i < raws.length; i += 1) {
+    const raw = raws[i];
+    if (p && stoppedAt < 0 && budget && i % 256 === 255 && budget.now() - start > budget.ms) stoppedAt = i;
+    const m = p && stoppedAt < 0 ? p.line(raw) : null;
+    if (m) {
+      eff = m.level;
+      rows[i] = { time: m.time, level: m.level, text: m.text, cont: false, eff };
+    } else if (p && stoppedAt < 0 && p.join && i > 0) {
+      rows[i] = { time: '', level: '', text: raw, cont: true, eff };
+    } else {
+      eff = '';
+      rows[i] = { time: '', level: '', text: raw, cont: false, eff: '' };
+    }
+  }
+  return { rows, stoppedAt };
+}
+// parse:end
+
+const SELECTION_FORMAT = 'aic.log/selection-1';
+const MAX_LINES = 20000;
+const ROW_H = 22;
+const READ_BYTES = 16 * 1024 * 1024; // 작업 폴더의 큰 파일에서 읽는 끝부분
+const COUNT_BYTES = 8 * 1024 * 1024; // 읽지 않는 앞부분의 줄바꿈을 셀 때 한 번에 읽는 크기
+const TAIL_LINES = 50;
+const TAIL_CHARS = 500;
+const PICK_RAW_CHARS = 500;
+const PICK_LINES = 2000;
+const PICK_BYTES = 48 * 1024; // 선택 내용은 64KB 를 넘지 못한다. 줄의 글과 이름을 이 안에서 싣는다
+const PARSE_MS = 3000; // 모든 줄을 형식으로 읽는 시간 한도. 넘으면 나머지 줄은 그대로 보인다
+
+const waiting = new Map();
+let nextId = 1;
+let caps = {};
+let lang = 'en';
+let canEdit = true;
+let concept = null;
+let drawPending = false;
+// 읽은 파일. lines 는 보일 줄(마지막 20,000 줄까지), first 는 lines[0] 의 줄 번호, total 은 파일의 줄 수(모르면 null)
+const NO_FILE = { id: null, status: 'none', lines: [], first: 1, total: null, note: '', version: 0 };
+let fileState = NO_FILE;
+let fileVersion = 0;
+let opening = false;          // 사람이 파일을 여는 중. 그동안은 개념의 옛 파일을 다시 읽지 않는다
+let picked = [];              // 고른 줄의 이름(f12, a3)
+let anchor = null;            // Shift 로 고를 때의 시작 줄
+let query = '';
+const levels = new Set();     // 눌린 수준 버튼(error, warn). 없으면 모두 보인다
+let menuOpen = false;
+let confirmClear = false;
+let stick = true;             // 맨 아래에 붙어 있다. 새 줄이 오면 따라 내려간다
+let built = null;             // 이어 붙이고 읽은 줄. { key, refs, raws, recs, rows, stoppedAt, cut, pos }
+let shown = null;             // 거른 뒤 보이는 줄. { key, list }
+
+const $ = (id) => document.getElementById(id);
+const searchEl = $('search');
+const errBtn = $('lvError');
+const warnBtn = $('lvWarn');
+const fmtEl = $('fmt');
+const countEl = $('count');
+const openBtn = $('openFile');
+const menuBtn = $('menuBtn');
+const menuEl = $('menu');
+const noticeEl = $('notice');
+const errorEl = $('error');
+const viewport = $('viewport');
+const spacer = $('spacer');
+const rowsEl = $('rows');
+const emptyEl = $('empty');
+const toastEl = $('toast');
+const quickEl = $('quickTalk');
+const quickSaidEl = $('quickSaid');
+
+const KO = {
+  'Log': '로그',
+  'Search': '찾기',
+  'Search the log': '로그에서 찾기',
+  'Show only errors': '오류만 보기',
+  'Show only warnings': '경고만 보기',
+  'Format: {name}': '형식: {name}',
+  'Format: not set': '형식: 정하지 않음',
+  'The AI sets the format after reading the first lines. If the time or level looks wrong, tell the AI.': 'AI 가 처음 줄들을 읽고 형식을 정합니다. 시각이나 수준이 틀려 보이면 AI 에게 말해 주세요.',
+  '{n} lines': '{n}줄',
+  '{shown} of {n} lines': '{n}줄 가운데 {shown}줄',
+  'Open a log file': '로그 파일 열기',
+  'More': '더 보기',
+  'Clear all': '모두 지우기',
+  'Clear all lines from this screen? The file stays in the work files.': '이 화면의 줄을 모두 지울까요? 파일은 작업의 파일에 남습니다.',
+  'Clear': '지우기',
+  'Cancel': '취소',
+  'Send': '보내기',
+  'Tell the AI about the selected lines': '고른 줄에 대해 AI 에게 할 말',
+  'What to tell the AI about the selected lines': '고른 줄에 대해 AI 에게 할 말',
+  'Send the selected lines and your words to the AI': '고른 줄과 적은 말을 AI 에게 보냅니다',
+  'Line {n}': '{n}번째 줄',
+  '{n} lines selected': '{n}줄 고름',
+  'Write what you want to tell the AI': 'AI 에게 할 말을 적어 주세요',
+  'Sent to the AI ({id})': 'AI 에게 보냈습니다({id})',
+  'Could not send the selection': '선택을 보내지 못했습니다',
+  '{n} of the selected lines are too large to send. The AI is told that they were left out.': '고른 줄 가운데 {n}줄은 너무 커서 보내지 않습니다. AI 에게는 빠진 줄이 있다고 알립니다.',
+  'You can select up to {n} lines.': '줄은 {n}줄까지 고를 수 있습니다.',
+  'Reading {file}': '{file} 을 읽는 중입니다',
+  'Showing the last {shown} of {n} lines.': '{n}줄 가운데 마지막 {shown}줄을 보입니다.',
+  'This file is large, so the screen shows only its first part.': '큰 파일이라 앞부분만 보입니다.',
+  'Could not read {file}: {why}': '{file} 을 읽지 못했습니다: {why}',
+  'The file is not in this work any more': '이 작업에 더 이상 없는 파일입니다',
+  'The original of {file} is not on this computer.': '{file} 의 원본이 이 컴퓨터에 없습니다.',
+  'Reading the lines with the format took too long, so lines from line {n} on are shown as they are.': '형식으로 줄을 읽는 데 시간이 너무 걸려 {n}번째 줄부터는 그대로 보입니다.',
+  'The log is empty. Open a log file, drop one here, or ask the AI to load one.': '로그가 비어 있습니다. 로그 파일을 열거나 여기에 끌어다 놓거나, AI 에게 불러 달라고 하세요.',
+  'The log is empty.': '로그가 비어 있습니다.',
+  'No line matches.': '맞는 줄이 없습니다.',
+  'Added by the AI': 'AI 가 더한 줄',
+  'Continues the line above': '윗줄에 이어지는 줄',
+  'Opened {file}': '{file} 을 열었습니다',
+  'Could not open the file': '파일을 열지 못했습니다',
+  '{file} is not a text file': '{file} 은 글 파일이 아닙니다',
+  'Cleared the log': '로그를 지웠습니다',
+  'Changes withdrawn: {list}': '거둔 변경: {list}',
+};
+function tr(en, vars) {
+  const s = lang === 'ko' && Object.prototype.hasOwnProperty.call(KO, en) ? KO[en] : en;
+  return vars ? s.replace(/\{(\w+)\}/g, (all, k) => (k in vars ? String(vars[k]) : all)) : s;
+}
+/** index.html 에 고정으로 적은 글. 한국어일 때 처음 한 번 바꾼다 */
+function translateStatic() {
+  if (document.documentElement) document.documentElement.lang = lang;
+  if (lang === 'en') return;
+  document.title = tr('Log');
+  searchEl.setAttribute('aria-label', tr('Search the log'));
+  searchEl.setAttribute('placeholder', tr('Search'));
+  errBtn.setAttribute('title', tr('Show only errors'));
+  warnBtn.setAttribute('title', tr('Show only warnings'));
+  openBtn.setAttribute('aria-label', tr('Open a log file'));
+  openBtn.setAttribute('title', tr('Open a log file'));
+  menuBtn.setAttribute('aria-label', tr('More'));
+  menuBtn.setAttribute('title', tr('More'));
+  quickSaidEl.setAttribute('aria-label', tr('What to tell the AI about the selected lines'));
+  quickSaidEl.setAttribute('placeholder', tr('Tell the AI about the selected lines'));
+  const sendBtn = $('quickSend');
+  sendBtn.setAttribute('title', tr('Send the selected lines and your words to the AI'));
+  sendBtn.textContent = tr('Send');
+}
+
+function call(method, params) {
+  return new Promise((resolve, reject) => {
+    const id = nextId++;
+    waiting.set(id, { resolve, reject });
+    parent.postMessage({ aic: 1, id, method, params }, '*');
+  });
+}
+
+window.addEventListener('message', (e) => {
+  if (e.source !== parent) return;
+  const d = e.data;
+  if (typeof d !== 'object' || d === null || d.aic !== 1) return;
+  if (d.event === 'change') {
+    refresh(typeof d.rev === 'string' ? d.rev : null);
+    return;
+  }
+  const w = waiting.get(d.id);
+  if (!w) return;
+  waiting.delete(d.id);
+  if (d.error) w.reject(new Error(d.error));
+  else w.resolve(d.result);
+});
+
+let inflight = null;
+let queued = null;
+let queuedRevs = null;
+const seq = (rev) => Number(String(rev).slice(1));
+function refresh(rev = null) {
+  if (inflight) {
+    (queuedRevs ??= []).push(rev);
+    queued ??= inflight.then(() => {
+      queued = null;
+      const revs = queuedRevs ?? [];
+      queuedRevs = null;
+      if (revs.length > 0 && concept && revs.every((r) => r !== null && seq(r) <= seq(concept.base))) return undefined;
+      return refresh();
+    });
+    return queued;
+  }
+  inflight = (async () => {
+    try {
+      const c = await call('readConcept');
+      errorEl.hidden = true;
+      concept = c;
+      drawPending = typeof c.renderToken === 'string';
+      syncFile();
+      render();
+    } catch (err) {
+      errorEl.textContent = err.message;
+      errorEl.hidden = false;
+    }
+  })().finally(() => {
+    inflight = null;
+  });
+  return inflight;
+}
+
+let toastTimer = null;
+function toast(text, bad = false) {
+  toastEl.textContent = text;
+  toastEl.classList.toggle('bad', bad);
+  toastEl.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toastEl.hidden = true; }, bad ? 7000 : 3500);
+}
+
+let lastOwn = null;
+async function send(steps) {
+  let base = concept.base;
+  if (lastOwn && seq(lastOwn) > seq(base)) base = lastOwn;
+  let res;
+  try {
+    res = await call('applyOperation', { base, steps });
+  } catch (err) {
+    toast(err.message, true);
+    return null;
+  }
+  if (!res.ok) {
+    toast(res.summary ?? res.error, true);
+    await refresh();
+    return null;
+  }
+  lastOwn = res.revision;
+  if (res.withdrawn?.length) toast(tr('Changes withdrawn: {list}', { list: res.withdrawn.join(', ') }));
+  await refresh(res.revision);
+  return res;
+}
+
+function el(tag, props, ...children) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props ?? {})) {
+    if (k === 'class') n.className = v;
+    else if (k === 'on') for (const [ev, fn] of Object.entries(v)) n.addEventListener(ev, fn);
+    else if (v !== false && v !== null && v !== undefined) n.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of children.flat(Infinity)) {
+    if (c === null || c === undefined || c === false) continue;
+    n.append(c instanceof Node ? c : String(c));
+  }
+  return n;
+}
+const btn = (label, onClick, cls = 'btn', extra = {}) => el('button', { type: 'button', class: cls, on: { click: onClick }, ...extra }, label);
+const num = (n) => Number(n).toLocaleString('en-US');
+const body = () => concept.withOthers ?? concept.body;
+const readOnlyNow = () => !canEdit || Boolean(concept && concept.editing && concept.instance && concept.editing.id !== concept.instance);
+
+// ---- 파일 읽기 ----
+
+/** 글 파일의 바이트를 그 charset 으로 푼다. 모르는 charset 이면 UTF-8 이다. */
+function decodeBytes(bytes, mediaType) {
+  const m = /charset=([^;\s]+)/i.exec(mediaType ?? '');
+  try {
+    return new TextDecoder(m ? m[1] : 'utf-8').decode(bytes);
+  } catch {
+    return new TextDecoder('utf-8').decode(bytes);
+  }
+}
+function bytesOfDataUrl(url) {
+  const bin = atob(url.slice(url.indexOf(',') + 1));
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
+  return out;
+}
+function splitLines(text) {
+  const parts = text.split(/\r\n|\r|\n/);
+  if (parts.length > 1 && parts[parts.length - 1] === '') parts.pop();
+  return parts;
+}
+/** 읽지 않는 앞부분(0 ~ end 바이트)의 줄바꿈 수. UTF-16 은 두 바이트씩 본다. */
+async function countBreaks(blob, end, mediaType) {
+  const wide = /charset=utf-16(be)?/i.exec(mediaType ?? '');
+  let n = 0;
+  for (let at = 0; at < end; at += COUNT_BYTES) {
+    const b = new Uint8Array(await blob.slice(at, Math.min(end, at + COUNT_BYTES)).arrayBuffer());
+    if (!wide) {
+      for (let i = 0; i < b.length; i += 1) if (b[i] === 10) n += 1;
+    } else {
+      const be = Boolean(wide[1]);
+      for (let i = 0; i + 1 < b.length; i += 2) if (be ? b[i] === 0 && b[i + 1] === 10 : b[i] === 10 && b[i + 1] === 0) n += 1;
+    }
+  }
+  return n;
+}
+
+/**
+ * 작업 파일 하나를 읽어 보일 줄로 둔다. 작업 폴더의 파일은 Blob 으로 오고, 16MB 보다 크면 끝의 16MB 만 풀고 앞부분은 줄바꿈만 센다.
+ * DB 의 큰 파일(10MB 초과)은 호스트가 원본을 주지 않으므로 줄인 글(앞 20,000자)을 보인다. 끝나면 새 상태를 돌려준다.
+ */
+async function readLogFile(file) {
+  const id = file.id;
+  fileVersion += 1;
+  fileState = { ...NO_FILE, id, status: 'reading', note: tr('Reading {file}', { file: file.fileName ?? id }), version: fileVersion };
+  render();
+  const name = file.fileName ?? id;
+  let res;
+  try {
+    res = await call('readFile', { file: id, original: true });
+  } catch (err) {
+    res = { ok: false, summary: err.message };
+  }
+  let text = null;
+  let skipped = 0;      // 읽지 않은 앞부분의 줄 수
+  let fromEnd = false;
+  let headOnly = false;
+  let problem = '';
+  try {
+    if (res?.ok && res.blob && typeof res.blob.size === 'number') {
+      const blob = res.blob;
+      if (blob.size > READ_BYTES) {
+        const start = blob.size - READ_BYTES;
+        text = decodeBytes(new Uint8Array(await blob.slice(start).arrayBuffer()), file.mediaType);
+        skipped = await countBreaks(blob, start, file.mediaType);
+        fromEnd = true;
+      } else text = decodeBytes(new Uint8Array(await blob.arrayBuffer()), file.mediaType);
+    } else if (res?.ok && typeof res.dataUrl === 'string') {
+      text = decodeBytes(bytesOfDataUrl(res.dataUrl), file.mediaType);
+    } else if (res?.error === 'RESOURCE_LIMIT') {
+      const small = await call('readFile', { file: id }).catch(() => null);
+      if (small?.ok && typeof small.text === 'string') {
+        text = small.text;
+        headOnly = true;
+      } else problem = res.summary ?? res.error;
+    } else problem = res?.summary ?? res?.error ?? '';
+  } catch (err) {
+    problem = err.message;
+  }
+  if (fileState.id !== id || fileState.version !== fileVersion) return fileState;
+  if (text === null) {
+    fileState = { ...NO_FILE, id, status: 'error', note: tr('Could not read {file}: {why}', { file: name, why: problem }), version: fileVersion };
+    render();
+    return fileState;
+  }
+  let lines = splitLines(text);
+  const total = headOnly ? null : skipped + lines.length;
+  // 끝부분만 풀었으면 첫 줄은 앞이 잘렸을 수 있다. 줄 수에는 넣었고, 보이지는 않는다
+  if (fromEnd && lines.length > 1) {
+    lines = lines.slice(1);
+    skipped += 1;
+  }
+  const kept = lines.length > MAX_LINES ? lines.slice(lines.length - MAX_LINES) : lines;
+  const first = (fromEnd ? skipped + 1 : 1) + (lines.length - kept.length);
+  fileState = { id, status: 'ready', lines: kept, first, total, note: headOnly ? tr('This file is large, so the screen shows only its first part.') : '', version: fileVersion };
+  render();
+  return fileState;
+}
+
+/** 개념이 가리키는 파일을 읽는다. 이미 읽었거나 사람이 여는 중이면 하지 않는다. */
+function syncFile() {
+  const f = body().file;
+  if (!f) {
+    if (fileState.id !== null) fileState = NO_FILE;
+    return;
+  }
+  if (fileState.id === f.id || opening) return;
+  fileVersion += 1;
+  const name = f.fileName ?? f.id;
+  if (f.missing) fileState = { ...NO_FILE, id: f.id, status: 'error', note: tr('Could not read {file}: {why}', { file: f.id, why: tr('The file is not in this work any more') }), version: fileVersion };
+  else if (f.originalRemoved) fileState = { ...NO_FILE, id: f.id, status: 'error', note: tr('The original of {file} is not on this computer.', { file: name }), version: fileVersion };
+  else readLogFile(f);
+}
+
+/** 사람이 파일을 연다. 고르는 창(pickFile)이나 끌어다 놓은 파일(addFile)로 작업에 더하고, 읽어서 줄 수와 끝 줄을 센 뒤 조작 하나로 저장한다. */
+async function openFile(add) {
+  if (!concept || readOnlyNow()) return;
+  let res;
+  try {
+    res = await add();
+  } catch (err) {
+    toast(err.message, true);
+    return;
+  }
+  if (!res || res.cancelled) return;
+  if (!res.ok || !res.file) {
+    toast(res.summary ?? res.error ?? tr('Could not open the file'), true);
+    return;
+  }
+  const f = res.file;
+  if (f.kind !== 'text') {
+    toast(tr('{file} is not a text file', { file: f.fileName ?? f.id }), true);
+    return;
+  }
+  opening = true;
+  try {
+    picked = [];
+    stick = true;
+    const st = await readLogFile(f);
+    const input = { file: f.id };
+    if (st.status === 'ready') {
+      if (st.total !== null) input.lines = st.total;
+      input.tail = st.lines.slice(-TAIL_LINES).map((x) => (x.length > TAIL_CHARS ? x.slice(0, TAIL_CHARS) : x));
+    }
+    const done = await send([{ op: 'log.load', input }]);
+    if (done) toast(tr('Opened {file}', { file: f.fileName ?? f.id }));
+  } finally {
+    opening = false;
+  }
+  if (concept) {
+    syncFile();
+    render();
+  }
+}
+
+// ---- 줄 모으기와 거르기 ----
+
+const formatKey = (f) => (f ? JSON.stringify(f) : '');
+/** 파일의 줄 뒤에 AI 가 더한 줄을 이어 마지막 20,000 줄을 형식으로 읽는다. 바뀐 것이 없으면 앞의 것을 쓴다. */
+function build() {
+  const b = body();
+  const chunks = b.chunks ?? [];
+  const fileId = b.file?.id ?? null;
+  const useFile = fileId !== null && fileState.id === fileId && fileState.status === 'ready';
+  const key = `${useFile ? `${fileId}:${fileState.version}` : '-'}|${chunks.map((c) => `${c.id}:${c.start}:${c.lines.length}`).join(',')}|${formatKey(b.format)}`;
+  if (built && built.key === key) return built;
+  const refs = [];
+  const raws = [];
+  const recs = [];
+  if (useFile) {
+    for (let i = 0; i < fileState.lines.length; i += 1) {
+      refs.push(`f${fileState.first + i}`);
+      raws.push(fileState.lines[i]);
+      recs.push(b.log);
+    }
+  }
+  for (const c of chunks) {
+    for (let i = 0; i < c.lines.length; i += 1) {
+      refs.push(`a${c.start + i}`);
+      raws.push(c.lines[i]);
+      recs.push(c.id);
+    }
+  }
+  const all = refs.length;
+  const drop = all > MAX_LINES ? all - MAX_LINES : 0;
+  if (drop) {
+    refs.splice(0, drop);
+    raws.splice(0, drop);
+    recs.splice(0, drop);
+  }
+  const clock = typeof performance === 'object' && performance && typeof performance.now === 'function' ? () => performance.now() : null;
+  const parsed = logParse(raws, b.format, clock ? { now: clock, ms: PARSE_MS } : undefined);
+  const pos = new Map(refs.map((r, i) => [r, i]));
+  const fileTotal = useFile ? fileState.total : null;
+  const known = useFile && fileTotal === null ? null : (fileTotal ?? 0) + chunks.reduce((n, c) => n + c.lines.length, 0);
+  built = { key, refs, raws, recs, rows: parsed.rows, stoppedAt: parsed.stoppedAt, cut: drop > 0 || (useFile && fileState.total !== null && fileState.total > fileState.lines.length), known, pos };
+  shown = null;
+  return built;
+}
+
+/** 찾기 글과 눌린 수준으로 거른다. 윗줄에 이어 붙은 줄은 그 항목과 함께 보이거나 숨는다. */
+function filter(m) {
+  const key = `${m.key}|${query}|${[...levels].sort().join(',')}`;
+  if (shown && shown.key === key) return shown;
+  const q = query.trim().toLowerCase();
+  let list;
+  if (!q && levels.size === 0) list = m.rows.map((_, i) => i);
+  else {
+    list = [];
+    for (let i = 0; i < m.rows.length; ) {
+      let j = i + 1;
+      while (j < m.rows.length && m.rows[j].cont) j += 1;
+      let ok = levels.size === 0 || levels.has(m.rows[i].eff);
+      if (ok && q) {
+        ok = false;
+        for (let k = i; k < j && !ok; k += 1) ok = m.raws[k].toLowerCase().includes(q);
+      }
+      if (ok) for (let k = i; k < j; k += 1) list.push(k);
+      i = j;
+    }
+  }
+  shown = { key, list };
+  return shown;
+}
+
+// ---- 그리기 ----
+
+function render() {
+  if (!concept) return;
+  const b = body();
+  const readOnly = readOnlyNow();
+  fmtEl.textContent = b.format ? tr('Format: {name}', { name: logFormatName(b.format) }) : tr('Format: not set');
+  fmtEl.className = b.format ? 'small' : 'small unset';
+  fmtEl.setAttribute('title', tr('The AI sets the format after reading the first lines. If the time or level looks wrong, tell the AI.'));
+  errBtn.setAttribute('aria-pressed', String(levels.has('error')));
+  warnBtn.setAttribute('aria-pressed', String(levels.has('warn')));
+  openBtn.hidden = readOnly || !caps.files;
+  menuBtn.hidden = readOnly;
+  if (readOnly) menuOpen = false;
+  menuBtn.setAttribute('aria-expanded', String(menuOpen));
+  drawMenu();
+
+  const m = build();
+  const v = filter(m);
+  picked = picked.filter((r) => m.pos.has(r));
+  if (anchor && !m.pos.has(anchor)) anchor = null;
+  const total = m.rows.length;
+  countEl.textContent = v.list.length === total ? tr('{n} lines', { n: num(total) }) : tr('{shown} of {n} lines', { shown: num(v.list.length), n: num(total) });
+  const notes = [];
+  if (fileState.note && b.file && fileState.id === b.file.id) notes.push(fileState.note);
+  if (m.cut && m.known !== null) notes.push(tr('Showing the last {shown} of {n} lines.', { shown: num(total), n: num(m.known) }));
+  if (m.stoppedAt >= 0) notes.push(tr('Reading the lines with the format took too long, so lines from line {n} on are shown as they are.', { n: m.refs[m.stoppedAt].slice(1) }));
+  noticeEl.textContent = notes.join(' ');
+  noticeEl.hidden = notes.length === 0;
+  viewport.className = b.format ? '' : 'raw';
+  // 줄 번호와 시각 칸의 너비. 가장 긴 것에 맞춘다
+  let tw = 0;
+  for (const r of m.rows) if (r.time.length > tw) tw = r.time.length;
+  document.body?.style?.setProperty?.('--tw', `${Math.min(32, Math.max(8, tw))}ch`);
+  document.body?.style?.setProperty?.('--nw', `${Math.max(3, String(m.refs[m.refs.length - 1] ?? '').length)}ch`);
+  if (total === 0) {
+    emptyEl.textContent = fileState.status === 'reading' ? '' : readOnly ? tr('The log is empty.') : tr('The log is empty. Open a log file, drop one here, or ask the AI to load one.');
+    emptyEl.hidden = false;
+  } else if (v.list.length === 0) {
+    emptyEl.textContent = tr('No line matches.');
+    emptyEl.hidden = false;
+  } else emptyEl.hidden = true;
+  drawRows(m, v);
+  showQuickTalk(readOnly, m);
+  // 파일을 다 읽기 전에는 다 그렸다고 알리지 않는다
+  const settled = !b.file || (fileState.id === b.file.id && fileState.status !== 'reading');
+  if (drawPending && settled) {
+    drawPending = false;
+    parent.postMessage({ aic: 1, event: 'rendered', token: concept.renderToken }, '*');
+  }
+  // 고른 것은 그렸다고 알린 뒤에 호스트에 알린다(트리와 같다)
+  if (!drawPending) syncPick(readOnly, m);
+}
+
+const viewHeight = () => viewport.clientHeight || 600;
+function drawRows(m, v) {
+  const n = v.list.length;
+  spacer.style.height = `${n * ROW_H}px`;
+  if (stick) viewport.scrollTop = Math.max(0, n * ROW_H - viewHeight());
+  const top = Number(viewport.scrollTop) || 0;
+  const first = Math.max(0, Math.floor(top / ROW_H) - 10);
+  const last = Math.min(n, Math.ceil((top + viewHeight()) / ROW_H) + 10);
+  rowsEl.style.transform = `translateY(${first * ROW_H}px)`;
+  const pickedSet = new Set(picked);
+  const out = [];
+  for (let k = first; k < last; k += 1) {
+    const i = v.list[k];
+    const ref = m.refs[i];
+    const r = m.rows[i];
+    const added = ref[0] === 'a';
+    const cls = ['row', r.eff ? `lv-${r.eff}` : '', r.cont ? 'cont' : '', added ? 'added' : '', pickedSet.has(ref) ? 'picked' : ''].filter(Boolean).join(' ');
+    out.push(el('div', { class: cls, 'data-ref': ref, title: m.raws[i].length > 120 ? m.raws[i].slice(0, 2000) : null, on: { click: (ev) => pickRow(ev, ref) } },
+      el('span', { class: 'n', title: added ? tr('Added by the AI') : null }, ref.slice(1)),
+      el('span', { class: 't' }, r.time),
+      el('span', { class: 'l' }, r.level),
+      el('span', { class: 'x', title: r.cont ? tr('Continues the line above') : null }, r.text)));
+  }
+  rowsEl.replaceChildren(...out);
+}
+viewport.addEventListener('scroll', () => {
+  if (!concept) return;
+  const m = build();
+  const v = filter(m);
+  stick = (Number(viewport.scrollTop) || 0) + viewHeight() >= v.list.length * ROW_H - ROW_H * 1.5;
+  drawRows(m, v);
+});
+
+function drawMenu() {
+  menuEl.hidden = !menuOpen;
+  if (!menuOpen) return;
+  if (!confirmClear) {
+    menuEl.replaceChildren(btn(tr('Clear all'), () => { confirmClear = true; render(); }, 'btn item'));
+    return;
+  }
+  menuEl.replaceChildren(
+    el('p', {}, tr('Clear all lines from this screen? The file stays in the work files.')),
+    el('div', { class: 'row-btns' },
+      btn(tr('Cancel'), () => { confirmClear = false; menuOpen = false; render(); }),
+      btn(tr('Clear'), clearAll, 'btn danger')));
+}
+async function clearAll() {
+  confirmClear = false;
+  menuOpen = false;
+  picked = [];
+  const done = await send([{ op: 'log.clear', input: {} }]);
+  if (done) toast(tr('Cleared the log'));
+  else render();
+}
+menuBtn.addEventListener('click', () => { menuOpen = !menuOpen; confirmClear = false; render(); });
+openBtn.addEventListener('click', () => openFile(() => call('pickFile', { accept: ['text'] })));
+errBtn.addEventListener('click', () => { toggleLevel('error'); });
+warnBtn.addEventListener('click', () => { toggleLevel('warn'); });
+function toggleLevel(lv) {
+  if (levels.has(lv)) levels.delete(lv);
+  else levels.add(lv);
+  stick = true;
+  render();
+}
+searchEl.addEventListener('input', () => { query = searchEl.value; stick = true; render(); });
+
+// 끌어다 놓은 파일을 연다. 호스트가 addFile 을 알 때만이다
+const dropOk = () => Boolean(concept && caps.files && caps.files.addFile && !readOnlyNow());
+document.addEventListener('dragover', (ev) => {
+  if (!dropOk() || !ev.dataTransfer || ![...(ev.dataTransfer.types ?? [])].includes('Files')) return;
+  ev.preventDefault();
+  document.body?.classList.add('dropping');
+});
+document.addEventListener('dragleave', () => document.body?.classList.remove('dropping'));
+document.addEventListener('drop', (ev) => {
+  document.body?.classList.remove('dropping');
+  const file = ev.dataTransfer?.files?.[0];
+  if (!dropOk() || !file) return;
+  ev.preventDefault();
+  openFile(() => call('addFile', { name: file.name, data: file }));
+});
+
+// ---- 고르기와 AI 에게 보내기 ----
+
+/** 줄을 누른다. 그냥 누르면 그 줄만, Ctrl(Mac 은 Cmd)은 더하거나 빼고, Shift 는 앞에 누른 줄부터 이 줄까지 보이는 줄을 고른다. */
+function pickRow(ev, ref) {
+  if (!concept) return;
+  // 글을 끌어 고른 뒤의 누름은 고르기를 바꾸지 않는다
+  const dragged = typeof window.getSelection === 'function' ? String(window.getSelection() ?? '') : '';
+  if (dragged) return;
+  const m = build();
+  const v = filter(m);
+  if (ev.shiftKey && anchor && m.pos.has(anchor)) {
+    const at = new Map(v.list.map((i, k) => [m.refs[i], k]));
+    const a = at.get(anchor);
+    const b = at.get(ref);
+    if (a !== undefined && b !== undefined) {
+      const range = v.list.slice(Math.min(a, b), Math.max(a, b) + 1).map((i) => m.refs[i]);
+      const next = ev.ctrlKey || ev.metaKey ? [...new Set([...picked, ...range])] : range;
+      picked = next.slice(0, PICK_LINES);
+      if (next.length > PICK_LINES) toast(tr('You can select up to {n} lines.', { n: num(PICK_LINES) }), true);
+    }
+  } else if (ev.ctrlKey || ev.metaKey) {
+    picked = picked.includes(ref) ? picked.filter((x) => x !== ref) : [...picked, ref].slice(0, PICK_LINES);
+    anchor = ref;
+  } else {
+    picked = picked.length === 1 && picked[0] === ref ? [] : [ref];
+    anchor = ref;
+  }
+  render();
+  if (picked.length && !quickEl.hidden) quickSaidEl.focus({ preventScroll: true });
+}
+
+function showQuickTalk(readOnly, m) {
+  const show = picked.length > 0 && Boolean(caps.conceptSelection) && !readOnly;
+  quickEl.hidden = !show;
+  if (!show) return;
+  $('quickCount').textContent = picked.length === 1 ? tr('Line {n}', { n: picked[0].slice(1) }) : tr('{n} lines selected', { n: num(picked.length) });
+}
+
+/** UTF-8 로 보낼 때의 대략의 바이트. 선택 내용의 한도와 견준다. */
+function bytesOf(s) {
+  let n = 0;
+  for (let i = 0; i < s.length; i += 1) n += s.charCodeAt(i) < 128 ? 1 : 3;
+  return n;
+}
+function selectionPayload(m) {
+  const b = body();
+  const order = picked.filter((r) => m.pos.has(r)).sort((x, y) => m.pos.get(x) - m.pos.get(y));
+  const lines = [];
+  let size = 300;
+  let more = 0;
+  for (const ref of order) {
+    const i = m.pos.get(ref);
+    const raw = m.raws[i].length > PICK_RAW_CHARS ? m.raws[i].slice(0, PICK_RAW_CHARS) : m.raws[i];
+    const line = { ref, raw, ...(m.recs[i] ? { rec: m.recs[i] } : {}) };
+    const add = bytesOf(JSON.stringify(line)) + 1;
+    if (size + add > PICK_BYTES) {
+      more += 1;
+      continue;
+    }
+    size += add;
+    lines.push(line);
+  }
+  return { format: SELECTION_FORMAT, rev: concept.base, file: b.file?.id ?? null, lines, ...(more ? { more } : {}) };
+}
+const payloadRecords = (p) => [...new Set(p.lines.map((x) => x.rec).filter(Boolean))];
+
+async function shareSelection() {
+  if (!concept || !caps.conceptSelection || picked.length === 0) return;
+  const said = quickSaidEl.value.trim();
+  if (said === '') { toast(tr('Write what you want to tell the AI'), true); quickSaidEl.focus(); return; }
+  const p = selectionPayload(build());
+  try {
+    const res = await call('shareSelection', { base: p.rev, role: 'change', said, payload: p, records: payloadRecords(p) });
+    if (!res?.ok) { toast(res?.summary ?? res?.error ?? tr('Could not send the selection'), true); return; }
+    if (quickSaidEl.value.trim() === said) quickSaidEl.value = '';
+    toast(p.more ? tr('{n} of the selected lines are too large to send. The AI is told that they were left out.', { n: num(p.more) }) : tr('Sent to the AI ({id})', { id: res.selection }));
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+quickSaidEl.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); shareSelection(); }
+  else if (ev.key === 'Escape') { picked = []; render(); }
+});
+$('quickSend').addEventListener('click', shareSelection);
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape' && menuOpen) { menuOpen = false; confirmClear = false; render(); return; }
+  if (ev.key === 'Escape' && picked.length && !ev.target?.closest?.('input, textarea, select')) { picked = []; render(); return; }
+  // 되돌리기와 다시 하기는 호스트에 넘긴다(코드 보기와 같다). 글 칸 안에서는 그 칸의 것이다
+  if (readOnlyNow() || !(ev.ctrlKey || ev.metaKey) || ev.altKey || ev.isComposing || ev.target?.closest?.('input, textarea, select, [contenteditable]')) return;
+  const key = String(ev.key).toLowerCase();
+  const redo = (key === 'z' && ev.shiftKey) || (key === 'y' && !ev.shiftKey);
+  if (key !== 'z' && !redo) return;
+  ev.preventDefault();
+  call(redo ? 'redo' : 'undo').catch((err) => toast(err.message, true));
+});
+
+// 고르기만 하고 보내지 않은 것도 AI 가 read_selection 으로 읽게 호스트에 알린다(트리와 같다). 고른 것이나 기준이 바뀔 때만 보낸다
+let pickKey = '';
+function syncPick(readOnly, m) {
+  if (!caps.conceptPick || readOnly) return;
+  const p = picked.length ? selectionPayload(m) : null;
+  const key = p ? JSON.stringify(p) : '';
+  if (key === pickKey) return;
+  pickKey = key;
+  call('setPick', p ? { base: p.rev, payload: p, records: payloadRecords(p) } : null).catch(() => {});
+}
+
+parent.postMessage({ aic: 1, event: 'ready', rendered: true }, '*');
+
+// 읽기만 하는 보조 보기는 capabilities().edit 가 거짓이다. 시작할 때 한 번 읽는다(트리와 같다)
+call('capabilities', {}).then((cap) => {
+  caps = cap ?? {};
+  lang = caps.language === 'ko' ? 'ko' : 'en';
+  translateStatic();
+  if (cap && cap.edit === false) canEdit = false;
+  render();
+}).catch(() => {});
+</script>
+</body>
+</html>

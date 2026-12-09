@@ -1,0 +1,45 @@
+{
+  "id": "aic.log",
+  "version": "0.1.0",
+  "dataVersion": 1,
+  "title": "Log",
+  "license": "Apache-2.0",
+  "protocol": "0.1",
+  "logic": "dist/logic.js",
+  "ui": "ui/index.html",
+  "icon": "ui/icon.svg",
+  "manual": "docs/manual.md",
+  "samples": [
+    {
+      "id": "server-log",
+      "title": "Finding why a service stopped in its saved log",
+      "about": "The person opens a saved server log on the screen. The AI reads the first lines and sets the space-date format. The person selects the lines of a stack trace that show without a level and asks to keep them with the error, and the AI adds join to the format.",
+      "file": "samples/server-log.json"
+    },
+    {
+      "id": "migration-steps",
+      "title": "The AI writes the steps of a long job",
+      "about": "The AI adds the steps of a database migration at the end of the log and sets its own format with a custom pattern and a level map. The person selects the warning and the error, and the AI retries only those tables and adds the new lines.",
+      "file": "samples/migration-steps.json"
+    }
+  ],
+  "about": "A screen that shows a log. You open a saved log file, or the AI loads one you name, and the AI can add lines at the end. The screen shows the last 20,000 lines. The AI looks at the first lines and sets the format, so each line shows its time and level, and errors and warnings stand out. You search the log, show only errors or warnings, and select lines to send to the AI with your words.",
+  "requires": {
+    "os": "any",
+    "external": []
+  },
+  "examples": [
+    {
+      "ask": "I want to look at a log file from my server and find out why it failed",
+      "does": "Open the file on the screen, or tell the AI where it is. The AI sets the format, then you show only errors, select the lines that matter and ask the AI about them."
+    },
+    {
+      "ask": "I want the AI to keep a running log of what it did while it worked",
+      "does": "The AI adds lines at the end of the log as it works. Past lines never change, and you can search them or select a few to ask about."
+    },
+    {
+      "ask": "I want to see only the errors and warnings in a long log",
+      "does": "Press the error and warn buttons next to the search box. When the format joins them, lines that continue an error, such as a stack trace, stay with it."
+    }
+  ]
+}

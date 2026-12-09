@@ -1,0 +1,295 @@
+{
+ "format": "aic-sample/1",
+ "title": "Order service log",
+ "plugins": [
+  {
+   "package": "aic.log",
+   "version": "0.1.0",
+   "title": "Log"
+  }
+ ],
+ "instances": [
+  {
+   "id": "p1",
+   "package": "aic.log",
+   "title": "Log"
+  }
+ ],
+ "revisions": [
+  {
+   "revision": "h1",
+   "who": "AI",
+   "kind": "init",
+   "summary": "Created the work: Order service log",
+   "changes": [
+    {
+     "record": "p1",
+     "type": "instance",
+     "owner": null,
+     "before": null,
+     "after": {
+      "package": "aic.log",
+      "version": "0.1.0",
+      "digest": "21e6fa1d5b221bcd816ac38cb01275dd2d71c7b4b9c1141a1192238effcd841b",
+      "dataVersion": 1,
+      "active": true
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h2",
+   "who": "Person",
+   "kind": "op",
+   "summary": "Loaded file-1 (\"order-service.log\", 20 lines) into the log lg1. The format is not set. Read the first lines with read_concept, then send format.set.",
+   "operations": [
+    {
+     "op": "log.load",
+     "input": {
+      "file": "file-1",
+      "lines": 20,
+      "tail": [
+       "2026-12-08 23:58:01,102 [INFO] Starting order-service 2.4.1",
+       "2026-12-08 23:58:01,340 [INFO] Loaded configuration from config/production.yaml",
+       "2026-12-08 23:58:02,015 [INFO] Connected to the database (pool size 50)",
+       "2026-12-08 23:58:02,210 [INFO] Listening on port 8080",
+       "2026-12-09 00:10:14,551 [INFO] GET /api/orders 200 (38 ms)",
+       "2026-12-09 00:12:40,003 [WARN] Slow query: open orders report (1,812 ms)",
+       "2026-12-09 00:15:00,000 [INFO] Nightly cleanup started",
+       "2026-12-09 00:15:03,420 [INFO] Removed 1,204 expired sessions",
+       "2026-12-09 00:15:03,421 [INFO] Nightly cleanup finished",
+       "2026-12-09 01:02:11,876 [WARN] Connection pool is 90% used (45 of 50)",
+       "2026-12-09 01:02:19,005 [WARN] Connection pool is 100% used (50 of 50)",
+       "2026-12-09 01:02:29,006 [ERROR] Could not get a database connection within 10 s",
+       "com.example.db.PoolTimeoutException: order-pool: no connection was free for 10000 ms",
+       "    at com.example.db.Pool.borrow(Pool.java:212)",
+       "    at com.example.orders.OrderRepository.findOpen(OrderRepository.java:88)",
+       "    at com.example.orders.ReportJob.run(ReportJob.java:41)",
+       "2026-12-09 01:02:29,010 [ERROR] GET /api/orders 500 (10,004 ms)",
+       "2026-12-09 01:02:31,442 [ERROR] Health check failed: database",
+       "2026-12-09 01:02:31,450 [INFO] Shutting down",
+       "2026-12-09 01:02:32,001 [INFO] Stopped"
+      ]
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "lg1",
+     "type": "log",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "format": null,
+      "file": "file-1",
+      "lines": 20,
+      "tail": [
+       "2026-12-08 23:58:01,102 [INFO] Starting order-service 2.4.1",
+       "2026-12-08 23:58:01,340 [INFO] Loaded configuration from config/production.yaml",
+       "2026-12-08 23:58:02,015 [INFO] Connected to the database (pool size 50)",
+       "2026-12-08 23:58:02,210 [INFO] Listening on port 8080",
+       "2026-12-09 00:10:14,551 [INFO] GET /api/orders 200 (38 ms)",
+       "2026-12-09 00:12:40,003 [WARN] Slow query: open orders report (1,812 ms)",
+       "2026-12-09 00:15:00,000 [INFO] Nightly cleanup started",
+       "2026-12-09 00:15:03,420 [INFO] Removed 1,204 expired sessions",
+       "2026-12-09 00:15:03,421 [INFO] Nightly cleanup finished",
+       "2026-12-09 01:02:11,876 [WARN] Connection pool is 90% used (45 of 50)",
+       "2026-12-09 01:02:19,005 [WARN] Connection pool is 100% used (50 of 50)",
+       "2026-12-09 01:02:29,006 [ERROR] Could not get a database connection within 10 s",
+       "com.example.db.PoolTimeoutException: order-pool: no connection was free for 10000 ms",
+       "    at com.example.db.Pool.borrow(Pool.java:212)",
+       "    at com.example.orders.OrderRepository.findOpen(OrderRepository.java:88)",
+       "    at com.example.orders.ReportJob.run(ReportJob.java:41)",
+       "2026-12-09 01:02:29,010 [ERROR] GET /api/orders 500 (10,004 ms)",
+       "2026-12-09 01:02:31,442 [ERROR] Health check failed: database",
+       "2026-12-09 01:02:31,450 [INFO] Shutting down",
+       "2026-12-09 01:02:32,001 [INFO] Stopped"
+      ],
+      "seq": 1
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h4",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "humanWords": [
+     {
+      "text": "I opened the order service log from last night. Why did the service stop?",
+      "source": "relayed_by_ai"
+     }
+    ]
+   },
+   "summary": "Set the format of the log lg1 to preset space-date. The screen reads all lines again. Read the log with read_concept and check a few parsed lines.",
+   "operations": [
+    {
+     "op": "format.set",
+     "input": {
+      "preset": "space-date"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "lg1",
+     "type": "log",
+     "owner": "p1",
+     "before": {
+      "format": null,
+      "file": "file-1",
+      "lines": 20,
+      "tail": [
+       "2026-12-08 23:58:01,102 [INFO] Starting order-service 2.4.1",
+       "2026-12-08 23:58:01,340 [INFO] Loaded configuration from config/production.yaml",
+       "2026-12-08 23:58:02,015 [INFO] Connected to the database (pool size 50)",
+       "2026-12-08 23:58:02,210 [INFO] Listening on port 8080",
+       "2026-12-09 00:10:14,551 [INFO] GET /api/orders 200 (38 ms)",
+       "2026-12-09 00:12:40,003 [WARN] Slow query: open orders report (1,812 ms)",
+       "2026-12-09 00:15:00,000 [INFO] Nightly cleanup started",
+       "2026-12-09 00:15:03,420 [INFO] Removed 1,204 expired sessions",
+       "2026-12-09 00:15:03,421 [INFO] Nightly cleanup finished",
+       "2026-12-09 01:02:11,876 [WARN] Connection pool is 90% used (45 of 50)",
+       "2026-12-09 01:02:19,005 [WARN] Connection pool is 100% used (50 of 50)",
+       "2026-12-09 01:02:29,006 [ERROR] Could not get a database connection within 10 s",
+       "com.example.db.PoolTimeoutException: order-pool: no connection was free for 10000 ms",
+       "    at com.example.db.Pool.borrow(Pool.java:212)",
+       "    at com.example.orders.OrderRepository.findOpen(OrderRepository.java:88)",
+       "    at com.example.orders.ReportJob.run(ReportJob.java:41)",
+       "2026-12-09 01:02:29,010 [ERROR] GET /api/orders 500 (10,004 ms)",
+       "2026-12-09 01:02:31,442 [ERROR] Health check failed: database",
+       "2026-12-09 01:02:31,450 [INFO] Shutting down",
+       "2026-12-09 01:02:32,001 [INFO] Stopped"
+      ],
+      "seq": 1
+     },
+     "after": {
+      "format": {
+       "preset": "space-date"
+      },
+      "file": "file-1",
+      "lines": 20,
+      "tail": [
+       "2026-12-08 23:58:01,102 [INFO] Starting order-service 2.4.1",
+       "2026-12-08 23:58:01,340 [INFO] Loaded configuration from config/production.yaml",
+       "2026-12-08 23:58:02,015 [INFO] Connected to the database (pool size 50)",
+       "2026-12-08 23:58:02,210 [INFO] Listening on port 8080",
+       "2026-12-09 00:10:14,551 [INFO] GET /api/orders 200 (38 ms)",
+       "2026-12-09 00:12:40,003 [WARN] Slow query: open orders report (1,812 ms)",
+       "2026-12-09 00:15:00,000 [INFO] Nightly cleanup started",
+       "2026-12-09 00:15:03,420 [INFO] Removed 1,204 expired sessions",
+       "2026-12-09 00:15:03,421 [INFO] Nightly cleanup finished",
+       "2026-12-09 01:02:11,876 [WARN] Connection pool is 90% used (45 of 50)",
+       "2026-12-09 01:02:19,005 [WARN] Connection pool is 100% used (50 of 50)",
+       "2026-12-09 01:02:29,006 [ERROR] Could not get a database connection within 10 s",
+       "com.example.db.PoolTimeoutException: order-pool: no connection was free for 10000 ms",
+       "    at com.example.db.Pool.borrow(Pool.java:212)",
+       "    at com.example.orders.OrderRepository.findOpen(OrderRepository.java:88)",
+       "    at com.example.orders.ReportJob.run(ReportJob.java:41)",
+       "2026-12-09 01:02:29,010 [ERROR] GET /api/orders 500 (10,004 ms)",
+       "2026-12-09 01:02:31,442 [ERROR] Health check failed: database",
+       "2026-12-09 01:02:31,450 [INFO] Shutting down",
+       "2026-12-09 01:02:32,001 [INFO] Stopped"
+      ],
+      "seq": 1
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h5",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "selection": {
+     "kind": "concept",
+     "instance": "p1",
+     "role": "change",
+     "said": "These lines are part of the error above. Keep them with it.",
+     "records": [
+      "lg1"
+     ]
+    }
+   },
+   "summary": "Set the format of the log lg1 to preset space-date, lines that do not match join the line above. The screen reads all lines again. Read the log with read_concept and check a few parsed lines.",
+   "operations": [
+    {
+     "op": "format.set",
+     "input": {
+      "preset": "space-date",
+      "join": true
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "lg1",
+     "type": "log",
+     "owner": "p1",
+     "before": {
+      "format": {
+       "preset": "space-date"
+      },
+      "file": "file-1",
+      "lines": 20,
+      "tail": [
+       "2026-12-08 23:58:01,102 [INFO] Starting order-service 2.4.1",
+       "2026-12-08 23:58:01,340 [INFO] Loaded configuration from config/production.yaml",
+       "2026-12-08 23:58:02,015 [INFO] Connected to the database (pool size 50)",
+       "2026-12-08 23:58:02,210 [INFO] Listening on port 8080",
+       "2026-12-09 00:10:14,551 [INFO] GET /api/orders 200 (38 ms)",
+       "2026-12-09 00:12:40,003 [WARN] Slow query: open orders report (1,812 ms)",
+       "2026-12-09 00:15:00,000 [INFO] Nightly cleanup started",
+       "2026-12-09 00:15:03,420 [INFO] Removed 1,204 expired sessions",
+       "2026-12-09 00:15:03,421 [INFO] Nightly cleanup finished",
+       "2026-12-09 01:02:11,876 [WARN] Connection pool is 90% used (45 of 50)",
+       "2026-12-09 01:02:19,005 [WARN] Connection pool is 100% used (50 of 50)",
+       "2026-12-09 01:02:29,006 [ERROR] Could not get a database connection within 10 s",
+       "com.example.db.PoolTimeoutException: order-pool: no connection was free for 10000 ms",
+       "    at com.example.db.Pool.borrow(Pool.java:212)",
+       "    at com.example.orders.OrderRepository.findOpen(OrderRepository.java:88)",
+       "    at com.example.orders.ReportJob.run(ReportJob.java:41)",
+       "2026-12-09 01:02:29,010 [ERROR] GET /api/orders 500 (10,004 ms)",
+       "2026-12-09 01:02:31,442 [ERROR] Health check failed: database",
+       "2026-12-09 01:02:31,450 [INFO] Shutting down",
+       "2026-12-09 01:02:32,001 [INFO] Stopped"
+      ],
+      "seq": 1
+     },
+     "after": {
+      "format": {
+       "preset": "space-date",
+       "join": true
+      },
+      "file": "file-1",
+      "lines": 20,
+      "tail": [
+       "2026-12-08 23:58:01,102 [INFO] Starting order-service 2.4.1",
+       "2026-12-08 23:58:01,340 [INFO] Loaded configuration from config/production.yaml",
+       "2026-12-08 23:58:02,015 [INFO] Connected to the database (pool size 50)",
+       "2026-12-08 23:58:02,210 [INFO] Listening on port 8080",
+       "2026-12-09 00:10:14,551 [INFO] GET /api/orders 200 (38 ms)",
+       "2026-12-09 00:12:40,003 [WARN] Slow query: open orders report (1,812 ms)",
+       "2026-12-09 00:15:00,000 [INFO] Nightly cleanup started",
+       "2026-12-09 00:15:03,420 [INFO] Removed 1,204 expired sessions",
+       "2026-12-09 00:15:03,421 [INFO] Nightly cleanup finished",
+       "2026-12-09 01:02:11,876 [WARN] Connection pool is 90% used (45 of 50)",
+       "2026-12-09 01:02:19,005 [WARN] Connection pool is 100% used (50 of 50)",
+       "2026-12-09 01:02:29,006 [ERROR] Could not get a database connection within 10 s",
+       "com.example.db.PoolTimeoutException: order-pool: no connection was free for 10000 ms",
+       "    at com.example.db.Pool.borrow(Pool.java:212)",
+       "    at com.example.orders.OrderRepository.findOpen(OrderRepository.java:88)",
+       "    at com.example.orders.ReportJob.run(ReportJob.java:41)",
+       "2026-12-09 01:02:29,010 [ERROR] GET /api/orders 500 (10,004 ms)",
+       "2026-12-09 01:02:31,442 [ERROR] Health check failed: database",
+       "2026-12-09 01:02:31,450 [INFO] Shutting down",
+       "2026-12-09 01:02:32,001 [INFO] Stopped"
+      ],
+      "seq": 1
+     }
+    }
+   ]
+  }
+ ]
+}

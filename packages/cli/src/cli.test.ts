@@ -180,7 +180,7 @@ test('플러그인 폴더 두 곳: 없는 폴더는 건너뛰고, 폴더 사이�
   const runner = await PluginRunner.create();
   const packages = path.join(repo, 'packages');
   const both = loadPluginDirs(runner, [packages, path.join(tmp(), 'plugins')]);
-  assert.deepEqual([...both.plugins.keys()].sort(), ['aic.animation', 'aic.code-viewer', 'aic.flowchart', 'aic.html-design', 'aic.html-slides', 'aic.mindmap', 'aic.plan', 'aic.png', 'aic.process-log', 'aic.sfx', 'aic.story', 'aic.svg', 'aic.table', 'aic.tree', 'aic.video']);
+  assert.deepEqual([...both.plugins.keys()].sort(), ['aic.animation', 'aic.code-viewer', 'aic.flowchart', 'aic.html-design', 'aic.html-slides', 'aic.log', 'aic.mindmap', 'aic.plan', 'aic.png', 'aic.process-log', 'aic.sfx', 'aic.story', 'aic.svg', 'aic.table', 'aic.tree', 'aic.video']);
 
   /** plugin-story 를 extra 에 복사하고 manifest 를 고친다. */
   const story = JSON.parse(fs.readFileSync(path.join(packages, 'plugin-story', 'manifest.json'), 'utf8'));
@@ -265,7 +265,7 @@ test('소스로 켠 aic: start --background, status, bridge 로 describe_documen
   try {
     const st = JSON.parse(aic('status', '--json', '--data', data).stdout);
     assert.equal(st.running, true);
-    assert.deepEqual(st.plugins.map((p: { id: string }) => p.id).sort(), ['aic.animation', 'aic.code-viewer', 'aic.flowchart', 'aic.html-design', 'aic.html-slides', 'aic.mindmap', 'aic.plan', 'aic.png', 'aic.process-log', 'aic.sfx', 'aic.story', 'aic.svg', 'aic.table', 'aic.tree', 'aic.video']);
+    assert.deepEqual(st.plugins.map((p: { id: string }) => p.id).sort(), ['aic.animation', 'aic.code-viewer', 'aic.flowchart', 'aic.html-design', 'aic.html-slides', 'aic.log', 'aic.mindmap', 'aic.plan', 'aic.png', 'aic.process-log', 'aic.sfx', 'aic.story', 'aic.svg', 'aic.table', 'aic.tree', 'aic.video']);
 
     // 대화창이 하듯 bridge 를 띄운다. 키는 데이터 폴더에서 읽는다.
     const client = new Client({ name: 'cli-test', version: '0' });
@@ -551,7 +551,7 @@ test('명령 해석 없이 함수로 부른다: startHere, runningCore, register
   const started = await startHere({ layout: l, port: 0, data, log: (line) => lines.push(line) });
   try {
     assert.ok(lines.some((line) => line.startsWith('Plugins: ')));
-    assert.deepEqual(started.info.plugins.map((p) => p.id).sort(), ['aic.animation', 'aic.code-viewer', 'aic.flowchart', 'aic.html-design', 'aic.html-slides', 'aic.mindmap', 'aic.plan', 'aic.png', 'aic.process-log', 'aic.sfx', 'aic.story', 'aic.svg', 'aic.table', 'aic.tree', 'aic.video']);
+    assert.deepEqual(started.info.plugins.map((p) => p.id).sort(), ['aic.animation', 'aic.code-viewer', 'aic.flowchart', 'aic.html-design', 'aic.html-slides', 'aic.log', 'aic.mindmap', 'aic.plan', 'aic.png', 'aic.process-log', 'aic.sfx', 'aic.story', 'aic.svg', 'aic.table', 'aic.tree', 'aic.video']);
     const running = await runningCore(data);
     assert.equal(running?.info.port, started.info.port);
     assert.equal(running?.screen, started.screen);
