@@ -261,12 +261,14 @@ let memoById = new Map();
 // stickersMode 가 노드의 스티커를 처음에 보일지 정한다. auto 는 스티커가 MANY_STICKERS 개보다 많은 노드만 감춘다(504개가 늘 펼쳐져 트리를 덮었다).
 // hidden 은 모두 감추고, shown 은 많은 노드까지 모두 보인다. 도구 줄의 [메모 모두 접기] 는 hidden, [메모 모두 펼치기] 는 shown 으로 바꾸고 노드별로 바꾼 것은 지운다.
 // "메모 N개" 를 누른 노드는 지금과 반대로 보인다. 그 노드의 기본과 같아지면 stickerChoice 에서 뺀다. 감춘 스티커는 그리지 않는다.
-// 작업 데이터와 기록에는 넣지 않고, 이 브라우저에만 기억한다(아래 loadStickerFold)
+// 작업 데이터와 기록에는 넣지 않고, 호스트의 보기 상태나 이 브라우저에만 기억한다(아래 readHostFold, loadStickerFold)
 const MANY_STICKERS = 10;
 let stickersMode = 'auto';
 let saveOpen = false;         // [Save as a file] 의 작은 메뉴가 열려 있는가
 const stickerChoice = new Map(); // 노드 id 에서 참(보임)이나 거짓(감춤)으로
 let foldScreen;               // 위 두 가지를 기억에서 읽어 온 화면(인스턴스 id 와 뿌리 id). 뿌리 이름을 바꿔도 다시 읽지 않는다
+let foldStore = 'local';      // 위 두 가지를 기억하는 곳. 호스트가 capabilities().viewState 를 밝히면 'host', 아니면 이 화면의 localStorage('local')
+let foldReading = false;      // 호스트에서 기억을 읽는 중인가. 그동안은 그리지 않는다
 const stickersShownByDefault = (n) => (stickersMode === 'auto' ? n <= MANY_STICKERS : stickersMode === 'shown');
 const stickersVisible = (nodeId, n) => (stickerChoice.has(nodeId) ? stickerChoice.get(nodeId) : stickersShownByDefault(n));
 // 오른쪽 칸(바뀐 기록, 지워진 노드의 스티커, 부딪힌 것, 알림). 숨긴 채 시작하지만, 사람이 손볼 것(지워진 노드의 스티커,
@@ -2216,6 +2218,8 @@ function stickerSteps(nodeId, v) {
 
 function render() {
   if (!concept) return;
+  // 호스트에서 스티커 접기를 읽는 동안은 그리지 않는다. 다 읽으면 readHostFold 가 다시 그린다
+  if (foldReading) return;
   if (composing || dragging || committing) { renderWanted = true; return; }
   renderWanted = false;
   const active = document.activeElement;
@@ -2224,7 +2228,7 @@ function render() {
 
   const c = concept;
   const m = model();
-  loadStickerFold(m);
+  if (foldStore === 'local') loadStickerFold(m);
   // 없어진 노드와 스티커는 고른 것에서 뺀다. 메모가 지워져 그리지 않는 스티커도 뺀다
   picked = picked.filter((id) => m.node.has(id) || stickerDrawn(m, id));
   if (selPlay && !playItem(selPlay)) selPlay = null;
@@ -2978,9 +2982,13 @@ function setTransparent(on) {
   }
 }
 
-// 스티커를 감추고 보인 것(stickersMode, stickerChoice)도 이 브라우저의 localStorage 에만 기억한다(rawdev 2026-12-09). 투명 배경처럼 모두 try 로
-// 감싸고, 읽지 못하면 기본(auto)으로 시작한다. 화면은 작업 id 를 받지 못하므로 인스턴스 id, 뿌리 id, 뿌리 이름의 앞 40글자로 화면을 가린다.
-// 다른 작업의 같은 꼴 화면과 겹치면 보이고 감추기만 옮겨 간다. 한 키에 최근 화면 STICKER_FOLD_SCREENS 개만 두고, 기본과 같은 화면은 지운다
+// 스티커를 감추고 보인 것(stickersMode, stickerChoice)은 { m?, s?, h? } 로 기억한다. m 은 모두 접기나 펼치기(hidden, shown), s 와 h 는 노드별로
+// 보인 노드와 감춘 노드다. 기본(auto 이고 노드별로 고른 것이 없음)과 같으면 지운다.
+// 호스트가 보기 상태를 알면(capabilities().viewState, rawdev 2026-12-09) 호스트에게 맡긴다(foldStore 'host'). 호스트가 이 화면(플러그인, 작업,
+// 인스턴스) 하나의 것으로 두므로 화면을 가리는 키가 필요 없다. 시작할 때 한 번 읽고(readHostFold), 고를 때마다 쓴다.
+// 옛 호스트와 플러그인 시험 화면에서는 전처럼 이 화면의 localStorage 에 둔다(foldStore 'local'). 투명 배경처럼 모두 try 로 감싸고, 읽지 못하면
+// 기본으로 시작한다. 화면은 작업 id 를 받지 못하므로 인스턴스 id, 뿌리 id, 뿌리 이름의 앞 40글자로 화면을 가린다. 다른 작업의 같은 꼴 화면과
+// 겹치면 보이고 감추기만 옮겨 간다. 한 키에 최근 화면 STICKER_FOLD_SCREENS 개만 둔다
 const STICKER_FOLD_KEY = 'aic.tree.stickerFold';
 const STICKER_FOLD_SCREENS = 20;
 const foldKey = (m) => `${concept.instance ?? ''}|${m.root}|${[...(m.node.get(m.root)?.title ?? '')].slice(0, 40).join('')}`;
@@ -2993,28 +3001,46 @@ function readFolds() {
     return [];
   }
 }
-/** 화면(인스턴스와 뿌리)이 바뀌어 처음 그릴 때만 기억한 것을 읽는다. 뿌리가 없으면 기본이다 */
+/** 기억한 { m?, s?, h? } 를 지금 고른 것으로 둔다. 없거나 모양이 틀린 칸은 기본이다 */
+function applyFold(mine) {
+  stickersMode = 'auto';
+  stickerChoice.clear();
+  if (typeof mine !== 'object' || mine === null) return;
+  if (mine.m === 'hidden' || mine.m === 'shown') stickersMode = mine.m;
+  for (const id of idsOf(mine.s)) stickerChoice.set(id, true);
+  for (const id of idsOf(mine.h)) stickerChoice.set(id, false);
+}
+/** 호스트가 이 화면의 것으로 둔 기억을 한 번 읽는다. 읽는 동안은 그리지 않고, 읽지 못하면 기본으로 그린다 */
+function readHostFold() {
+  foldReading = true;
+  call('readViewState').then((res) => {
+    if (res?.ok) applyFold(res.value);
+  }, () => {}).then(() => {
+    foldReading = false;
+    render();
+  });
+}
+/** localStorage 에 둘 때. 화면(인스턴스와 뿌리)이 바뀌어 처음 그릴 때만 기억한 것을 읽는다. 뿌리가 없으면 기본이다 */
 function loadStickerFold(m) {
   const at = m.root ? `${concept.instance ?? ''}|${m.root}` : null;
   if (at === foldScreen) return;
   foldScreen = at;
-  stickersMode = 'auto';
-  stickerChoice.clear();
-  if (!at) return;
-  const mine = readFolds().find((x) => x.k === foldKey(m));
-  if (!mine) return;
-  if (mine.m === 'hidden' || mine.m === 'shown') stickersMode = mine.m;
-  for (const id of idsOf(mine.s)) stickerChoice.set(id, true);
-  for (const id of idsOf(mine.h)) stickerChoice.set(id, false);
+  applyFold(at ? readFolds().find((x) => x.k === foldKey(m)) : null);
 }
 /** 고를 때마다 쓴다. 없어진 노드의 고르기는 버린다 */
 function saveStickerFold(m) {
   if (!m.root) return;
   for (const id of [...stickerChoice.keys()]) if (!m.node.has(id)) stickerChoice.delete(id);
-  const key = foldKey(m);
   const shown = [...stickerChoice].filter(([, v]) => v).map(([id]) => id);
   const hidden = [...stickerChoice].filter(([, v]) => !v).map(([id]) => id);
-  const mine = { k: key, ...(stickersMode === 'auto' ? {} : { m: stickersMode }), ...(shown.length ? { s: shown } : {}), ...(hidden.length ? { h: hidden } : {}) };
+  const fold = { ...(stickersMode === 'auto' ? {} : { m: stickersMode }), ...(shown.length ? { s: shown } : {}), ...(hidden.length ? { h: hidden } : {}) };
+  if (foldStore === 'host') {
+    // 답을 기다리지 않는다. 저장하지 못해도 화면을 연 동안은 고른 대로 보인다
+    call('saveViewState', { value: Object.keys(fold).length ? fold : null }).catch(() => {});
+    return;
+  }
+  const key = foldKey(m);
+  const mine = { k: key, ...fold };
   const rest = readFolds().filter((x) => x.k !== key);
   const next = (Object.keys(mine).length > 1 ? [mine, ...rest] : rest).slice(0, STICKER_FOLD_SCREENS);
   try {
@@ -3127,6 +3153,11 @@ call('capabilities', {}).then((cap) => {
   lang = caps.language === 'ko' ? 'ko' : 'en';
   translateStatic();
   if (cap && cap.edit === false) canEdit = false;
+  // 호스트가 보기 상태를 알면 스티커 접기를 호스트에게 맡기고, 처음 다 그리기 전에 읽는다
+  if (caps.viewState === true) {
+    foldStore = 'host';
+    readHostFold();
+  }
   render();
 }).catch(() => {});
 </script>

@@ -62,10 +62,17 @@ class FakeStorage {
 }
 
 /**
- * edit 가 거짓이면 오른쪽 칸의 보기 탭처럼 읽기만 하는 호스트 연결이다. storage 를 빼면 localStorage 가 없는 화면이고, 'throws' 면
- * 실제 호스트처럼(allow-same-origin 없는 sandbox iframe) localStorage 를 읽기만 해도 예외가 난다.
+ * 호스트가 이 화면 하나의 것으로 두는 보기 상태(readViewState, saveViewState) 대신 쓴다. 같은 것을 두 화면에 주면 같은 화면을 다시 연 것이다.
+ * gate 를 두면 readViewState 의 답이 그것이 풀릴 때까지 오지 않는다.
  */
-async function setup(opts: { edit?: boolean; caps?: Record<string, unknown>; storage?: FakeStorage | 'throws' } = {}) {
+type FakeViewState = { value: unknown; saves: unknown[]; gate?: Promise<void> };
+
+/**
+ * edit 가 거짓이면 오른쪽 칸의 보기 탭처럼 읽기만 하는 호스트 연결이다. storage 를 빼면 localStorage 가 없는 화면이고, 'throws' 면
+ * 실제 호스트처럼(allow-same-origin 없는 sandbox iframe) localStorage 를 읽기만 해도 예외가 난다. viewState 를 주면 호스트가 보기 상태의
+ * 두 부름에 답한다(capabilities 의 viewState 는 caps 로 따로 준다).
+ */
+async function setup(opts: { edit?: boolean; caps?: Record<string, unknown>; storage?: FakeStorage | 'throws'; viewState?: FakeViewState } = {}) {
   const edit = opts.edit ?? true;
   const sent: string[] = []; // 화면이 보낸 조작(steps)을 JSON 으로 남긴다
   const shared: any[] = []; // 화면이 보낸 선택(shareSelection)
@@ -101,12 +108,28 @@ async function setup(opts: { edit?: boolean; caps?: Record<string, unknown>; sto
     saveOutput: async (p) => (saved.push(p), { ok: true, fileName: '첫 공개 준비.svg' }),
     applyOperation: async (req) => (sent.push(JSON.stringify(req.steps)), w.engine.apply(w.human, { requestId: `ui-${Math.random()}`, ...req })),
   };
+  const vs = opts.viewState;
+  if (vs) {
+    // 화면(vm)의 값은 JSON 으로 옮겨 둔다
+    answers.readViewState = async () => {
+      await vs.gate;
+      return { ok: true, value: vs.value === null ? null : JSON.parse(JSON.stringify(vs.value)) };
+    };
+    answers.saveViewState = async (p) => {
+      const copy = JSON.parse(JSON.stringify(p ?? null));
+      vs.saves.push(copy);
+      vs.value = copy?.value ?? null;
+      return { ok: true, saved: true };
+    };
+  }
+  const calls: string[] = []; // 화면이 호스트에 한 부름의 이름. 차례대로 남긴다
   parent.postMessage = (msg: Record<string, unknown>) => {
     if (typeof msg.method !== 'string') {
       posted.push(msg);
       if (msg.event === 'rendered') log.push(typeof msg.token === 'string' && tokens.has(msg.token) ? `rendered ${tokens.get(msg.token)}` : `rendered 모양이 틀림 ${JSON.stringify(msg)}`);
       return;
     }
+    calls.push(msg.method as string);
     const id = msg.id;
     last = answers[msg.method as string](msg.params).then(
       (result) => listener!({ source: parent, data: { aic: 1, id, result } }),
@@ -160,7 +183,7 @@ async function setup(opts: { edit?: boolean; caps?: Record<string, unknown>; sto
   const emit = (d: Record<string, unknown>) => listener!({ source: parent, data: { aic: 1, ...d } });
   /** document 에 건 type 의 것을 모두 부른다. */
   const doc = (type: string, ev: unknown) => { for (const fn of docListeners.get(type) ?? []) fn(ev); };
-  return { w, ids: seeded.ids, log, posted, answers, sent, shared, picks, saved, els, env, run, stage, press, button, emit, doc, refresh: () => run('refresh()') as Promise<void> };
+  return { w, ids: seeded.ids, log, posted, answers, calls, sent, shared, picks, saved, els, env, run, stage, press, button, emit, doc, refresh: () => run('refresh()') as Promise<void> };
 }
 
 const closeAll = async (w: World) => w.storage.close();
@@ -617,6 +640,98 @@ test('스티커가 10개보다 많은 노드는 감춘 채 시작하고 "메모 
     assert.equal(cards(sandboxed, notice), 0);
   } finally {
     await closeAll(sandboxed.w);
+  }
+});
+
+test('호스트가 보기 상태를 알면(capabilities().viewState) 스티커 접기를 호스트에 이 화면의 것으로 맡기고 localStorage 는 쓰지 않는다. 다시 열면 처음 그림부터 그대로이고, 읽는 동안은 그리지 않는다(rawdev 2026-12-09)', async () => {
+  const KEY = 'aic.tree.stickerFold';
+  const host: FakeViewState = { value: null, saves: [] };
+  const store = new FakeStorage();
+  /** 알리기에 스티커 11개를 붙인 화면을 연다. 같은 host 를 주면 호스트가 같은 화면을 다시 연 것이다 */
+  const open = async (opts: { edit?: boolean; caps?: Record<string, unknown> } = {}) => {
+    const t = await setup({ caps: opts.caps ?? { viewState: true }, viewState: host, storage: store, ...(opts.edit === undefined ? {} : { edit: opts.edit }) });
+    const steps: Array<Record<string, unknown>> = [];
+    for (let i = 0; i < 11; i += 1) steps.push({ op: 'core.memo.add', as: `$k${i}`, input: { text: `알림 메모 ${i + 1}` } }, { op: 'sticker.add', input: { memo: `$k${i}`, node: t.ids.$알림 } });
+    ok(await t.w.apply(t.w.ai, await t.w.latest(), steps as never));
+    await t.refresh();
+    t.run(`expanded.add(${JSON.stringify(t.ids.$설치)}); render()`);
+    return t;
+  };
+  type T = Awaited<ReturnType<typeof open>>;
+  const cards = (t: T, id: string) => findAll(findAll(t.stage(), (e) => e.dataset.li === id)[0], (e) => e.dataset.sticker !== undefined).length;
+  const badge = (t: T, id: string) => findAll(rowOf(t, id), (e) => e.tag === 'button' && e.className.includes('memo-count'))[0];
+  const ticks = async () => { for (let i = 0; i < 10; i += 1) await new Promise((r) => setImmediate(r)); };
+
+  const first = await open();
+  const { $알림: notice, $서명: sign } = first.ids as Record<string, string>;
+  try {
+    assert.ok(first.calls.includes('readViewState'), '시작할 때 호스트에서 읽는다');
+    assert.equal(cards(first, notice), 0, '기억이 없으면 스티커가 11개인 노드는 감춘 채 시작한다');
+    assert.equal(cards(first, sign), 1);
+    assert.deepEqual(host.saves, [], '고르기 전에는 쓰지 않는다');
+    badge(first, notice).handlers.get('click')!({});
+    assert.equal(cards(first, notice), 11);
+    // 화면을 가리는 키나 화면 목록 없이 이 화면의 것만 쓴다
+    assert.deepEqual(host.saves, [{ value: { s: [notice] } }]);
+    assert.equal(store.getItem(KEY), null, 'localStorage 에는 쓰지 않는다');
+  } finally {
+    await closeAll(first.w);
+  }
+
+  // 다시 연다. 호스트의 답이 늦어도 그 전에는 그리지 않아, 스티커 11개가 감춘 채 그려졌다가 펼쳐지지 않는다
+  let release!: () => void;
+  host.gate = new Promise<void>((r) => { release = r; });
+  const again = await open();
+  try {
+    assert.deepEqual(again.log, [], '읽는 동안은 그리지 않고 그렸다고 알리지도 않는다');
+    release();
+    await ticks();
+    assert.deepEqual(again.log, ['draw', `rendered ${await again.w.latest()}`], '읽은 뒤 한 번 그리고 알린다');
+    assert.equal(cards(again, notice), 11, '처음 그림부터 보인 채다');
+    badge(again, notice).handlers.get('click')!({});
+    assert.equal(cards(again, notice), 0);
+    assert.deepEqual(host.saves.at(-1), { value: null }, '기본과 같아지면 지운다');
+    // 작은 노드를 감추면 그 노드를 쓰고, 그 노드가 지워지면 다음에 쓸 때 뺀다
+    badge(again, sign).handlers.get('click')!({});
+    assert.deepEqual(host.value, { h: [sign] });
+    ok(await again.w.apply(again.w.ai, await again.w.latest(), [{ op: 'node.remove', input: { node: sign } }]));
+    await again.refresh();
+    badge(again, notice).handlers.get('click')!({});
+    assert.deepEqual(host.value, { s: [notice] });
+    await again.press(again.button('Collapse all memos'), 'Collapse all memos');
+    assert.deepEqual(host.value, { m: 'hidden' });
+    await again.press(again.button('Expand all memos'), 'Expand all memos');
+    assert.deepEqual(host.value, { m: 'shown' });
+    assert.equal(store.getItem(KEY), null);
+  } finally {
+    await closeAll(again.w);
+  }
+  host.gate = undefined;
+
+  // 읽기만 하는 보기도 같은 기억을 읽고, 고르면 쓴다(보기 상태는 작업을 바꾸지 않는다)
+  const view = await open({ edit: false });
+  try {
+    assert.equal(cards(view, notice), 11, '모두 펼친 것을 읽는다');
+    assert.equal(cards(view, sign), 1);
+    badge(view, notice).handlers.get('click')!({});
+    assert.equal(cards(view, notice), 0);
+    assert.deepEqual(host.value, { m: 'shown', h: [notice] });
+  } finally {
+    await closeAll(view.w);
+  }
+
+  // 호스트가 viewState 를 밝히지 않으면(옛 호스트, 플러그인 시험 화면) 두 부름을 하지 않고 전처럼 localStorage 에 둔다
+  const saves = host.saves.length;
+  const old = await open({ caps: { viewState: false } });
+  try {
+    assert.equal(cards(old, notice), 0, '호스트의 기억을 읽지 않는다');
+    badge(old, notice).handlers.get('click')!({});
+    assert.equal(cards(old, notice), 11);
+    assert.deepEqual(old.calls.filter((x) => x.endsWith('ViewState')), []);
+    assert.equal(host.saves.length, saves);
+    assert.deepEqual(JSON.parse(store.getItem(KEY)!), [{ k: old.run('foldKey(model())'), s: [notice] }]);
+  } finally {
+    await closeAll(old.w);
   }
 });
 

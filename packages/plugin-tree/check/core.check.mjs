@@ -1,4 +1,5 @@
-// 실제 코어와 실제 호스트 화면으로 트리 화면의 녹화와 재생 순서를 눌러 본다(032 39절). 이름을 한 번, 두 번 누르는 것도 본다(0.5.0). npm test 에는 넣지 않는다.
+// 실제 코어와 실제 호스트 화면으로 트리 화면의 녹화와 재생 순서를 눌러 본다(032 39절). 이름을 한 번, 두 번 누르는 것도 본다(0.5.0). 스티커 접기를
+// 호스트의 보기 상태로 두어 화면을 다시 읽어도 남는지도 본다. npm test 에는 넣지 않는다.
 //   node --import tsx packages/plugin-tree/check/core.check.mjs
 // 마인드맵의 check/core.check.mjs 와 같은 틀이다. 코어는 이 프로세스 안에서 메모리 안의 SQLite 로 켠다(4320 서버와 data/ 는 쓰지 않는다.
 // 포트는 AIC_PORT, 기본 4497). AI 의 조작과 read_selection 은 코어의 Engine 과 Generations 를 직접 부른다. 사람의 일은 화면을 누르고 글자를 쳐서 한다.
@@ -455,6 +456,41 @@ await step('움직이는 SVG 를 저장하면 호스트가 view 를 넘겨 논�
   assert.equal(savedSvg.replace(/\n<!--[^\n]*-->/, ''), movingSvg, '미리보기와 같은 글이다(주석 한 줄만 더 있다)');
   assert.match(savedSvg, /<animateTransform /);
   keep('tree-moving-saved.svg', savedSvg);
+});
+
+await step('스티커가 10개보다 많은 노드를 "메모 N개" 로 펼치면 호스트가 이 화면의 보기 상태로 두어, 호스트 화면을 다시 읽어도 펼친 채다(rawdev 2026-12-09)', async () => {
+  const caps = await main('METHODS.capabilities()');
+  assert.equal(caps.viewState, true, '호스트가 보기 상태를 안다고 밝힌다');
+  const steps = [];
+  for (let i = 0; i < 11; i += 1) steps.push({ op: 'core.memo.add', as: `$k${i}`, input: { text: `알림 메모 ${i + 1}` } }, { op: 'sticker.add', input: { memo: `$k${i}`, node: 'n4' } });
+  await aiApply(steps);
+  await waitDrawn(await latest());
+  // n4 줄의 "메모 N개" 와 n4 에 붙은 스티커 수(아래 노드의 것은 빼고)
+  const fold = () => trFrame(`(() => {
+    const b = document.querySelector('.row[data-node="n4"] .memo-count');
+    const li = document.querySelector('[data-li="n4"]');
+    return b && li ? { expanded: b.getAttribute('aria-expanded'), cards: li.querySelectorAll(':scope > .stickers [data-sticker]').length } : null;
+  })()`);
+  const start = await waitFor(fold, 'n4 의 메모 N개');
+  assert.deepEqual(start, { expanded: 'false', cards: 0 }, '스티커가 11개인 노드는 감춘 채 시작한다');
+  const screenKey = await main('frameScreen');
+  assert.deepEqual([screenKey.plugin, screenKey.doc], ['aic.tree', doc]);
+  const viewKey = `aic.viewState/aic.tree/${encodeURIComponent(doc)}/${encodeURIComponent(screenKey.instance)}`;
+  assert.equal(await main(`localStorage.getItem(${JSON.stringify(viewKey)})`), null, '고르기 전에는 두지 않는다');
+  await clickAt(await pluginPoint(`document.querySelector('.row[data-node="n4"] .memo-count')`, 'n4 의 메모 N개'));
+  await waitFor(async () => (await fold())?.cards === 11, 'n4 의 스티커가 펼쳐짐');
+  assert.deepEqual(JSON.parse(await waitFor(() => main(`localStorage.getItem(${JSON.stringify(viewKey)})`), '호스트가 둔 보기 상태')), { s: ['n4'] });
+  // 플러그인 화면은 sandbox 라 스스로는 localStorage 를 쓰지 못한다
+  assert.equal(await trFrame(`(() => { try { localStorage.length; return 'usable'; } catch { return 'blocked'; } })()`), 'blocked');
+  // 호스트 화면을 다시 읽는다. 같은 작업과 화면이 다시 열리고, 처음 그림부터 펼친 채다
+  await send('Page.reload');
+  await waitFor(async () => (await main('typeof drawnRev === "string" && drawnRev')) === (await latest()), '다시 읽은 화면이 그림', 20000);
+  assert.deepEqual(await fold(), { expanded: 'true', cards: 11 }, '다시 열어도 펼친 채다');
+  keep('tree-9-fold-kept.png', Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+  // 다시 접으면 기본과 같아져 지운다
+  await clickAt(await pluginPoint(`document.querySelector('.row[data-node="n4"] .memo-count')`, 'n4 의 메모 N개'));
+  await waitFor(async () => (await fold())?.cards === 0, 'n4 의 스티커가 감춰짐');
+  await waitFor(async () => (await main(`localStorage.getItem(${JSON.stringify(viewKey)})`)) === null, '기본과 같아져 지움');
 });
 
 await step('호스트 언어를 한국어로 바꾸면 녹화 아이콘과 재생 아이콘의 이름이 한국어로 보인다', async () => {
