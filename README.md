@@ -169,6 +169,13 @@ npm run typecheck
 
 ## Make a plugin
 
+A plugin is a screen that you and the AI look at together: the AI makes the content, and the plugin shows it and
+lets you pick parts and send them to the AI. You do not need a plugin for a tool that only answers what it is asked,
+such as a database, a search or a data API. Connect the tool's MCP server to your AI app, and the AI reads the
+answers, judges them and puts what you should see on a screen such as Table & Chart (`aic.table`). Make a plugin for an
+outside tool only when the tool chooses or changes things (you work in it, or it decides on its own) and the AI must
+learn what it chose. Such a plugin talks to the tool through a relay (section 1.3 of the plugin guide).
+
 Have your AI make one for you:
 
 ```text

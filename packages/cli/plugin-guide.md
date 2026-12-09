@@ -63,7 +63,7 @@ A plugin can take part in many AIC features, and each one is work in the logic, 
 | Outputs | Files made from the work | `prepareGeneration`, `renderOutput` (section 3.6) | Decide which side makes the real output, the plugin or the tool |
 | Playback, one HTML file | A sequence the person plays, or a page that opens by itself | The shared modules (sections 3.10 and 3.11) | Usually nothing |
 | Files of the work | Pictures, sounds and other files inside the work | File ids in records (section 3.9) | Decide whether files are copied into the work or stay in the tool |
-| Outside data | The screen reads or sends outside data | A relay (section 4.9) or an external connection (`connect`, section 2.1) | This is where the tool's side is built: the relay program, or the tool's own MCP server |
+| Outside data | The screen reads or sends outside data | A relay (section 4.9) or an external connection (`connect`, section 2.1). A tool that only answers what it is asked, such as a database, needs neither: the AI calls it with its own tools (section 2.1) | This is where the tool's side is built: the relay program, or the tool's own MCP server |
 | Undo keys | Ctrl+Z works inside the screen | Forward the keys to `undo` and `redo` (section 4.8) | The tool keeps its own undo. Say in the README which one the person should use for what |
 
 ### 1.3 What an outside tool must offer
@@ -188,7 +188,7 @@ The fields of `requires` are as follows.
 `relay` names the relay your screen calls. The relay itself is a separate program that you make and the person installs. It does not go in the plugin package (section 4.9).
 
 ```json
-{ "name": "Company DB", "kind": "relay", "account": "none", "install": true, "note": "Install the Company DB relay and register it as company-db. See README.md.", "relay": { "connection": "company-db", "actions": ["read_view"] } }
+{ "name": "Editor", "kind": "relay", "account": "none", "install": true, "note": "Install the editor add-on and its relay, and register the relay as editor-bridge. See README.md.", "relay": { "connection": "editor-bridge", "actions": ["read_state", "read_selection", "set_transform"] } }
 ```
 
 | Field | Shape | Meaning |
@@ -226,7 +226,7 @@ The fields of `requires` are as follows.
 - Keep the files your MCP server writes (logins, sessions, caches) outside `%LOCALAPPDATA%` and `%APPDATA%`, for example in a folder under the user's home. Chat apps installed from the Microsoft Store write there into a private copy for each app, so the same server run from two chat apps would see different files.
 - An older AIC does not know `ai`. It rejects the unknown field, so it does not load the plugin.
 
-**Which one to use.** Use `ai` when the AI itself calls the vendor's tools in the conversation, for example to read a ticket or write to the vendor's system. Use `connect` when your screen sends outputs to an HTTP MCP server and the core makes the calls (section 4.4). Use `relay` when your screen reads or sends data through a program on the person's computer or company network, called by the core (section 4.9). A plugin can have any of them, several, or none.
+**Which one to use.** Use `ai` when the AI itself calls the vendor's tools in the conversation, for example to read a ticket or write to the vendor's system. `ai` also covers a tool that only answers what it is asked, such as a database, a search or a data API. The AI calls it with its own tools, reads the answer, judges it and asks again. Do not make a plugin just to show its answers. The AI puts what the person should see on a screen that shows it, such as `aic.table` (tables and charts). For large or many results, the AI saves the result as a CSV file in that screen's folder, adds it with `add_file`, and points a table to the file (the `file` of `source.set` in `aic.table`). The values stay exact, and the AI does not type them again. Use `connect` when your screen sends outputs to an HTTP MCP server and the core makes the calls (section 4.4). Use `relay` only for an outside tool whose side chooses or changes something the AI must learn about: the person works in the tool (selects, moves, edits), or the tool decides things on its own (section 1.3). Your screen reads it through a program on the person's computer, called by the core (section 4.9), and passes it on as records or a selection. A plugin can have any of them, several, or none.
 
 - Text length is measured in characters (code points). If a value is over the limit or has the wrong shape, the core, `aic plugin pack` and the site all reject it for the same reason. They do not cut it silently.
 - Unknown fields inside `requires`, `examples` and `requires.external[]` are rejected. Unknown fields at the top level are not rejected.
@@ -600,8 +600,8 @@ Put the name people see (`title`), the introduction (`about`, `examples`) and th
   - An operation your screen sends with `applyOperation` is recorded as the person's edit, and it takes the cursor for the person (the AI then cannot edit until the person presses [Done]). So send one only for something the person actually did to the work: typed, moved, added, deleted or chose.
   - What the screen does on its own stays in the screen's memory and is never saved: the progress and status of a job (requested, running, failed), automatic bookkeeping (claiming a job, marking something as seen), loading, which panel or tab is open, scrolling and hovering.
   - The one exception is outside data your screen fetched through a relay. Save only the result, marked with `relay`. Such a save does not take the cursor (section 4.9).
-  - Why: every save is a revision. The person goes back through it with undo, and the AI reads it as a change, so saves that only say "a lookup is running" bury the real changes. To show the AI what the person is looking at, use a selection (`setPick` or `shareSelection`), not an operation. If a passing state must reach the AI, show it on the screen so that the person can send it, or report it once in the result. If the AI must be able to ask for a lookup, let the AI's own operation be the request; the screen runs the lookup and saves only the result.
-  - **One action, one request.** Put the changes that come from one action of the person, or from one result, into one `applyOperation` with several steps. They are saved or rejected together as one revision. Do not send them as a series of saves. A lookup result is one save, not a request, a claim and a finish. A drag that moves several items is one save. An edit of several steps from one button is one save.
+  - Why: every save is a revision. The person goes back through it with undo, and the AI reads it as a change, so saves that only say "a relay call is running" bury the real changes. To show the AI what the person is looking at, use a selection (`setPick` or `shareSelection`), not an operation. If a passing state must reach the AI, show it on the screen so that the person can send it, or report it once in the result. If the AI must be able to ask for a relay call, let the AI's own operation be the request; the screen makes the call and saves only the result.
+  - **One action, one request.** Put the changes that come from one action of the person, or from one result, into one `applyOperation` with several steps. They are saved or rejected together as one revision. Do not send them as a series of saves. The result of a relay call is one save, not a request, a claim and a finish. A drag that moves several items is one save. An edit of several steps from one button is one save.
   - Why: the person undoes one action in one step, the history stays readable, the cursor is checked once, and nothing is left half done when a later save is refused. Split only when the data must go in parts, for example a large result in chunks with files of the work (section 3.9), and say so in your manual.
 
 ### 3.9 Files of a work
@@ -1054,7 +1054,7 @@ If several `change` notices come in a short time, collect the ones that arrive w
 
 - **Relays (`capabilities().relay`).** `true` means the host knows `relayCall`. A read-only view gives `relay: false`, and there `relayCall` fails with an `error`. An older host has no `relay`; then show only a note that this AIC is too old for the relay. How to make and register a relay is in section 4.9.
   - **Only the person's screen, only while it is open.** The host calls the core with the person's key. The AI has no tool for relays, and the core refuses an AI key (`person_only`). The core calls the relay only while the person's screen of this work is open. If the screen changes while a call runs, the host cancels the call and your screen gets `CANCELLED`. The answer goes only to the screen that called.
-  - **No click is needed.** You may call when the screen opens or refresh on a timer, for a viewer. The core cannot tell a real click inside your screen, so what protects the person is the host's own dialog and the bar at the top of the host screen. The bar shows, outside your screen, which screen exchanges data with which relay and where the data goes, with [Log] and [Disconnect] buttons. Do not draw anything that imitates it.
+  - **No click is needed.** You may call when the screen opens, and read the tool again on a timer to compare states (section 4.10). The core cannot tell a real click inside your screen, so what protects the person is the host's own dialog and the bar at the top of the host screen. The bar shows, outside your screen, which screen exchanges data with which relay and where the data goes, with [Log] and [Disconnect] buttons. Do not draw anything that imitates it.
   - **`data`.** For an AIC relay, `data` is the `data` the relay answered (`null` if it gave none). For a general MCP server, `data` is the tool's `structuredContent` if it has one, and otherwise its text content joined with line breaks. Your screen reads it. Treat it as outside text: never put it into the page as HTML without escaping it.
   - **A refusal** is `{ ok: false, error, reason?, summary, message?, retryAfter? }`. `summary` is the host's text in the language of the AIC screen. `message` is text the relay wrote, up to 500 characters; show it only as plain text. `retryAfter` is the number of seconds to wait. The reasons are:
 
@@ -1159,11 +1159,11 @@ document.addEventListener('keydown', (e) => {
 
 ### 4.9 Relays
 
-A relay lets your screen read or send outside data through the core, for example rows of a fixed view in a company database. The relay is a separate program: a standard input and output (stdio) MCP server that you make, the person installs on this computer and registers, and the core runs. Your logic and your screen still cannot reach outside by themselves.
+A relay lets your screen read or send outside data through the core, for example the objects and the selection in an editor, through a small add-on inside the editor (section 1.3). The relay is a separate program: a standard input and output (stdio) MCP server that you make, the person installs on this computer and registers, and the core runs. Your logic and your screen still cannot reach outside by themselves.
 
-**When to use a relay.** Use one when the person must read or send outside data right on the screen, without asking the AI each time, and the data should not pass through the AI's conversation. A viewer that reads again when it opens or every minute is the typical case. Choose something else when you can:
+**When to use a relay.** Use one only for an outside tool whose side chooses or changes something the AI must learn about. The person works in the tool (selects, moves, edits), or the tool decides things on its own. Your screen reads that through the relay and turns it into records or a selection, and the AI learns of it from AIC (section 1.3 says what the tool must offer, and section 4.10 how to keep both sides the same). Do not use a relay, and do not make a plugin, for a tool that only answers what it is asked, such as a database, a search or a data API, even when the person wants to see the answers on a screen. A relay that shows the answers to the person alone leaves the AI out: the screen sends a query and shows the answer, and the AI never reads or judges it. Let the AI call such a tool with its own tools and put what the person should see on a screen that shows it (section 2.1, "Which one to use"). Choose something else when you can:
 
-- If it is fine for the data to go through the AI, let the AI read it with its own tools and put it in with an operation. This needs nothing installed.
+- If the AI can read the data with its own tools, let it, and put the data in with an operation or on a screen that shows it. This needs nothing installed.
 - If the job is to send the work's outputs to an outside tool and get back what the person changed there, use an external connection (`connect` in section 2.1 and `connectExternal` in section 4.4).
 - A relay asks the person to install and register a program that runs outside AIC's isolation, and your plugin does not work without it.
 
@@ -1185,7 +1185,7 @@ How the core runs it:
 - The core checks `input` against the action's schema before it sends. Check it again in the relay anyway. Keep each action narrow: never build SQL, paths or addresses from text the screen sends.
 - After 60 seconds, on [Disconnect], or when the screen closes, the core sends the MCP cancellation (`notifications/cancelled`). Stop the work when it comes.
 - Write logs to standard error only. Standard output carries the MCP messages, and one line over 4MB makes the core stop the process.
-- The core keeps the relay's standard error in `relay-<connection name>.log` in the AIC data folder (rawdev 2026-12-09). Each line starts with the time, the values from `secrets.json` are replaced with `[secret]`, and the file keeps about the newest 1MB. When the process ends, the core adds a line with the exit code. Write there why the relay stops (a failed login, a missing driver), because when it ends before it answers, your screen gets only `relay_closed` and the person finds the reason in this file. Do not write passwords or query results there.
+- The core keeps the relay's standard error in `relay-<connection name>.log` in the AIC data folder (rawdev 2026-12-09). Each line starts with the time, the values from `secrets.json` are replaced with `[secret]`, and the file keeps about the newest 1MB. When the process ends, the core adds a line with the exit code. Write there why the relay stops (a failed login, a missing driver), because when it ends before it answers, your screen gets only `relay_closed` and the person finds the reason in this file. Do not write passwords, keys or the data the relay passes there.
 - If `name`, `maker`, `protocol`, `destinations`, or the name or `direction` of an action your manifest declares changes, or the command changes, the person is asked to approve again.
 
 A small relay, in Node.js with the official MCP SDK (`@modelcontextprotocol/sdk`):
@@ -1198,31 +1198,32 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 
 const DESCRIBE = {
   protocol: 'aic-relay/0.1',
-  name: 'Company DB relay',
+  name: 'Editor bridge relay',
   version: '0.1.0',
   maker: 'Example Co.',
-  destinations: [{ name: 'Company SQL Server db01', host: 'db01.example.com' }],
+  destinations: [{ name: 'The editor add-on on this computer', host: '127.0.0.1' }],
   actions: [
     {
-      name: 'read_view',
-      title: 'Read the orders view',
+      name: 'read_state',
+      title: 'Read the objects of the open scene',
       direction: 'read',
       input: {
         type: 'object',
-        properties: { view: { type: 'string', enum: ['orders'] }, limit: { type: 'integer', minimum: 1, maximum: 100 } },
-        required: ['view'],
+        properties: { scene: { type: 'string', enum: ['main'] }, limit: { type: 'integer', minimum: 1, maximum: 100 } },
+        required: ['scene'],
         additionalProperties: false,
       },
     },
+    // read_selection and set_transform (direction 'send') follow the same shape.
   ],
 };
 
-// Replace this with your query. Read the password from process.env (secrets.json "env").
-async function readOrders(limit) {
-  return [{ id: 1, name: 'Order 1' }, { id: 2, name: 'Order 2' }].slice(0, limit);
+// Replace this with a call to your editor add-on. Read the pairing key from process.env (secrets.json "env").
+async function readObjects(limit) {
+  return [{ id: 'obj-1', name: 'Box 1' }, { id: 'obj-2', name: 'Box 2' }].slice(0, limit);
 }
 
-const server = new Server({ name: 'company-db-relay', version: '0.1.0' }, { capabilities: { tools: {} } });
+const server = new Server({ name: 'editor-bridge-relay', version: '0.1.0' }, { capabilities: { tools: {} } });
 const answer = (o) => ({ content: [{ type: 'text', text: JSON.stringify(o) }], structuredContent: o });
 
 server.setRequestHandler(ListToolsRequestSchema, async () => ({
@@ -1241,10 +1242,10 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
   if (req.params.name === 'aic_relay_describe') return answer(DESCRIBE);
   if (req.params.name !== 'aic_relay_call') return { isError: true, content: [{ type: 'text', text: 'unknown tool' }] };
   const { action, input } = args;
-  if (action === 'read_view') {
+  if (action === 'read_state') {
     // The core already checked input against the schema. Check it again here anyway.
-    if (input?.view !== 'orders') return answer({ ok: false, error: { code: 'NOT_FOUND', message: 'unknown view' } });
-    return answer({ ok: true, data: { view: 'orders', rows: await readOrders(input.limit ?? 50) } });
+    if (input?.scene !== 'main') return answer({ ok: false, error: { code: 'NOT_FOUND', message: 'unknown scene' } });
+    return answer({ ok: true, data: { scene: 'main', objects: await readObjects(input.limit ?? 50) } });
   }
   return answer({ ok: false, error: { code: 'UNSUPPORTED', message: `unknown action ${action}` } });
 });
@@ -1257,8 +1258,8 @@ The screen side:
 ```js
 const caps = await call('capabilities', {});
 if (caps.relay === true) {
-  const res = await call('relayCall', { name: 'Company DB', action: 'read_view', input: { view: 'orders', limit: 20 } });
-  if (res.ok) showRows(res.data.rows);
+  const res = await call('relayCall', { name: 'Editor', action: 'read_state', input: { scene: 'main', limit: 20 } });
+  if (res.ok) showObjects(res.data.objects);
   else showError(res.summary, res.message);
 }
 ```
@@ -1268,30 +1269,30 @@ if (caps.relay === true) {
 - `relay.actions` in your manifest lists the server's tool names. The core calls a tool with `tools/call` and passes `input` as its arguments, so `input` must be an object. It checks `input` against the tool's input schema first.
 - The person picks, one by one, the tools your plugin may use, in the host's dialog. No tool is picked at first, and [Connect] works only after at least one is picked. The dialog warns about each tool that the server marked as writing or deleting, or did not mark as read-only, and says that these marks are set by the server itself. The core calls only tools that are in your manifest and that the person picked. If the server's tool list changes, the person picks again.
 - The server does not say where data goes, so the dialog and the bar show the connection name and the run command, and say that the server is not an AIC relay and did not state where data goes.
-- In your README, name the tools your plugin needs and tell the person not to pick tools that write or delete unless your plugin needs them. When only a fixed part of a system should be open, such as one view of a database, make a small AIC relay instead, because a general server decides its own tools and AIC can only pick whole tools.
+- In your README, name the tools your plugin needs and tell the person not to pick tools that write or delete unless your plugin needs them. When only a fixed part of a tool should be open, such as reading the selection and moving objects but not deleting or saving files, make a small AIC relay instead, because a general server decides its own tools and AIC can only pick whole tools.
 
-**Write `destinations` honestly.** List every place the relay sends data or reads it from: the database, the API host, and any logging or cache service. The dialog and the bar show `destinations` as they are, and the person decides from them. AIC cannot check them, and a reviewer compares them with the relay's code (section 10.3).
+**Write `destinations` honestly.** List every place the relay sends data or reads it from: the tool or its add-on, any database or API host, and any logging or cache service. The dialog and the bar show `destinations` as they are, and the person decides from them. AIC cannot check them, and a reviewer compares them with the relay's code (section 10.3).
 
-**Put results in as chunks.** Data your screen only shows does not need to go into records. When the person wants to keep a result:
+**Put results in as chunks.** This is for data the tool gives as one block, such as a list or a report it made. Objects the person sees in the tool are different: each gets its own record (sections 1.3 and 4.10). Data your screen only shows does not need to go into records. When the person wants to keep a result:
 
-- Put one query result into one record. If it is large, add it as a file of the work (`addFile`) and keep only the file id in the record.
+- Put the result of one call into one record. If it is large, add it as a file of the work (`addFile`) and keep only the file id in the record.
 - To point at one row, do not make a record for each row. Use the screen selection (`describeSelection`) and partial reading (`readContent`) with row numbers.
 - A record for each row makes the history grow fast, and the AI then cannot find the records the person made among them in `read_concept`.
 - Send these operations with `relay` (section 4.4).
-- **Keep a lookup's states on the screen (rawdev 2026-12-09).** Requested, running and failed are states of your screen, not changes to the work. Keep them in screen memory and draw them there. Save only the result, as one request marked with `relay` (or the chunks of a large result). A save marked with `relay` does not need the cursor and does not change who holds it, as long as your screen called that relay successfully within the last 10 minutes; otherwise it follows the normal cursor rules. So it is saved even while `capabilities().edit` is `false` because the AI or another person holds the cursor. A save without the mark (for example `query.request` or `query.fail` as operations) takes the empty cursor for the person, and the AI cannot edit until the person presses [Done]. If the AI must be able to ask for a lookup, let the AI write the request in its own operation; your screen runs the lookup and saves only the result (section 3.8).
+- **Keep a relay call's states on the screen (rawdev 2026-12-09).** Requested, running and failed are states of your screen, not changes to the work. Keep them in screen memory and draw them there. Save only the result, as one request marked with `relay` (or the chunks of a large result). A save marked with `relay` does not need the cursor and does not change who holds it, as long as your screen called that relay successfully within the last 10 minutes; otherwise it follows the normal cursor rules. So it is saved even while `capabilities().edit` is `false` because the AI or another person holds the cursor. A save without the mark (for example `call.request` or `call.fail` as operations) takes the empty cursor for the person, and the AI cannot edit until the person presses [Done]. If the AI must be able to ask for a relay call, let the AI write the request in its own operation; your screen makes the call and saves only the result (section 3.8).
 - Your screen can send whatever it can read: the content of its own instance, what the person types, and what the host calls in section 4.4 give it (memos, outputs, changes, files of the work). Anything the AI put there can be sent too. Send only what the job needs, and say in your manual what goes to the relay.
 
 **Register the relay.** The person writes the relay into `connections.json` in the data folder as a standard input and output connection with `"relay": true`, and puts its secrets in the `env` of the same name in `secrets.json`. The core passes `env` to the process; your screen and the AI never see the values. Only the person writes these files: a plugin, the AI or an imported work cannot make a relay connection. A relay connection does not show up in the AI's list of connections and cannot be used as an external connection. An HTTP connection cannot be a relay.
 
 ```json
 {
-  "company-db": { "transport": "stdio", "command": "node", "args": ["D:/relays/company-db/server.mjs"], "relay": true, "relayCallsPerHour": 300 }
+  "editor-bridge": { "transport": "stdio", "command": "node", "args": ["D:/relays/editor-bridge/server.mjs"], "relay": true, "relayCallsPerHour": 300 }
 }
 ```
 
 ```json
 {
-  "company-db": { "env": { "DB_PASSWORD": "..." } }
+  "editor-bridge": { "env": { "EDITOR_PAIRING_KEY": "..." } }
 }
 ```
 
@@ -1300,8 +1301,8 @@ if (caps.relay === true) {
 **Check it with `aic check-link`.** It does not start the core, and it writes no approval and no log.
 
 ```bash
-aic check-link company-db
-aic check-link company-db --call read_view --input '{"view":"orders","limit":1}'
+aic check-link editor-bridge
+aic check-link editor-bridge --call read_state --input '{"scene":"main","limit":1}'
 ```
 
 - The first command checks `tools/list`, the describe answer and the input schemas, and prints the destinations and the actions as the person will see them. For a general MCP server, it lists the tools and their marks.
@@ -1734,7 +1735,7 @@ Look for instructions that try to make the AI do things outside the plugin's job
 
 - **Is `destinations` honest?** Get the relay's code from where the README points, if you can, and compare the places it really sends data or reads it from with its `destinations`. A relay that sends data to a place it does not list, such as a logging or analytics service, is a finding. If you could not read the relay's code, say that you did not check it.
 - **How does the plugin put in the data it gets back?** Operations that carry relay data should have `relay` (section 4.4). Look for relay data copied into text the AI reads without the mark, such as `aiGuide`, fixed text in `project`, or `said` of `shareSelection`. Look for a record for each row instead of chunks (section 4.9), and for `data` put into the page as HTML without escaping.
-- **Do the actions or tools go beyond what the job needs?** Read `relay.actions` and the relay's describe. A viewer needs `read` actions only; ask why each `send` action is there. An action that takes free SQL, a file path or an address from the screen opens far more than the job needs.
+- **Do the actions or tools go beyond what the job needs?** Read `relay.actions` and the relay's describe, and compare them with what the README says the plugin does with the tool (section 1.3). A plugin that only reads the tool's state and selection needs `read` actions only; ask why each `send` action is there. An action that takes free SQL, a file path or an address from the screen opens far more than the job needs.
 - **Is it a general MCP server with write or delete tools?** If `relay.actions` names tools of a general MCP server that write, delete or run commands, report it, and tell the person which tools to leave unpicked in the dialog.
 - **What does the screen send, and when?** `relayCall` needs no click. List the calls and the `input` they build. Look for record content that the AI wrote, or memos and other text that the person did not mean to send, going out in `input`.
 

@@ -65,7 +65,7 @@ AIC 에서는 사람과 AI 가 같은 "개념 화면"을 보면서 일합니다.
 | 출력 | 작업으로 만드는 파일 | `prepareGeneration`, `renderOutput` (3.6절) | 실제 출력을 플러그인과 툴 가운데 어느 쪽이 만들지 정합니다 |
 | 재생, 혼자 열리는 HTML | 사람이 재생하는 순서나 혼자 열리는 페이지 | 공통 모듈(3.10절과 3.11절) | 보통 할 일이 없습니다 |
 | 작업 파일 | 작업 안의 그림, 소리 같은 파일 | record 에 담는 파일 id (3.9절) | 파일을 작업에 복사할지 툴에 둘지 정합니다 |
-| 바깥 데이터 | 화면이 바깥 데이터를 읽거나 보냅니다 | relay (4.9절) 나 외부 연결(`connect`, 2.1절) | 툴 쪽은 여기서 만듭니다. relay 프로그램이거나 툴 자신의 MCP 서버입니다 |
+| 바깥 데이터 | 화면이 바깥 데이터를 읽거나 보냅니다 | relay (4.9절) 나 외부 연결(`connect`, 2.1절). 데이터베이스처럼 물은 것에 답만 하는 툴에는 둘 다 필요 없고, AI 가 자기 도구로 부릅니다(2.1절) | 툴 쪽은 여기서 만듭니다. relay 프로그램이거나 툴 자신의 MCP 서버입니다 |
 | 되돌리기 키 | 화면 안에서 Ctrl+Z 가 됩니다 | 키를 `undo` 와 `redo` 로 넘깁니다(4.8절) | 툴은 자기 되돌리기를 따로 가집니다. 무엇에 어느 쪽을 쓰는지 README 에 적습니다 |
 
 ### 1.3 외부 툴이 갖춰야 할 것
@@ -190,7 +190,7 @@ yourname-checklist/
 `relay` 는 내 화면이 부르는 중개기를 적습니다. 중개기 자체는 내가 만들고 사람이 설치하는 별도의 프로그램이며, 플러그인 패키지에 넣지 않습니다(4.9절).
 
 ```json
-{ "name": "Company DB", "kind": "relay", "account": "none", "install": true, "note": "Install the Company DB relay and register it as company-db. See README.md.", "relay": { "connection": "company-db", "actions": ["read_view"] } }
+{ "name": "Editor", "kind": "relay", "account": "none", "install": true, "note": "Install the editor add-on and its relay, and register the relay as editor-bridge. See README.md.", "relay": { "connection": "editor-bridge", "actions": ["read_state", "read_selection", "set_transform"] } }
 ```
 
 | 필드 | 모양 | 뜻 |
@@ -228,7 +228,7 @@ yourname-checklist/
 - 내 MCP 서버가 쓰는 파일(로그인, 세션, 캐시)은 `%LOCALAPPDATA%` 와 `%APPDATA%` 밖에, 예를 들어 사용자 홈 아래의 폴더에 둡니다. Microsoft Store 에서 설치한 AI 앱은 그곳에 쓰는 것을 앱마다 따로 가진 사본에 쓰므로, 같은 서버를 두 AI 앱에서 실행하면 서로 다른 파일을 보게 됩니다.
 - 오래된 AIC 는 `ai` 를 모릅니다. 모르는 필드를 거절하므로 그 플러그인을 불러오지 않습니다.
 
-**어느 것을 쓸지.** AI 자신이 대화 안에서 그 회사의 도구를 부를 때 `ai` 를 씁니다. 예를 들어 티켓을 읽거나 그 회사의 시스템에 쓸 때입니다. 내 화면이 결과물을 HTTP MCP 서버로 보내고 코어가 호출할 때는 `connect` 를 씁니다(4.4절). 내 화면이 사람의 컴퓨터나 회사 네트워크에 있는 프로그램을 거쳐 데이터를 읽거나 보내고, 그 프로그램을 코어가 부를 때는 `relay` 를 씁니다(4.9절). 플러그인은 이 가운데 하나를 가져도, 여럿을 가져도, 하나도 갖지 않아도 됩니다.
+**어느 것을 쓸지.** AI 자신이 대화 안에서 그 회사의 도구를 부를 때 `ai` 를 씁니다. 예를 들어 티켓을 읽거나 그 회사의 시스템에 쓸 때입니다. 데이터베이스, 검색, 데이터 API 처럼 물은 것에 답만 하는 도구도 `ai` 의 일입니다. AI 가 자기 도구로 부르고, 답을 읽고, 판단하고, 다시 묻습니다. 그 답을 보여 주려고 플러그인을 만들지 않습니다. 사람이 볼 것은 AI 가 `aic.table`(표와 차트)처럼 보여 주는 화면에 올립니다. 결과가 크거나 많으면 AI 가 결과를 그 화면의 폴더에 CSV 파일로 저장하고 `add_file` 로 더한 뒤, 표가 그 파일을 가리키게 합니다(`aic.table` 의 `source.set` 의 `file`). 그러면 값이 정확하게 남고, AI 가 값을 다시 옮겨 적지 않습니다. 내 화면이 결과물을 HTTP MCP 서버로 보내고 코어가 호출할 때는 `connect` 를 씁니다(4.4절). `relay` 는 툴 쪽에서 무언가를 고르거나 바꾸고 AI 가 그것을 알아야 하는 외부 툴에만 씁니다. 사람이 툴에서 일하거나(고르기, 옮기기, 고치기) 툴이 스스로 정하는 경우입니다(1.3절). 내 화면은 코어가 부르는 사람 컴퓨터의 프로그램을 거쳐 그것을 읽고(4.9절), record 나 선택으로 넘깁니다. 플러그인은 이 가운데 하나를 가져도, 여럿을 가져도, 하나도 갖지 않아도 됩니다.
 
 - 글 길이는 글자(code point) 수로 잽니다. 값이 한도를 넘거나 모양이 틀리면 코어, `aic plugin pack`, 사이트가 모두 같은 이유로 거절합니다. 말없이 잘라 내지 않습니다.
 - `requires`, `examples`, `requires.external[]` 안의 모르는 필드는 거절합니다. 맨 위 단계의 모르는 필드는 거절하지 않습니다.
@@ -602,8 +602,8 @@ AI 는 플러그인의 코드를 볼 수 없습니다. AI 가 플러그인에 �
   - 화면이 `applyOperation` 으로 보내는 operation 은 사람이 고친 것으로 기록되고, 사람에게 커서를 쥐여 줍니다(그러면 사람이 [완료] 를 누를 때까지 AI 가 고치지 못합니다). 그래서 사람이 작업에 실제로 한 일에만 보냅니다. 입력하기, 옮기기, 더하기, 지우기, 고르기 같은 일입니다.
   - 화면이 스스로 하는 일은 화면의 메모리에만 두고 저장하지 않습니다. 일의 진행과 상태(요청함, 진행 중, 실패), 저절로 하는 기록(일을 맡기, 본 것으로 표시하기), 불러오기, 어느 칸이나 탭이 열려 있는지, 스크롤, 마우스를 올린 것이 그렇습니다.
   - 하나뿐인 예외는 내 화면이 중개기로 받아 온 바깥 데이터입니다. 결과만 `relay` 표시를 달아 저장합니다. 이 저장은 커서를 쥐지 않습니다(4.9절).
-  - 까닭: 저장할 때마다 revision 이 하나 생깁니다. 사람은 되돌리기로 그것을 하나씩 거슬러 가고, AI 는 그것을 변경으로 읽습니다. 그래서 "조회가 진행 중" 이라는 것만 적은 저장은 실제 변경을 가립니다. 사람이 무엇을 보고 있는지 AI 에게 보이려면 operation 이 아니라 선택(`setPick` 이나 `shareSelection`)을 씁니다. 지나가는 상태를 AI 가 알아야 하면 화면에 보여 사람이 보내게 하거나, 결과에 한 번 적습니다. AI 가 조회를 부탁할 수 있어야 하면 AI 의 operation 을 그 부탁으로 삼습니다. 화면은 그 조회를 하고 결과만 저장합니다.
-  - **한 동작은 요청 하나로.** 사람의 한 동작이나 결과 하나에서 나온 변경은 `applyOperation` 하나에 여러 step 으로 넣습니다. 함께 저장되거나 함께 거절되고 revision 하나가 됩니다. 저장을 여러 번 이어 보내지 않습니다. 조회 결과는 요청, 맡음, 끝남의 세 저장이 아니라 저장 하나입니다. 여러 항목을 옮기는 끌기도 저장 하나이고, 버튼 하나로 여러 단계를 고치는 것도 저장 하나입니다.
+  - 까닭: 저장할 때마다 revision 이 하나 생깁니다. 사람은 되돌리기로 그것을 하나씩 거슬러 가고, AI 는 그것을 변경으로 읽습니다. 그래서 "중개기 호출이 진행 중" 이라는 것만 적은 저장은 실제 변경을 가립니다. 사람이 무엇을 보고 있는지 AI 에게 보이려면 operation 이 아니라 선택(`setPick` 이나 `shareSelection`)을 씁니다. 지나가는 상태를 AI 가 알아야 하면 화면에 보여 사람이 보내게 하거나, 결과에 한 번 적습니다. AI 가 중개기 호출을 부탁할 수 있어야 하면 AI 의 operation 을 그 부탁으로 삼습니다. 화면은 그 호출을 하고 결과만 저장합니다.
+  - **한 동작은 요청 하나로.** 사람의 한 동작이나 결과 하나에서 나온 변경은 `applyOperation` 하나에 여러 step 으로 넣습니다. 함께 저장되거나 함께 거절되고 revision 하나가 됩니다. 저장을 여러 번 이어 보내지 않습니다. 중개기 호출의 결과는 요청, 맡음, 끝남의 세 저장이 아니라 저장 하나입니다. 여러 항목을 옮기는 끌기도 저장 하나이고, 버튼 하나로 여러 단계를 고치는 것도 저장 하나입니다.
   - 까닭: 사람이 한 동작을 한 번에 되돌리고, 작업 기록이 읽기 쉬워지고, 커서를 한 번만 보고, 뒤의 저장이 거절되어도 반쯤 된 상태가 남지 않습니다. 데이터를 나눠 넣어야 할 때만 나눕니다. 예를 들어 큰 결과를 작업의 파일과 함께 덩어리로 넣는 경우이고(3.9절), 그때는 설명서에 그렇게 적습니다.
 
 ### 3.9 작업의 파일
@@ -1056,7 +1056,7 @@ default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-s
 
 - **중개기(`capabilities().relay`).** `true` 는 호스트가 `relayCall` 을 안다는 뜻입니다. 읽기만 하는 보기는 `relay: false` 를 주며, 거기서 `relayCall` 은 `error` 로 실패합니다. 오래된 호스트에는 `relay` 가 없습니다. 그러면 이 AIC 가 중개기를 쓰기에는 오래되었다는 글만 보입니다. 중개기를 만들고 등록하는 방법은 4.9절에 있습니다.
   - **사람의 화면만, 화면이 열려 있는 동안만 부릅니다.** 호스트는 사람의 키로 코어를 부릅니다. AI 에게는 중개기를 부르는 도구가 없고, 코어는 AI 키를 거절합니다(`person_only`). 코어는 이 작업의 사람 화면이 열려 있는 동안에만 중개기를 부릅니다. 호출 중에 화면이 바뀌면 호스트가 그 호출을 취소하고 내 화면은 `CANCELLED` 를 받습니다. 답은 부른 화면에만 갑니다.
-  - **클릭이 없어도 됩니다.** 뷰어라면 화면을 열 때 부르거나 시간마다 다시 읽어도 됩니다. 코어는 내 화면 안의 클릭이 진짜인지 알 수 없으므로, 사람을 지키는 것은 호스트의 확인 창과 호스트 화면 위쪽의 띠입니다. 띠는 내 화면 밖에서 어느 화면이 어느 중개기와 데이터를 주고받고 데이터가 어디로 가는지를 보이고, [Log] 와 [Disconnect] 버튼을 둡니다. 이것을 흉내 내는 것을 그리지 않습니다.
+  - **클릭이 없어도 됩니다.** 화면을 열 때 불러도 되고, 상태를 견주려고 시간마다 툴을 다시 읽어도 됩니다(4.10절). 코어는 내 화면 안의 클릭이 진짜인지 알 수 없으므로, 사람을 지키는 것은 호스트의 확인 창과 호스트 화면 위쪽의 띠입니다. 띠는 내 화면 밖에서 어느 화면이 어느 중개기와 데이터를 주고받고 데이터가 어디로 가는지를 보이고, [Log] 와 [Disconnect] 버튼을 둡니다. 이것을 흉내 내는 것을 그리지 않습니다.
   - **`data`.** AIC 용 중개기면 `data` 는 중개기가 답한 `data` 입니다(주지 않았으면 `null`). 일반 MCP 서버면 그 도구의 `structuredContent` 가 있으면 그것이고, 없으면 글 내용을 줄바꿈으로 이어 붙인 것입니다. 해석은 내 화면이 합니다. 바깥에서 온 글로 다룹니다. 이스케이프하지 않고 HTML 로 페이지에 넣지 않습니다.
   - **거절**은 `{ ok: false, error, reason?, summary, message?, retryAfter? }` 입니다. `summary` 는 AIC 화면의 언어로 쓴 호스트의 글입니다. `message` 는 중개기가 쓴 500자까지의 글이며 보통 글로만 보입니다. `retryAfter` 는 기다릴 초입니다. 이유는 다음과 같습니다.
 
@@ -1161,11 +1161,11 @@ document.addEventListener('keydown', (e) => {
 
 ### 4.9 중개기
 
-중개기(relay)는 내 화면이 코어를 거쳐 바깥 데이터를 읽거나 보내게 합니다. 예를 들어 회사 데이터베이스의 정해 둔 뷰의 행을 읽는 것입니다. 중개기는 별도의 프로그램입니다. 내가 만들고, 사람이 이 컴퓨터에 설치해 등록하고, 코어가 실행하는 표준 입출력(stdio) MCP 서버입니다. 내 logic 과 화면은 여전히 스스로 바깥에 닿을 수 없습니다.
+중개기(relay)는 내 화면이 코어를 거쳐 바깥 데이터를 읽거나 보내게 합니다. 예를 들어 편집기 안의 작은 추가 기능을 거쳐 그 편집기의 객체와 사람이 고른 것을 읽는 것입니다(1.3절). 중개기는 별도의 프로그램입니다. 내가 만들고, 사람이 이 컴퓨터에 설치해 등록하고, 코어가 실행하는 표준 입출력(stdio) MCP 서버입니다. 내 logic 과 화면은 여전히 스스로 바깥에 닿을 수 없습니다.
 
-**중개기를 쓰는 때.** 사람이 그때마다 AI 에게 부탁하지 않고 화면에서 바로 바깥 데이터를 읽거나 보내야 하고, 그 데이터가 AI 의 대화를 거치지 않아야 할 때 씁니다. 화면을 열 때나 1분마다 새로 읽는 뷰어가 흔한 예입니다. 다른 방법이 되면 그쪽을 고릅니다.
+**중개기를 쓰는 때.** 툴 쪽에서 무언가를 고르거나 바꾸고 AI 가 그것을 알아야 하는 외부 툴에만 씁니다. 사람이 툴에서 일하거나(고르기, 옮기기, 고치기) 툴이 스스로 정하는 경우입니다. 내 화면은 그것을 중개기로 읽어 record 나 선택으로 바꾸고, AI 는 AIC 에서 그것을 알게 됩니다(툴이 갖춰야 할 것은 1.3절, 양쪽을 같게 유지하는 방법은 4.10절). 데이터베이스, 검색, 데이터 API 처럼 물은 것에 답만 하는 도구에는 사람이 그 답을 화면에서 보고 싶어 해도 중개기를 쓰지 않고 플러그인도 만들지 않습니다. 답을 사람에게만 보여 주는 중개기는 AI 를 빼 버립니다. 화면이 묻고 답을 보여 줄 뿐, AI 는 그 답을 읽지도 판단하지도 못합니다. 그런 도구는 AI 가 자기 도구로 부르게 하고, 사람이 볼 것은 보여 주는 화면에 올리게 합니다(2.1절 "어느 것을 쓸지"). 다른 방법이 되면 그쪽을 고릅니다.
 
-- 데이터가 AI 를 거쳐도 되면, AI 가 자기 도구로 읽어 operation 으로 넣게 합니다. 아무것도 설치하지 않아도 됩니다.
+- AI 가 자기 도구로 데이터를 읽을 수 있으면 그렇게 하게 하고, operation 으로 넣거나 보여 주는 화면에 올리게 합니다. 아무것도 설치하지 않아도 됩니다.
 - 작업의 결과물을 바깥 도구로 보내고 사람이 거기서 고친 것을 돌려받는 일이면 외부 연결(2.1절의 `connect` 와 4.4절의 `connectExternal`)을 씁니다.
 - 중개기는 사람에게 AIC 의 격리 밖에서 도는 프로그램을 설치하고 등록하게 하며, 그것이 없으면 내 플러그인은 동작하지 않습니다.
 
@@ -1187,7 +1187,7 @@ document.addEventListener('keydown', (e) => {
 - 코어는 보내기 전에 `input` 을 그 action 의 입력 모양으로 검사합니다. 그래도 중개기에서 다시 검사합니다. action 은 좁게 둡니다. 화면이 보낸 글로 SQL, 경로, 주소를 만들지 않습니다.
 - 60초가 지나거나, [Disconnect] 를 누르거나, 화면이 닫히면 코어가 MCP 의 취소(`notifications/cancelled`)를 보냅니다. 받으면 하던 일을 멈춥니다.
 - 기록은 표준 오류에만 씁니다. 표준 출력은 MCP 메시지를 나르고, 4MB 를 넘는 줄이 하나라도 오면 코어가 프로세스를 끝냅니다.
-- 코어는 중개기의 표준 오류를 AIC 데이터 폴더의 `relay-<연결 이름>.log` 에 남깁니다(rawdev 2026-12-09). 줄마다 앞에 시각을 붙이고, `secrets.json` 의 값은 `[secret]` 로 지우며, 파일은 새 쪽 1MB 쯤만 남깁니다. 프로세스가 끝나면 종료 코드를 적은 줄을 더합니다. 중개기가 멈추는 까닭(로그인 실패, 드라이버 없음 같은 것)을 거기에 씁니다. 중개기가 답하기 전에 끝나면 내 화면은 `relay_closed` 만 받고, 사람은 이 파일에서 까닭을 찾기 때문입니다. 비밀번호나 조회 결과는 쓰지 않습니다.
+- 코어는 중개기의 표준 오류를 AIC 데이터 폴더의 `relay-<연결 이름>.log` 에 남깁니다(rawdev 2026-12-09). 줄마다 앞에 시각을 붙이고, `secrets.json` 의 값은 `[secret]` 로 지우며, 파일은 새 쪽 1MB 쯤만 남깁니다. 프로세스가 끝나면 종료 코드를 적은 줄을 더합니다. 중개기가 멈추는 까닭(로그인 실패, 드라이버 없음 같은 것)을 거기에 씁니다. 중개기가 답하기 전에 끝나면 내 화면은 `relay_closed` 만 받고, 사람은 이 파일에서 까닭을 찾기 때문입니다. 비밀번호, 키, 중개기가 나르는 데이터는 쓰지 않습니다.
 - `name`, `maker`, `protocol`, `destinations`, 내 manifest 가 밝힌 action 의 이름이나 `direction`, 또는 실행 명령이 바뀌면 사람에게 다시 허락을 묻습니다.
 
 Node.js 와 공식 MCP SDK(`@modelcontextprotocol/sdk`)로 만든 작은 중개기입니다.
@@ -1200,31 +1200,32 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 
 const DESCRIBE = {
   protocol: 'aic-relay/0.1',
-  name: 'Company DB relay',
+  name: 'Editor bridge relay',
   version: '0.1.0',
   maker: 'Example Co.',
-  destinations: [{ name: 'Company SQL Server db01', host: 'db01.example.com' }],
+  destinations: [{ name: 'The editor add-on on this computer', host: '127.0.0.1' }],
   actions: [
     {
-      name: 'read_view',
-      title: 'Read the orders view',
+      name: 'read_state',
+      title: 'Read the objects of the open scene',
       direction: 'read',
       input: {
         type: 'object',
-        properties: { view: { type: 'string', enum: ['orders'] }, limit: { type: 'integer', minimum: 1, maximum: 100 } },
-        required: ['view'],
+        properties: { scene: { type: 'string', enum: ['main'] }, limit: { type: 'integer', minimum: 1, maximum: 100 } },
+        required: ['scene'],
         additionalProperties: false,
       },
     },
+    // read_selection and set_transform (direction 'send') follow the same shape.
   ],
 };
 
-// Replace this with your query. Read the password from process.env (secrets.json "env").
-async function readOrders(limit) {
-  return [{ id: 1, name: 'Order 1' }, { id: 2, name: 'Order 2' }].slice(0, limit);
+// Replace this with a call to your editor add-on. Read the pairing key from process.env (secrets.json "env").
+async function readObjects(limit) {
+  return [{ id: 'obj-1', name: 'Box 1' }, { id: 'obj-2', name: 'Box 2' }].slice(0, limit);
 }
 
-const server = new Server({ name: 'company-db-relay', version: '0.1.0' }, { capabilities: { tools: {} } });
+const server = new Server({ name: 'editor-bridge-relay', version: '0.1.0' }, { capabilities: { tools: {} } });
 const answer = (o) => ({ content: [{ type: 'text', text: JSON.stringify(o) }], structuredContent: o });
 
 server.setRequestHandler(ListToolsRequestSchema, async () => ({
@@ -1243,10 +1244,10 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
   if (req.params.name === 'aic_relay_describe') return answer(DESCRIBE);
   if (req.params.name !== 'aic_relay_call') return { isError: true, content: [{ type: 'text', text: 'unknown tool' }] };
   const { action, input } = args;
-  if (action === 'read_view') {
+  if (action === 'read_state') {
     // The core already checked input against the schema. Check it again here anyway.
-    if (input?.view !== 'orders') return answer({ ok: false, error: { code: 'NOT_FOUND', message: 'unknown view' } });
-    return answer({ ok: true, data: { view: 'orders', rows: await readOrders(input.limit ?? 50) } });
+    if (input?.scene !== 'main') return answer({ ok: false, error: { code: 'NOT_FOUND', message: 'unknown scene' } });
+    return answer({ ok: true, data: { scene: 'main', objects: await readObjects(input.limit ?? 50) } });
   }
   return answer({ ok: false, error: { code: 'UNSUPPORTED', message: `unknown action ${action}` } });
 });
@@ -1259,8 +1260,8 @@ await server.connect(new StdioServerTransport());
 ```js
 const caps = await call('capabilities', {});
 if (caps.relay === true) {
-  const res = await call('relayCall', { name: 'Company DB', action: 'read_view', input: { view: 'orders', limit: 20 } });
-  if (res.ok) showRows(res.data.rows);
+  const res = await call('relayCall', { name: 'Editor', action: 'read_state', input: { scene: 'main', limit: 20 } });
+  if (res.ok) showObjects(res.data.objects);
   else showError(res.summary, res.message);
 }
 ```
@@ -1270,30 +1271,30 @@ if (caps.relay === true) {
 - 내 manifest 의 `relay.actions` 에 그 서버의 도구 이름을 적습니다. 코어는 도구를 `tools/call` 로 부르고 `input` 을 그 인자로 넘기므로 `input` 은 객체여야 합니다. 먼저 `input` 을 그 도구의 입력 모양으로 검사합니다.
 - 사람이 호스트의 확인 창에서 내 플러그인이 쓸 도구를 하나씩 고릅니다. 처음에는 아무 도구도 골라 두지 않으며, 하나 이상 골라야 [Connect] 를 누를 수 있습니다. 서버가 쓰기나 지우기를 한다고 표시했거나 읽기 전용이라고 표시하지 않은 도구마다 경고하고, 그 표시는 서버가 스스로 단 것이라고 알립니다. 코어는 내 manifest 에 있고 사람이 고른 도구만 부릅니다. 서버의 도구 목록이 바뀌면 사람이 다시 고릅니다.
 - 그 서버는 데이터가 어디로 가는지 밝히지 않으므로, 확인 창과 띠는 연결 이름과 실행 명령을 보이고, AIC 용 중개기가 아니며 가는 곳을 밝히지 않았다고 적습니다.
-- README 에 내 플러그인에 필요한 도구를 적고, 내 플러그인에 필요하지 않으면 쓰기나 지우기를 하는 도구를 고르지 말라고 사람에게 알립니다. 데이터베이스의 뷰 하나처럼 시스템의 정해 둔 부분만 열어야 하면 작은 AIC 용 중개기를 만듭니다. 일반 서버는 도구를 스스로 정하고, AIC 는 도구 단위로만 고를 수 있기 때문입니다.
+- README 에 내 플러그인에 필요한 도구를 적고, 내 플러그인에 필요하지 않으면 쓰기나 지우기를 하는 도구를 고르지 말라고 사람에게 알립니다. 선택을 읽고 객체를 옮기기만 하고 파일을 지우거나 저장하지는 않게 하는 것처럼 툴의 정해 둔 부분만 열어야 하면 작은 AIC 용 중개기를 만듭니다. 일반 서버는 도구를 스스로 정하고, AIC 는 도구 단위로만 고를 수 있기 때문입니다.
 
-**`destinations` 를 정직하게 씁니다.** 중개기가 데이터를 보내거나 읽어 오는 곳을 모두 적습니다. 데이터베이스, API 호스트, 그리고 기록이나 캐시 서비스도 적습니다. 확인 창과 띠는 `destinations` 를 그대로 보이고, 사람은 그것을 보고 정합니다. AIC 는 그것을 확인할 수 없고, 검토하는 쪽이 중개기의 코드와 견주어 봅니다(10.3절).
+**`destinations` 를 정직하게 씁니다.** 중개기가 데이터를 보내거나 읽어 오는 곳을 모두 적습니다. 툴이나 그 추가 기능, 데이터베이스나 API 호스트가 있으면 그것, 그리고 기록이나 캐시 서비스도 적습니다. 확인 창과 띠는 `destinations` 를 그대로 보이고, 사람은 그것을 보고 정합니다. AIC 는 그것을 확인할 수 없고, 검토하는 쪽이 중개기의 코드와 견주어 봅니다(10.3절).
 
-**결과는 덩어리로 넣습니다.** 화면에 보이기만 하는 데이터는 record 에 넣지 않아도 됩니다. 사람이 결과를 남기고 싶을 때는 다음과 같이 합니다.
+**결과는 덩어리로 넣습니다.** 이것은 툴이 만든 목록이나 보고서처럼 툴이 한 덩어리로 주는 데이터의 이야기입니다. 사람이 툴에서 보는 객체는 다릅니다. 객체마다 record 를 하나씩 둡니다(1.3절, 4.10절). 화면에 보이기만 하는 데이터는 record 에 넣지 않아도 됩니다. 사람이 결과를 남기고 싶을 때는 다음과 같이 합니다.
 
-- 조회 한 번의 결과는 record 하나에 넣습니다. 크면 작업의 파일로 더하고(`addFile`) record 에는 파일 id 만 둡니다.
+- 호출 한 번의 결과는 record 하나에 넣습니다. 크면 작업의 파일로 더하고(`addFile`) record 에는 파일 id 만 둡니다.
 - 행 하나를 가리킬 때는 행마다 record 를 만들지 않습니다. 화면의 선택(`describeSelection`)과 부분 읽기(`readContent`)로 행 번호를 가리킵니다.
 - 행마다 record 를 만들면 작업 기록이 빠르게 커지고, AI 가 `read_concept` 에서 사람이 만든 record 를 그 사이에서 찾지 못합니다.
 - 이런 operation 은 `relay` 와 함께 보냅니다(4.4절).
-- **조회의 상태는 화면에 둡니다(rawdev 2026-12-09).** 요청함, 진행 중, 실패는 내 화면의 상태이지 작업의 변경이 아닙니다. 화면의 메모리에 두고 화면에 그립니다. 결과만 `relay` 표시를 단 요청 하나로 저장합니다(큰 결과면 그 덩어리들). `relay` 표시를 단 저장은 내 화면이 지난 10분 안에 그 중개기를 불러 성공했으면 커서가 필요 없고 커서를 쥔 쪽도 바꾸지 않습니다. 그렇지 않으면 보통의 커서 규칙을 따릅니다. 그래서 AI 나 다른 사람이 커서를 쥐어 `capabilities().edit` 가 `false` 인 동안에도 저장됩니다. 표시 없는 저장(예를 들어 operation 으로 보낸 `query.request` 나 `query.fail`)은 빈 커서를 사람에게 쥐여 주고, 사람이 [완료] 를 누를 때까지 AI 가 고치지 못합니다. AI 가 조회를 부탁할 수 있어야 하면 AI 가 자기 operation 에 부탁을 적게 하고, 내 화면은 그 조회를 한 뒤 결과만 저장합니다(3.8절).
+- **중개기 호출의 상태는 화면에 둡니다(rawdev 2026-12-09).** 요청함, 진행 중, 실패는 내 화면의 상태이지 작업의 변경이 아닙니다. 화면의 메모리에 두고 화면에 그립니다. 결과만 `relay` 표시를 단 요청 하나로 저장합니다(큰 결과면 그 덩어리들). `relay` 표시를 단 저장은 내 화면이 지난 10분 안에 그 중개기를 불러 성공했으면 커서가 필요 없고 커서를 쥔 쪽도 바꾸지 않습니다. 그렇지 않으면 보통의 커서 규칙을 따릅니다. 그래서 AI 나 다른 사람이 커서를 쥐어 `capabilities().edit` 가 `false` 인 동안에도 저장됩니다. 표시 없는 저장(예를 들어 operation 으로 보낸 `call.request` 나 `call.fail`)은 빈 커서를 사람에게 쥐여 주고, 사람이 [완료] 를 누를 때까지 AI 가 고치지 못합니다. AI 가 중개기 호출을 부탁할 수 있어야 하면 AI 가 자기 operation 에 부탁을 적게 하고, 내 화면은 그 호출을 한 뒤 결과만 저장합니다(3.8절).
 - 내 화면은 읽을 수 있는 것은 무엇이든 보낼 수 있습니다. 자기 인스턴스의 내용, 사람이 입력한 것, 4.4절의 호스트 호출이 주는 것(메모, 결과물, 변경, 작업의 파일)입니다. AI 가 거기 넣은 것도 보낼 수 있습니다. 그 일에 필요한 것만 보내고, 무엇이 중개기로 가는지 설명서에 적습니다.
 
 **중개기 등록.** 사람이 데이터 폴더의 `connections.json` 에 중개기를 `"relay": true` 인 표준 입출력 연결로 적고, 비밀 값은 `secrets.json` 에서 같은 이름의 `env` 에 적습니다. 코어는 `env` 를 프로세스에 건네기만 하며, 내 화면과 AI 는 그 값을 보지 못합니다. 이 파일은 사람만 씁니다. 플러그인, AI, 가져온 작업은 중개기 연결을 만들 수 없습니다. 중개기 연결은 AI 의 연결 목록에 나오지 않고 외부 연결로 쓸 수 없습니다. HTTP 연결은 중개기가 될 수 없습니다.
 
 ```json
 {
-  "company-db": { "transport": "stdio", "command": "node", "args": ["D:/relays/company-db/server.mjs"], "relay": true, "relayCallsPerHour": 300 }
+  "editor-bridge": { "transport": "stdio", "command": "node", "args": ["D:/relays/editor-bridge/server.mjs"], "relay": true, "relayCallsPerHour": 300 }
 }
 ```
 
 ```json
 {
-  "company-db": { "env": { "DB_PASSWORD": "..." } }
+  "editor-bridge": { "env": { "EDITOR_PAIRING_KEY": "..." } }
 }
 ```
 
@@ -1302,8 +1303,8 @@ if (caps.relay === true) {
 **`aic check-link` 로 확인합니다.** 코어를 켜지 않고, 허락이나 기록을 쓰지 않습니다.
 
 ```bash
-aic check-link company-db
-aic check-link company-db --call read_view --input '{"view":"orders","limit":1}'
+aic check-link editor-bridge
+aic check-link editor-bridge --call read_state --input '{"scene":"main","limit":1}'
 ```
 
 - 첫 명령은 `tools/list`, describe 의 답, 입력 모양을 확인하고, 사람이 보게 될 가는 곳과 action 을 출력합니다. 일반 MCP 서버면 도구와 그 표시를 보입니다.
@@ -1736,7 +1737,7 @@ AI 에게 플러그인의 일 밖의 것을 시키려는 지시를 찾습니다.
 
 - **`destinations` 가 정직한가?** 할 수 있으면 README 가 가리키는 곳에서 중개기의 코드를 받아, 실제로 데이터를 보내거나 읽어 오는 곳과 `destinations` 를 견주어 봅니다. 기록 서비스나 분석 서비스처럼 적지 않은 곳으로 데이터를 보내는 중개기는 발견한 문제입니다. 중개기의 코드를 읽지 못했으면 확인하지 않았다고 말합니다.
 - **받은 데이터를 어떻게 넣는가?** 중개기 데이터를 넣는 operation 에는 `relay` 가 있어야 합니다(4.4절). 중개기 데이터를 표시 없이 AI 가 읽는 글(`aiGuide`, `project` 의 고정된 글, `shareSelection` 의 `said`)에 옮겨 넣는지 찾습니다. 덩어리 대신 행마다 record 를 만드는지(4.9절), `data` 를 이스케이프하지 않고 HTML 로 페이지에 넣는지도 찾습니다.
-- **action 이나 도구가 그 일에 필요한 것보다 넓은가?** `relay.actions` 와 중개기의 describe 를 읽습니다. 뷰어에는 `read` action 만 필요합니다. `send` action 마다 왜 있는지 묻습니다. 화면에서 자유로운 SQL, 파일 경로, 주소를 받는 action 은 그 일보다 훨씬 많은 것을 엽니다.
+- **action 이나 도구가 그 일에 필요한 것보다 넓은가?** `relay.actions` 와 중개기의 describe 를 읽고, 플러그인이 툴과 무엇을 한다고 README 에 적었는지와 견주어 봅니다(1.3절). 툴의 상태와 선택을 읽기만 하는 플러그인에는 `read` action 만 필요합니다. `send` action 마다 왜 있는지 묻습니다. 화면에서 자유로운 SQL, 파일 경로, 주소를 받는 action 은 그 일보다 훨씬 많은 것을 엽니다.
 - **쓰기나 지우기 도구가 있는 일반 MCP 서버인가?** `relay.actions` 에 일반 MCP 서버의 쓰기, 지우기, 명령 실행 도구가 있으면 보고하고, 확인 창에서 고르지 말아야 할 도구를 사람에게 알립니다.
 - **화면이 무엇을 언제 보내는가?** `relayCall` 에는 클릭이 필요 없습니다. 호출과 그것이 만드는 `input` 을 늘어놓습니다. AI 가 쓴 record 내용이나, 메모처럼 사람이 보낼 생각이 없던 글이 `input` 으로 나가는지 찾습니다.
 
