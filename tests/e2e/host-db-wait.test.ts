@@ -61,7 +61,9 @@ function load(language: 'ko' | 'en', extra: Record<string, unknown>) {
     ...extra,
   });
   vm.runInContext(`${code}\nthis.out = { newPgForm, pgFormView, newLoginForm, loginFormView, storageAction };`, env);
-  return { ...(env as unknown as { out: Record<string, (...a: any[]) => any> }).out, warnings: l.warnings };
+  type Fn = (...a: any[]) => any;
+  const out = (env as unknown as { out: Record<'newPgForm' | 'pgFormView' | 'newLoginForm' | 'loginFormView' | 'storageAction', Fn> }).out;
+  return { ...out, warnings: l.warnings };
 }
 
 test('PostgreSQL 넣기: [접속 시험] 과 [더하기] 를 기다리는 동안 기다리는 줄이 보이고, 답이나 거절이 오면 사라진다', async () => {
