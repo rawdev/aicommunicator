@@ -36,7 +36,7 @@ import {
 import { TREE_EDGE_ATTRS, TREE_SEQ_SIZE, treeEdgeD, treeLayout, treeNodeSvg, treeSequenceParts, treeXml } from './layout.js';
 
 const PACKAGE_ID = 'aic.tree';
-const VERSION = '0.4.1';
+const VERSION = '0.4.2';
 export const SELECTION_FORMAT = 'aic.tree/selection-1';
 
 export interface NodeContent {
