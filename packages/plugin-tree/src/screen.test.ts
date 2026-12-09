@@ -421,6 +421,58 @@ test('스티커는 접힌 채 보이고, 누르거나 Enter 로 펼치며, 화�
   }
 });
 
+test('노드를 접으면 그 노드와 아래 노드에 펼친 스티커도 접히고, 다른 가지의 것은 그대로 둔다(rawdev 2026-12-09)', async () => {
+  const t = await setup();
+  try {
+    const more = ok(await t.w.apply(t.w.ai, await t.w.latest(), [
+      { op: 'core.memo.add', as: '$p', input: { text: '설치 파일 메모' } },
+      { op: 'sticker.add', as: '$stP', input: { memo: '$p', node: t.ids.$설치 } },
+      { op: 'core.memo.add', as: '$q', input: { text: '알림 메모' } },
+      { op: 'sticker.add', as: '$stQ', input: { memo: '$q', node: t.ids.$알림 } },
+      { op: 'core.memo.add', as: '$r', input: { text: '뿌리 메모' } },
+      { op: 'sticker.add', as: '$stR', input: { memo: '$r', node: t.ids.$뿌리 } },
+    ]));
+    await t.refresh();
+    t.run(`expanded.add(${JSON.stringify(t.ids.$설치)}); render()`);
+    const card = (id: string) => findAll(t.stage(), (e) => e.dataset.sticker === id)[0];
+    const state = (id: string) => ({ cls: card(id).className.includes(' closed') ? 'closed' : card(id).className.includes(' open') ? 'open' : '?', expanded: card(id).getAttribute('aria-expanded') });
+    const row = (id: string) => findAll(t.stage(), (e) => e.dataset.node === id)[0];
+    const toggle = (id: string) => findAll(row(id), (e) => e.className === 'toggle')[0].handlers.get('click')!({});
+    const target = { closest: () => null };
+    const onParent = more.ids.$stP;
+    const onChild = t.ids.$st;
+    // 아래 노드가 있는 노드 자신의 스티커
+    card(onParent).handlers.get('click')!({ target });
+    assert.deepEqual(state(onParent), { cls: 'open', expanded: 'true' });
+    toggle(t.ids.$설치);
+    assert.equal(findAll(t.stage(), (e) => e.dataset.sticker === onChild).length, 0, '접히면 아래 노드는 감춰진다');
+    assert.equal(state(onParent).cls, 'closed', '접은 노드 자신의 스티커도 바로 접힌다');
+    toggle(t.ids.$설치);
+    assert.deepEqual(state(onParent), { cls: 'closed', expanded: 'false' });
+    // 아래 노드의 스티커
+    card(onChild).handlers.get('click')!({ target });
+    assert.deepEqual(state(onChild), { cls: 'open', expanded: 'true' });
+    toggle(t.ids.$설치);
+    toggle(t.ids.$설치);
+    assert.deepEqual(state(onChild), { cls: 'closed', expanded: 'false' }, '다시 펴도 접힌 채다');
+    // 다른 가지에 펼친 스티커는 그대로 둔다
+    card(more.ids.$stQ).handlers.get('click')!({ target });
+    toggle(t.ids.$설치);
+    assert.deepEqual(state(more.ids.$stQ), { cls: 'open', expanded: 'true' });
+    toggle(t.ids.$설치);
+    // [모든 노드 접기]: 뿌리 아래 노드의 펼친 스티커는 접힌다
+    await t.press(t.button('Collapse all nodes'), 'Collapse all nodes');
+    await t.press(t.button('Expand all nodes'), 'Expand all nodes');
+    assert.deepEqual(state(more.ids.$stQ), { cls: 'closed', expanded: 'false' });
+    // 뿌리의 스티커는 접은 뒤에도 보이므로 펼친 채 둔다
+    card(more.ids.$stR).handlers.get('click')!({ target });
+    await t.press(t.button('Collapse all nodes'), 'Collapse all nodes');
+    assert.deepEqual(state(more.ids.$stR), { cls: 'open', expanded: 'true' });
+  } finally {
+    await closeAll(t.w);
+  }
+});
+
 test('메모 모두 접기: 스티커를 감추고 노드마다 메모 수만 남기며, 노드별로 보이거나 모두 다시 펼친다', async () => {
   const t = await setup();
   try {

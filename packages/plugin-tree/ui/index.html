@@ -2346,6 +2346,8 @@ function render() {
     },
       el('button', { type: 'button', class: 'toggle', 'aria-expanded': open ? 'true' : 'false', 'aria-label': open ? tr('Collapse') : tr('Expand'), disabled: !canOpen, on: { click: () => {
         if (open) expanded.delete(t.id); else expanded.add(t.id);
+        // 접을 때 이 노드나 그 아래 노드에 펼친 스티커가 있으면 그것도 접는다(rawdev 2026-12-09)
+        if (open && stickerOpen !== null && subtreeOf(m, t.id).includes(m.sticker.get(stickerOpen)?.node)) stickerOpen = null;
         noteFold(t.id, open);
         render();
       } } }, canOpen ? (open ? '▾' : '▸') : '·'),
@@ -2443,6 +2445,8 @@ function render() {
       if (!expanded.has(root.id)) noteFold(root.id, false);
       expanded.clear();
       expanded.add(root.id);
+      // 뿌리 아래가 모두 접히므로 펼친 스티커도 접는다. 뿌리에 붙은 것은 그대로 보이니 둔다
+      if (stickerOpen !== null && m.sticker.get(stickerOpen)?.node !== root.id) stickerOpen = null;
       render();
     }) : null,
     rec ? el('span', { class: 'rec-note', title: tr('Recording. Unfold and fold, use Focus here on a row and Show all, then click the record button again.') }, tr('Recording')) : null,
