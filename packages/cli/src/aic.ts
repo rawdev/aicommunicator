@@ -17,6 +17,7 @@ import { CLIENTS, desktopConfigPath, type Client } from './setup.ts';
 import { aiServerHint, aiServerLines, CLIENT_TITLES, findAiServers, localSetupEnv, registerAiServers } from './plugin-mcp.ts';
 import { fetchSample, writeSample } from './sample.ts';
 import { DEFAULT_STORAGE_NAME, exportViaCore, exportWorkViaCore, importLines, importViaCore } from './transfer.ts';
+import { toolUsageSummary, usageLines } from './usage.ts';
 import { runWatch } from './watch.ts';
 import { askCoreForCodexWatch, inspectCodexConnection, queueCodexWake, resolveCodex, runCodexWatch } from './watch-codex.ts';
 import { codexSandboxAccount, codexShellNextSteps, codexThreadId } from '../../core/src/data-folder.ts';
@@ -66,6 +67,13 @@ Usage
   aic stop                     Stop a core started in the background
   aic open [--print]           Open the screen in your browser. Starts the core in the background if it is not running
   aic status [--json]          Show whether the core is running, its address, and the plugin list
+  aic usage [--days <N>] [--work <id>] [--json]
+                               Show how many characters the AI's tool calls sent and received in the last N days
+                               (default 7): per tool, per operation of apply_operation and per work, next to the fixed
+                               size of the server instructions and the tool list. The core records every MCP tool call
+                               in tool-usage.jsonl in the data folder: only tool and operation names, work ids, the AI
+                               app name and sizes, never content. It stays on this computer. AIC_NO_TOOL_USAGE=1 turns
+                               recording off. Characters are a relative measure, not exact tokens
   aic setup <chat app>         Register the MCP server aic in an AI chat app
                                chat apps: ${CLIENTS.join(', ')}
   aic bridge                   Connect a standard input/output chat app to the core (the chat app runs this)
@@ -433,6 +441,21 @@ async function cmdStatus(args: string[]) {
   // 저장소의 작업이 쓰는데 이 컴퓨터에 없는 플러그인(plugin-source-updates 4절). 저장소에 적힌 곳이 이 컴퓨터의 등록 사이트가 아니면 곳과 명령을 적는다
   for (const n of info.pluginNotes ?? []) console.log(`Storage: ${n}`);
   for (const line of asks) console.log(line);
+}
+
+/** 코어가 데이터 폴더에 적은 도구 호출의 글자 수를 합쳐 보인다(rawdev 2026-12-09, usage.ts). 파일만 읽고 코어를 켜지 않는다. */
+async function cmdUsage(args: string[]) {
+  const { values } = parseArgs({ args, options: { ...COMMON, days: { type: 'string' }, work: { type: 'string' }, json: { type: 'boolean' } } });
+  const { data } = common(values);
+  const days = values.days === undefined ? 7 : Number(values.days);
+  if (!Number.isFinite(days) || days <= 0) fail(`--days must be a positive number of days: ${values.days}`, 2);
+  if (values.work !== undefined && values.work === '') fail('Give --work a work id', 2);
+  const summary = toolUsageSummary(data, { days, ...(values.work ? { work: values.work } : {}) });
+  if (values.json) {
+    console.log(JSON.stringify(summary, null, 2));
+    return;
+  }
+  for (const line of usageLines(summary)) console.log(line);
 }
 
 async function cmdSetup(l: Layout, args: string[]) {
@@ -1081,6 +1104,8 @@ async function main() {
       return cmdOpen(l, rest);
     case 'status':
       return cmdStatus(rest);
+    case 'usage':
+      return cmdUsage(rest);
     case 'setup':
       return cmdSetup(l, rest);
     case 'bridge':

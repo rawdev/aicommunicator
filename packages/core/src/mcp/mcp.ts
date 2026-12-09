@@ -28,6 +28,7 @@ import { LINK_PACKAGE } from '../switch/editing.ts';
 import type { Switches } from '../switch/switch.ts';
 import type { PluginManager } from '../registry/manager.ts';
 import { updateLines, type UpdateResult } from '../registry/updates.ts';
+import { toolCallRecord, type ToolUsageRecorder } from './tool-usage.ts';
 import { WorkStarts, type StartMine, type StartView } from '../workstart/workstart.ts';
 import { CODEX_THREAD, coreLogFor, WORK_CLIENTS, wakeFor, type CodexWatchStart, type WorkClient } from '../host/start-guide.ts';
 
@@ -466,6 +467,11 @@ export function buildMcpServer(
       /** start_work 가 받은 대화창(2026-12-08). 서버가 이 MCP 대화의 것으로 적고, 화면의 눈 아이콘이 그 AI 의 대화가 모두 Codex 인지 본다. */
       noteClient?: (client: WorkClient) => void;
     };
+    /**
+     * 도구 호출마다 들고 난 글자 수를 적는 곳(rawdev 2026-12-09, tool-usage.ts). 코어에 하나이고 데이터 폴더로 켠 코어의 서버가 준다. 빼면(메모리의
+     * 시험) 적지 않는다.
+     */
+    toolUsage?: ToolUsageRecorder;
   },
 ): McpServer {
   /**
@@ -585,11 +591,35 @@ export function buildMcpServer(
   const noteTip = async (tip: string) => {
     if (await aiCaller()) tips.add(tip);
   };
+  /**
+   * opts.toolUsage 가 있으면 도구가 끝난 뒤(던졌어도) 그 호출의 글자 수를 한 줄 적는다(rawdev 2026-12-09). 도구 이름, 작업 id, AI 앱 이름, 글자 수만
+   * 적고 인자와 답의 내용은 적지 않는다. 적는 일은 메모리에 두고 돌아가며 실패해도 도구의 답은 그대로다.
+   */
   const registerTool = <A extends z.ZodRawShape>(name: string, config: { description: string; inputSchema: A }, cb: ToolCallback<A>) =>
     server.registerTool(name, { ...config, inputSchema: { ...config.inputSchema, tip: tipParam } }, (async (args: { tip?: string }, extra: unknown) => {
       if (args.tip !== undefined) await noteTip(args.tip).catch(() => undefined);
-      return (cb as (args: unknown, extra: unknown) => unknown)(args, extra);
+      const usage = opts?.toolUsage;
+      if (!usage) return (cb as (args: unknown, extra: unknown) => unknown)(args, extra);
+      const at = new Date().toISOString();
+      const call: { documentId?: string } = {};
+      const note = (o: { out?: unknown; thrown?: unknown }) => {
+        try {
+          usage.record(toolCallRecord({ at, tool: name, args, ...o, ...(call.documentId ? { work: call.documentId } : {}), app: server.server.getClientVersion()?.name }));
+        } catch {
+          // 적지 못해도 도구의 답에 닿지 않는다
+        }
+      };
+      try {
+        const out = await usageStore.run(call, () => (cb as (args: unknown, extra: unknown) => unknown)(args, extra));
+        note({ out });
+        return out;
+      } catch (thrown) {
+        note({ thrown });
+        throw thrown;
+      }
     }) as never);
+  // 한 도구 호출 동안 ctx 가 정한 작업 id. 도구 호출의 글자 수(registerTool)에 작업 id 를 적을 때 쓴다. callStore 는 answered 안에서만 있어 따로 둔다
+  const usageStore = new AsyncLocalStorage<{ documentId?: string }>();
   // 한 도구 호출 동안 ctx 가 정한 작업 id. 응답에 watch 꺼짐 알림을 붙일 때 쓴다(032 26절).
   const callStore = new AsyncLocalStorage<{ documentId?: string; done?: boolean }>();
   // 한 번도 켜지 않은 watch 를 이 연결에서 이미 알린 작업. MCP 서버는 연결(MCP 세션)마다 따로 만든다. aic watch 는 작업 하나를 지켜보므로
@@ -692,6 +722,8 @@ export function buildMcpServer(
       store.documentId = documentId;
       store.done = call.done === true;
     }
+    const usageCall = usageStore.getStore();
+    if (usageCall) usageCall.documentId = documentId;
     const conn = connection();
     const ai = await aiCaller();
     // 원격 참여자가 이 작업에 처음 요청하면 공통의 끝에서 갈래를 만든다(032 47절 8번 가). 기본 참여자는 아무것도 하지 않는다

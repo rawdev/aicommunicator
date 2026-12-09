@@ -6,6 +6,7 @@ import { assertDataWritable, ownerOnly } from './data-folder.ts';
 import { startCoreServer, type CoreServer } from './host/server.ts';
 import { ExchangeState } from './exchange/exchange.ts';
 import { computerId, WorkFolders } from './files/folder.ts';
+import { ToolUsageLog, toolUsageForcedOff } from './mcp/tool-usage.ts';
 import type { PickFolder } from './host/pick-folder.ts';
 import type { AiConnection, CodexWatchStart } from './host/start-guide.ts';
 import { advisoryAiLine, PluginAdvisories } from './registry/advisories.ts';
@@ -119,6 +120,11 @@ export interface RunningCore {
   updates: UpdateNotice;
   /** 사용 보고(registry.md 6절). 사람이 화면에서 켠 동안에만 모으고, 서버를 연 뒤와 한 시간마다 보낼 것이 있는지 본다. */
   usage: UsageStats;
+  /**
+   * AI 의 도구 호출마다 들고 난 글자 수(rawdev 2026-12-09, tool-usage.ts). 데이터 폴더의 tool-usage.jsonl 에 적고 aic usage 가 읽는다.
+   * AIC_NO_TOOL_USAGE 로 껐으면 null 이다.
+   */
+  toolUsage: ToolUsageLog | null;
   /**
    * 저장소의 플러그인 알림 글(영어). 받지 못한 것, 저절로 받지 않은 것(곳과 명령), sha256 이 다른 것이다(plugin-source-updates 4절). aic 가 run.json 에
    * 적어 aic status 가 보인다.
@@ -577,6 +583,9 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
       countable: (p) => countsPlugin(p, engine.installedFrom(p), usageRegistry),
       ...(opts.usagePrompt ? { prompt: opts.usagePrompt } : {}),
     });
+    // AI 의 도구 호출마다 들고 난 글자 수(rawdev 2026-12-09). 이 컴퓨터의 데이터 폴더에만 적고 어디에도 보내지 않는다. 이름, id, 글자 수만 적는다.
+    // 사람이 켜고 끄는 것이 아니고 늘 적는다. 환경 변수 AIC_NO_TOOL_USAGE 가 끈다
+    const toolUsage = toolUsageForcedOff() ? null : new ToolUsageLog(opts.data);
     const server = await startCoreServer({
       engine,
       auth,
@@ -593,6 +602,7 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
       advisories,
       updates,
       usage,
+      ...(toolUsage ? { toolUsage } : {}),
       storages: catalog,
       session: {
         ...(opts.openScreen ? { openScreen: (port: number) => opts.openScreen!(`http://127.0.0.1:${port}/#key=${keys.human}`) } : {}),
@@ -636,6 +646,7 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
       advisories,
       updates,
       usage: usageStats,
+      toolUsage,
       pluginNotes: () => [...new Set([...catalog.notes.values()].flat().filter((n) => PLUGIN_NOTE_KINDS.includes(n.kind)).map((n) => n.text))],
       // 저장소를 닫으며 WAL 이 본 파일에 합쳐진다. 그 뒤의 aic.sqlite 는 혼자 열리는 파일이라 그대로 복사해도 된다
       close: () => {
@@ -643,6 +654,8 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
         usageStats.close();
         return server
           .close()
+          // 서버를 닫은 뒤에는 새 호출이 없다. 아직 쓰지 않은 도구 호출의 줄을 마저 쓴다(쓰지 못해도 던지지 않는다)
+          .then(() => toolUsage?.flushed())
           .then(() => openRelays.close())
           .then(() => openLinks.close())
           .then(() => openExchange.close().catch(() => undefined))

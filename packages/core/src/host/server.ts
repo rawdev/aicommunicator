@@ -30,7 +30,7 @@ import { Activity } from '../activity/activity.ts';
 import { Tips } from '../activity/tips.ts';
 import { Archives } from '../archive/archive.ts';
 import { ScreenGroups } from '../groups/groups.ts';
-import { Auth, checkLocalRequest, HUMAN_ID, lanPeerAllowed } from '../auth/auth.ts';
+import { AI_ID, Auth, checkLocalRequest, HUMAN_ID, lanPeerAllowed } from '../auth/auth.ts';
 import { LOCAL_ONLY, LOCAL_ONLY_TEXT, onThisComputer, ParticipantError, Participants, participantsRefusal, REMOTE_FOLDER_MISSING_TEXT, withoutFolderPath } from '../auth/participants.ts';
 import { ConceptScreens } from '../concept/concept.ts';
 import { appName } from '../cursor/cursor.ts';
@@ -44,6 +44,7 @@ import { verifiedStream } from '../files/folder.ts';
 import { dataMediaType } from '../files/merge.ts';
 import { exportSample, Manuals } from '../manual/manual.ts';
 import { buildMcpServer } from '../mcp/mcp.ts';
+import { measureMcpServer, type ToolUsageLog } from '../mcp/tool-usage.ts';
 import { Reads } from '../reads/reads.ts';
 import { Showings } from '../show/show.ts';
 import type { AdvisoryStatus, PluginAdvisories } from '../registry/advisories.ts';
@@ -200,6 +201,11 @@ export function startCoreServer(opts: {
    * MCP 로 부를 때 알린다. 빼면 그 주소가 없고 아무것도 모으지 않는다.
    */
   usage?: UsageStats;
+  /**
+   * AI 의 도구 호출마다 들고 난 글자 수(rawdev 2026-12-09, tool-usage.ts). 주면 MCP 서버마다 넘기고, 연 뒤에 서버 안내와 도구 목록의 크기를 한 번
+   * 재어 데이터 폴더에 둔다. 이 컴퓨터에만 둔다. 켠 쪽(start.ts)이 데이터 폴더로 만들고 닫는다. 빼면 적지 않는다.
+   */
+  toolUsage?: ToolUsageLog;
   /**
    * 저장소 목록(032 2.4절). 주면 전체 설정의 저장소 화면에서 더하고 빼고, 선택창이 그 저장소들을 보인다. 없으면 엔진의 저장소 하나를
    * 기본 저장소로 보이고 더하지 못한다.
@@ -634,6 +640,7 @@ export function startCoreServer(opts: {
       starts,
       language: () => languages.language,
       ...(opts.updates ? { updates: opts.updates } : {}),
+      ...(opts.toolUsage ? { toolUsage: opts.toolUsage } : {}),
       ...(req.socket.remoteAddress ? { ip: req.socket.remoteAddress } : {}),
       session: {
         screens: () => screens.size,
@@ -2018,6 +2025,25 @@ export function startCoreServer(opts: {
   });
   server.on('request', (req) => silent.delete(req.socket));
 
+  /**
+   * 서버 안내와 도구 목록의 크기(고정 크기, rawdev 2026-12-09)를 연 뒤에 한 번 재어 데이터 폴더에 둔다(tool-usage.ts). 이 컴퓨터의 AI(AI 키, 이
+   * 컴퓨터에서 연결)가 받는 것이다. 다른 컴퓨터의 AI 는 watch 지침이 빠져 조금 작다. 재는 서버는 메모리 연결로만 열고 도구를 부르지 않으며 잰 뒤 닫는다.
+   */
+  const measureFixed = (usage: ToolUsageLog) =>
+    usage.later(async () => {
+      const probe = buildMcpServer(engine, reads, generations, switches, links, AI_ID, {
+        watchCommand: opts.watchCommand,
+        ...(opts.pluginMcpCommand ? { pluginMcpCommand: opts.pluginMcpCommand } : {}),
+        tips,
+        workFiles,
+        showings,
+        starts,
+        language: () => languages.language,
+        ip: '127.0.0.1',
+      });
+      await usage.writeFixed(await measureMcpServer(probe));
+    });
+
   // 원격 참여자 목록을 읽은 뒤에 받는다. 참여자 화면의 목록과 뺀 참여자의 표시가 첫 요청부터 맞아야 한다
   return participantsReady.then(() => new Promise<CoreServer>((resolve, reject) => {
     server.once('error', reject);
@@ -2027,6 +2053,7 @@ export function startCoreServer(opts: {
       port = typeof addr === 'object' && addr ? addr.port : port;
       // OAuth 의 돌아오는 주소는 이 포트의 /oauth/callback 이다(032 31.6절). 포트가 바뀌면 등록한 client 를 다시 등록한다.
       links.setCallbackBase(`http://127.0.0.1:${port}`);
+      if (opts.toolUsage) measureFixed(opts.toolUsage);
       resolve({
         port,
         url: `http://127.0.0.1:${port}`,
