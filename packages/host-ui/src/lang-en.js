@@ -784,6 +784,13 @@ globalThis.AIC_LANG_EN = {
   // ---- 전체 설정의 저장소 줄, 내보내기와 가져오기 ----
   '접속 주소를 바꿨습니다': 'Changed the connection address',
   '다시 열었습니다': 'Reopened',
+  '접속을 시험하는 중입니다': 'Testing the connection',
+  '접속해서 저장소를 더하는 중입니다': 'Connecting and adding the storage',
+  '로그인하는 중입니다': 'Signing in',
+  '로그인을 바꾸는 중입니다': 'Changing the sign-in',
+  '접속 주소를 바꾸는 중입니다': 'Changing the connection address',
+  '다시 여는 중입니다': 'Reopening',
+  '목록에서 빼는 중입니다': 'Removing from the list',
   'AIC 저장소 파일': 'AIC storage file',
   '내보낼 파일을 만드는 중입니다. 작업물이 많으면 1분쯤 걸립니다.': 'Making the export file. With many works this takes about a minute.',
   '고른 곳에 {name} 로 저장했습니다': 'Saved as {name} where you chose',

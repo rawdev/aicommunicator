@@ -7984,12 +7984,19 @@ async function addFolderStorage(pick, folder, confirmSync, rerender) {
 // ---- PostgreSQL 넣기. 접속 주소는 비밀번호 칸처럼 가리고, 보낸 뒤에는 칸을 비운다.
 
 function newPgForm() {
-  return { name: '', dsn: '', error: '', note: '', busy: false };
+  return { name: '', dsn: '', error: '', note: '', busy: false, waiting: '' };
+}
+
+/** 데이터베이스에 보낸 요청을 기다리는 줄(text 는 하는 일). 빨리 오는 답에 번쩍이지 않도록 CSS 가 조금 늦게 보인다. */
+function dbWaitLine(text) {
+  if (!text) return null;
+  return h('div', { class: 'st-wait', role: 'status', 'aria-live': 'polite', 'data-db-wait': '' }, h('span', { class: 'spin', 'aria-hidden': 'true' }), text);
 }
 
 function pgFormView(form, rerender, onAdded) {
   const send = async (test) => {
     form.busy = true;
+    form.waiting = test ? t('접속을 시험하는 중입니다') : t('접속해서 저장소를 더하는 중입니다');
     form.error = '';
     form.note = '';
     rerender();
@@ -8009,6 +8016,7 @@ function pgFormView(form, rerender, onAdded) {
       form.error = e.message;
     }
     form.busy = false;
+    form.waiting = '';
     rerender();
   };
   return h(
@@ -8022,6 +8030,7 @@ function pgFormView(form, rerender, onAdded) {
       h('input', { type: 'password', class: 'st-input', value: form.dsn, autocomplete: 'off', spellcheck: 'false', placeholder: t('postgresql:// 로 시작하는 글'), 'data-dsn': '', on: { input: (ev) => (form.dsn = ev.target.value) } }),
     ),
     h('p', { class: 'meta' }, t('접속 주소에는 비밀번호가 들어 있습니다. 이 칸에만 넣고 AI 와의 대화창에는 붙여 넣지 마세요. 넣은 뒤에는 다시 보이지 않습니다.')),
+    dbWaitLine(form.waiting),
     form.error ? h('p', { class: 'warn-text' }, form.error) : null,
     form.note ? h('p', { class: 'meta' }, form.note) : null,
     h('div', { class: 'actions' }, button(t('접속 시험'), () => send(true), 'btn', { disabled: form.busy }), button(t('더하기'), () => send(false), 'btn primary', { disabled: form.busy })),
@@ -8049,6 +8058,7 @@ function newLoginForm(kind, from = null) {
     error: '',
     note: '',
     busy: false,
+    waiting: '',
   };
 }
 
@@ -8077,6 +8087,7 @@ function loginFormView(form, rerender, { storage = null, onDone } = {}) {
     h('label', { class: 'st-label' }, h('input', { type: 'checkbox', ...(form[key] ? { checked: true } : {}), on: { change: (ev) => { form[key] = ev.target.checked; rerender(); } }, ...attrs }), label);
   const login = async () => {
     form.busy = true;
+    form.waiting = t('로그인하는 중입니다');
     form.error = '';
     form.note = '';
     form.list = null;
@@ -8090,10 +8101,12 @@ function loginFormView(form, rerender, { storage = null, onDone } = {}) {
       form.error = e.message;
     }
     form.busy = false;
+    form.waiting = '';
     rerender();
   };
   const send = async () => {
     form.busy = true;
+    form.waiting = storage ? t('로그인을 바꾸는 중입니다') : t('접속해서 저장소를 더하는 중입니다');
     form.error = '';
     form.note = '';
     rerender();
@@ -8111,6 +8124,7 @@ function loginFormView(form, rerender, { storage = null, onDone } = {}) {
       form.error = e.message;
     }
     form.busy = false;
+    form.waiting = '';
     rerender();
   };
   const L = form.list;
@@ -8145,6 +8159,7 @@ function loginFormView(form, rerender, { storage = null, onDone } = {}) {
     h('div', { class: 'actions' }, button(t('로그인'), login, 'btn', { disabled: form.busy, 'data-login-go': '' })),
     databaseField,
     L && !storage ? field(t('이름 '), text('name', { maxlength: '40', placeholder: t('예: 회사 데이터베이스'), 'data-login-name': '' })) : null,
+    dbWaitLine(form.waiting),
     form.error ? h('p', { class: 'warn-text', role: 'alert' }, form.error) : null,
     form.note ? h('p', { class: 'meta', role: 'status' }, form.note) : null,
     L || storage ? h('div', { class: 'actions' }, button(storage ? t('바꾸기') : t('더하기'), send, 'btn primary', { disabled: form.busy, 'data-login-add': '' })) : null,
@@ -8629,10 +8644,19 @@ function participantsView() {
   );
 }
 
+/** 저장소 줄의 일마다 기다리는 동안 보이는 글. */
+const STORAGE_ACTION_WAIT = {
+  test: () => t('접속을 시험하는 중입니다'),
+  dsn: () => t('접속 주소를 바꾸는 중입니다'),
+  reopen: () => t('다시 여는 중입니다'),
+  remove: () => t('목록에서 빼는 중입니다'),
+};
+
 /** 저장소 하나의 일(접속 시험, 접속 주소 바꾸기, 다시 열기, 목록에서 빼기). 결과 글은 그 줄에 보인다. */
 async function storageAction(s, action, extra = {}) {
   const row = (settings.row[s.name] ??= {});
   row.busy = true;
+  row.waiting = STORAGE_ACTION_WAIT[action]?.() ?? '';
   row.note = '';
   row.error = '';
   renderSettings();
@@ -8661,7 +8685,10 @@ async function storageAction(s, action, extra = {}) {
   } finally {
     if (settings) {
       const r2 = settings.row[s.name];
-      if (r2) r2.busy = false;
+      if (r2) {
+        r2.busy = false;
+        r2.waiting = '';
+      }
       renderSettings();
     }
   }
@@ -8937,6 +8964,7 @@ function storageRowView(s) {
     // MySQL 과 SQL Server 는 서버, DB 이름, 사용자를 보인다. 비밀번호는 보이지 않는다(032 45.2절 5번)
     s.login ? h('div', { class: 'meta st-path', 'data-storage-login': s.name }, t('{server} 의 데이터베이스 {database}, 사용자 {user}', { server: `${s.login.host}:${s.login.port}`, database: s.login.database, user: s.login.user })) : null,
     ...storageNoteTexts(s).map((n) => h('div', { class: 'warn-text' }, n)),
+    dbWaitLine(row.waiting),
     row.note ? h('div', { role: 'status' }, row.note) : null,
     row.error ? h('div', { class: 'warn-text' }, row.error) : null,
   ];

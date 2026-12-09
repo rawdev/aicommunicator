@@ -156,9 +156,12 @@
   #wait { position: absolute; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, .08); cursor: progress; }
   #wait[hidden] { display: none; }
   #wait .box { display: flex; align-items: center; gap: 10px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 12px 18px; box-shadow: 0 4px 14px rgba(0, 0, 0, .15); }
-  #wait .spin { width: 16px; height: 16px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: wait-spin .8s linear infinite; }
+  #wait .spin, .st-wait .spin { width: 16px; height: 16px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: wait-spin .8s linear infinite; }
+  .st-wait .spin { width: 12px; height: 12px; flex: none; }
   @keyframes wait-spin { to { transform: rotate(360deg); } }
-  @media (prefers-reduced-motion: reduce) { #wait .spin { animation: none; } }
+  @media (prefers-reduced-motion: reduce) { #wait .spin, .st-wait .spin { animation: none; } }
+  /* 데이터베이스 요청을 기다리는 줄. 빨리 오는 답에 번쩍이지 않도록 0.4초 뒤에 보인다 */
+  .st-wait { display: flex; align-items: center; gap: 6px; margin: 4px 0; color: var(--muted); visibility: hidden; animation: lang-show 0s .4s forwards; }
   #message { flex: 1; padding: 40px 16px; text-align: center; color: var(--muted); }
 
   /* 처음 화면(032 35.2절). 작업을 열지 않았을 때는 주 화면에, 연 뒤에는 위쪽 줄의 작업 이름이나 + 버튼으로 여는 창(#homeDialog)에 같은 것을 그린다 */
