@@ -414,6 +414,27 @@ await step('화면의 차트는 칸의 크기 그대로 그린다: svg 의 폭�
   console.log(`  차트 칸 ${wide.boxW}x${wide.boxH} 에 그림 ${wide.viewBox}(svg 폭 ${wide.w}), 줄인 창의 칸 ${narrow.boxW}x${narrow.boxH} 에 ${narrow.viewBox}, 축 글자 높이의 가장 작은 값 ${wide.low.toFixed(1)}px 과 ${narrow.low.toFixed(1)}px`);
 });
 
+await step('나누는 선: 차트와 표 사이의 선을 끌면 차트가 그만큼 커지고 표가 줄며 차트를 새 높이로 다시 그리고, 멀리 끌어도 표는 120px 을 남기며, 두 번 누르면 처음 나눔으로 돌아간다', async () => {
+  const sizes = async () => JSON.parse(await frame(`JSON.stringify({ chart: document.getElementById('chartBox').getBoundingClientRect().height, table: document.getElementById('tableBox').getBoundingClientRect().height, split: document.getElementById('split').getBoundingClientRect().height, hidden: document.getElementById('split').hidden, viewBox: document.querySelector('#chartBox svg.tc-chart')?.getAttribute('viewBox') ?? '' })`));
+  const before = await sizes();
+  assert.equal(before.hidden, false, '차트와 표를 함께 보면 선이 보인다');
+  assert.equal(Math.round(before.split), 8);
+  const from = await pluginPoint(`document.getElementById('split')`, '나누는 선');
+  await dragAt(from, { x: from.x, y: from.y + 80 });
+  const moved = await waitFor(async () => { const m = await sizes(); return Math.abs(m.chart - (before.chart + 80)) <= 2 && Math.abs(Number(m.viewBox.split(' ')[3]) - Math.max(220, m.chart - 2 - 12)) <= 2 ? m : null; }, '끈 만큼 커진 차트를 다시 그림');
+  assert.ok(Math.abs(moved.table - (before.table - 80)) <= 2, `표가 그만큼 줄었다 ${JSON.stringify({ before, moved })}`);
+  // 창(1500x1000) 밖의 곳은 브라우저가 받지 않으므로 창의 아래 끝 가까이로 끈다
+  await dragAt(await pluginPoint(`document.getElementById('split')`, '나누는 선'), { x: from.x, y: 995 });
+  let last = null;
+  const far = await waitFor(async () => { last = await sizes(); return last.table <= 121 ? last : null; }, '표가 가장 작아짐').catch((e) => { throw new Error(`${e.message} ${JSON.stringify(last)}`); });
+  assert.ok(far.table >= 119, `표는 120px 을 남긴다 ${JSON.stringify(far)}`);
+  const at = await pluginPoint(`document.getElementById('split')`, '나누는 선');
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: at.x, y: at.y, button: 'left', buttons: 1, clickCount: 2 });
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: at.x, y: at.y, button: 'left', buttons: 0, clickCount: 2 });
+  await waitFor(async () => { const m = await sizes(); return Math.abs(m.chart - before.chart) <= 1 ? m : null; }, '두 번 눌러 처음 나눔');
+  console.log(`  차트 ${before.chart} 에서 끈 뒤 ${moved.chart}(표 ${before.table} 에서 ${moved.table}), 멀리 끈 뒤 표 ${far.table}`);
+});
+
 let csvFile = null;
 await step('[Save CSV]: 화면이 만든 CSV(UTF-8, BOM, CRLF)가 작업의 파일로 올라가 csv.set 으로 표에 달리고, downloadFile 이 이 화면의 폴더(aic-screens/aic.table/p1/)에 쓴 파일이 표의 행과 같다. 다시 누르면 새 파일을 만들지 않는다', async () => {
   // 사람이 작업 폴더를 정해 둔 것처럼 기본 폴더를 만든다(폴더가 없으면 호스트가 폴더를 정하는 창을 먼저 띄운다)

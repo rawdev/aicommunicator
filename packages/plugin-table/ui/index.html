@@ -69,8 +69,15 @@
   .item .len { color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; flex: none; }
   .sub { list-style: none; margin: 0 0 4px; padding: 0 0 0 14px; }
   .sub .pick { font-size: 12.5px; }
-  #work { min-width: 0; min-height: 0; display: grid; grid-template-rows: minmax(220px, 1.15fr) minmax(160px, 1fr); gap: 8px; }
+  /* 차트와 표 사이의 8px 줄은 나누는 선(#split)이다. 끌어서 나눈 비율은 스크립트가 grid-template-rows 로 바로 적는다 */
+  #work { min-width: 0; min-height: 0; display: grid; grid-template-rows: minmax(220px, 1.15fr) 8px minmax(160px, 1fr); }
   #work[data-layout="chart"], #work[data-layout="table"] { grid-template-rows: minmax(0, 1fr); }
+  #split { position: relative; cursor: row-resize; touch-action: none; border-radius: 4px; }
+  #split::after { content: ""; position: absolute; left: 50%; top: 3px; width: 36px; height: 2px; margin-left: -18px; border-radius: 1px; background: var(--line); }
+  #split:hover, #split.on { background: var(--sel-fill); }
+  #split:hover::after, #split.on::after, #split:focus-visible::after { background: var(--accent); }
+  #split:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+  body.splitting { cursor: row-resize; user-select: none; -webkit-user-select: none; }
   #empty { padding: 16px; color: var(--muted); }
 
   /* 차트. 그림은 src/chart.js 의 계산 그대로이고(저장한 SVG 와 같은 계산) 차트 칸의 크기로 그려 글자가 늘거나 줄지 않는다 */
@@ -127,6 +134,7 @@
   <div id="work" data-layout="both">
     <p id="empty" hidden></p>
     <section id="chartBox" aria-label="Chart"></section>
+    <div id="split" role="separator" aria-orientation="horizontal" aria-controls="chartBox tableBox" tabindex="0" aria-label="Resize chart and table" hidden></div>
     <section id="tableBox" aria-label="Table">
       <div id="tableHead"></div>
       <div id="grid" tabindex="0"><table id="sheet"><colgroup id="cols"></colgroup><thead id="thead"></thead><tbody id="tbody"></tbody></table></div>
@@ -997,6 +1005,7 @@ const KO = {
   'Tables and charts': '표와 차트',
   'Chart': '차트',
   'Table': '표',
+  'Resize chart and table': '차트와 표의 크기 조절',
   // 알림과 오류
   'Could not read the work': '작업을 읽지 못했습니다',
   'The previous operation is still being sent': '앞의 조작을 보내는 중입니다',
@@ -1122,6 +1131,7 @@ const listEl = document.getElementById('list');
 const workEl = document.getElementById('work');
 const emptyEl = document.getElementById('empty');
 const chartEl = document.getElementById('chartBox');
+const splitEl = document.getElementById('split');
 const tableBoxEl = document.getElementById('tableBox');
 const tableHeadEl = document.getElementById('tableHead');
 const gridEl = document.getElementById('grid');
@@ -1150,6 +1160,7 @@ let selGen = 0;
 let pickSent = null;          // 코어에 알려 둔 고르기만 한 것(setPick)의 내용
 let talk = { said: '' };
 let layout = 'both';          // both(차트와 표), chart(차트만), table(표만)
+let split = null;             // 차트와 표를 함께 볼 때 차트가 차지하는 비율(0~1). null 이면 CSS 의 기본 나눔이다
 let listOpen = true;
 let helpOn = false;
 let openMenu = null;
@@ -1658,6 +1669,82 @@ window.addEventListener('keydown', (e) => {
   }
   if (typing(e.target)) return;
   if (e.key === 'Escape') clearSel();
+  else return;
+  e.preventDefault();
+});
+
+// ---- 차트와 표 사이의 나누는 선 ----
+// 끌거나 위아래 화살표로 차트의 높이를 바꾼다. 비율(split)로 두어 창의 크기가 바뀌어도 같은 비율로 나눈다. 보는 방법일 뿐 내용이 아니므로
+// 작업에 적지 않고(조작을 만들지 않는다) 이 화면이 떠 있는 동안만 기억한다. 화면 파일은 브라우저 저장소를 쓰지 않는다(screen.test.ts).
+// 크기가 바뀌면 위의 ResizeObserver 가 차트와 표를 새 크기로 다시 그린다.
+const SPLIT_GAP = 8;          // 나누는 선의 높이(CSS 의 #work 가운데 줄)
+const SPLIT_MIN = 120;        // 차트와 표가 각각 남기는 가장 작은 높이
+const SPLIT_STEP = 24;        // 화살표 키 한 번에 움직이는 높이
+let splitDrag = null;         // 끄는 중: { id, y, from, room }
+const splitRoom = () => Math.max(0, workEl.clientHeight - SPLIT_GAP);
+/** 차트가 차지할 수 있는 비율의 범위. 칸이 너무 작으면 반으로 나눈다. */
+function splitLimits() {
+  const room = splitRoom();
+  if (room < SPLIT_MIN * 2) return { lo: 0.5, hi: 0.5 };
+  return { lo: SPLIT_MIN / room, hi: 1 - SPLIT_MIN / room };
+}
+/** 지금 차트가 차지하는 비율. 아직 나누지 않았으면 그려진 차트 칸의 높이로 잰다. */
+function splitNow() {
+  if (split !== null) return split;
+  const room = splitRoom();
+  return room > 0 ? chartEl.getBoundingClientRect().height / room : 0.5;
+}
+/** 나누는 선을 보이거나 숨기고, 나눈 비율을 #work 의 줄 높이와 aria 값에 적는다. render 와 나눔이 바뀔 때 부른다. */
+function applySplit() {
+  const on = layout === 'both' && !chartEl.hidden && !tableBoxEl.hidden;
+  splitEl.hidden = !on;
+  workEl.style.gridTemplateRows = on && split !== null
+    ? `minmax(${SPLIT_MIN}px, ${split.toFixed(4)}fr) ${SPLIT_GAP}px minmax(${SPLIT_MIN}px, ${(1 - split).toFixed(4)}fr)`
+    : '';
+  if (!on) return;
+  const { lo, hi } = splitLimits();
+  splitEl.setAttribute('aria-valuemin', String(Math.round(lo * 100)));
+  splitEl.setAttribute('aria-valuemax', String(Math.round(hi * 100)));
+  splitEl.setAttribute('aria-valuenow', String(Math.round(Math.min(hi, Math.max(lo, splitNow())) * 100)));
+}
+function setSplit(f) {
+  const { lo, hi } = splitLimits();
+  split = Math.min(hi, Math.max(lo, f));
+  applySplit();
+}
+function splitEnd() {
+  if (!splitDrag) return;
+  splitDrag = null;
+  splitEl.classList.remove('on');
+  if (document.body) document.body.classList.remove('splitting');
+}
+splitEl.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0) return;
+  const room = splitRoom();
+  if (room <= 0) return;
+  // 끄는 동안 글이 골라지지 않게 한다
+  e.preventDefault();
+  splitDrag = { id: e.pointerId, y: e.clientY, from: chartEl.getBoundingClientRect().height, room };
+  try { splitEl.setPointerCapture(e.pointerId); } catch { /* 이미 끝난 포인터다 */ }
+  splitEl.classList.add('on');
+  if (document.body) document.body.classList.add('splitting');
+});
+splitEl.addEventListener('pointermove', (e) => {
+  if (!splitDrag || e.pointerId !== splitDrag.id) return;
+  setSplit((splitDrag.from + e.clientY - splitDrag.y) / splitDrag.room);
+});
+splitEl.addEventListener('pointerup', () => splitEnd());
+splitEl.addEventListener('pointercancel', () => splitEnd());
+splitEl.addEventListener('lostpointercapture', () => splitEnd());
+// 두 번 누르면 처음의 나눔으로 돌아간다
+splitEl.addEventListener('dblclick', () => { split = null; applySplit(); });
+splitEl.addEventListener('keydown', (e) => {
+  const room = splitRoom();
+  if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+    if (room <= 0) return;
+    setSplit(splitNow() + (e.key === 'ArrowDown' ? SPLIT_STEP : -SPLIT_STEP) / room);
+  } else if (e.key === 'Home') setSplit(splitLimits().lo);
+  else if (e.key === 'End') setSplit(splitLimits().hi);
   else return;
   e.preventDefault();
 });
@@ -2259,6 +2346,8 @@ function applyStaticText() {
   listEl.setAttribute('aria-label', t('Tables and charts'));
   chartEl.setAttribute('aria-label', t('Chart'));
   tableBoxEl.setAttribute('aria-label', t('Table'));
+  splitEl.setAttribute('aria-label', t('Resize chart and table'));
+  splitEl.setAttribute('title', t('Resize chart and table'));
 }
 
 function render() {
@@ -2276,11 +2365,13 @@ function render() {
     tableBoxEl.hidden = true;
     drawnChartKey = null;
     chartInfo = null;
+    applySplit();
     renderTalk();
     return;
   }
   chartEl.hidden = layout === 'table';
   tableBoxEl.hidden = layout === 'chart';
+  applySplit();
   if (!chartEl.hidden) renderChart();
   if (!tableBoxEl.hidden) renderTable();
   renderTalk();

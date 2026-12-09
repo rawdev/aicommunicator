@@ -812,6 +812,55 @@ test('화면의 언어: 호스트가 language 로 ko 를 주면 처음 그린 �
   }
 });
 
+test('나누는 선: 차트와 표를 함께 볼 때만 보이고, 화살표와 Home, End, 끌기로 차트의 높이를 바꾸되 120px 씩 남기며, 두 번 누르면 처음 나눔으로 돌아간다. 작업에는 조작을 보내지 않는다', async () => {
+  const t = await setup();
+  const split = t.el('split');
+  const work = t.el('work');
+  assert.equal(split.hidden, false, '차트와 표를 함께 보면 보인다');
+  assert.deepEqual(['role', 'aria-orientation', 'tabindex', 'aria-label'].map((k) => split.attrs.get(k)), ['separator', 'horizontal', '0', 'Resize chart and table']);
+  assert.equal(work.style.gridTemplateRows ?? '', '', '처음에는 CSS 의 기본 나눔이다');
+  // #work 의 높이 608(나누는 선 8 을 빼면 600) 중 차트가 300 이다
+  work.clientHeight = 608;
+  t.el('chartBox').clientHeight = 300;
+  const keyOn = (key: string) => { let stopped = false; split.fire('keydown', { key, preventDefault() { stopped = true; } }); return stopped; };
+  const rows = () => work.style.gridTemplateRows;
+  assert.equal(keyOn('ArrowDown'), true);
+  assert.equal(rows(), 'minmax(120px, 0.5400fr) 8px minmax(120px, 0.4600fr)', '아래 화살표는 차트를 24px 키운다');
+  assert.equal(split.attrs.get('aria-valuenow'), '54');
+  assert.deepEqual([split.attrs.get('aria-valuemin'), split.attrs.get('aria-valuemax')], ['20', '80']);
+  keyOn('ArrowUp');
+  keyOn('ArrowUp');
+  assert.equal(rows(), 'minmax(120px, 0.4600fr) 8px minmax(120px, 0.5400fr)', '위 화살표는 줄인다');
+  keyOn('Home');
+  assert.equal(rows(), 'minmax(120px, 0.2000fr) 8px minmax(120px, 0.8000fr)', 'Home 은 차트를 가장 작게(120px)');
+  keyOn('ArrowUp');
+  assert.equal(split.attrs.get('aria-valuenow'), '20', '가장 작은 높이 아래로 내려가지 않는다');
+  keyOn('End');
+  assert.equal(rows(), 'minmax(120px, 0.8000fr) 8px minmax(120px, 0.2000fr)', 'End 는 표를 가장 작게(120px)');
+  assert.equal(keyOn('a'), false, '다른 키는 지나간다');
+  // 끌기: 차트 300 에서 60px 내리면 360/600, 아주 멀리 올리면 120/600 에서 멈춘다
+  split.fire('pointerdown', { button: 0, pointerId: 7, clientY: 500, preventDefault() {} });
+  assert.ok(split.classList.contains('on'));
+  split.fire('pointermove', { pointerId: 7, clientY: 560 });
+  assert.equal(rows(), 'minmax(120px, 0.6000fr) 8px minmax(120px, 0.4000fr)');
+  split.fire('pointermove', { pointerId: 7, clientY: -900 });
+  assert.equal(rows(), 'minmax(120px, 0.2000fr) 8px minmax(120px, 0.8000fr)');
+  split.fire('pointerup', { pointerId: 7 });
+  assert.equal(split.classList.contains('on'), false);
+  split.fire('pointermove', { pointerId: 7, clientY: 560 });
+  assert.equal(rows(), 'minmax(120px, 0.2000fr) 8px minmax(120px, 0.8000fr)', '놓은 뒤의 움직임은 무시한다');
+  // 보는 방법을 바꾸면 숨고 줄 높이를 CSS 에 맡기며, 돌아오면 나눈 비율을 다시 적는다
+  t.run("setLayout('chart')");
+  assert.equal(split.hidden, true);
+  assert.equal(rows(), '');
+  t.run("setLayout('both')");
+  assert.equal(split.hidden, false);
+  assert.equal(rows(), 'minmax(120px, 0.2000fr) 8px minmax(120px, 0.8000fr)', '나눈 비율은 화면이 떠 있는 동안 남는다');
+  split.fire('dblclick', {});
+  assert.equal(rows(), '', '두 번 누르면 처음 나눔');
+  assert.equal(t.ops().length, 0, '나눔은 작업의 내용이 아니다');
+});
+
 test('화면 파일: 바깥 파일, innerHTML, fetch, 저장소, 알림 창, 내려받기 링크를 쓰지 않고, 부르는 method 는 화면 계약의 것뿐이며, 화면 문구에 줄표와 가운뎃점이 없다', () => {
   assert.doesNotMatch(html, /\.(innerHTML|outerHTML)\b|insertAdjacentHTML|document\.write/);
   assert.doesNotMatch(html, /<script\s+src|<link\s|@import|url\(\s*['"]?(?!data:|#)[a-z]+:/i);
