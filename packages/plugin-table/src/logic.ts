@@ -64,7 +64,7 @@ import {
 } from './values.ts';
 
 export const PACKAGE_ID = 'aic.table';
-export const VERSION = '0.4.0';
+export const VERSION = '0.4.1';
 /** 플러그인 이름. manifest 의 title 과 같다. */
 export const TITLE = 'Table & Chart';
 export const SELECTION_FORMAT = 'aic.table/selection-1';
