@@ -1303,6 +1303,12 @@ async function logoutFromLink(instance, connection, storage) {
 // 동안 화면 위쪽에 표시(띠)를 그리고 [끊기] 와 [기록] 을 둔다. 보기 화면에서는 부르지 않는다. 띠와 기록 버튼의 요소는 파일 끝(start 앞)에서 찾는다.
 let relayBarSeq = 0;
 let relayAsking = null; // 지금 띄운 확인 창 { key, promise }. 같은 화면의 겹친 부름은 같은 창의 답을 기다린다
+// 사람이 띠의 [닫기] 로 접은 (저장소, 플러그인, 연결) 조합(rawdev 2026-12-09 "이 창이 안사라져. 닫기 버튼도 있으면 좋겠다"). 이 창의 메모리에만 두고
+// 코어에는 남기지 않는다. 화면을 다시 읽으면 다시 띠로 보인다. 줄은 그 줄을 쓰는 화면의 플러그인이 모두 접힌 조합일 때만 접히므로, 같은 연결을
+// 새 조합(다른 저장소의 작업, 다른 플러그인의 화면)이 쓰기 시작하면 다시 띠로 보인다
+const relayFolded = new Set();
+// 마지막으로 그린 띠. 위쪽 줄의 표시를 누르면 코어에 다시 묻지 않고 이것으로 다시 그린다
+let relayShown = { items: [], logCount: 0 };
 
 /** 부름의 name(manifest 의 requires.external[].name, kind relay). 모양이 틀리면 던진다. */
 function relayName(params) {
@@ -1523,36 +1529,103 @@ async function refreshRelayBar() {
   else renderRelayBar(out.relays, out.logCount);
 }
 
+/** 띠의 한 줄의 글. 어느 화면이 어느 중개기를 통해 어디와 주고받는지와 끊는 방법이다. 접은 표시의 설명에도 그대로 쓴다. */
+function relayBarText(r) {
+  const screen = r.screens.map((s) => s.title).join(', ');
+  return r.kind === 'relay'
+    ? t('[{screen}] 화면이 [{relay}] 를 통해 [{destinations}] 와 데이터를 주고받고 있습니다. 의도하지 않았다면 [끊기] 를 누르세요.', { screen, relay: r.title, destinations: relayDestinations(r.destinations ?? []) })
+    : t('[{screen}] 화면이 AIC 용이 아닌 MCP 서버 [{connection}] 를 쓰고 있으며, 가는 곳은 서버가 밝히지 않았습니다. 실행 명령: {command}. 의도하지 않았다면 [끊기] 를 누르세요.', { screen, connection: r.connection, command: r.command ?? '' });
+}
+
+/** 지금 작업의 저장소 이름. 작업 목록을 아직 읽지 않았으면 빈 글이다. 접은 조합의 열쇠에만 쓴다. */
+function relayStorage() {
+  const d = workDocs.find((x) => x.id === documentId);
+  return d ? (d.storage ?? defaultStorageName()) : '';
+}
+
+/** 띠의 줄 하나가 닿는 (저장소, 플러그인, 연결) 조합의 열쇠들. 허락도 이 조합마다다(relay.md 13절 5번). */
+function relayFoldKeys(r) {
+  const storage = relayStorage();
+  const plugins = [...new Set(r.screens.map((s) => s.plugin))];
+  return (plugins.length ? plugins : ['']).map((plugin) => `${storage}\u0000${plugin}\u0000${r.connection}`);
+}
+
+const relayIsFolded = (r) => relayFoldKeys(r).every((k) => relayFolded.has(k));
+
 /**
  * 띠를 그린다. 그 작업의 화면이 지금 프로세스에서 부른 중개기마다 한 줄이고, 어느 화면이 어느 중개기를 통해 어디와 주고받는지와 끊는 방법을
  * 적는다. 호출 중에는 더 눈에 띈다. 일반 MCP 서버면 AIC 용이 아니고 가는 곳을 모른다고 적는다(4.1절 5번). 기록 버튼은 기록이 있으면 위쪽 줄에도 보인다.
+ * 사람이 [닫기] 로 접은 줄은 띠에 그리지 않고 위쪽 줄의 표시로 그린다(renderRelayMarks).
  */
 function renderRelayBar(items, logCount) {
+  relayShown = { items, logCount };
   relayLogBtn.hidden = !(logCount > 0 || items.length > 0);
-  if (!items.length) {
+  const open = items.filter((r) => !relayIsFolded(r));
+  renderRelayMarks(items.filter((r) => relayIsFolded(r)));
+  if (!open.length) {
     relayBarEl.hidden = true;
     relayBarEl.replaceChildren();
     return;
   }
   relayBarEl.hidden = false;
   relayBarEl.replaceChildren(
-    ...items.map((r) => {
-      const screen = r.screens.map((s) => s.title).join(', ');
-      const text =
-        r.kind === 'relay'
-          ? t('[{screen}] 화면이 [{relay}] 를 통해 [{destinations}] 와 데이터를 주고받고 있습니다. 의도하지 않았다면 [끊기] 를 누르세요.', { screen, relay: r.title, destinations: relayDestinations(r.destinations ?? []) })
-          : t('[{screen}] 화면이 AIC 용이 아닌 MCP 서버 [{connection}] 를 쓰고 있으며, 가는 곳은 서버가 밝히지 않았습니다. 실행 명령: {command}. 의도하지 않았다면 [끊기] 를 누르세요.', { screen, connection: r.connection, command: r.command ?? '' });
+    ...open.map((r) => {
       const busy = r.calling > 0;
       return h(
         'div',
         { class: `relay-line${busy ? ' busy' : ''}`, 'data-relay': r.connection, 'data-relay-busy': busy ? '1' : '0' },
         h('span', { class: 'mark' }, busy ? t('주고받는 중') : t('중개기 연결됨')),
-        h('span', { class: 'text' }, text),
+        h('span', { class: 'text' }, relayBarText(r)),
         button(t('기록'), () => openRelayLog(), 'btn', { 'data-relay-log': r.connection }),
         button(t('끊기'), () => disconnectRelay(r), 'btn', { 'data-relay-disconnect': r.connection }),
+        button(t('닫기'), () => foldRelay(r), 'btn', { 'data-relay-close': r.connection, title: t('이 띠를 위쪽 줄의 작은 표시로 접습니다. 표시를 누르면 다시 엽니다') }),
       );
     }),
   );
+}
+
+/**
+ * 접은 줄의 표시(rawdev 2026-12-09). 위쪽 줄의 외부 연결 표시 왼쪽에 연결마다 "이름 ●" 하나를 외부 연결 표시와 같은 모양으로 둔다. 이름은 중개기의
+ * 이름(일반 MCP 서버면 연결의 title)이고 없으면 연결 이름이다. 등은 띠가 더 눈에 띄는 때(호출 중)에 녹색이고 그 밖에는 검은색이다. 설명(title 속성)은
+ * 띠의 글 그대로이고, 누르면 띠를 다시 연다. 호스트 화면의 것이라 플러그인 화면은 닫거나 흉내 내지 못한다. 마우스를 올린 설명이 사라지지 않게 있는
+ * 버튼은 그대로 두고 속성만 바꾼다.
+ */
+function renderRelayMarks(folded) {
+  relayMarksEl.hidden = folded.length === 0;
+  const keep = new Set(folded.map((r) => r.connection));
+  for (const el of [...relayMarksEl.children]) if (!keep.has(el.dataset.relayMark)) el.remove();
+  for (const r of folded) {
+    let el = relayMarkOf(r.connection);
+    if (!el) {
+      el = h('button', { type: 'button', class: 'link-light', 'data-relay-mark': r.connection, on: { click: () => unfoldRelay(r.connection) } }, h('span', { class: 'name' }), h('span', { class: 'lamp', 'aria-hidden': 'true' }));
+      relayMarksEl.append(el);
+    }
+    const name = r.title || r.connection;
+    const busy = r.calling > 0;
+    el.dataset.talking = busy ? 'true' : 'false';
+    el.title = `${relayBarText(r)}\n${t('누르면 띠를 다시 엽니다')}`;
+    el.setAttribute('aria-label', busy ? t('{name}: 중개기로 주고받는 중', { name }) : t('{name}: 중개기 연결됨', { name }));
+    el.firstChild.textContent = name;
+  }
+}
+
+const relayMarkOf = (connection) => [...relayMarksEl.children].find((c) => c.dataset.relayMark === connection);
+
+/** 띠의 [닫기]. 그 줄의 조합을 접어 위쪽 줄의 표시로 옮기고, 키보드로도 바로 다시 열 수 있게 초점을 표시로 옮긴다. */
+function foldRelay(r) {
+  for (const k of relayFoldKeys(r)) relayFolded.add(k);
+  renderRelayBar(relayShown.items, relayShown.logCount);
+  relayMarkOf(r.connection)?.focus();
+}
+
+/** 위쪽 줄의 표시를 눌렀다. 그 연결의 줄을 다시 띠로 열고 초점을 그 줄의 [닫기] 로 옮긴다. */
+function unfoldRelay(connection) {
+  const r = relayShown.items.find((x) => x.connection === connection);
+  if (!r) return;
+  for (const k of relayFoldKeys(r)) relayFolded.delete(k);
+  renderRelayBar(relayShown.items, relayShown.logCount);
+  const line = [...relayBarEl.children].find((c) => c.dataset.relay === connection);
+  [...(line?.children ?? [])].find((c) => c.dataset.relayClose === connection)?.focus();
 }
 
 /** [끊기](relay.md 6절 4번). 진행 중인 호출을 취소하고 프로세스를 끝낸다. 이 플러그인이 다시 쓰려면 사람이 확인 창에서 다시 허락한다. */
@@ -9926,8 +9999,9 @@ document.addEventListener('keydown', (ev) => {
   else if (ev.key === 'Escape' && !homeDialog.hidden && startDialog.hidden) closeHomeDialog();
 });
 
-// 중개기 표시(띠)와 머리줄의 기록 버튼(relay.md 6절, 7절). 그리는 함수는 위의 "중개기" 칸에 있다
+// 중개기 표시(띠), 접은 띠의 위쪽 줄 표시, 머리줄의 기록 버튼(relay.md 6절, 7절). 그리는 함수는 위의 "중개기" 칸에 있다
 const relayBarEl = document.getElementById('relayBar');
+const relayMarksEl = document.getElementById('relayMarks');
 const relayLogBtn = document.getElementById('relayLogOpen');
 relayLogBtn.addEventListener('click', () => openRelayLog());
 

@@ -1,7 +1,7 @@
 // 중개기(relay.md)의 호스트 쪽. 코어의 HTTP 입구(GET/POST /api/documents/:doc/relay, GET .../relays, GET .../relay-log)를 실제 HTTP 로 부르고,
 // 호스트 화면의 부름과 확인 창과 띠(host.js 조각)를 vm 으로 돌린다. 중개기와 일반 MCP 서버는 tests/fixtures 의 표준 입출력 프로세스다. 실제
 // 브라우저로 보는 것은 tests/browser/relay.check.mjs 다.
-import { koreanHost } from './host-lang.ts';
+import { hostLang, koreanHost } from './host-lang.ts';
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -183,13 +183,19 @@ function slice(from: string, to: string): string {
   return HOST.slice(a, b);
 }
 
-/** vm 의 가짜 DOM 노드. 글자, 속성, 자식, hidden, checked, 사건만 다룬다. */
+/** vm 의 가짜 DOM 노드. 글자, 속성(data-* 는 dataset 으로도), 자식, hidden, checked, title, 초점, 사건만 다룬다. */
 class FakeNode {
+  /** 마지막으로 focus() 를 부른 노드. */
+  static focused: FakeNode | null = null;
   hidden = false;
   checked = false;
   disabled = false;
+  title = '';
   value: string;
   children: Array<FakeNode | string> = [];
+  parent: FakeNode | null = null;
+  readonly dataset: Record<string, string> = {};
+  private attrs = new Map<string, string>();
   private listeners = new Map<string, Array<() => void>>();
   constructor(
     readonly tag: string,
@@ -198,6 +204,8 @@ class FakeNode {
   ) {
     this.value = String(props.value ?? '');
     if (props.hidden === true) this.hidden = true;
+    if (typeof props.title === 'string') this.title = props.title;
+    for (const [k, v] of Object.entries(props)) if (k.startsWith('data-')) this.dataset[k.slice(5).replace(/-([a-z])/g, (_, c: string) => c.toUpperCase())] = String(v);
     const on = props.on as Record<string, () => void> | undefined;
     for (const [ev, fn] of Object.entries(on ?? {})) this.addEventListener(ev, fn);
     this.replaceChildren(...children);
@@ -211,8 +219,39 @@ class FakeNode {
   fire(ev: string) {
     for (const fn of this.listeners.get(ev) ?? []) fn();
   }
+  setAttribute(k: string, v: unknown) {
+    this.attrs.set(k, String(v));
+  }
+  getAttribute(k: string): string | null {
+    return this.attrs.get(k) ?? (this.props[k] === undefined ? null : String(this.props[k]));
+  }
+  focus() {
+    FakeNode.focused = this;
+  }
+  private adopt(kids: unknown[]): Array<FakeNode | string> {
+    return (kids.flat(Infinity) as unknown[])
+      .filter((c) => c !== null && c !== undefined && c !== false)
+      .map((c) => {
+        if (!(c instanceof FakeNode)) return String(c);
+        c.parent = this;
+        return c;
+      });
+  }
   replaceChildren(...kids: unknown[]) {
-    this.children = (kids.flat(Infinity) as unknown[]).filter((c) => c !== null && c !== undefined && c !== false).map((c) => (c instanceof FakeNode ? c : String(c)));
+    this.children = this.adopt(kids);
+  }
+  append(...kids: unknown[]) {
+    this.children.push(...this.adopt(kids));
+  }
+  remove() {
+    if (this.parent) this.parent.children = this.parent.children.filter((c) => c !== this);
+    this.parent = null;
+  }
+  get firstChild(): FakeNode | string | undefined {
+    return this.children[0];
+  }
+  set textContent(v: string) {
+    this.children = [String(v)];
   }
   get text(): string {
     return this.children.map((c) => (typeof c === 'string' ? c : c.text)).join(' ');
@@ -224,7 +263,7 @@ class FakeNode {
   }
 }
 
-async function hostHarness(t: Awaited<ReturnType<typeof relayCore>>) {
+async function hostHarness(t: Awaited<ReturnType<typeof relayCore>>, language: 'ko' | 'en' = 'ko') {
   const code = [
     'let screenGen = 0; let renderTokens = new Map(); let renderedRevs = new Set(); let drawnRev = null; function dropScreenPick() {}',
     slice('// 화면의 진행 중인 relayCall', '\n// 화면에서 고르기만 하고 보내지 않은 것'),
@@ -233,17 +272,18 @@ async function hostHarness(t: Awaited<ReturnType<typeof relayCore>>) {
     slice('function makerLabel(m) {', '\n/** 소개 화면의 만든 곳 한 줄. */'),
     slice('function sizeText(bytes) {', '\n}\n') + '\n}',
     slice('// ---- 중개기(relay.md) ----', '\nconst METHODS = {'),
-    slice('// 중개기 표시(띠)와 머리줄의 기록 버튼', '\nstart();'),
+    slice('// 중개기 표시(띠), 접은 띠의 위쪽 줄 표시, 머리줄의 기록 버튼', '\nstart();'),
   ].join('\n');
   const dialogs: Array<{ text: string; lines: string[]; opts: Record<string, unknown> }> = [];
   const waiting: Array<(v: boolean) => void> = [];
   const statuses: Array<[string, boolean]> = [];
   const elements = new Map<string, FakeNode>([
     ['relayBar', new FakeNode('div', { hidden: true })],
+    ['relayMarks', new FakeNode('span', { hidden: true })],
     ['relayLogOpen', new FakeNode('button', { hidden: true })],
   ]);
   const env = vm.createContext({
-    ...koreanHost(),
+    ...(language === 'en' ? { ...hostLang('en'), lang: 'en' } : koreanHost()),
     URL,
     URLSearchParams,
     AbortController,
@@ -252,6 +292,9 @@ async function hostHarness(t: Awaited<ReturnType<typeof relayCore>>) {
     key: t.humanKey,
     documentId: t.documentId,
     shownInstance: t.screen,
+    // 접은 띠의 열쇠에 쓰는 작업 목록과 기본 저장소 이름. 목록에 없는 작업이면 저장소는 빈 글이다
+    workDocs: [] as Array<{ id: string; storage?: string }>,
+    defaultStorageName: () => 'Default',
     setStatus: (text: string, bad = false) => statuses.push([text, bad]),
     STORAGE_REFUSALS: () => ({}),
     TRANSFER_REFUSALS: () => ({}),
@@ -428,6 +471,120 @@ test('호스트 화면: 일반 MCP 서버의 확인 창은 맨 위에 AIC 용이
     screen?.close();
     await t.close();
   }
+});
+
+test('호스트 화면: 띠의 [닫기] 는 그 줄을 위쪽 줄의 표시로 접는다. 표시의 등은 호출 중에 켜지고 설명은 띠의 글이며, 누르면 띠를 다시 연다. 새 (저장소, 플러그인, 연결) 조합은 다시 띠로 보인다(rawdev 2026-12-09)', async () => {
+  // 코어 없이 띠를 그리는 함수만 부른다. fetch 는 부르지 않는다
+  const host = await hostHarness({ core: { url: 'http://127.0.0.1:9' }, humanKey: 'k', documentId: 'doc1', screen: 'i1' } as unknown as Awaited<ReturnType<typeof relayCore>>);
+  const env = host.env as unknown as Record<string, any>;
+  env.workDocs = [{ id: 'doc1', storage: 'Default' }, { id: 'doc2', storage: '회사' }];
+  const bar = host.elements.get('relayBar')!;
+  const marks = host.elements.get('relayMarks')!;
+  const item = (connection: string, plugins: string[], calling = 0) => ({
+    connection,
+    kind: connection === 'tools-mcp' ? 'mcp' : 'relay',
+    title: connection === 'tools-mcp' ? '' : '사내 DB 중개기',
+    maker: null,
+    destinations: connection === 'tools-mcp' ? null : [{ name: '사내 SQL Server db01', host: 'db01.example.test' }],
+    command: connection === 'tools-mcp' ? 'node tools.mjs' : null,
+    screens: plugins.map((plugin, i) => ({ instance: `i${i + 1}`, title: `뷰어 ${i + 1}`, plugin })),
+    calling,
+    startedAt: '2026-12-09T00:00:00.000Z',
+  });
+  const render = (...items: unknown[]) => env.renderRelayBar(items, 2);
+  const nodes = (n: FakeNode) => n.children.filter((c): c is FakeNode => c instanceof FakeNode);
+  const lineOf = (c: string) => nodes(bar).find((x) => x.dataset.relay === c);
+  const markOf = (c: string) => nodes(marks).find((x) => x.dataset.relayMark === c);
+  const closeOf = (c: string) => lineOf(c)!.all((n) => n.props['data-relay-close'] === c)[0];
+
+  render(item('company-db', ['aic.story']));
+  assert.deepEqual([bar.hidden, marks.hidden], [false, true]);
+  const sentence = lineOf('company-db')!.all((n) => n.className === 'text')[0].text;
+  assert.match(sentence, /^\[뷰어 1\] 화면이 \[사내 DB 중개기\] 를 통해 \[사내 SQL Server db01 \(db01\.example\.test\)\] 와 데이터를 주고받고 있습니다/);
+  assert.deepEqual(lineOf('company-db')!.all((n) => n.tag === 'button').map((b) => b.text), ['기록', '끊기', '닫기'], '[기록] 과 [끊기] 는 그대로 있고 [닫기] 가 더해진다');
+  assert.equal(closeOf('company-db').title, '이 띠를 위쪽 줄의 작은 표시로 접습니다. 표시를 누르면 다시 엽니다');
+
+  // [닫기]: 띠는 숨고 위쪽 줄에 이름과 등 하나가 외부 연결 표시와 같은 모양으로 나온다. 초점은 표시로 간다
+  closeOf('company-db').fire('click');
+  assert.deepEqual([bar.hidden, marks.hidden], [true, false]);
+  const mark = markOf('company-db')!;
+  assert.equal(mark.tag, 'button');
+  assert.equal(mark.className, 'link-light');
+  assert.equal((mark.firstChild as FakeNode).text, '사내 DB 중개기', '이름은 중개기의 이름이다');
+  assert.equal(mark.dataset.talking, 'false');
+  assert.equal(mark.title, `${sentence}\n누르면 띠를 다시 엽니다`, '설명은 띠의 글 그대로다');
+  assert.equal(mark.getAttribute('aria-label'), '사내 DB 중개기: 중개기 연결됨');
+  assert.equal(FakeNode.focused, mark);
+  assert.equal(host.elements.get('relayLogOpen')!.hidden, false, '접어도 기록 버튼은 그대로다');
+
+  // 호출 중에는 등이 켜지고 띠는 접힌 채다. 마우스를 올린 설명이 사라지지 않게 같은 버튼을 두고 속성만 바꾼다
+  render(item('company-db', ['aic.story'], 1));
+  assert.equal(markOf('company-db'), mark);
+  assert.equal(mark.dataset.talking, 'true');
+  assert.equal(mark.getAttribute('aria-label'), '사내 DB 중개기: 중개기로 주고받는 중');
+  assert.equal(bar.hidden, true);
+  render(item('company-db', ['aic.story']));
+  assert.equal(mark.dataset.talking, 'false');
+
+  // 다른 연결은 제 띠로 보이고, 이름이 없으면(일반 MCP 서버의 title 이 없음) 표시의 이름은 연결 이름이다
+  render(item('company-db', ['aic.story']), item('tools-mcp', ['aic.story']));
+  assert.deepEqual(nodes(bar).map((x) => x.dataset.relay), ['tools-mcp']);
+  assert.deepEqual(nodes(marks).map((x) => x.dataset.relayMark), ['company-db']);
+  closeOf('tools-mcp').fire('click');
+  assert.deepEqual(nodes(marks).map((x) => x.dataset.relayMark), ['company-db', 'tools-mcp']);
+  assert.equal((markOf('tools-mcp')!.firstChild as FakeNode).text, 'tools-mcp');
+  assert.match(markOf('tools-mcp')!.title, /^\[뷰어 1\] 화면이 AIC 용이 아닌 MCP 서버 \[tools-mcp\] 를 쓰고 있으며/);
+
+  // 같은 연결을 다른 플러그인의 화면이 쓰기 시작하면 새 조합이라 다시 띠로 보인다
+  render(item('company-db', ['aic.story', 'rawdev.viewer']));
+  assert.deepEqual([bar.hidden, marks.hidden], [false, true]);
+  closeOf('company-db').fire('click');
+  render(item('company-db', ['rawdev.viewer']));
+  assert.deepEqual([bar.hidden, marks.hidden], [true, false], '접은 조합만 남으면 접힌 채다');
+  // 다른 저장소의 작업은 새 조합이다
+  env.documentId = 'doc2';
+  render(item('company-db', ['aic.story']));
+  assert.deepEqual([bar.hidden, marks.hidden], [false, true]);
+  env.documentId = 'doc1';
+  render(item('company-db', ['aic.story']));
+  assert.deepEqual([bar.hidden, marks.hidden], [true, false]);
+
+  // 표시를 누르면 띠를 다시 열고 초점은 그 줄의 [닫기] 로 간다. 다시 그려도 열린 채다
+  markOf('company-db')!.fire('click');
+  assert.deepEqual([bar.hidden, marks.hidden], [false, true]);
+  assert.equal(FakeNode.focused, closeOf('company-db'));
+  render(item('company-db', ['aic.story'], 1));
+  assert.equal(lineOf('company-db')!.className, 'relay-line busy');
+  assert.equal(marks.hidden, true);
+
+  // 줄이 사라지면(프로세스가 끝남, 작업을 바꿈) 표시도 사라진다
+  closeOf('company-db').fire('click');
+  render();
+  assert.deepEqual([bar.hidden, marks.hidden, marks.children.length], [true, true, 0]);
+
+  // 플러그인 화면이 부르는 호스트 부름에는 띠를 접거나 여는 것이 없다. 표시는 iframe 밖 위쪽 줄에 있고 외부 연결 표시 바로 왼쪽이다
+  assert.doesNotMatch(slice('const METHODS = {', '\n};\n'), /relayFolded|foldRelay|unfoldRelay|relayMarks|relayShown/);
+  const html = fs.readFileSync(new URL('../../packages/host-ui/src/index.html', import.meta.url), 'utf8');
+  assert.match(html, /<span id="relayMarks" class="link-lights" role="group" aria-label="접은 중개기 표시" hidden><\/span>\s*<!--[^>]*-->\s*<span id="linkLights"/);
+  assert.ok(html.indexOf('<span id="relayMarks"') < html.indexOf('</header>'));
+});
+
+test('호스트 화면: 영어 화면의 [닫기] 와 접은 표시의 글은 영어다', async () => {
+  const host = await hostHarness({ core: { url: 'http://127.0.0.1:9' }, humanKey: 'k', documentId: 'doc1', screen: 'i1' } as unknown as Awaited<ReturnType<typeof relayCore>>, 'en');
+  const env = host.env as unknown as Record<string, any>;
+  const item = { connection: 'company-db', kind: 'relay', title: 'Company DB relay', maker: null, destinations: [{ name: 'SQL Server db01' }], command: null, screens: [{ instance: 'i1', title: 'Viewer', plugin: 'aic.story' }], calling: 1, startedAt: '2026-12-09T00:00:00.000Z' };
+  env.renderRelayBar([item], 1);
+  const bar = host.elements.get('relayBar')!;
+  const close = bar.all((n) => n.props['data-relay-close'] === 'company-db')[0];
+  assert.equal(close.text, 'Close');
+  assert.equal(close.title, 'Folds this relay bar into a small mark at the top. Click the mark to open it again');
+  close.fire('click');
+  const mark = host.elements.get('relayMarks')!.children[0] as FakeNode;
+  assert.equal(mark.getAttribute('aria-label'), 'Company DB relay: exchanging data through the relay');
+  assert.equal(mark.title, 'The [Viewer] screen is exchanging data with [SQL Server db01] through [Company DB relay]. If you did not intend this, press [Disconnect].\nClick to open the relay bar again');
+  env.renderRelayBar([{ ...item, calling: 0 }], 1);
+  assert.equal(mark.getAttribute('aria-label'), 'Company DB relay: relay connected');
+  assert.deepEqual(env.warnings, [], '영어 사전에 빠진 글이 없다');
 });
 
 test('호스트 화면: 주 화면의 capabilities 는 relay true, 보기는 false 이고 보기의 relayCall 은 던진다. 조작은 relay 표시를 그대로 넘긴다. relay 알림은 띠를 다시 읽는다', () => {

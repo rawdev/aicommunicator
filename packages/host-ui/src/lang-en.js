@@ -1278,6 +1278,12 @@ globalThis.AIC_LANG_EN = {
   '중개기 연결됨': 'Relay connected',
   '기록': 'Log',
   '끊기': 'Disconnect',
+  // 띠의 [닫기] 와 접은 띠의 위쪽 줄 표시(relay.md 6절, rawdev 2026-12-09)
+  '이 띠를 위쪽 줄의 작은 표시로 접습니다. 표시를 누르면 다시 엽니다': 'Folds this relay bar into a small mark at the top. Click the mark to open it again',
+  '접은 중개기 표시': 'Closed relay bars',
+  '누르면 띠를 다시 엽니다': 'Click to open the relay bar again',
+  '{name}: 중개기로 주고받는 중': '{name}: exchanging data through the relay',
+  '{name}: 중개기 연결됨': '{name}: relay connected',
   '{relay} 를 끊었습니다. 이 플러그인이 다시 쓰려면 확인 창에서 다시 허락해야 합니다': 'Disconnected {relay}. For this plugin to use it again, approve it again in the dialog',
   '성공': 'OK',
   '취소됨': 'Cancelled',

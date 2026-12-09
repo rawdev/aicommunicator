@@ -75,9 +75,10 @@ rawdev 2026-12-02 "If it's an outside module that already supports mcp, it could
 ## 6. Screen mark and disconnecting
 
 1. The mark is drawn on the host screen, that is, outside the iframe. This keeps the plugin from hiding or imitating it.
-2. It is always visible while the relay process is alive, and it changes to stand out more during a call.
+2. It is always visible while the relay process is alive (as the mark of item 5 when the person folds it), and it changes to stand out more during a call.
 3. The text says which screen is exchanging data, through which relay, with where (`destinations`), and how to disconnect. For an ordinary MCP server, as in section 4.1 item 5, it says that the server is not for AIC and that where data goes is unknown. Example: "The [Viewer] screen is exchanging data with [in-house SQL Server db01] through [in-house DB relay]. If you did not intend this, press [Disconnect]."
 4. When [Disconnect] is pressed, the core cancels the calls in progress and ends the process. That (storage, plugin, connection) combination stays blocked until the person allows it again in the confirmation window of section 3 item 2.
+5. **[Close] (rawdev 2026-12-09).** The person can fold a line of the bar into a small mark in the top bar with [Close]. The person asked for it because the bar did not go away and got in the way, and the mark that stays in the top bar still tells the person at all times that data leaves through a relay. There is one mark per connection, next to the external connection lights (external-links.md section 11 item 6): the relay's name (or the connection name when there is none) and one light, in the same look as those lights. The light is on at the moments when the bar stands out more (during a call) and off otherwise. The tooltip has the bar's text as it is, and clicking the mark opens the bar again. [Disconnect] and [Log] stay on the bar. The folded state is kept per (storage, plugin, connection) combination only in the memory of that browser window, and nothing is saved in the core. So reloading the page shows the bar again, and a new combination that was not on the bar shows the full bar even if another line was folded. Like the bar, it belongs to the host screen, so a plugin screen cannot fold or imitate it.
 
 ## 7. Records
 
