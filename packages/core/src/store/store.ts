@@ -886,6 +886,11 @@ export interface Storage {
   keyedParticipants(): Promise<string[]>;
   /** 이 저장소의 작업이 쓰는 플러그인과 버전(032 2.4절 10번). 플러그인 id 차례다. */
   storagePlugins(): Promise<StoragePluginRow[]>;
+  /**
+   * 이 저장소의 작업에 남은 화면이 쓰는 플러그인 id(id 차례). 작업 목록에 있는 작업의 공통 상태의 인스턴스 record 가운데 지운 화면과 보관 작업으로
+   * 옮긴 화면을 뺀 것이다. storagePlugins 는 지운 화면의 플러그인도 남기므로 켤 때 받기와 알림은 이것으로 거른다.
+   */
+  screenPlugins(): Promise<string[]>;
   /** 작업마다 마지막 revision 의 시각. revision 이 없는 작업은 없다. 선택창이 같은 이름의 작업을 고르게 할 때 쓴다(032 2.4절 5번). */
   lastChangedAt(): Promise<Record<string, string>>;
   close(): Promise<void>;

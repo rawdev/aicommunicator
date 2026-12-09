@@ -31,6 +31,7 @@ import {
   readMark,
   revokeKey,
   revokeKeysOf,
+  screenPlugins,
   selectRows,
   storagePlugins,
   tableRowCounts,
@@ -341,6 +342,10 @@ class SqliteStorage implements Storage {
 
   storagePlugins(): Promise<StoragePluginRow[]> {
     return this.run(() => storagePlugins(this.c));
+  }
+
+  screenPlugins(): Promise<string[]> {
+    return this.run(() => screenPlugins(this.c));
   }
 
   lastChangedAt(): Promise<Record<string, string>> {

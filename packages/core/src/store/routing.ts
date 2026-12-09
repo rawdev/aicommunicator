@@ -84,6 +84,22 @@ function outerTx(tx: DocTx, outer: string, archive: { stored: (outer: string) =>
   });
 }
 
+/**
+ * 저장소마다의 플러그인 목록을 합친다. 플러그인마다 가장 높은 버전의 줄이고, 같은 버전이면 처음 곳이 적힌 저장소의 줄이다. 플러그인 id 차례다.
+ * RoutedStorage.storagePlugins 와 켤 때 작업에 남은 화면이 쓰는 줄만 합치는 것(start.ts)이 함께 쓴다.
+ */
+export function highestPlugins(lists: StoragePluginRow[][]): StoragePluginRow[] {
+  const best = new Map<string, StoragePluginRow>();
+  for (const plugins of lists) {
+    for (const p of plugins) {
+      const have = best.get(p.plugin);
+      if (!have || compareVersions(p.version, have.version) > 0) best.set(p.plugin, p);
+      else if (p.version === have.version && !have.place && p.place) best.set(p.plugin, p);
+    }
+  }
+  return [...best.values()].sort((a, b) => (a.plugin < b.plugin ? -1 : a.plugin > b.plugin ? 1 : 0)).map((p) => ({ plugin: p.plugin, version: p.version, ...(p.place ? { place: p.place } : {}) }));
+}
+
 export class RoutedStorage implements Storage {
   private readonly slots: StorageSlot[] = [];
   // 저장 작업 안에서 이 층을 다시 부르면 다른 저장소라도 거절한다. 저장 구현마다의 약속(032 2.2절)을 저장소 사이에서도 지킨다.
@@ -307,16 +323,15 @@ export class RoutedStorage implements Storage {
 
   /** 열린 저장소 전체에서 플러그인마다 가장 높은 버전. 받은 곳은 그 버전에 처음 곳이 적힌 저장소의 것이다. */
   storagePlugins(): Promise<StoragePluginRow[]> {
+    return this.guard(async () => highestPlugins((await this.pluginsBySlot()).map((x) => x.plugins)));
+  }
+
+  /** 열린 저장소 전체에서 작업에 남은 화면이 쓰는 플러그인 id(id 차례). */
+  screenPlugins(): Promise<string[]> {
     return this.guard(async () => {
-      const best = new Map<string, StoragePluginRow>();
-      for (const { plugins } of await this.pluginsBySlot()) {
-        for (const p of plugins) {
-          const have = best.get(p.plugin);
-          if (!have || compareVersions(p.version, have.version) > 0) best.set(p.plugin, p);
-          else if (p.version === have.version && !have.place && p.place) best.set(p.plugin, p);
-        }
-      }
-      return [...best.values()].sort((a, b) => (a.plugin < b.plugin ? -1 : a.plugin > b.plugin ? 1 : 0)).map((p) => ({ plugin: p.plugin, version: p.version, ...(p.place ? { place: p.place } : {}) }));
+      const ids = new Set<string>();
+      for (const slot of this.open()) for (const id of await slot.storage.screenPlugins()) ids.add(id);
+      return [...ids].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
     });
   }
 

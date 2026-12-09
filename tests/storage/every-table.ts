@@ -184,6 +184,7 @@ export async function readEverything(storage: Storage, doc: string): Promise<Rec
     none: await storage.participant('없는 사람'),
     keys: [await storage.findKey(KEY_HASHES[0]), await storage.findKey(KEY_HASHES[1]), await storage.findKey('없음')],
     plugins: await storage.storagePlugins(),
+    screenPlugins: await storage.screenPlugins(),
     changed: (await storage.lastChangedAt())[doc] ?? null,
   };
   const inside = await storage.transaction(doc, async (tx) => ({

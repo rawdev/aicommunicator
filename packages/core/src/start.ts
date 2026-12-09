@@ -18,7 +18,7 @@ import type { PluginEnv } from './registry/install.ts';
 import { PluginManager } from './registry/manager.ts';
 import { registrySource, type PluginSource } from './registry/source.ts';
 import type { Language } from './settings/language.ts';
-import type { StorageSlot } from './store/routing.ts';
+import { highestPlugins, type StorageSlot } from './store/routing.ts';
 import { StorageCatalog, type StorageNote } from './store/storages.ts';
 import type { StoragePluginRow } from './store/store.ts';
 import { LINK_PACKAGE } from './switch/editing.ts';
@@ -203,6 +203,16 @@ export function missingPlugins(rows: StoragePluginRow[], plugins: Map<string, Lo
   });
 }
 
+/**
+ * 저장소의 플러그인 목록 가운데 그 저장소의 작업에 남은 화면이 쓰는 줄(used 는 Storage.screenPlugins). 목록은 늘기만 해서 사람이 화면을 모두 지운
+ * 플러그인도 남는다. 그런 플러그인은 켤 때 받지도 알리지도 않는다. 줄은 지우지 않는다(저장소를 다른 컴퓨터와 함께 쓸 수 있다). 지운 화면을
+ * 되살리면 그 화면은 플러그인이 없다는 인스턴스 알림을 보이고, 다음에 켤 때 받는다.
+ */
+export function pluginsInUse(rows: StoragePluginRow[], used: readonly string[]): StoragePluginRow[] {
+  const ids = new Set(used);
+  return rows.filter((r) => ids.has(r.plugin));
+}
+
 /** 없는 플러그인을 받아 설치한다. 하나를 받지 못해도 나머지는 받는다. 받지 못한 것은 까닭과 함께 돌려준다. */
 export async function fetchPlugins(source: PluginSource, env: PluginEnv, wanted: StoragePluginRow[], log: (line: string) => void) {
   const installed: StoragePluginRow[] = [];
@@ -300,9 +310,11 @@ export function pluginNotesFor(
   return lines;
 }
 
-function setPluginNotes(catalog: StorageCatalog, bySlot: Array<{ slot: StorageSlot; plugins: StoragePluginRow[] }>, o: Parameters<typeof pluginNotesFor>[1]) {
-  for (const { slot, plugins } of bySlot) {
-    const lines = pluginNotesFor(plugins, o);
+function setPluginNotes(catalog: StorageCatalog, bySlot: Array<{ slot: StorageSlot; plugins: StoragePluginRow[]; inUse: StoragePluginRow[] }>, o: Parameters<typeof pluginNotesFor>[1]) {
+  for (const { slot, plugins, inUse } of bySlot) {
+    // 받지 못한 것과 저절로 받지 않은 것은 그 저장소의 작업에 남은 화면이 쓸 때만 알린다. 다른 저장소의 화면이 쓰는 것도 이 저장소에는 알리지 않는다
+    const used = new Set(inUse.map((r) => r.plugin));
+    const lines = pluginNotesFor(plugins, { ...o, failed: o.failed.filter((r) => used.has(r.plugin)), elsewhere: o.elsewhere.filter((r) => used.has(r.plugin)) });
     if (lines.length) catalog.notes.set(slot.name, lines);
     else catalog.notes.delete(slot.name);
   }
@@ -408,8 +420,11 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
     const source = opts.pluginSource ?? registrySource(registryClient(opts.data, opts.registry));
     // 저절로 받는 곳은 이 컴퓨터가 쓰는 등록 사이트뿐이다(plugin-source-updates 4절). 다른 곳에 적힌 것은 받지 않고 곳과 명령을 알린다
     const home = registryUrl(opts.data, opts.registry);
-    const bySlot = await storage.pluginsBySlot();
-    const missing = missingPlugins(await storage.storagePlugins(), found.plugins);
+    // 받기와 알림은 저장소마다 작업에 남은 화면이 쓰는 줄만 본다(pluginsInUse). 화면을 모두 지운 플러그인을 켤 때마다 받으려 하지 않기 위해서다.
+    // 곳 채우기(fillStoredPlaces)와 sha256 이 다른 것의 알림은 지금처럼 저장소의 모든 줄을 본다
+    const bySlot: Array<{ slot: StorageSlot; plugins: StoragePluginRow[]; inUse: StoragePluginRow[] }> = [];
+    for (const { slot, plugins: rows } of await storage.pluginsBySlot()) bySlot.push({ slot, plugins: rows, inUse: pluginsInUse(rows, (await slot.storage?.screenPlugins()) ?? []) });
+    const missing = missingPlugins(highestPlugins(bySlot.map((x) => x.inUse)), found.plugins);
     const wanted = missing.filter((r) => downloadsAutomatically(r, home));
     const elsewhere = missing.filter((r) => !downloadsAutomatically(r, home));
     let failed: StoragePluginRow[] = [];
@@ -424,16 +439,23 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
     const installedRecords = installedQuietly(opts.data);
     setPluginNotes(catalog, bySlot, { failed, elsewhere, loaded: found.plugins, records: installedRecords });
     for (const r of elsewhere) if (r.place) log(pluginElsewhere({ ...r, place: r.place }).text);
+    // 저절로 받지 않은 플러그인의 곳과 명령(plugin-source-updates 4절). AI 가 describe_document 의 인스턴스 알림으로 읽는다. 나중에 연 저장소의 것도 더한다.
+    // 받기와 알림과 달리 지운 화면만 쓰는 플러그인도 넣는다. 그 화면의 인스턴스 알림(지운 화면 읽기, 되살린 화면)에서만 읽히고, 없으면 그 알림이
+    // 이 컴퓨터의 등록 사이트에서 id 로 설치하라고 하기 때문이다(Engine.instanceNotice)
+    const away = new Map(missingPlugins(highestPlugins(bySlot.map((x) => x.plugins)), found.plugins).filter((r) => !downloadsAutomatically(r, home)).map((r) => [r.plugin, r]));
     const plugins = found.plugins;
     log(`Plugins: ${[...plugins.values()].map((p) => `${p.manifest.id} ${p.manifest.version}${p.origin === 'installed' ? ' (installed)' : ''}`).join(', ') || 'none'}`);
     // 켠 뒤에 더한 저장소에 없는 플러그인이 있으면 받고, 받았으면 코어를 다시 켜 달라고 한다. 다시 켤 수 없으면 알림으로 남긴다.
+    // 켤 때와 같이 그 저장소의 작업에 남은 화면이 쓰는 줄만 받고 알린다(pluginsInUse)
     catalog.onOpened = async (slot) => {
       if (!slot.storage) return;
       const rows = await slot.storage.storagePlugins();
-      const missingHere = missingPlugins(rows, plugins);
+      // 인스턴스 알림의 곳과 명령은 지운 화면만 쓰는 플러그인도 기억한다(위의 away)
+      for (const r of missingPlugins(rows, plugins)) if (!downloadsAutomatically(r, home) && !away.has(r.plugin)) away.set(r.plugin, r);
+      const missingHere = missingPlugins(pluginsInUse(rows, await slot.storage.screenPlugins()), plugins);
       const need = missingHere.filter((r) => downloadsAutomatically(r, home));
-      const away = missingHere.filter((r) => !downloadsAutomatically(r, home));
-      const placeLines = pluginNotesFor(rows, { failed: [], elsewhere: away, loaded: plugins, records: installedRecords });
+      const awayHere = missingHere.filter((r) => !downloadsAutomatically(r, home));
+      const placeLines = pluginNotesFor(rows, { failed: [], elsewhere: awayHere, loaded: plugins, records: installedRecords });
       if (need.length === 0) {
         if (placeLines.length > 0) catalog.notes.set(slot.name, placeLines);
         return;
@@ -499,14 +521,6 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
     // 작업이 쓰는 플러그인을 받은 곳과 sha256 을 저장소에 적는다(plugin-source-updates 4절). 이 컴퓨터에 그 버전이 설치되어 있고 설치 기록이 있을 때만이다
     engine.history.pluginPlace = (plugin, version) => placeOfLoaded(plugins, installedRecords, plugin, version);
     await fillStoredPlaces(bySlot, plugins, installedRecords);
-    // 저절로 받지 않은 플러그인의 곳과 명령(plugin-source-updates 4절). AI 가 describe_document 의 인스턴스 알림으로 읽는다. 나중에 연 저장소의 것도 더한다
-    const away = new Map(elsewhere.map((r) => [r.plugin, r]));
-    const onOpened = catalog.onOpened;
-    catalog.onOpened = async (slot) => {
-      await onOpened?.(slot);
-      if (!slot.storage) return;
-      for (const r of missingPlugins(await slot.storage.storagePlugins(), plugins)) if (!downloadsAutomatically(r, home) && !away.has(r.plugin)) away.set(r.plugin, r);
-    };
     engine.storagePluginNotes = () => [...new Set([...catalog.notes.values()].flat().filter((n) => n.kind === 'plugin_elsewhere' || n.kind === 'plugin_from_file' || n.kind === 'plugin_sha256_differs').map((n) => n.text))];
     engine.pluginElsewhere = (plugin) => {
       const r = away.get(plugin);

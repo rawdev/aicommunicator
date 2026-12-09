@@ -668,6 +668,22 @@ export async function storagePlugins(c: SqlConn): Promise<StoragePluginRow[]> {
 }
 
 /**
+ * 저장소의 작업에 남은 화면이 쓰는 플러그인 id(id 차례). 작업 목록(documents)에 있는 작업의 공통 상태(records)에서 인스턴스 record 를 읽고, 사람이
+ * 지운 화면(active false)과 보관 작업으로 옮긴 화면(movedTo, 032 43.4절 2번)은 뺀다. storage_plugins 는 늘기만 하므로 켤 때 받기와 알림은 이것에
+ * 든 플러그인만 한다(start.ts 의 pluginsInUse). 인스턴스 record 는 작아서 작업이 많아도 문장 하나로 읽는다.
+ */
+export async function screenPlugins(c: SqlConn): Promise<string[]> {
+  const ids = new Set<string>();
+  for (const r of await c.all("SELECT content FROM records WHERE type = 'instance' AND owner IS NULL AND document IN (SELECT id FROM documents)")) {
+    const content = parse(r.content as string) as { active?: unknown; movedTo?: unknown } | null;
+    if (!content || content.active === false || content.movedTo) continue;
+    const p = instancePlugin(content);
+    if (p) ids.add(p.plugin);
+  }
+  return [...ids].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+/**
  * 저장소의 어느 작업이든 그 digest 의 큰 원본을 아직 쓰는가(원본을 지우지 않은 큰 파일 줄이 있는가). 큰 원본은 작업에 매이지 않고 digest
  * 하나에 하나이므로, 한 작업에서 지워도 다른 작업이 쓰면 남긴다.
  */

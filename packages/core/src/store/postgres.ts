@@ -41,6 +41,7 @@ import {
   keyedParticipants,
   revokeKey,
   revokeKeysOf,
+  screenPlugins,
   selectRows,
   storagePlugins,
   tableRowCounts,
@@ -600,6 +601,10 @@ class PgStorage implements Storage {
 
   storagePlugins(): Promise<StoragePluginRow[]> {
     return this.read((c) => storagePlugins(c));
+  }
+
+  screenPlugins(): Promise<string[]> {
+    return this.read((c) => screenPlugins(c));
   }
 
   lastChangedAt(): Promise<Record<string, string>> {

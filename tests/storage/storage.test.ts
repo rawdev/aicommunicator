@@ -360,6 +360,42 @@ for (const target of targets) {
         await own.drop();
       }
     });
+
+    test('작업에 남은 화면이 쓰는 플러그인(screenPlugins)은 지운 화면, 보관 작업으로 옮긴 화면, 작업 목록에 없는 작업의 화면, 플러그인의 record 를 빼고, storage_plugins 의 줄은 그대로다', async () => {
+      // 다른 시험의 작업이 섞이지 않게 이 시험만 쓰는 빈 저장소다
+      const own = await target.empty();
+      let storage: Awaited<ReturnType<typeof openStorage>> | undefined;
+      try {
+        storage = await openStorage(own.dsn);
+        const screen = (pkg: string, extra: object = {}) => ({ package: pkg, version: '1.0.0', dataVersion: 1, active: true, ...extra });
+        await storage.transaction('doc-a', async (tx) => {
+          await tx.insertDocument('남은 화면과 지운 화면', NOW);
+          await tx.putCommonRecord({ id: 'p1', type: 'instance', owner: null, content: screen('acme.live'), rev: 'h1' });
+          await tx.putCommonRecord({ id: 'p2', type: 'instance', owner: null, content: screen('acme.private', { active: false }), rev: 'h1' });
+          await tx.putCommonRecord({ id: 'p3', type: 'instance', owner: null, content: screen('test.moved', { active: false, movedTo: { document: 'doc-b', instance: 'p2' } }), rev: 'h1' });
+          // 플러그인이 자기 record 에 같은 종류 이름을 써도 owner 가 있으면 화면이 아니다. 화면이 아닌 record 도 보지 않는다
+          await tx.putCommonRecord({ id: 'n1', type: 'instance', owner: 'p1', content: screen('test.owned'), rev: 'h1' });
+          await tx.putCommonRecord({ id: 'n2', type: 'node', owner: 'p1', content: screen('test.node'), rev: 'h1' });
+          for (const p of ['acme.live', 'acme.private', 'test.moved', 'test.gone']) await tx.notePlugin(p, '1.0.0');
+        });
+        // 다른 작업의 남은 화면도 함께 모은다
+        await storage.transaction('doc-b', async (tx) => {
+          await tx.insertDocument('다른 작업', NOW);
+          await tx.putCommonRecord({ id: 'p1', type: 'instance', owner: null, content: screen('acme.other', { version: '1.1.0' }), rev: 'h1' });
+        });
+        // 작업 목록(documents)에 없는 작업의 record. 지운 작업이 남긴 것과 같다
+        await storage.transaction('doc-gone', (tx) => tx.putCommonRecord({ id: 'p1', type: 'instance', owner: null, content: screen('test.gone'), rev: 'h1' }));
+        assert.deepEqual((await storage.listDocuments()).map((d) => d.id).sort(), ['doc-a', 'doc-b']);
+        assert.deepEqual(await storage.screenPlugins(), ['acme.live', 'acme.other']);
+        assert.deepEqual((await storage.storagePlugins()).map((p) => p.plugin), ['acme.live', 'acme.private', 'test.gone', 'test.moved'], 'storage_plugins 의 줄은 지우지 않는다');
+        // 사람이 지운 화면을 되살리면 다시 남은 화면이다
+        await storage.transaction('doc-a', (tx) => tx.putCommonRecord({ id: 'p2', type: 'instance', owner: null, content: screen('acme.private'), rev: 'h2' }));
+        assert.deepEqual(await storage.screenPlugins(), ['acme.live', 'acme.other', 'acme.private']);
+      } finally {
+        await storage?.close();
+        await own.drop();
+      }
+    });
   });
 }
 

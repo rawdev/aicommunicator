@@ -3,6 +3,7 @@
 // 사이트에 적힌 것과 곳이 적히지 않은 것만 받고(가짜 pluginSource), 목록 파일, 다른 등록 사이트(회사 안의 http 주소), 파일에 적힌 것은 받지 않고
 // 곳과 명령을 알린다(코어의 출력, aic status 의 pluginNotes, 화면의 저장소 알림, AI 의 start_work 와 열리지 않는 작업의 알림). 사람이 그 명령으로
 // 설치한 뒤에는 알림이 없고, 설치 기록의 sha256 이 저장소의 것과 다르면 알린다. 등록 사이트는 가짜이고 목록 파일과 회사 주소에는 닿지 않는다.
+// 저장소의 목록에 있어도 작업에 남은 화면이 쓰지 않는 플러그인(지운 화면, 작업 목록에 없는 작업)은 켤 때와 나중에 연 저장소에서 받지 않고 알리지 않는다.
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -14,7 +15,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { AI_ID, Auth, Engine, openStorage } from '../../packages/core/src/index.ts';
+import Database from 'better-sqlite3';
+import type { OperationOk } from '@aic/protocol';
+import { AI_ID, Auth, Engine, HUMAN_ID, openStorage, type LoadedPlugin } from '../../packages/core/src/index.ts';
 import { PLUGIN_NOTES_NOTE } from '../../packages/core/src/mcp/mcp.ts';
 import type { PluginSource } from '../../packages/core/src/registry/source.ts';
 import { startCore, type RunningCore } from '../../packages/core/src/start.ts';
@@ -49,17 +52,39 @@ after(() => {
 const treeManifest = JSON.parse(fs.readFileSync(path.join(packages, 'plugin-tree', 'manifest.json'), 'utf8'));
 const V = treeManifest.version as string;
 const INDEX = 'https://example.test/plugins.json';
-const COMPANY = 'http://192.168.11.10:8089';
+const COMPANY = 'http://registry.example.test:8089';
 const SHA = 'e'.repeat(64);
 
-/** plugin-tree 의 빌드를 다른 id 로 복사한다(updates.test.ts 와 같은 방법). */
-function copyTree(to: string, id: string): string {
+/** plugin-tree 의 빌드를 다른 id 와 버전으로 복사한다(updates.test.ts 와 같은 방법). */
+function copyTree(to: string, id: string, version: string = V): string {
   fs.mkdirSync(path.join(to, 'dist'), { recursive: true });
   fs.mkdirSync(path.join(to, 'ui'), { recursive: true });
   fs.copyFileSync(path.join(packages, 'plugin-tree', treeManifest.logic), path.join(to, treeManifest.logic));
   for (const f of ['index.html', 'icon.svg']) fs.copyFileSync(path.join(packages, 'plugin-tree', 'ui', f), path.join(to, 'ui', f));
-  fs.writeFileSync(path.join(to, 'manifest.json'), JSON.stringify({ ...treeManifest, id, title: `${id} 화면`, manual: undefined, samples: undefined }));
+  fs.writeFileSync(path.join(to, 'manifest.json'), JSON.stringify({ ...treeManifest, id, version, title: `${id} 화면`, manual: undefined, samples: undefined }));
   return fs.readFileSync(path.join(to, treeManifest.logic), 'utf8');
+}
+
+/** 다른 컴퓨터에 있는 플러그인들. 그 id 와 버전으로 복사해 올린다. 시험의 데이터 폴더에는 넣지 않는다. */
+function otherPlugins(list: Array<[id: string, version: string]>): Map<string, LoadedPlugin> {
+  const dir = tmp();
+  const out = new Map<string, LoadedPlugin>();
+  for (const [id, version] of list) {
+    copyTree(path.join(dir, `plugin-${id}`), id, version);
+    out.set(id, runner.load(path.join(dir, `plugin-${id}`)));
+  }
+  return out;
+}
+
+/** 작업에 그 플러그인의 화면을 더한 뒤 사람이 지운다(032 41절). 지운 화면의 id 를 돌려준다. */
+async function removedScreen(engine: Engine, documentId: string, plugin: string): Promise<string> {
+  const latest = async () => (await engine.storage.transaction(documentId, (tx) => tx.latestRevision()))!;
+  const added = await engine.addInstance({ documentId, participant: AI_ID }, { requestId: `add-${plugin}`, base: await latest(), package: plugin });
+  assert.equal(added.ok, true, JSON.stringify(added));
+  const instance = (added as OperationOk & { instance: string }).instance;
+  const removed = await engine.setInstanceActive({ documentId, participant: HUMAN_ID }, { requestId: `remove-${plugin}`, base: await latest(), instance, active: false });
+  assert.equal(removed.ok, true, JSON.stringify(removed));
+  return instance;
 }
 
 /** 이 등록 사이트를 쓰는 데이터 폴더. */
@@ -107,10 +132,13 @@ async function startWork(core: RunningCore): Promise<Record<string, any>> {
   }
 }
 
-async function storageNotes(core: RunningCore): Promise<unknown[]> {
+/** 화면의 저장소 알림. name 을 빼면 기본 저장소의 것이다. */
+async function storageNotes(core: RunningCore, name?: string): Promise<unknown[]> {
   const res = await fetch(`${core.url}/api/storages`, { headers: { authorization: `Bearer ${core.keys.human}` } });
-  const body = (await res.json()) as { storages: Array<{ noteItems: unknown[] }> };
-  return body.storages[0].noteItems;
+  const body = (await res.json()) as { storages: Array<{ name: string; noteItems: unknown[] }> };
+  const s = name === undefined ? body.storages[0] : body.storages.find((x) => x.name === name);
+  assert.ok(s, `storage ${name}`);
+  return s.noteItems;
 }
 
 test('다른 컴퓨터는 이 컴퓨터의 등록 사이트에 적힌 것과 곳이 없는 것만 받고, 다른 곳에 적힌 것은 곳과 명령을 알린다. 설치하면 알림이 없고 sha256 이 다르면 알린다', { timeout: 120_000 }, async () => {
@@ -138,15 +166,18 @@ test('다른 컴퓨터는 이 컴퓨터의 등록 사이트에 적힌 것과 곳
     await a.close();
   }
 
-  // 켤 때 설치 기록으로 곳과 sha256 을 채웠다. 다른 사람들이 쓴 플러그인도 적는다: 이 컴퓨터들의 등록 사이트(끝의 / 는 같은 사이트),
-  // 회사 안의 http 등록 사이트, 다른 컴퓨터의 파일, 곳이 적히지 않은 옛 줄
+  // 켤 때 설치 기록으로 곳과 sha256 을 채웠다. 다른 사람들이 다른 플러그인으로 작업을 만들고 그 곳을 적는다: 이 컴퓨터들의 등록 사이트(끝의 / 는
+  // 같은 사이트), 회사 안의 http 등록 사이트, 다른 컴퓨터의 파일, 곳이 적히지 않은 옛 줄. 받기와 알림은 작업에 남은 화면이 쓰는 것만이다
   const place = (kind: string, address: string, version: string) => JSON.stringify({ kind, address, sha256: SHA, version });
   const check = await openStorage(db);
   try {
     assert.deepEqual(await check.storagePlugins(), [{ plugin: 'rawdev.listed', version: V, place: { kind: 'index', address: INDEX, sha256: SHA, version: V } }]);
+    const others = otherPlugins([['rawdev.home', '1.0.0'], ['acme.private', '1.2.0'], ['rawdev.filed', '0.1.0'], ['rawdev.old', '2.0.0']]);
+    const engine = new Engine(check, runner, others);
+    for (const id of others.keys()) await engine.createDocument({ participant: AI_ID }, { title: `${id} 의 작업`, plugin: id });
     await check.appendTables(async (t) => {
       await t.notePlugin('rawdev.home', '1.0.0', place('registry', `${home}/`, '1.0.0'));
-      await t.notePlugin('rhaon.mssql', '1.2.0', place('registry', COMPANY, '1.2.0'));
+      await t.notePlugin('acme.private', '1.2.0', place('registry', COMPANY, '1.2.0'));
       await t.notePlugin('rawdev.filed', '0.1.0', place('file', 'C:/plugins/filed.aicplugin', '0.1.0'));
       await t.notePlugin('rawdev.old', '2.0.0', null);
     });
@@ -158,7 +189,7 @@ test('다른 컴퓨터는 이 컴퓨터의 등록 사이트에 적힌 것과 곳
   const second = dataFolder();
   const listedCommand = `aic plugin install ${INDEX} --version ${V}`;
   const listedNote = `Plugin rawdev.listed ${V} comes from the index file ${INDEX}, not from the registry site this computer uses, so it was not downloaded automatically. Check that place, then install it with: ${listedCommand}`;
-  const companyNote = `Plugin rhaon.mssql 1.2.0 comes from the registry site ${COMPANY}, not from the registry site this computer uses, so it was not downloaded automatically. Check that place, then install it with: aic plugin install rhaon.mssql@1.2.0 --registry ${COMPANY}`;
+  const companyNote = `Plugin acme.private 1.2.0 comes from the registry site ${COMPANY}, not from the registry site this computer uses, so it was not downloaded automatically. Check that place, then install it with: aic plugin install acme.private@1.2.0 --registry ${COMPANY}`;
   const fileNote = 'Plugin rawdev.filed 0.1.0 was installed from a file on another computer (C:/plugins/filed.aicplugin), so it cannot be downloaded. To use its screens, get that package file and install it with aic plugin install <file>';
   const unavailable = (id: string, v: string) => `Could not download plugin ${id} ${v}, so its screens cannot be used`;
   const asked: string[] = [];
@@ -166,9 +197,9 @@ test('다른 컴퓨터는 이 컴퓨터의 등록 사이트에 적힌 것과 곳
   const b = await boot(second, db, asked, lines);
   try {
     assert.deepEqual(asked.sort(), ['rawdev.home 1.0.0', 'rawdev.old 2.0.0'], '이 컴퓨터의 등록 사이트에 적힌 것과 곳이 없는 것만 받으려 한다');
-    assert.ok(!hits.some((h) => /listed|mssql|filed/.test(h)), hits.join(', '));
+    assert.ok(!hits.some((h) => /listed|private|filed/.test(h)), hits.join(', '));
     // aic status 가 보이는 알림(run.json)
-    assert.deepEqual(b.pluginNotes(), [fileNote, unavailable('rawdev.home', '1.0.0'), listedNote, unavailable('rawdev.old', '2.0.0'), companyNote]);
+    assert.deepEqual(b.pluginNotes(), [companyNote, fileNote, unavailable('rawdev.home', '1.0.0'), listedNote, unavailable('rawdev.old', '2.0.0')]);
     // 코어의 출력
     for (const note of [listedNote, companyNote, fileNote]) assert.ok(lines.includes(note), note);
     // 열리지 않는 작업의 알림은 등록 사이트의 id 가 아니라 적힌 곳의 명령이다(AI 의 describe_document 도 이 글이다)
@@ -176,15 +207,15 @@ test('다른 컴퓨터는 이 컴퓨터의 등록 사이트에 적힌 것과 곳
     assert.ok(lines.some((l) => l.startsWith('Work that does not open: ') && l.includes(hint)), lines.join('\n'));
     // 화면의 저장소 알림
     assert.deepEqual(await storageNotes(b), [
+      { kind: 'plugin_elsewhere', plugin: 'acme.private', version: '1.2.0', address: COMPANY, command: `aic plugin install acme.private@1.2.0 --registry ${COMPANY}` },
       { kind: 'plugin_from_file', plugin: 'rawdev.filed', version: '0.1.0', address: 'C:/plugins/filed.aicplugin' },
       { kind: 'plugin_unavailable', plugin: 'rawdev.home', version: '1.0.0' },
       { kind: 'plugin_elsewhere', plugin: 'rawdev.listed', version: V, address: INDEX, command: listedCommand },
       { kind: 'plugin_unavailable', plugin: 'rawdev.old', version: '2.0.0' },
-      { kind: 'plugin_elsewhere', plugin: 'rhaon.mssql', version: '1.2.0', address: COMPANY, command: `aic plugin install rhaon.mssql@1.2.0 --registry ${COMPANY}` },
     ]);
     // AI 의 start_work 는 받지 않은 것의 곳과 명령만 싣는다
     const answer = await startWork(b);
-    assert.deepEqual(answer.plugin_notes, { lines: [fileNote, listedNote, companyNote], note: PLUGIN_NOTES_NOTE });
+    assert.deepEqual(answer.plugin_notes, { lines: [companyNote, fileNote, listedNote], note: PLUGIN_NOTES_NOTE });
   } finally {
     await b.close();
   }
@@ -194,7 +225,7 @@ test('다른 컴퓨터는 이 컴퓨터의 등록 사이트에 적힌 것과 곳
   const again: string[] = [];
   const c = await boot(second, db, again, []);
   try {
-    assert.deepEqual(c.pluginNotes(), [fileNote, unavailable('rawdev.home', '1.0.0'), unavailable('rawdev.old', '2.0.0'), companyNote]);
+    assert.deepEqual(c.pluginNotes(), [companyNote, fileNote, unavailable('rawdev.home', '1.0.0'), unavailable('rawdev.old', '2.0.0')]);
     assert.equal((await startWork(c)).plugin_notes.lines.includes(listedNote), false);
   } finally {
     await c.close();
@@ -217,5 +248,108 @@ test('다른 컴퓨터는 이 컴퓨터의 등록 사이트에 적힌 것과 곳
     assert.equal((await last.storagePlugins()).find((p) => p.plugin === 'rawdev.listed')?.place?.sha256, SHA, '다른 컴퓨터의 묶음으로 저장소의 곳을 덮지 않는다');
   } finally {
     await last.close();
+  }
+});
+
+test('저장소의 목록에 있어도 작업에 남은 화면이 쓰지 않는 플러그인(지운 화면, 작업 목록에 없는 작업)은 받지 않고 알리지 않는다. 남은 화면이 쓰는 것은 그 저장소에만 알리고, 나중에 연 저장소도 같으며, 되살리면 다음에 켤 때 받는다', { timeout: 120_000 }, async () => {
+  const plugins = otherPlugins([['acme.live', '1.0.0'], ['acme.private', '1.0.0'], ['test.removed', '1.0.0'], ['test.away', '1.0.0'], ['test.gone', '1.0.0'], ['test.later', '1.0.0']]);
+  const indexPlace = (address: string) => JSON.stringify({ kind: 'index', address, sha256: SHA, version: '1.0.0' });
+  const ai = { participant: AI_ID };
+  /** 그 폴더에 저장소를 만들고 다른 컴퓨터처럼 작업을 만든다. */
+  async function fill(folder: string, make: (engine: Engine) => Promise<void>): Promise<void> {
+    fs.mkdirSync(folder, { recursive: true });
+    const s = await openStorage(`sqlite:${path.join(folder, 'aic.sqlite')}`);
+    try {
+      await new Auth(s).ensureDefaults();
+      await make(new Engine(s, runner, plugins));
+    } finally {
+      await s.close();
+    }
+  }
+
+  // 기본 저장소: acme.live 의 남은 화면, 지운 화면 셋(acme.private, test.removed, test.away), 작업 목록에서 빠질 test.gone 의 작업. test.away 와
+  // test.gone 의 줄에는 다른 곳(목록 파일)이 적혀 있어 남은 화면이 쓰면 곳과 명령을 알릴 것이다
+  const shared = tmp();
+  let restore = { doc: '', instance: '' };
+  let gone = '';
+  await fill(shared, async (engine) => {
+    const w = await engine.createDocument(ai, { title: '남은 화면', plugin: 'acme.live' });
+    await removedScreen(engine, w.documentId, 'acme.private');
+    restore = { doc: w.documentId, instance: await removedScreen(engine, w.documentId, 'test.removed') };
+    await removedScreen(engine, w.documentId, 'test.away');
+    gone = (await engine.createDocument(ai, { title: '빠질 작업', plugin: 'test.gone' })).documentId;
+    await engine.storage.appendTables(async (t) => {
+      await t.notePlugin('test.away', '1.0.0', indexPlace('https://example.test/away.json'));
+      await t.notePlugin('test.gone', '1.0.0', indexPlace('https://example.test/gone.json'));
+    });
+    assert.deepEqual((await engine.storage.storagePlugins()).map((p) => p.plugin), ['acme.live', 'acme.private', 'test.away', 'test.gone', 'test.removed']);
+  });
+  // 작업 목록에서 빠진 작업(AIC 밖에서 지운 것). 그 작업의 record 와 저장소의 줄은 남는다
+  const raw = new Database(path.join(shared, 'aic.sqlite'));
+  raw.prepare('DELETE FROM documents WHERE id = ?').run(gone);
+  raw.close();
+  // 둘째 저장소(extra)는 acme.private 의 남은 화면이 있다. 셋째 저장소(later)는 켤 때 폴더가 없고, 켠 뒤에 생겨 다시 연다
+  const extra = tmp();
+  await fill(extra, async (engine) => {
+    await engine.createDocument(ai, { title: '둘째 저장소의 작업', plugin: 'acme.private' });
+  });
+  const later = path.join(tmp(), 'later');
+  const data = dataFolder();
+  fs.writeFileSync(path.join(data, 'storages.json'), JSON.stringify({ storages: [{ name: 'extra', kind: 'sqlite', folder: extra, prefix: 's1' }, { name: 'later', kind: 'sqlite', folder: later, prefix: 's2' }], prefixes: {} }));
+  const db = `sqlite:${path.join(shared, 'aic.sqlite')}`;
+  const unavailable = (plugin: string) => ({ kind: 'plugin_unavailable', plugin, version: '1.0.0' });
+  const unavailableText = (plugin: string) => `Could not download plugin ${plugin} 1.0.0, so its screens cannot be used`;
+  const triedLines = (lines: string[]) => lines.filter((l) => l.startsWith('Could not download plugin')).map((l) => l.split(',')[0]).sort();
+
+  const asked: string[] = [];
+  const lines: string[] = [];
+  const a = await boot(data, db, asked, lines);
+  try {
+    assert.deepEqual(asked.sort(), ['acme.live 1.0.0', 'acme.private 1.0.0'], '지운 화면과 작업 목록에 없는 작업만 쓰는 플러그인은 받으려 하지 않는다');
+    assert.deepEqual(triedLines(lines), ['Could not download plugin acme.live 1.0.0', 'Could not download plugin acme.private 1.0.0']);
+    assert.ok(!lines.some((l) => l.includes('gone.json')), '작업 목록에 없는 작업의 플러그인은 곳과 명령도 알리지 않는다');
+    // 지운 화면만 쓰는 test.away 도 곳과 명령을 알리지 않는다. 다만 그 지운 화면의 인스턴스 알림(열리지 않는 작업의 줄)은 이 컴퓨터의 등록
+    // 사이트의 id 가 아니라 적힌 곳의 명령이다
+    assert.ok(!lines.some((l) => l.includes('away.json') && !l.startsWith('Work that does not open: ')), lines.join('\n'));
+    const awayHint = 'The storage records that test.away 1.0.0 comes from the index file https://example.test/away.json';
+    assert.ok(lines.some((l) => l.startsWith('Work that does not open: ') && l.includes(awayHint)), lines.join('\n'));
+    // acme.private 는 둘째 저장소의 남은 화면이 쓴다. 기본 저장소에는 지운 화면만 있으므로 알리지 않는다
+    assert.deepEqual(await storageNotes(a), [unavailable('acme.live')]);
+    assert.deepEqual(await storageNotes(a, 'extra'), [unavailable('acme.private')]);
+    assert.deepEqual(a.pluginNotes(), [unavailableText('acme.live'), unavailableText('acme.private')]);
+    assert.equal((await startWork(a)).plugin_notes, undefined);
+
+    // 셋째 저장소가 생겨 사람이 다시 연다: test.later 의 남은 화면과 test.removed 의 지운 화면이 있다
+    await fill(later, async (engine) => {
+      const w = await engine.createDocument(ai, { title: '나중의 작업', plugin: 'test.later' });
+      await removedScreen(engine, w.documentId, 'test.removed');
+    });
+    asked.length = 0;
+    const res = await fetch(`${a.url}/api/storages/later/reopen`, { method: 'POST', headers: { authorization: `Bearer ${a.keys.human}`, 'content-type': 'application/json' }, body: '{}' });
+    assert.equal(res.status, 200, await res.text());
+    assert.deepEqual(asked, ['test.later 1.0.0'], '나중에 연 저장소도 지운 화면의 플러그인은 받으려 하지 않는다');
+    assert.deepEqual(await storageNotes(a, 'later'), [unavailable('test.later')]);
+  } finally {
+    await a.close();
+  }
+
+  // 사람이 기본 저장소의 지운 화면(test.removed)을 되살렸다. 다음에 켤 때 지금처럼 받으려 하고 알린다
+  const s = await openStorage(db);
+  try {
+    const engine = new Engine(s, runner, plugins);
+    const base = (await s.transaction(restore.doc, (tx) => tx.latestRevision()))!;
+    const back = await engine.setInstanceActive({ documentId: restore.doc, participant: HUMAN_ID }, { requestId: 'restore', base, instance: restore.instance, active: true });
+    assert.equal(back.ok, true, JSON.stringify(back));
+  } finally {
+    await s.close();
+  }
+  const again: string[] = [];
+  const b = await boot(data, db, again, []);
+  try {
+    assert.deepEqual(again.sort(), ['acme.live 1.0.0', 'acme.private 1.0.0', 'test.later 1.0.0', 'test.removed 1.0.0']);
+    assert.deepEqual(await storageNotes(b), [unavailable('acme.live'), unavailable('test.removed')]);
+    assert.deepEqual(await storageNotes(b, 'later'), [unavailable('test.later')], '셋째 저장소에서는 test.removed 가 지운 화면이라 알리지 않는다');
+  } finally {
+    await b.close();
   }
 });
