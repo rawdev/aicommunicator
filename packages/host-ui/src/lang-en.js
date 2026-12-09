@@ -334,6 +334,7 @@ globalThis.AIC_LANG_EN = {
   '이 컴퓨터에 맞는 플러그인이 없으면 AI 에게 등록 사이트에서 찾아 달라고 하세요.': 'If no plugin on this computer fits, ask the AI to look for one on the registry site.',
   'AI 가 작업하는 동안에도 메모는 쓸 수 있습니다.': 'You can write memos even while the AI is working.',
   'AI 가 작업하는 동안 기다리지 않고 지금 고치려면 위쪽 띠의 [강제로 가져오기] 를 누르세요.': 'While the AI is working, press [Force take back] in the band at the top to edit now without waiting.',
+  'Tree 화면에서 노드 옆의 [메모 N개] 를 누르면 그 노드의 메모를 접거나 펼칩니다. 위쪽의 메모 아이콘 [메모 모두 접기] 는 모든 노드의 메모를 한 번에 접습니다.': 'In Tree, click [N memos] next to a node to hide or show its memos. The memo icon at the top, [Collapse all memos], hides the memos on every node at once.',
   'Mind Map, Tree, Task Tree 화면에서 녹화를 켜고 펴거나 보는 곳을 옮긴 뒤 AI 에게 부드럽게 이어 달라고 하세요. [움직이는 SVG 저장] 으로 슬라이드에 넣을 움직이는 그림을 만들 수 있습니다.': 'In Mind Map, Tree or Task Tree, turn on recording, unfold or move the view, then ask the AI to make it play smoothly. Save the moving SVG to get a moving picture for a slide.',
   '화면을 옮기는 중입니다. 저장소가 멀리 있거나 합칠 AI 변경이 많으면 몇 초 걸릴 수 있습니다': 'Switching the screen. This can take a few seconds when the store is far away or there are many AI changes to merge',
   '새 AI 변경이 있습니다. 확인한 뒤 다시 누르세요': 'There are new AI changes. Check them, then press again',
