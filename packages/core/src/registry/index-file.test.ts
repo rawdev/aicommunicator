@@ -269,7 +269,7 @@ test('저장소에 적힌 곳은 모양이 맞을 때만 읽는다. 명령은 �
   assert.deepEqual(readStoredPlace(JSON.stringify({ kind: 'file', address: 'D:\\내 플러그인\\t.tgz', sha256: SHA, version: '0.1.0' })), { kind: 'file', address: 'D:\\내 플러그인\\t.tgz', sha256: SHA, version: '0.1.0' });
   // 사람이 입력한 곳(--registry 의 등록 사이트, 묶음 주소)은 http 도 받는다. 회사 안의 등록 사이트가 이름이나 사설망의 http 일 수 있다(rawdev 2026-12-08)
   for (const typed of [
-    { kind: 'registry', address: 'http://192.168.11.10:8089', sha256: SHA, version: '0.1.0' },
+    { kind: 'registry', address: 'http://192.168.0.20:8089', sha256: SHA, version: '0.1.0' },
     { kind: 'registry', address: 'http://build.corp:8089', sha256: SHA, version: '0.1.0' },
     { kind: 'url', address: 'http://example.test/t.tgz', sha256: SHA, version: '0.1.0' },
     { kind: 'url', address: 'http://[fd00::5]:8080/t.tgz', sha256: SHA, version: '0.1.0' },
@@ -312,7 +312,7 @@ test('저장소에 적힌 곳은 모양이 맞을 때만 읽는다. 명령은 �
   assert.equal(installCommand({ kind: 'index', address: ADDRESS }, 'rawdev.tree', '0.2.0'), `aic plugin install ${ADDRESS} --version 0.2.0`);
   assert.equal(installCommand({ kind: 'url', address: 'https://example.test/t.tgz' }, 'rawdev.tree', '0.2.0'), 'aic plugin install https://example.test/t.tgz');
   assert.equal(installCommand({ kind: 'file', address: '/tmp/t.tgz' }, 'rawdev.tree', '0.2.0'), null);
-  assert.equal(installCommand({ kind: 'registry', address: 'http://192.168.11.10:8089' }, 'rhaon.mssql', '1.0.0'), 'aic plugin install rhaon.mssql@1.0.0 --registry http://192.168.11.10:8089');
+  assert.equal(installCommand({ kind: 'registry', address: 'http://192.168.0.20:8089' }, 'acme.mssql', '1.0.0'), 'aic plugin install acme.mssql@1.0.0 --registry http://192.168.0.20:8089');
   // IPv6 주소의 [ ] 는 셸이 다르게 읽지 않도록 따옴표로 감싼다
   assert.equal(installCommand({ kind: 'url', address: 'http://[fd00::5]:8080/t.tgz' }, 'rawdev.tree', '0.2.0'), 'aic plugin install "http://[fd00::5]:8080/t.tgz"');
   assert.equal(placeText({ kind: 'registry', address: 'https://other.example.test' }), 'the registry site https://other.example.test');
@@ -322,9 +322,9 @@ test('저장소에 적힌 곳은 모양이 맞을 때만 읽는다. 명령은 �
 });
 
 test('사설망의 http 목록 파일: 그 안의 사설망 http 묶음은 받고, 인터넷의 목록 파일이 사설망의 http 묶음을 가리키면 거절한다. 넘겨주기도 같다', async () => {
-  const lan = 'http://192.168.11.10:8089/aic/rawdev.tree.json';
+  const lan = 'http://192.168.0.20:8089/aic/rawdev.tree.json';
   const index = parseIndex(indexText([{ version: '0.1.0', url: 't.tgz', sha256: SHA }, { version: '0.2.0', url: 'http://10.0.0.7/t2.tgz', sha256: SHA2 }]), lan);
-  assert.deepEqual(index.entries.map((e) => e.url), ['http://10.0.0.7/t2.tgz', 'http://192.168.11.10:8089/aic/t.tgz']);
+  assert.deepEqual(index.entries.map((e) => e.url), ['http://10.0.0.7/t2.tgz', 'http://192.168.0.20:8089/aic/t.tgz']);
   // https 의 사설망 IP 목록 파일도 사설망에 있다
   assert.equal(parseIndex(indexText([{ version: '0.1.0', url: 'http://192.168.1.2/t.tgz', sha256: SHA }]), 'https://192.168.1.2/i.json').entries[0].url, 'http://192.168.1.2/t.tgz');
   assert.throws(() => parseIndex(indexText([{ version: '0.1.0', url: 'http://192.168.1.2/t.tgz', sha256: SHA }]), ADDRESS), /versions\[0\]\.url must be https, because the index file is not on a private network address/);

@@ -1283,23 +1283,23 @@ test('곳 바꾸기: 같은 버전이면 그 사이트의 묶음으로 다시 �
 });
 
 test('곳이 암호화하지 않는 http 면 설치 전 확인 안내에 그 한 줄을 더한다. 이 컴퓨터 안의 주소와 https 는 더하지 않는다', () => {
-  const lan = 'http://192.168.11.10:8089';
+  const lan = 'http://192.168.0.20:8089';
   const line = `  ${lan} is plain http and not encrypted. Use it only on a network you trust: anyone on the way can change what it sends, and the sha256 in an index file catches a damaged package, not a changed index file.`;
   assert.equal(plainHttpLine({ kind: 'registry', address: lan }), line);
   assert.equal(plainHttpLine({ kind: 'index', address: 'http://10.0.0.5/aic/x.json' })?.startsWith('  http://10.0.0.5/aic/x.json is plain http'), true);
-  for (const quietPlace of ['http://127.0.0.1:9/x.json', 'http://localhost:9/x.json', 'http://[::1]:9/x.json', 'https://192.168.11.10/x.json']) {
+  for (const quietPlace of ['http://127.0.0.1:9/x.json', 'http://localhost:9/x.json', 'http://[::1]:9/x.json', 'https://192.168.0.20/x.json']) {
     assert.equal(plainHttpLine({ kind: 'index', address: quietPlace }), null, quietPlace);
   }
   assert.equal(plainHttpLine({ kind: 'file', address: 'http://not-a-url-but-a-path' }), null);
-  const maker = { kind: 'account' as const, account: 'rhaon', registry: lan };
+  const maker = { kind: 'account' as const, account: 'acme', registry: lan };
   // 이 컴퓨터가 쓰는 사이트가 http 면 곳의 한 줄 없이 http 의 한 줄만 더한다
-  const home = installNoticeLines([{ id: 'rhaon.mssql', maker, inspect: 'rhaon.mssql@1.0.0', place: { kind: 'registry', address: lan }, placeIsHome: true }]);
+  const home = installNoticeLines([{ id: 'acme.mssql', maker, inspect: 'acme.mssql@1.0.0', place: { kind: 'registry', address: lan }, placeIsHome: true }]);
   assert.equal(home.at(-1), line);
   assert.ok(!home.some((x) => x.includes('does not come from')));
   // 다른 곳이면 곳의 한 줄 뒤에 더한다. 같은 주소는 한 번만 적는다
   const away = installNoticeLines([
-    { id: 'rhaon.mssql', maker, inspect: 'rhaon.mssql@1.0.0', place: { kind: 'registry', address: lan } },
-    { id: 'rhaon.mysql', maker, inspect: 'rhaon.mysql@1.0.0', place: { kind: 'registry', address: lan } },
+    { id: 'acme.mssql', maker, inspect: 'acme.mssql@1.0.0', place: { kind: 'registry', address: lan } },
+    { id: 'acme.mysql', maker, inspect: 'acme.mysql@1.0.0', place: { kind: 'registry', address: lan } },
   ]);
-  assert.deepEqual(away.slice(-3), [awayLine('rhaon.mssql', `the registry site ${lan}`), awayLine('rhaon.mysql', `the registry site ${lan}`), line]);
+  assert.deepEqual(away.slice(-3), [awayLine('acme.mssql', `the registry site ${lan}`), awayLine('acme.mysql', `the registry site ${lan}`), line]);
 });

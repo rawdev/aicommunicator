@@ -754,7 +754,7 @@ test('manifest 의 updates: index 나 registry 하나만 받고, 둘, 없음, �
     'http://172.16.0.1/a.json',
     'http://172.31.255.1/a.json',
     'http://192.168.0.1/a.json',
-    'http://192.168.11.10:8089',
+    'http://192.168.0.20:8089',
     'http://127.0.0.1:8080/a.json',
     'http://127.8.9.10/a.json',
     'http://localhost:8080/a.json',
@@ -780,10 +780,10 @@ test('manifest 의 updates: index 나 registry 하나만 받고, 둘, 없음, �
   ];
   for (const url of publicHttp) assert.match(placeUrlProblem(url) ?? '받아들임', /^must be https\. http is accepted only for a private network address .* A host name cannot be checked as private, so it needs https$/, url);
   for (const url of ['https://8.8.8.8/a.json', 'https://build.corp/a.json', 'https://192.168.0.1/a.json', 'https://[2001:db8::1]/a.json']) assert.equal(placeUrlProblem(url), null, url);
-  assert.equal(checkManifest({ ...base, updates: { registry: 'http://192.168.11.10:8089' } }), null);
+  assert.equal(checkManifest({ ...base, updates: { registry: 'http://192.168.0.20:8089' } }), null);
   assert.equal(checkManifest({ ...base, updates: { index: 'http://10.0.0.5/aic/test.plugin.json' } }), null);
   // connect.url 의 규칙은 바꾸지 않았다. 사설망의 http 도 받지 않는다
-  assert.match(connectUrlProblem('http://192.168.11.10:8089') ?? '', /must be https \(http is accepted only for 127\.0\.0\.1 and localhost/);
+  assert.match(connectUrlProblem('http://192.168.0.20:8089') ?? '', /must be https \(http is accepted only for 127\.0\.0\.1 and localhost/);
 
   // 사이트에 올릴 수 있고(사이트에서 받은 것은 사이트에서 새 버전을 찾는다), 묶음과 pack 은 칸을 그대로 둔다. 알림이 한 줄 붙는다
   const site = { ...base, ui: 'ui/index.html', protocol: '0.1', license: 'MIT', title: '시험', about: '시험 화면', manual: undefined, icon: undefined };

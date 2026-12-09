@@ -663,8 +663,8 @@ test('곳마다 하루 안에는 다시 묻지 않는다. 읽지 못한 곳은 �
 });
 
 test('사람이 --registry 로 받은 회사 사이트(사설망의 http)도 시작할 때 묻는다. id 만 키 없이 보내고 2초 한도는 같다(rawdev 2026-12-08)', { timeout: 10_000 }, async () => {
-  const COMPANY = 'http://192.168.11.10:8089';
-  const data = dataWith([record('rhaon.mssql', { registry: COMPANY, source: `${COMPANY}/files/rhaon.mssql-1.0.0.tgz` })]);
+  const COMPANY = 'http://192.168.0.20:8089';
+  const data = dataWith([record('acme.mssql', { registry: COMPANY, source: `${COMPANY}/files/acme.mssql-1.0.0.tgz` })]);
   // 회사 사이트에 로그인한 키가 있어도 보내지 않는다
   writeRegistryConfig(data, { url: SITE, logins: { [COMPANY]: { key: 'company-secret-key', account: 'me', savedAt: '2026-11-30T00:00:00.000Z' } } });
   const net = fakeNet();
@@ -686,13 +686,13 @@ test('사람이 --registry 로 받은 회사 사이트(사설망의 http)도 시
         });
       });
     }
-    return Response.json({ id: 'rhaon.mssql', owner: 'rhaon', createdAt: '2026-11-01T00:00:00.000Z', latest: '1.1.0', versions: [] });
+    return Response.json({ id: 'acme.mssql', owner: 'acme', createdAt: '2026-11-01T00:00:00.000Z', latest: '1.1.0', versions: [] });
   };
-  const plugins: UpdatePlugin[] = [{ id: 'rhaon.mssql', version: '1.0.0', origin: 'installed' }];
+  const plugins: UpdatePlugin[] = [{ id: 'acme.mssql', version: '1.0.0', origin: 'installed' }];
   const r = await checkUpdates(opts(data, net, { plugins, fetch: fetchImpl }));
-  assert.deepEqual(r.plugins, [{ id: 'rhaon.mssql', current: '1.0.0', latest: '1.1.0', place: `the registry site ${COMPANY}` }]);
+  assert.deepEqual(r.plugins, [{ id: 'acme.mssql', current: '1.0.0', latest: '1.1.0', place: `the registry site ${COMPANY}` }]);
   const asked = net.state.calls.filter((c) => c.url.startsWith(COMPANY));
-  assert.deepEqual(asked.map((c) => c.url), [`${COMPANY}/api/plugins/rhaon.mssql`]);
+  assert.deepEqual(asked.map((c) => c.url), [`${COMPANY}/api/plugins/acme.mssql`]);
   assert.equal(asked[0].headers.authorization, undefined);
   assert.ok(!net.state.calls.some((c) => c.url.startsWith(SITE)), '이 컴퓨터의 사이트에는 묻지 않는다');
   // 회사 사이트가 답하지 않으면 2초 안에 그만두고 마지막 결과를 쓴다
@@ -702,5 +702,5 @@ test('사람이 --registry 로 받은 회사 사이트(사설망의 http)도 시
   const took = Date.now() - started;
   assert.ok(took >= 1900 && took < 3500, `${took}ms`);
   assert.equal(late.plugins[0]?.latest, '1.1.0');
-  assert.match(late.errors.join('\n'), /^http:\/\/192\.168\.11\.10:8089: /m);
+  assert.match(late.errors.join('\n'), /^http:\/\/192\.168\.0\.20:8089: /m);
 });
