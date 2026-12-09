@@ -3,12 +3,15 @@
 // (2절 6번). 이 모듈은 연결 이름마다 프로세스 하나를 띄우고(3절 3번), 사람이 확인 창에서 허락한 (저장소, 플러그인, 연결) 조합만 부르며(3절 2번),
 // 호출마다 내용 없이 크기와 해시만 기록에 남긴다(7절). 외부 연결(aic.link)의 MCP 클라이언트 조각(표준 입출력 실행, 4MB 읽기 한도, 비밀값
 // 지우기)을 함께 쓴다. 특정 중개기의 코드는 없다.
+import type { ChildProcess } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import type { Readable } from 'node:stream';
 import { canonicalJson, type RecordId } from '@aic/protocol';
 import { LINK_ERROR_CODES } from '@aic/link-protocol';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { ErrorCode, McpError, ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import { z } from 'zod';
@@ -17,7 +20,7 @@ import { AicError, inactiveInstance, type Engine, type PluginMaker, type Request
 import type { LoadedPlugin } from '../runner/runner.ts';
 import { hasStoragePrefix } from '../store/routing.ts';
 import { LINK_PACKAGE, type InstanceContent } from '../switch/editing.ts';
-import { defaultTransport, stdioOverflow, type TransportFactory } from './client.ts';
+import { defaultTransport, stdioOverflow, stdioTransport, type TransportFactory } from './client.ts';
 import {
   isRelayConnection,
   MemorySecretStore,
@@ -48,6 +51,15 @@ const MAX_TOOL_PAGES = 20;
 const MAX_TOOLS = 500;
 /** describe 의 칸 한도. 확인 창과 화면 표시에 그대로 보이는 바깥 글이라 짧게 받는다. */
 const DESCRIBE_LIMITS = { name: 100, version: 50, maker: 100, destinations: 20, destination: 200, host: 253, actions: 100, title: 200 } as const;
+/**
+ * 화면 인스턴스가 중개기 연결을 불러 성공한 뒤 이 시간 안이면 그 화면의 relay 표시가 붙은 쓰기가 커서 없이 저장된다(relay.md 2절 12번,
+ * rawdev 2026-12-09). 쓰지 않는 프로세스를 끝내는 시간과 같다.
+ */
+export const RELAY_SEEN_MS = RELAY_IDLE_MS;
+/** 중개기 프로세스의 stderr 를 남기는 파일 하나의 한도(relay.md 13절 15번, rawdev 2026-12-09). 넘으면 새 쪽 절반만 남긴다. */
+export const RELAY_STDERR_LIMIT_BYTES = 1024 * 1024;
+/** 줄바꿈 없이 이만큼 쌓인 stderr 는 줄을 기다리지 않고 적는다. 줄 단위로 적는 것은 비밀값이 두 조각에 걸쳐 지워지지 않는 일을 줄이려는 것이다. */
+const STDERR_PENDING_CHARS = 64 * 1024;
 /** 기록을 읽을 때 파일 끝에서 읽는 바이트. 기록 파일이 커져도 화면이 기다리지 않게 한다. */
 const LOG_TAIL_BYTES = 4 * 1024 * 1024;
 /** 화면이 한 번에 읽는 기록 줄 수. */
@@ -282,6 +294,53 @@ export class FileRelayLog implements RelayLogStore {
   }
 }
 
+/**
+ * 그 연결의 stderr 를 남기는 파일 이름(relay.md 13절 15번, rawdev 2026-12-09). 데이터 폴더 안의 이름이다. 파일 이름에 쓰지 못하는 글자는 _ 로
+ * 바꾸고, 바꾼 것이 있으면 다른 연결과 겹치지 않게 원래 이름의 해시 앞 8자를 붙인다.
+ */
+export function relayStderrFile(connection: string): string {
+  const safe = connection.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 100);
+  return safe === connection ? `relay-${safe}.log` : `relay-${safe}-${sha256(connection).slice(0, 8)}.log`;
+}
+
+/**
+ * 중개기 프로세스의 stderr 를 데이터 폴더의 relay-<연결>.log 에 덧붙인다(relay.md 13절 15번, rawdev 2026-12-09). 중개기가 왜 끝났는지 사람이
+ * 볼 수 있게 하려는 것이다. 줄마다 앞에 ISO 시각을 붙이고 인증 정보의 값은 지운다. 파일이 한도를 넘으면 새 쪽 절반만 남긴다. 화면과 AI 에게는
+ * 글을 주지 않고 파일 이름만 알린다.
+ */
+export class RelayStderrLog {
+  constructor(
+    readonly folder: string,
+    readonly limitBytes = RELAY_STDERR_LIMIT_BYTES,
+    private readonly clock: () => number = Date.now,
+  ) {}
+
+  /** 데이터 폴더 안의 파일 이름. 화면에 보이는 것은 이것이다. */
+  name(connection: string): string {
+    return relayStderrFile(connection);
+  }
+
+  /** 덩어리 하나를 덧붙인다. 줄마다 앞에 그때의 ISO 시각을 붙인다. 한도를 넘으면 새 쪽 절반만 남겨, 남은 파일도 시각으로 시작한다. */
+  append(connection: string, text: string, hidden: readonly string[]): void {
+    if (text === '') return;
+    const file = path.join(this.folder, this.name(connection));
+    const at = new Date(this.clock()).toISOString();
+    const lines = redactText(text, hidden).replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n');
+    fs.mkdirSync(this.folder, { recursive: true });
+    fs.appendFileSync(file, lines.map((l) => `${at} ${l}\n`).join(''));
+    if (fs.statSync(file).size > this.limitBytes) this.shrink(file);
+  }
+
+  /** 새 쪽 절반만 남긴다. 잘린 첫 줄은 버린다. */
+  private shrink(file: string): void {
+    const buf = fs.readFileSync(file);
+    let tail = buf.subarray(Math.max(0, buf.length - Math.floor(this.limitBytes / 2)));
+    const cut = tail.indexOf(0x0a);
+    if (cut >= 0 && cut < tail.length - 1) tail = tail.subarray(cut + 1);
+    fs.writeFileSync(file, tail);
+  }
+}
+
 /** 확인 창의 플러그인(relay.md 3절 2번). maker 는 만든 곳이다. */
 export interface RelayPluginView {
   id: string;
@@ -413,6 +472,8 @@ interface Session {
   closed: boolean;
   validators: Map<string, (input: unknown) => { valid: boolean; errorMessage?: string }>;
   ajv: AjvJsonSchemaValidator;
+  /** 프로세스가 끝난 모양. 끝나지 않았거나 전송이 알려 주지 않으면 null 이다(rawdev 2026-12-09). */
+  exit: { code: number | null; signal: string | null } | null;
 }
 
 /** 부른 화면과 그 manifest 의 중개기 항목. */
@@ -428,8 +489,13 @@ export interface RelaysOptions {
   secrets?: SecretStore;
   approvals?: RelayApprovalStore;
   log?: RelayLogStore;
-  /** 표준 입출력 서버를 띄우는 방법. 빼면 외부 연결과 같은 것(명령 실행, env 로 비밀 건넴, 4MB 읽기 버퍼)이다. */
+  /**
+   * 표준 입출력 서버를 띄우는 방법. 빼면 외부 연결과 같은 것(명령 실행, env 로 비밀 건넴, 4MB 읽기 버퍼)에 stderr 를 받아 두는 것이다
+   * (relayTransport).
+   */
   transports?: TransportFactory;
+  /** 중개기의 stderr 를 적을 곳(relay.md 13절 15번, rawdev 2026-12-09). 빼면 받은 stderr 를 읽어 버린다. 켠 코어는 데이터 폴더를 준다. */
+  stderrLog?: RelayStderrLog;
   timeoutMs?: number;
   /** 프로세스를 띄워 describe 까지 읽는 시간 한도. 빼면 30초다. */
   startTimeoutMs?: number;
@@ -446,6 +512,7 @@ const PERSON_ONLY = 'Only the person\'s plugin screen calls a relay through the 
 
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
 const bytes = (text: string) => Buffer.byteLength(text, 'utf8');
+const seenKey = (documentId: string, instance: string, connection: string) => `${documentId}\u0000${instance}\u0000${connection}`;
 
 /** 실행 명령을 사람이 읽는 한 줄로. 빈칸이나 따옴표가 든 조각은 따옴표로 감싼다. */
 export function commandLine(def: StdioConnectionDef): string {
@@ -571,6 +638,12 @@ function relayMessage(m: unknown): string | undefined {
   return chars.length > 500 ? `${chars.slice(0, 500).join('')}(cut)` : m;
 }
 
+/**
+ * 중개기 프로세스를 띄우는 방법(rawdev 2026-12-09). 외부 연결의 것(defaultTransport)과 같고 stderr 만 받아 둔다. 받은 것은 Relays 가 데이터 폴더의
+ * 파일에 적거나 읽어 버린다. 중개기 연결은 늘 표준 입출력이다.
+ */
+export const relayTransport: TransportFactory = (name, def, secrets, http) => (def.transport === 'stdio' ? stdioTransport(def, secrets, 'pipe') : defaultTransport(name, def, secrets, http));
+
 export class Relays {
   readonly secrets: SecretStore;
   readonly approvals: RelayApprovalStore;
@@ -586,6 +659,13 @@ export class Relays {
   /** 연결마다 지난 1시간의 호출 때(relay.md 4절 3번). 메모리에만 두므로 코어를 다시 켜면 0 부터다. */
   private readonly recent = new Map<string, number[]>();
   /**
+   * (작업, 화면 인스턴스, 연결)마다 마지막으로 성공한 호출의 때(relay.md 2절 12번, rawdev 2026-12-09). 그 화면이 저장하는 relay 표시의 쓰기가
+   * 커서 없이 되는지를 엔진이 이것으로 본다. 메모리에만 둔다.
+   */
+  private readonly succeeded = new Map<string, number>();
+  /** 중개기의 stderr 를 적을 곳. 없으면 읽어 버린다. */
+  readonly stderrLog: RelayStderrLog | null;
+  /**
    * 그 작업의 사람 화면이 열려 있는가(relay.md 5절 2번). 서버가 사람 키의 알림 연결로 정한다. 엔진만 만들어 쓰는 곳(시험)은 늘 열린 것으로 본다.
    */
   screenOpen: (documentId: string) => boolean = () => true;
@@ -597,12 +677,23 @@ export class Relays {
     this.secrets = options.secrets ?? new MemorySecretStore();
     this.approvals = options.approvals ?? new MemoryRelayApprovals();
     this.log = options.log ?? new MemoryRelayLog();
-    this.transports = options.transports ?? defaultTransport;
+    this.transports = options.transports ?? relayTransport;
+    this.stderrLog = options.stderrLog ?? null;
     this.timeoutMs = options.timeoutMs ?? RELAY_CALL_TIMEOUT_MS;
     this.startTimeoutMs = options.startTimeoutMs ?? RELAY_START_TIMEOUT_MS;
     this.idleMs = options.idleMs ?? RELAY_IDLE_MS;
     this.responseLimitBytes = options.responseLimitBytes ?? RESPONSE_LIMIT_BYTES;
     this.clock = options.clock ?? Date.now;
+    engine.relayCallSeen = (documentId, instance, connection) => this.callSeen(documentId, instance, connection);
+  }
+
+  /**
+   * 그 작업의 그 화면 인스턴스가 RELAY_SEEN_MS 안에 그 연결을 불러 성공했는가(relay.md 2절 12번, rawdev 2026-12-09). 엔진이 relay 표시의 쓰기에서
+   * 묻는다.
+   */
+  callSeen(documentId: string, instance: string, connection: string): boolean {
+    const at = this.succeeded.get(seenKey(documentId, instance, connection));
+    return at !== undefined && this.clock() - at <= RELAY_SEEN_MS;
   }
 
   // ---- 호스트가 부르는 것. 모두 사람 참여자의 키로만 된다 ----
@@ -891,7 +982,7 @@ export class Relays {
   private async start(connection: string, def: StdioConnectionDef, secrets: ConnectionSecrets | null, key: string): Promise<Session> {
     const hidden = secretValuesOf(secrets);
     const client = new Client({ name: 'aic-relay', version: '0.1.0' });
-    const session = { connection, key, def, secrets, client, calls: new Map(), users: new Map(), stale: false, overflowed: false, closed: false, idle: null, validators: new Map(), ajv: new AjvJsonSchemaValidator() } as unknown as Session;
+    const session = { connection, key, def, secrets, client, calls: new Map(), users: new Map(), stale: false, overflowed: false, closed: false, idle: null, validators: new Map(), ajv: new AjvJsonSchemaValidator(), exit: null } as unknown as Session;
     client.onerror = (e) => {
       if (stdioOverflow(e)) session.overflowed = true;
     };
@@ -902,7 +993,13 @@ export class Relays {
     });
     try {
       const transport = await this.transports(connection, def, secrets);
-      await client.connect(transport, { timeout: this.startTimeoutMs });
+      // stderr 는 프로세스를 띄우기 전에 붙인다. 띄우다 죽은 중개기의 글도 남기기 위해서다(rawdev 2026-12-09)
+      const stdio = transport instanceof StdioClientTransport ? transport : null;
+      if (stdio) this.keepStderr(session, stdio);
+      // connect 는 첫 await 앞에서 프로세스를 띄우므로, 기다리기 전에 끝나는 것을 지켜본다
+      const connecting = client.connect(transport, { timeout: this.startTimeoutMs });
+      if (stdio) this.watchExit(session, stdio);
+      await connecting;
       session.server = await this.readServer(client);
     } catch (e) {
       session.closed = true;
@@ -1080,17 +1177,24 @@ export class Relays {
         }
         const closed = e instanceof McpError && e.code === ErrorCode.ConnectionClosed;
         this.log.append(line({ result: 'error', error: 'TOOL_FAILURE', ms: this.clock() - started }));
-        throw new RelayCallError(
-          'TOOL_FAILURE',
-          closed ? `The relay process ${connection} ended before it answered` : `The relay ${connection} answered with an error of the MCP protocol`,
-          closed ? 'relay_closed' : 'relay_protocol_error',
-          // 프로토콜 오류의 글은 중개기가 쓴 것이라 화면에만 간다
-          closed ? {} : { message: relayMessage(redactText((e as Error).message ?? '', secretValuesOf(session.secrets))) },
-        );
+        if (closed) {
+          // 끝난 까닭을 사람이 찾을 수 있게 stderr 를 적은 파일 이름과 종료 코드를 싣는다. stderr 의 글은 싣지 않는다(relay.md 13절 15번, rawdev 2026-12-09)
+          const note = this.closedNote(session);
+          throw new RelayCallError('TOOL_FAILURE', note.text, 'relay_closed', { details: note.details });
+        }
+        // 프로토콜 오류의 글은 중개기가 쓴 것이라 화면에만 간다
+        throw new RelayCallError('TOOL_FAILURE', `The relay ${connection} answered with an error of the MCP protocol`, 'relay_protocol_error', {
+          message: relayMessage(redactText((e as Error).message ?? '', secretValuesOf(session.secrets))),
+        });
       }
       const response = canonicalJson(raw ?? null);
       const received = bytes(response);
       const done = (over: Partial<RelayLogLine>) => this.log.append(line({ receivedBytes: received, responseSha256: sha256(response), ms: this.clock() - started, ...over }));
+      // 성공한 호출은 화면 인스턴스와 함께 적어 둔다. 그 화면이 이 결과를 relay 표시로 저장하면 커서 없이 된다(relay.md 2절 12번, rawdev 2026-12-09)
+      const succeeded = () => {
+        done({ result: 'ok' });
+        this.noteSuccess(ctx.documentId, target.instance, connection);
+      };
       if (received > this.responseLimitBytes) {
         done({ result: 'error', error: 'TOO_LARGE' });
         throw new RelayCallError('TOO_LARGE', `The response of the relay is ${received} bytes, over the size limit of ${this.responseLimitBytes} bytes`, 'response_too_large', { details: { limit: this.responseLimitBytes, bytes: received } });
@@ -1102,7 +1206,7 @@ export class Relays {
             done({ result: 'error', error: 'TOOL_FAILURE' });
             throw new RelayCallError('TOOL_FAILURE', 'The relay answered ok together with isError', 'relay_invalid');
           }
-          done({ result: 'ok' });
+          succeeded();
           return { ok: true, data: value.data ?? null };
         }
         if (isObject(value) && value.ok === false) {
@@ -1120,7 +1224,7 @@ export class Relays {
         done({ result: 'error', error: 'TOOL_FAILURE' });
         throw new RelayCallError('TOOL_FAILURE', `The tool ${action} of ${connection} answered with an error`, 'relay_error', { message: relayMessage(v.text) });
       }
-      done({ result: 'ok' });
+      succeeded();
       return { ok: true, data: v.structured !== undefined ? v.structured : v.text };
     } finally {
       signal?.removeEventListener('abort', onAbort);
@@ -1128,6 +1232,79 @@ export class Relays {
       if (!session.closed) this.armIdle(session);
       this.notify(session);
     }
+  }
+
+  /** 성공한 호출을 적는다. RELAY_SEEN_MS 가 지난 것은 함께 지운다. */
+  private noteSuccess(documentId: string, instance: string, connection: string): void {
+    const now = this.clock();
+    for (const [k, at] of this.succeeded) if (now - at > RELAY_SEEN_MS) this.succeeded.delete(k);
+    this.succeeded.set(seenKey(documentId, instance, connection), now);
+  }
+
+  /** 그 세션의 stderr 기록 파일에 덧붙인다. 비밀값을 지운다. 파일을 쓰지 못해도 중개기는 그대로 부른다. */
+  private stderrWrite(session: Session, text: string): void {
+    try {
+      this.stderrLog?.append(session.connection, text, secretValuesOf(session.secrets));
+    } catch {
+      // 기록 파일을 쓰지 못한 것은 호출의 결과를 바꾸지 않는다
+    }
+  }
+
+  /**
+   * 중개기 프로세스의 stderr 를 읽는다(relay.md 13절 15번, rawdev 2026-12-09). 적을 곳이 있으면 줄 단위로 덧붙인다. 없으면 읽어 버린다. 읽지
+   * 않으면 프로세스가 stderr 에 쓰다 멈춘다.
+   */
+  private keepStderr(session: Session, transport: StdioClientTransport): void {
+    const err = transport.stderr as Readable | null;
+    if (!err) return;
+    if (!this.stderrLog) {
+      err.resume();
+      return;
+    }
+    let pending = '';
+    err.setEncoding('utf8');
+    err.on('data', (chunk: string) => {
+      pending += chunk;
+      const cut = pending.lastIndexOf('\n');
+      if (cut >= 0) {
+        this.stderrWrite(session, pending.slice(0, cut + 1));
+        pending = pending.slice(cut + 1);
+      }
+      if (pending.length > STDERR_PENDING_CHARS) {
+        this.stderrWrite(session, pending);
+        pending = '';
+      }
+    });
+    err.on('end', () => {
+      if (pending) this.stderrWrite(session, pending);
+      pending = '';
+    });
+  }
+
+  /**
+   * 프로세스가 끝나면 끝난 모양을 세션에 두고 기록에 한 줄을 적는다(rawdev 2026-12-09). 끝난 모양은 SDK 의 전송이 감춘 프로세스(_process)에서
+   * 읽는다. SDK 가 바꾸어 읽지 못하면 종료 코드 없이 알린다. exit 는 연결 닫힘(close)보다 먼저 오므로 호출의 거절이 종료 코드를 싣는다.
+   */
+  private watchExit(session: Session, transport: StdioClientTransport): void {
+    const child = (transport as unknown as { _process?: ChildProcess })._process;
+    if (typeof child?.once !== 'function') return;
+    child.once('exit', (code, signal) => {
+      session.exit = { code: typeof code === 'number' ? code : null, signal: signal ?? null };
+      // 코어가 끝낸 것(쉬는 시간, [끊기], 코어 끄기)이면 closed 가 먼저 켜져 있다. 스스로 끝난 것과 가른다
+      const who = session.closed ? 'AIC ended the relay process' : 'The relay process ended';
+      this.stderrWrite(session, `[aic] ${who}${typeof code === 'number' ? ` with exit code ${code}` : signal ? ` by signal ${signal}` : ''}.`);
+    });
+  }
+
+  /** 프로세스가 끝났을 때 화면에 줄 곳(파일 이름)과 종료 코드. 글 자체는 주지 않는다(rawdev 2026-12-09). */
+  private closedNote(session: Session): { text: string; details: { connection: string; log?: string; exitCode?: number } } {
+    const name = this.stderrLog?.name(session.connection);
+    const code = session.exit?.code;
+    const exit = typeof code === 'number' ? ` with exit code ${code}` : '';
+    return {
+      text: `The relay process ${session.connection} ended${exit} before it answered${name ? `. Its error output is in ${name} in the AIC data folder` : ''}`,
+      details: { connection: session.connection, ...(name ? { log: name } : {}), ...(typeof code === 'number' ? { exitCode: code } : {}) },
+    };
   }
 
   /** 쓰지 않는 동안 끝내는 시계(relay.md 3절 3번). 진행 중인 호출이 있으면 걸지 않는다. */

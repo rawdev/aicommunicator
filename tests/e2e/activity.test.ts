@@ -107,9 +107,9 @@ test('/waiting: 요청한 참여자의 몫을 빼고 다른 참여자의 아직 
     const first = await api(`/api/documents/${doc}/waiting`, undefined, aiKey);
     assert.equal(first.start.status, 'created');
     assert.equal(first.start.document, doc);
-    // 열린 옮기기 제안도 싣는다. aic watch 가 /instances 를 따로 읽지 않는다(032 22절 7번)
+    // 열린 옮기기 제안도 싣는다. aic watch 가 /instances 를 따로 읽지 않는다(032 22절 7번). [Allow] 로 넘어온 커서가 없으면 cursor 는 null 이다(rawdev 2026-12-09)
     let empty = await api(`/api/documents/${doc}/waiting`, undefined, aiKey);
-    assert.deepEqual(empty, { ok: true, latest: mine.revision, pending: [], more: 0, proposal: null, selection: null, start: null });
+    assert.deepEqual(empty, { ok: true, latest: mine.revision, pending: [], more: 0, proposal: null, selection: null, start: null, cursor: null });
 
     // 사람이 열두 번 바꾼다
     const humanRevs: string[] = [];
@@ -135,7 +135,7 @@ test('/waiting: 요청한 참여자의 몫을 빼고 다른 참여자의 아직 
 
     // 사람이 읽으면 사람 자신의 몫은 빠진다. 사람의 조작으로 AI 의 변경은 공통에 들었으므로 남은 것이 없다
     empty = await api(`/api/documents/${doc}/waiting`);
-    assert.deepEqual(empty, { ok: true, latest: forAi.latest, pending: [], more: 0, proposal: null, selection: null, start: null });
+    assert.deepEqual(empty, { ok: true, latest: forAi.latest, pending: [], more: 0, proposal: null, selection: null, start: null, cursor: null });
 
     // AI 가 다시 요청하면 사람의 변경이 공통에 든다. 그 뒤 AI 의 새 변경은 사람의 몫에만 보인다
     const merged = await call(ai, 'apply_operation', { document: doc, request_id: 'w-ai2', base_revision: forAi.latest, steps: [{ op: 'node.add', input: { name: '영희' } }] });

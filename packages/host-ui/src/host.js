@@ -3091,7 +3091,12 @@ function refusalText(res) {
     response_too_large: () => t('응답이 크기 한도(4MB)를 넘어 읽지 않았습니다'),
     relay_timeout: () => t('중개기가 시간 안에 답하지 않아 호출을 취소했습니다'),
     relay_cancelled: () => t('중개기 호출을 취소했습니다'),
-    relay_closed: () => t('중개기 프로세스가 답하기 전에 끝났습니다'),
+    // 코어가 중개기의 오류 출력을 남긴 파일과 종료 코드를 details 에 싣는다(relay.md 13절 15번, rawdev 2026-12-09)
+    relay_closed: () => [
+      t('중개기 프로세스가 답하기 전에 끝났습니다'),
+      Number.isInteger(d.exitCode) ? t('종료 코드는 {code} 입니다', { code: d.exitCode }) : null,
+      typeof d.log === 'string' && d.log ? t('오류 출력은 AIC 데이터 폴더의 {log} 에 있습니다', { log: d.log }) : null,
+    ].filter(Boolean).join('. '),
     relay_protocol_error: () => t('중개기가 MCP 프로토콜 오류로 답했습니다'),
     relay_error: () => t('중개기가 {error} 로 답했습니다', { error: res.error }),
     tools_required: () => t('도구를 하나 이상 골라야 합니다'),

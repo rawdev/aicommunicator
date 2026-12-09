@@ -305,6 +305,18 @@ export interface WaitingRead {
    * aic watch 가 /instances 를 따로 읽는다.
    */
   proposal?: SwitchProposalView | null;
+  /**
+   * 쥔 사람이 [Allow] 를 눌러 이 watch 의 AI 대화로 넘어온 커서(rawdev 2026-12-09). 그 대화가 아직 이 작업에 요청을 보내지 않았고 아직 쥐고 있을
+   * 때만 있다. 코어가 이 watch 가 그 대화의 것인지 가르지 못하면 싣지 않는다. 이 칸이 없는 옛 코어는 커서로 깨우지 않는다.
+   */
+  cursor?: WaitingCursor | null;
+}
+
+/** [Allow] 로 AI 대화에 넘어온 커서(rawdev 2026-12-09). request 는 허락한 요청의 id, name 은 허락한 사람의 이름, at 은 허락한 때다. */
+export interface WaitingCursor {
+  request: string;
+  name: string;
+  at: string;
 }
 
 /** 사람의 지금 선택 하나의 요약. kind 는 개념 화면에서 가리킨 것(concept)인지 결과물 글에서 고른 것(artifact)인지다. */

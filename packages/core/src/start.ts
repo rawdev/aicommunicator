@@ -1,7 +1,7 @@
 // 코어를 켜는 일. 소스로 켜는 main.ts 와 설치 패키지의 aic start 가 함께 부른다(035 9절).
 import fs from 'node:fs';
 import path from 'node:path';
-import { AI_ID, Auth, Engine, FileConnectionBook, FileRelayApprovals, FileRelayLog, FileSecretStore, HUMAN_ID, Links, loadPluginPackages, openStorage, PluginRunner, Relays, type LoadedPlugin } from './index.ts';
+import { AI_ID, Auth, Engine, FileConnectionBook, FileRelayApprovals, FileRelayLog, FileSecretStore, HUMAN_ID, Links, loadPluginPackages, openStorage, PluginRunner, Relays, RelayStderrLog, type LoadedPlugin } from './index.ts';
 import { assertDataWritable, ownerOnly } from './data-folder.ts';
 import { startCoreServer, type CoreServer } from './host/server.ts';
 import { ExchangeState } from './exchange/exchange.ts';
@@ -519,8 +519,14 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
     const connections = new FileConnectionBook(opts.connections ?? path.join(opts.data, 'connections.json'));
     engine.connections = connections;
     links = new Links(engine, { secrets });
-    // 중개기(relay.md). 사람의 허락과 호출 기록은 데이터 폴더의 파일에만 둔다. DB 와 내보내기에는 들지 않는다
-    relays = new Relays(engine, { secrets, approvals: new FileRelayApprovals(path.join(opts.data, 'relay-approvals.json')), log: new FileRelayLog(path.join(opts.data, 'relay-log.jsonl')) });
+    // 중개기(relay.md). 사람의 허락과 호출 기록은 데이터 폴더의 파일에만 둔다. DB 와 내보내기에는 들지 않는다. 중개기의 stderr 도 데이터 폴더의
+    // relay-<연결>.log 에 남긴다(relay.md 13절 15번, rawdev 2026-12-09)
+    relays = new Relays(engine, {
+      secrets,
+      approvals: new FileRelayApprovals(path.join(opts.data, 'relay-approvals.json')),
+      log: new FileRelayLog(path.join(opts.data, 'relay-log.jsonl')),
+      stderrLog: new RelayStderrLog(opts.data),
+    });
     try {
       log(`External connections: ${connections.all().size} (${connections.file})`);
     } catch (e) {

@@ -469,6 +469,11 @@ export class Engine {
    */
   linkBinding: (connection: string) => string | null = () => null;
   /**
+   * 그 작업의 그 화면 인스턴스가 최근(RELAY_SEEN_MS 안)에 그 중개기 연결을 불러 성공했는가(rawdev 2026-12-09). 그렇다면 relay 표시가 붙은 사람
+   * 화면의 쓰기는 커서 없이 저장한다(relay.md 2절 12번). Relays 가 정한다. 중개기를 쓰지 않는 엔진(시험, 플러그인 개발 서버)은 늘 false 다.
+   */
+  relayCallSeen: (documentId: string, instance: string, connection: string) => boolean = () => false;
+  /**
    * 등록 사이트의 알림(036 18절)이 이 플러그인에 걸렸으면 AI 와 화면에 보일 한 줄과 막았는지다. 켠 코어(start.ts)가 PluginAdvisories 로
    * 정한다. 엔진만 만들어 쓰는 곳(시험, 플러그인 개발 서버)은 알림이 없다.
    */
@@ -936,14 +941,18 @@ export class Engine {
         return this.success(ctx, tx, req.base, rev, { changes: [], ids: {}, created: [], summary, notices: [] }, merged);
       }
       const instance = await this.targetInstance(tx, req);
-      // 개념 record 를 쓰는 조작만 커서가 필요하다. 메모와 작업 의도는 커서와 상관없이 쓴다(032 33절)
-      if (req.steps.some((s) => !s.op.startsWith(CORE_OP_PREFIX))) await this.requireCursor(tx, ctx);
+      // 바깥 표시(relay)는 사람 화면만 달고 manifest 의 중개기 항목이어야 한다. 커서보다 먼저 본다(rawdev 2026-12-09)
+      const relay = req.relay !== undefined ? await this.relayCauseOf(tx, ctx, req.relay, instance) : undefined;
+      // 개념 record 를 쓰는 조작만 커서가 필요하다. 메모와 작업 의도는 커서와 상관없이 쓴다(032 33절). 사람 화면이 중개기에서 받은 결과를 적는
+      // 쓰기도 커서 없이 쓰고 쥔 쪽을 바꾸지 않는다. 사람이 개념을 고친 것이 아니라 화면이 받은 바깥 데이터의 기록이기 때문이다. 표시만으로 커서를
+      // 피하지 못하게, 그 화면이 최근에 그 연결을 불러 성공한 때만이다. 아니면 보통의 커서 규칙을 따른다(relay.md 2절 12번, rawdev 2026-12-09)
+      const relayResult = relay !== undefined && this.relayCallSeen(ctx.documentId, instance, relay.connection);
+      if (!relayResult && req.steps.some((s) => !s.op.startsWith(CORE_OP_PREFIX))) await this.requireCursor(tx, ctx);
       // 선택은 그 작업의 것이어야 한다. 원인에 선택 id 가 남는다(030 6.3절). 개념 화면 선택도 같은 id 계열이다(032 30절).
       if (req.selection && !(await tx.selection(req.selection)) && !(await tx.conceptSelection(req.selection))) throw new AicError('TARGET_NOT_FOUND', `Selection ${req.selection} is not in this work`);
       // 원인으로 남길 보고도 그 작업의 것이어야 한다(032 5절 "보고를 원인으로 한 조작").
       for (const id of req.reports ?? []) if (!(await tx.report(id))) throw new AicError('TARGET_NOT_FOUND', `Report ${id} is not in this work. Use a report id given by read_reports`);
       const artifact = req.artifact ? await this.passedArtifact(tx, plugin, instance, req.artifact) : undefined;
-      const relay = req.relay !== undefined ? await this.relayCauseOf(tx, ctx, req.relay, instance) : undefined;
       const cause = { ...(await this.causeOf(tx, ctx, req, artifact)), ...(relay ? { relay } : {}) };
       if (req.resolves && req.resolves.length > 0) return this.applyCorrection(ctx, tx, plugin, req, cause, instance);
       return this.applyOps(ctx, tx, plugin, req, cause, merged, instance, artifact);
@@ -1124,9 +1133,10 @@ export class Engine {
       );
     }
     const request = c.request(doc, party);
+    // 턴을 끝낸 AI 대화는 사람이 [Allow] 를 누르면 그 대화의 watch 가 깨운다(rawdev 2026-12-09). 받은 커서를 쓰지 않고 두지 않게 함께 적는다
     if (party.kind === 'ai') {
       throw await refuse(
-        `${person.name} is editing this work on the screen and holds the cursor. This request changed nothing. A request for the cursor was sent to ${person.name}. Tell your user that you are waiting for ${person.name} to allow it, and send again when it is allowed. Memos can be used even now`,
+        `${person.name} is editing this work on the screen and holds the cursor. This request changed nothing. A request for the cursor was sent to ${person.name}. Tell your user that you are waiting for ${person.name} to allow it, and send again when it is allowed. If you end your turn, the watch of your conversation wakes you when it is allowed; then continue, or call done right away if nothing is left. Memos can be used even now`,
         'cursor_with_person',
         request,
       );

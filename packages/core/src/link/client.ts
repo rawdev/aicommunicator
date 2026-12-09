@@ -11,7 +11,7 @@ import type { FetchLike, Transport } from '@modelcontextprotocol/sdk/shared/tran
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { LinkActivity, TOOL_ACTIONS } from './activity.ts';
-import { callDef, withoutOAuth, type ConnectionDef, type ConnectionSecrets, type HttpConnectionDef } from './connections.ts';
+import { callDef, withoutOAuth, type ConnectionDef, type ConnectionSecrets, type HttpConnectionDef, type StdioConnectionDef } from './connections.ts';
 import { limitedFetch, RESPONSE_LIMIT_BYTES, ResponseTooLargeError, responseScope, responseTooLargeText } from './limit.ts';
 import { DEFAULT_STORAGE } from '../store/routing.ts';
 
@@ -27,18 +27,24 @@ export type TransportFactory = (name: string, def: ConnectionDef, secrets: Conne
  * fetch 는 이미 한도를 두었다.
  */
 export const defaultTransport: TransportFactory = (_name, def, secrets, http) => {
-  if (def.transport === 'stdio') {
-    return new StdioClientTransport({
-      command: def.command,
-      args: def.args,
-      ...(def.cwd ? { cwd: def.cwd } : {}),
-      env: { ...def.env, ...secrets?.env },
-      stderr: 'ignore',
-      maxBufferSize: RESPONSE_LIMIT_BYTES,
-    });
-  }
+  if (def.transport === 'stdio') return stdioTransport(def, secrets);
   return new StreamableHTTPClientTransport(new URL(def.url), { requestInit: { headers: { ...secrets?.headers } }, fetch: http ? http.fetch : limitedFetch() });
 };
+
+/**
+ * 표준 입출력 서버의 전송. 외부 연결은 stderr 를 버린다(ignore). 중개기는 받아 두고(pipe) Relays 가 데이터 폴더의 파일에 적는다(relay.md 13절
+ * 15번, rawdev 2026-12-09). pipe 로 받은 쪽은 읽어 주지 않으면 프로세스가 stderr 에 쓰다 멈추므로, 받는 쪽이 늘 읽어야 한다.
+ */
+export function stdioTransport(def: StdioConnectionDef, secrets: ConnectionSecrets | null, stderr: 'ignore' | 'pipe' = 'ignore'): StdioClientTransport {
+  return new StdioClientTransport({
+    command: def.command,
+    args: def.args,
+    ...(def.cwd ? { cwd: def.cwd } : {}),
+    env: { ...def.env, ...secrets?.env },
+    stderr,
+    maxBufferSize: RESPONSE_LIMIT_BYTES,
+  });
+}
 
 /**
  * 표준 입출력 서버가 보낸 줄 하나가 읽기 버퍼 한도를 넘었다. MCP SDK(1.32)의 ReadBuffer 가 이 글로 오류를 내고 연결을 닫는다. SDK 가

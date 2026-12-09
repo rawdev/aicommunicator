@@ -4,7 +4,7 @@
 // 사람이 화면에서 선택과 말을 보내도 깨운다(rawdev 2026-11-18). AI 가 read_selection 으로 읽은 선택으로는 다시 깨우지 않는다.
 // AI 가 create_document 로 연 시작할 작업을 사람이 선택창에서 고르거나 취소해도 깨운다(032 2.4절 5번). 작업이 없거나 여럿이어도 그 결과를 기다린다.
 import path from 'node:path';
-import type { SwitchProposalView, WaitingRead, WaitingSelection } from '@aic/protocol';
+import type { SwitchProposalView, WaitingCursor, WaitingRead, WaitingSelection } from '@aic/protocol';
 import { DEFAULT_PORT, defaultDataDir, type Layout } from './paths.ts';
 
 export interface WatchOptions {
@@ -23,7 +23,7 @@ export interface WatchOptions {
 }
 
 export type WatchWake =
-  | { kind: 'switch' | 'selection'; key: string; id: string; document: string }
+  | { kind: 'switch' | 'selection' | 'cursor'; key: string; id: string; document: string }
   | { kind: 'start'; key: string; id: string; document?: string; status: StartOutcome['status'] };
 
 type WatchObservation = { wake?: WatchWake; document?: string };
@@ -90,6 +90,14 @@ export function selectionWakeLine(documentId: string, s: WaitingSelection, waiti
   if (waiting.more > 0) lines.push(`- Read the other ${waiting.more} with read_changes.`);
   lines.push(`Read selection ${s.id} with read_selection and do what the person said. Tell the person what you did in one or two sentences, then ${runAgain(documentId)}`);
   return lines.join('\n');
+}
+
+/**
+ * 쥔 사람이 [Allow] 를 눌러 커서가 이 대화로 왔을 때 깨우는 글(rawdev 2026-12-09). cursor_with_person 으로 거절된 AI 가 턴을 끝냈으면 허락을 모른 채
+ * 커서를 쥐고 있게 되므로, 하던 고침을 잇거나 할 것이 없으면 곧바로 done 으로 돌려주게 한다.
+ */
+export function cursorWakeLine(documentId: string, c: WaitingCursor): string {
+  return `${oneLine(c.name)} allowed your request for the cursor on work ${documentId}, so you now hold the cursor. Continue the change you were asked to make. If nothing is left to do, call any tool of this work with done: true right away so the person can edit. Then ${runAgain(documentId)}`;
 }
 
 /** 코어가 /waiting 에 싣는 시작할 작업의 결과(032 2.4절 5번). 코어의 workstart.ts 의 StartView 가운데 쓰는 칸이다. */
@@ -341,6 +349,8 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
       const wakes: WatchWake[] = [];
       const p = r.proposal;
       const s = waiting.selection;
+      // [Allow] 로 이 대화에 넘어온 커서가 먼저다(rawdev 2026-12-09). 커서를 쥔 채 아무것도 하지 않으면 사람이 기다린다
+      if (waiting.cursor) wakes.push({ kind: 'cursor', key: JSON.stringify(['cursor', documentId, waiting.cursor.request, waiting.cursor.at]), id: waiting.cursor.request, document: documentId });
       if (p && needsAiAnswer(p)) {
         wakes.push({ kind: 'switch', key: JSON.stringify(['switch', documentId, p.id, p.createdAt, p.humanBase, p.aiAnswer?.base]), id: p.id, document: documentId });
       }
@@ -348,6 +358,8 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
       if (s) wakes.push({ kind: 'selection', key: JSON.stringify(['selection', documentId, s.id, s.at]), id: s.id, document: documentId });
       return observed(wakes, documentId);
     }
+    // /waiting 이 커서의 깨우기를 이미 가져갔으므로 다른 것보다 먼저 알린다(rawdev 2026-12-09). 커서를 켠 코어에는 AI 의 답을 기다리는 제안이 없다
+    if (waiting?.cursor) return { code: 0, line: cursorWakeLine(documentId, waiting.cursor) };
     if (needsAiAnswer(r.proposal)) return { code: 0, line: wakeLine(documentId, r.proposal!, waiting) };
     if (waiting?.start) return { code: 0, line: startWakeLine(waiting.start, documentId) };
     if (waiting?.selection) return { code: 0, line: selectionWakeLine(documentId, waiting.selection, waiting) };
@@ -378,9 +390,10 @@ async function watch(o: WatchOptions, observe?: { pending?: string; thread?: str
         while ((cut = buffer.indexOf('\n\n')) >= 0) {
           const block = buffer.slice(0, cut);
           buffer = buffer.slice(cut + 2);
-          // 종류 없는 알림은 revision 이다. 옮기기 제안, 사람의 선택, 시작할 작업이 바뀐 알림만 본다.
+          // 종류 없는 알림은 revision 이다. 옮기기 제안, 사람의 선택, 시작할 작업, 커서를 쥔 쪽이 바뀐 알림만 본다. 커서는 [Allow] 로 이 대화에
+          // 넘어온 것을 깨운다(rawdev 2026-12-09)
           const kind = block.split('\n').find((line) => line.startsWith('event:'))?.slice('event:'.length).trim();
-          if (kind !== 'switch' && kind !== 'selection' && kind !== 'start') continue;
+          if (kind !== 'switch' && kind !== 'selection' && kind !== 'start' && kind !== 'cursor') continue;
           const found = await check(documentId);
           if (found) return found;
         }

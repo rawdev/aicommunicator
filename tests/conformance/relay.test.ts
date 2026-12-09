@@ -10,13 +10,19 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { canonicalJson, type OperationOk } from '@aic/protocol';
 import {
+  AI_ID,
+  Auth,
   connectionInfos,
   fixedConnections,
   MemoryRelayApprovals,
   MemoryRelayLog,
   MemorySecretStore,
   parseConnections,
+  Participants,
   Relays,
+  RELAY_SEEN_MS,
+  RelayStderrLog,
+  relayStderrFile,
   type ConnectionDef,
   type RelayCallOk,
   type RelayFail,
@@ -57,6 +63,10 @@ interface Setup {
   timeoutMs?: number;
   idleMs?: number;
   responseLimitBytes?: number;
+  /** 중개기의 시계. 커서 없이 저장되는 때(RELAY_SEEN_MS)를 넘기는 시험이 바꾼다. */
+  clock?: () => number;
+  /** 주면 그 한도로 중개기의 stderr 를 시험 폴더의 relay-<연결>.log 에 적는다(rawdev 2026-12-09). */
+  stderrLimit?: number;
 }
 
 /**
@@ -77,7 +87,7 @@ async function relayWorld(o: Setup = {}) {
       requires: {
         os: 'any',
         external: [
-          { name: 'Company DB', kind: 'relay', account: 'none', install: true, relay: { connection: 'company-db', actions: ['read_view', 'send_row', 'slow', 'big', 'fail', 'shape', 'not_in_relay'] } },
+          { name: 'Company DB', kind: 'relay', account: 'none', install: true, relay: { connection: 'company-db', actions: ['read_view', 'send_row', 'slow', 'big', 'fail', 'shape', 'crash', 'noise', 'not_in_relay'] } },
           { name: 'Tools', kind: 'relay', account: 'none', install: true, relay: { connection: 'tools-mcp', actions: ['query', 'delete_all', 'echo_text', 'new_tool'] } },
           { name: 'Plain', kind: 'relay', account: 'none', install: true, relay: { connection: 'plain-stdio', actions: ['read_view'] } },
         ],
@@ -94,7 +104,8 @@ async function relayWorld(o: Setup = {}) {
   const secrets = new MemorySecretStore({ 'company-db': { env: { AIC_TEST_RELAY_TOKEN: TOKEN } } });
   const approvals = new MemoryRelayApprovals();
   const log = new MemoryRelayLog();
-  const relays = new Relays(w.engine, { secrets, approvals, log, ...(o.timeoutMs ? { timeoutMs: o.timeoutMs } : {}), ...(o.idleMs ? { idleMs: o.idleMs } : {}), ...(o.responseLimitBytes ? { responseLimitBytes: o.responseLimitBytes } : {}) });
+  const relays = new Relays(w.engine, { secrets, approvals, log, ...(o.timeoutMs ? { timeoutMs: o.timeoutMs } : {}), ...(o.idleMs ? { idleMs: o.idleMs } : {}), ...(o.responseLimitBytes ? { responseLimitBytes: o.responseLimitBytes } : {}), ...(o.clock ? { clock: o.clock } : {}), ...(o.stderrLimit ? { stderrLog: new RelayStderrLog(dir, o.stderrLimit) } : {}) });
+  const stderrFile = path.join(dir, relayStderrFile('company-db'));
   const notices: Array<{ kind: string; id: string }> = [];
   w.engine.onNotice = (_doc, kind, id) => notices.push({ kind, id });
   const screen = await w.tx((t) => w.engine.editing(t));
@@ -113,7 +124,7 @@ async function relayWorld(o: Setup = {}) {
     await relays.close();
     await w.storage.close();
   };
-  return { ...w, plugin, dir, relayLog, toolsLog, toolsFile, defs, secrets, approvals, log, relays, notices, screen, view, approve, call, events, close };
+  return { ...w, plugin, dir, relayLog, stderrFile, toolsLog, toolsFile, defs, secrets, approvals, log, relays, notices, screen, view, approve, call, events, close };
 }
 
 test('연결 정의: relay 는 표준 입출력에만, relayCallsPerHour 는 중개기에만이고 0 에서 100000 이다. 중개기 연결은 AI 와 외부 연결의 목록에 없다', () => {
@@ -706,4 +717,116 @@ test('외부 연결은 중개기 연결을 쓰지 못한다: AI 의 add_instance
   } finally {
     await t.close();
   }
+});
+
+test('중개기 결과의 쓰기(relay.md 2절 12번, rawdev 2026-12-09): 그 화면이 최근에 그 연결을 불러 성공했으면 relay 표시가 붙은 사람의 쓰기는 커서 없이 저장되고 쥔 쪽을 바꾸지 않는다. 최근의 성공이 없으면 보통의 커서 규칙이다', async () => {
+  let now = Date.now();
+  const t = await relayWorld({ clock: () => now });
+  try {
+    t.engine.cursorOn = true;
+    const people = new Participants(t.storage, new Auth(t.storage));
+    await people.load();
+    const mina = (await people.add('human', 'Mina')).participant.id;
+    await t.engine.joinWork(t.documentId, mina);
+    const minaCtx = { documentId: t.documentId, participant: mina };
+    const cursor = () => t.engine.cursors.view(t.documentId);
+    const node = (...names: string[]) => names.map((name) => ({ op: 'node.add', input: { name, kind: '인물' } }));
+    const relayWrite = async (...names: string[]) => t.apply(t.human, await t.latest(), node(...names), { relay: 'Company DB' });
+
+    // 아직 부르지 않았다. 표시가 있어도 보통의 규칙이라 빈 커서를 사람이 쥔다
+    ok(await relayWrite('부르기 전'));
+    assert.equal(cursor().holder, 'human');
+    assert.equal((await t.engine.cursorAction(t.human, { action: 'done' })).ok, true);
+    // AI 가 쥐면 표시가 있어도 cursor_with_ai 로 거절된다
+    ok(await t.apply(t.ai, await t.latest(), node('AI 의 고침')));
+    assert.equal(cursor().holder, 'ai');
+    fail(await relayWrite('AI 가 쥔 동안'), 'INVALID_STATE', 'cursor_with_ai');
+    // 실패한 호출로는 되지 않는다
+    await t.approve();
+    fail(await t.call('fail', {}), 'NOT_FOUND', 'relay_error');
+    fail(await relayWrite('실패 뒤'), 'INVALID_STATE', 'cursor_with_ai');
+
+    // 성공한 호출 뒤에는 AI 가 쥔 동안에도 저장되고 커서는 AI 에게 그대로다. 한 요청의 여러 조작이 모두 표시의 것이다
+    assert.equal((await t.call('read_view', { view: 'orders' })).ok, true);
+    const saved = ok(await relayWrite('주문 1', '주문 2'));
+    assert.deepEqual({ holder: cursor().holder, participant: cursor().participant }, { holder: 'ai', participant: AI_ID });
+    assert.ok(saved.revision);
+    // AI 가 돌려주어 빈 상태면 저장되고 빈 상태 그대로다
+    assert.equal(t.engine.cursors.release(t.documentId, AI_ID), true);
+    assert.equal(cursor().holder, null);
+    ok(await relayWrite('주문 3'));
+    assert.equal(cursor().holder, null, '빈 커서를 쥐지 않는다');
+    // 다른 사람이 쥔 동안에도 저장되고 그 사람이 그대로 쥔다. 표시 없는 쓰기는 지금처럼 거절된다
+    assert.equal((await t.engine.cursorAction(minaCtx, { action: 'edit' })).ok, true);
+    ok(await relayWrite('주문 4'));
+    assert.deepEqual({ holder: cursor().holder, participant: cursor().participant }, { holder: 'human', participant: mina });
+    fail(await t.apply(t.human, await t.latest(), node('표시 없음')), 'INVALID_STATE', 'cursor_with_other_person');
+    // 기준 검사는 그대로다
+    assert.equal((await t.apply(t.human, 'h-없음' as never, node('없는 기준'), { relay: 'Company DB' })).ok, false);
+    // AI 는 표시를 달 수 없다. 커서를 보기 전에 person_only 로 거절되고 요청도 접수하지 않는다
+    const requests = t.engine.cursors.view(t.documentId, minaCtx).requests?.length ?? 0;
+    fail(await t.apply(t.ai, await t.latest(), node('AI 의 표시'), { relay: 'Company DB' }), 'PERMISSION_DENIED', 'person_only');
+    assert.equal(t.engine.cursors.view(t.documentId, minaCtx).requests?.length ?? 0, requests);
+    // 다른 화면 인스턴스나 다른 연결의 성공은 이 화면의 것이 아니다
+    assert.equal(t.engine.relayCallSeen(t.documentId, 'p-다른 화면', 'company-db'), false);
+    assert.equal(t.engine.relayCallSeen(t.documentId, t.screen, 'tools-mcp'), false);
+    assert.equal(t.engine.relayCallSeen(t.documentId, t.screen, 'company-db'), true);
+    // 성공한 때에서 RELAY_SEEN_MS 가 지나면 보통의 규칙이다
+    now += RELAY_SEEN_MS + 1;
+    fail(await relayWrite('10분 뒤'), 'INVALID_STATE', 'cursor_with_other_person');
+  } finally {
+    await t.close();
+  }
+});
+
+test('중개기의 stderr(relay.md 13절 15번, rawdev 2026-12-09): 데이터 폴더의 relay-<연결>.log 에 줄마다 시각을 붙여 남기고 인증 정보의 값은 지운다. 답하기 전에 끝나면 relay_closed 에 그 파일 이름과 종료 코드를 싣고 stderr 의 글은 싣지 않는다', async () => {
+  const t = await relayWorld({ stderrLimit: 1024 * 1024 });
+  try {
+    await t.approve();
+    const r = fail(await t.call('crash', { code: 7, reason: 'db login failed' }), 'TOOL_FAILURE', 'relay_closed');
+    assert.equal(r.summary, 'The relay process company-db ended with exit code 7 before it answered. Its error output is in relay-company-db.log in the AIC data folder');
+    assert.deepEqual(r.details, { connection: 'company-db', log: 'relay-company-db.log', exitCode: 7 });
+    assert.ok(!JSON.stringify(r).includes('db login failed'), 'stderr 의 글은 화면에 가지 않는다');
+    await until(() => fs.existsSync(t.stderrFile) && fs.readFileSync(t.stderrFile, 'utf8').includes('last words without newline'), 'stderr 기록');
+    const text = fs.readFileSync(t.stderrFile, 'utf8');
+    assert.match(text, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z relay failing: token=\[secret\] reason=db login failed$/m);
+    assert.match(text, /^\d{4}-\d\d-\d\dT[\d:.]+Z last words without newline$/m, '줄바꿈 없이 끝난 조각도 남긴다');
+    assert.match(text, /^\d{4}-\d\d-\d\dT[\d:.]+Z \[aic\] The relay process ended with exit code 7\.$/m);
+    assert.ok(!text.includes(TOKEN), '인증 정보의 값은 지운다');
+    // 다음 호출은 새 프로세스를 띄운다. 코어가 끝낸 것은 그렇게 적는다
+    assert.equal((await t.call('read_view', { view: 'orders' })).ok, true);
+    await t.relays.disconnect(t.human, { connection: 'company-db' });
+    await until(() => fs.readFileSync(t.stderrFile, 'utf8').includes('[aic] AIC ended the relay process'), '코어가 끝낸 줄');
+  } finally {
+    await t.close();
+  }
+});
+
+test('중개기의 stderr 기록은 한도를 넘으면 새 쪽 절반만 남긴다. 적을 곳이 없으면 읽어 버려 중개기가 stderr 에 쓰다 멈추지 않는다(rawdev 2026-12-09)', async () => {
+  const t = await relayWorld({ stderrLimit: 4096 });
+  try {
+    await t.approve();
+    assert.equal((await t.call('noise', { lines: 200 })).ok, true);
+    await until(() => fs.existsSync(t.stderrFile) && fs.readFileSync(t.stderrFile, 'utf8').includes('noise line 199 '), '마지막 줄');
+    const size = fs.statSync(t.stderrFile).size;
+    assert.ok(size <= 4096, `${size}`);
+    const text = fs.readFileSync(t.stderrFile, 'utf8');
+    assert.ok(!text.includes('noise line 0 '), '옛 줄은 지웠다');
+    assert.match(text, /^\d{4}-\d\d-\d\dT[\d:.]+Z noise line \d+ x+\n/, '잘린 줄로 시작하지 않는다');
+  } finally {
+    await t.close();
+  }
+  // 적을 곳이 없는 Relays(엔진만 쓰는 곳). 파이프 버퍼보다 많이 써도 답한다
+  const quiet = await relayWorld();
+  try {
+    await quiet.approve();
+    assert.equal((await quiet.call('noise', { lines: 3000 })).ok, true);
+    assert.equal(fs.existsSync(quiet.stderrFile), false);
+  } finally {
+    await quiet.close();
+  }
+  // 파일 이름: 파일 이름에 쓰지 못하는 글자는 바꾸고, 바꾸었으면 해시를 붙여 다른 연결과 겹치지 않게 한다
+  assert.equal(relayStderrFile('company-db'), 'relay-company-db.log');
+  assert.match(relayStderrFile('../evil:db'), /^relay-\.\._evil_db-[0-9a-f]{8}\.log$/);
+  assert.notEqual(relayStderrFile('a/b'), relayStderrFile('a_b'));
 });

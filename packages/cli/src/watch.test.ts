@@ -1322,3 +1322,122 @@ test('소스로 켠 aic watch --timeout 1 은 run.json 의 주소로 붙어 한 
     await started.stop();
   }
 });
+
+/**
+ * 커서 깨우기의 준비(rawdev 2026-12-09). 사람이 작업 doc 에서 [Edit] 으로 커서를 쥐고, ai 의 쓰기가 cursor_with_person 으로 거절되어 요청이 접수된다.
+ * 접수된 요청의 id 를 돌려준다. 허락은 시험이 따로 누른다.
+ */
+async function cursorAsked(started: Started, ai: Client, doc: string, requestId: string): Promise<string> {
+  const edit = await human(started, `/api/documents/${doc}/cursor`, { action: 'edit' });
+  assert.equal(edit.ok, true, JSON.stringify(edit));
+  const base = (await human(started, `/api/documents/${doc}/instances`)).latest;
+  const refused = await call(ai, 'apply_operation', { document: doc, request_id: requestId, base_revision: base, steps: [{ op: 'node.add', input: { name: requestId, kind: '인물' } }] });
+  assert.equal(refused.reason, 'cursor_with_person', JSON.stringify(refused));
+  assert.match(String(refused.summary ?? refused.message), /If you end your turn, the watch of your conversation wakes you when it is allowed/);
+  const requests = (await human(started, `/api/documents/${doc}/instances`)).cursor.requests as Array<{ id: string }>;
+  assert.equal(requests.length, 1, JSON.stringify(requests));
+  return requests[0].id;
+}
+const peekWaiting = async (started: Started, doc: string, thread?: string, take = false) =>
+  (await (await fetch(`${started.core.url}/api/documents/${doc}/${take ? 'waiting' : 'watch-waiting'}${thread ? `?thread=${thread}` : ''}`, { headers: { authorization: `Bearer ${started.core.keys.ai}` } })).json()) as { ok: boolean; cursor?: { request: string; name: string; at: string } | null };
+
+test('[Allow] 로 커서를 받은 Codex 대화만 그 watcher 가 깨운다. 같은 AI 키의 다른 Codex 대화는 깨지 않고, 받은 대화가 작업 도구를 부르면 깨우기가 사라진다(rawdev 2026-12-09)', { timeout: 90_000 }, async () => {
+  const data = tmp();
+  const started = await startWithoutCodexWatch(data);
+  const TA = '66666666-6666-4666-8666-666666666661';
+  const TB = '66666666-6666-4666-8666-666666666662';
+  const a = await connectAi(started, 'codex-mcp-client');
+  const b = await connectAi(started, 'codex-mcp-client');
+  let wa: ReturnType<typeof codexWatcher> | null = null;
+  let wb: ReturnType<typeof codexWatcher> | null = null;
+  try {
+    assert.equal((await call(a, 'start_work', { client: 'codex', codex_thread: TA })).ok, true);
+    assert.equal((await call(b, 'start_work', { client: 'codex', codex_thread: TB })).ok, true);
+    const made = await choose(started.core.url, started.core.keys.human, await call(a, 'create_document', { title: '커서 깨우기', plugin: 'aic.story' }));
+    const doc = made.documentId;
+    assert.equal((await call(a, 'list_documents', {})).start.document, doc);
+    await a.callTool({ name: 'read_concept', arguments: { document: doc } });
+    await b.callTool({ name: 'read_concept', arguments: { document: doc } });
+    const request = await cursorAsked(started, a, doc, 'a-refused');
+    wa = codexWatcher(started, data, TA);
+    wb = codexWatcher(started, data, TB);
+    const [watchA, watchB] = [wa, wb];
+    await waitFor(() => watchA.logs.some((l) => l.includes(`Watching that work.`)) && watchB.logs.some((l) => l.includes(`Watching that work.`)), '두 watcher 가 작업을 지켜봄');
+    assert.equal((await peekWaiting(started, doc, TA)).cursor, null, '허락 전에는 깨울 것이 없다');
+
+    // 사람이 [Allow] 를 누른다. 커서가 A 로 가고 A 의 watcher 만 깨운다
+    const allowed = await human(started, `/api/documents/${doc}/cursor`, { action: 'allow', request });
+    assert.equal(allowed.ok, true, JSON.stringify(allowed));
+    await waitFor(() => watchA.sent.some((x) => x.kind === 'cursor'), 'A 의 커서 깨우기');
+    const wake = watchA.sent.find((x) => x.kind === 'cursor')!;
+    assert.deepEqual({ id: wake.id, document: wake.document }, { id: request, document: doc });
+    assert.match(codexWakeMessage(wake), /The person allowed your request for the cursor on work .+, so you now hold the cursor\. Continue the change you were asked to make\. If nothing is left to do, call any tool of this work with done: true right away/);
+    await sleep(1500);
+    assert.ok(!watchB.sent.some((x) => x.kind === 'cursor'), `B 를 깨웠다: ${JSON.stringify(watchB.sent)}`);
+    assert.equal((await peekWaiting(started, doc, TB)).cursor, null, 'B 의 대화 번호로는 보이지 않는다');
+    assert.equal((await peekWaiting(started, doc)).cursor, null, '대화 번호 없는 aic watch 는 Codex 대화의 커서로 깨지 않는다');
+    assert.equal((await peekWaiting(started, doc, TA)).cursor?.request, request, 'Codex 의 watcher 는 가져가지 않고 본다');
+
+    // A 가 작업 도구를 부르면(깨어나 일함) 깨우기가 사라지고, watcher 는 처리된 것으로 본다
+    const base = (await human(started, `/api/documents/${doc}/instances`)).latest;
+    const wrote = await call(a, 'apply_operation', { document: doc, request_id: 'a-after', base_revision: base, steps: [{ op: 'node.add', input: { name: '허락 뒤', kind: '인물' } }], done: true });
+    assert.equal(wrote.ok, true, JSON.stringify(wrote));
+    assert.equal((await peekWaiting(started, doc, TA)).cursor, null);
+    assert.equal((await human(started, `/api/documents/${doc}/instances`)).cursor.holder, null, 'done 으로 돌려주었다');
+    await sleep(3000);
+    assert.equal(watchA.sent.filter((x) => x.kind === 'cursor').length, 1, '같은 허락으로 다시 깨우지 않는다');
+  } finally {
+    for (const w of [wa, wb]) {
+      w?.stop.abort();
+      await w?.done.catch(() => undefined);
+    }
+    for (const c of [a, b]) await c.close();
+    await started.stop();
+  }
+});
+
+test('[Allow] 로 커서를 받은 Codex 가 아닌 대화는 aic watch 가 한 번 깨운다. 그 AI 의 Codex 가 아닌 대화가 둘이면 어느 aic watch 의 것인지 몰라 아무도 깨우지 않는다(rawdev 2026-12-09)', { timeout: 90_000 }, async () => {
+  const data = tmp();
+  const started = await startWithoutCodexWatch(data);
+  const TB = '77777777-7777-4777-8777-777777777772';
+  const a = await connectAi(started, 'claude-code');
+  const b = await connectAi(started, 'codex-mcp-client');
+  let c: Client | null = null;
+  try {
+    assert.equal((await call(b, 'start_work', { client: 'codex', codex_thread: TB })).ok, true);
+    const made = await choose(started.core.url, started.core.keys.human, await call(a, 'create_document', { title: '커서 깨우기 2', plugin: 'aic.story' }));
+    const doc = made.documentId;
+    assert.equal((await call(a, 'list_documents', {})).start.document, doc);
+    const request = await cursorAsked(started, a, doc, 'claude-refused');
+    // aic watch 를 켠 채로 사람이 [Allow] 를 누른다
+    const watching = runWatch({ url: started.core.url, key: started.core.keys.ai, document: doc, timeoutMs: 20_000 });
+    await sleep(500);
+    const allowed = await human(started, `/api/documents/${doc}/cursor`, { action: 'allow', request });
+    assert.equal(allowed.ok, true, JSON.stringify(allowed));
+    const r = await watching;
+    assert.equal(r.code, 0, r.line);
+    assert.match(r.line, new RegExp(`^.+ allowed your request for the cursor on work ${doc}, so you now hold the cursor\\. Continue the change you were asked to make\\. If nothing is left to do, call any tool of this work with done: true right away so the person can edit\\. Then `));
+    assert.match(r.line, new RegExp(`--document ${doc}`));
+    assert.equal((await peekWaiting(started, doc, undefined, true)).cursor, null, 'aic watch 는 한 번만 가져간다');
+    assert.equal((await peekWaiting(started, doc, TB)).cursor, null, '같은 AI 키의 Codex 대화 B 에게는 없다');
+
+    // 돌려주고 다시: 이번에는 Codex 가 아닌 대화가 둘이다. 어느 aic watch 가 A 의 것인지 몰라 아무도 깨우지 않는다
+    await a.callTool({ name: 'read_changes', arguments: { document: doc, done: true } });
+    assert.equal((await human(started, `/api/documents/${doc}/instances`)).cursor.holder, null, 'done 으로 돌려주었다');
+    c = await connectAi(started, 'claude-code');
+    await c.callTool({ name: 'read_concept', arguments: { document: doc } });
+    const again = await cursorAsked(started, a, doc, 'claude-refused-2');
+    assert.equal((await human(started, `/api/documents/${doc}/cursor`, { action: 'allow', request: again })).ok, true);
+    assert.equal((await human(started, `/api/documents/${doc}/instances`)).cursor.holder, 'ai', '커서는 A 에게 갔다');
+    assert.equal((await peekWaiting(started, doc, undefined, true)).cursor, null, '둘이면 누구도 깨우지 않는다');
+    // 하나가 닫혀 하나만 남으면 그 대화의 것으로 본다(아직 A 가 요청을 보내지 않았다)
+    await (c.transport as StreamableHTTPClientTransport).terminateSession();
+    await c.close();
+    c = null;
+    await sleep(300);
+    assert.equal((await peekWaiting(started, doc, undefined, true)).cursor?.request, again);
+  } finally {
+    for (const x of [a, b, c]) await x?.close();
+    await started.stop();
+  }
+});

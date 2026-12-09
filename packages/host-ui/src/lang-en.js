@@ -1328,6 +1328,8 @@ globalThis.AIC_LANG_EN = {
   '중개기가 시간 안에 답하지 않아 호출을 취소했습니다': 'The relay did not answer in time, so the call was cancelled',
   '중개기 호출을 취소했습니다': 'The relay call was cancelled',
   '중개기 프로세스가 답하기 전에 끝났습니다': 'The relay process ended before it answered',
+  '종료 코드는 {code} 입니다': 'Its exit code is {code}',
+  '오류 출력은 AIC 데이터 폴더의 {log} 에 있습니다': 'Its error output is in {log} in the AIC data folder',
   '중개기가 MCP 프로토콜 오류로 답했습니다': 'The relay answered with an MCP protocol error',
   '중개기가 {error} 로 답했습니다': 'The relay answered {error}',
   '도구를 하나 이상 골라야 합니다': 'Pick at least one tool',

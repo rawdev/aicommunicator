@@ -154,6 +154,7 @@ MCP 서버는 쉬고 있는 AI 를 다시 부를 수 없다. 사람은 AI 가 �
 1. **AI 의 답이 필요한 옮기기 제안.** 상태가 `waiting_ai` 이고 AI 의 마지막 답이 반대가 아닌 것이다. 명령은 기준 revision 과 AI 가 아직 보지 않은 변경의 요약을 한 줄로 내고 끝난다. 사람의 변경이 없으면 AI 는 그 기준으로 `answer_switch` 를 바로 한 번 부르고, 있으면 요약을 보고 판단하며 더 볼 때만 `read_changes` 를 부른다. 도구 호출이 셋에서 하나로 준다.
 2. **AI 가 아직 `read_selection` 으로 읽지 않은 사람의 선택.** 읽은 선택으로는 다시 깨우지 않고, 코어가 켜지기 전에 만든 선택으로도 깨우지 않는다. 제안과 선택이 함께 있으면 제안이 먼저다.
 3. **`create_document` 창의 결과.** 사람이 고르거나 취소하면 명령이 결과와 작업 id 를 알리고 끝난다.
+4. **[허락] 으로 이 대화에 넘어온 커서(종류 `cursor`, rawdev 2026-12-09).** AI 가 `cursor_with_person` 으로 거절되어 요청을 남기고 턴을 끝냈는데 사람이 [허락] 을 누르면, 커서는 그 대화에 있지만 AI 는 모른다. 명령은 `<이름> allowed your request for the cursor on work <작업>, so you now hold the cursor. Continue the change you were asked to make. If nothing is left to do, call any tool of this work with done: true right away so the person can edit.` 에 다시 켜라는 글을 붙여 내고 끝난다. 다른 깨우기보다 먼저다. 받은 대화만 깨운다. Codex 대화의 watcher 는 대화 번호로, 대화 번호 없는 `aic watch` 는 그 AI 키의 Codex 가 아닌 MCP 세션이 하나뿐일 때만 받는다. 가르지 못하면 아무도 깨우지 않는다([cursor.md](cursor.md) 6절 5번).
 
 명령 하나는 작업 하나를 지켜본다. AI 는 일하는 작업마다 `--document <작업 id>` 를 붙여 하나씩 켜 두고, 다른 작업에서 일을 시작하면 그 작업의 명령도 켠다(GUIDE 의 "Watching for switches and selections", 2026-12-07). `--document` 없이 켠 명령은 작업이 하나면 그 작업을, 여럿이면 사람이 화면에서 마지막으로 연 작업을 지켜본다. 화면에서 연 작업이 없을 때만 코드 2 로 끝난다. 사람이 연 작업은 이 컴퓨터의 사람(`human-1`)이 작업의 알림 연결을 연 것으로 알고 메모리에만 둔다. GUIDE 와 Claude Code 의 깨우기 안내("It watches one work; start one for each work you work in.")의 문장은 코어 세션이 제안한 것을 rawdev 가 그대로 골랐다("“고칠 문장(제안)” 추천대로 수정").
 
@@ -163,7 +164,7 @@ MCP 서버는 쉬고 있는 AI 를 다시 부를 수 없다. 사람은 AI 가 �
 
 ### 5.3 읽는 방법
 
-명령은 AI 키로 작업의 알림(`GET /api/documents/:id/events`)을 듣다가, 깨울 일이 있으면 `GET /api/documents/:id/waiting` 하나만 읽는다. 응답은 마지막 revision, 열린 제안(`proposal`), 아직 읽지 않은 선택(`selection`), 요청한 참여자의 몫이 아닌 아직 공통에 들지 않은 변경의 요약(열 개까지, 나머지는 개수)이다. 이 읽기는 읽기 전용 저장 작업이라 원격 DB 에서도 작업의 잠금을 기다리지 않는다.
+명령은 AI 키로 작업의 알림(`GET /api/documents/:id/events`)을 듣다가, 깨울 일이 있으면 `GET /api/documents/:id/waiting` 하나만 읽는다. 응답은 마지막 revision, 열린 제안(`proposal`), 아직 읽지 않은 선택(`selection`), [허락] 으로 이 watch 의 대화에 넘어온 커서(`cursor`, `{ request, name, at }` 이나 null, rawdev 2026-12-09), 요청한 참여자의 몫이 아닌 아직 공통에 들지 않은 변경의 요약(열 개까지, 나머지는 개수)이다. 이 읽기는 읽기 전용 저장 작업이라 원격 DB 에서도 작업의 잠금을 기다리지 않는다.
 
 ### 5.4 꺼진 watch 알리기
 

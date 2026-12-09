@@ -408,6 +408,23 @@ export function startCoreServer(opts: {
     return ![...sessions.values()].some((s) => s.chat?.codexThread === thread);
   };
   /**
+   * [Allow] 로 커서를 받은 AI 대화(MCP 세션)가 이 watch 의 대화인가(rawdev 2026-12-09). 그 대화만 깨우고 다른 대화는 깨우지 않는다.
+   * - Codex 대화의 watcher(thread): 받은 세션의 Codex 대화 번호가 같을 때만이다. 번호를 모르는 Codex 대화(start_work 에 codex_thread 를 넘기지 않았고
+   *   코어가 watcher 를 잇지도 못함)는 어느 watcher 의 것인지 몰라 깨우지 않는다.
+   * - aic watch(thread 없음): 대화 번호를 싣지 않으므로, 받은 세션이 Codex 가 아니고 그 참여자의 열린 MCP 세션 가운데 Codex 가 아닌 것이 그 하나뿐일
+   *   때만이다. Claude Code 대화가 둘 이상 붙어 있으면 어느 aic watch 가 그 대화의 것인지 몰라 아무도 깨우지 않는다.
+   * 세션이 없는 요청(MCP 가 아닌 AI 키)과 닫힌 세션도 깨우지 않는다.
+   */
+  const cursorOwner =
+    (participant: ParticipantId, thread: string | null) =>
+    (session: string | null): boolean => {
+      const s = session ? sessions.get(session) : undefined;
+      if (!s || s.participant !== participant) return false;
+      if (thread) return s.chat?.codexThread === thread;
+      if (isCodexChat(s)) return false;
+      return [...sessions.values()].filter((x) => x.participant === participant && !isCodexChat(x)).length === 1;
+    };
+  /**
    * 아직 작업이 없는 watch 가 사람의 화면에서 고를 작업(rawdev 2026-12-07, 2026-12-09). 마지막으로 연 것부터 보며, 다른 AI 대화가 create_document 로 열어
    * 사람이 고른 작업은 건너뛴다(skipped). 사람이 연 시작이나 시작 없이 만든 작업은 건너뛰지 않는다. 이 컴퓨터의 참여자가 아니면 화면을 주지 않는다.
    */
@@ -1805,8 +1822,12 @@ export function startCoreServer(opts: {
           const fresh = sel && sel.id !== activity.seenSelection(ctx.documentId, ctx.participant) && sel.at >= activity.startedAt ? sel : null;
           // 요청한 참여자가 연 시작할 작업의 결과(032 2.4절 5번). 한 번만 싣는다. 그 watch 의 대화가 연 것만이다(rawdev 2026-12-09). 같은 AI 키의 다른
           // 대화가 연 시작의 결과로 이 대화를 깨우거나 그 작업으로 옮기지 않는다. thread 는 Codex 대화의 watcher 가 붙인다
-          const mine = startOwner((url.searchParams.get('thread') ?? '').toLowerCase() || null);
-          return json(res, 200, { ok: true, ...waiting, selection: fresh, start: startFor(starts.outcomeFor(ctx.participant, m[2] === 'waiting', mine), ctx.local !== false) });
+          const thread = (url.searchParams.get('thread') ?? '').toLowerCase() || null;
+          const mine = startOwner(thread);
+          // [Allow] 로 이 watch 의 대화에 넘어온 커서(rawdev 2026-12-09). aic watch(/waiting)는 한 번만 가져가고, Codex 의 watcher(/watch-waiting)는
+          // 그 대화가 이 작업에 요청을 보내 사라질 때까지 본다
+          const cursor = engine.cursors.allowedWake(ctx.documentId, ctx.participant, cursorOwner(ctx.participant, thread), m[2] === 'waiting');
+          return json(res, 200, { ok: true, ...waiting, selection: fresh, start: startFor(starts.outcomeFor(ctx.participant, m[2] === 'waiting', mine), ctx.local !== false), cursor });
         }
       case 'activity': {
         // 화면의 기다림 상자(032 22절 4번). 이 작업의 AI 참여자마다 메모리의 활동을 붙인다.

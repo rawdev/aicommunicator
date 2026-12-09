@@ -49,8 +49,9 @@
 | 사람의 되돌리기와 다시 하기(화면의 Ctrl+Z, Ctrl+Shift+Z) | 열린 옮기기 제안에 대한 답(`answer_switch`, 띠의 [옮기기], [그대로 두기], [그만 기다리기], [취소]) |
 | | 보고 처리(`settle_reports`), 작업 파일 더하기(`add_file`), 출력 파일 저장(`save_output`, 화면의 저장 버튼 포함) |
 | | 화면 지우기와 되살리기, 화면 그룹, 보관 작업으로 옮기기(모두 사람만 한다) |
+| | 사람 화면이 중개기에서 받은 결과를 적는 쓰기(`relay` 표시가 붙은 `apply_operation`. 그 화면이 10분 안에 그 중개기를 불러 성공했을 때만, 5절) |
 
-- 조작이 섞인 `apply_operation` 은 플러그인 조작이 하나라도 있으면 커서가 필요하다.
+- 조작이 섞인 `apply_operation` 은 플러그인 조작이 하나라도 있으면 커서가 필요하다. `relay` 표시는 요청 하나에 하나라서, 표시가 붙은 요청의 조작은 모두 중개기 결과의 쓰기로 본다.
 - 외부 연결의 보내기(`send_artifact`)는 설계(032 33절 2번)와 GUIDE 에 커서가 필요한 쓰기로 적혀 있다. 그러나 지금 코드(`Links.send` 는 `editingLink` 로 편집 인스턴스만 보고 `requireCursor` 를 부르지 않는다)는 첫 보내기에서 커서를 보지 않는다. 같은 요청 id 로 다시 보낼 때(`Links.again`)만 커서를 본다. 설계와 코드 가운데 어느 쪽이 맞는지 확인이 필요하다.
 - 메모와 작업 의도를 빼 둔 것은 다른 쪽이 고치는 동안에도 사람이 생각을 적을 수 있게 하려는 것이다. 화면의 띠도 "메모는 지금도 쓸 수 있습니다" 라고 알린다.
 - 호스트는 AI 나 다른 사람이 커서를 쥔 동안 사람이 화면에서 작업 파일을 더하는 것을 막는다("AI 가 작업하는 동안에는 파일을 더하지 않습니다", "<이름> 님이 고치는 동안에는 파일을 더하지 않습니다"). 코어의 규칙이 아니라 호스트 화면의 동작이다.
@@ -69,6 +70,7 @@
 - 거절은 모두 아무것도 저장하지 않는다. 응답에 지금 편집 인스턴스(`editing`), 그 쪽에서 본 `cursor`, 요청을 접수했으면 그 요청(`cursorRequest`)을 담는다.
 - 커서는 이 검사를 지나는 때에 넘어간다. 그래서 검사 뒤에 다른 까닭으로 거절된 요청도 빈 커서를 쥔다. 쓰는 쪽이 고쳐서 다시 보낼 것이기 때문이다. 사람도 AI 도 같다.
 - 같은 요청 id 로 다시 보낸 요청은 이 검사 앞에서 저장한 원래 응답을 돌려준다.
+- **중개기 결과의 쓰기(rawdev 2026-12-09).** 사람의 플러그인 화면이 `relay` 표시를 붙여 보낸 쓰기는 이 차례를 보지 않는다. 코어는 먼저 표시를 본다(사람 화면인지, manifest 에 그 이름의 중개기 항목이 있는지, `relayCauseOf`). 그리고 그 작업의 그 화면 인스턴스가 지난 10분(`RELAY_SEEN_MS`, 중개기 프로세스를 쉬게 두는 시간과 같다) 안에 그 항목의 연결을 불러 성공한 적이 있으면 커서 없이 저장하고 쥔 쪽을 바꾸지 않는다. 빈 커서는 빈 채로, AI 나 다른 사람이 쥔 커서는 그대로다. 기준 검사는 그대로 한다. 최근에 성공한 호출이 없으면 표시가 있어도 위의 차례를 그대로 따른다. 사람이 개념을 고친 것이 아니라 화면이 받아 온 바깥 데이터의 기록이기 때문이다. 예전에는 화면이 조회의 요청, 맡음, 실패를 조작으로 적을 때마다 빈 커서를 사람이 쥐어, 사람이 [완료] 를 누를 때까지 AI 가 고치지 못했다. 최근의 성공을 보는 것은 표시만으로 커서를 피하지 못하게 하려는 것이다. 표시를 다는 것은 사람 화면만이라 AI 의 표시는 커서를 보기 전에 `person_only` 로 거절된다([relay.md](relay.md) 2절 12번).
 
 ## 6. 사람이 쥔 커서와 요청
 
@@ -78,10 +80,13 @@
    - 요청에 [허락] 을 누른다. 커서가 요청한 쪽으로 넘어간다.
    - 그 사람의 화면(그 사람의 키로 연 그 작업의 알림 연결)이 모두 닫히고 15초가 지나도 다시 열리지 않는다. 화면을 새로 고치는 동안 놓이지 않게 하려는 것이다. 시간은 환경 변수 `AIC_CURSOR_SCREEN_GRACE_MS`(밀리초)로 바꾸고 0 이면 화면이 닫혀도 돌려주지 않는다. 그 작업에 화면을 한 번도 연 적이 없는 사람(API 로만 쓰는 쪽)은 이 규칙으로 돌려주지 않는다. 요청한 사람의 화면이 모두 닫힌 뒤 [허락] 으로 그 사람에게 넘어온 커서도 같이 15초를 기다린다.
 3. **다른 쪽이 쓰려 할 때.** AI 의 쓰기는 `cursor_with_person`, 다른 사람의 쓰기와 [고치기] 는 `cursor_with_other_person` 으로 거절하고 쥔 사람에게 요청을 접수한다. 쥔 사람의 커서는 누구도 강제로 가져오지 않는다. [강제로 가져오기] 도 `cursor_with_other_person` 으로 거절한다.
-   - AI 에게 가는 글: `<이름> is editing this work on the screen and holds the cursor. This request changed nothing. A request for the cursor was sent to <이름>. Tell your user that you are waiting for <이름> to allow it, and send again when it is allowed. Memos can be used even now`
+   - AI 에게 가는 글: `<이름> is editing this work on the screen and holds the cursor. This request changed nothing. A request for the cursor was sent to <이름>. Tell your user that you are waiting for <이름> to allow it, and send again when it is allowed. If you end your turn, the watch of your conversation wakes you when it is allowed; then continue, or call done right away if nothing is left. Memos can be used even now`
    - 사람에게 가는 코어의 글: `<이름> is editing this work and holds the cursor. This request changed nothing. A request for the cursor was sent to <이름>; the cursor comes to you when <이름> allows it. Memos can be used even now`. 화면은 자기 글 "<이름> 님이 고치는 중입니다. <이름> 님에게 커서를 요청했고, 허락하면 커서가 옵니다. 메모는 지금도 쓸 수 있습니다" 를 보인다.
 4. **요청.** 한 쪽(사람은 참여자, AI 는 대화)마다 하나다. 같은 쪽이 다시 시도해도 처음 요청을 그대로 둔다. 온 차례로 쥔 사람의 화면에 "<이름> 님이 커서를 요청합니다" 와 [허락] [지금은 안 됨] 이 뜬다. AI 대화의 요청은 그 대화의 보이는 이름으로 보인다. 시간 한도는 없다. 쥔 쪽이 바뀌면(돌려주기, 넘기기, 강제로 가져오기, 저절로 풀림) 그 작업의 요청은 모두 지운다.
 5. **[허락].** 커서가 요청한 쪽으로 넘어간다. AI 면 그 대화가 쥐고, 그 대화의 다음 쓰기가 된다.
+   - **받은 AI 대화를 깨운다(rawdev 2026-12-09).** `cursor_with_person` 으로 거절된 AI 는 턴을 끝냈을 수 있다. 그러면 허락을 모른 채 커서를 쥐고 있고, 5분이 지나 저절로 풀릴 때까지 아무도 고치지 못한다(8절 5번). 그래서 [허락] 으로 커서를 받은 대화를 그 대화의 watch 가 깨운다. 코어는 깨울 것을 메모리에 두고 대기 읽기(`/api/documents/:id/waiting` 과 `watch-waiting`)의 `cursor` 칸(`{ request, name, at }`)에 싣는다. 그 대화가 그 작업에 요청을 보내거나(어느 도구든) 쥔 쪽이 바뀌면 지운다.
+   - 받는 대화만 깨운다. Codex 대화의 watcher 는 대화 번호(`thread`)가 커서를 받은 세션의 Codex 대화 번호와 같을 때만 받는다. 번호 없이 읽는 `aic watch`(Claude Code 같은 앱)는 받은 세션이 Codex 가 아니고, 그 AI 키의 열린 MCP 세션 가운데 Codex 가 아닌 것이 그 하나뿐일 때만 받고 한 번 가져간다. 어느 watch 의 대화인지 가르지 못하면(Codex 가 아닌 대화가 둘 이상, 대화 번호를 모르는 Codex 대화, MCP 가 아닌 AI 키) 아무도 깨우지 않는다. 그때는 예전처럼 그 대화의 다음 요청이나 5분의 저절로 풀림을 기다린다.
+   - 깨우는 글(`aic watch`): `<이름> allowed your request for the cursor on work <작업>, so you now hold the cursor. Continue the change you were asked to make. If nothing is left to do, call any tool of this work with done: true right away so the person can edit. Then <다시 켜라는 글>`. Codex 에 넣는 글도 같은 뜻이다. 5분 규칙은 그대로다.
 6. **[지금은 안 됨].** 요청을 지운다. 요청한 쪽의 다음 시도 한 번은 `cursor_request_declined` 로 거절되고(`<이름> declined the request for the cursor. This request changed nothing. Trying again sends a new request. Memos can be used even now`, AI 에게는 `Tell your user.` 가 더 붙는다), 그 뒤의 시도는 새 요청이 된다.
 7. **요청한 사람.** 화면의 띠가 "<이름> 님의 허락을 기다립니다" 와 [요청 취소] 가 된다. [요청 취소] 는 자기 요청을 거둔다.
 
@@ -252,7 +257,7 @@ GUIDE 의 "Cursor" 단락이 AI 에게 알리는 것은 다섯이다.
 - 한 번에 한쪽만 개념을 고친다. 아무도 커서를 쥐지 않았을 때 개념을 고치는 요청(플러그인 조작, restore, propose_switch, 외부 연결의 보내기, 갱신, 관찰)을 보내면 커서가 AI 에게 오고, 그동안 화면의 사람은 개념을 고치거나 화면을 옮기지 못하고 기다린다. 메모, 작업 의도, 읽기, 생성은 커서와 상관없다.
 - 그 턴의 개념 고침이 끝나면 마지막 요청에 `done: true` 를 적는다. 적지 못했으면 아무 도구나 `done: true` 로 한 번 부른다. 돌려주지 않으면 사람이 [Force take back] 을 누르거나 약 5분이 지날 때까지 화면이 읽기만 된다. 사람의 답을 기다리려고 턴을 끝낼 때도 돌려준다.
 - 응답에 `cursorRequests` 가 있으면 사람이 AI 가 쥔 커서를 요청한 것이다. 하던 일을 마무리하고 `done` 을 부르거나 사용자에게 묻는다. `done` 이 수락이다.
-- `cursor_with_person` 으로 거절되면 화면의 사람이 커서를 쥔 것이다. 그 사람에게 요청이 갔으므로 사용자에게 그 사람의 허락을 기다린다고 말한다. `cursor_request_declined` 면 그 사람이 지금은 안 된다고 한 것이므로 사용자에게 말한다. 거절된 요청은 아무것도 바꾸지 않았다.
+- `cursor_with_person` 으로 거절되면 화면의 사람이 커서를 쥔 것이다. 그 사람에게 요청이 갔으므로 사용자에게 그 사람의 허락을 기다린다고 말한다. 허락되면 커서가 AI 에게 오고, 그 대화의 watch(`aic watch` 나 Codex 의 watcher)가 켜져 있으면 깨운다. 그렇게 받은 커서를 쓰지 않고 두지 않는다. 하던 고침을 잇거나, 할 것이 없으면 곧바로 아무 도구나 `done: true` 로 부른다(rawdev 2026-12-09). `cursor_request_declined` 면 그 사람이 지금은 안 된다고 한 것이므로 사용자에게 말한다. 거절된 요청은 아무것도 바꾸지 않았다.
 - `cursor_taken` 으로 거절되면 하던 일을 멈추고 `read_changes` 로 사람의 변경을 읽은 뒤 어디까지 했는지 사람에게 말한다. 사람이 이어 하라고 할 때만 다시 보낸다.
 
 `cursor_with_other_ai` 를 받았을 때의 행동은 GUIDE 에 따로 없고 거절 글이 알린다(기다리거나 사람에게 [Force take back] 을 부탁한 뒤 다시 보낸다). `describe_document` 의 설명은 `cursor` 에 쥔 사람의 이름이나 AI 대화의 이름이, `presence` 에 붙어 있는 참여자가 있다고 적는다.
@@ -270,24 +275,27 @@ GUIDE 의 "Cursor" 단락이 AI 에게 알리는 것은 다섯이다.
 9. 사람이 몇 개의 화면을 열었는지(`screens`)는 원격 사람의 화면도 함께 센 수다. 중개기가 이것으로 "사람의 화면이 열려 있는가" 를 본다.
 10. 플러그인의 설명서 몇 개(`packages/plugin-plan`, `packages/plugin-png`, `packages/plugin-process-log` 의 `docs/manual.md`)는 아직 [가져오기](Take back)라고 적는다.
 11. **이 컴퓨터에서만 하는 일의 한계.** 원격 참여자는 파일을 넣지 못한다. 경로 대신 내용을 보내는 방법은 나중에 정한다(draft 2.3절 5번). AI 의 안내문(GUIDE)은 원격 AI 에게도 작업 폴더와 `add_file` 을 설명하고, 원격 AI 가 그 도구를 부르면 거절 글이 까닭을 알린다. 외부 연결 시작은 플러그인 화면의 일로 보고 원격에게 두었는데, 확인하면 이 컴퓨터의 연결 정의 파일에 manifest 의 연결을 더한다. 그 OAuth 승인이 원격 사람의 브라우저에서 끝나는지는 확인하지 않았다. 언어 바꾸기는 코어 전체의 설정이지만 원격에게 두었다. 화면은 처음 화면을 읽기 전과 `local` 을 주지 않는 옛 코어에서는 이 컴퓨터의 화면으로 그린다.
+12. **[허락] 의 깨우기가 닿지 않는 대화(rawdev 2026-12-09).** 6절 5번처럼 코어가 어느 watch 의 대화인지 가르지 못하면 깨우지 않는다. Claude Code 대화 둘이 같은 AI 키로 붙어 있으면 둘 다 깨지 않고, 커서를 받은 대화의 다음 요청이나 5분을 기다린다. 다른 대화를 깨우지 않으려고 고른 것이다. `aic watch` 가 대화를 알리는 방법(대화 번호나 세션)이 생기면 풀린다.
 
 ## 17. 코드 위치
 
-- `packages/core/src/cursor/cursor.ts`: 커서 상태(`Cursors`), 대화를 가리는 열쇠, 보이는 이름, 5분 타이머(`CURSOR_IDLE_MS`, `cursorIdleMs`), 15초 타이머(`CURSOR_SCREEN_GRACE_MS`, `screensClosed`, `screensOpened`), 요청(`request`, `allow`, `decline`, `cancelRequest`, `deliver`), [강제로 가져오기](`takeBack`), 세션 닫힘(`closed`), 참여자 빼기(`dropParticipant`).
+- `packages/core/src/cursor/cursor.ts`: 커서 상태(`Cursors`), 대화를 가리는 열쇠, 보이는 이름, 5분 타이머(`CURSOR_IDLE_MS`, `cursorIdleMs`), 15초 타이머(`CURSOR_SCREEN_GRACE_MS`, `screensClosed`, `screensOpened`), 요청(`request`, `allow`, `decline`, `cancelRequest`, `deliver`), [허락] 의 깨우기(`allowed`, `allowedWake`), [강제로 가져오기](`takeBack`), 세션 닫힘(`closed`), 참여자 빼기(`dropParticipant`).
 - `packages/core/src/cursor/presence.ts`: 사람의 화면 수(`Presence`).
 - `packages/core/src/auth/participants.ts`: 원격 참여자(`Participants`), 이름 검사(`participantName`), 참여자 API 를 받는 조건(`participantsRefusal`), 이 컴퓨터의 참여자인가(`onThisComputer`), `local_only` 의 글(`LOCAL_ONLY_TEXT`), 원격에게 가는 거절에서 폴더 경로 빼기(`withoutFolderPath`).
-- `packages/core/src/engine/engine.ts`: 쓰기 검사(`requireCursor`, `cursorGate`), 화면의 커서 버튼(`cursorAction`), [강제로 가져오기](`takeCursorBack`, `cursorLog`), 붙어 있는 참여자(`presenceRows`), 원격 참여자의 갈래(`joinWork`), 켜고 끄는 값(`cursorOn`).
+- `packages/core/src/engine/engine.ts`: 쓰기 검사(`requireCursor`, `cursorGate`), 중개기 결과의 쓰기(`apply` 의 `relayCallSeen`), 화면의 커서 버튼(`cursorAction`), [강제로 가져오기](`takeCursorBack`, `cursorLog`), 붙어 있는 참여자(`presenceRows`), 원격 참여자의 갈래(`joinWork`), 켜고 끄는 값(`cursorOn`).
 - `packages/core/src/start.ts`: `AIC_CURSOR` 를 읽어 켜고, `cursorLog` 를 코어의 기록으로 보낸다.
 - `packages/core/src/activity/activity.ts`: 보낸 선택을 맡은 대화(`claimSelection`, `CLAIMS_KEPT`).
 - `packages/core/src/mcp/mcp.ts`: 대화 정보(`connection`), `done` 처리(`releaseCursor`), 요청 싣기(`cursorRequests`), 요청마다 `touch`, 원격 AI 의 거절과 빼기(`local`, `localOnlyError`, `remoteReply`).
 - `packages/core/src/reads/reads.ts`: `read_concept` 와 `read_changes` 의 다시 읽기(`reread`), `/instances` 와 `describe_document` 의 `cursor` 와 `presence` 칸.
 - `packages/core/src/switch/switch.ts`, `packages/core/src/undo/undo.ts`, `packages/core/src/link/links.ts`: 옮기기, 사람의 되돌리기, 외부 연결 갱신과 관찰의 커서 검사(`Links.requireEditing`).
-- `packages/core/src/host/server.ts`: `POST /api/documents/:id/cursor`, 참여자 API(`handleParticipants`), 키를 거둘 때 연결 끊기(`cutConnections`), 알림 연결의 붙어 있는 표시, MCP 세션이 닫힐 때 `cursors.closed`, 세션이 열려 있는지(`connectionOpen`), 원격의 거절과 빼기(`localCaller`, `localOnly`, `startFor`, `remoteAdvisory`, `forRemote`).
+- `packages/core/src/host/server.ts`: `POST /api/documents/:id/cursor`, 대기 읽기의 `cursor` 칸과 받는 대화 가르기(`cursorOwner`), 참여자 API(`handleParticipants`), 키를 거둘 때 연결 끊기(`cutConnections`), 알림 연결의 붙어 있는 표시, MCP 세션이 닫힐 때 `cursors.closed`, 세션이 열려 있는지(`connectionOpen`), 원격의 거절과 빼기(`localCaller`, `localOnly`, `startFor`, `remoteAdvisory`, `forRemote`).
 - `packages/core/src/store/routing.ts`: 열린 모든 저장소의 참여자(`allParticipants`), 키 거두기(`revokeKeysOf`), 키가 있는 참여자(`keyedParticipants`).
+- `packages/cli/src/watch.ts`, `packages/cli/src/watch-codex.ts`: [허락] 의 깨우는 글(`cursorWakeLine`, `codexWakeMessage` 의 `cursor`).
+- `packages/core/src/link/relay.ts`: 그 화면의 최근 성공한 호출(`callSeen`, `RELAY_SEEN_MS`).
 - `packages/cli/src/bridge.ts`: 끝날 때 세션 닫기(`endSession`, `END_SESSION_TIMEOUT_MS`).
-- `packages/protocol/src/index.ts`: `CursorView`, `CursorRequestView`, `PresenceView`.
+- `packages/protocol/src/index.ts`: `CursorView`, `CursorRequestView`, `PresenceView`, `WaitingCursor`.
 - `packages/host-ui/src/host.js`: 위쪽 줄의 버튼과 표시(`renderCursorTop`), 커서를 쥐고 있다는 줄(`renderCursorNote`), 띠(`renderBand`, `personBandParts`), 기다림 상자(`renderWaitBox`), [강제로 가져오기](`takeCursor`), 커서 버튼(`sendCursorAction`), 참여자 칸(`participantsView`), 주 화면 다시 올리기, 원격 화면에서 숨기기(`localScreen`, `applyLocalScreen`).
-- 시험: `tests/conformance/cursor.test.ts`, `tests/conformance/cursor-people.test.ts`, `tests/e2e/cursor.test.ts`, `tests/e2e/participants.test.ts`, `tests/e2e/local-only.test.ts`(이 컴퓨터에서만 하는 일), `tests/e2e/host-lang.test.ts`(화면의 글), `tests/e2e/selection-claim.test.ts`(보낸 선택을 맡는 대화), `packages/cli/src/bridge.test.ts`, `tests/browser/tips.check.mjs`(커서를 쥐고 있다는 줄).
+- 시험: `tests/conformance/cursor.test.ts`, `tests/conformance/cursor-people.test.ts`, `tests/e2e/cursor.test.ts`, `tests/e2e/participants.test.ts`, `tests/e2e/local-only.test.ts`(이 컴퓨터에서만 하는 일), `tests/e2e/host-lang.test.ts`(화면의 글), `tests/e2e/selection-claim.test.ts`(보낸 선택을 맡는 대화), `packages/cli/src/bridge.test.ts`, `tests/browser/tips.check.mjs`(커서를 쥐고 있다는 줄), `packages/cli/src/watch.test.ts`([허락] 의 깨우기), `tests/conformance/relay.test.ts`(중개기 결과의 쓰기).
 
 ## 결정 기록
 

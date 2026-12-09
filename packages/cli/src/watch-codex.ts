@@ -342,6 +342,9 @@ export function codexWakeMessage(wake: WatchWake): string {
       return `${intro}\nThis is switch proposal ${id} of work ${document}. Check the new base with read_changes and read_concept, and answer with answer_switch.`;
     case 'start':
       return `${intro}\nCheck the result of start request ${id} under start in list_documents. If a new work was created, begin with describe_document. If an existing work is continued, use read_changes and read_concept. If it was cancelled, ask the person what to do next.`;
+    // [Allow] 로 커서가 이 대화에 왔다(rawdev 2026-12-09). 하던 고침을 잇거나, 할 것이 없으면 곧바로 done 으로 돌려준다
+    case 'cursor':
+      return `${intro}\nThe person allowed your request for the cursor on work ${document} (request ${id}), so you now hold the cursor. Continue the change you were asked to make. If nothing is left to do, call any tool of this work with done: true right away so the person can edit.`;
   }
 }
 

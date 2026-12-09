@@ -4,7 +4,8 @@
 //   AIC_TEST_RELAY_LOG   받은 호출과 취소를 한 줄에 JSON 하나로 덧붙일 파일
 //   AIC_TEST_RELAY_TOKEN secrets.json 의 env 로 건넨 값. read_view 가 받았는지만 답한다(값은 답하지 않는다)
 // action: read_view(읽기, 행 몇 개), send_row(보내기, 받은 것을 그대로), slow(ms 만큼 기다림, 취소를 기록), big(bytes 크기의 글), fail(NOT_FOUND 로 답함),
-// shape(약속에 어긋난 답).
+// shape(약속에 어긋난 답), crash(stderr 에 쓰고 답하기 전에 code 로 끝남, 받은 인증 정보의 값도 stderr 에 씀), noise(stderr 에 lines 줄을 쓰고 답함).
+// crash 와 noise 는 코어가 중개기의 stderr 를 파일에 남기는지 보는 것이다(rawdev 2026-12-09).
 import fs from 'node:fs';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
@@ -23,6 +24,8 @@ const ACTIONS = [
   { name: 'big', title: '큰 읽기', direction: 'read', input: { type: 'object', properties: { bytes: { type: 'integer' } }, required: ['bytes'] } },
   { name: 'fail', title: '실패', direction: 'read', input: { type: 'object' } },
   { name: 'shape', title: '어긋난 답', direction: 'read', input: { type: 'object' } },
+  { name: 'crash', title: '죽음', direction: 'read', input: { type: 'object', properties: { code: { type: 'integer' }, reason: { type: 'string' } } } },
+  { name: 'noise', title: 'stderr 쓰기', direction: 'read', input: { type: 'object', properties: { lines: { type: 'integer' } }, required: ['lines'] } },
 ];
 const actions = Array.isArray(opts.actions) ? ACTIONS.filter((a) => opts.actions.includes(a.name)) : ACTIONS;
 
@@ -71,6 +74,15 @@ server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
   if (action === 'big') return json({ ok: true, data: 'x'.repeat(input.bytes) });
   if (action === 'fail') return json({ ok: false, error: { code: 'NOT_FOUND', message: 'no such view <b>' } });
   if (action === 'shape') return json({ rows: [] });
+  if (action === 'crash') {
+    // 한 줄은 줄바꿈 없이 끝난다. 코어는 끝날 때 남은 조각도 적는다
+    process.stderr.write(`relay failing: token=${process.env.AIC_TEST_RELAY_TOKEN ?? 'none'} reason=${input.reason ?? 'none'}\nlast words without newline`, () => process.exit(input.code ?? 3));
+    return new Promise(() => {});
+  }
+  if (action === 'noise') {
+    for (let i = 0; i < input.lines; i += 1) process.stderr.write(`noise line ${i} ${'x'.repeat(80)}\n`);
+    return json({ ok: true, data: { lines: input.lines } });
+  }
   return json({ ok: false, error: { code: 'UNSUPPORTED', message: `unknown action ${action}` } });
 });
 

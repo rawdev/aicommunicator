@@ -20,7 +20,7 @@
 // - AI 쪽에서 커서를 쥐는 것은 AI 대화다(032 33절 12번, rawdev 2026-12-01). 참여자는 나누지 않고 MCP 세션 하나를 대화 하나로 본다. 다른
 //   대화가 쥐고 있으면 그 대화가 끝날 때까지 쓰지 못하고, 쥔 대화의 MCP 연결이 코어에서 닫히면 빈 상태가 된다.
 // 지금 상태일 뿐 기록이 아니므로 AI 의 활동(activity.ts)처럼 코어의 메모리에만 둔다. 코어를 다시 켜면 빈 상태로 시작한다.
-import type { CursorRequestView, CursorView, ParticipantId } from '@aic/protocol';
+import type { CursorRequestView, CursorView, ParticipantId, WaitingCursor } from '@aic/protocol';
 import { doingLine } from '../activity/activity.ts';
 
 /**
@@ -91,6 +91,23 @@ interface Entry {
   timer: ReturnType<typeof setTimeout> | null;
   /** 쥔 사람의 화면이 모두 닫힌 뒤 돌려줄 때를 기다리는 타이머. */
   away: ReturnType<typeof setTimeout> | null;
+  /**
+   * 쥔 사람이 [Allow] 로 AI 대화에 넘긴 커서를 그 대화의 watch 가 깨워 알릴 것(rawdev 2026-12-09). 그 대화가 이 작업에 요청을 보내거나 쥔 쪽이
+   * 바뀌면 지운다. delivered 는 aic watch 가 한 번 가져갔다는 표시다.
+   */
+  allowed: Allowed | null;
+}
+
+/** [Allow] 로 넘어간 커서의 깨우기 하나(rawdev 2026-12-09). key 는 받은 대화(conversationKey)다. */
+interface Allowed {
+  key: string;
+  participant: ParticipantId;
+  session: string | null;
+  request: string;
+  /** 허락한 사람의 보이는 이름. */
+  name: string;
+  at: string;
+  delivered: boolean;
 }
 
 /** 붙어 있는 AI 대화 하나(032 47절). */
@@ -218,6 +235,8 @@ export class Cursors {
     e.lastAt = Date.now();
     e.requests = [];
     e.declined.clear();
+    // 깨울 것은 그 허락으로 쥔 대화의 것이라 쥔 쪽이 바뀌면 지운다. [Allow] 는 넘긴 뒤에 다시 둔다
+    e.allowed = null;
     if (e.away) clearTimeout(e.away);
     e.away = null;
     this.watch(documentId, e);
@@ -232,7 +251,7 @@ export class Cursors {
   private entry(documentId: string): Entry {
     let e = this.docs.get(documentId);
     if (!e) {
-      e = { holder: null, since: null, mustReread: new Set(), seen: new Set(), doings: new Map(), requests: [], declined: new Set(), forced: null, lastAt: 0, timer: null, away: null };
+      e = { holder: null, since: null, mustReread: new Set(), seen: new Set(), doings: new Map(), requests: [], declined: new Set(), forced: null, lastAt: 0, timer: null, away: null, allowed: null };
       this.docs.set(documentId, e);
     }
     return e;
@@ -281,6 +300,8 @@ export class Cursors {
     const line = doingLine(doing);
     if (line) e.doings.set(key, { text: line, at: this.now() });
     if (e.holder?.kind === 'ai' && holderKey(e.holder) === key) e.lastAt = Date.now();
+    // [Allow] 로 커서를 받은 대화가 이 작업에 요청을 보냈다. 깨어난 것이므로 깨울 것을 지운다(rawdev 2026-12-09)
+    if (e.allowed?.key === key) e.allowed = null;
     this.see(documentId, e, key);
   }
 
@@ -438,16 +459,31 @@ export class Cursors {
 
   /**
    * 쥔 사람이 요청을 수락했다([Allow]). 커서가 요청한 쪽으로 넘어간다. AI 면 그 대화가 쥐고 다음 쓰기가 된다. 쥔 사람이 아니거나 그 요청이
-   * 없으면 null 이다.
+   * 없으면 null 이다. AI 대화에 넘겼으면 그 대화의 watch 가 깨울 것을 둔다(rawdev 2026-12-09). cursor_with_person 으로 거절된 AI 는 턴을 끝냈을
+   * 수 있어, 깨우지 않으면 커서를 쥔 채 5분이 지나야 풀린다.
    */
   allow(documentId: string, participant: ParticipantId, requestId: string): CursorRequestView | null {
     const e = this.docs.get(documentId);
     if (e?.holder?.kind !== 'human' || e.holder.participant !== participant) return null;
     const r = e.requests.find((x) => x.id === requestId);
     if (!r) return null;
+    const by = e.holder.name ?? participant;
     this.hand(documentId, e, r.holder);
+    if (r.holder.kind === 'ai') e.allowed = { key: r.key, participant: r.holder.participant, session: r.holder.session, request: r.id, name: by, at: this.now(), delivered: false };
     this.leftAlone(documentId, e);
     return requestView(r);
+  }
+
+  /**
+   * [Allow] 로 커서를 받은 AI 대화를 깨울 것(rawdev 2026-12-09). 그 대화가 아직 이 작업에 요청을 보내지 않았고 아직 쥐고 있을 때만 있다.
+   * mine 은 읽는 watch 가 그 대화(MCP 세션)의 것인가이고, 서버가 Codex 대화 번호와 세션으로 가른다. 가르지 못하면 null 이다. take 면 한 번만
+   * 준다(aic watch 는 깨우고 끝난다). Codex 의 watcher 는 take 하지 않고, 그 대화가 요청을 보내 이것이 사라지면 처리된 것으로 본다.
+   */
+  allowedWake(documentId: string, participant: ParticipantId, mine: (session: string | null) => boolean, take: boolean): WaitingCursor | null {
+    const w = this.docs.get(documentId)?.allowed;
+    if (!w || w.participant !== participant || w.delivered || !mine(w.session)) return null;
+    if (take) w.delivered = true;
+    return { request: w.request, name: w.name, at: w.at };
   }
 
   /** 쥔 사람이 요청을 거절했다([Not now]). 요청을 지우고, 그 쪽의 다음 시도가 cursor_request_declined 를 받는다. */
