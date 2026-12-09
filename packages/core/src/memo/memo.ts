@@ -2,6 +2,7 @@
 // 플러그인은 이 record 를 받지 않는다. 메모의 글 속 표시는 코어의 파서와 포매터로만 읽고 쓴다.
 import { createHash } from 'node:crypto';
 import { INTENT_ID, isCoreId, type ContentRef, type CoreSegment, type MemoExternal, type RecordId } from '@aic/protocol';
+import { applyTextEdits, readTextEdits, textEditFailText, TEXT_EDITS_MAX, type TextEdit, type TextEditChange, type TextEditsResult } from '@aic/plugin-sdk';
 import type { StoredRecord } from '../store/store.ts';
 
 export const CORE_TYPES: ReadonlySet<string> = new Set(['memo', 'intent']);
@@ -251,6 +252,11 @@ export interface CoreHelpers {
   stickersOf(memo: RecordId): Promise<Array<{ id: RecordId; owner: RecordId | null; target: RecordId | null }>>;
   /** 외부 결과의 그림을 이 요청의 저장 작업에 blob 으로 넣고 digest 를 돌려준다. 요청이 거절되면 함께 버려진다. */
   putImage(bytes: Buffer): Promise<string>;
+  /**
+   * 지워진 대상의 마지막 type(reads.ts 의 removedType 과 같다). core.memo.edit 가 메모 글을 read_memos 가 보이는 모양
+   * `[철수](n1, deleted node)` 그대로 적어 찾기가 AI 가 읽은 글과 맞게 하려고 쓴다. ids 를 한 번에 읽어 두고 동기로 묻는다.
+   */
+  removedType(ids: RecordId[]): Promise<(id: RecordId) => string | null>;
   tempNames: string[];
 }
 
@@ -308,6 +314,30 @@ function needMemo(state: CoreState, id: unknown): Pick<StoredRecord, 'id' | 'typ
 const short = (s: string) => (s.length > 40 ? `${s.slice(0, 40)}...` : s);
 const quote = (segs: CoreSegment[]) => `"${short(plainCoreText(segs, () => null))}"`;
 
+/** 고치기(core.memo.edit, core.intent.edit)의 요약에 넣는 바뀐 곳의 수. 나머지는 수만 적는다. 글 전체는 넣지 않는다. */
+const EDIT_SNIPPETS_SHOWN = 10;
+
+/** 고치기의 edits 입력. 모양이 틀리면 거절한다. */
+function editsInput(value: unknown): TextEdit[] {
+  const read = readTextEdits(value);
+  if (!read.ok) throw new CoreReject('INVALID_INPUT', read.message, 'edits_invalid');
+  return read.edits;
+}
+
+/** 찾아 바꾸기가 실패하면 아무것도 바꾸지 않고 거절한다. details 에 실패한 차례, 까닭, 맞은 곳의 수를 둔다. */
+function editsApplied(text: string, edits: TextEdit[], reread: string, details: Record<string, unknown>): Extract<TextEditsResult, { ok: true }> {
+  const res = applyTextEdits(text, edits);
+  if (!res.ok) throw new CoreReject('INVALID_INPUT', textEditFailText(res, reread), `edit_${res.reason}`, { ...details, edit: res.edit, reason: res.reason, count: res.count });
+  return res;
+}
+
+/** "memo3: 2 edits: "...바뀐 곳..."; "...바뀐 곳..." (3 places)". 바뀐 곳과 그 둘레만 적는다. */
+function editSummary(what: string, changes: TextEditChange[]): string {
+  const shown = changes.slice(0, EDIT_SNIPPETS_SHOWN).map((c) => `"${c.snippet}"${c.count > 1 ? ` (${c.count} places)` : ''}`);
+  const more = changes.length > shown.length ? `; ${changes.length - shown.length} more not shown` : '';
+  return `${what}: ${changes.length} ${changes.length === 1 ? 'edit' : 'edits'}: ${shown.join('; ')}${more}`;
+}
+
 /** 코어 조작 하나를 계산한다. 앞 조작의 결과가 든 상태를 받는다. */
 export async function planCore(
   state: CoreState,
@@ -341,6 +371,17 @@ export async function planCore(
         summary: `${r.id}: from ${quote((r.content as MemoContent).text)} to ${quote(text)}`,
       };
     }
+    case 'core.memo.edit': {
+      // 글의 일부를 찾아 바꾼다(rawdev 2026-12-09). 찾기는 read_memos 가 보이는 글(표시와 지워진 대상의 표시 포함)에서 하고, 결과는
+      // core.memo.update 와 같은 길(textInput, toSegments)로 다시 읽는다. 외부 결과는 고치기처럼 그대로 둔다.
+      const r = needMemo(state, input.memo);
+      const edits = editsInput(input.edits);
+      const { text: was, external } = r.content as MemoContent;
+      const shown = formatCoreText(was, await h.removedType(memoTargets(r.content)));
+      const res = editsApplied(shown, edits, `Read the memo again with read_memos (ids: ["${r.id}"])`, { memo: r.id });
+      const text = await toSegments(state, textInput({ text: res.text }, 'text', 'The memo text after the edits', h, external !== undefined), h);
+      return { changes: [{ id: r.id, type: 'memo', after: external ? { text, external } : { text } }], summary: editSummary(r.id, res.changes) };
+    }
     case 'core.memo.remove': {
       const r = needMemo(state, input.memo);
       const stickers = await h.stickersOf(r.id);
@@ -368,6 +409,16 @@ export async function planCore(
       }
       return { changes: [{ id: INTENT_ID, type: 'intent', after: { text } }], summary: `${cur ? 'Changed' : 'Wrote'} the work intent: ${short(text)}` };
     }
+    case 'core.intent.edit': {
+      // 작업 의도의 일부를 찾아 바꾼다. 의도는 평문이라 그대로 찾는다. 결과가 빈 글이면 core.intent.set 처럼 지운다.
+      const edits = editsInput(input.edits);
+      const cur = state.get(INTENT_ID);
+      if (!cur) throw new CoreReject('TARGET_NOT_FOUND', 'There is no work intent to edit. Write it with core.intent.set');
+      const res = editsApplied((cur.content as IntentContent).text, edits, 'Read the work intent again with read_concept', {});
+      const text = textInput({ text: res.text }, 'text', 'The work intent', h, true);
+      if (text.trim() === '') return { changes: [{ id: INTENT_ID, type: 'intent', after: null }], summary: 'Cleared the work intent' };
+      return { changes: [{ id: INTENT_ID, type: 'intent', after: { text } }], summary: editSummary('Work intent', res.changes) };
+    }
     default:
       throw new CoreReject('INVALID_INPUT', `Unknown core operation ${step.op}`);
   }
@@ -383,13 +434,26 @@ export const CORE_OPERATION_DESCRIPTIONS = [
     },
     summary: 'Creates a memo in the memo box. It is the same memo box whichever screen you work in. An external result memo has no mapping, updates or reports',
   },
-  { op: 'core.memo.update', input: { memo: 'Memo id', text: 'Text' }, summary: 'Changes the text of a memo. The external result stays as it is' },
+  {
+    op: 'core.memo.edit',
+    input: {
+      memo: 'Memo id',
+      edits: `List of { find, replace, all? }, up to ${TEXT_EDITS_MAX}. find is exact text of the memo as read_memos shows it, marks included. Without all, find must match one place; all: true changes every place. Edits apply in order`,
+    },
+    summary: 'Changes part of a memo without sending the whole text. If a find does not match, nothing changes. The response shows only the changed places, so you do not need to read the memo again. The external result stays as it is',
+  },
+  { op: 'core.memo.update', input: { memo: 'Memo id', text: 'Text' }, summary: 'Replaces the whole text of a memo. To change part of it, use core.memo.edit. The external result stays as it is' },
   {
     op: 'core.memo.remove',
     input: { memo: 'Memo id', confirm: 'When there are stickers, the list of sticker ids received in the warning' },
     summary: 'Deletes a memo. If it has stickers, it is rejected and you get their list. Tell the person and get confirmation, then send again with the list in confirm',
   },
-  { op: 'core.intent.set', input: { text: 'Text. Empty text clears it' }, summary: 'Writes the work intent. There is one per work' },
+  { op: 'core.intent.set', input: { text: 'Text. Empty text clears it' }, summary: 'Writes the whole work intent. There is one per work. To change part of it, use core.intent.edit' },
+  {
+    op: 'core.intent.edit',
+    input: { edits: 'List of { find, replace, all? }, as in core.memo.edit. find is exact text of the work intent' },
+    summary: 'Changes part of the work intent. The response shows only the changed places',
+  },
 ];
 
 export const CORE_MARK_GUIDE =

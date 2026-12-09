@@ -449,6 +449,10 @@ export interface SelectionDescription {
   gone: RecordId[];
 }
 
+// 글의 일부를 정확한 글 찾아 바꾸기로 고치는 도우미. 코어의 core.memo.edit 와 core.intent.edit 가 쓰고, 글을 고치는 플러그인도 쓴다.
+export { applyTextEdits, readTextEdits, textEditFailText, textSnippet, TEXT_EDITS_MAX, SNIPPET_AROUND, SNIPPET_MAX } from './text-edits.ts';
+export type { TextEdit, TextEditChange, TextEditFailReason, TextEditsFail, TextEditsResult } from './text-edits.ts';
+
 /** 플러그인을 코어 없이 시험하는 도구. 같은 입력을 두 번 넣어 같은 결과인지 본다. */
 export function checkDeterministic<T>(run: () => T, serialize: (v: T) => string): boolean {
   return serialize(run()) === serialize(run());

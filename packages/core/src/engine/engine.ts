@@ -1957,6 +1957,12 @@ export class Engine {
             stickersOf: (memo) => this.liveReferrers(tx, plugin, view, cand, touched, memo),
             // 외부 결과의 그림은 이 저장 작업의 blob 이다. 요청이 거절되면 함께 버려진다(032 2.2절).
             putImage: (bytes) => tx.putBlobBytes(bytes),
+            // read_memos 와 같은 모양으로 메모 글을 적으려고 지워진 대상의 마지막 type 을 읽는다(reads.ts 의 removedType 과 같다)
+            removedType: async (ids) => {
+              const gone = [...new Set(ids.filter((id) => !cand.has(id)))];
+              const types = gone.length ? await tx.lastTypesOf(gone) : new Map<RecordId, string>();
+              return (id) => (cand.has(id) ? null : (types.get(id) ?? 'target'));
+            },
           });
         } catch (e) {
           if (e instanceof CoreReject) throw new AicError(e.code, where(i, step, e.message), e.reason, undefined, e.details);

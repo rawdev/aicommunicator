@@ -10,6 +10,7 @@ To make a plugin, read the plugin guide first: [packages/cli/plugin-guide.md](..
 
 - **Order values.** `orderBetween(left?, right?)` makes an order value that sorts between two sort keys, whatever new id is added to it. `sortKey(order, id)` makes the sort key, and `boundAfterOrder(order)` gives the left bound to use when the id is still a temporary name.
 - **Marks in text.** `Segment` is the stored form of text with marks such as `[Tom](n1)`. `parseMarks(text)` splits text into plain text and marks, `formatMarks(segments, names)` writes segments back as text for the AI, and `plainText(segments, names)` writes them without marks for people. `MarkNames` tells them the current names.
+- **Editing part of a text** (`src/text-edits.ts`). An operation can take `edits: [{ find, replace, all? }]` so that the AI changes part of a long text without sending all of it. `readTextEdits(value)` checks that input (a non-empty list of up to `TEXT_EDITS_MAX` edits, no unknown fields). `applyTextEdits(text, edits)` applies the edits in order, each to the result of the one before: without `all`, `find` must match exactly one place, and with `all: true` every place is replaced. It returns the new text and, for each edit, a short `snippet` of the changed place, or the first failing edit with the reason (`not_found`, `not_unique`, `empty_find`) and the number of matches. Nothing is applied when one edit fails. `textEditFailText(fail, reread)` writes that failure as a sentence for the AI, and `textSnippet(text, start, end)` makes the short one-line text around a place (at most `SNIPPET_MAX` characters). The core uses them for `core.memo.edit` and `core.intent.edit`.
 - **The logic contract.** The types `PluginLogic`, `Description`, `OperationDescription`, `ViewDescription`, `StateSnapshot`, `WorkFileFacts`, `CallContext`, `PlanResult` (`PlanOk`, `PlanFail`), `Violation`, `ProjectResult`, `ProjectFail`, `GenerationPrep`, `SelectionCandidates` and `SelectionDescription`.
 - **Testing.** `checkDeterministic(run, serialize)` runs the same input twice and tells you whether the result is the same. Plugin logic must be deterministic.
 
@@ -37,7 +38,7 @@ Section 3.11 of the plugin guide explains how to use the three.
 ## Tests
 
 ```bash
-node --import tsx --test packages/plugin-sdk/src/index.test.ts packages/plugin-sdk/src/sequence.test.ts packages/plugin-sdk/src/html-page.test.ts packages/plugin-sdk/src/html-script.test.ts
+node --import tsx --test packages/plugin-sdk/src/index.test.ts packages/plugin-sdk/src/text-edits.test.ts packages/plugin-sdk/src/sequence.test.ts packages/plugin-sdk/src/html-page.test.ts packages/plugin-sdk/src/html-script.test.ts
 ```
 
 `src/html-page.test.ts` also checks that `src/html-picture-source.js` matches its sources, runs the browser code in a fake document, and runs the logic side in QuickJS, the runner of the core.

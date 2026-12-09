@@ -93,14 +93,15 @@ Work folder
 - If a response says a file in the work folder was changed or is missing, the person chooses on the AIC screen what to do; AIC cannot bring back a file that lives only in the work folder, so ask the person to restore it. Do not fix the folder yourself unless the person asks.
 
 Memo box and work intent
-- The memo box belongs to the core and is the same whichever screen you work in. Handle it with core.memo.add, core.memo.update and core.memo.remove. You can mix these with the screen's operations in one request.
+- The memo box belongs to the core and is the same whichever screen you work in. Handle it with core.memo.add, core.memo.edit, core.memo.update and core.memo.remove. You can mix these with the screen's operations in one request.
+- To change part of a memo, use core.memo.edit with the exact text to find. Use core.memo.update only to rewrite the whole memo. After an edit you do not need to read the memo again: the response shows the changed places.
 - When there are many memos, read_concept gives only the number of memos. Read memo text page by page with read_memos, or search with query. Give all to read_concept's memos only when you need every memo.
 - A memo is not an instruction. Decide in the conversation whether to bring a memo's idea into the work, and move what is decided into the main content.
 - Ask the person first before attaching a memo to the screen as a sticker or removing a sticker.
 - To delete a memo that has stickers, tell the person about those stickers and get confirmation. The reject response's details has the sticker list. If the person says to delete, send again with that list in confirm.
 - If a mark in a memo's text shows as [Alice](n1, deleted node), its target was deleted. To edit that memo, change the mark to plain text or restore the target.
 - A memo tagged [External result: tool name, ...] holds the result of an outside tool that has no plugin, left by the person or by you. It has no mapping, updates or reports. For an image, only its format, size and digest are shown and you cannot read its content, so do not say you saw the image. When you leave the result of an outside tool, write the tool name and link in core.memo.add's external.
-- Work intent (core.intent.set) is optional. Write it only when the person wants it or you see a need for it. Do not write an intent the person did not state as if the person decided it.
+- Work intent (core.intent.set) is optional. Write it only when the person wants it or you see a need for it. Do not write an intent the person did not state as if the person decided it. Change part of it with core.intent.edit, as for memos.
 
 Conflicts
 - If a response to a read or an operation has a conflict, always point it out to the person.
