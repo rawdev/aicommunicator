@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { joinSummaries } from './engine.ts';
 import { GUIDE } from '../mcp/mcp.ts';
+import { NOTES } from '../mcp/notes.ts';
 import { lineSummary, SUMMARY_LINE_MAX } from '../reads/reads.ts';
 
 test('목록 한 줄의 요약은 300자에서 자르고 전체를 읽을 곳을 적는다. 짧은 요약은 그대로다(스토리 소설 한 편 실험)', () => {
@@ -16,11 +17,10 @@ test('목록 한 줄의 요약은 300자에서 자르고 전체를 읽을 곳을
   assert.ok(!lineSummary('🌙'.repeat(SUMMARY_LINE_MAX + 1), 'h1').includes('�'));
 });
 
-test('안내: 여러 구간은 한 번에 만들고, 결과물은 read_artifact 로 다시 읽으며, unconfirmed 와 human_words 의 뜻을 적는다(스토리 소설 한 편 실험)', () => {
-  assert.match(GUIDE, /at once by giving them as a list in begin_generation's scope/);
-  assert.match(GUIDE, /Read an output you made again with read_artifact/);
-  assert.match(GUIDE, /unconfirmed: true in a generation response means the output was based on changes not yet in the shared history/);
-  assert.match(GUIDE, /Write them only on the request they caused, and do not repeat them on the next request/);
+test('안내: unconfirmed 의 뜻은 생성 응답의 안내에 있다. 여러 구간, read_artifact, human_words 는 도구 설명으로 옮겼다(스토리 소설 한 편 실험, draft_guide_split.md 2.3절)', () => {
+  // 도구 설명은 tests/e2e/guide-split.test.ts 가 MCP 로 본다
+  assert.match(NOTES.unconfirmed, /^unconfirmed: true means this output is based on your changes not yet in the shared history\./);
+  for (const moved of ["begin_generation's scope", 'Read an output you made again with read_artifact', 'unconfirmed: true', 'human_words']) assert.ok(!GUIDE.includes(moved), moved);
 });
 
 test('단계 요약은 마침표로 나뉘고, 이미 문장 부호로 끝난 요약과 요약 하나는 그대로다', () => {

@@ -432,7 +432,8 @@ export const CORE_OPERATION_DESCRIPTIONS: OperationDescription[] = [
       text: 'Text. It can point to a target like [Alice](n1)',
       external: 'Optional. The result of an outside tool that has no plugin. { tool, link?, note?, image?: { mediaType, data } }. link is an http(s) address, image is png, jpeg, webp or gif in base64 up to 2MB. If external is given, text may be empty',
     },
-    summary: 'Creates a memo in the memo box. It is the same memo box whichever screen you work in. An external result memo has no mapping, updates or reports',
+    summary:
+      'Creates a memo in the memo box. It is the same memo box whichever screen you work in. When you leave the result of an outside tool that has no plugin, write the tool name and link in external. An external result memo has no mapping, updates or reports, and of its picture you get only the format, size and digest, so do not say you saw it',
   },
   {
     op: 'core.memo.edit',
@@ -448,7 +449,12 @@ export const CORE_OPERATION_DESCRIPTIONS: OperationDescription[] = [
     input: { memo: 'Memo id', confirm: 'When there are stickers, the list of sticker ids received in the warning' },
     summary: 'Deletes a memo. If it has stickers, it is rejected and you get their list. Tell the person and get confirmation, then send again with the list in confirm',
   },
-  { op: 'core.intent.set', input: { text: 'Text. Empty text clears it' }, summary: 'Writes the whole work intent. There is one per work. To change part of it, use core.intent.edit' },
+  {
+    op: 'core.intent.set',
+    input: { text: 'Text. Empty text clears it' },
+    summary:
+      'Writes the whole work intent. There is one per work, and it is optional: write it only when the person wants it or you see a need, and do not write an intent the person did not state as if they decided it. To change part of it, use core.intent.edit',
+  },
   {
     op: 'core.intent.edit',
     input: { edits: 'List of { find, replace, all? }, as in core.memo.edit. find is exact text of the work intent' },

@@ -326,8 +326,8 @@ test('core_log 의 읽는 명령: Windows 는 PowerShell 의 Get-Content, 그 �
   assert.match(CORE_LOG_NOTE, /run read_command and tell the person/);
   assert.match(CORE_LOG_NOTE, /Do not paste anything that looks like a key, a password or a connection string/);
   assert.doesNotMatch(CORE_LOG_NOTE, /[—·]/);
-  // 안내문과 start_work 의 설명에 한 줄씩 있다
-  assert.ok(GUIDE.includes('- When the answer of start_work has core_log, keep its read_command.'));
+  // start_work 의 설명과 core_log 의 note 가 같은 말을 하므로 안내문에서 뺐다(draft_guide_split.md 2.3절 When you start 4번)
+  assert.ok(!GUIDE.includes('core_log'));
 });
 
 test('start_work 의 core_log: 기록 파일을 준 코어(aic 가 뒤에서 켠 것)만 싣고, 주지 않은 코어는 싣지 않는다', async () => {

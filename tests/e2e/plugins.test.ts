@@ -7,6 +7,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { AI_ID, Auth, currentOs, Engine, HUMAN_ID, makePlugin, openStorage, OS_NOTE, type LoadedPlugin, type Manifest, type Storage } from '../../packages/core/src/index.ts';
 import { startCoreServer, type CoreServer } from '../../packages/core/src/host/server.ts';
 import { GUIDE, PLUGINS_LINE } from '../../packages/core/src/mcp/mcp.ts';
+import { NOTES } from '../../packages/core/src/mcp/notes.ts';
 import { runner, story } from '../conformance/helpers.ts';
 import { fixture } from '../fixtures/fixture-plugin.ts';
 import { choose } from './start-helper.ts';
@@ -72,39 +73,35 @@ test('안내문: GUIDE 의 권하기 규칙 뒤에는 list_plugins 로 읽으라
   // 특별한 플러그인이 없으므로 코어 안내는 스토리를 전제하지 않는다. 작업이 없을 때의 시작과, 내 변경이 공통에 드는 때를 적는다.
   assert.ok(!GUIDE.includes('작품'));
   assert.doesNotMatch(GUIDE, /\bnovel/i);
-  assert.match(GUIDE, /If there are no works \(list_documents is empty\), give the introduction above, then create one with create_document\. If there are works, call read_changes first when you start/);
-  // 작업을 처음 열 때 describe_document 를 한 번 부른다(037 4절)
-  assert.match(GUIDE, /When you first open a work \(including when you just created it\), call describe_document once\. It has how to use each screen in that work \(guides\)/);
-  // 시작할 때(032 25절, 037 3절): 새로 온 사람에게는 소개와 샘플. 새 작업을 만들 때 list_plugins 를 한 번 읽고 맞는 플러그인과 조합을 말한 뒤 고르게 한다
-  const start = GUIDE.slice(GUIDE.indexOf('When you start\n'), GUIDE.indexOf('\n\nWork order'));
-  assert.ok(GUIDE.indexOf('When you start\n') > 0 && start.length > 0, '시작할 때 단락이 작업 순서 앞에 있다');
+  // 작업을 시작할 때 read_changes 와 read_concept, 처음 열 때 describe_document 를 한 번 부른다(037 4절)
+  assert.match(GUIDE, /When you start in a work, call read_changes, then read_concept for the base revision\. When you first open a work \(also one you just created\), call describe_document once\./);
+  // 시작할 때(032 25절, 037 3절): 안내문에는 start_work 와 list_documents 를 부르고 그 답의 안내를 따르라는 것만 있다. 처음 온 사람의 소개와 샘플,
+  // 다시 온 사람의 환영은 list_documents 의 안내(notes.ts)로 옮겼다(draft_guide_split.md 2.3절 When you start)
+  const start = GUIDE.slice(GUIDE.indexOf('When you start\n'), GUIDE.indexOf('\n\nSecurity'));
+  assert.ok(GUIDE.indexOf('When you start\n') > 0 && start.length > 0, '시작할 때 단락이 보안과 작업 순서 앞에 있다');
   for (const must of [
     // 사람이 AIC 로 일하자고 하면 화면을 여는 start_work 가 먼저다(032 35.1절 3번)
-    'call start_work first',
-    'Do not call it in a conversation where the person has not mentioned AIC',
-    'Then call list_documents',
-    'AIC is a tool where a person and an AI design a work together while looking at the same screen',
-    'ask whether they want to try a sample',
-    'When you create a new work (when there are no works, and when the person asks to create a new work), read list_plugins once',
-    'say in one or two sentences which plugin fits and which combination works well with it, then let the person choose, and create the work with create_document',
-    'Do not guess and recommend',
-    'lastChange',
-    'switchPending',
-    'do not give the introduction',
+    'call start_work first, then list_documents, and follow the notes in their answers',
+    'Do not call start_work in a conversation where the person has not mentioned AIC',
   ]) {
     assert.ok(start.includes(must), must);
   }
-  assert.match(
-    GUIDE,
-    /When the person makes an operation, your changes up to what that person saw enter the shared history, and changes in a conflict stay until the conflict is resolved\. Do not send a successful operation again just because it is still listed under "My changes not yet in the shared history"\./,
-  );
-  assert.match(GUIDE, /Read the plugins available on this computer with list_plugins\. Read it when you create a new work and when another screen seems needed during the work\./);
-  assert.match(GUIDE, /When the person asks how to use a plugin, read the manual with read_plugin_manual and answer with a summary, and tell them to open \[Manual\] in the plugin window on the screen for details\./);
-  assert.match(GUIDE, /If the task in the conversation fits another plugin's screen better than the current screen, tell the person what that plugin can do and suggest using it\./);
-  assert.match(GUIDE, /If the person agrees, add it with add_instance, and to work on that screen, switch with propose_switch\. Do not add it without asking\./);
+  for (const moved of ['AIC is a tool where a person and an AI design a work together', 'lastChange', 'switchPending', 'try a sample']) assert.ok(!GUIDE.includes(moved), moved);
+  for (const must of ['AIC is a tool where a person and an AI design a work together while looking at the same screen', 'whether they want to try a sample', 'read list_plugins, say in one or two sentences which plugin fits and which combination works well with it, let the person choose, then call create_document']) {
+    assert.ok(NOTES.firstUse.includes(must), must);
+  }
+  for (const must of ['lastChange', 'switchPending', 'If they ask for a new work, do not introduce AIC']) assert.ok(NOTES.welcome.includes(must), must);
+  // 권하기: 다른 화면이 더 맞으면 권하고, 사람이 동의한 뒤에만 더한다. 맞는 것이 없으면 등록 사이트를 찾고 설치는 사람이 한다
+  assert.match(GUIDE, /If another plugin's screen fits the task better, suggest it and say what it needs; add it with add_instance only after the person agrees\. If no plugin here fits, search with search_registry; the person does the installing\./);
   assert.doesNotMatch(GUIDE, /availablePlugins|"쓸 수 있는 플러그인" 목록|"available plugins" list/);
 
   const tools = (await ai.listTools()).tools;
+  const said = (tool: string) => tools.find((t) => t.name === tool)!.description ?? '';
+  // 같은 말을 하는 도구 설명(draft_guide_split.md 2.3절 Recommending other plugins, Work order)
+  assert.match(said('create_document'), /Before calling it, read list_plugins, say in one or two sentences which plugin fits what the person wants to do \(and which combination works well with it\), and let the person choose; do not recommend a plugin that is not in list_plugins\./);
+  assert.match(said('read_plugin_manual'), /When the person asks how to use a plugin, read it with this, answer with a summary, and tell them to open \[Manual\] in the plugin window on the screen for details\./);
+  assert.match(said('list_plugins'), /When you suggest a plugin, say which operating system and outside tools it needs \(and whether installation or sign-up is needed\); do not suggest one whose tool the person said they do not use\./);
+  assert.match(said('read_changes'), /Do not repeat changes left by an earlier session as new requests\./);
   const prop = (tool: string, name: string) => (tools.find((t) => t.name === tool)!.inputSchema.properties as Record<string, { description?: string }>)[name];
   assert.match(prop('add_instance', 'package').description!, /Choose it from list_plugins/);
   assert.match(prop('create_document', 'plugin').description!, /Choose it from list_plugins/);

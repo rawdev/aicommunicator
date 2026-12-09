@@ -17,6 +17,7 @@ import { AI_ID, Auth, Engine, HUMAN_ID, makePlugin, openStorage, type Storage } 
 import { startCoreServer, type CoreServer } from '../../packages/core/src/host/server.ts';
 import { MARKER_FILE, WorkFolders } from '../../packages/core/src/files/folder.ts';
 import { GUIDE } from '../../packages/core/src/mcp/mcp.ts';
+import { NOTES } from '../../packages/core/src/mcp/notes.ts';
 import { runner } from '../conformance/helpers.ts';
 import { fileFixture } from '../fixtures/file-fixture.ts';
 
@@ -228,9 +229,10 @@ test('POST .../folder/default: AI 키는 403, GET 은 405, 폴더 기능이 없�
 });
 
 test('AI 의 안내: 화면을 위해 스스로 만든 파일은 그 화면의 폴더(screen_folder.full_path)에 먼저 쓰고 add_file 로 넣으며, 임시 폴더를 쓰지 않는다. 폴더가 꼭 있어야 하는 작업은 늘 폴더가 있다', () => {
-  // 12절 33번에서 work_folder.path 대신 화면의 폴더에 쓰게 바꾸었다
-  assert.ok(GUIDE.includes('Write anything you make for a screen (an mp4, a wav, a picture) inside its screen_folder.full_path first (create the folder if it is not there yet), then add it with add_file. Never use a temp folder.'), GUIDE);
-  assert.ok(GUIDE.includes('A work with a screen that needs a folder (work_folder.required: true) always has one.'), GUIDE);
+  // 12절 33번에서 work_folder.path 대신 화면의 폴더에 쓰게 바꾸었다. 안내문에서 describe_document 의 작업 폴더 안내(notes.ts)로 옮겼다(draft_guide_split.md 2.3절 Work folder)
+  assert.ok(NOTES.workFolder.includes('Write a file you make for a screen (an mp4, a wav, a picture) inside its screen_folder.full_path first (create the folder if needed), then add it with add_file. Never use a temp folder.'));
+  assert.ok(NOTES.workFolder.includes('(a work with work_folder.required: true always has one)'));
+  assert.ok(!GUIDE.includes('screen_folder'), GUIDE);
 });
 
 // ---- 화면(host.js) ----

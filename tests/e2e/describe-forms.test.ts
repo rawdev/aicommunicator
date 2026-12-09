@@ -148,15 +148,15 @@ test('입력이 틀린 거절은 온전한 모양을 읽는 방법을 알린다:
 });
 
 test('안내문과 도구 설명: 조작을 처음 쓰기 전에 operations 로, 다른 화면에서 일하기 전에 guides 로 온전한 모양을 읽으라고 한다. 메모는 처음만 보이고 글 전체는 ids 다', async () => {
-  assert.match(GUIDE, /Before you use an operation for the first time in this conversation, get its full form \(what each input field means, and an example\) with describe_document operations: \[the operation names\]; one call can ask for several\./);
-  assert.match(GUIDE, /Before you work on another screen \(after switching to it, or before importing data into it\), get its full guide with describe_document guides: \[its package\]\./);
-  assert.match(GUIDE, /data\.imports in the target's full guide; for a screen other than the editing one, get it with describe_document guides: \[its package\]/);
-  assert.match(GUIDE, /read_concept and read_memos show each memo in short: its id, its length and the start of its text\./);
+  // 안내문에는 조작의 온전한 모양을 읽으라는 한 줄만 남았다. 다른 화면의 guides 와 메모의 짧은 모양은 도구 설명에 있다(draft_guide_split.md 부록 A)
+  assert.match(GUIDE, /It lists operations in short form; before you use an operation for the first time in this conversation, get its full form with describe_document operations: \[the operation names\]\./);
   const ai = await connect();
   const tools = (await ai.listTools()).tools;
   const tool = (name: string) => tools.find((t) => t.name === name)!;
   const describe = tool('describe_document');
   assert.match(describe.description!, /Before you use an operation for the first time in this conversation, call it with operations: \[the operation names\]/);
+  assert.match(describe.description!, /Before you work on another screen \(after switching to it, or before importing data into it\), call it with guides: \[its package\] to get its full guide\./);
+  assert.match(tool('import_data').description!, /data\.imports in the full guide of the target \(describe_document guides: \[the target's package\]\)/);
   assert.deepEqual(['operations', 'guides'].map((k) => k in (describe.inputSchema.properties ?? {})), [true, true]);
   assert.match(tool('apply_operation').description!, /before you use an operation for the first time, get its full form with describe_document operations: \[its name\]/);
   assert.match(tool('read_memos').description!, /Without ids and query, each memo shows its id, its length, the start of its text and its attached stickers, not the full text/);

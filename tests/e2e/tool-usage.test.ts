@@ -118,8 +118,9 @@ test('켠 코어는 도구 호출마다 tool-usage.jsonl 에 한 줄을 적고, 
   assert.equal(fixed.instructions_chars, `${GUIDE}\n\n${PLUGINS_LINE}`.length);
   assert.equal(fixed.tools_list_chars, listedChars);
   assert.deepEqual(fixed.tools.map((t) => t.name).sort(), [...toolNames].sort());
-  assert.equal(fixed.tools[0].name, 'read_changes', '안내 전체를 설명에 담은 read_changes 가 가장 크다');
-  assert.ok(fixed.tools[0].description_chars > GUIDE.length);
+  // 안내문을 늘 필요한 것만 남기며 줄였으므로(draft_guide_split.md) 안내 전체를 설명에 담은 read_changes 가 가장 크다고는 할 수 없다. 그 설명이 안내 전체를 담는다
+  const readChanges = fixed.tools.find((t) => t.name === 'read_changes')!;
+  assert.ok(readChanges.description_chars > GUIDE.length);
 
   // aic usage 의 합계
   const s = toolUsageSummary(data, { days: 7 });

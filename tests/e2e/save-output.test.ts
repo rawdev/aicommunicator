@@ -140,7 +140,7 @@ async function sequenceWork(plugin: string, op: 'node.add' | 'task.add', title: 
   return { doc: w.doc, a, c: w.ids.$c };
 }
 
-test('save_output 은 도구 목록에 있고 base 를 받지 않는다. 설명과 GUIDE 에 사람의 저장과 같다는 것, AIC 에 두고 사람이 파일로 원할 때만 작업 폴더 안의 그 화면의 폴더에 사본을 쓴다는 것과 덮어쓰기 규칙이 있다', async () => {
+test('save_output 은 도구 목록에 있고 base 를 받지 않는다. 설명에 사람의 저장과 같다는 것, AIC 에 두고 사람이 파일로 원할 때만 작업 폴더 안의 그 화면의 폴더에 사본을 쓴다는 것과 덮어쓰기 규칙이 있다', async () => {
   const tool = (await ai.listTools()).tools.find((t) => t.name === 'save_output');
   assert.ok(tool, '도구가 있다');
   assert.deepEqual(Object.keys(tool.inputSchema.properties ?? {}).sort(), ['document', 'doing', 'done', 'format', 'instance', 'output', 'scale', 'size', 'tip', 'to_folder', 'view']);
@@ -164,8 +164,8 @@ test('save_output 은 도구 목록에 있고 base 를 받지 않는다. 설명�
   ]) {
     assert.ok(d.includes(s), `${s} / ${d}`);
   }
-  assert.ok(GUIDE.includes('- When the person asks for a file of a screen (for example the moving SVG of a playback sequence), save it with save_output. AIC keeps it'), GUIDE);
-  assert.ok(GUIDE.includes('Only when the person wants the file in the work folder, give to_folder: true'), GUIDE);
+  // 설명이 같은 말을 하므로 안내문에서 뺐다(draft_guide_split.md 2.3절 Outputs 5번, Work folder 5번)
+  assert.ok(!GUIDE.includes('save_output'), GUIDE);
 });
 
 test('AI 가 마인드맵을 svg 로 저장한다. 기본 형식은 svg 이고, 같은 기준의 사람 저장과 바이트까지 같으며, 저장한 파일 목록에 AI 가 저장한 것으로 든다', async () => {

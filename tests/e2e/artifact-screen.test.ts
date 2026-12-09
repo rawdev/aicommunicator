@@ -99,7 +99,7 @@ async function setup() {
   return { doc, ai, human, scenes, artifact: f.artifact, latest, versions, cause, gens };
 }
 
-test('MCP: apply_operation 의 artifact 칸과 설명, GUIDE 의 결과물 단락, describe_document 의 usesArtifact. 건넨 결과물은 원인과 read_changes 에 남는다', async () => {
+test('MCP: apply_operation 의 artifact 칸과 설명(안내문의 결과물 단락을 옮김), describe_document 의 usesArtifact. 건넨 결과물은 원인과 read_changes 에 남는다', async () => {
   const t = await setup();
   const [A, B, C] = t.scenes;
   const client = await connect();
@@ -110,10 +110,9 @@ test('MCP: apply_operation 의 artifact 칸과 설명, GUIDE 의 결과물 단�
     assert.match(artifactSchema.properties!.keys.description!, /keys are the section keys produced by prepareGeneration of the plugin that made the output \(scene ids, for a story\)/);
     assert.match(artifactSchema.description!, /usesArtifact/);
     assert.equal(artifactSchema.additionalProperties, false, '모르는 칸은 받지 않는다');
-    const paragraph =
-      "If you and the person decided to use an output as the basis for further writing, bring it in by attaching artifact to apply_operation when the plugin announces an operation that uses an output (usesArtifact). An output is not decided until it is brought in. For a record that was brought in, the plugin's read says its role (body, reference material, alternative).";
-    assert.ok(GUIDE.includes(paragraph));
-    assert.ok(client.getInstructions()?.includes(paragraph), 'AI 의 지침에 나간다');
+    // 안내문의 결과물 단락은 칸의 설명으로 옮겼다(draft_guide_split.md 2.3절 Outputs 4번). 그 칸을 쓸 때만 필요하기 때문이다
+    assert.match(artifactSchema.description!, /when you and the person decided to use it as the basis for further writing; an output is not decided until it is brought in/);
+    assert.ok(!GUIDE.includes('bring it in by attaching artifact') && !client.getInstructions()?.includes('bring it in by attaching artifact'));
 
     const described = await call(client, 'describe_document', { document: t.doc });
     const op = described.operations.find((o: { op: string }) => o.op === 'note.import');

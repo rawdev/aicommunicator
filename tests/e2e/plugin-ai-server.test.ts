@@ -77,14 +77,20 @@ async function mcp(w: World, opts: Parameters<typeof buildMcpServer>[6] = {}) {
 const plugin = (listed: Json, pkg: string) => (listed.plugins as Json[]).find((p) => p.package === pkg)!;
 const guide = (described: Json, pkg: string) => (described.guides as Json[]).find((g) => g.package === pkg)!;
 
-test('MCP 안내문은 AI 쪽 MCP 서버를 스스로 확인하고, 없으면 사람에게 한 번 명령을 알리고, 명령을 돌리지 말라고 한다', () => {
-  const line = GUIDE.split('\n').find((x) => x.includes('ai_servers'));
-  assert.ok(line, 'ai_servers 줄이 있다');
-  assert.match(line, /check whether you have the tools listed there\. If you do not, tell the person once which server is missing and the command in setup for this chat app, and that they restart the chat app after running it\. Never run that command yourself\. Until then, work only with the tools you have and say what you cannot do\.$/);
-  assert.doesNotMatch(line, /[—·]/);
-  // 시작할 때의 차례 안에 있다
-  const start = GUIDE.indexOf('When you start');
-  assert.ok(start >= 0 && GUIDE.indexOf(line) > start && GUIDE.indexOf(line) < GUIDE.indexOf('- Then call list_documents.'));
+test('MCP 도구 설명은 AI 쪽 MCP 서버를 스스로 확인하고, 없으면 사람에게 한 번 명령을 알리고, 명령을 돌리지 말라고 한다', async () => {
+  // ai_servers 를 싣는 세 도구의 설명이 같은 말을 하므로 안내문에서 뺐다(draft_guide_split.md 2.3절 When you start 6번)
+  assert.ok(!GUIDE.includes('ai_servers'));
+  const w = await world(undefined, [storyAi]);
+  const m = await mcp(w, { ip: '127.0.0.1' });
+  try {
+    const tools = (await m.client.listTools()).tools;
+    const said = (name: string) => tools.find((t) => t.name === name)?.description ?? '';
+    assert.match(said('start_work'), /if you do not have those tools, tell the person once, with the command and that they restart the chat app after running it, and do not run the command yourself\. Until then, work with the tools you have and say what you cannot do\./);
+    for (const name of ['list_plugins', 'describe_document']) assert.match(said(name), /if you do not have those tools, tell the person once and do not run the command yourself/, name);
+  } finally {
+    await m.close();
+    await w.storage.close();
+  }
 });
 
 test('list_plugins, describe_document, start_work: ai_servers 와 대화창마다의 aic plugin mcp 명령을 싣는다. 그 칸이 없는 플러그인, 연 작업이 쓰지 않는 플러그인, 막은 플러그인, 원격 AI 의 명령은 싣지 않는다', async () => {

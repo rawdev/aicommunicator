@@ -15,6 +15,7 @@ import { AI_ID, Auth, Engine, HUMAN_ID, makePlugin, openStorage, type Storage } 
 import { startCoreServer, type CoreServer } from '../../packages/core/src/host/server.ts';
 import { screenFolderPath, WorkFolders } from '../../packages/core/src/files/folder.ts';
 import { GUIDE } from '../../packages/core/src/mcp/mcp.ts';
+import { NOTES } from '../../packages/core/src/mcp/notes.ts';
 import { stopPngRenderer } from '../../packages/core/src/render/png.ts';
 import { checkManifest } from '../../packages/manifest/src/index.ts';
 import { runner } from '../conformance/helpers.ts';
@@ -481,29 +482,20 @@ test('호스트 화면: addFile 은 지금 보이는 화면(shownInstance)을 �
   assert.ok(fs.readFileSync(at(fs.realpathSync(dir), `aic-screens/aic.fixture-files/${p2}/made.mp4`)).equals(big(21)));
 });
 
-test('AI 의 안내(GUIDE): 작업 폴더의 안내는 Work folder 한 단락에 모았고, 다른 곳의 같은 줄은 없앴다', () => {
-  const start = GUIDE.indexOf('\n\nWork folder\n');
-  assert.ok(start > 0, GUIDE);
-  const end = GUIDE.indexOf('\n\n', start + 2);
-  const block = GUIDE.slice(start, end);
+test('AI 의 안내: 작업 폴더의 안내는 describe_document 의 work_folder 에 붙는 안내 하나에 모았고, 안내문에는 없다', () => {
+  // 작업 폴더는 이 컴퓨터의 AI 가 그 작업에서 일할 때만 필요하므로 안내문에서 옮겼다(draft_guide_split.md 2.3절 Work folder)
+  const block = NOTES.workFolder;
   for (const s of [
-    'AIC keeps a work\'s files and outputs, and the AIC record is the reference.',
-    'Only files larger than 10MB, copies the person asks to save, and files made for a screen live there.',
-    'Where it is: work_folder.path in describe_document. If it is null, no folder is set yet, and work_folder.default is where AIC makes it',
-    'Each screen in instances of describe_document has screen_folder',
-    'Write anything you make for a screen (an mp4, a wav, a picture) inside its screen_folder.full_path first',
+    'AIC keeps the work\'s files and outputs; the folder holds only files over 10MB, copies the person asks for and files made for a screen.',
+    'work_folder.path is this work\'s folder on this computer. If it is null, no folder is set yet',
+    'work_folder.default is where AIC makes it',
+    'inside its screen_folder.full_path first',
     'Never use a temp folder.',
-    'After save_output or add_file, when the response has full_path, tell the person that full path',
-    'When the person asks where the work\'s files are',
-    'The person sets or changes the folder on the AIC screen (the folder button in the top bar). read_changes tells you when they do.',
-    'If add_file refuses a file you wrote in the folder, read describe_document again',
-    'Use set_work_folder only when the person asks',
+    'When the person asks where the files are',
+    'The person sets or changes the folder on the AIC screen',
+    'if add_file refuses a file you wrote there, read describe_document again',
   ]) {
     assert.ok(block.includes(s), s);
   }
-  // 같은 뜻의 줄이 다른 단락에 다시 없다
-  const outside = GUIDE.slice(0, start) + GUIDE.slice(end);
-  for (const s of ['work_folder', 'screen_folder', 'set_work_folder', 'full_path', 'to_folder', 'add_file']) assert.ok(!outside.includes(s), `${s} 가 Work folder 단락 밖에 있다`);
-  assert.ok(!GUIDE.includes('When work_folder.path is set'), '옛 줄');
-  assert.ok(!GUIDE.includes('With add_file you can add a file'), '옛 줄');
+  for (const s of ['work_folder', 'screen_folder', 'set_work_folder', 'full_path', 'to_folder', 'add_file']) assert.ok(!GUIDE.includes(s), `${s} 가 안내문에 있다`);
 });

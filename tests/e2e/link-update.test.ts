@@ -5,7 +5,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { AI_ID, Auth, Engine, fixedConnections, HUMAN_ID, Links, openStorage, outsideMark, outsideText, type Storage } from '../../packages/core/src/index.ts';
+import { AI_ID, Auth, Engine, fixedConnections, HUMAN_ID, LINK_GUIDE, Links, openStorage, outsideMark, outsideText, type Storage } from '../../packages/core/src/index.ts';
 import { startCoreServer, type CoreServer } from '../../packages/core/src/host/server.ts';
 import { runner, story } from '../conformance/helpers.ts';
 import { LinkTestServer } from '../fixtures/link-server.ts';
@@ -53,7 +53,10 @@ test('MCP 로 갱신과 보고: dry_run 의 expectedVersion 으로 갱신하고,
   await ai.connect(new StreamableHTTPClientTransport(new URL(`${server.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${aiKey}` } } }));
   const listed = (await ai.listTools()).tools;
   for (const n of ['update_representation', 'read_reports', 'settle_reports']) assert.ok(listed.some((t) => t.name === n), n);
-  assert.match(listed.find((t) => t.name === 'read_changes')!.description ?? '', /When you start work, check unsettled reports with read_reports/);
+  // 외부 연결의 규칙은 안내문에서 LINK_GUIDE 로 옮겼다(draft_guide_split.md 2.3절 External connections). read_reports 의 설명에도 있다
+  assert.match(listed.find((t) => t.name === 'read_reports')!.description ?? '', /Call it when you start work\./);
+  assert.match(LINK_GUIDE, /When you start work in this work, check unsettled reports with read_reports/);
+  assert.doesNotMatch(listed.find((t) => t.name === 'read_changes')!.description ?? '', /read_reports/);
   assert.ok(Object.keys((listed.find((t) => t.name === 'apply_operation')!.inputSchema as { properties: object }).properties).includes('reports'));
 
   const made = await choose(server.url, humanKey, await call(ai, 'create_document', { title: '외부 갱신' }));

@@ -161,9 +161,13 @@ test('사람이 그룹을 만들고, 이름을 바꾸고, 화면을 넣고 빼�
   // AI 에게는 그룹을 바꾸는 도구가 없고, AI 의 되돌리기(restore)는 그룹 record 를 건드리지 않는다
   const client = await connect();
   try {
-    const tools = (await client.listTools()).tools.map((t) => t.name);
+    const listed = (await client.listTools()).tools;
+    const tools = listed.map((t) => t.name);
     assert.ok(!tools.some((t) => /group/.test(t)), tools.join(', '));
-    assert.ok(GUIDE.includes('pass group with an existing group id or a short new name. The person confirms new groups'), GUIDE);
+    // 그룹을 넣는 법은 add_instance 의 group 칸에, 사람만 확정한다는 것은 안내문에 있다(draft_guide_split.md 부록 A)
+    const group = ((listed.find((t) => t.name === 'add_instance')!.inputSchema.properties ?? {}) as Record<string, { description?: string }>).group.description ?? '';
+    assert.match(group, /an existing group id or name from groups of describe_document, or a short new name\. A new name makes a group suggested by you, which the person confirms/);
+    assert.ok(GUIDE.includes('Only the person removes and restores screens, confirms new groups and moves screens to the archive work.'), GUIDE);
     const restored = await engine.restore(ai(doc), { requestId: rid(), base: await latestOf(doc), to: base });
     assert.equal(restored.ok, true, JSON.stringify(restored));
     const touched = await storage.transaction(doc, (tx) => tx.changesOf((restored as OperationOk).revision));

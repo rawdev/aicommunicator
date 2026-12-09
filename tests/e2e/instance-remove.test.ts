@@ -189,7 +189,7 @@ test('사람 키로 지우고 되살린다: 인스턴스 record 의 active 만 �
   // MCP 에는 지우는 도구가 없다
   const tools = (await ai0.listTools()).tools.map((t) => t.name);
   assert.ok(!tools.some((t) => /remove_instance|instance_active|delete_instance/.test(t)), tools.join(', '));
-  assert.ok(GUIDE.includes('- Screens are removed and restored by the person on the screen. You cannot remove them.'));
+  assert.ok(GUIDE.includes('- Only the person removes and restores screens, confirms new groups and moves screens to the archive work.'));
 
   // 사람 키로 지운다
   const removed = await setActive(doc, 'p2', false);

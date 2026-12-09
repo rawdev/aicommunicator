@@ -140,11 +140,8 @@ test('AI 키는 그대로 MCP 로 고치고 그 revision 은 AI 의 것이다. �
     const own = await api(`/api/documents/${doc}/operations`, { requestId: 'h-1', base: (await instances(doc)).latest, steps: [{ op: 'node.add', input: { name: '사람이 더함' } }] });
     assert.equal(own.body.ok, true, JSON.stringify(own.body));
     assert.equal((await api(`/api/documents/${doc}/history?at=${own.body.revision}`)).body.who, 'Person');
-    assert.ok(
-      (ai.getInstructions() ?? '').includes(
-        "Never use the person's key (in keys.json or in the screen address) to call AIC yourself, with a script or any other tool. You work only through the aic tools, which use the AI key. Changes made with the person's key are recorded as the person's.",
-      ),
-    );
+    // 안내문을 늘 필요한 것만 남기며 짧게 줄였다(draft_guide_split.md 부록 A)
+    assert.ok((ai.getInstructions() ?? '').includes("never use the person's key to call AIC yourself (with a script or any other tool)"));
   } finally {
     await ai.close();
   }

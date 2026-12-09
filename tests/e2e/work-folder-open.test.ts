@@ -16,6 +16,7 @@ import { startCoreServer, type CoreServer } from '../../packages/core/src/host/s
 import { AI_SAVED_FOLDER_LINE, AI_SAVED_LINE } from '../../packages/core/src/concept/concept.ts';
 import { WorkFolders } from '../../packages/core/src/files/folder.ts';
 import { GUIDE } from '../../packages/core/src/mcp/mcp.ts';
+import { NOTES } from '../../packages/core/src/mcp/notes.ts';
 import { stopPngRenderer } from '../../packages/core/src/render/png.ts';
 import { runner } from '../conformance/helpers.ts';
 import { fileFixture } from '../fixtures/file-fixture.ts';
@@ -514,13 +515,13 @@ test('호스트 화면의 위쪽 줄: 작업을 열었고 features.workFolder �
   assert.equal(btn.hidden, true);
 });
 
-test('AI 의 안내: GUIDE 와 save_output, add_file 의 설명이 full_path 를 사람에게 알리라고 하고, 작업의 파일이 어디 있는지 물으면 work_folder.path 를 주라고 한다. AI 가 폴더를 여는 도구는 없다', async () => {
-  assert.ok(GUIDE.includes('After save_output or add_file, when the response has full_path, tell the person that full path so they can find the file'), GUIDE);
-  // 작업 폴더의 안내는 GUIDE 의 Work folder 한 단락에 모았다(work-folder.md 12절 34번)
-  assert.ok(GUIDE.includes("say that AIC keeps them (outputs are in the Saved files list of the Outputs tab) and give work_folder.path"), GUIDE);
+test('AI 의 안내: save_output, add_file 의 설명이 full_path 를 사람에게 알리라고 하고, 작업의 파일이 어디 있는지 물으면 work_folder.path 를 주라고 한다. AI 가 폴더를 여는 도구는 없다', async () => {
+  // 작업 폴더의 안내는 안내문에서 describe_document 의 work_folder 에 붙는 안내(notes.ts)로 옮겼다(draft_guide_split.md 2.3절 Work folder)
+  assert.ok(!GUIDE.includes('work_folder') && !GUIDE.includes('full_path'), GUIDE);
+  assert.ok(NOTES.workFolder.includes('When the person asks where the files are, say that AIC keeps them (outputs are in the Saved files list of the Outputs tab) and give work_folder.path'));
   const tools = (await ai.listTools()).tools;
   const desc = (name: string) => tools.find((t) => t.name === name)?.description ?? '';
-  assert.match(desc('save_output'), /full_path is where it is on this computer/);
-  assert.match(desc('add_file'), /full_path, where it is on this computer/);
+  assert.match(desc('save_output'), /full_path is where it is on this computer; tell the person that full path/);
+  assert.match(desc('add_file'), /full_path, where it is on this computer; tell the person that full path/);
   assert.deepEqual(tools.filter((t) => /open/i.test(t.name) && /folder/i.test(t.name)).map((t) => t.name), [], 'AI 에게 폴더를 여는 도구가 없다');
 });

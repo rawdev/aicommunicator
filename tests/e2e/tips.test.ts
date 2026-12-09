@@ -186,8 +186,8 @@ test('MCP: 모든 도구에 tip 칸이 있다(새 도구가 생겨도 빠지지 
     }
     // 실제로 써 보니 "가끔" 이라는 안내로는 AI 가 팁을 넣지 않았다(2026-11-26). 언제 넣는지 정해 둔다
     const guide = ai.getInstructions() ?? '';
-    assert.match(guide, /In each turn where you change the work, put exactly one tip in the tip field of your first request that changes the work \(apply_operation, begin_generation and the like\)\. Also put one in start_work\./);
-    assert.match(guide, /do not repeat a tip you already gave in this conversation/);
+    // 안내문을 늘 필요한 것만 남기며 짧게 줄였다(draft_guide_split.md 부록 A)
+    assert.match(guide, /In each turn where you change the work, put one tip in the tip field of your first request that changes it, and one in start_work: one line in the person's language on something they could ask you next, without links or commands, not repeated in this conversation\./);
     // AI 가 처음 읽는 start_work 의 next 에도 한 줄 있다
     const started = JSON.parse(((await ai.callTool({ name: 'start_work', arguments: { client: 'other' } })) as { content: Array<{ text: string }> }).content[0].text) as { next: string };
     assert.match(started.next, /put one line of tip for the person in the tip field of the first change request of that turn \(apply_operation and the like\)/);

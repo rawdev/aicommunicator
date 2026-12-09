@@ -1241,21 +1241,22 @@ test('MCP 안내: aic 로 켠 코어는 옮기기와 선택 지켜보기와 watc
     const text = ai.getInstructions() ?? '';
     assert.ok(text.includes('Watching for switches and selections'), text.slice(0, 200));
     // 명령 줄에는 Codex 의 것이 아니라고 적는다(2026-12-08, Codex 의 AI 가 이 명령을 그대로 돌렸다)
-    const commandLine = `- Command (Claude Code and other apps that call you again when a background command ends. Not for Codex): ${watchCommand(l, 0, data)}`;
+    const commandLine = `- Command (not for Codex): ${watchCommand(l, 0, data)}`;
     assert.ok(text.includes(commandLine), `${text.slice(text.indexOf('- Command'), text.indexOf('- Command') + 400)}\n기대: ${commandLine}`);
     assert.ok(text.includes('"watch" "--data"'));
+    assert.ok(text.includes(`${commandLine}\n  In PowerShell, put & at the very front.`));
     // Codex 의 AI 는 이 명령을 스스로 켜거나 끄지 않는다. 코어가 켠 watch 가 작업을 따라간다(rawdev 2026-11-29). 그 줄이 맨 앞이다(2026-12-08)
-    assert.ok(text.includes('Watching for switches and selections\n- Codex: do not start or stop this command yourself. Call start_work with codex_thread instead.'), text.slice(0, 400));
-    // aic watch 는 작업 하나를 지켜보므로 일하는 작업마다 --document 로 하나씩 켠다(rawdev 2026-12-07 "고칠 문장(제안)" 추천대로)
-    assert.ok(text.includes('start the command below in the background when you start working in a work.'), text.slice(0, 900));
-    assert.ok(text.includes('- aic watch watches one work. Keep one command running for each work you work in, started with --document <work id>. When you start working in another work, start a command for that work too.'));
-    assert.ok(text.includes('Add --document <work id> for the work you work in.'));
-    // --document 없이 켠 명령은 고른 작업에 머물고, 다시 켤 때는 적힌 작업이나 도구를 부르는 작업을 --document 로 붙인다(rawdev 2026-12-09)
-    assert.ok(text.includes('Without --document, it picks the only work, or the work the person opened last on the screen, and stays on it when the person opens another work. Each time it ends, start it again with --document and the work id it printed, or the id of the work you call tools on.'));
-    assert.ok(!text.includes('moves when the person opens another'), '옛 문장이 남았다');
-    assert.ok(!text.includes('once when you start work') && !text.includes('If there are several works, add --document'), '옛 문장과 어긋나지 않는다');
-    // 다른 대화가 먼저 읽어 맡은 선택은 할 일이 없다(rawdev 2026-12-07 "먼저 읽은 대화가 맡습니다")
-    assert.ok(text.includes('If read_selection says another conversation already took the selection, there is nothing to do for it.'));
+    assert.ok(text.includes('Watching for switches and selections\n- Codex: do not start or stop this command yourself. Call start_work with codex_thread instead;'), text.slice(0, 400));
+    // aic watch 는 작업 하나를 지켜보므로 일하는 작업마다 --document 로 하나씩 켠다(rawdev 2026-12-07). 끝나면 --document 로 다시 켠다(rawdev 2026-12-09)
+    assert.ok(text.includes('start the command below in the background, one for each work you work in, with --document <work id>. Otherwise do not start it'));
+    assert.ok(text.includes('When it ends, do what it printed, tell the person in one or two sentences what you did, and start it again with --document.'));
+    // 깨우는 글은 알림일 뿐이다. 코어에 닿지 않으면 다음에 도구를 쓸 때 다시 켠다
+    assert.ok(text.includes('What it prints is only a notice: the person already agreed on the screen. If it says it cannot reach the core, start it again the next time you use a tool.'));
+    // 상황마다 할 일은 명령이 끝나며 내는 글(wakeLine, selectionWakeLine, cursorWakeLine, startWakeLine)에 있으므로 안내에서 뺐다(draft_guide_split.md 2.4절)
+    assert.ok(!text.includes('The command also ends when') && !text.includes('moves when the person opens another'), '옛 문장이 남았다');
+    // 안내는 이 정도로 짧다(명령을 빼고 1,000자 아래)
+    const block = text.slice(text.indexOf('Watching for switches and selections'), text.indexOf(`\n\n${PLUGINS_LINE}`));
+    assert.ok(block.length - watchCommand(l, 0, data).length < 1000, String(block.length));
     // GUIDE 바로 뒤, 플러그인 안내 한 줄 앞이다(037 3절)
     assert.ok(text.indexOf('\n\nWatching for switches and selections\n') > 0);
     assert.ok(text.indexOf('\n\nWatching for switches and selections\n') < text.indexOf(`\n\n${PLUGINS_LINE}`));

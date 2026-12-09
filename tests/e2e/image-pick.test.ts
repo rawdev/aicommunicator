@@ -446,14 +446,22 @@ test('호스트 화면: setPick 은 화면이 그렸다고 알린 기준만 받�
   await ai.close();
 });
 
-test('지침: 사람이 결과를 만들어 달라고 하면 맞는 플러그인이 있을 때 대화창의 다른 방법이 아니라 AIC 작업으로 만든다(rawdev 2026-11-18)', () => {
+test('지침: 사람이 결과를 만들어 달라고 하면 맞는 플러그인이 있을 때 대화창의 다른 방법이 아니라 AIC 작업으로 만든다(rawdev 2026-11-18)', async () => {
   assert.ok(
     GUIDE.includes(
-      'When the person asks you to make a result such as slides, a web page, an image or a piece of writing, and list_plugins has a fitting plugin, make it as an AIC work, not with a separate method your chat app offers (such as a claude.ai Artifact or a file).',
+      'When the person asks you to make a result such as slides, a web page, an image or a piece of writing, and list_plugins has a fitting plugin, make it as an AIC work, not with a separate method your chat app offers (such as an Artifact or a file).',
     ),
   );
-  assert.ok(GUIDE.includes('If a work of the same kind already exists (list_documents), first ask whether to use it. If the person asks you to make it somewhere else, do as they say.'));
-  // 그림 읽기와 고르기만 한 것도 지침에 있다
-  assert.ok(GUIDE.includes('get the image with read_image'));
-  assert.ok(GUIDE.includes('"Picked on screen now (not sent)" is something the person only picked on the screen and did not send'));
+  assert.ok(GUIDE.includes('If a work of the same kind already exists, first ask whether to use it. If the person asks you to make it somewhere else, do as they say.'));
+  // 그림 읽기와 고르기만 한 것은 그 도구의 설명에 있다(draft_guide_split.md 2.3절 In the conversation 4번, 6번)
+  const ai = await connect();
+  try {
+    const tools = (await ai.listTools()).tools;
+    const said = (name: string) => tools.find((t) => t.name === name)?.description ?? '';
+    assert.match(said('read_image'), /Use it after a drawing operation to check overlaps, proportions and empty space with your eyes/);
+    assert.match(said('read_selection'), /\(picked on screen now, not sent\) also appears below the sent selection\. It is something the person only picked on the screen and did not send/);
+    assert.match(said('read_selection'), /If it was picked long ago or does not seem to match the person's words, ask\./);
+  } finally {
+    await ai.close();
+  }
 });

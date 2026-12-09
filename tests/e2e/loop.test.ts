@@ -9,6 +9,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { AI_ID, Auth, Engine, HUMAN_ID, openStorage, type Storage } from '../../packages/core/src/index.ts';
 import { startCoreServer, type CoreServer } from '../../packages/core/src/host/server.ts';
+import { GUIDE, PLUGINS_LINE } from '../../packages/core/src/mcp/mcp.ts';
 import { runner, story } from '../conformance/helpers.ts';
 import { choose } from './start-helper.ts';
 
@@ -339,9 +340,12 @@ test('AI 의 도구 설명에는 코어의 지침이 나가고 플러그인의 �
   // 안내 전체는 서버 안내와, 시작할 때 먼저 부르는 read_changes 의 설명에 한 번만 나간다. 다른 도구 설명에는 되풀이하지 않는다.
   const tools = (await ai.listTools()).tools;
   const tool = tools.find((t) => t.name === 'read_changes')!;
-  assert.deepEqual(tools.filter((t) => t.description!.includes('Write chosen_by_human only when the person answered about this matter')).map((t) => t.name), ['read_changes']);
-  assert.match(tool.description!, /take: "theirs"/);
-  assert.match(tool.description!, /Write chosen_by_human only when the person answered about this matter/);
+  // 안내문은 늘 필요한 것만 남았고(draft_guide_split.md 4.4절), 충돌을 푸는 법은 충돌이 있는 응답의 안내와 apply_operation 의 칸 설명에 있다
+  assert.deepEqual(tools.filter((t) => t.description!.includes('Only one side edits the concept at a time.')).map((t) => t.name), ['read_changes']);
+  assert.ok(tool.description!.endsWith(`\n\n${GUIDE}\n\n${PLUGINS_LINE}`), tool.description!.slice(-300));
+  assert.doesNotMatch(tool.description!, /take: "theirs"/);
+  const chosen = ((tools.find((t) => t.name === 'apply_operation')!.inputSchema.properties ?? {}) as Record<string, { description?: string }>).chosen_by_human.description!;
+  assert.match(chosen, /Write it only when the person answered about this matter, not words they said about something else/);
   assert.doesNotMatch(tool.description!, /A fact row applies to the whole story/, '스토리의 쓰는 법은 안내에 없다');
   const made = await choose(server.url, humanKey, await call(ai, 'create_document', { title: '화면 주소' }));
   const described = await call(ai, 'describe_document', { document: made.documentId });

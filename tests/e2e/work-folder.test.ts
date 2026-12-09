@@ -572,7 +572,8 @@ test('폴더에 저장(AI, 15절 4번): save_output 의 to_folder 는 DB 에 저
   const desc = tools.find((t) => t.name === 'save_output')!;
   assert.match(desc.description ?? '', /Give to_folder: true only when the person wants the file in the work folder/);
   assert.match(JSON.stringify(desc.inputSchema), /true only when the person wants the file in the work folder/);
-  assert.ok(GUIDE.includes('Only when the person wants the file in the work folder, give to_folder: true'), GUIDE);
+  // 설명이 같은 말을 하므로 안내문에서 뺐다(draft_guide_split.md 2.3절 Work folder 5번)
+  assert.ok(!GUIDE.includes('to_folder'), GUIDE);
 });
 
 test('사본 지켜보기(15절 5번): 사본이 없어지거나 바뀌면 띠에 알리고 [DB 에서 다시 쓰기] 가 되살린다. [그대로 두기] 는 파일을 그대로 두고 더 지켜보지 않는다. 사람의 키로만 된다', async () => {

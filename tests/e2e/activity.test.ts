@@ -284,7 +284,7 @@ test('MCP 도구를 부르면 lastCall 과 doing 이 남는다. doing 은 한 �
   }
 });
 
-test('MCP: 작업을 받는 도구마다 doing 칸이 있고, 작업을 받지 않는 도구에는 없다. GUIDE 에 doing 의 한 줄이 있다', async () => {
+test('MCP: 작업을 받는 도구마다 doing 칸이 있고, 작업을 받지 않는 도구에는 없다. doing 의 쓰는 법은 칸의 설명에 있다', async () => {
   const ai = await connect();
   try {
     const tools = (await ai.listTools()).tools;
@@ -295,8 +295,9 @@ test('MCP: 작업을 받는 도구마다 doing 칸이 있고, 작업을 받지 �
     assert.deepEqual(tools.filter((t) => !props(t).includes('document')).map((t) => t.name).sort(), ['create_document', 'list_documents', 'read_plugin_manual', 'search_registry', 'start_work']);
     assert.ok(tools.every((t) => !props(t).includes('doing') || props(t).includes('document')));
     const doing = (withDocument[0].inputSchema.properties as Record<string, { description?: string }>).doing;
-    assert.match(doing.description ?? '', /It appears in the waiting box of the person/);
-    assert.match(ai.getInstructions() ?? '', /While you do something the person is waiting for \(such as confirming a switch\), write in the request's doing field/);
+    assert.match(doing.description ?? '', /One line on what you are doing now and why it takes time, while the person waits\. It appears in the waiting box of the person/);
+    // 칸의 설명과 같은 말이라 안내문에서 뺐다(draft_guide_split.md 2.3절 Work order 9번)
+    assert.ok(!(ai.getInstructions() ?? '').includes("write in the request's doing field"));
   } finally {
     await ai.close();
   }
