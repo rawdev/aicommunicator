@@ -587,6 +587,7 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
       data: opts.data,
       language: opts.language,
       lan: opts.lan === true,
+      log,
     });
 
     const mcpFile = path.join(opts.data, 'mcp.json');

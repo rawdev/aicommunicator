@@ -14,6 +14,7 @@ AI 는 자기 대화창(Claude Code, Claude Desktop, Codex, Gemini CLI 등)에�
 6. **쓰기 요청.** 쓰는 도구는 `request_id` 와 기준 revision(`base_revision`)을 받는다. 같은 `request_id` 로 다시 보내면 같은 결과를 돌려준다. 다음 요청은 앞 응답의 revision 을 기준으로 쓴다.
 7. **거절의 모양.** `{ ok: false, error, reason?, summary, details? }` 다. 코드는 `INVALID_INPUT`, `INVALID_STATE`, `STALE_BASE`, `CONFLICT`, `TARGET_NOT_FOUND`, `PERMISSION_DENIED`, `UNSUPPORTED_CAPABILITY`, `INCOMPATIBLE_VERSION`, `RESOURCE_LIMIT`, `PLUGIN_FAILURE`, `REQUEST_ID_REUSED`, `STORE_BUSY` 같은 것이다. 거절된 요청은 아무것도 바꾸지 않았다.
 8. **응답에 붙는 알림.** 작업 도구의 응답에는 두 알림이 붙을 수 있다. 파일에서 가져온 작업이면 `brought_in`(9.2절), `aic watch` 가 꺼져 있으면 `watch_off`(5.4절)다. 응답이 JSON 이면 칸으로, 글이면 끝에 한 줄로 붙는다.
+9. **사람 키로는 MCP 에 붙지 못한다(rawdev 2026-12-09).** Codex 가 스크립트로 사람 키를 써서 코어의 `/mcp` 에 붙어 마인드맵을 고쳤다. 코어는 참여자를 키로만 가리므로 그 변경은 사람의 것으로 남았고, 커서는 사람에게 갔으며, 보낸 선택을 AI 대화가 맡지 않아 Claude 가 같은 선택을 다시 다뤘다. 그래서 코어는 참여자의 종류가 사람인 키(이 컴퓨터의 사람과 설정에서 더한 원격 사람)로 온 `/mcp` 요청을 세션을 만들기 전에 HTTP 403 과 JSON-RPC 오류(`This is a person's key. AIC's MCP server is for AI chat apps, ...`)로 거절하고, 코어의 기록에 키와 주소 없이 한 줄 남긴다. 사람은 화면과 호스트 API(`/api/...`)를 그대로 쓰고, AI 대화창은 `aic setup` 으로 등록해 `aic bridge` 와 AI 키로 붙는다. 안내문의 "When you start" 에도 사람 키로 AIC 를 직접 부르지 말라는 줄이 있다.
 
 ## 2. 도구 목록
 
@@ -186,6 +187,7 @@ MCP 서버는 쉬고 있는 AI 를 다시 부를 수 없다. 사람은 AI 가 �
 4. 맡은 것은 작업과 참여자마다 메모리에만 두고 최근 50개까지 기억한다(`CLAIMS_KEPT`). 코어를 다시 켜면 비어서 시작한다.
 5. 다른 AI 키(원격 AI 참여자)는 지금처럼 따로 읽는다. 맡는 것은 참여자 안의 대화끼리만이다.
 6. watch 쪽: 깨울 선택은 참여자마다 마지막으로 읽은 선택으로 거르므로, 어느 대화든 먼저 읽으면 같은 AI 키의 다른 watch 는 그 선택으로 다시 깨우지 않는다. 두 watch 가 같은 알림에 함께 깨는 것(읽기 전)은 막지 않는다. 늦게 읽은 대화는 위의 한 줄을 받고, GUIDE 는 그때 할 일이 없다고 적는다.
+7. `read_selection` 없이 `apply_operation` 이나 `import_data`(미리 보기 포함)의 `selection` 에 선택 id 를 적은 대화도 그 선택을 맡고, 같은 AI 의 다른 대화가 이미 맡은 선택을 적은 쓰기는 아무것도 바꾸지 않고 2번의 한 줄로 거절된다(`INVALID_STATE`, 이유 `selection_taken`, rawdev 2026-12-09).
 
 ## 6. 대화를 시작할 때
 

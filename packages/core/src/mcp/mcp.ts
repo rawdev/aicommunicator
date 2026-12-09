@@ -36,7 +36,7 @@ export const GUIDE = `You design a work together with the person. The person is 
 
 When you start
 - When the person asks to work with AIC (let's start AIC, open the screen, let's continue the work, make something this tool handles), call start_work first. It opens the person's screen and returns the way of watching that fits your chat app. Do not call it in a conversation where the person has not mentioned AIC. The person is surprised when a screen opens.
-- The address of the screen carries the person's access key: http://127.0.0.1:<port> without the key shows no work. start_work opens the screen with the key when none is open. If the person says the screen is not open, was closed, or says there is no access key, call start_work again. When start_work answers not_opened, or when you do not have the aic tools yet, run aic open in a shell, or tell the person to run it in a terminal. It opens the screen in the person's browser and prints the address with the key, and you may give the person that whole address in the chat. Do not open the address in your own browser tool, and do not put the key in files, commits or anything else you share.
+- The address of the screen carries the person's access key: http://127.0.0.1:<port> without the key shows no work. start_work opens the screen with the key when none is open. If the person says the screen is not open, was closed, or says there is no access key, call start_work again. When start_work answers not_opened, or when you do not have the aic tools yet, run aic open in a shell, or tell the person to run it in a terminal. It opens the screen in the person's browser and prints the address with the key, and you may give the person that whole address in the chat. Do not open the address in your own browser tool, and do not put the key in files, commits or anything else you share. Never use the person's key (in keys.json or in the screen address) to call AIC yourself, with a script or any other tool. You work only through the aic tools, which use the AI key. Changes made with the person's key are recorded as the person's.
 - When the answer of start_work has updates, tell the person once, in one or two sentences, which new version is available and the command in its lines. Do not install it or run the command yourself. Then continue as usual.
 - When the answer of start_work has core_log, keep its read_command. If AIC later stops answering (tool calls fail, the person says the screen shows Failed to fetch, or aic watch ends saying it cannot reach the core), run that command and tell the person what the last lines show.
 - When the answer of start_work has data_folder_warning, tell the person once, as it is. Do not move or delete the folders yourself.
@@ -354,6 +354,14 @@ async function guarded<T>(fn: () => Promise<T>) {
   }
 }
 
+/**
+ * 같은 AI 의 다른 대화가 먼저 맡은 선택에 주는 한 줄(rawdev 2026-12-07 "먼저 읽은 대화가 맡습니다"). read_selection 은 설명 대신 이 줄만 주고,
+ * 그 선택을 적은 쓰기(apply_operation, import_data)는 이 글로 거절한다(rawdev 2026-12-09).
+ */
+export function selectionTakenLine(id: string): string {
+  return `Selection ${id} was already taken by another conversation of this AI, which took it first. There is nothing to do for it in this conversation.`;
+}
+
 const documentParam = z.string().optional().describe('Work id. You can leave it out when there is only one work');
 /**
  * 작업을 받는 도구마다 두는 선택 칸(032 22절 3번). 코어는 메모리의 AI 활동에만 적고 도구의 동작, 요청의 같음 검사, 저장에는
@@ -524,6 +532,19 @@ export function buildMcpServer(
   const connection = (): RequestConnection | undefined => {
     const session = server.server.transport?.sessionId;
     return session ? { session, app: appName(server.server.getClientVersion()?.name), ...(opts?.ip ? { ip: opts.ip } : {}) } : undefined;
+  };
+  /**
+   * 쓰기에 적은 선택(selection)을 이 대화가 맡는다(rawdev 2026-12-09). read_selection 을 부르지 않고 apply_operation 에 선택 id 만 적은 대화도 그
+   * 선택을 다룬 것이다. 그 뒤에 같은 AI 의 다른 대화가 같은 선택을 다시 다루지 않게 read_selection 처럼 맡는다(claimSelection). 다른 대화가 먼저
+   * 맡았으면 저장 작업에 들어가기 전에 read_selection 과 같은 한 줄로 거절하므로 아무것도 바뀌지 않는다. AI 참여자만 맡는다. 선택이 그 작업의
+   * 것인지는 엔진이 본다.
+   */
+  const claimForWrite = async (documentId: string, selection: string | undefined) => {
+    const activity = opts?.activity;
+    if (!selection || !activity || !(await aiCaller())) return;
+    if (!activity.claimSelection(documentId, participant, selection, connection()?.session ?? null)) {
+      throw new AicError('INVALID_STATE', selectionTakenLine(selection), 'selection_taken');
+    }
   };
   const tips = opts?.tips ?? new Tips();
   /**
@@ -981,8 +1002,10 @@ export function buildMcpServer(
       },
     },
     async ({ document, request_id, base_revision, instance, steps, human_words, resolves, take, chosen_by_human, selection, reports, artifact, doing, done }) =>
-      answered(async () =>
-        engine.apply(await ctx(document, { tool: 'apply_operation', doing, done }), {
+      answered(async () => {
+        const c = await ctx(document, { tool: 'apply_operation', doing, done });
+        await claimForWrite(c.documentId, selection);
+        return engine.apply(c, {
           requestId: request_id,
           base: base_revision,
           ...(instance ? { instance } : {}),
@@ -994,8 +1017,8 @@ export function buildMcpServer(
           ...(selection ? { selection } : {}),
           ...(reports?.length ? { reports } : {}),
           ...(artifact ? { artifact: { id: artifact.id, ...(artifact.keys !== undefined ? { keys: artifact.keys } : {}) } } : {}),
-        }),
-      ),
+        });
+      }),
   );
 
   registerTool(
@@ -1066,7 +1089,7 @@ export function buildMcpServer(
         // 함께 깨어 같은 선택으로 함께 일하지 않게 한다. 다른 대화가 맡은 선택이면 설명 대신 한 줄만 준다
         const session = connection()?.session ?? null;
         const taken = activity
-          ? (id: string) => (activity.claimSelection(c.documentId, participant, id, session) ? null : `Selection ${id} was already taken by another conversation of this AI, which read it first. There is nothing to do for it in this conversation.`)
+          ? (id: string) => (activity.claimSelection(c.documentId, participant, id, session) ? null : selectionTakenLine(id))
           : undefined;
         const r = await generations.readAnySelection(c, selection ?? null, taken);
         // 읽은 선택을 적어 aic watch 가 같은 선택으로 다시 깨우지 않게 한다(rawdev 2026-11-18).
@@ -1332,8 +1355,11 @@ export function buildMcpServer(
       },
     },
     async ({ document, instance, data, data_json, data_file, instructions, preview, request_id, base_revision, human_words, selection, doing, done }) =>
-      answered(async () =>
-        exchanges.importData(await ctx(document, { tool: 'import_data', doing, done }), {
+      answered(async () => {
+        const c = await ctx(document, { tool: 'import_data', doing, done });
+        // 미리 보기도 그 선택으로 일하는 것이라 맡는다. 다른 대화가 맡았으면 미리 보기부터 거절한다
+        await claimForWrite(c.documentId, selection);
+        return exchanges.importData(c, {
           ...(data !== undefined ? { data } : {}),
           ...(data_json !== undefined ? { dataJson: data_json } : {}),
           ...(data_file !== undefined ? { dataFile: data_file } : {}),
@@ -1344,8 +1370,8 @@ export function buildMcpServer(
           ...(base_revision !== undefined ? { base: base_revision } : {}),
           ...(human_words ? { humanWords: human_words } : {}),
           ...(selection ? { selection } : {}),
-        }),
-      ),
+        });
+      }),
   );
 
   registerTool(

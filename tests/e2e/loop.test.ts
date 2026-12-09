@@ -319,13 +319,18 @@ test('키 없이, 또는 다른 Origin 에서 온 요청을 거절한다', async
 test('M26 다른 참여자의 MCP 세션 id 는 쓰지 못한다', async () => {
   const init = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'x', version: '1' } } });
   const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
-  const opened = await fetch(`${server.url}/mcp`, { method: 'POST', headers: { ...headers, authorization: `Bearer ${humanKey}` }, body: init });
+  // 사람 키로는 MCP 세션을 열지 못하므로(rawdev 2026-12-09, person-key-mcp.test.ts) AI 키로 연 세션을 다른 참여자의 키로 쓰려 한다
+  const opened = await fetch(`${server.url}/mcp`, { method: 'POST', headers: { ...headers, authorization: `Bearer ${aiKey}` }, body: init });
   assert.equal(opened.status, 200);
   const session = opened.headers.get('mcp-session-id')!;
   assert.ok(session);
+  const helper = (await (await api('/api/participants', { method: 'POST', body: JSON.stringify({ kind: 'ai', name: 'Helper' }) })).json()) as { key: string };
   const list = JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
-  const stolen = await fetch(`${server.url}/mcp`, { method: 'POST', headers: { ...headers, authorization: `Bearer ${aiKey}`, 'mcp-session-id': session }, body: list });
-  assert.equal(stolen.status, 403);
+  for (const key of [helper.key, humanKey]) {
+    const stolen = await fetch(`${server.url}/mcp`, { method: 'POST', headers: { ...headers, authorization: `Bearer ${key}`, 'mcp-session-id': session }, body: list });
+    assert.equal(stolen.status, 403);
+    assert.deepEqual(await stolen.json(), { error: 'This is another participant\'s session' });
+  }
 });
 
 test('AI 의 도구 설명에는 코어의 지침이 나가고 플러그인의 지침은 작업의 describe_document 에서 읽는다(037 4절). 화면 주소는 작업에서 얻는다', async () => {

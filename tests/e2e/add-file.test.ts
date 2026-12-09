@@ -288,15 +288,9 @@ test('한도: 한 파일의 한도를 넘는 그림은 받지 않는다. 검사�
   assert.deepEqual([ok.out.ok, (ok.out.file as { large: boolean }).large, (ok.out.file as { reduced: string }).reduced], [true, true, 'image'], ok.text);
 });
 
-test('사람 키의 MCP 연결은 add_file 을 거절하고 줄이 생기지 않는다', async () => {
+test('사람 키로는 add_file 에 닿지 못하고 줄이 생기지 않는다. 사람 키는 MCP 세션을 열지 못한다(rawdev 2026-12-09, person-key-mcp.test.ts)', async () => {
   const doc = await work('사람 키');
-  const human = await connect(humanKey);
-  try {
-    const { out } = await addFile({ document: doc, path: put('h.png', encodePng(4, 4)) }, human);
-    assert.deepEqual(refused(out), [false, 'PERMISSION_DENIED', 'not_ai']);
-  } finally {
-    await human.close();
-  }
+  await assert.rejects(connect(humanKey), /This is a person's key/);
   assert.deepEqual(await list(doc), []);
 });
 

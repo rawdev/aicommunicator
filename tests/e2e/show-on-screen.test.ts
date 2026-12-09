@@ -144,14 +144,11 @@ test('show_on_screen: 그 화면의 record 만 받는다(not_in_instance 와 처
   } finally {
     await ai.close();
   }
-  // 사람 키의 MCP 연결은 쓰지 못한다. 사람은 화면에서 고른다
-  const person = await connect(humanKey);
-  try {
-    const r = await call(person, 'show_on_screen', { records: ['n1'], said: '여기' });
-    assert.deepEqual({ error: r.error, reason: r.reason }, { error: 'PERMISSION_DENIED', reason: 'not_ai' });
-  } finally {
-    await person.close();
-  }
+  // 사람은 쓰지 못한다. 사람은 화면에서 고른다. 사람 키로는 MCP 세션을 열지 못하고(rawdev 2026-12-09, person-key-mcp.test.ts), 호스트 API 의
+  // .../show 는 읽기만 받는다
+  await assert.rejects(connect(humanKey), /This is a person's key/);
+  const doc = ((await api('/api/documents')).body as Array<{ id: string }>)[0].id;
+  assert.equal((await api(`/api/documents/${doc}/show`, { records: ['n1'], said: '여기' })).status, 405);
 });
 
 test('show_on_screen: 작업을 연 사람이 없으면 shown 0 과 대화에서 말하라는 note 다', async () => {

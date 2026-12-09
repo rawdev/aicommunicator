@@ -189,8 +189,9 @@ The session number is long and meaningless, so it is not shown. After the core s
 ### 12.7 Sent selections are taken per conversation too (2026-12-07)
 
 1. A selection the person sent is taken by the conversation, among those with the same AI key, that reads it first with `read_selection`. Other conversations get only one line saying another conversation already took it. Conversations are told apart by the MCP session, as in section 12.2. rawdev's words: "“고치는 방법(제안) : 먼저 읽은 대화가 맡습니다.” 으로 수정" (change it to the suggested fix: the conversation that reads it first takes it).
-2. When the session of the conversation that took it closes in the core (section 12.5 item 1, section 12.6), the next conversation that reads it takes it. Unlike the cursor, it is not released after 5 minutes. A selection does not block writes the way the cursor does, so it never makes another conversation wait.
+2. When the session of the conversation that took it closes in the core (section 12.5 item 1, section 12.6), the next conversation that reads it takes it. Unlike the cursor, it is not released after 5 minutes. Unlike the cursor, a selection does not block writes that do not name it, so it never makes another conversation wait.
 3. The details and limits are in [ai-tools.md](ai-tools.md) section 5.6.
+4. A conversation that puts a selection id in `selection` of `apply_operation` or `import_data` takes that selection as if it had read it, and a write that names a selection another conversation took is refused with the same line and changes nothing (rawdev 2026-12-09).
 
 ## 13. Remote participants (2026-12-06)
 

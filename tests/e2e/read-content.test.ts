@@ -283,19 +283,18 @@ test('readContent 가 없는 플러그인은 UNSUPPORTED_CAPABILITY 이고 read_
   await ai.close();
 });
 
-test('AI 키와 사람 키 모두 읽는다. revision 을 주면 그때의 상태와 그때 편집하던 인스턴스의 내용이다', async () => {
+test('부른 쪽의 갈래를 읽는다. revision 을 주면 그때의 상태와 그때 편집하던 인스턴스의 내용이다', async () => {
   const doc = await work('키와 revision');
   await notes(doc, '둘째');
   const early = await latestOf(doc);
   await notes(doc, '셋째');
-  // 사람 키: 사람의 갈래가 바로 보인다
-  const human = await connect(humanKey);
-  const mine = await call(human, 'read_content', { document: doc });
-  assert.deepEqual(texts(mine).slice(1), ['쪽지 k1: 처음 쪽지', '쪽지 k2: 둘째', '쪽지 k3: 셋째']);
-  await human.close();
-  // AI 키: 합친 뒤에 보인다. 지난 revision 은 그때의 쪽지만이다
-  await aiMerge(doc);
+  // 사람 키로는 MCP 를 쓰지 못하므로(rawdev 2026-12-09, person-key-mcp.test.ts) AI 키로 본다. 합치기 전의 AI 갈래에는 사람이 더한 쪽지가 아직 없다
   const ai = await connect();
+  const unmerged = texts(await call(ai, 'read_content', { document: doc }));
+  assert.deepEqual(unmerged.slice(1), ['쪽지 k1: 처음 쪽지']);
+  assert.match(unmerged[0], /The person's screen also has changes by other participants not yet in the shared history \(.+\), and they are not in this content/);
+  // 합친 뒤에 보인다. 지난 revision 은 그때의 쪽지만이다
+  await aiMerge(doc);
   assert.equal(texts(await call(ai, 'read_content', { document: doc })).length, 4);
   const then = await call(ai, 'read_content', { document: doc, revision: early });
   assert.deepEqual(texts(then).slice(1), ['쪽지 k1: 처음 쪽지', '쪽지 k2: 둘째']);

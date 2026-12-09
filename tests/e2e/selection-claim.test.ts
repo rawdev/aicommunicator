@@ -12,6 +12,7 @@ import { choose } from './start-helper.ts';
 
 let storage: Storage;
 let server: CoreServer;
+let engine: Engine;
 let aiKey: string;
 let humanKey: string;
 
@@ -22,7 +23,8 @@ before(async () => {
   aiKey = await auth.issue(AI_ID);
   humanKey = await auth.issue(HUMAN_ID);
   const plugins = new Map([[story.manifest.id, story]]);
-  server = await startCoreServer({ engine: new Engine(storage, runner, plugins), auth, plugins, port: 0 });
+  engine = new Engine(storage, runner, plugins);
+  server = await startCoreServer({ engine, auth, plugins, port: 0 });
 });
 
 after(async () => {
@@ -43,7 +45,7 @@ const api = async (p: string, body?: unknown, key = humanKey) =>
     headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })).json();
-const TAKEN = (id: string) => `Selection ${id} was already taken by another conversation of this AI, which read it first. There is nothing to do for it in this conversation.`;
+const TAKEN = (id: string) => `Selection ${id} was already taken by another conversation of this AI, which took it first. There is nothing to do for it in this conversation.`;
 
 test('같은 AI 키의 두 대화: 먼저 읽은 대화가 개념 화면 선택을 맡고, 다른 대화는 한 줄만 받는다. 맡은 대화가 닫히면 다음에 읽는 대화가 맡는다', async () => {
   const first = await connect('claim-one');
@@ -109,6 +111,54 @@ test('같은 AI 키의 두 대화: 결과물의 글 선택도 먼저 읽은 대�
     assert.equal(await callText(first, 'read_selection', { document: doc }), TAKEN(sel.selection));
     assert.equal(await callText(first, 'read_selection', { document: doc, selection: sel.selection }), TAKEN(sel.selection));
   } finally {
+    await first.close();
+    await second.close();
+  }
+});
+
+// rawdev 2026-12-09. Codex 가 read_selection 없이 선택 id 만 적어 고치자 Claude 가 같은 선택을 다시 다뤘다. 쓰기에 적은 선택도 그 대화가 맡는다
+test('같은 AI 키의 두 대화: read_selection 없이 apply_operation 에 선택을 적은 대화가 맡는다. 다른 대화의 읽기는 한 줄만 받고, 쓰기는 아무것도 바꾸지 않고 거절된다', async () => {
+  const first = await connect('apply-claim-one');
+  const second = await connect('apply-claim-two');
+  // 거절된 쓰기가 커서도 쥐지 않는지 보려고 이 시험에서만 커서를 켠다
+  engine.cursorOn = true;
+  try {
+    const made = await choose(server.url, humanKey, await call(first, 'create_document', { title: '쓰기로 맡기', plugin: 'aic.story' }));
+    const doc = made.documentId;
+    const base = (await api(`/api/documents/${doc}/instances`)).latest as string;
+    const sent = await api(`/api/documents/${doc}/concept-selections`, { base, role: 'change', said: '인물을 더해', payload: { format: 'test/1' }, records: [] });
+    assert.equal(sent.ok, true, JSON.stringify(sent));
+    const id = sent.selection as string;
+
+    // 첫 대화는 선택을 읽지 않고 쓰기에 적는다
+    const one = await call(first, 'apply_operation', { document: doc, request_id: 'a1', base_revision: base, selection: id, steps: [{ op: 'node.add', input: { name: '철수' } }], done: true });
+    assert.equal(one.ok, true, JSON.stringify(one));
+    // 다른 대화의 읽기는 한 줄만 받는다
+    assert.equal(await callText(second, 'read_selection', { document: doc, selection: id }), TAKEN(id));
+    assert.equal(await callText(second, 'read_selection', { document: doc }), TAKEN(id));
+    // 다른 대화가 그 선택을 적은 쓰기는 같은 한 줄로 거절되고 아무것도 바뀌지 않는다
+    const before = await api(`/api/documents/${doc}/instances`);
+    const latest = before.latest as string;
+    const refused = await call(second, 'apply_operation', { document: doc, request_id: 'b1', base_revision: latest, selection: id, steps: [{ op: 'node.add', input: { name: '영희' } }] });
+    assert.deepEqual(refused, { ok: false, error: 'INVALID_STATE', reason: 'selection_taken', summary: TAKEN(id) });
+    const after = await api(`/api/documents/${doc}/instances`);
+    assert.equal(after.latest, latest, 'revision 이 생기지 않았다');
+    assert.equal(before.cursor.holder, null);
+    assert.deepEqual(after.cursor, before.cursor, '커서를 쥐지 않았다');
+    assert.ok(!(await callText(first, 'read_concept', { document: doc })).includes('영희'));
+    // 데이터 가져오기도 같다. 미리 보기도 그 선택으로 일하는 것이라 먼저 거절한다
+    assert.deepEqual(await call(second, 'import_data', { document: doc, data: 'data-999', preview: true, selection: id }), { ok: false, error: 'INVALID_STATE', reason: 'selection_taken', summary: TAKEN(id) });
+    // 선택을 적지 않은 다른 대화의 쓰기는 그대로 된다
+    const plain = await call(second, 'apply_operation', { document: doc, request_id: 'b2', base_revision: latest, steps: [{ op: 'node.add', input: { name: '민수' } }], done: true });
+    assert.equal(plain.ok, true, JSON.stringify(plain));
+
+    // 맡은 대화는 그 선택으로 다시 쓰고, 읽기도 그대로 읽는다
+    const again = await call(first, 'apply_operation', { document: doc, request_id: 'a2', base_revision: plain.revision, selection: id, steps: [{ op: 'node.add', input: { name: '수진' } }], done: true });
+    assert.equal(again.ok, true, JSON.stringify(again));
+    assert.match(await callText(first, 'read_selection', { document: doc, selection: id }), /인물을 더해/);
+    assert.notEqual((await call(first, 'import_data', { document: doc, data: 'data-999', preview: true, selection: id })).reason, 'selection_taken');
+  } finally {
+    engine.cursorOn = false;
     await first.close();
     await second.close();
   }

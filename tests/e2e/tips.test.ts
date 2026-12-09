@@ -116,7 +116,7 @@ test('Tips: 한 줄로 모으고 120자에서 자르며, 빈 글은 버리고, �
   assert.equal(tips.view()[0].text, `팁 ${TIPS_KEPT + 4}`);
 });
 
-test('MCP 의 tip: AI 키로 적으면 GET /api/tips 에 들고 event: tips 를 보낸다. 사람 키의 것은 버린다. 작업이 없는 도구도 받는다', async () => {
+test('MCP 의 tip: AI 키로 적으면 GET /api/tips 에 들고 event: tips 를 보낸다. 사람 키로는 적지 못한다. 작업이 없는 도구도 받는다', async () => {
   const screen = await openGlobalEvents();
   const ai = await connect();
   try {
@@ -156,15 +156,14 @@ test('MCP 의 tip: AI 키로 적으면 GET /api/tips 에 들고 event: tips 를 
     assert.equal(list[0].text, 'AI 에게 이 작업에 맞는 플러그인을 물어보세요');
     await waitFor(() => screen.count() > count, '같은 글의 알림');
 
-    // 사람의 키로 연 MCP 세션의 tip 은 버린다
-    const humanMcp = await connect(humanKey);
-    try {
-      await callText(humanMcp, 'list_documents', { tip: '사람이 적은 팁' });
-      await callText(humanMcp, 'read_concept', { document: doc, tip: '사람이 적은 팁' });
-    } finally {
-      await humanMcp.close();
-    }
-    assert.ok(!(await tipsOf()).some((t) => t.text === '사람이 적은 팁'));
+    // 사람은 팁을 적지 못한다. 사람 키로는 MCP 세션을 열지 못하므로(rawdev 2026-12-09, person-key-mcp.test.ts) tip 칸에 닿지 않고, 팁 목록도
+    // 알림도 그대로다
+    const before = await tipsOf();
+    const heard = screen.count();
+    await assert.rejects(connect(humanKey), /This is a person's key/);
+    await sleep(100);
+    assert.deepEqual(await tipsOf(), before);
+    assert.equal(screen.count(), heard);
     // AI 키로 읽어도 된다
     assert.deepEqual(await tipsOf(aiKey), await tipsOf());
   } finally {

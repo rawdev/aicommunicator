@@ -100,10 +100,10 @@ test('GET /api/start-guide: 사람 키로만 읽고 키를 싣지 않는다. 대
     assert.deepEqual(setups.at(-1), ['gemini-cli', c.server.port], '등록 명령은 실제로 연 포트로 만든다');
     assert.equal((await c.get('/api/start-guide', c.aiKey)).status, 403, 'AI 키로는 읽지 못한다');
 
-    // 사람 키로 MCP 세션을 열어도 AI 가 연결한 것이 아니다
+    // 사람 키는 AI 연결로 치지 않는다. 사람 키로는 MCP 세션을 열지 못하고(rawdev 2026-12-09, person-key-mcp.test.ts), 그 시도도 AI 가 연결한
+    // 때를 적지 않는다
     const heard = await c.listen();
-    const human = await c.connect(c.humanKey);
-    await human.listTools();
+    await assert.rejects(c.connect(c.humanKey), /This is a person's key/);
     await new Promise((r) => setTimeout(r, 100));
     assert.equal((await read()).aiConnectedAt, null);
     const ai = await c.connect(c.aiKey);
@@ -120,7 +120,7 @@ test('GET /api/start-guide: 사람 키로만 읽고 키를 싣지 않는다. 대
     const again = await c.connect(c.aiKey);
     await again.listTools();
     assert.equal((await read()).aiConnectedAt, connected.aiConnectedAt);
-    await Promise.all([human.close(), ai.close(), again.close()]);
+    await Promise.all([ai.close(), again.close()]);
   } finally {
     await c.close();
   }

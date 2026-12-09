@@ -33,6 +33,7 @@ import { ScreenGroups } from '../groups/groups.ts';
 import { Auth, checkLocalRequest, HUMAN_ID, lanPeerAllowed } from '../auth/auth.ts';
 import { LOCAL_ONLY, LOCAL_ONLY_TEXT, onThisComputer, ParticipantError, Participants, participantsRefusal, REMOTE_FOLDER_MISSING_TEXT, withoutFolderPath } from '../auth/participants.ts';
 import { ConceptScreens } from '../concept/concept.ts';
+import { appName } from '../cursor/cursor.ts';
 import { AicError, Engine, type RequestContext } from '../engine/engine.ts';
 import { Generations } from '../generation/generation.ts';
 import { ExternalConnections, type ExternalConnectRequest, type ExternalDisconnectRequest } from '../link/external.ts';
@@ -121,6 +122,13 @@ const CALLBACK_TEXT: Record<Language, { done: string; failed: string }> = {
   en: { done: 'Approval is done. Close this window and go back to AIC.', failed: 'Approval failed. Open it again on the external connection screen of AIC.' },
   ko: { done: '승인이 끝났습니다. 이 창을 닫고 AIC 로 돌아가세요.', failed: '승인하지 못했습니다. AIC 의 외부 연결 화면에서 다시 여세요.' },
 };
+
+/**
+ * 사람 키로 /mcp 에 붙으면 주는 거절의 글(rawdev 2026-12-09). MCP 를 부르는 쪽(AI 앱이나 스크립트)이 읽으므로 영어다. Codex 가 스크립트로 사람 키를
+ * 써서 MCP 로 고치자 그 변경이 사람의 것으로 남고, 커서가 사람에게 갔으며, 선택을 AI 대화가 맡지 않아 다른 대화가 같은 선택을 다시 다뤘다.
+ */
+export const PERSON_KEY_MCP =
+  "This is a person's key. AIC's MCP server is for AI chat apps, which connect with the AI key through aic bridge. Register the chat app with aic setup <app> (claude-code, claude-desktop, codex or gemini-cli). Do not use the person's key from keys.json or the screen address.";
 
 /** 내려받는 파일 이름에 넣을 작업 이름. 파일 이름에 쓰지 못하는 글자를 바꾸고 길이를 줄인다. */
 function fileNamePart(title: string): string {
@@ -226,8 +234,14 @@ export function startCoreServer(opts: {
    * 끊으며, 192.168.a.b:<port> 의 Host 와 Origin 도 받는다. 빼면 127.0.0.1 에서만 받는다.
    */
   lan?: boolean;
+  /**
+   * 코어의 출력에 남기는 한 줄(사람 키의 MCP 거절). 빼면 표준 출력이다. aic 가 뒤에서 켠 코어는 표준 출력이 core.log 로 가고 키와 접속 주소의
+   * 비밀번호를 가린다(core-log.ts).
+   */
+  log?: (line: string) => void;
 }): Promise<CoreServer> {
   const { engine, auth, plugins } = opts;
+  const log = opts.log ?? ((line: string) => console.log(line));
   const lan = opts.lan === true;
   const hostUiDir = opts.hostUiDir ?? HOST_UI_DIR;
   const reads = new Reads(engine);
@@ -497,6 +511,17 @@ export function startCoreServer(opts: {
       opts.usage?.sawAi(existing.ai);
       const parsed = req.method === 'POST' ? await body(req) : undefined;
       return existing.transport.handleRequest(req, res, parsed);
+    }
+    // 사람 키(이 컴퓨터의 사람과 설정에서 더한 원격 사람)로는 MCP 세션을 만들지 않는다(rawdev 2026-12-09). MCP 는 AI 대화창이 aic bridge 와 AI 키로
+    // 붙는 곳이다. 사람 키로 고친 것은 사람의 것으로 남고, 커서가 사람에게 가며, 보낸 선택을 AI 대화가 맡지 않는다. 세션을 만들기 전에 거절하므로
+    // revision, 커서, 활동, 팁에 아무것도 남지 않는다. 사람은 호스트 API(/api/...)를 그대로 쓴다. 세션이 있는 요청은 위에서 그 세션의 참여자와 같은지
+    // 보았고, 그 세션은 여기를 지나 만든 것이라 사람 키의 것이 없다
+    if ((await engine.storage.participant(participant))?.kind === 'human') {
+      // 코어의 기록에는 한 줄만 남긴다. 키와 주소는 적지 않고, 어느 앱인지는 initialize 의 clientInfo.name 으로 적는다(appName 이 제어 문자를 지운다)
+      const parsed = req.method === 'POST' ? await body(req).catch(() => undefined) : undefined;
+      const app = isInitializeRequest(parsed) ? ` from app "${appName(parsed.params.clientInfo.name)}"` : '';
+      log(`MCP: refused a connection with the person's key of ${participant}${app}. AIC's MCP server is for AI chat apps, which use the AI key`);
+      return json(res, 403, { jsonrpc: '2.0', error: { code: -32000, message: PERSON_KEY_MCP }, id: null });
     }
     if (req.method !== 'POST') return json(res, 405, { error: 'Connect with POST first' });
     const parsed = await body(req);
