@@ -949,6 +949,7 @@ globalThis.AIC_LANG_EN = {
   '나중에 답하기': 'Answer later',
   '플러그인': 'Plugins',
   '전체 설정': 'Settings',
+  '저장소, 내보내기와 가져오기, 외부 연결 같은 설정을 엽니다': 'Opens settings for storages, export and import, external connections and more',
   '이 작업의 화면 목록': 'Screens of this work',
   '작업 의도와 메모함': 'Work intent and memo box',
   '설정': 'Settings',

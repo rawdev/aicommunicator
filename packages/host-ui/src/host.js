@@ -9323,6 +9323,12 @@ function storagePlaceView() {
           ? t('작업물은 인터넷 데이터베이스에 저장됩니다.')
           : t('작업물은 데이터베이스 서버에 저장됩니다.'),
     ),
+    // 저장소 더하기, 전체 내보내기와 가져오기는 전체 설정에 있다. 처음 화면에서 바로 열게 한다(rawdev 2026-12-09)
+    h(
+      'div',
+      { class: 'home-place-actions' },
+      button(t('전체 설정'), () => openSettings(), 'btn', { 'data-home-settings': '', title: t('저장소, 내보내기와 가져오기, 외부 연결 같은 설정을 엽니다') }),
+    ),
   );
 }
 
