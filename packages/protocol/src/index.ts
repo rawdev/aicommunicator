@@ -1365,6 +1365,19 @@ export interface HostCapabilities {
   outputView?: boolean;
   /** 호스트 화면의 언어(rawdev 2026-11-25). 없을 수 있다. 옛 호스트는 보내지 않으며, 그때 화면은 영어로 둔다. */
   language?: 'ko' | 'en';
+  /**
+   * 호스트가 readViewState 와 saveViewState 를 안다(rawdev 2026-12-09). 화면의 보기 상태(접은 것처럼 작업 데이터가 아닌 고르기)를 호스트가 이
+   * 브라우저에 대신 둔다. 주 화면과 읽기만 하는 보기 모두에 있다. 없으면 옛 호스트이고 두 부름에 답하지 않는다.
+   */
+  viewState?: boolean;
+}
+
+/**
+ * 화면의 보기 상태 쓰기(rawdev 2026-12-09). value 는 JSON 으로 적을 수 있는 값이고 JSON 글(UTF-8)로 16KB(16384바이트)까지다. 넘으면 거절한다.
+ * null 이면 지운다. 호스트는 열쇠를 부른 화면의 플러그인 id, 작업 id, 인스턴스 id 로 정한다. 화면이 열쇠를 고르지 못하므로 자기 것만 읽고 쓴다.
+ */
+export interface SaveViewStateInput {
+  value: unknown;
 }
 
 /** 화면이 가리킨 곳을 AI 와 나눈다(032 30절). payload 는 플러그인이 정한 내용이고 코어는 뜻을 읽지 않는다. */
@@ -1536,6 +1549,10 @@ export interface HostConnection {
   saveOutput?(input: SaveOutputInput): Promise<{ ok: true; output: string; artifact: string; fileName: string } | OperationFail>;
   /** capabilities().conceptPick 이 참일 때만 쓴다. 고른 것이 바뀔 때마다 부르고 기다리지 않아도 된다. null 이면 지운다. */
   setPick?(input: ConceptPickInput | null): Promise<{ ok: true } | OperationFail>;
+  /** capabilities().viewState 가 참일 때만 쓴다. 이 화면의 보기 상태이고, 둔 것이 없으면 value 가 null 이다. */
+  readViewState?(): Promise<{ ok: true; value: unknown } | OperationFail>;
+  /** capabilities().viewState 가 참일 때만 쓴다. saved 가 거짓이면 이 브라우저가 저장하지 않았다(꺼 두었거나 가득 참). 기다리지 않아도 된다. */
+  saveViewState?(input: SaveViewStateInput): Promise<{ ok: true; saved: boolean } | OperationFail>;
 }
 
 /** 키 순서와 상관없이 같은 내용이면 같은 글을 낸다. */

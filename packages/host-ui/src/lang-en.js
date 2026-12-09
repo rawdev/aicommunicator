@@ -51,6 +51,10 @@ globalThis.AIC_LANG_EN = {
   '{fileName} 을 저장하고 내려받았습니다': 'Saved and downloaded {fileName}',
   '{fileName} 은 저장했으나 내려받지 못했습니다({message}). 결과물 탭에서 다시 받습니다': 'Saved {fileName} but could not download it ({message}). Download it again from the Outputs tab',
   '이 화면은 지금 주 화면이 아닙니다': 'This screen is not the main screen now',
+  '화면을 여는 중이라 보기 상태를 읽거나 쓰지 않습니다': 'The screen is still opening, so its view state is not read or written',
+  'saveViewState 는 { value } 를 받습니다. value 가 null 이면 지웁니다': 'saveViewState takes { value }. A null value removes it',
+  'value 는 JSON 으로 적을 수 있는 값이어야 합니다': 'value must be something that can be written as JSON',
+  '보기 상태가 너무 큽니다(JSON 으로 {bytes}바이트). {max}바이트까지 저장합니다': 'The view state is too large ({bytes} bytes as JSON). The limit is {max} bytes',
 
   // ---- host.js: 작업의 파일(pickFile, addFile, readFile, 쓰지 않게 된 큰 파일의 띠, 내보내기) ----
   'AI 가 작업하는 동안에는 파일을 더하지 않습니다': 'Files cannot be added while the AI is working',

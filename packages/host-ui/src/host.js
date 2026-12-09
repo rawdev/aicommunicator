@@ -228,6 +228,9 @@ let intentEdit = null; // { text, base }
 let lastOwn = null;
 // 편집 인스턴스와 옮기기(032 10.1절). 주 화면은 늘 편집 인스턴스의 화면이고, 플러그인 화면의 읽기와 조작은 그 인스턴스로 간다.
 let shownInstance = null;
+// 주 화면의 iframe 에 올린 화면(플러그인 id, 작업 id, 인스턴스 id). 화면의 보기 상태(readViewState, saveViewState)를 둘 열쇠다. 주소를 바꿀 때 함께
+// 정하므로, 작업이나 인스턴스를 옮기는 사이에 앞 화면이 늦게 부른 것이 새 화면의 것에 쓰이지 않는다
+let frameScreen = null; // { plugin, doc, instance }
 let instancesState = null; // { instances, editing, proposal, lastSwitch, latest }
 // 마지막으로 읽은 화면들의 플러그인. 바뀌면 작업 폴더를 꼭 써야 하는 화면이 더해졌는지 코어에 묻는다(askRequiredFolder)
 let instanceKinds = null; // { doc, kinds }
@@ -1687,6 +1690,126 @@ async function openRelayLog() {
   await confirmDialog(t('이 작업의 중개기 호출 기록'), [t('호출마다 한 줄입니다. 주고받은 내용은 남기지 않고 크기와 sha256 만 남깁니다. AI 에게는 보이지 않습니다')], { ok: t('닫기'), danger: false, wide: true, noCancel: true, extra: table });
 }
 
+// ---- 화면의 보기 상태(view state) ----
+// 플러그인 화면은 allow-same-origin 이 없는 sandbox 라 localStorage 를 쓰지 못한다. 노드의 스티커 접기나 투명 배경처럼 작업 데이터가 아닌 보기의
+// 고르기를 호스트가 이 브라우저의 localStorage 에 대신 둔다(readViewState, saveViewState, rawdev 2026-12-09). 열쇠는 호스트가 부른 화면의 플러그인
+// id, 작업 id, 인스턴스 id 로 정하고 화면에게서 받지 않으므로, 화면은 자기 것만 읽고 쓴다. 코어에 보내지 않고 작업 데이터와 기록에도 넣지 않는다.
+// 작업을 바꾸지 않으므로 커서와 상관없고 읽기만 하는 보기에서도 된다. 값은 JSON 글로 VIEW_STATE_MAX_BYTES 바이트까지다. 열쇠는 VIEW_STATE_KEEP
+// 개까지 두고, 넘으면 가장 오래전에 쓴 것부터 버린다. 쓴 차례는 VIEW_STATE_ORDER 에 열쇠 목록으로 둔다(오래된 것이 앞)
+const VIEW_STATE_PREFIX = 'aic.viewState/';
+const VIEW_STATE_ORDER = 'aic.viewStateOrder';
+const VIEW_STATE_MAX_BYTES = 16 * 1024;
+const VIEW_STATE_KEEP = 200;
+
+/** 한 화면의 열쇠. screen 은 { plugin, doc, instance } 다. */
+function viewStateKey(screen) {
+  return VIEW_STATE_PREFIX + [screen.plugin, screen.doc, screen.instance].map((x) => encodeURIComponent(String(x))).join('/');
+}
+
+/** 주 화면의 iframe 이 올린 화면. 새 화면이 ready 를 보내기 전에는 앞 화면이 늦게 부른 것일 수 있어 null 이다. */
+function mainViewScreen() {
+  return frameReady && frameScreen ? frameScreen : null;
+}
+
+/** 보기 칸의 iframe 이 올린 화면(보는 인스턴스). 보기가 닫혔으면 던진다. */
+function viewPaneScreen() {
+  const v = viewInstance?.kind === 'link' ? null : viewInstance;
+  if (!v?.package || !v.doc) throw new Error(t('보기가 닫혔습니다'));
+  return { plugin: v.package, doc: v.doc, instance: v.id };
+}
+
+const viewStateNotReady = () => ({ ok: false, error: 'INVALID_STATE', summary: t('화면을 여는 중이라 보기 상태를 읽거나 쓰지 않습니다') });
+
+/** 보기 상태의 열쇠를 쓴 차례(오래된 것이 앞). 차례에 없는 열쇠(다른 창이 같은 때 쓴 것)는 가장 오래된 것으로 본다. 읽지 못하면 빈 목록이다. */
+function viewStateOrder() {
+  let order = [];
+  try {
+    const v = JSON.parse(localStorage.getItem(VIEW_STATE_ORDER) ?? '[]');
+    if (Array.isArray(v)) order = v.filter((x) => typeof x === 'string' && x.startsWith(VIEW_STATE_PREFIX));
+  } catch {
+    // 차례를 잃으면 있는 열쇠를 모두 오래된 것으로 본다
+  }
+  const present = [];
+  try {
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const k = localStorage.key(i);
+      if (typeof k === 'string' && k.startsWith(VIEW_STATE_PREFIX)) present.push(k);
+    }
+  } catch {
+    return [];
+  }
+  const have = new Set(present);
+  const listed = new Set(order);
+  return [...present.filter((k) => !listed.has(k)), ...[...listed].filter((k) => have.has(k))];
+}
+
+/** 그 화면의 보기 상태. 둔 것이 없거나 이 브라우저가 읽게 하지 않으면 value 가 null 이다. */
+function readViewStateOf(screen) {
+  try {
+    const text = localStorage.getItem(viewStateKey(screen));
+    return { ok: true, value: text === null ? null : JSON.parse(text) };
+  } catch {
+    return { ok: true, value: null };
+  }
+}
+
+/**
+ * 그 화면의 보기 상태를 쓴다. params 는 { value } 이고 value 가 null 이나 undefined 면 지운다. 모양이 틀렸거나 너무 크면 던진다. 이 브라우저가
+ * 저장하지 않으면(꺼 두었거나 가득 참) 던지지 않고 saved: false 로 답하며, 그 화면의 옛 값도 지운다. 가득 차면 가장 오래전에 쓴 다른 화면의 것부터
+ * 버리고 다시 쓴다.
+ */
+function saveViewStateOf(screen, params) {
+  if (typeof params !== 'object' || params === null || Array.isArray(params) || !Object.prototype.hasOwnProperty.call(params, 'value')) {
+    throw new Error(t('saveViewState 는 { value } 를 받습니다. value 가 null 이면 지웁니다'));
+  }
+  let text = null;
+  if (params.value !== null && params.value !== undefined) {
+    try {
+      text = JSON.stringify(params.value);
+    } catch {
+      text = undefined;
+    }
+    if (typeof text !== 'string') throw new Error(t('value 는 JSON 으로 적을 수 있는 값이어야 합니다'));
+    const bytes = new TextEncoder().encode(text).length;
+    if (bytes > VIEW_STATE_MAX_BYTES) throw new Error(t('보기 상태가 너무 큽니다(JSON 으로 {bytes}바이트). {max}바이트까지 저장합니다', { bytes, max: VIEW_STATE_MAX_BYTES }));
+  }
+  const key = viewStateKey(screen);
+  const order = viewStateOrder().filter((k) => k !== key);
+  let saved = true;
+  try {
+    if (text !== null) {
+      order.push(key);
+      while (order.length > VIEW_STATE_KEEP) localStorage.removeItem(order.shift());
+      for (;;) {
+        try {
+          localStorage.setItem(key, text);
+          break;
+        } catch (err) {
+          // 가득 찼으면 가장 오래전에 쓴 다른 화면의 것을 버리고 다시 쓴다. 버릴 것이 없으면 저장하지 못한 것이다
+          if (order.length <= 1) throw err;
+          localStorage.removeItem(order.shift());
+        }
+      }
+    } else localStorage.removeItem(key);
+  } catch {
+    saved = false;
+    if (order.at(-1) === key) order.pop();
+    try {
+      // 새 값을 두지 못했으면 옛 값으로 돌아가지 않게 지운다
+      localStorage.removeItem(key);
+    } catch {
+      // 읽지도 못하는 저장소다
+    }
+  }
+  try {
+    if (order.length) localStorage.setItem(VIEW_STATE_ORDER, JSON.stringify(order));
+    else localStorage.removeItem(VIEW_STATE_ORDER);
+  } catch {
+    // 차례를 쓰지 못하면 다음에 쓸 때 있는 열쇠를 다시 모은다
+  }
+  return { ok: true, saved };
+}
+
 const METHODS = {
   async readConcept(params) {
     const doc = documentId;
@@ -1831,6 +1954,8 @@ const METHODS = {
       external: { connect: true, disconnect: true },
       // 중개기(relay.md 5절 2번). 주 화면만 부른다. 이 호스트가 relayCall 을 안다는 표시이기도 하다
       relay: true,
+      // 보기 상태(readViewState, saveViewState). 작업을 바꾸지 않으므로 커서와 상관없이 싣는다. 이 호스트가 두 부름을 안다는 표시다
+      viewState: true,
     };
   },
   /** 중개기 호출(relay.md 5절 2번). { name, action, input } 이다. 확인 창은 호스트가 띄우고, 답은 이 화면에만 간다. */
@@ -2054,6 +2179,19 @@ const METHODS = {
       setStatus(t('{fileName} 은 저장했으나 내려받지 못했습니다({message}). 결과물 탭에서 다시 받습니다', { fileName: out.fileName, message: err.message }), true);
     }
     return { ...answer, savedTo: 'download' };
+  },
+  /** 이 화면의 보기 상태를 읽는다(위의 화면의 보기 상태). 답은 { ok: true, value } 이고 둔 것이 없으면 value 가 null 이다. */
+  readViewState() {
+    const screen = mainViewScreen();
+    return screen ? readViewStateOf(screen) : viewStateNotReady();
+  },
+  /**
+   * 이 화면의 보기 상태(접은 것처럼 작업 데이터가 아닌 고르기)를 이 브라우저에 둔다. { value } 이고 value 가 null 이면 지운다. 답은
+   * { ok: true, saved } 다. 코어에 보내지 않으므로 커서가 AI 에게 있어도 된다.
+   */
+  saveViewState(params) {
+    const screen = mainViewScreen();
+    return screen ? saveViewStateOf(screen, params) : viewStateNotReady();
   },
 };
 
@@ -2346,6 +2484,7 @@ async function showScreen() {
   if (frame.getAttribute('src') !== screen.ui || frame.getAttribute('data-for') !== shownFor) {
     frameReady = false;
     frame.setAttribute('data-for', shownFor);
+    frameScreen = { plugin: screen.package, doc, instance: screen.instance };
     frame.setAttribute('src', screen.ui);
     // 일부 내장 브라우저는 sandbox iframe 을 막는다. 빈 화면으로 두지 않고 알린다.
     setTimeout(() => {
@@ -6404,7 +6543,8 @@ async function openView(id) {
   const openedSide = sideClosed() || (viewInstance !== null && viewOpenedSide);
   closeView(false);
   viewOpenedSide = openedSide;
-  viewInstance = { id: screen.instance, kind: screen.kind, title: screen.title };
+  // package 와 doc 은 보기 화면의 보기 상태(viewPaneScreen)의 열쇠다
+  viewInstance = { id: screen.instance, kind: screen.kind, title: screen.title, package: screen.package, doc };
   tabView.hidden = false;
   viewHead.replaceChildren(
     h('span', { class: 'text' }, t('보기: {title}({instance}). 플러그인의 내용을 보기만 합니다. 수정하려면 메인 화면에서 작업 플러그인을 옮겨야 합니다.', { title: screen.title, instance: screen.instance })),
@@ -6528,8 +6668,16 @@ const VIEW_METHODS = {
     const inst = viewInstance?.kind === 'link' ? null : viewInstance?.id;
     // 파일 한도는 코어가 그 인스턴스에 주는 것이다. 읽지 못하면(옛 코어) 싣지 않는다
     const caps = inst && documentId ? await api(`/api/capabilities?${new URLSearchParams({ document: documentId, instance: inst })}`).catch(() => null) : null;
-    // external.connect 와 disconnect 가 false 인 것은 이 보기에서 externalState 만 된다는 표시다(032 44.3절, 46.5절 1번). relay 가 false 면 중개기를 부르지 않는다
-    return { edit: false, selection: false, language: lang, ...(caps?.files ? { files: { maxBytes: caps.files.maxBytes, largeBytes: caps.files.largeBytes, download: true } } : {}), external: { connect: false, disconnect: false }, relay: false };
+    // external.connect 와 disconnect 가 false 인 것은 이 보기에서 externalState 만 된다는 표시다(032 44.3절, 46.5절 1번). relay 가 false 면 중개기를 부르지 않는다.
+    // 보기 상태는 작업을 바꾸지 않으므로 보기에서도 읽고 쓴다(viewState)
+    return { edit: false, selection: false, language: lang, ...(caps?.files ? { files: { maxBytes: caps.files.maxBytes, largeBytes: caps.files.largeBytes, download: true } } : {}), external: { connect: false, disconnect: false }, relay: false, viewState: true };
+  },
+  /** 보기도 보기 상태를 읽고 쓴다. 보는 인스턴스의 것이라, 주 화면이 같은 인스턴스를 열면 같은 것을 읽는다. 보기가 닫혔으면 던진다. */
+  readViewState() {
+    return readViewStateOf(viewPaneScreen());
+  },
+  saveViewState(params) {
+    return saveViewStateOf(viewPaneScreen(), params);
   },
 };
 
@@ -7481,6 +7629,7 @@ function showBlockedScreen(screen) {
   frameReady = false;
   frame.setAttribute('src', 'about:blank');
   frame.removeAttribute('data-for');
+  frameScreen = null;
   frame.hidden = true;
   blockedViewEl.hidden = false;
   renderBlockedScreen();
