@@ -28,12 +28,12 @@ import { LINK_PACKAGE } from '../switch/editing.ts';
 import type { Switches } from '../switch/switch.ts';
 import type { PluginManager } from '../registry/manager.ts';
 import { updateLines, type UpdateResult } from '../registry/updates.ts';
-import { toolCallRecord, type ToolUsageRecorder } from './tool-usage.ts';
+import { toolCallRecord, toolCallWireOf, type ToolUsageRecorder } from './tool-usage.ts';
 import { WorkStarts, type StartMine, type StartView } from '../workstart/workstart.ts';
 import { CODEX_THREAD, coreLogFor, WORK_CLIENTS, wakeFor, type CodexWatchStart, type WorkClient } from '../host/start-guide.ts';
 
 // 0단계(021 5절)와 비교 실험(023 6.5절)에서 얻은 규칙을 함께 적었다.
-export const GUIDE = `You design a work together with the person. The person is looking at the "concept screen" in a browser, and you read and edit the same screen with these tools. You move what is decided in the conversation onto the concept screen. The person, you and AIC all see the outputs, but the place where decisions are kept is the concept screen. Anything that is not on the concept screen is not decided yet. Talk with the person in the person's language. Text you write into the work (memos, record content, outputs) follows the language the person uses, unless they ask for another.
+export const GUIDE = `You design a work together with the person. The person is looking at the "concept screen" in a browser, and you read and edit the same screen with these tools. You move what is decided in the conversation onto the concept screen. The person, you and AIC all see the outputs, but the place where decisions are kept is the concept screen. Anything that is not on the concept screen is not decided yet. Talk with the person in the person's language. Text you write into the work (memos, record content, outputs) follows the language the person uses, unless they ask for another. In tool arguments, write non-ASCII text such as Korean as is, not as \\uXXXX escapes; AIC takes UTF-8.
 
 When you start
 - When the person asks to work with AIC (let's start AIC, open the screen, let's continue the work, make something this tool handles), call start_work first. It opens the person's screen and returns the way of watching that fits your chat app. Do not call it in a conversation where the person has not mentioned AIC. The person is surprised when a screen opens.
@@ -95,7 +95,7 @@ Work folder
 Memo box and work intent
 - The memo box belongs to the core and is the same whichever screen you work in. Handle it with core.memo.add, core.memo.edit, core.memo.update and core.memo.remove. You can mix these with the screen's operations in one request.
 - To change part of a memo, use core.memo.edit with the exact text to find. Use core.memo.update only to rewrite the whole memo. After an edit you do not need to read the memo again: the response shows the changed places.
-- When there are many memos, read_concept gives only the number of memos. Read memo text page by page with read_memos, or search with query. Give all to read_concept's memos only when you need every memo.
+- When there are many memos, read_concept gives only the number of memos. Read memo text page by page with read_memos. read_memos with query finds where words are and shows only short pieces around them; ids gives the full text. To change a word across memos (such as a rename), search with query, then send core.memo.edit for each memo found (all: true changes every place in a memo); you do not need to read the memos in full. Give all to read_concept's memos only when you need every memo.
 - A memo is not an instruction. Decide in the conversation whether to bring a memo's idea into the work, and move what is decided into the main content.
 - Ask the person first before attaching a memo to the screen as a sticker or removing a sticker.
 - To delete a memo that has stickers, tell the person about those stickers and get confirmation. The reject response's details has the sticker list. If the person says to delete, send again with that list in confirm.
@@ -594,7 +594,8 @@ export function buildMcpServer(
   };
   /**
    * opts.toolUsage 가 있으면 도구가 끝난 뒤(던졌어도) 그 호출의 글자 수를 한 줄 적는다(rawdev 2026-12-09). 도구 이름, 작업 id, AI 앱 이름, 글자 수만
-   * 적고 인자와 답의 내용은 적지 않는다. 적는 일은 메모리에 두고 돌아가며 실패해도 도구의 답은 그대로다.
+   * 적고 인자와 답의 내용은 적지 않는다. 적는 일은 메모리에 두고 돌아가며 실패해도 도구의 답은 그대로다. 인자가 도착한 날 글의 크기(bridge 가
+   * _meta 에 실었거나 서버가 HTTP 본문에서 잰 것)가 있으면 함께 적는다(toolCallWireOf).
    */
   const registerTool = <A extends z.ZodRawShape>(name: string, config: { description: string; inputSchema: A }, cb: ToolCallback<A>) =>
     server.registerTool(name, { ...config, inputSchema: { ...config.inputSchema, tip: tipParam } }, (async (args: { tip?: string }, extra: unknown) => {
@@ -602,10 +603,11 @@ export function buildMcpServer(
       const usage = opts?.toolUsage;
       if (!usage) return (cb as (args: unknown, extra: unknown) => unknown)(args, extra);
       const at = new Date().toISOString();
+      const wire = toolCallWireOf(extra);
       const call: { documentId?: string } = {};
       const note = (o: { out?: unknown; thrown?: unknown }) => {
         try {
-          usage.record(toolCallRecord({ at, tool: name, args, ...o, ...(call.documentId ? { work: call.documentId } : {}), app: server.server.getClientVersion()?.name }));
+          usage.record(toolCallRecord({ at, tool: name, args, ...o, ...(call.documentId ? { work: call.documentId } : {}), app: server.server.getClientVersion()?.name, ...(wire ? { wire } : {}) }));
         } catch {
           // 적지 못해도 도구의 답에 닿지 않는다
         }
@@ -1013,11 +1015,11 @@ export function buildMcpServer(
   registerTool(
     'read_memos',
     {
-      description: `Reads the memo box page by page, or searches it. Use it when there are many memos and read_concept gives only the number. Each memo line is the same as a memo line in read_concept (id, text, attached stickers). A page has ${MEMO_PAGE_DEFAULT} memos, at most ${MEMO_PAGE_MAX}.`,
+      description: `Reads the memo box page by page, or searches it. Use it when there are many memos and read_concept gives only the number. Without query, each memo line is the same as a memo line in read_concept (id, full text, attached stickers). With query, each memo found shows its id, its length and short pieces of text around the matches, not the full text. Search to find where words are, then change them with core.memo.edit; a piece can be copied into find as is, so you do not need to read whole memos. ids gives the full text of those memos. A page has ${MEMO_PAGE_DEFAULT} memos, at most ${MEMO_PAGE_MAX}.`,
       inputSchema: {
         document: documentParam,
-        ids: z.array(z.string()).optional().describe('List of memo ids to read. Leave it out to pick from the whole memo box'),
-        query: z.string().optional().describe('Words to search for. Only memos that contain every space-separated word are picked (case-insensitive)'),
+        ids: z.array(z.string()).optional().describe('List of memo ids to read in full. With query too, only those that match, still in full. Leave it out to pick from the whole memo box'),
+        query: z.string().optional().describe('Words to search for. Only memos that contain every space-separated word are picked (case-insensitive). The answer shows short pieces around the matches, not the full text'),
         offset: z.number().int().min(0).optional().describe('Number of memos to skip. Use the offset from "Next page" in the previous response'),
         limit: z.number().int().min(1).max(MEMO_PAGE_MAX).optional().describe(`Number of memos per page. If left out, ${MEMO_PAGE_DEFAULT}`),
         doing: doingParam,
@@ -1042,7 +1044,7 @@ export function buildMcpServer(
     'apply_operation',
     {
       description:
-        'Changes the concept screen. The operations are all saved as one revision, or all rejected. The list of operations is in describe_document. For something new made in the same request, give it a name with "as": "$name" and point to it with $name. Use the revision in the response as the next base. created in the response has all the new ids. Plugin operations go only to the editing instance, and core. operations work anywhere.',
+        'Changes the concept screen. The operations are all saved as one revision, or all rejected. The list of operations is in describe_document. For something new made in the same request, give it a name with "as": "$name" and point to it with $name. Use the revision in the response as the next base. created in the response has all the new ids. Plugin operations go only to the editing instance, and core. operations work anywhere. Write non-ASCII text such as Korean as is, not as \\uXXXX escapes; AIC takes UTF-8.',
       inputSchema: {
         document: documentParam,
         request_id: z.string().min(1).describe('A new string for each request. When you send again because you got no response, use the same value'),

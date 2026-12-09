@@ -6,7 +6,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { AI_ID, Auth, Engine, HUMAN_ID, openStorage, type Storage } from '../../packages/core/src/index.ts';
 import { startCoreServer, type CoreServer } from '../../packages/core/src/host/server.ts';
-import { MEMO_FULL_MAX, MEMO_PAGE_DEFAULT, sentences } from '../../packages/core/src/reads/reads.ts';
+import { MEMO_FOUND_NOTE, MEMO_FULL_MAX, MEMO_PAGE_DEFAULT, sentences } from '../../packages/core/src/reads/reads.ts';
 import { runner, story } from '../conformance/helpers.ts';
 import { choose } from './start-helper.ts';
 
@@ -94,6 +94,12 @@ test('read_memos: 쪽 나누기, 단어로 찾기, id 로 고르기, 없는 id �
   const sea = await callText(ai, 'read_memos', { document: doc, query: '바다 메모' });
   assert.match(sea, /of the 17 picked, number 1 to 17/);
   assert.equal(sea.split('\n').filter((l) => l.includes('바다')).length, 17);
+  // 찾기는 글자 수와 맞은 곳의 짧은 글이다(rawdev 2026-12-09). 짧은 글을 그대로 core.memo.edit 의 find 에 쓴다
+  assert.equal(sea.split('\n')[1], MEMO_FOUND_NOTE);
+  const [, hit, piece] = /^- \((memo\d+), 11 chars\) "(분류할 메모 7 바다)"$/m.exec(sea)!;
+  const edited = await call(ai, 'apply_operation', { document: doc, request_id: 'edit', base_revision: added.revision, steps: [{ op: 'core.memo.edit', input: { memo: hit, edits: [{ find: piece, replace: `${piece}와 하늘` }] } }] });
+  assert.equal(edited.ok, true, JSON.stringify(edited));
+  assert.equal(await callText(ai, 'read_memos', { document: doc, ids: [hit] }), `Memo box: 120 memos, of the 1 picked, number 1 to 1\n- (${hit}) 분류할 메모 7 바다와 하늘`);
 
   const ids = (await call(ai, 'read_concept', { document: doc, form: 'json', memos: 'all' })).memos.slice(0, 2).map((m: { id: string }) => m.id);
   const picked = await callText(ai, 'read_memos', { document: doc, ids });

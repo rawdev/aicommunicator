@@ -1,5 +1,6 @@
 // 표준 입출력만 쓰는 AI 대화창을 127.0.0.1 의 MCP HTTP 연결로 잇는다(017 2.2절, 035 4절).
-// packages/stdio-bridge 와 같은 일을 한다. 내용을 해석하지 않고 메시지를 그대로 옮긴다.
+// packages/stdio-bridge 와 같은 일을 한다. 내용을 해석하지 않고 메시지를 그대로 옮긴다. 하나만 더한다: 도구 호출(tools/call)에는 대화창이
+// 보낸 줄의 인자 크기와 \uXXXX 의 수를 params._meta 에 싣는다(WireTap, rawdev 2026-12-09).
 // 표준 출력은 MCP 메시지만 나가야 하므로 알림은 모두 표준 오류로 낸다.
 // aic setup 은 네 대화창을 모두 이 명령으로 등록한다(032 35절). 그래서 코어가 다시 켜져도(플러그인 설치, aic stop 뒤의 다시 켜기) 대화창이
 // 다시 연결하지 않고 이어 쓰도록, 코어가 세션을 모른다고 하거나 연결을 받지 않으면 스스로 다시 붙는다.
@@ -7,6 +8,8 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
+import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from '@modelcontextprotocol/sdk/shared/stdio.js';
+import { toolCallWires, WIRE_META_KEY, type ToolCallWire } from '../../core/src/mcp/tool-usage.ts';
 
 type Id = string | number;
 const requestId = (m: JSONRPCMessage): Id | undefined => ('method' in m && 'id' in m ? (m.id as Id) : undefined);
@@ -14,6 +17,62 @@ const responseId = (m: JSONRPCMessage): Id | undefined => (!('method' in m) && '
 
 /** 다시 붙을 때 코어가 initialize 에 답하기를 기다리는 시간. */
 const REINIT_TIMEOUT_MS = 15_000;
+
+/** WireTap 이 코어로 보내기를 기다리며 두는 잰 값의 수. 표준 입출력 전송이 읽지 못한 줄의 값이 남아도 이 수를 넘지 않는다. */
+const WIRE_KEEP = 200;
+
+/**
+ * 대화창이 표준 입력으로 보낸 줄에서 도구 호출(tools/call)마다 인자의 크기와 \uXXXX 의 수를 잰다(rawdev 2026-12-09). 표준 입출력 전송은 줄을
+ * JSON 으로 읽고 코어로 보낼 때 다시 쓰므로, 코어가 받는 HTTP 본문에는 대화창이 보낸 \uXXXX 가 남지 않는다. 그래서 줄을 읽기 전에 여기서 재고
+ * (push), 코어로 보내는 그 요청의 params._meta 에 두 수만 싣는다(mark). 줄의 글은 두지 않는다.
+ */
+export class WireTap {
+  private pending: Buffer[] = [];
+  private pendingBytes = 0;
+  /** 줄이 표준 입출력 전송의 한도(STDIO_DEFAULT_MAX_BUFFER_SIZE)를 넘었다. 그 줄은 전송도 버리므로 재지 않는다. */
+  private overflow = false;
+  private readonly wires = new Map<string | number, ToolCallWire>();
+
+  /** 표준 입력의 조각. 줄(\n)이 끝날 때마다 잰다. 여러 바이트 글자가 조각 사이에 갈려도 줄을 다 모은 뒤에 읽는다. */
+  push(chunk: Buffer): void {
+    let from = 0;
+    for (let at = chunk.indexOf(0x0a); at >= 0; at = chunk.indexOf(0x0a, from)) {
+      const line = this.pending.length ? Buffer.concat([...this.pending, chunk.subarray(from, at)]) : chunk.subarray(from, at);
+      if (!this.overflow) this.measure(line.toString('utf8'));
+      this.pending = [];
+      this.pendingBytes = 0;
+      this.overflow = false;
+      from = at + 1;
+    }
+    if (from >= chunk.length || this.overflow) return;
+    this.pendingBytes += chunk.length - from;
+    if (this.pendingBytes > STDIO_DEFAULT_MAX_BUFFER_SIZE) {
+      this.pending = [];
+      this.overflow = true;
+    } else this.pending.push(chunk.subarray(from));
+  }
+
+  private measure(line: string): void {
+    // 도구 호출이 아닌 줄은 읽지 않는다
+    if (!line.includes('tools/call')) return;
+    for (const [id, wire] of toolCallWires(line)) {
+      this.wires.delete(id);
+      this.wires.set(id, wire);
+      if (this.wires.size > WIRE_KEEP) this.wires.delete(this.wires.keys().next().value!);
+    }
+  }
+
+  /** 잰 값이 있는 도구 호출이면 params._meta 에 실은 새 메시지를 돌려준다. 아니면 그대로다. 한 번 실은 값은 지운다. */
+  mark(m: JSONRPCMessage): JSONRPCMessage {
+    if (!('method' in m) || m.method !== 'tools/call' || !('id' in m)) return m;
+    const wire = this.wires.get(m.id as string | number);
+    if (!wire) return m;
+    this.wires.delete(m.id as string | number);
+    const params = (m.params ?? {}) as Record<string, unknown>;
+    const meta = params._meta && typeof params._meta === 'object' ? (params._meta as Record<string, unknown>) : {};
+    return { ...m, params: { ...params, _meta: { ...meta, [WIRE_META_KEY]: wire } } } as JSONRPCMessage;
+  }
+}
 
 /**
  * 대화창이 닫힐 때 코어가 MCP 세션 닫기(DELETE)에 답하기를 기다리는 시간. MCP SDK 의 대화창 쪽은 표준 입력을 닫고 2초 기다린 뒤 프로세스를
@@ -62,8 +121,9 @@ export function notDelivered(e: unknown): boolean {
  *
  * reopen 을 주면 코어가 요청을 받지 않았을 때(notDelivered) 새 연결을 열어 대화창이 처음에 보낸 initialize 와 initialized 알림을 다시
  * 보내고, 그 요청을 한 번 더 보낸다. 다시 보낸 initialize 의 답은 대화창에 넘기지 않는다.
+ * tap 을 주면 코어로 보내는 메시지에 그 잰 값을 싣는다(WireTap.mark).
  */
-export function relay(local: Transport, first: Transport, log: (line: string) => void = (l) => console.error(l), reopen?: () => Promise<Transport>): void {
+export function relay(local: Transport, first: Transport, log: (line: string) => void = (l) => console.error(l), reopen?: () => Promise<Transport>, tap?: WireTap): void {
   let remote = first;
   let initId: Id | undefined;
   let initMessage: JSONRPCMessage | undefined;
@@ -131,7 +191,8 @@ export function relay(local: Transport, first: Transport, log: (line: string) =>
     return reopening;
   };
 
-  local.onmessage = async (m) => {
+  local.onmessage = async (received) => {
+    const m = tap ? tap.mark(received) : received;
     const isInit = 'method' in m && m.method === 'initialize';
     if (isInit) {
       initId = requestId(m);
@@ -181,9 +242,10 @@ export async function runBridge(source: string | BridgeTarget, key?: string): Pr
     await remote.start();
     return remote;
   };
+  const tap = new WireTap();
   const local = new StdioServerTransport();
   let current = await connect();
-  relay(local, current, undefined, async () => (current = await connect()));
+  relay(local, current, undefined, async () => (current = await connect()), tap);
   let ending = false;
   // 코어의 MCP 세션을 닫은 뒤 끝낸다. 그래야 이 대화가 쥔 커서가 바로 사람에게 돌아간다(032 33절 12번)
   const shutdown = () => {
@@ -198,5 +260,14 @@ export async function runBridge(source: string | BridgeTarget, key?: string): Pr
   process.stdin.once('close', shutdown);
   for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) process.once(signal, shutdown);
 
+  // WireTap 은 표준 입출력 전송보다 먼저 듣는다. 같은 조각을 같은 차례로 먼저 받으므로 전송이 그 줄을 메시지로 넘길 때는 이미 재어 두었다.
+  // 바로 다음 줄의 start 가 전송의 듣기를 같은 차례에 붙이므로 그 사이에 오는 조각은 없다. 바이트는 바꾸지 않는다
+  process.stdin.on('data', (chunk: Buffer) => {
+    try {
+      tap.push(chunk);
+    } catch {
+      // 재지 못해도 메시지는 그대로 옮긴다
+    }
+  });
   await local.start();
 }

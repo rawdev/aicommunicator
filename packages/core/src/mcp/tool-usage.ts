@@ -3,6 +3,9 @@
 // aic usage 가 읽는다. 서버 안내와 도구 목록의 크기(고정 크기)는 코어가 켜질 때 한 번 재어 tool-usage-fixed.json 에 둔다.
 // 이 컴퓨터에만 두고 어디에도 보내지 않는다. 내용은 적지 않는다. 도구 이름, 연산 이름, 작업 id, AI 앱 이름, 글자 수만 적는다(인자의 값, 답의 글,
 // 키, 경로, 메모의 글은 없다). 데이터 폴더 없이 켠 코어(메모리의 시험)는 적지 않는다. 환경 변수 AIC_NO_TOOL_USAGE 가 끈다.
+// 인자가 도착한 날 글(JSON 그대로)의 크기와 \uXXXX 의 수도 적는다(rawdev 2026-12-09). in_chars 는 MCP SDK 가 JSON 을 읽은 뒤에 재므로 한국어를
+// \uXXXX 로 보낸 것과 그대로 보낸 것이 같아 보이기 때문이다. 날 글은 두지 않고 두 수만 둔다(toolCallWires).
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -54,6 +57,23 @@ export interface ToolUsageRecord {
   out_image_chars?: number;
   /** 인자에 연산 목록(steps)이 있으면 연산 이름마다의 수와 글자 수. 연산의 input 은 적지 않는다. */
   ops?: ToolUsageOp[];
+  /**
+   * 인자가 도착한 날 글(JSON 그대로)에서 tip 칸을 뺀 arguments 의 글자 수. \uXXXX 로 온 글자는 6자로 든다. 날 글을 볼 수 없었으면 없다
+   * (ToolCallWire).
+   */
+  wire_in_chars?: number;
+  /** 그 날 글의 \uXXXX 가운데 ASCII 밖의 글자(\u0080 부터)를 적은 것의 수. wire_in_chars 가 있을 때만 있다. */
+  escaped_chars?: number;
+}
+
+/**
+ * 도구 호출 하나의 인자가 도착한 날 글의 크기. 코어가 HTTP 본문에서 재거나(toolCallWires), 표준 입출력의 대화창이면 aic bridge 가 표준 입력의
+ * 줄에서 재어 그 요청의 params._meta 에 실어 보낸다(WIRE_META_KEY). bridge 는 JSON 을 읽어 다시 쓰므로 코어가 받는 본문에는 대화창이 보낸
+ * \uXXXX 가 남지 않기 때문이다.
+ */
+export interface ToolCallWire {
+  wire_in_chars: number;
+  escaped_chars: number;
 }
 
 /** 코어가 켜질 때 잰 고정 크기. 이 컴퓨터의 AI(AI 키, 이 컴퓨터에서 연결)가 받는 것이다. */
@@ -116,9 +136,9 @@ function opsOf(steps: unknown): ToolUsageOp[] | undefined {
 
 /**
  * 도구 호출 하나의 기록. args 는 도구가 받은 인자, out 은 도구의 답({ content, isError }), thrown 은 도구가 던진 것이다. 글자 수와 이름만 꺼내고
- * 값은 담지 않는다. 던지지 않는다.
+ * 값은 담지 않는다. wire 는 인자가 도착한 날 글의 크기다(toolCallWireOf). 던지지 않는다.
  */
-export function toolCallRecord(o: { at: string; tool: string; args: unknown; out?: unknown; thrown?: unknown; work?: string; app?: unknown }): ToolUsageRecord {
+export function toolCallRecord(o: { at: string; tool: string; args: unknown; out?: unknown; thrown?: unknown; work?: string; app?: unknown; wire?: ToolCallWire }): ToolUsageRecord {
   const args = o.args && typeof o.args === 'object' && !Array.isArray(o.args) ? (o.args as Record<string, unknown>) : {};
   // tip 은 화면의 팁 줄에만 쓰고 도구는 받지 않는다(mcp.ts 의 tipParam)
   const { tip: _tip, ...rest } = args;
@@ -156,7 +176,156 @@ export function toolCallRecord(o: { at: string; tool: string; args: unknown; out
     out_chars: outChars,
     ...(images > 0 ? { out_images: images, out_image_chars: imageChars } : {}),
     ...(ops ? { ops } : {}),
+    ...(o.wire ? { wire_in_chars: o.wire.wire_in_chars, escaped_chars: o.wire.escaped_chars } : {}),
   };
+}
+
+/** JSON 글의 \uXXXX 가운데 ASCII 밖의 글자(\u0080 부터, 16진수는 대소문자 무시)의 수. \\u 처럼 감싼 역슬래시 뒤의 u 는 세지 않는다. */
+export function escapedCount(raw: string): number {
+  let n = 0;
+  // 역슬래시와 그 뒤의 한 글자를 한 번에 먹으므로 \\ 다음의 u 는 \u 로 읽히지 않는다
+  for (const m of raw.matchAll(/\\(?:u([0-9a-fA-F]{4})|[^u])/g)) if (m[1] !== undefined && parseInt(m[1], 16) >= 0x80) n += 1;
+  return n;
+}
+
+// 아래는 JSON.parse 를 통과한 글에서 값의 자리만 찾는 작은 읽기다. 날 글에서 arguments 가 어디부터 어디까지인지 알아야 하는데 JSON.parse 는
+// 자리를 주지 않는다. 글이 올바른 JSON 이 아니어도 멈추거나 던지지 않고 끝까지 간다.
+const SPACE = ' \t\n\r';
+const skipSpace = (t: string, i: number) => {
+  while (i < t.length && SPACE.includes(t[i])) i += 1;
+  return i;
+};
+/** t[i] 가 " 인 문자열의 끝(닫는 " 다음). */
+function stringEnd(t: string, i: number): number {
+  for (i += 1; i < t.length; i += 1) {
+    if (t[i] === '\\') i += 1;
+    else if (t[i] === '"') return i + 1;
+  }
+  return t.length;
+}
+/** i 에서 시작하는 값 하나의 끝. */
+function valueEnd(t: string, i: number): number {
+  const c = t[i];
+  if (c === '"') return stringEnd(t, i);
+  if (c === '{' || c === '[') {
+    let depth = 0;
+    for (; i < t.length; i += 1) {
+      const ch = t[i];
+      if (ch === '"') i = stringEnd(t, i) - 1;
+      else if (ch === '{' || ch === '[') depth += 1;
+      else if (ch === '}' || ch === ']') {
+        depth -= 1;
+        if (depth === 0) return i + 1;
+      }
+    }
+    return t.length;
+  }
+  while (i < t.length && !`,}]${SPACE}`.includes(t[i])) i += 1;
+  return i;
+}
+/** t[i] 가 { 인 객체의 칸. start 는 열쇠의 " 자리, value 와 end 는 값의 처음과 끝이다. */
+function members(t: string, i: number): Array<{ key: string; start: number; value: number; end: number }> {
+  const out: Array<{ key: string; start: number; value: number; end: number }> = [];
+  i = skipSpace(t, i + 1);
+  while (t[i] === '"') {
+    const keyEnd = stringEnd(t, i);
+    const key = JSON.parse(t.slice(i, keyEnd)) as string;
+    const value = skipSpace(t, skipSpace(t, keyEnd) + 1);
+    const end = valueEnd(t, value);
+    out.push({ key, start: i, value, end });
+    i = skipSpace(t, Math.max(end, value + 1));
+    if (t[i] !== ',') break;
+    i = skipSpace(t, i + 1);
+  }
+  return out;
+}
+/** JSON.parse 처럼 같은 열쇠가 둘이면 뒤의 것이다. */
+const memberOf = (fields: ReturnType<typeof members>, key: string) => fields.findLast((f) => f.key === key);
+
+/** arguments 객체(t 의 start~end)의 날 글 크기. tip 칸은 in_chars 처럼 빼고, 그 앞이나 뒤의 쉼표와 빈칸도 함께 뺀다. */
+function argumentsWire(t: string, start: number, end: number): ToolCallWire {
+  const fields = members(t, start);
+  const cuts: Array<[number, number]> = [];
+  fields.forEach((f, i) => {
+    if (f.key !== 'tip') return;
+    if (i > 0) cuts.push([fields[i - 1].end, f.end]);
+    else cuts.push([f.start, fields[i + 1]?.start ?? f.end]);
+  });
+  let wire = end - start;
+  let escaped = escapedCount(t.slice(start, end));
+  for (const [from, to] of cuts) {
+    wire -= to - from;
+    escaped -= escapedCount(t.slice(from, to));
+  }
+  return { wire_in_chars: Math.max(0, wire), escaped_chars: Math.max(0, escaped) };
+}
+
+/**
+ * MCP 요청 본문의 날 글에서 tools/call 요청마다 인자의 크기를 잰다. 열쇠는 JSON-RPC id 다. 메시지 하나와 메시지 목록(batch)을 받는다. raw 는
+ * JSON.parse 를 통과한 글이어야 하고, 모양이 다르면 그 메시지는 건너뛴다. 던지지 않는다.
+ */
+export function toolCallWires(raw: string): Map<string | number, ToolCallWire> {
+  const out = new Map<string | number, ToolCallWire>();
+  try {
+    const first = skipSpace(raw, 0);
+    const starts: number[] = [];
+    if (raw[first] === '[') {
+      for (let i = skipSpace(raw, first + 1); i < raw.length && raw[i] !== ']'; ) {
+        starts.push(i);
+        const end = valueEnd(raw, i);
+        i = skipSpace(raw, Math.max(end, i + 1));
+        if (raw[i] === ',') i = skipSpace(raw, i + 1);
+      }
+    } else starts.push(first);
+    for (const at of starts) {
+      if (raw[at] !== '{') continue;
+      const fields = members(raw, at);
+      const method = memberOf(fields, 'method');
+      const id = memberOf(fields, 'id');
+      const params = memberOf(fields, 'params');
+      if (!method || !id || !params || raw[params.value] !== '{') continue;
+      if (JSON.parse(raw.slice(method.value, method.end)) !== 'tools/call') continue;
+      const key: unknown = JSON.parse(raw.slice(id.value, id.end));
+      if (typeof key !== 'string' && typeof key !== 'number') continue;
+      const args = memberOf(members(raw, params.value), 'arguments');
+      if (!args || raw[args.value] !== '{') continue;
+      out.set(key, argumentsWire(raw, args.value, args.end));
+    }
+  } catch {
+    // 모양이 틀린 글은 잴 수 없는 것으로 본다
+  }
+  return out;
+}
+
+/** aic bridge 가 tools/call 의 params._meta 에 실어 보내는 날 글 크기의 열쇠(MCP 의 _meta 열쇠 모양: 앞머리/이름). */
+export const WIRE_META_KEY = 'aic/wire';
+
+/** _meta 에 실린 날 글 크기를 고른다. 수가 아니거나 서로 맞지 않으면(\uXXXX 하나가 6자) undefined 다. */
+export function readWireMeta(meta: unknown): ToolCallWire | undefined {
+  const v = meta && typeof meta === 'object' ? (meta as Record<string, unknown>)[WIRE_META_KEY] : undefined;
+  if (!v || typeof v !== 'object') return undefined;
+  const { wire_in_chars: wire, escaped_chars: escaped } = v as Record<string, unknown>;
+  if (!Number.isSafeInteger(wire) || !Number.isSafeInteger(escaped)) return undefined;
+  if ((wire as number) < 0 || (escaped as number) < 0 || (escaped as number) * 6 > (wire as number)) return undefined;
+  return { wire_in_chars: wire as number, escaped_chars: escaped as number };
+}
+
+/**
+ * 코어가 HTTP 본문에서 잰 날 글 크기. 서버가 /mcp 요청 하나를 넘기는 동안 JSON-RPC id 마다 둔다(server.ts). 도구의 기록(registerTool)이 그 요청
+ * 안에서 읽는다. 다음 요청에 남지 않는다.
+ */
+export const toolWireStore = new AsyncLocalStorage<Map<string | number, ToolCallWire>>();
+
+/**
+ * 도구 호출 하나의 날 글 크기. bridge 가 _meta 에 실은 것이 먼저다(대화창이 보낸 줄을 잰 것이다). 없으면 코어가 HTTP 본문에서 잰 것이고, 둘 다
+ * 없으면(메모리 연결의 시험) undefined 다.
+ */
+export function toolCallWireOf(extra: unknown): ToolCallWire | undefined {
+  const e = (extra ?? {}) as { _meta?: unknown; requestId?: unknown };
+  const meta = readWireMeta(e._meta);
+  if (meta) return meta;
+  const id = e.requestId;
+  return typeof id === 'string' || typeof id === 'number' ? toolWireStore.getStore()?.get(id) : undefined;
 }
 
 /**
@@ -283,6 +452,7 @@ function readRecord(v: unknown): ToolUsageRecord | null {
     out_chars: o.out_chars,
     ...(count(o.out_images) && o.out_images > 0 ? { out_images: o.out_images, out_image_chars: count(o.out_image_chars) ? o.out_image_chars : 0 } : {}),
     ...(ops.length > 0 ? { ops: ops.map((x) => ({ op: x.op, n: x.n, in_chars: x.in_chars })) } : {}),
+    ...(count(o.wire_in_chars) && count(o.escaped_chars) ? { wire_in_chars: o.wire_in_chars, escaped_chars: o.escaped_chars } : {}),
   };
 }
 

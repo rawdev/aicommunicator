@@ -9,6 +9,8 @@ export const USAGE_TOP_WORKS = 10;
 export const USAGE_TOP_TOOLS = 10;
 /** 표 끝에 늘 붙이는 한 줄. */
 export const USAGE_NOTE = 'Characters are a relative measure, not exact tokens. The usage screen of your chat app shows the real token totals.';
+/** 도착한 날 글 크기(wire)를 보일 때 붙이는 한 줄(rawdev 2026-12-09). \uXXXX 는 AI 가 썼을 수도, 대화창이 JSON 을 쓰며 만들었을 수도 있다. */
+export const USAGE_WIRE_NOTE = "Escapes may come from the AI or from the chat app's own JSON encoder, so this shows what arrived, not the exact token cost.";
 
 export interface UsageToolRow {
   tool: string;
@@ -19,6 +21,10 @@ export interface UsageToolRow {
   errors: number;
   out_images: number;
   out_image_chars: number;
+  /** 날 글 크기를 잰 호출의 수와 그 호출들의 wire_in_chars, escaped_chars 의 합(tool-usage.ts). 옛 기록과 잴 수 없던 호출은 들지 않는다. */
+  wire_calls: number;
+  wire_in_chars: number;
+  escaped_chars: number;
 }
 
 export interface UsageSummary {
@@ -29,7 +35,7 @@ export interface UsageSummary {
   work: string | null;
   /** 파일에 기록이 하나라도 있는가. 없으면 코어가 아직 적지 않았거나 AIC_NO_TOOL_USAGE 로 껐다. */
   recorded: boolean;
-  totals: { calls: number; in_chars: number; out_chars: number; errors: number; out_images: number; out_image_chars: number };
+  totals: { calls: number; in_chars: number; out_chars: number; errors: number; out_images: number; out_image_chars: number; wire_calls: number; wire_in_chars: number; escaped_chars: number };
   /** 도구마다. 들고 난 글자 수의 합이 큰 것이 앞이다. */
   tools: UsageToolRow[];
   /** apply_operation 의 연산 이름마다. calls 는 연산의 수다. 글자 수가 큰 것이 앞이다. */
@@ -45,7 +51,7 @@ export function summarizeToolUsage(records: ToolUsageRecord[], o: { file: string
   const since = now - o.days * DAY_MS;
   const work = o.work ?? null;
   const picked = records.filter((r) => Date.parse(r.at) >= since && (work === null || r.work === work));
-  const totals = { calls: 0, in_chars: 0, out_chars: 0, errors: 0, out_images: 0, out_image_chars: 0 };
+  const totals = { calls: 0, in_chars: 0, out_chars: 0, errors: 0, out_images: 0, out_image_chars: 0, wire_calls: 0, wire_in_chars: 0, escaped_chars: 0 };
   const tools = new Map<string, UsageToolRow>();
   const ops = new Map<string, { op: string; calls: number; in_chars: number }>();
   const works = new Map<string, { work: string; calls: number; chars: number }>();
@@ -58,13 +64,21 @@ export function summarizeToolUsage(records: ToolUsageRecord[], o: { file: string
     totals.out_images += images;
     totals.out_image_chars += imageChars;
     if (r.error) totals.errors += 1;
-    const t = tools.get(r.tool) ?? { tool: r.tool, calls: 0, in_chars: 0, out_chars: 0, avg_out_chars: 0, errors: 0, out_images: 0, out_image_chars: 0 };
+    const t = tools.get(r.tool) ?? { tool: r.tool, calls: 0, in_chars: 0, out_chars: 0, avg_out_chars: 0, errors: 0, out_images: 0, out_image_chars: 0, wire_calls: 0, wire_in_chars: 0, escaped_chars: 0 };
     t.calls += 1;
     t.in_chars += r.in_chars;
     t.out_chars += r.out_chars;
     t.out_images += images;
     t.out_image_chars += imageChars;
     if (r.error) t.errors += 1;
+    if (r.wire_in_chars !== undefined) {
+      const escaped = r.escaped_chars ?? 0;
+      for (const x of [totals, t]) {
+        x.wire_calls += 1;
+        x.wire_in_chars += r.wire_in_chars;
+        x.escaped_chars += escaped;
+      }
+    }
     tools.set(r.tool, t);
     for (const x of r.ops ?? []) {
       const row = ops.get(x.op) ?? { op: x.op, calls: 0, in_chars: 0 };
@@ -131,7 +145,26 @@ export function usageLines(s: UsageSummary): string[] {
   } else {
     const t = s.totals;
     lines.push(`Tool calls in ${scope}: ${num(t.calls)} calls, ${num(t.in_chars)} chars in, ${num(t.out_chars)} chars out, ${num(t.errors)} error(s)`);
-    lines.push(...table(['tool', 'calls', 'in chars', 'out chars', 'avg out', 'errors'], s.tools.map((r) => [r.tool, r.calls, r.in_chars, r.out_chars, r.avg_out_chars, r.errors])));
+    if (t.wire_calls > 0) {
+      // 도착한 날 글 크기(wire in)와 \uXXXX 의 수는 잰 기록이 있을 때만 칸을 더한다. 잰 호출이 없는 도구는 - 이다
+      const wired = (r: UsageToolRow, v: number) => (r.wire_calls > 0 ? v : '-');
+      lines.push(
+        ...table(
+          ['tool', 'calls', 'in chars', 'wire in', 'escaped', 'out chars', 'avg out', 'errors'],
+          s.tools.map((r) => [r.tool, r.calls, r.in_chars, wired(r, r.wire_in_chars), wired(r, r.escaped_chars), r.out_chars, r.avg_out_chars, r.errors]),
+        ),
+      );
+      lines.push('');
+      lines.push(`Arguments as they arrived (wire in), measured for ${num(t.wire_calls)} of ${num(t.calls)} calls: ${num(t.wire_in_chars)} chars`);
+      lines.push(
+        t.escaped_chars > 0
+          ? `${num(t.escaped_chars)} chars arrived as \\uXXXX escapes (about 6 chars each instead of 1). Ask the AI to write non-ASCII text such as Korean as is.`
+          : 'No chars arrived as \\uXXXX escapes.',
+      );
+      lines.push(USAGE_WIRE_NOTE);
+    } else {
+      lines.push(...table(['tool', 'calls', 'in chars', 'out chars', 'avg out', 'errors'], s.tools.map((r) => [r.tool, r.calls, r.in_chars, r.out_chars, r.avg_out_chars, r.errors])));
+    }
     if (t.out_images > 0) {
       lines.push('');
       lines.push(`Images in replies: ${num(t.out_images)} (${num(t.out_image_chars)} base64 chars, not counted in out chars)`);

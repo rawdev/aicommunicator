@@ -3,6 +3,7 @@
 // 합계(packages/cli/src/usage.ts)로 견준다. 메모의 글, 키, 경로는 파일에 없다. AIC_NO_TOOL_USAGE 로 켠 코어는 아무것도 적지 않는다.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { GUIDE, PLUGINS_LINE } from '../../packages/core/src/mcp/mcp.ts';
-import { readToolUsage, readToolUsageFixed, toolUsageFile, toolUsageFixedFile } from '../../packages/core/src/mcp/tool-usage.ts';
+import { readToolUsage, readToolUsageFixed, toolUsageFile, toolUsageFixedFile, type ToolUsageRecord } from '../../packages/core/src/mcp/tool-usage.ts';
 import { startCore } from '../../packages/core/src/start.ts';
 import { toolUsageSummary, usageLines } from '../../packages/cli/src/usage.ts';
 import { choose } from './start-helper.ts';
@@ -103,9 +104,12 @@ test('켠 코어는 도구 호출마다 tool-usage.jsonl 에 한 줄을 적고, 
     ],
   );
   for (const r of records) {
-    assert.deepEqual(Object.keys(r).filter((k) => !['at', 'tool', 'work', 'app', 'error', 'in_chars', 'out_chars', 'ops'].includes(k)), [], `칸이 늘지 않았다: ${JSON.stringify(r)}`);
+    assert.deepEqual(Object.keys(r).filter((k) => !['at', 'tool', 'work', 'app', 'error', 'in_chars', 'out_chars', 'ops', 'wire_in_chars', 'escaped_chars'].includes(k)), [], `칸이 늘지 않았다: ${JSON.stringify(r)}`);
     assert.ok(r.in_chars > 0 && r.out_chars > 0, JSON.stringify(r));
     assert.ok(Date.now() - Date.parse(r.at) < 120_000 && r.at.endsWith('Z'));
+    // SDK 의 연결은 JSON.stringify 로 보내므로 한국어가 그대로 오고, 도착한 크기는 SDK 가 읽은 뒤의 크기와 같다(tip 은 둘 다 뺀다)
+    assert.equal(r.escaped_chars, 0, JSON.stringify(r));
+    assert.equal(r.wire_in_chars, r.in_chars, JSON.stringify(r));
   }
 
   // 고정 크기: 이 컴퓨터의 AI 가 받는 서버 안내(이 코어는 watch 명령을 주지 않아 GUIDE 와 플러그인 한 줄)와 tools/list 그대로다
@@ -149,6 +153,123 @@ test('켠 코어는 도구 호출마다 tool-usage.jsonl 에 한 줄을 적고, 
   }
   assert.deepEqual(readToolUsage(data).map((r) => r.tool).slice(-2), ['read_concept', 'read_concept']);
   assert.equal(readToolUsage(data).length, 7);
+});
+
+/** /mcp 에 손으로 쓴 JSON 본문을 그대로 보낸다. 한국어를 \uXXXX 로 적은 본문이 코어에 그대로 닿게 하려는 것이다. */
+const rawPost = async (url: string, key: string, session: string, body: string) => {
+  const res = await fetch(`${url}/mcp`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-session-id': session },
+    body,
+  });
+  assert.equal(res.status, 200, await res.clone().text());
+  return (await res.json()) as unknown;
+};
+
+/** 표준 입출력의 대화창처럼 aic bridge(packages/stdio-bridge)를 띄우고 줄을 손으로 쓴다. 답은 id 로 기다린다. */
+function spawnBridge(url: string, key: string) {
+  const child = spawn(process.execPath, ['--import', import.meta.resolve('tsx'), path.join(packages, 'stdio-bridge', 'src', 'index.ts')], {
+    env: { ...process.env, AIC_URL: `${url}/mcp`, AIC_KEY: key },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  let out = '';
+  let err = '';
+  const replies = new Map<unknown, unknown>();
+  const waiting = new Map<unknown, (v: unknown) => void>();
+  child.stderr.on('data', (c: Buffer) => (err += c.toString('utf8')));
+  child.stdout.on('data', (c: Buffer) => {
+    out += c.toString('utf8');
+    for (let at = out.indexOf('\n'); at >= 0; at = out.indexOf('\n')) {
+      const m = JSON.parse(out.slice(0, at)) as { id?: unknown };
+      out = out.slice(at + 1);
+      replies.set(m.id, m);
+      waiting.get(m.id)?.(m);
+    }
+  });
+  const exited = new Promise<number | null>((resolve) => child.once('exit', resolve));
+  const reply = (id: unknown) => new Promise<unknown>((resolve) => (replies.has(id) ? resolve(replies.get(id)) : waiting.set(id, resolve)));
+  return { child, reply, exited, stderr: () => err };
+}
+
+test('날 글 크기: 코어는 /mcp 본문에서, bridge 는 대화창의 줄에서 인자의 크기와 \\uXXXX 의 수를 재어 기록에 둔다. SDK 로 보낸 호출은 \\uXXXX 가 없다', { timeout: 120_000 }, async () => {
+  delete process.env.AIC_NO_TOOL_USAGE;
+  const data = tmp();
+  const core = await boot(data);
+  const client = new Client({ name: 'Wire E2E', version: '1' });
+  const transport = new StreamableHTTPClientTransport(new URL(`${core.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${core.keys.ai}` } } });
+  const escapedArgs = '{"document":"doc-none","query":"\\uba54\\ubaa8 \\uACE0\\uCE68","tip":"\\ud301 \\ud558\\ub098"}';
+  const bridgeArgs = '{"document":"doc-none","query":"\\uc0b0 강"}';
+  let bridge: ReturnType<typeof spawnBridge> | null = null;
+  try {
+    await client.connect(transport);
+    // 1) SDK 의 호출: 한국어가 그대로 온다
+    await client.callTool({ name: 'read_memos', arguments: { document: 'doc-none', query: '메모 고침' } });
+    // 2) 손으로 쓴 본문: \uXXXX 로 적은 한국어 넷(tip 의 셋은 tip 칸이라 세지 않는다)
+    const one = (await rawPost(core.url, core.keys.ai, transport.sessionId!, `{"jsonrpc":"2.0","id":"raw-1","method":"tools/call","params":{"name":"read_memos","arguments":${escapedArgs}}}`)) as { id: string; result: unknown };
+    assert.equal(one.id, 'raw-1');
+    // 3) 목록(batch): 메시지마다 id 로 잰다
+    const batch = await rawPost(
+      core.url,
+      core.keys.ai,
+      transport.sessionId!,
+      '[{"jsonrpc":"2.0","id":31,"method":"tools/call","params":{"name":"read_memos","arguments":{"document":"doc-none","query":"\\ubc14\\ub2e4"}}},' +
+        '{"jsonrpc":"2.0","id":32,"method":"tools/call","params":{"name":"read_memos","arguments":{"document":"doc-none","query":"하늘"}}}]',
+    );
+    assert.ok(Array.isArray(batch) && batch.length === 2, JSON.stringify(batch));
+
+    // 4) bridge: 대화창이 쓴 줄을 bridge 가 재어 _meta 로 보낸다. bridge 가 코어에 보내는 본문은 JSON.stringify 라 \uXXXX 가 없다
+    bridge = spawnBridge(core.url, core.keys.ai);
+    const write = (s: string | Buffer) => bridge!.child.stdin.write(s);
+    write('{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"Bridge Wire","version":"1"}}}\n');
+    assert.ok(!('error' in ((await bridge.reply(0)) as object)), bridge.stderr());
+    write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
+    // 한 줄을 여러 바이트 글자(강) 한가운데에서 갈라 두 번에 쓴다
+    const line = Buffer.from(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read_memos","arguments":${bridgeArgs}}}\n`, 'utf8');
+    const cut = line.indexOf(Buffer.from('강', 'utf8')) + 1;
+    write(line.subarray(0, cut));
+    await new Promise((r) => setTimeout(r, 50));
+    write(line.subarray(cut));
+    assert.equal(((await bridge.reply(1)) as { id: number }).id, 1, bridge.stderr());
+    write('{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"read_memos","arguments":{"document":"doc-none","query":"강"}}}\n');
+    await bridge.reply(2);
+  } finally {
+    try {
+      if (bridge) {
+        bridge.child.stdin.end();
+        await bridge.exited;
+      }
+      await client.close();
+    } finally {
+      await core.close();
+    }
+  }
+
+  const records = readToolUsage(data);
+  const plain = '{"document":"doc-none","query":"메모 고침"}';
+  const row = (r: ToolUsageRecord) => [r.tool, r.app, r.in_chars, r.wire_in_chars, r.escaped_chars];
+  // 목록의 두 호출은 함께 돌아 적히는 차례가 정해져 있지 않다. \uXXXX 가 있는 것을 앞에 둔다
+  const rows = [...records.slice(0, 2).map(row), ...records.slice(2, 4).sort((a, b) => b.escaped_chars! - a.escaped_chars!).map(row), ...records.slice(4).map(row)];
+  assert.deepEqual(
+    rows,
+    [
+      ['read_memos', 'wire-e2e', plain.length, plain.length, 0],
+      ['read_memos', 'wire-e2e', plain.length, escapedArgs.length - ',"tip":"\\ud301 \\ud558\\ub098"'.length, 4],
+      ['read_memos', 'wire-e2e', '{"document":"doc-none","query":"바다"}'.length, '{"document":"doc-none","query":"\\ubc14\\ub2e4"}'.length, 2],
+      ['read_memos', 'wire-e2e', '{"document":"doc-none","query":"하늘"}'.length, '{"document":"doc-none","query":"하늘"}'.length, 0],
+      ['read_memos', 'bridge-wire', '{"document":"doc-none","query":"산 강"}'.length, bridgeArgs.length, 1],
+      ['read_memos', 'bridge-wire', '{"document":"doc-none","query":"강"}'.length, '{"document":"doc-none","query":"강"}'.length, 0],
+    ],
+  );
+  assert.ok(records[1].wire_in_chars! > records[1].in_chars, '\\uXXXX 로 온 호출은 도착한 크기가 더 크다');
+  const text = fs.readFileSync(toolUsageFile(data), 'utf8');
+  assert.ok(!text.includes('ubaa8') && !text.includes('메모') && !text.includes('강'), '날 글과 인자의 값은 적지 않는다');
+
+  // aic usage 의 합계와 줄
+  const s = toolUsageSummary(data, { days: 7 });
+  assert.deepEqual([s.totals.wire_calls, s.totals.escaped_chars], [6, 7]);
+  const lines = usageLines(s).join('\n');
+  assert.match(lines, /\n {2}tool +calls +in chars +wire in +escaped +out chars +avg out +errors\n {2}read_memos +6 /);
+  assert.match(lines, /\n7 chars arrived as \\uXXXX escapes \(about 6 chars each instead of 1\)\. Ask the AI to write non-ASCII text such as Korean as is\./);
 });
 
 test('AIC_NO_TOOL_USAGE 로 켠 코어는 도구 호출을 적지 않고 고정 크기도 재지 않는다', { timeout: 120_000 }, async () => {

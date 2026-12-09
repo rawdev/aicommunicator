@@ -16,15 +16,21 @@ import { Switches } from '../switch/switch.ts';
 import { world } from '../../../../tests/conformance/helpers.ts';
 import { buildMcpServer } from './mcp.ts';
 import {
+  escapedCount,
   measureMcpServer,
   readToolUsage,
   readToolUsageFixed,
+  readWireMeta,
   toolCallRecord,
+  toolCallWireOf,
+  toolCallWires,
   toolUsageAppName,
   toolUsageFile,
   toolUsageFixedFile,
   toolUsageForcedOff,
   ToolUsageLog,
+  toolWireStore,
+  WIRE_META_KEY,
   type ToolUsageRecord,
 } from './tool-usage.ts';
 
@@ -236,4 +242,108 @@ test('buildMcpServer: toolUsage 를 주면 도구마다 한 줄을 적는다. �
     await links.close();
     await w.storage.close();
   }
+});
+
+test('escapedCount: \\uXXXX 가운데 ASCII 밖의 글자만 세고, 그대로 온 한국어와 감싼 역슬래시 뒤의 u 는 세지 않는다', () => {
+  assert.equal(escapedCount(JSON.stringify({ q: '메모 고침' })), 0, '그대로 온 한국어');
+  assert.equal(escapedCount('{"q":"\\uba54\\ubaa8 \\uACE0\\uCE68"}'), 4, '16진수는 대소문자 무시');
+  assert.equal(escapedCount('{"q":"\\u0041\\u007f\\u0080"}'), 1, 'ASCII(\\u007f 까지)는 세지 않는다');
+  assert.equal(escapedCount('{"q":"\\\\u00e9 \\\\\\u00e9"}'), 1, '\\\\ 뒤의 u 는 글자 u 이고, 그 뒤의 \\u00e9 하나만 센다');
+  assert.equal(escapedCount('{"q":"\\ud83d\\ude00"}'), 2, '이모지는 둘로 적힌다');
+  assert.equal(escapedCount('{"q":"\\"\\n\\t"}'), 0);
+});
+
+test('toolCallWires: 날 글에서 tools/call 마다 arguments 의 글자 수와 \\uXXXX 의 수를 잰다. tip 칸은 in_chars 처럼 빼고 날 글은 두지 않는다', () => {
+  const args = '{"document":"doc-1","query":"\\uba54\\ubaa8"}';
+  const one = toolCallWires(`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"read_memos","arguments":${args}}}`);
+  assert.deepEqual([...one], [[7, { wire_in_chars: args.length, escaped_chars: 2 }]]);
+  // in_chars 는 SDK 가 읽은 뒤의 JSON 이라 한국어가 한 글자씩이다
+  assert.equal(toolCallRecord({ at: AT, tool: 'read_memos', args: JSON.parse(args), out: {}, wire: one.get(7) }).in_chars, args.length - 10);
+  // 빈칸과 줄바꿈도 도착한 그대로 센다. tip 은 처음, 가운데, 끝, 혼자일 때 모두 그 쉼표와 함께 뺀다
+  const pretty = '{\n  "document": "doc-1",\n  "query": "\\uba54"\n}';
+  assert.deepEqual(toolCallWires(`{"method":"tools/call","id":"a","params":{"arguments":${pretty}}}`).get('a'), { wire_in_chars: pretty.length, escaped_chars: 1 });
+  for (const [raw, rest] of [
+    ['{"tip":"\\ud301","a":1}', '{"a":1}'],
+    ['{"a":1, "tip": "\\ud301" ,"b":"\\uac00"}', '{"a":1 ,"b":"\\uac00"}'],
+    ['{"a":1,"tip":"\\ud301"}', '{"a":1}'],
+    ['{ "tip":"\\ud301" }', '{  }'],
+  ]) {
+    assert.deepEqual(toolCallWires(`{"method":"tools/call","id":1,"params":{"arguments":${raw}}}`).get(1), { wire_in_chars: rest.length, escaped_chars: escapedCount(rest) }, raw);
+  }
+  // 목록(batch)은 메시지마다 id 로 둔다. tools/call 이 아닌 것과 id 가 없는 것은 건너뛴다
+  const batch = toolCallWires(
+    '[{"jsonrpc":"2.0","method":"notifications/initialized"},{"jsonrpc":"2.0","id":1,"method":"tools/list"},' +
+      '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"a","arguments":{"x":"\\uc548"}}},' +
+      '{"jsonrpc":"2.0","id":"s3","method":"tools/call","params":{"name":"b","arguments":{"x":"안"}}},' +
+      '{"jsonrpc":"2.0","method":"tools/call","params":{"arguments":{}}}]',
+  );
+  assert.deepEqual([...batch], [
+    [2, { wire_in_chars: '{"x":"\\uc548"}'.length, escaped_chars: 1 }],
+    ['s3', { wire_in_chars: '{"x":"안"}'.length, escaped_chars: 0 }],
+  ]);
+  // 문자열 안의 } 와 " 는 값의 끝이 아니다
+  const tricky = '{"x":"a}\\"]{b","n":[1,{"y":"\\u00e9"}]}';
+  assert.deepEqual(toolCallWires(`{"params":{"arguments":${tricky}},"method":"tools/call","id":5}`).get(5), { wire_in_chars: tricky.length, escaped_chars: 1 });
+  // 모양이 다르면 아무것도 없다. 던지지 않는다
+  for (const bad of ['', 'null', '[]', '{"method":"tools/call","id":1}', '{"method":"tools/call","id":1,"params":{"arguments":"x"}}', '{"method":"tools/call","id":{"a":1},"params":{"arguments":{}}}', '{"method":', '[{"id":1,']) {
+    assert.equal(toolCallWires(bad).size, 0, bad);
+  }
+});
+
+test('날 글 크기를 고르는 곳: bridge 가 _meta 에 실은 것이 먼저이고, 없으면 서버가 잰 요청 id 의 것이다. 수가 맞지 않는 _meta 는 버린다', () => {
+  const meta = { [WIRE_META_KEY]: { wire_in_chars: 30, escaped_chars: 2 } };
+  assert.deepEqual(readWireMeta(meta), { wire_in_chars: 30, escaped_chars: 2 });
+  for (const bad of [undefined, null, 'x', {}, { [WIRE_META_KEY]: 1 }, { [WIRE_META_KEY]: { wire_in_chars: 11, escaped_chars: 2 } }, { [WIRE_META_KEY]: { wire_in_chars: -1, escaped_chars: 0 } }, { [WIRE_META_KEY]: { wire_in_chars: 1.5, escaped_chars: 0 } }, { [WIRE_META_KEY]: { wire_in_chars: '30', escaped_chars: 0 } }]) {
+    assert.equal(readWireMeta(bad), undefined, JSON.stringify(bad));
+  }
+  const measured = new Map<string | number, { wire_in_chars: number; escaped_chars: number }>([[4, { wire_in_chars: 9, escaped_chars: 0 }]]);
+  assert.equal(toolCallWireOf({ requestId: 4 }), undefined, '요청 밖에서는 없다');
+  toolWireStore.run(measured, () => {
+    assert.deepEqual(toolCallWireOf({ requestId: 4 }), { wire_in_chars: 9, escaped_chars: 0 });
+    assert.equal(toolCallWireOf({ requestId: '4' }), undefined, 'id 의 종류도 맞아야 한다');
+    assert.deepEqual(toolCallWireOf({ requestId: 4, _meta: meta }), { wire_in_chars: 30, escaped_chars: 2 }, 'bridge 의 것이 먼저');
+  });
+  assert.equal(toolCallWireOf(undefined), undefined);
+});
+
+test('기록과 파일: wire 를 주면 wire_in_chars 와 escaped_chars 가 들고, 다시 읽어도 같다. 틀린 값은 읽지 않는다', async () => {
+  const r = toolCallRecord({ at: AT, tool: 'read_memos', args: { query: '메모' }, out: {}, wire: { wire_in_chars: 25, escaped_chars: 2 } });
+  assert.equal(r.wire_in_chars, 25);
+  assert.equal(r.escaped_chars, 2);
+  assert.equal('wire_in_chars' in toolCallRecord({ at: AT, tool: 't', args: {}, out: {} }), false, '잴 수 없었으면 칸이 없다');
+  const data = tmp();
+  const log = new ToolUsageLog(data);
+  log.record(r);
+  await log.flushed();
+  fs.appendFileSync(toolUsageFile(data), `${JSON.stringify({ ...rec(2), wire_in_chars: -3, escaped_chars: 1 })}\n`);
+  assert.deepEqual(readToolUsage(data), [r, rec(2)]);
+});
+
+test('buildMcpServer: 도구 호출의 _meta 에 실린 날 글 크기를 기록에 넣는다. 메모리 연결에서 _meta 가 없으면 칸이 없다', async () => {
+  const w = await world();
+  const links = new Links(w.engine);
+  const records: ToolUsageRecord[] = [];
+  const server = buildMcpServer(w.engine, w.reads, new Generations(w.engine, w.reads), new Switches(w.engine), links, w.ai.participant, { toolUsage: { record: (r) => records.push(r) } });
+  const client = new Client({ name: 'wire', version: '1' });
+  const [c, s] = InMemoryTransport.createLinkedPair();
+  await server.connect(s);
+  await client.connect(c);
+  try {
+    await client.callTool({ name: 'read_memos', arguments: { document: w.documentId, query: '메모' }, _meta: { [WIRE_META_KEY]: { wire_in_chars: 48, escaped_chars: 2 } } });
+    await client.callTool({ name: 'read_memos', arguments: { document: w.documentId, query: '메모' } });
+    await client.callTool({ name: 'read_memos', arguments: { document: w.documentId }, _meta: { [WIRE_META_KEY]: { wire_in_chars: 5, escaped_chars: 9 } } });
+  } finally {
+    await client.close();
+    await server.close();
+    await links.close();
+    await w.storage.close();
+  }
+  assert.deepEqual(
+    records.map((r) => [r.wire_in_chars, r.escaped_chars]),
+    [
+      [48, 2],
+      [undefined, undefined],
+      [undefined, undefined],
+    ],
+  );
 });

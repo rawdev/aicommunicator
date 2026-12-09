@@ -24,7 +24,7 @@ import {
   type SwitchProposalView,
   type WaitingRead,
 } from '@aic/protocol';
-import type { DataDeclaration, ProjectFail, ProjectResult } from '@aic/plugin-sdk';
+import { SNIPPET_AROUND, textSnippet, type DataDeclaration, type ProjectFail, type ProjectResult } from '@aic/plugin-sdk';
 import { AicError, pluginPending, pluginSnapshot, removedLine, switchText, type Engine, type RequestContext } from '../engine/engine.ts';
 import { conceptSelectionLine, pickLines } from '../concept/concept.ts';
 import { pluginFileFacts } from '../files/files.ts';
@@ -58,6 +58,8 @@ import { counted } from '../plural.ts';
 type LastEdit = { participant: string | null; revision: RevisionId };
 /** 메모를 가리키는 플러그인 record(스티커)와 그 record 가 붙은 대상. */
 type Sticker = { id: RecordId; type: string; target: RecordId | null };
+/** 메모 한 줄의 조각(memoPart). body 는 read_memos 가 보이는 글(표시 포함)과 외부 결과 표시, where 는 스티커 칸이다(없으면 빈 글). */
+type MemoPart = { id: RecordId; body: string; where: string };
 
 export interface ConceptRead {
   /** 읽는 참여자. 화면이 부딪힘의 어느 쪽이 내 것인지 가른다. */
@@ -415,35 +417,32 @@ export class Reads {
     return { shown, total: all.length };
   }
 
-  /** 메모 여러 줄(memoLine). 스티커와 지워진 대상은 메모마다 묻지 않고 한 번에 읽는다(032 2.2절). */
+  /** 메모 여러 줄(memoPart 를 memoLineText 로 이은 것). */
   async memoLines(tx: DocTx, state: StateView, memos: StoredRecord[], withStickers = true, material = false): Promise<string[]> {
+    return (await this.memoParts(tx, state, memos, withStickers, material)).map(memoLineText);
+  }
+
+  /** 메모 여러 개의 줄 조각(memoPart). 스티커와 지워진 대상은 메모마다 묻지 않고 한 번에 읽는다(032 2.2절). */
+  private async memoParts(tx: DocTx, state: StateView, memos: StoredRecord[], withStickers = true, material = false): Promise<MemoPart[]> {
     const stickers = withStickers ? await this.stickersOf(tx, state, memos.map((m) => m.id)) : new Map<RecordId, Sticker[]>();
     const gone = await this.removedType(tx, state, memos.flatMap((m) => memoTargets(m.content)));
-    const out: string[] = [];
-    for (const m of memos) out.push(await this.memoLine(tx, state, m, withStickers, material, { stickers: stickers.get(m.id) ?? [], gone }));
+    const out: MemoPart[] = [];
+    for (const m of memos) out.push(this.memoPart(state, m, withStickers, material, { stickers: stickers.get(m.id) ?? [], gone }));
     return out;
   }
 
   /**
-   * 메모 한 줄. 지워진 대상은 [철수](n1, 지워진 node) 로 적는다. 외부 결과 메모는 도구, 링크, 그림이 있다는 표시를 붙인다(032 8절).
-   * 그림 바이트는 넣지 않는다. material 이면 생성의 재료 글이라 그림은 "그림 있음" 만 적는다. known 은 memoLines 가 미리 읽은 것이다.
+   * 메모 한 줄의 조각. 지워진 대상은 [철수](n1, 지워진 node) 로 적는다. 외부 결과 메모는 도구, 링크, 그림이 있다는 표시를 붙인다(032 8절).
+   * 그림 바이트는 넣지 않는다. material 이면 생성의 재료 글이라 그림은 "그림 있음" 만 적는다. known 은 memoParts 가 미리 읽은 것이다.
    */
-  async memoLine(
-    tx: DocTx,
-    state: StateView,
-    m: StoredRecord,
-    withStickers = true,
-    material = false,
-    known?: { stickers: Sticker[]; gone: (id: RecordId) => string | null },
-  ): Promise<string> {
-    const gone = known?.gone ?? (await this.removedType(tx, state, memoTargets(m.content)));
-    const stickers = withStickers ? (known?.stickers ?? (await this.stickersOf(tx, state, [m.id])).get(m.id)!) : [];
+  private memoPart(state: StateView, m: StoredRecord, withStickers: boolean, material: boolean, known: { stickers: Sticker[]; gone: (id: RecordId) => string | null }): MemoPart {
+    const stickers = withStickers ? known.stickers : [];
     const where = stickers.length
       ? ` [stickers ${stickers.map((s) => `${s.id}${s.target ? `: ${s.target}${state.has(s.target) ? '' : ' (deleted)'}` : ': work area'}`).join(', ')}]`
       : '';
     const { text, external } = m.content as MemoContent;
-    const body = [formatCoreText(text, gone), external ? `[${externalText(external, material)}]` : ''].filter(Boolean).join(' ');
-    return `- (${m.id}) ${body}${where}`;
+    const body = [formatCoreText(text, known.gone), external ? `[${externalText(external, material)}]` : ''].filter(Boolean).join(' ');
+    return { id: m.id, body, where };
   }
 
   private async memoText(tx: DocTx, state: StateView, inScope: Set<RecordId> | null, mode: MemoMode = inScope ? 'scope' : 'all'): Promise<string[]> {
@@ -492,6 +491,9 @@ export class Reads {
   /**
    * AI 가 메모함을 쪽으로 나눠 읽거나 찾는다(032 26절). ids 를 주면 그 메모들, query 를 주면 글에 단어가 모두 든 메모다(공백으로
    * 나눈 단어, 대소문자 무시). offset 과 limit 으로 쪽을 나눈다. 메모 한 줄은 read_concept 의 메모 줄과 같다.
+   * query 만 주면 메모마다 글 전체가 아니라 글자 수와 단어가 맞은 곳의 짧은 글만 싣는다(memoFoundLine, rawdev 2026-12-09). 찾기는 어디에
+   * 있는지 알려는 것이고, core.memo.edit 는 바꾼 곳만 돌려주므로 메모 전체를 읽지 않아도 고칠 수 있다. 짧은 글은 read_memos 가 보이는 글
+   * (표시 포함)에서 잘라 core.memo.edit 의 find 에 그대로 쓸 수 있다. ids 를 함께 주면 AI 가 그 메모들을 달라고 한 것이라 글 전체다.
    */
   readMemoPage(ctx: RequestContext, q: { ids?: string[]; query?: string; offset?: number; limit?: number }): Promise<{ total: number; matched: number; offset: number; shown: number; text: string }> {
     return this.tx(ctx, async (tx) => {
@@ -504,13 +506,18 @@ export class Reads {
         picked = q.ids.map((x) => all.find((m) => m.id === x)!);
       }
       const words = (q.query ?? '').toLowerCase().split(/\s+/).filter(Boolean);
-      const lineOf = new Map<RecordId, string>();
+      // query 만 주면 짧은 글이다. ids 를 주면 그 메모들을 읽으려는 것이라 query 가 있어도 글 전체다
+      const found = words.length > 0 && !q.ids?.length;
+      const partOf = new Map<RecordId, MemoPart>();
       if (words.length) {
         const kept: StoredRecord[] = [];
-        const lines = await this.memoLines(tx, view, picked);
+        const parts = await this.memoParts(tx, view, picked);
         for (const [i, m] of picked.entries()) {
-          lineOf.set(m.id, lines[i]);
-          if (words.every((w) => lines[i].toLowerCase().includes(w))) kept.push(m);
+          // 맞추기는 전처럼 보이는 한 줄 전체(id 와 스티커 칸 포함)에서 한다
+          const line = memoLineText(parts[i]).toLowerCase();
+          if (!words.every((w) => line.includes(w))) continue;
+          partOf.set(m.id, parts[i]);
+          kept.push(m);
         }
         picked = kept;
       }
@@ -519,9 +526,13 @@ export class Reads {
       const page = picked.slice(offset, offset + limit);
       const chosen = words.length || q.ids?.length ? `of the ${picked.length} picked, ` : '';
       const lines = [`Memo box: ${counted(all.length, 'memo')}, ${chosen}${page.length ? `number ${offset + 1} to ${offset + page.length}` : 'nothing to show'}`];
-      const rest = await this.memoLines(tx, view, page.filter((m) => !lineOf.has(m.id)));
+      if (found && page.length) lines.push(MEMO_FOUND_NOTE);
+      const rest = await this.memoParts(tx, view, page.filter((m) => !partOf.has(m.id)));
       let next = 0;
-      for (const m of page) lines.push(lineOf.get(m.id) ?? rest[next++]);
+      for (const m of page) {
+        const part = partOf.get(m.id) ?? rest[next++];
+        lines.push(found ? memoFoundLine(part, words) : memoLineText(part));
+      }
       if (offset + page.length < picked.length) lines.push(`Next page: offset ${offset + page.length}`);
       return { total: all.length, matched: picked.length, offset, shown: page.length, text: lines.join('\n') };
     });
@@ -1256,6 +1267,52 @@ export const MEMO_PAGE_DEFAULT = 50;
 export const MEMO_PAGE_MAX = 200;
 /** read_concept 의 메모 칸. all 은 전부, scope 는 범위에 닿은 것, count 는 개수만이다. */
 export type MemoMode = 'all' | 'scope' | 'count';
+/** 찾기(query 만 준 read_memos)의 메모 한 줄에 싣는 짧은 글의 수(rawdev 2026-12-09). 나머지는 맞은 곳의 수만 적는다. */
+export const MEMO_FOUND_SNIPPETS = 3;
+/** 가까운 맞은 곳은 짧은 글 하나로 묶는다. 묶은 가운데 글이 이보다 길면 따로 둔다. textSnippet 이 가운데를 줄이지 않는 길이 안이다. */
+const MEMO_FOUND_SPAN = 50;
+/** 찾기의 답에서 첫 줄 다음에 한 번 적는 안내. */
+export const MEMO_FOUND_NOTE = 'Each memo shows its length and pieces around the matches (⏎ is a line break, ... is cut text). Read the full text with ids; a piece can go into find of core.memo.edit as is';
+
+/** 메모 한 줄. read_concept 의 메모 칸, 결과물의 재료 글, read_memos 가 같다. */
+const memoLineText = (p: MemoPart): string => `- (${p.id}) ${p.body}${p.where}`;
+
+/** 정규식에서 뜻이 있는 글자를 감싼다. */
+const literal = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * 찾기의 메모 한 줄(rawdev 2026-12-09). id, 글자 수(코드 포인트), 단어가 맞은 곳의 짧은 글(textSnippet), 스티커 칸이다. 짧은 글은 body 에서
+ * 자르므로 core.memo.edit 의 find 에 그대로 쓸 수 있다. 가까운 맞은 곳은 하나로 묶고, 단어마다 처음 맞은 곳을 먼저 고른 뒤 남는 자리는
+ * 앞에서부터 채워 MEMO_FOUND_SNIPPETS 개까지 싣는다. 나머지는 수만 적는다. 단어가 id 나 스티커 칸에만 맞았으면 글의 처음을 보인다.
+ */
+function memoFoundLine(p: MemoPart, words: string[]): string {
+  const unique = [...new Set(words)];
+  const hits: Array<{ start: number; end: number; word: number }> = [];
+  unique.forEach((w, word) => {
+    // 대소문자를 무시한다. 맞추기(toLowerCase)와 드물게 다르면 그 단어의 짧은 글만 빠진다
+    for (const m of p.body.matchAll(new RegExp(literal(w), 'giu'))) hits.push({ start: m.index, end: m.index + m[0].length, word });
+  });
+  hits.sort((a, b) => a.start - b.start || a.end - b.end);
+  const groups: Array<{ start: number; end: number; hits: number; words: Set<number> }> = [];
+  for (const h of hits) {
+    const g = groups.at(-1);
+    if (g && h.start <= g.end + SNIPPET_AROUND && Math.max(g.end, h.end) - g.start <= MEMO_FOUND_SPAN) {
+      g.end = Math.max(g.end, h.end);
+      g.hits += 1;
+      g.words.add(h.word);
+    } else groups.push({ start: h.start, end: h.end, hits: 1, words: new Set([h.word]) });
+  }
+  const pick = new Set<number>();
+  for (let word = 0; word < unique.length && pick.size < MEMO_FOUND_SNIPPETS; word += 1) {
+    const first = groups.findIndex((g) => g.words.has(word));
+    if (first >= 0) pick.add(first);
+  }
+  for (let i = 0; i < groups.length && pick.size < MEMO_FOUND_SNIPPETS; i += 1) pick.add(i);
+  const shown = [...pick].sort((a, b) => a - b).map((i) => groups[i]);
+  const more = hits.length - shown.reduce((n, g) => n + g.hits, 0);
+  const pieces = shown.length ? shown.map((g) => `"${textSnippet(p.body, g.start, g.end)}"`).join('; ') : `no match in the text, it starts "${textSnippet(p.body, 0)}"`;
+  return `- (${p.id}, ${[...p.body].length} chars) ${pieces}${more > 0 ? ` (${counted(more, 'more match', 'more matches')})` : ''}${p.where}`;
+}
 
 /** 되돌리기 종류의 요약 앞머리(undo.ts). 옛 한국어 앞머리도 뗀다. 괄호 안에는 괄호가 없다. */
 const STEP_PREFIX = /^(?:Undone by the person|Redone by the person|사람이 되돌림|사람이 다시 함)(?: ?\([^()]*\))?: ([\s\S]*)$/;

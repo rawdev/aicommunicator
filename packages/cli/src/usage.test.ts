@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { toolUsageFile, toolUsageFixedFile, type ToolUsageFixed, type ToolUsageRecord } from '../../core/src/mcp/tool-usage.ts';
 import { layout } from './paths.ts';
-import { summarizeToolUsage, toolUsageSummary, USAGE_NOTE, usageLines } from './usage.ts';
+import { summarizeToolUsage, toolUsageSummary, USAGE_NOTE, USAGE_WIRE_NOTE, usageLines } from './usage.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'aic-usage-cli-'));
@@ -40,7 +40,7 @@ const FIXED: ToolUsageFixed = {
 test('합계: 도구마다, 연산마다, 작업마다 더하고 큰 것이 앞이다. --days 밖과 다른 작업은 빠진다', () => {
   const s = summarizeToolUsage(RECORDS, { file: 'f', days: 7, now: NOW, fixed: FIXED });
   assert.equal(s.since, ago(7));
-  assert.deepEqual(s.totals, { calls: 6, in_chars: 1402, out_chars: 10_961, errors: 1, out_images: 2, out_image_chars: 50_000 });
+  assert.deepEqual(s.totals, { calls: 6, in_chars: 1402, out_chars: 10_961, errors: 1, out_images: 2, out_image_chars: 50_000, wire_calls: 0, wire_in_chars: 0, escaped_chars: 0 });
   assert.deepEqual(
     s.tools.map((t) => [t.tool, t.calls, t.in_chars, t.out_chars, t.avg_out_chars, t.errors]),
     [
@@ -130,7 +130,7 @@ test('aic usage: 데이터 폴더의 파일만 읽는다(코어를 켜지 않는
   const parsed = JSON.parse(json.stdout) as ReturnType<typeof toolUsageSummary>;
   assert.equal(parsed.days, 10);
   assert.equal(parsed.work, 'doc-1');
-  assert.deepEqual(parsed.totals, { calls: 4, in_chars: 980, out_chars: 50_301, errors: 0, out_images: 0, out_image_chars: 0 });
+  assert.deepEqual(parsed.totals, { calls: 4, in_chars: 980, out_chars: 50_301, errors: 0, out_images: 0, out_image_chars: 0, wire_calls: 0, wire_in_chars: 0, escaped_chars: 0 });
   assert.deepEqual(parsed.fixed, FIXED);
   assert.equal(parsed.file, toolUsageFile(data));
 
@@ -141,4 +141,36 @@ test('aic usage: 데이터 폴더의 파일만 읽는다(코어를 켜지 않는
   }
   assert.match(aic('help').stdout, /\n {2}aic usage \[--days <N>\] \[--work <id>\] \[--json\]\n/);
   assert.match(aic('help').stdout, /AIC_NO_TOOL_USAGE=1 turns\s+recording off/);
+  assert.match(aic('help').stdout, /how many characters arrived as \\uXXXX\s+escapes; escapes may come from the AI or from the chat app's own JSON encoder/);
+});
+
+test('도착한 날 글 크기: 잰 기록이 있으면 wire in 과 escaped 칸을 더하고, \\uXXXX 가 있으면 한 줄로 알린다. 잰 호출이 없는 도구는 - 이다', () => {
+  const wired: ToolUsageRecord[] = [
+    { at: ago(0.1), tool: 'apply_operation', work: 'doc-1', error: false, in_chars: 100, out_chars: 50, wire_in_chars: 150, escaped_chars: 10 },
+    { at: ago(0.2), tool: 'apply_operation', work: 'doc-1', error: false, in_chars: 40, out_chars: 50, wire_in_chars: 40, escaped_chars: 0 },
+    // 옛 기록(날 글 크기가 없다)
+    { at: ago(0.3), tool: 'apply_operation', work: 'doc-1', error: false, in_chars: 30, out_chars: 50 },
+    { at: ago(0.4), tool: 'read_concept', work: 'doc-1', error: false, in_chars: 20, out_chars: 900 },
+  ];
+  const s = summarizeToolUsage(wired, { file: 'f', days: 7, now: NOW });
+  assert.deepEqual([s.totals.wire_calls, s.totals.wire_in_chars, s.totals.escaped_chars], [2, 190, 10]);
+  assert.deepEqual(
+    s.tools.map((t) => [t.tool, t.wire_calls, t.wire_in_chars, t.escaped_chars]),
+    [
+      ['read_concept', 0, 0, 0],
+      ['apply_operation', 2, 190, 10],
+    ],
+  );
+  const lines = usageLines(s);
+  const text = lines.join('\n');
+  assert.match(text, /\n {2}tool +calls +in chars +wire in +escaped +out chars +avg out +errors\n {2}read_concept +1 +20 +- +- +900 +900 +0\n {2}apply_operation +3 +170 +190 +10 +150 +50 +0\n/);
+  assert.ok(lines.includes('Arguments as they arrived (wire in), measured for 2 of 4 calls: 190 chars'));
+  assert.ok(lines.includes('10 chars arrived as \\uXXXX escapes (about 6 chars each instead of 1). Ask the AI to write non-ASCII text such as Korean as is.'));
+  assert.ok(lines.includes(USAGE_WIRE_NOTE));
+  assert.equal(lines.at(-1), USAGE_NOTE);
+  for (const l of lines) assert.equal(l, l.trimEnd(), '줄 끝에 빈칸이 없다');
+  // \uXXXX 가 없으면 없다고 적는다
+  const none = usageLines(summarizeToolUsage(wired.slice(1), { file: 'f', days: 7, now: NOW }));
+  assert.ok(none.includes('No chars arrived as \\uXXXX escapes.'));
+  assert.ok(!none.join('\n').includes('Ask the AI'));
 });

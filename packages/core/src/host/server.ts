@@ -44,7 +44,7 @@ import { verifiedStream } from '../files/folder.ts';
 import { dataMediaType } from '../files/merge.ts';
 import { exportSample, Manuals } from '../manual/manual.ts';
 import { buildMcpServer } from '../mcp/mcp.ts';
-import { measureMcpServer, type ToolUsageLog } from '../mcp/tool-usage.ts';
+import { measureMcpServer, toolCallWires, toolWireStore, type ToolUsageLog } from '../mcp/tool-usage.ts';
 import { Reads } from '../reads/reads.ts';
 import { Showings } from '../show/show.ts';
 import type { AdvisoryStatus, PluginAdvisories } from '../registry/advisories.ts';
@@ -561,7 +561,8 @@ export function startCoreServer(opts: {
     res.end(JSON.stringify(body));
   };
 
-  const body = (req: http.IncomingMessage): Promise<unknown> =>
+  /** 요청 본문의 글과 그 JSON. 글은 MCP 도구 호출의 날 글 크기를 잴 때만 쓴다(toolCallWires). */
+  const rawBody = (req: http.IncomingMessage): Promise<{ text: string; value: unknown }> =>
     new Promise((resolve, reject) => {
       const chunks: Buffer[] = [];
       let size = 0;
@@ -577,13 +578,15 @@ export function startCoreServer(opts: {
       req.on('end', () => {
         const text = Buffer.concat(chunks).toString('utf8');
         try {
-          resolve(text ? JSON.parse(text) : {});
+          resolve({ text, value: text ? JSON.parse(text) : {} });
         } catch {
           reject(new AicError('INVALID_INPUT', 'The request is not JSON'));
         }
       });
       req.on('error', reject);
     });
+
+  const body = (req: http.IncomingMessage): Promise<unknown> => rawBody(req).then((b) => b.value);
 
   const sendFile = (res: http.ServerResponse, file: string, csp: string) => {
     if (!fs.existsSync(file) || !fs.statSync(file).isFile()) return json(res, 404, { error: 'not found' });
@@ -605,8 +608,13 @@ export function startCoreServer(opts: {
     if (existing) {
       // 어제 연결해 오늘도 쓰는 대화도 오늘의 AI 앱 이름에 든다. 꺼져 있으면 아무것도 적지 않는다
       opts.usage?.sawAi(existing.ai);
-      const parsed = req.method === 'POST' ? await body(req) : undefined;
-      return existing.transport.handleRequest(req, res, parsed);
+      if (req.method !== 'POST') return existing.transport.handleRequest(req, res, undefined);
+      const { text, value } = await rawBody(req);
+      // 도구 호출의 인자가 도착한 날 글 크기(rawdev 2026-12-09, tool-usage.ts). 적는 코어만 잰다. 날 글은 두지 않고 요청 id 마다의 두 수만
+      // 이 요청을 넘기는 동안 둔다. 도구의 기록이 그 요청 안에서 읽는다
+      const wires = opts.toolUsage ? toolCallWires(text) : null;
+      if (!wires?.size) return existing.transport.handleRequest(req, res, value);
+      return toolWireStore.run(wires, () => existing.transport.handleRequest(req, res, value));
     }
     // 사람 키(이 컴퓨터의 사람과 설정에서 더한 원격 사람)로는 MCP 세션을 만들지 않는다(rawdev 2026-12-09). MCP 는 AI 대화창이 aic bridge 와 AI 키로
     // 붙는 곳이다. 사람 키로 고친 것은 사람의 것으로 남고, 커서가 사람에게 가며, 보낸 선택을 AI 대화가 맡지 않는다. 세션을 만들기 전에 거절하므로

@@ -73,7 +73,10 @@ Usage
                                size of the server instructions and the tool list. The core records every MCP tool call
                                in tool-usage.jsonl in the data folder: only tool and operation names, work ids, the AI
                                app name and sizes, never content. It stays on this computer. AIC_NO_TOOL_USAGE=1 turns
-                               recording off. Characters are a relative measure, not exact tokens
+                               recording off. Characters are a relative measure, not exact tokens. It also shows the size
+                               of the arguments as they arrived (wire in) and how many characters arrived as \\uXXXX
+                               escapes; escapes may come from the AI or from the chat app's own JSON encoder, so this
+                               shows what arrived, not the exact token cost
   aic setup <chat app>         Register the MCP server aic in an AI chat app
                                chat apps: ${CLIENTS.join(', ')}
   aic bridge                   Connect a standard input/output chat app to the core (the chat app runs this)
