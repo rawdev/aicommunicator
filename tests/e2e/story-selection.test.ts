@@ -55,7 +55,7 @@ test('모양이 틀린 선택은 스토리 논리가 설명하지 않고 거절�
   }
 });
 
-test('고른 본문 문단은 든 장면, 장면 안의 차례, 지금 글, para.update 로 고치라는 말로 나오고, 지운 문단은 gone 에 든다(novel.md 24절)', async () => {
+test('고른 본문 문단은 든 장면, 장면 안의 차례, 지금 글, para.edit 나 para.update 로 고치라는 말로 나오고, 지운 문단은 gone 에 든다(novel.md 24절)', async () => {
   const w = await world();
   try {
     const s = await sample(w);
@@ -79,21 +79,21 @@ test('고른 본문 문단은 든 장면, 장면 안의 차례, 지금 글, para
     assert.ok(text.includes([
       `Selected body paragraph (${b2}): paragraph 2 of 2 in [Scene 1: 역](${s.$장면1}).`,
       '  Text: 기차가 들어왔다.',
-      `  To change it, use para.update with para ${b2}.`,
+      `  To change part of it, use para.edit with para ${b2} and the exact text. Use para.update only to rewrite it whole.`,
     ].join('\n')), text);
     // 표시는 다른 줄처럼 이름만 남기고, 고치기 전에 장면을 범위에 넣어 읽으라고 적는다
     assert.ok(text.includes([
       `Selected body paragraph (${b1}): paragraph 1 of 2 in [Scene 1: 역](${s.$장면1}).`,
       '  Text: 역 앞은 눈이었다. 영희는 늦었다.',
       `  The text above leaves out its marks. Read it with scene ${s.$장면1} in scope before you change it.`,
-      `  To change it, use para.update with para ${b1}.`,
+      `  To change part of it, use para.edit with para ${b1} and the exact text. Use para.update only to rewrite it whole.`,
     ].join('\n')), text);
     // 긴 문단은 800 글자에서 자르고 남은 수를 적는다
     assert.ok(text.includes([
       `Selected body paragraph (${b3}): paragraph 1 of 1 in [Scene 2](${s.$장면2}).`,
       `  Text: ${'눈'.repeat(800)} ... (50 more characters)`,
       `  The text above is cut short. Read it with scene ${s.$장면2} in scope before you change it.`,
-      `  To change it, use para.update with para ${b3}.`,
+      `  To change part of it, use para.edit with para ${b3} and the exact text. Use para.update only to rewrite it whole.`,
     ].join('\n')), text);
     assert.ok(!text.includes('눈'.repeat(801)), '자른 뒤의 글은 싣지 않는다');
     // 줄과 섞어 고른 차례대로 적는다

@@ -4,12 +4,16 @@
 // 0.4.0 은 장면을 폴더처럼 여러 단계로 묶는 묶음(group)을 더했다(novel.md 18절).
 // 화면 사이에 넘기는 데이터(exportData, importData)는 draft_plugin_exchange.md 11절 3번의 둘째 묶음이다(story.md 9절).
 import {
+  applyTextEdits,
   boundAfterOrder,
   orderBetween,
   parseMarks,
   plainText,
   formatMarks,
+  readTextEdits,
   sortKey,
+  textEditFailText,
+  TEXT_EDITS_MAX,
   type CallContext,
   type DataDeclaration,
   type Description,
@@ -24,6 +28,9 @@ import {
   type ProjectResult,
   type Segment,
   type StateSnapshot,
+  type TextEdit,
+  type TextEditChange,
+  type TextEditsFail,
   type Violation,
 } from '@aic/plugin-sdk';
 import type { Change, ContentRef, PendingChange, RecordValue, Scope } from '@aic/protocol';
@@ -594,7 +601,155 @@ function changedParts(before: string, after: string): [string, string] {
   return [part(a), part(b)];
 }
 
-const quote = (s: StateSnapshot, text: Segment[]) => `"${plainText(text, names(s))}"`;
+/**
+ * 글을 통째로 바꾼 요약(para.update, line.update). 앞뒤의 같은 글을 줄여 바뀐 곳과 그 둘레만 적는다. 글 줄도 길 수 있어 문단과 같게 한다
+ * (rawdev 2026-12-09, 줄 전체를 바꾸기 앞뒤로 두 번 적으면 요약이 보낸 글보다 길었다).
+ */
+function rewriteSummary(s: StateSnapshot, id: string, before: Segment[], after: Segment[]): string {
+  const n = names(s);
+  const was = plainText(before, n);
+  const now = plainText(after, n);
+  // 같은 글을 보내도 받는다. 보이는 글이 같으면 바뀐 곳이 없으니 그렇다고 적는다
+  if (JSON.stringify(before) === JSON.stringify(after)) return `${id}: nothing changed`;
+  if (was === now) return `${id}: only the marks in the text changed "${clip(now)}"`;
+  const [x, y] = changedParts(was, now);
+  return `${id}: from "${x}" to "${y}"`;
+}
+
+// ── 찾아 바꾸기(rawdev 2026-12-09) ──────────────────────────────────────────
+// 문단과 글 줄의 일부를 코어의 core.memo.edit 처럼 정확한 글을 찾아 바꾼다. 낱말 하나를 고치려고 문단 전체를 다시 보내지 않게 하고, 그사이 사람이
+// 고친 곳은 찾기가 실패해 덮어쓰지 않는다. 찾기는 read_concept 가 보이는 글(표시 [Mina](n1) 포함)에서 하고, 결과는 para.update, line.update 와
+// 같은 길(textInput, toSegments)로 다시 읽는다. 하나라도 실패하면 아무것도 바꾸지 않는다.
+
+/** 고치기의 요약에 넣는 바뀐 곳의 수. 나머지는 수만 적는다(코어의 core.memo.edit 와 같다). */
+const EDIT_SNIPPETS_SHOWN = 10;
+/** body.edit 에서 고칠 곳 하나마다 바뀐 곳을 보이는 문단의 수. 나머지 문단은 수만 적는다. */
+const BODY_EDIT_PARAS_SHOWN = 3;
+/** body.edit 가 여러 곳에 맞아 거절할 때 적는 문단 id 의 수. */
+const BODY_EDIT_MATCHES_SHOWN = 10;
+
+/** 고치기의 edits 입력. 모양이 틀리면 거절한다. */
+function editsInput(value: unknown): TextEdit[] {
+  const read = readTextEdits(value);
+  if (!read.ok) throw new Reject('INVALID_INPUT', read.message);
+  return read.edits;
+}
+
+/** "b3: 2 edits: "...바뀐 곳..."; "...바뀐 곳..." (3 places)". 코어의 고치기 요약과 같은 모양이다. 글 전체는 넣지 않는다. */
+function editSummary(what: string, changes: TextEditChange[]): string {
+  const shown = changes.slice(0, EDIT_SNIPPETS_SHOWN).map((c) => `"${c.snippet}"${c.count > 1 ? ` (${c.count} places)` : ''}`);
+  const more = changes.length > shown.length ? `; ${changes.length - shown.length} more not shown` : '';
+  return `${what}: ${countOf(changes.length, 'edit')}: ${shown.join('; ')}${more}`;
+}
+
+/** 찾아 바꾼 글을 고치기와 같은 길로 다시 읽는다. 빈 글이 되면 지우는 조작을 알려 거절한다. 거절 글 앞에는 그 record 를 적는다. */
+function editedText(s: StateSnapshot, text: string, ctx: CallContext, id: string, remove: string): Segment[] {
+  if (text.trim() === '') throw new Reject('INVALID_INPUT', `${id} would be empty after the edits. To remove it, use ${remove}. Nothing was changed`);
+  try {
+    return toSegments(s, textInput({ text }, 'text', ctx, 'text'), ctx);
+  } catch (e) {
+    if (e instanceof Reject) throw new Reject(e.code, `${id}: ${e.message}. Nothing was changed`);
+    throw e;
+  }
+}
+
+/** 문단이나 글 줄 하나의 찾아 바꾸기(para.edit, line.edit). reread 는 그 글을 다시 읽는 방법이다. */
+function editOne(s: StateSnapshot, r: RecordValue, input: Record<string, unknown>, ctx: CallContext, reread: string, remove: string): { changes: Change[]; summary: string } {
+  const c = r.content as LineContent | ParaContent;
+  const edits = editsInput(input.edits);
+  const res = applyTextEdits(formatMarks(c.text, names(s)), edits);
+  if (!res.ok) throw new Reject('INVALID_INPUT', `${r.id}: ${textEditFailText(res, reread)}`);
+  return { changes: [{ id: r.id, type: r.type, after: { ...c, text: editedText(s, res.text, ctx, r.id, remove) } }], summary: editSummary(r.id, res.changes) };
+}
+
+/** 같은 이름을 여러 번 묻는 글 옮기기에 쓴다. 장면 이름은 물을 때마다 장면 나무를 지으므로 id 마다 한 번만 묻는다. */
+function namesOnce(s: StateSnapshot): MarkNames {
+  const n = names(s);
+  const rows = new Map<string, string | undefined>();
+  return {
+    node: n.node,
+    row: (id) => {
+      if (!rows.has(id)) rows.set(id, n.row(id));
+      return rows.get(id);
+    },
+  };
+}
+
+/** body.edit 의 범위. scenes 를 빼면 모든 장면이고, 주면 그 장면들이다. 읽는 차례로 둔다. */
+function bodyScope(s: StateSnapshot, v: unknown): { scenes: string[]; label: string } {
+  const order = scenesOf(s).map((r) => r.id);
+  if (v === undefined || v === null) return { scenes: order, label: 'all scenes' };
+  if (!Array.isArray(v) || v.length === 0) throw new Reject('INVALID_INPUT', 'scenes must be a non-empty list of scene ids. Leave it out to edit the body text of every scene');
+  const want = new Set(v.map((x) => sceneInput(s, x).id));
+  const scenes = order.filter((id) => want.has(id));
+  return { scenes, label: scenes.length === 1 ? `${(rowLabel(s, scenes[0]) ?? scenes[0]).split(':')[0]} (${scenes[0]})` : countOf(scenes.length, 'scene') };
+}
+
+/** 장면들의 본문 문단, 읽는 차례로. 모든 record 를 한 번만 훑는다. 장면마다 parasOf 로 훑으면 큰 작품에서 실행기의 한도에 가까워진다. */
+function parasIn(s: StateSnapshot, scenes: string[]): RecordValue[] {
+  const by = new Map<string, RecordValue[]>(scenes.map((id) => [id, []]));
+  for (const r of all(s, 'para')) by.get((r.content as ParaContent).scene)?.push(r);
+  return scenes.flatMap((id) => by.get(id)!.sort((a, b) => (keyOf(a) < keyOf(b) ? -1 : 1)));
+}
+
+/**
+ * 여러 장면의 본문에서 같은 글을 한 조작으로 찾아 바꾼다(rawdev 2026-12-09, 지명 하나를 바꾸려고 문단을 하나씩 통째로 다시 보낸 일). 고칠 곳마다
+ * 범위의 모든 문단을 차례로 보고, 앞의 고칠 곳을 적용한 글에서 찾는다. all 이 없으면 범위 전체에서 한 곳에만 맞아야 하고(문단 하나의 고치기와 같은
+ * 뜻이다), all 이면 모든 문단의 맞는 곳을 모두 바꾼다. 한 곳도 맞지 않으면 skipMissing 이 아닌 한 거절한다. 하나라도 실패하면 아무것도 바꾸지 않는다.
+ * 요약에는 고칠 곳마다 바꾼 곳과 문단의 수, 그리고 문단 몇 개의 바뀐 곳만 적는다.
+ */
+function bodyEdit(s: StateSnapshot, input: Record<string, unknown>, ctx: CallContext): { changes: Change[]; summary: string } {
+  const edits = editsInput(input.edits);
+  if (input.skipMissing !== undefined && typeof input.skipMissing !== 'boolean') throw new Reject('INVALID_INPUT', 'skipMissing must be true or false');
+  const scope = bodyScope(s, input.scenes);
+  const paras = parasIn(s, scope.scenes);
+  if (paras.length === 0) throw new Reject('INVALID_INPUT', `There is no body text in ${scope.label}. Nothing was changed`);
+  const n = namesOnce(s);
+  const was = paras.map((b) => formatMarks((b.content as ParaContent).text, n));
+  const texts = was.slice();
+  const fail = (f: TextEditsFail, extra = '') =>
+    new Reject('INVALID_INPUT', `body.edit in ${scope.label}: ${textEditFailText(f, 'Read the body text again with read_concept and the scene ids in scope')}${extra}`);
+  const parts: string[] = [];
+  let snippets = 0;
+  edits.forEach((e, i) => {
+    if (e.find === '') throw fail({ ok: false, edit: i, reason: 'empty_find', count: 0 });
+    const hits: { k: number; text: string; snippet: string }[] = [];
+    const matched: string[] = [];
+    let places = 0;
+    texts.forEach((t, k) => {
+      if (!t.includes(e.find)) return;
+      // all 이 없으면 한 문단 안에서도 여러 곳에 맞을 수 있다(not_unique). 그 수를 범위 전체의 수에 더해 아래에서 거절한다
+      const res = applyTextEdits(t, [e]);
+      const count = res.ok ? res.changes[0].count : res.count;
+      places += count;
+      matched.push(`${paras[k].id}${count > 1 ? ` (${count})` : ''}`);
+      if (res.ok) hits.push({ k, text: res.text, snippet: res.changes[0].snippet });
+    });
+    if (places === 0) {
+      if (input.skipMissing === true) {
+        parts.push(`edits[${i}]: no place, skipped`);
+        return;
+      }
+      throw fail({ ok: false, edit: i, reason: 'not_found', count: 0 }, '. If an edit may match no place in this scope, send skipMissing: true');
+    }
+    if (!e.all && places > 1) {
+      const more = matched.length > BODY_EDIT_MATCHES_SHOWN ? ` and ${countOf(matched.length - BODY_EDIT_MATCHES_SHOWN, 'more paragraph')}` : '';
+      throw fail({ ok: false, edit: i, reason: 'not_unique', count: places }, `. The places are in ${matched.slice(0, BODY_EDIT_MATCHES_SHOWN).join(', ')}${more}`);
+    }
+    for (const h of hits) texts[h.k] = h.text;
+    const shown = hits.slice(0, Math.max(0, Math.min(BODY_EDIT_PARAS_SHOWN, EDIT_SNIPPETS_SHOWN - snippets)));
+    snippets += shown.length;
+    const rest = hits.length - shown.length;
+    const list = shown.map((h) => `${paras[h.k].id} "${h.snippet}"`).join('; ');
+    parts.push(`edits[${i}]: ${countOf(places, 'place')} in ${countOf(hits.length, 'paragraph')}${list ? `: ${list}${rest ? `; ${rest} more not shown` : ''}` : ''}`);
+  });
+  const changes: Change[] = [];
+  paras.forEach((b, k) => {
+    if (texts[k] === was[k]) return;
+    changes.push({ id: b.id, type: 'para', after: { ...(b.content as ParaContent), text: editedText(s, texts[k], ctx, b.id, 'para.remove') } });
+  });
+  return { changes, summary: `Body text of ${scope.label}: ${countOf(changes.length, 'paragraph')} changed. ${parts.join('. ')}` };
+}
 
 function replaceMark(segments: Segment[], match: (seg: Exclude<Segment, string>) => string | null): Segment[] {
   const out: Segment[] = [];
@@ -1286,11 +1441,9 @@ const OPERATIONS: Record<string, Handler> = {
     const r = need(s, input.line, ['line'], 'line');
     const c = r.content as LineContent;
     const text = toSegments(s, textInput(input, 'text', ctx, 'text'), ctx);
-    return {
-      changes: [{ id: r.id, type: 'line', after: { ...c, text } }],
-      summary: `${r.id}: from ${quote(s, c.text)} to ${quote(s, text)}`,
-    };
+    return { changes: [{ id: r.id, type: 'line', after: { ...c, text } }], summary: rewriteSummary(s, r.id, c.text, text) };
   },
+  'line.edit': (s, input, _id, ctx) => editOne(s, need(s, input.line, ['line'], 'line'), input, ctx, 'Read it again with read_concept', 'line.remove'),
   'line.remove': (s, input) => {
     const r = need(s, input.line, ['line'], 'line');
     const c = r.content as LineContent;
@@ -1326,15 +1479,13 @@ const OPERATIONS: Record<string, Handler> = {
     const text = toSegments(s, textInput(input, 'text', ctx, 'text'), ctx);
     // 들이기(PLAIN)는 단계마다의 요약을 쓰지 않으므로 바뀐 곳을 찾지 않는다. 문단 수천 개를 고치면 그것만으로 실행기의 한도에 가까워진다
     if (PLAIN.has(ctx)) return { changes: [{ id: r.id, type: 'para', after: { ...c, text } }], summary: `${r.id}: rewritten` };
-    const was = plainText(c.text, names(s));
-    const now = plainText(text, names(s));
-    // 같은 글을 보내도 line.update 처럼 받는다. 보이는 글이 같으면 바뀐 곳이 없으니 그렇다고 적는다
-    let summary: string;
-    if (JSON.stringify(c.text) === JSON.stringify(text)) summary = `${r.id}: nothing changed`;
-    else if (was === now) summary = `${r.id}: only the marks in the text changed "${clip(now)}"`;
-    else summary = ((x, y) => `${r.id}: from "${x}" to "${y}"`)(...changedParts(was, now));
-    return { changes: [{ id: r.id, type: 'para', after: { ...c, text } }], summary };
+    return { changes: [{ id: r.id, type: 'para', after: { ...c, text } }], summary: rewriteSummary(s, r.id, c.text, text) };
   },
+  'para.edit': (s, input, _id, ctx) => {
+    const r = need(s, input.para, ['para'], 'paragraph');
+    return editOne(s, r, input, ctx, `Read it again with read_concept and scene ${(r.content as ParaContent).scene} in scope`, 'para.remove');
+  },
+  'body.edit': (s, input, _id, ctx) => bodyEdit(s, input, ctx),
   'para.remove': (s, input) => {
     const r = need(s, input.para, ['para'], 'paragraph');
     const c = r.content as ParaContent;
@@ -1938,7 +2089,7 @@ function describeSelection(s: StateSnapshot, input: { selection: unknown; redraw
       const c = r.content as NodeContent;
       out.push(`Selected ${c.kind || 'node'}: [${c.name}](${id})${c.note ? `. Note: ${c.note}` : ''}`);
     } else if (r?.type === 'para') {
-      // 고른 본문 문단(novel.md 24절). 든 장면(번호와 제목), 장면 안의 차례, 지금 글을 적고 para.update 로 고치라고 적는다.
+      // 고른 본문 문단(novel.md 24절). 든 장면(번호와 제목), 장면 안의 차례, 지금 글을 적고 para.edit 나 para.update 로 고치라고 적는다.
       // 글은 줄처럼 표시를 뺀 글이다. 표시가 있거나 길어 잘랐으면 고치기 전에 장면을 범위에 넣어 읽으라고 적는다
       targets.push(id);
       const c = r.content as ParaContent;
@@ -1950,7 +2101,7 @@ function describeSelection(s: StateSnapshot, input: { selection: unknown; redraw
       out.push(`  Text: ${cut ? `${chars.slice(0, SELECTION_PARA_CHARS).join('')} ... (${chars.length - SELECTION_PARA_CHARS} more characters)` : chars.join('')}`);
       const notes = [cut ? 'is cut short' : '', marked ? 'leaves out its marks' : ''].filter(Boolean).join(' and ');
       if (notes) out.push(`  The text above ${notes}. Read it with scene ${c.scene} in scope before you change it.`);
-      out.push(`  To change it, use para.update with para ${id}.`);
+      out.push(`  To change part of it, use para.edit with para ${id} and the exact text. Use para.update only to rewrite it whole.`);
     } else {
       gone.push(id);
       out.push(`${typeof labels[id] === 'string' ? labels[id] : id} (${id}) was selected but has been removed since.`);
@@ -2357,7 +2508,7 @@ const EXCHANGE_GUIDE =
 
 /** 본문의 AI 지침(novel.md 8절). 들이기 문장은 결과물을 건네는 코어 계약(033 4.1절)을 쓴다. */
 const BODY_GUIDE =
-  ' The lines of a scene settle what happens in that scene, and the body text is the prose of that scene. Both are settled. When you write the body text for the first time or rewrite a whole scene, make an output with begin_generation so the person can look at it. When you change one or two sentences in a scene that already has body text, change them with para.update. Keep the "Settled body" in the material as it is, unless the person asked you to rewrite that part. A full read shows only the start of the body text. If you need the body text, read again with the scene ids in scope. If you change the lines of a scene and the body text no longer matches them, ask the person whether to change the body text too. Sentences in the body text are not fact rows. To make something written in the body text a fact of the world, copy it to a fact row. Write the body text in the language the person writes in, which is the language of the facts and lines. Do not switch it to English.';
+  ' The lines of a scene settle what happens in that scene, and the body text is the prose of that scene. Both are settled. When you write the body text for the first time or rewrite a whole scene, make an output with begin_generation so the person can look at it. When you change one or two sentences in a scene that already has body text, change them with para.edit and the exact text you read, marks included. To change the same words across the body text, such as a renamed place, use body.edit once. Use para.update or line.update only to rewrite a whole paragraph or line. After an edit you do not need to read again, because the response shows the changed places. Keep the "Settled body" in the material as it is, unless the person asked you to rewrite that part. A full read shows only the start of the body text. If you need the body text, read again with the scene ids in scope. If you change the lines of a scene and the body text no longer matches them, ask the person whether to change the body text too. Sentences in the body text are not fact rows. To make something written in the body text a fact of the world, copy it to a fact row. Write the body text in the language the person writes in, which is the language of the facts and lines. Do not switch it to English.';
 const ADOPT_GUIDE =
   ' When the person looks at an output and says to use it, adopt it with body.adopt. Do not adopt an output unless the person told you to put it in. An output is not settled until it is adopted. Changes the person has not confirmed yet appear as text under "다른 참여자의 변경" (Changes by other participants). Treat them as text the person settled, and continue from them. When you call body.adopt, attach the artifact to the apply_operation request, and put only the scenes to adopt in keys.';
 
@@ -2448,7 +2599,12 @@ const DESCRIPTION: Description = {
     },
     { op: 'group.remove', input: { group: 'group id' }, summary: 'Removes only the group. The scenes and groups inside are not removed and move up one level, to where the group was' },
     { op: 'line.add', input: { parent: 'row id or $name', after: 'id of the line before it. null for the front, leave it out for the end', text: 'text' }, summary: 'Adds a line' },
-    { op: 'line.update', input: { line: 'line id', text: 'text' }, summary: 'Changes the text' },
+    { op: 'line.update', input: { line: 'line id', text: 'text' }, summary: 'Replaces the whole text of a line. To change part of it, use line.edit' },
+    {
+      op: 'line.edit',
+      input: { line: 'line id', edits: 'List of { find, replace, all? }, as in para.edit. find is exact text of the line as read_concept shows it, marks included' },
+      summary: 'Changes part of a line without sending the whole text. If a find does not match, nothing changes',
+    },
     { op: 'line.remove', input: { line: 'line id' }, summary: 'Removes a line' },
     {
       op: 'para.add',
@@ -2456,7 +2612,27 @@ const DESCRIPTION: Description = {
       summary: 'Adds a paragraph to the body text of a scene',
       example: { op: 'para.add', input: { scene: 's2', after: 'b4', text: '[Jisu](n3) stood at the door for a long time.' } },
     },
-    { op: 'para.update', input: { para: 'paragraph id', text: 'text' }, summary: 'Changes the text of a paragraph' },
+    { op: 'para.update', input: { para: 'paragraph id', text: 'text' }, summary: 'Replaces the whole text of a paragraph. To change part of it, use para.edit' },
+    {
+      op: 'para.edit',
+      input: {
+        para: 'paragraph id',
+        edits: `List of { find, replace, all? }, up to ${TEXT_EDITS_MAX}. find is exact text of the paragraph as read_concept shows it, marks like [Mina](n1) included. Without all, find must match one place; all: true changes every place. Edits apply in order`,
+      },
+      summary: 'Changes part of a paragraph without sending the whole text. If a find does not match, nothing changes. The response shows only the changed places, so you do not need to read again',
+      example: { op: 'para.edit', input: { para: 'b4', edits: [{ find: 'for a long time', replace: 'for a moment' }] } },
+    },
+    {
+      op: 'body.edit',
+      input: {
+        scenes: 'list of scene ids whose body text to change. Leave it out for every scene',
+        edits: 'List of { find, replace, all? }, as in para.edit, searched in every paragraph of those scenes. Without all, find must match one place in all of them; all: true changes every place in every paragraph',
+        skipMissing: 'true to skip an edit that matches no place. Without it, such an edit rejects the whole operation',
+      },
+      summary:
+        'Changes the same text across the body text of many scenes in one operation, such as a renamed place. If any edit fails, nothing changes. The response shows the number of places and paragraphs and a few of them. For a character or place that has a node, rename the node with node.update first: its marks follow, and body.edit changes the rest',
+      example: { op: 'body.edit', input: { edits: [{ find: 'Osaka', replace: 'Okinawa', all: true }] } },
+    },
     { op: 'para.remove', input: { para: 'paragraph id' }, summary: 'Removes a paragraph' },
     { op: 'para.move', input: { para: 'paragraph id', after: 'id of the paragraph before it in the same scene. null for the front' }, summary: 'Changes the order inside the same scene. To move a paragraph to another scene, remove it and add it there' },
     {

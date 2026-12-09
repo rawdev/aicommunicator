@@ -30,7 +30,7 @@ Story List is an AIC concept screen for work such as novels, screenplays and ser
 | calendar | `cal` | `data` |
 | settings | `cfg` | `defaultCalendar` |
 
-There are 32 operations: `node.add`, `node.update`, `node.remove`, `relation.add`, `relation.update`, `relation.remove`, `row.add`, `row.move`, `row.update`, `row.remove`, `group.add`, `group.update`, `group.move`, `group.remove`, `line.add`, `line.update`, `line.remove`, `para.add`, `para.update`, `para.remove`, `para.move`, `body.adopt`, `sticker.add`, `sticker.attach`, `sticker.move`, `sticker.remove`, `world.add`, `world.update`, `world.remove`, `calendar.set`, `calendar.remove` and `calendar.setDefault`.
+There are 35 operations: `node.add`, `node.update`, `node.remove`, `relation.add`, `relation.update`, `relation.remove`, `row.add`, `row.move`, `row.update`, `row.remove`, `group.add`, `group.update`, `group.move`, `group.remove`, `line.add`, `line.update`, `line.edit`, `line.remove`, `para.add`, `para.update`, `para.edit`, `para.remove`, `para.move`, `body.edit`, `body.adopt`, `sticker.add`, `sticker.attach`, `sticker.move`, `sticker.remove`, `world.add`, `world.update`, `world.remove`, `calendar.set`, `calendar.remove` and `calendar.setDefault`.
 
 `body.adopt` does not take the output in its input. Attach it to the `apply_operation` request as `artifact: { id, keys }`, where `keys` are the scene ids to adopt.
 

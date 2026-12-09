@@ -138,6 +138,6 @@ test('기본 스토리 플러그인을 패키지로 읽어 돌리고, digest 를
   assert.equal(story.manifest.id, 'aic.story');
   assert.equal(story.digest.length, 64);
   const d = runner.call(story, 'describe', []);
-  assert.equal(d.operations.length, 32);
+  assert.equal(d.operations.length, 35);
   assert.equal(canonicalJson(d), canonicalJson(runner.call(story, 'describe', [])));
 });

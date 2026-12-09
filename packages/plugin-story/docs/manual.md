@@ -35,7 +35,7 @@ At first the fact list and the scene list use the whole screen. Panels and tools
 | --- | --- | --- |
 | Add a row | Click [+ Fact] or [+ Scene] at the head of the list, write the first line, and press Enter | Send `row.add` with `list` ("fact" or "scene") and `lines` (a list of lines). You can also give `title`, `time` for a fact, and `meta` |
 | Expand a row | Click a collapsed row. Only one row is expanded at a time. The others show only the title and the start of their lines. Collapse it with [Collapse] | Nothing to do. This is only how the screen shows things |
-| Tell the AI about a row | While something is selected, a field appears at the top center of the screen and the lists move down below it. Write what you want and press Enter or [Send]. You select rows, characters or places, and body paragraphs the way you select files in a file list. A plain click selects only the item you clicked and clears the rest. It also expands a collapsed row, and on a paragraph it opens the editing field. Ctrl or Cmd click adds one item or removes it. Shift click selects every item of the same kind from the item you last clicked (with a plain or Ctrl/Cmd click) to this one, in the order you see them: rows in the list after filters and search, names in the order of the left panel, and paragraphs in reading order. In Read through that order runs through all scenes, and in the list it stays inside the row that holds the paragraph. Another Shift click from the same item replaces that range, and items added with Ctrl or Cmd stay. Shift click does not expand a row or open the editing field. If the item you last clicked is of another kind or is gone, Shift click adds only the item you clicked. Esc or a click on an empty spot clears the selection. The field does not appear on a read-only view | Read it with `read_selection`. Items picked one by one come in the order they were clicked, and a Shift range comes in screen order. It shows the selected rows with their lines, the selected characters or places, and the selected paragraphs as they are now. A paragraph comes with its scene, its position in the scene and its text, which is cut after 800 characters and shown without marks. To change it, send `para.update` with that paragraph id. If the text was cut or had marks, read the scene with its id in `scope` first |
+| Tell the AI about a row | While something is selected, a field appears at the top center of the screen and the lists move down below it. Write what you want and press Enter or [Send]. You select rows, characters or places, and body paragraphs the way you select files in a file list. A plain click selects only the item you clicked and clears the rest. It also expands a collapsed row, and on a paragraph it opens the editing field. Ctrl or Cmd click adds one item or removes it. Shift click selects every item of the same kind from the item you last clicked (with a plain or Ctrl/Cmd click) to this one, in the order you see them: rows in the list after filters and search, names in the order of the left panel, and paragraphs in reading order. In Read through that order runs through all scenes, and in the list it stays inside the row that holds the paragraph. Another Shift click from the same item replaces that range, and items added with Ctrl or Cmd stay. Shift click does not expand a row or open the editing field. If the item you last clicked is of another kind or is gone, Shift click adds only the item you clicked. Esc or a click on an empty spot clears the selection. The field does not appear on a read-only view | Read it with `read_selection`. Items picked one by one come in the order they were clicked, and a Shift range comes in screen order. It shows the selected rows with their lines, the selected characters or places, and the selected paragraphs as they are now. A paragraph comes with its scene, its position in the scene and its text, which is cut after 800 characters and shown without marks. To change part of it, send `para.edit` with that paragraph id and the exact text, and use `para.update` only to rewrite it whole. If the text was cut or had marks, read the scene with its id in `scope` first |
 | Add a line | Click [+] on the expanded row, write the text, and press Enter | Send `line.add` with `parent` (the row id) and `text`. Use `after` to set the position |
 | Edit a line | Click a line to open the editing field. Enter saves and Esc cancels. Clicking outside the field also saves | Send `line.update` with `line` and `text` |
 | Remove a line | Click [×] at the end of the line. It changes to "Remove?", and a second click within 3 seconds removes the line | Send `line.remove` |
@@ -88,7 +88,7 @@ The body text is below the scene row. At first it is collapsed, so only "▸ Bod
 
 ## Generating scene text and adopting it as body text
 
-When you write the body text for the first time or rewrite a whole scene, the AI makes an output for the person to read. When you change one or two sentences of a scene that already has body text, do not go through an output. Change it with `para.update`.
+When you write the body text for the first time or rewrite a whole scene, the AI makes an output for the person to read. When you change one or two sentences of a scene that already has body text, do not go through an output. Change them with `para.edit` and the exact text. To change the same words in many paragraphs, such as a renamed place, use `body.edit` once. The response shows the changed places, so the AI does not read the scene again.
 
 ### 1. The AI makes an output
 
@@ -107,7 +107,7 @@ Tom put on his boots and set out on the road to the upper village.
 Amy stood at the door for a long time.
 ```
 
-When the text is adopted, each line break becomes a paragraph boundary. Empty lines are dropped, and spaces at the start and end of a line are removed. The text of an output goes in as plain text without marks, so do not write marks such as `[Tom](n1)` in body text. If a mark is needed, add it with `para.update` after adopting.
+When the text is adopted, each line break becomes a paragraph boundary. Empty lines are dropped, and spaces at the start and end of a line are removed. The text of an output goes in as plain text without marks, so do not write marks such as `[Tom](n1)` in body text. If a mark is needed, add it with `para.edit` after adopting.
 
 The output shows in the host's [결과물] (Output) tab, and the AI reads it again with `read_artifact`. If the person asks you to fix an output, do not edit the text of the output. Fix the facts or scenes and make it again. An output made again gets a new id, and making it does not change the body text by itself.
 
@@ -324,7 +324,7 @@ Stickers
 
 ## All operations at a glance
 
-There are 32 operations. The detailed description of the input is in `describe_document`.
+There are 35 operations. The detailed description of the input is in `describe_document`.
 
 | Operation | Input | What it does |
 | --- | --- | --- |
@@ -343,10 +343,13 @@ There are 32 operations. The detailed description of the input is in `describe_d
 | `group.move` | `group`, `parent`, `after` | Moves the group with what is inside it |
 | `group.remove` | `group` | Removes only the group and moves what is inside up one level |
 | `line.add` | `parent`, `after`, `text` | Adds a line |
-| `line.update` | `line`, `text` | Edits a line |
+| `line.update` | `line`, `text` | Replaces the whole text of a line |
+| `line.edit` | `line`, `edits` | Changes part of a line by finding exact text |
 | `line.remove` | `line` | Removes a line |
 | `para.add` | `scene`, `after`, `text` | Adds a body paragraph |
-| `para.update` | `para`, `text` | Edits a paragraph |
+| `para.update` | `para`, `text` | Replaces the whole text of a paragraph |
+| `para.edit` | `para`, `edits` | Changes part of a paragraph by finding exact text |
+| `body.edit` | `scenes`, `edits`, `skipMissing` | Changes the same text across the body text of many scenes, such as a renamed place |
 | `para.remove` | `para` | Removes a paragraph |
 | `para.move` | `para`, `after` | Changes the paragraph order inside the same scene |
 | `body.adopt` | `mode` (with `artifact` on the request) | Adopts the scene text of an output as body paragraphs |
@@ -377,7 +380,7 @@ Here is an example of a request that writes the setting for the first time. A fa
 3. For each scene, write what happens in lines, and write the facts it covers and the point of view in the metadata.
 4. If the person wants, the AI makes the body text of scenes as outputs with `begin_generation` and `finish_generation`. Make connected scenes at once.
 5. The person reads them in the [결과물] (Output) tab, and adopts the chosen one with [Adopt] or tells the AI "Let's go with this one". If the person does not like it, they fix facts or lines and ask for it to be made again.
-6. The person polishes the adopted body text directly by clicking paragraphs, and the AI changes one or two sentences with `para.update`. When a line is changed so that it no longer matches the body text, the AI asks the person whether to change the body text too.
+6. The person polishes the adopted body text directly by clicking paragraphs, and the AI changes one or two sentences with `para.edit`. When a line is changed so that it no longer matches the body text, the AI asks the person whether to change the body text too.
 7. As the scenes grow, put them into groups to see the big picture. Read from the start with [Read through], and check the order of events with [Order of events].
 
 If something was settled in conversation but it is not clear whether it is a fact or belongs to a scene, do not put it off as a memo. Write it in the narrower place (the lines of that scene) and then ask. What the person said or corrected is settled, so write it in the facts or scenes.
