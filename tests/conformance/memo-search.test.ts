@@ -4,7 +4,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { SNIPPET_MAX } from '@aic/plugin-sdk';
-import { MEMO_FOUND_NOTE, MEMO_FOUND_SNIPPETS } from '../../packages/core/src/reads/reads.ts';
+import type { GenerationStartOk } from '@aic/protocol';
+import { Generations } from '../../packages/core/src/index.ts';
+import { MEMO_BRIEF_NOTE, MEMO_FOUND_NOTE, MEMO_FOUND_SNIPPETS, MEMO_HEAD_CHARS } from '../../packages/core/src/reads/reads.ts';
 import { ok, sample, world, type World } from './helpers.ts';
 
 const contentOf = (w: World, id: string) => w.tx(async (t) => (await w.engine.history.view(t, w.ai.participant)).get(id)?.content as any);
@@ -120,8 +122,59 @@ test('ids 를 주면 글 전체다. query 를 함께 주면 그중 맞는 것만
   assert.equal(both.text, `Memo box: 2 memos, of the 2 picked, number 1 to 2\n- (${ids[0]}) ${long}\n- (${ids[1]}) 등대가 아닌 메모`);
   const one = await w.reads.readMemoPage(w.ai, { ids, query: '아닌' });
   assert.equal(one.text, `Memo box: 2 memos, of the 1 picked, number 1 to 1\n- (${ids[1]}) 등대가 아닌 메모`);
-  // query 가 없으면 쪽 읽기도 전처럼 글 전체다
-  assert.ok((await w.reads.readMemoPage(w.ai, {})).text.includes(`- (${ids[0]}) ${long}`));
+  // ids 도 query 도 없는 쪽 읽기는 글 전체가 아니라 글의 처음이다(rawdev 2026-12-09)
+  const page = (await w.reads.readMemoPage(w.ai, {})).text;
+  assert.ok(!page.includes(long), page);
+  assert.ok(page.includes(`- (${ids[0]}, ${[...long].length} chars) "${[...long].slice(0, MEMO_HEAD_CHARS).join('')}..."`), page);
+});
+
+test('쪽 읽기: 메모마다 id, 글자 수, 글의 처음 60자(줄바꿈은 ⏎, 잘리면 ...)와 스티커 칸이고, 첫 줄 다음에 글 전체를 읽는 방법이 있다. ids 를 주면 글 전체다', async () => {
+  const w = await world();
+  const s = await sample(w);
+  const long = `첫 줄은 이렇다.\n둘째 줄${'은 길게 이어지는 글이다'.repeat(40)}`;
+  const { ids, rev } = await addMemos(w, s.rev, [long, '짧은 메모', `[철수](${s.$철수}) 를 가리키는 메모`]);
+  ok(await w.apply(w.ai, rev, [{ op: 'sticker.add', input: { memo: ids[1], target: s.$장면1 } }]));
+  const read = await w.reads.readMemoPage(w.ai, {});
+  const lines = read.text.split('\n');
+  assert.equal(lines[0], 'Memo box: 3 memos, number 1 to 3');
+  assert.equal(lines[1], MEMO_BRIEF_NOTE);
+  const head = [...long].slice(0, MEMO_HEAD_CHARS).join('').replace('\n', '⏎');
+  assert.deepEqual(memoLines(read.text), [
+    `- (${ids[0]}, ${[...long].length} chars) "${head}..."`,
+    `- (${ids[1]}, 5 chars) "짧은 메모" [stickers st1: ${s.$장면1}]`,
+    `- (${ids[2]}, ${`[철수](${s.$철수}) 를 가리키는 메모`.length} chars) "[철수](${s.$철수}) 를 가리키는 메모"`,
+  ]);
+  assert.ok(read.text.length < 500, `${read.text.length}`);
+  // 글 전체는 ids 로 읽는다. 안내 줄이 없다
+  const full = await w.reads.readMemoPage(w.ai, { ids: [ids[0]] });
+  assert.equal(full.text, `Memo box: 3 memos, of the 1 picked, number 1 to 1\n- (${ids[0]}) ${long}`);
+  // 빈 메모함에는 안내 줄이 없다
+  const empty = await world();
+  assert.equal((await empty.reads.readMemoPage(empty.ai, {})).text, 'Memo box: 0 memos, nothing to show');
+});
+
+test('read_concept 의 메모 칸: 고르지 않으면 메모마다 글의 처음이고, memos 를 고르면(all, scope) 글 전체다. 결과물의 재료 글은 늘 글 전체다', async () => {
+  const w = await world();
+  const s = await sample(w);
+  const long = `${'장면 1 에 붙일 긴 생각이다. '.repeat(30)}끝`;
+  const { ids, rev } = await addMemos(w, s.rev, [long, '다른 메모']);
+  ok(await w.apply(w.ai, rev, [{ op: 'sticker.add', input: { memo: ids[0], target: s.$장면1 } }]));
+  const brief = (await w.reads.readConcept(w.ai)).text;
+  const briefLine = `- (${ids[0]}, ${[...long].length} chars) "${[...long].slice(0, MEMO_HEAD_CHARS).join('')}..." [stickers st1: ${s.$장면1}]`;
+  assert.ok(brief.includes(`Memo box (2 memos)\n${MEMO_BRIEF_NOTE}, or every memo in full with memos: "all" of read_concept\n${briefLine}\n- (${ids[1]}, 5 chars) "다른 메모"`), brief);
+  assert.ok(!brief.includes(long));
+  const all = (await w.reads.readConcept(w.ai, null, null, { memos: 'all' })).text;
+  assert.ok(all.includes(`Memo box (2 memos)\n- (${ids[0]}) ${long} [stickers st1: ${s.$장면1}]\n- (${ids[1]}) 다른 메모`), all);
+  assert.ok(!all.includes(MEMO_BRIEF_NOTE));
+  // 범위가 있으면 그 범위에 닿은 메모의 처음이고, memos: 'scope' 면 글 전체다
+  const scoped = (await w.reads.readConcept(w.ai, { target: s.$장면1 })).text;
+  assert.ok(scoped.includes(`Memo box (1 memo touching this scope, 1 other memo)\n${MEMO_BRIEF_NOTE}, or every memo in full with memos: "scope" of read_concept\n${briefLine}`), scoped);
+  const scopedFull = (await w.reads.readConcept(w.ai, { target: s.$장면1 }, null, { memos: 'scope' })).text;
+  assert.ok(scopedFull.includes(`- (${ids[0]}) ${long}`), scopedFull);
+  // 결과물의 재료 글은 메모 글 전체다(만들 글에 내용이 필요하다)
+  const g = (await new Generations(w.engine, w.reads).begin(w.ai, { requestId: 'g-brief', base: await w.latest(), scope: [s.$장면1], medium: 'text' })) as GenerationStartOk;
+  assert.equal(g.ok, true, JSON.stringify(g));
+  assert.ok(g.material.includes(`(${ids[0]}) ${long}`), g.material);
 });
 
 test('찾기: 단어가 id 나 스티커 칸에만 맞으면 글의 처음을 보이고, 스티커 칸은 전처럼 붙는다', async () => {

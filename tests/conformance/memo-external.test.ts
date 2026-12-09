@@ -104,7 +104,8 @@ test('AI 읽기 글에는 외부 결과와 링크, 그림의 형식과 크기와
   const w = await world();
   const s = await sample(w);
   const r = ok(await add(w, s.rev, { tool: 'Midjourney', link: 'https://example.com/a', image: { mediaType: 'image/png', data: b64(PNG) } }, `[장면 1](${s.$장면1}) 의 그림`));
-  const read = await w.concept(w.ai);
+  // 글 전체는 메모 칸을 고른 read_concept 다. 고르지 않으면 메모의 처음만이다(rawdev 2026-12-09)
+  const read = await w.reads.readConcept(w.ai, null, null, { memos: 'all' });
   const line = read.text.split('\n').find((l) => l.startsWith(`- (${r.ids.$m})`))!;
   assert.equal(line, `- (${r.ids.$m}) [장면 1](${s.$장면1}) 의 그림 [External result: Midjourney, link https://example.com/a, has a picture (image/png, ${PNG.length} bytes, digest ${sha(PNG)})]`);
   assert.ok(!read.text.includes(b64(PNG)));

@@ -102,7 +102,14 @@ test('describe().data: 맞는 선언은 describe_document 의 화면 줄(exports
   assert.deepEqual([row('p2').exports, row('p2').imports], [undefined, ['tree']]);
   // 내보내지도 받지도 그리지도 않는 화면에는 칸이 없다
   assert.deepEqual([row('p3').exports, row('p3').imports, row('p3').picture], [undefined, undefined, undefined]);
-  const guide = (pkg: string) => (d.guides as Array<Record<string, any>>).find((g) => g.package === pkg)!;
+  // 편집 화면(p1)의 사용법만 전체이고, 다른 화면은 짧은 모양이다. 넘기기의 선언은 그 화면의 전체 사용법에 있다(rawdev 2026-12-09)
+  const listed = (pkg: string) => (d.guides as Array<Record<string, any>>).find((g) => g.package === pkg)!;
+  assert.deepEqual([listed('aic.ex-bad').data, listed('aic.ex-bad').dataNotice, listed('aic.ex-bad').fullGuide], [undefined, undefined, 'describe_document guides: ["aic.ex-bad"]']);
+  assert.equal('data' in d, false, '넘기기의 선언은 guides 에만 있고 맨 위에 두 번 싣지 않는다');
+  const full = (await w.reads.describeForms(w.ai, { guides: 'all' })).guides as Array<Record<string, any>>;
+  assert.deepEqual(full.map((g) => g.package), ['aic.ex-bad', 'aic.ex-tree', 'aic.fixture']);
+  const guide = (pkg: string) => full.find((g) => g.package === pkg)!;
+  assert.deepEqual(guide('aic.ex-tree').data, listed('aic.ex-tree').data, '편집 화면의 것은 describe_document 의 것과 같다');
   assert.equal(guide('aic.ex-tree').data.exports.shape, 'tree');
   assert.equal(guide('aic.ex-tree').data.imports.length, 5);
   // 받는 규정(8.1절)은 밝힌 그대로 싣는다
@@ -117,8 +124,8 @@ test('describe().data: 맞는 선언은 describe_document 의 화면 줄(exports
   assert.match(guide('aic.ex-bad').dataNotice, /declares shape tree twice/);
   assert.equal(guide('aic.fixture').data, undefined);
   // 이름만 필요한 목록(list_documents)은 넘기기를 싣지 않는다
-  const brief = await w.reads.describeDocument(w.ai, { guides: false });
-  assert.equal((brief.instances[0] as unknown as Record<string, unknown>).exports, undefined);
+  const names = await w.reads.describeDocument(w.ai, { guides: false });
+  assert.equal((names.instances[0] as unknown as Record<string, unknown>).exports, undefined);
 });
 
 test('외부 연결 화면: 내보내기와 들이기는 export_unsupported, import_unsupported 이고 describe_document 에 넘기기 칸이 없다', async () => {

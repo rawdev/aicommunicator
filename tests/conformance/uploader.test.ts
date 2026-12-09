@@ -6,6 +6,7 @@ import {
   AI_ID,
   Auth,
   Engine,
+  firstSentence,
   isUploaded,
   Manuals,
   openStorage,
@@ -121,10 +122,15 @@ test('화면 사용법과 플러그인 목록: 사람이 설치한 플러그인�
   assert.equal(doc.uploaderNote, UPLOADER_NOTE);
   assert.deepEqual(doc.guides, [{ package: 'aic.fixture', title: '쪽지', origin: 'installed', aiGuide: wrapped(guideOf(fixture)) }]);
   assert.equal('uploaderNote' in (await b.reads.describeDocument(b.ai, { guides: false })), false, '사용법을 싣지 않는 읽기에는 알림도 싣지 않는다');
-  // 함께 든 다른 플러그인의 사용법은 그대로다
+  // 함께 든 다른 플러그인의 사용법은 그대로다. 편집 화면이 아니므로 짧은 모양이고, 전체는 describeForms 로 읽는다(rawdev 2026-12-09)
   await b.engine.addInstance(b.ai, { requestId: 'add', base: await b.latest(), package: 'aic.story' });
   const both = await b.reads.describeDocument(b.ai);
-  assert.deepEqual(both.guides![1], { package: 'aic.story', title: storyTitle, aiGuide: guideOf(story), ...storyData });
+  assert.deepEqual(both.guides![1], { package: 'aic.story', title: storyTitle, purpose: firstSentence(story.manifest.about!), fullGuide: 'describe_document guides: ["aic.story"]' });
+  const storyFull = await b.reads.describeForms(b.ai, { guides: ['aic.story'] });
+  assert.deepEqual(storyFull.guides, [{ package: 'aic.story', title: storyTitle, aiGuide: guideOf(story), ...storyData }]);
+  assert.equal('uploaderNote' in storyFull, false, '함께 든 것의 사용법만 읽으면 알림이 없다');
+  const fixtureFull = await b.reads.describeForms(b.ai, { guides: ['aic.fixture'] });
+  assert.deepEqual([fixtureFull.uploaderNote, (fixtureFull.guides as Array<{ aiGuide?: string }>)[0].aiGuide], [UPLOADER_NOTE, wrapped(guideOf(fixture))]);
   // 목록에는 알림을 한 번 싣고, 항목의 origin 이 어느 것인지 말한다
   const list = await b.reads.listPlugins();
   assert.equal(list.uploaderNote, UPLOADER_NOTE);
@@ -140,6 +146,10 @@ test('화면 사용법과 플러그인 목록: 사람이 설치한 플러그인�
   const later = await c.reads.describeDocument(c.ai);
   assert.equal(later.uploaderNote, UPLOADER_NOTE);
   assert.equal((later.guides![1] as { origin?: string }).origin, 'installed');
+  // 짧은 모양의 한 줄 소개도 올린 사람의 글이라 감싼다
+  assert.equal((later.guides![1] as { purpose?: string }).purpose, uploaderLine(firstSentence(story.manifest.about!)));
+  const laterFull = await c.reads.describeForms(c.ai, { guides: ['p2'] });
+  assert.deepEqual([laterFull.uploaderNote, (laterFull.guides as Array<{ origin?: string; aiGuide?: string }>)[0]], [UPLOADER_NOTE, { package: 'aic.story', title: storyTitle, origin: 'installed', aiGuide: wrapped(guideOf(story)), ...storyData }]);
   await c.storage.close();
 });
 

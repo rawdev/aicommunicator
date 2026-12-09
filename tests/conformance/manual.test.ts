@@ -12,10 +12,12 @@ import {
   Auth,
   Engine,
   exportSample,
+  firstSentence,
   fixedConnections,
   Generations,
   HUMAN_ID,
   LINK_GUIDE,
+  LINK_PURPOSE,
   Links,
   Manuals,
   MemorySecretStore,
@@ -214,9 +216,12 @@ test('describe_document 의 guides: 활성 인스턴스가 있는 패키지마�
     again.guides!.map((g) => g.package),
     ['aic.fixture', 'aic.link', 'aic.story'],
   );
-  const guide = (i: number) => (again.guides![i] as { aiGuide?: string }).aiGuide;
-  assert.equal(guide(1), LINK_GUIDE);
-  assert.equal(guide(2), runner.call(story, 'describe', []).aiGuide);
+  // 편집 화면이 아닌 화면은 이름, 한 줄 소개, 전체를 읽는 방법만이다(rawdev 2026-12-09). 전체는 describeForms 로 읽는다
+  assert.deepEqual(again.guides![1], { package: 'aic.link', title: 'External connection', purpose: LINK_PURPOSE, fullGuide: 'describe_document guides: ["aic.link"]' });
+  assert.deepEqual(again.guides![2], { package: 'aic.story', title: story.manifest.title, purpose: firstSentence(story.manifest.about!), fullGuide: 'describe_document guides: ["aic.story"]' });
+  const full = (await reads.describeForms(ai, { guides: ['aic.link', 'aic.story'] })).guides as Array<{ aiGuide?: string }>;
+  assert.equal(full[0].aiGuide, LINK_GUIDE);
+  assert.equal(full[1].aiGuide, runner.call(story, 'describe', []).aiGuide);
   assert.equal('guides' in (await reads.describeDocument(ai, { guides: false })), false, 'list_documents 처럼 이름만 필요하면 만들지 않는다');
   assert.deepEqual(reads.packageGuide('aic.link'), { package: 'aic.link', title: 'External connection', aiGuide: LINK_GUIDE });
   assert.equal(reads.packageGuide('aic.none'), null);

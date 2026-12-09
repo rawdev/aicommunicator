@@ -153,7 +153,8 @@ test('MCP 로 한 바퀴를 돈다. 새 연결이 앞 연결의 변경을 이어
   assert.match(text, /base revision/);
   assert.ok(text.indexOf('철호](n1)가 기다린다') < text.indexOf('영희](n2)가 도착한다'), text);
   assert.match(text, /Stickers\n- \(st1\) \* memo memo1, attached to \[Scene 2\]\(s1\)/);
-  assert.match(text, /Memo box \(1 memo\)\n- \(memo1\) 늦는 이유를 못 정했다 \[stickers st1: s1\]/);
+  // 메모 칸을 고르지 않았으므로 메모는 글자 수와 글의 처음이다(rawdev 2026-12-09). 짧은 메모라 글 전체가 다 보인다
+  assert.match(text, /Memo box \(1 memo\)\nEach memo shows its length and the start of its text .*\n- \(memo1, 12 chars\) "늦는 이유를 못 정했다" \[stickers st1: s1\]/);
 
   // 재전송은 원래 응답을 돌려준다
   const again = await call(ai, 'apply_operation', {

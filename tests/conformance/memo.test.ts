@@ -153,7 +153,10 @@ test('메모에 [철수](n1) 를 쓰고 n1 을 지우면 메모는 그대로이�
     r.notices.filter((n) => n.kind === 'ref_target_removed').map((n) => [n.record, (n.detail as any).target]),
     [[memo, 'n1']],
   );
-  assert.ok((await w.concept(w.ai)).text.includes(`- (${memo}) [철수](n1, deleted node)가 먼저 온다`));
+  // 메모 칸을 고르지 않은 read_concept 는 메모의 처음만이다(rawdev 2026-12-09). 글 전체는 memos: 'all' 이다
+  assert.ok((await w.reads.readConcept(w.ai, null, null, { memos: 'all' })).text.includes(`- (${memo}) [철수](n1, deleted node)가 먼저 온다`));
+  const shownText = '[철수](n1, deleted node)가 먼저 온다';
+  assert.ok((await w.concept(w.ai)).text.includes(`- (${memo}, ${[...shownText].length} chars) "${shownText}"`));
   const read = await w.reads.readMemos(w.ai);
   assert.equal(read.memos[0].display, '철수 (deleted node)가 먼저 온다');
   assert.deepEqual(read.memos[0].targets, [{ id: 'n1', deleted: true, type: 'node' }]);
@@ -346,7 +349,7 @@ test('역슬래시로 감싼 \\[철수](n1) 는 참조가 되지 않고, AI 읽�
   const memo = m.ids.$m;
   assert.deepEqual((await viewOf(w, w.ai, memo)).content.text, ['[철수](n1) 와 a\\b 와 ]']);
   assert.deepEqual(await w.tx(async (t) => (await t.refsOfRevision(m.revision)).filter((r) => r.from === memo)), []);
-  const line = (await w.concept(w.ai)).text.split('\n').find((l) => l.startsWith(`- (${memo}) `))!;
+  const line = (await w.reads.readConcept(w.ai, null, null, { memos: 'all' })).text.split('\n').find((l) => l.startsWith(`- (${memo}) `))!;
   const shown = line.slice(`- (${memo}) `.length);
   assert.equal(shown, '\\[철수\\](n1) 와 a\\\\b 와 \\]');
   const again = ok(await w.apply(w.ai, m.revision, [{ op: 'core.memo.update', input: { memo, text: shown } }]));

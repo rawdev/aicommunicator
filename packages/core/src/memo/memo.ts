@@ -2,7 +2,7 @@
 // 플러그인은 이 record 를 받지 않는다. 메모의 글 속 표시는 코어의 파서와 포매터로만 읽고 쓴다.
 import { createHash } from 'node:crypto';
 import { INTENT_ID, isCoreId, type ContentRef, type CoreSegment, type MemoExternal, type RecordId } from '@aic/protocol';
-import { applyTextEdits, readTextEdits, textEditFailText, TEXT_EDITS_MAX, type TextEdit, type TextEditChange, type TextEditsResult } from '@aic/plugin-sdk';
+import { applyTextEdits, readTextEdits, textEditFailText, TEXT_EDITS_MAX, type OperationDescription, type TextEdit, type TextEditChange, type TextEditsResult } from '@aic/plugin-sdk';
 import type { StoredRecord } from '../store/store.ts';
 
 export const CORE_TYPES: ReadonlySet<string> = new Set(['memo', 'intent']);
@@ -420,12 +420,12 @@ export async function planCore(
       return { changes: [{ id: INTENT_ID, type: 'intent', after: { text } }], summary: editSummary('Work intent', res.changes) };
     }
     default:
-      throw new CoreReject('INVALID_INPUT', `Unknown core operation ${step.op}`);
+      throw new CoreReject('INVALID_INPUT', `Unknown core operation ${step.op}. The core operations are ${CORE_OPERATION_DESCRIPTIONS.map((o) => o.op).join(', ')}`);
   }
 }
 
 /** describe_document 에 함께 내는 코어 조작(029 5.1절). */
-export const CORE_OPERATION_DESCRIPTIONS = [
+export const CORE_OPERATION_DESCRIPTIONS: OperationDescription[] = [
   {
     op: 'core.memo.add',
     input: {

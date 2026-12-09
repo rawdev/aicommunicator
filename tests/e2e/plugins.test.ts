@@ -179,7 +179,11 @@ test('list_plugins 에 작업을 주면 전체와 소개, 예 전부, 실행 환
     ['aic.story', 'aic.fixture'],
     '편집 인스턴스의 패키지가 먼저이고 패키지마다 한 번이다',
   );
-  assert.equal(again.guides[1].aiGuide, fixtureGuide);
+  // 편집 화면이 아닌 화면의 사용법은 짧고, 전체는 describe_document guides 로 읽는다(rawdev 2026-12-09)
+  assert.equal('aiGuide' in again.guides[1], false);
+  assert.equal(again.guides[1].fullGuide, 'describe_document guides: ["aic.fixture"]');
+  const full = await call(ai, 'describe_document', { document: doc, guides: ['aic.fixture'] });
+  assert.equal(full.guides[0].aiGuide, fixtureGuide);
   const ids = again.instances.filter((i: { package: string }) => i.package === 'aic.fixture').map((i: { id: string }) => i.id);
   assert.equal(ids.length, 2);
   assert.deepEqual(pick(await list(), 'aic.fixture').instances, ids);

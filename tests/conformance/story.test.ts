@@ -177,7 +177,10 @@ test('스티커: 메모함의 메모를 붙이고, 옮기고, 떼어도 메모�
   assert.deepEqual(await content(w, 'ai', st), { memo: m, target: s.$장면1, basis: 'target', pos: [1, 0] });
   const text = (await w.concept(w.ai)).text;
   assert.ok(text.includes(`(${st}) * memo ${m}, attached to [Scene 1](${s.$장면1})`), text);
-  assert.ok(text.includes(`(${m}) 영희가 늦는 이유를 못 정했다 [stickers ${st}: ${s.$장면1}]`), text);
+  // 메모 칸을 고르지 않았으므로 메모는 글자 수와 글의 처음이다(rawdev 2026-12-09). 짧은 메모라 글이 다 보인다
+  assert.ok(text.includes(`(${m}, ${[...'영희가 늦는 이유를 못 정했다'].length} chars) "영희가 늦는 이유를 못 정했다" [stickers ${st}: ${s.$장면1}]`), text);
+  const all = (await w.reads.readConcept(w.ai, null, null, { memos: 'all' })).text;
+  assert.ok(all.includes(`(${m}) 영희가 늦는 이유를 못 정했다 [stickers ${st}: ${s.$장면1}]`), all);
 
   const a = ok(await w.apply(w.ai, r.revision, [{ op: 'sticker.attach', input: { sticker: st } }]));
   assert.deepEqual(await content(w, 'ai', st), { memo: m, target: null, basis: 'canvas', pos: [0.95, 0.05] });
@@ -228,7 +231,8 @@ test('범위를 좁혀 읽으면 그 장면과 나오는 node, 사실 전체, �
   assert.equal(body.stickers[0].memo, r.ids.$붙음);
   assert.match(v.scope, /scenes/);
   assert.match(v.text, /3 memos touching this scope, 2 other memos/);
-  const memoLine = (k: string) => v.text.split('\n').some((l) => l.startsWith(`- (${r.ids[k]}) `));
+  // 메모 줄은 짧은 모양이다(- (id, 글자 수) "글의 처음"). id 다음이 쉼표다
+  const memoLine = (k: string) => v.text.split('\n').some((l) => l.startsWith(`- (${r.ids[k]}, `));
   for (const k of ['$붙음', '$영희', '$사실']) assert.ok(memoLine(k), k);
   for (const k of ['$다른', '$냇가']) assert.ok(!memoLine(k), k);
   await assert.rejects(() => w.concept(w.ai, 'n1'), /Cannot find the scene n1/);

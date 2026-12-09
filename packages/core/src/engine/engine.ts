@@ -51,7 +51,7 @@ import { Cursors, type CursorParty, type RequestConnection } from '../cursor/cur
 import { Presence } from '../cursor/presence.ts';
 import { REMOTE_PREFIX } from '../auth/participants.ts';
 import { History, snapshotOf, toPendingChange, type StateView } from '../history/history.ts';
-import { causeOps, CORE_EXTRACTOR, CoreReject, coreRefs, isCoreRecord, memoTargets, planCore, type CoreState } from '../memo/memo.ts';
+import { causeOps, CORE_EXTRACTOR, CORE_OPERATION_DESCRIPTIONS, CoreReject, coreRefs, isCoreRecord, memoTargets, planCore, type CoreState } from '../memo/memo.ts';
 import { CorrectionError, Merge, type MergeResult } from '../merge/merge.ts';
 import { ownerRef, RefIndex } from '../refindex/refindex.ts';
 import { PluginCallError, pluginRequires, runsOnThisOs, type LoadedPlugin, type PluginExample, type PluginRequires, type PluginRunner } from '../runner/runner.ts';
@@ -1965,7 +1965,9 @@ export class Engine {
             },
           });
         } catch (e) {
-          if (e instanceof CoreReject) throw new AicError(e.code, where(i, step, e.message), e.reason, undefined, e.details);
+          // 입력의 모양이 틀린 거절(칸이 비었거나 모르는 조작)에는 온전한 모양을 읽는 방법을 붙인다. 찾아 바꾸기가 맞지 않은 것 같은 거절은 그대로다
+          const shape = e instanceof CoreReject && e.code === 'INVALID_INPUT' && (e.reason === undefined || SHAPE_REASONS.includes(e.reason));
+          if (e instanceof CoreReject) throw new AicError(e.code, where(i, step, shape ? formPointer(e.message, step.op, CORE_OPERATION_DESCRIPTIONS.some((o) => o.op === step.op)) : e.message), e.reason, undefined, e.details);
           throw e;
         }
         for (const c of res.changes) put({ ...c, owner: null });
@@ -1974,8 +1976,14 @@ export class Engine {
       }
       // 건넨 결과물은 조작 입력이 아니라 CallContext.artifact 로만 간다(033 4.1절). 가리키는 파일이 없으면 files 칸이 없어 지금까지와 같다
       const files = await planFiles(step);
-      const res = this.runner.call(await plugin(instance, 'write'), 'plan', [files ? { ...pluginState(), files } : pluginState(), step, { tempNames, stepIndex: i, ...(artifact ? { artifact } : {}) }]);
-      if ('error' in res) throw new AicError(res.error, where(i, step, res.summary));
+      const writer = await plugin(instance, 'write');
+      const res = this.runner.call(writer, 'plan', [files ? { ...pluginState(), files } : pluginState(), step, { tempNames, stepIndex: i, ...(artifact ? { artifact } : {}) }]);
+      if ('error' in res) {
+        // 모르는 조작의 거절에는 조작의 온전한 모양을 읽는 방법을 붙인다(rawdev 2026-12-09). 플러그인의 거절에는 까닭이 없어 칸이 틀린 것과 찾아
+        // 바꾸기가 맞지 않은 것, 한도를 넘은 것을 가리지 못한다. 그래서 아는 조작의 거절은 그대로 두고, 처음 쓰기 전에 읽으라는 것은 안내문에 있다
+        const unknown = res.error === 'INVALID_INPUT' && !this.runner.call(writer, 'describe', []).operations.some((o) => o.op === step.op);
+        throw new AicError(res.error, where(i, step, unknown ? formPointer(res.summary, step.op, false) : res.summary));
+      }
       takeChanges(res.changes);
       summaries.push(res.summary);
     }
@@ -2520,6 +2528,20 @@ export class Engine {
       ...context,
     };
   }
+}
+
+/** 코어 조작의 거절 가운데 입력의 모양이 틀린 것(formPointer 를 붙인다). 까닭이 없는 거절(빈 칸, 모르는 조작)도 같다. */
+const SHAPE_REASONS: readonly string[] = ['edits_invalid', 'external_invalid'];
+
+/**
+ * 입력이 틀려 거절된 조작의 글 끝에 붙이는 한 문장(rawdev 2026-12-09). describe_document 는 조작을 이름, 요약, 입력 칸 이름으로만 실으므로 칸의
+ * 설명과 예를 읽는 방법을 알린다. known 은 그 이름의 조작이 편집 화면이나 코어에 있는지다.
+ */
+export function formPointer(text: string, op: string, known: boolean): string {
+  const how = known
+    ? `If you are not sure of the input fields of ${op}, read its full form with describe_document operations: ["${op}"]`
+    : 'describe_document lists the operations of the editing screen and the core; read the full form of one with describe_document operations: ["its name"]';
+  return `${text.replace(/\.\s*$/, '')}. ${how}`;
 }
 
 /** 이 작업을 쓴 코드보다 낮은 코드로는 쓰거나 만들지 않는다(033 4.3절). 새 버전으로 쓴 작업을 옛 코드가 고치지 않게 한다. */

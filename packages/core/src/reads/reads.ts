@@ -24,7 +24,7 @@ import {
   type SwitchProposalView,
   type WaitingRead,
 } from '@aic/protocol';
-import { SNIPPET_AROUND, textSnippet, type DataDeclaration, type ProjectFail, type ProjectResult } from '@aic/plugin-sdk';
+import { SNIPPET_AROUND, textSnippet, type DataDeclaration, type Description, type OperationDescription, type ProjectFail, type ProjectResult } from '@aic/plugin-sdk';
 import { AicError, pluginPending, pluginSnapshot, removedLine, switchText, type Engine, type RequestContext } from '../engine/engine.ts';
 import { conceptSelectionLine, pickLines } from '../concept/concept.ts';
 import { pluginFileFacts } from '../files/files.ts';
@@ -34,7 +34,7 @@ import { linkSummary } from '../link/links.ts';
 import { relayCauses, relayHeadline, relayLine, relayMarks, relayMarksAnd, relayRelations, relayWrapped } from '../link/relay-marks.ts';
 import { PluginCallError, type LoadedPlugin } from '../runner/runner.ts';
 import { pluginExchange, screenExchange } from '../exchange/exchange.ts';
-import { isUploaded, UPLOADER_NOTE, uploaderText } from '../manual/uploader.ts';
+import { isUploaded, UPLOADER_NOTE, uploaderLine, uploaderText } from '../manual/uploader.ts';
 import { creatingInstance, editingAt, lastSwitch, LINK_PACKAGE, type InstanceContent } from '../switch/editing.ts';
 import { liveRevisions, toPendingChange, withdrawnIn, type StateView } from '../history/history.ts';
 import {
@@ -445,7 +445,11 @@ export class Reads {
     return { id: m.id, body, where };
   }
 
-  private async memoText(tx: DocTx, state: StateView, inScope: Set<RecordId> | null, mode: MemoMode = inScope ? 'scope' : 'all'): Promise<string[]> {
+  /**
+   * read_concept 의 메모 칸. brief 면 메모마다 글 전체가 아니라 글자 수와 글의 처음만 싣는다(memoBriefLine, rawdev 2026-12-09). AI 가 메모 칸을
+   * 고르지 않았을 때다. 고르면(all, scope) 전처럼 글 전체다.
+   */
+  private async memoText(tx: DocTx, state: StateView, inScope: Set<RecordId> | null, mode: MemoMode = inScope ? 'scope' : 'all', brief = false): Promise<string[]> {
     if (mode === 'count') {
       const total = this.memos(state).length;
       return [`Memo box (${counted(total, 'memo')}. The text is not included. Read it page by page or search with read_memos)`];
@@ -453,7 +457,8 @@ export class Reads {
     const { shown, total } = await this.scopedMemos(tx, state, mode === 'scope' ? inScope : null);
     const lines = [mode === 'scope' && inScope ? `Memo box (${counted(shown.length, 'memo')} touching this scope, ${counted(total - shown.length, 'other memo')})` : `Memo box (${counted(total, 'memo')})`];
     if (total === 0) lines.push('(empty)');
-    lines.push(...(await this.memoLines(tx, state, shown)));
+    if (brief && shown.length) lines.push(`${MEMO_BRIEF_NOTE}, or every memo in full with memos: "${mode}" of read_concept`);
+    lines.push(...(brief ? (await this.memoParts(tx, state, shown)).map(memoBriefLine) : await this.memoLines(tx, state, shown)));
     const orphans = await this.orphanStickers(tx, state);
     if (orphans.length) lines.push(`${counted(orphans.length, 'sticker')} of deleted memos: ${orphans.map((o) => `${o.id} (${o.memo})`).join(', ')}. ${orphans.length === 1 ? 'It is' : 'They are'} not shown on the screen. Decide with the person whether to remove ${orphans.length === 1 ? 'it' : 'them'}`);
     return lines;
@@ -494,6 +499,8 @@ export class Reads {
    * query 만 주면 메모마다 글 전체가 아니라 글자 수와 단어가 맞은 곳의 짧은 글만 싣는다(memoFoundLine, rawdev 2026-12-09). 찾기는 어디에
    * 있는지 알려는 것이고, core.memo.edit 는 바꾼 곳만 돌려주므로 메모 전체를 읽지 않아도 고칠 수 있다. 짧은 글은 read_memos 가 보이는 글
    * (표시 포함)에서 잘라 core.memo.edit 의 find 에 그대로 쓸 수 있다. ids 를 함께 주면 AI 가 그 메모들을 달라고 한 것이라 글 전체다.
+   * ids 도 query 도 없는 쪽 읽기는 메모마다 글자 수와 글의 처음만 싣는다(memoBriefLine, rawdev 2026-12-09). 어디에 무엇이 있는지 알기에는
+   * 그것으로 되고, 글 전체는 AI 가 ids 로 달라고 할 때만 준다.
    */
   readMemoPage(ctx: RequestContext, q: { ids?: string[]; query?: string; offset?: number; limit?: number }): Promise<{ total: number; matched: number; offset: number; shown: number; text: string }> {
     return this.tx(ctx, async (tx) => {
@@ -506,8 +513,9 @@ export class Reads {
         picked = q.ids.map((x) => all.find((m) => m.id === x)!);
       }
       const words = (q.query ?? '').toLowerCase().split(/\s+/).filter(Boolean);
-      // query 만 주면 짧은 글이다. ids 를 주면 그 메모들을 읽으려는 것이라 query 가 있어도 글 전체다
+      // query 만 주면 짧은 글이다. ids 를 주면 그 메모들을 읽으려는 것이라 query 가 있어도 글 전체다. 둘 다 없으면 글의 처음만이다
       const found = words.length > 0 && !q.ids?.length;
+      const brief = words.length === 0 && !q.ids?.length;
       const partOf = new Map<RecordId, MemoPart>();
       if (words.length) {
         const kept: StoredRecord[] = [];
@@ -527,11 +535,12 @@ export class Reads {
       const chosen = words.length || q.ids?.length ? `of the ${picked.length} picked, ` : '';
       const lines = [`Memo box: ${counted(all.length, 'memo')}, ${chosen}${page.length ? `number ${offset + 1} to ${offset + page.length}` : 'nothing to show'}`];
       if (found && page.length) lines.push(MEMO_FOUND_NOTE);
+      if (brief && page.length) lines.push(MEMO_BRIEF_NOTE);
       const rest = await this.memoParts(tx, view, page.filter((m) => !partOf.has(m.id)));
       let next = 0;
       for (const m of page) {
         const part = partOf.get(m.id) ?? rest[next++];
-        lines.push(found ? memoFoundLine(part, words) : memoLineText(part));
+        lines.push(found ? memoFoundLine(part, words) : brief ? memoBriefLine(part) : memoLineText(part));
       }
       if (offset + page.length < picked.length) lines.push(`Next page: offset ${offset + page.length}`);
       return { total: all.length, matched: picked.length, offset, shown: page.length, text: lines.join('\n') };
@@ -631,8 +640,9 @@ export class Reads {
       lines.push(...headline);
       lines.push('(* marks my changes not yet in the shared history. When the person makes an operation, changes up to what that person saw are taken in. Do not send them again)', '', marks.size ? relayWrapped(projected.text) : projected.text, '');
       const memoMode: MemoMode = opts.memos ?? (inScope ? 'scope' : this.memos(view).length <= MEMO_FULL_MAX ? 'all' : 'count');
+      // 메모 칸을 고르지 않았으면 메모마다 글의 처음만 싣는다(rawdev 2026-12-09). 글 전체는 AI 가 memos 를 골라 달라고 할 때만이다
       if (opts.forScreen) lines.push('Memo box: the screen reads it with readMemos', '');
-      else lines.push(...(await this.memoText(tx, view, inScope, memoMode)), '');
+      else lines.push(...(await this.memoText(tx, view, inScope, memoMode, opts.memos === undefined)), '');
       if (myPending.length) lines.push('My changes not yet in the shared history', ...(await this.pendingText(tx, myPending, false)), '');
       else lines.push('My changes not yet in the shared history: none');
       if (othersPending.length) lines.push('Changes by other participants not yet in the shared history', ...(await this.othersPendingText(tx, othersPending)), '');
@@ -1077,36 +1087,32 @@ export class Reads {
           : uploaded
             ? { uploaderNote: UPLOADER_NOTE, guides: this.guidesOf(instances, editingPackage, editingGuide) }
             : { guides: this.guidesOf(instances, editingPackage, editingGuide) };
-      if (editing.kind === 'link') {
+      // 조작은 이름, 요약, 입력 칸 이름만 싣는다. 칸의 설명과 예는 describeForms 로 읽는다(rawdev 2026-12-09)
+      const ops = (list: readonly OperationDescription[]) => ({ operations: list.map(operationBrief), operationsNote: OPERATIONS_NOTE });
+      const ed = await this.editingDescription(tx, editing, instances, instance?.content);
+      if (ed.kind === 'link') {
         // 코어 조작은 어느 인스턴스에서나 같다(029 5.1절).
         return {
           ...common,
           id: LINK_PACKAGE,
           title: editing.title,
-          operations: [...CORE_OPERATION_DESCRIPTIONS],
+          ...ops(CORE_OPERATION_DESCRIPTIONS),
           coreMarkGuide: CORE_MARK_GUIDE,
           ...guides(LINK_GUIDE),
         };
       }
-      let plugin: LoadedPlugin;
-      try {
-        plugin = await this.engine.pluginOf(tx, editing.id, 'read');
-      } catch (e) {
-        const blocked = e instanceof AicError && e.reason === 'plugin_blocked';
-        if (!(e instanceof AicError) || (e.code !== 'INCOMPATIBLE_VERSION' && !blocked)) throw e;
-        // 편집 인스턴스의 플러그인이 이 컴퓨터에 없거나 열리지 않는다(036 14.4절, 032 2.4절 10번). 작업은 열고, 그 화면은 쓰지 못한다는 것과
-        // 어디서나 되는 코어 조작만 낸다. 인스턴스 목록의 notice 에 까닭이 있다. 알림으로 막은 플러그인(036 18절)도 같고, 까닭은 거절의 글이다.
-        const pkg = instances.find((i) => i.id === editing.id)?.package ?? '';
-        const unusable = blocked ? e.message : (this.engine.instanceNotice((instance?.content ?? {}) as InstanceContent).notice ?? e.message);
-        return { ...common, id: pkg, title: editing.title, unusable, operations: [...CORE_OPERATION_DESCRIPTIONS], coreMarkGuide: CORE_MARK_GUIDE, ...guides('') };
+      if (ed.kind === 'unusable') {
+        return { ...common, id: ed.package, title: editing.title, unusable: ed.unusable, ...ops(CORE_OPERATION_DESCRIPTIONS), coreMarkGuide: CORE_MARK_GUIDE, ...guides('') };
       }
-      const { aiGuide, ...d } = this.engine.runner.call(plugin, 'describe', []);
+      // 넘기는 데이터의 선언(data)은 편집 화면의 guides 항목에만 싣는다. 같은 것을 두 번 싣지 않는다. guides 의 것은 코어가 견주어 틀린 항목을 뺀
+      // 것이고 dataNotice 가 함께 있으며, 안내문과 import_data 의 설명이 가리키는 곳이다(rawdev 2026-12-09)
+      const { aiGuide, data: _data, ...d } = ed.description;
       return {
         ...common,
         ...d,
         // 편집 인스턴스의 화면을 read_content 로 읽을 수 있다(플러그인에 readContent 가 있다). 다른 인스턴스의 것은 guides 의 항목에 있다
-        ...(this.engine.runner.has(plugin, 'readContent') ? { readContent: true as const } : {}),
-        operations: [...d.operations, ...CORE_OPERATION_DESCRIPTIONS],
+        ...(this.engine.runner.has(ed.plugin, 'readContent') ? { readContent: true as const } : {}),
+        ...ops([...d.operations, ...CORE_OPERATION_DESCRIPTIONS]),
         coreMarkGuide: CORE_MARK_GUIDE,
         ...guides(aiGuide),
       };
@@ -1114,21 +1120,121 @@ export class Reads {
   }
 
   /**
-   * 이 작업에 활성 인스턴스가 있는 패키지마다의 화면 사용법(037 4절). 같은 패키지의 인스턴스가 여럿이어도 한 번이다. 외부 연결은
-   * LINK_GUIDE 이고, 코어에 없는 패키지는 사용법 대신 note 를 단다. 비활성 인스턴스만 있는 패키지는 넣지 않는다(옮겨 갈 수 없다).
+   * 편집 인스턴스의 설명. 외부 연결이면 link, 플러그인이 이 컴퓨터에 없거나 열리지 않거나 알림으로 막혔으면 unusable 과 그 까닭, 아니면
+   * 플러그인의 describe() 다. describe_document 와 조작의 온전한 모양 읽기(describeForms)가 함께 쓴다.
+   */
+  private async editingDescription(
+    tx: DocTx,
+    editing: EditingInfo,
+    instances: InstanceInfo[],
+    content: unknown,
+  ): Promise<{ kind: 'link' } | { kind: 'unusable'; package: string; unusable: string } | { kind: 'plugin'; plugin: LoadedPlugin; description: Description }> {
+    if (editing.kind === 'link') return { kind: 'link' };
+    let plugin: LoadedPlugin;
+    try {
+      plugin = await this.engine.pluginOf(tx, editing.id, 'read');
+    } catch (e) {
+      const blocked = e instanceof AicError && e.reason === 'plugin_blocked';
+      if (!(e instanceof AicError) || (e.code !== 'INCOMPATIBLE_VERSION' && !blocked)) throw e;
+      // 편집 인스턴스의 플러그인이 이 컴퓨터에 없거나 열리지 않는다(036 14.4절, 032 2.4절 10번). 작업은 열고, 그 화면은 쓰지 못한다는 것과
+      // 어디서나 되는 코어 조작만 낸다. 인스턴스 목록의 notice 에 까닭이 있다. 알림으로 막은 플러그인(036 18절)도 같고, 까닭은 거절의 글이다.
+      const pkg = instances.find((i) => i.id === editing.id)?.package ?? '';
+      const unusable = blocked ? e.message : (this.engine.instanceNotice((content ?? {}) as InstanceContent).notice ?? e.message);
+      return { kind: 'unusable', package: pkg, unusable };
+    }
+    return { kind: 'plugin', plugin, description: this.engine.runner.call(plugin, 'describe', []) };
+  }
+
+  /**
+   * 조작과 화면 사용법의 온전한 모양(rawdev 2026-12-09). describe_document 는 조작을 이름, 요약, 입력 칸 이름으로만 싣고 편집 화면이 아닌 화면의
+   * 사용법은 짧게 싣는다. AI 가 조작을 처음 쓰기 전과 다른 화면에서 일하기 전에 이것으로 칸의 설명과 예, 그 화면의 사용법 전체를 읽는다.
+   * operations 는 편집 인스턴스의 조작과 코어 조작의 이름이고, guides 는 이 작업의 활성 화면의 패키지나 인스턴스 id 다. 'all' 이면 전부다.
+   * 모르는 이름은 거절하지 않고 unknownOperations, unknownGuides 로 알린다. 묻지 않은 것은 싣지 않는다.
+   */
+  describeForms(ctx: RequestContext, q: { operations?: readonly string[] | 'all'; guides?: readonly string[] | 'all' }) {
+    return this.tx(ctx, async (tx) => {
+      const editing = await this.engine.editingInfo(tx);
+      const instances = (await this.engine.instanceInfos(tx)).filter((i) => i.active);
+      const out: Record<string, unknown> = { document: ctx.documentId, editingText: editingLine(editing, instances), editing };
+      let uploaded = false;
+      if (q.operations) {
+        const content = (await this.engine.history.commonState(tx)).get(editing.id)?.content;
+        const ed = await this.editingDescription(tx, editing, instances, content);
+        const all = [...(ed.kind === 'plugin' ? ed.description.operations : []), ...CORE_OPERATION_DESCRIPTIONS];
+        const asked = q.operations === 'all' ? all.map((o) => o.op) : [...new Set(q.operations)];
+        const unknown = asked.filter((name) => !all.some((o) => o.op === name));
+        out.operations = asked.flatMap((name) => all.filter((o) => o.op === name));
+        if (unknown.length) {
+          out.unknownOperations = unknown;
+          out.unknownOperationsNote = `${unknown.join(', ')} ${unknown.length === 1 ? 'is not an operation' : 'are not operations'} of the editing screen ${editing.id} or of the core. The operations are: ${all.map((o) => o.op).join(', ')}. Plugin operations go only to the editing screen; after switching to another screen with propose_switch, describe_document lists its operations`;
+        }
+        if (ed.kind === 'unusable') out.unusable = ed.unusable;
+        if (ed.kind === 'plugin' && isUploaded(ed.plugin)) uploaded = true;
+      }
+      if (q.guides) {
+        const packages = [...new Set(instances.map((i) => i.package))].sort(compareCodeUnits);
+        const asked = q.guides === 'all' ? packages : [...new Set(q.guides.map((name) => instances.find((i) => i.id === name)?.package ?? name))];
+        const unknown = asked.filter((pkg) => !packages.includes(pkg));
+        const guides = asked.filter((pkg) => packages.includes(pkg)).map((pkg) => this.fullGuide(pkg));
+        if (guides.some((g) => 'origin' in g && g.origin === 'installed')) uploaded = true;
+        out.guides = guides;
+        if (unknown.length) {
+          out.unknownGuides = unknown;
+          out.unknownGuidesNote = `${unknown.join(', ')} ${unknown.length === 1 ? 'is not a screen' : 'are not screens'} of this work. Give a package or an instance id from instances of describe_document`;
+        }
+      }
+      return uploaded ? { ...out, uploaderNote: UPLOADER_NOTE } : out;
+    }, true);
+  }
+
+  /**
+   * 이 작업에 활성 인스턴스가 있는 패키지마다의 화면 사용법(037 4절). 같은 패키지의 인스턴스가 여럿이어도 한 번이다. 편집 화면의 것만 사용법
+   * 전체이고, 나머지는 이름과 한 줄 소개와 전체를 읽는 방법이다(briefGuide, rawdev 2026-12-09). 화면이 많은 작업에서 쓰지 않는 화면의 사용법을
+   * 늘 싣지 않으려는 것이다. 외부 연결은 LINK_GUIDE 이고, 코어에 없는 패키지는 사용법 대신 note 를 단다. 비활성 인스턴스만 있는 패키지는 넣지
+   * 않는다(옮겨 갈 수 없다).
    */
   private guidesOf(instances: InstanceInfo[], editingPackage: string, editingGuide: string) {
     const active = instances.filter((i) => i.active).map((i) => i.package);
     const packages = [...new Set([editingPackage, ...active.filter((p) => p !== editingPackage).sort(compareCodeUnits)])].filter(Boolean);
-    return packages.map((pkg) => {
-      if (pkg === LINK_PACKAGE) return { package: pkg, title: 'External connection', aiGuide: LINK_GUIDE };
-      // 알림으로 막은 플러그인(036 18절)은 쓰는 법 대신 막은 까닭을 싣는다. 쓰는 법은 그 플러그인을 올린 사람의 글이다
-      const blocked = this.engine.blockedLine(pkg);
-      if (blocked) return { package: pkg, title: this.engine.loadedPlugin(pkg)?.manifest.title ?? pkg, note: blocked };
-      if (pkg === editingPackage) return this.readable(this.marked({ package: pkg, title: this.engine.loadedPlugin(pkg)?.manifest.title ?? pkg, aiGuide: editingGuide }));
-      const guide = this.engine.pluginGuide(pkg);
-      return guide ? this.readable(this.marked(guide)) : { package: pkg, title: pkg, note: 'This plugin is not in the core on this computer, so its usage could not be included' };
-    });
+    return packages.map((pkg) => (pkg === editingPackage ? this.fullGuide(pkg, editingGuide) : this.briefGuide(pkg)));
+  }
+
+  /**
+   * 패키지 하나의 화면 사용법 전체. 편집 화면의 것은 이미 부른 describe 의 글(editingGuide)을 쓴다. 외부 연결은 LINK_GUIDE 이고, 알림으로 막은
+   * 플러그인과 코어에 없는 플러그인은 사용법 대신 note 다.
+   */
+  private fullGuide(pkg: string, editingGuide?: string) {
+    if (pkg === LINK_PACKAGE) return { package: pkg, title: 'External connection', aiGuide: LINK_GUIDE };
+    // 알림으로 막은 플러그인(036 18절)은 쓰는 법 대신 막은 까닭을 싣는다. 쓰는 법은 그 플러그인을 올린 사람의 글이다
+    const blocked = this.engine.blockedLine(pkg);
+    if (blocked) return { package: pkg, title: this.engine.loadedPlugin(pkg)?.manifest.title ?? pkg, note: blocked };
+    if (editingGuide !== undefined) return this.readable(this.marked({ package: pkg, title: this.engine.loadedPlugin(pkg)?.manifest.title ?? pkg, aiGuide: editingGuide }));
+    const guide = this.engine.pluginGuide(pkg);
+    return guide ? this.readable(this.marked(guide)) : { package: pkg, title: pkg, note: MISSING_PLUGIN_NOTE };
+  }
+
+  /**
+   * 편집 화면이 아닌 화면의 짧은 사용법(rawdev 2026-12-09). 이름, 한 줄 소개(purpose), read_content 로 읽을 수 있는지, 전체를 읽는 방법
+   * (fullGuide)이다. 사용법 전체와 넘기는 데이터의 선언(data, dataNotice)은 describeForms 로 읽는다. 사람이 설치한 플러그인의 소개는 올린 사람의
+   * 글이라 감싼다(036 15절).
+   */
+  private briefGuide(pkg: string) {
+    const fullGuide = `describe_document guides: ["${pkg}"]`;
+    if (pkg === LINK_PACKAGE) return { package: pkg, title: 'External connection', purpose: LINK_PURPOSE, fullGuide };
+    const plugin = this.engine.loadedPlugin(pkg);
+    const blocked = this.engine.blockedLine(pkg);
+    if (blocked) return { package: pkg, title: plugin?.manifest.title ?? pkg, note: blocked };
+    if (!plugin) return { package: pkg, title: pkg, note: MISSING_PLUGIN_NOTE };
+    // 소개(list_plugins 의 about)의 첫 문장이다. 소개가 없으면 사용법의 첫 문장이다
+    const purpose = firstSentence(plugin.manifest.about ?? this.engine.pluginGuide(pkg)?.aiGuide ?? '');
+    const installed = isUploaded(plugin);
+    return {
+      package: pkg,
+      title: plugin.manifest.title ?? pkg,
+      ...(installed ? { origin: 'installed' as const, purpose: uploaderLine(purpose) } : { purpose }),
+      ...(this.engine.runner.has(plugin, 'readContent') ? { readContent: true as const } : {}),
+      fullGuide,
+    };
   }
 
   /**
@@ -1217,6 +1323,37 @@ export function screensView(all: InstanceInfo[], groups: GroupInfo[], archived: 
 export const LINK_GUIDE =
   'An external connection instance (aic.link) has no concept operations. While the editing instance is an external connection, only memos and work intent (core. operations) can be used. Before sending, read that tool\'s supported scope with read_link. Send an output with send_artifact, and for a representation already made, compare with update_representation as dry_run and then update. Get the results and what the person edited with observe_representation, and read them with read_reports. Send, update and observe work only while that external connection instance is the editing instance, so switch to it first with propose_switch. To edit the concept, switch to a concept instance with propose_switch.';
 
+/** 편집 화면이 아닌 외부 연결 화면의 한 줄 소개(briefGuide). */
+export const LINK_PURPOSE = 'An external connection screen sends an output to an outside tool (image, design or document tool) and reads back what came of it.';
+
+/** 코어에 없는 플러그인의 사용법 대신 싣는 글. */
+const MISSING_PLUGIN_NOTE = 'This plugin is not in the core on this computer, so its usage could not be included';
+
+/** describe_document 의 조작 목록 옆에 싣는 안내(rawdev 2026-12-09). 목록은 짧은 모양이고 온전한 모양은 describeForms 로 읽는다. */
+export const OPERATIONS_NOTE =
+  'Each operation shows its name, summary and input field names (fields). Which fields are required, what each means and an example are only in the full form. Before you use an operation for the first time in this conversation, read its full form (what each field means, and an example) with describe_document operations: ["name", ...]. One call can ask for several';
+
+/** describe_document 의 조작 한 줄(rawdev 2026-12-09). 칸의 설명과 예(example)는 싣지 않는다. */
+export interface OperationBrief {
+  op: string;
+  summary: string;
+  /** 입력 칸 이름을 ", " 로 이은 것. 꼭 있어야 하는 칸인지는 적지 않는다(설명의 말로 짐작하면 틀린 표시가 생긴다). 칸이 없으면 빈 글이다. */
+  fields: string;
+  usesArtifact?: true;
+}
+
+/** 조작 하나의 짧은 모양(OperationBrief). */
+export function operationBrief(o: OperationDescription): OperationBrief {
+  const fields = Object.keys(o.input ?? {});
+  return { op: o.op, summary: o.summary, fields: fields.join(', '), ...(o.usesArtifact ? { usesArtifact: true as const } : {}) };
+}
+
+/** 한 줄 소개로 쓰는 첫 문장. 마침표, 물음표, 느낌표 뒤에 빈칸이나 끝이 오는 곳까지다. 줄바꿈은 빈칸으로 바꾼다. */
+export function firstSentence(text: string): string {
+  const one = text.replace(/\s+/g, ' ').trim();
+  return /^.*?[.!?](?= |$)/.exec(one)?.[0] ?? one;
+}
+
 /** 낮은 코드로 읽을 때의 안내(033 4.3절). */
 /**
  * 작업 폴더를 정하거나 바꾼 알림의 글(read_changes, work-folder.md 12절 34번). 새 경로와, 화면의 폴더가 그 안으로 함께 바뀐다는 것과, 파일은 옮기지
@@ -1260,7 +1397,10 @@ export const WAITING_MAX = 10;
 export const LAST_CHANGE_LOOKBACK = 50;
 /** read_changes 의 한 줄에 적는 새 record id 의 수(032 26절). */
 export const CREATED_IDS_MAX = 10;
-/** 범위 없는 read_concept 가 메모 글을 모두 싣는 한도(032 26절). 넘으면 개수만 적고 read_memos 로 읽게 한다. */
+/**
+ * 범위 없는 read_concept 가 메모를 모두 싣는 한도(032 26절). 넘으면 개수만 적고 read_memos 로 읽게 한다. 메모 칸을 고르지 않았으면 메모마다
+ * 글의 처음만이다(memoBriefLine).
+ */
 export const MEMO_FULL_MAX = 50;
 /** read_memos 한 쪽의 기본 메모 수와 최대(032 26절). */
 export const MEMO_PAGE_DEFAULT = 50;
@@ -1274,8 +1414,23 @@ const MEMO_FOUND_SPAN = 50;
 /** 찾기의 답에서 첫 줄 다음에 한 번 적는 안내. */
 export const MEMO_FOUND_NOTE = 'Each memo shows its length and pieces around the matches (⏎ is a line break, ... is cut text). Read the full text with ids; a piece can go into find of core.memo.edit as is';
 
-/** 메모 한 줄. read_concept 의 메모 칸, 결과물의 재료 글, read_memos 가 같다. */
+/** 메모 한 줄. 메모 칸을 고른 read_concept, 결과물의 재료 글, ids 를 준 read_memos 가 같다. */
 const memoLineText = (p: MemoPart): string => `- (${p.id}) ${p.body}${p.where}`;
+
+/** 짧은 메모 한 줄에 싣는 글의 처음(코드 포인트, rawdev 2026-12-09). 나머지는 ... 으로 자른다. */
+export const MEMO_HEAD_CHARS = 60;
+/** 쪽 읽기와 메모 칸을 고르지 않은 read_concept 의 답에서 메모 줄 앞에 한 번 적는 안내. */
+export const MEMO_BRIEF_NOTE = 'Each memo shows its length and the start of its text (⏎ is a line break, ... is cut text). Read the full text with ids of read_memos';
+
+/**
+ * 짧은 메모 한 줄(rawdev 2026-12-09). id, 글자 수(코드 포인트), 글의 처음 MEMO_HEAD_CHARS 자, 스티커 칸이다. 글은 찾기의 짧은 글(textSnippet)과
+ * 같은 모양이다. 줄바꿈은 ⏎ 로 적고 잘렸으면 끝에 ... 을 붙인다. 쪽 읽기는 어디에 무엇이 있는지 알려는 것이라 글 전체를 싣지 않는다.
+ */
+function memoBriefLine(p: MemoPart): string {
+  const chars = [...p.body];
+  const head = chars.slice(0, MEMO_HEAD_CHARS).join('').replace(/\r\n|\r|\n/g, '⏎');
+  return `- (${p.id}, ${chars.length} chars) "${head}${chars.length > MEMO_HEAD_CHARS ? '...' : ''}"${p.where}`;
+}
 
 /** 정규식에서 뜻이 있는 글자를 감싼다. */
 const literal = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
