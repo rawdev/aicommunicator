@@ -17,6 +17,7 @@ import type {
   StateSnapshot,
   Violation,
 } from '@aic/plugin-sdk';
+import { applyTextEdits, readTextEdits, textEditFailText, TEXT_EDITS_MAX, type TextEditChange } from '@aic/plugin-sdk';
 import type { Change, PendingChange, RecordValue, Scope } from '@aic/protocol';
 
 const PACKAGE_ID = 'aic.process-log';
@@ -184,6 +185,15 @@ function placed(list: RecordValue[], index: number, self: Change, content: LogFi
 type Out = { changes: Change[]; summary: string };
 type Handler = (s: S, input: Record<string, unknown>, id: (k: number) => string, ctx: CallContext) => Out;
 
+/** log.edit 의 요약에 넣는 바뀐 곳의 수(코어의 메모 고치기와 같다). 나머지는 수만 적는다. 칸 전체는 넣지 않는다. */
+const EDIT_SNIPPETS_SHOWN = 10;
+/** "2 edits: "...바뀐 곳..."; "...바뀐 곳..." (3 places)". 바뀐 곳과 그 둘레만 적는다(코어의 메모 고치기와 같은 모양). */
+function editSummary(changes: TextEditChange[]): string {
+  const shown = changes.slice(0, EDIT_SNIPPETS_SHOWN).map((c) => `"${c.snippet}"${c.count > 1 ? ` (${c.count} places)` : ''}`);
+  const more = changes.length > shown.length ? `; ${changes.length - shown.length} more not shown` : '';
+  return `${changes.length} ${changes.length === 1 ? 'edit' : 'edits'}: ${shown.join('; ')}${more}`;
+}
+
 const OPERATIONS: Record<string, Handler> = {
   'log.add': (s, input, id, ctx) => {
     onlyFields(input, 'log.add', FIELDS);
@@ -212,6 +222,36 @@ const OPERATIONS: Record<string, Handler> = {
       changes: [{ id: r.id, type: TYPE, after }],
       summary: changed.length ? `Edited memo ${r.id} (${changed.map((f) => FIELD_NAME[f]).join(', ')}): ${after.title}` : `Memo ${r.id} (${c.title}): nothing changed`,
     };
+  },
+  /**
+   * 칸 하나의 일부를 찾아 바꾼다(rawdev 2026-12-09). 긴 코드나 정한 것의 몇 곳을 고치려고 칸 전체를 다시 보내지 않게 한다. 찾기는 범위를 준
+   * read_concept 가 보이는 칸 글(LF 로 맞춘 저장한 글)에서 하고, 결과는 log.update 에 넘겨 같은 검사와 한도, 보낸 표시를 거친다.
+   */
+  'log.edit': (s, input, id, ctx) => {
+    onlyFields(input, 'log.edit', ['log', 'field', 'edits']);
+    const r = need(s, input.log);
+    const f = input.field;
+    if (typeof f !== 'string' || !(FIELDS as string[]).includes(f)) throw new Reject('INVALID_INPUT', `log.edit needs field, one of ${FIELDS.join(', ')}`);
+    const field = f as Field;
+    const read = readTextEdits(input.edits);
+    if (!read.ok) throw new Reject('INVALID_INPUT', read.message);
+    const c = r.content as LogContent;
+    const was = c[field];
+    if (!was) throw new Reject('INVALID_INPUT', `Memo ${r.id} has no ${field} to edit. Write it with log.update`);
+    // 저장한 글에는 \r 이 없다(textInput 이 LF 로 맞춘다). 받은 글의 CRLF 도 LF 로 읽어 줄을 걸친 find 가 맞게 한다
+    const lf = (t: string) => t.replace(/\r\n?/g, '\n');
+    const res = applyTextEdits(was, read.edits.map((e) => ({ ...e, find: lf(e.find), replace: lf(e.replace) })));
+    if (!res.ok) throw new Reject('INVALID_INPUT', textEditFailText(res, `Read memo ${r.id} again with its id in the scope of read_concept`));
+    let out: Out;
+    try {
+      out = OPERATIONS['log.update'](s, { log: r.id, [field]: res.text }, id, ctx);
+    } catch (e) {
+      if (e instanceof Reject) throw new Reject(e.code, `After the edits: ${e.message}. Nothing was changed`);
+      throw e;
+    }
+    const after = out.changes[0].after as LogContent | null;
+    if ((after?.[field] ?? '') === was) return out;
+    return { ...out, summary: `Edited memo ${r.id} (${FIELD_NAME[field]}): ${editSummary(res.changes)}` };
   },
   'log.move': (s, input) => {
     onlyFields(input, 'log.move', ['log', 'after']);
@@ -671,6 +711,7 @@ const AI_GUIDE = [
   'When the person presses [Save unsent memos to AiAkiv] in the AiAkiv bar, the screen sends you those memos as a selection with words asking to save them to AiAkiv. Treat it as a request to save to AiAkiv and do steps 2 to 6, with the cost check.',
   'Read this screen as text with read_concept. It has no picture, so read_image and read_content do not apply here.',
   'A full read shows only the start of each field. To read one memo in full, give its memo id in the scope of read_concept.',
+  'To change part of a long field, use log.edit with exact text copied from that full read; use log.update only to rewrite a field whole. The log.edit response shows the changed places, so you do not need to read the memo again.',
   'When the person selects memos on the screen and sends them with words, read them with read_selection. The words are about those memos, for example what to fix in them.',
   'Moving data to and from other screens: export_data gives the memos as a list with title, decided, why and code, in list order; the sent marks are not exported, because they record saves from this log. import_data takes a list with title and decided (both required), why and code, and adds each item as a memo at the end with no sent mark. Importing again from the same screen updates the memos made before instead of adding new ones; a field the data does not carry stays as it is, and an updated memo that was saved to AiAkiv shows edited after saving. An imported memo is not saved to AiAkiv until you do steps 2 to 6.',
 ].join(' ');
@@ -709,8 +750,19 @@ const DESCRIPTION: Description = {
         why: 'New reason. Leave it out to keep it. null or empty text clears it',
         code: 'New code. Leave it out to keep it. null or empty text clears it',
       },
-      summary: 'Changes only the fields given. The id and the order stay the same',
+      summary: 'Changes only the fields given. The id and the order stay the same. To change part of a long field, use log.edit',
       example: [{ op: 'log.update', input: { log: 'lg1', why: 'There is no server to install, and one file is easy to move.' } }],
+    },
+    {
+      op: 'log.edit',
+      input: {
+        log: 'Memo id',
+        field: 'The field to change: title, decided, why or code',
+        edits: `List of { find, replace, all? }, up to ${TEXT_EDITS_MAX}. find is exact text of that field as read_concept shows it with the memo id in scope. Without all, find must match one place; all: true changes every place. Edits apply in order`,
+      },
+      summary:
+        'Changes part of one field without sending the whole field. If a find does not match, nothing changes. The result is checked like log.update (limits included). The response shows only the changed places, so you do not need to read the memo again',
+      example: [{ op: 'log.edit', input: { log: 'lg2', field: 'code', edits: [{ find: 'backup/aic.sqlite', replace: 'backup/aic-1.sqlite' }] } }],
     },
     {
       op: 'log.move',
@@ -748,7 +800,7 @@ const logic: PluginLogic = {
   initialize: () => [],
   plan(state, op, ctx): PlanResult {
     const handler = OPERATIONS[op.op];
-    if (!handler) return { error: 'INVALID_INPUT', summary: `Unknown operation ${op.op}. The operations are log.add, log.update, log.move, log.remove and log.markSent` };
+    if (!handler) return { error: 'INVALID_INPUT', summary: `Unknown operation ${op.op}. The operations are log.add, log.update, log.edit, log.move, log.remove and log.markSent` };
     const id = (k: number) => (k === 0 && op.as ? op.as : `$~${ctx.stepIndex}.${k}`);
     // 코어는 한 요청의 요약을 빈칸으로 잇는다. 조작마다 문장으로 끝내야 이어 읽힌다
     return run(() => {

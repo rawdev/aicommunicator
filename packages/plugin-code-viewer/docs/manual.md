@@ -26,4 +26,6 @@ Use **Add code** to paste a snippet. Use **Edit** to change its name, language o
 
 ## For the AI
 
-The AI adds code with `snippet.add` and changes it with `snippet.update`. If `snippet.add` has no language, the plugin guesses it from the title's file extension, or uses `text`. A general concept read lists the snippets. A scoped read with a snippet id returns its full source.
+The AI adds code with `snippet.add`. To change part of the source, it uses `snippet.edit` with `edits: [{ find, replace, all? }]`, where `find` is exact text copied from a read. Edits apply in order. Without `all`, `find` must match one place, and if any `find` does not match, nothing changes. The result is checked like `snippet.update`, and the response shows only the changed places. The AI uses `snippet.update` only to replace the title, the language or the whole source. If `snippet.add` has no language, the plugin guesses it from the title's file extension, or uses `text`.
+
+A general concept read lists the snippets with their line counts. A scoped read with a snippet id returns its full source. To read only some lines of a long snippet, the AI gives the snippet id with a line range, such as `code3:120-180`. The first line number is written once above the text, not on every line, so the text can be copied into `find` as it is.

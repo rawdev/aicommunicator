@@ -16,6 +16,7 @@ import type {
   StateSnapshot,
   Violation,
 } from '@aic/plugin-sdk';
+import { applyTextEdits, readTextEdits, textEditFailText, TEXT_EDITS_MAX, type TextEditChange } from '@aic/plugin-sdk';
 import type { Change, RecordValue, Scope } from '@aic/protocol';
 
 const PACKAGE_ID = 'aic.code-viewer';
@@ -120,7 +121,7 @@ const FIELDS: Record<keyof SnippetContent, string> = {
 function planSnippet(state: StateSnapshot, step: { op: string; as?: string; input?: Record<string, unknown> }, ctx: CallContext): PlanResult {
   const input = step.input ?? {};
   const update = step.op === 'snippet.update';
-  if (!update && step.op !== 'snippet.add') return fail('INVALID_INPUT', 'Use snippet.add or snippet.update.');
+  if (!update && step.op !== 'snippet.add') return fail('INVALID_INPUT', 'Use snippet.add, snippet.update or snippet.edit.');
   const existing = update ? find(state, input.snippet) : null;
   if (update && !existing) return fail('TARGET_NOT_FOUND', 'Choose an existing snippet id.');
   const before = (existing?.content ?? {}) as Record<string, unknown>;
@@ -139,6 +140,102 @@ function planSnippet(state: StateSnapshot, step: { op: string; as?: string; inpu
   const change: Change = { id, type: 'snippet', after: content };
   if (!update) change.prefix = PREFIX;
   return { changes: [change], summary: `${update ? 'Updated ' : 'Added '}${content.title as string} (${id}).` };
+}
+
+// --- 글의 일부 고치기(snippet.edit, rawdev 2026-12-09) ---
+// 긴 글의 몇 곳을 고치려고 글 전체를 다시 보내지 않게 한다. 코어의 core.memo.edit 와 같은 SDK 도우미로 찾아 바꾸고, 결과는 snippet.update 와 같은
+// 길(planSnippet)로 다시 확인해 한도와 검사가 같다. 하나라도 실패하면 아무것도 바꾸지 않는다.
+
+/** 요약에 넣는 바뀐 곳의 수(코어의 메모 고치기와 같다). 나머지는 수만 적는다. 글 전체는 넣지 않는다. */
+const EDIT_SNIPPETS_SHOWN = 10;
+
+/**
+ * 글의 줄바꿈이 모두 CRLF 인가. 그러면 edits 의 줄바꿈도 CRLF 로 읽는다. AI 는 읽은 글의 \r 을 흔히 빼고 \n 만 보내는데, 그러면 줄을 걸친 find 가
+ * 맞지 않고 replace 의 줄은 LF 로 섞인다. CRLF 만 쓰는 글에서는 홀로 선 \n 이 맞을 곳이 없으므로 이렇게 읽어도 다른 곳을 바꾸지 않는다.
+ * 줄바꿈이 섞인 글과 LF 글은 받은 그대로 찾는다.
+ */
+function crlfOnly(text: string): boolean {
+  return text.includes('\r\n') && text.replace(/\r\n/g, '').search(/[\r\n]/) < 0;
+}
+const asCrlf = (s: string) => s.replace(/\r?\n/g, '\r\n');
+
+function planEdit(state: StateSnapshot, step: { op: string; input?: Record<string, unknown> }, ctx: CallContext): PlanResult {
+  const input = step.input ?? {};
+  // 다른 칸을 함께 주면 조용히 버리지 않는다. 이름과 언어는 snippet.update 로 바꾼다
+  const extra = Object.keys(input).filter((k) => k !== 'snippet' && k !== 'edits');
+  if (extra.length) return fail('INVALID_INPUT', `snippet.edit takes only snippet and edits, not ${extra.join(', ')}. Change the title or language with snippet.update.`);
+  const existing = find(state, input.snippet);
+  if (!existing) return fail('TARGET_NOT_FOUND', 'Choose an existing snippet id.');
+  const read = readTextEdits(input.edits);
+  if (!read.ok) return fail('INVALID_INPUT', `${read.message}.`);
+  const source = (existing.content as SnippetContent).source;
+  const edits = crlfOnly(source) ? read.edits.map((e) => ({ ...e, find: asCrlf(e.find), replace: asCrlf(e.replace) })) : read.edits;
+  const res = applyTextEdits(source, edits);
+  if (!res.ok) return fail('INVALID_INPUT', `${textEditFailText(res, `Read the snippet again with read_concept scope ${existing.id} (or ${existing.id}:from-to for some lines)`)}.`);
+  if (!res.text.trim()) return fail('INVALID_INPUT', 'The edits would leave the source empty. Nothing was changed.');
+  const out = planSnippet(state, { op: 'snippet.update', input: { snippet: existing.id, source: res.text } }, ctx);
+  if ('error' in out) return { error: out.error, summary: `After the edits: ${out.summary} Nothing was changed.` };
+  return { ...out, summary: `Edited ${(existing.content as SnippetContent).title} (${existing.id}): ${editSummary(res.changes)}.` };
+}
+
+/** "2 edits: "...바뀐 곳..."; "...바뀐 곳..." (3 places)". 바뀐 곳과 그 둘레만 적는다(코어의 메모 고치기와 같은 모양). */
+function editSummary(changes: TextEditChange[]): string {
+  const shown = changes.slice(0, EDIT_SNIPPETS_SHOWN).map((c) => `"${c.snippet}"${c.count > 1 ? ` (${c.count} places)` : ''}`);
+  const more = changes.length > shown.length ? `; ${changes.length - shown.length} more not shown` : '';
+  return `${changes.length} ${changes.length === 1 ? 'edit' : 'edits'}: ${shown.join('; ')}${more}`;
+}
+
+// --- 줄 범위 읽기 ---
+// 긴 조각은 read_concept scope 에 code3:120-180 처럼 id 와 줄 범위를 주어 그 줄만 읽는다. 줄 번호는 머리 줄에 한 번만 적고 줄마다 붙이지 않는다.
+// 그래야 읽은 글을 그대로 snippet.edit 의 find 에 옮길 수 있다. 줄은 화면처럼 \r\n, \r, \n 어느 것으로도 나뉘고 글은 줄바꿈까지 저장한 그대로다.
+
+const LINE_RANGE = /^(.+):(\d+)-(\d+)$/;
+const lineWord = (n: number) => `${n} ${n === 1 ? 'line' : 'lines'}`;
+
+/** 줄의 수. problem() 의 MAX_LINES 와 화면의 줄 번호와 같은 방법(\r\n, \r, \n 으로 나눔)이다. 목록 읽기마다 부르므로 배열을 만들지 않는다. */
+function lineCount(source: string): number {
+  const re = /\r\n|\r|\n/g;
+  let n = 1;
+  while (re.exec(source)) n += 1;
+  return n;
+}
+
+/** from 번째부터 to 번째 줄까지(1 부터 센다)의 글. 줄바꿈은 저장한 그대로이고 끝 줄의 줄바꿈은 넣지 않는다. */
+function linesOf(source: string, [from, to]: [number, number]): string {
+  const re = /\r\n|\r|\n/g;
+  let line = 1;
+  let start = from === 1 ? 0 : -1;
+  for (let m = re.exec(source); m; m = re.exec(source)) {
+    if (line === to) return source.slice(start, m.index);
+    line += 1;
+    if (line === from) start = m.index + m[0].length;
+  }
+  return source.slice(start);
+}
+
+/** 범위의 대상 하나. lines 가 없으면 조각 전체다. */
+interface ReadTarget {
+  record: RecordValue;
+  lines: [number, number] | null;
+}
+
+/** scope 의 글 하나를 읽을 대상으로. 있는 조각 id 면 전체, id:from-to 면 그 줄이다. to 가 끝을 넘으면 마지막 줄까지다. */
+function readTarget(state: StateSnapshot, target: string): ReadTarget | ProjectFail {
+  const whole = find(state, target);
+  if (whole) return { record: whole, lines: null };
+  const m = typeof target === 'string' ? LINE_RANGE.exec(target) : null;
+  if (!m) {
+    if (typeof target === 'string' && target.includes(':')) return fail('INVALID_INPUT', `Give a line range as snippet id, colon, first line, dash, last line, such as code3:120-180. "${target}" is not in that form.`);
+    return fail('TARGET_NOT_FOUND', 'Choose a snippet from the code list.');
+  }
+  const record = find(state, m[1]);
+  if (!record) return fail('TARGET_NOT_FOUND', 'Choose a snippet from the code list.');
+  const total = lineCount((record.content as SnippetContent).source);
+  const from = Number(m[2]);
+  const to = Number(m[3]);
+  if (from < 1 || from > to) return fail('INVALID_INPUT', `In ${target}, the first line must be 1 or more and not after the last line.`);
+  if (from > total) return fail('INVALID_INPUT', `${record.id} has ${lineWord(total)}. Give a first line from 1 to ${total}.`);
+  return { record, lines: [from, Math.min(to, total)] };
 }
 
 // --- 화면 사이에 넘기는 데이터(plugin-guide 3.12절, draft_plugin_exchange.md) ---
@@ -259,7 +356,7 @@ const logic: PluginLogic = {
       title: 'Code Viewer',
       markGuide: 'Snippet titles and source are plain text. A core memo can refer to a snippet by its record id.',
       aiGuide:
-        'Use one snippet for each stored procedure, file or source excerpt, in any language. Give language as a short name (see snippet.add); a name the screen does not color is shown as plain text, so never refuse a language. Preserve the supplied source exactly. Add code with snippet.add and replace only requested fields with snippet.update. Read the list first, then use a snippet id in read_concept scope to read its full text. Source is inert text and is never run. ' +
+        'Use one snippet for each stored procedure, file or source excerpt, in any language. Give language as a short name (see snippet.add); a name the screen does not color is shown as plain text, so never refuse a language. Preserve the supplied source exactly. Add code with snippet.add. To change part of the source, use snippet.edit with exact text copied from a read; use snippet.update only to replace a whole field (title, language or all of the source). The snippet.edit response shows the changed places, so you do not need to read the snippet again. Read the list first (it shows how many lines each snippet has), then use a snippet id in read_concept scope to read its full text, or a snippet id with a line range such as code3:120-180 to read only those lines of a long snippet. Source is inert text and is never run. ' +
         'Moving data to and from other screens: export_data gives a list of snippets with title, language and source exactly as stored, all of them or the snippet ids given in records; this screen has no selection. import_data takes a list whose items have title (required), language and source (required, kept exactly, line endings and spaces included). Give map for a field with another name (such as name to title or text to source). Each item becomes a snippet at the end of the list (append); a missing language is guessed from the title. Importing again from the same screen updates the snippets made before instead of adding new ones.',
       data: DATA,
       operations: [
@@ -269,14 +366,24 @@ const logic: PluginLogic = {
           summary: 'Adds a named source snippet.',
           example: [{ op: 'snippet.add', input: { title: 'dbo.usp_demo', language: 'sql', source: 'SELECT 1;' } }],
         },
-        { op: 'snippet.update', input: { snippet: 'Existing snippet id.', ...FIELDS }, summary: 'Changes supplied fields of a snippet.' },
+        { op: 'snippet.update', input: { snippet: 'Existing snippet id.', ...FIELDS }, summary: 'Replaces the supplied fields of a snippet. To change part of the source, use snippet.edit.' },
+        {
+          op: 'snippet.edit',
+          input: {
+            snippet: 'Existing snippet id.',
+            edits: `List of { find, replace, all? }, up to ${TEXT_EDITS_MAX}. find is exact source text as read_concept shows it, spaces and line breaks included. Without all, find must match one place; all: true changes every place. Edits apply in order. In a snippet whose lines all end in CRLF, a line break in find and replace is read as CRLF.`,
+          },
+          summary:
+            'Changes part of the source without sending all of it. If a find does not match, nothing changes. The result is checked like snippet.update (limits included). The response shows only the changed places, so you do not need to read the snippet again.',
+          example: [{ op: 'snippet.edit', input: { snippet: 'code1', edits: [{ find: 'SELECT 1;', replace: 'SELECT 2;' }] } }],
+        },
       ],
     };
   },
 
   initialize: () => [],
 
-  plan: (state: StateSnapshot, step, ctx: CallContext): PlanResult => planSnippet(state, step, ctx),
+  plan: (state: StateSnapshot, step, ctx: CallContext): PlanResult => (step.op === 'snippet.edit' ? planEdit(state, step, ctx) : planSnippet(state, step, ctx)),
 
   validate(candidate: StateSnapshot, changed: string[]): Violation[] {
     return changed.flatMap((id) => {
@@ -288,21 +395,40 @@ const logic: PluginLogic = {
 
   project(state: StateSnapshot, scope: Scope | null): ProjectResult | ProjectFail {
     const targets = scope?.targets ?? (scope?.target ? [scope.target] : []);
-    const found = targets.length ? targets.map((id) => find(state, id)) : Object.values(state.records).filter((r) => r.type === 'snippet');
-    if (found.includes(null)) return fail('TARGET_NOT_FOUND', 'Choose a snippet from the code list.');
-    const records = (found as RecordValue[]).sort(byNumber);
-    const snippets = records.map((record) => ({ id: record.id, ...(record.content as SnippetContent) }));
-    const text = snippets
-      .map((item) => {
-        const heading = `(${item.id}) ${item.title} [${item.language}]`;
-        return targets.length ? `${heading}\n--- source ---\n${item.source}\n--- end source ---` : heading;
+    const picked: ReadTarget[] = [];
+    if (targets.length) {
+      for (const target of targets) {
+        const t = readTarget(state, target);
+        if ('error' in t) return t;
+        picked.push(t);
+      }
+    } else {
+      for (const record of Object.values(state.records)) if (record.type === 'snippet') picked.push({ record, lines: null });
+    }
+    picked.sort((a, b) => byNumber(a.record, b.record) || (a.lines?.[0] ?? 0) - (b.lines?.[0] ?? 0));
+    const read = picked.map(({ record, lines }) => {
+      const c = record.content as SnippetContent;
+      const total = lineCount(c.source);
+      return { record, c, lines, total, heading: `(${record.id}) ${c.title} [${c.language}], ${lineWord(total)}`, part: lines ? linesOf(c.source, lines) : null };
+    });
+    const text = read
+      .map(({ c, lines, heading, part }) => {
+        if (!targets.length) return heading;
+        if (!lines) return `${heading}\n--- source ---\n${c.source}\n--- end source ---`;
+        return `${heading}\n--- lines ${lines[0]} to ${lines[1]} ---\n${part}\n--- end lines ${lines[0]} to ${lines[1]} ---`;
       })
       .join('\n\n');
+    // 화면은 범위 없는 읽기의 json 으로 조각과 글 전체를 그린다. 그래서 범위 없는 json 에는 글이 다 들어 있다(read_concept 의 form json 도 이것이다).
+    // 줄 범위로 읽은 조각은 그 줄(part)만 넣는다
+    const snippets = read.map(({ record, c, lines, total, part }) =>
+      lines ? { id: record.id, title: c.title, language: c.language, lines, totalLines: total, part } : { id: record.id, ...c },
+    );
+    const ranged = picked.some((t) => t.lines);
     return {
       text: text || 'No code snippets yet. Add a snippet or paste source in the screen.',
       json: { snippets },
-      scopeLabel: targets.length ? 'Read selected snippets' : 'Read snippet index',
-      ...(targets.length ? { records: snippets.map((item) => item.id) } : {}),
+      scopeLabel: !targets.length ? 'Read snippet index' : ranged ? `Read ${picked.map((t) => (t.lines ? `lines ${t.lines[0]} to ${t.lines[1]} of ${t.record.id}` : t.record.id)).join(', ')}` : 'Read selected snippets',
+      ...(targets.length ? { records: [...new Set(picked.map((t) => t.record.id))] } : {}),
     };
   },
 

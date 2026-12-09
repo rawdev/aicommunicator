@@ -34,7 +34,7 @@ Write one decision per memo.
 | Feature | What you do | What the AI does |
 | --- | --- | --- |
 | Add a memo | Click [+ Memo], write a title and a decision, then click [Add] | Adds it with `log.add`. Several memos go in one request |
-| Edit a memo | Click the pencil (✎) button on the memo, edit the fields, then click [Save] | Gives `log.update` the memo id and only the fields to change |
+| Edit a memo | Click the pencil (✎) button on the memo, edit the fields, then click [Save] | Gives `log.update` the memo id and only the fields to change. To change part of a long field, it gives `log.edit` the memo id, the field and `edits: [{ find, replace, all? }]` with exact text copied from a full read of the memo, so it does not send the whole field again. If any `find` does not match, nothing changes |
 | Clear a reason or code | Click the pencil button, empty that field, then save | Gives that field to `log.update` as `null` or empty text |
 | Change the order | Click ↑ or ↓ on the memo | Gives `log.move` the id of the memo that comes before in `after`. `null` means the top. Leaving it out means the end |
 | Remove a memo | Click ×, then click it once more to confirm | Asks you first, then removes it with `log.remove` |

@@ -82,6 +82,7 @@ The write-up is written in the language you use with the AI, even though the gui
 | --- | --- | --- |
 | `log.add` | `title`, `decided`, `why` (optional), `code` (optional) | Adds a memo at the end of the list. Ids look like `lg1` and `lg2` |
 | `log.update` | `log`, the fields to change | Changes only the fields given. `why` and `code` are cleared by null or empty text |
+| `log.edit` | `log`, `field` (`title`, `decided`, `why` or `code`), `edits` (`[{ find, replace, all? }]`) | Changes part of one field by exact find and replace, in order. Without `all`, `find` must match one place. If any `find` does not match, nothing changes. The result has the same checks as `log.update`, and the summary shows only the changed places |
 | `log.move` | `log`, `after` | Moves the memo after the `after` memo. `null` means the top. Leaving it out means the end |
 | `log.remove` | `log` | Removes the memo |
 | `log.markSent` | `logs`, `representation`, `to` (optional, AiAkiv), `at` (optional) | Marks memos as saved after a send succeeded. It sends nothing. `representation: null` clears a wrong mark |

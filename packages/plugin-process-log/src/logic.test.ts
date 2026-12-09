@@ -49,7 +49,7 @@ test('manifest 는 검사를 지나고, describe 의 id 와 버전이 manifest �
   const d = runner.call(processLog, 'describe', []);
   assert.equal(d.id, manifest.id);
   assert.equal(d.version, manifest.version);
-  assert.deepEqual(d.operations.map((o) => o.op), ['log.add', 'log.update', 'log.move', 'log.remove', 'log.markSent']);
+  assert.deepEqual(d.operations.map((o) => o.op), ['log.add', 'log.update', 'log.edit', 'log.move', 'log.remove', 'log.markSent']);
   // aiGuide 에 3.1절과 2절의 흐름이 있다
   for (const word of ['Decide with the person what to keep', 'one decision per memo', 'what, why and what to do next', 'Do not copy the conversation', 'secrets (keys, tokens, passwords)', 'language the person uses', 'begin_generation', 'finish_generation', 'read_link', 'send_artifact', 'update_representation', 'apply', 'propose_switch', 'go back to the instance you were working in', 'Two different requests: writing a memo here and saving to AiAkiv', 'Never tell the person a memo is saved to AiAkiv until the send succeeded', 'Do not use an AiAkiv memory tool', 'call log.markSent', 'Do not mark memos when the send failed', '[Save unsent memos to AiAkiv]', 'options.entities', 'the same spelling as earlier records', '[Connect AiAkiv]', 'Never ask the person for keys, tokens or passwords', '[Change] in the AiAkiv bar', 'read_selection', 'Read this screen as text with read_concept', 'read_image and read_content do not apply']) {
     assert.ok(d.aiGuide.includes(word), word);
@@ -107,7 +107,7 @@ test('입력을 믿지 않는다: 칸마다 모양과 길이를 확인해 고치
   assert.match(f.summary, /same as a temporary name/);
   fail(await w.apply(w.ai, await w.latest(), [{ op: 'log.add', as: '$b', input: { title: '제목', decided: '정함', code: '$b' } }]), 'INVALID_INPUT');
   // 모르는 조작
-  assert.match(fail(await w.apply(w.ai, await w.latest(), [{ op: 'item.add', input: {} }]), 'INVALID_INPUT').summary, /log\.add, log\.update, log\.move, log\.remove and log\.markSent/);
+  assert.match(fail(await w.apply(w.ai, await w.latest(), [{ op: 'item.add', input: {} }]), 'INVALID_INPUT').summary, /log\.add, log\.update, log\.edit, log\.move, log\.remove and log\.markSent/);
 });
 
 test('log.update: 준 칸만 고치고 why 와 code 는 null 이나 빈 글로 지우며, 바꿀 칸이 없거나 없는 메모면 거절한다', async () => {
@@ -132,6 +132,93 @@ test('log.update: 준 칸만 고치고 why 와 code 는 null 이나 빈 글로 �
   ]));
   assert.equal((await content(w, made.ids.$n))!.decided, '고침');
   assert.deepEqual(await w.rebuild(), { ok: true, differences: [] });
+});
+
+/** 줄마다 "step N" 인 코드. */
+const steps = (n: number) => Array.from({ length: n }, (_, i) => `step ${i + 1}`).join('\n');
+
+test('log.edit: 칸 하나의 찾은 곳만 차례대로 바꾸고, 요약에는 바뀐 곳의 짧은 글만 있다. 범위 읽기의 글을 그대로 find 에 쓸 수 있다', async () => {
+  const w = await world('sqlite::memory:', [processLog]);
+  const s = await sample(w);
+  const code = `${steps(60)}\n# marker\n${steps(60)}`;
+  ok(await w.apply(w.ai, s.rev, [{ op: 'log.update', input: { log: s.$백업, code } }]));
+  const edit = async (input: Record<string, unknown>) => w.apply(w.ai, await w.latest(), [{ op: 'log.edit', input }]);
+
+  const r = ok(await edit({ log: s.$백업, field: 'code', edits: [{ find: '# marker', replace: '# changed marker' }] }));
+  assert.match(r.summary, /^Edited memo lg2 \(code\): 1 edit: "\.\.\.[^"]*step 60⏎# changed marker⏎step 1⏎[^"]*\.\.\."\.$/);
+  assert.ok(r.summary.length < 200, r.summary);
+  assert.ok(!r.summary.includes('step 30'), '칸 전체를 요약에 넣지 않는다');
+  assert.equal((await content(w, s.$백업))!.code, code.replace('# marker', '# changed marker'));
+
+  // 차례대로 적용하고(둘째는 첫째가 만든 글을 찾는다), all 은 모든 곳을 바꾸며 그 수를 적는다
+  const many = ok(await edit({ log: s.$백업, field: 'code', edits: [{ find: 'changed marker', replace: 'edited marker' }, { find: '# edited', replace: '# final' }, { find: 'step 7\n', replace: 'step seven\n', all: true }] }));
+  assert.match(many.summary, /^Edited memo lg2 \(code\): 3 edits: "[^"]*# edited marker[^"]*"; "[^"]*# final marker[^"]*"; "[^"]*step seven[^"]*" \(2 places\)\.$/);
+  assert.equal((await content(w, s.$백업))!.code, code.replace('# marker', '# final marker').split('step 7\n').join('step seven\n'));
+
+  // 범위를 준 읽기의 정한 것을 그대로 find 에 넣으면 맞는다. 다른 칸은 그대로다
+  const full = await logText(w, 'ai', s.$저장);
+  const decided = full.split('\nDecision:\n')[1].split('\nReason:')[0];
+  ok(await edit({ log: s.$저장, field: 'decided', edits: [{ find: decided, replace: `${decided} 백업은 따로 한다.` }] }));
+  assert.deepEqual(await content(w, s.$저장), { title: '저장은 SQLite 한 파일로', decided: '작업 데이터는 데이터 폴더의 SQLite 파일 하나에 둔다. 백업은 따로 한다.', why: '설치할 서버가 없어야 개인 컴퓨터에서 바로 켤 수 있다.', order: 1024 });
+  // 정한 것의 이름으로 요약에 적는다(decided 는 decision, why 는 reason)
+  assert.match(ok(await edit({ log: s.$저장, field: 'why', edits: [{ find: '바로', replace: '곧바로' }] })).summary, /^Edited memo lg1 \(reason\): 1 edit: "[^"]*곧바로[^"]*"\.$/);
+  // 받은 글의 CRLF 는 LF 로 읽는다. 제목도 고칠 수 있다
+  ok(await edit({ log: s.$백업, field: 'code', edits: [{ find: '# final marker\r\nstep 1\r\n', replace: '# final marker\r\nstep one\r\n' }] }));
+  assert.ok((await content(w, s.$백업))!.code!.includes('\n# final marker\nstep one\nstep 2\n'));
+  ok(await edit({ log: s.$이름, field: 'title', edits: [{ find: '규칙', replace: '원칙' }] }));
+  assert.equal((await content(w, s.$이름))!.title, '작업 이름 원칙');
+  // 같은 요청에서 더한 메모를 임시 이름으로 고친다
+  const made = ok(await w.apply(w.ai, await w.latest(), [
+    { op: 'log.add', as: '$n', input: { title: '새 메모', decided: '처음 정한 것' } },
+    { op: 'log.edit', input: { log: '$n', field: 'decided', edits: [{ find: '처음', replace: '고쳐' }] } },
+  ]));
+  assert.equal((await content(w, made.ids.$n))!.decided, '고쳐 정한 것');
+  assert.deepEqual(await w.rebuild(), { ok: true, differences: [] });
+});
+
+test('log.edit: 맞는 곳이 없거나 여럿이면 아무것도 바꾸지 않고, 결과는 log.update 와 같은 검사와 한도를 지난다', async () => {
+  const w = await world('sqlite::memory:', [processLog]);
+  const s = await sample(w);
+  const edit = async (input: Record<string, unknown>) => w.apply(w.ai, await w.latest(), [{ op: 'log.edit', input }]);
+  const before = await content(w, s.$저장);
+  const none = fail(await edit({ log: s.$저장, field: 'decided', edits: [{ find: 'SQLite', replace: 'sqlite' }, { find: '없는 글', replace: 'x' }] }), 'INVALID_INPUT');
+  assert.match(none.summary, /^edits\[1\]: find matches no place \(0 matches\)\. Edits apply in order[^]*Read memo lg1 again with its id in the scope of read_concept[^]*Nothing was changed$/);
+  const two = fail(await edit({ log: s.$백업, field: 'code', edits: [{ find: 'aic.sqlite', replace: 'x' }] }), 'INVALID_INPUT');
+  assert.match(two.summary, /^edits\[0\]: find matches 2 places\.[^]*all: true[^]*Nothing was changed$/);
+  assert.deepEqual(await content(w, s.$저장), before, '실패한 요청은 앞의 맞은 고침도 남기지 않는다');
+
+  const cases: Array<[string, Record<string, unknown>, string, RegExp]> = [
+    ['칸 없음', { log: s.$저장, edits: [{ find: 'a', replace: 'b' }] }, 'INVALID_INPUT', /log\.edit needs field, one of title, decided, why, code/],
+    ['모르는 칸 이름', { log: s.$저장, field: 'reason', edits: [{ find: 'a', replace: 'b' }] }, 'INVALID_INPUT', /needs field/],
+    ['모르는 입력 칸', { log: s.$저장, field: 'why', text: 'x', edits: [{ find: 'a', replace: 'b' }] }, 'INVALID_INPUT', /log\.edit has unknown fields: text/],
+    ['빈 edits', { log: s.$저장, field: 'why', edits: [] }, 'INVALID_INPUT', /edits must be a non-empty list/],
+    ['다른 도구의 칸 이름', { log: s.$저장, field: 'why', edits: [{ old_string: 'a', new_string: 'b' }] }, 'INVALID_INPUT', /unknown fields: old_string, new_string/],
+    ['빈 find', { log: s.$저장, field: 'why', edits: [{ find: '', replace: 'b' }] }, 'INVALID_INPUT', /find is empty/],
+    ['없는 칸 글', { log: s.$이름, field: 'why', edits: [{ find: 'a', replace: 'b' }] }, 'INVALID_INPUT', /Memo lg3 has no why to edit\. Write it with log\.update/],
+    ['없는 메모', { log: 'lg99', field: 'why', edits: [{ find: 'a', replace: 'b' }] }, 'TARGET_NOT_FOUND', /Memo lg99 was not found/],
+    ['정한 것 한도', { log: s.$저장, field: 'decided', edits: [{ find: '둔다.', replace: '가'.repeat(4000) }] }, 'INVALID_INPUT', /^After the edits: decided is \d+ characters, over the limit of 4000\.[^]*Nothing was changed$/],
+    ['정한 것을 비움', { log: s.$저장, field: 'decided', edits: [{ find: '작업 데이터는 데이터 폴더의 SQLite 파일 하나에 둔다.', replace: '' }] }, 'INVALID_INPUT', /^After the edits: decided is empty/],
+    ['제목에 줄바꿈', { log: s.$저장, field: 'title', edits: [{ find: '한 파일로', replace: '한\n파일로' }] }, 'INVALID_INPUT', /After the edits: Write title on one line/],
+  ];
+  for (const [what, input, code, reason] of cases) assert.match(fail(await edit(input), code).summary, reason, what);
+  assert.deepEqual(await content(w, s.$저장), before);
+  // 코드는 20,000자까지 받는다
+  ok(await w.apply(w.ai, await w.latest(), [{ op: 'log.update', input: { log: s.$백업, code: `${'x'.repeat(19990)}\nEND` } }]));
+  assert.match(fail(await edit({ log: s.$백업, field: 'code', edits: [{ find: 'END', replace: 'E'.repeat(10) }] }), 'INVALID_INPUT').summary, /over the limit of 20000/);
+  ok(await edit({ log: s.$백업, field: 'code', edits: [{ find: 'END', replace: 'E'.repeat(9) }] }));
+  // 까닭과 코드를 모두 지우면 log.update 처럼 그 칸이 없어진다
+  ok(await edit({ log: s.$저장, field: 'why', edits: [{ find: '설치할 서버가 없어야 개인 컴퓨터에서 바로 켤 수 있다.', replace: '' }] }));
+  assert.deepEqual(Object.keys((await content(w, s.$저장))!), ['title', 'decided', 'order']);
+  // 다듬은 결과가 지금과 같으면 바뀐 것이 없다
+  assert.match(ok(await edit({ log: s.$이름, field: 'decided', edits: [{ find: '정한다.', replace: '정한다.  ' }] })).summary, /^Memo lg3 \(작업 이름 규칙\): nothing changed\.$/);
+});
+
+test('log.edit: 보낸 메모의 칸을 고치면 log.update 처럼 보낸 뒤 고침이 된다', async () => {
+  const w = await world('sqlite::memory:', [processLog]);
+  const s = await sample(w);
+  ok(await w.apply(w.ai, s.rev, [{ op: 'log.markSent', input: { logs: [s.$저장], representation: 'r-1a2b' } }]));
+  ok(await w.apply(w.ai, await w.latest(), [{ op: 'log.edit', input: { log: s.$저장, field: 'decided', edits: [{ find: '하나에', replace: '한 개에' }] } }]));
+  assert.deepEqual((await content(w, s.$저장) as Content & { sent?: unknown }).sent, { to: 'AiAkiv', representation: 'r-1a2b', changed: true });
 });
 
 test('log.move: 대개 옮긴 메모 하나만 바뀌고, 사이에 자리가 없으면 모두 다시 매기며 차례는 그대로다', async () => {

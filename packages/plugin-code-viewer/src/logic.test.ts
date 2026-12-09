@@ -84,10 +84,164 @@ test('읽기: 전체는 목록만, 범위를 주면 그 조각의 글 전체', a
     ]),
   );
   const index = await read(w);
-  assert.match(index, /\(code1\) login \[sql\]\n\n\(code2\) main\.rs \[rust\]/);
+  assert.match(index, /\(code1\) login \[sql\], 5 lines\n\n\(code2\) main\.rs \[rust\], 1 line/);
   assert.ok(!index.includes('CREATE PROCEDURE'), '목록에는 글이 없다');
   const one = await read(w, 'code1');
-  assert.ok(one.includes(`--- source ---\n${PROC}\n--- end source ---`));
+  assert.ok(one.includes(`(code1) login [sql], 5 lines\n--- source ---\n${PROC}\n--- end source ---`));
+});
+
+/** 줄마다 "line N" 인 글. 끝 줄 뒤에 줄바꿈이 없다. */
+const numbered = (n: number, eol = '\n') => Array.from({ length: n }, (_, i) => `line ${i + 1}`).join(eol);
+const readScope = async (w: World, scope: { target: string } | { targets: string[] }) => await w.reads.readConcept(w.ai, scope);
+
+test('줄 범위 읽기: id:from-to 는 그 줄만 저장한 그대로 주고, 줄 번호는 머리 줄에만 있어 읽은 글을 find 에 그대로 쓸 수 있다', async () => {
+  const w = await world('sqlite::memory:', [codeViewer]);
+  ok(
+    await w.apply(w.ai, w.first, [
+      { op: 'snippet.add', input: { title: 'long.sql', source: numbered(300) } },
+      { op: 'snippet.add', input: { title: 'proc.sql', source: PROC } },
+    ]),
+  );
+  const part = await readScope(w, { target: 'code1:120-122' });
+  const text = part.text.split('\nMemo box')[0];
+  assert.ok(text.includes('(code1) long.sql [sql], 300 lines\n--- lines 120 to 122 ---\nline 120\nline 121\nline 122\n--- end lines 120 to 122 ---'), text);
+  assert.ok(!text.includes('line 119\n') && !text.includes('line 123'), '범위 밖의 줄은 없다');
+  assert.match(text, /Read lines 120 to 122 of code1/);
+  assert.deepEqual(part.body, { snippets: [{ id: 'code1', title: 'long.sql', language: 'sql', lines: [120, 122], totalLines: 300, part: 'line 120\nline 121\nline 122' }] });
+
+  // 끝을 넘는 to 는 마지막 줄까지다. CRLF 글은 줄바꿈까지 그대로다
+  const tail = (await readScope(w, { target: 'code2:4-99' })).text;
+  assert.ok(tail.includes('--- lines 4 to 5 ---\n  SELECT 1;\r\nEND\n--- end lines 4 to 5 ---'), tail);
+  // 읽은 줄을 그대로 find 에 넣으면 맞는다
+  const copied = (await readScope(w, { target: 'code2:3-4' })).body as { snippets: Array<{ part: string }> };
+  ok(await w.apply(w.ai, await w.latest(), [{ op: 'snippet.edit', input: { snippet: 'code2', edits: [{ find: copied.snippets[0].part, replace: 'BEGIN\r\n  SELECT 2;' }] } }]));
+  assert.equal((await content(w, 'code2'))!.source, PROC.replace('SELECT 1;', 'SELECT 2;'));
+
+  // 전체와 범위를 함께 고를 수 있고, 목록의 차례다. 메모를 고르는 record 는 조각 id 다
+  const mixed = await readScope(w, { targets: ['code2', 'code1:1-1'] });
+  assert.match(mixed.text, /\(code1\) long\.sql \[sql\], 300 lines\n--- lines 1 to 1 ---\nline 1\n--- end lines 1 to 1 ---\n\n\(code2\) proc\.sql \[sql\], 5 lines\n--- source ---\n/);
+
+  // 틀린 범위는 고치는 방법과 함께 거절한다
+  const rejects = async (target: string, code: string, reason: RegExp) =>
+    assert.rejects(readScope(w, { target }), (e: { code?: string; message?: string }) => e.code === code && reason.test(e.message ?? ''), target);
+  await rejects('code1:0-3', 'INVALID_INPUT', /first line must be 1 or more/);
+  await rejects('code1:9-3', 'INVALID_INPUT', /first line must be 1 or more and not after the last line/);
+  await rejects('code1:301-310', 'INVALID_INPUT', /code1 has 300 lines\. Give a first line from 1 to 300/);
+  await rejects('code1:abc', 'INVALID_INPUT', /such as code3:120-180/);
+  await rejects('code9:1-3', 'TARGET_NOT_FOUND', /Choose a snippet/);
+  await rejects('code9', 'TARGET_NOT_FOUND', /Choose a snippet/);
+
+  // 줄은 화면처럼 \r 하나로도 나뉜다. 끝의 줄바꿈 뒤는 빈 줄 하나다
+  const project = (source: string, target: string) =>
+    runner.call(codeViewer, 'project', [{ records: { code1: { id: 'code1', type: 'snippet', owner: 'p1', content: { title: 't', language: 'text', source } } } }, { target }, []]) as unknown as { json: { snippets: Array<{ part: string; totalLines: number }> } };
+  assert.deepEqual(project('a\rb\r\nc\nd', 'code1:2-3').json.snippets[0], { id: 'code1', title: 't', language: 'text', lines: [2, 3], totalLines: 4, part: 'b\r\nc' });
+  assert.deepEqual(project('a\nb\n', 'code1:2-9').json.snippets[0].part, 'b\n');
+  assert.deepEqual(project('a\nb\n', 'code1:3-3').json.snippets[0].part, '');
+});
+
+test('form json 의 범위 없는 읽기는 화면이 그리는 데이터라 글 전체가 든다', async () => {
+  const w = await world('sqlite::memory:', [codeViewer]);
+  ok(await w.apply(w.ai, w.first, [{ op: 'snippet.add', input: { title: 'p', language: 'sql', source: PROC } }]));
+  const all = await w.reads.readConcept(w.ai, null);
+  assert.deepEqual(all.body, { snippets: [{ id: 'code1', title: 'p', language: 'sql', source: PROC }] });
+});
+
+const LONG = `${numbered(40)}\n-- marker\n${numbered(40)}`;
+
+test('snippet.edit: 찾은 곳만 바꾸고, 요약에는 바뀐 곳의 짧은 글만 있다', async () => {
+  const w = await world('sqlite::memory:', [codeViewer]);
+  ok(await w.apply(w.ai, w.first, [{ op: 'snippet.add', input: { title: 'big.sql', source: LONG } }]));
+  const r = ok(await w.apply(w.ai, await w.latest(), [{ op: 'snippet.edit', input: { snippet: 'code1', edits: [{ find: '-- marker', replace: '-- changed marker' }] } }]));
+  assert.equal((await content(w, 'code1'))!.source, LONG.replace('-- marker', '-- changed marker'));
+  assert.match(r.summary, /^Edited big\.sql \(code1\): 1 edit: "\.\.\.[^"]*line 40⏎-- changed marker⏎line 1⏎[^"]*\.\.\."\.$/);
+  assert.ok(r.summary.length < 200, r.summary);
+  assert.ok(!r.summary.includes('line 20'), '글 전체를 요약에 넣지 않는다');
+
+  // 차례대로 적용한다(둘째 고침은 첫째가 만든 글을 찾는다). all 은 모든 곳을 바꾸고 그 수를 적는다
+  const many = ok(
+    await w.apply(w.ai, await w.latest(), [
+      {
+        op: 'snippet.edit',
+        input: { snippet: 'code1', edits: [{ find: 'changed marker', replace: 'edited marker' }, { find: '-- edited', replace: '-- final' }, { find: 'line 3\n', replace: 'L3\n', all: true }] },
+      },
+    ]),
+  );
+  assert.match(many.summary, /: 3 edits: "[^"]*-- edited marker[^"]*"; "[^"]*-- final marker[^"]*"; "[^"]*L3[^"]*" \(2 places\)\.$/);
+  assert.equal((await content(w, 'code1'))!.source, LONG.replace('-- marker', '-- final marker').split('line 3\n').join('L3\n'));
+  // 같은 요청에서 더한 조각을 임시 이름으로 고친다
+  const made = ok(
+    await w.apply(w.ai, await w.latest(), [
+      { op: 'snippet.add', as: '$n', input: { title: 'new.sql', source: 'SELECT a FROM t;' } },
+      { op: 'snippet.edit', input: { snippet: '$n', edits: [{ find: 'a FROM', replace: 'b FROM' }] } },
+    ]),
+  );
+  assert.equal((await content(w, made.ids.$n))!.source, 'SELECT b FROM t;');
+  assert.deepEqual(await w.rebuild(), { ok: true, differences: [] });
+});
+
+test('snippet.edit: 맞는 곳이 없거나 여럿이면 아무것도 바꾸지 않고, 몇 번째 고침이 왜 실패했는지와 맞은 곳의 수를 적는다', async () => {
+  const w = await world('sqlite::memory:', [codeViewer]);
+  ok(await w.apply(w.ai, w.first, [{ op: 'snippet.add', input: { title: 'big.sql', source: LONG } }]));
+  const edit = async (input: Record<string, unknown>) => w.apply(w.ai, await w.latest(), [{ op: 'snippet.edit', input }]);
+  const none = fail(await edit({ snippet: 'code1', edits: [{ find: '-- marker', replace: '-- a' }, { find: 'no such text', replace: 'x' }] }), 'INVALID_INPUT');
+  assert.match(none.summary, /^edits\[1\]: find matches no place \(0 matches\)\. Edits apply in order[^]*Read the snippet again with read_concept scope code1 \(or code1:from-to for some lines\)[^]*Nothing was changed\.$/);
+  const two = fail(await edit({ snippet: 'code1', edits: [{ find: 'line 7\n', replace: 'x' }] }), 'INVALID_INPUT');
+  assert.match(two.summary, /^edits\[0\]: find matches 2 places\. [^]*all: true[^]*Nothing was changed\.$/);
+  assert.equal((await content(w, 'code1'))!.source, LONG, '실패한 요청은 앞의 맞은 고침도 남기지 않는다');
+  // 모양이 틀린 edits, 다른 칸, 없는 조각
+  assert.match(fail(await edit({ snippet: 'code1', edits: [] }), 'INVALID_INPUT').summary, /edits must be a non-empty list/);
+  assert.match(fail(await edit({ snippet: 'code1', edits: [{ old_string: 'a', new_string: 'b' }] }), 'INVALID_INPUT').summary, /unknown fields: old_string, new_string/);
+  assert.match(fail(await edit({ snippet: 'code1', edits: [{ find: '', replace: 'b' }] }), 'INVALID_INPUT').summary, /find is empty/);
+  assert.match(fail(await edit({ snippet: 'code1', title: 'x', edits: [{ find: 'line 1\n', replace: 'b' }] }), 'INVALID_INPUT').summary, /takes only snippet and edits, not title/);
+  fail(await edit({ snippet: 'code9', edits: [{ find: 'a', replace: 'b' }] }), 'TARGET_NOT_FOUND');
+  assert.equal((await content(w, 'code1'))!.source, LONG);
+});
+
+test('snippet.edit: 결과는 snippet.update 와 같이 한도와 검사를 지난다', async () => {
+  const w = await world('sqlite::memory:', [codeViewer]);
+  ok(
+    await w.apply(w.ai, w.first, [
+      { op: 'snippet.add', input: { title: 'big.sql', source: `${'x'.repeat(199990)}\nEND` } },
+      { op: 'snippet.add', input: { title: 'short.sql', source: 'a\nEND' } },
+    ]),
+  );
+  const edit = async (edits: unknown, snippet = 'code1') => w.apply(w.ai, await w.latest(), [{ op: 'snippet.edit', input: { snippet, edits } }]);
+  // 200,000자를 넘는 결과
+  assert.match(fail(await edit([{ find: 'END', replace: 'E'.repeat(20) }]), 'INVALID_INPUT').summary, /^After the edits: Split source longer than 200,000 characters or 10,000 lines[^]*Nothing was changed\.$/);
+  // 10,000줄을 넘는 결과(글자는 한도 안)
+  assert.match(fail(await edit([{ find: 'END', replace: '\n'.repeat(9999) }], 'code2'), 'INVALID_INPUT').summary, /After the edits: Split source longer than 200,000 characters or 10,000 lines/);
+  ok(await edit([{ find: 'END', replace: '\n'.repeat(9998) }], 'code2'));
+  assert.equal(((await content(w, 'code2'))!.source as string).split('\n').length, 10000);
+  // 빈 글
+  assert.match(fail(await edit([{ find: 'x', replace: '', all: true }, { find: 'END', replace: ' ' }]), 'INVALID_INPUT').summary, /would leave the source empty/);
+  assert.equal(((await content(w, 'code1'))!.source as string).length, 199994);
+  // 한도 안이면 받는다
+  ok(await edit([{ find: 'END', replace: 'E'.repeat(9) }]));
+  assert.equal(((await content(w, 'code1'))!.source as string).length, 200000);
+});
+
+test('snippet.edit: 줄바꿈이 모두 CRLF 인 글에서는 find 와 replace 의 줄바꿈을 CRLF 로 읽고, 섞인 글은 받은 그대로 찾는다', async () => {
+  const w = await world('sqlite::memory:', [codeViewer]);
+  ok(
+    await w.apply(w.ai, w.first, [
+      { op: 'snippet.add', input: { title: 'p.sql', source: PROC } },
+      { op: 'snippet.add', input: { title: 'mixed.sql', source: 'a\r\nb\nc' } },
+    ]),
+  );
+  ok(await w.apply(w.ai, await w.latest(), [{ op: 'snippet.edit', input: { snippet: 'code1', edits: [{ find: 'BEGIN\n  SELECT 1;\nEND', replace: 'BEGIN\n  SELECT 2;\n  SELECT 3;\nEND' }] } }]));
+  assert.equal((await content(w, 'code1'))!.source, 'CREATE PROCEDURE dbo.usp_login @user nvarchar(50)\r\nAS\r\nBEGIN\r\n  SELECT 2;\r\n  SELECT 3;\r\nEND');
+  // 섞인 글은 그대로 찾는다: a\nb 는 없다
+  fail(await w.apply(w.ai, await w.latest(), [{ op: 'snippet.edit', input: { snippet: 'code2', edits: [{ find: 'a\nb', replace: 'x' }] } }]), 'INVALID_INPUT');
+  ok(await w.apply(w.ai, await w.latest(), [{ op: 'snippet.edit', input: { snippet: 'code2', edits: [{ find: 'b\nc', replace: 'b\nd' }] } }]));
+  assert.equal((await content(w, 'code2'))!.source, 'a\r\nb\nd');
+});
+
+test('describe 의 조작 예는 차례대로 그대로 보내면 된다', async () => {
+  const w = await world('sqlite::memory:', [codeViewer]);
+  const d = (await runner.call(codeViewer, 'describe', [])) as { operations: Array<{ op: string; example?: unknown }> };
+  assert.deepEqual(d.operations.map((o) => o.op), ['snippet.add', 'snippet.update', 'snippet.edit']);
+  for (const o of d.operations) if (o.example) ok(await w.apply(w.ai, await w.latest(), o.example as never));
+  assert.equal((await content(w, 'code1'))!.source, 'SELECT 2;');
 });
 
 test('describe 는 manifest 와 같은 id 와 버전이다', async () => {
