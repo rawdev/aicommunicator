@@ -524,7 +524,10 @@ export async function checkCodexConnection(o: CodexConnection): Promise<void> {
   await inspectCodexConnection(o);
 }
 
-export async function queueCodexWake(o: CodexConnection, wake: WatchWake) {
+/** 재개하지 못했다고 했지만 넣은 뒤 다시 읽은 대화가 열려 있을 때 log 에 적는 줄. 상태가 아니라 기록이다. */
+export const QUEUED_OPEN_LINE = 'Queued in Codex. Codex said it could not resume the conversation, but the conversation is open in Codex, so Codex takes the notification from the queue.';
+
+export async function queueCodexWake(o: CodexConnection, wake: WatchWake, log?: (message: string) => void) {
   // 확인 중 실패하면 queue를 부르기 전이라 확실히 미전송이다. queue 호출 후의 불확실한 실패와 구분한다.
   await checkCodexConnection(o);
   const args = [...o.codex.args, 'queue', '--thread', o.thread, '--message', codexWakeMessage(wake), '--resume'];
@@ -545,6 +548,14 @@ export async function queueCodexWake(o: CodexConnection, wake: WatchWake) {
     throw new Error(`Could not confirm sending to Codex (${e.code ?? e.name}). ${e.stderr?.trim() || 'Check the Codex executable and connection.'}\nCheck the queue of the conversation. Resend with --retry-pending only if the notification is not there.`);
   }
   if (/could not resume thread/i.test(stderr)) {
+    // 대화가 앱에 열려 있거나 앞 알림을 처리하는 중이어도 Codex 는 재개하지 못했다고 쓰지만, 앱은 대기열에서 가져가 처리한다(rawdev 2026-12-09, 거짓 경고).
+    // 넣기 전의 확인보다 넣은 뒤가 지금 상태에 가까우므로 같은 연결로 한 번 더 읽기로만 확인한다. 열려 있으면 경고 대신 한 줄을 적는다.
+    // 이 확인이 실패하면 던지지 않고 경고를 그대로 둔다. 이미 넣었으므로 보냈는지의 판단은 바뀌지 않고 다시 보내지도 않는다
+    const loaded = await inspectCodexConnection(o).then((r) => r.loaded, () => null);
+    if (loaded === true) {
+      log?.(QUEUED_OPEN_LINE);
+      return;
+    }
     return 'Queued in Codex, but could not confirm that the conversation resumed. If you do not see the notification, open the same conversation yourself.';
   }
 }

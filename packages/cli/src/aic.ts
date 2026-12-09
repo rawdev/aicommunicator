@@ -581,7 +581,7 @@ async function cmdWatchCodex(args: string[]) {
         if (checked.loaded !== true) return 'Shared server connected and conversation found. Desktop delivery is awaiting confirmation; watching for AIC notifications.';
       },
       status: state,
-      send: async (wake) => queueCodexWake(connection(), wake),
+      send: async (wake) => queueCodexWake(connection(), wake, console.log),
     });
     if (result.line) console.log(result.line);
     if (result.code !== 4) process.exitCode = result.code;

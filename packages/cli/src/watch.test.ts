@@ -19,7 +19,7 @@ import { world } from '../../../tests/conformance/helpers.ts';
 import { startHere } from './app.ts';
 import { layout } from './paths.ts';
 import { needsAiAnswer, runWatch, wakeLine, watchCommand } from './watch.ts';
-import { CodexNotSentError, codexWakeMessage, runCodexWatch } from './watch-codex.ts';
+import { CodexNotSentError, codexWakeMessage, QUEUED_OPEN_LINE, runCodexWatch } from './watch-codex.ts';
 import type { WatchWake } from './watch.ts';
 import { choose } from '../../../tests/e2e/start-helper.ts';
 
@@ -98,6 +98,76 @@ test('Codex 자동 시작은 연결 전에 ready가 아니며, 연결 복구 뒤
     await ai.close();
     await started.stop();
     if (before === undefined) delete process.env.AIC_CODEX_BIN; else process.env.AIC_CODEX_BIN = before;
+  }
+});
+
+test('Codex 가 재개하지 못했다고 해도 넣은 뒤 대화가 열려 있으면 코어가 켠 감시는 ready 로 남고 한 줄만 적는다. 열려 있지 않으면 지금처럼 uncertain 이다', { timeout: 90_000 }, async () => {
+  // rawdev 2026-12-09: 대화가 앱에 열려 있어 Codex 가 선택 알림을 처리했는데 눈 아이콘이 멈춤으로 보였다
+  const thread = '00000000-0000-4000-8000-0000000000c2';
+  for (const open of [true, false]) {
+    const data = tmp();
+    const fake = path.join(data, 'codex');
+    const dir = path.join(fake, 'node_modules', '@openai', 'codex', 'bin');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(fake, 'codex.cmd'), '@ECHO off\r\n');
+    fs.writeFileSync(path.join(dir, '..', 'package.json'), '{"type":"commonjs"}');
+    const queued = path.join(data, 'queued.jsonl');
+    // 공유 서버는 대화가 열려 있는지(open)를 그대로 알리고, queue 는 넣은 뒤 재개하지 못했다고 쓴다
+    fs.writeFileSync(path.join(dir, 'codex.js'), `
+      const fs = require('fs');
+      if(process.argv[2] === 'app-server') {
+        const server = require('http').createServer();
+        const wss = new (require(${JSON.stringify(createRequire(import.meta.url).resolve('ws'))}).WebSocketServer)({server});
+        wss.on('connection', ws => ws.on('message', l => {
+          const m=JSON.parse(String(l)); if(m.id===undefined) return;
+          const result = m.id===0 ? {} : m.method==='thread/read' ? {thread:{id:${JSON.stringify(thread)},status:{type:${JSON.stringify(open ? 'idle' : 'notLoaded')}}}} : {data:${JSON.stringify(open ? [thread] : [])}};
+          ws.send(JSON.stringify({id:m.id,result}));
+        }));
+        server.listen(0, '127.0.0.1', () => {
+          const socket = require('net').connect(server.address().port, '127.0.0.1');
+          process.stdin.pipe(socket); socket.pipe(process.stdout);
+          process.stdin.on('end', () => { for(const ws of wss.clients) ws.terminate(); socket.destroy(); server.close(); });
+        });
+      } else { fs.appendFileSync(${JSON.stringify(queued)}, JSON.stringify(process.argv.slice(2))+'\\n'); process.stderr.write('warning: could not resume thread'); }
+    `);
+    const before = process.env.AIC_CODEX_BIN;
+    process.env.AIC_CODEX_BIN = path.join(fake, 'codex.cmd');
+    const started = await startHere({ layout: layout(here), port: 0, data, log: () => undefined });
+    const ai = await connectAi(started);
+    const until = async (fn: () => Promise<boolean> | boolean) => {
+      for (let i = 0; i < 200; i++) { if (await fn()) return; await sleep(50); }
+      assert.fail('Codex 감시 상태를 기다리다 끝났다');
+    };
+    const state = async () => (await human(started, '/api/start-guide')).codexWatches[0];
+    const count = () => fs.existsSync(queued) ? fs.readFileSync(queued, 'utf8').trim().split('\n').length : 0;
+    const log = () => { const f = path.join(data, 'watch-codex.log'); return fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : ''; };
+    try {
+      const opened = await call(ai, 'create_document', { title: '열린 대화의 재개 경고', plugin: 'aic.story' });
+      assert.equal((await choose(started.core.url, started.core.keys.human, opened)).ok, true);
+      await call(ai, 'start_work', { client: 'codex', codex_thread: thread });
+      // 넣은 뒤 다시 확인하고 그 결과를 적은 다음에 이 줄을 적는다
+      await until(() => log().includes(`Queued the start ${opened.start} notification in Codex.`));
+      if (open) {
+        // 경고였다면 이 줄보다 먼저 uncertain 을 코어에 알린다. 그 알림이 닿을 틈을 두고 본다
+        await sleep(500);
+        const s = await state();
+        assert.equal(s.status, 'ready', s.note);
+        assert.equal(s.note, 'Connected to the Codex conversation. Waiting for AIC notifications.');
+        assert.ok(log().includes(QUEUED_OPEN_LINE), log());
+        assert.doesNotMatch(log(), /could not confirm that the conversation resumed/);
+      } else {
+        await until(async () => (await state())?.status === 'uncertain');
+        const s = await state();
+        assert.ok(s.note.startsWith('Queued in Codex, but could not confirm that the conversation resumed. If you do not see the notification, open the same conversation yourself. Next: run aic watch --check-codex'), s.note);
+        assert.ok(!log().includes(QUEUED_OPEN_LINE), log());
+      }
+      await sleep(300);
+      assert.equal(count(), 1, '한 번만 넣는다');
+    } finally {
+      await ai.close();
+      await started.stop();
+      if (before === undefined) delete process.env.AIC_CODEX_BIN; else process.env.AIC_CODEX_BIN = before;
+    }
   }
 });
 

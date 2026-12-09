@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { checkCodexConnection, inspectCodexConnection, CodexNotSentError, codexWakeMessage, queueCodexWake, resolveCodex } from './watch-codex.ts';
+import { checkCodexConnection, inspectCodexConnection, CodexNotSentError, codexWakeMessage, queueCodexWake, QUEUED_OPEN_LINE, resolveCodex } from './watch-codex.ts';
 import { WebSocketServer } from 'ws';
 import Database from 'better-sqlite3';
 import { createRequire } from 'node:module';
@@ -31,19 +31,30 @@ function npmShape(dir: string, script = ''): string {
   return js;
 }
 
-/** 받은 인수를 옆의 args.json 에 적고, stderr 에 글을 쓰고, 정한 코드로 끝나는 가짜 codex.js. */
-const recorder = (o: { stderr?: string; code?: number; probeFails?: boolean; loaded?: boolean } = {}) => `
+/**
+ * 받은 인수를 옆의 args.json 에 적고(queued.jsonl 에는 부를 때마다 한 줄씩 더한다), stderr 에 글을 쓰고, 정한 코드로 끝나는 가짜 codex.js.
+ * 공유 서버의 연결 확인은 부를 때마다 checks.jsonl 에 한 줄을 더한다. after 는 queue 를 부른 뒤(args.json 이 있을 때)의 공유 서버다.
+ * loaded 는 그때 대화가 열려 있는지이고, close 면 연결을 받자마자 닫는다.
+ */
+const recorder = (o: { stderr?: string; code?: number; probeFails?: boolean; loaded?: boolean; after?: { loaded?: boolean; close?: boolean } } = {}) => `
 const fs = require('fs');
 const path = require('path');
 if (process.argv[2] === 'app-server') {
   if (${!!o.probeFails}) { process.stderr.write('failed to connect (os error 10061)'); process.exit(1); }
+  const queued = fs.existsSync(path.join(__dirname, 'args.json'));
+  const after = ${JSON.stringify(o.after ?? null)};
+  const loaded = queued && after && after.loaded !== undefined ? after.loaded : ${o.loaded !== false};
+  fs.appendFileSync(path.join(__dirname, 'checks.jsonl'), JSON.stringify({ queued, loaded }) + '\\n');
   const server = require('http').createServer();
   const wss = new (require(${JSON.stringify(wsModule)}).WebSocketServer)({server});
-  wss.on('connection', ws => ws.on('message', line => {
-    const m = JSON.parse(String(line)); if (m.id === undefined) return;
-    const result = m.id === 0 ? {} : m.method === 'thread/read' ? {thread:{id:${JSON.stringify(THREAD)},status:{type:${JSON.stringify(o.loaded === false ? 'notLoaded' : 'idle')}}}} : {data:${JSON.stringify(o.loaded === false ? [] : [THREAD])}};
-    ws.send(JSON.stringify({id:m.id,result}));
-  }));
+  wss.on('connection', ws => {
+    if (queued && after && after.close) { ws.close(); return; }
+    ws.on('message', line => {
+      const m = JSON.parse(String(line)); if (m.id === undefined) return;
+      const result = m.id === 0 ? {} : m.method === 'thread/read' ? {thread:{id:${JSON.stringify(THREAD)},status:{type:loaded ? 'idle' : 'notLoaded'}}} : {data:loaded ? [${JSON.stringify(THREAD)}] : []};
+      ws.send(JSON.stringify({id:m.id,result}));
+    });
+  });
   server.listen(0, '127.0.0.1', () => {
     const socket = require('net').connect(server.address().port, '127.0.0.1');
     process.stdin.pipe(socket); socket.pipe(process.stdout);
@@ -51,6 +62,7 @@ if (process.argv[2] === 'app-server') {
   });
 } else {
 fs.writeFileSync(path.join(__dirname, 'args.json'), JSON.stringify(process.argv.slice(2)));
+fs.appendFileSync(path.join(__dirname, 'queued.jsonl'), JSON.stringify(process.argv.slice(2)) + '\\n');
 process.stderr.write(${JSON.stringify(o.stderr ?? '')});
 process.exitCode = ${o.code ?? 0};
 }
@@ -190,9 +202,47 @@ test('queueCodexWake: npm 모양의 가짜 codex.js 를 셸 없이 node 로 불�
   // 메시지의 따옴표, &, %PATH%, $( ) 가 셸에 풀리지 않고 한 인수로 그대로 간다
   assert.deepEqual(args, ['queue', '--thread', THREAD, '--message', codexWakeMessage(wake), '--resume', '--remote', 'unix://', '--remote-auth-token-env', 'AIC_TEST_TOKEN']);
 
-  // 대기열에 넣었지만 재개하지 못했다고 하면 경고를 돌려준다
-  fs.writeFileSync(js, recorder({ stderr: 'warning: could not resume thread' }));
+  // 대기열에 넣었지만 재개하지 못했다고 하고 대화가 열려 있지 않으면 경고를 돌려준다
+  fs.writeFileSync(js, recorder({ stderr: 'warning: could not resume thread', loaded: false }));
   assert.match(String(await queueCodexWake({ codex, thread: THREAD, remote: 'unix://', signal }, wake)), /could not confirm that the conversation resumed/);
+});
+
+test('queueCodexWake: 재개하지 못했다고 해도 넣은 뒤 다시 읽은 대화가 열려 있으면 경고 없이 한 줄만 적는다. 닫혀 있거나 다시 읽지 못하면 지금의 경고다', { timeout: 60_000 }, async () => {
+  // rawdev 2026-12-09: 대화가 앱에 열려 있어 Codex 가 대기열의 알림을 처리했는데 눈 아이콘이 멈춤으로 보였다
+  const WARNING = 'Queued in Codex, but could not confirm that the conversation resumed. If you do not see the notification, open the same conversation yourself.';
+  const lines = (file: string) => fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [];
+  const cases: { name: string; fake: Parameters<typeof recorder>[0]; warning: string | undefined; logs: string[]; checks: { queued: boolean; loaded: boolean }[] }[] = [
+    { name: '열려 있다', fake: { stderr: 'warning: could not resume thread' }, warning: undefined, logs: [QUEUED_OPEN_LINE],
+      checks: [{ queued: false, loaded: true }, { queued: true, loaded: true }] },
+    // 넣기 전에는 닫혀 있었어도 넣은 뒤에 열려 있으면 그것을 따른다
+    { name: '넣은 뒤에 열렸다', fake: { stderr: 'could not resume thread', loaded: false, after: { loaded: true } }, warning: undefined, logs: [QUEUED_OPEN_LINE],
+      checks: [{ queued: false, loaded: false }, { queued: true, loaded: true }] },
+    // 넣기 전에 열려 있었어도 넣은 뒤에 닫혀 있으면 지금의 경고다
+    { name: '넣은 뒤에 닫혔다', fake: { stderr: 'could not resume thread', after: { loaded: false } }, warning: WARNING, logs: [],
+      checks: [{ queued: false, loaded: true }, { queued: true, loaded: false }] },
+    { name: '열려 있지 않다', fake: { stderr: 'warning: could not resume thread', loaded: false }, warning: WARNING, logs: [],
+      checks: [{ queued: false, loaded: false }, { queued: true, loaded: false }] },
+    // 다시 읽는 연결을 공유 서버가 닫는다. 던지지 않고 지금의 경고다
+    { name: '다시 읽지 못했다', fake: { stderr: 'warning: could not resume thread', after: { close: true } }, warning: WARNING, logs: [],
+      checks: [{ queued: false, loaded: true }, { queued: true, loaded: true }] },
+    // 재개 경고가 없으면 다시 읽지 않는다
+    { name: '경고 없음', fake: {}, warning: undefined, logs: [], checks: [{ queued: false, loaded: true }] },
+  ];
+  for (const c of cases) {
+    const dir = tmp();
+    const js = npmShape(dir, recorder(c.fake));
+    const logs: string[] = [];
+    const o = { codex: resolveCodex({ Path: dir }, 'win32'), thread: THREAD, signal: new AbortController().signal };
+    const warning = await queueCodexWake(o, wake, (line) => { logs.push(line); });
+    assert.equal(warning, c.warning, c.name);
+    assert.deepEqual(logs, c.logs, c.name);
+    assert.deepEqual(lines(path.join(path.dirname(js), 'queued.jsonl')), [['queue', '--thread', THREAD, '--message', codexWakeMessage(wake), '--resume']], `${c.name}: 한 번만 넣는다`);
+    assert.deepEqual(lines(path.join(path.dirname(js), 'checks.jsonl')), c.checks, c.name);
+  }
+  // log 를 주지 않아도 경고를 돌려주지 않는다
+  const dir = tmp();
+  npmShape(dir, recorder({ stderr: 'could not resume thread' }));
+  assert.equal(await queueCodexWake({ codex: resolveCodex({ Path: dir }, 'win32'), thread: THREAD, signal: new AbortController().signal }, wake), undefined);
 });
 
 test('queueCodexWake: Codex 가 오류로 끝나면 보냈는지 모르는 실패이고, 실행하지 못하면 보내지 않은 실패다. 어느 쪽도 메시지 본문을 오류 글에 넣지 않는다', { timeout: 60_000 }, async () => {
