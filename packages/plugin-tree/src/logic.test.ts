@@ -248,6 +248,62 @@ test('describeSelection: 고른 노드의 경로, 아래 노드, 스티커, 접�
   assert.ok(checkDeterministic(() => callExtra('describeSelection', [st, { selection: selection({ nodes: [s.$설치] }), redrawn: null }]), (v) => JSON.stringify(v)));
 });
 
+test('describeSelection: 고른 스티커의 메모 id, 붙은 노드와 경로, 지워진 스티커, 지워진 노드에 남은 스티커를 적는다(0.5.0)', async () => {
+  const w = await world('sqlite::memory:', [tree]);
+  const s = await sample(w);
+  const m = ok(await w.apply(w.ai, s.rev, [
+    { op: 'core.memo.add', as: '$a', input: { text: '서명 비용' } },
+    { op: 'sticker.add', as: '$sa', input: { memo: '$a', node: s.$서명 } },
+    { op: 'core.memo.add', as: '$b', input: { text: '알림 문구' } },
+    { op: 'sticker.add', as: '$sb', input: { memo: '$b', node: s.$알림 } },
+    { op: 'core.memo.add', as: '$c', input: { text: '뿌리 메모' } },
+    { op: 'sticker.add', as: '$sc', input: { memo: '$c', node: s.$뿌리 } },
+  ]));
+  const { $sa: sa, $sb: sb, $sc: sc, $a: memoA } = m.ids;
+  let st = await snap(w);
+  const only = callExtra('describeSelection', [st, { selection: selection({ stickers: [sa] }), redrawn: null }]);
+  assert.deepEqual(only.targets, [sa]);
+  assert.deepEqual(only.gone, []);
+  assert.ok(only.text.includes(`Selected stickers (1):\n- (${sa}) memo ${memoA} on node (n3) 서명, path 첫 공개 준비 > 설치 파일 > 서명.\nRead the memo text in the memo box with read_memos.`), only.text);
+  assert.doesNotMatch(only.text, /No node is selected|Selected nodes|More than one/, '스티커만 골라도 트리 전체에 대한 말이 아니다');
+  const onRoot = callExtra('describeSelection', [st, { selection: selection({ stickers: [sc] }), redrawn: null }]);
+  assert.ok(onRoot.text.includes(`- (${sc}) memo ${m.ids.$c} on node (n1) 첫 공개 준비, path 첫 공개 준비.`), onRoot.text);
+  // 노드와 섞어 고른다
+  const mixed = callExtra('describeSelection', [st, { selection: selection({ nodes: [s.$알림], stickers: [sa] }), redrawn: null }]);
+  assert.deepEqual(mixed.targets, [s.$알림, sa]);
+  assert.match(mixed.text, /Selected nodes \(1\):\n- \(n4\) 알리기/);
+  assert.match(mixed.text, /Selected stickers \(1\):/);
+  assert.match(mixed.text, /More than one item is selected\. If it is not clear which one the person means, ask the person\./);
+  assert.doesNotMatch(mixed.text, /More than one node is selected/);
+  // 지운 스티커는 이름표와 함께 removed since 로, 지운 노드에 남은 스티커는 노드에 없다고 적는다
+  ok(await w.apply(w.ai, m.revision, [{ op: 'sticker.remove', input: { sticker: sb } }, { op: 'node.remove', input: { node: s.$설치 } }]));
+  st = await snap(w);
+  const later = callExtra('describeSelection', [st, { selection: selection({ stickers: [sb, sa], labels: { [sb]: '알림 문구' } }), redrawn: null }]);
+  assert.deepEqual(later.gone, [sb]);
+  assert.deepEqual(later.targets, [sa]);
+  assert.ok(later.text.includes(`- (${sb}) 알림 문구 (removed since)`), later.text);
+  assert.ok(later.text.includes(`- (${sa}) memo ${memoA} not on a node (its node n3 was removed).`), later.text);
+  assert.match(later.text, /Read the memo text in the memo box with read_memos\./);
+  const allGone = callExtra('describeSelection', [st, { selection: selection({ stickers: [sb] }), redrawn: null }]);
+  assert.ok(allGone.text.includes(`- (${sb}) memo text unknown (removed since)`), allGone.text);
+  assert.doesNotMatch(allGone.text, /read_memos/, '읽을 메모가 없으면 메모함을 읽으라고 하지 않는다');
+  // stickers 는 없어도 되는 칸이다. 있으면 id 목록이어야 한다
+  assert.match(callExtra('describeSelection', [st, { selection: selection({}), redrawn: null }]).text, /No node is selected\. The words are about the whole tree/);
+  for (const bad of [selection({ stickers: 'st1' }), selection({ stickers: [1] }), selection({ stickers: { st1: true } })]) {
+    const r = callExtra('describeSelection', [st, { selection: bad, redrawn: null }]);
+    assert.equal(r.error, 'INVALID_INPUT', JSON.stringify(bad));
+    assert.match(r.summary, /stickers of the selection must be a list of sticker ids/);
+  }
+  assert.ok(checkDeterministic(() => callExtra('describeSelection', [st, { selection: selection({ nodes: [s.$알림], stickers: [sa, sb] }), redrawn: null }]), (v) => JSON.stringify(v)));
+});
+
+test('aiGuide 와 버전: 사람이 스티커도 고른다고 알리고, 0.5.0 이다', () => {
+  const d = runner.call(tree, 'describe', []) as { aiGuide: string; version: string };
+  assert.equal(d.version, '0.5.0');
+  assert.match(d.aiGuide, /When the person selects nodes or stickers on the screen and sends them with words, read them with read_selection\./);
+  assert.match(d.aiGuide, /A selected sticker gives its memo id and its node; read the memo text with read_memos\./);
+});
+
 test('SVG 출력: 모든 노드가 펼쳐져 들어 있고, 홈페이지가 거절하는 것이 없으며, 같은 상태면 같은 파일이다', async () => {
   const w = await world('sqlite::memory:', [tree]);
   const s = await sample(w);

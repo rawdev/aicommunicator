@@ -73,7 +73,9 @@
   .grip { flex: none; cursor: grab; color: var(--muted); border: 0; background: transparent; padding: 0 2px; line-height: 1.6; }
   .nid { flex: none; color: var(--muted); font-size: 12px; line-height: 1.6rem; }
   .row-main { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; }
-  .title { overflow-wrap: anywhere; cursor: text; }
+  /* 이름을 누르면 줄의 빈 곳처럼 고른다. 이름 바꾸기는 줄의 [Rename], 이름 두 번 누르기, F2 다(rawdev 2026-12-09) */
+  .title { overflow-wrap: anywhere; }
+  .title[role="button"] { cursor: pointer; }
   .badge { font-size: 12px; line-height: 1.5; border-radius: 3px; padding: 0 5px; }
   .badge.note { color: var(--note); background: var(--note-bg); }
   .memo-count { border: 0; cursor: pointer; font: inherit; font-size: 12px; }
@@ -165,6 +167,8 @@
      아래쪽에 두면 잘 보이지 않아 위로 옮겼다(rawdev 2026-11-25 "ai에게 보내기 창이 화면 하단에 있어서 잘 안보여. 가능하면 상단에 둬").
      아이콘 줄(아이콘 다섯 개, 150px 남짓)을 가리지 않게 오른쪽을 비워 둔다. 스크롤해도 늘 위쪽에 있다 */
   .row.picked { background: var(--focus-bg); box-shadow: inset 0 0 0 1px var(--accent); }
+  /* 고른 스티커도 고른 줄과 같은 모양이다. 새로 생김의 보라색 테두리보다 앞선다 */
+  .sticker.picked { background: var(--focus-bg); border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent), 0 1px 2px rgba(0, 0, 0, .12); }
   #quickTalk { position: fixed; z-index: 15; left: 12px; top: 6px; width: min(520px, calc(100% - 190px)); min-width: 200px; display: flex; gap: 4px; background: var(--panel); border: 1px solid var(--accent); border-radius: 8px; padding: 5px 6px; box-shadow: 0 2px 10px rgba(0, 0, 0, .14); }
   #quickTalk input { flex: 1; min-width: 0; border-color: var(--line); }
   #quickTalk .count { flex: none; align-self: center; max-width: 40%; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 12px; white-space: nowrap; }
@@ -225,8 +229,8 @@
 <main id="stage"></main>
 <div id="quickTalk" hidden>
   <span class="count" id="quickCount"></span>
-  <input id="quickSaid" type="text" autocomplete="off" aria-label="What to tell the AI about the selected nodes" placeholder="Tell the AI about the selected nodes">
-  <button type="button" class="btn primary" id="quickSend" title="Send the selected nodes and your words to the AI">Send</button>
+  <input id="quickSaid" type="text" autocomplete="off" aria-label="What to tell the AI about the selected items" placeholder="Tell the AI about the selected items">
+  <button type="button" class="btn primary" id="quickSend" title="Send the selected items and your words to the AI">Send</button>
 </div>
 <div id="player" class="modal-back" hidden>
   <div class="modal player" role="dialog" aria-modal="true" aria-labelledby="playerTitle">
@@ -253,13 +257,18 @@ let nextId = 1;
 const waiting = new Map();
 let concept = null;
 let memoById = new Map();
-// 메모 모두 접기(rawdev 2026-11-14). 참이면 노드의 스티커 목록을 감춘다. "메모 N개" 는 접기와 상관없이 늘 노드 옆에 나온다.
-// "메모 N개" 를 누른 노드는 지금의 모두 접기 상태와 반대로 보인다(감춘 동안은 보이고, 보이는 동안은 감춘다).
-// 화면 상태라 저장하지 않고, 다시 그려도 유지한다. [메모 모두 접기/펼치기] 를 누르면 노드별로 바꾼 것은 지운다
-let stickersHidden = false;
+// 메모 모두 접기(rawdev 2026-11-14)와 스티커가 많은 노드(rawdev 2026-12-09). "메모 N개" 는 접기와 상관없이 늘 노드 옆에 나온다.
+// stickersMode 가 노드의 스티커를 처음에 보일지 정한다. auto 는 스티커가 MANY_STICKERS 개보다 많은 노드만 감춘다(504개가 늘 펼쳐져 트리를 덮었다).
+// hidden 은 모두 감추고, shown 은 많은 노드까지 모두 보인다. 도구 줄의 [메모 모두 접기] 는 hidden, [메모 모두 펼치기] 는 shown 으로 바꾸고 노드별로 바꾼 것은 지운다.
+// "메모 N개" 를 누른 노드는 지금과 반대로 보인다. 그 노드의 기본과 같아지면 stickerChoice 에서 뺀다. 감춘 스티커는 그리지 않는다.
+// 작업 데이터와 기록에는 넣지 않고, 이 브라우저에만 기억한다(아래 loadStickerFold)
+const MANY_STICKERS = 10;
+let stickersMode = 'auto';
 let saveOpen = false;         // [Save as a file] 의 작은 메뉴가 열려 있는가
-const stickersFlipped = new Set();
-const stickersVisible = (nodeId) => stickersHidden === stickersFlipped.has(nodeId);
+const stickerChoice = new Map(); // 노드 id 에서 참(보임)이나 거짓(감춤)으로
+let foldScreen;               // 위 두 가지를 기억에서 읽어 온 화면(인스턴스 id 와 뿌리 id). 뿌리 이름을 바꿔도 다시 읽지 않는다
+const stickersShownByDefault = (n) => (stickersMode === 'auto' ? n <= MANY_STICKERS : stickersMode === 'shown');
+const stickersVisible = (nodeId, n) => (stickerChoice.has(nodeId) ? stickerChoice.get(nodeId) : stickersShownByDefault(n));
 // 오른쪽 칸(바뀐 기록, 지워진 노드의 스티커, 부딪힌 것, 알림). 숨긴 채 시작하지만, 사람이 손볼 것(지워진 노드의 스티커,
 // 노드 밖의 부딪힘, 알림)이 새로 생기면 저절로 연다. 한눈에 보여야 하는 것이라서다(rawdev 2026-11-24). 사람이 닫으면 수가 더 늘 때까지 닫아 둔다.
 // 숨긴 동안 AI 의 새 변경이 오면 아이콘에 점을 찍는다. 화면 상태라 저장하지 않는다
@@ -283,9 +292,10 @@ let renderWanted = false;
 // 그린 기준 알림(032 10.3절). 호스트가 읽기 응답에 붙인 표를, 그 응답을 다 그린 뒤 그대로 돌려보낸다.
 let drawPending = false;
 const armed = new Map();
-// 고른 노드(032 30절). 줄의 빈 곳을 누르면 고르고, Ctrl(Mac 은 Cmd)이나 Shift 를 누른 채 누르면 더하거나 뺀다. Esc 로 비운다.
-// 화면 상태라 저장하지 않는다. 고른 것이 있으면 위쪽에 AI 에게 말할 칸이 뜬다
+// 고른 노드와 스티커(032 30절). 노드 id 와 스티커 id 를 고른 차례대로 한 목록에 둔다. 줄의 빈 곳이나 이름, 스티커를 누르면 고르고,
+// Ctrl(Mac 은 Cmd)이나 Shift 를 누른 채 누르면 더하거나 뺀다. Esc 로 비운다. 화면 상태라 저장하지 않는다. 고른 것이 있으면 위쪽에 AI 에게 말할 칸이 뜬다
 let picked = [];
+let titleUndo = null;         // 이름을 한 번 누르기 전의 고른 것. 두 번 누르면(이름 바꾸기) 이것으로 되돌린다. { id, picked, selPlay }
 let caps = {};                // capabilities(). conceptSelection 이 있어야 선택을 보낸다
 // AI 가 보인 곳(호스트의 show 메시지). { id, targets, zoom, placed }. 트리에는 확대가 없어 zoom 은 쓰지 않고, 펴고 그 줄로 스크롤만 한다.
 // placed 는 그렇게 했는지다. 사람이 다른 곳을 누르거나 띠를 닫거나(show-clear) 다음 것이 오면 바뀐다. 시간이 지나도 지우지 않는다(rawdev 2026-12-07)
@@ -1534,12 +1544,17 @@ const KO = {
   'Remove the sticker. The memo stays in the memo box': '스티커 떼기. 메모는 메모함에 남습니다',
   'Node to move it to': '옮겨 붙일 노드',
   'Which node?': '어느 노드에 붙일까요?',
-  'Click an empty part of the row to select the node and tell the AI about it. Ctrl+click or Shift+click selects more than one': '줄의 빈 곳을 누르면 노드를 고르고 AI 에게 말할 수 있습니다. Ctrl 이나 Shift 를 누른 채 누르면 여러 개를 고릅니다',
+  'Click the row or the name to select the node and tell the AI about it. Ctrl+click or Shift+click selects more than one. Double-click the name or press F2 to rename': '줄이나 이름을 누르면 노드를 고르고 AI 에게 말할 수 있습니다. Ctrl 이나 Shift 를 누른 채 누르면 여러 개를 고릅니다. 이름을 두 번 누르거나 F2 를 누르면 이름을 바꿉니다',
+  'Click to select the sticker and tell the AI about it. Ctrl+click or Shift+click selects more than one, together with nodes': '누르면 스티커를 고르고 AI 에게 말할 수 있습니다. Ctrl 이나 Shift 를 누른 채 누르면 노드와 함께 여러 개를 고릅니다',
+  'Select and expand the memo': '메모를 고르고 펼치기',
+  'Clear the selection and collapse the memo': '고르기를 풀고 메모 접기',
   'Expand': '펼치기',
   'Drag to move. Drop on the middle of a node to put it under that node': '끌어서 옮기기. 노드 가운데에 놓으면 그 아래로 들어갑니다',
   'Drag to move {name}': '{name} 끌어서 옮기기',
   'Node name': '노드 이름',
-  'Rename: {name}': '이름 바꾸기: {name}',
+  'Select {name}': '{name} 고르기',
+  'Rename': '이름 바꾸기',
+  'Rename this node. You can also double-click the name or press F2': '이 노드의 이름을 바꿉니다. 이름을 두 번 누르거나 F2 를 눌러도 됩니다',
   'Stickers on collapsed nodes below': '접힌 아래 노드에 붙은 스티커',
   '{n} sticker collapsed': '접힌 곳에 스티커 {n}',
   '{n} stickers collapsed': '접힌 곳에 스티커 {n}',
@@ -1591,12 +1606,13 @@ const KO = {
   'Notices': '알림',
   'This is not the screen being edited, so it is read only. To make changes, switch to this screen in the bar above.': '지금 편집하는 화면이 아니라 읽기만 합니다. 고치려면 위쪽 줄에서 이 화면으로 옮깁니다.',
   '{n} nodes': '노드 {n}개',
+  '{n} items': '고른 것 {n}개',
   'Write what you want to tell the AI': 'AI 에게 할 말을 적어 주세요',
   'Could not send the selection': '고른 것을 보내지 못했습니다',
   'Sent to the AI ({id})': 'AI 에게 보냈습니다({id})',
-  'What to tell the AI about the selected nodes': '고른 노드에 대해 AI 에게 할 말',
-  'Tell the AI about the selected nodes': '고른 노드에 대해 AI 에게 말하기',
-  'Send the selected nodes and your words to the AI': '고른 노드와 할 말을 AI 에게 보냅니다',
+  'What to tell the AI about the selected items': '고른 것에 대해 AI 에게 할 말',
+  'Tell the AI about the selected items': '고른 것에 대해 AI 에게 말하기',
+  'Send the selected items and your words to the AI': '고른 것과 할 말을 AI 에게 보냅니다',
   'Send': '보내기',
   'Save as a file': '파일로 저장',
   'Save as a file: the whole tree as a picture, with every node unfolded. Stickers are not drawn': '파일로 저장: 모든 노드를 펼친 트리 전체를 그림으로 저장합니다. 스티커는 그리지 않습니다',
@@ -1675,10 +1691,10 @@ function translateStatic() {
   if (lang === 'en') return;
   document.title = tr('Tree');
   const said = document.getElementById('quickSaid');
-  said.setAttribute('aria-label', tr('What to tell the AI about the selected nodes'));
-  said.setAttribute('placeholder', tr('Tell the AI about the selected nodes'));
+  said.setAttribute('aria-label', tr('What to tell the AI about the selected items'));
+  said.setAttribute('placeholder', tr('Tell the AI about the selected items'));
   const sendBtn = document.getElementById('quickSend');
-  sendBtn.setAttribute('title', tr('Send the selected nodes and your words to the AI'));
+  sendBtn.setAttribute('title', tr('Send the selected items and your words to the AI'));
   sendBtn.textContent = tr('Send');
   document.getElementById('playerAgain').textContent = tr('Play again');
   document.getElementById('playerClose').textContent = tr('Close');
@@ -1904,6 +1920,8 @@ function model() {
   }
   return m;
 }
+/** 화면에 그리는 스티커인가. 지워진 메모의 스티커는 model 이 노드에도 지워진 노드의 스티커에도 넣지 않는다 */
+const stickerDrawn = (m, id) => m.sticker.has(id) && !memoById.get(m.sticker.get(id).memo)?.deleted;
 
 function ancestorsOf(m, id) {
   const out = [];
@@ -2114,14 +2132,15 @@ const memoEditingIn = (m) => {
 
 /** 노드에 스티커를 붙이는 요청. 본체가 될 새 메모를 같은 요청에서 만든다(999 2.1절, tree.md). */
 
-/** 노드 옆에 늘 나오는 "메모 N개". 누르면 그 노드의 스티커를 감추거나 다시 보인다. */
+/** 노드 옆에 늘 나오는 "메모 N개". 누르면 그 노드의 스티커를 감추거나 다시 보이고, 이 브라우저에 기억한다. */
 function memoCount(nodeId, n) {
-  const shown = stickersVisible(nodeId);
+  const shown = stickersVisible(nodeId, n);
   return el('button', {
     type: 'button', class: 'badge note memo-count', 'aria-expanded': String(shown),
     title: shown ? tr('Hide the stickers on this node') : tr('Show the stickers on this node'),
     on: { click: () => {
-      if (stickersFlipped.has(nodeId)) stickersFlipped.delete(nodeId); else stickersFlipped.add(nodeId);
+      if (!shown === stickersShownByDefault(n)) stickerChoice.delete(nodeId); else stickerChoice.set(nodeId, !shown);
+      saveStickerFold(model());
       render();
     } },
   }, n === 1 ? tr('{n} memo', { n }) : tr('{n} memos', { n }));
@@ -2205,7 +2224,9 @@ function render() {
 
   const c = concept;
   const m = model();
-  picked = picked.filter((id) => m.node.has(id));
+  loadStickerFold(m);
+  // 없어진 노드와 스티커는 고른 것에서 뺀다. 메모가 지워져 그리지 않는 스티커도 뺀다
+  picked = picked.filter((id) => m.node.has(id) || stickerDrawn(m, id));
   if (selPlay && !playItem(selPlay)) selPlay = null;
   const { marks, removed, held } = computeMarks();
   autoExpand(m);
@@ -2249,17 +2270,28 @@ function render() {
     const editingMemo = editor?.key === `memo-${st.id}`;
     // 옮길 노드를 고르거나 글을 고치는 중이면 펼쳐 둔다
     const open = stickerOpen === st.id || moving || editingMemo;
-    // 한 번 더 누르면 접힌다. 안의 버튼이나 목록을 누른 때와, 펼친 글을 끌어 고르는 중일 때는 그대로 둔다
+    // 선택을 보낼 수 있는 화면이면 스티커도 고른다(rawdev 2026-12-09). 그냥 누르면 고르고 펼치며, 그것 하나만 고른 채 다시 누르면 풀고 접는다.
+    // 선택을 보내지 못하는 화면(읽기만 하는 보기, 옛 호스트)에서는 누르면 펼치고 한 번 더 누르면 접기만 한다
+    const canPick = !readOnly && Boolean(caps.conceptSelection);
+    const isPicked = picked.includes(st.id);
+    // 안의 버튼이나 목록을 누른 때와, 펼친 글을 끌어 고르는 중일 때는 그대로 둔다
     const toggle = (ev) => {
-      if (editingMemo) return; // 고치는 동안은 접지 않는다
+      if (editingMemo) return; // 고치는 동안은 접지 않고 고르지도 않는다
       if (ev.target?.closest?.('button, a, select, textarea, input')) return;
-      if (open && String(window.getSelection?.() ?? '') !== '') return;
+      const adding = canPick && (ev.ctrlKey || ev.metaKey || ev.shiftKey);
+      if (open && !adding && String(window.getSelection?.() ?? '') !== '') return;
+      // 두 번 누르기의 둘째 click 은 고르기를 바꾸지 않는다(첫 click 으로 말할 칸이 뜨면 줄이 내려가 다른 것에 떨어진다)
+      if (canPick && ev.detail > 1) return;
+      if (canPick) { pickSticker(ev, st.id); return; }
       stickerOpen = open ? null : st.id;
       render();
     };
+    const pickLabel = isPicked && picked.length === 1 ? tr('Clear the selection and collapse the memo') : tr('Select and expand the memo');
     return el('div', {
-      class: `sticker has-mini${open ? ' open' : ' closed'}${markClass(st.id)}`, 'data-sticker': st.id, 'data-target': st.id,
-      tabindex: '0', role: 'button', 'aria-expanded': String(open), 'aria-label': open ? tr('Collapse memo') : tr('Expand memo'),
+      class: `sticker has-mini${open ? ' open' : ' closed'}${isPicked ? ' picked' : ''}${markClass(st.id)}`, 'data-sticker': st.id, 'data-target': st.id,
+      tabindex: '0', role: 'button', 'aria-expanded': String(open), 'aria-pressed': canPick ? String(isPicked) : null,
+      'aria-label': canPick ? pickLabel : open ? tr('Collapse memo') : tr('Expand memo'),
+      title: canPick ? tr('Click to select the sticker and tell the AI about it. Ctrl+click or Shift+click selects more than one, together with nodes') : null,
       on: { click: toggle, keydown: (ev) => { if (ev.target === ev.currentTarget && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); toggle(ev); } } },
     },
       editingMemo
@@ -2309,12 +2341,19 @@ function render() {
     const adding = editor?.key === key('child');
     const sticking = editor?.key === key('sticker');
     const canOpen = kids.length > 0;
+    const canPickRow = !readOnly && Boolean(caps.conceptSelection);
     const row = el('div', {
       class: `row${isRoot ? ' root' : ''}${focused.has(t.id) ? ' focus' : ''}${picked.includes(t.id) ? ' picked' : ''}${aiRows?.has(t.id) ? ' ai-show' : ''}${markClass(t.id)}`,
-      title: readOnly || !caps.conceptSelection ? null : tr('Click an empty part of the row to select the node and tell the AI about it. Ctrl+click or Shift+click selects more than one'),
+      title: readOnly || !caps.conceptSelection ? null : tr('Click the row or the name to select the node and tell the AI about it. Ctrl+click or Shift+click selects more than one. Double-click the name or press F2 to rename'),
       'data-node': t.id, 'data-target': t.id,
       on: readOnly ? {} : {
         click: (ev) => pickRow(ev, t.id),
+        // 줄 안(이름이나 줄의 버튼)에 초점이 있을 때 F2 로 이름을 바꾼다. 글을 쓰는 칸 안의 F2 는 그 칸의 것이다
+        keydown: (ev) => {
+          if (ev.key !== 'F2' || ev.target?.closest?.('input, textarea, select')) return;
+          ev.preventDefault();
+          startRename(t);
+        },
         dragover: (ev) => {
           if (dragging?.kind !== 'node' || subtreeOf(m, dragging.id).includes(t.id)) return;
           ev.preventDefault();
@@ -2366,10 +2405,14 @@ function render() {
       el('div', { class: 'row-main' },
         renaming
           ? el('div', { class: 'inline' }, input('title', tr('Node name')))
-          : el('span', { class: 'title', tabindex: readOnly ? null : 0, role: readOnly ? null : 'button', 'aria-label': readOnly ? null : tr('Rename: {name}', { name: t.title }), on: readOnly ? {} : {
-              click: () => startRename(t),
-              keydown: (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); startRename(t); } },
-            } }, t.title),
+          // 이름을 누르면 줄의 빈 곳처럼 고른다. 고르기를 받는 화면이면 Enter 와 Space 도 고른다. 이름 바꾸기는 두 번 누르기, F2(줄의 keydown), [Rename] 이다
+          : el('span', { class: 'title', tabindex: canPickRow ? '0' : null, role: canPickRow ? 'button' : null,
+              'aria-pressed': canPickRow ? String(picked.includes(t.id)) : null, 'aria-label': canPickRow ? tr('Select {name}', { name: t.title }) : null,
+              on: readOnly ? {} : {
+                click: (ev) => titleClick(ev, t.id),
+                dblclick: () => titleDoubleClick(t.id),
+                keydown: (ev) => { if (canPickRow && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); pickRow(ev, t.id, true); } },
+              } }, t.title),
         stickers.length ? memoCount(t.id, stickers.length) : null,
         hiddenStickers ? el('span', { class: 'badge note', title: tr('Stickers on collapsed nodes below') }, hiddenStickers === 1 ? tr('{n} sticker collapsed', { n: 1 }) : tr('{n} stickers collapsed', { n: hiddenStickers })) : null,
         hiddenChange ? el('span', { class: 'badge hidden-change', title: tr('Collapsed nodes or stickers below have changes that are not confirmed yet') }, tr('changed below')) : null,
@@ -2383,6 +2426,7 @@ function render() {
           return title ? [{ op: 'node.add', input: { parent: t.id, title } }] : [];
         } }); }, 'icon', { title: tr('Add a node below') }),
         readOnly ? null : btn(tr('+ Sticker'), () => askSticker(t.id, key('sticker'), t.title), 'icon', { title: tr('Add a sticker to this node. You are asked first whether to write a new memo or pick one from the memo box') }),
+        readOnly ? null : btn(tr('Rename'), () => startRename(t), 'icon', { title: tr('Rename this node. You can also double-click the name or press F2') }),
         !readOnly && !isRoot && i > 0 ? btn('↑', () => send([{ op: 'node.move', input: { node: t.id, parent: t.parent, after: i > 1 ? siblings[i - 2].id : null } }]), 'icon', { 'aria-label': tr('Move up'), title: tr('Move up') }) : null,
         !readOnly && !isRoot && i < siblings.length - 1 ? btn('↓', () => send([{ op: 'node.move', input: { node: t.id, parent: t.parent, after: siblings[i + 1].id } }]), 'icon', { 'aria-label': tr('Move down'), title: tr('Move down') }) : null,
         !readOnly && !isRoot && m.node.get(t.parent)?.parent !== null && m.node.get(t.parent)?.parent !== undefined
@@ -2396,7 +2440,8 @@ function render() {
       row,
       beforeView(t.id),
       conflictsOn(t.id).map(conflictCard),
-      stickers.length && (stickersVisible(t.id) || editNode === t.id) ? el('div', { class: 'stickers' }, stickers.map(stickerView)) : null,
+      // 감춘 스티커는 만들지 않는다. 스티커가 수백 개인 노드도 감춘 동안은 그리는 값이 들지 않는다
+      stickers.length && (stickersVisible(t.id, stickers.length) || editNode === t.id) ? el('div', { class: 'stickers' }, stickers.map(stickerView)) : null,
       sticking && editor.mode === 'existing' ? el('div', { class: 'form' },
         memoPicker(t.id, stickers),
         el('div', { class: 'actions' }, btn(tr('Cancel'), closeEditor), el('span', { class: 'hint' }, tr('It is added as soon as you pick. No new memo is made')))) : null,
@@ -2426,12 +2471,14 @@ function render() {
     unseen ? el('span', { class: attention ? 'dot low' : 'dot', 'aria-hidden': 'true' }) : null);
   const toolbar = el('div', { class: 'toolbar', role: 'toolbar', 'aria-label': tr('Tree tools') },
     root && c.othersPending.length ? iconBtn('help', tr('Things the AI changed that are not confirmed yet carry a mark. Your next operation confirms everything shown now.'), null, { class: 'icon-btn help' }) : null,
-    root ? iconBtn('memo', stickersHidden ? tr('Expand all memos') : tr('Collapse all memos'), () => {
-      stickersHidden = !stickersHidden;
-      stickersFlipped.clear();
+    // [메모 모두 펼치기] 는 스티커가 많은 노드까지 모두 보인다. 둘 다 노드별로 바꾼 것을 지우고, 고른 것을 이 브라우저에 기억한다
+    root ? iconBtn('memo', stickersMode === 'hidden' ? tr('Expand all memos') : tr('Collapse all memos'), () => {
+      stickersMode = stickersMode === 'hidden' ? 'shown' : 'hidden';
+      stickerChoice.clear();
       stickerOpen = null;
+      saveStickerFold(m);
       render();
-    }, { 'aria-pressed': String(stickersHidden), title: stickersHidden ? tr('Expand all memos: show the stickers on every node again') : tr('Collapse all memos: hide the stickers on every node. The memo count next to each node stays') }) : null,
+    }, { 'aria-pressed': String(stickersMode === 'hidden'), title: stickersMode === 'hidden' ? tr('Expand all memos: show the stickers on every node again') : tr('Collapse all memos: hide the stickers on every node. The memo count next to each node stays') }) : null,
     root ? iconBtn('expand', tr('Expand all nodes'), () => {
       // 녹화 중이면 펴진 노드마다 펴기로 적는다
       for (const t of m.node.values()) {
@@ -2603,16 +2650,79 @@ document.addEventListener('focusout', (ev) => {
 
 // ---- 고르기와 AI 에게 말하기 ----
 
-function pickRow(ev, id) {
-  if (!caps.conceptSelection) return;
-  // 이름, 버튼, 입력 칸을 누른 것은 그 일을 한다. 줄의 빈 곳을 누를 때만 고른다
-  if (ev.target?.closest?.('button, a, input, textarea, select, [role="button"], .form')) return;
+/**
+ * 노드나 스티커 하나를 고른 것에 넣거나 뺀다. Ctrl(Mac 은 Cmd)이나 Shift 를 누른 채면 더하거나 빼고, 그냥 누르면 그것 하나로 바꾸며,
+ * 그것 하나만 고른 채 다시 누르면 푼다. 노드와 스티커를 섞어 고를 수 있다. 고르면 고른 녹화나 재생 순서는 빠진다
+ */
+function pickOne(ev, id) {
   // Shift 를 누른 채 누르면 브라우저가 글자를 끌어 고른 것처럼 칠하므로 그 칠을 지운다
   if (ev.shiftKey) globalThis.getSelection?.()?.removeAllRanges?.();
   if (ev.ctrlKey || ev.metaKey || ev.shiftKey) picked = picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id];
   else picked = picked.length === 1 && picked[0] === id ? [] : [id];
-  // 노드를 고르면 고른 녹화나 재생 순서는 빠진다
   selPlay = null;
+  titleUndo = null;
+}
+
+/** 노드 줄을 고른다. fromTitle 은 이름을 누르거나 이름에서 Enter 를 친 것이다 */
+function pickRow(ev, id, fromTitle = false) {
+  if (!caps.conceptSelection) return;
+  // 버튼, 입력 칸을 누른 것은 그 일을 한다. 이름은 그 click 이 먼저 골랐으므로 줄에서는 다시 고르지 않는다
+  if (!fromTitle && ev.target?.closest?.('button, a, input, textarea, select, [role="button"], .form')) return;
+  // 두 번 누르기의 둘째 click 은 고르기를 바꾸지 않는다. 첫 click 으로 말할 칸이 뜨면 줄이 내려가 둘째 click 은 다른 줄에 떨어진다
+  if (ev.detail > 1) return;
+  pickOne(ev, id);
+  render();
+  if (picked.length) quickSaidEl.focus({ preventScroll: true });
+}
+
+/**
+ * 이름을 누르면 줄의 빈 곳처럼 고른다(rawdev 2026-12-09). 이름을 누르면 이름 바꾸기가 열려 고르려던 사람이 이름을 고치게 되었다.
+ * 두 번 누르면 이름 바꾸기다. 두 번 누르기의 둘째 click(detail 2)은 고르기를 바꾸지 않고, dblclick 이 첫 click 전의 고른 것으로 되돌린다.
+ * 그래서 두 번 누른 뒤에는 고른 것이 누르기 전과 같고 이름 칸만 열린다
+ */
+function titleClick(ev, id) {
+  if (!caps.conceptSelection) return;
+  if (ev.detail > 1) return;
+  const before = { id, picked: picked.slice(), selPlay };
+  pickRow(ev, id, true);
+  // 고르기를 바꾸는 다른 누르기는 이것을 지운다(pickOne). 새로 누르기 시작해도 지운다(아래 mousedown). 그래서 되돌리는 것은 바로 앞의 이 누르기뿐이다
+  titleUndo = before;
+}
+function titleDoubleClick(id) {
+  // 없어진 것은 다음에 그릴 때 render 가 뺀다
+  if (titleUndo?.id === id) {
+    picked = titleUndo.picked;
+    selPlay = titleUndo.selPlay;
+  }
+  titleUndo = null;
+  const t = model().node.get(id);
+  if (t) startRename(t); else render();
+}
+// 첫 click 이 고르면 위쪽에 말할 칸이 뜨고 줄이 내려간다(실제 브라우저에서 44px). 그래서 두 번 누르기의 둘째 누르기와 dblclick 은
+// 다른 줄이나 말할 칸에 떨어지고, 이름 칸이 열리지 않은 채 노드만 골라져 있었다(check/core.check.mjs). 그래서 이름을 누른 바로 뒤의
+// 둘째 누르기는 어디에 떨어지든 버리고, dblclick 은 처음 누른 이름의 노드를 바꾼다. 새로 누르기 시작하면(detail 1) 지난 이름 누르기는 잊는다
+document.addEventListener('mousedown', (ev) => {
+  if (ev.detail <= 1) titleUndo = null;
+  else if (titleUndo) ev.preventDefault(); // 내려간 줄의 낱말을 칠하거나 그 자리로 초점을 옮기지 않는다
+}, true);
+document.addEventListener('click', (ev) => {
+  if (!titleUndo || ev.detail < 2) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+}, true);
+document.addEventListener('dblclick', (ev) => {
+  if (!titleUndo) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  titleDoubleClick(titleUndo.id);
+}, true);
+
+/** 스티커를 고른다. 그냥 누르면 고른 스티커는 펼치고, 고르기를 풀면 접는다. 더하거나 뺄 때는 펼친 것을 그대로 둔다 */
+function pickSticker(ev, id) {
+  if (!caps.conceptSelection) return;
+  const adding = ev.ctrlKey || ev.metaKey || ev.shiftKey;
+  pickOne(ev, id);
+  if (!adding) stickerOpen = picked.includes(id) ? id : stickerOpen === id ? null : stickerOpen;
   render();
   if (picked.length) quickSaidEl.focus({ preventScroll: true });
 }
@@ -2627,34 +2737,53 @@ function showQuickTalk(readOnly, m) {
   document.body?.classList.toggle('talking', show);
   if (!show) return;
   // 끝낸 녹화를 고른 동안은 "부드럽게 이어지게 다듬어 줘" 같은 말을 적게 안내한다
-  quickSaidEl.setAttribute('placeholder', !item ? tr('Tell the AI about the selected nodes')
+  quickSaidEl.setAttribute('placeholder', !item ? tr('Tell the AI about the selected items')
     : selPlay.kind === 'recording' ? tr('Tell the AI how it should play, for example "make this play smoothly"')
     : tr('Tell the AI how to change this playback sequence, for example "play the second half more slowly"'));
   // 칸은 위쪽 아이콘 줄 바로 왼쪽까지 넓힌다. 넓은 화면에서 고른 것의 이름과 안내 글이 잘리지 않게 한다
   const bar = document.querySelector?.('.toolbar');
   const edge = bar?.getBoundingClientRect?.().left ?? 0;
   quickEl.style.width = edge > 0 ? `${Math.round(Math.max(240, Math.min(960, edge - 24)))}px` : '';
+  // 하나면 노드의 이름이나 스티커 메모의 앞부분, 여럿이면 수다. 노드만 여럿이면 "노드 N개" 다
   document.getElementById('quickCount').textContent = picked.length === 0
     ? playLabel(selPlay.kind, item)
-    : picked.length === 1 ? m.node.get(picked[0])?.title ?? '' : tr('{n} nodes', { n: picked.length });
+    : picked.length === 1 ? pickedLabel(m, picked[0])
+    : picked.every((id) => m.node.has(id)) ? tr('{n} nodes', { n: picked.length }) : tr('{n} items', { n: picked.length });
+}
+
+const STICKER_LABEL_MAX = 40;
+/** 고른 것 하나의 짧은 이름. 노드는 이름, 스티커는 메모 글의 앞부분이고, 메모를 아직 읽지 않았으면 메모 id 다 */
+function pickedLabel(m, id) {
+  if (m.node.has(id)) return m.node.get(id).title;
+  const st = m.sticker.get(id);
+  if (!st) return id;
+  const memo = memoById.get(st.memo);
+  const text = !memo ? '' : memo.external ? (memo.display ?? '') : (memo.text ?? []).map((s) => (typeof s === 'string' ? s : s.text)).join('');
+  const one = text.replace(/\s+/g, ' ').trim();
+  if (!one) return st.memo;
+  return [...one].length > STICKER_LABEL_MAX ? `${[...one].slice(0, STICKER_LABEL_MAX).join('')}...` : one;
 }
 
 function selectionPayload(m) {
+  const nodes = picked.filter((id) => m.node.has(id));
+  const stickers = picked.filter((id) => m.sticker.has(id));
   const labels = {};
-  for (const id of picked) labels[id] = m.node.get(id)?.title ?? id;
+  for (const id of [...nodes, ...stickers]) labels[id] = pickedLabel(m, id);
   // 고른 녹화나 재생 순서도 함께 보낸다. 녹화를 끝내면 그 녹화가 고른 것이 된다
   const item = playItem(selPlay);
   if (item) labels[item.id] = item.name;
   return {
     format: SELECTION_FORMAT,
     rev: concept.base,
-    nodes: [...picked],
-    collapsed: picked.filter((id) => !expanded.has(id) && (m.kids.get(id) ?? []).length > 0),
+    nodes,
+    // 스티커는 고른 것이 있을 때만 싣는다(0.5.0 에 더한 칸). 스티커가 없는 선택은 전과 같은 모양이다
+    ...(stickers.length ? { stickers } : {}),
+    collapsed: nodes.filter((id) => !expanded.has(id) && (m.kids.get(id) ?? []).length > 0),
     labels,
     ...(item ? (selPlay.kind === 'recording' ? { recordings: [item.id] } : { sequences: [item.id] }) : {}),
   };
 }
-const payloadRecords = (p) => [...p.nodes, ...(p.recordings ?? []), ...(p.sequences ?? [])];
+const payloadRecords = (p) => [...p.nodes, ...(p.stickers ?? []), ...(p.recordings ?? []), ...(p.sequences ?? [])];
 
 async function shareSelection() {
   if (!concept || !caps.conceptSelection || (picked.length === 0 && !playItem(selPlay))) return;
@@ -2846,6 +2975,53 @@ function setTransparent(on) {
     localStorage.setItem(TRANSPARENT_KEY, on ? '1' : '0');
   } catch (err) {
     // 기억하지 못할 뿐이다
+  }
+}
+
+// 스티커를 감추고 보인 것(stickersMode, stickerChoice)도 이 브라우저의 localStorage 에만 기억한다(rawdev 2026-12-09). 투명 배경처럼 모두 try 로
+// 감싸고, 읽지 못하면 기본(auto)으로 시작한다. 화면은 작업 id 를 받지 못하므로 인스턴스 id, 뿌리 id, 뿌리 이름의 앞 40글자로 화면을 가린다.
+// 다른 작업의 같은 꼴 화면과 겹치면 보이고 감추기만 옮겨 간다. 한 키에 최근 화면 STICKER_FOLD_SCREENS 개만 두고, 기본과 같은 화면은 지운다
+const STICKER_FOLD_KEY = 'aic.tree.stickerFold';
+const STICKER_FOLD_SCREENS = 20;
+const foldKey = (m) => `${concept.instance ?? ''}|${m.root}|${[...(m.node.get(m.root)?.title ?? '')].slice(0, 40).join('')}`;
+const idsOf = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []);
+function readFolds() {
+  try {
+    const v = JSON.parse(localStorage.getItem(STICKER_FOLD_KEY) ?? '[]');
+    return Array.isArray(v) ? v.filter((x) => typeof x === 'object' && x !== null && typeof x.k === 'string') : [];
+  } catch (err) {
+    return [];
+  }
+}
+/** 화면(인스턴스와 뿌리)이 바뀌어 처음 그릴 때만 기억한 것을 읽는다. 뿌리가 없으면 기본이다 */
+function loadStickerFold(m) {
+  const at = m.root ? `${concept.instance ?? ''}|${m.root}` : null;
+  if (at === foldScreen) return;
+  foldScreen = at;
+  stickersMode = 'auto';
+  stickerChoice.clear();
+  if (!at) return;
+  const mine = readFolds().find((x) => x.k === foldKey(m));
+  if (!mine) return;
+  if (mine.m === 'hidden' || mine.m === 'shown') stickersMode = mine.m;
+  for (const id of idsOf(mine.s)) stickerChoice.set(id, true);
+  for (const id of idsOf(mine.h)) stickerChoice.set(id, false);
+}
+/** 고를 때마다 쓴다. 없어진 노드의 고르기는 버린다 */
+function saveStickerFold(m) {
+  if (!m.root) return;
+  for (const id of [...stickerChoice.keys()]) if (!m.node.has(id)) stickerChoice.delete(id);
+  const key = foldKey(m);
+  const shown = [...stickerChoice].filter(([, v]) => v).map(([id]) => id);
+  const hidden = [...stickerChoice].filter(([, v]) => !v).map(([id]) => id);
+  const mine = { k: key, ...(stickersMode === 'auto' ? {} : { m: stickersMode }), ...(shown.length ? { s: shown } : {}), ...(hidden.length ? { h: hidden } : {}) };
+  const rest = readFolds().filter((x) => x.k !== key);
+  const next = (Object.keys(mine).length > 1 ? [mine, ...rest] : rest).slice(0, STICKER_FOLD_SCREENS);
+  try {
+    if (next.length) localStorage.setItem(STICKER_FOLD_KEY, JSON.stringify(next));
+    else localStorage.removeItem(STICKER_FOLD_KEY);
+  } catch (err) {
+    // 기억하지 못할 뿐이다. 화면을 연 동안은 고른 대로 보인다
   }
 }
 /** [Save the moving SVG] 옆의 고르기. 고른 재생 순서의 도구에만 있어 한 화면에 하나다 */

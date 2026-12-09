@@ -58,6 +58,7 @@ class FakeStorage {
   items = new Map<string, string>();
   getItem(k: string) { return this.items.has(k) ? this.items.get(k)! : null; }
   setItem(k: string, v: string) { this.items.set(k, String(v)); }
+  removeItem(k: string) { this.items.delete(k); }
 }
 
 /**
@@ -113,6 +114,8 @@ async function setup(opts: { edit?: boolean; caps?: Record<string, unknown>; sto
     );
   };
   const els = new Map<string, FakeEl>();
+  // document 에 건 것(이름 두 번 누르기의 mousedown, click, dblclick 같은 것). doc() 으로 건 차례대로 부른다
+  const docListeners = new Map<string, Array<(e: unknown) => unknown>>();
   const env = vm.createContext({
     parent,
     Node: FakeNode,
@@ -124,7 +127,7 @@ async function setup(opts: { edit?: boolean; caps?: Record<string, unknown>; sto
       documentElement: { lang: 'en' },
       title: 'Tree',
       activeElement: null,
-      addEventListener() {},
+      addEventListener: (type: string, fn: (e: unknown) => unknown) => { docListeners.set(type, [...(docListeners.get(type) ?? []), fn]); },
       getElementById: (id: string) => {
         if (!els.has(id)) els.set(id, new FakeEl('div', id === 'stage' ? log : []));
         return els.get(id);
@@ -155,7 +158,9 @@ async function setup(opts: { edit?: boolean; caps?: Record<string, unknown>; sto
   const button = (label: string) => (e: FakeEl) => e.tag === 'button' && (text(e) === label || e.getAttribute('aria-label') === label);
   /** 호스트가 보내는 알림(focus, show 같은 것)을 받은 것처럼 한다. */
   const emit = (d: Record<string, unknown>) => listener!({ source: parent, data: { aic: 1, ...d } });
-  return { w, ids: seeded.ids, log, posted, answers, sent, shared, picks, saved, els, env, run, stage, press, button, emit, refresh: () => run('refresh()') as Promise<void> };
+  /** document 에 건 type 의 것을 모두 부른다. */
+  const doc = (type: string, ev: unknown) => { for (const fn of docListeners.get(type) ?? []) fn(ev); };
+  return { w, ids: seeded.ids, log, posted, answers, sent, shared, picks, saved, els, env, run, stage, press, button, emit, doc, refresh: () => run('refresh()') as Promise<void> };
 }
 
 const closeAll = async (w: World) => w.storage.close();
@@ -528,6 +533,93 @@ test('메모 모두 접기: 스티커를 감추고 노드마다 메모 수만 �
   }
 });
 
+test('스티커가 10개보다 많은 노드는 감춘 채 시작하고 "메모 N개" 로 보인다. 고른 것과 모두 접기는 이 브라우저에 기억해 화면을 다시 열어도 남는다(rawdev 2026-12-09)', async () => {
+  const KEY = 'aic.tree.stickerFold';
+  /** 알리기에 스티커 11개를 붙인 화면을 연다. 같은 storage 를 주면 같은 브라우저에서 화면을 다시 연 것이다 */
+  const open = async (storage: FakeStorage | 'throws') => {
+    const t = await setup({ storage });
+    const steps: Array<Record<string, unknown>> = [];
+    for (let i = 0; i < 11; i += 1) steps.push({ op: 'core.memo.add', as: `$k${i}`, input: { text: `알림 메모 ${i + 1}` } }, { op: 'sticker.add', input: { memo: `$k${i}`, node: t.ids.$알림 } });
+    ok(await t.w.apply(t.w.ai, await t.w.latest(), steps as never));
+    await t.refresh();
+    t.run(`expanded.add(${JSON.stringify(t.ids.$설치)}); render()`);
+    return t;
+  };
+  type T = Awaited<ReturnType<typeof open>>;
+  // 알리기와 서명은 아래 노드가 없어 그 li 안의 스티커가 그 노드의 것이다
+  const cards = (t: T, id: string) => findAll(findAll(t.stage(), (e) => e.dataset.li === id)[0], (e) => e.dataset.sticker !== undefined).length;
+  const badge = (t: T, id: string) => findAll(rowOf(t, id), (e) => e.tag === 'button' && e.className.includes('memo-count'))[0];
+  const stored = (s: FakeStorage) => (s.getItem(KEY) === null ? null : JSON.parse(s.getItem(KEY)!));
+  const store = new FakeStorage();
+  const first = await open(store);
+  const { $알림: notice, $서명: sign } = first.ids as Record<string, string>;
+  const key = first.run('foldKey(model())') as string;
+  try {
+    assert.match(key, /\|n1\|첫 공개 준비$/);
+    assert.equal(cards(first, notice), 0, '스티커가 11개인 노드는 감춘 채 시작하고, 감춘 스티커는 만들지도 않는다');
+    assert.equal(cards(first, sign), 1, '10개 이하인 노드는 보인다');
+    assert.equal(text(badge(first, notice)), '11 memos');
+    assert.equal(badge(first, notice).getAttribute('aria-expanded'), 'false');
+    assert.equal(badge(first, notice).getAttribute('title'), 'Show the stickers on this node');
+    assert.equal(findAll(first.stage(), first.button('Collapse all memos')).length, 1, '모두 접은 것은 아니다');
+    assert.equal(store.getItem(KEY), null, '고르기 전에는 아무것도 쓰지 않는다');
+    badge(first, notice).handlers.get('click')!({});
+    assert.equal(cards(first, notice), 11);
+    assert.deepEqual(stored(store), [{ k: key, s: [notice] }]);
+  } finally {
+    await closeAll(first.w);
+  }
+  const again = await open(store);
+  try {
+    assert.equal(cards(again, notice), 11, '다시 열어도 보인 채다');
+    badge(again, notice).handlers.get('click')!({});
+    assert.equal(cards(again, notice), 0);
+    assert.equal(store.getItem(KEY), null, '기본과 같아지면 기억을 지운다');
+    // 작은 노드를 감추면 그 노드를 기억하고, 그 노드가 지워지면 다음에 쓸 때 버린다
+    badge(again, sign).handlers.get('click')!({});
+    assert.equal(cards(again, sign), 0);
+    assert.deepEqual(stored(store), [{ k: key, h: [sign] }]);
+    ok(await again.w.apply(again.w.ai, await again.w.latest(), [{ op: 'node.remove', input: { node: sign } }]));
+    await again.refresh();
+    badge(again, notice).handlers.get('click')!({});
+    assert.deepEqual(stored(store), [{ k: key, s: [notice] }]);
+    // [메모 모두 접기] 는 모두 감추고 노드별로 바꾼 것을 지운다. [메모 모두 펼치기] 는 많은 노드까지 모두 보인다
+    await again.press(again.button('Collapse all memos'), 'Collapse all memos');
+    assert.equal(cards(again, notice), 0);
+    assert.deepEqual(stored(store), [{ k: key, m: 'hidden' }]);
+    badge(again, notice).handlers.get('click')!({});
+    assert.equal(cards(again, notice), 11, '모두 접은 동안에도 노드 하나는 보인다');
+    await again.press(again.button('Expand all memos'), 'Expand all memos');
+    assert.equal(cards(again, notice), 11);
+    assert.deepEqual(stored(store), [{ k: key, m: 'shown' }]);
+  } finally {
+    await closeAll(again.w);
+  }
+  const third = await open(store);
+  try {
+    assert.equal(cards(third, notice), 11, '모두 펼친 것도 기억한다');
+    assert.equal(cards(third, sign), 1);
+    assert.equal(findAll(third.stage(), third.button('Collapse all memos')).length, 1);
+    // 다른 화면의 기억은 이 화면에 오지 않고, 이 화면을 쓰면 그 화면의 것은 남는다
+    store.setItem(KEY, JSON.stringify([{ k: 'p9|n1|다른 트리', m: 'hidden' }, ...stored(store)]));
+    await third.press(third.button('Collapse all memos'), 'Collapse all memos');
+    assert.deepEqual(stored(store), [{ k: key, m: 'hidden' }, { k: 'p9|n1|다른 트리', m: 'hidden' }]);
+  } finally {
+    await closeAll(third.w);
+  }
+  // 호스트의 sandbox iframe 처럼 localStorage 를 읽기만 해도 예외가 나도 그린다. 기본대로 감추고, 누르면 보이며, 기억만 하지 못한다
+  const sandboxed = await open('throws');
+  try {
+    assert.equal(cards(sandboxed, notice), 0);
+    badge(sandboxed, notice).handlers.get('click')!({});
+    assert.equal(cards(sandboxed, notice), 11);
+    await sandboxed.press(sandboxed.button('Collapse all memos'), 'Collapse all memos');
+    assert.equal(cards(sandboxed, notice), 0);
+  } finally {
+    await closeAll(sandboxed.w);
+  }
+});
+
 test('[고치기]: 스티커 안에서 글을 고쳐 저장하면 core.memo.update 를 보내고, 표시와 대괄호는 메모함 고치기와 같은 글 모양이다', async () => {
   const t = await setup();
   try {
@@ -650,9 +742,9 @@ test('메모 글 칸에서 Enter 는 줄 바꿈이고 Ctrl+Enter 로 저장한�
     assert.equal(await key(box(), { ctrlKey: true }), true);
     assert.deepEqual(JSON.parse(t.sent.at(-1)!), [{ op: 'core.memo.update', input: { memo: t.ids.$m, text: '첫 줄\n둘째 줄' } }]);
     assert.equal(t.run('editor'), null);
-    // 한 줄 칸(노드 이름)은 Enter 로 저장한다
+    // 한 줄 칸(노드 이름)은 Enter 로 저장한다. 이름 칸은 줄의 [Rename] 으로 연다
     const row = findAll(t.stage(), (e) => e.dataset.node === t.ids.$알림)[0];
-    findAll(row, (e) => e.className === 'title')[0].handlers.get('click')!({});
+    findAll(row, t.button('Rename'))[0].handlers.get('click')!({});
     const name = findAll(t.stage(), (e) => e.tag === 'input' && e.dataset.field === 'title')[0];
     name.value = '알리기 계획';
     assert.equal(await key(name, {}), true);
@@ -757,6 +849,286 @@ test('Shift 를 누른 채 누르면 Ctrl 처럼 더하거나 빼고, 그냥 누
   }
 });
 
+test('이름을 누르면 줄의 빈 곳처럼 고르고 이름 바꾸기를 열지 않는다. [Rename], 이름 두 번 누르기, F2 가 이름 바꾸기를 연다(rawdev 2026-12-09)', async () => {
+  const t = await setup({ caps: { conceptSelection: true, conceptPick: true } });
+  try {
+    await t.refresh();
+    await settle();
+    const ids = t.ids as Record<string, string>;
+    const title = (id: string) => findAll(rowOf(t, id), (e) => e.className === 'title')[0];
+    const editorKey = () => t.run('editor?.key ?? null');
+    const pickedNow = () => JSON.parse(t.run('JSON.stringify(picked)'));
+    assert.equal(title(ids.$알림).getAttribute('role'), 'button');
+    assert.equal(title(ids.$알림).getAttribute('tabindex'), '0', '이름은 키보드로 갈 수 있다');
+    assert.equal(title(ids.$알림).getAttribute('aria-label'), 'Select 알리기');
+    assert.equal(title(ids.$알림).getAttribute('aria-pressed'), 'false');
+    assert.match(rowOf(t, ids.$알림).getAttribute('title')!, /^Click the row or the name to select the node and tell the AI about it\. .*Double-click the name or press F2 to rename$/);
+    // 이름의 click 이 고르고, 줄로 올라온 같은 click 은 다시 고르지 않는다(이름은 role="button" 이라 줄은 건너뛴다)
+    const clickTitle = async (id: string, more: Record<string, unknown> = {}) => {
+      const ev = { target: { closest: () => ({}) }, detail: 1, ...more };
+      const row = rowOf(t, id);
+      await title(id).handlers.get('click')!(ev);
+      await row.handlers.get('click')!(ev);
+    };
+    await clickTitle(ids.$알림);
+    assert.deepEqual(pickedNow(), [ids.$알림]);
+    assert.equal(editorKey(), null, '이름을 눌러도 이름 바꾸기가 열리지 않는다');
+    assert.equal(quick(t).hidden, false);
+    assert.equal(t.els.get('quickCount')!.textContent, '알리기');
+    assert.equal(title(ids.$알림).getAttribute('aria-pressed'), 'true');
+    assert.ok(rowOf(t, ids.$알림).className.split(' ').includes('picked'));
+    // Ctrl 을 누른 채면 더하고, 그냥 누르면 그 하나로 바꾸며, 하나만 고른 채 다시 누르면 푼다
+    await clickTitle(ids.$설치, { ctrlKey: true });
+    assert.deepEqual(pickedNow(), [ids.$알림, ids.$설치]);
+    await clickTitle(ids.$설치);
+    assert.deepEqual(pickedNow(), [ids.$설치]);
+    await clickTitle(ids.$설치);
+    assert.deepEqual(pickedNow(), []);
+    // 이름에서 Enter 도 고른다(이름 바꾸기가 아니다)
+    title(ids.$알림).handlers.get('keydown')!({ key: 'Enter', target: title(ids.$알림), preventDefault() {} });
+    assert.deepEqual(pickedNow(), [ids.$알림]);
+    assert.equal(editorKey(), null);
+    // 두 번 누르기: 둘째 click(detail 2)은 고르기를 바꾸지 않고, dblclick 이 첫 click 전의 고른 것으로 되돌린 뒤 이름 칸을 연다
+    await clickTitle(ids.$설치);
+    assert.deepEqual(pickedNow(), [ids.$설치]);
+    await clickTitle(ids.$설치, { detail: 2 });
+    assert.deepEqual(pickedNow(), [ids.$설치], '둘째 click 은 고르기를 바꾸지 않는다');
+    title(ids.$설치).handlers.get('dblclick')!({});
+    assert.deepEqual(pickedNow(), [ids.$알림], '두 번 누르기 전의 고른 것으로 돌아간다');
+    assert.equal(editorKey(), `rename-${ids.$설치}`);
+    assert.equal(quick(t).hidden, true, '이름을 쓰는 동안 말할 칸은 숨는다');
+    t.run('closeEditor()');
+    assert.equal(quick(t).hidden, false);
+    assert.equal(t.els.get('quickCount')!.textContent, '알리기');
+    // 하나만 고른 이름을 두 번 눌러도 고른 채로 남는다
+    await clickTitle(ids.$알림);
+    assert.deepEqual(pickedNow(), []);
+    await clickTitle(ids.$알림, { detail: 2 });
+    title(ids.$알림).handlers.get('dblclick')!({});
+    assert.deepEqual(pickedNow(), [ids.$알림]);
+    assert.equal(editorKey(), `rename-${ids.$알림}`);
+    t.run('closeEditor()');
+    // 다른 곳을 고른 뒤의 두 번 누르기는 예전 click 으로 되돌리지 않는다
+    await clickRow(t, ids.$설치);
+    title(ids.$알림).handlers.get('dblclick')!({});
+    assert.deepEqual(pickedNow(), [ids.$설치]);
+    t.run('closeEditor()');
+    // 실제 브라우저의 차례(mousedown, click, mousedown, click, dblclick)로 누른다. document 에 건 것이 먼저 받는다.
+    // 첫 click 이 고르면 말할 칸이 떠 줄이 내려가므로(check/core.check.mjs 에서 44px) 둘째 누르기와 dblclick 은 다른 줄(여기서는 뿌리의 이름)에 떨어진다
+    const ev = (detail: number) => ({
+      detail, target: { closest: () => ({}) }, prevented: false, stopped: false,
+      preventDefault() { this.prevented = true; }, stopPropagation() { this.stopped = true; },
+    });
+    const mousePress = async (detail: number, id: string) => {
+      const down = ev(detail);
+      t.doc('mousedown', down);
+      const click = ev(detail);
+      t.doc('click', click);
+      if (!click.stopped) {
+        await title(id).handlers.get('click')!(click);
+        await rowOf(t, id).handlers.get('click')!(click);
+      }
+      return { down, click };
+    };
+    const dblOn = (id: string) => {
+      const e = ev(2);
+      t.doc('dblclick', e);
+      if (!e.stopped) title(id).handlers.get('dblclick')!(e);
+      return e;
+    };
+    await clickRow(t, ids.$설치);
+    assert.deepEqual(pickedNow(), []);
+    assert.equal((await mousePress(1, ids.$알림)).click.stopped, false);
+    assert.deepEqual(pickedNow(), [ids.$알림]);
+    const second = await mousePress(2, ids.$뿌리);
+    assert.equal(second.down.prevented, true, '내려간 줄의 낱말을 칠하거나 초점을 옮기지 않는다');
+    assert.equal(second.click.stopped, true, '둘째 click 은 어디에 떨어지든 버린다');
+    assert.deepEqual(pickedNow(), [ids.$알림]);
+    assert.equal(dblOn(ids.$뿌리).stopped, true);
+    assert.equal(editorKey(), `rename-${ids.$알림}`, '처음 누른 이름의 노드를 바꾼다');
+    assert.deepEqual(pickedNow(), [], '누르기 전의 고른 것(없음)으로 돌아간다');
+    t.run('closeEditor()');
+    // 줄의 빈 곳에 떨어진 둘째 click 도 고르기를 바꾸지 않는다
+    await clickRow(t, ids.$설치);
+    await rowOf(t, ids.$알림).handlers.get('click')!({ target: { closest: () => null }, detail: 2 });
+    assert.deepEqual(pickedNow(), [ids.$설치]);
+    // 이름을 누른 뒤 새로 누르기 시작하면(말할 칸의 낱말을 두 번 눌러 고르기 같은 것) 지난 이름 누르기는 잊는다
+    await mousePress(1, ids.$알림);
+    assert.deepEqual(pickedNow(), [ids.$알림]);
+    for (const detail of [1, 2]) {
+      const down = ev(detail);
+      t.doc('mousedown', down);
+      assert.equal(down.prevented, false);
+      const click = ev(detail);
+      t.doc('click', click);
+      assert.equal(click.stopped, false);
+    }
+    const later = ev(2);
+    t.doc('dblclick', later);
+    assert.equal(later.stopped, false);
+    assert.equal(editorKey(), null);
+    assert.deepEqual(pickedNow(), [ids.$알림]);
+    // 줄의 [Rename]. 뿌리에도 있다
+    findAll(rowOf(t, ids.$뿌리), t.button('Rename'))[0].handlers.get('click')!({});
+    assert.equal(editorKey(), `rename-${ids.$뿌리}`);
+    assert.equal(t.run('editor.values.title'), '첫 공개 준비');
+    t.run('closeEditor()');
+    assert.equal(findAll(rowOf(t, ids.$알림), t.button('Rename'))[0].getAttribute('title'), 'Rename this node. You can also double-click the name or press F2');
+    // F2: 줄 안(이름이나 줄의 버튼)에 초점이 있으면 이름 칸을 연다. 글 칸 안의 F2 는 그 칸의 것이다
+    const f2 = (id: string, inField: boolean) => {
+      let prevented = false;
+      rowOf(t, id).handlers.get('keydown')!({ key: 'F2', target: { closest: () => (inField ? {} : null) }, preventDefault() { prevented = true; } });
+      return prevented;
+    };
+    assert.equal(f2(ids.$알림, true), false);
+    assert.equal(editorKey(), null);
+    assert.equal(f2(ids.$알림, false), true);
+    assert.equal(editorKey(), `rename-${ids.$알림}`);
+    t.run('closeEditor()');
+  } finally {
+    await closeAll(t.w);
+  }
+  // 선택을 보내지 못하는 화면에서는 이름이 고르는 버튼이 아니다. 한 번 누르면 아무 일도 없고 두 번 누르면 이름 칸을 연다
+  const u = await setup();
+  try {
+    await u.refresh();
+    await settle();
+    const title = findAll(rowOf(u, u.ids.$알림), (e) => e.className === 'title')[0];
+    assert.deepEqual([title.getAttribute('role'), title.getAttribute('tabindex'), title.getAttribute('aria-label')], [null, null, null]);
+    title.handlers.get('click')!({ target: { closest: () => null }, detail: 1 });
+    assert.equal(u.run('editor'), null);
+    title.handlers.get('dblclick')!({});
+    assert.equal(u.run('editor.key'), `rename-${u.ids.$알림}`);
+  } finally {
+    await closeAll(u.w);
+  }
+  // 읽기만 하는 화면에는 [Rename], 두 번 누르기, F2 가 없다
+  const r = await setup({ edit: false, caps: { conceptSelection: true } });
+  try {
+    await r.refresh();
+    await settle();
+    assert.equal(findAll(r.stage(), r.button('Rename')).length, 0);
+    assert.equal(findAll(rowOf(r, r.ids.$알림), (e) => e.className === 'title')[0].handlers.size, 0);
+    assert.equal(rowOf(r, r.ids.$알림).handlers.size, 0);
+  } finally {
+    await closeAll(r.w);
+  }
+});
+
+test('스티커를 누르면 고르고 펼치며, 하나만 고른 채 다시 누르면 풀고 접는다. Ctrl 로 노드와 섞어 고르고, 선택에 stickers 와 이름표가 실린다(rawdev 2026-12-09)', async () => {
+  const t = await setup({ caps: { conceptSelection: true, conceptPick: true } });
+  try {
+    const ids = t.ids as Record<string, string>;
+    const long = '알림은 블로그에 먼저 올리고 메일은 그다음 주에 보낸다. 이 글은 이름표에 다 들어가지 않을 만큼 길다';
+    const more = ok(await t.w.apply(t.w.ai, await t.w.latest(), [
+      { op: 'core.memo.add', as: '$n', input: { text: long } },
+      { op: 'sticker.add', as: '$st2', input: { memo: '$n', node: ids.$알림 } },
+    ]));
+    const st2 = more.ids.$st2 as string;
+    await t.refresh();
+    await settle();
+    t.run(`expanded.add(${JSON.stringify(ids.$설치)}); render()`);
+    const card = (id: string) => findAll(t.stage(), (e) => e.dataset.sticker === id)[0];
+    const cls = (id: string) => card(id).className.split(' ');
+    const pickedNow = () => JSON.parse(t.run('JSON.stringify(picked)'));
+    const clickCard = (id: string, mods: Record<string, unknown> = {}) => card(id).handlers.get('click')!({ target: { closest: () => null }, ...mods });
+    assert.ok(cls(ids.$st).includes('closed'));
+    assert.equal(card(ids.$st).getAttribute('aria-pressed'), 'false');
+    assert.equal(card(ids.$st).getAttribute('aria-label'), 'Select and expand the memo');
+    // 그냥 누르면 고르고 펼친다. 고른 줄과 같은 모양(picked)이다
+    clickCard(ids.$st);
+    assert.deepEqual(pickedNow(), [ids.$st]);
+    assert.ok(cls(ids.$st).includes('open') && cls(ids.$st).includes('picked'), card(ids.$st).className);
+    assert.equal(card(ids.$st).getAttribute('aria-pressed'), 'true');
+    assert.equal(card(ids.$st).getAttribute('aria-label'), 'Clear the selection and collapse the memo');
+    assert.equal(quick(t).hidden, false);
+    assert.equal(t.els.get('quickCount')!.textContent, '서명이 필요한지 아직 모른다', '스티커 하나면 메모 글의 앞부분');
+    // 두 번 누르기의 둘째 click 은 고르기를 바꾸지 않는다(첫 click 으로 말할 칸이 뜨면 줄이 내려가 다른 것에 떨어진다)
+    clickCard(ids.$st, { detail: 2 });
+    assert.deepEqual(pickedNow(), [ids.$st]);
+    assert.ok(cls(ids.$st).includes('open'));
+    // 하나만 고른 채 다시 누르면 풀고 접는다
+    clickCard(ids.$st);
+    assert.deepEqual(pickedNow(), []);
+    assert.ok(cls(ids.$st).includes('closed') && !cls(ids.$st).includes('picked'));
+    assert.equal(quick(t).hidden, true);
+    // 안의 버튼을 누른 것은 그 버튼의 일이다
+    card(ids.$st).handlers.get('click')!({ target: { closest: () => ({}) } });
+    assert.deepEqual(pickedNow(), []);
+    // 펼친 글을 끌어 고른 채 누르면 풀지 않는다
+    clickCard(ids.$st);
+    t.run(`window.getSelection = () => '서명이'`);
+    clickCard(ids.$st);
+    assert.deepEqual(pickedNow(), [ids.$st]);
+    assert.ok(cls(ids.$st).includes('open'));
+    t.run('delete window.getSelection');
+    // 메모 글을 고치는 동안은 눌러도 고르기가 바뀌지 않는다
+    findAll(card(ids.$st), t.button('Edit'))[0].handlers.get('click')!({});
+    clickCard(ids.$st);
+    assert.deepEqual(pickedNow(), [ids.$st]);
+    t.run('closeEditor()');
+    // Ctrl, Cmd, Shift 를 누른 채면 노드와 섞어 더하고 뺀다. 이때는 펼친 것을 바꾸지 않는다
+    await clickRow(t, ids.$설치);
+    assert.deepEqual(pickedNow(), [ids.$설치]);
+    clickCard(st2, { ctrlKey: true });
+    assert.deepEqual(pickedNow(), [ids.$설치, st2]);
+    assert.ok(cls(st2).includes('closed') && cls(st2).includes('picked'), 'Ctrl 로 더할 때는 펼치지 않는다');
+    clickCard(ids.$st, { metaKey: true });
+    assert.equal(t.els.get('quickCount')!.textContent, '3 items');
+    clickCard(ids.$st, { shiftKey: true });
+    assert.deepEqual(pickedNow(), [ids.$설치, st2]);
+    assert.equal(t.els.get('quickCount')!.textContent, '2 items');
+    await settle();
+    const label = `${[...long].slice(0, 40).join('')}...`;
+    const pick = t.picks.at(-1);
+    assert.deepEqual([...pick.records], [ids.$설치, st2], '고르기만 한 것도 setPick 으로 알린다');
+    assert.deepEqual([...pick.payload.nodes], [ids.$설치]);
+    assert.deepEqual([...pick.payload.stickers], [st2]);
+    assert.equal(pick.payload.labels[st2], label, '스티커의 이름표는 메모 글의 앞 40글자');
+    assert.equal(pick.payload.labels[ids.$설치], '설치 파일');
+    assert.deepEqual([...pick.payload.collapsed], [], '펼친 노드');
+    // 보내기
+    const said = t.els.get('quickSaid')!;
+    said.value = '이 둘을 묶어 줘';
+    await said.handlers.get('keydown')!({ key: 'Enter', isComposing: false, preventDefault() {} });
+    await settle();
+    const p = t.shared.at(-1);
+    assert.equal(p.said, '이 둘을 묶어 줘');
+    assert.deepEqual([...p.records], [ids.$설치, st2]);
+    assert.deepEqual([...p.payload.stickers], [st2]);
+    // Esc 는 스티커도 비운다
+    await said.handlers.get('keydown')!({ key: 'Escape', preventDefault() {} });
+    assert.deepEqual(pickedNow(), []);
+    assert.equal(quick(t).hidden, true);
+    // 노드만 고르면 stickers 칸이 없어 전과 같은 모양이다
+    await clickRow(t, ids.$알림);
+    await settle();
+    assert.equal('stickers' in t.picks.at(-1).payload, false);
+    // 없어진 스티커는 다음에 그릴 때 고른 것에서 빠진다
+    clickCard(st2);
+    assert.deepEqual(pickedNow(), [st2]);
+    assert.equal(t.els.get('quickCount')!.textContent, label);
+    ok(await t.w.apply(t.w.ai, await t.w.latest(), [{ op: 'sticker.remove', input: { sticker: st2 } }]));
+    await t.refresh();
+    assert.deepEqual(pickedNow(), []);
+    // 지워진 노드에 남은 스티커도 고른다
+    ok(await t.w.apply(t.w.ai, await t.w.latest(), [{ op: 'node.remove', input: { node: ids.$서명 } }]));
+    await t.refresh();
+    assert.ok(findAll(t.stage(), (e) => e.getAttribute('aria-label') === 'Stickers on removed nodes' && findAll(e, (x) => x.dataset.sticker === ids.$st).length > 0).length, '지워진 노드의 스티커 칸에 있다');
+    clickCard(ids.$st);
+    assert.deepEqual(pickedNow(), [ids.$st]);
+    await settle();
+    assert.deepEqual([...t.picks.at(-1).payload.nodes], []);
+    assert.deepEqual([...t.picks.at(-1).payload.stickers], [ids.$st]);
+    // 메모가 지워져 그리지 않는 스티커도 빠진다
+    ok(await t.w.apply(t.w.human, await t.w.latest(), [{ op: 'core.memo.remove', input: { memo: ids.$m, confirm: [ids.$st] } }]));
+    await t.refresh();
+    assert.deepEqual(pickedNow(), []);
+  } finally {
+    await closeAll(t.w);
+  }
+});
+
 test('말할 칸은 이름을 고치는 중이나 보기 전용 화면, conceptSelection 이 없을 때는 뜨지 않는다', async () => {
   const t = await setup({ caps: { conceptSelection: true } });
   try {
@@ -803,7 +1175,8 @@ test('호스트가 language "ko" 를 주면 화면 글이 한국어로 보이고
         assert.match(all, /바뀐 기록/);
         assert.equal(doc.title, '트리');
         assert.equal(send.textContent, '보내기');
-        assert.equal(said.getAttribute('placeholder'), '고른 노드에 대해 AI 에게 말하기');
+        assert.equal(said.getAttribute('placeholder'), '고른 것에 대해 AI 에게 말하기');
+        assert.ok(findAll(t.stage(), t.button('이름 바꾸기')).length > 0, '[Rename] 도 한국어다');
         // 노드 이름과 메모 글은 사람이 쓴 그대로다
         assert.match(all, /첫 공개 준비/);
       } else {

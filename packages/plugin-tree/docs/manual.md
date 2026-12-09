@@ -16,10 +16,10 @@ There is no task status, due date or question card. If you need those, Task Tree
 ## How the screen looks
 
 - The tree uses most of the screen. Each node row has a collapse toggle, a drag handle (⠿) and the name. Tool buttons and the node number (like `n3`) show when you point at the row.
-- Stickers show as green notes under their node row. The memo number of a sticker also shows when you point at it.
+- Stickers show as green notes under their node row. The memo number of a sticker also shows when you point at it. A node with more than 10 stickers starts with its stickers hidden, and "N memos" next to it shows them.
 - A row of icons floats at the top right. From the left, they are [Collapse all memos], [Expand all nodes], [Collapse all nodes], [Record what you unfold and fold], [Playback], [Save as a file] and [Changes and notices]. Point at an icon to see its name. When the AI changed something that is not confirmed yet, a question mark icon also shows, and its text explains the marks.
 - The side panel has the list of changes and "Stickers on removed nodes", which gathers stickers whose node was removed. The side panel starts hidden, and [Changes and notices] opens and closes it. When something new needs your attention (stickers on removed nodes, conflicts, notices), the side panel opens by itself. If you close it, the icon keeps showing the count. When the AI makes a new change while the panel is hidden, a dot shows on the icon, and it goes away when you open the panel.
-- When you select nodes, a small box for telling the AI shows at the top of the screen, left of the icon row. It stays at the top while you scroll. It goes away when nothing is selected.
+- When you select nodes or stickers, a small box for telling the AI shows at the top of the screen, left of the icon row. It stays at the top while you scroll. It goes away when nothing is selected.
 - In a narrow window, the side panel moves below the tree. The indent and rows of the tree stay the same.
 
 ## Working with nodes
@@ -28,12 +28,12 @@ There is no task status, due date or question card. If you need those, Task Tree
 | --- | --- | --- |
 | Make the root | In an empty work, press [Add root] and write the topic | Sends `node.add` without `parent`. There is only one root |
 | Add a node below | Press [+ Node] on a node row, write the name, then press Enter or [Save] | Gives `parent` and `title` to `node.add`. To add under a node made in the same request, use the `$name` given with `as` as `parent` |
-| Rename | Press the name to open an input. Change it, then press Enter or [Save] | Gives `node` and the new `title` to `node.update`. The id stays the same |
+| Rename | Press [Rename] among the row's tools (point at the row to see them), double-click the name, or press F2 while the name or a button of the row has focus. An input opens. Change the name, then press Enter or [Save]. The root can be renamed the same way | Gives `node` and the new `title` to `node.update`. The id stays the same |
 | Move under another node | Drag ⠿ and drop it on the middle of another node | Gives `node` and the new `parent` to `node.move` |
 | Change the order of siblings | Drag ⠿ and drop it on the top or bottom edge of another node, or press [↑] or [↓] | Gives the same `parent` and `after` (id of the previous sibling, `null` for the front) to `node.move` |
 | Move out one level | Press [←] to move the node right after its parent | Gives the grandparent as `parent` and the parent as `after` to `node.move` |
 | Remove a node | Press [×]. The button changes, and you press it once more to remove | Asks the person first, then sends `node.remove` |
-| Select and tell the AI | Click an empty part of a node row to select it. Ctrl+click (Cmd+click on a Mac) or Shift+click selects more than one. A box shows at the top of the screen right away. Write what you want, then press Enter or [Send]. Click the same row again or press Esc to clear the selection. The box does not show while you write a name or memo, while you drag, or in the read only view | Reads the selected nodes and the words with `read_selection` |
+| Select and tell the AI | Click a node row or its name to select the node. With the keyboard, press Enter on the name. Ctrl+click (Cmd+click on a Mac) or Shift+click selects more than one, and you can select stickers together with nodes (see "Working with stickers"). A box shows at the top of the screen right away. Write what you want, then press Enter or [Send]. Click the same row again or press Esc to clear the selection. Clicking the name no longer renames the node. The box does not show while you write a name or memo, while you drag, or in the read only view | Reads the selected nodes and stickers and the words with `read_selection` |
 | Collapse the nodes below | Press the collapse toggle in front of the node. A collapsed node shows how many stickers are on the nodes below | This only changes the screen, so the AI has nothing to do |
 | Record and play | Press [Record what you unfold and fold], unfold and fold, and press it again. Tell the AI to make it play smoothly, then use [Play] and [Save the moving SVG] in [Playback] | Reads the recording with `read_selection` and writes a playback sequence with `sequence.add` |
 
@@ -48,9 +48,12 @@ Removing a node also removes all the nodes under it. The root cannot be removed.
 | Move to another node | Press [Move] on the sticker and pick the node to move it to | Gives `sticker` and the new `node` to `sticker.attach` |
 | Remove | Press [Remove] on the sticker. The memo stays in the memo box | Asks the person first, then sends `sticker.remove` |
 | Edit the memo text | Press [Edit] on the sticker to open an input inside it. Change the text, then press [Save] or Ctrl+Enter. The memo in the memo box changes too | Gives `memo` and the new `text` to `core.memo.update` |
-| Expand and collapse | A sticker is collapsed to its first three lines. Press it, or press Enter or Space, to expand it. Press it again or press [Collapse] to collapse it. Only one sticker on the whole screen is expanded at a time | This only changes the screen, so the AI has nothing to do |
-| Collapse all memos | Press [Collapse all memos] in the icon row at the top right. Stickers on every node are hidden, and only "N memos" stays next to each node. The same icon's name changes to [Expand all memos] | This only changes the screen |
-| Show or hide one node | Press "N memos" next to a node to flip only that node. Pressing [Collapse all memos] or [Expand all memos] clears what you flipped per node | This only changes the screen |
+| Select and tell the AI | Click a sticker to select it. It expands at the same time and gets the same blue look as a selected row. Click it again to clear the selection and collapse it. Ctrl+click (Cmd+click on a Mac) or Shift+click adds a sticker to the selection or removes it, together with nodes, without expanding it. Stickers in "Stickers on removed nodes" can be selected too. Then write in the box at the top and press Enter or [Send]. Esc clears the selection. Clicks on the buttons in a sticker, clicks while you edit its text, and a click right after you drag to select its text do not change the selection | Reads the selected stickers with `read_selection`: the memo id, the node each is on and its path. Reads the memo text with `read_memos` |
+| Expand and collapse | A sticker is collapsed to its first three lines. Click it, or press Enter or Space, to select and expand it (see the row above). Press [Collapse] to collapse it without changing the selection. On the read only view, or when AIC cannot take a selection, clicking only expands and collapses. Only one sticker on the whole screen is expanded at a time | This only changes the screen, so the AI has nothing to do |
+| Collapse all memos | Press [Collapse all memos] in the icon row at the top right. Stickers on every node are hidden, and only "N memos" stays next to each node. The same icon's name changes to [Expand all memos], which shows the stickers on every node, also on nodes with more than 10 stickers | This only changes the screen |
+| Show or hide one node | Press "N memos" next to a node to show or hide only that node. A node with more than 10 stickers starts hidden. Pressing [Collapse all memos] or [Expand all memos] clears what you chose per node | This only changes the screen |
+
+A node with more than 10 stickers starts with its stickers hidden, so a long list does not cover the tree. Which nodes you showed or hid with "N memos", and whether you pressed [Collapse all memos] or [Expand all memos], are not saved in the work, and the AI and other people do not see them. They stay while the screen is open. The screen also keeps them in this browser when the browser lets it, so they come back when you open the screen again. The AIC host currently opens plugin screens in a sandbox that does not let a screen keep anything, so there the choice starts over each time the screen opens.
 
 In the memo text input, Enter starts a new line. Save with Ctrl+Enter (Cmd+Enter on a Mac) or the [Save] or [Add] button. The node name input is one line, so Enter saves it.
 
@@ -64,7 +67,7 @@ Marks in the memo text (`[text](id)`) and square brackets in the text appear in 
 2. You rename, drag and remove branches you do not need on the screen. The AI does not hold on to the shape it made first, and follows the shape you changed the next time it reads.
 3. When you have a thought to add, add it as a sticker. You write one with [+ Sticker]. The AI asks the person whether it may add one, then makes the memo and adds it.
 4. If many memos have piled up in the memo box, tell the AI "sort my memos into branches". The AI reads the memos, shows the person which node each one goes on, then adds them by memo id without making new memos.
-5. When stickers make the tree long, press [Collapse all memos] to see only the branches, and press "N memos" only on the nodes you want to see.
+5. When stickers make the tree long, press [Collapse all memos] to see only the branches, and press "N memos" only on the nodes you want to see. Nodes with more than 10 stickers already start hidden.
 
 ## Saving the tree as a picture
 
@@ -189,9 +192,11 @@ When you turn a person's recording into a sequence:
 - End on the picture that should stay. A printed copy or a still picture shows the last state.
 ```
 
-## Telling the AI about selected nodes
+## Telling the AI about selected nodes and stickers
 
-Selecting nodes is the quickest way to say "this part". The AI reads the nodes you selected, their path from the root, the nodes under them and the stickers on them. If a selected node was collapsed, the AI knows you spoke without seeing the nodes under it. Even before you press [Send], the AI can read what you selected with `read_selection`.
+Selecting is the quickest way to say "this part". Click a node row or its name to select a node, and click a sticker to select it. Ctrl+click or Shift+click selects more than one, and nodes and stickers can be mixed. The AI reads the nodes you selected, their path from the root, the nodes under them and the stickers on them. For a selected sticker, the AI reads its memo id, the node it is on and that node's path, and reads the memo text with `read_memos`. A sticker left on a removed node is described as not on a node. If a selected node was collapsed, the AI knows you spoke without seeing the nodes under it. Even before you press [Send], the AI can read what you selected with `read_selection`.
+
+When the AI exports the selection to another screen with `export_data`, a selected sticker stands for the node it is on: that node is exported with everything under it, and the sticker goes with it as a memo id.
 
 ## Ask the person first
 
@@ -262,7 +267,9 @@ Here is an example that sorts several memos from the memo box.
 - **Put something that is not a memo id in `memo`.** Only a memo id like `memo3` or a `$name` given to `core.memo.add` in the same request is accepted.
 - **The node for the sticker did not exist.** The whole request is rejected, so the memo you meant to make with `core.memo.add` in the same request is not made either. A memo is never left behind alone.
 - **Stickers seem to be gone after removing a node.** They are not gone. Open the side panel with [Changes and notices], and they are in "Stickers on removed nodes".
-- **Too many stickers to see the tree.** Press [Collapse all memos].
+- **Too many stickers to see the tree.** Press [Collapse all memos]. A node with more than 10 stickers already starts hidden.
+- **Clicking a name selects the node instead of renaming it.** Press [Rename] among the row's tools, double-click the name, or press F2.
+- **The stickers of a node are not shown.** The node has more than 10 stickers, or you hid them. Press "N memos" next to the node.
 - **Pressing Enter in the memo text does not save.** Enter in the memo text starts a new line. Press Ctrl+Enter (Cmd+Enter on a Mac) or [Save].
 - **There are no buttons in the view tab on the right.** The view tab is read only. Make changes on the main screen.
 - **A recording is not yet a smooth picture.** It plays what you did, with your pauses cut to at most 3 seconds. Ask the AI to refine it, or fix the steps yourself.

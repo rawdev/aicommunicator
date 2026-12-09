@@ -122,6 +122,24 @@ test('내보내기: 뿌리부터의 나무, 스티커는 있을 때만, 재생 �
   assert.deepEqual(after.notIncluded, [{ what: 'playback sequences', count: 1 }, { what: 'stickers left on removed nodes', count: 1 }]);
 });
 
+test('내보내기: 선택의 스티커는 그것이 붙은 노드를 뜻하고, 노드와 섞으면 더하며, 지워진 노드에 남은 스티커뿐이면 TARGET_NOT_FOUND 다(0.5.0)', async () => {
+  const w = await setup([tree]);
+  await sample(w);
+  await w.add([{ op: 'core.memo.add', as: '$m', input: { text: 'Budget note' } }, { op: 'sticker.add', input: { memo: '$m', node: 'n3' } }]);
+  const share = async (payload: Record<string, unknown>, records: string[]) =>
+    ((await w.concepts.shareSelection(w.human, null, { base: await w.latest(), payload: { format: 'aic.tree/selection-1', rev: 'x', ...payload }, records, said: 'this one' } as never)) as { selection: string }).selection;
+  const roots = async (selection: string) => ((await w.data((await w.ex.exportData(w.ai, { instance: 'p1', scope: { selection } })).data)).roots as Array<{ id: string }>).map((r) => r.id);
+  // 스티커만 골랐으면 그 스티커가 붙은 노드를 그 아래와 함께 내보낸다(st1 은 n4, st2 는 n3 에 붙어 있다)
+  assert.deepEqual(await roots(await share({ nodes: [], stickers: ['st1'] }, ['st1'])), ['n4']);
+  // 노드와 섞으면 더한다. 고른 노드 아래에 붙은 스티커는 더하는 것이 없다
+  assert.deepEqual(await roots(await share({ nodes: ['n2'], stickers: ['st2', 'st1'] }, ['n2', 'st2', 'st1'])), ['n2', 'n3']);
+  // 노드를 지우면 그 스티커는 남지만 내보낼 노드가 없다
+  const orphan = await share({ nodes: [], stickers: ['st1'] }, ['st1']);
+  await w.add([{ op: 'node.remove', input: { node: 'n4' } }]);
+  const err = await thrown(w.ex.exportData(w.ai, { instance: 'p1', scope: { selection: orphan } }), 'TARGET_NOT_FOUND');
+  assert.match(err.message, /The selected nodes or the nodes of the selected stickers were removed since: n4/);
+});
+
 test('형제의 차례: 앞으로 옮긴 노드는 내보낸 나무에서도 앞이다(아래 노드의 정렬은 이미 차례대로일 때만 건너뛴다)', async () => {
   const w = await setup([tree]);
   await w.add([{ op: 'node.add', as: '$r', input: { title: 'R' } }, { op: 'node.add', input: { parent: '$r', title: 'A' } }, { op: 'node.add', input: { parent: '$r', title: 'B' } }]);

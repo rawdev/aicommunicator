@@ -36,7 +36,7 @@ import {
 import { TREE_EDGE_ATTRS, TREE_SEQ_SIZE, treeEdgeD, treeLayout, treeNodeSvg, treeSequenceParts, treeXml } from './layout.js';
 
 const PACKAGE_ID = 'aic.tree';
-const VERSION = '0.4.2';
+const VERSION = '0.5.0';
 export const SELECTION_FORMAT = 'aic.tree/selection-1';
 
 export interface NodeContent {
@@ -682,18 +682,20 @@ function resolveLabel(s: S, id: string): string {
   return id;
 }
 
-// --- 화면이 보낸 선택(032 30절). 사람이 노드 줄을 골라 말과 함께 보낸 것을 AI 가 읽을 글로 옮긴다 ---
+// --- 화면이 보낸 선택(032 30절). 사람이 노드 줄이나 스티커를 골라 말과 함께 보낸 것을 AI 가 읽을 글로 옮긴다 ---
 
 /**
  * 화면이 만드는 선택 내용. 호스트와 코어는 뜻을 읽지 않고 보관한다.
- * nodes 는 사람이 고른 노드, collapsed 는 그때 사람 화면에서 접혀 있던 노드, labels 는 그때의 이름이다.
+ * nodes 는 사람이 고른 노드, collapsed 는 그때 사람 화면에서 접혀 있던 노드, labels 는 그때의 이름(스티커는 메모 글의 앞부분)이다.
  * 고른 것이 없으면 트리 전체에 대한 말이다.
+ * stickers 는 사람이 고른 스티커다(0.5.0). 없어도 되는 칸이라 옛 선택도 그대로 읽힌다. 노드와 섞어 고를 수 있다.
  * sequences 와 recordings 는 사람이 고른 재생 순서와 녹화다. 녹화를 끝내면 화면이 그 녹화를 고른 것으로 둔다(마인드맵과 같다).
  */
 export interface TreeSelection {
   format: typeof SELECTION_FORMAT;
   rev: string;
   nodes: string[];
+  stickers?: string[];
   collapsed?: string[];
   labels?: Record<string, string>;
   sequences?: string[];
@@ -707,6 +709,7 @@ export function selectionProblem(v: unknown): string | null {
   if (typeof x !== 'object' || x === null || x.format !== SELECTION_FORMAT) return `The format of the selection is not ${SELECTION_FORMAT}`;
   if (typeof x.rev !== 'string') return 'The selection has no revision it was drawn from (rev)';
   if (!idList(x.nodes)) return 'nodes of the selection must be a list of node ids';
+  if (x.stickers !== undefined && !idList(x.stickers)) return 'stickers of the selection must be a list of sticker ids';
   if (x.collapsed !== undefined && !idList(x.collapsed)) return 'collapsed of the selection must be a list of node ids';
   if ((x.sequences !== undefined && !idList(x.sequences)) || (x.recordings !== undefined && !idList(x.recordings))) return 'sequences and recordings of the selection must be lists of ids';
   if (x.labels !== undefined && (typeof x.labels !== 'object' || x.labels === null || Array.isArray(x.labels))) return 'labels of the selection must be an object from id to text';
@@ -727,10 +730,12 @@ function describeSelection(s: S, input: { selection: unknown; redrawn?: unknown;
   const now = typeof input.current === 'string' && input.current !== sel.rev ? ` Something changed after that (now ${input.current}). What follows is the current state.` : '';
   lines.push(`Revision when selected: ${sel.rev}.${now}`);
   const folded = new Set(sel.collapsed ?? []);
+  const selStickers = sel.stickers ?? [];
   const selSequences = sel.sequences ?? [];
   const selRecordings = sel.recordings ?? [];
   const was = (id: string) => sel.labels?.[id] ?? 'name unknown';
-  if (sel.nodes.length === 0 && selSequences.length === 0 && selRecordings.length === 0) {
+  const pathOf = (id: string) => [...ancestors(s, id), id].map((x) => node(s, x).title).join(' > ');
+  if (sel.nodes.length === 0 && selStickers.length === 0 && selSequences.length === 0 && selRecordings.length === 0) {
     const root = rootOf(s);
     lines.push(root ? `No node is selected. The words are about the whole tree (root ${label(s, root.id)}).` : 'No node is selected. The tree is empty.');
   } else if (sel.nodes.length > 0) lines.push(`Selected nodes (${sel.nodes.length}):`);
@@ -742,7 +747,7 @@ function describeSelection(s: S, input: { selection: unknown; redrawn?: unknown;
     }
     targets.push(id);
     const c = node(s, id);
-    const path = [...ancestors(s, id), id].map((x) => node(s, x).title).join(' > ');
+    const path = pathOf(id);
     const kids = childrenOf(s, id);
     const below = subtree(s, id).length - 1;
     const parts = [`- (${id}) ${c.title}: ${c.parent === null ? 'it is the root' : `path ${path}`}.`];
@@ -757,7 +762,27 @@ function describeSelection(s: S, input: { selection: unknown; redrawn?: unknown;
     lines.push(parts.join(' '));
   }
   if (sel.nodes.length > MAX_SELECTION_LINES) lines.push(`- and ${sel.nodes.length - MAX_SELECTION_LINES} more. Read them with a node id in scope`);
-  if (sel.nodes.length > 1) lines.push('More than one node is selected. If it is not clear which one the person means, ask the person.');
+  // 고른 스티커. 스티커에는 글이 없으니 메모 id 와 붙은 노드를 적고, 메모의 글은 메모함에서 읽게 한다. 지워진 노드에 남은 스티커도 고를 수 있다
+  if (selStickers.length) lines.push(`Selected stickers (${selStickers.length}):`);
+  let readMemos = false;
+  for (const id of selStickers.slice(0, MAX_SELECTION_LINES)) {
+    const r = s.records[id];
+    if (r?.type !== 'sticker') {
+      gone.push(id);
+      lines.push(`- (${id}) ${sel.labels?.[id] ?? 'memo text unknown'} (removed since)`);
+      continue;
+    }
+    targets.push(id);
+    readMemos = true;
+    const c = r.content as StickerContent;
+    const on = s.records[c.node]?.type === 'node' ? `on node ${label(s, c.node)}, path ${pathOf(c.node)}` : `not on a node (its node ${c.node} was removed)`;
+    lines.push(`- (${id}) memo ${c.memo} ${on}.`);
+  }
+  if (selStickers.length > MAX_SELECTION_LINES) lines.push(`- and ${selStickers.length - MAX_SELECTION_LINES} more`);
+  if (readMemos) lines.push('Read the memo text in the memo box with read_memos.');
+  if (sel.nodes.length + selStickers.length > 1) {
+    lines.push(selStickers.length ? 'More than one item is selected. If it is not clear which one the person means, ask the person.' : 'More than one node is selected. If it is not clear which one the person means, ask the person.');
+  }
   if (selRecordings.length) lines.push(`Selected recordings (${selRecordings.length}). The person recorded these on the screen. Boxes are in layout units of the tree picture (the top-left corner of the root row is at 24, 24). To make one play smoothly, write a playback sequence with sequence.add as the guide for playback sequences says:`);
   for (const id of selRecordings.slice(0, 5)) {
     const r = s.records[id];
@@ -803,23 +828,30 @@ interface TreeItem {
 
 /**
  * 내보낼 뿌리 노드. 범위가 없으면 트리의 뿌리이고, 있으면 고른 노드다. 고른 다른 노드 아래에 든 노드는 빼고(바깥 노드가 그 아래를 함께 담는다)
- * 트리를 읽는 차례로 둔다. 사람이 보낸 선택은 화면이 적은 nodes 를 읽고, 그 뒤 지워진 노드와 노드가 아닌 것은 건너뛴다.
+ * 트리를 읽는 차례로 둔다. 사람이 보낸 선택은 화면이 적은 nodes 와 stickers 를 읽고, 그 뒤 지워진 것과 노드나 스티커가 아닌 것은 건너뛴다.
+ * 고른 스티커는 그것이 붙은 노드를 뜻한다. 스티커만 내보낼 수는 없고, 노드를 내보내면 그 노드의 스티커(메모 id)가 함께 간다.
+ * 노드와 섞어 골랐으면 그 노드들에 더한다(이미 고른 노드나 그 아래에 붙은 것이면 더해지는 것이 없다). 지워진 노드에 남은 스티커는 그 노드가 지워진 것으로 본다.
  */
 function exportRoots(s: S, root: RecordValue, scope: ExportRequest['scope']): string[] {
   if (!scope) return [root.id];
   const sel = scope.selection;
-  const ids = sel ? (selectionProblem(sel.payload) === null ? (sel.payload as TreeSelection).nodes : sel.records ?? []) : scope.records ?? [];
+  const payload = sel && selectionProblem(sel.payload) === null ? (sel.payload as TreeSelection) : null;
+  const ids = payload ? [...payload.nodes, ...(payload.stickers ?? [])] : sel ? sel.records ?? [] : scope.records ?? [];
   const picked: string[] = [];
   const gone: string[] = [];
   for (const id of ids) {
     const r = s.records[id];
     if (!r) gone.push(id);
     else if (r.type === 'node') picked.push(id);
-    else if (!sel) throw new Reject('INVALID_INPUT', `${id} is a ${r.type}, not a node. Give node ids in records; each node goes with everything under it`);
+    else if (sel && r.type === 'sticker') {
+      const on = (r.content as StickerContent).node;
+      if (s.records[on]?.type === 'node') picked.push(on);
+      else gone.push(on);
+    } else if (!sel) throw new Reject('INVALID_INPUT', `${id} is a ${r.type}, not a node. Give node ids in records; each node goes with everything under it`);
   }
   if (picked.length === 0) {
-    if (gone.length) throw new Reject('TARGET_NOT_FOUND', `The selected nodes were removed since: ${gone.join(', ')}. Export the whole tree, or give node ids that exist`);
-    throw new Reject('INVALID_INPUT', 'The selection has no node. Select nodes on the screen, give node ids in records, or leave scope out for the whole tree');
+    if (gone.length) throw new Reject('TARGET_NOT_FOUND', `The selected ${payload?.stickers?.length ? 'nodes or the nodes of the selected stickers' : 'nodes'} were removed since: ${gone.join(', ')}. Export the whole tree, or give node ids that exist`);
+    throw new Reject('INVALID_INPUT', 'The selection has no node or sticker. Select nodes on the screen, give node ids in records, or leave scope out for the whole tree');
   }
   const set = new Set(picked);
   const order = new Map(subtree(s, root.id).map((id, i) => [id, i]));
@@ -1018,7 +1050,7 @@ const UNDER_SPEC = { about: 'Under the node given in at', at: 'required' as cons
 const EMPTY_NOTE = 'If the tree is empty, the one root of the data becomes the root of the tree';
 
 const DATA: DataDeclaration = {
-  exports: { shape: 'tree', summary: 'The tree: the root, or the picked nodes as roots, each with everything under it', fields: EXPORT_FIELDS },
+  exports: { shape: 'tree', summary: 'The tree: the root, or the picked nodes as roots, each with everything under it. A picked sticker stands for the node it is on', fields: EXPORT_FIELDS },
   imports: [
     {
       shape: 'tree',
@@ -1055,7 +1087,7 @@ const AI_GUIDE = [
   'Write content in the language the person uses.',
   'How to read this screen: read it as text with read_concept. The picture is always one node per row, indented under its parent, so the text already shows the whole structure, and only the text gives the ids for your next operation, the stickers and the playback sequences and recordings. Use read_image only to check how a saved picture looks: before the person puts it in a slide, when node names are long and may wrap, or when the person asks how it looks. A picture costs input in proportion to its size, and read_image always draws the whole tree, so a large tree costs more as a picture. read_image with a playback sequence shows only its last picture; read the steps and timing as text. This screen has no read_content.',
   'For a narrowed read, use a node id as scope.',
-  'When the person selects nodes on the screen and sends them with words, read them with read_selection. The description is the tree the person sees now. If a node was collapsed when the person selected it, the person spoke without seeing the nodes under it.',
+  'When the person selects nodes or stickers on the screen and sends them with words, read them with read_selection. The description is the tree the person sees now. If a node was collapsed when the person selected it, the person spoke without seeing the nodes under it. A selected sticker gives its memo id and its node; read the memo text with read_memos.',
   'The tree can also play by itself. A playback sequence is a list of steps (unfold, fold, move the view, wait), and it is saved as a moving SVG file to put in a slide. The moving picture is the same picture as the saved still SVG: one node per row, indented under its parent, and the rows below move up when a branch is folded. The person records on the screen what to unfold and fold, and sends you the recording; you read it with read_selection and write a playback sequence with sequence.add so that it plays smoothly. You can also write one from the words of the person alone. The tree screen has no zoom. While recording, the person moves the view with "Focus here" on a row and "Show all", and the recording writes each as a box; replace a box with a node target ({ "node": id, "with": "branch" }) or "all" where the box covers the same rows. In a sequence, "folded" and the node of unfold and fold are node ids. Folding the root hides everything under it, and folding a node without nodes under it does nothing. Change a sequence with sequence.update, giving only the fields that change. Keep the recording unless the person asks you to remove it. A full read lists the playback sequences and the recordings. Stickers are not drawn in the moving picture.',
   'When the person wants a moving picture, tell them how to record it: the record button on the screen records what they unfold and fold and where they move the view with "Focus here" and "Show all", and clicking it again stops and sends the recording to you. They can also tell you the order in words. When the person wants the file, save it yourself with save_output and the view { "sequence": id } (add "transparent": true for no background). Then tell the person that it is in the Saved files list of the Outputs tab, where they can download it or put it in a slide. The person can also save it with the save button of the playback sequence in the side panel.',
   'Moving data to and from other screens: export_data gives a tree of nodes with title and stickers (memo ids). import_data takes a tree or a list whose items have this tree\'s fields: title (required) and stickers. Give map for a field with another name (such as name or label to title). Place the items under the root (append), under a node id given in at (under), or replace every node under the root (replace, tree only); an empty tree takes one root as its root. Stickers are attached only with options.keepStickers, after asking the person. Importing again from the same screen updates the nodes made before instead of adding new ones.',

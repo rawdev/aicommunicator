@@ -1,4 +1,4 @@
-// 실제 코어와 실제 호스트 화면으로 트리 화면의 녹화와 재생 순서를 눌러 본다(032 39절). npm test 에는 넣지 않는다.
+// 실제 코어와 실제 호스트 화면으로 트리 화면의 녹화와 재생 순서를 눌러 본다(032 39절). 이름을 한 번, 두 번 누르는 것도 본다(0.5.0). npm test 에는 넣지 않는다.
 //   node --import tsx packages/plugin-tree/check/core.check.mjs
 // 마인드맵의 check/core.check.mjs 와 같은 틀이다. 코어는 이 프로세스 안에서 메모리 안의 SQLite 로 켠다(4320 서버와 data/ 는 쓰지 않는다.
 // 포트는 AIC_PORT, 기본 4497). AI 의 조작과 read_selection 은 코어의 Engine 과 Generations 를 직접 부른다. 사람의 일은 화면을 누르고 글자를 쳐서 한다.
@@ -192,6 +192,16 @@ const findButton = (scope, label) => `[...${scope}.querySelectorAll('button')].f
 const clickButton = async (label) => clickAt(await pluginPoint(findButton('document', label), `${label} 버튼`));
 /** 노드 줄 안의 버튼. 줄의 도구는 가리킬 때 보이지만 누르기 전에 마우스를 그 자리로 옮기므로 그대로 누른다. */
 const clickRowButton = async (id, label) => clickAt(await pluginPoint(findButton(`document.querySelector('[data-node="${id}"]')`, label), `${id} 줄의 ${label}`));
+/** 사람처럼 한 자리를 두 번 누른다(clickCount 1, 2). 첫 click 이 화면을 다시 그리고 줄을 내려도 둘째 누르기는 같은 자리에 떨어진다. */
+async function doubleClickAt(q) {
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: q.x, y: q.y, buttons: 0 });
+  for (const clickCount of [1, 2]) {
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: q.x, y: q.y, button: 'left', buttons: 1, clickCount });
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: q.x, y: q.y, button: 'left', buttons: 0, clickCount });
+    await sleep(60);
+  }
+  await sleep(150);
+}
 const KEYS = { Enter: 13, Escape: 27 };
 async function key(k) {
   await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: k, code: k, windowsVirtualKeyCode: KEYS[k], nativeVirtualKeyCode: KEYS[k] });
@@ -280,6 +290,41 @@ await step('빈 화면에서 사람이 루트와 노드를 적으면 실제 코�
   assert.equal(added.left, added.add);
   assert.equal(added.shadow, `${added.add} 0px 2px 0px 0px inset, ${added.add} -2px 0px 0px 0px inset, ${added.add} 0px -2px 0px 0px inset`);
   keep('tree-1-nodes.png', Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+});
+
+await step('이름을 한 번 누르면 고르고, 두 번 누르면 고른 것은 누르기 전으로 돌아가고 그 노드의 이름 칸만 열린다(말할 칸이 떠 줄이 내려가도)', async () => {
+  const rows = () => trFrame(`(() => ({
+    picked: [...document.querySelectorAll('.row.picked')].map((e) => e.getAttribute('data-node')),
+    renaming: [...document.querySelectorAll('.row[data-node] .inline input')].map((i) => [i.closest('.row').getAttribute('data-node'), i.value]),
+    talk: !document.getElementById('quickTalk').hidden,
+    top: document.querySelector('.row[data-node="n4"]').getBoundingClientRect().top,
+  }))()`);
+  const titleOf = (id) => pluginPoint(`document.querySelector('.row[data-node="${id}"] .title')`, `${id} 의 이름`);
+  const before = await rows();
+  assert.deepEqual([before.picked, before.renaming, before.talk], [[], [], false]);
+  // 한 번 누르기는 고르기다. 말할 칸이 뜨며 줄이 내려간다
+  await clickAt(await titleOf('n4'));
+  const one = await waitFor(async () => { const r = await rows(); return r.picked.length ? r : null; }, 'n4 를 고름');
+  assert.deepEqual([one.picked, one.renaming, one.talk], [['n4'], [], true], JSON.stringify(one));
+  results.push(`알림: 말할 칸이 뜨며 n4 줄이 ${Math.round(one.top - before.top)}px 내려갔다`);
+  await key('Escape');
+  await waitFor(async () => (await rows()).picked.length === 0, 'Esc 로 고른 것을 비움');
+  // 두 번 누르기는 이름 바꾸기다. 첫 click 이 고르며 줄이 내려가도 그 노드의 이름 칸이 열리고, 고른 것은 비어 있던 대로다
+  await doubleClickAt(await titleOf('n4'));
+  const two = await rows();
+  assert.deepEqual([two.picked, two.renaming, two.talk], [[], [['n4', '알리기']], false], JSON.stringify(two));
+  await key('Escape');
+  await waitFor(async () => (await rows()).renaming.length === 0, 'Esc 로 이름 칸을 닫음');
+  // 다른 노드를 고른 채 두 번 눌러도 고른 것은 그대로다
+  await clickAt(await titleOf('n2'));
+  await waitFor(async () => (await rows()).picked.join() === 'n2', 'n2 를 고름');
+  await doubleClickAt(await titleOf('n3'));
+  const three = await rows();
+  assert.deepEqual([three.picked, three.renaming], [['n2'], [['n3', '서명']]], JSON.stringify(three));
+  await key('Escape');
+  await waitFor(async () => (await rows()).renaming.length === 0, 'Esc 로 이름 칸을 닫음');
+  await clickAt(await titleOf('n2'));
+  await waitFor(async () => { const r = await rows(); return r.picked.length === 0 && !r.talk; }, '고른 것을 다시 누르면 풀림');
 });
 
 await step('모두 접고 녹화를 켜 펴기, [Focus here], 펴기, 접기, [Show all] 을 한 뒤 끝내면 코어에 녹화가 남고, 그 녹화가 고른 것이 되어 말한 것을 read_selection 이 읽는다', async () => {
