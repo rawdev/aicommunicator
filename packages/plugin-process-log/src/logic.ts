@@ -21,7 +21,7 @@ import { applyTextEdits, readTextEdits, textEditFailText, TEXT_EDITS_MAX, type T
 import type { Change, PendingChange, RecordValue, Scope } from '@aic/protocol';
 
 const PACKAGE_ID = 'aic.process-log';
-const VERSION = '0.2.0';
+const VERSION = '0.3.0';
 const TYPE = 'log';
 const PREFIX = 'lg';
 

@@ -81,7 +81,7 @@ import { SAMPLES, layoutOf, sampleById, type Sample } from './samples.ts';
 import { composeDeck, screenLines } from './screens.ts';
 
 export const PACKAGE_ID = 'aic.html-slides';
-export const VERSION = '0.8.0';
+export const VERSION = '0.9.0';
 export const SELECTION_FORMAT = 'aic.html-slides/selection-1';
 const MAX_HTML = 400_000;
 const MAX_CSS = 200_000;

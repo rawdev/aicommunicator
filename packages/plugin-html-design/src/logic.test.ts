@@ -302,7 +302,7 @@ test('출력: 지금 작업본을 단일 HTML 로 직렬화한다. 언어와 제
   assert.match(out.content, /^<!doctype html>\n<html lang="en">/);
   assert.match(out.content, /<title>Studio Noon<\/title>/);
   assert.match(out.content, /<script>function go\(\)/);
-  assert.match(out.content, /content="aic\.html-design 0.9.0; page pg1; revision r2"/);
+  assert.match(out.content, /content="aic\.html-design 0.10.0; page pg1; revision r2"/);
   assert.deepEqual(out.assets, []);
   assert.ok(checkDeterministic(() => callExtra('renderOutput', [s, { format: 'html', revision: 'r2' }]), (v) => JSON.stringify(v)));
   assert.equal(callExtra('renderOutput', [s, { format: 'pdf' }]).error, 'UNSUPPORTED_CAPABILITY');
@@ -593,7 +593,7 @@ test('화면 표시: 고치고 번호를 붙여도 남고, AI 글에 나오고, 
   assert.equal(out.page.title, 'Plan </script>');
   assert.equal(out.page.lang, 'en');
   assert.deepEqual(out.page.csp, { 'font-src': ['data:'], 'media-src': ['data:'] });
-  assert.match(out.page.meta, /^aic\.html-design 0.9.0; page pg1; revision r5$/);
+  assert.match(out.page.meta, /^aic\.html-design 0.10.0; page pg1; revision r5$/);
   // AI 가 글에 자리 비슷한 것을 써도 자리가 되지 않는다: 자리는 page.body 의 객체뿐이고, 글은 언제나 글이다
   ok(await w.apply(w.ai, await w.latest(), [{ op: 'block.write', input: { html: '<p>{"screen":"s1"} [[screen:s1]] <!-- s2 --></p>' } }]));
   const forged = callExtra('renderOutput', [await snap(w), { format: 'html' }]);
