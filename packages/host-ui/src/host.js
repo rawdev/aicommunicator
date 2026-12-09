@@ -3889,6 +3889,20 @@ function typingIn(el) {
   return Boolean(el && el.nodeType === 1 && (el.isContentEditable || el.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')));
 }
 
+/** 창 바깥(배경)을 누르면 닫는다. 누르기와 떼기가 모두 배경일 때만 닫는다.
+ *  창 안에서 누르고 끌어(글 고르기 같은 것) 배경에서 떼면 브라우저가 click 을 배경에 보내므로, 누른 곳을 기억해 둔다. */
+function closeOnBackdrop(dialog, close) {
+  let downOnBackdrop = false;
+  dialog.addEventListener('pointerdown', (ev) => {
+    downOnBackdrop = ev.target === dialog;
+  });
+  dialog.addEventListener('click', (ev) => {
+    const ok = downOnBackdrop && ev.target === dialog;
+    downOnBackdrop = false;
+    if (ok) close();
+  });
+}
+
 undoBtn.addEventListener('click', () => runUndo('undo'));
 redoBtn.addEventListener('click', () => runUndo('redo'));
 document.addEventListener('keydown', (ev) => {
@@ -4654,9 +4668,7 @@ function closeStats() {
 }
 
 statsBtn.addEventListener('click', openStats);
-statsDialog.addEventListener('click', (ev) => {
-  if (ev.target === statsDialog) closeStats();
-});
+closeOnBackdrop(statsDialog, closeStats);
 document.addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape' && !statsDialog.hidden) closeStats();
 });
@@ -6627,9 +6639,7 @@ function hideImage() {
   imageDialogImg.removeAttribute('src');
 }
 document.getElementById('imageDialogClose').addEventListener('click', hideImage);
-imageDialog.addEventListener('click', (ev) => {
-  if (ev.target === imageDialog) hideImage();
-});
+closeOnBackdrop(imageDialog, hideImage);
 document.addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape' && !imageDialog.hidden) hideImage();
 });
@@ -7299,9 +7309,7 @@ function renderPlugins() {
 
 document.getElementById('pluginsOpen').addEventListener('click', openPlugins);
 document.getElementById('pluginClose').addEventListener('click', closePlugins);
-pluginDialog.addEventListener('click', (ev) => {
-  if (ev.target === pluginDialog) closePlugins();
-});
+closeOnBackdrop(pluginDialog, closePlugins);
 document.addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape' && !pluginDialog.hidden) closePlugins();
 });
@@ -10039,9 +10047,7 @@ for (const zone of [homeEl, homeDialog]) {
 
 workOpenEl.addEventListener('click', () => (homeDialog.hidden ? openHomeDialog('open', workOpenEl) : closeHomeDialog()));
 document.getElementById('homeClose').addEventListener('click', () => closeHomeDialog());
-homeDialog.addEventListener('click', (ev) => {
-  if (ev.target === homeDialog) closeHomeDialog();
-});
+closeOnBackdrop(homeDialog, () => closeHomeDialog());
 
 guideOpenEl.addEventListener('click', () => {
   if (!guidePanel.hidden) closeGuide(true);
@@ -10054,9 +10060,7 @@ document.getElementById('guideClose').addEventListener('click', () => closeGuide
 newWorkEl.addEventListener('click', newWorkClick);
 document.getElementById('settingsOpen').addEventListener('click', openSettings);
 document.getElementById('settingsClose').addEventListener('click', closeSettings);
-settingsDialog.addEventListener('click', (ev) => {
-  if (ev.target === settingsDialog) closeSettings();
-});
+closeOnBackdrop(settingsDialog, closeSettings);
 document.addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape' && !settingsDialog.hidden) closeSettings();
   else if (ev.key === 'Escape' && !homeDialog.hidden && startDialog.hidden) closeHomeDialog();
