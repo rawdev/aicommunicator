@@ -7,13 +7,20 @@ AI 는 자기 대화창(Claude Code, Claude Desktop, Codex, Gemini CLI 등)에�
 ## 1. 연결과 공통 규칙
 
 1. **연결.** `aic setup <대화창>` 은 네 대화창 모두를 `aic bridge` 명령으로 등록한다. bridge 는 표준 입출력으로 대화창과 이야기하고 코어의 HTTP MCP(127.0.0.1)에 잇는다. 코어가 꺼져 있으면 뒤에서 켜고, 주소와 AI 의 접속 구분자는 데이터 폴더에서 읽으므로 대화창 설정에는 접속 구분자가 없다. 코어가 다시 켜져 예전 세션을 모르거나(404) 꺼져 있으면 bridge 는 다시 붙고, 대화창이 처음 보낸 `initialize` 를 다시 보낸 뒤 그 요청을 한 번 더 보낸다. 보내는 도중에 끊긴 요청은 코어가 이미 처리했을 수 있어 다시 보내지 않는다.
-2. **안내문.** 코어는 MCP `initialize` 의 instructions 로 GUIDE 를 준다. `aic` 로 켠 코어는 GUIDE 뒤에 "Watching for switches and selections" 글과 실행할 watch 명령을 더하고, 끝에 "Read the available plugins with list_plugins" 한 줄을 붙인다. 같은 글이 `read_changes` 의 도구 설명 끝에도 들어 있다. 플러그인마다의 요약과 화면 사용법은 안내문에 싣지 않는다. 플러그인이 늘어도 안내문이 길어지지 않게 하려는 것이다.
+2. **안내문.** 코어는 MCP `initialize` 의 instructions 로 GUIDE 를 준다. `aic` 로 켠 코어는 GUIDE 뒤에 "Watching for switches and selections" 글과 실행할 watch 명령을 더하고, 끝에 "Read the available plugins with list_plugins" 한 줄을 붙인다. 서버 안내를 넘기지 않는 대화창을 위해 GUIDE 와 그 한 줄은 `read_changes` 의 도구 설명 끝에도 들어 있다. watch 글은 거기에 싣지 않는다(2026-12-10). 그 글이 필요한 대화창(Claude Code, Codex)은 서버 안내와 `start_work` 의 `wake` 로 받기 때문이다. 플러그인마다의 요약과 화면 사용법은 안내문에 싣지 않는다. 플러그인이 늘어도 안내문이 길어지지 않게 하려는 것이다.
 3. **언어.** 안내문과 도구 설명은 영어다. 안내문은 AI 에게 사람의 언어로 말하고 작업에 적는 글도 사람의 언어를 따르라고 적는다.
-4. **모든 도구의 선택 칸 `tip`.** 사람이 다음에 AI 에게 시킬 만한 것을 한 줄로 적으면 화면의 팁 줄에 보인다([host-screen.md](host-screen.md) 5절). 도구의 처리에는 들어가지 않는다.
-5. **작업 도구의 선택 칸.** `document` 칸이 있는 도구는 `doing`(사람의 기다림 상자에 보이는 한 줄)과 `done`(커서를 사람에게 돌려줌)도 받는다. `document` 는 작업이 하나뿐일 때만 뺄 수 있다.
+4. **모든 도구의 선택 칸 `tip`.** 사람이 다음에 AI 에게 시킬 만한 것을 한 줄로 적으면 화면의 팁 줄에 보인다([host-screen.md](host-screen.md) 5절). 도구의 처리에는 들어가지 않는다. 모든 도구에 붙는 칸이라 칸의 설명은 짧은 한 줄("Tip for the person, shown on their AIC screen (rules in the guide)")이고, 언제 어떻게 쓰는지는 GUIDE 의 Work order 에 있다(2026-12-10).
+5. **작업 도구의 선택 칸.** `document` 칸이 있는 도구는 `doing`(사람의 기다림 상자에 보이는 한 줄)과 `done`(커서를 사람에게 돌려줌)도 받는다. `document` 는 작업이 하나뿐일 때만 뺄 수 있다. 이 칸의 설명은 도구 30개쯤에 되풀이되므로 짧은 한 줄씩이고(2026-12-10), 커서의 규칙은 GUIDE 의 "Cursor and switching" 에 있다.
 6. **쓰기 요청.** 쓰는 도구는 `request_id` 와 기준 revision(`base_revision`)을 받는다. 같은 `request_id` 로 다시 보내면 같은 결과를 돌려준다. 다음 요청은 앞 응답의 revision 을 기준으로 쓴다.
 7. **거절의 모양.** `{ ok: false, error, reason?, summary, details? }` 다. 코드는 `INVALID_INPUT`, `INVALID_STATE`, `STALE_BASE`, `CONFLICT`, `TARGET_NOT_FOUND`, `PERMISSION_DENIED`, `UNSUPPORTED_CAPABILITY`, `INCOMPATIBLE_VERSION`, `RESOURCE_LIMIT`, `PLUGIN_FAILURE`, `REQUEST_ID_REUSED`, `STORE_BUSY` 같은 것이다. 거절된 요청은 아무것도 바꾸지 않았다.
 8. **응답에 붙는 알림.** 작업 도구의 응답에는 두 알림이 붙을 수 있다. 파일에서 가져온 작업이면 `brought_in`(9.2절), `aic watch` 가 꺼져 있으면 `watch_off`(5.4절)다. 응답이 JSON 이면 칸으로, 글이면 끝에 한 줄로 붙는다.
+10. **AI 가 받는 글 줄이기(rawdev 2026-12-10, "가능한 줄일 수 있는 것은 모두 줄여").** 규칙이나 사실을 잃지 않는 곳에서 AI 가 받는 글을 줄였다.
+    1. JSON 답은 들여 쓰지 않은 한 줄이다. JSON 뒤에 글이 이어지는 답(`begin_generation`, `read_artifact`)은 `leadingJson`(notes.ts)이 첫 빈 줄을 JSON 의 끝으로 본다. JSON 의 글 값에는 줄바꿈이 그대로 들어갈 수 없으므로 두 모양 모두 맞다.
+    2. 쓰기의 답(`others_pending` 이 있는 답: 조작, 화면 더하기, 옮기기, 생성 시작)은 빈 `ids`, null 인 `merged`, 빈 `others_pending`, `notices`, `conflicts` 를 싣지 않는다. 상황 안내는 칸이 없으면 그 상황이 없는 것으로 본다.
+    3. AI 가 받는 `describe_document` 는 reads.ts 의 읽기보다 짧다. `editingText`(`editing` 과 같다), 맨 위의 `id`, `version`, `title`, `instance`(`instances` 와 `editing` 에 있다), `memoDataVersion`, 비어 있는 `switch_proposal`, `moved`, `groups`, `connections`, `links` 와 0 인 `archivedCount` 를 싣지 않는다. `instances` 에서는 개념 화면의 `kind`, 활성 화면의 `active`, 그룹 밖 화면의 `group`, 그리고 `dataVersion` 을 뺀다. `operations` 는 조작마다 한 줄인 글(`- node.add (name, kind, note): Makes a node`)이고, 결과물을 쓰는 조작은 이름 뒤에 `[usesArtifact]` 가 붙는다. 메모 표시 쓰는 법(`coreMarkGuide`)은 `core.memo.add`, `core.memo.edit`, `core.memo.update`, `core.intent.set` 의 온전한 모양(칸의 설명)으로 옮겼다.
+    4. 도구 설명은 GUIDE 를 되풀이하지 않는다. `apply_operation` 은 온전한 모양을 읽으라는 말과 UTF-8 문장을, `start_work` 는 부르지 말라는 말, 브라우저 도구 문장, 다시 부르라는 말을 뺐다. 칸이 있을 때만 하는 일은 그 칸이 있는 답으로 옮겼다(4절 6번, 9번). `import_data` 의 `instructions` 세부는 그 칸의 설명에만 있고, `save_output` 의 `view` 칸은 `read_image` 의 `view` 와 같다는 것만 적는다.
+    5. `read_concept` 는 빈 칸(내 변경, 다른 참여자의 변경, 알림, 부딪힘)을 싣지 않고 내용 앞 한 줄이 그렇다고 적는다. `read_changes` 는 `- h12 AI (me), not in the shared history yet: ...` 대신 `- h12 me *: ...` 로 적고, `*` 나 `me` 를 쓴 답에만 그 뜻을 한 줄로 적는다.
+    6. 한 연결에서 이미 목록으로 보인 내 아직 공통에 들지 않은 변경(`read_changes` 의 새 변경, "My changes left from before", `read_concept` 의 칸)은 다음 읽기에서 수만 적는다(7절 9번).
 9. **사람의 접속 구분자로는 MCP 에 붙지 못한다(rawdev 2026-12-09).** Codex 가 스크립트로 사람의 접속 구분자를 써서 코어의 `/mcp` 에 붙어 마인드맵을 고쳤다. 코어는 참여자를 받은 접속 구분자로만 가리므로 그 변경은 사람의 것으로 남았고, 커서는 사람에게 갔으며, 보낸 선택을 AI 대화가 맡지 않아 Claude 가 같은 선택을 다시 다뤘다. 그래서 코어는 참여자의 종류가 사람인 접속 구분자(이 컴퓨터의 사람과 설정에서 더한 원격 사람)로 온 `/mcp` 요청을 세션을 만들기 전에 HTTP 403 과 JSON-RPC 오류(`This is a person's connection ID. AIC's MCP server is for AI chat apps, ...`)로 거절하고, 코어의 기록에 접속 구분자와 주소 없이 한 줄 남긴다. 사람은 화면과 호스트 API(`/api/...`)를 그대로 쓰고, AI 대화창은 `aic setup` 으로 등록해 `aic bridge` 와 AI 의 접속 구분자로 붙는다. 안내문의 "When you start" 에도 사람의 접속 구분자로 AIC 를 직접 부르지 말라는 줄이 있다. 이 값은 2026-12-10 까지 접속 키(영어 access key)라고 불렀다. 키라고 부르자 AI 가 화면 주소를 비밀 자격 증명으로 여겨 화면을 열지 않았으므로, rawdev 가 이름을 접속 구분자(영어 connection ID)로 바꾸고 두 규칙은 그대로 두었다.
 
 ## 2. 도구 목록
@@ -25,7 +32,7 @@ AI 는 자기 대화창(Claude Code, Claude Desktop, Codex, Gemini CLI 등)에�
 | `start_work` | 사람이 AIC 로 일하자고 할 때 맨 먼저 한 번 부른다. 사람의 화면을 열고 그 대화창에 맞는 깨우기 방법(`wake`)을 준다. 사람이 화면에서 연 작업이 있으면 `open_on_screen` 으로 알린다(4절). 입력은 `client`(`claude-code`, `claude-desktop`, `codex`, `gemini-cli`, `other`)와 Codex 의 `codex_thread` |
 | `list_documents` | 작업 목록. 작업마다 저장소, 마지막 변경(`lastChange`), 열린 옮기기 제안(`switchPending`), 가져온 때(`importedAt`), 보관 작업이면 `archiveOf`. 저장소 목록과 `create_document` 로 연 시작의 결과(`start`)도 담는다 |
 | `create_document` | 새 작업을 시작한다. 바로 만들지 않고 사람의 화면에 저장 장소와 이름을 고르는 창을 띄운다. 사람이 고르면 새 작업(`created`)이거나, 같은 이름의 작업이 있으면 그 작업을 잇는다(`resumed`). 열린 시작은 하나다 |
-| `describe_document` | 작업의 저장소, 활성 화면 목록과 그룹, 지금 편집 인스턴스, 열린 옮기기 제안, 편집 인스턴스의 조작 목록과 예, 화면마다의 사용법(`guides`), 이 컴퓨터의 연결 이름. `archived: true` 면 지운 화면과 옮긴 화면도 싣는다. 작업을 처음 열 때 한 번 부른다 |
+| `describe_document` | 작업의 저장소, 활성 화면 목록과 그룹, 지금 편집 인스턴스, 열린 옮기기 제안, 편집 인스턴스의 조작(조작마다 한 줄의 짧은 모양), 화면마다의 사용법(`guides`), 이 컴퓨터의 연결 이름. `archived: true` 면 지운 화면과 옮긴 화면도 싣는다. 작업을 처음 열 때 한 번 부른다. AI 가 받는 모양은 다른 칸과 같은 칸과 빈 칸을 뺀다(1절 10번) |
 
 ### 2.2 플러그인
 
@@ -40,7 +47,7 @@ AI 는 자기 대화창(Claude Code, Claude Desktop, Codex, Gemini CLI 등)에�
 | 도구 | 하는 일 |
 | --- | --- |
 | `read_concept` | 개념 화면을 글로 읽는다. 첫 줄은 지금 편집 인스턴스이고, 기준 revision, 내 아직 공통에 들지 않은 변경, 다른 참여자의 변경, 알림, 부딪힘을 함께 준다. `scope`, `instance`, `form`(`text`, `json`), `memos`(7절) |
-| `read_changes` | 마지막으로 읽은 뒤의 새 변경과 전부터 남은 내 변경을 나눠 준다. 일을 시작할 때 먼저 부른다. `since` 없이 부르면 작업 개요가 있을 때 맨 위에 싣고 그 뒤의 변경만 준다(7절 8번) |
+| `read_changes` | 마지막으로 읽은 뒤의 새 변경과 전부터 남은 내 변경을 나눠 준다. 일을 시작할 때 먼저 부른다. 답은 기준이 아니고 기준은 `read_concept` 로 얻는다(이 말은 2026-12-10 에 답의 머리 줄에서 도구 설명으로 옮겼다). `since` 없이 부르면 작업 개요가 있을 때 맨 위에 싣고 그 뒤의 변경만 준다(7절 8번) |
 | `read_memos` | 메모함을 쪽으로 나눠 읽거나 찾는다(`ids`, `query`, `offset`, `limit`) |
 | `read_selection` | 사람이 결과물에서 고르거나 개념 화면에서 가리켜 보낸 선택. 선택을 빼면 지금 선택과 화면에서 고르기만 하고 보내지 않은 것(`Picked on screen now (not sent)`)도 준다. 보낸 선택은 같은 AI 의 대화 가운데 먼저 읽은 대화가 맡는다(5.6절) |
 | `read_image` | 그림을 내는 화면(SVG 그리기, 마인드맵 등)을 PNG 그림으로 받는다. 코어가 그리므로 사람의 화면이 닫혀 있어도 된다. `size` 는 16 부터 1024, 기본 512. `revision` 을 주면 그때의 그림이다 |
@@ -129,19 +136,20 @@ GUIDE 는 영어 글이고 아래 단락으로 나뉜다. 각 단락의 요지�
 
 1. **코어는 대화창이 켜질 때 켜진다.** 대화창이 `aic bridge` 를 띄우면 bridge 가 꺼진 코어를 뒤에서 켠다. 한 PC 의 한 데이터 폴더에 코어 하나가 돌고 대화창들은 그 코어에 붙는다.
 2. **사람이 AIC 를 말하면 AI 가 `start_work` 를 부른다.** GUIDE 의 "When you start" 첫 줄이다. 사람이 AIC 를 말하지 않은 대화에서는 부르지 않는다. 화면이 갑자기 열리면 사람이 놀라기 때문이다.
-3. **화면.** 코어는 사람의 접속 구분자의 알림 연결이 하나도 없을 때만 브라우저로 화면을 연다. 응답의 `screen` 은 `opened`, `already_open`, `not_opened` 이고, 열지 못했으면 AI 가 `aic open` 을 실행하거나 사람에게 실행하라고 알린다. 화면 주소에는 사람의 접속 구분자가 붙고, 접속 구분자가 없는 주소로는 작업이 보이지 않는다. 화면이 닫혔거나 접속 구분자가 없다는 화면이 나왔으면, 안내문과 `screen_note` 는 AI 에게 `start_work` 를 다시 부르거나 `aic open` 을 실행하라고 적는다. `aic open` 은 화면을 열고 접속 구분자가 붙은 주소를 낸다. AI 는 그 주소 전체를 채팅에서 사람에게 알려도 된다(rawdev 2026-12-09, "굳이 채팅에서 막을 필요는 없어"). 그전에는 AI 가 `aic open` 을 실행하지도 접속 구분자를 보이지도 말라고 했기 때문에, AIC 를 설치한 AI 가 접속 구분자 없는 주소만 알려 줄 수 있었고 그 주소로는 작업이 보이지 않았다. AI 는 대화 앱의 브라우저처럼 자기 브라우저 도구로 그 주소를 열어 사람이 거기서 화면을 보게 해도 된다(rawdev 2026-12-10, "키가 나가는 문제도 중요하지만, 일을 못해"). 그전에는 열지 말라고 해서 사람이 주소를 손으로 옮겨야 했다. AI 는 파일, 커밋, 그 밖에 공유하는 것에 접속 구분자를 넣지 않는다.
+3. **화면.** 코어는 사람의 접속 구분자의 알림 연결이 하나도 없을 때만 브라우저로 화면을 연다. 응답의 `screen` 은 `opened`, `already_open`, `not_opened` 이고, 열지 못했으면 AI 가 `aic open` 을 실행하거나 사람에게 실행하라고 알린다. 화면 주소에는 사람의 접속 구분자가 붙고, 접속 구분자가 없는 주소로는 작업이 보이지 않는다. 화면이 닫혔거나 접속 구분자가 없다는 화면이 나왔으면, 안내문과 `screen_note` 는 AI 에게 `start_work` 를 다시 부르거나 `aic open` 을 실행하라고 적는다. `aic open` 은 화면을 열고 접속 구분자가 붙은 주소를 낸다. AI 는 그 주소 전체를 채팅에서 사람에게 알려도 된다(rawdev 2026-12-09, "굳이 채팅에서 막을 필요는 없어"). 그전에는 AI 가 `aic open` 을 실행하지도 접속 구분자를 보이지도 말라고 했기 때문에, AIC 를 설치한 AI 가 접속 구분자 없는 주소만 알려 줄 수 있었고 그 주소로는 작업이 보이지 않았다. AI 는 대화 앱의 브라우저처럼 자기 브라우저 도구로 그 주소를 열어 사람이 거기서 화면을 보게 해도 된다(rawdev 2026-12-10, "키가 나가는 문제도 중요하지만, 일을 못해"). 그전에는 열지 말라고 해서 사람이 주소를 손으로 옮겨야 했다. 이 허락은 GUIDE 의 "When you start" 에 있고 `screen_note` 는 되풀이하지 않는다(2026-12-10). AI 는 파일, 커밋, 그 밖에 공유하는 것에 접속 구분자를 넣지 않는다.
 4. **깨우기(`wake`).** 대화창마다 다르다. 모양은 `{ how, ready, command?, note }` 다.
 
    | 대화창 | how | 하는 일 |
    | --- | --- | --- |
-   | Claude Code | `background_command` | `command` 의 `aic watch` 를 백그라운드로 켠다(PowerShell 이면 앞에 &). note 에는 명령 하나가 작업 하나를 지켜보므로 일하는 작업마다 `--document <작업 id>` 를 붙여 하나씩 켜라는 글이 있다(2026-12-07). `aic` 로 켜지 않은 코어면 명령이 없다 |
+   | Claude Code | `background_command` | `command` 의 `aic watch` 를 백그라운드로 켠다(PowerShell 이면 앞에 &). 끝나면 명령이 적은 작업 id 나 도구를 부르는 작업으로 `--document` 를 붙여 다시 켜고, `--document` 없이 켜면 사람이 마지막으로 연 작업을 고른다. 명령 하나가 작업 하나를 지켜보므로 일하는 작업마다 하나씩 켠다는 것(2026-12-07)은 서버 안내의 watch 글에 있어 note 에서는 뺐다(2026-12-10). `aic` 로 켜지 않은 코어면 명령이 없다 |
    | Codex | `codex_watch` | 셸의 `CODEX_THREAD_ID` 를 `codex_thread` 로 넘겨 다시 부르면 코어가 `aic watch --thread` 를 자식 프로세스로 켠다. 대화마다 하나다. 연결 확인이 끝나야 `ready` 가 true 다 |
    | 그 밖 | `none` | 밖에서 깨울 방법이 없다. 사람이 대화창에서 말하면 `list_documents` 와 `read_selection` 으로 확인한다 |
 
 5. **사람이 화면에서 연 작업(`open_on_screen`, 2026-12-07).** 이 컴퓨터의 사람이 화면에서 연 작업이 있으면 응답에 `open_on_screen: { works, note }` 를 싣는다. `works` 는 작업의 `id` 와 `title` 이고 마지막으로 연 것이 앞이다. `note` 는 사람이 다른 작업을 말하지 않으면 그 작업(여럿이면 첫 작업)에서 이어 하고 Work order 대로 먼저 읽으라고 적고, Codex 면 그래야 그 대화의 watch 가 그 작업을 따라간다는 까닭을 붙인다. 연 작업이 없으면 칸이 없다. Codex 에서 "aic 시작" 을 했는데 AI 가 아무 작업도 읽지 않아 그 대화의 watch 가 따라갈 작업이 없었고, 사람이 화면에 연 작업에서 보낸 선택이 AI 를 깨우지 못했다(rawdev "aic 시작을 했는데, 내가 하던 작업을 감시하지 않고 있어").
-6. **데이터 폴더의 사본(`data_folder_warning`, 2026-12-08).** Windows 에서 데이터 폴더가 AppData 아래이고 Microsoft Store 에서 설치한 앱이 그 폴더의 사본을 따로 두고 있으면, 응답에 사람에게 전할 영어 글 한 줄 `data_folder_warning` 을 싣는다. 무엇이 문제인지와 고치는 차례(시작 메뉴에서 연 PowerShell 에서 `aic stop`, 두 폴더 백업, AppData 밖으로 옮기거나 `AIC_HOME`, 대화창 앱을 다시 켜기)이고, 경로만 있고 접속 구분자는 없다. GUIDE 의 "When you start" 는 그 글을 사람에게 한 번 그대로 알리고 폴더를 직접 옮기거나 지우지 말라고 적는다. 사본이 없으면 칸이 없다. 옛 기본 폴더를 쓰는 중이라는 권유와 AppData 아래로 등록한 저장소의 알림은 코어 시작 로그와 `aic status` 에만 있다([install-and-cli.md](install-and-cli.md) 3.1절).
-7. **응답의 `next`.** wake 의 안내를 따른 뒤 `list_documents` 를 읽고, 사람이 만들 것을 말했으면 `list_plugins` 에서 맞는 플러그인을 찾아 `create_document` 를 부르며, 같은 종류의 작업이 있으면 먼저 묻고, 턴마다 첫 변경 요청에 팁 한 줄을 넣으라고 적는다.
+6. **데이터 폴더의 사본(`data_folder_warning`, 2026-12-08).** Windows 에서 데이터 폴더가 AppData 아래이고 Microsoft Store 에서 설치한 앱이 그 폴더의 사본을 따로 두고 있으면, 응답에 사람에게 전할 영어 글 한 줄 `data_folder_warning` 을 싣는다. 무엇이 문제인지와 고치는 차례(시작 메뉴에서 연 PowerShell 에서 `aic stop`, 두 폴더 백업, AppData 밖으로 옮기거나 `AIC_HOME`, 대화창 앱을 다시 켜기)이고, 경로만 있고 접속 구분자는 없다. 그때 답의 맨 앞 `notes` 에 그 글을 사람에게 한 번 그대로 알리고 폴더를 직접 옮기거나 지우지 말라는 한 줄이 붙는다. 사본이 없으면 칸도 그 줄도 없다. 옛 기본 폴더를 쓰는 중이라는 권유와 AppData 아래로 등록한 저장소의 알림은 코어 시작 로그와 `aic status` 에만 있다([install-and-cli.md](install-and-cli.md) 3.1절).
+7. **응답의 `next`.** wake 의 안내를 따른 뒤 `list_documents` 를 읽고, 사람이 만들 것을 말했으면 `list_plugins` 에서 맞는 플러그인을 찾아 `create_document` 를 부르며, 같은 종류의 작업이 있으면 먼저 물으라고 적는다. 팁의 규칙은 GUIDE 의 Work order 에 있어 되풀이하지 않는다(2026-12-10).
 8. **사람이 보낼 글.** 화면은 AI 가 연결하지 않았을 때만 한 줄 `Please start working in AIC. Call start_work of the aic MCP server first.` 를 보인다([host-screen.md](host-screen.md) 7절).
+9. **있을 때만 있는 칸의 할 일(2026-12-10).** 전에는 도구 설명이 `updates`, `core_log`, `data_folder_warning`, `plugin_notes`, `ai_servers` 를 받았을 때 할 일을 늘 실었다. 이제 설명은 칸 이름만 적고, 할 일은 그 칸과 함께 온다. `updates.note`(사람에게 한두 문장으로 한 번 알리고 스스로 설치하거나 명령을 실행하지 않는다), 예전 그대로인 `core_log.note` 와 `plugin_notes.note`, 그리고 `data_folder_warning` 과 `ai_servers` 는 답의 맨 앞 `notes` 의 한 줄(그 도구가 없으면 명령과 대화창을 다시 켜야 한다는 것을 사람에게 한 번 알리고 명령을 스스로 실행하지 않는다)이다.
 
 ## 5. 깨우기와 aic watch
 
@@ -170,7 +178,7 @@ MCP 서버는 쉬고 있는 AI 를 다시 부를 수 없다. 사람은 AI 가 �
 
 1. 코어가 대신 watch 를 켜지 않는다. watch 는 AI 의 대화창이 켠 명령이 끝나는 것으로 AI 를 깨우므로 서버가 켠 명령은 아무도 깨우지 않는다(Codex 는 예외로 코어가 켠다, 5.5절).
 2. AI 가 이 코어에서 그 작업의 watch 를 켠 적이 있는데 지금 꺼져 있으면 작업 도구의 응답마다 `watch_off` 알림("watch is off ... start the aic watch command with --document <작업 id> in the background again")을 붙인다. watch 는 끝나는 것으로 AI 를 깨우므로 AI 가 스스로 다시 켜야 하고, 그것을 잊지 않게 하려는 것이다.
-3. 그 작업에서 한 번도 켜지 않았으면, `aic` 로 켠 코어만 연결(MCP 세션)과 작업마다 작업 도구의 첫 응답에 한 번 알린다("watch is not running yet for work <작업 id>. ... start <명령> --document <작업 id> in the background ... aic watch watches one work, so keep one running for each work you work in."). 켤 수 없는 대화창(Claude Desktop)에서 같은 알림이 되풀이되지 않게 한 작업에서 한 번으로 그친다. 2026-12-07 전에는 연결마다 한 번이라 둘째 작업으로 옮긴 AI 가 그 작업의 watch 를 켜지 않은 것을 몰랐다.
+3. 그 작업에서 한 번도 켜지 않았으면, `aic` 로 켠 코어만 연결(MCP 세션)과 작업마다 작업 도구의 첫 응답에 한 번 알린다("watch is not running yet for work <작업 id>. If your chat app runs background commands and calls you when they end, start <명령> --document <작업 id> in the background after this step and again each time it ends, ..."). 2026-12-10 에 줄였다(명령을 넣어 760자쯤이었다). 작업마다 명령이 하나씩이라는 것은 서버 안내의 watch 글에 있다. 켤 수 없는 대화창(Claude Desktop)에서 같은 알림이 되풀이되지 않게 한 작업에서 한 번으로 그친다. 2026-12-07 전에는 연결마다 한 번이라 둘째 작업으로 옮긴 AI 가 그 작업의 watch 를 켜지 않은 것을 몰랐다.
 4. `start_work` 로 대화 번호를 알린 Codex 대화에는 2번과 3번의 알림을 붙이지 않는다. 코어가 켠 watch 가 그 대화의 작업을 따라가므로 AI 가 켤 것이 없다.
 
 ### 5.5 Codex
@@ -222,6 +230,10 @@ AI 가 처음 쓰는 사람에게도 설명 없이 작업을 만들고, 돌아�
     4. `read_concept` 는 그 연결에서 그 작업의 작업 개요를 아직 싣지 않았으면 "Work brief: written at hN. Read it with read_changes without since." 한 줄만 싣는다. 연결과 작업마다 한 번이다. 작업 개요가 있으면 "My changes not yet in the shared history" 칸도 작업 개요를 쓴 revision 뒤의 내 변경만 목록으로 싣고, 그 revision 까지의 것은 수만 한 줄로 적는다(`pendingBefore`, rawdev 2026-12-10). 내용의 `*` 표시가 이미 그 변경을 보여 주어 칸이 되풀이할 뿐이기 때문이다. 그 줄에는 이미 내가 읽고 고치는 상태에 들어 있고, `*` 는 이 화면의 내용에 보이는 것에 붙으며, 다시 보내지 말고, `read_changes` 에 `since: "h1"` 을 주면 목록이 나온다고 적는다. 작업 개요를 쓴 revision 은 `read_changes` 처럼 수에 넣지 않는다. 수는 예전 목록처럼 범위(`scope`)와 상관없이 모든 내 변경에서 낸다. 범위 밖이나 다른 화면의 변경에는 `*` 가 보이지 않으므로 줄이 "이미 상태에 들어 있다" 고 적는다. `*` 표시, 화면의 개념 읽기(`forScreen`)와 그 화면에 넘기는 상태(`withOthers`)는 그대로다. 작업 개요가 없으면 예전처럼 모두 목록으로 싣는다.
     5. 작업 개요가 없고 마지막 revision 이 20을 넘으면 `since` 없는 `read_changes` 끝의 Notes 에 쓰라는 한 줄(`BRIEF_NOTES.noBrief`)이 연결과 작업마다 한 번 붙는다.
     6. GUIDE 에는 작업 개요를 적지 않는다. `core.brief.set` 의 요약은 무엇이고 언제 쓰는지와 처음 쓰기 전에 온전한 모양을 읽으라는 것만 적는다. 무엇을 쓰고 무엇을 쓰지 않는지, 처음 쓸 때 사람에게 한 문장으로 알리고 사람이 쓰지 말라고 하면 쓰지 않는다는 것은 온전한 모양(`text` 칸의 설명)에 있다(2026-12-10). `describe_document` 에 늘 실리는 글을 줄이려는 것이다.
+9. **내 남은 변경의 목록은 대화마다 한 번(rawdev 2026-12-10).** AI 혼자 고친 작업에서는 사람이 조작하기 전까지 AI 의 변경이 모두 공통에 들지 않으므로, `read_concept` 와 `since` 를 준 `read_changes` 가 부를 때마다 같은 목록을 실었다(revision 124개인 작업에서 한 번에 3만 자쯤). 이제 MCP 서버는 연결(AI 대화 하나)과 작업마다, 이미 목록으로 보인 내 아직 공통에 들지 않은 변경의 revision 을 기억한다. `read_changes` 의 새 변경에 보인 내 줄, "My changes left from before", `read_concept` 의 칸에 보인 것이다.
+    1. `read_concept` 는 이 연결에서 아직 보이지 않은 것만 목록으로 싣고(뺀 것이 있으면 머리는 "My other changes not yet in the shared history"), 뺀 것은 수의 줄에 든다. "My changes not yet in the shared history: N changes listed earlier in this conversation are not listed. They are already part of the work you read and edit, and * marks the ones shown in this screen's content. Do not send them again. To list them, call read_changes with since: "h1"." 작업 개요가 있으면 그 revision 까지의 수와 이 수가 한 줄에 함께 있다. JSON 모양에는 `pendingListed` 가 있다.
+    2. `since` 를 준 `read_changes` 는 "My changes left from before" 에 이 연결에서 아직 보이지 않은 것만 싣고, 나머지는 다시 만들지 말라는 말과 `since: "h1"` 을 그대로 둔 한 줄로 수만 적는다(`earlierPendingListed`). `since` 뒤의 새 변경은 늘 모두 싣고, `since: "h1"` 은 모두 보려는 것이므로 거르지 않는다.
+    3. 새 연결은 아무것도 보이지 않은 데서 시작하므로 다시 모두 싣는다. 화면의 읽기와 `listed` 없이 reads.ts 를 부르는 곳은 그대로다.
 
 ## 8. 화면의 내용 읽기(`read_content`)
 

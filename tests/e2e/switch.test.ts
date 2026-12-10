@@ -68,7 +68,9 @@ test('AI 가 인스턴스를 더하고, 사람이 화면에서 바로 옮긴 뒤
   const link = await call(ai, 'add_instance', { document: doc, request_id: 'e3', base_revision: added.revision, connection: 'md-folder' });
   assert.equal(link.error, 'TARGET_NOT_FOUND');
   const described = await call(ai, 'describe_document', { document: doc });
-  assert.match(described.editingText, /^Editing now: p1 Story List/);
+  // 지금 편집 줄(editingText)은 editing 과 같아 AI 에게는 싣지 않는다(2026-12-10)
+  assert.deepEqual(described.editing, { id: 'p1', title: 'Story List', kind: 'concept' });
+  assert.equal('editingText' in described, false);
   assert.deepEqual(described.instances.map((i: { id: string; title: string }) => `${i.id} ${i.title}`), ['p1 Story List', 'p2 둘째 이야기']);
 
   // 사람이 화면에서 목적지를 고르면 AI 의 확인을 기다리지 않고 그 요청에서 옮긴다

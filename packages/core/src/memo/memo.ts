@@ -470,7 +470,8 @@ export const CORE_OPERATION_DESCRIPTIONS: OperationDescription[] = [
   {
     op: 'core.memo.add',
     input: {
-      text: 'Text. It can point to a target like [Alice](n1)',
+      // 표시 쓰는 법은 describe_document 에 늘 싣던 coreMarkGuide 에서 칸의 설명으로 옮겼다. 온전한 모양을 읽을 때만 나간다(2026-12-10)
+      text: 'Text. Point to a target like [Alice](n1); with empty text like [](n1), the current name is filled in. Write square brackets and backslashes as characters as \\[ \\] \\\\',
       external: 'Optional. The result of an outside tool that has no plugin. { tool, link?, note?, image?: { mediaType, data } }. link is an http(s) address, image is png, jpeg, webp or gif in base64 up to 2MB. If external is given, text may be empty',
     },
     summary:
@@ -480,11 +481,15 @@ export const CORE_OPERATION_DESCRIPTIONS: OperationDescription[] = [
     op: 'core.memo.edit',
     input: {
       memo: 'Memo id',
-      edits: `List of { find, replace, all? }, up to ${TEXT_EDITS_MAX}. find is exact text of the memo as read_memos shows it, marks included. Without all, find must match one place; all: true changes every place. Edits apply in order`,
+      edits: `List of { find, replace, all? }, up to ${TEXT_EDITS_MAX}. find is exact text of the memo as read_memos shows it, marks included. Without all, find must match one place; all: true changes every place. Edits apply in order. A deleted target reads as [Alice](n1, deleted node); a memo that keeps that mark is rejected, so change it to plain text or restore the target`,
     },
     summary: 'Changes part of a memo without sending the whole text. If a find does not match, nothing changes. The response shows only the changed places, so you do not need to read the memo again. The external result stays as it is',
   },
-  { op: 'core.memo.update', input: { memo: 'Memo id', text: 'Text' }, summary: 'Replaces the whole text of a memo. To change part of it, use core.memo.edit. The external result stays as it is' },
+  {
+    op: 'core.memo.update',
+    input: { memo: 'Memo id', text: 'Text, with marks as in core.memo.add. A mark of a deleted target, like [Alice](n1, deleted node), is rejected; change it to plain text or restore the target' },
+    summary: 'Replaces the whole text of a memo. To change part of it, use core.memo.edit. The external result stays as it is',
+  },
   {
     op: 'core.memo.remove',
     input: { memo: 'Memo id', confirm: 'When there are stickers, the list of sticker ids received in the warning' },
@@ -492,7 +497,7 @@ export const CORE_OPERATION_DESCRIPTIONS: OperationDescription[] = [
   },
   {
     op: 'core.intent.set',
-    input: { text: 'Text. Empty text clears it' },
+    input: { text: 'Plain text; marks in it are not references. Empty text clears it' },
     summary:
       'Writes the whole work intent. There is one per work, and it is optional: write it only when the person wants it or you see a need, and do not write an intent the person did not state as if they decided it. To change part of it, use core.intent.edit',
   },
@@ -517,5 +522,3 @@ export const CORE_OPERATION_DESCRIPTIONS: OperationDescription[] = [
   },
 ];
 
-export const CORE_MARK_GUIDE =
-  'In memo text, point to a target like [Alice](n1). With empty text like [](n1), the current name is filled in. To write square brackets and backslashes as characters, write \\[ \\] \\\\. A deleted target reads as [Alice](n1, deleted node). If you send this mark back as is, it is rejected because the target is missing. Change the mark to plain text or restore the target, then edit. The work intent is plain text, so marks in it are not references.';

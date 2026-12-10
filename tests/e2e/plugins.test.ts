@@ -63,7 +63,7 @@ test('안내문: GUIDE 의 권하기 규칙 뒤에는 list_plugins 로 읽으라
   const guide = ai.getInstructions()!;
   assert.ok(guide.startsWith(GUIDE));
   assert.equal(guide, `${GUIDE}\n\n${PLUGINS_LINE}`, '플러그인 수와 상관없이 GUIDE 와 한 줄이다');
-  assert.equal(PLUGINS_LINE, 'Read the available plugins with list_plugins. Read it when you create a new work and when another screen seems needed.');
+  assert.equal(PLUGINS_LINE, 'Read the available plugins with list_plugins when you create a new work and when another screen seems needed.');
   // 플러그인의 쓰는 법, 소개, 예, 실행 환경은 안내문에 없다
   for (const p of [story, fixture, about]) {
     const aiGuide = (runner.call(p, 'describe', []) as { aiGuide: string }).aiGuide;
@@ -74,7 +74,7 @@ test('안내문: GUIDE 의 권하기 규칙 뒤에는 list_plugins 로 읽으라
   assert.ok(!GUIDE.includes('작품'));
   assert.doesNotMatch(GUIDE, /\bnovel/i);
   // 작업을 시작할 때 read_changes 와 read_concept, 처음 열 때 describe_document 를 한 번 부른다(037 4절)
-  assert.match(GUIDE, /When you start in a work, call read_changes, then read_concept for the base revision\. When you first open a work \(also one you just created\), call describe_document once\./);
+  assert.match(GUIDE, /When you start in a work, call read_changes, then read_concept for the base revision\. When you first open a work \(also one you just created\), call describe_document once;/);
   // 시작할 때(032 25절, 037 3절): 안내문에는 start_work 와 list_documents 를 부르고 그 답의 안내를 따르라는 것만 있다. 처음 온 사람의 소개와 샘플,
   // 다시 온 사람의 환영은 list_documents 의 안내(notes.ts)로 옮겼다(draft_guide_split.md 2.3절 When you start)
   const start = GUIDE.slice(GUIDE.indexOf('When you start\n'), GUIDE.indexOf('\n\nSecurity'));
@@ -127,8 +127,9 @@ test('작업 만들기: 플러그인이 셋이면 고르지 않은 요청은 INV
   assert.equal(bad.error, 'INVALID_INPUT');
   const hostMade = await api('/api/documents', { method: 'POST', body: JSON.stringify({ title: '화면에서 고름', plugin: 'aic.fixture' }) });
   assert.ok(hostMade.documentId, JSON.stringify(hostMade));
+  // AI 에게 가는 describe_document 는 맨 위의 id 를 싣지 않는다(2026-12-10). 편집 화면의 패키지는 instances 에 있다
   const described = await call(ai, 'describe_document', { document: hostMade.documentId });
-  assert.equal(described.id, 'aic.fixture');
+  assert.equal(described.instances.find((i: { id: string }) => i.id === described.editing.id).package, 'aic.fixture');
   await ai.close();
 });
 
@@ -235,7 +236,8 @@ test('rename_instance 와 화면의 instance-title: 이름만 바꾸고 공통�
   const row = described.instances.find((i: { id: string }) => i.id === added.instance);
   assert.equal(row.title, '메모 분류');
   assert.equal(row.package, 'aic.fixture');
-  assert.equal(row.active, true);
+  // 활성인 화면의 active 는 싣지 않는다(2026-12-10). describe_document 는 활성 화면만 싣는다
+  assert.equal(row.active, undefined);
   assert.equal(described.editing.id, made.instance, '옮기지 않는다');
 
   // 같은 요청 id 로 다시 보내면 처음 응답을 돌려주고, 다른 내용이면 거절한다

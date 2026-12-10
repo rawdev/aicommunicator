@@ -27,7 +27,7 @@ export const NOTES = {
     'If the person asks where to save, explain in plain words. A folder on this computer needs nothing to install or sign up for, and it opens only on this computer; recommend it to first-time users. A database on the internet (PostgreSQL) lets several computers open the same work and survives a broken computer, but it needs a sign-up with a provider, may cost money depending on use, and does not open when the internet is down. The details are in "About storage places" in the dialog and in the overall settings.',
   /** describe_document 의 work_folder(이 컴퓨터의 AI 만). */
   workFolder:
-    'work_folder.path is this work\'s folder on this computer. If it is null, no folder is set yet (a work with work_folder.required: true always has one), and work_folder.default is where AIC makes it the first time a file is written. AIC keeps the work\'s files and outputs; the folder holds only files over 10MB, copies the person asks for and files made for a screen. Write a file you make for a screen (an mp4, a wav, a picture) inside its screen_folder.full_path first (create the folder if needed), then add it with add_file. Never use a temp folder. When the person asks where the files are, say that AIC keeps them (outputs are in the Saved files list of the Outputs tab) and give work_folder.path, or say that work_folder.default is made the first time a file is written. The person sets or changes the folder on the AIC screen; if add_file refuses a file you wrote there, read describe_document again. If a response says a file in the folder changed or is missing, the person chooses on the screen what to do; AIC cannot bring back a file that lives only in the folder, so ask the person to put it back. Do not fix the folder yourself unless the person asks.',
+    'work_folder.path is this work\'s folder on this computer (if null, work_folder.default is made when a file is first written). It holds only files over 10MB, copies the person asks for and files made for a screen; AIC keeps the rest (outputs: Saved files in the Outputs tab); when asked where files are, say so and give the folder path. Write a file for a screen in its screen_folder.full_path (create it if needed; never a temp folder), then add it with add_file; if refused, read describe_document again. The person sets the folder and handles changed or missing files on the screen; AIC cannot restore a file kept only there, so ask the person to put it back. Do not change the folder unless asked.',
   /** 응답에 충돌이 있다. */
   conflict:
     'Conflict: tell the person. Without asking you may only withdraw yours (resolves, take: "theirs") or keep the person\'s change and add yours beside it (resolves with operations); say what you did. If any part of the person\'s change would be lost, ask first and put their answer in chosen_by_human.',
@@ -121,10 +121,11 @@ export function leadingJson(text: string): { value: Record<string, unknown>; res
   };
   const whole = parse(text);
   if (whole) return { value: whole, rest: '' };
-  // JSON.stringify(o, null, 1) 의 끝은 줄 맨 앞의 } 다. 그 뒤에 빈 줄과 글이 온다
-  const end = text.indexOf('\n}\n\n');
-  const head = end > 0 ? parse(text.slice(0, end + 2)) : null;
-  return head ? { value: head, rest: text.slice(end + 2) } : null;
+  // 뒤에 글이 이어지면 JSON 과 글 사이에 빈 줄이 있다. 들여 쓰지 않은 JSON 은 한 줄이고(2026-12-10), 들여 쓴 JSON(JSON.stringify(o, null, 1))에도 빈 줄은
+  // 없으므로 첫 빈 줄이 JSON 의 끝이다
+  const end = text.indexOf('\n\n');
+  const head = end > 0 ? parse(text.slice(0, end)) : null;
+  return head ? { value: head, rest: text.slice(end) } : null;
 }
 
 const nonEmpty = (v: unknown) => Array.isArray(v) && v.length > 0;
@@ -155,7 +156,8 @@ export function situationsIn(texts: string[]): Array<keyof typeof NOTES> {
     if (
       /(^|\n)Note: there are changes by other participants not yet in the shared history/.test(text) ||
       /(^|\n)Changes by other participants not yet in the shared history(\n|: (?!none))/.test(text) ||
-      /(?<!\(me\)), not in the shared history yet: /.test(text)
+      // read_changes 의 변경 줄. 이름 뒤의 * 가 아직 공통에 들지 않은 것이고 내 것은 이름 대신 me 다(reads.ts 의 readChanges, 2026-12-10)
+      /(^|\n)- h\d+ (?!me \*: )(?:(?!: )[^\n])*? \*: /.test(text)
     ) {
       found.add('othersPending');
     }

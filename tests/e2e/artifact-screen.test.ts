@@ -115,9 +115,10 @@ test('MCP: apply_operation 의 artifact 칸과 설명(안내문의 결과물 단
     assert.ok(!GUIDE.includes('bring it in by attaching artifact') && !client.getInstructions()?.includes('bring it in by attaching artifact'));
 
     const described = await call(client, 'describe_document', { document: t.doc });
-    const op = described.operations.find((o: { op: string }) => o.op === 'note.import');
-    assert.equal(op.usesArtifact, true);
-    assert.equal(described.operations.find((o: { op: string }) => o.op === 'note.add').usesArtifact, undefined);
+    // AI 가 받는 조작 목록은 조작마다 한 줄이고, 결과물을 쓰는 조작은 이름 뒤에 [usesArtifact] 가 붙는다(2026-12-10)
+    const opLine = (name: string) => (described.operations as string).split('\n').find((l) => l.startsWith(`- ${name} `) || l.startsWith(`- ${name}:`))!;
+    assert.match(opLine('note.import'), /^- note\.import[^:]* \[usesArtifact\]: /);
+    assert.doesNotMatch(opLine('note.add'), /usesArtifact/);
 
     const base = await t.latest();
     const r = await call(client, 'apply_operation', { document: t.doc, request_id: 'mcp-1', base_revision: base, steps: [{ op: 'note.import' }], artifact: { id: t.artifact, keys: [C, A] } });

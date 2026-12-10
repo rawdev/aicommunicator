@@ -13,7 +13,7 @@ import { AI_ID, Auth, Engine, HUMAN_ID, openStorage } from '../../packages/core/
 import { startCoreServer } from '../../packages/core/src/host/server.ts';
 import { listZip, readZipEntry } from '../../packages/core/src/store/bundle.ts';
 import { codexServerDownText, codexWatchNextStep, CORE_LOG_NOTE, coreLogFor, GUIDE_CLIENTS, START_LINE, startPrompt, wakeFor, type SessionHooks } from '../../packages/core/src/host/start-guide.ts';
-import { GUIDE } from '../../packages/core/src/mcp/mcp.ts';
+import { GUIDE, watchGuideText } from '../../packages/core/src/mcp/mcp.ts';
 import type { LoadedPlugin } from '../../packages/core/src/runner/runner.ts';
 import { runner, story } from '../conformance/helpers.ts';
 
@@ -53,8 +53,11 @@ test('대화창을 깨우는 방법: Claude Code 는 백그라운드 명령, Cod
   assert.match(code.note, /Start the command above in the background now/);
   // aic watch 는 작업 하나를 지켜본다(rawdev 2026-12-07). --document 없이 켜면 사람이 화면에서 마지막으로 연 작업을 고르고 그 작업에 머문다.
   // 다시 켤 때는 적힌 작업이나 도구를 부르는 작업을 --document 로 붙인다(rawdev 2026-12-09)
-  assert.match(code.note, /Do what is needed, then start it again with --document and the work id it printed, or the id of the work you call tools on\./);
-  assert.match(code.note, /It watches one work; start one for each work you work in, adding --document <work id>\. Without --document it picks the work the person opened last on the screen \(or the only work\) and stays on it\.$/);
+  assert.match(code.note, /When it ends, do what is needed, then start it again with --document and the work id it printed, or the id of the work you call tools on\./);
+  assert.match(code.note, /Without --document it picks the work the person opened last on the screen \(or the only work\) and stays on it\.$/);
+  // 작업마다 하나씩 켜라는 말은 안내문의 watch 글에 있어 되풀이하지 않는다(2026-12-10)
+  assert.doesNotMatch(code.note, /start one for each work/);
+  assert.match(watchGuideText(WATCH), /one for each work you work in, with --document <work id>/);
   assert.equal(wakeFor({ client: 'claude-code', watchCommand: null }).how, 'none', 'aic 로 켜지 않은 코어는 명령이 없다');
 
   // Codex: 대화 번호가 없으면 넣어 다시 부르라고 하고, 모양이 틀리면 알린다
@@ -336,7 +339,8 @@ test('start_work 의 core_log: 기록 파일을 준 코어(aic 가 뒤에서 켠
   try {
     const ai = await logged.connect(logged.aiKey);
     const tool = (await ai.listTools()).tools.find((t) => t.name === 'start_work');
-    assert.match(tool?.description ?? '', /the answer has core_log \(path and read_command\)/);
+    // 무엇을 할지는 core_log 의 note 에 있고, 설명에는 그 칸이 있을 때만 온다는 것만 있다(2026-12-10)
+    assert.match(tool?.description ?? '', /core_log, data_folder_warning, plugin_notes and ai_servers appear only when they apply, each with a note on what to do/);
     const r = (await startWork(ai, { client: 'codex' })) as unknown as { core_log?: { path: string; read_command: string; note: string } };
     assert.deepEqual(r.core_log, coreLogFor(file));
     assert.deepEqual(Object.keys(r.core_log!).sort(), ['note', 'path', 'read_command'], '칸은 셋뿐이다');

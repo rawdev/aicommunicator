@@ -16,7 +16,7 @@ const content = async (w: World, id: string, who: 'ai' | 'human' = 'ai') =>
 /** 읽기 글에서 플러그인이 쓴 부분. 그 앞의 머리 줄과 뒤의 메모함, 내 변경 목록은 코어가 붙인다. */
 const logText = async (w: World, who: 'ai' | 'human' = 'ai', scope?: string | string[]) =>
   (await w.reads.readConcept(w[who], scope === undefined ? null : Array.isArray(scope) ? { targets: scope } : { target: scope })).text
-    .split('Do not send them again)\n\n')[1]
+    .split('A missing section means none)\n\n')[1]
     .split('\n\nMemo box')[0]
     .replace(/ \*/g, '');
 const order = async (w: World) => {

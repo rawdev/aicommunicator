@@ -78,6 +78,8 @@ test('거절과 오류: 던진 것, isError, { ok: false } 답은 error 이다. 
   assert.equal(toolCallRecord({ at: AT, tool: 't', args: {}, out: { content: [{ type: 'text', text: 'x' }], isError: true } }).error, true);
   const refused = JSON.stringify({ ok: false, error: 'STALE_BASE', summary: SECRET }, null, 1);
   assert.equal(toolCallRecord({ at: AT, tool: 't', args: {}, out: { content: [{ type: 'text', text: refused }] } }).error, true);
+  // MCP 의 답은 들여 쓰지 않은 한 줄이다(2026-12-10)
+  assert.equal(toolCallRecord({ at: AT, tool: 't', args: {}, out: { content: [{ type: 'text', text: JSON.stringify({ ok: false, error: 'STALE_BASE' }) }] } }).error, true);
   assert.equal(toolCallRecord({ at: AT, tool: 't', args: {}, out: { content: [{ type: 'text', text: '{\n "ok": true\n}' }] } }).error, false);
   assert.equal(toolCallRecord({ at: AT, tool: 't', args: {}, out: { content: [{ type: 'text', text: 'ok: false 로 시작하지 않는 글' }] } }).error, false);
 

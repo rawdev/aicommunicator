@@ -490,8 +490,11 @@ test('AppData 아래 데이터 폴더의 사본과 AppData 아래로 등록한 �
     try {
       const r = (await client.callTool({ name: 'start_work', arguments: { client: 'other' } })) as { isError?: boolean; content: { text: string }[] };
       assert.ok(!r.isError, r.content[0]?.text);
-      const warning = JSON.parse(r.content[0].text).data_folder_warning as string;
+      const answer = JSON.parse(r.content[0].text) as { data_folder_warning: string; notes?: string[] };
+      const warning = answer.data_folder_warning;
       assert.ok(warning.startsWith(copyLine), warning);
+      // 그 칸이 있을 때만 할 일이 맨 앞의 notes 에 붙는다(2026-12-10)
+      assert.ok(answer.notes?.some((n) => /^data_folder_warning: tell the person once, as it is, and do not move or delete the folders yourself/.test(n)), JSON.stringify(answer.notes));
       assert.ok(!warning.includes('storage "Works"'), '등록한 저장소의 글은 start_work 에 싣지 않는다');
     } finally {
       await client.close();

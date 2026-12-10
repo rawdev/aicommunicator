@@ -16,7 +16,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { AI_ID, Auth, Engine, openStorage, updateCheckFile } from '../../packages/core/src/index.ts';
 import { startCoreServer } from '../../packages/core/src/host/server.ts';
-import { START_UPDATE_WAIT_MS, startUpdates } from '../../packages/core/src/mcp/mcp.ts';
+import { START_NOTES, START_UPDATE_WAIT_MS, startUpdates } from '../../packages/core/src/mcp/mcp.ts';
 import type { UpdateNotice, UpdateResult } from '../../packages/core/src/registry/updates.ts';
 import { startCore, type RunningCore, type StartOptions } from '../../packages/core/src/start.ts';
 import { runner, story } from '../conformance/helpers.ts';
@@ -272,7 +272,9 @@ test('start_work: 새 버전이 있으면 updates 에 설치 명령 줄(lines)�
     assert.match(answer.updates!.lines[0], /aicommunicator 0\.2\.0 .*aic stop, then npm i -g aicommunicator, then aic start/);
     assert.match(answer.updates!.lines[1], /plugin rawdev\.tree 9\.0\.0/);
     assert.equal(answer.updates!.lines[2], 'To update the plugins, run aic plugin update.');
-    assert.deepEqual(Object.keys(answer.updates!).sort(), ['lines', 'package', 'plugins']);
+    // 사람에게 한 번 알리고 스스로 설치하지 말라는 할 일은 도구 설명이 아니라 updates 안의 note 다(2026-12-10)
+    assert.deepEqual(Object.keys(answer.updates!).sort(), ['lines', 'note', 'package', 'plugins']);
+    assert.equal((answer.updates as { note?: string }).note, START_NOTES.updates);
     // 사이트의 키, 사람과 AI 의 키, 데이터 폴더의 경로, 읽지 못한 까닭은 싣지 않는다
     for (const secret of ['site-secret-key', core.keys.ai, core.keys.human, p.data, JSON.stringify(p.data).slice(1, -1), siteUrl, npmUrl]) {
       assert.ok(!text.includes(secret), `응답에 ${secret.length} 글자의 값이 들어 있다`);

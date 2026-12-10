@@ -181,16 +181,18 @@ test('MCP: 모든 도구에 tip 칸이 있다(새 도구가 생겨도 빠지지 
     assert.deepEqual(tools.filter((t) => !props(t).tip).map((t) => t.name), []);
     for (const t of tools) {
       assert.equal(props(t).tip.type, 'string', t.name);
-      assert.match(props(t).tip.description ?? '', /It appears on the person's AIC screen while they wait\. Plain text, no links\. Put one in your first request that changes the work in each turn, and in start_work/, t.name);
+      // 모든 도구에 붙는 칸이라 짧게 줄이고 규칙은 안내문(Work order)에 둔다(2026-12-10)
+      assert.equal(props(t).tip.description, 'Tip for the person, shown on their AIC screen (rules in the guide)', t.name);
       assert.ok(!(t.inputSchema.required ?? []).includes('tip'), `${t.name} 의 tip 은 선택 칸이다`);
     }
     // 실제로 써 보니 "가끔" 이라는 안내로는 AI 가 팁을 넣지 않았다(2026-11-26). 언제 넣는지 정해 둔다
     const guide = ai.getInstructions() ?? '';
     // 안내문을 늘 필요한 것만 남기며 짧게 줄였다(draft_guide_split.md 부록 A)
     assert.match(guide, /In each turn where you change the work, put one tip in the tip field of your first request that changes it, and one in start_work: one line in the person's language on something they could ask you next, without links or commands, not repeated in this conversation\./);
-    // AI 가 처음 읽는 start_work 의 next 에도 한 줄 있다
+    // start_work 의 next 는 안내문과 같은 팁 규칙을 되풀이하지 않는다(2026-12-10)
     const started = JSON.parse(((await ai.callTool({ name: 'start_work', arguments: { client: 'other' } })) as { content: Array<{ text: string }> }).content[0].text) as { next: string };
-    assert.match(started.next, /put one line of tip for the person in the tip field of the first change request of that turn \(apply_operation and the like\)/);
+    assert.match(started.next, /list_documents/);
+    assert.doesNotMatch(started.next, /tip/);
   } finally {
     await ai.close();
   }

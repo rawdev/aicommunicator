@@ -281,7 +281,7 @@ test('emergency: 사람과 AI 의 조작을 까닭과 함께 거절하고 화면
     assert.equal(read.reason, 'plugin_blocked', '읽기도 플러그인 코드를 부르므로 막는다');
     const described = await ai.call('describe_document', { document: work.documentId });
     assert.match(described.unusable, /took it down urgently/, 'describe_document 는 답하고 막은 까닭을 싣는다');
-    assert.ok(described.operations.every((o: { op: string }) => o.op.startsWith('core.')), '코어 조작만 낸다');
+    assert.ok((described.operations as string).split('\n').every((l) => l.startsWith('- core.')), '코어 조작만 낸다');
     assert.match(described.guides[0].note, /took it down urgently/);
     assert.equal(described.guides[0].aiGuide, undefined);
     const plugins = (await ai.call('list_plugins', {})).plugins;

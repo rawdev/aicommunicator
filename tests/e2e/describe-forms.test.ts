@@ -55,15 +55,25 @@ test('describe_document: 조작은 이름, 요약, 입력 칸 이름만이고, �
   const { doc } = await work(ai, '짧은 설명');
   const text = await callText(ai, 'describe_document', { document: doc });
   const d = JSON.parse(text);
-  // 조작 한 줄에는 칸의 설명(input)과 예(example)가 없다
-  assert.ok(d.operations.length === storyOps().length + CORE_OPERATION_DESCRIPTIONS.length);
-  for (const o of d.operations) assert.deepEqual(Object.keys(o).filter((k) => k !== 'usesArtifact'), ['op', 'summary', 'fields'], JSON.stringify(o));
-  const op = (name: string) => d.operations.find((o: { op: string }) => o.op === name);
-  assert.deepEqual(op('core.memo.add'), { op: 'core.memo.add', summary: CORE_OPERATION_DESCRIPTIONS[0].summary, fields: 'text, external' });
-  assert.equal(op('para.edit').fields, 'para, edits');
-  assert.equal(op('para.edit').summary, storyOps().find((o) => o.op === 'para.edit')!.summary, '요약은 그대로다');
+  // 조작은 한 줄씩의 글이다(2026-12-10). "- 이름 (칸 이름): 요약" 이고 칸의 설명(input)과 예(example)가 없다
+  assert.equal(typeof d.operations, 'string');
+  const opLines = (d.operations as string).split('\n');
+  assert.equal(opLines.length, storyOps().length + CORE_OPERATION_DESCRIPTIONS.length);
+  for (const l of opLines) assert.match(l, /^- [a-z][\w.]*( \([^)]*\))?( \[usesArtifact\])?: \S/, l);
+  const op = (name: string) => opLines.find((l) => l.startsWith(`- ${name} (`) || l.startsWith(`- ${name}:`) || l.startsWith(`- ${name} [`));
+  assert.equal(op('core.memo.add'), `- core.memo.add (text, external): ${CORE_OPERATION_DESCRIPTIONS[0].summary}`);
+  assert.equal(op('para.edit'), `- para.edit (para, edits): ${storyOps().find((o) => o.op === 'para.edit')!.summary}`, '요약은 그대로다');
   assert.equal(d.operationsNote, OPERATIONS_NOTE);
-  assert.ok(!JSON.stringify(d.operations).includes('"example"'), '조작의 예가 없다');
+  assert.ok(OPERATIONS_NOTE.length < 140, OPERATIONS_NOTE);
+  for (const o of storyOps()) if (o.example !== undefined) assert.ok(!(d.operations as string).includes(JSON.stringify(o.example)), `${o.op} 의 예가 없다`);
+  // 다른 칸과 같은 칸과 빈 칸은 싣지 않는다(2026-12-10). 편집 화면은 editing, 플러그인의 id 와 버전은 instances 에 있다
+  for (const k of ['editingText', 'id', 'version', 'title', 'instance', 'memoDataVersion', 'switch_proposal', 'moved', 'groups', 'connections', 'links', 'archivedCount', 'coreMarkGuide']) assert.equal(k in d, false, k);
+  assert.deepEqual(d.editing, { id: 'p1', title: 'Story List', kind: 'concept' });
+  // 화면마다는 개념 화면의 kind, dataVersion, 활성인 active, 그룹 밖의 group 을 뺀다
+  for (const i of d.instances) for (const k of ['kind', 'dataVersion', 'active', 'group']) assert.equal(k in i, false, `${i.id} ${k}`);
+  assert.deepEqual(d.instances.map((i: { id: string; package: string }) => [i.id, i.package]), [['p1', 'aic.story'], ['p2', 'aic.fixture']]);
+  // 줄인 뒤의 JSON 은 들여 쓰지 않는다
+  assert.ok(!text.includes('\n '), '들여 쓰기가 없다');
   // 고치기 전 스토리 하나의 작업은 3만 자쯤이었다. 그 가운데 조작이 1만 5천 자였다
   assert.ok(text.length < 21_000, `${text.length}`);
   // 넘기기의 선언은 편집 화면의 guides 항목에만 있다(맨 위의 data 를 두 번 싣지 않는다)
@@ -87,7 +97,9 @@ test('describe_document operations: 물은 조작의 온전한 모양(칸의 설
   assert.match(forms.unknownOperationsNote, /^node\.nope is not an operation of the editing screen p1 or of the core\. The operations are: node\.add, .*core\.intent\.edit, core\.brief\.set, core\.brief\.edit\. Plugin operations go only to the editing screen/);
   // 묻지 않은 것(화면 목록, 사용법, 저장소)은 싣지 않는다
   for (const k of ['instances', 'guides', 'storage', 'work_folder', 'connections']) assert.equal(k in forms, false, k);
-  assert.match(forms.editingText, /^Editing now: p1 /);
+  // editingText 는 editing 과 같아 AI 에게는 싣지 않는다(2026-12-10)
+  assert.equal('editingText' in forms, false);
+  assert.equal(forms.editing.id, 'p1');
   const all = await call(ai, 'describe_document', { document: doc, operations: 'all' });
   assert.deepEqual(all.operations.map((o: { op: string }) => o.op), [...storyOps().map((o) => o.op), ...CORE_OPERATION_DESCRIPTIONS.map((o) => o.op)]);
   assert.equal('unknownOperations' in all, false);
@@ -149,7 +161,7 @@ test('입력이 틀린 거절은 온전한 모양을 읽는 방법을 알린다:
 
 test('안내문과 도구 설명: 조작을 처음 쓰기 전에 operations 로, 다른 화면에서 일하기 전에 guides 로 온전한 모양을 읽으라고 한다. 메모는 처음만 보이고 글 전체는 ids 다', async () => {
   // 안내문에는 조작의 온전한 모양을 읽으라는 한 줄만 남았다. 다른 화면의 guides 와 메모의 짧은 모양은 도구 설명에 있다(draft_guide_split.md 부록 A)
-  assert.match(GUIDE, /It lists operations in short form; before you use an operation for the first time in this conversation, get its full form with describe_document operations: \[the operation names\]\./);
+  assert.match(GUIDE, /call describe_document once; before you first use an operation in this conversation, get its full form with describe_document operations: \[the operation names\]\./);
   const ai = await connect();
   const tools = (await ai.listTools()).tools;
   const tool = (name: string) => tools.find((t) => t.name === name)!;
@@ -158,7 +170,9 @@ test('안내문과 도구 설명: 조작을 처음 쓰기 전에 operations 로,
   assert.match(describe.description!, /Before you work on another screen \(after switching to it, or before importing data into it\), call it with guides: \[its package\] to get its full guide\./);
   assert.match(tool('import_data').description!, /data\.imports in the full guide of the target \(describe_document guides: \[the target's package\]\)/);
   assert.deepEqual(['operations', 'guides'].map((k) => k in (describe.inputSchema.properties ?? {})), [true, true]);
-  assert.match(tool('apply_operation').description!, /before you use an operation for the first time, get its full form with describe_document operations: \[its name\]/);
+  // apply_operation 의 설명은 안내문과 같은 말을 되풀이하지 않는다(2026-12-10)
+  assert.match(tool('apply_operation').description!, /The list of operations is in describe_document\./);
+  assert.doesNotMatch(tool('apply_operation').description!, /full form|\\uXXXX/);
   assert.match(tool('read_memos').description!, /Without ids and query, each memo shows its id, its length, the start of its text and its attached stickers, not the full text/);
   const memos = (tool('read_concept').inputSchema.properties as Record<string, { description?: string }>).memos.description!;
   assert.match(memos, /If left out, each memo shows only its id, its length and the start of its text/);

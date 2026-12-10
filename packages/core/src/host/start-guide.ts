@@ -134,8 +134,9 @@ export function wakeFor(o: { client: WorkClient; watchCommand?: string | null; c
       how: 'background_command',
       ready: false,
       command: o.watchCommand,
-      // 다시 켤 때 --document 를 붙이게 한다(rawdev 2026-12-09). --document 없이 다시 켜면 그때 화면의 마지막 작업을 고르므로 다른 AI 대화가 연 작업을 가져갈 수 있다
-      note: 'Start the command above in the background now (in PowerShell, put & at the very front). When the person picks a switch or sends a selection on the screen, this command prints one line and ends, and you are called again. Do what is needed, then start it again with --document and the work id it printed, or the id of the work you call tools on. It watches one work; start one for each work you work in, adding --document <work id>. Without --document it picks the work the person opened last on the screen (or the only work) and stays on it.',
+      // 다시 켤 때 --document 를 붙이게 한다(rawdev 2026-12-09). --document 없이 다시 켜면 그때 화면의 마지막 작업을 고르므로 다른 AI 대화가 연 작업을 가져갈 수 있다.
+      // 언제 끝나는지와 작업마다 하나씩 켜는 것은 안내문의 watch 글(mcp.ts 의 watchGuideText)에 있어 뺐다(2026-12-10). PowerShell 의 & 는 명령을 쓰는 곳이라 둔다
+      note: 'Start the command above in the background now (in PowerShell, put & at the very front). When it ends, do what is needed, then start it again with --document and the work id it printed, or the id of the work you call tools on. Without --document it picks the work the person opened last on the screen (or the only work) and stays on it.',
     };
   }
   if (o.client === 'codex') {

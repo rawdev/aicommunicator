@@ -211,7 +211,8 @@ test('AI 의 add_instance { group }: 있는 그룹의 id 나 이름이면 그 �
     const described = await call(client, 'describe_document', { document: doc });
     assert.deepEqual(described.groups.map((g: { id: string; suggested: boolean; instances: string[] }) => [g.id, g.suggested, g.instances]), [[g1, false, ['p1', byId.instance, byName.instance]], [g2, true, [suggested.instance]]]);
     assert.ok(described.screensText.includes(`- Group ${g2} "2화 컷" (suggested by the AI, the person has not confirmed it): ${suggested.instance} 컷 1 (aic.story)`), described.screensText);
-    assert.deepEqual([described.archivedCount, described.moved], [0, null]);
+    // 지운 화면과 옮긴 화면이 없으면 그 칸을 싣지 않는다(2026-12-10)
+    assert.deepEqual([described.archivedCount, described.moved], [undefined, undefined]);
 
     // 사람이 확정한다. 확정한 그룹을 다시 확정하면 거절이다
     const confirmed = await groups(doc, { action: 'confirm', group: g2 });

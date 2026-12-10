@@ -10,9 +10,10 @@ const lineOf = (w: World, scene: string) =>
   w.tx(async (t) => [...(await w.engine.history.view(t, w.ai.participant)).values()].find((r) => r.type === 'line' && (r.content as { parent: string }).parent === scene)!);
 
 /** read_concept 글에서 다른 참여자의 변경 칸만. */
+// 칸은 빈 줄에서 끝난다. 빈 칸(알림 등)은 싣지 않으므로 다음 칸의 머리로 끝을 찾지 않는다(2026-12-10)
 const othersSection = (text: string) => {
   const from = text.indexOf('Changes by other participants not yet in the shared history');
-  return text.slice(from, text.indexOf('\nNotices', from)).split('\n').filter(Boolean);
+  return text.slice(from, text.indexOf('\n\n', from)).split('\n').filter(Boolean);
 };
 
 const changeOf = (pending: PendingChange[], revision: string, record: string) => pending.find((p) => p.revision === revision)!.changes.find((c) => c.record === record)!;

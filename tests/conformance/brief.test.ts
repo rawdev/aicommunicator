@@ -268,7 +268,9 @@ test('readChanges(brief): since 가 없으면 작업 개요를 맨 위에 싣고
   // AI 의 변경은 사람이 공통에 넣기 전까지 남은 내 변경이다. 작업 개요를 쓴 revision 까지의 것은 수만 싣는다(10.1절 12번)
   assert.deepEqual(read.myEarlierPending, []);
   assert.equal(read.earlierPendingBefore, 2, '작업 개요를 쓴 revision 은 넣지 않는다');
-  assert.equal(lines[6], `My changes left from before: 2 changes up to ${b.revision}, not in the shared history yet. read_concept already shows the content with them, so do not make them again. Give since: "h1" to list them.`);
+  // 새 변경 머리 뒤에 * 와 me 의 뜻을 한 줄로 적는다(2026-12-10)
+  assert.equal(lines[5], '(* marks changes not in the shared history yet; me is you)');
+  assert.equal(lines[7], `My changes left from before: 2 changes up to ${b.revision}, not in the shared history yet. read_concept already shows the content with them, so do not make them again. Give since: "h1" to list them.`);
   for (const other of [await w.reads.readChanges(w.ai, 'h1', { brief: true }), await w.reads.readChanges(w.ai, null)]) {
     assert.doesNotMatch(other.text, /Work brief|earlier changes are summarized|My changes left from before: /);
     assert.equal(other.brief, undefined);
@@ -298,7 +300,8 @@ test('readChanges(brief): 작업 개요를 쓴 revision 까지의 아직 공통�
   for (const name of ['A1', 'H1', 'A2', 'A3']) assert.ok(!read.text.includes(`"${name}"`) && !read.text.includes(` ${name}`), `${name} 은 싣지 않는다`);
   // 작업 개요 뒤의 내 변경은 그대로 새 변경 목록에 공통에 들지 않은 것으로 있다
   assert.deepEqual(read.newChanges.map((c) => [c.summary.includes('A4'), c.mine, c.inCommon]), [[true, true, false]]);
-  assert.match(read.text, /\n- h\d+ AI \(me\), not in the shared history yet: [^\n]*A4/);
+  // 내 변경은 이름 대신 me, 아직 공통에 들지 않은 것은 * 다(2026-12-10)
+  assert.match(read.text, /\n- h\d+ me \*: [^\n]*A4/);
 
   // since: "h1" 이면 남은 내 변경도 모두 새 변경 목록에 있다
   const all = await w.reads.readChanges(w.ai, 'h1', { brief: true });
@@ -374,7 +377,9 @@ test('readConcept(brief): 작업 개요를 쓴 revision 까지의 아직 공통�
   ok(await w.apply(w.human, await w.latest(), node('H2')));
   const merged = await w.reads.readConcept(w.ai, null, null, { brief: true });
   assert.equal(merged.pendingBefore, 0);
-  assert.ok(merged.text.includes('\nMy changes not yet in the shared history: none\n'), merged.text);
+  // 빈 칸은 싣지 않는다(2026-12-10). 내용 앞 한 줄이 빈 칸은 없는 것이라고 말한다
+  assert.doesNotMatch(merged.text, /My changes not yet in the shared history/);
+  assert.ok(merged.text.includes('A missing section means none'), merged.text);
   await w.storage.close();
 });
 

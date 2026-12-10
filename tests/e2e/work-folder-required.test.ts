@@ -230,8 +230,8 @@ test('POST .../folder/default: AI 키는 403, GET 은 405, 폴더 기능이 없�
 
 test('AI 의 안내: 화면을 위해 스스로 만든 파일은 그 화면의 폴더(screen_folder.full_path)에 먼저 쓰고 add_file 로 넣으며, 임시 폴더를 쓰지 않는다. 폴더가 꼭 있어야 하는 작업은 늘 폴더가 있다', () => {
   // 12절 33번에서 work_folder.path 대신 화면의 폴더에 쓰게 바꾸었다. 안내문에서 describe_document 의 작업 폴더 안내(notes.ts)로 옮겼다(draft_guide_split.md 2.3절 Work folder)
-  assert.ok(NOTES.workFolder.includes('Write a file you make for a screen (an mp4, a wav, a picture) inside its screen_folder.full_path first (create the folder if needed), then add it with add_file. Never use a temp folder.'));
-  assert.ok(NOTES.workFolder.includes('(a work with work_folder.required: true always has one)'));
+  // 규칙은 그대로 두고 짧게 줄였다(2026-12-10). 꼭 있어야 하는 작업에 늘 폴더가 있다는 것은 할 일이 아니라 뺐다
+  assert.ok(NOTES.workFolder.includes('Write a file for a screen in its screen_folder.full_path (create it if needed; never a temp folder), then add it with add_file'));
   assert.ok(!GUIDE.includes('screen_folder'), GUIDE);
 });
 

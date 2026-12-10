@@ -75,7 +75,8 @@ test('켠 코어는 도구 호출마다 tool-usage.jsonl 에 한 줄을 적고, 
     const memos = await call('read_memos', { document: documentId, query: 'QUOKKA' });
     assert.ok(memos.content[0].text.includes(`${SECRET} 고침`), '답에는 메모의 글이 있다');
     // 거절된 호출(없는 작업)도 적고 error 로 표시한다
-    assert.match((await call('read_concept', { document: 'doc-none' })).content[0].text, /"ok": false/);
+    // 답의 JSON 은 들여 쓰지 않은 한 줄이다(2026-12-10). 거절을 가리는 tool-usage.ts 의 REFUSED 는 두 모양을 모두 받는다
+    assert.match((await call('read_concept', { document: 'doc-none' })).content[0].text, /^\{"ok":false,/);
   } finally {
     // 끌 때 쓰지 않은 줄과 고정 크기를 마저 쓴다. 파일은 끈 뒤에 읽어, 어긋나도 켠 코어가 시험 프로세스를 붙잡지 않게 한다
     try {

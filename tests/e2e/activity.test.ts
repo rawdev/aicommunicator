@@ -295,7 +295,8 @@ test('MCP: 작업을 받는 도구마다 doing 칸이 있고, 작업을 받지 �
     assert.deepEqual(tools.filter((t) => !props(t).includes('document')).map((t) => t.name).sort(), ['create_document', 'list_documents', 'read_plugin_manual', 'search_registry', 'start_work']);
     assert.ok(tools.every((t) => !props(t).includes('doing') || props(t).includes('document')));
     const doing = (withDocument[0].inputSchema.properties as Record<string, { description?: string }>).doing;
-    assert.match(doing.description ?? '', /One line on what you are doing now and why it takes time, while the person waits\. It appears in the waiting box of the person/);
+    // 모든 도구에 붙는 칸이라 짧게 줄였다(2026-12-10)
+    assert.equal(doing.description, "One line on what you are doing now, shown in the person's waiting box");
     // 칸의 설명과 같은 말이라 안내문에서 뺐다(draft_guide_split.md 2.3절 Work order 9번)
     assert.ok(!(ai.getInstructions() ?? '').includes("write in the request's doing field"));
   } finally {

@@ -11,7 +11,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { AI_ID, Generations, Links, PluginRunner, Switches } from '../../packages/core/src/index.ts';
-import { buildMcpServer, GUIDE } from '../../packages/core/src/mcp/mcp.ts';
+import { buildMcpServer, GUIDE, START_NOTES } from '../../packages/core/src/mcp/mcp.ts';
 import { startCore } from '../../packages/core/src/start.ts';
 import type { LoadedPlugin } from '../../packages/core/src/runner/runner.ts';
 import { checkManifest, type ExternalTool } from '../../packages/manifest/src/index.ts';
@@ -85,7 +85,9 @@ test('MCP 도구 설명은 AI 쪽 MCP 서버를 스스로 확인하고, 없으�
   try {
     const tools = (await m.client.listTools()).tools;
     const said = (name: string) => tools.find((t) => t.name === name)?.description ?? '';
-    assert.match(said('start_work'), /if you do not have those tools, tell the person once, with the command and that they restart the chat app after running it, and do not run the command yourself\. Until then, work with the tools you have and say what you cannot do\./);
+    // start_work 의 규칙은 ai_servers 가 있는 답의 notes 로 옮겼다(2026-12-10). 설명에는 칸 이름만 있다
+    assert.match(START_NOTES.aiServers, /if you do not have those tools, tell the person once, with the command and that they restart the chat app after running it, and do not run the command yourself\. Until then, work with the tools you have and say what you cannot do\./);
+    assert.doesNotMatch(said('start_work'), /restart the chat app/);
     for (const name of ['list_plugins', 'describe_document']) assert.match(said(name), /if you do not have those tools, tell the person once and do not run the command yourself/, name);
   } finally {
     await m.close();
@@ -114,12 +116,16 @@ test('list_plugins, describe_document, start_work: ai_servers 와 대화창마�
     assert.ok((treeDescribed.guides as Json[]).every((g) => !('ai_servers' in g)));
 
     // start_work 는 사람이 화면에 연 작업이 쓰는 플러그인의 것만 싣는다
-    assert.equal('ai_servers' in (await local.call('start_work', { client: 'codex' })), false, '연 작업이 없다');
+    const none = await local.call('start_work', { client: 'codex' });
+    assert.equal('ai_servers' in none, false, '연 작업이 없다');
+    assert.equal('notes' in none, false, 'ai_servers 가 없으면 그 할 일도 없다');
     onScreen = [treeDoc];
     assert.equal('ai_servers' in (await local.call('start_work', { client: 'codex' })), false, '연 작업이 그 칸이 없는 플러그인만 쓴다');
     onScreen = [treeDoc, w.documentId];
     const started = await local.call('start_work', { client: 'codex' });
     assert.deepEqual(started.ai_servers, [{ plugin: 'aic.story', server: 'acme-tools', tools: TOOLS, note: 'Gives the AI the Acme tools.', setup: { codex: 'aic plugin mcp aic.story --client codex' } }]);
+    // ai_servers 가 있는 답에만 할 일이 맨 앞의 notes 로 붙는다(2026-12-10)
+    assert.deepEqual(started.notes, [START_NOTES.aiServers]);
     // start_work 뒤에는 그 대화창의 명령만 싣는다
     assert.deepEqual(plugin(await local.call('list_plugins', {}), 'aic.story').ai_servers[0].setup, { codex: 'aic plugin mcp aic.story --client codex' });
     assert.deepEqual(guide(await local.call('describe_document', { document: w.documentId }), 'aic.story').ai_servers[0].setup, { codex: 'aic plugin mcp aic.story --client codex' });

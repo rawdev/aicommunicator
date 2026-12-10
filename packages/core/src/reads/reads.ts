@@ -41,7 +41,6 @@ import { isUploaded, UPLOADER_NOTE, uploaderLine, uploaderText } from '../manual
 import { creatingInstance, editingAt, lastSwitch, LINK_PACKAGE, type InstanceContent } from '../switch/editing.ts';
 import { liveRevisions, toPendingChange, withdrawnIn, type StateView } from '../history/history.ts';
 import {
-  CORE_MARK_GUIDE,
   CORE_OPERATION_DESCRIPTIONS,
   externalText,
   formatCoreText,
@@ -89,13 +88,18 @@ export interface ConceptRead {
   memos: MemoView[];
   /** 메모함 전체의 개수. memos 는 메모 칸(all, scope, count)에 따라 일부이거나 비어 있다(032 26절). */
   memoCount: number;
-  /** 아직 공통에 들지 않은 내 변경. pendingBefore 가 있으면 작업 개요를 쓴 revision 뒤의 것만이다. */
+  /** 아직 공통에 들지 않은 내 변경. pendingBefore 가 있으면 작업 개요를 쓴 revision 뒤의 것만이고, listed 로 준 것은 빠진다. */
   myPending: PendingChange[];
   /**
    * brief 를 주고(MCP 의 read_concept) 작업 개요가 있을 때만 있다. 작업 개요를 쓴 revision 까지의 아직 공통에 들지 않은 내 변경의 수다(작업 개요만
    * 바꾼 revision 은 넣지 않는다). 그 변경은 myPending 과 글의 목록에 싣지 않는다(draft_work_reading_note.md 10.1절 13번).
    */
   pendingBefore?: number;
+  /**
+   * listed 를 주었을 때만 있다. 이 대화에서 이미 목록으로 보인 내 변경 가운데 아직 공통에 들지 않은 것의 수다(작업 개요로 수만 적은 것은 빼고). 그 변경은
+   * myPending 과 글의 목록에 싣지 않는다(2026-12-10, rawdev "가능한 줄일 수 있는 것은 모두 줄여").
+   */
+  pendingListed?: number;
   othersPending: PendingChange[];
   notices: Notice[];
   conflicts: Conflict[];
@@ -193,6 +197,11 @@ export interface ChangesRead {
    * 그 변경은 myEarlierPending 에 싣지 않고 글에도 수만 적는다(draft_work_reading_note.md 10.1절 12번).
    */
   earlierPendingBefore?: number;
+  /**
+   * listed 를 주었을 때만 있다. since 전부터 남은 내 변경 가운데 이 대화에서 이미 목록으로 보인 것의 수다. 그 변경은 myEarlierPending 에 싣지 않고
+   * 글에도 수만 적는다(2026-12-10).
+   */
+  earlierPendingListed?: number;
   /** 작업 개요가 없고 작업이 BRIEF_WORTH_REVISIONS 를 넘었다. MCP 가 연결과 작업마다 한 번 한 줄을 붙인다(4.3절 2번). */
   briefMissing?: true;
   text: string;
@@ -700,8 +709,15 @@ export class Reads {
    * opts.brief 는 AI 의 읽기(MCP 의 read_concept)다. 그때 작업 개요가 있으면 "My changes not yet in the shared history" 칸은 작업 개요를 쓴
    * revision 뒤의 내 변경만 싣고, 그 revision 까지의 것은 수만 한 줄로 적는다(pendingBefore, draft_work_reading_note.md 10.1절 13번). 내용의 * 표시가
    * 이미 그 변경을 보여 주어 칸이 되풀이할 뿐이기 때문이다. * 표시와 화면에 넘기는 것(withOthers)은 모든 내 변경으로 그대로다.
+   * opts.listed 는 이 대화(MCP 연결)에서 이미 목록으로 보인 내 변경의 revision 이다(2026-12-10). 그것도 수만 적는다(pendingListed). 같은 대화에서
+   * read_concept 를 부를 때마다 같은 목록을 다시 싣지 않으려는 것이다.
    */
-  readConcept(ctx: RequestContext, scope: Scope | null = null, instance: RecordId | null = null, opts: { forScreen?: boolean; memos?: MemoMode; briefLine?: boolean; brief?: boolean } = {}): Promise<ConceptRead> {
+  readConcept(
+    ctx: RequestContext,
+    scope: Scope | null = null,
+    instance: RecordId | null = null,
+    opts: { forScreen?: boolean; memos?: MemoMode; briefLine?: boolean; brief?: boolean; listed?: ReadonlySet<RevisionId> } = {},
+  ): Promise<ConceptRead> {
     return this.tx(ctx, async (tx) => {
       // 사람이 커서를 가져간 뒤 AI 가 개념이나 변경을 다시 읽으면 다시 쓸 수 있다(032 33절). 읽는 AI 대화(참여자와 MCP 연결)의 것만 푼다
       this.engine.cursors.reread(ctx.documentId, ctx.participant, ctx.connection);
@@ -742,7 +758,11 @@ export class Reads {
       // 작업 개요를 쓴 revision 까지의 내 변경은 수만 적는다(10.1절 13번). 작업 개요를 쓴 revision 은 read_changes 처럼 넣지 않는다
       const cut = brief && opts.brief ? revisionSeq(brief.revision) : null;
       const pendingBefore = cut === null ? 0 : myRows.filter((r) => r.seq <= cut && !briefOnly(r, r.changes)).length;
-      const listedPending = cut === null ? myPending : myRows.filter((r) => r.seq > cut).map(toPendingChange);
+      const afterBrief = cut === null ? myPending : myRows.filter((r) => r.seq > cut).map(toPendingChange);
+      // 이 대화에서 이미 목록으로 보인 것은 수만 적는다(2026-12-10)
+      const seen = opts.forScreen ? undefined : opts.listed;
+      const listedPending = seen ? afterBrief.filter((p) => !seen.has(p.revision)) : afterBrief;
+      const pendingListed = afterBrief.length - listedPending.length;
       const inScope = scope && projected.records ? new Set(projected.records) : null;
       // 바깥 표시(relay.md 8.2절). 읽은 범위의 record 가운데 중개기에서 받은 데이터로 만든 것이 있으면 머리 줄로 알리고 개념 글을 바깥 자료로 감싼다.
       // 플러그인이 그린 글은 record 마다 나뉘지 않으므로 글 전체를 감싼다. 화면의 개념 읽기는 글을 쓰지 않으므로 보지 않는다
@@ -751,23 +771,21 @@ export class Reads {
       const relations = marks.size ? await relayRelations(tx, view, marks) : new Map<RecordId, RecordId[]>();
       const headline = relayHeadline(marks, relations);
       lines.push(...headline);
-      lines.push('(* marks my changes not yet in the shared history. When the person makes an operation, changes up to what that person saw are taken in. Do not send them again)', '', marks.size ? relayWrapped(projected.text) : projected.text, '');
+      // 빈 칸(내 변경, 다른 참여자의 변경, 알림, 부딪힘)은 싣지 않고 이 줄에 그렇다고 적는다(2026-12-10)
+      lines.push(CONCEPT_MARK_LINE, '', marks.size ? relayWrapped(projected.text) : projected.text, '');
       const memoMode: MemoMode = opts.memos ?? (inScope ? 'scope' : this.memos(view).length <= MEMO_FULL_MAX ? 'all' : 'count');
       // 메모 칸을 고르지 않았으면 메모마다 글의 처음만 싣는다(rawdev 2026-12-09). 글 전체는 AI 가 memos 를 골라 달라고 할 때만이다
       if (opts.forScreen) lines.push('Memo box: the screen reads it with readMemos', '');
       else lines.push(...(await this.memoText(tx, view, inScope, memoMode, opts.memos === undefined)), '');
-      if (brief && pendingBefore > 0) {
-        lines.push(pendingBeforeLine(pendingBefore, brief.revision));
-        if (listedPending.length) lines.push(`My changes not yet in the shared history after ${brief.revision}`, ...(await this.pendingText(tx, listedPending, false)));
+      const before = brief && pendingBefore > 0 ? pendingBefore : 0;
+      if (before > 0 || pendingListed > 0) {
+        lines.push(pendingBeforeLine(before, brief?.revision ?? null, pendingListed));
+        if (listedPending.length) lines.push(before > 0 ? `My changes not yet in the shared history after ${brief!.revision}` : 'My other changes not yet in the shared history', ...(await this.pendingText(tx, listedPending, false)));
         lines.push('');
       } else if (listedPending.length) lines.push('My changes not yet in the shared history', ...(await this.pendingText(tx, listedPending, false)), '');
-      else lines.push('My changes not yet in the shared history: none');
       if (othersPending.length) lines.push('Changes by other participants not yet in the shared history', ...(await this.othersPendingText(tx, othersPending)), '');
-      else lines.push('Changes by other participants not yet in the shared history: none');
       if (notices.length) lines.push('Notices', ...notices.map((n) => `- ${n.message}`));
-      else lines.push('Notices: none');
       if (conflicts.length) lines.push('Conflicts the person must choose', ...(await this.conflictLines(tx, conflicts)));
-      else lines.push('Conflicts the person must choose: none');
       lines.push(await this.selectionLine(tx));
       // 사람이 화면에서 고르기만 하고 보내지 않은 것이 있으면 알린다(032 30절 11번). 내용은 read_selection 이 읽는다
       lines.push(...(await pickLines(this.engine, tx)));
@@ -802,6 +820,7 @@ export class Reads {
         memoCount: this.memos(view).length,
         myPending: listedPending,
         ...(cut === null ? {} : { pendingBefore }),
+        ...(seen ? { pendingListed } : {}),
         othersPending,
         notices,
         conflicts,
@@ -862,8 +881,10 @@ export class Reads {
    * 까지의 아직 공통에 들지 않은 내 변경도 수만 적는다(earlierPendingBefore, 10.1절 12번). 작업 개요를 쓴 AI 가 이미 본 변경이고 read_concept 가 그것을
    * 반영한 내용을 보여 주기 때문이다. 그 뒤의 내 변경은 새 변경 목록에 든다. 알림, 충돌, 사람의 선택은 그대로다. 작업 개요가 없고 작업이
    * BRIEF_WORTH_REVISIONS 를 넘었으면 briefMissing 을 둔다.
+   * opts.listed 는 이 대화(MCP 연결)에서 이미 목록으로 보인 내 변경의 revision 이다(2026-12-10). since 전부터 남은 내 변경 가운데 그것은 수만 적는다
+   * (earlierPendingListed). since: "h1" 은 모두 다시 보려는 것이므로 거르지 않는다. 새 변경(since 뒤)은 늘 모두 싣는다.
    */
-  async readChanges(ctx: RequestContext, since: RevisionId | null = null, opts: { brief?: boolean } = {}): Promise<ChangesRead> {
+  async readChanges(ctx: RequestContext, since: RevisionId | null = null, opts: { brief?: boolean; listed?: ReadonlySet<RevisionId> } = {}): Promise<ChangesRead> {
     if (since !== null && !isRevisionId(since)) throw new AicError('INVALID_INPUT', 'since must be a revision id such as h17');
     // 다른 참여자가 작업 폴더를 정하거나 바꾼 것(work-folder.md 12절 34번). 메모리에만 있다. 답을 다 만든 뒤 읽은 것으로 적는다
     const folders = this.engine.workFolders;
@@ -910,10 +931,16 @@ export class Reads {
       const earlierPending = (await this.engine.history.pendingRevisions(tx, ctx.participant)).filter((r) => r.seq <= sinceSeq);
       // 작업 개요로 앞을 줄이면 그 앞의 내 변경도 수만 적는다(10.1절 12번). 작업 개요를 쓴 revision 은 앞의 변경 수처럼 넣지 않는다
       const earlierPendingBefore = brief ? earlierPending.filter((r) => !briefOnly(r, r.changes)).length : 0;
-      const myEarlierPending = (brief ? [] : earlierPending).map((r) => {
-        const about = revisionAbout(r, r.changes, 'ai');
-        return { ...toPendingChange(r), ...(about ? { about } : {}) };
-      });
+      // 이 대화에서 이미 목록으로 보인 것은 수만 적는다(2026-12-10). since: "h1" 이면 모두 싣는다
+      const seen = since !== null && revisionSeq(since) > 1 ? opts.listed : undefined;
+      const leftOver = brief ? [] : earlierPending;
+      const myEarlierPending = leftOver
+        .filter((r) => !seen?.has(r.id))
+        .map((r) => {
+          const about = revisionAbout(r, r.changes, 'ai');
+          return { ...toPendingChange(r), ...(about ? { about } : {}) };
+        });
+      const earlierPendingListed = leftOver.length - myEarlierPending.length;
       const latest = (await tx.latestRevision())!;
       const notices = await this.noticesFor(tx, ctx.participant);
       const conflicts = await this.openConflicts(tx);
@@ -922,7 +949,8 @@ export class Reads {
       const lines = [editingLine(editing, await this.engine.instanceInfos(tx))];
       if (proposal) lines.push(proposalLine(proposal));
       const after = from ? `after ${from}${brief ? ', where the work brief was written' : ''}` : 'from the start';
-      lines.push(`Work ${ctx.documentId}, changes ${after}, current last revision ${latest}. Do not use this response as a base. Get the base with read_concept before making an operation.`);
+      // 기준으로 쓰지 말라는 말은 도구 설명으로 옮겼다(2026-12-10)
+      lines.push(`Work ${ctx.documentId}, changes ${after}, current last revision ${latest}`);
       const status = brief ? await this.briefSince(tx, brief, shown, changesOf) : null;
       if (brief && status) lines.push(...briefLines(brief, status));
       // 작업 개요로 줄인 앞의 변경은 수와 읽는 방법만 적는다(4.2절)
@@ -930,17 +958,21 @@ export class Reads {
       const rest = brief && earlier > 0 ? ` (${earlier === 1 ? '1 earlier change is' : `${earlier} earlier changes are`} summarized in the work brief; give since: "h1" to read them)` : '';
       if (newChanges.length) {
         lines.push(`${head}${rest}`);
+        // 줄마다 붙이던 ", not in the shared history yet" 와 " (me)" 를 * 와 me 로 줄이고 뜻은 한 줄로 적는다(2026-12-10). 상황 안내(notes.ts 의
+        // situationsIn)가 이 모양으로 다른 참여자의 변경을 찾는다
+        const legend = changesLegend(newChanges);
+        if (legend) lines.push(legend);
         // 사람의 화면이 중개기에서 받은 데이터로 만든 변경은 요약을 바깥 자료로 감싼다(relay.md 8.2절)
         const relays = await relayCauses(tx, newChanges.map((c) => c.revision));
         for (const c of newChanges) {
           const handed = passed.get(c.revision);
           const relay = relays.get(c.revision);
           const summary = relay ? relayLine(lineSummary(c.summary, c.revision), relay) : lineSummary(c.summary, c.revision);
-          lines.push(`- ${c.revision} ${await this.name(tx, c.participant)}${c.mine ? ' (me)' : ''}${c.inCommon ? '' : ', not in the shared history yet'}: ${sentences(summary, handed, createdText(c.changes))}`);
+          lines.push(`- ${c.revision} ${c.mine ? 'me' : await this.name(tx, c.participant)}${c.inCommon ? '' : ' *'}: ${sentences(summary, handed, createdText(c.changes))}`);
         }
       } else lines.push(`${head}: none${rest}`);
-      if (myEarlierPending.length) lines.push('My changes left from before', ...(await this.pendingText(tx, myEarlierPending, false)));
-      if (brief && earlierPendingBefore > 0) lines.push(earlierPendingLine(earlierPendingBefore, brief.revision));
+      if (myEarlierPending.length) lines.push(earlierPendingListed > 0 ? 'My other changes left from before' : 'My changes left from before', ...(await this.pendingText(tx, myEarlierPending, false)));
+      if ((brief && earlierPendingBefore > 0) || earlierPendingListed > 0) lines.push(earlierPendingLine(brief ? earlierPendingBefore : 0, brief?.revision ?? null, earlierPendingListed));
       // 원격 참여자에게는 싣지 않는다. 이 컴퓨터의 경로이고 원격은 작업 폴더를 쓰지 않는다(draft_participant_cursor.md 2.3절)
       const folder = folderChange && ctx.local !== false ? { path: folderChange.folder, by: await this.name(tx, folderChange.by), message: folderChangeText(folderChange, await this.name(tx, folderChange.by)) } : null;
       if (notices.length || folder) lines.push('Notices', ...notices.map((n) => `- ${n.message}`), ...(folder ? [`- ${folder.message}`] : []));
@@ -959,6 +991,7 @@ export class Reads {
         ...(proposal ? { switch_proposal: proposal } : {}),
         ...(folder ? { work_folder: folder } : {}),
         ...(brief && status ? { brief: { revision: brief.revision, changesSince: status.changes, stale: status.stale, imported: status.imported }, earlierPendingBefore } : {}),
+        ...(seen ? { earlierPendingListed } : {}),
         ...(since === null && opts.brief && !brief && revisionSeq(latest) > BRIEF_WORTH_REVISIONS ? { briefMissing: true as const } : {}),
         text: lines.join('\n'),
       };
@@ -1244,12 +1277,11 @@ export class Reads {
           id: LINK_PACKAGE,
           title: editing.title,
           ...ops(CORE_OPERATION_DESCRIPTIONS),
-          coreMarkGuide: CORE_MARK_GUIDE,
           ...guides(LINK_GUIDE),
         };
       }
       if (ed.kind === 'unusable') {
-        return { ...common, id: ed.package, title: editing.title, unusable: ed.unusable, ...ops(CORE_OPERATION_DESCRIPTIONS), coreMarkGuide: CORE_MARK_GUIDE, ...guides('') };
+        return { ...common, id: ed.package, title: editing.title, unusable: ed.unusable, ...ops(CORE_OPERATION_DESCRIPTIONS), ...guides('') };
       }
       // 넘기는 데이터의 선언(data)은 편집 화면의 guides 항목에만 싣는다. 같은 것을 두 번 싣지 않는다. guides 의 것은 코어가 견주어 틀린 항목을 뺀
       // 것이고 dataNotice 가 함께 있으며, 안내문과 import_data 의 설명이 가리키는 곳이다(rawdev 2026-12-09)
@@ -1259,8 +1291,8 @@ export class Reads {
         ...d,
         // 편집 인스턴스의 화면을 read_content 로 읽을 수 있다(플러그인에 readContent 가 있다). 다른 인스턴스의 것은 guides 의 항목에 있다
         ...(this.engine.runner.has(ed.plugin, 'readContent') ? { readContent: true as const } : {}),
+        // 메모 표시 쓰는 법(coreMarkGuide)은 코어 조작의 칸 설명으로 옮겼다(2026-12-10). 조작을 처음 쓰기 전에 온전한 모양으로 읽는다
         ...ops([...d.operations, ...CORE_OPERATION_DESCRIPTIONS]),
-        coreMarkGuide: CORE_MARK_GUIDE,
         ...guides(aiGuide),
       };
     });
@@ -1490,9 +1522,12 @@ export const LINK_PURPOSE = 'An external connection screen sends an output to an
 /** 코어에 없는 플러그인의 사용법 대신 싣는 글. */
 const MISSING_PLUGIN_NOTE = 'This plugin is not in the core on this computer, so its usage could not be included';
 
-/** describe_document 의 조작 목록 옆에 싣는 안내(rawdev 2026-12-09). 목록은 짧은 모양이고 온전한 모양은 describeForms 로 읽는다. */
+/**
+ * describe_document 의 조작 목록 옆에 싣는 안내(rawdev 2026-12-09). 목록은 짧은 모양이고 온전한 모양은 describeForms 로 읽는다. 한 줄의 모양
+ * (operationLine)이 칸 이름을 보이므로 그 설명은 뺐다(2026-12-10).
+ */
 export const OPERATIONS_NOTE =
-  'Each operation shows its name, summary and input field names (fields). Which fields are required, what each means and an example are only in the full form. Before you use an operation for the first time in this conversation, read its full form (what each field means, and an example) with describe_document operations: ["name", ...]. One call can ask for several';
+  'Short form. Before first use, read full forms (required fields, meanings, an example) with describe_document operations: [names]';
 
 /** describe_document 의 조작 한 줄(rawdev 2026-12-09). 칸의 설명과 예(example)는 싣지 않는다. */
 export interface OperationBrief {
@@ -1507,6 +1542,14 @@ export interface OperationBrief {
 export function operationBrief(o: OperationDescription): OperationBrief {
   const fields = Object.keys(o.input ?? {});
   return { op: o.op, summary: o.summary, fields: fields.join(', '), ...(o.usesArtifact ? { usesArtifact: true as const } : {}) };
+}
+
+/**
+ * AI 가 받는 조작 한 줄(2026-12-10). "- node.add (name, kind, note): Makes a node" 이다. 칸이 없으면 괄호가 없고, 결과물을 쓰는 조작은 이름
+ * 뒤에 [usesArtifact] 가 붙는다(apply_operation 의 artifact 칸 설명이 가리키는 말이다). 객체 배열보다 칸 이름과 따옴표가 줄어든다.
+ */
+export function operationLine(o: OperationBrief): string {
+  return `- ${o.op}${o.fields ? ` (${o.fields})` : ''}${o.usesArtifact ? ' [usesArtifact]' : ''}: ${o.summary}`;
 }
 
 /** 한 줄 소개로 쓰는 첫 문장. 마침표, 물음표, 느낌표 뒤에 빈칸이나 끝이 오는 곳까지다. 줄바꿈은 빈칸으로 바꾼다. */
@@ -1623,21 +1666,45 @@ function briefLines(b: WorkBrief, s: BriefSince): string[] {
 }
 
 /**
- * 작업 개요를 쓴 revision 까지의 아직 공통에 들지 않은 내 변경을 대신하는 한 줄(draft_work_reading_note.md 10.1절 12번). 앞 세션이 남긴 변경을
- * 되풀이하지 않게 하는 "My changes left from before" 의 뜻은 그대로 두고 수와 읽는 방법만 적는다.
+ * read_changes 의 새 변경 줄에 쓰는 표시의 뜻(2026-12-10). 아직 공통에 들지 않은 변경은 이름 뒤에 *, 내 변경은 이름 대신 me 다. 쓰인 표시만 적는다.
  */
-function earlierPendingLine(n: number, at: RevisionId): string {
-  return `My changes left from before: ${counted(n, 'change')} up to ${at}, not in the shared history yet. read_concept already shows the content with them, so do not make them again. Give since: "h1" to list them.`;
+function changesLegend(list: Array<{ inCommon: boolean; mine: boolean }>): string | null {
+  const parts = [list.some((c) => !c.inCommon) ? '* marks changes not in the shared history yet' : null, list.some((c) => c.mine) ? 'me is you' : null].filter(Boolean);
+  return parts.length ? `(${parts.join('; ')})` : null;
+}
+
+/**
+ * 목록에 싣지 않은 내 변경의 수(2026-12-10). 작업 개요를 쓴 revision 까지의 것(at 까지 n 개)과 이 대화에서 이미 목록으로 보인 것(listed 개)이다.
+ * 둘 다 있으면 "and" 로 잇는다.
+ */
+function withheldText(n: number, at: RevisionId | null, listed: number): string {
+  return [n > 0 && at ? `${counted(n, 'change')} up to ${at}` : null, listed > 0 ? `${counted(listed, 'change')} listed earlier in this conversation` : null].filter(Boolean).join(' and ');
+}
+
+/**
+ * 작업 개요를 쓴 revision 까지의 아직 공통에 들지 않은 내 변경을 대신하는 한 줄(draft_work_reading_note.md 10.1절 12번). 앞 세션이 남긴 변경을
+ * 되풀이하지 않게 하는 "My changes left from before" 의 뜻은 그대로 두고 수와 읽는 방법만 적는다. 이 대화에서 이미 목록으로 보인 것(listed)도
+ * 같은 줄에 수만 적는다(2026-12-10).
+ */
+function earlierPendingLine(n: number, at: RevisionId | null, listed = 0): string {
+  return `My changes left from before: ${withheldText(n, at, listed)}, not in the shared history yet. read_concept already shows the content with them, so do not make them again. Give since: "h1" to list them.`;
 }
 
 /**
  * read_concept 의 "My changes not yet in the shared history" 칸에서 작업 개요를 쓴 revision 까지의 내 변경을 대신하는 한 줄(10.1절 13번).
  * * 표시는 읽은 화면과 범위(scope)의 것에만 붙으므로, 다른 화면이나 범위 밖의 변경도 이미 내가 읽고 고치는 상태에 들어 있다고 적는다. 수는 예전 목록처럼
- * 범위와 상관없다. 다시 보내지 말라는 뜻은 그대로 둔다.
+ * 범위와 상관없다. 다시 보내지 말라는 뜻은 그대로 둔다. 이 대화에서 이미 목록으로 보인 것(listed)도 같은 줄에 수만 적는다(2026-12-10).
  */
-function pendingBeforeLine(n: number, at: RevisionId): string {
-  return `My changes not yet in the shared history: ${counted(n, 'change')} up to ${at} are not listed. They are already part of the work you read and edit, and * marks the ones shown in this screen's content. Do not send them again. To list them, call read_changes with since: "h1".`;
+function pendingBeforeLine(n: number, at: RevisionId | null, listed = 0): string {
+  return `My changes not yet in the shared history: ${withheldText(n, at, listed)} are not listed. They are already part of the work you read and edit, and * marks the ones shown in this screen's content. Do not send them again. To list them, call read_changes with since: "h1".`;
 }
+
+/**
+ * read_concept 의 내용 앞 한 줄(2026-12-10). * 표시의 뜻과 다시 보내지 말라는 것, 빈 칸은 싣지 않는다는 것이다. 사람이 조작하면 그 사람이 본 데까지
+ * 공통에 든다는 설명은 뺐다. 할 일이 아니기 때문이다.
+ */
+export const CONCEPT_MARK_LINE = '(* marks my changes not in the shared history yet; do not send them again. A missing section means none)';
+
 /** read_changes 의 한 줄에 적는 새 record id 의 수(032 26절). */
 export const CREATED_IDS_MAX = 10;
 /**

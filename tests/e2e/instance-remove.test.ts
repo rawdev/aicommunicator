@@ -219,7 +219,8 @@ test('사람 키로 지우고 되살린다: 인스턴스 record 의 active 만 �
   // describe_document 의 화면 목록은 활성 화면만이고 지운 화면은 수만 싣는다(032 43.5절 1번). archived: true 면 지운 화면을 싣는다. 쓰는 법(guides)에는
   // 지운 화면의 패키지가 없다
   const described = await call(ai0, 'describe_document', { document: doc });
-  assert.deepEqual(described.instances.map((i: { id: string; active: boolean; removed?: boolean }) => [i.id, i.active, i.removed]), [['p1', true, undefined]]);
+  // 목록이 활성 화면만이라 active 는 싣지 않는다(2026-12-10)
+  assert.deepEqual(described.instances.map((i: { id: string; active?: boolean; removed?: boolean }) => [i.id, i.active, i.removed]), [['p1', undefined, undefined]]);
   assert.equal(described.archivedCount, 1);
   assert.deepEqual((await call(ai0, 'describe_document', { document: doc, archived: true })).archived, [{ id: 'p2', title: '쪽지', package: 'aic.fixture-content', group: null }]);
   assert.deepEqual(described.guides.map((g: { package: string }) => g.package), ['aic.story']);

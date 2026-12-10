@@ -97,8 +97,9 @@ test('MCP 로 한 바퀴를 돈다. 새 연결이 앞 연결의 변경을 이어
   const made = await choose(server.url, humanKey, await call(ai, 'create_document', { title: '철수와 영희' }));
   const doc = made.documentId;
   const described = await call(ai, 'describe_document', { document: doc });
-  assert.ok(described.operations.some((o: { op: string }) => o.op === 'sticker.attach'));
-  assert.ok(described.operations.some((o: { op: string }) => o.op === 'core.memo.add'), '코어 조작도 함께 낸다');
+  // AI 가 받는 조작 목록은 조작마다 한 줄이다(2026-12-10)
+  assert.match(described.operations, /(^|\n)- sticker\.attach[ :]/);
+  assert.match(described.operations, /(^|\n)- core\.memo\.add[ :]/, '코어 조작도 함께 낸다');
   assert.match(described.markGuide, /\[Mina\]\(n1\)/);
 
   // 화면은 SSE 를 듣는다

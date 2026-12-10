@@ -486,14 +486,16 @@ test('AI 의 안내: 작업 폴더의 안내는 describe_document 의 work_folde
   // 작업 폴더는 이 컴퓨터의 AI 가 그 작업에서 일할 때만 필요하므로 안내문에서 옮겼다(draft_guide_split.md 2.3절 Work folder)
   const block = NOTES.workFolder;
   for (const s of [
-    'AIC keeps the work\'s files and outputs; the folder holds only files over 10MB, copies the person asks for and files made for a screen.',
-    'work_folder.path is this work\'s folder on this computer. If it is null, no folder is set yet',
-    'work_folder.default is where AIC makes it',
-    'inside its screen_folder.full_path first',
-    'Never use a temp folder.',
-    'When the person asks where the files are',
-    'The person sets or changes the folder on the AIC screen',
-    'if add_file refuses a file you wrote there, read describe_document again',
+    // 규칙은 그대로 두고 짧게 줄였다(2026-12-10)
+    'It holds only files over 10MB, copies the person asks for and files made for a screen; AIC keeps the rest',
+    'work_folder.path is this work\'s folder on this computer (if null, work_folder.default is made when a file is first written)',
+    'Write a file for a screen in its screen_folder.full_path',
+    'never a temp folder',
+    'when asked where files are, say so and give the folder path',
+    'The person sets the folder and handles changed or missing files on the screen',
+    'then add it with add_file; if refused, read describe_document again',
+    'AIC cannot restore a file kept only there, so ask the person to put it back',
+    'Do not change the folder unless asked',
   ]) {
     assert.ok(block.includes(s), s);
   }

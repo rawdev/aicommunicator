@@ -95,7 +95,7 @@ AIC 의 작업 하나에는 화면이 여럿 있을 수 있다. 화면 하나는
 
 ### 5.6 AI 가 옮김을 아는 방법
 
-- `read_concept`, `read_changes`, `describe_document` 의 첫 줄에 지금 편집 인스턴스를 적는다. 모든 쓰기 응답에 `editing` 칸이, 열린 제안이 있으면 `switch_proposal` 칸이 붙는다.
+- `read_concept`, `read_changes` 의 첫 줄에 지금 편집 인스턴스를 적는다. `describe_document` 는 앞쪽의 `editing` 칸에 적고, 같은 내용의 글 줄(`editingText`)은 2026-12-10 부터 AI 가 받는 모양에서 뺐다([ai-tools.md](ai-tools.md) 1절 10번). 모든 쓰기 응답에 `editing` 칸이, 열린 제안이 있으면 `switch_proposal` 칸이 붙는다.
 - `read_changes` 는 `switch` revision 을 `Switch: from p1 to p2 (switched by the person, h40)` 처럼 적는다. 괄호 안은 방식에 따라 `switched by the person`, `switched by the AI`, `agreed by the person`, `switched without AI confirmation`, 그리고 옛 기록의 `proposed by the person, agreed by the AI` 다. 남은 사람의 변경이 있으면 `Changes by the person the AI has not seen yet: ...` 을 붙인다.
 - 옮긴 뒤 도착한 AI 의 요청은 `switched_since_base` 나 `not_editing_instance` 로 거절된다. AI 는 `read_changes` 로 옮김을 읽고 `read_concept` 로 새 기준을 얻어 다시 보낸다.
 - `aic watch` 는 사람의 옮기기로 AI 를 깨우지 않는다. AI 의 답이 필요한 `waiting_ai` 제안만 깨운다.
@@ -171,7 +171,7 @@ AIC 의 작업 하나에는 화면이 여럿 있을 수 있다. 화면 하나는
 2. **사람만 옮긴다.** `POST /api/documents/:id/archive`, 본문 `{ requestId, base, instances, moveId, storage? }`. 거절 조건은 여러 화면 지우기와 같고, 남는 화면의 record 가 옮길 record 를 가리키면 `referenced_by`, 보관 작업의 화면이면 `archive_work`, 외부 연결 화면이면 `link_instance`, 플러그인이 없거나 데이터 버전이 다르면 `plugin_missing` 이다. 1.1.0 까지 있던 `folder_files`(서버 DB 저장소의 보관 작업으로 작업 폴더의 파일을 쓰는 화면을 옮기지 않음)는 작업 폴더가 저장소 종류와 상관없게 되어 없앴다(8번, [작업 폴더](work-folder.md) 15절 8번). 끝나지 않은 생성이 있는 화면은 먼저 지우기로 닫는다.
 3. **두 단계.** 먼저 보관 작업에 옮길 화면의 인스턴스 record, 그 화면 record 의 지금 내용, 그룹을 새 id 로 넣는다(cause `archiveIn`, 옛 id 와 새 id 의 짝 `idMap`). 옛 편집 과정은 옮기지 않는다. 다음으로 원래 작업에서 그 화면의 record 를 지우고 인스턴스 record 를 `{ active: false, movedTo }` 표시로 남긴다(cause `archiveOut`). 둘째 단계가 실패하면 같은 `moveId` 로 다시 부르면 이어서 한다. 그 사이 화면이 바뀌었으면 `changed_during_move` 로 거절한다.
 4. **옮긴 화면.** 원래 작업에서는 쓰기, 읽기, 옮기기, 이름 바꾸기, 지우기, 그룹이 모두 `moved` 로 거절된다. `read_history` 는 거절하지 않고 옮겨 간 곳을 앞에 적는다.
-5. **AI 가 보는 것.** `describe_document` 의 화면 목록은 활성 화면만 그룹별로 싣고, 끝에 지운 화면 수(`archivedCount`)와 옮긴 화면 수(`moved`)를 적는다. `describe_document { archived: true }` 는 지운 화면과 옮긴 화면을 싣는다. `list_documents` 의 보관 작업에는 `archiveOf` 가 있다.
+5. **AI 가 보는 것.** `describe_document` 의 화면 목록은 활성 화면만 그룹별로 싣고, 끝에 지운 화면 수(`archivedCount`)와 옮긴 화면 수(`moved`)를 적는다. 2026-12-10 부터 AI 가 받는 모양은 그런 화면이 없으면 두 칸을 싣지 않는다. `describe_document { archived: true }` 는 지운 화면과 옮긴 화면을 싣는다. `list_documents` 의 보관 작업에는 `archiveOf` 가 있다.
 6. **내보내기.** 원래 작업을 내보낼 때 화면이 보관 작업도 함께 담을지 묻는다(`?bundle=1&archive=1`). 다른 저장소의 보관 작업은 담지 않는다. 작업 폴더의 파일도 넣기로 고르면(`&folder=1`) 보관 작업이 기록한 폴더의 파일도 같은 `folder/` 에 들고, 보관 작업의 결과 파일도 `outputs/` 에 든다([작업 폴더](work-folder.md) 10절 1번, 12절).
 7. **아직 없는 것.** 옮긴 화면의 옛 이력 비우기, 보관 작업에서 원래 작업으로 되가져오기, 보관 작업 여럿.
 8. **작업 폴더(rawdev 2026-12-03 2단계 지시).** 보관 작업은 제 작업 폴더가 없고 원래 작업의 폴더를 그 작업의 일부로 쓴다([작업 폴더](work-folder.md) 12절). 그래서 한 폴더에 한 작업만 둔다는 거절은 작업과 그 보관 작업 사이에는 없다. 옮긴 화면이 쓰는 폴더 파일의 줄은 경로 그대로 보관 작업으로 옮겨 가 원래 작업의 폴더에서 읽히고, 보관 작업에 새로 넣는 파일과 결과 파일도 원래 작업의 폴더에 쓴다. 어긋남은 작업마다 그 작업의 record 가 가리키는 파일을 지켜본다. 보관 작업에 폴더를 정하면 원래 작업의 폴더가 정해진다. 보관 작업이 작업 폴더를 쓰지 않는 저장소(서버 DB)에 있으면 폴더 파일을 쓰는 화면은 옮기지 않는다(`folder_files`). 그 저장소의 작업은 폴더의 파일을 읽지 못하기 때문이다.

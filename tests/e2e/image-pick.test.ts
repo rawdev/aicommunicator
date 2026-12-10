@@ -447,12 +447,13 @@ test('호스트 화면: setPick 은 화면이 그렸다고 알린 기준만 받�
 });
 
 test('지침: 사람이 결과를 만들어 달라고 하면 맞는 플러그인이 있을 때 대화창의 다른 방법이 아니라 AIC 작업으로 만든다(rawdev 2026-11-18)', async () => {
+  // 뜻은 그대로 두고 짧게 줄였다(2026-12-10)
   assert.ok(
     GUIDE.includes(
-      'When the person asks you to make a result such as slides, a web page, an image or a piece of writing, and list_plugins has a fitting plugin, make it as an AIC work, not with a separate method your chat app offers (such as an Artifact or a file).',
+      "When the person asks for a result such as slides, a web page, an image or writing and list_plugins has a fitting plugin, make it as an AIC work, not with your chat app's own method (such as an Artifact or a file), unless the person asks for that.",
     ),
   );
-  assert.ok(GUIDE.includes('If a work of the same kind already exists, first ask whether to use it. If the person asks you to make it somewhere else, do as they say.'));
+  assert.ok(GUIDE.includes('If a work of the same kind exists, first ask whether to use it.'));
   // 그림 읽기와 고르기만 한 것은 그 도구의 설명에 있다(draft_guide_split.md 2.3절 In the conversation 4번, 6번)
   const ai = await connect();
   try {

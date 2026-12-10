@@ -23,7 +23,7 @@ import {
   Switches,
   type Storage,
 } from '../../packages/core/src/index.ts';
-import { buildMcpServer, GUIDE, PLUGINS_LINE, watchGuideText } from '../../packages/core/src/mcp/mcp.ts';
+import { buildMcpServer, GUIDE, PLUGINS_LINE, START_NOTES, watchGuideText } from '../../packages/core/src/mcp/mcp.ts';
 import { editingChangedNote, leadingJson, NOTE_AGAIN_MS, NoteGate, NOTES, SHORT_NOTE_MAX, situationsIn, startNext } from '../../packages/core/src/mcp/notes.ts';
 import { WorkFolders } from '../../packages/core/src/files/folder.ts';
 import { runner, story } from '../conformance/helpers.ts';
@@ -84,8 +84,11 @@ test('옮긴 규칙이 정한 곳에 있다: 도구 설명, 칸 설명, 코어 �
       // 시작할 때
       ['list_documents', said('list_documents'), /say label to the person and use name in tool calls/],
       ['create_document', said('create_document'), /Before calling it, read list_plugins, say in one or two sentences which plugin fits/],
-      ['start_work', said('start_work'), /tell the person once, as it is, and do not move or delete the folders yourself/],
-      ['start_work', said('start_work'), /that they restart the chat app after running it/],
+      // 그 칸이 있을 때만 하는 일은 그 칸이 있는 답에 싣는다(2026-12-10). 설명에는 칸 이름만 있다
+      ['start_work', said('start_work'), /updates, core_log, data_folder_warning, plugin_notes and ai_servers appear only when they apply, each with a note on what to do/],
+      ['START_NOTES.dataFolderWarning', START_NOTES.dataFolderWarning, /tell the person once, as it is, and do not move or delete the folders yourself/],
+      ['START_NOTES.aiServers', START_NOTES.aiServers, /that they restart the chat app after running it/],
+      ['START_NOTES.updates', START_NOTES.updates, /Do not install it or run the command yourself, and continue as usual/],
       // 작업 순서
       ['apply_operation.human_words', field('apply_operation', 'human_words'), /Write them only on the request they caused, and do not repeat them on the next request/],
       ['apply_operation.chosen_by_human', field('apply_operation', 'chosen_by_human'), /only when the person answered about this matter, not words they said about something else/],
@@ -127,16 +130,18 @@ test('옮긴 규칙이 정한 곳에 있다: 도구 설명, 칸 설명, 코어 �
   }
 });
 
-test('read_changes 의 설명에는 안내문의 늘 필요한 부분만 실린다. 이 컴퓨터의 AI 에게는 줄인 watch 안내도 함께다', async () => {
+test('read_changes 의 설명에는 안내문의 늘 필요한 부분만 실린다. watch 안내는 서버 안내와 start_work 의 wake 에만 있다(2026-12-10)', async () => {
   const c = await core();
   const WATCH = 'node "C:\\aic\\aic.js" watch --port 4399';
   const local = await connect(c, { ip: '127.0.0.1', watchCommand: WATCH });
   const remote = await connect(c, { ip: '10.1.2.3', watchCommand: WATCH });
   try {
     const readChanges = async (m: typeof local) => (await m.client.listTools()).tools.find((t) => t.name === 'read_changes')!.description!;
-    const head = 'Returns, separately, the new changes since your last read and your own changes that remain from before. Call it first when you start work. Do not repeat changes left by an earlier session as new requests.';
-    assert.equal(await readChanges(local), `${head}\n\n${GUIDE}\n\n${watchGuideText(WATCH)}\n\n${PLUGINS_LINE}`);
+    // 답을 기준으로 쓰지 말라는 말은 답의 머리 줄에서 설명으로 옮겼다(2026-12-10)
+    const head = 'Returns, separately, the new changes since your last read and your own changes that remain from before. Call it first when you start work. Do not repeat changes left by an earlier session as new requests. It is not a base: get the base with read_concept before an operation.';
+    assert.equal(await readChanges(local), `${head}\n\n${GUIDE}\n\n${PLUGINS_LINE}`);
     assert.equal(await readChanges(remote), `${head}\n\n${GUIDE}\n\n${PLUGINS_LINE}`);
+    assert.ok(!(await readChanges(local)).includes(WATCH), 'watch 명령은 설명에 없다');
     assert.equal(local.client.getInstructions(), `${GUIDE}\n\n${watchGuideText(WATCH)}\n\n${PLUGINS_LINE}`);
     assert.equal(remote.client.getInstructions(), `${GUIDE}\n\n${PLUGINS_LINE}`);
     // 옮긴 규칙은 설명에 없다
@@ -303,14 +308,22 @@ test('situationsIn: 응답의 칸과 읽기 글의 머리 줄로 상황을 찾�
   // JSON 답
   assert.deepEqual(situationsIn([JSON.stringify({ ok: true, conflicts: [{ id: 'c1' }], others_pending: [], switch_proposal: null })]), ['conflict']);
   assert.deepEqual(situationsIn([JSON.stringify({ ok: true, conflicts: [], others_pending: [{ revision: 'h3' }], switch_proposal: { id: 'sp1' } })]), ['switchProposal', 'othersPending']);
+  // 쓰기의 답은 빈 칸을 싣지 않는다(2026-12-10). 칸이 없으면 상황이 없다
+  assert.deepEqual(situationsIn([JSON.stringify({ ok: true, revision: 'h4' })]), []);
   // 읽기 글(read_concept)
   const none = 'Editing now: p1 스토리\nMy changes not yet in the shared history: none\nChanges by other participants not yet in the shared history: none\nNotices: none\nConflicts the person must choose: none\n\nCurrent selection: none';
   assert.deepEqual(situationsIn([none]), []);
+  // 빈 칸을 싣지 않는 지금의 read_concept 글(2026-12-10)
+  assert.deepEqual(situationsIn(['Editing now: p1 스토리\n(* marks my changes not in the shared history yet; do not send them again. A missing section means none)\n\n본문\n\nCurrent selection: none']), []);
   const some = 'Editing now: p1 스토리\nOpen switch proposal sp1: by the person from p1 to p2\nChanges by other participants not yet in the shared history\n- h4 사람: 바꿈\nConflicts the person must choose\n- c1\n\nCurrent selection: sel-1, place to change pointed at on screen p1. Read it with read_selection';
   assert.deepEqual(situationsIn([some]), ['conflict', 'switchProposal', 'othersPending', 'selection']);
   // 읽기 글(read_changes)의 새 변경: 내 것은 다른 참여자의 것이 아니다
-  assert.deepEqual(situationsIn(['New changes\n- h5 AI (me), not in the shared history yet: 노드 더함']), []);
-  assert.deepEqual(situationsIn(['New changes\n- h5 사람, not in the shared history yet: 노드 더함']), ['othersPending']);
+  // 아직 공통에 들지 않은 것은 이름 뒤에 *, 내 것은 이름 대신 me 다(2026-12-10)
+  assert.deepEqual(situationsIn(['New changes\n(* marks changes not in the shared history yet; me is you)\n- h5 me *: 노드 더함']), []);
+  assert.deepEqual(situationsIn(['New changes\n- h5 사람 *: 노드 더함']), ['othersPending']);
+  assert.deepEqual(situationsIn(['New changes\n- h5 Mina Park *: 노드 더함']), ['othersPending'], '이름에 빈칸이 있어도 된다');
+  assert.deepEqual(situationsIn(['New changes\n- h5 사람: 노드 더함 * 표시']), [], '공통에 든 남의 변경은 상황이 아니다');
+  assert.deepEqual(situationsIn(['New changes\n- h5 me: 노드 더함']), []);
   // 생성의 재료 글은 한 줄에 적는다
   assert.deepEqual(situationsIn(['Conflicts the person must choose: c1 (n3)']), ['conflict']);
   // 바깥 글: 여러 줄과 한 줄, 세 이름. 표시는 8자의 16진수다
@@ -325,6 +338,9 @@ test('leadingJson: JSON 하나, JSON 뒤에 글이 이어지는 답(begin_genera
   assert.deepEqual(leadingJson('{"a":1}'), { value: { a: 1 }, rest: '' });
   const generation = `${JSON.stringify({ ok: true, unconfirmed: true }, null, 1)}\n\nMaterial text\n{ 이것은 글이다 }`;
   assert.deepEqual(leadingJson(generation), { value: { ok: true, unconfirmed: true }, rest: '\n\nMaterial text\n{ 이것은 글이다 }' });
+  // 답의 JSON 은 들여 쓰지 않은 한 줄이다(2026-12-10). 글 속의 줄바꿈은 JSON 안에서 \n 으로 적히므로 첫 빈 줄이 JSON 의 끝이다
+  const compact = `${JSON.stringify({ ok: true, note: '두 줄\n\n사이' })}\n\nMaterial text\n{ "a": 1 }\n\n끝`;
+  assert.deepEqual(leadingJson(compact), { value: { ok: true, note: '두 줄\n\n사이' }, rest: '\n\nMaterial text\n{ "a": 1 }\n\n끝' });
   assert.equal(leadingJson('Editing now: p1'), null);
   assert.equal(leadingJson('[1,2]'), null);
 });
