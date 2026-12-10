@@ -16,7 +16,8 @@ AIC(AiCommunicator)는 AI 와 사람이 같은 것을 보며 대화하게 하는
                 │ HTTP 와 Server-Sent Events        │ 127.0.0.1 의 HTTP MCP
                 ▼                                   ▼
  ┌─ AIC 코어 (데이터 폴더마다 프로그램 하나) ─────────────────────────────┐
- │ 참여자와 키 확인, 커서, 요청 처리, history 와 합치기, 메모, 파일, 결과물 │
+ │ 참여자와 접속 구분자 확인, 커서, 요청 처리, history 와 합치기,           │
+ │ 메모, 파일, 결과물                                                       │
  │ 플러그인 논리 실행기(QuickJS)       외부 연결(바깥 MCP 서버)             │
  └──────────────┬────────────────────────────────────────────────────────┘
                 ▼
@@ -54,9 +55,9 @@ AIC(AiCommunicator)는 AI 와 사람이 같은 것을 보며 대화하게 하는
 
 ## 5. 참여자
 
-- 참여자는 사람(`human-1`)과 AI(`ai-1`)다. 참여자 id 는 그대로 있고, 접속 키는 그 참여자로 접속하는 수단이다. 키를 바꾸거나 없애도 참여자와 history 는 바뀌지 않는다. 요청 본문에 적힌 이름은 믿지 않고 키로 누구인지 정한다([011 2절](../history/011_first_loop_detail_design.md)).
+- 참여자는 사람(`human-1`)과 AI(`ai-1`)다. 참여자 id 는 그대로 있고, 사람과 AI 의 접속 구분자는 그 참여자로 접속하는 수단이다. 이것을 바꾸거나 없애도 참여자와 history 는 바뀌지 않는다. 요청 본문에 적힌 이름은 믿지 않고 접속 구분자로 누구인지 정한다([011 2절](../history/011_first_loop_detail_design.md)).
 - 참여자 하나가 AI 몫 하나다. 같은 참여자로 다른 AI 도구가 붙어도 같은 참여자이고, revision 마다 참여자 id 와 도구와 모델 이름을 남겨 누가 했는지를 보인다. 그래서 Claude 와 Codex 를 오가도 둘 다 `ai-1` 이다. 대신 누가 지금 고치는지는 커서가 AI 대화(MCP 세션)마다 나눠 정한다(8절).
-- 사람 키는 화면이, AI 키는 `aic bridge` 가 데이터 폴더의 `keys.json` 에서 읽는다. AI 대화창의 설정에는 키가 없다. 사람만 할 수 있는 일(저장소 등록, 플러그인 설치, 화면 지우기, 내린 플러그인에 답하기, 결제나 로그인 주소 열기)은 사람 키로만 받고 AI 키는 거절한다.
+- 사람의 접속 구분자는 화면이, AI 의 접속 구분자는 `aic bridge` 가 데이터 폴더의 `keys.json` 에서 읽는다. AI 대화창의 설정에는 접속 구분자가 없다. 사람만 할 수 있는 일(저장소 등록, 플러그인 설치, 화면 지우기, 내린 플러그인에 답하기, 결제나 로그인 주소 열기)은 사람의 접속 구분자로만 받고 AI 의 접속 구분자는 거절한다.
 
 ## 6. 코어
 
@@ -153,7 +154,7 @@ AI 는 자기 대화창에서 MCP 로 코어에 붙는다. MCP 는 127.0.0.1 의
 - [001 7절](../history/001_idea_proposal.md): 자체 서버와 MCP 로 시작한 출발점
 - [005](../history/005_overall_picture.md): 처음 그린 전체 그림(그 뒤 개념 화면 관점으로 바뀌었다)
 - [010 1절, 3절](../history/010_plugin_architecture_draft.md): 플러그인 방식과 책임 나누기
-- [011 2절](../history/011_first_loop_detail_design.md): 실행 구조(코어 하나, SQLite, HTTP MCP, 표준 입출력 연결, Server-Sent Events, 참여자와 키)
+- [011 2절](../history/011_first_loop_detail_design.md): 실행 구조(코어 하나, SQLite, HTTP MCP, 표준 입출력 연결, Server-Sent Events, 참여자와 접속 구분자)
 - [017 2절](../history/017_first_loop_module_design.md): 모듈 목록
 - [029](../history/029_core_memo_detail_design.md): 코어 메모함
 - [032 1절](../history/032_common_protocol_detail_design.md): 여러 인스턴스와 외부 연결로 넓힌 범위

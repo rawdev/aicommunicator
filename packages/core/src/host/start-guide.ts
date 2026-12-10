@@ -177,7 +177,7 @@ export const CORE_LOG_TAIL = 40;
  * 접속 키가 적힌 줄이 있을 수 있어, 키처럼 보이는 것을 옮기지 말라고 적는다.
  */
 export const CORE_LOG_NOTE =
-  "If AIC stops answering (tool calls fail, the person's screen shows Failed to fetch, or aic watch ends saying it cannot reach the core), run read_command and tell the person in plain words what the last lines show. Each line starts with its time, and a \"Core stopped\" line gives the reason; if the last start has no such line after it, the core was ended from outside (for example from Task Manager or by a shutdown). Do not paste anything that looks like a key, a password or a connection string.";
+  "If AIC stops answering (tool calls fail, the person's screen shows Failed to fetch, or aic watch ends saying it cannot reach the core), run read_command and tell the person in plain words what the last lines show. Each line starts with its time, and a \"Core stopped\" line gives the reason; if the last start has no such line after it, the core was ended from outside (for example from Task Manager or by a shutdown). Do not paste anything that looks like a connection ID, a password or a connection string.";
 
 /** PowerShell 에 넣을 경로. 큰따옴표 안에서 풀리는 글자($, `, ")가 있으면 그대로 읽히는 작은따옴표로 감싼다. */
 function psQuote(file: string): string {

@@ -183,7 +183,7 @@ The core changed the state it passes to `describeSelection` (commit b1fdc43, 032
 
 ### Manual and example (2026-11-18, 037)
 
-Following the stage 2 description of 037, `docs/manual.md` and the example `samples/exhibition-page.json` were added and listed in the manifest's `manual` and `samples`. The example is made by `check/sample.make.mjs`. With an in-memory core and headless Edge, the person presses the real host screen and the AI operates through `Engine.apply` with `humanWords` and `selection`, and then the example is fetched through the same host API that `aic export-sample` calls (`GET /api/documents/<work id>/sample`, person key). `aic plugin pack` passes with no warnings, and it shows in the plugin window under [Manual] and [Read example].
+Following the stage 2 description of 037, `docs/manual.md` and the example `samples/exhibition-page.json` were added and listed in the manifest's `manual` and `samples`. The example is made by `check/sample.make.mjs`. With an in-memory core and headless Edge, the person presses the real host screen and the AI operates through `Engine.apply` with `humanWords` and `selection`, and then the example is fetched through the same host API that `aic export-sample` calls (`GET /api/documents/<work id>/sample`, person's connection ID). `aic plugin pack` passes with no warnings, and it shows in the plugin window under [Manual] and [Read example].
 
 The example record does not include measurements from pointing or redrawing. Measurements are not revisions. So the example introduction only goes as far as the selection being the cause of an operation. The AI guide had no sentences that assume other plugins, so it was not changed.
 

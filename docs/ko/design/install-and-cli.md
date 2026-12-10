@@ -31,7 +31,7 @@ AI 와 AIC 의 통신은 MCP 하나다. CLI 는 AI 가 쓰는 통로가 아니�
 | 파일 | 무엇 |
 | --- | --- |
 | `aic.sqlite` | 기본 저장소(이 컴퓨터의 SQLite). 화면에는 "로컬" 로 보인다 |
-| `keys.json` | 사람 키와 AI 키. 소유자만 읽게 둔다. DB 에는 해시만 있다 |
+| `keys.json` | 사람의 접속 구분자. 소유자만 읽게 둔다. DB 에는 해시만 있다 |
 | `run.json` | 켜진 코어의 프로세스 번호, 포트, 주소, 올린 플러그인. 꺼질 때 지운다 |
 | `core.log` | 뒤에서 켠 코어의 기록 |
 | `connections.json`, `secrets.json` | 외부 연결의 정의와 비밀값 |
@@ -44,13 +44,13 @@ AI 와 AIC 의 통신은 MCP 하나다. CLI 는 AI 가 쓰는 통로가 아니�
 
 ### 3.1 Microsoft Store 앱이 만드는 AppData 사본(Windows, 2026-12-08)
 
-1. **무엇이 일어났나.** Microsoft Store 에서 설치한 앱(MSIX, Claude 데스크톱 같은 것)과 그 앱이 띄운 프로세스(대화창이 켜는 `aic bridge`, bridge 가 뒤에서 켠 코어)는 `%USERPROFILE%\AppData` 아래에 쓰는 파일을 실제 폴더가 아니라 앱 전용 사본(`%LOCALAPPDATA%\Packages\<패키지>\LocalCache\Local`, Roaming 은 `LocalCache\Roaming`)에 쓴다. 읽을 때는 사본에 있는 파일은 사본에서, 없는 파일은 실제 폴더에서 읽는다. 다른 PC 에서 옛 기본 폴더 `%LOCALAPPDATA%\aic` 가 이렇게 갈라졌다. Store 에서 설치한 Claude 쪽은 사본의 `aic.sqlite` 와 `keys.json` 을 실제 폴더의 `run.json` 과 WAL 파일과 함께 읽었고, 그 때문에 DB 가 깨진 것으로 보인다. 그 bridge 는 실제 폴더의 `run.json` 이 가리키는 코어에 사본의 키로 붙다가 401 을 받았다.
+1. **무엇이 일어났나.** Microsoft Store 에서 설치한 앱(MSIX, Claude 데스크톱 같은 것)과 그 앱이 띄운 프로세스(대화창이 켜는 `aic bridge`, bridge 가 뒤에서 켠 코어)는 `%USERPROFILE%\AppData` 아래에 쓰는 파일을 실제 폴더가 아니라 앱 전용 사본(`%LOCALAPPDATA%\Packages\<패키지>\LocalCache\Local`, Roaming 은 `LocalCache\Roaming`)에 쓴다. 읽을 때는 사본에 있는 파일은 사본에서, 없는 파일은 실제 폴더에서 읽는다. 다른 PC 에서 옛 기본 폴더 `%LOCALAPPDATA%\aic` 가 이렇게 갈라졌다. Store 에서 설치한 Claude 쪽은 사본의 `aic.sqlite` 와 `keys.json` 을 실제 폴더의 `run.json` 과 WAL 파일과 함께 읽었고, 그 때문에 DB 가 깨진 것으로 보인다. 그 bridge 는 실제 폴더의 `run.json` 이 가리키는 코어에 사본의 접속 구분자로 붙다가 401 을 받았다.
 2. **기본 폴더를 AppData 밖으로 옮겼다.** 차례는 `AIC_HOME`, 이미 있는 `%USERPROFILE%\.aic`, 이미 있는 옛 `%LOCALAPPDATA%\aic`, 둘 다 없으면 `%USERPROFILE%\.aic` 다(`paths.ts` 의 `defaultDataDir`). 옛 폴더를 저절로 옮기지 않는다. Store 앱 안에서 옮기면 사본과 실제 폴더가 섞인 내용을 옮기게 되기 때문이다. 옮기기는 사람이 한다.
 3. **갈라진 사본을 알린다.** 데이터 폴더가 `%LOCALAPPDATA%` 나 `%APPDATA%` 아래이면 `Packages\*\LocalCache\Local`(`%APPDATA%` 면 `Roaming`) 아래에 같은 상대 경로의 폴더가 있는지 본다. Packages 를 읽지 못하면 사본이 없는 것으로 본다. 사본이 있으면 데이터 폴더에 표시 파일 `.aic-virt-probe-<프로세스 번호>` 를 써 보고, 그 파일이 사본 쪽에 나타나는지로 이 프로세스가 사본에 쓰는지 본 뒤 지운다. 사본이 없으면 표시 파일을 쓰지 않는다. 사본에 쓰는 프로세스라면 그 쓰기가 사본 폴더를 새로 만들기 때문이다. 이 확인이 실패해도 코어는 그대로 켜진다.
    - 사본이 있으면 코어 시작 로그(한 줄), `aic status`(`--json` 은 `dataFolderWarning`), `start_work` 의 `data_folder_warning`, bridge 와 `aic open` 이 코어를 켜지 못했을 때의 글에 같은 영어 안내를 적는다. 안내는 무엇이 문제인지 한 문장과 고치는 차례다. 시작 메뉴에서 연 PowerShell(대화창 안의 터미널이 아닌 것)에서 `aic stop` 을 부르고, 데이터 폴더와 사본 폴더를 백업하고, 데이터 폴더를 `%USERPROFILE%\.aic` 로 옮기거나 `AIC_HOME` 을 AppData 밖의 폴더로 정하고, 대화창 앱을 모두 다시 켠다.
    - 사본은 없고 옛 폴더를 쓰는 중이면 코어 시작 로그와 `aic status` 에만 옮기기를 권하는 짧은 글을 적는다.
    - 화면은 바꾸지 않았다.
-4. **키가 거절되면 코어를 새로 켜지 않는다.** `run.json` 의 주소(없으면 그 포트)에서 코어가 답하는데 이 데이터 폴더의 키를 거절하면(401, 403) 꺼진 것으로 보지 않는다. 다른 데이터 폴더로 켠 코어이거나, Store 앱이 사본의 키를 읽은 것일 수 있다. 그대로 새 코어를 켜면 한 데이터 폴더에 코어가 둘이 되거나 사본의 DB 를 열게 된다.
+4. **접속 구분자가 거절되면 코어를 새로 켜지 않는다.** `run.json` 의 주소(없으면 그 포트)에서 코어가 답하는데 이 데이터 폴더의 접속 구분자를 거절하면(401, 403) 꺼진 것으로 보지 않는다. 다른 데이터 폴더로 켠 코어이거나, Store 앱이 사본의 접속 구분자를 읽은 것일 수 있다. 그대로 새 코어를 켜면 한 데이터 폴더에 코어가 둘이 되거나 사본의 DB 를 열게 된다.
    - `aic status` 는 켜졌다고도 꺼졌다고도 하지 않고 그 까닭을 적는다(`--json` 은 `refused`).
    - `aic start`, `aic open`, `aic bridge` 는 코어를 켜지 않고 까닭을 적은 오류로 끝난다. bridge 가 이미 대화창과 붙은 뒤 다시 붙을 때도 켜지 않고 그 글을 JSON-RPC 오류로 돌려준다. 사본이 있으면 3번의 안내를 붙인다.
    - `aic stop` 은 그 코어에 끄는 요청을 보내지 않고 `run.json` 도 남긴다. 왜 끄지 않았는지 적고 끝 코드 1 로 끝난다.
@@ -64,14 +64,14 @@ AI 와 AIC 의 통신은 MCP 하나다. CLI 는 AI 가 쓰는 통로가 아니�
 | 명령 | 하는 일 |
 | --- | --- |
 | `aic start [--background]` | 코어(저장, 화면, MCP)를 켠다. 창을 닫거나 Ctrl+C 를 누르면 꺼진다. `--background` 면 뒤에서 켜고 바로 돌아온다. 같은 데이터 폴더로 이미 켜져 있으면 새로 켜지 않고 주소를 알린다. `--db <DSN>`, `--connections <파일>`, `--secrets <파일>` 을 받는다 |
-| `aic stop` | 뒤에서 켠 코어에 끄는 요청(`POST /api/stop`, 사람 키)을 보낸다. 코어가 저장소를 닫고 스스로 끝나며, WAL 이 본 파일에 합쳐져 `aic.sqlite` 가 혼자 열리는 파일이 된다. 요청을 받지 않는 옛 코어는 신호로 끈다 |
+| `aic stop` | 뒤에서 켠 코어에 끄는 요청(`POST /api/stop`, 사람의 접속 구분자)을 보낸다. 코어가 저장소를 닫고 스스로 끝나며, WAL 이 본 파일에 합쳐져 `aic.sqlite` 가 혼자 열리는 파일이 된다. 요청을 받지 않는 옛 코어는 신호로 끈다 |
 | `aic open [--print]` | 화면을 브라우저로 연다. 코어가 꺼져 있으면 뒤에서 켠다. `--print` 면 주소만 낸다 |
 | `aic status [--json]` | 켜져 있는지, 주소, 데이터 폴더, 올린 플러그인과 버전(사람이 설치한 것은 `[installed]`)을 보인다. 답해야 할 플러그인 알림이 있으면 끝에 적는다 |
 | `aic setup <대화창>` | AI 대화창에 MCP 서버 `aic` 를 등록한다(5절) |
 | `aic bridge` | 표준 입출력 대화창을 코어의 HTTP MCP 에 잇는다. 대화창이 부르는 명령이다(6절) |
 | `aic watch [--document <id>] [--timeout <초>]` | AI 가 백그라운드로 켜는 명령이다(6.3절) |
 | `aic watch --thread <UUID>` | Codex 대화에 AIC 알림을 넣고 계속 기다린다. 보통은 코어가 켠다 |
-| `aic watch --check-codex [--thread <UUID>]` | Codex 공유 서버와 대화를 읽기만 하는 점검. AIC 데이터와 키가 필요 없다 |
+| `aic watch --check-codex [--thread <UUID>]` | Codex 공유 서버와 대화를 읽기만 하는 점검. AIC 데이터와 접속 구분자가 필요 없다 |
 | `aic check-link <연결> [--yes]` | 외부 연결의 서버가 aic-link 규칙을 따르는지 점검한다(제조사용, [external-links.md](external-links.md)) |
 | `aic export-sample <작업 id> --out <파일>` | 작업의 history 를 플러그인 예제 파일(`aic-sample/1`)로 내보낸다(제작자용, [plugin-system.md](plugin-system.md) 10절) |
 | `aic copy-db --to <DSN> [--from <DSN>]` | 저장소의 모든 표를 빈 DB 로 옮기고 표마다 줄 수와 바이트를 확인한다. 큰 파일의 원본도 함께 옮긴다. 그 데이터 폴더의 코어가 켜져 있으면 하지 않는다([storage.md](storage.md)) |
@@ -105,7 +105,7 @@ AI 와 AIC 의 통신은 MCP 하나다. CLI 는 AI 가 쓰는 통로가 아니�
 | Codex | `codex mcp add aic -- <node> <aic.js> bridge ...` |
 | Gemini CLI | `gemini mcp add --scope user aic <node> -- <aic.js> bridge ...` |
 
-- **대화창 설정에는 키와 주소가 없다.** `aic bridge` 가 데이터 폴더의 `keys.json` 과 `run.json` 에서 읽는다(환경 변수 `AIC_KEY`, `AIC_URL` 이 있으면 그것이 먼저다). 같은 컴퓨터의 같은 사람이 부르는 명령이라 읽을 수 있고, 키가 설정 파일에 한 벌 더 복사되지 않으며, 키를 다시 만들어도 설정을 고칠 필요가 없기 때문이다([999 4.1절](../history/999_decisions.md)). 예전에는 Claude Code 와 Gemini CLI 에 주소와 AI 키를 적었으나, 코어가 꺼져 있으면 연결이 실패하고 AI 가 MCP 안내문을 읽지 못해 모두 bridge 로 바꿨다.
+- **대화창 설정에는 접속 구분자와 주소가 없다.** `aic bridge` 가 데이터 폴더의 `keys.json` 과 `run.json` 에서 읽는다(환경 변수 `AIC_KEY`, `AIC_URL` 이 있으면 그것이 먼저다). 같은 컴퓨터의 같은 사람이 부르는 명령이라 읽을 수 있고, 접속 구분자가 설정 파일에 한 벌 더 복사되지 않으며, 접속 구분자를 다시 만들어도 설정을 고칠 필요가 없기 때문이다([999 4.1절](../history/999_decisions.md)). 예전에는 Claude Code 와 Gemini CLI 에 주소와 AI 의 접속 구분자를 적었으나, 코어가 꺼져 있으면 연결이 실패하고 AI 가 MCP 안내문을 읽지 못해 모두 bridge 로 바꿨다.
 - 대화창이 부를 명령은 `aic` 라는 이름 대신 Node 실행 파일과 설치된 `aic.js` 의 절대 경로로 적는다. Windows 의 전역 명령은 `aic.cmd` 이고 대화창마다 PATH 와 `.cmd` 를 다루는 방법이 다르기 때문이다. `npx` 로 부른 경우에는 그 경로가 지워질 수 있어 전역 설치를 권한다.
 - Claude Desktop 설정 파일은 Windows 에서 `%APPDATA%\Claude\claude_desktop_config.json`, macOS 에서 `~/Library/Application Support/Claude/claude_desktop_config.json` 이다. Microsoft Store 로 설치한 Claude 는 `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude\` 아래의 파일이 있으면 그쪽을 쓴다. Linux 용 Claude Desktop 은 없으므로 설정 내용을 출력하고 멈춘다.
 - `claude`, `codex`, `gemini` 명령을 찾지 못하면 사람이 실행할 명령이나 설정 글을 출력하고 멈춘다.
@@ -118,9 +118,9 @@ AI 와 AIC 의 통신은 MCP 하나다. CLI 는 AI 가 쓰는 통로가 아니�
 작업은 AI 대화창에서 시작한다. 예전에는 사람이 코어를 따로 켜고 화면에서 긴 글을 복사해 AI 에게 보냈으나, 그 순서를 없앴다([999 4절](../history/999_decisions.md), [032 35.1절](../history/032_common_protocol_detail_design.md)).
 
 1. **대화창이 켜지면 bridge 가 코어를 켠다.** 대화창이 `aic bridge` 를 부르고, bridge 는 코어가 꺼져 있으면 뒤에서 켠다. 셸이 없는 사람이 매번 `aic start` 를 부를 수 없기 때문이다. 그 코어는 대화창을 닫아도 남고 `aic stop` 으로 끈다. 컴퓨터를 켤 때 코어를 저절로 켜는 방법(작업 스케줄러, launchd)은 만들지 않았다.
-2. **bridge 는 스스로 다시 붙는다.** 코어가 다시 켜지면(플러그인 설치, `aic stop` 뒤) 예전 MCP 세션을 모른다(404). 코어가 꺼져 있으면 연결을 받지 않는다. bridge 는 이 둘일 때만 주소를 다시 구하고(꺼져 있으면 뒤에서 켠다), 대화창이 처음 보낸 initialize 와 initialized 를 다시 보낸 뒤 그 요청을 한 번 더 보낸다. 보내는 도중에 끊긴 요청은 코어가 이미 처리했을 수 있어 다시 보내지 않는다. `run.json` 이 없어도 그 포트가 이 데이터 폴더의 키로 답하면(소스로 켠 코어) 그 코어에 붙는다. 그 코어가 이 데이터 폴더의 키를 거절하면 새 코어를 켜지 않는다(3.1절 4번).
+2. **bridge 는 스스로 다시 붙는다.** 코어가 다시 켜지면(플러그인 설치, `aic stop` 뒤) 예전 MCP 세션을 모른다(404). 코어가 꺼져 있으면 연결을 받지 않는다. bridge 는 이 둘일 때만 주소를 다시 구하고(꺼져 있으면 뒤에서 켠다), 대화창이 처음 보낸 initialize 와 initialized 를 다시 보낸 뒤 그 요청을 한 번 더 보낸다. 보내는 도중에 끊긴 요청은 코어가 이미 처리했을 수 있어 다시 보내지 않는다. `run.json` 이 없어도 그 포트가 이 데이터 폴더의 접속 구분자로 답하면(소스로 켠 코어) 그 코어에 붙는다. 그 코어가 이 데이터 폴더의 접속 구분자를 거절하면 새 코어를 켜지 않는다(3.1절 4번).
 3. **대화창이 닫히면 bridge 가 세션을 닫는다.** 표준 입력이 끝나거나 신호를 받으면 코어의 MCP 세션을 닫고(DELETE, 1.5초 한도) 끝난다. 코어는 세션이 닫히면 그 대화가 쥔 커서를 사람에게 돌려준다. 닫지 않으면 다른 대화가 5분이나 사람의 [가져오기] 를 기다리기 때문이다([cursor.md](cursor.md)). 1.5초는 대화창이 표준 입력을 닫고 2초 뒤 프로세스를 끄기 전에 끝나게 하려는 값이다.
-4. **사람이 AIC 로 일하자고 하면 AI 가 `start_work` 를 부른다.** MCP 안내문의 "시작할 때" 첫 줄이다. 사람이 AIC 를 말하지 않은 대화에서는 부르지 않는다. 화면이 갑자기 열리면 사람이 놀라기 때문이다. 코어는 사람 키의 알림 연결(`/api/events`)이 하나도 없을 때만 화면을 브라우저로 연다(`screen`: `opened`, `already_open`, `not_opened`). `aic watch` 의 연결은 AI 키라 화면으로 보지 않는다. 환경 변수 `AIC_NO_BROWSER` 가 있으면 화면을 열지 않는다.
+4. **사람이 AIC 로 일하자고 하면 AI 가 `start_work` 를 부른다.** MCP 안내문의 "시작할 때" 첫 줄이다. 사람이 AIC 를 말하지 않은 대화에서는 부르지 않는다. 화면이 갑자기 열리면 사람이 놀라기 때문이다. 코어는 사람의 접속 구분자의 알림 연결(`/api/events`)이 하나도 없을 때만 화면을 브라우저로 연다(`screen`: `opened`, `already_open`, `not_opened`). `aic watch` 의 연결은 AI 의 접속 구분자라 화면으로 보지 않는다. 환경 변수 `AIC_NO_BROWSER` 가 있으면 화면을 열지 않는다.
 5. **깨우는 방법은 `start_work` 의 응답(`wake`)이 준다.** 대화창마다 다르기 때문이다. Claude Code 는 백그라운드로 켤 `aic watch` 명령을 받는다. Codex 는 셸의 `CODEX_THREAD_ID` 를 `codex_thread` 로 넘겨 `start_work` 를 다시 부르고, 코어가 `aic watch --thread` 를 자식 프로세스로 켠다(대화마다 하나).
 6. **사람이 AI 에게 보낼 글은 한 줄이다.** 화면은 AI 가 연결하지 않았을 때만 "AIC 작업을 시작해 주세요. MCP 서버 aic 의 start_work 를 먼저 불러 주세요." 에 해당하는 영어 한 줄을 보인다. 위쪽 줄의 말풍선 버튼이 AI 가 연결했는지를 보인다.
 7. **한 데이터 폴더에 코어 하나.** 한 PC 의 한 데이터 폴더에 코어 하나가 돌고 대화창들은 그 코어에 붙는다. 코어가 대화창의 수를 막지는 않는다. 여러 대화가 같은 작업을 고칠 때의 순서는 커서가 정한다.
@@ -150,7 +150,7 @@ AI 와 AIC 의 통신은 MCP 하나다. CLI 는 AI 가 쓰는 통로가 아니�
 - **보내는 것.** npm 에는 패키지 이름만, 사이트에는 플러그인 id 만 보낸다. 사이트에 로그인한 키가 있어도 붙이지 않는다. 사용자, 작업, 키는 보내지 않는다. 플러그인 묶음을 받을 때 붙이는 `X-AIC-Client` 머리글(aic 버전, 운영체제, AI 앱 이름, 받는 까닭)은 사람이 화면에서 사용 통계를 켠 동안에만 보내고, 사용 통계는 처음에 꺼져 있다([registry.md](registry.md) 6절).
 - **사용 보고(aicommunicator 1.2.0).** 새 버전 확인과 따로, 사람이 화면 위쪽 줄의 [사용 통계 보내기] 버튼으로 켠 동안에만 하루에 한 번 등록 사이트에 사용 보고를 보낸다. 처음에는 꺼져 있고, 켜기 전에 다음에 보낼 보고의 JSON 그대로를 보인다. 꺼져 있으면 코어를 켤 때마다 처음 화면에 켜 달라는 안내 띠가 나오고([나중에] 는 그 코어가 켜진 동안만 닫고, [다시 보지 않기] 는 다시 보이지 않는다), 띠의 버튼만으로는 켜지지 않는다. 보고는 UTC 날짜, aicommunicator 버전, 운영체제, 그날 연결한 AI 앱 이름, 그날 화면을 연 플러그인마다의 id, 버전, 연 횟수뿐이다. 등록 사이트에서 받았거나 설치 패키지에 든 플러그인만 적는다. 작업의 내용, 문서와 파일의 이름, 경로, 작업 id, 컴퓨터 id, 설치 id, 계정, 키는 보내지 않는다. 날짜가 끝난 날만 보내고, 보내지 못하면 다음에 다시 보내며, 7일보다 오래된 날짜는 버린다. 아직 보내지 않은 숫자와 마지막으로 보낸 보고는 데이터 폴더의 `usage-stats.json` 에 있고, 화면이 그 경로를 보인다. `AIC_NO_STATS=1` 이면 화면에서 켰어도 모으지도 보내지도 않는다. 자세한 것은 [registry.md](registry.md) 6절에 있다.
 - **터미널.** `Screen:` 줄 뒤, 시작 안내 앞에 적는다. 새 설치 패키지가 있으면 `aic stop`, `npm i -g aicommunicator`, `aic start` 차례로 하라고 적는다. Windows 에서는 켜진 코어가 쥔 네이티브 파일을 지우거나 덮어쓸 수 없어 켠 채로 설치하면 실패할 수 있기 때문이다. 새 플러그인이 있으면 `aic plugin update` 를 안내한다.
-- **화면.** 호스트 화면 위쪽에 "새 버전이 있습니다" 한 줄이 보이고, 누르면 명령 네 줄과 [복사] 가 열린다. 설치하는 버튼은 두지 않았다. [닫기] 를 누르면 그 버전들은 이 브라우저에서 다시 보이지 않고, 더 새 버전이 나오면 다시 보인다. 화면은 사람 키만 읽는 `GET /api/updates` 로 결과를 받는다. AI 키는 403 이고 AI 에게는 보이지 않는다.
+- **화면.** 호스트 화면 위쪽에 "새 버전이 있습니다" 한 줄이 보이고, 누르면 명령 네 줄과 [복사] 가 열린다. 설치하는 버튼은 두지 않았다. [닫기] 를 누르면 그 버전들은 이 브라우저에서 다시 보이지 않고, 더 새 버전이 나오면 다시 보인다. 화면은 사람의 접속 구분자만 읽는 `GET /api/updates` 로 결과를 받는다. AI 의 접속 구분자는 403 이고 AI 에게는 보이지 않는다.
 - **끌 수 없다.** 새 버전 확인은 사람이 끄지 못한다. 예전에 있던 `aic start --no-update-check` 는 rawdev 가 2026-12-04 에 없앴다. 다른 컴퓨터의 부팅 때 켜기처럼 옛 시작 명령이 멈추지 않도록 이 옵션을 받기는 하지만 쓰지 않고, "The --no-update-check option was removed; AIC checks for new versions." 한 줄을 적은 뒤 평소처럼 확인한다. 뒤에서 켜는 코어에도 넘기지 않는다. 소스로 도는 코어는 설치 패키지의 버전을 모르므로 npm 확인을 건너뛴다.
 
 ## 8. 내린 플러그인 알림
@@ -164,7 +164,7 @@ AI 와 AIC 의 통신은 MCP 하나다. CLI 는 AI 가 쓰는 통로가 아니�
 | 이름 | 하는 일 |
 | --- | --- |
 | `AIC_HOME` | 데이터 폴더 |
-| `AIC_KEY`, `AIC_URL` | `bridge`, `watch`, `export-sample` 이 쓰는 AI 키와 코어 주소. 없으면 데이터 폴더에서 읽는다 |
+| `AIC_KEY`, `AIC_URL` | `bridge`, `watch`, `export-sample` 이 쓰는 AI 의 접속 구분자와 코어 주소. 없으면 데이터 폴더에서 읽는다 |
 | `AIC_REGISTRY` | 등록 사이트 주소 |
 | `AIC_NO_UPDATE_CHECK` | 새 버전 확인 끄기(비어 있지 않고 `0` 이 아니면) |
 | `AIC_UPDATE_REGISTRY` | 새 버전 확인에 쓰는 npm 주소(시험용) |
@@ -203,19 +203,19 @@ AI 와 AIC 의 통신은 MCP 하나다. CLI 는 AI 가 쓰는 통로가 아니�
 
 rawdev 2026-12-02: "aic를 시작하면 로컬만 접속가능하게 했어. 이것을 로컬 + 192..로 시작하는 내부망까지 접속가능하게 바꿀 수 있어?", "옵션으로 만들어", "aic 시작할때 옵션을 기능을 넣어". 같은 집의 다른 컴퓨터나 휴대폰에서 화면을 열고, 다른 컴퓨터의 AI 를 붙이기 위한 것이다.
 
-1. **켜는 방법.** `aic start --lan` 으로 켤 때만 연다(`--background` 와 함께 써도 된다). 늘 켜 두지 않는 까닭은 코어가 http 라서 키가 암호화 없이 오가기 때문이다. 같은 망의 다른 사람이 키를 보면 작업을 모두 읽고 고칠 수 있고, 카페나 회사 와이파이도 `192.168` 을 쓴다. 기본은 지금처럼 이 컴퓨터만이다.
+1. **켜는 방법.** `aic start --lan` 으로 켤 때만 연다(`--background` 와 함께 써도 된다). 늘 켜 두지 않는 까닭은 코어가 http 라서 접속 구분자가 암호화 없이 오가기 때문이다. 같은 망의 다른 사람이 접속 구분자를 보면 작업을 모두 읽고 고칠 수 있고, 카페나 회사 와이파이도 `192.168` 을 쓴다. 기본은 지금처럼 이 컴퓨터만이다.
 2. **받는 주소.** `--lan` 이면 코어는 `0.0.0.0` 에서 받고, 연결이 들어오면 상대 주소가 이 컴퓨터(`127.0.0.0/8`, `::1`, `::ffff:127.x`)나 `192.168.0.0/16`(`::ffff:192.168.x` 포함)이 아니면 곧바로 끊는다. 그 밖의 `192.x` 는 인터넷 주소이고, `10.x` 와 `172.16~31.x` 는 이번에 열지 않는다.
 3. **Host 와 Origin.** 다른 사이트가 이름을 바꿔치기해 들어오는 것을 막는 확인(`checkLocalRequest`)은 그대로 두고, `--lan` 이면 `192.168.0.0/16` 의 IP 글자 그대로인 Host 와 Origin(`192.168.a.b:<포트>`)을 더 받는다. 이름(도메인)은 받지 않는다. 외부 연결 로그인의 돌아오는 주소는 지금처럼 `127.0.0.1` 만 받으므로 외부 연결 로그인은 코어가 도는 컴퓨터의 브라우저에서 한다.
-4. **알리는 글.** 켤 때 이 컴퓨터의 `192.168` 주소마다 화면 주소(`http://192.168.a.b:<포트>/#key=...`)를 보이고, "이 망에서 키를 본 사람은 작업을 읽고 고칠 수 있다, 믿을 수 있는 망에서만 쓴다" 를 한 줄로 알린다. 다른 컴퓨터의 AI 는 그 컴퓨터에서 `AIC_URL=http://192.168.a.b:<포트>/mcp`(bridge 는 이 주소를 MCP 주소로 그대로 쓴다) 와 `AIC_KEY`(이 컴퓨터 `keys.json` 의 AI 키)를 주고 `aic bridge` 로 붙는다고 알린다. AI 키 값은 출력하지 않는다. 처음 켤 때 Windows 방화벽이 node.exe 의 연결 허용을 묻고, 개인 네트워크만 허용하면 된다.
+4. **알리는 글.** 켤 때 이 컴퓨터의 `192.168` 주소마다 화면 주소(`http://192.168.a.b:<포트>/#key=...`)를 보이고, "이 망에서 접속 구분자를 본 사람은 작업을 읽고 고칠 수 있다, 믿을 수 있는 망에서만 쓴다" 를 한 줄로 알린다. 다른 컴퓨터의 AI 는 그 컴퓨터에서 `AIC_URL=http://192.168.a.b:<포트>/mcp`(bridge 는 이 주소를 MCP 주소로 그대로 쓴다) 와 `AIC_KEY`(이 컴퓨터 `keys.json` 의 AI 의 접속 구분자)를 주고 `aic bridge` 로 붙는다고 알린다. AI 의 접속 구분자 값은 출력하지 않는다. 처음 켤 때 Windows 방화벽이 node.exe 의 연결 허용을 묻고, 개인 네트워크만 허용하면 된다.
 5. **상태.** `run.json` 에 `lan: true` 를 적고 `aic status` 가 "Network: this computer and 192.168.x.x" 를 보인다. 이 컴퓨터의 도구가 쓰는 주소(`run.json` 의 `url`)는 그대로 `127.0.0.1` 이다. 이미 `--lan` 없이 켜져 있으면 `aic start --lan` 은 끄고 다시 켜라고 알린다.
-6. **바꾸지 않는 것.** 키와 참여자(같은 사람 키를 가진 기기는 모두 사람, AI 키는 모두 AI), 커서(다른 컴퓨터의 AI 대화는 화면 띠에 IP 가 붙는다, [커서](cursor.md)), bridge 가 뒤에서 켜는 코어(늘 이 컴퓨터만).
+6. **바꾸지 않는 것.** 접속 구분자와 참여자(같은 사람의 접속 구분자를 가진 기기는 모두 사람, AI 의 접속 구분자는 모두 AI), 커서(다른 컴퓨터의 AI 대화는 화면 띠에 IP 가 붙는다, [커서](cursor.md)), bridge 가 뒤에서 켜는 코어(늘 이 컴퓨터만).
 7. **다른 컴퓨터의 AI 를 깨우는 일은 아직 되지 않는다(rawdev 2026-12-08).** 다른 컴퓨터의 AI 는 도구를 부를 수 있지만, 쉬고 있을 때 코어가 깨우지 못한다. Codex 는 코어가 자기 컴퓨터에서 `aic watch --thread` 를 켜고, 그것은 코어 컴퓨터의 Codex 공유 서버에 접속한다. Codex 연결 파일(`~/.codex/app-server-control/app-server-control.sock`)은 같은 컴퓨터 안에서만 쓰기 때문이다. Claude Code 는 `start_work` 가 주는 `aic watch` 명령에 코어 컴퓨터의 경로가 들어 있고 코어 주소가 없다. 다른 컴퓨터의 대화창에서 사람이 말을 걸면 AI 가 `read_selection` 으로 고른 것을 읽고 이어서 일한다. 살펴본 고치는 방법은 AI 쪽 컴퓨터의 `aic bridge` 가 그곳에서 깨우는 프로세스를 켜고 코어는 연결을 받기만 하는 것이다. 아직 쓰는 사람이 없는 경우를 위해 모든 대화창이 거치는 bridge 를 바꾸게 되므로 미뤘다. Codex 는 `aic bridge` 같은 stdio MCP 서버를 Windows 샌드박스 밖에서 사람의 계정으로 켜고, `CODEX_THREAD_ID` 와 `CODEX_HOME` 은 넘기지 않는다(openai/codex c4bb39d, `codex-rs/rmcp-client/src/stdio_server_launcher.rs`, `codex-rs/rmcp-client/src/utils.rs`). 그래서 bridge 는 대화 번호를 `start_work` 의 `codex_thread` 로 받게 된다.
 
 ## 결정 기록
 
 - [999 4.1절](../history/999_decisions.md): 내부망 연결은 `aic start --lan` 으로 켤 때만(12절)
 
-- [999 4.1절](../history/999_decisions.md): MCP 와 CLI 의 역할, npm 먼저, 패키지 이름, 키를 설정 파일에 넣지 않음, bridge 가 코어를 켬, 새 버전 알림
+- [999 4.1절](../history/999_decisions.md): MCP 와 CLI 의 역할, npm 먼저, 패키지 이름, 접속 구분자를 설정 파일에 넣지 않음, bridge 가 코어를 켬, 새 버전 알림
 - [999 4절](../history/999_decisions.md): 작업은 AI 대화창에서 시작, aic watch 의 역할과 표시, Codex 의 watch, 동기화 폴더 없앰, 내린 플러그인 알림
 - [999 4.2절](../history/999_decisions.md): 명령 출력의 영어
 - [035](../history/035_install_design.md): 3절(패키지와 이름), 4절(명령), 5절(데이터 폴더), 6절(대화창 등록), 8절(빌드), 11절(rawdev 가 정한 것), 14절(새 버전 알리기)

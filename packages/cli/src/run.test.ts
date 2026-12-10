@@ -210,7 +210,7 @@ test('키를 거절하는 코어: status 는 refused 이고, ensureRunning, core
     const refused = (e: unknown) => {
       assert.ok(e instanceof KeyRefusedError, String(e));
       assert.equal(e.url, core.url);
-      assert.match(e.message, new RegExp(`^The core at ${core.url.replace(/\./g, '\\.')} answers, but it does not accept the key of this data folder \\(.+\\), so a new core was not started\\.`));
+      assert.match(e.message, new RegExp(`^The core at ${core.url.replace(/\./g, '\\.')} answers, but it does not accept the connection ID of this data folder \\(.+\\), so a new core was not started\\.`));
       assert.ok(e.message.includes(data), '데이터 폴더의 경로를 적는다');
       assert.match(e.message, /a core started with a different data folder, or a Microsoft Store chat app may be using its own copy of this data folder/);
       assert.match(e.message, /Stop that core where it was started, or make it use the same data folder\./);
@@ -227,7 +227,7 @@ test('키를 거절하는 코어: status 는 refused 이고, ensureRunning, core
     assert.equal(core.stopAsked(), 0, '거절당한 키로 끄라고 하지 않는다');
     assert.equal(fs.readFileSync(path.join(data, 'run.json'), 'utf8'), run, 'run.json 을 지우지 않는다');
     const lines = stopLines(r).join('\n');
-    assert.match(lines, /does not accept the key of this data folder .+, so it was not stopped and run\.json was left as it is\./);
+    assert.match(lines, /does not accept the connection ID of this data folder .+, so it was not stopped and run\.json was left as it is\./);
     assert.match(lines, /process 999999 in run\.json/);
     assert.doesNotMatch(lines, /Stopped the core|The core is not running/);
   } finally {
@@ -276,7 +276,7 @@ test('aic status, stop, open, start, bridge: 키를 거절하는 코어가 답�
     assert.equal(st.pid, undefined, '거절한 코어를 켜진 코어로 적지 않는다');
     assert.deepEqual(st.refused, { runPid: 999_999, url: core.url });
     const text = await aic('status', '--data', data);
-    assert.match(text.stdout, new RegExp(`The core at ${core.url.replace(/\./g, '\\.')} \\(process 999999 in run\\.json\\) answers, but it does not accept the key of this data folder\\.`));
+    assert.match(text.stdout, new RegExp(`The core at ${core.url.replace(/\./g, '\\.')} \\(process 999999 in run\\.json\\) answers, but it does not accept the connection ID of this data folder\\.`));
     assert.match(text.stdout, /AIC does not start a new core while it answers, and aic stop will not stop it\./);
     assert.doesNotMatch(text.stdout, /Not running\. Start it with/);
 
@@ -288,7 +288,7 @@ test('aic status, stop, open, start, bridge: 키를 거절하는 코어가 답�
     for (const args of [['open', '--print'], ['start', '--background'], ['start'], ['bridge']]) {
       const r = await aic(...args, '--data', data, '--port', port);
       assert.equal(r.code, 1, `${args.join(' ')}: ${r.stdout}${r.stderr}`);
-      assert.match(r.stderr, /answers, but it does not accept the key of this data folder .+, so a new core was not started\./, args.join(' '));
+      assert.match(r.stderr, /answers, but it does not accept the connection ID of this data folder .+, so a new core was not started\./, args.join(' '));
       assert.doesNotMatch(r.stdout, /Screen: |Started in the background/, args.join(' '));
       assertNotStarted(data, run);
     }
@@ -324,7 +324,7 @@ test('bridge 가 다시 붙을 때 키를 거절하는 코어가 답하면 새 �
     for (let i = 0; i < 2; i += 1) {
       await assert.rejects(client.listTools(), (e: Error) => {
         assert.match(e.message, /Could not send to the AIC core\./);
-        assert.match(e.message, /answers, but it does not accept the key of this data folder .+, so a new core was not started\./);
+        assert.match(e.message, /answers, but it does not accept the connection ID of this data folder .+, so a new core was not started\./);
         return true;
       });
     }

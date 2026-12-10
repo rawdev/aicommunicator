@@ -441,7 +441,7 @@ test('runWatch 와 실제 코어: 옛 코어가 남긴 AI 의 확인을 기다�
     // 키가 맞지 않으면 다시 잇지 않고 code 3 이다
     const badKey = await runWatch({ url, key: 'x'.repeat(64), document: doc, timeoutMs: 5_000 });
     assert.equal(badKey.code, 3);
-    assert.match(badKey.line, /did not accept the key/);
+    assert.match(badKey.line, /did not accept the AI's connection ID/);
 
     // 바깥에서 멈추면 그 자리에서 끝난다
     const stop = new AbortController();

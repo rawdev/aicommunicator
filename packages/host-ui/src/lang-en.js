@@ -14,7 +14,7 @@ globalThis.AIC_LANG_EN = {
   '자동 전달이 확인되지 않았습니다. 대화창에서 AI 에게 화면의 선택을 읽어 달라고 말해 주세요. 연결을 복구한 뒤 AI 에게 AIC 연결을 다시 확인해 달라고 말합니다. 이미 전달됐을 수 있는 알림은 대기열을 확인한 뒤에만 다시 보냅니다.': 'Automatic delivery has not been verified. Ask the AI in chat to read the selection from the screen. After restoring the connection, ask the AI to check its AIC connection again. Check the queue before resending a notification that may already have been delivered.',
   // ---- host.js: 기다림, 접속, 플러그인 화면의 부름 ----
   '저장하는 중입니다': 'Saving',
-  '접속 키가 맞지 않습니다. 터미널에서 aic open 을 실행해 화면을 다시 여세요.': 'The access key does not match. Run aic open in a terminal to open the screen again.',
+  '접속 구분자가 맞지 않습니다. 터미널에서 aic open 을 실행해 화면을 다시 여세요.': 'The connection ID does not match. Run aic open in a terminal to open the screen again.',
   '코어가 {status} 로 답했습니다': 'The core answered {status}',
   '{statusNote}. 기준 {base}': '{statusNote}. Base {base}',
   '기준 {base}': 'Base {base}',
@@ -303,10 +303,10 @@ globalThis.AIC_LANG_EN = {
 
   // ---- host.js: 전체 설정의 참여자(032 47절 4번, rawdev 2026-12-06) ----
   '참여자': 'Participants',
-  '다른 컴퓨터의 사람과 AI 를 더하고 키를 냅니다. 사람이 고치는 동안 커서를 쥐고, 다른 쪽은 요청을 보냅니다.': 'Add people and AIs on other computers and issue their keys. Whoever is editing holds the cursor, and the others send requests.',
+  '다른 컴퓨터의 사람과 AI 를 더하고 접속 구분자를 냅니다. 사람이 고치는 동안 커서를 쥐고, 다른 쪽은 요청을 보냅니다.': 'Add people and AIs on other computers and issue their connection IDs. Whoever is editing holds the cursor, and the others send requests.',
   '{kind}, 이 컴퓨터': '{kind}, this computer',
   '{kind}, 뺌': '{kind}, removed',
-  '새 키': 'New key',
+  '새 접속 구분자': 'New connection ID',
   '빼기': 'Remove',
   '사람 더하기': 'Add a person',
   'AI 더하기': 'Add an AI',
@@ -314,16 +314,16 @@ globalThis.AIC_LANG_EN = {
   '사람의 이름': 'Name of the person',
   '이름을 1자에서 40자까지 적으세요': 'Write a name of 1 to 40 characters',
   '하지 못했습니다': 'Could not do it',
-  '새 키: {name}': 'New key: {name}',
-  '옛 키는 곧바로 쓰지 못하고, 옛 키로 연 화면과 연결은 닫힙니다': 'The old key stops working at once, and screens and connections opened with it are closed',
-  '새 키는 지금 한 번만 보입니다': 'The new key is shown only this once',
+  '새 접속 구분자: {name}': 'New connection ID: {name}',
+  '옛 접속 구분자는 곧바로 쓰지 못하고, 옛 접속 구분자로 연 화면과 연결은 닫힙니다': 'The old connection ID stops working at once, and screens and connections opened with it are closed',
+  '새 접속 구분자는 지금 한 번만 보입니다': 'The new connection ID is shown only this once',
   '빼기: {name}': 'Remove: {name}',
-  '키를 모두 거두고, 열린 화면과 연결을 닫습니다': 'All keys are revoked, and open screens and connections are closed',
+  '접속 구분자를 모두 거두고, 열린 화면과 연결을 닫습니다': 'All its connection IDs are revoked, and open screens and connections are closed',
   '그 참여자가 쥔 커서는 화면이 닫히고 15초 뒤에 빈 상태가 됩니다': 'A cursor this participant holds becomes free 15 seconds after the screens close',
   '그 참여자가 남긴 기록은 그대로 둡니다': 'What this participant wrote stays in the records',
-  '{name} 의 키입니다. 지금 한 번만 보입니다. 상대에게 안전하게 건네세요. 상대는 이 키로 이 코어의 화면을 열거나 AI 를 붙입니다.':
-    'This is the key for {name}. It is shown only this once. Give it to them safely. With this key they open the screen of this core or connect an AI.',
-  '참여자 키': 'Participant key',
+  '{name} 의 접속 구분자입니다. 지금 한 번만 보입니다. 상대에게 안전하게 건네세요. 상대는 이 접속 구분자로 이 코어의 화면을 열거나 AI 를 붙입니다.':
+    'This is the connection ID for {name}. It is shown only this once. Give it to them safely. With it they open the screen of this core or connect an AI.',
+  '참여자의 접속 구분자': 'Participant connection ID',
 
   // ---- host.js 와 index.html: 팁 줄 ----
   '팁': 'Tip',
@@ -347,8 +347,8 @@ globalThis.AIC_LANG_EN = {
   '화면 목록 너비 조절': 'Resize the screen list',
   '오른쪽 칸 너비 조절': 'Resize the right panel',
   '작업 없음': 'No works',
-  '접속 키 없음': 'No access key',
-  '접속 키가 없습니다. 터미널에서 aic open 을 실행하면 접속 키가 붙은 주소로 화면이 열립니다. AI 에게 AIC 를 시작해 달라고 말해도 됩니다.': 'There is no access key. Run aic open in a terminal and the screen opens at the address with the access key. You can also ask your AI to start AIC.',
+  '접속 구분자 없음': 'No connection ID',
+  '접속 구분자가 없습니다. 터미널에서 aic open 을 실행하면 접속 구분자가 붙은 주소로 화면이 열립니다. AI 에게 AIC 를 시작해 달라고 말해도 됩니다.': 'There is no connection ID. Run aic open in a terminal and the screen opens at the address with the connection ID. You can also ask your AI to start AIC.',
 
   // ---- 작업 의도와 메모함 ----
   '기준 {revision}': 'Base {revision}',
@@ -811,7 +811,7 @@ globalThis.AIC_LANG_EN = {
   'id {from} 이 이미 있어 새 id 를 받았습니다': 'Got a new id because id {from} already exists',
   'id {from} 이 이미 있어 {id} 로 넣습니다': 'Will be added as {id} because id {from} already exists',
   '작업 내보내기로 받은 파일(.zip)이나 [전체 내보내기] 로 받은 파일(.sqlite)의 작업물을 모두 이 저장소({storage})에 더합니다. 이 저장소에 있던 작업물은 그대로 둡니다.': 'Adds all works from a file made by a work export (.zip) or by [Export all] (.sqlite) to this storage ({storage}). Works already in this storage stay as they are.',
-  '이름이 같은 작업물이 있으면 가져온 작업물 이름 뒤에 (imported) 를 붙이고, 작업물 id 가 겹치면 새 id 를 줍니다. 접속 키는 가져오지 않습니다. 넣기 전에 무엇을 할지 먼저 보여 드립니다.': 'If a work with the same name exists, "(imported)" is added after the imported work\'s name, and a work whose id is taken gets a new id. Access keys are not imported. You see what will happen before anything is added.',
+  '이름이 같은 작업물이 있으면 가져온 작업물 이름 뒤에 (imported) 를 붙이고, 작업물 id 가 겹치면 새 id 를 줍니다. 접속 구분자는 가져오지 않습니다. 넣기 전에 무엇을 할지 먼저 보여 드립니다.': 'If a work with the same name exists, "(imported)" is added after the imported work\'s name, and a work whose id is taken gets a new id. Connection IDs are not imported. You see what will happen before anything is added.',
   '파일 ': 'File ',
   '고른 파일: {name} ({v2}KB)': 'Chosen file: {name} ({v2}KB)',
   '이 파일에는 작업물이 {length}개 있습니다. 모두 이 저장소에 더합니다.': 'Works in this file: {length}. All of them will be added to this storage.',

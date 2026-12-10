@@ -290,7 +290,7 @@ test('한도: 한 파일의 한도를 넘는 그림은 받지 않는다. 검사�
 
 test('사람 키로는 add_file 에 닿지 못하고 줄이 생기지 않는다. 사람 키는 MCP 세션을 열지 못한다(rawdev 2026-12-09, person-key-mcp.test.ts)', async () => {
   const doc = await work('사람 키');
-  await assert.rejects(connect(humanKey), /This is a person's key/);
+  await assert.rejects(connect(humanKey), /This is a person's connection ID/);
   assert.deepEqual(await list(doc), []);
 });
 

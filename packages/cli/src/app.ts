@@ -63,11 +63,11 @@ export function lanLines(port: number, data: string, humanKey: string, addresses
   const lines = ['Network: this computer and 192.168.x.x (started with --lan)'];
   if (addresses.length === 0) lines.push('No 192.168 address was found on this computer. Other computers can connect when this computer joins a network with a 192.168 address.');
   for (const a of addresses) lines.push(`Screen on this network: ${screenUrl(`http://${a}:${port}`, humanKey)}`);
-  lines.push('Warning: anyone on this network who sees the key can read and change your works. Use --lan only on a network you trust.');
+  lines.push('Warning: anyone on this network who sees the connection ID can read and change your works. Use --lan only on a network you trust.');
   // aic bridge 는 AIC_URL 을 MCP 주소로 그대로 쓰므로 /mcp 를 붙여 적는다. aic watch 와 export-sample 은 끝의 /mcp 를 떼고 쓴다
   const url = `http://${addresses[0] ?? '<192.168 address of this computer>'}:${port}/mcp`;
   lines.push(
-    `To connect an AI on another computer, run aic bridge there with AIC_URL=${url}${addresses.length > 1 ? ' (or another address above)' : ''} and AIC_KEY set to the "ai" key in ${path.join(data, 'keys.json')} of this computer.`,
+    `To connect an AI on another computer, run aic bridge there with AIC_URL=${url}${addresses.length > 1 ? ' (or another address above)' : ''} and AIC_KEY set to the AI's connection ID ("ai") in ${path.join(data, 'keys.json')} of this computer.`,
   );
   return lines;
 }

@@ -2,7 +2,7 @@
 
 커서는 작업마다 지금 개념을 고치는 쪽이 누구인지를 하나로 정하는 장치다. 쥔 쪽은 사람 한 명, AI 대화 하나, 또는 아무도 아닌 빈 상태다. 커서를 쥔 쪽이 고치는 동안 다른 쪽은 화면이 읽기만 되고, 쓰려 하면 거절되면서 쥔 쪽에게 요청이 간다. 사람이 화면에서 하는 일을 AI 가 하나하나 알 필요는 없고, 커서가 넘어갈 때 한 번 맞춘다. 커서를 쓰는 쪽은 셋이다. 호스트 화면의 사람은 위쪽의 [고치기] 로 쥐고 [완료] 로 돌려주며, AI 가 쥔 커서는 띠의 [강제로 가져오기] 로 가져온다. AI 는 MCP 도구로 고치면서 커서를 쥐고 `done` 으로 돌려준다. 코어는 커서의 상태를 메모리에 두고 커서가 필요한 쓰기를 막거나 넘긴다. 플러그인은 커서를 직접 다루지 않고, 호스트가 주는 `capabilities().edit` 로 읽기만 하는 상태를 안다.
 
-2026-12-01 부터 AI 는 참여자가 아니라 AI 대화(MCP 연결) 단위로 커서를 쥔다. 2026-12-06 부터 사람도 참여자(키)마다 커서를 쥐고, 커서는 비어서 시작하며, 이 컴퓨터의 사람이 원격 사람과 AI 를 참여자로 더할 수 있다(032 47절). 이 문서는 그것까지 포함한 지금의 동작을 적는다. 옮기기 자체는 [instances-and-switching.md](instances-and-switching.md), 화면의 띠와 기다림 상자는 [host-screen.md](host-screen.md) 에도 있다.
+2026-12-01 부터 AI 는 참여자가 아니라 AI 대화(MCP 연결) 단위로 커서를 쥔다. 2026-12-06 부터 사람도 참여자(접속 구분자)마다 커서를 쥐고, 커서는 비어서 시작하며, 이 컴퓨터의 사람이 원격 사람과 AI 를 참여자로 더할 수 있다(032 47절). 이 문서는 그것까지 포함한 지금의 동작을 적는다. 옮기기 자체는 [instances-and-switching.md](instances-and-switching.md), 화면의 띠와 기다림 상자는 [host-screen.md](host-screen.md) 에도 있다.
 
 ## 1. 왜 커서를 두었나
 
@@ -78,14 +78,14 @@
 2. **사람이 돌려주기.** 시간으로 돌려주지 않는다. 고치는 중에 고민하는 시간이 있기 때문이다(032 47절 5번). 세 경우에 빈 상태가 되거나 넘어간다.
    - [완료] 를 누른다. 커서가 빈 상태가 된다.
    - 요청에 [허락] 을 누른다. 커서가 요청한 쪽으로 넘어간다.
-   - 그 사람의 화면(그 사람의 키로 연 그 작업의 알림 연결)이 모두 닫히고 15초가 지나도 다시 열리지 않는다. 화면을 새로 고치는 동안 놓이지 않게 하려는 것이다. 시간은 환경 변수 `AIC_CURSOR_SCREEN_GRACE_MS`(밀리초)로 바꾸고 0 이면 화면이 닫혀도 돌려주지 않는다. 그 작업에 화면을 한 번도 연 적이 없는 사람(API 로만 쓰는 쪽)은 이 규칙으로 돌려주지 않는다. 요청한 사람의 화면이 모두 닫힌 뒤 [허락] 으로 그 사람에게 넘어온 커서도 같이 15초를 기다린다.
+   - 그 사람의 화면(그 사람의 접속 구분자로 연 그 작업의 알림 연결)이 모두 닫히고 15초가 지나도 다시 열리지 않는다. 화면을 새로 고치는 동안 놓이지 않게 하려는 것이다. 시간은 환경 변수 `AIC_CURSOR_SCREEN_GRACE_MS`(밀리초)로 바꾸고 0 이면 화면이 닫혀도 돌려주지 않는다. 그 작업에 화면을 한 번도 연 적이 없는 사람(API 로만 쓰는 쪽)은 이 규칙으로 돌려주지 않는다. 요청한 사람의 화면이 모두 닫힌 뒤 [허락] 으로 그 사람에게 넘어온 커서도 같이 15초를 기다린다.
 3. **다른 쪽이 쓰려 할 때.** AI 의 쓰기는 `cursor_with_person`, 다른 사람의 쓰기와 [고치기] 는 `cursor_with_other_person` 으로 거절하고 쥔 사람에게 요청을 접수한다. 쥔 사람의 커서는 누구도 강제로 가져오지 않는다. [강제로 가져오기] 도 `cursor_with_other_person` 으로 거절한다.
    - AI 에게 가는 글: `<이름> is editing this work on the screen and holds the cursor. This request changed nothing. A request for the cursor was sent to <이름>. Tell your user that you are waiting for <이름> to allow it, and send again when it is allowed. If you end your turn, the watch of your conversation wakes you when it is allowed; then continue, or call done right away if nothing is left. Memos can be used even now`
    - 사람에게 가는 코어의 글: `<이름> is editing this work and holds the cursor. This request changed nothing. A request for the cursor was sent to <이름>; the cursor comes to you when <이름> allows it. Memos can be used even now`. 화면은 자기 글 "<이름> 님이 고치는 중입니다. <이름> 님에게 커서를 요청했고, 허락하면 커서가 옵니다. 메모는 지금도 쓸 수 있습니다" 를 보인다.
 4. **요청.** 한 쪽(사람은 참여자, AI 는 대화)마다 하나다. 같은 쪽이 다시 시도해도 처음 요청을 그대로 둔다. 온 차례로 쥔 사람의 화면에 "<이름> 님이 커서를 요청합니다" 와 [허락] [지금은 안 됨] 이 뜬다. AI 대화의 요청은 그 대화의 보이는 이름으로 보인다. 시간 한도는 없다. 쥔 쪽이 바뀌면(돌려주기, 넘기기, 강제로 가져오기, 저절로 풀림) 그 작업의 요청은 모두 지운다.
 5. **[허락].** 커서가 요청한 쪽으로 넘어간다. AI 면 그 대화가 쥐고, 그 대화의 다음 쓰기가 된다.
    - **받은 AI 대화를 깨운다(rawdev 2026-12-09).** `cursor_with_person` 으로 거절된 AI 는 턴을 끝냈을 수 있다. 그러면 허락을 모른 채 커서를 쥐고 있고, 5분이 지나 저절로 풀릴 때까지 아무도 고치지 못한다(8절 5번). 그래서 [허락] 으로 커서를 받은 대화를 그 대화의 watch 가 깨운다. 코어는 깨울 것을 메모리에 두고 대기 읽기(`/api/documents/:id/waiting` 과 `watch-waiting`)의 `cursor` 칸(`{ request, name, at }`)에 싣는다. 그 대화가 그 작업에 요청을 보내거나(어느 도구든) 쥔 쪽이 바뀌면 지운다.
-   - 받는 대화만 깨운다. Codex 대화의 watcher 는 대화 번호(`thread`)가 커서를 받은 세션의 Codex 대화 번호와 같을 때만 받는다. 번호 없이 읽는 `aic watch`(Claude Code 같은 앱)는 받은 세션이 Codex 가 아니고, 그 AI 키의 열린 MCP 세션 가운데 Codex 가 아닌 것이 그 하나뿐일 때만 받고 한 번 가져간다. 어느 watch 의 대화인지 가르지 못하면(Codex 가 아닌 대화가 둘 이상, 대화 번호를 모르는 Codex 대화, MCP 가 아닌 AI 키) 아무도 깨우지 않는다. 그때는 예전처럼 그 대화의 다음 요청이나 5분의 저절로 풀림을 기다린다.
+   - 받는 대화만 깨운다. Codex 대화의 watcher 는 대화 번호(`thread`)가 커서를 받은 세션의 Codex 대화 번호와 같을 때만 받는다. 번호 없이 읽는 `aic watch`(Claude Code 같은 앱)는 받은 세션이 Codex 가 아니고, 그 AI 의 접속 구분자의 열린 MCP 세션 가운데 Codex 가 아닌 것이 그 하나뿐일 때만 받고 한 번 가져간다. 어느 watch 의 대화인지 가르지 못하면(Codex 가 아닌 대화가 둘 이상, 대화 번호를 모르는 Codex 대화, MCP 가 아닌 AI 의 접속 구분자) 아무도 깨우지 않는다. 그때는 예전처럼 그 대화의 다음 요청이나 5분의 저절로 풀림을 기다린다.
    - 깨우는 글(`aic watch`): `<이름> allowed your request for the cursor on work <작업>, so you now hold the cursor. Continue the change you were asked to make. If nothing is left to do, call any tool of this work with done: true right away so the person can edit. Then <다시 켜라는 글>`. Codex 에 넣는 글도 같은 뜻이다. 5분 규칙은 그대로다.
 6. **[지금은 안 됨].** 요청을 지운다. 요청한 쪽의 다음 시도 한 번은 `cursor_request_declined` 로 거절되고(`<이름> declined the request for the cursor. This request changed nothing. Trying again sends a new request. Memos can be used even now`, AI 에게는 `Tell your user.` 가 더 붙는다), 그 뒤의 시도는 새 요청이 된다.
 7. **요청한 사람.** 화면의 띠가 "<이름> 님의 허락을 기다립니다" 와 [요청 취소] 가 된다. [요청 취소] 는 자기 요청을 거둔다.
@@ -109,7 +109,7 @@
 ## 9. [강제로 가져오기]
 
 1. AI 가 쥔 커서만 가져온다. 그 작업의 사람 참여자 누구나(원격 사람도) 띠의 [강제로 가져오기] 를 누를 수 있다. AI 작업은 사람이 언제든 멈출 수 있어야 하기 때문이다. 화면은 먼저 확인 창("AI 에게서 커서를 강제로 가져옵니다", 줄 둘: AI 는 하던 일을 멈추고 다시 읽은 뒤에야 다시 쓴다, 누가 가져왔는지 코어의 기록과 AI 에게 가는 글에 남는다)을 띄우고, [강제로 가져오기] 를 누를 때만 보낸다.
-2. 호스트 API 는 `POST /api/documents/:id/cursor`, 본문 `{ action: "take" }` 이다. 저장하지 않는 상태라 기준 revision 을 받지 않는다. AI 키로 보내면 `PERMISSION_DENIED`("The person takes the cursor on the screen. The AI gives it back by writing done on its last request")다. 응답은 `{ ok: true, cursor, taken }` 이고, 비어 있거나 이미 자기가 쥐었으면 `taken` 이 false 다. 다른 사람이 쥐었으면 `cursor_with_other_person`(`... A cursor held by a person is not taken back by force. Press [Edit] to send a request`)으로 거절한다.
+2. 호스트 API 는 `POST /api/documents/:id/cursor`, 본문 `{ action: "take" }` 이다. 저장하지 않는 상태라 기준 revision 을 받지 않는다. AI 의 접속 구분자로 보내면 `PERMISSION_DENIED`("The person takes the cursor on the screen. The AI gives it back by writing done on its last request")다. 응답은 `{ ok: true, cursor, taken }` 이고, 비어 있거나 이미 자기가 쥐었으면 `taken` 이 false 다. 다른 사람이 쥐었으면 `cursor_with_other_person`(`... A cursor held by a person is not taken back by force. Press [Edit] to send a request`)으로 거절한다.
 3. 가져온 사람이 커서를 쥔다. 다 고치면 [완료] 로 돌려준다.
 4. **누가 가져왔는지.** 코어의 기록(`aic start` 의 출력)에 한 줄 `Cursor: <이름> (<참여자 id>) pressed Force take back on work <작업 id>; <label> had the cursor` 를 남기고, 그 AI 의 `cursor_taken` 거절 글에 `(<이름> pressed Force take back)` 를 넣는다. 작업 기록(revision)에는 남기지 않는다. 커서는 저장하지 않는 상태이기 때문이다(2절 2번).
 5. 가져오면 쥐고 있던 대화와, 코어를 켠 뒤 그 작업에 요청을 보낸 모든 AI 대화가 다시 읽기 전까지 커서가 필요한 쓰기를 하지 못한다(`cursor_taken`). 쥐고 있던 대화 하나만 막으면 다른 대화가 바로 커서를 가져가기 때문이다. 그 대화가 `read_changes` 나 `read_concept` 로 다시 읽으면 풀린다. 다시 읽는 대화의 것만 푼다. 이 표시가 없으면 하던 일을 잇는 AI 의 다음 요청이 커서를 다시 가져간다.
@@ -118,7 +118,7 @@
 
 ## 10. 화면의 커서 버튼(호스트 API)
 
-`POST /api/documents/:id/cursor` 의 `action` 이다. 그 작업의 사람 참여자만 보낸다(AI 키는 `PERMISSION_DENIED`). 저장하지 않는 상태라 기준 revision 을 받지 않는다. 응답은 `{ ok: true, cursor, changed }` 이고 `changed` 는 무엇이 바뀌었는지다.
+`POST /api/documents/:id/cursor` 의 `action` 이다. 그 작업의 사람 참여자만 보낸다(AI 의 접속 구분자는 `PERMISSION_DENIED`). 저장하지 않는 상태라 기준 revision 을 받지 않는다. 응답은 `{ ok: true, cursor, changed }` 이고 `changed` 는 무엇이 바뀌었는지다.
 
 | action | 버튼 | 하는 일 |
 | --- | --- | --- |
@@ -134,17 +134,17 @@
 
 ## 11. 붙어 있는 참여자
 
-1. **사람.** 그 사람의 키로 그 작업의 알림(SSE)을 받는 화면이 하나 이상 있으면 붙어 있다. 화면이 몇 개인지는 보지 않는다(`cursor/presence.ts` 의 `Presence`).
-2. **AI.** 코어를 켠 뒤 그 작업에 요청을 보냈고 MCP 연결이 열려 있는 대화 하나가 한 줄이다. MCP 가 아닌 AI 키의 요청은 연결이 없으므로 넣지 않는다.
+1. **사람.** 그 사람의 접속 구분자로 그 작업의 알림(SSE)을 받는 화면이 하나 이상 있으면 붙어 있다. 화면이 몇 개인지는 보지 않는다(`cursor/presence.ts` 의 `Presence`).
+2. **AI.** 코어를 켠 뒤 그 작업에 요청을 보냈고 MCP 연결이 열려 있는 대화 하나가 한 줄이다. MCP 가 아닌 AI 의 접속 구분자의 요청은 연결이 없으므로 넣지 않는다.
 3. 커서를 쥔 쪽은 붙어 있지 않아도 넣는다. 사람이 먼저이고 id 차례, AI 대화는 처음 본 차례다. 코어의 메모리에만 둔다.
-4. **모양(`PresenceView`).** `participant`, `kind`, `name`, AI 대화면 `label`, `holding`(커서를 쥐었는가), `self`(읽는 쪽 자신인가. AI 는 같은 MCP 연결), AI 가 `doing` 칸에 마지막으로 적은 한 줄 `doing`(`text`, `at`)이다. 주소와 키는 싣지 않는다.
+4. **모양(`PresenceView`).** `participant`, `kind`, `name`, AI 대화면 `label`, `holding`(커서를 쥐었는가), `self`(읽는 쪽 자신인가. AI 는 같은 MCP 연결), AI 가 `doing` 칸에 마지막으로 적은 한 줄 `doing`(`text`, `at`)이다. 주소와 접속 구분자는 싣지 않는다.
 5. `GET /api/documents/:id/instances` 와 `describe_document` 의 `presence` 칸에 있다. 한 사람의 첫 화면이 열리거나 마지막 화면이 닫힐 때, 그리고 커서를 쥔 쪽이 바뀔 때 알림 `presence` 가 간다.
 
 ## 12. 여러 AI 대화(2026-12-01)
 
 ### 12.1 왜 대화마다 나누나
 
-모든 AI 는 참여자 `ai-1` 하나로 코어에 붙는다. 데이터 폴더의 `keys.json` 에는 사람 키(`human-1`)와 AI 키(`ai-1`)가 하나씩만 있다(AiAkiv evt_55b40fcb04b1476f92ad163faf3e1975). 그래서 rawdev 가 Claude 와 Codex 를 오가며 같은 작업을 고칠 때 코어는 둘을 같은 쪽으로 보았고, 한 대화가 쥔 커서를 다른 대화가 확인 없이 가져가 둘의 변경이 섞였다. rawdev 가 "커서를 통한 멀티 작업 방어를 넣는게 나을 것 같아", "커서에 ip+앱+세션 번호 를 기록하면 안돼?", "그대로 만들어" 라고 정했다. 그때는 참여자를 나누는 일을 크다고 보고 커서만 대화 단위로 나눴다. 2026-12-06 에 원격 참여자를 더하는 방법이 생겼지만(13절), 이 컴퓨터의 AI 는 지금도 `ai-1` 하나이고 대화로 가른다.
+모든 AI 는 참여자 `ai-1` 하나로 코어에 붙는다. 데이터 폴더의 `keys.json` 에는 사람의 접속 구분자(`human-1`)와 AI 의 접속 구분자(`ai-1`)가 하나씩만 있다(AiAkiv evt_55b40fcb04b1476f92ad163faf3e1975). 그래서 rawdev 가 Claude 와 Codex 를 오가며 같은 작업을 고칠 때 코어는 둘을 같은 쪽으로 보았고, 한 대화가 쥔 커서를 다른 대화가 확인 없이 가져가 둘의 변경이 섞였다. rawdev 가 "커서를 통한 멀티 작업 방어를 넣는게 나을 것 같아", "커서에 ip+앱+세션 번호 를 기록하면 안돼?", "그대로 만들어" 라고 정했다. 그때는 참여자를 나누는 일을 크다고 보고 커서만 대화 단위로 나눴다. 2026-12-06 에 원격 참여자를 더하는 방법이 생겼지만(13절), 이 컴퓨터의 AI 는 지금도 `ai-1` 하나이고 대화로 가른다.
 
 ### 12.2 대화를 가리는 방법
 
@@ -154,7 +154,7 @@
    - IP 는 그 MCP 연결을 연 요청의 주소다.
 3. 같은 대화인지는 참여자와 세션 번호로만 가린다. 앱 이름과 IP 는 보여 주는 값이다. 앱 이름은 앱이 스스로 알리는 값이라 이 컴퓨터 안의 AI 끼리 차례를 지키는 데 쓰고 보안 장치로 쓰지 않는다.
 4. 코어는 보통 127.0.0.1 에서만 받으므로 IP 가 늘 같다. 그래서 `CursorView` 에는 loopback 이 아닐 때만 `ip` 를 싣는다.
-5. 세션 번호가 없는 AI 키의 요청(MCP 가 아닌 호스트 API)은 참여자마다 대화 하나로 본다.
+5. 세션 번호가 없는 AI 의 접속 구분자의 요청(MCP 가 아닌 호스트 API)은 참여자마다 대화 하나로 본다.
 
 ### 12.3 보이는 이름
 
@@ -177,7 +177,7 @@
 | 쥔 대화의 MCP 세션이 코어에서 닫힘 | 빈 상태가 된다. 다시 읽으라는 표시는 붙이지 않는다 |
 | 쥔 대화의 참여자를 뺌(13절) | 빈 상태가 된다 |
 
-1. **세션이 닫히는 때.** 코어가 MCP 세션 닫기(HTTP DELETE)를 받거나, 참여자의 키를 거두어 코어가 그 세션을 닫거나, 코어가 끝날 때다. 대화를 닫거나, 앱이 MCP 를 다시 붙이거나, bridge 가 다시 연결하면 생긴다. 다시 붙은 같은 대화가 "다른 대화가 고치는 중" 으로 막히지 않게 하려는 것이다.
+1. **세션이 닫히는 때.** 코어가 MCP 세션 닫기(HTTP DELETE)를 받거나, 참여자의 접속 구분자를 거두어 코어가 그 세션을 닫거나, 코어가 끝날 때다. 대화를 닫거나, 앱이 MCP 를 다시 붙이거나, bridge 가 다시 연결하면 생긴다. 다시 붙은 같은 대화가 "다른 대화가 고치는 중" 으로 막히지 않게 하려는 것이다.
 2. 세션이 닫히면 그 대화의 기록(요청을 보낸 대화 목록, 다시 읽어야 하는 표시, 보이는 이름, 그 대화가 보낸 요청)도 지운다. 닫힌 세션은 요청을 다시 보내지 못하기 때문이다.
 3. 쥔 대화의 연결이 이미 닫혔으면 다른 대화의 쓰기는 거절하지 않고 그 대화가 커서를 쥔다.
 4. 연결이 끊긴 것을 코어가 모르면 5분과 [강제로 가져오기] 가 남는다.
@@ -191,7 +191,7 @@
 
 ### 12.7 보낸 선택도 대화마다 맡는다(2026-12-07)
 
-1. 사람이 보낸 선택은 같은 AI 키의 대화 가운데 `read_selection` 으로 먼저 읽은 대화가 맡는다. 다른 대화는 "이미 다른 대화가 맡았다" 는 한 줄만 받는다. 대화를 가리는 단위는 12.2절과 같은 MCP 세션이다. rawdev 의 말은 "“고치는 방법(제안) : 먼저 읽은 대화가 맡습니다.” 으로 수정" 이다.
+1. 사람이 보낸 선택은 같은 AI 의 접속 구분자의 대화 가운데 `read_selection` 으로 먼저 읽은 대화가 맡는다. 다른 대화는 "이미 다른 대화가 맡았다" 는 한 줄만 받는다. 대화를 가리는 단위는 12.2절과 같은 MCP 세션이다. rawdev 의 말은 "“고치는 방법(제안) : 먼저 읽은 대화가 맡습니다.” 으로 수정" 이다.
 2. 맡은 대화의 세션이 코어에서 닫히면(12.5절 1번, 12.6절) 다음에 읽는 대화가 맡는다. 커서처럼 5분으로 풀리지는 않는다. 선택은 커서와 달리 그 선택을 적지 않은 쓰기를 막지 않으므로 다른 대화를 기다리게 하지 않기 때문이다.
 3. 자세한 동작과 한계는 [ai-tools.md](ai-tools.md) 5.6절에 있다.
 4. `apply_operation` 이나 `import_data` 의 `selection` 에 선택 id 를 적은 대화도 읽은 대화처럼 그 선택을 맡고, 다른 대화가 맡은 선택을 적은 쓰기는 아무것도 바꾸지 않고 같은 한 줄로 거절된다(rawdev 2026-12-09).
@@ -199,25 +199,25 @@
 ## 13. 원격 참여자(2026-12-06)
 
 1. **누가 더하나.** 이 컴퓨터의 사람이 전체 설정의 "참여자" 칸에서 사람이나 AI 를 더한다. 작업자가 스스로 붙는 방법은 없다. AIC 를 다시 켜지 않는다.
-2. **어디서 되나.** 참여자 API 는 이 컴퓨터의 사람(`human-1`) 키로, 이 컴퓨터(loopback)에서 연결했고, `Host` 와 `Origin` 이 있으면 이 코어의 `127.0.0.1` 이나 `localhost` 주소일 때만 받는다(`--lan` 으로 켜도 같다)(`auth/participants.ts` 의 `participantsRefusal`). 원격 사람과 AI 의 키, AI 키, 다른 주소는 403 이다.
+2. **어디서 되나.** 참여자 API 는 이 컴퓨터의 사람(`human-1`)의 접속 구분자로, 이 컴퓨터(loopback)에서 연결했고, `Host` 와 `Origin` 이 있으면 이 코어의 `127.0.0.1` 이나 `localhost` 주소일 때만 받는다(`--lan` 으로 켜도 같다)(`auth/participants.ts` 의 `participantsRefusal`). 원격 사람과 AI 의 접속 구분자, 이 컴퓨터 AI 의 접속 구분자, 다른 주소는 403 이다.
 3. **API.**
 
    | 요청 | 하는 일 |
    | --- | --- |
-   | `GET /api/participants` | 목록. 줄마다 `id`, `kind`, `name`, `local`(기본 참여자), `active`(거두지 않은 키가 있음) |
-   | `POST /api/participants` `{ kind, name }` | 더하고 첫 키를 낸다. 응답에 `participant` 와 `key` |
-   | `POST /api/participants/<id>/key` | 옛 키를 모두 거두고 새 키를 낸다. 뺀 참여자도 다시 쓸 수 있게 된다 |
-   | `POST /api/participants/<id>/remove` | 키를 모두 거둔다. 참여자 줄은 기록을 위해 남긴다 |
+   | `GET /api/participants` | 목록. 줄마다 `id`, `kind`, `name`, `local`(기본 참여자), `active`(거두지 않은 접속 구분자가 있음) |
+   | `POST /api/participants` `{ kind, name }` | 더하고 첫 접속 구분자를 낸다. 응답에 `participant` 와 `key` |
+   | `POST /api/participants/<id>/key` | 옛 접속 구분자를 모두 거두고 새 접속 구분자를 낸다. 뺀 참여자도 다시 쓸 수 있게 된다 |
+   | `POST /api/participants/<id>/remove` | 접속 구분자를 모두 거둔다. 참여자 줄은 기록을 위해 남긴다 |
 
    - id 는 `remote-<n>` 이고, 열린 모든 저장소에서 쓰지 않은 다음 번호다. 뺀 참여자의 번호도 다시 쓰지 않는다.
-   - 이름은 제어 문자를 빈칸으로 바꾸고 이어진 빈칸을 하나로 줄여 앞뒤를 자른 뒤 1자에서 40자까지다. 틀리면 `{ ok: false, error: "INVALID_INPUT" }` 이다. 기본 참여자(`human-1`, `ai-1`)는 새 키와 빼기를 하지 못한다. 그 키는 데이터 폴더의 `keys.json` 이 갖는다.
-4. **키.** 응답에 한 번만 싣고, 파일과 기록에 쓰지 않는다. 저장소에는 해시만 둔다(`Auth.issue`). 화면은 키를 한 번 보이고, 설정 창을 닫으면 버린다.
-5. **거두면 곧바로 끊는다.** [새 키] 와 [빼기] 는 그 참여자의 열린 알림 연결과 MCP 세션을 곧바로 닫는다. 알림 연결은 요청을 다시 보내지 않으므로, 끊지 않으면 거둔 키로 연 화면이 알림을 계속 받기 때문이다. 다음 요청은 키 확인에서 401 로 거절된다.
+   - 이름은 제어 문자를 빈칸으로 바꾸고 이어진 빈칸을 하나로 줄여 앞뒤를 자른 뒤 1자에서 40자까지다. 틀리면 `{ ok: false, error: "INVALID_INPUT" }` 이다. 기본 참여자(`human-1`, `ai-1`)는 새 접속 구분자와 빼기를 하지 못한다. 그 접속 구분자는 데이터 폴더의 `keys.json` 이 갖는다.
+4. **접속 구분자.** 응답에 한 번만 싣고, 파일과 기록에 쓰지 않는다. 저장소에는 해시만 둔다(`Auth.issue`). 화면은 접속 구분자를 한 번 보이고, 설정 창을 닫으면 버린다.
+5. **거두면 곧바로 끊는다.** [새 접속 구분자] 와 [빼기] 는 그 참여자의 열린 알림 연결과 MCP 세션을 곧바로 닫는다. 알림 연결은 요청을 다시 보내지 않으므로, 끊지 않으면 거둔 접속 구분자로 연 화면이 알림을 계속 받기 때문이다. 다음 요청은 접속 구분자 확인에서 401 로 거절된다.
 6. **빼면.** 그 참여자의 붙어 있는 표시, 요청, 대화 기록을 곧바로 지운다. 그 참여자의 AI 대화가 쥔 커서는 곧바로 빈 상태가 되고, 그 사람이 쥔 커서는 화면이 닫힌 것과 같이 15초 뒤 빈 상태가 된다. 다른 사람이 쥔 커서를 덮어쓰는 방법은 이것뿐이다.
-7. **저장소.** 참여자 줄은 기본 저장소와 열린 모든 저장소에 넣고, 나중에 열리는 저장소는 열 때 기본 저장소의 줄을 받는다. 키의 해시는 기본 저장소에만 둔다(032 47.1절 2번).
+7. **저장소.** 참여자 줄은 기본 저장소와 열린 모든 저장소에 넣고, 나중에 열리는 저장소는 열 때 기본 저장소의 줄을 받는다. 접속 구분자의 해시는 기본 저장소에만 둔다(032 47.1절 2번).
 8. **작업의 갈래.** 원격 참여자가 이미 있는 작업에 처음 요청하면 공통 history 의 끝에서 그 참여자의 갈래를 만든다(`Engine.joinWork`, 032 47.1절 1번). 참여자 화면에서 더한 `remote-<n>` 만 들인다.
 9. **이 컴퓨터에서만 하는 일(032 47절 9번, draft_participant_cursor.md 2.3절).** 코어를 켠 컴퓨터의 경로, 폴더, 저장소, 설치한 코드에 닿는 일은 이 컴퓨터의 참여자만 한다.
-   - **판단.** 기본 참여자(`human-1`, `ai-1`)이고 연결이 이 컴퓨터(loopback)에서 온 것이 이 컴퓨터의 참여자다(`onThisComputer`). 원격 참여자의 키는 이 컴퓨터에서 연결해도 원격이고, `--lan` 으로 다른 컴퓨터에서 `human-1` 이나 `ai-1` 의 키로 붙어도 원격이다. HTTP 는 소켓의 주소, MCP 는 세션을 열 때의 주소를 본다. 주소를 모르는 연결도 원격이다.
+   - **판단.** 기본 참여자(`human-1`, `ai-1`)이고 연결이 이 컴퓨터(loopback)에서 온 것이 이 컴퓨터의 참여자다(`onThisComputer`). 원격 참여자의 접속 구분자는 이 컴퓨터에서 연결해도 원격이고, `--lan` 으로 다른 컴퓨터에서 `human-1` 이나 `ai-1` 의 접속 구분자로 붙어도 원격이다. HTTP 는 소켓의 주소, MCP 는 세션을 열 때의 주소를 본다. 주소를 모르는 연결도 원격이다.
    - **거절.** HTTP 는 `403 { ok: false, error: "PERMISSION_DENIED", reason: "local_only", summary }` 이고, MCP 도구는 같은 `error`, `reason`, `summary` 로 거절한다.
      - MCP: `add_file`, `set_work_folder`, `save_output` 의 `to_folder: true` 와 `output`(이미 저장한 결과물을 폴더에 쓰기). 그냥 `save_output` 은 된다.
      - 참여자: `/api/participants` 와 그 아래 전부(2번).
@@ -246,7 +246,7 @@
 6. **기다림 상자.** 커서가 AI 에게 있는 동안 띠 아래에 기다림 상자가 열린다. "AI 가 작업한 시간"(커서가 AI 에게 간 때부터), AI 의 마지막 요청(도구를 사람의 말로 적은 것), AI 가 `doing` 칸에 적은 한 줄을 보인다. AI 의 요청이 2분 넘게 없으면 "AI 의 요청이 2분 넘게 없습니다. 끝난 것 같으면 [강제로 가져오기] 를 누릅니다" 를 보인다. 사람이 쥔 때는 열지 않는다.
 7. **팁 줄.** 사람이 AI 를 기다리는 동안이므로 팁 줄이 다시 열린다. 내장 팁 가운데 둘이 커서와 관련 있다("AI 가 작업하는 동안에도 메모는 쓸 수 있습니다.", "AI 가 작업하는 동안 기다리지 않고 지금 고치려면 위쪽 띠의 [강제로 가져오기] 를 누르세요.").
 8. **알림.** 화면은 알림 `cursor` 와 `presence` 를 받으면 `/instances` 를 다시 읽는다.
-9. **참여자 칸.** 전체 설정에 "참여자" 칸이 있다. 줄마다 이름, id, 종류(기본 참여자는 "이 컴퓨터", 뺀 참여자는 "뺌")와 원격 참여자의 [새 키] [빼기] 가 있고, 아래에 [+ 사람] [+ AI] 가 있다. 더하거나 새 키를 내면 키가 한 번 보인다(읽기만 하는 칸, 누르면 모두 선택). [새 키] 와 [빼기] 는 확인 창을 먼저 띄운다.
+9. **참여자 칸.** 전체 설정에 "참여자" 칸이 있다. 줄마다 이름, id, 종류(기본 참여자는 "이 컴퓨터", 뺀 참여자는 "뺌")와 원격 참여자의 [새 접속 구분자] [빼기] 가 있고, 아래에 [+ 사람] [+ AI] 가 있다. 더하거나 새 접속 구분자를 내면 접속 구분자가 한 번 보인다(읽기만 하는 칸, 누르면 모두 선택). [새 접속 구분자] 와 [빼기] 는 확인 창을 먼저 띄운다.
 10. **영어 화면.** 화면의 글은 한국어 원문을 열쇠로 두고 영어 글은 `lang-en.js` 에 있다. [고치기] 는 "Edit", [완료] 는 "Done", [강제로 가져오기] 는 "Force take back", "<이름> 님이 커서를 요청합니다" 는 "<name> requests write access", [허락] 은 "Allow", [지금은 안 됨] 은 "Not now", "<이름> 님의 허락을 기다립니다" 는 "Waiting for <name>", [요청 취소] 는 "Cancel", 자기 자신은 "You" 다. 앞에서 [가져오기] 는 파일의 [가져오기] 와 다른 영어로 옮기려고 문맥 `cursor` 를 붙여 찾았지만, [강제로 가져오기] 는 두 뜻이 아니므로 문맥 없이 찾는다.
 11. **커서를 쥐고 있다는 줄(2026-12-07).** 이 사람이 연 작업의 커서를 쥐고 있는 동안 팁 줄 바로 아래에 "지금 이 작업의 커서를 쥐고 있습니다. 쥐고 있는 동안 AI 는 고칠 수 없고, 커서는 저절로 AI 에게 넘어가지 않습니다. 다 고쳤으면 [완료] 를 누르세요." 를 한 줄로 보인다. 팁 줄이 닫혀 있어도 같은 곳에 나온다. [완료] 는 1번 버튼의 실제 이름을 넣고, 영어 화면에서는 "You hold the cursor of this work. While you hold it, the AI cannot edit, and the cursor does not pass to the AI by itself. Press [Done] when you finish." 다. 닫기 버튼은 없고, [완료] 로 돌려주거나 [허락] 으로 넘기거나 참여자를 빼서(13절 6번) 이 사람이 쥐지 않게 되면 사라진다. 5번의 요청 띠가 함께 나와도 둘 다 둔다. 사람의 커서는 시간으로 돌려주지 않는데(6절 2번) 1번의 [완료] 만으로는 쥐고 있는 줄 알아채기 어려워서, rawdev 가 08:50 부터 09:20 까지 모르고 쥐고 있다가 Codex 의 쓰기로 요청 띠가 떴다. rawdev 의 말은 "현재 팁보여주는 화면 바로 밑에 현재 편집권를 쥐고 있고 자동으로 ai에게 넘어가지 않는다고 말해주는게 좋을 것 같아" 다. 자세한 모양은 [host-screen.md](host-screen.md) 5절 6번에 있다.
 
@@ -269,13 +269,13 @@ GUIDE 의 "Cursor" 단락이 AI 에게 알리는 것은 다섯이다.
 3. `answer_switch`, [그만 기다리기], `aic watch` 의 옮기기 깨우기는 커서를 끈 코어와 옛 코어가 남긴 제안을 위해 남아 있다.
 4. 같은 앱의 같은 대화라도 MCP 연결이 다르면(다시 붙음) 다른 대화로 본다. 그래서 다시 붙을 때 세션을 닫아 커서를 풀도록 했다.
 5. 실제 Claude Code 와 Codex 를 오가는 상황으로는 아직 써 보지 않았다. 시험은 MCP 클라이언트 둘과 실제 bridge 자식 프로세스로 했다(AiAkiv evt_1e5205aacf804655b6ea22b1a6a0cc83).
-6. **원격 참여자의 권한(보안 단계에서 정함).** 이 컴퓨터의 경로, 폴더, 저장소, 설치한 코드에 닿는 일은 13절 9번으로 막았다. 원격 참여자는 모든 작업을 볼 수 있고, 작업 목록이나 첫 화면을 읽으면 읽은 작업마다 갈래가 생긴다. 키를 안전하게 건네는 방법, 연결 암호화, 키의 기한도 정하지 않았다. 다른 컴퓨터는 지금처럼 `--lan` 으로 켰을 때만 붙는다.
+6. **원격 참여자의 권한(보안 단계에서 정함).** 이 컴퓨터의 경로, 폴더, 저장소, 설치한 코드에 닿는 일은 13절 9번으로 막았다. 원격 참여자는 모든 작업을 볼 수 있고, 작업 목록이나 첫 화면을 읽으면 읽은 작업마다 갈래가 생긴다. 접속 구분자를 안전하게 건네는 방법, 연결 암호화, 접속 구분자의 기한도 정하지 않았다. 다른 컴퓨터는 지금처럼 `--lan` 으로 켰을 때만 붙는다.
 7. 원격 참여자의 번호는 열린 저장소에서만 찾는다. `remote-<n>` 을 가진 저장소가 열리지 않은 때 더하면 그 번호를 다시 쓸 수 있다.
 8. 사람의 15초 규칙은 그 작업에 화면을 연 적이 있는 사람에게만 쓴다. 화면 없이 API 로만 쥔 사람은 [완료] 나 [허락] 이나 빼기로만 돌려준다.
 9. 사람이 몇 개의 화면을 열었는지(`screens`)는 원격 사람의 화면도 함께 센 수다. 중개기가 이것으로 "사람의 화면이 열려 있는가" 를 본다.
 10. 플러그인의 설명서 몇 개(`packages/plugin-plan`, `packages/plugin-png`, `packages/plugin-process-log` 의 `docs/manual.md`)는 아직 [가져오기](Take back)라고 적는다.
 11. **이 컴퓨터에서만 하는 일의 한계.** 원격 참여자는 파일을 넣지 못한다. 경로 대신 내용을 보내는 방법은 나중에 정한다(draft 2.3절 5번). AI 의 안내문(GUIDE)은 원격 AI 에게도 작업 폴더와 `add_file` 을 설명하고, 원격 AI 가 그 도구를 부르면 거절 글이 까닭을 알린다. 외부 연결 시작은 플러그인 화면의 일로 보고 원격에게 두었는데, 확인하면 이 컴퓨터의 연결 정의 파일에 manifest 의 연결을 더한다. 그 OAuth 승인이 원격 사람의 브라우저에서 끝나는지는 확인하지 않았다. 언어 바꾸기는 코어 전체의 설정이지만 원격에게 두었다. 화면은 처음 화면을 읽기 전과 `local` 을 주지 않는 옛 코어에서는 이 컴퓨터의 화면으로 그린다.
-12. **[허락] 의 깨우기가 닿지 않는 대화(rawdev 2026-12-09).** 6절 5번처럼 코어가 어느 watch 의 대화인지 가르지 못하면 깨우지 않는다. Claude Code 대화 둘이 같은 AI 키로 붙어 있으면 둘 다 깨지 않고, 커서를 받은 대화의 다음 요청이나 5분을 기다린다. 다른 대화를 깨우지 않으려고 고른 것이다. `aic watch` 가 대화를 알리는 방법(대화 번호나 세션)이 생기면 풀린다.
+12. **[허락] 의 깨우기가 닿지 않는 대화(rawdev 2026-12-09).** 6절 5번처럼 코어가 어느 watch 의 대화인지 가르지 못하면 깨우지 않는다. Claude Code 대화 둘이 같은 AI 의 접속 구분자로 붙어 있으면 둘 다 깨지 않고, 커서를 받은 대화의 다음 요청이나 5분을 기다린다. 다른 대화를 깨우지 않으려고 고른 것이다. `aic watch` 가 대화를 알리는 방법(대화 번호나 세션)이 생기면 풀린다.
 
 ## 17. 코드 위치
 
@@ -288,8 +288,8 @@ GUIDE 의 "Cursor" 단락이 AI 에게 알리는 것은 다섯이다.
 - `packages/core/src/mcp/mcp.ts`: 대화 정보(`connection`), `done` 처리(`releaseCursor`), 요청 싣기(`cursorRequests`), 요청마다 `touch`, 원격 AI 의 거절과 빼기(`local`, `localOnlyError`, `remoteReply`).
 - `packages/core/src/reads/reads.ts`: `read_concept` 와 `read_changes` 의 다시 읽기(`reread`), `/instances` 와 `describe_document` 의 `cursor` 와 `presence` 칸.
 - `packages/core/src/switch/switch.ts`, `packages/core/src/undo/undo.ts`, `packages/core/src/link/links.ts`: 옮기기, 사람의 되돌리기, 외부 연결 갱신과 관찰의 커서 검사(`Links.requireEditing`).
-- `packages/core/src/host/server.ts`: `POST /api/documents/:id/cursor`, 대기 읽기의 `cursor` 칸과 받는 대화 가르기(`cursorOwner`), 참여자 API(`handleParticipants`), 키를 거둘 때 연결 끊기(`cutConnections`), 알림 연결의 붙어 있는 표시, MCP 세션이 닫힐 때 `cursors.closed`, 세션이 열려 있는지(`connectionOpen`), 원격의 거절과 빼기(`localCaller`, `localOnly`, `startFor`, `remoteAdvisory`, `forRemote`).
-- `packages/core/src/store/routing.ts`: 열린 모든 저장소의 참여자(`allParticipants`), 키 거두기(`revokeKeysOf`), 키가 있는 참여자(`keyedParticipants`).
+- `packages/core/src/host/server.ts`: `POST /api/documents/:id/cursor`, 대기 읽기의 `cursor` 칸과 받는 대화 가르기(`cursorOwner`), 참여자 API(`handleParticipants`), 접속 구분자를 거둘 때 연결 끊기(`cutConnections`), 알림 연결의 붙어 있는 표시, MCP 세션이 닫힐 때 `cursors.closed`, 세션이 열려 있는지(`connectionOpen`), 원격의 거절과 빼기(`localCaller`, `localOnly`, `startFor`, `remoteAdvisory`, `forRemote`).
+- `packages/core/src/store/routing.ts`: 열린 모든 저장소의 참여자(`allParticipants`), 접속 구분자 거두기(`revokeKeysOf`), 접속 구분자가 있는 참여자(`keyedParticipants`).
 - `packages/cli/src/watch.ts`, `packages/cli/src/watch-codex.ts`: [허락] 의 깨우는 글(`cursorWakeLine`, `codexWakeMessage` 의 `cursor`).
 - `packages/core/src/link/relay.ts`: 그 화면의 최근 성공한 호출(`callSeen`, `RELAY_SEEN_MS`).
 - `packages/cli/src/bridge.ts`: 끝날 때 세션 닫기(`endSession`, `END_SESSION_TIMEOUT_MS`).

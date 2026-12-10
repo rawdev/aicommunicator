@@ -97,7 +97,7 @@ Usage
   aic export-sample <work id> --out <file>
                                Export the history of a work as a plugin sample file (aic-sample/1). Participant names
                                become "Person" and "AI", and definitions and credentials of external connections are left
-                               out. If the core at --port (or AIC_URL) answers with the key in --data, it is used.
+                               out. If the core at --port (or AIC_URL) accepts the connection ID in --data, it is used.
                                Otherwise a core is started in the background
   aic copy-db --to <DSN> [--from <DSN>]
                                Copy every table of the storage DB into an empty DB and check that row counts and bytes
@@ -111,7 +111,7 @@ Usage
   aic export --out <file> [--storage <name>]
                                Export every work in a storage to one SQLite file (the [Export all] button on the screen).
                                Without --storage, the default storage is used. An existing file is not overwritten.
-                               Access keys, originals of large files and files in work folders are left out
+                               Connection IDs, originals of large files and files in work folders are left out
   aic export <work id> --out <file> [--originals] [--folder-files]
                                Export one work with its artifacts (text, files made by plugins, images in notes). If the
                                file name ends in .zip, you get the same zip bundle as the work export on the screen (the
@@ -175,7 +175,7 @@ Common options
   --data <folder>              Default ${defaultDataDir()} (AIC_HOME also changes it)
 
 start options: --db <DSN>, --connections <file>, --secrets <file>, --lan (also accept the screen and AIs from other
-             computers on 192.168.x.x. The core uses plain http, so anyone on that network who sees the key can read and
+             computers on 192.168.x.x. The core uses plain http, so anyone on that network who sees the connection ID can read and
              change your works. Use it only on a network you trust)
 setup options: --scope user|local|project (claude-code), --config <file> (claude-desktop)
 watch options: --document <work id>, --timeout <seconds> (no time limit if left out)
@@ -298,7 +298,7 @@ async function cmdStart(l: Layout, args: string[]) {
   // run.json 의 주소나 켤 포트에서 코어가 답하는데 이 데이터 폴더의 키를 거절하면 새로 켜지 않는다(2026-12-08). 꺼진 것이 아니라 다른 데이터
   // 폴더로 켠 코어이거나, Store 판 앱이 갈라 놓은 사본의 키다. 켜면 한 데이터 폴더에 코어가 둘이 되거나 사본의 저장소를 연다
   await refuseIfKeyRejected(data, port).catch((e: Error) => {
-    if (logPath) noteExitReason('a core that does not accept the key of this data folder answers');
+    if (logPath) noteExitReason('a core that does not accept the connection ID of this data folder answers');
     throw e;
   });
   if (values.background) {
@@ -376,7 +376,7 @@ async function cmdOpen(l: Layout, args: string[]) {
   const { port, data } = common(values);
   const info = await ensureRunning(l, data, port);
   const keys = readKeys(data);
-  if (!keys) fail(`The key file is missing: ${data}`);
+  if (!keys) fail(`keys.json with the connection IDs is missing: ${data}`);
   const url = screenUrl(info.url, keys.human);
   console.log(`Screen: ${url}`);
   if (!values.print) openBrowser(url);
@@ -425,7 +425,7 @@ async function cmdStatus(args: string[]) {
   }
   if (refused) {
     console.log(
-      `The core at ${refused.url} (process ${refused.runPid} in run.json) answers, but it does not accept the key of this data folder. It may be a core started with a different data folder, or a Microsoft Store chat app may be using its own copy of this data folder. AIC does not start a new core while it answers, and aic stop will not stop it.`,
+      `The core at ${refused.url} (process ${refused.runPid} in run.json) answers, but it does not accept the connection ID of this data folder. It may be a core started with a different data folder, or a Microsoft Store chat app may be using its own copy of this data folder. AIC does not start a new core while it answers, and aic stop will not stop it.`,
     );
     for (const line of asks) console.log(line);
     return;
@@ -481,11 +481,11 @@ async function cmdBridge(l: Layout, args: string[]) {
   const resolve = async () => {
     const url = fixed ?? `${values['no-start'] ? (readRun(data)?.url ?? `http://127.0.0.1:${port}`) : await coreUrl(l, data, port)}/mcp`;
     const key = process.env.AIC_KEY || readKeys(data)?.ai;
-    if (!key) throw new Error(`Could not find the key. Set the AIC_KEY environment variable, or run aic start once with ${data}.`);
+    if (!key) throw new Error(`Could not find the AI's connection ID. Set the AIC_KEY environment variable, or run aic start once with ${data}.`);
     return { url, key };
   };
   // 처음에 붙을 곳을 구하지 못하면 대화창이 까닭을 볼 수 있게 그 글을 내고 끝낸다
-  let first: Awaited<ReturnType<typeof resolve>> | null = await resolve().catch((e: Error) => fail(e.message, /Could not find the key/.test(e.message) ? 2 : 1));
+  let first: Awaited<ReturnType<typeof resolve>> | null = await resolve().catch((e: Error) => fail(e.message, /Could not find the AI's connection ID/.test(e.message) ? 2 : 1));
   await runBridge(async () => {
     const t = first ?? (await resolve());
     first = null;
@@ -505,7 +505,7 @@ async function cmdWatch(args: string[]) {
   // 코어를 켜지 않는다. 빈 환경 변수는 주지 않은 것으로 본다. AIC_URL 은 bridge 처럼 /mcp 로 끝나도 된다.
   const url = process.env.AIC_URL?.replace(/\/mcp\/?$/, '') || readRun(data)?.url || `http://127.0.0.1:${port}`;
   const key = process.env.AIC_KEY || readKeys(data)?.ai;
-  if (!key) fail(`Could not find the key. Set the AIC_KEY environment variable, or run aic start once with ${data}.`, 2);
+  if (!key) fail(`Could not find the AI's connection ID. Set the AIC_KEY environment variable, or run aic start once with ${data}.`, 2);
   // Codex 의 셸이다(2026-12-08). 이 명령이 끝나도 Codex 는 깨지 않으므로 기다리지 않고 코어에 그 대화의 watcher 를 켜 달라고 한다
   const codexThread = codexThreadId();
   if (codexThread) return watchFromCodex(url, key, codexThread);
@@ -556,7 +556,7 @@ async function cmdWatchCodex(args: string[]) {
     const { port, data } = common(values);
     const url = process.env.AIC_URL?.replace(/\/mcp\/?$/, '') || readRun(data)?.url || `http://127.0.0.1:${port}`;
     const key = process.env.AIC_KEY || readKeys(data)?.ai;
-    if (!key) fail(`Could not find the key. Set the AIC_KEY environment variable, or run aic start once with ${data}.`, 2);
+    if (!key) fail(`Could not find the AI's connection ID. Set the AIC_KEY environment variable, or run aic start once with ${data}.`, 2);
     return watchFromCodex(url, key, thread);
   }
   if (values['check-codex']) {
@@ -587,7 +587,7 @@ async function cmdWatchCodex(args: string[]) {
   const { port, data } = common(values);
   const url = process.env.AIC_URL?.replace(/\/mcp\/?$/, '') || readRun(data)?.url || `http://127.0.0.1:${port}`;
   const key = process.env.AIC_KEY || readKeys(data)?.ai;
-  if (!key) fail(`Could not find the key. Set the AIC_KEY environment variable, or run aic start once with ${data}.`, 2);
+  if (!key) fail(`Could not find the AI's connection ID. Set the AIC_KEY environment variable, or run aic start once with ${data}.`, 2);
   const stop = new AbortController();
   const onStop = () => stop.abort();
   process.once('SIGINT', onStop);
@@ -674,7 +674,7 @@ async function cmdExportSample(l: Layout, args: string[]) {
   const direct = process.env.AIC_URL?.replace(/\/mcp\/?$/, '') || `http://127.0.0.1:${port}`;
   const url = known && (await reachable(direct, known.human)) === 'ok' ? direct : (await ensureRunning(l, data, port)).url;
   const keys = known ?? readKeys(data);
-  if (!keys) fail(`The key file is missing: ${data}`);
+  if (!keys) fail(`keys.json with the connection IDs is missing: ${data}`);
   const r = writeSample(path.resolve(values.out), await fetchSample(url, keys.human, document));
   console.log(`Exported the sample: ${r.file} (${r.revisions} revision(s), ${r.chars.toLocaleString('en-US')} characters, plugins ${r.plugins.join(', ')})`);
   for (const w of r.warnings) console.log(`Warning: ${w}`);
@@ -709,7 +709,7 @@ async function cmdCopyDb(args: string[]) {
     if (running) fail(`The core of data folder ${folder} is running (process ${running.info.pid}). Stop it with aic stop, then copy`);
     const keys = readKeys(folder);
     const direct = `http://127.0.0.1:${port}`;
-    if (keys && (await reachable(direct, keys.human)) === 'ok') fail(`The core at ${direct} answers with the key of data folder ${folder}. Stop that core, then copy`);
+    if (keys && (await reachable(direct, keys.human)) === 'ok') fail(`The core at ${direct} accepts the connection ID of data folder ${folder}. Stop that core, then copy`);
   }
   const source = await openStorage(from);
   try {
@@ -725,7 +725,7 @@ async function cmdCopyDb(args: string[]) {
       console.log('Read everything again inside a transaction on the destination and confirmed that the row count and the sha256 of the bytes match for each table.');
       if (originals.files > 0) console.log(`Also copied ${originals.files} original(s) of large files (${mb(originals.bytes)}MB, ${originals.bytes} bytes). Checked the sha256 and byte count of each original.`);
       if (originals.missing > 0) console.log(`${originals.missing} original(s) of large files were not in the source and could not be copied. At the destination, those files also show only the reduced image.`);
-      console.log('To start with this DB, run aic start --db <DSN of the destination>. The keys in keys.json of the same data folder still work.');
+      console.log('To start with this DB, run aic start --db <DSN of the destination>. The connection IDs in keys.json of the same data folder still work.');
     } finally {
       await target.close();
     }
@@ -740,7 +740,7 @@ async function coreFor(l: Layout, port: number, data: string): Promise<{ url: st
   const direct = process.env.AIC_URL?.replace(/\/mcp\/?$/, '') || `http://127.0.0.1:${port}`;
   const url = known && (await reachable(direct, known.human)) === 'ok' ? direct : (await ensureRunning(l, data, port)).url;
   const keys = known ?? readKeys(data);
-  if (!keys) fail(`The key file is missing: ${data}`);
+  if (!keys) fail(`keys.json with the connection IDs is missing: ${data}`);
   return { url, human: keys.human };
 }
 
@@ -771,7 +771,7 @@ async function cmdExport(l: Layout, args: string[]) {
     if (r.folderSkipped > 0) console.log(`${r.folderSkipped} file(s) of the work folder were left out because they are missing or changed in the folder, or their names cannot be used on other computers.`);
     if (r.folderLeft > 0) console.log(`${r.folderLeft} file(s) of the work folder were left out.${r.bundle ? ' To include them, add --folder-files.' : ' A .sqlite file never has them. To include them, export to .zip and add --folder-files.'}`);
     if (r.missing > 0) console.log(`Warning: ${r.missing} content item(s) that artifacts point to are not in the storage and could not be included.`);
-    console.log('After copying, the core read everything again and confirmed that row counts and bytes match for each table. Access keys and credentials of external connections were left out. Elsewhere, bring it in with aic import or Import on the screen.');
+    console.log('After copying, the core read everything again and confirmed that row counts and bytes match for each table. Connection IDs and credentials of external connections were left out. Elsewhere, bring it in with aic import or Import on the screen.');
     return;
   }
   const storage = values.storage ?? DEFAULT_STORAGE_NAME;
@@ -780,7 +780,7 @@ async function cmdExport(l: Layout, args: string[]) {
   console.log(`Exported: ${r.works} work(s) of storage ${storage} to ${r.file} (${(r.bytes / 1024 / 1024).toFixed(1)}MB)`);
   if (r.largeOriginals > 0) console.log(`${r.largeOriginals} original(s) of large files were not put in this file. The originals stay in the storage. Exporting one work with aic export <work id> --out <name>.zip --originals includes them.`);
   if (r.folderLeft > 0) console.log(`${r.folderLeft} file(s) in work folders were not put in this file. They stay in the work folders. Exporting one work with aic export <work id> --out <name>.zip --folder-files includes them.`);
-  console.log('After copying, the core read everything again and confirmed that row counts and bytes match for each table. Access keys were left out. Elsewhere, bring it in with aic import or [Import all] on the screen.');
+  console.log('After copying, the core read everything again and confirmed that row counts and bytes match for each table. Connection IDs were left out. Elsewhere, bring it in with aic import or [Import all] on the screen.');
 }
 
 /** 저장소 전체 가져오기(032 2.3절 6번). 무엇을 할지 먼저 보이고 물은 뒤 더한다. 화면의 [전체 가져오기] 와 같다. */

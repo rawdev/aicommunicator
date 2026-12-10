@@ -90,7 +90,7 @@ AIC 의 작업 하나에는 화면이 여럿 있을 수 있다. 화면 하나는
 2. 사람의 제안이 열려 있을 때(부딪힘으로 보류) AI 가 `propose_switch` 를 부르면 `INVALID_STATE`, 이유 `switch_pending` 이다.
 3. 제안은 만들 때의 편집 인스턴스와 마지막 `switch` 를 적는다. commit 할 때 둘 가운데 하나라도 바뀌었으면 commit 하지 않고 `cancelled` 로 닫는다.
 4. 닫힌 제안(`replaced`, `cancelled`, `declined`, `committed`)에 대한 답은 `INVALID_STATE`, 이유 `proposal_closed` 다.
-5. 잘못된 쪽의 답(사람이 `answer_switch` 를 부르거나 AI 키로 화면 답을 보냄)은 `PERMISSION_DENIED` 다. 지금 편집 인스턴스로 옮기자는 제안은 `INVALID_INPUT`, 꺼진 인스턴스로는 `INVALID_STATE` 다.
+5. 잘못된 쪽의 답(사람이 `answer_switch` 를 부르거나 AI 의 접속 구분자로 화면 답을 보냄)은 `PERMISSION_DENIED` 다. 지금 편집 인스턴스로 옮기자는 제안은 `INVALID_INPUT`, 꺼진 인스턴스로는 `INVALID_STATE` 다.
 6. 열린 제안에 대한 답(띠의 버튼과 `answer_switch`)은 커서와 상관없다.
 
 ### 5.6 AI 가 옮김을 아는 방법
@@ -136,7 +136,7 @@ AIC 의 작업 하나에는 화면이 여럿 있을 수 있다. 화면 하나는
 작업이 커지면 화면도 많아진다. 사람은 화면을 이름을 지은 그룹으로 묶고 접을 수 있다.
 
 1. **record.** 공통 record 종류 `group`(id `g1`, `g2` …, owner 없음)이고 내용은 `{ name, order, suggested }` 다. 인스턴스 record 에 `group` 칸(그룹 id 또는 null)이 있다. 플러그인(`aic.story`)도 자기 record 에 type `group` 을 쓰므로, 코어는 owner 가 없는 것만 화면 그룹으로 보고 id 는 같은 번호를 이어 써서 겹치지 않게 한다.
-2. **사람이 만든다.** 그룹을 만들고, 이름을 바꾸고, 풀고(그룹만 지우고 화면은 그룹 밖으로), 화면을 넣고 빼고, 그룹의 차례를 바꾼다. 화면은 줄의 [그룹] 메뉴(그룹 고르기, 그룹 밖으로, 새 그룹)나 끌어 놓기로 넣는다. 호스트 API 는 `POST /api/documents/:id/groups`(`{ requestId, base, action, ... }`, action 은 `add`, `rename`, `remove`, `move`, `confirm`, `order`)이고 사람 키만 받는다. 같은 이름의 그룹은 만들지 않는다(`group_name_taken`). 바꿀 때마다 kind `instance` revision 하나가 생긴다.
+2. **사람이 만든다.** 그룹을 만들고, 이름을 바꾸고, 풀고(그룹만 지우고 화면은 그룹 밖으로), 화면을 넣고 빼고, 그룹의 차례를 바꾼다. 화면은 줄의 [그룹] 메뉴(그룹 고르기, 그룹 밖으로, 새 그룹)나 끌어 놓기로 넣는다. 호스트 API 는 `POST /api/documents/:id/groups`(`{ requestId, base, action, ... }`, action 은 `add`, `rename`, `remove`, `move`, `confirm`, `order`)이고 사람의 접속 구분자만 받는다. 같은 이름의 그룹은 만들지 않는다(`group_name_taken`). 바꿀 때마다 kind `instance` revision 하나가 생긴다.
 3. **AI 는 제안만 한다.** `add_instance` 의 `group` 에 있는 그룹의 id 나 같은 이름을 주면 그 그룹에 넣고, 새 이름이면 `suggested: true` 인 그룹을 만든다. 그룹 id 모양(`g3`)인데 없는 그룹이면 `group_unknown` 으로 거절한다. 화면은 제안된 그룹의 머리를 점선으로 그리고 "AI 가 제안한 그룹" 과 [확정], [풀기] 를 보인다. AI 는 그룹을 만들거나 바꾸는 다른 도구가 없다.
 4. **접기.** 그룹 머리를 누르면 접고 편다. 머리에는 이름, 화면 수, [이름], [지우기], [옮기기], [풀기] 가 있다. 접은 상태는 이 브라우저에만 둔다(`aic.instancePanel.folded.<작업 id>`). 지금 고치는 화면이 든 그룹은 접혀 있어도 그 줄은 보인다. 그룹이 있으면 그룹 밖의 화면은 끝의 "그룹 밖" 아래에 나온다.
 5. **고르기.** 목록 머리의 [고르기] 를 누르면 줄마다 고르는 상자가 생기고 아래 띠에 [지우기], [옮기기], [그룹으로] 가 나온다.
@@ -144,7 +144,7 @@ AIC 의 작업 하나에는 화면이 여럿 있을 수 있다. 화면 하나는
 ## 9. 화면 지우기
 
 1. **지우기는 숨기기다.** 지우면 인스턴스 record 의 `active` 만 `false` 로 바꾸고 그 화면의 record 는 그대로 둔다. 언제든 되살리고, 되살리면 지우기 전과 같은 화면이 돌아온다. record 를 실제로 지우면 그 화면을 고치던 때의 이력 읽기, `restore`, 합치기 뒤의 플러그인 검사, 참조 목록 다시 만들기가 그 인스턴스를 찾다가 실패하기 때문이다.
-2. **사람만 지운다.** `POST /api/documents/:id/instance-active`, 본문 `{ requestId, base, instance, active }`(여러 화면은 `instances`, 지우기에만)이다. 사람 키만 받고 AI 키는 403 이며, 엔진도 참여자가 사람인지 다시 본다. MCP 에는 도구가 없고 GUIDE 는 "Screens are removed and restored by the person on the screen" 이라고 적는다.
+2. **사람만 지운다.** `POST /api/documents/:id/instance-active`, 본문 `{ requestId, base, instance, active }`(여러 화면은 `instances`, 지우기에만)이다. 사람의 접속 구분자만 받고 AI 의 접속 구분자는 403 이며, 엔진도 참여자가 사람인지 다시 본다. MCP 에는 도구가 없고 GUIDE 는 "Screens are removed and restored by the person on the screen" 이라고 적는다.
 3. **revision.** 지우기와 되살리기는 kind `instance` revision 하나다. cause 는 `deactivateInstance`(여러 화면이면 `deactivateInstances`)와 `activateInstance` 다. AI 는 다른 변경처럼 `read_changes` 와 알림으로 안다. `aic watch` 는 이것으로 깨우지 않는다.
 4. **지우지 않는 경우.** `INVALID_STATE` 와 아래 이유로 거절한다. `last_instance` 를 `editing_instance` 보다 먼저 보고, 나머지는 표의 차례다.
 

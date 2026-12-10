@@ -18,7 +18,7 @@ export interface ExportedSample {
 /** 켜진 코어에서 예제를 받는다. 코어가 거절하면 그 까닭으로 던진다. */
 export async function fetchSample(url: string, key: string, document: string): Promise<SampleFile> {
   const res = await fetch(`${url}/api/documents/${encodeURIComponent(document)}/sample`, { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(60_000) });
-  if (res.status === 401) throw new Error('The core did not accept the key. Check that keys.json in the data folder belongs to this core');
+  if (res.status === 401) throw new Error('The core did not accept the connection ID. Check that keys.json in the data folder belongs to this core');
   const body = (await res.json().catch(() => ({}))) as { ok?: boolean; sample?: SampleFile; summary?: string; error?: string };
   if (!res.ok || body.ok !== true || !body.sample) throw new Error(`Could not export the sample: ${body.summary ?? body.error ?? `the core answered ${res.status}`}`);
   return body.sample;

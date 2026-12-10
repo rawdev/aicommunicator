@@ -358,7 +358,7 @@ function showMessage(text) {
 
 async function api(path, init = {}) {
   const res = await fetch(path, { ...init, headers: { authorization: `Bearer ${key}`, ...(init.body ? { 'content-type': 'application/json' } : {}) } });
-  if (res.status === 401) throw new Error(t('접속 키가 맞지 않습니다. 터미널에서 aic open 을 실행해 화면을 다시 여세요.'));
+  if (res.status === 401) throw new Error(t('접속 구분자가 맞지 않습니다. 터미널에서 aic open 을 실행해 화면을 다시 여세요.'));
   // 원격 참여자에게 막은 일(draft_participant_cursor.md 2.3절)은 403 의 reason 으로 온다. 고른 언어의 까닭을 보인다
   if (res.status === 403) {
     const refused = await res.json().catch(() => null);
@@ -5006,8 +5006,8 @@ async function start() {
   // 언어를 먼저 정한다. 그 전에는 index.html 이 화면을 숨겨 둔다
   await loadLanguage();
   if (!key) {
-    setStatus(t('접속 키 없음'), true);
-    showMessage(t('접속 키가 없습니다. 터미널에서 aic open 을 실행하면 접속 키가 붙은 주소로 화면이 열립니다. AI 에게 AIC 를 시작해 달라고 말해도 됩니다.'));
+    setStatus(t('접속 구분자 없음'), true);
+    showMessage(t('접속 구분자가 없습니다. 터미널에서 aic open 을 실행하면 접속 구분자가 붙은 주소로 화면이 열립니다. AI 에게 AIC 를 시작해 달라고 말해도 됩니다.'));
     return;
   }
   // 시작할 작업과 저장소 목록은 작업에 매이지 않으므로 따로 듣는다(032 2.4절 5번)
@@ -8720,7 +8720,7 @@ function addParticipant() {
 }
 
 async function newParticipantKey(p) {
-  const yes = await confirmDialog(t('새 키: {name}', { name: p.name }), [t('옛 키는 곧바로 쓰지 못하고, 옛 키로 연 화면과 연결은 닫힙니다'), t('새 키는 지금 한 번만 보입니다')], { ok: t('새 키'), danger: false });
+  const yes = await confirmDialog(t('새 접속 구분자: {name}', { name: p.name }), [t('옛 접속 구분자는 곧바로 쓰지 못하고, 옛 접속 구분자로 연 화면과 연결은 닫힙니다'), t('새 접속 구분자는 지금 한 번만 보입니다')], { ok: t('새 접속 구분자'), danger: false });
   if (!yes) return;
   await participantAction(async () => {
     const r = await api(`/api/participants/${encodeURIComponent(p.id)}/key`, { method: 'POST', body: '{}' });
@@ -8730,7 +8730,7 @@ async function newParticipantKey(p) {
 }
 
 async function removeParticipant(p) {
-  const yes = await confirmDialog(t('빼기: {name}', { name: p.name }), [t('키를 모두 거두고, 열린 화면과 연결을 닫습니다'), t('그 참여자가 쥔 커서는 화면이 닫히고 15초 뒤에 빈 상태가 됩니다'), t('그 참여자가 남긴 기록은 그대로 둡니다')], { ok: t('빼기') });
+  const yes = await confirmDialog(t('빼기: {name}', { name: p.name }), [t('접속 구분자를 모두 거두고, 열린 화면과 연결을 닫습니다'), t('그 참여자가 쥔 커서는 화면이 닫히고 15초 뒤에 빈 상태가 됩니다'), t('그 참여자가 남긴 기록은 그대로 둡니다')], { ok: t('빼기') });
   if (!yes) return;
   await participantAction(async () => {
     const r = await api(`/api/participants/${encodeURIComponent(p.id)}/remove`, { method: 'POST', body: '{}' });
@@ -8755,7 +8755,7 @@ function participantsView() {
         : h(
             'span',
             { class: 'st-tools' },
-            button(t('새 키'), () => newParticipantKey(p), 'btn', { disabled: people.busy, 'data-participant-key': p.id }),
+            button(t('새 접속 구분자'), () => newParticipantKey(p), 'btn', { disabled: people.busy, 'data-participant-key': p.id }),
             p.active ? button(t('빼기'), () => removeParticipant(p), 'btn danger', { disabled: people.busy, 'data-participant-remove': p.id }) : null,
           ),
     ),
@@ -8777,8 +8777,8 @@ function participantsView() {
     ? h(
         'div',
         { class: 'st-warn', 'data-participant-issued': people.issued.id },
-        h('p', null, t('{name} 의 키입니다. 지금 한 번만 보입니다. 상대에게 안전하게 건네세요. 상대는 이 키로 이 코어의 화면을 열거나 AI 를 붙입니다.', { name: people.issued.name })),
-        h('input', { type: 'text', class: 'st-input participant-key', readonly: true, value: people.issued.key, 'aria-label': t('참여자 키'), 'data-participant-secret': '', on: { focus: (ev) => ev.target.select() } }),
+        h('p', null, t('{name} 의 접속 구분자입니다. 지금 한 번만 보입니다. 상대에게 안전하게 건네세요. 상대는 이 접속 구분자로 이 코어의 화면을 열거나 AI 를 붙입니다.', { name: people.issued.name })),
+        h('input', { type: 'text', class: 'st-input participant-key', readonly: true, value: people.issued.key, 'aria-label': t('참여자의 접속 구분자'), 'data-participant-secret': '', on: { focus: (ev) => ev.target.select() } }),
         h('div', { class: 'actions' }, button(t('닫기'), () => { people.issued = null; renderSettings(); }, 'btn')),
       )
     : null;
@@ -8786,7 +8786,7 @@ function participantsView() {
     'div',
     { 'data-participants': '' },
     h('h2', null, t('참여자')),
-    h('p', { class: 'meta' }, t('다른 컴퓨터의 사람과 AI 를 더하고 키를 냅니다. 사람이 고치는 동안 커서를 쥐고, 다른 쪽은 요청을 보냅니다.')),
+    h('p', { class: 'meta' }, t('다른 컴퓨터의 사람과 AI 를 더하고 접속 구분자를 냅니다. 사람이 고치는 동안 커서를 쥐고, 다른 쪽은 요청을 보냅니다.')),
     ...rows,
     issued,
     adding,
@@ -8994,7 +8994,7 @@ function importBoxView(state, storageName, rerender, done) {
   if (state.storage !== storageName) Object.assign(state, newImportState(storageName));
   const parts = [
     h('p', null, t('작업 내보내기로 받은 파일(.zip)이나 [전체 내보내기] 로 받은 파일(.sqlite)의 작업물을 모두 이 저장소({storage})에 더합니다. 이 저장소에 있던 작업물은 그대로 둡니다.', { storage: storageLabelOf(storageName) })),
-    h('p', { class: 'meta' }, t('이름이 같은 작업물이 있으면 가져온 작업물 이름 뒤에 (imported) 를 붙이고, 작업물 id 가 겹치면 새 id 를 줍니다. 접속 키는 가져오지 않습니다. 넣기 전에 무엇을 할지 먼저 보여 드립니다.')),
+    h('p', { class: 'meta' }, t('이름이 같은 작업물이 있으면 가져온 작업물 이름 뒤에 (imported) 를 붙이고, 작업물 id 가 겹치면 새 id 를 줍니다. 접속 구분자는 가져오지 않습니다. 넣기 전에 무엇을 할지 먼저 보여 드립니다.')),
     h(
       'label',
       { class: 'st-label' },
@@ -9388,7 +9388,7 @@ function sameTitleDocs() {
 async function loadHome() {
   const mine = ++homeSeq;
   const res = await fetch('/api/home', { headers: { authorization: `Bearer ${key}` } });
-  if (res.status === 401) throw new Error(t('접속 키가 맞지 않습니다. 터미널에서 aic open 을 실행해 화면을 다시 여세요.'));
+  if (res.status === 401) throw new Error(t('접속 구분자가 맞지 않습니다. 터미널에서 aic open 을 실행해 화면을 다시 여세요.'));
   let data;
   if (res.status === 404) data = await legacyHome();
   else {

@@ -19,8 +19,8 @@ AIC (AiCommunicator) is a tool that lets an AI and a person talk while looking a
                 │ HTTP and Server-Sent Events        │ HTTP MCP on 127.0.0.1
                 ▼                                    ▼
  ┌─ AIC core (one program per data folder) ──────────────────────────────────────┐
- │ participant and key checks, cursor, request handling, history and merging,   │
- │ memos, files, results                                                         │
+ │ participant and connection ID checks, cursor, request handling, history,      │
+ │ merging, memos, files, results                                                │
  │ plugin logic runner (QuickJS)        external links (outside MCP servers)     │
  └──────────────┬────────────────────────────────────────────────────────────────┘
                 ▼
@@ -58,9 +58,9 @@ A work (called a document in the code) is one unit of work that a person and an 
 
 ## 5. Participants
 
-- The participants are the person (`human-1`) and the AI (`ai-1`). A participant id stays the same, and an access key is the means to connect as that participant. Changing or removing a key does not change the participant or the history. The name written in a request body is not trusted. The key decides who is speaking ([011 section 2](../history/011_first_loop_detail_design.md)).
+- The participants are the person (`human-1`) and the AI (`ai-1`). A participant id stays the same, and a connection ID is the means to connect as that participant. Changing or removing a connection ID does not change the participant or the history. The name written in a request body is not trusted. The connection ID decides who is speaking ([011 section 2](../history/011_first_loop_detail_design.md)).
 - One participant is one AI seat. Even if a different AI tool connects as the same participant, it is the same participant, and each revision keeps the participant id, the tool name and the model name so you can see who did it. So even when you move between Claude and Codex, both are `ai-1`. Who is editing right now, however, is decided by the cursor per AI conversation (MCP session) (section 8).
-- The screen reads the person's key, and `aic bridge` reads the AI's key, from `keys.json` in the data folder. There is no key in the AI chat window's settings. Things only the person may do (registering a store, installing a plugin, deleting a screen, answering about a withdrawn plugin, opening a payment or login address) are accepted only with the person's key, and the AI's key is refused.
+- The screen reads the person's connection ID, and `aic bridge` reads the AI's connection ID, from `keys.json` in the data folder. There is no connection ID in the AI chat window's settings. Things only the person may do (registering a store, installing a plugin, deleting a screen, answering about a withdrawn plugin, opening a payment or login address) are accepted only with the person's connection ID, and the AI's connection ID is refused.
 
 ## 6. The core
 
@@ -157,7 +157,7 @@ The AI connects to the core over MCP from its own chat window. MCP is an HTTP co
 - [001 section 7](../history/001_idea_proposal.md): the starting point, which began with our own server and MCP
 - [005](../history/005_overall_picture.md): the first overall picture (later changed to the concept screen view)
 - [010 sections 1 and 3](../history/010_plugin_architecture_draft.md): the plugin approach and the split of responsibilities
-- [011 section 2](../history/011_first_loop_detail_design.md): runtime structure (one core, SQLite, HTTP MCP, standard input/output connection, Server-Sent Events, participants and keys)
+- [011 section 2](../history/011_first_loop_detail_design.md): runtime structure (one core, SQLite, HTTP MCP, standard input/output connection, Server-Sent Events, participants and connection IDs)
 - [017 section 2](../history/017_first_loop_module_design.md): module list
 - [029](../history/029_core_memo_detail_design.md): the core memo box
 - [032 section 1](../history/032_common_protocol_detail_design.md): the scope widened to multiple instances and external links

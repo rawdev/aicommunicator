@@ -31,4 +31,4 @@ aic export <work id> --out design/aic-design.new.sqlite
 
 Do not commit the live storage file (`aic.sqlite` and its `-wal` and `-shm` files). Most recent changes sit in the `-wal` file, and git cannot merge two copies of a database.
 
-An export leaves out access keys, credentials of external connections, originals of large files and files in work folders.
+An export leaves out connection IDs, credentials of external connections, originals of large files and files in work folders.

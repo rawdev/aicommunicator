@@ -129,7 +129,7 @@ const CALLBACK_TEXT: Record<Language, { done: string; failed: string }> = {
  * 써서 MCP 로 고치자 그 변경이 사람의 것으로 남고, 커서가 사람에게 갔으며, 선택을 AI 대화가 맡지 않아 다른 대화가 같은 선택을 다시 다뤘다.
  */
 export const PERSON_KEY_MCP =
-  "This is a person's key. AIC's MCP server is for AI chat apps, which connect with the AI key through aic bridge. Register the chat app with aic setup <app> (claude-code, claude-desktop, codex or gemini-cli). Do not use the person's key from keys.json or the screen address.";
+  "This is a person's connection ID. AIC's MCP server is for AI chat apps, which connect with the AI's connection ID through aic bridge. Register the chat app with aic setup <app> (claude-code, claude-desktop, codex or gemini-cli). Do not use the person's connection ID from keys.json or the screen address.";
 
 /** 내려받는 파일 이름에 넣을 작업 이름. 파일 이름에 쓰지 못하는 글자를 바꾸고 길이를 줄인다. */
 function fileNamePart(title: string): string {
@@ -624,7 +624,7 @@ export function startCoreServer(opts: {
       // 코어의 기록에는 한 줄만 남긴다. 키와 주소는 적지 않고, 어느 앱인지는 initialize 의 clientInfo.name 으로 적는다(appName 이 제어 문자를 지운다)
       const parsed = req.method === 'POST' ? await body(req).catch(() => undefined) : undefined;
       const app = isInitializeRequest(parsed) ? ` from app "${appName(parsed.params.clientInfo.name)}"` : '';
-      log(`MCP: refused a connection with the person's key of ${participant}${app}. AIC's MCP server is for AI chat apps, which use the AI key`);
+      log(`MCP: refused a connection with the person's connection ID of ${participant}${app}. AIC's MCP server is for AI chat apps, which use the AI's connection ID`);
       return json(res, 403, { jsonrpc: '2.0', error: { code: -32000, message: PERSON_KEY_MCP }, id: null });
     }
     if (req.method !== 'POST') return json(res, 405, { error: 'Connect with POST first' });
@@ -1350,7 +1350,7 @@ export function startCoreServer(opts: {
       if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
       // 이 컴퓨터에 프로세스를 켜는 일이다(draft_participant_cursor.md 2.3절)
       if (!localCaller(req, participant)) return localOnly(res);
-      if (await isAi(participant)) return json(res, 403, { error: 'Human key required' });
+      if (await isAi(participant)) return json(res, 403, { error: "The person's connection ID is required" });
       if (!opts.ensureCodexServer) return json(res, 404, { error: 'This core does not manage a Codex shared server' });
       return json(res, 200, { ok: true, ...await opts.ensureCodexServer() });
     }
@@ -1989,7 +1989,7 @@ export function startCoreServer(opts: {
     const needsKey = url.pathname === '/mcp' || url.pathname.startsWith('/api/');
     if (!needsKey) return json(res, 404, { error: 'not found' });
     const participant = await auth.identifyHeader(req.headers.authorization);
-    if (!participant) return json(res, 401, { error: 'An access key is required' });
+    if (!participant) return json(res, 401, { error: 'A connection ID is required' });
     if (url.pathname === '/mcp') return handleMcp(req, res, participant);
     // 원격 참여자에게 가는 거절에는 이 컴퓨터의 폴더 경로를 싣지 않는다(draft_participant_cursor.md 2.3절)
     if (localCaller(req, participant)) return handleApi(req, res, url, participant);

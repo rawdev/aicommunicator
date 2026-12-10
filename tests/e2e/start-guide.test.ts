@@ -103,7 +103,7 @@ test('GET /api/start-guide: 사람 키로만 읽고 키를 싣지 않는다. 대
     // 사람 키는 AI 연결로 치지 않는다. 사람 키로는 MCP 세션을 열지 못하고(rawdev 2026-12-09, person-key-mcp.test.ts), 그 시도도 AI 가 연결한
     // 때를 적지 않는다
     const heard = await c.listen();
-    await assert.rejects(c.connect(c.humanKey), /This is a person's key/);
+    await assert.rejects(c.connect(c.humanKey), /This is a person's connection ID/);
     await new Promise((r) => setTimeout(r, 100));
     assert.equal((await read()).aiConnectedAt, null);
     const ai = await c.connect(c.aiKey);

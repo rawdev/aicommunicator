@@ -107,7 +107,7 @@
 
 1. 제조사는 `aic_describe` 의 `options` 맨 위 `properties` 의 칸에 `x-aic-chosenBy: "person"` 을 붙여 그 칸을 사람만 고르게 할 수 있다. 첫 버전에서 고르는 칸은 `type` 이 `"string"` 이고, `enum` 이 겹치지 않는 선택 키(`^[A-Za-z0-9_-]{1,64}$`)이며, `required` 에 없는 칸이다. 사람에게 보일 이름은 `x-aic-labels` 에 둔다.
 2. 고른 값은 외부 연결 인스턴스 내용의 `chosen: { "<칸>": "<선택 키>" }` 에 둔다. 작업(인스턴스)마다이고, 연결의 지문에 들지 않는다. 바꾸면 사람의 변경으로 history 에 남고 AI 의 `read_changes` 에 나온다.
-3. 바꾸는 것은 외부 연결 기본 화면의 목록 상자, 또는 플러그인 화면의 `chooseExternalOption`(10절)이다. 호스트 API 는 `POST /api/documents/:doc/link-option` 하나이고, AI 키로 부르면 `PERMISSION_DENIED`, 이유 `person_only` 다. 값이 지금 설명에 없는 선택 키면 `INVALID_INPUT`, 이유 `person_option_unknown` 이다. "고르지 않음" 은 언제나 된다.
+3. 바꾸는 것은 외부 연결 기본 화면의 목록 상자, 또는 플러그인 화면의 `chooseExternalOption`(10절)이다. 호스트 API 는 `POST /api/documents/:doc/link-option` 하나이고, AI 의 접속 구분자로 부르면 `PERMISSION_DENIED`, 이유 `person_only` 다. 값이 지금 설명에 없는 선택 키면 `INVALID_INPUT`, 이유 `person_option_unknown` 이다. "고르지 않음" 은 언제나 된다.
 4. 보낼 때 코어가 고른 값을 `options` 에 넣는다. AI 가 낸 `options` 에 그 칸이 있으면 `INVALID_INPUT`, 이유 `person_option` 이다. 고른 값이 지금 설명에서 고를 수 없는 값이 되었으면 조용히 빼지 않고 `INVALID_STATE`, 이유 `person_option_stale` 로 거절한다. 고르지 않은 칸은 보내지 않는다.
 5. 모양이 맞지 않는 표시가 붙은 칸도 AI 가 넣으면 `person_option` 으로 거절한다(화면에서 고르지도, 보내지도 않는다). 제조사가 사람만 고르게 하려고 붙인 표시이기 때문이다.
 6. AI 는 `read_link` 와 `describe_document` 의 `personOptions` 로 읽기만 한다.
@@ -139,7 +139,7 @@
 3. **확인 창.** 호스트가 iframe 밖에 그린다. 플러그인 이름과 만든 곳, 연결 이름, 주소, 로그인이 쓰일 저장소, "이 주소로 작업의 결과물을 보낼 수 있게 됩니다" 를 보인다. 플러그인 화면은 이 창을 그리거나 누를 수 없다. 목록 창도 같은 까닭으로 호스트가 그린다.
 4. **연결 정의 쓰기.** 사람이 [연결] 을 누른 요청(`confirmed: true`)에서만 쓴다. 다른 항목은 그대로 두고 임시 파일에 쓴 뒤 바꿔 넣으며, 메시지 표는 먼저 `messages/<연결 이름>.json` 으로 복사한다. 같은 이름과 같은 주소의 연결이 있으면 창 없이 그것을 쓴다.
 5. **거절의 이유.** `no_connect`(manifest 에 그 `connect` 가 없음), `connection_name_taken`(같은 이름의 다른 연결이나 다른 내용의 메시지 표), `connections_file_invalid`, `confirm_required`, `messages_unreadable`, `cancelled`, `instance_inactive`, `plugin_blocked`, 설명 읽기의 거절이 있다. 호스트는 겹친 부름에 `external_busy`, 연결 전의 고르기에 `not_connected` 로 답한다.
-6. **권한.** 네 부름과 코어 경로(`GET` 과 `POST /api/documents/:doc/external`, 몸의 `action` 은 `connect` 나 `disconnect`)는 사람 참여자의 키로만 된다. AI 키는 `PERMISSION_DENIED`, 이유 `person_only` 다. MCP 에는 없다. 보기 화면에서는 `externalState` 만 되고 `capabilities().external` 이 `{ connect: false, disconnect: false }` 다. 주 화면은 AI 가 커서를 쥐어도 `{ connect: true, disconnect: true }` 다. 연결과 로그인은 커서와 상관없는 사람의 일이기 때문이다.
+6. **권한.** 네 부름과 코어 경로(`GET` 과 `POST /api/documents/:doc/external`, 몸의 `action` 은 `connect` 나 `disconnect`)는 사람 참여자의 키로만 된다. AI 의 접속 구분자는 `PERMISSION_DENIED`, 이유 `person_only` 다. MCP 에는 없다. 보기 화면에서는 `externalState` 만 되고 `capabilities().external` 이 `{ connect: false, disconnect: false }` 다. 주 화면은 AI 가 커서를 쥐어도 `{ connect: true, disconnect: true }` 다. 연결과 로그인은 커서와 상관없는 사람의 일이기 때문이다.
 7. **알림.** 로그인이 끝나거나 필요해질 때, 설명을 읽었을 때, 사람이 고르는 설정이 바뀌었을 때 코어가 `link` 알림을 보내고, 호스트는 플러그인 화면에 `{ aic: 1, event: "external" }` 을 보낸다. 화면은 `externalState` 를 다시 읽는다. 로그인이 끝나면 코어가 설명을 한 번 더 읽어 고르는 칸이 바로 보이게 한다.
 8. **남긴 것.** 있는 연결은 클릭 없이 부른 `connectExternal` 로도 인스턴스를 더하고 설명을 읽는다. 사람의 클릭을 브라우저 수준에서 확인할지는 정하지 않았다. 목록 창을 호스트가 그리는 것과 "로그인은 연결마다, 고르는 설정은 작업마다" 는 Opus 의 제안이고 rawdev 확인 전으로 적혀 있다(032 44.1절 3번, 4번).
 

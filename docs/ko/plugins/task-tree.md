@@ -236,7 +236,7 @@ describe 의 `aiGuide` 로 나간다. 3절의 표와 4절의 흐름을 지침으
 
 - 논리는 `packages/plugin-plan/src/logic.ts` 에 둔다. 스토리처럼 `logic/` 에 두면 루트 `tsconfig.json` 의 검사 범위 밖이라, `src/` 에 두어 루트 설정을 고치지 않고 형식 검사를 받는다. 빌드는 스토리와 같은 `build.mjs` 로 `dist/logic.js` 를 만든다.
 - 시험은 패키지 안의 `src/*.test.ts` 에 두어 `npm test` 가 찾게 한다. 시험이 먼저 논리를 빌드하므로 루트 `package.json` 의 `pretest` 를 고치지 않는다.
-- 코어 프로그램(`packages/core/src/main.ts`)은 `packages/plugin-*` 가운데 빌드된 것을 모두 올린다(034 5절, 코어 세션이 바꿈). 루트 `npm run build:plugin` 이 이 패키지도 빌드한다. 스토리와 함께 띄우는 손 확인용 코어 `packages/plugin-plan/dev/serve.ts` 와, 실제 브라우저(Edge, Chrome)로 화면을 끝까지 돌리는 `dev/screen.check.mjs` 는 `npm test` 에 들지 않는다. 화면 확인은 `AIC_CORE=main` 을 주면 실제 코어 프로그램으로 돈다(2026-11-09 14단계 통과). 새 작업은 사람 키로 만들고, AI 의 쓰기마다 사람이 [가져오기] 를 누른 것처럼 커서를 돌려받는다(032 33절). 화면을 줄인 뒤(2026-11-24) ⋯ 메뉴, 접힌 질문, 바뀐 기록 칸과 그 아이콘의 점까지 14단계로 돈다.
+- 코어 프로그램(`packages/core/src/main.ts`)은 `packages/plugin-*` 가운데 빌드된 것을 모두 올린다(034 5절, 코어 세션이 바꿈). 루트 `npm run build:plugin` 이 이 패키지도 빌드한다. 스토리와 함께 띄우는 손 확인용 코어 `packages/plugin-plan/dev/serve.ts` 와, 실제 브라우저(Edge, Chrome)로 화면을 끝까지 돌리는 `dev/screen.check.mjs` 는 `npm test` 에 들지 않는다. 화면 확인은 `AIC_CORE=main` 을 주면 실제 코어 프로그램으로 돈다(2026-11-09 14단계 통과). 새 작업은 사람의 접속 구분자로 만들고, AI 의 쓰기마다 사람이 [가져오기] 를 누른 것처럼 커서를 돌려받는다(032 33절). 화면을 줄인 뒤(2026-11-24) ⋯ 메뉴, 접힌 질문, 바뀐 기록 칸과 그 아이콘의 점까지 14단계로 돈다.
 - 접힌 가지 안을 다른 참여자가 바꾸면 펼치지 않고 "접힌 곳이 바뀜" 을 단다. 스토리 화면은 AI 가 바꾼 본문을 펼쳐 보이지만, 트리에서 같이 하면 AI 가 처음 펼친 계획이 모두 열려 9.6절의 처음 모양이 무너진다. 접힌 가지 옆의 표시도 그린 것이므로 그린 기준 알림(032 10.3절)과 어긋나지 않는다.
 
 ### 9.8 작은 시험 한 바퀴

@@ -330,8 +330,8 @@ test('askCoreForCodexWatch: 코어가 watcher 를 그 대화에 이었는지에 
 test('askCoreForCodexWatch: 키를 받지 않은 코어와 옛 코어도 무엇이 안 됐는지와 차례로 할 일을 준다', async () => {
   const answer = (status: number, body: unknown) => (async () => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })) as typeof fetch;
   const next = codexShellNextSteps(THREAD, 'win32');
-  const refused = await askCoreForCodexWatch({ url: 'http://127.0.0.1:9', key: 'k', thread: THREAD, platform: 'win32', fetch: answer(401, { error: 'An access key is required' }) });
-  assert.deepEqual(refused, { code: 1, lines: ['This is Codex, so aic watch does not wait here. AIC at http://127.0.0.1:9 did not accept the request (An access key is required).', next] });
+  const refused = await askCoreForCodexWatch({ url: 'http://127.0.0.1:9', key: 'k', thread: THREAD, platform: 'win32', fetch: answer(401, { error: 'A connection ID is required' }) });
+  assert.deepEqual(refused, { code: 1, lines: ['This is Codex, so aic watch does not wait here. AIC at http://127.0.0.1:9 did not accept the request (A connection ID is required).', next] });
   const old = await askCoreForCodexWatch({ url: 'http://127.0.0.1:9', key: 'k', thread: THREAD, platform: 'win32', fetch: answer(404, { error: 'Not found' }) });
   assert.equal(old.code, 1);
   assert.match(old.lines[0], /The running core is older/);
@@ -510,7 +510,7 @@ test('askCoreToEnsureCodexServer: 옛 코어, 키를 받지 않음, 공유 서�
   });
   assert.deepEqual(await askCoreToEnsureCodexServer({ ...o, fetch: (async () => { throw new TypeError('fetch failed'); }) as typeof fetch }), await askCoreToEnsureCodexServer({ ...o, key: null }));
   assert.match((await askCoreToEnsureCodexServer({ ...o, fetch: answer(404, { error: 'This core does not manage a Codex shared server' }) })).line, /cannot start the Codex shared server on request .* Restart AIC \(aic stop, then aic open in PowerShell from the Start menu\), then run this check again\.$/);
-  assert.match((await askCoreToEnsureCodexServer({ ...o, fetch: answer(403, { error: 'Human key required' }) })).line, /^AIC did not start the Codex shared server \(Human key required\)\. Restart AIC/);
+  assert.match((await askCoreToEnsureCodexServer({ ...o, fetch: answer(403, { error: "The person's connection ID is required" }) })).line, /^AIC did not start the Codex shared server \(The person's connection ID is required\)\. Restart AIC/);
   assert.deepEqual(await askCoreToEnsureCodexServer({ ...o, fetch: answer(200, { ok: true, status: 'failed', note: 'Could not run Codex (ENOENT). AIC remains available; no notification was queued.' }) }), {
     ready: false,
     line: codexServerDownText('Could not run Codex (ENOENT). AIC remains available; no notification was queued.', 'win32'),

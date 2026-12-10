@@ -10,7 +10,7 @@ import type { ImportResult } from '../../core/src/index.ts';
 export const DEFAULT_STORAGE_NAME = 'Default';
 
 async function failure(res: Response, what: string): Promise<Error> {
-  if (res.status === 401) return new Error('The core did not accept the key. Check that keys.json in the data folder belongs to this core');
+  if (res.status === 401) return new Error('The core did not accept the connection ID. Check that keys.json in the data folder belongs to this core');
   const body = (await res.json().catch(() => ({}))) as { summary?: string; error?: string };
   return new Error(`${what}: ${body.summary ?? body.error ?? `the core answered ${res.status}`}`);
 }
@@ -134,7 +134,7 @@ export function importLines(r: ImportResult, storage: string): string[] {
   if (r.participants.added.length) lines.push(`${r.checked ? 'Will add' : 'Added'} participants not in this storage: ${r.participants.added.map((p) => `${p.name}(${p.id})`).join(', ')}.`);
   const listed = r.plugins.filter((p) => p.action !== 'kept');
   if (listed.length) lines.push(`${r.checked ? 'Will record' : 'Recorded'} ${listed.map((p) => `${p.plugin} ${p.version}`).join(', ')} in the plugin list. The core downloads plugins that are not on this computer.`);
-  lines.push(`Adds ${r.blobs.added} blob(s) and reuses ${r.blobs.reused} that already exist. Access keys are not imported.`);
+  lines.push(`Adds ${r.blobs.added} blob(s) and reuses ${r.blobs.reused} that already exist. Connection IDs are not imported.`);
   if (r.originals?.stored) lines.push(`${r.checked ? 'Will unpack' : 'Unpacked'} ${r.originals.stored} original(s) of large files from the bundle into this storage.`);
   if (r.originals?.missing) lines.push(`${r.originals.missing} large file(s) came without originals, so they ${r.checked ? 'will be' : 'were'} recorded as having no original. A reduced image is used if there is one.`);
   // 묶음의 작업 폴더 파일(folder/, work-folder.md 10절 2번)

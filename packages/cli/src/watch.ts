@@ -36,7 +36,7 @@ export interface WatchResult {
 }
 
 const UNREACHABLE: WatchResult = { code: 3, line: 'Cannot reach the core. Run this again after the core starts.' };
-const BAD_KEY: WatchResult = { code: 3, line: 'The core did not accept the key. Check that AIC_KEY or keys.json in the data folder belongs to this core.' };
+const BAD_KEY: WatchResult = { code: 3, line: "The core did not accept the AI's connection ID. Check that AIC_KEY or keys.json in the data folder belongs to this core." };
 const TIMED_OUT: WatchResult = { code: 4, line: 'While waiting, there was no switch proposal to answer, no new selection, and no result for a work to start.' };
 const STOPPED: WatchResult = { code: 4, line: 'Stopped waiting.' };
 

@@ -8,6 +8,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { AI_ID, Auth, Engine, HUMAN_ID, openStorage, type Storage } from '../../packages/core/src/index.ts';
 import { PERSON_KEY_MCP, startCoreServer, type CoreServer } from '../../packages/core/src/host/server.ts';
 import { runner, story } from '../conformance/helpers.ts';
+import { GUIDE } from '../../packages/core/src/mcp/mcp.ts';
 
 let storage: Storage;
 let server: CoreServer;
@@ -79,9 +80,9 @@ test('사람 키의 /mcp 는 initialize 에서 403 과 JSON-RPC 오류로 거절
   assert.deepEqual(JSON.parse(refused.text), { jsonrpc: '2.0', error: { code: -32000, message: PERSON_KEY_MCP }, id: null });
   assert.equal(
     PERSON_KEY_MCP,
-    "This is a person's key. AIC's MCP server is for AI chat apps, which connect with the AI key through aic bridge. Register the chat app with aic setup <app> (claude-code, claude-desktop, codex or gemini-cli). Do not use the person's key from keys.json or the screen address.",
+    "This is a person's connection ID. AIC's MCP server is for AI chat apps, which connect with the AI's connection ID through aic bridge. Register the chat app with aic setup <app> (claude-code, claude-desktop, codex or gemini-cli). Do not use the person's connection ID from keys.json or the screen address.",
   );
-  assert.deepEqual(logged, [`MCP: refused a connection with the person's key of ${HUMAN_ID} from app "Codex". AIC's MCP server is for AI chat apps, which use the AI key`]);
+  assert.deepEqual(logged, [`MCP: refused a connection with the person's connection ID of ${HUMAN_ID} from app "Codex". AIC's MCP server is for AI chat apps, which use the AI's connection ID`]);
   assert.ok(!logged.join('\n').includes(humanKey) && !logged.join('\n').includes(aiKey), '기록에 키가 없다');
 
   // initialize 가 아닌 요청과 GET, DELETE 도 같은 글로 거절한다. 세션 번호를 지어 보내면 없는 세션이다
@@ -91,7 +92,7 @@ test('사람 키의 /mcp 는 initialize 에서 403 과 JSON-RPC 오류로 거절
     assert.equal(JSON.parse(r.text).error.message, PERSON_KEY_MCP);
   }
   assert.equal(logged.length, 4, '거절할 때마다 한 줄이다');
-  assert.ok(logged.slice(1).every((l) => l === `MCP: refused a connection with the person's key of ${HUMAN_ID}. AIC's MCP server is for AI chat apps, which use the AI key`), logged.join('\n'));
+  assert.ok(logged.slice(1).every((l) => l === `MCP: refused a connection with the person's connection ID of ${HUMAN_ID}. AIC's MCP server is for AI chat apps, which use the AI's connection ID`), logged.join('\n'));
 
   // MCP SDK 의 연결도 그 글을 보인다
   await assert.rejects(connect(humanKey), (e: Error) => e.message.includes(PERSON_KEY_MCP));
@@ -114,7 +115,7 @@ test('설정에서 더한 원격 사람의 키도 /mcp 에서 거절하고, 원�
   const refused = await rawMcp(mina.body.key, 'POST', initialize('script'));
   assert.equal(refused.status, 403);
   assert.equal(JSON.parse(refused.text).error.message, PERSON_KEY_MCP);
-  assert.deepEqual(logged, [`MCP: refused a connection with the person's key of ${mina.body.participant.id} from app "script". AIC's MCP server is for AI chat apps, which use the AI key`]);
+  assert.deepEqual(logged, [`MCP: refused a connection with the person's connection ID of ${mina.body.participant.id} from app "script". AIC's MCP server is for AI chat apps, which use the AI's connection ID`]);
   const remoteAi = await connect(helper.body.key, 'remote-app');
   try {
     assert.ok(Array.isArray((await call(remoteAi, 'list_documents', {})).documents), '원격 AI 는 도구를 부른다');
@@ -141,11 +142,17 @@ test('AI 키는 그대로 MCP 로 고치고 그 revision 은 AI 의 것이다. �
     assert.equal(own.body.ok, true, JSON.stringify(own.body));
     assert.equal((await api(`/api/documents/${doc}/history?at=${own.body.revision}`)).body.who, 'Person');
     // 안내문을 늘 필요한 것만 남기며 짧게 줄였다(draft_guide_split.md 부록 A)
-    assert.ok((ai.getInstructions() ?? '').includes("never use the person's key to call AIC yourself (with a script or any other tool)"));
+    assert.ok((ai.getInstructions() ?? '').includes("never use the person's connection ID to call AIC yourself (with a script or any other tool)"));
     // 대화창의 브라우저에 화면을 띄워도 된다(rawdev 2026-12-10 "키가 나가는 문제도 중요하지만, 일을 못해"). 보기만 하라는 제한은 rawdev 가 뺐다.
     assert.ok((ai.getInstructions() ?? '').includes('in your own browser tool, such as the browser pane of your chat app'));
     assert.ok(!(ai.getInstructions() ?? '').includes('never click or type'));
     assert.ok(!(ai.getInstructions() ?? '').includes('Never open the address in your own browser tool'));
+    // 화면 주소의 값을 키라고 부르면 AI 가 비밀 자격 증명으로 여겨 화면을 열지 않았다. 이름을 접속 구분자(connection ID)로 바꿨다(rawdev 2026-12-10)
+    assert.ok(!/access key|person's key/i.test(GUIDE), '안내문에 access key 나 person\'s key 가 없다');
+    assert.ok(GUIDE.includes("The screen's address carries the person's connection ID."));
+    // AI 키도 같은 종류의 값이라 AI 의 접속 구분자로 바꿨다(rawdev 2026-12-10). 안내문은 둘을 나눠 적는다
+    assert.ok(!/AI key|AI's key/i.test(GUIDE), '안내문에 AI key 가 없다');
+    assert.ok(GUIDE.includes("The aic tools use the AI's connection ID, so your changes are recorded as the AI's."));
   } finally {
     await ai.close();
   }

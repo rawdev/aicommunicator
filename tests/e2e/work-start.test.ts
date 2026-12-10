@@ -324,7 +324,7 @@ test('core_log 의 읽는 명령: Windows 는 PowerShell 의 Get-Content, 그 �
   // AI 가 사람에게 무엇을 알리고, 무엇을 옮기지 않는지
   assert.match(CORE_LOG_NOTE, /Failed to fetch/);
   assert.match(CORE_LOG_NOTE, /run read_command and tell the person/);
-  assert.match(CORE_LOG_NOTE, /Do not paste anything that looks like a key, a password or a connection string/);
+  assert.match(CORE_LOG_NOTE, /Do not paste anything that looks like a connection ID, a password or a connection string/);
   assert.doesNotMatch(CORE_LOG_NOTE, /[—·]/);
   // start_work 의 설명과 core_log 의 note 가 같은 말을 하므로 안내문에서 뺐다(draft_guide_split.md 2.3절 When you start 4번)
   assert.ok(!GUIDE.includes('core_log'));

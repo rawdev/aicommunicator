@@ -140,7 +140,7 @@ The state the core passes to `describeSelection` changed from the reading AI's s
 
 ### Manual and sample (2026-11-18, 037)
 
-Following the two-level description of 037, `docs/manual.md` and the sample `samples/first-week-lecture.json` were included and listed in the manifest's `manual` and `samples`. The sample is made by `check/sample.make.mjs`. With an in-memory core and headless Edge, the person clicks the real host screen, the AI operates through `Engine.apply` with `humanWords` and `selection` attached, and the result is fetched through the same host API that `aic export-sample` calls (`GET /api/documents/<작업 id>/sample` (work id), with the person's key). `aic plugin pack` passes without notices, and it shows through [Manual] and [Read sample] in the plugin window.
+Following the two-level description of 037, `docs/manual.md` and the sample `samples/first-week-lecture.json` were included and listed in the manifest's `manual` and `samples`. The sample is made by `check/sample.make.mjs`. With an in-memory core and headless Edge, the person clicks the real host screen, the AI operates through `Engine.apply` with `humanWords` and `selection` attached, and the result is fetched through the same host API that `aic export-sample` calls (`GET /api/documents/<작업 id>/sample` (work id), with the person's connection ID). `aic plugin pack` passes without notices, and it shows through [Manual] and [Read sample] in the plugin window.
 
 The sample record does not include the measured values from pointing and re-measuring, because measurements are not revisions. So the sample introduction says only that the selection caused the operation. The AI guidance had no sentences assuming other plugins, so it was not changed.
 

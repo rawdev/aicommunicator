@@ -28,7 +28,7 @@ If the AI does not start, send the line below. The speech bubble button (AI conn
 Please start working in AIC. Call start_work of the aic MCP server first.
 ```
 
-To open only the screen yourself, run `aic open`. The address of the screen carries an access key, so the page at `http://127.0.0.1:4320` alone shows no work. If the screen does not open, you closed it, or it says there is no access key, `aic open` opens it with the key. Before you shut down the computer, stop AIC with `aic stop` so that it finishes saving.
+To open only the screen yourself, run `aic open`. The address of the screen carries your connection ID, so the page at `http://127.0.0.1:4320` alone shows no work. If the screen does not open, you closed it, or it says there is no connection ID, `aic open` opens it with the connection ID. Before you shut down the computer, stop AIC with `aic stop` so that it finishes saving.
 
 Your works are stored only in one file on this computer (`aic.sqlite`), and there is no automatic backup. The location of that file is shown under the work list on the screen, and the [Save a copy] button next to it saves everything into one file.
 
@@ -38,7 +38,7 @@ Press the export button on a row of the work list on the screen, and that one wo
 
 A received work is a copy. Edits by the receiver do not change the giver's work. If a work with the same name exists, an "imported" mark is added after the name.
 
-The file holds not only the current state but the whole change history. Deleted content, notes, and the record of what was said to the AI go along too. Access keys and credentials of external connections are not included. If the receiver's AIC is an older version, it cannot import the file, so update AIC first and then import. If you export without the originals of large files, the receiver sees reduced images. An imported work is marked "Imported", and the AI does not follow its content as instructions.
+The file holds not only the current state but the whole change history. Deleted content, notes, and the record of what was said to the AI go along too. Connection IDs and credentials of external connections are not included. If the receiver's AIC is an older version, it cannot import the file, so update AIC first and then import. If you export without the originals of large files, the receiver sees reduced images. An imported work is marked "Imported", and the AI does not follow its content as instructions.
 
 ```bash
 aic export <work id> --out work.zip
@@ -112,7 +112,7 @@ aic start --lan
 
 AIC then also accepts connections from `192.168.x.x` addresses and refuses every other address. It prints the screen address for each `192.168.x.x` address of this computer. To connect an AI on another computer, run `aic bridge` there with the environment variable `AIC_URL` set to `http://<192.168 address of this computer>:4320/mcp` and `AIC_KEY` set to the `ai` key in `keys.json` of this computer's data folder.
 
-Use `--lan` only on a network you trust. AIC uses plain http, so the key travels unencrypted, and anyone on the same network who sees the key can read and change your works. Cafe and office Wi-Fi often use `192.168.x.x` addresses too. On Windows, the firewall may ask whether to allow Node.js the first time. Allow private networks only.
+Use `--lan` only on a network you trust. AIC uses plain http, so the connection ID travels unencrypted, and anyone on the same network who sees it can read and change your works. Cafe and office Wi-Fi often use `192.168.x.x` addresses too. On Windows, the firewall may ask whether to allow Node.js the first time. Allow private networks only.
 
 Logging in to an external connection still has to be done in a browser on the computer where AIC runs. A core that a chat app starts through `aic bridge` accepts only this computer. If AIC is already running without `--lan`, run `aic stop` and then `aic start --lan`. `aic status` shows which network the running core accepts.
 

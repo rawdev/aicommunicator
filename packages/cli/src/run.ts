@@ -134,7 +134,7 @@ export class KeyRefusedError extends Error {
     const warning = dataFolderWarning(checkDataFolder(data));
     super(
       [
-        `The core at ${url} answers, but it does not accept the key of this data folder (${data}), so a new core was not started.`,
+        `The core at ${url} answers, but it does not accept the connection ID of this data folder (${data}), so a new core was not started.`,
         'It may be a core started with a different data folder, or a Microsoft Store chat app may be using its own copy of this data folder. Stop that core where it was started, or make it use the same data folder.',
         ...(warning ? [warning] : []),
       ].join('\n'),
@@ -252,7 +252,7 @@ export function stopLines(r: StopResult): string[] {
       ];
     case 'refused':
       return [
-        `The core at ${r.url} answers, but it does not accept the key of this data folder (${r.data}), so it was not stopped and run.json was left as it is.`,
+        `The core at ${r.url} answers, but it does not accept the connection ID of this data folder (${r.data}), so it was not stopped and run.json was left as it is.`,
         `It may be a core started with a different data folder, or a Microsoft Store chat app may be using its own copy of this data folder. Stop that core where it was started (process ${r.runPid} in run.json).`,
       ];
   }

@@ -138,7 +138,7 @@
 
 ### 설명서와 예제 (2026-11-18, 037)
 
-037 의 2단계 설명에 따라 `docs/manual.md` 와 예제 `samples/first-week-lecture.json` 을 싣고 manifest 의 `manual`, `samples` 에 적었다. 예제는 `check/sample.make.mjs` 가 만든다. 메모리 안 코어와 headless Edge 로 사람은 실제 호스트 화면을 누르고, AI 는 `Engine.apply` 에 `humanWords` 와 `selection` 을 붙여 조작한 뒤, `aic export-sample` 이 부르는 것과 같은 호스트 API(`GET /api/documents/<작업 id>/sample`, 사람 키)로 받는다. `aic plugin pack` 이 알림 없이 지나고, 플러그인 창의 [설명서] 와 [예제 읽기] 로 보인다.
+037 의 2단계 설명에 따라 `docs/manual.md` 와 예제 `samples/first-week-lecture.json` 을 싣고 manifest 의 `manual`, `samples` 에 적었다. 예제는 `check/sample.make.mjs` 가 만든다. 메모리 안 코어와 headless Edge 로 사람은 실제 호스트 화면을 누르고, AI 는 `Engine.apply` 에 `humanWords` 와 `selection` 을 붙여 조작한 뒤, `aic export-sample` 이 부르는 것과 같은 호스트 API(`GET /api/documents/<작업 id>/sample`, 사람의 접속 구분자)로 받는다. `aic plugin pack` 이 알림 없이 지나고, 플러그인 창의 [설명서] 와 [예제 읽기] 로 보인다.
 
 예제 기록에는 가리킬 때와 다시 잰 측정값이 들지 않는다. 측정은 revision 이 아니기 때문이다. 그래서 예제 소개는 선택이 조작의 원인이 된 것까지만 말한다. AI 지침에는 다른 플러그인을 가정한 문장이 없어 고치지 않았다.
 

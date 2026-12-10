@@ -143,7 +143,7 @@ test('aic copy-db: 데이터 폴더의 SQLite 를 빈 DB 로 옮기고 확인한
     const busy = path.join(out, 'busy.sqlite');
     const refused = await aic('copy-db', '--data', data, '--to', `sqlite:${busy}`, '--port', String(corePort));
     assert.equal(refused.status, 1);
-    assert.match(refused.stderr, /answers with the key of data folder /);
+    assert.match(refused.stderr, /accepts the connection ID of data folder /);
     assert.equal(fs.existsSync(busy), false);
   } finally {
     core.close();

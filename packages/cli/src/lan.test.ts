@@ -55,8 +55,8 @@ test('--lan 의 알리는 글: 주소마다 화면 주소, 경고 한 줄, 다�
   assert.deepEqual(one, [
     'Network: this computer and 192.168.x.x (started with --lan)',
     `Screen on this network: http://192.168.0.39:4320/#key=${human}`,
-    'Warning: anyone on this network who sees the key can read and change your works. Use --lan only on a network you trust.',
-    `To connect an AI on another computer, run aic bridge there with AIC_URL=http://192.168.0.39:4320/mcp and AIC_KEY set to the "ai" key in ${path.join('/data/aic', 'keys.json')} of this computer.`,
+    'Warning: anyone on this network who sees the connection ID can read and change your works. Use --lan only on a network you trust.',
+    `To connect an AI on another computer, run aic bridge there with AIC_URL=http://192.168.0.39:4320/mcp and AIC_KEY set to the AI's connection ID ("ai") in ${path.join('/data/aic', 'keys.json')} of this computer.`,
   ]);
   const two = lanLines(5000, '/data/aic', human, ['192.168.0.39', '192.168.1.7']);
   assert.equal(two.filter((l) => l.startsWith('Screen on this network: ')).length, 2);
@@ -65,7 +65,7 @@ test('--lan 의 알리는 글: 주소마다 화면 주소, 경고 한 줄, 다�
   const none = lanLines(4320, '/data/aic', human, []);
   assert.ok(none.some((l) => l.startsWith('No 192.168 address was found on this computer.')));
   assert.ok(!none.some((l) => l.startsWith('Screen on this network: ')));
-  assert.ok(none.some((l) => l.startsWith('Warning: anyone on this network who sees the key')));
+  assert.ok(none.some((l) => l.startsWith('Warning: anyone on this network who sees the connection ID')));
   assert.match(none.at(-1)!, /AIC_URL=http:\/\/<192\.168 address of this computer>:4320\/mcp/);
 });
 
@@ -107,8 +107,8 @@ test('aic start --background --lan: 알리는 글, run.json, Host, aic status, �
     assert.equal(run.lan, true);
     assert.equal(run.url, `http://127.0.0.1:${run.port}`);
     assert.match(started.stdout, new RegExp(`Screen: http://127\\.0\\.0\\.1:${run.port}/#key=${keys.human}`));
-    assert.match(started.stdout, /\nWarning: anyone on this network who sees the key can read and change your works\. Use --lan only on a network you trust\.\n/);
-    assert.match(started.stdout, /\nTo connect an AI on another computer, run aic bridge there with AIC_URL=http:\/\/.+:\d+\/mcp.* and AIC_KEY set to the "ai" key in .+keys\.json of this computer\.\n/);
+    assert.match(started.stdout, /\nWarning: anyone on this network who sees the connection ID can read and change your works\. Use --lan only on a network you trust\.\n/);
+    assert.match(started.stdout, /\nTo connect an AI on another computer, run aic bridge there with AIC_URL=http:\/\/.+:\d+\/mcp.* and AIC_KEY set to the AI's connection ID \("ai"\) in .+keys\.json of this computer\.\n/);
     for (const a of lanAddresses()) assert.ok(started.stdout.includes(`Screen on this network: http://${a}:${run.port}/#key=${keys.human}`), a);
     if (lanAddresses().length === 0) assert.match(started.stdout, /No 192\.168 address was found on this computer\./);
     assert.ok(!started.stdout.includes(keys.ai), 'AI 키 값은 적지 않는다');
@@ -142,7 +142,7 @@ test('aic start --background --lan: 알리는 글, run.json, Host, aic status, �
     const again = aic('start', '--lan', '--data', data);
     assert.equal(again.status, 0, again.stderr);
     assert.match(again.stdout, /Already running/);
-    assert.match(again.stdout, /\nWarning: anyone on this network who sees the key/);
+    assert.match(again.stdout, /\nWarning: anyone on this network who sees the connection ID/);
     assert.ok(!again.stdout.includes(keys.ai));
   } finally {
     assert.match(aic('stop', '--data', data).stdout, /Stopped the core\./);

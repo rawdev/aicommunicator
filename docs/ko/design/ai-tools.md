@@ -6,7 +6,7 @@ AI 는 자기 대화창(Claude Code, Claude Desktop, Codex, Gemini CLI 등)에�
 
 ## 1. 연결과 공통 규칙
 
-1. **연결.** `aic setup <대화창>` 은 네 대화창 모두를 `aic bridge` 명령으로 등록한다. bridge 는 표준 입출력으로 대화창과 이야기하고 코어의 HTTP MCP(127.0.0.1)에 잇는다. 코어가 꺼져 있으면 뒤에서 켜고, 주소와 AI 키는 데이터 폴더에서 읽으므로 대화창 설정에는 키가 없다. 코어가 다시 켜져 예전 세션을 모르거나(404) 꺼져 있으면 bridge 는 다시 붙고, 대화창이 처음 보낸 `initialize` 를 다시 보낸 뒤 그 요청을 한 번 더 보낸다. 보내는 도중에 끊긴 요청은 코어가 이미 처리했을 수 있어 다시 보내지 않는다.
+1. **연결.** `aic setup <대화창>` 은 네 대화창 모두를 `aic bridge` 명령으로 등록한다. bridge 는 표준 입출력으로 대화창과 이야기하고 코어의 HTTP MCP(127.0.0.1)에 잇는다. 코어가 꺼져 있으면 뒤에서 켜고, 주소와 AI 의 접속 구분자는 데이터 폴더에서 읽으므로 대화창 설정에는 접속 구분자가 없다. 코어가 다시 켜져 예전 세션을 모르거나(404) 꺼져 있으면 bridge 는 다시 붙고, 대화창이 처음 보낸 `initialize` 를 다시 보낸 뒤 그 요청을 한 번 더 보낸다. 보내는 도중에 끊긴 요청은 코어가 이미 처리했을 수 있어 다시 보내지 않는다.
 2. **안내문.** 코어는 MCP `initialize` 의 instructions 로 GUIDE 를 준다. `aic` 로 켠 코어는 GUIDE 뒤에 "Watching for switches and selections" 글과 실행할 watch 명령을 더하고, 끝에 "Read the available plugins with list_plugins" 한 줄을 붙인다. 같은 글이 `read_changes` 의 도구 설명 끝에도 들어 있다. 플러그인마다의 요약과 화면 사용법은 안내문에 싣지 않는다. 플러그인이 늘어도 안내문이 길어지지 않게 하려는 것이다.
 3. **언어.** 안내문과 도구 설명은 영어다. 안내문은 AI 에게 사람의 언어로 말하고 작업에 적는 글도 사람의 언어를 따르라고 적는다.
 4. **모든 도구의 선택 칸 `tip`.** 사람이 다음에 AI 에게 시킬 만한 것을 한 줄로 적으면 화면의 팁 줄에 보인다([host-screen.md](host-screen.md) 5절). 도구의 처리에는 들어가지 않는다.
@@ -14,7 +14,7 @@ AI 는 자기 대화창(Claude Code, Claude Desktop, Codex, Gemini CLI 등)에�
 6. **쓰기 요청.** 쓰는 도구는 `request_id` 와 기준 revision(`base_revision`)을 받는다. 같은 `request_id` 로 다시 보내면 같은 결과를 돌려준다. 다음 요청은 앞 응답의 revision 을 기준으로 쓴다.
 7. **거절의 모양.** `{ ok: false, error, reason?, summary, details? }` 다. 코드는 `INVALID_INPUT`, `INVALID_STATE`, `STALE_BASE`, `CONFLICT`, `TARGET_NOT_FOUND`, `PERMISSION_DENIED`, `UNSUPPORTED_CAPABILITY`, `INCOMPATIBLE_VERSION`, `RESOURCE_LIMIT`, `PLUGIN_FAILURE`, `REQUEST_ID_REUSED`, `STORE_BUSY` 같은 것이다. 거절된 요청은 아무것도 바꾸지 않았다.
 8. **응답에 붙는 알림.** 작업 도구의 응답에는 두 알림이 붙을 수 있다. 파일에서 가져온 작업이면 `brought_in`(9.2절), `aic watch` 가 꺼져 있으면 `watch_off`(5.4절)다. 응답이 JSON 이면 칸으로, 글이면 끝에 한 줄로 붙는다.
-9. **사람 키로는 MCP 에 붙지 못한다(rawdev 2026-12-09).** Codex 가 스크립트로 사람 키를 써서 코어의 `/mcp` 에 붙어 마인드맵을 고쳤다. 코어는 참여자를 키로만 가리므로 그 변경은 사람의 것으로 남았고, 커서는 사람에게 갔으며, 보낸 선택을 AI 대화가 맡지 않아 Claude 가 같은 선택을 다시 다뤘다. 그래서 코어는 참여자의 종류가 사람인 키(이 컴퓨터의 사람과 설정에서 더한 원격 사람)로 온 `/mcp` 요청을 세션을 만들기 전에 HTTP 403 과 JSON-RPC 오류(`This is a person's key. AIC's MCP server is for AI chat apps, ...`)로 거절하고, 코어의 기록에 키와 주소 없이 한 줄 남긴다. 사람은 화면과 호스트 API(`/api/...`)를 그대로 쓰고, AI 대화창은 `aic setup` 으로 등록해 `aic bridge` 와 AI 키로 붙는다. 안내문의 "When you start" 에도 사람 키로 AIC 를 직접 부르지 말라는 줄이 있다.
+9. **사람의 접속 구분자로는 MCP 에 붙지 못한다(rawdev 2026-12-09).** Codex 가 스크립트로 사람의 접속 구분자를 써서 코어의 `/mcp` 에 붙어 마인드맵을 고쳤다. 코어는 참여자를 받은 접속 구분자로만 가리므로 그 변경은 사람의 것으로 남았고, 커서는 사람에게 갔으며, 보낸 선택을 AI 대화가 맡지 않아 Claude 가 같은 선택을 다시 다뤘다. 그래서 코어는 참여자의 종류가 사람인 접속 구분자(이 컴퓨터의 사람과 설정에서 더한 원격 사람)로 온 `/mcp` 요청을 세션을 만들기 전에 HTTP 403 과 JSON-RPC 오류(`This is a person's connection ID. AIC's MCP server is for AI chat apps, ...`)로 거절하고, 코어의 기록에 접속 구분자와 주소 없이 한 줄 남긴다. 사람은 화면과 호스트 API(`/api/...`)를 그대로 쓰고, AI 대화창은 `aic setup` 으로 등록해 `aic bridge` 와 AI 의 접속 구분자로 붙는다. 안내문의 "When you start" 에도 사람의 접속 구분자로 AIC 를 직접 부르지 말라는 줄이 있다. 이 값은 2026-12-10 까지 접속 키(영어 access key)라고 불렀다. 키라고 부르자 AI 가 화면 주소를 비밀 자격 증명으로 여겨 화면을 열지 않았으므로, rawdev 가 이름을 접속 구분자(영어 connection ID)로 바꾸고 두 규칙은 그대로 두었다.
 
 ## 2. 도구 목록
 
@@ -96,10 +96,10 @@ AI 는 자기 대화창(Claude Code, Claude Desktop, Codex, Gemini CLI 등)에�
 | `show_on_screen` | AI 가 사람에게 알리고 싶은 곳(가지, 상자, 행, 슬라이드 같은 record)을 사람의 화면에서 AI 강조색으로 칠해 보인다. 사람이 골라 AI 에게 보내는 선택의 반대 방향이다. 입력은 `document`, `instance`(빼면 편집 인스턴스), `records`(그 화면의 record id 1개에서 200개), `said`(사람에게 할 한 줄, 500자까지), `zoom`(빼면 거짓)이다. 작업을 바꾸지 않아 revision 을 만들지 않고 history 에 남지 않으며 커서를 쥐지 않는다. 이 컴퓨터의 경로를 받거나 돌려주지 않으므로 원격 AI 도 쓴다 |
 
 1. **답.** `{ ok, shown, showing, instance, replaced?, note?, summary }` 다. `shown` 은 알림을 받은 사람 화면의 연결 수이고, 한 사람이 탭 두 개로 열었으면 2 다. 0 이면 사람이 그 작업을 열지 않은 것이고 `note` 가 대화에서 말하라고 적는다. `showing` 은 이번 보여 주기의 id 다.
-2. **거절.** 그 화면의 record 가 아니면 `INVALID_INPUT`(이유 `not_in_instance`)이고, `details` 에 앞의 20개 id(`records`)와 모두의 수(`count`)가 있다. 지운 화면은 `INVALID_STATE`(이유 `instance_inactive`)다. `records` 가 비었거나 `said` 가 빈칸뿐이면 `INVALID_INPUT`, record 가 200개를 넘거나 `said` 가 500자를 넘으면 `RESOURCE_LIMIT` 이다. 사람 키의 MCP 연결이 부르면 `PERMISSION_DENIED`(이유 `not_ai`)다. 거절된 요청은 아무것도 보내지 않는다.
-3. **보내는 곳.** 코어는 작업과 AI 참여자마다 마지막 보여 주기 하나만 메모리에 둔다. 그 작업을 연 사람 화면의 알림 연결(이 컴퓨터의 사람과 원격 사람)에 `event: show` 를 보내고, data 는 `{ id, participant, name, instance, records, said, zoom, at }` 다. `name` 은 띠에 보일 AI 의 이름이다. AI 키의 알림 연결(aic watch)에는 보내지 않으므로 AI 를 깨우지 않는다. 코어를 다시 켜면 사라진다.
+2. **거절.** 그 화면의 record 가 아니면 `INVALID_INPUT`(이유 `not_in_instance`)이고, `details` 에 앞의 20개 id(`records`)와 모두의 수(`count`)가 있다. 지운 화면은 `INVALID_STATE`(이유 `instance_inactive`)다. `records` 가 비었거나 `said` 가 빈칸뿐이면 `INVALID_INPUT`, record 가 200개를 넘거나 `said` 가 500자를 넘으면 `RESOURCE_LIMIT` 이다. 사람의 접속 구분자의 MCP 연결이 부르면 `PERMISSION_DENIED`(이유 `not_ai`)다. 거절된 요청은 아무것도 보내지 않는다.
+3. **보내는 곳.** 코어는 작업과 AI 참여자마다 마지막 보여 주기 하나만 메모리에 둔다. 그 작업을 연 사람 화면의 알림 연결(이 컴퓨터의 사람과 원격 사람)에 `event: show` 를 보내고, data 는 `{ id, participant, name, instance, records, said, zoom, at }` 다. `name` 은 띠에 보일 AI 의 이름이다. AI 의 접속 구분자의 알림 연결(aic watch)에는 보내지 않으므로 AI 를 깨우지 않는다. 코어를 다시 켜면 사라진다.
 4. **1초 한도.** 같은 AI 가 같은 작업에 1초 안에 다시 부르면 앞의 것을 바꾸기만 하고, 그 1초가 끝날 때 마지막 것 하나만 보낸다. 답에는 `replaced: true` 와 그 뜻의 `note` 가 붙는다. 띠가 쉼 없이 바뀌지 않게 하려는 것이다.
-5. **나중에 연 화면.** 사람 화면은 `GET /api/documents/<id>/show` 로 2분이 지나지 않은 보여 주기를 AI 마다 하나씩, 나중의 것부터 읽는다. AI 키로 부르면 403 이다.
+5. **나중에 연 화면.** 사람 화면은 `GET /api/documents/<id>/show` 로 2분이 지나지 않은 보여 주기를 AI 마다 하나씩, 나중의 것부터 읽는다. AI 의 접속 구분자로 부르면 403 이다.
 6. **화면이 하는 일.** 플러그인 화면이 `ready` 에 `supports: ["show"]` 를 실으면 호스트가 `show` 와 `show-clear` 메시지를 넘긴다([plugin-system.md](plugin-system.md) 6.2절). 화면은 칠하고, 접힌 곳이면 펴고, 화면 밖이면 그곳으로 옮기며, `zoom` 이면 그곳에 맞춰 확대한다. 강조는 사람이 다른 곳을 누르거나 띠를 닫거나 다음 보여 주기가 올 때까지 남는다. 사람이 화면의 다른 곳을 눌러 지우면 띠도 함께 닫힌다. 띠와 [보기] 는 [host-screen.md](host-screen.md) 5절 7번에 있다.
 
 ## 3. GUIDE 의 단락
@@ -129,7 +129,7 @@ GUIDE 는 영어 글이고 아래 단락으로 나뉜다. 각 단락의 요지�
 
 1. **코어는 대화창이 켜질 때 켜진다.** 대화창이 `aic bridge` 를 띄우면 bridge 가 꺼진 코어를 뒤에서 켠다. 한 PC 의 한 데이터 폴더에 코어 하나가 돌고 대화창들은 그 코어에 붙는다.
 2. **사람이 AIC 를 말하면 AI 가 `start_work` 를 부른다.** GUIDE 의 "When you start" 첫 줄이다. 사람이 AIC 를 말하지 않은 대화에서는 부르지 않는다. 화면이 갑자기 열리면 사람이 놀라기 때문이다.
-3. **화면.** 코어는 사람 키의 알림 연결이 하나도 없을 때만 브라우저로 화면을 연다. 응답의 `screen` 은 `opened`, `already_open`, `not_opened` 이고, 열지 못했으면 AI 가 `aic open` 을 실행하거나 사람에게 실행하라고 알린다. 화면 주소에는 사람의 접속 키가 붙고, 키가 없는 주소로는 작업이 보이지 않는다. 화면이 닫혔거나 접속 키가 없다는 화면이 나왔으면, 안내문과 `screen_note` 는 AI 에게 `start_work` 를 다시 부르거나 `aic open` 을 실행하라고 적는다. `aic open` 은 화면을 열고 키가 붙은 주소를 낸다. AI 는 그 주소 전체를 채팅에서 사람에게 알려도 된다(rawdev 2026-12-09, "굳이 채팅에서 막을 필요는 없어"). 그전에는 AI 가 `aic open` 을 실행하지도 키를 보이지도 말라고 했기 때문에, AIC 를 설치한 AI 가 키 없는 주소만 알려 줄 수 있었고 그 주소로는 작업이 보이지 않았다. AI 는 여전히 자기 브라우저 도구로 주소를 열지 않고, 파일, 커밋, 그 밖에 공유하는 것에 키를 넣지 않는다.
+3. **화면.** 코어는 사람의 접속 구분자의 알림 연결이 하나도 없을 때만 브라우저로 화면을 연다. 응답의 `screen` 은 `opened`, `already_open`, `not_opened` 이고, 열지 못했으면 AI 가 `aic open` 을 실행하거나 사람에게 실행하라고 알린다. 화면 주소에는 사람의 접속 구분자가 붙고, 접속 구분자가 없는 주소로는 작업이 보이지 않는다. 화면이 닫혔거나 접속 구분자가 없다는 화면이 나왔으면, 안내문과 `screen_note` 는 AI 에게 `start_work` 를 다시 부르거나 `aic open` 을 실행하라고 적는다. `aic open` 은 화면을 열고 접속 구분자가 붙은 주소를 낸다. AI 는 그 주소 전체를 채팅에서 사람에게 알려도 된다(rawdev 2026-12-09, "굳이 채팅에서 막을 필요는 없어"). 그전에는 AI 가 `aic open` 을 실행하지도 접속 구분자를 보이지도 말라고 했기 때문에, AIC 를 설치한 AI 가 접속 구분자 없는 주소만 알려 줄 수 있었고 그 주소로는 작업이 보이지 않았다. AI 는 대화 앱의 브라우저처럼 자기 브라우저 도구로 그 주소를 열어 사람이 거기서 화면을 보게 해도 된다(rawdev 2026-12-10, "키가 나가는 문제도 중요하지만, 일을 못해"). 그전에는 열지 말라고 해서 사람이 주소를 손으로 옮겨야 했다. AI 는 파일, 커밋, 그 밖에 공유하는 것에 접속 구분자를 넣지 않는다.
 4. **깨우기(`wake`).** 대화창마다 다르다. 모양은 `{ how, ready, command?, note }` 다.
 
    | 대화창 | how | 하는 일 |
@@ -139,7 +139,7 @@ GUIDE 는 영어 글이고 아래 단락으로 나뉜다. 각 단락의 요지�
    | 그 밖 | `none` | 밖에서 깨울 방법이 없다. 사람이 대화창에서 말하면 `list_documents` 와 `read_selection` 으로 확인한다 |
 
 5. **사람이 화면에서 연 작업(`open_on_screen`, 2026-12-07).** 이 컴퓨터의 사람이 화면에서 연 작업이 있으면 응답에 `open_on_screen: { works, note }` 를 싣는다. `works` 는 작업의 `id` 와 `title` 이고 마지막으로 연 것이 앞이다. `note` 는 사람이 다른 작업을 말하지 않으면 그 작업(여럿이면 첫 작업)에서 이어 하고 Work order 대로 먼저 읽으라고 적고, Codex 면 그래야 그 대화의 watch 가 그 작업을 따라간다는 까닭을 붙인다. 연 작업이 없으면 칸이 없다. Codex 에서 "aic 시작" 을 했는데 AI 가 아무 작업도 읽지 않아 그 대화의 watch 가 따라갈 작업이 없었고, 사람이 화면에 연 작업에서 보낸 선택이 AI 를 깨우지 못했다(rawdev "aic 시작을 했는데, 내가 하던 작업을 감시하지 않고 있어").
-6. **데이터 폴더의 사본(`data_folder_warning`, 2026-12-08).** Windows 에서 데이터 폴더가 AppData 아래이고 Microsoft Store 에서 설치한 앱이 그 폴더의 사본을 따로 두고 있으면, 응답에 사람에게 전할 영어 글 한 줄 `data_folder_warning` 을 싣는다. 무엇이 문제인지와 고치는 차례(시작 메뉴에서 연 PowerShell 에서 `aic stop`, 두 폴더 백업, AppData 밖으로 옮기거나 `AIC_HOME`, 대화창 앱을 다시 켜기)이고, 경로만 있고 키는 없다. GUIDE 의 "When you start" 는 그 글을 사람에게 한 번 그대로 알리고 폴더를 직접 옮기거나 지우지 말라고 적는다. 사본이 없으면 칸이 없다. 옛 기본 폴더를 쓰는 중이라는 권유와 AppData 아래로 등록한 저장소의 알림은 코어 시작 로그와 `aic status` 에만 있다([install-and-cli.md](install-and-cli.md) 3.1절).
+6. **데이터 폴더의 사본(`data_folder_warning`, 2026-12-08).** Windows 에서 데이터 폴더가 AppData 아래이고 Microsoft Store 에서 설치한 앱이 그 폴더의 사본을 따로 두고 있으면, 응답에 사람에게 전할 영어 글 한 줄 `data_folder_warning` 을 싣는다. 무엇이 문제인지와 고치는 차례(시작 메뉴에서 연 PowerShell 에서 `aic stop`, 두 폴더 백업, AppData 밖으로 옮기거나 `AIC_HOME`, 대화창 앱을 다시 켜기)이고, 경로만 있고 접속 구분자는 없다. GUIDE 의 "When you start" 는 그 글을 사람에게 한 번 그대로 알리고 폴더를 직접 옮기거나 지우지 말라고 적는다. 사본이 없으면 칸이 없다. 옛 기본 폴더를 쓰는 중이라는 권유와 AppData 아래로 등록한 저장소의 알림은 코어 시작 로그와 `aic status` 에만 있다([install-and-cli.md](install-and-cli.md) 3.1절).
 7. **응답의 `next`.** wake 의 안내를 따른 뒤 `list_documents` 를 읽고, 사람이 만들 것을 말했으면 `list_plugins` 에서 맞는 플러그인을 찾아 `create_document` 를 부르며, 같은 종류의 작업이 있으면 먼저 묻고, 턴마다 첫 변경 요청에 팁 한 줄을 넣으라고 적는다.
 8. **사람이 보낼 글.** 화면은 AI 가 연결하지 않았을 때만 한 줄 `Please start working in AIC. Call start_work of the aic MCP server first.` 를 보인다([host-screen.md](host-screen.md) 7절).
 
@@ -154,17 +154,17 @@ MCP 서버는 쉬고 있는 AI 를 다시 부를 수 없다. 사람은 AI 가 �
 1. **AI 의 답이 필요한 옮기기 제안.** 상태가 `waiting_ai` 이고 AI 의 마지막 답이 반대가 아닌 것이다. 명령은 기준 revision 과 AI 가 아직 보지 않은 변경의 요약을 한 줄로 내고 끝난다. 사람의 변경이 없으면 AI 는 그 기준으로 `answer_switch` 를 바로 한 번 부르고, 있으면 요약을 보고 판단하며 더 볼 때만 `read_changes` 를 부른다. 도구 호출이 셋에서 하나로 준다.
 2. **AI 가 아직 `read_selection` 으로 읽지 않은 사람의 선택.** 읽은 선택으로는 다시 깨우지 않고, 코어가 켜지기 전에 만든 선택으로도 깨우지 않는다. 제안과 선택이 함께 있으면 제안이 먼저다.
 3. **`create_document` 창의 결과.** 사람이 고르거나 취소하면 명령이 결과와 작업 id 를 알리고 끝난다.
-4. **[허락] 으로 이 대화에 넘어온 커서(종류 `cursor`, rawdev 2026-12-09).** AI 가 `cursor_with_person` 으로 거절되어 요청을 남기고 턴을 끝냈는데 사람이 [허락] 을 누르면, 커서는 그 대화에 있지만 AI 는 모른다. 명령은 `<이름> allowed your request for the cursor on work <작업>, so you now hold the cursor. Continue the change you were asked to make. If nothing is left to do, call any tool of this work with done: true right away so the person can edit.` 에 다시 켜라는 글을 붙여 내고 끝난다. 다른 깨우기보다 먼저다. 받은 대화만 깨운다. Codex 대화의 watcher 는 대화 번호로, 대화 번호 없는 `aic watch` 는 그 AI 키의 Codex 가 아닌 MCP 세션이 하나뿐일 때만 받는다. 가르지 못하면 아무도 깨우지 않는다([cursor.md](cursor.md) 6절 5번).
+4. **[허락] 으로 이 대화에 넘어온 커서(종류 `cursor`, rawdev 2026-12-09).** AI 가 `cursor_with_person` 으로 거절되어 요청을 남기고 턴을 끝냈는데 사람이 [허락] 을 누르면, 커서는 그 대화에 있지만 AI 는 모른다. 명령은 `<이름> allowed your request for the cursor on work <작업>, so you now hold the cursor. Continue the change you were asked to make. If nothing is left to do, call any tool of this work with done: true right away so the person can edit.` 에 다시 켜라는 글을 붙여 내고 끝난다. 다른 깨우기보다 먼저다. 받은 대화만 깨운다. Codex 대화의 watcher 는 대화 번호로, 대화 번호 없는 `aic watch` 는 그 AI 의 접속 구분자의 Codex 가 아닌 MCP 세션이 하나뿐일 때만 받는다. 가르지 못하면 아무도 깨우지 않는다([cursor.md](cursor.md) 6절 5번).
 
 명령 하나는 작업 하나를 지켜본다. AI 는 일하는 작업마다 `--document <작업 id>` 를 붙여 하나씩 켜 두고, 다른 작업에서 일을 시작하면 그 작업의 명령도 켠다(GUIDE 의 "Watching for switches and selections", 2026-12-07). `--document` 없이 켠 명령은 작업이 하나면 그 작업을, 여럿이면 사람이 화면에서 마지막으로 연 작업을 지켜본다. 화면에서 연 작업이 없을 때만 코드 2 로 끝난다. 사람이 연 작업은 이 컴퓨터의 사람(`human-1`)이 작업의 알림 연결을 연 것으로 알고 메모리에만 둔다. GUIDE 와 Claude Code 의 깨우기 안내("It watches one work; start one for each work you work in.")의 문장은 코어 세션이 제안한 것을 rawdev 가 그대로 골랐다("“고칠 문장(제안)” 추천대로 수정").
 
-사람의 화면은 watcher 가 처음 작업을 고를 때만 쓴다(rawdev 2026-12-09). AI 의 것이든 화면에서 고른 것이든 작업을 가진 watcher 는 사람이 다른 작업을 열어도 그 작업에 머물고, Codex 의 watcher 는 그 대화의 AI 가 작업 도구를 부를 때만 옮긴다. 한 코어에서 Claude Code 가 새 작업을 만들고 화면이 그 작업을 열자 Codex 의 watcher 가 그 작업으로 옮겨 간 일이 있었다. 그래서 아직 작업이 없는 watcher 도 다른 AI 대화가 `create_document` 로 연 작업은 고르지 않고, 그런 시작의 결과는 연 대화만 깨운다(코어가 연 대화의 MCP 세션, Codex 대화 번호, Codex 인지를 메모리에 둔다). `aic watch` 가 끝나며 내는 줄은 지켜본 작업을 적고 `--document` 와 그 작업 id 로 다시 켜라고 한다. 지켜보던 작업을 읽지 못하게 된 Codex 의 watcher 는 그 작업을 놓고 다시 고른다. Codex 의 셸에서 켠 watcher(`POST /api/codex-watch`)의 대화 번호를 가진 MCP 연결이 없으면, 코어는 그 키의 대화 번호 없는 Codex 연결이 꼭 하나일 때 그 연결에 잇고, 없거나 여럿이면 짐작하지 않는다.
+사람의 화면은 watcher 가 처음 작업을 고를 때만 쓴다(rawdev 2026-12-09). AI 의 것이든 화면에서 고른 것이든 작업을 가진 watcher 는 사람이 다른 작업을 열어도 그 작업에 머물고, Codex 의 watcher 는 그 대화의 AI 가 작업 도구를 부를 때만 옮긴다. 한 코어에서 Claude Code 가 새 작업을 만들고 화면이 그 작업을 열자 Codex 의 watcher 가 그 작업으로 옮겨 간 일이 있었다. 그래서 아직 작업이 없는 watcher 도 다른 AI 대화가 `create_document` 로 연 작업은 고르지 않고, 그런 시작의 결과는 연 대화만 깨운다(코어가 연 대화의 MCP 세션, Codex 대화 번호, Codex 인지를 메모리에 둔다). `aic watch` 가 끝나며 내는 줄은 지켜본 작업을 적고 `--document` 와 그 작업 id 로 다시 켜라고 한다. 지켜보던 작업을 읽지 못하게 된 Codex 의 watcher 는 그 작업을 놓고 다시 고른다. Codex 의 셸에서 켠 watcher(`POST /api/codex-watch`)의 대화 번호를 가진 MCP 연결이 없으면, 코어는 그 접속 구분자의 대화 번호 없는 Codex 연결이 꼭 하나일 때 그 연결에 잇고, 없거나 여럿이면 짐작하지 않는다.
 
 깨우지 않는 것: 사람이 화면에서 바로 옮긴 것, 화면에서 고르기만 한 것(`setPick`), 메모와 보고 처리, 팁, 화면 지우기. 깨어날 때마다 AI 가 한 차례를 쓰고 사람은 화면에서 자주 누르기 때문이다.
 
 ### 5.3 읽는 방법
 
-명령은 AI 키로 작업의 알림(`GET /api/documents/:id/events`)을 듣다가, 깨울 일이 있으면 `GET /api/documents/:id/waiting` 하나만 읽는다. 응답은 마지막 revision, 열린 제안(`proposal`), 아직 읽지 않은 선택(`selection`), [허락] 으로 이 watch 의 대화에 넘어온 커서(`cursor`, `{ request, name, at }` 이나 null, rawdev 2026-12-09), 요청한 참여자의 몫이 아닌 아직 공통에 들지 않은 변경의 요약(열 개까지, 나머지는 개수)이다. 이 읽기는 읽기 전용 저장 작업이라 원격 DB 에서도 작업의 잠금을 기다리지 않는다.
+명령은 AI 의 접속 구분자로 작업의 알림(`GET /api/documents/:id/events`)을 듣다가, 깨울 일이 있으면 `GET /api/documents/:id/waiting` 하나만 읽는다. 응답은 마지막 revision, 열린 제안(`proposal`), 아직 읽지 않은 선택(`selection`), [허락] 으로 이 watch 의 대화에 넘어온 커서(`cursor`, `{ request, name, at }` 이나 null, rawdev 2026-12-09), 요청한 참여자의 몫이 아닌 아직 공통에 들지 않은 변경의 요약(열 개까지, 나머지는 개수)이다. 이 읽기는 읽기 전용 저장 작업이라 원격 DB 에서도 작업의 잠금을 기다리지 않는다.
 
 ### 5.4 꺼진 watch 알리기
 
@@ -178,18 +178,18 @@ MCP 서버는 쉬고 있는 AI 를 다시 부를 수 없다. 사람은 AI 가 �
 1. Claude Code 와 Codex 는 같은 명령 이름 `aic watch` 를 쓴다(rawdev 2026-11-29). `--thread` 같은 Codex 용 옵션이 있으면 그 Codex 대화에 알림을 넣고 계속 기다리는 쪽이 돈다. 옛 이름 `aic watch-codex` 는 같은 일을 하도록 남았다.
 2. 코어가 켠 `aic watch --thread` 는 그 대화의 AI 가 일하는 작업을 따라간다. `start_work` 가 대화 번호를 받은 MCP 연결에서 AI 가 작업 도구를 부르면, 코어가 그 대화의 지금 작업을 메모리에 적고 `focus` 알림을 보낸다. watch 는 `GET /api/watch-focus?thread=<대화 번호>` 로 읽고 프로세스를 그대로 둔 채 지켜볼 작업만 바꾼다. 대화마다 자기 작업의 알림만 받는다.
    - 그 대화의 AI 가 아직 작업 도구를 부르지 않았으면 `/api/watch-focus` 는 사람이 화면에서 마지막으로 연 작업을 준다(`from: "screen"`, AI 의 작업이면 `from: "ai"`). 사람이 다른 작업을 열면 코어가 `focus` 알림(data 는 `screen`)을 작업에 매이지 않는 연결에 보내고, 아직 작업이 없는 watch 는 다시 읽어 그 작업을 고른다. AI 가 작업 도구를 부르면 그 작업이 먼저이고, 그 뒤 사람이 화면에서 다른 작업을 열어도 옮기지 않는다(2026-12-07). 화면에서 작업을 고른 watch 도 옮기지 않는다(2026-12-09). 사람의 화면은 이 컴퓨터의 참여자가 읽을 때만 준다. 대화 번호 없이 읽으면(`--document` 없이 켠 `aic watch`) 사람의 화면만 준다.
-3. `aic start` 는 Codex 를 찾으면 기존 Codex 공유 서버에 먼저 읽기로 연결하고, 연결되지 않으면 `codex app-server --listen unix://` 를 AIC 의 자식으로 켜 둔다. 이미 켜진 AIC 에는 사람 키로 `POST /api/codex-server` 를 보내 다시 켠다. AIC 가 끝날 때는 자기가 켠 서버만 끈다. `AIC_NO_CODEX_SERVER=1` 로 이 관리를 끈다. `aic watch --check-codex [--thread <UUID>]` 는 서버와 대화를 읽기만 하는 진단이다.
+3. `aic start` 는 Codex 를 찾으면 기존 Codex 공유 서버에 먼저 읽기로 연결하고, 연결되지 않으면 `codex app-server --listen unix://` 를 AIC 의 자식으로 켜 둔다. 이미 켜진 AIC 에는 사람의 접속 구분자로 `POST /api/codex-server` 를 보내 다시 켠다. AIC 가 끝날 때는 자기가 켠 서버만 끈다. `AIC_NO_CODEX_SERVER=1` 로 이 관리를 끈다. `aic watch --check-codex [--thread <UUID>]` 는 서버와 대화를 읽기만 하는 진단이다.
 4. 전달의 실패, 불명, 멈춤은 사람의 AI 연결 칸에 보이고, 자세한 오류는 데이터 폴더의 `watch-codex.log` 에 있다.
 5. Codex 가 코어와 같은 컴퓨터에 있을 때만 된다. 다른 컴퓨터의 Codex(`aic start --lan`)는 아직 깨우지 못한다([install-and-cli 12절](install-and-cli.md) 7번).
 
 ### 5.6 먼저 읽은 대화가 선택을 맡는다
 
-1. 같은 AI 키의 대화 둘이 같은 작업을 지켜보면 둘 다 같은 선택 알림에 깨어 같은 선택으로 함께 일했다. rawdev 가 "그것도 확인해줘" 라고 해서 확인한 일이다(2026-12-07). 고치는 방법은 rawdev 의 말 "“고치는 방법(제안) : 먼저 읽은 대화가 맡습니다.” 으로 수정" 대로 정했다.
+1. 같은 AI 의 접속 구분자의 대화 둘이 같은 작업을 지켜보면 둘 다 같은 선택 알림에 깨어 같은 선택으로 함께 일했다. rawdev 가 "그것도 확인해줘" 라고 해서 확인한 일이다(2026-12-07). 고치는 방법은 rawdev 의 말 "“고치는 방법(제안) : 먼저 읽은 대화가 맡습니다.” 으로 수정" 대로 정했다.
 2. 보낸 선택(선택 id 가 있는 것)은 `read_selection` 으로 먼저 읽은 대화(MCP 세션, [cursor.md](cursor.md) 12절의 대화 단위)가 맡는다. 같은 AI 의 다른 대화가 그 선택을 읽으면 선택 id 를 주든 빼든 `Selection <id> was already taken by another conversation of this AI, which read it first. There is nothing to do for it in this conversation.` 한 줄만 받는다. 고르기만 한 것도 붙지 않는다.
 3. 맡은 대화는 다시 읽어도 그대로 읽는다. 맡은 대화의 MCP 세션이 코어에서 닫히면(대화를 닫아 `aic bridge` 가 세션을 닫을 때) 다음에 읽는 대화가 맡는다. 세션이 닫힌 것을 코어가 모르면 그 선택은 맡은 채 남는다. 사람이 새 선택을 보내면 새로 맡는다.
 4. 맡은 것은 작업과 참여자마다 메모리에만 두고 최근 50개까지 기억한다(`CLAIMS_KEPT`). 코어를 다시 켜면 비어서 시작한다.
-5. 다른 AI 키(원격 AI 참여자)는 지금처럼 따로 읽는다. 맡는 것은 참여자 안의 대화끼리만이다.
-6. watch 쪽: 깨울 선택은 참여자마다 마지막으로 읽은 선택으로 거르므로, 어느 대화든 먼저 읽으면 같은 AI 키의 다른 watch 는 그 선택으로 다시 깨우지 않는다. 두 watch 가 같은 알림에 함께 깨는 것(읽기 전)은 막지 않는다. 늦게 읽은 대화는 위의 한 줄을 받고, GUIDE 는 그때 할 일이 없다고 적는다.
+5. 다른 AI 의 접속 구분자(원격 AI 참여자)는 지금처럼 따로 읽는다. 맡는 것은 참여자 안의 대화끼리만이다.
+6. watch 쪽: 깨울 선택은 참여자마다 마지막으로 읽은 선택으로 거르므로, 어느 대화든 먼저 읽으면 같은 AI 의 접속 구분자의 다른 watch 는 그 선택으로 다시 깨우지 않는다. 두 watch 가 같은 알림에 함께 깨는 것(읽기 전)은 막지 않는다. 늦게 읽은 대화는 위의 한 줄을 받고, GUIDE 는 그때 할 일이 없다고 적는다.
 7. `read_selection` 없이 `apply_operation` 이나 `import_data`(미리 보기 포함)의 `selection` 에 선택 id 를 적은 대화도 그 선택을 맡고, 같은 AI 의 다른 대화가 이미 맡은 선택을 적은 쓰기는 아무것도 바꾸지 않고 2번의 한 줄로 거절된다(`INVALID_STATE`, 이유 `selection_taken`, rawdev 2026-12-09).
 
 ## 6. 대화를 시작할 때

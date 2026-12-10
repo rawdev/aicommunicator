@@ -5,7 +5,7 @@ import { runBridge } from '../../cli/src/bridge.ts';
 const url = process.env.AIC_URL ?? 'http://127.0.0.1:4320/mcp';
 const key = process.env.AIC_KEY;
 if (!key) {
-  console.error('Put the access key in the AIC_KEY environment variable');
+  console.error("Put the AI's connection ID in the AIC_KEY environment variable");
   process.exit(2);
 }
 

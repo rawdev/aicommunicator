@@ -160,7 +160,7 @@ test('MCP 의 tip: AI 키로 적으면 GET /api/tips 에 들고 event: tips 를 
     // 알림도 그대로다
     const before = await tipsOf();
     const heard = screen.count();
-    await assert.rejects(connect(humanKey), /This is a person's key/);
+    await assert.rejects(connect(humanKey), /This is a person's connection ID/);
     await sleep(100);
     assert.deepEqual(await tipsOf(), before);
     assert.equal(screen.count(), heard);

@@ -272,7 +272,7 @@ test('MCP 도구를 부르면 lastCall 과 doing 이 남는다. doing 은 한 �
 
     // 사람의 요청은 활동에 적지 않는다(AI 참여자만). 사람 키로는 MCP 세션을 열지 못하고(rawdev 2026-12-09, person-key-mcp.test.ts), 사람이 호스트
     // API 로 읽어도 활동은 그대로다
-    await assert.rejects(connect(humanKey), /This is a person's key/);
+    await assert.rejects(connect(humanKey), /This is a person's connection ID/);
     assert.equal((await api(`/api/documents/${doc}/concept`)).ok, true);
     const rows = await activityOf(doc);
     assert.deepEqual(rows.map((r) => r.participant), [AI_ID]);
