@@ -29,7 +29,7 @@ import type { Switches } from '../switch/switch.ts';
 import type { PluginManager } from '../registry/manager.ts';
 import { updateLines, type UpdateResult } from '../registry/updates.ts';
 import { toolCallRecord, toolCallWireOf, type ToolUsageRecorder } from './tool-usage.ts';
-import { editingChangedNote, editingIn, leadingJson, NOTES, NoteGate, situationsIn, startNext } from './notes.ts';
+import { BRIEF_NOTES, editingChangedNote, editingIn, leadingJson, NOTES, NoteGate, situationsIn, startNext } from './notes.ts';
 import { WorkStarts, type StartMine, type StartView } from '../workstart/workstart.ts';
 import { CODEX_THREAD, coreLogFor, WORK_CLIENTS, wakeFor, type CodexWatchStart, type WorkClient } from '../host/start-guide.ts';
 
@@ -546,11 +546,16 @@ export function buildMcpServer(
   // 한 도구 호출 동안 ctx 가 정한 작업 id. 도구 호출의 글자 수(registerTool)에 작업 id 를 적을 때 쓴다. callStore 는 answered 안에서만 있어 따로 둔다
   const usageStore = new AsyncLocalStorage<{ documentId?: string }>();
   // 한 도구 호출 동안 ctx 가 정한 작업 id 와 도구 이름. 응답에 watch 꺼짐 알림과 상황 안내를 붙일 때 쓴다(032 26절, draft_guide_split.md 3절).
-  const callStore = new AsyncLocalStorage<{ documentId?: string; done?: boolean; tool?: string }>();
+  // notes 는 글로 답하는 도구가 답에 붙일 안내다(작업 개요가 없다는 한 줄). 상황 안내보다 앞에 붙는다
+  const callStore = new AsyncLocalStorage<{ documentId?: string; done?: boolean; tool?: string; notes?: string[] }>();
   // 상황 안내를 언제 붙일지(draft_guide_split.md 3.3절). MCP 서버는 연결마다 따로 만드므로 이 연결의 것이다
   const noteGate = new NoteGate(opts?.now ?? Date.now);
   // 이 연결이 작업마다 마지막으로 받은 편집 화면. 사람이 화면에서 옮긴 것을 다음 응답에서 알린다
   const lastEditing = new Map<string, string>();
+  // 이 연결에서 작업 개요를 실은 작업(since 없는 read_changes 의 전체나 read_concept 의 한 줄)과, 작업 개요가 없다는 한 줄을 붙인 작업
+  // (draft_work_reading_note.md 4.1절, 4.3절 2번). 연결(MCP 세션) 하나가 AI 대화 하나라서 작업마다 한 번이다
+  const briefShown = new Set<string>();
+  const noBriefNoted = new Set<string>();
   // 한 번도 켜지 않은 watch 를 이 연결에서 이미 알린 작업. MCP 서버는 연결(MCP 세션)마다 따로 만든다. aic watch 는 작업 하나를 지켜보므로
   // 작업마다 한 번 알린다(rawdev 2026-12-07). 둘째 작업으로 옮긴 AI 가 그 작업의 watch 를 켜지 않은 것을 모르기 때문이다
   const neverWatchedNoted = new Set<string>();
@@ -635,8 +640,14 @@ export function buildMcpServer(
       if (brought) out = withNote(out, 'brought_in', brought, brought);
       const note = await watchOffNote().catch(() => null);
       if (note) out = withNote(out, 'watch_off', note, `Notice: ${note}`);
-      return withNotes(out, situationNotes(out));
+      return withNotes(out, [...(callStore.getStore()?.notes ?? []), ...situationNotes(out)]);
     });
+
+  /** 글로 답하는 도구가 이 호출의 답에 안내 하나를 붙인다. 거절된 답에는 붙이지 않도록 읽기가 끝난 뒤에 부른다. */
+  const noteForCall = (note: string) => {
+    const store = callStore.getStore();
+    if (store) (store.notes ??= []).push(note);
+  };
 
   /**
    * 응답이 알리는 상황의 안내(draft_guide_split.md 3.2절, notes.ts). 충돌, 옮기기 제안, 다른 참여자의 변경, 사람의 지금 선택, 바깥 글과, 이 연결의
@@ -982,7 +993,10 @@ export function buildMcpServer(
       answered(async () => {
         // 하나면 { target }, 목록이면 { targets } 로 플러그인에 넘긴다(032 18절 2번).
         const picked = typeof scope === 'string' ? (scope ? { target: scope } : null) : scope?.length ? { targets: scope } : null;
-        const read = await reads.readConcept(await ctx(document, { tool: 'read_concept', doing, done }), picked, instance ?? null, memos ? { memos } : {});
+        const c = await ctx(document, { tool: 'read_concept', doing, done });
+        // 작업 개요가 있다는 한 줄은 이 연결에서 그 작업의 작업 개요를 아직 싣지 않았을 때만이다(draft_work_reading_note.md 4.1절)
+        const read = await reads.readConcept(c, picked, instance ?? null, { ...(memos ? { memos } : {}), briefLine: !briefShown.has(c.documentId) });
+        if (read.briefLine) briefShown.add(c.documentId);
         if (form === 'json') {
           const { text: _text, ...rest } = read;
           return rest;
@@ -1017,7 +1031,18 @@ export function buildMcpServer(
       description: `Returns, separately, the new changes since your last read and your own changes that remain from before. Call it first when you start work. Do not repeat changes left by an earlier session as new requests.\n\n${guide}`,
       inputSchema: { document: documentParam, since: z.string().optional().describe('The revision you read last. Leave it out if you do not know it'), doing: doingParam, done: doneParam },
     },
-    async ({ document, since, doing, done }) => answered(async () => (await reads.readChanges(await ctx(document, { tool: 'read_changes', doing, done }), since ?? null)).text),
+    async ({ document, since, doing, done }) =>
+      answered(async () => {
+        const c = await ctx(document, { tool: 'read_changes', doing, done });
+        // since 가 없으면 새 대화다. 작업 개요가 있으면 맨 위에 싣고 그 뒤의 변경만 싣는다(draft_work_reading_note.md 4절)
+        const read = await reads.readChanges(c, since ?? null, { brief: true });
+        if (read.brief) briefShown.add(c.documentId);
+        if (read.briefMissing && !noBriefNoted.has(c.documentId)) {
+          noBriefNoted.add(c.documentId);
+          noteForCall(BRIEF_NOTES.noBrief);
+        }
+        return read.text;
+      }),
   );
 
   registerTool(

@@ -193,7 +193,7 @@ test('core.intent.edit: 작업 의도의 일부를 바꾸고, 실패하면 그�
 
 test('describe_document 의 코어 조작에 core.memo.edit 와 core.intent.edit 가 있다', async () => {
   const ops = CORE_OPERATION_DESCRIPTIONS.map((o) => o.op);
-  assert.deepEqual(ops, ['core.memo.add', 'core.memo.edit', 'core.memo.update', 'core.memo.remove', 'core.intent.set', 'core.intent.edit']);
+  assert.deepEqual(ops, ['core.memo.add', 'core.memo.edit', 'core.memo.update', 'core.memo.remove', 'core.intent.set', 'core.intent.edit', 'core.brief.set', 'core.brief.edit']);
   const w = await world();
   const d = (await w.reads.describeDocument(w.ai)) as { operations: Array<{ op: string }> };
   assert.ok(d.operations.some((o) => o.op === 'core.memo.edit'));

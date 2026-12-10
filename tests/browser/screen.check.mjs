@@ -707,6 +707,28 @@ try {
     await waitFor(() => hostEval(`document.querySelector('#intent .intent-text')?.textContent === '사람이 고친 의도'`), '사람 것으로 풂');
   });
 
+  // 작업 개요(draft_work_reading_note.md 8절). AI 가 다음 대화의 AI 에게 남긴 글이라 작업 의도 아래에 접어 두고, 사람은 펼쳐 보고 고친다
+  await step('작업 개요는 작업 의도 아래 접힌 칸으로 보이고, 제목 줄에 쓴 참여자와 revision 과 그 뒤의 변경 수가 있으며, 고칠 수 있다', async () => {
+    await openSidePanel('memo');
+    assert.equal(await hostEval(`document.getElementById('briefSection').hidden`), true, '작업 개요가 없으면 칸이 없다');
+    await aiOp([{ op: 'core.brief.set', input: { text: 'AI 가 남긴 작업 개요' } }]);
+    await waitFor(() => hostEval(`!document.getElementById('briefSection').hidden`), '작업 개요 칸');
+    assert.equal(await hostEval(`document.getElementById('briefBox').open`), false, '처음에는 접혀 있다');
+    assert.match(await hostEval(`document.getElementById('briefHead').textContent`), /^작업 개요 마지막 편집: AI, h\d+, 그 뒤 변경 0개$/);
+    await shot('09a-작업-개요-접힘');
+    await hostClick('#briefHead');
+    await waitFor(() => hostEval(`document.getElementById('briefBox').open`), '펼침');
+    assert.equal(await hostEval(`document.querySelector('#brief .intent-text').textContent`), 'AI 가 남긴 작업 개요');
+    await hostClick('#brief .btn', '고치기');
+    await waitFor(() => hostEval(`!!document.querySelector('#brief textarea')`), '작업 개요 칸');
+    await hostEval(`(() => { const t = document.querySelector('#brief textarea'); t.focus(); t.select(); })()`);
+    await type('사람이 고친 작업 개요');
+    await hostClick('#brief .btn', '저장');
+    await waitFor(() => hostEval(`document.querySelector('#brief .intent-text')?.textContent === '사람이 고친 작업 개요'`), '고친 작업 개요');
+    assert.match(await hostEval(`document.getElementById('briefHead').textContent`), /마지막 편집: Person, h\d+/);
+    await shot('09b-작업-개요-고침');
+  });
+
   // 3단계: 결과물 탭(030 7절). AI 의 생성은 MCP 로 한다.
   await step('결과물이 들어오면 결과물 탭에 새것 표시가 붙고, 장면을 누르면 스토리 화면의 그 줄이 강조된다', async () => {
     const ids = (await scenes()).slice(0, 2).map((x) => x.id);

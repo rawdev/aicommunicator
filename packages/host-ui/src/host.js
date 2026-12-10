@@ -119,6 +119,10 @@ const workStorageEl = document.getElementById('workStorage');
 const frame = document.getElementById('view');
 const side = document.getElementById('side');
 const intentEl = document.getElementById('intent');
+const briefSectionEl = document.getElementById('briefSection');
+const briefBoxEl = document.getElementById('briefBox');
+const briefHeadEl = document.getElementById('briefHead');
+const briefEl = document.getElementById('brief');
 const memosEl = document.getElementById('memos');
 const memoFindEl = document.getElementById('memoFind');
 const memoSearchEl = document.getElementById('memoSearch');
@@ -225,6 +229,7 @@ const MEMO_PAGE_SIZE = 20; // 한 쪽에 보이는 메모 수
 let memoQuery = ''; // 메모 검색 단어(공백으로 나눈 단어가 모두 든 메모만 보인다)
 let memoPage = 0; // 지금 쪽(0부터)
 let intentEdit = null; // { text, base }
+let briefEdit = null; // { text, base } 작업 개요(draft_work_reading_note.md 8절)
 let lastOwn = null;
 // 편집 인스턴스와 옮기기(032 10.1절). 주 화면은 늘 편집 인스턴스의 화면이고, 플러그인 화면의 읽기와 조작은 그 인스턴스로 간다.
 let shownInstance = null;
@@ -2384,6 +2389,8 @@ async function openDocument(doc) {
   memoPage = 0;
   memoSearchEl.value = '';
   intentEdit = null;
+  briefEdit = null;
+  briefBoxEl.open = false;
   lastOwn = null;
   conceptOk = false;
   refreshMemos();
@@ -3179,6 +3186,8 @@ function refusalText(res) {
     image_data_invalid: () => t('그림의 내용을 읽지 못했습니다'),
     image_content_mismatch: () => t('그림의 내용이 밝힌 형식과 다릅니다. 그림 파일을 다시 고르세요'),
     external_not_editable: () => t('외부 결과는 메모를 만들 때만 넣습니다. 바꾸려면 새 메모를 만들고 이 메모를 지웁니다'),
+    // 작업 개요의 길이 한도(memo/memo.ts 의 BRIEF_MAX)
+    brief_too_long: () => t('작업 개요는 {max}자까지 쓸 수 있습니다. 지금 글은 {length}자입니다', { max: d.max ?? '', length: d.length ?? '' }),
     // 외부 연결 화면의 사람이 고르는 설정(link/links.ts 의 chooseOption)
     person_option_unknown: () => t('그 값은 저장한 도구 설명에서 고를 수 있는 값이 아닙니다. 화면을 다시 읽고 고르세요'),
     // 작업 폴더(files/folder.ts, work-folder.md)
@@ -5050,7 +5059,8 @@ async function refreshMemos() {
   const doc = documentId;
   let out;
   try {
-    out = await api(`/api/documents/${encodeURIComponent(doc)}/memos`);
+    // brief=1 은 작업 개요도 달라는 것이다. 메모함 탭만 쓴다(플러그인 화면의 readMemos 에는 없다)
+    out = await api(`/api/documents/${encodeURIComponent(doc)}/memos?brief=1`);
   } catch (err) {
     if (mine === memoSeq) setStatus(err.message, true);
     return;
@@ -5059,7 +5069,7 @@ async function refreshMemos() {
   if (conceptOk && latestRev && out.base !== latestRev) return;
   memoState = out;
   // 고치는 중에는 다시 그리지 않는다. 고친 글을 잃지 않게 하고, 끝나면 다시 그린다.
-  if (memoEdit === null && intentEdit === null && extEdit === null) renderSide();
+  if (memoEdit === null && intentEdit === null && briefEdit === null && extEdit === null) renderSide();
 }
 
 const seqOf = (rev) => Number(String(rev ?? 'h0').slice(1));
@@ -5147,6 +5157,7 @@ function editor(draft, onInput, onSave, onCancel, label) {
 function renderSide() {
   if (!memoState) {
     intentEl.replaceChildren(h('p', { class: 'empty' }, t('불러오는 중')));
+    briefSectionEl.hidden = true;
     memosEl.replaceChildren();
     return;
   }
@@ -5166,7 +5177,42 @@ function renderSide() {
   } else {
     intentEl.replaceChildren(button(t('작업 의도 적기'), () => { intentEdit = { text: '', base: currentBase() }; renderSide(); }));
   }
+  renderBrief();
   renderMemos();
+}
+
+/**
+ * 작업 개요(draft_work_reading_note.md 8절). AI 가 다음 대화의 AI 에게 남긴 글이라 처음에는 접어 둔다. 그래도 보이는 것은 AI 가 무엇을 적었는지 사람이
+ * 알고 고칠 수 있어야 하기 때문이다. 제목 줄에 마지막으로 쓴 참여자, revision, 그 뒤의 변경 수를 보인다. 작업 개요가 없으면 칸을 숨긴다.
+ */
+function renderBrief() {
+  const brief = memoState?.brief ?? null;
+  if (briefEdit !== null) {
+    const e = briefEdit;
+    briefSectionEl.hidden = false;
+    briefBoxEl.open = true;
+    briefHeadEl.replaceChildren(t('작업 개요'));
+    briefEl.replaceChildren(editor(e.text, (v) => { e.text = v; }, async (text) => {
+      const res = await sendCore([{ op: 'core.brief.set', input: { text } }], e.base);
+      if (res?.ok) { briefEdit = null; refreshMemos(); } else if (res) failedEdit(e, res);
+    }, () => { briefEdit = null; renderSide(); }, t('작업 개요')));
+    return;
+  }
+  briefSectionEl.hidden = !brief;
+  if (!brief) {
+    briefHeadEl.replaceChildren();
+    briefEl.replaceChildren();
+    return;
+  }
+  briefHeadEl.replaceChildren(
+    t('작업 개요'),
+    ' ',
+    h('span', { class: 'meta' }, t('마지막 편집: {lastEditor}, {revision}, 그 뒤 변경 {changesSince}개', { lastEditor: brief.lastEditor, revision: brief.revision, changesSince: brief.changesSince })),
+  );
+  briefEl.replaceChildren(
+    h('div', { class: 'intent-text' }, brief.text),
+    h('div', { class: 'actions' }, button(t('고치기'), () => { briefEdit = { text: brief.text, base: currentBase() }; renderSide(); })),
+  );
 }
 
 /** 메모의 보이는 글. 대상 표시는 보이는 글자만 쓴다. 검색이 이 글에서 찾는다. */

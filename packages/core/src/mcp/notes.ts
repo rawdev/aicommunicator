@@ -58,6 +58,16 @@ export const NOTES = {
     'If one fits, tell the person what it can do, who uploaded it (owner) and which operating system and outside tools it needs (requires), and ask whether to install it. After the person installs it, the core restarts; then add it with add_instance.',
 } as const;
 
+/**
+ * 작업 개요의 안내(draft_work_reading_note.md 4.3절, 부록 A). noBrief 는 작업 개요가 없고 작업이 BRIEF_WORTH_REVISIONS(reads.ts)를 넘었을 때 since
+ * 없는 read_changes 에 붙는다. 짧은 것이지만 연결과 작업마다 한 번만 붙이므로 NoteGate 를 지나지 않고 mcp.ts 가 작업마다 기억한다. 안내문(GUIDE)에는
+ * 작업 개요를 적지 않는다(10.1절 11번).
+ */
+export const BRIEF_NOTES = {
+  noBrief:
+    'This work has no work brief yet. When you have finished this turn\'s task, write one with core.brief.set so the next conversation can read only what it needs (read its full form first with describe_document operations: ["core.brief.set"]).',
+} as const;
+
 export type NoteTopic = keyof typeof NOTES | 'editingChanged';
 
 /** 편집 화면이 이 연결의 마지막 응답 뒤에 바뀌었다(사람이 화면에서 옮겼거나 다른 대화가 옮겼다). 짧은 것이라 바뀔 때마다 붙인다. */
@@ -119,8 +129,11 @@ export function leadingJson(text: string): { value: Record<string, unknown>; res
 
 const nonEmpty = (v: unknown) => Array.isArray(v) && v.length > 0;
 
-/** 바깥 글을 감싼 표시(link/outside.ts 의 outsideStart 와 outsideLine). 외부 연결의 글, 작업 파일의 글, 중개기 데이터가 같은 모양이다. */
-const OUTSIDE = /(?:----- |「)(?:Outside text|File text|Relay data)(?: start)? [0-9a-f]{8}/;
+/**
+ * 바깥 글을 감싼 표시(link/outside.ts 의 outsideStart 와 outsideLine). 외부 연결의 글, 작업 파일의 글, 중개기 데이터, 가져오기 전에 쓴 작업 개요가
+ * 같은 모양이다.
+ */
+const OUTSIDE = /(?:----- |「)(?:Outside text|File text|Relay data|Brief text)(?: start)? [0-9a-f]{8}/;
 
 /**
  * 답의 글에서 상황을 찾는다. 글이면 읽기 글(reads.ts, generation.ts)의 머리 줄로, JSON 이면 칸으로 본다. 같은 상황이 두 곳에 있어도 한 번이다.

@@ -233,6 +233,8 @@
   .actions { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
   .empty { color: var(--muted); font-size: 13px; margin: 0; }
   .intent-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+  #briefBox summary { cursor: pointer; font-size: 13px; font-weight: 600; }
+  #briefBox summary .meta { font-weight: 400; }
   .meta { color: var(--muted); font-size: 12px; }
   .memo-item { background: var(--memo); color: var(--memo-text); border: 1px solid var(--memo-line); border-radius: 5px; padding: 5px 8px; margin-bottom: 6px; }
   .memo-item .memo-text { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -693,6 +695,9 @@
     <section aria-label="작업 의도">
       <div class="head"><h2>작업 의도</h2></div>
       <div id="intent"></div>
+    </section>
+    <section aria-label="작업 개요" id="briefSection" hidden>
+      <details id="briefBox"><summary id="briefHead" title="AI 가 다음 대화의 AI 에게 이 작업을 어떻게 읽을지 남긴 글입니다. 고칠 수 있습니다"></summary><div id="brief"></div></details>
     </section>
     <section aria-label="메모함">
       <div class="head"><h2>메모함</h2><span class="head-actions"><button type="button" class="btn" id="newExternal">+ 외부 결과</button><button type="button" class="btn" id="newMemo">+ 메모</button></span></div>

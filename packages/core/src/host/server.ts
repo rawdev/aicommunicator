@@ -1821,9 +1821,11 @@ export function startCoreServer(opts: {
         throw new AicError('INVALID_INPUT', 'action is take, edit, done, allow, decline or cancel');
       }
       case 'memos': {
-        // 메모함은 플러그인 없이 읽는다(029 4.1절). ids 를 주면 그 메모들을, 주지 않으면 메모함 전체를 돌려준다.
+        // 메모함은 플러그인 없이 읽는다(029 4.1절). ids 를 주면 그 메모들을, 주지 않으면 메모함 전체를 돌려준다. brief=1 이면 작업 개요도
+        // 싣는다. 호스트 화면의 메모함만 준다. 플러그인 화면의 readMemos 는 주지 않는다(draft_work_reading_note.md 8절)
         const ids = url.searchParams.get('ids');
-        return json(res, 200, { ok: true, ...(await reads.readMemos(ctx, ids ? ids.split(',').filter(Boolean) : null)) });
+        const brief = url.searchParams.get('brief') === '1';
+        return json(res, 200, { ok: true, ...(await reads.readMemos(ctx, ids ? ids.split(',').filter(Boolean) : null, brief ? { brief } : {})) });
       }
       case 'changes':
         return json(res, 200, { ok: true, ...(await reads.readChanges(ctx, url.searchParams.get('since'))) });

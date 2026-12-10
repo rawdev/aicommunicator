@@ -110,6 +110,17 @@ export class History {
     return state;
   }
 
+  /**
+   * 그 참여자가 보는 record 하나. view(tx, p).get(id) 와 같고 공통 record 전체를 읽지 않는다. read_changes 가 작업 개요(brief1) 하나만 볼 때
+   * 쓴다(draft_work_reading_note.md 4절). 큰 작업의 records 는 1MB 가 넘는다.
+   */
+  async recordInView(tx: DocTx, p: ParticipantId, id: RecordId): Promise<StoredRecord | null> {
+    // view 처럼 뒤의 줄이 앞의 줄을 덮는다
+    const o = (await tx.overlay(p)).filter((r) => r.id === id).at(-1);
+    if (o) return o.content === null ? null : { id: o.id, type: o.type, owner: o.owner, content: o.content, rev: o.rev };
+    return (await tx.commonRecordsByIds([id]))[0] ?? null;
+  }
+
   /** 과거 보기와 생성 기준. 공통 끝과 참여자 끝 두 revision 으로 복원한다(011 8절). */
   async pastView(tx: DocTx, common: RevisionId, participantEnd: RevisionId): Promise<StateView> {
     const end = await tx.revisionInfo(participantEnd);

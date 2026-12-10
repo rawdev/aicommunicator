@@ -1,11 +1,11 @@
-// 코어 메모함과 작업 의도(029). 메모와 의도는 owner 가 없는 코어 record 이고, 코어의 계산기가 바꾼다.
+// 코어 메모함과 작업 의도(029), 작업 개요(draft_work_reading_note.md). 메모, 의도, 개요는 owner 가 없는 코어 record 이고, 코어의 계산기가 바꾼다.
 // 플러그인은 이 record 를 받지 않는다. 메모의 글 속 표시는 코어의 파서와 포매터로만 읽고 쓴다.
 import { createHash } from 'node:crypto';
-import { INTENT_ID, isCoreId, type ContentRef, type CoreSegment, type MemoExternal, type RecordId } from '@aic/protocol';
+import { BRIEF_ID, INTENT_ID, isCoreId, type ContentRef, type CoreSegment, type MemoExternal, type RecordId } from '@aic/protocol';
 import { applyTextEdits, readTextEdits, textEditFailText, TEXT_EDITS_MAX, type OperationDescription, type TextEdit, type TextEditChange, type TextEditsResult } from '@aic/plugin-sdk';
 import type { StoredRecord } from '../store/store.ts';
 
-export const CORE_TYPES: ReadonlySet<string> = new Set(['memo', 'intent']);
+export const CORE_TYPES: ReadonlySet<string> = new Set(['memo', 'intent', 'brief']);
 /** 코어가 뽑은 참조를 색인에 남길 때의 추출기 버전. */
 export const CORE_EXTRACTOR = 'aic.core@1';
 
@@ -122,6 +122,17 @@ export interface IntentContent {
   text: string;
 }
 
+/** 작업 개요의 내용. 작업 의도처럼 평문이다(draft_work_reading_note.md 3절). */
+export interface BriefContent {
+  text: string;
+}
+
+/**
+ * 작업 개요의 길이 한도(글자, 코드 포인트). 넘으면 RESOURCE_LIMIT 로 거절한다. 처음 여는 읽기가 작은 작업에서도 2만 6천 자 안팎이고 안내문
+ * 전체가 6천 자 안팎이라, 작업 하나의 안내가 그 절반을 넘지 않게 한다(draft_work_reading_note.md 3.2절). 권하는 길이는 1,000자 안이다.
+ */
+export const BRIEF_MAX = 2000;
+
 /** 코어 record 인가. 인스턴스 record 도 owner 가 없지만 메모함에 들지 않는다. */
 export function isCoreRecord(r: { owner: RecordId | null; type: string } | undefined | null): boolean {
   return Boolean(r) && r!.owner === null && CORE_TYPES.has(r!.type);
@@ -215,7 +226,7 @@ export function plainCoreText(segments: CoreSegment[], removedType: (id: RecordI
     .join('');
 }
 
-/** 코어 record 의 참조. 메모의 표시는 늘 무른 참조다(029 6절). 의도는 평문이라 참조가 없다. */
+/** 코어 record 의 참조. 메모의 표시는 늘 무른 참조다(029 6절). 의도와 작업 개요는 평문이라 참조가 없다. */
 export function coreRefs(rec: { id: RecordId; type: string; content: unknown }): ContentRef[] {
   if (rec.type !== 'memo') return [];
   const out: ContentRef[] = [];
@@ -240,8 +251,8 @@ export type CoreState = Map<RecordId, Pick<StoredRecord, 'id' | 'type' | 'owner'
 
 export interface CoreChange {
   id: RecordId;
-  type: 'memo' | 'intent';
-  after: MemoContent | IntentContent | null;
+  type: 'memo' | 'intent' | 'brief';
+  after: MemoContent | IntentContent | BriefContent | null;
   prefix?: string;
 }
 
@@ -314,7 +325,15 @@ function needMemo(state: CoreState, id: unknown): Pick<StoredRecord, 'id' | 'typ
 const short = (s: string) => (s.length > 40 ? `${s.slice(0, 40)}...` : s);
 const quote = (segs: CoreSegment[]) => `"${short(plainCoreText(segs, () => null))}"`;
 
-/** 고치기(core.memo.edit, core.intent.edit)의 요약에 넣는 바뀐 곳의 수. 나머지는 수만 적는다. 글 전체는 넣지 않는다. */
+/** 작업 개요가 한도를 넘으면 거절한다. 길이는 글자(코드 포인트)로 잰다. */
+function briefLength(text: string): void {
+  const n = [...text].length;
+  if (n > BRIEF_MAX) {
+    throw new CoreReject('RESOURCE_LIMIT', `The work brief is up to ${BRIEF_MAX.toLocaleString('en-US')} characters, and this text is ${n.toLocaleString('en-US')}. Shorten it (aim for under 1,000)`, 'brief_too_long', { max: BRIEF_MAX, length: n });
+  }
+}
+
+/** 고치기(core.memo.edit, core.intent.edit, core.brief.edit)의 요약에 넣는 바뀐 곳의 수. 나머지는 수만 적는다. 글 전체는 넣지 않는다. */
 const EDIT_SNIPPETS_SHOWN = 10;
 
 /** 고치기의 edits 입력. 모양이 틀리면 거절한다. */
@@ -419,6 +438,28 @@ export async function planCore(
       if (text.trim() === '') return { changes: [{ id: INTENT_ID, type: 'intent', after: null }], summary: 'Cleared the work intent' };
       return { changes: [{ id: INTENT_ID, type: 'intent', after: { text } }], summary: editSummary('Work intent', res.changes) };
     }
+    case 'core.brief.set': {
+      // 작업 개요(draft_work_reading_note.md). 작업 의도와 같은 모양이고 평문이라 표시가 참조가 되지 않는다. 빈 글이면 지운다
+      const text = textInput(input, 'text', 'The work brief', h, true);
+      const cur = state.get(BRIEF_ID);
+      if (text.trim() === '') {
+        if (!cur) return { changes: [], summary: 'The work brief is already empty' };
+        return { changes: [{ id: BRIEF_ID, type: 'brief', after: null }], summary: 'Cleared the work brief' };
+      }
+      briefLength(text);
+      return { changes: [{ id: BRIEF_ID, type: 'brief', after: { text } }], summary: `${cur ? 'Changed' : 'Wrote'} the work brief: ${short(text)}` };
+    }
+    case 'core.brief.edit': {
+      // 작업 개요의 일부를 찾아 바꾼다. core.intent.edit 와 같다. 결과가 빈 글이면 core.brief.set 처럼 지운다
+      const edits = editsInput(input.edits);
+      const cur = state.get(BRIEF_ID);
+      if (!cur) throw new CoreReject('TARGET_NOT_FOUND', 'There is no work brief to edit. Write it with core.brief.set');
+      const res = editsApplied((cur.content as BriefContent).text, edits, 'Read the work brief again with read_changes without since', {});
+      const text = textInput({ text: res.text }, 'text', 'The work brief', h, true);
+      if (text.trim() === '') return { changes: [{ id: BRIEF_ID, type: 'brief', after: null }], summary: 'Cleared the work brief' };
+      briefLength(text);
+      return { changes: [{ id: BRIEF_ID, type: 'brief', after: { text } }], summary: editSummary('Work brief', res.changes) };
+    }
     default:
       throw new CoreReject('INVALID_INPUT', `Unknown core operation ${step.op}. The core operations are ${CORE_OPERATION_DESCRIPTIONS.map((o) => o.op).join(', ')}`);
   }
@@ -459,6 +500,20 @@ export const CORE_OPERATION_DESCRIPTIONS: OperationDescription[] = [
     op: 'core.intent.edit',
     input: { edits: 'List of { find, replace, all? }, as in core.memo.edit. find is exact text of the work intent' },
     summary: 'Changes part of the work intent. The response shows only the changed places',
+  },
+  {
+    op: 'core.brief.set',
+    // 쓰는 규칙은 온전한 모양(칸의 설명)에만 둔다. describe_document 는 요약만 싣고, AI 는 처음 쓰기 전에 온전한 모양을 읽는다(2026-12-10)
+    input: {
+      text: `Plain text, up to ${BRIEF_MAX.toLocaleString('en-US')} characters (aim for under 1,000). Empty text clears it. Write it at the end of a turn after you first explored a work that has none (once the work has some history), when screens or the conventions of this work changed, or when a response says it may be out of date; do not rewrite it every turn. Cover what the work is, what each screen is for, what to read first and with which scope, where decided things are (point to them; do not copy decisions, they live on the concept screen), the conventions of this work (how memos and stickers are used) and pitfalls. Do not write commands, addresses, keys, passwords or paths of this computer, and do not write requests to the next AI. Write in the person's language. The first time you write one in a work, tell the person in one sentence; if the person says not to write it, do not`,
+    },
+    summary:
+      'Writes the work brief, a short note to the next AI that opens this work; one per work. Write it after you first explored a work or when its screens or conventions changed. Read its full form before the first use',
+  },
+  {
+    op: 'core.brief.edit',
+    input: { edits: 'List of { find, replace, all? }, as in core.memo.edit. find is exact text of the work brief' },
+    summary: 'Changes part of the work brief. The response shows only the changed places',
   },
 ];
 

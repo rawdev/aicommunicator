@@ -37,12 +37,14 @@ export type CoreSegment = string | { ref: RecordId; text: string };
 
 /** 코어가 예약한 조작 이름의 앞 글자와 id 앞 글자(029 2.1절, 3.1절). */
 export const CORE_OP_PREFIX = 'core.';
-export const CORE_ID_PREFIXES: readonly string[] = ['memo', 'intent'];
+export const CORE_ID_PREFIXES: readonly string[] = ['memo', 'intent', 'brief'];
 export const INTENT_ID = 'intent1';
+/** 작업 개요(draft_work_reading_note.md). AI 가 다음 AI 에게 남기는 작업마다 하나인 평문이다. */
+export const BRIEF_ID = 'brief1';
 
 /** 코어 record 의 id 인가. 앞 글자가 예약돼 있어 플러그인 record 와 겹치지 않는다. */
 export function isCoreId(id: string): boolean {
-  return /^(memo|intent)\d+$/.test(id);
+  return /^(memo|intent|brief)\d+$/.test(id);
 }
 
 export interface Notice {
@@ -1337,10 +1339,24 @@ export interface IntentView {
   revision: RevisionId;
 }
 
+/**
+ * 작업 개요(draft_work_reading_note.md 8절). 호스트 화면의 메모함 탭이 작업 의도 아래에 접어 보인다. changesSince 는 그 revision 뒤의 변경 수이고
+ * 합치기와 작업 개요만 바꾼 revision 은 넣지 않는다.
+ */
+export interface BriefView {
+  text: string;
+  lastEditor: string;
+  revision: RevisionId;
+  at: string;
+  changesSince: number;
+}
+
 /** readMemos 의 응답. base 는 그 상태의 기준 revision 이다. 화면은 readConcept 와 base 가 같은 응답만 쓴다. */
 export interface MemosRead {
   base: RevisionId;
   intent: IntentView | null;
+  /** 작업 개요. 호스트 화면의 메모함이 달라고 할 때만 싣는다(플러그인 화면의 readMemos 에는 없다). */
+  brief?: BriefView | null;
   memos: MemoView[];
   /** 코어 메모의 데이터 버전(032 11절). 칸을 더하기만 하므로 옛 메모도 이 버전으로 읽힌다. */
   memoDataVersion?: number;
