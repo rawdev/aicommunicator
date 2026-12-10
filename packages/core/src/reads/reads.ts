@@ -89,7 +89,13 @@ export interface ConceptRead {
   memos: MemoView[];
   /** 메모함 전체의 개수. memos 는 메모 칸(all, scope, count)에 따라 일부이거나 비어 있다(032 26절). */
   memoCount: number;
+  /** 아직 공통에 들지 않은 내 변경. pendingBefore 가 있으면 작업 개요를 쓴 revision 뒤의 것만이다. */
   myPending: PendingChange[];
+  /**
+   * brief 를 주고(MCP 의 read_concept) 작업 개요가 있을 때만 있다. 작업 개요를 쓴 revision 까지의 아직 공통에 들지 않은 내 변경의 수다(작업 개요만
+   * 바꾼 revision 은 넣지 않는다). 그 변경은 myPending 과 글의 목록에 싣지 않는다(draft_work_reading_note.md 10.1절 13번).
+   */
+  pendingBefore?: number;
   othersPending: PendingChange[];
   notices: Notice[];
   conflicts: Conflict[];
@@ -691,8 +697,11 @@ export class Reads {
   /**
    * forScreen 이면 화면이 쓰지 않는 메모(memos 와 글 속 메모 줄)를 만들지 않는다. 화면은 메모를 readMemos 로 읽는다.
    * 메모가 수백 개인 작업에서 화면을 다시 읽을 때마다 메모 전체를 두 번 만들던 시간을 덜려는 것이다.
+   * opts.brief 는 AI 의 읽기(MCP 의 read_concept)다. 그때 작업 개요가 있으면 "My changes not yet in the shared history" 칸은 작업 개요를 쓴
+   * revision 뒤의 내 변경만 싣고, 그 revision 까지의 것은 수만 한 줄로 적는다(pendingBefore, draft_work_reading_note.md 10.1절 13번). 내용의 * 표시가
+   * 이미 그 변경을 보여 주어 칸이 되풀이할 뿐이기 때문이다. * 표시와 화면에 넘기는 것(withOthers)은 모든 내 변경으로 그대로다.
    */
-  readConcept(ctx: RequestContext, scope: Scope | null = null, instance: RecordId | null = null, opts: { forScreen?: boolean; memos?: MemoMode; briefLine?: boolean } = {}): Promise<ConceptRead> {
+  readConcept(ctx: RequestContext, scope: Scope | null = null, instance: RecordId | null = null, opts: { forScreen?: boolean; memos?: MemoMode; briefLine?: boolean; brief?: boolean } = {}): Promise<ConceptRead> {
     return this.tx(ctx, async (tx) => {
       // 사람이 커서를 가져간 뒤 AI 가 개념이나 변경을 다시 읽으면 다시 쓸 수 있다(032 33절). 읽는 AI 대화(참여자와 MCP 연결)의 것만 푼다
       this.engine.cursors.reread(ctx.documentId, ctx.participant, ctx.connection);
@@ -701,7 +710,8 @@ export class Reads {
       const editing = await this.engine.editingInfo(tx);
       const proposal = await this.engine.openProposalView(tx);
       const view = await this.engine.history.view(tx, ctx.participant);
-      const myPending = (await this.engine.history.pendingRevisions(tx, ctx.participant)).map(toPendingChange);
+      const myRows = await this.engine.history.pendingRevisions(tx, ctx.participant);
+      const myPending = myRows.map(toPendingChange);
       const othersPending = await this.others(tx, ctx.participant);
       const base = (await tx.latestRevision())!;
       const notices = await this.noticesFor(tx, ctx.participant);
@@ -726,9 +736,13 @@ export class Reads {
       if (intent) lines.push(`Work intent: ${intent.text} (last written by ${intent.lastEditor}, ${intent.revision})`);
       // 작업 개요는 한 줄만 싣는다(draft_work_reading_note.md 4.1절). read_concept 는 한 대화에서 여러 번 부르므로 전체는 since 없는 read_changes 가
       // 싣는다. 이 연결에서 그 작업의 작업 개요를 아직 싣지 않았을 때만 MCP 가 briefLine 을 준다
-      const brief = opts.briefLine ? await this.workBriefOf(tx, view.get(BRIEF_ID)) : null;
-      const briefLine = brief ? `Work brief: written at ${brief.revision}. Read it with read_changes without since.` : null;
+      const brief = (opts.briefLine || opts.brief) && !opts.forScreen ? await this.workBriefOf(tx, view.get(BRIEF_ID)) : null;
+      const briefLine = brief && opts.briefLine ? `Work brief: written at ${brief.revision}. Read it with read_changes without since.` : null;
       if (briefLine) lines.push(briefLine);
+      // 작업 개요를 쓴 revision 까지의 내 변경은 수만 적는다(10.1절 13번). 작업 개요를 쓴 revision 은 read_changes 처럼 넣지 않는다
+      const cut = brief && opts.brief ? revisionSeq(brief.revision) : null;
+      const pendingBefore = cut === null ? 0 : myRows.filter((r) => r.seq <= cut && !briefOnly(r, r.changes)).length;
+      const listedPending = cut === null ? myPending : myRows.filter((r) => r.seq > cut).map(toPendingChange);
       const inScope = scope && projected.records ? new Set(projected.records) : null;
       // 바깥 표시(relay.md 8.2절). 읽은 범위의 record 가운데 중개기에서 받은 데이터로 만든 것이 있으면 머리 줄로 알리고 개념 글을 바깥 자료로 감싼다.
       // 플러그인이 그린 글은 record 마다 나뉘지 않으므로 글 전체를 감싼다. 화면의 개념 읽기는 글을 쓰지 않으므로 보지 않는다
@@ -742,7 +756,11 @@ export class Reads {
       // 메모 칸을 고르지 않았으면 메모마다 글의 처음만 싣는다(rawdev 2026-12-09). 글 전체는 AI 가 memos 를 골라 달라고 할 때만이다
       if (opts.forScreen) lines.push('Memo box: the screen reads it with readMemos', '');
       else lines.push(...(await this.memoText(tx, view, inScope, memoMode, opts.memos === undefined)), '');
-      if (myPending.length) lines.push('My changes not yet in the shared history', ...(await this.pendingText(tx, myPending, false)), '');
+      if (brief && pendingBefore > 0) {
+        lines.push(pendingBeforeLine(pendingBefore, brief.revision));
+        if (listedPending.length) lines.push(`My changes not yet in the shared history after ${brief.revision}`, ...(await this.pendingText(tx, listedPending, false)));
+        lines.push('');
+      } else if (listedPending.length) lines.push('My changes not yet in the shared history', ...(await this.pendingText(tx, listedPending, false)), '');
       else lines.push('My changes not yet in the shared history: none');
       if (othersPending.length) lines.push('Changes by other participants not yet in the shared history', ...(await this.othersPendingText(tx, othersPending)), '');
       else lines.push('Changes by other participants not yet in the shared history: none');
@@ -782,7 +800,8 @@ export class Reads {
         intent,
         memos,
         memoCount: this.memos(view).length,
-        myPending,
+        myPending: listedPending,
+        ...(cut === null ? {} : { pendingBefore }),
         othersPending,
         notices,
         conflicts,
@@ -1609,6 +1628,15 @@ function briefLines(b: WorkBrief, s: BriefSince): string[] {
  */
 function earlierPendingLine(n: number, at: RevisionId): string {
   return `My changes left from before: ${counted(n, 'change')} up to ${at}, not in the shared history yet. read_concept already shows the content with them, so do not make them again. Give since: "h1" to list them.`;
+}
+
+/**
+ * read_concept 의 "My changes not yet in the shared history" 칸에서 작업 개요를 쓴 revision 까지의 내 변경을 대신하는 한 줄(10.1절 13번).
+ * * 표시는 읽은 화면과 범위(scope)의 것에만 붙으므로, 다른 화면이나 범위 밖의 변경도 이미 내가 읽고 고치는 상태에 들어 있다고 적는다. 수는 예전 목록처럼
+ * 범위와 상관없다. 다시 보내지 말라는 뜻은 그대로 둔다.
+ */
+function pendingBeforeLine(n: number, at: RevisionId): string {
+  return `My changes not yet in the shared history: ${counted(n, 'change')} up to ${at} are not listed. They are already part of the work you read and edit, and * marks the ones shown in this screen's content. Do not send them again. To list them, call read_changes with since: "h1".`;
 }
 /** read_changes 의 한 줄에 적는 새 record id 의 수(032 26절). */
 export const CREATED_IDS_MAX = 10;

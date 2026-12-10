@@ -319,6 +319,76 @@ test('readChanges(brief): 작업 개요를 쓴 revision 까지의 아직 공통�
   await w.storage.close();
 });
 
+const pendingBeforeText = (n: number, at: string) =>
+  `My changes not yet in the shared history: ${n} changes up to ${at} are not listed. They are already part of the work you read and edit, and * marks the ones shown in this screen's content. Do not send them again. To list them, call read_changes with since: "h1".`;
+const scene = (line: string) => [{ op: 'row.add', input: { list: 'scene', lines: [line] } }];
+
+test('readConcept(brief): 작업 개요를 쓴 revision 까지의 아직 공통에 들지 않은 내 변경은 수만 싣고 그 뒤의 것만 목록이다. * 표시는 그대로이고, 범위를 주어도 수는 같다(10.1절 13번)', async () => {
+  const w = await world();
+  ok(await w.apply(w.ai, w.first, node('A1')));
+  ok(await w.apply(w.human, await w.latest(), node('H1')));
+  const s1 = ok(await w.apply(w.ai, await w.latest(), scene('앞 장면')));
+  const a3 = ok(await w.apply(w.ai, await w.latest(), node('A3')));
+  const b = ok(await w.apply(w.ai, await w.latest(), brief('개요')));
+  const s2 = ok(await w.apply(w.ai, await w.latest(), scene('뒤 장면')));
+  const read = await w.reads.readConcept(w.ai, null, null, { brief: true });
+  // 공통에 든 A1 과 작업 개요를 쓴 revision 은 넣지 않는다. 앞 장면과 A3 둘이다
+  assert.equal(read.pendingBefore, 2, read.text);
+  assert.deepEqual(read.myPending.map((p) => p.revision), [s2.revision]);
+  const lines = read.text.split('\n');
+  const at = lines.indexOf(pendingBeforeText(2, b.revision));
+  assert.ok(at > 0, read.text);
+  assert.equal(lines[at + 1], `My changes not yet in the shared history after ${b.revision}`);
+  assert.match(lines[at + 2], new RegExp(`^- ${s2.revision}: [^\\n]*뒤 장면`));
+  assert.equal(lines[at + 3], '');
+  for (const r of [s1.revision, a3.revision, b.revision]) assert.doesNotMatch(read.text, new RegExp(`\\n- ${r}: `), `${r} 은 목록에 없다`);
+  // 내용의 * 표시는 모든 내 변경에 그대로 붙는다
+  assert.match(read.text, /\[A3\]\(n\d+\) \*/);
+  assert.match(read.text, /\* l\d+ \*: 앞 장면/);
+  assert.match(read.text, /\* l\d+ \*: 뒤 장면/);
+
+  // 범위를 주어도 수는 범위와 상관없이 같다. 예전 목록도 범위와 상관없었다. 범위 밖의 A3 는 * 로 보이지 않으므로 한 줄이 그것을 말한다
+  const scoped = await w.reads.readConcept(w.ai, { target: s1.created[0] }, null, { brief: true });
+  assert.equal(scoped.pendingBefore, 2);
+  assert.ok(scoped.text.includes(pendingBeforeText(2, b.revision)));
+  assert.match(scoped.text, /\* l\d+ \*: 앞 장면/);
+  assert.doesNotMatch(scoped.text, /A3/);
+
+  // brief 를 주지 않으면(직접 부르는 읽기) 그대로 다 싣는다
+  for (const plain of [await w.reads.readConcept(w.ai), await w.reads.readConcept(w.ai, null, null, { briefLine: true })]) {
+    assert.equal(plain.pendingBefore, undefined);
+    assert.deepEqual(plain.myPending.map((p) => p.revision), [s1.revision, a3.revision, b.revision, s2.revision]);
+    assert.match(plain.text, /\nMy changes not yet in the shared history\n- /);
+    assert.doesNotMatch(plain.text, /are not listed/);
+  }
+  // 화면의 읽기는 brief 를 주어도 그대로다. 화면에 넘기는 상태(withOthers)의 * 표시도 모든 내 변경으로 만든다
+  for (const screen of [await w.reads.readConcept(w.ai, null, null, { forScreen: true }), await w.reads.readConcept(w.ai, null, null, { forScreen: true, brief: true })]) {
+    assert.equal(screen.pendingBefore, undefined);
+    assert.equal(screen.myPending.length, 4);
+    assert.doesNotMatch(screen.text, /are not listed/);
+  }
+  assert.deepEqual(read.body, (await w.reads.readConcept(w.ai)).body, '플러그인이 그린 내용은 같다');
+  assert.deepEqual(read.withOthers, (await w.reads.readConcept(w.ai)).withOthers);
+
+  // 사람이 요청을 보내 모두 공통에 들면 수는 0이고 예전 모양이다
+  ok(await w.apply(w.human, await w.latest(), node('H2')));
+  const merged = await w.reads.readConcept(w.ai, null, null, { brief: true });
+  assert.equal(merged.pendingBefore, 0);
+  assert.ok(merged.text.includes('\nMy changes not yet in the shared history: none\n'), merged.text);
+  await w.storage.close();
+});
+
+test('readConcept(brief): 작업 개요가 없으면 그대로 다 싣는다', async () => {
+  const w = await world();
+  const a1 = ok(await w.apply(w.ai, w.first, node('A1')));
+  const a2 = ok(await w.apply(w.ai, await w.latest(), node('A2')));
+  const read = await w.reads.readConcept(w.ai, null, null, { brief: true });
+  assert.equal(read.pendingBefore, undefined);
+  assert.deepEqual(read.myPending.map((p) => p.revision), [a1.revision, a2.revision]);
+  assert.match(read.text, new RegExp(`\\nMy changes not yet in the shared history\\n- ${a1.revision}: [^\\n]*\\n- ${a2.revision}: `));
+  await w.storage.close();
+});
+
 test('readChanges(brief): 변경 수는 합치기와 작업 개요만 바꾼 revision 을 넣지 않고, 30개가 넘거나 화면을 더하고 지우고 되살리면 낡았을 수 있다고 한다. 이름 바꾸기는 화면이 바뀐 것이 아니다', async () => {
   const w = await world();
   const b = ok(await w.apply(w.ai, w.first, brief('개요')));

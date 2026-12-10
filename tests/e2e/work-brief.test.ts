@@ -103,8 +103,13 @@ test('since 없는 read_changes: 작업 개요가 맨 위에 있고 변경은 �
   const concept = await m2.text('read_concept', { document: doc });
   assert.match(concept, /^Editing now: /);
   assert.ok(concept.includes(`\nWork brief: written at ${b.revision}. Read it with read_changes without since.\n`), concept.slice(0, 600));
-  // 요약(조작의 앞 40자)은 남은 내 변경에 있지만 본문 전체는 싣지 않는다
   assert.doesNotMatch(concept, /다음에는 장면부터 쓴다/, 'read_concept 는 본문을 싣지 않는다');
+  // 아직 공통에 들지 않은 내 변경 칸은 작업 개요를 쓴 revision 까지를 수만 싣고(10.1절 13번), 내용의 * 표시는 그대로다
+  assert.ok(concept.includes(`\nMy changes not yet in the shared history: 3 changes up to ${b.revision} are not listed. `), concept.slice(-1500));
+  assert.match(concept, new RegExp(`\\nMy changes not yet in the shared history after ${b.revision}\\n- h\\d+: [^\\n]*뒤의 수지`));
+  assert.doesNotMatch(concept, /\n- h\d+: [^\n]*앞의 철수/, '앞의 내 변경은 목록에 없다');
+  assert.match(concept, /\[앞의 철수\]\(n\d+\) \*/);
+  assert.equal((await m2.json('read_concept', { document: doc, form: 'json' })).pendingBefore, 3);
   assert.doesNotMatch(await m2.text('read_concept', { document: doc }), /Work brief:/);
   // 그 뒤에도 since 없는 read_changes 는 전체를 싣는다
   assert.match(await m2.text('read_changes', { document: doc }), /\nWork brief \(written by AI/);

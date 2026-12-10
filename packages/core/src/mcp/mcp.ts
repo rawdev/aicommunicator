@@ -994,8 +994,9 @@ export function buildMcpServer(
         // 하나면 { target }, 목록이면 { targets } 로 플러그인에 넘긴다(032 18절 2번).
         const picked = typeof scope === 'string' ? (scope ? { target: scope } : null) : scope?.length ? { targets: scope } : null;
         const c = await ctx(document, { tool: 'read_concept', doing, done });
-        // 작업 개요가 있다는 한 줄은 이 연결에서 그 작업의 작업 개요를 아직 싣지 않았을 때만이다(draft_work_reading_note.md 4.1절)
-        const read = await reads.readConcept(c, picked, instance ?? null, { ...(memos ? { memos } : {}), briefLine: !briefShown.has(c.documentId) });
+        // 작업 개요가 있다는 한 줄은 이 연결에서 그 작업의 작업 개요를 아직 싣지 않았을 때만이다(draft_work_reading_note.md 4.1절). 작업 개요가
+        // 있으면 그 revision 까지의 내 변경은 수만 싣는다(10.1절 13번)
+        const read = await reads.readConcept(c, picked, instance ?? null, { ...(memos ? { memos } : {}), briefLine: !briefShown.has(c.documentId), brief: true });
         if (read.briefLine) briefShown.add(c.documentId);
         if (form === 'json') {
           const { text: _text, ...rest } = read;
