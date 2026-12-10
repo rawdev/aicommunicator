@@ -63,7 +63,9 @@ test('describe().data: 내보내기만 list 로 밝히고 들이기는 없다. �
   const row = d.instances.find((i) => i.id === 'p1') as unknown as Record<string, unknown>;
   assert.equal(row.exports, 'list');
   assert.equal('imports' in row, false);
-  const guide = (d.guides as Array<Record<string, any>>).find((g) => g.package === 'aic.svg')!;
+  // 선언은 기본 describe_document 에 싣지 않고 guides: [패키지] 로 받는 전체 사용법에 있다(rawdev 2026-12-10)
+  assert.equal((d.guides as Array<Record<string, any>>).find((g) => g.package === 'aic.svg')!.data, undefined);
+  const guide = ((await w.reads.describeForms(w.ai, { guides: ['aic.svg'] })).guides as Array<Record<string, any>>).find((g) => g.package === 'aic.svg')!;
   assert.equal(guide.dataNotice, undefined);
   assert.deepEqual(Object.keys(guide.data.exports.fields), FIELDS);
   assert.equal(guide.data.exports.shape, 'list');

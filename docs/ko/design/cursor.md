@@ -80,14 +80,15 @@
    - 요청에 [허락] 을 누른다. 커서가 요청한 쪽으로 넘어간다.
    - 그 사람의 화면(그 사람의 접속 구분자로 연 그 작업의 알림 연결)이 모두 닫히고 15초가 지나도 다시 열리지 않는다. 화면을 새로 고치는 동안 놓이지 않게 하려는 것이다. 시간은 환경 변수 `AIC_CURSOR_SCREEN_GRACE_MS`(밀리초)로 바꾸고 0 이면 화면이 닫혀도 돌려주지 않는다. 그 작업에 화면을 한 번도 연 적이 없는 사람(API 로만 쓰는 쪽)은 이 규칙으로 돌려주지 않는다. 요청한 사람의 화면이 모두 닫힌 뒤 [허락] 으로 그 사람에게 넘어온 커서도 같이 15초를 기다린다.
 3. **다른 쪽이 쓰려 할 때.** AI 의 쓰기는 `cursor_with_person`, 다른 사람의 쓰기와 [고치기] 는 `cursor_with_other_person` 으로 거절하고 쥔 사람에게 요청을 접수한다. 쥔 사람의 커서는 누구도 강제로 가져오지 않는다. [강제로 가져오기] 도 `cursor_with_other_person` 으로 거절한다.
-   - AI 에게 가는 글: `<이름> is editing this work on the screen and holds the cursor. This request changed nothing. A request for the cursor was sent to <이름>. Tell your user that you are waiting for <이름> to allow it, and send again when it is allowed. If you end your turn, the watch of your conversation wakes you when it is allowed; then continue, or call done right away if nothing is left. Memos can be used even now`
+   - AI 에게 가는 글: `Tell your user now, in the chat, that you are waiting for <이름> to allow your edit (a request for the cursor was sent to <이름>'s screen). <이름> is editing this work on the screen and holds the cursor; this request changed nothing. Send again when it is allowed. If you end your turn, the watch of your conversation wakes you when it is allowed; then continue, or call done right away if nothing is left. Memos can be used even now`
+   - 사람에게 알리라는 말이 맨 앞이다(rawdev 2026-12-10). 그 말이 요청 문장 뒤, watch 문장 앞에 있을 때 Codex 가 사람에게 알리지 않고 턴을 끝냈다. GUIDE 의 "Cursor and switching" 절에도 같은 규칙이 한 줄 있다.
    - 사람에게 가는 코어의 글: `<이름> is editing this work and holds the cursor. This request changed nothing. A request for the cursor was sent to <이름>; the cursor comes to you when <이름> allows it. Memos can be used even now`. 화면은 자기 글 "<이름> 님이 고치는 중입니다. <이름> 님에게 커서를 요청했고, 허락하면 커서가 옵니다. 메모는 지금도 쓸 수 있습니다" 를 보인다.
 4. **요청.** 한 쪽(사람은 참여자, AI 는 대화)마다 하나다. 같은 쪽이 다시 시도해도 처음 요청을 그대로 둔다. 온 차례로 쥔 사람의 화면에 "<이름> 님이 커서를 요청합니다" 와 [허락] [지금은 안 됨] 이 뜬다. AI 대화의 요청은 그 대화의 보이는 이름으로 보인다. 시간 한도는 없다. 쥔 쪽이 바뀌면(돌려주기, 넘기기, 강제로 가져오기, 저절로 풀림) 그 작업의 요청은 모두 지운다.
 5. **[허락].** 커서가 요청한 쪽으로 넘어간다. AI 면 그 대화가 쥐고, 그 대화의 다음 쓰기가 된다.
    - **받은 AI 대화를 깨운다(rawdev 2026-12-09).** `cursor_with_person` 으로 거절된 AI 는 턴을 끝냈을 수 있다. 그러면 허락을 모른 채 커서를 쥐고 있고, 5분이 지나 저절로 풀릴 때까지 아무도 고치지 못한다(8절 5번). 그래서 [허락] 으로 커서를 받은 대화를 그 대화의 watch 가 깨운다. 코어는 깨울 것을 메모리에 두고 대기 읽기(`/api/documents/:id/waiting` 과 `watch-waiting`)의 `cursor` 칸(`{ request, name, at }`)에 싣는다. 그 대화가 그 작업에 요청을 보내거나(어느 도구든) 쥔 쪽이 바뀌면 지운다.
    - 받는 대화만 깨운다. Codex 대화의 watcher 는 대화 번호(`thread`)가 커서를 받은 세션의 Codex 대화 번호와 같을 때만 받는다. 번호 없이 읽는 `aic watch`(Claude Code 같은 앱)는 받은 세션이 Codex 가 아니고, 그 AI 의 접속 구분자의 열린 MCP 세션 가운데 Codex 가 아닌 것이 그 하나뿐일 때만 받고 한 번 가져간다. 어느 watch 의 대화인지 가르지 못하면(Codex 가 아닌 대화가 둘 이상, 대화 번호를 모르는 Codex 대화, MCP 가 아닌 AI 의 접속 구분자) 아무도 깨우지 않는다. 그때는 예전처럼 그 대화의 다음 요청이나 5분의 저절로 풀림을 기다린다.
    - 깨우는 글(`aic watch`): `<이름> allowed your request for the cursor on work <작업>, so you now hold the cursor. Continue the change you were asked to make. If nothing is left to do, call any tool of this work with done: true right away so the person can edit. Then <다시 켜라는 글>`. Codex 에 넣는 글도 같은 뜻이다. 5분 규칙은 그대로다.
-6. **[지금은 안 됨].** 요청을 지운다. 요청한 쪽의 다음 시도 한 번은 `cursor_request_declined` 로 거절되고(`<이름> declined the request for the cursor. This request changed nothing. Trying again sends a new request. Memos can be used even now`, AI 에게는 `Tell your user.` 가 더 붙는다), 그 뒤의 시도는 새 요청이 된다.
+6. **[지금은 안 됨].** 요청을 지운다. 요청한 쪽의 다음 시도 한 번은 `cursor_request_declined` 로 거절되고(`<이름> declined the request for the cursor. This request changed nothing. Trying again sends a new request. Memos can be used even now`, AI 에게 가는 글은 `Tell your user now, in the chat, that <이름> declined your request for the cursor.` 로 시작한다), 그 뒤의 시도는 새 요청이 된다.
 7. **요청한 사람.** 화면의 띠가 "<이름> 님의 허락을 기다립니다" 와 [요청 취소] 가 된다. [요청 취소] 는 자기 요청을 거둔다.
 
 ## 7. AI 가 쥔 커서와 요청
@@ -163,7 +164,7 @@
 ### 12.4 다른 대화의 쓰기
 
 1. 커서를 쥔 대화가 아닌 AI 대화가 커서가 필요한 쓰기를 보내면, 쥔 대화의 연결이 아직 열려 있는 동안 `cursor_with_other_ai` 로 거절하고 아무것도 저장하지 않는다. 요청은 접수하지 않는다.
-2. 글은 `Another AI conversation, <label>, is editing this work and holds the cursor. This request changed nothing. Wait until it finishes, or ask the person to press [Force take back] on the screen, then send again. Memos can be used even now` 이다.
+2. 글은 `Tell your user now, in the chat, that another AI conversation, <label>, is editing this work and holds the cursor, and that they can press [Force take back] on the screen if you should go on now. This request changed nothing. Wait until it finishes, or until the person has taken the cursor back, then send again. Memos can be used even now` 이다. 6절 3번처럼 사람에게 알리라는 말이 맨 앞이다(rawdev 2026-12-10).
 3. 커서가 비었으면 먼저 쓰는 대화가 쥔다. 사람이 쥐었으면 6절 3번처럼 요청이 된다.
 4. `done` 은 쥔 대화가 적을 때만 돌려준다(8절 4번).
 

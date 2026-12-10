@@ -87,7 +87,10 @@ test('list_plugins 에 설명서와 예제의 있음이 붙고, read_plugin_manu
   const { plugins } = await call(ai, 'list_plugins', {});
   const row = plugins.find((p: { package: string }) => p.package === 'aic.fixture');
   assert.equal(row.manual, true);
-  assert.deepEqual(row.samples, [{ id: 'first', title: '쪽지 한 장' }]);
+  // 짧은 모양에는 예제의 수만 있고, 목록(id, 제목)은 plugins 로 고를 때와 read_plugin_manual 에 있다(2026-12-10)
+  assert.equal(row.samples, 1);
+  const [full] = (await call(ai, 'list_plugins', { plugins: ['aic.fixture'] })).plugins;
+  assert.deepEqual([full.manual, full.samples], [true, [{ id: 'first', title: '쪽지 한 장' }]]);
 
   const text = await callText(ai, 'read_plugin_manual', { package: 'aic.fixture' });
   assert.equal(

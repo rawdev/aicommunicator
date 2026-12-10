@@ -1117,9 +1117,10 @@ export class Engine {
       }
       // 모든 AI 가 참여자 하나라서 대화마다 가른다(33절 12번). 쥔 대화의 연결이 닫혔으면 이 대화가 쥔다
       const other = c.heldByOther(doc, party.participant, party.connection);
+      // 대화창에 먼저 알리라는 말을 맨 앞에 둔다(rawdev 2026-12-10). 뒤의 말만 따르고 말없이 턴을 끝내는 AI 가 있었다
       if (other) {
         throw await refuse(
-          `Another AI conversation${other.label ? `, ${other.label},` : ''} is editing this work and holds the cursor. This request changed nothing. Wait until it finishes, or ask the person to press [Force take back] on the screen, then send again. Memos can be used even now`,
+          `Tell your user now, in the chat, that another AI conversation${other.label ? `, ${other.label},` : ''} is editing this work and holds the cursor, and that they can press [Force take back] on the screen if you should go on now. This request changed nothing. Wait until it finishes, or until the person has taken the cursor back, then send again. Memos can be used even now`,
           'cursor_with_other_ai',
         );
       }
@@ -1128,15 +1129,18 @@ export class Engine {
     if (!person) return;
     if (c.takeDeclined(doc, party.participant, party.connection)) {
       throw await refuse(
-        `${person.name} declined the request for the cursor. This request changed nothing.${party.kind === 'ai' ? ' Tell your user.' : ''} Trying again sends a new request. Memos can be used even now`,
+        party.kind === 'ai'
+          ? `Tell your user now, in the chat, that ${person.name} declined your request for the cursor. This request changed nothing. Trying again sends a new request. Memos can be used even now`
+          : `${person.name} declined the request for the cursor. This request changed nothing. Trying again sends a new request. Memos can be used even now`,
         'cursor_request_declined',
       );
     }
     const request = c.request(doc, party);
-    // 턴을 끝낸 AI 대화는 사람이 [Allow] 를 누르면 그 대화의 watch 가 깨운다(rawdev 2026-12-09). 받은 커서를 쓰지 않고 두지 않게 함께 적는다
+    // 턴을 끝낸 AI 대화는 사람이 [Allow] 를 누르면 그 대화의 watch 가 깨운다(rawdev 2026-12-09). 받은 커서를 쓰지 않고 두지 않게 함께 적는다.
+    // 대화창에 기다린다고 알리라는 말을 맨 앞에 둔다(rawdev 2026-12-10). 그 말이 watch 의 말 뒤에 있을 때 Codex 가 알리지 않았다(까닭은 기록으로 확인하지 않았다)
     if (party.kind === 'ai') {
       throw await refuse(
-        `${person.name} is editing this work on the screen and holds the cursor. This request changed nothing. A request for the cursor was sent to ${person.name}. Tell your user that you are waiting for ${person.name} to allow it, and send again when it is allowed. If you end your turn, the watch of your conversation wakes you when it is allowed; then continue, or call done right away if nothing is left. Memos can be used even now`,
+        `Tell your user now, in the chat, that you are waiting for ${person.name} to allow your edit (a request for the cursor was sent to ${person.name}'s screen). ${person.name} is editing this work on the screen and holds the cursor; this request changed nothing. Send again when it is allowed. If you end your turn, the watch of your conversation wakes you when it is allowed; then continue, or call done right away if nothing is left. Memos can be used even now`,
         'cursor_with_person',
         request,
       );

@@ -1,6 +1,6 @@
 // 데이터 넘기기의 두 MCP 도구(draft_plugin_exchange.md 7절). export_data 와 import_data 는 local_only 가 아니어서 원격 AI 도 부르고, 어느 참여자의
 // 응답에도 이 컴퓨터의 경로(data 폴더, 데이터 파일의 폴더, 작업 폴더, 임시 폴더)를 싣지 않는다. 작업 폴더가 없어진 뒤의 folder_missing 도 경로 없이
-// 답한다. describe_document 는 화면마다 exports, imports, picture 를 싣고 guides 에 받는 규정을 싣는다. 대상의 규정에 맞지 않는 데이터는
+// 답한다. describe_document 는 화면마다 exports, imports, picture 를 싣고 guides: [패키지] 로 읽는 전체 사용법에 받는 규정을 싣는다. 대상의 규정에 맞지 않는 데이터는
 // data_not_accepted 로 거절되고, map 의 values 와 else 로 바꾸면 들어간다. 원격 AI 는 AI 가 쓴 데이터(data_json, 사람이 올린 JSON 파일의 data_file)도 들인다.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -99,10 +99,13 @@ test('원격 AI: export_data 와 import_data 를 부른다(local_only 가 아니
   const described = await call(remoteAi, 'describe_document', { document: doc });
   const p1 = described.instances.find((i: { id: string }) => i.id === 'p1');
   assert.deepEqual([p1.exports, p1.imports, p1.picture], ['tree', ['tree', 'list', 'graph', 'table', 'file'], true]);
-  assert.equal(described.guides[0].data.exports.shape, 'tree');
+  // 넘기기의 선언은 늘 싣지 않고 그 화면의 전체 사용법(guides: [패키지])에 있다(rawdev 2026-12-10)
+  assert.equal(described.guides[0].data, undefined);
+  const [full] = (await call(remoteAi, 'describe_document', { document: doc, guides: ['aic.ex-tree'] })).guides;
+  assert.equal(full.data.exports.shape, 'tree');
   // 받는 규정(칸의 종류, 꼭 있어야 하는지, 정한 값)을 밝힌 그대로 싣는다
-  assert.equal(described.guides[0].data.imports[0].fields.name.required, true);
-  assert.deepEqual(described.guides[0].data.imports[0].fields.color.values, ['red', 'blue', 'green', 'gray']);
+  assert.equal(full.data.imports[0].fields.name.required, true);
+  assert.deepEqual(full.data.imports[0].fields.color.values, ['red', 'blue', 'green', 'gray']);
   const out = await call(remoteAi, 'export_data', { document: doc, instance: 'p1' });
   assert.match(out.data, /^data-\d+$/);
   assert.deepEqual(out.counts, { items: 3, roots: 1, depth: 2, byDepth: [1, 2] });

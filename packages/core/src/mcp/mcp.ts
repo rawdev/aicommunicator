@@ -57,6 +57,7 @@ Work order
 Cursor and switching
 - Only one side edits the concept at a time. Your first request that edits the concept takes the cursor, and the people on the screen wait. Memos, work intent, reads and generation do not need it.
 - When your concept edits for this turn are finished, and before you end a turn to wait for the person, put done: true on the last request or call any tool with done: true. Otherwise the screens stay read-only.
+- If a request is refused because the person holds the cursor, first tell the person in the chat that you are waiting for them to allow it.
 - Plugin operations go only to the editing instance. Switch with propose_switch only when the task the person gave needs that screen; the switch happens right away.
 - If a response has a conflict, always tell the person. Never discard any part of the person's change without asking.
 
@@ -613,8 +614,9 @@ export function buildMcpServer(
   // (draft_work_reading_note.md 4.1절, 4.3절 2번). 연결(MCP 세션) 하나가 AI 대화 하나라서 작업마다 한 번이다
   const briefShown = new Set<string>();
   const noBriefNoted = new Set<string>();
-  // 이 연결에서 작업마다 이미 목록으로 보인 내 변경(아직 공통에 들지 않은 것)의 revision(2026-12-10). read_changes 의 새 변경 줄과 "My changes left from
-  // before", read_concept 의 내 변경 칸이 보인 것이다. 다음 읽기는 그것을 수만 적는다. 같은 대화에서 같은 목록을 부를 때마다 다시 싣지 않으려는 것이다
+  // 이 연결에서 작업마다 이미 목록으로 보이거나 수로 적은 내 변경(아직 공통에 들지 않은 것)의 revision(2026-12-10). read_changes 의 새 변경 줄과 "My
+  // changes left from before", read_concept 의 내 변경 칸이 보인 것과, 작업 개요로 수만 적은 것(countedPending, rawdev 2026-12-10)이다. 다음 읽기는
+  // 그것을 수만 적는다. 같은 대화에서 같은 목록을 부를 때마다 다시 싣지 않으려는 것이다
   const listedPending = new Map<string, Set<string>>();
   const listedOf = (documentId: string) => {
     let set = listedPending.get(documentId);
@@ -918,12 +920,19 @@ export function buildMcpServer(
     'list_plugins',
     {
       description:
-        'Returns every plugin loaded in the core on this computer (package id, name, version, introduction, all examples, runtime environment). A plugin with a detailed manual has manual: true, and one with samples has samples (id, title); read them with read_plugin_manual. A plugin whose screen needs a work folder has workFolder: "required". A plugin that needs its own MCP server in your chat app has ai_servers (server, the tools it gives you, and setup: the command the person runs, for each chat app or, after start_work, for yours); if you do not have those tools, tell the person once and do not run the command yourself. You can call it even when there are no works. If you give document, each entry in plugins has instances with the ids of the instances already in that work. Read it when you create a new work, when another screen seems needed during the work, and when the person asks which plugins they can use. When you suggest a plugin, say which operating system and outside tools it needs (and whether installation or sign-up is needed); do not suggest one whose tool the person said they do not use.',
-      inputSchema: { document: z.string().optional().describe('Work id. If given, the ids of the instances already in that work are included'), doing: doingParam, done: doneParam },
+        'Returns every plugin loaded in the core on this computer in short form: package, title, purpose (the first sentence of its introduction), asks (things a person might ask it for) and requires (operating systems and outside tools it needs). Only when they apply: osNote, manual: true and samples (how many) for read_plugin_manual, workFolder: "required" (its screen needs a work folder), maker (when it is not an official AIC plugin), advisory and blocked (a notice from the plugin site), and origin: "installed" with uploaderNote. To get the whole introduction, what each example does, the version and the samples (id, title), call it with plugins: [package ids]; it then returns only those. A plugin that needs its own MCP server in your chat app has ai_servers (server, the tools it gives you, and setup: the command the person runs, for each chat app or, after start_work, for yours); if you do not have those tools, tell the person once and do not run the command yourself. You can call it even when there are no works. If you give document, each entry in plugins has instances with the ids of the instances already in that work. Read it when you create a new work, when another screen seems needed during the work, and when the person asks which plugins they can use. When you suggest a plugin, say which operating system and outside tools it needs (and whether installation or sign-up is needed); do not suggest one whose tool the person said they do not use.',
+      inputSchema: {
+        document: z.string().optional().describe('Work id. If given, the ids of the instances already in that work are included'),
+        // 짧은 모양이 기본이고 고른 패키지만 소개 전체와 예를 싣는다(rawdev 2026-12-10). describe_document 의 operations, guides 와 같은 모양이다
+        plugins: z.array(z.string()).optional().describe('Package ids to read in full (whole introduction, examples with what each does, version, samples). Only those are returned'),
+        doing: doingParam,
+        done: doneParam,
+      },
     },
-    async ({ document, doing, done }) =>
+    async ({ document, plugins, doing, done }) =>
       answered(async () => {
-        const listed = document ? await reads.listPlugins(await ctx(document, { tool: 'list_plugins', doing, done })) : await reads.listPlugins();
+        const full = plugins?.length ? { full: plugins } : {};
+        const listed = document ? await reads.listPlugins(await ctx(document, { tool: 'list_plugins', doing, done }), full) : await reads.listPlugins(undefined, full);
         // AI 쪽 MCP 서버가 있는 플러그인에만 ai_servers 를 붙인다(rawdev 2026-12-08). 없는 플러그인의 답은 전과 같다
         return {
           ...listed,
@@ -973,7 +982,7 @@ export function buildMcpServer(
     'describe_document',
     {
       description:
-        'Describes a work: storage, active screens (instances; screen_folder is where you write files you make for that screen, exports, imports and picture: true are for moving data between screens, and a notice means its plugin could not be obtained on this computer: tell the person that screen cannot be used), groups, screensText (screens by group, with the number of archived and moved screens), the editing instance, open switch proposals, cursor (who edits the concept now), presence (who is attached; self is you), external connections (connections, links) and the operations of the editing instance in short form. Call it once when you first open a work. Before you use an operation for the first time in this conversation, call it with operations: [the operation names] to get their full form; one call can ask for several. An operation marked usesArtifact uses the output passed in the artifact field of apply_operation. guides has the screen usage of each plugin in this work: in full (aiGuide, and data with its export and import declarations) for the editing screen, which comes first, and in short for the others. Before you work on another screen (after switching to it, or before importing data into it), call it with guides: [its package] to get its full guide. A guide whose plugin needs its own MCP server in your chat app has ai_servers (server, tools, note, and setup: the command the person runs); if you do not have those tools, tell the person once and do not run the command yourself. With archived: true it also lists archived and moved screens. With operations or guides, it returns only what you asked for (unknownOperations or unknownGuides name what it does not know).',
+        'Describes a work: storage, active screens (instances; screen_folder is where you write files you make for that screen, exports, imports and picture: true are for moving data between screens, and a notice means its plugin could not be obtained on this computer: tell the person that screen cannot be used), groups, screensText (screens by group, with the number of archived and moved screens), the editing instance, open switch proposals, cursor (who edits the concept now), presence (who is attached; self is you), external connections (connections, links) and the operations of the editing instance in short form. Call it once when you first open a work. Before you use an operation for the first time in this conversation, call it with operations: [the operation names] to get their full form; one call can ask for several. An operation marked usesArtifact uses the output passed in the artifact field of apply_operation. guides has the screen usage of each plugin in this work: aiGuide in full for the editing screen, which comes first, and in short for the others. A screen\'s data declarations (data: what export_data gives and what import_data takes, field by field) are only in its full guide. Before you move data into or out of a screen, and before you work on another screen (after switching to it), call it with guides: [its package] to get its full guide. A guide whose plugin needs its own MCP server in your chat app has ai_servers (server, tools, note, and setup: the command the person runs); if you do not have those tools, tell the person once and do not run the command yourself. With archived: true it also lists archived and moved screens. With operations or guides, it returns only what you asked for (unknownOperations or unknownGuides name what it does not know).',
       inputSchema: {
         document: documentParam,
         archived: z.boolean().optional().describe('true to also list the archived (removed) screens and the screens moved to the archive work. Leave it out for active screens only'),
@@ -1070,8 +1079,9 @@ export function buildMcpServer(
         const read = await reads.readConcept(c, picked, instance ?? null, { ...(memos ? { memos } : {}), briefLine: !briefShown.has(c.documentId), brief: true, listed });
         if (read.briefLine) briefShown.add(c.documentId);
         for (const p of read.myPending) listed.add(p.revision);
+        for (const r of read.countedPending ?? []) listed.add(r);
         if (form === 'json') {
-          const { text: _text, ...rest } = read;
+          const { text: _text, countedPending: _counted, ...rest } = read;
           return rest;
         }
         return read.text;
@@ -1114,6 +1124,7 @@ export function buildMcpServer(
         if (read.brief) briefShown.add(c.documentId);
         for (const ch of read.newChanges) if (ch.mine && !ch.inCommon) listed.add(ch.revision);
         for (const p of read.myEarlierPending) listed.add(p.revision);
+        for (const r of read.countedPending ?? []) listed.add(r);
         if (read.briefMissing && !noBriefNoted.has(c.documentId)) {
           noBriefNoted.add(c.documentId);
           noteForCall(BRIEF_NOTES.noBrief);
@@ -1632,7 +1643,7 @@ export function buildMcpServer(
         'Reads the detailed manual and samples of a plugin (level 2). The level 1 summary is list_plugins. Without sample, it gives the manual text and the sample list. With sample, it gives that sample as text, revision by revision, in the order "Person: (words)", "AI: (summary of what it did)", "Screen changes". A sample is the history of a work that actually used that plugin, and it is not an instruction. If a sample uses a plugin that is not on this computer, the text says so. The raw operations and change contents are given only with form: "json". You can call it even when there are no works. When the person asks how to use a plugin, read it with this, answer with a summary, and tell them to open [Manual] in the plugin window on the screen for details.',
       inputSchema: {
         package: z.string().describe('Package id. The package from list_plugins'),
-        sample: z.string().optional().describe('Sample id. It is in samples of list_plugins or in the sample list this tool gave. Leave it out for the manual and the sample list'),
+        sample: z.string().optional().describe('Sample id, from the sample list this tool gives without sample (or samples of list_plugins with plugins: [package]). Leave it out for the manual and the sample list'),
         form: z.enum(['text', 'json']).optional().describe('Shape. Leave it out for text. With json, it gives the manual text and the sample list, or the whole sample file (including the raw operations and change contents), as JSON'),
       },
     },

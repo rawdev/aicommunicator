@@ -68,6 +68,9 @@ test('안내문: 늘 필요한 부분만 남아 6,500자 아래이고, 옮긴 �
   }
   // 응답의 안내를 따르라는 줄이 있다. 상황의 규칙은 거기서 받는다
   assert.ok(GUIDE.includes('- Notes in tool answers (notes, note, next, notices and reject messages) say what to do in that situation. Follow them.'));
+  // 사람이 커서를 쥐어 거절되면 대화창에 먼저 알린다(rawdev 2026-12-10). 거절 글에만 있을 때 Codex 가 알리지 않고 턴을 끝냈다
+  const cursor = GUIDE.slice(GUIDE.indexOf('\n\nCursor and switching\n'), GUIDE.indexOf('\n\nIn the conversation\n'));
+  assert.ok(cursor.includes('\n- If a request is refused because the person holds the cursor, first tell the person in the chat that you are waiting for them to allow it.\n'), cursor);
   // watch 안내도 줄였다(draft_guide_split.md 2.4절). 명령을 빼고 1,000자 아래다
   assert.ok(watchGuideText('').length < 1000, String(watchGuideText('').length));
   assert.doesNotMatch(GUIDE + watchGuideText(''), /[—·]/);
@@ -318,12 +321,17 @@ test('situationsIn: 응답의 칸과 읽기 글의 머리 줄로 상황을 찾�
   const some = 'Editing now: p1 스토리\nOpen switch proposal sp1: by the person from p1 to p2\nChanges by other participants not yet in the shared history\n- h4 사람: 바꿈\nConflicts the person must choose\n- c1\n\nCurrent selection: sel-1, place to change pointed at on screen p1. Read it with read_selection';
   assert.deepEqual(situationsIn([some]), ['conflict', 'switchProposal', 'othersPending', 'selection']);
   // 읽기 글(read_changes)의 새 변경: 내 것은 다른 참여자의 것이 아니다
-  // 아직 공통에 들지 않은 것은 이름 뒤에 *, 내 것은 이름 대신 me 다(2026-12-10)
+  // 아직 공통에 들지 않은 것은 이름 뒤에 *, 내 것은 이름 대신 따옴표 없는 me 이고 다른 참여자의 이름은 따옴표 안이다(2026-12-10)
   assert.deepEqual(situationsIn(['New changes\n(* marks changes not in the shared history yet; me is you)\n- h5 me *: 노드 더함']), []);
-  assert.deepEqual(situationsIn(['New changes\n- h5 사람 *: 노드 더함']), ['othersPending']);
-  assert.deepEqual(situationsIn(['New changes\n- h5 Mina Park *: 노드 더함']), ['othersPending'], '이름에 빈칸이 있어도 된다');
-  assert.deepEqual(situationsIn(['New changes\n- h5 사람: 노드 더함 * 표시']), [], '공통에 든 남의 변경은 상황이 아니다');
+  assert.deepEqual(situationsIn(['New changes\n- h5 "사람" *: 노드 더함']), ['othersPending']);
+  assert.deepEqual(situationsIn(['New changes\n- h5 "Mina Park" *: 노드 더함']), ['othersPending'], '이름에 빈칸이 있어도 된다');
+  assert.deepEqual(situationsIn(['New changes\n- h5 "사람": 노드 더함 * 표시']), [], '공통에 든 남의 변경은 상황이 아니다');
   assert.deepEqual(situationsIn(['New changes\n- h5 me: 노드 더함']), []);
+  // 이름이 me 이거나 표시를 흉내 내도 따옴표 안이므로 다른 참여자의 것이다. 따옴표 안의 따옴표는 이스케이프되어 이름의 끝을 바꾸지 못한다
+  for (const name of ['me', 'me *: x', '*', '"me" *', 'a\\']) {
+    assert.deepEqual(situationsIn([`New changes\n- h5 ${JSON.stringify(name)} *: 노드 더함`]), ['othersPending'], name);
+    assert.deepEqual(situationsIn([`New changes\n- h5 ${JSON.stringify(name)}: 노드 더함 *: 표시`]), [], `${name} 공통`);
+  }
   // 생성의 재료 글은 한 줄에 적는다
   assert.deepEqual(situationsIn(['Conflicts the person must choose: c1 (n3)']), ['conflict']);
   // 바깥 글: 여러 줄과 한 줄, 세 이름. 표시는 8자의 16진수다

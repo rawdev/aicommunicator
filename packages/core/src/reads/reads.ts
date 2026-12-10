@@ -27,7 +27,7 @@ import {
   type WaitingRead,
 } from '@aic/protocol';
 import { SNIPPET_AROUND, textSnippet, type DataDeclaration, type Description, type OperationDescription, type ProjectFail, type ProjectResult } from '@aic/plugin-sdk';
-import { AicError, pluginPending, pluginSnapshot, removedLine, switchText, type Engine, type RequestContext } from '../engine/engine.ts';
+import { AicError, pluginPending, pluginSnapshot, removedLine, switchText, type AvailablePlugin, type Engine, type RequestContext } from '../engine/engine.ts';
 import { conceptSelectionLine, pickLines } from '../concept/concept.ts';
 import { pluginFileFacts } from '../files/files.ts';
 import { SCREENS_DIR, type FolderChange } from '../files/folder.ts';
@@ -96,10 +96,16 @@ export interface ConceptRead {
    */
   pendingBefore?: number;
   /**
-   * listed 를 주었을 때만 있다. 이 대화에서 이미 목록으로 보인 내 변경 가운데 아직 공통에 들지 않은 것의 수다(작업 개요로 수만 적은 것은 빼고). 그 변경은
+   * listed 를 주었을 때만 있다. 이 대화에서 이미 목록으로 보이거나 수로 적은 내 변경 가운데 아직 공통에 들지 않은 것의 수다(이 읽기에서 작업 개요로 수만
+   * 적은 것은 빼고). 그 변경은
    * myPending 과 글의 목록에 싣지 않는다(2026-12-10, rawdev "가능한 줄일 수 있는 것은 모두 줄여").
    */
   pendingListed?: number;
+  /**
+   * listed 를 주고 작업 개요로 수만 적은 내 변경이 있을 때만 있다. 그 revision 이다. MCP 가 이 대화에서 보인 것으로 적어 since 를 준 read_changes 가
+   * 다시 목록으로 싣지 않게 한다(rawdev 2026-12-10). AI 에게 주는 JSON 에서는 뺀다.
+   */
+  countedPending?: RevisionId[];
   othersPending: PendingChange[];
   notices: Notice[];
   conflicts: Conflict[];
@@ -198,10 +204,12 @@ export interface ChangesRead {
    */
   earlierPendingBefore?: number;
   /**
-   * listed 를 주었을 때만 있다. since 전부터 남은 내 변경 가운데 이 대화에서 이미 목록으로 보인 것의 수다. 그 변경은 myEarlierPending 에 싣지 않고
+   * listed 를 주었을 때만 있다. since 전부터 남은 내 변경 가운데 이 대화에서 이미 목록으로 보이거나 수로 적은 것의 수다. 그 변경은 myEarlierPending 에 싣지 않고
    * 글에도 수만 적는다(2026-12-10).
    */
   earlierPendingListed?: number;
+  /** listed 를 주고 작업 개요로 수만 적은 since 전의 내 변경이 있을 때만 있다. 그 revision 이다(ConceptRead.countedPending 과 같다). */
+  countedPending?: RevisionId[];
   /** 작업 개요가 없고 작업이 BRIEF_WORTH_REVISIONS 를 넘었다. MCP 가 연결과 작업마다 한 번 한 줄을 붙인다(4.3절 2번). */
   briefMissing?: true;
   text: string;
@@ -709,8 +717,9 @@ export class Reads {
    * opts.brief 는 AI 의 읽기(MCP 의 read_concept)다. 그때 작업 개요가 있으면 "My changes not yet in the shared history" 칸은 작업 개요를 쓴
    * revision 뒤의 내 변경만 싣고, 그 revision 까지의 것은 수만 한 줄로 적는다(pendingBefore, draft_work_reading_note.md 10.1절 13번). 내용의 * 표시가
    * 이미 그 변경을 보여 주어 칸이 되풀이할 뿐이기 때문이다. * 표시와 화면에 넘기는 것(withOthers)은 모든 내 변경으로 그대로다.
-   * opts.listed 는 이 대화(MCP 연결)에서 이미 목록으로 보인 내 변경의 revision 이다(2026-12-10). 그것도 수만 적는다(pendingListed). 같은 대화에서
-   * read_concept 를 부를 때마다 같은 목록을 다시 싣지 않으려는 것이다.
+   * opts.listed 는 이 대화(MCP 연결)에서 이미 목록으로 보이거나 작업 개요로 수만 적은 내 변경의 revision 이다(2026-12-10). 그것도 수만 적는다
+   * (pendingListed). 같은 대화에서 read_concept 를 부를 때마다 같은 목록을 다시 싣지 않으려는 것이다. 이 읽기가 작업 개요로 수만 적은 것은
+   * countedPending 으로 돌려준다.
    */
   readConcept(
     ctx: RequestContext,
@@ -757,7 +766,8 @@ export class Reads {
       if (briefLine) lines.push(briefLine);
       // 작업 개요를 쓴 revision 까지의 내 변경은 수만 적는다(10.1절 13번). 작업 개요를 쓴 revision 은 read_changes 처럼 넣지 않는다
       const cut = brief && opts.brief ? revisionSeq(brief.revision) : null;
-      const pendingBefore = cut === null ? 0 : myRows.filter((r) => r.seq <= cut && !briefOnly(r, r.changes)).length;
+      const beforeRows = cut === null ? [] : myRows.filter((r) => r.seq <= cut && !briefOnly(r, r.changes));
+      const pendingBefore = beforeRows.length;
       const afterBrief = cut === null ? myPending : myRows.filter((r) => r.seq > cut).map(toPendingChange);
       // 이 대화에서 이미 목록으로 보인 것은 수만 적는다(2026-12-10)
       const seen = opts.forScreen ? undefined : opts.listed;
@@ -821,6 +831,7 @@ export class Reads {
         myPending: listedPending,
         ...(cut === null ? {} : { pendingBefore }),
         ...(seen ? { pendingListed } : {}),
+        ...(seen && beforeRows.length ? { countedPending: beforeRows.map((r) => r.id) } : {}),
         othersPending,
         notices,
         conflicts,
@@ -881,8 +892,10 @@ export class Reads {
    * 까지의 아직 공통에 들지 않은 내 변경도 수만 적는다(earlierPendingBefore, 10.1절 12번). 작업 개요를 쓴 AI 가 이미 본 변경이고 read_concept 가 그것을
    * 반영한 내용을 보여 주기 때문이다. 그 뒤의 내 변경은 새 변경 목록에 든다. 알림, 충돌, 사람의 선택은 그대로다. 작업 개요가 없고 작업이
    * BRIEF_WORTH_REVISIONS 를 넘었으면 briefMissing 을 둔다.
-   * opts.listed 는 이 대화(MCP 연결)에서 이미 목록으로 보인 내 변경의 revision 이다(2026-12-10). since 전부터 남은 내 변경 가운데 그것은 수만 적는다
-   * (earlierPendingListed). since: "h1" 은 모두 다시 보려는 것이므로 거르지 않는다. 새 변경(since 뒤)은 늘 모두 싣는다.
+   * opts.listed 는 이 대화(MCP 연결)에서 이미 목록으로 보이거나 작업 개요로 수만 적은 내 변경의 revision 이다(2026-12-10). since 전부터 남은 내 변경
+   * 가운데 그것은 수만 적는다(earlierPendingListed). since: "h1" 은 모두 다시 보려는 것이므로 거르지 않는다. 새 변경(since 뒤)은 늘 모두 싣는다. 이
+   * 읽기가 작업 개요로 수만 적은 것은 countedPending 으로 돌려준다. 작업 개요가 요약한 변경을 since 를 준 첫 읽기가 다시 목록으로 싣지 않게 하려는
+   * 것이다(rawdev 2026-12-10, 수로 준다).
    */
   async readChanges(ctx: RequestContext, since: RevisionId | null = null, opts: { brief?: boolean; listed?: ReadonlySet<RevisionId> } = {}): Promise<ChangesRead> {
     if (since !== null && !isRevisionId(since)) throw new AicError('INVALID_INPUT', 'since must be a revision id such as h17');
@@ -930,7 +943,8 @@ export class Reads {
       }
       const earlierPending = (await this.engine.history.pendingRevisions(tx, ctx.participant)).filter((r) => r.seq <= sinceSeq);
       // 작업 개요로 앞을 줄이면 그 앞의 내 변경도 수만 적는다(10.1절 12번). 작업 개요를 쓴 revision 은 앞의 변경 수처럼 넣지 않는다
-      const earlierPendingBefore = brief ? earlierPending.filter((r) => !briefOnly(r, r.changes)).length : 0;
+      const countedRows = brief ? earlierPending.filter((r) => !briefOnly(r, r.changes)) : [];
+      const earlierPendingBefore = countedRows.length;
       // 이 대화에서 이미 목록으로 보인 것은 수만 적는다(2026-12-10). since: "h1" 이면 모두 싣는다
       const seen = since !== null && revisionSeq(since) > 1 ? opts.listed : undefined;
       const leftOver = brief ? [] : earlierPending;
@@ -959,7 +973,8 @@ export class Reads {
       if (newChanges.length) {
         lines.push(`${head}${rest}`);
         // 줄마다 붙이던 ", not in the shared history yet" 와 " (me)" 를 * 와 me 로 줄이고 뜻은 한 줄로 적는다(2026-12-10). 상황 안내(notes.ts 의
-        // situationsIn)가 이 모양으로 다른 참여자의 변경을 찾는다
+        // situationsIn)가 이 모양으로 다른 참여자의 변경을 찾는다. 다른 참여자의 이름은 따옴표로 감싸(changeAuthor) 이름이 me 이거나 표시를 흉내 내도
+        // 내 변경과 섞이지 않는다
         const legend = changesLegend(newChanges);
         if (legend) lines.push(legend);
         // 사람의 화면이 중개기에서 받은 데이터로 만든 변경은 요약을 바깥 자료로 감싼다(relay.md 8.2절)
@@ -968,7 +983,7 @@ export class Reads {
           const handed = passed.get(c.revision);
           const relay = relays.get(c.revision);
           const summary = relay ? relayLine(lineSummary(c.summary, c.revision), relay) : lineSummary(c.summary, c.revision);
-          lines.push(`- ${c.revision} ${c.mine ? 'me' : await this.name(tx, c.participant)}${c.inCommon ? '' : ' *'}: ${sentences(summary, handed, createdText(c.changes))}`);
+          lines.push(`- ${c.revision} ${c.mine ? 'me' : changeAuthor(await this.name(tx, c.participant))}${c.inCommon ? '' : ' *'}: ${sentences(summary, handed, createdText(c.changes))}`);
         }
       } else lines.push(`${head}: none${rest}`);
       if (myEarlierPending.length) lines.push(earlierPendingListed > 0 ? 'My other changes left from before' : 'My changes left from before', ...(await this.pendingText(tx, myEarlierPending, false)));
@@ -992,6 +1007,7 @@ export class Reads {
         ...(folder ? { work_folder: folder } : {}),
         ...(brief && status ? { brief: { revision: brief.revision, changesSince: status.changes, stale: status.stale, imported: status.imported }, earlierPendingBefore } : {}),
         ...(seen ? { earlierPendingListed } : {}),
+        ...(opts.listed && countedRows.length ? { countedPending: countedRows.map((r) => r.id) } : {}),
         ...(since === null && opts.brief && !brief && revisionSeq(latest) > BRIEF_WORTH_REVISIONS ? { briefMissing: true as const } : {}),
         text: lines.join('\n'),
       };
@@ -1172,18 +1188,29 @@ export class Reads {
   }
 
   /**
-   * 이 컴퓨터의 코어에 올린 플러그인 전체(034 3절, 032 23절). 1단계 요약본은 이것 하나다(037 3절). 설명서가 있으면 manual,
-   * 예제가 있으면 samples(id, 제목)가 붙는다. ctx 를 주면 그 작업에 이미 있는 같은 패키지의 인스턴스 id 를 instances 에 적는다.
-   * 주지 않으면 instances 칸이 없다.
+   * 이 컴퓨터의 코어에 올린 플러그인 전체(034 3절, 032 23절). 1단계 요약본은 이것 하나다(037 3절). ctx 를 주면 그 작업에 이미 있는 같은
+   * 패키지의 인스턴스 id 를 instances 에 적는다. 주지 않으면 instances 칸이 없다.
+   * 늘 짧은 모양이다(shortPlugin, rawdev 2026-12-10). 소개 전체, 예마다 하는 일, 버전, 예제 목록은 opts.full 로 고른 패키지만 싣고 그때는 그
+   * 패키지만 낸다. 플러그인이 늘어도 처음 읽는 목록이 길어지지 않게 하려는 것이다. 모르는 패키지는 거절하지 않고 unknownPlugins 로 알린다.
    */
-  async listPlugins(ctx?: RequestContext) {
-    const plugins = this.engine.availablePlugins().map((p) => this.withAdvisory(p));
+  async listPlugins(ctx?: RequestContext, opts: { full?: readonly string[] } = {}) {
+    const all = this.engine.availablePlugins().map((p) => this.withAdvisory(p));
+    const asked = opts.full ? [...new Set(opts.full)] : null;
+    const unknown = asked ? asked.filter((pkg) => !all.some((p) => p.package === pkg)) : [];
+    const chosen = asked ? all.filter((p) => asked.includes(p.package)) : all;
+    const plugins = asked ? chosen : chosen.map(shortPlugin);
     // 사람이 설치한 플러그인이 하나라도 있으면 그 소개 글이 올린 사람의 글임을 한 번 알린다(036 15절)
-    const note = plugins.some((p) => p.origin === 'installed') ? { uploaderNote: UPLOADER_NOTE } : {};
-    if (!ctx) return { ...note, plugins };
+    const note = chosen.some((p) => p.origin === 'installed') ? { uploaderNote: UPLOADER_NOTE } : {};
+    const missing = unknown.length
+      ? {
+          unknownPlugins: unknown,
+          unknownPluginsNote: `${unknown.join(', ')} ${unknown.length === 1 ? 'is not a plugin' : 'are not plugins'} of the core on this computer. Give package ids from list_plugins`,
+        }
+      : {};
+    if (!ctx) return { ...note, plugins, ...missing };
     return this.tx(ctx, async (tx) => {
       const instances = await this.engine.instanceInfos(tx);
-      return { document: ctx.documentId, ...note, plugins: plugins.map((p) => ({ ...p, instances: instances.filter((i) => i.package === p.package).map((i) => i.id) })) };
+      return { document: ctx.documentId, ...note, plugins: plugins.map((p) => ({ ...p, instances: instances.filter((i) => i.package === p.package).map((i) => i.id) })), ...missing };
     });
   }
 
@@ -1283,8 +1310,9 @@ export class Reads {
       if (ed.kind === 'unusable') {
         return { ...common, id: ed.package, title: editing.title, unusable: ed.unusable, ...ops(CORE_OPERATION_DESCRIPTIONS), ...guides('') };
       }
-      // 넘기는 데이터의 선언(data)은 편집 화면의 guides 항목에만 싣는다. 같은 것을 두 번 싣지 않는다. guides 의 것은 코어가 견주어 틀린 항목을 뺀
-      // 것이고 dataNotice 가 함께 있으며, 안내문과 import_data 의 설명이 가리키는 곳이다(rawdev 2026-12-09)
+      // 넘기는 데이터의 선언(data)은 describe_document 에 늘 싣지 않는다. describe_document guides: [패키지] 로 읽는 사용법 전체에만 있다(rawdev
+      // 2026-12-10, 2026-12-09 에는 편집 화면의 guides 항목에 실었다). 그것은 코어가 견주어 틀린 항목을 뺀 것이고 dataNotice 가 함께 있으며, import_data
+      // 의 설명이 가리키는 곳이다
       const { aiGuide, data: _data, ...d } = ed.description;
       return {
         ...common,
@@ -1381,13 +1409,16 @@ export class Reads {
   /**
    * 패키지 하나의 화면 사용법 전체. 편집 화면의 것은 이미 부른 describe 의 글(editingGuide)을 쓴다. 외부 연결은 LINK_GUIDE 이고, 알림으로 막은
    * 플러그인과 코어에 없는 플러그인은 사용법 대신 note 다.
+   * editingGuide 를 준 것(describe_document 가 늘 싣는 편집 화면의 사용법)에는 넘기는 데이터의 선언(data, dataNotice)을 싣지 않는다(rawdev
+   * 2026-12-10). 스토리 하나에 2천 자가 넘고 화면 사이에 데이터를 옮길 때만 쓰기 때문이다. 화면 한 줄의 exports, imports 가 있다는 것을 알리고, 선언은
+   * describe_document guides: [패키지] (describeForms)로 읽는다. 2026-12-09 에는 편집 화면의 항목에 실었다.
    */
   private fullGuide(pkg: string, editingGuide?: string) {
     if (pkg === LINK_PACKAGE) return { package: pkg, title: 'External connection', aiGuide: LINK_GUIDE };
     // 알림으로 막은 플러그인(036 18절)은 쓰는 법 대신 막은 까닭을 싣는다. 쓰는 법은 그 플러그인을 올린 사람의 글이다
     const blocked = this.engine.blockedLine(pkg);
     if (blocked) return { package: pkg, title: this.engine.loadedPlugin(pkg)?.manifest.title ?? pkg, note: blocked };
-    if (editingGuide !== undefined) return this.readable(this.marked({ package: pkg, title: this.engine.loadedPlugin(pkg)?.manifest.title ?? pkg, aiGuide: editingGuide }));
+    if (editingGuide !== undefined) return this.readable(this.marked({ package: pkg, title: this.engine.loadedPlugin(pkg)?.manifest.title ?? pkg, aiGuide: editingGuide }), false);
     const guide = this.engine.pluginGuide(pkg);
     return guide ? this.readable(this.marked(guide)) : { package: pkg, title: pkg, note: MISSING_PLUGIN_NOTE };
   }
@@ -1421,9 +1452,10 @@ export class Reads {
    * 사이에 넘기는 데이터의 선언(describe().data)이 있으면 data 를 단다(draft_plugin_exchange.md 8.1절). 패키지마다 한 번이다. 모양이 틀려 뺀 것이
    * 있으면 dataNotice 에 그 까닭을 적는다.
    */
-  private readable<T extends { package: string }>(guide: T): T & { readContent?: true; data?: DataDeclaration; dataNotice?: string } {
+  private readable<T extends { package: string }>(guide: T, withData = true): T & { readContent?: true; data?: DataDeclaration; dataNotice?: string } {
     const plugin = this.engine.loadedPlugin(guide.package);
     if (!plugin) return guide;
+    if (!withData) return { ...guide, ...(this.engine.runner.has(plugin, 'readContent') ? { readContent: true as const } : {}) };
     const ex = pluginExchange(this.engine, plugin);
     const data = { ...(ex.canExport && ex.declared.exports ? { exports: ex.declared.exports } : {}), ...(ex.canImport && ex.declared.imports ? { imports: ex.declared.imports } : {}) };
     return {
@@ -1552,6 +1584,30 @@ export function operationLine(o: OperationBrief): string {
   return `- ${o.op}${o.fields ? ` (${o.fields})` : ''}${o.usesArtifact ? ' [usesArtifact]' : ''}: ${o.summary}`;
 }
 
+/**
+ * list_plugins 의 짧은 모양(rawdev 2026-12-10). 이름, 소개의 첫 문장(purpose), 사람이 할 만한 부탁(asks, 예의 ask 만), 필요한 운영체제와 바깥
+ * 도구(requires)다. 해당할 때만 사람이 설치한 것(origin), osNote, 설명서(manual), 예제의 수(samples), workFolder, 공식이 아닌 만든 곳(maker),
+ * 등록 사이트의 알림(advisory, blocked)을 단다. 소개 전체, 예마다 하는 일(does), 버전, 아이콘, 라이선스, 예제 목록은 listPlugins 의 full 로 읽는다.
+ * 알림으로 막은 플러그인은 withAdvisory 가 소개와 예를 이미 뺐으므로 purpose 와 asks 도 없다.
+ */
+function shortPlugin(p: Pick<AvailablePlugin, 'package' | 'title' | 'requires' | 'maker'> & Partial<AvailablePlugin> & { advisory?: string; blocked?: true }) {
+  return {
+    package: p.package,
+    title: p.title,
+    ...(p.origin === 'installed' ? { origin: p.origin } : {}),
+    ...(p.about ? { purpose: firstSentence(p.about) } : {}),
+    ...(p.examples?.length ? { asks: p.examples.map((e) => e.ask) } : {}),
+    requires: p.requires,
+    ...(p.osNote ? { osNote: p.osNote } : {}),
+    ...(p.manual ? { manual: p.manual } : {}),
+    ...(p.samples?.length ? { samples: p.samples.length } : {}),
+    ...(p.workFolder ? { workFolder: p.workFolder } : {}),
+    ...(p.maker.kind === 'official' ? {} : { maker: p.maker }),
+    ...(p.advisory ? { advisory: p.advisory } : {}),
+    ...(p.blocked ? { blocked: p.blocked } : {}),
+  };
+}
+
 /** 한 줄 소개로 쓰는 첫 문장. 마침표, 물음표, 느낌표 뒤에 빈칸이나 끝이 오는 곳까지다. 줄바꿈은 빈칸으로 바꾼다. */
 export function firstSentence(text: string): string {
   const one = text.replace(/\s+/g, ' ').trim();
@@ -1666,7 +1722,17 @@ function briefLines(b: WorkBrief, s: BriefSince): string[] {
 }
 
 /**
- * read_changes 의 새 변경 줄에 쓰는 표시의 뜻(2026-12-10). 아직 공통에 들지 않은 변경은 이름 뒤에 *, 내 변경은 이름 대신 me 다. 쓰인 표시만 적는다.
+ * read_changes 의 새 변경 줄에 쓰는 다른 참여자의 이름(2026-12-10). JSON 글로 따옴표에 감싼다. 이름은 제어 문자만 빼고 무엇이든 될 수 있으므로(participants.ts
+ * 의 participantName) 감싸지 않으면 이름이 me 인 사람의 변경이 내 변경(따옴표 없는 me)과 같아 보인다. 따옴표 안의 따옴표와 역빗금은 이스케이프되므로
+ * 상황 안내(notes.ts 의 situationsIn)가 이름의 끝을 정확히 찾는다.
+ */
+export function changeAuthor(name: string): string {
+  return JSON.stringify(name);
+}
+
+/**
+ * read_changes 의 새 변경 줄에 쓰는 표시의 뜻(2026-12-10). 아직 공통에 들지 않은 변경은 이름 뒤에 *, 내 변경은 이름 대신 me 다(다른 참여자의 이름은
+ * 따옴표 안이다). 쓰인 표시만 적는다.
  */
 function changesLegend(list: Array<{ inCommon: boolean; mine: boolean }>): string | null {
   const parts = [list.some((c) => !c.inCommon) ? '* marks changes not in the shared history yet' : null, list.some((c) => c.mine) ? 'me is you' : null].filter(Boolean);
@@ -1674,11 +1740,12 @@ function changesLegend(list: Array<{ inCommon: boolean; mine: boolean }>): strin
 }
 
 /**
- * 목록에 싣지 않은 내 변경의 수(2026-12-10). 작업 개요를 쓴 revision 까지의 것(at 까지 n 개)과 이 대화에서 이미 목록으로 보인 것(listed 개)이다.
+ * 목록에 싣지 않은 내 변경의 수(2026-12-10). 작업 개요를 쓴 revision 까지의 것(at 까지 n 개)과 이 대화에서 이미 목록으로 보이거나 수로 적은 것
+ * (listed 개)이다.
  * 둘 다 있으면 "and" 로 잇는다.
  */
 function withheldText(n: number, at: RevisionId | null, listed: number): string {
-  return [n > 0 && at ? `${counted(n, 'change')} up to ${at}` : null, listed > 0 ? `${counted(listed, 'change')} listed earlier in this conversation` : null].filter(Boolean).join(' and ');
+  return [n > 0 && at ? `${counted(n, 'change')} up to ${at}` : null, listed > 0 ? `${counted(listed, 'change')} shown or counted earlier in this conversation` : null].filter(Boolean).join(' and ');
 }
 
 /**

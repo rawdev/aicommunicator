@@ -194,7 +194,8 @@ test('MCP 로 한 바퀴를 돈다. 새 연결이 앞 연결의 변경을 이어
   // 새 연결은 같은 참여자다. 앞 연결의 변경과 사람의 변경을 이어 받는다
   const ai2 = await connect('other-tool');
   const changes = await callText(ai2, 'read_changes', { document: doc, since: restored.revision });
-  assert.match(changes, new RegExp(`${op.revision} Person`));
+  // read_changes 의 다른 참여자 이름은 따옴표 안이다(2026-12-10)
+  assert.match(changes, new RegExp(`${op.revision} "Person"`));
   assert.match(changes, /민수/);
   const next = await call(ai2, 'apply_operation', {
     document: doc,

@@ -4,7 +4,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { AI_ID, Auth, currentOs, Engine, HUMAN_ID, makePlugin, openStorage, OS_NOTE, type LoadedPlugin, type Manifest, type Storage } from '../../packages/core/src/index.ts';
+import { AI_ID, Auth, currentOs, Engine, firstSentence, HUMAN_ID, makePlugin, openStorage, OS_NOTE, type LoadedPlugin, type Manifest, type Storage } from '../../packages/core/src/index.ts';
 import { startCoreServer, type CoreServer } from '../../packages/core/src/host/server.ts';
 import { GUIDE, PLUGINS_LINE } from '../../packages/core/src/mcp/mcp.ts';
 import { NOTES } from '../../packages/core/src/mcp/notes.ts';
@@ -18,7 +18,7 @@ const about: LoadedPlugin = makePlugin(
     ...fixture.manifest,
     id: 'aic.about',
     title: '소개 쪽지',
-    about: '쪽지를 적어 두고 다시 읽는 화면이다.',
+    about: '쪽지를 적어 두고 다시 읽는 화면이다. 쪽지마다 적은 날이 붙고, 지난 쪽지를 찾아 읽을 수 있다.',
     examples: [
       { ask: '첫째 일', does: '첫째 방법' },
       { ask: '둘째 일', does: '둘째 방법' },
@@ -133,37 +133,55 @@ test('작업 만들기: 플러그인이 셋이면 고르지 않은 요청은 INV
   await ai.close();
 });
 
-test('list_plugins 에 작업을 주면 전체와 소개, 예 전부, 실행 환경, 운영체제 알림, 이미 있는 인스턴스 id. describe_document 는 설치된 전체를 싣지 않고 이 작업의 화면 사용법만 싣는다(037 2절, 4절)', async () => {
+test('list_plugins 에 작업을 주면 전체의 짧은 모양(소개의 첫 문장, 예의 부탁, 실행 환경, 운영체제 알림)과 이미 있는 인스턴스 id. plugins 로 고르면 소개와 예 전부. describe_document 는 설치된 전체를 싣지 않고 이 작업의 화면 사용법만 싣는다(037 2절, 4절)', async () => {
   const ai = await connect();
   const made = await choose(server.url, humanKey, await call(ai, 'create_document', { title: '목록', plugin: 'aic.story' }));
   const doc = made.documentId;
   const list = async () => (await call(ai, 'list_plugins', { document: doc })) as { plugins: Array<Record<string, any>> };
   const pick = (d: { plugins: Array<Record<string, any>> }, pkg: string) => d.plugins.find((p) => p.package === pkg)!;
   const first = await list();
+  // 늘 짧은 모양이다(rawdev 2026-12-10). 소개의 첫 문장(purpose), 예의 부탁만(asks), 실행 환경과 운영체제 알림, 이미 있는 인스턴스 id
   assert.deepEqual(pick(first, 'aic.about'), {
     package: 'aic.about',
     title: '소개 쪽지',
-    version: '0.1.0',
-    about: about.manifest.about,
-    examples: about.manifest.examples,
+    purpose: firstSentence(about.manifest.about!),
+    asks: ['첫째 일', '둘째 일', '셋째 일'],
     requires: about.manifest.requires,
     osNote: OS_NOTE,
-    license: fixture.manifest.license,
-    maker: { kind: 'official' },
     instances: [],
   });
-  assert.equal(pick(first, 'aic.about').examples.length, 3, 'list_plugins 에는 예가 모두 있다');
-  assert.deepEqual(pick(first, 'aic.fixture'), { package: 'aic.fixture', title: '쪽지', version: '0.1.0', requires: { os: 'any', external: [] }, license: fixture.manifest.license, maker: { kind: 'official' }, instances: [] });
+  assert.equal(pick(first, 'aic.about').purpose, '쪽지를 적어 두고 다시 읽는 화면이다.');
+  assert.deepEqual(pick(first, 'aic.fixture'), { package: 'aic.fixture', title: '쪽지', requires: { os: 'any', external: [] }, instances: [] });
   assert.deepEqual(pick(first, 'aic.story').instances, [made.instance]);
+  // 고른 패키지만 온전한 모양이다. 소개 전체, 예 전부와 하는 일, 버전, 라이선스, 만든 곳이 있고 모르는 패키지는 알린다
+  const chosen = (await call(ai, 'list_plugins', { document: doc, plugins: ['aic.about', 'aic.none'] })) as { plugins: Array<Record<string, any>>; unknownPlugins: string[]; unknownPluginsNote: string };
+  assert.deepEqual(chosen.plugins, [
+    {
+      package: 'aic.about',
+      title: '소개 쪽지',
+      version: '0.1.0',
+      about: about.manifest.about,
+      examples: about.manifest.examples,
+      requires: about.manifest.requires,
+      osNote: OS_NOTE,
+      license: fixture.manifest.license,
+      maker: { kind: 'official' },
+      instances: [],
+    },
+  ]);
+  assert.equal(chosen.plugins[0]?.examples?.length, 3, '고르면 예가 모두 있다');
+  assert.deepEqual(chosen.unknownPlugins, ['aic.none']);
+  assert.match(chosen.unknownPluginsNote, /^aic\.none is not a plugin of the core on this computer/);
 
   const storyGuide = (runner.call(story, 'describe', []) as { aiGuide: string }).aiGuide;
   const fixtureGuide = (runner.call(fixture, 'describe', []) as { aiGuide: string }).aiGuide;
   const described = await call(ai, 'describe_document', { document: doc });
   assert.equal('availablePlugins' in described, false, '설치된 플러그인 전체는 list_plugins 에만 있다');
   assert.equal('aiGuide' in described, false, '편집 인스턴스의 쓰는 법도 guides 에 한 번만 있다');
-  // 스토리는 넘기는 데이터를 밝히므로 사용법에 data 가 함께 실린다
+  // 스토리는 넘기는 데이터를 밝히지만 그 선언은 늘 싣지 않고 guides: [패키지] 로 읽는다(rawdev 2026-12-10, 2026-12-09 에는 함께 실었다)
   const storyData = (runner.call(story, 'describe', []) as { data: unknown }).data;
-  assert.deepEqual(described.guides, [{ package: 'aic.story', title: story.manifest.title, aiGuide: storyGuide, data: storyData }]);
+  assert.deepEqual(described.guides, [{ package: 'aic.story', title: story.manifest.title, aiGuide: storyGuide }]);
+  assert.deepEqual((await call(ai, 'describe_document', { document: doc, guides: ['aic.story'] })).guides, [{ package: 'aic.story', title: story.manifest.title, aiGuide: storyGuide, data: storyData }]);
 
   // 더하면 그 응답에 더한 화면의 쓰는 법이 있고, 같은 패키지를 둘 더해도 describe_document 에는 한 번이다
   const added = await call(ai, 'add_instance', { document: doc, request_id: 'add-fixture-1', base_revision: made.revision, package: 'aic.fixture' });
@@ -192,7 +210,7 @@ test('list_plugins 에 작업을 주면 전체와 소개, 예 전부, 실행 환
   await ai.close();
 });
 
-test('list_plugins: 작업 없이도 전체와 예 전부를 주고, document 를 주면 그 작업의 인스턴스 id 가 붙는다. 없는 작업이면 거절한다', async () => {
+test('list_plugins: 작업 없이도 전체와 예의 부탁 전부를 주고, document 를 주면 그 작업의 인스턴스 id 가 붙는다. 없는 작업이면 거절한다', async () => {
   const ai = await connect();
   const bare = await call(ai, 'list_plugins', {});
   assert.deepEqual(
@@ -200,8 +218,11 @@ test('list_plugins: 작업 없이도 전체와 예 전부를 주고, document �
     ['aic.about', 'aic.fixture', 'aic.story'],
   );
   const aboutRow = bare.plugins.find((p: { package: string }) => p.package === 'aic.about');
-  assert.equal(aboutRow.examples.length, 3, '예가 모두 있다');
+  assert.equal(aboutRow.asks.length, 3, '예의 부탁이 모두 있다');
+  assert.equal('examples' in aboutRow, false, '예마다 하는 일은 plugins 로 고를 때만이다');
   assert.equal(aboutRow.osNote, OS_NOTE);
+  const aboutFull = (await call(ai, 'list_plugins', { plugins: ['aic.about'] })).plugins;
+  assert.deepEqual([aboutFull.length, aboutFull[0].examples.length, aboutFull[0].about], [1, 3, about.manifest.about]);
   assert.ok(!('instances' in aboutRow), '작업을 주지 않으면 instances 칸이 없다');
   assert.ok(!('document' in bare));
 

@@ -156,8 +156,9 @@ export function situationsIn(texts: string[]): Array<keyof typeof NOTES> {
     if (
       /(^|\n)Note: there are changes by other participants not yet in the shared history/.test(text) ||
       /(^|\n)Changes by other participants not yet in the shared history(\n|: (?!none))/.test(text) ||
-      // read_changes 의 변경 줄. 이름 뒤의 * 가 아직 공통에 들지 않은 것이고 내 것은 이름 대신 me 다(reads.ts 의 readChanges, 2026-12-10)
-      /(^|\n)- h\d+ (?!me \*: )(?:(?!: )[^\n])*? \*: /.test(text)
+      // read_changes 의 변경 줄. 이름 뒤의 * 가 아직 공통에 들지 않은 것이고 내 것은 이름 대신 따옴표 없는 me 다. 다른 참여자의 이름은 JSON 글로
+      // 따옴표 안에 있어(reads.ts 의 changeAuthor, 2026-12-10) 이름이 me 이거나 " *: " 를 담아도 그 끝을 정확히 찾는다
+      /(^|\n)- h\d+ "(?:[^"\\\n]|\\.)*" \*: /.test(text)
     ) {
       found.add('othersPending');
     }

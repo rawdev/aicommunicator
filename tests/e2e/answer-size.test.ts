@@ -8,6 +8,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { OperationStep } from '@aic/protocol';
 import { AI_ID, Auth, Engine, Generations, HUMAN_ID, Links, openStorage, Reads, Switches, type Storage } from '../../packages/core/src/index.ts';
 import { buildMcpServer, withoutEmpty } from '../../packages/core/src/mcp/mcp.ts';
+import { NOTES } from '../../packages/core/src/mcp/notes.ts';
 import { runner, story } from '../conformance/helpers.ts';
 
 type Json = Record<string, unknown>;
@@ -91,7 +92,7 @@ test('read_changes 가 새 변경으로 보인 내 변경은 같은 연결의 re
     // 같은 연결의 read_concept 는 그 둘을 목록으로 다시 싣지 않고 수만 적는다. 내용의 * 표시는 그대로다
     const first = await m.text('read_concept', { document: doc });
     assert.deepEqual(conceptListed(first), []);
-    assert.match(first, /\nMy changes not yet in the shared history: \d+ changes listed earlier in this conversation are not listed\. They are already part of the work you read and edit, and \* marks the ones shown in this screen's content\. Do not send them again\./);
+    assert.match(first, /\nMy changes not yet in the shared history: \d+ changes shown or counted earlier in this conversation are not listed\. They are already part of the work you read and edit, and \* marks the ones shown in this screen's content\. Do not send them again\./);
     assert.match(first, /\[철수\]\(n\d+\) \*/);
     // 빈 칸(다른 참여자의 변경, 알림, 부딪힘)은 싣지 않는다
     for (const none of ['Changes by other participants not yet in the shared history: none', 'Notices: none', 'Conflicts the person must choose: none']) assert.ok(!first.includes(none), none);
@@ -111,7 +112,7 @@ test('read_changes 가 새 변경으로 보인 내 변경은 같은 연결의 re
     // since: "h1" 은 모두 다시 보려는 것이므로 새 변경으로 모두 싣는다
     const all = await m.text('read_changes', { document: doc, since: 'h1' });
     for (const r of [a.revision, b.revision, c3.revision]) assert.match(all, new RegExp(`\\n- ${r} me \\*: `), r);
-    assert.doesNotMatch(all, /listed earlier in this conversation/);
+    assert.doesNotMatch(all, /shown or counted earlier in this conversation/);
   } finally {
     await m.close();
   }
@@ -120,7 +121,7 @@ test('read_changes 가 새 변경으로 보인 내 변경은 같은 연결의 re
   try {
     const fresh = await m2.text('read_concept', { document: doc });
     assert.ok(conceptListed(fresh).length >= 3, fresh.slice(-800));
-    assert.doesNotMatch(fresh, /listed earlier in this conversation/);
+    assert.doesNotMatch(fresh, /shown or counted earlier in this conversation/);
   } finally {
     await m2.close();
     await c.storage.close();
@@ -138,12 +139,12 @@ test('since 를 준 read_changes: 같은 연결의 처음에는 남은 내 변�
     const first = await m.text('read_changes', { document: doc, since: at });
     assert.deepEqual(leftListed(first), [a.revision, b.revision].filter((r) => Number(r.slice(1)) > 1));
     assert.match(first, /\nMy changes left from before\n/);
-    assert.doesNotMatch(first, /listed earlier in this conversation/);
+    assert.doesNotMatch(first, /shown or counted earlier in this conversation/);
 
     // 같은 since 로 다시 부르면 같은 목록을 싣지 않고 수만 적는다
     const again = await m.text('read_changes', { document: doc, since: at });
     assert.deepEqual(leftListed(again), []);
-    assert.match(again, /\nMy changes left from before: \d+ changes listed earlier in this conversation, not in the shared history yet\. read_concept already shows the content with them, so do not make them again\. Give since: "h1" to list them\./);
+    assert.match(again, /\nMy changes left from before: \d+ changes shown or counted earlier in this conversation, not in the shared history yet\. read_concept already shows the content with them, so do not make them again\. Give since: "h1" to list them\./);
 
     // 그 사이에 생긴 내 변경은 since 뒤의 새 변경이다. 그것도 한 번 보인 뒤에는 남은 변경의 수에 든다
     const c3 = await apply(c, doc, AI_ID, node('민수'));
@@ -152,7 +153,7 @@ test('since 를 준 read_changes: 같은 연결의 처음에는 남은 내 변�
     const after = await latest(c, doc);
     const later = await m.text('read_changes', { document: doc, since: after });
     assert.deepEqual(leftListed(later), []);
-    assert.match(later, /My changes left from before: \d+ changes listed earlier in this conversation/);
+    assert.match(later, /My changes left from before: \d+ changes shown or counted earlier in this conversation/);
   } finally {
     await m.close();
   }
@@ -197,4 +198,68 @@ test('쓰기의 답: 들여 쓰지 않은 한 줄이고 빈 ids, merged, others_
   // 응답 맥락(others_pending)이 없는 답은 그대로다
   const listing = { ok: true, notices: [], conflicts: [] };
   assert.equal(withoutEmpty(listing), listing);
+});
+
+test('작업 개요 때문에 수로 적은 내 변경도 그 연결에서 보인 것이다. since 를 준 다음 read_changes 는 그것을 다시 목록으로 싣지 않고, since: "h1" 은 모두 싣는다', async () => {
+  const c = await core();
+  const doc = (await c.engine.createDocument({ participant: AI_ID }, { title: '개요', plugin: story.manifest.id })).documentId;
+  const a = await apply(c, doc, AI_ID, node('철수'));
+  const b = await apply(c, doc, AI_ID, node('영희'));
+  const brief = await apply(c, doc, AI_ID, [{ op: 'core.brief.set', input: { text: '인물 둘을 더한 작업이다. 다음에는 장면을 쓴다.' } }]);
+  const d = await apply(c, doc, AI_ID, node('민수'));
+  const early = [a.revision, b.revision].filter((r) => Number(r.slice(1)) > 1);
+  // read_changes(since 없음)가 작업 개요를 싣고 그 앞의 내 변경은 수만 적는다
+  const m = await connect(c);
+  try {
+    const first = await m.text('read_changes', { document: doc });
+    assert.match(first, new RegExp(`My changes left from before: ${early.length} changes? up to ${brief.revision}, not in the shared history yet`));
+    assert.match(first, new RegExp(`\\n- ${d.revision} me \\*: `));
+    // since 를 준 다음 읽기는 그것을 목록에 다시 싣지 않는다. 작업 개요를 쓴 revision 은 수에 들지 않았으므로 한 번 목록에 오른다
+    const next = await m.text('read_changes', { document: doc, since: await latest(c, doc) });
+    for (const r of early) assert.ok(!leftListed(next).includes(r), `${r}: ${next}`);
+    assert.deepEqual(leftListed(next), [brief.revision]);
+    assert.match(next, new RegExp(`My changes left from before: ${early.length + 1} changes shown or counted earlier in this conversation`));
+    // since: "h1" 은 모두 싣는다
+    const all = await m.text('read_changes', { document: doc, since: 'h1' });
+    for (const r of [...early, brief.revision, d.revision]) assert.match(all, new RegExp(`\\n- ${r} me \\*: `), r);
+  } finally {
+    await m.close();
+  }
+  // read_concept 가 작업 개요로 수만 적은 것도 같다
+  const m2 = await connect(c);
+  try {
+    const concept = await m2.text('read_concept', { document: doc });
+    assert.match(concept, new RegExp(`My changes not yet in the shared history: ${early.length} changes? up to ${brief.revision} are not listed`));
+    const json = await m2.json('read_concept', { document: doc, form: 'json' });
+    assert.equal('countedPending' in json, false, 'AI 에게 주는 JSON 에는 수로 적은 revision 목록을 싣지 않는다');
+    const next = await m2.text('read_changes', { document: doc, since: await latest(c, doc) });
+    for (const r of early) assert.ok(!leftListed(next).includes(r), `${r}: ${next}`);
+  } finally {
+    await m2.close();
+    await c.storage.close();
+  }
+});
+
+test('read_changes: 다른 참여자의 이름은 따옴표 안이다. 이름이 me 인 사람의 아직 공통에 들지 않은 변경도 내 변경(me)과 섞이지 않고 다른 참여자의 변경 안내가 붙는다', async () => {
+  const storage = await openStorage('sqlite::memory:');
+  // 이 컴퓨터의 사람 이름을 me 로 둔다. 이름은 제어 문자만 빼고 무엇이든 될 수 있다
+  await storage.ensureParticipants([{ id: HUMAN_ID, kind: 'human', name: 'me' }]);
+  await new Auth(storage).ensureDefaults();
+  assert.equal((await storage.participant(HUMAN_ID))?.name, 'me');
+  const engine = new Engine(storage, runner, new Map([[story.manifest.id, story]]));
+  const c = { storage, engine, reads: new Reads(engine) };
+  const doc = (await engine.createDocument({ participant: AI_ID }, { title: '이름', plugin: story.manifest.id })).documentId;
+  const mine = await apply(c, doc, AI_ID, node('철수'));
+  const theirs = await apply(c, doc, HUMAN_ID, node('사람의 인물'));
+  const m = await connect(c);
+  try {
+    const text = await m.text('read_changes', { document: doc });
+    // 사람이 조작했으므로 그 사람이 본 내 변경은 공통에 들었다
+    assert.match(text, new RegExp(`\\n- ${mine.revision} me: `));
+    assert.match(text, new RegExp(`\\n- ${theirs.revision} "me" \\*: `));
+    assert.ok(text.includes(NOTES.othersPending), text.slice(-1500));
+  } finally {
+    await m.close();
+    await storage.close();
+  }
 });

@@ -50,7 +50,7 @@ async function work(ai: Client, title: string) {
   return { doc: made.documentId, base: added.revision as string };
 }
 
-test('describe_document: 조작은 이름, 요약, 입력 칸 이름만이고, 넘기기의 선언은 guides 에만 한 번, 편집 화면이 아닌 화면의 사용법은 짧다', async () => {
+test('describe_document: 조작은 이름, 요약, 입력 칸 이름만이고, 넘기기의 선언은 guides: [패키지] 로 받는 전체 사용법에만 있고(rawdev 2026-12-10), 편집 화면이 아닌 화면의 사용법은 짧다', async () => {
   const ai = await connect();
   const { doc } = await work(ai, '짧은 설명');
   const text = await callText(ai, 'describe_document', { document: doc });
@@ -76,11 +76,16 @@ test('describe_document: 조작은 이름, 요약, 입력 칸 이름만이고, �
   assert.ok(!text.includes('\n '), '들여 쓰기가 없다');
   // 고치기 전 스토리 하나의 작업은 3만 자쯤이었다. 그 가운데 조작이 1만 5천 자였다
   assert.ok(text.length < 21_000, `${text.length}`);
-  // 넘기기의 선언은 편집 화면의 guides 항목에만 있다(맨 위의 data 를 두 번 싣지 않는다)
+  // 넘기기의 선언은 늘 싣지 않는다. 화면 줄의 exports, imports 가 있다는 것만 알리고, 선언은 guides: [패키지] 로 읽는다(rawdev 2026-12-10, 2026-12-09
+  // 에는 편집 화면의 guides 항목에 실었다. 스토리 하나에 2천 자가 넘었다)
   assert.equal('data' in d, false);
   assert.equal(d.guides[0].package, 'aic.story');
   assert.equal(d.guides[0].aiGuide, (runner.call(story, 'describe', []) as { aiGuide: string }).aiGuide, '편집 화면의 사용법은 전체다');
-  assert.equal(d.guides[0].data.exports.shape, 'list');
+  assert.deepEqual([d.guides[0].data, d.guides[0].dataNotice], [undefined, undefined]);
+  assert.deepEqual([d.instances[0].exports, d.instances[0].imports], ['list', ['list']], '화면 줄에는 모양의 이름이 있다');
+  const [storyFull] = (await call(ai, 'describe_document', { document: doc, guides: ['aic.story'] })).guides;
+  assert.equal(storyFull.data.exports.shape, 'list');
+  assert.equal(storyFull.aiGuide, d.guides[0].aiGuide);
   // 다른 화면은 이름, 한 줄 소개, 전체를 읽는 방법이다
   assert.deepEqual(d.guides[1], { package: 'aic.fixture', title: '쪽지', purpose: d.guides[1].purpose, fullGuide: 'describe_document guides: ["aic.fixture"]' });
   assert.ok(d.guides[1].purpose.length > 0 && d.guides[1].purpose.length < 200, d.guides[1].purpose);
@@ -167,7 +172,7 @@ test('안내문과 도구 설명: 조작을 처음 쓰기 전에 operations 로,
   const tool = (name: string) => tools.find((t) => t.name === name)!;
   const describe = tool('describe_document');
   assert.match(describe.description!, /Before you use an operation for the first time in this conversation, call it with operations: \[the operation names\]/);
-  assert.match(describe.description!, /Before you work on another screen \(after switching to it, or before importing data into it\), call it with guides: \[its package\] to get its full guide\./);
+  assert.match(describe.description!, /A screen's data declarations \(data: what export_data gives and what import_data takes, field by field\) are only in its full guide\. Before you move data into or out of a screen, and before you work on another screen \(after switching to it\), call it with guides: \[its package\] to get its full guide\./);
   assert.match(tool('import_data').description!, /data\.imports in the full guide of the target \(describe_document guides: \[the target's package\]\)/);
   assert.deepEqual(['operations', 'guides'].map((k) => k in (describe.inputSchema.properties ?? {})), [true, true]);
   // apply_operation 의 설명은 안내문과 같은 말을 되풀이하지 않는다(2026-12-10)

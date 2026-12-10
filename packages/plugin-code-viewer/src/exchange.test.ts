@@ -78,7 +78,9 @@ test('describe().data: 내보내기도 들이기도 list 이고 코어가 선언
   const d = await w.reads.describeDocument(w.ai);
   const row = d.instances.find((i) => i.id === 'p1') as unknown as Record<string, unknown>;
   assert.deepEqual([row.exports, row.imports], ['list', ['list']]);
-  const guide = (d.guides as Array<Record<string, any>>).find((g) => g.package === 'aic.code-viewer')!;
+  // 선언은 기본 describe_document 에 싣지 않고 guides: [패키지] 로 받는 전체 사용법에 있다(rawdev 2026-12-10)
+  assert.equal((d.guides as Array<Record<string, any>>).find((g) => g.package === 'aic.code-viewer')!.data, undefined);
+  const guide = ((await w.reads.describeForms(w.ai, { guides: ['aic.code-viewer'] })).guides as Array<Record<string, any>>).find((g) => g.package === 'aic.code-viewer')!;
   assert.equal(guide.dataNotice, undefined);
   assert.deepEqual(Object.keys(guide.data.exports.fields), ['title', 'language', 'source']);
   const [listIn] = guide.data.imports;

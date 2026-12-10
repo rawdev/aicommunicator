@@ -74,7 +74,8 @@ test('사람이 쥔 동안 AI 의 쓰기는 cursor_with_person 으로 거절되�
   ok(await action(w.human, 'edit') as never);
   const before = await w.latest();
   const refused = fail(await writeAt(aiIn(claude), '철수'), 'INVALID_STATE', 'cursor_with_person');
-  assert.match(refused.summary, /is editing this work on the screen and holds the cursor\. This request changed nothing\. A request for the cursor was sent to .+\. Tell your user/);
+  // 대화창에 기다린다고 알리라는 말이 맨 앞이다(rawdev 2026-12-10). watch 의 말 뒤에 있을 때 Codex 가 알리지 않고 턴을 끝냈다
+  assert.match(refused.summary, /^Tell your user now, in the chat, that you are waiting for (.+) to allow your edit \(a request for the cursor was sent to \1's screen\)\. \1 is editing this work on the screen and holds the cursor; this request changed nothing\. Send again when it is allowed\. If you end your turn, the watch of your conversation wakes you when it is allowed/);
   assert.equal(await w.latest(), before, '거절된 요청은 아무것도 저장하지 않는다');
   const first = requestOf(refused)!;
   assert.deepEqual({ kind: first.kind, participant: first.participant, label: first.label }, { kind: 'ai', participant: AI_ID, label: 'claude-code (conversation 1)' });
@@ -111,7 +112,7 @@ test('[Not now] 는 요청을 지우고, 그 쪽의 다음 시도는 cursor_requ
   assert.deepEqual(declined.ok && { changed: declined.changed, holder: declined.cursor.holder, requests: declined.cursor.requests }, { changed: true, holder: 'human', requests: undefined });
   fail(await action(w.human, 'decline', first.id), 'INVALID_STATE', 'cursor_request_unknown');
   const told = fail(await writeAt(aiIn(claude), '철수'), 'INVALID_STATE', 'cursor_request_declined');
-  assert.match(told.summary, /declined the request for the cursor\. This request changed nothing\. Tell your user\. Trying again sends a new request/);
+  assert.match(told.summary, /^Tell your user now, in the chat, that .+ declined your request for the cursor\. This request changed nothing\. Trying again sends a new request/);
   assert.equal(requestOf(told), undefined, '거절을 알리는 시도는 요청을 접수하지 않는다');
   assert.equal(view(w.human).requests, undefined);
   const next = requestOf(fail(await writeAt(aiIn(claude), '철수'), 'INVALID_STATE', 'cursor_with_person'))!;

@@ -132,11 +132,11 @@ function clients(core: RunningCore) {
   return {
     human: (p: string) => call(core.keys.human, p),
     ai: (p: string) => call(core.keys.ai, p),
-    async listPlugins() {
+    async listPlugins(args: Record<string, unknown> = {}) {
       const c = new Client({ name: 'test-ai', version: '1.0' });
       await c.connect(new StreamableHTTPClientTransport(new URL(`${core.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${core.keys.ai}` } } }));
       try {
-        const r = (await c.callTool({ name: 'list_plugins', arguments: {} })) as { content: Array<{ text: string }> };
+        const r = (await c.callTool({ name: 'list_plugins', arguments: args })) as { content: Array<{ text: string }> };
         return JSON.parse(r.content[0].text) as { plugins: Array<Record<string, any>> };
       } finally {
         await c.close();
@@ -213,12 +213,19 @@ test('켠 코어: /api/plugins 와 list_plugins 의 maker 와 license. 제작자
     assert.equal(page('aic.site'), 'https://aic.aiakiv.net/plugins/aic.site', '사이트에서 받은 aic. 도 공식이라 기본 사이트다');
     for (const id of ['rawdev.hand', 'rawdev.file', 'rawdev.old', 'other.tree']) assert.equal(page(id), undefined, `${id} 에는 없다`);
 
-    // AI 의 list_plugins 에도 같은 maker 가 있고, 제작자의 소개와 링크는 없다
+    // AI 의 list_plugins 에도 같은 maker 가 있고, 제작자의 소개와 링크는 없다. 짧은 모양은 공식이 아닌 maker 만 싣고 license 는 고를 때만이다(2026-12-10)
     const listed = await c.listPlugins();
     const row = listed.plugins.find((x) => x.package === 'rawdev.tree')!;
     assert.deepEqual(row.maker, { kind: 'account', account: 'rawdev', registry: siteUrl });
-    assert.equal(row.license, treeManifest.license);
+    assert.equal('license' in row, false);
+    assert.equal(listed.plugins.find((x) => x.package === 'aic.tree')!.maker, undefined, '공식 플러그인의 maker 는 짧은 모양에 없다');
     assert.equal(JSON.stringify(listed).includes('publisher'), false);
+    const full = await c.listPlugins({ plugins: ['rawdev.tree', 'aic.tree'] });
+    const fullRow = full.plugins.find((x) => x.package === 'rawdev.tree')!;
+    assert.deepEqual(fullRow.maker, { kind: 'account', account: 'rawdev', registry: siteUrl });
+    assert.equal(fullRow.license, treeManifest.license);
+    assert.deepEqual(full.plugins.find((x) => x.package === 'aic.tree')!.maker, { kind: 'official' });
+    assert.equal(JSON.stringify(full).includes('publisher'), false);
 
     const pub = (id: string) => c.human(`/api/plugins/publisher?id=${encodeURIComponent(id)}`);
     // 사이트가 아직 publisher 를 싣지 않는다

@@ -56,7 +56,7 @@ test('0.1.0 으로 만든 작업에 0.2.0 코어가 처음 쓰면 공통에 버�
   assert.ok(mine.length > 0 && mine.every((c) => c.type !== 'instance'), '참여자 history 에는 인스턴스 record 의 변경이 없다');
   ok(await w.e2.apply(w.ai, { requestId: 'v-2', base: r.revision, steps: add('또') }));
   assert.equal((await w.upgrades()).length, 1, '한 번만 올린다');
-  assert.match((await new Reads(w.e2).readChanges(w.human)).text, new RegExp(`${up.id} AI: aic\\.fixture from 0\\.1\\.0 to 0\\.2\\.0 \\(p1\\)`));
+  assert.match((await new Reads(w.e2).readChanges(w.human)).text, new RegExp(`${up.id} "AI": aic\\.fixture from 0\\.1\\.0 to 0\\.2\\.0 \\(p1\\)`));
 });
 
 test('조작이 실패하면 버전 revision 도 남지 않고 다음 쓰기가 다시 올린다', async () => {

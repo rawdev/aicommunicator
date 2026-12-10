@@ -191,9 +191,9 @@ test('여러 AI 대화(032 33절 12번): 같은 AI 키의 두 MCP 연결은 커�
   const refused = await write(b, '영희');
   assert.equal(refused.reason, 'cursor_with_other_ai', JSON.stringify(refused));
   assert.equal(refused.error, 'INVALID_STATE');
-  assert.match(refused.summary, /^Another AI conversation, claude-code \(conversation 1\), is editing this work and holds the cursor\. This request changed nothing\./);
+  assert.match(refused.summary, /^Tell your user now, in the chat, that another AI conversation, claude-code \(conversation 1\), is editing this work and holds the cursor, and that they can press \[Force take back\] on the screen if you should go on now\. This request changed nothing\./);
   // [Take back] 은 [Force take back] 으로 이름이 바뀌었다(032 47절 6-1번)
-  assert.match(refused.summary, /ask the person to press \[Force take back\] on the screen, then send again\. Memos can be used even now/);
+  assert.match(refused.summary, /Wait until it finishes, or until the person has taken the cursor back, then send again\. Memos can be used even now$/);
   assert.equal(refused.cursor.label, 'claude-code (conversation 1)');
   assert.equal(await latest(), before, '거절된 요청은 아무것도 저장하지 않는다');
   r = await b.call('apply_operation', { document: doc, request_id: 'multi-memo', base_revision: await latest(), steps: [{ op: 'core.memo.add', input: { text: '코덱스의 메모' } }] });

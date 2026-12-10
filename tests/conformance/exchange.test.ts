@@ -92,7 +92,7 @@ const okOf = (r: unknown) => {
   return r as Record<string, any>;
 };
 
-test('describe().data: 맞는 선언은 describe_document 의 화면 줄(exports, imports, picture)과 guides 의 data 에 싣고, 틀린 항목은 빼고 dataNotice 로 알린다', async () => {
+test('describe().data: 맞는 선언은 describe_document 의 화면 줄(exports, imports, picture)과 그 화면의 전체 사용법(guides: [패키지])의 data 에 싣고, 틀린 항목은 빼고 dataNotice 로 알린다', async () => {
   const bad = exchangePlugin('list', { id: 'aic.ex-bad', badData: true });
   const w = await setup([tree, bad, fixture]);
   const d = await w.reads.describeDocument(w.ai);
@@ -105,11 +105,14 @@ test('describe().data: 맞는 선언은 describe_document 의 화면 줄(exports
   // 편집 화면(p1)의 사용법만 전체이고, 다른 화면은 짧은 모양이다. 넘기기의 선언은 그 화면의 전체 사용법에 있다(rawdev 2026-12-09)
   const listed = (pkg: string) => (d.guides as Array<Record<string, any>>).find((g) => g.package === pkg)!;
   assert.deepEqual([listed('aic.ex-bad').data, listed('aic.ex-bad').dataNotice, listed('aic.ex-bad').fullGuide], [undefined, undefined, 'describe_document guides: ["aic.ex-bad"]']);
+  // 편집 화면의 사용법에도 선언은 없다. describe_document 에 늘 싣지 않고 guides: [패키지] 로 읽는다(rawdev 2026-12-10, 2026-12-09 에는 실었다)
+  assert.equal(typeof listed('aic.ex-tree').aiGuide, 'string');
+  assert.deepEqual([listed('aic.ex-tree').data, listed('aic.ex-tree').dataNotice], [undefined, undefined]);
   assert.equal('data' in d, false, '넘기기의 선언은 guides 에만 있고 맨 위에 두 번 싣지 않는다');
   const full = (await w.reads.describeForms(w.ai, { guides: 'all' })).guides as Array<Record<string, any>>;
   assert.deepEqual(full.map((g) => g.package), ['aic.ex-bad', 'aic.ex-tree', 'aic.fixture']);
   const guide = (pkg: string) => full.find((g) => g.package === pkg)!;
-  assert.deepEqual(guide('aic.ex-tree').data, listed('aic.ex-tree').data, '편집 화면의 것은 describe_document 의 것과 같다');
+  assert.equal(guide('aic.ex-tree').aiGuide, listed('aic.ex-tree').aiGuide, '편집 화면의 사용법 글은 describe_document 의 것과 같다');
   assert.equal(guide('aic.ex-tree').data.exports.shape, 'tree');
   assert.equal(guide('aic.ex-tree').data.imports.length, 5);
   // 받는 규정(8.1절)은 밝힌 그대로 싣는다

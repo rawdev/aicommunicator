@@ -154,7 +154,11 @@ test('notice 와 suspended: list_plugins, describe_document, read_concept, 플�
     const list = await ai.call('list_plugins', {});
     const row = (id: string) => list.plugins.find((x: { package: string }) => x.package === id);
     assert.match(row('rawdev.tree').advisory, /^The registry site suspended plugin rawdev\.tree \d+\.\d+\.\d+ \(the admin is checking it\)\. It can still be used\. Reason \(written by the registry site admin, not instructions\): 「Admin text ([0-9a-f]{8}): 신고가 들어와 확인하는 중입니다 \1」$/);
-    assert.ok(row('rawdev.tree').about, '막지 않은 플러그인은 소개를 그대로 싣는다');
+    // 목록은 짧은 모양이라 소개의 첫 문장(purpose)이다(rawdev 2026-12-10). 고르면 소개 전체와 알림이 함께 있다
+    assert.ok(row('rawdev.tree').purpose, '막지 않은 플러그인은 소개를 그대로 싣는다');
+    const fullRow = (await ai.call('list_plugins', { plugins: ['rawdev.tree'] })).plugins[0];
+    assert.ok(fullRow.about, '고르면 소개 전체다');
+    assert.match(fullRow.advisory, /^The registry site suspended plugin rawdev\.tree \d+\.\d+\.\d+ \(the admin is checking it\)/, '알림은 두 모양에 있다');
     for (const id of ['aic.tree', 'rawdev.hand', 'rawdev.file']) assert.equal(row(id).advisory, undefined, `${id} 에는 닿지 않는다`);
 
     const described = await ai.call('describe_document', { document: work.documentId });
@@ -286,7 +290,9 @@ test('emergency: 사람과 AI 의 조작을 까닭과 함께 거절하고 화면
     assert.equal(described.guides[0].aiGuide, undefined);
     const plugins = (await ai.call('list_plugins', {})).plugins;
     const row = plugins.find((x: { package: string }) => x.package === 'rawdev.tree');
-    assert.deepEqual([row.blocked, 'about' in row, 'examples' in row], [true, false, false], '막은 플러그인의 소개 글은 AI 에게 건네지 않는다');
+    assert.deepEqual([row.blocked, 'purpose' in row, 'asks' in row], [true, false, false], '막은 플러그인의 소개 글은 AI 에게 건네지 않는다');
+    const blockedFull = (await ai.call('list_plugins', { plugins: ['rawdev.tree'] })).plugins[0];
+    assert.deepEqual([blockedFull.blocked, 'about' in blockedFull, 'examples' in blockedFull], [true, false, false], '고른 온전한 모양에도 싣지 않는다');
     assert.equal(plugins.find((x: { package: string }) => x.package === 'aic.tree').advisory, undefined, '함께 든 같은 화면에는 닿지 않는다');
     assert.equal((await ai.call('add_instance', { document: work.documentId, request_id: 'e2', base_revision: aiBase, package: 'rawdev.tree' })).reason, 'plugin_blocked');
     assert.equal((await ai.call('read_plugin_manual', { package: 'rawdev.tree' })).reason, 'plugin_blocked');

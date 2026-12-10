@@ -436,9 +436,9 @@ test('여러 AI 대화: 다른 대화가 쥔 동안 AI 의 개념 쓰기는 curs
 
   const before = await w.latest();
   const refused = fail(await w.apply(b, before, node('코덱스의 노드')), 'INVALID_STATE', 'cursor_with_other_ai');
-  assert.match(refused.summary, /^Another AI conversation, claude-code \(conversation 1\), is editing this work/);
+  assert.match(refused.summary, /^Tell your user now, in the chat, that another AI conversation, claude-code \(conversation 1\), is editing this work/);
   // [Take back] 은 [Force take back] 으로 이름이 바뀌었다(032 47절 6-1번)
-  assert.match(refused.summary, /This request changed nothing\. Wait until it finishes, or ask the person to press \[Force take back\] on the screen, then send again\. Memos can be used even now/);
+  assert.match(refused.summary, /and that they can press \[Force take back\] on the screen if you should go on now\. This request changed nothing\. Wait until it finishes, or until the person has taken the cursor back, then send again\. Memos can be used even now$/);
   assert.equal((refused as unknown as { cursor: { label: string } }).cursor.label, 'claude-code (conversation 1)');
   assert.ok((refused as unknown as { editing?: unknown }).editing, '거절에 편집 인스턴스를 싣는다');
   assert.equal(await w.latest(), before, '거절된 요청은 아무것도 저장하지 않는다');

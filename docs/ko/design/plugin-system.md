@@ -208,8 +208,8 @@ AI 는 화면을 세 가지로 읽는다.
 
 플러그인 설명은 두 단계다. 1단계는 설치된 플러그인의 요약 모음이고, 2단계는 플러그인마다의 상세 설명서와 예제다. 설명을 AI 에게 늘 주지 않는다. 플러그인이 늘어도 MCP 안내문이 길어지지 않게 하려는 것이다([037](../history/037_plugin_manual_design.md)).
 
-- **1단계 `list_plugins`.** 패키지 id, 이름, 버전, `about`, `examples`, `requires`, 설명서가 있으면 `manual: true`, 예제가 있으면 `samples`, 출처(`origin`), 라이선스, 만든 곳(`maker`), 대표 아이콘을 준다. MCP 안내문에는 "쓸 수 있는 플러그인은 `list_plugins` 로 읽는다. 새 작업을 만들 때와 다른 화면이 필요해 보일 때 읽는다" 는 뜻의 영어 한 줄(`PLUGINS_LINE`)만 있다.
-- **화면 사용법(`aiGuide`).** 그 플러그인이 든 작업에서만 준다. `describe_document` 의 `guides` 에 작업에 활성 인스턴스가 있는 패키지마다 한 번 싣고, `add_instance` 가 성공하면 그 응답에도 싣는다.
+- **1단계 `list_plugins`.** 플러그인마다 짧은 모양을 준다. 패키지 id, 이름, `about` 의 첫 문장(`purpose`), 예마다의 `ask`(`asks`), `requires`, 설명서가 있으면 `manual: true`, 예제의 수(`samples`), 설치한 플러그인에만 `origin`, 공식이 아닐 때만 `maker` 다(rawdev 2026-12-10, [ai-tools.md](ai-tools.md) 1절 10.7번). `plugins: [패키지 id]` 를 주면 그 플러그인만 온전한 모양으로 준다. 버전, `about` 전체, 하는 일이 있는 `examples`, 예제의 id 와 제목, 출처, 라이선스, 만든 곳, 대표 아이콘이다. MCP 안내문에는 "쓸 수 있는 플러그인은 `list_plugins` 로 읽는다. 새 작업을 만들 때와 다른 화면이 필요해 보일 때 읽는다" 는 뜻의 영어 한 줄(`PLUGINS_LINE`)만 있다.
+- **화면 사용법(`aiGuide`).** 그 플러그인이 든 작업에서만 준다. `describe_document` 의 `guides` 에 작업에 활성 인스턴스가 있는 패키지마다 한 번 싣고, `add_instance` 가 성공하면 그 응답에도 싣는다. 데이터 선언(`describe().data`)은 기본 답에 싣지 않고 `guides: [패키지]` 를 준 `describe_document` 의 온전한 사용법에만 싣는다(rawdev 2026-12-10, 2026-12-09 배치를 바꿈, [ai-tools.md](ai-tools.md) 1절 10.8번).
 - **권하기.** AI 는 대화의 일이 다른 플러그인 화면에 맞으면 무엇을 할 수 있는지와 필요한 운영체제와 바깥 도구(설치와 회원 가입이 필요한지)를 사람에게 말하고 권한다. 사람이 동의하면 `add_instance` 로 더하고, 그 화면에서 일하려면 `propose_switch` 로 옮기기를 제안한다. 묻지 않고 더하지 않는다. 이 컴퓨터에 맞는 플러그인이 없으면 `search_registry` 로 등록 사이트를 찾는다. 설치는 사람이 한다([034 4절](../history/034_plugin_about_and_recommend.md), [036 8절](../history/036_plugin_registry_design.md)).
 - 코어는 `requires.os` 가 이 운영체제를 빼도 막지 않고 목록에 "이 컴퓨터의 운영체제에서는 돌지 않음" 만 붙인다. 바깥 도구의 설치나 가입 여부는 코어가 알 수 없기 때문이다.
 - **2단계 `read_plugin_manual({ package, sample?, form? })`.** 설명서 글과 예제 목록, 또는 예제 하나를 읽기 좋은 글로 준다. 사람은 호스트의 플러그인 창에서 [설명서] 로 같은 것을 본다. 화면은 Markdown 의 제목, 문단, 목록, 표, 코드, 굵은 글, 가로줄만 그리고, HTML 은 글자 그대로 보이며, 그림과 링크는 불러오거나 열지 않는다.

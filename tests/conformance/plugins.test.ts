@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AI_ID, checkManifest, currentOs, Engine, loadPluginPackages, makePlugin, OS_NOTE, runsOnThisOs, type LoadedPlugin, type Manifest } from '../../packages/core/src/index.ts';
+import { AI_ID, checkManifest, currentOs, Engine, firstSentence, loadPluginPackages, makePlugin, OS_NOTE, runsOnThisOs, type LoadedPlugin, type Manifest } from '../../packages/core/src/index.ts';
 import { fixture } from '../fixtures/fixture-plugin.ts';
 import { runner, story, world } from './helpers.ts';
 
@@ -137,7 +137,13 @@ test('list_plugins 는 설치된 전체이고 작업을 주면 이미 있는 인
   const pick = (d: { plugins: Array<{ package: string; about?: string; instances?: string[] }> }, pkg: string) => d.plugins.find((p) => p.package === pkg)!;
   assert.deepEqual(pick(first, 'aic.story').instances, ['p1']);
   assert.deepEqual(pick(first, 'aic.fixture').instances, []);
-  assert.equal(pick(first, 'aic.story').about, story.manifest.about);
+  // 목록은 짧은 모양이다(rawdev 2026-12-10). 소개 전체는 full 로 고른 패키지만이다
+  assert.equal(pick(first, 'aic.story').about, undefined);
+  assert.equal((pick(first, 'aic.story') as { purpose?: string }).purpose, firstSentence(story.manifest.about!));
+  const full = await w.reads.listPlugins(w.ai, { full: ['aic.story'] });
+  assert.deepEqual(full.plugins.map((p) => p.package), ['aic.story']);
+  assert.equal(pick(full, 'aic.story').about, story.manifest.about);
+  assert.deepEqual(pick(full, 'aic.story').instances, ['p1']);
   assert.equal('availablePlugins' in (await w.reads.describeDocument(w.ai)), false);
   const added = await w.engine.addInstance(w.ai, { requestId: 'add-1', base: await w.latest(), package: 'aic.fixture' });
   assert.equal(added.ok, true, JSON.stringify(added));
