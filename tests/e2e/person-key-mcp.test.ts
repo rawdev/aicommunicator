@@ -142,9 +142,9 @@ test('AI 키는 그대로 MCP 로 고치고 그 revision 은 AI 의 것이다. �
     assert.equal((await api(`/api/documents/${doc}/history?at=${own.body.revision}`)).body.who, 'Person');
     // 안내문을 늘 필요한 것만 남기며 짧게 줄였다(draft_guide_split.md 부록 A)
     assert.ok((ai.getInstructions() ?? '').includes("never use the person's key to call AIC yourself (with a script or any other tool)"));
-    // 대화창의 브라우저에 화면을 띄워도 된다. 보기만 하고 누르거나 쓰지 않는다(rawdev 2026-12-10 "키가 나가는 문제도 중요하지만, 일을 못해").
+    // 대화창의 브라우저에 화면을 띄워도 된다(rawdev 2026-12-10 "키가 나가는 문제도 중요하지만, 일을 못해"). 보기만 하라는 제한은 rawdev 가 뺐다.
     assert.ok((ai.getInstructions() ?? '').includes('in your own browser tool, such as the browser pane of your chat app'));
-    assert.ok((ai.getInstructions() ?? '').includes('Only look at that screen: never click or type in it'));
+    assert.ok(!(ai.getInstructions() ?? '').includes('never click or type'));
     assert.ok(!(ai.getInstructions() ?? '').includes('Never open the address in your own browser tool'));
   } finally {
     await ai.close();
