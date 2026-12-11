@@ -261,24 +261,28 @@ test('선택과 함께: 선택이 한 문단이어도 플러그인은 keys 구�
   assert.deepEqual(cause2.artifact, { id: second.artifact, keys: [B] });
 });
 
-test('편집 인스턴스: 들이는 플러그인이 편집 인스턴스가 아니면 not_editing_instance 이고, 이 검사와 기준 검사는 결과물 찾기보다 먼저다. 사람도 같다', async () => {
+test('편집 인스턴스: 들이는 플러그인이 편집 인스턴스가 아니어도 instance 로 준 화면에 들인다(rawdev 2026-12-11). 기준 검사는 결과물 찾기보다 먼저다. 사람도 같다', async () => {
   const t = await setup();
   const [A] = t.scenes;
   const before = await t.state();
-  // 없는 결과물이어도 편집 인스턴스 검사가 먼저다
-  fail(await t.handoff({ id: 'art99' }, [{ op: 'note.import' }], { instance: 'p1' }), 'INVALID_STATE', 'not_editing_instance');
+  // 편집 인스턴스가 아닌 화면(p1)에 줄 때도 없는 결과물은 TARGET_NOT_FOUND 이고 아무것도 바뀌지 않는다
+  fail(await t.handoff({ id: 'art99' }, [{ op: 'note.import' }], { instance: 'p1' }), 'TARGET_NOT_FOUND');
+  assert.deepEqual(await t.state(), before);
   const oldBase = await t.latest();
   await t.move('p1');
   const afterMove = await t.state();
-  fail(await t.handoff({ id: t.artifact, keys: [A] }, [{ op: 'note.import' }], { instance: 'p2' }), 'INVALID_STATE', 'not_editing_instance');
-  fail(await t.handoff({ id: t.artifact, keys: [A] }, [{ op: 'note.import' }], { instance: 'p2' }, t.human), 'INVALID_STATE', 'not_editing_instance');
   // 옮기기 앞의 기준으로 보낸 옛 요청은 결과물을 보기 전에 switched_since_base 다
   fail(await t.engine.apply(t.ai, { requestId: rid(), base: oldBase, instance: 'p2', steps: [{ op: 'note.import' }], artifact: { id: 'art99' } }), 'INVALID_STATE', 'switched_since_base');
   assert.deepEqual(await t.state(), afterMove);
   assert.equal(before.notes, afterMove.notes);
-  // 옮겨 오면 된다
-  await t.move('p2');
-  ok(await t.handoff({ id: t.artifact, keys: [A] }));
+  // p1 이 편집 인스턴스인 채로 p2 에 들인다. 옮기지 않는다
+  const r = ok(await t.handoff({ id: t.artifact, keys: [A] }, [{ op: 'note.import' }], { instance: 'p2' }));
+  assert.equal(r.editing?.id, 'p1');
+  assert.deepEqual(r.edited?.map((s) => s.id), ['p2']);
+  assert.equal((await t.state()).notes, afterMove.notes + 1);
+  const h = ok(await t.handoff({ id: t.artifact, keys: [A] }, [{ op: 'note.import' }], { instance: 'p2' }, t.human));
+  assert.equal(h.editing?.id, 'p1');
+  assert.equal(await t.tx((x) => t.engine.editing(x)), 'p1');
 });
 
 test('크기: 건네는 구간 글의 UTF-8 바이트 합이 한도를 넘으면 플러그인을 부르기 전에 RESOURCE_LIMIT 이다. 한 구간만으로 넘으면 그렇다고 적는다', async () => {

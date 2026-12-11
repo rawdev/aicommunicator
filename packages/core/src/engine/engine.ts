@@ -25,6 +25,7 @@ import {
   type Conflict,
   type CursorRequestView,
   type CursorView,
+  type EditedScreen,
   type EditingInfo,
   type ErrorCode,
   type HumanWords,
@@ -428,6 +429,11 @@ export class Engine {
    * 바뀐 것이고 id 는 연결 이름이다(relay.md 6절). 호스트 화면이 띠를 다시 그린다.
    */
   onNotice: (documentId: string, kind: 'artifact' | 'selection' | 'switch' | 'link' | 'activity' | 'output' | 'cursor' | 'presence' | 'file' | 'relay', id: string) => void = () => {};
+  /**
+   * AI 가 편집 인스턴스가 아닌 화면을 고친 마지막 revision(rawdev 2026-12-11). 작업마다, 화면마다 하나이고 메모리에만 둔다. 화면 목록의 "AI 가
+   * 고침" 표시가 인스턴스 읽기(readInstances)로 읽는다. 사람이 그 화면을 보았는지는 화면이 기억한다.
+   */
+  private readonly aiEdits = new Map<string, Map<RecordId, RevisionId>>();
   /** 누가 개념을 고치는지(커서, 032 33절). 메모리에만 두고, 쥔 쪽이 바뀌면 종류 cursor 의 알림을 보낸다. */
   /**
    * 커서로 쓰기를 막는가. 켠 코어(start.ts)가 켜고, 환경 변수 AIC_CURSOR=off 로 끈다. 엔진만 만들어 쓰는 곳(시험, 플러그인 개발 서버)은
@@ -1035,8 +1041,8 @@ export class Engine {
   }
 
   /**
-   * 조작이 가는 인스턴스(032 3.3절). 빼면 편집 인스턴스다. 개념 record 를 쓰는 조작(플러그인 조작)만 편집 인스턴스를
-   * 요구한다. 코어 조작(core.memo.*, core.intent.set)과 조작 없이 고르기만 하는 보정은 어느 인스턴스에서나 된다.
+   * 조작이 가는 인스턴스(032 3.3절). 빼면 편집 인스턴스다. 개념 record 를 쓰는 조작(플러그인 조작)은 활성 개념 인스턴스여야 하고, 편집
+   * 인스턴스가 아니어도 된다(rawdev 2026-12-11). 코어 조작(core.memo.*, core.intent.set)과 조작 없이 고르기만 하는 보정은 어느 인스턴스에서나 된다.
    */
   private targetInstance(tx: DocTx, req: OperationRequest): Promise<RecordId> {
     return this.target(tx, req.instance, req.steps.some((s) => !s.op.startsWith(CORE_OP_PREFIX)));
@@ -1044,7 +1050,7 @@ export class Engine {
 
   /**
    * 개념 record 를 쓰는 요청이 가는 인스턴스(apply_operation 의 플러그인 조작과 같은 검사). 데이터 들이기(draft_plugin_exchange.md 5.4절 1번)가 쓴다.
-   * 빼면 편집 인스턴스이고, 편집 인스턴스가 아니면 not_editing_instance 다.
+   * 빼면 편집 인스턴스다. 지운 화면, 옮긴 화면, 외부 연결 화면은 거절하고, 편집 인스턴스가 아닌 활성 개념 인스턴스는 된다(rawdev 2026-12-11).
    */
   writeTarget(tx: DocTx, instance?: RecordId): Promise<RecordId> {
     return this.target(tx, instance, true);
@@ -1063,23 +1069,14 @@ export class Engine {
     // 그 작업에서 고친다(43.5절 3번)
     if (writesConcept && content?.movedTo) throw movedInstance(target, content.movedTo);
     if (writesConcept && content && !content.active) throw inactiveInstance(target);
-    if (writesConcept && target !== editing) {
-      const info = await this.editingInfo(tx);
-      throw new AicError(
-        'INVALID_STATE',
-        `${target} is not the current editing instance. The current editing instance is ${info.id} ${info.title}. To edit the concept of ${target}, switch to that instance with propose_switch. Memos and work intent can be used from anywhere`,
-        'not_editing_instance',
-        undefined,
-        undefined,
-        { editing: info, ...(await this.proposalExtra(tx)) },
-      );
-    }
-    // 외부 연결 인스턴스는 개념 record 가 없다. 그 인스턴스를 편집하는 동안 개념 조작은 개념 인스턴스로 옮긴 뒤에 한다(032 13.2절).
+    // 외부 연결 인스턴스는 개념 record 가 없다(032 13.2절). 편집 인스턴스가 외부 연결이면 instance 로 개념 인스턴스를 준다.
+    // 편집 인스턴스가 아닌 활성 개념 인스턴스는 옮기지 않고 instance 로 바로 고친다(rawdev 2026-12-11). 사람의 화면은 옮겨 가지 않는다
     if (writesConcept && content?.package === LINK_PACKAGE) {
+      if (target !== editing) throw new AicError('INVALID_INPUT', `${target} is an external connection instance, so it has no concept to edit. Give the id of a concept instance in instance`);
       const info = await this.editingInfo(tx);
       throw new AicError(
         'INVALID_STATE',
-        `The current editing instance ${info.id} ${info.title} is an external connection, so it cannot edit the concept. To edit the concept, switch to a concept instance with propose_switch. Memos and work intent can be used from anywhere`,
+        `The current editing instance ${info.id} ${info.title} is an external connection, so it has no concept to edit. To edit a concept screen, give its instance id in instance. Memos and work intent can be used from anywhere`,
         'not_editing_instance',
         undefined,
         undefined,
@@ -1808,6 +1805,7 @@ export class Engine {
         return out;
       });
       if (!replay) {
+        this.noteAiEdits(ctx.documentId, response);
         if (notify) notify(response);
         else this.onCommit(ctx.documentId, (response as unknown as OperationOk).revision);
       }
@@ -2601,6 +2599,7 @@ export class Engine {
   async success(ctx: RequestContext, tx: DocTx, base: RevisionId, rev: RevisionId, planned: Planned, merged: MergeResult): Promise<OperationOk> {
     const context = await this.responseContext(tx, ctx.participant, base, planned.notices);
     const conflictNote = context.conflicts.length > 0 ? ` There are ${context.conflicts.length} unresolved conflicts.` : '';
+    const edited = await this.editedScreens(tx, ctx, planned.changes, context.editing.id);
     return {
       ok: true,
       revision: rev,
@@ -2609,8 +2608,44 @@ export class Engine {
       summary: `${planned.summary}${conflictNote}`,
       merged: await this.mergedInfo(tx, merged),
       ...context,
+      ...(edited.length ? { edited, editedNote: editedNote(edited) } : {}),
     };
   }
+
+  /**
+   * AI 가 이 요청으로 개념 record 를 고친 화면 가운데 편집 인스턴스가 아닌 것(rawdev 2026-12-11). 사람의 화면은 옮겨 가지 않으므로 응답에 그 화면을
+   * 적고, 화면 목록이 그 화면에 "AI 가 고침" 표시를 단다(aiEditedScreens). 사람의 변경과 인스턴스, 그룹, 코어 record(메모, 링크) 는 넣지 않는다.
+   */
+  private async editedScreens(tx: DocTx, ctx: RequestContext, changes: readonly ChangeRow[], editing: RecordId): Promise<EditedScreen[]> {
+    const owners = new Set<RecordId>();
+    for (const c of changes) if (c.owner && c.owner !== editing && c.type !== 'instance' && !isGroupRecord(c) && !isCoreRecord(c)) owners.add(c.owner);
+    if (owners.size === 0 || (await tx.participant(ctx.participant))?.kind !== 'ai') return [];
+    const screens = await this.instanceState(tx);
+    return [...owners].sort(compareCodeUnits).flatMap((id) => {
+      const c = screens.get(id)?.content as InstanceContent | undefined;
+      return c ? [{ id, title: this.instanceTitle(c), package: c.package }] : [];
+    });
+  }
+
+  /** 그 작업에서 AI 가 편집 인스턴스가 아닌 채로 고친 화면과 그 마지막 revision. */
+  aiEditedScreens(documentId: string): Record<RecordId, RevisionId> {
+    return Object.fromEntries(this.aiEdits.get(documentId) ?? []);
+  }
+
+  /** 저장이 끝난 응답에 edited 가 있으면 화면마다 그 revision 을 적는다. event 가 onCommit 앞에 부른다. */
+  private noteAiEdits(documentId: string, response: unknown): void {
+    const r = response as { edited?: EditedScreen[]; revision?: RevisionId } | null;
+    if (!r?.edited?.length || !r.revision) return;
+    const map = this.aiEdits.get(documentId) ?? new Map<RecordId, RevisionId>();
+    this.aiEdits.set(documentId, map);
+    for (const s of r.edited) map.set(s.id, r.revision);
+  }
+}
+
+/** 편집 인스턴스가 아닌 화면을 고친 응답의 한 줄(rawdev 2026-12-11). 사람의 화면은 옮겨 가지 않고 화면 목록에 표시만 생긴다. */
+export function editedNote(edited: readonly EditedScreen[]): string {
+  const names = edited.map((s) => `${s.id} ${s.title} (${s.package})`).join(', ');
+  return `Edited screen ${names}, which is not the editing instance. The person's screen did not move; the screen list marks it as changed by the AI. To let the person see the change, use show_on_screen with that instance`;
 }
 
 /** 코어 조작의 거절 가운데 입력의 모양이 틀린 것(formPointer 를 붙인다). 까닭이 없는 거절(빈 칸, 모르는 조작)도 같다. */

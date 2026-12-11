@@ -72,8 +72,20 @@ test('p1 고정 없이 인스턴스마다 그 패키지의 플러그인으로 �
   assert.equal(first, 'k1');
   assert.equal((await w.tx(async (t) => (await w.engine.history.commonState(t)).get(first)))?.owner, 'p2');
 
-  const refused = fail(await w.apply(w.ai, await w.latest(), [{ op: 'note.add', input: { text: '안 됨' } }], { instance: 'p2' }), 'INVALID_STATE', 'not_editing_instance');
-  assert.deepEqual(refused.editing, { id: 'p1', title: 'Story List', kind: 'concept' });
+  // 편집 인스턴스가 아닌 화면도 instance 로 옮기지 않고 바로 고친다(rawdev 2026-12-11). 응답이 고친 화면을 적고 편집 인스턴스는 그대로다
+  const direct = ok(await w.apply(w.ai, await w.latest(), [{ op: 'note.add', input: { text: '옮기지 않고 더함' } }], { instance: 'p2' }));
+  assert.equal(await w.editing(), 'p1');
+  assert.deepEqual(direct.editing, { id: 'p1', title: 'Story List', kind: 'concept' });
+  assert.deepEqual(direct.edited, [{ id: 'p2', title: '쪽지함', package: 'aic.fixture' }]);
+  assert.match(direct.editedNote!, /p2 쪽지함 \(aic\.fixture\).*did not move.*show_on_screen/);
+  assert.deepEqual(w.engine.aiEditedScreens(w.documentId), { p2: direct.revision });
+  // 그 화면의 조작은 describe_document operations 에 instance 를 주어 읽는다
+  const forms = await w.reads.describeForms(w.ai, { operations: ['note.add', 'node.add'], instance: 'p2' });
+  assert.deepEqual((forms.operations as Array<{ op: string }>).map((o) => o.op), ['note.add']);
+  assert.deepEqual(forms.unknownOperations, ['node.add']);
+  assert.match(forms.unknownOperationsNote as string, /of screen p2 or of the core/);
+  assert.deepEqual(((await w.reads.describeForms(w.ai, { operations: ['node.add'] })).operations as Array<{ op: string }>).map((o) => o.op), ['node.add']);
+  await assert.rejects(w.reads.describeForms(w.ai, { operations: ['note.add'], instance: 'p9' }), /p9 is not an active screen of this work/);
 
   await w.move('p2');
   // 조작은 편집 인스턴스(p2)의 플러그인이 계산하고, 메모의 빈 표시 글자는 그 대상의 인스턴스 플러그인이 이름을 준다
@@ -532,25 +544,55 @@ test('구간: p1 에서 p2 로, 다시 p1 로 옮긴 뒤 첫 p1 구간의 늦은
   ok(await w.engine.apply(w.ai, { requestId: rid(), base: back.revision, steps: [{ op: 'node.add', input: { name: '새 구간' } }] }));
 });
 
-test('편집 인스턴스: 플러그인 조작은 편집 인스턴스만, 코어 조작과 읽기는 어디서나, 스티커는 플러그인 조작이다. 사람과 AI 에 같게 걸린다', async () => {
+test('편집 인스턴스: 플러그인 조작은 instance 로 준 활성 화면 어디로나 옮기지 않고 가고, 빼면 편집 인스턴스다. 코어 조작과 읽기도 어디서나 된다(rawdev 2026-12-11)', async () => {
   const w = await setup();
   const s = await sample(w);
   await w.add('aic.story', '둘째');
   for (const who of [w.ai, w.human]) {
-    const f = fail(await w.apply(who, await w.latest(), [{ op: 'node.add', input: { name: '안 됨' } }], { instance: 'p2' }), 'INVALID_STATE', 'not_editing_instance');
-    assert.equal(f.editing?.id, 'p1', who.participant);
+    const r = ok(await w.apply(who, await w.latest(), [{ op: 'node.add', as: '$n', input: { name: `${who.participant} 의 인물` } }], { instance: 'p2' }));
+    assert.equal(r.editing?.id, 'p1', who.participant);
+    assert.equal(await w.editing(), 'p1', '편집 인스턴스는 그대로다');
+    const changes = await w.tx((t) => t.changesOf(r.revision));
+    assert.deepEqual(changes.map((c) => [c.record, c.owner]), [[r.ids.$n, 'p2']]);
+    // 응답의 edited 는 AI 의 요청에만 있다. 화면 목록의 표시가 AI 의 것만 달기 때문이다
+    if (who === w.ai) assert.deepEqual(r.edited, [{ id: 'p2', title: '둘째', package: 'aic.story' }]);
+    else assert.equal(r.edited, undefined);
     ok(await w.apply(who, await w.latest(), [{ op: 'core.memo.add', input: { text: `${who.participant} 의 메모` } }], { instance: 'p2' }));
   }
   const memo = ok(await w.apply(w.ai, await w.latest(), [{ op: 'core.memo.add', as: '$m', input: { text: '붙일 메모' } }]));
-  fail(await w.apply(w.ai, memo.revision, [{ op: 'sticker.add', input: { memo: memo.ids.$m, target: s.$장면1 } }], { instance: 'p2' }), 'INVALID_STATE', 'not_editing_instance');
-  ok(await w.apply(w.ai, memo.revision, [{ op: 'sticker.add', input: { memo: memo.ids.$m, target: s.$장면1 } }]));
+  // 스티커는 플러그인 조작이다. p2 에서는 p1 의 장면을 모른다
+  assert.equal((await w.apply(w.ai, memo.revision, [{ op: 'sticker.add', input: { memo: memo.ids.$m, target: s.$장면1 } }], { instance: 'p2' })).ok, false);
+  const stuck = ok(await w.apply(w.ai, memo.revision, [{ op: 'sticker.add', input: { memo: memo.ids.$m, target: s.$장면1 } }]));
+  assert.equal(stuck.edited, undefined, '편집 인스턴스만 고치면 edited 가 없다');
   fail(await w.apply(w.ai, await w.latest(), [{ op: 'node.add', input: { name: 'x' } }], { instance: 'p9' }), 'TARGET_NOT_FOUND');
   assert.equal((await w.reads.readConcept(w.ai, null, 'p2')).instance, 'p2');
   await w.move('p2');
-  fail(await w.apply(w.human, await w.latest(), [{ op: 'node.update', input: { node: s.$철수, name: '안 됨' } }], { instance: 'p1' }), 'INVALID_STATE', 'not_editing_instance');
+  // p2 로 옮긴 뒤에도 p1 은 instance 로 고친다
+  const back = ok(await w.apply(w.ai, await w.latest(), [{ op: 'node.update', input: { node: s.$철수, name: '철수2' } }], { instance: 'p1' }));
+  assert.deepEqual(back.edited, [{ id: 'p1', title: 'Story List', package: 'aic.story' }]);
+  assert.equal(await w.editing(), 'p2');
   // 빼면 편집 인스턴스(p2)로 가고, p2 는 p1 의 node 를 모른다
   fail(await w.apply(w.human, await w.latest(), [{ op: 'node.update', input: { node: s.$철수, name: '안 됨' } }]), 'TARGET_NOT_FOUND');
-  assert.ok((await w.reads.readConcept(w.human, null, 'p1')).text.includes('철수'), '읽기는 어디서나 된다');
+  assert.ok((await w.reads.readConcept(w.human, null, 'p1')).text.includes('철수2'), '읽기는 어디서나 된다');
+});
+
+test('편집 인스턴스가 아닌 화면 쓰기의 거절: 지운 화면, 보관 작업으로 옮긴 화면은 그대로 거절한다(rawdev 2026-12-11)', async () => {
+  const w = await setup();
+  await sample(w);
+  await w.add('aic.story', '둘째');
+  ok(await w.engine.setInstanceActive(w.human, { requestId: rid(), base: await w.latest(), instance: 'p2', active: false }));
+  fail(await w.apply(w.ai, await w.latest(), [{ op: 'node.add', input: { name: '안 됨' } }], { instance: 'p2' }), 'INVALID_STATE', 'instance_inactive');
+  // 옮긴 화면은 movedTo 가 있다. 저장소의 인스턴스 record 를 옮긴 모양으로 바꿔 본다
+  await w.tx(async (t) => {
+    const rec = (await t.commonRecordsOfType('instance')).find((r) => r.id === 'p2')!;
+    await w.engine.history.appendCommonRevision(
+      t,
+      { kind: 'instance', participant: AI_ID, tool: null, cause: {}, summary: 'moved (test)', changes: [{ record: 'p2', type: 'instance', owner: null, before: rec.content, after: { ...(rec.content as object), movedTo: { document: 'd-archive', instance: 'p1' } } }] },
+      [],
+    );
+  });
+  fail(await w.apply(w.ai, await w.latest(), [{ op: 'node.add', input: { name: '안 됨' } }], { instance: 'p2' }), 'INVALID_STATE', 'moved');
+  assert.deepEqual(w.engine.aiEditedScreens(w.documentId), {});
 });
 
 test('restore 는 switch 를 만들지 않고 편집 인스턴스를 옮기지 않는다. 인스턴스 record 도 되돌리지 않는다', async () => {
@@ -565,6 +607,19 @@ test('restore 는 switch 를 만들지 않고 편집 인스턴스를 옮기지 �
   const instances = await w.tx(async (t) => [...(await w.engine.history.view(t, AI_ID)).values()].filter((r) => r.type === 'instance').map((r) => r.id));
   assert.deepEqual(instances.sort(), ['p1', 'p2']);
   assert.deepEqual(await w.rebuild(), { ok: true, differences: [] });
+});
+
+test('restore 는 편집 인스턴스가 아닌 화면의 record 도 옮기지 않고 되돌리고, 응답의 edited 가 그 화면을 적는다(rawdev 2026-12-11)', async () => {
+  const w = await setup();
+  await sample(w);
+  await w.add('aic.story', '둘째');
+  const before = await w.latest();
+  const r = ok(await w.apply(w.ai, before, [{ op: 'node.add', as: '$n', input: { name: 'p2 의 인물' } }], { instance: 'p2' }));
+  const back = ok(await w.engine.restore(w.ai, { requestId: rid(), base: r.revision, to: before }));
+  assert.equal(await w.editing(), 'p1');
+  assert.deepEqual(back.edited, [{ id: 'p2', title: '둘째', package: 'aic.story' }]);
+  assert.equal(await w.tx(async (t) => (await w.engine.history.view(t, AI_ID)).get(r.ids.$n)), undefined);
+  assert.deepEqual(w.engine.aiEditedScreens(w.documentId), { p2: back.revision });
 });
 
 test('begin_generation 은 instance 를 받아 그 인스턴스의 플러그인으로 재료를 낸다. 편집 인스턴스가 아니어도 되고, 빼면 편집 인스턴스다', async () => {

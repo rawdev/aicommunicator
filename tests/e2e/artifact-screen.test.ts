@@ -252,10 +252,12 @@ test('화면의 들이기: applyOperation 이 artifact 칸을 검사해 그대�
   const missing = await s.method('applyOperation', { base: before, steps: [{ op: 'note.import' }], artifact: { id: t.artifact, keys: [D] } });
   assert.deepEqual([missing.error, missing.reason], ['INVALID_INPUT', 'artifact_key_missing']);
   assert.equal((await s.method('applyOperation', { base: before, steps: [{ op: 'note.import' }], artifact: { id: 'art2' } })).error, 'TARGET_NOT_FOUND');
-  // 편집 인스턴스가 아닌 화면에서 보낸 들이기도 같은 편집 인스턴스 검사를 지난다
+  // 편집 인스턴스가 아닌 화면에서 보낸 들이기는 그 화면(p1, 스토리)의 플러그인으로 간다(rawdev 2026-12-11). 스토리는 note.import 를 모르므로
+  // 거절되고 아무것도 바뀌지 않는다
   const story = screen(t.doc, 'p1');
   const refused = await story.method('applyOperation', { base: before, steps: [{ op: 'note.import' }], artifact: { id: t.artifact } });
-  assert.deepEqual([refused.error, refused.reason], ['INVALID_STATE', 'not_editing_instance']);
+  assert.equal(refused.ok, false, JSON.stringify(refused));
+  assert.equal(refused.error, 'INVALID_INPUT', JSON.stringify(refused));
   assert.equal(await t.latest(), before);
 });
 

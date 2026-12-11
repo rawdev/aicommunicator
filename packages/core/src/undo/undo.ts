@@ -169,7 +169,10 @@ export class Undos {
     }
   }
 
-  /** 그 화면이 있고, 지운 화면이 아니며(032 41.3절), 지금 고치는 화면이어야 한다(032 42.1절 2번). 인스턴스 record 만 읽는다. */
+  /**
+   * 그 화면이 있고, 지운 화면이 아니며(032 41.3절), 보관 작업으로 옮긴 화면이 아니어야 한다. 지금 고치는 화면이 아니어도 된다. 화면의 개념은
+   * 편집 인스턴스가 아니어도 고칠 수 있기 때문이다(rawdev 2026-12-11, 032 42.1절 2번을 바꿈). 인스턴스 record 만 읽는다.
+   */
   private async checkScreen(tx: DocTx, instance: RecordId): Promise<void> {
     const rec = await this.engine.instanceRecord(tx, instance);
     if (!rec || rec.owner !== null) throw new AicError('TARGET_NOT_FOUND', `Instance ${instance} is not in this work`);
@@ -177,10 +180,6 @@ export class Undos {
     const moved = (rec.content as InstanceContent).movedTo;
     if (moved) throw movedInstance(instance, moved);
     if (!(rec.content as InstanceContent).active) throw inactiveInstance(instance);
-    if ((await this.engine.editing(tx)) !== instance) {
-      const info = await this.engine.editingInfo(tx);
-      throw new AicError('INVALID_STATE', `${instance} is not the screen being edited now. The screen being edited now is ${info.id} ${info.title}`, 'not_editing_instance', undefined, undefined, { editing: info });
-    }
   }
 
   /**

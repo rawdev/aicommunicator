@@ -598,6 +598,19 @@ export interface OperationOk {
   editing?: EditingInfo;
   /** 열린 옮기기 제안. 없으면 빠진다. */
   switch_proposal?: SwitchProposalView;
+  /**
+   * AI 가 이 요청으로 고친, 편집 인스턴스가 아닌 화면(rawdev 2026-12-11). 사람의 화면은 옮겨 가지 않는다. 없으면 빠진다. editedNote 는 AI 에게
+   * 하는 한 줄이다.
+   */
+  edited?: EditedScreen[];
+  editedNote?: string;
+}
+
+/** 요청이 고친 화면 하나. 인스턴스 id, 이름, 플러그인 패키지다. */
+export interface EditedScreen {
+  id: RecordId;
+  title: string;
+  package: string;
 }
 
 export interface OperationFail {

@@ -341,11 +341,9 @@ for (const target of targets) {
       const there = await op(doc, [{ op: 'node.add', input: { name: '둘째 화면' } }]);
       assert.deepEqual((await state(doc, p2)).undo, { revision: there.revision, summary: there.summary });
       assert.deepEqual((await state(doc, 'p1')).undo, { revision: mine.revision, summary: mine.summary });
-      // 지금 고치는 화면이 아니면 되돌리지 않는다. 상태는 읽는다
-      refused(await undo(doc, 'p1'), 'not_editing_instance');
-      const back = await api(`/api/documents/${doc}/switch`, { requestId: rid(), base: await latest(doc), to: 'p1' });
-      assert.equal(back.switched, true, JSON.stringify(back));
+      // 지금 고치는 화면이 아니어도 그 화면의 사람의 변경을 되돌린다(rawdev 2026-12-11). 편집 인스턴스는 그대로다
       ok(await undo(doc, 'p1'), 'undo', mine.revision);
+      assert.equal((await api(`/api/documents/${doc}/instances`)).editing.id, p2);
       const after1 = await state(doc, 'p1');
       assert.deepEqual([after1.canUndo, after1.undo], [false, null]);
       // 다른 화면의 목록은 그대로다

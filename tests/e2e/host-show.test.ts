@@ -200,6 +200,31 @@ test('같은 작업의 다른 화면이면 [보기] 를 붙인다. 누르면 보
   assert.ok(b.viewBtn());
 });
 
+test('코어가 방금 보낸 알림이 사람이 보지 않는 화면의 것이면 그 화면을 보기 탭으로 바로 연다. 다시 이을 때 읽은 것과 주 화면의 것, 이미 보기 탭에 연 것은 열지 않는다(rawdev 2026-12-11)', async () => {
+  const b = band();
+  // 주 화면의 것은 열지 않는다
+  b.run('receiveShow')(showing({ id: 'show-main' }), true);
+  assert.deepEqual(b.opened, []);
+  // 다른 화면의 것은 보기 탭으로 연다. 편집 인스턴스를 바꾸는 함수는 부르지 않는다(openView 만 있다)
+  b.run('receiveShow')(showing({ id: 'show-other', instance: 'i-other' }), true);
+  assert.deepEqual(b.opened, ['i-other']);
+  assert.ok(b.viewBtn(), '띠의 [보기] 는 그대로 있다');
+  // 이미 그 화면을 보기 탭으로 보고 있으면 다시 열지 않는다
+  b.set('viewInstance', { id: 'i-other', kind: 'concept', title: '계획' });
+  b.run('receiveShow')(showing({ id: 'show-other-2', instance: 'i-other' }), true);
+  assert.deepEqual(b.opened, ['i-other']);
+  // 다시 이을 때 GET .../show 로 읽은 지난 것은 열지 않고 띠만 보인다
+  b.set('viewInstance', null);
+  b.answer(async () => ({ ok: true, showings: [showing({ id: 'show-old', instance: 'i-other', at: '2026-12-07T11:00:00.000Z' })] }));
+  await b.refresh();
+  assert.equal(b.run('aiShowing.id'), 'show-old');
+  assert.deepEqual(b.opened, ['i-other']);
+});
+
+test('host.js: 알림 연결의 show 는 열라고 하며 받는다', () => {
+  assert.match(HOST, /else if \(kind === 'show'\) \{\s*try \{\s*receiveShow\(JSON\.parse\([^;]*\), true\);/);
+});
+
 test('영어 화면: 띠의 버튼 글도 영어다', () => {
   const b = band('en');
   b.receive(showing({ instance: 'i-other', said: 'Look at these two' }));

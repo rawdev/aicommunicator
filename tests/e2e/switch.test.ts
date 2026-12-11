@@ -101,11 +101,22 @@ test('AI 가 인스턴스를 더하고, 사람이 화면에서 바로 옮긴 뒤
   const late = await call(ai, 'apply_operation', { document: doc, request_id: 'e7', base_revision: added.revision, steps: [{ op: 'node.add', input: { name: '늦음' } }] });
   assert.equal(late.reason, 'switched_since_base');
   assert.equal(late.editing.id, 'p2');
-  const wrong = await call(ai, 'apply_operation', { document: doc, request_id: 'e8', base_revision: moved.revision, instance: 'p1', steps: [{ op: 'node.add', input: { name: '안 됨' } }] });
-  assert.equal(wrong.reason, 'not_editing_instance');
+  // 편집 인스턴스가 아닌 p1 도 instance 로 옮기지 않고 고친다(rawdev 2026-12-11). 응답이 고친 화면을 적고, 화면의 인스턴스 읽기가 그 화면에
+  // AI 가 고친 revision 을 준다
+  const other = await call(ai, 'apply_operation', { document: doc, request_id: 'e8', base_revision: moved.revision, instance: 'p1', steps: [{ op: 'node.add', input: { name: '다른 화면의 인물' } }] });
+  assert.equal(other.ok, true, JSON.stringify(other));
+  assert.equal(other.editing.id, 'p2');
+  assert.deepEqual(other.edited, [{ id: 'p1', title: 'Story List', package: 'aic.story' }]);
+  assert.match(other.editedNote, /show_on_screen/);
+  const marked = await api(`/api/documents/${doc}/instances`);
+  assert.equal(marked.editing.id, 'p2');
+  assert.deepEqual(marked.aiEdited, { p1: other.revision });
+  // 그 화면의 조작은 describe_document 에 operations 와 instance 를 주어 읽는다
+  const forms = await call(ai, 'describe_document', { document: doc, operations: ['node.add'], instance: 'p1' });
+  assert.deepEqual(forms.operations.map((o: { op: string }) => o.op), ['node.add'], JSON.stringify(forms));
 
   // AI 가 돌아가자고 제안했다가 하던 일이 남아 반대한다. 반대한 제안은 사람이 동의해도 AI 의 답을 기다린다
-  const back = await call(ai, 'propose_switch', { document: doc, request_id: 'e9', base_revision: moved.revision, to: 'p1', reason: '첫 이야기로' });
+  const back = await call(ai, 'propose_switch', { document: doc, request_id: 'e9', base_revision: other.revision, to: 'p1', reason: '첫 이야기로' });
   assert.equal(back.proposal.status, 'waiting_human');
   const declined = await call(ai, 'answer_switch', { document: doc, request_id: 'e10', base_revision: back.revision, proposal: back.proposal.id, accept: false, reason: '영희를 마저 쓴다' });
   assert.equal(declined.proposal.status, 'waiting_ai', JSON.stringify(declined));

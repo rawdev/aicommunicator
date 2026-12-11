@@ -2328,7 +2328,7 @@ async function listen(doc) {
           // AI 가 show_on_screen 으로 이 작업의 곳을 보였다(draft_ai_show_on_screen.md). 몸은 한 줄의 JSON 이고 말에 빈칸이 있다
           else if (kind === 'show') {
             try {
-              receiveShow(JSON.parse(/^data: (.*)$/m.exec(block)?.[1] ?? 'null'));
+              receiveShow(JSON.parse(/^data: (.*)$/m.exec(block)?.[1] ?? 'null'), true);
             } catch {
               // 모양이 틀린 알림은 버린다
             }
@@ -2611,6 +2611,49 @@ async function readInstances() {
   }
 }
 
+// AI 가 편집 인스턴스가 아닌 화면을 고친 표시(rawdev 2026-12-11). 인스턴스 읽기의 aiEdited 가 화면마다 AI 가 마지막으로 고친 revision 을 준다.
+// 사람의 화면은 옮겨 가지 않고 목록의 그 줄에 작은 표시만 단다. 사람이 그 화면을 주 화면이나 보기 탭으로 보면 그 revision 을 본 것으로 적고 표시를
+// 내린다. 본 것은 이 탭의 sessionStorage 에 작업마다 둔다. 코어를 다시 켜면 aiEdited 가 비므로 표시도 없다
+const AI_SEEN_NAME = 'aic-ai-edit-seen';
+
+function aiSeen(doc) {
+  try {
+    const v = JSON.parse(storageGet(`${AI_SEEN_NAME}:${doc}`) ?? '{}');
+    return v && typeof v === 'object' ? v : {};
+  } catch {
+    return {};
+  }
+}
+
+/** 지금 사람이 보는 화면(주 화면과 보기 탭)의 AI 가 고친 revision 을 본 것으로 적는다. */
+function markAiSeen(s) {
+  const doc = documentId;
+  if (!doc || !s?.aiEdited) return;
+  const seen = aiSeen(doc);
+  let changed = false;
+  for (const id of [shownInstance, viewInstance?.doc === doc ? viewInstance.id : null]) {
+    const rev = id ? s.aiEdited[id] : null;
+    if (rev && seen[id] !== rev) {
+      seen[id] = rev;
+      changed = true;
+    }
+  }
+  if (changed) storageSet(`${AI_SEEN_NAME}:${doc}`, JSON.stringify(seen));
+}
+
+/** 표시를 달 화면들. 지금 고치는 화면과 사람이 이미 본 revision 의 화면은 빼고, 활성 화면만이다. */
+function aiEditedMarks(s) {
+  markAiSeen(s);
+  const out = new Set();
+  if (!s.aiEdited) return out;
+  const seen = aiSeen(documentId);
+  for (const i of s.instances) {
+    const rev = s.aiEdited[i.id];
+    if (rev && i.active && i.id !== s.editing.id && seen[i.id] !== rev) out.add(i.id);
+  }
+  return out;
+}
+
 function renderInstances() {
   const s = instancesState;
   if (!s) {
@@ -2632,15 +2675,17 @@ function renderInstances() {
   const groups = s.groups ?? [];
   // 고른 화면 가운데 목록에 없는 것(지웠거나 옮긴 것)은 뺀다
   for (const id of [...picked]) if (!s.instances.some((i) => i.id === id && i.active)) picked.delete(id);
-  // 플러그인 목록을 늦게 읽으면 이름과 아이콘이 바뀌므로 키에 넣는다. 그룹, 접은 그룹, 고르기, 열린 [그룹] 메뉴도 넣는다
-  const key = JSON.stringify([s.instances, s.editing, plugins, groups, [...foldedGroups()], pickMode, [...picked], groupMenuFor]);
+  const edited = aiEditedMarks(s);
+  instanceToggle.classList.toggle('ai-edited', edited.size > 0);
+  // 플러그인 목록을 늦게 읽으면 이름과 아이콘이 바뀌므로 키에 넣는다. 그룹, 접은 그룹, 고르기, 열린 [그룹] 메뉴, AI 가 고친 표시도 넣는다
+  const key = JSON.stringify([s.instances, s.editing, plugins, groups, [...foldedGroups()], pickMode, [...picked], groupMenuFor, [...edited]]);
   if (key !== menuKey) {
     menuKey = key;
     editingEl.replaceChildren(t('지금: '), h('b', {}, `${s.editing.title}(${s.editing.id})`));
     // 지운 화면(active false)은 목록에 두지 않고 아래의 지운 화면 칸에 둔다(032 41.5절). 남은 화면이 하나면 [지우기] 를 두지 않는다
     const removable = s.instances.filter((i) => i.active).length > 1;
     const active = s.instances.flatMap((i, n) => (i.active ? [{ i, n }] : []));
-    const rowOf = ({ i, n }) => screenRow(s, i, plugins[n], removable, groups);
+    const rowOf = ({ i, n }) => screenRow(s, i, plugins[n], removable, groups, edited.has(i.id));
     if (!groups.length) switchMenu.replaceChildren(...active.map(rowOf));
     else {
       // 화면 그룹(032 43.2절). 그룹마다 머리와 줄이고, 그룹 밖의 화면은 끝의 "그룹 밖" 아래에 둔다. 접은 그룹도 지금 고치는 화면의 줄은 보인다
@@ -2668,7 +2713,7 @@ function renderInstances() {
  * 목록의 줄 하나. 이름(누르면 옮기기 제안), [보기], [이름], [그룹], [지우기] 다(032 27절, 41.5절, 43.2절). 고르기 중에는 앞에 고르는 상자가 있다.
  * 줄을 끌어 그룹 머리나 그룹 안에 놓으면 그 그룹에 넣는다.
  */
-function screenRow(s, i, plugin, removable, groups) {
+function screenRow(s, i, plugin, removable, groups, aiEdited = false) {
   const editing = i.id === s.editing.id;
   return h('div', { class: `menu-row${editing ? ' current' : ''}`, role: 'none', draggable: 'true', 'data-row': i.id, on: { dragstart: (e) => dragScreen(e, i.id) } },
     pickMode
@@ -2677,7 +2722,9 @@ function screenRow(s, i, plugin, removable, groups) {
     h('button', { type: 'button', role: 'menuitem', 'data-instance': i.id, title: editing ? t('지금 고치는 화면') : t('이 화면으로 옮기기를 제안'), disabled: editing, on: { click: () => sendSwitch({ to: i.id }) } },
       kindIcon(plugin),
       h('span', { class: 'text' },
-        h('span', { class: 'name' }, `${i.title}(${i.id})`),
+        h('span', { class: 'name' }, `${i.title}(${i.id})`,
+          // AI 가 이 화면을 고쳤고 사람이 아직 보지 않았다(rawdev 2026-12-11). [보기] 로 열면 내려간다
+          aiEdited ? h('span', { class: 'ai-edited-mark', 'data-ai-edited': i.id, title: t('AI 가 이 화면을 고쳤습니다. [보기] 로 열면 표시가 사라집니다') }, t('AI 가 고침')) : null),
         h('span', { class: 'kind', 'data-plugin': i.package }, instanceKindText(i, plugin, editing)))),
     // 지금 주 화면이 아닌 인스턴스 옆에는 [보기] 를 둔다. 오른쪽 칸의 보기 탭에서 읽기만 한다(032 21절). 주 화면은 바뀌지 않는다
     editing ? null : h('button', { type: 'button', role: 'menuitem', class: 'view-btn', 'data-view': i.id, 'aria-label': t('{title}({id}) 읽기만 하며 보기', { title: i.title, id: i.id }), on: { click: () => openView(i.id) } }, t('보기')),
@@ -3704,13 +3751,18 @@ function passToShowScreens(s, msg, except = null) {
 
 const aiShowMessage = (s) => ({ event: 'show', id: s.id, targets: s.records, zoom: s.zoom === true });
 
-/** 코어의 알림이나 GET .../show 의 것을 받는다. 이미 보이거나 지운 것은 다시 보이지 않는다. 앞의 것이 있으면 그 화면에서 지운다. */
-function receiveShow(s) {
+/**
+ * 코어의 알림이나 GET .../show 의 것을 받는다. 이미 보이거나 지운 것은 다시 보이지 않는다. 앞의 것이 있으면 그 화면에서 지운다.
+ * open 이면(코어가 방금 보낸 알림) 사람이 보는 화면이 아닌 곳을 보였을 때 그 화면을 보기 탭으로 바로 열고 거기서 강조한다(rawdev 2026-12-11).
+ * 편집 인스턴스는 바뀌지 않는다. 다시 이을 때 읽는 지난 것은 열지 않고 띠의 [보기] 만 둔다.
+ */
+function receiveShow(s, open = false) {
   if (!validShowing(s) || aiShowGone.has(s.id) || aiShowing?.id === s.id) return;
   if (aiShowing) passToShowScreens(aiShowing, { event: 'show-clear', id: aiShowing.id });
   aiShowing = s;
   renderAiShowBand();
   passToShowScreens(s, aiShowMessage(s));
+  if (open && !showOnMain(s) && viewInstance?.id !== s.instance) openView(s.instance);
 }
 
 /**
@@ -6719,6 +6771,8 @@ async function openView(id) {
   // [보기] 는 오른쪽 칸에 그리므로 숨겨 둔 칸을 연다
   setSideClosed(false);
   showTab('view');
+  // 이 화면을 보았으니 화면 목록의 "AI 가 고침" 표시를 내린다
+  renderInstances();
 }
 
 /** 보기를 닫는다. restoreSide 면(새 보기로 바꾸는 때가 아니면) 보기가 열었던 칸을 다시 숨긴다. */

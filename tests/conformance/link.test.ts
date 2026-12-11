@@ -162,7 +162,19 @@ test('외부 연결 인스턴스를 편집하는 동안: 개념 조작은 not_ed
   const w = await linkWorld();
   const refused = fail(await w.apply(w.ai, await w.latest(), [{ op: 'node.add', input: { name: '안 됨' } }]), 'INVALID_STATE', 'not_editing_instance');
   assert.equal(refused.editing?.kind, 'link');
+  assert.match(refused.summary, /give its instance id in instance/);
+  // 외부 연결 화면(p2)을 instance 로 주어도 개념이 없어 거절한다. 개념 화면(p1)은 옮기지 않고 instance 로 고친다(rawdev 2026-12-11)
+  const linkTarget = fail(await w.apply(w.ai, await w.latest(), [{ op: 'node.add', input: { name: '안 됨' } }], { instance: 'p2' }), 'INVALID_STATE', 'not_editing_instance');
+  assert.equal(linkTarget.editing?.id, 'p2');
+  const direct = ok(await w.apply(w.ai, await w.latest(), [{ op: 'node.add', input: { name: '연결을 편집하는 동안 더한 인물' } }], { instance: 'p1' }));
+  assert.equal(direct.editing?.id, 'p2');
+  assert.deepEqual(direct.edited?.map((s) => s.id), ['p1']);
   ok(await w.apply(w.ai, await w.latest(), [{ op: 'core.memo.add', input: { text: '외부 연결에서도 메모는 된다' } }]));
+  // 개념 화면을 편집하는 동안 외부 연결 화면을 instance 로 주면 INVALID_INPUT 이다. 편집 인스턴스는 그대로다
+  await w.move('p1');
+  const toLink = fail(await w.apply(w.ai, await w.latest(), [{ op: 'node.add', input: { name: '안 됨' } }], { instance: 'p2' }), 'INVALID_INPUT');
+  assert.match(toLink.summary, /p2 is an external connection instance, so it has no concept to edit/);
+  await w.move('p2');
   const g = await w.gens.begin(w.ai, { requestId: rid(), base: await w.latest(), scope: null, medium: 'text' });
   assert.ok(g.ok && g.instance === 'p1', JSON.stringify(g));
   const d = await w.reads.describeDocument(w.ai);

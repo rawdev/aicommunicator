@@ -72,7 +72,7 @@ export type NoteTopic = keyof typeof NOTES | 'editingChanged';
 
 /** 편집 화면이 이 연결의 마지막 응답 뒤에 바뀌었다(사람이 화면에서 옮겼거나 다른 대화가 옮겼다). 짧은 것이라 바뀔 때마다 붙인다. */
 export function editingChangedNote(id: string): string {
-  return `The editing screen changed to ${id} since your last answer in this work: the person switched on the screen, or another conversation did. Plugin operations now go to ${id}. If the switch lists "Changes by the person the AI has not seen yet", read them with read_changes.`;
+  return `The editing screen changed to ${id} since your last answer in this work: the person switched on the screen, or another conversation did. Plugin operations without instance now go to ${id}. If the switch lists "Changes by the person the AI has not seen yet", read them with read_changes.`;
 }
 
 /** list_documents 의 start 에 붙는 다음 할 일(start.next). 결과마다 하나이고 짧아 늘 싣는다. */

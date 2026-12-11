@@ -161,6 +161,8 @@ globalThis.AIC_LANG_EN = {
   '지금 고치는 화면': 'The screen being edited now',
   '이 화면으로 옮기기를 제안': 'Propose switching to this screen',
   '지금 고치는 중': 'Editing now',
+  'AI 가 고침': 'Changed by AI',
+  'AI 가 이 화면을 고쳤습니다. [보기] 로 열면 표시가 사라집니다': 'The AI changed this screen. The mark goes away when you open it with [View]',
   '{title}({id}) 읽기만 하며 보기': 'View {title}({id}) read-only',
   '보기': 'View',
   '{title}({id}) 이름 바꾸기': 'Rename {title}({id})',

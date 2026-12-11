@@ -99,7 +99,7 @@ test('describe_document operations: 물은 조작의 온전한 모양(칸의 설
   assert.deepEqual(forms.operations, [storyOps().find((o) => o.op === 'para.edit'), CORE_OPERATION_DESCRIPTIONS.find((o) => o.op === 'core.memo.edit')]);
   assert.ok(forms.operations[0].example, '예가 있다');
   assert.deepEqual(forms.unknownOperations, ['node.nope']);
-  assert.match(forms.unknownOperationsNote, /^node\.nope is not an operation of the editing screen p1 or of the core\. The operations are: node\.add, .*core\.intent\.edit, core\.brief\.set, core\.brief\.edit\. Plugin operations go only to the editing screen/);
+  assert.match(forms.unknownOperationsNote, /^node\.nope is not an operation of the editing screen p1 or of the core\. The operations are: node\.add, .*core\.intent\.edit, core\.brief\.set, core\.brief\.edit\. For the operations of another screen, call describe_document with operations and instance: that screen's id$/);
   // 묻지 않은 것(화면 목록, 사용법, 저장소)은 싣지 않는다
   for (const k of ['instances', 'guides', 'storage', 'work_folder', 'connections']) assert.equal(k in forms, false, k);
   // editingText 는 editing 과 같아 AI 에게는 싣지 않는다(2026-12-10)
@@ -172,7 +172,7 @@ test('안내문과 도구 설명: 조작을 처음 쓰기 전에 operations 로,
   const tool = (name: string) => tools.find((t) => t.name === name)!;
   const describe = tool('describe_document');
   assert.match(describe.description!, /Before you use an operation for the first time in this conversation, call it with operations: \[the operation names\]/);
-  assert.match(describe.description!, /A screen's data declarations \(data: what export_data gives and what import_data takes, field by field\) are only in its full guide\. Before you move data into or out of a screen, and before you work on another screen \(after switching to it\), call it with guides: \[its package\] to get its full guide\./);
+  assert.match(describe.description!, /A screen's data declarations \(data: what export_data gives and what import_data takes, field by field\) are only in its full guide\. Before you move data into or out of a screen, and before you work on another screen, call it with guides: \[its package\] to get its full guide, and with operations and instance \(that screen's id\) to get its operations\./);
   assert.match(tool('import_data').description!, /data\.imports in the full guide of the target \(describe_document guides: \[the target's package\]\)/);
   assert.deepEqual(['operations', 'guides'].map((k) => k in (describe.inputSchema.properties ?? {})), [true, true]);
   // apply_operation 의 설명은 안내문과 같은 말을 되풀이하지 않는다(2026-12-10)

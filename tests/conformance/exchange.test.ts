@@ -421,19 +421,19 @@ test('미리보기는 다른 참여자의 남은 변경을 실제 들이기처�
   );
 });
 
-test('실제 들이기: 편집 인스턴스에만 가고 revision 하나다. 원인에 importData 를 남기고 restore 로 되돌린다. 편집 인스턴스가 아니면 not_editing_instance 다', async () => {
+test('실제 들이기: instance 로 준 화면에 가고 revision 하나다. 편집 인스턴스가 아니어도 옮기지 않고 들인다(rawdev 2026-12-11). 원인에 importData 를 남기고 restore 로 되돌린다', async () => {
   const w = await setup([tree, tree]);
   await w.add(SAMPLE);
   const out = await w.ex.exportData(w.ai, { instance: 'p1' });
-  const refused = (await w.importReal(out.data, undefined, { instance: 'p2' })) as Record<string, any>;
-  fail(refused as never, 'INVALID_STATE', 'not_editing_instance');
-  assert.equal(refused.editing.id, 'p1');
   const noBase = fail((await w.ex.importData(w.ai, { data: out.data, instance: 'p2' })) as never, 'INVALID_INPUT');
   assert.match(noBase.summary, /base_revision and request_id are required/);
-  await w.switchTo('p2');
   const before = await w.latest();
-  const done = okOf(await w.importReal(out.data, { select: { subtree: 'n2' }, place: { mode: 'append' } }, { humanWords: 'put the risks there' }));
+  const done = okOf(await w.importReal(out.data, { select: { subtree: 'n2' }, place: { mode: 'append' } }, { humanWords: 'put the risks there', instance: 'p2' }));
   assert.equal(await w.latest(), done.revision);
+  // 편집 인스턴스(p1)는 그대로이고 응답이 고친 화면을 적는다
+  assert.equal(await w.tx((t) => w.engine.editing(t)), 'p1');
+  assert.equal(done.editing.id, 'p1');
+  assert.deepEqual(done.edited, [{ id: 'p2', title: 'Exchange test', package: 'aic.ex-tree' }]);
   assert.deepEqual(done.ids, { n2: 'n7', n5: 'n8', n6: 'n9' });
   assert.equal(done.newRecords, 'New records: n7(node), n8(node), n9(node)');
   assert.deepEqual(done.dropped, []);
@@ -447,10 +447,10 @@ test('실제 들이기: 편집 인스턴스에만 가고 revision 하나다. 원
   assert.equal(cause.ops, undefined);
   assert.deepEqual((await w.nodes('p2')).map((x) => [x.id, x.name, x.parent]), [['n7', 'Risks', null], ['n8', 'Delay', 'n7'], ['n9', 'Cost', 'n7']]);
   // 같은 요청을 다시 보내면 같은 응답이다(데이터 파일이 지워졌어도)
-  const replay = await w.ex.importData(w.ai, { data: out.data, requestId: 'same', base: done.revision });
+  const replay = await w.ex.importData(w.ai, { data: out.data, requestId: 'same', base: done.revision, instance: 'p2' });
   ok(replay as never);
   await w.engine.exchange!.files.remove(out.data);
-  assert.deepEqual(await w.ex.importData(w.ai, { data: out.data, requestId: 'same', base: done.revision }), replay);
+  assert.deepEqual(await w.ex.importData(w.ai, { data: out.data, requestId: 'same', base: done.revision, instance: 'p2' }), replay);
   ok(await w.engine.restore(w.ai, { requestId: rid(), base: await w.latest(), to: before }));
   assert.deepEqual(await w.nodes('p2'), []);
 });

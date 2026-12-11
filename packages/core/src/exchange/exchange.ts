@@ -703,7 +703,7 @@ export class Exchanges {
     const pre = await this.read(ctx, async (tx) => {
       const target = input.instance ?? (await this.engine.editing(tx));
       await this.screen(tx, target, 'import');
-      // 실제 들이기는 편집 인스턴스에만 간다. 파일을 폴더에 쓰기 전에 거절한다(저장 작업 안에서 다시 본다)
+      // 실제 들이기는 활성 개념 화면에 간다. 편집 인스턴스가 아니어도 된다(rawdev 2026-12-11). 파일을 폴더에 쓰기 전에 거절한다(저장 작업 안에서 다시 본다)
       if (!preview) await this.engine.writeTarget(tx, input.instance);
       const { plugin } = await this.engine.instanceOf(tx, target, 'read');
       return { target, plugin };

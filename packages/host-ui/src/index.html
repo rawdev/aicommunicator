@@ -364,6 +364,9 @@
   .menu-row .kind-icon { width: 20px; height: 20px; border-radius: 5px; }
   .menu-row .kind-icon.letter { font-size: 10px; border-radius: 50%; }
   .menu-row .kind { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+  /* AI 가 편집 인스턴스가 아닌 이 화면을 고쳤고 사람이 아직 보지 않았다(rawdev 2026-12-11). 작은 표시이고 보면 사라진다. 목록을 숨겼으면 여는 버튼에 점을 단다 */
+  .menu-row .ai-edited-mark { display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: 8px; background: color-mix(in srgb, var(--ai-show) 14%, var(--panel)); color: var(--ai-show); font-size: 11px; font-weight: 600; line-height: 1.5; vertical-align: 1px; }
+  #instanceToggle.ai-edited::after { content: ""; position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: var(--ai-show); }
   .menu-row input[data-rename-input] { flex: 1; min-width: 0; font: inherit; padding: 2px 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--panel); color: inherit; }
   .menu-row .view-btn { width: auto; flex: none; background: transparent; color: inherit; border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; font-size: 12px; cursor: pointer; }
   .menu-row .icon-btn { width: 24px; height: 24px; }
