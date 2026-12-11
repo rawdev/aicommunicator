@@ -35,6 +35,11 @@ To make a plugin, read the plugin guide first: [packages/cli/plugin-guide.md](..
 
 Section 3.11 of the plugin guide explains how to use the three.
 
+`@aic/plugin-sdk/links` (`src/links.js`, types in `src/links.d.ts`):
+
+- Shows record links inside a plugin screen. A link (core record `link`, ids `lnk1`, `lnk2`, ...) points from one record to records on other screens of the same work; the AI makes it with `core.link.add`. The screen reads links with the host call `readLinks`, which a host answers when `capabilities()` has `links: true`. `readLinks({})` gives every link from a record of this screen with target counts per screen; `readLinks({ record })` gives the links from that record with the text of the targets per screen, the same narrowed text the AI gets from `read_concept` with `link`. A link whose text is over the limit comes with `large` and no text. Read again when the screen gets a `change` event.
+- `linksByRecord(read)` maps each source record to its links (for a small mark), `linksCountLine(link)` writes "Story: 2 records", and `linksBlock(document, link, { open, detail, words, onToggle })` makes a collapsed block (the label and the count line) that shows the text per screen when open. The screen keeps which blocks are open. `words` takes translations of `LINKS_WORDS`. The file has no imports, so a screen holds a copy between `// links:begin` and `// links:end`, as the tree does.
+
 ## Tests
 
 ```bash

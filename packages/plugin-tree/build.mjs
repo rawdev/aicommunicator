@@ -18,9 +18,9 @@ await build({
   logLevel: 'warning',
 });
 
-// 배치(src/layout.js)와 재생 순서의 공통 모듈(@aic/plugin-sdk/sequence), AI 가 보인 곳의 공통 모듈(@aic/plugin-sdk/show)을 화면 파일의 같은
+// 배치(src/layout.js)와 재생 순서의 공통 모듈(@aic/plugin-sdk/sequence), AI 가 보인 곳의 공통 모듈(@aic/plugin-sdk/show), 링크 칸의 공통 모듈(@aic/plugin-sdk/links)을 화면 파일의 같은
 // 표시 사이에 넣는다(마인드맵의 build.mjs 와 같다). 화면은 다른 파일을 불러오지 못해(CSP) 같은 글을 안에 둔다. 이미 같으면 쓰지 않는다.
-// sequence.test.ts 와 SDK 의 show.test.ts 가 둘이 같은지 본다.
+// sequence.test.ts 와 SDK 의 show.test.ts, links.test.ts 가 둘이 같은지 본다.
 const cut = (text, what, name) => {
   const a = text.indexOf(`// ${name}:begin`);
   const b = text.indexOf(`// ${name}:end`);
@@ -35,6 +35,7 @@ const sources = [
   ['layout', path.join(here, 'src/layout.js')],
   ['sequence', fileURLToPath(import.meta.resolve('@aic/plugin-sdk/sequence'))],
   ['show', fileURLToPath(import.meta.resolve('@aic/plugin-sdk/show'))],
+  ['links', fileURLToPath(import.meta.resolve('@aic/plugin-sdk/links'))],
 ];
 for (const [name, file] of sources) {
   const src = cut(unix(fs.readFileSync(file, 'utf8')), file, name);

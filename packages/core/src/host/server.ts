@@ -1770,7 +1770,7 @@ export function startCoreServer(opts: {
       if (g[2] === 'selections' && req.method === 'DELETE' && g[3] === 'current') return json(res, 200, await generations.clearSelection(gctx));
       return json(res, 404, { error: 'not found' });
     }
-    const m = /^\/api\/documents\/([^/]+)\/(screen|concept|memos|record-links|changes|operations|restore|undo|redo|undo-state|history|events|instances|instance-title|instance-active|groups|archive|link-option|external|relay|relays|relay-log|link-lights|switch|cursor|waiting|watch-waiting|activity|show)$/.exec(url.pathname);
+    const m = /^\/api\/documents\/([^/]+)\/(screen|concept|memos|record-links|screen-links|changes|operations|restore|undo|redo|undo-state|history|events|instances|instance-title|instance-active|groups|archive|link-option|external|relay|relays|relay-log|link-lights|switch|cursor|waiting|watch-waiting|activity|show)$/.exec(url.pathname);
     if (!m) return json(res, 404, { error: 'not found' });
     // 원격 참여자의 요청이면 local 을 false 로 둔다. 읽기의 답에 이 컴퓨터의 경로를 싣지 않는다(read_changes 의 작업 폴더 알림, draft_participant_cursor.md 2.3절)
     const ctx: RequestContext = { documentId: decodeURIComponent(m[1]), participant, tool: { name: 'host' }, ...(localCaller(req, participant) ? {} : { local: false }) };
@@ -1934,6 +1934,12 @@ export function startCoreServer(opts: {
         const record = url.searchParams.get('record');
         if (!record) throw new AicError('INVALID_INPUT', 'record is required');
         return json(res, 200, { ok: true, ...(await reads.readRecordLinks(ctx, record)) });
+      }
+      case 'screen-links': {
+        // 플러그인 화면이 자기 record 안에 보이는 링크(rawdev 2026-12-11). instance 는 그 화면이고, record 를 주면 그 record 의 링크를 대상의 글과 함께 준다
+        const instance = url.searchParams.get('instance');
+        if (!instance) throw new AicError('INVALID_INPUT', 'instance is required');
+        return json(res, 200, { ok: true, ...(await reads.readScreenLinks(ctx, instance, url.searchParams.get('record') || null)) });
       }
       case 'changes':
         return json(res, 200, { ok: true, ...(await reads.readChanges(ctx, url.searchParams.get('since'))) });

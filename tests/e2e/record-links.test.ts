@@ -1,5 +1,6 @@
 // 코어 링크(rawdev 2026-12-11)의 끝에서 끝까지. AI 는 MCP 의 apply_operation 으로 core.link.add 를 보내고 read_concept 의 link 로 링크가 가리키는
-// record 만 읽는다. 사람의 화면은 GET /api/documents/<id>/record-links?record= 로 고른 record 의 나가는 링크와 들어오는 링크를 읽는다. 휴지통의 작업은
+// record 만 읽는다. 사람의 화면은 GET /api/documents/<id>/record-links?record= 로 고른 record 의 나가는 링크와 들어오는 링크를 읽고, 플러그인 화면은
+// GET /api/documents/<id>/screen-links?instance=&record= 로 자기 record 의 링크와 대상의 글을 읽는다(호스트의 readLinks). 휴지통의 작업은
 // 둘 다 in_trash 로 거절한다. 엔진과 읽기의 규칙은 tests/conformance/record-link.test.ts 가 본다.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -124,6 +125,29 @@ test('사람: record-links 로 고른 record 의 나가는 링크와 들어오�
   assert.equal(missing.error, 'INVALID_INPUT');
 });
 
+test('플러그인 화면: screen-links 는 그 화면의 record 에서 나가는 링크를 대상 수만으로, record 를 주면 대상의 글과 함께 준다', async () => {
+  const { doc, s, t, p2 } = await work('플러그인 화면');
+  await apply(doc, [{ op: 'core.link.add', input: { from: t.$c, targets: [s.$a, s.$b], label: '장면' } }]);
+  await apply(doc, [{ op: 'core.link.add', input: { from: s.$a, targets: [t.$r] } }]);
+  // 트리 화면(p2)의 것만이다. 스토리의 장면에서 나가는 lnk2 는 없다
+  const all = await api(`/api/documents/${doc}/screen-links?instance=${p2}`);
+  assert.equal(all.ok, true, JSON.stringify(all));
+  assert.equal(all.total, 1);
+  assert.deepEqual(all.links.map((l: { id: string; from: string }) => [l.id, l.from]), [['lnk1', t.$c]]);
+  assert.deepEqual(all.links[0].screens, [{ instance: 'p1', title: all.links[0].screens[0].title, plugin: story.manifest.id, targets: [s.$a, s.$b] }]);
+  // record 를 주면 화면마다 좁혀 읽은 글이 붙는다(read_concept 의 link 와 같은 글)
+  const one = await api(`/api/documents/${doc}/screen-links?instance=${p2}&record=${t.$c}`);
+  assert.equal(one.record, t.$c);
+  assert.match(one.links[0].screens[0].text, /영희가 도착한다/);
+  assert.match(one.links[0].screens[0].text, /철수가 떠난다/);
+  const ai = await text('read_concept', { document: doc, link: 'lnk1' });
+  assert.ok(ai.includes(one.links[0].screens[0].text), '같은 글');
+  // 다른 화면의 record 를 주면 링크가 없다
+  assert.deepEqual((await api(`/api/documents/${doc}/screen-links?instance=${p2}&record=${s.$a}`)).links, []);
+  const missing = await api(`/api/documents/${doc}/screen-links`);
+  assert.equal(missing.error, 'INVALID_INPUT');
+});
+
 test('휴지통의 작업은 링크를 쓰지도 읽지도 않는다(in_trash)', async () => {
   const { doc, s, t } = await work('휴지통');
   await apply(doc, [{ op: 'core.link.add', input: { from: s.$a, targets: [t.$c] } }]);
@@ -135,4 +159,6 @@ test('휴지통의 작업은 링크를 쓰지도 읽지도 않는다(in_trash)',
   assert.equal(read.reason, 'in_trash', JSON.stringify(read));
   const screen = await api(`/api/documents/${doc}/record-links?record=${s.$a}`);
   assert.equal(screen.reason, 'in_trash', JSON.stringify(screen));
+  const plugin = await api(`/api/documents/${doc}/screen-links?instance=p1`);
+  assert.equal(plugin.reason, 'in_trash', JSON.stringify(plugin));
 });

@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { animatedSvg, sequenceFromRecording } from '@aic/plugin-sdk/sequence';
-import { pluginSnapshot } from '../../core/src/index.ts';
-import { ok, runner, world, type World } from '../../../tests/conformance/helpers.ts';
+import { pluginSnapshot, Switches } from '../../core/src/index.ts';
+import { ok, runner, story, world, type World } from '../../../tests/conformance/helpers.ts';
 import { treeLayout, treeSequenceParts } from './layout.js';
 import { tree } from './load.ts';
 
@@ -72,13 +72,14 @@ type FakeViewState = { value: unknown; saves: unknown[]; gate?: Promise<void> };
  * 실제 호스트처럼(allow-same-origin 없는 sandbox iframe) localStorage 를 읽기만 해도 예외가 난다. viewState 를 주면 호스트가 보기 상태의
  * 두 부름에 답한다(capabilities 의 viewState 는 caps 로 따로 준다).
  */
-async function setup(opts: { edit?: boolean; caps?: Record<string, unknown>; storage?: FakeStorage | 'throws'; viewState?: FakeViewState } = {}) {
+async function setup(opts: { edit?: boolean; caps?: Record<string, unknown>; storage?: FakeStorage | 'throws'; viewState?: FakeViewState; story?: boolean } = {}) {
   const edit = opts.edit ?? true;
   const sent: string[] = []; // 화면이 보낸 조작(steps)을 JSON 으로 남긴다
   const shared: any[] = []; // 화면이 보낸 선택(shareSelection)
   const picks: any[] = []; // 고르기만 한 것(setPick)
   const saved: any[] = []; // 파일 저장(saveOutput)
-  const w = await world('sqlite::memory:', [tree]);
+  // story 면 스토리 플러그인도 실어 둔다. 링크의 대상이 있는 다른 화면을 만들 때 쓴다
+  const w = await world('sqlite::memory:', opts.story ? [tree, story] : [tree]);
   const seeded = ok(await w.apply(w.ai, w.first, [
     { op: 'node.add', as: '$뿌리', input: { title: '첫 공개 준비' } },
     { op: 'node.add', as: '$설치', input: { parent: '$뿌리', title: '설치 파일' } },
@@ -102,6 +103,8 @@ async function setup(opts: { edit?: boolean; caps?: Record<string, unknown>; sto
     },
     readChanges: async () => w.reads.readChanges(w.human),
     readMemos: async (p) => w.reads.readMemos(w.human, Array.isArray(p?.ids) ? p.ids : null),
+    // 호스트의 readLinks 와 같다. 주 화면은 p1(트리)이다
+    readLinks: async (p) => ({ ok: true, ...(await w.reads.readScreenLinks(w.human, 'p1', typeof p?.record === 'string' ? p.record : null)) }),
     capabilities: async () => ({ edit, selection: edit, ...(opts.caps ?? {}) }),
     shareSelection: async (p) => (shared.push(p), { ok: true, selection: `sel${shared.length}` }),
     setPick: async (p) => (picks.push(p), { ok: true }),
@@ -1739,6 +1742,74 @@ test('AI 가 보인 곳(show): 접힌 줄을 펴고 AI 색으로 칠하며 그 �
     assert.equal(t.run('aiShow.placed'), true);
     assert.ok(isAi(made));
     assert.equal(rowOf(t, made).scrolled, 1);
+  } finally {
+    await closeAll(t.w);
+  }
+});
+
+test('링크(rawdev 2026-12-11): 링크가 있는 노드에만 표시가 있고, 누르면 다른 화면의 글을 노드 아래에 펴며, 바뀌면 다시 읽고, 링크를 지우면 표시가 없어진다', async () => {
+  const t = await setup({ story: true, caps: { links: true } });
+  try {
+    const w = t.w;
+    let n = 0;
+    const rid = () => `tree-link-${(n += 1)}`;
+    const to = async (instance: string) => assert.equal((await new Switches(w.engine).propose(w.human, { requestId: rid(), base: await w.latest(), to: instance })).ok, true);
+    const added = (await w.engine.addInstance(w.human, { requestId: rid(), base: await w.latest(), package: story.manifest.id, title: 'Novel' })) as unknown as { ok: boolean; instance: string };
+    assert.equal(added.ok, true, JSON.stringify(added));
+    const p2 = added.instance;
+    await to(p2);
+    const s = ok(await w.apply(w.ai, await w.latest(), [
+      { op: 'row.add', as: '$a', input: { list: 'scene', lines: ['Younghee arrives at the river'] } },
+      { op: 'row.add', as: '$b', input: { list: 'scene', lines: ['Chulsoo leaves'] } },
+    ], { instance: p2 })).ids as Record<string, string>;
+    await to('p1');
+    ok(await w.apply(w.ai, await w.latest(), [{ op: 'core.link.add', input: { from: t.ids.$설치, targets: [s.$a, s.$b], label: 'Scenes' } }]));
+    await t.refresh();
+    const marks = () => findAll(t.stage(), (e) => e.getAttribute('data-link-mark') !== null);
+    assert.deepEqual(marks().map((e) => e.getAttribute('data-link-mark')), [t.ids.$설치], '링크가 있는 노드에만 표시');
+    assert.match(marks()[0].getAttribute('aria-label')!, /Show the linked records: Scenes: Novel: 2 records/);
+    assert.doesNotMatch(text(t.stage()), /Younghee arrives/, '누르기 전에는 글이 없다');
+    assert.deepEqual(t.calls.filter((c) => c === 'readLinks').length, 1, '표시를 달려고 한 번 읽는다');
+
+    // 누르면 노드 아래에 링크 칸이 펴지고 화면마다 머리와 글이 보인다
+    await t.press((e) => e.getAttribute('data-link-mark') === t.ids.$설치, '링크 표시');
+    let all = text(t.stage());
+    assert.match(all, /Scenes/);
+    assert.match(all, new RegExp(`Novel \\(${story.manifest.id.replace('.', '\\.')}\\): 2 records`));
+    assert.match(all, /Younghee arrives at the river/);
+    assert.match(all, /Chulsoo leaves/);
+    assert.equal(marks()[0].getAttribute('aria-expanded'), 'true');
+
+    // 대상이 바뀌면(revision) 다시 읽을 때 새 글을 보인다
+    await to(p2);
+    ok(await w.apply(w.ai, await w.latest(), [{ op: 'row.update', input: { row: s.$a, title: 'River arrival' } }], { instance: p2 }));
+    await to('p1');
+    await t.refresh();
+    assert.match(text(t.stage()), /River arrival/);
+
+    // 칸의 머리를 누르면 그 링크만 접힌다. 표시를 다시 누르면 칸이 모두 닫힌다
+    await t.press((e) => e.className === 'aic-links-head', '링크 칸 머리');
+    all = text(t.stage());
+    assert.match(all, /Scenes/);
+    assert.doesNotMatch(all, /Younghee arrives/);
+    await t.press((e) => e.getAttribute('data-link-mark') === t.ids.$설치, '링크 표시');
+    assert.doesNotMatch(text(t.stage()), /Scenes/);
+
+    // 링크를 지우면 표시가 없어진다
+    ok(await w.apply(w.ai, await w.latest(), [{ op: 'core.link.remove', input: { link: 'lnk1' } }]));
+    await t.refresh();
+    assert.equal(marks().length, 0);
+  } finally {
+    await closeAll(t.w);
+  }
+});
+
+test('링크: capabilities 에 links 가 없는 호스트(옛 호스트는 모르는 부름에 답하지 않는다)에는 readLinks 를 묻지 않는다', async () => {
+  const t = await setup();
+  try {
+    await t.refresh();
+    assert.equal(t.calls.includes('readLinks'), false);
+    assert.equal(findAll(t.stage(), (e) => e.getAttribute('data-link-mark') !== null).length, 0);
   } finally {
     await closeAll(t.w);
   }

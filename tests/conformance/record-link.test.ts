@@ -201,6 +201,48 @@ test('사람 화면의 링크 칸: 나가는 링크와 들어오는 링크, 화�
   assert.deepEqual((await w.reads.readRecordLinks(w.human, 'n999')).outgoing, []);
 });
 
+test('플러그인 화면의 링크(readScreenLinks): 화면의 출발만, record 를 주면 화면마다 글, 한도, 지워진 대상, 바뀌면 새 글', async () => {
+  const { w, s, t, p2 } = await setup();
+  ok(await w.apply(w.ai, await w.latest(), link(t.$설치, [s.$장면1, s.$장면2, t.$서명], '장면')));
+  ok(await w.apply(w.ai, await w.latest(), link(t.$뿌리, [s.$장면1])));
+  ok(await w.apply(w.ai, await w.latest(), link(s.$장면1, [t.$뿌리])));
+  // record 없이: 트리 화면(p2)의 출발만, 글 없이 화면마다 대상
+  const all = await w.reads.readScreenLinks(w.human, p2);
+  assert.equal(all.total, 2);
+  assert.deepEqual(all.links.map((l) => [l.id, l.from, l.screens.map((x) => [x.instance, x.plugin, x.targets.length, x.text])]), [
+    ['lnk1', t.$설치, [['p1', story.manifest.id, 2, undefined], [p2, tree.manifest.id, 1, undefined]]],
+    ['lnk2', t.$뿌리, [['p1', story.manifest.id, 1, undefined]]],
+  ]);
+  assert.equal(all.links[0].screens[1].title, '할 일');
+  // record 를 주면 그 record 의 링크만, 화면마다 read_concept 의 link 와 같은 글
+  const one = await w.reads.readScreenLinks(w.human, p2, t.$설치);
+  assert.deepEqual(one.links.map((l) => l.id), ['lnk1']);
+  // 화면에는 * 표시(아직 공통에 들지 않은 AI 의 변경)를 넘기지 않으므로 그것을 빼고 견준다
+  const ai = (await w.reads.readLink(w.ai, 'lnk1')).text.replace(/ \* /g, ' ');
+  for (const x of one.links[0].screens) {
+    assert.ok(typeof x.text === 'string' && x.text.length > 0 && ai.includes(x.text), `${x.instance}\n${x.text}\n---\n${ai}`);
+    assert.equal(x.chars, x.text!.length);
+  }
+  assert.match(one.links[0].screens[0].text!, /영희/);
+  assert.match(one.links[0].screens[1].text!, /서명/);
+  // 다른 화면의 record 나 없는 record 는 링크가 없다
+  assert.deepEqual((await w.reads.readScreenLinks(w.human, p2, s.$장면1)).links, []);
+  assert.deepEqual((await w.reads.readScreenLinks(w.human, p2, 'n999')).links, []);
+  // 한도를 넘는 링크는 글 없이 large 와 글자 수만
+  const small = await w.reads.readScreenLinks(w.human, p2, t.$설치, { maxChars: 10 });
+  assert.equal(small.links[0].large, true);
+  assert.ok(small.links[0].screens.every((x) => x.text === undefined && (x.chars ?? 0) > 0));
+  // 대상이 바뀌면 base 와 글이 바뀐다. 지워진 대상은 deleted 에 마지막 종류와 함께 나온다
+  ok(await w.apply(w.ai, await w.latest(), [{ op: 'node.update', input: { node: t.$서명, title: '코드 서명' } }], { instance: p2 }));
+  const renamed = await w.reads.readScreenLinks(w.human, p2, t.$설치);
+  assert.notEqual(renamed.base, one.base);
+  assert.match(renamed.links[0].screens[1].text!, /코드 서명/);
+  ok(await w.apply(w.ai, await w.latest(), [{ op: 'node.remove', input: { node: t.$서명 } }], { instance: p2 }));
+  const after = await w.reads.readScreenLinks(w.human, p2, t.$설치);
+  assert.deepEqual(after.links[0].deleted, [{ id: t.$서명, type: 'node' }]);
+  assert.deepEqual(after.links[0].screens.map((x) => x.instance), ['p1']);
+});
+
 test('작업 파일로 내보내고 가져오면 링크가 함께 간다', async () => {
   const { w, s, t } = await setup();
   ok(await w.apply(w.ai, await w.latest(), link(s.$장면1, [t.$설치], '참고')));

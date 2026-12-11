@@ -1816,6 +1816,15 @@ function saveViewStateOf(screen, params) {
   return { ok: true, saved };
 }
 
+/** 플러그인 화면의 링크 읽기(readLinks). record 는 글자일 때만 넘긴다. 코어의 답을 그대로 준다. */
+async function readScreenLinks(doc, instance, params) {
+  const q = new URLSearchParams({ instance });
+  if (typeof params?.record === 'string' && params.record !== '') q.set('record', params.record);
+  const out = await api(`/api/documents/${encodeURIComponent(doc)}/screen-links?${q}`);
+  if (out.ok === false) throw new Error(refusalText(out));
+  return out;
+}
+
 const METHODS = {
   async readConcept(params) {
     const doc = documentId;
@@ -1962,7 +1971,18 @@ const METHODS = {
       relay: true,
       // 보기 상태(readViewState, saveViewState). 작업을 바꾸지 않으므로 커서와 상관없이 싣는다. 이 호스트가 두 부름을 안다는 표시다
       viewState: true,
+      // 링크(readLinks, rawdev 2026-12-11). 읽기만 하므로 커서와 상관없이 싣는다. 이 호스트가 그 부름을 안다는 표시다. 옛 호스트는 답하지 않는다
+      links: true,
     };
+  },
+  /**
+   * 플러그인 화면이 자기 record 안에 보이는 링크(rawdev 2026-12-11). { record } 를 주지 않으면 이 화면의 record 에서 나가는 링크 모두(대상 수만),
+   * 주면 그 record 의 링크와 대상의 글이다. 링크는 AI 가 만들고 화면은 읽기만 한다.
+   */
+  readLinks(params) {
+    // 아직 인스턴스를 모르면 링크가 없는 것으로 답한다. 인스턴스를 알게 되면 화면이 change 를 받아 다시 읽는다
+    if (!shownInstance) return { ok: true, base: latestRev, instance: null, record: null, links: [], total: 0 };
+    return readScreenLinks(documentId, shownInstance, params);
   },
   /** 중개기 호출(relay.md 5절 2번). { name, action, input } 이다. 확인 창은 호스트가 띄우고, 답은 이 화면에만 간다. */
   relayCall(params) {
@@ -6837,6 +6857,12 @@ const VIEW_METHODS = {
   readMemos: (params) => METHODS.readMemos(params),
   readChanges: (params) => METHODS.readChanges(params),
   readArtifacts: (params) => METHODS.readArtifacts(params),
+  /** 보기도 링크를 읽는다. 보는 인스턴스의 record 에서 나가는 것이다. */
+  readLinks(params) {
+    const inst = viewInstance?.kind === 'link' ? null : viewInstance?.id;
+    if (!inst) throw new Error(t('보기가 닫혔습니다'));
+    return readScreenLinks(documentId, inst, params);
+  },
   applyOperation() {
     throw new Error(t('읽기만 하는 보기입니다. 고치려면 이 인스턴스로 옮깁니다'));
   },
@@ -6879,7 +6905,7 @@ const VIEW_METHODS = {
     const caps = inst && documentId ? await api(`/api/capabilities?${new URLSearchParams({ document: documentId, instance: inst })}`).catch(() => null) : null;
     // external.connect 와 disconnect 가 false 인 것은 이 보기에서 externalState 만 된다는 표시다(032 44.3절, 46.5절 1번). relay 가 false 면 중개기를 부르지 않는다.
     // 보기 상태는 작업을 바꾸지 않으므로 보기에서도 읽고 쓴다(viewState)
-    return { edit: false, selection: false, language: lang, ...(caps?.files ? { files: { maxBytes: caps.files.maxBytes, largeBytes: caps.files.largeBytes, download: true } } : {}), external: { connect: false, disconnect: false }, relay: false, viewState: true };
+    return { edit: false, selection: false, language: lang, ...(caps?.files ? { files: { maxBytes: caps.files.maxBytes, largeBytes: caps.files.largeBytes, download: true } } : {}), external: { connect: false, disconnect: false }, relay: false, viewState: true, links: true };
   },
   /** 보기도 보기 상태를 읽고 쓴다. 보는 인스턴스의 것이라, 주 화면이 같은 인스턴스를 열면 같은 것을 읽는다. 보기가 닫혔으면 던진다. */
   readViewState() {

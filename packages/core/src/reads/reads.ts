@@ -900,14 +900,7 @@ export class Reads {
       const c = rec.content as LinkContent;
       const names = await this.screenNames(tx);
       const gone = await this.removedType(tx, view, [c.from, ...c.targets]);
-      // 화면마다 묶는다. 차례는 대상 목록에서 그 화면이 처음 나온 차례다
-      const groups = new Map<RecordId, RecordId[]>();
-      const deleted: RecordId[] = [];
-      for (const t of c.targets) {
-        const owner = view.get(t)?.owner;
-        if (!owner) deleted.push(t);
-        else groups.set(owner, [...(groups.get(owner) ?? []), t]);
-      }
+      const { groups, deleted } = groupLinkTargets(view, c.targets);
       if (instance !== null && !groups.has(instance)) {
         throw new AicError('INVALID_INPUT', `Link ${link} has no target in ${instance}. Its screens are ${[...groups.keys()].join(', ') || 'none (every target is deleted)'}`);
       }
@@ -917,17 +910,14 @@ export class Reads {
       for (const [owner, ids] of groups) {
         if (instance !== null && owner !== instance) continue;
         const head = `Screen ${owner} "${names.get(owner) ?? owner}": ${ids.join(', ')}`;
-        try {
-          const { plugin, removed } = await this.conceptPlugin(tx, owner);
-          const files = await pluginFileFacts(tx, view, owner);
-          const got = projectOf(this.engine.runner.call(plugin, 'project', [pluginSnapshot(view, owner, files), { targets: ids }, pluginPending(myPending, owner)]));
-          const part = [`${head}${removed ? ' (removed screen)' : ''}. ${got.scopeLabel}`, got.text];
+        const got = await this.projectLinkTargets(tx, view, owner, ids, myPending);
+        if (got.ok) {
+          const part = [`${head}${got.removed ? ' (removed screen)' : ''}. ${got.scopeLabel}`, got.text];
           screens.push({ instance: owner, title: names.get(owner) ?? owner, targets: ids, chars: part.join('\n').length, included: true });
           parts.push(part);
-        } catch (e) {
-          // 화면 하나를 읽지 못해도 다른 화면은 읽는다. 플러그인이 바뀌어 그 record 를 좁혀 읽지 못하게 된 때 같은 것이다
-          const part = [`${head}. This screen could not read them: ${(e as Error).message}`];
-          screens.push({ instance: owner, title: names.get(owner) ?? owner, targets: ids, chars: part[0].length, included: true, error: (e as Error).message });
+        } else {
+          const part = [`${head}. This screen could not read them: ${got.error}`];
+          screens.push({ instance: owner, title: names.get(owner) ?? owner, targets: ids, chars: part[0].length, included: true, error: got.error });
           parts.push(part);
         }
       }
@@ -951,6 +941,75 @@ export class Reads {
       } else for (const p of parts) lines.push('', ...p);
       if (deletedLine) lines.push('', deletedLine);
       return { base, link, from: c.from, ...(c.label ? { label: c.label } : {}), screens, deleted, ...(large ? { large: true } : {}), text: lines.join('\n') };
+    });
+  }
+
+  /**
+   * 한 화면(owner)에 있는 링크 대상들을 그 화면의 좁혀 읽기(project 의 targets)로 읽는다. 화면 하나를 읽지 못해도 다른 화면은 읽도록 던지지 않고
+   * error 로 돌려준다. 플러그인이 바뀌어 그 record 를 좁혀 읽지 못하게 된 때 같은 것이다. readLink 와 readScreenLinks 가 함께 쓴다.
+   */
+  private async projectLinkTargets(
+    tx: DocTx,
+    state: StateView,
+    owner: RecordId,
+    ids: RecordId[],
+    pending: PendingChange[],
+  ): Promise<{ ok: true; removed: boolean; scopeLabel: string; text: string } | { ok: false; error: string }> {
+    try {
+      const { plugin, removed } = await this.conceptPlugin(tx, owner);
+      const files = await pluginFileFacts(tx, state, owner);
+      const got = projectOf(this.engine.runner.call(plugin, 'project', [pluginSnapshot(state, owner, files), { targets: ids }, pluginPending(pending, owner)]));
+      return { ok: true, removed, scopeLabel: got.scopeLabel, text: got.text };
+    } catch (e) {
+      return { ok: false, error: (e as Error).message };
+    }
+  }
+
+  /**
+   * 플러그인 화면이 자기 record 안에 보이는 링크(rawdev 2026-12-11). 화면(instance)의 record 에서 나가는 링크를 돌려준다. record 를 주지 않으면 화면
+   * 전체의 링크를 대상 수만으로(표시를 달 곳을 알려고), 주면 그 record 의 링크를 대상의 글과 함께 돌려준다. 글은 read_concept 의 link 와 같은 좁혀
+   * 읽기이고 화면마다 묶는다. 상태는 메모함과 링크 칸처럼 사람의 화면과 같은 상태(withOthers)이고, 화면에 * 표시를 그리지 않으므로 내 변경은 넘기지
+   * 않는다. 글의 합은 maxChars(기본 LINK_READ_MAX_CHARS)까지이고 넘는 링크는 글 없이 large 와 글자 수만 싣는다. 읽기만 한다.
+   */
+  readScreenLinks(ctx: RequestContext, instance: RecordId, record: RecordId | null = null, opts: { maxChars?: number } = {}): Promise<ScreenLinksRead> {
+    const maxChars = opts.maxChars ?? LINK_READ_MAX_CHARS;
+    return this.tx(ctx, async (tx) => {
+      const state = await this.screenState(tx, ctx.participant);
+      const infos = new Map((await this.engine.instanceInfos(tx)).map((i) => [i.id, i]));
+      const mine = this.links(state).filter((l) => {
+        const from = (l.content as LinkContent).from;
+        return state.get(from)?.owner === instance && (record === null || from === record);
+      });
+      const shown = record === null ? mine.slice(0, SCREEN_LINKS_MAX) : mine;
+      const gone = await this.removedType(tx, state, shown.flatMap((l) => (l.content as LinkContent).targets));
+      let budget = maxChars;
+      const links: ScreenLink[] = [];
+      for (const l of shown) {
+        const c = l.content as LinkContent;
+        const { groups, deleted } = groupLinkTargets(state, c.targets);
+        const screens: ScreenLinkScreen[] = [];
+        for (const [owner, ids] of groups) {
+          const info = infos.get(owner);
+          const screen: ScreenLinkScreen = { instance: owner, title: info?.title ?? owner, plugin: info?.package ?? '', targets: ids };
+          if (record !== null) {
+            const got = await this.projectLinkTargets(tx, state, owner, ids, []);
+            if (got.ok) Object.assign(screen, { ...(got.removed ? { removed: true } : {}), scopeLabel: got.scopeLabel, text: got.text, chars: got.text.length });
+            else Object.assign(screen, { error: got.error, chars: 0 });
+          }
+          screens.push(screen);
+        }
+        const out: ScreenLink = { id: l.id, ...(c.label ? { label: c.label } : {}), from: c.from, screens, deleted: deleted.map((id) => ({ id, type: gone(id) ?? 'record' })) };
+        if (record !== null) {
+          // 링크 하나의 글을 다 싣거나 하나도 싣지 않는다. 링크 칸에서 일부만 보이면 AI 가 읽는 것과 달라 보인다
+          const total = screens.reduce((n, x) => n + (x.chars ?? 0), 0);
+          if (total > budget) {
+            out.large = true;
+            for (const x of screens) delete x.text;
+          } else budget -= total;
+        }
+        links.push(out);
+      }
+      return { base: (await tx.latestRevision())!, instance, record, links, total: mine.length, maxChars };
     });
   }
 
@@ -1979,6 +2038,53 @@ export interface RecordLinksRead {
   record: RecordId;
   outgoing: RecordLinkView[];
   incoming: RecordLinkView[];
+}
+
+/** 플러그인 화면이 화면 전체의 링크를 읽을 때(readScreenLinks 에 record 없이) 싣는 링크의 수. 대상 수만 실어 하나가 작다. */
+export const SCREEN_LINKS_MAX = 1000;
+
+/** 플러그인 화면의 링크 한 화면 몫. record 를 주고 읽었을 때만 scopeLabel, text, chars 가 있다. 읽지 못했으면 error 다. */
+export interface ScreenLinkScreen {
+  instance: RecordId;
+  title: string;
+  /** 그 화면의 플러그인 id(aic.story 같은 것). */
+  plugin: string;
+  targets: RecordId[];
+  removed?: true;
+  scopeLabel?: string;
+  text?: string;
+  chars?: number;
+  error?: string;
+}
+export interface ScreenLink {
+  id: RecordId;
+  label?: string;
+  from: RecordId;
+  screens: ScreenLinkScreen[];
+  deleted: Array<{ id: RecordId; type: string }>;
+  /** 글이 남은 한도를 넘어 싣지 않았다. chars 는 남는다. */
+  large?: true;
+}
+/** readScreenLinks 가 돌려주는 것. total 은 잘라 싣기 전의 링크 수다. */
+export interface ScreenLinksRead {
+  base: RevisionId;
+  instance: RecordId;
+  record: RecordId | null;
+  links: ScreenLink[];
+  total: number;
+  maxChars: number;
+}
+
+/** 링크의 대상을 화면마다 묶는다. 차례는 대상 목록에서 그 화면이 처음 나온 차례다. 그 상태에 없는 대상은 deleted 로 뺀다. */
+function groupLinkTargets(state: StateView, targets: RecordId[]): { groups: Map<RecordId, RecordId[]>; deleted: RecordId[] } {
+  const groups = new Map<RecordId, RecordId[]>();
+  const deleted: RecordId[] = [];
+  for (const t of targets) {
+    const owner = state.get(t)?.owner;
+    if (!owner) deleted.push(t);
+    else groups.set(owner, [...(groups.get(owner) ?? []), t]);
+  }
+  return { groups, deleted };
 }
 
 /** 링크 칸의 한 줄. "lnk3 "전투 자료" from s3: n5, n7 in p2 "마인드맵"; s9 in p1 "스토리"". 지워진 대상은 (deleted) 를 붙인다. */
