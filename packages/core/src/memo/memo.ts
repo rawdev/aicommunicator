@@ -1,11 +1,12 @@
-// 코어 메모함과 작업 의도(029), 작업 개요(draft_work_reading_note.md). 메모, 의도, 개요는 owner 가 없는 코어 record 이고, 코어의 계산기가 바꾼다.
+// 코어 메모함과 작업 의도(029), 작업 개요(draft_work_reading_note.md), 링크(rawdev 2026-12-11). 메모, 의도, 개요, 링크는 owner 가 없는 코어 record 이고,
+// 코어의 계산기가 바꾼다.
 // 플러그인은 이 record 를 받지 않는다. 메모의 글 속 표시는 코어의 파서와 포매터로만 읽고 쓴다.
 import { createHash } from 'node:crypto';
 import { BRIEF_ID, INTENT_ID, isCoreId, type ContentRef, type CoreSegment, type MemoExternal, type RecordId } from '@aic/protocol';
 import { applyTextEdits, readTextEdits, textEditFailText, TEXT_EDITS_MAX, type OperationDescription, type TextEdit, type TextEditChange, type TextEditsResult } from '@aic/plugin-sdk';
 import type { StoredRecord } from '../store/store.ts';
 
-export const CORE_TYPES: ReadonlySet<string> = new Set(['memo', 'intent', 'brief']);
+export const CORE_TYPES: ReadonlySet<string> = new Set(['memo', 'intent', 'brief', 'link']);
 /** 코어가 뽑은 참조를 색인에 남길 때의 추출기 버전. */
 export const CORE_EXTRACTOR = 'aic.core@1';
 
@@ -122,6 +123,22 @@ export interface IntentContent {
   text: string;
 }
 
+/**
+ * 링크의 내용(rawdev 2026-12-11). 화면의 record 하나(from)가 같은 작업의 다른 record 묶음(targets, 여러 화면에 걸쳐도 된다)을 가리킨다. AI 가
+ * read_concept 의 link 로 그 묶음만 한 번에 읽어 토큰을 덜 쓰게 하려는 것이다. 메모의 표시처럼 무른 참조라 대상이 나중에 지워져도 링크는 남는다.
+ * 대상 아래의 record 까지 가리키는 방법(subtree)은 두지 않았다. 코어가 플러그인의 계층을 알 일반적인 방법이 없어서다(rawdev 2026-12-11).
+ */
+export interface LinkContent {
+  from: RecordId;
+  targets: RecordId[];
+  /** 사람과 AI 가 보는 짧은 이름. 없으면 칸이 없다. */
+  label?: string;
+}
+
+/** 링크 하나의 대상 수와 이름의 길이(글자) 한도. */
+export const LINK_TARGETS_MAX = 100;
+export const LINK_LABEL_MAX = 100;
+
 /** 작업 개요의 내용. 작업 의도처럼 평문이다(draft_work_reading_note.md 3절). */
 export interface BriefContent {
   text: string;
@@ -226,8 +243,15 @@ export function plainCoreText(segments: CoreSegment[], removedType: (id: RecordI
     .join('');
 }
 
-/** 코어 record 의 참조. 메모의 표시는 늘 무른 참조다(029 6절). 의도와 작업 개요는 평문이라 참조가 없다. */
+/** 코어 record 의 참조. 메모의 표시와 링크는 늘 무른 참조다(029 6절). 의도와 작업 개요는 평문이라 참조가 없다. */
 export function coreRefs(rec: { id: RecordId; type: string; content: unknown }): ContentRef[] {
+  if (rec.type === 'link') {
+    const c = rec.content as LinkContent | null;
+    if (!c) return [];
+    const out: ContentRef[] = [{ from: rec.id, to: c.from, kind: 'link_from', soft: true }];
+    for (const t of [...new Set(c.targets ?? [])]) out.push({ from: rec.id, to: t, kind: 'link_target', soft: true });
+    return out;
+  }
   if (rec.type !== 'memo') return [];
   const out: ContentRef[] = [];
   const seen = new Set<string>();
@@ -246,13 +270,27 @@ export function memoTargets(content: unknown): RecordId[] {
   return [...new Set(text.flatMap((s) => (typeof s === 'string' ? [] : [s.ref])))];
 }
 
+/** 링크가 가리키는 record(출발과 대상). 메모의 memoTargets 처럼 존재 검사와 지워진 대상 찾기가 쓴다. */
+export function linkRecords(content: unknown): RecordId[] {
+  const c = content as LinkContent | null;
+  if (!c || typeof c.from !== 'string') return [];
+  return [...new Set([c.from, ...(Array.isArray(c.targets) ? c.targets : [])])];
+}
+
+/** 코어 record 가 가리키는 record. 메모는 표시의 대상, 링크는 출발과 대상이다. 의도와 작업 개요는 없다. */
+export function coreTargets(rec: { type: string; content: unknown }): RecordId[] {
+  if (rec.type === 'memo') return memoTargets(rec.content);
+  if (rec.type === 'link') return linkRecords(rec.content);
+  return [];
+}
+
 /** 코어 조작이 보는 상태. 같은 요청의 앞 조작이 만든 임시 이름의 record 도 든다. */
 export type CoreState = Map<RecordId, Pick<StoredRecord, 'id' | 'type' | 'owner' | 'content'>>;
 
 export interface CoreChange {
   id: RecordId;
-  type: 'memo' | 'intent' | 'brief';
-  after: MemoContent | IntentContent | BriefContent | null;
+  type: 'memo' | 'intent' | 'brief' | 'link';
+  after: MemoContent | IntentContent | BriefContent | LinkContent | null;
   prefix?: string;
 }
 
@@ -268,6 +306,11 @@ export interface CoreHelpers {
    * `[철수](n1, deleted node)` 그대로 적어 찾기가 AI 가 읽은 글과 맞게 하려고 쓴다. ids 를 한 번에 읽어 두고 동기로 묻는다.
    */
   removedType(ids: RecordId[]): Promise<(id: RecordId) => string | null>;
+  /**
+   * 링크의 대상이 될 수 있는지. 그 record 의 화면 플러그인이 좁혀 읽기(project 의 scope)로 그 record 를 읽을 수 있어야 한다. read_concept 의 link 가
+   * 그 읽기로 대상을 싣기 때문이다. 읽지 못하면 플러그인의 거절 글을 돌려주고, 읽으면 null 이다.
+   */
+  narrowRead(id: RecordId): Promise<string | null>;
   tempNames: string[];
 }
 
@@ -320,6 +363,56 @@ function needMemo(state: CoreState, id: unknown): Pick<StoredRecord, 'id' | 'typ
   if (!r) throw new CoreReject('TARGET_NOT_FOUND', `Cannot find memo ${id}`);
   if (!(r.type === 'memo' && r.owner === null)) throw new CoreReject('INVALID_INPUT', `${id} is not a memo`);
   return r;
+}
+
+/** 링크가 가리킬 수 있는 record 인가. 화면(플러그인)의 record 만이다. 코어 record, 인스턴스, 화면 그룹은 안 된다(메모의 표시와 같다). */
+function linkable(state: CoreState, id: RecordId, what: string): Pick<StoredRecord, 'id' | 'type' | 'owner' | 'content'> {
+  const r = state.get(id);
+  if (r && (isCoreRecord(r) || r.type === 'instance' || r.owner === null)) throw new CoreReject('INVALID_INPUT', `A link ${what} cannot be a core record, a screen or a screen group: ${id}`, 'link_core_record');
+  if (isCoreId(id)) throw new CoreReject('INVALID_INPUT', `A link ${what} cannot be a core record: ${id}`, 'link_core_record');
+  if (!r) throw new CoreReject('TARGET_NOT_FOUND', `Cannot find ${id}, the link ${what}`);
+  return r;
+}
+
+/** 링크의 대상 목록 입력. 같은 id 는 하나로 줄이고, 출발 record 는 넣지 않는다. 대상마다 그 화면이 좁혀 읽을 수 있어야 한다. */
+async function linkTargetsInput(state: CoreState, value: unknown, from: RecordId, h: CoreHelpers): Promise<RecordId[]> {
+  if (!Array.isArray(value) || value.length === 0 || !value.every((x) => typeof x === 'string' && x !== '')) {
+    throw new CoreReject('INVALID_INPUT', 'targets must be a non-empty list of record ids, such as ["s3", "n5"]', 'link_targets_invalid');
+  }
+  const ids = [...new Set(value as string[])];
+  if (ids.length > LINK_TARGETS_MAX) throw new CoreReject('RESOURCE_LIMIT', `A link has up to ${LINK_TARGETS_MAX} targets, and this list has ${ids.length}. Make more than one link`, 'link_targets_too_many');
+  if (ids.includes(from)) throw new CoreReject('INVALID_INPUT', `${from} is the record the link starts from, so it cannot be a target too`, 'link_targets_invalid');
+  for (const id of ids) {
+    linkable(state, id, 'target');
+    const why = await h.narrowRead(id);
+    if (why !== null) throw new CoreReject('INVALID_INPUT', `${id} cannot be a link target, because its screen cannot read it in a narrowed read: ${why}. Point to a record its screen reads with scope (for example the scene or node that holds it)`, 'link_target_unreadable');
+  }
+  return ids;
+}
+
+/** 링크의 이름 입력. 빼거나 빈 글이면 이름이 없다. */
+function linkLabelInput(input: Record<string, unknown>, h: CoreHelpers): string | null {
+  const v = input.label;
+  if (v === undefined || v === null) return null;
+  if (typeof v !== 'string') throw new CoreReject('INVALID_INPUT', 'label must be text');
+  const t = v.trim();
+  if (t === '') return null;
+  if (h.tempNames.includes(t)) throw new CoreReject('INVALID_INPUT', `"${t}" is the same as a temporary name in this request, so it cannot be written as text`);
+  if ([...t].length > LINK_LABEL_MAX) throw new CoreReject('INVALID_INPUT', `label is up to ${LINK_LABEL_MAX} characters`, 'link_label_too_long');
+  return t;
+}
+
+function needLink(state: CoreState, id: unknown): Pick<StoredRecord, 'id' | 'type' | 'owner' | 'content'> {
+  if (typeof id !== 'string' || id === '') throw new CoreReject('INVALID_INPUT', 'A link id is required');
+  const r = state.get(id);
+  if (!r) throw new CoreReject('TARGET_NOT_FOUND', `Cannot find link ${id}`);
+  if (!(r.type === 'link' && r.owner === null)) throw new CoreReject('INVALID_INPUT', `${id} is not a link`);
+  return r;
+}
+
+/** 요약에 쓰는 링크 한 줄. "lnk3 "전투 자료": s3 -> n5, n7". */
+function linkLine(id: string, c: LinkContent): string {
+  return `${id}${c.label ? ` "${short(c.label)}"` : ''}: ${c.from} -> ${c.targets.join(', ')}`;
 }
 
 const short = (s: string) => (s.length > 40 ? `${s.slice(0, 40)}...` : s);
@@ -419,6 +512,30 @@ export async function planCore(
       }
       return { changes: [{ id: r.id, type: 'memo', after: null }], summary: `Memo deleted (${r.id}): ${quote((r.content as MemoContent).text)}` };
     }
+    case 'core.link.add': {
+      // 링크(rawdev 2026-12-11). 메모처럼 커서와 상관없이 쓴다. 출발과 대상은 쓸 때 있어야 하고, 나중에 지워지면 무른 참조로 남는다
+      if (typeof input.from !== 'string' || input.from === '') throw new CoreReject('INVALID_INPUT', 'from must be the id of the record the link starts from');
+      const from = linkable(state, input.from, 'start (from)').id;
+      const targets = await linkTargetsInput(state, input.targets, from, h);
+      const label = linkLabelInput(input, h);
+      const after: LinkContent = { from, targets, ...(label ? { label } : {}) };
+      const id = step.as ?? `$~${stepIndex}.0`;
+      return { changes: [{ id, type: 'link', prefix: 'lnk', after }], summary: `Link added (${linkLine(id, after)})` };
+    }
+    case 'core.link.update': {
+      const r = needLink(state, input.link);
+      const was = r.content as LinkContent;
+      if (input.from !== undefined) throw new CoreReject('INVALID_INPUT', 'The start (from) of a link does not change. Make a new link and remove this one', 'link_from_not_editable');
+      if (input.targets === undefined && input.label === undefined) throw new CoreReject('INVALID_INPUT', 'Give targets or label to change');
+      const targets = input.targets === undefined ? was.targets : await linkTargetsInput(state, input.targets, was.from, h);
+      const label = input.label === undefined ? (was.label ?? null) : linkLabelInput(input, h);
+      const after: LinkContent = { from: was.from, targets, ...(label ? { label } : {}) };
+      return { changes: [{ id: r.id, type: 'link', after }], summary: `Link changed (${linkLine(r.id, after)})` };
+    }
+    case 'core.link.remove': {
+      const r = needLink(state, input.link);
+      return { changes: [{ id: r.id, type: 'link', after: null }], summary: `Link deleted (${linkLine(r.id, r.content as LinkContent)})` };
+    }
     case 'core.intent.set': {
       const text = textInput(input, 'text', 'The work intent', h, true);
       const cur = state.get(INTENT_ID);
@@ -494,6 +611,26 @@ export const CORE_OPERATION_DESCRIPTIONS: OperationDescription[] = [
     op: 'core.memo.remove',
     input: { memo: 'Memo id', confirm: 'When there are stickers, the list of sticker ids received in the warning' },
     summary: 'Deletes a memo. If it has stickers, it is rejected and you get their list. Tell the person and get confirmation, then send again with the list in confirm',
+  },
+  {
+    op: 'core.link.add',
+    input: {
+      from: 'Id of the record the link starts from, in any screen of this work',
+      targets: `List of record ids the link points to, up to ${LINK_TARGETS_MAX}; they may be in several screens. Each must be a record its screen reads with scope in read_concept (for a story, a scene; for a tree or mind map, a node)`,
+      label: `Optional short name that the person and you see, up to ${LINK_LABEL_MAX} characters`,
+    },
+    summary:
+      'Makes a link from one record to a set of records in this work, so that read_concept with link reads just that set at once. Like memos, it needs no cursor and works from any screen. A deleted target stays in the link and reads as deleted',
+  },
+  {
+    op: 'core.link.update',
+    input: { link: 'Link id', targets: 'Optional. The new full list of targets, as in core.link.add', label: 'Optional. The new name; empty text removes it' },
+    summary: 'Changes the targets or the name of a link. The start (from) does not change',
+  },
+  {
+    op: 'core.link.remove',
+    input: { link: 'Link id' },
+    summary: 'Deletes a link. The records it pointed to do not change',
   },
   {
     op: 'core.intent.set',

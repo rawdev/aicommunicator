@@ -51,7 +51,7 @@ import { Cursors, type CursorParty, type RequestConnection } from '../cursor/cur
 import { Presence } from '../cursor/presence.ts';
 import { REMOTE_PREFIX } from '../auth/participants.ts';
 import { History, snapshotOf, toPendingChange, type StateView } from '../history/history.ts';
-import { causeOps, CORE_EXTRACTOR, CORE_OPERATION_DESCRIPTIONS, CoreReject, coreRefs, isCoreRecord, memoTargets, planCore, type CoreState } from '../memo/memo.ts';
+import { causeOps, CORE_EXTRACTOR, CORE_OPERATION_DESCRIPTIONS, CoreReject, coreRefs, coreTargets, isCoreRecord, planCore, type CoreState } from '../memo/memo.ts';
 import { CorrectionError, Merge, type MergeResult } from '../merge/merge.ts';
 import { ownerRef, RefIndex } from '../refindex/refindex.ts';
 import { PluginCallError, pluginRequires, runsOnThisOs, type LoadedPlugin, type PluginExample, type PluginRequires, type PluginRunner } from '../runner/runner.ts';
@@ -2029,6 +2029,14 @@ export class Engine {
               const types = gone.length ? await tx.lastTypesOf(gone) : new Map<RecordId, string>();
               return (id) => (cand.has(id) ? null : (types.get(id) ?? 'target'));
             },
+            // 링크의 대상은 그 화면이 좁혀 읽을 수 있어야 한다. read_concept 의 link 가 그 읽기로 싣기 때문이다. 읽기만 하므로 낮은 코드로도 된다
+            narrowRead: async (id) => {
+              const owner = cand.get(id)?.owner;
+              if (!owner) return `${id} is not a record of a screen`;
+              const state = owner === instance ? pluginState() : pluginSnapshot(cand, owner);
+              const res = this.runner.call(await plugin(owner, 'read'), 'project', [state, { target: id }, []]);
+              return 'error' in res ? res.summary : null;
+            },
           });
         } catch (e) {
           // 입력의 모양이 틀린 거절(칸이 비었거나 모르는 조작)에는 온전한 모양을 읽는 방법을 붙인다. 찾아 바꾸기가 맞지 않은 것 같은 거절은 그대로다
@@ -2176,10 +2184,19 @@ export class Engine {
       if (c.after === null) continue;
       const rec = { id: c.record, type: c.type, owner: c.owner, content: c.after };
       if (isCoreRecord(rec)) {
-        for (const t of memoTargets(c.after)) {
+        // 링크도 메모처럼 바꿀 때 가리키는 record 가 모두 있어야 한다. 지워진 대상은 대상 목록에서 빼거나 되살린 뒤 고친다
+        const link = rec.type === 'link';
+        for (const t of coreTargets(rec)) {
           const target = cand.get(t);
-          if (!target) throw new AicError('TARGET_NOT_FOUND', `${t} that the mark in memo ${c.record} points to does not exist. Change the mark to plain text or restore the target, then edit`);
-          if (isCoreRecord(target) || target.type === 'instance' || isGroupRecord(target)) throw new AicError('INVALID_INPUT', `A mark in a memo cannot point to a core record: ${t}`);
+          if (!target) {
+            throw new AicError(
+              'TARGET_NOT_FOUND',
+              link
+                ? `${t} that link ${c.record} points to does not exist. Leave it out of targets or restore it, then change the link`
+                : `${t} that the mark in memo ${c.record} points to does not exist. Change the mark to plain text or restore the target, then edit`,
+            );
+          }
+          if (isCoreRecord(target) || target.type === 'instance' || isGroupRecord(target)) throw new AicError('INVALID_INPUT', link ? `A link cannot point to a core record: ${t}` : `A mark in a memo cannot point to a core record: ${t}`);
         }
         continue;
       }

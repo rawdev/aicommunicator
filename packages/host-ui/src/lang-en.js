@@ -1489,4 +1489,13 @@ globalThis.AIC_LANG_EN = {
   '폴더가 아니라 파일입니다': 'It is a file, not a folder',
   '키나 비밀번호가 들 수 있는 파일이라 받지 않았습니다(.env, 키 파일, .git 이나 .ssh 같은 폴더 안의 파일). 비밀이 없는 파일이면 이름을 바꿔 다시 넣습니다':
     'The file may hold keys or passwords, so it was refused (.env, key files, files in folders such as .git or .ssh). If it holds no secret, rename it and add it again',
+  // ---- 링크 칸(rawdev 2026-12-11) ----
+  '링크': 'Links',
+  'show|링크': 'Link',
+  '화면에서 고른 것에 AI 가 만든 링크입니다. 대상을 누르면 그 화면에서 가리킵니다': 'Links the AI made on what you picked on the screen. Click a target to point to it on its screen',
+  '{record} 에서 나가는 링크': 'Links from {record}',
+  '{record} 를 가리키는 링크': 'Links to {record}',
+  '이름 없는 링크': 'Unnamed link',
+  '지워진 {type}': 'Deleted {type}',
+  '{screen} 화면에서 {record} 를 가리킵니다': 'Points to {record} on the {screen} screen',
 };

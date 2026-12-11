@@ -52,8 +52,10 @@ import {
   sniffImage,
   type BriefContent,
   type IntentContent,
+  type LinkContent,
   type MemoContent,
 } from '../memo/memo.ts';
+import { READ_CONTENT_LIMITS } from '../concept/concept.ts';
 import { COMMON, pairKey, type ChangeRow, type DocTx, type RevisionRow, type StoredRecord } from '../store/store.ts';
 import { counted } from '../plural.ts';
 
@@ -783,6 +785,11 @@ export class Reads {
       lines.push(...headline);
       // 빈 칸(내 변경, 다른 참여자의 변경, 알림, 부딪힘)은 싣지 않고 이 줄에 그렇다고 적는다(2026-12-10)
       lines.push(CONCEPT_MARK_LINE, '', marks.size ? relayWrapped(projected.text) : projected.text, '');
+      // 이 화면의 record 에서 나가는 링크(rawdev 2026-12-11). 플러그인이 그린 글은 record 마다 나뉘지 않아 그 record 아래에 끼우지 못하므로 개념 글 뒤에 한 칸으로 둔다
+      if (!opts.forScreen) {
+        const out = await this.linkLines(tx, view, id, inScope);
+        if (out.length) lines.push(...out, '');
+      }
       const memoMode: MemoMode = opts.memos ?? (inScope ? 'scope' : this.memos(view).length <= MEMO_FULL_MAX ? 'all' : 'count');
       // 메모 칸을 고르지 않았으면 메모마다 글의 처음만 싣는다(rawdev 2026-12-09). 글 전체는 AI 가 memos 를 골라 달라고 할 때만이다
       if (opts.forScreen) lines.push('Memo box: the screen reads it with readMemos', '');
@@ -843,6 +850,148 @@ export class Reads {
         ...outside,
         ...(briefLine ? { briefLine } : {}),
       };
+    });
+  }
+
+  /** 작업의 링크(코어 record link), id 차례. */
+  private links(state: StateView): StoredRecord[] {
+    return [...state.values()].filter((r) => r.type === 'link' && isCoreRecord(r)).sort((a, b) => byNumber(a.id, b.id));
+  }
+
+  /** 화면 id 와 이름. 링크의 대상을 화면마다 묶어 적을 때 쓴다. 이름이 없으면 패키지다. */
+  private async screenNames(tx: DocTx): Promise<Map<RecordId, string>> {
+    return new Map((await this.engine.instanceInfos(tx)).map((i) => [i.id, i.title]));
+  }
+
+  /**
+   * read_concept 의 링크 칸(rawdev 2026-12-11). 이 화면(instance)의 record 에서 나가는 링크를 한 줄씩 적는다. 범위가 있으면 범위가 보인 record 의
+   * 것만이다. 대상은 화면마다 묶고, 지워진 대상은 (deleted) 를 붙인다. 링크가 많아도 AI 의 읽기를 다 차지하지 않게 LINK_LINES_MAX 개까지만 적는다.
+   */
+  private async linkLines(tx: DocTx, state: StateView, instance: RecordId, inScope: Set<RecordId> | null): Promise<string[]> {
+    const mine = this.links(state).filter((l) => {
+      const from = (l.content as LinkContent).from;
+      return state.get(from)?.owner === instance && (!inScope || inScope.has(from));
+    });
+    if (!mine.length) return [];
+    const names = await this.screenNames(tx);
+    const shown = mine.slice(0, LINK_LINES_MAX);
+    const lines = [`Links from this screen (${counted(mine.length, 'link')}). Read the records a link points to with read_concept link`];
+    for (const l of shown) lines.push(`- ${linkSummaryLine(l.id, l.content as LinkContent, state, names)}`);
+    if (mine.length > shown.length) lines.push(`- and ${mine.length - shown.length} more. Read a narrower scope to see them`);
+    return lines;
+  }
+
+  /**
+   * 링크가 가리키는 record 를 한 번에 읽는다(MCP read_concept 의 link, rawdev 2026-12-11). 대상을 화면마다 묶어 그 화면의 좁혀 읽기(project 의 scope)로
+   * 읽고, 화면마다 머리 줄을 단다. 지워진 대상은 한 줄로 적는다. 읽은 글이 maxChars 를 넘으면 싣지 않고 화면마다 대상 수와 글자 수, 화면 하나씩 읽는
+   * 방법을 적는다. instance 를 주면 그 화면의 대상만 읽는다. 상태는 read_concept 와 같은 AI 의 상태다.
+   */
+  readLink(ctx: RequestContext, link: RecordId, instance: RecordId | null = null, opts: { maxChars?: number } = {}): Promise<RecordLinkRead> {
+    const maxChars = opts.maxChars ?? LINK_READ_MAX_CHARS;
+    return this.tx(ctx, async (tx) => {
+      this.engine.cursors.reread(ctx.documentId, ctx.participant, ctx.connection);
+      const view = await this.engine.history.view(tx, ctx.participant);
+      const base = (await tx.latestRevision())!;
+      const rec = view.get(link);
+      if (!rec || rec.type !== 'link' || !isCoreRecord(rec)) {
+        const was = await tx.lastTypeOf(link);
+        throw new AicError('TARGET_NOT_FOUND', was === 'link' && !rec ? `Link ${link} was deleted` : `Cannot find link ${link}`);
+      }
+      const c = rec.content as LinkContent;
+      const names = await this.screenNames(tx);
+      const gone = await this.removedType(tx, view, [c.from, ...c.targets]);
+      // 화면마다 묶는다. 차례는 대상 목록에서 그 화면이 처음 나온 차례다
+      const groups = new Map<RecordId, RecordId[]>();
+      const deleted: RecordId[] = [];
+      for (const t of c.targets) {
+        const owner = view.get(t)?.owner;
+        if (!owner) deleted.push(t);
+        else groups.set(owner, [...(groups.get(owner) ?? []), t]);
+      }
+      if (instance !== null && !groups.has(instance)) {
+        throw new AicError('INVALID_INPUT', `Link ${link} has no target in ${instance}. Its screens are ${[...groups.keys()].join(', ') || 'none (every target is deleted)'}`);
+      }
+      const myPending = (await this.engine.history.pendingRevisions(tx, ctx.participant)).map(toPendingChange);
+      const screens: RecordLinkRead['screens'] = [];
+      const parts: string[][] = [];
+      for (const [owner, ids] of groups) {
+        if (instance !== null && owner !== instance) continue;
+        const head = `Screen ${owner} "${names.get(owner) ?? owner}": ${ids.join(', ')}`;
+        try {
+          const { plugin, removed } = await this.conceptPlugin(tx, owner);
+          const files = await pluginFileFacts(tx, view, owner);
+          const got = projectOf(this.engine.runner.call(plugin, 'project', [pluginSnapshot(view, owner, files), { targets: ids }, pluginPending(myPending, owner)]));
+          const part = [`${head}${removed ? ' (removed screen)' : ''}. ${got.scopeLabel}`, got.text];
+          screens.push({ instance: owner, title: names.get(owner) ?? owner, targets: ids, chars: part.join('\n').length, included: true });
+          parts.push(part);
+        } catch (e) {
+          // 화면 하나를 읽지 못해도 다른 화면은 읽는다. 플러그인이 바뀌어 그 record 를 좁혀 읽지 못하게 된 때 같은 것이다
+          const part = [`${head}. This screen could not read them: ${(e as Error).message}`];
+          screens.push({ instance: owner, title: names.get(owner) ?? owner, targets: ids, chars: part[0].length, included: true, error: (e as Error).message });
+          parts.push(part);
+        }
+      }
+      const fromLine = `From ${c.from}${view.has(c.from) ? ` in ${view.get(c.from)!.owner}` : ` (deleted ${gone(c.from) ?? 'record'})`}`;
+      const head = `Link ${link}${c.label ? ` "${c.label}"` : ''}, work ${ctx.documentId}, base revision ${base}. ${fromLine}; ${counted(c.targets.length, 'target')} in ${counted(groups.size, 'screen')}${instance ? `, reading ${instance} only` : ''}`;
+      const deletedLine = deleted.length && instance === null ? `Deleted targets: ${deleted.map((t) => `${t} (deleted ${gone(t) ?? 'record'})`).join(', ')}` : null;
+      const total = screens.reduce((n, x) => n + x.chars, 0);
+      const lines = [head];
+      let large = false;
+      // 크면 싣지 않고 나눠 읽는 방법을 적는다. 화면 하나만 읽는데도 크면 대상 하나씩 scope 로 읽게 한다
+      if (total > maxChars && (instance === null ? screens.length > 0 : screens[0].targets.length > 1)) {
+        large = true;
+        for (const x of screens) x.included = false;
+        lines.push(`The records come to ${total.toLocaleString('en-US')} characters, more than one read holds (${maxChars.toLocaleString('en-US')}), so they are not included.`);
+        for (const x of screens) lines.push(`- ${x.instance} "${x.title}": ${x.targets.join(', ')} (${counted(x.targets.length, 'target')}, ${x.chars.toLocaleString('en-US')} characters)`);
+        lines.push(
+          instance === null
+            ? `Read one screen at a time with read_concept { link: "${link}", instance: "<screen>" }, or one record with read_concept { instance, scope }.`
+            : `Read one record at a time with read_concept { instance: "${instance}", scope: "<id>" }.`,
+        );
+      } else for (const p of parts) lines.push('', ...p);
+      if (deletedLine) lines.push('', deletedLine);
+      return { base, link, from: c.from, ...(c.label ? { label: c.label } : {}), screens, deleted, ...(large ? { large: true } : {}), text: lines.join('\n') };
+    });
+  }
+
+  /**
+   * 사람 화면의 링크 칸(rawdev 2026-12-11). 그 record 에서 나가는 링크와 그 record 를 가리키는 링크를 돌려준다. 상태는 메모함처럼 사람의 화면과 같은
+   * 상태(withOthers)다. record 마다 화면과 이름(그 화면 플러그인의 resolveTarget)을 붙인다. 이름을 묻지 못하면 id 다.
+   */
+  readRecordLinks(ctx: RequestContext, record: RecordId): Promise<RecordLinksRead> {
+    return this.tx(ctx, async (tx) => {
+      const state = await this.screenState(tx, ctx.participant);
+      const all = this.links(state);
+      const outgoing = all.filter((l) => (l.content as LinkContent).from === record);
+      const incoming = all.filter((l) => (l.content as LinkContent).targets.includes(record));
+      const names = await this.screenNames(tx);
+      const ids = new Set<RecordId>();
+      for (const l of [...outgoing, ...incoming]) for (const id of [(l.content as LinkContent).from, ...(l.content as LinkContent).targets]) ids.add(id);
+      const gone = await this.removedType(tx, state, [...ids]);
+      const labels = new Map<RecordId, string>();
+      const plugins = new Map<RecordId, LoadedPlugin | null>();
+      for (const id of ids) {
+        const owner = state.get(id)?.owner;
+        if (!owner) continue;
+        if (!plugins.has(owner)) plugins.set(owner, await this.conceptPlugin(tx, owner).then((p) => p.plugin, () => null));
+        const plugin = plugins.get(owner);
+        if (!plugin) continue;
+        try {
+          const found = this.engine.runner.call(plugin, 'resolveTarget', [pluginSnapshot(state, owner), { id }]);
+          if (found.found && found.label) labels.set(id, found.label);
+        } catch {
+          // 이름은 보기 편하게 하려는 것이라 묻지 못하면 id 로 둔다
+        }
+      }
+      const end = (id: RecordId): RecordLinkEnd => {
+        const owner = state.get(id)?.owner ?? null;
+        return owner ? { id, instance: owner, screen: names.get(owner) ?? owner, label: labels.get(id) ?? id, deleted: false } : { id, instance: null, screen: null, label: id, deleted: true, type: gone(id) ?? 'record' };
+      };
+      const view = (l: StoredRecord): RecordLinkView => {
+        const c = l.content as LinkContent;
+        return { id: l.id, ...(c.label ? { label: c.label } : {}), from: end(c.from), targets: c.targets.map(end) };
+      };
+      return { base: (await tx.latestRevision())!, record, outgoing: outgoing.map(view), incoming: incoming.map(view) };
     });
   }
 
@@ -1785,6 +1934,59 @@ export const CREATED_IDS_MAX = 10;
  * 글의 처음만이다(memoBriefLine).
  */
 export const MEMO_FULL_MAX = 50;
+/** read_concept 의 링크 칸에 적는 링크의 수(rawdev 2026-12-11). 메모 칸의 MEMO_FULL_MAX 와 같다. */
+export const LINK_LINES_MAX = MEMO_FULL_MAX;
+/**
+ * read_concept 의 link 가 한 번에 싣는 글자 수(rawdev 2026-12-11). 넘으면 싣지 않고 화면마다 나눠 읽게 한다. 기존의 큰 읽기 한도인 read_content 의
+ * 글 한도(READ_CONTENT_LIMITS.textChars)를 따른다.
+ */
+export const LINK_READ_MAX_CHARS = READ_CONTENT_LIMITS.textChars;
+
+/** read_concept 의 link 가 돌려주는 것. screens 는 화면마다 읽은 대상과 글자 수이고, large 면 글을 싣지 않았다. */
+export interface RecordLinkRead {
+  base: RevisionId;
+  link: RecordId;
+  from: RecordId;
+  label?: string;
+  screens: Array<{ instance: RecordId; title: string; targets: RecordId[]; chars: number; included: boolean; error?: string }>;
+  deleted: RecordId[];
+  large?: true;
+  text: string;
+}
+
+/** 사람 화면의 링크 칸이 보이는 링크의 한쪽 끝. 지워졌으면 화면이 없고 type 은 마지막 종류다. */
+export interface RecordLinkEnd {
+  id: RecordId;
+  instance: RecordId | null;
+  screen: string | null;
+  label: string;
+  deleted: boolean;
+  type?: string;
+}
+export interface RecordLinkView {
+  id: RecordId;
+  label?: string;
+  from: RecordLinkEnd;
+  targets: RecordLinkEnd[];
+}
+export interface RecordLinksRead {
+  base: RevisionId;
+  record: RecordId;
+  outgoing: RecordLinkView[];
+  incoming: RecordLinkView[];
+}
+
+/** 링크 칸의 한 줄. "lnk3 "전투 자료" from s3: n5, n7 in p2 "마인드맵"; s9 in p1 "스토리"". 지워진 대상은 (deleted) 를 붙인다. */
+export function linkSummaryLine(id: RecordId, c: LinkContent, state: StateView, names: ReadonlyMap<RecordId, string>): string {
+  const groups = new Map<string, RecordId[]>();
+  for (const t of c.targets) {
+    const owner = state.get(t)?.owner ?? '';
+    groups.set(owner, [...(groups.get(owner) ?? []), t]);
+  }
+  const parts = [...groups].map(([owner, ids]) => (owner ? `${ids.join(', ')} in ${owner} "${names.get(owner) ?? owner}"` : `${ids.join(', ')} (deleted)`));
+  return `${id}${c.label ? ` "${c.label}"` : ''} from ${c.from}${state.has(c.from) ? '' : ' (deleted)'}: ${parts.join('; ')}`;
+}
+
 /** read_memos 한 쪽의 기본 메모 수와 최대(032 26절). */
 export const MEMO_PAGE_DEFAULT = 50;
 export const MEMO_PAGE_MAX = 200;

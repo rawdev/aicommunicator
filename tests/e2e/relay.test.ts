@@ -265,7 +265,7 @@ class FakeNode {
 
 async function hostHarness(t: Awaited<ReturnType<typeof relayCore>>, language: 'ko' | 'en' = 'ko') {
   const code = [
-    'let screenGen = 0; let renderTokens = new Map(); let renderedRevs = new Set(); let drawnRev = null; function dropScreenPick() {}',
+    'let screenGen = 0; let renderTokens = new Map(); let renderedRevs = new Set(); let drawnRev = null; function dropScreenPick() {} function showRecordLinks() {}',
     slice('// 화면의 진행 중인 relayCall', '\n// 화면에서 고르기만 하고 보내지 않은 것'),
     slice('async function api(path, init = {}) {', '\nfunction post(msg)'),
     slice('function refusalText(res) {', '\n/** 저장소의 알림(StorageView'),

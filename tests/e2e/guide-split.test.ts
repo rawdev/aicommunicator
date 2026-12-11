@@ -96,7 +96,7 @@ test('옮긴 규칙이 정한 곳에 있다: 도구 설명, 칸 설명, 코어 �
       ['apply_operation.human_words', field('apply_operation', 'human_words'), /Write them only on the request they caused, and do not repeat them on the next request/],
       ['apply_operation.chosen_by_human', field('apply_operation', 'chosen_by_human'), /only when the person answered about this matter, not words they said about something else/],
       ['apply_operation.artifact', field('apply_operation', 'artifact'), /an output is not decided until it is brought in/],
-      ['apply_operation', said('apply_operation'), /core\. operations \(memos, work intent\) work anywhere, also in the same request as plugin operations/],
+      ['apply_operation', said('apply_operation'), /core\. operations \(memos, links, work intent\) work anywhere, also in the same request as plugin operations/],
       // 대화에서
       ['read_selection', said('read_selection'), /If it was picked long ago or does not seem to match the person's words, ask\./],
       ['describe_document', said('describe_document'), /tell the person that screen cannot be used/],

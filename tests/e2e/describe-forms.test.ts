@@ -149,7 +149,7 @@ test('입력이 틀린 거절은 온전한 모양을 읽는 방법을 알린다:
   assert.equal(wrong.error, 'INVALID_INPUT');
   assert.doesNotMatch(wrong.summary, /describe_document operations/);
   const core = await refused([{ op: 'core.memo.nope', input: {} }]);
-  assert.match(core.summary, /^Unknown core operation core\.memo\.nope\. The core operations are core\.memo\.add, core\.memo\.edit, core\.memo\.update, core\.memo\.remove, core\.intent\.set, core\.intent\.edit, core\.brief\.set, core\.brief\.edit\. describe_document lists the operations/);
+  assert.match(core.summary, /^Unknown core operation core\.memo\.nope\. The core operations are core\.memo\.add, core\.memo\.edit, core\.memo\.update, core\.memo\.remove, core\.link\.add, core\.link\.update, core\.link\.remove, core\.intent\.set, core\.intent\.edit, core\.brief\.set, core\.brief\.edit\. describe_document lists the operations/);
   const empty = await refused([{ op: 'core.memo.add', input: { content: '칸 이름이 틀렸다' } }]);
   assert.match(empty.summary, /If you are not sure of the input fields of core\.memo\.add, read its full form with describe_document operations: \["core\.memo\.add"\]$/);
   // 여러 조작이면 몇 번째인지가 앞에 있다

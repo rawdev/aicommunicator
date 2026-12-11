@@ -13,7 +13,7 @@ import { pipeline } from 'node:stream/promises';
 import { canonicalJson, isCoreId, isRevisionId, type ArchiveMoveRequest, type InstanceRefusal, type OperationFail, type OperationOk, type RecordId, type RevisionId } from '@aic/protocol';
 import { AicError, instanceListProblem, instancesRefused, movedInstance, type Engine, type LeaveRefusal, type RequestContext } from '../engine/engine.ts';
 import type { StateView } from '../history/history.ts';
-import { isCoreRecord, memoTargets, type MemoContent } from '../memo/memo.ts';
+import { isCoreRecord, memoTargets, type LinkContent, type MemoContent } from '../memo/memo.ts';
 import { collectFileIds } from '../files/facts.ts';
 import { COMMON, type ChangeRow, type DocTx, type StoredRecord, type WorkFileRow } from '../store/store.ts';
 import { GROUP_PREFIX, GROUP_TYPE, LINK_PACKAGE, nextGroupOrder, type GroupContent, type InstanceContent } from '../switch/editing.ts';
@@ -49,6 +49,8 @@ interface Snapshot {
   owned: StoredRecord[];
   groups: StoredRecord[];
   memos: StoredRecord[];
+  /** 함께 옮길 링크(linkMoves). 원래 작업에서는 지우지 않는다. */
+  links: StoredRecord[];
   files: WorkFileRow[];
   /** 옮길 내용(인스턴스와 소유한 record)의 지문. 2번 앞에 다시 읽어 견준다. */
   digest: string;
@@ -89,6 +91,19 @@ function memoCopy(content: MemoContent, ids: ReadonlyMap<string, string>): MemoC
     else text.push(seg);
   }
   return { ...content, text };
+}
+
+/**
+ * 보관 작업에 넣는 링크의 사본(rawdev 2026-12-11). 메모의 사본처럼 함께 옮긴 record 를 새 id 로 바꾼다. 링크는 대상을 글로 바꿀 수 없으므로 옮기지 않은
+ * 대상은 사본에서 뺀다. 출발과 대상 하나 이상이 함께 옮겨질 때만 사본을 만든다(linkMoves).
+ */
+function linkCopy(content: LinkContent, ids: ReadonlyMap<string, string>): LinkContent {
+  return { ...content, from: ids.get(content.from)!, targets: content.targets.filter((t) => ids.has(t)).map((t) => ids.get(t)!) };
+}
+
+/** 이 링크를 보관 작업으로 함께 옮기나. 출발 record 와 대상 하나 이상이 옮길 record 다. 원래 작업의 링크는 메모처럼 그대로 남는다. */
+function linkMoves(content: LinkContent, ownedIds: ReadonlySet<RecordId>): boolean {
+  return ownedIds.has(content.from) && content.targets.some((t) => ownedIds.has(t));
 }
 
 export class Archives {
@@ -220,13 +235,14 @@ export class Archives {
       for (const ref of refs) if (isCoreId(ref.to) && state.get(ref.to)?.type === 'memo' && isCoreRecord(state.get(ref.to))) memoIds.add(ref.to);
     }
     const memos = [...memoIds].map((id) => state.get(id)!).sort(byId);
+    const links = [...state.values()].filter((r) => r.type === 'link' && isCoreRecord(r) && linkMoves(r.content as LinkContent, ownedIds)).sort(byId);
     const fileIds = new Set<string>();
     for (const r of owned) collectFileIds(r.content, fileIds);
     const files = fileIds.size ? (await tx.workFiles()).filter((f) => fileIds.has(f.id)) : [];
     const digest = createHash('sha256')
       .update(canonicalJson({ instances: moving.map((r) => [r.id, r.content]), owned: owned.map((r) => [r.id, r.type, r.owner, r.content]) }))
       .digest('hex');
-    return { title: doc?.title ?? tx.documentId, instances: moving, owned, groups, memos, files, digest };
+    return { title: doc?.title ?? tx.documentId, instances: moving, owned, groups, memos, links, files, digest };
   }
 
   /**
@@ -392,6 +408,7 @@ export class Archives {
       await tx.insertWorkFile({ ...f, id, keptUnusedAt: null });
     }
     for (const m of snap.memos) ids.set(m.id, await tx.nextId('memo'));
+    for (const l of snap.links) ids.set(l.id, await tx.nextId('lnk'));
     for (const r of snap.owned) ids.set(r.id, await tx.nextId(prefixOf(r.id)));
 
     // 인스턴스는 보관 작업에서 활성이다. 보관 작업은 그 화면을 두고 읽고 고치는 곳이기 때문이다. 처음 만든 보관 작업의 편집 인스턴스는 첫 화면이다
@@ -402,6 +419,7 @@ export class Archives {
     }
     for (const r of snap.owned) changes.push({ record: ids.get(r.id)!, type: r.type, owner: instanceIds.get(r.owner!)!, before: null, after: remap(r.content, ids), position: null });
     for (const m of snap.memos) changes.push({ record: ids.get(m.id)!, type: 'memo', owner: null, before: null, after: memoCopy(m.content as MemoContent, ids) });
+    for (const l of snap.links) changes.push({ record: ids.get(l.id)!, type: 'link', owner: null, before: null, after: linkCopy(l.content as LinkContent, ids) });
 
     const names = snap.instances.map((r) => `${instanceIds.get(r.id)} "${title(r)}" (was ${r.id})`).join(', ');
     const summary = `Moved in ${snap.instances.length} screens from work ${ctx.documentId}: ${names}`;

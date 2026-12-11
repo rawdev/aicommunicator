@@ -289,6 +289,7 @@ function newScreenGeneration(opened = false) {
   renderedRevs = new Set();
   drawnRev = null;
   dropScreenPick();
+  showRecordLinks([]);
   for (const c of relayCallsLive) c.abort();
   relayCallsLive.clear();
   if (opened) relayDeclined.clear();
@@ -2097,12 +2098,14 @@ const METHODS = {
     const where = { kind: 'concept', ...(inst ? { instance: inst } : {}) };
     if (params === null || params === undefined) {
       screenPickAt = null;
+      showRecordLinks([]);
       return postPick(doc, { ...where, pick: null });
     }
     if (typeof params.base !== 'string' || !renderedRevs.has(params.base)) throw new Error(t('고른 것의 기준이 이 화면이 그렸다고 알린 revision 이 아닙니다. 다시 그린 뒤 고릅니다'));
     if (!Array.isArray(params.records)) throw new Error(t('records 는 record id 목록이어야 합니다'));
     // 답을 기다리는 사이 화면이 바뀌어도 지울 수 있게 보내기 전에 적어 둔다
     screenPickAt = { doc, instance: inst };
+    showRecordLinks(params.records);
     return postPick(doc, { ...where, pick: { base: params.base, payload: params.payload, records: params.records } });
   },
   /** 화면에서 가리킨 곳과 사람의 말을 AI 와 나눈다(032 30절 1번). base 는 이 화면이 그렸다고 알린 기준이어야 한다. */
@@ -3784,6 +3787,99 @@ function forgetAiShow() {
 }
 // ---- AI 가 보인 곳 끝 ----
 
+// ---- 링크 칸(rawdev 2026-12-11) ----
+// 사람이 화면에서 record 를 고르면(setPick) 오른쪽 칸 위에 그 record 에서 나가는 링크와 그 record 를 가리키는 링크를 보인다. 링크는 AI 가
+// core.link.add 로 만든다. 사람 버튼은 간단히 둔다는 원칙에 따라 만들고 지우는 버튼은 없다. 대상을 누르면 AI 가 보인 곳(show_on_screen)과 같은
+// 길로 그 화면에서 대상을 가리킨다. 주 화면이 아니면 보기 탭으로 열고, 가리키기를 밝히지 않은 화면은 열기만 한다. 한 번에 RECORD_LINKS_MAX 개의
+// 고른 record 까지 읽는다.
+const linkSectionEl = document.getElementById('linkSection');
+const recordLinksEl = document.getElementById('recordLinks');
+const RECORD_LINKS_MAX = 5;
+/** 링크 칸이 보이는 고른 record 와 그 작업. 고른 것이 없으면 records 가 비어 있다. */
+let linkPicked = { doc: null, records: [] };
+let linkReadSeq = 0;
+
+/** 고른 record 가 바뀌었다. 비우면 칸을 숨긴다. */
+function showRecordLinks(records) {
+  linkPicked = { doc: documentId, records: (records ?? []).filter((r) => typeof r === 'string').slice(0, RECORD_LINKS_MAX) };
+  refreshRecordLinks();
+}
+
+/** 고른 record 의 링크를 다시 읽어 그린다. 늦게 온 응답은 버린다. 링크가 하나도 없으면 칸을 숨긴다. */
+async function refreshRecordLinks() {
+  const mine = ++linkReadSeq;
+  const { doc, records } = linkPicked;
+  if (!doc || doc !== documentId || records.length === 0) {
+    linkSectionEl.hidden = true;
+    recordLinksEl.replaceChildren();
+    return;
+  }
+  const got = [];
+  for (const record of records) {
+    let out;
+    try {
+      out = await api(`/api/documents/${encodeURIComponent(doc)}/record-links?record=${encodeURIComponent(record)}`);
+    } catch {
+      // 옛 코어나 읽지 못한 때는 칸을 그리지 않는다
+      return;
+    }
+    if (mine !== linkReadSeq) return;
+    if (out?.ok && (out.outgoing.length || out.incoming.length)) got.push(out);
+  }
+  if (mine !== linkReadSeq) return;
+  linkSectionEl.hidden = got.length === 0;
+  recordLinksEl.replaceChildren(...got.flatMap(recordLinkGroup));
+}
+
+/** 고른 record 하나의 나가는 링크와 들어오는 링크. */
+function recordLinkGroup(out) {
+  const parts = [];
+  if (out.outgoing.length) {
+    parts.push(h('p', { class: 'meta' }, t('{record} 에서 나가는 링크', { record: out.record })));
+    for (const l of out.outgoing) parts.push(linkItem(l, l.targets));
+  }
+  if (out.incoming.length) {
+    parts.push(h('p', { class: 'meta' }, t('{record} 를 가리키는 링크', { record: out.record })));
+    for (const l of out.incoming) parts.push(linkItem(l, [l.from]));
+  }
+  return parts;
+}
+
+/** 링크 한 줄. 이름(없으면 링크 id)과 누를 수 있는 끝 record 들이다. 지워진 record 는 줄을 그어 보이고 누르지 않는다. */
+function linkItem(link, ends) {
+  return h(
+    'div',
+    { class: 'link-item', 'data-link': link.id },
+    h('div', { class: 'link-name' }, link.label ?? t('이름 없는 링크'), h('span', { class: 'memo-id' }, link.id)),
+    h(
+      'div',
+      { class: 'link-ends' },
+      ends.map((e) =>
+        e.deleted
+          ? h('span', { class: 'gone', title: t('지워진 {type}', { type: e.type ?? 'record' }) }, e.label)
+          : button(e.label, () => goToLinkEnd(link, e), 'btn link-end', { 'data-record': e.id, title: t('{screen} 화면에서 {record} 를 가리킵니다', { screen: e.screen, record: e.id }) }),
+      ),
+    ),
+  );
+}
+
+/** 링크의 끝 record 로 간다. AI 가 보인 곳과 같은 띠와 메시지를 쓴다. 주 화면의 것이 아니면 보기 탭으로 연다. */
+function goToLinkEnd(link, e) {
+  const s = {
+    id: `link-${link.id}-${e.id}-${Date.now()}`,
+    participant: '',
+    name: tIn('show', '링크'),
+    instance: e.instance,
+    records: [e.id],
+    said: link.label ? `${link.label} (${e.label})` : e.label,
+    zoom: false,
+    at: new Date().toISOString(),
+  };
+  receiveShow(s);
+  if (!showOnMain(s)) openView(e.instance);
+}
+// ---- 링크 칸 끝 ----
+
 /** 붙어 있는 참여자 표시 하나의 설명. 이름과 종류, 커서를 쥔 지 얼마나 됐는지, AI 가 적은 하는 일이다. 자기 줄은 "나" 다. */
 function presenceTitle(r) {
   const who = r.self ? t('나') : r.kind === 'ai' && r.label ? `${r.name}, ${r.label}` : r.name;
@@ -5066,6 +5162,8 @@ const button = (label, onClick, cls = 'btn', extra = {}) => h('button', { type: 
 /** 늦게 온 응답이 새 응답을 덮지 않는다. 플러그인 화면이 그리는 기준과 다르면 그 화면이 다시 읽은 뒤에 쓴다. */
 async function refreshMemos() {
   if (!documentId) return;
+  // 메모함을 다시 읽을 때 고른 record 의 링크 칸도 다시 읽는다. AI 가 링크를 더하거나 대상을 지웠을 수 있다
+  if (linkPicked.records.length) refreshRecordLinks();
   const mine = ++memoSeq;
   const doc = documentId;
   let out;

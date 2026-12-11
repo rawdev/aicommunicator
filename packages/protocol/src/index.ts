@@ -35,16 +35,17 @@ export type NoticeKind = 'position_moved' | 'position_removed' | 'ref_changed' |
 /** 코어 메모의 글 조각. text 는 표시를 쓸 때의 글자이고, 대상이 지워져도 이 글자로 보인다(029 2.1절). */
 export type CoreSegment = string | { ref: RecordId; text: string };
 
-/** 코어가 예약한 조작 이름의 앞 글자와 id 앞 글자(029 2.1절, 3.1절). */
+/** 코어가 예약한 조작 이름의 앞 글자와 id 앞 글자(029 2.1절, 3.1절). lnk 는 record 묶음을 가리키는 코어 링크다(rawdev 2026-12-11).
+ * 앞 글자 link 는 예제 플러그인(examples/outside-tool)이 이미 자기 record 에 쓰고 있어 예약하지 않는다. */
 export const CORE_OP_PREFIX = 'core.';
-export const CORE_ID_PREFIXES: readonly string[] = ['memo', 'intent', 'brief'];
+export const CORE_ID_PREFIXES: readonly string[] = ['memo', 'intent', 'brief', 'lnk'];
 export const INTENT_ID = 'intent1';
 /** 작업 개요(draft_work_reading_note.md). AI 가 다음 AI 에게 남기는 작업마다 하나인 평문이다. */
 export const BRIEF_ID = 'brief1';
 
 /** 코어 record 의 id 인가. 앞 글자가 예약돼 있어 플러그인 record 와 겹치지 않는다. */
 export function isCoreId(id: string): boolean {
-  return /^(memo|intent|brief)\d+$/.test(id);
+  return /^(memo|intent|brief|lnk)\d+$/.test(id);
 }
 
 export interface Notice {

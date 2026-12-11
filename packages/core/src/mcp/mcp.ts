@@ -55,7 +55,7 @@ Work order
 - In each turn where you change the work, put one tip in the tip field of your first request that changes it, and one in start_work: one line in the person's language on something they could ask you next, without links or commands, not repeated in this conversation.
 
 Cursor and switching
-- Only one side edits the concept at a time. Your first request that edits the concept takes the cursor, and the people on the screen wait. Memos, work intent, reads and generation do not need it.
+- Only one side edits the concept at a time. Your first request that edits the concept takes the cursor, and the people on the screen wait. Memos, links, work intent, reads and generation do not need it.
 - When your concept edits for this turn are finished, and before you end a turn to wait for the person, put done: true on the last request or call any tool with done: true. Otherwise the screens stay read-only.
 - If a request is refused because the person holds the cursor, first tell the person in the chat that you are waiting for them to allow it.
 - Plugin operations go only to the editing instance. Switch with propose_switch only when the task the person gave needs that screen; the switch happens right away.
@@ -1068,12 +1068,26 @@ export function buildMcpServer(
           .enum(['all', 'scope', 'count'])
           .optional()
           .describe(`Memo field. all is the full text of every memo, scope is the full text of the memos that touch the scope, count is only the number. If left out, each memo shows only its id, its length and the start of its text: the memos that touch the scope when there is a scope; otherwise every memo when there are up to ${MEMO_FULL_MAX} memos, and only the number when there are more. Read the full text of the memos you need with read_memos ids; give all or scope only when you need every memo in full`),
+        link: z
+          .string()
+          .optional()
+          .describe('A link id (such as lnk3, made with core.link.add). Reads only the records the link points to, grouped by screen, instead of a screen. With instance, only that screen\'s part. Not with scope'),
         doing: doingParam,
         done: doneParam,
       },
     },
-    async ({ document, scope, instance, form, memos, doing, done }) =>
+    async ({ document, scope, instance, form, memos, link, doing, done }) =>
       answered(async () => {
+        // 링크의 대상만 읽는다(rawdev 2026-12-11). 범위와 메모 칸은 화면을 읽을 때의 것이라 함께 받지 않는다
+        if (link !== undefined) {
+          if (scope !== undefined || memos !== undefined) throw new AicError('INVALID_INPUT', 'link reads the records of a link, so do not give scope or memos with it. Give instance to read one screen of the link');
+          const read = await reads.readLink(await ctx(document, { tool: 'read_concept', doing, done }), link, instance ?? null);
+          if (form === 'json') {
+            const { text: _text, ...rest } = read;
+            return rest;
+          }
+          return read.text;
+        }
         // 하나면 { target }, 목록이면 { targets } 로 플러그인에 넘긴다(032 18절 2번).
         const picked = typeof scope === 'string' ? (scope ? { target: scope } : null) : scope?.length ? { targets: scope } : null;
         const c = await ctx(document, { tool: 'read_concept', doing, done });
@@ -1141,7 +1155,7 @@ export function buildMcpServer(
     'apply_operation',
     {
       description:
-        'Changes the concept screen. The operations are all saved as one revision, or all rejected. The list of operations is in describe_document. For something new made in the same request, give it a name with "as": "$name" and point to it with $name. Use the revision in the response as the next base. created in the response has all the new ids. Plugin operations go only to the editing instance, and core. operations (memos, work intent) work anywhere, also in the same request as plugin operations.',
+        'Changes the concept screen. The operations are all saved as one revision, or all rejected. The list of operations is in describe_document. For something new made in the same request, give it a name with "as": "$name" and point to it with $name. Use the revision in the response as the next base. created in the response has all the new ids. Plugin operations go only to the editing instance, and core. operations (memos, links, work intent) work anywhere, also in the same request as plugin operations.',
       inputSchema: {
         document: documentParam,
         request_id: z.string().min(1).describe('A new string for each request. When you send again because you got no response, use the same value'),

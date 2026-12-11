@@ -271,6 +271,14 @@
   .ref { text-decoration: underline; text-underline-offset: 2px; }
   .gone { text-decoration: line-through; opacity: .7; }
   .hint { color: var(--muted); font-size: 12px; margin: 3px 0 0; }
+  /* 링크 칸(rawdev 2026-12-11). 고른 record 의 링크를 탭 위에 보인다. 메모처럼 한 줄씩 상자로 두고, 끝 record 는 누르는 버튼이다 */
+  #linkSection { margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+  #linkSection .meta { margin: 6px 0 3px; }
+  .link-item { border: 1px solid var(--line); border-radius: 5px; padding: 4px 8px; margin-bottom: 5px; font-size: 13px; }
+  .link-item .link-name { overflow-wrap: anywhere; }
+  .link-item .memo-id { float: right; margin: 0 0 2px 8px; font-size: 11px; opacity: .7; font-family: ui-monospace, Consolas, monospace; user-select: all; }
+  .link-ends { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+  .link-ends .btn { white-space: normal; text-align: left; overflow-wrap: anywhere; }
 
   .tabs { display: flex; gap: 2px; margin: -2px 0 10px; border-bottom: 1px solid var(--line); }
   .tabs button { background: transparent; border: 0; border-bottom: 2px solid transparent; padding: 4px 10px; color: var(--muted); }
@@ -703,6 +711,10 @@
   <div id="blockedView" role="region" aria-label="막은 플러그인 화면" hidden></div>
   <div id="sideGrip" role="separator" tabindex="0" aria-orientation="vertical" aria-controls="side" aria-valuemin="240" aria-valuenow="300" aria-label="오른쪽 칸 너비 조절" title="오른쪽 칸 너비 조절" hidden></div>
   <aside id="side" aria-label="작업 의도, 메모함, 결과물" hidden>
+    <section aria-label="링크" id="linkSection" hidden>
+      <div class="head"><h2 title="화면에서 고른 것에 AI 가 만든 링크입니다. 대상을 누르면 그 화면에서 가리킵니다">링크</h2></div>
+      <div id="recordLinks"></div>
+    </section>
     <div class="tabs" role="tablist">
       <button type="button" role="tab" id="tabMemo" aria-selected="true">메모함</button>
       <button type="button" role="tab" id="tabArtifact" aria-selected="false">결과물<span id="artifactBadge" class="badge" hidden>새것</span></button>
