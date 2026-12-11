@@ -2,6 +2,8 @@
 // packages/stdio-bridge 와 같은 일을 한다. 내용을 해석하지 않고 메시지를 그대로 옮긴다. 하나만 더한다: 도구 호출(tools/call)에는 대화창이
 // 보낸 줄의 인자 크기와 \uXXXX 의 수를 params._meta 에 싣는다(WireTap, rawdev 2026-12-09).
 // 표준 출력은 MCP 메시지만 나가야 하므로 알림은 모두 표준 오류로 낸다.
+// 환경에 Codex 의 대화 번호(CODEX_THREAD_ID)가 있으면 코어로 가는 요청의 머리글에 싣는다(rawdev 2026-12-11). 코어는 같은 Codex 대화가 새 MCP
+// 세션으로 다시 붙은 것을 하나로 묶는다.
 // aic setup 은 네 대화창을 모두 이 명령으로 등록한다(032 35절). 그래서 코어가 다시 켜져도(플러그인 설치, aic stop 뒤의 다시 켜기) 대화창이
 // 다시 연결하지 않고 이어 쓰도록, 코어가 세션을 모른다고 하거나 연결을 받지 않으면 스스로 다시 붙는다.
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
@@ -10,6 +12,8 @@ import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
 import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from '@modelcontextprotocol/sdk/shared/stdio.js';
 import { toolCallWires, WIRE_META_KEY, type ToolCallWire } from '../../core/src/mcp/tool-usage.ts';
+import { codexThreadId } from '../../core/src/data-folder.ts';
+import { CODEX_THREAD_HEADER, codexThreadOf } from '../../core/src/host/start-guide.ts';
 
 type Id = string | number;
 const requestId = (m: JSONRPCMessage): Id | undefined => ('method' in m && 'id' in m ? (m.id as Id) : undefined);
@@ -231,14 +235,24 @@ export function relay(local: Transport, first: Transport, log: (line: string) =>
 export type BridgeTarget = () => Promise<{ url: string; key: string }>;
 
 /**
+ * 코어로 가는 요청에 더할 머리글(rawdev 2026-12-11). 이 bridge 를 띄운 대화창이 환경에 Codex 의 대화 번호(CODEX_THREAD_ID)를 넣었으면 그 번호를
+ * 싣는다. 코어는 이 컴퓨터의 연결일 때만 그 번호를 이 MCP 세션의 것으로 적는다. 대화 번호의 모양이 아니면 싣지 않는다.
+ */
+export function bridgeHeaders(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const thread = codexThreadOf(codexThreadId(env));
+  return thread ? { [CODEX_THREAD_HEADER]: thread } : {};
+}
+
+/**
  * 표준 입출력과 코어 사이를 잇고 대화창이 닫을 때까지 돈다. source 가 함수면 코어가 요청을 받지 않았을 때 그 함수로 주소를 다시 구해 다시
  * 붙는다(aic bridge 는 그 함수에서 꺼진 코어를 뒤에서 켠다). 주소와 키를 그대로 주면 다시 붙을 때 같은 주소를 쓴다.
  */
 export async function runBridge(source: string | BridgeTarget, key?: string): Promise<void> {
   const target: BridgeTarget = typeof source === 'function' ? source : async () => ({ url: source, key: key ?? '' });
+  const extra = bridgeHeaders();
   const connect = async (): Promise<Transport> => {
     const t = await target();
-    const remote = new StreamableHTTPClientTransport(new URL(t.url), { requestInit: { headers: { Authorization: `Bearer ${t.key}` } } });
+    const remote = new StreamableHTTPClientTransport(new URL(t.url), { requestInit: { headers: { Authorization: `Bearer ${t.key}`, ...extra } } });
     await remote.start();
     return remote;
   };

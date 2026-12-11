@@ -88,6 +88,18 @@ export function startPrompt(_o?: { background?: boolean; codexWatch?: boolean; w
 
 export const CODEX_THREAD = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 
+/**
+ * aic bridge 가 자기 환경의 CODEX_THREAD_ID 를 코어에 알리는 MCP 요청 머리글(rawdev 2026-12-11). 코어는 이 컴퓨터의 연결일 때만 믿고, 그 MCP
+ * 세션의 Codex 대화 번호로 적어 같은 대화가 새 세션으로 다시 붙은 것을 하나로 묶는다(server.ts).
+ */
+export const CODEX_THREAD_HEADER = 'x-aic-codex-thread';
+
+/** 머리글이나 환경 변수의 값이 대화 번호의 모양이면 소문자로, 아니면 null 이다. 앞뒤 빈칸은 뺀다. */
+export function codexThreadOf(value: unknown): string | null {
+  const v = typeof value === 'string' ? value.trim() : '';
+  return CODEX_THREAD.test(v) ? v.toLowerCase() : null;
+}
+
 /** Codex 를 깨우지 못하는 동안 읽는 방법. */
 const READ_UNTIL = 'Until then, the AI reads what the person sends from the screen with read_selection when the person says so.';
 

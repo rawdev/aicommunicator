@@ -653,6 +653,8 @@ test('watch-codex 는 다시 켜도 같은 알림을 한 번만 보내고 AIC �
     assert.equal(switchWake.id, proposed.proposal.id);
     assert.ok(states.includes('ready'), 'AIC에서 이전 알림을 처리한 뒤 준비 완료로 표시한다');
     assert.match(codexWakeMessage(switchWake), /answer_switch/);
+    // AIC 도구가 목록에 없는 차례의 대처(rawdev 2026-12-11): 브리지를 한 번 열어 계속 쓰고, 끝나면 done 뒤에 닫는다
+    assert.match(codexWakeMessage(switchWake), /not in your tool list, reuse an aic bridge session .* keep it open while you wait for cursor approval\. When finished, release any cursor you hold with done: true, then close the bridge cleanly\./);
     const answer = await call(ai, 'answer_switch', { document: doc, request_id: 'codex-no-switch', proposal: switchWake.id, base_revision: base, accept: false, reason: '지금 화면을 계속 쓴다' });
     assert.equal(answer.ok, true, JSON.stringify(answer));
 

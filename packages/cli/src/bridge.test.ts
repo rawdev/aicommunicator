@@ -7,7 +7,7 @@ import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from '@modelcontextprotocol/sdk/shared/stdio.js';
 import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
 import { readWireMeta, WIRE_META_KEY } from '../../core/src/mcp/tool-usage.ts';
-import { END_SESSION_TIMEOUT_MS, endSession, WireTap } from './bridge.ts';
+import { bridgeHeaders, END_SESSION_TIMEOUT_MS, endSession, WireTap } from './bridge.ts';
 
 /** terminateSession 이 하는 일을 정하는 가짜 연결. 부른 차례를 적는다. */
 function fakeRemote(terminate?: () => Promise<void>) {
@@ -96,4 +96,13 @@ test('WireTap: 끝나지 않은 줄이 표준 입출력의 한도를 넘으면 �
   assert.equal(tap.mark(one), one);
   const two = tap.mark({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { arguments: {} } }) as { params: { _meta: Record<string, unknown> } };
   assert.deepEqual(two.params._meta[WIRE_META_KEY], { wire_in_chars: '{"q":"\\uac00"}'.length, escaped_chars: 1 });
+});
+
+test('bridgeHeaders: 환경에 Codex 의 대화 번호(CODEX_THREAD_ID)가 있으면 x-aic-codex-thread 머리글로 소문자로 싣는다. 비었거나 대화 번호의 모양이 아니면 싣지 않는다(rawdev 2026-12-11)', () => {
+  const thread = '00000000-0000-4000-8000-0000000000AB';
+  assert.deepEqual(bridgeHeaders({ CODEX_THREAD_ID: ` ${thread} ` }), { 'x-aic-codex-thread': thread.toLowerCase() });
+  assert.deepEqual(bridgeHeaders({}), {});
+  assert.deepEqual(bridgeHeaders({ CODEX_THREAD_ID: '  ' }), {});
+  assert.deepEqual(bridgeHeaders({ CODEX_THREAD_ID: 'abc' }), {});
+  assert.deepEqual(bridgeHeaders({ CODEX_THREAD_ID: `${thread}\r\nx-evil: 1` }), {}, '줄바꿈이 든 값은 싣지 않는다');
 });

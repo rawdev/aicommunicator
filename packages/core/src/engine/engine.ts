@@ -1160,12 +1160,17 @@ export class Engine {
         'cursor_request_declined',
       );
     }
+    // 같은 대화의 요청이 이미 사람에게 가 있다(rawdev 2026-12-11). 다시 보내도 요청은 하나라 사람에게 더 가는 것이 없는데, 허락을 기다리지 않고
+    // 되풀이하는 AI 가 있었다. 처음 거절과 글을 달리해 다시 보내지 말고 차례를 끝내라고 적는다
+    const again = party.kind === 'ai' && c.requestPending(doc, party.participant, party.connection);
     const request = c.request(doc, party);
     // 턴을 끝낸 AI 대화는 사람이 [Allow] 를 누르면 그 대화의 watch 가 깨운다(rawdev 2026-12-09). 받은 커서를 쓰지 않고 두지 않게 함께 적는다.
     // 대화창에 기다린다고 알리라는 말을 맨 앞에 둔다(rawdev 2026-12-10). 그 말이 watch 의 말 뒤에 있을 때 Codex 가 알리지 않았다(까닭은 기록으로 확인하지 않았다)
     if (party.kind === 'ai') {
       throw await refuse(
-        `Tell your user now, in the chat, that you are waiting for ${person.name} to allow your edit (a request for the cursor was sent to ${person.name}'s screen). ${person.name} is editing this work on the screen and holds the cursor; this request changed nothing. Send again when it is allowed. If you end your turn, the watch of your conversation wakes you when it is allowed; then continue, or call done right away if nothing is left. Memos can be used even now`,
+        again
+          ? `Tell your user now, in the chat, that you are still waiting for ${person.name} to allow your edit, then end your turn. Your request for the cursor is already waiting on ${person.name}'s screen; this request changed nothing and sent nothing new. Do not send it again: sending again does not reach ${person.name} sooner. When it is allowed, the watch of your conversation wakes you; then continue, or call done right away if nothing is left. Memos can be used even now`
+          : `Tell your user now, in the chat, that you are waiting for ${person.name} to allow your edit (a request for the cursor was sent to ${person.name}'s screen). ${person.name} is editing this work on the screen and holds the cursor; this request changed nothing. Send again when it is allowed. If you end your turn, the watch of your conversation wakes you when it is allowed; then continue, or call done right away if nothing is left. Memos can be used even now`,
         'cursor_with_person',
         request,
       );
@@ -1315,7 +1320,8 @@ export class Engine {
 
   /**
    * 작업에 붙어 있는 참여자(032 47절). 화면이 위쪽 줄의 표시로, AI 가 describe_document 로 읽는다. 사람은 그 사람의 키로 작업의 알림을 받는
-   * 화면이 있는 참여자이고, AI 는 코어를 켠 뒤 이 작업에 요청을 보냈고 MCP 연결이 열려 있는 대화다. 커서를 쥔 쪽은 붙어 있지 않아도 넣는다.
+   * 화면이 있는 참여자이고, AI 는 코어를 켠 뒤 이 작업에 요청을 보냈고 MCP 연결이 열려 있는 대화다. 오래 요청이 없는 AI 대화는 빠진다(커서의
+   * conversations, rawdev 2026-12-11). 커서를 쥔 쪽은 붙어 있지 않아도 넣는다.
    * 사람이 먼저이고 id 차례, AI 대화는 처음 본 차례다. self 는 읽는 쪽 자신이다. 주소와 키는 싣지 않는다. 이름은 그 작업의 저장 작업에서 읽는다.
    */
   async presenceRows(tx: DocTx, viewer: { documentId: string; participant: ParticipantId; connection?: RequestConnection }): Promise<PresenceView[]> {
@@ -1337,7 +1343,8 @@ export class Engine {
       holding: holder?.kind === 'human' && holder.participant === p,
       self: viewer.participant === p,
     }));
-    const viewerSession = viewer.connection?.session ?? null;
+    // 같은 대화가 새 세션으로 다시 붙었으면 옛 세션의 요청도 그 대화의 줄이 자기 줄이다(rawdev 2026-12-11)
+    const viewerSession = viewer.connection ? this.cursors.sessionNow(viewer.connection.session) : null;
     for (const c of ai) {
       rows.push({
         participant: c.participant,

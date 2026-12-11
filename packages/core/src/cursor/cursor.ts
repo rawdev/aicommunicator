@@ -19,6 +19,10 @@
 //   다시 읽지 않고도 커서를 다시 쥔다.
 // - AI 쪽에서 커서를 쥐는 것은 AI 대화다(032 33절 12번, rawdev 2026-12-01). 참여자는 나누지 않고 MCP 세션 하나를 대화 하나로 본다. 다른
 //   대화가 쥐고 있으면 그 대화가 끝날 때까지 쓰지 못하고, 쥔 대화의 MCP 연결이 코어에서 닫히면 빈 상태가 된다.
+// - 같은 Codex 대화(대화 번호가 같음)가 새 MCP 세션으로 다시 붙으면 서버가 알리고(reconnected), 옛 세션의 대화 상태를 새 세션으로 옮긴다
+//   (rawdev 2026-12-11). 그 뒤 옛 세션의 요청도 같은 대화의 것으로 본다. 깨운 Codex 가 새 세션으로 붙을 때 [Allow] 로 옛 세션에 간 커서를 쓰지
+//   못했고, 붙어 있는 표시가 깨울 때마다 늘었다.
+// - 붙어 있는 AI 대화는 그 작업에 오래(기본 5분) 요청이 없으면 표시에서 빠진다. 다시 요청하면 다시 나온다(rawdev 2026-12-11).
 // 지금 상태일 뿐 기록이 아니므로 AI 의 활동(activity.ts)처럼 코어의 메모리에만 둔다. 코어를 다시 켜면 빈 상태로 시작한다.
 import type { CursorRequestView, CursorView, ParticipantId, WaitingCursor } from '@aic/protocol';
 import { doingLine } from '../activity/activity.ts';
@@ -76,8 +80,11 @@ interface Entry {
   since: string | null;
   /** 사람이 커서를 가져간 뒤 아직 다시 읽지 않은 AI 대화(conversationKey). */
   mustReread: Set<string>;
-  /** 코어를 켠 뒤 이 작업에 요청을 보낸 AI 대화(conversationKey). 사람이 가져가면 모두 다시 읽어야 쓴다. 붙어 있는 AI 의 목록이기도 하다. */
-  seen: Set<string>;
+  /**
+   * 코어를 켠 뒤 이 작업에 요청을 보낸 AI 대화(conversationKey)와 그 대화의 마지막 요청(ms). 사람이 가져가면 모두 다시 읽어야 쓴다. 붙어 있는 AI 의
+   * 목록이기도 하다(오래 요청이 없는 대화는 빼고 보인다). 처음 본 차례다.
+   */
+  seen: Map<string, number>;
   /** AI 대화마다 doing 칸에 마지막으로 적은 한 줄(conversationKey). 붙어 있는 참여자 표시에 보인다. */
   doings: Map<string, { text: string; at: string }>;
   /** 쥔 쪽에게 온 요청. 온 차례다. 쥔 쪽이 바뀌면 지운다. */
@@ -91,6 +98,8 @@ interface Entry {
   timer: ReturnType<typeof setTimeout> | null;
   /** 쥔 사람의 화면이 모두 닫힌 뒤 돌려줄 때를 기다리는 타이머. */
   away: ReturnType<typeof setTimeout> | null;
+  /** 붙어 있는 AI 대화가 오래 요청이 없어 표시에서 빠질 때를 알리는 타이머. 가장 먼저 빠질 대화에 맞춘다. */
+  idle: ReturnType<typeof setTimeout> | null;
   /**
    * 쥔 사람이 [Allow] 로 AI 대화에 넘긴 커서를 그 대화의 watch 가 깨워 알릴 것(rawdev 2026-12-09). 그 대화가 이 작업에 요청을 보내거나 쥔 쪽이
    * 바뀌면 지운다. delivered 는 aic watch 가 한 번 가져갔다는 표시다.
@@ -137,6 +146,14 @@ export const CURSOR_IDLE_MS = 5 * 60 * 1000;
  */
 export const CURSOR_SCREEN_GRACE_MS = 15 * 1000;
 
+/**
+ * 붙어 있는 AI 대화가 그 작업에 이만큼 요청을 보내지 않으면 표시에서 뺀다(rawdev 2026-12-11). 대화창이 MCP 세션을 닫지(DELETE) 않고 프로세스를
+ * 끝내면 코어는 대화가 끝난 것을 모르기 때문이다. 다시 요청하면 다시 나온다. 커서를 쥐었거나 쥔 쪽에게 보낸 요청이 기다리는 대화는 빼지 않는다.
+ * 커서가 저절로 빈 상태가 되는 시간(CURSOR_IDLE_MS)과 같다. 서버는 대화 번호를 모르는 Codex 연결을 짐작할 때도 이 시간으로 낡은 연결을 뺀다.
+ * 환경 변수 AIC_PRESENCE_IDLE_MS 로 바꾸고 0 이면 빼지 않는다.
+ */
+export const PRESENCE_IDLE_MS = 5 * 60 * 1000;
+
 function envMs(name: string, fallback: number): number {
   const v = Number(process.env[name]);
   return process.env[name] !== undefined && Number.isFinite(v) && v >= 0 ? v : fallback;
@@ -148,6 +165,10 @@ export function cursorIdleMs(): number {
 
 export function cursorScreenGraceMs(): number {
   return envMs('AIC_CURSOR_SCREEN_GRACE_MS', CURSOR_SCREEN_GRACE_MS);
+}
+
+export function presenceIdleMs(): number {
+  return envMs('AIC_PRESENCE_IDLE_MS', PRESENCE_IDLE_MS);
 }
 
 /** 보이는 앱 이름. MCP initialize 의 clientInfo.name 에서 줄바꿈 같은 제어 문자를 빼고 60자로 자른다. 비면 AI 다. */
@@ -183,6 +204,11 @@ export class Cursors {
   private readonly labels = new Map<string, string>();
   /** 앱마다 지금까지 붙인 마지막 번호. 코어를 켠 뒤 줄지 않는다. */
   private readonly numbers = new Map<string, number>();
+  /**
+   * 같은 대화가 새 MCP 세션으로 다시 붙었을 때 옛 세션 번호에서 지금 세션 번호로(reconnected, rawdev 2026-12-11). 값은 늘 이어진 끝의 세션이다.
+   * 옛 세션의 요청도 이것으로 같은 대화의 열쇠를 쓴다. 지금 세션이 닫히면 지운다.
+   */
+  private readonly moved = new Map<string, string>();
   /** 요청마다 붙이는 번호. 화면이 수락과 거절에 쓴다. 코어를 켠 뒤 줄지 않는다. */
   private requestNumber = 0;
   /**
@@ -210,7 +236,19 @@ export class Cursors {
     private readonly idleMs: number = cursorIdleMs(),
     /** 쥔 사람의 화면이 모두 닫힌 뒤 이만큼(ms) 지나면 돌려준다. 0 이면 하지 않는다. */
     private readonly graceMs: number = cursorScreenGraceMs(),
+    /** 붙어 있는 AI 대화가 그 작업에 이만큼(ms) 요청이 없으면 표시에서 뺀다. 0 이면 빼지 않는다. 서버가 낡은 MCP 연결을 가를 때도 읽는다. */
+    readonly presenceMs: number = presenceIdleMs(),
   ) {}
+
+  /** 그 세션이 이어진 지금 세션 번호. 이어진 적이 없으면 그대로다. */
+  sessionNow(session: string): string {
+    return this.moved.get(session) ?? session;
+  }
+
+  /** 같은 대화인지 가르는 열쇠. 다시 붙은 대화의 옛 세션은 지금 세션의 열쇠를 쓴다. */
+  private keyOf(participant: ParticipantId, connection?: RequestConnection): string {
+    return conversationKey(participant, connection ? this.sessionNow(connection.session) : null);
+  }
 
   /** AI 대화의 쉬는 시간을 다시 잰다. 쥔 대화가 그대로일 때만 돌려준다. 사람은 시간으로 돌려주지 않는다. 프로세스를 붙잡지 않는다. */
   private watch(documentId: string, e: Entry): void {
@@ -251,17 +289,53 @@ export class Cursors {
   private entry(documentId: string): Entry {
     let e = this.docs.get(documentId);
     if (!e) {
-      e = { holder: null, since: null, mustReread: new Set(), seen: new Set(), doings: new Map(), requests: [], declined: new Set(), forced: null, lastAt: 0, timer: null, away: null, allowed: null };
+      e = { holder: null, since: null, mustReread: new Set(), seen: new Map(), doings: new Map(), requests: [], declined: new Set(), forced: null, lastAt: 0, timer: null, away: null, idle: null, allowed: null };
       this.docs.set(documentId, e);
     }
     return e;
   }
 
-  /** 그 대화를 붙어 있는 AI 로 넣는다. 처음이면 알린다. */
+  /**
+   * 그 대화를 붙어 있는 AI 로 넣고 마지막 요청을 적는다. 처음이거나 오래 요청이 없어 표시에서 빠졌던 대화면 알린다. 처음 본 차례는 그대로다.
+   */
   private see(documentId: string, e: Entry, key: string): void {
-    if (e.seen.has(key)) return;
-    e.seen.add(key);
-    this.onPresence(documentId);
+    const last = e.seen.get(key);
+    e.seen.set(key, Date.now());
+    if (last === undefined || this.idleSince(last)) this.onPresence(documentId);
+    this.watchIdle(documentId, e);
+  }
+
+  /** 그때의 요청 뒤로 표시에서 뺄 만큼 지났는가. */
+  private idleSince(at: number): boolean {
+    return this.presenceMs > 0 && Date.now() - at >= this.presenceMs;
+  }
+
+  /**
+   * 오래 요청이 없어도 표시에서 빼지 않는 대화인가. 커서를 쥐었거나 쥔 쪽에게 보낸 요청이 기다리는 대화다. 사람이 답할 때까지 그 대화는 기다리는
+   * 중이기 때문이다. 쥔 쪽이 바뀌거나 요청이 지워지면 cursor 알림으로 화면이 다시 읽는다.
+   */
+  private keeps(e: Entry, key: string): boolean {
+    return (e.holder !== null && holderKey(e.holder) === key) || e.requests.some((r) => r.key === key);
+  }
+
+  /**
+   * 붙어 있는 AI 대화가 오래 요청이 없어 표시에서 빠질 때 알린다(presence). 가장 먼저 빠질 대화에 맞춰 잰다. 요청마다 다시 잰다. 프로세스를 붙잡지
+   * 않는다.
+   */
+  private watchIdle(documentId: string, e: Entry): void {
+    if (e.idle) clearTimeout(e.idle);
+    e.idle = null;
+    if (this.presenceMs <= 0) return;
+    const now = Date.now();
+    let next = Infinity;
+    for (const at of e.seen.values()) if (at + this.presenceMs > now) next = Math.min(next, at + this.presenceMs);
+    if (next === Infinity) return;
+    e.idle = setTimeout(() => {
+      e.idle = null;
+      this.onPresence(documentId);
+      this.watchIdle(documentId, e);
+    }, Math.max(1, next - now));
+    e.idle.unref?.();
   }
 
   private holderOfParty(party: CursorParty): Holder {
@@ -269,7 +343,7 @@ export class Cursors {
     return {
       kind: party.kind,
       participant: party.participant,
-      session: c?.session ?? null,
+      session: c ? this.sessionNow(c.session) : null,
       app: c?.app ?? null,
       ip: c?.ip ?? null,
       label: c ? this.label(c) : null,
@@ -277,14 +351,18 @@ export class Cursors {
     };
   }
 
-  /** 그 연결의 보이는 이름 "<앱> (conversation <n>)". 코어를 켠 뒤 앱마다 처음 본 차례로 번호를 붙인다. */
+  /**
+   * 그 연결의 보이는 이름 "<앱> (conversation <n>)". 코어를 켠 뒤 앱마다 처음 본 차례로 번호를 붙인다. 다시 붙은 대화의 옛 세션은 지금 세션의
+   * 이름이다.
+   */
   label(connection: RequestConnection): string {
-    let label = this.labels.get(connection.session);
+    const session = this.sessionNow(connection.session);
+    let label = this.labels.get(session);
     if (label === undefined) {
       const n = (this.numbers.get(connection.app) ?? 0) + 1;
       this.numbers.set(connection.app, n);
       label = `${connection.app} (conversation ${n})`;
-      this.labels.set(connection.session, label);
+      this.labels.set(session, label);
     }
     return label;
   }
@@ -295,7 +373,7 @@ export class Cursors {
    */
   touch(documentId: string, participant: ParticipantId, connection?: RequestConnection, doing?: string): void {
     const e = this.entry(documentId);
-    const key = conversationKey(participant, connection?.session);
+    const key = this.keyOf(participant, connection);
     if (connection) this.label(connection);
     const line = doingLine(doing);
     if (line) e.doings.set(key, { text: line, at: this.now() });
@@ -314,7 +392,7 @@ export class Cursors {
     const e = this.docs.get(documentId);
     const h = e?.holder;
     if (!e || !h) return { holder: null, participant: null, since: e?.since ?? null };
-    const viewerKey = viewer ? conversationKey(viewer.participant, viewer.connection?.session) : null;
+    const viewerKey = viewer ? this.keyOf(viewer.participant, viewer.connection) : null;
     const mine = viewerKey !== null && viewerKey === holderKey(h) && e.requests.length > 0 ? { requests: e.requests.map(requestView) } : {};
     const asked = viewerKey !== null ? e.requests.find((r) => r.key === viewerKey) : undefined;
     const waiting = asked ? { requested: { id: asked.id, at: asked.at } } : {};
@@ -351,7 +429,7 @@ export class Cursors {
    */
   heldByOther(documentId: string, participant: ParticipantId, connection?: RequestConnection): { label: string | null } | null {
     const h = this.docs.get(documentId)?.holder;
-    if (!h || h.kind !== 'ai' || holderKey(h) === conversationKey(participant, connection?.session)) return null;
+    if (!h || h.kind !== 'ai' || holderKey(h) === this.keyOf(participant, connection)) return null;
     if (h.session !== null && !this.connectionOpen(h.session)) return null;
     return { label: h.label };
   }
@@ -364,7 +442,7 @@ export class Cursors {
 
   /** 사람이 가져간 뒤 그 AI 대화가 아직 다시 읽지 않았다. */
   mustReread(documentId: string, participant: ParticipantId, connection?: RequestConnection): boolean {
-    return this.docs.get(documentId)?.mustReread.has(conversationKey(participant, connection?.session)) ?? false;
+    return this.docs.get(documentId)?.mustReread.has(this.keyOf(participant, connection)) ?? false;
   }
 
   /**
@@ -373,7 +451,7 @@ export class Cursors {
    */
   take(documentId: string, participant: ParticipantId, connection?: RequestConnection): void {
     const e = this.entry(documentId);
-    const key = conversationKey(participant, connection?.session);
+    const key = this.keyOf(participant, connection);
     this.see(documentId, e, key);
     e.lastAt = Date.now();
     if (e.holder?.kind === 'ai' && holderKey(e.holder) === key) return;
@@ -403,7 +481,7 @@ export class Cursors {
   /** AI 대화가 끝났다고 적었다. 그 대화가 쥐고 있을 때만 빈 상태로 돌아간다. */
   release(documentId: string, participant: ParticipantId, connection?: RequestConnection): boolean {
     const e = this.docs.get(documentId);
-    if (e?.holder?.kind !== 'ai' || holderKey(e.holder) !== conversationKey(participant, connection?.session)) return false;
+    if (e?.holder?.kind !== 'ai' || holderKey(e.holder) !== this.keyOf(participant, connection)) return false;
     this.free(documentId, e);
     return true;
   }
@@ -417,7 +495,7 @@ export class Cursors {
     const e = this.docs.get(documentId);
     if (e?.holder?.kind !== 'ai') return false;
     e.mustReread.add(holderKey(e.holder));
-    for (const key of e.seen) e.mustReread.add(key);
+    for (const key of e.seen.keys()) e.mustReread.add(key);
     e.forced = { participant: person.participant, name: person.name, at: this.now() };
     this.hand(documentId, e, this.holderOfParty({ kind: 'human', ...person }));
     this.leftAlone(documentId, e);
@@ -431,7 +509,7 @@ export class Cursors {
   request(documentId: string, party: CursorParty): CursorRequestView | null {
     const e = this.docs.get(documentId);
     if (!e?.holder) return null;
-    const key = conversationKey(party.participant, party.kind === 'ai' ? party.connection?.session : null);
+    const key = this.keyOf(party.participant, party.kind === 'ai' ? party.connection : undefined);
     const found = e.requests.find((r) => r.key === key);
     if (found) return requestView(found);
     const holder = this.holderOfParty(party);
@@ -452,9 +530,17 @@ export class Cursors {
     return requestView(r);
   }
 
+  /**
+   * 그 쪽이 쥔 쪽에게 보낸 요청이 아직 답을 기다리는가(rawdev 2026-12-11). 엔진이 같은 대화가 다시 보낸 쓰기의 거절 글을 처음 것과 다르게 쓴다.
+   */
+  requestPending(documentId: string, participant: ParticipantId, connection?: RequestConnection): boolean {
+    const key = this.keyOf(participant, connection);
+    return this.docs.get(documentId)?.requests.some((r) => r.key === key) ?? false;
+  }
+
   /** 쥔 사람이 그 쪽의 요청을 거절했는가. 거절 표시는 한 번만 쓰고 지운다. 그 뒤의 시도는 새 요청이 된다. */
   takeDeclined(documentId: string, participant: ParticipantId, connection?: RequestConnection): boolean {
-    return this.docs.get(documentId)?.declined.delete(conversationKey(participant, connection?.session)) ?? false;
+    return this.docs.get(documentId)?.declined.delete(this.keyOf(participant, connection)) ?? false;
   }
 
   /**
@@ -514,7 +600,7 @@ export class Cursors {
    * 실었다고 표시한다. 작업마다 온 차례다.
    */
   deliver(participant: ParticipantId, connection?: RequestConnection): Array<{ documentId: string; request: CursorRequestView }> {
-    const key = conversationKey(participant, connection?.session);
+    const key = this.keyOf(participant, connection);
     const out: Array<{ documentId: string; request: CursorRequestView }> = [];
     for (const [documentId, e] of this.docs) {
       if (e.holder?.kind !== 'ai' || holderKey(e.holder) !== key) continue;
@@ -535,7 +621,7 @@ export class Cursors {
   /** 그 AI 대화가 변경이나 개념을 다시 읽었다. 읽기도 이 작업에 보낸 요청이다. */
   reread(documentId: string, participant: ParticipantId, connection?: RequestConnection): void {
     const e = this.entry(documentId);
-    const key = conversationKey(participant, connection?.session);
+    const key = this.keyOf(participant, connection);
     e.mustReread.delete(key);
     this.see(documentId, e, key);
   }
@@ -588,15 +674,17 @@ export class Cursors {
 
   /**
    * 이 작업에 붙어 있는 AI 대화(032 47절). 코어를 켠 뒤 이 작업에 요청을 보냈고 MCP 연결이 열려 있는 대화다. MCP 가 아닌 AI 키의 요청은
-   * 연결이 없으므로 넣지 않는다(커서를 쥐었으면 부르는 쪽이 쥔 쪽으로 넣는다). 처음 본 차례다.
+   * 연결이 없으므로 넣지 않는다(커서를 쥐었으면 부르는 쪽이 쥔 쪽으로 넣는다). 이 작업에 오래(presenceMs) 요청이 없는 대화는 빼되, 커서를 쥐었거나
+   * 요청이 기다리는 대화는 넣는다(rawdev 2026-12-11). 처음 본 차례다.
    */
   conversations(documentId: string): ConversationSeen[] {
     const e = this.docs.get(documentId);
     if (!e) return [];
     const out: ConversationSeen[] = [];
-    for (const key of e.seen) {
+    for (const [key, at] of e.seen) {
       const { participant, session } = splitKey(key);
       if (session === null || !this.connectionOpen(session)) continue;
+      if (this.idleSince(at) && !this.keeps(e, key)) continue;
       out.push({ participant, session, label: this.labels.get(session) ?? null, doing: e.doings.get(key) ?? null });
     }
     return out;
@@ -618,8 +706,96 @@ export class Cursors {
    */
   closed(session: string): void {
     this.labels.delete(session);
+    // 이 세션으로 이어졌던 옛 세션은 이제 따로인 대화다. 그 세션이 다시 요청하면 새 이름을 받는다(rawdev 2026-12-11)
+    this.moved.delete(session);
+    for (const [old, now] of this.moved) if (now === session) this.moved.delete(old);
     const tail = `\n${session}`;
     for (const [documentId, e] of this.docs) this.forget(documentId, e, (key) => key.endsWith(tail), (h) => h.kind === 'ai' && h.session === session);
+  }
+
+  /**
+   * 같은 AI 대화가 새 MCP 세션 to 로 다시 붙었다(rawdev 2026-12-11). 서버가 Codex 대화 번호가 같은 세션을 보고 부른다. 깨운 Codex 는 새 MCP
+   * 프로세스로 붙는데, 옛 프로세스는 세션을 닫지(DELETE) 않고 끝날 수 있어 코어가 옛 세션을 다른 대화로 보았다. 그래서 사람이 [Allow] 로 옛 세션에
+   * 넘긴 커서를 새 세션이 쓰지 못했고 붙어 있는 표시가 늘었다.
+   * 옛 세션 from 의 대화 상태를 모든 작업에서 to 로 옮긴다. 붙어 있는 표시(처음 본 차례와 마지막 요청), 쥔 커서, 쥔 쪽에게 보낸 요청, 사람이 거절한
+   * 표시, 다시 읽을 표시, doing 의 한 줄, [Allow] 의 깨우기, 보이는 이름이다. 그 뒤 from 으로 오는 요청도 같은 대화(to)의 것으로 본다. 옛 연결은 닫지
+   * 않는다. to 가 이 작업에 먼저 요청을 보낸 적이 있으면 다시 읽을 표시와 doing 은 to 의 것이 새것이라 그대로 둔다. 보이는 이름은 옛 대화의 것을
+   * 쓴다. to 가 앞서 다른 세션으로 이어졌던 것이면 그것을 거둔다(to 가 지금 쓰는 세션이다). 옮긴 옛 대화의 보이는 이름을 돌려준다(코어의 기록).
+   */
+  reconnected(participant: ParticipantId, from: string, to: string): string | null {
+    this.moved.delete(to);
+    const old = this.sessionNow(from);
+    if (old === to) return this.labels.get(to) ?? null;
+    for (const [s, now] of this.moved) if (now === old) this.moved.set(s, to);
+    this.moved.set(old, to);
+    if (from !== old) this.moved.set(from, to);
+    const label = this.labels.get(old) ?? null;
+    if (label !== null) {
+      this.labels.set(to, label);
+      this.labels.delete(old);
+    }
+    const fromKey = conversationKey(participant, old);
+    const toKey = conversationKey(participant, to);
+    for (const [documentId, e] of this.docs) if (this.carry(e, fromKey, toKey, to)) this.onPresence(documentId);
+    return label;
+  }
+
+  /** 한 작업의 대화 상태를 fromKey 에서 toKey 로 옮긴다(reconnected). 옮긴 것이 있으면 true 다. */
+  private carry(e: Entry, fromKey: string, toKey: string, to: string): boolean {
+    const toSeen = e.seen.has(toKey);
+    let moved = false;
+    const last = e.seen.get(fromKey);
+    if (last !== undefined) {
+      // 처음 본 차례는 둘 가운데 앞의 것이고, 마지막 요청은 둘 가운데 늦은 것이다
+      const at = Math.max(last, e.seen.get(toKey) ?? 0);
+      e.seen = new Map([...e.seen].map(([k, v]): [string, number] => (k === fromKey || k === toKey ? [toKey, at] : [k, v])));
+      moved = true;
+    }
+    if (e.mustReread.delete(fromKey)) {
+      if (!toSeen) e.mustReread.add(toKey);
+      moved = true;
+    }
+    const doing = e.doings.get(fromKey);
+    if (doing) {
+      e.doings.delete(fromKey);
+      if (!e.doings.has(toKey)) e.doings.set(toKey, doing);
+      moved = true;
+    }
+    if (e.declined.delete(fromKey)) {
+      e.declined.add(toKey);
+      moved = true;
+    }
+    // 쥔 쪽과 요청은 세션과 보이는 이름을 to 의 것으로 고친다. to 가 먼저 쥐었거나 요청했어도 이름은 이어받은 것으로 맞춘다. 쥔 쪽 객체는 바꾸지
+    // 않고 고친다. 쉬는 시간의 타이머가 같은 쥔 쪽인지 객체로 본다
+    const label = this.labels.get(to) ?? null;
+    const retag = (h: Holder) => {
+      h.session = to;
+      if (label !== null) h.label = label;
+    };
+    if (e.requests.some((r) => r.key === fromKey || r.key === toKey)) {
+      // 한 쪽의 요청은 하나다. 둘 다 있으면 먼저 온 것을 남긴다
+      let kept = false;
+      e.requests = e.requests.filter((r) => {
+        if (r.key !== fromKey && r.key !== toKey) return true;
+        if (kept) return false;
+        kept = true;
+        r.key = toKey;
+        retag(r.holder);
+        if (label !== null) r.label = label;
+        return true;
+      });
+      moved = true;
+    }
+    if (e.holder && (holderKey(e.holder) === fromKey || holderKey(e.holder) === toKey)) {
+      retag(e.holder);
+      moved = true;
+    }
+    if (e.allowed?.key === fromKey) {
+      e.allowed.key = toKey;
+      e.allowed.session = to;
+      moved = true;
+    }
+    return moved;
   }
 
   /**
@@ -638,7 +814,7 @@ export class Cursors {
 
   private forget(documentId: string, e: Entry, match: (key: string) => boolean, holds: (h: Holder) => boolean): void {
     let gone = false;
-    for (const key of e.seen) if (match(key)) gone = e.seen.delete(key) || gone;
+    for (const key of e.seen.keys()) if (match(key)) gone = e.seen.delete(key) || gone;
     for (const key of e.mustReread) if (match(key)) e.mustReread.delete(key);
     for (const key of e.doings.keys()) if (match(key)) e.doings.delete(key);
     for (const key of e.declined) if (match(key)) e.declined.delete(key);

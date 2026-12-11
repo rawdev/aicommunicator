@@ -334,7 +334,7 @@ export async function askCoreForCodexWatch(o: AskCodexWatch): Promise<{ code: 0 
 export function codexWakeMessage(wake: WatchWake): string {
   const id = JSON.stringify(wake.id);
   const document = JSON.stringify(wake.document);
-  const intro = 'The AIC screen sent a notification to this conversation. Read the current state with the AIC MCP tools and handle the event only if it is still valid. You do not need a separate watch command.';
+  const intro = 'The AIC screen sent a notification to this conversation. Read the current state with the AIC MCP tools and handle the event only if it is still valid. You do not need a separate watch command. If the AIC MCP tools are not in your tool list, reuse an aic bridge session you already opened for this work or open one, and keep it open while you wait for cursor approval. When finished, release any cursor you hold with done: true, then close the bridge cleanly.';
   switch (wake.kind) {
     case 'selection':
       return `${intro}\nRead selection ${id} of work ${document} with read_selection, follow the words sent with it from the screen, and then say what you did.`;

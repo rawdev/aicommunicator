@@ -56,7 +56,7 @@ import type { LoadedPlugin } from '../runner/runner.ts';
 import { isLanguage, LANGUAGES, LanguageSetting, type Language } from '../settings/language.ts';
 import { FolderListError, listFolders } from '../store/folders.ts';
 import type { PickFolder } from './pick-folder.ts';
-import { CODEX_THREAD, newAiConnection, startGuideView, type AiConnection, type SessionHooks } from './start-guide.ts';
+import { CODEX_THREAD, CODEX_THREAD_HEADER, codexThreadOf, newAiConnection, startGuideView, type AiConnection, type SessionHooks } from './start-guide.ts';
 import { StorageUnavailableError } from '../store/routing.ts';
 import { StorageRequestError, type LoginInput, type StorageCatalog } from '../store/storages.ts';
 import { StoreBusyError, type ParticipantRow } from '../store/store.ts';
@@ -397,10 +397,40 @@ export function startCoreServer(opts: {
   };
   // ai 는 그 대화가 initialize 에서 알린 clientInfo.name 이다. 사용 보고를 켠 동안 그 대화가 부를 때마다 그날의 AI 앱 이름에 넣는다(usage-stats.ts)
   // local 은 이 컴퓨터에서 연결한 기본 참여자의 세션인가다. chat 의 codexThread 는 그 대화의 Codex 대화 번호(start_work 가 받았거나 코어가 이은 것)이고,
-  // work 는 그 대화가 마지막으로 작업 도구를 부른 작업이다(rawdev 2026-12-09). 모두 메모리에만 둔다
-  const sessions = new Map<string, { transport: StreamableHTTPServerTransport; server: McpServer; participant: ParticipantId; ai?: unknown; local?: boolean; chat?: Chat }>();
+  // work 는 그 대화가 마지막으로 작업 도구를 부른 작업이다(rawdev 2026-12-09). lastAt 은 그 세션의 마지막 요청(ms)이다(rawdev 2026-12-11). 모두
+  // 메모리에만 둔다
+  const sessions = new Map<string, { transport: StreamableHTTPServerTransport; server: McpServer; participant: ParticipantId; ai?: unknown; local?: boolean; chat?: Chat; lastAt: number }>();
   // 커서를 쥔 AI 대화(MCP 세션)의 연결이 아직 열려 있는가(032 33절 12번). 닫힌 대화가 쥔 커서는 다른 대화가 가져간다
   engine.cursors.connectionOpen = (session) => sessions.has(session);
+  /**
+   * 그 세션이 열려 있고 같은 대화의 새 세션으로 이어지지 않았는가(rawdev 2026-12-11). 이어진 옛 세션은 닫지 않지만 그 대화는 새 세션이 잇는다.
+   */
+  const liveSession = (session: string) => sessions.has(session) && engine.cursors.sessionNow(session) === session;
+  /** 그 세션에 오래 요청이 없는가. 붙어 있는 표시에서 빼는 시간(AIC_PRESENCE_IDLE_MS)과 같다. 0 이면 늘 아니다. */
+  const idleSession = (s: { lastAt: number }) => engine.cursors.presenceMs > 0 && Date.now() - s.lastAt >= engine.cursors.presenceMs;
+  /**
+   * 그 MCP 세션의 Codex 대화 번호를 적는다(rawdev 2026-12-11). 같은 AI 키의 다른 세션이 같은 번호를 가졌으면 같은 Codex 대화가 새 세션으로 다시
+   * 붙은 것이다. 깨운 Codex 는 새 MCP 프로세스로 붙고, 옛 프로세스는 세션을 닫지(DELETE) 않고 끝날 수 있다. 옛 세션의 대화 상태(커서, 사람에게 보낸
+   * 요청, 붙어 있는 표시)를 이 세션으로 옮긴다(cursors.reconnected). 옛 세션의 연결은 닫지 않는다. 닫으면 옛 프로세스가 살아 있을 때 bridge 가
+   * 다시 붙어 이 세션을 다시 옮기며 오갈 수 있기 때문이다. 옛 세션으로 다시 요청이 오면 같은 대화(이 세션)의 것으로 본다. from 은 어디서 알았는지이고
+   * 코어의 기록 한 줄에 적는다. 연결 ID 와 세션 번호는 적지 않는다.
+   */
+  const noteThread = (id: string, thread: string, from: string) => {
+    const s = sessions.get(id);
+    if (!s?.chat) return;
+    const known = s.chat.codexThread === thread;
+    s.chat.codexThread = thread;
+    const carried: string[] = [];
+    for (const [other, o] of sessions) {
+      if (other === id || o.participant !== s.participant || o.chat?.codexThread !== thread || engine.cursors.sessionNow(other) === id) continue;
+      const label = engine.cursors.reconnected(s.participant, other, id);
+      carried.push(label ?? 'a connection that had not used a work yet');
+    }
+    // 같은 번호를 다시 알렸고 옮긴 것이 없으면(start_work 를 다시 부름) 적지 않는다
+    if (known && carried.length === 0) return;
+    const more = carried.length > 0 ? `; it continues the earlier connection of the same conversation (${carried.join(', ')})` : '';
+    log(`MCP: Codex conversation ${thread} of a connection from app "${appName(s.ai)}" is known ${from}${more}`);
+  };
   /**
    * 시작할 작업을 연 대화가 이 watch 의 대화인가(rawdev 2026-12-09). 같은 AI 키로 Codex 와 Claude Code 가 함께 붙으면 한 대화의 create_document 결과가
    * 다른 대화의 watch 를 깨우고 그 작업으로 옮겼다. thread 는 Codex 대화의 watcher(aic watch --thread)의 대화 번호이고, null 이면 --document 없이 켠
@@ -459,17 +489,18 @@ export function startCoreServer(opts: {
   /**
    * Codex 의 셸에서 켠 watcher(POST /api/codex-watch)를 그 대화의 MCP 연결에 잇는다(rawdev 2026-12-09). start_work 에 codex_thread 를 넘기지 않은
    * Codex 대화는 코어가 대화 번호를 몰라, watcher 가 AI 의 작업을 따르지 못하고 화면만 보았다. 그 번호를 가진 연결이 이미 있으면 known 이다. 없으면
-   * 이 키의 이 컴퓨터 연결 가운데 Codex 이고 번호가 없는 것이 꼭 하나일 때만 그 연결에 잇고(linked), 그 연결이 이미 작업 도구를 불렀으면 그 작업을
+   * 이 키의 이 컴퓨터 연결 가운데 Codex 이고 번호가 없으며 오래 요청이 없지 않은 것이 꼭 하나일 때만 그 연결에 잇고(linked), 그 연결이 이미 작업 도구를 불렀으면 그 작업을
    * 바로 따르게 한다. 없거나(none) 여럿이면(several) 짐작하지 않는다. 메모리에만 둔다.
    */
   const linkCodexThread = (participant: ParticipantId, thread: string): 'known' | 'linked' | 'none' | 'several' => {
-    const all = [...sessions.values()];
-    if (all.some((s) => s.chat?.codexThread === thread)) return 'known';
-    const free = all.filter((s) => s.participant === participant && s.local && s.chat && !s.chat.codexThread && isCodexChat(s));
+    const all = [...sessions.entries()];
+    if (all.some(([, s]) => s.chat?.codexThread === thread)) return 'known';
+    // 오래 요청이 없는 연결은 후보에서 뺀다(rawdev 2026-12-11). 세션을 닫지 않고 끝난 MCP 프로세스의 낡은 연결 때문에 several 이 되었다
+    const free = all.filter(([, s]) => s.participant === participant && s.local && s.chat && !s.chat.codexThread && isCodexChat(s) && !idleSession(s));
     if (free.length !== 1) return free.length === 0 ? 'none' : 'several';
-    const chat = free[0].chat!;
-    chat.codexThread = thread;
-    if (chat.work) setFocus(thread, chat.work);
+    const [id, s] = free[0];
+    noteThread(id, thread, "from aic watch in Codex's shell");
+    if (s.chat!.work) setFocus(thread, s.chat!.work);
     return 'linked';
   };
   let port = opts.port ?? 0;
@@ -505,8 +536,9 @@ export function startCoreServer(opts: {
   activity.onWatch = (documentId, participant) => {
     for (const doc of personScreens.keys()) if (doc !== documentId) engine.onNotice(doc, 'activity', participant);
   };
-  // 선택을 맡은 대화의 연결이 닫혔으면 다음에 읽는 대화가 맡는다(rawdev 2026-12-07)
-  activity.connectionOpen = (session) => sessions.has(session);
+  // 선택을 맡은 대화의 연결이 닫혔으면 다음에 읽는 대화가 맡는다(rawdev 2026-12-07). 같은 대화의 새 세션으로 이어진 옛 세션도 닫힌 것으로 본다.
+  // 그 대화는 새 세션이 잇는다(rawdev 2026-12-11)
+  activity.connectionOpen = liveSession;
   /**
    * 그 AI 의 지켜보기가 대화창을 깨울 수 있는지 가르는 재료(AiActivityView 의 wakes, 2026-12-08). 이 작업에 열린 연결의 종류, Codex watcher 마다 코어가
    * 아는 상태(aiConnection.codexWatches, packages/cli/src/app.ts 가 적는다), 그 AI 의 열린 MCP 대화가 Codex 인지다. 대화창은 start_work 가 받은 client 를
@@ -516,8 +548,9 @@ export function startCoreServer(opts: {
     const kinds = activity.watchKinds(documentId, participant);
     const states = aiConnection.codexWatches ?? [];
     const chats = { codex: 0, other: 0 };
-    for (const s of sessions.values()) {
-      if (s.participant !== participant) continue;
+    for (const [id, s] of sessions) {
+      // 같은 대화의 새 세션으로 이어진 옛 세션은 그 대화로 한 번만 센다(rawdev 2026-12-11)
+      if (s.participant !== participant || !liveSession(id)) continue;
       if (isCodexChat(s)) chats.codex += 1;
       else chats.other += 1;
     }
@@ -614,6 +647,8 @@ export function startCoreServer(opts: {
     if (typeof sessionId === 'string' && !existing) return json(res, 404, { jsonrpc: '2.0', error: { code: -32001, message: 'There is no session. Connect again' }, id: null });
     if (existing && existing.participant !== participant) return json(res, 403, { error: 'This is another participant\'s session' });
     if (existing) {
+      // 그 세션의 마지막 요청. 대화 번호를 모르는 Codex 연결을 짐작할 때 낡은 연결을 뺀다(rawdev 2026-12-11)
+      existing.lastAt = Date.now();
       // 어제 연결해 오늘도 쓰는 대화도 오늘의 AI 앱 이름에 든다. 꺼져 있으면 아무것도 적지 않는다
       opts.usage?.sawAi(existing.ai);
       if (req.method !== 'POST') return existing.transport.handleRequest(req, res, undefined);
@@ -670,8 +705,10 @@ export function startCoreServer(opts: {
           chat.client = client;
         },
         codexThread: () => chat.codexThread,
+        // start_work 가 받은 대화 번호. 같은 번호의 옛 세션이 있으면 그 대화 상태를 이 세션으로 옮긴다(rawdev 2026-12-11)
         noteCodexThread: (thread: string) => {
-          chat.codexThread = thread;
+          if (transport.sessionId && sessions.has(transport.sessionId)) noteThread(transport.sessionId, thread, 'from start_work');
+          else chat.codexThread = thread;
         },
         noteWork: (document: string) => {
           chat.work = document;
@@ -680,12 +717,18 @@ export function startCoreServer(opts: {
       },
     });
     const local = localCaller(req, participant);
+    // aic bridge 가 알린 이 대화의 Codex 대화 번호(rawdev 2026-12-11). bridge 는 자기 환경의 CODEX_THREAD_ID 를 머리글로 싣는다. 이 컴퓨터의 연결일
+    // 때만 믿는다. 다른 컴퓨터의 연결이 같은 번호를 보내 이 컴퓨터의 대화 상태를 가져가지 않게 하려는 것이다
+    const bridgeThread = local ? codexThreadOf(req.headers[CODEX_THREAD_HEADER]) : null;
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => randomUUID(),
       enableJsonResponse: true,
       onsessioninitialized: (id) => {
-        sessions.set(id, { transport, server, participant, ai: clientName, local, chat });
+        sessions.set(id, { transport, server, participant, ai: clientName, local, chat, lastAt: Date.now() });
         void noteMcpSession(participant);
+        // Codex 의 연결이 열릴 때마다 코어의 기록에 한 줄 남긴다. 깨울 때 새 세션이 생기는지, 대화 번호를 알았는지를 rawdev 가 기록으로 본다
+        if (bridgeThread) noteThread(id, bridgeThread, 'from the bridge (CODEX_THREAD_ID)');
+        else if (local && /codex/i.test(appName(clientName))) log(`MCP: a new connection from app "${appName(clientName)}"; its Codex conversation is not known yet (the bridge did not send CODEX_THREAD_ID)`);
       },
     });
     // 세션은 DELETE 를 받거나 서버를 닫을 때 닫힌다. 그 대화가 쥔 커서는 사람에게 돌아가고 cursor 알림이 간다(032 33절 12번). 다시 붙은 같은
