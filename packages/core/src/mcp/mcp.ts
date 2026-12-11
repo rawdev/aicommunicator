@@ -760,6 +760,8 @@ export function buildMcpServer(
     if (usageCall) usageCall.documentId = documentId;
     const conn = connection();
     const ai = await aiCaller();
+    // 휴지통의 작업이면 거절한다(trash/trash.ts). AI 는 휴지통으로 옮기기, 되살리기, 영구 삭제를 하지 못하고 사람에게 묻는다(ai-tools.md 의 없는 도구)
+    await engine.refuseTrashed(documentId);
     // 원격 참여자가 이 작업에 처음 요청하면 공통의 끝에서 갈래를 만든다(032 47절 8번 가). 기본 참여자는 아무것도 하지 않는다
     await engine.joinWork(documentId, participant);
     // 이 AI 대화가 이 작업에 요청을 보냈다. 커서를 쥔 대화면 쉬는 시간을 다시 잰다(032 33절 5번). 사람이 가져가면 다시 읽어야 쓴다(12번).
@@ -788,6 +790,8 @@ export function buildMcpServer(
     async () =>
       answered(async () => {
         const documents = [];
+        // 휴지통의 작업은 목록에 없다. 같은 DB 를 쓰는 다른 컴퓨터가 옮겼을 수 있으므로 메모리의 휴지통을 잊고 다음 요청에서 다시 읽는다(trash/marks.ts)
+        engine.trashMarks.forget();
         for (const d of await engine.storage.listDocuments()) {
           const at = { documentId: d.id, participant };
           // 원격 참여자는 처음 보는 작업에 갈래가 없다(032 47절 8번 가)

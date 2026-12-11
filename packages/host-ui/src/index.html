@@ -215,6 +215,16 @@
   /* 보관 작업은 원래 작업 아래에 접혀 나온다(032 43.3절 3번) */
   .work-archives-toggle { flex: none; background: transparent; color: var(--muted); border: 1px solid var(--line); border-radius: 8px; padding: 0 6px; margin-right: 4px; font-size: 11px; cursor: pointer; }
   .work-row.archive-row { padding-left: 22px; background: var(--bg); }
+  /* 작업 목록 아래의 접힌 휴지통 칸. 줄은 열지 않으므로 이름은 버튼이 아니고, 줄 끝에 [되살리기] 와 [영구 삭제] 가 있다 */
+  .home-trash { margin-top: 8px; }
+  .home-trash-toggle { background: transparent; border: 0; padding: 2px 0; color: var(--muted); font-size: 13px; }
+  .home-trash-toggle:hover { color: var(--accent); }
+  .trash-list { margin-top: 4px; }
+  .trash-row .trash-name { cursor: default; color: var(--muted); }
+  .trash-row .trash-name:hover { background: transparent; }
+  .trash-row .btn { flex: none; margin-right: 4px; }
+  .trash-row .btn:disabled { opacity: .45; cursor: default; }
+  #dialog .trash-archives { display: flex; align-items: center; gap: 4px; margin-top: 8px; font-size: 13px; }
   /* 받은 파일을 끌어다 놓는 동안 놓을 곳을 테두리로 보인다(032 35.3절) */
   #home.drop-on { outline: 2px dashed var(--accent); outline-offset: -6px; }
   /* 처음 화면 아래 구석의 다른 언어 이름(글 버튼) */

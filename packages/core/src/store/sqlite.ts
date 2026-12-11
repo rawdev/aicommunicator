@@ -35,6 +35,8 @@ import {
   selectRows,
   storagePlugins,
   tableRowCounts,
+  trashedDocuments,
+  removedDocuments,
   type Row,
   type SqlConn,
 } from './sql.ts';
@@ -302,6 +304,14 @@ class SqliteStorage implements Storage {
 
   listDocuments(): Promise<DocumentRow[]> {
     return this.run(() => listDocuments(this.c));
+  }
+
+  trashedDocuments(): Promise<DocumentRow[]> {
+    return this.run(() => trashedDocuments(this.c));
+  }
+
+  removedDocuments(): Promise<DocumentRow[]> {
+    return this.run(() => removedDocuments(this.c));
   }
 
   documentCount(): Promise<number> {

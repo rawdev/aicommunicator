@@ -38,6 +38,8 @@ import {
   selectRows,
   storagePlugins,
   tableRowCounts,
+  trashedDocuments,
+  removedDocuments,
   type Row,
   type SqlConn,
 } from './sql.ts';
@@ -524,6 +526,14 @@ class MySqlStorage implements Storage {
 
   listDocuments(): Promise<DocumentRow[]> {
     return this.read((c) => listDocuments(c));
+  }
+
+  trashedDocuments(): Promise<DocumentRow[]> {
+    return this.read((c) => trashedDocuments(c));
+  }
+
+  removedDocuments(): Promise<DocumentRow[]> {
+    return this.read((c) => removedDocuments(c));
   }
 
   documentCount(): Promise<number> {

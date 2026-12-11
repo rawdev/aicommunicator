@@ -61,6 +61,11 @@ export class ScreenPicks {
     return cleared;
   }
 
+  /** 그 작업에서 고른 것을 모두 지운다. 작업을 영구 삭제했을 때 부른다(trash/trash.ts). */
+  forget(documentId: string): void {
+    this.byDocument.delete(documentId);
+  }
+
   /** 그 작업에서 지금 고른 것. 최근 것이 앞에 온다. */
   list(documentId: string): ScreenPick[] {
     return [...(this.byDocument.get(documentId)?.values() ?? [])].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));

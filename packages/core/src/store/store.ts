@@ -577,6 +577,16 @@ export interface DocumentRow {
    * 없다. 저장소 하나는 그 안의 id 를 그대로 돌려주고, 여러 저장소를 여는 층(routing.ts)은 코어 밖의 id 로 바꿔 돌려준다.
    */
   archiveOf?: string;
+  /**
+   * 휴지통으로 옮긴 때(마이그레이션 15, documents.deleted_at). 휴지통의 작업에만 있다. listDocuments 는 휴지통의 작업을 주지 않고,
+   * trashedDocuments 가 준다(trash/trash.ts).
+   */
+  deletedAt?: string;
+  /**
+   * 영구 삭제한 때(마이그레이션 15, documents.purged_at). 영구 삭제한 작업에만 있고, 그 줄은 제목이 비어 있으며 다른 표에 줄이 없다. 줄은 id 를
+   * 쥐려고 남는다. listDocuments 와 trashedDocuments 는 주지 않고 removedDocuments 가 준다(trash/trash.ts).
+   */
+  purgedAt?: string;
 }
 
 /** 저장소의 작업이 쓰는 플러그인 하나(032 2.4절 10번, storage_plugins). 버전은 그 저장소에서 쓴 가장 높은 것이다. */
@@ -616,9 +626,27 @@ export interface DocTx {
   latestRevision(): Promise<RevisionId | null>;
   /** opts.archiveOf 를 주면 그 작업의 보관 작업으로 만든다(032 43.3절 1번). 여러 저장소를 여는 층에서는 코어 밖의 id 로 준다. */
   insertDocument(title: string, createdAt: string, opts?: { archiveOf?: string }): Promise<void>;
+  /**
+   * 작업이 있는가. 휴지통의 작업은 있다(휴지통인지는 document() 의 deletedAt 으로 본다). 영구 삭제한 작업은 documents 의 줄이 남아 있어도 없다. 새 작업에
+   * 줄 id 가 비었는지는 이것이 아니라 document() 가 null 인지로 본다.
+   */
   documentExists(): Promise<boolean>;
-  /** 이 작업의 줄. 꾸러미의 title 이 작업 이름이다(032 6.1절). */
+  /**
+   * 이 작업의 documents 줄. 꾸러미의 title 이 작업 이름이다(032 6.1절). 휴지통의 작업이면 deletedAt 이, 영구 삭제한 작업이면 purgedAt 이 있다(제목은
+   * 비어 있다).
+   */
   document(): Promise<DocumentRow | null>;
+  /**
+   * 휴지통으로 옮긴 때를 적는다. null 이면 되살린다(지운 때를 비운다). 작업의 줄이 없거나 영구 삭제한 작업이면 false 다. 다른 표는 건드리지 않는다.
+   */
+  setDocumentDeleted(at: string | null): Promise<boolean>;
+  /**
+   * 작업을 영구 삭제한다. 작업에 매인 표(sql.ts 의 WORK_TABLES)에서 이 작업의 줄을 모두 지운다. documents 의 줄은 제목을 비우고 영구 삭제한 때(at)를
+   * 적어 남긴다. 그 줄이 id 를 쥐어 새 작업이 같은 id 를 받지 않는다. 저장소 전체의 표(참여자, 접속 키, blobs, 저장소의 플러그인)는 건드리지 않는다.
+   * 지운 줄 수와, 지운 줄 가운데 DB 쪽에 원본이 있던 큰 파일의 digest 를 돌려준다. 그 원본은 다른 작업이 쓸 수 있으므로 부르는 쪽이 저장 작업 뒤에
+   * Storage.deleteLargeFile 로 지운다.
+   */
+  purgeDocument(at: string): Promise<{ rows: number; largeDigests: string[] }>;
   /** 참여자는 작업 밖의 표지만, 작업 안에서도 읽는다. 저장 작업 안에서 Storage 를 다시 부르지 않기 위해서다. */
   participants(): Promise<ParticipantRow[]>;
   participant(id: string): Promise<ParticipantRow | null>;
@@ -871,7 +899,13 @@ export interface Storage {
    */
   transaction<T>(documentId: string, work: (tx: DocTx) => Promise<T>, options?: TransactionOptions): Promise<T>;
   // 작업에 매이지 않는 것: 작업 목록, 참여자, 접속 키의 해시
+  /** 휴지통에 없고 영구 삭제하지 않은 작업(만든 차례). */
   listDocuments(): Promise<DocumentRow[]>;
+  /** 휴지통의 작업(옮긴 때의 차례). 영구 삭제한 작업은 들지 않는다. 줄마다 deletedAt 이 있다. */
+  trashedDocuments(): Promise<DocumentRow[]>;
+  /** 휴지통의 작업과 영구 삭제한 작업(옮긴 때의 차례). 영구 삭제한 줄에는 purgedAt 이 있다. */
+  removedDocuments(): Promise<DocumentRow[]>;
+  /** 작업의 줄 수. 휴지통의 작업과 영구 삭제한 작업도 든다. 새 작업의 id 를 이 수로 골라 지운 작업의 id 를 다시 쓰지 않는다. */
   documentCount(): Promise<number>;
   /** 없는 참여자만 한 transaction 으로 넣고, 새로 넣은 것을 돌려준다. 이미 있는 참여자는 그대로 둔다. */
   ensureParticipants(rows: ParticipantRow[]): Promise<ParticipantRow[]>;

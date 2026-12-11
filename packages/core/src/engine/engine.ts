@@ -56,7 +56,8 @@ import { CorrectionError, Merge, type MergeResult } from '../merge/merge.ts';
 import { ownerRef, RefIndex } from '../refindex/refindex.ts';
 import { PluginCallError, pluginRequires, runsOnThisOs, type LoadedPlugin, type PluginExample, type PluginRequires, type PluginRunner } from '../runner/runner.ts';
 import { COMMON, StoreBusyError, type ChangeRow, type DocTx, type GenerationRow, type RevisionRow, type Storage, type StoredRecord, type SwitchProposalRow, type WorkFileRow } from '../store/store.ts';
-import { DEFAULT_STORAGE } from '../store/routing.ts';
+import { DEFAULT_STORAGE, RoutedStorage } from '../store/routing.ts';
+import { TrashMarks } from '../trash/marks.ts';
 import { collectFileIds, planFileFacts } from '../files/facts.ts';
 // 작업 폴더는 엔진의 AicError 를 쓰므로 형식만 가져온다(실행할 때 두 모듈이 서로 부르는 고리가 생기지 않는다)
 import type { WorkFolders } from '../files/folder.ts';
@@ -329,6 +330,20 @@ export function movedInstance(instance: RecordId, to: { document: string; instan
   return new AicError('INVALID_STATE', `Screen ${instance} was moved to archive work ${to.document} as ${to.instance}. Read it there`, 'moved', undefined, { movedTo: to });
 }
 
+/**
+ * 영구 삭제한 작업을 열거나 쓰려 한 거절(trash/trash.ts, rawdev 2026-12-11). 그 작업의 데이터는 없고 id 는 다시 쓰지 않으므로 같은 id 의 다른 작업도
+ * 없다. 휴지통의 작업(in_trash)과 다르게 되살릴 수 없다.
+ */
+export function purgedWork(documentId: string, purgedAt: string): AicError {
+  return new AicError(
+    'TARGET_NOT_FOUND',
+    `Work ${documentId} was deleted permanently, so it cannot be opened, changed or restored. Its id is not used for another work. Use another work from list_documents`,
+    'purged',
+    undefined,
+    { document: documentId, purgedAt },
+  );
+}
+
 /** 지운 화면을 읽을 때 응답에 넣는 한 줄(032 41.3절 2번). read_concept, read_history, read_image, read_content 가 같은 글을 쓴다. */
 export function removedLine(instance: RecordId): string {
   return `Screen ${instance} is a removed screen. It can only be read, and it can be edited only after the person restores it`;
@@ -511,6 +526,14 @@ export class Engine {
    * 여는 코어(start.ts)가 정하고, 저장소 하나만 쓰는 곳(시험, 플러그인 개발 서버)은 DEFAULT_STORAGE 다.
    */
   defaultStorage: () => string = () => DEFAULT_STORAGE;
+  /**
+   * 휴지통의 작업과 영구 삭제한 작업(trash/marks.ts, rawdev 2026-12-11). 작업에 매인 요청을 거절하려고(refuseTrashed) 저장소마다 한 번 읽어 메모리에
+   * 둔다. 서버와 MCP 가 함께 쓴다. 여러 저장소를 여는 코어는 저장소마다, 저장소 하나만 쓰는 곳은 그 저장소 하나를 읽는다.
+   */
+  readonly trashMarks = new TrashMarks(
+    (storage) => (this.storage instanceof RoutedStorage ? this.storage.removedIn(storage) : this.storage.removedDocuments()),
+    (documentId) => this.storageOf(documentId) ?? this.defaultStorage(),
+  );
 
   constructor(
     readonly storage: Storage,
@@ -893,8 +916,10 @@ export class Engine {
     documentId: string,
   ) {
     return this.storage.transaction(documentId, async (tx) => {
-      if (await tx.documentExists()) {
-        if (input.documentId) throw new AicError('INVALID_INPUT', `Work ${documentId} already exists`);
+      // 영구 삭제한 작업도 documents 의 줄이 남아 그 id 를 쥔다(trash/trash.ts). 그래서 documentExists 가 아니라 줄이 있는지를 본다
+      const taken = await tx.document();
+      if (taken) {
+        if (input.documentId) throw taken.purgedAt ? purgedWork(documentId, taken.purgedAt) : new AicError('INVALID_INPUT', `Work ${documentId} already exists`);
         return null;
       }
       await tx.insertDocument(input.title, this.now());
@@ -1256,6 +1281,36 @@ export class Engine {
     const set = this.joined.get(documentId) ?? new Set<ParticipantId>();
     set.add(participant);
     this.joined.set(documentId, set);
+  }
+
+  /**
+   * 휴지통의 작업(in_trash)이나 영구 삭제한 작업(purged)이면 거절한다(trash/trash.ts, rawdev 2026-12-11). 작업에 매인 요청이 먼저 부른다(서버의
+   * /api/documents/<id>/... 와 MCP 의 작업 도구). 메모리에 둔 것(trashMarks)으로 보므로 요청마다 DB 에 묻지 않는다. 되살리기와 영구 삭제는 사람만
+   * 화면에서 한다.
+   */
+  async refuseTrashed(documentId: string): Promise<void> {
+    const mark = await this.trashMarks.mark(documentId);
+    if (!mark) return;
+    if (mark.purgedAt) throw purgedWork(documentId, mark.purgedAt);
+    const at = mark.deletedAt!;
+    throw new AicError(
+      'INVALID_STATE',
+      `Work ${documentId} is in the trash, so it cannot be opened or changed. Only the person can restore it, from the trash below the work list on the screen. Ask the person, or use another work from list_documents`,
+      'in_trash',
+      undefined,
+      { document: documentId, deletedAt: at },
+    );
+  }
+
+  /**
+   * 영구 삭제한 작업의 메모리를 지운다(trash/trash.ts). 그 id 는 다시 쓰지 않지만, 없는 작업의 기억(원격 참여자의 갈래를 만든 것, 화면에서 고른 것,
+   * 작업 폴더의 주인과 폴더 기록)을 들고 있지 않으려는 것이다. 커서는 그대로 둔다. 휴지통으로 옮길 때 AI 가 쥔 커서와 열린 화면이 없었고, 사람의
+   * 커서는 화면이 닫히면 저절로 풀린다.
+   */
+  forgetWork(documentId: string): void {
+    this.joined.delete(documentId);
+    this.picks.forget(documentId);
+    this.workFolders?.forgetWork(documentId);
   }
 
   /**

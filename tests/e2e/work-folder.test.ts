@@ -142,7 +142,7 @@ const saveOutput = async (doc: string, format: string, extra: Record<string, unk
 
 test('스키마: 마이그레이션 12 가 work_folders 와 files, outputs 의 새 칸을, 13 이 outputs 의 사본 칸(copies)을 더한다. 옛 SQLite 저장소를 열면 올린다', async () => {
   assert.equal(await storage.schemaVersion(), SCHEMA_VERSION);
-  assert.equal(SCHEMA_VERSION, 14);
+  assert.equal(SCHEMA_VERSION, 15);
   const tables = new Map((await storage.tables()).map((t) => [t.name, t.columns]));
   assert.deepEqual(tables.get('work_folders'), ['computer', 'document', 'path', 'set_at']);
   for (const c of ['location', 'path', 'vcs_commit']) assert.ok(tables.get('files')!.includes(c), `files.${c}`);
@@ -158,7 +158,7 @@ test('스키마: 마이그레이션 12 가 work_folders 와 files, outputs 의 �
   db.close();
   const old = await openStorage(`sqlite:${file}`);
   try {
-    assert.equal(await old.schemaVersion(), 14);
+    assert.equal(await old.schemaVersion(), 15);
     const again = new Map((await old.tables()).map((t) => [t.name, t.columns]));
     assert.deepEqual(again.get('work_folders'), tables.get('work_folders'));
     assert.deepEqual(again.get('files'), tables.get('files'));

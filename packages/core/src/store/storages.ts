@@ -686,7 +686,8 @@ export class StorageCatalog {
         : new StorageRequestError(`Storage ${name} is not in the list`, 'not_listed', { name });
     }
     const slot = this.routed.slot(name);
-    const documents = slot?.storage ? await slot.storage.documentCount() : 0;
+    // 영구 삭제한 작업의 줄은 id 를 쥐려고 남은 것이라 데이터가 없으므로 세지 않는다(trash/trash.ts). 휴지통의 작업은 데이터가 있어 센다
+    const documents = slot?.storage ? (await slot.storage.documentCount()) - (await slot.storage.removedDocuments()).filter((d) => d.purgedAt).length : 0;
     if (documents > 0 && !confirm) throw new StorageRequestError(`Storage "${name}" has ${counted(documents, 'work')}`, 'has_documents', { documents });
     if (slot) {
       this.routed.remove(name);

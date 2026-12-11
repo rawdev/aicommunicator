@@ -280,6 +280,14 @@ export class StorageCache {
     this.total = 0;
   }
 
+  /** 작업 하나의 캐시를 버린다. 그 작업을 영구 삭제한 저장 작업이 COMMIT 뒤에 부른다(sql.ts 의 SqlDocTx.purgeDocument). */
+  drop(documentId: string): void {
+    const held = this.docs.get(documentId);
+    if (!held) return;
+    this.docs.delete(documentId);
+    this.total -= held.bytes;
+  }
+
   private store(documentId: string, next: CacheEntry, merge: boolean): void {
     const held = this.docs.get(documentId);
     const cur = held?.entry;

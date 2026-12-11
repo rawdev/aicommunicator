@@ -144,6 +144,32 @@ describe('여러 저장소를 함께 여는 층', () => {
     }
   });
 
+  test('영구 삭제한 작업(trash/trash.ts): 저장소 안의 번호를 다시 쓰지 않고 purged 로 거절한다. 그 줄만 남은 저장소는 작업이 없는 저장소처럼 확인 없이 뺀다', async () => {
+    const { catalog, storage, engine } = await setup();
+    engine.storageOf = (id) => storage.route(id).slot.name;
+    const a = tmp('a');
+    const [trashedAt, purgedAt] = ['2026-12-11T01:00:00.000Z', '2026-12-11T02:00:00.000Z'];
+    try {
+      const va = await catalog.addSqlite(a);
+      const made = await engine.createDocument(ai, { title: '지울 작업', plugin: 'aic.story', storage: va.name });
+      assert.equal(made.documentId, 's1~doc-1');
+      await storage.transaction(made.documentId, (tx) => tx.setDocumentDeleted(trashedAt));
+      await storage.transaction(made.documentId, (tx) => tx.purgeDocument(purgedAt));
+      assert.deepEqual((await storage.removedIn(va.name)).map((d) => [d.id, d.storage, d.purgedAt]), [['s1~doc-1', va.name, purgedAt]]);
+      assert.deepEqual((await storage.removedDocuments()).map((d) => d.id), ['s1~doc-1']);
+      await assert.rejects(engine.refuseTrashed('s1~doc-1'), (e: Error & { reason?: string }) => e.reason === 'purged');
+      const next = await engine.createDocument(ai, { title: '다음 작업', plugin: 'aic.story', storage: va.name });
+      assert.equal(next.documentId, 's1~doc-2', '그 저장소의 다음 번호이고 지운 작업의 번호가 아니다');
+      // 휴지통의 작업은 데이터가 있어 빼려면 확인이 필요하고, 영구 삭제한 줄은 세지 않는다
+      await storage.transaction(next.documentId, (tx) => tx.setDocumentDeleted(trashedAt));
+      await assert.rejects(catalog.remove(va.name), (e: StorageRequestError) => e.reason === 'has_documents' && (e.details as { documents: number }).documents === 1);
+      await storage.transaction(next.documentId, (tx) => tx.purgeDocument(purgedAt));
+      assert.deepEqual(await catalog.remove(va.name), { removed: va.name, documents: 0 });
+    } finally {
+      await storage.close();
+    }
+  });
+
   test('파일 동기화 폴더 안은 막지 않고, 확인을 받아야 더한다(032 2.4절 11번)', async () => {
     const drive = tmp('OneDrive');
     const inside = path.join(drive, '작업');
@@ -433,7 +459,7 @@ describe('저장소의 플러그인 목록(032 2.4절 10번)', () => {
     db.close();
     const reopened = await openStorage(`sqlite:${file}`);
     try {
-      assert.equal(await reopened.schemaVersion(), 14);
+      assert.equal(await reopened.schemaVersion(), 15);
       assert.deepEqual(await reopened.storagePlugins(), [
         { plugin: 'aic.fixture', version: '0.3.0' },
         { plugin: 'aic.story', version: story.manifest.version },

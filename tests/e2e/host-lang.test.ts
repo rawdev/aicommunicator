@@ -420,7 +420,9 @@ test('코어의 거절: 저장소, 폴더, 내보내기와 가져오기의 reaso
   for (const m of core('host/server.ts').matchAll(/'(upload_too_large|not_listed|storage_closed)'/g)) reasons.add(m[1]);
   assert.ok(reasons.size >= 30, `코어의 reason 을 찾는다(${reasons.size})`);
   const known = new Set([...Object.keys(ko.STORAGE_REFUSALS({})), ...Object.keys(ko.TRANSFER_REFUSALS({})), 'sync_folder']);
-  assert.deepEqual([...reasons].filter((r) => !known.has(r)), [], '화면이 모르는 코어의 reason');
+  // 작업에 매인 거절(영구 삭제한 작업의 purged 를 작업 하나 내보내기도 낸다)은 refusalText 가 직접 안다. 모르면 코어의 글(summary)이 나온다
+  const shown = (r: string) => known.has(r) || ko.refusalText({ reason: r, summary: '__core__' }) !== '__core__';
+  assert.deepEqual([...reasons].filter((r) => !shown(r)), [], '화면이 모르는 코어의 reason');
 });
 
 test('변경 요약: 코어가 준 about 으로 화면의 언어의 글을 만들고, about 이 없거나 모르는 종류면 저장된 요약(옛 한국어 요약 포함)을 그대로 보인다', () => {

@@ -334,12 +334,23 @@ export const MIGRATIONS: Migration[] = [
   // 플러그인을 받은 곳과 묶음의 sha256(plugin-source-updates 4절, rawdev 2026-12-08). 작업이 쓰는 버전의 것이고 JSON 이다(registry/place.ts).
   // 다른 컴퓨터가 이 저장소를 열 때 어디서 받을지와 같은 묶음인지를 안다. 옛 줄과 곳을 모르는 줄은 null 이고, 지금처럼 이 컴퓨터의 등록 사이트에서 받는다
   { version: 14, columns: [['storage_plugins', ['place TEXT']]] },
+  // 휴지통(rawdev 2026-12-11 "작업 지우기는 휴지통으로"). deleted_at 은 사람이 작업을 휴지통으로 옮긴 때다. 줄과 그 작업의 다른 표는 그대로 두고,
+  // 되살리면 다시 null 로 둔다. purged_at 은 영구 삭제한 때다. 영구 삭제는 그 작업의 다른 모든 표의 줄을 지우고 이 줄은 제목을 비운 채 남긴다.
+  // 남은 줄이 그 id 를 쥐어 새 작업이 같은 id 를 받지 않는다(documentCount, trash/trash.ts). 보통의 작업과 옛 작업은 둘 다 null 이다
+  { version: 15, columns: [['documents', ['deleted_at TEXT', 'purged_at TEXT']]] },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
 
 /** 마이그레이션이 만드는 표(schema_migrations 는 빼고). 저장소를 옮길 때 이 표들만 다룬다. 같은 DB 에 다른 프로그램의 표가 있어도 건드리지 않는다. */
 export const TABLES: string[] = MIGRATIONS.flatMap((m) => [...(m.ddl ?? '').matchAll(/CREATE TABLE IF NOT EXISTS (\w+)/g)].map((x) => x[1]));
+
+/**
+ * 작업에 매인 표. documents 와 저장소 전체의 표(참여자, 접속 키, blobs, 저장소의 플러그인, transfer.ts 의 SHARED)를 뺀 모두이고, 모두 document 칸이
+ * 있다(tests/storage/trash.test.ts 가 본다). 작업을 영구 삭제할 때 이 표에서 그 작업의 줄을 지운다(SqlDocTx.purgeDocument). 새 표를 더하면 저장소 전체의
+ * 표가 아닌 한 document 칸을 둔다.
+ */
+export const WORK_TABLES: string[] = TABLES.filter((t) => !['documents', 'participants', 'access_keys', 'blobs', 'storage_plugins'].includes(t));
 
 /** 표와 칸 이름을 SQL 에 넣기 전에 본다. 이름은 카탈로그에서 오지만 따옴표 없이 넣으므로 모양을 확인한다. */
 export function identifier(name: string): string {
@@ -591,12 +602,31 @@ export async function selectRows(c: SqlConn, table: string, columns: string[], w
 }
 
 // 작업에 매이지 않는 것: 작업 목록, 참여자, 접속 키의 해시. 잠금과 transaction 은 부르는 구현이 맡는다.
+/** 휴지통에 없고 영구 삭제하지 않은 작업. 작업 목록, AI 의 list_documents, 작업 찾기가 쓰는 "살아 있는 작업" 이다. */
 export async function listDocuments(c: SqlConn): Promise<DocumentRow[]> {
-  const rows = await c.all('SELECT id, title, created_at, imported_at, archive_of FROM documents ORDER BY created_at, id');
+  const rows = await c.all('SELECT id, title, created_at, imported_at, archive_of FROM documents WHERE deleted_at IS NULL AND purged_at IS NULL ORDER BY created_at, id');
   return rows.map(documentOf);
 }
 
-/** documents 의 줄. 가져온 때는 가져온 작업에만 있고, 원래 작업은 보관 작업에만 있다. */
+/** 휴지통의 작업(옮긴 때가 앞선 것이 앞). 영구 삭제한 작업은 들지 않는다. 줄마다 deletedAt 이 있다. */
+export async function trashedDocuments(c: SqlConn): Promise<DocumentRow[]> {
+  const rows = await c.all('SELECT id, title, created_at, imported_at, archive_of, deleted_at FROM documents WHERE deleted_at IS NOT NULL AND purged_at IS NULL ORDER BY deleted_at, id');
+  return rows.map(documentOf);
+}
+
+/**
+ * 휴지통의 작업과 영구 삭제한 작업(옮긴 때가 앞선 것이 앞). 영구 삭제한 줄에는 purgedAt 이 있고 제목은 비어 있다. 작업에 매인 요청을 거절하는 메모리의
+ * 휴지통(trash/marks.ts)과 처음 화면의 휴지통이 문장 하나로 읽는다.
+ */
+export async function removedDocuments(c: SqlConn): Promise<DocumentRow[]> {
+  const rows = await c.all('SELECT id, title, created_at, imported_at, archive_of, deleted_at, purged_at FROM documents WHERE deleted_at IS NOT NULL OR purged_at IS NOT NULL ORDER BY deleted_at, id');
+  return rows.map(documentOf);
+}
+
+/**
+ * documents 의 줄. 가져온 때는 가져온 작업에만 있고, 원래 작업은 보관 작업에만 있고, 휴지통으로 옮긴 때는 휴지통의 작업에만 있고, 영구 삭제한 때는
+ * 영구 삭제한 작업에만 있다.
+ */
 function documentOf(r: Row): DocumentRow {
   return {
     id: r.id as string,
@@ -604,9 +634,15 @@ function documentOf(r: Row): DocumentRow {
     createdAt: r.created_at as string,
     ...(typeof r.imported_at === 'string' ? { importedAt: r.imported_at } : {}),
     ...(typeof r.archive_of === 'string' ? { archiveOf: r.archive_of } : {}),
+    ...(typeof r.deleted_at === 'string' ? { deletedAt: r.deleted_at } : {}),
+    ...(typeof r.purged_at === 'string' ? { purgedAt: r.purged_at } : {}),
   };
 }
 
+/**
+ * documents 의 줄 수. 휴지통의 작업과 영구 삭제한 작업도 든다. 새 작업의 id(doc-N)를 이 수로 고르므로, 영구 삭제한 작업의 id 도 다시 쓰지 않는다
+ * (그 id 를 기억하는 AI 대화나 다른 컴퓨터가 새 작업을 옛 작업으로 알지 않게). 작업 수를 보일 때는 removedDocuments 를 뺀다.
+ */
 export async function documentCount(c: SqlConn): Promise<number> {
   return Number((await c.get('SELECT count(*) AS n FROM documents'))!.n);
 }
@@ -668,13 +704,13 @@ export async function storagePlugins(c: SqlConn): Promise<StoragePluginRow[]> {
 }
 
 /**
- * 저장소의 작업에 남은 화면이 쓰는 플러그인 id(id 차례). 작업 목록(documents)에 있는 작업의 공통 상태(records)에서 인스턴스 record 를 읽고, 사람이
- * 지운 화면(active false)과 보관 작업으로 옮긴 화면(movedTo, 032 43.4절 2번)은 뺀다. storage_plugins 는 늘기만 하므로 켤 때 받기와 알림은 이것에
- * 든 플러그인만 한다(start.ts 의 pluginsInUse). 인스턴스 record 는 작아서 작업이 많아도 문장 하나로 읽는다.
+ * 저장소의 작업에 남은 화면이 쓰는 플러그인 id(id 차례). 작업 목록(documents)에 있고 휴지통에 없는(영구 삭제하지도 않은) 작업의 공통 상태(records)에서 인스턴스 record
+ * 를 읽고, 사람이 지운 화면(active false)과 보관 작업으로 옮긴 화면(movedTo, 032 43.4절 2번)은 뺀다. storage_plugins 는 늘기만 하므로 켤 때 받기와
+ * 알림은 이것에 든 플러그인만 한다(start.ts 의 pluginsInUse). 인스턴스 record 는 작아서 작업이 많아도 문장 하나로 읽는다.
  */
 export async function screenPlugins(c: SqlConn): Promise<string[]> {
   const ids = new Set<string>();
-  for (const r of await c.all("SELECT content FROM records WHERE type = 'instance' AND owner IS NULL AND document IN (SELECT id FROM documents)")) {
+  for (const r of await c.all("SELECT content FROM records WHERE type = 'instance' AND owner IS NULL AND document IN (SELECT id FROM documents WHERE deleted_at IS NULL AND purged_at IS NULL)")) {
     const content = parse(r.content as string) as { active?: unknown; movedTo?: unknown } | null;
     if (!content || content.active === false || content.movedTo) continue;
     const p = instancePlugin(content);
@@ -772,6 +808,8 @@ export class SqlDocTx implements DocTx {
   private wrote = false;
   /** begin 뒤에 DB 에서 읽어 새로 알게 된 것이 있다. */
   private learned = false;
+  /** 이 저장 작업이 작업을 영구 삭제했다(purgeDocument). COMMIT 뒤에 캐시를 넣지 않고 그 작업의 캐시를 버린다. */
+  private purged = false;
 
   constructor(
     private readonly c: SqlConn,
@@ -830,6 +868,10 @@ export class SqlDocTx implements DocTx {
    * 없으면 넣지 않는다(없는 작업을 물은 저장 작업이 빈 캐시를 남기지 않는다).
    */
   committed(): void {
+    if (this.purged) {
+      this.start?.cache?.drop(this.documentId);
+      return;
+    }
     const cache = this.cache;
     if (!cache) return;
     cache.noteParticipants(this.participantRows.values());
@@ -994,7 +1036,12 @@ export class SqlDocTx implements DocTx {
     if (this.cache) this.exists = true;
   }
 
-  /** 작업은 지우지 않으므로 있다고 안 것만 기억한다. */
+  /**
+   * 있다고 안 것만 기억한다. 휴지통의 작업은 데이터가 그대로라 참이다(그 요청은 엔진이 먼저 거절한다, Engine.refuseTrashed). 영구 삭제한 작업은
+   * documents 의 줄이 id 를 쥐려고 남아 있어도 거짓이다. 그래서 그 사실을 아직 모르는 코어(같은 서버 DB 를 쓰는 다른 컴퓨터)의 요청도 "찾지 못함" 으로
+   * 거절되고, 빈 작업에 갈래(joinWork)나 기록을 넣지 않는다. 새 작업의 id 가 비었는지는 document() 로 본다. 영구 삭제한 저장 작업은 캐시에 넣지
+   * 않고 버리며(committed), 다른 프로세스의 캐시는 그 작업의 revision 이 없어져 버전 표시가 달라지므로 버린다(cache.ts 의 begin).
+   */
   async documentExists(): Promise<boolean> {
     this.conn();
     if (this.exists) {
@@ -1010,12 +1057,30 @@ export class SqlDocTx implements DocTx {
   }
 
   private async dbDocumentExists(): Promise<boolean> {
-    return (await this.get('SELECT 1 FROM documents WHERE id = ?', this.documentId)) !== undefined;
+    return (await this.get('SELECT 1 FROM documents WHERE id = ? AND purged_at IS NULL', this.documentId)) !== undefined;
   }
 
   async document(): Promise<DocumentRow | null> {
-    const r = await this.get('SELECT id, title, created_at, imported_at, archive_of FROM documents WHERE id = ?', this.documentId);
+    const r = await this.get('SELECT id, title, created_at, imported_at, archive_of, deleted_at, purged_at FROM documents WHERE id = ?', this.documentId);
     return r ? documentOf(r) : null;
+  }
+
+  /** 휴지통의 표시는 캐시하지 않는다(documents 의 이 칸은 캐시에 없다). 그래서 wrote 를 두지 않는다. 영구 삭제한 작업은 바꾸지 않는다. */
+  async setDocumentDeleted(at: string | null): Promise<boolean> {
+    return (await this.run('UPDATE documents SET deleted_at = ? WHERE id = ? AND purged_at IS NULL', at, this.documentId)) > 0;
+  }
+
+  async purgeDocument(at: string): Promise<{ rows: number; largeDigests: string[] }> {
+    // 원본이 DB 쪽에 있는 큰 파일의 digest 는 줄을 지우기 전에 읽는다. 원본을 지우지 않은 줄만이다(지운 줄의 원본은 이미 없다)
+    const largeDigests = (await this.all(`SELECT DISTINCT digest FROM files WHERE document = ? AND large = 1 AND original_removed_at IS NULL AND ${IN_DB} ORDER BY digest`, this.documentId)).map(
+      (r) => r.digest as string,
+    );
+    let rows = 0;
+    for (const table of WORK_TABLES) rows += await this.run(`DELETE FROM ${identifier(table)} WHERE document = ?`, this.documentId);
+    // documents 의 줄은 남겨 id 를 쥔다. 제목은 사람이 쓴 내용이라 비운다. 만든 때, 가져온 때, 원래 작업(보관 작업), 휴지통으로 옮긴 때는 id 와 때만이라 둔다
+    await this.run("UPDATE documents SET title = '', purged_at = ? WHERE id = ?", at, this.documentId);
+    this.purged = true;
+    return { rows, largeDigests };
   }
 
   /** 참여자의 줄은 넣기만 하므로 이 저장 작업 안에서는 한 번만 읽는다(시작 묶음에서 함께 읽었으면 묻지 않는다). */

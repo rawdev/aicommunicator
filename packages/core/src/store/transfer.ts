@@ -6,6 +6,11 @@
 // 다르면 넣은 것을 모두 버린다. 가져온 작업에는 가져온 때(documents.imported_at)를 적는다. 그 내용은 다른 사람이 썼으므로 AI 가 읽을 때마다
 // 그렇다고 알린다(mcp.ts). 파일에 적힌 값은 믿지 않고 가져오는 쪽이 늘 새로 적는다.
 //
+// 휴지통(trash/trash.ts)의 줄. 전체 내보내기는 저장소 옮기기와 같이 모든 줄을 그대로 담으므로 휴지통의 작업과 영구 삭제한 작업의 줄(제목이 빈 줄)도
+// 든다. 가져오기는 영구 삭제한 작업의 줄을 넣지 않고(데이터가 없는 줄이라 가져올 작업이 아니다), 휴지통의 작업은 휴지통 밖의 작업으로 넣는다(가져오는
+// 사람이 고른 작업이라 목록에 나와야 한다). 작업 하나 내보내기는 영구 삭제한 작업을 거절한다. 가져온 작업의 id 는 이 저장소의 모든 documents 줄과
+// 겹치지 않게 고르므로 영구 삭제한 작업의 id 를 받지 않는다.
+//
 // 작업 하나 내보내기(exportWork, 032 35절, aic export <작업 id>, 화면의 작업 내보내기)는 같은 모양의 파일에 작업 하나만 담는다. 그 작업의
 // 줄과, 그 줄이 지문으로 가리키는 blob(결과물, 플러그인의 출력, 메모의 그림, 재료 글, 외부 연결의 기록)과, 그 작업이 쓰는 플러그인의
 // 목록과, 그 작업의 줄에 나오는 참여자가 든다. 다른 컴퓨터로 옮길 때와 다른 사람에게 줄 때 쓴다. 가져오기는 전체 가져오기와 같은 importStorage 다. 더 낮은 스키마 버전의 파일은 사본을 올려서 가져오고, 더 높은 버전은 거절한다.
@@ -94,6 +99,7 @@ const IMPORTED_MARK = 'imported';
 
 export interface ExportResult {
   file: string;
+  /** 파일에 든 작업의 수. 영구 삭제한 작업의 줄(id 만 남은 것)은 세지 않는다. */
   works: number;
   tables: TableCopy[];
   /** 파일에 넣지 않은 큰 파일 원본의 수와 바이트 합(SQLite 의 large-files 폴더, PostgreSQL 의 large_files 표). */
@@ -171,7 +177,8 @@ export async function exportStorage(from: Storage, file: string): Promise<Export
     for (const f of [file, `${file}-wal`, `${file}-shm`]) fs.rmSync(f, { force: true });
     throw e;
   }
-  return { file, works: tables.find((t) => t.table === 'documents')?.rows ?? 0, tables, largeOriginals: await from.largeFileStats(), folderFiles };
+  const purged = (await from.removedDocuments()).filter((d) => d.purgedAt).length;
+  return { file, works: (tables.find((t) => t.table === 'documents')?.rows ?? 0) - purged, tables, largeOriginals: await from.largeFileStats(), folderFiles };
 }
 
 /** 내보낸 작업 하나. */
@@ -260,6 +267,10 @@ async function writeWork(
     const documents = await source.select('documents', columnsOf('documents'), { column: 'id', values: ids });
     const idAt = col(columnsOf('documents'), 'id');
     for (const id of ids) if (!documents.some((d) => d[idAt] === id)) throw new TransferError('INVALID_INPUT', `Work ${id} is not in this storage`);
+    // 영구 삭제한 작업은 id 를 쥐려고 줄만 남았다. 내보낼 데이터가 없으므로 거절한다(trash/trash.ts)
+    const purgedAt = columnsOf('documents').indexOf('purged_at');
+    const purged = purgedAt < 0 ? undefined : documents.find((d) => d[purgedAt] !== null);
+    if (purged) throw new TransferError('INVALID_INPUT', `Work ${String(purged[idAt])} was deleted permanently, so it is not exported`, 'purged', { document: purged[idAt] });
     const title = documents.find((d) => d[idAt] === documentId)![col(columnsOf('documents'), 'title')] as string;
     const pluginColumns = columnsOf('storage_plugins');
     const allPlugins = await source.select('storage_plugins', pluginColumns);
@@ -756,6 +767,13 @@ function freeTitle(title: string, taken: Set<string>): string {
 }
 
 /** 이 저장소에서 겹치지 않는 작업 id. 새 작업의 id 와 같은 모양(doc-<번호>)이다. */
+/** 파일의 documents 에서 영구 삭제한 작업의 id. 옛 파일에는 purged_at 칸이 없어 비어 있다. */
+function purgedRows(documents: { columns: string[]; rows: unknown[][] } | undefined): Set<string> {
+  const [idAt, purgedAt] = [documents?.columns.indexOf('id') ?? -1, documents?.columns.indexOf('purged_at') ?? -1];
+  if (!documents || idAt < 0 || purgedAt < 0) return new Set();
+  return new Set(documents.rows.filter((r) => r[purgedAt] !== null && r[purgedAt] !== undefined).map((r) => r[idAt] as string));
+}
+
 function freeId(taken: Set<string>): string {
   for (let n = taken.size + 1; ; n += 1) if (!taken.has(`doc-${n}`)) return `doc-${n}`;
 }
@@ -949,6 +967,15 @@ async function importSqlite(into: Storage, file: string, opts: SqliteImportOptio
     });
   }
   const source = await readSource(file);
+  // 영구 삭제한 작업의 줄(purged_at 이 있는 줄)은 가져오지 않는다. 데이터가 없고 id 를 쥐려고 남은 줄이다(trash/trash.ts). 파일이 그 id 로 다른 표에
+  // 줄을 적었어도 함께 버린다. 그 id 는 새 id 를 받지 않으므로 이 저장소의 다른 작업에 들어가게 된다
+  const purgedIds = purgedRows(source.tables.get('documents'));
+  if (purgedIds.size > 0) {
+    for (const [name, t] of source.tables) {
+      const at = t.columns.indexOf(name === 'documents' ? 'id' : 'document');
+      if (at >= 0 && !SHARED.includes(name)) source.tables.set(name, { ...t, rows: t.rows.filter((r) => !purgedIds.has(r[at] as string)) });
+    }
+  }
   const table = (name: string) => source.tables.get(name) ?? { columns: [], rows: [] };
   const documents = table('documents');
   if (documents.rows.length === 0) throw new TransferError('INVALID_INPUT', 'The file has no works', 'no_works');
@@ -1014,6 +1041,8 @@ async function importSqlite(into: Storage, file: string, opts: SqliteImportOptio
         // 가져온 작업의 내용은 다른 사람이 썼다(rawdev 2026-11-25). 파일이 적은 값은 믿지 않고 이 저장소가 가져온 때를 늘 새로 적는다. 그래서 다시
         // 내보내 다른 곳에 가져와도 그곳의 때로 표시되고, 표시를 지운 파일을 만들어도 표시가 붙는다
         const importedAt = col(t.columns, 'imported_at');
+        // 휴지통의 작업은 휴지통 밖의 작업으로 넣는다. 가져오는 사람이 고른 작업이라 목록에 나와야 한다(trash/trash.ts). 옛 파일에는 이 칸이 없다
+        const deletedAt = t.columns.indexOf('deleted_at');
         // 보관 작업의 원래 작업(032 43.3절)은 같은 파일로 함께 들어온 작업일 때만 그 새 id 로 잇는다. 아니면 이 저장소의 다른 작업을 가리킬 수
         // 있으므로 비운다. 그 작업은 보통의 작업으로 들어온다. 옛 파일에는 이 칸이 없다
         const archiveOfAt = t.columns.indexOf('archive_of');
@@ -1028,7 +1057,9 @@ async function importSqlite(into: Storage, file: string, opts: SqliteImportOptio
                   ? works.find((w) => w.from === r[idAt])!.title
                   : i === importedAt
                     ? now
-                    : i === archiveOfAt
+                    : i === deletedAt
+                      ? null
+                      : i === archiveOfAt
                       ? (typeof v === 'string' ? (idOf.get(v) ?? null) : null)
                       : v,
             ),

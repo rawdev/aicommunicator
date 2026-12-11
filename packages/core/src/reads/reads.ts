@@ -1017,8 +1017,8 @@ export class Reads {
   }
 
   /** 호스트 화면의 위쪽 줄과 옮기기 띠(032 10.3절). 인스턴스, 편집 인스턴스, 열린 제안, 마지막 옮김. */
-  readInstances(ctx: RequestContext) {
-    return this.tx(ctx, async (tx) => {
+  async readInstances(ctx: RequestContext) {
+    const out = await this.tx(ctx, async (tx) => {
       const last = await lastSwitch(tx);
       const instances = await this.engine.instanceInfos(tx);
       return {
@@ -1036,6 +1036,12 @@ export class Reads {
       };
       // 옮긴 뒤 화면이 이것과 화면 읽기를 함께 부른다. 읽기 전용이라 서버 DB 에서 다른 요청의 차례를 기다리지 않는다(032 22절 9번)
     }, true);
+    // 보관 작업으로 옮긴 화면의 보관 작업을 영구 삭제했으면 movedTo 에 purged 를 단다. 화면은 [열기] 대신 "영구 삭제됨" 을 보인다(trash/trash.ts).
+    // 메모리의 휴지통(trashMarks)으로 보므로 DB 에 더 묻지 않는다. 저장한 content 의 movedTo 는 고치지 않고 새 값을 만든다
+    const purged = new Set<string>();
+    for (const d of new Set(out.instances.flatMap((i) => (i.movedTo ? [i.movedTo.document] : [])))) if ((await this.engine.trashMarks.mark(d))?.purgedAt) purged.add(d);
+    if (purged.size === 0) return out;
+    return { ...out, instances: out.instances.map((i) => (i.movedTo && purged.has(i.movedTo.document) ? { ...i, movedTo: { ...i.movedTo, purged: true } } : i)) };
   }
 
   /**

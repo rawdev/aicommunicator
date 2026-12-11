@@ -2,7 +2,7 @@
 //   node tests/browser/work-start.check.mjs
 // 빈 데이터 폴더로 aic start(소스)를 켜고, 종류 아이콘으로 작업을 만들고, 위쪽 줄의 작업 이름으로 목록을 열어 옮기고, 같은 이름을 막고,
 // 줄의 내보내기 버튼으로 받은 파일(zip 묶음)을 가져오기 버튼과 끌어다 놓기로 다시 넣는다. AI 의 create_document 가 여는 줄인 선택창과 /api/home 이
-// 없는 옛 코어의 모양도 본다. 마지막에 저장소를 하나 더해 작업 목록의 저장소 탭을 보고, 처음 화면의 저장 위치에서 그 저장소를 목록에서 뺀다. Edge 나 Chrome 이 필요하다. 다른 곳에 있으면 AIC_BROWSER 에 경로를 적는다. 포트는 AIC_PORT(기본 4401)와
+// 없는 옛 코어의 모양도 본다. 마지막에 저장소를 하나 더해 작업 목록의 저장소 탭을 보고, 처음 화면의 저장 위치에서 그 저장소를 목록에서 뺀 뒤, 작업 하나를 휴지통으로 옮기고 되살리고 영구 삭제한다(영구 삭제한 id 는 purged 로 거절된다). Edge 나 Chrome 이 필요하다. 다른 곳에 있으면 AIC_BROWSER 에 경로를 적는다. 포트는 AIC_PORT(기본 4401)와
 // 그다음 번호(브라우저 조종)를 쓴다. 화면 사진은 AIC_SHOTS 폴더에 남긴다.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -723,6 +723,95 @@ try {
     assert.equal(await hostEval(`!!document.querySelector('#homeDialog [data-home-confirm-remove]')`), false);
     assert.ok(fs.existsSync(path.join(outside, 'aic.sqlite')), '작업물 파일은 지우지 않는다');
     await shot('19-저장-위치-뺀-뒤');
+    await hostClick('#homeClose');
+  });
+
+  await step('작업 줄의 휴지통 버튼으로 휴지통으로 옮기면 목록 아래의 접힌 "휴지통 (n)" 에 나오고, [되살리기] 로 돌아오며, [영구 삭제] 는 되돌릴 수 없다고 한 번 더 묻고 지운다', async () => {
+    const rows = () => hostEval(`[...document.querySelectorAll('#homeDialog [data-work-row]')].map((r) => r.dataset.workRow)`);
+    const dialogText = () => hostEval(`({ text: document.getElementById('dialogText').textContent, lines: [...document.querySelectorAll('#dialogList li')].map((l) => l.textContent), ok: document.getElementById('dialogOk').textContent, cancel: document.getElementById('dialogCancel').hidden ? null : document.getElementById('dialogCancel').textContent })`);
+    const dialogShown = () => visible('#dialog');
+    await hostClick('#workOpen');
+    await waitFor(async () => (await rows()).length > 1, '작업 목록', 15000);
+    const open = await hostEval('documentId');
+    const victim = (await api('/api/home')).documents.find((d) => d.id !== open && !d.archiveOf);
+    assert.ok(victim, '열려 있지 않은 작업');
+    assert.equal(await hostEval(`!!document.querySelector('#homeDialog [data-home-trash]')`), false, '휴지통이 비면 칸이 없다');
+    assert.equal(await hostEval(`document.querySelector('#homeDialog [data-work-trash="${victim.id}"]').title`), '휴지통으로 옮기기(휴지통에서 되살릴 수 있습니다)');
+
+    // 이 탭에 열린 작업은 옮기지 않는다고 알린다(취소 버튼이 없는 알림)
+    await hostClick(`#homeDialog [data-work-trash="${open}"]`);
+    await waitFor(dialogShown, '이 탭의 작업 알림');
+    assert.deepEqual(await dialogText(), { text: '이 탭에 열려 있는 작업이라 휴지통으로 옮기지 않습니다. 다른 작업을 연 뒤 다시 합니다.', lines: [(await api('/api/home')).documents.find((d) => d.id === open).title], ok: '확인', cancel: null });
+    await shot('20-휴지통-이-탭의-작업');
+    await hostClick('#dialogOk');
+    await waitFor(async () => !(await dialogShown()), '알림 닫힘');
+    assert.ok((await rows()).includes(open));
+
+    // 휴지통으로 옮긴다. 확인 창에 이름, 저장소, 화면 수, 메모 수가 있다
+    await hostClick(`#homeDialog [data-work-trash="${victim.id}"]`);
+    await waitFor(dialogShown, '휴지통 확인 창');
+    const asked = await dialogText();
+    assert.equal(asked.text, `"${victim.title}" 작업을 휴지통으로 옮깁니다. 휴지통에서 되살릴 수 있습니다.`);
+    assert.deepEqual(asked.lines.slice(0, 2), ['저장소: 로컬', '화면 1개, 메모 0개']);
+    assert.match(asked.lines.at(-1), /내보내기 버튼/);
+    assert.deepEqual([asked.ok, asked.cancel], ['휴지통으로 옮기기', '취소']);
+    assert.ok((await rows()).includes(victim.id), '묻는 동안은 옮기지 않는다');
+    await shot('21-휴지통으로-옮기기-확인');
+    await hostClick('#dialogOk');
+    await waitFor(async () => !(await rows()).includes(victim.id), '목록에서 빠짐', 15000);
+    await waitFor(() => visible('#homeDialog [data-home-trash-toggle]'), '휴지통 칸');
+    assert.equal(await text('#homeDialog [data-home-trash-toggle]'), '▸ 휴지통 (1)');
+    assert.equal(await hostEval(`!!document.querySelector('#homeDialog [data-trash-row]')`), false, '처음에는 접혀 있다');
+    const after = await api('/api/home');
+    assert.deepEqual([after.documents.some((d) => d.id === victim.id), after.trash.map((d) => d.id)], [false, [victim.id]]);
+    // AI 의 목록에도 없고, AI 가 id 로 부르면 휴지통에 있다고 거절한다
+    assert.equal((await mcp('list_documents', {})).documents.some((d) => d.id === victim.id), false);
+    const refused = await mcp('read_changes', { document: victim.id });
+    assert.deepEqual([refused.ok, refused.reason], [false, 'in_trash']);
+    await shot('22-휴지통-접힘');
+
+    // 펼치면 [되살리기] 와 [영구 삭제] 가 있다. [되살리기] 는 묻지 않고 돌린다
+    await hostClick('#homeDialog [data-home-trash-toggle]');
+    await waitFor(() => visible(`#homeDialog [data-trash-row="${victim.id}"]`), '휴지통의 줄');
+    assert.deepEqual(await hostEval(`[...document.querySelectorAll('#homeDialog [data-trash-row="${victim.id}"] button')].map((b) => b.textContent)`), ['되살리기', '영구 삭제']);
+    assert.equal(await text(`#homeDialog [data-trash-row="${victim.id}"] .work-name`), victim.title);
+    await shot('23-휴지통-펼침');
+    await hostClick(`#homeDialog [data-trash-restore="${victim.id}"]`);
+    await waitFor(async () => (await rows()).includes(victim.id), '되살아남', 15000);
+    await waitFor(async () => !(await hostEval(`!!document.querySelector('#homeDialog [data-home-trash]')`)), '휴지통 칸이 사라짐');
+    assert.equal((await api('/api/home')).trash.length, 0);
+    // 되살린 작업의 read_changes 는 글로 답하므로(JSON 이 아니다) 거절이 아닌 것만 본다
+    assert.notEqual((await mcp('read_changes', { document: victim.id }).catch(() => ({}))).reason, 'in_trash');
+    await shot('24-되살린-뒤');
+
+    // 다시 옮기고 영구 삭제한다. 되돌릴 수 없다고 묻고, 취소하면 남는다
+    await hostClick(`#homeDialog [data-work-trash="${victim.id}"]`);
+    await waitFor(dialogShown, '휴지통 확인 창');
+    await hostClick('#dialogOk');
+    await waitFor(() => visible(`#homeDialog [data-trash-purge="${victim.id}"]`), '휴지통의 [영구 삭제]', 15000);
+    await hostClick(`#homeDialog [data-trash-purge="${victim.id}"]`);
+    await waitFor(dialogShown, '영구 삭제 확인 창');
+    const purge = await dialogText();
+    assert.equal(purge.text, `"${victim.title}" 작업을 영구 삭제합니다. 되돌릴 수 없습니다.`);
+    assert.deepEqual(purge.lines, ['저장소: 로컬', '화면 1개, 메모 0개', '작업 폴더의 파일은 지우지 않습니다']);
+    assert.deepEqual([purge.ok, purge.cancel], ['영구 삭제', '취소']);
+    assert.equal(await hostEval(`document.getElementById('dialogOk').classList.contains('danger')`), true);
+    await shot('25-영구-삭제-확인');
+    await hostClick('#dialogCancel');
+    await waitFor(async () => !(await dialogShown()), '취소');
+    assert.deepEqual((await api('/api/home')).trash.map((d) => d.id), [victim.id], '취소하면 지우지 않는다');
+    await hostClick(`#homeDialog [data-trash-purge="${victim.id}"]`);
+    await waitFor(dialogShown, '영구 삭제 확인 창');
+    await hostClick('#dialogOk');
+    await waitFor(async () => !(await hostEval(`!!document.querySelector('#homeDialog [data-home-trash]')`)), '휴지통 칸이 사라짐', 15000);
+    const gone = await api('/api/home');
+    assert.deepEqual([gone.documents.some((d) => d.id === victim.id), gone.trash.length], [false, 0]);
+    assert.match(await text('#status'), new RegExp(`^영구 삭제했습니다: ${victim.title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+    // 영구 삭제한 작업의 id 는 화면과 AI 모두 purged 로 거절된다(휴지통의 in_trash 와 다르다)
+    assert.equal((await api(`/api/documents/${encodeURIComponent(victim.id)}/memos`)).reason, 'purged');
+    const purgedRead = await mcp('read_changes', { document: victim.id });
+    assert.deepEqual([purgedRead.ok, purgedRead.reason], [false, 'purged']);
+    await shot('26-영구-삭제한-뒤');
     await hostClick('#homeClose');
   });
 

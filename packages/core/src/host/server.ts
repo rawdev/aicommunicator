@@ -29,6 +29,7 @@ import type {
 import { Activity } from '../activity/activity.ts';
 import { Tips } from '../activity/tips.ts';
 import { Archives } from '../archive/archive.ts';
+import { WorkTrash } from '../trash/trash.ts';
 import { ScreenGroups } from '../groups/groups.ts';
 import { AI_ID, Auth, checkLocalRequest, HUMAN_ID, lanPeerAllowed } from '../auth/auth.ts';
 import { LOCAL_ONLY, LOCAL_ONLY_TEXT, onThisComputer, ParticipantError, Participants, participantsRefusal, REMOTE_FOLDER_MISSING_TEXT, withoutFolderPath } from '../auth/participants.ts';
@@ -266,6 +267,8 @@ export function startCoreServer(opts: {
   const undos = new Undos(engine);
   const groups = new ScreenGroups(engine);
   const archives = new Archives(engine);
+  // 작업의 휴지통(trash/trash.ts). 휴지통으로 옮기기, 되살리기, 영구 삭제를 코어의 출력에 작업 id 로 남긴다
+  const trash = new WorkTrash(engine, reads, log);
   const concepts = new ConceptScreens(engine, reads);
   const workFiles = new WorkFiles(engine, reads);
   // 폴더 고르는 창이 열려 있는가(POST .../folder/pick). 한 번에 하나만 띄운다
@@ -368,7 +371,12 @@ export function startCoreServer(opts: {
       screenChanged();
     });
   };
-  if (opts.storages) opts.storages.onChange = () => broadcast('storages', '');
+  // 저장소가 바뀌면 메모리의 휴지통도 잊는다. 다시 연 저장소의 휴지통은 다음 요청에서 읽는다(trash/marks.ts)
+  if (opts.storages)
+    opts.storages.onChange = () => {
+      engine.trashMarks.forget();
+      broadcast('storages', '');
+    };
   // 등록 사이트의 알림이 바뀌면(뒤에서 다시 읽었거나 사람이 답함) 화면이 알림 목록을 다시 읽는다(036 18절)
   if (opts.advisories) opts.advisories.onChange = () => broadcast('advisories', '');
   // AI 가 MCP 도구의 tip 칸에 적은 팁(rawdev 2026-11-26). 메모리에만 두고, 바뀌면 화면이 GET /api/tips 로 다시 읽는다
@@ -765,9 +773,11 @@ export function startCoreServer(opts: {
 
   /**
    * 저장소마다 화면에 보이는 모양. 사람의 화면에는 SQLite 폴더의 전체 경로, MySQL 과 SQL Server 의 로그인(호스트, 포트, DB 이름, 사용자)과 작업
-   * 수를 더한다. 접속 주소와 비밀번호는 어디에도 없다.
+   * 수를 더한다. 접속 주소와 비밀번호는 어디에도 없다. 작업 수는 휴지통의 작업과 영구 삭제한 작업(id 를 쥐려고 남은 줄)을 뺀 것이다
+   * (trash/trash.ts). trashed 는 이미 읽은 저장소마다의 그 수이고, 없는 저장소는 여기서 읽는다. 저장소를 목록에서 뺄 때의 확인(has_documents)은
+   * 휴지통의 작업도 든 수로 한다.
    */
-  const storageViews = async () => {
+  const storageViews = async (trashed?: ReadonlyMap<string, number>) => {
     const catalog = opts.storages;
     const views = catalog
       ? catalog.views()
@@ -775,8 +785,10 @@ export function startCoreServer(opts: {
     const out = [];
     for (const v of views) {
       const slot = starts.places.slot(v.name);
-      const documents = slot?.storage ? await slot.storage.documentCount().catch(() => null) : null;
-      out.push({ ...v, folder: catalog?.folderOf(v.name) ?? null, login: catalog?.loginOf(v.name) ?? null, documents });
+      const storage = slot?.storage ?? null;
+      const all = storage ? await storage.documentCount().catch(() => null) : null;
+      const inTrash = storage && all !== null ? (trashed?.get(v.name) ?? (await storage.removedDocuments().then((rows) => rows.length, () => 0))) : 0;
+      out.push({ ...v, folder: catalog?.folderOf(v.name) ?? null, login: catalog?.loginOf(v.name) ?? null, documents: all === null ? null : all - inTrash });
     }
     return out;
   };
@@ -859,6 +871,8 @@ export function startCoreServer(opts: {
         // 새 참여자는 모든 저장소에 넣는다(032 2.4절 4번). 이 컴퓨터에 없는 플러그인은 저장소를 더할 때와 같이 받는다(032 2.4절 10번)
         if (result.participants.added.length) await starts.places.ensureParticipants(result.participants.added as ParticipantRow[]);
         if (opts.storages) void opts.storages.onOpened(slot).then(() => broadcast('storages', ''), () => undefined);
+        // 전체 가져오기는 휴지통의 작업을 휴지통 밖의 작업으로 넣고 영구 삭제한 줄은 넣지 않는다(transfer.ts 의 importStorage). 메모리의 휴지통은 다음 요청에서 다시 읽는다(trash/marks.ts)
+        engine.trashMarks.forget();
         broadcast('storages', '');
       }
       const placed = result.folder?.folders ? { folder: { ...result.folder, folders: result.folder.folders.map((f) => ({ ...f, work: starts.places.outerId(slot, f.work) })) } } : {};
@@ -984,7 +998,25 @@ export function startCoreServer(opts: {
     // 사람의 화면에는 SQLite 저장소의 폴더 경로를 싣는다. 작업물이 이 컴퓨터의 어디에 있는지 사람이 알아야 하기 때문이다(032 35.5절).
     // AI 키와 원격 참여자에게는 싣지 않는다(032 2.4절 8번, draft_participant_cursor.md 2.3절)
     const human = !(await isAi(participant).catch(() => true));
-    const storages = (await storageViews()).map((v) => ({ name: v.name, kind: v.kind, isDefault: v.isDefault, open: v.open, ...(human && local ? { folder: v.folder } : {}) }));
+    // 휴지통(trash/trash.ts). 작업 목록 아래의 접힌 칸이고 이 컴퓨터의 사람 화면에만 싣는다. 읽은 김에 메모리의 휴지통도 DB 에 맞춘다(같은 DB 를
+    // 쓰는 다른 컴퓨터가 옮기거나 영구 삭제한 것을 알게 된다). 저장소의 작업 수에서 뺄 수(휴지통의 작업과 영구 삭제한 작업)도 이것으로 정한다.
+    // 영구 삭제한 작업은 칸에 싣지 않는다
+    const trash: Array<{ id: string; title: string; storage: string; createdAt: string; deletedAt: string; plugin: string | null; archiveOf?: string }> = [];
+    const trashed = new Map<string, number>();
+    for (const slot of starts.places.list()) {
+      if (!slot.storage) continue;
+      const version = engine.trashMarks.version();
+      const rows = await starts.places.removedIn(slot.name).catch(() => null);
+      if (!rows) continue;
+      engine.trashMarks.note(slot.name, rows, version);
+      trashed.set(slot.name, rows.length);
+      if (!(human && local)) continue;
+      for (const d of rows) {
+        if (d.purgedAt) continue;
+        trash.push({ id: d.id, title: d.title, storage: slot.name, createdAt: d.createdAt, deletedAt: d.deletedAt ?? '', plugin: kindCache.get(d.id)?.plugin ?? null, ...(d.archiveOf ? { archiveOf: d.archiveOf } : {}) });
+      }
+    }
+    const storages = (await storageViews(trashed)).map((v) => ({ name: v.name, kind: v.kind, isDefault: v.isDefault, open: v.open, ...(human && local ? { folder: v.folder } : {}) }));
     const documents: Array<{ id: string; title: string; storage: string; createdAt: string; changedAt: string | null; plugin: string | null; importedAt?: string; archiveOf?: string }> = [];
     for (const s of storages) {
       if (!s.open) continue;
@@ -1022,6 +1054,8 @@ export function startCoreServer(opts: {
     return {
       ok: true,
       documents,
+      // 휴지통의 작업(옮긴 때가 앞선 것이 앞). 이 컴퓨터의 사람 화면에만 있다. 원격 화면과 AI 키에는 칸이 없다
+      ...(human && local ? { trash } : {}),
       plugins: kinds,
       storages,
       ai: { since: aiConnection.since, connectedAt: aiConnection.at },
@@ -1293,6 +1327,8 @@ export function startCoreServer(opts: {
       const doc = url.searchParams.get('document');
       const language = languages.language;
       if (!doc) return json(res, 200, { ...CAPABILITIES, language });
+      // 휴지통의 작업이면 /api/documents/<id>/ 와 같이 거절한다(trash/trash.ts)
+      await engine.refuseTrashed(doc);
       const cctx: RequestContext = { documentId: doc, participant, tool: { name: 'host' } };
       return json(res, 200, { ...CAPABILITIES, ...(await concepts.capabilities(cctx, url.searchParams.get('instance'))), language });
     }
@@ -1465,9 +1501,31 @@ export function startCoreServer(opts: {
       if (same.length > 0) throw new AicError('INVALID_INPUT', `Storage ${storage} already has a work named "${title}"`, 'duplicate_title', undefined, { documents: same });
       return json(res, 200, await engine.createDocument({ participant, tool: { name: 'host' } }, { title: b.title, ...(b.plugin !== undefined ? { plugin: b.plugin } : {}), storage }));
     }
-    // 원격 참여자가 이 작업에 처음 요청하면 공통의 끝에서 갈래를 만든다(032 47절 8번 가). 기본 참여자와 없는 작업은 아무것도 하지 않는다
+    // 작업의 휴지통(trash/trash.ts, rawdev 2026-12-11). 이 컴퓨터의 사람만 한다. 저장소를 목록에서 빼기(/api/storages/<이름>/remove)와 같은 검사다.
+    // AI 에게는 도구가 없다. 휴지통의 작업에 오는 요청이므로 아래의 휴지통 거절보다 먼저 받는다
+    // - POST .../trash { confirm?, withArchives? }: confirm 이 없으면 확인 창에 보일 것(이름, 저장소, 화면 수, 메모 수, 보관 작업, 막는 까닭)만 답한다.
+    //   confirm 이면 휴지통으로 옮긴다. withArchives 를 빼면 휴지통 밖의 보관 작업도 함께 옮긴다
+    // - POST .../trash/restore: 되살린다. 함께 옮긴 보관 작업도 되살린다
+    // - POST .../trash/purge { confirm? }: confirm 이 없으면 함께 지울 보관 작업을 답하고, confirm 이면 영구 삭제한다
+    const tr = /^\/api\/documents\/([^/]+)\/trash(?:\/(restore|purge))?$/.exec(url.pathname);
+    if (tr) {
+      if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
+      if (!localCaller(req, participant)) return localOnly(res);
+      if (await isAi(participant)) return json(res, 403, { error: 'Only the person moves a work to the trash, restores it or deletes it, on the screen' });
+      const id = decodeURIComponent(tr[1]);
+      const b = (await body(req)) as { confirm?: unknown; withArchives?: unknown };
+      if (tr[2] === 'restore') return json(res, 200, { ok: true, ...(await trash.restore(id, participant)) });
+      if (tr[2] === 'purge') return json(res, 200, b.confirm === true ? { ok: true, ...(await trash.purge(id, participant)) } : { ok: true, plan: await trash.purgePlan(id, participant) });
+      if (b.confirm !== true) return json(res, 200, { ok: true, plan: await trash.plan(id, participant) });
+      return json(res, 200, { ok: true, ...(await trash.trash(id, { withArchives: b.withArchives !== false, by: participant })) });
+    }
     const work = /^\/api\/documents\/([^/]+)\//.exec(url.pathname);
-    if (work) await engine.joinWork(decodeURIComponent(work[1]), participant);
+    if (work) {
+      // 휴지통의 작업이면 열기, 읽기, 쓰기를 모두 거절한다(trash/trash.ts). 메모리의 휴지통으로 보므로 요청마다 DB 에 묻지 않는다
+      await engine.refuseTrashed(decodeURIComponent(work[1]));
+      // 원격 참여자가 이 작업에 처음 요청하면 공통의 끝에서 갈래를 만든다(032 47절 8번 가). 기본 참여자와 없는 작업은 아무것도 하지 않는다
+      await engine.joinWork(decodeURIComponent(work[1]), participant);
+    }
     // 외부 연결 기본 화면과 메모의 그림(032 10.3절). 읽기는 옮기기가 아니므로 편집 인스턴스가 아니어도 된다.
     const r = /^\/api\/documents\/([^/]+)\/(link|blobs)\/([^/]+)$/.exec(url.pathname);
     if (r && req.method === 'GET') {

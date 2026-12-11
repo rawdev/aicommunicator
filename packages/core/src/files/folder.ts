@@ -564,6 +564,19 @@ export class WorkFolders {
     return path.join(this.data, WORKS_DIR, name);
   }
 
+  /**
+   * 영구 삭제한 작업의 메모리(폴더의 주인, 기본 폴더로 정한 표시, 보관 작업의 화면 폴더 이름, 폴더 바꾸기와 어긋남)를 지운다(Engine.forgetWork).
+   * 폴더와 그 파일은 지우지 않는다(rawdev 2026-12-11 "작업 폴더의 파일은 영구 삭제에서도 지우지 않는다").
+   */
+  forgetWork(documentId: string): void {
+    this.owners.delete(documentId);
+    this.unchosen.delete(documentId);
+    this.archiveScreens.delete(documentId);
+    this.folderChanges.delete(documentId);
+    this.known.delete(documentId);
+    for (const key of [...this.folderChangeSeen.keys()]) if (key.startsWith(`${documentId}\u0000`)) this.folderChangeSeen.delete(key);
+  }
+
   /** 그 작업이 쓸 기본 폴더. 보관 작업이면 원래 작업의 기본 폴더다. */
   async defaultFolderOf(documentId: string): Promise<string> {
     return this.defaultFolder(await this.ownerOf(documentId));
@@ -957,8 +970,9 @@ export class WorkFolders {
     if (samePlace(wanted, data) || isInside(wanted, data)) throw refuse('folder_has_data', 'it holds the AIC data folder, where the AIC database is. Keep the database out of the work folder');
     if (isInside(data, wanted) && !isInside(path.join(data, WORKS_DIR), wanted)) throw refuse('folder_in_data', 'it is inside the AIC data folder');
     // 다른 작업의 폴더와 겹치면 거절한다(2절 7번 "한폴더 여러작업도 막자"). 보관 작업은 원래 작업의 폴더를 쓰므로 보지 않는다. 작업과 그 보관 작업
-    // 사이에는 이 거절이 없고, 다른 작업의 보관 작업은 그 원래 작업으로 견준다(work-folder.md 12절)
-    const docs = await this.engine.storage.listDocuments();
+    // 사이에는 이 거절이 없고, 다른 작업의 보관 작업은 그 원래 작업으로 견준다(work-folder.md 12절). 휴지통의 작업도 폴더를 쥐고 있으므로(되살리면
+    // 그 폴더를 다시 쓴다) 함께 본다. 영구 삭제한 작업은 폴더의 줄이 없어 보지 않는다
+    const docs = [...(await this.engine.storage.listDocuments()), ...(await this.engine.storage.trashedDocuments())];
     for (const d of docs) {
       if (d.id === owner || d.archiveOf) continue;
       const other = await this.engine.storage.transaction(d.id, (tx) => this.folderIn(tx), { readOnly: true }).catch(() => null);

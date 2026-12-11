@@ -24,6 +24,7 @@ AI 는 자기 대화창(Claude Code, Claude Desktop, Codex, Gemini CLI 등)에�
     7. **`list_plugins` 는 짧은 모양을 준다(rawdev 2026-12-10).** 플러그인마다 `package`, `title`, `purpose`(`about` 의 첫 문장), `asks`(예마다의 `ask`, `does` 는 뺀다), `requires` 를 싣는다. 설명의 규칙이 기대는 칸은 있을 때 그대로 둔다. `osNote`, `manual: true`, 수로 적은 `samples`, `workFolder`, `official` 이 아닌 `maker`, `origin: "installed"`, `advisory`, `blocked`, `ai_servers`, 그리고 `document` 를 주면 `instances` 다. 설치한 플러그인이 목록에 있으면 `uploaderNote` 도 그대로다. `version`, `icon`, `license`, 예제 목록, `official` 인 `maker` 는 뺀다. `plugins: [패키지 id]` 를 주면 그 플러그인만 전과 같은 온전한 모양(소개 전체, `does` 가 있는 `examples`, 버전, 라이선스, 만든 곳, id 와 제목이 있는 예제 목록)으로 준다. 이 코어에 없는 id 는 거절하지 않고 `unknownPlugins` 와 한 문장(`unknownPluginsNote`)으로 알린다. 막은 플러그인은 두 모양 모두 소개와 예를 싣지 않는다. 함께 든 플러그인 16개로 잰 답은 29,553자에서 7,579자가 되었고, 한 플러그인(`aic.story`)의 온전한 모양은 2,121자다.
     8. **편집 화면의 데이터 선언이 기본 `describe_document` 에서 빠졌다(rawdev 2026-12-10).** rawdev 의 2026-12-09 배치를 바꾼 것이다. 그때는 `guides` 의 편집 화면 온전한 사용법에 `data`(`export_data` 가 주는 것과 `import_data` 가 받는 것, 칸마다)와 `dataNotice` 가 함께 실렸다. 이제 기본 `describe_document` 는 편집 화면의 `aiGuide` 를 온전히 주되 `data` 는 싣지 않고, `guides: [패키지]` 를 준 `describe_document` 가 그 화면의 온전한 사용법을 `data` 와 `dataNotice` 와 함께 준다. `instances` 의 줄에는 모양 이름(`exports`, `imports`)이 그대로 있으므로, AI 는 그 화면이 데이터를 주고받는 것을 알고 옮기기 전에 온전한 사용법을 요청한다. `describe_document` 의 설명이 그렇게 적는다. 스토리 화면의 선언은 2,250자쯤이다.
 9. **사람의 접속 구분자로는 MCP 에 붙지 못한다(rawdev 2026-12-09).** Codex 가 스크립트로 사람의 접속 구분자를 써서 코어의 `/mcp` 에 붙어 마인드맵을 고쳤다. 코어는 참여자를 받은 접속 구분자로만 가리므로 그 변경은 사람의 것으로 남았고, 커서는 사람에게 갔으며, 보낸 선택을 AI 대화가 맡지 않아 Claude 가 같은 선택을 다시 다뤘다. 그래서 코어는 참여자의 종류가 사람인 접속 구분자(이 컴퓨터의 사람과 설정에서 더한 원격 사람)로 온 `/mcp` 요청을 세션을 만들기 전에 HTTP 403 과 JSON-RPC 오류(`This is a person's connection ID. AIC's MCP server is for AI chat apps, ...`)로 거절하고, 코어의 기록에 접속 구분자와 주소 없이 한 줄 남긴다. 사람은 화면과 호스트 API(`/api/...`)를 그대로 쓰고, AI 대화창은 `aic setup` 으로 등록해 `aic bridge` 와 AI 의 접속 구분자로 붙는다. 안내문의 "When you start" 에도 사람의 접속 구분자로 AIC 를 직접 부르지 말라는 줄이 있다. 이 값은 2026-12-10 까지 접속 키(영어 access key)라고 불렀다. 키라고 부르자 AI 가 화면 주소를 비밀 자격 증명으로 여겨 화면을 열지 않았으므로, rawdev 가 이름을 접속 구분자(영어 connection ID)로 바꾸고 두 규칙은 그대로 두었다.
+11. **휴지통의 작업(rawdev 2026-12-11 "휴지통에 두기").** 사람이 휴지통으로 옮긴 작업은 `list_documents` 에 나오지 않는다. 그 작업의 id 를 받는 작업 도구는 `INVALID_STATE`(이유 `in_trash`)로 거절하고, 거절 글은 사람만 화면의 작업 목록 아래 휴지통에서 되살릴 수 있으니 사람에게 묻거나 `list_documents` 의 다른 작업을 쓰라고 적는다. 영구 삭제한 작업의 id 로 오는 요청은 `TARGET_NOT_FOUND`(이유 `purged`, `details` 에 `document` 와 `purgedAt`)로 거절하고, 거절 글은 열거나 고치거나 되살릴 수 없으니 `list_documents` 의 다른 작업을 쓰라고 적는다. 영구 삭제한 작업의 id 는 다시 쓰이지 않으므로, AI 가 옛 id 로 보낸 요청이 같은 id 의 새 작업을 고치지 않는다. 같은 서버 DB 를 쓰는 다른 컴퓨터의 코어가 영구 삭제를 아직 모르면, 그 코어로 온 요청은 `purged` 대신 작업을 찾지 못했다는 거절을 받고 아무것도 쓰지 않는다. 코어는 휴지통 여부를 메모리에 두고, AI 가 `list_documents` 를 부르면 다시 읽는다. 같은 서버 DB 를 쓰는 다른 컴퓨터가 휴지통으로 옮긴 것을 알기 위해서다([storage.md](storage.md) 4절 10번).
 
 ## 2. 도구 목록
 
@@ -32,7 +33,7 @@ AI 는 자기 대화창(Claude Code, Claude Desktop, Codex, Gemini CLI 등)에�
 | 도구 | 하는 일 |
 | --- | --- |
 | `start_work` | 사람이 AIC 로 일하자고 할 때 맨 먼저 한 번 부른다. 사람의 화면을 열고 그 대화창에 맞는 깨우기 방법(`wake`)을 준다. 사람이 화면에서 연 작업이 있으면 `open_on_screen` 으로 알린다(4절). 입력은 `client`(`claude-code`, `claude-desktop`, `codex`, `gemini-cli`, `other`)와 Codex 의 `codex_thread` |
-| `list_documents` | 작업 목록. 작업마다 저장소, 마지막 변경(`lastChange`), 열린 옮기기 제안(`switchPending`), 가져온 때(`importedAt`), 보관 작업이면 `archiveOf`. 저장소 목록과 `create_document` 로 연 시작의 결과(`start`)도 담는다 |
+| `list_documents` | 작업 목록. 작업마다 저장소, 마지막 변경(`lastChange`), 열린 옮기기 제안(`switchPending`), 가져온 때(`importedAt`), 보관 작업이면 `archiveOf`. 저장소 목록과 `create_document` 로 연 시작의 결과(`start`)도 담는다. 휴지통의 작업은 싣지 않는다(1절 11번) |
 | `create_document` | 새 작업을 시작한다. 바로 만들지 않고 사람의 화면에 저장 장소와 이름을 고르는 창을 띄운다. 사람이 고르면 새 작업(`created`)이거나, 같은 이름의 작업이 있으면 그 작업을 잇는다(`resumed`). 열린 시작은 하나다 |
 | `describe_document` | 작업의 저장소, 활성 화면 목록과 그룹, 지금 편집 인스턴스, 열린 옮기기 제안, 편집 인스턴스의 조작(조작마다 한 줄의 짧은 모양), 화면마다의 사용법(`guides`), 이 컴퓨터의 연결 이름. `archived: true` 면 지운 화면과 옮긴 화면도 싣는다. 작업을 처음 열 때 한 번 부른다. AI 가 받는 모양은 다른 칸과 같은 칸과 빈 칸을 뺀다(1절 10번). 화면의 데이터 선언은 `guides: [패키지]` 로 받는 온전한 사용법에만 있다(1절 10.8번) |
 
@@ -96,7 +97,7 @@ AI 는 자기 대화창(Claude Code, Claude Desktop, Codex, Gemini CLI 등)에�
 | `read_reports` | 표현마다 실행, 대응표, 처리하지 않은 보고를 준다. 일을 시작할 때 부른다 |
 | `settle_reports` | 보고의 처리(`applied`, `deferred`, `ignored`)와 이유를 기록한다 |
 
-없는 도구도 정해져 있다. 화면 지우기와 되살리기, 그룹 만들기와 바꾸기, 보관 작업으로 옮기기, 작업 파일 지우기, 플러그인 설치, 등록 사이트의 경고에 답하기는 사람만 화면에서 한다.
+없는 도구도 정해져 있다. 화면 지우기와 되살리기, 그룹 만들기와 바꾸기, 보관 작업으로 옮기기, 작업 파일 지우기, 작업을 휴지통으로 옮기기와 휴지통에서 되살리기와 영구 삭제, 플러그인 설치, 등록 사이트의 경고에 답하기는 사람만 화면에서 한다. 휴지통의 세 가지는 이 컴퓨터의 사람만 하고 코어가 AI 의 접속 구분자의 요청을 403 으로 거절한다([storage.md](storage.md) 4절 10번).
 
 ### 2.8 사람의 화면에 보이기
 

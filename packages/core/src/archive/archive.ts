@@ -127,6 +127,19 @@ export class Archives {
 
       // 보관 작업은 작업마다 하나다. 있으면 그 저장소로 가고, 없으면 고른 저장소(빼면 원래 작업과 같은 저장소)에 만든다(43.3절 2번)
       const existing = await this.archiveOf(ctx.documentId);
+      // 보관 작업이 휴지통에 있으면 새 보관 작업을 만들지 않고 거절한다. 되살렸을 때 보관 작업이 둘이 되지 않게 하려는 것이다(trash/trash.ts)
+      if (!existing) {
+        const trashed = (await this.engine.storage.trashedDocuments()).find((x) => x.archiveOf === ctx.documentId);
+        if (trashed) {
+          throw new AicError(
+            'INVALID_STATE',
+            `The archive work of this work, ${trashed.id}, is in the trash. Restore it from the trash or delete it permanently there, then move the screens again`,
+            'archive_in_trash',
+            undefined,
+            { archive: { id: trashed.id, title: trashed.title } },
+          );
+        }
+      }
       const here = this.engine.storageOf(ctx.documentId);
       // 저장소가 하나인 코어(here 가 없다)는 고른 저장소를 보지 않는다
       const storage = existing ? this.engine.storageOf(existing.id) : here === undefined ? undefined : (req.storage ?? here);
@@ -324,7 +337,8 @@ export class Archives {
     const now = new Date().toISOString();
     let firstRev: RevisionId | undefined;
     if (create) {
-      if (await tx.documentExists()) return null;
+      // 영구 삭제한 작업도 documents 의 줄이 남아 그 id 를 쥔다(trash/trash.ts). 그래서 documentExists 가 아니라 줄이 있는지를 본다
+      if (await tx.document()) return null;
       await tx.insertDocument(create.title, now, { archiveOf: create.archiveOf });
       firstRev = await tx.nextRevisionId();
       await tx.insertBranch(COMMON, firstRev);

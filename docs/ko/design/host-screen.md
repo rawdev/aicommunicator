@@ -46,7 +46,7 @@
 
 ### 2.2 작업 열기 목록
 
-처음 화면(`#home`)과 작업 열기 창에는 이름으로 찾는 작업 목록이 있고, 1번부터 5번까지의 규칙은 두 곳에 똑같이 적용된다. 저장소가 여럿이면 모든 저장소의 작업을 합친 목록 하나가 길어져 쓰기 어려웠기 때문에 저장소마다 탭을 둔다.
+처음 화면(`#home`)과 작업 열기 창에는 이름으로 찾는 작업 목록이 있고, 이 절의 규칙은 모두 두 곳에 똑같이 적용된다. 저장소가 여럿이면 모든 저장소의 작업을 합친 목록 하나가 길어져 쓰기 어려웠기 때문에 저장소마다 탭을 둔다.
 
 1. **저장소 탭.** 목록 위에 탭 한 줄을 둔다. 맨 앞은 "전체" 이고, 그 뒤로 작업이 있는 저장소마다 탭이 하나씩 나온다. 저장소 탭의 차례는 처음 화면의 "저장 위치"([storage.md](storage.md) 10절 1번)와 같고, 저장 위치에 없는 저장소는 그 뒤에 둔다. 저장 위치는 이 컴퓨터의 사람 화면에만 보인다. 탭마다 이름과 작업 수를 적고, "전체" 의 수는 모든 작업의 수다. 기본 SQLite 저장소는 9절 7번대로 "로컬"(영어 화면은 "Local")로 적는다.
 2. **저장소가 둘 이상일 때만.** 탭은 작업이 있는 저장소가 둘 이상일 때만 보인다. 한 저장소에만 작업이 있으면 목록은 전과 같다.
@@ -54,6 +54,11 @@
 4. **이름으로 찾기.** 찾는 말은 고른 탭 안에서 작업을 거른다. 찾는 말을 적어 둔 동안 탭의 수는 찾는 말에 맞는 작업의 수로 바뀐다. 저장소 탭은 그 저장소에서 맞는 작업의 수이고, "전체" 는 모든 저장소에서 맞는 작업의 수다.
 5. **보관 작업.** 보관 작업([instances-and-switching.md](instances-and-switching.md) 10절)은 전처럼 원래 작업 아래에 접혀 있고, 원래 작업의 탭에 나온다. 보관 작업을 다른 저장소에 두었어도 원래 작업과 함께 보이게 하려는 것이다.
 6. **저장 위치에서 목록에서 빼기.** 저장소를 목록에서 빼는 버튼이 전체 설정에만 있어 rawdev 가 찾지 못했으므로, 처음 화면과 작업 열기 창의 저장 위치에도 전체 설정의 저장소 화면([storage.md](storage.md) 4절 3번)과 같은 휴지통 아이콘의 [목록에서 빼기] 버튼을 둔다. 기본 저장소를 뺀 모든 저장소의 줄에 있고, 이 컴퓨터의 사람 화면에만 보인다. 코어에 보내는 요청은 전체 설정과 같다(`remove`). 작업이 남은 저장소는 확인 없이는 코어가 거절하므로(`has_documents`) 화면이 먼저 사람에게 확인을 받고, 작업이 없는 저장소는 바로 뺀다. 작업은 지우지 않고 저장소만 목록에서 빠진다([storage.md](storage.md) 4절 5번). 빼고 나면 그 저장소의 줄, 그 저장소의 작업, 그 저장소의 탭이 화면에서 사라진다.
+7. **작업을 휴지통으로 옮기기(rawdev 2026-12-11 "휴지통에 두기").** 작업 목록의 작업 줄마다 휴지통 아이콘 버튼이 있다. 이 컴퓨터의 사람 화면에만 보이고 원격 참여자의 화면에는 없다. 누르면 확인 창이 열리고 작업 이름, 저장소, 화면 수, 메모 수와 "휴지통에서 되살릴 수 있습니다" 를 보인다. 옮기기 전에 파일로 남기려면 취소하고 그 줄의 내보내기 버튼을 누르라는 안내도 있다. 휴지통의 작업은 내보내기를 받지 않기 때문이다. 그 작업에 보관 작업이 있으면 "보관 작업도 함께 휴지통으로" 를 고르는 칸이 있고 기본은 함께다. 휴지통으로 옮겨도 데이터는 지우지 않는다([storage.md](storage.md) 4절 10번).
+8. **휴지통으로 옮기지 못하는 때.** 지금 이 탭에 열린 작업은 화면이 확인 창을 열기 전에 알림("이 탭에 열려 있는 작업이라 휴지통으로 옮기지 않습니다. 다른 작업을 연 뒤 다시 합니다")으로 막는다. 이 탭의 화면이 그 작업에 붙어 있어 코어도 거절하기 때문이다. 다른 화면이 그 작업이나 함께 옮길 보관 작업을 열어 두었으면 코어가 `work_open` 으로, AI 가 커서를 쥐고 있으면 `ai_cursor` 로 거절하고 아무것도 옮기지 않는다.
+9. **휴지통 칸.** 작업 목록 아래에 접힌 칸 "휴지통 (n)" 이 있고, 펼치면 휴지통의 작업이 최근에 옮긴 것부터 나온다. 이 칸도 고른 저장소 탭과 이름으로 찾기를 따른다. 보관 작업은 작업 목록과 같이 원래 작업의 저장소 탭을 따른다. 줄마다 [되살리기] 와 [영구 삭제] 가 있다. 휴지통이 비면 칸이 없다. 휴지통의 작업은 열리지 않는다. 코어가 그 작업의 요청을 `in_trash` 로 거절하기 때문이다.
+10. **되살리기.** 휴지통으로 옮긴 때를 지워 작업이 작업 목록으로 돌아온다. 원래 작업을 되살리면 함께 옮긴 보관 작업(원래 작업과 같은 때 옮긴 것)도 함께 되살아난다. 원래 작업이 휴지통에 있는 동안 보관 작업만 되살리면 그 보관 작업은 작업 목록에 보통의 작업 줄로 나온다.
+11. **영구 삭제.** 확인을 한 번 더 받는다. 확인 창은 "되돌릴 수 없습니다" 와 "작업 폴더의 파일은 지우지 않습니다" 를 보이고, 함께 지울 휴지통의 보관 작업이 있으면 그 이름도 보인다. 휴지통 밖에 그 작업의 보관 작업이 있으면 코어가 `archive_live` 로 거절한다. 자동으로 비우는 기한은 없으므로 휴지통의 작업은 사람이 영구 삭제할 때까지 남는다. 영구 삭제한 작업은 작업 목록에도 휴지통 칸에도 나오지 않는다. 영구 삭제한 것이 보관 작업이면, 원래 작업의 왼쪽 화면 목록 아래 "보관 작업으로 옮긴 화면" 칸의 줄은 [열기] 대신 "영구 삭제됨" 을 보인다([instances-and-switching.md](instances-and-switching.md) 7절 4번, 10절 9번). 무엇을 지우고 무엇을 남기는지는 [storage.md](storage.md) 4절 10번에 있다.
 
 ## 3. 오른쪽 칸(숨긴 옆 칸)
 
@@ -152,13 +157,14 @@
 ## 11. 코드 위치
 
 - `packages/host-ui/src/index.html`: 화면의 틀, 위쪽 줄의 버튼, 스타일.
-- `packages/host-ui/src/host.js`: 띠(`renderBand`), 기다림 상자(`renderWaitBox`), 팁 줄(`BUILTIN_TIPS`, `TIP_TURN_MS`), watch 아이콘(`watchStateNow`, `renderWatchState`), 커서를 쥐고 있다는 줄(`renderCursorNote`), AI 가 보인 곳의 띠(`receiveShow`, `closeAiShow`, `renderAiShowBand`, `refreshShowings`), AI 연결 칸(`refreshGuide`), 옆 칸과 화면 목록의 숨기기, 언어(`t`, `tIn`).
+- `packages/host-ui/src/host.js`: 띠(`renderBand`), 기다림 상자(`renderWaitBox`), 팁 줄(`BUILTIN_TIPS`, `TIP_TURN_MS`), watch 아이콘(`watchStateNow`, `renderWatchState`), 커서를 쥐고 있다는 줄(`renderCursorNote`), AI 가 보인 곳의 띠(`receiveShow`, `closeAiShow`, `renderAiShowBand`, `refreshShowings`), AI 연결 칸(`refreshGuide`), 옆 칸과 화면 목록의 숨기기, 언어(`t`, `tIn`), 작업 목록의 휴지통(`trashWork`, `restoreWork`, `purgeWork`, `trashView`).
 - `packages/host-ui/src/lang-en.js`: 영어 사전.
+- `packages/core/src/trash/trash.ts`: 휴지통으로 옮기기, 되살리기, 영구 삭제(`WorkTrash`). `packages/core/src/trash/marks.ts`: 메모리에 둔 휴지통 표시(`TrashMarks`).
 - `packages/core/src/activity/activity.ts`: AI 의 활동(`DOING_MAX`), `packages/core/src/activity/tips.ts`: AI 의 팁(`TIP_MAX`, `TIPS_KEPT`).
 - `packages/core/src/settings/language.ts`: 언어 설정.
 - `packages/core/src/host/start-guide.ts`: AI 연결 칸의 내용(`START_LINE`).
 - `packages/cli/plugin-guide.md` 4.4절과 9절: 보내는 칸의 권유 사항.
-- 시험: `tests/e2e/tips.test.ts`, `tests/e2e/host-lang.test.ts`, `tests/e2e/start-guide.test.ts`, `tests/e2e/host-show.test.ts`, `tests/browser/show.check.mjs`, `tests/browser/tips.check.mjs`, `tests/browser/start-guide.check.mjs`, `tests/browser/watch-state.check.mjs`.
+- 시험: `tests/e2e/tips.test.ts`, `tests/e2e/host-lang.test.ts`, `tests/e2e/start-guide.test.ts`, `tests/e2e/host-show.test.ts`, `tests/browser/show.check.mjs`, `tests/browser/tips.check.mjs`, `tests/browser/start-guide.check.mjs`, `tests/browser/watch-state.check.mjs`, 휴지통은 `tests/e2e/trash.test.ts`, `tests/e2e/host-trash.test.ts`, `tests/storage/trash.test.ts`, `tests/browser/work-start.check.mjs`.
 
 ## 결정 기록
 

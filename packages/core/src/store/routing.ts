@@ -209,6 +209,17 @@ export class RoutedStorage implements Storage {
     });
   }
 
+  /**
+   * 저장소 하나의 휴지통의 작업과 영구 삭제한 작업(코어 밖 id). 작업 열기 목록 아래의 휴지통 칸과 메모리의 휴지통(trash/marks.ts)이 쓴다. 영구 삭제한
+   * 줄에는 purgedAt 이 있다.
+   */
+  async removedIn(name: string): Promise<DocumentRow[]> {
+    const slot = this.slot(name);
+    if (!slot?.storage) throw new StorageUnavailableError(`Storage ${name} cannot be used`);
+    const s = slot.storage;
+    return this.guard(async () => (await s.removedDocuments()).map((d) => ({ ...this.outerRow(slot, d), storage: slot.name })));
+  }
+
   /** 저장소마다 그 저장소의 플러그인 목록. 열린 저장소만이다(032 2.4절 10번). */
   async pluginsBySlot(): Promise<Array<{ slot: StorageSlot; plugins: StoragePluginRow[] }>> {
     const out: Array<{ slot: StorageSlot; plugins: StoragePluginRow[] }> = [];
@@ -254,6 +265,26 @@ export class RoutedStorage implements Storage {
       for (const slot of this.open()) for (const d of await slot.storage.listDocuments()) all.push({ ...this.outerRow(slot, d), storage: slot.name });
       // 만든 시각이 같으면 저장소 차례 그대로다(sort 는 흔들리지 않는다)
       return all.sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
+    });
+  }
+
+  /** 모든 열린 저장소의 휴지통. id 는 코어 밖 id 이고 휴지통으로 옮긴 차례다. */
+  trashedDocuments(): Promise<DocumentRow[]> {
+    return this.guard(async () => {
+      const all: DocumentRow[] = [];
+      for (const slot of this.open()) for (const d of await slot.storage.trashedDocuments()) all.push({ ...this.outerRow(slot, d), storage: slot.name });
+      const at = (d: DocumentRow) => d.deletedAt ?? '';
+      return all.sort((a, b) => (at(a) < at(b) ? -1 : at(a) > at(b) ? 1 : 0));
+    });
+  }
+
+  /** 모든 열린 저장소의 휴지통의 작업과 영구 삭제한 작업. id 는 코어 밖 id 이고 휴지통으로 옮긴 차례다. */
+  removedDocuments(): Promise<DocumentRow[]> {
+    return this.guard(async () => {
+      const all: DocumentRow[] = [];
+      for (const slot of this.open()) for (const d of await slot.storage.removedDocuments()) all.push({ ...this.outerRow(slot, d), storage: slot.name });
+      const at = (d: DocumentRow) => d.deletedAt ?? '';
+      return all.sort((a, b) => (at(a) < at(b) ? -1 : at(a) > at(b) ? 1 : 0));
     });
   }
 

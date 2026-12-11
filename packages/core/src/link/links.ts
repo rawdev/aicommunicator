@@ -733,7 +733,8 @@ export class Links {
     const since = this.clock() - PAID_WINDOW_MS;
     let lastHour = 0;
     let total = 0;
-    for (const d of await this.engine.storage.listDocuments()) {
+    // 휴지통의 작업에서 부른 것도 든다. 이미 돈이 든 호출이기 때문이다(trash/trash.ts)
+    for (const d of [...(await this.engine.storage.listDocuments()), ...(await this.engine.storage.trashedDocuments())]) {
       await this.engine.storage.transaction(d.id, async (tx) => {
         for (const t of await tx.transmissions()) {
           if (t.binding !== binding) continue;
@@ -1121,7 +1122,8 @@ export class Links {
   /** 코어를 켤 때 부른다. 모든 작업의 requested 를 interrupted 의 unknown 으로 바꾼다. */
   async recover(): Promise<Array<{ document: string; transmission: string }>> {
     const out: Array<{ document: string; transmission: string }> = [];
-    for (const d of await this.engine.storage.listDocuments()) {
+    // 휴지통의 작업도 본다. 되살렸을 때 끝나지 않은 실행이 남아 있지 않게 한다(trash/trash.ts)
+    for (const d of [...(await this.engine.storage.listDocuments()), ...(await this.engine.storage.trashedDocuments())]) {
       const moved = await this.engine.storage.transaction(d.id, (tx) => this.expire(tx, true));
       for (const id of moved) {
         out.push({ document: d.id, transmission: id });

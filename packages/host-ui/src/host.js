@@ -2709,7 +2709,7 @@ function renderRemovedScreens(instances, plugins) {
 
 /**
  * 보관 작업으로 옮긴 화면 칸(032 43.1절). 옮긴 화면이 없으면 칸이 없다. 줄마다 보관 작업과 그 작업에서의 id 가 있고 [열기] 는 보관 작업을 연다.
- * 이 작업에서는 그 화면을 읽거나 고치지 않는다.
+ * 이 작업에서는 그 화면을 읽거나 고치지 않는다. 보관 작업을 영구 삭제했으면(movedTo.purged, trash/trash.ts) [열기] 대신 "영구 삭제됨" 을 보인다.
  */
 function renderMovedScreens(instances, plugins) {
   const rows = instances.flatMap((i, n) =>
@@ -2720,7 +2720,9 @@ function renderMovedScreens(instances, plugins) {
           h('span', { class: 'text' },
             h('span', { class: 'name' }, `${i.title}(${i.id})`),
             h('span', { class: 'kind' }, t('보관 작업 {document} 의 {instance}', { document: workTitleOf(i.movedTo.document), instance: i.movedTo.instance }))),
-          h('button', { type: 'button', class: 'view-btn', 'data-moved-open': i.movedTo.document, 'aria-label': t('보관 작업 {document} 열기', { document: workTitleOf(i.movedTo.document) }), on: { click: () => openWork(i.movedTo.document) } }, t('열기')))],
+          i.movedTo.purged
+            ? h('span', { class: 'kind', 'data-moved-purged': i.movedTo.document }, t('영구 삭제됨'))
+            : h('button', { type: 'button', class: 'view-btn', 'data-moved-open': i.movedTo.document, 'aria-label': t('보관 작업 {document} 열기', { document: workTitleOf(i.movedTo.document) }), on: { click: () => openWork(i.movedTo.document) } }, t('열기')))],
   );
   movedScreens.hidden = rows.length === 0;
   movedHead.textContent = t('보관 작업으로 옮긴 화면 ({count})', { count: rows.length });
@@ -3177,6 +3179,15 @@ function refusalText(res) {
     group_name_taken: () => t('같은 이름의 그룹이 이미 있습니다'),
     group_unknown: () => t('그 그룹이 이 작업에 없습니다. 화면을 다시 읽습니다'),
     duplicate_title: () => t('이 저장소에 같은 이름의 작업이 이미 있습니다'),
+    // 작업의 휴지통(trash/trash.ts, rawdev 2026-12-11)
+    in_trash: () => t('휴지통에 있는 작업입니다. 작업 목록 아래의 휴지통에서 되살린 뒤에 엽니다'),
+    already_in_trash: () => t('이미 휴지통에 있는 작업입니다. 화면을 다시 읽습니다'),
+    not_in_trash: () => t('휴지통에 없는 작업입니다. 화면을 다시 읽습니다'),
+    purged: () => t('영구 삭제된 작업입니다. 열거나 되살릴 수 없습니다. 화면을 다시 읽습니다'),
+    work_open: () => t('지금 이 작업을 연 화면이 있어 하지 않았습니다({names}). 그 화면에서 다른 작업을 열거나 화면을 닫은 뒤 다시 합니다', { names: (Array.isArray(d.names) ? d.names : []).join(', ') }),
+    ai_cursor: () => t('AI 가 이 작업을 고치는 중이라(커서를 쥐고 있음) 하지 않았습니다. AI 가 끝낸 뒤나 커서를 가져온 뒤 다시 합니다'),
+    archive_live: () => t('휴지통 밖에 이 작업의 보관 작업이 있어 영구 삭제하지 않았습니다. 보관 작업도 휴지통으로 옮기거나 이 작업을 되살립니다'),
+    archive_in_trash: () => t('이 작업의 보관 작업이 휴지통에 있어 화면을 옮기지 않았습니다. 휴지통에서 보관 작업을 되살리거나 영구 삭제한 뒤 다시 옮깁니다'),
     advisory_not_pending: () => t('답할 알림이 없습니다. 화면을 다시 읽습니다'),
     advisory_changed: () => t('알림이 바뀌었습니다. 화면을 다시 읽고 답하세요'),
     // 메모함의 외부 결과 메모(memo/memo.ts). 화면이 먼저 보는 것과 같은 글이다
@@ -9372,7 +9383,8 @@ let homeSeq = 0;
 let homeOpener = null; // 창을 연 버튼. 닫으면 그 버튼으로 초점을 돌린다
 // 처음 화면의 상태. 주 화면과 창 가운데 보이는 곳에 그리므로 하나만 둔다
 // storageRemove 는 저장 위치의 [목록에서 빼기] 하나의 상태다({ name, busy, documents, error }, removeHomeStorage)
-const homeState = { kind: null, title: '', storage: null, more: false, query: '', busy: false, error: '', exporting: null, importing: null, copying: null, storageRemove: null };
+// trashOpen 은 작업 목록 아래의 휴지통 칸을 펼쳤는지, trashBusy 는 휴지통으로 옮기거나 되살리거나 영구 삭제하는 중인 작업 id 다(trashWork)
+const homeState = { kind: null, title: '', storage: null, more: false, query: '', busy: false, error: '', exporting: null, importing: null, copying: null, storageRemove: null, trashOpen: false, trashBusy: null };
 let statusNoteOnce = null; // 작업을 연 뒤 한 번만 보이는 상태 줄 알림. 다음 revision 알림에서 지운다(listen)
 
 /**
@@ -9954,6 +9966,7 @@ function workListView() {
       ? h('div', { class: 'work-list', role: 'list' }, ...shown.flatMap((w) => [workRowView(w, q, archivesOf.get(w.id) ?? []), ...archiveRowsView(w, q, archivesOf.get(w.id) ?? [])]))
       : h('p', { class: 'empty', 'data-home-empty': '' }, t('아직 작업이 없습니다. 위에서 종류를 골라 새 작업을 만들거나, AI 에게 만들어 달라고 말합니다.')),
     findable ? h('p', { class: 'empty', 'data-home-nomatch': '', ...(q && !shown.some((w) => workMatches(w, q)) ? {} : { hidden: true }) }, t('찾는 글이 이름에 든 작업이 없습니다.')) : null,
+    trashView(tab, q),
   );
 }
 
@@ -10047,6 +10060,171 @@ function storageTabsView(names, tab, works, q) {
 }
 // ---- 작업 열기 목록의 저장소 탭 끝 ----
 
+// ---- 작업 열기 목록의 휴지통(rawdev 2026-12-11 "작업 지우기는 휴지통으로") ----
+// 작업 줄의 휴지통 버튼은 작업을 휴지통으로 옮기고, 휴지통의 작업은 작업 목록 아래의 접힌 칸 "휴지통 (n)" 에 나온다. 그 칸도 저장소 탭과 찾기를
+// 따르고, 휴지통에 작업이 없으면 칸이 없다. 옮기기, 되살리기, 영구 삭제는 이 컴퓨터의 사람 화면에만 있다. 코어도 원격 화면과 AI 의 요청은
+// 거절하고(local_only, 403), 휴지통의 작업은 /api/home 의 trash 로 이 컴퓨터의 사람에게만 온다. 작업 폴더의 파일은 영구 삭제에서도 지우지 않는다.
+
+/** 휴지통을 쓸 수 있는 화면인가. 이 컴퓨터의 사람 화면이고 코어가 휴지통을 준다. */
+const trashUsable = () => localScreen() && Array.isArray(homeData?.trash);
+
+/**
+ * 휴지통의 작업(최근에 옮긴 것이 앞). 보관 작업은 원래 작업의 저장소 탭을 따른다(작업 목록과 같다). 원래 작업은 휴지통에 있어도 되고 작업
+ * 목록에 있어도 된다. 원래 작업을 모르면(영구 삭제했거나 그 저장소를 열지 못했다) 제 저장소를 따른다.
+ */
+function trashWorks() {
+  const all = [...(homeData?.trash ?? [])].sort((a, b) => (b.deletedAt ?? '').localeCompare(a.deletedAt ?? ''));
+  const byId = new Map([...(homeData?.documents ?? []), ...all].map((w) => [w.id, w]));
+  return all.map((w) => ({ ...w, tabStorage: workStorage((w.archiveOf && byId.get(w.archiveOf)) || w) }));
+}
+
+/** 그 탭에 드는 휴지통의 작업. */
+const trashInTab = (tab) => trashWorks().filter((w) => tab === ALL_STORAGES || w.tabStorage === tab);
+
+/** 휴지통 칸의 제목. 찾는 글이 있으면 그 글이 이름에 든 작업의 수다(저장소 탭의 수와 같다). */
+const trashLabel = (items, q) => t('휴지통 ({count})', { count: items.filter((w) => workMatches(w, q)).length });
+
+/** 작업 목록 아래의 휴지통 칸. 그 탭에 휴지통의 작업이 없으면 그리지 않는다. 처음에는 접혀 있다. */
+function trashView(tab, q) {
+  if (!trashUsable()) return null;
+  const items = trashInTab(tab);
+  if (!items.length) return null;
+  const open = homeState.trashOpen === true;
+  return h(
+    'section',
+    { class: 'home-trash', 'aria-label': t('휴지통'), 'data-home-trash': '' },
+    h(
+      'button',
+      { type: 'button', class: 'home-trash-toggle', 'aria-expanded': String(open), 'data-home-trash-toggle': '', 'data-home-field': 'trash-toggle', on: { click: toggleTrash } },
+      open ? '▾ ' : '▸ ',
+      h('span', { 'data-home-trash-label': '' }, trashLabel(items, q)),
+    ),
+    open ? h('div', { class: 'work-list trash-list', role: 'list' }, ...items.map((w) => trashRowView(w, q))) : null,
+  );
+}
+
+function toggleTrash() {
+  homeState.trashOpen = !homeState.trashOpen;
+  renderHome();
+}
+
+/** 휴지통의 작업 한 줄. 이름, 옮긴 때, [되살리기], [영구 삭제] 다. 열지 않으므로 이름은 버튼이 아니다. */
+function trashRowView(w, q) {
+  const busy = homeState.trashBusy === w.id;
+  const kind = w.plugin ? (homeKind(w.plugin) ?? { package: w.plugin, title: w.plugin.replace(/^.*\./, ''), icon: null }) : null;
+  return h(
+    'div',
+    { class: 'work-row trash-row', role: 'listitem', 'data-trash-row': w.id, ...(workMatches(w, q) ? {} : { hidden: true }) },
+    h(
+      'span',
+      { class: 'work-open trash-name', title: t('작업 id {id}, 저장소 {storage}', { id: w.id, storage: storageLabelOf(w.storage) }) },
+      kindIcon(kind),
+      h('span', { class: 'work-name' }, w.title),
+      w.archiveOf ? h('span', { class: 'work-imported' }, t('보관 작업')) : null,
+      w.deletedAt ? h('span', { class: 'work-when', title: t('휴지통으로 옮긴 때: {at}', { at: whenText(w.deletedAt) }) }, workWhen(w.deletedAt)) : null,
+    ),
+    h('button', { type: 'button', class: 'btn', 'data-trash-restore': w.id, 'data-home-field': `restore:${w.id}`, disabled: busy, on: { click: () => restoreWork(w) } }, t('되살리기')),
+    h('button', { type: 'button', class: 'btn danger', 'data-trash-purge': w.id, 'data-home-field': `purge:${w.id}`, disabled: busy, on: { click: () => purgeWork(w) } }, t('영구 삭제')),
+  );
+}
+
+/** 확인 창의 줄: 저장소, 화면 수와 메모 수. */
+const trashFacts = (v) => [t('저장소: {storage}', { storage: storageLabelOf(v.storage) }), t('화면 {screens}개, 메모 {memos}개', { screens: v.screens, memos: v.memos })];
+
+/**
+ * 작업을 휴지통으로 옮긴다. 코어가 준 확인(이름, 저장소, 화면 수, 메모 수, 보관 작업)을 보이고 사람이 고르면 옮긴다. 보관 작업이 있으면 함께
+ * 옮길지 고르는 칸을 두고 기본은 함께다. 이 탭에 열린 작업은 이 화면이 코어에 붙어 있어 코어가 거절하므로(work_open) 묻기 전에 알린다.
+ */
+async function trashWork(w) {
+  if (homeState.trashBusy) return;
+  if (w.id === documentId) {
+    await confirmDialog(t('이 탭에 열려 있는 작업이라 휴지통으로 옮기지 않습니다. 다른 작업을 연 뒤 다시 합니다.'), [w.title], { ok: t('확인'), noCancel: true, danger: false });
+    return;
+  }
+  homeState.trashBusy = w.id;
+  renderHome();
+  try {
+    const r = await api(`/api/documents/${encodeURIComponent(w.id)}/trash`, { method: 'POST', body: '{}' });
+    if (r.ok === false) throw new Error(refusalText(r));
+    const plan = r.plan;
+    // 누가 열어 두었거나 AI 가 커서를 쥐었으면 묻지 않고 까닭을 보인다. 코어도 옮길 때 다시 본다
+    if (plan.blocked) throw new Error(refusalText({ reason: plan.blocked.reason, details: plan.blocked }));
+    const box = plan.archives.length ? h('input', { type: 'checkbox', checked: true, 'data-trash-with-archives': '' }) : null;
+    const together = box ? h('label', { class: 'trash-archives' }, box, ' ', t('보관 작업도 함께 휴지통으로')) : null;
+    const lines = [
+      ...trashFacts(plan.document),
+      ...plan.archives.map((a) => t('보관 작업: {title}(화면 {screens}개, 메모 {memos}개)', { title: a.title, screens: a.screens, memos: a.memos })),
+      ...(homeData.features?.workExport ? [t('휴지통으로 옮기기 전에 파일로 남기려면 취소하고 이 줄의 내보내기 버튼을 누릅니다')] : []),
+    ];
+    const ok = await confirmDialog(t('"{title}" 작업을 휴지통으로 옮깁니다. 휴지통에서 되살릴 수 있습니다.', { title: plan.document.title }), lines, {
+      ok: t('휴지통으로 옮기기'),
+      ...(together ? { extra: together } : {}),
+    });
+    if (!ok) return;
+    const withArchives = box ? box.checked : true;
+    const done = await api(`/api/documents/${encodeURIComponent(w.id)}/trash`, { method: 'POST', body: JSON.stringify({ confirm: true, withArchives }) });
+    if (done.ok === false) throw new Error(refusalText(done));
+    setStatus(done.trashed.length > 1 ? t('휴지통으로 옮겼습니다: {title}(보관 작업 {count}개와 함께)', { title: w.title, count: done.trashed.length - 1 }) : t('휴지통으로 옮겼습니다: {title}', { title: w.title }));
+    await refreshDocuments().catch(() => undefined);
+  } catch (e) {
+    setStatus(t('휴지통으로 옮기지 못했습니다: {message}', { message: e.message }), true);
+    // 다른 화면이나 다른 컴퓨터가 먼저 옮겼거나 영구 삭제했을 수 있다. 목록을 다시 읽는다
+    await refreshDocuments().catch(() => undefined);
+  } finally {
+    homeState.trashBusy = null;
+    renderHome();
+  }
+}
+
+/** 휴지통에서 되살린다. 함께 옮긴 보관 작업도 코어가 되살린다. */
+async function restoreWork(w) {
+  if (homeState.trashBusy) return;
+  homeState.trashBusy = w.id;
+  renderHome();
+  try {
+    const r = await api(`/api/documents/${encodeURIComponent(w.id)}/trash/restore`, { method: 'POST', body: '{}' });
+    if (r.ok === false) throw new Error(refusalText(r));
+    setStatus(r.restored.length > 1 ? t('되살렸습니다: {title}(보관 작업 {count}개와 함께)', { title: w.title, count: r.restored.length - 1 }) : t('되살렸습니다: {title}', { title: w.title }));
+    await refreshDocuments().catch(() => undefined);
+  } catch (e) {
+    setStatus(t('되살리지 못했습니다: {message}', { message: e.message }), true);
+    await refreshDocuments().catch(() => undefined);
+  } finally {
+    homeState.trashBusy = null;
+    renderHome();
+  }
+}
+
+/** 휴지통의 작업을 영구 삭제한다. 되돌릴 수 없다고 한 번 더 묻는다. 휴지통에 있는 그 작업의 보관 작업도 함께 지운다. */
+async function purgeWork(w) {
+  if (homeState.trashBusy) return;
+  homeState.trashBusy = w.id;
+  renderHome();
+  try {
+    const r = await api(`/api/documents/${encodeURIComponent(w.id)}/trash/purge`, { method: 'POST', body: '{}' });
+    if (r.ok === false) throw new Error(refusalText(r));
+    const plan = r.plan;
+    const lines = [
+      ...trashFacts(plan.document),
+      ...plan.archives.map((a) => t('함께 지울 보관 작업: {title}', { title: a.title })),
+      t('작업 폴더의 파일은 지우지 않습니다'),
+    ];
+    const ok = await confirmDialog(t('"{title}" 작업을 영구 삭제합니다. 되돌릴 수 없습니다.', { title: plan.document.title }), lines, { ok: t('영구 삭제') });
+    if (!ok) return;
+    const done = await api(`/api/documents/${encodeURIComponent(w.id)}/trash/purge`, { method: 'POST', body: JSON.stringify({ confirm: true }) });
+    if (done.ok === false) throw new Error(refusalText(done));
+    setStatus(t('영구 삭제했습니다: {title}', { title: w.title }));
+    await refreshDocuments().catch(() => undefined);
+  } catch (e) {
+    setStatus(t('영구 삭제하지 못했습니다: {message}', { message: e.message }), true);
+    await refreshDocuments().catch(() => undefined);
+  } finally {
+    homeState.trashBusy = null;
+    renderHome();
+  }
+}
+// ---- 작업 열기 목록의 휴지통 끝 ----
+
 /** 원래 작업의 보관 작업을 펼치거나 접는다. 처음 화면을 다시 그릴 때까지만 기억한다. */
 function toggleArchives(id) {
   homeState.openArchives ??= new Set();
@@ -10094,6 +10272,16 @@ function workRowView(w, q, archives = []) {
     homeData.features?.workFolder
       ? iconButton('folder', t('작업 폴더(큰 파일과 폴더에 저장한 결과물을 두는 이 컴퓨터의 폴더)'), () => chooseWorkFolder(w.id), { 'aria-label': t('{title} 의 작업 폴더', { title: w.title }), 'data-work-folder': w.id, 'data-home-field': `folder:${w.id}` })
       : null,
+    // 휴지통으로 옮기기(rawdev 2026-12-11). 이 컴퓨터의 사람 화면에만 있다. 휴지통에서 되살릴 수 있다
+    trashUsable()
+      ? iconButton('trash', t('휴지통으로 옮기기(휴지통에서 되살릴 수 있습니다)'), () => trashWork(w), {
+          class: 'icon-btn danger',
+          'aria-label': t('{title} 휴지통으로 옮기기', { title: w.title }),
+          'data-work-trash': w.id,
+          'data-home-field': `trash:${w.id}`,
+          disabled: homeState.trashBusy === w.id,
+        })
+      : null,
   );
 }
 
@@ -10115,6 +10303,13 @@ function filterWorks() {
   const { works } = homeWorks();
   for (const n of root.querySelectorAll('[data-home-storage-count]')) n.textContent = String(storageTabCount(works, n.getAttribute('data-home-storage-count'), q));
   root.querySelector('[data-home-nomatch]')?.toggleAttribute('hidden', !q || any);
+  // 휴지통 칸도 찾는 글을 따른다. 줄을 숨기고 제목의 수를 바꾼다
+  for (const row of root.querySelectorAll('[data-trash-row]')) {
+    const w = homeData?.trash?.find((x) => x.id === row.getAttribute('data-trash-row'));
+    row.hidden = !(w && workMatches(w, q));
+  }
+  const label = root.querySelector('[data-home-trash-label]');
+  if (label) label.textContent = trashLabel(trashInTab(storageTabNow(storageTabNames(works))), q);
 }
 
 async function openWork(id) {
