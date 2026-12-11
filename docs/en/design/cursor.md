@@ -44,7 +44,7 @@ Only writes that change the concept need the cursor.
 
 | Needs the cursor | Has nothing to do with the cursor |
 | --- | --- |
-| Plugin operations in `apply_operation` (including the person's edits on the screen) | Memos and the work intent (`apply_operation` containing only `core.memo.*` and `core.intent.set`) |
+| Plugin operations in `apply_operation` (including the person's edits on the screen; the same when the AI edits a screen that is not the editing instance with `instance`, rawdev 2026-12-11) | Memos and the work intent (`apply_operation` containing only `core.memo.*` and `core.intent.set`) |
 | `restore` (undo) | All reads (including `read_concept`, `read_changes`, and `refresh` of `read_link`) |
 | Switching (the AI's `propose_switch`, a switch the person picks on the screen) | Generation (`begin_generation`, `finish_generation`) |
 | Updating and observing external links (`update_representation`, `observe_representation`, except `dry_run` of an update) | Adding and renaming instances |

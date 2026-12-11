@@ -1,6 +1,6 @@
 # 화면(플러그인 인스턴스)과 옮기기
 
-AIC 의 작업 하나에는 화면이 여럿 있을 수 있다. 화면 하나는 플러그인 하나를 그 작업에 들인 것이고, 코드와 기록에서는 이것을 인스턴스라 부른다(`p1`, `p2` 같은 id). 예를 들어 소설 작업에 스토리 목록, 작업 트리, 마인드맵 화면을 함께 둘 수 있다. 사람과 AI 는 한 번에 한 화면만 고치고, 다른 화면에서 일하려면 그 화면으로 옮긴다. 이 문서는 화면을 더하고, 이름을 바꾸고, 옮기고, 읽기만 하며 보고, 묶고, 지우고, 보관하는 방법을 적는다. 사람은 호스트 화면(브라우저)의 왼쪽 화면 목록으로, AI 는 MCP 도구로 이 일을 한다. 플러그인은 이 일에 관여하지 않는다.
+AIC 의 작업 하나에는 화면이 여럿 있을 수 있다. 화면 하나는 플러그인 하나를 그 작업에 들인 것이고, 코드와 기록에서는 이것을 인스턴스라 부른다(`p1`, `p2` 같은 id). 예를 들어 소설 작업에 스토리 목록, 작업 트리, 마인드맵 화면을 함께 둘 수 있다. 사람은 한 번에 한 화면만 고치고, 다른 화면에서 일하려면 그 화면으로 옮긴다. AI 는 옮기지 않고도 활성 개념 화면 어디든 고칠 수 있다(2절 1번). 이 문서는 화면을 더하고, 이름을 바꾸고, 옮기고, 읽기만 하며 보고, 묶고, 지우고, 보관하는 방법을 적는다. 사람은 호스트 화면(브라우저)의 왼쪽 화면 목록으로, AI 는 MCP 도구로 이 일을 한다. 플러그인은 이 일에 관여하지 않는다.
 
 누가 지금 고치는지(커서)는 [cursor.md](cursor.md) 에, 호스트 화면 전체의 구성은 [host-screen.md](host-screen.md) 에, MCP 도구 목록은 [ai-tools.md](ai-tools.md) 에 있다.
 
@@ -19,8 +19,12 @@ AIC 의 작업 하나에는 화면이 여럿 있을 수 있다. 화면 하나는
 
 ## 2. 편집 인스턴스와 상관있는 요청
 
-1. **개념 record 를 쓰는 조작만 편집 인스턴스를 요구한다.** `apply_operation` 의 플러그인 조작은 편집 인스턴스로 간다. 다른 인스턴스를 가리키면 `INVALID_STATE`, 이유 `not_editing_instance` 로 거절하고, 응답에 지금 편집 인스턴스(`editing`)를 담는다. 화면에서 사람이 고치는 것도 같은 검사를 지난다.
-2. **어디서나 되는 것.** 메모, 링크, 작업 의도(`core.memo.*`, `core.link.*`, `core.intent.set`), 읽기(`read_concept`, `read_changes`, `read_selection`, `read_reports`, 결과물 읽기), 생성(`begin_generation`, `finish_generation`), 인스턴스 더하기와 이름 바꾸기, `restore`, 조작 없이 부딪힘만 푸는 요청이다. 스티커를 붙이고 떼는 것은 플러그인의 기능이라 그 플러그인이 편집 인스턴스일 때만 된다.
+1. **개념 record 를 쓰는 조작은 활성 개념 화면 어디로나 간다(rawdev 2026-12-11).** `apply_operation` 의 플러그인 조작은 `instance` 를 빼면 편집 인스턴스로 간다. `instance` 에 다른 활성 개념 화면의 id 를 주면 옮기지 않고 그 화면을 바로 고친다. `import_data` 의 실제 들이기도 `instance` 로 같게 고치고, `restore` 는 `instance` 칸 없이 모든 활성 화면의 record 를 되돌린다. 편집 인스턴스는 그대로이고 사람의 화면도 옮겨 가지 않는다. 편집 인스턴스가 아닌 화면을 고친 AI 의 응답에는 `edited`(화면마다 `{ id, title, package }`)와 한 줄의 `editedNote` 가 붙고, 화면 목록은 그 화면에 "AI 가 고침" 표시를 단다(7절 6번). 사람이 바뀐 곳을 보게 하려면 AI 는 그 화면의 record 로 `show_on_screen` 을 부른다(6절 6번). 그 화면의 조작 모양은 `describe_document` 에 `operations` 와 `instance` 를 함께 주어 받는다([ai-tools.md](ai-tools.md) 2.1절).
+   - **거절하는 것.** 지운 화면은 `instance_inactive`, 보관 작업으로 옮긴 화면은 `moved` 로 거절한다. 외부 연결 화면을 `instance` 로 주면 고칠 개념이 없으므로 `INVALID_INPUT` 이다. 편집 인스턴스가 외부 연결인데 `instance` 를 빼면 `INVALID_STATE`, 이유 `not_editing_instance` 이고, 응답에 지금 편집 인스턴스(`editing`)를 담으며, 거절 글은 고칠 개념 화면의 id 를 `instance` 로 주라고 적는다.
+   - **커서.** 다른 화면을 고쳐도 개념을 고치는 쓰기이므로 작업의 커서를 쥔다([cursor.md](cursor.md) 4절).
+   - **사람.** 코어의 검사는 사람의 요청에도 같다. 다만 화면에서 사람이 고치는 곳은 주 화면(편집 인스턴스)뿐이고 보기 탭은 그대로 읽기만 된다(6절). `edited` 와 "AI 가 고침" 표시는 AI 의 쓰기에만 붙는다.
+   - **까닭.** 예전에는 다른 화면을 가리킨 플러그인 조작을 `not_editing_instance` 로 거절하고, `propose_switch` 로 그 화면으로 옮긴 뒤 고치게 했다. rawdev 가 2026-12-11 에 이것을 바꾸었다. AI 가 플러그인을 옮겨 다니면 사람은 어차피 따라가지 못하므로 편집 인스턴스만 고친다는 규칙이 큰 의미가 없었고, AI 가 바로 고치고 고친 곳을 사람에게 보이는 편이 낫다는 판단이다. `propose_switch` 는 남아 있고, 사람에게 화면을 띄워 줄 때 쓴다(5.3절).
+2. **어디서나 되는 것.** 메모, 링크, 작업 의도(`core.memo.*`, `core.link.*`, `core.intent.set`), 읽기(`read_concept`, `read_changes`, `read_selection`, `read_reports`, 결과물 읽기), 생성(`begin_generation`, `finish_generation`), 인스턴스 더하기와 이름 바꾸기, `restore`, 조작 없이 부딪힘만 푸는 요청이다. 스티커를 붙이고 떼는 것은 플러그인의 조작이라 1번을 따른다. 스티커를 붙일 record 가 있는 화면을 `instance` 로 주고, 빼면 편집 인스턴스로 간다.
 3. **외부 연결 도구.** `send_artifact`, `update_representation`, `observe_representation` 과 `read_link` 의 `refresh` 는 그 외부 연결 인스턴스가 편집 인스턴스일 때만 된다. 아니면 `not_editing_instance` 이고, 글은 `propose_switch` 로 옮기라고 한다.
 4. **옮긴 뒤 늦게 온 요청.** 기준 revision(`base`)을 받는 모든 쓰기 요청은 그 기준이 마지막 `switch` revision 보다 앞이면 `INVALID_STATE`, 이유 `switched_since_base` 로 거절한다. 응답에 그 `switch` 와 `editing` 을 담는다. 인스턴스가 같은지만 보면 p1 에서 p2 로 갔다가 p1 으로 돌아온 사이에 늦게 온 요청이 통과하므로, `switch` revision 을 구간의 경계로 쓴다. 같은 요청 id 로 다시 보낸 요청은 이 검사보다 먼저 원래 응답을 돌려준다.
 
@@ -72,7 +76,7 @@ AIC 의 작업 하나에는 화면이 여럿 있을 수 있다. 화면 하나는
 3. `reason` 은 cause 의 `reason` 에 실린다. AI 가 읽는 옮김의 글은 `Switch: from p1 to p2 (switched by the AI, h40). Reason: ...` 이고, 호스트는 옮겨진 화면의 상태 줄에 "AI 가 이 화면으로 옮김(이유)" 를 적는다.
 4. 풀리지 않은 부딪힘이 있으면 옮기지 않고 제안을 `needs_resolution`(보류한 방식 `ai_direct`)으로 남기며 `switched` 는 false 다. 푼 뒤 AI 가 `propose_switch` 를 다시 보내면 앞 제안을 `replaced` 로 닫고 바로 옮긴다. 사람이 띠의 [옮기기] 를 누르면 `agreed` 로 옮긴다.
 5. 옮긴 뒤 사람의 화면은 AI 의 다른 고침과 같이 "AI 작업 중" 띠와 [가져오기] 를 보이고 읽기만 된다.
-6. GUIDE 는 사람이 시킨 일에 그 화면이 필요할 때만 옮기고, 이유를 적고, 응답의 `switched` 를 보지 않고 옮겼다고 말하지 말라고 적는다.
+6. GUIDE 는 `propose_switch` 를 사람에게 화면을 띄워 줄 때만 쓰라고 적는다. 다른 화면을 고칠 때는 옮기지 않고 `instance` 를 준다(2절 1번, rawdev 2026-12-11). 그 전에는 사람이 시킨 일에 그 화면이 필요할 때만 옮기라고 적었다. 옮겨졌는지는 응답의 `switched` 로 안다(1번).
 7. **까닭.** rawdev 가 2026-11-25 "사용자가 편집하지 않는 상태라면 ai 가 플러그인을 옮기는 것을 굳이 사용자의 허락을 받을 필요 없어" 라고 정했다. 예전에는 AI 의 옮기기도 사람의 동의를 기다렸다.
 
 ### 5.4 커서를 끈 코어의 옮기기
@@ -97,7 +101,7 @@ AIC 의 작업 하나에는 화면이 여럿 있을 수 있다. 화면 하나는
 
 - `read_concept`, `read_changes` 의 첫 줄에 지금 편집 인스턴스를 적는다. `describe_document` 는 앞쪽의 `editing` 칸에 적고, 같은 내용의 글 줄(`editingText`)은 2026-12-10 부터 AI 가 받는 모양에서 뺐다([ai-tools.md](ai-tools.md) 1절 10번). 모든 쓰기 응답에 `editing` 칸이, 열린 제안이 있으면 `switch_proposal` 칸이 붙는다.
 - `read_changes` 는 `switch` revision 을 `Switch: from p1 to p2 (switched by the person, h40)` 처럼 적는다. 괄호 안은 방식에 따라 `switched by the person`, `switched by the AI`, `agreed by the person`, `switched without AI confirmation`, 그리고 옛 기록의 `proposed by the person, agreed by the AI` 다. 남은 사람의 변경이 있으면 `Changes by the person the AI has not seen yet: ...` 을 붙인다.
-- 옮긴 뒤 도착한 AI 의 요청은 `switched_since_base` 나 `not_editing_instance` 로 거절된다. AI 는 `read_changes` 로 옮김을 읽고 `read_concept` 로 새 기준을 얻어 다시 보낸다.
+- 옮긴 뒤 도착한 AI 의 요청은 `switched_since_base` 로 거절된다. AI 는 `read_changes` 로 옮김을 읽고 `read_concept` 로 새 기준을 얻어 다시 보낸다. 지난 응답 뒤 편집 인스턴스가 바뀌었으면 응답의 안내 글이 `instance` 를 뺀 플러그인 조작은 이제 새 편집 인스턴스로 간다고 적는다.
 - `aic watch` 는 사람의 옮기기로 AI 를 깨우지 않는다. AI 의 답이 필요한 `waiting_ai` 제안만 깨운다.
 
 ### 5.7 화면의 띠와 기다림 표시
@@ -122,6 +126,7 @@ AIC 의 작업 하나에는 화면이 여럿 있을 수 있다. 화면 하나는
 3. 외부 연결 인스턴스의 보기는 호스트가 그린 기본 화면을 처리 버튼과 이유 칸 없이 보인다.
 4. 작업을 바꾸면 보기를 닫는다. 보던 화면으로 옮겨 그것이 주 화면이 되면 닫고, 다른 화면으로 옮기면 보기를 다시 읽는다. 지운 화면도 [보기] 로 연다.
 5. 한 번에 화면 하나만 볼 수 있다.
+6. **AI 가 보인 곳으로 열기(rawdev 2026-12-11).** AI 가 `show_on_screen` 으로 사람이 보고 있지 않은 화면(주 화면도 아니고 보기 탭에 열린 화면도 아닌 것)의 record 를 보이면, 사람의 화면은 그 화면을 보기 탭으로 바로 열고 거기서 강조한다. 편집 인스턴스와 주 화면은 바뀌지 않는다. AI 가 `instance` 로 고친 화면을 사람에게 보이는 방법이다. 알림 연결을 다시 이을 때 읽은 지난 보여 주기는 열지 않고 띠의 [보기] 만 둔다([host-screen.md](host-screen.md) 5절 7번).
 
 ## 7. 왼쪽 화면 목록
 
@@ -130,6 +135,9 @@ AIC 의 작업 하나에는 화면이 여럿 있을 수 있다. 화면 하나는
 3. **줄.** 화면마다 한 줄이고, 플러그인 아이콘(없으면 이름의 첫 글자), 이름(id), 플러그인 종류를 보인다. 지금 고치는 화면은 바탕색과 "지금 고치는 중" 으로 구별한다. 화면이 하나여도 목록은 보인다. 줄의 버튼은 [보기], [이름], [그룹], 휴지통 모양의 [지우기] 다. [지우기] 는 지금 고치는 화면과 남은 활성 화면이 하나일 때는 없다.
 4. **목록 아래의 접힌 칸.** "지운 화면 (n)" 과 "보관 작업으로 옮긴 화면 (n)" 이 있다. 해당 화면이 없으면 칸도 없다. "보관 작업으로 옮긴 화면" 의 줄에는 보관 작업을 여는 [열기] 가 있고, 그 보관 작업을 영구 삭제했으면 [열기] 대신 "영구 삭제됨" 을 보인다(10절 9번).
 5. 예전의 위쪽 줄 [옮기기 ▾] 메뉴는 열어야만 무엇이 있는지 보여 왼쪽 목록으로 바꿨다(rawdev 2026-11-14). 줄의 아이콘과 플러그인 이름은 화면이 많아져 헷갈리지 않게 더했다(rawdev 2026-11-29).
+6. **"AI 가 고침" 표시(rawdev 2026-12-11).** AI 가 편집 인스턴스가 아닌 화면을 고치면(2절 1번) 사람의 화면은 옮겨 가지 않고, 목록에서 그 화면의 이름 옆에 작은 표시 "AI 가 고침"(영어 화면은 "Changed by AI")을 단다. 풍선 도움말은 "AI 가 이 화면을 고쳤습니다. [보기] 로 열면 표시가 사라집니다" 다. 위쪽 줄의 화면 목록 버튼(`instanceToggle`)에도 점을 찍어, 목록을 숨겼을 때도 알 수 있게 한다.
+   - **화면이 아는 방법.** 코어는 작업마다, 화면마다 AI 가 편집 인스턴스가 아닌 채로 고친 마지막 revision 을 메모리에만 두고(`aiEditedScreens`), `/instances` 읽기의 `aiEdited` 칸(화면 id 와 revision)으로 준다. 저장하지 않으므로 코어를 다시 켜면 비고 표시도 사라진다. 사람의 변경, 인스턴스와 그룹 record, 코어 record(메모, 링크)만 바꾼 쓰기는 넣지 않는다.
+   - **표시가 사라지는 때.** 사람이 그 화면을 주 화면이나 보기 탭으로 보면 그 revision 을 본 것으로 적고 표시를 내린다. 본 것은 그 브라우저 탭의 `sessionStorage` 에 작업마다 둔다(`aic-ai-edit-seen:<작업 id>`). AI 가 그 화면을 다시 고치면 revision 이 바뀌므로 표시가 다시 생긴다. 지금 고치는 화면과 지운 화면에는 달지 않는다.
 
 ## 8. 화면 그룹
 
@@ -183,15 +191,15 @@ AIC 의 작업 하나에는 화면이 여럿 있을 수 있다. 화면 하나는
 
 ## 11. 코드 위치
 
-- `packages/core/src/engine/engine.ts`: 인스턴스 더하기(`addInstance`), 이름 바꾸기(`renameInstance`), 지우기와 되살리기(`setInstanceActive`), 편집 인스턴스 검사, `switchText`.
+- `packages/core/src/engine/engine.ts`: 인스턴스 더하기(`addInstance`), 이름 바꾸기(`renameInstance`), 지우기와 되살리기(`setInstanceActive`), 쓰기가 가는 화면의 검사(`target`, `writeTarget`), 편집 인스턴스가 아닌 화면을 고친 응답(`editedScreens`, `editedNote`)과 그 메모리 기록(`aiEditedScreens`), `switchText`.
 - `packages/core/src/switch/switch.ts`: 옮기기 제안, 답, commit(`Switches.propose`, `answer`, `act`).
 - `packages/core/src/switch/editing.ts`: 편집 인스턴스, 화면 그룹 record 가리기(`isGroupRecord`).
 - `packages/core/src/groups/groups.ts`: 그룹 바꾸기.
 - `packages/core/src/archive/archive.ts`: 보관 작업으로 옮기기.
 - `packages/core/src/reads/reads.ts`: AI 의 화면 목록, `/instances` 읽기.
 - `packages/core/src/mcp/mcp.ts`: `add_instance`, `rename_instance`, `propose_switch`, `answer_switch`.
-- `packages/host-ui/src/host.js`: 왼쪽 화면 목록, 띠, 보기 탭, 그룹, 지우기 확인 창.
-- 시험: `tests/conformance/switch.test.ts`, `tests/e2e/switch.test.ts`, `tests/e2e/instance-remove.test.ts`, `tests/e2e/instance-groups.test.ts`, `tests/e2e/archive-move.test.ts`, `tests/browser/instance-list.check.mjs`.
+- `packages/host-ui/src/host.js`: 왼쪽 화면 목록, 띠, 보기 탭, 그룹, 지우기 확인 창, "AI 가 고침" 표시(`aiEditedMarks`, `markAiSeen`).
+- 시험: `tests/conformance/switch.test.ts`, `tests/e2e/switch.test.ts`, `tests/e2e/host-ai-edited.test.ts`, `tests/e2e/instance-remove.test.ts`, `tests/e2e/instance-groups.test.ts`, `tests/e2e/archive-move.test.ts`, `tests/browser/instance-list.check.mjs`.
 
 ## 결정 기록
 

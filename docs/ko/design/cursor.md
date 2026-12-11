@@ -42,7 +42,7 @@
 
 | 커서가 필요하다 | 커서와 상관없다 |
 | --- | --- |
-| `apply_operation` 의 플러그인 조작(화면에서 사람이 고치는 것 포함) | 메모와 작업 의도(`core.memo.*`, `core.intent.set` 만 든 `apply_operation`) |
+| `apply_operation` 의 플러그인 조작(화면에서 사람이 고치는 것 포함. AI 가 `instance` 로 편집 인스턴스가 아닌 화면을 고쳐도 같다, rawdev 2026-12-11) | 메모와 작업 의도(`core.memo.*`, `core.intent.set` 만 든 `apply_operation`) |
 | `restore`(되돌리기) | 읽기 모두(`read_concept`, `read_changes`, `read_link` 의 `refresh` 포함) |
 | 옮기기(AI 의 `propose_switch`, 사람이 화면에서 고른 옮기기) | 생성(`begin_generation`, `finish_generation`) |
 | 외부 연결의 갱신과 관찰(`update_representation`, `observe_representation`. 갱신의 `dry_run` 은 빼고) | 인스턴스 더하기, 이름 바꾸기 |

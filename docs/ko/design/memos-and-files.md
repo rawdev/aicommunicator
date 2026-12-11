@@ -18,7 +18,7 @@
    - **대상의 존재.** 쓸 때 `from` 과 대상이 있어야 한다(없으면 `TARGET_NOT_FOUND`). 나중에 지워져도 링크는 남는다(무른 참조). 그때 링크에 `ref_target_removed` 알림이 오고, 읽기는 그 대상을 지워졌다고 적는다. 메모처럼 지워진 대상이 남은 링크는 이름만 바꾸어도 `TARGET_NOT_FOUND` 로 거절되고, 거절 글은 "... that link lnk1 points to does not exist. Leave it out of targets or restore it, then change the link" 다. `from` 이 지워진 링크는 `from` 을 바꿀 수 없으므로 지우거나 `from` 을 되살린다.
    - **누가 만드나.** AI 가 코어 조작(2절)으로 만들고 고친다. 사람의 화면에는 만들고 지우는 버튼이 없고, 오른쪽 칸 위의 링크 칸에서 보이기만 한다([호스트 화면](host-screen.md) 3절 6번). 코어는 사람의 접속 구분자로 온 링크 조작도 받지만 화면에는 그것을 보내는 곳이 없다.
    - **history 와 옮기기.** 만들고 고치고 지운 것이 history 에 남고(요약은 `Link added (lnk1 "설치 장면": n2 -> s1, n3)` 모양), 작업 전체를 `restore` 하면 함께 돌아간다. 작업을 파일로 옮기면 함께 간다. 보관 작업으로 옮길 때의 사본 규칙은 [인스턴스와 옮기기](instances-and-switching.md) 10절 3번이다.
-10. **링크 읽기.** AI 는 `read_concept { link }` 로 링크가 가리키는 record 만 화면마다 묶어 한 번에 읽고, `from` 이 있는 화면을 읽으면 개념 글 뒤에 "Links from this screen" 칸이 짧게 붙는다([AI 도구](ai-tools.md) 7절 10번). 사람의 화면은 고른 record 에서 나가는 링크와 그 record 를 가리키는 링크를 `GET /api/documents/:id/record-links?record=` 로 읽는다. 사람 화면과 같은 상태(`withOthers`)이고, 답은 `{ base, record, outgoing, incoming }` 이며 끝마다 화면과 이름(그 화면 플러그인의 `resolveTarget`)이 붙는다. 외부 연결의 `link-*` 주소와 헷갈리지 않게 `record-links` 로 이름 지었다.
+10. **링크 읽기.** AI 는 `read_concept { link }` 로 링크가 가리키는 record 만 화면마다 묶어 한 번에 읽고, `from` 이 있는 화면을 읽으면 개념 글 뒤에 "Links from this screen" 칸이 짧게 붙는다([AI 도구](ai-tools.md) 7절 10번). 링크를 따라 읽은 대상이 편집 인스턴스가 아닌 화면에 있어도, AI 는 옮기지 않고 `apply_operation` 의 `instance` 로 그 화면을 고치고 `show_on_screen` 으로 사람에게 보인다([인스턴스와 옮기기](instances-and-switching.md) 2절 1번, rawdev 2026-12-11). 사람의 화면은 고른 record 에서 나가는 링크와 그 record 를 가리키는 링크를 `GET /api/documents/:id/record-links?record=` 로 읽는다. 사람 화면과 같은 상태(`withOthers`)이고, 답은 `{ base, record, outgoing, incoming }` 이며 끝마다 화면과 이름(그 화면 플러그인의 `resolveTarget`)이 붙는다. 외부 연결의 `link-*` 주소와 헷갈리지 않게 `record-links` 로 이름 지었다.
 
 ## 2. 메모 조작과 스티커
 
@@ -36,7 +36,7 @@
     | `core.link.update` | `link`, 선택 `targets`, 선택 `label` | 대상 목록 전체나 이름을 바꾼다. 빈 이름은 이름을 지운다. `from` 은 바꾸지 못한다(`link_from_not_editable`, 새 링크를 만들고 이 링크를 지운다) |
     | `core.link.remove` | `link` | 링크를 지운다. 가리키던 record 는 바뀌지 않는다 |
 
-2. **스티커.** 메모를 플러그인 화면에 꺼내 보이는 것을 스티커라 한다. 스티커는 화면 기능이므로 그 플러그인의 record 이고(예: 스토리의 `sticker`), 메모의 글을 담지 않고 메모 id 로 코어에 물어 가져온다. 메모 하나에 스티커가 여럿일 수 있다. 스티커를 붙이고 떼는 조작은 그 플러그인 인스턴스가 편집 인스턴스일 때만 된다. 스티커로 둘지는 AI 가 사람에게 묻고 정한다. 스티커는 자동으로 붙거나 떨어지지 않는다.
+2. **스티커.** 메모를 플러그인 화면에 꺼내 보이는 것을 스티커라 한다. 스티커는 화면 기능이므로 그 플러그인의 record 이고(예: 스토리의 `sticker`), 메모의 글을 담지 않고 메모 id 로 코어에 물어 가져온다. 메모 하나에 스티커가 여럿일 수 있다. 스티커를 붙이고 떼는 조작은 그 플러그인의 조작이라 다른 플러그인 조작과 같은 규칙을 따른다. AI 는 편집 인스턴스가 아닌 화면에도 `instance` 로 그 화면을 주어 붙이고 뗀다([인스턴스와 옮기기](instances-and-switching.md) 2절 1번, rawdev 2026-12-11). 스티커로 둘지는 AI 가 사람에게 묻고 정한다. 스티커는 자동으로 붙거나 떨어지지 않는다.
 3. **스티커가 있는 메모를 지울 때.** `core.memo.remove` 는 그 메모를 가리키는 살아 있는 스티커를 찾고, 하나라도 있는데 `confirm` 이 그 스티커 id 목록과 같지 않으면 `INVALID_STATE`, 이유 `memo_has_stickers` 로 거절한다. 응답의 `details` 에 스티커 목록이 든다. `confirm` 이 `true` 가 아니라 목록인 것은, 경고 뒤에 스티커가 늘거나 줄었으면 다시 경고하기 위해서다. AI 는 그 목록으로 사람에게 경고하고 확인을 받아 다시 보낸다. 사람의 화면은 같은 거절을 받아 경고창을 띄운다.
 4. **지운 메모의 스티커.** 스티커 record 는 남고 화면에 보이지 않는다. 메모를 되돌리기로 되살리면 다시 보인다. 보이지 않는 스티커를 뗄지는 AI 와 사람이 정한다.
 5. 악보의 연주 기호처럼 결과물 안에서 뜻을 가진 표시는 메모가 아니라 그 플러그인의 내용이다.
@@ -84,7 +84,7 @@
 1. **공유의 세 층.** 읽기(AI 가 결과물을 읽고 바탕으로 삼는다), 보관(AIC 가 저장하고 같은 것을 다시 찾게 한다), 들이기(이어 쓸 기준으로 정한 결과물을 플러그인이 자기 record 로 들인다)다. 공유한다고 개념이 되는 것은 아니고, 개념이 되는 것은 들인 것뿐이다.
 2. **조작에 결과물 건네기.** `apply_operation` 의 `artifact: { id, keys? }` 로 결과물을 건넨다. `keys` 는 그 결과물을 만든 플러그인의 구간 키이고 빼면 모든 구간이다. 코어가 결과물을 읽어 플러그인의 `CallContext.artifact`(`{ id, unconfirmed, sections: [{ key, label, text }] }`)로 넘긴다. 플러그인 논리는 격리 실행기 안에 있어 저장소를 읽지 못하기 때문이다. 어느 조작이 결과물을 쓰는지는 플러그인의 `describe` 에 `usesArtifact: true` 로 적는다.
 3. **검사와 원인.** 다른 작업의 결과물은 `TARGET_NOT_FOUND`, 본문에 없는 구간은 `artifact_key_missing`, 대응에 없는 키는 `artifact_key_unknown`, `resolves` 나 `take` 와 함께 보내면 `INVALID_INPUT` 이다. 건네는 글의 합은 1MB 까지이고 넘으면 `artifact_too_large`(keys 로 나눠 보낸다), 한 구간만으로 넘으면 `artifact_section_too_large` 다. revision 의 원인에 `cause.artifact = { id, keys }` 가 남는다. 이것은 건넨 사실이지 모두 들였다는 뜻이 아니다.
-4. **화면에서 들이기.** 플러그인 화면은 호스트 부름 `readArtifacts()`(목록)와 `readArtifacts({ artifact })`(구간으로 나눈 결과물 하나)로 읽고, 들이기는 보통의 조작 요청으로 보낸다. 같은 작업 안의 다른 인스턴스가 만든 결과물도 읽을 수 있다. 들이기는 개념 record 를 쓰므로 편집 인스턴스에서만 된다.
+4. **화면에서 들이기.** 플러그인 화면은 호스트 부름 `readArtifacts()`(목록)와 `readArtifacts({ artifact })`(구간으로 나눈 결과물 하나)로 읽고, 들이기는 보통의 조작 요청으로 보낸다. 같은 작업 안의 다른 인스턴스가 만든 결과물도 읽을 수 있다. 들이기는 개념 record 를 쓰는 플러그인 조작이므로 다른 플러그인 조작과 규칙이 같다. 사람은 주 화면(편집 인스턴스)에서 들이고, AI 는 `instance` 를 주면 편집 인스턴스가 아닌 화면에도 들인다([인스턴스와 옮기기](instances-and-switching.md) 2절 1번, rawdev 2026-12-11).
 5. 구간 나누기는 `@aic/protocol` 의 `artifactSections` 한 함수가 하고, 엔진과 화면 읽기가 함께 쓴다. 두 곳이 위치를 다르게 해석하지 않게 하기 위해서다.
 
 ## 8. 작업의 파일

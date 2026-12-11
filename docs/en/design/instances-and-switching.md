@@ -2,7 +2,7 @@
 
 > English translation of [the Korean original](../../ko/design/instances-and-switching.md). The Korean file is the source.
 
-One AIC work can have several screens. One screen is one plugin brought into that work, and in the code and records it is called an instance (with ids like `p1` and `p2`). For example, a novel work can have a story list, a task tree and a mind map screen together. The person and the AI edit only one screen at a time, and to work on another screen they switch to it. This document describes how to add screens, rename them, switch between them, view them read only, group them, delete them and archive them. The person does this with the screen list on the left of the host screen (browser), and the AI with MCP tools. Plugins take no part in this.
+One AIC work can have several screens. One screen is one plugin brought into that work, and in the code and records it is called an instance (with ids like `p1` and `p2`). For example, a novel work can have a story list, a task tree and a mind map screen together. The person edits only one screen at a time, and to work on another screen they switch to it. The AI can edit any active concept screen without switching (section 2 item 1). This document describes how to add screens, rename them, switch between them, view them read only, group them, delete them and archive them. The person does this with the screen list on the left of the host screen (browser), and the AI with MCP tools. Plugins take no part in this.
 
 Who is editing now (the cursor) is in [cursor.md](cursor.md), the layout of the whole host screen is in [host-screen.md](host-screen.md), and the list of MCP tools is in [ai-tools.md](ai-tools.md).
 
@@ -21,8 +21,12 @@ Who is editing now (the cursor) is in [cursor.md](cursor.md), the layout of the 
 
 ## 2. Requests that depend on the editing instance
 
-1. **Only operations that write concept records require the editing instance.** Plugin operations in `apply_operation` go to the editing instance. If they point at another instance, they are refused with `INVALID_STATE`, reason `not_editing_instance`, and the response carries the current editing instance (`editing`). Edits the person makes on the screen go through the same check.
-2. **What works anywhere.** Memos, links and the work intent (`core.memo.*`, `core.link.*`, `core.intent.set`), reads (`read_concept`, `read_changes`, `read_selection`, `read_reports`, reading results), generation (`begin_generation`, `finish_generation`), adding and renaming instances, `restore`, and requests that only resolve conflicts with no operation. Attaching and removing stickers is a plugin feature, so it works only when that plugin is the editing instance.
+1. **Operations that write concept records go to any active concept screen (rawdev 2026-12-11).** Plugin operations in `apply_operation` go to the editing instance when `instance` is left out. If `instance` gives the id of another active concept screen, they edit that screen directly, without switching. A real import of `import_data` edits a screen given in `instance` in the same way, and `restore`, which has no `instance` field, puts back the records of every active screen. The editing instance stays as it is, and the person's screen does not move. When the AI edits a screen that is not the editing instance, its response carries `edited` (`{ id, title, package }` for each screen) and a one-line `editedNote`, and the screen list marks that screen "Changed by AI" (section 7 item 6). To let the person see the change, the AI calls `show_on_screen` with records of that screen (section 6 item 6). The AI gets the operation forms of that screen by giving `operations` and `instance` together to `describe_document` ([ai-tools.md](ai-tools.md) section 2.1).
+   - **What is refused.** A deleted screen is refused with `instance_inactive`, and a screen moved to archived work with `moved`. Giving an external link screen in `instance` is `INVALID_INPUT`, because it has no concept to edit. If the editing instance is an external link and `instance` is left out, it is `INVALID_STATE`, reason `not_editing_instance`; the response carries the current editing instance (`editing`), and the refusal text says to give the id of the concept screen to edit in `instance`.
+   - **Cursor.** Editing another screen is still a write that edits the concept, so it takes the work's cursor ([cursor.md](cursor.md) section 4).
+   - **The person.** The core applies the same check to the person's requests. But on the screen the person edits only the main screen (the editing instance), and the view tab stays read only (section 6). `edited` and the "Changed by AI" mark are added only for the AI's writes.
+   - **Why.** Plugin operations that pointed at another screen used to be refused with `not_editing_instance`, and the AI had to switch to that screen with `propose_switch` before editing it. rawdev changed this on 2026-12-11. When the AI moves from plugin to plugin, the person cannot follow it anyway, so the rule of editing only the editing instance meant little, and it is better for the AI to edit directly and show the person what it changed. `propose_switch` remains, for bringing a screen up for the person (section 5.3).
+2. **What works anywhere.** Memos, links and the work intent (`core.memo.*`, `core.link.*`, `core.intent.set`), reads (`read_concept`, `read_changes`, `read_selection`, `read_reports`, reading results), generation (`begin_generation`, `finish_generation`), adding and renaming instances, `restore`, and requests that only resolve conflicts with no operation. Attaching and removing stickers are plugin operations, so they follow item 1: give the screen that has the record to attach the sticker to in `instance`, or leave it out for the editing instance.
 3. **External link tools.** `send_artifact`, `update_representation`, `observe_representation`, and `refresh` of `read_link` work only when that external link instance is the editing instance. Otherwise it is `not_editing_instance`, and the text says to switch with `propose_switch`.
 4. **Requests that arrive late after a switch.** Every write request that takes a base revision (`base`) is refused with `INVALID_STATE`, reason `switched_since_base`, if that base is before the last `switch` revision. The response carries that `switch` and `editing`. If only the instance were compared, a late request would pass after a move from p1 to p2 and back to p1, so the `switch` revision is used as a boundary. A request sent again with the same request id gets its original response before this check.
 
@@ -74,7 +78,7 @@ Switching changes the editing instance. It starts with one proposal and ends in 
 3. `reason` goes into `reason` of the cause. The switch text the AI reads is `Switch: from p1 to p2 (switched by the AI, h40). Reason: ...`, and the host writes "The AI switched to this screen (reason)" on the status line of the screen switched to.
 4. If there are unresolved conflicts, it does not switch, the proposal is left as `needs_resolution` (held mode `ai_direct`), and `switched` is false. After they are resolved, if the AI sends `propose_switch` again, the earlier proposal is closed as `replaced` and the switch happens at once. If the person clicks [Switch] on the band, it switches as `agreed`.
 5. After the switch, the person's screen shows the "AI working" band and [Take back], as with the AI's other edits, and is read only.
-6. The GUIDE says to switch only when the screen is needed for the work the person asked for, to give a reason, and not to say it switched without checking `switched` in the response.
+6. The GUIDE says to use `propose_switch` only to bring a screen up for the person. To edit another screen, the AI gives `instance` instead of switching (section 2 item 1, rawdev 2026-12-11). Before that, it said to switch only when the screen is needed for the work the person asked for. Whether the switch happened is told by `switched` in the response (item 1).
 7. **Why.** On 2026-11-25 rawdev decided: "If the user is not editing, the AI does not need to ask the user's permission to switch plugins." The AI's switch used to wait for the person's consent too.
 
 ### 5.4 Switching on a core with the cursor turned off
@@ -99,7 +103,7 @@ On a core started with `AIC_CURSOR=off`, and in places that build and use only t
 
 - The first line of `read_concept` and `read_changes` states the current editing instance. `describe_document` gives it in the `editing` field near the top; the same line as text (`editingText`) is left out of the AI's shape since 2026-12-10 ([ai-tools.md](ai-tools.md) section 1, item 10). Every write response has an `editing` field, and a `switch_proposal` field if there is an open proposal.
 - `read_changes` writes a `switch` revision like `Switch: from p1 to p2 (switched by the person, h40)`. Depending on the mode, the part in parentheses is `switched by the person`, `switched by the AI`, `agreed by the person`, `switched without AI confirmation`, or, in old records, `proposed by the person, agreed by the AI`. If changes by the person remain, `Changes by the person the AI has not seen yet: ...` is added.
-- An AI request that arrives after a switch is refused with `switched_since_base` or `not_editing_instance`. The AI reads the switch with `read_changes`, gets a new base with `read_concept`, and sends again.
+- An AI request that arrives after a switch is refused with `switched_since_base`. The AI reads the switch with `read_changes`, gets a new base with `read_concept`, and sends again. If the editing instance changed since the last answer, a note in the response says that plugin operations without `instance` now go to the new editing instance.
 - `aic watch` does not wake the AI for the person's switches. It wakes it only for `waiting_ai` proposals that need the AI's answer.
 
 ### 5.7 The band on the screen and the waiting notice
@@ -124,6 +128,7 @@ You can look at another screen's content without switching. The only thing that 
 3. The view of an external link instance shows the default screen drawn by the host, without the action buttons and the reason field.
 4. When the work changes, the view closes. If you switch to the screen being viewed and it becomes the main screen, the view closes. If you switch to another screen, the view is read again. Deleted screens can also be opened with [View].
 5. Only one screen can be viewed at a time.
+6. **Opening a place the AI showed (rawdev 2026-12-11).** When the AI uses `show_on_screen` to show records of a screen the person is not looking at (neither the main screen nor the screen open in the view tab), the person's screen opens that screen in the view tab right away and highlights them there. The editing instance and the main screen do not change. This is how the AI shows the person a screen it edited with `instance`. A past showing read when the notification connection reconnects does not open anything; only [View] stays on the band ([host-screen.md](host-screen.md) section 5 item 7).
 
 ## 7. The screen list on the left
 
@@ -132,6 +137,9 @@ You can look at another screen's content without switching. The only thing that 
 3. **Rows.** Each screen is one row showing the plugin icon (or the first letter of the name if there is none), the name (id) and the plugin kind. The screen being edited now is marked with a background color and "Editing now". The list is shown even if there is only one screen. The row buttons are [View], [Rename], [Group] and a trash-can [Delete]. There is no [Delete] for the screen being edited now or when only one active screen remains.
 4. **Folded sections below the list.** "Deleted screens (n)" and "Screens moved to archived work (n)". If there are no such screens, the section is not shown. Each row of "Screens moved to archived work" has [Open], which opens the archived work. If that archived work was deleted permanently, the row shows "Deleted permanently" instead of [Open] (section 10 item 9).
 5. The old [Switch ▾] menu in the top bar showed what was there only when opened, so it was replaced by the list on the left (rawdev 2026-11-14). The icon and plugin name on each row were added so many screens do not get confusing (rawdev 2026-11-29).
+6. **The "Changed by AI" mark (rawdev 2026-12-11).** When the AI edits a screen that is not the editing instance (section 2 item 1), the person's screen does not move, and the list puts a small mark "AI 가 고침" ("Changed by AI" on the English screen) next to that screen's name. Its tooltip is "The AI changed this screen. The mark goes away when you open it with [View]". A dot also appears on the screen list button in the top bar (`instanceToggle`), so the person can tell even when the list is hidden.
+   - **How the screen knows.** For each work and each screen, the core keeps in memory only the last revision in which the AI edited that screen while it was not the editing instance (`aiEditedScreens`), and gives it in the `aiEdited` field (screen id and revision) of the `/instances` read. It is not stored, so after the core restarts it is empty and the marks are gone. Changes by the person, and writes that change only instance and group records or core records (memos, links), are not included.
+   - **When the mark goes away.** When the person views that screen as the main screen or in the view tab, that revision is recorded as seen and the mark goes away. What was seen is kept per work in the `sessionStorage` of that browser tab (`aic-ai-edit-seen:<work id>`). If the AI edits that screen again, the revision changes and the mark comes back. The screen being edited now and deleted screens get no mark.
 
 ## 8. Screen groups
 
@@ -185,15 +193,15 @@ Screens that will not be used again but cannot be thrown away either are moved o
 
 ## 11. Where the code is
 
-- `packages/core/src/engine/engine.ts`: adding instances (`addInstance`), renaming (`renameInstance`), deleting and restoring (`setInstanceActive`), the editing instance check, `switchText`.
+- `packages/core/src/engine/engine.ts`: adding instances (`addInstance`), renaming (`renameInstance`), deleting and restoring (`setInstanceActive`), the check of the screen a write goes to (`target`, `writeTarget`), the response for edits to a screen that is not the editing instance (`editedScreens`, `editedNote`) and its record in memory (`aiEditedScreens`), `switchText`.
 - `packages/core/src/switch/switch.ts`: switch proposals, answers, commits (`Switches.propose`, `answer`, `act`).
 - `packages/core/src/switch/editing.ts`: the editing instance, telling screen group records apart (`isGroupRecord`).
 - `packages/core/src/groups/groups.ts`: changing groups.
 - `packages/core/src/archive/archive.ts`: moving to archived work.
 - `packages/core/src/reads/reads.ts`: the AI's screen list, reading `/instances`.
 - `packages/core/src/mcp/mcp.ts`: `add_instance`, `rename_instance`, `propose_switch`, `answer_switch`.
-- `packages/host-ui/src/host.js`: the screen list on the left, bands, the view tab, groups, the delete confirmation dialog.
-- Tests: `tests/conformance/switch.test.ts`, `tests/e2e/switch.test.ts`, `tests/e2e/instance-remove.test.ts`, `tests/e2e/instance-groups.test.ts`, `tests/e2e/archive-move.test.ts`, `tests/browser/instance-list.check.mjs`.
+- `packages/host-ui/src/host.js`: the screen list on the left, bands, the view tab, groups, the delete confirmation dialog, the "Changed by AI" mark (`aiEditedMarks`, `markAiSeen`).
+- Tests: `tests/conformance/switch.test.ts`, `tests/e2e/switch.test.ts`, `tests/e2e/host-ai-edited.test.ts`, `tests/e2e/instance-remove.test.ts`, `tests/e2e/instance-groups.test.ts`, `tests/e2e/archive-move.test.ts`, `tests/browser/instance-list.check.mjs`.
 
 ## Decision records
 

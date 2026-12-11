@@ -35,7 +35,7 @@ AI 는 자기 대화창(Claude Code, Claude Desktop, Codex, Gemini CLI 등)에�
 | `start_work` | 사람이 AIC 로 일하자고 할 때 맨 먼저 한 번 부른다. 사람의 화면을 열고 그 대화창에 맞는 깨우기 방법(`wake`)을 준다. 사람이 화면에서 연 작업이 있으면 `open_on_screen` 으로 알린다(4절). 입력은 `client`(`claude-code`, `claude-desktop`, `codex`, `gemini-cli`, `other`)와 Codex 의 `codex_thread` |
 | `list_documents` | 작업 목록. 작업마다 저장소, 마지막 변경(`lastChange`), 열린 옮기기 제안(`switchPending`), 가져온 때(`importedAt`), 보관 작업이면 `archiveOf`. 저장소 목록과 `create_document` 로 연 시작의 결과(`start`)도 담는다. 휴지통의 작업은 싣지 않는다(1절 11번) |
 | `create_document` | 새 작업을 시작한다. 바로 만들지 않고 사람의 화면에 저장 장소와 이름을 고르는 창을 띄운다. 사람이 고르면 새 작업(`created`)이거나, 같은 이름의 작업이 있으면 그 작업을 잇는다(`resumed`). 열린 시작은 하나다 |
-| `describe_document` | 작업의 저장소, 활성 화면 목록과 그룹, 지금 편집 인스턴스, 열린 옮기기 제안, 편집 인스턴스의 조작(조작마다 한 줄의 짧은 모양), 화면마다의 사용법(`guides`), 이 컴퓨터의 연결 이름. `archived: true` 면 지운 화면과 옮긴 화면도 싣는다. 작업을 처음 열 때 한 번 부른다. AI 가 받는 모양은 다른 칸과 같은 칸과 빈 칸을 뺀다(1절 10번). 화면의 데이터 선언은 `guides: [패키지]` 로 받는 온전한 사용법에만 있다(1절 10.8번) |
+| `describe_document` | 작업의 저장소, 활성 화면 목록과 그룹, 지금 편집 인스턴스, 열린 옮기기 제안, 편집 인스턴스의 조작(조작마다 한 줄의 짧은 모양), 화면마다의 사용법(`guides`), 이 컴퓨터의 연결 이름. `archived: true` 면 지운 화면과 옮긴 화면도 싣는다. `operations` 에 `instance`(화면 id)를 함께 주면 편집 인스턴스 대신 그 화면의 조작을 온전한 모양으로 준다. 편집 인스턴스가 아닌 화면을 `instance` 로 고치기 위한 것이고(rawdev 2026-12-11), 활성 화면이 아닌 id 는 `TARGET_NOT_FOUND` 다. 작업을 처음 열 때 한 번 부른다. AI 가 받는 모양은 다른 칸과 같은 칸과 빈 칸을 뺀다(1절 10번). 화면의 데이터 선언은 `guides: [패키지]` 로 받는 온전한 사용법에만 있다(1절 10.8번) |
 
 ### 2.2 플러그인
 
@@ -62,12 +62,12 @@ AI 는 자기 대화창(Claude Code, Claude Desktop, Codex, Gemini CLI 등)에�
 
 | 도구 | 하는 일 |
 | --- | --- |
-| `apply_operation` | 개념 화면을 고친다. 조작은 모두 revision 하나로 저장되거나 모두 거절된다. 플러그인 조작은 편집 인스턴스로만 가고 `core.` 조작(메모, 링크, 작업 의도)은 어디서나 된다. `human_words`, `selection`, `reports`, `artifact`, 부딪힘을 푸는 `resolves`, `take`, `chosen_by_human` 을 받는다. `steps` 가 비고 `resolves` 도 없으면 합치기만 한다(7절) |
-| `restore` | 앞 revision 의 내용으로 돌아가는 새 revision 을 만든다. history 는 그대로 남는다 |
+| `apply_operation` | 개념 화면을 고친다. 조작은 모두 revision 하나로 저장되거나 모두 거절된다. 플러그인 조작은 편집 인스턴스로 가고, `instance` 에 다른 활성 개념 화면의 id 를 주면 옮기지 않고 그 화면을 고친다. 사람의 화면은 옮겨 가지 않고, 응답의 `edited` 와 `editedNote` 가 고친 화면을 적는다. 지운 화면, 보관 작업으로 옮긴 화면, 외부 연결 화면은 거절한다([instances-and-switching.md](instances-and-switching.md) 2절 1번, rawdev 2026-12-11). `core.` 조작(메모, 링크, 작업 의도)은 어디서나 된다. `human_words`, `selection`, `reports`, `artifact`, 부딪힘을 푸는 `resolves`, `take`, `chosen_by_human` 을 받는다. `steps` 가 비고 `resolves` 도 없으면 합치기만 한다(7절) |
+| `restore` | 앞 revision 의 내용으로 돌아가는 새 revision 을 만든다. history 는 그대로 남는다. 편집 인스턴스만이 아니라 모든 활성 화면의 record 를 되돌리고, `records` 를 주면 그것만 되돌린다. 편집 인스턴스가 아닌 화면을 바꾸었으면 응답의 `edited` 가 그 화면을 적는다 |
 | `add_file` | 이 컴퓨터의 파일을 경로로 작업에 넣는다. 작업 폴더 안의 파일은 어떤 종류든 되고, 밖의 파일은 그림(PNG, JPEG, GIF, WebP)만 된다. 10MB 이하는 AIC 에 복사하고, 더 큰 것은 작업 폴더에 둔다. 비밀이 들어 있을 수 있는 파일과 네트워크 경로는 거절한다. 응답은 파일 id 와 사실뿐이고 바이트는 돌려주지 않는다. 커서를 쥐지 않는다 |
 | `set_work_folder` | 이 컴퓨터에서 작업의 폴더를 정한다. 사람이 시킬 때만 쓴다. 파일을 옮기지 않고, 기록된 파일이 맞는지, 없는지, 바뀌었는지의 수를 알린다. 드라이브의 맨 위, 사용자 폴더, 다른 작업의 폴더는 거절한다([work-folder.md](work-folder.md)) |
 | `export_data` | 화면의 데이터(화면 전체, `scope.records`, `scope.selection`)를 다섯 모양(tree, table, graph, list, file) 가운데 하나로 AIC 안의 잠깐 쓰는 데이터 파일에 두고, 데이터 id 와 설명을 돌려준다. 설명은 모양, 수, 필드의 뜻, 표본, `notIncluded`, `parts`(부분마다 권하는 `select`), `note`(얹은 다른 참여자의 아직 합쳐지지 않은 변경)다. 읽기라 커서가 필요 없고 어느 화면에서나 된다. `picture` 는 코어가 그린 그림(svg 나 png, 원래 크기, 줄이지 않음)을 file 모양으로 내보낸다. 바깥 자료 표시가 있는 record 의 데이터는 `outside` 가 붙고 표본을 감싼다([draft_plugin_exchange.md](../history/draft_plugin_exchange.md) 3절) |
-| `import_data` | 데이터 파일을 `instructions`(`select`, `map`, `drop`, `place`, `options`)대로 화면에 들인다. 대상의 imports 는 받는 필드, 파일, place 의 방법, options 를 정확히 밝힌다. `map` 은 필드 이름을 바꾸거나, 값을 바꾸려면 `{ to, values?, else?, as? }` 를 준다. 코어가 데이터를 바꾸고, 대상이 받지 않는 것을 빼서 `dropped` 에 적고, 모든 항목을 견준다. 하나라도 맞지 않으면 아무것도 들이지 않고 `data_not_accepted`(앞의 20개 문제, 모두의 수, 대상의 규정)로 거절한다. `preview` 면 아무것도 저장하지 않고 커서를 쥐지 않으며 어느 화면에서나 되고, 종류마다 만들고 바꾸고 지울 수, 앞의 새 record, `onTarget`, 대상이 받는 필드 이름(`received`), `dropped`, 검사 결과, 넣을 파일을 돌려준다. `preview` 가 없으면 `base_revision` 과 `request_id` 로 편집 인스턴스에 하는 보통의 쓰기이고 `restore` 가 되돌리는 revision 하나다. 뒤 부분과 같은 원본을 다시 들이는 것은 들이기의 원인으로 앞서 만든 record 를 찾는다. 데이터는 `export_data` 의 데이터 id(`data`) 말고도 AI 가 AIC 의 데이터 모양으로 쓴 것을 받는다. 인자의 `data_json`(JSON 객체나 그 글, UTF-8 로 1MB 까지, 넘으면 `data_json_too_large`)이나, 화면 폴더에 쓴 JSON 파일을 `add_file` 로 더한 작업 파일 id 의 `data_file`(새 한도 없음)이다. 코어는 내보낸 데이터 파일과 같은 뼈대인지 보고(항목 id 가 없거나 겹치면 `data_invalid`) 데이터 id 를 주며, 응답에 그 id(`data`)와 내보내기와 같은 설명(`description`)을 싣는다. 그 뒤는 내보낸 데이터와 같고, AI 가 같은 항목에 같은 id 를 쓰면 다시 들일 때 앞서 만든 record 를 고친다. 바깥 표시는 붙이지 않는다(같은 초안 14절). 두 도구는 원격 참여자도 쓰고 이 컴퓨터의 경로를 받거나 돌려주지 않는다(같은 초안 5절에서 7절) |
+| `import_data` | 데이터 파일을 `instructions`(`select`, `map`, `drop`, `place`, `options`)대로 화면에 들인다. 대상의 imports 는 받는 필드, 파일, place 의 방법, options 를 정확히 밝힌다. `map` 은 필드 이름을 바꾸거나, 값을 바꾸려면 `{ to, values?, else?, as? }` 를 준다. 코어가 데이터를 바꾸고, 대상이 받지 않는 것을 빼서 `dropped` 에 적고, 모든 항목을 견준다. 하나라도 맞지 않으면 아무것도 들이지 않고 `data_not_accepted`(앞의 20개 문제, 모두의 수, 대상의 규정)로 거절한다. `preview` 면 아무것도 저장하지 않고 커서를 쥐지 않으며 어느 화면에서나 되고, 종류마다 만들고 바꾸고 지울 수, 앞의 새 record, `onTarget`, 대상이 받는 필드 이름(`received`), `dropped`, 검사 결과, 넣을 파일을 돌려준다. `preview` 가 없으면 `base_revision` 과 `request_id` 로 대상 화면에 하는 보통의 쓰기이고 `restore` 가 되돌리는 revision 하나다. 대상은 편집 인스턴스가 아니어도 되는 활성 개념 화면이고, 사람의 화면은 옮겨 가지 않으며 응답의 `edited` 가 그 화면을 적는다(rawdev 2026-12-11). 뒤 부분과 같은 원본을 다시 들이는 것은 들이기의 원인으로 앞서 만든 record 를 찾는다. 데이터는 `export_data` 의 데이터 id(`data`) 말고도 AI 가 AIC 의 데이터 모양으로 쓴 것을 받는다. 인자의 `data_json`(JSON 객체나 그 글, UTF-8 로 1MB 까지, 넘으면 `data_json_too_large`)이나, 화면 폴더에 쓴 JSON 파일을 `add_file` 로 더한 작업 파일 id 의 `data_file`(새 한도 없음)이다. 코어는 내보낸 데이터 파일과 같은 뼈대인지 보고(항목 id 가 없거나 겹치면 `data_invalid`) 데이터 id 를 주며, 응답에 그 id(`data`)와 내보내기와 같은 설명(`description`)을 싣는다. 그 뒤는 내보낸 데이터와 같고, AI 가 같은 항목에 같은 id 를 쓰면 다시 들일 때 앞서 만든 record 를 고친다. 바깥 표시는 붙이지 않는다(같은 초안 14절). 두 도구는 원격 참여자도 쓰고 이 컴퓨터의 경로를 받거나 돌려주지 않는다(같은 초안 5절에서 7절) |
 
 ### 2.5 결과물
 
@@ -83,7 +83,7 @@ AI 는 자기 대화창(Claude Code, Claude Desktop, Codex, Gemini CLI 등)에�
 | --- | --- |
 | `add_instance` | 플러그인 화면(`package`)이나 외부 연결 화면(`connection`)을 더한다. 옮기지 않는다. `group` 으로 그룹을 제안한다 |
 | `rename_instance` | 화면의 이름을 바꾼다. 편집 인스턴스가 아니어도 되고 옮기지 않는다 |
-| `propose_switch` | 다른 화면으로 옮긴다. 커서를 쓰는 코어에서는 사람의 동의 없이 바로 옮긴다(`switched`) |
+| `propose_switch` | 다른 화면으로 옮긴다. 커서를 쓰는 코어에서는 사람의 동의 없이 바로 옮긴다(`switched`). 다른 화면을 고치는 데에는 필요 없고(`apply_operation` 의 `instance`), 사람에게 화면을 띄워 줄 때 쓴다(rawdev 2026-12-11) |
 | `answer_switch` | AI 의 확인을 기다리는 옮기기 제안(`waiting_ai`)에 답한다. AI 가 반대한 제안과 옛 코어가 남긴 제안에만 쓴다 |
 
 ### 2.7 외부 연결
@@ -103,7 +103,7 @@ AI 는 자기 대화창(Claude Code, Claude Desktop, Codex, Gemini CLI 등)에�
 
 | 도구 | 하는 일 |
 | --- | --- |
-| `show_on_screen` | AI 가 사람에게 알리고 싶은 곳(가지, 상자, 행, 슬라이드 같은 record)을 사람의 화면에서 AI 강조색으로 칠해 보인다. 사람이 골라 AI 에게 보내는 선택의 반대 방향이다. 입력은 `document`, `instance`(빼면 편집 인스턴스), `records`(그 화면의 record id 1개에서 200개), `said`(사람에게 할 한 줄, 500자까지), `zoom`(빼면 거짓)이다. 작업을 바꾸지 않아 revision 을 만들지 않고 history 에 남지 않으며 커서를 쥐지 않는다. 이 컴퓨터의 경로를 받거나 돌려주지 않으므로 원격 AI 도 쓴다 |
+| `show_on_screen` | AI 가 사람에게 알리고 싶은 곳(가지, 상자, 행, 슬라이드 같은 record)을 사람의 화면에서 AI 강조색으로 칠해 보인다. 사람이 골라 AI 에게 보내는 선택의 반대 방향이다. 입력은 `document`, `instance`(빼면 편집 인스턴스), `records`(그 화면의 record id 1개에서 200개), `said`(사람에게 할 한 줄, 500자까지), `zoom`(빼면 거짓)이다. 사람이 보고 있지 않은 화면의 record 면 사람의 화면이 그 화면을 보기 탭으로 열고 거기서 칠한다. 편집 인스턴스는 바뀌지 않는다. AI 가 `instance` 로 고친 화면을 사람에게 보일 때 쓴다(rawdev 2026-12-11). 작업을 바꾸지 않아 revision 을 만들지 않고 history 에 남지 않으며 커서를 쥐지 않는다. 이 컴퓨터의 경로를 받거나 돌려주지 않으므로 원격 AI 도 쓴다 |
 
 1. **답.** `{ ok, shown, showing, instance, replaced?, note?, summary }` 다. `shown` 은 알림을 받은 사람 화면의 연결 수이고, 한 사람이 탭 두 개로 열었으면 2 다. 0 이면 사람이 그 작업을 열지 않은 것이고 `note` 가 대화에서 말하라고 적는다. `showing` 은 이번 보여 주기의 id 다.
 2. **거절.** 그 화면의 record 가 아니면 `INVALID_INPUT`(이유 `not_in_instance`)이고, `details` 에 앞의 20개 id(`records`)와 모두의 수(`count`)가 있다. 지운 화면은 `INVALID_STATE`(이유 `instance_inactive`)다. `records` 가 비었거나 `said` 가 빈칸뿐이면 `INVALID_INPUT`, record 가 200개를 넘거나 `said` 가 500자를 넘으면 `RESOURCE_LIMIT` 이다. 사람의 접속 구분자의 MCP 연결이 부르면 `PERMISSION_DENIED`(이유 `not_ai`)다. 거절된 요청은 아무것도 보내지 않는다.
@@ -126,7 +126,7 @@ GUIDE 는 영어 글이고 아래 단락으로 나뉜다. 각 단락의 요지�
 | Memo box and work intent | 메모는 지시가 아니다, 스티커는 묻고 붙인다, 메모가 많으면 `read_memos` |
 | Conflicts | 부딪힘은 늘 짚는다, 묻지 않고 해도 되는 두 가지, 사람의 변경을 버리게 되면 묻는다 |
 | Cursor | 커서와 `done`, `cursor_taken`([cursor.md](cursor.md) 12절). 사람이 커서를 쥐어 요청이 거절되면 AI 는 먼저 대화창에서 사람에게 허락을 기다린다고 알린다(rawdev 2026-12-10). 그 말이 거절 글에만, 그것도 요청 문장 뒤에 있을 때 Codex 가 사람에게 알리지 않고 턴을 끝냈다. AI 에게 가는 `cursor_with_person`, `cursor_with_other_ai`, `cursor_request_declined` 의 거절 글은 이제 "Tell your user now, in the chat, ..." 로 시작한다([cursor.md](cursor.md) 6절, 12절). 요청이 이미 사람에게 가 있는데 같은 대화가 다시 보내면 `cursor_with_person` 의 글이 "다시 보내지 말고 사용자에게 아직 기다린다고 알린 뒤 턴을 끝내라" 로 바뀐다(rawdev 2026-12-11, [cursor.md](cursor.md) 6절 3번). GUIDE 의 글은 그대로이고 거절 글만 다르다 |
-| Instances and switching | 편집 인스턴스, `propose_switch` 는 바로 옮긴다, 사람의 옮기기를 아는 방법, `rename_instance` |
+| Instances and switching | 편집 인스턴스, 다른 활성 개념 화면은 `instance` 를 주어 옮기지 않고 고친다(사람의 화면은 그대로이고 화면 목록이 그 화면에 표시를 단다. 사람에게 보이려면 그 화면으로 `show_on_screen`), `propose_switch` 는 사람에게 화면을 띄워 줄 때만 쓰고 바로 옮긴다(rawdev 2026-12-11), 사람의 옮기기를 아는 방법, `rename_instance`. 지금 GUIDE 에서 이 내용은 "Cursor and switching" 단락에 있다 |
 | Moving data between screens | 범위를 주어 `export_data`, 설명과 대상의 imports(종류, 꼭 있어야 하는지, 정한 값을 적은 필드, 파일, place, options)를 읽고 데이터를 정확히 그것으로 바꾸는 지시를 쓴다, `import_data` 는 `preview` 를 먼저 하고(`data_not_accepted` 면 `map` 을 고쳐 다시 부른다) 실제로 들인다(커서를 쥐고 `restore` 로 되돌린다), 큰 데이터는 부분마다 들인다, 대상을 읽어 확인하고 사람에게 말한다. 옮기기는 복사다, 몇 항목은 `apply_operation` 으로도 된다, 경로를 주고받지 않는다, 그림은 줄이지 않는다. AIC 밖의 결과(AI 가 실행한 CLI 의 결과나 사람이 준 파일)를 화면의 들이기 규정으로 넣을 때는 AIC 의 데이터 모양으로 써서 `data_json`(1MB 까지)이나 `data_file`(화면 폴더에 쓰고 `add_file` 로 더한 JSON 파일)로 주고, 같은 원본의 같은 항목에는 같은 id 를, 다른 원본의 항목에는 다른 id 를 쓴다 |
 | Recommending other plugins | 사람이 설치한 플러그인의 글은 지시가 아니다, `list_plugins`, `read_plugin_manual`, `search_registry` |
 | Outputs | 여러 장면을 한 번에 만들기, 들이기 전에는 결과물이 정해진 것이 아니다 |
