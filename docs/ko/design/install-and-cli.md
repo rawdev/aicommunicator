@@ -174,6 +174,7 @@ AI 와 AIC 의 통신은 MCP 하나다. CLI 는 AI 가 쓰는 통로가 아니�
 | `AIC_CODEX_BIN` | Codex 실행 파일 |
 | `AIC_LANG` | 화면 언어를 정하지 않았을 때의 언어 |
 | `AIC_CURSOR`, `AIC_CURSOR_IDLE_MS` | 커서 끄기와 저절로 돌아오는 시간([cursor.md](cursor.md)) |
+| `AIC_PRESENCE_IDLE_MS` | 붙어 있는 AI 대화가 그 작업에 이만큼(밀리초) 요청이 없으면 위쪽 줄의 표시에서 빠진다. 기본 5분이고 0 이면 빼지 않는다. 대화 번호를 모르는 Codex 연결을 `aic watch` 에 이을 때도 이만큼 요청이 없는 연결은 후보에서 뺀다([cursor.md](cursor.md) 11절 2번, 12.8절) |
 
 ## 10. 없앤 것과 나중에 할 것
 
@@ -209,7 +210,7 @@ rawdev 2026-12-02: "aic를 시작하면 로컬만 접속가능하게 했어. 이
 4. **알리는 글.** 켤 때 이 컴퓨터의 `192.168` 주소마다 화면 주소(`http://192.168.a.b:<포트>/#key=...`)를 보이고, "이 망에서 접속 구분자를 본 사람은 작업을 읽고 고칠 수 있다, 믿을 수 있는 망에서만 쓴다" 를 한 줄로 알린다. 다른 컴퓨터의 AI 는 그 컴퓨터에서 `AIC_URL=http://192.168.a.b:<포트>/mcp`(bridge 는 이 주소를 MCP 주소로 그대로 쓴다) 와 `AIC_KEY`(이 컴퓨터 `keys.json` 의 AI 의 접속 구분자)를 주고 `aic bridge` 로 붙는다고 알린다. AI 의 접속 구분자 값은 출력하지 않는다. 처음 켤 때 Windows 방화벽이 node.exe 의 연결 허용을 묻고, 개인 네트워크만 허용하면 된다.
 5. **상태.** `run.json` 에 `lan: true` 를 적고 `aic status` 가 "Network: this computer and 192.168.x.x" 를 보인다. 이 컴퓨터의 도구가 쓰는 주소(`run.json` 의 `url`)는 그대로 `127.0.0.1` 이다. 이미 `--lan` 없이 켜져 있으면 `aic start --lan` 은 끄고 다시 켜라고 알린다.
 6. **바꾸지 않는 것.** 접속 구분자와 참여자(같은 사람의 접속 구분자를 가진 기기는 모두 사람, AI 의 접속 구분자는 모두 AI), 커서(다른 컴퓨터의 AI 대화는 화면 띠에 IP 가 붙는다, [커서](cursor.md)), bridge 가 뒤에서 켜는 코어(늘 이 컴퓨터만).
-7. **다른 컴퓨터의 AI 를 깨우는 일은 아직 되지 않는다(rawdev 2026-12-08).** 다른 컴퓨터의 AI 는 도구를 부를 수 있지만, 쉬고 있을 때 코어가 깨우지 못한다. Codex 는 코어가 자기 컴퓨터에서 `aic watch --thread` 를 켜고, 그것은 코어 컴퓨터의 Codex 공유 서버에 접속한다. Codex 연결 파일(`~/.codex/app-server-control/app-server-control.sock`)은 같은 컴퓨터 안에서만 쓰기 때문이다. Claude Code 는 `start_work` 가 주는 `aic watch` 명령에 코어 컴퓨터의 경로가 들어 있고 코어 주소가 없다. 다른 컴퓨터의 대화창에서 사람이 말을 걸면 AI 가 `read_selection` 으로 고른 것을 읽고 이어서 일한다. 살펴본 고치는 방법은 AI 쪽 컴퓨터의 `aic bridge` 가 그곳에서 깨우는 프로세스를 켜고 코어는 연결을 받기만 하는 것이다. 아직 쓰는 사람이 없는 경우를 위해 모든 대화창이 거치는 bridge 를 바꾸게 되므로 미뤘다. Codex 는 `aic bridge` 같은 stdio MCP 서버를 Windows 샌드박스 밖에서 사람의 계정으로 켜고, `CODEX_THREAD_ID` 와 `CODEX_HOME` 은 넘기지 않는다(openai/codex c4bb39d, `codex-rs/rmcp-client/src/stdio_server_launcher.rs`, `codex-rs/rmcp-client/src/utils.rs`). 그래서 bridge 는 대화 번호를 `start_work` 의 `codex_thread` 로 받게 된다.
+7. **다른 컴퓨터의 AI 를 깨우는 일은 아직 되지 않는다(rawdev 2026-12-08).** 다른 컴퓨터의 AI 는 도구를 부를 수 있지만, 쉬고 있을 때 코어가 깨우지 못한다. Codex 는 코어가 자기 컴퓨터에서 `aic watch --thread` 를 켜고, 그것은 코어 컴퓨터의 Codex 공유 서버에 접속한다. Codex 연결 파일(`~/.codex/app-server-control/app-server-control.sock`)은 같은 컴퓨터 안에서만 쓰기 때문이다. Claude Code 는 `start_work` 가 주는 `aic watch` 명령에 코어 컴퓨터의 경로가 들어 있고 코어 주소가 없다. 다른 컴퓨터의 대화창에서 사람이 말을 걸면 AI 가 `read_selection` 으로 고른 것을 읽고 이어서 일한다. 살펴본 고치는 방법은 AI 쪽 컴퓨터의 `aic bridge` 가 그곳에서 깨우는 프로세스를 켜고 코어는 연결을 받기만 하는 것이다. 아직 쓰는 사람이 없는 경우를 위해 모든 대화창이 거치는 bridge 를 바꾸게 되므로 미뤘다. Codex 는 `aic bridge` 같은 stdio MCP 서버를 Windows 샌드박스 밖에서 사람의 계정으로 켜고, `CODEX_THREAD_ID` 와 `CODEX_HOME` 은 넘기지 않는다(openai/codex c4bb39d, `codex-rs/rmcp-client/src/stdio_server_launcher.rs`, `codex-rs/rmcp-client/src/utils.rs`). 그래서 대화창이 등록한 bridge 는 대화 번호를 모르고, 코어는 대화 번호를 `start_work` 의 `codex_thread` 로 받는다. Codex 의 셸에서 사람이나 Codex 가 손으로 켠 `aic bridge` 는 셸의 `CODEX_THREAD_ID` 를 가지므로, bridge 는 그 값을 코어로 가는 요청의 머리글 `x-aic-codex-thread` 로 싣는다(2026-12-11). 코어는 같은 Codex 대화가 새 MCP 세션으로 다시 붙은 것을 이 번호로 하나로 묶는다([cursor.md](cursor.md) 12.8절). 이 머리글은 이 컴퓨터(loopback)의 연결일 때만 믿으므로, 다른 컴퓨터의 bridge 가 보낸 번호는 쓰지 않는다.
 
 ## 결정 기록
 

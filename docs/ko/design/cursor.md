@@ -82,12 +82,14 @@
 3. **다른 쪽이 쓰려 할 때.** AI 의 쓰기는 `cursor_with_person`, 다른 사람의 쓰기와 [고치기] 는 `cursor_with_other_person` 으로 거절하고 쥔 사람에게 요청을 접수한다. 쥔 사람의 커서는 누구도 강제로 가져오지 않는다. [강제로 가져오기] 도 `cursor_with_other_person` 으로 거절한다.
    - AI 에게 가는 글: `Tell your user now, in the chat, that you are waiting for <이름> to allow your edit (a request for the cursor was sent to <이름>'s screen). <이름> is editing this work on the screen and holds the cursor; this request changed nothing. Send again when it is allowed. If you end your turn, the watch of your conversation wakes you when it is allowed; then continue, or call done right away if nothing is left. Memos can be used even now`
    - 사람에게 알리라는 말이 맨 앞이다(rawdev 2026-12-10). 그 말이 요청 문장 뒤, watch 문장 앞에 있을 때 Codex 가 사람에게 알리지 않고 턴을 끝냈다. GUIDE 의 "Cursor and switching" 절에도 같은 규칙이 한 줄 있다.
+   - **같은 대화가 다시 보낼 때(rawdev 2026-12-11).** 그 대화의 요청이 이미 쥔 사람에게 가 있는데 같은 대화가 다시 커서가 필요한 쓰기를 보내면, 이유는 그대로 `cursor_with_person` 이고 요청도 처음 것 하나 그대로지만 AI 에게 가는 글이 다르다(`Cursors.requestPending`). 글은 `Tell your user now, in the chat, that you are still waiting for <이름> to allow your edit, then end your turn. Your request for the cursor is already waiting on <이름>'s screen; this request changed nothing and sent nothing new. Do not send it again: sending again does not reach <이름> sooner. When it is allowed, the watch of your conversation wakes you; then continue, or call done right away if nothing is left. Memos can be used even now` 이다. 다시 보내도 요청은 하나라 사람에게 더 가는 것이 없는데, 허락을 기다리지 않고 되풀이해 보내는 AI 가 있었기 때문이다. 처음 글의 "Send again when it is allowed" 와 달리 다시 보내지 말고 사용자에게 알린 뒤 턴을 끝내라고 적는다.
    - 사람에게 가는 코어의 글: `<이름> is editing this work and holds the cursor. This request changed nothing. A request for the cursor was sent to <이름>; the cursor comes to you when <이름> allows it. Memos can be used even now`. 화면은 자기 글 "<이름> 님이 고치는 중입니다. <이름> 님에게 커서를 요청했고, 허락하면 커서가 옵니다. 메모는 지금도 쓸 수 있습니다" 를 보인다.
 4. **요청.** 한 쪽(사람은 참여자, AI 는 대화)마다 하나다. 같은 쪽이 다시 시도해도 처음 요청을 그대로 둔다. 온 차례로 쥔 사람의 화면에 "<이름> 님이 커서를 요청합니다" 와 [허락] [지금은 안 됨] 이 뜬다. AI 대화의 요청은 그 대화의 보이는 이름으로 보인다. 시간 한도는 없다. 쥔 쪽이 바뀌면(돌려주기, 넘기기, 강제로 가져오기, 저절로 풀림) 그 작업의 요청은 모두 지운다.
 5. **[허락].** 커서가 요청한 쪽으로 넘어간다. AI 면 그 대화가 쥐고, 그 대화의 다음 쓰기가 된다.
    - **받은 AI 대화를 깨운다(rawdev 2026-12-09).** `cursor_with_person` 으로 거절된 AI 는 턴을 끝냈을 수 있다. 그러면 허락을 모른 채 커서를 쥐고 있고, 5분이 지나 저절로 풀릴 때까지 아무도 고치지 못한다(8절 5번). 그래서 [허락] 으로 커서를 받은 대화를 그 대화의 watch 가 깨운다. 코어는 깨울 것을 메모리에 두고 대기 읽기(`/api/documents/:id/waiting` 과 `watch-waiting`)의 `cursor` 칸(`{ request, name, at }`)에 싣는다. 그 대화가 그 작업에 요청을 보내거나(어느 도구든) 쥔 쪽이 바뀌면 지운다.
    - 받는 대화만 깨운다. Codex 대화의 watcher 는 대화 번호(`thread`)가 커서를 받은 세션의 Codex 대화 번호와 같을 때만 받는다. 번호 없이 읽는 `aic watch`(Claude Code 같은 앱)는 받은 세션이 Codex 가 아니고, 그 AI 의 접속 구분자의 열린 MCP 세션 가운데 Codex 가 아닌 것이 그 하나뿐일 때만 받고 한 번 가져간다. 어느 watch 의 대화인지 가르지 못하면(Codex 가 아닌 대화가 둘 이상, 대화 번호를 모르는 Codex 대화, MCP 가 아닌 AI 의 접속 구분자) 아무도 깨우지 않는다. 그때는 예전처럼 그 대화의 다음 요청이나 5분의 저절로 풀림을 기다린다.
    - 깨우는 글(`aic watch`): `<이름> allowed your request for the cursor on work <작업>, so you now hold the cursor. Continue the change you were asked to make. If nothing is left to do, call any tool of this work with done: true right away so the person can edit. Then <다시 켜라는 글>`. Codex 에 넣는 글도 같은 뜻이다. 5분 규칙은 그대로다.
+   - **새 MCP 세션으로 깨어난 Codex(rawdev 2026-12-11).** 깨운 Codex 는 새 MCP 세션으로 붙을 수 있다. 예전에는 코어가 새 세션을 다른 대화로 보아 [허락] 으로 옛 세션에 간 커서를 새 세션이 쓰지 못했다. 이제 코어가 같은 Codex 대화 번호를 알면 옛 세션의 커서와 깨우기를 새 세션이 이어받고, 깨우기는 새 세션이 그 작업에 요청을 보낼 때 지운다(12.8절).
 6. **[지금은 안 됨].** 요청을 지운다. 요청한 쪽의 다음 시도 한 번은 `cursor_request_declined` 로 거절되고(`<이름> declined the request for the cursor. This request changed nothing. Trying again sends a new request. Memos can be used even now`, AI 에게 가는 글은 `Tell your user now, in the chat, that <이름> declined your request for the cursor.` 로 시작한다), 그 뒤의 시도는 새 요청이 된다.
 7. **요청한 사람.** 화면의 띠가 "<이름> 님의 허락을 기다립니다" 와 [요청 취소] 가 된다. [요청 취소] 는 자기 요청을 거둔다.
 
@@ -136,10 +138,11 @@
 ## 11. 붙어 있는 참여자
 
 1. **사람.** 그 사람의 접속 구분자로 그 작업의 알림(SSE)을 받는 화면이 하나 이상 있으면 붙어 있다. 화면이 몇 개인지는 보지 않는다(`cursor/presence.ts` 의 `Presence`).
-2. **AI.** 코어를 켠 뒤 그 작업에 요청을 보냈고 MCP 연결이 열려 있는 대화 하나가 한 줄이다. MCP 가 아닌 AI 의 접속 구분자의 요청은 연결이 없으므로 넣지 않는다.
+2. **AI.** 코어를 켠 뒤 그 작업에 요청을 보냈고 MCP 연결이 열려 있는 대화 하나가 한 줄이다. MCP 가 아닌 AI 의 접속 구분자의 요청은 연결이 없으므로 넣지 않는다. 같은 Codex 대화가 새 세션으로 다시 붙었으면 옛 세션과 새 세션이 한 줄이다(12.8절).
+   - **오래 요청이 없는 대화는 빠진다(rawdev 2026-12-11).** 그 작업에 5분 동안 요청이 없는 AI 대화는 이 목록에서 빠진다. 대화창이 MCP 세션을 닫지(DELETE) 않고 프로세스를 끝내면 코어는 대화가 끝난 것을 모르고, 그런 대화가 위쪽 줄에 쌓였기 때문이다. 그 대화가 다시 요청하면 다시 나오고, 자리는 처음 본 차례 그대로다. 커서를 쥔 대화와 쥔 쪽에게 보낸 요청이 기다리는 대화는 빠지지 않는다. 사람이 답할 때까지 그 대화는 기다리는 중이기 때문이다. 시간은 환경 변수 `AIC_PRESENCE_IDLE_MS`(밀리초)로 바꾸고, 0 이면 빼지 않는다. 기본값은 커서가 저절로 빈 상태가 되는 시간(8절 5번)과 같다. 이 타이머는 코어 프로세스를 붙잡지 않는다. 빠진 대화도 코어의 기록에서 지우지는 않으므로 [강제로 가져오기] 뒤에는 다시 읽어야 쓴다(9절 5번).
 3. 커서를 쥔 쪽은 붙어 있지 않아도 넣는다. 사람이 먼저이고 id 차례, AI 대화는 처음 본 차례다. 코어의 메모리에만 둔다.
 4. **모양(`PresenceView`).** `participant`, `kind`, `name`, AI 대화면 `label`, `holding`(커서를 쥐었는가), `self`(읽는 쪽 자신인가. AI 는 같은 MCP 연결), AI 가 `doing` 칸에 마지막으로 적은 한 줄 `doing`(`text`, `at`)이다. 주소와 접속 구분자는 싣지 않는다.
-5. `GET /api/documents/:id/instances` 와 `describe_document` 의 `presence` 칸에 있다. 한 사람의 첫 화면이 열리거나 마지막 화면이 닫힐 때, 그리고 커서를 쥔 쪽이 바뀔 때 알림 `presence` 가 간다.
+5. `GET /api/documents/:id/instances` 와 `describe_document` 의 `presence` 칸에 있다. 한 사람의 첫 화면이 열리거나 마지막 화면이 닫힐 때, 커서를 쥔 쪽이 바뀔 때, AI 대화가 그 작업에 처음 요청할 때, AI 대화가 오래 요청이 없어 빠지거나 다시 나올 때(2번), 같은 Codex 대화가 새 세션으로 이어질 때(12.8절) 알림 `presence` 가 간다.
 
 ## 12. 여러 AI 대화(2026-12-01)
 
@@ -149,7 +152,7 @@
 
 ### 12.2 대화를 가리는 방법
 
-1. Claude Code 는 대화마다 `aic bridge` 를 띄워 코어와 MCP 연결을 따로 열고, Codex 도 대화마다 연결을 따로 연다. 그래서 MCP 세션 번호(`Mcp-Session-Id`)가 대화 하나다.
+1. Claude Code 는 대화마다 `aic bridge` 를 띄워 코어와 MCP 연결을 따로 열고, Codex 도 대화마다 연결을 따로 연다. 그래서 MCP 세션 번호(`Mcp-Session-Id`)가 대화 하나다. 다만 같은 Codex 대화가 새 MCP 세션으로 다시 붙을 수 있으므로, 코어가 그 Codex 대화 번호를 알면 번호가 같은 세션을 한 대화로 묶는다(12.8절, 2026-12-11).
 2. 커서를 쥔 쪽에 참여자와 함께 세션 번호, 앱 이름, IP 를 적는다.
    - 앱 이름은 MCP `initialize` 의 `clientInfo.name` 에서 제어 문자를 빼고 60자로 자른 것이고, 비어 있으면 `AI` 다.
    - IP 는 그 MCP 연결을 연 요청의 주소다.
@@ -159,7 +162,7 @@
 
 ### 12.3 보이는 이름
 
-세션 번호는 길고 뜻이 없어 보이지 않는다. 코어를 켠 뒤 앱마다 처음 본 차례로 번호를 붙여 `<앱 이름> (conversation <n>)` 로 보인다. 예를 들어 `Claude Code (conversation 2)` 다. 번호는 대화가 그 작업에 처음 요청을 보낼 때(또는 커서를 쥘 때) 붙고, 코어를 켠 동안 줄지 않으며, 세션이 닫히면 그 이름은 지운다. 이 이름은 `CursorView` 의 `label` 이고, 화면 띠의 "AI 작업 중" 은 "<label> 작업 중" 이 된다. 사람의 요청을 거절하는 글과 쥔 사람에게 보이는 요청에도 들어간다.
+세션 번호는 길고 뜻이 없어 보이지 않는다. 코어를 켠 뒤 앱마다 처음 본 차례로 번호를 붙여 `<앱 이름> (conversation <n>)` 로 보인다. 예를 들어 `Claude Code (conversation 2)` 다. 번호는 대화가 그 작업에 처음 요청을 보낼 때(또는 커서를 쥘 때) 붙고, 코어를 켠 동안 줄지 않으며, 세션이 닫히면 그 이름은 지운다. 같은 Codex 대화가 새 세션으로 이어지면 새 세션이 옛 세션의 이름을 그대로 쓰고, 옛 세션 번호로 온 요청도 그 이름이다(12.8절). 이어받은 새 세션이 닫히면 옛 세션은 따로인 대화가 되어, 다시 요청할 때 새 번호를 받는다. 이 이름은 `CursorView` 의 `label` 이고, 화면 띠의 "AI 작업 중" 은 "<label> 작업 중" 이 된다. 사람의 요청을 거절하는 글과 쥔 사람에게 보이는 요청에도 들어간다.
 
 ### 12.4 다른 대화의 쓰기
 
@@ -182,6 +185,7 @@
 2. 세션이 닫히면 그 대화의 기록(요청을 보낸 대화 목록, 다시 읽어야 하는 표시, 보이는 이름, 그 대화가 보낸 요청)도 지운다. 닫힌 세션은 요청을 다시 보내지 못하기 때문이다.
 3. 쥔 대화의 연결이 이미 닫혔으면 다른 대화의 쓰기는 거절하지 않고 그 대화가 커서를 쥔다.
 4. 연결이 끊긴 것을 코어가 모르면 5분과 [강제로 가져오기] 가 남는다.
+5. 같은 Codex 대화가 새 세션으로 다시 붙은 것을 코어가 알면(12.8절) 옛 세션을 닫지 않고, 옛 세션이 쥔 커서는 풀리지 않고 새 세션이 이어서 쥔다. 새 세션이 닫히면 이어받은 커서도 그 대화의 것이므로 위 표의 "세션이 닫힘" 처럼 빈 상태가 된다.
 
 ### 12.6 aic bridge 가 끝날 때 세션을 닫는다
 
@@ -196,6 +200,22 @@
 2. 맡은 대화의 세션이 코어에서 닫히면(12.5절 1번, 12.6절) 다음에 읽는 대화가 맡는다. 커서처럼 5분으로 풀리지는 않는다. 선택은 커서와 달리 그 선택을 적지 않은 쓰기를 막지 않으므로 다른 대화를 기다리게 하지 않기 때문이다.
 3. 자세한 동작과 한계는 [ai-tools.md](ai-tools.md) 5.6절에 있다.
 4. `apply_operation` 이나 `import_data` 의 `selection` 에 선택 id 를 적은 대화도 읽은 대화처럼 그 선택을 맡고, 다른 대화가 맡은 선택을 적은 쓰기는 아무것도 바꾸지 않고 같은 한 줄로 거절된다(rawdev 2026-12-09).
+5. 같은 Codex 대화가 새 세션으로 이어지면(12.8절) 코어는 옛 세션을 닫힌 것으로 보고 2번처럼 다음에 읽는 대화가 맡는다. 그래서 새 세션은 옛 세션이 맡은 선택을 이어서 읽는다. 예전에는 새 세션이 다른 대화로 보여 "이미 다른 대화가 맡았다" 는 한 줄만 받았다(rawdev 2026-12-11). 커서와 달리 맡은 것을 새 세션으로 옮기지는 않으므로, 새 세션보다 같은 AI 의 다른 대화가 먼저 읽으면 그 대화가 맡는다.
+
+### 12.8 같은 Codex 대화의 새 세션(2026-12-11)
+
+1. **왜.** 깨운 Codex 는 새 MCP 프로세스로 붙고, 옛 프로세스는 세션을 닫지(DELETE) 않고 끝날 수 있다. 코어는 옛 세션을 다른 대화로 보았으므로, 사람이 [허락] 으로 옛 세션에 넘긴 커서를 새 세션이 쓰지 못했고, 위쪽 줄의 붙어 있는 표시가 깨울 때마다 늘었다. 대화를 참여자, IP, 앱 이름으로 가리는 방법은 같은 앱의 두 대화를 가리지 못해 하지 않았고, 세션 번호로 가리는 방법(12.2절)을 그대로 둔 채 Codex 대화 번호가 같은 세션만 묶는다([999 3.1절](../history/999_decisions.md)의 커서 결정, rawdev 2026-12-11).
+2. **대화 번호를 아는 곳.** 코어가 MCP 세션의 Codex 대화 번호를 아는 곳은 셋이다. 번호를 알게 된 세션은 같은 AI 의 접속 구분자의 다른 세션 가운데 같은 번호를 가진 세션의 대화 상태를 이어받는다.
+   - **`aic bridge` 의 머리글.** bridge 는 자기 환경에 `CODEX_THREAD_ID` 가 있고 그 값이 대화 번호(UUID)의 모양이면 코어로 가는 요청에 머리글 `x-aic-codex-thread` 로 소문자로 싣는다(`bridgeHeaders`). 모양이 아니거나 줄바꿈이 들었으면 싣지 않는다. 코어는 이 컴퓨터(loopback)의 연결일 때만 이 머리글을 믿고 세션을 열 때 적는다. 다른 컴퓨터의 연결이 같은 번호를 보내 이 컴퓨터의 대화 상태를 가져가지 않게 하려는 것이다. 대화창이 등록한 bridge 는 Codex 가 환경 변수를 넘기지 않아 번호가 없고([install-and-cli.md](install-and-cli.md) 12절 7번), Codex 의 셸에서 손으로 켠 bridge 는 셸의 `CODEX_THREAD_ID` 를 가진다.
+   - **`start_work` 의 `codex_thread`.** 이미 열린 세션에서 받으므로 그때 이어받는다.
+   - **Codex 셸의 `aic watch`.** watcher 가 `POST /api/codex-watch` 로 대화 번호를 알리면, 코어는 그 번호를 가진 연결이 없을 때 대화 번호를 모르는 이 컴퓨터의 Codex 연결이 꼭 하나면 그 연결에 잇는다(`linkCodexThread`, [ai-tools.md](ai-tools.md) 5.5절). 이때 5분(`AIC_PRESENCE_IDLE_MS`) 동안 요청이 없는 연결은 후보에서 뺀다. 세션을 닫지 않고 끝난 MCP 프로세스의 낡은 연결 때문에 후보가 여럿이 되어 잇지 못했기 때문이다. 이 방법은 그 번호를 가진 연결이 아직 없을 때만 잇는 것이라 그 자리에서 이어받을 옛 세션은 없고, 뒤에 같은 번호로 붙는 새 세션이 이 연결을 이어받는다.
+3. **이어받는 것(`Cursors.reconnected`).** 옛 세션의 대화 상태를 모든 작업에서 새 세션으로 옮긴다. 붙어 있는 표시(처음 본 차례는 앞의 것, 마지막 요청은 늦은 것), 쥔 커서, 쥔 쪽에게 보낸 요청(둘 다 있으면 먼저 온 하나), 사람이 거절한 표시, 다시 읽을 표시, `doing` 의 한 줄, [허락] 의 깨우기, 보이는 이름이다. 새 세션이 그 작업에 이미 요청을 보냈으면 다시 읽을 표시와 `doing` 은 새 세션의 것이 새것이라 그대로 둔다. 옮긴 것이 있는 작업마다 `presence` 알림이 간다. 보낸 선택은 옮기지 않고 12.7절 5번을 따른다.
+4. **옛 세션은 닫지 않는다.** 닫으면 옛 프로세스가 아직 살아 있을 때 그 bridge 가 다시 붙어 대화 상태를 다시 옮기며 두 세션 사이를 오갈 수 있기 때문이다. 옛 세션 번호로 온 요청도 같은 대화(새 세션)의 것으로 본다. 여러 번 이어져도 옛 세션은 모두 지금 세션을 가리킨다. 붙어 있는 표시는 옮긴 뒤 한 줄이다. 이어진 옛 세션은 선택을 맡은 연결이 열려 있는지와 그 AI 의 지켜보기가 대화창을 깨울 수 있는지 가를 때 세는 열린 대화 수(`wakesOf`)에서 닫힌 것으로 본다(`liveSession`).
+5. **새 세션이 닫히면.** 이어받기를 풀고, 옛 세션은 따로인 대화가 된다. 옛 세션이 다시 요청하면 새 보이는 이름을 받는다.
+6. **코어의 기록.** Codex 의 연결이 열릴 때와 대화 번호를 알게 될 때 `aic start` 의 출력에 한 줄을 남긴다. 깨울 때 새 세션이 생기는지, 대화 번호를 알았는지를 rawdev 가 기록으로 보기 위한 것이다. 접속 구분자와 세션 번호는 적지 않는다.
+   - 대화 번호를 알았을 때: `MCP: Codex conversation <대화 번호> of a connection from app "<앱 이름>" is known <어디서>`. `<어디서>` 는 `from the bridge (CODEX_THREAD_ID)`, `from start_work`, `from aic watch in Codex's shell` 가운데 하나다. 이어받았으면 뒤에 `; it continues the earlier connection of the same conversation (<옛 대화의 보이는 이름>)` 이 붙고, 옛 세션이 아직 작업을 쓰지 않아 이름이 없으면 이름 대신 `a connection that had not used a work yet` 이다. 같은 번호를 다시 알렸고 옮긴 것이 없으면(`start_work` 를 다시 부름) 적지 않는다.
+   - 이 컴퓨터의 연결이고 앱 이름에 `codex` 가 들었는데 머리글이 없을 때: `MCP: a new connection from app "<앱 이름>"; its Codex conversation is not known yet (the bridge did not send CODEX_THREAD_ID)`.
+7. **번호를 모르는 대화.** 대화창이 등록한 bridge 로 붙고 `start_work` 에 `codex_thread` 를 넘기지 않은 Codex 대화와 다른 앱의 대화는 지금처럼 세션마다 다른 대화다. 옛 세션이 닫히지 않으면 붙어 있는 표시에서는 5분 뒤 빠진다(11절 2번).
 
 ## 13. 원격 참여자(2026-12-06)
 
@@ -268,7 +288,7 @@ GUIDE 의 "Cursor" 단락이 AI 에게 알리는 것은 다섯이다.
 1. 커서를 쥔 쪽이 바뀔 때 주 화면을 다시 올리므로 스크롤 위치와 펼친 상태가 처음으로 돌아간다. 다시 올리지 않으려면 플러그인에 편집 가능 여부를 도중에 알리는 계약이 있어야 한다.
 2. 커서가 넘어갈 때 받는 쪽이 앞 쪽의 변경을 모두 읽었는지는 따로 보지 않는다. 지금의 합치기가 요청의 기준까지 합친다.
 3. `answer_switch`, [그만 기다리기], `aic watch` 의 옮기기 깨우기는 커서를 끈 코어와 옛 코어가 남긴 제안을 위해 남아 있다.
-4. 같은 앱의 같은 대화라도 MCP 연결이 다르면(다시 붙음) 다른 대화로 본다. 그래서 다시 붙을 때 세션을 닫아 커서를 풀도록 했다.
+4. 같은 앱의 같은 대화라도 MCP 연결이 다르면(다시 붙음) 다른 대화로 본다. 그래서 다시 붙을 때 세션을 닫아 커서를 풀도록 했다. Codex 대화 번호를 코어가 아는 Codex 대화만 새 세션이 옛 세션을 이어받는다(12.8절, 2026-12-11). 번호를 모르는 Codex 대화와 다른 앱은 그대로이고, 옛 세션이 닫히지 않으면 붙어 있는 표시에서 5분 뒤 빠질 뿐 커서는 5분이나 [강제로 가져오기] 를 기다린다. 대화를 참여자, IP, 앱 이름으로 가리는 방법은 같은 앱의 두 대화를 가리지 못해 하지 않았다.
 5. 실제 Claude Code 와 Codex 를 오가는 상황으로는 아직 써 보지 않았다. 시험은 MCP 클라이언트 둘과 실제 bridge 자식 프로세스로 했다(AiAkiv evt_1e5205aacf804655b6ea22b1a6a0cc83).
 6. **원격 참여자의 권한(보안 단계에서 정함).** 이 컴퓨터의 경로, 폴더, 저장소, 설치한 코드에 닿는 일은 13절 9번으로 막았다. 원격 참여자는 모든 작업을 볼 수 있고, 작업 목록이나 첫 화면을 읽으면 읽은 작업마다 갈래가 생긴다. 접속 구분자를 안전하게 건네는 방법, 연결 암호화, 접속 구분자의 기한도 정하지 않았다. 다른 컴퓨터는 지금처럼 `--lan` 으로 켰을 때만 붙는다.
 7. 원격 참여자의 번호는 열린 저장소에서만 찾는다. `remote-<n>` 을 가진 저장소가 열리지 않은 때 더하면 그 번호를 다시 쓸 수 있다.
@@ -280,23 +300,24 @@ GUIDE 의 "Cursor" 단락이 AI 에게 알리는 것은 다섯이다.
 
 ## 17. 코드 위치
 
-- `packages/core/src/cursor/cursor.ts`: 커서 상태(`Cursors`), 대화를 가리는 열쇠, 보이는 이름, 5분 타이머(`CURSOR_IDLE_MS`, `cursorIdleMs`), 15초 타이머(`CURSOR_SCREEN_GRACE_MS`, `screensClosed`, `screensOpened`), 요청(`request`, `allow`, `decline`, `cancelRequest`, `deliver`), [허락] 의 깨우기(`allowed`, `allowedWake`), [강제로 가져오기](`takeBack`), 세션 닫힘(`closed`), 참여자 빼기(`dropParticipant`).
+- `packages/core/src/cursor/cursor.ts`: 커서 상태(`Cursors`), 대화를 가리는 열쇠, 보이는 이름, 5분 타이머(`CURSOR_IDLE_MS`, `cursorIdleMs`), 15초 타이머(`CURSOR_SCREEN_GRACE_MS`, `screensClosed`, `screensOpened`), 요청(`request`, `allow`, `decline`, `cancelRequest`, `deliver`), [허락] 의 깨우기(`allowed`, `allowedWake`), [강제로 가져오기](`takeBack`), 세션 닫힘(`closed`), 참여자 빼기(`dropParticipant`), 같은 대화의 새 세션이 이어받기(`reconnected`, `carry`, `sessionNow`), 이미 사람에게 간 요청(`requestPending`), 오래 요청이 없는 대화 빼기(`PRESENCE_IDLE_MS`, `presenceIdleMs`, `watchIdle`, `keeps`, `conversations`).
 - `packages/core/src/cursor/presence.ts`: 사람의 화면 수(`Presence`).
 - `packages/core/src/auth/participants.ts`: 원격 참여자(`Participants`), 이름 검사(`participantName`), 참여자 API 를 받는 조건(`participantsRefusal`), 이 컴퓨터의 참여자인가(`onThisComputer`), `local_only` 의 글(`LOCAL_ONLY_TEXT`), 원격에게 가는 거절에서 폴더 경로 빼기(`withoutFolderPath`).
-- `packages/core/src/engine/engine.ts`: 쓰기 검사(`requireCursor`, `cursorGate`), 중개기 결과의 쓰기(`apply` 의 `relayCallSeen`), 화면의 커서 버튼(`cursorAction`), [강제로 가져오기](`takeCursorBack`, `cursorLog`), 붙어 있는 참여자(`presenceRows`), 원격 참여자의 갈래(`joinWork`), 켜고 끄는 값(`cursorOn`).
+- `packages/core/src/engine/engine.ts`: 쓰기 검사(`requireCursor`, `cursorGate`, 같은 대화가 다시 보낸 쓰기의 거절 글 포함), 중개기 결과의 쓰기(`apply` 의 `relayCallSeen`), 화면의 커서 버튼(`cursorAction`), [강제로 가져오기](`takeCursorBack`, `cursorLog`), 붙어 있는 참여자(`presenceRows`), 원격 참여자의 갈래(`joinWork`), 켜고 끄는 값(`cursorOn`).
 - `packages/core/src/start.ts`: `AIC_CURSOR` 를 읽어 켜고, `cursorLog` 를 코어의 기록으로 보낸다.
 - `packages/core/src/activity/activity.ts`: 보낸 선택을 맡은 대화(`claimSelection`, `CLAIMS_KEPT`).
 - `packages/core/src/mcp/mcp.ts`: 대화 정보(`connection`), `done` 처리(`releaseCursor`), 요청 싣기(`cursorRequests`), 요청마다 `touch`, 원격 AI 의 거절과 빼기(`local`, `localOnlyError`, `remoteReply`).
 - `packages/core/src/reads/reads.ts`: `read_concept` 와 `read_changes` 의 다시 읽기(`reread`), `/instances` 와 `describe_document` 의 `cursor` 와 `presence` 칸.
 - `packages/core/src/switch/switch.ts`, `packages/core/src/undo/undo.ts`, `packages/core/src/link/links.ts`: 옮기기, 사람의 되돌리기, 외부 연결 갱신과 관찰의 커서 검사(`Links.requireEditing`).
-- `packages/core/src/host/server.ts`: `POST /api/documents/:id/cursor`, 대기 읽기의 `cursor` 칸과 받는 대화 가르기(`cursorOwner`), 참여자 API(`handleParticipants`), 접속 구분자를 거둘 때 연결 끊기(`cutConnections`), 알림 연결의 붙어 있는 표시, MCP 세션이 닫힐 때 `cursors.closed`, 세션이 열려 있는지(`connectionOpen`), 원격의 거절과 빼기(`localCaller`, `localOnly`, `startFor`, `remoteAdvisory`, `forRemote`).
+- `packages/core/src/host/server.ts`: `POST /api/documents/:id/cursor`, 대기 읽기의 `cursor` 칸과 받는 대화 가르기(`cursorOwner`), 참여자 API(`handleParticipants`), 접속 구분자를 거둘 때 연결 끊기(`cutConnections`), 알림 연결의 붙어 있는 표시, MCP 세션이 닫힐 때 `cursors.closed`, 세션이 열려 있는지(`connectionOpen`, `liveSession`), Codex 대화 번호를 적고 이어받기(`noteThread`, `linkCodexThread`, `idleSession`, `x-aic-codex-thread` 머리글 읽기), 원격의 거절과 빼기(`localCaller`, `localOnly`, `startFor`, `remoteAdvisory`, `forRemote`).
 - `packages/core/src/store/routing.ts`: 열린 모든 저장소의 참여자(`allParticipants`), 접속 구분자 거두기(`revokeKeysOf`), 접속 구분자가 있는 참여자(`keyedParticipants`).
 - `packages/cli/src/watch.ts`, `packages/cli/src/watch-codex.ts`: [허락] 의 깨우는 글(`cursorWakeLine`, `codexWakeMessage` 의 `cursor`).
 - `packages/core/src/link/relay.ts`: 그 화면의 최근 성공한 호출(`callSeen`, `RELAY_SEEN_MS`).
-- `packages/cli/src/bridge.ts`: 끝날 때 세션 닫기(`endSession`, `END_SESSION_TIMEOUT_MS`).
+- `packages/core/src/host/start-guide.ts`: 머리글 이름과 대화 번호 모양 검사(`CODEX_THREAD_HEADER`, `codexThreadOf`).
+- `packages/cli/src/bridge.ts`: 끝날 때 세션 닫기(`endSession`, `END_SESSION_TIMEOUT_MS`), 대화 번호 머리글(`bridgeHeaders`).
 - `packages/protocol/src/index.ts`: `CursorView`, `CursorRequestView`, `PresenceView`, `WaitingCursor`.
 - `packages/host-ui/src/host.js`: 위쪽 줄의 버튼과 표시(`renderCursorTop`), 커서를 쥐고 있다는 줄(`renderCursorNote`), 띠(`renderBand`, `personBandParts`), 기다림 상자(`renderWaitBox`), [강제로 가져오기](`takeCursor`), 커서 버튼(`sendCursorAction`), 참여자 칸(`participantsView`), 주 화면 다시 올리기, 원격 화면에서 숨기기(`localScreen`, `applyLocalScreen`).
-- 시험: `tests/conformance/cursor.test.ts`, `tests/conformance/cursor-people.test.ts`, `tests/e2e/cursor.test.ts`, `tests/e2e/participants.test.ts`, `tests/e2e/local-only.test.ts`(이 컴퓨터에서만 하는 일), `tests/e2e/host-lang.test.ts`(화면의 글), `tests/e2e/selection-claim.test.ts`(보낸 선택을 맡는 대화), `packages/cli/src/bridge.test.ts`, `tests/browser/tips.check.mjs`(커서를 쥐고 있다는 줄), `packages/cli/src/watch.test.ts`([허락] 의 깨우기), `tests/conformance/relay.test.ts`(중개기 결과의 쓰기).
+- 시험: `tests/conformance/cursor.test.ts`, `tests/conformance/cursor-people.test.ts`, `tests/e2e/cursor.test.ts`, `tests/e2e/participants.test.ts`, `tests/e2e/local-only.test.ts`(이 컴퓨터에서만 하는 일), `tests/e2e/host-lang.test.ts`(화면의 글), `tests/e2e/selection-claim.test.ts`(보낸 선택을 맡는 대화), `packages/cli/src/bridge.test.ts`, `tests/browser/tips.check.mjs`(커서를 쥐고 있다는 줄), `packages/cli/src/watch.test.ts`([허락] 의 깨우기), `tests/conformance/relay.test.ts`(중개기 결과의 쓰기), `tests/conformance/cursor-sessions.test.ts` 와 `tests/e2e/cursor-sessions.test.ts`(같은 Codex 대화의 새 세션, 오래 요청이 없는 대화, 다시 보낸 쓰기의 거절 글).
 
 ## 결정 기록
 
