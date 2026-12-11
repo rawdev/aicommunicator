@@ -191,6 +191,13 @@
   .home-dup { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; font-size: 13px; color: var(--warn); }
   .home-find { flex: 0 1 220px; min-width: 0; font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 5px; padding: 3px 8px; }
   .home-find:focus { outline: none; border-color: var(--accent); }
+  /* 작업이 둘 이상의 저장소에 있을 때 목록 위에 두는 저장소 탭. 이름 뒤에 작업 수가 붙고, 많으면 다음 줄로 넘어간다 */
+  .storage-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+  .storage-tab { display: inline-flex; align-items: baseline; gap: 4px; max-width: 100%; min-width: 0; background: transparent; color: var(--muted); border: 1px solid var(--line); border-radius: 8px; padding: 1px 8px; font-size: 12px; white-space: nowrap; }
+  .storage-tab:hover { border-color: var(--accent); }
+  .storage-tab[aria-selected="true"] { color: var(--accent); border-color: var(--accent); font-weight: 600; }
+  .storage-tab-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .storage-tab-count { flex: none; font-variant-numeric: tabular-nums; }
   .work-list { display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
   .work-row { display: flex; align-items: center; border-bottom: 1px solid var(--line); }
   .work-row:last-child { border-bottom: 0; }

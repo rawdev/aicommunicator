@@ -2,7 +2,7 @@
 //   node tests/browser/work-start.check.mjs
 // 빈 데이터 폴더로 aic start(소스)를 켜고, 종류 아이콘으로 작업을 만들고, 위쪽 줄의 작업 이름으로 목록을 열어 옮기고, 같은 이름을 막고,
 // 줄의 내보내기 버튼으로 받은 파일(zip 묶음)을 가져오기 버튼과 끌어다 놓기로 다시 넣는다. AI 의 create_document 가 여는 줄인 선택창과 /api/home 이
-// 없는 옛 코어의 모양도 본다. Edge 나 Chrome 이 필요하다. 다른 곳에 있으면 AIC_BROWSER 에 경로를 적는다. 포트는 AIC_PORT(기본 4401)와
+// 없는 옛 코어의 모양도 본다. 마지막에 저장소를 하나 더해 작업 목록의 저장소 탭을 보고, 처음 화면의 저장 위치에서 그 저장소를 목록에서 뺀다. Edge 나 Chrome 이 필요하다. 다른 곳에 있으면 AIC_BROWSER 에 경로를 적는다. 포트는 AIC_PORT(기본 4401)와
 // 그다음 번호(브라우저 조종)를 쓴다. 화면 사진은 AIC_SHOTS 폴더에 남긴다.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -44,6 +44,9 @@ const downloads = path.join(tmp, 'downloads');
 const shots = process.env.AIC_SHOTS ?? path.join(tmp, 'shots');
 fs.mkdirSync(shots, { recursive: true });
 fs.mkdirSync(downloads, { recursive: true });
+// 저장소 탭 단계가 더하는 둘째 저장소의 폴더. 코어는 AppData 아래 폴더를 저장소로 받지 않는데(appdata_folder) Windows 의 임시 폴더가 그 아래라,
+// Windows 에서는 홈 폴더 아래에 임시 폴더를 만들고 끝나면 지운다. AIC_CHECK_OUTSIDE 에 다른 폴더를 적을 수 있다
+let outside = null;
 // 화면의 글은 한국어로 본다(이 컴퓨터의 언어와 상관없이). AIC_CHECK_LANG=en 이면 영어 화면을 띄워 눈으로 본다
 const core = spawn(process.execPath, ['--import', 'tsx', 'packages/cli/src/aic.ts', 'start', '--port', String(PORT), '--data', data], { cwd: root, stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, AIC_LANG: process.env.AIC_CHECK_LANG ?? 'ko' } });
 let coreOut = '';
@@ -71,10 +74,13 @@ async function finish() {
   browser.kill();
   core.kill();
   setTimeout(() => {
-    try {
-      fs.rmSync(tmp, { recursive: true, force: true });
-    } catch {
-      // 브라우저가 파일을 놓기 전이면 임시 폴더는 남는다
+    for (const dir of [tmp, outside]) {
+      if (!dir) continue;
+      try {
+        fs.rmSync(dir, { recursive: true, force: true });
+      } catch {
+        // 브라우저나 코어가 파일을 놓기 전이면 임시 폴더는 남는다
+      }
     }
     process.exit(exitCode);
   }, 500);
@@ -305,6 +311,8 @@ try {
     assert.ok(await hostEval(`!!document.querySelector('#homeDialog [data-work-row="${doc2}"] .kind-icon')`));
     // 작업이 여덟 개 이하면 찾기 칸은 없다
     assert.equal(await hostEval(`!!document.querySelector('#homeDialog [data-home-field="query"]')`), false);
+    // 작업이 한 저장소에만 있으면 저장소 탭은 없다
+    assert.equal(await hostEval(`document.querySelectorAll('#homeDialog [data-home-storage-tab]').length`), 0);
     // 창은 위쪽 줄 아래에 겹쳐 열린다
     assert.ok(await hostEval(`document.querySelector('#homeDialog .box').getBoundingClientRect().top >= document.querySelector('header').getBoundingClientRect().bottom`));
     await shot('03-작업-목록');
@@ -546,6 +554,176 @@ try {
     await hostClick('#homeClose');
     await send('Emulation.setEmulatedMedia', { features: [] });
     await send('Emulation.setDeviceMetricsOverride', WIDE);
+  });
+
+  await step('작업이 둘 이상의 저장소에 있으면 목록 위에 [전체] 와 저장소마다 탭이 생기고, 고른 탭의 작업만 보이며, 고른 탭은 이 브라우저에 기억한다. 찾는 글이 다른 탭에 있으면 탭의 수로 알 수 있다', async () => {
+    outside = fs.mkdtempSync(path.join(process.env.AIC_CHECK_OUTSIDE ?? (process.platform === 'win32' ? os.homedir() : tmp), 'aic-work-start-office-'));
+    const added = await api('/api/storages', { kind: 'sqlite', folder: outside, name: 'office_sql' });
+    assert.equal(added.ok, true, JSON.stringify(added));
+    const officeTitles = ['분기 계획', '회의 메모 1', '회의 메모 2', '설계 초안'];
+    for (const title of officeTitles) {
+      const made = await api('/api/documents', { title, plugin: tree.package, storage: 'office_sql' });
+      assert.ok(made.documentId, JSON.stringify(made));
+    }
+    const docs = (await api('/api/home')).documents.filter((d) => !d.archiveOf);
+    const local = docs.filter((d) => d.storage === 'Default');
+    assert.equal(docs.length, local.length + officeTitles.length, JSON.stringify(docs.map((d) => [d.storage, d.title])));
+    assert.ok(docs.length > 8, '찾기 칸이 보이도록 작업이 여덟 개보다 많다');
+    const tabs = (where) => hostEval(`[...document.querySelectorAll('${where} [data-home-storage-tab]')].map((b) => [b.dataset.homeStorageTab, b.textContent, b.getAttribute('aria-selected')])`);
+    const rows = (where) => hostEval(`[...document.querySelectorAll('${where} [data-work-row]')].filter((r) => !r.hidden).map((r) => r.querySelector('.work-name').textContent)`);
+    const stored = () => hostEval(`localStorage.getItem('aic.home.storageTab')`);
+
+    // 처음에는 [전체] 이고, 저장소는 저장 위치의 차례(기본 저장소가 앞)다
+    await hostClick('#workOpen');
+    await waitFor(async () => (await tabs('#homeDialog')).length === 3, '저장소 탭 셋');
+    assert.deepEqual(await tabs('#homeDialog'), [
+      ['', `전체 ${docs.length}`, 'true'],
+      ['Default', `로컬 ${local.length}`, 'false'],
+      ['office_sql', `office_sql ${officeTitles.length}`, 'false'],
+    ]);
+    assert.equal(await hostEval(`document.querySelector('#homeDialog [data-home-storage-tab]').parentElement.getAttribute('role')`), 'tablist');
+    assert.deepEqual(await hostEval(`[...document.querySelectorAll('#homeDialog [data-home-storage-tab]')].map((b) => [b.tagName, b.getAttribute('role')])`), [['BUTTON', 'tab'], ['BUTTON', 'tab'], ['BUTTON', 'tab']]);
+    assert.equal((await rows('#homeDialog')).length, docs.length);
+    // 탭 줄은 제목 줄과 목록 사이에 있고 한 줄이다
+    const box = await hostEval(`(() => { const r = (s) => document.querySelector('#homeDialog ' + s).getBoundingClientRect(); return { head: r('.home-open .home-head').bottom, tabsTop: r('.storage-tabs').top, tabsBottom: r('.storage-tabs').bottom, tabHeight: r('[data-home-storage-tab]').height, list: r('.work-list').top }; })()`);
+    assert.ok(box.head <= box.tabsTop && box.tabsBottom <= box.list, JSON.stringify(box));
+    assert.ok(box.tabsBottom - box.tabsTop < box.tabHeight * 1.5, `한 줄이다: ${JSON.stringify(box)}`);
+    await shot('13-저장소-탭');
+
+    // 탭을 누르면 그 저장소의 작업만 보이고, 이 브라우저에 기억한다. 초점은 누른 탭에 남는다
+    await hostClick('#homeDialog [data-home-storage-tab="office_sql"]');
+    await waitFor(async () => (await rows('#homeDialog')).length === officeTitles.length, 'office_sql 의 작업만');
+    assert.deepEqual([...(await rows('#homeDialog'))].sort(), [...officeTitles].sort());
+    assert.deepEqual((await tabs('#homeDialog')).map((x) => x[2]), ['false', 'false', 'true']);
+    assert.equal(await stored(), 'office_sql');
+    assert.equal(await hostEval(`document.activeElement?.dataset.homeStorageTab`), 'office_sql');
+    // 줄의 title 에는 지금처럼 저장소 이름이 있다
+    assert.match(await hostEval(`document.querySelector('#homeDialog [data-work]').title`), /, 저장소 office_sql$/);
+    await shot('14-저장소-탭-고름');
+
+    // 왼쪽과 오른쪽 화살표로 옆 탭을 고른다
+    await press('ArrowLeft', 'ArrowLeft', 37);
+    await waitFor(async () => (await stored()) === 'Default', '화살표로 로컬 탭');
+    assert.equal(await hostEval(`document.activeElement?.dataset.homeStorageTab`), 'Default');
+    assert.equal((await rows('#homeDialog')).length, local.length);
+    await press('ArrowRight', 'ArrowRight', 39);
+    await waitFor(async () => (await stored()) === 'office_sql', '화살표로 office_sql 탭');
+
+    // 찾기는 고른 탭 안에서다. 치는 동안 칸을 다시 그리지 않아 초점과 글이 남고, 탭의 수는 찾는 글이 든 작업 수로 바뀐다
+    const matching = (q, storage) => docs.filter((d) => (!storage || d.storage === storage) && d.title.toLowerCase().includes(q)).length;
+    await hostClick('#homeDialog [data-home-field="query"]');
+    await hostEval(`(document.querySelector('#homeDialog [data-home-field="query"]').__same = true, true)`);
+    await send('Input.insertText', { text: '작업' });
+    await waitFor(async () => (await hostEval(`document.querySelector('#homeDialog [data-home-field="query"]').value`)) === '작업', '찾는 글');
+    assert.ok(matching('작업', 'Default') > 0 && matching('작업', 'office_sql') === 0, '로컬에만 있는 글로 찾는다');
+    assert.deepEqual(await tabs('#homeDialog'), [
+      ['', `전체 ${matching('작업')}`, 'false'],
+      ['Default', `로컬 ${matching('작업', 'Default')}`, 'false'],
+      ['office_sql', 'office_sql 0', 'true'],
+    ]);
+    assert.deepEqual(await rows('#homeDialog'), []);
+    assert.equal(await visible('#homeDialog [data-home-nomatch]'), true, '고른 탭에 없으면 "없습니다" 줄');
+    assert.equal(await text('#homeDialog [data-home-nomatch]'), '찾는 글이 이름에 든 작업이 없습니다.');
+    assert.equal(await hostEval(`(() => { const i = document.querySelector('#homeDialog [data-home-field="query"]'); return i.__same === true && document.activeElement === i; })()`), true, '칸을 다시 그리지 않아 초점이 남는다');
+    await shot('15-저장소-탭-찾기');
+    await hostEval(`document.querySelector('#homeDialog [data-home-field="query"]').select(), true`);
+    await send('Input.insertText', { text: '메모' });
+    await waitFor(async () => (await rows('#homeDialog')).length === 2, '고른 탭에서 찾은 줄');
+    assert.deepEqual([...(await rows('#homeDialog'))].sort(), ['회의 메모 1', '회의 메모 2']);
+    assert.equal((await tabs('#homeDialog'))[2][1], `office_sql ${matching('메모', 'office_sql')}`);
+    assert.equal(await visible('#homeDialog [data-home-nomatch]'), false);
+    // 찾는 글을 지우면 처음 수로 돌아간다
+    await hostEval(`(() => { const i = document.querySelector('#homeDialog [data-home-field="query"]'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+    await waitFor(async () => (await tabs('#homeDialog'))[0][1] === `전체 ${docs.length}`, '처음 수');
+    assert.equal((await rows('#homeDialog')).length, officeTitles.length);
+
+    // 보관 작업의 줄은 원래 작업을 따른다. 저장소가 다른 보관 작업을 화면의 목록에만 넣어 본다(코어가 만드는 보관 작업은 원래 작업과 같은 저장소다)
+    const original = await hostEval(`(() => {
+      const office = homeData.documents.find((d) => d.storage === 'office_sql');
+      homeData = { ...homeData, documents: [...homeData.documents, { id: 'x~archive', title: office.title + ' (archive)', storage: 'Default', createdAt: office.createdAt, changedAt: office.changedAt, plugin: office.plugin, archiveOf: office.id }] };
+      homeState.openArchives = new Set([office.id]);
+      renderHome();
+      return office.id;
+    })()`);
+    try {
+      await waitFor(() => hostEval(`!!document.querySelector('#homeDialog .archive-row[data-work-row="x~archive"]')`), 'office_sql 탭의 보관 작업 줄');
+      assert.deepEqual((await tabs('#homeDialog')).map((x) => x[1]), [`전체 ${docs.length}`, `로컬 ${local.length}`, `office_sql ${officeTitles.length}`], '보관 작업은 탭의 수에 넣지 않는다');
+      assert.equal(await hostEval(`document.querySelector('#homeDialog .archive-row[data-work-row="x~archive"]').previousElementSibling.dataset.workRow`), original);
+      await hostClick('#homeDialog [data-home-storage-tab="Default"]');
+      await waitFor(async () => (await rows('#homeDialog')).length === local.length, '로컬 탭');
+      assert.equal(await hostEval(`!!document.querySelector('#homeDialog [data-work-row="x~archive"]')`), false, '로컬 탭에는 원래 작업도 보관 작업도 없다');
+    } finally {
+      await hostEval(`(homeState.openArchives = new Set(), homeDataKey = null, loadHome().then(() => true))`);
+    }
+    await hostClick('#homeDialog [data-home-storage-tab="office_sql"]');
+    await waitFor(async () => (await stored()) === 'office_sql', 'office_sql 탭');
+
+    // 화면을 다시 열어도 기억한 탭이다. 작업이 있으면 화면은 작업 하나를 열고 시작하므로 위쪽 줄의 작업 이름으로 목록을 연다
+    const reload = async () => {
+      await hostClick('#homeClose');
+      await hostEval(`(window.__before = true, true)`);
+      await send('Page.reload');
+      await waitFor(() => hostEval(`!window.__before && !!documentId && !document.getElementById('workOpen').hidden`), '다시 연 화면의 작업', 15000);
+      await hostClick('#workOpen');
+      await waitFor(async () => (await tabs('#homeDialog')).length === 3, '다시 연 화면의 저장소 탭', 15000);
+    };
+    await reload();
+    assert.deepEqual((await tabs('#homeDialog')).map((x) => x[2]), ['false', 'false', 'true']);
+    assert.equal((await rows('#homeDialog')).length, officeTitles.length);
+    await shot('16-다시-연-화면');
+
+    // 기억한 저장소에 작업이 없으면(지웠거나 아직 열지 못했다) [전체] 를 보인다
+    await hostEval(`(localStorage.setItem('aic.home.storageTab', 'team_pg'), true)`);
+    await reload();
+    assert.deepEqual((await tabs('#homeDialog')).map((x) => x[2]), ['true', 'false', 'false']);
+    assert.equal((await rows('#homeDialog')).length, docs.length);
+    assert.equal(await stored(), 'team_pg', '[전체] 를 보였다고 기억을 지우지 않는다');
+
+    // 좁은 창에서도 탭 줄이 가로로 넘치지 않는다
+    await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 800, deviceScaleFactor: 1, mobile: false });
+    await sleep(300);
+    const over = await hostEval(`Math.max(document.documentElement.scrollWidth - document.documentElement.clientWidth, document.querySelector('#homeDialog .box').scrollWidth - document.querySelector('#homeDialog .box').clientWidth, document.querySelector('#homeDialog .storage-tabs').scrollWidth - document.querySelector('#homeDialog .storage-tabs').clientWidth)`);
+    assert.ok(over <= 0, `가로로 ${over}px 넘친다`);
+    await shot('17-저장소-탭-좁은-창');
+    await hostClick('#homeClose');
+    await send('Emulation.setDeviceMetricsOverride', WIDE);
+  });
+
+  await step('저장 위치의 기본 저장소가 아닌 줄에 [목록에서 빼기] 버튼이 있고, 작업물이 있으면 전체 설정과 같은 확인을 거쳐 빼며, 빼면 그 줄과 그 저장소의 작업과 저장소 탭이 사라진다', async () => {
+    const remove = '#homeDialog [data-home-remove-storage="office_sql"]';
+    await hostClick('#workOpen');
+    await waitFor(() => visible('#homeDialog [data-home-place="office_sql"]'), '저장 위치의 office_sql 줄');
+    assert.equal(await hostEval(`!!document.querySelector('#homeDialog [data-home-place="Default"] [data-home-remove-storage]')`), false, '기본 저장소에는 없다');
+    assert.equal(await hostEval(`document.querySelector('${remove}').title`), '목록에서 빼기: 작업물은 지우지 않고 이 목록에서만 뺍니다');
+    assert.equal(await hostEval(`document.querySelector('${remove}').classList.contains('danger')`), true);
+    // 고른 탭이 office_sql 이어도 빼면 탭이 없어지고 모든 작업이 보인다
+    await hostClick('#homeDialog [data-home-storage-tab="office_sql"]');
+    await waitFor(async () => (await hostEval(`localStorage.getItem('aic.home.storageTab')`)) === 'office_sql', 'office_sql 탭');
+
+    // 작업물이 있으면 먼저 묻는다. [그만두기] 는 접는다
+    await hostClick(remove);
+    await waitFor(() => visible('#homeDialog [data-home-confirm-remove="office_sql"]'), '확인');
+    assert.equal(await text('#homeDialog [data-home-confirm-remove="office_sql"] p'), '이 저장소에는 작업물이 4개 있습니다. 목록에서 빼도 작업물은 지워지지 않고 목록에서만 사라집니다. 같은 폴더나 같은 데이터베이스를 다시 더하면 다시 나옵니다.');
+    assert.deepEqual(await hostEval(`[...document.querySelectorAll('#homeDialog [data-home-confirm-remove="office_sql"] button')].map((b) => b.textContent)`), ['목록에서 빼기', '그만두기']);
+    assert.ok((await api('/api/storages')).storages.some((s) => s.name === 'office_sql'), '묻는 동안은 빼지 않는다');
+    await shot('18-저장-위치-빼기-확인');
+    await hostEval(`[...document.querySelectorAll('#homeDialog [data-home-confirm-remove="office_sql"] button')].find((b) => b.textContent === '그만두기').click(), true`);
+    await waitFor(async () => !(await hostEval(`!!document.querySelector('#homeDialog [data-home-confirm-remove]')`)), '[그만두기] 로 접힘');
+
+    // 다시 눌러 [목록에서 빼기]
+    await hostClick(remove);
+    await waitFor(() => visible('#homeDialog [data-home-remove-go="office_sql"]'), '확인');
+    await hostClick('#homeDialog [data-home-remove-go="office_sql"]');
+    await waitFor(async () => !(await hostEval(`!!document.querySelector('#homeDialog [data-home-place="office_sql"]')`)), '저장 위치의 줄이 사라짐', 15000);
+    assert.equal((await api('/api/storages')).storages.some((s) => s.name === 'office_sql'), false, '목록에서 뺐다');
+    await waitFor(async () => (await hostEval(`document.querySelectorAll('#homeDialog [data-home-storage-tab]').length`)) === 0, '저장소 탭이 사라짐');
+    const left = (await api('/api/home')).documents;
+    assert.equal(left.some((d) => d.storage === 'office_sql'), false);
+    assert.equal(await hostEval(`document.querySelectorAll('#homeDialog [data-work-row]').length`), left.length, '남은 작업이 모두 보인다');
+    assert.equal(await hostEval(`!!document.querySelector('#homeDialog [data-home-confirm-remove]')`), false);
+    assert.ok(fs.existsSync(path.join(outside, 'aic.sqlite')), '작업물 파일은 지우지 않는다');
+    await shot('19-저장-위치-뺀-뒤');
+    await hostClick('#homeClose');
   });
 
   await step('화면에 스크립트 오류가 없다', async () => {

@@ -929,6 +929,8 @@ globalThis.AIC_LANG_EN = {
   '작업 가져오기': 'Import a work',
   '아직 작업이 없습니다. 위에서 종류를 골라 새 작업을 만들거나, AI 에게 만들어 달라고 말합니다.': 'No works yet. Choose a kind above to create a new work, or ask the AI to make one.',
   '찾는 글이 이름에 든 작업이 없습니다.': 'No work has that text in its name.',
+  '저장소별 작업': 'Works by storage',
+  '전체': 'All',
   '작업 id {id}, 저장소 {storage}': 'Work id {id}, storage {storage}',
   '열림': 'Open',
   '가져온 작업': 'Imported',

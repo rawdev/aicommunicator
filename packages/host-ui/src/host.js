@@ -9371,7 +9371,8 @@ let homeDataKey = null;
 let homeSeq = 0;
 let homeOpener = null; // 창을 연 버튼. 닫으면 그 버튼으로 초점을 돌린다
 // 처음 화면의 상태. 주 화면과 창 가운데 보이는 곳에 그리므로 하나만 둔다
-const homeState = { kind: null, title: '', storage: null, more: false, query: '', busy: false, error: '', exporting: null, importing: null, copying: null };
+// storageRemove 는 저장 위치의 [목록에서 빼기] 하나의 상태다({ name, busy, documents, error }, removeHomeStorage)
+const homeState = { kind: null, title: '', storage: null, more: false, query: '', busy: false, error: '', exporting: null, importing: null, copying: null, storageRemove: null };
 let statusNoteOnce = null; // 작업을 연 뒤 한 번만 보이는 상태 줄 알림. 다음 revision 알림에서 지운다(listen)
 
 /**
@@ -9564,16 +9565,38 @@ function storagePlaceView() {
             : s.kind === 'mssql'
               ? t('SQL Server 데이터베이스')
               : t('인터넷 데이터베이스');
-      return h(
-        'div',
-        { class: 'home-place-row', 'data-home-place': s.name },
-        h('span', { class: 'home-place-text', title: t('저장소 {name}', { name: storageLabel(s) }) }, open.length > 1 ? `${storageLabel(s)}: ${where}` : where),
-        s.kind === 'sqlite' && s.folder && homeData.features?.openFolder ? button(t('폴더 열기'), () => openStorageFolder(s.name), 'btn', { title: t('이 폴더를 파일 관리자로 엽니다') }) : null,
-        button(homeState.copying === s.name ? t('저장하는 중') : t('사본 저장'), () => saveStorageCopy(s), 'btn', {
-          disabled: homeState.copying !== null,
-          title: t('이 저장소의 작업물을 모두 파일 하나로 저장합니다(전체 내보내기와 같습니다)'),
-        }),
-      );
+      const rm = homeState.storageRemove?.name === s.name ? homeState.storageRemove : null;
+      return [
+        h(
+          'div',
+          { class: 'home-place-row', 'data-home-place': s.name },
+          h('span', { class: 'home-place-text', title: t('저장소 {name}', { name: storageLabel(s) }) }, open.length > 1 ? `${storageLabel(s)}: ${where}` : where),
+          s.kind === 'sqlite' && s.folder && homeData.features?.openFolder ? button(t('폴더 열기'), () => openStorageFolder(s.name), 'btn', { title: t('이 폴더를 파일 관리자로 엽니다') }) : null,
+          button(homeState.copying === s.name ? t('저장하는 중') : t('사본 저장'), () => saveStorageCopy(s), 'btn', {
+            disabled: homeState.copying !== null,
+            title: t('이 저장소의 작업물을 모두 파일 하나로 저장합니다(전체 내보내기와 같습니다)'),
+          }),
+          // 기본 저장소가 아닌 저장소는 여기서도 목록에서 뺀다. 전체 설정의 저장소 줄과 같은 버튼, 같은 요청, 같은 확인이다(rawdev 2026-12-11)
+          s.isDefault
+            ? null
+            : iconButton('trash', t('목록에서 빼기: 작업물은 지우지 않고 이 목록에서만 뺍니다'), () => removeHomeStorage(s), { class: 'icon-btn danger', disabled: Boolean(homeState.storageRemove?.busy), 'data-home-remove-storage': s.name }),
+        ),
+        rm?.busy ? dbWaitLine(t('목록에서 빼는 중입니다')) : null,
+        rm?.error ? h('div', { class: 'warn-text' }, rm.error) : null,
+        rm?.documents
+          ? h(
+              'div',
+              { class: 'st-warn', 'data-home-confirm-remove': s.name },
+              h('p', null, t('이 저장소에는 작업물이 {confirmRemove}개 있습니다. 목록에서 빼도 작업물은 지워지지 않고 목록에서만 사라집니다. 같은 폴더나 같은 데이터베이스를 다시 더하면 다시 나옵니다.', { confirmRemove: rm.documents })),
+              h(
+                'div',
+                { class: 'actions' },
+                button(t('목록에서 빼기'), () => removeHomeStorage(s, true), 'btn danger', { 'data-home-remove-go': s.name }),
+                button(t('그만두기'), () => { homeState.storageRemove = null; renderHome(); }, 'btn'),
+              ),
+            )
+          : null,
+      ];
     }),
     h(
       'p',
@@ -9627,6 +9650,33 @@ async function saveStorageCopy(s) {
     setStatus(t('사본을 저장하지 못했습니다: {message}', { message: e.message }), true);
   } finally {
     homeState.copying = null;
+    renderHome();
+  }
+}
+
+/**
+ * 저장 위치의 [목록에서 빼기]. 전체 설정의 저장소 줄(storageAction 의 remove)과 같은 요청이다. 작업물이 있으면 코어가 has_documents 로 거절하고
+ * 그 수를 주므로 그 줄 아래에 같은 확인을 보이고, [목록에서 빼기] 를 누르면 confirm 으로 다시 보낸다. 빼면 저장소 목록과 처음 화면(/api/home)을
+ * 다시 읽어 그 줄과 그 저장소의 작업과 저장소 탭이 사라진다. 저장 위치는 이 컴퓨터의 화면에만 있다(storagePlaceView).
+ */
+async function removeHomeStorage(s, confirm = false) {
+  if (homeState.storageRemove?.busy) return;
+  homeState.storageRemove = { name: s.name, busy: true, documents: null, error: '' };
+  renderHome();
+  let next = null;
+  try {
+    const r = await api(`/api/storages/${encodeURIComponent(s.name)}/remove`, { method: 'POST', body: JSON.stringify(confirm ? { confirm: true } : {}) });
+    if (r.ok === false) {
+      if (r.reason === 'has_documents') next = { name: s.name, busy: false, documents: r.details.documents, error: '' };
+      else throw new Error(refusalText(r));
+    } else {
+      await refreshStorages();
+      await refreshDocuments().catch(() => undefined);
+    }
+  } catch (e) {
+    next = { name: s.name, busy: false, documents: null, error: e.message };
+  } finally {
+    homeState.storageRemove = next;
     renderHome();
   }
 }
@@ -9862,14 +9912,13 @@ function workWhen(iso) {
 
 function workListView() {
   const s = homeState;
-  const all = [...homeData.documents].sort((a, b) => workAt(b).localeCompare(workAt(a)));
-  // 보관 작업은 원래 작업 아래에 접혀 나온다(032 43.3절 3번). 원래 작업이 목록에 없으면(그 저장소를 열지 못했다) 보통의 줄로 둔다
-  const ids = new Set(all.map((w) => w.id));
-  const archivesOf = new Map();
-  for (const w of all) if (w.archiveOf && ids.has(w.archiveOf)) archivesOf.set(w.archiveOf, [...(archivesOf.get(w.archiveOf) ?? []), w]);
-  const works = all.filter((w) => !(w.archiveOf && ids.has(w.archiveOf)));
+  const { works, archivesOf } = homeWorks();
   const findable = works.length > KIND_SHOWN;
   const q = findable ? s.query.trim().toLowerCase() : '';
+  // 작업이 둘 이상의 저장소에 있으면 목록 위에 저장소 탭을 두고 고른 탭의 작업만 보인다. 보관 작업은 원래 작업의 줄을 따라간다
+  const names = storageTabNames(works);
+  const tab = storageTabNow(names);
+  const shown = works.filter((w) => inStorageTab(w, tab));
   return h(
     'section',
     { class: 'home-open', 'aria-label': t('작업 열기') },
@@ -9900,12 +9949,103 @@ function workListView() {
     ),
     // 기본 저장소로 가져온다. 다른 저장소로 가져오려면 전체 설정의 그 저장소 줄의 [전체 가져오기] 를 쓴다
     s.importing ? importBoxView(s.importing, defaultStorageName(), () => renderHome(), homeImported) : null,
+    names.length > 1 ? storageTabsView(names, tab, works, q) : null,
     works.length
-      ? h('div', { class: 'work-list', role: 'list' }, ...works.flatMap((w) => [workRowView(w, q, archivesOf.get(w.id) ?? []), ...archiveRowsView(w, q, archivesOf.get(w.id) ?? [])]))
+      ? h('div', { class: 'work-list', role: 'list' }, ...shown.flatMap((w) => [workRowView(w, q, archivesOf.get(w.id) ?? []), ...archiveRowsView(w, q, archivesOf.get(w.id) ?? [])]))
       : h('p', { class: 'empty', 'data-home-empty': '' }, t('아직 작업이 없습니다. 위에서 종류를 골라 새 작업을 만들거나, AI 에게 만들어 달라고 말합니다.')),
-    findable ? h('p', { class: 'empty', 'data-home-nomatch': '', ...(q && !works.some((w) => workMatches(w, q)) ? {} : { hidden: true }) }, t('찾는 글이 이름에 든 작업이 없습니다.')) : null,
+    findable ? h('p', { class: 'empty', 'data-home-nomatch': '', ...(q && !shown.some((w) => workMatches(w, q)) ? {} : { hidden: true }) }, t('찾는 글이 이름에 든 작업이 없습니다.')) : null,
   );
 }
+
+// ---- 작업 열기 목록의 저장소 탭(rawdev 2026-12-11 "목록이 길어 쓰기 어렵다") ----
+// 작업이 둘 이상의 저장소에 있을 때만 목록 위에 [전체] 와 저장소마다 탭을 둔다. 탭에는 그 저장소의 작업 수가 붙고, 찾는 글이 있으면 그 글이
+// 이름에 든 작업 수로 바뀌어 다른 탭에 있는 작업도 알 수 있다. 고른 탭은 이 브라우저에 기억해 다음에도 쓴다. 기억한 저장소에 작업이 없으면
+// (저장소를 지웠거나 아직 열지 못했다) [전체] 를 보이고, 기억은 사람이 다른 탭을 고를 때까지 그대로 둔다.
+const STORAGE_TAB_KEY = 'aic.home.storageTab';
+const ALL_STORAGES = ''; // [전체] 탭. 저장소 이름은 비어 있을 수 없으므로(코어의 checkName) 어느 저장소와도 겹치지 않는다
+let storageTabChoice = ALL_STORAGES;
+try {
+  storageTabChoice = localStorage.getItem(STORAGE_TAB_KEY) || ALL_STORAGES;
+} catch {
+  // 읽지 못하면 [전체] 다
+}
+
+/** 작업이 든 저장소의 이름. 저장소가 없는 줄(옛 코어)은 기본 저장소의 것이다. */
+const workStorage = (w) => w.storage ?? defaultStorageName();
+
+/**
+ * 작업 열기 목록의 윗줄 작업(최근에 고친 것이 앞)과 원래 작업마다의 보관 작업. 보관 작업은 원래 작업 아래에 접혀 나온다(032 43.3절 3번).
+ * 원래 작업이 목록에 없으면(그 저장소를 열지 못했다) 보통의 줄로 둔다.
+ */
+function homeWorks() {
+  const all = [...(homeData?.documents ?? [])].sort((a, b) => workAt(b).localeCompare(workAt(a)));
+  const ids = new Set(all.map((w) => w.id));
+  const archivesOf = new Map();
+  for (const w of all) if (w.archiveOf && ids.has(w.archiveOf)) archivesOf.set(w.archiveOf, [...(archivesOf.get(w.archiveOf) ?? []), w]);
+  return { works: all.filter((w) => !(w.archiveOf && ids.has(w.archiveOf))), archivesOf };
+}
+
+/** 탭에 나오는 저장소. 작업이 있는 저장소만 저장 위치의 차례로 두고, 저장소 목록에 없는 이름은 그 뒤에 둔다. */
+function storageTabNames(works) {
+  const used = new Set(works.map(workStorage));
+  const names = homeStorages()
+    .map((s) => s.name)
+    .filter((n) => used.has(n));
+  for (const n of used) if (!names.includes(n)) names.push(n);
+  return names;
+}
+
+/** 지금 보이는 탭. 탭이 없거나 기억한 저장소에 작업이 없으면 [전체] 다. */
+const storageTabNow = (names) => (names.length > 1 && names.includes(storageTabChoice) ? storageTabChoice : ALL_STORAGES);
+
+/** 윗줄 작업이 그 탭에 드는가. 보관 작업의 줄은 원래 작업과 함께 그려지므로 원래 작업의 저장소를 따른다. */
+const inStorageTab = (w, tab) => tab === ALL_STORAGES || workStorage(w) === tab;
+
+/** 탭에 붙는 작업 수. 찾는 글이 있으면 그 글이 이름에 든 작업만이다. */
+const storageTabCount = (works, tab, q) => works.filter((w) => inStorageTab(w, tab) && workMatches(w, q)).length;
+
+/** 탭을 고른다. 이 브라우저에 기억하고 목록을 다시 그린다. */
+function chooseStorageTab(tab) {
+  storageTabChoice = tab;
+  try {
+    localStorage.setItem(STORAGE_TAB_KEY, tab);
+  } catch {
+    // 기억하지 못해도 지금 화면에서는 이 탭이다
+  }
+  renderHome();
+}
+
+/** 저장소 탭 줄. 탭은 버튼이라 Tab 키로 가고, 왼쪽과 오른쪽 화살표, Home, End 로 옆 탭을 고른다. */
+function storageTabsView(names, tab, works, q) {
+  const order = [ALL_STORAGES, ...names];
+  const move = (ev, name) => {
+    const i = order.indexOf(name);
+    const at = { ArrowRight: i + 1, ArrowLeft: i - 1 + order.length, Home: 0, End: order.length - 1 };
+    if (!Object.hasOwn(at, ev.key)) return;
+    const to = order[at[ev.key] % order.length];
+    ev.preventDefault();
+    chooseStorageTab(to);
+    homeRoot()?.querySelector(`[data-home-storage-tab="${CSS.escape(to)}"]`)?.focus();
+  };
+  const tabButton = (name) =>
+    h(
+      'button',
+      {
+        type: 'button',
+        role: 'tab',
+        class: 'storage-tab',
+        'aria-selected': String(name === tab),
+        'data-home-storage-tab': name,
+        'data-home-field': `storage-tab:${name}`,
+        on: { click: () => chooseStorageTab(name), keydown: (ev) => move(ev, name) },
+      },
+      h('span', { class: 'storage-tab-name' }, name === ALL_STORAGES ? t('전체') : storageLabelOf(name)),
+      ' ',
+      h('span', { class: 'storage-tab-count', 'data-home-storage-count': name }, String(storageTabCount(works, name, q))),
+    );
+  return h('div', { class: 'storage-tabs', role: 'tablist', 'aria-label': t('저장소별 작업') }, ...order.map(tabButton));
+}
+// ---- 작업 열기 목록의 저장소 탭 끝 ----
 
 /** 원래 작업의 보관 작업을 펼치거나 접는다. 처음 화면을 다시 그릴 때까지만 기억한다. */
 function toggleArchives(id) {
@@ -9957,7 +10097,10 @@ function workRowView(w, q, archives = []) {
   );
 }
 
-/** 찾기 칸. 이름에 그 글이 든 줄만 남긴다. 칸을 다시 그리지 않고 줄만 숨긴다. */
+/**
+ * 찾기 칸. 이름에 그 글이 든 줄만 남긴다. 칸을 다시 그리지 않고 줄만 숨긴다. 목록에는 고른 저장소 탭의 줄만 있으므로 찾기는 그 탭 안에서이고,
+ * 탭에 붙은 수는 그 글이 든 작업 수로 바꾼다.
+ */
 function filterWorks() {
   const root = homeRoot();
   if (!root) return;
@@ -9969,6 +10112,8 @@ function filterWorks() {
     row.hidden = !ok;
     any ||= ok;
   }
+  const { works } = homeWorks();
+  for (const n of root.querySelectorAll('[data-home-storage-count]')) n.textContent = String(storageTabCount(works, n.getAttribute('data-home-storage-count'), q));
   root.querySelector('[data-home-nomatch]')?.toggleAttribute('hidden', !q || any);
 }
 

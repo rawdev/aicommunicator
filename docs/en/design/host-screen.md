@@ -20,7 +20,7 @@ From top to bottom:
 1. **The top bar** (section 2).
 2. **Notice lines.** They appear only when needed: the store notice (`#storageNote`), the new version notice (`#updateLine`), the band for a switch proposal or "AI working" (`#band`), the band that asks whether to delete a large file that is no longer used (`#fileBand`), the waiting box (`#waitBox`, section 4), the tip line (`#tipLine`, section 5), the band for a place the AI showed (`#aiShowBand`, section 5 item 7), the line saying that this person holds the cursor (`#cursorNote`, section 5 item 6), and the AI connection panel (`#guidePanel`, section 7).
 3. **The body.** The screen list on the left (`#switchMenuWrap`), the main screen in the middle, and the right panel (`#side`, section 3).
-   - The main screen is the first screen (`#home`, new work and open work) if no work is open, the plugin iframe for a concept plugin, the default screen drawn by the host (`#linkView`) for an external link, and the blocked screen (`#blockedView`) for a plugin the registry site has blocked.
+   - The main screen is the first screen (`#home`, new work and open work, section 2.2) if no work is open, the plugin iframe for a concept plugin, the default screen drawn by the host (`#linkView`) for an external link, and the blocked screen (`#blockedView`) for a plugin the registry site has blocked.
 4. The screen name "Concept screen" is kept only for screen readers (`h1.sr-only`).
 
 ### 2.1 The top bar
@@ -30,7 +30,7 @@ It is one thin row. From the left:
 | Element | id | What it does |
 | --- | --- | --- |
 | Screen list button | `instanceToggle` | Shows or hides the screen list on the left |
-| Work name | `workOpen`, `workTitle` | The name of the current work. Clicking it opens the open work list |
+| Work name | `workOpen`, `workTitle` | The name of the current work. Clicking it opens the open work list (section 2.2) |
 | Current editing instance | `editing` | "Now: name (id)". Only for screen readers (visually, it appears as "Editing now" in the list on the left) |
 | Status text | `status` | Uses the remaining width and is shortened if it overflows. The full text is in `title` |
 | Undo, redo | `undoBtn`, `redoBtn` | Undoes and redoes the person's changes on this screen one step at a time (Ctrl+Z, Ctrl+Shift+Z) |
@@ -45,6 +45,17 @@ It is one thin row. From the left:
 - **Rules for the status text.** Normally it is shortened to one line. Text that reports a problem (`bad`) is not shortened and is shown in full. Text the person must read (for example, the guidance after sending a selection, or when the watch icon was clicked) is not shortened either.
 - **Narrow windows.** When the top bar does not fit in one row, the button group on the right moves to the next row, and when the window is narrower than the group, the buttons wrap inside the group. No button is hidden and the screen does not overflow sideways (2026-12-07). While text the person must read is shown, the status text keeps at least 320px. When that much is not left, the button group moves to the next row and the text uses the whole row. Before this, in medium-width windows the status text could shrink to about 60px and the text grew to more than ten lines. rawdev chose this option out of three: "가 안으로" (go with option A, 2026-12-07).
 - Guidance when there is no work refers to icons by name, such as "the + button (New work) in the top bar".
+
+### 2.2 The open work list
+
+The first screen (`#home`) and the open work window have a work list that can be searched by name, and rules 1 to 5 apply to both in the same way. With several stores, the single list that combined the works of all stores became long and hard to use, so each store gets a tab.
+
+1. **Store tabs.** A row of tabs sits above the list. "All" comes first. After it comes one tab for each store that has works. The store tabs follow the order of "Save location" on the first screen ([storage.md](storage.md) section 10 item 1), and stores that are not in Save location come after them. Save location is shown only on the person's screen on this computer. Each tab shows a name and a number of works. The number on "All" is the number of all works. The default SQLite store is shown as "Local" ("로컬" on the Korean screen), as in section 9 item 7.
+2. **Only with two or more stores.** The tabs appear only when works exist in two or more stores. When only one store has works, the list looks as before.
+3. **Choosing a tab.** Choosing a tab shows only that store's works. The chosen tab is remembered in this browser's `localStorage` under `aic.home.storageTab` and used the next time the list opens. If the remembered store has no works, the list shows "All" but keeps the remembered value. So when that store has works again, its tab comes back. With the keyboard, the Left and Right arrows move to the next tab, and Home and End move to the first and last tab. Moving to a tab chooses it.
+4. **Searching by name.** The search words filter the works inside the chosen tab. While search words are typed, the number on each tab shows how many works match them. A store tab counts the matching works in that store, and "All" counts the matching works in all stores.
+5. **Archive works.** An archive work ([instances-and-switching.md](instances-and-switching.md) section 10) stays folded under its original work, as before, and appears in the original work's tab. This keeps it next to the original work even when the archive work was put in another store.
+6. **Remove from list in Save location.** The button that removes a store from the list was only in the global settings, and rawdev could not find it. So Save location on the first screen and in the open work window now has the same trash icon button, [Remove from list], as the store screen of the global settings ([storage.md](storage.md) section 4 item 3). It is on the row of every store except the default store, and it shows only on the person's screen on this computer. It sends the same request to the core as the global settings (`remove`). The core refuses to remove a store that still has works unless the removal is confirmed (`has_documents`), so the screen asks the person to confirm first. A store with no works is removed at once. No work is deleted. Only the store leaves the list ([storage.md](storage.md) section 4 item 5). After removal, the store's row, its works and its tab leave the screen.
 
 ## 3. The right panel (hidden side panel)
 
