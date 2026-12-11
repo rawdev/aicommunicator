@@ -63,7 +63,7 @@
 ## 3. 오른쪽 칸(숨긴 옆 칸)
 
 1. **숨긴 채 시작한다.** 메모함 버튼은 메모함 탭으로, 결과물 버튼은 결과물 탭으로 칸을 연다. 보이는 탭의 버튼을 한 번 더 누르면 숨긴다. 열고 닫은 상태는 이 브라우저에만 기억한다(`localStorage` 의 `aic.sidePanel.closed`, 연 채면 `0`). 왼쪽 화면 목록의 [보기] 는 오른쪽 칸에 그리므로 숨겨 둔 칸을 연다. 그렇게 연 칸은 보기를 닫으면 다시 숨긴다. 보기를 여는 동안 사람이 다른 탭으로 옮겼으면 그 칸을 쓰는 것이라 그대로 둔다(rawdev 2026-12-07).
-2. **탭.** "메모함", "결과물", 그리고 다른 화면을 읽기만 할 때만 보이는 "보기" 다. 결과물 탭과 보기 탭일 때는 칸을 넓힌다. 결과물의 한 부분을 고를 때 개념 화면의 강조가 함께 보여야 하기 때문이다(rawdev 2026-11-07).
+2. **탭.** "메모함", "결과물", 그리고 다른 화면을 읽기만 할 때만 보이는 "보기" 다. 탭 위에는 고른 record 에 링크가 있을 때만 링크 칸이 나온다(6번). 결과물 탭과 보기 탭일 때는 칸을 넓힌다. 결과물의 한 부분을 고를 때 개념 화면의 강조가 함께 보여야 하기 때문이다(rawdev 2026-11-07).
 3. **메모함 탭.** 위에 작업 의도(선택 사항, 코어의 글 기록 하나)가 있고 아래에 메모 목록이 있다. 메모는 플러그인이 아니라 코어의 기능이라 어느 화면에서 일하든 같다. 작업 의도 아래에는 작업 개요가 있으면 접힌 칸으로 보인다(draft_work_reading_note.md 8절, rawdev 2026-12-10). AI 가 다음 대화의 AI 에게 남긴 글이라 처음에는 접어 두고, 제목 줄에 마지막으로 쓴 참여자, revision, 그 뒤의 변경 수를 보인다. 펼치면 글과 [고치기] 버튼이 있고 고치는 방법은 작업 의도와 같다(`core.brief.set`). 작업 개요가 없으면 칸이 없다.
    - 메모마다 오른쪽 위에 번호(`memo12`)를 작게 보인다. AI 가 대화에서 메모를 번호로 가리키기 때문이다. 누르면 번호 전체가 골라져 복사하기 쉽다.
    - 검색칸의 단어가 메모 번호와 똑같으면(대소문자 무시) 그 메모에 맞는다. 앞부분만으로는 맞추지 않는다. `memo1` 로 `memo10` 부터 `memo19` 까지 나오면 찾으려던 메모가 묻히기 때문이다.
@@ -72,6 +72,11 @@
    - 커서가 AI 에게 있어도 메모는 쓴다.
 4. **결과물 탭.** AI 가 만든 글 결과물과 플러그인이 저장한 출력 파일의 목록, 고른 결과물의 본문, 재료 글과 본문을 클립보드에 쓰는 [글 복사] 가 있다. 결과물의 부분을 고르면 선택 칸(`#selectionBox`)에 사람이 AI 에게 할 말을 적어 보낸다. 외부 연결로 보낸 결과물은 장면 옆에 표현 이름과 처리하지 않은 보고 수를 작게 보인다.
 5. **너비 조절(rawdev 2026-12-02 "왼쪽 플러그인 리스트는 width 조절이 되는데, 오른쪽 메모나 보기창은 조절이 안돼. 되게 해줘").** 왼쪽 화면 목록의 손잡이(`#switchMenuGrip`)와 같은 방식으로 오른쪽 칸의 왼쪽 가장자리에 손잡이를 둔다. 끌어서 너비를 바꾸고, 두 번 누르면 처음 너비로 돌아가며, 손잡이에 초점이 있을 때 왼쪽과 오른쪽 화살표로 16px 씩 바꾼다. 너비는 두 가지를 따로 기억한다. 메모함 탭의 너비(처음 300px)와, 칸을 넓히는 결과물과 보기 탭의 너비(처음 `max(360px, 40vw)`)다. 넓힌 탭을 쓰는 까닭(2번)을 지키기 위해서다. 한도는 가장 작게 240px, 가장 크게 창 너비의 60% 이되 지금 보이는 왼쪽 목록 옆에 주 화면 320px 을 남기는 너비까지이고(창이 1040px 보다 좁으면 240px 바닥 때문에 주 화면이 320px 보다 좁아질 수 있으나 옆으로 넘치지는 않는다), 창이 좁아지면 보이는 너비만 줄이고 고른 너비는 그대로 둔다. 이 브라우저에만 기억한다(`localStorage`). 좁은 창(칸이 아래로 놓이는 배치)에서는 손잡이를 숨긴다. 끄는 동안 주 화면 iframe 이 포인터를 가져가지 않게 한다.
+6. **링크 칸(rawdev 2026-12-11).** 사람이 주 화면에서 record 를 고르면(`setPick`) 오른쪽 칸의 탭 위에 "링크" 칸(`#linkSection`)이 나와, 고른 record 에서 나가는 링크와 그 record 를 가리키는 링크를 보인다. 링크는 AI 가 만드는 코어 record 다([메모, 결과물, 작업의 파일](memos-and-files.md) 1절 9번).
+   - **읽는 것.** 고른 record 마다 `GET /api/documents/:id/record-links?record=` 를 부르고, 한 번에 고른 record 5개까지 읽는다. 상태는 사람의 화면과 같다(`withOthers`). 고른 것이 없거나 고른 record 에 링크가 하나도 없으면 칸을 숨긴다. 읽기에 실패하면(링크를 모르는 옛 코어 같은 때) 칸을 새로 그리지 않는다. 칸은 오른쪽 칸 안에 있으므로 숨겨 둔 오른쪽 칸을 스스로 열지 않는다.
+   - **모양.** 고른 record 마다 "{record} 에서 나가는 링크" 와 "{record} 를 가리키는 링크" 아래에 링크를 메모처럼 한 상자씩 둔다. 상자에는 링크의 이름(없으면 "이름 없는 링크")과 오른쪽 위에 작은 링크 id(`lnk3`)가 있고, 그 아래에 끝 record 가 버튼으로 있다. 나가는 링크는 대상들을, 가리키는 링크는 출발 record 를 보인다. 버튼의 글은 그 화면 플러그인의 `resolveTarget` 이 준 이름이고, 묻지 못하면 id 다. 지워진 record 는 줄을 그어 보이고 누르지 않는다(풍선 도움말 "지워진 {type}").
+   - **누르면.** AI 가 보인 곳(5절 7번)과 같은 띠와 메시지로 그 record 를 가리킨다. 띠의 이름은 "링크", 말은 "<링크 이름> (<끝 이름>)" 이다. 주 화면의 record 면 5절 7번의 규칙대로 주 화면에 넘기고, 다른 화면의 것이면 그 화면을 보기 탭으로 연다.
+   - **만드는 버튼은 없다.** 사람 버튼은 간단히 둔다는 원칙에 따라 링크를 만들고 지우는 것은 AI 가 한다. 사람은 대화창에서 AI 에게 시킨다.
 
 ## 4. 기다림 상자
 
@@ -157,14 +162,14 @@
 ## 11. 코드 위치
 
 - `packages/host-ui/src/index.html`: 화면의 틀, 위쪽 줄의 버튼, 스타일.
-- `packages/host-ui/src/host.js`: 띠(`renderBand`), 기다림 상자(`renderWaitBox`), 팁 줄(`BUILTIN_TIPS`, `TIP_TURN_MS`), watch 아이콘(`watchStateNow`, `renderWatchState`), 커서를 쥐고 있다는 줄(`renderCursorNote`), AI 가 보인 곳의 띠(`receiveShow`, `closeAiShow`, `renderAiShowBand`, `refreshShowings`), AI 연결 칸(`refreshGuide`), 옆 칸과 화면 목록의 숨기기, 언어(`t`, `tIn`), 작업 목록의 휴지통(`trashWork`, `restoreWork`, `purgeWork`, `trashView`).
+- `packages/host-ui/src/host.js`: 띠(`renderBand`), 기다림 상자(`renderWaitBox`), 팁 줄(`BUILTIN_TIPS`, `TIP_TURN_MS`), watch 아이콘(`watchStateNow`, `renderWatchState`), 커서를 쥐고 있다는 줄(`renderCursorNote`), AI 가 보인 곳의 띠(`receiveShow`, `closeAiShow`, `renderAiShowBand`, `refreshShowings`), AI 연결 칸(`refreshGuide`), 옆 칸과 화면 목록의 숨기기, 언어(`t`, `tIn`), 작업 목록의 휴지통(`trashWork`, `restoreWork`, `purgeWork`, `trashView`), 링크 칸(`showRecordLinks`, `refreshRecordLinks`, `recordLinkGroup`, `goToLinkEnd`, `RECORD_LINKS_MAX`).
 - `packages/host-ui/src/lang-en.js`: 영어 사전.
 - `packages/core/src/trash/trash.ts`: 휴지통으로 옮기기, 되살리기, 영구 삭제(`WorkTrash`). `packages/core/src/trash/marks.ts`: 메모리에 둔 휴지통 표시(`TrashMarks`).
 - `packages/core/src/activity/activity.ts`: AI 의 활동(`DOING_MAX`), `packages/core/src/activity/tips.ts`: AI 의 팁(`TIP_MAX`, `TIPS_KEPT`).
 - `packages/core/src/settings/language.ts`: 언어 설정.
 - `packages/core/src/host/start-guide.ts`: AI 연결 칸의 내용(`START_LINE`).
 - `packages/cli/plugin-guide.md` 4.4절과 9절: 보내는 칸의 권유 사항.
-- 시험: `tests/e2e/tips.test.ts`, `tests/e2e/host-lang.test.ts`, `tests/e2e/start-guide.test.ts`, `tests/e2e/host-show.test.ts`, `tests/browser/show.check.mjs`, `tests/browser/tips.check.mjs`, `tests/browser/start-guide.check.mjs`, `tests/browser/watch-state.check.mjs`, 휴지통은 `tests/e2e/trash.test.ts`, `tests/e2e/host-trash.test.ts`, `tests/storage/trash.test.ts`, `tests/browser/work-start.check.mjs`.
+- 시험: `tests/e2e/tips.test.ts`, `tests/e2e/host-lang.test.ts`, `tests/e2e/start-guide.test.ts`, `tests/e2e/host-show.test.ts`, `tests/browser/show.check.mjs`, `tests/browser/tips.check.mjs`, `tests/browser/start-guide.check.mjs`, `tests/browser/watch-state.check.mjs`, 휴지통은 `tests/e2e/trash.test.ts`, `tests/e2e/host-trash.test.ts`, `tests/storage/trash.test.ts`, `tests/browser/work-start.check.mjs`, 링크 칸이 읽는 API 는 `tests/e2e/record-links.test.ts`.
 
 ## 결정 기록
 

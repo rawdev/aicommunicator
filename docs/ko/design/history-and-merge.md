@@ -5,10 +5,10 @@ AIC 에서 작업의 내용은 history 다. 지금의 내용은 history 를 처�
 ## 1. record
 
 1. 개념 화면에 그려진 것 하나하나가 record 다. record 는 id, 종류(`type`), 주인(`owner`), 내용(`content`)을 가진다. 사람과 AI 는 이 id 로 같은 것을 가리킨다.
-2. 주인은 그 record 를 가진 플러그인 인스턴스의 id(`p1` 같은 것)다. 코어가 가진 record(코어 record)는 주인이 비어 있다. 코어 record 는 인스턴스 record(`p1`), 화면 그룹, 메모(`memo1`), 작업 의도(`intent1`)다.
+2. 주인은 그 record 를 가진 플러그인 인스턴스의 id(`p1` 같은 것)다. 코어가 가진 record(코어 record)는 주인이 비어 있다. 코어 record 는 인스턴스 record(`p1`), 화면 그룹, 메모(`memo1`), 작업 의도(`intent1`), 작업 개요(`brief1`), 링크(`lnk1`)다.
 3. 코어 record 는 플러그인의 `plan`, `validate`, `project`, `extractRefs` 에 넘기지 않는다. 플러그인이 주인이 다른 record 를 바꾸려 하면 `PLUGIN_FAILURE` 다.
-4. id 의 앞 글자 `memo` 와 `intent`, 조작 이름의 앞 `core.` 는 코어가 예약한다.
-5. **참조.** record 가 다른 record 를 가리키는 것은 참조 색인(`ref_index`)에 남는다. 코어 record 의 참조는 코어가 뽑고, 플러그인 record 의 참조는 플러그인의 `extractRefs` 가 뽑는다. 참조에는 단단한 참조와 무른 참조(`soft`)가 있다. 단단한 참조의 대상은 늘 있어야 하고, 무른 참조(메모 글 속의 표시, 스티커의 메모와 대상)는 대상이 지워져도 남는다. 무른 참조의 대상이 사라지면 부딪힘이나 거절이 아니라 알림 `ref_target_removed` 를 단다.
+4. id 의 앞 글자 `memo`, `intent`, `brief`, `lnk` 와 조작 이름의 앞 `core.` 는 코어가 예약한다(`CORE_ID_PREFIXES`). 링크의 앞 글자를 `link` 가 아니라 `lnk` 로 한 것은 공개 예제 플러그인(`examples/outside-tool`)이 이미 자기 record 에 `link` 앞 글자를 쓰고 있어서다. `link` 를 예약하면 그 예제가 `link1` 같은 record 를 만들 때 코어가 예약한 id 와 겹친다며 거절한다(`PLUGIN_FAILURE`). 링크 record 의 종류(`type`)는 `link` 이고 그 예제의 record 종류와 같지만, 코어 record 는 주인이 비어 있어서 가려진다.
+5. **참조.** record 가 다른 record 를 가리키는 것은 참조 색인(`ref_index`)에 남는다. 코어 record 의 참조는 코어가 뽑고, 플러그인 record 의 참조는 플러그인의 `extractRefs` 가 뽑는다. 참조에는 단단한 참조와 무른 참조(`soft`)가 있다. 단단한 참조의 대상은 늘 있어야 하고, 무른 참조(메모 글 속의 표시, 스티커의 메모와 대상, 링크의 출발과 대상)는 대상이 지워져도 남는다. 무른 참조의 대상이 사라지면 부딪힘이나 거절이 아니라 알림 `ref_target_removed` 를 단다.
 6. 내용이 같은지는 정해진 순서로 적은 JSON 으로 견준다. 뜻이 같은데 글이 다른 것은 같다고 보지 않는다. 그런 것은 AI 가 읽고 설명한다.
 
 ## 2. revision

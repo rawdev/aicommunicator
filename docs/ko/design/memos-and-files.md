@@ -1,6 +1,6 @@
 # 메모, 결과물, 작업의 파일
 
-작업에는 개념 화면의 record 말고도 사람과 AI 가 함께 쓰는 것이 셋 있다. 메모함의 메모, AI 가 개념에서 만든 결과물, 사람이 넣은 파일이다. 여기에 플러그인 화면이 저장하는 출력 파일과 움직이는 결과물을 만드는 재생 순서가 더해진다. 이 문서는 이 다섯이 지금 어떻게 동작하는지 적는다. 메모는 사람이 화면의 메모함에서, AI 가 MCP 의 코어 조작으로 쓴다. 결과물은 AI 가 MCP 로 만들고 사람은 결과물 탭에서 본다. 파일과 출력 파일은 사람이 플러그인 화면에서 다루고, 플러그인은 호스트 부름으로 코어에 맡긴다.
+작업에는 개념 화면의 record 말고도 사람과 AI 가 함께 쓰는 것이 셋 있다. 메모함의 메모, AI 가 개념에서 만든 결과물, 사람이 넣은 파일이다. 여기에 플러그인 화면이 저장하는 출력 파일과 움직이는 결과물을 만드는 재생 순서가 더해진다. 이 문서는 이 다섯이 지금 어떻게 동작하는지 적는다. 메모를 본떠 만든 코어 record 인 링크도 1절과 2절에 함께 적는다. 메모는 사람이 화면의 메모함에서, AI 가 MCP 의 코어 조작으로 쓴다. 결과물은 AI 가 MCP 로 만들고 사람은 결과물 탭에서 본다. 파일과 출력 파일은 사람이 플러그인 화면에서 다루고, 플러그인은 호스트 부름으로 코어에 맡긴다.
 
 ## 1. 메모함과 메모
 
@@ -12,6 +12,13 @@
 6. **메모는 지시가 아니다.** 메모의 생각을 작품에 넣을지는 대화에서 정하고, 정한 것은 개념 화면에 옮긴다. 메모가 미확정이라는 뜻도 주지 않는다.
 7. **플러그인 없이 된다.** 메모와 의도는 지금 플러그인이 없거나 불러오지 못해도 읽고 고칠 수 있다. 코어 조작만 있는 요청은 플러그인을 불러오지 않고, 메모함 읽기(`readMemos`)도 플러그인을 부르지 않는다.
 8. **작업 개요.** 종류 `brief`, id `brief1` 인 코어 record 이고 작업마다 많아야 하나다(draft_work_reading_note.md, rawdev 2026-12-10). AI 가 다음 대화의 AI 에게 이 작업을 어떻게 읽을지 남기는 평문이고 2,000자까지 받는다(넘으면 `RESOURCE_LIMIT`, 이유 `brief_too_long`). 작업 의도처럼 표시를 써도 참조가 되지 않고, 커서와 상관없이 쓰며, 작업 전체를 restore 하면 함께 돌아간다. 사람의 되돌리기(Ctrl+Z)는 그 화면의 record 만 보므로 작업 개요를 되돌리지 않는다. 결과물의 재료 글, 플러그인에 넘기는 상태(`export_data` 포함), 보관 작업으로 옮기는 것에는 들지 않고, 작업을 파일로 옮기면 함께 간다. 작업 개요만 바꾼 revision 은 `list_documents` 의 `lastChange` 가 건너뛴다. AI 는 `since` 없는 `read_changes` 의 맨 위에서 읽고([AI 도구](ai-tools.md)), 사람은 메모함 탭의 작업 의도 아래에서 접힌 칸으로 보고 고친다([호스트 화면](host-screen.md)).
+9. **링크(rawdev 2026-12-11).** 한 화면의 record 하나가 같은 작업의 record 묶음을 가리키는 코어 record 다. 소설을 쓰며 트리, 작업 트리(계획), 마인드맵, 순서도의 가지가 다른 화면의 일부 내용을 가리키고, AI 가 그 부분만 토큰을 낭비하지 않고 빨리 읽게 하려고 두었다. 종류는 `link`, id 는 `lnk1`, `lnk2`, ... 이고 주인이 없다. 내용은 `{ from, targets, label? }` 이다. `from` 은 링크가 나가는 record, `targets` 는 가리키는 record 의 목록이고 여러 화면에 걸쳐도 된다. `label` 은 사람과 AI 가 보는 짧은 이름이다. 링크를 플러그인 record 가 아니라 코어 record 로 둔 것은 플러그인의 데이터를 바꾸지 않아 모든 화면에서 한 번에 되기 때문이다.
+   - **가리킬 수 있는 것.** 같은 작업의 화면(플러그인)의 record 만이다. 메모의 표시처럼 코어 record, 화면(인스턴스), 화면 그룹은 가리키지 못한다(`INVALID_INPUT`, 이유 `link_core_record`). 대상마다 그 화면의 플러그인이 좁혀 읽기(`read_concept` 의 `scope`)로 읽을 수 있어야 한다. AI 가 `read_concept` 의 `link` 로 대상을 읽을 때 그 읽기를 쓰기 때문이다. 읽지 못하면 `INVALID_INPUT`, 이유 `link_target_unreadable` 이고 거절 글은 "... cannot be a link target, because its screen cannot read it in a narrowed read: ... Point to a record its screen reads with scope (for example the scene or node that holds it)" 다. 예를 들어 스토리의 줄은 가리키지 못하고 그 줄이 든 장면을 가리킨다. 그래서 링크를 만들거나 대상을 바꿀 때는 대상 화면의 플러그인을 부른다.
+   - **대상 아래(subtree)는 두지 않았다.** 대상 아래의 record 까지 가리키는 방법은 코어가 플러그인의 계층을 일반적으로 알 방법이 없어 뺐다(rawdev 2026-12-11 "판단이 어려우면 생략해도 돼"). 트리, 마인드맵, 작업 트리는 좁혀 읽기가 그 노드 아래를 함께 싣으므로 노드 하나를 가리키면 그 아래도 읽힌다. 노드를 더하면 다음 읽기에 따라 나온다.
+   - **대상의 존재.** 쓸 때 `from` 과 대상이 있어야 한다(없으면 `TARGET_NOT_FOUND`). 나중에 지워져도 링크는 남는다(무른 참조). 그때 링크에 `ref_target_removed` 알림이 오고, 읽기는 그 대상을 지워졌다고 적는다. 메모처럼 지워진 대상이 남은 링크는 이름만 바꾸어도 `TARGET_NOT_FOUND` 로 거절되고, 거절 글은 "... that link lnk1 points to does not exist. Leave it out of targets or restore it, then change the link" 다. `from` 이 지워진 링크는 `from` 을 바꿀 수 없으므로 지우거나 `from` 을 되살린다.
+   - **누가 만드나.** AI 가 코어 조작(2절)으로 만들고 고친다. 사람의 화면에는 만들고 지우는 버튼이 없고, 오른쪽 칸 위의 링크 칸에서 보이기만 한다([호스트 화면](host-screen.md) 3절 6번). 코어는 사람의 접속 구분자로 온 링크 조작도 받지만 화면에는 그것을 보내는 곳이 없다.
+   - **history 와 옮기기.** 만들고 고치고 지운 것이 history 에 남고(요약은 `Link added (lnk1 "설치 장면": n2 -> s1, n3)` 모양), 작업 전체를 `restore` 하면 함께 돌아간다. 작업을 파일로 옮기면 함께 간다. 보관 작업으로 옮길 때의 사본 규칙은 [인스턴스와 옮기기](instances-and-switching.md) 10절 3번이다.
+10. **링크 읽기.** AI 는 `read_concept { link }` 로 링크가 가리키는 record 만 화면마다 묶어 한 번에 읽고, `from` 이 있는 화면을 읽으면 개념 글 뒤에 "Links from this screen" 칸이 짧게 붙는다([AI 도구](ai-tools.md) 7절 10번). 사람의 화면은 고른 record 에서 나가는 링크와 그 record 를 가리키는 링크를 `GET /api/documents/:id/record-links?record=` 로 읽는다. 사람 화면과 같은 상태(`withOthers`)이고, 답은 `{ base, record, outgoing, incoming }` 이며 끝마다 화면과 이름(그 화면 플러그인의 `resolveTarget`)이 붙는다. 외부 연결의 `link-*` 주소와 헷갈리지 않게 `record-links` 로 이름 지었다.
 
 ## 2. 메모 조작과 스티커
 
@@ -25,6 +32,9 @@
     | `core.intent.set` | `text` | 작업 의도를 적는다. 빈 글이면 지운다 |
     | `core.brief.set` | `text` | 작업 개요를 적는다. 빈 글이면 지운다. 2,000자까지다 |
     | `core.brief.edit` | `edits` | 작업 개요의 일부를 찾아 바꾼다. 모양은 `core.memo.edit` 와 같고 결과가 빈 글이면 지운다 |
+    | `core.link.add` | `from`, `targets`, 선택 `label` | 링크를 만든다(1절 9번). 대상은 같은 id 를 하나로 줄여 100개까지이고(넘으면 `RESOURCE_LIMIT`, 이유 `link_targets_too_many`), 비었거나 `from` 이 들어 있으면 `link_targets_invalid` 다. 이름은 100자까지다(`link_label_too_long`). 임시 이름(`as`)을 받고, 같은 요청에서 만든 record 를 임시 이름으로 가리킨다 |
+    | `core.link.update` | `link`, 선택 `targets`, 선택 `label` | 대상 목록 전체나 이름을 바꾼다. 빈 이름은 이름을 지운다. `from` 은 바꾸지 못한다(`link_from_not_editable`, 새 링크를 만들고 이 링크를 지운다) |
+    | `core.link.remove` | `link` | 링크를 지운다. 가리키던 record 는 바뀌지 않는다 |
 
 2. **스티커.** 메모를 플러그인 화면에 꺼내 보이는 것을 스티커라 한다. 스티커는 화면 기능이므로 그 플러그인의 record 이고(예: 스토리의 `sticker`), 메모의 글을 담지 않고 메모 id 로 코어에 물어 가져온다. 메모 하나에 스티커가 여럿일 수 있다. 스티커를 붙이고 떼는 조작은 그 플러그인 인스턴스가 편집 인스턴스일 때만 된다. 스티커로 둘지는 AI 가 사람에게 묻고 정한다. 스티커는 자동으로 붙거나 떨어지지 않는다.
 3. **스티커가 있는 메모를 지울 때.** `core.memo.remove` 는 그 메모를 가리키는 살아 있는 스티커를 찾고, 하나라도 있는데 `confirm` 이 그 스티커 id 목록과 같지 않으면 `INVALID_STATE`, 이유 `memo_has_stickers` 로 거절한다. 응답의 `details` 에 스티커 목록이 든다. `confirm` 이 `true` 가 아니라 목록인 것은, 경고 뒤에 스티커가 늘거나 줄었으면 다시 경고하기 위해서다. AI 는 그 목록으로 사람에게 경고하고 확인을 받아 다시 보낸다. 사람의 화면은 같은 거절을 받아 경고창을 띄운다.
@@ -121,8 +131,10 @@
 
 ## 11. 코드 위치
 
-- `packages/core/src/memo/memo.ts`: 코어 조작(`planCore`), 표시 문법, 외부 결과와 그림 검사, `MEMO_DATA_VERSION`.
-- `packages/core/src/reads/reads.ts`: `readMemos`, `readMemoPage`, 메모 칸(`MEMO_FULL_MAX`).
+- `packages/core/src/memo/memo.ts`: 코어 조작(`planCore`), 표시 문법, 외부 결과와 그림 검사, `MEMO_DATA_VERSION`, 링크의 내용과 한도(`LinkContent`, `LINK_TARGETS_MAX`, `LINK_LABEL_MAX`).
+- `packages/core/src/reads/reads.ts`: `readMemos`, `readMemoPage`, 메모 칸(`MEMO_FULL_MAX`), 링크 읽기(`readLink`, `LINK_READ_MAX_CHARS`), 링크 칸(`linkLines`, `LINK_LINES_MAX`), 사람 화면의 링크 칸 읽기(`readRecordLinks`).
+- `packages/core/src/engine/engine.ts` 의 `narrowRead`: 링크 대상을 좁혀 읽을 수 있는지 그 화면의 플러그인에 묻는다. `packages/core/src/archive/archive.ts` 의 `linkMoves`, `linkCopy`: 보관 작업에 넣는 링크의 사본.
+- `packages/protocol/src/index.ts`: 코어가 예약한 id 앞 글자(`CORE_ID_PREFIXES`, `isCoreId`).
 - `packages/core/src/generation/generation.ts`: 생성, 결과물, 선택, `read_artifact`.
 - `packages/core/src/engine/engine.ts`: 조작에 결과물 건네기(`MAX_ARTIFACT_BYTES`), 파일 한도(`FILE_LIMITS`).
 - `packages/core/src/files/`: 작업의 파일(`files.ts`), 형식 가리기(`detect.ts`), SVG 검사(`svg.ts`), 줄인 모양(`reduce.ts`), 결과물에 원본 합치기(`merge.ts`), AI 의 경로 넣기(`local.ts`).
@@ -130,11 +142,12 @@
 - `packages/core/src/render/png.ts`: SVG 를 PNG 로 그리기.
 - `packages/core/src/store/large-files.ts`, `store/bundle.ts`: 큰 원본 보관과 작업 묶음.
 - `packages/plugin-sdk/src/sequence.js`: 재생 순서 공통 모듈.
-- `packages/host-ui/src/host.js`: 호스트 부름(`readMemos`, `readArtifacts`, `pickFile`, `addFile`, `readFile`, `downloadFile`, `saveOutput`)과 메모함, 결과물 탭.
+- `packages/host-ui/src/host.js`: 호스트 부름(`readMemos`, `readArtifacts`, `pickFile`, `addFile`, `readFile`, `downloadFile`, `saveOutput`)과 메모함, 결과물 탭, 링크 칸(`showRecordLinks`, `refreshRecordLinks`, `goToLinkEnd`).
+- 링크의 시험: `tests/conformance/record-link.test.ts`, `tests/e2e/record-links.test.ts`.
 
 ## 12. 결정 기록
 
-- [999 2.1절 메모](../history/999_decisions.md), [999 2절 개념 화면](../history/999_decisions.md) (결과물 공유), [999 3.2절 중간 저장물](../history/999_decisions.md), [999 3.4절 작업의 파일](../history/999_decisions.md)
+- [999 2.1절 메모](../history/999_decisions.md), [999 3.1절 여러 플러그인과 history transaction](../history/999_decisions.md) (링크), [999 2절 개념 화면](../history/999_decisions.md) (결과물 공유), [999 3.2절 중간 저장물](../history/999_decisions.md), [999 3.4절 작업의 파일](../history/999_decisions.md)
 - [029 코어 메모 세부 설계](../history/029_core_memo_detail_design.md)
 - [030 글 결과물 세부 설계](../history/030_stage3_text_artifact_detail_design.md)
 - [033 공유 결과물 세부 설계](../history/033_shared_artifacts_detail_design.md)

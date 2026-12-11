@@ -49,7 +49,7 @@ AI 는 자기 대화창(Claude Code, Claude Desktop, Codex, Gemini CLI 등)에�
 
 | 도구 | 하는 일 |
 | --- | --- |
-| `read_concept` | 개념 화면을 글로 읽는다. 첫 줄은 지금 편집 인스턴스이고, 기준 revision, 내 아직 공통에 들지 않은 변경, 다른 참여자의 변경, 알림, 부딪힘을 함께 준다. `scope`, `instance`, `form`(`text`, `json`), `memos`(7절) |
+| `read_concept` | 개념 화면을 글로 읽는다. 첫 줄은 지금 편집 인스턴스이고, 기준 revision, 내 아직 공통에 들지 않은 변경, 다른 참여자의 변경, 알림, 부딪힘을 함께 준다. `scope`, `instance`, `form`(`text`, `json`), `memos`(7절). `link` 를 주면 화면 대신 그 링크가 가리키는 record 만 화면마다 묶어 읽고, `instance` 를 함께 주면 그 화면의 것만 읽는다(7절 10번) |
 | `read_changes` | 마지막으로 읽은 뒤의 새 변경과 전부터 남은 내 변경을 나눠 준다. 일을 시작할 때 먼저 부른다. 답은 기준이 아니고 기준은 `read_concept` 로 얻는다(이 말은 2026-12-10 에 답의 머리 줄에서 도구 설명으로 옮겼다). `since` 없이 부르면 작업 개요가 있을 때 맨 위에 싣고 그 뒤의 변경만 준다(7절 8번) |
 | `read_memos` | 메모함을 쪽으로 나눠 읽거나 찾는다(`ids`, `query`, `offset`, `limit`) |
 | `read_selection` | 사람이 결과물에서 고르거나 개념 화면에서 가리켜 보낸 선택. 선택을 빼면 지금 선택과 화면에서 고르기만 하고 보내지 않은 것(`Picked on screen now (not sent)`)도 준다. 보낸 선택은 같은 AI 의 대화 가운데 먼저 읽은 대화가 맡는다(5.6절) |
@@ -62,7 +62,7 @@ AI 는 자기 대화창(Claude Code, Claude Desktop, Codex, Gemini CLI 등)에�
 
 | 도구 | 하는 일 |
 | --- | --- |
-| `apply_operation` | 개념 화면을 고친다. 조작은 모두 revision 하나로 저장되거나 모두 거절된다. 플러그인 조작은 편집 인스턴스로만 가고 `core.` 조작(메모, 작업 의도)은 어디서나 된다. `human_words`, `selection`, `reports`, `artifact`, 부딪힘을 푸는 `resolves`, `take`, `chosen_by_human` 을 받는다. `steps` 가 비고 `resolves` 도 없으면 합치기만 한다(7절) |
+| `apply_operation` | 개념 화면을 고친다. 조작은 모두 revision 하나로 저장되거나 모두 거절된다. 플러그인 조작은 편집 인스턴스로만 가고 `core.` 조작(메모, 링크, 작업 의도)은 어디서나 된다. `human_words`, `selection`, `reports`, `artifact`, 부딪힘을 푸는 `resolves`, `take`, `chosen_by_human` 을 받는다. `steps` 가 비고 `resolves` 도 없으면 합치기만 한다(7절) |
 | `restore` | 앞 revision 의 내용으로 돌아가는 새 revision 을 만든다. history 는 그대로 남는다 |
 | `add_file` | 이 컴퓨터의 파일을 경로로 작업에 넣는다. 작업 폴더 안의 파일은 어떤 종류든 되고, 밖의 파일은 그림(PNG, JPEG, GIF, WebP)만 된다. 10MB 이하는 AIC 에 복사하고, 더 큰 것은 작업 폴더에 둔다. 비밀이 들어 있을 수 있는 파일과 네트워크 경로는 거절한다. 응답은 파일 id 와 사실뿐이고 바이트는 돌려주지 않는다. 커서를 쥐지 않는다 |
 | `set_work_folder` | 이 컴퓨터에서 작업의 폴더를 정한다. 사람이 시킬 때만 쓴다. 파일을 옮기지 않고, 기록된 파일이 맞는지, 없는지, 바뀌었는지의 수를 알린다. 드라이브의 맨 위, 사용자 폴더, 다른 작업의 폴더는 거절한다([work-folder.md](work-folder.md)) |
@@ -240,6 +240,46 @@ AI 가 처음 쓰는 사람에게도 설명 없이 작업을 만들고, 돌아�
     2. `since` 를 준 `read_changes` 는 "My changes left from before" 에 이 연결에서 아직 보이지 않은 것만 싣고, 나머지는 다시 만들지 말라는 말과 `since: "h1"` 을 그대로 둔 한 줄로 수만 적는다(`earlierPendingListed`). `since` 뒤의 새 변경은 늘 모두 싣고, `since: "h1"` 은 모두 보려는 것이므로 거르지 않는다.
     3. 새 연결은 아무것도 보이지 않은 데서 시작하므로 다시 모두 싣는다. 화면의 읽기와 `listed` 없이 reads.ts 를 부르는 곳은 그대로다.
     4. 작업 개요 때문에 한 줄의 수로 적은 내 변경(8번의 1과 4)도 그 연결에서 보인 것으로 기억한다(`countedPending`, rawdev 2026-12-10). 그래서 그 뒤 `since` 를 준 첫 `read_changes` 는 그것을 목록에 싣지 않고, 수의 줄은 "shown or counted earlier in this conversation" 이라고 적는다. `since: "h1"` 은 그대로 모두 싣는다. AI 가 받는 JSON 모양에는 `countedPending` 이 없다.
+10. **링크로 읽기(rawdev 2026-12-11).** 다른 화면의 일부 내용을 가리키는 링크([메모, 결과물, 작업의 파일](memos-and-files.md) 1절 9번)가 있으면, AI 는 화면 전체를 읽지 않고 링크가 가리키는 record 만 한 번에 읽는다. 토큰을 낭비하지 않고 빨리 읽게 하려는 것이다.
+    1. **입력.** `read_concept { link: "lnk1", instance? }`. `instance` 를 주면 그 화면의 대상만 읽는다. `scope` 나 `memos` 와 함께 주면 `INVALID_INPUT` 이고 거절 글은 "link reads the records of a link, so do not give scope or memos with it. Give instance to read one screen of the link" 다. 상태는 링크 없는 `read_concept` 와 같은 AI 의 상태다.
+    2. **읽는 방법.** 대상을 화면마다 묶는다. 화면의 차례는 대상 목록에서 그 화면이 처음 나온 차례다. 화면마다 그 화면 플러그인의 좁혀 읽기(`scope` 에 대상 목록을 준 것과 같다)로 읽으므로, 트리, 마인드맵, 작업 트리는 노드 아래도 함께 싣는다. 화면 하나를 읽지 못해도 다른 화면은 읽고, 그 화면에는 까닭을 적은 한 줄("This screen could not read them: ...")을 둔다. 지운 화면의 대상이면 머리 줄에 `(removed screen)` 이 붙는다.
+    3. **글의 모양.** 머리 줄, 화면마다 머리 줄과 좁혀 읽은 글, 지워진 대상의 줄 차례다. 아래의 `<...>` 는 그 화면이 쓰는 글이다.
+
+        ```
+        Link lnk1 "참고", work <작업 id>, base revision h12. From s1 in p1; 2 targets in 2 screens
+
+        Screen p2 "할 일": n2. Read nodes n2 and everything under them, the nodes above up to the root, and the stickers on them
+        <트리가 n2 를 좁혀 읽은 글>
+
+        Screen p1 "스토리": s2. <스토리의 좁혀 읽기 이름표>
+        <스토리가 s2 를 좁혀 읽은 글>
+
+        Deleted targets: n3 (deleted node)
+        ```
+
+        `instance` 를 주면 머리 줄 끝에 `, reading p1 only` 가 붙고 지워진 대상의 줄은 싣지 않는다. 출발 record 가 지워졌으면 `From s1 (deleted scene)` 처럼 적는다.
+    4. **크면 싣지 않는다.** 읽은 글이 모두 20만 자(`LINK_READ_MAX_CHARS`, `read_content` 의 글 한도 `READ_CONTENT_LIMITS.textChars` 와 같다)를 넘으면 글을 싣지 않고 화면마다 대상과 글자 수, 나눠 읽는 방법을 적는다. 한 번의 읽기가 AI 의 읽기를 다 차지하지 않게 하려는 것이다.
+
+        ```
+        Link lnk1, work <작업 id>, base revision h12. From s1 in p1; 2 targets in 2 screens
+        The records come to 254,301 characters, more than one read holds (200,000), so they are not included.
+        - p2 "할 일": n2 (1 target, 180,000 characters)
+        - p1 "스토리": s2 (1 target, 74,301 characters)
+        Read one screen at a time with read_concept { link: "lnk1", instance: "<screen>" }, or one record with read_concept { instance, scope }.
+        ```
+
+        `instance` 를 주었는데도 크면 마지막 줄이 `Read one record at a time with read_concept { instance: "p1", scope: "<id>" }.` 다. 그 화면의 대상이 하나뿐이면 더 나눌 수 없으므로 넘어도 싣는다.
+    5. **거절.** 없는 링크는 `TARGET_NOT_FOUND` 이고 글은 "Cannot find link lnk7", 지운 링크는 "Link lnk1 was deleted" 다. `instance` 에 그 링크의 대상이 없으면 `INVALID_INPUT` 이고 글은 "Link lnk1 has no target in p9. Its screens are p2, p1" 이다.
+    6. **JSON 모양.** `form: "json"` 은 글을 빼고 `{ base, link, from, label?, screens: [{ instance, title, targets, chars, included, error? }], deleted, large? }` 를 준다. `large` 면 글을 싣지 않은 것이다.
+    7. **링크 칸.** 링크 없는 `read_concept` 는 개념 글 뒤, 메모 칸 앞에 이 화면의 record 에서 나가는 링크를 한 줄씩 싣는다. 범위가 있으면 범위가 보인 record 에서 나가는 것만이다. 링크가 없으면 칸도 없다. 화면이 읽는 개념 글(`forScreen`)에는 싣지 않는다. 플러그인이 그린 글은 record 마다 나뉘지 않아 그 record 아래에 끼우지 못하므로 한 칸으로 둔다. 대상은 화면마다 묶고 지워진 대상은 `(deleted)` 를 붙이며, 출발 record 가 지워진 링크는 싣지 않는다. 50개(`LINK_LINES_MAX`, 메모 칸의 `MEMO_FULL_MAX` 와 같다)까지 싣고 나머지는 "and N more" 한 줄이다.
+
+        ```
+        Links from this screen (2 links). Read the records a link points to with read_concept link
+        - lnk1 "참고" from s1: n2 in p2 "할 일"; s2 in p1 "스토리"
+        - lnk3 from s4: n3 (deleted); s5 in p1 "스토리"
+        ```
+
+        넘으면 마지막 줄이 `- and 3 more. Read a narrower scope to see them` 다.
 
 ## 8. 화면의 내용 읽기(`read_content`)
 
@@ -271,7 +311,7 @@ AIC 는 작업의 종류를 가리지 않으므로 코어가 내용의 뜻을 �
 
 - `packages/core/src/mcp/mcp.ts`: 도구 정의, GUIDE, `watchGuideText`, `PLUGINS_LINE`, 응답 알림(`answered`, `watchOffNote`, `broughtInLine`).
 - `packages/core/src/host/start-guide.ts`: `wakeFor`, `START_LINE`, `WORK_CLIENTS`.
-- `packages/core/src/reads/reads.ts`: 읽기, `MEMO_FULL_MAX`, `/waiting` 의 재료.
+- `packages/core/src/reads/reads.ts`: 읽기, `MEMO_FULL_MAX`, `/waiting` 의 재료, 링크로 읽기와 링크 칸(`readLink`, `linkLines`, `LINK_READ_MAX_CHARS`, `LINK_LINES_MAX`, 시험은 `tests/conformance/record-link.test.ts`, `tests/e2e/record-links.test.ts`).
 - `packages/core/src/concept/concept.ts`: `read_image`, `read_content`(`READ_CONTENT_LIMITS`, `READ_IMAGE_SIDE`).
 - `packages/core/src/workstart/workstart.ts`: `create_document` 의 시작.
 - `packages/core/src/activity/`: AI 의 활동과 팁.

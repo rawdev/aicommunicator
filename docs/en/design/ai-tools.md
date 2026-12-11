@@ -51,7 +51,7 @@ The tool list was taken from `packages/core/src/mcp/mcp.ts` (2026-12-07, 35 tool
 
 | Tool | What it does |
 | --- | --- |
-| `read_concept` | Reads a concept screen as text. The first line is the current editing instance. Also gives the base revision, my changes not yet in the shared history, other participants' changes, notices and conflicts. `scope`, `instance`, `form` (`text`, `json`), `memos` (section 7) |
+| `read_concept` | Reads a concept screen as text. The first line is the current editing instance. Also gives the base revision, my changes not yet in the shared history, other participants' changes, notices and conflicts. `scope`, `instance`, `form` (`text`, `json`), `memos` (section 7). With `link`, it reads only the records that link points at, grouped by screen, instead of a screen; with `instance` as well, only that screen's part (section 7 item 10) |
 | `read_changes` | Gives the new changes since the last read and my changes left from before, separately. Called first when starting work. It is not a base; the base comes from `read_concept` (this sentence moved from the answer's header line into the tool description on 2026-12-10). Without `since`, if there is a work brief, it puts it at the top and gives only the changes after it (section 7, item 8) |
 | `read_memos` | Reads the memo box page by page or searches it (`ids`, `query`, `offset`, `limit`) |
 | `read_selection` | A selection the person picked in an output or pointed at in a concept screen and sent. Without a selection, it also gives the current selection and what was only picked on the screen but not sent (`Picked on screen now (not sent)`). A sent selection is taken by the conversation of the same AI that reads it first (section 5.6) |
@@ -64,7 +64,7 @@ The tool list was taken from `packages/core/src/mcp/mcp.ts` (2026-12-07, 35 tool
 
 | Tool | What it does |
 | --- | --- |
-| `apply_operation` | Edits a concept screen. All operations are saved as one revision, or all are rejected. Plugin operations go only to the editing instance; `core.` operations (memos, work intent) work anywhere. Takes `human_words`, `selection`, `reports`, `artifact`, `resolves` for resolving conflicts, `take`, and `chosen_by_human`. If `steps` is empty and there is no `resolves`, it only merges (section 7) |
+| `apply_operation` | Edits a concept screen. All operations are saved as one revision, or all are rejected. Plugin operations go only to the editing instance; `core.` operations (memos, links, work intent) work anywhere. Takes `human_words`, `selection`, `reports`, `artifact`, `resolves` for resolving conflicts, `take`, and `chosen_by_human`. If `steps` is empty and there is no `resolves`, it only merges (section 7) |
 | `restore` | Makes a new revision that returns to the content of an earlier revision. The history stays as it is |
 | `add_file` | Puts a file on this computer into the work by path. A file inside the work folder can be of any kind; a file outside it must be a picture (PNG, JPEG, GIF, WebP). A file of 10MB or less is copied into AIC, and a larger one stays in the work folder. Files that may hold secrets and network paths are refused. The response is only the file id and facts; it does not return the bytes. It does not take the cursor |
 | `set_work_folder` | Sets the work's folder on this computer. Use it only when the person asks. It moves no file and reports how many recorded files match, are missing or changed. A drive root, the user folder and another work's folder are refused ([work-folder.md](work-folder.md)) |
@@ -242,6 +242,46 @@ In a work with 498 memos, the memo text of `read_concept` with no scope was 440,
     2. `read_changes` with `since` lists in "My changes left from before" only the ones not listed before, and counts the rest in one line that keeps "do not make them again" and `since: "h1"` (`earlierPendingListed`). New changes after `since` are always listed in full, and `since: "h1"` is not filtered, because it asks for everything.
     3. A new connection starts with nothing listed, so it lists everything again. The screen's reads and direct calls of reads.ts without `listed` are unchanged.
     4. My changes that were counted in one line because of the work brief (item 8.1 and 8.4) are also kept as shown for that connection (`countedPending`, rawdev 2026-12-10). So the first `read_changes` with `since` after them does not list them, and its count line says "shown or counted earlier in this conversation". `since: "h1"` still lists all. `countedPending` is not in the JSON form that the AI receives.
+10. **Reading through a link (rawdev 2026-12-11).** When there is a link that points at part of the content of other screens ([memos, results and work files](memos-and-files.md) section 1 item 9), the AI reads only the records the link points at, in one call, instead of whole screens. This is so it reads quickly without wasting tokens.
+    1. **Input.** `read_concept { link: "lnk1", instance? }`. With `instance`, only the targets on that screen are read. Giving it together with `scope` or `memos` is `INVALID_INPUT`, with the text "link reads the records of a link, so do not give scope or memos with it. Give instance to read one screen of the link". The state is the AI's state, the same as `read_concept` without a link.
+    2. **How it reads.** The targets are grouped by screen, in the order in which each screen first appears in the target list. Each screen is read with its plugin's narrowed read (the same as giving the target list as `scope`), so the tree, mind map and task tree also include what is under the node. If one screen cannot be read, the others are still read, and that screen gets one line with the reason ("This screen could not read them: ..."). Targets on a removed screen get `(removed screen)` on their header line.
+    3. **Shape of the text.** The header line, then for each screen a header line and its narrowed read, then the line of deleted targets. `<...>` below is text that the screen writes.
+
+        ```
+        Link lnk1 "참고", work <work id>, base revision h12. From s1 in p1; 2 targets in 2 screens
+
+        Screen p2 "할 일": n2. Read nodes n2 and everything under them, the nodes above up to the root, and the stickers on them
+        <the tree's narrowed read of n2>
+
+        Screen p1 "스토리": s2. <the story's label for a narrowed read>
+        <the story's narrowed read of s2>
+
+        Deleted targets: n3 (deleted node)
+        ```
+
+        With `instance`, `, reading p1 only` is added to the end of the header line, and the line of deleted targets is left out. If the start record was deleted, it is written like `From s1 (deleted scene)`.
+    4. **Large reads are not included.** If the text read comes to more than 200,000 characters in total (`LINK_READ_MAX_CHARS`, the same as the text limit of `read_content`, `READ_CONTENT_LIMITS.textChars`), the text is not included; instead, each screen's targets and character count and how to read in parts are written. This keeps one read from taking up all of the AI's reading.
+
+        ```
+        Link lnk1, work <work id>, base revision h12. From s1 in p1; 2 targets in 2 screens
+        The records come to 254,301 characters, more than one read holds (200,000), so they are not included.
+        - p2 "할 일": n2 (1 target, 180,000 characters)
+        - p1 "스토리": s2 (1 target, 74,301 characters)
+        Read one screen at a time with read_concept { link: "lnk1", instance: "<screen>" }, or one record with read_concept { instance, scope }.
+        ```
+
+        If it is still too large with `instance`, the last line is `Read one record at a time with read_concept { instance: "p1", scope: "<id>" }.`. If that screen has only one target, it cannot be split further, so it is included even when over the limit.
+    5. **Refusals.** A link that does not exist is `TARGET_NOT_FOUND` with "Cannot find link lnk7", and a deleted link gives "Link lnk1 was deleted". If the link has no target on `instance`, it is `INVALID_INPUT` with "Link lnk1 has no target in p9. Its screens are p2, p1".
+    6. **JSON form.** `form: "json"` leaves out the text and gives `{ base, link, from, label?, screens: [{ instance, title, targets, chars, included, error? }], deleted, large? }`. `large` means the text was not included.
+    7. **The link section.** `read_concept` without a link puts, after the concept text and before the memo field, one line for each link that starts from a record of this screen. With a scope, only links starting from records the scope showed. Without links there is no section. It is not put into the concept text the screen reads (`forScreen`). The text a plugin draws is not split per record, so links cannot be placed under their record and are kept in one section. Targets are grouped by screen, deleted targets get `(deleted)`, and links whose start record was deleted are left out. Up to 50 (`LINK_LINES_MAX`, the same as `MEMO_FULL_MAX` of the memo field) are listed, and the rest become one "and N more" line.
+
+        ```
+        Links from this screen (2 links). Read the records a link points to with read_concept link
+        - lnk1 "참고" from s1: n2 in p2 "할 일"; s2 in p1 "스토리"
+        - lnk3 from s4: n3 (deleted); s5 in p1 "스토리"
+        ```
+
+        When there are more, the last line is `- and 3 more. Read a narrower scope to see them`.
 
 ## 8. Reading a screen's content (`read_content`)
 
@@ -273,7 +313,7 @@ AIC does not restrict the kind of work, so the core cannot check the meaning of 
 
 - `packages/core/src/mcp/mcp.ts`: tool definitions, GUIDE, `watchGuideText`, `PLUGINS_LINE`, response notices (`answered`, `watchOffNote`, `broughtInLine`).
 - `packages/core/src/host/start-guide.ts`: `wakeFor`, `START_LINE`, `WORK_CLIENTS`.
-- `packages/core/src/reads/reads.ts`: reads, `MEMO_FULL_MAX`, the material for `/waiting`.
+- `packages/core/src/reads/reads.ts`: reads, `MEMO_FULL_MAX`, the material for `/waiting`, reading through a link and the link section (`readLink`, `linkLines`, `LINK_READ_MAX_CHARS`, `LINK_LINES_MAX`; tests in `tests/conformance/record-link.test.ts` and `tests/e2e/record-links.test.ts`).
 - `packages/core/src/concept/concept.ts`: `read_image`, `read_content` (`READ_CONTENT_LIMITS`, `READ_IMAGE_SIDE`).
 - `packages/core/src/workstart/workstart.ts`: the start for `create_document`.
 - `packages/core/src/activity/`: the AI's activity and tips.
