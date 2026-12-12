@@ -269,7 +269,7 @@ test('SVG 출력: 모든 노드와 연결선이 들어 있고, 글의 특수 글
   assert.equal(out.mediaType, 'image/svg+xml; charset=utf-8');
   assert.equal(out.fileName, '새 소설의 세계.svg');
   assert.match(out.content, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" width="[\d.]+" height="[\d.]+"/);
-  assert.match(out.content, /<!-- aic.mindmap 0.5.2; revision h3 -->/);
+  assert.match(out.content, /<!-- aic.mindmap 0.6.0; revision h3 -->/);
   for (const title of ['새 소설의 세계', '인물', '주인공', '적대자', '장소', '항구 도시', '지배한다']) assert.ok(out.content.includes(`>${title}<`), title);
   assert.ok(out.content.includes('&lt;성&gt; &amp; &quot;탑&quot;'));
   assert.equal((out.content.match(/<rect /g) ?? []).length, 1 + 7, '바탕 하나와 노드 일곱');
