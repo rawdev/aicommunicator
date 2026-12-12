@@ -5,8 +5,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import { ok, runner, world } from '../../../tests/conformance/helpers.ts';
-import { pluginSnapshot } from '../../core/src/index.ts';
+import { ok, runner, story, world, type World } from '../../../tests/conformance/helpers.ts';
+import { pluginSnapshot, Switches } from '../../core/src/index.ts';
 import { animatedSvg, sequenceFromRecording } from '@aic/plugin-sdk/sequence';
 import { mmSequenceParts, type MapLayout } from './layout.js';
 import { mindmap } from './load.ts';
@@ -58,10 +58,11 @@ function findAll(n: unknown, pred: (e: FakeEl) => boolean, out: FakeEl[] = []): 
 }
 
 // storage 는 화면이 보는 localStorage 다. 빼면 없는 것이고, 'throw' 면 읽기만 해도 던진다(막힌 iframe 처럼)
-interface Opts { caps?: Record<string, unknown>; empty?: boolean; storage?: { getItem(k: string): string | null; setItem(k: string, v: string): void } | 'throw' }
+// story 면 스토리 플러그인도 실어 둔다. 링크의 대상이 있는 다른 화면을 만들 때 쓴다
+interface Opts { caps?: Record<string, unknown>; empty?: boolean; story?: boolean; storage?: { getItem(k: string): string | null; setItem(k: string, v: string): void } | 'throw' }
 
 async function setup(opts: Opts = {}) {
-  const w = await world('sqlite::memory:', [mindmap]);
+  const w = await world('sqlite::memory:', opts.story ? [mindmap, story] : [mindmap]);
   let ids: Record<string, string> = {};
   if (!opts.empty) {
     ids = ok(await w.apply(w.human, w.first, [
@@ -89,6 +90,8 @@ async function setup(opts: Opts = {}) {
       return { ok: true, ...read, renderToken: token };
     },
     readMemos: async (p) => w.reads.readMemos(w.human, Array.isArray(p?.ids) ? p.ids : null),
+    // 호스트의 readLinks 와 같다. 주 화면은 p1(마인드맵)이다
+    readLinks: async (p) => ({ ok: true, ...(await w.reads.readScreenLinks(w.human, 'p1', typeof p?.record === 'string' ? p.record : null)) }),
     capabilities: async () => ({ edit: true, selection: true, conceptSelection: true, output: ['html', 'svg'], ...(opts.caps ?? {}) }),
     applyOperation: async (req) => w.engine.apply(w.human, { requestId: `ui-${Math.random()}`, ...req }),
     shareSelection: async () => ({ ok: true, selection: `sel${(selSeq += 1)}` }),
@@ -1184,4 +1187,184 @@ test('language 가 "ko" 면 화면이 만드는 글이 한국어로 보이고, �
     await en.press(en.el('picked'), 'Delete');
     assert.equal(en.el('toast').textContent, 'Deleting (n2) 인물 also deletes 2 nodes under it and 1 connecting line. Press again to delete');
   }
+});
+
+/** 스토리 화면(p2)을 더해 장면 둘을 두고, p1 의 from 에서 그 장면들로 링크(lnk1)를 건다. to 는 편집 화면을 옮긴다. */
+async function linkScenes(w: World, from: string) {
+  let n = 0;
+  const rid = () => `link-${(n += 1)}`;
+  const to = async (instance: string) => assert.equal((await new Switches(w.engine).propose(w.human, { requestId: rid(), base: await w.latest(), to: instance })).ok, true);
+  const added = (await w.engine.addInstance(w.human, { requestId: rid(), base: await w.latest(), package: story.manifest.id, title: 'Novel' })) as unknown as { ok: boolean; instance: string };
+  assert.equal(added.ok, true, JSON.stringify(added));
+  const p2 = added.instance;
+  await to(p2);
+  const scenes = ok(await w.apply(w.ai, await w.latest(), [
+    { op: 'row.add', as: '$a', input: { list: 'scene', lines: ['Younghee arrives at the river'] } },
+    { op: 'row.add', as: '$b', input: { list: 'scene', lines: ['<b>Chulsoo</b> leaves'] } },
+  ], { instance: p2 })).ids as Record<string, string>;
+  await to('p1');
+  ok(await w.apply(w.ai, await w.latest(), [{ op: 'core.link.add', input: { from, targets: [scenes.$a, scenes.$b], label: 'Scenes' } }]));
+  /** 첫 장면의 제목을 바꾼다. */
+  const retitle = async (title: string) => {
+    await to(p2);
+    ok(await w.apply(w.ai, await w.latest(), [{ op: 'row.update', input: { row: scenes.$a, title } }], { instance: p2 }));
+    await to('p1');
+  };
+  return { retitle };
+}
+
+const linkMarks = (n: unknown) => findAll(n, (e) => e.attrs.has('data-link-mark'));
+
+test('링크: 링크가 있는 노드에만 작은 표시가 있고, 누르면 노드 옆에 다른 화면의 글이 뜨며, 바뀌면 다시 읽고, 링크를 지우면 칸과 표시가 없어진다', async () => {
+  const t = await setup({ story: true, caps: { links: true } });
+  const { retitle } = await linkScenes(t.w, 'n4');
+  const before = t.get('lay');
+  await t.emit({ event: 'change', rev: null });
+  assert.deepEqual(t.get('lay'), before, '배치는 링크와 상관없이 같다');
+  const marks = () => linkMarks(t.el('world'));
+  const pop = t.el('linkPop');
+  assert.deepEqual(marks().map((e) => e.attrs.get('data-link-mark')), ['n4'], '링크가 있는 노드에만 표시');
+  assert.equal(marks()[0].attrs.get('aria-label'), 'Show the linked records: Scenes: Novel: 2 records');
+  assert.equal(pop.children.length, 0);
+  // 실제 브라우저처럼 누름(pointerdown)이 먼저 오고 click 이 온다. 둘 다 표시에서 멈춰 고르기와 끌기가 시작되지 않는다
+  const clickMark = async () => {
+    let stopped = 0;
+    const ev = { button: 0, stopPropagation() { stopped += 1; } };
+    marks()[0].handlers.get('pointerdown')!(ev);
+    marks()[0].handlers.get('click')!(ev);
+    assert.equal(stopped, 2);
+    await t.settle();
+  };
+  await clickMark();
+  assert.equal(pop.hidden, false);
+  assert.match(text(pop), /Scenes/);
+  assert.match(text(pop), /Younghee arrives at the river/);
+  assert.match(text(pop), /<b>Chulsoo<\/b> leaves/, '글은 HTML 로 읽지 않고 글 그대로 넣는다');
+  assert.equal(findAll(pop, (e) => e.tag === 'b').length, 0);
+  assert.equal(marks()[0].attrs.get('aria-expanded'), 'true');
+  assert.deepEqual(t.get('selNodes'), []);
+  assert.equal(t.get('press'), null);
+
+  // 대상이 바뀌면 열린 칸이 새 글을 보인다. 내용이 같으면 다시 만들지 않아 읽던 곳이 남는다
+  await retitle('River arrival');
+  await t.emit({ event: 'change', rev: null });
+  assert.match(text(pop), /River arrival/);
+  const same = pop.children[0];
+  t.run('render()');
+  assert.equal(pop.children[0], same);
+
+  // 칸의 머리를 누르면 그 링크만 접힌다. 표시를 다시 누르면 닫힌다
+  findAll(pop, (e) => e.className === 'aic-links-head')[0].handlers.get('click')!({ stopPropagation() {} });
+  assert.match(text(pop), /Scenes/);
+  assert.doesNotMatch(text(pop), /River arrival/);
+  await clickMark();
+  assert.equal(pop.hidden, true);
+  assert.equal(marks()[0].attrs.get('aria-expanded'), 'false');
+  assert.deepEqual(t.ops(), [], '읽기만 한다');
+
+  await clickMark();
+  ok(await t.w.apply(t.w.ai, await t.w.latest(), [{ op: 'core.link.remove', input: { link: 'lnk1' } }]));
+  await t.emit({ event: 'change', rev: null });
+  assert.equal(marks().length, 0);
+  assert.equal(pop.hidden, true);
+});
+
+test('링크 칸: 그림을 옮기고 확대하면 노드를 따라가되 그림 칸 안에 있고, 바깥을 누르거나 Esc 를 누르거나 노드가 접히면 닫힌다', async () => {
+  const t = await setup({ story: true, caps: { links: true } });
+  await linkScenes(t.w, 'n4');
+  await t.emit({ event: 'change', rev: null });
+  const pop = t.el('linkPop');
+  const canvas = t.el('canvas');
+  Object.assign(pop, { offsetWidth: 380, offsetHeight: 200 });
+  const open = async () => {
+    linkMarks(t.el('world'))[0].handlers.get('click')!({ stopPropagation() {} });
+    await t.settle();
+    assert.equal(pop.hidden, false);
+  };
+  const at = () => ({ x: parseFloat(pop.style.left), y: parseFloat(pop.style.top) });
+  const inside = () => { const p = at(); assert.ok(p.x >= 0 && p.x + 380 <= 1000 && p.y >= 0 && p.y + 200 <= 700, JSON.stringify(p)); };
+  await open();
+  inside();
+  // 노드 상자를 가리지 않고 옆에 있다
+  const b = t.box('n4');
+  const c = t.client(b.x, b.y);
+  const r = t.client(b.x + b.w, b.y + b.h);
+  assert.ok(at().x >= r.clientX || at().x + 380 <= c.clientX, '노드 옆');
+
+  // 빈 곳을 끌어 그림을 옮기면 칸이 따라오고 닫히지 않는다
+  const p0 = at();
+  const none = { tagName: 'svg' };
+  canvas.handlers.get('pointerdown')!({ button: 0, pointerId: 1, clientX: 500, clientY: 300, target: canvas });
+  canvas.handlers.get('pointermove')!({ clientX: 480, clientY: 330 });
+  canvas.handlers.get('pointerup')!({ clientX: 480, clientY: 330, target: none });
+  t.docHandlers.get('click')!({ target: canvas });
+  assert.deepEqual([Math.round(at().x - p0.x), Math.round(at().y - p0.y)], [-20, 30]);
+  assert.equal(pop.hidden, false);
+  // 확대해도, 노드가 끝에 가도 그림 칸 안이다. 노드가 보이는 곳을 벗어나면 감추고 돌아오면 다시 보인다
+  t.run('zoomCenter(1.25)');
+  inside();
+  t.run("view = { k: 1, tx: 980 - boxById.get('n4').x, ty: 690 - boxById.get('n4').y }; applyView()");
+  assert.equal(pop.hidden, false);
+  inside();
+  t.run('view = { k: 1, tx: 5000, ty: 0 }; applyView()');
+  assert.equal(pop.hidden, true);
+  t.run('viewTouched = false; render()');
+  assert.equal(pop.hidden, false);
+
+  // 확대 버튼을 누르는 것은 닫지 않고, 다른 버튼이나 칸 밖을 누르면 닫는다
+  t.docHandlers.get('click')!({ target: { closest: () => ({}) } });
+  assert.equal(pop.hidden, false);
+  t.docHandlers.get('click')!({ target: { closest: () => null } });
+  assert.equal(pop.hidden, true);
+  await open();
+  canvas.handlers.get('pointerdown')!({ button: 0, pointerId: 1, clientX: 5, clientY: 5, target: canvas });
+  canvas.handlers.get('pointerup')!({ clientX: 5, clientY: 5, target: canvas });
+  assert.equal(pop.hidden, true, '빈 곳 누르기');
+  // 노드를 누르면 닫히고 고르기는 그대로 된다
+  await open();
+  const tap = { button: 0, pointerId: 1, clientX: 5, clientY: 5, stopPropagation() {} };
+  t.nodeEl('n2').handlers.get('pointerdown')!(tap);
+  canvas.handlers.get('pointerup')!({ ...tap, timeStamp: 10 });
+  assert.equal(pop.hidden, true, '노드 누르기');
+  assert.deepEqual(t.get('selNodes'), ['n2']);
+  // Esc 는 칸을 먼저 닫고 고른 것은 남긴다
+  await open();
+  t.docHandlers.get('keydown')!({ key: 'Escape', target: { tagName: 'DIV' }, preventDefault() {} });
+  assert.equal(pop.hidden, true);
+  assert.deepEqual(t.get('selNodes'), ['n2']);
+  // 노드가 접힌 곳 아래로 들어가면 닫는다
+  await open();
+  t.run("toggleCollapse('n2')");
+  assert.equal(pop.hidden, true);
+  assert.equal(t.get('linkPop'), null);
+});
+
+test('링크: 읽기만 하는 보기에서도 보이고, 저장하는 SVG 와 HTML 과 녹화의 그림에는 표시와 글이 들어가지 않는다', async () => {
+  const t = await setup({ story: true, caps: { links: true, edit: false, conceptSelection: false, language: 'ko' } });
+  await linkScenes(t.w, 'n4');
+  ok(await t.w.apply(t.w.ai, await t.w.latest(), [{ op: 'recording.add', input: { name: 'r', start: { folded: [] }, events: [{ at: 500, do: 'fold', node: 'n2' }] } }]));
+  await t.emit({ event: 'change', rev: null });
+  linkMarks(t.el('world'))[0].handlers.get('click')!({ stopPropagation() {} });
+  await t.settle();
+  assert.match(text(t.el('linkPop')), /Younghee arrives/);
+  assert.equal(linkMarks(t.el('world'))[0].attrs.get('aria-label'), '링크한 record 감추기: Scenes: Novel: record 2개');
+  t.run(`openPlayer('recording', 'rec1')`);
+  const snap = await t.w.tx(async (x) => pluginSnapshot(await t.w.engine.history.view(x, t.w.human.participant)));
+  const file = (format: string) => {
+    const out = runner.call(mindmap, 'renderOutput' as 'describe', [snap, { format }] as never) as any;
+    return String(out.content ?? out.text ?? out.body);
+  };
+  for (const out of [String(t.run('playing.svg')), file('svg'), file('html')]) {
+    assert.match(out, /주인공/);
+    assert.doesNotMatch(out, /link-mark|linkPop|Scenes|Younghee/);
+  }
+});
+
+test('링크: capabilities 에 links 가 없는 호스트에는 readLinks 를 묻지 않고 아무것도 보이지 않는다', async () => {
+  const t = await setup({ story: true });
+  await linkScenes(t.w, 'n4');
+  await t.emit({ event: 'change', rev: null });
+  assert.equal(t.calls.filter((c) => c.method === 'readLinks').length, 0);
+  assert.equal(linkMarks(t.el('world')).length, 0);
+  assert.equal(t.el('linkPop').hidden, true);
 });

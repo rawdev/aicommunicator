@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { animatedSvg, sequenceFromRecording } from '@aic/plugin-sdk/sequence';
-import { pluginSnapshot } from '../../core/src/index.ts';
-import { ok, runner, world, type World } from '../../../tests/conformance/helpers.ts';
+import { pluginSnapshot, Switches } from '../../core/src/index.ts';
+import { ok, runner, story, world, type World } from '../../../tests/conformance/helpers.ts';
 import { taskPictureParts } from './picture.js';
 import { plan } from './load.ts';
 
@@ -63,9 +63,9 @@ function fakeStorage(storage: Map<string, string> | 'throws') {
   return { getItem: (k: string) => storage.get(k) ?? null, setItem: (k: string, v: string) => { storage.set(k, String(v)); }, removeItem: (k: string) => { storage.delete(k); } };
 }
 
-/** storage 를 빼면 localStorage 가 아예 없는 환경이다(이름을 읽으면 ReferenceError). */
-async function setup(opts: { caps?: Record<string, unknown>; storage?: Map<string, string> | 'throws' } = {}) {
-  const w = await world('sqlite::memory:', [plan]);
+/** storage 를 빼면 localStorage 가 아예 없는 환경이다(이름을 읽으면 ReferenceError). story 면 스토리 플러그인도 실어 링크의 대상이 있는 다른 화면을 만든다. */
+async function setup(opts: { caps?: Record<string, unknown>; storage?: Map<string, string> | 'throws'; story?: boolean } = {}) {
+  const w = await world('sqlite::memory:', opts.story ? [plan, story] : [plan]);
   const seeded = ok(await w.apply(w.ai, w.first, [
     { op: 'task.add', as: '$목표', input: { title: '첫 화면을 공개한다', conditions: '한 주 안에' } },
     { op: 'task.add', as: '$만들기', input: { parent: '$목표', title: '만든다', status: 'doing' } },
@@ -94,6 +94,8 @@ async function setup(opts: { caps?: Record<string, unknown>; storage?: Map<strin
       ops.push(JSON.parse(JSON.stringify(req.steps)));
       return w.engine.apply(w.human, { requestId: `ui-${Math.random()}`, ...req });
     },
+    // 호스트의 readLinks 와 같다. 주 화면은 p1(작업 트리)이다
+    readLinks: async (p) => ({ ok: true, ...(await w.reads.readScreenLinks(w.human, 'p1', typeof p?.record === 'string' ? p.record : null)) }),
     capabilities: async () => ({ edit: true, selection: true, ...(opts.caps ?? {}) }),
   };
   parent.postMessage = (msg: Record<string, unknown>) => {
@@ -864,5 +866,105 @@ test('capabilities 의 language 가 ko 면 화면 글이 한국어로 보이고,
     } finally {
       await closeAll(e.w);
     }
+  }
+});
+
+/** 스토리 화면(p2)을 더해 장면 둘을 두고, p1 의 from 에서 그 장면들로 링크(lnk1)를 건다. to 는 편집 화면을 옮긴다. */
+async function linkScenes(w: World, from: string) {
+  let n = 0;
+  const rid = () => `link-${(n += 1)}`;
+  const to = async (instance: string) => assert.equal((await new Switches(w.engine).propose(w.human, { requestId: rid(), base: await w.latest(), to: instance })).ok, true);
+  const added = (await w.engine.addInstance(w.human, { requestId: rid(), base: await w.latest(), package: story.manifest.id, title: 'Novel' })) as unknown as { ok: boolean; instance: string };
+  assert.equal(added.ok, true, JSON.stringify(added));
+  const p2 = added.instance;
+  await to(p2);
+  const scenes = ok(await w.apply(w.ai, await w.latest(), [
+    { op: 'row.add', as: '$a', input: { list: 'scene', lines: ['Younghee arrives at the river'] } },
+    { op: 'row.add', as: '$b', input: { list: 'scene', lines: ['<b>Chulsoo</b> leaves'] } },
+  ], { instance: p2 })).ids as Record<string, string>;
+  await to('p1');
+  ok(await w.apply(w.ai, await w.latest(), [{ op: 'core.link.add', input: { from, targets: [scenes.$a, scenes.$b], label: 'Scenes' } }]));
+  /** 첫 장면의 제목을 바꾼다. */
+  const retitle = async (title: string) => {
+    await to(p2);
+    ok(await w.apply(w.ai, await w.latest(), [{ op: 'row.update', input: { row: scenes.$a, title } }], { instance: p2 }));
+    await to('p1');
+  };
+  return { retitle };
+}
+
+const linkMarks = (n: unknown) => findAll(n, (e) => e.getAttribute('data-link-mark') !== null);
+
+test('링크(트리와 같다): 링크가 있는 가지에만 표시가 있고, 누르면 다른 화면의 글을 가지 아래에 펴며, 바뀌면 다시 읽고, 링크를 지우면 표시가 없어진다', async () => {
+  const t = await setup({ story: true, caps: { links: true } });
+  try {
+    const { retitle } = await linkScenes(t.w, t.ids.$알리기);
+    await t.refresh();
+    const marks = () => linkMarks(t.stage());
+    assert.deepEqual(marks().map((e) => e.getAttribute('data-link-mark')), [t.ids.$알리기], '링크가 있는 가지에만 표시');
+    assert.match(marks()[0].getAttribute('aria-label')!, /Show the linked records: Scenes: Novel: 2 records/);
+    assert.match(marks()[0].innerHTML, /^<svg/);
+    assert.doesNotMatch(text(t.stage()), /Younghee arrives/, '누르기 전에는 글이 없다');
+    const mark = (e: FakeEl) => e.getAttribute('data-link-mark') === t.ids.$알리기;
+    await t.press(mark, '링크 표시');
+    const li = () => findAll(t.stage(), (e) => e.getAttribute('data-node') === t.ids.$알리기)[0];
+    assert.match(text(li()), /Scenes/, '그 가지 아래에 펴진다');
+    assert.match(text(li()), /Younghee arrives at the river/);
+    assert.match(text(li()), /<b>Chulsoo<\/b> leaves/, '글은 HTML 로 읽지 않고 글 그대로 넣는다');
+    assert.equal(findAll(li(), (e) => e.tag === 'b').length, 0);
+    assert.equal(marks()[0].getAttribute('aria-expanded'), 'true');
+
+    await retitle('River arrival');
+    await t.refresh();
+    assert.match(text(li()), /River arrival/, '대상이 바뀌면 새 글을 보인다');
+
+    // 칸의 머리를 누르면 그 링크만 접힌다. 표시를 다시 누르면 칸이 모두 닫힌다
+    await t.press((e) => e.className === 'aic-links-head', '링크 칸 머리');
+    assert.match(text(li()), /Scenes/);
+    assert.doesNotMatch(text(li()), /River arrival/);
+    await t.press(mark, '링크 표시');
+    assert.doesNotMatch(text(li()), /Scenes/);
+    // 읽기만 하는 일이다. 작업을 바꾸거나 가지를 고르지 않는다
+    assert.deepEqual(t.ops, []);
+    assert.equal(t.run('picked.size'), 0);
+
+    ok(await t.w.apply(t.w.ai, await t.w.latest(), [{ op: 'core.link.remove', input: { link: 'lnk1' } }]));
+    await t.refresh();
+    assert.equal(marks().length, 0);
+  } finally {
+    await closeAll(t.w);
+  }
+});
+
+test('링크: 읽기만 하는 보기에서도 보이고, 저장하는 그림과 녹화의 그림에는 표시와 글이 들어가지 않는다', async () => {
+  const t = await setup({ story: true, caps: { links: true, edit: false, selection: false, language: 'ko' } });
+  try {
+    await linkScenes(t.w, t.ids.$알리기);
+    ok(await t.w.apply(t.w.ai, await t.w.latest(), [{ op: 'recording.add', input: { name: 'r', start: { folded: [] }, events: [{ at: 500, do: 'fold', node: t.ids.$만들기 }] } }]));
+    await t.refresh();
+    await t.press((e) => e.getAttribute('data-link-mark') === t.ids.$알리기, '링크 표시');
+    assert.match(text(t.stage()), /Younghee arrives/);
+    assert.match(linkMarks(t.stage())[0].getAttribute('aria-label')!, /링크한 record 감추기: Scenes: Novel: record 2개/);
+    t.run(`openPlayer('recording', 'rec1')`);
+    const moving = String(t.run('playing.svg'));
+    const file = runner.call(plan, 'renderOutput' as 'describe', [await humanSnap(t.w), { format: 'svg' }] as never) as any;
+    for (const svg of [moving, String(file.content ?? file.text ?? file.body)]) {
+      assert.match(svg, /알린다/);
+      assert.doesNotMatch(svg, /link-mark|Scenes|Younghee/);
+    }
+  } finally {
+    await closeAll(t.w);
+  }
+});
+
+test('링크: capabilities 에 links 가 없는 호스트에는 readLinks 를 묻지 않고 아무것도 보이지 않는다', async () => {
+  const t = await setup({ story: true });
+  try {
+    await linkScenes(t.w, t.ids.$알리기);
+    await t.refresh();
+    assert.equal(t.calls.filter((c) => c.method === 'readLinks').length, 0);
+    assert.equal(linkMarks(t.stage()).length, 0);
+  } finally {
+    await closeAll(t.w);
   }
 });

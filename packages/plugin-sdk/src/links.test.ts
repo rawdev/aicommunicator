@@ -130,7 +130,7 @@ test('표시 사이는 import, export, document 없이 혼자 돌고, 화면 파
   const ctx = vm.createContext({});
   vm.runInContext(`${body}\nglobalThis.out = linksCountLine({ screens: [{ title: 'A', targets: ['x'] }] });`, ctx);
   assert.equal(ctx.out, 'A: 1 record');
-  for (const plugin of ['plugin-tree']) {
+  for (const plugin of ['plugin-tree', 'plugin-mindmap', 'plugin-plan']) {
     const ui = fs.readFileSync(path.join(here, '../..', plugin, 'ui/index.html'), 'utf8');
     assert.equal(cut(ui), body, `${plugin} 의 ui/index.html 이 다르다. node packages/${plugin}/build.mjs 로 다시 넣는다`);
   }
