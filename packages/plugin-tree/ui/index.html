@@ -86,12 +86,14 @@
   .link-mark svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
   .link-mark[aria-expanded="true"] { box-shadow: inset 0 0 0 1px var(--accent); }
   .links { display: grid; gap: 4px; margin: 2px 0 6px 46px; max-width: 760px; }
-  .tools { flex: none; display: flex; gap: 1px; align-items: flex-start; }
+  /* 제목·표시와 같은 줄에 들어갈 때만 도구를 오른쪽에 둔다. 좁으면 묶음이 다음 줄로 내려간다. */
+  .row-controls { flex: 0 0 auto; min-width: 0; max-width: 100%; margin-inline-start: auto; display: flex; gap: 6px; align-items: flex-start; }
+  .tools { min-width: 0; display: flex; flex-wrap: wrap; gap: 1px; align-items: flex-start; }
   /* 노드 번호와 스티커의 메모 번호는 AI 에게 말할 때만 쓰므로 가리킬 때만 보인다 */
   @media (hover: hover) {
-    .tools, .mini, .nid, .sticker .ref { opacity: 0; transition: opacity .1s; }
-    .row:hover > .tools, .row:focus-within > .tools, .has-mini:hover .mini, .has-mini:focus-within .mini,
-    .row:hover > .nid, .row:focus-within > .nid, .sticker:hover .ref, .sticker:focus-within .ref { opacity: 1; }
+    .row-controls, .mini, .sticker .ref { opacity: 0; transition: opacity .1s; }
+    .row:hover > .row-main > .row-controls, .row:focus-within > .row-main > .row-controls,
+    .has-mini:hover .mini, .has-mini:focus-within .mini, .sticker:hover .ref, .sticker:focus-within .ref { opacity: 1; }
   }
   .item { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; padding: 1px 0; overflow-wrap: anywhere; }
   .empty { color: var(--muted); font-size: 14px; }
@@ -219,8 +221,7 @@
   }
   /* 마우스가 없는 좁은 화면에서만 늘 보이는 도구를 이름 아래 줄로 내린다. 마우스가 있으면 도구는 가리킬 때만 보인다 */
   @media (max-width: 900px) and (hover: none) {
-    .row { flex-wrap: wrap; }
-    .row > .tools { flex: 0 0 100%; flex-wrap: wrap; padding-left: 24px; }
+    .row-controls { flex-basis: 100%; margin-inline-start: 0; }
   }
   /* 아주 좁은 휴대폰 너비에서만 들여쓰기를 줄인다 */
   @media (max-width: 420px) {
@@ -2639,21 +2640,23 @@ function render() {
         hiddenStickers ? el('span', { class: 'badge note', title: tr('Stickers on collapsed nodes below') }, hiddenStickers === 1 ? tr('{n} sticker collapsed', { n: 1 }) : tr('{n} stickers collapsed', { n: hiddenStickers })) : null,
         hiddenChange ? el('span', { class: 'badge hidden-change', title: tr('Collapsed nodes or stickers below have changes that are not confirmed yet') }, tr('changed below')) : null,
         beforeToggle(t.id),
-      ),
-      el('span', { class: 'nid' }, t.id),
-      el('div', { class: 'tools' },
-        rec ? btn(tr('Focus here'), () => recordFocus(t.id), 'icon', { title: tr('Focus here: the recording moves the view to this node and the nodes shown under it') }) : null,
-        readOnly ? null : btn(tr('+ Node'), () => { expanded.add(t.id); startEdit({ key: key('child'), values: {}, build: (v) => {
-          const title = (v.title ?? '').trim();
-          return title ? [{ op: 'node.add', input: { parent: t.id, title } }] : [];
-        } }); }, 'icon', { title: tr('Add a node below') }),
-        readOnly ? null : btn(tr('+ Sticker'), () => askSticker(t.id, key('sticker'), t.title), 'icon', { title: tr('Add a sticker to this node. You are asked first whether to write a new memo or pick one from the memo box') }),
-        readOnly ? null : btn(tr('Rename'), () => startRename(t), 'icon', { title: tr('Rename this node. You can also double-click the name or press F2') }),
-        !readOnly && !isRoot && i > 0 ? btn('↑', () => send([{ op: 'node.move', input: { node: t.id, parent: t.parent, after: i > 1 ? siblings[i - 2].id : null } }]), 'icon', { 'aria-label': tr('Move up'), title: tr('Move up') }) : null,
-        !readOnly && !isRoot && i < siblings.length - 1 ? btn('↓', () => send([{ op: 'node.move', input: { node: t.id, parent: t.parent, after: siblings[i + 1].id } }]), 'icon', { 'aria-label': tr('Move down'), title: tr('Move down') }) : null,
-        !readOnly && !isRoot && m.node.get(t.parent)?.parent !== null && m.node.get(t.parent)?.parent !== undefined
-          ? btn('←', () => send([{ op: 'node.move', input: { node: t.id, parent: m.node.get(t.parent).parent, after: t.parent } }]), 'icon', { 'aria-label': tr('Move out one level'), title: tr('Move out one level') }) : null,
-        readOnly || isRoot ? null : deleteButton(key('del'), tr('Remove node'), () => send([{ op: 'node.remove', input: { node: t.id } }])),
+        el('div', { class: 'row-controls' },
+          el('span', { class: 'nid' }, t.id),
+          el('div', { class: 'tools' },
+            rec ? btn(tr('Focus here'), () => recordFocus(t.id), 'icon', { title: tr('Focus here: the recording moves the view to this node and the nodes shown under it') }) : null,
+            readOnly ? null : btn(tr('+ Node'), () => { expanded.add(t.id); startEdit({ key: key('child'), values: {}, build: (v) => {
+              const title = (v.title ?? '').trim();
+              return title ? [{ op: 'node.add', input: { parent: t.id, title } }] : [];
+            } }); }, 'icon', { title: tr('Add a node below') }),
+            readOnly ? null : btn(tr('+ Sticker'), () => askSticker(t.id, key('sticker'), t.title), 'icon', { title: tr('Add a sticker to this node. You are asked first whether to write a new memo or pick one from the memo box') }),
+            readOnly ? null : btn(tr('Rename'), () => startRename(t), 'icon', { title: tr('Rename this node. You can also double-click the name or press F2') }),
+            !readOnly && !isRoot && i > 0 ? btn('↑', () => send([{ op: 'node.move', input: { node: t.id, parent: t.parent, after: i > 1 ? siblings[i - 2].id : null } }]), 'icon', { 'aria-label': tr('Move up'), title: tr('Move up') }) : null,
+            !readOnly && !isRoot && i < siblings.length - 1 ? btn('↓', () => send([{ op: 'node.move', input: { node: t.id, parent: t.parent, after: siblings[i + 1].id } }]), 'icon', { 'aria-label': tr('Move down'), title: tr('Move down') }) : null,
+            !readOnly && !isRoot && m.node.get(t.parent)?.parent !== null && m.node.get(t.parent)?.parent !== undefined
+              ? btn('←', () => send([{ op: 'node.move', input: { node: t.id, parent: m.node.get(t.parent).parent, after: t.parent } }]), 'icon', { 'aria-label': tr('Move out one level'), title: tr('Move out one level') }) : null,
+            readOnly || isRoot ? null : deleteButton(key('del'), tr('Remove node'), () => send([{ op: 'node.remove', input: { node: t.id } }])),
+          ),
+        ),
       ),
     );
     // 위에서부터 그리므로 처음 만나는 보인 줄이 맨 위의 것이다

@@ -297,9 +297,9 @@ test('describeSelection: 고른 스티커의 메모 id, 붙은 노드와 경로,
   assert.ok(checkDeterministic(() => callExtra('describeSelection', [st, { selection: selection({ nodes: [s.$알림], stickers: [sa, sb] }), redrawn: null }]), (v) => JSON.stringify(v)));
 });
 
-test('aiGuide 와 버전: 사람이 스티커도 고른다고 알리고, 0.6.0 이다', () => {
+test('aiGuide 와 버전: 사람이 스티커도 고른다고 알리고, 0.6.1 이다', () => {
   const d = runner.call(tree, 'describe', []) as { aiGuide: string; version: string };
-  assert.equal(d.version, '0.6.0');
+  assert.equal(d.version, '0.6.1');
   assert.match(d.aiGuide, /When the person selects nodes or stickers on the screen and sends them with words, read them with read_selection\./);
   assert.match(d.aiGuide, /A selected sticker gives its memo id and its node; read the memo text with read_memos\./);
 });
