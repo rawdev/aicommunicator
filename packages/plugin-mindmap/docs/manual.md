@@ -73,6 +73,7 @@ Connecting lines
 - The id is in parentheses. The square brackets show only the side and a color that a person or the AI gave. Colors the screen assigns by order do not appear.
 - A sticker line has only the memo id. The memo text is in the memo box part of the same response.
 - When there are many nodes, give a node id in `scope` to narrow the read. You get that node and everything under it, the names of the nodes above it up to the center, and the connecting lines and stickers on them.
+- `scope` also takes the id of a connecting line, and one list can mix both. You get its name and, for both end nodes, the name and the nodes above, without the nodes under them. A line that a node in the list already shows is not repeated. Other ids (stickers, playback sequences and recordings) are rejected. A link between records (`core.link.add`) can point to the same ids.
 - Stickers left on deleted nodes appear separately at the end of the text.
 - A full read ends with the playback sequences and the recordings, if there are any. A narrowed read leaves them out.
 

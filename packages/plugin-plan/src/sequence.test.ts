@@ -100,7 +100,7 @@ test('재생 순서의 거절: 공통 모듈의 영어 문장을 그대로 돌�
   assert.match(gone.summary, /Branch removed \(t3\)/);
   assert.match(gone.summary, /Skipped because the branch does not exist: start \(t99\), step 1 \(t3\)/);
   // 재생 순서 id 로 좁혀 읽지 않는다
-  await assert.rejects(w.reads.readConcept(w.ai, { target: 'sq1' }), /must be a branch id/);
+  await assert.rejects(w.reads.readConcept(w.ai, { target: 'sq1' }), /takes the ids of branches .* sq1 is a sequence/);
   assert.deepEqual(await w.rebuild(), { ok: true, differences: [] });
 });
 

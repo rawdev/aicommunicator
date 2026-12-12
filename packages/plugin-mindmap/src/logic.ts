@@ -676,16 +676,27 @@ function validate(candidate: S, changed: string[]): Violation[] {
   return out;
 }
 
-/** 범위의 노드 id. 없으면 null(전체). */
-function nodeScope(s: S, scope: Scope | null): string[] | null {
+/** 좁혀 읽을 것. links 는 노드의 글에 나오지 않아 따로 적는 연결선이다(rawdev 2026-12-12). */
+interface Narrow {
+  nodes: string[];
+  links: string[];
+}
+/** 범위의 id 를 노드와 연결선으로 나눈다. 없으면 null(전체). */
+function narrowOf(s: S, scope: Scope | null): Narrow | null {
   const ids = scope?.targets ?? (scope?.target !== undefined ? [scope.target] : null);
   if (ids === null) return null;
   for (const id of ids) {
     const r = s.records[id];
-    if (!r) throw new Reject('TARGET_NOT_FOUND', `Cannot find node ${id}`);
-    if (r.type !== 'node') throw new Reject('INVALID_INPUT', `The scope for a narrowed read must be a node id. ${id} is a ${r.type}`);
+    if (!r) throw new Reject('TARGET_NOT_FOUND', `Cannot find ${id} in this mind map`);
+    if (r.type !== 'node' && r.type !== 'link') {
+      throw new Reject('INVALID_INPUT', `The scope of a narrowed read takes the ids of nodes (n1) and connecting lines (ln1). ${id} is a ${r.type}. ${r.type === 'sticker' ? 'Read its node' : 'A full read shows it'}`);
+    }
   }
-  return ids;
+  if (ids.every((id) => s.records[id].type === 'node')) return { nodes: ids, links: [] };
+  const once = [...new Set(ids)];
+  const nodes = once.filter((id) => s.records[id].type === 'node');
+  const shown = new Set(nodes.length ? scopeRecords(s, nodes) : []);
+  return { nodes, links: once.filter((id) => s.records[id].type === 'link' && !shown.has(id)) };
 }
 
 interface View {
@@ -756,9 +767,28 @@ function recordingLines(s: S, id: string, c: RecordingContent, mark = ''): strin
 const sequencesOf = (s: S) => all(s, 'sequence').sort(byIdNumber);
 const recordingsOf = (s: S) => all(s, 'recording').sort(byIdNumber);
 
-function conceptText(s: S, ids: string[] | null, mine: PendingChange[]): string {
+type Star = (id: string) => string;
+/** 아직 합치지 않은 내 변경에 붙이는 표시. */
+function starOf(mine: PendingChange[]): Star {
   const starred = new Set(mine.flatMap((m) => m.changes.filter((c) => c.after !== null).map((c) => c.record)));
-  const star = (id: string) => (starred.has(id) ? ' *' : '');
+  return (id) => (starred.has(id) ? ' *' : '');
+}
+
+/** 따로 준 연결선. 두 끝은 이름과 위 노드의 이름만 적고 아래 노드는 적지 않는다. */
+function linksText(s: S, ids: string[], star: Star): string {
+  const end = (id: string) => {
+    const up = ancestors(s, id).map((x) => node(s, x).title);
+    return `${label(s, id)}${up.length ? `, under ${up.join(' > ')}` : ''}`;
+  };
+  const lines = ['Connecting lines read'];
+  for (const id of ids) {
+    const c = link(s.records[id]);
+    lines.push(`- (${id})${star(id)} ${c.label || '(no name)'}`, `  From ${end(c.from)}`, `  To ${end(c.to)}`);
+  }
+  return lines.join('\n');
+}
+
+function conceptText(s: S, ids: string[] | null, star: Star): string {
   const root = rootOf(s);
   if (!root) return 'The mind map is empty. Write the topic the person gave in the center with node.add (without parent).';
   const v = viewOf(s, ids);
@@ -831,14 +861,28 @@ function screenData(s: S): ScreenData {
   };
 }
 
-function project(s: S, scope: Scope | null, mine: PendingChange[]): ProjectResult {
-  const ids = nodeScope(s, scope);
+/** 좁혀 읽은 글과 그 이름, 글에 나온 record. 노드만 준 읽기는 links 가 비어 노드의 글 그대로다. */
+function narrowRead(s: S, n: Narrow, star: Star): { text: string; scopeLabel: string; records: string[] } {
+  // 범위가 빈 목록이면 이전처럼 노드가 없는 글이다
+  const nodes = n.nodes.length > 0 || n.links.length === 0;
+  const names = [
+    nodes ? `node ${n.nodes.join(', ')} and everything under it, the nodes above it up to the center, and the connecting lines and stickers on them` : '',
+    n.links.length ? `connecting line${n.links.length === 1 ? '' : 's'} ${n.links.join(', ')} with the names of both end nodes` : '',
+  ].filter(Boolean);
   return {
-    text: conceptText(s, ids, mine),
-    scopeLabel: ids ? `Read node ${ids.join(', ')} and everything under it, the nodes above it up to the center, and the connecting lines and stickers on them` : 'Read everything',
+    text: [...(nodes ? [conceptText(s, n.nodes, star)] : []), ...(n.links.length ? [linksText(s, n.links, star)] : [])].join('\n\n'),
+    scopeLabel: `Read ${names.join('; ')}`,
+    records: [...(nodes ? scopeRecords(s, n.nodes) : []), ...n.links],
+  };
+}
+
+function project(s: S, scope: Scope | null, mine: PendingChange[]): ProjectResult {
+  const n = narrowOf(s, scope);
+  const star = starOf(mine);
+  return {
+    ...(n ? narrowRead(s, n, star) : { text: conceptText(s, null, star), scopeLabel: 'Read everything' }),
     // 화면은 한 번에 받아 그림을 그린다. 좁혀 읽어도 JSON 은 전체다
     json: screenData(s),
-    ...(ids ? { records: scopeRecords(s, ids) } : {}),
   };
 }
 
@@ -1413,7 +1457,7 @@ const AI_GUIDE = [
   'When two nodes on different branches are related, draw a connecting line with link.add and write the relation briefly in label. A parent and its child are already joined, so do not draw a connecting line between them. Two nodes can have only one connecting line between them.',
   'Deleting a node also deletes the nodes under it and the connecting lines that touch them. Ask the person before you delete a node the person made. Stickers that were on a deleted node remain and point to the deleted node. If a sticker is still useful, move it to another node with sticker.attach. If not, ask the person and remove it.',
   'When the person selects nodes or connecting lines in the picture and sends them with words, read them with read_selection. The description is the picture the person sees now, so it includes what the person has just created or moved. If a node was folded when the person selected it, the person spoke without seeing the nodes under it.',
-  'For a narrowed read, use a node id in scope. You get that node and everything under it, the nodes above it up to the center, and the connecting lines and stickers on them.',
+  'For a narrowed read, use a node id in scope. You get that node and everything under it, the nodes above it up to the center, and the connecting lines and stickers on them. scope also takes the id of a connecting line (its name and both end nodes), mixed with node ids, and core.link.add can point to the same ids.',
   'The mind map can also play by itself. A playback sequence is a list of steps (unfold, fold, move the view, wait), and it is saved as a moving SVG file to put in a slide. The person records on the screen what to unfold, fold and zoom, and sends you the recording; you read it with read_selection and write a playback sequence with sequence.add so that it plays smoothly. You can also write one from the words of the person alone. In a sequence, "folded" and the node of unfold and fold are node ids. Folding the center topic leaves only the center topic, and folding a node without nodes under it does nothing. Change a sequence with sequence.update, giving only the fields that change. Keep the recording unless the person asks you to remove it. A full read lists the playback sequences and the recordings. Connecting lines show only while both ends are shown, and their names and the stickers are not drawn in the moving picture.',
   'How to read this screen: read it as text with read_concept. The screen places every node, so the text already holds all the content: names, parents and order, sides, colors, connecting lines, stickers and playback sequences. Read it before you change the map and again to check the result, and use a node id in scope when the map is large. A picture costs as much input as its size and adds no content, so use read_image only to see the shape: once after you first build the map or change it a lot, to check whether it leans to one side or looks crowded with long names; when the person asks how it looks; and to see the last picture of a playback sequence you wrote. Do not read the picture after a small change such as adding or renaming one node. There is no read_content for this screen.',
   'A saved picture has a white background. When it goes on a colored slide or page and the person wants no background, give "transparent": true in view, as { "sequence": "sq1", "transparent": true } for a moving SVG or { "transparent": true } alone for the still picture. The person makes the same choice with the Transparent background check box next to the save button of a playback sequence.',

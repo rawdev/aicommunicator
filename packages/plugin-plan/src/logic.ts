@@ -942,16 +942,40 @@ function validate(candidate: S, changed: string[]): Violation[] {
   return out;
 }
 
-/** 범위의 가지 id. 없으면 null(전체). */
-function taskScope(s: S, scope: Scope | null): string[] | null {
+/** 좁혀 읽을 것. items 는 가지의 글에 나오지 않아 따로 적는 질문, 대안, 결과다(rawdev 2026-12-12). */
+interface Narrow {
+  tasks: string[];
+  items: { question: string[]; option: string[]; result: string[] };
+}
+const ITEM_TYPES = ['question', 'option', 'result'] as const;
+
+/** 범위의 id 를 종류마다 나눈다. 없으면 null(전체). 가지나 질문의 글에 이미 나오는 것은 items 에서 뺀다. */
+function narrowOf(s: S, scope: Scope | null): Narrow | null {
   const ids = scope?.targets ?? (scope?.target !== undefined ? [scope.target] : null);
   if (ids === null) return null;
   for (const id of ids) {
     const r = s.records[id];
-    if (!r) throw new Reject('TARGET_NOT_FOUND', `Branch ${id} not found`);
-    if (r.type !== 'task') throw new Reject('INVALID_INPUT', `The scope for a narrowed read must be a branch id. ${id} is a ${r.type}`);
+    if (!r) throw new Reject('TARGET_NOT_FOUND', `${id} not found in this plan`);
+    if (r.type !== 'task' && !ITEM_TYPES.some((t) => t === r.type)) {
+      throw new Reject('INVALID_INPUT', `The scope of a narrowed read takes the ids of branches (t1), questions (q1), options (o1) and results (rs1). ${id} is a ${r.type}. ${r.type === 'dep' || r.type === 'link' ? 'Read its branch' : 'A full read shows it'}`);
+    }
   }
-  return ids;
+  const of = (type: string) => ids.filter((id) => s.records[id].type === type);
+  let tasks = of('task');
+  const items: Narrow['items'] = { question: [], option: [], result: [] };
+  if (tasks.length < ids.length) {
+    tasks = [...new Set(tasks)];
+    const shown = new Set(tasks.length ? scopeRecords(s, tasks) : []);
+    for (const type of ITEM_TYPES) {
+      for (const id of of(type)) {
+        // 질문을 적으면 그 대안도 모두 적는다
+        if (shown.has(id) || (type === 'option' && shown.has((s.records[id].content as OptionContent).question))) continue;
+        shown.add(id);
+        items[type].push(id);
+      }
+    }
+  }
+  return { tasks, items };
 }
 
 interface View {
@@ -1045,9 +1069,65 @@ function recordingLines(s: S, id: string, c: RecordingContent, mark = ''): strin
 const sequencesOf = (s: S) => all(s, 'sequence').sort(byIdNumber);
 const recordingsOf = (s: S) => all(s, 'recording').sort(byIdNumber);
 
-function conceptText(s: S, ids: string[] | null, mine: PendingChange[]): string {
+type Star = (id: string) => string;
+/** 아직 합치지 않은 내 변경에 붙이는 표시. */
+function starOf(mine: PendingChange[]): Star {
   const starred = new Set(mine.flatMap((m) => m.changes.filter((c) => c.after !== null).map((c) => c.record)));
-  const star = (id: string) => (starred.has(id) ? ' *' : '');
+  return (id) => (starred.has(id) ? ' *' : '');
+}
+
+function questionLines(s: S, r: RecordValue, star: Star, pad: string): string[] {
+  const q = r.content as QuestionContent;
+  const lines = [`${pad}Question (${r.id})${star(r.id)} ${q.text} [${answerText(s, q)}]`];
+  if (q.why) lines.push(`${pad}  Why: ${q.why}`);
+  if (q.impact) lines.push(`${pad}  Impact: ${q.impact}`);
+  if (q.answer === null) lines.push(`${pad}  Waiting branches: ${q.blocks.length ? q.blocks.map((b) => label(s, b)).join('; ') : 'none'}`);
+  if (q.reopened && q.answer === null) lines.push(`${pad}  Asked again because: ${q.reopened}`);
+  for (const o of optionsOf(s, r.id)) {
+    const oc = o.content as OptionContent;
+    const tags = [q.recommend === o.id ? 'recommended' : '', q.answer?.choice === o.id ? 'chosen' : ''].filter(Boolean);
+    lines.push(`${pad}  Option (${o.id})${star(o.id)} ${oc.title}${tags.length ? ` [${tags.join(', ')}]` : ''}${oc.detail ? `: ${oc.detail}` : ''}`);
+  }
+  return lines;
+}
+
+function resultLines(r: RecordValue, star: Star, pad: string): string[] {
+  const rc = r.content as ResultContent;
+  const lines = [`${pad}Result (${r.id})${star(r.id)} [${CHECK[rc.check]}] ${rc.text}${rc.artifact ? ` (output ${rc.artifact})` : ''}`];
+  if (rc.note) lines.push(`${pad}  Note: ${rc.note}`);
+  return lines;
+}
+
+/** 대안 하나만 적을 때의 상태. 다른 대안의 이름은 적지 않는다. */
+function optionState(q: QuestionContent, id: string): string {
+  if (q.answer?.choice === id) return 'chosen';
+  if (isOpen(q)) return 'not chosen, the question has no answer yet';
+  return isDelegatedPending(q) ? 'not chosen, AI to decide' : 'not chosen';
+}
+
+/** 따로 준 질문, 대안, 결과. 그것과 붙은 가지의 이름만 적고 가지의 내용은 적지 않는다. */
+function itemsText(s: S, items: Narrow['items'], star: Star): string {
+  const lines: string[] = [];
+  const head = (title: string) => lines.push(...(lines.length ? [''] : []), title);
+  if (items.question.length) head('Questions read');
+  for (const id of items.question) {
+    const at = question(s, id).task;
+    const up = ancestors(s, at).map((x) => clip(task(s, x).title));
+    lines.push(...questionLines(s, s.records[id], star, ''), `  Branch: ${label(s, at)}${up.length ? `, under ${up.join(' > ')}` : ''}`);
+  }
+  if (items.option.length) head('Options read');
+  for (const id of items.option) {
+    const o = s.records[id].content as OptionContent;
+    const q = question(s, o.question);
+    const tags = [...(q.recommend === id ? ['recommended'] : []), optionState(q, id)];
+    lines.push(`Option (${id})${star(id)} ${o.title} [${tags.join(', ')}]${o.detail ? `: ${o.detail}` : ''}`, `  Question: (${o.question}) ${q.text}`, `  Branch: ${label(s, q.task)}`);
+  }
+  if (items.result.length) head('Results read');
+  for (const id of items.result) lines.push(...resultLines(s.records[id], star, ''), `  Branch: ${label(s, (s.records[id].content as ResultContent).task)}`);
+  return lines.join('\n');
+}
+
+function conceptText(s: S, ids: string[] | null, star: Star): string {
   const root = rootOf(s);
   if (!root) return 'The plan is empty. Write the goal the person gave as the root with task.add (no parent).';
   const v = viewOf(s, ids);
@@ -1070,19 +1150,7 @@ function conceptText(s: S, ids: string[] | null, mine: PendingChange[]): string 
   if (check.length) lines.push(`All sub-branches are done. Check whether the aim is met: ${check.map((t) => label(s, t.id)).join('; ')}`);
   if (lines.length) lines.push('');
 
-  const questionBlock = (r: RecordValue, pad: string) => {
-    const q = r.content as QuestionContent;
-    lines.push(`${pad}Question (${r.id})${star(r.id)} ${q.text} [${answerText(s, q)}]`);
-    if (q.why) lines.push(`${pad}  Why: ${q.why}`);
-    if (q.impact) lines.push(`${pad}  Impact: ${q.impact}`);
-    if (q.answer === null) lines.push(`${pad}  Waiting branches: ${q.blocks.length ? q.blocks.map((b) => label(s, b)).join('; ') : 'none'}`);
-    if (q.reopened && q.answer === null) lines.push(`${pad}  Asked again because: ${q.reopened}`);
-    for (const o of optionsOf(s, r.id)) {
-      const oc = o.content as OptionContent;
-      const tags = [q.recommend === o.id ? 'recommended' : '', q.answer?.choice === o.id ? 'chosen' : ''].filter(Boolean);
-      lines.push(`${pad}  Option (${o.id})${star(o.id)} ${oc.title}${tags.length ? ` [${tags.join(', ')}]` : ''}${oc.detail ? `: ${oc.detail}` : ''}`);
-    }
-  };
+  const questionBlock = (r: RecordValue, pad: string) => lines.push(...questionLines(s, r, star, pad));
 
   const taskBlock = (id: string, depth: number) => {
     const c = task(s, id);
@@ -1101,11 +1169,7 @@ function conceptText(s: S, ids: string[] | null, mine: PendingChange[]): string 
       if (inView((d.content as DepContent).from)) continue; // 그 가지에서 적는다
       lines.push(`${inner}Waited on by: ${label(s, (d.content as DepContent).from)}`);
     }
-    for (const r of resultsOf(s, id)) {
-      const rc = r.content as ResultContent;
-      lines.push(`${inner}Result (${r.id})${star(r.id)} [${CHECK[rc.check]}] ${rc.text}${rc.artifact ? ` (output ${rc.artifact})` : ''}`);
-      if (rc.note) lines.push(`${inner}  Note: ${rc.note}`);
-    }
+    for (const r of resultsOf(s, id)) lines.push(...resultLines(r, star, inner));
     for (const r of linksOf(s, id)) {
       const lc = r.content as LinkContent;
       lines.push(`${inner}Link to another screen (${r.id})${star(r.id)}: ${lc.record} "${lc.label}"`);
@@ -1170,13 +1234,33 @@ function scopeRecords(s: S, ids: string[]): string[] {
   return [...out];
 }
 
+/** 좁혀 읽은 글과 그 이름, 글에 나온 record. 가지만 준 읽기는 items 가 비어 가지의 글 그대로다. */
+function narrowRead(s: S, n: Narrow, star: Star): { text: string; scopeLabel: string; records: string[] } {
+  const { question: qs, option: os, result: rs } = n.items;
+  const own = [...qs, ...os, ...rs];
+  // 범위가 빈 목록이면 이전처럼 가지가 없는 글이다
+  const branches = n.tasks.length > 0 || own.length === 0;
+  const ids = (one: string, list: string[]) => `${one}${list.length === 1 ? '' : 's'} ${list.join(', ')}`;
+  const names = [
+    branches ? `branches ${n.tasks.join(', ')} and everything below them, the branches above up to the root, the questions on them, and branches connected by dependencies` : '',
+    qs.length ? `${ids('question', qs)} with ${qs.length === 1 ? 'its' : 'their'} options` : '',
+    os.length ? ids('option', os) : '',
+    rs.length ? ids('result', rs) : '',
+  ].filter(Boolean);
+  return {
+    text: [...(branches ? [conceptText(s, n.tasks, star)] : []), ...(own.length ? [itemsText(s, n.items, star)] : [])].join('\n\n'),
+    scopeLabel: `Read ${names.join('; ')}`,
+    records: [...(branches ? scopeRecords(s, n.tasks) : []), ...own, ...qs.flatMap((q) => optionsOf(s, q).map((o) => o.id))],
+  };
+}
+
 function project(s: S, scope: Scope | null, mine: PendingChange[]): ProjectResult {
-  const ids = taskScope(s, scope);
+  const n = narrowOf(s, scope);
+  const star = starOf(mine);
   const flat = (type: string, sort = byKey) => all(s, type).sort(sort).map((r) => ({ id: r.id, ...(r.content as object) }));
   const root = rootOf(s);
   return {
-    text: conceptText(s, ids, mine),
-    scopeLabel: ids ? `Read branches ${ids.join(', ')} and everything below them, the branches above up to the root, the questions on them, and branches connected by dependencies` : 'Read everything',
+    ...(n ? narrowRead(s, n, star) : { text: conceptText(s, null, star), scopeLabel: 'Read everything' }),
     // 화면은 한 번에 받아 트리를 그린다. 좁혀 읽어도 JSON 은 전체다
     json: {
       root: root?.id ?? null,
@@ -1190,7 +1274,6 @@ function project(s: S, scope: Scope | null, mine: PendingChange[]): ProjectResul
       sequences: flat('sequence', byIdNumber),
       recordings: flat('recording', byIdNumber),
     },
-    ...(ids ? { records: scopeRecords(s, ids) } : {}),
   };
 }
 
@@ -1758,7 +1841,7 @@ const AI_GUIDE = [
   'Changes by the person are not merged into the tree until you send your next request; they are in the "changes by other participants" list of the read. If the person\'s answer (Answered) or a goal edit is there, that is the current answer and goal. Do not ask again even if the tree still shows "no answer".',
   'If the same work has an instance of another plugin, do not copy an item from that screen. Use link.add with its record id and its current name (label). To read that item, read that instance with read_concept.',
   'If the plan needs to change while you work in another plugin, leave a core memo that points to the branch, and edit it after the person switches to this screen.',
-  'This tree is a plan and the grounds for decisions that you review together. Do not write every step of your thinking. For a narrowed read, use a branch id as scope.',
+  'This tree is a plan and the grounds for decisions that you review together. Do not write every step of your thinking. For a narrowed read, use a branch id as scope. scope also takes the ids of questions, options and results, in one mixed list, and core.link.add can point to the same ids.',
   'Task Tree can also play by itself. A playback sequence is a list of steps (unfold, fold, move the view, wait) over a picture of the outline, and it is saved as a moving SVG file to put in a slide. The picture shows only the branches, indented as on the screen: one box per branch with its status mark and name, the goal as a dark box, an amber "? n" mark for questions waiting for an answer, and "+n" in a folded branch for the branches hidden under it. Questions, options, results, dependencies and links to other screens are not drawn.',
   'In a sequence, "node" and the ids in "folded" are branch ids. Folding a branch hides the branches under it, and folding a branch without branches under it does nothing. Layout units start at the top left of the goal (0, 0); the picture grows to the right and down.',
   'The person records on the screen: the record button, then expanding and collapsing branches and the focus icon on a branch, which moves the view to that branch and what is shown under it. You read the recording with read_selection and write a playback sequence with sequence.add so that it plays smoothly. Where a box of a recording covers a branch and what is shown under it, use the target { "node": id, "with": "branch" } instead. You can also write a sequence from the words of the person alone. Change a sequence with sequence.update, giving only the fields that change. Keep the recording unless the person asks you to remove it. A full read lists the playback sequences and the recordings.',

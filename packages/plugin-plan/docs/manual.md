@@ -309,6 +309,8 @@ A full read ends with the playback sequences and the recordings, if there are an
 
 To read just one branch of a large plan, give a branch id as `scope` in `read_concept`. You then read that branch and everything below it, the names, aims and conditions of the branches above it up to the root, the questions on them, and one line for each branch connected by dependencies.
 
+`scope` also takes the ids of questions, options and results, and one list can mix them with branch ids. A question comes with its state, all its options and its branch; an option with its state, its question and its branch; a result with its branch. The rest of the branch does not come with them, and what a branch in the list already shows is not repeated. Other ids (dependencies, links to another screen, playback sequences and recordings) are rejected. A link between records (`core.link.add`) can point to the same ids.
+
 The result summary of `apply_operation` and `read_changes` show the ids of new branches and questions (for example `Branch added (under t9): Draw lots and announce the results`). The ids of options or results the person made on the screen appear under the new records in `read_changes`.
 
 The plugin writes these labels and summaries in English. What AI writes into the work (names, questions, options, results) follows the language the person uses.
