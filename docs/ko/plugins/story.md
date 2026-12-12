@@ -171,7 +171,7 @@ Group (g1) "Chapter 1 Winter": 1 scene
      Body: 3 paragraphs. First paragraph: It was a morning when the snow was knee-deep.
 ```
 
-**범위 읽기.** `scope` 에 장면 id 하나나 목록을 주면 그 장면들의 본문이 문단 id 와 함께 모두 나오고, 본문이 없는 장면에는 "Body (none)" 이 나온다. 그 장면에 나오는 node(글 줄과 문단의 표시로), 그 node 사이의 관계, 사실 전부, 그 장면과 글 줄과 문단에 붙은 스티커, 그 장면이 든 묶음 줄이 함께 나온다. `scope` 는 장면 id 만 받는다. 사실, 묶음, 문단 id 를 주면 `TARGET_NOT_FOUND`("Cannot find the scene f1")다. 범위 읽기의 결과에는 보여 준 record 의 id(`records`)가 있어 코어가 그 범위에 닿은 메모를 고른다.
+**범위 읽기.** `scope` 에 장면 id 하나나 목록을 주면 그 장면들의 본문이 문단 id 와 함께 모두 나오고, 본문이 없는 장면에는 "Body (none)" 이 나온다. 그 장면에 나오는 node(글 줄과 문단의 표시로), 그 node 사이의 관계, 그 장면에 이어진 사실(이어진 사실이 없는 장면이 하나라도 있으면 사실 전부), 그 장면과 글 줄과 문단에 붙은 스티커, 그 장면이 든 묶음 줄이 함께 나온다. 싣지 않은 사실은 수만 한 줄로 적고, 빈 제목은 적지 않는다. 0.8.0 부터 `scope` 는 장면 말고도 사실, 문단, node, 글 줄, 관계, 스티커, 묶음의 id 를 받고 섞어 주어도 된다(rawdev 2026-12-12, 코어의 링크가 가리킬 수 있게). 문단은 그 글과 든 장면과 차례를, node 는 설명과 관계와 나오는 장면의 목록을 적고 장면의 본문은 적지 않는다. 세계선과 달력 id 는 `INVALID_INPUT`, 없는 id 는 `TARGET_NOT_FOUND` 다. 전체 읽기와 생성 재료의 글은 바뀌지 않았다. 범위 읽기의 결과에는 보여 준 record 의 id(`records`)가 있어 코어가 그 범위에 닿은 메모를 고른다.
 
 **다른 참여자의 변경.** 사람이 아직 확정하지 않은 변경은 코어가 `read_concept` 글의 "다른 참여자의 변경" 아래에 바뀐 record 의 내용으로 붙인다([032 18절](../history/032_common_protocol_detail_design.md)). AI 는 그것도 사람이 정한 글로 보고 잇는다. AI 자신의 아직 공통에 들지 않은 변경에는 `*` 가 붙는다.
 

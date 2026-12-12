@@ -74,7 +74,7 @@ The operations are as follows.
 | `sticker.attach` | `sticker`, `node` | Moves a sticker to another node |
 | `sticker.remove` | `sticker` | Detaches a sticker. The memo stays in the memo box |
 
-The text the AI reads is the same indented list as the tree with side and color added. Stickers on a node are written under it as `스티커 (st1): 메모 memo3` (sticker (st1): memo memo3), and at the end come the list of links and the stickers left on deleted nodes. The scope of a narrowed read is a node id, and it reads that node and everything below, the names of the nodes above it up to the center, and the links touching them and the stickers attached.
+The text the AI reads is the same indented list as the tree with side and color added. Stickers on a node are written under it as `스티커 (st1): 메모 memo3` (sticker (st1): memo memo3), and at the end come the list of links and the stickers left on deleted nodes. The scope of a narrowed read takes the ids of nodes and links between nodes, and they can be mixed. For a node it reads that node and everything below, the names of the nodes above it up to the center, and the links touching them and the stickers attached. For a link it reads its name and the names of the two end nodes (rawdev 2026-12-12, so that core links can point at it).
 
 ```text
 가운데 (n1) 새 소설의 세계
