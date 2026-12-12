@@ -1673,7 +1673,7 @@ function validate(candidate: StateSnapshot, changed: string[]): Violation[] {
   return out;
 }
 
-/** 범위의 장면 id. 없으면 null(전체). 모르는 장면이면 거절한다. 순서는 장면 목록의 순서다. */
+/** 생성 범위의 장면 id. 없으면 null(전체). 모르는 장면이면 거절한다. 순서는 장면 목록의 순서다. */
 function sceneScope(s: StateSnapshot, scope: { target?: string; targets?: string[] } | null): string[] | null {
   const ids = scope?.targets ?? (scope?.target !== undefined ? [scope.target] : null);
   if (ids === null) return null;
@@ -1714,6 +1714,187 @@ function scopeParts(s: StateSnapshot, sceneIds: string[] | null) {
   return { nodes, relations, stickers };
 }
 
+/**
+ * 읽기가 보이는 것. 전체 읽기와 생성 재료는 wideView 가, 좁혀 읽기는 narrowView 가 만들고 conceptText 가 글로 옮긴다.
+ * lines, paras, mentions, outline, otherFacts 는 좁혀 읽기에만 있다.
+ */
+interface View {
+  narrow: boolean;
+  nodes: RecordValue[];
+  relations: RecordValue[];
+  stickers: RecordValue[];
+  /** 범위에 준 node 마다 줄이나 본문에 그 node 가 나오는 장면, 읽는 차례로. */
+  mentions: Map<string, RecordValue[]>;
+  worlds: string[];
+  calendars: RecordValue[];
+  /** 기본 달력 줄을 적는가. */
+  defaultCalendar: boolean;
+  /** 일어난 차례의 사실. */
+  facts: RecordValue[];
+  /** 장면을 읽을 때 보이지 않은 사실의 수. */
+  otherFacts: number;
+  /** 줄과 본문을 보이는 장면, 읽는 차례로. */
+  scenes: RecordValue[];
+  groups: Set<string>;
+  /** 범위에 준 묶음 안의 장면. 한 줄로만 적는다. */
+  outline: Set<string>;
+  /** 범위에 준 글 줄과 문단 가운데 그 줄이나 장면을 통째로 보이지 않는 것. */
+  lines: RecordValue[];
+  paras: RecordValue[];
+}
+
+/** 장면이나 묶음을 담은 묶음, 안쪽부터 맨 위 단계까지. */
+function groupsAbove(s: StateSnapshot, r: RecordValue): string[] {
+  const out: string[] = [];
+  for (let g = containerOf(s, r); g && !out.includes(g); g = containerOf(s, s.records[g])) out.push(g);
+  return out;
+}
+
+/** 작품이 세계선이나 달력을 쓰는가. 현실 배경의 작품은 아무것도 정하지 않아도 된다(16.3.1절). */
+const usesCalendars = (s: StateSnapshot) => all(s, 'world').length > 0 || all(s, 'calendar').length > 0 || defaultCalendarId(s) !== EARTH_ID;
+
+/** 전체 읽기(sceneIds 가 null)와 생성 재료가 보이는 것. 사실, 세계선, 달력은 늘 전부다. */
+function wideView(s: StateSnapshot, sceneIds: string[] | null): View {
+  const tree = sceneTree(s);
+  const set = sceneIds && new Set(sceneIds);
+  const scenes = set ? tree.scenes.filter((r) => set.has(r.id)) : tree.scenes;
+  return {
+    narrow: false,
+    ...scopeParts(s, sceneIds),
+    mentions: new Map(),
+    worlds: all(s, 'world').map((w) => w.id).sort(byName(s)),
+    calendars: all(s, 'calendar').sort(byIdNumber),
+    defaultCalendar: usesCalendars(s),
+    facts: factsInTimeOrder(s),
+    otherFacts: 0,
+    scenes,
+    // 장면을 골랐을 때는 그 장면이 든 묶음만 적는다
+    groups: new Set(set ? scenes.flatMap((r) => groupsAbove(s, r)) : tree.groups.map((g) => g.id)),
+    outline: new Set(),
+    lines: [],
+    paras: [],
+  };
+}
+
+/** 장면이 다루는 사실 가운데 지금 있는 것(meta.facts). */
+const sceneFacts = (s: StateSnapshot, r: RecordValue) =>
+  ((r.content as RowContent).meta?.facts ?? []).filter((id) => s.records[id]?.type === 'row' && (s.records[id].content as RowContent).list === 'fact');
+
+/**
+ * 좁혀 읽기가 보이는 것(rawdev 2026-12-12). ids 는 종류를 섞어 쓴다. 없는 id 와 따로 읽지 못하는 종류(세계선, 달력, 설정)는 거절한다.
+ * 장면은 이어진 사실(meta.facts)만 함께 보인다. 이어진 사실이 없는 장면이 하나라도 있으면 AI 가 사실을 모르고 쓰지 않게 사실을 모두 보인다.
+ * 세계선과 달력은 보이는 사실과 장면이 쓰는 것만이다.
+ */
+function narrowView(s: StateSnapshot, ids: string[]): View {
+  const want = new Set(ids);
+  const gone = [...want].filter((id) => !Object.hasOwn(s.records, id));
+  if (gone.length) throw new Reject('TARGET_NOT_FOUND', `Cannot find ${gone.join(', ')} on this screen`);
+  for (const id of want) {
+    const type = s.records[id].type;
+    if (type === 'world' || type === 'calendar' || type === 'settings') {
+      throw new Reject('INVALID_INPUT', `${id} is a ${type === 'world' ? 'world line' : type === 'settings' ? 'settings record' : type}, which cannot be read on its own. Read a fact or a scene that uses it, or read everything`);
+    }
+  }
+  const tree = sceneTree(s);
+  const scenes = tree.scenes.filter((r) => want.has(r.id));
+  const parts = scopeParts(s, scenes.map((r) => r.id));
+  const inParts = new Set([...parts.nodes, ...parts.relations, ...parts.stickers].map((r) => r.id));
+
+  const order = factsInTimeOrder(s);
+  const connected = new Set(scenes.flatMap((r) => sceneFacts(s, r)));
+  const bare = scenes.some((r) => sceneFacts(s, r).length === 0);
+  const facts = order.filter((f) => bare || connected.has(f.id) || want.has(f.id));
+
+  const nodes = all(s, 'node').sort(byIdNumber).filter((r) => inParts.has(r.id) || want.has(r.id));
+  const relations = all(s, 'relation')
+    .sort(byIdNumber)
+    .filter((r) => inParts.has(r.id) || want.has(r.id) || want.has((r.content as RelationContent).a) || want.has((r.content as RelationContent).b));
+  // 범위에 준 것과, 범위에 준 사실의 줄에 붙은 스티커. 장면의 줄과 본문에 붙은 것은 parts 에 있다
+  const holders = new Set([...want, ...facts.filter((f) => want.has(f.id)).flatMap((f) => linesOf(s, f.id).map((l) => l.id))]);
+  const stickers = all(s, 'sticker')
+    .sort(byIdNumber)
+    .filter((r) => inParts.has(r.id) || want.has(r.id) || holders.has((r.content as StickerContent).target ?? ''));
+
+  const mentionedIn = new Map<string, Set<string>>(nodes.filter((r) => want.has(r.id)).map((r) => [r.id, new Set<string>()]));
+  if (mentionedIn.size) {
+    for (const r of [...all(s, 'line'), ...all(s, 'para')]) {
+      const scene = r.type === 'line' ? (r.content as LineContent).parent : (r.content as ParaContent).scene;
+      for (const seg of segmentsOf(r)) if (typeof seg !== 'string' && 'node' in seg) mentionedIn.get(seg.node)?.add(scene);
+    }
+  }
+
+  const shownRows = new Set([...scenes, ...facts].map((r) => r.id));
+  const rank = new Map([...order, ...tree.scenes].map((r, i) => [r.id, i]));
+  const picked = (type: 'line' | 'para', parent: (r: RecordValue) => string) =>
+    [...want]
+      .map((id) => s.records[id])
+      .filter((r) => r.type === type && !shownRows.has(parent(r)))
+      .sort((a, b) => rank.get(parent(a))! - rank.get(parent(b))! || (keyOf(a) < keyOf(b) ? -1 : 1));
+
+  const groups = new Set(scenes.flatMap((r) => groupsAbove(s, r)));
+  const outline = new Set<string>();
+  for (const { r } of tree.flat) {
+    const above = groupsAbove(s, r);
+    if (!want.has(r.id) && !above.some((g) => want.has(g))) continue;
+    if (r.type === 'group') for (const g of [r.id, ...above]) groups.add(g);
+    else if (!want.has(r.id)) outline.add(r.id);
+  }
+
+  const worldIds = new Set<string>();
+  for (const r of [...facts, ...scenes]) {
+    const meta = (r.content as RowContent).meta;
+    for (const w of liveWorlds(s, [...(meta?.worlds ?? []), meta?.time?.written.world ?? ''])) worldIds.add(w);
+  }
+  const worlds = [...worldIds].sort(byName(s));
+  const defaultCalendar = usesCalendars(s) && (facts.some((f) => (f.content as RowContent).time) || scenes.some((r) => sceneTime(s, r)));
+  const calendarIds = new Set([...worlds.map((w) => worldCalendarId(s, w)), ...(defaultCalendar ? [defaultCalendarId(s)] : [])]);
+
+  return {
+    narrow: true,
+    nodes,
+    relations,
+    stickers,
+    mentions: new Map([...mentionedIn].map(([id, set]) => [id, tree.scenes.filter((r) => set.has(r.id))])),
+    worlds,
+    calendars: all(s, 'calendar').sort(byIdNumber).filter((r) => calendarIds.has(r.id)),
+    defaultCalendar,
+    facts,
+    otherFacts: scenes.length ? order.length - facts.length : 0,
+    scenes,
+    groups,
+    outline,
+    lines: picked('line', (r) => (r.content as LineContent).parent),
+    paras: picked('para', (r) => (r.content as ParaContent).scene),
+  };
+}
+
+/** 장면을 한 줄로 부르는 글. 제목이 있으면 제목이고, 없으면 첫 글 줄의 앞부분이다. 첫 글 줄은 처음 물을 때 한 번만 모은다. */
+function sceneHints(s: StateSnapshot): (r: RecordValue) => string {
+  const n = namesOnce(s);
+  let first: Map<string, RecordValue> | null = null;
+  return (r) => {
+    const c = r.content as RowContent;
+    if (c.title) return `"${c.title}"`;
+    if (!first) {
+      first = new Map();
+      for (const l of all(s, 'line')) {
+        const parent = (l.content as LineContent).parent;
+        const old = first.get(parent);
+        if (!old || keyOf(l) < keyOf(old)) first.set(parent, l);
+      }
+    }
+    const l = first.get(r.id);
+    return l ? clip(plainText((l.content as LineContent).text, n)) : '(no lines)';
+  };
+}
+
+/** 글 줄이나 문단이 어디의 몇 번째인가. */
+function placeOf(s: StateSnapshot, r: RecordValue): { parent: string; at: number; of: number } {
+  const parent = r.type === 'line' ? (r.content as LineContent).parent : (r.content as ParaContent).scene;
+  const xs = r.type === 'line' ? linesOf(s, parent) : parasOf(s, parent);
+  return { parent, at: xs.findIndex((x) => x.id === r.id) + 1, of: xs.length };
+}
+
 /** 첫 문장. 마침표, 물음표, 느낌표 뒤가 공백이거나 글 끝이면 거기까지다. 없으면 문단 전체다. */
 function firstSentence(t: string): string {
   const m = /^.*?[.!?。？！](?=\s|$)/.exec(t);
@@ -1723,23 +1904,34 @@ function firstSentence(t: string): string {
 /**
  * AI 가 읽는 글. withStickers 가 거짓이면 스티커 절을 빼고, mine 이 없으면 * 표시가 없다.
  * body 는 장면의 본문을 적는 방법이다. 'head' 는 문단 수와 첫 문장만(전체 읽기), 'all' 은 문단 전부(좁혀 읽기),
- * 'settled' 는 생성 재료라 본문이 있는 장면만 "정한 본문" 머리를 달고 문단 전부를 적는다(novel.md 5.1절, 6절).
+ * 좁혀 읽기(v.narrow)는 빈 절의 머리를 적지 않는다. 'settled' 는 생성 재료라 본문이 있는 장면만 "정한 본문" 머리를 달고 문단 전부를 적는다(novel.md 5.1절, 6절).
  */
-function conceptText(s: StateSnapshot, sceneIds: string[] | null, mine: PendingChange[], withStickers: boolean, body: 'head' | 'all' | 'settled'): string {
+function conceptText(s: StateSnapshot, v: View, mine: PendingChange[], withStickers: boolean, body: 'head' | 'all' | 'settled'): string {
   const starred = new Set(mine.flatMap((m) => m.changes.filter((c) => c.after !== null).map((c) => c.record)));
   const star = (id: string) => (starred.has(id) ? ' *' : '');
   const n = names(s);
   const fmt = (text: Segment[]) => formatMarks(text, n);
   const tree = sceneTree(s);
   const num = new Map(tree.scenes.map((r, i) => [r.id, i + 1]));
-  const { nodes, relations, stickers } = scopeParts(s, sceneIds);
 
-  const lines: string[] = ['Characters and places'];
-  for (const r of nodes) {
+  const hint = sceneHints(s);
+  const lines: string[] = [];
+  // 절의 머리. 좁혀 읽기에서 적을 것이 없는 절은 머리도 적지 않는다
+  const section = (title: string, filled: boolean) => {
+    if (v.narrow && !filled) return;
+    if (lines.length) lines.push('');
+    lines.push(title);
+  };
+  section('Characters and places', v.nodes.length + v.relations.length > 0);
+  for (const r of v.nodes) {
     const c = r.content as NodeContent;
     lines.push(`- [${c.name}](${r.id})${star(r.id)} ${c.kind}${c.note ? `: ${c.note}` : ''}`);
+    const inScenes = v.mentions.get(r.id);
+    if (!inScenes) continue;
+    lines.push(inScenes.length ? `  Mentioned in ${countOf(inScenes.length, 'scene')}` : '  No scene mentions it');
+    for (const x of inScenes) lines.push(`  ${num.get(x.id)}. (${x.id}) ${hint(x)}`);
   }
-  for (const r of relations) {
+  for (const r of v.relations) {
     const c = r.content as RelationContent;
     lines.push(`- (${r.id})${star(r.id)} [${n.node(c.a)}](${c.a}), [${n.node(c.b)}](${c.b}): ${c.name}`);
   }
@@ -1800,46 +1992,40 @@ function conceptText(s: StateSnapshot, sceneIds: string[] | null, mine: PendingC
     });
   };
 
-  // 세계선과 달력은 있을 때만 적는다. 현실 배경의 작품은 아무것도 정하지 않아도 된다(16.3.1절)
-  const worlds = all(s, 'world').map((w) => w.id).sort(byName(s));
-  const calendars = all(s, 'calendar').sort(byIdNumber);
-  const defaultCal = defaultCalendarId(s);
-  if (worlds.length || calendars.length || defaultCal !== EARTH_ID) {
-    lines.push('', 'World lines and calendars');
-    lines.push(`- Default calendar: ${calendarName(s, defaultCal)}(${defaultCal})`);
-    for (const w of worlds) {
+  // 세계선과 달력은 있을 때만 적는다
+  if (v.defaultCalendar || v.worlds.length) {
+    section('World lines and calendars', true);
+    const defaultCal = defaultCalendarId(s);
+    if (v.defaultCalendar) lines.push(`- Default calendar: ${calendarName(s, defaultCal)}(${defaultCal})`);
+    for (const w of v.worlds) {
       const c = s.records[w].content as WorldContent;
       lines.push(`- (${w})${star(w)} world line ${c.name}: calendar ${calendarName(s, worldCalendarId(s, w))}(${worldCalendarId(s, w)})${c.note ? `. ${c.note}` : ''}`);
     }
-    for (const r of calendars) {
+    for (const r of v.calendars) {
       const d = (r.content as CalendarContent).data;
       lines.push(`- (${r.id})${star(r.id)} calendar ${d.name}: ${calendarText(d)}`);
     }
   }
 
   // 사실은 일어난 차례로 적는다(16.2.4절)
-  lines.push('', 'Facts');
-  for (const r of factsInTimeOrder(s)) rowText(r, '-');
-  lines.push('', 'Scenes');
+  section('Facts', v.facts.length + v.otherFacts > 0);
+  for (const r of v.facts) rowText(r, '-');
+  if (v.otherFacts) lines.push(v.otherFacts === 1 ? '- 1 other fact is not shown; read it with its id or read everything' : `- ${v.otherFacts} other facts are not shown; read them with their ids or read everything`);
+  section('Scenes', v.scenes.length + v.groups.size > 0);
   // 묶음은 제목 줄로 적고 그 안의 것은 두 칸씩 들여 쓴다(novel.md 18.4절). 묶음이 없으면 0.3.1 과 같은 글이다.
-  // 좁혀 읽을 때는 읽는 장면이 든 묶음만 적는다
-  const shown = sceneIds ? new Set(sceneIds) : null;
-  const shownGroups = new Set<string>();
-  if (shown) {
-    for (const id of shown) {
-      for (let g = containerOf(s, s.records[id]); g && !shownGroups.has(g); g = containerOf(s, s.records[g])) shownGroups.add(g);
-    }
-  }
+  // 좁혀 읽을 때는 읽는 장면이 든 묶음만 적고, 범위에 준 묶음 안의 장면은 한 줄씩만 적는다
+  const shown = new Set(v.scenes.map((r) => r.id));
   for (const { r, depth } of tree.flat) {
     const indent = '  '.repeat(depth);
     if (r.type === 'group') {
-      if (shown && !shownGroups.has(r.id)) continue;
+      if (!v.groups.has(r.id)) continue;
       const k = sceneCount(tree, r.id);
       lines.push(`${indent}Group (${r.id})${star(r.id)} "${(r.content as GroupContent).title}": ${k ? countOf(k, 'scene') : 'no scenes'}`);
       continue;
     }
-    if (shown && !shown.has(r.id)) continue;
     const head = `${indent}${num.get(r.id)}.`;
+    if (v.outline.has(r.id)) lines.push(`${head} (${r.id})${star(r.id)} ${hint(r)}`);
+    if (!shown.has(r.id)) continue;
     rowText(r, head);
     if (body === 'settled') {
       // 생성 재료에는 장면이 다루는 사실과 시점을 풀어 적는다(16.4.3절)
@@ -1857,11 +2043,22 @@ function conceptText(s: StateSnapshot, sceneIds: string[] | null, mine: PendingC
     bodyText(r, head);
   }
 
+  // 따로 읽은 글 줄과 문단은 어디의 몇 번째인지를 앞에 적는다
+  const pieces = (title: string, xs: RecordValue[], what: string) => {
+    if (xs.length) section(title, true);
+    for (const x of xs) {
+      const p = placeOf(s, x);
+      lines.push(`- (${x.id})${star(x.id)} [${rowLabel(s, p.parent) ?? p.parent}](${p.parent}), ${what} ${p.at} of ${p.of}: ${fmt((x.content as LineContent | ParaContent).text)}`);
+    }
+  };
+  pieces('Lines', v.lines, 'line');
+  pieces('Body paragraphs', v.paras, 'paragraph');
+
   if (withStickers) {
     // 스티커에는 메모의 글이 없다. 메모의 글과 지워진 메모의 스티커는 코어가 메모 칸에 적는다(029 5.1절).
-    lines.push('', 'Stickers');
-    if (stickers.length === 0) lines.push('(none)');
-    for (const x of stickers) {
+    section('Stickers', v.stickers.length > 0);
+    if (!v.narrow && v.stickers.length === 0) lines.push('(none)');
+    for (const x of v.stickers) {
       const c = x.content as StickerContent;
       const t = c.target;
       const where = t ? (s.records[t] ? `attached to ${targetText(s, t)}` : `attached to ${t}, but the target was removed so it is not shown`) : 'on the work area';
@@ -1902,7 +2099,7 @@ function timeline(s: StateSnapshot, world: string | null): { fact: string; gap?:
   });
 }
 
-/** 범위가 보여 준 record. 코어가 범위에 맞는 메모를 고를 때 쓴다(029 5.1절). */
+/** 생성 재료가 보여 준 record. 코어가 범위에 맞는 메모를 고를 때 쓴다(029 5.1절). */
 function scopeRecords(s: StateSnapshot, sceneIds: string[]): string[] {
   const { nodes, relations, stickers } = scopeParts(s, sceneIds);
   return [
@@ -1914,13 +2111,54 @@ function scopeRecords(s: StateSnapshot, sceneIds: string[]): string[] {
   ];
 }
 
+/**
+ * 좁혀 읽기가 보여 준 record. 이름만 적은 것(관계의 다른 쪽, node 가 나오는 장면, 문단이 든 장면, 묶음 안의 장면)은 넣지 않는다. 넣으면 읽지 않은
+ * 장면의 메모까지 범위에 닿은 것이 된다.
+ */
+function viewRecords(s: StateSnapshot, v: View): string[] {
+  return [
+    ...v.scenes.flatMap((r) => [r.id, ...linesOf(s, r.id).map((l) => l.id), ...parasOf(s, r.id).map((b) => b.id)]),
+    ...[...v.nodes, ...v.relations].map((r) => r.id),
+    ...v.facts.flatMap((f) => [f.id, ...linesOf(s, f.id).map((l) => l.id)]),
+    ...[...v.lines, ...v.paras].map((r) => r.id),
+    ...v.groups,
+    ...v.worlds,
+    ...v.calendars.map((r) => r.id),
+    ...v.stickers.map((r) => r.id),
+  ];
+}
+
+/** 좁혀 읽기가 무엇을 읽었는지. 종류마다 준 id 와 함께 보인 것을 적는다. */
+function viewLabel(s: StateSnapshot, v: View, ids: string[]): string {
+  const want = [...new Set(ids)];
+  const of = (type: string, list?: 'fact') => want.filter((id) => s.records[id].type === type && (!list || (s.records[id].content as RowContent).list === list));
+  const named = (word: string, xs: string[], rest = '') => (xs.length ? [`${word}${xs.length === 1 ? '' : 's'} ${xs.join(', ')}${rest}`] : []);
+  const parts: string[] = [];
+  if (v.scenes.length) {
+    const bare = v.scenes.filter((r) => sceneFacts(s, r).length === 0).map((r) => r.id);
+    const facts = !bare.length ? ', the facts connected to them' : v.facts.length ? `, all facts (${bare.join(', ')} ${bare.length === 1 ? 'has' : 'have'} no connected facts)` : '';
+    parts.push(`scenes ${v.scenes.map((r) => r.id).join(', ')} with their body text, the nodes and relations in them${facts}`);
+  }
+  const nodes = of('node');
+  parts.push(
+    ...named('fact', of('row', 'fact')),
+    ...named('line', of('line')),
+    ...named('paragraph', of('para')),
+    ...named('node', nodes, ` with ${nodes.length === 1 ? 'its' : 'their'} relations and the list of scenes that mention ${nodes.length === 1 ? 'it' : 'them'}`),
+    ...named('relation', of('relation')),
+    ...named('group', of('group'), ' with only the list of scenes inside'),
+    ...named('sticker', of('sticker')),
+  );
+  if (v.worlds.length || v.defaultCalendar) parts.push('the world lines and calendars they use');
+  if (v.stickers.length > of('sticker').length) parts.push('the stickers attached to them');
+  return `Read ${parts.join('; ')}`;
+}
+
 function project(s: StateSnapshot, scope: Scope | null, mine: PendingChange[]): ProjectResult {
   const n = names(s);
-  const sceneIds = sceneScope(s, scope);
+  const ids = scope?.targets ?? (scope?.target !== undefined ? [scope.target] : []);
+  const v = ids.length ? narrowView(s, ids) : wideView(s, null);
   const tree = sceneTree(s);
-  const scenes = tree.scenes;
-  const shownScenes = sceneIds ? scenes.filter((r) => sceneIds.includes(r.id)) : scenes;
-  const { nodes, relations, stickers } = scopeParts(s, sceneIds);
 
   const lineJson = (l: RecordValue) => ({
     id: l.id,
@@ -1959,19 +2197,22 @@ function project(s: StateSnapshot, scope: Scope | null, mine: PendingChange[]): 
       timeTo: t?.to ?? null,
     };
   };
-  const named = sceneIds ? sceneIds.join(', ') : '';
-  const worldIds = all(s, 'world').map((w) => w.id).sort(byName(s));
+  const num = new Map(tree.scenes.map((r, i) => [r.id, i + 1]));
+  const shownFacts = new Set(v.facts.map((f) => f.id));
+  const timelineJson = (w: string | null) => timeline(s, w).filter((x) => shownFacts.has(x.fact));
+  const hint = sceneHints(s);
+  const pieceJson = (r: RecordValue) => ({ ...lineJson(r), ...placeOf(s, r) });
 
   return {
-    text: conceptText(s, sceneIds, mine, true, sceneIds ? 'all' : 'head'),
-    scopeLabel: sceneIds ? `Read scenes ${named}, the nodes and relations in them, all facts, and the stickers attached to them` : 'Read everything',
+    text: conceptText(s, v, mine, true, v.narrow ? 'all' : 'head'),
+    scopeLabel: v.narrow ? viewLabel(s, v, ids) : 'Read everything',
     json: {
-      nodes: nodes.map((r) => ({ id: r.id, ...(r.content as NodeContent) })),
-      relations: relations.map((r) => ({ id: r.id, ...(r.content as RelationContent) })),
+      nodes: v.nodes.map((r) => ({ id: r.id, ...(r.content as NodeContent) })),
+      relations: v.relations.map((r) => ({ id: r.id, ...(r.content as RelationContent) })),
       // 사실은 일어난 차례다(16.2.4절). 시각이 있는 사실이 먼저다
-      facts: factsInTimeOrder(s).map(factJson),
-      scenes: shownScenes.map(sceneJson),
-      // 장면의 묶음(novel.md 18절). 펼친 차례이고, items 는 그 안에 든 장면과 묶음의 id 를 차례대로 적는다. 맨 위 단계는 sceneRoot 다
+      facts: v.facts.map(factJson),
+      scenes: v.scenes.map(sceneJson),
+      // 장면의 묶음(novel.md 18절). 좁혀 읽어도 차례를 알 수 있게 전부 적는다. 펼친 차례이고, items 는 그 안에 든 장면과 묶음의 id 를 차례대로 적는다. 맨 위 단계는 sceneRoot 다
       groups: tree.groups.map((g) => ({
         id: g.id,
         title: (g.content as GroupContent).title,
@@ -1981,27 +2222,36 @@ function project(s: StateSnapshot, scope: Scope | null, mine: PendingChange[]): 
         scenes: sceneCount(tree, g.id),
       })),
       sceneRoot: (tree.placed.get(null) ?? []).map((x) => x.id),
-      worlds: worldIds.map((w) => {
+      worlds: v.worlds.map((w) => {
         const c = s.records[w].content as WorldContent;
         return { id: w, name: c.name, note: c.note, calendar: worldCalendarId(s, w) };
       }),
-      // epochText 는 원년을 지구 달력의 날로 적은 것이다. 화면의 달력 편집이 글로 보이고 글로 보낸다
+      // 기본 달력은 defaultCalendar 가 가리키므로 좁혀 읽어도 늘 적는다. epochText 는 원년을 지구 달력의 날로 적은 것이다. 화면의 달력 편집이 글로 보이고 글로 보낸다
       calendars: [
         { id: EARTH_ID, name: EARTH.name, builtin: true, data: EARTH, example: exampleText(EARTH), epochText: formatAt(BigInt(EARTH.epoch), EARTH, 2) },
-        ...all(s, 'calendar').sort(byIdNumber).map((r) => {
+        ...all(s, 'calendar').sort(byIdNumber).filter((r) => v.calendars.includes(r) || r.id === defaultCalendarId(s)).map((r) => {
           const d = (r.content as CalendarContent).data;
           return { id: r.id, name: d.name, builtin: false, data: d, example: exampleText(d), epochText: formatAt(BigInt(d.epoch), EARTH, 2) };
         }),
       ],
       defaultCalendar: defaultCalendarId(s),
       // 세로 배열과 비어 있는 시간의 띠(16.7절). 모두 볼 때와 세계선마다
-      timeline: Object.fromEntries([['', timeline(s, null)], ...worldIds.map((w) => [w, timeline(s, w)])]),
-      stickers: stickers.map((x) => {
+      timeline: Object.fromEntries([['', timelineJson(null)], ...v.worlds.map((w) => [w, timelineJson(w)])]),
+      stickers: v.stickers.map((x) => {
         const c = x.content as StickerContent;
         return { id: x.id, memo: c.memo, target: c.target, targetGone: c.target !== null && !s.records[c.target], basis: c.basis, pos: c.pos };
       }),
+      // 좁혀 읽기에만 있는 칸. 따로 읽은 글 줄과 문단, 준 node 가 나오는 장면, 보이지 않은 사실의 수
+      ...(v.narrow
+        ? {
+            lines: v.lines.map(pieceJson),
+            paras: v.paras.map(pieceJson),
+            mentions: Object.fromEntries([...v.mentions].map(([id, xs]) => [id, xs.map((r) => ({ id: r.id, number: num.get(r.id), text: hint(r) }))])),
+            otherFacts: v.otherFacts,
+          }
+        : {}),
     },
-    ...(sceneIds ? { records: scopeRecords(s, sceneIds) } : {}),
+    ...(v.narrow ? { records: viewRecords(s, v) } : {}),
   };
 }
 
@@ -2014,7 +2264,7 @@ function prepareGeneration(s: StateSnapshot, scope: { targets: string[] | null }
   const sceneIds = sceneScope(s, { targets: scope.targets ?? undefined }) ?? scenesOf(s).map((r) => r.id);
   if (sceneIds.length === 0) throw new Reject('INVALID_STATE', 'There is no scene to generate');
   return {
-    material: `${LANGUAGE_NOTE}\n\n${conceptText(s, sceneIds, [], false, 'settled')}`,
+    material: `${LANGUAGE_NOTE}\n\n${conceptText(s, wideView(s, sceneIds), [], false, 'settled')}`,
     // content 는 장면 자신의 내용이다. 글 줄의 저장 형식(표시는 id)을 그대로 쓰므로 인물 이름이 바뀌어도 장면은 그대로다.
     // 이름이 바뀐 것은 재료 글에서 잡힌다(030 6.5절).
     sections: sceneIds.map((id) => {
@@ -2529,8 +2779,9 @@ const DESCRIPTION: Description = {
   version: VERSION,
   title: 'Story List',
   aiGuide:
-    'Read this screen with read_concept only. It is all text, so there is no picture to read. A full read shows the lists and the start of each body. Put scene ids in scope when you need the body text or a closer look at some scenes. ' +
-    "What the person says or corrects is settled. Write it in a fact or a scene. Even when the scope is unclear, do not put it off as a memo. Write it in the narrower place, then ask. A fact row applies to the whole story, and the lines of a scene apply only to that scene. Memos are in the memo box of the core (core.memo.add), and a sticker attaches a memo to a row on this screen. Ask the person before you attach a memo as a sticker or remove one. To move the text of a memo into a fact or a scene, send line.add and core.memo.remove in one request. When you read a narrower scope, put scene ids in scope. Do not copy the person's words letter by letter. Write the meaning you understood. Make it clear which winter \"that winter\" is, and who \"he\" is. Then the person can look at the screen and check your understanding." + BODY_GUIDE + ADOPT_GUIDE + TIME_GUIDE + GROUP_GUIDE + EXCHANGE_GUIDE,
+    'Read this screen with read_concept only. It is all text, so there is no picture to read. A full read shows the lists and the start of each body. To read less, put ids in scope, one or a list that mixes kinds. A scene gives its lines, its full body text, the characters, places and relations in it, and only the facts connected to it in meta.facts (all facts if any scene read has none). A fact, line or paragraph gives itself and where it is. A character or place gives its relations and the list of scenes that mention it. A group gives the list of its scenes. ' +
+    'The same ids can be link targets (core.link.add). Point a link that should last at a scene, because body.adopt with mode replace gives the paragraphs new ids and a link to an old paragraph then shows it as deleted. para.edit keeps the id. ' +
+    "What the person says or corrects is settled. Write it in a fact or a scene. Even when the scope is unclear, do not put it off as a memo. Write it in the narrower place, then ask. A fact row applies to the whole story, and the lines of a scene apply only to that scene. Memos are in the memo box of the core (core.memo.add), and a sticker attaches a memo to a row on this screen. Ask the person before you attach a memo as a sticker or remove one. To move the text of a memo into a fact or a scene, send line.add and core.memo.remove in one request. Do not copy the person's words letter by letter. Write the meaning you understood. Make it clear which winter \"that winter\" is, and who \"he\" is. Then the person can look at the screen and check your understanding." + BODY_GUIDE + ADOPT_GUIDE + TIME_GUIDE + GROUP_GUIDE + EXCHANGE_GUIDE,
   markGuide:
     'In text, write characters and places like [Mina](n1). If the text in the brackets is the same as the name, it changes when the name changes. If it is different, like [she](n1), that text stays. Do not write the numbers of scenes and facts as text. Point to them by id, like [Scene 1](s1). The screen always shows the current number. For something made in the same request, give it a $name with "as" and point to it like [Uptown]($village). In memos and messages, point to a body paragraph like [paragraph](b3). Marks in lines and paragraphs point only to characters, places, facts and scenes.',
   operations: [
@@ -2637,7 +2888,7 @@ const DESCRIPTION: Description = {
     { op: 'para.move', input: { para: 'paragraph id', after: 'id of the paragraph before it in the same scene. null for the front' }, summary: 'Changes the order inside the same scene. To move a paragraph to another scene, remove it and add it there' },
     {
       op: 'body.adopt',
-      input: { mode: 'replace (replaces all current paragraphs, the default) or append (adds after them)' },
+      input: { mode: 'replace (replaces all current paragraphs with new ones that have new ids, the default) or append (adds after them)' },
       summary: 'Adopts the text of each scene in the output given with the request as the body paragraphs of that scene. Each line becomes a paragraph. Use it only when the person says to use that output',
       usesArtifact: true,
       example: { op: 'body.adopt', input: { mode: 'replace' } },

@@ -36,7 +36,7 @@ There are 35 operations: `node.add`, `node.update`, `node.remove`, `relation.add
 
 ## How the AI reads it
 
-The screen is all text, so the AI reads it with `read_concept` only. There is no picture for `read_image`, and the plugin has no `renderOutput` or `readContent`. A full read shows the facts in the order of events, the scenes in reading order, and only the start of each body text. To read body text in full, the AI puts scene ids in `scope`. `scope` takes only scene ids.
+The screen is all text, so the AI reads it with `read_concept` only. There is no picture for `read_image`, and the plugin has no `renderOutput` or `readContent`. A full read shows the facts in the order of events, the scenes in reading order, and only the start of each body text. To read body text in full, the AI puts scene ids in `scope`. A scene read shows only the facts connected to that scene, or all facts if it has none. `scope` also takes the ids of facts, lines, paragraphs, characters and places, relations, stickers and groups, in one mixed list, and the same ids can be the targets of a link.
 
 ## How to use the screen
 

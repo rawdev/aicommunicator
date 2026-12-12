@@ -235,7 +235,7 @@ test('범위를 좁혀 읽으면 그 장면과 나오는 node, 사실 전체, �
   const memoLine = (k: string) => v.text.split('\n').some((l) => l.startsWith(`- (${r.ids[k]}, `));
   for (const k of ['$붙음', '$영희', '$사실']) assert.ok(memoLine(k), k);
   for (const k of ['$다른', '$냇가']) assert.ok(!memoLine(k), k);
-  await assert.rejects(() => w.concept(w.ai, 'n1'), /Cannot find the scene n1/);
+  await assert.rejects(() => w.concept(w.ai, 'n99'), /Cannot find n99 on this screen/);
 });
 
 test('결정성: 같은 입력에 같은 결과를 낸다', async () => {

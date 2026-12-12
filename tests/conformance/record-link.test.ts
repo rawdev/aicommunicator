@@ -17,9 +17,10 @@ let n = 0;
 const rid = () => `rl-${(n += 1)}`;
 
 /** 스토리(p1)와 트리(p2)가 있는 작업. 장면 둘과 노드 셋(뿌리, 설치, 서명)을 만든다. */
-async function setup(): Promise<{ w: World; s: Record<string, string>; t: Record<string, string>; p2: string }> {
+async function setup(more: OperationStep[] = []): Promise<{ w: World; s: Record<string, string>; t: Record<string, string>; p2: string }> {
   const w = await world(undefined, [story, tree]);
-  const s = await sample(w);
+  const made = await sample(w);
+  const s = { ...made, ...(more.length ? ok(await w.apply(w.ai, made.rev, more)).ids : {}) } as Record<string, string>;
   const added = ok(await w.engine.addInstance(w.human, { requestId: rid(), base: await w.latest(), package: tree.manifest.id, title: '할 일' })) as OperationOk & { instance: string };
   const p2 = added.instance;
   // 트리를 고치려고 편집 인스턴스를 p2 로 옮긴다. 링크 조작은 편집 인스턴스와 상관없다
@@ -50,16 +51,16 @@ test('core.link.add 는 lnk1 을 만들고 커서와 편집 인스턴스와 상�
 });
 
 test('쓸 때의 거절: 없는 대상, 코어 record, 화면, 좁혀 읽지 못하는 record, 출발과 같은 대상, 빈 목록, 출발 바꾸기', async () => {
-  const { w, s, t } = await setup();
+  const { w, s, t } = await setup([{ op: 'world.add', as: '$세계', input: { name: '본편' } }]);
   fail(await w.apply(w.ai, await w.latest(), link(s.$장면1, ['n999'])), 'TARGET_NOT_FOUND');
   fail(await w.apply(w.ai, await w.latest(), link('s999', [t.$뿌리])), 'TARGET_NOT_FOUND');
   ok(await w.apply(w.ai, await w.latest(), [{ op: 'core.memo.add', input: { text: '메모' } }]));
   fail(await w.apply(w.ai, await w.latest(), link(s.$장면1, ['memo1'])), 'INVALID_INPUT', 'link_core_record');
   fail(await w.apply(w.ai, await w.latest(), link('memo1', [s.$장면1])), 'INVALID_INPUT', 'link_core_record');
   fail(await w.apply(w.ai, await w.latest(), link(s.$장면1, ['p2'])), 'INVALID_INPUT', 'link_core_record');
-  // 스토리의 줄은 좁혀 읽기(장면 id)의 범위가 아니다. 장면을 가리키라고 한다
-  const line = await w.tx(async (tx) => [...(await w.engine.history.view(tx, AI_ID)).values()].find((r) => r.type === 'line')!.id);
-  const f = fail(await w.apply(w.ai, await w.latest(), link(t.$뿌리, [line])), 'INVALID_INPUT', 'link_target_unreadable');
+  // 스토리의 세계선은 따로 좁혀 읽지 못한다. 그것을 쓰는 사실이나 장면을 가리키라고 한다
+  const f = fail(await w.apply(w.ai, await w.latest(), link(t.$뿌리, [s.$세계])), 'INVALID_INPUT', 'link_target_unreadable');
+  assert.match(f.summary, /w1 is a world line, which cannot be read on its own/);
   assert.match(f.summary, /cannot be a link target, because its screen cannot read it in a narrowed read/);
   fail(await w.apply(w.ai, await w.latest(), link(s.$장면1, [s.$장면1])), 'INVALID_INPUT', 'link_targets_invalid');
   fail(await w.apply(w.ai, await w.latest(), link(s.$장면1, [])), 'INVALID_INPUT', 'link_targets_invalid');

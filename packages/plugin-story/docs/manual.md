@@ -317,8 +317,14 @@ Stickers
 ```
 
 - When you read everything, the body text shows only the number of paragraphs and the first sentence of the first paragraph. This keeps the outline of facts and scenes visible even when the novel gets long.
-- When you need the body text, give one **scene id** or a list of them in the `scope` of `read_concept`. The body text of those scenes then appears in full under "Body", with an id for each paragraph, and a scene without body text shows "Body (none)". The characters and places that appear in those scenes, the relations between them, all facts, the stickers attached to those scenes, and the group rows those scenes are in come with it.
-- Use only scene ids in `scope`. If you put in the id of a fact, group or paragraph, the read is rejected with "Cannot find the scene f1". The `scope` of `begin_generation` works the same way.
+- To read less, give one id or a list that mixes kinds in the `scope` of `read_concept`:
+  - **Scene**: its lines, its full body text with an id for each paragraph ("Body (none)" without body text), the characters, places and relations in it, and only the facts connected to it (`meta.facts`). If any scene you read has no connected facts, all facts are shown.
+  - **Fact**: its lines, time and world lines. **Paragraph** or **line**: its full text, where it is and its position there.
+  - **Character or place**: its relations and the list of scenes that mention it. **Group**: the list of its scenes. Neither shows body text.
+  - **Relation** or **sticker**: only that one.
+- Attached stickers, and the world lines and calendars the shown rows use, come with it. The id of a world line or calendar is rejected.
+- The `scope` of `begin_generation` takes only scene ids, and its material has all facts.
+- A link (`core.link.add`) can point to the same ids. Point a link that should last at a scene: adopting with `replace` gives the paragraphs new ids, so a link to an old paragraph shows it as deleted. `para.edit` keeps the id.
 - The core puts the text of memos in the memo field of the same response. If there are many memos and only their count shows, read them with `read_memos`.
 - The result summary of `apply_operation` shows new ids (for example "Added fact (f4): ..." or "Created group (g2): ..."). Use those ids in the next operation.
 
@@ -400,21 +406,17 @@ Some things do not need asking. If the person wants a special calendar, make it 
 ## Common problems
 
 - **`read_concept` shows only "Body: N paragraphs. First paragraph: ..." for a scene.** A full read shows only the start of the body text. Put scene ids in `scope` and read again.
-- **A read was rejected after putting a group or fact id in `scope`.** `scope` takes only scene ids. To read the scenes in a group, give the ids of those scenes as a list.
+- **A scene read does not show every fact.** Read the others with their ids, or read everything.
 - **`body.adopt` was rejected with `artifact_required`.** Hand over the output in the `artifact: { id, keys }` field of the `apply_operation` request, not in the `input` of the operation.
 - **A request was rejected because of a scene in `keys`.** `keys` must be scenes the output covered, and do not include scenes for which the output has no text. If the output is too large, narrow it down with `keys`.
 - **The adopted body text came out as one big paragraph, or was split too finely.** When adopting, each line break is a paragraph boundary. When writing the output, start a new line for each paragraph.
 - **Giving a scene `time` was rejected.** Write the time of a scene with `meta.time`. The other way round, write the time of a fact with `time`, not `meta`.
 - **A time was rejected with `time_unreadable`.** It is text that calendar cannot read. Write it from the largest unit down, like the example in the reject reason, and put words such as seasons or "the morning of the second day" in the lines.
 - **The time of a scene is wider than expected.** Its `facts` include background facts. Keep only the facts that actually happen in the scene.
-- **The order of a fact with a time does not change.** Facts with a time are placed in the order of events. To change their order, change the time.
 - **`row.move` was rejected with "after or group is required".** Give the place to move it to. For the front, send `after` as `null`.
-- **Scenes seem to have disappeared after removing a group.** They did not disappear. They moved up one level to where the group was.
-- **The body text disappeared after removing a scene.** Removing a scene removes its lines and body paragraphs with it.
 - **A calendar cannot be removed.** A world line uses it, or it is the default calendar of the work. Change the world line's calendar or the default calendar first.
 - **The Earth calendar cannot be edited.** Do not edit the Earth calendar. Make a new calendar with `data.base` set to "earth". On the screen, click [Copy].
 - **I removed all the text of a line and saved, but nothing changed.** Empty text is not saved. To remove a line, click [×] twice.
-- **A paragraph cannot be dragged to another scene.** Paragraphs move only inside the same scene. For another scene, remove it and add it there.
 - **Putting `[paragraph](b3)` in a mark in the text was rejected.** Marks in lines and paragraphs point only to characters, places, facts and scenes. Paragraphs are pointed to only in memos and in conversation.
 - **The world line chips are not on the scene tab.** The chips are at the head of the list on the fact tab. The filter carries over to the scene tab, and you clear it with [Show all] above the scene list.
 - **The screen says "This screen is a read-only view".** In a read-only view, the editing buttons are hidden and no operations are sent. Switching views and expanding body text still work. To make changes, switch to the editing screen.
