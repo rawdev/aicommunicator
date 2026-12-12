@@ -50,7 +50,7 @@ Only writes that change the concept need the cursor.
 | Updating and observing external links (`update_representation`, `observe_representation`, except `dry_run` of an update) | Adding and renaming instances |
 | The person's undo and redo (Ctrl+Z and Ctrl+Shift+Z on the screen) | Answers to open switch proposals (`answer_switch`, and [Switch], [Keep as is], [Stop waiting] and [Cancel] on the band) |
 | | Handling reports (`settle_reports`), adding work files (`add_file`), saving output files (`save_output`, including the save button on the screen) |
-| | Deleting and restoring screens, screen groups, moving to archived work (all done only by the person) |
+| | Deleting and restoring screens (the person and the AI, the AI with `remove_instance` and `restore_instance`, rawdev 2026-12-12), and screen groups and moving to archived work (only the person) |
 | | A write in which the person's screen records a result it received from a relay (an `apply_operation` with the `relay` mark, only when that screen called that relay successfully within the last 10 minutes, section 5) |
 
 - An `apply_operation` with mixed operations needs the cursor if it has even one plugin operation. A request has one `relay` mark, so every operation of a marked request counts as a relay result write.

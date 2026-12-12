@@ -306,6 +306,36 @@ try {
     await hostEval(`document.querySelector('[data-close-view]').click(), true`);
   });
 
+  // AI 의 지우기와 되살리기(rawdev 2026-12-12)
+  await step('AI 가 지우면 "AI 가 고침" 표시가 있던 줄도 지운 화면 칸으로 가고, 보던 [보기] 는 그대로다. AI 가 되살리면 목록으로 돌아온다. 변경 목록의 요약은 화면의 언어이고 참여자가 AI 다', async () => {
+    const mark = () => hostEval(`Boolean(document.querySelector('[data-ai-edited="p2"]'))`);
+    const viewing = () => hostEval(`!document.getElementById('tabView').hidden && document.getElementById('viewHead').textContent.includes('생각 정리(p2)')`);
+    const wrote = await mcp('apply_operation', { document: doc, request_id: 'ai-mark-1', base_revision: await latest(), instance: 'p2', steps: [{ op: 'node.add', input: { title: 'AI 의 생각' } }], done: true });
+    assert.equal(wrote.ok, true, JSON.stringify(wrote));
+    await waitFor(mark, '"AI 가 고침" 표시');
+    const before = await latest();
+    const gone = await mcp('remove_instance', { document: doc, request_id: 'ai-remove-1', base_revision: before, instances: ['p2'] });
+    assert.equal(gone.ok, true, JSON.stringify(gone));
+    await waitFor(removedShown, '알림으로 지운 화면 칸');
+    assert.deepEqual([(await rows()).map((r) => r[2]), await mark()], [['Story List(p1)'], false]);
+    const listed = await hostEval(`METHODS.readChanges({ since: ${JSON.stringify(before)} }).then((r) => r.newChanges.map((c) => [c.participant, c.summary]))`);
+    assert.deepEqual(listed, [['ai-1', "화면 1개 지움: p2 '생각 정리'"]], JSON.stringify(listed));
+    await shot('06-AI-가-지운-화면');
+    const back = await mcp('restore_instance', { document: doc, request_id: 'ai-restore-1', base_revision: await latest(), instance: 'p2' });
+    assert.equal(back.ok, true, JSON.stringify(back));
+    await waitFor(async () => !(await removedShown()) && (await rows()).length === 2, '알림으로 되살아남');
+    // 보기로 열어 둔 동안 지우고 되살려도 보기는 그대로다
+    await hostEval(`document.querySelector('#switchMenu [data-view="p2"]').click(), true`);
+    await waitFor(viewing, '보기 탭');
+    assert.equal((await mcp('remove_instance', { document: doc, request_id: 'ai-remove-2', base_revision: await latest(), instances: ['p2'], done: true })).ok, true);
+    await waitFor(removedShown, '보는 동안 지운 화면 칸');
+    await sleep(300);
+    assert.equal(await viewing(), true, '보기는 그대로다');
+    assert.equal((await mcp('restore_instance', { document: doc, request_id: 'ai-restore-2', base_revision: await latest(), instance: 'p2', done: true })).ok, true);
+    await waitFor(async () => !(await removedShown()) && (await rows()).length === 2, '다시 되살아남');
+    await hostEval(`document.querySelector('[data-close-view]').click(), true`);
+  });
+
   await step('코어가 거절하면 그 까닭을 상태 줄에 보인다', async () => {
     // 지금 고치는 화면에는 [지우기] 가 없으므로 화면의 보내는 함수를 직접 부른다
     await hostEval(`sendInstanceActive({ id: 'p1', title: 'Story List' }, false), true`);

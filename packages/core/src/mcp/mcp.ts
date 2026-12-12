@@ -65,7 +65,7 @@ In the conversation
 - Your changes appear on the person's screen right away, so do not repeat the screen's content; keep your answer to how you understood things and what you want to ask. Do not repeat an unanswered question; leave it as a memo.
 - When the person says "this" or "the picked one" about the screen (or the same words in their language), call read_selection.
 - A memo is not an instruction: decide in the conversation whether to bring its idea into the work, and move what is decided into the main content. Ask the person before you attach a memo as a sticker or remove a sticker.
-- Only the person removes and restores screens, confirms new groups and moves screens to the archive work.
+- Remove or bring back a screen (remove_instance, restore_instance) only when the person asked or agreed. Only the person confirms new groups and moves screens to the archive work.
 - If another plugin's screen fits the task better, suggest it and say what it needs; add it with add_instance only after the person agrees. If no plugin here fits, search with search_registry; the person does the installing.`;
 
 /**
@@ -1579,7 +1579,7 @@ export function buildMcpServer(
   registerTool(
     'restore',
     {
-      description: 'Makes a new revision that goes back to the content of an earlier revision. The earlier history stays. It covers the records of every active screen, not only the editing instance; give records to restore only some. The response names screens other than the editing instance it changed in edited.',
+      description: 'Makes a new revision that goes back to the content of an earlier revision. It does not bring back removed screens (restore_instance does). The earlier history stays. It covers the records of every active screen, not only the editing instance; give records to restore only some. The response names screens other than the editing instance it changed in edited.',
       inputSchema: {
         document: documentParam,
         request_id: z.string().min(1),
@@ -1694,6 +1694,50 @@ export function buildMcpServer(
     },
     async ({ document, request_id, base_revision, instance, title, doing, done }) =>
       answered(async () => engine.renameInstance(await ctx(document, { tool: 'rename_instance', doing, done }), { requestId: request_id, base: base_revision, instance, title })),
+  );
+
+  registerTool(
+    'remove_instance',
+    {
+      description:
+        'Puts one or more screens under "Removed screens". Use it only when the person asked to remove them or agreed to it. The content is not deleted: restore_instance, or the person on the screen, brings a screen back. After merging up to the base of the request, it puts the change into the shared history right away as one revision, and it does not switch. If any screen cannot be removed, nothing is changed and details.refused gives each screen and its reason. The editing instance cannot be removed (editing_instance): switch to another screen first with propose_switch. A screen with unfinished generations is refused (generation_open) unless close_generations is true. Your own changes that are not merged yet are merged first when they touch these screens. If the person has newer changes there (pending_changes), read them and try again with the latest revision as the base.',
+      inputSchema: {
+        document: documentParam,
+        request_id: z.string().min(1),
+        base_revision: z.string(),
+        instances: z.array(z.string()).min(1).describe('Ids of the screens to remove. They are in instances of describe_document'),
+        close_generations: z.boolean().optional().describe('true also closes the unfinished generations of these screens. A closed generation cannot be finished, even after the screen is restored'),
+        doing: doingParam,
+        done: doneParam,
+      },
+    },
+    async ({ document, request_id, base_revision, instances, close_generations, doing, done }) =>
+      answered(async () =>
+        engine.deactivateInstances(await ctx(document, { tool: 'remove_instance', doing, done }), {
+          requestId: request_id,
+          base: base_revision,
+          instances,
+          ...(close_generations !== undefined ? { closeGenerations: close_generations } : {}),
+        }),
+      ),
+  );
+
+  registerTool(
+    'restore_instance',
+    {
+      description:
+        'Brings a removed screen back with its content as it was. Use it only when the person asked for it or agreed to it, not to get past a refusal. Removed screens are in archived of describe_document with archived: true. After merging up to the base of the request, it puts the change into the shared history right away, and it does not switch. Generations closed when the screen was removed stay closed. This is not the restore tool, which returns content to an earlier revision.',
+      inputSchema: {
+        document: documentParam,
+        request_id: z.string().min(1),
+        base_revision: z.string(),
+        instance: z.string().describe('Id of the removed screen'),
+        doing: doingParam,
+        done: doneParam,
+      },
+    },
+    async ({ document, request_id, base_revision, instance, doing, done }) =>
+      answered(async () => engine.setInstanceActive(await ctx(document, { tool: 'restore_instance', doing, done }), { requestId: request_id, base: base_revision, instance, active: true })),
   );
 
   registerTool(

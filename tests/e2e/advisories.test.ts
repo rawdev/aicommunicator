@@ -211,7 +211,8 @@ test('recall: 화면에 묻고 AI 키는 답하지 못한다. [계속 쓰기] �
     assert.equal((await c.aiHttp('/api/plugins/advisories/keep', { id: 'rawdev.tree', serial: 10 })).status, 403);
     assert.equal((await c.aiHttp('/api/plugins/remove', { id: 'rawdev.tree' })).status, 403);
     const tools = await ai.tools();
-    assert.ok(tools.length > 10 && !tools.some((n) => /advis|keep|remove|uninstall/i.test(n)), `답하는 도구가 없다: ${tools.join(', ')}`);
+    // remove_instance 는 작업의 화면을 지우는 도구라 플러그인의 알림과 상관없다
+    assert.ok(tools.length > 10 && !tools.some((n) => n !== 'remove_instance' && /advis|keep|remove|uninstall/i.test(n)), `답하는 도구가 없다: ${tools.join(', ')}`);
     assert.equal(readAdvisoryFile(p.data)!.answers['rawdev.tree'], undefined, 'AI 키의 요청은 아무것도 남기지 않았다');
     assert.ok(fs.existsSync(path.join(p.data, 'plugins', 'plugin-rawdev.tree')), 'AI 키의 [지우기] 는 아무것도 지우지 않았다');
 

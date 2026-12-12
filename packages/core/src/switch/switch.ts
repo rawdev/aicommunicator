@@ -299,7 +299,7 @@ export class Switches {
   private async checkTarget(tx: DocTx, to: RecordId, editing: RecordId): Promise<void> {
     const rec = await this.engine.instanceRecord(tx, to);
     if (!rec || rec.type !== 'instance') throw new AicError('TARGET_NOT_FOUND', `Cannot find instance ${to}`);
-    // 보관 작업으로 옮긴 화면은 그 작업에서 연다(032 43.5절 3번). 지운 화면으로는 옮기지 않는다(032 41.3절). 사람이 되살린 뒤에 옮긴다
+    // 보관 작업으로 옮긴 화면은 그 작업에서 연다(032 43.5절 3번). 지운 화면으로는 옮기지 않는다(032 41.3절). 되살린 뒤에 옮긴다
     const moved = (rec.content as InstanceContent).movedTo;
     if (moved) throw movedInstance(to, moved);
     if (!(rec.content as InstanceContent).active) throw inactiveInstance(to);

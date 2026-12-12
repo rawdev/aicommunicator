@@ -692,7 +692,7 @@ export interface BundleFacts {
   originals?: { included: number; left: number; bytes: number };
   /** 원본이 지워졌거나 빠져 줄인 그림을 합친 outputs/ 의 파일 수. */
   reducedOutputs?: number;
-  /** 사람이 지운 화면의 수(032 41.6절). plugins 에는 들지 않는다. */
+  /** 지운 화면의 수(032 41.6절). plugins 에는 들지 않는다. */
   removedScreens?: number;
   /**
    * 작업 폴더의 파일(work-folder.md 10절 1번). included 는 folder/ 에 넣은 수, bytes 는 그 바이트 합, skipped 는 넣기로 했지만 폴더에 없거나 기록과

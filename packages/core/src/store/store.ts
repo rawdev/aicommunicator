@@ -89,7 +89,7 @@ export interface GenerationRow {
   participantRev: RevisionId;
   unconfirmed: boolean;
   scope: string[] | null;
-  /** closed 는 사람이 화면을 지우면서 닫은 끝나지 않은 생성이다. 다시 열지 않고 finish_generation 을 거절한다(032 41.9절). */
+  /** closed 는 화면을 지우면서 닫은 끝나지 않은 생성이다. 다시 열지 않고 finish_generation 을 거절한다(032 41.9절). */
   status: 'open' | 'done' | 'closed';
   participant: ParticipantId;
   requestId: string;

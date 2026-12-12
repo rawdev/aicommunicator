@@ -128,7 +128,7 @@ export interface ConceptRead {
   briefLine?: string;
 }
 
-/** 개념 읽기의 플러그인과, 낮은 코드로 읽을 때의 안내(033 4.3절 제한된 읽기). removed 는 사람이 지운 화면인지다(032 41.3절). */
+/** 개념 읽기의 플러그인과, 낮은 코드로 읽을 때의 안내(033 4.3절 제한된 읽기). removed 는 지운 화면인지다(032 41.3절). */
 export interface ConceptPlugin {
   plugin: LoadedPlugin;
   older: string | null;
@@ -1736,7 +1736,7 @@ export function screensView(all: InstanceInfo[], groups: GroupInfo[], archived: 
   const archive = moved[0]?.movedTo?.document ?? null;
   if (moved.length) lines.push(`Moved to archive work ${archive}: ${moved.length} screens`);
   if (archived) {
-    if (removed.length) lines.push('Archived screens (removed by the person, read only until the person restores them)', ...removed.map((i) => `- ${what(i)}, ${groupName(i.group)}`));
+    if (removed.length) lines.push('Archived screens (removed, read only until restored with restore_instance)', ...removed.map((i) => `- ${what(i)}, ${groupName(i.group)}`));
     if (moved.length) lines.push(`Screens moved to archive work ${archive} (read them there)`, ...moved.map((i) => `- ${what(i)}, now ${i.movedTo!.instance} in ${i.movedTo!.document}`));
   }
   const brief = (i: InstanceInfo) => ({ id: i.id, title: i.title, package: i.package, group: i.group });

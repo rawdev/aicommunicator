@@ -102,7 +102,7 @@ export interface InstanceInfo {
   dataVersion: number;
   title: string;
   active: boolean;
-  /** 사람이 지운 화면이다(032 41절). active 가 false 인 것과 같고, AI 가 "비활성" 의 뜻을 따로 알지 않아도 되게 함께 싣는다. 지우지 않았으면 없다. */
+  /** 지운 화면이다(032 41절). active 가 false 인 것과 같고, AI 가 "비활성" 의 뜻을 따로 알지 않아도 되게 함께 싣는다. 지우지 않았으면 없다. */
   removed?: true;
   /** 그 화면이 든 그룹의 id(032 43.2절). 그룹 밖이면 null 이다. */
   group: string | null;
@@ -168,7 +168,7 @@ export interface InstanceRefusal {
 
 /**
  * 여러 화면 지우기(032 43.2절 6번). revision 하나로 지운다. 하나라도 41.2절의 거절에 걸리면 아무것도 바꾸지 않고 걸린 화면과 까닭을 모두
- * details.refused 로 돌려준다. closeGenerations 는 41.9절과 같다.
+ * details.refused 로 돌려준다. closeGenerations 는 41.9절과 같다. 사람은 호스트 API 로, AI 는 MCP 의 remove_instance 로 보낸다.
  */
 export interface DeactivateInstancesRequest {
   requestId: string;
@@ -665,7 +665,8 @@ export interface RenameInstanceRequest {
 
 /**
  * 화면 지우기와 되살리기(032 41절). 인스턴스 record 의 active 만 바꾸고 공통 history 에 바로 넣는다. active 가 false 면 지우기, true 면
- * 되살리기다. 그 화면의 record 는 지우지 않는다. 사람만 한다.
+ * 되살리기다. 그 화면의 record 는 지우지 않는다. 사람은 호스트 API 로, AI 는 MCP 의
+ * remove_instance 와 restore_instance 로 한다.
  * closeGenerations 는 지우기에만 쓴다. true 이면 그 화면의 끝나지 않은 생성을 같은 저장 작업에서 닫고 지운다(032 41.9절).
  */
 export interface SetInstanceActiveRequest {

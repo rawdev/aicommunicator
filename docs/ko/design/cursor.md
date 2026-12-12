@@ -48,7 +48,7 @@
 | 외부 연결의 갱신과 관찰(`update_representation`, `observe_representation`. 갱신의 `dry_run` 은 빼고) | 인스턴스 더하기, 이름 바꾸기 |
 | 사람의 되돌리기와 다시 하기(화면의 Ctrl+Z, Ctrl+Shift+Z) | 열린 옮기기 제안에 대한 답(`answer_switch`, 띠의 [옮기기], [그대로 두기], [그만 기다리기], [취소]) |
 | | 보고 처리(`settle_reports`), 작업 파일 더하기(`add_file`), 출력 파일 저장(`save_output`, 화면의 저장 버튼 포함) |
-| | 화면 지우기와 되살리기, 화면 그룹, 보관 작업으로 옮기기(모두 사람만 한다) |
+| | 화면 지우기와 되살리기(사람과 AI 가 한다. AI 는 `remove_instance`, `restore_instance`, rawdev 2026-12-12), 화면 그룹과 보관 작업으로 옮기기(사람만 한다) |
 | | 사람 화면이 중개기에서 받은 결과를 적는 쓰기(`relay` 표시가 붙은 `apply_operation`. 그 화면이 10분 안에 그 중개기를 불러 성공했을 때만, 5절) |
 
 - 조작이 섞인 `apply_operation` 은 플러그인 조작이 하나라도 있으면 커서가 필요하다. `relay` 표시는 요청 하나에 하나라서, 표시가 붙은 요청의 조작은 모두 중개기 결과의 쓰기로 본다.

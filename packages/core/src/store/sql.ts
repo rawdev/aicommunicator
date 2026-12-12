@@ -705,7 +705,7 @@ export async function storagePlugins(c: SqlConn): Promise<StoragePluginRow[]> {
 
 /**
  * 저장소의 작업에 남은 화면이 쓰는 플러그인 id(id 차례). 작업 목록(documents)에 있고 휴지통에 없는(영구 삭제하지도 않은) 작업의 공통 상태(records)에서 인스턴스 record
- * 를 읽고, 사람이 지운 화면(active false)과 보관 작업으로 옮긴 화면(movedTo, 032 43.4절 2번)은 뺀다. storage_plugins 는 늘기만 하므로 켤 때 받기와
+ * 를 읽고, 지운 화면(active false)과 보관 작업으로 옮긴 화면(movedTo, 032 43.4절 2번)은 뺀다. storage_plugins 는 늘기만 하므로 켤 때 받기와
  * 알림은 이것에 든 플러그인만 한다(start.ts 의 pluginsInUse). 인스턴스 record 는 작아서 작업이 많아도 문장 하나로 읽는다.
  */
 export async function screenPlugins(c: SqlConn): Promise<string[]> {

@@ -1810,10 +1810,10 @@ export function startCoreServer(opts: {
       }
       case 'instance-active': {
         // 화면 지우기와 되살리기(032 41.4절). { instance, active, base } 이고 active 가 false 면 지우기, true 면 되살리기다. 사람 키만 받고 AI 키는
-        // 작업 파일 지우기처럼 403 이다. 엔진도 참여자가 사람인지 다시 본다. 지우기의 closeGenerations 가 true 이면 그 화면의 끝나지 않은
-        // 생성을 함께 닫는다(032 41.9절)
+        // 작업 파일 지우기처럼 403 이다. AI 는 MCP 의 remove_instance 와 restore_instance 로 한다. 지우기의 closeGenerations 가 true 이면
+        // 그 화면의 끝나지 않은 생성을 함께 닫는다(032 41.9절)
         if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
-        if (await isAi(participant)) return json(res, 403, { error: 'The person removes and restores screens on the screen. The AI cannot remove or restore them' });
+        if (await isAi(participant)) return json(res, 403, { error: 'The person removes and restores screens here. The AI uses the remove_instance and restore_instance tools' });
         const b = (await body(req)) as { requestId?: string; base?: string; instance?: string; instances?: unknown; active?: boolean; closeGenerations?: boolean };
         const requestId = typeof b.requestId === 'string' && b.requestId !== '' ? b.requestId : randomUUID();
         const close = b.closeGenerations !== undefined ? { closeGenerations: b.closeGenerations } : {};

@@ -302,13 +302,13 @@ export function instanceListProblem(value: unknown): string | null {
 }
 
 /**
- * 사람이 화면을 지우면서 닫은 생성에 finish_generation 을 보낸 거절(032 41.9절 4번). 화면을 되살려도 닫힌 생성은 다시 열지 않으므로
+ * 화면을 지우면서 닫은 생성에 finish_generation 을 보낸 거절(032 41.9절 4번). 화면을 되살려도 닫힌 생성은 다시 열지 않으므로
  * 처음부터 다시 하라고 알린다.
  */
 export function closedGeneration(generation: string, instance: RecordId): AicError {
   return new AicError(
     'INVALID_STATE',
-    `Generation ${generation} was closed when the person removed screen ${instance}. To make the output, restore that screen and start again from begin_generation`,
+    `Generation ${generation} was closed when screen ${instance} was removed. If the person wants the output, bring the screen back with restore_instance and start again from begin_generation`,
     'generation_closed',
   );
 }
@@ -318,9 +318,10 @@ const RUNNING_TRANSMISSIONS: ReadonlySet<string> = new Set(['requested', 'accept
 
 /**
  * 지운 화면에 쓰려 한 거절(032 41.3절). 조작, 생성, 외부 연결의 요청, 옮기기가 같은 글이다. 지운 화면은 읽기만 된다.
+ * AI 가 거절을 지나려고 스스로 되살리지 않도록 사람이 원할 때라고 적는다(rawdev 2026-12-12).
  */
 export function inactiveInstance(instance: RecordId): AicError {
-  return new AicError('INVALID_STATE', `Screen ${instance} is a removed screen. It can be edited only after the person restores it`, 'instance_inactive');
+  return new AicError('INVALID_STATE', `Screen ${instance} is a removed screen, so it cannot be edited. Bring it back with restore_instance only if the person wants it back`, 'instance_inactive');
 }
 
 /**
@@ -347,7 +348,7 @@ export function purgedWork(documentId: string, purgedAt: string): AicError {
 
 /** 지운 화면을 읽을 때 응답에 넣는 한 줄(032 41.3절 2번). read_concept, read_history, read_image, read_content 가 같은 글을 쓴다. */
 export function removedLine(instance: RecordId): string {
-  return `Screen ${instance} is a removed screen. It can only be read, and it can be edited only after the person restores it`;
+  return `Screen ${instance} is a removed screen and can only be read. Bring it back with restore_instance only if the person wants it back`;
 }
 
 type Touched = Change & { owner: RecordId | null };
@@ -1447,8 +1448,9 @@ export class Engine {
 
   /**
    * 화면 지우기와 되살리기(032 41절). 인스턴스 record 의 active 만 바꾸는 revision 을 이름 바꾸기처럼 공통 history 에 바로 넣는다
-   * (kind instance). 그 화면의 record 는 지우지 않으므로 되살리면 지우기 전과 같은 화면이 돌아온다. 사람만 한다. 서버가 AI 키를 403 으로
-   * 막지만 여기서도 참여자를 다시 본다(takeCursorBack 과 같다). 지우지 않는 경우는 41.2절의 표이고 그 글은 REMOVE_REFUSALS 에 있다.
+   * (kind instance). 그 화면의 record 는 지우지 않으므로 되살리면 지우기 전과 같은 화면이 돌아온다. 사람과 AI 가 한다(rawdev
+   * 2026-12-12). 호스트 API 는 AI 키를 403 으로 막고, AI 는 MCP 의 remove_instance(deactivateInstances)와 restore_instance 로 한다. 지우지 않는
+   * 경우는 41.2절의 표이고 그 글은 REMOVE_REFUSALS 에 있다.
    * closeGenerations 가 true 이면 그 화면의 끝나지 않은 생성을 같은 저장 작업에서 닫고 지운다(41.9절). 앞의 거절은 그대로 먼저 난다.
    */
   async setInstanceActive(ctx: RequestContext, req: SetInstanceActiveRequest): Promise<OperationResponse> {
@@ -1460,9 +1462,6 @@ export class Engine {
     if (req.closeGenerations !== undefined && typeof req.closeGenerations !== 'boolean') return this.failure(ctx, new AicError('INVALID_INPUT', 'closeGenerations must be true or false'));
     if (req.closeGenerations && req.active) return this.failure(ctx, new AicError('INVALID_INPUT', 'closeGenerations is used only for removing (active false)'));
     return this.event(ctx, req, async (tx, _plugin, merged) => {
-      if ((await tx.participant(ctx.participant))?.kind !== 'human') {
-        throw new AicError('PERMISSION_DENIED', 'The person removes and restores screens on the screen. The AI cannot remove or restore them', 'person_only');
-      }
       const instances = await this.instanceState(tx);
       const record = instances.get(req.instance);
       if (!record || record.owner !== null) throw new AicError('TARGET_NOT_FOUND', `Instance ${req.instance} is not in this work`);
@@ -1558,8 +1557,8 @@ export class Engine {
 
   /**
    * 여러 화면 지우기(032 43.2절 6번). 이름 바꾸기처럼 공통 history 에 바로 넣는 revision 하나다(kind instance). 화면마다 41.2절의 거절을 보고, 하나라도
-   * 걸리면 아무것도 바꾸지 않고 걸린 화면과 까닭을 모두 details.refused 로 돌려준다. 지금 고치는 화면을 빼고 할지는 화면이 묻는다. 사람만 한다.
-   * closeGenerations 는 41.9절과 같고 그 화면들의 끝나지 않은 생성을 모두 닫는다.
+   * 걸리면 아무것도 바꾸지 않고 걸린 화면과 까닭을 모두 details.refused 로 돌려준다. 지금 고치는 화면을 빼고 할지는 화면이 묻는다. 사람은
+   * 호스트 API 로, AI 는 MCP 의 remove_instance 로 부른다(rawdev 2026-12-12). closeGenerations 는 41.9절과 같고 그 화면들의 끝나지 않은 생성을 모두 닫는다.
    */
   async deactivateInstances(ctx: RequestContext, req: DeactivateInstancesRequest): Promise<OperationResponse> {
     if (typeof req?.requestId !== 'string' || req.requestId === '' || !isRevisionId(req.base)) {
@@ -1568,8 +1567,8 @@ export class Engine {
     const problem = instanceListProblem(req.instances);
     if (problem) return this.failure(ctx, new AicError('INVALID_INPUT', problem));
     if (req.closeGenerations !== undefined && typeof req.closeGenerations !== 'boolean') return this.failure(ctx, new AicError('INVALID_INPUT', 'closeGenerations must be true or false'));
-    return this.event(ctx, req, async (tx, _plugin, merged) => {
-      await this.requirePerson(tx, ctx, 'The person removes and restores screens on the screen. The AI cannot remove or restore them');
+    return this.event(ctx, req, async (tx, plugin, merged) => {
+      await this.mergeOwnOf(tx, ctx.participant, new Set(req.instances), plugin);
       const instances = await this.instanceState(tx);
       for (const id of req.instances) {
         const r = instances.get(id);
@@ -1601,6 +1600,23 @@ export class Engine {
       const out = await this.success(ctx, tx, req.base, rev, { changes, ids: {}, created: [], summary, notices: [] }, merged);
       return { ...out, instances: req.instances };
     });
+  }
+
+  /**
+   * AI 가 지울 화면에 그 AI 의 아직 합치지 않은 변경이 있으면 먼저 공통에 넣는다(rawdev 2026-12-12). 사람이 화면에서 지울 때 그 요청이 AI 의
+   * 변경을 합치는 것과 같다. 합치기는 요청자의 변경을 넣지 않으므로 사람의 몫으로 부른다. 부딪히면 뒤의 open_conflicts 검사가 거절하고 저장
+   * 작업을 버리므로 합치기도 남지 않는다. 사람의 요청이거나 그런 변경이 없으면 하는 일이 없다.
+   */
+  private async mergeOwnOf(tx: DocTx, participant: ParticipantId, leaving: ReadonlySet<RecordId>, plugin: PluginGetter): Promise<void> {
+    if ((await tx.participant(participant))?.kind !== 'ai') return;
+    const pending = await this.history.pendingRevisions(tx, participant);
+    if (!pending.some((r) => r.changes.some((c) => leaving.has(c.record) || (c.owner !== null && leaving.has(c.owner))))) return;
+    for (const b of await tx.branches()) {
+      if (b.participant === COMMON || (await tx.participant(b.participant))?.kind !== 'human') continue;
+      const merged = await this.merge.mergeUpTo(tx, b.participant, (await tx.latestRevision())!);
+      await this.checkMergedPlugins(tx, plugin, merged);
+      return;
+    }
   }
 
   /** 참여자가 사람인지 본다. 서버가 AI 키를 403 으로 막지만 엔진도 다시 본다(takeCursorBack 과 같다). */

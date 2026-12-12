@@ -114,7 +114,7 @@ export class Showings {
         const inst = await this.engine.conceptInstance(tx, input.instance ?? null);
         const { content } = await this.engine.instanceOf(tx, inst, 'read');
         // 지운 화면은 사람의 화면에 없다. 지금 화면의 규칙대로 거절한다(3절)
-        if (!content.active) throw new AicError('INVALID_STATE', `Screen ${inst} is a removed screen, so it is not on the person's screen. It can be shown after the person restores it`, 'instance_inactive');
+        if (!content.active) throw new AicError('INVALID_STATE', `Screen ${inst} is a removed screen, so it is not on the person's screen. Bring it back with restore_instance only if the person wants it back`, 'instance_inactive');
         // 사람의 화면은 다른 참여자의 아직 합쳐지지 않은 변경까지 얹어 그린다. 이 AI 가 방금 더한 record 도 그렇게 보이므로 같은 상태로 본다
         const view = await this.reads.screenState(tx, ctx.participant);
         const foreign = records.filter((r) => view.get(r)?.owner !== inst);

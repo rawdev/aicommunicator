@@ -152,8 +152,14 @@ AIC 의 작업 하나에는 화면이 여럿 있을 수 있다. 화면 하나는
 ## 9. 화면 지우기
 
 1. **지우기는 숨기기다.** 지우면 인스턴스 record 의 `active` 만 `false` 로 바꾸고 그 화면의 record 는 그대로 둔다. 언제든 되살리고, 되살리면 지우기 전과 같은 화면이 돌아온다. record 를 실제로 지우면 그 화면을 고치던 때의 이력 읽기, `restore`, 합치기 뒤의 플러그인 검사, 참조 목록 다시 만들기가 그 인스턴스를 찾다가 실패하기 때문이다.
-2. **사람만 지운다.** `POST /api/documents/:id/instance-active`, 본문 `{ requestId, base, instance, active }`(여러 화면은 `instances`, 지우기에만)이다. 사람의 접속 구분자만 받고 AI 의 접속 구분자는 403 이며, 엔진도 참여자가 사람인지 다시 본다. MCP 에는 도구가 없고 GUIDE 는 "Screens are removed and restored by the person on the screen" 이라고 적는다.
-3. **revision.** 지우기와 되살리기는 kind `instance` revision 하나다. cause 는 `deactivateInstance`(여러 화면이면 `deactivateInstances`)와 `activateInstance` 다. AI 는 다른 변경처럼 `read_changes` 와 알림으로 안다. `aic watch` 는 이것으로 깨우지 않는다.
+2. **사람과 AI 가 지우고 되살린다(rawdev 2026-12-12).** 그전에는 둘 다 사람만 했다. AI 는 사람이 시켰거나 동의했을 때만 한다. GUIDE 와 두 도구의 설명이 그렇게 적는다.
+   - **사람.** `POST /api/documents/:id/instance-active`, 본문 `{ requestId, base, instance, active }`(여러 화면은 `instances`, 지우기에만)이다. 사람의 접속 구분자만 받고 AI 의 접속 구분자는 403 이다.
+   - **AI 의 지우기.** MCP 도구 `remove_instance`(document, request_id, base_revision, instances, close_generations)다. 화면 하나도 여럿도 `instances` 목록으로 주고 revision 하나로 지운다. 거절은 사람의 여러 화면 지우기와 같다(4번). 지금 고치는 화면은 먼저 `propose_switch` 로 옮긴 뒤 지운다.
+   - **AI 의 되살리기.** MCP 도구 `restore_instance`(document, request_id, base_revision, instance)다. 한 번에 화면 하나이고, id 는 `describe_document { archived: true }` 의 `archived` 에 있다. 앞 revision 의 내용으로 돌아가는 `restore` 와 다른 도구다. 거절 글이 AI 에게 이 도구를 알리되 사람이 되살리기를 원할 때만 쓰라고 적는다. AI 가 거절을 지나려고 스스로 되살리지 않게 하려는 것이다.
+   - **되살리지 않는 경우.** 지운 화면이 아니면 `INVALID_INPUT`, 보관 작업으로 옮긴 화면이면 `moved`, 그 화면의 플러그인이 코어에 없거나 데이터 버전이 다르면 `INCOMPATIBLE_VERSION` 이다. 사람과 AI 가 같다.
+   - **커서와 기준.** 커서는 보지 않는다([cursor.md](cursor.md) 4절). AI 의 요청은 다른 요청처럼 기준까지 사람의 변경을 먼저 합친다. 그래서 기준 앞에 사람이 그 화면에서 고친 것은 지운 화면에 함께 남고, 기준 뒤에 고친 것이 있으면 `pending_changes` 로 거절한다.
+   - **AI 가 방금 고친 화면.** AI 의 변경은 보통 사람의 다음 요청에서 공통에 든다. 지울 화면에 그 AI 의 아직 합치지 않은 변경이 있으면 지우기가 AI 의 변경을 먼저 공통에 합치고 지운다(`mergeOwnOf`). 사람이 화면에서 지울 때 그 요청이 AI 의 변경을 합치는 것과 같다. 합치기는 순서대로 하므로 그 AI 가 다른 화면에서 고친 것도 함께 공통에 든다. 부딪히면 `open_conflicts` 로 거절하고 합치기도 남기지 않는다.
+3. **revision.** 지우기와 되살리기는 kind `instance` revision 하나다. cause 는 `deactivateInstance`(여러 화면이면 `deactivateInstances`)와 `activateInstance` 다. AI 는 다른 변경처럼 `read_changes` 와 알림으로 안다. 화면의 변경 요약은 누가 했든 같은 글이고 참여자로 구별한다. `aic watch` 는 이것으로 깨우지 않는다.
 4. **지우지 않는 경우.** `INVALID_STATE` 와 아래 이유로 거절한다. `last_instance` 를 `editing_instance` 보다 먼저 보고, 나머지는 표의 차례다.
 
    | 이유 | 경우 |
@@ -167,7 +173,7 @@ AIC 의 작업 하나에는 화면이 여럿 있을 수 있다. 화면 하나는
    | `transmission_running` | 외부 연결 화면이고 보낸 요청이 아직 끝나지 않았다 |
 
    여러 화면을 함께 지울 때 하나라도 걸리면 아무것도 바꾸지 않고 `instances_refused` 와 `details.refused: [{ instance, reason }]` 를 돌려준다. 지금 고치는 화면을 지우면서 저절로 옮기지 않는 것은 옮기기 절차를 지우기가 건너뛰지 않게 하려는 것이다.
-5. **끝나지 않은 생성.** `generation_open` 이면 거절 답에 `openGenerations: [{ id, participant, startedAt }]` 를 싣는다. 화면은 확인 창에서 함께 닫힌다고 알리고, 사람이 확인하면 `closeGenerations: true` 로 다시 보낸다. 같은 저장 작업에서 생성을 `closed` 로 바꾸고 지운다. 닫힌 생성에 `finish_generation` 을 보내면 `generation_closed` 로 거절하고, 화면을 되살려도 닫힌 생성은 다시 열지 않는다. 생성을 닫는 다른 방법이 없어 그런 화면을 영영 지울 수 없었기 때문이다.
+5. **끝나지 않은 생성.** `generation_open` 이면 거절 답에 `openGenerations: [{ id, participant, startedAt }]` 를 싣는다. 화면은 확인 창에서 함께 닫힌다고 알리고, 사람이 확인하면 `closeGenerations: true` 로 다시 보낸다. AI 는 `close_generations: true` 로 보내고, AI 가 받는 거절에서 `openGenerations` 는 `details.refused` 의 그 화면에 있다. 같은 저장 작업에서 생성을 `closed` 로 바꾸고 지운다. 닫힌 생성에 `finish_generation` 을 보내면 `generation_closed` 로 거절하고, 화면을 되살려도 닫힌 생성은 다시 열지 않는다. 생성을 닫는 다른 방법이 없어 그런 화면을 영영 지울 수 없었기 때문이다.
 6. **지운 화면을 읽고 쓰는 규칙.** 쓰기(`apply_operation`, `begin_generation`, 외부 연결 보내기, 옮기기)는 `instance_inactive` 로 거절한다. 읽기(`read_concept`, `read_image`, `read_content` 에 `instance` 로 줌, `read_history`)는 되고, 읽기의 머리 줄에 `removed screen` 이라고 적는다. `restore` 는 지운 화면의 record 를 지금 그대로 두고 요약에 그렇다고 적는다.
 7. **화면.** 줄의 휴지통 버튼은 확인 창 "화면 '이름' 을 지웁니다. 화면의 내용은 지워지지 않고 아래 '지운 화면' 에 남아 언제든 되살릴 수 있습니다" 를 띄운다. 접힌 칸 "지운 화면" 의 줄에 [보기] 와 [되살리기] 가 있고, 되살리기는 묻지 않는다. history 까지 완전히 지우는 기능은 없다.
 
@@ -191,13 +197,13 @@ AIC 의 작업 하나에는 화면이 여럿 있을 수 있다. 화면 하나는
 
 ## 11. 코드 위치
 
-- `packages/core/src/engine/engine.ts`: 인스턴스 더하기(`addInstance`), 이름 바꾸기(`renameInstance`), 지우기와 되살리기(`setInstanceActive`), 쓰기가 가는 화면의 검사(`target`, `writeTarget`), 편집 인스턴스가 아닌 화면을 고친 응답(`editedScreens`, `editedNote`)과 그 메모리 기록(`aiEditedScreens`), `switchText`.
+- `packages/core/src/engine/engine.ts`: 인스턴스 더하기(`addInstance`), 이름 바꾸기(`renameInstance`), 지우기와 되살리기(`setInstanceActive`, 여러 화면과 AI 의 지우기는 `deactivateInstances`), 쓰기가 가는 화면의 검사(`target`, `writeTarget`), 편집 인스턴스가 아닌 화면을 고친 응답(`editedScreens`, `editedNote`)과 그 메모리 기록(`aiEditedScreens`), `switchText`.
 - `packages/core/src/switch/switch.ts`: 옮기기 제안, 답, commit(`Switches.propose`, `answer`, `act`).
 - `packages/core/src/switch/editing.ts`: 편집 인스턴스, 화면 그룹 record 가리기(`isGroupRecord`).
 - `packages/core/src/groups/groups.ts`: 그룹 바꾸기.
 - `packages/core/src/archive/archive.ts`: 보관 작업으로 옮기기.
 - `packages/core/src/reads/reads.ts`: AI 의 화면 목록, `/instances` 읽기.
-- `packages/core/src/mcp/mcp.ts`: `add_instance`, `rename_instance`, `propose_switch`, `answer_switch`.
+- `packages/core/src/mcp/mcp.ts`: `add_instance`, `rename_instance`, `remove_instance`, `restore_instance`, `propose_switch`, `answer_switch`.
 - `packages/host-ui/src/host.js`: 왼쪽 화면 목록, 띠, 보기 탭, 그룹, 지우기 확인 창, "AI 가 고침" 표시(`aiEditedMarks`, `markAiSeen`).
 - 시험: `tests/conformance/switch.test.ts`, `tests/e2e/switch.test.ts`, `tests/e2e/host-ai-edited.test.ts`, `tests/e2e/instance-remove.test.ts`, `tests/e2e/instance-groups.test.ts`, `tests/e2e/archive-move.test.ts`, `tests/browser/instance-list.check.mjs`.
 

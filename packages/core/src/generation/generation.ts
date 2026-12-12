@@ -241,7 +241,7 @@ export class Generations {
         const g = typeof input?.generation === 'string' ? await tx.generation(input.generation) : null;
         if (!g) throw new AicError('TARGET_NOT_FOUND', `Generation ${String(input?.generation)} is not in this work`);
         if (g.participant !== ctx.participant) throw new AicError('PERMISSION_DENIED', `Generation ${g.id} was started by another participant`);
-        // 사람이 화면을 지우면서 닫은 생성은 끝내지 않는다. 화면을 되살려도 다시 열지 않는다(032 41.9절 4번)
+        // 화면을 지우면서 닫은 생성은 끝내지 않는다. 화면을 되살려도 다시 열지 않는다(032 41.9절 4번)
         if (g.status === 'closed') throw closedGeneration(g.id, await this.instanceOf(tx, g));
         if (typeof input.body !== 'string') throw new AicError('INVALID_INPUT', 'body must be text');
         const raw = toLf(input.body);

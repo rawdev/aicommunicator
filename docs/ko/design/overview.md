@@ -57,7 +57,7 @@ AIC(AiCommunicator)는 AI 와 사람이 같은 것을 보며 대화하게 하는
 
 - 참여자는 사람(`human-1`)과 AI(`ai-1`)다. 참여자 id 는 그대로 있고, 사람과 AI 의 접속 구분자는 그 참여자로 접속하는 수단이다. 이것을 바꾸거나 없애도 참여자와 history 는 바뀌지 않는다. 요청 본문에 적힌 이름은 믿지 않고 접속 구분자로 누구인지 정한다([011 2절](../history/011_first_loop_detail_design.md)).
 - 참여자 하나가 AI 몫 하나다. 같은 참여자로 다른 AI 도구가 붙어도 같은 참여자이고, revision 마다 참여자 id 와 도구와 모델 이름을 남겨 누가 했는지를 보인다. 그래서 Claude 와 Codex 를 오가도 둘 다 `ai-1` 이다. 대신 누가 지금 고치는지는 커서가 AI 대화(MCP 세션)마다 나눠 정한다(8절).
-- 사람의 접속 구분자는 화면이, AI 의 접속 구분자는 `aic bridge` 가 데이터 폴더의 `keys.json` 에서 읽는다. AI 대화창의 설정에는 접속 구분자가 없다. 사람만 할 수 있는 일(저장소 등록, 플러그인 설치, 화면 지우기, 내린 플러그인에 답하기, 결제나 로그인 주소 열기)은 사람의 접속 구분자로만 받고 AI 의 접속 구분자는 거절한다.
+- 사람의 접속 구분자는 화면이, AI 의 접속 구분자는 `aic bridge` 가 데이터 폴더의 `keys.json` 에서 읽는다. AI 대화창의 설정에는 접속 구분자가 없다. 사람만 할 수 있는 일(저장소 등록, 플러그인 설치, 내린 플러그인에 답하기, 결제나 로그인 주소 열기)은 사람의 접속 구분자로만 받고 AI 의 접속 구분자는 거절한다.
 
 ## 6. 코어
 
@@ -86,7 +86,7 @@ AI 는 자기 대화창에서 MCP 로 코어에 붙는다. MCP 는 127.0.0.1 의
 | 묶음 | 도구 |
 | --- | --- |
 | 시작과 작업 | `start_work`, `list_documents`, `create_document`, `describe_document` |
-| 플러그인 | `list_plugins`, `read_plugin_manual`, `search_registry`, `add_instance`, `rename_instance` |
+| 플러그인 | `list_plugins`, `read_plugin_manual`, `search_registry`, `add_instance`, `rename_instance`, `remove_instance`, `restore_instance` |
 | 읽기 | `read_concept`, `read_changes`, `read_memos`, `read_history`, `read_selection`, `read_image`, `read_content` |
 | 쓰기 | `apply_operation`, `restore`, `add_file` |
 | 옮기기 | `propose_switch`, `answer_switch` |

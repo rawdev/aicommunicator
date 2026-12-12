@@ -167,7 +167,7 @@ test('사람이 그룹을 만들고, 이름을 바꾸고, 화면을 넣고 빼�
     // 그룹을 넣는 법은 add_instance 의 group 칸에, 사람만 확정한다는 것은 안내문에 있다(draft_guide_split.md 부록 A)
     const group = ((listed.find((t) => t.name === 'add_instance')!.inputSchema.properties ?? {}) as Record<string, { description?: string }>).group.description ?? '';
     assert.match(group, /an existing group id or name from groups of describe_document, or a short new name\. A new name makes a group suggested by you, which the person confirms/);
-    assert.ok(GUIDE.includes('Only the person removes and restores screens, confirms new groups and moves screens to the archive work.'), GUIDE);
+    assert.ok(GUIDE.includes('Only the person confirms new groups and moves screens to the archive work.'), GUIDE);
     const restored = await engine.restore(ai(doc), { requestId: rid(), base: await latestOf(doc), to: base });
     assert.equal(restored.ok, true, JSON.stringify(restored));
     const touched = await storage.transaction(doc, (tx) => tx.changesOf((restored as OperationOk).revision));
@@ -263,10 +263,8 @@ test('여러 화면 지우기: revision 하나다. 하나라도 41.2절의 거�
   assert.ok(some.summary.startsWith('Screens were not removed. Nothing was changed.'), some.summary);
   assert.equal(await latestOf(doc), base, '거절은 아무것도 바꾸지 않았다');
 
-  // AI 키는 403 이고 엔진도 사람만 받는다
+  // AI 키는 403 이다. AI 의 여러 화면 지우기(remove_instance)는 instance-remove.test.ts 가 본다
   assert.equal((await fetchApi(`/api/documents/${doc}/instance-active`, { requestId: rid(), base, instances: [p2], active: false }, aiKey)).status, 403);
-  const byAi = await engine.deactivateInstances(ai(doc), { requestId: rid(), base, instances: [p2] });
-  assert.deepEqual([byAi.ok, !byAi.ok && byAi.reason], [false, 'person_only']);
   // 되살리기는 하나씩이다. instances 는 지우기에만 쓴다
   assert.equal((await api(`/api/documents/${doc}/instance-active`, { requestId: rid(), base, instances: [p2], active: true })).error, 'INVALID_INPUT');
 

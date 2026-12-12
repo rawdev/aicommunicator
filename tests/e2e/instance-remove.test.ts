@@ -1,5 +1,5 @@
-// 화면 지우기와 되살리기(032 41절, rawdev 2026-11-30)의 끝에서 끝까지. 사람은 실제 호스트 API(POST instance-active)로 지우고 되살리며,
-// AI 는 MCP 로 읽고 쓴다. 지우기는 인스턴스 record 의 active 를 false 로 바꾸는 공통 revision 하나이고 그 화면의 record 는 지우지 않는다.
+// 화면 지우기와 되살리기(032 41절, rawdev 2026-11-30)의 끝에서 끝까지. 사람은 실제 호스트 API(POST instance-active)로, AI 는 MCP 의
+// remove_instance 와 restore_instance 로(rawdev 2026-12-12) 지우고 되살린다. 지우기는 인스턴스 record 의 active 를 false 로 바꾸는 공통 revision 하나이고 그 화면의 record 는 지우지 않는다.
 // 거절 일곱 가지(41.2절), 지운 화면에 쓰기 거절과 읽기(41.3절), 되돌리기가 지운 화면의 record 를 두는 것, 작업 파일, describe_document 의
 // removed, 작업 묶음의 안내 파일(41.6절)을 본다. 두 번째 플러그인은 작업 파일과 그림을 내는 시험용 패키지(tests/fixtures/content-fixture.ts)다.
 // 끝나지 않은 생성을 닫고 지우기(41.9절)는 SQLite 와 PostgreSQL(AIC_TEST_DSN 이 있을 때만, 새 aic_test_ schema 를 만들고 끝나면 지운다)에서 돈다.
@@ -151,9 +151,9 @@ const callItems = async (c: Client, tool: string, args: Record<string, unknown>)
 const callText = async (c: Client, tool: string, args: Record<string, unknown>) => (await callItems(c, tool, args))[0].text!;
 const call = async (c: Client, tool: string, args: Record<string, unknown>) => JSON.parse(await callText(c, tool, args));
 
-const INACTIVE = (id: string) => `Screen ${id} is a removed screen. It can be edited only after the person restores it`;
+const INACTIVE = (id: string) => `Screen ${id} is a removed screen, so it cannot be edited. Bring it back with restore_instance only if the person wants it back`;
 
-test('사람 키로 지우고 되살린다: 인스턴스 record 의 active 만 바꾸는 공통 revision 하나이고 그 화면의 record 는 남는다. AI 키는 403 이고 엔진도 사람만 받는다', async () => {
+test('사람 키로 지우고 되살린다: 인스턴스 record 의 active 만 바꾸는 공통 revision 하나이고 그 화면의 record 는 남는다. AI 키는 403 이다', async () => {
   const doc = await work('지우기');
   const p2 = await addInstance(doc, { package: 'aic.fixture-content', title: '쪽지' });
   assert.equal(p2, 'p2');
@@ -182,14 +182,8 @@ test('사람 키로 지우고 되살린다: 인스턴스 record 의 active 만 �
   const refused = await fetchApi(`/api/documents/${doc}/instance-active`, { requestId: rid(), base, instance: 'p2', active: false }, aiKey);
   assert.equal(refused.status, 403);
   assert.equal(await latestOf(doc), base);
-  // 엔진도 참여자가 사람인지 다시 본다
-  const byAi = await engine.setInstanceActive(ai(doc), { requestId: rid(), base, instance: 'p2', active: false });
-  assert.deepEqual([byAi.ok, !byAi.ok && byAi.error, !byAi.ok && byAi.reason], [false, 'PERMISSION_DENIED', 'person_only']);
-  assert.equal(await latestOf(doc), base);
-  // MCP 에는 지우는 도구가 없다
-  const tools = (await ai0.listTools()).tools.map((t) => t.name);
-  assert.ok(!tools.some((t) => /remove_instance|instance_active|delete_instance/.test(t)), tools.join(', '));
-  assert.ok(GUIDE.includes('- Only the person removes and restores screens, confirms new groups and moves screens to the archive work.'));
+  // AI 는 사람이 시켰거나 동의했을 때 MCP 의 도구로 한다(rawdev 2026-12-12)
+  assert.ok(GUIDE.includes('- Remove or bring back a screen (remove_instance, restore_instance) only when the person asked or agreed. Only the person confirms new groups and moves screens to the archive work.'));
 
   // 사람 키로 지운다
   const removed = await setActive(doc, 'p2', false);
@@ -242,7 +236,7 @@ test('사람 키로 지우고 되살린다: 인스턴스 record 의 active 만 �
   // 읽기는 된다. 줄에 지운 화면이라고 적는다
   const read = await callText(ai0, 'read_concept', { document: doc, instance: 'p2' });
   assert.match(read, /screen p2 \(쪽지 [\d.]+\), removed screen, base revision/);
-  assert.ok(read.includes('Screen p2 is a removed screen. It can only be read, and it can be edited only after the person restores it'), read);
+  assert.ok(read.includes('Screen p2 is a removed screen and can only be read. Bring it back with restore_instance only if the person wants it back'), read);
   assert.ok(read.includes('svg'), read);
   const image = await callItems(ai0, 'read_image', { document: doc, instance: 'p2' });
   assert.deepEqual(image.map((i) => i.type), ['image', 'text']);
@@ -312,6 +306,175 @@ test('사람 키로 지우고 되살린다: 인스턴스 record 의 active 만 �
   assert.deepEqual([notAgain.ok, notAgain.error], [false, 'INVALID_INPUT']);
   await humanSwitch(doc, 'p2');
   await ai0.close();
+});
+
+// AI 의 지우기와 되살리기(rawdev 2026-12-12). 사람이 시키거나 동의했을 때 MCP 도구 remove_instance 와 restore_instance 로 한다
+test('AI 가 MCP 로 화면 하나와 여럿을 지우고 되살린다. 내용은 그대로이고 다시 고칠 수 있다. 사람이 지운 것은 AI 가, AI 가 지운 것은 사람이 되살린다. 같은 request_id 는 다시 하지 않는다', async () => {
+  const doc = await work('AI 의 지우기');
+  const p2 = await addInstance(doc, { package: 'aic.fixture-content', title: '쪽지' });
+  const p3 = await addInstance(doc, { package: 'aic.story', title: '셋' });
+  const client = await connect();
+  try {
+    const remove = async (instances: string[], more: Record<string, unknown> = {}) => call(client, 'remove_instance', { document: doc, request_id: rid(), base_revision: await latestOf(doc), instances, ...more });
+    const restore = async (instance: string, more: Record<string, unknown> = {}) => call(client, 'restore_instance', { document: doc, request_id: rid(), base_revision: await latestOf(doc), instance, ...more });
+    const tools = (await client.listTools()).tools;
+    const said = (name: string) => tools.find((t) => t.name === name)!.description!;
+    assert.match(said('remove_instance'), /Use it only when the person asked to remove them or agreed to it\. .*restore_instance/);
+    assert.match(said('restore_instance'), /Use it only when the person asked for it or agreed to it, not to get past a refusal\. .*This is not the restore tool/);
+
+    const note = await call(client, 'apply_operation', { document: doc, request_id: rid(), base_revision: await latestOf(doc), instance: p2, steps: [{ op: 'note.add', as: '$n', input: { text: 'AI 의 쪽지' } }], done: true });
+    assert.equal(note.ok, true, JSON.stringify(note));
+    // AI 가 방금 고쳐 아직 공통에 들지 않은 화면도 바로 지운다. 지우기가 그 변경을 먼저 합치므로 되살리면 그 내용이 있고, 사람의 다음 요청도 된다
+    const early = await remove([p2]);
+    assert.equal(early.ok, true, JSON.stringify(early));
+    assert.ok((await ownedBy(doc, p2)).some((r) => (r.content as { text?: string }).text === 'AI 의 쪽지'));
+    await humanOp(doc, [{ op: 'node.add', input: { name: '민수' } }]);
+    assert.equal((await restore(p2)).ok, true);
+    await humanOp(doc, [{ op: 'node.add', input: { name: '영희' } }]);
+    const owned2 = await ownedBy(doc, p2);
+    const owned3 = await ownedBy(doc, p3);
+
+    // 하나를 지운다. 공통 revision 하나이고 참여자는 AI 다. 편집 화면은 그대로다
+    const base = await latestOf(doc);
+    const args = { document: doc, request_id: rid(), base_revision: base, instances: [p2] };
+    const one = await call(client, 'remove_instance', args);
+    assert.equal(one.ok, true, JSON.stringify(one));
+    assert.deepEqual([one.summary, one.instances], [`Screens removed: ${p2} "쪽지"`, [p2]]);
+    const row = await storage.transaction(doc, async (tx) => ({ rev: (await tx.revision(one.revision))!, changes: await tx.changesOf(one.revision) }));
+    assert.deepEqual([row.rev.kind, row.rev.branch, row.rev.participant], ['instance', COMMON, AI_ID]);
+    assert.deepEqual(row.rev.cause, { deactivateInstances: { instances: [p2] } });
+    assert.deepEqual(row.changes.map((c) => [c.record, (c.after as InstanceContent).active]), [[p2, false]]);
+    assert.deepEqual(await ownedBy(doc, p2), owned2, '그 화면의 record 는 지우지 않는다');
+    assert.equal((await api(`/api/documents/${doc}/instances`)).editing.id, 'p1');
+    // 같은 request_id 는 앞의 답을 돌려주고 다시 지우지 않는다. 새 요청으로 다시 지우면 거절이다
+    const replay = await call(client, 'remove_instance', args);
+    assert.deepEqual([replay.ok, replay.revision, await latestOf(doc)], [true, one.revision, one.revision]);
+    const twice = await remove([p2]);
+    assert.deepEqual([twice.ok, twice.error], [false, 'INVALID_INPUT']);
+    // 화면이 읽는 변경 목록에는 참여자가 AI 이고 화면이 자기 언어로 만들 값이 있다
+    const listed = (await api(`/api/documents/${doc}/changes?since=${base}`)).newChanges as Array<{ revision: string; participant: string; about?: unknown }>;
+    const mine = listed.find((c) => c.revision === one.revision)!;
+    assert.deepEqual([mine.participant, mine.about], [AI_ID, { kind: 'removeInstances', instances: [{ instance: p2, title: '쪽지' }], closedGenerations: 0 }]);
+
+    // AI 가 지운 화면을 AI 가 되살린다. 내용이 그대로이고 다시 고칠 수 있다
+    const refused = await call(client, 'apply_operation', { document: doc, request_id: rid(), base_revision: await latestOf(doc), instance: p2, steps: [{ op: 'note.add', input: { text: '더' } }] });
+    assert.deepEqual([refused.ok, refused.reason, refused.summary], [false, 'instance_inactive', INACTIVE(p2)]);
+    const backArgs = { document: doc, request_id: rid(), base_revision: await latestOf(doc), instance: p2 };
+    const back = await call(client, 'restore_instance', backArgs);
+    assert.equal(back.ok, true, JSON.stringify(back));
+    assert.deepEqual([back.summary, back.instance], [`Screen restored: ${p2} "쪽지"`, p2]);
+    const backRow = (await storage.transaction(doc, (tx) => tx.revision(back.revision)))!;
+    assert.deepEqual([backRow.participant, backRow.cause], [AI_ID, { activateInstance: { instance: p2 } }]);
+    assert.deepEqual(await ownedBy(doc, p2), owned2);
+    const again = await call(client, 'restore_instance', backArgs);
+    assert.deepEqual([again.ok, again.revision, await latestOf(doc)], [true, back.revision, back.revision]);
+    const notRemoved = await restore(p2);
+    assert.deepEqual([notRemoved.ok, notRemoved.error, notRemoved.summary], [false, 'INVALID_INPUT', `Screen ${p2} is not a removed screen`]);
+    const edited = await call(client, 'apply_operation', { document: doc, request_id: rid(), base_revision: await latestOf(doc), instance: p2, steps: [{ op: 'note.update', input: { note: note.ids.$n, text: '되살린 뒤' } }], done: true });
+    assert.equal(edited.ok, true, JSON.stringify(edited));
+
+    // 여럿을 revision 하나로 지운다. 사람이 하나를, AI 가 하나를 되살린다. AI 가 고친 것이 공통에 들지 않았어도 사람의 지우기는 된다
+    assert.equal((await setActive(doc, p2, false)).ok, true);
+    assert.equal((await restore(p2)).ok, true);
+    const before2 = await ownedBy(doc, p2);
+    const both = await remove([p2, p3]);
+    assert.equal(both.ok, true, JSON.stringify(both));
+    assert.equal(both.summary, `Screens removed: ${p2} "쪽지", ${p3} "셋"`);
+    const archived = (await call(client, 'describe_document', { document: doc, archived: true })) as { archived: Array<{ id: string }>; screensText: string };
+    assert.deepEqual(archived.archived.map((i) => i.id), [p2, p3]);
+    assert.ok(archived.screensText.includes('Archived screens (removed, read only until restored with restore_instance)'), archived.screensText);
+    assert.equal((await setActive(doc, p2, true)).ok, true);
+    assert.deepEqual(await ownedBy(doc, p2), before2);
+    assert.equal((await restore(p3)).ok, true);
+    assert.deepEqual(await ownedBy(doc, p3), owned3);
+    // 사람이 지운 화면도 AI 가 되살린다
+    assert.equal((await setActive(doc, p3, false)).ok, true);
+    const theirs = await restore(p3);
+    assert.equal(theirs.ok, true, JSON.stringify(theirs));
+    assert.deepEqual(await ownedBy(doc, p3), owned3);
+
+    // 호스트 API 는 AI 키를 지우기에도 되살리기에도 403 으로 막는다
+    assert.equal((await remove([p3])).ok, true);
+    const now = await latestOf(doc);
+    for (const body of [{ instance: p2, active: false }, { instances: [p2], active: false }, { instance: p3, active: true }]) {
+      assert.equal((await fetchApi(`/api/documents/${doc}/instance-active`, { requestId: rid(), base: now, ...body }, aiKey)).status, 403);
+    }
+    // 그 화면의 플러그인이 없는 코어는 되살리지 않는다
+    const auth = new Auth(storage);
+    const plugins = new Map([[story.manifest.id, story]]);
+    const bare = await startCoreServer({ engine: new Engine(storage, runner, plugins), auth, plugins, port: 0 });
+    const other = new Client({ name: 'instance-remove-bare', version: '1.0' });
+    try {
+      assert.equal((await setActive(doc, p2, false)).ok, true);
+      await other.connect(new StreamableHTTPClientTransport(new URL(`${bare.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${aiKey}` } } }));
+      const last = await latestOf(doc);
+      const missing = await call(other, 'restore_instance', { document: doc, request_id: rid(), base_revision: last, instance: p2 });
+      assert.deepEqual([missing.ok, missing.error], [false, 'INCOMPATIBLE_VERSION'], JSON.stringify(missing));
+      assert.equal(await latestOf(doc), last);
+    } finally {
+      await other.close();
+      await bare.close();
+    }
+    // 보관 작업으로 옮긴 화면은 지우지도 되살리지도 않는다
+    const moved = await api(`/api/documents/${doc}/archive`, { requestId: rid(), base: await latestOf(doc), instances: [p3], moveId: 'ai-mv' });
+    assert.equal(moved.ok, true, JSON.stringify(moved));
+    const end = await latestOf(doc);
+    for (const r of [await restore(p3), await remove([p3])]) assert.deepEqual([r.ok, r.reason], [false, 'moved'], JSON.stringify(r));
+    assert.equal((await restore('p99')).error, 'TARGET_NOT_FOUND');
+    assert.equal(await latestOf(doc), end, '거절은 아무것도 바꾸지 않았다');
+  } finally {
+    await client.close();
+  }
+});
+
+test('AI 의 remove_instance 도 사람과 같은 까닭으로 거절하고 아무것도 바꾸지 않는다: 남은 화면, 지금 고치는 화면, 기준 뒤의 사람 변경, 끝나지 않은 생성. close_generations 면 닫고 지운다', async () => {
+  const doc = await work('AI 의 거절');
+  const client = await connect();
+  try {
+    const refused = async (instances: string[], want: Array<[string, string]>, base?: string) => {
+      const before = await latestOf(doc);
+      const r = await call(client, 'remove_instance', { document: doc, request_id: rid(), base_revision: base ?? before, instances });
+      assert.deepEqual([r.ok, r.error, r.reason], [false, 'INVALID_STATE', 'instances_refused'], JSON.stringify(r));
+      assert.deepEqual(r.details.refused.map((x: { instance: string; reason: string }) => [x.instance, x.reason]), want);
+      assert.equal(await latestOf(doc), before, '거절은 아무것도 바꾸지 않았다');
+      for (const id of instances) assert.equal((await instanceContent(doc, id)).active, true);
+      return r;
+    };
+    await refused(['p1'], [['p1', 'last_instance']]);
+    const p2 = await addInstance(doc, { package: 'aic.story', title: '둘' });
+    const p3 = await addInstance(doc, { package: 'aic.story', title: '셋' });
+    // 하나라도 걸리면 걸리지 않은 화면도 지우지 않는다
+    await refused(['p1', p3], [['p1', 'editing_instance']]);
+
+    // 사람이 p2 에 쓰고 p1 로 돌아온 뒤, 보기에서 p2 의 변경을 되돌린다. 기준이 그 앞이면 합치지 않은 변경이라 거절한다
+    await humanSwitch(doc, p2);
+    const scene = (await humanOp(doc, [{ op: 'row.add', as: '$s', input: { list: 'scene', lines: ['장면'] } }])).ids.$s;
+    await humanOp(doc, [{ op: 'row.add', input: { list: 'scene', lines: ['되돌릴 장면'] } }]);
+    await aiMerge(doc);
+    await humanSwitch(doc, 'p1');
+    const base = await latestOf(doc);
+    const undone = await api(`/api/documents/${doc}/undo`, { requestId: rid(), base, instance: p2 });
+    assert.equal(undone.ok, true, JSON.stringify(undone));
+    await refused([p2], [[p2, 'pending_changes']], base);
+
+    // 끝나지 않은 생성. 목록을 함께 준다. close_generations 면 닫고 지우고, 닫힌 생성은 되살려도 끝내지 못한다
+    const gen = await new Generations(engine, new Reads(engine)).begin(ai(doc), { requestId: rid(), base: await latestOf(doc), scope: null, medium: 'text', instance: p2 });
+    assert.ok(gen.ok, JSON.stringify(gen));
+    const status = () => storage.transaction(doc, async (tx) => (await tx.generation(gen.generation))?.status);
+    const open = await refused([p2, p3], [[p2, 'generation_open']]);
+    assert.deepEqual(open.details.refused[0].openGenerations.map((g: { id: string }) => g.id), [gen.generation]);
+    assert.equal(await status(), 'open');
+    const closed = await call(client, 'remove_instance', { document: doc, request_id: rid(), base_revision: await latestOf(doc), instances: [p2], close_generations: true });
+    assert.equal(closed.ok, true, JSON.stringify(closed));
+    assert.equal(closed.summary, `Screens removed: ${p2} "둘". Closed 1 unfinished generations`);
+    assert.equal(await status(), 'closed');
+    const back = await call(client, 'restore_instance', { document: doc, request_id: rid(), base_revision: closed.revision, instance: p2 });
+    assert.equal(back.ok, true, JSON.stringify(back));
+    const fin = await call(client, 'finish_generation', { document: doc, generation: gen.generation, body: `<<${scene}>>\n글` });
+    assert.deepEqual([fin.ok, fin.reason], [false, 'generation_closed']);
+  } finally {
+    await client.close();
+  }
 });
 
 test('지우지 않는 경우 일곱 가지(032 41.2절): 남은 화면, 지금 고치는 화면, 합치지 않은 변경, 부딪힘, 옮기기 제안, 생성, 외부 연결의 실행. 까닭이 풀리면 지운다', async () => {
@@ -503,12 +666,10 @@ for (const target of targets) {
         assert.equal(await latest(doc), base, '거절은 아무것도 바꾸지 않았다');
       }
 
-      // AI 키는 closeGenerations 를 주어도 서버가 403 으로 막고, 엔진도 사람만 받는다
+      // AI 키는 closeGenerations 를 주어도 서버가 403 으로 막는다
       const base0 = await latest(doc);
       const byKey = await post(`/api/documents/${doc}/instance-active`, { requestId: rid(), base: base0, instance: p2, active: false, closeGenerations: true }, aiK);
       assert.equal(byKey.status, 403);
-      const byAi = await eng.setInstanceActive(ai(doc), { requestId: rid(), base: base0, instance: p2, active: false, closeGenerations: true });
-      assert.deepEqual([byAi.ok, !byAi.ok && byAi.reason], [false, 'person_only']);
       // closeGenerations 는 지우기에만 쓰고 true 나 false 다
       const withRestore = await (await post(`/api/documents/${doc}/instance-active`, { requestId: rid(), base: base0, instance: p2, active: true, closeGenerations: true })).json();
       assert.deepEqual([withRestore.ok, withRestore.error], [false, 'INVALID_INPUT']);
@@ -549,7 +710,7 @@ for (const target of targets) {
         const changes = await callText(client, 'read_changes', { document: doc, since: base1 });
         assert.ok(changes.includes(`Screen removed: ${p2} "둘째". Closed 2 unfinished generations`), changes);
         const body = `<<${scene}>>\n영희가 온다`;
-        const closedText = (g: string) => `Generation ${g} was closed when the person removed screen ${p2}. To make the output, restore that screen and start again from begin_generation`;
+        const closedText = (g: string) => `Generation ${g} was closed when screen ${p2} was removed. If the person wants the output, bring the screen back with restore_instance and start again from begin_generation`;
         const fin = await call(client, 'finish_generation', { document: doc, generation: g1, body });
         assert.deepEqual([fin.ok, fin.error, fin.reason, fin.summary], [false, 'INVALID_STATE', 'generation_closed', closedText(g1)]);
         const material = await st.transaction(doc, async (tx) => tx.blob((await tx.generation(g1))!.material));
