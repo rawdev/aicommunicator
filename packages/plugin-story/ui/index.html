@@ -120,7 +120,10 @@
   .body { margin: 4px 0 2px; padding-left: 8px; border-left: 2px solid var(--line); }
   /* 장면 줄의 도구 칸은 숨어 있어도 자리를 차지하므로, 본문은 줄 아래 둘째 줄에 줄 너비 전체로 놓는다 */
   .row.scene-row { flex-wrap: wrap; row-gap: 0; }
-  .row.scene-row > .row-body { flex-basis: 0; }
+  /* 펼친 줄의 글이 24em 보다 좁아질 것 같으면 도구 칸이 글 아래 줄로 내려간다. 5em 은 손잡이와 번호의 너비다 */
+  .row[data-row]:not(.row-closed) { flex-wrap: wrap; row-gap: 0; }
+  .row[data-row]:not(.row-closed) > .row-body { flex: 1 1 min(24em, calc(100% - 5em)); }
+  .row[data-row]:not(.row-closed) > .tools { flex: 0 1 auto; flex-wrap: wrap; max-width: 100%; margin-inline-start: auto; }
   .row.scene-row > .body, .row.scene-row > .adopt { flex: 0 0 calc(100% - 2.6em); margin-left: 2.6em; }
   .body-toggle { display: flex; gap: 6px; align-items: baseline; width: 100%; min-width: 0; text-align: left; background: transparent; border: 0; padding: 1px 3px; border-radius: 4px; color: var(--muted); font-size: 13px; }
   .body-toggle:hover { background: var(--soft); }
@@ -192,7 +195,9 @@
   .chip { border: 1px solid var(--line); background: transparent; border-radius: 12px; padding: 0 9px; font-size: 13px; }
   .chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
   .picker { background: var(--soft); border-radius: 6px; padding: 6px 8px; margin: 4px 0; font-size: 14px; display: grid; gap: 4px; }
-  .picker label { display: flex; gap: 6px; align-items: baseline; }
+  .picker label { display: flex; flex-wrap: wrap; gap: 0 6px; align-items: baseline; }
+  /* 사실의 이름이 한 글자씩 꺾이지 않게, 좁으면 시각 아래 줄로 내려간다 */
+  .picker .what { flex: 1 1 min(12em, 100%); min-width: 0; }
   .picker .when { color: var(--muted); font-size: 12px; flex: none; }
   .gap-band { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; height: 14px; margin: 3px 0; }
   .gap-band::before, .gap-band::after { content: ""; flex: 1; border-top: 1px dashed var(--line); }
@@ -1834,7 +1839,7 @@ function render() {
     checkList(worlds.map((w) => [w.id, worldTag(w.id)])),
     formActions(() => saveMeta(r.id, { worlds: editor.picked.length ? editor.picked : null })));
   const factsPicker = (r) => el('div', { class: 'picker', 'data-picker': 'facts' },
-    (body.facts ?? []).length ? checkList((body.facts ?? []).map((f) => [f.id, el('span', { class: 'when' }, factShown(f) ?? t('No time')), factLabel(f)])) : el('span', { class: 'empty' }, t('There are no facts yet.')),
+    (body.facts ?? []).length ? checkList((body.facts ?? []).map((f) => [f.id, el('span', { class: 'when' }, factShown(f) ?? t('No time')), el('span', { class: 'what' }, factLabel(f))])) : el('span', { class: 'empty' }, t('There are no facts yet.')),
     formActions(() => saveMeta(r.id, { facts: editor.picked.length ? editor.picked : null })));
   const povPicker = (r) => el('div', { class: 'picker', 'data-picker': 'pov' },
     el('select', { 'aria-label': t('Point of view character'), on: { change: (ev) => saveMeta(r.id, { pov: ev.target.value || null }) } },
