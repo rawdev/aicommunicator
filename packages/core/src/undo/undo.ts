@@ -263,6 +263,8 @@ export class Undos {
     try {
       return await this.engine.checkCandidate(plugin, view, changes);
     } catch (e) {
+      // 다른 화면의 링크에 걸린 것은 무엇을 풀어야 하는지 알 수 있게 그대로 둔다
+      if (e instanceof AicError && e.reason === 'linked_from') throw e;
       if (!(e instanceof AicError) || !['INVALID_STATE', 'TARGET_NOT_FOUND', 'INVALID_INPUT'].includes(e.code)) throw e;
       const [reason, text] = action === 'undo' ? (['invalid_after_undo', UNDO_REFUSALS.invalid_after_undo] as const) : (['invalid_after_redo', REDO_REFUSALS.invalid_after_redo] as const);
       throw new AicError('INVALID_STATE', `${text}: ${e.message}`, reason);

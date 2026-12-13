@@ -157,6 +157,15 @@ export interface GroupsRequest {
   groups?: string[];
 }
 
+/** 다른 화면에서 시작해 지우려는 record 를 가리키는 링크 하나(거절 linked_from). screen 은 출발 record 의 화면이다. */
+export interface InboundLink {
+  link: RecordId;
+  label?: string;
+  from: RecordId;
+  screen: RecordId;
+  target: RecordId;
+}
+
 /** 여러 화면을 함께 지우거나 옮길 때 화면 하나가 걸린 까닭(032 43.2절 6번). reason 은 41.2절 표의 것과 referenced_by 같은 것이다. */
 export interface InstanceRefusal {
   instance: RecordId;
@@ -164,6 +173,8 @@ export interface InstanceRefusal {
   /** generation_open 이면 그 화면의 끝나지 않은 생성, referenced_by 면 가리키는 곳이다. */
   openGenerations?: OpenGenerationView[];
   referencedBy?: Array<{ record: RecordId; owner: RecordId | null; target: RecordId }>;
+  /** linked_from 이면 다른 화면에서 이 화면의 record 를 가리키는 링크다. */
+  links?: InboundLink[];
 }
 
 /**

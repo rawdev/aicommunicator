@@ -94,7 +94,8 @@ test('같은 요청에서 만든 record 를 임시 이름으로 가리키고, �
 
 test('대상이 지워져도 링크는 남는다(무른 참조). 읽기는 deleted 로 적고, 지워진 대상을 둔 채 고치면 거절된다. restore 로 함께 돌아간다', async () => {
   const { w, s, t, p2 } = await setup();
-  const made = ok(await w.apply(w.ai, await w.latest(), link(s.$장면1, [t.$서명, s.$장면2], '자료')));
+  // 다른 화면의 링크가 가리키는 노드는 지우지 못하므로(linked_from) 같은 화면에서 시작한 링크로 본다
+  const made = ok(await w.apply(w.ai, await w.latest(), link(t.$뿌리, [t.$서명, s.$장면2], '자료')));
   const rm = ok(await w.apply(w.ai, await w.latest(), [{ op: 'node.remove', input: { node: t.$서명 } }], { instance: p2 }));
   // 무른 참조의 알림이 링크에 온다
   assert.ok((rm.notices ?? []).some((x) => x.kind === 'ref_target_removed' && x.record === 'lnk1'), JSON.stringify(rm.notices));
@@ -182,9 +183,10 @@ test('출발 record 가 있는 화면의 read_concept 에 링크 칸이 짧게 �
   assert.match((await w.reads.readConcept(w.ai, { target: s.$장면1 }, 'p1')).text, /Links from this screen/);
   // 화면이 읽는 개념(forScreen)에는 싣지 않는다
   assert.doesNotMatch((await w.reads.readConcept(w.human, null, 'p1', { forScreen: true })).text, /Links from this screen/);
-  // 출발 record 가 지워지면 칸에서 빠지고, 대상이 지워지면 (deleted) 를 붙인다
-  ok(await w.apply(w.ai, await w.latest(), [{ op: 'node.remove', input: { node: t.$설치 } }], { instance: p2 }));
-  assert.ok((await w.reads.readConcept(w.ai, null, 'p1')).text.includes(`${t.$설치} (deleted); ${s.$장면2} in p1`));
+  // 출발 record 가 지워지면 칸에서 빠지고, 대상이 지워지면 (deleted) 를 붙인다. 같은 화면의 링크는 지우기를 막지 않는다
+  ok(await w.apply(w.ai, await w.latest(), [{ op: 'row.remove', input: { row: s.$장면2 } }], { instance: 'p1' }));
+  const cut = (await w.reads.readConcept(w.ai, null, 'p1')).text;
+  assert.ok(cut.includes(`${t.$설치} in ${p2} "할 일"; ${s.$장면2} (deleted)`), cut);
 });
 
 test('사람 화면의 링크 칸: 나가는 링크와 들어오는 링크, 화면과 이름, 지워진 대상', async () => {
@@ -196,9 +198,9 @@ test('사람 화면의 링크 칸: 나가는 링크와 들어오는 링크, 화�
   assert.deepEqual(got.incoming.map((l) => [l.id, l.from.id, l.from.instance]), [['lnk2', t.$뿌리, p2]]);
   assert.match(got.outgoing[0].targets[0].label, /설치 파일/);
   assert.equal(got.outgoing[0].targets[0].screen, '할 일');
-  ok(await w.apply(w.ai, await w.latest(), [{ op: 'node.remove', input: { node: t.$설치 } }], { instance: p2 }));
+  ok(await w.apply(w.ai, await w.latest(), [{ op: 'row.remove', input: { row: s.$장면2 } }], { instance: 'p1' }));
   const after = await w.reads.readRecordLinks(w.human, s.$장면1);
-  assert.deepEqual(after.outgoing[0].targets[0], { id: t.$설치, instance: null, screen: null, label: t.$설치, deleted: true, type: 'node' });
+  assert.deepEqual(after.outgoing[0].targets[1], { id: s.$장면2, instance: null, screen: null, label: s.$장면2, deleted: true, type: 'row' });
   assert.deepEqual((await w.reads.readRecordLinks(w.human, 'n999')).outgoing, []);
 });
 
@@ -285,4 +287,52 @@ test('보관 작업으로 옮기기: 출발과 대상 하나 이상이 함께 �
   const left = await w.reads.readLink(w.ai, 'lnk2');
   assert.deepEqual(left.deleted, [t.$설치]);
   assert.match(left.text, new RegExp(`From ${s.$장면1} in p1`));
+});
+
+test('다른 화면의 링크가 가리키는 record 는 지우지 못한다(linked_from). 위 노드를 지워 함께 지워지는 것도 막고, 링크를 빼거나 지우면 된다', async () => {
+  const { w, s, t, p2 } = await setup();
+  const extra = ok(await w.apply(w.ai, await w.latest(), [{ op: 'node.add', as: '$따로', input: { parent: t.$뿌리, title: '따로' } }], { instance: p2 })).ids!.$따로;
+  ok(await w.apply(w.ai, await w.latest(), link(s.$장면1, [t.$서명, extra], '자료')));
+  // 설치를 지우면 그 아래의 서명도 지워진다. 사람과 AI 가 같다
+  for (const who of [w.ai, w.human]) {
+    const f = fail(await w.apply(who, await w.latest(), [{ op: 'node.remove', input: { node: t.$설치 } }], { instance: p2 }), 'INVALID_STATE', 'linked_from');
+    assert.match(f.summary, new RegExp(`lnk1 "자료" from ${s.$장면1} in p1 to ${t.$서명}`));
+    assert.deepEqual((f.details as { links: unknown }).links, [{ link: 'lnk1', label: '자료', from: s.$장면1, screen: 'p1', target: t.$서명 }]);
+  }
+  assert.ok(await w.tx(async (tx) => (await w.engine.history.view(tx, AI_ID)).has(t.$서명)), '거절되면 그대로 남는다');
+  // 같은 요청에서 대상을 빼면 지운다
+  ok(await w.apply(w.ai, await w.latest(), [{ op: 'core.link.update', input: { link: 'lnk1', targets: [extra] } }, { op: 'node.remove', input: { node: t.$서명 } }], { instance: p2 }));
+  // 같은 화면에서 시작한 링크는 막지 않는다
+  ok(await w.apply(w.ai, await w.latest(), link(t.$뿌리, [t.$설치])));
+  ok(await w.apply(w.human, await w.latest(), [{ op: 'node.remove', input: { node: t.$설치 } }], { instance: p2 }));
+  // 링크를 지우면 막지 않는다
+  fail(await w.apply(w.human, await w.latest(), [{ op: 'node.remove', input: { node: extra } }], { instance: p2 }), 'INVALID_STATE', 'linked_from');
+  ok(await w.apply(w.ai, await w.latest(), [{ op: 'core.link.remove', input: { link: 'lnk1' } }]));
+  ok(await w.apply(w.human, await w.latest(), [{ op: 'node.remove', input: { node: extra } }], { instance: p2 }));
+});
+
+test('다른 화면의 링크가 가리키는 노드를 만들기 전으로 그 노드만 되돌리는 restore 도 막는다. 작업 전체를 되돌리면 링크도 함께 없어져 된다', async () => {
+  const { w, s, t } = await setup();
+  ok(await w.apply(w.ai, await w.latest(), link(s.$장면1, [t.$서명])));
+  fail(await w.engine.restore(w.ai, { requestId: rid(), base: await w.latest(), to: s.rev, records: [t.$서명] }), 'INVALID_STATE', 'linked_from');
+  ok(await w.engine.restore(w.ai, { requestId: rid(), base: await w.latest(), to: s.rev }));
+});
+
+test('다른 화면의 링크가 가리키는 record 가 있는 화면은 지우지 못한다. 출발 화면을 지우거나 링크를 지우면 된다', async () => {
+  const { w, s, t, p2 } = await setup();
+  const p3 = (ok(await w.engine.addInstance(w.human, { requestId: rid(), base: await w.latest(), package: tree.manifest.id, title: '셋째' })) as OperationOk & { instance: string }).instance;
+  assert.equal((await new Switches(w.engine).propose(w.human, { requestId: rid(), base: await w.latest(), to: p3 })).ok, true);
+  // AI 의 링크가 아직 공통에 들지 않았어도 막는다
+  ok(await w.apply(w.ai, await w.latest(), link(s.$장면1, [t.$서명])));
+  const want = [{ link: 'lnk1', from: s.$장면1, screen: 'p1', target: t.$서명 }];
+  const many = fail(await w.engine.deactivateInstances(w.ai, { requestId: rid(), base: await w.latest(), instances: [p2] }), 'INVALID_STATE', 'instances_refused');
+  assert.deepEqual((many.details as { refused: unknown }).refused, [{ instance: p2, reason: 'linked_from', links: want }]);
+  const one = fail(await w.engine.setInstanceActive(w.human, { requestId: rid(), base: await w.latest(), instance: p2, active: false }), 'INVALID_STATE', 'linked_from');
+  assert.deepEqual((one.details as { links: unknown }).links, want);
+  // 출발 화면을 먼저 지우면 막지 않는다
+  ok(await w.engine.setInstanceActive(w.human, { requestId: rid(), base: await w.latest(), instance: 'p1', active: false }));
+  ok(await w.engine.setInstanceActive(w.human, { requestId: rid(), base: await w.latest(), instance: p2, active: false }));
+  // 되살린 뒤 함께 지우면 서로의 링크는 걸리지 않는다
+  for (const id of ['p1', p2]) ok(await w.engine.setInstanceActive(w.human, { requestId: rid(), base: await w.latest(), instance: id, active: true }));
+  ok(await w.engine.deactivateInstances(w.human, { requestId: rid(), base: await w.latest(), instances: ['p1', p2] }));
 });

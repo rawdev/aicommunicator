@@ -185,6 +185,7 @@ globalThis.AIC_LANG_EN = {
   '지금 고치는 화면은 지울 수 없습니다. 먼저 다른 화면으로 옮긴 뒤 지우세요': 'You cannot remove the screen being edited now. Switch to another screen first, then remove it',
   '작업에 화면이 하나는 있어야 합니다': 'A work needs at least one screen',
   'AI 나 사람이 이 화면에서 아직 합치지 않은 변경이 있습니다': 'The AI or a person has changes on this screen that are not merged yet',
+  '다른 화면에서 이것을 가리키는 링크가 {count}개 있어 지우지 않았습니다: {list}. 지우려면 먼저 AI 에게 그 링크를 지워 달라고 하세요': 'Not deleted, because links from other screens point to it ({count}): {list}. To delete it, first ask the AI to delete those links',
   '풀리지 않은 부딪힘이 있습니다': 'There are unresolved conflicts',
   '이 화면을 옮기는 제안이 진행 중입니다': 'A proposal to switch to or from this screen is in progress',
   'AI 가 이 화면에서 시작하고 끝내지 않은 결과물 만들기가 {count}개 있습니다': 'The AI started making outputs on this screen and has not finished them: {count}',

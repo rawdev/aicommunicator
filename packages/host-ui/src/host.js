@@ -1934,7 +1934,8 @@ const METHODS = {
     // 바뀐 것이 없거나 거절이면 다시 그릴 것을 기다리지 않는다
     if (out?.ok && typeof out.revision === 'string') endWaitAfterDraw(out.revision);
     else endWait();
-    return out;
+    // 플러그인 화면은 summary 를 그대로 보인다. 사람이 무엇을 할지 알 수 있게 화면의 언어로 바꾼다(rawdev 2026-12-13)
+    return out?.ok === false && out.reason === 'linked_from' ? { ...out, summary: linkedFromText(out.details?.links) } : out;
   },
   /**
    * 플러그인 화면 안에서 누른 Ctrl+Z, Ctrl+Shift+Z, Ctrl+Y(032 42.5절 2번). 호스트의 버튼과 같이 지금 화면의 사람의 마지막 변경을 되돌리거나
@@ -3056,7 +3057,7 @@ function refusedText(r, s) {
         ? t('외부 연결 화면은 보관 작업으로 옮기지 않습니다. 지우세요')
         : r.reason === 'plugin_missing'
           ? t('이 화면의 플러그인이 이 컴퓨터에 없거나 데이터 버전이 달라 옮기지 못합니다')
-          : screenRefusal({ reason: r.reason, openGenerations: r.openGenerations }, false);
+          : screenRefusal({ reason: r.reason, openGenerations: r.openGenerations, details: { links: r.links } }, false);
   return `${title}(${r.instance}): ${why}`;
 }
 
@@ -3225,6 +3226,14 @@ function screenRefusal(res, active) {
   return refusalText(res);
 }
 
+/** 다른 화면에서 시작한 링크가 있어 지우지 않은 까닭(rawdev 2026-12-13). 링크를 지우는 버튼은 화면에 없으므로 AI 에게 말하라고 적는다. */
+function linkedFromText(links) {
+  const all = Array.isArray(links) ? links : [];
+  const title = (id) => instancesState?.instances?.find((i) => i.id === id)?.title ?? id;
+  const list = all.slice(0, 3).map((l) => `${l.link}${l.label ? ` "${l.label}"` : ''} (${title(l.screen)})`).join(', ');
+  return t('다른 화면에서 이것을 가리키는 링크가 {count}개 있어 지우지 않았습니다: {list}. 지우려면 먼저 AI 에게 그 링크를 지워 달라고 하세요', { count: all.length, list: all.length > 3 ? `${list}, ...` : list });
+}
+
 /**
  * 코어의 거절 글. 코어의 글은 영어다(rawdev 2026-11-30, 999 4.2절). 사람의 화면에 보이는 거절 가운데 reason 이 있는 것은 화면의 언어로
  * 같은 뜻의 글을 고르고, 모르는 reason 이면 코어의 글을 그대로 보인다.
@@ -3241,6 +3250,7 @@ function refusalText(res) {
     cursor_with_other_person: () => t('{name} 님이 고치는 중입니다. {name} 님에게 커서를 요청했고, 허락하면 커서가 옵니다. 메모는 지금도 쓸 수 있습니다', { name: cursorPersonName(res.cursor) }),
     cursor_request_declined: () => t('{name} 님이 커서 요청을 거절했습니다. 다시 고치면 새 요청을 보냅니다', { name: cursorPersonName(res.cursor) }),
     cursor_request_unknown: () => t('그 요청이 이미 없습니다. 화면을 다시 읽습니다'),
+    linked_from: () => linkedFromText(d.links),
     instance_inactive: () => t('지운 화면입니다. 되살린 뒤에 고칠 수 있습니다'),
     // 원격 참여자에게 막은 일(draft_participant_cursor.md 2.3절). 화면은 그 버튼을 숨기지만 주소를 직접 부르면 코어가 거절한다
     local_only: () => t('코어를 켠 컴퓨터의 사람과 AI 만 할 수 있습니다. 그 컴퓨터의 경로, 폴더, 저장소, 설치한 코드에 닿는 일이기 때문입니다'),
@@ -4171,7 +4181,8 @@ function undoRefusal(res, action) {
     cursor_with_other_person: t('{name} 님이 고치는 중이라 되돌리거나 다시 할 수 없습니다. {name} 님에게 커서를 요청했습니다', { name: cursorPersonName(res.cursor) }),
     cursor_request_declined: t('{name} 님이 커서 요청을 거절했습니다. 다시 누르면 새 요청을 보냅니다', { name: cursorPersonName(res.cursor) }),
   }[res.reason];
-  return known ?? res.summary ?? res.error;
+  // 다른 화면의 링크에 걸린 것은 조작의 거절과 같은 글이다
+  return known ?? (res.reason === 'linked_from' ? refusalText(res) : null) ?? res.summary ?? res.error;
 }
 
 /**

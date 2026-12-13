@@ -20,6 +20,7 @@ import {
   type DeactivateInstancesRequest,
   type GroupInfo,
   type InstanceRefusal,
+  type InboundLink,
   type ArtifactSectionText,
   type ContentRef,
   type Conflict,
@@ -52,7 +53,7 @@ import { Cursors, type CursorParty, type RequestConnection } from '../cursor/cur
 import { Presence } from '../cursor/presence.ts';
 import { REMOTE_PREFIX } from '../auth/participants.ts';
 import { History, snapshotOf, toPendingChange, type StateView } from '../history/history.ts';
-import { causeOps, CORE_EXTRACTOR, CORE_OPERATION_DESCRIPTIONS, CoreReject, coreRefs, coreTargets, isCoreRecord, planCore, type CoreState } from '../memo/memo.ts';
+import { causeOps, CORE_EXTRACTOR, CORE_OPERATION_DESCRIPTIONS, CoreReject, coreRefs, coreTargets, isCoreRecord, planCore, type CoreState, type LinkContent } from '../memo/memo.ts';
 import { CorrectionError, Merge, type MergeResult } from '../merge/merge.ts';
 import { ownerRef, RefIndex } from '../refindex/refindex.ts';
 import { PluginCallError, pluginRequires, runsOnThisOs, type LoadedPlugin, type PluginExample, type PluginRequires, type PluginRunner } from '../runner/runner.ts';
@@ -249,7 +250,31 @@ export const REMOVE_REFUSALS = {
   switch_pending: 'A proposal to switch this screen is in progress',
   generation_open: 'The AI started {count} output generations on this screen and has not finished them',
   transmission_running: 'A request sent through this connection has not finished yet',
+  linked_from: 'Links from other screens point to records of this screen. Ask the person, then change or delete those links first',
 } as const;
+
+/** 거절 글에 적는 링크의 수. details.links 에는 모두 싣는다. */
+const LINKS_NAMED = 5;
+
+/**
+ * 다른 화면에서 시작한 링크가 지울 것을 가리키는 곳(rawdev 2026-12-13). 같은 화면에서 시작한 링크, 출발이 이미 지워진 링크, 지운 화면이나 보관
+ * 작업으로 옮긴 화면에서 시작한 링크는 보지 않는다. state 는 요청을 마친 뒤의 상태라 같은 요청에서 지우거나 대상을 바꾼 링크는 걸리지 않는다.
+ * ownerOf 는 지울 record 의 화면이고 지우지 않는 record 면 null 이다.
+ */
+function linksInto(state: StateView, ownerOf: (id: RecordId) => RecordId | null, leaving: ReadonlySet<RecordId> = new Set()): InboundLink[] {
+  const out: InboundLink[] = [];
+  for (const rec of state.values()) {
+    if (rec.type !== 'link' || !isCoreRecord(rec)) continue;
+    const c = rec.content as LinkContent;
+    const screen = state.get(c.from)?.owner;
+    if (!screen || leaving.has(screen) || !(state.get(screen)?.content as InstanceContent | undefined)?.active) continue;
+    for (const target of new Set(c.targets)) {
+      const owner = ownerOf(target);
+      if (owner !== null && owner !== screen) out.push({ link: rec.id, ...(c.label ? { label: c.label } : {}), from: c.from, screen, target });
+    }
+  }
+  return out;
+}
 
 /** 화면을 지우지 않는 까닭의 글. generation_open 은 끝나지 않은 생성의 수를 넣는다(032 41.2절, 41.9절). */
 export function removeRefusal(reason: keyof typeof REMOVE_REFUSALS, count = 0): string {
@@ -277,6 +302,7 @@ export function leaveRefusalError(r: LeaveRefusal): AicError {
     const openGenerations = r.openGenerations ?? [];
     return new AicError('INVALID_STATE', removeRefusal('generation_open', openGenerations.length), 'generation_open', undefined, undefined, { openGenerations });
   }
+  if (r.reason === 'linked_from') return new AicError('INVALID_STATE', removeRefusal('linked_from'), 'linked_from', undefined, { links: r.links ?? [] });
   if (r.reason in REMOVE_REFUSALS) return new AicError('INVALID_STATE', removeRefusal(r.reason as keyof typeof REMOVE_REFUSALS), r.reason, undefined, r.pending);
   return new AicError('INVALID_STATE', r.reason, r.reason);
 }
@@ -1498,7 +1524,25 @@ export class Engine {
   private async checkRemovable(tx: DocTx, instance: RecordId, instances: Map<RecordId, StoredRecord>, closeGenerations: boolean): Promise<string[]> {
     const { refusal, closing } = await this.leaveRefusal(tx, await this.leaveContext(tx), instance, instances, new Set([instance]), closeGenerations);
     if (refusal) throw leaveRefusalError(refusal);
+    const links = await this.linksIntoScreens(tx, new Set([instance]));
+    if (links.length) throw leaveRefusalError({ instance, reason: 'linked_from', links });
     return closing;
+  }
+
+  /** 함께 지우지 않는 화면에서 시작해 지울 화면의 record 를 가리키는 링크. 보관 작업으로 옮기기는 사본의 규칙이 따로 있어 보지 않는다. */
+  private async linksIntoScreens(tx: DocTx, leaving: ReadonlySet<RecordId>): Promise<InboundLink[]> {
+    const links = new Map<string, InboundLink>();
+    // 아직 공통에 들지 않은 링크도 본다. 참여자마다 보는 상태에서 찾아 합친다
+    const views = [await this.history.commonState(tx)];
+    for (const b of await tx.branches()) if (b.participant !== COMMON) views.push(await this.history.view(tx, b.participant));
+    for (const view of views) {
+      const ownerOf = (id: RecordId) => {
+        const owner = view.get(id)?.owner ?? null;
+        return owner !== null && leaving.has(owner) ? owner : null;
+      };
+      for (const l of linksInto(view, ownerOf, leaving)) links.set(`${l.link} ${l.target}`, l);
+    }
+    return [...links.values()];
   }
 
   /**
@@ -1585,6 +1629,13 @@ export class Engine {
         const r = await this.leaveRefusal(tx, lc, id, instances, leaving, req.closeGenerations === true);
         if (r.refusal) refused.push(r.refusal);
         else closing.push(...r.closing);
+      }
+      // 함께 지우는 화면끼리의 링크는 걸리지 않는다. 다른 까닭이 있는 화면은 그 까닭만 적는다
+      const view = await this.history.view(tx, ctx.participant);
+      const links = await this.linksIntoScreens(tx, leaving);
+      for (const id of req.instances) {
+        const into = links.filter((l) => view.get(l.target)?.owner === id);
+        if (into.length && !refused.some((r) => r.instance === id)) refused.push({ instance: id, reason: 'linked_from', links: into });
       }
       if (refused.length) throw instancesRefused('Screens were not removed', refused);
       // 생성은 revision 이 아니므로 닫아도 지우기 revision 하나만 생긴다(032 41.9절 3번)
@@ -2182,11 +2233,29 @@ export class Engine {
     return this.checkState(plugin, cand, changes);
   }
 
+  /** 다른 화면에서 시작한 링크가 가리키는 record 는 지우지 않는다(rawdev 2026-12-13). 노드와 함께 지워지는 아래 record 도 본다. */
+  private checkLinkedRemovals(cand: StateView, changes: ChangeRow[]): void {
+    const gone = new Map(changes.filter((c) => c.after === null && c.owner !== null).map((c) => [c.record, c.owner]));
+    if (!gone.size) return;
+    const links = linksInto(cand, (id) => gone.get(id) ?? null);
+    if (!links.length) return;
+    const named = links.slice(0, LINKS_NAMED).map((l) => `${l.link}${l.label ? ` "${l.label}"` : ''} from ${l.from} in ${l.screen} to ${l.target}`).join(', ');
+    const more = links.length > LINKS_NAMED ? `, and ${links.length - LINKS_NAMED} more` : '';
+    throw new AicError(
+      'INVALID_STATE',
+      `Not deleted, because links from other screens point to it: ${named}${more}. Tell the person. If they agree, take the target out with core.link.update or delete the link with core.link.remove, then delete`,
+      'linked_from',
+      undefined,
+      { links },
+    );
+  }
+
   /**
    * 5번. 요청의 마지막 후보 상태에서 검증한다(029 4절 5). 코어 record 는 코어가, 플러그인 record 는 코어 record 를 뺀
    * 상태로 플러그인의 validate 가 본다. 바뀐 record 가 쓰는 참조는 무른 것도 대상이 있어야 한다(029 6절).
    */
   private async checkState(plugin: PluginGetter, cand: StateView, changes: ChangeRow[]): Promise<Notice[]> {
+    this.checkLinkedRemovals(cand, changes);
     // 플러그인 record 의 참조는 먼저 플러그인마다 한 실행 문맥에서 뽑는다(extractRefsMany). 뽑다가 실패하면 아래에서 record 마다 차례로 다시
     // 불러, 앞선 record 의 거절(메모의 표시, 없는 대상)이 플러그인의 실패보다 먼저 나오는 지금까지의 차례를 지킨다
     const own = changes.filter((c) => c.after !== null && !isCoreRecord(c) && c.type !== 'instance' && c.owner !== null);

@@ -171,6 +171,7 @@ AIC 의 작업 하나에는 화면이 여럿 있을 수 있다. 화면 하나는
    | `switch_pending` | 이 화면으로 옮기거나 이 화면에서 옮기는 제안이 열려 있다 |
    | `generation_open` | AI 가 이 화면에서 시작하고 끝내지 않은 생성이 있고 `closeGenerations: true` 가 없다 |
    | `transmission_running` | 외부 연결 화면이고 보낸 요청이 아직 끝나지 않았다 |
+   | `linked_from` | 남는 활성 화면의 record 에서 시작한 링크가 이 화면의 record 를 가리킨다(rawdev 2026-12-13, [메모, 결과물, 작업의 파일](memos-and-files.md) 1절 9번). 아직 공통에 들지 않은 링크도 본다. 함께 지우는 화면끼리의 링크는 막지 않는다. 링크의 목록 `links` 는 `details` 에, 여러 화면이면 `details.refused` 의 그 화면에 있다. 보관 작업으로 옮기기에는 이 까닭이 없다 |
 
    여러 화면을 함께 지울 때 하나라도 걸리면 아무것도 바꾸지 않고 `instances_refused` 와 `details.refused: [{ instance, reason }]` 를 돌려준다. 지금 고치는 화면을 지우면서 저절로 옮기지 않는 것은 옮기기 절차를 지우기가 건너뛰지 않게 하려는 것이다.
 5. **끝나지 않은 생성.** `generation_open` 이면 거절 답에 `openGenerations: [{ id, participant, startedAt }]` 를 싣는다. 화면은 확인 창에서 함께 닫힌다고 알리고, 사람이 확인하면 `closeGenerations: true` 로 다시 보낸다. AI 는 `close_generations: true` 로 보내고, AI 가 받는 거절에서 `openGenerations` 는 `details.refused` 의 그 화면에 있다. 같은 저장 작업에서 생성을 `closed` 로 바꾸고 지운다. 닫힌 생성에 `finish_generation` 을 보내면 `generation_closed` 로 거절하고, 화면을 되살려도 닫힌 생성은 다시 열지 않는다. 생성을 닫는 다른 방법이 없어 그런 화면을 영영 지울 수 없었기 때문이다.

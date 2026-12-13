@@ -620,7 +620,7 @@ export const CORE_OPERATION_DESCRIPTIONS: OperationDescription[] = [
       label: `Optional short name that the person and you see, up to ${LINK_LABEL_MAX} characters`,
     },
     summary:
-      'Makes a link from one record to a set of records in this work, so that read_concept with link reads just that set at once. Like memos, it needs no cursor and works from any screen. A deleted target stays in the link and reads as deleted',
+      'Makes a link from one record to a set of records in this work, so that read_concept with link reads just that set at once. Like memos, it needs no cursor and works from any screen. A record that a link from another screen points to cannot be deleted until the link is changed or deleted',
   },
   {
     op: 'core.link.update',
