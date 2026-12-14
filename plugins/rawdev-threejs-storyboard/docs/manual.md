@@ -186,7 +186,7 @@ Press [Export] to make a file. The first time, AIC asks which folder on your com
 
 **MP4 for a video AI.** Many video AIs take a video or a first picture as a guide. This plugin is not connected to any of them and sends nothing. You give them the file yourself. Export one cut at a time if the service takes only short clips. Say in your request that the video shows only the positions, the motion and the camera, and describe the look you want in words.
 
-**HTML.** The page opens in a browser without internet, so you can send it to your team. They click a cut, play it, press [Play all] and turn the view. They cannot pick or change anything. One page can hold 1 MB. In a larger scene the forms with the most points become plain boxes in the page. The file name and the page then say so. The scene in your work does not change.
+**HTML.** The page opens in a browser without internet, so you can send it to your team. They click a cut, play it, press [Play all] and turn the view. They cannot pick or change anything. With [Export], every form stays as it is and the page can be up to 100 MB. When the AI saves the page with `save_output`, it can hold 1 MB. In a larger scene the forms with the most points then become plain boxes, and the file name and the page say so. Press [Export] to get the page with every form. The scene in your work does not change.
 
 **PNG and SVG** are drawn in a simpler way than the screen. In a scene with a lot in it, forms can look simpler, and the edges of thin things can look cut. For a picture that looks exactly like the screen, take one frame of the MP4.
 
@@ -212,7 +212,7 @@ A box cannot show a monster. For this the AI writes a short piece of JavaScript 
 
 Ask for a few clear features, not for detail. "Round, big eyes, one antenna" makes a better draft than a list of twenty things. Parts have names, so you can click one and change only that.
 
-For the AI: large forms are slow to draw and fill the 1 MB of the HTML page. A ball or a tube takes the number of points around it, and 8 to 12 is enough for a small part. For hundreds of thin things, such as rain or grass, use one triangle (`tri`) each. Rain that falls is one tall prop with two position keys in the clip.
+For the AI: large forms are slow to draw and make the HTML page larger. A ball or a tube takes the number of points around it, and 8 to 12 is enough for a small part. For hundreds of thin things, such as rain or grass, use one triangle (`tri`) each. Rain that falls is one tall prop with two position keys in the clip.
 
 ## When you get stuck
 
@@ -244,9 +244,11 @@ For the AI: large forms are slow to draw and fill the 1 MB of the HTML page. A b
 | Distance from the middle | 10,000 m |
 | Forms made by code | 50 |
 | One form | 20,000 characters of code, 20,000 triangles, 100 parts, 100 joints |
+| All forms together | 1,000,000 characters of stored points. A detailed monster takes about 60,000 |
 | Exported files in the list | 100 |
 | Things you can pick at once | 200 |
-| HTML page | 1 MB |
+| HTML page from [Export] | 100 MB |
+| HTML page saved by the AI | 1 MB |
 
 These things are not here:
 

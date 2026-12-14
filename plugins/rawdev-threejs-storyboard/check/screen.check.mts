@@ -13,6 +13,7 @@ import { TD, type Index, type Vec3, type World } from '../src/draw.js';
 import { spec } from '../src/glb-spec.ts';
 import { toGlb } from '../src/gltf.js';
 import { mp4Open } from '../src/mp4.js';
+import { MONSTER } from '../src/scenes.ts';
 import { openBrowser, openCore, out, readPng, sleep, type Any } from './open.mts';
 
 const look = (await import(String(new URL('../screen/look.js', import.meta.url)))) as Any;
@@ -638,8 +639,8 @@ await check('MP4: 전체. 만들다 그만두면 아무것도 남지 않는다',
 });
 
 // --- 내보내기 메뉴의 나머지 ---
-/** 화면이 만든 파일은 화면의 outputs 에(output.add), 코어가 그려 저장한 것(html, png, svg)은 작업의 저장한 파일 목록에 있다. */
-const listed = async (which: string): Promise<Any[]> => (['html', 'png', 'svg'].includes(which) ? ((await core.person('outputs')).outputs as Any[]).map((o) => ({ ...o, name: o.fileName })) : outputs());
+/** 화면이 만든 파일은 화면의 outputs 에(output.add), 코어가 그려 저장한 것(png, svg)은 작업의 저장한 파일 목록에 있다. */
+const listed = async (which: string): Promise<Any[]> => (['png', 'svg'].includes(which) ? ((await core.person('outputs')).outputs as Any[]).map((o) => ({ ...o, name: o.fileName })) : outputs());
 /** 메뉴의 줄을 눌러 파일 하나를 만들고, 작업의 결과물과 작업 폴더의 파일로 돌려준다. */
 async function makeFile(which: string, end: string) {
   const had = new Set((await listed(which)).map((o) => o.id ?? o.file));
@@ -782,8 +783,8 @@ async function withPage(file: string, fn: (p: Awaited<ReturnType<typeof openBrow
 }
 await check('HTML: 저장한 파일 하나를 브라우저로 열면 컷을 고르고, 재생하고, 돌려 보고, 컷의 카메라로 돌아간다', async () => {
   const m = await makeFile('html', '.html');
-  assert.match(m.o.name, /^storyboard-h\d+\.html$/);
-  assert.ok(m.bytes.length < 1024 * 1024, `${m.bytes.length}`);
+  assert.deepEqual([m.o.name, m.o.format, m.o.of ?? null], ['Storyboard.html', 'html', null]);
+  assert.doesNotMatch(m.bytes.toString('utf8'), /class="note"/);
   fs.copyFileSync(m.file, path.join(out, `harbour${tag}.html`));
   numbers['HTML 을 만들어 저장하기까지 ms'] = m.ms;
   const look08 = await (async () => { await b.press(`.cut[data-shot="${ids.cut3}"] .go`); await b.key('Escape', 'Escape'); return scenePixels(true); })();
@@ -931,6 +932,42 @@ await check('빈 작업을 보고 있을 때 AI 가 처음 만들면 바로 나�
     assert.deepEqual(c.problems, []);
     assert.equal(await c.frame(`document.getElementById('problem').hidden`), true, await c.frame(`document.getElementById('problem').textContent`));
   } finally { await c.close(); await empty.close(); }
+});
+
+await check('HTML: 1MB 를 넘는 장면도 화면에서 저장하면 모든 모양이 그대로 있고, 브라우저에서 열린다', async () => {
+  const large = await openCore(`large${tag}`, { empty: true });
+  try {
+    const place = path.join(large.work, 'folder');
+    assert.equal((await large.tool('set_work_folder', { document: large.doc, path: place })).ok, true);
+    const COUNT = 14;
+    for (let i = 0; i < COUNT; i += 1) await large.apply([{ op: 'model.add', as: '$m', input: { name: `Beast ${i + 1}`, code: MONSTER } }, { op: 'character.add', input: { name: `Beast ${i + 1}`, source: { model: '$m' }, position: [(i % 7) * 5 - 15, 0, i < 7 ? 0 : -8] } }]);
+    const made = await large.apply([{ op: 'shot.add', input: { name: 'All of them', length: 1, camera: { from: [0, 9, 26], target: [0, 1.5, -4], fov: 50 } } }], { done: true });
+    const c = await openBrowser(large, { flags });
+    try {
+      await c.open();
+      await c.alone(S.w, S.h);
+      await c.waitFor(async () => (await c.frame(`document.getElementById('scene').dataset.base`)) === made.revision && (await c.frame(`document.getElementById('cuts').hasAttribute('data-ready')`)), '큰 장면', 30000);
+      await c.waitFor(() => c.frame(`Boolean(document.querySelector('[data-tool="export"]')) && !document.querySelector('[data-tool="export"]').hidden`), '내보내기', 20000);
+      await c.press('[data-tool="export"]');
+      const from = Date.now();
+      await c.press('[data-export="html"]');
+      const name = await c.waitFor(async () => /^Saved (.+) to the work folder: /.exec(String(await c.frame(`document.getElementById('toast').textContent`)))?.[1], '저장 알림', 60000) as unknown as string;
+      const ms = Date.now() - from;
+      assert.equal(await c.frame(`document.getElementById('notes').hidden`), true);
+      const walk = (d: string): string[] => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
+      const file = walk(place).find((p) => path.basename(p) === name)!;
+      const { size } = fs.statSync(file);
+      assert.ok(size > 1.3 * 1024 * 1024, `${size}`);
+      numbers[`모양 ${COUNT}개의 HTML 을 만들어 저장하기까지 ms(${size} 바이트)`] = ms;
+      return await withPage(file, async (p) => {
+        await p.waitFor(() => p.main(`Boolean(document.querySelector('.aic-live canvas')) && !document.querySelector('.still')`), '3D 그림', 20000);
+        const data = JSON.parse(/<script[^>]*application\/json[^>]*>([\s\S]*?)<\/script>/.exec(fs.readFileSync(file, 'utf8'))![1]) as Any;
+        assert.deepEqual([Object.keys(data.meshes).length, await p.main(`document.querySelectorAll('.note').length`)], [COUNT, 0]);
+        await p.photo(`html-large${tag}.png`);
+        return `${size} 바이트, 만들어 저장하기까지 ${ms} ms`;
+      });
+    } finally { await c.close(); }
+  } finally { await large.close(); }
 });
 
 await check('HTML: 작업의 글에 태그와 주석이 있어도 글자 그대로 보이고 아무것도 실행되지 않는다', async () => {

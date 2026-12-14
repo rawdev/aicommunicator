@@ -9,7 +9,7 @@
 import type { CallContext, Description, PluginLogic, ProjectFail, ProjectResult, StateSnapshot, Violation } from '@aic/plugin-sdk';
 import type { ContentRef, PendingChange, PluginContent, PluginOutput, RecordValue, Scope } from '@aic/protocol';
 import { TD, type Play } from './draw.js';
-import { storyHtml } from './html.ts';
+import { SMALL_PAGE, storyHtml } from './html.ts';
 import { operate } from './ops.ts';
 import { buildScene, codeOf, jointNames, meshOf, PREFIX, recordProblem, TYPES, type CharacterContent, type ModelContent, type OutputContent, type PoseContent, type PropContent, type Scene, type SceneContent, type ShotContent, type TrackContent, type Type } from './model.ts';
 import { describeSelection } from './pick.ts';
@@ -18,7 +18,7 @@ import { draw, lookOf, VIEWS } from './render.ts';
 import { fmt, got, group, LIMIT, many, q, Reject, some } from './values.ts';
 
 export const PACKAGE_ID = 'rawdev.threejs-storyboard';
-export const VERSION = '0.1.0';
+export const VERSION = '0.1.1';
 /** 플러그인 이름. manifest 의 title 과 같다. */
 export const TITLE = 'three.js storyboard';
 const SVG_MEDIA = 'image/svg+xml; charset=utf-8';
@@ -157,7 +157,7 @@ function renderOutput(s: S, req: { format: string; revision: string; view?: Reco
   // 코어가 빈 상태로 svg 를 물어 낼 수 있는 형식을 알아내므로 형식부터 본다
   if (req.format === 'html') {
     if (req.view && Object.keys(req.view).length) throw new Reject('INVALID_INPUT', 'The HTML file holds every cut, and the reader picks the cut and the view in it. Leave out view. For one moment save svg or png');
-    const { html, boxes } = storyHtml(buildScene(s), req.revision);
+    const { html, boxes } = storyHtml(buildScene(s), req.revision, SMALL_PAGE);
     // 출력의 계약에는 글을 함께 보내는 칸이 없고 저장의 답에는 파일 이름이 나온다. 그래서 상자로 바꾼 것이 있으면 이름에도 적는다
     return { ok: true, mediaType: HTML_MEDIA, fileName: `storyboard-${req.revision}${boxes.length ? `-${many(boxes.length, 'shape')} as boxes`.replaceAll(' ', '-') : ''}.html`, content: html };
   }
@@ -211,7 +211,7 @@ const DESCRIPTION: Description = {
     'Send at most about 200 steps in one request. AIC stops a request after 10 seconds, so make a large scene in several requests.',
     'Shapes by code (model.add): code is plain JavaScript run once, without network, files, time or random numbers. Lengths are meters, y 0 is the floor, and the front of a creature is +z. Functions: joint(name, parent or null, [x,y,z]); part(name, "#rrggbb", joints it follows); then add to that part: box(center, [x,y,z]), ball(center, radius or [rx,ry,rz], around, rows), tube(points, radius or (u) => radius, around, rings), lathe([[r,y],...], center, around), extrude([[x,y],...], depth, center), grid((u, v) => [x,y,z], stepsU, stepsV), tri(a, b, c). around, rows and rings can be left out, and smaller numbers make fewer triangles. For many thin things such as rain or grass use one tri each.',
     'Example: joint("body", null, [0,1,0]); joint("neck", "body", [0,1.5,0.3]); part("torso", "#8d969e", ["body","neck"]); ball([0,1,0], [0.4,0.5,0.6]); tube([[0,1.3,0.2],[0,1.5,0.3],[0,1.9,0.5]], (u) => 0.2 - 0.08 * u);  Give every part a clear name, because the person picks parts by name. A shape with joints becomes a character, one without joints a prop. To give a mannequin a shape of its own, name the joints of the shape like the mannequin joints, put them at about the same places, and send character.set with source: its poses, its motion and what it holds stay. To change it, read the code with read_content and send model.set with replace.',
-    'Files. With save_output you save html (one page that opens alone without internet, with every cut to play and turn), and svg or png of one view. An html file holds 1 MB: in a larger scene the shapes with the most points become plain boxes in it, and the file name and the page say so, so tell the person. The person makes the other files with the Export button on the screen: MP4 (one cut or all; this is the one to give to a video AI), GLB (the 3D scene for Blender, Unity and others) and BVH (the motion of one character). You cannot make these three, so ask the person to press Export.',
+    'Files. With save_output you save html (one page that opens alone without internet, with every cut to play and turn), and svg or png of one view. An html file that you save holds 1 MB: in a larger scene the shapes with the most points become plain boxes in it, and the file name and the page say so. Then ask the person to press Export and HTML page on the screen, which keeps every shape as it is and can make up to 100 MB. The person makes the other files with the Export button on the screen: MP4 (one cut or all; this is the one to give to a video AI), GLB (the 3D scene for Blender, Unity and others) and BVH (the motion of one character). You cannot make these three, so ask the person to press Export.',
   ].join('\n'),
   operations: [
     { op: 'shot.add', input: { name: 'Name of the cut', action: 'What happens, one or two sentences', length: 'Seconds. 2, or the length of its clip, when left out', play: 'A list of { pose } and { clip, from? }, or their ids', camera: `${CAMERA}, or a list of them`, hide: 'Ids of characters and props this cut does not show', after: 'Cut id to put it after, or null for the beginning. Last when left out' }, summary: 'Add a cut. Every field can be left out', example: { op: 'shot.add', input: { name: 'Harbour at dawn', action: 'The sea is calm. Workers unload boxes.', length: 3, camera: { from: [12, 3, 14], target: [0, 2, 0], lens: 28 } } } },
@@ -240,7 +240,7 @@ const DESCRIPTION: Description = {
     { op: 'camera.set', input: { target: '[x, y, z]', from: '[x, y, z] of the camera', yaw: 'Or degrees around (0 looks from +z, 90 from +x)', pitch: 'Degrees up', distance: 'Meters', lens: 'mm', fov: 'Or vertical degrees', projection: 'perspective or orthographic' }, summary: 'Set the scene camera, used when no cut is shown and by cuts without a camera', example: { op: 'camera.set', input: { from: [6, 3, 8], target: [0, 1, 0] } } },
     { op: 'light.set', input: { yaw: 'Degrees around', pitch: 'Degrees up', ambient: '0 to 1, the light everywhere' }, summary: 'Set the light', example: { op: 'light.set', input: { yaw: -60, pitch: 20, ambient: 0.35 } } },
     { op: 'scene.set', input: { background: '"#rrggbb"', floor: 'true or false: draw the floor', active: 'What to show when it opens: { shot, t }, { clip, t }, { pose } or null' }, summary: 'Set the background, the floor and what opens first', example: { op: 'scene.set', input: { background: '#26313b' } } },
-    { op: 'output.add', input: { file: 'File id such as file-3, already in this work', format: 'mp4, glb or bvh', name: 'Name', of: '{ shots, character, clip, ids }: what it holds. Everything when left out' }, summary: 'Keep a finished file with the storyboard. The screen does this when the person exports', example: { op: 'output.add', input: { file: 'file-3', format: 'mp4', name: 'First cut', of: { shots: ['s1', 's2'] } } } },
+    { op: 'output.add', input: { file: 'File id such as file-3, already in this work', format: 'mp4, glb, bvh or html', name: 'Name', of: '{ shots, character, clip, ids }: what it holds. Everything when left out' }, summary: 'Keep a finished file with the storyboard. The screen does this when the person exports', example: { op: 'output.add', input: { file: 'file-3', format: 'mp4', name: 'First cut', of: { shots: ['s1', 's2'] } } } },
     { op: 'output.remove', input: { id: 'Output id', ids: 'Or several ids' }, summary: 'Take files out of the outputs. The files stay in the work', example: { op: 'output.remove', input: { id: 'ex1' } } },
   ],
   views: VIEWS,

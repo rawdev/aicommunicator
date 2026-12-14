@@ -566,10 +566,10 @@ export const OPERATIONS: Record<string, Handler> = {
     if (typeof i.file !== 'string' || !FILE_ID.test(i.file)) throw bad(`file is the id of a file in this work, such as file-3. Got: ${got(i.file)}`);
     const f = w.s.files?.[i.file];
     if (!f) throw new Reject('TARGET_NOT_FOUND', `There is no file ${i.file} in this work. Add the file first, then use its id`);
-    const ext = /\.(mp4|glb|bvh)$/i.exec(f.fileName)?.[1].toLowerCase();
+    const ext = /\.(mp4|glb|bvh|html)$/i.exec(f.fileName)?.[1].toLowerCase();
     const format = (i.format ?? ext) as OutputFormat;
     if (!FORMATS.includes(format)) throw bad(`format is one of ${FORMATS.join(', ')}. Got: ${got(i.format)}`);
-    if (f.kind === 'image' || (format !== 'bvh' && f.kind === 'text') || (ext !== undefined && ext !== format)) throw bad(`${i.file} (${q(f.fileName)}, ${f.mediaType}) is not a ${format} file`);
+    if (f.kind === 'image' || (format !== 'bvh' && format !== 'html' && f.kind === 'text') || (ext !== undefined && ext !== format)) throw bad(`${i.file} (${q(f.fileName)}, ${f.mediaType}) is not a ${format} file`);
     const c: OutputContent = { name: i.name === undefined ? fileName(f.fileName, format) : nameInput(i.name, 'name', w.ctx), file: i.file, format, of: ofInput(w, i.of) };
     w.e.add(w.fresh(0), 'output', c);
     return `Added the ${format} file ${i.file} ${q(c.name)}${f.large ? ' (a large file)' : ''} to the outputs`;

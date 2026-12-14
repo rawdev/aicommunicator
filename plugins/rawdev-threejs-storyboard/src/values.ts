@@ -3,15 +3,9 @@
 import type { CallContext } from '@aic/plugin-sdk';
 import { TD, type Attach, type Camera, type CameraKey, type Ease, type Vec3, type When, type Words } from './draw.js';
 import { COLOR, oneLine } from './shape.js';
+import { fmt, group, many, Reject, sec } from './words.ts';
 
-export class Reject extends Error {
-  constructor(
-    readonly code: 'INVALID_INPUT' | 'TARGET_NOT_FOUND' | 'INVALID_STATE' | 'UNSUPPORTED_CAPABILITY' | 'RESOURCE_LIMIT',
-    message: string,
-  ) {
-    super(message);
-  }
-}
+export { fmt, group, many, Reject, sec };
 
 // --- 한도 ---
 // 논리는 부를 때마다 상태 전체를 읽는다(한 번에 2초, 64MB). 이 한도에서 읽기와 그림이 그 안에 든다(logic.test.ts 의 무거운 장면).
@@ -36,18 +30,8 @@ export const FILE_ID = /^file-[1-9][0-9]*$/;
 
 // --- 숫자와 글 ---
 
-export const fmt = (v: number, n = 2) => String(TD.rnd(v, n));
 export const pt = (p: readonly number[], n = 2) => p.map((v) => fmt(v, n)).join(',');
-export const sec = (t: number) => `${fmt(t, 3)} s`;
 export const q = (t: string) => JSON.stringify(t);
-export const many = (n: number, word: string, plural = `${word}s`) => `${group(n)} ${n === 1 ? word : plural}`;
-/** 1234567 을 1,234,567 로. QuickJS 의 toLocaleString 은 자리를 나누지 않는다. */
-export function group(n: number): string {
-  const t = String(Math.round(n));
-  let out = '';
-  for (let i = 0; i < t.length; i += 1) out += (i > 0 && (t.length - i) % 3 === 0 && t[i - 1] !== '-' ? ',' : '') + t[i];
-  return out;
-}
 /** 목록을 앞의 몇 개만 적는다. */
 export const some = (list: string[], max: number) => (list.length > max ? `${list.slice(0, max).join(', ')}, and ${list.length - max} more` : list.join(', '));
 /** 관절의 돌림: 사람 몸의 말이 있으면 그것과 각도, 없으면 각도만. 0 이면 빈 글. */

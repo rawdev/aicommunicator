@@ -1,4 +1,4 @@
-// 혼자 열리는 HTML 파일(html.ts, screen/viewer.js): 실행되는 것은 sha256 으로 허락한 고정 스크립트 하나뿐인지, 작업의 글이 글자로만 남는지, 1MB 를 넘으면 무엇을 바꾸는지.
+// 혼자 열리는 HTML 파일(html.ts, screen/viewer.js): 실행되는 것은 sha256 으로 허락한 고정 스크립트 하나뿐인지, 작업의 글이 글자로만 남는지, 1MB 를 넘으면 무엇을 바꾸는지, 화면이 만들면 바꾸지 않는지.
 // 실제 브라우저로 여는 것은 check/screen.check.mts 다.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -8,6 +8,8 @@ import { test } from 'node:test';
 import type { StateSnapshot } from '@aic/plugin-sdk';
 import { pluginSnapshot } from '../../../packages/core/src/index.ts';
 import { ok, runner, world } from '../../../tests/conformance/helpers.ts';
+import { TD } from './draw.js';
+import { LARGEST_PAGE, SMALL_PAGE, storyHtml } from './html.ts';
 import { pluginDir, storyboard } from './load.ts';
 import { harbour } from './scenes.ts';
 
@@ -15,6 +17,13 @@ type Any = any; // eslint-disable-line
 const LIMIT = 1024 * 1024;
 const html = (s: StateSnapshot, view?: object) => runner.call(storyboard, 'renderOutput', [s, { format: 'html', revision: 'h12', ...(view ? { view } : {}) } as never]) as Any;
 const h = await harbour(0, 12);
+/** 화면처럼 읽기의 json 과 범위 mesh: 로 받은 점으로 만든다(screen/export.js). */
+const byScreen = (s: StateSnapshot, max = LARGEST_PAGE) => {
+  const project = (scope: object | null) => (runner.call(storyboard, 'project', [s, scope, []] as never) as Any).json;
+  const body = project(null);
+  const meshes = Object.fromEntries(body.models.flatMap((m: Any) => project({ targets: [`mesh:${m.id}`] }).meshes).map((m: Any) => [m.id, m.mesh]));
+  return storyHtml({ body, ix: TD.index(body, meshes) }, 'h12', max);
+};
 const snap = pluginSnapshot(await h.w.tx((t) => h.w.engine.history.view(t, h.w.ai.participant)), 'p1');
 const made = html(snap);
 /** 페이지의 스크립트들 [{ tag, body }]. */
@@ -78,13 +87,30 @@ test('HTML: 작업의 글에 든 태그와 주석은 글자로만 남는다', ()
   assert.equal(dataOf(page).body.shots[0].action, bad, '읽으면 그대로다');
 });
 
-test('HTML: 1MB 를 넘으면 점이 많은 모양부터 상자로 바꾸고, 페이지와 파일 이름에 적는다', (t) => {
-  const large = structuredClone(snap) as Any;
+/** 괴수 열둘을 더 놓아 1MB 를 넘는 장면. */
+const large = structuredClone(snap) as Any;
+for (let i = 0; i < 12; i += 1) {
   const [model, beast] = [snap.records[h.ids.monster], snap.records[h.ids.big]] as Any[];
-  for (let i = 0; i < 12; i += 1) {
-    large.records[`m${i + 50}`] = { ...model, id: `m${i + 50}`, content: { ...model.content, name: `Beast <${i + 1}>` } };
-    large.records[`c${i + 50}`] = { ...beast, id: `c${i + 50}`, content: { ...beast.content, source: { model: `m${i + 50}` }, position: [i * 6 - 30, 0, -14] } };
-  }
+  large.records[`m${i + 50}`] = { ...model, id: `m${i + 50}`, content: { ...model.content, name: `Beast <${i + 1}>` } };
+  large.records[`c${i + 50}`] = { ...beast, id: `c${i + 50}`, content: { ...beast.content, source: { model: `m${i + 50}` }, position: [i * 6 - 30, 0, -14] } };
+}
+
+test('HTML: 화면과 논리는 한도가 같으면 같은 글을 만들고, 화면의 한도에서는 1MB 를 넘는 장면도 모양을 하나도 바꾸지 않는다', (t) => {
+  const small = byScreen(snap, SMALL_PAGE);
+  assert.deepEqual([small.html === made.content, small.boxes], [true, []]);
+  const { html: page, boxes } = byScreen(large);
+  t.diagnostic(`모양 14개의 장면: ${Buffer.byteLength(page)} 바이트`);
+  assert.ok(Buffer.byteLength(page) > LIMIT);
+  const { meshes, body } = dataOf(page);
+  assert.deepEqual([boxes, body.models.length, Object.keys(meshes).length], [[], 14, 14]);
+  assert.doesNotMatch(page, /class="note"/);
+  // 받은 한도를 지키고, 줄이면 그 한도를 적는다
+  const less = byScreen(large, 1.3 * LIMIT);
+  assert.ok(Buffer.byteLength(less.html) < 1.3 * LIMIT && less.boxes.length > 0 && less.boxes.length < 12, `${less.boxes.length}`);
+  assert.match(less.html, /because this file can hold only 2 MB: /);
+});
+
+test('HTML: 논리가 만들면 1MB 를 넘을 때 점이 많은 모양부터 상자로 바꾸고, 페이지와 파일 이름에 적는다', (t) => {
   const a = performance.now();
   const r = html(large);
   const ms = performance.now() - a;
@@ -109,7 +135,7 @@ test('HTML: 1MB 를 넘으면 점이 많은 모양부터 상자로 바꾸고, �
   assert.deepEqual([long.ok, long.fileName], [true, 'storyboard-h12-14-shapes-as-boxes.html']);
   assert.ok(Buffer.byteLength(long.content) < LIMIT, `${Buffer.byteLength(long.content)}`);
   const over = korean(240);
-  assert.deepEqual([over.error, /even with every shape as plain boxes/.test(over.summary)], ['RESOURCE_LIMIT', true]);
+  assert.deepEqual([over.error, /even with every shape as plain boxes\. Ask the person to press Export and HTML page/.test(over.summary)], ['RESOURCE_LIMIT', true]);
 });
 
 test('HTML: 컷이 없거나 보기를 주면 까닭을 알리고, 첫 컷이 글뿐이면 글을 보인다', async () => {

@@ -43,6 +43,8 @@ export async function buildPage(root) {
     '/*THREE*/': await bundle('screen/three.js', { globalName: 'T3', minify: true }),
     '/*SCREEN*/': `${draw.slice(draw.indexOf('// draw:begin'), draw.indexOf('// draw:end') + '// draw:end'.length)}\n${await bundle('screen/main.js', { plugins: [shared] })}`,
   };
+  // 화면이 만드는 HTML 파일의 글(src/html.ts)에는 script 와 주석의 태그가 든다. 스크립트 안에서 같은 글자를 뜻하는 다른 글로 적는다
+  pieces['/*SCREEN*/'] = pieces['/*SCREEN*/'].replaceAll('<!--', '<\\!--').replaceAll('<script', '\\x3cscript').replace(/<\/(script|style)/gi, '<\\/$1');
   let page = read('screen/page.html');
   for (const [mark, text] of Object.entries(pieces)) {
     // 스크립트 안에 이 글자들이 있으면 브라우저가 그곳에서 스크립트를 끝내거나 다르게 읽는다

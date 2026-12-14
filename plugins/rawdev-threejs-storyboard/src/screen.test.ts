@@ -42,8 +42,8 @@ const big = (joint: string, part: string | null = null) => ({ character: ids.big
 
 test('화면 파일: 바깥 주소와 eval 이 없고, 맨 앞에 Three.js 의 저작권 표시가 있다', () => {
   const addresses = page.match(/\b(https?|wss?):\/\/[^\s"'`)]+/g) ?? [];
-  // 이름 공간의 글 둘뿐이다. 화면은 이 주소를 열지 않는다
-  assert.deepEqual([...new Set(addresses)].sort(), ['http://www.w3.org/1999/xhtml', 'http://www.w3.org/2000/svg']);
+  // 이름 공간의 글 둘과, 화면이 만드는 HTML 파일에 넣을 Three.js 의 라이선스에 적힌 주소뿐이다. 화면은 이 주소를 열지 않는다
+  assert.deepEqual([...new Set(addresses)].sort(), ['http://www.w3.org/1999/xhtml', 'http://www.w3.org/2000/svg', 'https://threejs.org']);
   assert.ok(!/\beval\s*\(|new Function|\bimport\s*\(|WebAssembly|XMLHttpRequest|\bfetch\s*\(|localStorage/.test(page), '샌드박스에서 되지 않는 것을 쓰지 않는다');
   assert.ok(!/@import|url\(|<link|<img|<iframe|\ssrc=/i.test(page.slice(0, page.indexOf('<script>'))), '다른 파일을 부르지 않는다');
   const first = /<!--([\s\S]*?)-->/.exec(page)!;

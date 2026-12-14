@@ -1,16 +1,21 @@
 // 혼자 열리는 HTML 파일 하나(docs/ko/history/draft_plugin_3d.md 9절 2번): 컷을 골라 보고, 재생하고, 돌려 본다. 인터넷이 없어도 열린다.
 // 실행되는 것은 build 때 만든 고정 스크립트(screen/viewer.js 와 Three.js 를 묶은 html-source.js)뿐이고 CSP 가 그 sha256 만 허락한다. 장면은 JSON 칸에만 든다.
+// 화면(screen/export.js)과 논리(renderOutput)가 같은 코드로 만든다. 사람이 내보내면 화면이 만들어 작업의 파일로 넣으므로 LARGEST_PAGE 까지이고, 화면 없이 AI 가
+// save_output 으로 저장하면 논리가 만들어 코어가 받는 글의 한도(SMALL_PAGE)까지다. 화면에 들어가므로 shape.js 를 부르는 파일(values.ts, model.ts)은 타입만 쓴다.
 // 작업에서 온 글(컷의 이름과 이야기)은 바꿔 적어 넣는다. 스크립트가 돌지 않는 곳에서는 첫 컷의 그림과 컷의 목록이 그대로 보인다.
 import { htmlPage, htmlPart, htmlText } from '@aic/plugin-sdk/html-page';
-import { TD, type MeshPart, type Model, type SceneBody, type Shot } from './draw.js';
+import { TD, type Index, type MeshPart, type Model, type SceneBody, type Shot } from './draw.js';
 import { HTML_LICENSES, HTML_SCRIPT, HTML_SCRIPT_SHA256 } from './html-source.js';
-import { meshOf, type Scene } from './model.ts';
-import { draw, lookOf } from './render.ts';
-import { many, Reject, sec } from './values.ts';
+import { draw } from './sheet.ts';
+import { many, Reject, sec } from './words.ts';
 
 const PART = 'rawdev.threejs-storyboard';
-/** 코어가 받는 글의 한도. 그보다 조금 작게 잡는다. */
-const MAX_PAGE = 1024 * 1024 - 2000;
+/** 논리가 돌려주는 글을 코어가 받는 한도(1MB). 그보다 조금 작게 잡는다. */
+export const SMALL_PAGE = 1024 * 1024 - 2000;
+/** 화면이 만드는 파일의 한도. 브라우저가 이보다 큰 HTML 을 제대로 열지 못한다(코어의 MAX_MERGED_HTML_BYTES 와 같다, rawdev 2026-11-25). */
+export const LARGEST_PAGE = 100 * 1024 * 1024;
+/** 멈춘 그림은 자리가 남아도 이보다 길게 그리지 않는다. */
+const MOST_STILL = 1000000;
 /** 첫 컷의 멈춘 그림에 남겨 두는 글의 길이. 괴수와 크레인이 있는 장면을 성기게 그린 그림이 20만 자쯤이다. */
 const LEAST_STILL = 210000;
 /** 이만큼 남으면 AI 의 그림만큼 곱게 그린다. */
@@ -57,11 +62,12 @@ const CSS = [
 const bytesOf = (s: string) => s.length + (s.match(/[\u0080-\u07ff\ud800-\udfff]/g)?.length ?? 0) + 2 * (s.match(/[\u0800-\ud7ff\ue000-\uffff]/g)?.length ?? 0);
 
 /** 컷들이 보이는 데 쓰는 것만. 쓰지 않는 자세와 움직임과 모양은 빼고, 처음 볼 순간은 언제나 첫 컷이라 비운다. */
-function shownBody(m: Scene): SceneBody {
-  const { body } = m;
+function shownBody(body: SceneBody, ix: Index): SceneBody {
   const played = new Set(body.shots.flatMap((s) => s.play.map((p) => p.clip ?? p.pose)));
-  const used = new Set([...body.characters, ...body.props].map((r) => TD.modelOf(m.ix, r.id)?.id));
-  return { ...body, poses: body.poses.filter((p) => played.has(p.id)), clips: body.clips.filter((c) => played.has(c.id)), models: body.models.filter((x) => used.has(x.id)), scene: { ...body.scene, active: null } };
+  const used = new Set([...body.characters, ...body.props].map((r) => TD.modelOf(ix, r.id)?.id));
+  // 화면의 body(read.ts 의 screenJson)에는 결과물의 목록, 컷이 시작하는 시각, 모양의 줄 수 같은 것도 있으므로 그리는 데 쓰는 칸만 고른다
+  const shots = body.shots.map((s) => { const { start, ...shot } = s as Shot & { start?: number }; return shot; });
+  return { characters: body.characters, props: body.props, shots, camera: body.camera, light: body.light, poses: body.poses.filter((p) => played.has(p.id)), clips: body.clips.filter((c) => played.has(c.id)), models: body.models.filter((x) => used.has(x.id)).map(({ id, name, joints, parts, digest }) => ({ id, name, joints, parts, digest })), scene: { ...body.scene, active: null } };
 }
 
 /** 글만 있는 컷(screen/thumb.js 의 isTextOnly 와 같다). 그림 대신 글을 보인다. */
@@ -69,11 +75,13 @@ const textOnly = (s: Shot) => !s.play.length && !s.camera.length;
 const cutRow = (s: Shot, i: number) => `<li><button type="button" data-cut="${htmlText(s.id)}" disabled><b>${i + 1}. ${htmlText(s.name)}</b> <small>${sec(s.length)}</small>${s.action ? `<span>${htmlText(s.action)}</span>` : ''}</button></li>`;
 
 /**
- * 파일의 글. 크기를 넘으면 점이 많은 모양부터 부분마다 상자로 바꾸고, 바꾼 모양을 boxes 로 돌려주고 페이지에도 적는다.
+ * 파일의 글. max 는 파일의 한도(바이트)다. 한도를 넘으면 점이 많은 모양부터 부분마다 상자로 바꾸고, 바꾼 모양을 boxes 로 돌려주고 페이지에도 적는다.
  * 첫 컷의 멈춘 그림은 AI 의 그림과 같은 방법으로 그리고, 남은 자리가 적으면 조금 성기게 그린다.
  */
-export function storyHtml(m: Scene, revision: string): { html: string; boxes: Model[] } {
-  const body = shownBody(m);
+export function storyHtml(scene: { body: SceneBody; ix: Index }, revision: string, max: number): { html: string; boxes: Model[] } {
+  const { ix } = scene;
+  const body = shownBody(scene.body, ix);
+  const limit = `${Math.ceil(max / (1024 * 1024))} MB`;
   const [first] = body.shots;
   if (!first) throw new Reject('INVALID_STATE', 'The HTML page shows cuts, and there are no cuts yet. Add them with shot.add');
   const page = (still: string, meshes: Record<string, MeshPart[]>, boxes: Model[]) => htmlPage({
@@ -87,8 +95,8 @@ export function storyHtml(m: Scene, revision: string): { html: string; boxes: Mo
         content: [
           '<div class="page">',
           `<div class="see"><div class="still">${still}</div></div>`,
-          `<div class="cuts"><h1>${many(body.shots.length, 'cut')}, ${sec(m.length)}</h1>`,
-          ...(boxes.length ? [`<p class="note">${htmlText(`Shown as plain boxes in 3D, because this file can hold only 1 MB: ${boxes.map((x) => x.name).join(', ')}.`)}</p>`] : []),
+          `<div class="cuts"><h1>${many(body.shots.length, 'cut')}, ${sec(body.shots.reduce((n, s) => n + s.length, 0))}</h1>`,
+          ...(boxes.length ? [`<p class="note">${htmlText(`Shown as plain boxes in 3D, because this file can hold only ${limit}: ${boxes.map((x) => x.name).join(', ')}.`)}</p>`] : []),
           `<ol>${body.shots.map(cutRow).join('\n')}</ol></div>`,
           '</div>',
         ].join('\n'),
@@ -96,15 +104,16 @@ export function storyHtml(m: Scene, revision: string): { html: string; boxes: Mo
     ],
   });
   // 점과 그림이 없는 페이지를 먼저 재어 남은 자리를 안다. 점은 ASCII 글이라 글자 수가 바이트 수다
-  const sizes = body.models.map((x) => ({ x, size: JSON.stringify(meshOf(m, x.id)).length + x.id.length + 4 })).sort((a, b) => a.size - b.size);
-  const room = MAX_PAGE - bytesOf(page('', {}, body.models));
+  const sizes = body.models.map((x) => ({ x, size: JSON.stringify(ix.meshes[x.id]).length + x.id.length + 4 })).sort((a, b) => a.size - b.size);
+  const room = max - bytesOf(page('', {}, body.models));
   let points = sizes.reduce((n, s) => n + s.size, 0);
   const boxes: Model[] = [];
   while (sizes.length && points > room - LEAST_STILL) { const s = sizes.pop()!; points -= s.size; boxes.push(s.x); }
-  if (room < LEAST_STILL) throw new Reject('RESOURCE_LIMIT', 'The cuts, their words and their motion are too large for one HTML file of 1 MB, even with every shape as plain boxes. Make an MP4 on the screen instead, or make the words shorter or the clips simpler');
+  if (room < LEAST_STILL) throw new Reject('RESOURCE_LIMIT', `The cuts, their words and their motion are too large for one HTML file of ${limit}, even with every shape as plain boxes. ${max < LARGEST_PAGE ? 'Ask the person to press Export and HTML page on the screen, which can make a file of up to 100 MB' : 'Make an MP4 instead, or make the words shorter or the clips simpler'}`);
   const left = room - points;
-  const svg = textOnly(first) ? '' : draw(lookOf(m, { shot: first.id, time: 0 }), { max: left, share: left > FINE_STILL ? 1 : 0.4, tries: 1 }).svg;
+  const look = { ix, cells: [{ when: { shot: first.id, t: 0 }, camera: null, preset: null, title: '' }], columns: 1, ids: false, skeleton: false, labels: false, highlight: null, name: '' };
+  const svg = textOnly(first) ? '' : draw(look, { max: Math.min(left, MOST_STILL), share: left > FINE_STILL ? 1 : 0.4, tries: 1 }).svg;
   // 그림이 남은 자리에 들지 않을 만큼 많이 놓인 컷이면 글을 보인다
   const still = svg && svg.length <= left ? svg : `<div class="words"><b>${htmlText(first.name)}</b><p>${htmlText(first.action)}</p></div>`;
-  return { html: page(still, Object.fromEntries(sizes.map(({ x }) => [x.id, meshOf(m, x.id)])), boxes), boxes };
+  return { html: page(still, Object.fromEntries(sizes.map(({ x }) => [x.id, ix.meshes[x.id]])), boxes), boxes };
 }

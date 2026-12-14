@@ -1,8 +1,8 @@
 // 내보내기 메뉴와 만드는 순서. 만드는 것의 목록(EXPORTS)은 두 가지다.
-// - make 가 있는 것(MP4, GLB, BVH): 화면이 바이트를 만들고, 작업의 파일로 넣고(addFile), 결과물로 적고(output.add), 작업 폴더에 저장한다(downloadFile).
-// - save 가 있는 것(HTML, PNG, SVG): 논리가 그린 것을 코어가 저장한다(saveOutput). 작업의 결과물로 남는 것도 코어가 한다.
+// - make 가 있는 것(MP4, GLB, BVH, HTML): 화면이 바이트를 만들고, 작업의 파일로 넣고(addFile), 결과물로 적고(output.add), 작업 폴더에 저장한다(downloadFile).
+// - save 가 있는 것(PNG, SVG): 논리가 그린 것을 코어가 저장한다(saveOutput). 작업의 결과물로 남는 것도 코어가 한다.
 //
-// 줄 하나는 { id, label, why, make 나 save } 다. 칸은 모두 state 를 받는다: { ix, shots(컷의 목록), watch(지금 보는 것), items(고른 것), config(영상 설정), maxBytes, numberOf(컷 번호), onlyWords(글만 있는 컷을 보는지), view(지금 보는 그림의 보기) }
+// 줄 하나는 { id, label, why, make 나 save } 다. 칸은 모두 state 를 받는다: { ix, body(읽은 장면), shots(컷의 목록), watch(지금 보는 것), items(고른 것), config(영상 설정), maxBytes, numberOf(컷 번호), onlyWords(글만 있는 컷을 보는지), base(지금 보는 revision), view(지금 보는 그림의 보기) }
 // - label: 메뉴의 글. 빈 글이면 그 줄을 보이지 않는다
 // - why: 지금 만들 수 없는 까닭. 만들 수 있으면 빈 글이다
 // - make(state, report) -> { bytes, name, format, of, notes }: bytes 는 Blob 이나 ArrayBuffer 나 Uint8Array, of 는 output.add 의 of 이고 전체이면 없다. notes 는 사람에게 보일 글이다.
@@ -10,6 +10,7 @@
 // - save(state) -> saveOutput 에 보낼 { format, size, view }
 import { toBvh } from '../src/bvh.js';
 import { toGlb } from '../src/gltf.js';
+import { LARGEST_PAGE, storyHtml } from '../src/html.ts';
 import { fileName } from '../src/rig.js';
 import { call } from './host.js';
 import { byId, el, toast } from './dom.js';
@@ -44,7 +45,13 @@ export const EXPORTS = [
     why: (state) => noMovie(state) || (watched(state) ? '' : 'Click a cut first'),
     make: (state, report) => { const s = watched(state); return movie(state, report, [s], `Cut ${state.numberOf(s.id)} ${s.name}`, { shots: [s.id] }); },
   },
-  { id: 'html', label: () => 'HTML page, all cuts to play and turn', why: noCuts, save: () => ({ format: 'html' }) },
+  {
+    id: 'html', label: () => 'HTML page, all cuts to play and turn', why: (state) => rough(state) || noCuts(state),
+    make: (state) => {
+      const { html, boxes } = storyHtml({ body: state.body, ix: state.ix }, state.base, Math.min(LARGEST_PAGE, state.maxBytes));
+      return { bytes: new Blob([html], { type: 'text/html' }), name: fileName('Storyboard', 'html'), format: 'html', notes: boxes.length ? [`Some shapes are plain boxes in this file, because it would be too large: ${boxes.map((m) => m.name || m.id).join(', ')}`] : [] };
+    },
+  },
   { id: 'png', label: () => 'PNG, what you see now', why: noPicture, save: (state) => ({ format: 'png', size: PNG_SIZE, view: state.view }) },
   { id: 'svg', label: () => 'SVG, what you see now', why: noPicture, save: (state) => ({ format: 'svg', view: state.view }) },
   {
@@ -86,9 +93,9 @@ export function makeExports(app) {
     notes.hidden = !list?.length;
     notes.replaceChildren(...(notes.hidden ? [] : [el('h2', {}, `About ${name}`), el('ul', {}, list.map((t) => el('li', {}, t))), el('button', { type: 'button', on: { click: () => tell() } }, 'Close')]));
   };
-  const stateOf = () => ({ ix: app.ix, shots: [...app.ix.shots.values()], watch: app.watch, items: app.pick.items, config: app.movie, maxBytes: app.caps.files?.maxBytes ?? Infinity, numberOf: app.numberOf, onlyWords: app.onlyWords(), view: app.pictureView() });
+  const stateOf = () => ({ ix: app.ix, body: app.body, shots: [...app.ix.shots.values()], watch: app.watch, items: app.pick.items, config: app.movie, maxBytes: app.caps.files?.maxBytes ?? Infinity, numberOf: app.numberOf, onlyWords: app.onlyWords(), base: app.base, view: app.pictureView() });
   /** 이 화면에서 만들 수 없는 까닭. 만들 수 있으면 빈 글이다. */
-  const off = (entry) => (entry.save ? (!app.caps.output?.includes(entry.save(stateOf()).format) || (entry.id !== 'html' && app.caps.outputView !== true) ? 'This version of AIC cannot save it. Update AIC' : '')
+  const off = (entry) => (entry.save ? (!app.caps.output?.includes(entry.save(stateOf()).format) || app.caps.outputView !== true ? 'This version of AIC cannot save it. Update AIC' : '')
     : app.caps.files?.addFile !== true ? 'This version of AIC cannot take files made by a screen. Update AIC' : entry.steps && !app.stage ? 'MP4 needs 3D graphics (WebGL), which is off here' : '');
 
   /** 만드는 동안 AI 가 작업을 고쳤으면 다시 읽고 한 번 더 한다. */
