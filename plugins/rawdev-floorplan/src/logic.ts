@@ -21,7 +21,7 @@ import { bad, got, LIMIT, many, missing, objectInput, oneOf, onlyKeys, Reject, s
 import { broken, type Mint } from './walls.ts';
 
 export const PACKAGE_ID = 'rawdev.floorplan';
-export const VERSION = '0.1.0';
+export const VERSION = '0.1.1';
 /** 플러그인 이름. manifest 의 title 과 같다. */
 export const TITLE = 'Floor Plan';
 
