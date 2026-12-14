@@ -81,7 +81,7 @@ import { adjustText, boxText, DATA_SCOPE, many, pieceLabel, pieceLine, readScope
 import { SAMPLES, sampleById } from './samples.ts';
 
 export const PACKAGE_ID = 'aic.png';
-export const VERSION = '0.3.2';
+export const VERSION = '0.3.3';
 /** 플러그인 이름. manifest 의 title 과 같다. */
 export const TITLE = 'PNG Image';
 export const SELECTION_FORMAT = 'aic.png/selection-1';

@@ -22,7 +22,7 @@ import type { Change, ContentRef, RecordValue, Scope } from '@aic/protocol';
 import { LOG_MATCH_CHARS, LOG_PRESET_NAMES, logCompile, logFormatName, logFormatProblem, type LogFormat, type LogLine } from './parse.js';
 
 const PACKAGE_ID = 'aic.log';
-const VERSION = '0.1.0';
+const VERSION = '0.1.1';
 export const SELECTION_FORMAT = 'aic.log/selection-1';
 
 /** 화면에 보이는 줄의 한도. 파일의 마지막 줄과 AI 가 더한 줄을 합쳐 이만큼이다. AI 가 더한 줄도 이만큼만 남긴다. */

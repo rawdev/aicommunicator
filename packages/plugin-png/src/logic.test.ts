@@ -157,7 +157,7 @@ test('manifest, describe, 계약의 나머지 함수', async () => {
   assert.equal(manifest.id, 'aic.png');
   assert.equal(d.id, manifest.id);
   assert.equal(d.version, manifest.version);
-  assert.equal(manifest.version, '0.3.2');
+  assert.equal(manifest.version, '0.3.3');
   assert.equal(manifest.dataVersion, 1);
   assert.equal(manifest.protocol, '0.1');
   assert.equal(manifest.title, 'PNG Image');
@@ -703,7 +703,7 @@ test('화면 데이터: 6.3절의 칸 그대로, 고른 모양의 data 는 빼�
   ]));
   const body = await screen(w);
   assert.deepEqual(Object.keys(body), ['version', 'canvas', 'images', 'pieces', 'regions', 'samples', 'limits']);
-  assert.equal(body.version, '0.3.2');
+  assert.equal(body.version, '0.3.3');
   assert.deepEqual(body.canvas, { id: 'cv1', width: 40, height: 40, source: null });
   assert.deepEqual(body.images, [{ id: 'im1', name: 'halves.png', width: 40, height: 40, bytes: HALVES_BYTES, mime: 'image/png', file: 'file-1' }], '작업의 파일 그림에는 old 가 없다');
   assert.deepEqual(Object.keys(body.pieces[0]), ['id', 'name', 'image', 'hidden', 'place', 'matrix', 'clip', 'holes', 'adjust', 'from', 'inner', 'box']);
