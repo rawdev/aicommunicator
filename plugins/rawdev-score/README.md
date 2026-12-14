@@ -13,6 +13,8 @@ A personal plugin by rawdev. It is not one of the official AIC plugins and is in
 
 The sound is made on the screen by simple calculation. It is not a recording of a real instrument, and nothing is loaded from the internet. Chord symbols are shown but not played.
 
+The full manual is [docs/manual.md](docs/manual.md). You open it with [Manual] in the plugin window of the AIC screen.
+
 ## Limits
 
 600 bars, 12 voices, and 200,000 characters of music. The AI cannot hear the music.

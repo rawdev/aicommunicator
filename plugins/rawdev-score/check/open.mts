@@ -30,7 +30,7 @@ export async function openCore(name: string) {
   const data = path.join(work, 'data');
   const home = path.join(data, 'plugins', 'plugin-rawdev-score');
   fs.mkdirSync(home, { recursive: true });
-  for (const f of ['manifest.json', 'dist', 'ui']) fs.cpSync(path.join(pluginDir, f), path.join(home, f), { recursive: true });
+  for (const f of ['manifest.json', 'dist', 'ui', 'docs']) fs.cpSync(path.join(pluginDir, f), path.join(home, f), { recursive: true });
   const lines: string[] = [];
   const core = await startCore({ port: 0, data, language: 'en', pluginDirs: [path.join(repo, 'packages'), path.join(data, 'plugins')], log: (l: string) => lines.push(l), error: (l: string) => { lines.push(l); console.error('core:', l); } });
   const url = core.url as string;

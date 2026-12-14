@@ -15,7 +15,7 @@ import { cellBoxes, compose } from './score.js';
 import { LIMIT, many, q, Reject, some } from './values.ts';
 
 export const PACKAGE_ID = 'rawdev.score';
-export const VERSION = '0.1.0';
+export const VERSION = '0.1.1';
 /** 플러그인 이름. manifest 의 title 과 같다. */
 export const TITLE = 'Sheet Music';
 
