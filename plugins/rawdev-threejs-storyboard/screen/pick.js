@@ -6,7 +6,6 @@ import { TD } from '../src/draw.js';
 const NEAR = 0.05;
 /** 보내는 목록의 한도(src/pick.ts, 코어의 record 수). */
 export const MAX_PICKS = 200;
-const MAX_KEYS = 500;
 
 export const keyOf = (item) => (item.prop !== undefined ? item.prop : `${item.character}/${item.joint}`);
 export const samePick = (a, b) => Boolean(a && b) && keyOf(a) === keyOf(b);
@@ -201,13 +200,13 @@ const time = (t) => TD.rnd(t, 4);
 
 /**
  * setPick 과 shareSelection 의 payload(7.6절의 모양, src/pick.ts 가 읽는다)와 records. what 은
- * { pick, watch, now, playing, range, keys, camera, point } 다. watch 는 지금 보는 컷, 클립, 자세이고 없으면 null 이다.
+ * { pick, watch, now, playing, range, keys, view, point } 다. watch 는 지금 보는 컷, 클립, 자세이고 없으면 null 이다. keys 는 time.js 의 keysToSend 가 만든 것이고,
+ * view 는 { camera(look.js 의 seenCamera), cutFov } 다. cutFov 는 사람이 손으로 돌린 시점일 때만 있고, 그 시점을 컷의 카메라로 넣을 때의 시야각이다.
  */
 export function payloadOf(what) {
-  const { pick, watch, now, playing, range, keys, camera, point } = what;
+  const { pick, watch, now, playing, range, keys, view, point } = what;
   const joints = pick.items.filter((x) => x.character !== undefined).slice(0, MAX_PICKS);
   const props = pick.items.filter((x) => x.prop !== undefined).slice(0, MAX_PICKS);
-  const times = [...new Set(keys.map(time))].sort((a, b) => a - b).slice(0, MAX_KEYS);
   const payload = {
     joints: joints.map(({ character, joint }) => ({ character, joint })),
     props: [...new Set(props.map((x) => x.prop))],
@@ -215,8 +214,8 @@ export function payloadOf(what) {
     shot: watch?.shot ?? null, clip: watch?.clip ?? null, pose: watch?.pose ?? null,
     at: time(now), playing,
     range: range ? range.map(time) : null,
-    keys: times,
-    view: { camera },
+    keys,
+    view,
     point: point ? { ...point, at: TD.rnd3(point.at, 3) } : null,
   };
   const records = [...new Set([...joints.map((x) => x.character), ...payload.props, ...[payload.shot, payload.clip, payload.pose].filter(Boolean)])].slice(0, MAX_PICKS);

@@ -1,4 +1,4 @@
-// 장면 위에 겹쳐 그리는 것: 컷의 틀 밖을 옅게 덮기, 관절 표시(점과 뼈의 선), 고른 것의 이름표. 화면에만 그리고 MP4 와 AI 의 그림에는 들어가지 않는다(7.5절 4번).
+// 장면 위에 겹쳐 그리는 것: 컷의 틀 밖을 옅게 덮기, 컷을 보며 돌린 시점에서 컷에 들어갈 틀의 선, 관절 표시(점과 뼈의 선), 고른 것의 이름표. 화면에만 그리고 MP4 와 AI 의 그림에는 들어가지 않는다(7.5절 4번).
 import { TD } from '../src/draw.js';
 import { lensFor, placeOn } from './look.js';
 import { keyOf, samePick, shortName } from './pick.js';
@@ -8,7 +8,8 @@ export function makeOver(app, canvas, tag) {
   let colors = null;
   const readColors = () => { const s = getComputedStyle(document.documentElement); colors = Object.fromEntries(['accent', 'shade', 'panel', 'line', 'key'].map((k) => [k, s.getPropertyValue(`--${k}`).trim()])); };
 
-  const draw = (camera, frame, cutView) => {
+  /** cutFrame 은 손으로 돌린 시점을 컷의 카메라로 삼으면 들어갈 16:9 의 틀을 선으로 보일지다(7.2절). */
+  const draw = (camera, frame, cutView, cutFrame) => {
     if (!colors) readColors();
     const { w, h, ratio } = app.size;
     if (canvas.width !== Math.round(w * ratio) || canvas.height !== Math.round(h * ratio)) { canvas.width = Math.round(w * ratio); canvas.height = Math.round(h * ratio); }
@@ -27,6 +28,14 @@ export function makeOver(app, canvas, tag) {
       c.strokeStyle = colors.line;
       c.lineWidth = 1;
       c.strokeRect(frame.x + 0.5, frame.y + 0.5, frame.w - 1, frame.h - 1);
+    } else if (cutFrame) {
+      // 밝은 곳에서도 어두운 곳에서도 보이게 두 색의 점선을 엇갈려 긋는다
+      c.save();
+      c.lineWidth = 1;
+      c.globalAlpha = 0.6;
+      c.setLineDash([6, 6]);
+      for (const [color, from] of [[colors.panel, 0], [colors.key, 6]]) { c.strokeStyle = color; c.lineDashOffset = from; c.strokeRect(frame.x + 0.5, frame.y + 0.5, frame.w - 1, frame.h - 1); }
+      c.restore();
     }
     const dot = (v, r, fill, ring) => { c.beginPath(); c.arc(v[0], v[1], r, 0, 7); c.fillStyle = fill; c.fill(); c.strokeStyle = ring; c.lineWidth = 1.5; c.stroke(); };
     if (app.joints) {

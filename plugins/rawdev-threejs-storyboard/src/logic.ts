@@ -9,6 +9,7 @@
 import type { CallContext, Description, PluginLogic, ProjectFail, ProjectResult, StateSnapshot, Violation } from '@aic/plugin-sdk';
 import type { ContentRef, PendingChange, PluginContent, PluginOutput, RecordValue, Scope } from '@aic/protocol';
 import { TD, type Play } from './draw.js';
+import { storyHtml } from './html.ts';
 import { operate } from './ops.ts';
 import { buildScene, codeOf, jointNames, meshOf, PREFIX, recordProblem, TYPES, type CharacterContent, type ModelContent, type OutputContent, type PoseContent, type PropContent, type Scene, type SceneContent, type ShotContent, type TrackContent, type Type } from './model.ts';
 import { describeSelection } from './pick.ts';
@@ -21,6 +22,7 @@ export const VERSION = '0.1.0';
 /** 플러그인 이름. manifest 의 title 과 같다. */
 export const TITLE = 'three.js storyboard';
 const SVG_MEDIA = 'image/svg+xml; charset=utf-8';
+const HTML_MEDIA = 'text/html; charset=utf-8';
 
 type S = StateSnapshot;
 
@@ -152,7 +154,14 @@ function project(s: S, scope: Scope | null, mine: PendingChange[]): ProjectResul
 }
 
 function renderOutput(s: S, req: { format: string; revision: string; view?: Record<string, unknown> }): PluginOutput | ProjectFail {
-  if (req.format !== 'svg') return { error: 'UNSUPPORTED_CAPABILITY', summary: `The storyboard makes svg pictures (png is made from them). It does not make ${req.format}` };
+  // 코어가 빈 상태로 svg 를 물어 낼 수 있는 형식을 알아내므로 형식부터 본다
+  if (req.format === 'html') {
+    if (req.view && Object.keys(req.view).length) throw new Reject('INVALID_INPUT', 'The HTML file holds every cut, and the reader picks the cut and the view in it. Leave out view. For one moment save svg or png');
+    const { html, boxes } = storyHtml(buildScene(s), req.revision);
+    // 출력의 계약에는 글을 함께 보내는 칸이 없고 저장의 답에는 파일 이름이 나온다. 그래서 상자로 바꾼 것이 있으면 이름에도 적는다
+    return { ok: true, mediaType: HTML_MEDIA, fileName: `storyboard-${req.revision}${boxes.length ? `-${many(boxes.length, 'shape')} as boxes`.replaceAll(' ', '-') : ''}.html`, content: html };
+  }
+  if (req.format !== 'svg') return { error: 'UNSUPPORTED_CAPABILITY', summary: `The storyboard makes svg pictures (png is made from them) and html. It does not make ${req.format}` };
   const look = lookOf(buildScene(s), req.view ?? {});
   return { ok: true, mediaType: SVG_MEDIA, fileName: `storyboard-${req.revision}-${look.name}.svg`, content: draw(look).svg };
 }
@@ -198,8 +207,11 @@ const DESCRIPTION: Description = {
     'bend bends forward (elbow and knee: closes), side goes away from the body, twist turns around the bone. Words you leave out are 0. Arm straight forward: leftUpperArm { bend: 90 }. Arm out to the side: { side: 90 }. Elbow at a right angle: leftLowerArm { bend: 90 }. Step: leftUpperLeg { bend: 30 }, leftLowerLeg { bend: 20 }. To put a hand or foot on a point or a prop use pose.reach.',
     'A cut plays poses and clips ("play") and shows the rest in its rest place. The same character can have other poses in other cuts. The camera of a cut: from where (from), at what (target), lens in mm (24 wide, 35, 50, 85 close). One key is a still camera, two or more keys move it. Hide what a cut does not need with hide.',
     'Check numbers first: the answer of each operation says where hands and feet are, what is in the picture and what looks wrong. read_concept with the scope of a cut ("s3", or "s3@0.8" for a moment) gives only that cut. Then look once with read_image { "shots": "all" }, or { "shot": "s3" }.',
+    'The person can turn the view by hand, and there is no button to save it. When they say to use that view for a cut, read_selection gives the exact shot.set to send. For a camera that moves, ask for the view at the start and then the view at the end, and send both as a list of two keys.',
+    'Send at most about 200 steps in one request. AIC stops a request after 10 seconds, so make a large scene in several requests.',
     'Shapes by code (model.add): code is plain JavaScript run once, without network, files, time or random numbers. Lengths are meters, y 0 is the floor, and the front of a creature is +z. Functions: joint(name, parent or null, [x,y,z]); part(name, "#rrggbb", joints it follows); then add to that part: box(center, [x,y,z]), ball(center, radius or [rx,ry,rz]), tube(points, radius or (u) => radius, pointsAround), lathe([[r,y],...], center), extrude([[x,y],...], depth, center), grid((u, v) => [x,y,z], stepsU, stepsV), tri(a, b, c).',
     'Example: joint("body", null, [0,1,0]); joint("neck", "body", [0,1.5,0.3]); part("torso", "#8d969e", ["body","neck"]); ball([0,1,0], [0.4,0.5,0.6]); tube([[0,1.3,0.2],[0,1.5,0.3],[0,1.9,0.5]], (u) => 0.2 - 0.08 * u);  Give every part a clear name, because the person picks parts by name. A shape with joints becomes a character, one without joints a prop. To change it, read the code with read_content and send model.set with replace.',
+    'Files. With save_output you save html (one page that opens alone without internet, with every cut to play and turn), and svg or png of one view. An html file holds 1 MB: in a larger scene the shapes with the most points become plain boxes in it, and the file name and the page say so, so tell the person. The person makes the other files with the Export button on the screen: MP4 (one cut or all; this is the one to give to a video AI), GLB (the 3D scene for Blender, Unity and others) and BVH (the motion of one character). You cannot make these three, so ask the person to press Export.',
   ].join('\n'),
   operations: [
     { op: 'shot.add', input: { name: 'Name of the cut', action: 'What happens, one or two sentences', length: 'Seconds. 2, or the length of its clip, when left out', play: 'A list of { pose } and { clip, from? }, or their ids', camera: `${CAMERA}, or a list of them`, hide: 'Ids of characters and props this cut does not show', after: 'Cut id to put it after, or null for the beginning. Last when left out' }, summary: 'Add a cut. Every field can be left out', example: { op: 'shot.add', input: { name: 'Harbour at dawn', action: 'The sea is calm. Workers unload boxes.', length: 3, camera: { from: [12, 3, 14], target: [0, 2, 0], lens: 28 } } } },
@@ -261,7 +273,7 @@ const logic: PluginLogic = {
   validate,
   project: (state, scope, mine) => run(() => project(state, scope, mine)),
   extractRefs: refsOf,
-  prepareGeneration: () => ({ error: 'UNSUPPORTED_CAPABILITY', summary: 'The storyboard does not make text output for the AI to rewrite. It gives svg pictures' }),
+  prepareGeneration: () => ({ error: 'UNSUPPORTED_CAPABILITY', summary: 'The storyboard does not make text output for the AI to rewrite. It gives html, svg and png files with save_output' }),
   interpretSelection: () => ({ candidates: [] }),
   resolveTarget(state, target) {
     const r = state.records[target.id];

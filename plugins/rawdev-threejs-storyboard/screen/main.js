@@ -3,6 +3,7 @@
 import { showClears, showRead } from '@aic/plugin-sdk/show';
 import { TD } from '../src/draw.js';
 import { makeBar } from './bar.js';
+import { boxesOf } from './boxes.js';
 import { byId, el, iconButton, once, press, relabel, toast } from './dom.js';
 import { makeExports } from './export.js';
 import { watchHands } from './hand.js';
@@ -13,11 +14,11 @@ import { fitFrame, fitPoints, homeCamera, lensFor, placeOn, presetOf, rayAt, see
 import { movieConfig } from './movie.js';
 import { makeOver } from './over.js';
 import { behind, emptyPick, hitsAt, jointNear, keepPick, newPlaces, payloadOf, pickOne, pointsOf, samePick } from './pick.js';
-import { Stage } from './stage.js';
+import { canDraw, Stage } from './stage.js';
 import { makeStrip } from './strip.js';
 import { makeTalk } from './talk.js';
 import { isTextOnly } from './thumb.js';
-import { advance, emptyKeys, fpsOf, keepKeys, lengthOf, step, whenOf } from './time.js';
+import { advance, emptyKeys, fpsOf, keepKeys, keysToSend, lengthOf, ownKeys, step, whenOf } from './time.js';
 
 const PRESETS = [['front', 'Front'], ['back', 'Back'], ['left', 'Left'], ['right', 'Right'], ['top', 'Top'], ['iso', 'Iso']];
 /** 한 번에 읽는 모양의 수(read_concept 의 targets 한도). */
@@ -49,6 +50,8 @@ app.focusScene = () => scene.focus({ preventScroll: true });
 
 /** 컷을 그 컷의 카메라로 보고 있는지. */
 const cutView = () => Boolean(app.watch?.shot) && !app.free;
+/** 장면 대신 글을 보이는 컷인지. */
+app.onlyWords = () => cutView() && isTextOnly(app.ix.shots.get(app.watch.shot));
 /** 지금 보는 카메라와 그 틀. */
 const viewNow = () => {
   const frame = fitFrame(app.size.w, app.size.h);
@@ -70,7 +73,7 @@ function draw() {
   app.stage.setWorld(app.world);
   app.stage.setMarks({ picked: app.pick.items, hover: app.hover ? [app.hover] : [], shown: app.shown?.targets ?? [] });
   app.stage.render(camera, frame);
-  over.draw(camera, frame, cutView());
+  over.draw(camera, frame, cutView(), Boolean(app.watch?.shot));
 }
 const redraw = once(draw);
 app.redraw = redraw;
@@ -78,7 +81,7 @@ app.redraw = redraw;
 /** 장면 대신 보이는 글: WebGL 이 없을 때, 아직 아무것도 없을 때, 글만 있는 컷. */
 function drawCard(why, shot, empty, on) {
   const card = byId('card');
-  const text = !on || empty || (shot && cutView() && isTextOnly(shot));
+  const text = !on || empty || app.onlyWords();
   card.hidden = !text;
   if (!text) return;
   const name = shot ? `Cut ${app.numberOf(shot.id)}, ${shot.name || shot.id}` : '';
@@ -170,6 +173,8 @@ function changed() { app.sent = null; update(); notePick(); keep(); }
 
 app.clickItem = (item, how, at) => {
   clearShown();
+  // 고른 키는 남는다. 줄이 바뀌기 전에 누구의 키인지 적어 둔다
+  app.time.keys = { ...app.time.keys, list: ownKeys(app.ix, app.watch, app.pick.items, app.time.keys.list) };
   app.pick = pickOne(app.ix, app.pick, item, how, propOrder(app.ix).map((x) => x.prop.id));
   const there = app.pick.items.some((x) => samePick(x, item));
   app.point = there && at ? { ...(item.prop !== undefined ? { prop: item.prop } : { character: item.character, joint: item.joint }), at } : null;
@@ -348,10 +353,19 @@ onEvent('show-clear', (d) => { if (showClears(d, app.shown)) { app.shown = null;
 
 // --- 보내기 ---
 
-const payload = () => {
+/** 지금 보는 시점을 AI 의 그림에 맞는 값으로. 손으로 돌린 시점이면 컷에 넣을 시야각(cutFov)도 준다. */
+const seenNow = () => {
   const { camera, frame } = viewNow();
-  return payloadOf({ pick: app.pick, watch: app.watch, now: app.now, playing: app.playing, range: app.time.range, keys: app.time.keys.list.map((k) => k.t), camera: seenCamera(camera, frame, app.size.w, app.size.h, !cutView()), point: app.point });
+  const free = !cutView();
+  return { camera: seenCamera(camera, frame, app.size.w, app.size.h, free), ...(free ? { cutFov: TD.rnd(camera.fov, 2) } : {}) };
 };
+/** 지금 보는 그림을 저장할 때의 보기(renderOutput 의 view). 컷의 카메라로 보고 있으면 컷과 순간만으로 같은 그림이 된다. */
+app.pictureView = () => {
+  const { pose, ...when } = whenOf(app.watch, app.now) ?? {};
+  const { t, ...what } = when;
+  return { ...(pose ? { pose } : what), ...(t === undefined ? {} : { time: TD.rnd(t, 4) }), ...(cutView() ? {} : { camera: seenNow().camera }) };
+};
+const payload = () => payloadOf({ pick: app.pick, watch: app.watch, now: app.now, playing: app.playing, range: app.time.range, keys: keysToSend(app.ix, app.watch, app.pick.items, app.time.keys.list), view: seenNow(), point: app.point });
 let pickSent = null;
 /** 고른 것을 호스트에 알린다(AI 를 깨우지 않는다). 이미 보낸 것([Send])은 다시 알리지 않는다. */
 function notePick() {
@@ -448,13 +462,6 @@ async function readMeshes(models) {
   }
   return Object.fromEntries(models.map((m) => [m.id, meshes.get(m.digest) ?? boxesOf(m)]));
 }
-/** 점을 읽지 못한 모양 대신: 부분마다 상자 하나. 크기와 자리는 models[].parts[].box 로 안다. */
-const boxesOf = (m) => m.parts.map(({ box: b }) => {
-  const { pos, idx } = TD.shapeMesh({ shape: 'box', size: [0, 1, 2].map((i) => Math.max(1e-3, b[i + 3] - b[i])) });
-  const low = TD.pointsBox(pos);
-  // packPart 는 1mm 단위의 정수를 받는다
-  return TD.packPart(pos.map((v, i) => Math.round((v - low[i % 3] + b[i % 3]) * 1000)), idx, null);
-});
 
 let inflight = null;
 let again = false;
@@ -569,10 +576,7 @@ function fitSize() {
 function buildStage() {
   const canvas = byId('gl');
   try {
-    // 먼저 물어보고 만든다. Three.js 는 만들지 못하면 콘솔에 오류를 남긴다
-    const probe = document.createElement('canvas').getContext('webgl2');
-    if (!probe) throw new Error('no WebGL 2');
-    probe.getExtension('WEBGL_lose_context')?.loseContext();
+    if (!canDraw()) throw new Error('no WebGL 2');
     app.stage = new Stage(canvas);
   } catch {
     app.why = '3D pictures are off because this browser has no WebGL 2. The cuts, their words and the list still work.';

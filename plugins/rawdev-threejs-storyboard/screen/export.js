@@ -1,40 +1,73 @@
-// 내보내기 메뉴와 만드는 순서: 화면이 바이트를 만들고, 작업의 파일로 넣고(addFile), 결과물로 적고(output.add), 작업 폴더에 저장한다(downloadFile).
+// 내보내기 메뉴와 만드는 순서. 만드는 것의 목록(EXPORTS)은 두 가지다.
+// - make 가 있는 것(MP4, GLB, BVH): 화면이 바이트를 만들고, 작업의 파일로 넣고(addFile), 결과물로 적고(output.add), 작업 폴더에 저장한다(downloadFile).
+// - save 가 있는 것(HTML, PNG, SVG): 논리가 그린 것을 코어가 저장한다(saveOutput). 작업의 결과물로 남는 것도 코어가 한다.
 //
-// 만드는 것의 목록(EXPORTS) 하나하나는 { id, label, enabled(state), make(state, report) -> { bytes, name, format, of } } 다.
-// - state: { ix, shots(컷의 목록), watch(지금 보는 것), items(고른 것), config(영상 설정), maxBytes, numberOf(컷 번호) }
-// - enabled: 지금 만들 수 있는지. 만들 수 없는 까닭은 why(state)가 글로 준다(없어도 된다)
-// - label: 글이거나 label(state)
-// - make: bytes 는 Blob 이나 ArrayBuffer 다. report(만든 수, 전체)가 false 를 돌려주면 사람이 그만둔 것이므로 null 을 돌려준다. of 는 output.add 의 of 이고 전체이면 없다
-// GLB 와 BVH 는 make 가 아직 없어(null) 메뉴에 나오지 않는다. 만드는 코드(src/gltf.js, src/bvh.js)를 잇는 사람은 그 줄의 enabled 와 make 만 채운다.
+// 줄 하나는 { id, label, why, make 나 save } 다. 칸은 모두 state 를 받는다: { ix, shots(컷의 목록), watch(지금 보는 것), items(고른 것), config(영상 설정), maxBytes, numberOf(컷 번호), onlyWords(글만 있는 컷을 보는지), view(지금 보는 그림의 보기) }
+// - label: 메뉴의 글. 빈 글이면 그 줄을 보이지 않는다
+// - why: 지금 만들 수 없는 까닭. 만들 수 있으면 빈 글이다
+// - make(state, report) -> { bytes, name, format, of, notes }: bytes 는 Blob 이나 ArrayBuffer 나 Uint8Array, of 는 output.add 의 of 이고 전체이면 없다. notes 는 사람에게 보일 글이다.
+//   steps 가 참이면 조금씩 만드는 것이라 report(만든 수, 전체)를 부르고, 그 답이 false 이면 사람이 그만둔 것이므로 null 을 돌려준다
+// - save(state) -> saveOutput 에 보낼 { format, size, view }
+import { toBvh } from '../src/bvh.js';
+import { toGlb } from '../src/gltf.js';
+import { fileName } from '../src/rig.js';
 import { call } from './host.js';
 import { byId, el, toast } from './dom.js';
 import { makeMovie } from './movie.js';
+import { motionOf } from './time.js';
 
-const cleanName = (s) => s.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'Storyboard';
+/** PNG 의 긴 변(픽셀). */
+const PNG_SIZE = 1920;
 const watched = (state) => (state.watch?.shot ? state.ix.shots.get(state.watch.shot) : null) ?? null;
-const noMovie = (state) => (!state.config ? 'This browser cannot make H.264 video. Open the screen in Chrome or Edge' : !state.shots.length ? 'There are no cuts yet' : '');
+const nameOf = (ix, id) => (ix.characters.get(id) ?? ix.props.get(id) ?? ix.clips.get(id))?.name || id;
+const noCuts = (state) => (state.shots.length ? '' : 'There are no cuts yet');
+const noMovie = (state) => (!state.config ? 'This browser cannot make H.264 video. Open the screen in Chrome or Edge' : noCuts(state));
+const noPicture = (state) => (state.onlyWords ? 'This cut has only words so far' : '');
+/** 점을 읽지 못한 모양은 화면에 상자로 그린다. 그 상자가 파일에 들어가면 안 된다. */
+const rough = ({ ix }) => (ix.rough.size ? `Some shapes could not be read yet: ${[...ix.rough].map((id) => ix.models.get(id).name || id).join(', ')}. Reload the screen and try again` : '');
 const seconds = (shots) => `${shots.reduce((n, s) => n + s.length, 0).toFixed(1)} s`;
+/** 고른 캐릭터와 소품의 id. 관절을 골랐으면 그 캐릭터다. */
+const pickedIds = (state) => [...new Set(state.items.map((x) => x.prop ?? x.character))];
+const pickedName = (state) => { const ids = pickedIds(state); return ids.length === 1 ? nameOf(state.ix, ids[0]) : `${ids.length} things`; };
 async function movie(state, report, shots, name, of) {
   const made = await makeMovie({ ix: state.ix, shots, config: state.config, maxBytes: state.maxBytes, report });
-  return made && { bytes: made.blob, name: `${cleanName(name)}.mp4`, format: 'mp4', of };
+  return made && { bytes: made.blob, name: fileName(name, 'mp4'), format: 'mp4', of };
 }
 
 export const EXPORTS = [
   {
-    id: 'mp4-all', label: (state) => `MP4, all cuts (${seconds(state.shots)})`, why: noMovie, enabled: (state) => !noMovie(state),
+    id: 'mp4-all', label: (state) => `MP4, all cuts (${seconds(state.shots)})`, why: noMovie, steps: true,
     make: (state, report) => movie(state, report, state.shots, 'Storyboard', undefined),
   },
   {
-    id: 'mp4-cut', label: (state) => { const s = watched(state); return s ? `MP4, cut ${state.numberOf(s.id)} (${seconds([s])})` : 'MP4, one cut'; },
-    why: (state) => noMovie(state) || (watched(state) ? '' : 'Click a cut first'), enabled: (state) => !noMovie(state) && Boolean(watched(state)),
+    id: 'mp4-cut', label: (state) => { const s = watched(state); return s ? `MP4, cut ${state.numberOf(s.id)} (${seconds([s])})` : 'MP4, one cut'; }, steps: true,
+    why: (state) => noMovie(state) || (watched(state) ? '' : 'Click a cut first'),
     make: (state, report) => { const s = watched(state); return movie(state, report, [s], `Cut ${state.numberOf(s.id)} ${s.name}`, { shots: [s.id] }); },
   },
-  { id: 'glb', label: 'GLB', enabled: () => false, make: null },
-  { id: 'bvh', label: 'BVH', enabled: () => false, make: null },
+  { id: 'html', label: () => 'HTML page, all cuts to play and turn', why: noCuts, save: () => ({ format: 'html' }) },
+  { id: 'png', label: () => 'PNG, what you see now', why: noPicture, save: (state) => ({ format: 'png', size: PNG_SIZE, view: state.view }) },
+  { id: 'svg', label: () => 'SVG, what you see now', why: noPicture, save: (state) => ({ format: 'svg', view: state.view }) },
+  {
+    id: 'glb', label: () => 'GLB for Blender, Unity and others', why: (state) => rough(state) || (state.ix.characters.size || state.ix.props.size ? '' : 'Nothing is in the scene yet'),
+    make: (state) => { const { bytes, notes } = toGlb(state.ix); return { bytes, name: fileName('Storyboard', 'glb'), format: 'glb', notes }; },
+  },
+  {
+    id: 'glb-picked', label: (state) => (state.items.length ? `GLB, only ${pickedName(state)}` : ''), why: rough,
+    make: (state) => { const ids = pickedIds(state); const { bytes, notes } = toGlb(state.ix, { only: ids, shots: [] }); return { bytes, name: fileName(pickedName(state), 'glb'), format: 'glb', of: { ids }, notes }; },
+  },
+  {
+    id: 'bvh', label: (state) => { const m = motionOf(state.ix, state.watch, state.items); return m.why ? 'BVH, motion of one character' : `BVH, ${nameOf(state.ix, m.character)} in "${nameOf(state.ix, m.clip)}"`; },
+    why: (state) => rough(state) || (motionOf(state.ix, state.watch, state.items).why ?? ''),
+    make: (state) => { const { character, clip } = motionOf(state.ix, state.watch, state.items); const { text, notes } = toBvh(state.ix, { character, clip }); return { bytes: new Blob([text], { type: 'text/plain' }), name: fileName(`${nameOf(state.ix, character)} ${nameOf(state.ix, clip)}`, 'bvh'), format: 'bvh', of: { character, clip }, notes }; },
+  },
 ];
+
+/** 방금 바꾼 글이 그려질 때까지 기다린다. 가려진 탭에서는 그리지 않으므로 오래 기다리지 않는다. */
+const painted = () => new Promise((r) => { requestAnimationFrame(() => setTimeout(r, 0)); setTimeout(r, 100); });
 
 export function makeExports(app) {
   const panel = byId('making');
+  const notes = byId('notes');
   let job = null;
   const draw = () => {
     panel.hidden = !job;
@@ -43,33 +76,49 @@ export function makeExports(app) {
     if (!panel.firstChild) panel.replaceChildren(el('span'), el('div', { class: 'track' }, el('i')), el('button', { type: 'button', on: { click: () => { if (job) job.cancel = true; } } }, 'Cancel'));
     panel.querySelector('span').textContent = job.words ?? `Making the file, ${p}%`;
     panel.querySelector('i').style.width = `${p}%`;
+    // 한 번에 만드는 것은 진행도 그만두기도 없다
+    panel.querySelector('.track').hidden = !job.steps;
+    panel.querySelector('button').hidden = !job.steps;
     panel.querySelector('button').disabled = job.words !== null;
   };
-  const stateOf = () => ({ ix: app.ix, shots: [...app.ix.shots.values()], watch: app.watch, items: app.pick.items, config: app.movie, maxBytes: app.caps.files?.maxBytes ?? Infinity, numberOf: app.numberOf });
-  /** 이 화면에서 파일을 만들 수 없는 까닭. 만들 수 있으면 빈 글이다. */
-  const why = () => (app.readOnly() ? 'Files can be made while you hold the cursor' : app.caps.files?.addFile !== true ? 'This version of AIC cannot take files made by a screen. Update AIC' : !app.stage ? 'Files need 3D graphics (WebGL), which is off here' : '');
+  /** 만든 파일에서 달라진 것을 알리는 칸. 사람이 닫거나 다음 파일을 만들 때까지 남는다. */
+  const tell = (name, list) => {
+    notes.hidden = !list?.length;
+    notes.replaceChildren(...(notes.hidden ? [] : [el('h2', {}, `About ${name}`), el('ul', {}, list.map((t) => el('li', {}, t))), el('button', { type: 'button', on: { click: () => tell() } }, 'Close')]));
+  };
+  const stateOf = () => ({ ix: app.ix, shots: [...app.ix.shots.values()], watch: app.watch, items: app.pick.items, config: app.movie, maxBytes: app.caps.files?.maxBytes ?? Infinity, numberOf: app.numberOf, onlyWords: app.onlyWords(), view: app.pictureView() });
+  /** 이 화면에서 만들 수 없는 까닭. 만들 수 있으면 빈 글이다. */
+  const off = (entry) => (entry.save ? (!app.caps.output?.includes(entry.save(stateOf()).format) || (entry.id !== 'html' && app.caps.outputView !== true) ? 'This version of AIC cannot save it. Update AIC' : '')
+    : app.caps.files?.addFile !== true ? 'This version of AIC cannot take files made by a screen. Update AIC' : entry.steps && !app.stage ? 'MP4 needs 3D graphics (WebGL), which is off here' : '');
 
+  /** 만드는 동안 AI 가 작업을 고쳤으면 다시 읽고 한 번 더 한다. */
+  const twice = async (ask) => { const base = app.base; const r = await ask(); if (r?.ok || r?.cancelled) return r; await app.refresh(); return app.base === base ? r : ask(); };
+  const told = (r) => { if (r?.ok) toast(r.savedTo === 'folder' ? `Saved ${r.fileName} to the work folder: ${r.path ?? r.fileName}` : `Downloaded ${r.fileName}`); else if (!r?.cancelled) toast(r?.summary ?? r?.error ?? 'Could not save the file', true); };
+
+  async function make(entry, state) {
+    const made = await entry.make(state, (done, total) => { job.done = done; job.total = total; draw(); return !job.cancel; });
+    if (!made) { toast('Stopped. Nothing was saved'); return; }
+    job.words = 'Saving the file';
+    draw();
+    const blob = made.bytes instanceof Blob ? made.bytes : new Blob([made.bytes]);
+    const added = await call('addFile', { name: made.name, data: blob });
+    if (!added?.ok) { if (!added?.cancelled) toast(added?.summary ?? added?.error ?? 'Could not add the file to the work', true); return; }
+    tell(made.name, made.notes);
+    const step = { op: 'output.add', input: { file: added.file.id, format: made.format, name: made.name, ...(made.of ? { of: made.of } : {}) } };
+    const wrote = await twice(() => call('applyOperation', { base: app.base, steps: [step] }));
+    if (!wrote?.ok) toast(`The file is in the work as ${added.file.id}, but it could not be added to the outputs: ${wrote?.summary ?? wrote?.error ?? 'no reason given'}`, true);
+    if (app.caps.files.download !== true) { if (wrote?.ok) toast(`Added ${made.name} to the work`); return; }
+    told(await call('downloadFile', { file: added.file.id, fileName: made.name }));
+  }
   async function run(entry) {
     if (job) return;
-    job = { done: 0, total: 0, cancel: false, words: null };
+    const state = stateOf();
+    job = { done: 0, total: 0, cancel: false, steps: entry.steps === true, words: entry.steps ? null : 'Making the file' };
     draw();
+    tell();
     try {
-      const made = await entry.make(stateOf(), (done, total) => { job.done = done; job.total = total; draw(); return !job.cancel; });
-      if (!made) { toast('Stopped. Nothing was saved'); return; }
-      job.words = 'Saving the file';
-      draw();
-      const blob = made.bytes instanceof Blob ? made.bytes : new Blob([made.bytes]);
-      const added = await call('addFile', { name: made.name, data: blob });
-      if (!added?.ok) { if (!added?.cancelled) toast(added?.summary ?? added?.error ?? 'Could not add the file to the work', true); return; }
-      const step = { op: 'output.add', input: { file: added.file.id, format: made.format, name: made.name, ...(made.of ? { of: made.of } : {}) } };
-      let wrote = await call('applyOperation', { base: app.base, steps: [step] });
-      // 만드는 동안 AI 가 작업을 고쳤으면 다시 읽고 한 번 더 적는다
-      if (!wrote?.ok) { await app.refresh(); wrote = await call('applyOperation', { base: app.base, steps: [step] }); }
-      if (!wrote?.ok) toast(`The file is in the work as ${added.file.id}, but it could not be added to the outputs: ${wrote?.summary ?? wrote?.error ?? 'no reason given'}`, true);
-      if (app.caps.files.download !== true) { if (wrote?.ok) toast(`Added ${made.name} to the work`); return; }
-      const saved = await call('downloadFile', { file: added.file.id, fileName: made.name });
-      if (saved?.ok) toast(saved.savedTo === 'folder' ? `Saved ${saved.fileName} to the work folder: ${saved.path ?? saved.fileName}` : `Downloaded ${saved.fileName}`);
-      else if (!saved?.cancelled) toast(saved?.summary ?? saved?.error ?? 'Could not save the file to the folder', true);
+      await painted();
+      if (entry.make) await make(entry, state); else told(await twice(() => call('saveOutput', { base: app.base, ...entry.save(state) })));
     } catch (err) {
       toast(`Could not make the file: ${err.message}`, true);
     } finally {
@@ -80,15 +129,14 @@ export function makeExports(app) {
 
   /** 메뉴의 줄들. */
   const rows = (close) => {
-    const off = why();
+    const wait = app.readOnly() ? 'Files can be made while you hold the cursor' : job ? 'Wait until the file being made is done' : '';
     const state = stateOf();
     return [
-      ...EXPORTS.filter((x) => x.make).map((x) => {
-        const can = !off && !job && x.enabled(state);
-        const reason = off ? '' : job ? '' : x.why?.(state) ?? '';
-        return el('button', { type: 'button', 'data-export': x.id, disabled: !can, on: { click: () => { close(); void run(x); } } }, typeof x.label === 'function' ? x.label(state) : x.label, can || !reason ? null : el('small', {}, reason));
+      ...EXPORTS.filter((x) => x.label(state)).map((x) => {
+        const why = wait ? '' : off(x) || x.why(state);
+        return el('button', { type: 'button', 'data-export': x.id, disabled: Boolean(wait || why), on: { click: () => { close(); void run(x); } } }, x.label(state), why ? el('small', {}, why) : null);
       }),
-      off || job ? el('p', { class: 'why' }, off || 'Wait until the file being made is done') : null,
+      wait ? el('p', { class: 'why' }, wait) : null,
     ].filter(Boolean);
   };
   return { rows };

@@ -147,6 +147,13 @@ function paintTone(body, own) {
 
 const setMat = (to, m) => to.set(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11], 0, 0, 0, 1);
 
+/** 이 브라우저가 WebGL 2 로 그릴 수 있는지. 먼저 물어보고 만든다. Three.js 는 만들지 못하면 콘솔에 오류를 남긴다. */
+export function canDraw() {
+  const probe = document.createElement('canvas').getContext('webgl2');
+  probe?.getExtension('WEBGL_lose_context')?.loseContext();
+  return probe !== null;
+}
+
 /** 장면 하나를 캔버스 하나에 그린다. WebGL 2 를 켤 수 없으면 만들 때 오류를 던진다. */
 export class Stage {
   constructor(canvas, { ratio = 1 } = {}) {

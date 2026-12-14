@@ -7,7 +7,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { inflateSync } from 'node:zlib';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -117,7 +117,7 @@ export function readPng(png: Buffer): { width: number; height: number; data: Buf
 }
 
 /** 브라우저를 새 프로필로 켜고 작업의 화면을 연다. flags 로 그래픽을 끌 수 있다. */
-export async function openBrowser(core: Core, opts: { flags?: string[]; width?: number; height?: number } = {}) {
+export async function openBrowser(core: { work: string } & Partial<Core>, opts: { flags?: string[]; width?: number; height?: number } = {}) {
   assert.ok(EDGE, 'Edge 나 Chrome 을 찾지 못했다. AIC_BROWSER 에 경로를 적는다');
   const profile = fs.mkdtempSync(path.join(core.work, 'profile-'));
   const browser: ChildProcess = spawn(EDGE, ['--headless=new', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`, '--remote-debugging-port=0', ...(opts.flags ?? []), 'about:blank'], { stdio: 'ignore' });
@@ -134,6 +134,8 @@ export async function openBrowser(core: Core, opts: { flags?: string[]; width?: 
   const sessions = new Set<string>();
   const problems: string[] = [];
   const logs: string[] = [];
+  /** openFile 로 연 페이지가 부른 주소들. */
+  const requests: string[] = [];
   const send = (method: string, params: Any = {}, sessionId?: string, ms = 60000) => new Promise<Any>((resolve, reject) => {
     const i = (seq += 1);
     const timer = setTimeout(() => { waits.delete(i); reject(new Error(`${method}: no answer`)); }, ms);
@@ -150,6 +152,7 @@ export async function openBrowser(core: Core, opts: { flags?: string[]; width?: 
       send('Target.setAutoAttach', { autoAttach: true, flatten: true, waitForDebuggerOnStart: false }, s).catch(() => undefined);
     }
     if (m.method === 'Target.detachedFromTarget') sessions.delete(m.params.sessionId);
+    if (m.method === 'Network.requestWillBeSent') requests.push(m.params.request.url);
     if (m.method === 'Runtime.exceptionThrown') problems.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
     if (m.method === 'Runtime.consoleAPICalled') { const t = (m.params.args as Any[]).map((a) => a.value ?? a.description).join(' '); logs.push(`${m.params.type}: ${t}`); if (m.params.type === 'error' || m.params.type === 'warning') problems.push(`${m.params.type}: ${t}`); }
     if (m.method === 'Log.entryAdded' && ['error', 'warning'].includes(m.params.entry.level) && !/favicon/.test(m.params.entry.url ?? '')) problems.push(`${m.params.entry.level}: ${m.params.entry.text}${m.params.entry.url ? ` (${m.params.entry.url})` : ''}`);
@@ -170,8 +173,10 @@ export async function openBrowser(core: Core, opts: { flags?: string[]; width?: 
   };
   const main = (expression: string) => evaluate(expression);
   let found: { id: string; session?: string; world: number } | null = null;
+  let plain = false;
   /** 플러그인 화면 안에서(따로 떨어진 실행 환경에서) 읽는다. 화면이 다시 열리면 다시 찾는다. */
   const frame = async (expression: string): Promise<any> => { // eslint-disable-line
+    if (plain) return main(expression);
     for (let again = 0; again < 2; again += 1) {
       if (!found) {
         for (const s of [undefined, ...sessions]) {
@@ -206,6 +211,15 @@ export async function openBrowser(core: Core, opts: { flags?: string[]; width?: 
     await main(`(() => { if (window.__sent) return true; window.__sent = []; addEventListener('message', (e) => { const d = e.data; if (d && d.aic === 1 && d.method) window.__sent.push({ at: performance.now(), method: d.method, params: d.method === 'addFile' ? { name: d.params.name } : JSON.parse(JSON.stringify(d.params ?? null)) }); }); return true; })()`);
     await waitFor(() => frame(`Boolean(document.getElementById('scene').dataset.base)`), '첫 그림', 30000);
   };
+  /** 저장한 HTML 파일을 사람이 여는 것처럼 file:// 로 연다. 코어와 상관없이 열린다. 그 뒤로 frame, press, click 은 이 페이지의 것이다. */
+  const openFile = async (file: string) => {
+    plain = true;
+    await send('Network.enable');
+    requests.length = 0;
+    await send('Page.navigate', { url: pathToFileURL(file).href });
+    await waitFor(() => main(`document.readyState === 'complete' && location.protocol === 'file:'`), '파일');
+    await sleep(500);
+  };
   /**
    * 호스트의 다른 칸을 가리고 플러그인 화면만 창 가득 본다. 사진은 늘 창 전체를 찍고 잘라 쓴다. clip 을 주어 찍으면 브라우저가 창의 크기를 잠깐 바꾸어,
    * 그 앞뒤로 보낸 마우스의 움직임이 화면에 닿지 않을 때가 있다.
@@ -215,7 +229,7 @@ export async function openBrowser(core: Core, opts: { flags?: string[]; width?: 
     await main(`(() => { const f = document.getElementById('view'); Object.assign(f.style, { position: 'fixed', left: '0', top: '0', width: '${w}px', height: '${h}px', zIndex: '99999', border: '0', maxWidth: 'none', maxHeight: 'none' }); return true; })()`);
     await sleep(250);
   };
-  const at = async () => main(`(() => { const b = document.getElementById('view').getBoundingClientRect(); return { x: b.left, y: b.top }; })()`);
+  const at = async () => main(`(() => { const b = document.getElementById('view')?.getBoundingClientRect(); return { x: b?.left ?? 0, y: b?.top ?? 0 }; })()`);
   const pointer = (type: string, p: { x: number; y: number }, more: Any = {}) => send('Input.dispatchMouseEvent', { type, x: p.x, y: p.y, button: 'left', buttons: type === 'mouseReleased' || type === 'mouseMoved' ? 0 : 1, clickCount: 1, ...more });
   const move = (p: { x: number; y: number }, more: Any = {}) => send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x, y: p.y, buttons: 0, ...more });
   /** 플러그인 화면 안의 점을 누른다. modifiers: Alt 1, Ctrl 2, Meta 4, Shift 8. */
@@ -247,6 +261,6 @@ export async function openBrowser(core: Core, opts: { flags?: string[]; width?: 
   };
   const calls = async (method: string) => (await main(`window.__sent.filter((x) => x.method === ${JSON.stringify(method)})`)) as Any[];
   const close = async () => { await Promise.race([send('Browser.close').catch(() => undefined), sleep(2000)]); browser.kill(); ws.close(); };
-  return { send, main, frame, size, open, alone, click, move, drag, wheel, key, press, middle, photo, pixels, calls, waitFor, problems, logs, close, at };
+  return { send, main, frame, size, open, openFile, requests, alone, click, move, drag, wheel, key, press, middle, photo, pixels, calls, waitFor, problems, logs, close, at };
 }
 export type Browser = Awaited<ReturnType<typeof openBrowser>>;

@@ -540,14 +540,14 @@ The same as picking in aic.animation.
   "joints": [{ "character": "c1", "joint": "leftLowerArm" }, { "character": "c1", "joint": "leftHand" }],
   "props": ["p2"],
   "parts": [{ "record": "c2", "part": "leftClaws" }],
-  "shot": null,
-  "clip": "k1",
+  "shot": "s3",
+  "clip": null,
   "at": 1.4,
   "playing": false,
   "range": [1.0, 2.2],
-  "keys": [1.0, 1.6],
+  "keys": [{ "camera": true, "at": [0] }, { "clip": "k1", "who": [{ "character": "c1", "joint": "leftHand" }], "at": [1.0, 1.6], "t": [1.0, 1.6] }],
   "pose": null,
-  "view": { "camera": { "target": [0, 1, 0], "yaw": 35, "pitch": 15, "distance": 4, "fov": 50, "projection": "perspective" } },
+  "view": { "camera": { "target": [0, 1, 0], "yaw": 35, "pitch": 15, "distance": 4, "fov": 50, "roll": 0, "projection": "perspective" }, "cutFov": 42 },
   "point": { "character": "c1", "joint": "leftLowerArm", "at": [0.42, 1.18, 0.05] }
 }
 ```
@@ -556,6 +556,8 @@ The same as picking in aic.animation.
 - `at` and `playing` are always included, because the most important thing is which moment the person was looking at when they spoke (as in aic.animation).
 - `shot` is the id of the cut being watched. In that case `at` is the time from the start of that cut (section 5.6).
 - `view` is the view the person was looking from. The AI passes it and `at` as they are to `read_image` as view conditions and sees the picture the person saw.
+- `keys` holds groups of picked keys. Each says whether the keys belong to the camera, or to whom in which clip. `at` is the time on the time bar, and `t` is the time inside that clip in the same order. `who` is a list of joints and props, `"picked"` (what is picked in the scene) or `"all"`. The text the AI reads has the `key.set` or `shot.set` to send, with its values.
+- **Saving an angle the person found (2026-12-14).** When the person turns the view by hand while watching a cut, the screen shows the 16:9 frame as a dashed line. When they send it, the text has the `shot.set` that makes what is inside that frame the camera of the cut, and the AI sends it. `view.camera.fov` is widened to cover the whole screen, so the cut uses `cutFov`. There is no save button. For a moving camera the person sends the angle at the start and then the angle at the end.
 
 ## 8. What the AI reads (proposal)
 
@@ -635,7 +637,7 @@ For a shape made by code, it shows the code. For imported files (second version)
 ## 9. Outputs
 
 1. **SVG and PNG.** A picture at the current view and moment. `renderOutput` writes the list from section 4.2 item 9, and the core draws it as a PNG.
-2. **HTML (proposal, question 8 in section 14).** A self-contained HTML file with the same `draw.js` and the scene JSON, so it can be turned around and played. This follows rawdev's "가능하면 aic의 결과물을 모두 html로 보고 싶은거야" ("if possible, I want to see every AIC output as html", 2026-12-05). The fixed script is allowed in the CSP by its sha256, and the scene goes in a `<script type="application/json">` block. No outside addresses are used. It uses the shared module in section 3.11 of the plugin guide. The part of Three.js needed only for drawing is about 525KB and output text is limited to 1MB, so the imported character's mesh is left out and drawn as capsules (proposal). An output that contains Three.js also carries its license text.
+2. **HTML (first version).** One self-contained HTML file with the list of cuts, where each cut can be played and turned around. It draws with the same `draw.js` and `stage.js` as the screen. This follows rawdev's "가능하면 aic의 결과물을 모두 html로 보고 싶은거야" ("if possible, I want to see every AIC output as html", 2026-12-05). The fixed script is allowed in the CSP by its sha256, and the scene goes in a `<script type="application/json">` block. No outside addresses are used. It uses the shared module in section 3.11 of the plugin guide. The viewer script is about 606KB and output text is limited to 1MB, so about 410KB is left for the scene. Above that, the shapes with the most points become a box for each part, and the page and the file name say so. This script adds about 15ms to each call of the logic (within the limit of 20ms, measured on 2026-12-14). An output that contains Three.js also carries its license text.
 3. **glTF and BVH (first version, rawdev 2026-12-14).** Used to take shapes, poses and motion to outside tools such as Blender, Godot and Unity.
    - **The core does not change.** The formats of `renderOutput` stay `html`, `svg` and `png`. As with MP4, the screen makes the bytes, adds them to the work with `addFile`, writes the file id in an `output` record, and saves it to the folder with `downloadFile`. The core accepts any kind of file (plugin guide section 3.9). So a file is made only when the screen is open and the person clicks.
    - **GLB.** One file without textures. A character becomes a mesh with joints and weights (a skin), props become nodes with the same parents and children, clips become named animations, and the cameras of cuts become cameras named `shot-<number> <name>` with their motion. glTF has no order of cuts, so the start time and length of each cut go in `extras`.
@@ -747,7 +749,7 @@ rawdev 2026-12-08: "3d는 공식 플러그인이 아니라 rawdev가 개인적�
 5. **Imported motion.** Turn it into the same records as motion the AI made, and reduce dense motion within 0.5 degrees and 1 cm at the hands and feet (proposal, section 5.7). Decide the limit after looking at size and quality with real motion capture files.
 6. **`pose.reach`.** Whether to include the operation that places hands and feet at a target (proposal: include it).
 7. **Picking things hidden behind others.** Whether to add Alt and click to switch to the thing behind at the same point (proposal: add it).
-8. **HTML output.** Whether the first version includes an HTML file that can be turned around and played (proposal: include it).
+8. **HTML output.** Included in the first version (2026-12-14, section 9 item 2).
 9. **glTF and BVH export.** Decided: in the first version (rawdev 2026-12-14). The screen makes the files and adds them to the work, so the core needs no new output format (section 9 item 3).
 10. **The person dragging joints to rotate them.** Not in the first version (proposal). The person picks and tells the AI, and the AI rotates the joint.
 11. **Mannequin.** One mannequin whose proportions change with numbers (proposal). No fingers.

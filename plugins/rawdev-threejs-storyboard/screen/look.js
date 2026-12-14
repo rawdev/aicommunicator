@@ -118,6 +118,6 @@ export function seenCamera(camera, frame, w, h, free) {
   const fov = free ? TD.clamp(2 * Math.atan(Math.tan(camera.fov * RAD / 2) * cover / frame.h) / RAD, 1, 150) : camera.fov;
   return {
     target: TD.rnd3(camera.target, 4), yaw: TD.rnd(TD.wrap(camera.yaw), 2), pitch: TD.rnd(camera.pitch, 2), distance: TD.rnd(camera.distance, 4), fov: TD.rnd(fov, 2),
-    ...(camera.roll ? { roll: TD.rnd(camera.roll, 2) } : {}), projection: camera.projection ?? 'perspective',
+    roll: TD.rnd(camera.roll ?? 0, 2), projection: camera.projection ?? 'perspective',
   };
 }

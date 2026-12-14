@@ -3,9 +3,13 @@ import { build } from 'esbuild';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { writeHtmlSource } from './screen/html.mjs';
 import { buildPage } from './screen/page.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+
+// HTML 파일에 넣을 고정 스크립트와 그 sha256(screen/html.mjs). 논리가 이 파일을 묶으므로 먼저 만든다.
+await writeHtmlSource(here);
 
 await build({
   entryPoints: [path.join(here, 'src/logic.ts')],

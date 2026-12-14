@@ -217,12 +217,12 @@ test('고르는 규칙: 그냥, Ctrl, 뼈를 따라가는 Shift, 소품의 차�
 test('보내는 내용: 논리의 describeSelection 이 그대로 읽는다', () => {
   const items = [big('leftHand', 'leftClaws'), { prop: ids.tower, part: 'tower' }];
   const { payload, records } = pick.payloadOf({
-    pick: { items, base: null, span: [] }, watch: { shot: ids.cut3 }, now: 0.8, playing: false, range: [0.5, 1.2], keys: [1.2, 0, 1.2],
-    camera: look.seenCamera(cut3.camera, frame, SIZE.w, SIZE.h, false), point: { character: ids.big, joint: 'leftHand', at: [1.23456, 2, 3] },
+    pick: { items, base: null, span: [] }, watch: { shot: ids.cut3 }, now: 0.8, playing: false, range: [0.5, 1.2], keys: time.keysToSend(ix, { shot: ids.cut3 }, items, [{ row: 'motion', t: 1.2 }, { row: 'camera', t: 0 }, { row: 'motion', t: 0 }]),
+    view: { camera: look.seenCamera(cut3.camera, frame, SIZE.w, SIZE.h, false) }, point: { character: ids.big, joint: 'leftHand', at: [1.23456, 2, 3] },
   });
   assert.deepEqual(payload.joints, [{ character: ids.big, joint: 'leftHand' }]);
   assert.deepEqual(payload.parts, [{ record: ids.big, part: 'leftClaws' }, { record: ids.tower, part: 'tower' }]);
-  assert.deepEqual([payload.shot, payload.clip, payload.pose, payload.at, payload.playing, payload.range, payload.keys], [ids.cut3, null, null, 0.8, false, [0.5, 1.2], [0, 1.2]]);
+  assert.deepEqual([payload.shot, payload.clip, payload.pose, payload.at, payload.playing, payload.range], [ids.cut3, null, null, 0.8, false, [0.5, 1.2]]);
   assert.deepEqual(records, [ids.big, ids.tower, ids.cut3]);
   const told = call('describeSelection', [snap, { selection: JSON.parse(JSON.stringify(payload)), redrawn: null, current: 'h1' }]);
   for (const want of [/leftHand/, /leftClaws/, /at cut s3 .* t 0\.8 of 2 s \(paused\), range 0\.5\.\.1\.2, keys 0,? ?1\.2/, /Last click: on c1 leftHand/]) assert.match(told.text, want);
@@ -232,7 +232,7 @@ test('보내는 내용: 논리의 describeSelection 이 그대로 읽는다', ()
   // 부분과 이름: 관절 하나를 따르는 부분은 부분의 이름만, 여럿을 따르면 관절도 적는다
   assert.deepEqual([pick.fullName(ix, items[0]), pick.fullName(ix, big('leftElbow', 'leftArm')), pick.fullName(ix, big('rightHip')), pick.fullName(ix, items[1])], ['Monster, left claws', 'Monster, left arm at the left elbow', 'Monster, right hip', 'Crane, tower']);
   // 200개가 넘는 관절을 골라도 논리가 받는 만큼만 보낸다
-  const many = pick.payloadOf({ pick: { items: Array.from({ length: 300 }, (_, i) => ({ character: 'c1', joint: `j${i}`, part: null })) }, watch: null, now: 0, playing: false, range: null, keys: [], camera: payload.view.camera, point: null });
+  const many = pick.payloadOf({ pick: { items: Array.from({ length: 300 }, (_, i) => ({ character: 'c1', joint: `j${i}`, part: null })) }, watch: null, now: 0, playing: false, range: null, keys: [], view: payload.view, point: null });
   assert.equal(many.payload.joints.length, 200);
 });
 
@@ -256,6 +256,95 @@ test('시간 막대: 줄과 키, 프레임, 키 고르기', () => {
   assert.deepEqual(run([[k('motion', 0), 'one'], [k('motion', 2), 'span'], [k('motion', 1.2), 'span']]).list.map((x: Any) => x.t), [0, 1.2]);
   assert.deepEqual(run([[k('camera', 0), 'one'], [k('motion', 2), 'toggle'], [k('camera', 0), 'toggle']]).list, [k('motion', 2)]);
   assert.deepEqual(time.keepKeys(ix, watch, { list: [k('camera', 0), k('motion', 1.3)], base: k('motion', 1.3), span: [] }), { list: [k('camera', 0)], base: null, span: [] });
+});
+
+/** 화면이 보내는 그대로 논리에 주어 AI 가 읽을 글을 받는다. */
+const tellOf = (what: Any) => call('describeSelection', [snap, { selection: JSON.parse(JSON.stringify(pick.payloadOf({ pick: pick.emptyPick(), now: 0, playing: false, range: null, keys: [], view: { camera: look.seenCamera(cut3.camera, frame, SIZE.w, SIZE.h, false) }, point: null, ...what }).payload)), redrawn: null, current: 'h1' }]).text as string;
+/** 글에 적힌 조작들 [{ op, input }]. */
+const stepsIn = (text: string): Array<{ op: string; input: Any }> => [...text.matchAll(/(key\.set|shot\.set) (\{"(?:clip|id)".*\})/g)].map((m) => ({ op: m[1], input: JSON.parse(m[2]) }));
+/** 조작을 한 뒤의 record. 바꾼 것만 든다. */
+const planned = (op: string, input: Any) => { const r = call('plan', [snap, { op, input }, { tempNames: [], stepIndex: 0 }]); assert.equal(r.error, undefined, r.summary); return Object.fromEntries(r.changes.map((c: Any) => [c.id, c.after])) as Any; };
+
+test('고른 키: 카메라인지 누구의 어느 클립인지가 함께 가고, 글에 적힌 조작이 그 키 하나를 그대로 쓴다', () => {
+  const watch = { shot: ids.cut3 };
+  const [shoulder, hip] = [big('leftShoulder'), big('leftHip')];
+  const k = (row: string, t: number, more: Any = {}): Any => ({ row, t, ...more });
+  // 고른 것의 키는 picked, 고른 것이 없으면 그 시각의 모두다
+  assert.deepEqual(time.keysToSend(ix, watch, [shoulder], [k('motion', 1.2), k('camera', 0), k('motion', 0)]), [{ camera: true, at: [0] }, { clip: ids.attack, who: 'picked', at: [0, 1.2], t: [0, 1.2] }]);
+  assert.deepEqual(time.keysToSend(ix, watch, [], [k('motion', 2)]), [{ clip: ids.attack, who: 'all', at: [2], t: [2] }]);
+  // 키를 고른 뒤 장면에서 다른 것을 고르면, 새 줄에도 그 시각의 키가 보이면 새것의 키이고 보이지 않으면 앞의 것의 키로 남는다
+  const held = time.ownKeys(ix, watch, [shoulder], [k('motion', 1.2)]);
+  assert.deepEqual(held, [k('motion', 1.2, { of: [{ character: ids.big, joint: 'leftShoulder' }] })]);
+  assert.deepEqual(time.keysToSend(ix, watch, [hip], held)[0].who, time.rowsOf(ix, watch, [hip])[1].keys.includes(1.2) ? 'picked' : held[0].of);
+  assert.deepEqual(time.keysToSend(ix, watch, [{ prop: ids.tower, part: null }], held), [{ clip: ids.attack, who: [{ character: ids.big, joint: 'leftShoulder' }], at: [1.2], t: [1.2] }]);
+  // 클립을 중간부터 보이는 컷: 막대의 시각과 클립의 시각이 다르다
+  const later = indexOf({ ...body, shots: body.shots.map((s: Any) => (s.id === ids.cut3 ? { ...s, play: [{ clip: ids.attack, from: 1 }] } : s)) });
+  assert.deepEqual(time.keysToSend(later, watch, [shoulder], [k('motion', 0.2)]), [{ clip: ids.attack, who: 'picked', at: [0.2], t: [1.2] }]);
+
+  // 관절의 키: 글에서 꺼낸 조작의 값만 바꾸면 그 트랙의 그 키만 바뀐다
+  const text = tellOf({ pick: { items: [shoulder], base: null, span: [] }, watch, now: 1.2, keys: time.keysToSend(ix, watch, [shoulder], [k('motion', 1.2)]) });
+  const [step] = stepsIn(text);
+  const track = ix.clips.get(ids.attack)!.tracks.find((t: Any) => t.target.joint === 'leftShoulder')!;
+  assert.deepEqual(step, { op: 'key.set', input: { clip: ids.attack, t: 1.2, character: ids.big, joints: { leftShoulder: track.keys[1].slice(1, 4) } } });
+  const changed = planned(step.op, { ...step.input, joints: { leftShoulder: [1, 2, 3] } });
+  assert.deepEqual(Object.keys(changed), [track.id]);
+  assert.deepEqual(changed[track.id].keys, [track.keys[0], [1.2, 1, 2, 3, ...track.keys[1].slice(4)], track.keys[2]]);
+  assert.match(text, /key\.move \{ clip, t, to \}/);
+  assert.equal(Object.keys(planned('key.move', { clip: ids.attack, t: 1.2, to: 1.5, character: ids.big, joints: ['leftShoulder'] })).length, 1);
+  // 몸 전체를 옮기는 키와 두 사람의 키: 캐릭터마다 조작 하나이고, 많으면 나머지의 수를 적는다
+  const all = tellOf({ watch: { clip: ids.run }, keys: time.keysToSend(ix, { clip: ids.run }, [], [k('all', 1.5)]) });
+  assert.deepEqual(stepsIn(all)[0].input.character, ids.man);
+  assert.match(all, /more keys of k2 at 1\.5\. Read the scope k2/);
+  const root = tellOf({ watch: { clip: ids.run }, pick: { items: [{ character: ids.man, joint: 'hips', part: null }], base: null, span: [] }, keys: time.keysToSend(ix, { clip: ids.run }, [{ character: ids.man, joint: 'hips', part: null }], [k('motion', 1.5)]) });
+  assert.deepEqual(stepsIn(root)[0].input.root, { position: [0, 0, -5] });
+  for (const s of [...stepsIn(all), ...stepsIn(root)]) planned(s.op, { ...s.input, ease: 'step' });
+  // 카메라의 키
+  const camera = stepsIn(tellOf({ watch, keys: time.keysToSend(ix, watch, [], [k('camera', 0)]) }))[0];
+  const was = ix.shots.get(ids.cut3)!.camera[0];
+  assert.deepEqual(camera, { op: 'shot.set', input: { id: ids.cut3, camera: { t: 0, target: was.target, yaw: was.yaw, pitch: was.pitch, distance: was.distance, fov: was.fov, roll: was.roll } } });
+  assert.deepEqual(planned('shot.set', { ...camera.input, camera: { ...camera.input.camera, yaw: 12 } })[ids.cut3].camera, [{ ...was, yaw: 12 }]);
+});
+
+test('사람이 돌린 시점: 글에 적힌 shot.set 을 그대로 하면 컷의 카메라로 본 구도가 사람이 보던 것과 같다', () => {
+  // 컷의 카메라에서 돌리고 옆으로 옮기고 다가간다. 기울어진 카메라에서 시작해 정면으로 되돌린 것도 본다
+  const turned = look.zoomAt(look.pan(look.orbit(cut3.camera, 130, -40), frame, 60, 25), frame, 0.8, 500, 300);
+  for (const [free, t, id] of [[turned, 0.8, ids.cut3], [{ ...turned, roll: 0 }, 0, ids.cut3]] as const) {
+    const text = tellOf({ watch: { shot: id }, now: t, view: { camera: look.seenCamera(free, frame, SIZE.w, SIZE.h, true), cutFov: TD.rnd(free.fov, 2) } });
+    const [step] = stepsIn(text);
+    assert.equal(step.op, 'shot.set');
+    assert.equal(step.input.camera.roll, 0, '기울임은 0 이어도 적는다. 적지 않으면 컷의 옛 값이 남는다');
+    const shots = body.shots.map((s: Any) => (s.id === id ? { ...s, ...planned(step.op, step.input)[id] } : s));
+    const camera = TD.worldAt(indexOf({ ...body, shots }), { shot: id, t }).camera;
+    // 화면의 같은 틀에 놓은 점들의 자리가 1픽셀 안에서 같다
+    const [a, b] = [placeIn(free), placeIn(camera)];
+    for (const p of [[2.9, 5.9, 0.6], [0, 0, 0], [8, 2, 4], [-4, 9, -3]] as Vec3[]) near(a(p).slice(0, 2), b(p).slice(0, 2), 1);
+    // 그림을 다시 그리는 시야각은 화면 전체를 담게 더 넓다. 컷에 넣는 값과 섞이면 구도가 달라진다
+    assert.ok(look.seenCamera(free, frame, SIZE.w, SIZE.h, true).fov >= step.input.camera.fov);
+  }
+  // 움직이는 카메라면 그 순간의 키 하나만 바꾸고, 그렇다고 알린다
+  const two = structuredClone(snap) as Any;
+  two.records[ids.cut3].content.camera.push({ ...two.records[ids.cut3].content.camera[0], t: 2, yaw: 80 });
+  const said = call('describeSelection', [two, { selection: { shot: ids.cut3, at: 1.5, view: { camera: look.seenCamera(turned, frame, SIZE.w, SIZE.h, true), cutFov: 40 } } }]).text;
+  assert.equal(stepsIn(said)[0].input.camera.t, 1.5);
+  assert.match(said, /The camera of this cut moves \(keys at 0, 2\), so this changes or adds only the key at that t/);
+  // 컷을 보지 않았거나 컷의 카메라로 보고 있었으면 다르다
+  assert.match(tellOf({ watch: { clip: ids.attack }, view: { camera: look.seenCamera(turned, frame, SIZE.w, SIZE.h, true), cutFov: 40 } }), /give shot\.set or shot\.add "camera":\{"target"/);
+  assert.doesNotMatch(tellOf({ watch: { shot: ids.cut3 } }), /turned this view by hand/);
+});
+
+test('BVH 로 만들 것: 고른 캐릭터와 지금 보는 클립에서 정하고, 못 정하면 할 일을 알린다', () => {
+  const m = (watch: Any, items: Any[] = []) => time.motionOf(ix, watch, items);
+  const man = { character: ids.man, joint: 'head', part: null };
+  assert.deepEqual(m({ shot: ids.cut3 }), { character: ids.big, clip: ids.attack });
+  assert.deepEqual(m({ clip: ids.run }, [man]), { character: ids.man, clip: ids.run });
+  // 지금 보는 것이 그 캐릭터를 움직이지 않아도 움직이는 클립이 하나뿐이면 그것이다
+  assert.deepEqual(m({ shot: ids.cut3 }, [man]), { character: ids.man, clip: ids.run });
+  assert.match(m({ shot: ids.cut7 }).why, /Pick one of the characters that move here/);
+  assert.match(m({ shot: ids.cut1 }).why, /Open a cut or a clip that moves a character/);
+  assert.match(m({ shot: ids.cut7 }, [man, big('head')]).why, /holds one character/);
+  const twice = indexOf({ ...body, clips: [...body.clips, { ...body.clips.find((c: Any) => c.id === ids.run), id: 'k9', name: 'Again' }] });
+  assert.match(time.motionOf(twice, { shot: ids.cut3 }, [man]).why, /moves in 2 clips\. Open a cut or a clip that moves it/);
+  assert.match(time.motionOf(indexOf({ ...body, clips: [], shots: [] }), null, [man]).why, /No clip moves Orange worker yet/);
 });
 
 test('재생과 영상: 컷의 끝에서 멈추거나 다음 컷으로 넘어가고, 전체 길이가 어긋나지 않는다', () => {

@@ -44,9 +44,10 @@ svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColo
 #tools { position: absolute; right: 10px; top: 10px; display: flex; flex-direction: column; gap: 5px; }
 .ic { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
 .ic[aria-pressed="true"], .ic[aria-expanded="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
-#menu { position: absolute; right: 50px; top: 10px; z-index: 3; min-width: 190px; max-width: 300px; padding: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); }
+#menu { position: absolute; right: 50px; top: 10px; z-index: 4; min-width: 190px; max-width: 300px; max-height: calc(100% - 20px); overflow: auto; padding: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); }
 #menu button { display: block; width: 100%; padding: 6px 10px; border: 0; border-radius: 5px; background: none; text-align: left; }
 #menu button:not(:disabled):hover { background: var(--soft); }
+#menu button { overflow-wrap: anywhere; }
 #menu small, #menu .why { display: block; color: var(--muted); font-size: 12px; white-space: normal; }
 #menu .why { margin: 4px 10px; }
 
@@ -72,6 +73,14 @@ svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColo
 #linked { position: absolute; left: 10px; bottom: 10px; z-index: 2; width: min(420px, calc(100% - 70px)); max-height: 62%; overflow: auto; padding: 8px 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); font-size: 13px; }
 #linked h2 { margin: 0 0 4px; font-size: 13px; }
 #side .aic-links { margin-left: 22px; }
+
+/* 만든 파일에 대해 알리는 칸. 링크의 칸이 열려 있으면 오른쪽으로 비킨다 */
+#notes { position: absolute; left: 10px; bottom: 10px; z-index: 3; width: min(360px, calc(100% - 70px)); max-height: 42%; overflow: auto; padding: 8px 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); font-size: 13px; overflow-wrap: anywhere; }
+#linked:not([hidden]) ~ #notes { left: auto; right: 50px; }
+#notes h2 { margin: 0 0 4px; font-size: 13px; }
+#notes ul { margin: 0 0 8px; padding-left: 18px; }
+#notes li { margin-bottom: 3px; }
+#notes button { padding: 3px 10px; border: 1px solid var(--field); border-radius: 5px; background: var(--panel); }
 
 /* 파일을 만드는 동안 */
 #making { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; width: min(460px, calc(100% - 24px)); padding: 8px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); font-size: 13px; }

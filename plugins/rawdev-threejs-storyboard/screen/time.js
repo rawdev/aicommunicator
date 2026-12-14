@@ -4,6 +4,8 @@ import { motionName } from './pick.js';
 
 /** 컷은 MP4 와 같은 초당 30장으로 본다. 클립은 자기 fps 다. */
 export const SHOT_FPS = 30;
+/** 보내는 키의 한도(src/pick.ts). */
+const MAX_KEYS = 500;
 const round4 = (t) => TD.rnd(t, 4);
 
 export const lengthOf = (ix, watch) => (watch?.shot ? ix.shots.get(watch.shot)?.length : watch?.clip ? ix.clips.get(watch.clip)?.length : 0) ?? 0;
@@ -74,6 +76,55 @@ export function keepKeys(ix, watch, keys) {
   const motion = rows.find((r) => r.id !== 'camera')?.keys ?? [];
   const there = (k) => Boolean(k) && (k.row === 'camera' ? camera : motion).includes(k.t);
   return { list: keys.list.filter(there), base: there(keys.base) ? keys.base : null, span: keys.span.filter(there) };
+}
+
+const plain = (x) => (x.prop !== undefined ? { prop: x.prop } : { character: x.character, joint: x.joint });
+/**
+ * 고른 키마다 누구의 키인지(of, 관절과 소품의 목록)를 적는다. 지금 줄에 그 시각의 키가 보이면 지금 고른 것의 키이고, 보이지 않으면 앞에서 적어 둔 그대로다.
+ * 빈 목록은 그 시각의 모든 움직임이다. 장면에서 다른 것을 고르기 바로 앞과 보낼 때 부른다.
+ */
+export function ownKeys(ix, watch, items, list) {
+  const here = rowsOf(ix, watch, items).find((r) => r.id === 'motion')?.keys ?? [];
+  return list.map((k) => (k.row === 'camera' ? k : k.row === 'all' ? { ...k, of: [] } : here.includes(k.t) ? { ...k, of: items.map(plain) } : k));
+}
+/**
+ * 보낼 키(src/pick.ts 가 읽는다). 카메라의 키는 { camera: true, at }, 움직임의 키는 클립과 누구의 것인지마다 { clip, who, at, t } 다. at 은 막대의 시각들이고 t 는 같은 차례의
+ * 그 클립의 시각들이다. who 는 'picked'(함께 보내는 고른 것), 'all'(그 시각의 모든 움직임) 이나 [{ character, joint }, { prop }] 다.
+ */
+export function keysToSend(ix, watch, items, list) {
+  const out = new Map();
+  const put = (head, at, t) => { const id = JSON.stringify(head); if (!out.has(id)) out.set(id, { ...head, at: [], ...(t === undefined ? {} : { t: [] }) }); const g = out.get(id); g.at.push(at); if (t !== undefined) g.t.push(t); };
+  const now = JSON.stringify(items.map(plain));
+  const plays = watch?.shot ? (ix.shots.get(watch.shot)?.play ?? []).filter((p) => p.clip).map((p) => [p.clip, p.from ?? 0]) : watch?.clip ? [[watch.clip, 0]] : [];
+  for (const { row, t: at, of = [] } of ownKeys(ix, watch, items, list).slice(0, MAX_KEYS).sort((a, b) => a.t - b.t)) {
+    if (row === 'camera') { put({ camera: true }, at); continue; }
+    const who = !of.length ? 'all' : JSON.stringify(of) === now ? 'picked' : of;
+    const hit = (t) => !of.length || of.some((x) => (x.prop !== undefined ? t.prop === x.prop : t.character === x.character && t.joint === x.joint));
+    for (const [clip, from] of plays) {
+      const key = (ix.clips.get(clip)?.tracks ?? []).filter((tr) => hit(tr.target)).flatMap((tr) => tr.keys).find((k) => round4(k[0] - from) === at);
+      if (key) put({ clip, who }, at, key[0]);
+    }
+  }
+  return [...out.values()];
+}
+
+/**
+ * BVH 로 만들 캐릭터와 클립 { character, clip }. 고른 캐릭터를, 고르지 않았으면 지금 보는 것이 움직이는 캐릭터가 하나일 때 그것을 쓴다. 클립은 지금 보는 것이 먼저다.
+ * 정할 수 없으면 무엇을 하면 되는지를 { why } 로 준다.
+ */
+export function motionOf(ix, watch, items) {
+  const movers = (clip) => [...new Set((ix.clips.get(clip)?.tracks ?? []).map((t) => t.target.character).filter((id) => ix.characters.has(id)))];
+  const here = watch?.shot ? (ix.shots.get(watch.shot)?.play ?? []).map((p) => p.clip).filter(Boolean) : watch?.clip ? [watch.clip] : [];
+  const picked = [...new Set(items.map((x) => x.character).filter(Boolean))];
+  const moving = [...new Set(here.flatMap(movers))];
+  if (picked.length > 1) return { why: 'A BVH file holds one character. Pick only one' };
+  const character = picked[0] ?? (moving.length === 1 ? moving[0] : null);
+  if (!character) return { why: moving.length ? 'Pick one of the characters that move here' : 'Open a cut or a clip that moves a character, or pick a character' };
+  const name = ix.characters.get(character).name || character;
+  const clips = [...ix.clips.keys()].filter((id) => movers(id).includes(character));
+  const clip = here.find((id) => clips.includes(id)) ?? (clips.length === 1 ? clips[0] : null);
+  if (clip) return { character, clip };
+  return { why: clips.length ? `${name} moves in ${clips.length} clips. Open a cut or a clip that moves it` : `No clip moves ${name} yet` };
 }
 
 /** 재생: dt 초 뒤의 { watch, now, playing }. 컷은 끝에서 멈추고, through 면 다음 컷으로 넘어가며 남은 시간도 이어 쓴다. 클립은 처음부터 되풀이한다. */

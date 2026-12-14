@@ -116,7 +116,7 @@ test('그림: 틀린 보기는 조용히 빼지 않고 무엇이 틀렸는지 �
     [{ shot: 's1', pose: 'ps1' }, /shot cannot be used with pose/], [{ shots: [] }, /1 to 12 cut ids/], [{ preset: 'under' }, /preset is one of front, back/], [{ sheet: ['front', 'up'] }, /sheet is one of/],
     [{ shot: 's3', strip: [0, 5] }, /strip is 0 to 2/], [{ shot: 's1', camera: { from: [1, 1, 1], yaw: 3 } }, /not both/], [{ skeleton: 'yes' }, /true or false/], [{ highlight: { joints: [{ character: 'c1', joint: 'wing' }] } }, /no joint "wing"/], [{ model: 'm1', lines: [1, 2] }, /read_content/],
   ] as Array<[Any, RegExp]>) assert.match(draw(snap1, view).summary, want, JSON.stringify(view));
-  assert.equal(call('renderOutput', [snap1, { format: 'html', revision: 'h1', view: {} }]).error, 'UNSUPPORTED_CAPABILITY');
+  assert.equal(call('renderOutput', [snap1, { format: 'pdf', revision: 'h1', view: {} }]).error, 'UNSUPPORTED_CAPABILITY');
 });
 
 test('빈 작업과 컷만 있는 작업도 읽고 그린다', async () => {
@@ -135,9 +135,9 @@ test('사람이 고른 것: 이름과 그때의 값을 지금 상태에서 다�
   const pick = (v: Any) => call('describeSelection', [snap1, { selection: v, redrawn: null, current: 'h1' }]);
   const r = pick({
     joints: [{ character: ids.big, joint: 'leftHand' }, { character: ids.man, joint: 'rightUpperArm' }], parts: [{ record: ids.big, part: 'leftClaws' }], props: [ids.tower],
-    shot: ids.cut3, at: 1.2, playing: false, range: [0.5, 1.5], keys: [1.2], view: { camera: { target: [1, 5, 0], yaw: 40, pitch: 10, distance: 20, fov: 40, roll: 0, projection: 'perspective' } }, point: { character: ids.big, joint: 'leftHand', at: [4, 8, 2] },
+    shot: ids.cut3, at: 1.2, playing: false, range: [0.5, 1.5], keys: [{ camera: true, at: [0, 0.7] }, { clip: ids.attack, who: 'picked', at: [1.2], t: [1.2] }], view: { camera: { target: [1, 5, 0], yaw: 40, pitch: 10, distance: 20, fov: 40, roll: 0, projection: 'perspective' } }, point: { character: ids.big, joint: 'leftHand', at: [4, 8, 2] },
   });
-  for (const want of [/The person picked 2 joints and 1 part and 1 prop, at cut s3 "Claw on the crane" t 1\.2 of 2 s \(paused\), range 0\.5\.\.1\.5, keys 1\.2:/, /- c1 leftHand not turned \| at /, /- c2 rightUpperArm bend 130 side 10 \[-130 0 -10\] \| at/, /- part "leftClaws" #4a5157 of c1 "Monster", made by the code of m1, follows leftHand/, /- pr3 model m2 "Crane".*\| world x/, /This cut: The monster reaches up/, /In this cut c1 plays clip k1, and this moment is k1 at 1\.2 s\./, /Last click: on c1 leftHand at 4,8,2/]) assert.match(r.text, want);
+  for (const want of [/The person picked 2 joints and 1 part and 1 prop, at cut s3 "Claw on the crane" t 1\.2 of 2 s \(paused\), range 0\.5\.\.1\.5, keys 0, 0\.7, 1\.2:/, /- at 0: the camera: shot\.set \{\"id\":\"s3\",\"camera\":\{\"t\":0,/, /- at 0\.7: a camera key that is not there now/, /- at 1\.2: a key of k1 at 1\.2 that is not there now/, /- c1 leftHand not turned \| at /, /- c2 rightUpperArm bend 130 side 10 \[-130 0 -10\] \| at/, /- part "leftClaws" #4a5157 of c1 "Monster", made by the code of m1, follows leftHand/, /- pr3 model m2 "Crane".*\| world x/, /This cut: The monster reaches up/, /In this cut c1 plays clip k1, and this moment is k1 at 1\.2 s\./, /Last click: on c1 leftHand at 4,8,2/]) assert.match(r.text, want);
   assert.deepEqual([r.targets.sort(), r.gone], [['c1', 'c2', 'pr3', 's3'], []]);
   // 적어 준 보기를 그대로 넣으면 그림이 된다
   const view = JSON.parse(/with the view (\{.*\})/.exec(r.text)![1]);
@@ -146,7 +146,7 @@ test('사람이 고른 것: 이름과 그때의 값을 지금 상태에서 다�
   assert.deepEqual([gone.targets, gone.gone.sort()], [[], ['c9', 'pr99', 's99']]);
   assert.match(gone.text, /at cut s99, which is gone \(PLAYING/);
   assert.match(pick({ at: 0 }).text, /^The person picked a moment, at the rest pose/);
-  for (const bad of [null, {}, { at: -1 }, { at: 0, props: 'pr1' }, { at: 0, joints: [{ character: 'c1' }] }, { at: 0, range: [2, 1] }, { at: 0, view: { camera: { yaw: 1 } } }, { at: 0, point: { at: [1] } }]) assert.equal(pick(bad as Any).error, 'INVALID_INPUT', JSON.stringify(bad));
+  for (const bad of [null, {}, { at: -1 }, { at: 0, props: 'pr1' }, { at: 0, joints: [{ character: 'c1' }] }, { at: 0, range: [2, 1] }, { at: 0, view: { camera: { yaw: 1 } } }, { at: 0, point: { at: [1] } }, { at: 0, keys: [1.2] }, { at: 0, keys: [{ clip: 'k1', who: 'all', at: [1, 2], t: [1] }] }, { at: 0, keys: [{ clip: 'k1', who: [{ joint: 'neck' }], at: [1], t: [1] }] }, { at: 0, view: { cutFov: 0 } }]) assert.equal(pick(bad as Any).error, 'INVALID_INPUT', JSON.stringify(bad));
   assert.match(SELECTION, /^rawdev\.threejs-storyboard\/selection-1$/);
 });
 

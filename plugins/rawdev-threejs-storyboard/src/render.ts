@@ -139,8 +139,10 @@ function titleText(title: string, w: number, y = 0): string {
   return `<rect x="0" y="${n1(y)}" width="${n1(wide)}" height="${n1(size * 1.6)}" fill="#20242a" fill-opacity="0.72"/><text x="${n1(size * 0.5)}" y="${n1(y + size * 1.15)}" font-family="Arial, sans-serif" font-size="${n1(size)}" fill="#ffffff" xml:space="preserve">${TD.xml(out)}</text>`;
 }
 
-/** 그림 한 장. 칸이 여럿이면 삼각형의 한도를 나누어 쓰고, 그래도 글이 길면 한도를 줄여 다시 그린다. */
-export function draw(look: Look): { svg: string; triangles: number; faces: number } {
+/**
+ * 그림 한 장. 칸이 여럿이면 삼각형의 한도를 나누어 쓰고, 그래도 글이 max 보다 길면 한도를 줄여 tries 번까지 다시 그린다. share 는 처음에 쓸 한도의 몫이다.
+ */
+export function draw(look: Look, { max = MAX_SVG, share = 1, tries = 3 } = {}): { svg: string; triangles: number; faces: number } {
   const rows = Math.ceil(look.cells.length / look.columns);
   const cols = look.columns;
   const gap = look.cells.length > 1 ? 4 : 0;
@@ -170,8 +172,8 @@ export function draw(look: Look): { svg: string; triangles: number; faces: numbe
     const back = look.cells.length > 1 ? '#ffffff' : bg;
     return { svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${total.w}" height="${total.h}" viewBox="0 0 ${total.w} ${total.h}"><rect width="100%" height="100%" fill="${back}"/>${cells.join('')}</svg>`, triangles, faces };
   };
-  let out = render(1);
+  let out = render(share);
   // 넘친 만큼 줄여 다시 그린다. 글의 길이는 삼각형의 수만큼 줄지는 않으므로 조금 더 줄인다
-  for (let k = 1, n = 0; out.svg.length > MAX_SVG && n < 3; n += 1) { k *= Math.min(0.6, MAX_SVG / out.svg.length * 0.8); out = render(k); }
+  for (let k = share, n = 0; out.svg.length > max && n < tries; n += 1) { k *= Math.min(0.6, max / out.svg.length * 0.8); out = render(k); }
   return out;
 }

@@ -4,6 +4,18 @@ A 3D storyboard for AiCommunicator (AIC). It is for drafts, not finished work: w
 
 A personal plugin by rawdev. It is not one of the official AIC plugins and is installed separately from the plugin site. It uses the Three.js library and is not affiliated with the Three.js project.
 
+## Files it makes
+
+The Export button on the screen makes these files and puts them in the work folder. The AI can save HTML, PNG and SVG too when you ask for it.
+
+- MP4: one cut, or all cuts in order. This is the file to give to a video AI.
+- HTML: one page with every cut. It opens in a browser without internet, and each cut can be played and turned. One page can hold 1 MB. In a larger scene the shapes with the most points become plain boxes, and the page and the file name say so.
+- PNG and SVG: a picture of what you see now.
+- GLB: the 3D scene, or only what you picked, for Blender, Unity, Godot and other tools. Light and background color are not in it.
+- BVH: the skeleton and one motion of one character.
+
+After a GLB or BVH is made, a small box on the screen says what is different in the file. It stays until you close it.
+
 ## Code that the AI writes
 
 Shapes that a box or a mannequin cannot show, such as a monster, are made by a short piece of JavaScript that the AI writes.
@@ -17,4 +29,4 @@ You can read the code of a shape at any time: ask the AI, or look at the work da
 
 ## Credits
 
-Three.js 0.187.0, https://threejs.org, Copyright 2010-2026 three.js authors, MIT License. The full text is in `ui/THIRD_PARTY_LICENSES.txt`. This plugin is not affiliated with the Three.js project.
+Three.js 0.187.0, https://threejs.org, Copyright 2010-2026 three.js authors, MIT License. The full text is in `ui/THIRD_PARTY_LICENSES.txt` and in every HTML file the plugin makes. This plugin is not affiliated with the Three.js project.

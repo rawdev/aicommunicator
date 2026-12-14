@@ -6,7 +6,7 @@ import { COLOR, oneLine } from './shape.js';
 
 export class Reject extends Error {
   constructor(
-    readonly code: 'INVALID_INPUT' | 'TARGET_NOT_FOUND' | 'INVALID_STATE' | 'UNSUPPORTED_CAPABILITY',
+    readonly code: 'INVALID_INPUT' | 'TARGET_NOT_FOUND' | 'INVALID_STATE' | 'UNSUPPORTED_CAPABILITY' | 'RESOURCE_LIMIT',
     message: string,
   ) {
     super(message);
