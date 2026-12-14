@@ -2,7 +2,7 @@
   "name": "@aic/plugin-sdk",
   "version": "0.0.1",
   "private": true,
-  "license": "Apache-2.0",
+  "license": "MIT",
   "type": "module",
   "exports": { ".": "./src/index.ts", "./sequence": "./src/sequence.js", "./html-page": "./src/html-page.js", "./html-picture": "./src/html-picture.js", "./html-script": "./src/html-script.js", "./show": "./src/show.js", "./links": "./src/links.js" },
   "dependencies": { "@aic/protocol": "*" }

@@ -2,7 +2,7 @@
   "name": "@aic/plugin-html-design",
   "version": "0.0.1",
   "private": true,
-  "license": "Apache-2.0",
+  "license": "MIT",
   "type": "module",
   "dependencies": { "@aic/plugin-sdk": "*", "@aic/protocol": "*" }
 }

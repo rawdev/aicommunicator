@@ -8,7 +8,7 @@ This plugin was made from the AIC plugin starter template. It has a list screen 
 - `logic.js`: the shape of the records and the operations. The core calls it in the isolated runner.
 - `ui/index.html`: the screen the person sees. It talks to the host screen only through postMessage.
 - `docs/manual.md`: the detailed manual. The person opens it with [Manual] in the plugin window of the AIC screen, and the AI reads it with `read_plugin_manual`. The `manual` field of the manifest points to this file.
-- `LICENSE`: the full text of Apache-2.0. To use another license, change this file and the license field of the manifest together.
+- `LICENSE`: the MIT License. Put the year and your name in its copyright line. To use another license, change this file and the license field of the manifest together.
 
 ## Supported features
 

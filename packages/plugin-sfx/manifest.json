@@ -3,7 +3,7 @@
   "version": "0.2.1",
   "dataVersion": 1,
   "title": "Sound Effects",
-  "license": "Apache-2.0",
+  "license": "MIT",
   "protocol": "0.1",
   "logic": "dist/logic.js",
   "ui": "ui/index.html",

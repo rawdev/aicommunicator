@@ -55,4 +55,4 @@ When the check rules change, the version of this package goes up, and the regist
 
 ## License
 
-Apache-2.0
+MIT

@@ -45,5 +45,5 @@ em dashes. Text that a plugin or the core shows to the AI is in English.
 
 ## License
 
-By contributing, you agree that your contribution is licensed under the Apache License 2.0 for code, and CC BY 4.0
+By contributing, you agree that your contribution is licensed under the MIT License for code, and CC BY 4.0
 for documents and examples, the same as the rest of the repository.

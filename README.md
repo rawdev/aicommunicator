@@ -208,6 +208,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). To report a security problem, do not ope
 
 ## License
 
-The code is licensed under the [Apache License 2.0](LICENSE). Each package has its own `LICENSE` file. Documents and
+The code is licensed under the [MIT License](LICENSE). Each package has its own `LICENSE` file. Documents and
 examples are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Third-party plugins state
 their own license in their manifest.

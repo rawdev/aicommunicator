@@ -44,7 +44,7 @@ test('aic plugin new 는 시작 틀을 복사해 id 와 이름을 바꾸고, 그
   const m = packed.bundle.manifest;
   assert.deepEqual(
     { id: m.id, title: m.title, version: m.version, dataVersion: m.dataVersion, protocol: m.protocol, license: m.license, logic: m.logic, ui: m.ui, manual: m.manual, requires: m.requires },
-    { id: 'rawdev.groceries', title: 'groceries', version: '0.1.0', dataVersion: 1, protocol: PROTOCOL_VERSION, license: 'Apache-2.0', logic: 'logic.js', ui: 'ui/index.html', manual: 'docs/manual.md', requires: { os: 'any', external: [] } },
+    { id: 'rawdev.groceries', title: 'groceries', version: '0.1.0', dataVersion: 1, protocol: PROTOCOL_VERSION, license: 'MIT', logic: 'logic.js', ui: 'ui/index.html', manual: 'docs/manual.md', requires: { os: 'any', external: [] } },
   );
   // 설명서의 첫 줄 제목이 이름으로 바뀐다
   assert.ok(fs.readFileSync(path.join(dir, 'docs', 'manual.md'), 'utf8').startsWith('# groceries manual\n'));

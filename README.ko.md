@@ -203,6 +203,6 @@ Read https://aic.aiakiv.net/create.md and make an AIC plugin by following it. Wh
 
 ## 라이선스
 
-코드는 [Apache License 2.0](LICENSE) 입니다. 패키지마다 `LICENSE` 파일이 있습니다. 문서와 예제는
+코드는 [MIT License](LICENSE) 입니다. 패키지마다 `LICENSE` 파일이 있습니다. 문서와 예제는
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.ko) 입니다. 다른 사람이 만든 플러그인은 자기
 manifest 에 라이선스를 밝힙니다.

@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "The AIC relay of the outside tool example. Not published.",
-  "license": "Apache-2.0",
+  "license": "MIT",
   "type": "module",
   "main": "relay.mjs",
   "engines": {

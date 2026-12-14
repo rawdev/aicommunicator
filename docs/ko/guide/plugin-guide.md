@@ -127,7 +127,7 @@ yourname-checklist/
   "dataVersion": 1,
   "protocol": "0.1",
   "title": "Checklist",
-  "license": "Apache-2.0",
+  "license": "MIT",
   "logic": "logic.js",
   "ui": "ui/index.html",
   "icon": "ui/icon.svg",
@@ -1446,7 +1446,7 @@ record 를 되살리는 되돌리기는 객체가 없는 record 를 만듭니다
 aic plugin new yourname.checklist yourname-checklist
 ```
 
-`aic plugin new <id> [folder] [--title <name>]` 는 시작 틀을 만듭니다. 폴더를 빼면 `./plugin-<id 의 마지막 부분>` 입니다. 틀에는 `manifest.json`, 빌드 없이 쓰는 보통 JavaScript logic 파일 `logic.js`, 화면 `ui/index.html`, 설명서 `docs/manual.md`, `LICENSE`(Apache-2.0 글), `README.md` 가 들어 있습니다. id 의 앞부분은 공유 사이트의 내 계정 이름으로 고릅니다. 사이트에 게시하지 않을 플러그인도 같은 모양이어야 합니다.
+`aic plugin new <id> [folder] [--title <name>]` 는 시작 틀을 만듭니다. 폴더를 빼면 `./plugin-<id 의 마지막 부분>` 입니다. 틀에는 `manifest.json`, 빌드 없이 쓰는 보통 JavaScript logic 파일 `logic.js`, 화면 `ui/index.html`, 설명서 `docs/manual.md`, `LICENSE`(MIT 글), `README.md` 가 들어 있습니다. id 의 앞부분은 공유 사이트의 내 계정 이름으로 고릅니다. 사이트에 게시하지 않을 플러그인도 같은 모양이어야 합니다.
 
 시작 틀은 그대로 설치하면 돌아가는 "목록" 플러그인입니다. 이름이 붙은 줄을 다루고(type 과 `prefix` 는 `item`, 내용은 `{ title, order }`), operation 은 `item.add`, `item.update`, `item.move`, `item.remove` 네 가지입니다. 화면에는 더하기, 고치기, 위아래로 옮기기, 지우기 버튼과 충돌에서 한쪽을 고르는 버튼이 있습니다. 이 틀을 원하는 화면으로 바꿉니다. 명령은 id 를 manifest 의 `id`, `logic.js` 의 `PLUGIN_ID`, 화면의 `<title>`, `README.md` 와 설명서의 첫 줄에 넣습니다. 이름(`title`)은 `--title` 로 준 것을 넣고, 주지 않으면 id 의 마지막 부분을 넣습니다. manifest 의 `protocol` 은 이 명령이 맞춘 코어 프로토콜 버전으로 씁니다. 이름을 바꾸려면 manifest 의 `title` 과 `logic.js` 의 `TITLE` 을 함께 바꿉니다. `logic.js` 맨 위의 `VERSION` 도 manifest 의 `version` 과 함께 올립니다. 폴더가 이미 있고 비어 있지 않으면 명령이 거절합니다.
 

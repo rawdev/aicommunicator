@@ -3,7 +3,7 @@
   "version": "0.0.1",
   "private": true,
   "description": "AI 와 사람이 같은 개념을 그리게 하는 개념 화면 도구",
-  "license": "Apache-2.0",
+  "license": "MIT",
   "type": "module",
   "engines": {
     "node": ">=22.13"

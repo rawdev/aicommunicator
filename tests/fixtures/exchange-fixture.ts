@@ -198,7 +198,7 @@ globalThis.__aicPlugin = {
 };
 `;
 
-const MANIFEST: Manifest = { id: 'aic.ex', version: '0.1.0', dataVersion: 1, title: 'Exchange test', license: 'Apache-2.0', logic: 'logic.js' } as Manifest;
+const MANIFEST: Manifest = { id: 'aic.ex', version: '0.1.0', dataVersion: 1, title: 'Exchange test', license: 'MIT', logic: 'logic.js' } as Manifest;
 
 /** 내보내는 모양이 shape 인 시험 패키지. id 는 aic.ex-<shape> 이다. extra 는 manifest 에 더할 칸(requires 같은 것)이다. */
 export function exchangePlugin(shape: 'tree' | 'graph' | 'list' | 'table' | 'file', opts: { id?: string; badData?: boolean; manifest?: Partial<Manifest> } = {}): LoadedPlugin {

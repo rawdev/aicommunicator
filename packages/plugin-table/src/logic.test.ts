@@ -203,7 +203,7 @@ test('점이 많은 선: 픽셀 열마다 처음, 가장 낮은 값, 가장 높�
 test('manifest, describe, 계약의 나머지 함수', async () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(pluginDir, 'manifest.json'), 'utf8'));
   const d = runner.call(tablePlugin, 'describe', []);
-  assert.deepEqual([manifest.id, manifest.version, manifest.title, manifest.dataVersion, manifest.protocol, manifest.icon, manifest.manual, manifest.logic, manifest.ui, manifest.license], ['aic.table', '0.4.1', 'Table & Chart', 1, '0.1', 'ui/icon.svg', 'docs/manual.md', 'dist/logic.js', 'ui/index.html', 'Apache-2.0']);
+  assert.deepEqual([manifest.id, manifest.version, manifest.title, manifest.dataVersion, manifest.protocol, manifest.icon, manifest.manual, manifest.logic, manifest.ui, manifest.license], ['aic.table', '0.4.1', 'Table & Chart', 1, '0.1', 'ui/icon.svg', 'docs/manual.md', 'dist/logic.js', 'ui/index.html', 'MIT']);
   assert.equal(manifest.workFolder, undefined, '작업 폴더가 없어도 쓴다');
   assert.deepEqual([d.id, d.version, d.title], [manifest.id, manifest.version, manifest.title]);
   assert.equal(manifest.examples.length, 3);

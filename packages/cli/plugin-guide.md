@@ -125,7 +125,7 @@ yourname-checklist/
   "dataVersion": 1,
   "protocol": "0.1",
   "title": "Checklist",
-  "license": "Apache-2.0",
+  "license": "MIT",
   "logic": "logic.js",
   "ui": "ui/index.html",
   "icon": "ui/icon.svg",
@@ -1444,7 +1444,7 @@ The reason: AIC keeps relays on standard input and output so that no other progr
 aic plugin new yourname.checklist yourname-checklist
 ```
 
-`aic plugin new <id> [folder] [--title <name>]` makes a starter template. If you leave out the folder, it is `./plugin-<last part of the id>`. The template contains `manifest.json`, a plain JavaScript logic file `logic.js` used without a build, the screen `ui/index.html`, the manual `docs/manual.md`, `LICENSE` (the Apache-2.0 text) and `README.md`. Choose the first part of the id as your account name on the registry site. Even a plugin you will not publish to the site must have the same shape.
+`aic plugin new <id> [folder] [--title <name>]` makes a starter template. If you leave out the folder, it is `./plugin-<last part of the id>`. The template contains `manifest.json`, a plain JavaScript logic file `logic.js` used without a build, the screen `ui/index.html`, the manual `docs/manual.md`, `LICENSE` (the MIT text) and `README.md`. Choose the first part of the id as your account name on the registry site. Even a plugin you will not publish to the site must have the same shape.
 
 The starter template is a "list" plugin that runs if you install it as it is. It handles named lines (type and `prefix` are `item`, content is `{ title, order }`), and it has four operations: `item.add`, `item.update`, `item.move`, `item.remove`. The screen has buttons to add, edit, move up and down, and remove, plus buttons to choose a side in a conflict. Change this template into the screen you want. The command puts the id into the manifest's `id`, `PLUGIN_ID` in `logic.js`, the screen's `<title>`, and the first line of `README.md` and the manual. It puts the name (`title`) from `--title`, or the last part of the id if you do not give it. It writes the manifest's `protocol` as the core protocol version that the command matches. To change the name, change the manifest's `title` and `TITLE` in `logic.js` together. Also raise `VERSION` at the top of `logic.js` together with the manifest's `version`. If the folder already exists and is not empty, the command refuses.
 

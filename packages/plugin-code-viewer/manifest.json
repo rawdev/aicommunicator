@@ -4,7 +4,7 @@
   "dataVersion": 1,
   "protocol": "0.1",
   "title": "Code Viewer",
-  "license": "Apache-2.0",
+  "license": "MIT",
   "logic": "dist/logic.js",
   "ui": "ui/index.html",
   "icon": "ui/icon.svg",

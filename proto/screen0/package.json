@@ -4,7 +4,7 @@
   "private": true,
   "description": "개념 화면이 사람에게 값이 있는지 시험하는 작은 시제품. 제품 코드가 아니다.",
   "type": "module",
-  "license": "Apache-2.0",
+  "license": "MIT",
   "scripts": {
     "start": "node server.js",
     "test": "node test.js"

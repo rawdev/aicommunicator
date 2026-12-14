@@ -132,7 +132,7 @@ const pkg = {
   name: NAME,
   version: cli.version,
   description: 'A local tool where an AI and a person work while looking at the same concept screen. Start it with the aic command and register the MCP server in your AI chat',
-  license: 'Apache-2.0',
+  license: 'MIT',
   homepage: 'https://aic.aiakiv.net',
   repository: { type: 'git', url: 'git+https://github.com/rawdev/aicommunicator.git', directory: 'packages/cli' },
   bugs: { url: 'https://github.com/rawdev/aicommunicator/issues' },
