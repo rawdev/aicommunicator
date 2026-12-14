@@ -26,6 +26,11 @@ if (out !== path.join(here, 'dist') && fs.existsSync(out) && fs.readdirSync(out)
 // 올리는 명령은 rawdev 가 직접 실행한다: npm publish ./packages/cli/dist (일회용 비밀번호를 묻는다).
 const NAME = 'aicommunicator';
 const cli = read(path.join(here, 'package.json'));
+// MCP 공식 목록에 올리는 server.json. 목록은 npm 패키지의 mcpName 이 그 이름과 같은지 보고, 적힌 버전을 npm 에서 받는다. 어긋난 채로 올리지 않게 멈춘다.
+const server = read(path.join(here, 'server.json'));
+for (const [where, found] of [['version', server.version], ['packages[0].version', server.packages[0].version]]) {
+  if (found !== cli.version) throw new Error(`packages/cli/server.json has ${where} ${found}, but packages/cli/package.json has ${cli.version}. Set both versions in server.json to ${cli.version}`);
+}
 const core = read(path.join(repo, 'packages/core/package.json'));
 const EXTERNAL = ['better-sqlite3', 'pg', '@resvg/resvg-js', 'quickjs-emscripten', '@modelcontextprotocol/sdk', 'zod', 'ws'];
 const dependencies = Object.fromEntries(EXTERNAL.map((name) => [name, core.dependencies[name] ?? cli.dependencies[name]]));
@@ -131,6 +136,7 @@ fs.copyFileSync(path.join(here, 'README.md'), path.join(out, 'README.md'));
 const pkg = {
   name: NAME,
   version: cli.version,
+  mcpName: server.name,
   description: 'A local tool where an AI and a person work while looking at the same concept screen. Start it with the aic command and register the MCP server in your AI chat',
   license: 'MIT',
   homepage: 'https://aic.aiakiv.net',

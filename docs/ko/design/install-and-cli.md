@@ -11,6 +11,7 @@ AIC 는 npm 패키지 `aicommunicator` 하나로 설치하고, 그 안의 `aic` 
 - **MySQL 과 SQL Server 드라이버.** 그대로 의존에 두면 설치 크기가 66MB 늘어나므로 `drivers/mysql2.cjs`, `drivers/mssql.cjs` 한 파일씩으로 묶어 넣는다. 그래서 SQL Server 의 Azure 로그인은 빠지고 SQL 로그인만 된다([999 3.3절](../history/999_decisions.md), [032 45절](../history/032_common_protocol_detail_design.md)).
 - **함께 드는 것.** `bin/aic.js`, 호스트 화면(`host-ui/`), 플러그인(`plugins/plugin-*/`), 외부 연결 도구의 JSON Schema(`schema/`), 드라이버, `README.md`, `LICENSE` 다. 플러그인은 저장소의 `packages/plugin-*` 가운데 manifest 와 빌드가 있는 것이 모두 들고, 각 플러그인의 manifest, 빌드된 논리, `ui/`, `LICENSE`, 설명서와 예제 파일만 담는다. rawdev 가 만든 `aic.` 플러그인이 여기에 든다([999 4.2절](../history/999_decisions.md)).
 - **올리기.** `packages/cli/package.json` 에는 실수로 올라가지 않게 `"private": true` 가 있고, rawdev 가 `packages/cli/dist` 에서 `npm publish` 로 올린다.
+- **MCP 공식 목록.** [registry.modelcontextprotocol.io](https://registry.modelcontextprotocol.io) 에는 `packages/cli/server.json` 을 올린다. 거기 적힌 명령은 `npx aicommunicator bridge` 이고, bridge 가 꺼진 코어를 켜므로 먼저 설치하거나 켤 것이 없다. `build.mjs` 는 이 파일의 이름을 설치 패키지의 `mcpName` 에 넣고(목록이 npm 패키지의 주인을 이것으로 확인한다), 버전이 `packages/cli/package.json` 과 다르면 멈춘다. 그래서 버전을 올릴 때 `server.json` 의 두 곳(`version`, `packages[0].version`)도 함께 올린다. 목록은 새 npm 버전을 스스로 따라오지 않으므로, npm 게시가 끝난 뒤 rawdev 가 `packages/cli` 에서 `mcp-publisher publish` 를 실행한다.
 
 ## 2. CLI 와 MCP 의 역할
 

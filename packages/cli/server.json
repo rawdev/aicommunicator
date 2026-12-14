@@ -1,0 +1,26 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.rawdev/aicommunicator",
+  "title": "AiCommunicator (AIC)",
+  "description": "A screen you share with your AI: make plans, slides and images, and point at the part to change.",
+  "repository": {
+    "url": "https://github.com/rawdev/aicommunicator",
+    "source": "github",
+    "subfolder": "packages/cli"
+  },
+  "websiteUrl": "https://aic.aiakiv.net",
+  "icons": [
+    { "src": "https://aic.aiakiv.net/static/apple-touch-icon.png", "mimeType": "image/png", "sizes": ["180x180"] }
+  ],
+  "version": "1.18.3",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "aicommunicator",
+      "version": "1.18.3",
+      "runtimeHint": "npx",
+      "transport": { "type": "stdio" },
+      "packageArguments": [{ "type": "positional", "value": "bridge" }]
+    }
+  ]
+}
