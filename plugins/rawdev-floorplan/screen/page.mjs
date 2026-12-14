@@ -1,0 +1,52 @@
+// 사람의 화면(ui/index.html)의 글을 만든다. build.mjs 가 파일로 쓰고, 시험(src/screen.test.ts)이 같은 것을 만들어 규칙을 본다.
+// 화면은 샌드박스 안에서 열려 다른 파일을 불러오지 못하므로(CSP) 필요한 것을 모두 안에 둔다:
+// 줄인 Three.js 의 부분(screen/three.js)과 화면 코드(screen/main.js)다. 고르기, 그리기, 검사는 논리와 같은 src/*.ts 를 쓴다.
+import { build } from 'esbuild';
+import fs from 'node:fs';
+import path from 'node:path';
+
+/** 이미 화면에 넣은 Three.js(T3)를 다시 넣지 않고 그 이름을 쓰게 한다. 논리 파일은 화면에 들어가지 않는다 */
+const shared = {
+  name: 'shared',
+  setup(b) {
+    b.onResolve({ filter: /\/three\.js$/ }, () => ({ path: 'three.js', namespace: 'shared' }));
+    b.onLoad({ filter: /.*/, namespace: 'shared' }, () => ({ contents: 'module.exports = T3;', loader: 'js' }));
+    b.onResolve({ filter: /\/(logic|ops|model)\.ts$/ }, (a) => ({ errors: [{ text: `The screen must not include ${a.path}` }] }));
+  },
+};
+
+/** root 는 플러그인 폴더다. */
+export async function buildPage(root) {
+  const read = (file) => fs.readFileSync(path.join(root, file), 'utf8').replaceAll('\r\n', '\n');
+  const bundle = async (entry, options) => {
+    const { outputFiles } = await build({
+      entryPoints: [path.join(root, entry)], absWorkingDir: root, bundle: true, write: false, format: 'iife', target: 'es2022', platform: 'browser', charset: 'utf8', legalComments: 'none', logLevel: 'warning', ...options,
+    });
+    return outputFiles[0].text.trim();
+  };
+  const three = JSON.parse(read('node_modules/three/package.json'));
+  const licenses = read('ui/THIRD_PARTY_LICENSES.txt');
+  const copyright = /Copyright © [^\n]*three\.js authors/.exec(licenses)?.[0];
+  if (!copyright || !licenses.includes(three.version)) throw new Error(`ui/THIRD_PARTY_LICENSES.txt does not hold the copyright line of three.js ${three.version}`);
+  const credits = [
+    '<!--',
+    '  Floor Plan, a personal plugin by rawdev. MIT License.',
+    `  This file contains parts of Three.js ${three.version} (npm package "three"). ${copyright}. MIT License.`,
+    '  The full license text is in THIRD_PARTY_LICENSES.txt next to this file.',
+    '-->',
+  ].join('\n');
+  const pieces = {
+    '<!--CREDITS-->': credits,
+    '/*STYLE*/': read('screen/style.css').trim(),
+    '/*THREE*/': await bundle('screen/three.js', { globalName: 'T3', minify: true }),
+    '/*SCREEN*/': await bundle('screen/main.js', { plugins: [shared] }),
+  };
+  let page = read('screen/page.html');
+  for (const [mark, text] of Object.entries(pieces)) {
+    // 스크립트 안에 이 글자들이 있으면 브라우저가 그곳에서 스크립트를 끝내거나 다르게 읽는다
+    if (mark !== '<!--CREDITS-->' && /<\/(script|style)|<!--/i.test(text)) throw new Error(`${mark} holds text that would end its block early`);
+    if (page.split(mark).length !== 2) throw new Error(`screen/page.html must have ${mark} once`);
+    page = page.replace(mark, () => text);
+  }
+  return page;
+}

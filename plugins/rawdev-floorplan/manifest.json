@@ -1,0 +1,26 @@
+{
+  "id": "rawdev.floorplan",
+  "version": "0.1.0",
+  "dataVersion": 1,
+  "title": "Floor Plan",
+  "license": "MIT",
+  "protocol": "0.1",
+  "logic": "dist/logic.js",
+  "ui": "ui/index.html",
+  "icon": "ui/icon.svg",
+  "about": "A floor plan for talking about a layout, not a finished drawing. The AI draws the rooms, walls, doors and furniture from what you tell it. You see them from above or in 3D, pick a wall, a door, an item, a room or an empty place, and say what should change. The AI moves that wall, and the rooms on both sides, the doors and the furniture follow. The screen marks what needs a look, such as a door that hits a desk or a way that is too narrow. These marks only compare sizes. They are not a check of building codes, structure or fire safety, so ask an architect before you build. Save it as SVG, PNG or HTML, or as a project file for openPlan3D. A personal plugin by rawdev. It is not one of the official AIC plugins. Uses three.js (MIT License).",
+  "requires": {
+    "os": "any",
+    "external": []
+  },
+  "examples": [
+    {
+      "ask": "Draw a two floor house of about 130 m² with three bedrooms. The kitchen is open to the living room",
+      "does": "The AI draws both floors with doors, windows and furniture. You look at them from above and in 3D."
+    },
+    {
+      "ask": "Move this wall 40 cm to the kitchen side",
+      "does": "You pick the wall and say it. The AI moves it, and the rooms on both sides, the doors and the sofa follow."
+    }
+  ]
+}
