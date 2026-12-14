@@ -1,0 +1,75 @@
+:root {
+  color-scheme: light;
+  --bg: #f5f5f2; --panel: #ffffff; --text: #1f2328; --muted: #5f6771; --line: #dcdfe3; --field: #cfd4da; --soft: #f0f1f3; --accent: #1f6a8c; --accent-text: #ffffff; --del: #a8321f; --add: #1d7a46; --shadow: 0 2px 10px rgba(0, 0, 0, .13);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #191b1e; --panel: #22252a; --text: #e6e8eb; --muted: #a0a8b2; --line: #383d44; --field: #4a5058; --soft: #2b2f35; --accent: #7cc0dd; --accent-text: #10222b; --del: #f1a597; --add: #7bd6a0; --shadow: 0 2px 10px rgba(0, 0, 0, .5);
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+body { margin: 0; padding: 9px; display: flex; flex-direction: column; gap: 7px; overflow: hidden; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, sans-serif; }
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:disabled, input:disabled { cursor: default; opacity: .5; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+button svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+
+/* 위 줄: 말하는 칸과 아이콘. 높이가 늘 같아 고르기 전후로 악보가 움직이지 않는다 */
+#top { flex: none; display: flex; align-items: flex-end; gap: 12px; }
+#talk { flex: 1; min-width: 0; height: 56px; display: flex; flex-direction: column; justify-content: space-between; }
+#talk p { margin: 0; font-size: 13px; height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#talk p.hint { color: var(--muted); }
+#talk .sent { color: var(--add); }
+#talk .line { display: flex; gap: 6px; }
+#talk input { flex: 1; min-width: 0; height: 32px; padding: 0 8px; border: 1px solid var(--field); border-radius: 5px; background: var(--panel); }
+.send { border: 0; border-radius: 5px; padding: 0 16px; background: var(--accent); color: var(--accent-text); }
+#tools { flex: none; display: flex; gap: 5px; }
+#tools select { height: 32px; padding: 0 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+.ic { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+.ic[aria-pressed="true"], .ic[aria-expanded="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+#menu { position: absolute; right: 9px; top: 70px; z-index: 6; min-width: 220px; max-width: 320px; padding: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); }
+#menu button { display: block; width: 100%; padding: 6px 10px; border: 0; border-radius: 5px; background: none; text-align: left; }
+#menu button:not(:disabled):hover { background: var(--soft); }
+#menu label { display: flex; align-items: center; gap: 8px; padding: 6px 10px; }
+#menu p { margin: 4px 10px; color: var(--muted); font-size: 12px; }
+
+/* 악보. 검은 음표를 쓰므로 종이는 어두운 모드에서도 희다 */
+#scene { position: relative; flex: 1 1 0; min-height: 120px; border: 1px solid var(--line); border-radius: 8px; overflow: auto; outline: none; background: #ffffff; }
+#paper { position: relative; margin: 0 auto; user-select: none; -webkit-user-select: none; touch-action: pan-x pan-y; cursor: default; color: #111; }
+#sheet, #sheet svg { display: block; }
+#marks, #over { position: absolute; inset: 0; pointer-events: none; }
+#over { z-index: 2; }
+.cell { position: absolute; border-radius: 4px; }
+.cell.sel { background: rgba(31, 106, 140, .14); }
+.cell.new { background: rgba(242, 183, 5, .3); animation: fade 4s forwards; }
+.cell.ai { background: rgba(194, 37, 92, .1); box-shadow: 0 0 0 2px #c2255c; }
+@keyframes fade { 60% { opacity: 1; } to { opacity: 0; } }
+#sheet .sel, #sheet .sel * { fill: #0b6fa4; }
+#sheet .play, #sheet .play * { fill: #d1342f; }
+.num { position: absolute; pointer-events: auto; height: 18px; min-width: 18px; padding: 0 4px; border: 0; border-radius: 4px; background: #eef1f3; color: #4d5965; font-size: 11px; line-height: 18px; text-align: center; }
+.num:hover { background: #cfe3ec; }
+.num[aria-pressed="true"] { background: #1f6a8c; color: #fff; }
+.lk { position: absolute; pointer-events: auto; display: inline-flex; align-items: center; justify-content: center; gap: 2px; height: 18px; min-width: 20px; padding: 0 3px; border: 1px solid #d9c27a; border-radius: 4px; background: #fff3cf; color: #5d4a0a; font-size: 11px; line-height: 1; }
+.lk svg { width: 12px; height: 12px; }
+.lk[aria-expanded="true"] { background: #1f6a8c; border-color: #1f6a8c; color: #fff; }
+#band { position: absolute; border: 1px solid #1f6a8c; background: rgba(31, 106, 140, .12); }
+#none { position: absolute; inset: 0; margin: 0; display: flex; align-items: center; justify-content: center; padding: 24px; text-align: center; font-size: 16px; color: #5f6771; }
+
+#linked { position: absolute; left: 18px; bottom: 18px; z-index: 5; width: min(420px, calc(100% - 36px)); max-height: 60%; overflow: auto; padding: 8px 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); font-size: 13px; }
+#linked h2 { margin: 0 0 4px; font-size: 13px; }
+#making, #toast { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 7; max-width: calc(100% - 40px); padding: 7px 12px; border-radius: 7px; font-size: 13px; overflow-wrap: anywhere; }
+#making { background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow); }
+#toast { background: var(--text); color: var(--bg); }
+#toast.bad { background: var(--del); }
+#problem { position: absolute; left: 18px; bottom: 18px; z-index: 4; max-width: 70%; margin: 0; padding: 6px 10px; border-radius: 6px; background: var(--panel); border: 1px solid var(--del); color: var(--del); font-size: 13px; }
+
+@media (max-width: 720px) {
+  #top { flex-direction: column; align-items: stretch; }
+  #talk { flex: none; }
+  #menu { top: 112px; }
+}
+@media (prefers-reduced-motion: reduce) { .cell.new { animation-timing-function: step-end; } }

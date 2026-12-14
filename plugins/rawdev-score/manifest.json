@@ -1,0 +1,26 @@
+{
+  "id": "rawdev.score",
+  "version": "0.1.0",
+  "dataVersion": 1,
+  "title": "Sheet Music",
+  "license": "MIT",
+  "protocol": "0.1",
+  "logic": "dist/logic.js",
+  "ui": "ui/index.html",
+  "icon": "ui/icon.svg",
+  "about": "Sheet music for drafts, not finished scores. The AI writes the music and you see it as notes on staves, listen to it, pick a note, a bar or a range, and say what should change. The AI then changes only those bars. Save it as ABC, MIDI, WAV, MusicXML, SVG or PNG and finish it in another program. The sound is simple and made on the screen, not a real instrument. A personal plugin by rawdev. It is not one of the official AIC plugins. Uses abcjs (MIT License).",
+  "requires": {
+    "os": "any",
+    "external": []
+  },
+  "examples": [
+    {
+      "ask": "I want a calm piano piece, 16 bars, for the scene where the hero comes home",
+      "does": "The AI writes both hands and you see the notes. You play it and hear it."
+    },
+    {
+      "ask": "I want the left hand simpler here",
+      "does": "You pick the bars and say it. The AI changes only the left hand of those bars."
+    }
+  ]
+}
