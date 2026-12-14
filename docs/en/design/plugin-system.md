@@ -86,7 +86,18 @@ Plugin logic runs inside QuickJS (`quickjs-emscripten` 0.32.0), a JavaScript run
 | Stack | 1MB | `RESOURCE_LIMIT` |
 | Returned value (JSON text) | 8MB | `RESOURCE_LIMIT` |
 | All operation processing for one request | 10 seconds | `RESOURCE_LIMIT` |
-| Output text passed to an operation | 1MB (UTF-8) | Rejected before calling |
+| Text of an AI-written result handed to an operation (`ctx.artifact`) | 1MB (UTF-8) | Rejected before calling |
+
+**Three ways data moves.** They have different limits. The 1MB in the last row belongs only to the second way (rawdev 2026-12-15, [999 section 3.4](../history/999_decisions.md)).
+
+| Way | How the data moves | Limit | When to use it |
+| --- | --- | --- | --- |
+| Exchange between screens: `export_data`, `import_data` ([draft_plugin_exchange.md](../history/draft_plugin_exchange.md) sections 6 and 14) | As a data file, by its id. Files of the work go by file id, and no bytes are copied | No size limit of its own. A file of the work can be up to 1GB (SVG 10MB). Only the runner limits above apply to each call, so large data is exported with a narrower `scope` and imported in parts (1,000 items or 2MB is suggested). JSON that the AI writes in the argument (`data_json`) is up to 1MB; JSON in a file (`data_file`) is not limited this way | Data of one screen for another screen, of any size |
+| Handing over a result: `artifact: { id, keys }` of `apply_operation`, `ctx.artifact` ([memos-and-files.md](memos-and-files.md) section 7) | As text, inside the argument of the plugin call | 1MB in total (`MAX_HANDED_TEXT_BYTES`). Split it with `keys` | Only text of an AI-written result that a plugin takes into its records |
+| Saving an output: `renderOutput`, `save_output` (section 7) | The plugin returns the text. The core puts in files of the work and fixed files of the package | 8MB for the returned text, 100MB for the finished HTML or SVG | A file for the person |
+
+- Large data between screens goes the first way, by file ids. It never goes through `artifact`.
+- The plugin guide compares only the first and the third way (section 3.2 there), because a plugin developer chooses between those two. The core checks the second one before it calls the plugin, and the AI splits the text.
 
 - If a function throws an error, the request is rejected with `PLUGIN_FAILURE`. An expected rejection is not thrown; it is returned in the shape `{ error, summary }`.
 - The core uses the sha256 of the logic file as that plugin's fingerprint (section 11). Whether the optional functions (`describeSelection`, `renderOutput`, `readContent`, `exportData`, `importData`) exist is actually checked only once per fingerprint (`PluginRunner.has`).
@@ -170,9 +181,10 @@ This is how the person saves the screen's current look as a file. When the scree
 
 - It saves only when `base` equals the current base (otherwise `STALE_BASE`), because the saved file must match the screen the person saw.
 - Formats are `html`, `svg` and `png`. The plugin does not make `png`; the core draws the plugin's svg with resvg. Size is either `scale` (1, 2, 4, 8) or `size` (long side 16 to 4096 pixels). The background is not filled, so it is transparent. An SVG that points to outside files is not drawn, because resvg reads files on this computer when an image is given as a path. With some SVGs resvg stops the whole process, so each image is drawn in a separately launched process, and if it crashes or takes more than 60 seconds only that request is rejected with `renderer_crashed`.
-- Rejections: an unknown format or no `renderOutput` (`UNSUPPORTED_CAPABILITY`), a media type that differs from the format (`PLUGIN_FAILURE`), data with no content (`INVALID_STATE`), text over 1MB (`RESOURCE_LIMIT`), a PNG over 72MB (`RESOURCE_LIMIT`). On rejection nothing is kept.
+- Rejections: an unknown format or no `renderOutput` (`UNSUPPORTED_CAPABILITY`), a media type that differs from the format (`PLUGIN_FAILURE`), data with no content (`INVALID_STATE`), a returned value over 8MB or a finished HTML or SVG over 100MB (`RESOURCE_LIMIT`), a PNG over 72MB (`RESOURCE_LIMIT`), a fixed file of the package that cannot be put in (`PLUGIN_FAILURE`). On rejection nothing is kept. Up to AIC 1.18.4, text over 1MB was rejected too (rawdev 2026-12-15).
 - The plugin screen's sandbox has no `allow-downloads`, so it cannot download by itself. After saving, the host gets it with `GET .../outputs/:id/file` and downloads it, and keeps it in the "Saved files" list of the outputs tab. The response carries `content-disposition: attachment` and `default-src 'none'; sandbox`, so nothing runs even if the browser opens it.
 - For output that points to work files, the core merges in the originals when saving. The editing screen uses reduced images, and the saved output contains the originals ([999 section 3.4](../history/999_decisions.md)).
+- A large fixed script, such as a 3D engine, stays in a file of the package (`ui/viewer.js`) instead of the logic file. `renderOutput` and `renderPart` name it with `{ key, bundle }` in `assets`, and the core puts its text in when it saves the HTML ([memos-and-files.md section 8 item 11](memos-and-files.md)).
 - Saved HTML and SVG open in the browser without the isolation of the AIC screen. That is why the registry site's security check guide says to look at `renderOutput` first ([registry.md](registry.md)).
 
 ## 8. How the AI reads a screen

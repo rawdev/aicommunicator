@@ -84,7 +84,18 @@ yourname-checklist/
 | 스택 | 1MB | `RESOURCE_LIMIT` |
 | 돌려주는 값(JSON 글) | 8MB | `RESOURCE_LIMIT` |
 | 요청 하나의 조작 처리 전체 | 10초 | `RESOURCE_LIMIT` |
-| 조작에 건네는 결과물 글 | 1MB(UTF-8) | 부르기 전에 거절 |
+| 조작에 건네는 AI 결과물의 글(`ctx.artifact`) | 1MB(UTF-8) | 부르기 전에 거절 |
+
+**데이터가 움직이는 세 방법.** 한도가 저마다 다르다. 마지막 줄의 1MB 는 둘째 방법에만 있다(rawdev 2026-12-15, [999 3.4절](../history/999_decisions.md)).
+
+| 방법 | 데이터가 움직이는 모양 | 한도 | 쓰는 때 |
+| --- | --- | --- | --- |
+| 화면 사이의 교환: `export_data`, `import_data`([draft_plugin_exchange.md](../history/draft_plugin_exchange.md) 6절, 14절) | 데이터 파일을 id 로 넘긴다. 작업의 파일은 파일 id 로 가고 바이트를 복사하지 않는다 | 따로 둔 크기 한도가 없다. 작업의 파일 하나는 1GB(SVG 는 10MB)까지다. 부를 때마다 위의 실행기 한도만 있으므로 큰 데이터는 `scope` 를 좁혀 내보내고 나눠 들인다(1,000 항목이나 2MB 를 권한다). AI 가 인자에 직접 쓰는 JSON(`data_json`)만 1MB 까지이고, 파일의 JSON(`data_file`)에는 이 한도가 없다 | 한 화면의 데이터를 다른 화면에 줄 때. 크기와 상관없다 |
+| 결과물 건네기: `apply_operation` 의 `artifact: { id, keys }`, `ctx.artifact`([memos-and-files.md](memos-and-files.md) 7절) | 플러그인을 부르는 인자 안의 글로 간다 | 합해서 1MB(`MAX_HANDED_TEXT_BYTES`). `keys` 로 나눈다 | 플러그인이 자기 record 로 들이는 AI 결과물의 글에만 쓴다 |
+| 출력의 저장: `renderOutput`, `save_output`(7절) | 플러그인이 글을 돌려주고, 작업의 파일과 패키지의 고정 파일은 코어가 넣는다 | 돌려주는 글은 8MB, 완성된 HTML 이나 SVG 는 100MB | 사람이 가질 파일 |
+
+- 화면 사이의 큰 데이터는 첫째 방법으로, 파일 id 로 간다. `artifact` 로는 보내지 않는다.
+- 플러그인 지침서(3.2절)는 첫째와 셋째만 견준다. 플러그인을 만드는 쪽이 고르는 것이 그 둘이기 때문이다. 둘째는 코어가 플러그인을 부르기 전에 보고 AI 가 나눈다.
 
 - 함수가 오류를 던지면 그 요청은 `PLUGIN_FAILURE` 로 거절된다. 예상한 거절은 던지지 않고 `{ error, summary }` 모양으로 돌려준다.
 - 코어는 논리 파일의 sha256 을 그 플러그인의 지문으로 쓴다(11절). 선택 함수(`describeSelection`, `renderOutput`, `readContent`, `exportData`, `importData`)가 있는지는 지문마다 한 번만 실제로 본다(`PluginRunner.has`).
@@ -168,9 +179,10 @@ default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-s
 
 - `base` 가 지금 기준과 같을 때만 저장한다(아니면 `STALE_BASE`). 저장한 파일이 사람이 본 화면과 같아야 하기 때문이다.
 - 형식은 `html`, `svg`, `png` 다. `png` 는 플러그인이 만들지 않고, 코어가 플러그인의 svg 를 resvg 로 그린다. 크기는 `scale`(1, 2, 4, 8) 이나 `size`(긴 변 16에서 4096 픽셀) 가운데 하나다. 배경은 칠하지 않아 투명하다. 바깥 파일을 가리키는 SVG 는 그리지 않는다. resvg 는 경로로 적힌 그림이면 이 컴퓨터의 파일을 읽기 때문이다. 어떤 SVG 에서는 resvg 가 프로세스째 멈추므로 그림 하나마다 따로 띄운 프로세스에서 그리고, 꺼지거나 60초를 넘기면 그 요청만 `renderer_crashed` 로 거절한다.
-- 거절: 모르는 형식이나 `renderOutput` 이 없음(`UNSUPPORTED_CAPABILITY`), 형식과 다른 media type(`PLUGIN_FAILURE`), 내용이 없는 자료(`INVALID_STATE`), 1MB 를 넘는 글(`RESOURCE_LIMIT`), 72MB 를 넘는 PNG(`RESOURCE_LIMIT`). 거절하면 아무것도 남지 않는다.
+- 거절: 모르는 형식이나 `renderOutput` 이 없음(`UNSUPPORTED_CAPABILITY`), 형식과 다른 media type(`PLUGIN_FAILURE`), 내용이 없는 자료(`INVALID_STATE`), 8MB 를 넘는 돌려주는 값이나 100MB 를 넘는 완성된 HTML 과 SVG(`RESOURCE_LIMIT`), 72MB 를 넘는 PNG(`RESOURCE_LIMIT`), 넣을 수 없는 패키지의 고정 파일(`PLUGIN_FAILURE`). 거절하면 아무것도 남지 않는다. 1.18.4 까지의 AIC 는 1MB 를 넘는 글도 거절했다(rawdev 2026-12-15).
 - 플러그인 화면은 sandbox 에 `allow-downloads` 가 없어 스스로 내려받지 못한다. 호스트가 저장한 뒤 `GET .../outputs/:id/file` 로 받아 내려받고, 결과물 탭의 "저장한 파일" 목록에 남긴다. 응답은 `content-disposition: attachment` 와 `default-src 'none'; sandbox` 를 붙여 브라우저가 열어도 아무것도 실행하지 않는다.
 - 작업 파일을 가리키는 출력은 저장할 때 코어가 원본을 합친다. 편집 화면은 줄인 그림을 쓰고 저장한 결과물에는 원본이 들어간다([999 3.4절](../history/999_decisions.md)).
+- 3D 엔진처럼 큰 고정 스크립트는 논리 파일이 아니라 패키지의 파일(`ui/viewer.js`)로 둔다. `renderOutput` 과 `renderPart` 가 `assets` 의 `{ key, bundle }` 로 가리키면 코어가 HTML 을 저장할 때 그 글을 넣는다([memos-and-files.md 8절 11번](memos-and-files.md)).
 - 저장한 HTML 과 SVG 는 AIC 화면의 격리 없이 브라우저에서 열린다. 그래서 등록 사이트의 보안 검사 지침은 `renderOutput` 을 가장 먼저 보라고 한다([registry.md](registry.md)).
 
 ## 8. AI 가 화면을 읽는 방법

@@ -408,10 +408,13 @@ function groupText(g: { group: RecordId; name: string; created: ChangeRow | null
 }
 
 /**
- * 조작에 건네는 결과물 구간 글의 UTF-8 바이트 합의 기본 한도(033 4.1절 "크기"). 격리 실행기의 한도에는 입력 크기 검사가
- * 없으므로 플러그인을 부르기 전에 코어가 본다.
+ * AI 가 쓴 결과물의 구간 글을 조작에 건넬 때(apply_operation 의 artifact, ctx.artifact) 그 UTF-8 바이트 합의 기본 한도(033 4.1절 "크기").
+ * 그 글은 플러그인을 부르는 인자로 들어가는데 격리 실행기의 한도에는 입력 크기 검사가 없으므로 플러그인을 부르기 전에 코어가 본다.
+ * 데이터가 움직이는 다른 두 방법은 이 한도를 쓰지 않는다(rawdev 2026-12-15). 화면 사이의 데이터(export_data, import_data)는 데이터 파일과 작업 파일의
+ * id 로 움직이므로 크기 한도가 없고 부를 때마다의 실행기 한도만 있다(exchange/exchange.ts). 출력의 저장(renderOutput, save_output)은 플러그인이 낸
+ * 글이라 인자로 들어가지 않으며, 돌려주는 값의 한도(8MB)와 합친 파일의 한도(MAX_MERGED_HTML_BYTES)만 있다(concept/concept.ts 의 writeOutput).
  */
-export const MAX_ARTIFACT_BYTES = 1024 * 1024;
+export const MAX_HANDED_TEXT_BYTES = 1024 * 1024;
 
 /**
  * 작업 파일의 한도(rawdev 2026-11-25 "권유대로 해", "지금처럼 나누는 것으로 해"). 파일 하나는 maxBytes(1GB, 가져오기로 올리는 파일의 한도와
@@ -488,8 +491,8 @@ export class Engine {
   cursorLog: (line: string) => void = () => {};
   /** 원격 참여자가 처음 요청한 작업에 갈래를 만든 것(joinWork). 작업마다 참여자다. 코어의 메모리에만 둔다. */
   private readonly joined = new Map<string, Set<ParticipantId>>();
-  /** 조작에 건네는 결과물 구간 글의 UTF-8 바이트 합의 한도(033 4.1절). */
-  maxArtifactBytes = MAX_ARTIFACT_BYTES;
+  /** 조작에 건네는 결과물 구간 글의 UTF-8 바이트 합의 한도(033 4.1절). 저장하는 출력과 화면 사이의 데이터에는 쓰지 않는다. */
+  maxHandedTextBytes = MAX_HANDED_TEXT_BYTES;
   /** 작업 파일의 한도. 시험은 10MB 짜리 파일 없이 큰 파일을 보려고 largeBytes 와 maxBytes 를 낮춘다. */
   fileLimits: FileLimits = { ...FILE_LIMITS };
   /**
@@ -1041,14 +1044,14 @@ export class Engine {
     const sections = artifactSections((await tx.blob(a.digest)) ?? '', a.mapping, req.keys ?? null);
     const sizes = sections.map((s) => ({ key: s.key, bytes: Buffer.byteLength(s.text, 'utf8') }));
     const total = sizes.reduce((sum, s) => sum + s.bytes, 0);
-    if (total > this.maxArtifactBytes) {
-      const details = { limit: this.maxArtifactBytes, total, sections: sizes };
-      const alone = sizes.filter((s) => s.bytes > this.maxArtifactBytes);
+    if (total > this.maxHandedTextBytes) {
+      const details = { limit: this.maxHandedTextBytes, total, sections: sizes };
+      const alone = sizes.filter((s) => s.bytes > this.maxHandedTextBytes);
       // 한 구간만으로 넘으면 나눠 보내도 건넬 수 없으므로 나누라고 하지 않는다.
       if (alone.length > 0) {
         throw new AicError(
           'RESOURCE_LIMIT',
-          `Sections ${alone.map((s) => `${s.key} (${s.bytes} bytes)`).join(', ')} of output ${a.id} are over the limit of ${this.maxArtifactBytes} bytes (UTF-8) for handing over one section alone. These sections cannot be handed over even if split with keys`,
+          `Sections ${alone.map((s) => `${s.key} (${s.bytes} bytes)`).join(', ')} of output ${a.id} are over the limit of ${this.maxHandedTextBytes} bytes (UTF-8) for handing over one section alone. These sections cannot be handed over even if split with keys`,
           'artifact_section_too_large',
           undefined,
           details,
@@ -1056,7 +1059,7 @@ export class Engine {
       }
       throw new AicError(
         'RESOURCE_LIMIT',
-        `The section text to hand over from output ${a.id} is ${total} bytes (UTF-8), over the limit of ${this.maxArtifactBytes} bytes. Narrow the scope with keys and send it in parts`,
+        `The section text to hand over from output ${a.id} is ${total} bytes (UTF-8), over the limit of ${this.maxHandedTextBytes} bytes. Narrow the scope with keys and send it in parts`,
         'artifact_too_large',
         undefined,
         details,

@@ -302,12 +302,23 @@ logic 파일은 **스크립트 파일 하나**입니다. 모듈이 아니므로 
 | 스택 | 1MB | `RESOURCE_LIMIT` |
 | 돌려주는 값(JSON 글) | 8MB | `RESOURCE_LIMIT` |
 | 요청 하나의 operation 처리 전체 | 10초 | `RESOURCE_LIMIT` |
-| operation 에 넘기는 결과물 글 | 1MB (UTF-8) | 코어가 부르기 전에 거절합니다 |
 
 - **부를 때마다 새 실행 환경입니다.** 코어는 함수를 부를 때마다 logic 파일을 새로 실행하고 끝나면 버립니다. 전역 변수에 넣은 값은 다음 호출까지 남지 않습니다. 캐시나 카운터를 전역에 두지 않습니다. 필요한 상태는 모두 record 에 둡니다. 하나 다른 것은 `extractRefs` 입니다. 코어가 여러 record 를 한 실행 환경에서 차례로 부를 수 있어서(3.6절), 전역 변수에 남긴 값이 다음 호출에 보일 수 있습니다.
 - `Date` 는 빠져 있고 `Math.random()` 은 오류를 냅니다. 이것들을 쓰면 그 호출은 `PLUGIN_FAILURE` 로 실패합니다. `fetch`, `require`, `setTimeout` 도 없습니다.
 - 함수가 오류를 던지면 코어는 요청을 `PLUGIN_FAILURE` 로 거절합니다. 예상한 거절은 던지지 않습니다. 3.5절의 실패 모양으로 돌려줍니다.
 - 코어는 logic 파일의 sha256 을 지문으로 씁니다. 버전을 바꾸지 않고 logic 파일을 고치면 알림이 나옵니다(5절).
+
+**큰 데이터를 다루는 방법.** 표의 8MB 는 한 번에 돌려주는 값의 한도입니다. 파일은 코어가 id 로 옮기고 대신 넣어 주므로, 큰 데이터를 이 안에 담지 않아도 됩니다. 경우는 둘입니다.
+
+| 하려는 일 | 데이터가 움직이는 방법 | 한도 |
+| --- | --- | --- |
+| 화면을 파일로 저장하기: `renderOutput`(3.6절) | 나는 글을 돌려줍니다. `assets` 에 이름만 적은 것, 곧 작업의 파일(`{ key, file }`)과 내 패키지의 고정 스크립트(`{ key, bundle }`)는 코어가 넣습니다 | 돌려주는 글은 8MB, 완성된 파일은 100MB 입니다. 코어가 넣는 것은 8MB 에 들어가지 않습니다 |
+| 다른 화면에 데이터 주기: `exportData` 와 `importData`(3.12절) | 나는 AIC 의 모양 하나로 데이터를 돌려주고, AI 는 데이터 id 로 넘깁니다. 작업의 파일은 파일 id 로 가고 바이트를 복사하지 않습니다 | 한 번에 돌려주는 값은 8MB 이고, 더 큰 데이터는 나누어 보냅니다. 데이터 전체의 한도는 없습니다. 작업의 파일 하나는 1GB(SVG 그림은 10MB)까지입니다 |
+
+- 그림, 소리, 모델 같은 큰 데이터는 작업의 파일로 둡니다(3.9절). record 에는 파일 id 만, 결과물에는 `asset:<key>` 만 넣습니다. 그 바이트나 base64 를 record 나 돌려주는 글에 넣지 않습니다.
+- 3D 엔진처럼 큰 고정 스크립트는 `ui/` 에 두고 `bundle` 로 가리킵니다(3.6절). 그러면 logic 파일에도 들어가지 않습니다.
+- 다른 화면에 줄 데이터는 `exportData` 와 `importData` 로 줍니다. 큰 데이터는 나누어 주고, 파일은 파일 id 로 줍니다.
+- 1.18.4 까지의 AIC 는 1MB 를 넘는 HTML 이나 SVG 결과물을 거절합니다.
 
 ### 3.3 Record 와 상태
 
@@ -516,8 +527,13 @@ interface SelectionCandidates { candidates: Array<{ id: string; label: string; w
   - 플러그인이 걸러 내는 것: 값입니다. 없는 대상에는 `{ error: "TARGET_NOT_FOUND", summary }` 를 돌려줍니다. 종류나 범위가 틀리면 `{ error: "INVALID_INPUT", summary }` 를 돌려줍니다. 함께 쓸 수 없는 필드 조합도 거절합니다. `summary` 에는 무엇이 틀렸고 어떤 값이면 되는지를 씁니다. **모르는 값을 무시하고 전체 그림을 만들지 않습니다.** 그러면 AI 는 부분을 보았다고 믿게 됩니다.
   - 필드 이름은 플러그인이 고르지만, 같은 뜻에는 같은 이름을 씁니다: `piece`(넷으로 나눈 조각의 id), `region`(`{ x, y, w, h }`), `time`(초), `node`(record id), `depth`(단계 수).
 - svg 를 만들면 플러그인이 PNG 를 만들 필요는 없습니다. 코어가 svg 를 그려 PNG 로 저장하고(그러면 `capabilities().output` 에 `"png"` 도 나옵니다), AI 는 `read_image` 로 같은 그림을 이미지 내용으로 받습니다. 바깥 이미지는 `data:` 주소로 그림 안에 넣습니다. 파일 경로나 인터넷 주소를 가리키는 `<image>` 가 있으면 코어는 PNG 를 만들지 않습니다. 바탕을 칠하지 않으면 PNG 의 빈 곳은 투명합니다.
-- **결과물 안의 작업 파일.** `renderOutput` 은 `content` 의 어느 곳에 무엇이 필요한지 알려 주는 목록 `assets` 도 돌려줄 수 있습니다. `{ key, present }` 항목은 전과 같습니다. 플러그인이 그 키에 필요한 것을 가졌는지 알립니다. `{ key, file: "file-3" }` 항목은 작업의 파일(3.9절)을 가리킵니다. 그 파일은 내 인스턴스의 record 가 가리키는 파일(record 내용 안의 글 값 전체가 그 id 인 것)이어야 합니다. 다른 인스턴스만 가리키는 파일처럼 그 밖의 파일을 가리키면, 저장, PNG, `read_image` 모두 재료가 없는 것으로 보고 거절합니다. 파일이 들어갈 곳에는 `content` 에 `asset:<key>` 라는 글을 넣고, 파일의 바이트를 `content` 에 넣지 않습니다. 코어는 내 글을 그대로 두고(여전히 1MB 까지), 저장한 파일을 읽을 때 파일을 넣습니다. 모든 `asset:<key>` 를 원본의 `data:` 주소로, 파일의 미디어 형식과 함께 바꿉니다. 사람이 큰 그림의 원본을 지웠으면 코어는 줄인 그림을 넣고 사람에게 알립니다. 둘 다 없는 파일이면 없는 것으로 보고 저장을 거절합니다. 키는 글자, 숫자, `_`, `-` 로 된 100자까지의 글입니다. 합친 HTML 이나 SVG 파일이 100MB 를 넘으면 거절합니다. 브라우저가 그보다 큰 페이지를 안정적으로 열지 못하기 때문입니다.
+- **결과물 안의 작업 파일.** `renderOutput` 은 `content` 의 어느 곳에 무엇이 필요한지 알려 주는 목록 `assets` 도 돌려줄 수 있습니다. `{ key, present }` 항목은 전과 같습니다. 플러그인이 그 키에 필요한 것을 가졌는지 알립니다. `{ key, file: "file-3" }` 항목은 작업의 파일(3.9절)을 가리킵니다. 그 파일은 내 인스턴스의 record 가 가리키는 파일(record 내용 안의 글 값 전체가 그 id 인 것)이어야 합니다. 다른 인스턴스만 가리키는 파일처럼 그 밖의 파일을 가리키면, 저장, PNG, `read_image` 모두 재료가 없는 것으로 보고 거절합니다. 파일이 들어갈 곳에는 `content` 에 `asset:<key>` 라는 글을 넣고, 파일의 바이트를 `content` 에 넣지 않습니다. 코어는 내 글을 그대로 두고, 저장한 파일을 읽을 때 파일을 넣습니다. 모든 `asset:<key>` 를 원본의 `data:` 주소로, 파일의 미디어 형식과 함께 바꿉니다. 사람이 큰 그림의 원본을 지웠으면 코어는 줄인 그림을 넣고 사람에게 알립니다. 둘 다 없는 파일이면 없는 것으로 보고 저장을 거절합니다. 키는 글자, 숫자, `_`, `-` 로 된 100자까지의 글입니다. 합친 HTML 이나 SVG 파일이 100MB 를 넘으면 거절합니다. 브라우저가 그보다 큰 페이지를 안정적으로 열지 못하기 때문입니다.
 - **`asset:<key>` 를 넣는 곳.** 코어는 그 글이 어디에 있든 바꾸며, 어디에 넣었는지 확인하지 않습니다. 결과가 코드를 실행할 수 없는 곳에만 넣습니다. 그림은 `<img src="asset:key">`(거기 넣은 SVG 그림은 스크립트를 실행하지 않습니다)나 CSS 의 `url(asset:key)` 에 넣습니다. 그림이 아닌 파일은 `<script src>`, `<iframe src>`, `<object>`, `<embed>` 에 절대 넣지 않고, `data:text/html` 이 될 수 있는 경우 `<a href>` 에도 넣지 않습니다.
+- **HTML 결과물 안의 내 패키지 고정 스크립트(`bundle`).** 큰 고정 스크립트는 logic 파일에 넣지 않아도 됩니다. 패키지의 `ui/` 바로 아래에 `.js` 파일로 두고, `assets` 에 `{ key: "viewer", bundle: "ui/viewer.js" }` 항목을 돌려줍니다. `content` 에는 `<script>asset:viewer</script>` 를 꼭 한 번 씁니다. `htmlPage` 에 `script: 'asset:viewer'` 와 그 파일의 sha256 을 `hash` 로 주면 그렇게 써 줍니다(3.11절에 예가 있습니다). 결과물을 저장할 때 코어가 파일을 읽어 그 한 곳에 글을 넣습니다. 작업의 글에 든 `asset:viewer` 는 그대로 둡니다. 나중에 플러그인을 업데이트하거나 지워도 저장한 파일은 바뀌지 않습니다.
+  - `"html"` 결과물에서만 됩니다. svg 결과물이나 `readContent` 에 `bundle` 항목을 넣으면 거절합니다.
+  - 코어는 다음 경우에 까닭을 알리고 `PLUGIN_FAILURE` 로 저장을 거절합니다. 경로가 `ui/` 바로 아래의 `.js` 파일이 아니거나 파일이 없을 때, 파일이 UTF-8 이 아니거나 줄 끝이 CR 이거나 `</script`, `<script`, `<!--` 또는 같은 결과물의 작업 파일 키가 붙은 `asset:` 이 들어 있을 때, 같은 키가 두 번 있을 때, 넣을 곳이 없거나 두 번 있을 때, 페이지에 Content-Security-Policy 가 없거나 그 안에 파일의 sha256 이 없을 때입니다. 마지막 것은 파일과 logic 이 서로 다른 빌드라는 뜻입니다.
+  - 파일은 빌드할 때 정해진 고정 코드입니다. 작업의 글을 그 안에 절대 쓰지 않습니다. 파일의 크기는 패키지 크기(8.3절)에 들어갑니다.
+  - 1.18.4 다음 버전의 AIC 가 필요합니다. 그보다 앞선 AIC 는 이런 결과물을 저장하지 않고 거절합니다. manifest 에는 AIC 버전을 적는 필드가 없으므로, 플러그인에 필요한 버전을 설명서와 `README.md` 에 적습니다.
 
 **선택 함수 `renderPart`**
 
@@ -526,11 +542,12 @@ interface SelectionCandidates { candidates: Array<{ id: string; label: string; w
 - `part.plugin` 은 내 플러그인 id 여야 하고 `hash` 는 `script` 의 sha256 이어야 합니다. 코어가 sha256 을 스스로 재어 보고, 둘 중 하나라도 틀리면 쪽을 거절합니다. 쪽에는 플러그인 id 마다 스크립트와 CSS 가 하나씩 들어가므로 `"html"` 출력과 같은 고정 스크립트와 CSS 를 씁니다.
 - 마크업 안의 id 가 같은 쪽에 든 같은 플러그인의 다른 부분과 겹치면 안 됩니다. `instance` 는 내 화면의 id 이므로 이것으로 서로 다른 id 를 만들 수 있습니다(예: 애니메이션의 `p4-ball`).
 - `renderPart` 가 없어도 `renderOutput` 이 svg 를 내는 화면은 확대하고 옮기는 그림으로 들어갑니다(`html-picture.js`, 3.11절). 그 svg 안의 작업 파일(`asset:<key>`)도 보입니다. 코어가 svg 를 퍼센트로 적은 `data:` 주소로 쓰고, 내려받을 때 키를 채웁니다. 둘 다 없는 화면은 쪽에 넣을 수 없고, AI 에게 넣을 수 있는 화면을 알려 줍니다.
+- 고정 스크립트가 크면 내 패키지의 파일로 둡니다. `htmlPart` 에 `script: 'asset:viewer'` 와 그 파일의 sha256 을 주고, `part` 와 함께 `assets: [{ key: "viewer", bundle: "ui/viewer.js" }]` 를 돌려줍니다. 규칙은 위의 `bundle` 과 같습니다. 여기에는 `bundle` 항목만 쓸 수 있고 작업의 파일은 쓸 수 없습니다.
 - `renderPart` 는 형식이 아닙니다. `capabilities().output` 과 `saveOutput` 은 바뀌지 않습니다.
 
 **다른 화면을 담는 쪽(`screens` 와 `page`)**
 
-`"html"` 출력에 작업의 다른 화면을 담을 수 있는 플러그인은 `content` 와 함께 `screens: [{ key, instance }]` 와 `page: { title, lang?, meta?, css?, csp?, body, script?, hash? }` 를 돌려줍니다. `body` 는 마크업 글과 자리 `{ screen: key }` 를 섞은 목록이고, 밝힌 key 는 꼭 한 번씩 나옵니다. 그러면 코어가 화면마다 그리고(`renderPart`, 또는 그림), `htmlPage` 로 엮어 `content` 대신 저장합니다. 쪽의 글에는 `<script` 가 없어야 하고, 엮은 파일에서는 부분의 고정 스크립트만 돕니다. 쪽 전체를 다루는 고정 스크립트(예: 발표 자료의 페이지 이동)가 있으면 빌드 때 만든 그 글과 sha256 을 `page.script` 와 `page.hash` 로 함께 줍니다. 코어가 sha256 을 다시 재어 CSP 에 더합니다. 지금은 HTML 디자인과 HTML 슬라이드 플러그인이 이렇게 합니다(032 30절 15번).
+`"html"` 출력에 작업의 다른 화면을 담을 수 있는 플러그인은 `content` 와 함께 `screens: [{ key, instance }]` 와 `page: { title, lang?, meta?, css?, csp?, body, script?, hash? }` 를 돌려줍니다. `body` 는 마크업 글과 자리 `{ screen: key }` 를 섞은 목록이고, 밝힌 key 는 꼭 한 번씩 나옵니다. 그러면 코어가 화면마다 그리고(`renderPart`, 또는 그림), `htmlPage` 로 엮어 `content` 대신 저장합니다. 쪽의 글에는 `<script` 가 없어야 하고, 엮은 파일에서는 부분의 고정 스크립트만 돕니다. 쪽 전체를 다루는 고정 스크립트(예: 발표 자료의 페이지 이동)가 있으면 빌드 때 만든 그 글과 sha256 을 `page.script` 와 `page.hash` 로 함께 줍니다. 코어가 sha256 을 다시 재어 CSP 에 더합니다. 지금은 HTML 디자인과 HTML 슬라이드 플러그인이 이렇게 합니다(032 30절 15번). `htmlPage` 의 `script` 처럼 `page.script` 도 `asset:<key>` 로 주고 `assets` 에 그 키의 `bundle` 항목을 줄 수 있습니다.
 
 **선택 함수 `readContent`**
 
@@ -553,7 +570,7 @@ type ReadContentResult = { parts: Part[]; assets?: Array<{ key: string; file: st
 
 **선택 함수 `exportData` 와 `importData`**
 
-`exportData(state, { scope })` 는 화면의 데이터를 AIC 의 다섯 모양 가운데 하나로 내놓고, `importData(state, { data, instructions }, ctx)` 는 그런 데이터를 이 화면의 변경으로 바꿉니다. 내 화면이 받는 필드와 파일을 정확히 밝히면, AI 가 데이터를 그것으로 바꾸는 지시를 쓰고 코어가 바꾸어 견주므로, `importData` 는 내가 밝힌 것에 맞는 데이터와 `place`, `options` 만 받습니다. 이 둘이 있으면 AI 가 `export_data` 와 `import_data` 로 같은 작업의 한 화면에서 다른 화면으로 데이터를 옮깁니다. 모양과 받는 규정, 지시, 코어가 대신 하는 일은 3.12절에 있습니다.
+`exportData(state, { scope })` 는 화면의 데이터를 AIC 의 다섯 모양 가운데 하나로 내놓고, `importData(state, { data, instructions }, ctx)` 는 그런 데이터를 이 화면의 변경으로 바꿉니다. 내 화면이 받는 필드와 파일을 정확히 밝히면, AI 가 데이터를 그것으로 바꾸는 지시를 쓰고 코어가 바꾸어 견주므로, `importData` 는 내가 밝힌 것에 맞는 데이터와 `place`, `options` 만 받습니다. 이 둘이 있으면 AI 가 `export_data` 와 `import_data` 로 같은 작업의 한 화면에서 다른 화면으로 데이터를 옮깁니다. 모양과 받는 규정, 지시, 코어가 대신 하는 일은 3.12절에 있습니다. 큰 데이터는 3.2절의 "큰 데이터를 다루는 방법" 을 봅니다.
 
 ### 3.7 AI 가 플러그인을 읽는 방법
 
@@ -807,6 +824,28 @@ writeHtmlScript('src/viewer-source.js', {
 
 `writeHtmlScript` 는 글이 바뀐 때만 쓰고 시각을 넣지 않으므로, 같은 원본이면 같은 파일이 나옵니다. 시험에서는 같은 목록으로 `makeHtmlScript` 를 불러 그 `source` 를 파일과 견줍니다. 그러면 빌드를 잊었을 때 시험이 실패합니다.
 
+**큰 스크립트를 따로 된 파일로 두기.** 3D 엔진이 들어 있는 것처럼 스크립트가 크면 그 글을 logic 에 넣지 않습니다. `ui/viewer.js` 로 빌드하고 logic 에는 그 sha256 만 줍니다. 파일은 결과물을 저장할 때 코어가 넣습니다(3.6절의 `bundle`, 필요한 AIC 버전도 거기에 있습니다).
+
+```js
+// build.mjs. logic 을 묶기 전에 둡니다. 여기서는 esbuild 가 보기를 만듭니다. 위의 makeHtmlScript 도 script 와 hash 를 줍니다
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import { buildSync } from 'esbuild';
+buildSync({ entryPoints: ['src/viewer.js'], bundle: true, minify: true, format: 'iife', outfile: 'ui/viewer.js' });
+const hash = createHash('sha256').update(fs.readFileSync('ui/viewer.js')).digest('base64');
+fs.writeFileSync('src/viewer-hash.js', `export const VIEWER_SHA256 = '${hash}';\n`);
+```
+
+```js
+// logic 안
+const part = htmlPart({ plugin: 'your.plugin', label, content, data, script: 'asset:viewer', hash: VIEWER_SHA256 });
+return { ok: true, mediaType: 'text/html; charset=utf-8', fileName: `${title}.html`,
+  content: htmlPage({ title, fill: true, body: [part] }),
+  assets: [{ key: 'viewer', bundle: 'ui/viewer.js' }] };
+```
+
+코어가 파일과 logic 안의 sha256 을 견주므로 둘을 언제나 함께 빌드합니다. `ui/viewer.js` 를 git 에 둔다면 git 이 줄 끝을 바꾸지 않도록 `.gitattributes` 에 `ui/viewer.js -text` 줄을 넣습니다.
+
 **브라우저 쪽.** 내 표시 줄 사이의 보기는 부분 하나를 켜는 함수입니다.
 
 ```js
@@ -940,7 +979,7 @@ data: {
 
 **그림과 파일.** AI 가 `picture` 로 내보낸 그림은 `file` 이 이미 채워진 `file` 항목으로 옵니다. 코어가 보통의 규칙(10MB 까지는 AIC 안, 그보다 크면 작업 폴더의 내 화면 폴더)대로 내 화면의 작업 파일로 넣었고, 줄이지 않았습니다. 미리보기에서는 `file` 이 자리를 맡은 id 이고 그 사실은 `state.files` 에 있습니다. 이미 있는 작업 파일을 가리키는 항목은 그 id 그대로이고 바이트는 읽지 않습니다.
 
-**한도.** `exportData` 와 `importData` 는 `plan` 과 같은 실행기에서 돕니다(2초, 64MB, 돌려주는 값 8MB, 요청 하나에 10초). 한 부분이 넘으면 AI 가 `part_too_large` 를 받고 `select` 로 나눕니다. 내보내기의 설명은 이미 1,000 항목이나 2MB 쯤의 부분을 권합니다.
+**한도.** `exportData` 와 `importData` 는 `plan` 과 같은 실행기에서 돕니다(2초, 64MB, 돌려주는 값 8MB, 요청 하나에 10초). 한 부분이 넘으면 AI 가 `part_too_large` 를 받고 `select` 로 나눕니다. 내보내기의 설명은 이미 1,000 항목이나 2MB 쯤의 부분을 권합니다. `exportData` 가 돌려주는 값이 8MB 를 넘으면 AI 가 `export_too_large` 를 받고 더 좁은 `scope` 로 내보냅니다. 데이터 전체의 한도는 없고, 작업의 파일은 크기와 상관없이 id 로 갑니다. 그러니 큰 데이터는 되도록 작업의 파일로 돌려줍니다(표의 `rowsFile`, 파일 항목의 `file`). 3.2절의 "큰 데이터를 다루는 방법" 이 이것과 저장한 결과물을 견주어 보여 줍니다.
 
 ## 4. 화면 계약
 
@@ -1006,7 +1045,7 @@ default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-s
 | `shareSelection` | `{ base, role?, said?, payload, records }` | `{ ok, selection }`. `role` 은 `"change"`(바꿀 곳) 또는 `"reference"`(참고할 곳)입니다. 이 값은 사람이 아니라 화면이 정합니다. `"change"` 를 보내고, `"reference"` 는 그것이 참고 자료라는 것을 아는 화면만 보냅니다. 0.3.0 부터의 호스트는 `role` 이 없으면 `"change"` 로 읽고, 그보다 오래된 호스트는 호출을 거절하므로 계속 보냅니다. `base` 는 이 화면이 `rendered` 로 알린 revision 이어야 합니다 |
 | `setPick` | `{ base, payload, records }` 또는 `null` | `{ ok }`. 사람이 고르기만 하고 아직 보내지 않은 것입니다. 모양은 `role` 과 `said` 가 없는 `shareSelection` 입니다. `null` 이면 지웁니다 |
 | `reportMeasurement` | `{ selection, payload }` | `{ ok }`. `payload.rev` 는 이 화면이 그렸다고 알린 revision 입니다 |
-| `saveOutput` | `{ base, format, scale?, size?, view? }` | `{ ok, output, artifact, fileName, width?, height?, path?, savedTo? }` 또는 `{ ok: false, cancelled: true }`. 결과물은 AIC 가 지닙니다(10MB 를 넘는 결과물, 곧 큰 PNG 만 대신 작업 폴더에 씁니다). 작업 폴더가 있는 코어에서는 그다음 호스트가 파일을 내려받는 대신 작업 폴더 안의 이 화면의 폴더(`aic-screens/<plugin id>/<instance id>/`)에 씁니다. 답에는 `savedTo: "folder"`, `path`(작업 폴더 안의 경로), `fileName`(거기에 쓴 이름이며, 사람이 같은 이름의 파일을 바꿨으면 ` (2)` 로 끝날 수 있습니다)이 들어 있습니다. 같은 내용을 다시 저장하면 AIC 자신이 앞서 쓴 사본 위에 쓰므로 사본이 쌓이지 않습니다. 폴더가 아직 정해지지 않았으면 호스트가 먼저 사람에게 폴더를 고르게 합니다. 사람이 그 대화 상자를 닫으면 아무것도 저장하지 않고 답은 `{ ok: false, cancelled: true, summary }` 입니다. `cancelled` 를 확인하고 오류로 보이지 않습니다. 호스트가 이미 사람에게 알립니다. 사람의 컴퓨터에서의 전체 경로는 호스트의 상태 줄에만 보이고 화면에는 주지 않습니다. 작업 폴더가 없는 코어에서는 호스트 창이 파일을 내려받고 답에 `savedTo: "download"` 가 들어 있습니다. 결과물은 지녔지만 폴더에 쓰지 못했으면 답은 `savedTo` 없이 그대로 `ok` 이고, 호스트가 사람에게 알립니다. `scale`(1, 2, 4, 8)과 `size`(가장 긴 변의 픽셀, 16에서 4096) 가운데 하나를 `format: "png"` 일 때만 줍니다. SVG 의 원래 크기라면 둘 다 뺍니다. `view` 는 `read_image` 와 같은 보기 객체입니다(`describe()` 의 `views` 에 선언한 필드만, 4,096 바이트까지). 파일 이름은 `view` 가 있든 없든 `renderOutput` 이 돌려주는 `fileName` 입니다. 코어는 거기에 아무것도 덧붙이지 않습니다. 저장할 때마다 새 결과물이 되므로 보기로 저장한 것이 다른 저장을 대신하는 일은 없습니다. 틀린 `view` 는 `{ ok: false, error, summary }` 로 거절하고 아무것도 저장하지 않습니다 |
+| `saveOutput` | `{ base, format, scale?, size?, view? }` | `{ ok, output, artifact, fileName, width?, height?, path?, savedTo? }` 또는 `{ ok: false, cancelled: true }`. 결과물은 AIC 가 지닙니다(큰 PNG 나 큰 스크립트가 든 페이지처럼 10MB 를 넘는 결과물만 대신 작업 폴더에 씁니다). 작업 폴더가 있는 코어에서는 그다음 호스트가 파일을 내려받는 대신 작업 폴더 안의 이 화면의 폴더(`aic-screens/<plugin id>/<instance id>/`)에 씁니다. 답에는 `savedTo: "folder"`, `path`(작업 폴더 안의 경로), `fileName`(거기에 쓴 이름이며, 사람이 같은 이름의 파일을 바꿨으면 ` (2)` 로 끝날 수 있습니다)이 들어 있습니다. 같은 내용을 다시 저장하면 AIC 자신이 앞서 쓴 사본 위에 쓰므로 사본이 쌓이지 않습니다. 폴더가 아직 정해지지 않았으면 호스트가 먼저 사람에게 폴더를 고르게 합니다. 사람이 그 대화 상자를 닫으면 아무것도 저장하지 않고 답은 `{ ok: false, cancelled: true, summary }` 입니다. `cancelled` 를 확인하고 오류로 보이지 않습니다. 호스트가 이미 사람에게 알립니다. 사람의 컴퓨터에서의 전체 경로는 호스트의 상태 줄에만 보이고 화면에는 주지 않습니다. 작업 폴더가 없는 코어에서는 호스트 창이 파일을 내려받고 답에 `savedTo: "download"` 가 들어 있습니다. 결과물은 지녔지만 폴더에 쓰지 못했으면 답은 `savedTo` 없이 그대로 `ok` 이고, 호스트가 사람에게 알립니다. `scale`(1, 2, 4, 8)과 `size`(가장 긴 변의 픽셀, 16에서 4096) 가운데 하나를 `format: "png"` 일 때만 줍니다. SVG 의 원래 크기라면 둘 다 뺍니다. `view` 는 `read_image` 와 같은 보기 객체입니다(`describe()` 의 `views` 에 선언한 필드만, 4,096 바이트까지). 파일 이름은 `view` 가 있든 없든 `renderOutput` 이 돌려주는 `fileName` 입니다. 코어는 거기에 아무것도 덧붙이지 않습니다. 저장할 때마다 새 결과물이 되므로 보기로 저장한 것이 다른 저장을 대신하는 일은 없습니다. 틀린 `view` 는 `{ ok: false, error, summary }` 로 거절하고 아무것도 저장하지 않습니다 |
 | `pickFile` | `{ accept? }` | `{ ok: true, file: { id, kind, mediaType, bytes, fileName, large, width?, height?, reduced, location, path? } }`, `{ ok: false, cancelled: true }`, 또는 `{ ok: false, error, summary }`. 호스트가 파일 고르기 창을 열고 파일을 올립니다. 화면은 바이트에 닿지 않습니다. `accept` 는 고르기 창을 거르기만 합니다. 종류(`"image"`, `"text"`, `"other"`)나 미디어 형식의 목록입니다. 코어는 사람이 고른 것을 무엇이든 받으므로 쓰기 전에 `kind` 를 확인합니다. `reduced` 는 `"image"`, `"text"`, `null` 가운데 하나입니다(3.9절) |
 | `addFile` | `{ name?, data }` | `pickFile` 과 같은 답입니다. 사람이 화면에 끌어다 놓거나 붙여 넣은 파일처럼 화면이 이미 가진 바이트를 더합니다. `data` 는 `Blob`(`File` 도 Blob 입니다), `ArrayBuffer`, 또는 `Uint8Array` 같은 형식 배열이며, 그 밖의 것은 오류입니다. `name` 은 보일 이름입니다. 빼면 `File` 의 이름을 쓰고, 그것도 없으면 `"file"` 을 씁니다. 호스트는 `pickFile` 과 같이 한도를 확인하고 large 파일이면 사람에게 묻습니다. `capabilities().files.addFile` 이 `true` 일 때만 씁니다. 오래된 호스트는 답하지 않습니다 |
 | `undo` | 없음 | 호스트의 되돌리기 버튼처럼 이 화면에서 사람이 한 마지막 변경을 되돌립니다(4.8절). 답은 코어의 응답입니다: `{ ok: true, revision, kind, step, canUndo, canRedo, undo, redo, ... }` 또는 `{ ok: false, error, reason, summary }`. 호스트는 거절을 상태 줄에 보입니다. `null` 은 되돌리기나 다시 하기를 이미 보내는 중이라는 뜻입니다 |
@@ -1633,6 +1672,8 @@ aic plugin publish yourname-checklist
 - [ ] 앞선 버전이 만든 record 도 읽습니다.
 - [ ] 작업의 파일을 쓴다면: record 에는 파일 id(`"file-3"`)만 글 값 전체로 들어 있고, 바이트나 `data:` 주소는 절대 들어 있지 않습니다(3.9절).
 - [ ] 파일을 쓴다면: AI 는 파일을 직접 읽지 않으므로, `project` 가 파일마다 AI 에게 필요한 것(이름, 종류, 글이라면 그 내용)을 알려 줍니다.
+- [ ] 그림, 소리, 모델 같은 큰 데이터가 작업의 파일로 있습니다. 그 바이트나 base64 가 record 나 돌려주는 글에 들어 있지 않습니다(3.2절, "큰 데이터를 다루는 방법").
+- [ ] `bundle` 을 쓴다면: `ui/` 의 파일과 logic 안의 sha256 이 같은 빌드의 것이고, 파일에 작업의 글이 없으며, 설명서에 필요한 AIC 버전이 적혀 있습니다(3.6절).
 - [ ] `renderOutput` 이 파일을 쓴다면: 곳마다 `asset:<key>` 이고 `assets` 에 `{ key, file }` 이 있으며, 키는 아무것도 실행될 수 없는 곳(`<img src>` 의 그림, 또는 CSS `url()`)에만 넣고, `<script src>`, `<iframe src>`, `<object>`, `<embed>`, `data:text/html` 을 열 수 있는 링크에는 절대 넣지 않습니다.
 - [ ] `renderPart` 를 더했다면: `part.plugin` 이 내 플러그인 id 이고, `hash` 가 `script` 의 sha256 이며, 스크립트와 CSS 가 `"html"` 출력의 것과 같고, 마크업의 id 가 `instance` 마다 다릅니다.
 - [ ] `readContent` 가 있다면: 부분마다 그 종류의 필드만 있고, file 부분은 내 record 가 가리키는 파일만 가리키며, 사람이 화면에 넣지 않은 것은 답에 들어 있지 않습니다(3.6절).
@@ -1694,7 +1735,7 @@ aic plugin inspect yourname.checklist-0.1.0.tgz
 - **작업의 파일.** AI 는 파일을 직접 읽지 않습니다. `readContent` 의 부분, `renderOutput` 의 asset, `downloadFile` 에서 코어는 인스턴스의 지금 record 가 가리키지 않는 파일을 거절합니다. 사람이 `pickFile` 로 고른 파일은 호스트가 올리고, 화면은 그 바이트에 닿지 않습니다.
 - **패키지.** 8.3절에 적은 파일만 담습니다. 링크, 폴더 밖을 가리키는 경로, 똑같은 경로 두 개는 거절합니다. `aic plugin inspect` 는 아무것도 쓰기 전에 이것을 확인합니다.
 
-코어가 확인하지 않는 것: `renderOutput` 이 돌려주는 HTML 과 SVG 는 그대로 보관되며, 코어는 `asset:<key>` 를 어디에 넣었는지 확인하지 않습니다(3.6절). 코어는 플러그인이 AI 에게 주는 글의 뜻도 확인하지 않습니다. 검토할 것은 주로 이것들입니다.
+코어가 확인하지 않는 것: `renderOutput` 이 돌려주는 HTML 과 SVG 는 그대로 보관되며, 코어는 `asset:<key>` 를 어디에 넣었는지 확인하지 않습니다(3.6절). `bundle` 로 가리킨 패키지의 스크립트는 sha256 만 확인하고 무엇을 하는지는 확인하지 않습니다. 코어는 플러그인이 AI 에게 주는 글의 뜻도 확인하지 않습니다. 검토할 것은 주로 이것들입니다.
 
 ### 10.3 확인할 것(위험이 큰 순서)
 
@@ -1708,7 +1749,7 @@ aic plugin inspect yourname.checklist-0.1.0.tgz
 - 코드를 실행할 수 있는 곳에 넣은 `asset:<key>`. 그림은 `<img src>` 나 CSS `url()` 에만 넣습니다(3.6절).
 - 이스케이프 없이 결과물에 닿는 record 글. record 글은 사람, AI, 다른 사람들이 쓰고, 작업은 공유되고 가져와집니다. record 안의 글이 저장한 파일에 `<script>` 를 넣을 수 있다면, 만든 사람에게 나쁜 뜻이 없었더라도 발견한 문제입니다. 글과 속성 값에서 `<`, `>`, `&`, 따옴표가 이스케이프되는지 확인합니다.
 
-어떤 화면은 스크립트가 있는 페이지를 만들려고 만든 것입니다. 예를 들어 페이지를 넘기는 슬라이드 묶음입니다. 그런 경우 스크립트가 그 일만 하고 바깥에서 아무것도 불러오지 않는지 확인합니다.
+어떤 화면은 스크립트가 있는 페이지를 만들려고 만든 것입니다. 예를 들어 페이지를 넘기는 슬라이드 묶음입니다. 그런 경우 스크립트가 그 일만 하고 바깥에서 아무것도 불러오지 않는지 확인합니다. `assets` 에 `bundle` 항목이 있으면 `ui/` 의 그 파일이 저장한 페이지의 스크립트로 들어가므로 그 파일도 읽습니다.
 
 **2. `readContent`.** AI 가 `read_content` 로 무엇을 읽을지 정합니다. 코어가 이미 어떤 record 도 가리키지 않는 파일을 거절하므로, 부분들이 무엇을 말하는지를 봅니다. 부분에는 사람이 화면에 넣은 것만 들어 있어야 합니다. 사람이 쓴 적 없는 고정된 글, 화면이 보이지 않는 부분, 사람이 더한 파일의 내용이라고 밝히지 않고 파일에서 옮겨 온 글을 찾습니다(3.9절).
 

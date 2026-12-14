@@ -1551,7 +1551,8 @@ async function writeSource(s: MergeSource, file: string, cap: number): Promise<b
 
 /**
  * 합친 출력 파일의 크기를 쓰기 전에 셈한다(rawdev 2026-11-25 "html은 최대 크기 제약을 둬"). 한도(MAX_MERGED_HTML_BYTES)를 넘으면 크기, 한도,
- * 가장 큰 파일들을 적어 거절한다. 브라우저가 그보다 큰 쪽을 제대로 열지 못하기 때문에 둔 한도다. HTML 과 SVG 모두 같다.
+ * 가장 큰 파일들을 적어 거절한다. 브라우저가 그보다 큰 쪽을 제대로 열지 못하기 때문에 둔 한도다. HTML 과 SVG 모두 같다. 합칠 파일이 없는 출력도
+ * 빈 sources 로 이 함수를 지난다. 저장하는 출력 글의 한도는 이것뿐이다(rawdev 2026-12-15).
  */
 export function checkMergedSize(text: string, sources: ReadonlyMap<string, FileSource | null>): number {
   const size = mergedBytes(text, sources);
@@ -1559,7 +1560,7 @@ export function checkMergedSize(text: string, sources: ReadonlyMap<string, FileS
   const biggest = [...new Map([...sources.values()].flatMap((s) => (s ? [[s.file, s] as const] : []))).values()].sort((a, b) => b.bytes - a.bytes).slice(0, 3);
   throw new AicError(
     'RESOURCE_LIMIT',
-    `The output with merged files is ${sizeText(size)} (${size} bytes), over the limit of ${sizeText(MAX_MERGED_HTML_BYTES)}, so it was not made. The limit exists because browsers do not open a page larger than this reliably. Large files: ${biggest.map((s) => `${s.file} ${s.fileName} (${sizeText(s.bytes)})`).join(', ')}`,
+    `The output ${biggest.length ? 'with merged files ' : ''}is ${sizeText(size)} (${size} bytes), over the limit of ${sizeText(MAX_MERGED_HTML_BYTES)}, so it was not made. The limit exists because browsers do not open a page larger than this reliably${biggest.length ? `. Large files: ${biggest.map((s) => `${s.file} ${s.fileName} (${sizeText(s.bytes)})`).join(', ')}` : ''}`,
     'merged_too_large',
     undefined,
     { bytes: size, limit: MAX_MERGED_HTML_BYTES, largest: biggest.map((s) => ({ file: s.file, fileName: s.fileName, bytes: s.bytes })) },

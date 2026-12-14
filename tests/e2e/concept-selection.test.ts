@@ -9,10 +9,10 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { AI_ID, Auth, Engine, HUMAN_ID, openStorage, type Storage } from '../../packages/core/src/index.ts';
 import { startCoreServer, type CoreServer } from '../../packages/core/src/host/server.ts';
 import { ConceptScreens, MAX_SELECTION_PAYLOAD, safeFileName } from '../../packages/core/src/concept/concept.ts';
-import { MAX_ARTIFACT_BYTES } from '../../packages/core/src/engine/engine.ts';
+import { MAX_HANDED_TEXT_BYTES } from '../../packages/core/src/engine/engine.ts';
 import { Generations } from '../../packages/core/src/generation/generation.ts';
 import { Reads } from '../../packages/core/src/reads/reads.ts';
-import { makePlugin } from '../../packages/core/src/runner/runner.ts';
+import { DEFAULT_LIMITS, makePlugin } from '../../packages/core/src/runner/runner.ts';
 import { runner, story } from '../conformance/helpers.ts';
 import { choose } from './start-helper.ts';
 
@@ -299,11 +299,11 @@ async function variant(extra: string) {
   return { st, concepts, human, latest };
 }
 
-test('출력 저장의 검사: 빠진 자료, 다른 형식, 너무 큰 글, 플러그인 오류는 저장하지 않고, 파일 이름은 안전하게 고친다', async () => {
+test('출력 저장의 검사: 빠진 자료, 다른 형식, 돌려주는 값의 한도를 넘는 글, 플러그인 오류는 저장하지 않고, 파일 이름은 안전하게 고친다', async () => {
   const cases: Array<[string, string, string]> = [
     ['빠진 자료', `globalThis.__aicPlugin.renderOutput = () => ({ ok: true, mediaType: 'text/html; charset=utf-8', fileName: 'a.html', content: '<p>x</p>', assets: [{ key: 'artwork', present: false }] });`, 'INVALID_STATE'],
     ['다른 형식', `globalThis.__aicPlugin.renderOutput = () => ({ ok: true, mediaType: 'application/pdf', fileName: 'a.pdf', content: 'x' });`, 'PLUGIN_FAILURE'],
-    ['너무 큼', `globalThis.__aicPlugin.renderOutput = () => ({ ok: true, mediaType: 'text/html; charset=utf-8', fileName: 'a.html', content: 'x'.repeat(${MAX_ARTIFACT_BYTES + 1}) });`, 'RESOURCE_LIMIT'],
+    ['너무 큼', `globalThis.__aicPlugin.renderOutput = () => ({ ok: true, mediaType: 'text/html; charset=utf-8', fileName: 'a.html', content: 'x'.repeat(${DEFAULT_LIMITS.maxResultBytes}) });`, 'RESOURCE_LIMIT'],
     ['플러그인 거절', `globalThis.__aicPlugin.renderOutput = () => ({ error: 'INVALID_STATE', summary: '작업본이 없다' });`, 'INVALID_STATE'],
     ['모르는 오류 코드', `globalThis.__aicPlugin.renderOutput = () => ({ error: 'WHATEVER', summary: '?' });`, 'PLUGIN_FAILURE'],
     ['글 없음', `globalThis.__aicPlugin.renderOutput = () => ({ ok: true, mediaType: 'text/html; charset=utf-8', fileName: 'a.html' });`, 'PLUGIN_FAILURE'],
@@ -321,6 +321,11 @@ test('출력 저장의 검사: 빠진 자료, 다른 형식, 너무 큰 글, 플
   assert.equal(ok.ok, true, JSON.stringify(ok));
   assert.equal((ok as { fileName: string }).fileName, '_시안_ 1_2_.html');
   await named.st.close();
+  // 저장하는 글에는 조작에 건네는 글의 1MB 한도가 없다(rawdev 2026-12-15). 더 큰 글과 경계는 output-bundle.test.ts 가 본다
+  const over = await variant(`globalThis.__aicPlugin.renderOutput = () => ({ ok: true, mediaType: 'text/html; charset=utf-8', fileName: 'a.html', content: 'x'.repeat(${MAX_HANDED_TEXT_BYTES + 1}) });`);
+  const large = await over.concepts.saveOutput(over.human, null, { base: await over.latest(), format: 'html' });
+  assert.deepEqual([large.ok, (large as { bytes: number }).bytes], [true, MAX_HANDED_TEXT_BYTES + 1], JSON.stringify(large));
+  await over.st.close();
   assert.equal(safeFileName('   ', 'html'), 'output.html');
   assert.equal(safeFileName('...hidden.html', 'html'), 'hidden.html');
 });

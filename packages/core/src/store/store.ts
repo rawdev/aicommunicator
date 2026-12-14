@@ -494,7 +494,8 @@ export interface OutputCopy {
 }
 
 /**
- * 폴더에 쓴 결과 파일을 다시 만들 것(OutputRow.remake). text 는 플러그인의 renderOutput 이 낸 글(1MB 까지, png 는 그 SVG)의 blob 이다. 결과 파일의
+ * 폴더에 쓴 결과 파일을 다시 만들 것(OutputRow.remake). text 는 저장한 글(플러그인의 renderOutput 이 낸 글에 패키지의 고정 파일을 넣은 것이나 화면을 넣어 엮은 쪽,
+ * png 는 그 SVG)의 blob 이다. 글은 합친 파일의 한도(100MB)까지이고, 작업의 파일을 가리키지 않는 글이면 결과 파일과 같은 바이트다. 결과 파일의
  * 바이트(파일을 합친 HTML, PNG)는 DB 에 두지 않고, 이 글과 assets 로 같은 파일을 다시 만든다(work-folder.md 4절 3번). png 는 그때 청한 크기다.
  */
 export interface OutputRemake {

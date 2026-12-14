@@ -104,7 +104,7 @@ headless Edge 157 에서 재 보았다. 호스트 화면과 같은 모양(`sandb
 ### 8.2 플러그인 출력과 파일 저장 (5절)
 
 - `capabilities()` 에 `output: ["html"]` 을 더한다. 플러그인이 `renderOutput` 을 가졌고 호스트가 파일 저장을 할 수 있을 때다.
-- 화면에서 호스트로 `saveOutput({ base, format: "html" })`. 코어는 `base` revision 의 플러그인 상태 스냅숏으로 `renderOutput(state, { format, revision: base })` 를 부른다. 플러그인은 `{ ok, mediaType, fileName, content, basis, assets }` 를 돌려준다. 코어는 `content` 를 AI 를 거치지 않고 바이트 그대로 결과물로 보관하고(`MAX_ARTIFACT_BYTES` 안, 지금 샘플은 약 15KB), `basis`(작업본 id, 샘플 id와 버전과 digest, revision)를 고정한다. 답은 `{ ok: true, artifact, fileName }` 이다.
+- 화면에서 호스트로 `saveOutput({ base, format: "html" })`. 코어는 `base` revision 의 플러그인 상태 스냅숏으로 `renderOutput(state, { format, revision: base })` 를 부른다. 플러그인은 `{ ok, mediaType, fileName, content, basis, assets }` 를 돌려준다. 코어는 `content` 를 AI 를 거치지 않고 바이트 그대로 결과물로 보관하고(`MAX_ARTIFACT_BYTES` 안. 저장하는 출력의 이 한도는 2026-12-15 에 없앴다. 지금 샘플은 약 15KB), `basis`(작업본 id, 샘플 id와 버전과 digest, revision)를 고정한다. 답은 `{ ok: true, artifact, fileName }` 이다.
 - 첫 버전의 출력은 그림을 이미 `data:` 로 넣은 단일 파일이라 호스트가 합칠 자료가 없다. `assets[].present` 가 거짓인 키가 있으면 저장을 거절하고 그 키를 알린다(5절의 "필수 자료가 없으면 알린다").
 - 파일 내려받기는 호스트 창에서 한다. 플러그인 iframe 은 sandbox 에 `allow-downloads` 가 없다. 예: `GET /api/documents/:doc/artifacts/:id/file` 이 `content-disposition: attachment` 와 `text/html; charset=utf-8` 로 그 결과물의 바이트를 그대로 준다. 이후 작업본을 고쳐도 앞서 보관한 결과물에서 같은 파일이 나온다(7절 4).
 

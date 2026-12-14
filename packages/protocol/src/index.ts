@@ -1476,9 +1476,9 @@ export interface PluginOutput {
   basis?: unknown;
   /**
    * 출력이 쓰는 자료. present 가 거짓인 것이 있으면 저장을 거절한다. { key, file } 은 작업의 파일을 가리키는 자리이고, 코어가 그 인스턴스의 record 가
-   * 가리키는 파일인지 보고 읽을 때 합친다(concept.ts 의 fileAssetsOf).
+   * 가리키는 파일인지 보고 읽을 때 합친다(concept.ts 의 assetsOf). { key, bundle } 은 html 에만 쓰는 PluginBundleAsset 이다.
    */
-  assets?: Array<{ key: string; present: boolean; bytes?: number } | { key: string; file: string }>;
+  assets?: Array<{ key: string; present: boolean; bytes?: number } | { key: string; file: string } | PluginBundleAsset>;
   /**
    * HTML 출력에 넣을 같은 작업의 다른 화면(032 30절 15번). key 는 page.body 의 { screen: key } 자리이고 instance 는 그 화면의 인스턴스 id 다.
    * 있으면 코어가 content 대신 page 로 파일을 엮는다. 화면마다 그 플러그인의 renderPart(움직이는 부분)나 svg 그림(그림 부분)을 넣는다.
@@ -1486,6 +1486,17 @@ export interface PluginOutput {
   screens?: PluginOutputScreen[];
   /** screens 가 있을 때 엮을 쪽. 코어가 SDK 의 htmlPage 로 엮는다. */
   page?: PluginOutputPage;
+}
+
+/**
+ * HTML 출력에 넣을 플러그인 패키지의 고정 파일(rawdev 2026-12-15, memos-and-files.md 8절 11번). bundle 은 ui/ 바로 아래의 .js 파일이다. 글에는
+ * <script>asset:<key></script> 를 꼭 한 번 둔다(SDK 의 htmlPage 와 htmlPart 에 script: 'asset:<key>' 와 그 파일의 sha256 을 주면 그렇게 낸다). 코어가 저장하기 전에 그
+ * 자리를 파일의 글로 바꾸고, 파일의 sha256 이 쪽의 CSP 에 있는지 본다. 파일은 빌드 때 만든 것이고 작업의 글을 담지 않는다. 1.18.4 와 그 앞의 코어는
+ * 빠진 자료로 거절한다.
+ */
+export interface PluginBundleAsset {
+  key: string;
+  bundle: string;
 }
 
 /** HTML 출력에 넣을 다른 화면 하나(032 30절 15번). */
@@ -1498,7 +1509,8 @@ export interface PluginOutputScreen {
  * 화면을 넣는 HTML 쪽(032 30절 15번). body 는 차례대로 놓을 것이고, 글(스크립트가 없는 마크업)과 화면 자리({ screen: key })를 섞는다. 자리는 객체라
  * 글 속에 흉내 낼 수 없다. css 는 쪽의 CSS, csp 는 더할 CSP 지시(img-src, media-src, font-src 에 data: 나 blob: 만)다.
  * script 와 hash 는 쪽 자신의 고정 스크립트(빌드 때 만든 글, 예: 슬라이드의 이동 줄과 키)와 그 sha256(base64)이다. 둘은 함께 주고, 코어가
- * sha256 을 다시 재어 CSP 에 더한다. 작업의 글을 담아서는 안 된다.
+ * sha256 을 다시 재어 CSP 에 더한다. 작업의 글을 담아서는 안 된다. script 가 asset:<키> 이고 assets 에 그 키의 { key, bundle } 이 있으면 패키지의 그
+ * 파일이다.
  */
 export interface PluginOutputPage {
   title: string;
@@ -1513,11 +1525,12 @@ export interface PluginOutputPage {
 
 /**
  * 플러그인의 renderPart 가 돌려주는 것(032 30절 15번). part 는 SDK 의 htmlPart 가 만든 부분 그대로다. 코어가 플러그인 id 와 스크립트의 sha256 을
- * 다시 본다.
+ * 다시 본다. assets 는 part.script 가 asset:<키> 일 때 그 자리에 넣을 패키지의 고정 파일 하나다. 작업의 파일은 여기에 주지 못한다.
  */
 export interface PluginPartOutput {
   ok: true;
   part: { plugin: string; markup: string; css: string; script: string; hash: string; csp: PluginCspExtra };
+  assets?: PluginBundleAsset[];
 }
 
 /** 쪽이나 부분이 더하는 CSP 지시. SDK 의 htmlPage 가 data: 와 blob: 만 받는다. */
@@ -1530,7 +1543,7 @@ export type PluginCspExtra = Partial<Record<'img-src' | 'media-src' | 'font-src'
  */
 export type PluginContentPart = { type: 'text'; text: string } | { type: 'svg'; svg: string; label?: string } | { type: 'file'; file: string; label?: string };
 
-/** 플러그인의 readContent 가 돌려주는 것. assets 는 svg 파트의 asset:<키> 자리이고 renderOutput 의 assets 와 모양이 같다. */
+/** 플러그인의 readContent 가 돌려주는 것. assets 는 svg 파트의 asset:<키> 자리이고 renderOutput 의 assets 와 모양이 같다(bundle 은 html 에만 쓰므로 받지 않는다). */
 export interface PluginContent {
   parts: PluginContentPart[];
   assets?: Array<{ key: string; file: string } | { key: string; present: boolean }>;

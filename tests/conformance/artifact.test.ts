@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { artifactSections, revisionSeq, type ArtifactRequest, type Cause, type OperationStep, type RecordId, type RevisionId } from '@aic/protocol';
-import { AI_ID, Auth, Engine, Generations, HUMAN_ID, MAX_ARTIFACT_BYTES, openStorage, Reads, Switches, type DocTx, type InstanceContent, type RequestContext } from '../../packages/core/src/index.ts';
+import { AI_ID, Auth, Engine, Generations, HUMAN_ID, MAX_HANDED_TEXT_BYTES, openStorage, Reads, Switches, type DocTx, type InstanceContent, type RequestContext } from '../../packages/core/src/index.ts';
 import { fixture, fixtureBuild } from '../fixtures/fixture-plugin.ts';
 import { fail, ok, runner, sample, story, world, type World } from './helpers.ts';
 
@@ -292,16 +292,16 @@ test('크기: 건네는 구간 글의 UTF-8 바이트 합이 한도를 넘으면
   ok(await t.apply(t.human, await t.latest(), [{ op: 'core.memo.add', input: { text: '사람의 메모' } }]));
   const before = await t.state();
   // 셋의 합은 넘고 하나씩은 넘지 않는 한도. 글자 수(UTF-16)로 쟀다면 넘지 않는다
-  t.engine.maxArtifactBytes = sizes.get(A)! + sizes.get(B)! + sizes.get(C)! - 1;
-  assert.ok(TEXT.a.length + TEXT.b.length + TEXT.c.length <= t.engine.maxArtifactBytes);
+  t.engine.maxHandedTextBytes = sizes.get(A)! + sizes.get(B)! + sizes.get(C)! - 1;
+  assert.ok(TEXT.a.length + TEXT.b.length + TEXT.c.length <= t.engine.maxHandedTextBytes);
   const total = fail(await t.handoff({ id: t.artifact }), 'RESOURCE_LIMIT', 'artifact_too_large');
   assert.match(total.summary, /Narrow the scope with keys/);
-  assert.deepEqual(total.details, { limit: t.engine.maxArtifactBytes, total: t.engine.maxArtifactBytes + 1, sections: [A, B, C].map((key) => ({ key, bytes: sizes.get(key) })) });
+  assert.deepEqual(total.details, { limit: t.engine.maxHandedTextBytes, total: t.engine.maxHandedTextBytes + 1, sections: [A, B, C].map((key) => ({ key, bytes: sizes.get(key) })) });
   assert.deepEqual(await t.state(), before);
   // keys 로 좁히면 된다
   ok(await t.handoff({ id: t.artifact, keys: [A, B] }));
   // 한 구간만으로 넘는다
-  t.engine.maxArtifactBytes = sizes.get(A)! - 1;
+  t.engine.maxHandedTextBytes = sizes.get(A)! - 1;
   const after = await t.state();
   const alone = fail(await t.handoff({ id: t.artifact, keys: [A] }), 'RESOURCE_LIMIT', 'artifact_section_too_large');
   assert.match(alone.summary, new RegExp(`Sections ${A} \\(${sizes.get(A)} bytes\\) of output ${t.artifact} are over the limit of \\d+ bytes \\(UTF-8\\) for handing over one section alone`));
@@ -310,10 +310,10 @@ test('크기: 건네는 구간 글의 UTF-8 바이트 합이 한도를 넘으면
 });
 
 test('크기의 기본 한도는 1MB(1048576 바이트)이고 UTF-8 로 잰다. 글자 수로는 한도 안인 한글 장면 하나도 거절된다', async () => {
-  assert.equal(MAX_ARTIFACT_BYTES, 1024 * 1024);
+  assert.equal(MAX_HANDED_TEXT_BYTES, 1024 * 1024);
   const w = await world('sqlite::memory:', [story]);
   const gens = new Generations(w.engine, w.reads);
-  assert.equal(w.engine.maxArtifactBytes, MAX_ARTIFACT_BYTES);
+  assert.equal(w.engine.maxHandedTextBytes, MAX_HANDED_TEXT_BYTES);
   const r = ok(
     await w.apply(w.ai, w.first, [
       { op: 'row.add', as: '$큰', input: { list: 'scene', lines: ['긴 장면'] } },
@@ -321,7 +321,7 @@ test('크기의 기본 한도는 1MB(1048576 바이트)이고 UTF-8 로 잰다. 
     ]),
   );
   const big = '가'.repeat(350_000); // UTF-16 350000, UTF-8 1050000
-  assert.ok(big.length < MAX_ARTIFACT_BYTES && Buffer.byteLength(big, 'utf8') > MAX_ARTIFACT_BYTES);
+  assert.ok(big.length < MAX_HANDED_TEXT_BYTES && Buffer.byteLength(big, 'utf8') > MAX_HANDED_TEXT_BYTES);
   const made = await makeArtifact(gens, w.ai, r.revision, [r.ids.$큰, r.ids.$작은], [[r.ids.$큰, big], [r.ids.$작은, '짧다']]);
   // 스토리 플러그인은 결과물을 쓰지 않지만, 크기는 플러그인을 부르기 전에 본다
   const steps = [{ op: 'node.add', input: { name: '아무개' } }];
@@ -415,9 +415,9 @@ test('버전: 0.1.0 작업에 0.2.0 코어가 결과물을 건네는 첫 쓰기�
   const apply = (e: Engine, artifact: ArtifactRequest) => e.apply(v.ai, { requestId: rid(), base, steps: [{ op: 'note.import' }], artifact });
   fail(await apply(v.e2, { id: f.artifact, keys: ['k99'] }), 'INVALID_INPUT');
   fail(await apply(v.e2, { id: 'art9' }), 'TARGET_NOT_FOUND');
-  v.e2.maxArtifactBytes = 3;
+  v.e2.maxHandedTextBytes = 3;
   fail(await apply(v.e2, { id: f.artifact }), 'RESOURCE_LIMIT');
-  v.e2.maxArtifactBytes = MAX_ARTIFACT_BYTES;
+  v.e2.maxHandedTextBytes = MAX_HANDED_TEXT_BYTES;
   assert.equal(await v.latest(), base);
   assert.equal((await v.upgrades()).length, 0);
   assert.equal(await v.version(), '0.1.0');

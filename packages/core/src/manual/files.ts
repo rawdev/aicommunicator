@@ -1,4 +1,4 @@
-// 플러그인의 설명서와 예제 파일 읽기(037 5절). 코어는 플러그인 논리를 부르지 않고 패키지 폴더의 파일만 읽는다. 모양과 한도의 검사는
+// 플러그인의 설명서와 예제 파일(037 5절), 출력에 넣을 고정 파일 읽기. 코어는 플러그인 논리를 부르지 않고 패키지 폴더의 파일만 읽는다. 모양과 한도의 검사는
 // 등록 사이트와 같은 aicommunicator-plugin-check 의 것을 쓴다. 엔진이 플러그인 목록에 설명서와 예제가 있는지 적을 때도 쓰므로
 // 엔진에 기대지 않는다.
 import fs from 'node:fs';
@@ -18,6 +18,20 @@ function docFile(plugin: LoadedPlugin, rel: string | undefined): string | null {
     const root = fs.realpathSync(plugin.dir);
     if (!real.startsWith(root + path.sep) || !fs.statSync(real).isFile()) return null;
     return real;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 출력에 넣을 패키지의 고정 파일의 바이트(renderOutput 과 renderPart 의 assets 의 bundle, concept/bundled.ts). 폴더가 없는 플러그인이거나 파일이 없거나
+ * 폴더 밖을 가리키거나 읽지 못하면 null 이다. 경로의 모양은 부르는 쪽이 이미 보았다.
+ */
+export function readPackageFile(plugin: LoadedPlugin, rel: string): Buffer | null {
+  const file = docFile(plugin, rel);
+  if (!file) return null;
+  try {
+    return fs.readFileSync(file);
   } catch {
     return null;
   }

@@ -22,7 +22,8 @@ import {
 } from '@aic/protocol';
 import type { SelectionDescription } from '@aic/plugin-sdk';
 import type { HtmlPart } from '@aic/plugin-sdk/html-page';
-import { AicError, MAX_ARTIFACT_BYTES, pluginSnapshot, removedLine, type Engine, type RequestContext } from '../engine/engine.ts';
+import { AicError, pluginSnapshot, removedLine, type Engine, type RequestContext } from '../engine/engine.ts';
+import { bundledScript, isBundlePath, placeBundles, withBundledScript, type BundleAsset, type BundledScript } from './bundled.ts';
 import { composeHtml, composePlan, partOf, picturePart, renameKeys, screenFailure } from './compose.ts';
 import type { StateView } from '../history/history.ts';
 import type { Reads } from '../reads/reads.ts';
@@ -33,6 +34,7 @@ import { ASSET_KEY, dataMediaType, mergeCounts, mergedStream, replaceTokens } fr
 import { sizeText } from '../files/reduce.ts';
 import { OUTSIDE_LIMITS, outsideText } from '../link/outside.ts';
 import { RELAY_WRAPPED, relayHeadline, relayName, relayWrapped, screenRelayMarks } from '../link/relay-marks.ts';
+import { readPackageFile } from '../manual/files.ts';
 import { MAX_SAVED_PNG_BYTES, pngSize, REDUCIBLE_RASTERS, svgFileToken, svgToPng, type Png, type PngSize, type SvgFile } from '../render/png.ts';
 import { PluginCallError, type LoadedPlugin } from '../runner/runner.ts';
 import type { ConceptSelectionRow, DocTx, OutputCopy, OutputFileAsset, OutputRow, ParticipantRow, WorkFileRow } from '../store/store.ts';
@@ -246,23 +248,45 @@ function selectionShape(input: { base?: unknown; payload?: unknown; records?: un
 const MISSING_FILE = '#aic-missing-file';
 
 /**
- * 플러그인 답의 assets 를 읽는다(renderOutput 과 readContent 가 같은 모양이다). { key, file } 은 작업의 파일을 가리키는 자리이고, { key, present }
- * 는 플러그인이 그 자료를 가졌는지다. present 가 거짓이거나 파일 id 의 모양이 틀리면 빠진 자료로 거절한다.
+ * 플러그인 답의 assets 를 읽는다(renderOutput, renderPart, readContent 가 같은 모양이다). { key, file } 은 작업의 파일을 가리키는 자리이고,
+ * { key, bundle } 은 플러그인 패키지의 고정 파일이며(bundled.ts), { key, present } 는 플러그인이 그 자료를 가졌는지다. present 가 거짓이거나 파일
+ * id 의 모양이 틀리면 빠진 자료로 거절한다. bundle 은 혼자 열리는 HTML 에만 넣으므로 그 밖에서 부를 때는 noBundle 에 어디인지 준다.
  */
-function fileAssetsOf(assets: unknown): Array<{ key: string; file: string }> {
+function assetsOf(assets: unknown, noBundle: string | null): { fileAssets: Array<{ key: string; file: string }>; bundles: BundleAsset[] } {
   const missing: string[] = [];
   const fileAssets: Array<{ key: string; file: string }> = [];
-  for (const a of Array.isArray(assets) ? assets : []) {
+  const bundles: BundleAsset[] = [];
+  const list = Array.isArray(assets) ? assets : [];
+  for (const a of list) {
     if (!isObject(a)) missing.push('?');
-    else if ('file' in a) {
+    else if ('file' in a || 'bundle' in a) {
       if (typeof a.key !== 'string' || !ASSET_KEY.test(a.key)) throw new AicError('PLUGIN_FAILURE', `An assets key (${String(a.key)}) in the plugin output may have English letters, digits, _ and -, up to 100 characters`);
       if (fileAssets.some((f) => f.key === a.key)) throw new AicError('PLUGIN_FAILURE', `The assets of the plugin output have key ${a.key} twice`);
-      if (typeof a.file === 'string' && FILE_ID.test(a.file)) fileAssets.push({ key: a.key, file: a.file });
+      if ('bundle' in a) {
+        if (noBundle) throw new AicError('PLUGIN_FAILURE', `Asset ${a.key} of the plugin output names a file of the plugin package (bundle). That goes only in an HTML output, not in ${noBundle}`);
+        if ('file' in a) throw new AicError('PLUGIN_FAILURE', `Asset ${a.key} of the plugin output has both file and bundle. Give one of them`);
+        // 글의 자리를 바꾸는 키이므로 다른 어떤 자료와도 겹치지 않게 한다
+        if (list.filter((x) => isObject(x) && x.key === a.key).length > 1) throw new AicError('PLUGIN_FAILURE', `The assets of the plugin output have key ${a.key} twice`);
+        if (!isBundlePath(a.bundle)) throw new AicError('PLUGIN_FAILURE', `The bundle of asset ${a.key} (${JSON.stringify(a.bundle) ?? 'undefined'}) must be a .js file directly under ui/ of the plugin package (for example ui/viewer.js)`);
+        bundles.push({ key: a.key, bundle: a.bundle });
+      } else if (typeof a.file === 'string' && FILE_ID.test(a.file)) fileAssets.push({ key: a.key, file: a.file });
       else missing.push(`${a.key} (file id ${String(a.file)} has the wrong shape)`);
     } else if (a.present !== true) missing.push(String(a.key));
   }
   if (missing.length) throw new AicError('INVALID_STATE', `Material needed for the output is missing: ${missing.join(', ')}. Nothing was saved`);
-  return fileAssets;
+  return { fileAssets, bundles };
+}
+
+/** bundle 이 가리키는 패키지의 파일을 읽어 스크립트로 검사한다(bundled.ts). keys 는 같은 출력의 작업 파일 키다. 부를 때마다 읽는다. */
+function bundledScripts(plugin: LoadedPlugin, bundles: BundleAsset[], keys: ReadonlySet<string>): Map<string, BundledScript> {
+  return new Map(
+    bundles.map((b) => {
+      const name = `${b.bundle} of ${plugin.manifest.id}`;
+      const bytes = readPackageFile(plugin, b.bundle);
+      if (!bytes) throw new AicError('PLUGIN_FAILURE', `${name}, which the output names as asset ${b.key}, is not in the folder of the installed plugin. Nothing was saved`);
+      return [b.key, bundledScript(name, bytes, keys)] as const;
+    }),
+  );
 }
 
 /**
@@ -334,7 +358,7 @@ function contentAnswer(res: unknown): { parts: PluginContentPart[]; fileAssets: 
       parts.push({ type: 'file', file: p.file, ...label });
     }
   }
-  return { parts, fileAssets: fileAssetsOf(res.assets) };
+  return { parts, fileAssets: assetsOf(res.assets, 'readContent').fileAssets };
 }
 
 export class ConceptScreens {
@@ -485,6 +509,8 @@ export class ConceptScreens {
    * 플러그인의 renderOutput 을 불러 낸 글을 검사한다. 형식(media type)이 맞지 않거나 빠진 자료가 있거나 플러그인이 거절하면 던진다.
    * 플러그인에는 그 인스턴스의 record 가 가리키는 작업 파일의 사실(files)을 함께 넘긴다. assets 의 { key, file } 은 작업의 파일을 가리키는
    * 자리이고, 그 파일이 이 작업에 있는지와 합칠 것이 있는지는 코어가 본다(fileAssets). { key, present } 는 지금처럼 플러그인이 정한다.
+   * { key, bundle } 은 html 에서만 받고, 여기서 그 자리를 패키지의 파일의 글로 바꾼다(bundled.ts). 다른 화면을 넣는 쪽이면 저장하는 것이 content 가
+   * 아니라 엮은 page 이므로 page.script 를 바꾼다. 그 뒤의 검사와 저장은 바꾼 글을 본다.
    */
   private render(
     plugin: LoadedPlugin,
@@ -502,8 +528,29 @@ export class ConceptScreens {
     if ('error' in res) throw new AicError(ERROR_CODES.includes(res.error as ErrorCode) ? (res.error as ErrorCode) : 'PLUGIN_FAILURE', String(res.summary ?? res.error));
     if (res.ok !== true || typeof res.content !== 'string') throw new AicError('PLUGIN_FAILURE', 'The plugin output has no text (content)');
     if (!sameMedia(res.mediaType, mediaType)) throw new AicError('PLUGIN_FAILURE', `The format ${String(res.mediaType)} the plugin produced is not ${mediaType}`);
+    const { fileAssets, bundles } = assetsOf(res.assets, format === 'html' ? null : format);
     // 다른 화면을 넣는 쪽(032 30절 15번)은 html 에서만 받는다. 엮기는 writeOutput 이 한다
-    return { content: res.content, fileName: res.fileName, basis: res.basis ?? null, fileAssets: fileAssetsOf(res.assets), screens: format === 'html' ? res.screens : undefined, page: res.page };
+    const screens = format === 'html' ? res.screens : undefined;
+    let { content, page } = res as { content: string; page?: unknown };
+    if (bundles.length) {
+      const scripts = bundledScripts(plugin, bundles, new Set(fileAssets.map((a) => a.key)));
+      if (screens === undefined) content = placeBundles(content, scripts);
+      else page = withBundledScript(page, scripts, 'The page');
+    }
+    return { content, fileName: res.fileName, basis: res.basis ?? null, fileAssets, screens, page };
+  }
+
+  /**
+   * renderPart 의 답에서 part.script 가 패키지의 파일(assets 의 { key, bundle })을 가리키면 그 파일의 글로 바꾼다(bundled.ts). 파일은 그 화면의 플러그인의
+   * 것이므로 쪽이나 다른 플러그인의 키와 섞이지 않는다. 같은 플러그인의 부분이 여럿이면 같은 글이라 스크립트 하나를 함께 쓴다. 거절의 답과 모양이
+   * 틀린 답은 그대로 두고 partOf 가 거절한다.
+   */
+  private partWithBundle(plugin: LoadedPlugin, res: unknown, screen: RecordId): unknown {
+    if (!isObject(res) || 'error' in res || res.assets === undefined) return res;
+    const where = `The part ${plugin.manifest.id} gave for screen ${screen}`;
+    const { fileAssets, bundles } = assetsOf(res.assets, null);
+    if (fileAssets.length) throw new AicError('PLUGIN_FAILURE', `${where} names work files in assets (${fileAssets.map((a) => a.key).join(', ')}). renderPart takes only files of the plugin package (bundle) there. Nothing was saved`);
+    return { ...res, part: withBundledScript(res.part, bundledScripts(plugin, bundles, new Set()), where) };
   }
 
   /**
@@ -555,7 +602,7 @@ export class ConceptScreens {
       const files = await pluginFileFacts(tx, view, s.instance);
       if (this.engine.runner.has(plugin, 'renderPart')) {
         const res: unknown = this.engine.runner.call(plugin, 'renderPart', [pluginSnapshot(view, s.instance, files), { revision, instance: s.instance }]);
-        parts.set(s.key, partOf(res, id, s.instance));
+        parts.set(s.key, partOf(this.partWithBundle(plugin, res, s.instance), id, s.instance));
         made.push(`${s.instance} ${id} ${plugin.manifest.version}`);
       } else if (rendersSvg(this.engine, plugin)) {
         let svg: ReturnType<ConceptScreens['render']>;
@@ -1022,7 +1069,6 @@ export class ConceptScreens {
       };
       const store = async (tx: DocTx, made: Awaited<ReturnType<typeof prepare>>, image: Png | null) => {
         const bytes = image ? image.bytes.length : Buffer.byteLength(made.content, 'utf8');
-        if (!image && bytes > MAX_ARTIFACT_BYTES) throw new AicError('RESOURCE_LIMIT', `The output is too large (${bytes} bytes, limit ${MAX_ARTIFACT_BYTES} bytes)`);
         // png 의 이름은 플러그인이 svg 에 붙인 이름에 픽셀 크기를 단다. 크기마다 따로 저장하는 일(앱 아이콘)이 많다
         // 보기로 저장해도 이름은 플러그인이 정한다(032 39절). 코어는 보기를 이름에 붙이지 않는다. 출력은 저장마다 새 id 라 덮어쓰지 않는다
         const fileName = image ? safeFileName(`${String(made.fileName ?? '').replace(/\.svg$/i, '')}-${image.width}x${image.height}`, format) : safeFileName(made.fileName, format);
@@ -1094,26 +1140,27 @@ export class ConceptScreens {
         reduced > 0 ? { ...o, reduced, summary: `${o.summary}. ${counted(reduced, 'file')} ${reduced === 1 ? 'was' : 'were'} drawn with reduced pictures instead of the originals` } : o;
       let out: Awaited<ReturnType<typeof store>> & { reduced?: number; path?: string };
       if (!size) {
-        // 파일을 가리키지 않으면 지금처럼 저장 작업 하나다. 가리키면 합칠 것이 있는지와 합친 크기를 저장 작업 밖에서 본 뒤 저장한다
+        // 파일을 가리키지 않으면 지금처럼 저장 작업 하나다. 가리키면 합칠 것이 있는지와 합친 크기를 저장 작업 밖에서 본 뒤 저장한다.
+        // 글의 한도는 합친 파일의 한도(100MB) 하나이고, 합칠 파일이 없는 글도 여기서 같은 규칙으로 본다(rawdev 2026-12-15). 조작에 건네는 결과물 글의
+        // 1MB(engine.ts 의 MAX_HANDED_TEXT_BYTES)는 저장하는 출력과 상관없다. 논리가 돌려주는 값은 실행기가 8MB 로 막는다
         const first = await this.tx(ctx, async (tx) => {
           const made = await prepare(tx);
-          return { made, stored: made.assets.length || large(Buffer.byteLength(made.content, 'utf8')) ? null : await store(tx, made, null) };
+          const toFolder = large(checkMergedSize(made.content, new Map()));
+          return { made, toFolder, stored: made.assets.length || toFolder ? null : await store(tx, made, null) };
         });
-        const textBytes = Buffer.byteLength(first.made.content, 'utf8');
         if (first.stored) out = first.stored;
-        else if (large(textBytes)) {
-          // 글의 한도(MAX_ARTIFACT_BYTES)가 10MB 보다 작아 지금은 일어나지 않는다. 한도를 낮춘 코어(시험)에서도 규칙대로 폴더에 쓴다
-          if (textBytes > MAX_ARTIFACT_BYTES) throw new AicError('RESOURCE_LIMIT', `The output is too large (${textBytes} bytes, limit ${MAX_ARTIFACT_BYTES} bytes)`);
-          const file = await this.outputBody(ctx, first.made.content, first.made.assets, null, true);
-          out = withReduced(await storeInFolder(first.made, file), file.reduced);
-        } else {
+        else {
           const sources = await this.files.sources(ctx, first.made.assets, 'file');
           ConceptScreens.requireSources(sources, first.made.assets);
           // 넣은 화면의 그림 안(퍼센트로 적은 svg)에 들어갈 파일의 형식에 # 이 있으면 주소가 거기서 끊긴다(compose.ts 의 pictureSrc)
           const broken = first.made.nested.filter((k) => dataMediaType(sources.get(k)?.mediaType ?? '').includes('#'));
           if (broken.length) throw new AicError('INVALID_STATE', `The file type of ${broken.join(', ')} cannot be put in a picture of the page. Nothing was saved`);
           checkMergedSize(first.made.content, sources);
-          out = await this.tx(ctx, (tx) => store(tx, first.made, null));
+          if (first.toFolder) {
+            // 글이 10MB 를 넘는다(논리가 낸 글 8MB 에 패키지의 고정 파일이나 넣은 화면이 더해진 것). 합친 파일을 폴더에 쓰고 글은 다시 만들 것으로 둔다
+            const file = await this.outputBody(ctx, first.made.content, first.made.assets, null, true);
+            out = withReduced(await storeInFolder(first.made, file), file.reduced);
+          } else out = await this.tx(ctx, (tx) => store(tx, first.made, null));
         }
       } else {
         const made = await this.tx(ctx, prepare);

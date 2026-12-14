@@ -68,7 +68,7 @@
 - **들이기인지는 플러그인이 정한다.** 어느 조작이 결과물을 쓰는지, 어떻게 record 로 바꾸는지는 플러그인의 `plan` 이 정한다. 플러그인의 `describe` 는 결과물을 쓰는 조작에 `usesArtifact: true` 를 둘 수 있다. AI 는 이 표시를 보고 그 조작에 `artifact` 를 붙인다. 이 표시는 안내일 뿐 실제로 썼다는 증명이 아니다.
 - **선택과 함께 쓸 때.** `selection` 은 이번 범위에서 조작의 원인(사람이 무엇을 보고 말했는가)으로만 남는다. 지금도 선택은 플러그인 `plan` 에 전달되지 않는다. 그래서 `selection` 과 `artifact` 를 함께 보내면 플러그인은 선택한 부분이 아니라 `keys` 의 구간 전체를 받는다. 한 장면에서 한 문단만 골랐어도 그 장면 구간 전체가 건네진다. 선택과 결과물이 서로 다른 결과물이어도 된다(두 결과물을 견주는 경우). 선택한 부분만 들이는 것은 선택 정보를 `CallContext` 에 넣고 결과물과의 관계와 잘라 내는 규칙을 정해야 하므로 나중에 정한다(9절).
 - **SDK.** `plugin-sdk` 의 `CallContext` 에 `artifact?` 를, 조작 설명에 `usesArtifact?` 를 더한다. 화면 쪽 SDK 의 호출 형식과 문서, MCP 의 `apply_operation` 입력 스키마도 함께 바꾼다.
-- **크기.** 지금 격리 실행기의 한도(`Limits`)는 시간, 메모리, 반환 크기뿐이고 입력 크기 검사는 없다. 그래서 건네는 구간 글의 UTF-8 바이트 합에 한도(`maxArtifactBytes`, 기본 1MB)를 둔다. 넘으면 플러그인을 부르기 전에 `RESOURCE_LIMIT` 이고, AI 는 `keys` 로 범위를 좁힌다. 한 구간만으로 한도를 넘을 수도 있으므로 나누면 된다고 약속하지 않는다. 그때의 응답에는 그 구간이 한도를 넘는다고 적는다.
+- **크기.** 지금 격리 실행기의 한도(`Limits`)는 시간, 메모리, 반환 크기뿐이고 입력 크기 검사는 없다. 그래서 건네는 구간 글의 UTF-8 바이트 합에 한도(`maxArtifactBytes`, 기본 1MB. 저장하는 출력이나 화면 사이의 데이터의 한도가 아니므로 2026-12-15 에 이름을 `maxHandedTextBytes` 로 바꿨다, 999 3.4절)를 둔다. 넘으면 플러그인을 부르기 전에 `RESOURCE_LIMIT` 이고, AI 는 `keys` 로 범위를 좁힌다. 한 구간만으로 한도를 넘을 수도 있으므로 나누면 된다고 약속하지 않는다. 그때의 응답에는 그 구간이 한도를 넘는다고 적는다.
 
 소설 플러그인 설계(novel.md 4절, 9절)는 조작 입력의 `artifact` 를 코어가 본다고 적었다. 이 문서는 요청 단위 칸으로 바꾼다. 코어가 범위를 알아야 원인에 남길 수 있고, 플러그인 조작의 입력 모양에 코어가 기대지 않기 때문이다. 플러그인 쪽은 `CallContext.artifact` 를 읽도록 맞춘다(8절 3번).
 
@@ -114,7 +114,7 @@
 - **모양 검사.** `artifact` 에 `id`, `keys` 말고 다른 칸이 있으면 `INVALID_INPUT` 이다(코어, 화면, MCP 입력 모두). `keys` 를 `key` 로 잘못 적으면 모든 구간이 조용히 건네지기 때문이다. 코어 조작만 있는 요청에 `artifact` 를 붙여도 건넬 곳이 없으므로 `INVALID_INPUT` 이다. id 는 공백 없는 비어 있지 않은 글인지만 보고, 다른 작업의 id 는 찾기까지 가서 `TARGET_NOT_FOUND` 가 된다.
 - **요청 해시는 요청 그대로다.** 같은 키를 다른 순서로 적은 것, `keys` 를 뺀 것과 모든 키를 적은 것은 서로 다른 요청이라 같은 요청 id 면 `REQUEST_ID_REUSED` 다.
 - **쓰기 버전 검사는 결과물을 찾기 직전이다.** 높은 코드는 그때 버전 revision 을 만들고, 결과물 검사가 실패하면 저장 작업과 함께 사라진다. 낮은 코드는 결과물을 보기 전에 `INCOMPATIBLE_VERSION` 이다(032 3.6절 "합치기 뒤, 계획 앞").
-- **거절 이유.** 본문에 없는 장면은 `artifact_key_missing`, 대응에 없는 키는 `artifact_key_unknown` 이고 둘이 함께면 앞의 것을 알린다. 크기는 합이 넘으면 `artifact_too_large`("keys 로 범위를 좁혀 나눠 보낸다"), 한 구간만으로 넘으면 `artifact_section_too_large`("이 구간은 keys 로 나눠도 건넬 수 없다")이고, `details` 에 `{ limit, total, sections: [{ key, bytes }] }` 가 든다. 한도는 격리 실행기의 `Limits` 가 아니라 `Engine.maxArtifactBytes`(1,048,576 바이트)다.
+- **거절 이유.** 본문에 없는 장면은 `artifact_key_missing`, 대응에 없는 키는 `artifact_key_unknown` 이고 둘이 함께면 앞의 것을 알린다. 크기는 합이 넘으면 `artifact_too_large`("keys 로 범위를 좁혀 나눠 보낸다"), 한 구간만으로 넘으면 `artifact_section_too_large`("이 구간은 keys 로 나눠도 건넬 수 없다")이고, `details` 에 `{ limit, total, sections: [{ key, bytes }] }` 가 든다. 한도는 격리 실행기의 `Limits` 가 아니라 `Engine.maxArtifactBytes`(1,048,576 바이트, 2026-12-15 부터 `Engine.maxHandedTextBytes`)다.
 - **건넬 값은 요청마다 한 번 만들어 고정한다.** 그 요청의 모든 플러그인 조작에 같은 값이 가고, `initialize` 에는 가지 않는다.
 - **읽기 글.** "결과물 a3 의 s2, s3 을 건네 조작함" 은 `read_changes` 의 새 변경 줄에 붙는다. 확정 안 된 결과물인지는 원인에 저장하지 않고 읽을 때 그 결과물의 생성 기록에서 찾는다. `read_history` 는 원인을 그대로 돌려주므로 `cause.artifact` 가 보인다.
 - **화면의 `readArtifacts`.** 목록은 `{ ok: true, artifacts }`, 하나는 `{ ok: true, id, generation, instance, basis, unconfirmed, createdBy, createdAt, sections, missing }` 이다. 글 전체와 대응, 그 뒤 바뀐 것, 지금 선택, 목록의 범위 장면(`scenes`)은 넣지 않는다. 공개 타입 `ArtifactSectionsRead` 도 이 칸과 같다(Sol 033 구현 리뷰 F2). 코어의 거절은 던지지 않고 `{ ok: false, error, summary }` 로 돌려줘 화면이 코드를 보게 한다. 화면의 `applyOperation` 은 `artifact` 의 모양(객체, 칸 둘, 글과 글 목록)만 보고 넘기며, 빈 `keys`, 반복, 그 작업의 결과물인지는 코어가 AI 와 같은 검사로 본다.
@@ -194,7 +194,7 @@
 | 검사 순서, 요청 해시, `REQUEST_ID_REUSED`, 원자성, `keys` 정리 | 4.1절 "검사 순서", "요청" |
 | 구간 나누기 변환을 한 곳에, 화면의 `applyOperation` 전달 | 4.1절 "구간 나누기는 한 곳에서", 4.2절 |
 | `sections[].text` 를 모든 종류의 필수 칸으로 약속하지 않기 | 4.1절 "건네는 것", 9절 |
-| 입력 크기 한도가 실행기에 없음 | 4.1절 "크기"(`maxArtifactBytes`) |
+| 입력 크기 한도가 실행기에 없음 | 4.1절 "크기"(`maxArtifactBytes`, 지금은 `maxHandedTextBytes`) |
 | 들인 record 의 역할은 플러그인이 말함 | 5절 AI 지침 |
 | 시험의 경계 | 6절 표 |
 

@@ -16,7 +16,6 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { AI_ID, Auth, Engine, HUMAN_ID, openStorage, type Storage } from '../../packages/core/src/index.ts';
 import { startCoreServer, type CoreServer } from '../../packages/core/src/host/server.ts';
 import { MAX_SCREENS } from '../../packages/core/src/concept/compose.ts';
-import { MAX_ARTIFACT_BYTES } from '../../packages/core/src/engine/engine.ts';
 import { DECK_RUNTIME } from '../../packages/plugin-html-slides/src/deck-runtime.js';
 import { HTML_SCRIPT as DECK_SCRIPT, HTML_SCRIPT_SHA256 as DECK_SCRIPT_SHA256 } from '../../packages/plugin-html-slides/src/deck-source.js';
 import { stopPngRenderer } from '../../packages/core/src/render/png.ts';
@@ -146,8 +145,8 @@ test('쪽에 넣은 화면이 한 파일로 저장된다. CSP 의 sha256 은 파
   const latest = await latestOf(w.doc);
   const saved = await call('save_output', { document: w.doc, instance: w.page, format: 'html' });
   assert.equal(saved.ok, true, JSON.stringify(saved));
-  assert.ok(saved.bytes <= MAX_ARTIFACT_BYTES, `저장한 글은 글의 한도 안이다 (${saved.bytes})`);
   const listed = await outputsOf(w.doc);
+  assert.equal(listed[0].bytes, saved.bytes);
   assert.deepEqual(listed.map((o) => [o.id, o.instance, o.base, o.format]), [[saved.output, w.page, latest, 'html']], '출력은 쪽의 것 하나이고 기준은 저장한 때의 기준이다');
   const html = await fileOf(w.doc, saved.output);
   fs.writeFileSync(path.join(dir, 'composed.html'), html);
