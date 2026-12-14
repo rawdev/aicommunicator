@@ -1,0 +1,16 @@
+{
+  "name": "rawdev-threejs-storyboard",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "cd ../.. && node --import tsx --import ./tests/test-env.mjs --test \"plugins/rawdev-threejs-storyboard/src/*.test.ts\"",
+    "check": "cd ../.. && node --import tsx plugins/rawdev-threejs-storyboard/check/screen.check.mts",
+    "types": "cd ../.. && npx tsc --noEmit -p plugins/rawdev-threejs-storyboard"
+  },
+  "devDependencies": {
+    "three": "0.187.0"
+  }
+}

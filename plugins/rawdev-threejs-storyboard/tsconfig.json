@@ -1,0 +1,4 @@
+{
+  "extends": "../../tsconfig.json",
+  "include": ["src/**/*.ts", "check/**/*.mts", "../../packages/core/src/store/mssql-driver.d.ts"]
+}

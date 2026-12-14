@@ -1,0 +1,20 @@
+# three.js storyboard
+
+A 3D storyboard for AiCommunicator (AIC). It is for drafts, not finished work: who is where in which pose, and where the camera looks from, cut by cut.
+
+A personal plugin by rawdev. It is not one of the official AIC plugins and is installed separately from the plugin site. It uses the Three.js library and is not affiliated with the Three.js project.
+
+## Code that the AI writes
+
+Shapes that a box or a mannequin cannot show, such as a monster, are made by a short piece of JavaScript that the AI writes.
+
+- When it runs: only while the operations `model.add` and `model.set` are carried out, when that operation changes the code. The points it makes are kept in the work, and everything after that reads those points. Opening a work, reading it, drawing a picture or receiving a work from someone else never runs the code.
+- Where it runs: inside the logic of this plugin, in the sandbox that AIC runs plugin logic in (QuickJS). It does not run in the browser or as Node.js code.
+- What it cannot reach: there is no network, no file, no process, no clock and no random number there. Built-in objects are frozen before the code starts, so it cannot change how the rest of the plugin works. The work is checked again in a fresh sandbox before anything is saved.
+- Limits: 20,000 characters of code, 20,000 triangles, 100 parts, 100 joints and 500 KB for one shape. AIC stops one operation after 2 seconds or 64 MB of memory.
+
+You can read the code of a shape at any time: ask the AI, or look at the work data.
+
+## Credits
+
+Three.js 0.187.0, https://threejs.org, Copyright 2010-2026 three.js authors, MIT License. The full text is in `ui/THIRD_PARTY_LICENSES.txt`. This plugin is not affiliated with the Three.js project.
