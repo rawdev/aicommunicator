@@ -520,6 +520,8 @@ export function startCoreServer(opts: {
   // 결과물, 선택, 옮기기 제안은 revision 이 아니므로 종류를 단 알림으로 보낸다(030 7.3절, 032 10.3절). 종류가 없는 알림은 revision 이다.
   // AI 의 활동 알림은 연결이 닫히는 때에도 나가므로, 서버를 닫으며 끝낸 응답에는 쓰지 않는다.
   engine.onNotice = (documentId, kind, id) => {
+    // 알림을 받은 aic watch 가 곧바로 /waiting 을 읽으므로 먼저 적는다
+    if (kind === 'selection' && id) activity.sentSelection(documentId, id);
     for (const res of listeners.get(documentId) ?? []) if (!res.writableEnded) res.write(`event: ${kind}\ndata: ${id || '-'}\n\n`);
   };
   // 외부 연결이 바깥과 주고받는 호출의 시작과 끝(external-links.md 11절 6번). 사람 키의 알림 연결에만 보낸다. AI 에게는 새로 주는 것이 없다.
@@ -1946,11 +1948,11 @@ export function startCoreServer(opts: {
       case 'watch-waiting':
       case 'waiting':
         // aic watch 가 깨울 때 싣는 답의 재료(032 22절 1번). 요청한 참여자 기준이다.
-        // 사람의 지금 선택은 요청한 참여자가 read_selection 으로 아직 읽지 않았고 이 코어가 켜진 뒤에 만든 것일 때만 싣는다.
+        // 사람의 지금 선택은 요청한 참여자가 read_selection 으로 아직 읽지 않았고 이 코어로 보낸 것일 때만 싣는다.
         // 열린 옮기기 제안(proposal)도 함께 싣고, 모두 잠금을 기다리지 않는 읽기 전용 저장 작업 하나로 읽는다. aic watch 가 /instances 를 따로 읽지 않는다.
         {
           const { selection: sel, ...waiting } = await generations.readWatch(ctx);
-          const fresh = sel && sel.id !== activity.seenSelection(ctx.documentId, ctx.participant) && sel.at >= activity.startedAt ? sel : null;
+          const fresh = sel && activity.wakesFor(ctx.documentId, ctx.participant, sel.id) ? sel : null;
           // 요청한 참여자가 연 시작할 작업의 결과(032 2.4절 5번). 한 번만 싣는다. 그 watch 의 대화가 연 것만이다(rawdev 2026-12-09). 같은 AI 키의 다른
           // 대화가 연 시작의 결과로 이 대화를 깨우거나 그 작업으로 옮기지 않는다. thread 는 Codex 대화의 watcher 가 붙인다
           const thread = (url.searchParams.get('thread') ?? '').toLowerCase() || null;

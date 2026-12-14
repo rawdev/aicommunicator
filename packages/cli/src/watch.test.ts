@@ -490,6 +490,30 @@ test('커서를 켠 코어에서 AI 의 propose_switch 는 사람의 동의 없�
   }
 });
 
+test('같은 DB 를 쓰는 다른 코어로 보낸 선택으로는 깨우지 않고, 이 코어로 보낸 선택으로만 깨운다(rawdev 2026-12-14)', { timeout: 60_000 }, async () => {
+  const shared = `sqlite:${path.join(tmp(), 'shared.sqlite')}`;
+  const start = () => startHere({ layout: layout(here), port: 0, data: tmp(), db: shared, log: () => undefined });
+  const a = await start();
+  const b = await start();
+  const ai = await connectAi(a);
+  try {
+    const doc = await twoInstances(a, ai, '한 DB 두 코어');
+    const watch = (s: Started) => runWatch({ url: s.core.url, key: s.core.keys.ai, document: doc, timeoutMs: 1500 });
+    const first = await sendSelection(a, doc, 'A 로 보냄');
+    assert.equal((await watch(b)).code, 4, '다른 코어로 보낸 선택으로 깨웠다');
+    const woke = await watch(a);
+    assert.ok(woke.line.startsWith(`Person sent selection ${first} (work ${doc},`), woke.line);
+    const second = await sendSelection(b, doc, 'B 로 보냄');
+    assert.equal((await watch(a)).code, 4, '다른 코어로 보낸 선택으로 깨웠다');
+    const other = await watch(b);
+    assert.ok(other.line.startsWith(`Person sent selection ${second} (work ${doc},`), other.line);
+  } finally {
+    await ai.close();
+    await a.stop();
+    await b.stop();
+  }
+});
+
 test('runWatch 와 실제 코어: 사람이 선택과 말을 보내면 깨우고, AI 가 read_selection 으로 읽은 선택으로는 다시 깨우지 않는다(rawdev 2026-11-18)', { timeout: 60_000 }, async () => {
   const data = tmp();
   const l = layout(here);

@@ -41,8 +41,8 @@ export function doingLine(text: string | undefined): string | null {
 
 export class Activity {
   private readonly docs = new Map<string, Map<ParticipantId, Entry>>();
-  /** 이 코어가 켜진 때. 읽은 선택은 메모리에만 두므로, 코어를 다시 켜기 전의 선택으로는 깨우지 않는다. */
-  readonly startedAt: string;
+  /** 작업마다 이 코어로 들어온 마지막 선택 id. 같은 DB 를 쓰는 다른 코어로 보낸 선택은 여기에 없다. */
+  private readonly sent = new Map<string, string>();
 
   /**
    * 그 참여자가 지켜보는지가 바뀌면(연결의 수가 0 에서 1 이 되거나 1 에서 0 이 됨) changed 와 함께 부른다. 서버가 그 작업 밖의 열린 화면에도
@@ -57,8 +57,20 @@ export class Activity {
   constructor(
     private readonly changed: (documentId: string, participant: ParticipantId) => void,
     private readonly now: () => string = () => new Date().toISOString(),
-  ) {
-    this.startedAt = now();
+  ) {}
+
+  /** 사람이 이 코어로 선택을 보냈다. */
+  sentSelection(documentId: string, selection: string): void {
+    this.sent.set(documentId, selection);
+  }
+
+  /**
+   * 이 선택으로 aic watch 를 깨우는가. 이 코어로 보냈고 그 참여자가 아직 읽지 않은 선택만이다. 선택은 DB 에 있어 같은 DB 를 쓰는 다른 코어로 보낸
+   * 것도 읽히므로, 거르지 않으면 다른 코어의 지시로 이 코어의 AI 를 깨운다(rawdev 2026-12-14). 메모리에만 두므로 코어를 다시 켜기 전의 선택으로도
+   * 깨우지 않는다.
+   */
+  wakesFor(documentId: string, participant: ParticipantId, selection: string): boolean {
+    return this.sent.get(documentId) === selection && this.seenSelection(documentId, participant) !== selection;
   }
 
   /** read_selection 으로 그 선택을 읽었다. 화면에 보이는 활동이 아니므로 알리지 않는다. */
