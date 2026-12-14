@@ -92,7 +92,7 @@ function sheet(list: Drawn[]): string {
     const [cx, cy] = [(i % cols) * w, Math.floor(i / cols) * (h + head)];
     // 안쪽 svg 는 자기 viewBox 를 그대로 지닌다
     const inner = x.svg.replace('<svg ', `<svg x="${r1(cx)}" y="${r1(cy + head)}" `);
-    return `<text x="${r1(cx + size)}" y="${r1(cy + size * 1.5)}" font-size="${size}" font-weight="600" font-family="Segoe UI,Arial,Malgun Gothic,sans-serif" fill="#2c3440">${esc(x.title)}</text>${inner}`;
+    return `<text x="${r1(cx + size)}" y="${r1(cy + size * 1.5)}" font-size="${size}" font-weight="600" font-family="system-ui,Malgun Gothic,Apple SD Gothic Neo,Noto Sans KR,sans-serif" fill="#2c3440">${esc(x.title)}</text>${inner}`;
   });
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}"><rect width="${W}" height="${H}" fill="#ffffff"/>${cells.join('')}</svg>`;
 }
@@ -102,7 +102,7 @@ const BAR_ROW = '[data-aic-part].aic-live > [data-aic-stage] { top: 46px; } body
 function page(list: Drawn[]): string {
   const parts = list.map((x) => htmlPicturePart({ src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(x.svg)}`, width: Math.round(x.width), height: Math.round(x.height), title: x.title }));
   if (parts.length === 1) return htmlPage({ title: list[0].title, fill: true, css: BAR_ROW, body: parts });
-  return htmlPage({ title: 'Floor plan', css: `${BAR_ROW} body { margin: 24px auto; max-width: 1200px; padding: 0 16px; font-family: "Segoe UI", Arial, "Malgun Gothic", sans-serif; color: #2c3440; } h2 { font-size: 20px; margin: 28px 0 10px; }`, body: parts.flatMap((p, i) => [`<h2>${htmlText(list[i].title)}</h2>`, p]) });
+  return htmlPage({ title: 'Floor plan', css: `${BAR_ROW} body { margin: 24px auto; max-width: 1200px; padding: 0 16px; font-family: system-ui, "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; color: #2c3440; } h2 { font-size: 20px; margin: 28px 0 10px; }`, body: parts.flatMap((p, i) => [`<h2>${htmlText(list[i].title)}</h2>`, p]) });
 }
 
 export function readContent(h: House, req: { view?: View }): PluginContent {

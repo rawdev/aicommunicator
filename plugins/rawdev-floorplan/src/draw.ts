@@ -192,7 +192,7 @@ export const dimRoom = (k: number) => 85 * k;
 
 // --- 한 층 ---
 
-export const STYLE = `.plan text{font-family:"Segoe UI",Arial,"Malgun Gothic",sans-serif;text-anchor:middle;fill:#2c3440}
+export const STYLE = `.plan text{font-family:system-ui,"Malgun Gothic","Apple SD Gothic Neo","Noto Sans KR",sans-serif;text-anchor:middle;fill:#2c3440}
 .plan .wall{stroke:#39424e;stroke-linecap:square;fill:none}
 .plan .wall.free{stroke-linecap:butt}
 .plan .gap{fill:#fffdf9}
