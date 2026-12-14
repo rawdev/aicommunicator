@@ -216,6 +216,7 @@ await check('컷 누르기: 그 컷을 보고, 컷 하나만 고른 것도 알�
   const p = (await lastPick())!;
   assert.deepEqual([p.payload.joints, p.payload.props, p.payload.at, p.records], [[], [], 0, [ids.cut3]]);
   assert.match(await text('#talk p'), /^Cut 3, Claw on the crane at 0\.00 s$/);
+  assert.ok(await b.frame(`document.getElementById('talk').getBoundingClientRect().height`) < 45, '컷만 골랐을 때는 한 줄이다');
   assert.ok(Math.abs(p.payload.view.camera.fov - at08.camera.fov) < 0.01, '시점은 컷의 카메라 그대로 간다');
 });
 
@@ -387,7 +388,10 @@ await check('재생: 초당 장면 수, 끝에서 멈춤, 다음 컷으로 이�
   await b.press('#time .small');
   await b.key(' ', 'Space');
   await until(async () => (await attr('.cut.on', 'data-shot')) === ids.cut3, '다음 컷', 12000);
+  assert.equal(await shown('#talk'), false, '재생하는 동안에는 말하기 띠가 그림을 가리지 않는다');
   await b.key(' ', 'Space');
+  await until(() => shown('#talk'), '멈추면 말하기 띠가 다시 보인다');
+  assert.match(await text('#talk p'), /^Cut 3, Claw on the crane at \d\.\d\d s$/, '이어 보다가 멈춘 컷과 순간을 고른 것이 된다');
   await b.press('#time .small');
   return `초당 ${speed.fps.toFixed(1)}장, 가장 긴 사이 ${speed.worst.toFixed(1)} ms`;
 });

@@ -37,6 +37,9 @@ svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColo
 #talk p { margin: 0 0 6px; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #talk .sent { color: var(--add); }
 #talk .line { display: flex; gap: 6px; }
+#talk.one { display: flex; align-items: center; gap: 10px; max-width: 620px; padding: 4px 6px 4px 10px; }
+#talk.one p { flex: 0 1 auto; max-width: 48%; margin: 0; }
+#talk.one .line { flex: 1 1 50%; min-width: 0; }
 #talk input { flex: 1; min-width: 0; height: 31px; padding: 0 8px; border: 1px solid var(--field); border-radius: 5px; background: var(--panel); }
 .send { border: 0; border-radius: 5px; padding: 0 16px; background: var(--accent); color: var(--accent-text); }
 

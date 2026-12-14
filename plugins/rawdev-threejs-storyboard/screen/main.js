@@ -153,6 +153,12 @@ app.setPlaying = (on) => {
   app.talk.update();
   if (on) requestAnimationFrame(play); else { app.strip.schedule(); notePick(); keep(); }
 };
+/** 사람이 누르는 재생과 멈춤. 멈추면 그 컷과 순간을 고른 것이 된다: 이어 보다가 멈춘 곳에 대해 바로 말할 수 있다. */
+app.togglePlay = () => {
+  const was = app.playing;
+  app.setPlaying(!was);
+  if (was && app.watch) { app.time.cut = true; changed(); }
+};
 function play(at) {
   if (!app.playing) return;
   const dt = last ? Math.min(0.25, (at - last) / 1000) : 0;
@@ -548,7 +554,7 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (menuOf) { const b = tools[menuOf]; app.closeMenu(); b.focus({ preventScroll: true }); } else if (!app.links.close()) app.leave();
     redraw();
-  } else if (e.key === ' ' && !e.target.closest?.('button')) { e.preventDefault(); app.setPlaying(!app.playing); } else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && lengthOf(app.ix, app.watch) > 0 && !e.target.closest?.('#menu')) {
+  } else if (e.key === ' ' && !e.target.closest?.('button')) { e.preventDefault(); app.togglePlay(); } else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && lengthOf(app.ix, app.watch) > 0 && !e.target.closest?.('#menu')) {
     e.preventDefault();
     app.setPlaying(false);
     app.sent = null;

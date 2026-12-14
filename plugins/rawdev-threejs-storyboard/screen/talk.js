@@ -18,9 +18,12 @@ export function talkWords(app) {
 
 export function makeTalk(app, root) {
   const update = () => {
-    const show = app.ix !== null && app.hasPick() && app.canShare() && !app.dragging;
+    // 재생하는 동안에는 그림을 가리지 않게 숨긴다. 쓰던 글이 있으면 둔다
+    const show = app.ix !== null && app.hasPick() && app.canShare() && !app.dragging && !(app.playing && !app.said);
     root.hidden = !show;
     if (!show) return;
+    // 컷, 자세, 클립만 보고 있으면 한 줄로 줄여 그림을 덜 가린다
+    root.classList.toggle('one', !app.pick.items.length);
     const w = talkWords(app);
     const line = `${w.name} ${w.more}${app.sent ?? ''}`;
     // 글을 쓰는 동안 칸을 다시 만들지 않는다. 이름과 순간만 바뀐다. Esc 는 쓰던 글이 있으면 칸에서 나오기만 하고(글이 남는다), 없으면 고른 것을 지운다

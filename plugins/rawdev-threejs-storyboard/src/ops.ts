@@ -169,7 +169,8 @@ export const OPERATIONS: Record<string, Handler> = {
     const keep = new Set(c.source === 'mannequin' ? TD.mannequinJoints().map((j) => j[0]) : w.m.ix.models.get(c.source.model)!.joints.map((j) => j[0]));
     const lost = dropJoints(w, id, keep);
     w.e.set(id, c);
-    return `Changed ${id} ${q(c.name)}: ${Object.keys(w.input).filter((k) => k !== 'id').join(', ')}.${lost}`;
+    const kept = w.input.source === undefined || lost || !usedJoints(w.m, id).size ? '' : ' Its poses, motion and what it holds stay, because the new shape has all their joints. Arms and legs can have other lengths now, so check hands and feet.';
+    return `Changed ${id} ${q(c.name)}: ${Object.keys(w.input).filter((k) => k !== 'id').join(', ')}.${lost}${kept}`;
   },
   'character.remove': (w) => {
     const ids = new Set(idsInput(w, 'character'));
@@ -256,7 +257,7 @@ export const OPERATIONS: Record<string, Handler> = {
     const notes: KeyNotes = { alone: [], text: [] };
     if ('pose' in when) { const c = w.e.get<PoseContent>(when.pose); w.e.patch(when.pose, { joints: keepTurned({ ...c.joints, ...r.joints }) }); } else if ('clip' in when) for (const [k, v] of Object.entries(r.joints)) putKey(w, when.clip, { character, joint: k }, 'rotation', when.t, v, i.ease === undefined ? undefined : easeInput(i.ease), notes);
     const turns = Object.entries(r.joints).map(([k, v]) => `${k} ${turnText(wordKey(w.m, character, k), v) || 'at rest'}`).join(', ');
-    const far = r.reachable ? '' : ` The target is too far: ${end} is stretched toward it and misses by ${fmt(r.miss)}. Move the body closer.`;
+    const far = r.reachable ? '' : r.miss < 0.01 ? ' It is stretched out straight to get there.' : ` The target is too far: ${end} is stretched toward it and misses by ${fmt(r.miss)}. Move the body closer.`;
     const held = r.held.length ? ` Stopped at the usual range of a person: ${r.held.map((h) => `${h.joint} ${h.word} ${fmt(h.value, 1)} (wanted ${fmt(h.wanted, 1)})`).join(', ')}${r.reachable ? `, so it misses by ${fmt(r.miss)}` : ''}. Turn the body or give pole to help.` : '';
     const at = r.miss < 0.01 ? `${end} of ${character} is now at ${pt(r.at)}${words}` : `${end} of ${character} is at ${pt(r.at)}, ${fmt(r.miss)} from the target ${pt(point)}`;
     return `${at} in ${whenText(when)}: ${turns}.${far}${held}${'clip' in when ? keyNotes(notes, when.clip) : ''}`;

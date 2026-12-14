@@ -83,7 +83,8 @@ export const pointInput = (v: unknown, what: string): Vec3 => { const p = three(
 export const anglesInput = (v: unknown, what: string): Vec3 => { const p = three(v, what, 'three angles [x, y, z] in degrees'); return TD.angles(p.map((x, i) => numInput(x, `${'xyz'[i]} of ${what}`, -3600, 3600))); };
 /** 관절의 돌림: 각도 [x, y, z] 나 돌리는 말 { bend, side, twist }. 저장은 각도 하나다. */
 export function turnInput(key: string, v: unknown, what: string): Vec3 {
-  if (!isObject(v)) return anglesInput(v, `${what}, which is [x, y, z] or { bend, side, twist }`);
+  if (!isObject(v) && !Array.isArray(v)) throw bad(`${what} is three angles [x, y, z] in degrees, or { bend, side, twist } for human joint names. Got: ${got(v)}`);
+  if (!isObject(v)) return anglesInput(v, what);
   onlyKeys(v, ['bend', 'side', 'twist'], what);
   if (!Object.keys(v).length) throw bad(`${what} is { bend, side, twist } with at least one of them, in degrees`);
   const w: Partial<Words> = {};

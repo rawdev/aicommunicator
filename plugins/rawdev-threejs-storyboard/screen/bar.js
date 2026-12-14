@@ -3,7 +3,7 @@ import { el, icon, iconButton, press, relabel } from './dom.js';
 import { fpsOf, frameOf, lengthOf, pickKey, rowsOf, secText, snap } from './time.js';
 
 export function makeBar(app, root) {
-  const play = iconButton('play', 'Play (Space)', () => app.setPlaying(!app.playing));
+  const play = iconButton('play', 'Play (Space)', () => app.togglePlay());
   const through = iconButton('through', 'Play on through the next cuts', () => { app.through = !app.through; press(through, app.through); app.keep(); }, { class: 'ic small' });
   const at = el('b');
   const all = document.createTextNode('');

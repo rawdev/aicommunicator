@@ -1,6 +1,6 @@
 // AI 의 그림(docs/ko/history/draft_plugin_3d.md 4.3절, 8.2절): 보기 조건을 읽고 SVG 로 그린다. 코어가 같은 SVG 로 PNG 도 만든다. 비율은 16:9 다.
 // 여러 순간이나 시점은 칸으로 나누어 한 장에 담고, 칸마다 왼쪽 위에 무엇인지 적는다. 모르는 값은 조용히 빼지 않고 거절한다.
-import { TD, type Camera, type Highlight, type Index, type Preset, type When } from './draw.js';
+import { TD, type Camera, type Highlight, type Index, type Preset, type When, type World } from './draw.js';
 import { activeOf, type Scene } from './model.ts';
 import { cameraInput, fmt, got, isObject, LIMIT, onlyKeys, Reject, sec, some, whenText } from './values.ts';
 
@@ -23,7 +23,7 @@ export const VIEWS = [
   { summary: 'The first moment of several cuts in one picture, to see the flow', input: { shots: `A list of up to ${MAX_CUTS} cut ids, or "all"` }, example: { shots: 'all' } },
   { summary: 'Several moments of one cut or clip side by side, to see the motion', input: { strip: `A list of up to ${MAX_STRIP} times in seconds. Use it with shot or clip` }, example: { shot: 's3', strip: [0, 1, 2] } },
   { summary: 'A clip at a moment, or a pose', input: { clip: 'A clip id such as k1', pose: 'A pose id such as ps1' }, example: { clip: 'k1', time: 1.4 } },
-  { summary: 'Look from a set side with everything in the picture, or from several sides at once', input: { preset: 'front, back, left, right, top or iso', sheet: `A list of up to ${MAX_SHEET} of those names` }, example: { pose: 'ps1', sheet: ['front', 'left', 'top', 'iso'] } },
+  { summary: 'Look from a set side with everything in the picture, or from several sides at once. With pose it fits the character and what it holds, not the whole scene', input: { preset: 'front, back, left, right, top or iso', sheet: `A list of up to ${MAX_SHEET} of those names` }, example: { pose: 'ps1', sheet: ['front', 'left', 'top', 'iso'] } },
   { summary: 'Look through any camera. The view in a selection from the person fits here as it is', input: { camera: '{ target, from (or yaw, pitch, distance), lens (or fov), roll?, projection? }' }, example: { camera: { target: [0, 1, 0], from: [3, 2, 4], lens: 35 } } },
   { summary: 'One shape made by code, alone. In read_content it gives the code of the shape', input: { model: 'A shape id such as m1', lines: 'Only for read_content: [first, last] line of the code' }, example: { model: 'm1', sheet: ['front', 'left', 'iso'] } },
   { summary: 'Marks on top of any of these pictures', input: { skeleton: 'true draws the bones and joints', labels: 'true writes the joint names', ids: 'true paints every character and prop in one flat color of its own', highlight: '{ joints: [{ character, joint }], props: [ids], parts: [{ record, part }] }' }, example: { shot: 's3', skeleton: true, highlight: { joints: [{ character: 'c1', joint: 'leftHand' }] } } },
@@ -36,6 +36,14 @@ const presetOf = (v: unknown, what: string): Preset => { if (typeof v !== 'strin
 /** 칸 하나: 어느 순간을 어느 카메라로. camera 가 null 이면 그 순간의 카메라(컷이면 컷의 것, 아니면 장면의 기본 시점)다. */
 interface Cell { when: When; camera: Camera | null; preset: Preset | null; title: string }
 export interface Look { ix: Index; cells: Cell[]; columns: number; ids: boolean; skeleton: boolean; labels: boolean; highlight: Highlight | null; name: string }
+
+/** 정해진 시점이 맞출 장면. 자세를 볼 때는 그 캐릭터와 든 것에만 맞춘다. 길과 집이 있는 장면 전체에 맞추면 자세가 점이 되어 보이지 않는다. */
+function framed(ix: Index, world: World, when: When): World {
+  if (!when || !('pose' in when)) return world;
+  const who = ix.poses.get(when.pose)!.character;
+  const held = (id: string | null): boolean => { const p = id === null ? undefined : ix.props.get(id); return p !== undefined && (p.attach ? p.attach.character === who : held(p.parent)); };
+  return { ...world, hidden: new Set([...world.hidden, ...[...ix.characters.keys()].filter((id) => id !== who), ...[...ix.props.keys()].filter((id) => !held(id))]) };
+}
 
 /** 이 모양 하나만 있는 장면. 원래 장면의 빛과 바탕을 쓴다. */
 function aloneIndex(m: Scene, model: string): Index {
@@ -157,7 +165,7 @@ export function draw(look: Look, { max = MAX_SVG, share = 1, tries = 3 } = {}): 
     let faces = 0;
     const cells = look.cells.map((c, i) => {
       const world = TD.worldAt(look.ix, c.when);
-      const camera = c.preset ? TD.presetCamera(look.ix, world, c.preset) : c.camera ?? world.camera;
+      const camera = c.preset ? TD.presetCamera(look.ix, framed(look.ix, world, c.when), c.preset) : c.camera ?? world.camera;
       const p = TD.paint(look.ix, world, camera, w, h, { ids: look.ids, skeleton: look.skeleton, labels: look.labels, highlight: look.highlight, budget: Math.max(TD.MAX_TRIANGLES / look.cells.length, LEAST) * k, most: Math.min(MOST_ONE, MOST / look.cells.length) * k });
       triangles += p.triangles;
       faces += p.faces;

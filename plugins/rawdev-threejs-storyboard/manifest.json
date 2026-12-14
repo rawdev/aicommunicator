@@ -8,6 +8,7 @@
   "logic": "dist/logic.js",
   "ui": "ui/index.html",
   "icon": "ui/icon.svg",
+  "manual": "docs/manual.md",
   "about": "A 3D storyboard for drafts, not finished work. Each cut says who is where in which pose and where the camera looks from. The AI places simple mannequins, boxes and shapes it writes as code, and then changes only a few values at a time. You pick a cut, a joint or a prop and say what should change. You can turn the view with the mouse and have the AI save that view as the camera of the cut. Export makes a video (MP4) to give to a video AI, one HTML page that plays every cut and opens without internet, pictures (SVG, PNG), the scene for other 3D tools (GLB) and the motion of a character (BVH). A personal plugin by rawdev. It is not one of the official AIC plugins. Uses Three.js (MIT License).",
   "requires": {
     "os": "any",
@@ -33,6 +34,14 @@
     {
       "ask": "I want a video of all cuts for a video AI",
       "does": "The AI tells you where the Export button is. It makes an MP4 of every cut in order, or of one cut, and saves it in your work folder."
+    }
+  ],
+  "samples": [
+    {
+      "id": "delivery-robot",
+      "title": "Delivery robot in the rain",
+      "about": "A small delivery robot carries a parcel up a hill on a rainy night, in five cuts. The AI blocks them with boxes, makes the robot walk where the person points, gives it a body made by code, and saves an angle found by hand as the camera of cut 4. The AI also played the person",
+      "file": "samples/delivery-robot.json"
     }
   ]
 }

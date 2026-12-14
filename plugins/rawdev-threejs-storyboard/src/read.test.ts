@@ -110,6 +110,13 @@ test('그림: 보기의 예가 모두 1MB 와 2초 안에 그려지고, 같은 �
   assert.deepEqual([png.width, png.height], [1280, 720]);
 });
 
+test('그림: 자세를 정해진 시점에서 보면 장면 전체가 아니라 그 캐릭터와 든 것에 맞춘다', () => {
+  // 400m 바다와 크레인이 있는 장면의 1.7m 사람이다. 머리와 발이 그림의 위아래에 있어야 자세를 볼 수 있다
+  const tall = (view: Any) => { const ys = [...draw(snap1, { ...view, highlight: { joints: [{ character: 'c2', joint: 'head' }, { character: 'c2', joint: 'leftFoot' }] } }).content.matchAll(/<circle[^>]* cy="([-\d.]+)"/g)].map((m) => Number(m[1])); return Math.max(...ys) - Math.min(...ys); };
+  assert.ok(tall({ pose: 'ps4', preset: 'front' }) > 400, `${tall({ pose: 'ps4', preset: 'front' })}`);
+  assert.ok(tall({ shot: 's3', preset: 'front' }) < 60, '컷은 장면 전체에 맞춘다');
+});
+
 test('그림: 틀린 보기는 조용히 빼지 않고 무엇이 틀렸는지 알린다', () => {
   for (const [view, want] of [
     [{ cut: 's1' }, /does not know: cut\. Fields it takes: shot/], [{ shot: 's99' }, /There is no cut "s99"\. Cuts: s1/], [{ shot: 's3', time: 9 }, /time is 0 to 2 seconds/], [{ time: 1 }, /time goes with shot or clip/],
@@ -137,7 +144,7 @@ test('사람이 고른 것: 이름과 그때의 값을 지금 상태에서 다�
     joints: [{ character: ids.big, joint: 'leftHand' }, { character: ids.man, joint: 'rightUpperArm' }], parts: [{ record: ids.big, part: 'leftClaws' }], props: [ids.tower],
     shot: ids.cut3, at: 1.2, playing: false, range: [0.5, 1.5], keys: [{ camera: true, at: [0, 0.7] }, { clip: ids.attack, who: 'picked', at: [1.2], t: [1.2] }], view: { camera: { target: [1, 5, 0], yaw: 40, pitch: 10, distance: 20, fov: 40, roll: 0, projection: 'perspective' } }, point: { character: ids.big, joint: 'leftHand', at: [4, 8, 2] },
   });
-  for (const want of [/The person picked 2 joints and 1 part and 1 prop, at cut s3 "Claw on the crane" t 1\.2 of 2 s \(paused\), range 0\.5\.\.1\.5, keys 0, 0\.7, 1\.2:/, /- at 0: the camera: shot\.set \{\"id\":\"s3\",\"camera\":\{\"t\":0,/, /- at 0\.7: a camera key that is not there now/, /- at 1\.2: a key of k1 at 1\.2 that is not there now/, /- c1 leftHand not turned \| at /, /- c2 rightUpperArm bend 130 side 10 \[-130 0 -10\] \| at/, /- part "leftClaws" #4a5157 of c1 "Monster", made by the code of m1, follows leftHand/, /- pr3 model m2 "Crane".*\| world x/, /This cut: The monster reaches up/, /In this cut c1 plays clip k1, and this moment is k1 at 1\.2 s\./, /Last click: on c1 leftHand at 4,8,2/]) assert.match(r.text, want);
+  for (const want of [/The person picked 2 joints and 1 part and 1 prop, at cut s3 "Claw on the crane" t 1\.2 of 2 s \(paused\), range 0\.5\.\.1\.5, keys 0, 0\.7, 1\.2:/, /- at 0: the camera: shot\.set \{\"id\":\"s3\",\"camera\":\{\"t\":0,/, /- at 0\.7: a camera key that is not there now/, /- at 1\.2: a key of k1 at 1\.2 that is not there now/, /- c1 leftHand not turned \| at /, /- c2 rightUpperArm bend 130 side 10 \[-130 0 -10\] \| at/, /- part "leftClaws" #4a5157 of c1 "Monster", made by the code of m1, follows leftHand/, /- pr3 model m2 "Crane".*\| world x/, /This cut: The monster reaches up/, /In this cut clip k1 moves c1, and this moment is k1 at 1\.2 s\./, /Last click: on c1 leftHand at 4,8,2/]) assert.match(r.text, want);
   assert.deepEqual([r.targets.sort(), r.gone], [['c1', 'c2', 'pr3', 's3'], []]);
   // 적어 준 보기를 그대로 넣으면 그림이 된다
   const view = JSON.parse(/with the view (\{.*\})/.exec(r.text)![1]);

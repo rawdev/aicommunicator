@@ -102,7 +102,7 @@ export function tracksOf(w: Work, clip: string): Array<{ id: string; c: TrackCon
 /** 키를 넣으며 알릴 것. alone 은 키가 이것 하나뿐인 트랙, text 는 그 밖의 글이다. */
 export interface KeyNotes { alone: string[]; text: string[] }
 export const keyNotes = (n: KeyNotes, clip: string): string => {
-  const all = [...(n.alone.length ? [`${some(n.alone, 6)} ${n.alone.length === 1 ? 'has' : 'have'} only this key in ${clip}, so the value stays the same for the whole clip until there is another key`] : []), ...n.text];
+  const all = [...(n.alone.length ? [`${some(n.alone, 6)} ${n.alone.length === 1 ? 'has' : 'have'} only this key in ${clip} so far. Until another key is added, the value stays the same for the whole clip`] : []), ...n.text];
   return all.length ? ` Note: ${some(all, 4)}.` : '';
 };
 /**
@@ -119,7 +119,8 @@ export function putKey(w: Work, clip: string, target: Target, channel: TrackCont
   if (at >= 0) keys[at] = key; else keys.push(key);
   keys.sort((a, b) => a[0] - b[0]);
   if (had) w.e.patch(had.id, { keys }); else w.e.add(w.fresh(), 'track', { clip, target, channel, keys });
-  if (keys.length === 1) notes.alone.push(`${name}${channel === 'position' ? ' position' : ''}`);
+  // 처음(0초)에 놓은 키는 시작하는 값이다. 뒤의 키는 같은 요청의 다음 조작으로 오는 일이 많으므로 알리지 않는다
+  if (keys.length === 1 && t > 0) notes.alone.push(`${name}${channel === 'position' ? ' position' : ''}`);
   if (channel === 'rotation' && Array.isArray(raw)) {
     const i = keys.indexOf(key);
     for (const k of [keys[i - 1], keys[i + 1]]) {

@@ -182,7 +182,7 @@ export function describeSelection(m: Scene, input: { selection: unknown }): { te
     // key.set 은 클립의 시각을 받으므로 컷의 시각을 클립의 시각으로 옮겨 적는다
     for (const x of shot.play) {
       const who = playMoves(m, x).join(', ') || 'nothing';
-      lines.push(x.clip !== undefined ? `In this cut ${who} plays clip ${x.clip}, and this moment is ${x.clip} at ${sec(Math.min(ix.clips.get(x.clip)!.length, (x.from ?? 0) + when.t))}.` : `In this cut ${who} holds pose ${x.pose}.`);
+      lines.push(x.clip !== undefined ? `In this cut clip ${x.clip} moves ${who}, and this moment is ${x.clip} at ${sec(Math.min(ix.clips.get(x.clip)!.length, (x.from ?? 0) + when.t))}.` : `In this cut ${who} holds the pose ${x.pose}.`);
     }
     lines.push(`Cut camera then: ${eyeText(w.camera)}.`);
   }

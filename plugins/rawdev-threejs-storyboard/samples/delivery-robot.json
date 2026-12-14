@@ -1,0 +1,7341 @@
+{
+ "format": "aic-sample/1",
+ "title": "Delivery robot in the rain",
+ "plugins": [
+  {
+   "package": "rawdev.threejs-storyboard",
+   "version": "0.1.0",
+   "title": "three.js storyboard"
+  }
+ ],
+ "instances": [
+  {
+   "id": "p1",
+   "package": "rawdev.threejs-storyboard",
+   "title": "three.js storyboard"
+  }
+ ],
+ "revisions": [
+  {
+   "revision": "h1",
+   "who": "AI",
+   "kind": "init",
+   "summary": "Created the work: Delivery robot in the rain",
+   "changes": [
+    {
+     "record": "p1",
+     "type": "instance",
+     "owner": null,
+     "before": null,
+     "after": {
+      "package": "rawdev.threejs-storyboard",
+      "version": "0.1.0",
+      "digest": "5ad4ad7e923c378d3a86279f6b154699c066977e1812c385b6a542b2b091321a",
+      "dataVersion": 1,
+      "active": true
+     }
+    },
+    {
+     "record": "cam1",
+     "type": "camera",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "target": [
+       0,
+       1,
+       0
+      ],
+      "yaw": 30,
+      "pitch": 12,
+      "distance": 5,
+      "fov": 40,
+      "projection": "perspective"
+     }
+    },
+    {
+     "record": "li1",
+     "type": "light",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "yaw": 40,
+      "pitch": 55,
+      "ambient": 0.5
+     }
+    },
+    {
+     "record": "sc1",
+     "type": "scene",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "background": "#e9ecee",
+      "floor": true,
+      "active": null,
+      "shots": []
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h2",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "humanWords": [
+     {
+      "text": "I want a short storyboard, about ten seconds. It is a rainy night. A small delivery robot carries a parcel up a hill road to a house, and a child opens the door. Four or five cuts.",
+      "source": "relayed_by_ai"
+     }
+    ]
+   },
+   "summary": "Added cut 1 \"Foot of the hill\", 2 s. Added cut 2 \"Up the road\", 2.5 s. Added cut 3 \"Keep it dry\", 2 s. Added cut 4 \"The door\", 1.5 s. Added cut 5 \"Delivered\", 2 s.",
+   "operations": [
+    {
+     "op": "shot.add",
+     "input": {
+      "name": "Foot of the hill",
+      "action": "Rainy night. A small delivery robot stands at the bottom of a hill road with a parcel and looks up. One window is lit in the house at the top.",
+      "length": 2
+     }
+    },
+    {
+     "op": "shot.add",
+     "input": {
+      "name": "Up the road",
+      "action": "The robot walks up the slope past the street lamps and carries the parcel in both hands.",
+      "length": 2.5
+     }
+    },
+    {
+     "op": "shot.add",
+     "input": {
+      "name": "Keep it dry",
+      "action": "Close. The robot stops, looks down at the parcel and puts one hand over it.",
+      "length": 2
+     }
+    },
+    {
+     "op": "shot.add",
+     "input": {
+      "name": "The door",
+      "action": "From behind the robot. The door of the house opens and warm light falls out.",
+      "length": 1.5
+     }
+    },
+    {
+     "op": "shot.add",
+     "input": {
+      "name": "Delivered",
+      "action": "A child stands in the doorway. The robot holds out the parcel and the child takes hold of it.",
+      "length": 2
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "s1",
+     "type": "shot",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "Foot of the hill",
+      "action": "Rainy night. A small delivery robot stands at the bottom of a hill road with a parcel and looks up. One window is lit in the house at the top.",
+      "length": 2,
+      "play": [],
+      "camera": [],
+      "hide": []
+     }
+    },
+    {
+     "record": "sc1",
+     "type": "scene",
+     "owner": "p1",
+     "before": {
+      "background": "#e9ecee",
+      "floor": true,
+      "active": null,
+      "shots": []
+     },
+     "after": {
+      "background": "#e9ecee",
+      "floor": true,
+      "active": null,
+      "shots": [
+       "s1",
+       "s2",
+       "s3",
+       "s4",
+       "s5"
+      ]
+     }
+    },
+    {
+     "record": "s2",
+     "type": "shot",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "Up the road",
+      "action": "The robot walks up the slope past the street lamps and carries the parcel in both hands.",
+      "length": 2.5,
+      "play": [],
+      "camera": [],
+      "hide": []
+     }
+    },
+    {
+     "record": "s3",
+     "type": "shot",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "Keep it dry",
+      "action": "Close. The robot stops, looks down at the parcel and puts one hand over it.",
+      "length": 2,
+      "play": [],
+      "camera": [],
+      "hide": []
+     }
+    },
+    {
+     "record": "s4",
+     "type": "shot",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "The door",
+      "action": "From behind the robot. The door of the house opens and warm light falls out.",
+      "length": 1.5,
+      "play": [],
+      "camera": [],
+      "hide": []
+     }
+    },
+    {
+     "record": "s5",
+     "type": "shot",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "Delivered",
+      "action": "A child stands in the doorway. The robot holds out the parcel and the child takes hold of it.",
+      "length": 2,
+      "play": [],
+      "camera": [],
+      "hide": []
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h3",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "humanWords": [
+     {
+      "text": "Good list. Block it roughly first, with simple boxes, so I can see the whole thing.",
+      "source": "relayed_by_ai"
+     }
+    ]
+   },
+   "summary": "Scene: background #131b2a, floor on. The light comes from yaw -40 pitch 40, ambient 0.45. Added box \"Hill road\": world x -8..8.52 y -2.96..2.8 z -2..2. Check: it goes 2.96 below the floor. Added box \"Top of the hill\": world x 8..17 y 0..2.8 z -4.5..4.5. Added group \"House\" at 11,2.8,0. Added box \"Front wall left\": in pr3, world x 10.9..11.1 y 2.8..5.8 z -2.6..-0.6. Added box \"Front wall right\": in pr3, world x 10.9..11.1 y 2.8..5.8 z 0.6..2.6. Added box \"Wall over the door\": in pr3, world x 10.9..11.1 y 4.8..5.8 z -0.6..0.6. Added box \"Side wall\": in pr3, world x 11..15 y 2.8..5.8 z 2.4..2.6. Added box \"Hall\": in pr3, world x 12.55..12.65 y 2.85..5.75 z -2.1..2.1. Added box \"Roof\": in pr3, world x 10.5..15.3 y 5.8..6.1 z -2.9..2.9. Added box \"Lit window\": in pr3, world x 10.81..10.91 y 4.05..4.95 z 1.15..2.05. Added group \"Door hinge\" at 11,2.8,-0.6. Added box \"Door\": in pr11, world x 10.96..11.04 y 2.8..4.8 z -0.6..0.6. Added cylinder \"Lamp post 1\": world x -7.06..-6.94 y 0.17..3.57 z -1.86..-1.74. Added sphere \"Lamp 1\": world x -7.22..-6.78 y 3.48..3.92 z -2.02..-1.58. Added cylinder \"Lamp post 2\": world x 1.44..1.56 y 1.66..5.06 z -1.86..-1.74. Added sphere \"Lamp 2\": world x 1.28..1.72 y 4.98..5.42 z -2.02..-1.58. Added box \"Dark house 1\": world x -7..-3 y 0..4 z -8.5..-4.5. Added box \"Dark house 2\": world x 0..4 y 0..5.5 z -9.5..-5.5. Added character \"Robot\" at -9.5,0,0. Added character \"Child\" at 11.5,2.8,0. Added box \"Parcel\": on c1 chest, world x -9.38..-9.12 y 0.53..0.79 z -0.17..0.17. Added pose \"Carries the parcel\" of c1 with 1 turned joint. At pose ps1: c1 head -9.49,0.98,0, c1 leftHand -9.5,0.54,-0.12, c1 leftFoot -9.5,0.05,-0.06, c1 rightHand -9.5,0.54,0.12, c1 rightFoot -9.5,0.05,0.06. Check: c1 leftLowerArm passes 0.02 into c1 leftUpperLeg, c1 rightLowerArm passes 0.02 into c1 rightUpperLeg. leftHand of c1 is now at -9.28,0.64,-0.2 in pose ps1: leftUpperArm bend 36.4 side 18.6 twist -43.4 [-19.66 -40.62 24.86], leftLowerArm bend 15.1 [-15.06 0 0]. rightHand of c1 is now at -9.28,0.64,0.2 in pose ps1: rightUpperArm bend 36.4 side 18.6 twist -43.4 [-19.66 40.62 -24.86], rightLowerArm bend 15.1 [-15.06 0 0]. Added pose \"Takes a step\" of c1 with 8 turned joints. At pose ps2: c1 head -3.49,1.76,0, c1 leftHand -3.28,1.43,-0.2, c1 leftFoot -3.29,0.9,-0.06, c1 rightHand -3.28,1.43,0.2, c1 rightFoot -3.68,0.87,0.06. Added pose \"Looks down at the parcel\" of c1 with 6 turned joints. At pose ps3: c1 head 2.53,2.81,0, c1 leftHand 2.72,2.48,-0.2, c1 leftFoot 2.5,1.89,-0.06, c1 rightHand 2.72,2.48,0.2, c1 rightFoot 2.5,1.89,0.06. Added pose \"Waits at the door\" of c1 with 5 turned joints. At pose ps4: c1 head 8.91,3.78,0, c1 leftHand 9.12,3.44,-0.2, c1 leftFoot 8.9,2.85,-0.06, c1 rightHand 9.12,3.44,0.2, c1 rightFoot 8.9,2.85,0.06. Added pose \"Holds the parcel out\" of c1 with 6 turned joints. At pose ps5: c1 head 9.81,3.77,0, c1 leftHand 9.96,3.4,-0.2, c1 leftFoot 9.75,2.85,-0.06, c1 rightHand 9.96,3.4,0.2, c1 rightFoot 9.75,2.85,0.06. Added pose \"Reaches for the parcel\" of c2 with 3 turned joints. At pose ps6: c2 head 10.69,3.82,0, c2 leftHand 10.4,3.54,0.13, c2 leftFoot 10.75,2.85,0.06, c2 rightHand 10.4,3.54,-0.13, c2 rightFoot 10.75,2.85,-0.06. Changed cut s1 \"Foot of the hill\": play, hide, camera. Camera: t 0 from -13.2,1.1,3.4 looking at -4,1.35,-0.4, lens 28mm (fov 39.8). In the picture (percent): c1 x 18..28 y 53..86. Changed cut s2 \"Up the road\": play, hide, camera. Camera: t 0 from -3,1.7,4.2 looking at -3.2,1.35,0, lens 35mm (fov 32.3). In the picture (percent): c1 x 37..51 y 27..74. Changed cut s3 \"Keep it dry\": play, hide, camera. Camera: t 0 from 4.5,3.05,1.2 looking at 2.65,2.6,0, lens 45mm (fov 25.4). In the picture (percent): c1 x 36..66 y 15..100, partly outside. Changed cut s4 \"The door\": play, hide, camera. Camera: t 0 from 5.5,4,1.4 looking at 11,4.2,0, lens 35mm (fov 32.3). In the picture (percent): c1 x 31..45 y 60..100, partly outside. Changed cut s5 \"Delivered\": play, camera. Camera: t 0 from 9.2,3.9,3.8 looking at 10.2,3.5,0, lens 40mm (fov 28.4). In the picture (percent): c2 x 51..67 y 27..84; c1 x 34..48 y 30..87.",
+   "operations": [
+    {
+     "op": "scene.set",
+     "input": {
+      "background": "#131b2a",
+      "floor": true
+     }
+    },
+    {
+     "op": "light.set",
+     "input": {
+      "yaw": -40,
+      "pitch": 40,
+      "ambient": 0.45
+     }
+    },
+    {
+     "op": "prop.add",
+     "input": {
+      "shape": "box",
+      "name": "Hill road",
+      "size": [
+       16.24,
+       3,
+       4
+      ],
+      "position": [
+       0.259,
+       -0.078,
+       0
+      ],
+      "rotation": [
+       0,
+       0,
+       9.93
+      ],
+      "color": "#3b4453"
+     }
+    },
+    {
+     "op": "prop.add",
+     "input": {
+      "shape": "box",
+      "name": "Top of the hill",
+      "size": [
+       9,
+       2.8,
+       9
+      ],
+      "position": [
+       12.5,
+       1.4,
+       0
+      ],
+      "color": "#323b49"
+     }
+    },
+    {
+     "op": "prop.add",
+     "as": "$house",
+     "input": {
+      "shape": "group",
+      "name": "House",
+      "position": [
+       11,
+       2.8,
+       0
+      ]
+     }
+    },
+    {
+     "op": "prop.add",
+     "input": {
+      "shape": "box",
+      "name": "Front wall left",
+      "parent": "$house",
+      "size": [
+       0.2,
+       3,
+       2
+      ],
+      "position": [
+       0,
+       1.5,
+       -1.6
+      ],
+      "color": "#5d6f86"
+     }
+    },
+    {
+     "op": "prop.add",
+     "input": {
+      "shape": "box",
+      "name": "Front wall right",
+      "parent": "$house",
+      "size": [
+       0.2,
+       3,
+       2
+      ],
+      "position": [
+       0,
+       1.5,
+       1.6
+      ],
+      "color": "#5d6f86"
+     }
+    },
+    {
+     "op": "prop.add",
+     "input": {
+      "shape": "box",
+      "name": "Wall over the door",
+      "parent": "$house",
+      "size": [
+       0.2,
+       1,
+       1.2
+      ],
+      "position": [
+       0,
+       2.5,
+       0
+      ],
+      "color": "#5d6f86"
+     }
+    },
+    {
+     "op": "prop.add",
+     "input": {
+      "shape": "box",
+      "name": "Side wall",
+      "parent": "$house",
+      "size": [
+       4,
+       3,
+       0.2
+      ],
+      "position": [
+       2,
+       1.5,
+       2.5
+      ],
+      "color": "#4d5d73"
+     }
+    },
+    {
+     "op": "prop.add",
+     "input": {
+      "shape": "box",
+      "name": "Hall",
+      "parent": "$house",
+      "size": [
+       0.1,
+       2.9,
+       4.2
+      ],
+      "position": [
+       1.6,
+       1.5,
+       0
+      ],
+      "color": "#ffc766"
+     }
+    },
+    {
+     "op": "prop.add",
+     "input": {
+      "shape": "box",
+      "name": "Roof",
+      "parent": "$house",
+      "size": [
+       4.8,
+       0.3,
+       5.8
+      ],
+      "position": [
+       1.9,
+       3.15,
+       0
+      ],
+      "color": "#8a4b45"
+     }
+    },
+    {
+     "op": "prop.add",
+     "input": {
+      "shape": "box",
+      "name": "Lit window",
+      "parent": "$house",
+      "size": [
+       0.1,
+       0.9,
+       0.9
+      ],
+      "position": [
+       -0.14,
+       1.7,
+       1.6
+      ],
+      "color": "#ffd27a"
+     }
+    },
+    {
+     "op": "prop.add",
+     "as": "$hinge",
+     "input": {
+      "shape": "group",
+      "name": "Door hinge",
+      "parent": "$house",
+      "position": [
+       0,
+       0,
+       -0.6
+      ]
+     }
+    },
+    {
+     "op": "prop.add",
+     "input": {
+      "shape": "box",
+      "name": "Door",
+      "parent": "$hinge",
+      "size": [
+       0.08,
+       2,
+       1.2
+      ],
+      "position": [
+       0,
+       1,
+       0.6
+      ],
+      "color": "#a8643c"
+     }
+    },
+    {
+     "op": "prop.add",
+     "input": {
+      "shape": "cylinder",
+      "name": "Lamp post 1",
+      "radius": 0.06,
+      "height": 3.4,
+      "position": [
+       -7,
+       1.87,
+       -1.8
+      ],
+      "color": "#6b7684"
+     }
+    },
+    {
+     "op": "prop.add",
+     "input": {
+      "shape": "sphere",
+      "name": "Lamp 1",
+      "radius": 0.22,
+      "position": [
+       -7,
+       3.7,
+       -1.8
+      ],
+      "color": "#ffe3a0"
+     }
+    },
+    {
+     "op": "prop.add",
+     "input": {
+      "shape": "cylinder",
+      "name": "Lamp post 2",
+      "radius": 0.06,
+      "height": 3.4,
+      "position": [
+       1.5,
+       3.36,
+       -1.8
+      ],
+      "color": "#6b7684"
+     }
+    },
+    {
+     "op": "prop.add",
+     "input": {
+      "shape": "sphere",
+      "name": "Lamp 2",
+      "radius": 0.22,
+      "position": [
+       1.5,
+       5.2,
+       -1.8
+      ],
+      "color": "#ffe3a0"
+     }
+    },
+    {
+     "op": "prop.add",
+     "input": {
+      "shape": "box",
+      "name": "Dark house 1",
+      "size": [
+       4,
+       4,
+       4
+      ],
+      "position": [
+       -5,
+       2,
+       -6.5
+      ],
+      "color": "#232d3d"
+     }
+    },
+    {
+     "op": "prop.add",
+     "input": {
+      "shape": "box",
+      "name": "Dark house 2",
+      "size": [
+       4,
+       5.5,
+       4
+      ],
+      "position": [
+       2,
+       2.75,
+       -7.5
+      ],
+      "color": "#26303f"
+     }
+    },
+    {
+     "op": "character.add",
+     "as": "$robot",
+     "input": {
+      "name": "Robot",
+      "position": [
+       -9.5,
+       0,
+       0
+      ],
+      "rotation": [
+       0,
+       90,
+       0
+      ],
+      "proportions": {
+       "height": 1.1,
+       "build": 1.5
+      },
+      "color": "#e3a33b"
+     }
+    },
+    {
+     "op": "character.add",
+     "as": "$child",
+     "input": {
+      "name": "Child",
+      "position": [
+       11.5,
+       2.8,
+       0
+      ],
+      "rotation": [
+       0,
+       -90,
+       0
+      ],
+      "proportions": {
+       "height": 1.15
+      },
+      "color": "#d9788f"
+     }
+    },
+    {
+     "op": "prop.add",
+     "as": "$parcel",
+     "input": {
+      "shape": "box",
+      "name": "Parcel",
+      "size": [
+       0.34,
+       0.26,
+       0.26
+      ],
+      "attach": {
+       "character": "$robot",
+       "joint": "chest"
+      },
+      "position": [
+       0,
+       -0.1,
+       0.25
+      ],
+      "color": "#c69a64"
+     }
+    },
+    {
+     "op": "pose.add",
+     "as": "$p1",
+     "input": {
+      "character": "$robot",
+      "name": "Carries the parcel",
+      "joints": {
+       "head": {
+        "bend": -8
+       }
+      }
+     }
+    },
+    {
+     "op": "pose.reach",
+     "input": {
+      "pose": "$p1",
+      "end": "leftHand",
+      "target": [
+       -9.28,
+       0.64,
+       -0.2
+      ],
+      "pole": [
+       -9.6,
+       0.4,
+       -0.6
+      ]
+     }
+    },
+    {
+     "op": "pose.reach",
+     "input": {
+      "pose": "$p1",
+      "end": "rightHand",
+      "target": [
+       -9.28,
+       0.64,
+       0.2
+      ],
+      "pole": [
+       -9.6,
+       0.4,
+       0.6
+      ]
+     }
+    },
+    {
+     "op": "pose.add",
+     "as": "$p2",
+     "input": {
+      "name": "Takes a step",
+      "character": "$robot",
+      "from": "$p1",
+      "joints": {
+       "leftUpperLeg": {
+        "bend": 40
+       },
+       "leftLowerLeg": {
+        "bend": 30
+       },
+       "rightUpperLeg": {
+        "bend": -20
+       }
+      },
+      "root": [
+       0,
+       0.787,
+       6
+      ]
+     }
+    },
+    {
+     "op": "pose.add",
+     "as": "$p3",
+     "input": {
+      "name": "Looks down at the parcel",
+      "character": "$robot",
+      "from": "$p1",
+      "joints": {
+       "neck": {
+        "bend": 20
+       },
+       "head": {
+        "bend": 20
+       }
+      },
+      "root": [
+       0,
+       1.837,
+       12
+      ]
+     }
+    },
+    {
+     "op": "pose.add",
+     "as": "$p4",
+     "input": {
+      "name": "Waits at the door",
+      "character": "$robot",
+      "from": "$p1",
+      "joints": {
+       "head": {
+        "bend": -15
+       }
+      },
+      "root": [
+       0,
+       2.8,
+       18.4
+      ]
+     }
+    },
+    {
+     "op": "pose.add",
+     "as": "$p5",
+     "input": {
+      "name": "Holds the parcel out",
+      "character": "$robot",
+      "from": "$p1",
+      "joints": {
+       "spine": {
+        "bend": 10
+       }
+      },
+      "root": [
+       0,
+       2.8,
+       19.25
+      ]
+     }
+    },
+    {
+     "op": "pose.add",
+     "as": "$p6",
+     "input": {
+      "name": "Reaches for the parcel",
+      "character": "$child",
+      "joints": {
+       "leftUpperArm": {
+        "bend": 70
+       },
+       "rightUpperArm": {
+        "bend": 70
+       },
+       "spine": {
+        "bend": 10
+       }
+      },
+      "root": [
+       0,
+       0,
+       0.75
+      ]
+     }
+    },
+    {
+     "op": "shot.set",
+     "input": {
+      "id": "s1",
+      "play": [
+       "$p1"
+      ],
+      "hide": [
+       "$child"
+      ],
+      "camera": {
+       "from": [
+        -13.2,
+        1.1,
+        3.4
+       ],
+       "target": [
+        -4,
+        1.35,
+        -0.4
+       ],
+       "lens": 28
+      }
+     }
+    },
+    {
+     "op": "shot.set",
+     "input": {
+      "id": "s2",
+      "play": [
+       "$p2"
+      ],
+      "hide": [
+       "$child"
+      ],
+      "camera": {
+       "from": [
+        -3,
+        1.7,
+        4.2
+       ],
+       "target": [
+        -3.2,
+        1.35,
+        0
+       ],
+       "lens": 35
+      }
+     }
+    },
+    {
+     "op": "shot.set",
+     "input": {
+      "id": "s3",
+      "play": [
+       "$p3"
+      ],
+      "hide": [
+       "$child"
+      ],
+      "camera": {
+       "from": [
+        4.5,
+        3.05,
+        1.2
+       ],
+       "target": [
+        2.65,
+        2.6,
+        0
+       ],
+       "lens": 45
+      }
+     }
+    },
+    {
+     "op": "shot.set",
+     "input": {
+      "id": "s4",
+      "play": [
+       "$p4"
+      ],
+      "hide": [
+       "$child"
+      ],
+      "camera": {
+       "from": [
+        5.5,
+        4,
+        1.4
+       ],
+       "target": [
+        11,
+        4.2,
+        0
+       ],
+       "lens": 35
+      }
+     }
+    },
+    {
+     "op": "shot.set",
+     "input": {
+      "id": "s5",
+      "play": [
+       "$p5",
+       "$p6"
+      ],
+      "camera": {
+       "from": [
+        9.2,
+        3.9,
+        3.8
+       ],
+       "target": [
+        10.2,
+        3.5,
+        0
+       ],
+       "lens": 40
+      }
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "sc1",
+     "type": "scene",
+     "owner": "p1",
+     "before": {
+      "background": "#e9ecee",
+      "floor": true,
+      "active": null,
+      "shots": [
+       "s1",
+       "s2",
+       "s3",
+       "s4",
+       "s5"
+      ]
+     },
+     "after": {
+      "background": "#131b2a",
+      "floor": true,
+      "active": null,
+      "shots": [
+       "s1",
+       "s2",
+       "s3",
+       "s4",
+       "s5"
+      ]
+     }
+    },
+    {
+     "record": "li1",
+     "type": "light",
+     "owner": "p1",
+     "before": {
+      "yaw": 40,
+      "pitch": 55,
+      "ambient": 0.5
+     },
+     "after": {
+      "yaw": -40,
+      "pitch": 40,
+      "ambient": 0.45
+     }
+    },
+    {
+     "record": "pr1",
+     "type": "prop",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "Hill road",
+      "parent": null,
+      "attach": null,
+      "shape": "box",
+      "size": [
+       16.24,
+       3,
+       4
+      ],
+      "position": [
+       0.259,
+       -0.078,
+       0
+      ],
+      "rotation": [
+       0,
+       0,
+       9.93
+      ],
+      "scale": [
+       1,
+       1,
+       1
+      ],
+      "color": "#3b4453",
+      "hidden": false
+     }
+    },
+    {
+     "record": "pr2",
+     "type": "prop",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "Top of the hill",
+      "parent": null,
+      "attach": null,
+      "shape": "box",
+      "size": [
+       9,
+       2.8,
+       9
+      ],
+      "position": [
+       12.5,
+       1.4,
+       0
+      ],
+      "rotation": [
+       0,
+       0,
+       0
+      ],
+      "scale": [
+       1,
+       1,
+       1
+      ],
+      "color": "#323b49",
+      "hidden": false
+     }
+    },
+    {
+     "record": "pr3",
+     "type": "prop",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "House",
+      "parent": null,
+      "attach": null,
+      "shape": "group",
+      "position": [
+       11,
+       2.8,
+       0
+      ],
+      "rotation": [
+       0,
+       0,
+       0
+      ],
+      "scale": [
+       1,
+       1,
+       1
+      ],
+      "color": "#9aa5ad",
+      "hidden": false
+     }
+    },
+    {
+     "record": "pr4",
+     "type": "prop",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "Front wall left",
+      "parent": "pr3",
+      "attach": null,
+      "shape": "box",
+      "size": [
+       0.2,
+       3,
+       2
+      ],
+      "position": [
+       0,
+       1.5,
+       -1.6
+      ],
+      "rotation": [
+       0,
+       0,
+       0
+      ],
+      "scale": [
+       1,
+       1,
+       1
+      ],
+      "color": "#5d6f86",
+      "hidden": false
+     }
+    },
+    {
+     "record": "pr5",
+     "type": "prop",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "Front wall right",
+      "parent": "pr3",
+      "attach": null,
+      "shape": "box",
+      "size": [
+       0.2,
+       3,
+       2
+      ],
+      "position": [
+       0,
+       1.5,
+       1.6
+      ],
+      "rotation": [
+       0,
+       0,
+       0
+      ],
+      "scale": [
+       1,
+       1,
+       1
+      ],
+      "color": "#5d6f86",
+      "hidden": false
+     }
+    },
+    {
+     "record": "pr6",
+     "type": "prop",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "Wall over the door",
+      "parent": "pr3",
+      "attach": null,
+      "shape": "box",
+      "size": [
+       0.2,
+       1,
+       1.2
+      ],
+      "position": [
+       0,
+       2.5,
+       0
+      ],
+      "rotation": [
+       0,
+       0,
+       0
+      ],
+      "scale": [
+       1,
+       1,
+       1
+      ],
+      "color": "#5d6f86",
+      "hidden": false
+     }
+    },
+    {
+     "record": "pr7",
+     "type": "prop",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "Side wall",
+      "parent": "pr3",
+      "attach": null,
+      "shape": "box",
+      "size": [
+       4,
+       3,
+       0.2
+      ],
+      "position": [
+       2,
+       1.5,
+       2.5
+      ],
+      "rotation": [
+       0,
+       0,
+       0
+      ],
+      "scale": [
+       1,
+       1,
+       1
+      ],
+      "color": "#4d5d73",
+      "hidden": false
+     }
+    },
+    {
+     "record": "pr8",
+     "type": "prop",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "Hall",
+      "parent": "pr3",
+      "attach": null,
+      "shape": "box",
+      "size": [
+       0.1,
+       2.9,
+       4.2
+      ],
+      "position": [
+       1.6,
+       1.5,
+       0
+      ],
+      "rotation": [
+       0,
+       0,
+       0
+      ],
+      "scale": [
+       1,
+       1,
+       1
+      ],
+      "color": "#ffc766",
+      "hidden": false
+     }
+    },
+    {
+     "record": "pr9",
+     "type": "prop",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "Roof",
+      "parent": "pr3",
+      "attach": null,
+      "shape": "box",
+      "size": [
+       4.8,
+       0.3,
+       5.8
+      ],
+      "position": [
+       1.9,
+       3.15,
+       0
+      ],
+      "rotation": [
+       0,
+       0,
+       0
+      ],
+      "scale": [
+       1,
+       1,
+       1
+      ],
+      "color": "#8a4b45",
+      "hidden": false
+     }
+    },
+    {
+     "record": "pr10",
+     "type": "prop",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "Lit window",
+      "parent": "pr3",
+      "attach": null,
+      "shape": "box",
+      "size": [
+       0.1,
+       0.9,
+       0.9
+      ],
+      "position": [
+       -0.14,
+       1.7,
+       1.6
+      ],
+      "rotation": [
+       0,
+       0,
+       0
+      ],
+      "scale": [
+       1,
+       1,
+       1
+      ],
+      "color": "#ffd27a",
+      "hidden": false
+     }
+    },
+    {
+     "record": "pr11",
+     "type": "prop",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "Door hinge",
+      "parent": "pr3",
+      "attach": null,
+      "shape": "group",
+      "position": [
+       0,
+       0,
+       -0.6
+      ],
+      "rotation": [
+       0,
+       0,
+       0
+      ],
+      "scale": [
+       1,
+       1,
+       1
+      ],
+      "color": "#9aa5ad",
+      "hidden": false
+     }
+    },
+    {
+     "record": "pr12",
+     "type": "prop",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "Door",
+      "parent": "pr11",
+      "attach": null,
+      "shape": "box",
+      "size": [
+       0.08,
+       2,
+       1.2
+      ],
+      "position": [
+       0,
+       1,
+       0.6
+      ],
+      "rotation": [
+       0,
+       0,
+       0
+      ],
+      "scale": [
+       1,
+       1,
+       1
+      ],
+      "color": "#a8643c",
+      "hidden": false
+     }
+    },
+    {
+     "record": "pr13",
+     "type": "prop",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "Lamp post 1",
+      "parent": null,
+      "attach": null,
+      "shape": "cylinder",
+      "radius": 0.06,
+      "height": 3.4,
+      "position": [
+       -7,
+       1.87,
+       -1.8
+      ],
+      "rotation": [
+       0,
+       0,
+       0
+      ],
+      "scale": [
+       1,
+       1,
+       1
+      ],
+      "color": "#6b7684",
+      "hidden": false
+     }
+    },
+    {
+     "record": "pr14",
+     "type": "prop",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "Lamp 1",
+      "parent": null,
+      "attach": null,
+      "shape": "sphere",
+      "radius": 0.22,
+      "position": [
+       -7,
+       3.7,
+       -1.8
+      ],
+      "rotation": [
+       0,
+       0,
+       0
+      ],
+      "scale": [
+       1,
+       1,
+       1
+      ],
+      "color": "#ffe3a0",
+      "hidden": false
+     }
+    },
+    {
+     "record": "pr15",
+     "type": "prop",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "Lamp post 2",
+      "parent": null,
+      "attach": null,
+      "shape": "cylinder",
+      "radius": 0.06,
+      "height": 3.4,
+      "position": [
+       1.5,
+       3.36,
+       -1.8
+      ],
+      "rotation": [
+       0,
+       0,
+       0
+      ],
+      "scale": [
+       1,
+       1,
+       1
+      ],
+      "color": "#6b7684",
+      "hidden": false
+     }
+    },
+    {
+     "record": "pr16",
+     "type": "prop",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "Lamp 2",
+      "parent": null,
+      "attach": null,
+      "shape": "sphere",
+      "radius": 0.22,
+      "position": [
+       1.5,
+       5.2,
+       -1.8
+      ],
+      "rotation": [
+       0,
+       0,
+       0
+      ],
+      "scale": [
+       1,
+       1,
+       1
+      ],
+      "color": "#ffe3a0",
+      "hidden": false
+     }
+    },
+    {
+     "record": "pr17",
+     "type": "prop",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "Dark house 1",
+      "parent": null,
+      "attach": null,
+      "shape": "box",
+      "size": [
+       4,
+       4,
+       4
+      ],
+      "position": [
+       -5,
+       2,
+       -6.5
+      ],
+      "rotation": [
+       0,
+       0,
+       0
+      ],
+      "scale": [
+       1,
+       1,
+       1
+      ],
+      "color": "#232d3d",
+      "hidden": false
+     }
+    },
+    {
+     "record": "pr18",
+     "type": "prop",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "Dark house 2",
+      "parent": null,
+      "attach": null,
+      "shape": "box",
+      "size": [
+       4,
+       5.5,
+       4
+      ],
+      "position": [
+       2,
+       2.75,
+       -7.5
+      ],
+      "rotation": [
+       0,
+       0,
+       0
+      ],
+      "scale": [
+       1,
+       1,
+       1
+      ],
+      "color": "#26303f",
+      "hidden": false
+     }
+    },
+    {
+     "record": "c1",
+     "type": "character",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "Robot",
+      "source": "mannequin",
+      "position": [
+       -9.5,
+       0,
+       0
+      ],
+      "rotation": [
+       0,
+       90,
+       0
+      ],
+      "proportions": {
+       "height": 1.1,
+       "shoulders": 1,
+       "armLength": 1,
+       "legLength": 1,
+       "build": 1.5
+      },
+      "scale": 1,
+      "color": "#e3a33b",
+      "hidden": false
+     }
+    },
+    {
+     "record": "c2",
+     "type": "character",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "Child",
+      "source": "mannequin",
+      "position": [
+       11.5,
+       2.8,
+       0
+      ],
+      "rotation": [
+       0,
+       -90,
+       0
+      ],
+      "proportions": {
+       "height": 1.15,
+       "shoulders": 1,
+       "armLength": 1,
+       "legLength": 1,
+       "build": 1
+      },
+      "scale": 1,
+      "color": "#d9788f",
+      "hidden": false
+     }
+    },
+    {
+     "record": "pr19",
+     "type": "prop",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "Parcel",
+      "parent": null,
+      "attach": {
+       "character": "c1",
+       "joint": "chest"
+      },
+      "shape": "box",
+      "size": [
+       0.34,
+       0.26,
+       0.26
+      ],
+      "position": [
+       0,
+       -0.1,
+       0.25
+      ],
+      "rotation": [
+       0,
+       0,
+       0
+      ],
+      "scale": [
+       1,
+       1,
+       1
+      ],
+      "color": "#c69a64",
+      "hidden": false
+     }
+    },
+    {
+     "record": "ps1",
+     "type": "pose",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "Carries the parcel",
+      "character": "c1",
+      "joints": {
+       "head": [
+        -8,
+        0,
+        0
+       ],
+       "leftUpperArm": [
+        -19.66,
+        -40.62,
+        24.86
+       ],
+       "leftLowerArm": [
+        -15.06,
+        0,
+        0
+       ],
+       "rightUpperArm": [
+        -19.66,
+        40.62,
+        -24.86
+       ],
+       "rightLowerArm": [
+        -15.06,
+        0,
+        0
+       ]
+      },
+      "root": [
+       0,
+       0,
+       0
+      ]
+     }
+    },
+    {
+     "record": "ps2",
+     "type": "pose",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "Takes a step",
+      "character": "c1",
+      "joints": {
+       "head": [
+        -8,
+        0,
+        0
+       ],
+       "leftUpperArm": [
+        -19.66,
+        -40.62,
+        24.86
+       ],
+       "leftLowerArm": [
+        -15.06,
+        0,
+        0
+       ],
+       "rightUpperArm": [
+        -19.66,
+        40.62,
+        -24.86
+       ],
+       "rightLowerArm": [
+        -15.06,
+        0,
+        0
+       ],
+       "leftUpperLeg": [
+        -40,
+        0,
+        0
+       ],
+       "leftLowerLeg": [
+        30,
+        0,
+        0
+       ],
+       "rightUpperLeg": [
+        20,
+        0,
+        0
+       ]
+      },
+      "root": [
+       0,
+       0.787,
+       6
+      ]
+     }
+    },
+    {
+     "record": "ps3",
+     "type": "pose",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "Looks down at the parcel",
+      "character": "c1",
+      "joints": {
+       "head": [
+        20,
+        0,
+        0
+       ],
+       "leftUpperArm": [
+        -19.66,
+        -40.62,
+        24.86
+       ],
+       "leftLowerArm": [
+        -15.06,
+        0,
+        0
+       ],
+       "rightUpperArm": [
+        -19.66,
+        40.62,
+        -24.86
+       ],
+       "rightLowerArm": [
+        -15.06,
+        0,
+        0
+       ],
+       "neck": [
+        20,
+        0,
+        0
+       ]
+      },
+      "root": [
+       0,
+       1.837,
+       12
+      ]
+     }
+    },
+    {
+     "record": "ps4",
+     "type": "pose",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "Waits at the door",
+      "character": "c1",
+      "joints": {
+       "head": [
+        -15,
+        0,
+        0
+       ],
+       "leftUpperArm": [
+        -19.66,
+        -40.62,
+        24.86
+       ],
+       "leftLowerArm": [
+        -15.06,
+        0,
+        0
+       ],
+       "rightUpperArm": [
+        -19.66,
+        40.62,
+        -24.86
+       ],
+       "rightLowerArm": [
+        -15.06,
+        0,
+        0
+       ]
+      },
+      "root": [
+       0,
+       2.8,
+       18.4
+      ]
+     }
+    },
+    {
+     "record": "ps5",
+     "type": "pose",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "Holds the parcel out",
+      "character": "c1",
+      "joints": {
+       "head": [
+        -8,
+        0,
+        0
+       ],
+       "leftUpperArm": [
+        -19.66,
+        -40.62,
+        24.86
+       ],
+       "leftLowerArm": [
+        -15.06,
+        0,
+        0
+       ],
+       "rightUpperArm": [
+        -19.66,
+        40.62,
+        -24.86
+       ],
+       "rightLowerArm": [
+        -15.06,
+        0,
+        0
+       ],
+       "spine": [
+        10,
+        0,
+        0
+       ]
+      },
+      "root": [
+       0,
+       2.8,
+       19.25
+      ]
+     }
+    },
+    {
+     "record": "ps6",
+     "type": "pose",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "Reaches for the parcel",
+      "character": "c2",
+      "joints": {
+       "leftUpperArm": [
+        -70,
+        0,
+        0
+       ],
+       "rightUpperArm": [
+        -70,
+        0,
+        0
+       ],
+       "spine": [
+        10,
+        0,
+        0
+       ]
+      },
+      "root": [
+       0,
+       0,
+       0.75
+      ]
+     }
+    },
+    {
+     "record": "s1",
+     "type": "shot",
+     "owner": "p1",
+     "before": {
+      "name": "Foot of the hill",
+      "action": "Rainy night. A small delivery robot stands at the bottom of a hill road with a parcel and looks up. One window is lit in the house at the top.",
+      "length": 2,
+      "play": [],
+      "camera": [],
+      "hide": []
+     },
+     "after": {
+      "name": "Foot of the hill",
+      "action": "Rainy night. A small delivery robot stands at the bottom of a hill road with a parcel and looks up. One window is lit in the house at the top.",
+      "length": 2,
+      "play": [
+       {
+        "pose": "ps1"
+       }
+      ],
+      "camera": [
+       {
+        "t": 0,
+        "target": [
+         -4,
+         1.35,
+         -0.4
+        ],
+        "yaw": -67.56,
+        "pitch": -1.44,
+        "distance": 9.957,
+        "fov": 39.76,
+        "roll": 0,
+        "ease": "linear"
+       }
+      ],
+      "hide": [
+       "c2"
+      ]
+     }
+    },
+    {
+     "record": "s2",
+     "type": "shot",
+     "owner": "p1",
+     "before": {
+      "name": "Up the road",
+      "action": "The robot walks up the slope past the street lamps and carries the parcel in both hands.",
+      "length": 2.5,
+      "play": [],
+      "camera": [],
+      "hide": []
+     },
+     "after": {
+      "name": "Up the road",
+      "action": "The robot walks up the slope past the street lamps and carries the parcel in both hands.",
+      "length": 2.5,
+      "play": [
+       {
+        "pose": "ps2"
+       }
+      ],
+      "camera": [
+       {
+        "t": 0,
+        "target": [
+         -3.2,
+         1.35,
+         0
+        ],
+        "yaw": 2.73,
+        "pitch": 4.76,
+        "distance": 4.2193,
+        "fov": 32.27,
+        "roll": 0,
+        "ease": "linear"
+       }
+      ],
+      "hide": [
+       "c2"
+      ]
+     }
+    },
+    {
+     "record": "s3",
+     "type": "shot",
+     "owner": "p1",
+     "before": {
+      "name": "Keep it dry",
+      "action": "Close. The robot stops, looks down at the parcel and puts one hand over it.",
+      "length": 2,
+      "play": [],
+      "camera": [],
+      "hide": []
+     },
+     "after": {
+      "name": "Keep it dry",
+      "action": "Close. The robot stops, looks down at the parcel and puts one hand over it.",
+      "length": 2,
+      "play": [
+       {
+        "pose": "ps3"
+       }
+      ],
+      "camera": [
+       {
+        "t": 0,
+        "target": [
+         2.65,
+         2.6,
+         0
+        ],
+        "yaw": 57.03,
+        "pitch": 11.53,
+        "distance": 2.2506,
+        "fov": 25.36,
+        "roll": 0,
+        "ease": "linear"
+       }
+      ],
+      "hide": [
+       "c2"
+      ]
+     }
+    },
+    {
+     "record": "s4",
+     "type": "shot",
+     "owner": "p1",
+     "before": {
+      "name": "The door",
+      "action": "From behind the robot. The door of the house opens and warm light falls out.",
+      "length": 1.5,
+      "play": [],
+      "camera": [],
+      "hide": []
+     },
+     "after": {
+      "name": "The door",
+      "action": "From behind the robot. The door of the house opens and warm light falls out.",
+      "length": 1.5,
+      "play": [
+       {
+        "pose": "ps4"
+       }
+      ],
+      "camera": [
+       {
+        "t": 0,
+        "target": [
+         11,
+         4.2,
+         0
+        ],
+        "yaw": -75.72,
+        "pitch": -2.02,
+        "distance": 5.6789,
+        "fov": 32.27,
+        "roll": 0,
+        "ease": "linear"
+       }
+      ],
+      "hide": [
+       "c2"
+      ]
+     }
+    },
+    {
+     "record": "s5",
+     "type": "shot",
+     "owner": "p1",
+     "before": {
+      "name": "Delivered",
+      "action": "A child stands in the doorway. The robot holds out the parcel and the child takes hold of it.",
+      "length": 2,
+      "play": [],
+      "camera": [],
+      "hide": []
+     },
+     "after": {
+      "name": "Delivered",
+      "action": "A child stands in the doorway. The robot holds out the parcel and the child takes hold of it.",
+      "length": 2,
+      "play": [
+       {
+        "pose": "ps5"
+       },
+       {
+        "pose": "ps6"
+       }
+      ],
+      "camera": [
+       {
+        "t": 0,
+        "target": [
+         10.2,
+         3.5,
+         0
+        ],
+        "yaw": -14.74,
+        "pitch": 5.81,
+        "distance": 3.9497,
+        "fov": 28.41,
+        "roll": 0,
+        "ease": "linear"
+       }
+      ],
+      "hide": []
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h4",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "selection": {
+     "kind": "concept",
+     "instance": "p1",
+     "role": "change",
+     "said": "Make it really walk here, with small careful steps, and let the camera go along with it.",
+     "records": [
+      "c1",
+      "s2"
+     ]
+    }
+   },
+   "summary": "Added clip \"Walks up the slope\", 2.5 s from 1 pose at 0. Set keys at 0 s in k1 \"Walks up the slope\": c1 whole body moved by 0,0.45,4.3. At clip k1 at 0 s: c1 head -5.19,1.42,0, c1 leftHand -4.98,1.08,-0.2, c1 leftFoot -5.2,0.5,-0.06, c1 rightHand -4.98,1.08,0.2, c1 rightFoot -5.2,0.5,0.06. leftFoot of c1 is now at -5,0.58,-0.08 in clip k1 at 0 s: leftUpperLeg bend 48 side 1.9 twist -2.2 [-47.93 -2.15 1.94], leftLowerLeg bend 47.3 [47.3 0 0]. rightFoot of c1 is at -5.39,0.53,0.08, 0.02 from the target -5.4,0.52,0.08 in clip k1 at 0 s: rightUpperLeg bend -21.5 side 2.3 twist 0.9 [21.44 -0.91 -2.32], rightLowerLeg bend 0.7 [0.71 0 0]. The target is too far: rightFoot is stretched toward it and misses by 0.02. Move the body closer. Set keys at 0.208 s in k1 \"Walks up the slope\": c1 whole body moved by 0,0.51,4.5. At clip k1 at 0.208 s: c1 head -4.99,1.49,0, c1 leftHand -4.78,1.15,-0.2, c1 leftFoot -4.8,0.65,-0.08, c1 rightHand -4.78,1.15,0.2, c1 rightFoot -5.19,0.6,0.08. leftFoot of c1 is now at -5,0.59,-0.08 in clip k1 at 0.208 s: leftUpperLeg bend 16.6 side 2.5 twist -0.4 [-16.62 -0.4 2.51], leftLowerLeg bend 34.1 [34.12 0 0]. rightFoot of c1 is now at -5,0.71,0.08 in clip k1 at 0.208 s: rightUpperLeg bend 42.3 side 2.5 twist -2.2 [-42.18 2.23 -2.46], rightLowerLeg bend 87.2 [87.18 0 0]. Set keys at 0.417 s in k1 \"Walks up the slope\": c1 whole body moved by 0,0.52,4.7. At clip k1 at 0.417 s: c1 head -4.79,1.49,0, c1 leftHand -4.58,1.15,-0.2, c1 leftFoot -4.8,0.59,-0.08, c1 rightHand -4.58,1.15,0.2, c1 rightFoot -4.8,0.71,0.08. leftFoot of c1 is at -4.99,0.6,-0.08, 0.02 from the target -5,0.59,-0.08 in clip k1 at 0.417 s: leftUpperLeg bend -21.5 side 2.3 twist 1.1 [21.43 1.1 2.32], leftLowerLeg bend 0.7 [0.71 0 0]. The target is too far: leftFoot is stretched toward it and misses by 0.02. Move the body closer. rightFoot of c1 is now at -4.6,0.66,0.08 in clip k1 at 0.417 s: rightUpperLeg bend 48 side 2.3 twist -1.2 [-47.97 1.19 -2.35], rightLowerLeg bend 47.3 [47.3 0 0]. Set keys at 0.625 s in k1 \"Walks up the slope\": c1 whole body moved by 0,0.58,4.9. At clip k1 at 0.625 s: c1 head -4.59,1.56,0, c1 leftHand -4.38,1.22,-0.2, c1 leftFoot -4.79,0.67,-0.08, c1 rightHand -4.38,1.22,0.2, c1 rightFoot -4.4,0.72,0.08. leftFoot of c1 is now at -4.6,0.78,-0.08 in clip k1 at 0.625 s: leftUpperLeg bend 42.3 side 2.5 twist -2.2 [-42.18 -2.23 2.46], leftLowerLeg bend 87.2 [87.18 0 0]. rightFoot of c1 is now at -4.6,0.66,0.08 in clip k1 at 0.625 s: rightUpperLeg bend 16.6 side 2.7 twist 0.1 [-16.64 -0.13 -2.67], rightLowerLeg bend 34.1 [34.12 0 0]. Set keys at 0.833 s in k1 \"Walks up the slope\": c1 whole body moved by 0,0.59,5.1. At clip k1 at 0.833 s: c1 head -4.39,1.56,0, c1 leftHand -4.18,1.22,-0.2, c1 leftFoot -4.4,0.78,-0.08, c1 rightHand -4.18,1.22,0.2, c1 rightFoot -4.4,0.66,0.08. leftFoot of c1 is now at -4.2,0.73,-0.08 in clip k1 at 0.833 s: leftUpperLeg bend 48 side 2.3 twist -1.2 [-47.97 -1.19 2.35], leftLowerLeg bend 47.3 [47.3 0 0]. rightFoot of c1 is at -4.59,0.67,0.08, 0.02 from the target -4.6,0.66,0.08 in clip k1 at 0.833 s: rightUpperLeg bend -21.5 side 2.3 twist 1.4 [21.42 -1.36 -2.33], rightLowerLeg bend 0.7 [0.71 0 0]. The target is too far: rightFoot is stretched toward it and misses by 0.02. Move the body closer. Set keys at 1.042 s in k1 \"Walks up the slope\": c1 whole body moved by 0,0.65,5.3. At clip k1 at 1.042 s: c1 head -4.19,1.63,0, c1 leftHand -3.98,1.29,-0.2, c1 leftFoot -4,0.79,-0.08, c1 rightHand -3.98,1.29,0.2, c1 rightFoot -4.39,0.74,0.08. leftFoot of c1 is now at -4.2,0.73,-0.08 in clip k1 at 1.042 s: leftUpperLeg bend 16.6 side 2.7 twist 0.1 [-16.64 0.13 2.67], leftLowerLeg bend 34.1 [34.12 0 0]. rightFoot of c1 is now at -4.2,0.85,0.08 in clip k1 at 1.042 s: rightUpperLeg bend 42.3 side 2.5 twist -2.2 [-42.18 2.23 -2.46], rightLowerLeg bend 87.2 [87.18 0 0]. Set keys at 1.25 s in k1 \"Walks up the slope\": c1 whole body moved by 0,0.66,5.5. At clip k1 at 1.25 s: c1 head -3.99,1.63,0, c1 leftHand -3.78,1.29,-0.2, c1 leftFoot -4,0.73,-0.08, c1 rightHand -3.78,1.29,0.2, c1 rightFoot -4,0.85,0.08. leftFoot of c1 is at -4.19,0.74,-0.08, 0.02 from the target -4.2,0.73,-0.08 in clip k1 at 1.25 s: leftUpperLeg bend -21.5 side 2.3 twist 1.4 [21.42 1.36 2.33], leftLowerLeg bend 0.7 [0.71 0 0]. The target is too far: leftFoot is stretched toward it and misses by 0.02. Move the body closer. rightFoot of c1 is now at -3.8,0.8,0.08 in clip k1 at 1.25 s: rightUpperLeg bend 48 side 2.3 twist -1.2 [-47.97 1.19 -2.35], rightLowerLeg bend 47.3 [47.3 0 0]. Set keys at 1.458 s in k1 \"Walks up the slope\": c1 whole body moved by 0,0.72,5.7. At clip k1 at 1.458 s: c1 head -3.79,1.7,0, c1 leftHand -3.58,1.36,-0.2, c1 leftFoot -3.99,0.81,-0.08, c1 rightHand -3.58,1.36,0.2, c1 rightFoot -3.6,0.86,0.08. leftFoot of c1 is now at -3.8,0.92,-0.08 in clip k1 at 1.458 s: leftUpperLeg bend 42.3 side 2.5 twist -2.2 [-42.18 -2.23 2.46], leftLowerLeg bend 87.2 [87.18 0 0]. rightFoot of c1 is now at -3.8,0.8,0.08 in clip k1 at 1.458 s: rightUpperLeg bend 16.6 side 2.7 twist 0.1 [-16.64 -0.13 -2.67], rightLowerLeg bend 34.1 [34.12 0 0]. Set keys at 1.667 s in k1 \"Walks up the slope\": c1 whole body moved by 0,0.73,5.9. At clip k1 at 1.667 s: c1 head -3.59,1.7,0, c1 leftHand -3.38,1.36,-0.2, c1 leftFoot -3.6,0.92,-0.08, c1 rightHand -3.38,1.36,0.2, c1 rightFoot -3.6,0.8,0.08. leftFoot of c1 is now at -3.4,0.87,-0.08 in clip k1 at 1.667 s: leftUpperLeg bend 48 side 2.3 twist -1.2 [-47.97 -1.19 2.35], leftLowerLeg bend 47.3 [47.3 0 0]. rightFoot of c1 is at -3.79,0.81,0.08, 0.02 from the target -3.8,0.8,0.08 in clip k1 at 1.667 s: rightUpperLeg bend -21.5 side 2.3 twist 1.4 [21.42 -1.36 -2.33], rightLowerLeg bend 0.7 [0.71 0 0]. The target is too far: rightFoot is stretched toward it and misses by 0.02. Move the body closer. Set keys at 1.875 s in k1 \"Walks up the slope\": c1 whole body moved by 0,0.79,6.1. At clip k1 at 1.875 s: c1 head -3.39,1.77,0, c1 leftHand -3.18,1.43,-0.2, c1 leftFoot -3.2,0.93,-0.08, c1 rightHand -3.18,1.43,0.2, c1 rightFoot -3.59,0.88,0.08. leftFoot of c1 is now at -3.4,0.87,-0.08 in clip k1 at 1.875 s: leftUpperLeg bend 16.6 side 2.7 twist 0.1 [-16.64 0.13 2.67], leftLowerLeg bend 34.1 [34.12 0 0]. rightFoot of c1 is now at -3.4,0.99,0.08 in clip k1 at 1.875 s: rightUpperLeg bend 42.3 side 2.5 twist -2.2 [-42.18 2.23 -2.46], rightLowerLeg bend 87.2 [87.18 0 0]. Set keys at 2.083 s in k1 \"Walks up the slope\": c1 whole body moved by 0,0.8,6.3. At clip k1 at 2.083 s: c1 head -3.19,1.77,0, c1 leftHand -2.98,1.43,-0.2, c1 leftFoot -3.2,0.87,-0.08, c1 rightHand -2.98,1.43,0.2, c1 rightFoot -3.2,0.99,0.08. leftFoot of c1 is at -3.39,0.88,-0.08, 0.02 from the target -3.4,0.87,-0.08 in clip k1 at 2.083 s: leftUpperLeg bend -21.5 side 2.3 twist 1.4 [21.42 1.36 2.33], leftLowerLeg bend 0.7 [0.71 0 0]. The target is too far: leftFoot is stretched toward it and misses by 0.02. Move the body closer. rightFoot of c1 is now at -3,0.94,0.08 in clip k1 at 2.083 s: rightUpperLeg bend 48 side 2.3 twist -1.2 [-47.97 1.19 -2.35], rightLowerLeg bend 47.3 [47.3 0 0]. Set keys at 2.292 s in k1 \"Walks up the slope\": c1 whole body moved by 0,0.86,6.5. At clip k1 at 2.292 s: c1 head -2.99,1.84,0, c1 leftHand -2.78,1.5,-0.2, c1 leftFoot -3.19,0.95,-0.08, c1 rightHand -2.78,1.5,0.2, c1 rightFoot -2.8,1,0.08. leftFoot of c1 is now at -3,1.06,-0.08 in clip k1 at 2.292 s: leftUpperLeg bend 42.3 side 2.5 twist -2.2 [-42.18 -2.23 2.46], leftLowerLeg bend 87.2 [87.18 0 0]. rightFoot of c1 is now at -3,0.94,0.08 in clip k1 at 2.292 s: rightUpperLeg bend 16.6 side 2.7 twist 0.1 [-16.64 -0.13 -2.67], rightLowerLeg bend 34.1 [34.12 0 0]. Set keys at 2.5 s in k1 \"Walks up the slope\": c1 whole body moved by 0,0.87,6.7. At clip k1 at 2.5 s: c1 head -2.79,1.84,0, c1 leftHand -2.58,1.5,-0.2, c1 leftFoot -2.8,1.06,-0.08, c1 rightHand -2.58,1.5,0.2, c1 rightFoot -2.8,0.94,0.08. leftFoot of c1 is now at -2.6,1.01,-0.08 in clip k1 at 2.5 s: leftUpperLeg bend 48 side 2.3 twist -1.2 [-47.97 -1.19 2.35], leftLowerLeg bend 47.3 [47.3 0 0]. rightFoot of c1 is at -2.99,0.95,0.08, 0.02 from the target -3,0.94,0.08 in clip k1 at 2.5 s: rightUpperLeg bend -21.5 side 2.3 twist 1.4 [21.42 -1.36 -2.33], rightLowerLeg bend 0.7 [0.71 0 0]. The target is too far: rightFoot is stretched toward it and misses by 0.02. Move the body closer. Changed cut s2 \"Up the road\": play, camera. Camera: t 0 from -5.4,1.3,3.9 looking at -4.9,1.15,0, lens 35mm (fov 32.3); t 2.5 from -2.9,1.8,3.9 looking at -2.6,1.6,0, lens 35mm (fov 32.3). In the picture (percent): c1 x 36..51 y 32..82. At the end: c1 x 39..54 y 33..84.",
+   "operations": [
+    {
+     "op": "clip.add",
+     "as": "$k2",
+     "input": {
+      "name": "Walks up the slope",
+      "length": 2.5,
+      "poses": [
+       {
+        "pose": "ps1",
+        "t": 0
+       }
+      ]
+     }
+    },
+    {
+     "op": "key.set",
+     "input": {
+      "clip": "$k2",
+      "t": 0,
+      "character": "c1",
+      "root": [
+       0,
+       0.445,
+       4.3
+      ]
+     }
+    },
+    {
+     "op": "pose.reach",
+     "input": {
+      "clip": "$k2",
+      "t": 0,
+      "character": "c1",
+      "end": "leftFoot",
+      "target": [
+       -5,
+       0.585,
+       -0.08
+      ]
+     }
+    },
+    {
+     "op": "pose.reach",
+     "input": {
+      "clip": "$k2",
+      "t": 0,
+      "character": "c1",
+      "end": "rightFoot",
+      "target": [
+       -5.4,
+       0.515,
+       0.08
+      ]
+     }
+    },
+    {
+     "op": "key.set",
+     "input": {
+      "clip": "$k2",
+      "t": 0.208,
+      "character": "c1",
+      "root": [
+       0,
+       0.51,
+       4.5
+      ]
+     }
+    },
+    {
+     "op": "pose.reach",
+     "input": {
+      "clip": "$k2",
+      "t": 0.208,
+      "character": "c1",
+      "end": "leftFoot",
+      "target": [
+       -5,
+       0.585,
+       -0.08
+      ]
+     }
+    },
+    {
+     "op": "pose.reach",
+     "input": {
+      "clip": "$k2",
+      "t": 0.208,
+      "character": "c1",
+      "end": "rightFoot",
+      "target": [
+       -5,
+       0.705,
+       0.08
+      ]
+     }
+    },
+    {
+     "op": "key.set",
+     "input": {
+      "clip": "$k2",
+      "t": 0.417,
+      "character": "c1",
+      "root": [
+       0,
+       0.515,
+       4.7
+      ]
+     }
+    },
+    {
+     "op": "pose.reach",
+     "input": {
+      "clip": "$k2",
+      "t": 0.417,
+      "character": "c1",
+      "end": "leftFoot",
+      "target": [
+       -5,
+       0.585,
+       -0.08
+      ]
+     }
+    },
+    {
+     "op": "pose.reach",
+     "input": {
+      "clip": "$k2",
+      "t": 0.417,
+      "character": "c1",
+      "end": "rightFoot",
+      "target": [
+       -4.6,
+       0.655,
+       0.08
+      ]
+     }
+    },
+    {
+     "op": "key.set",
+     "input": {
+      "clip": "$k2",
+      "t": 0.625,
+      "character": "c1",
+      "root": [
+       0,
+       0.58,
+       4.9
+      ]
+     }
+    },
+    {
+     "op": "pose.reach",
+     "input": {
+      "clip": "$k2",
+      "t": 0.625,
+      "character": "c1",
+      "end": "leftFoot",
+      "target": [
+       -4.6,
+       0.775,
+       -0.08
+      ]
+     }
+    },
+    {
+     "op": "pose.reach",
+     "input": {
+      "clip": "$k2",
+      "t": 0.625,
+      "character": "c1",
+      "end": "rightFoot",
+      "target": [
+       -4.6,
+       0.655,
+       0.08
+      ]
+     }
+    },
+    {
+     "op": "key.set",
+     "input": {
+      "clip": "$k2",
+      "t": 0.833,
+      "character": "c1",
+      "root": [
+       0,
+       0.585,
+       5.1
+      ]
+     }
+    },
+    {
+     "op": "pose.reach",
+     "input": {
+      "clip": "$k2",
+      "t": 0.833,
+      "character": "c1",
+      "end": "leftFoot",
+      "target": [
+       -4.2,
+       0.725,
+       -0.08
+      ]
+     }
+    },
+    {
+     "op": "pose.reach",
+     "input": {
+      "clip": "$k2",
+      "t": 0.833,
+      "character": "c1",
+      "end": "rightFoot",
+      "target": [
+       -4.6,
+       0.655,
+       0.08
+      ]
+     }
+    },
+    {
+     "op": "key.set",
+     "input": {
+      "clip": "$k2",
+      "t": 1.042,
+      "character": "c1",
+      "root": [
+       0,
+       0.65,
+       5.3
+      ]
+     }
+    },
+    {
+     "op": "pose.reach",
+     "input": {
+      "clip": "$k2",
+      "t": 1.042,
+      "character": "c1",
+      "end": "leftFoot",
+      "target": [
+       -4.2,
+       0.725,
+       -0.08
+      ]
+     }
+    },
+    {
+     "op": "pose.reach",
+     "input": {
+      "clip": "$k2",
+      "t": 1.042,
+      "character": "c1",
+      "end": "rightFoot",
+      "target": [
+       -4.2,
+       0.845,
+       0.08
+      ]
+     }
+    },
+    {
+     "op": "key.set",
+     "input": {
+      "clip": "$k2",
+      "t": 1.25,
+      "character": "c1",
+      "root": [
+       0,
+       0.655,
+       5.5
+      ]
+     }
+    },
+    {
+     "op": "pose.reach",
+     "input": {
+      "clip": "$k2",
+      "t": 1.25,
+      "character": "c1",
+      "end": "leftFoot",
+      "target": [
+       -4.2,
+       0.725,
+       -0.08
+      ]
+     }
+    },
+    {
+     "op": "pose.reach",
+     "input": {
+      "clip": "$k2",
+      "t": 1.25,
+      "character": "c1",
+      "end": "rightFoot",
+      "target": [
+       -3.8,
+       0.795,
+       0.08
+      ]
+     }
+    },
+    {
+     "op": "key.set",
+     "input": {
+      "clip": "$k2",
+      "t": 1.458,
+      "character": "c1",
+      "root": [
+       0,
+       0.72,
+       5.7
+      ]
+     }
+    },
+    {
+     "op": "pose.reach",
+     "input": {
+      "clip": "$k2",
+      "t": 1.458,
+      "character": "c1",
+      "end": "leftFoot",
+      "target": [
+       -3.8,
+       0.915,
+       -0.08
+      ]
+     }
+    },
+    {
+     "op": "pose.reach",
+     "input": {
+      "clip": "$k2",
+      "t": 1.458,
+      "character": "c1",
+      "end": "rightFoot",
+      "target": [
+       -3.8,
+       0.795,
+       0.08
+      ]
+     }
+    },
+    {
+     "op": "key.set",
+     "input": {
+      "clip": "$k2",
+      "t": 1.667,
+      "character": "c1",
+      "root": [
+       0,
+       0.725,
+       5.9
+      ]
+     }
+    },
+    {
+     "op": "pose.reach",
+     "input": {
+      "clip": "$k2",
+      "t": 1.667,
+      "character": "c1",
+      "end": "leftFoot",
+      "target": [
+       -3.4,
+       0.865,
+       -0.08
+      ]
+     }
+    },
+    {
+     "op": "pose.reach",
+     "input": {
+      "clip": "$k2",
+      "t": 1.667,
+      "character": "c1",
+      "end": "rightFoot",
+      "target": [
+       -3.8,
+       0.795,
+       0.08
+      ]
+     }
+    },
+    {
+     "op": "key.set",
+     "input": {
+      "clip": "$k2",
+      "t": 1.875,
+      "character": "c1",
+      "root": [
+       0,
+       0.79,
+       6.1
+      ]
+     }
+    },
+    {
+     "op": "pose.reach",
+     "input": {
+      "clip": "$k2",
+      "t": 1.875,
+      "character": "c1",
+      "end": "leftFoot",
+      "target": [
+       -3.4,
+       0.865,
+       -0.08
+      ]
+     }
+    },
+    {
+     "op": "pose.reach",
+     "input": {
+      "clip": "$k2",
+      "t": 1.875,
+      "character": "c1",
+      "end": "rightFoot",
+      "target": [
+       -3.4,
+       0.985,
+       0.08
+      ]
+     }
+    },
+    {
+     "op": "key.set",
+     "input": {
+      "clip": "$k2",
+      "t": 2.083,
+      "character": "c1",
+      "root": [
+       0,
+       0.795,
+       6.3
+      ]
+     }
+    },
+    {
+     "op": "pose.reach",
+     "input": {
+      "clip": "$k2",
+      "t": 2.083,
+      "character": "c1",
+      "end": "leftFoot",
+      "target": [
+       -3.4,
+       0.865,
+       -0.08
+      ]
+     }
+    },
+    {
+     "op": "pose.reach",
+     "input": {
+      "clip": "$k2",
+      "t": 2.083,
+      "character": "c1",
+      "end": "rightFoot",
+      "target": [
+       -3,
+       0.935,
+       0.08
+      ]
+     }
+    },
+    {
+     "op": "key.set",
+     "input": {
+      "clip": "$k2",
+      "t": 2.292,
+      "character": "c1",
+      "root": [
+       0,
+       0.86,
+       6.5
+      ]
+     }
+    },
+    {
+     "op": "pose.reach",
+     "input": {
+      "clip": "$k2",
+      "t": 2.292,
+      "character": "c1",
+      "end": "leftFoot",
+      "target": [
+       -3,
+       1.055,
+       -0.08
+      ]
+     }
+    },
+    {
+     "op": "pose.reach",
+     "input": {
+      "clip": "$k2",
+      "t": 2.292,
+      "character": "c1",
+      "end": "rightFoot",
+      "target": [
+       -3,
+       0.935,
+       0.08
+      ]
+     }
+    },
+    {
+     "op": "key.set",
+     "input": {
+      "clip": "$k2",
+      "t": 2.5,
+      "character": "c1",
+      "root": [
+       0,
+       0.865,
+       6.7
+      ]
+     }
+    },
+    {
+     "op": "pose.reach",
+     "input": {
+      "clip": "$k2",
+      "t": 2.5,
+      "character": "c1",
+      "end": "leftFoot",
+      "target": [
+       -2.6,
+       1.005,
+       -0.08
+      ]
+     }
+    },
+    {
+     "op": "pose.reach",
+     "input": {
+      "clip": "$k2",
+      "t": 2.5,
+      "character": "c1",
+      "end": "rightFoot",
+      "target": [
+       -3,
+       0.935,
+       0.08
+      ]
+     }
+    },
+    {
+     "op": "shot.set",
+     "input": {
+      "id": "s2",
+      "play": [
+       {
+        "clip": "$k2"
+       }
+      ],
+      "camera": [
+       {
+        "t": 0,
+        "from": [
+         -5.4,
+         1.3,
+         3.9
+        ],
+        "target": [
+         -4.9,
+         1.15,
+         0
+        ],
+        "lens": 35
+       },
+       {
+        "t": 2.5,
+        "from": [
+         -2.9,
+         1.8,
+         3.9
+        ],
+        "target": [
+         -2.6,
+         1.6,
+         0
+        ]
+       }
+      ]
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "k1",
+     "type": "clip",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "Walks up the slope",
+      "length": 2.5,
+      "fps": 30
+     }
+    },
+    {
+     "record": "tr1",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k1",
+      "target": {
+       "character": "c1",
+       "joint": "head"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        -8,
+        0,
+        0
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr2",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k1",
+      "target": {
+       "character": "c1",
+       "joint": "leftUpperArm"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        -19.66,
+        -40.62,
+        24.86
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr3",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k1",
+      "target": {
+       "character": "c1",
+       "joint": "leftLowerArm"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        -15.06,
+        0,
+        0
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr4",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k1",
+      "target": {
+       "character": "c1",
+       "joint": "rightUpperArm"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        -19.66,
+        40.62,
+        -24.86
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr5",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k1",
+      "target": {
+       "character": "c1",
+       "joint": "rightLowerArm"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        -15.06,
+        0,
+        0
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr6",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k1",
+      "target": {
+       "character": "c1",
+       "joint": "hips"
+      },
+      "channel": "position",
+      "keys": [
+       [
+        0,
+        0,
+        0.445,
+        4.3
+       ],
+       [
+        0.208,
+        0,
+        0.51,
+        4.5
+       ],
+       [
+        0.417,
+        0,
+        0.515,
+        4.7
+       ],
+       [
+        0.625,
+        0,
+        0.58,
+        4.9
+       ],
+       [
+        0.833,
+        0,
+        0.585,
+        5.1
+       ],
+       [
+        1.042,
+        0,
+        0.65,
+        5.3
+       ],
+       [
+        1.25,
+        0,
+        0.655,
+        5.5
+       ],
+       [
+        1.458,
+        0,
+        0.72,
+        5.7
+       ],
+       [
+        1.667,
+        0,
+        0.725,
+        5.9
+       ],
+       [
+        1.875,
+        0,
+        0.79,
+        6.1
+       ],
+       [
+        2.083,
+        0,
+        0.795,
+        6.3
+       ],
+       [
+        2.292,
+        0,
+        0.86,
+        6.5
+       ],
+       [
+        2.5,
+        0,
+        0.865,
+        6.7
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr7",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k1",
+      "target": {
+       "character": "c1",
+       "joint": "leftUpperLeg"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        -47.93,
+        -2.15,
+        1.94
+       ],
+       [
+        0.208,
+        -16.62,
+        -0.4,
+        2.51
+       ],
+       [
+        0.417,
+        21.43,
+        1.1,
+        2.32
+       ],
+       [
+        0.625,
+        -42.18,
+        -2.23,
+        2.46
+       ],
+       [
+        0.833,
+        -47.97,
+        -1.19,
+        2.35
+       ],
+       [
+        1.042,
+        -16.64,
+        0.13,
+        2.67
+       ],
+       [
+        1.25,
+        21.42,
+        1.36,
+        2.33
+       ],
+       [
+        1.458,
+        -42.18,
+        -2.23,
+        2.46
+       ],
+       [
+        1.667,
+        -47.97,
+        -1.19,
+        2.35
+       ],
+       [
+        1.875,
+        -16.64,
+        0.13,
+        2.67
+       ],
+       [
+        2.083,
+        21.42,
+        1.36,
+        2.33
+       ],
+       [
+        2.292,
+        -42.18,
+        -2.23,
+        2.46
+       ],
+       [
+        2.5,
+        -47.97,
+        -1.19,
+        2.35
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr8",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k1",
+      "target": {
+       "character": "c1",
+       "joint": "leftLowerLeg"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        47.3,
+        0,
+        0
+       ],
+       [
+        0.208,
+        34.12,
+        0,
+        0
+       ],
+       [
+        0.417,
+        0.71,
+        0,
+        0
+       ],
+       [
+        0.625,
+        87.18,
+        0,
+        0
+       ],
+       [
+        0.833,
+        47.3,
+        0,
+        0
+       ],
+       [
+        1.042,
+        34.12,
+        0,
+        0
+       ],
+       [
+        1.25,
+        0.71,
+        0,
+        0
+       ],
+       [
+        1.458,
+        87.18,
+        0,
+        0
+       ],
+       [
+        1.667,
+        47.3,
+        0,
+        0
+       ],
+       [
+        1.875,
+        34.12,
+        0,
+        0
+       ],
+       [
+        2.083,
+        0.71,
+        0,
+        0
+       ],
+       [
+        2.292,
+        87.18,
+        0,
+        0
+       ],
+       [
+        2.5,
+        47.3,
+        0,
+        0
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr9",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k1",
+      "target": {
+       "character": "c1",
+       "joint": "rightUpperLeg"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        21.44,
+        -0.91,
+        -2.32
+       ],
+       [
+        0.208,
+        -42.18,
+        2.23,
+        -2.46
+       ],
+       [
+        0.417,
+        -47.97,
+        1.19,
+        -2.35
+       ],
+       [
+        0.625,
+        -16.64,
+        -0.13,
+        -2.67
+       ],
+       [
+        0.833,
+        21.42,
+        -1.36,
+        -2.33
+       ],
+       [
+        1.042,
+        -42.18,
+        2.23,
+        -2.46
+       ],
+       [
+        1.25,
+        -47.97,
+        1.19,
+        -2.35
+       ],
+       [
+        1.458,
+        -16.64,
+        -0.13,
+        -2.67
+       ],
+       [
+        1.667,
+        21.42,
+        -1.36,
+        -2.33
+       ],
+       [
+        1.875,
+        -42.18,
+        2.23,
+        -2.46
+       ],
+       [
+        2.083,
+        -47.97,
+        1.19,
+        -2.35
+       ],
+       [
+        2.292,
+        -16.64,
+        -0.13,
+        -2.67
+       ],
+       [
+        2.5,
+        21.42,
+        -1.36,
+        -2.33
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr10",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k1",
+      "target": {
+       "character": "c1",
+       "joint": "rightLowerLeg"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        0.71,
+        0,
+        0
+       ],
+       [
+        0.208,
+        87.18,
+        0,
+        0
+       ],
+       [
+        0.417,
+        47.3,
+        0,
+        0
+       ],
+       [
+        0.625,
+        34.12,
+        0,
+        0
+       ],
+       [
+        0.833,
+        0.71,
+        0,
+        0
+       ],
+       [
+        1.042,
+        87.18,
+        0,
+        0
+       ],
+       [
+        1.25,
+        47.3,
+        0,
+        0
+       ],
+       [
+        1.458,
+        34.12,
+        0,
+        0
+       ],
+       [
+        1.667,
+        0.71,
+        0,
+        0
+       ],
+       [
+        1.875,
+        87.18,
+        0,
+        0
+       ],
+       [
+        2.083,
+        47.3,
+        0,
+        0
+       ],
+       [
+        2.292,
+        34.12,
+        0,
+        0
+       ],
+       [
+        2.5,
+        0.71,
+        0,
+        0
+       ]
+      ]
+     }
+    },
+    {
+     "record": "s2",
+     "type": "shot",
+     "owner": "p1",
+     "before": {
+      "name": "Up the road",
+      "action": "The robot walks up the slope past the street lamps and carries the parcel in both hands.",
+      "length": 2.5,
+      "play": [
+       {
+        "pose": "ps2"
+       }
+      ],
+      "camera": [
+       {
+        "t": 0,
+        "target": [
+         -3.2,
+         1.35,
+         0
+        ],
+        "yaw": 2.73,
+        "pitch": 4.76,
+        "distance": 4.2193,
+        "fov": 32.27,
+        "roll": 0,
+        "ease": "linear"
+       }
+      ],
+      "hide": [
+       "c2"
+      ]
+     },
+     "after": {
+      "name": "Up the road",
+      "action": "The robot walks up the slope past the street lamps and carries the parcel in both hands.",
+      "length": 2.5,
+      "play": [
+       {
+        "clip": "k1",
+        "from": 0
+       }
+      ],
+      "camera": [
+       {
+        "t": 0,
+        "target": [
+         -4.9,
+         1.15,
+         0
+        ],
+        "yaw": -7.31,
+        "pitch": 2.18,
+        "distance": 3.9348,
+        "fov": 32.27,
+        "roll": 0,
+        "ease": "linear"
+       },
+       {
+        "t": 2.5,
+        "target": [
+         -2.6,
+         1.6,
+         0
+        ],
+        "yaw": -4.4,
+        "pitch": 2.93,
+        "distance": 3.9166,
+        "fov": 32.27,
+        "roll": 0,
+        "ease": "linear"
+       }
+      ],
+      "hide": [
+       "c2"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h5",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "humanWords": [
+     {
+      "text": "Yes, that walks. Now give it a body of its own: a small old delivery robot, round, with big eyes and an antenna. And I do not see any rain yet.",
+      "source": "relayed_by_ai"
+     }
+    ]
+   },
+   "summary": "Made the shape \"Delivery robot\": 17 parts (body, belt, back pack, neck ring, head, visor, eyes, antenna, antenna light, left arm, left hand, left leg, and 5 more), 17 joints (hips, spine, chest, neck, head, leftUpperArm, leftLowerArm, leftHand, leftUpperLeg, leftLowerLeg, leftFoot, rightUpperArm, rightLowerArm, rightHand, rightUpperLeg, rightLowerLeg, rightFoot), 2,212 triangles, x -0.3..0.3 y 0..1.46 z -0.27..0.26. Put it in the scene with character.add { source: { model } }. Changed c1 \"Robot\": source. Its poses, motion and what it holds stay, because the new shape has all their joints. Arms and legs can have other lengths now, so check hands and feet. Changed pose ps1 \"Carries the parcel\" of c1: leftUpperArm [-52.87 44.6 30.08], leftLowerArm [0 0 -79.12], rightUpperArm [-52.87 -44.6 -30.08], rightLowerArm [0 0 79.12]. At pose ps1: c1 leftHand -9.2,0.64,-0.2, c1 rightHand -9.2,0.64,0.2. Changed pr19 \"Parcel\": position: on c1 chest, world x -9.29..-9.03 y 0.55..0.81 z -0.17..0.17. Set keys at 0 s in k1 \"Walks up the slope\": c1 leftUpperArm [-52.87 44.6 30.08], c1 leftLowerArm [0 0 -79.12], c1 rightUpperArm [-52.87 -44.6 -30.08], c1 rightLowerArm [0 0 79.12]. At clip k1 at 0 s: c1 leftHand -4.9,1.08,-0.2, c1 rightHand -4.9,1.08,0.2. Made the shape \"Rain\": 1 part (drops), no joints, 620 triangles, x -4.54..4.47 y 0.01..24.45 z -4..1.97. Put it in the scene with prop.add { shape: \"model\", model }. Added model \"Rain\": world x -8.54..0.47 y 0.01..24.45 z -4..1.97. Set keys at 0 s in k1 \"Walks up the slope\": pr20 position -4,0,0. Set keys at 2.5 s in k1 \"Walks up the slope\": pr20 position -4,-17.5,0.",
+   "operations": [
+    {
+     "op": "model.add",
+     "as": "$m",
+     "input": {
+      "name": "Delivery robot",
+      "code": "// A small old delivery robot. The joints have the names of a mannequin, so its poses keep working.\njoint(\"hips\", null, [0, 0.6, 0]);\njoint(\"spine\", \"hips\", [0, 0.66, 0]);\njoint(\"chest\", \"spine\", [0, 0.76, 0]);\njoint(\"neck\", \"chest\", [0, 0.92, 0]);\njoint(\"head\", \"neck\", [0, 0.96, 0]);\nfor (const [s, x] of [[\"left\", 1], [\"right\", -1]]) {\n  joint(s + \"UpperArm\", \"chest\", [0.23 * x, 0.83, 0]);\n  joint(s + \"LowerArm\", s + \"UpperArm\", [0.25 * x, 0.6, 0]);\n  joint(s + \"Hand\", s + \"LowerArm\", [0.26 * x, 0.36, 0]);\n  joint(s + \"UpperLeg\", \"hips\", [0.1 * x, 0.56, 0]);\n  joint(s + \"LowerLeg\", s + \"UpperLeg\", [0.1 * x, 0.32, 0.01]);\n  joint(s + \"Foot\", s + \"LowerLeg\", [0.1 * x, 0.07, 0]);\n}\n// body: a round barrel with a dark belt and a lamp\npart(\"body\", \"#e8a33d\", [\"spine\", \"chest\"]);\nlathe([[0, 0.44], [0.13, 0.46], [0.19, 0.54], [0.205, 0.68], [0.19, 0.82], [0.12, 0.9], [0, 0.91]], [0, 0, 0], 16);\npart(\"belt\", \"#7c5420\", [\"spine\"]);\nlathe([[0.2, 0.55], [0.215, 0.56], [0.215, 0.61], [0.2, 0.62]], [0, 0, 0], 16);\npart(\"back pack\", \"#5f6f7e\", [\"chest\"]);\nbox([0, 0.72, -0.22], [0.24, 0.26, 0.1]);\n// head: a wide dome, a dark visor, two eyes, an antenna\npart(\"neck ring\", \"#5f6f7e\", [\"neck\"]);\nlathe([[0, 0.89], [0.09, 0.89], [0.09, 0.96], [0, 0.96]], [0, 0, 0], 12);\npart(\"head\", \"#f0b550\", [\"head\"]);\nlathe([[0, 0.95], [0.17, 0.96], [0.215, 1.02], [0.21, 1.12], [0.16, 1.21], [0.08, 1.25], [0, 1.26]], [0, 0, 0], 16);\npart(\"visor\", \"#1d2833\", [\"head\"]);\nball([0, 1.075, 0.11], [0.172, 0.08, 0.145], 14, 8);\npart(\"eyes\", \"#8ff0ff\", [\"head\"]);\nball([0.065, 1.08, 0.238], [0.034, 0.042, 0.026], 8, 6);\nball([-0.065, 1.08, 0.238], [0.034, 0.042, 0.026], 8, 6);\npart(\"antenna\", \"#5f6f7e\", [\"head\"]);\ntube([[0.1, 1.2, 0], [0.12, 1.32, 0], [0.15, 1.42, -0.02]], 0.01, 5, 3);\npart(\"antenna light\", \"#ff5d4a\", [\"head\"]);\nball([0.15, 1.43, -0.02], 0.028, 8, 6);\nfor (const [s, x] of [[\"left\", 1], [\"right\", -1]]) {\n  part(s + \" arm\", \"#5f6f7e\", [s + \"UpperArm\", s + \"LowerArm\", s + \"Hand\"]);\n  ball([0.22 * x, 0.83, 0], 0.062, 10, 6);\n  tube([[0.23 * x, 0.83, 0], [0.245 * x, 0.72, 0], [0.25 * x, 0.6, 0], [0.255 * x, 0.48, 0], [0.26 * x, 0.38, 0]], 0.034, 8, 8);\n  part(s + \" hand\", \"#e8a33d\", [s + \"Hand\"]);\n  ball([0.26 * x, 0.34, 0], [0.04, 0.06, 0.055], 8, 6);\n  part(s + \" leg\", \"#5f6f7e\", [s + \"UpperLeg\", s + \"LowerLeg\", s + \"Foot\"]);\n  tube([[0.1 * x, 0.56, 0], [0.1 * x, 0.44, 0.005], [0.1 * x, 0.32, 0.01], [0.1 * x, 0.2, 0.005], [0.1 * x, 0.09, 0]], 0.042, 8, 8);\n  part(s + \" boot\", \"#c4552f\", [s + \"Foot\"]);\n  lathe([[0, 0], [0.085, 0.005], [0.09, 0.05], [0.06, 0.12], [0, 0.13]], [0.1 * x, 0, 0], 12);\n  ball([0.1 * x, 0.045, 0.07], [0.075, 0.045, 0.085], 10, 6);\n}\n"
+     }
+    },
+    {
+     "op": "character.set",
+     "input": {
+      "id": "c1",
+      "source": {
+       "model": "$m"
+      }
+     }
+    },
+    {
+     "op": "pose.set",
+     "input": {
+      "id": "ps1",
+      "joints": {
+       "leftUpperArm": [
+        -52.87,
+        44.6,
+        30.08
+       ],
+       "leftLowerArm": [
+        0,
+        0,
+        -79.12
+       ],
+       "rightUpperArm": [
+        -52.87,
+        -44.6,
+        -30.08
+       ],
+       "rightLowerArm": [
+        0,
+        0,
+        79.12
+       ]
+      }
+     }
+    },
+    {
+     "op": "prop.set",
+     "input": {
+      "id": "pr19",
+      "position": [
+       0,
+       -0.08,
+       0.34
+      ]
+     }
+    },
+    {
+     "op": "key.set",
+     "input": {
+      "clip": "k1",
+      "t": 0,
+      "character": "c1",
+      "joints": {
+       "leftUpperArm": [
+        -52.87,
+        44.6,
+        30.08
+       ],
+       "leftLowerArm": [
+        0,
+        0,
+        -79.12
+       ],
+       "rightUpperArm": [
+        -52.87,
+        -44.6,
+        -30.08
+       ],
+       "rightLowerArm": [
+        0,
+        0,
+        79.12
+       ]
+      }
+     }
+    },
+    {
+     "op": "model.add",
+     "as": "$r",
+     "input": {
+      "name": "Rain",
+      "code": "// Rain: one thin triangle for each drop, in a column 24 m tall, so a clip can let it fall for a whole cut.\nlet seed = 7;\nconst next = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };\npart(\"drops\", \"#9fbbd6\");\nfor (let i = 0; i < 620; i += 1) {\n  const x = next() * 9 - 4.5, z = next() * 6 - 4, y = next() * 24;\n  tri([x - 0.006, y, z + 0.006], [x + 0.006, y, z - 0.006], [x - 0.04, y + 0.2 + 0.25 * next(), z]);\n}\n"
+     }
+    },
+    {
+     "op": "prop.add",
+     "as": "$rain",
+     "input": {
+      "shape": "model",
+      "model": "$r",
+      "name": "Rain",
+      "position": [
+       -4,
+       0,
+       0
+      ]
+     }
+    },
+    {
+     "op": "key.set",
+     "input": {
+      "clip": "k1",
+      "t": 0,
+      "props": {
+       "$rain": {
+        "position": [
+         -4,
+         0,
+         0
+        ]
+       }
+      }
+     }
+    },
+    {
+     "op": "key.set",
+     "input": {
+      "clip": "k1",
+      "t": 2.5,
+      "props": {
+       "$rain": {
+        "position": [
+         -4,
+         -17.5,
+         0
+        ]
+       }
+      }
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "m1",
+     "type": "model",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "Delivery robot",
+      "code": "// A small old delivery robot. The joints have the names of a mannequin, so its poses keep working.\njoint(\"hips\", null, [0, 0.6, 0]);\njoint(\"spine\", \"hips\", [0, 0.66, 0]);\njoint(\"chest\", \"spine\", [0, 0.76, 0]);\njoint(\"neck\", \"chest\", [0, 0.92, 0]);\njoint(\"head\", \"neck\", [0, 0.96, 0]);\nfor (const [s, x] of [[\"left\", 1], [\"right\", -1]]) {\n  joint(s + \"UpperArm\", \"chest\", [0.23 * x, 0.83, 0]);\n  joint(s + \"LowerArm\", s + \"UpperArm\", [0.25 * x, 0.6, 0]);\n  joint(s + \"Hand\", s + \"LowerArm\", [0.26 * x, 0.36, 0]);\n  joint(s + \"UpperLeg\", \"hips\", [0.1 * x, 0.56, 0]);\n  joint(s + \"LowerLeg\", s + \"UpperLeg\", [0.1 * x, 0.32, 0.01]);\n  joint(s + \"Foot\", s + \"LowerLeg\", [0.1 * x, 0.07, 0]);\n}\n// body: a round barrel with a dark belt and a lamp\npart(\"body\", \"#e8a33d\", [\"spine\", \"chest\"]);\nlathe([[0, 0.44], [0.13, 0.46], [0.19, 0.54], [0.205, 0.68], [0.19, 0.82], [0.12, 0.9], [0, 0.91]], [0, 0, 0], 16);\npart(\"belt\", \"#7c5420\", [\"spine\"]);\nlathe([[0.2, 0.55], [0.215, 0.56], [0.215, 0.61], [0.2, 0.62]], [0, 0, 0], 16);\npart(\"back pack\", \"#5f6f7e\", [\"chest\"]);\nbox([0, 0.72, -0.22], [0.24, 0.26, 0.1]);\n// head: a wide dome, a dark visor, two eyes, an antenna\npart(\"neck ring\", \"#5f6f7e\", [\"neck\"]);\nlathe([[0, 0.89], [0.09, 0.89], [0.09, 0.96], [0, 0.96]], [0, 0, 0], 12);\npart(\"head\", \"#f0b550\", [\"head\"]);\nlathe([[0, 0.95], [0.17, 0.96], [0.215, 1.02], [0.21, 1.12], [0.16, 1.21], [0.08, 1.25], [0, 1.26]], [0, 0, 0], 16);\npart(\"visor\", \"#1d2833\", [\"head\"]);\nball([0, 1.075, 0.11], [0.172, 0.08, 0.145], 14, 8);\npart(\"eyes\", \"#8ff0ff\", [\"head\"]);\nball([0.065, 1.08, 0.238], [0.034, 0.042, 0.026], 8, 6);\nball([-0.065, 1.08, 0.238], [0.034, 0.042, 0.026], 8, 6);\npart(\"antenna\", \"#5f6f7e\", [\"head\"]);\ntube([[0.1, 1.2, 0], [0.12, 1.32, 0], [0.15, 1.42, -0.02]], 0.01, 5, 3);\npart(\"antenna light\", \"#ff5d4a\", [\"head\"]);\nball([0.15, 1.43, -0.02], 0.028, 8, 6);\nfor (const [s, x] of [[\"left\", 1], [\"right\", -1]]) {\n  part(s + \" arm\", \"#5f6f7e\", [s + \"UpperArm\", s + \"LowerArm\", s + \"Hand\"]);\n  ball([0.22 * x, 0.83, 0], 0.062, 10, 6);\n  tube([[0.23 * x, 0.83, 0], [0.245 * x, 0.72, 0], [0.25 * x, 0.6, 0], [0.255 * x, 0.48, 0], [0.26 * x, 0.38, 0]], 0.034, 8, 8);\n  part(s + \" hand\", \"#e8a33d\", [s + \"Hand\"]);\n  ball([0.26 * x, 0.34, 0], [0.04, 0.06, 0.055], 8, 6);\n  part(s + \" leg\", \"#5f6f7e\", [s + \"UpperLeg\", s + \"LowerLeg\", s + \"Foot\"]);\n  tube([[0.1 * x, 0.56, 0], [0.1 * x, 0.44, 0.005], [0.1 * x, 0.32, 0.01], [0.1 * x, 0.2, 0.005], [0.1 * x, 0.09, 0]], 0.042, 8, 8);\n  part(s + \" boot\", \"#c4552f\", [s + \"Foot\"]);\n  lathe([[0, 0], [0.085, 0.005], [0.09, 0.05], [0.06, 0.12], [0, 0.13]], [0.1 * x, 0, 0], 12);\n  ball([0.1 * x, 0.045, 0.07], [0.075, 0.045, 0.085], 10, 6);\n}\n",
+      "joints": [
+       [
+        "hips",
+        null,
+        [
+         0,
+         0.6,
+         0
+        ]
+       ],
+       [
+        "spine",
+        "hips",
+        [
+         0,
+         0.66,
+         0
+        ]
+       ],
+       [
+        "chest",
+        "spine",
+        [
+         0,
+         0.76,
+         0
+        ]
+       ],
+       [
+        "neck",
+        "chest",
+        [
+         0,
+         0.92,
+         0
+        ]
+       ],
+       [
+        "head",
+        "neck",
+        [
+         0,
+         0.96,
+         0
+        ]
+       ],
+       [
+        "leftUpperArm",
+        "chest",
+        [
+         0.23,
+         0.83,
+         0
+        ]
+       ],
+       [
+        "leftLowerArm",
+        "leftUpperArm",
+        [
+         0.25,
+         0.6,
+         0
+        ]
+       ],
+       [
+        "leftHand",
+        "leftLowerArm",
+        [
+         0.26,
+         0.36,
+         0
+        ]
+       ],
+       [
+        "leftUpperLeg",
+        "hips",
+        [
+         0.1,
+         0.56,
+         0
+        ]
+       ],
+       [
+        "leftLowerLeg",
+        "leftUpperLeg",
+        [
+         0.1,
+         0.32,
+         0.01
+        ]
+       ],
+       [
+        "leftFoot",
+        "leftLowerLeg",
+        [
+         0.1,
+         0.07,
+         0
+        ]
+       ],
+       [
+        "rightUpperArm",
+        "chest",
+        [
+         -0.23,
+         0.83,
+         0
+        ]
+       ],
+       [
+        "rightLowerArm",
+        "rightUpperArm",
+        [
+         -0.25,
+         0.6,
+         0
+        ]
+       ],
+       [
+        "rightHand",
+        "rightLowerArm",
+        [
+         -0.26,
+         0.36,
+         0
+        ]
+       ],
+       [
+        "rightUpperLeg",
+        "hips",
+        [
+         -0.1,
+         0.56,
+         0
+        ]
+       ],
+       [
+        "rightLowerLeg",
+        "rightUpperLeg",
+        [
+         -0.1,
+         0.32,
+         0.01
+        ]
+       ],
+       [
+        "rightFoot",
+        "rightLowerLeg",
+        [
+         -0.1,
+         0.07,
+         0
+        ]
+       ]
+      ],
+      "parts": [
+       {
+        "name": "body",
+        "color": "#e8a33d",
+        "joints": [
+         "spine",
+         "chest"
+        ],
+        "triangles": 160,
+        "box": [
+         -0.205,
+         0.44,
+         -0.205,
+         0.205,
+         0.91,
+         0.205
+        ]
+       },
+       {
+        "name": "belt",
+        "color": "#7c5420",
+        "joints": [
+         "spine"
+        ],
+        "triangles": 96,
+        "box": [
+         -0.215,
+         0.55,
+         -0.215,
+         0.215,
+         0.62,
+         0.215
+        ]
+       },
+       {
+        "name": "back pack",
+        "color": "#5f6f7e",
+        "joints": [
+         "chest"
+        ],
+        "triangles": 12,
+        "box": [
+         -0.12,
+         0.59,
+         -0.27,
+         0.12,
+         0.85,
+         -0.17
+        ]
+       },
+       {
+        "name": "neck ring",
+        "color": "#5f6f7e",
+        "joints": [
+         "neck"
+        ],
+        "triangles": 48,
+        "box": [
+         -0.09,
+         0.89,
+         -0.09,
+         0.09,
+         0.96,
+         0.09
+        ]
+       },
+       {
+        "name": "head",
+        "color": "#f0b550",
+        "joints": [
+         "head"
+        ],
+        "triangles": 160,
+        "box": [
+         -0.215,
+         0.95,
+         -0.215,
+         0.215,
+         1.26,
+         0.215
+        ]
+       },
+       {
+        "name": "visor",
+        "color": "#1d2833",
+        "joints": [
+         "head"
+        ],
+        "triangles": 196,
+        "box": [
+         -0.172,
+         0.995,
+         -0.031,
+         0.172,
+         1.155,
+         0.251
+        ]
+       },
+       {
+        "name": "eyes",
+        "color": "#8ff0ff",
+        "joints": [
+         "head"
+        ],
+        "triangles": 160,
+        "box": [
+         -0.099,
+         1.038,
+         0.212,
+         0.099,
+         1.122,
+         0.264
+        ]
+       },
+       {
+        "name": "antenna",
+        "color": "#5f6f7e",
+        "joints": [
+         "head"
+        ],
+        "triangles": 36,
+        "box": [
+         0.092,
+         1.198,
+         -0.029,
+         0.16,
+         1.423,
+         0.01
+        ]
+       },
+       {
+        "name": "antenna light",
+        "color": "#ff5d4a",
+        "joints": [
+         "head"
+        ],
+        "triangles": 80,
+        "box": [
+         0.122,
+         1.402,
+         -0.048,
+         0.178,
+         1.458,
+         0.008
+        ]
+       },
+       {
+        "name": "left arm",
+        "color": "#5f6f7e",
+        "joints": [
+         "leftUpperArm",
+         "leftLowerArm",
+         "leftHand"
+        ],
+        "triangles": 240,
+        "box": [
+         0.158,
+         0.378,
+         -0.059,
+         0.294,
+         0.892,
+         0.059
+        ]
+       },
+       {
+        "name": "left hand",
+        "color": "#e8a33d",
+        "joints": [
+         "leftHand"
+        ],
+        "triangles": 80,
+        "box": [
+         0.22,
+         0.28,
+         -0.055,
+         0.3,
+         0.4,
+         0.055
+        ]
+       },
+       {
+        "name": "left leg",
+        "color": "#5f6f7e",
+        "joints": [
+         "leftUpperLeg",
+         "leftLowerLeg",
+         "leftFoot"
+        ],
+        "triangles": 140,
+        "box": [
+         0.058,
+         0.088,
+         -0.042,
+         0.142,
+         0.562,
+         0.052
+        ]
+       },
+       {
+        "name": "left boot",
+        "color": "#c4552f",
+        "joints": [
+         "leftFoot"
+        ],
+        "triangles": 172,
+        "box": [
+         0.01,
+         0,
+         -0.09,
+         0.19,
+         0.13,
+         0.151
+        ]
+       },
+       {
+        "name": "right arm",
+        "color": "#5f6f7e",
+        "joints": [
+         "rightUpperArm",
+         "rightLowerArm",
+         "rightHand"
+        ],
+        "triangles": 240,
+        "box": [
+         -0.294,
+         0.378,
+         -0.059,
+         -0.158,
+         0.892,
+         0.059
+        ]
+       },
+       {
+        "name": "right hand",
+        "color": "#e8a33d",
+        "joints": [
+         "rightHand"
+        ],
+        "triangles": 80,
+        "box": [
+         -0.3,
+         0.28,
+         -0.055,
+         -0.22,
+         0.4,
+         0.055
+        ]
+       },
+       {
+        "name": "right leg",
+        "color": "#5f6f7e",
+        "joints": [
+         "rightUpperLeg",
+         "rightLowerLeg",
+         "rightFoot"
+        ],
+        "triangles": 140,
+        "box": [
+         -0.142,
+         0.088,
+         -0.042,
+         -0.058,
+         0.562,
+         0.052
+        ]
+       },
+       {
+        "name": "right boot",
+        "color": "#c4552f",
+        "joints": [
+         "rightFoot"
+        ],
+        "triangles": 172,
+        "box": [
+         -0.19,
+         0,
+         -0.09,
+         -0.01,
+         0.13,
+         0.151
+        ]
+       }
+      ],
+      "mesh": [
+       {
+        "v": "AwbAwHoBjDUAkDrCA3FzCA3BjDATjDAUzCA4B3BA0CTAkDUAkD4BA0C0CA4BkDAUkDAT0CA3B4BAzCwDgF1HcAyEvDArI5DAzCxEAbxEAc5DA0CzCA6DbAyEcAyE0CA6D6DA0CyEAcyEAb6DAzC0CA5Da4ItJgBA8E3DAhJlEA3C7EAf7EAgBlEA4C3CAmEfA8EgBA8E4CAmEmEA4C8EAgB8EAfmEA3C4CAlEZ4ItJcAyEvDArI5DAzCxEAbxEAc5DA0CzCA6DbAyEcAyE0CA6D6DA0CyEAcyEAb6DAzC0CA5DhEgFtHSA8ClCApFtCAzB7CAR7CAStCA0BzBAuCRA8CSA8C0BAuCuCA0B8CAS8CARuCAzB0BAtC9GU7C",
+        "i": "AAADADEACFACGACHACIACJACKACLACMACNACOACPACQACRPBPQAQBASQATBDRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRfPRPBPQAQBASQATBDRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRfPRPBPQAQBASQATBDRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRfPRPBPQAQBASQATBDRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRfPRPBPQARPBPOBONBNMBMLBLKBKJBJIBIHBHGBGFBFEBEDBDCBCQB",
+        "w": "ABxCABtCABtCABuCABuCABuCABuCABuCABtCABtCABtCABuCABuCABuCABuCABuCABtCABkCABiCABnCABpCABpCABpCABnCABkCABiCABkCABnCABpCABpCABpCABnCABkCBAsCBAzCBA7BAB2BAB5BAB2BBA7BBAsCBAzCBAsCBA7BAB2BAB5BAB2BBA7BBAsCBAiDBBkDBAyCBA8BBA3BBA8BBAyCBAiDBBkDBAiDBAyCBA8BBA3BBA8BBAyCBAiDBA4CBA8CBA0CBA0CBA0CBA0CBA0CBA4CBA8CBA4CBA0CBA0CBA0CBA0CBA0CBA4CBBkD"
+       },
+       {
+        "v": "wMsiBAdA5EcUJgBAkFzET5IWUV1EThCKUbjFTBAUd5ET8BJUb1DT0DVUVhCT2EbUJBTkFdUA8BT6EbUK0DT2DVUW2ETiCJUckFTCAUe6ET7BKUc2DTzDWUWiCT1EcUKAkDnKgBAkF9DAvJrEA9CjFAfjFAgBrEA+C9CAsEfAkFgBAkF+CAsEsEA+CkFAgBkFAfsEA9C+CArEbU9JeA6E1DA5I/DA3C5EAd5EAe/DA4C3CAgEdA6EeA6E4CAgEgEA4C6EAe6EAdgEA3C4CA/D",
+        "i": "AAADBADAAFBECAAEBDCAAEBDCAAEBDCAAEBDCAAEBDCAAEBDCAAEBDCAAEBDCAAEBDCAAEBDCAAEBDCAAEBDCAAEBDCgBdCdBdeAeBAgBdAhBBDecAfBCdbAeBCcaAdBCbZAcBCaYAbBCZXAaBCYWAZBCXVAYBCWUAXBCVTAWBCUSAVBCTRAUBCSQATBCRtBPRPBPQAQBASQATBDRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRfPRPB"
+       },
+       {
+        "v": "vH8kBzKgPAAAoQA/OAAgPnQnG/OAAAoQAgPAA",
+        "i": "AAADBAAAADBADIFDFCHEBHBGFGBFBCDEHDHI"
+       },
+       {
+        "v": "A03BA8EA5CYA6C5CA7E5CAX5CAYhCAiCXA6CYA6CiCAiC6CAY6CAXiCAhCAsEzFYA6C5CA7E5CAX5CAYhCAiCXA6CYA6CiCAiC6CAY6CAXiCAhC7EA5C",
+        "i": "AAADADEACFACGACHACIACJACKACLACMACNLBLMAMBAOMAPBDNMAOBCNMAOBCNMAOBCNMAOBCNMAOBCNMAOBCNMAOBCNMAOBCNMAOBCNXLNLBLMANLBLKBKJBJIBIHBHGBGFBFEBEDBDCBCMB"
+       },
+       {
+        "v": "As7BA6JUhEaAiEjDAvHtDApChEAZhEAatDAqCpCAuDZAiEaAiEqCAuDuDAqCiEAaiEAZuDApCqCAtD0C4DlJgBAkF9DAvJrEA9CjFAfjFAgBrEA+C9CAsEfAkFgBAkF+CAsEsEA+CkFAgBkFAfsEA9C+CArEJoGjKgBAgF7DAnJnEA7C/EAf/EAgBnEA8C7CAoEfAgFgBAgF8CAoEoEA8CgFAgBgFAfoEA7C8CAnE7C0F5IYA6D9CAhHnDAlC5DAX5DAYnDAmClCAoDXA6DYA6DmCAoDoDAmC6DAY6DAXoDAlCmCAnDzEwC3FMA+BtBAxDzBAhB9BAL9BAMzBAiBhBA0BLA+BMA+BiBA0B0BAiB+BAM+BAL0BAhBiBAzBzEU9B",
+        "i": "AAADADEACFACGACHACIACJACKACLACMACNACOACPACQACRPBPQAQBASQATBDRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRfPRPBPQAQBASQATBDRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRfPRPBPQAQBASQATBDRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRfPRPBPQAQBASQATBDRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRQASBCRfPRPBPQARPBPOBONBNMBMLBLKBKJBJIBIHBHGBGFBFEBEDBDCBCQB"
+       },
+       {
+        "v": "Am+B8G2DMvBOAwBxBA1CzBAV7BAAzBAWjBAmBNAwBOAwBkBAmB0BAW8BAA0BAVkBAlBmDiBnEYA4C7CA/EhDAnBrDAAhDAoBjCAoCXA4CYA4CkCAoCiDAoBsDAAiDAnBkCAnCiC0BrGgBA0D3DAxG/DAzBrEAA/DA0B3CA+CfA0DgBA0D4CA+CgEA0BsEAAgEAzB4CA9CY+BxHiBA+DhEAhHpEA3B3EAApEA4B/CAkDhBA+DiBA+DgDAkDqEA4B4EAAqEA3BgDAjDX+BxHgBA0D3DAxG/DAzBrEAA/DA0B3CA+CfA0DgBA0D4CA+CgEA0BsEAAgEAzB4CA9ChC0BrGYA4C7CA/EhDAnBrDAAhDAoBjCAoCXA4CYA4CkCAoCiDAoBsDAAiDAnBkCAnClDiBnEOAwBxBA1CzBAV7BAAzBAWjBAmBNAwBOAwBkBAmB0BAW8BAA0BAVkBAlB1DMvB",
+        "i": "AAADADEACFACGACHACIACJACKACLACMACNACOACPNBNOAOBAQOARBDPOAQBCPOAQBCPOAQBCPOAQBCPOAQBCPOAQBCPOAQBCPOAQBCPOAQBCPOAQBCPOAQBCPbNPNBNOAOBAQOARBDPOAQBCPOAQBCPOAQBCPOAQBCPOAQBCPOAQBCPOAQBCPOAQBCPOAQBCPOAQBCPOAQBCPbNPNBNOAOBAQOARBDPOAQBCPOAQBCPOAQBCPOAQBCPOAQBCPOAQBCPOAQBCPOAQBCPOAQBCPOAQBCPOAQBCPbNPNBNOAOBAQOARBDPOAQBCPOAQBCPOAQBCPOAQBCPOAQBCPOAQBCPOAQBCPOAQBCPOAQBCPOAQBCPOAQBCPbNPNBNOAOBAQOARBDPOAQBCPOAQBCPOAQBCPOAQBCPOAQBCPOAQBCPOAQBCPOAQBCPOAQBCPOAQBCPOAQBCPbNPNBNOAOBAQOARBDPOAQBCPOAQBCPOAQBCPOAQBCPOAQBCPOAQBCPOAQBCPOAQBCPOAQBCPOAQBCPOAQBCPbNPNBNOAPNBNMBMLBLKBKJBJIBIHBHGBGFBFEBEDBDCBCOB"
+       },
+       {
+        "v": "iE8gC8OYMRKAShBAZXAIJASKASYAIYAHSexBQAgB5BAtBpBAOPAgBQAgBqBAOqBANGqBjCUAkBjCAzBvBAQTAkBUAkBwBAQwBAPFqBjCQAgB5BAtBpBAOPAgBQAgBqBAOqBANRexBKAShBAZXAIJASKASYAIYAHXMRjInFAYMRKAShBAZXAIJASKASYAIYAHSexBQAgB5BAtBpBAOPAgBQAgBqBAOqBANGqBjCUAkBjCAzBvBAQTAkBUAkBwBAQwBAPFqBjCQAgB5BAtBpBAOPAgBQAgBqBAOqBANRexBKAShBAZXAIJASKASYAIYAHXMR",
+        "i": "AAADADEACFACGACHACIACJHBHIAIBAKIALBDJIAKBCJIAKBCJIAKBCJIAKBCJIAKBCJPHJHBHIAIBAKIALBDJIAKBCJIAKBCJIAKBCJIAKBCJIAKBCJPHJHBHIAIBAKIALBDJIAKBCJIAKBCJIAKBCJIAKBCJIAKBCJPHJHBHIAIBAKIALBDJIAKBCJIAKBCJIAKBCJIAKBCJIAKBCJPHJHBHIAJHBHGBGFBFEBEDBDCBCIBAAADADEACFACGACHACIACJHBHIAIBAKIALBDJIAKBCJIAKBCJIAKBCJIAKBCJIAKBCJPHJHBHIAIBAKIALBDJIAKBCJIAKBCJIAKBCJIAKBCJIAKBCJPHJHBHIAIBAKIALBDJIAKBCJIAKBCJIAKBCJIAKBCJIAKBCJPHJHBHIAIBAKIALBDJIAKBCJIAKBCJIAKBCJIAKBCJIAKBCJPHJHBHIAJHBHGBGFBFEBEDBDCBCIB"
+       },
+       {
+        "v": "8G8qCANCTagFCOBS9B5ELagFAZ/EYaiFADlFIaiFBiBuExBOASjBILACYWDIoB+D/BOASjBILAEYWDG",
+        "i": "AAADBADAAFBECAAEBDCAAEBDCKHCHBHIAIBAKHALBDIGAJBCHFAIBCGMEGEBEFAFBAHFAIBDGFAHBCGFAHBCGJEGEBUQTEFDUOQEDCUMOECB"
+       },
+       {
+        "v": "sJ03CnBUITIAUbAbTAIHAUIAUUAIUAHOU1BOAiBvBAvBhBAONAiBOAiBiBAOiBANGcpCQAoB3BA3BnBAQPAoBQAoBoBAQoBAPFcpCOAiBvBAvBhBAONAiBOAiBiBAOiBANNU1BIAUbAbTAIHAUIAUUAIUAHTIT",
+        "i": "AAADADEACFACGACHACIACJHBHIAIBAKIALBDJIAKBCJIAKBCJIAKBCJIAKBCJIAKBCJPHJHBHIAIBAKIALBDJIAKBCJIAKBCJIAKBCJIAKBCJIAKBCJPHJHBHIAIBAKIALBDJIAKBCJIAKBCJIAKBCJIAKBCJIAKBCJPHJHBHIAIBAKIALBDJIAKBCJIAKBCJIAKBCJIAKBCJIAKBCJPHJHBHIAJHBHGBGFBFEBEDBDCBCIB"
+       },
+       {
+        "v": "4NgwBAyBQjBMAkBpBA5BnBAAdAWLAkBMAkBeAWoBAAeAVkBuBjDWAgCpCAlDjCAAzBAmBVAgCWAgC0BAmBkCAA0BAlBO+BnEYAoC1CA1DrCAA9BAuBXAoCYAoC+BAuBsCAA+BAtBN+BnEWAgCpCAlDjCAAzBAmBVAgCWAgC0BAmBkCAA0BAlBjBuBjDMAkBpBA5BnBAAdAWLAkBMAkBeAWoBAAeAVxBQjB4CxDATDwBOtDAUCvBxCmDkCQtDA/BoDTQtDAjBqDvBQrDAEwDvBQtDAgB0DTQtDAgB0DUOtDAQvDgDUCvBjCFkCvBDTTBvBUCvBwBETwBEUE3DgDUAvBhCDkCvBDTTAvBUAvBwBETuBEUG5DgDUAvBjCBkCvBBTTAvBUAvBwBCTwBCUG3DgDSAvBhCBkCxBBTRAvBSAvByBCTwBCUE3DgDUCvBjCDkCvBBTTBvBUCvBwBCTwBCUGjDgDSCvBhCDkCxBBTRBvBSCvByBCTwBCUEjDgDUCvBjCDkCvBBTTBvBUCvBwBCTwBCU",
+        "i": "AAADADEACFACGACHACIACJACKACLJBJKAKBAMKANBDLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLTJLJBJKAKBAMKANBDLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLTJLJBJKAKBAMKANBDLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLTJLJBJKAKBAMKANBDLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLTJLJBJKALJBJIBIHBHGBGFBFEBEDBDCBCKBAAADBADAAFBECAAEBDCAAEBDCAAEBDCAAEBDCAAEBDCQNCNBNOAOBAQNARBDOMAPBCNLAOBCMKANBCLJAMBCKIALBCJVHJHBHIAIBAKIALBDJIAKBCJIAKBCJIAKBCJIAKBCJIAKBCJPHJHBHIAIBAKIALBDJIAKBCJIAKBCJIAKBCJIAKBCJIAKBCJPHJHBHIAIBAKIALBDJIAKBCJIAKBCJIAKBCJIAKBCJIAKBCJPHJHBHIAIBAKIALBDJIAKBCJIAKBCJIAKBCJIAKBCJIAKBCJPHJHBHIAIBAKIALBDJIAKBCJIAKBCJIAKBCJIAKBCJIAKBCJPHJHBHIAIBAKIALBDJIAKBCJIAKBCJIAKBCJIAKBCJIAKBCJPHJHBoCkCnCHIGoCiCkCHGFoCgCiCHFEoC+BgCHEDoC8B+BHDCoC6B8BHCB",
+        "w": "AAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDABjDABjDABjDABjDABjDAAkDAAkDAAkDAAkDAAkDABjDABjDABjDABjDABjDAAkDAAkDAAkDAAkDAAkDAAkDAAkDABjDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDABjDABjDABjDABjDAAkDABjDABjDABjDAB8CAB8CAB9CAB+CAB/CAB+CAB9CAB8CAByBBAyBAByBAByBAByBAByBAByBAByBBA9CBA+CBA9CBA9CBA9CBA9CBA9CBA9CBAjDBAjDBAjDBCjDBCjDBCjDBAjDBAjDBC/CBCgDBCgDBCgDBCgDBCgDBCgDBC/CBC/BBC/BBC/BBCgCBC/BBCgCBC/BBC/B"
+       },
+       {
+        "v": "oQwRAcQlBMAmBnBA1BbAQLAmBMAmBcAQcAPUsBpDWAkClCA/CvBAcVAkCWAkCwBAcwBAbI8BxEYAuCvCAtD3BAgBXAuCYAuC4BAgB4BAfH8BxEWAkClCA/CvBAcVAkCWAkCwBAcwBAbTsBpDMAmBnBA1BbAQLAmBMAmBcAQcAPbQlB",
+        "i": "AAADADEACFACGACHACIACJHBHIAIBAKIALBDJIAKBCJIAKBCJIAKBCJIAKBCJIAKBCJPHJHBHIAIBAKIALBDJIAKBCJIAKBCJIAKBCJIAKBCJIAKBCJPHJHBHIAIBAKIALBDJIAKBCJIAKBCJIAKBCJIAKBCJIAKBCJPHJHBHIAIBAKIALBDJIAKBCJIAKBCJIAKBCJIAKBCJIAKBCJPHJHBHIAJHBHGBGFBFEBEDBDCBCIB"
+       },
+       {
+        "v": "8IgjBAXC8BA3DEYB5BzC8DuCA3DE7B2DbA3DEX2D/BA3DGY2DhCA3DG8B2DdA3DG8B6DSA3DGAzD8DYB7BzCE0C7BBXXB7BYB7B8BBX8BCYAzD8DYB5BzCCyC7BAXXB5BYB7B8BAX8BAYA1D8DYA7BzCA0C7BAXXA7BYA7B8BAX8BAYA5DyDYC5BzCByC7BAXXC5BYC7B8BAX8BAYA7DyDYC7BzCD0C7BCXXC7BYC7B8BCX8BBYAxDyDYC5BzCDyC7BCXXC5BYC7B8BCX8BBYAxDyDYC7BzCD0C7BCXXC7BYC7B8BCX8BBY",
+        "i": "AAADBADAAFBECAAEBDCAAEBDCAAEBDCAAEBDCAAEBDCQNCNBNOAOBAQNARBDOMAPBCNLAOBCMKANBCLJAMBCKIALBCJVHJHBHIAIBAKIALBDJIAKBCJIAKBCJIAKBCJIAKBCJIAKBCJPHJHBHIAIBAKIALBDJIAKBCJIAKBCJIAKBCJIAKBCJIAKBCJPHJHBHIAIBAKIALBDJIAKBCJIAKBCJIAKBCJIAKBCJIAKBCJPHJHBHIAIBAKIALBDJIAKBCJIAKBCJIAKBCJIAKBCJIAKBCJPHJHBHIAIBAKIALBDJIAKBCJIAKBCJIAKBCJIAKBCJIAKBCJPHJHBHIAIBAKIALBDJIAKBCJIAKBCJIAKBCJIAKBCJIAKBCJPHJHBoCkCnCHIGoCiCkCHGFoCgCiCHFEoC+BgCHEDoC8B+BHDCoC6B8BHCB",
+        "w": "AAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDABiDABjDABjDABiDABjDABiDABjDABiDAB5CAB5CAB5CAB5CAB5CAB5CAB6CAB5CAByBAByBAByBAByBAByBAByBAByBAByBBA5CBA5CBA5CBA5CBA5CBA5CBA5CBA5CBAiDBAjDBAjDBAiDBAjDBAiDBAiDBAiDBC+CBC+CBC+CBC+CBC+CBC9CBC+CBC9CBC8BBC7BBC7BBC8BBC7BBC7BBC7BBC7B"
+       },
+       {
+        "v": "oGAA0EKzCWA0CzCAzE1CAVzCAW/BAgCVA0CWA2C+BA+B2CAW2CAV+BA9BI6CvFYA6C5CA7E5CAX5CAYhCAiCXA6CYA6CiCAiC6CAY6CAXiCAhCzBsE1EQA8B7BAnD7BAP7BAQrBAsBPA8BQA8BsBAsB8BAQ8BAPsBArBnDU7BAjIsE8BMxBQAyBzBAvCvBAAjBAeNAyBOAyBkBAewBAAkBAduBgBnEYA2C5CArEvCAAhCA2BXA2CYA2CiCA2BwCAAiCA1BQuB5FcAkDnDAhF7CAArCA+BbAkDcAkDsCA+B8CAAsCA9BPsB5FYA2C5CArEvCAAhCA2BXA2CYA2CiCA2BwCAAiCA1BtBiBnEQAyBzBAvCvBAAjBAeNAyBOAyBkBAewBAAkBAd7BMxB",
+        "i": "AAADADEACFACGACHACIACJACKACLACMACNLBLMAMBAOMAPBDNMAOBCNMAOBCNMAOBCNMAOBCNMAOBCNMAOBCNMAOBCNMAOBCNMAOBCNXLNLBLMAMBAOMAPBDNMAOBCNMAOBCNMAOBCNMAOBCNMAOBCNMAOBCNMAOBCNMAOBCNMAOBCNXLNLBLMANLBLKBKJBJIBIHBHGBGFBFEBEDBDCBCMBAAADADEACFACGACHACIACJACKACLJBJKAKBAMKANBDLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLTJLJBJKAKBAMKANBDLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLTJLJBJKAKBAMKANBDLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLTJLJBJKAKBAMKANBDLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLTJLJBJKALJBJIBIHBHGBGFBFEBEDBDCBCKB"
+       },
+       {
+        "v": "3NgwBAyBQjBMAkBpBA5BnBAAdAWLAkBMAkBeAWoBAAeAVkBuBjDWAgCpCAlDjCAAzBAmBVAgCWAgC0BAmBkCAA0BAlBO+BnEYAoC1CA1DrCAA9BAuBXAoCYAoC+BAuBsCAA+BAtBN+BnEWAgCpCAlDjCAAzBAmBVAgCWAgC0BAmBkCAA0BAlBjBuBjDMAkBpBA5BnBAAdAWLAkBMAkBeAWoBAAeAVxBQjBwBlEATEwBPtDAUBvBzB2DkCNtDAhB0DTNtDAFyDvBNvDAiBsDvBNtDA+BoDTNtDA+BoDUPtDANrDgDUBvBjCGkCvBETTCvBUBvBwBDTwBDUF3DgDUAvBhCEkCvBETTAvBUAvBwBDTuBDUD1DgDUAvBjCCkCvBCTTAvBUAvBwBBTwBBUD3DgDSAvBhCCkCxBCTRAvBSAvByBBTwBBUF3DgDUBvBjCEkCvBCTTCvBUBvBwBBTwBBUDjDgDSBvBhCEkCxBCTRCvBSBvByBBTwBBUFjDgDUBvBjCEkCvBCTTCvBUBvBwBBTwBBU",
+        "i": "AAADADEACFACGACHACIACJACKACLJBJKAKBAMKANBDLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLTJLJBJKAKBAMKANBDLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLTJLJBJKAKBAMKANBDLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLTJLJBJKAKBAMKANBDLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLTJLJBJKALJBJIBIHBHGBGFBFEBEDBDCBCKBAAADBADAAFBECAAEBDCAAEBDCAAEBDCAAEBDCAAEBDCQNCNBNOAOBAQNARBDOMAPBCNLAOBCMKANBCLJAMBCKIALBCJVHJHBHIAIBAKIALBDJIAKBCJIAKBCJIAKBCJIAKBCJIAKBCJPHJHBHIAIBAKIALBDJIAKBCJIAKBCJIAKBCJIAKBCJIAKBCJPHJHBHIAIBAKIALBDJIAKBCJIAKBCJIAKBCJIAKBCJIAKBCJPHJHBHIAIBAKIALBDJIAKBCJIAKBCJIAKBCJIAKBCJIAKBCJPHJHBHIAIBAKIALBDJIAKBCJIAKBCJIAKBCJIAKBCJIAKBCJPHJHBHIAIBAKIALBDJIAKBCJIAKBCJIAKBCJIAKBCJIAKBCJPHJHBoCkCnCHIGoCiCkCHGFoCgCiCHFEoC+BgCHEDoC8B+BHDCoC6B8BHCB",
+        "w": "AAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDABjDABjDABjDAAkDAAkDAAkDAAkDAAkDABjDABjDABjDABjDABjDAAkDAAkDAAkDAAkDAAkDABjDABjDAAkDABjDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDABjDAAkDABjDABjDABjDABjDABjDABjDAB+CAB/CAB9CAB8CAB8CAB8CAB9CAB+CAByBAByBAByBAByBBAyBAByBAByBAByBBA9CBA9CBA9CBA9CBA+CBA9CBA9CBA9CBCjDBCjDBAjDBAjDBAjDBAjDBAjDBCjDBCgDBCgDBCgDBC/CBCgDBC/CBCgDBCgDBCgCBC/BBC/BBC/BBC/BBC/BBC/BBCgC"
+       },
+       {
+        "v": "nQwRAcQlBMAmBnBA1BbAQLAmBMAmBcAQcAPUsBpDWAkClCA/CvBAcVAkCWAkCwBAcwBAbI8BxEYAuCvCAtD3BAgBXAuCYAuC4BAgB4BAfH8BxEWAkClCA/CvBAcVAkCWAkCwBAcwBAbTsBpDMAmBnBA1BbAQLAmBMAmBcAQcAPbQlB",
+        "i": "AAADADEACFACGACHACIACJHBHIAIBAKIALBDJIAKBCJIAKBCJIAKBCJIAKBCJIAKBCJPHJHBHIAIBAKIALBDJIAKBCJIAKBCJIAKBCJIAKBCJIAKBCJPHJHBHIAIBAKIALBDJIAKBCJIAKBCJIAKBCJIAKBCJIAKBCJPHJHBHIAIBAKIALBDJIAKBCJIAKBCJIAKBCJIAKBCJIAKBCJPHJHBHIAJHBHGBGFBFEBEDBDCBCIB"
+       },
+       {
+        "v": "zDgjBAXC8BA3DEYB5BzC8DuCA3DE7B2DbA3DEX2D/BA3DGY2DhCA3DG8B2DdA3DG8B6DSA3DGAzD8DYB7BzCE0C7BBXXB7BYB7B8BBX8BCYAzD8DYB5BzCCyC7BAXXB5BYB7B8BAX8BAYA1D8DYA7BzCA0C7BAXXA7BYA7B8BAX8BAYA5DyDYC5BzCByC7BAXXC5BYC7B8BAX8BAYA7DyDYC7BzCD0C7BCXXC7BYC7B8BCX8BBYAxDyDYC5BzCDyC7BCXXC5BYC7B8BCX8BBYAxDyDYC7BzCD0C7BCXXC7BYC7B8BCX8BBY",
+        "i": "AAADBADAAFBECAAEBDCAAEBDCAAEBDCAAEBDCAAEBDCQNCNBNOAOBAQNARBDOMAPBCNLAOBCMKANBCLJAMBCKIALBCJVHJHBHIAIBAKIALBDJIAKBCJIAKBCJIAKBCJIAKBCJIAKBCJPHJHBHIAIBAKIALBDJIAKBCJIAKBCJIAKBCJIAKBCJIAKBCJPHJHBHIAIBAKIALBDJIAKBCJIAKBCJIAKBCJIAKBCJIAKBCJPHJHBHIAIBAKIALBDJIAKBCJIAKBCJIAKBCJIAKBCJIAKBCJPHJHBHIAIBAKIALBDJIAKBCJIAKBCJIAKBCJIAKBCJIAKBCJPHJHBHIAIBAKIALBDJIAKBCJIAKBCJIAKBCJIAKBCJIAKBCJPHJHBoCkCnCHIGoCiCkCHGFoCgCiCHFEoC+BgCHEDoC8B+BHDCoC6B8BHCB",
+        "w": "AAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDAAkDABiDABjDABjDABiDABjDABiDABjDABiDAB5CAB5CAB5CAB5CAB5CAB5CAB6CAB5CAByBAByBAByBAByBAByBAByBAByBAByBBA5CBA5CBA5CBA5CBA5CBA5CBA5CBA5CBAiDBAjDBAjDBAiDBAjDBAiDBAiDBAiDBC+CBC+CBC+CBC+CBC+CBC9CBC+CBC9CBC8BBC7BBC7BBC8BBC7BBC7BBC7BBC7B"
+       },
+       {
+        "v": "nGAA0EKzCWA0CzCAzE1CAVzCAW/BAgCVA0CWA2C+BA+B2CAW2CAV+BA9BI6CvFYA6C5CA7E5CAX5CAYhCAiCXA6CYA6CiCAiC6CAY6CAXiCAhCzBsE1EQA8B7BAnD7BAP7BAQrBAsBPA8BQA8BsBAsB8BAQ8BAPsBArBnDU7BAjIsE8BMxBOAyBxBAvCvBAAjBAeNAyBOAyBkBAewBAAkBAduBgBnEYA2C5CArEvCAAhCA2BXA2CYA2CiCA2BwCAAiCA1BQuB5FcAkDnDAhF7CAArCA+BbAkDcAkDsCA+B8CAAsCA9BPsB5FYA2C5CArEvCAAhCA2BXA2CYA2CiCA2BwCAAiCA1BtBiBnEOAyBxBAvCvBAAjBAeNAyBOAyBkBAewBAAkBAd7BMxB",
+        "i": "AAADADEACFACGACHACIACJACKACLACMACNLBLMAMBAOMAPBDNMAOBCNMAOBCNMAOBCNMAOBCNMAOBCNMAOBCNMAOBCNMAOBCNMAOBCNXLNLBLMAMBAOMAPBDNMAOBCNMAOBCNMAOBCNMAOBCNMAOBCNMAOBCNMAOBCNMAOBCNMAOBCNXLNLBLMANLBLKBKJBJIBIHBHGBGFBFEBEDBDCBCMBAAADADEACFACGACHACIACJACKACLJBJKAKBAMKANBDLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLTJLJBJKAKBAMKANBDLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLTJLJBJKAKBAMKANBDLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLTJLJBJKAKBAMKANBDLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLKAMBCLTJLJBJKALJBJIBIHBHGBGFBFEBEDBDCBCKB"
+       }
+      ],
+      "digest": "b66ad6109e02df46"
+     }
+    },
+    {
+     "record": "c1",
+     "type": "character",
+     "owner": "p1",
+     "before": {
+      "name": "Robot",
+      "source": "mannequin",
+      "position": [
+       -9.5,
+       0,
+       0
+      ],
+      "rotation": [
+       0,
+       90,
+       0
+      ],
+      "proportions": {
+       "height": 1.1,
+       "shoulders": 1,
+       "armLength": 1,
+       "legLength": 1,
+       "build": 1.5
+      },
+      "scale": 1,
+      "color": "#e3a33b",
+      "hidden": false
+     },
+     "after": {
+      "name": "Robot",
+      "source": {
+       "model": "m1"
+      },
+      "position": [
+       -9.5,
+       0,
+       0
+      ],
+      "rotation": [
+       0,
+       90,
+       0
+      ],
+      "proportions": null,
+      "scale": 1,
+      "color": "#e3a33b",
+      "hidden": false
+     }
+    },
+    {
+     "record": "ps1",
+     "type": "pose",
+     "owner": "p1",
+     "before": {
+      "name": "Carries the parcel",
+      "character": "c1",
+      "joints": {
+       "head": [
+        -8,
+        0,
+        0
+       ],
+       "leftUpperArm": [
+        -19.66,
+        -40.62,
+        24.86
+       ],
+       "leftLowerArm": [
+        -15.06,
+        0,
+        0
+       ],
+       "rightUpperArm": [
+        -19.66,
+        40.62,
+        -24.86
+       ],
+       "rightLowerArm": [
+        -15.06,
+        0,
+        0
+       ]
+      },
+      "root": [
+       0,
+       0,
+       0
+      ]
+     },
+     "after": {
+      "name": "Carries the parcel",
+      "character": "c1",
+      "joints": {
+       "head": [
+        -8,
+        0,
+        0
+       ],
+       "leftUpperArm": [
+        -52.87,
+        44.6,
+        30.08
+       ],
+       "leftLowerArm": [
+        0,
+        0,
+        -79.12
+       ],
+       "rightUpperArm": [
+        -52.87,
+        -44.6,
+        -30.08
+       ],
+       "rightLowerArm": [
+        0,
+        0,
+        79.12
+       ]
+      },
+      "root": [
+       0,
+       0,
+       0
+      ]
+     }
+    },
+    {
+     "record": "pr19",
+     "type": "prop",
+     "owner": "p1",
+     "before": {
+      "name": "Parcel",
+      "parent": null,
+      "attach": {
+       "character": "c1",
+       "joint": "chest"
+      },
+      "shape": "box",
+      "size": [
+       0.34,
+       0.26,
+       0.26
+      ],
+      "position": [
+       0,
+       -0.1,
+       0.25
+      ],
+      "rotation": [
+       0,
+       0,
+       0
+      ],
+      "scale": [
+       1,
+       1,
+       1
+      ],
+      "color": "#c69a64",
+      "hidden": false
+     },
+     "after": {
+      "name": "Parcel",
+      "parent": null,
+      "attach": {
+       "character": "c1",
+       "joint": "chest"
+      },
+      "shape": "box",
+      "position": [
+       0,
+       -0.08,
+       0.34
+      ],
+      "rotation": [
+       0,
+       0,
+       0
+      ],
+      "scale": [
+       1,
+       1,
+       1
+      ],
+      "color": "#c69a64",
+      "hidden": false,
+      "size": [
+       0.34,
+       0.26,
+       0.26
+      ]
+     }
+    },
+    {
+     "record": "tr2",
+     "type": "track",
+     "owner": "p1",
+     "before": {
+      "clip": "k1",
+      "target": {
+       "character": "c1",
+       "joint": "leftUpperArm"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        -19.66,
+        -40.62,
+        24.86
+       ]
+      ]
+     },
+     "after": {
+      "clip": "k1",
+      "target": {
+       "character": "c1",
+       "joint": "leftUpperArm"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        -52.87,
+        44.6,
+        30.08
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr3",
+     "type": "track",
+     "owner": "p1",
+     "before": {
+      "clip": "k1",
+      "target": {
+       "character": "c1",
+       "joint": "leftLowerArm"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        -15.06,
+        0,
+        0
+       ]
+      ]
+     },
+     "after": {
+      "clip": "k1",
+      "target": {
+       "character": "c1",
+       "joint": "leftLowerArm"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        0,
+        0,
+        -79.12
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr4",
+     "type": "track",
+     "owner": "p1",
+     "before": {
+      "clip": "k1",
+      "target": {
+       "character": "c1",
+       "joint": "rightUpperArm"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        -19.66,
+        40.62,
+        -24.86
+       ]
+      ]
+     },
+     "after": {
+      "clip": "k1",
+      "target": {
+       "character": "c1",
+       "joint": "rightUpperArm"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        -52.87,
+        -44.6,
+        -30.08
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr5",
+     "type": "track",
+     "owner": "p1",
+     "before": {
+      "clip": "k1",
+      "target": {
+       "character": "c1",
+       "joint": "rightLowerArm"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        -15.06,
+        0,
+        0
+       ]
+      ]
+     },
+     "after": {
+      "clip": "k1",
+      "target": {
+       "character": "c1",
+       "joint": "rightLowerArm"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        0,
+        0,
+        79.12
+       ]
+      ]
+     }
+    },
+    {
+     "record": "m2",
+     "type": "model",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "Rain",
+      "code": "// Rain: one thin triangle for each drop, in a column 24 m tall, so a clip can let it fall for a whole cut.\nlet seed = 7;\nconst next = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };\npart(\"drops\", \"#9fbbd6\");\nfor (let i = 0; i < 620; i += 1) {\n  const x = next() * 9 - 4.5, z = next() * 6 - 4, y = next() * 24;\n  tri([x - 0.006, y, z + 0.006], [x + 0.006, y, z - 0.006], [x - 0.04, y + 0.2 + 0.25 * next(), z]);\n}\n",
+      "joints": [],
+      "parts": [
+       {
+        "name": "drops",
+        "color": "#9fbbd6",
+        "joints": [],
+        "triangles": 620,
+        "box": [
+         -4.54,
+         0.006,
+         -3.996,
+         4.472,
+         24.448,
+         1.974
+        ]
+       }
+      ],
+      "mesh": [
+       {
+        "v": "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",
+        "i": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+       }
+      ],
+      "digest": "486df37c2ee27d02"
+     }
+    },
+    {
+     "record": "pr20",
+     "type": "prop",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "Rain",
+      "parent": null,
+      "attach": null,
+      "shape": "model",
+      "model": "m2",
+      "position": [
+       -4,
+       0,
+       0
+      ],
+      "rotation": [
+       0,
+       0,
+       0
+      ],
+      "scale": [
+       1,
+       1,
+       1
+      ],
+      "color": "#9aa5ad",
+      "hidden": false
+     }
+    },
+    {
+     "record": "tr11",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k1",
+      "target": {
+       "prop": "pr20"
+      },
+      "channel": "position",
+      "keys": [
+       [
+        0,
+        -4,
+        0,
+        0
+       ],
+       [
+        2.5,
+        -4,
+        -17.5,
+        0
+       ]
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h6",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "selection": {
+     "kind": "concept",
+     "instance": "p1",
+     "role": "change",
+     "said": "The parcel gets wet. The robot should see that and put one hand over it.",
+     "records": [
+      "pr19",
+      "s3"
+     ]
+    }
+   },
+   "summary": "Added clip \"Covers the parcel\", 2 s from 1 pose at 0. Set keys at 0 s in k2 \"Covers the parcel\": c1 head [-10 0 0], c1 neck [0 0 0], c1 whole body moved by 0,1.81,12. At clip k2 at 0 s: c1 head 2.5,2.77,0, c1 leftHand 2.8,2.45,-0.2, c1 leftFoot 2.5,1.88,-0.1, c1 rightHand 2.8,2.45,0.2, c1 rightFoot 2.5,1.88,0.1. leftFoot of c1 is now at 2.5,1.91,-0.1 in clip k2 at 0 s: leftUpperLeg [-18.33 0 0], leftLowerLeg [35.9 0 0]. rightFoot of c1 is now at 2.5,1.91,0.1 in clip k2 at 0 s: rightUpperLeg [-18.33 0 0], rightLowerLeg [35.9 0 0]. Set keys at 0.4 s in k2 \"Covers the parcel\": c1 head [-10 0 0], c1 neck [0 0 0], c1 rightUpperArm [-52.87 -44.6 -30.08], c1 rightLowerArm [0 0 79.12]. At clip k2 at 0.4 s: c1 head 2.5,2.77,0, c1 rightHand 2.8,2.45,0.2. Set keys at 0.9 s in k2 \"Covers the parcel\": c1 head [18 0 0], c1 neck [10 0 0]. At clip k2 at 0.9 s: c1 head 2.51,2.77,0. rightHand of c1 is now at 2.84,2.7,0.05 in clip k2 at 1.2 s: rightUpperArm [-100.06 0.1 -2.53], rightLowerArm [0 0 65.94]. Set keys at 0 s in k2 \"Covers the parcel\": pr20 position 2.5,0,0. Set keys at 2 s in k2 \"Covers the parcel\": pr20 position 2.5,-14,0. Changed cut s3 \"Keep it dry\": play, camera. Camera: t 0 from 4.6,3.05,1.3 looking at 2.65,2.7,0, lens 42mm (fov 27.1); t 2 from 4.2,3.1,1 looking at 2.65,2.75,0, lens 45mm (fov 25.4). In the picture (percent): c1 x 30..69 y 2..100, partly outside (check: the camera is inside the box around pr20 \"Rain\"). At the end: c1 x 26..75 y 0..100, partly outside (check: the camera is inside the box around pr20 \"Rain\"). Removed ps2 \"Takes a step\". Removed ps3 \"Looks down at the parcel\".",
+   "operations": [
+    {
+     "op": "clip.add",
+     "as": "$k3",
+     "input": {
+      "name": "Covers the parcel",
+      "length": 2,
+      "poses": [
+       {
+        "pose": "ps1",
+        "t": 0
+       }
+      ]
+     }
+    },
+    {
+     "op": "key.set",
+     "input": {
+      "clip": "$k3",
+      "t": 0,
+      "character": "c1",
+      "root": [
+       0,
+       1.807,
+       12
+      ],
+      "joints": {
+       "head": [
+        -10,
+        0,
+        0
+       ],
+       "neck": [
+        0,
+        0,
+        0
+       ]
+      }
+     }
+    },
+    {
+     "op": "pose.reach",
+     "input": {
+      "clip": "$k3",
+      "t": 0,
+      "character": "c1",
+      "end": "leftFoot",
+      "target": [
+       2.5,
+       1.907,
+       -0.1
+      ]
+     }
+    },
+    {
+     "op": "pose.reach",
+     "input": {
+      "clip": "$k3",
+      "t": 0,
+      "character": "c1",
+      "end": "rightFoot",
+      "target": [
+       2.5,
+       1.907,
+       0.1
+      ]
+     }
+    },
+    {
+     "op": "key.set",
+     "input": {
+      "clip": "$k3",
+      "t": 0.4,
+      "character": "c1",
+      "joints": {
+       "head": [
+        -10,
+        0,
+        0
+       ],
+       "neck": [
+        0,
+        0,
+        0
+       ],
+       "rightUpperArm": [
+        -52.87,
+        -44.6,
+        -30.08
+       ],
+       "rightLowerArm": [
+        0,
+        0,
+        79.12
+       ]
+      },
+      "ease": "ease"
+     }
+    },
+    {
+     "op": "key.set",
+     "input": {
+      "clip": "$k3",
+      "t": 0.9,
+      "character": "c1",
+      "joints": {
+       "head": [
+        18,
+        0,
+        0
+       ],
+       "neck": [
+        10,
+        0,
+        0
+       ]
+      }
+     }
+    },
+    {
+     "op": "pose.reach",
+     "input": {
+      "clip": "$k3",
+      "t": 1.2,
+      "character": "c1",
+      "end": "rightHand",
+      "target": [
+       2.84,
+       2.697,
+       0.05
+      ],
+      "pole": [
+       2.5,
+       2.638,
+       0.8
+      ]
+     }
+    },
+    {
+     "op": "key.set",
+     "input": {
+      "clip": "$k3",
+      "t": 0,
+      "props": {
+       "pr20": {
+        "position": [
+         2.5,
+         0,
+         0
+        ]
+       }
+      }
+     }
+    },
+    {
+     "op": "key.set",
+     "input": {
+      "clip": "$k3",
+      "t": 2,
+      "props": {
+       "pr20": {
+        "position": [
+         2.5,
+         -14,
+         0
+        ]
+       }
+      }
+     }
+    },
+    {
+     "op": "shot.set",
+     "input": {
+      "id": "s3",
+      "play": [
+       {
+        "clip": "$k3"
+       }
+      ],
+      "camera": [
+       {
+        "t": 0,
+        "from": [
+         4.6,
+         3.05,
+         1.3
+        ],
+        "target": [
+         2.65,
+         2.7,
+         0
+        ],
+        "lens": 42
+       },
+       {
+        "t": 2,
+        "from": [
+         4.2,
+         3.1,
+         1
+        ],
+        "target": [
+         2.65,
+         2.75,
+         0
+        ],
+        "lens": 45
+       }
+      ]
+     }
+    },
+    {
+     "op": "pose.remove",
+     "input": {
+      "id": "ps2"
+     }
+    },
+    {
+     "op": "pose.remove",
+     "input": {
+      "id": "ps3"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "k2",
+     "type": "clip",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "Covers the parcel",
+      "length": 2,
+      "fps": 30
+     }
+    },
+    {
+     "record": "tr12",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k2",
+      "target": {
+       "character": "c1",
+       "joint": "head"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        -10,
+        0,
+        0
+       ],
+       [
+        0.4,
+        -10,
+        0,
+        0,
+        "ease"
+       ],
+       [
+        0.9,
+        18,
+        0,
+        0
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr13",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k2",
+      "target": {
+       "character": "c1",
+       "joint": "leftUpperArm"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        -52.87,
+        44.6,
+        30.08
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr14",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k2",
+      "target": {
+       "character": "c1",
+       "joint": "leftLowerArm"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        0,
+        0,
+        -79.12
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr15",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k2",
+      "target": {
+       "character": "c1",
+       "joint": "rightUpperArm"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        -52.87,
+        -44.6,
+        -30.08
+       ],
+       [
+        0.4,
+        -52.87,
+        -44.6,
+        -30.08,
+        "ease"
+       ],
+       [
+        1.2,
+        -100.06,
+        0.1,
+        -2.53
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr16",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k2",
+      "target": {
+       "character": "c1",
+       "joint": "rightLowerArm"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        0,
+        0,
+        79.12
+       ],
+       [
+        0.4,
+        0,
+        0,
+        79.12,
+        "ease"
+       ],
+       [
+        1.2,
+        0,
+        0,
+        65.94
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr17",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k2",
+      "target": {
+       "character": "c1",
+       "joint": "neck"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        0,
+        0,
+        0
+       ],
+       [
+        0.4,
+        0,
+        0,
+        0,
+        "ease"
+       ],
+       [
+        0.9,
+        10,
+        0,
+        0
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr18",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k2",
+      "target": {
+       "character": "c1",
+       "joint": "hips"
+      },
+      "channel": "position",
+      "keys": [
+       [
+        0,
+        0,
+        1.807,
+        12
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr19",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k2",
+      "target": {
+       "character": "c1",
+       "joint": "leftUpperLeg"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        -18.33,
+        0,
+        0
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr20",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k2",
+      "target": {
+       "character": "c1",
+       "joint": "leftLowerLeg"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        35.9,
+        0,
+        0
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr21",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k2",
+      "target": {
+       "character": "c1",
+       "joint": "rightUpperLeg"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        -18.33,
+        0,
+        0
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr22",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k2",
+      "target": {
+       "character": "c1",
+       "joint": "rightLowerLeg"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        35.9,
+        0,
+        0
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr23",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k2",
+      "target": {
+       "prop": "pr20"
+      },
+      "channel": "position",
+      "keys": [
+       [
+        0,
+        2.5,
+        0,
+        0
+       ],
+       [
+        2,
+        2.5,
+        -14,
+        0
+       ]
+      ]
+     }
+    },
+    {
+     "record": "s3",
+     "type": "shot",
+     "owner": "p1",
+     "before": {
+      "name": "Keep it dry",
+      "action": "Close. The robot stops, looks down at the parcel and puts one hand over it.",
+      "length": 2,
+      "play": [
+       {
+        "pose": "ps3"
+       }
+      ],
+      "camera": [
+       {
+        "t": 0,
+        "target": [
+         2.65,
+         2.6,
+         0
+        ],
+        "yaw": 57.03,
+        "pitch": 11.53,
+        "distance": 2.2506,
+        "fov": 25.36,
+        "roll": 0,
+        "ease": "linear"
+       }
+      ],
+      "hide": [
+       "c2"
+      ]
+     },
+     "after": {
+      "name": "Keep it dry",
+      "action": "Close. The robot stops, looks down at the parcel and puts one hand over it.",
+      "length": 2,
+      "play": [
+       {
+        "clip": "k2",
+        "from": 0
+       }
+      ],
+      "camera": [
+       {
+        "t": 0,
+        "target": [
+         2.65,
+         2.7,
+         0
+        ],
+        "yaw": 56.31,
+        "pitch": 8.49,
+        "distance": 2.3696,
+        "fov": 27.11,
+        "roll": 0,
+        "ease": "linear"
+       },
+       {
+        "t": 2,
+        "target": [
+         2.65,
+         2.75,
+         0
+        ],
+        "yaw": 57.17,
+        "pitch": 10.74,
+        "distance": 1.8775,
+        "fov": 25.36,
+        "roll": 0,
+        "ease": "linear"
+       }
+      ],
+      "hide": [
+       "c2"
+      ]
+     }
+    },
+    {
+     "record": "ps2",
+     "type": "pose",
+     "owner": "p1",
+     "before": {
+      "name": "Takes a step",
+      "character": "c1",
+      "joints": {
+       "head": [
+        -8,
+        0,
+        0
+       ],
+       "leftUpperArm": [
+        -19.66,
+        -40.62,
+        24.86
+       ],
+       "leftLowerArm": [
+        -15.06,
+        0,
+        0
+       ],
+       "rightUpperArm": [
+        -19.66,
+        40.62,
+        -24.86
+       ],
+       "rightLowerArm": [
+        -15.06,
+        0,
+        0
+       ],
+       "leftUpperLeg": [
+        -40,
+        0,
+        0
+       ],
+       "leftLowerLeg": [
+        30,
+        0,
+        0
+       ],
+       "rightUpperLeg": [
+        20,
+        0,
+        0
+       ]
+      },
+      "root": [
+       0,
+       0.787,
+       6
+      ]
+     },
+     "after": null
+    },
+    {
+     "record": "ps3",
+     "type": "pose",
+     "owner": "p1",
+     "before": {
+      "name": "Looks down at the parcel",
+      "character": "c1",
+      "joints": {
+       "head": [
+        20,
+        0,
+        0
+       ],
+       "leftUpperArm": [
+        -19.66,
+        -40.62,
+        24.86
+       ],
+       "leftLowerArm": [
+        -15.06,
+        0,
+        0
+       ],
+       "rightUpperArm": [
+        -19.66,
+        40.62,
+        -24.86
+       ],
+       "rightLowerArm": [
+        -15.06,
+        0,
+        0
+       ],
+       "neck": [
+        20,
+        0,
+        0
+       ]
+      },
+      "root": [
+       0,
+       1.837,
+       12
+      ]
+     },
+     "after": null
+    }
+   ]
+  },
+  {
+   "revision": "h7",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "humanWords": [
+     {
+      "text": "That hand is right. Now the others. In the first cut it looks down at the parcel and then up at the house. In cut 4 the door opens and warm light falls out. In the last cut it holds the parcel out and the child takes hold of it.",
+      "source": "relayed_by_ai"
+     }
+    ]
+   },
+   "summary": "rightHand of c1 is now at 2.84,2.76,0.26 in clip k2 at 0.85 s: rightUpperArm [-109.43 0.09 -40.57], rightLowerArm [0 0 77.08]. Added box \"Light from the door\": world x 9.4..10.9 y 2.74..2.76 z -0.6..0.6. Added clip \"Looks up the hill\", 2 s from 1 pose at 0. Set keys at 0 s in k3 \"Looks up the hill\": c1 head [8 0 0]. At clip k3 at 0 s: c1 head -9.5,0.96,0. Set keys at 0.5 s in k3 \"Looks up the hill\": c1 head [8 0 0]. At clip k3 at 0.5 s: c1 head -9.5,0.96,0. Set keys at 1.2 s in k3 \"Looks up the hill\": c1 head [-18 0 0]. At clip k3 at 1.2 s: c1 head -9.5,0.96,0. Set keys at 0 s in k3 \"Looks up the hill\": pr20 position -9,0,0. Set keys at 2 s in k3 \"Looks up the hill\": pr20 position -9,-14,0. Changed cut s1 \"Foot of the hill\": play. In the picture (percent): c1 x 16..30 y 43..87. At the end: c1 x 15..30 y 43..87. Added clip \"The door opens\", 1.5 s from 1 pose at 0. Set keys at 0 s in k4 \"The door opens\": c1 head [-15 0 0], c1 whole body moved by 0,2.8,18.4. At clip k4 at 0 s: c1 head 8.9,3.76,0, c1 leftHand 9.2,3.44,-0.2, c1 leftFoot 8.9,2.87,-0.1, c1 rightHand 9.2,3.44,0.2, c1 rightFoot 8.9,2.87,0.1. Set keys at 0.3 s in k4 \"The door opens\": pr11 rotation [0 0 0], pr21 position 10.15,2.75,0. Note: pr11, pr21 position have only this key in k4 so far. Until another key is added, the value stays the same for the whole clip. Set keys at 0.5 s in k4 \"The door opens\": pr21 position 10.15,2.81,0. Set keys at 1.1 s in k4 \"The door opens\": pr11 rotation [0 100 0]. Set keys at 0 s in k4 \"The door opens\": pr20 position 6.4,0,0. Set keys at 1.5 s in k4 \"The door opens\": pr20 position 6.4,-10.5,0. Changed cut s4 \"The door\": play. In the picture (percent): c1 x 27..50 y 44..100, partly outside (check: the camera is inside the box around pr20 \"Rain\"). Added clip \"Gives the parcel\", 2 s from 1 pose at 0. Set keys at 0 s in k5 \"Gives the parcel\": c1 head [-8 0 0], c1 whole body moved by 0,2.8,19.25, pr11 rotation [0 100 0], pr21 position 10.15,2.81,0. At clip k5 at 0 s: c1 head 9.75,3.76,0, c1 leftHand 10.05,3.44,-0.2, c1 leftFoot 9.75,2.87,-0.1, c1 rightHand 10.05,3.44,0.2, c1 rightFoot 9.75,2.87,0.1. Set keys at 0.3 s in k5 \"Gives the parcel\": c1 leftUpperArm [-52.87 44.6 30.08], c1 leftLowerArm [0 0 -79.12], c1 rightUpperArm [-52.87 -44.6 -30.08], c1 rightLowerArm [0 0 79.12], pr19 position 0,-0.08,0.34. Note: pr19 position has only this key in k5 so far. Until another key is added, the value stays the same for the whole clip. At clip k5 at 0.3 s: c1 leftHand 10.05,3.44,-0.2, c1 rightHand 10.05,3.44,0.2. Set keys at 1 s in k5 \"Gives the parcel\": pr19 position 0,-0.04,0.46. leftHand of c1 is now at 10.13,3.48,-0.2 in clip k5 at 1 s: leftUpperArm [-64.21 45.25 19.3], leftLowerArm [0 0 -56.61]. rightHand of c1 is now at 10.13,3.48,0.2 in clip k5 at 1 s: rightUpperArm [-64.21 -45.25 -19.3], rightLowerArm [0 0 56.61]. Set keys at 0 s in k5 \"Gives the parcel\": c2 whole body moved by 0,0,0.72. At clip k5 at 0 s: c2 head 10.77,3.82,0, c2 leftHand 10.78,3.37,0.13, c2 leftFoot 10.78,2.85,0.06, c2 rightHand 10.78,3.37,-0.13, c2 rightFoot 10.78,2.85,-0.06. Set keys at 0.5 s in k5 \"Gives the parcel\": c2 spine [0 0 0], c2 neck [0 0 0], c2 leftUpperArm [0 0 0], c2 leftLowerArm [0 0 0], c2 rightUpperArm [0 0 0], c2 rightLowerArm [0 0 0]. Note: c2 spine, c2 neck, c2 leftUpperArm, c2 leftLowerArm, c2 rightUpperArm, c2 rightLowerArm have only this key in k5 so far. Until another key is added, the value stays the same for the whole clip. At clip k5 at 0.5 s: c2 head 10.77,3.82,0, c2 leftHand 10.78,3.37,0.13, c2 rightHand 10.78,3.37,-0.13. Set keys at 1.5 s in k5 \"Gives the parcel\": c2 spine bend 12 [12 0 0], c2 neck bend 8 [8 0 0]. At clip k5 at 1.5 s: c2 head 10.7,3.81,0, c2 leftHand 10.81,3.37,0.13, c2 rightHand 10.81,3.37,-0.13. leftHand of c2 is at 10.43,3.53,0.17, 0.09 from the target 10.36,3.48,0.18 in clip k5 at 1.5 s: leftUpperArm bend 68.5 side 7.1 twist -5.4 [-67.84 -5.32 7.13], leftLowerArm bend 0.9 [-0.86 0 0]. The target is too far: leftHand is stretched toward it and misses by 0.09. Move the body closer. rightHand of c2 is at 10.43,3.53,-0.17, 0.09 from the target 10.36,3.48,-0.18 in clip k5 at 1.5 s: rightUpperArm bend 68.5 side 7.1 twist -5.4 [-67.84 5.32 -7.13], rightLowerArm bend 0.9 [-0.86 0 0]. The target is too far: rightHand is stretched toward it and misses by 0.09. Move the body closer. Set keys at 0 s in k5 \"Gives the parcel\": pr20 position 6.1,0,0. Set keys at 2 s in k5 \"Gives the parcel\": pr20 position 6.1,-14,0. Changed cut s5 \"Delivered\": play, camera. Camera: t 0 from 9.1,3.9,3.7 looking at 10.3,3.55,0, lens 36mm (fov 31.4). In the picture (percent): c1 x 28..48 y 17..89; c2 x 57..64 y 32..83. At the end: c1 x 28..50 y 17..89; c2 x 49..64 y 32..83. Removed ps4 \"Waits at the door\". Removed ps5 \"Holds the parcel out\". Removed ps6 \"Reaches for the parcel\".",
+   "operations": [
+    {
+     "op": "pose.reach",
+     "input": {
+      "clip": "k2",
+      "t": 0.85,
+      "character": "c1",
+      "end": "rightHand",
+      "target": [
+       2.84,
+       2.757,
+       0.26
+      ],
+      "pole": [
+       2.5,
+       2.638,
+       0.8
+      ]
+     }
+    },
+    {
+     "op": "prop.add",
+     "as": "$glow",
+     "input": {
+      "shape": "box",
+      "name": "Light from the door",
+      "size": [
+       1.5,
+       0.02,
+       1.2
+      ],
+      "position": [
+       10.15,
+       2.75,
+       0
+      ],
+      "color": "#ffd88a"
+     }
+    },
+    {
+     "op": "clip.add",
+     "as": "$k1",
+     "input": {
+      "name": "Looks up the hill",
+      "length": 2,
+      "poses": [
+       {
+        "pose": "ps1",
+        "t": 0
+       }
+      ]
+     }
+    },
+    {
+     "op": "key.set",
+     "input": {
+      "clip": "$k1",
+      "t": 0,
+      "character": "c1",
+      "joints": {
+       "head": [
+        8,
+        0,
+        0
+       ]
+      }
+     }
+    },
+    {
+     "op": "key.set",
+     "input": {
+      "clip": "$k1",
+      "t": 0.5,
+      "character": "c1",
+      "joints": {
+       "head": [
+        8,
+        0,
+        0
+       ]
+      },
+      "ease": "ease"
+     }
+    },
+    {
+     "op": "key.set",
+     "input": {
+      "clip": "$k1",
+      "t": 1.2,
+      "character": "c1",
+      "joints": {
+       "head": [
+        -18,
+        0,
+        0
+       ]
+      }
+     }
+    },
+    {
+     "op": "key.set",
+     "input": {
+      "clip": "$k1",
+      "t": 0,
+      "props": {
+       "pr20": {
+        "position": [
+         -9,
+         0,
+         0
+        ]
+       }
+      }
+     }
+    },
+    {
+     "op": "key.set",
+     "input": {
+      "clip": "$k1",
+      "t": 2,
+      "props": {
+       "pr20": {
+        "position": [
+         -9,
+         -14,
+         0
+        ]
+       }
+      }
+     }
+    },
+    {
+     "op": "shot.set",
+     "input": {
+      "id": "s1",
+      "play": [
+       {
+        "clip": "$k1"
+       }
+      ]
+     }
+    },
+    {
+     "op": "clip.add",
+     "as": "$k4",
+     "input": {
+      "name": "The door opens",
+      "length": 1.5,
+      "poses": [
+       {
+        "pose": "ps1",
+        "t": 0
+       }
+      ]
+     }
+    },
+    {
+     "op": "key.set",
+     "input": {
+      "clip": "$k4",
+      "t": 0,
+      "character": "c1",
+      "root": [
+       0,
+       2.8,
+       18.4
+      ],
+      "joints": {
+       "head": [
+        -15,
+        0,
+        0
+       ]
+      }
+     }
+    },
+    {
+     "op": "key.set",
+     "input": {
+      "clip": "$k4",
+      "t": 0.3,
+      "props": {
+       "pr11": {
+        "rotation": [
+         0,
+         0,
+         0
+        ]
+       },
+       "$glow": {
+        "position": [
+         10.15,
+         2.75,
+         0
+        ]
+       }
+      },
+      "ease": "ease"
+     }
+    },
+    {
+     "op": "key.set",
+     "input": {
+      "clip": "$k4",
+      "t": 0.5,
+      "props": {
+       "$glow": {
+        "position": [
+         10.15,
+         2.81,
+         0
+        ]
+       }
+      }
+     }
+    },
+    {
+     "op": "key.set",
+     "input": {
+      "clip": "$k4",
+      "t": 1.1,
+      "props": {
+       "pr11": {
+        "rotation": [
+         0,
+         100,
+         0
+        ]
+       }
+      }
+     }
+    },
+    {
+     "op": "key.set",
+     "input": {
+      "clip": "$k4",
+      "t": 0,
+      "props": {
+       "pr20": {
+        "position": [
+         6.4,
+         0,
+         0
+        ]
+       }
+      }
+     }
+    },
+    {
+     "op": "key.set",
+     "input": {
+      "clip": "$k4",
+      "t": 1.5,
+      "props": {
+       "pr20": {
+        "position": [
+         6.4,
+         -10.5,
+         0
+        ]
+       }
+      }
+     }
+    },
+    {
+     "op": "shot.set",
+     "input": {
+      "id": "s4",
+      "play": [
+       {
+        "clip": "$k4"
+       }
+      ]
+     }
+    },
+    {
+     "op": "clip.add",
+     "as": "$k5",
+     "input": {
+      "name": "Gives the parcel",
+      "length": 2,
+      "poses": [
+       {
+        "pose": "ps1",
+        "t": 0
+       }
+      ]
+     }
+    },
+    {
+     "op": "key.set",
+     "input": {
+      "clip": "$k5",
+      "t": 0,
+      "character": "c1",
+      "root": [
+       0,
+       2.8,
+       19.25
+      ],
+      "joints": {
+       "head": [
+        -8,
+        0,
+        0
+       ]
+      },
+      "props": {
+       "pr11": {
+        "rotation": [
+         0,
+         100,
+         0
+        ]
+       },
+       "$glow": {
+        "position": [
+         10.15,
+         2.81,
+         0
+        ]
+       }
+      }
+     }
+    },
+    {
+     "op": "key.set",
+     "input": {
+      "clip": "$k5",
+      "t": 0.3,
+      "character": "c1",
+      "joints": {
+       "leftUpperArm": [
+        -52.87,
+        44.6,
+        30.08
+       ],
+       "leftLowerArm": [
+        0,
+        0,
+        -79.12
+       ],
+       "rightUpperArm": [
+        -52.87,
+        -44.6,
+        -30.08
+       ],
+       "rightLowerArm": [
+        0,
+        0,
+        79.12
+       ]
+      },
+      "props": {
+       "pr19": {
+        "position": [
+         0,
+         -0.08,
+         0.34
+        ]
+       }
+      },
+      "ease": "ease"
+     }
+    },
+    {
+     "op": "key.set",
+     "input": {
+      "clip": "$k5",
+      "t": 1,
+      "props": {
+       "pr19": {
+        "position": [
+         0,
+         -0.04,
+         0.46
+        ]
+       }
+      }
+     }
+    },
+    {
+     "op": "pose.reach",
+     "input": {
+      "clip": "$k5",
+      "t": 1,
+      "character": "c1",
+      "end": "leftHand",
+      "target": [
+       10.13,
+       3.48,
+       -0.2
+      ],
+      "pole": [
+       9.55,
+       3.2,
+       -0.7
+      ]
+     }
+    },
+    {
+     "op": "pose.reach",
+     "input": {
+      "clip": "$k5",
+      "t": 1,
+      "character": "c1",
+      "end": "rightHand",
+      "target": [
+       10.13,
+       3.48,
+       0.2
+      ],
+      "pole": [
+       9.55,
+       3.2,
+       0.7
+      ]
+     }
+    },
+    {
+     "op": "key.set",
+     "input": {
+      "clip": "$k5",
+      "t": 0,
+      "character": "c2",
+      "root": [
+       0,
+       0,
+       0.72
+      ]
+     }
+    },
+    {
+     "op": "key.set",
+     "input": {
+      "clip": "$k5",
+      "t": 0.5,
+      "character": "c2",
+      "joints": {
+       "spine": {
+        "bend": 0
+       },
+       "neck": {
+        "bend": 0
+       },
+       "leftUpperArm": {
+        "bend": 0
+       },
+       "leftLowerArm": {
+        "bend": 0
+       },
+       "rightUpperArm": {
+        "bend": 0
+       },
+       "rightLowerArm": {
+        "bend": 0
+       }
+      },
+      "ease": "ease"
+     }
+    },
+    {
+     "op": "key.set",
+     "input": {
+      "clip": "$k5",
+      "t": 1.5,
+      "character": "c2",
+      "joints": {
+       "spine": {
+        "bend": 12
+       },
+       "neck": {
+        "bend": 8
+       }
+      }
+     }
+    },
+    {
+     "op": "pose.reach",
+     "input": {
+      "clip": "$k5",
+      "t": 1.5,
+      "character": "c2",
+      "end": "leftHand",
+      "target": [
+       10.36,
+       3.48,
+       0.18
+      ]
+     }
+    },
+    {
+     "op": "pose.reach",
+     "input": {
+      "clip": "$k5",
+      "t": 1.5,
+      "character": "c2",
+      "end": "rightHand",
+      "target": [
+       10.36,
+       3.48,
+       -0.18
+      ]
+     }
+    },
+    {
+     "op": "key.set",
+     "input": {
+      "clip": "$k5",
+      "t": 0,
+      "props": {
+       "pr20": {
+        "position": [
+         6.1,
+         0,
+         0
+        ]
+       }
+      }
+     }
+    },
+    {
+     "op": "key.set",
+     "input": {
+      "clip": "$k5",
+      "t": 2,
+      "props": {
+       "pr20": {
+        "position": [
+         6.1,
+         -14,
+         0
+        ]
+       }
+      }
+     }
+    },
+    {
+     "op": "shot.set",
+     "input": {
+      "id": "s5",
+      "play": [
+       {
+        "clip": "$k5"
+       }
+      ],
+      "camera": {
+       "from": [
+        9.1,
+        3.9,
+        3.7
+       ],
+       "target": [
+        10.3,
+        3.55,
+        0
+       ],
+       "lens": 36
+      }
+     }
+    },
+    {
+     "op": "pose.remove",
+     "input": {
+      "id": "ps4"
+     }
+    },
+    {
+     "op": "pose.remove",
+     "input": {
+      "id": "ps5"
+     }
+    },
+    {
+     "op": "pose.remove",
+     "input": {
+      "id": "ps6"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "tr15",
+     "type": "track",
+     "owner": "p1",
+     "before": {
+      "clip": "k2",
+      "target": {
+       "character": "c1",
+       "joint": "rightUpperArm"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        -52.87,
+        -44.6,
+        -30.08
+       ],
+       [
+        0.4,
+        -52.87,
+        -44.6,
+        -30.08,
+        "ease"
+       ],
+       [
+        1.2,
+        -100.06,
+        0.1,
+        -2.53
+       ]
+      ]
+     },
+     "after": {
+      "clip": "k2",
+      "target": {
+       "character": "c1",
+       "joint": "rightUpperArm"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        -52.87,
+        -44.6,
+        -30.08
+       ],
+       [
+        0.4,
+        -52.87,
+        -44.6,
+        -30.08,
+        "ease"
+       ],
+       [
+        0.85,
+        -109.43,
+        0.09,
+        -40.57
+       ],
+       [
+        1.2,
+        -100.06,
+        0.1,
+        -2.53
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr16",
+     "type": "track",
+     "owner": "p1",
+     "before": {
+      "clip": "k2",
+      "target": {
+       "character": "c1",
+       "joint": "rightLowerArm"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        0,
+        0,
+        79.12
+       ],
+       [
+        0.4,
+        0,
+        0,
+        79.12,
+        "ease"
+       ],
+       [
+        1.2,
+        0,
+        0,
+        65.94
+       ]
+      ]
+     },
+     "after": {
+      "clip": "k2",
+      "target": {
+       "character": "c1",
+       "joint": "rightLowerArm"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        0,
+        0,
+        79.12
+       ],
+       [
+        0.4,
+        0,
+        0,
+        79.12,
+        "ease"
+       ],
+       [
+        0.85,
+        0,
+        0,
+        77.08
+       ],
+       [
+        1.2,
+        0,
+        0,
+        65.94
+       ]
+      ]
+     }
+    },
+    {
+     "record": "pr21",
+     "type": "prop",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "Light from the door",
+      "parent": null,
+      "attach": null,
+      "shape": "box",
+      "size": [
+       1.5,
+       0.02,
+       1.2
+      ],
+      "position": [
+       10.15,
+       2.75,
+       0
+      ],
+      "rotation": [
+       0,
+       0,
+       0
+      ],
+      "scale": [
+       1,
+       1,
+       1
+      ],
+      "color": "#ffd88a",
+      "hidden": false
+     }
+    },
+    {
+     "record": "k3",
+     "type": "clip",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "Looks up the hill",
+      "length": 2,
+      "fps": 30
+     }
+    },
+    {
+     "record": "tr24",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k3",
+      "target": {
+       "character": "c1",
+       "joint": "head"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        8,
+        0,
+        0
+       ],
+       [
+        0.5,
+        8,
+        0,
+        0,
+        "ease"
+       ],
+       [
+        1.2,
+        -18,
+        0,
+        0
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr25",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k3",
+      "target": {
+       "character": "c1",
+       "joint": "leftUpperArm"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        -52.87,
+        44.6,
+        30.08
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr26",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k3",
+      "target": {
+       "character": "c1",
+       "joint": "leftLowerArm"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        0,
+        0,
+        -79.12
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr27",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k3",
+      "target": {
+       "character": "c1",
+       "joint": "rightUpperArm"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        -52.87,
+        -44.6,
+        -30.08
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr28",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k3",
+      "target": {
+       "character": "c1",
+       "joint": "rightLowerArm"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        0,
+        0,
+        79.12
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr29",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k3",
+      "target": {
+       "prop": "pr20"
+      },
+      "channel": "position",
+      "keys": [
+       [
+        0,
+        -9,
+        0,
+        0
+       ],
+       [
+        2,
+        -9,
+        -14,
+        0
+       ]
+      ]
+     }
+    },
+    {
+     "record": "s1",
+     "type": "shot",
+     "owner": "p1",
+     "before": {
+      "name": "Foot of the hill",
+      "action": "Rainy night. A small delivery robot stands at the bottom of a hill road with a parcel and looks up. One window is lit in the house at the top.",
+      "length": 2,
+      "play": [
+       {
+        "pose": "ps1"
+       }
+      ],
+      "camera": [
+       {
+        "t": 0,
+        "target": [
+         -4,
+         1.35,
+         -0.4
+        ],
+        "yaw": -67.56,
+        "pitch": -1.44,
+        "distance": 9.957,
+        "fov": 39.76,
+        "roll": 0,
+        "ease": "linear"
+       }
+      ],
+      "hide": [
+       "c2"
+      ]
+     },
+     "after": {
+      "name": "Foot of the hill",
+      "action": "Rainy night. A small delivery robot stands at the bottom of a hill road with a parcel and looks up. One window is lit in the house at the top.",
+      "length": 2,
+      "play": [
+       {
+        "clip": "k3",
+        "from": 0
+       }
+      ],
+      "camera": [
+       {
+        "t": 0,
+        "target": [
+         -4,
+         1.35,
+         -0.4
+        ],
+        "yaw": -67.56,
+        "pitch": -1.44,
+        "distance": 9.957,
+        "fov": 39.76,
+        "roll": 0,
+        "ease": "linear"
+       }
+      ],
+      "hide": [
+       "c2"
+      ]
+     }
+    },
+    {
+     "record": "k4",
+     "type": "clip",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "The door opens",
+      "length": 1.5,
+      "fps": 30
+     }
+    },
+    {
+     "record": "tr30",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k4",
+      "target": {
+       "character": "c1",
+       "joint": "head"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        -15,
+        0,
+        0
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr31",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k4",
+      "target": {
+       "character": "c1",
+       "joint": "leftUpperArm"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        -52.87,
+        44.6,
+        30.08
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr32",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k4",
+      "target": {
+       "character": "c1",
+       "joint": "leftLowerArm"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        0,
+        0,
+        -79.12
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr33",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k4",
+      "target": {
+       "character": "c1",
+       "joint": "rightUpperArm"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        -52.87,
+        -44.6,
+        -30.08
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr34",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k4",
+      "target": {
+       "character": "c1",
+       "joint": "rightLowerArm"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        0,
+        0,
+        79.12
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr35",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k4",
+      "target": {
+       "character": "c1",
+       "joint": "hips"
+      },
+      "channel": "position",
+      "keys": [
+       [
+        0,
+        0,
+        2.8,
+        18.4
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr36",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k4",
+      "target": {
+       "prop": "pr11"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0.3,
+        0,
+        0,
+        0,
+        "ease"
+       ],
+       [
+        1.1,
+        0,
+        100,
+        0
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr37",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k4",
+      "target": {
+       "prop": "pr21"
+      },
+      "channel": "position",
+      "keys": [
+       [
+        0.3,
+        10.15,
+        2.75,
+        0,
+        "ease"
+       ],
+       [
+        0.5,
+        10.15,
+        2.81,
+        0
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr38",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k4",
+      "target": {
+       "prop": "pr20"
+      },
+      "channel": "position",
+      "keys": [
+       [
+        0,
+        6.4,
+        0,
+        0
+       ],
+       [
+        1.5,
+        6.4,
+        -10.5,
+        0
+       ]
+      ]
+     }
+    },
+    {
+     "record": "s4",
+     "type": "shot",
+     "owner": "p1",
+     "before": {
+      "name": "The door",
+      "action": "From behind the robot. The door of the house opens and warm light falls out.",
+      "length": 1.5,
+      "play": [
+       {
+        "pose": "ps4"
+       }
+      ],
+      "camera": [
+       {
+        "t": 0,
+        "target": [
+         11,
+         4.2,
+         0
+        ],
+        "yaw": -75.72,
+        "pitch": -2.02,
+        "distance": 5.6789,
+        "fov": 32.27,
+        "roll": 0,
+        "ease": "linear"
+       }
+      ],
+      "hide": [
+       "c2"
+      ]
+     },
+     "after": {
+      "name": "The door",
+      "action": "From behind the robot. The door of the house opens and warm light falls out.",
+      "length": 1.5,
+      "play": [
+       {
+        "clip": "k4",
+        "from": 0
+       }
+      ],
+      "camera": [
+       {
+        "t": 0,
+        "target": [
+         11,
+         4.2,
+         0
+        ],
+        "yaw": -75.72,
+        "pitch": -2.02,
+        "distance": 5.6789,
+        "fov": 32.27,
+        "roll": 0,
+        "ease": "linear"
+       }
+      ],
+      "hide": [
+       "c2"
+      ]
+     }
+    },
+    {
+     "record": "k5",
+     "type": "clip",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "name": "Gives the parcel",
+      "length": 2,
+      "fps": 30
+     }
+    },
+    {
+     "record": "tr39",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k5",
+      "target": {
+       "character": "c1",
+       "joint": "head"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        -8,
+        0,
+        0
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr40",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k5",
+      "target": {
+       "character": "c1",
+       "joint": "leftUpperArm"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        -52.87,
+        44.6,
+        30.08
+       ],
+       [
+        0.3,
+        -52.87,
+        44.6,
+        30.08,
+        "ease"
+       ],
+       [
+        1,
+        -64.21,
+        45.25,
+        19.3
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr41",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k5",
+      "target": {
+       "character": "c1",
+       "joint": "leftLowerArm"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        0,
+        0,
+        -79.12
+       ],
+       [
+        0.3,
+        0,
+        0,
+        -79.12,
+        "ease"
+       ],
+       [
+        1,
+        0,
+        0,
+        -56.61
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr42",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k5",
+      "target": {
+       "character": "c1",
+       "joint": "rightUpperArm"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        -52.87,
+        -44.6,
+        -30.08
+       ],
+       [
+        0.3,
+        -52.87,
+        -44.6,
+        -30.08,
+        "ease"
+       ],
+       [
+        1,
+        -64.21,
+        -45.25,
+        -19.3
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr43",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k5",
+      "target": {
+       "character": "c1",
+       "joint": "rightLowerArm"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        0,
+        0,
+        79.12
+       ],
+       [
+        0.3,
+        0,
+        0,
+        79.12,
+        "ease"
+       ],
+       [
+        1,
+        0,
+        0,
+        56.61
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr44",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k5",
+      "target": {
+       "character": "c1",
+       "joint": "hips"
+      },
+      "channel": "position",
+      "keys": [
+       [
+        0,
+        0,
+        2.8,
+        19.25
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr45",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k5",
+      "target": {
+       "prop": "pr11"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0,
+        0,
+        100,
+        0
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr46",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k5",
+      "target": {
+       "prop": "pr21"
+      },
+      "channel": "position",
+      "keys": [
+       [
+        0,
+        10.15,
+        2.81,
+        0
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr47",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k5",
+      "target": {
+       "prop": "pr19"
+      },
+      "channel": "position",
+      "keys": [
+       [
+        0.3,
+        0,
+        -0.08,
+        0.34,
+        "ease"
+       ],
+       [
+        1,
+        0,
+        -0.04,
+        0.46
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr48",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k5",
+      "target": {
+       "character": "c2",
+       "joint": "hips"
+      },
+      "channel": "position",
+      "keys": [
+       [
+        0,
+        0,
+        0,
+        0.72
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr49",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k5",
+      "target": {
+       "character": "c2",
+       "joint": "spine"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0.5,
+        0,
+        0,
+        0,
+        "ease"
+       ],
+       [
+        1.5,
+        12,
+        0,
+        0
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr50",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k5",
+      "target": {
+       "character": "c2",
+       "joint": "neck"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0.5,
+        0,
+        0,
+        0,
+        "ease"
+       ],
+       [
+        1.5,
+        8,
+        0,
+        0
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr51",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k5",
+      "target": {
+       "character": "c2",
+       "joint": "leftUpperArm"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0.5,
+        0,
+        0,
+        0,
+        "ease"
+       ],
+       [
+        1.5,
+        -67.84,
+        -5.32,
+        7.13
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr52",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k5",
+      "target": {
+       "character": "c2",
+       "joint": "leftLowerArm"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0.5,
+        0,
+        0,
+        0,
+        "ease"
+       ],
+       [
+        1.5,
+        -0.86,
+        0,
+        0
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr53",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k5",
+      "target": {
+       "character": "c2",
+       "joint": "rightUpperArm"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0.5,
+        0,
+        0,
+        0,
+        "ease"
+       ],
+       [
+        1.5,
+        -67.84,
+        5.32,
+        -7.13
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr54",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k5",
+      "target": {
+       "character": "c2",
+       "joint": "rightLowerArm"
+      },
+      "channel": "rotation",
+      "keys": [
+       [
+        0.5,
+        0,
+        0,
+        0,
+        "ease"
+       ],
+       [
+        1.5,
+        -0.86,
+        0,
+        0
+       ]
+      ]
+     }
+    },
+    {
+     "record": "tr55",
+     "type": "track",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "clip": "k5",
+      "target": {
+       "prop": "pr20"
+      },
+      "channel": "position",
+      "keys": [
+       [
+        0,
+        6.1,
+        0,
+        0
+       ],
+       [
+        2,
+        6.1,
+        -14,
+        0
+       ]
+      ]
+     }
+    },
+    {
+     "record": "s5",
+     "type": "shot",
+     "owner": "p1",
+     "before": {
+      "name": "Delivered",
+      "action": "A child stands in the doorway. The robot holds out the parcel and the child takes hold of it.",
+      "length": 2,
+      "play": [
+       {
+        "pose": "ps5"
+       },
+       {
+        "pose": "ps6"
+       }
+      ],
+      "camera": [
+       {
+        "t": 0,
+        "target": [
+         10.2,
+         3.5,
+         0
+        ],
+        "yaw": -14.74,
+        "pitch": 5.81,
+        "distance": 3.9497,
+        "fov": 28.41,
+        "roll": 0,
+        "ease": "linear"
+       }
+      ],
+      "hide": []
+     },
+     "after": {
+      "name": "Delivered",
+      "action": "A child stands in the doorway. The robot holds out the parcel and the child takes hold of it.",
+      "length": 2,
+      "play": [
+       {
+        "clip": "k5",
+        "from": 0
+       }
+      ],
+      "camera": [
+       {
+        "t": 0,
+        "target": [
+         10.3,
+         3.55,
+         0
+        ],
+        "yaw": -17.97,
+        "pitch": 5.14,
+        "distance": 3.9054,
+        "fov": 31.42,
+        "roll": 0,
+        "ease": "linear"
+       }
+      ],
+      "hide": []
+     }
+    },
+    {
+     "record": "ps4",
+     "type": "pose",
+     "owner": "p1",
+     "before": {
+      "name": "Waits at the door",
+      "character": "c1",
+      "joints": {
+       "head": [
+        -15,
+        0,
+        0
+       ],
+       "leftUpperArm": [
+        -19.66,
+        -40.62,
+        24.86
+       ],
+       "leftLowerArm": [
+        -15.06,
+        0,
+        0
+       ],
+       "rightUpperArm": [
+        -19.66,
+        40.62,
+        -24.86
+       ],
+       "rightLowerArm": [
+        -15.06,
+        0,
+        0
+       ]
+      },
+      "root": [
+       0,
+       2.8,
+       18.4
+      ]
+     },
+     "after": null
+    },
+    {
+     "record": "ps5",
+     "type": "pose",
+     "owner": "p1",
+     "before": {
+      "name": "Holds the parcel out",
+      "character": "c1",
+      "joints": {
+       "head": [
+        -8,
+        0,
+        0
+       ],
+       "leftUpperArm": [
+        -19.66,
+        -40.62,
+        24.86
+       ],
+       "leftLowerArm": [
+        -15.06,
+        0,
+        0
+       ],
+       "rightUpperArm": [
+        -19.66,
+        40.62,
+        -24.86
+       ],
+       "rightLowerArm": [
+        -15.06,
+        0,
+        0
+       ],
+       "spine": [
+        10,
+        0,
+        0
+       ]
+      },
+      "root": [
+       0,
+       2.8,
+       19.25
+      ]
+     },
+     "after": null
+    },
+    {
+     "record": "ps6",
+     "type": "pose",
+     "owner": "p1",
+     "before": {
+      "name": "Reaches for the parcel",
+      "character": "c2",
+      "joints": {
+       "leftUpperArm": [
+        -70,
+        0,
+        0
+       ],
+       "rightUpperArm": [
+        -70,
+        0,
+        0
+       ],
+       "spine": [
+        10,
+        0,
+        0
+       ]
+      },
+      "root": [
+       0,
+       0,
+       0.75
+      ]
+     },
+     "after": null
+    }
+   ]
+  },
+  {
+   "revision": "h8",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "selection": {
+     "kind": "concept",
+     "instance": "p1",
+     "role": "change",
+     "said": "Use this angle for this cut.",
+     "records": [
+      "s4"
+     ]
+    }
+   },
+   "summary": "Changed cut s4 \"The door\": camera. Camera: t 0 from 5.33,4.12,-0.51 looking at 10.95,4.08,0.33, lens 35mm (fov 32.3). In the picture (percent): c1 x 37..61 y 43..100, partly outside (check: the camera is inside the box around pr20 \"Rain\").",
+   "operations": [
+    {
+     "op": "shot.set",
+     "input": {
+      "id": "s4",
+      "camera": {
+       "target": [
+        10.9506,
+        4.0822,
+        0.326
+       ],
+       "yaw": -98.47,
+       "pitch": 0.43,
+       "distance": 5.6789,
+       "fov": 32.27,
+       "roll": 0
+      }
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "s4",
+     "type": "shot",
+     "owner": "p1",
+     "before": {
+      "name": "The door",
+      "action": "From behind the robot. The door of the house opens and warm light falls out.",
+      "length": 1.5,
+      "play": [
+       {
+        "clip": "k4",
+        "from": 0
+       }
+      ],
+      "camera": [
+       {
+        "t": 0,
+        "target": [
+         11,
+         4.2,
+         0
+        ],
+        "yaw": -75.72,
+        "pitch": -2.02,
+        "distance": 5.6789,
+        "fov": 32.27,
+        "roll": 0,
+        "ease": "linear"
+       }
+      ],
+      "hide": [
+       "c2"
+      ]
+     },
+     "after": {
+      "name": "The door",
+      "action": "From behind the robot. The door of the house opens and warm light falls out.",
+      "length": 1.5,
+      "play": [
+       {
+        "clip": "k4",
+        "from": 0
+       }
+      ],
+      "camera": [
+       {
+        "t": 0,
+        "target": [
+         10.9506,
+         4.0822,
+         0.326
+        ],
+        "yaw": -98.47,
+        "pitch": 0.43,
+        "distance": 5.6789,
+        "fov": 32.27,
+        "roll": 0,
+        "ease": "linear"
+       }
+      ],
+      "hide": [
+       "c2"
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}

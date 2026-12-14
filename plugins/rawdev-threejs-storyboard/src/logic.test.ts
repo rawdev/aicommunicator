@@ -13,6 +13,8 @@ import { fail, ok, runner, world, type World } from '../../../tests/conformance/
 import { TD, type Vec3 } from './draw.js';
 import { pluginDir, storyboard } from './load.ts';
 import { SELECTION } from './pick.ts';
+import { SHAPE_LIMITS } from './shape.js';
+import { LIMIT } from './values.ts';
 
 type Any = Record<string, any>;
 const send = async (w: World, steps: OperationStep[]) => w.apply(w.ai, await w.latest(), steps);
@@ -64,6 +66,19 @@ async function scene() {
   return w;
 }
 
+test('설명서와 샘플: 설명서의 조작과 한도는 실제와 같고, 샘플은 작고 이 컴퓨터의 흔적이 없다', () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(pluginDir, 'manifest.json'), 'utf8'));
+  const manual = fs.readFileSync(path.join(pluginDir, manifest.manual), 'utf8');
+  const ops = call('describe', []).operations.map((o: Any) => o.op).sort();
+  assert.deepEqual([...new Set([...manual.matchAll(/`([a-z]+\.[a-z]+)`/g)].map((m) => m[1]))].sort(), ops);
+  const row = (name: string) => [...new RegExp(`^\\| ${name} \\| (.*) \\|$`, 'm').exec(manual)![1].replaceAll(',', '').matchAll(/\d+/g)].map((m) => Number(m[0]));
+  for (const [name, want] of [['Cuts', [LIMIT.shot, LIMIT.cameraKeys]], ['Characters', [LIMIT.character]], ['Props', [LIMIT.prop]], ['Poses', [LIMIT.pose]], ['Clips', [LIMIT.clip]], ['Keys', [LIMIT.keys, LIMIT.allKeys]], ['Length of a cut or clip', [LIMIT.time]], ['Distance from the middle', [LIMIT.far]], ['Forms made by code', [LIMIT.model]], ['One form', [SHAPE_LIMITS.code, SHAPE_LIMITS.triangles, SHAPE_LIMITS.parts, SHAPE_LIMITS.joints]], ['Exported files in the list', [LIMIT.output]]] as Array<[string, number[]]>) assert.deepEqual(row(name), want, name);
+  assert.deepEqual(manifest.samples.map((x: Any) => x.id), ['delivery-robot']);
+  const sample = fs.readFileSync(path.join(pluginDir, manifest.samples[0].file), 'utf8');
+  assert.ok(sample.length <= 200000, `${sample.length}`);
+  assert.doesNotMatch(sample, /[A-Z]:\\\\|\/Users\/|127\.0\.0\.1|localhost|[가-힣]/);
+});
+
 test('manifest 와 describe: 이름, 버전, 제목, 쉬운 영어, 공식 플러그인이 아니라는 말', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(pluginDir, 'manifest.json'), 'utf8'));
   const d = call('describe', []);
@@ -72,11 +87,12 @@ test('manifest 와 describe: 이름, 버전, 제목, 쉬운 영어, 공식 플�
   assert.equal(manifest.title, 'three.js storyboard');
   assert.equal(SELECTION, `${manifest.id}/selection-1`);
   const readme = fs.readFileSync(path.join(pluginDir, 'README.md'), 'utf8');
-  for (const prose of [JSON.stringify(d), JSON.stringify(manifest), readme]) {
+  const manual = fs.readFileSync(path.join(pluginDir, manifest.manual), 'utf8');
+  for (const prose of [JSON.stringify(d), JSON.stringify(manifest), readme, manual]) {
     assert.doesNotMatch(prose, /[\u2014\u2013\u00b7]/, '줄표와 가운뎃점을 쓰지 않는다');
     assert.doesNotMatch(prose, /[가-힣]/, '사용자에게 보이는 글은 영어다');
   }
-  for (const prose of [d.aiGuide, manifest.about, readme]) assert.match(prose, /personal plugin by rawdev/);
+  for (const prose of [d.aiGuide, manifest.about, readme, manual]) assert.match(prose, /personal plugin by rawdev/);
   assert.ok(manifest.about.endsWith('Uses Three.js (MIT License).'));
   assert.match(readme, /Three\.js 0\.\d+\.\d+, https:\/\/threejs\.org, .*MIT License/);
   // 조작마다 설명과 예가 있고, 실제로 받는 조작과 같다
@@ -126,6 +142,11 @@ test('character: 마네킹과 모양, 비율과 크기, 바꾸기, 거절', asyn
   const s = await one(w, 'character.set', { id: 'c1', source: { model: m.id } });
   assert.match(s.text, /not in the new shape, so their values were removed: rightUpperArm \(ps1, k1\)/);
   assert.deepEqual([(await get(w, 'ps1'))!.joints, (await get(w, 'c1'))!.proportions, (await get(w, 'pr3'))!.attach], [{}, null, { character: 'c1', joint: 'leftHand' }]);
+  assert.doesNotMatch(s.text, /motion and what it holds stay/);
+  // 쓰는 관절이 모두 있는 모양이면 자세와 움직임이 그대로라고 알린다
+  const other = await one(w, 'model.add', { name: 'Arm 2', code: 'joint("base", null, [0,0,0]); joint("leftHand", "base", [0,2,0]); part("a", "#112233", ["base","leftHand"]); box([0,1,0], [0.2,2,0.2]);' }, '$m2');
+  assert.match((await one(w, 'character.set', { id: 'c1', source: { model: other.id } })).text, /Its poses, motion and what it holds stay/);
+  assert.doesNotMatch((await one(w, 'character.set', { id: 'c1', name: 'Arms' })).text, /motion and what it holds stay/);
   await no(w, 'character.add', { source: { model: 'm1' } }, /m1 has no joints.*prop\.add/);
   await no(w, 'character.add', { source: 'robot' }, /source is "mannequin" or/);
   await no(w, 'character.add', { scale: 2 }, /proportions\.height instead of scale/);
@@ -161,7 +182,7 @@ test('pose: 만들기, 다른 자세에서 시작하기, 고치기, 쉬는 자�
   assert.match((await one(w, 'pose.add', { character: 'c1', root: [0, -0.3, 0] })).text, /below the floor/);
   await no(w, 'pose.add', { character: 'c1', joints: { leftArm: { bend: 10 } } }, /no joint "leftArm"\. Its joints: hips, spine/);
   await no(w, 'pose.add', { character: 'c1', joints: { head: { turn: 10 } } }, /does not know: turn/);
-  await no(w, 'pose.add', { character: 'c1', joints: { head: 'up' } }, /three angles|\[x, y, z\]/);
+  for (const bad of ['up', 20]) await no(w, 'pose.add', { character: 'c1', joints: { head: bad } }, /^joints\.head is three angles \[x, y, z\] in degrees, or \{ bend, side, twist \} for human joint names\. Got: /);
   await no(w, 'pose.add', { character: 'c1', from: { clip: 'k1', t: 9 } }, /t of from is 0 to 2/);
   await no(w, 'pose.set', { id: 'ps1', joints: { hips: [0, 0, 'a'] } }, /z of joints\.hips.*number/);
 });
@@ -178,6 +199,14 @@ test('pose.reach: 점, 소품, 다른 사람의 손에 닿고, 너무 멀면 모
   const hand = (await read())({ pose: 'ps1' }, 'c1', 'rightHand');
   const gap = TD.len(TD.sub(hand, TD.mPoint([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0], [-0.2, 1.2, 0.5])));
   assert.ok(gap > 0.05 && gap < 0.2, `손목은 상자에서 손 길이만큼 떨어진다: ${gap}`);
+  // 거의 닿았으면(1cm 안) 모자란다고 하지 않는다
+  const ix = TD.index((await w.reads.readConcept(w.ai, null)).body as never);
+  const pose = TD.worldAt(ix, { pose: 'ps1' });
+  const [a, b, c] = ['leftUpperArm', 'leftLowerArm', 'leftHand'].map((j) => TD.jointPos(ix, pose, 'c1', j)!);
+  const long = TD.len(TD.sub(b, a)) + TD.len(TD.sub(c, b));
+  const straight = await one(w, 'pose.reach', { pose: 'ps1', end: 'leftHand', target: [a[0], a[1], a[2] + long + 0.005] });
+  assert.match(straight.text, /leftHand of c1 is now at .* It is stretched out straight to get there\./);
+  assert.doesNotMatch(straight.text, /too far/);
   // 클립에서는 그때의 키가 된다
   const k = await one(w, 'pose.reach', { clip: 'k1', t: 0.4, end: 'leftHand', target: { character: 'c2', joint: 'rightHand' } });
   assert.match(k.text, /too far: leftHand is stretched toward it and misses by/);
@@ -201,7 +230,10 @@ test('clip 과 key: 자세에서 만들기, 키 넣기와 고치기, 옮기기, 
   assert.deepEqual((await track('leftUpperLeg'))!.keys[1], [0.8, -70, 0, 0, 'ease']);
   const k = await one(w, 'key.set', { clip: 'k1', character: 'c1', t: 1, joints: { leftUpperLeg: [-30, 0, 0], head: { twist: 30 } }, props: { pr2: { position: [0, 1, 0], rotation: [0, 20, 0] } }, ease: 'step' });
   assert.match(k.text, /Set keys at 1 s in k1 "Sits down"/);
-  assert.match(k.text, /Note: c1 head, pr2 position, pr2 have only this key in k1/);
+  assert.match(k.text, /Note: c1 head, pr2 position, pr2 have only this key in k1 so far/);
+  // 처음(0초)의 키는 시작하는 값이라 알리지 않는다
+  assert.doesNotMatch((await one(w, 'key.set', { clip: 'k1', t: 0, props: { pr1: { position: [0, 0, 1] } } })).text, /only this key/);
+  await one(w, 'key.remove', { clip: 'k1', t: 0, props: ['pr1'] });
   assert.deepEqual((await track('leftUpperLeg'))!.keys.map((x: number[]) => x[0]), [0, 0.8, 1, 2]);
   // 반 바퀴 넘게 도는 키는 가까운 쪽으로 돈다고 알린다
   assert.match((await one(w, 'key.set', { clip: 'k1', character: 'c1', t: 2, joints: { head: [0, 270, 0] } })).text, /takes the short way/);
