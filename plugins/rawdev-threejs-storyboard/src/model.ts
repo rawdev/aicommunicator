@@ -138,8 +138,12 @@ function jointsProblem(list: unknown): string {
   return '';
 }
 
-/** 모양의 결과를 처음부터 다시 본다: 글자, 번호, 무게, 상자, 삼각형 수, 지문, 한도. 코드는 돌리지 않는다. */
-function modelProblem(c: Record<string, unknown>): string {
+const LETTERS = /^[A-Za-z0-9+/]*$/;
+/**
+ * 모양의 결과를 처음부터 다시 본다: 글자, 번호, 무게, 상자, 삼각형 수, 지문, 한도. 코드는 돌리지 않는다.
+ * quick 이면 점은 글자의 종류와 크기만 본다. 그때 빠진 것(점의 차례, 관절 번호)은 그리는 쪽(draw.js 의 modelParts)이 빈 부분으로 다루고, 지문은 화면이 본다.
+ */
+function modelProblem(c: Record<string, unknown>, quick: boolean): string {
   const L = SHAPE_LIMITS;
   if (!line(c.name)) return 'name';
   if (typeof c.code !== 'string' || c.code.length > L.code) return `code is text of up to ${L.code} characters`;
@@ -159,22 +163,24 @@ function modelProblem(c: Record<string, unknown>): string {
     if (!keys(raw, ['v', 'i'], ['w'])) return `the points of part ${p.name} are not { v, i, w? }`;
     bytes += String(raw.v).length + String(raw.i).length + String(raw.w ?? '').length;
     if (bytes > L.bytes) return `the points take more than ${L.bytes} bytes`;
-    const u = TD.unpackPart(raw);
-    if (!u || !u.idx.length) return `the points of part ${p.name} cannot be read`;
-    if ((p.joints.length > 1) !== (u.a !== null)) return `the weights of part ${p.name} do not match its joints`;
-    const n = p.joints.length;
-    if (u.a && (u.a.some((x) => x >= n) || u.b!.some((x) => x >= n) || u.w!.some((x) => x < 0.5 || x > 1))) return `the weights of part ${p.name} are out of range`;
-    const box = TD.pointsBox(u.pos);
-    if (!vec(p.box, 6, -L.size, L.size) || box.some((x, k) => Math.abs(x - p.box[k]) > 1e-6)) return `the box of part ${p.name} does not match its points`;
-    if (p.triangles !== u.idx.length / 3) return `the triangle count of part ${p.name} does not match`;
+    if ((p.joints.length > 1) !== (raw.w !== undefined)) return `the weights of part ${p.name} do not match its joints`;
+    if (!vec(p.box, 6, -L.size, L.size)) return `the box of part ${p.name} does not match its points`;
+    if (quick) {
+      if (![raw.v, raw.i, raw.w ?? ''].every((x) => typeof x === 'string' && LETTERS.test(x)) || !Number.isInteger(p.triangles) || p.triangles < 1 || p.triangles * 3 > raw.i.length) return `the points of part ${p.name} cannot be read`;
+    } else {
+      const u = TD.measurePart(raw, p.joints.length);
+      if (!u || !u.triangles) return `the points of part ${p.name} cannot be read`;
+      if (u.box.some((x, k) => Math.abs(x - p.box[k]) > 1e-6)) return `the box of part ${p.name} does not match its points`;
+      if (p.triangles !== u.triangles) return `the triangle count of part ${p.name} does not match`;
+    }
     triangles += p.triangles;
     if (triangles > L.triangles) return `one shape can have ${L.triangles} triangles`;
   }
-  return c.digest === TD.meshDigest(mesh as MeshPart[]) ? '' : 'the digest does not match the points';
+  return (quick ? typeof c.digest === 'string' && /^[0-9a-f]{16}$/.test(c.digest) : c.digest === TD.meshDigest(mesh as MeshPart[])) ? '' : 'the digest does not match the points';
 }
 
 /** 종류마다의 검사. 맞으면 빈 글, 아니면 무엇이 틀렸는지(칸 이름이나 문장). 다른 record 와의 관계는 logic.ts 의 validate 가 본다. */
-const CHECKS: Record<Type, (c: Record<string, unknown>) => string> = {
+const CHECKS: Record<Type, (c: Record<string, unknown>, quick: boolean) => string> = {
   character: (c) => {
     if (!keys(c, ['name', 'source', 'position', 'rotation', 'proportions', 'scale', 'color', 'hidden'])) return 'fields';
     const man = c.source === 'mannequin';
@@ -205,7 +211,7 @@ const CHECKS: Record<Type, (c: Record<string, unknown>) => string> = {
     if (c.parent !== null && c.attach !== null) return 'a prop has a parent or is attached to a joint, not both';
     return !line(c.name) ? 'name' : !place(c.position) ? 'position' : !turn(c.rotation) ? 'rotation' : !vec(c.scale, 3, -1000, 1000) || (c.scale as number[]).includes(0) ? 'scale' : !color(c.color) ? 'color' : typeof c.hidden !== 'boolean' ? 'hidden' : '';
   },
-  model: (c) => (keys(c, ['name', 'code', 'joints', 'parts', 'mesh', 'digest']) ? modelProblem(c) : 'fields'),
+  model: (c, quick) => (keys(c, ['name', 'code', 'joints', 'parts', 'mesh', 'digest']) ? modelProblem(c, quick) : 'fields'),
   shot: (c) => {
     if (!keys(c, ['name', 'action', 'length', 'play', 'camera', 'hide'])) return 'fields';
     if (!num(c.length, 0.01, LIMIT.time)) return 'length';
@@ -230,10 +236,10 @@ const CHECKS: Record<Type, (c: Record<string, unknown>) => string> = {
     return !line(c.name) ? 'name' : typeof c.file !== 'string' || !FILE_ID.test(c.file) ? 'file is an id such as file-3' : !FORMATS.includes(c.format as OutputFormat) ? 'format is mp4, glb, bvh or html' : '';
   },
 };
-export function recordProblem(r: RecordValue): string {
+export function recordProblem(r: RecordValue, quick = false): string {
   if (!TYPES.includes(r.type as Type)) return `there is no record type ${r.type}`;
   if (!obj(r.content)) return 'the content is not an object';
-  const what = CHECKS[r.type as Type](r.content);
+  const what = CHECKS[r.type as Type](r.content, quick);
   // 칸 이름만 돌려준 것은 문장으로 만든다
   return what === 'fields' ? 'it has an unknown field, or one is missing' : /^\w+( or \w+)*$/.test(what) ? `its ${what} is wrong` : what;
 }

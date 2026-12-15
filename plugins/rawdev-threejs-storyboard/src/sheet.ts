@@ -4,8 +4,8 @@ import { TD, type Camera, type Highlight, type Index, type Preset, type When, ty
 
 export const WIDTH = 1280;
 export const HEIGHT = 720;
-/** 논리가 돌려주는 글을 코어가 받는 한도(1MB)보다 조금 작게 잡는다. */
-const MAX_SVG = 1000000;
+/** 논리가 돌려주는 값은 8MB 까지이고 글 속의 따옴표는 JSON 에서 두 글자가 된다. 그 절반으로 잡는다. 칸 12개에 괴수 14마리를 그린 그림도 80만 자쯤이다. */
+const MAX_SVG = 4000000;
 /** 칸이 많아도 칸 하나가 쓸 수 있는 삼각형. 이보다 적으면 괴수 하나도 상자가 되어 무엇인지 알아볼 수 없다. */
 const LEAST = 2000;
 /** 그림 한 장의 삼각형이 이보다 많아지면 칸마다 작게 보이는 물체부터 그리지 않는다. 칸이 12개이고 물체가 수백 개여도 2초 안에 그린다. */

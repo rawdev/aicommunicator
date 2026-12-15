@@ -81,12 +81,12 @@ test('나쁜 코드는 AI 가 고칠 수 있는 글로 거절하고, 줄 번호�
 test('한도: 코드 길이, 삼각형, 부분, 관절, 크기', async () => {
   const w = await blank();
   assert.match(await refused(w, `// ${'a'.repeat(SHAPE_LIMITS.code)}`), /20000/);
-  assert.match(await refused(w, 'part("x","#112233"); grid((u,v) => [u,v,0], 200, 200)'), /grid would make 80000 triangles\. One shape can have 20000/);
+  assert.match(await refused(w, 'part("x","#112233"); grid((u,v) => [u,v,0], 200, 200)'), /grid would make 80000 triangles\. One shape can have 50000/);
   assert.match(await refused(w, 'for (let i = 0; i < 101; i++) { part("p" + i, "#112233"); box([i,0,0], 1); }'), /100/);
   assert.match(await refused(w, 'joint("j0", null, [0,0,0]); for (let i = 1; i < 101; i++) joint("j" + i, "j0", [0,0,0]);'), /100/);
   assert.match(await refused(w, 'part("x","#112233"); box([0,0,0], 5000)'), /1,?000|meters/);
   // 세모를 넓은 곳에 흩어 놓으면 점을 함께 쓰지 못해 글이 길어진다
-  assert.match(await refused(w, 'part("x","#112233"); let q = 1; const f = () => { q = (q * 48271) % 2147483647; return q / 2147483647 * 1900 - 950; }; for (let i = 0; i < 19999; i++) tri([f(),f(),f()],[f(),f(),f()],[f(),f(),f()]);'), /bytes.*500000/);
+  assert.match(await refused(w, 'part("x","#112233"); let q = 1; const f = () => { q = (q * 48271) % 2147483647; return q / 2147483647 * 1900 - 950; }; for (let i = 0; i < 40000; i++) tri([f(),f(),f()],[f(),f(),f()],[f(),f(),f()]);'), /characters\. One shape can take 1000000/);
 });
 
 test('끝없는 반복, 메모리, 깊은 재귀는 그 요청만 실패하고 다음 요청은 된다', async () => {

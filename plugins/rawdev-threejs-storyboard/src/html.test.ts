@@ -1,4 +1,4 @@
-// 혼자 열리는 HTML 파일(html.ts, screen/viewer.js): 실행되는 것은 sha256 으로 허락한 고정 스크립트 하나뿐인지, 작업의 글이 글자로만 남는지, 1MB 를 넘으면 무엇을 바꾸는지, 화면이 만들면 바꾸지 않는지.
+// 혼자 열리는 HTML 파일(html.ts, screen/viewer.js): 실행되는 것은 sha256 으로 허락한 고정 스크립트 하나뿐인지, 작업의 글이 글자로만 남는지, 한도를 넘으면 무엇을 바꾸는지, 화면이 만들면 바꾸지 않는지.
 // 실제 브라우저로 여는 것은 check/screen.check.mts 다.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -9,7 +9,7 @@ import type { StateSnapshot } from '@aic/plugin-sdk';
 import { pluginSnapshot } from '../../../packages/core/src/index.ts';
 import { ok, runner, world } from '../../../tests/conformance/helpers.ts';
 import { TD } from './draw.js';
-import { LARGEST_PAGE, SMALL_PAGE, storyHtml } from './html.ts';
+import { AI_PAGE, LARGEST_PAGE, storyHtml } from './html.ts';
 import { pluginDir, storyboard } from './load.ts';
 import { harbour } from './scenes.ts';
 
@@ -87,16 +87,20 @@ test('HTML: 작업의 글에 든 태그와 주석은 글자로만 남는다', ()
   assert.equal(dataOf(page).body.shots[0].action, bad, '읽으면 그대로다');
 });
 
-/** 괴수 열둘을 더 놓아 1MB 를 넘는 장면. */
-const large = structuredClone(snap) as Any;
-for (let i = 0; i < 12; i += 1) {
-  const [model, beast] = [snap.records[h.ids.monster], snap.records[h.ids.big]] as Any[];
-  large.records[`m${i + 50}`] = { ...model, id: `m${i + 50}`, content: { ...model.content, name: `Beast <${i + 1}>` } };
-  large.records[`c${i + 50}`] = { ...beast, id: `c${i + 50}`, content: { ...beast.content, source: { model: `m${i + 50}` }, position: [i * 6 - 30, 0, -14] } };
-}
+/** 괴수를 n 마리 더 놓은 장면. 열둘이면 1MB 를 넘는다. 시험의 상태는 검사를 거치지 않으므로 모양과 캐릭터의 한도를 넘게 놓을 수도 있다. */
+const beasts = (n: number) => {
+  const out = structuredClone(snap) as Any;
+  for (let i = 0; i < n; i += 1) {
+    const [model, beast] = [snap.records[h.ids.monster], snap.records[h.ids.big]] as Any[];
+    out.records[`m${i + 50}`] = { ...model, id: `m${i + 50}`, content: { ...model.content, name: `Beast <${i + 1}>` } };
+    out.records[`c${i + 50}`] = { ...beast, id: `c${i + 50}`, content: { ...beast.content, source: { model: `m${i + 50}` }, position: [(i % 12) * 6 - 30, 0, -14 - Math.floor(i / 12) * 6] } };
+  }
+  return out;
+};
+const large = beasts(12);
 
 test('HTML: 화면과 논리는 한도가 같으면 같은 글을 만들고, 화면의 한도에서는 1MB 를 넘는 장면도 모양을 하나도 바꾸지 않는다', (t) => {
-  const small = byScreen(snap, SMALL_PAGE);
+  const small = byScreen(snap, AI_PAGE);
   assert.deepEqual([small.html === made.content, small.boxes], [true, []]);
   const { html: page, boxes } = byScreen(large);
   t.diagnostic(`모양 14개의 장면: ${Buffer.byteLength(page)} 바이트`);
@@ -110,32 +114,43 @@ test('HTML: 화면과 논리는 한도가 같으면 같은 글을 만들고, 화
   assert.match(less.html, /because this file can hold only 2 MB: /);
 });
 
-test('HTML: 논리가 만들면 1MB 를 넘을 때 점이 많은 모양부터 상자로 바꾸고, 페이지와 파일 이름에 적는다', (t) => {
+test('HTML: 논리가 만들면 4MB 까지 모양을 모두 담고, 넘으면 점이 많은 모양부터 상자로 바꾸어 페이지와 파일 이름에 적는다', (t) => {
   const a = performance.now();
   const r = html(large);
   const ms = performance.now() - a;
   t.diagnostic(`모양 14개의 장면: ${r.fileName}, ${Buffer.byteLength(r.content)} 바이트, ${ms.toFixed(0)} ms`);
   assert.ok(ms < 2000);
-  assert.ok(Buffer.byteLength(r.content) < LIMIT);
-  const n = Number(/^storyboard-h12-(\d+)-shapes-as-boxes\.html$/.exec(r.fileName)![1]);
-  const { meshes, body } = dataOf(r.content);
-  assert.ok(n > 5 && n < 13 && Object.keys(meshes).length === body.models.length - n);
+  assert.ok(Buffer.byteLength(r.content) > LIMIT, '1MB 를 넘어도 그대로 담는다');
+  assert.equal(r.fileName, 'storyboard-h12.html');
+  assert.deepEqual([Object.keys(dataOf(r.content).meshes).length, /class="note"/.test(r.content)], [14, false]);
+  // 괴수 백스물은 점만 7MB 쯤이다. 한도를 넘지 않게 상자로 바꾼다
+  const b = performance.now();
+  const most = html(beasts(120));
+  assert.ok(performance.now() - b < 2000);
+  t.diagnostic(`모양 122개의 장면: ${most.fileName}, ${(performance.now() - b).toFixed(0)} ms, ${Buffer.byteLength(most.content)} 바이트, JSON ${JSON.stringify(most).length} 자`);
+  assert.equal(most.ok, true, most.summary);
+  assert.ok(Buffer.byteLength(most.content) <= AI_PAGE && JSON.stringify(most).length < 8 * 1024 * 1024);
+  const n = Number(/^storyboard-h12-(\d+)-shapes-as-boxes\.html$/.exec(most.fileName)![1]);
+  const { meshes, body } = dataOf(most.content);
+  assert.ok(n > 50 && n < 110 && Object.keys(meshes).length === body.models.length - n, `${n}`);
   assert.ok(meshes[h.ids.crane], '점이 적은 모양은 남는다');
-  const note = /<p class="note">([^<]*)<\/p>/.exec(r.content)![1];
-  assert.match(note, /^Shown as plain boxes in 3D, because this file can hold only 1 MB: .*Beast &lt;\d+&gt;/);
+  const note = /<p class="note">([^<]*)<\/p>/.exec(most.content)![1];
+  assert.match(note, /^Shown as plain boxes in 3D, because this file can hold only 4 MB: .*Beast &lt;\d+&gt;/);
   assert.equal(note.split(', ').length - 1, n);
   assert.doesNotMatch(made.content, /class="note"/, '바꾼 것이 없으면 적지 않는다');
+});
+
+test('HTML: 받은 한도는 바이트로 지키고, 모양을 모두 상자로 바꾸어도 넘으면 화면에서 내보내라고 한다', () => {
   // 한글로 쓴 글은 글자 하나가 세 바이트다. 글자 수로 재면 상자를 덜 쓰거나, 들지 않는 것을 만들려고 한다
   const korean = (n: number) => {
     const k = structuredClone(large);
     for (const x of Object.values(k.records) as Any[]) if (x.type === 'shot') x.content.action = '괴수가 크레인을 붙잡는다. '.repeat(n);
-    return html(k);
+    return byScreen(k, LIMIT);
   };
   const long = korean(200);
-  assert.deepEqual([long.ok, long.fileName], [true, 'storyboard-h12-14-shapes-as-boxes.html']);
-  assert.ok(Buffer.byteLength(long.content) < LIMIT, `${Buffer.byteLength(long.content)}`);
-  const over = korean(240);
-  assert.deepEqual([over.error, /even with every shape as plain boxes\. Ask the person to press Export and HTML page/.test(over.summary)], ['RESOURCE_LIMIT', true]);
+  assert.equal(long.boxes.length, 14);
+  assert.ok(Buffer.byteLength(long.html) < LIMIT, `${Buffer.byteLength(long.html)}`);
+  assert.throws(() => korean(240), /even with every shape as plain boxes\. Ask the person to press Export and HTML page/);
 });
 
 test('HTML: 컷이 없거나 보기를 주면 까닭을 알리고, 첫 컷이 글뿐이면 글을 보인다', async () => {

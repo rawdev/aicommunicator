@@ -186,7 +186,7 @@ Press [Export] to make a file. The first time, AIC asks which folder on your com
 
 **MP4 for a video AI.** Many video AIs take a video or a first picture as a guide. This plugin is not connected to any of them and sends nothing. You give them the file yourself. Export one cut at a time if the service takes only short clips. Say in your request that the video shows only the positions, the motion and the camera, and describe the look you want in words.
 
-**HTML.** The page opens in a browser without internet, so you can send it to your team. They click a cut, play it, press [Play all] and turn the view. They cannot pick or change anything. With [Export], every form stays as it is and the page can be up to 100 MB. When the AI saves the page with `save_output`, it can hold 1 MB. In a larger scene the forms with the most points then become plain boxes, and the file name and the page say so. Press [Export] to get the page with every form. The scene in your work does not change.
+**HTML.** The page opens in a browser without internet, so you can send it to your team. They click a cut, play it, press [Play all] and turn the view. They cannot pick or change anything. With [Export], every form stays as it is and the page can be up to 100 MB. When the AI saves the page with `save_output`, it can hold 4 MB, enough for dozens of detailed forms. In a larger scene the forms with the most points then become plain boxes, and the file name and the page say so. Press [Export] to get the page with every form. AIC 1.18 and older take only 1 MB from the AI, so there a larger page cannot be saved by the AI at all. The scene in your work does not change.
 
 **PNG and SVG** are drawn in a simpler way than the screen. In a scene with a lot in it, forms can look simpler, and the edges of thin things can look cut. For a picture that looks exactly like the screen, take one frame of the MP4.
 
@@ -243,12 +243,12 @@ For the AI: large forms are slow to draw and make the HTML page larger. A ball o
 | Length of a cut or clip | 3,600 seconds |
 | Distance from the middle | 10,000 m |
 | Forms made by code | 50 |
-| One form | 20,000 characters of code, 20,000 triangles, 100 parts, 100 joints |
-| All forms together | 1,000,000 characters of stored points. A detailed monster takes about 60,000 |
+| One form | 20,000 characters of code, 50,000 triangles, 1,000,000 characters of stored points, 100 parts, 100 joints |
+| All forms together | 5,000,000 characters of stored points. A detailed monster takes about 60,000 |
 | Exported files in the list | 100 |
 | Things you can pick at once | 200 |
 | HTML page from [Export] | 100 MB |
-| HTML page saved by the AI | 1 MB |
+| HTML page saved by the AI | 4 MB (1 MB with AIC 1.18 and older) |
 
 These things are not here:
 

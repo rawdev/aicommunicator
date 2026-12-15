@@ -106,6 +106,7 @@ export interface Drawing {
   unionBox(list: Box[]): Box | null;
   pointsBox(pos: number[]): Box;
   packPart(pos: number[], idx: number[], weights: Array<[number, number, number]> | null): MeshPart;
+  measurePart(m: unknown, joints: number): { triangles: number; box: number[] } | null;
   unpackPart(m: unknown): { pos: number[]; idx: number[]; a: number[] | null; b: number[] | null; w: number[] | null } | null;
   meshDigest(mesh: MeshPart[]): string;
   index(body: SceneBody, meshes?: Record<string, MeshPart[]>): Index;

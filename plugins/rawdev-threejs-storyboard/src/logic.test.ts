@@ -72,7 +72,7 @@ test('설명서와 샘플: 설명서의 조작과 한도는 실제와 같고, �
   const ops = call('describe', []).operations.map((o: Any) => o.op).sort();
   assert.deepEqual([...new Set([...manual.matchAll(/`([a-z]+\.[a-z]+)`/g)].map((m) => m[1]))].sort(), ops);
   const row = (name: string) => [...new RegExp(`^\\| ${name} \\| (.*) \\|$`, 'm').exec(manual)![1].replaceAll(',', '').matchAll(/\d+/g)].map((m) => Number(m[0]));
-  for (const [name, want] of [['Cuts', [LIMIT.shot, LIMIT.cameraKeys]], ['Characters', [LIMIT.character]], ['Props', [LIMIT.prop]], ['Poses', [LIMIT.pose]], ['Clips', [LIMIT.clip]], ['Keys', [LIMIT.keys, LIMIT.allKeys]], ['Length of a cut or clip', [LIMIT.time]], ['Distance from the middle', [LIMIT.far]], ['Forms made by code', [LIMIT.model]], ['One form', [SHAPE_LIMITS.code, SHAPE_LIMITS.triangles, SHAPE_LIMITS.parts, SHAPE_LIMITS.joints]], ['Exported files in the list', [LIMIT.output]]] as Array<[string, number[]]>) assert.deepEqual(row(name), want, name);
+  for (const [name, want] of [['Cuts', [LIMIT.shot, LIMIT.cameraKeys]], ['Characters', [LIMIT.character]], ['Props', [LIMIT.prop]], ['Poses', [LIMIT.pose]], ['Clips', [LIMIT.clip]], ['Keys', [LIMIT.keys, LIMIT.allKeys]], ['Length of a cut or clip', [LIMIT.time]], ['Distance from the middle', [LIMIT.far]], ['Forms made by code', [LIMIT.model]], ['One form', [SHAPE_LIMITS.code, SHAPE_LIMITS.triangles, SHAPE_LIMITS.bytes, SHAPE_LIMITS.parts, SHAPE_LIMITS.joints]], ['All forms together', [LIMIT.meshes, 60000]], ['Exported files in the list', [LIMIT.output]]] as Array<[string, number[]]>) assert.deepEqual(row(name), want, name);
   assert.deepEqual(manifest.samples.map((x: Any) => x.id), ['delivery-robot']);
   const sample = fs.readFileSync(path.join(pluginDir, manifest.samples[0].file), 'utf8');
   assert.ok(sample.length <= 200000, `${sample.length}`);
@@ -465,6 +465,21 @@ test('검사: 조작을 거치지 않고 들어온 틀린 record 를 모두 막�
   assert.deepEqual(broken('c1', () => undefined), []);
   // 모양 하나하나는 맞아도 모두 합친 크기가 한도를 넘으면 막는다
   const heavy = (size: number) => { const m = { ...s.records.m1, id: 'm50', content: { ...(s.records.m1.content as Any), mesh: [{ v: 'A'.repeat(size), i: 'A' }] } }; return (call('validate', [{ ...s, records: { ...s.records, m50: m } }, ['c1']]) as Array<{ code: string; message: string }>).filter((x) => x.code === 'shapes_too_big').map((x) => x.message); };
-  assert.deepEqual(heavy(800000), []);
-  assert.match(heavy(1000000).join(), /one storyboard can have 1,000,000\. Use fewer segments or remove shapes/);
+  // 모양이 많이 바뀌면(작업을 들일 때) 앞의 1,000,000 자만 점까지 보고, 뒤의 것은 글자와 크기만 본다. 그래서 2초 안에 끝난다
+  const many = (n: number, change: (c: Any) => void) => {
+    const records = { ...s.records };
+    for (let i = 0; i < n; i += 1) records[`m${60 + i}`] = { ...s.records.m1, id: `m${60 + i}`, content: structuredClone(ground) };
+    change((records[`m${59 + n}`] as Any).content);
+    return (call('validate', [{ ...s, records }, Object.keys(records)]) as Array<{ message: string }>).map((x) => x.message).join();
+  };
+  // 시험 장면의 모양은 작아서 모양의 수(50)가 먼저 걸린다. 14만 자쯤 되는 땅을 만들어 복제한다
+  const ground = (call('plan', [s, { op: 'model.add', input: { code: 'part("g", "#667755"); grid((u, v) => [u * 20, Math.sin(u * 37) * Math.cos(v * 29), v * 20], 100, 100);' } }, { tempNames: [], stepIndex: 0 }]) as Any).changes[0].after;
+  const size = ground.mesh.reduce((n: number, m: Any) => n + m.v.length + m.i.length + (m.w?.length ?? 0), 0);
+  const late = Math.ceil(LIMIT.closeLook / size) + 2;
+  assert.match(many(late, (c) => { c.mesh[0].i = '!!'; }), /cannot be read/, '글자가 틀리면 뒤의 것도 막는다');
+  assert.match(many(late, (c) => { c.digest = 'x'; }), /digest/);
+  assert.equal(many(late, (c) => { c.parts[0].box[0] -= 0.5; }), '', '뒤의 것은 상자를 점과 맞추어 보지 않는다');
+  assert.match(many(2, (c) => { c.parts[0].box[0] -= 0.5; }), /box of part/, '앞의 것은 맞추어 본다');
+  assert.deepEqual(heavy(4800000), []);
+  assert.match(heavy(5000000).join(), /one storyboard can have 5,000,000\. Use fewer segments or remove shapes/);
 });

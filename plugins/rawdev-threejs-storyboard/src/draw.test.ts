@@ -225,7 +225,7 @@ test('그림: 큰 모양이 많으면 작게 보이는 것부터 점을 풀지 �
   assert.ok(all.triangles > 500 && all.left === 0 && some.triangles <= 250 && some.left >= 25, JSON.stringify([all.triangles, all.left, some.triangles, some.left]));
   const blue = (b: string) => facesOf(b).filter((f) => /^#0000/.test(f.fill)).length;
   assert.ok(blue(all.body) > 0 && blue(some.body) === 0, '멀리 있는 파란 상자가 빠진다');
-  // 모양 하나가 30만 글자면 하나만 풀고, 나머지는 부분의 상자로 그린다
+  // 모양 하나가 40만 글자쯤이면 하나만 풀고(그림 하나에 70만 자까지), 나머지는 부분의 상자로 그린다
   const rows = 100;
   const pos: number[] = []; const idx: number[] = [];
   for (let z = 0; z <= rows; z += 1) for (let x = 0; x <= rows; x += 1) pos.push(x * 10 - 500, ((x * 7 + z * 13) % 900) * 1000, z * 10 - 500);
@@ -237,6 +237,27 @@ test('그림: 큰 모양이 많으면 작게 보이는 것부터 점을 풀지 �
   const world = TD.worldAt(ix, null);
   assert.equal(TD.paint(ix, world, front, 640, 360).boxes, 2);
   assert.equal(TD.paint(ix, world, front, 320, 180).boxes, 2, '칸이 여럿이어도 이미 푼 모양은 다시 쓴다');
+});
+
+test('점의 글: measurePart 는 unpackPart 와 같은 삼각형 수와 상자를 내고, 틀린 글과 무게를 막는다', () => {
+  const pos = [0, 0, 0, 1000, 0, 0, 0, 2000, 0, -500, 300, 4000];
+  const idx = [0, 1, 2, 0, 2, 3, 1, 3, 2];
+  const weights: Array<[number, number, number]> = [[0, 1, 100], [0, 1, 70], [1, 0, 55], [1, 0, 100]];
+  const m = TD.packPart(pos, idx, weights);
+  const u = TD.unpackPart(m)!;
+  assert.deepEqual(TD.measurePart(m, 2), { triangles: u.idx.length / 3, box: TD.pointsBox(u.pos) });
+  assert.deepEqual(TD.measurePart(m, 2)!.box, [-0.5, 0, 0, 1, 2, 4]);
+  for (const bad of [{ ...m, v: m.v + '!' }, { ...m, i: m.i + 'B' }, { ...m, v: m.v.slice(1) }, { ...m, w: m.w + 'A' }, { ...m, i: 'B' + m.i.slice(1) }]) {
+    assert.equal(TD.unpackPart(bad), null, JSON.stringify(bad));
+    assert.equal(TD.measurePart(bad, 2), null, JSON.stringify(bad));
+  }
+  assert.equal(TD.measurePart(m, 1), null, '관절이 둘이 아니면 무게의 관절 번호가 넘친다');
+  assert.equal(TD.measurePart(TD.packPart(pos, idx, [[0, 1, 40], [0, 1, 70], [1, 0, 55], [1, 0, 100]]), 2), null, '무게는 50~100% 다');
+  // 큰 작업을 들일 때는 뒤의 모양의 점을 하나하나 보지 않는다. 그리는 쪽은 없는 관절을 따르는 부분을 빈 것으로 둔다
+  const model = { id: 'm1', name: 'M', joints: [['root', null, [0, 0, 0]], ['tip', 'root', [0, 1, 0]]], parts: [{ name: 'p', color: null, joints: ['root', 'tip'], triangles: 3, box: [-0.5, 0, 0, 1, 2, 4] }], digest: 'x' };
+  const parts = (w: Array<[number, number, number]>) => TD.bodyParts(TD.index(body({ models: [model], characters: [man({ source: { model: 'm1' } as never })] } as never), { m1: [TD.packPart(pos, idx, w)] }), 'c1', 0);
+  assert.equal(parts(weights)[0].idx.length, 9);
+  assert.equal(parts([[0, 1, 100], [0, 5, 70], [1, 0, 55], [1, 0, 100]])[0].idx.length, 0);
 });
 
 test('파고듦: 떨어진 사람은 빼고, 뻗은 팔이 옆 사람의 몸에 들어간 것은 찾는다', () => {

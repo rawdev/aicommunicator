@@ -1,7 +1,7 @@
 // 혼자 열리는 HTML 파일 하나(docs/ko/history/draft_plugin_3d.md 9절 2번): 컷을 골라 보고, 재생하고, 돌려 본다. 인터넷이 없어도 열린다.
 // 실행되는 것은 build 때 만든 고정 스크립트(screen/viewer.js 와 Three.js 를 묶은 html-source.js)뿐이고 CSP 가 그 sha256 만 허락한다. 장면은 JSON 칸에만 든다.
 // 화면(screen/export.js)과 논리(renderOutput)가 같은 코드로 만든다. 사람이 내보내면 화면이 만들어 작업의 파일로 넣으므로 LARGEST_PAGE 까지이고, 화면 없이 AI 가
-// save_output 으로 저장하면 논리가 만들어 코어가 받는 글의 한도(SMALL_PAGE)까지다. 화면에 들어가므로 shape.js 를 부르는 파일(values.ts, model.ts)은 타입만 쓴다.
+// save_output 으로 저장하면 논리가 만들어 논리가 돌려줄 수 있는 글의 한도(AI_PAGE)까지다. 화면에 들어가므로 shape.js 를 부르는 파일(values.ts, model.ts)은 타입만 쓴다.
 // 작업에서 온 글(컷의 이름과 이야기)은 바꿔 적어 넣는다. 스크립트가 돌지 않는 곳에서는 첫 컷의 그림과 컷의 목록이 그대로 보인다.
 import { htmlPage, htmlPart, htmlText } from '@aic/plugin-sdk/html-page';
 import { TD, type Index, type MeshPart, type Model, type SceneBody, type Shot } from './draw.js';
@@ -10,15 +10,19 @@ import { draw } from './sheet.ts';
 import { many, Reject, sec } from './words.ts';
 
 const PART = 'rawdev.threejs-storyboard';
-/** 논리가 돌려주는 글을 코어가 받는 한도(1MB). 그보다 조금 작게 잡는다. */
-export const SMALL_PAGE = 1024 * 1024 - 2000;
+/**
+ * 논리가 만드는 파일의 한도. 먼저 걸리는 것은 plugin-sdk 의 htmlPage 가 JSON 칸을 찾는 정규식이다(HV_DATA_BLOCK). QuickJS 에서 이 정규식은 칸의 길이만큼
+ * 메모리를 써서, 페이지가 5.4MB 쯤이면 64MB 를 넘는다(4.35MB 는 되었다, 2026-12-15). 그다음이 논리가 돌려주는 값의 8MB 다(logic.ts 의 RESULT_TEXT).
+ * 코어가 1MB 까지만 받던 때(AIC 1.18 까지)는 1MB 를 넘는 파일을 코어가 거절한다.
+ */
+export const AI_PAGE = 4 * 1024 * 1024;
 /** 화면이 만드는 파일의 한도. 브라우저가 이보다 큰 HTML 을 제대로 열지 못한다(코어의 MAX_MERGED_HTML_BYTES 와 같다, rawdev 2026-11-25). */
 export const LARGEST_PAGE = 100 * 1024 * 1024;
 /** 멈춘 그림은 자리가 남아도 이보다 길게 그리지 않는다. */
 const MOST_STILL = 1000000;
 /** 첫 컷의 멈춘 그림에 남겨 두는 글의 길이. 괴수와 크레인이 있는 장면을 성기게 그린 그림이 20만 자쯤이다. */
 const LEAST_STILL = 210000;
-/** 이만큼 남으면 AI 의 그림만큼 곱게 그린다. */
+/** 이만큼 남으면 조금 더 곱게 그린다. 그래도 AI 의 그림의 절반이다. 멈춘 그림은 스크립트가 돌기 전에만 보이고, 모양이 많으면 그리는 데 1초를 넘게 쓴다. */
 const FINE_STILL = 400000;
 
 const AT = `[data-aic-part="${PART}"]`;
@@ -58,8 +62,12 @@ const CSS = [
   `@media (max-width: 760px) { ${AT} .page { grid-template: "see" auto "bar" auto "cuts" auto / minmax(0, 1fr); } ${AT}.aic-live .page { grid-template-rows: 46% auto minmax(0, 1fr); } ${AT} .cuts { border-left: 0; border-top: 1px solid #dcdfe3; } }`,
 ].join('\n');
 
-/** 글의 UTF-8 바이트 수. QuickJS 에는 TextEncoder 가 없다. */
-const bytesOf = (s: string) => s.length + (s.match(/[\u0080-\u07ff\ud800-\udfff]/g)?.length ?? 0) + 2 * (s.match(/[\u0800-\ud7ff\ue000-\uffff]/g)?.length ?? 0);
+/** 글의 UTF-8 바이트 수. QuickJS 에는 TextEncoder 가 없고, 몇 MB 의 글에 정규식을 쓰면 QuickJS 의 정규식이 메모리를 다 쓴다. 짝을 이룬 서로게이트는 둘이 4바이트다. */
+const bytesOf = (s: string) => {
+  let n = s.length;
+  for (let i = 0, end = s.length; i < end; i += 1) { const c = s.charCodeAt(i); if (c >= 0x80) n += c < 0x800 || (c >= 0xd800 && c < 0xe000) ? 1 : 2; }
+  return n;
+};
 
 /** 컷들이 보이는 데 쓰는 것만. 쓰지 않는 자세와 움직임과 모양은 빼고, 처음 볼 순간은 언제나 첫 컷이라 비운다. */
 function shownBody(body: SceneBody, ix: Index): SceneBody {
@@ -112,7 +120,7 @@ export function storyHtml(scene: { body: SceneBody; ix: Index }, revision: strin
   if (room < LEAST_STILL) throw new Reject('RESOURCE_LIMIT', `The cuts, their words and their motion are too large for one HTML file of ${limit}, even with every shape as plain boxes. ${max < LARGEST_PAGE ? 'Ask the person to press Export and HTML page on the screen, which can make a file of up to 100 MB' : 'Make an MP4 instead, or make the words shorter or the clips simpler'}`);
   const left = room - points;
   const look = { ix, cells: [{ when: { shot: first.id, t: 0 }, camera: null, preset: null, title: '' }], columns: 1, ids: false, skeleton: false, labels: false, highlight: null, name: '' };
-  const svg = textOnly(first) ? '' : draw(look, { max: Math.min(left, MOST_STILL), share: left > FINE_STILL ? 1 : 0.4, tries: 1 }).svg;
+  const svg = textOnly(first) ? '' : draw(look, { max: Math.min(left, MOST_STILL), share: left > FINE_STILL ? 0.5 : 0.3, tries: 1 }).svg;
   // 그림이 남은 자리에 들지 않을 만큼 많이 놓인 컷이면 글을 보인다
   const still = svg && svg.length <= left ? svg : `<div class="words"><b>${htmlText(first.name)}</b><p>${htmlText(first.action)}</p></div>`;
   return { html: page(still, Object.fromEntries(sizes.map(({ x }) => [x.id, ix.meshes[x.id]])), boxes), boxes };

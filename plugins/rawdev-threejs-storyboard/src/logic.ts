@@ -9,7 +9,7 @@
 import type { CallContext, Description, PluginLogic, ProjectFail, ProjectResult, StateSnapshot, Violation } from '@aic/plugin-sdk';
 import type { ContentRef, PendingChange, PluginContent, PluginOutput, RecordValue, Scope } from '@aic/protocol';
 import { TD, type Play } from './draw.js';
-import { SMALL_PAGE, storyHtml } from './html.ts';
+import { AI_PAGE, storyHtml } from './html.ts';
 import { operate } from './ops.ts';
 import { buildScene, codeOf, jointNames, meshOf, PREFIX, recordProblem, TYPES, type CharacterContent, type ModelContent, type OutputContent, type PoseContent, type PropContent, type Scene, type SceneContent, type ShotContent, type TrackContent, type Type } from './model.ts';
 import { describeSelection } from './pick.ts';
@@ -18,7 +18,7 @@ import { draw, lookOf, VIEWS } from './render.ts';
 import { fmt, got, group, LIMIT, many, q, Reject, some } from './values.ts';
 
 export const PACKAGE_ID = 'rawdev.threejs-storyboard';
-export const VERSION = '0.1.1';
+export const VERSION = '0.1.2';
 /** 플러그인 이름. manifest 의 title 과 같다. */
 export const TITLE = 'three.js storyboard';
 const SVG_MEDIA = 'image/svg+xml; charset=utf-8';
@@ -42,6 +42,9 @@ function refsOf(r: RecordValue): ContentRef[] {
   return out;
 }
 
+/** 모양 하나의 점이 차지하는 글자 수. 아직 검사하지 않은 record 에도 쓴다. */
+const sizeOf = (r: RecordValue) => { const l = (r.content as Partial<ModelContent> | null)?.mesh; return Array.isArray(l) ? l.reduce((n, m) => n + String(m?.v ?? '').length + String(m?.i ?? '').length + String(m?.w ?? '').length, 0) : 0; };
+
 /**
  * 바뀐 record 의 모든 칸과, 장면 전체의 관계를 본다. 조작을 한 문맥과 다른 새 문맥에서 돌므로, 모양의 코드가 조작을 속였더라도 여기서 걸린다.
  * 범위를 넘은 관절, 바닥, 파고듦은 막지 않고 조작의 요약과 read_concept 이 알린다.
@@ -50,7 +53,10 @@ function validate(candidate: S, changed: string[]): Violation[] {
   const out: Violation[] = [];
   const err = (record: string, code: string, message: string) => { out.push({ level: 'error', code, record, message }); };
   const { records } = candidate;
-  for (const id of changed) { const r = records[id]; const p = r ? recordProblem(r) : ''; if (p) err(id, 'bad_record', `${r.type} ${id} is not valid: ${p}`); }
+  // 모양이 아주 많이 바뀌면(작업을 들일 때) 앞의 것만 점까지 본다. 첫 모양은 크기와 상관없이 본다
+  let looked = 0;
+  const quick = (r: RecordValue) => { if (r.type !== 'model') return false; const n = sizeOf(r); const skip = looked > 0 && looked + n > LIMIT.closeLook; if (!skip) looked += n; return skip; };
+  for (const id of changed) { const r = records[id]; const p = r ? recordProblem(r, quick(r)) : ''; if (p) err(id, 'bad_record', `${r.type} ${id} is not valid: ${p}`); }
   // 모양이 틀린 record 가 있으면 관계를 볼 수 없다
   if (out.length) return out;
   const is = (id: string, type: Type) => records[id]?.type === type;
@@ -61,8 +67,8 @@ function validate(candidate: S, changed: string[]): Violation[] {
     const n = list(type).length;
     if (n > max) err(first(list(type)), `too_many_${type}s`, `A storyboard can have ${max} ${type}${max > 1 ? 's' : ''} (there would be ${n}). Remove some first`);
   }
-  const bytes = list('model').reduce((s, r) => s + (r.content as ModelContent).mesh.reduce((n, m) => n + m.v.length + m.i.length + (m.w?.length ?? 0), 0), 0);
-  if (bytes > LIMIT.meshes) err(first(list('model')), 'shapes_too_big', `All shapes together would take ${group(bytes)} bytes, and one storyboard can have ${group(LIMIT.meshes)}. Use fewer segments or remove shapes`);
+  const bytes = list('model').reduce((s, r) => s + sizeOf(r), 0);
+  if (bytes > LIMIT.meshes) err(first(list('model')), 'shapes_too_big', `All shapes together would take ${group(bytes)} characters of points, and one storyboard can have ${group(LIMIT.meshes)}. Use fewer segments or remove shapes`);
   const total = list('track').reduce((s, r) => s + (r.content as TrackContent).keys.length, 0);
   if (total > LIMIT.allKeys) err(first(list('track')), 'too_many_keys', `A storyboard can have ${group(LIMIT.allKeys)} keys in all clips together (there would be ${group(total)})`);
 
@@ -153,11 +159,15 @@ function project(s: S, scope: Scope | null, mine: PendingChange[]): ProjectResul
   return { text: lines.join('\n'), json: screenJson(m, records), scopeLabel: `Read ${ids.map((x) => { const { id } = scopeOf(m, x); return label(m, id); }).join(', ')}`, records: [...records] };
 }
 
+/** 논리가 돌려주는 값의 한도(코어의 실행기, JSON 글의 글자 수)에서 답의 다른 칸을 뺀 것. */
+const RESULT_TEXT = 8 * 1024 * 1024 - 4096;
+
 function renderOutput(s: S, req: { format: string; revision: string; view?: Record<string, unknown> }): PluginOutput | ProjectFail {
   // 코어가 빈 상태로 svg 를 물어 낼 수 있는 형식을 알아내므로 형식부터 본다
   if (req.format === 'html') {
     if (req.view && Object.keys(req.view).length) throw new Reject('INVALID_INPUT', 'The HTML file holds every cut, and the reader picks the cut and the view in it. Leave out view. For one moment save svg or png');
-    const { html, boxes } = storyHtml(buildScene(s), req.revision, SMALL_PAGE);
+    const { html, boxes } = storyHtml(buildScene(s), req.revision, AI_PAGE);
+    if (JSON.stringify(html).length > RESULT_TEXT) throw new Reject('RESOURCE_LIMIT', 'The HTML page is too large to save from here. Ask the person to press Export and HTML page on the screen, which can make a file of up to 100 MB');
     // 출력의 계약에는 글을 함께 보내는 칸이 없고 저장의 답에는 파일 이름이 나온다. 그래서 상자로 바꾼 것이 있으면 이름에도 적는다
     return { ok: true, mediaType: HTML_MEDIA, fileName: `storyboard-${req.revision}${boxes.length ? `-${many(boxes.length, 'shape')} as boxes`.replaceAll(' ', '-') : ''}.html`, content: html };
   }
@@ -211,7 +221,7 @@ const DESCRIPTION: Description = {
     'Send at most about 200 steps in one request. AIC stops a request after 10 seconds, so make a large scene in several requests.',
     'Shapes by code (model.add): code is plain JavaScript run once, without network, files, time or random numbers. Lengths are meters, y 0 is the floor, and the front of a creature is +z. Functions: joint(name, parent or null, [x,y,z]); part(name, "#rrggbb", joints it follows); then add to that part: box(center, [x,y,z]), ball(center, radius or [rx,ry,rz], around, rows), tube(points, radius or (u) => radius, around, rings), lathe([[r,y],...], center, around), extrude([[x,y],...], depth, center), grid((u, v) => [x,y,z], stepsU, stepsV), tri(a, b, c). around, rows and rings can be left out, and smaller numbers make fewer triangles. For many thin things such as rain or grass use one tri each.',
     'Example: joint("body", null, [0,1,0]); joint("neck", "body", [0,1.5,0.3]); part("torso", "#8d969e", ["body","neck"]); ball([0,1,0], [0.4,0.5,0.6]); tube([[0,1.3,0.2],[0,1.5,0.3],[0,1.9,0.5]], (u) => 0.2 - 0.08 * u);  Give every part a clear name, because the person picks parts by name. A shape with joints becomes a character, one without joints a prop. To give a mannequin a shape of its own, name the joints of the shape like the mannequin joints, put them at about the same places, and send character.set with source: its poses, its motion and what it holds stay. To change it, read the code with read_content and send model.set with replace.',
-    'Files. With save_output you save html (one page that opens alone without internet, with every cut to play and turn), and svg or png of one view. An html file that you save holds 1 MB: in a larger scene the shapes with the most points become plain boxes in it, and the file name and the page say so. Then ask the person to press Export and HTML page on the screen, which keeps every shape as it is and can make up to 100 MB. The person makes the other files with the Export button on the screen: MP4 (one cut or all; this is the one to give to a video AI), GLB (the 3D scene for Blender, Unity and others) and BVH (the motion of one character). You cannot make these three, so ask the person to press Export.',
+    'Files. With save_output you save html (one page that opens alone without internet, with every cut to play and turn), and svg or png of one view. An html file that you save holds 4 MB, enough for dozens of detailed shapes. In a larger scene the shapes with the most points become plain boxes in it, and the file name and the page say so. Then, or when AIC says the output is too large (AIC 1.18 and older take 1 MB), ask the person to press Export and HTML page on the screen, which keeps every shape as it is and can make up to 100 MB. The person makes the other files with the Export button on the screen: MP4 (one cut or all; this is the one to give to a video AI), GLB (the 3D scene for Blender, Unity and others) and BVH (the motion of one character). You cannot make these three, so ask the person to press Export.',
   ].join('\n'),
   operations: [
     { op: 'shot.add', input: { name: 'Name of the cut', action: 'What happens, one or two sentences', length: 'Seconds. 2, or the length of its clip, when left out', play: 'A list of { pose } and { clip, from? }, or their ids', camera: `${CAMERA}, or a list of them`, hide: 'Ids of characters and props this cut does not show', after: 'Cut id to put it after, or null for the beginning. Last when left out' }, summary: 'Add a cut. Every field can be left out', example: { op: 'shot.add', input: { name: 'Harbour at dawn', action: 'The sea is calm. Workers unload boxes.', length: 3, camera: { from: [12, 3, 14], target: [0, 2, 0], lens: 28 } } } },

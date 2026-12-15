@@ -23,6 +23,8 @@ import { advance, emptyKeys, fpsOf, keepKeys, keysToSend, lengthOf, ownKeys, ste
 const PRESETS = [['front', 'Front'], ['back', 'Back'], ['left', 'Left'], ['right', 'Right'], ['top', 'Top'], ['iso', 'Iso']];
 /** 한 번에 읽는 모양의 수(read_concept 의 targets 한도). */
 const MESHES = 20;
+/** 한 번에 읽는 삼각형 수. 답 하나는 8MB 까지다. 모양 하나가 이보다 크면 혼자 읽는다. */
+const MESH_TRIANGLES = 60000;
 /** 맡긴 보기에서 고른 것까지 되살리는 시간. 커서가 오가면 화면이 다시 열리므로 그때 이어지게 하려는 것이다. */
 const KEEP_PICKS = 15 * 60 * 1000;
 const noTime = () => ({ range: null, keys: emptyKeys(), moment: false, cut: false });
@@ -456,13 +458,16 @@ function carry(from, to) {
 /** 코드로 만든 모양의 점을 읽는다. 점이 바뀐 것(digest)만 읽는다. */
 async function readMeshes(models) {
   const want = models.filter((m) => !meshes.has(m.digest));
+  const triangles = (m) => m.parts.reduce((n, p) => n + p.triangles, 0);
   const ask = async (list) => {
     const got = await call('readConcept', { targets: list.map((m) => `mesh:${m.id}`) });
     if (!got || got.ok === false) throw new Error(got?.summary ?? got?.error ?? 'Could not read the shapes');
-    for (const m of (got.withOthers ?? got.body).meshes) meshes.set(m.digest, m.mesh);
+    // 들인 작업의 큰 모양은 논리가 점을 다 보지 않으므로, 지문이 다른 점은 쓰지 않고 상자로 그린다
+    for (const m of (got.withOthers ?? got.body).meshes) if (TD.meshDigest(m.mesh) === m.digest) meshes.set(m.digest, m.mesh);
   };
-  for (let i = 0; i < want.length; i += MESHES) {
-    const list = want.slice(i, i + MESHES);
+  while (want.length) {
+    const list = [want.shift()];
+    for (let n = triangles(list[0]); want.length && list.length < MESHES && n + triangles(want[0]) <= MESH_TRIANGLES;) { n += triangles(want[0]); list.push(want.shift()); }
     // 하나가 안 되면 묶음이 모두 거절되므로 하나씩 다시 읽는다. 끝까지 읽지 못한 것은 상자로 그리고 다음에 바뀔 때 다시 읽는다
     try { await ask(list); } catch { for (const m of list) { try { await ask([m]); } catch { /* 상자로 그린다 */ } } }
   }

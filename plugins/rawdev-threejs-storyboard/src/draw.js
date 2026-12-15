@@ -361,17 +361,15 @@ const TD = (() => {
     for (let n = 0; n < list.length; n += 1) { let v = list[n]; while (v > 31) { out.push(B64[(v & 31) | 32]); v = floor(v / 32); } out.push(B64[v]); }
     return out.join('');
   };
-  /** packInts 의 반대. 모르는 글자나 끝나지 않은 수가 있으면 null. */
+  /** packInts 의 반대. 모르는 글자나 끝나지 않은 수가 있으면 null. 대부분 한 글자가 수 하나라 그때를 먼저 본다. */
   const unpackInts = (text) => {
     const out = [];
     let v = 0;
     let k = 1;
-    for (let n = 0; n < text.length; n += 1) {
-      const c = text.charCodeAt(n);
-      const d = c < 128 ? CODE[c] : -1;
-      if (d < 0) return null;
-      v += (d & 31) * k;
-      if (d & 32) { k *= 32; if (k > 1e9) return null; } else { out.push(v); v = 0; k = 1; }
+    for (let n = 0, end = text.length; n < end; n += 1) {
+      const d = CODE[text.charCodeAt(n)];
+      if (!(d >= 0)) return null;
+      if (d > 31) { v += (d & 31) * k; k *= 32; if (k > 1e9) return null; } else if (k === 1) out.push(d); else { out.push(v + d * k); v = 0; k = 1; }
     }
     return k === 1 ? out : null;
   };
@@ -394,19 +392,20 @@ const TD = (() => {
     if (weights) { const w = []; for (const o of order) w.push(weights[o][0], weights[o][1], weights[o][2]); out.w = packInts(w); }
     return out;
   };
-  /** packPart 의 반대: { pos(m), idx, a, b, w(0~1) }. 모양이 틀리면 null. a 와 b 의 범위는 부르는 쪽이 본다. */
+  /** packPart 의 반대: { pos(m), idx, a, b, w(0~1) }. 모양이 틀리면 null. a 와 b 의 범위는 부르는 쪽이 본다. 큰 모양도 빨리 풀도록 읽은 목록을 그 안에서 바꾼다. */
   const unpackPart = (m) => {
     if (!m || typeof m.v !== 'string' || typeof m.i !== 'string') return null;
-    const v = unpackInts(m.v);
-    const c = unpackInts(m.i);
-    if (!v || !c || v.length % 3 || c.length % 3) return null;
-    const half = (d) => (d & 1 ? -(d + 1) / 2 : d / 2);
-    const pos = [];
+    const pos = unpackInts(m.v);
+    const idx = unpackInts(m.i);
+    if (!pos || !idx || pos.length % 3 || idx.length % 3) return null;
     let x = 0; let y = 0; let z = 0;
-    for (let n = 0; n < v.length; n += 3) { x += half(v[n]); y += half(v[n + 1]); z += half(v[n + 2]); pos.push(x / 1000, y / 1000, z / 1000); }
-    const idx = [];
+    for (let n = 0, end = pos.length; n < end; n += 3) {
+      let d = pos[n]; x += d & 1 ? -(d + 1) / 2 : d / 2; pos[n] = x / 1000;
+      d = pos[n + 1]; y += d & 1 ? -(d + 1) / 2 : d / 2; pos[n + 1] = y / 1000;
+      d = pos[n + 2]; z += d & 1 ? -(d + 1) / 2 : d / 2; pos[n + 2] = z / 1000;
+    }
     let top = 0;
-    for (let n = 0; n < c.length; n += 1) { if (c[n] === 0) { idx.push(top); top += 1; } else { const k = top - c[n]; if (k < 0) return null; idx.push(k); } }
+    for (let n = 0, end = idx.length; n < end; n += 1) { const d = idx[n]; if (d === 0) { idx[n] = top; top += 1; } else if (d > top) return null; else idx[n] = top - d; }
     const count = pos.length / 3;
     if (top !== count) return null;
     if (m.w === undefined) return { pos, idx, a: null, b: null, w: null };
@@ -415,6 +414,53 @@ const TD = (() => {
     const a = []; const b = []; const w = [];
     for (let n = 0; n < t.length; n += 3) { a.push(t[n]); b.push(t[n + 1]); w.push(t[n + 2] / 100); }
     return { pos, idx, a, b, w };
+  };
+  /**
+   * 부분 하나의 글을 풀지 않고 한 번 훑어 { triangles, box(m) } 를 낸다. unpackPart 가 풀 수 없는 것이나, 무게의 관절 번호가 joints 이상이거나 무게가
+   * 50~100% 밖이면 null. 작업을 들일 때처럼 모양이 많은 검사에서 쓴다. 목록을 만들지 않아 푸는 것보다 빠르다.
+   */
+  const measurePart = (m, joints) => {
+    if (!m || typeof m.v !== 'string' || typeof m.i !== 'string' || (m.w !== undefined && typeof m.w !== 'string')) return null;
+    let v = 0; let k = 1; let axis = 0; let count = 0;
+    let x = 0; let y = 0; let z = 0;
+    let x0 = Infinity; let y0 = Infinity; let z0 = Infinity; let x1 = -Infinity; let y1 = -Infinity; let z1 = -Infinity;
+    let text = m.v;
+    for (let n = 0, end = text.length; n < end; n += 1) {
+      const d = CODE[text.charCodeAt(n)];
+      if (!(d >= 0)) return null;
+      if (d > 31) { v += (d & 31) * k; k *= 32; if (k > 1e9) return null; continue; }
+      if (k === 1) v = d; else { v += d * k; k = 1; }
+      const s = v & 1 ? -(v + 1) / 2 : v / 2;
+      v = 0;
+      if (axis === 0) { x += s; if (x < x0) x0 = x; if (x > x1) x1 = x; axis = 1; } else if (axis === 1) { y += s; if (y < y0) y0 = y; if (y > y1) y1 = y; axis = 2; } else { z += s; if (z < z0) z0 = z; if (z > z1) z1 = z; axis = 0; count += 1; }
+    }
+    if (k !== 1 || axis !== 0) return null;
+    let top = 0; let corners = 0;
+    text = m.i;
+    for (let n = 0, end = text.length; n < end; n += 1) {
+      const d = CODE[text.charCodeAt(n)];
+      if (!(d >= 0)) return null;
+      if (d > 31) { v += (d & 31) * k; k *= 32; if (k > 1e9) return null; continue; }
+      if (k === 1) v = d; else { v += d * k; k = 1; }
+      if (v === 0) top += 1; else if (v > top) return null;
+      v = 0;
+      corners += 1;
+    }
+    if (k !== 1 || corners % 3 || top !== count) return null;
+    if (m.w !== undefined) {
+      let points = 0;
+      text = m.w;
+      for (let n = 0, end = text.length; n < end; n += 1) {
+        const d = CODE[text.charCodeAt(n)];
+        if (!(d >= 0)) return null;
+        if (d > 31) { v += (d & 31) * k; k *= 32; if (k > 1e9) return null; continue; }
+        if (k === 1) v = d; else { v += d * k; k = 1; }
+        if (axis === 2) { if (v < 50 || v > 100) return null; axis = 0; points += 1; } else { if (v >= joints) return null; axis += 1; }
+        v = 0;
+      }
+      if (k !== 1 || axis !== 0 || points !== count) return null;
+    }
+    return { triangles: corners / 3, box: [x0 / 1000, y0 / 1000, z0 / 1000, x1 / 1000, y1 / 1000, z1 / 1000] };
   };
   /** mesh 의 지문(16자리). 화면이 점을 다시 받아야 하는지 볼 때 쓴다. 속임을 막는 것이 아니다. */
   const meshDigest = (mesh) => {
@@ -459,8 +505,11 @@ const TD = (() => {
     if (!m || !mesh) return [];
     const at = new Map(m.joints.map(([key], i) => [key, i]));
     return m.parts.map((p, i) => {
-      const u = unpackPart(mesh[i]) ?? { pos: [], idx: [], a: null, b: null, w: null };
       const joints = p.joints.map((k) => at.get(k));
+      // 들인 작업이 크면 점을 하나하나 보지 않고 받는다(model.ts 의 recordProblem). 그래서 풀 수 없거나 없는 관절을 따르는 부분은 여기서 빈 것으로 그린다
+      const lost = (list) => list !== null && list.some((x) => joints[x] === undefined);
+      const got = unpackPart(mesh[i]);
+      const u = got && !lost(got.a) && !lost(got.b) ? got : { pos: [], idx: [], a: null, b: null, w: null };
       return { name: p.name, color: p.color, joints, pos: u.pos, idx: u.idx, a: u.a ? u.a.map((x) => joints[x]) : null, b: u.b ? u.b.map((x) => joints[x]) : null, w: u.w };
     });
   });
@@ -990,8 +1039,12 @@ const TD = (() => {
   const PICK = '#1f6a8c';
   const IDS = ['#4e79a7', '#f28e2b', '#59a14f', '#e15759', '#b07aa1', '#76b7b2', '#edc948', '#9c755f', '#ff9da7', '#8cd17d', '#86bcb6', '#d37295', '#499894', '#b6992d', '#79706e', '#a0cbe8'];
   const MAX_TRIANGLES = 15000;
-  /** 그림 하나에서 점을 풀어 쓰는 코드 모양의 글자 수. 넘으면 작게 보이는 것부터 풀지 않고 상자로 그린다(논리 한 번의 2초 안에 들도록). */
-  const SHAPE_TEXT = 500000;
+  /**
+   * 그림 하나에서 점을 풀어 쓰는 코드 모양의 글자 수. 넘으면 작게 보이는 것부터 풀지 않고 상자로 그린다(논리 한 번의 2초 안에 들도록). 칸이 많아 칸마다의 삼각형이
+   * 적으면 그만큼 줄이되 LEAST_TEXT 는 남긴다. 작은 칸에서는 어차피 거칠게 그리는데, 푸는 데와 덜 곱게 만드는 데 드는 시간은 같기 때문이다.
+   */
+  const SHAPE_TEXT = 700000;
+  const LEAST_TEXT = 200000;
   const n1 = (v) => { const r = round(v * 10) / 10; return r === 0 ? '0' : String(r); };
   const xml = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -1034,7 +1087,7 @@ const TD = (() => {
       const id = x.model ? modelOf(ix, x.id).id : '';
       if (id && !ix.memo.has(`mesh:${id}`)) {
         const text = (ix.meshes[id] ?? []).reduce((s, m) => s + m.v.length + m.i.length + (m.w?.length ?? 0), 0);
-        if (used.text > 0 && used.text + text > SHAPE_TEXT) x.level = BOXES; else used.text += text;
+        if (used.text > 0 && used.text + text > max(SHAPE_TEXT * budget / MAX_TRIANGLES, LEAST_TEXT)) x.level = BOXES; else used.text += text;
       }
       to(x, x.level);
     }
@@ -1071,7 +1124,8 @@ const TD = (() => {
   };
   /** 다른 면에 온전히 가린 면을 뺀다. 작은 깊이 그림에 모두 그려 보고, 어느 칸에서도 맨 앞이 아니고 몇 곳을 보아도 가렸으면 뺀다. */
   const hideCovered = (faces, w, h) => {
-    const g = max(3.5, w / 240);
+    // 작은 칸에서도 칸의 수가 너무 많아지지 않게 한다(칸이 12개인 그림에서 이 일이 가장 오래 걸린다)
+    const g = max(5, w / 240);
     const W = ceil(w / g);
     const H = ceil(h / g);
     const Z = new Array(W * H).fill(0);
@@ -1231,8 +1285,8 @@ const TD = (() => {
       const cw = world.characters.get(o.id);
       const frames = cw ? cw.S.map((m) => mMul(lens.m, m)) : null;
       const base = mMul(lens.m, cw ? cw.base : world.props.get(o.id));
-      // 앞뒤를 아는 닫힌 도형은 뒷면을 그리지 않는다. 거울처럼 뒤집힌 것은 앞뒤를 바꾸어 본다
-      const closed = !o.model && rec.shape !== 'plane';
+      // 앞뒤를 아는 닫힌 도형은 뒷면을 그리지 않는다. 코드 모양도 상자로 그릴 때는 닫혀 있다. 거울처럼 뒤집힌 것은 앞뒤를 바꾸어 본다
+      const closed = (!o.model || o.level === BOXES) && rec.shape !== 'plane';
       const turned = base[0] * (base[5] * base[10] - base[6] * base[9]) - base[1] * (base[4] * base[10] - base[6] * base[8]) + base[2] * (base[4] * base[9] - base[5] * base[8]) > 0;
       const picked = hi && cw ? hi.joints.filter(([c]) => c === o.id).map(([, j]) => jointIndex(ix, o.id).get(j)) : [];
       const own = opts.ids ? IDS[ids.indexOf(o.id) % IDS.length] : null;
@@ -1346,7 +1400,7 @@ const TD = (() => {
     clamp, rnd, rnd3, add, sub, mulS, dot, cross, len, unit, mix3,
     qMul, qInv, qAxis, qRot, qFrom, qEuler, qAngle, slerp, wrap, angles, anglesOf, mMul, mFrom, mPoint, mInv, mPos, mSplit,
     standardOf, fromWords, toWords, outOfRange, proportionsOf, mannequinJoints, mannequinParts, shapeMesh, shapeBox, unionBox, pointsBox,
-    packPart, unpackPart, meshDigest,
+    packPart, unpackPart, measurePart, meshDigest,
     index, jointTree, jointIndex, bodyParts, modelOf, trianglesIn, trackAt, poseAt, jointsAt, propAt, characterWorld, worldAt, jointPos, placePoints, trianglesAt, jointOfTriangle, hullPoints, boundsOf,
     fovOfLens, lensOfFov, eyeOf, orbitOf, cameraAt, cameraFrame, shotCamera, lensOf, project, shows, inFrame, presetCamera,
     reach, overlaps, lowest, nearestOn, mixHex, xml, paint,

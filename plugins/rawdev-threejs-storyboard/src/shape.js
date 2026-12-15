@@ -8,7 +8,7 @@
 // 결과는 새 문맥에서 도는 validate 가 처음부터 다시 검사한다(model.ts 의 checkModel).
 import { TD } from './draw.js';
 
-export const SHAPE_LIMITS = Object.freeze({ code: 20000, triangles: 20000, bytes: 500000, parts: 100, joints: 100, size: 1000, names: 40 });
+export const SHAPE_LIMITS = Object.freeze({ code: 20000, triangles: 50000, bytes: 1000000, parts: 100, joints: 100, size: 1000, names: 40 });
 export const JOINT_NAME = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
 export const COLOR = /^#[0-9a-f]{6}$/;
 /** 제어 글자와 줄바꿈이 없는 한 줄인가. 줄을 나누는 글자 둘(0x2028, 0x2029)도 본다. */
@@ -363,6 +363,6 @@ export function buildShape(code) {
     light.push({ name: p.name, color: p.color, joints: on.map((j) => joints[j].name), triangles: p.idx.length / 3, box: TD.pointsBox(p.pos).map((v) => v / 1000) });
   }
   const bytes = mesh.reduce((s, m) => s + m.v.length + m.i.length + (m.w?.length ?? 0), 0);
-  if (bytes > L.bytes) throw new ShapeError(`The shape takes ${bytes} bytes. One shape can take ${L.bytes}. Use fewer segments`);
+  if (bytes > L.bytes) throw new ShapeError(`The points of the shape take ${bytes} characters. One shape can take ${L.bytes}. Use fewer segments`);
   return { joints: joints.map((j) => [j.name, j.parent < 0 ? null : joints[j.parent].name, j.at]), parts: light, mesh, digest: TD.meshDigest(mesh) };
 }
