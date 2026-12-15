@@ -316,7 +316,6 @@ The logic file is **a single script file**. It is not a module, so do not use `i
 - Keep pictures, sound, models and other large data as files of the work (section 3.9). Put only the file id in a record, and `asset:<key>` in an output. Do not put their bytes or base64 in records or in the text you return.
 - Put a large fixed script, such as a 3D engine, in `ui/` and name it with `bundle` (section 3.6). Then it is not in your logic file either.
 - Give data to another screen with `exportData` and `importData`. Give large data in parts, and files by file id.
-- AIC up to 1.18.4 refuses an HTML or SVG output over 1MB.
 
 ### 3.3 Records and state
 
