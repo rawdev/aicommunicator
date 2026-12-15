@@ -384,6 +384,74 @@ test('화면: localStorage 를 쓰지 못해도 처음 읽을 때 고정된 공�
   assert.equal(text(all(s.root(), (x) => x.props['data-update'] === 'toggle')[0]), '등록 사이트 소식: New', '그 뒤의 새 글만 보인다');
 });
 
+test('화면: 공지가 있으면 줄의 글이 흐르는 칸에 들어간다. 새소식만 있으면 흐르지 않는다. 글은 한 번만 글 노드로 들어간다', async () => {
+  const s = load();
+  s.storage.map.set(POSTS_SEEN, '[]');
+  const toggleOf = () => all(s.root(), (x) => x.props['data-update'] === 'toggle')[0];
+  const tracks = () => all(s.root(), (x) => x.props['data-update'] === 'marquee');
+
+  // 공지 하나. 제목은 태그처럼 보여도 글 노드 하나로만 들어간다
+  const evil = '<img src=x onerror="alert(1)">Notice';
+  s.state.answer = withPosts([postOf(2, 'notice', evil, true)]);
+  await s.refresh();
+  let toggle = toggleOf();
+  assert.equal(toggle.props.class, 'update-toggle update-marquee', '공지가 있으면 흐르는 줄이다');
+  assert.equal(tracks().length, 1, '흐르는 칸은 하나다');
+  assert.equal(tracks()[0].tag, 'span');
+  assert.equal(tracks()[0].props.class, 'update-marquee-track');
+  assert.deepEqual(tracks()[0].children, [`등록 사이트 공지: ${evil}`], '글은 글 노드 하나로만 들어간다');
+  assert.deepEqual(toggle.children, [tracks()[0]], '버튼 안에는 흐르는 칸 하나뿐이다');
+  assert.equal(all(s.root(), (x) => 'aria-hidden' in x.props).length, 0, '글을 겹쳐 넣지 않으므로 숨긴 사본도 없다');
+  assert.equal(text(toggle), `등록 사이트 공지: ${evil}`, '읽히는 글은 한 번이다');
+
+  // 펼쳐도 흐름은 그대로다
+  s.click('toggle');
+  assert.equal(toggleOf().props.class, 'update-toggle update-marquee');
+  s.click('toggle');
+
+  // 공지가 섞인 여러 글도 흐른다
+  s.state.answer = withPosts([postOf(4, 'notice', 'Downtime'), postOf(3, 'news', 'Video')]);
+  await s.refresh();
+  assert.equal(toggleOf().props.class, 'update-toggle update-marquee');
+  assert.equal(text(toggleOf()), '등록 사이트 소식 2개(공지 포함)');
+
+  // 새 버전 알림과 함께여도 공지가 있으면 줄 전체가 흐른다
+  s.click('close');
+  s.state.answer = withPosts([postOf(6, 'notice', 'Again')], { package: { current: '1.0.0', latest: '1.2.0' }, plugins: [] });
+  await s.refresh();
+  assert.equal(toggleOf().props.class, 'update-toggle update-marquee');
+  assert.equal(text(tracks()[0]), '새 버전이 있습니다: aicommunicator 1.2.0. 등록 사이트 공지: Again');
+  s.click('close');
+
+  // 새소식만 있으면 흐르지 않는다
+  s.state.answer = withPosts([postOf(8, 'news', 'Plain one'), postOf(7, 'news', 'Plain two')]);
+  await s.refresh();
+  toggle = toggleOf();
+  assert.equal(toggle.props.class, 'update-toggle', '새소식만 있으면 흐르지 않는다');
+  assert.equal(tracks().length, 0);
+  assert.deepEqual(toggle.children, ['등록 사이트 소식 2개']);
+  s.click('close');
+
+  // 새 버전이나 새 플러그인만 있어도 흐르지 않는다
+  s.storage.map.set(SEEN, '[]');
+  s.state.answer = withPosts([], { package: { current: '1.0.0', latest: '1.3.0' }, plugins: [] }, [item('maker.map', 'Map')]);
+  await s.refresh();
+  assert.equal(toggleOf().props.class, 'update-toggle');
+  assert.equal(tracks().length, 0);
+});
+
+test('화면: 흐르는 줄의 CSS. 줄 안에서만 흐르고, 마우스와 포커스에서 멈추고, 움직임을 줄이는 설정이면 흐르지 않는다', () => {
+  const html = fs.readFileSync(new URL('index.html', DIR), 'utf8');
+  assert.match(html, /@keyframes update-marquee \{ to \{ transform: translateX\(-100%\); \} \}/);
+  assert.match(html, /#updateLine \.update-toggle \{[^}]*overflow: hidden;[^}]*white-space: nowrap;/, '흐르는 글은 줄의 너비 밖으로 나가지 않는다');
+  assert.match(html, /#updateLine \.update-marquee-track \{[^}]*animation: update-marquee /);
+  assert.match(html, /#updateLine:hover \.update-marquee-track, #updateLine:focus-within \.update-marquee-track \{ animation-play-state: paused; \}/);
+  assert.match(html, /@media \(prefers-reduced-motion: reduce\) \{ #updateLine \.update-marquee-track \{ display: inline; padding-left: 0; animation: none; \} \}/);
+  assert.ok(!/<marquee/i.test(html) && !/['"]marquee['"]\s*,\s*\{/.test(UPDATE_LINE), '옛 marquee 요소를 쓰지 않는다');
+  // 빠르기는 CSS 사용자 속성으로만 넣는다(style 속성 글을 짓지 않는다)
+  assert.ok(!/setAttribute\(\s*['"]style['"]/.test(UPDATE_LINE), 'style 속성을 글로 넣지 않는다');
+});
+
 test('화면: 알림 줄의 코드는 innerHTML 을 쓰지 않는다(다른 사람이 쓴 이름이 들어간다)', () => {
   assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML/.test(UPDATE_LINE), '알림 줄에 HTML 로 넣는 코드가 없다');
 });

@@ -5070,10 +5070,16 @@ function renderUpdates() {
   // 한 가지만 있으면 그것을 보는 말을, 여럿이면 "자세히 보기" 를 둔다
   const kinds = [showUpdates, news.length > 0, posts.length > 0].filter(Boolean).length;
   const toggleTitle = kinds > 1 ? t('자세히 보기') : showUpdates ? t('설치 명령 보기') : news.length ? t('새 플러그인 보기') : t('소식 보기');
+  // 아직 보지 않은 공지가 있으면 줄의 글이 흐른다(rawdev 2026-12-16). 새소식만 있으면 흐르지 않는다. 글은 한 번만 넣어 화면 낭독기가 한 번 읽는다
+  const marquee = posts.some((x) => x.kind === 'notice');
   const head = h(
     'div',
     { class: 'update-head' },
-    h('button', { type: 'button', class: 'update-toggle', 'aria-expanded': String(updateOpen), title: toggleTitle, 'data-update': 'toggle', on: { click: toggle } }, said.join('. ')),
+    h(
+      'button',
+      { type: 'button', class: marquee ? 'update-toggle update-marquee' : 'update-toggle', 'aria-expanded': String(updateOpen), title: toggleTitle, 'data-update': 'toggle', on: { click: toggle } },
+      marquee ? h('span', { class: 'update-marquee-track', 'data-update': 'marquee' }, said.join('. ')) : said.join('. '),
+    ),
     button(t('닫기'), closeUpdates, 'btn', { title: news.length || posts.length ? t('이 알림을 다시 보이지 않습니다') : t('이 버전들의 알림을 다시 보이지 않습니다'), 'data-update': 'close' }),
   );
   const body = !updateOpen
@@ -5134,6 +5140,18 @@ function renderUpdates() {
       );
   updateLineEl.replaceChildren(head, ...(body ? [body] : []));
   updateLineEl.hidden = false;
+  paceMarquee();
+}
+
+/** 흐르는 글의 빠르기를 초당 70px 쯤으로 맞추고, 처음에는 글이 줄의 왼쪽 끝에서 시작하게 한다. 너비를 재지 못하면 CSS 의 기본값을 쓴다. */
+function paceMarquee() {
+  const track = updateLineEl.querySelector('[data-update="marquee"]');
+  const box = track?.parentElement;
+  if (!track || !box || !(track.offsetWidth > 0) || !(box.clientWidth > 0)) return;
+  const speed = 70;
+  // 글 앞의 빈칸이 줄 너비만큼이라, 줄 너비만큼 지난 때에서 시작하면 글이 왼쪽 끝에 있다
+  track.style.setProperty('--update-marquee-duration', `${(track.offsetWidth / speed).toFixed(2)}s`);
+  track.style.setProperty('--update-marquee-delay', `${(-box.clientWidth / speed).toFixed(2)}s`);
 }
 
 // ---- 사용 통계 보내기(rawdev 2026-12-03, registry.md 6절) ----

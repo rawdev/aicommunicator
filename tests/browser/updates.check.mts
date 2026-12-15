@@ -303,6 +303,9 @@ try {
     await open();
     await waitFor(async () => (await lineText()).includes('plugin site'), '소식이 붙은 알림 줄', 10000);
     assert.equal(await lineText(), 'New version available: aicommunicator 0.3.0, 1 plugin(s). New on the plugin site: 1 plugin');
+    // 공지가 없으면 흐르지 않는다
+    assert.equal(await hostEval(`document.querySelector('#updateLine [data-update="marquee"]')`), null, '공지가 없으면 흐르는 칸이 없다');
+    assert.equal(await hostEval(`getComputedStyle(document.querySelector('#updateLine [data-update="toggle"]')).animationName`), 'none');
     const height = await hostEval(`document.getElementById('updateLine').getBoundingClientRect().height`);
     assert.ok(height < 40, `닫혀 있을 때는 한 줄이다(${height}px)`);
     await hostClick('#updateLine [data-update="toggle"]');
@@ -335,6 +338,55 @@ try {
     await open();
     await waitFor(async () => (await lineText()).includes('posts'), '글이 붙은 알림 줄', 10000);
     assert.equal(await lineText(), 'Plugin site news: 2 posts, including a notice');
+    // 공지가 있으면 줄의 글이 흐른다. 줄의 너비 안에서만 흐르고 줄 높이는 그대로이고 [닫기] 는 제자리에서 눌린다.
+    // 이 컴퓨터가 움직임을 줄이는 설정이면 브라우저도 따르므로, 움직임을 줄이지 않는 설정을 먼저 흉내 내고 다시 그린다
+    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+    await open();
+    await waitFor(async () => (await lineText()).includes('posts'), '글이 붙은 알림 줄(다시 열기)', 10000);
+    const flow = await hostEval(`(() => {
+      const b = document.querySelector('#updateLine [data-update="toggle"]');
+      const t = document.querySelector('#updateLine [data-update="marquee"]');
+      const c = document.querySelector('#updateLine [data-update="close"]').getBoundingClientRect();
+      const top = document.elementFromPoint(c.left + c.width / 2, c.top + c.height / 2);
+      return {
+        cls: b.className, name: getComputedStyle(t).animationName, state: getComputedStyle(t).animationPlayState, overflow: getComputedStyle(b).overflow,
+        duration: t.style.getPropertyValue('--update-marquee-duration'), delay: t.style.getPropertyValue('--update-marquee-delay'),
+        within: b.getBoundingClientRect().right <= c.left + 0.5, closeOnTop: top?.dataset?.update === 'close',
+        height: document.getElementById('updateLine').getBoundingClientRect().height, hidden: document.querySelectorAll('#updateLine [aria-hidden]').length,
+        speed: t.offsetWidth / parseFloat(t.style.getPropertyValue('--update-marquee-duration')),
+      };
+    })()`);
+    assert.equal(flow.cls, 'update-toggle update-marquee', JSON.stringify(flow));
+    assert.equal(flow.name, 'update-marquee', JSON.stringify(flow));
+    assert.equal(flow.overflow, 'hidden', JSON.stringify(flow));
+    assert.match(flow.duration, /^\d+(\.\d+)?s$/, JSON.stringify(flow));
+    assert.match(flow.delay, /^-\d+(\.\d+)?s$/, '처음에는 글이 왼쪽 끝에서 시작한다');
+    assert.ok(flow.speed > 60 && flow.speed < 80, `초당 70px 쯤이다(${flow.speed})`);
+    assert.ok(flow.within && flow.closeOnTop, `흐르는 글이 [닫기] 를 덮지 않는다: ${JSON.stringify(flow)}`);
+    assert.ok(flow.height < 40, `흘러도 한 줄이다(${flow.height}px)`);
+    assert.equal(flow.hidden, 0, '글을 겹쳐 넣지 않는다');
+    // 실제로 움직인다
+    const x1 = await hostEval(`document.querySelector('#updateLine [data-update="marquee"]').getBoundingClientRect().left`);
+    await sleep(400);
+    const x2 = await hostEval(`document.querySelector('#updateLine [data-update="marquee"]').getBoundingClientRect().left`);
+    assert.ok(x2 < x1 - 5, `왼쪽으로 흐른다(${x1} 에서 ${x2})`);
+    await shot('5b-공지흐름');
+    // 마우스를 올리면 멈춘다
+    const mid = await hostEval(`(() => { const r = document.querySelector('#updateLine [data-update="toggle"]').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: mid.x, y: mid.y });
+    await waitFor(async () => (await hostEval(`getComputedStyle(document.querySelector('#updateLine [data-update="marquee"]')).animationPlayState`)) === 'paused', '마우스를 올리면 멈춤');
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 600 });
+    await waitFor(async () => (await hostEval(`getComputedStyle(document.querySelector('#updateLine [data-update="marquee"]')).animationPlayState`)) === 'running', '마우스를 치우면 다시 흐름');
+    // 키보드 포커스가 줄 안에 있어도 멈춘다
+    await hostEval(`document.querySelector('#updateLine [data-update="close"]').focus()`);
+    assert.equal(await hostEval(`getComputedStyle(document.querySelector('#updateLine [data-update="marquee"]')).animationPlayState`), 'paused', '포커스가 있으면 멈춘다');
+    await hostEval(`document.activeElement.blur()`);
+    // 움직임을 줄이는 설정이면 흐르지 않고 보통 글처럼 보인다(길면 줄임표)
+    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    const still = await hostEval(`(() => { const t = document.querySelector('#updateLine [data-update="marquee"]'); const b = t.parentElement; return { name: getComputedStyle(t).animationName, display: getComputedStyle(t).display, left: t.getBoundingClientRect().left - b.getBoundingClientRect().left, ellipsis: getComputedStyle(b).textOverflow }; })()`);
+    assert.deepEqual(still, { name: 'none', display: 'inline', left: 0, ellipsis: 'ellipsis' }, JSON.stringify(still));
+    await shot('5c-움직임줄임');
+    await send('Emulation.setEmulatedMedia', { features: [] });
     await hostClick('#updateLine [data-update="toggle"]');
     await waitFor(() => visible('#updateLine [data-site-post="3"]'), '글 목록');
     const link = await hostEval(`(() => { const a = document.querySelector('#updateLine [data-site-post-link="3"]'); return { tag: a.tagName, href: a.href, target: a.target, rel: a.rel, text: a.textContent, kids: a.children.length }; })()`);
