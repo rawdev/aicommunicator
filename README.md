@@ -1,6 +1,6 @@
 # AiCommunicator (AIC)
 
-[한국어](README.ko.md) | [Website](https://aic.aiakiv.net) | [Install](https://aic.aiakiv.net/install) | [Plugins](https://aic.aiakiv.net) | [Design](https://aic.aiakiv.net/design) | [npm](https://www.npmjs.com/package/aicommunicator)
+[한국어](README.ko.md) | [Website](https://aic.aiakiv.net) | [Install](https://aic.aiakiv.net/install) | [Plugins](https://aic.aiakiv.net) | [Design](https://aic.aiakiv.net/design) | [Community](https://github.com/rawdev/aicommunicator/discussions) | [npm](https://www.npmjs.com/package/aicommunicator)
 
 **Work with your AI on the same screen.**
 
@@ -200,6 +200,11 @@ official plugins in `packages/plugin-*` are full examples, and the design of eac
 | `scripts/` | Development helpers |
 
 Korean is the original language of the design documents. When the two differ, the Korean file is the source.
+
+## Community
+
+Ask questions, share ideas and show what you made in [GitHub Discussions](https://github.com/rawdev/aicommunicator/discussions). If you made a plugin, post it in
+Show and tell with the address of its page on the [plugin site](https://aic.aiakiv.net).
 
 ## Contributing and security
 

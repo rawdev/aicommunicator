@@ -1,0 +1,30 @@
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Ask anything about using AIC or making a plugin. The install guide is at https://aic.aiakiv.net/install and the plugin guide at https://aic.aiakiv.net/create. To report a security problem, follow SECURITY.md and do not post it here.
+  - type: input
+    id: aic-version
+    attributes:
+      label: AIC version
+      description: The output of `aic --version`.
+      placeholder: "1.20.0"
+  - type: input
+    id: ai-app
+    attributes:
+      label: AI app
+      description: The AI app you use with AIC.
+      placeholder: Claude Code, Codex, Cursor, ...
+  - type: input
+    id: plugin
+    attributes:
+      label: Plugin
+      description: The plugin id, if your question is about one.
+      placeholder: aic.mindmap
+  - type: textarea
+    id: question
+    attributes:
+      label: Question
+      description: What you tried and what happened. Do not paste keys, passwords or connection addresses.
+    validations:
+      required: true

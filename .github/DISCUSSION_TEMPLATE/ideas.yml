@@ -1,0 +1,12 @@
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Share an idea for AIC or for a plugin you would like to see. If you want to make the plugin yourself, see https://aic.aiakiv.net/create.
+  - type: textarea
+    id: idea
+    attributes:
+      label: Idea
+      description: What you want to do with your AI, and what is hard about it today.
+    validations:
+      required: true

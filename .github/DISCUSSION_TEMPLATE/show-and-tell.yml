@@ -1,0 +1,28 @@
+title: "[Show] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Show a plugin you made, or something you made with AIC. Plugins are listed on the plugin site, https://aic.aiakiv.net. To publish one, see https://aic.aiakiv.net/create.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What are you showing?
+      options:
+        - A plugin I made
+        - Something I made with AIC
+    validations:
+      required: true
+  - type: input
+    id: plugin-page
+    attributes:
+      label: Plugin page
+      description: The address of the plugin on the plugin site, if there is one.
+      placeholder: https://aic.aiakiv.net/plugins/your.plugin
+  - type: textarea
+    id: about
+    attributes:
+      label: About it
+      description: What it does, and how you used it with your AI. Pictures and links are welcome.
+    validations:
+      required: true

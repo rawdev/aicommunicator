@@ -1,6 +1,6 @@
 # AiCommunicator (AIC)
 
-[English](README.md) | [사이트](https://aic.aiakiv.net) | [설치](https://aic.aiakiv.net/install) | [플러그인](https://aic.aiakiv.net) | [설계](https://aic.aiakiv.net/design) | [npm](https://www.npmjs.com/package/aicommunicator)
+[English](README.md) | [사이트](https://aic.aiakiv.net) | [설치](https://aic.aiakiv.net/install) | [플러그인](https://aic.aiakiv.net) | [설계](https://aic.aiakiv.net/design) | [커뮤니티](https://github.com/rawdev/aicommunicator/discussions) | [npm](https://www.npmjs.com/package/aicommunicator)
 
 **AI 와 같은 화면을 보며 일합니다.**
 
@@ -195,6 +195,11 @@ Read https://aic.aiakiv.net/create.md and make an AIC plugin by following it. Wh
 | `scripts/` | 개발 도우미 |
 
 설계 문서는 한국어로 먼저 씁니다. 두 언어가 다르면 한국어 파일을 따릅니다.
+
+## 커뮤니티
+
+질문, 아이디어, 만든 것은 [GitHub Discussions](https://github.com/rawdev/aicommunicator/discussions) 에 올려 주세요(영어). 플러그인을 만들었다면
+Show and tell 범주에 [플러그인 사이트](https://aic.aiakiv.net)의 그 플러그인 주소와 함께 올리면 됩니다.
 
 ## 기여와 보안
 
