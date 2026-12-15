@@ -2,14 +2,14 @@
 
 A 3D storyboard for AiCommunicator (AIC). It is for drafts, not finished work: who is where in which pose, and where the camera looks from, cut by cut.
 
-A personal plugin by rawdev. It is not one of the official AIC plugins and is installed separately from the plugin site. It uses the Three.js library and is not affiliated with the Three.js project.
+A personal plugin by rawdev. It is not one of the official AIC plugins and is installed separately from the plugin site. It uses the Three.js library and is not affiliated with the Three.js project. It needs AIC 1.20.0 or later, and an older AIC does not install it.
 
 ## Files it makes
 
 The Export button on the screen makes these files and puts them in the work folder. The AI can save HTML, PNG and SVG too when you ask for it.
 
 - MP4: one cut, or all cuts in order. This is the file to give to a video AI.
-- HTML: one page with every cut. It opens in a browser without internet, and each cut can be played and turned. From the Export button a page keeps every shape and can be up to 100 MB. A page saved by the AI can hold 4 MB (1 MB with AIC 1.18 and older). In a larger scene the shapes with the most points become plain boxes in it, and the page and the file name say so.
+- HTML: one page with every cut. It opens in a browser without internet, and each cut can be played and turned. From the Export button a page keeps every shape and can be up to 100 MB. A page saved by the AI can hold 4 MB. In a larger scene the shapes with the most points become plain boxes in it, and the page and the file name say so.
 - PNG and SVG: a picture of what you see now.
 - GLB: the 3D scene, or only what you picked, for Blender, Unity, Godot and other tools. Light and background color are not in it.
 - BVH: the skeleton and one motion of one character.

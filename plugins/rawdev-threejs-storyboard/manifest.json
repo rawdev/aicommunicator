@@ -1,6 +1,6 @@
 {
   "id": "rawdev.threejs-storyboard",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "dataVersion": 1,
   "title": "three.js storyboard",
   "license": "MIT",
@@ -12,7 +12,8 @@
   "about": "A 3D storyboard for drafts, not finished work. Each cut says who is where in which pose and where the camera looks from. The AI places simple mannequins, boxes and shapes it writes as code, and then changes only a few values at a time. You pick a cut, a joint or a prop and say what should change. You can turn the view with the mouse and have the AI save that view as the camera of the cut. Export makes a video (MP4) to give to a video AI, one HTML page that plays every cut and opens without internet, pictures (SVG, PNG), the scene for other 3D tools (GLB) and the motion of a character (BVH). A personal plugin by rawdev. It is not one of the official AIC plugins. Uses Three.js (MIT License).",
   "requires": {
     "os": "any",
-    "external": []
+    "external": [],
+    "aic": "1.19.0"
   },
   "examples": [
     {

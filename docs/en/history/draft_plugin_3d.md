@@ -764,6 +764,7 @@ rawdev 2026-12-08: "3d는 공식 플러그인이 아니라 rawdev가 개인적�
 16. **Shapes the AI writes as code.** Decided: yes (rawdev 2026-12-14). The limits were measured and set in 0.1.2 (section 5.8 item 5).
 17. **Screen name.** Decided: "three.js storyboard" (rawdev 2026-12-14). It replaces "3D Storyboard", decided earlier the same day, and the id changed from `rawdev.3d` to `rawdev.threejs-storyboard`.
 18. **Link marks.** Decided: they go into the first version (rawdev 2026-12-14, section 7.1 item 7).
+19. **The AIC version it needs.** 0.1.3 puts `"requires": { "aic": "1.19.0" }` in the manifest (2026-12-15). The 4 MB HTML page that the AI saves works only from AIC 1.19.0, which dropped the 1 MB limit. AIC reads this field from 1.20.0, and an older AIC does not know the field and does not install the plugin. So the manual and README no longer mention the 1 MB of AIC 1.18 and say that AIC 1.20.0 or later is needed.
 
 ## 15. What rawdev said
 
