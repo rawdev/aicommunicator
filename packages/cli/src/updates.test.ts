@@ -3,6 +3,7 @@
 // 확인하며, 뒤에서 켠 코어에는 넘기지 않는지 본다.
 // 소스로 켠 aic 는 설치 패키지의 버전을 모르므로 npm 줄은 설치 패키지 모양의 Layout 으로 함수(checkStartUpdates)를 불러 본다.
 // npm test 는 새 버전 확인을 끄므로(tests/test-env.mjs) 이 시험은 env 를 따로 준다. 알리기만 하고 아무것도 설치하지 않는다.
+// 사이트 소식(GET /api/home)은 켜진 코어만 읽어 사람의 화면에 주고, aic start 의 터미널은 읽지도 적지도 않는 것을 본다.
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -27,10 +28,15 @@ const tmp = () => {
   return d;
 };
 
-// ---- 가짜 등록 사이트(aic plugin list 가 묻는 GET /api/plugins/<id>) ----
+// ---- 가짜 등록 사이트(aic plugin list 가 묻는 GET /api/plugins/<id>, 켜진 코어가 읽는 사이트 소식 GET /api/home) ----
+const NEWS_TITLE = 'Site news only for the screen';
 const site = { hits: [] as string[] };
 const server = http.createServer((req, res) => {
   site.hits.push(req.url ?? '');
+  if (req.method === 'GET' && req.url === '/api/home') {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    return void res.end(JSON.stringify({ popular: [], official: [], recent: [{ id: 'maker.news', title: NEWS_TITLE, publishedAt: '2026-12-01T00:00:00.000Z', suspended: null }] }));
+  }
   const m = /^\/api\/plugins\/([^/?]+)$/.exec(req.url ?? '');
   if (req.method === 'GET' && m && decodeURIComponent(m[1]) === 'rawdev.tree') {
     res.writeHead(200, { 'content-type': 'application/json' });
@@ -102,12 +108,21 @@ test('aic start 는 새 버전을 시작 안내 앞에 적고, 이미 켜져 있
     // 뒤에서 켠 코어는 aic start 가 남긴 파일을 쓰고 다시 묻지 않는다. 사람의 화면이 같은 결과를 읽는다
     const run = readRun(data)!;
     const keys = JSON.parse(fs.readFileSync(path.join(data, 'keys.json'), 'utf8')) as { human: string };
-    const screen = (await (await fetch(`${run.url}/api/updates`, { headers: { authorization: `Bearer ${keys.human}` } })).json()) as { plugins: Array<{ id: string; latest: string }> };
+    const screen = (await (await fetch(`${run.url}/api/updates`, { headers: { authorization: `Bearer ${keys.human}` } })).json()) as {
+      plugins: Array<{ id: string; latest: string }>;
+      site: { items: Array<{ id: string; title: string; url: string }> } | null;
+    };
     assert.deepEqual(screen.plugins.map((p) => `${p.id} ${p.latest}`), ['rawdev.tree 9.0.0']);
+    // 사이트 소식은 켜진 코어가 읽어 사람의 화면에만 준다. 터미널(aic start)은 읽지도 적지도 않는다
+    assert.deepEqual(screen.site?.items, [{ id: 'maker.news', title: NEWS_TITLE, url: `${siteUrl}/plugins/maker.news` }]);
+    assert.ok(!out.includes(NEWS_TITLE) && !out.includes('maker.news'), out);
+    assert.equal(site.hits.filter((u) => u === '/api/home').length, 1, '켜진 코어가 한 번 읽었다');
 
     const again = await aic(l, 'start', '--data', data);
     assert.equal(again.status, 0, again.stderr);
     assert.match(again.stdout, /^Already running/m);
+    assert.ok(!again.stdout.includes(NEWS_TITLE), again.stdout);
+    assert.equal(site.hits.filter((u) => u === '/api/home').length, 1, 'aic start 의 확인은 소식을 읽지 않는다');
     assert.ok(again.stdout.indexOf(PLUGIN_LINES[0]) > again.stdout.indexOf('Screen: ') && again.stdout.indexOf(PLUGIN_LINES[1]) < again.stdout.indexOf(GUIDE), again.stdout);
 
     // 옛 시작 명령의 --no-update-check 는 받기만 하고 쓰지 않는다. 한 줄로 알리고 같은 줄을 적는다

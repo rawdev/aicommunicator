@@ -1513,13 +1513,14 @@ export function startCoreServer(opts: {
     }
     // 새 버전 알림(035 14절). 사람의 화면만 읽는다. 마지막 확인이 하루가 지났으면 다시 확인하고(UpdateNotice.view), 도는 확인이 있으면 끝날
     // 때까지(요청마다 2초 안팎) 기다린다. 알리기만 하고
-    // 설치하는 주소는 두지 않는다. 플러그인 이름은 화면이 보이도록 붙인다
+    // 설치하는 주소는 두지 않는다. 플러그인 이름은 화면이 보이도록 붙인다. 이 컴퓨터의 등록 사이트에서 받은 플러그인에는 사이트의 그 플러그인 쪽
+    // 주소(page)를, 사이트 소식(site, rawdev 2026-12-15)도 함께 준다. 소식의 이름은 다른 사람이 쓴 글이라 AI 의 start_work 에는 싣지 않는다(view 만 쓴다)
     if (url.pathname === '/api/updates' && req.method === 'GET') {
       // 이 컴퓨터에 설치한 코어와 플러그인의 업데이트 알림이다. 업데이트는 이 컴퓨터의 사람이 하므로 원격에게는 주지 않는다(draft_participant_cursor.md 2.3절)
       if (!localCaller(req, participant)) return localOnly(res);
       if (await isAi(participant)) return json(res, 403, { error: 'Only the person\'s screen reads update notices' });
-      if (!opts.updates) return json(res, 200, { ok: true, off: true, checkedAt: null, package: null, plugins: [] });
-      const { errors: _errors, ...r } = await opts.updates.view();
+      if (!opts.updates) return json(res, 200, { ok: true, off: true, checkedAt: null, package: null, plugins: [], site: null });
+      const { errors: _errors, ...r } = await opts.updates.screen();
       return json(res, 200, { ok: true, ...r, plugins: r.plugins.map((p) => ({ ...p, title: plugins.get(p.id)?.manifest.title ?? p.id })) });
     }
     // 사용 보고(rawdev 2026-12-03, registry.md 6절). 읽기와 켜고 끄기 모두 사람 키로만 받는다. AI 키는 403 이고, AI 에게는 켜는 도구가 없다.

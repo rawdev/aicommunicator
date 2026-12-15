@@ -4843,16 +4843,67 @@ tipLineEl.querySelector('[data-tip="close"]').addEventListener('click', closeTip
 // 위쪽에 작은 한 줄을 보인다. 누르면 터미널에서 실행할 명령과 [복사] 가 열린다. 화면은 알리기만 하고 아무것도 설치하지 않는다. [닫기] 는 그때
 // 보인 버전들을 이 브라우저의 localStorage 에 남겨 같은 버전으로는 다시 보이지 않게 한다. 더 새 버전이 나오면 다시 보인다. 코어는 켠 뒤 한 번
 // 확인하고 GET /api/updates(사람 키만)로 마지막 결과를 준다. 알림 연결을 다시 이을 때(코어를 다시 켰을 때)도 다시 읽는다.
+// 같은 줄에 등록 사이트의 소식(코어가 하루 한 번 GET /api/home 에서 고른 것, rawdev 2026-12-15)도 보인다. 이 브라우저에서 아직 보지 않은 플러그인이
+// 있을 때만 "등록 사이트의 새 플러그인 N개" 를 보이고, 펼치면 이름마다 사이트의 그 플러그인 쪽 링크가 새 창으로 열린다. [닫기] 가 그 id 들을 남긴다.
+// 이 브라우저가 소식을 처음 읽으면 그때의 것은 모두 본 것으로 두고 보이지 않는다(처음 쓰는 사람에게 목록 전체가 새것으로 보이지 않게).
+// 이름은 다른 사람이 쓴 글이라 글로만 넣는다(h 가 글 노드로 넣는다).
 const updateLineEl = document.getElementById('updateLine');
 const UPDATES_CLOSED = 'aic-updates-closed'; // 닫은 버전들(JSON 배열, "이름@버전")
-let updateState = null; // GET /api/updates 의 { package, plugins }. 읽지 못했거나 확인을 껐으면 null
+const SITE_NEWS_SEEN = 'aic-site-news-seen'; // 본 사이트 소식의 플러그인 id(JSON 배열). 없으면 이 브라우저가 소식을 처음 읽기 전이다
+let updateState = null; // GET /api/updates 의 { package, plugins, site }. 읽지 못했거나 확인을 껐으면 null
 let updateOpen = false; // 명령을 펼쳤는가
 let updateSeq = 0;
 const updateClosedHere = new Set(); // localStorage 에 쓰지 못해도 이 화면에서는 닫는다
+const siteNewsSeenHere = new Set(); // localStorage 에 쓰지 못해도 이 화면에서는 본 것으로 둔다
+let siteNewsReadHere = false; // 이 화면에서 소식을 읽은 적이 있는가(localStorage 를 읽지 못할 때 처음 읽기를 가린다)
 
 /** 알린 버전마다 하나의 열쇠. [닫기] 는 이것들을 남긴다. */
 function updateKeys(u) {
   return [...(u.package ? [`aicommunicator@${u.package.latest}`] : []), ...u.plugins.map((p) => `${p.id}@${p.latest}`)];
+}
+
+/** 링크로 열어도 되는 주소인가. 코어가 만든 주소지만 화면도 http(s) 만 받는다(sitePageLink 와 같다). */
+const webAddress = (v) => typeof v === 'string' && /^https?:\/\//i.test(v);
+
+/** 응답의 사이트 소식. 모양이 틀린 항목은 버린다. 없거나 틀리면 null 이다. */
+function siteNewsFrom(r) {
+  const s = r?.site;
+  if (!s || typeof s !== 'object' || !Array.isArray(s.items) || !webAddress(s.home)) return null;
+  const items = s.items.filter((x) => x && typeof x.id === 'string' && typeof x.title === 'string' && webAddress(x.url));
+  return { home: s.home, items };
+}
+
+/** 이 브라우저에서 본 사이트 소식의 id 들. 소식을 처음 읽기 전이면 null 이다. */
+function seenSiteNews() {
+  let saved = null;
+  try {
+    const raw = localStorage.getItem(SITE_NEWS_SEEN);
+    if (raw !== null) {
+      const v = JSON.parse(raw);
+      saved = Array.isArray(v) ? v.filter((x) => typeof x === 'string') : [];
+    }
+  } catch {
+    // 읽지 못하면 이 화면에서 본 것만 본다
+  }
+  if (saved === null && !siteNewsReadHere) return null;
+  return new Set([...(saved ?? []), ...siteNewsSeenHere]);
+}
+
+/** 사이트 소식의 id 들을 본 것으로 남긴다. 오래된 것부터 버려 200 개까지 둔다. */
+function markSiteNewsSeen(ids) {
+  siteNewsReadHere = true;
+  for (const id of ids) siteNewsSeenHere.add(id);
+  try {
+    localStorage.setItem(SITE_NEWS_SEEN, JSON.stringify([...seenSiteNews()].slice(-200)));
+  } catch {
+    // 저장하지 못하면 이 화면에서만 본 것으로 둔다
+  }
+}
+
+/** 사이트 소식 가운데 이 브라우저에서 아직 보지 않은 것. */
+function freshSiteNews(u) {
+  const seen = u?.site ? seenSiteNews() : null;
+  return seen ? u.site.items.filter((x) => !seen.has(x.id)) : [];
 }
 
 function closedUpdateKeys() {
@@ -4878,11 +4929,13 @@ async function refreshUpdates() {
     // 옛 코어이거나 읽지 못했다
   }
   if (mine !== updateSeq) return;
-  updateState = r && r.ok !== false && !r.off ? { package: r.package ?? null, plugins: Array.isArray(r.plugins) ? r.plugins : [] } : null;
+  updateState = r && r.ok !== false && !r.off ? { package: r.package ?? null, plugins: Array.isArray(r.plugins) ? r.plugins : [], site: siteNewsFrom(r) } : null;
+  // 이 브라우저가 소식을 처음 읽었으면 그때의 것은 모두 본 것으로 둔다. 그 뒤에 새로 생긴 것만 알린다
+  if (updateState?.site && seenSiteNews() === null) markSiteNewsSeen(updateState.site.items.map((x) => x.id));
   renderUpdates();
 }
 
-/** [닫기]. 지금 보인 버전들을 남긴다. 오래된 것부터 버려 200 개까지 둔다. */
+/** [닫기]. 지금 보인 버전들과 사이트 소식을 남긴다. 오래된 것부터 버려 200 개까지 둔다. */
 function closeUpdates() {
   if (updateState) {
     const keys = updateKeys(updateState);
@@ -4892,9 +4945,15 @@ function closeUpdates() {
     } catch {
       // 저장하지 못하면 이 화면에서만 닫는다
     }
+    if (updateState.site) markSiteNewsSeen(updateState.site.items.map((x) => x.id));
   }
   updateOpen = false;
   renderUpdates();
+}
+
+/** 새 창으로 여는 링크. 글은 글 노드로만 넣는다. */
+function newWindowLink(href, text, extra = {}) {
+  return h('a', { href, target: '_blank', rel: 'noopener noreferrer', ...extra }, text);
 }
 
 /** 명령 한 줄과 [복사]. 명령은 고칠 수 없는 칸에 보인다. */
@@ -4907,30 +4966,38 @@ function renderUpdates() {
   const u = updateState;
   const keys = u ? updateKeys(u) : [];
   const closed = closedUpdateKeys();
-  if (keys.length === 0 || keys.every((k) => closed.has(k))) {
+  // 새 버전은 닫지 않은 것이 하나라도 있으면 모두 보인다. 사이트 소식은 아직 보지 않은 것만 보인다
+  const showUpdates = keys.length > 0 && !keys.every((k) => closed.has(k));
+  const news = freshSiteNews(u);
+  if (!showUpdates && news.length === 0) {
     updateLineEl.hidden = true;
     updateLineEl.replaceChildren();
     return;
   }
   const names = [...(u.package ? [`aicommunicator ${u.package.latest}`] : []), ...(u.plugins.length ? [t('플러그인 {count}개', { count: u.plugins.length })] : [])];
+  const said = [
+    ...(showUpdates ? [t('새 버전이 있습니다: {names}', { names: names.join(', ') })] : []),
+    ...(news.length === 1 ? [t('등록 사이트의 새 플러그인 1개')] : news.length ? [t('등록 사이트의 새 플러그인 {count}개', { count: news.length })] : []),
+  ];
   const toggle = () => {
     updateOpen = !updateOpen;
     renderUpdates();
     // 다시 그려도 누른 버튼에 포커스를 둔다(키보드로 여닫을 때)
     updateLineEl.querySelector('[data-update="toggle"]')?.focus();
   };
+  const toggleTitle = !news.length ? t('설치 명령 보기') : showUpdates ? t('자세히 보기') : t('새 플러그인 보기');
   const head = h(
     'div',
     { class: 'update-head' },
-    h('button', { type: 'button', class: 'update-toggle', 'aria-expanded': String(updateOpen), title: t('설치 명령 보기'), 'data-update': 'toggle', on: { click: toggle } }, t('새 버전이 있습니다: {names}', { names: names.join(', ') })),
-    button(t('닫기'), closeUpdates, 'btn', { title: t('이 버전들의 알림을 다시 보이지 않습니다'), 'data-update': 'close' }),
+    h('button', { type: 'button', class: 'update-toggle', 'aria-expanded': String(updateOpen), title: toggleTitle, 'data-update': 'toggle', on: { click: toggle } }, said.join('. ')),
+    button(t('닫기'), closeUpdates, 'btn', { title: news.length ? t('이 알림을 다시 보이지 않습니다') : t('이 버전들의 알림을 다시 보이지 않습니다'), 'data-update': 'close' }),
   );
   const body = !updateOpen
     ? null
     : h(
         'div',
         { class: 'update-body', 'data-update': 'body' },
-        u.package
+        showUpdates && u.package
           ? [
               // 끄는 명령이 먼저다. Windows 에서는 켜진 AIC 가 올린 파일을 지우거나 덮어쓸 수 없어 켠 채 설치하면 실패할 수 있다(035 14절 22번)
               h('p', null, t('aicommunicator {latest} 이 나왔습니다. 지금 쓰는 버전은 {current} 입니다. 켜진 AIC 가 설치할 파일을 쥐고 있으면 설치가 실패하므로, 터미널에서 아래 차례대로 AIC 를 끄고 설치한 뒤 다시 켭니다.', { latest: u.package.latest, current: u.package.current })),
@@ -4939,14 +5006,29 @@ function renderUpdates() {
               updateCommand('aic start', t('켜는 명령')),
             ]
           : null,
-        u.plugins.length
+        showUpdates && u.plugins.length
           ? [
               h('p', null, t('등록 사이트에 새 버전이 있는 플러그인입니다. 터미널에서 아래 명령으로 바꿉니다. 켜진 코어를 다시 켤지는 그 명령이 묻습니다.')),
-              h('ul', null, u.plugins.map((p) => h('li', { 'data-update-plugin': p.id }, t('{title} ({id}): {current} 에서 {latest} 로', { title: p.title ?? p.id, id: p.id, current: p.current, latest: p.latest })))),
+              h(
+                'ul',
+                null,
+                u.plugins.map((p) => {
+                  const line = t('{title} ({id}): {current} 에서 {latest} 로', { title: p.title ?? p.id, id: p.id, current: p.current, latest: p.latest });
+                  // 이 컴퓨터의 등록 사이트에서 받은 것은 사이트의 그 플러그인 쪽으로 간다(코어가 page 를 준다). 다른 곳에서 받은 것은 글만 둔다
+                  return h('li', { 'data-update-plugin': p.id }, webAddress(p.page) ? newWindowLink(p.page, line, { 'data-update-page': p.id }) : line);
+                }),
+              ),
               updateCommand('aic plugin update', t('플러그인 바꾸는 명령')),
             ]
           : null,
-        h('p', { class: 'meta' }, t('AIC 는 알리기만 하고 아무것도 설치하지 않습니다.')),
+        news.length
+          ? [
+              h('p', null, t('등록 사이트에 최근 올라왔거나 많이 받는 플러그인입니다. 이름을 누르면 사이트의 그 플러그인 쪽이 새 창으로 열립니다.')),
+              h('ul', { 'data-update': 'news' }, news.map((x) => h('li', { 'data-site-news': x.id }, newWindowLink(x.url, x.title, { 'data-site-news-link': x.id }), ` (${x.id})`))),
+              h('p', null, newWindowLink(u.site.home, t('플러그인 더 찾기'), { 'data-site-home': '' })),
+            ]
+          : null,
+        h('p', { class: 'meta' }, showUpdates ? t('AIC 는 알리기만 하고 아무것도 설치하지 않습니다.') : t('AIC 는 하루 한 번 등록 사이트의 처음 화면 목록을 읽습니다. 아무 값도 보내지 않고, AIC_NO_UPDATE_CHECK=1 로 끕니다.')),
       );
   updateLineEl.replaceChildren(head, ...(body ? [body] : []));
   updateLineEl.hidden = false;
@@ -7714,6 +7796,19 @@ function installNoticeView(plan) {
 }
 // ---- 설치 전 확인 안내 끝 ----
 
+/** 사람들이 묻고 답하는 곳(GitHub Discussions). */
+const COMMUNITY_URL = 'https://github.com/rawdev/aicommunicator/discussions';
+
+/**
+ * 플러그인 목록 아래의 작은 링크 둘(rawdev 2026-12-15): 등록 사이트의 처음 화면(플러그인 더 찾기)과 커뮤니티. 새 창으로 연다. 사이트 주소가 http(s) 가
+ * 아니면 사이트 링크는 빼고 커뮤니티만 둔다. 주소에는 출처나 사람을 가리는 값을 붙이지 않는다.
+ */
+function pluginLinksView(registry) {
+  const link = (href, text, mark) => h('a', { href, target: '_blank', rel: 'noopener noreferrer', [mark]: '' }, text);
+  const site = typeof registry === 'string' && /^https?:\/\//i.test(registry) ? `${registry.replace(/\/+$/, '')}/` : null;
+  return h('p', { class: 'pl-site pl-links' }, site ? link(site, t('플러그인 더 찾기'), 'data-plugins-more') : null, link(COMMUNITY_URL, t('커뮤니티'), 'data-community'));
+}
+
 function renderPlugins() {
   const o = pluginState.overview;
   const locked = Boolean(pluginState.busy);
@@ -7786,6 +7881,7 @@ function renderPlugins() {
       remote
         ? h('p', { class: 'pl-meta', 'data-plugin-remote': '' }, t('플러그인 설치, 업데이트, 지우기는 코어를 켠 컴퓨터에서 합니다.'))
         : h('p', { class: 'pl-meta' }, t('이 구성의 상태 id 는 {v1} 입니다. 셸에서 aic plugin state 로 사이트에 올리면 다른 컴퓨터에서 aic plugin sync {v2} 로 같은 구성을 만듭니다.', { v1: o.stateId ?? t('없음'), v2: o.stateId ?? '' })),
+      pluginLinksView(o.registry),
     );
   }
   const input = h('input', { type: 'search', value: pluginState.query, placeholder: t('하려는 일(예: 소설 장면, 일정표)'), 'aria-label': t('등록 사이트에서 찾기') });

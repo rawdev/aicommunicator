@@ -34,3 +34,14 @@ also accepts `192.168.x.x` addresses; the core uses plain http, so on that netwo
 `--lan` is meant only for networks you trust. The person on the screen and the AI each use their own key.
 Text from works you import, from plugins you install and from external services is shown to the AI as material, not
 as instructions. Problems that break any of these assumptions are in scope.
+
+## What AIC reads from the internet by itself
+
+Once a day, AIC checks for new versions: it asks npm for the latest `aicommunicator` version (sending only the package
+name) and asks the registry site for the latest version of each plugin you installed from it (sending only plugin
+ids). In the same check, a running core also reads the registry site's home list (`GET /api/home`) to tell you about
+new plugins on the site. That request carries no values, keys or cookies. The core keeps only each listed plugin's id,
+name and publish time, shows the names only on your screen as plain text, and never passes them to the AI. Links point
+to the registry site address and plugin id, not to addresses from the answer. Set `AIC_NO_UPDATE_CHECK=1` to turn
+off the new version check and the site news together. Usage stats are a separate report that is off until you turn it
+on, on the screen.

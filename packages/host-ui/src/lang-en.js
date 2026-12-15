@@ -1255,6 +1255,19 @@ globalThis.AIC_LANG_EN = {
   '{title} ({id}): {current} 에서 {latest} 로': '{title} ({id}): {current} to {latest}',
   '플러그인 바꾸는 명령': 'Plugin update command',
   'AIC 는 알리기만 하고 아무것도 설치하지 않습니다.': 'AIC only tells you. It does not install anything.',
+  // 같은 줄의 등록 사이트 소식(rawdev 2026-12-15). 코어가 하루 한 번 GET /api/home 을 읽는다
+  '등록 사이트의 새 플러그인 1개': 'New on the plugin site: 1 plugin',
+  '등록 사이트의 새 플러그인 {count}개': 'New on the plugin site: {count} plugins',
+  '자세히 보기': 'Show details',
+  '새 플러그인 보기': 'Show the new plugins',
+  '이 알림을 다시 보이지 않습니다': 'Do not show this notice again',
+  '등록 사이트에 최근 올라왔거나 많이 받는 플러그인입니다. 이름을 누르면 사이트의 그 플러그인 쪽이 새 창으로 열립니다.':
+    'These plugins were published recently or are downloaded often on the plugin site. Click a name to open its page on the site in a new window.',
+  'AIC 는 하루 한 번 등록 사이트의 처음 화면 목록을 읽습니다. 아무 값도 보내지 않고, AIC_NO_UPDATE_CHECK=1 로 끕니다.':
+    'AIC reads the list on the plugin site home once a day. It sends nothing. Set AIC_NO_UPDATE_CHECK=1 to turn it off.',
+  // 플러그인 목록 아래의 작은 링크 둘
+  '플러그인 더 찾기': 'Find more plugins',
+  '커뮤니티': 'Community',
   // 사용 통계 보내기(registry.md 6절). 처음에 꺼져 있고 사람이 다음 보고의 JSON 을 본 뒤 켠다
   '사용 통계 보내기': 'Send usage stats',
   '사용 통계 보내기: 켜짐': 'Send usage stats: on',

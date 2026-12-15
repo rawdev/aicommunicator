@@ -125,6 +125,8 @@ AIC checks whether npm has a newer `aicommunicator` and whether the registry sit
 
 The check sends only the package name to npm and only the plugin ids to the registry site, the same as `aic plugin list`. Each request gives up after 2 seconds, and a failed check does not stop AIC from starting. The last result is kept in `update-check.json` in the data folder.
 
+Once a day the running core also reads the registry site's front page data (`GET /api/home`, with nothing added to the request) to see which plugins are new there. Only the screen shows them, as one line in the same notice, and [Close] hides the ones you have seen. The AI is not told about them. In the notice, a plugin with a new version links to its page on the site, and the Plugins window has links to find more plugins and to the community. `AIC_NO_UPDATE_CHECK=1` turns off both the version check and this site check.
+
 ## Usage stats
 
 Usage stats are off by default. Turning them on helps the maintainer see which plugins people really use, so AIC and its plugins can be maintained and improved. You turn them on with the [Send usage stats] button in the top bar of the screen. Before anything is turned on, the screen shows you the next report, exactly the JSON that will be sent, and stats are turned on only when you press [Send]. Turning them off is one press of [Turn off] in the same place. While they are off, the first screen after AIC starts shows a small band asking you to turn them on. [Later] hides it until AIC starts again, and [Do not show again] hides it for good. The AI cannot turn usage stats on.

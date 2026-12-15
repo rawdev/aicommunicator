@@ -3,7 +3,7 @@
 // 가짜 npm(AIC_UPDATE_REGISTRY)과 가짜 등록 사이트를 이 프로세스에 켜고, 그 사이트에서 받아 설치한 플러그인(rawdev.tree)이 있는 임시 데이터
 // 폴더로 코어를 켠다(설치 패키지 0.1.0 인 것처럼 currentVersion 을 준다). 화면 위쪽에 알림 한 줄이 보이는지, 누르면 터미널 명령과 [복사] 가
 // 열리고 설치하는 버튼은 없는지, [닫기] 가 그 버전들을 localStorage 에 남겨 다시 열어도 보이지 않는지, 더 새 버전이 나오면 다시 보이는지,
-// 영어 화면과 좁은 창을 본다. Edge 나 Chrome 이 필요하다. 다른 곳에 있으면 AIC_BROWSER 에 경로를 적는다. 포트는 AIC_PORT(기본 4491)와
+// 영어 화면과 좁은 창을 본다. 같은 줄의 사이트 소식(GET /api/home)과 플러그인 창 아래의 링크 둘도 본다. Edge 나 Chrome 이 필요하다. 다른 곳에 있으면 AIC_BROWSER 에 경로를 적는다. 포트는 AIC_PORT(기본 4491)와
 // 그다음 번호(브라우저 조종)를 쓴다. 화면 사진은 AIC_SHOTS 폴더에 남긴다.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -48,7 +48,13 @@ const npmServer = http.createServer((req, res) => {
   res.writeHead(req.url === '/aicommunicator/latest' ? 200 : 404, { 'content-type': 'application/json' });
   res.end(req.url === '/aicommunicator/latest' ? JSON.stringify({ name: 'aicommunicator', version: '0.2.0' }) : '{}');
 });
+// 사이트 소식(GET /api/home, rawdev 2026-12-15). 이 브라우저가 처음 읽은 것은 본 것으로 두므로 처음에는 보이지 않는다
+const SITE_HOME = { popular: [{ id: 'maker.chart', title: 'Chart maker', publishedAt: '2026-11-20T00:00:00.000Z', suspended: null }], official: [], recent: [{ id: 'rawdev.novel', title: 'Novel board', publishedAt: '2026-11-28T00:00:00.000Z', suspended: null }] };
 const siteServer = http.createServer((req, res) => {
+  if (req.url === '/api/home') {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    return void res.end(JSON.stringify(SITE_HOME));
+  }
   if (req.url === '/api/plugins/rawdev.tree') {
     res.writeHead(200, { 'content-type': 'application/json' });
     return void res.end(JSON.stringify({ id: 'rawdev.tree', owner: 'rawdev', createdAt: '2026-11-01T00:00:00.000Z', latest: '9.0.0', versions: [] }));
@@ -217,6 +223,11 @@ try {
     assert.deepEqual(await hostEval(`[...document.querySelectorAll('#updateLine [data-update-command]')].map((x) => x.value)`), ['aic stop', 'npm i -g aicommunicator', 'aic start', 'aic plugin update']);
     assert.ok(await hostEval(`[...document.querySelectorAll('#updateLine [data-update-command]')].every((x) => x.readOnly)`), '명령 칸은 고칠 수 없다');
     assert.equal(await hostEval(`document.querySelector('#updateLine [data-update-plugin="rawdev.tree"]').textContent`), `내 트리 (rawdev.tree): ${tree.version} 에서 9.0.0 로`);
+    // 이 컴퓨터의 등록 사이트에서 받은 플러그인은 사이트의 그 플러그인 쪽으로 새 창에서 간다
+    assert.deepEqual(await hostEval(`(() => { const a = document.querySelector('#updateLine [data-update-page="rawdev.tree"]'); return [a.tagName, a.href, a.target, a.rel]; })()`), ['A', `${siteUrl}/plugins/rawdev.tree`, '_blank', 'noopener noreferrer']);
+    // 처음 읽은 사이트 소식은 본 것으로 두어 보이지 않는다
+    assert.equal(await hostEval(`document.querySelectorAll('#updateLine [data-site-news]').length`), 0);
+    assert.deepEqual(JSON.parse(await hostEval(`localStorage.getItem('aic-site-news-seen')`)), ['rawdev.novel', 'maker.chart']);
     const text = await hostEval(`document.querySelector('#updateLine [data-update="body"]').textContent`);
     assert.match(text, /aicommunicator 0\.2\.0 이 나왔습니다\. 지금 쓰는 버전은 0\.1\.0 입니다/);
     assert.match(text, /AIC 는 알리기만 하고 아무것도 설치하지 않습니다\./);
@@ -273,6 +284,47 @@ try {
     const over = await hostEval(`(() => { const r = document.getElementById('updateLine').getBoundingClientRect(); return { right: r.right, width: innerWidth, scroll: document.documentElement.scrollWidth }; })()`);
     assert.ok(over.right <= over.width + 0.5 && over.scroll <= over.width, JSON.stringify(over));
     await shot('4-좁은창');
+  });
+
+  await step('사이트에 새 플러그인이 생기면 같은 줄에 알리고, 펼치면 이름이 글로만 들어간 새 창 링크다. [닫기] 가 id 를 남긴다', async () => {
+    await send('Emulation.setDeviceMetricsOverride', { width: 1300, height: 900, deviceScaleFactor: 1, mobile: false });
+    // 코어가 하루 한 번 읽어 둔 소식에 새 항목이 생긴 것처럼 파일을 바꾼다. 이름에는 태그처럼 보이는 글을 넣는다
+    const evil = '<img src=x onerror="window.__evil=1">New maker';
+    const file = JSON.parse(fs.readFileSync(updateCheckFile(data), 'utf8'));
+    assert.deepEqual(file.news.items.map((x: { id: string }) => x.id), ['rawdev.novel', 'maker.chart'], '켠 코어가 소식을 읽어 두었다');
+    file.news.items.unshift({ id: 'maker.new', title: evil, publishedAt: '2026-12-15T00:00:00.000Z' });
+    fs.writeFileSync(updateCheckFile(data), JSON.stringify(file));
+    await open();
+    await waitFor(async () => (await lineText()).includes('plugin site'), '소식이 붙은 알림 줄', 10000);
+    assert.equal(await lineText(), 'New version available: aicommunicator 0.3.0, 1 plugin(s). New on the plugin site: 1 plugin');
+    const height = await hostEval(`document.getElementById('updateLine').getBoundingClientRect().height`);
+    assert.ok(height < 40, `닫혀 있을 때는 한 줄이다(${height}px)`);
+    await hostClick('#updateLine [data-update="toggle"]');
+    await waitFor(() => visible('#updateLine [data-site-news="maker.new"]'), '소식 목록');
+    const link = await hostEval(`(() => { const a = document.querySelector('#updateLine [data-site-news-link="maker.new"]'); return { tag: a.tagName, href: a.href, target: a.target, rel: a.rel, text: a.textContent, kids: a.children.length }; })()`);
+    assert.deepEqual(link, { tag: 'A', href: `${siteUrl}/plugins/maker.new`, target: '_blank', rel: 'noopener noreferrer', text: evil, kids: 0 });
+    assert.equal(await hostEval(`document.querySelectorAll('#updateLine img').length`), 0);
+    assert.equal(await hostEval(`window.__evil ?? null`), null);
+    assert.deepEqual(await hostEval(`(() => { const a = document.querySelector('#updateLine [data-site-home]'); return [a.href, a.target, a.textContent]; })()`), [`${siteUrl}/`, '_blank', 'Find more plugins']);
+    await shot('5-사이트소식');
+    await hostClick('#updateLine [data-update="close"]');
+    await waitFor(async () => !(await visible('#updateLine')), '닫힘');
+    assert.deepEqual(JSON.parse(await hostEval(`localStorage.getItem('aic-site-news-seen')`)).sort(), ['maker.chart', 'maker.new', 'rawdev.novel']);
+    await open();
+    await sleep(1500);
+    assert.equal(await visible('#updateLine'), false, '다시 열어도 보이지 않는다');
+  });
+
+  await step('플러그인 창의 목록 아래에 플러그인 더 찾기와 커뮤니티 링크가 있다', async () => {
+    await hostClick('#pluginsOpen');
+    await waitFor(() => visible('#pluginDialog [data-community]'), '커뮤니티 링크', 10000);
+    const links = await hostEval(`[...document.querySelectorAll('#pluginDialog .pl-links a')].map((a) => [a.textContent, a.href, a.target, a.rel])`);
+    assert.deepEqual(links, [
+      ['Find more plugins', `${siteUrl}/`, '_blank', 'noopener noreferrer'],
+      ['Community', 'https://github.com/rawdev/aicommunicator/discussions', '_blank', 'noopener noreferrer'],
+    ]);
+    await hostEval(`document.querySelector('#pluginDialog .pl-links').scrollIntoView({ block: 'center' })`);
+    await shot('6-플러그인창');
   });
 
   await step('화면에 스크립트 오류가 없다', async () => {
