@@ -1,11 +1,13 @@
 // 상태에서 장면을 한 번 정리해 둔다(docs/ko/history/draft_plugin_3d.md 5.2절). record 를 종류마다 모은 body 는 draw.js 의 TD.index 가 받는 모양이자 화면이 받는 JSON 이다.
-// record 마다 칸의 모양을 보는 검사(recordProblem)도 여기 있다. 모양의 mesh 는 새 문맥에서 처음부터 다시 풀어 본다(코드를 돌린 문맥을 믿지 않는다).
+// record 마다 칸의 모양을 보는 검사(recordProblem)도 여기 있다. 새 모양 파일의 점은 새 문맥에서 처음부터 다시 풀어 본다(코드를 돌린 문맥을 믿지 않는다).
 // 호출마다 새로 만들고 전역에 두지 않는다. 모양의 코드는 여기서 돌지 않는다.
+// 모양의 점은 0.1.4 의 다음 버전부터 작업의 파일(모양 파일, file)에 있고 record 에는 그 id 와 글자 수(size)만 둔다(docs/ko/history/draft_3d_shape_files.md 3절). 0.1.4 까지
+// 만든 모양은 점(mesh)이 record 안에 있고, 그대로 읽는다. 새로 쓰는 것은 언제나 파일이다(8절).
 import type { StateSnapshot } from '@aic/plugin-sdk';
 import type { RecordValue } from '@aic/protocol';
 import { TD, type Character, type Clip, type Index, type JointDef, type Key, type Light, type MeshPart, type Model, type Pose, type Prop, type SceneBody, type SceneCamera, type ShapePart, type Shot, type Track, type Vec3, type When } from './draw.js';
 import { COLOR, JOINT_NAME, oneLine, partName, reservedName, SHAPE_LIMITS } from './shape.js';
-import { FILE_ID, LIMIT } from './values.ts';
+import { FILE_ID, LIMIT, q } from './values.ts';
 
 type S = StateSnapshot;
 // record 의 내용. id 는 record 가 가지므로 뺀다
@@ -14,7 +16,15 @@ export type PoseContent = Omit<Pose, 'id'>;
 export interface ClipContent { name: string; length: number; fps: number }
 export type TrackContent = Omit<Track, 'id'> & { clip: string };
 export type PropContent = Omit<Prop, 'id'>;
-export interface ModelContent { name: string; code: string; joints: JointDef[]; parts: ShapePart[]; mesh: MeshPart[]; digest: string }
+/** 모양. 점은 모양 파일(file)에 있고 size 는 그 점의 글자 수다(모든 모양을 합친 한도를 파일 없이 본다). */
+export interface ModelContent { name: string; code: string; joints: JointDef[]; parts: ShapePart[]; file: string; size: number; digest: string }
+/** 0.1.4 까지 만든 모양. 점(mesh)이 record 안에 있다. 읽기만 하고, model.set 과 model.store 가 파일로 옮긴다. */
+export interface InlineModelContent { name: string; code: string; joints: JointDef[]; parts: ShapePart[]; mesh: MeshPart[]; digest: string }
+export type AnyModelContent = ModelContent | InlineModelContent;
+/** 점이 record 안에 있는 옛 모양인가. */
+export const isInline = (c: AnyModelContent): c is InlineModelContent => Array.isArray((c as Partial<InlineModelContent>).mesh);
+/** 점의 글자 수. 모든 모양을 합친 한도(LIMIT.meshes)와 record 의 size 가 이것이다. */
+export const meshSize = (mesh: MeshPart[]) => mesh.reduce((n, m) => n + m.v.length + m.i.length + (m.w?.length ?? 0), 0);
 export type ShotContent = Omit<Shot, 'id'>;
 export interface SceneContent { background: string; floor: boolean; active: When; shots: string[] }
 export type OutputFormat = 'mp4' | 'glb' | 'bvh' | 'html';
@@ -60,10 +70,10 @@ export function buildScene(s: S): Scene {
   const order = [...sc.shots.filter((id) => at.has(id)), ...shots.map((x) => x.id).filter((id) => !sc.shots.includes(id))];
   const tracks = new Map<string, Track[]>();
   for (const { clip, ...t } of listOf<TrackContent>(s, 'track')) { const l = tracks.get(clip); if (l) l.push(t); else tracks.set(clip, [t]); }
-  const models = listOf<ModelContent>(s, 'model');
+  const models = listOf<AnyModelContent>(s, 'model');
   const body: SceneBody = {
     characters: listOf<CharacterContent>(s, 'character'),
-    models: models.map(({ id, name, joints, parts, digest }) => ({ id, name, joints, parts, digest })),
+    models: models.map((m) => ({ id: m.id, name: m.name, joints: m.joints, parts: m.parts, digest: m.digest, ...(isInline(m) ? {} : { file: m.file }) })),
     poses: listOf<PoseContent>(s, 'pose'),
     clips: listOf<ClipContent>(s, 'clip').map((c): Clip => ({ ...c, tracks: tracks.get(c.id) ?? [] })),
     props: listOf<PropContent>(s, 'prop'),
@@ -77,14 +87,25 @@ export function buildScene(s: S): Scene {
   for (const x of body.shots) { starts.set(x.id, TD.rnd(length, 4)); length += x.length; }
   return {
     s, body, order, starts, length: TD.rnd(length, 4),
-    ix: TD.index(body, Object.fromEntries(models.map((m) => [m.id, m.mesh]))),
+    ix: TD.index(body, Object.fromEntries(models.flatMap((m) => { const mesh = meshIn(s, m); return mesh ? [[m.id, mesh]] : []; }))),
     outputs: listOf<OutputContent>(s, 'output'),
     ids: { camera: camera?.id ?? null, light: light?.id ?? null, scene: scene?.id ?? null },
   };
 }
 
-export const codeOf = (m: Scene, modelId: string) => (m.s.records[modelId].content as ModelContent).code;
-export const meshOf = (m: Scene, modelId: string) => (m.s.records[modelId].content as ModelContent).mesh;
+/**
+ * 모양의 점. 옛 모양은 record 의 mesh 이고, 파일에 둔 모양은 코어가 그 파일의 글을 건넨 부름(그림을 그리는 renderOutput 의 svg)에서만 있다. 그 밖의 부름에는
+ * 없다(null). 파일은 만든 요청의 validate 가 이미 보았으므로 여기서는 점의 지문을 다시 재지 않고 형식과 부분의 이름만 맞춘다(draft_3d_shape_files.md 5.2절).
+ */
+function meshIn(s: S, m: AnyModelContent): MeshPart[] | null {
+  if (isInline(m)) return m.mesh;
+  const text = s.files?.[m.file]?.text;
+  return typeof text === 'string' ? TD.fileMesh(text, m) : null;
+}
+
+export const codeOf = (m: Scene, modelId: string) => (m.s.records[modelId].content as AnyModelContent).code;
+/** 옛 모양의 점(record 의 mesh). 파일에 둔 모양이면 null 이다. */
+export const meshOf = (m: Scene, modelId: string) => { const c = m.s.records[modelId].content as AnyModelContent; return isInline(c) ? c.mesh : null; };
 /** 이 클립이 움직이는 캐릭터와 소품. */
 export const movedBy = (c: Clip) => [...new Set(c.tracks.map((t) => t.target.character ?? t.target.prop!))];
 /** 컷이 쓰는 것마다 그것이 움직이는 캐릭터와 소품. */
@@ -139,48 +160,111 @@ function jointsProblem(list: unknown): string {
 }
 
 const LETTERS = /^[A-Za-z0-9+/]*$/;
-/**
- * 모양의 결과를 처음부터 다시 본다: 글자, 번호, 무게, 상자, 삼각형 수, 지문, 한도. 코드는 돌리지 않는다.
- * quick 이면 점은 글자의 종류와 크기만 본다. 그때 빠진 것(점의 차례, 관절 번호)은 그리는 쪽(draw.js 의 modelParts)이 빈 부분으로 다루고, 지문은 화면이 본다.
- */
-function modelProblem(c: Record<string, unknown>, quick: boolean): string {
+const DIGEST = /^[0-9a-f]{16}$/;
+/** 새 모양 파일의 글(이 요청에서 만든 파일, 열쇠는 파일 id). 코어가 validate 의 셋째 인자로 준다. */
+export type NewFiles = Record<string, string>;
+
+/** 이름, 코드, 관절, 부분의 요약. 점이 어디에 있든 같다. 부분의 삼각형 수를 모두 합쳐 한도 안인지도 본다. */
+function shapeProblem(c: Record<string, unknown>): string {
   const L = SHAPE_LIMITS;
   if (!line(c.name)) return 'name';
   if (typeof c.code !== 'string' || c.code.length > L.code) return `code is text of up to ${L.code} characters`;
   const joints = jointsProblem(c.joints);
   if (joints) return joints;
   const names = new Set((c.joints as JointDef[]).map((j) => j[0]));
-  const { parts, mesh } = c as { parts: unknown; mesh: unknown };
-  if (!Array.isArray(parts) || !Array.isArray(mesh) || !parts.length || parts.length > L.parts || parts.length !== mesh.length) return `parts and mesh are lists of the same length, 1 to ${L.parts}`;
+  const { parts } = c as { parts: unknown };
+  if (!Array.isArray(parts) || !parts.length || parts.length > L.parts) return `parts is a list of 1 to ${L.parts}`;
   let triangles = 0;
-  let bytes = 0;
   const seen = new Set<string>();
   for (let i = 0; i < parts.length; i += 1) {
     const p = parts[i] as ShapePart;
     if (!keys(p, ['name', 'color', 'joints', 'triangles', 'box']) || typeof p.name !== 'string' || !partName(p.name) || seen.has(p.name) || !color(p.color) || !refs(p.joints, L.joints) || !p.joints.every((k) => names.has(k)) || (names.size > 0) !== (p.joints.length > 0)) return `part ${i + 1} is not { name, color, joints, triangles, box } with its own name and known joints`;
     seen.add(p.name);
-    const raw = mesh[i] as MeshPart;
-    if (!keys(raw, ['v', 'i'], ['w'])) return `the points of part ${p.name} are not { v, i, w? }`;
-    bytes += String(raw.v).length + String(raw.i).length + String(raw.w ?? '').length;
-    if (bytes > L.bytes) return `the points take more than ${L.bytes} bytes`;
-    if ((p.joints.length > 1) !== (raw.w !== undefined)) return `the weights of part ${p.name} do not match its joints`;
     if (!vec(p.box, 6, -L.size, L.size)) return `the box of part ${p.name} does not match its points`;
-    if (quick) {
-      if (![raw.v, raw.i, raw.w ?? ''].every((x) => typeof x === 'string' && LETTERS.test(x)) || !Number.isInteger(p.triangles) || p.triangles < 1 || p.triangles * 3 > raw.i.length) return `the points of part ${p.name} cannot be read`;
-    } else {
-      const u = TD.measurePart(raw, p.joints.length);
-      if (!u || !u.triangles) return `the points of part ${p.name} cannot be read`;
-      if (u.box.some((x, k) => Math.abs(x - p.box[k]) > 1e-6)) return `the box of part ${p.name} does not match its points`;
-      if (p.triangles !== u.triangles) return `the triangle count of part ${p.name} does not match`;
-    }
+    if (!Number.isInteger(p.triangles) || p.triangles < 1) return `the triangle count of part ${p.name} does not match`;
     triangles += p.triangles;
     if (triangles > L.triangles) return `one shape can have ${L.triangles} triangles`;
   }
-  return (quick ? typeof c.digest === 'string' && /^[0-9a-f]{16}$/.test(c.digest) : c.digest === TD.meshDigest(mesh as MeshPart[])) ? '' : 'the digest does not match the points';
+  return typeof c.digest === 'string' && DIGEST.test(c.digest) ? '' : 'the digest does not match the points';
 }
 
+/**
+ * 점(부분마다 { v, i, w? })을 처음부터 다시 풀어 record 의 부분과 견준다: 글자, 번호, 무게, 상자, 삼각형 수, 지문, 크기. 코드는 돌리지 않는다. where 는 글에 적을 곳이다.
+ * 맞으면 점의 글자 수, 틀리면 까닭의 글이다.
+ */
+function pointsProblem(c: Record<string, unknown>, mesh: unknown[], where: string): number | string {
+  const parts = c.parts as ShapePart[];
+  if (mesh.length !== parts.length) return `the points ${where} have ${mesh.length} parts, and the shape has ${parts.length}`;
+  let bytes = 0;
+  for (let i = 0; i < parts.length; i += 1) {
+    const p = parts[i];
+    const raw = mesh[i] as MeshPart;
+    bytes += String(raw.v).length + String(raw.i).length + String(raw.w ?? '').length;
+    if (bytes > SHAPE_LIMITS.bytes) return `the points take more than ${SHAPE_LIMITS.bytes} bytes`;
+    if ((p.joints.length > 1) !== (raw.w !== undefined)) return `the weights of part ${p.name} do not match its joints`;
+    const u = TD.measurePart(raw, p.joints.length);
+    if (!u || !u.triangles) return `the points of part ${p.name} ${where} cannot be read`;
+    if (u.box.some((x, k) => Math.abs(x - p.box[k]) > 1e-6)) return `the box of part ${p.name} does not match its points`;
+    if (p.triangles !== u.triangles) return `the triangle count of part ${p.name} does not match`;
+  }
+  return c.digest === TD.meshDigest(mesh as MeshPart[]) ? bytes : 'the digest does not match the points';
+}
+
+/**
+ * 파일에 둔 모양. record 는 파일 없이 칸의 모양만 본다(5.2절 2번). 이 요청에서 만든 파일이면(newFiles) 그 글을 풀어 부분, 지문, 크기와 견준다(5.2절 1번).
+ * 이미 있던 파일은 만든 요청에서 보았고 같은 id 는 늘 같은 바이트라 다시 보지 않는다.
+ */
+function storedProblem(c: Record<string, unknown>, newFiles: NewFiles | undefined): string {
+  const shape = shapeProblem(c);
+  if (shape) return shape;
+  if (typeof c.file !== 'string' || !FILE_ID.test(c.file)) return 'file is an id such as file-3';
+  if (!Number.isInteger(c.size) || (c.size as number) < 1 || (c.size as number) > SHAPE_LIMITS.bytes) return `size is the number of characters of the points, 1 to ${SHAPE_LIMITS.bytes}`;
+  const text = newFiles?.[c.file];
+  if (text === undefined) return '';
+  const where = `in ${c.file}`;
+  let f: unknown;
+  try { f = JSON.parse(text); } catch { return `the shape file ${c.file} is not JSON`; }
+  if (!keys(f, ['format', 'digest', 'parts']) || f.format !== TD.MESH_FORMAT || !Array.isArray(f.parts)) return `the shape file ${c.file} is not { format: "${TD.MESH_FORMAT}", digest, parts }`;
+  if (f.digest !== c.digest) return `the digest in ${c.file} is not the digest of the shape`;
+  const parts = c.parts as ShapePart[];
+  for (let i = 0; i < f.parts.length; i += 1) {
+    const raw = f.parts[i] as Record<string, unknown>;
+    if (!keys(raw, ['name', 'v', 'i'], ['w']) || ![raw.v, raw.i, raw.w ?? ''].every((x) => typeof x === 'string')) return `the points of part ${i + 1} ${where} are not { name, v, i, w? }`;
+    if (raw.name !== parts[i]?.name) return `part ${i + 1} ${where} is ${q(String(raw.name).slice(0, 40))}, and the shape has ${parts[i] ? q(parts[i].name) : 'no such part'}`;
+  }
+  const got = pointsProblem(c, f.parts.map(({ v, i, w }: Record<string, unknown>) => (w === undefined ? { v, i } : { v, i, w })), where);
+  if (typeof got === 'string') return got;
+  return got === c.size ? '' : `size is ${c.size}, and the points ${where} have ${got} characters`;
+}
+
+/**
+ * 0.1.4 까지의 모양(점이 record 안에 있음). 새 코드는 이 모양을 쓰지 않으므로 바뀌어 오는 것은 되돌리기, restore, 작업을 들일 때뿐이다. 그래서 점은 글자의 종류와 크기만
+ * 본다. 빠진 것(점의 차례, 관절 번호)은 그리는 쪽(draw.js 의 modelParts)이 빈 부분으로 다루고, 지문은 화면이 본다. model.store 로 옮길 때는 파일로서 모두 본다.
+ */
+function inlineProblem(c: Record<string, unknown>): string {
+  const shape = shapeProblem(c);
+  if (shape) return shape;
+  const parts = c.parts as ShapePart[];
+  const { mesh } = c as { mesh: unknown };
+  if (!Array.isArray(mesh) || parts.length !== mesh.length) return `parts and mesh are lists of the same length, 1 to ${SHAPE_LIMITS.parts}`;
+  let bytes = 0;
+  for (let i = 0; i < parts.length; i += 1) {
+    const p = parts[i];
+    const raw = mesh[i] as MeshPart;
+    if (!keys(raw, ['v', 'i'], ['w'])) return `the points of part ${p.name} are not { v, i, w? }`;
+    bytes += String(raw.v).length + String(raw.i).length + String(raw.w ?? '').length;
+    if (bytes > SHAPE_LIMITS.bytes) return `the points take more than ${SHAPE_LIMITS.bytes} bytes`;
+    if ((p.joints.length > 1) !== (raw.w !== undefined)) return `the weights of part ${p.name} do not match its joints`;
+    if (![raw.v, raw.i, raw.w ?? ''].every((x) => typeof x === 'string' && LETTERS.test(x)) || p.triangles * 3 > raw.i.length) return `the points of part ${p.name} cannot be read`;
+  }
+  return '';
+}
+
+const STORED = ['name', 'code', 'joints', 'parts', 'file', 'size', 'digest'];
+const INLINE = ['name', 'code', 'joints', 'parts', 'mesh', 'digest'];
+
 /** 종류마다의 검사. 맞으면 빈 글, 아니면 무엇이 틀렸는지(칸 이름이나 문장). 다른 record 와의 관계는 logic.ts 의 validate 가 본다. */
-const CHECKS: Record<Type, (c: Record<string, unknown>, quick: boolean) => string> = {
+const CHECKS: Record<Type, (c: Record<string, unknown>, newFiles: NewFiles | undefined) => string> = {
   character: (c) => {
     if (!keys(c, ['name', 'source', 'position', 'rotation', 'proportions', 'scale', 'color', 'hidden'])) return 'fields';
     const man = c.source === 'mannequin';
@@ -211,7 +295,7 @@ const CHECKS: Record<Type, (c: Record<string, unknown>, quick: boolean) => strin
     if (c.parent !== null && c.attach !== null) return 'a prop has a parent or is attached to a joint, not both';
     return !line(c.name) ? 'name' : !place(c.position) ? 'position' : !turn(c.rotation) ? 'rotation' : !vec(c.scale, 3, -1000, 1000) || (c.scale as number[]).includes(0) ? 'scale' : !color(c.color) ? 'color' : typeof c.hidden !== 'boolean' ? 'hidden' : '';
   },
-  model: (c, quick) => (keys(c, ['name', 'code', 'joints', 'parts', 'mesh', 'digest']) ? modelProblem(c, quick) : 'fields'),
+  model: (c, newFiles) => (keys(c, STORED) ? storedProblem(c, newFiles) : keys(c, INLINE) ? inlineProblem(c) : 'fields'),
   shot: (c) => {
     if (!keys(c, ['name', 'action', 'length', 'play', 'camera', 'hide'])) return 'fields';
     if (!num(c.length, 0.01, LIMIT.time)) return 'length';
@@ -236,10 +320,11 @@ const CHECKS: Record<Type, (c: Record<string, unknown>, quick: boolean) => strin
     return !line(c.name) ? 'name' : typeof c.file !== 'string' || !FILE_ID.test(c.file) ? 'file is an id such as file-3' : !FORMATS.includes(c.format as OutputFormat) ? 'format is mp4, glb, bvh or html' : '';
   },
 };
-export function recordProblem(r: RecordValue, quick = false): string {
+/** newFiles 는 이 요청에서 만든 모양 파일의 글이다(파일 id 마다). 그 파일을 가리키는 모양은 점까지 본다. */
+export function recordProblem(r: RecordValue, newFiles?: NewFiles): string {
   if (!TYPES.includes(r.type as Type)) return `there is no record type ${r.type}`;
   if (!obj(r.content)) return 'the content is not an object';
-  const what = CHECKS[r.type as Type](r.content, quick);
+  const what = CHECKS[r.type as Type](r.content, newFiles);
   // 칸 이름만 돌려준 것은 문장으로 만든다
   return what === 'fields' ? 'it has an unknown field, or one is missing' : /^\w+( or \w+)*$/.test(what) ? `its ${what} is wrong` : what;
 }

@@ -3,14 +3,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
-import { pluginSnapshot } from '../../../packages/core/src/index.ts';
 import { toBvh } from './bvh.js';
 import { TD, type Character, type Clip, type Index, type Key, type Prop, type SceneBody, type Shot, type Vec3, type When } from './draw.js';
 import { spec } from './glb-spec.ts';
 import { toGlb } from './gltf.js';
 import { buildScene } from './model.ts';
 import { fileName } from './rig.js';
-import { harbour, SNAIL } from './scenes.ts';
+import { drawSnap, harbour, SNAIL } from './scenes.ts';
 
 type Any = any;
 // assert.ok 는 글을 주지 않고 실패하면 소스를 다시 읽어 글을 만드는데, 시험 파일이 한 줄로 바뀌어 도는 여기서는 몇 분이 걸린다. 그래서 늘 글을 준다
@@ -24,7 +23,8 @@ const { BVHLoader } = await load('three/addons/loaders/BVHLoader.js');
 // --- 장면 ---
 const made = await harbour(0, 12);
 await made.send([{ op: 'model.add', as: '$snail', input: { name: 'Snail', code: SNAIL } }]);
-const port = buildScene(pluginSnapshot(await made.w.tx((t) => made.w.engine.history.view(t, made.w.ai.participant)), 'p1'));
+// 화면처럼 모양 파일의 점을 읽은 상태다
+const port = buildScene(await drawSnap(made.w));
 const { monster: MONSTER_ID, snail: SNAIL_ID } = made.ids;
 
 const man = (id: string, extra: Partial<Character> = {}): Character => ({ id, name: `Man ${id}`, source: 'mannequin', position: [0, 0, 0], rotation: [0, 0, 0], proportions: TD.proportionsOf(), scale: 1, color: '#b9c2cc', hidden: false, ...extra });

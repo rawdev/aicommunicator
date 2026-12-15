@@ -1,5 +1,6 @@
 // AI 가 읽는 글(docs/ko/history/draft_plugin_3d.md 8절): 컷 목록, 관절의 실제 위치, 관계(바닥, 파고듦, 범위, 손과 소품의 거리).
-// 모양의 점(mesh)은 글에도 json 에도 넣지 않는다. 화면은 범위 `mesh:m1` 로 따로 받는다(logic.ts 의 project). 모양의 코드는 read_content 로 읽는다.
+// 모양의 점(mesh)은 글에도 json 에도 넣지 않는다. 화면은 모양 파일을 readFile 로 읽고, 옛 모양(점이 record 안에 있음)은 범위 `mesh:m1` 로 따로 받는다(logic.ts 의
+// project). 모양의 코드는 read_content 로 읽는다. 손과 파일에 둔 모양의 거리는 부분의 상자로 잰다(draw.js 의 nearestOn).
 import { TD, type Character, type Clip, type Key, type Prop, type World } from './draw.js';
 import { activeOf, codeOf, movedBy, nameOf, playMoves, wordKey, type Output, type Scene } from './model.ts';
 import { attachText, eyeText, fmt, lensText, many, pt, q, Reject, sec, some, turnText, whenText } from './values.ts';
@@ -213,13 +214,15 @@ export const linesOf = (m: Scene, id: string) => codeOf(m, id).split('\n').lengt
 function modelLine(m: Scene, id: string, star: Star): string {
   const x = m.ix.models.get(id)!;
   const used = usersOf(m, id);
-  return `- ${id}${star(id)} ${q(x.name)} ${x.joints.length ? many(x.joints.length, 'joint') : 'no joints'}, ${many(x.parts.length, 'part')} (${some(x.parts.map((p) => p.name), 8)}), ${many(x.parts.reduce((s, p) => s + p.triangles, 0), 'triangle')}, ${boxText(TD.unionBox(x.parts.map((p) => p.box))!)}, code ${many(linesOf(m, id), 'line')}, ${used.length ? `used by ${some(used, 8)}` : 'not used yet'}`;
+  // 점이 record 안에 있는 옛 모양만 적는다. AI 가 model.store 로 옮길 것을 알게 한다
+  return `- ${id}${star(id)} ${q(x.name)} ${x.joints.length ? many(x.joints.length, 'joint') : 'no joints'}, ${many(x.parts.length, 'part')} (${some(x.parts.map((p) => p.name), 8)}), ${many(x.parts.reduce((s, p) => s + p.triangles, 0), 'triangle')}, ${boxText(TD.unionBox(x.parts.map((p) => p.box))!)}, code ${many(linesOf(m, id), 'line')}, ${used.length ? `used by ${some(used, 8)}` : 'not used yet'}${x.file === undefined ? ', points still in the work data (model.store moves them to a file)' : ''}`;
 }
 function modelLines(m: Scene, id: string, star: Star): string[] {
   const x = m.ix.models.get(id)!;
   return [modelLine(m, id, star),
     ...(x.joints.length ? ['  Joints (parent, place):', ...x.joints.map(([k, p, at]) => `  - ${k} (${p ?? 'root'}) ${pt(at)}`)] : []),
     '  Parts:', ...x.parts.map((p) => `  - ${p.name} ${p.color} ${many(p.triangles, 'triangle')}, ${boxText(p.box)}${p.joints.length ? `, follows ${p.joints.join(', ')}` : ''}`),
+    ...(x.file !== undefined ? [`  Points: in the work file ${x.file}.`] : []),
     `  Read the code with read_content and the view {"model":"${id}"}.`];
 }
 function outputLine(m: Scene, x: Output, star: Star): string {

@@ -12,6 +12,7 @@ import { WorkFiles } from '../../../packages/core/src/files/files.ts';
 import { fail, ok, runner, world, type World } from '../../../tests/conformance/helpers.ts';
 import { TD, type Vec3 } from './draw.js';
 import { pluginDir, storyboard } from './load.ts';
+import { inlineModel, shapeFileText } from './scenes.ts';
 import { SELECTION } from './pick.ts';
 import { SHAPE_LIMITS } from './shape.js';
 import { LIMIT } from './values.ts';
@@ -111,7 +112,11 @@ test('빈 작업: 카메라, 빛, 장면이 하나씩 있고 컷은 없다', asy
 
 test('describe 의 조작 예가 모두 그대로 되고, 같은 요청은 같은 결과다', async () => {
   const w = await scene();
-  for (const [data, name] of [['one', 'a.txt'], ['two', 'b.txt'], [MP4, 'first.mp4']] as const) await addFile(w, data, name);
+  // file-1 은 램프의 모양 파일이다(model.add 가 만든다). 예가 쓰는 file-3 이 MP4 가 되게 둘을 더 넣는다
+  assert.equal((await get(w, 'm1'))!.file, 'file-1');
+  for (const [data, name] of [['one', 'a.txt'], [MP4, 'first.mp4']] as const) await addFile(w, data, name);
+  // model.store 의 예는 옛 모양(점이 record 안에 있음)을 옮긴다
+  await inlineModel(w, 'm1');
   ok(await send(w, [{ op: 'output.add', input: { file: 'file-3', format: 'mp4' } }]));
   // key.remove 의 예는 0.8초에 있는 머리의 키를 뺀다
   const s = await (async () => {
@@ -127,7 +132,11 @@ test('describe 의 조작 예가 모두 그대로 되고, 같은 요청은 같�
   }
   // 엔진을 지나서도 된다(검사와 참조까지). 하나씩 따로 된 작업이 아니므로 지우는 것은 뒤에 한다
   const ops = call('describe', []).operations.map((o: Any) => o.example) as Any[];
-  for (const e of ops.filter((x) => !/remove$/.test(x.op))) ok(await send(w, [e as OperationStep]));
+  for (const e of ops.filter((x) => !/remove$/.test(x.op))) {
+    // 앞의 model.set 이 m1 을 이미 파일로 옮겼다
+    if (e.op === 'model.store') await inlineModel(w, 'm1');
+    ok(await send(w, [e as OperationStep]));
+  }
 });
 
 test('character: 마네킹과 모양, 비율과 크기, 바꾸기, 거절', async () => {
@@ -369,7 +378,7 @@ test('camera, light, scene, output: 바꾸기와 거절', async () => {
   await no(w, 'scene.set', { floor: 'yes' }, /true or false/);
   await no(w, 'scene.set', { active: { shot: 's9' } }, /Cannot find s9/, 'TARGET_NOT_FOUND');
   await no(w, 'output.add', { file: 'first.mp4' }, /such as file-3/);
-  await no(w, 'output.add', { file: 'file-1' }, /no file file-1 in this work/, 'TARGET_NOT_FOUND');
+  await no(w, 'output.add', { file: 'file-9' }, /no file file-9 in this work/, 'TARGET_NOT_FOUND');
   const f = await addFile(w, MP4, 'first cut.mp4');
   const txt = await addFile(w, 'hello', 'notes.txt');
   await no(w, 'output.add', { file: txt, format: 'mp4' }, /is not a mp4 file/);
@@ -455,7 +464,9 @@ test('검사: 조작을 거치지 않고 들어온 틀린 record 를 모두 막�
     ['ps1', (c) => { c.joints.tail = [0, 0, 1]; }, /joint tail/], ['ps1', (c) => { c.character = 'c7'; }, /does not exist/],
     ['s1', (c) => { c.play = [{ pose: 'ps1' }, { pose: 'ps2' }]; }, /both ps1 and ps2 move c1/], ['s1', (c) => { c.camera[0].t = 9; }, /camera|end/], ['s1', (c) => { c.length = -1; }, /length/],
     [track, (c) => { c.keys = [[5, 0, 0, 0]]; }, /after the end/], [track, (c) => { c.keys.reverse(); }, /keys/], [track, (c) => { c.target = { prop: 'pr9' }; }, /does not exist/],
-    ['m1', (c) => { c.mesh[0].i = '!!'; }, /mesh|points/], ['m1', (c) => { c.digest = 'x'; }, /digest/], ['m1', (c) => { c.parts[0].triangles = 5; }, /triangle count/], ['m1', (c) => { c.mesh[0].v = 'A'.repeat(700000); }, /./],
+    // 파일에 둔 모양은 파일 없이 칸의 모양만 본다(새 파일은 아래에서 본다)
+    ['m1', (c) => { c.digest = 'x'; }, /digest/], ['m1', (c) => { c.file = 'shape.json'; }, /file is an id/], ['m1', (c) => { c.size = 0; }, /size is the number/],
+    ['m1', (c) => { c.parts[0].triangles = 0; }, /triangle count/], ['m1', (c) => { c.mesh = []; }, /./], ['m1', (c) => { delete c.size; }, /./],
   ];
   for (const [id, change, want] of cases) {
     const v = broken(id, change);
@@ -463,23 +474,81 @@ test('검사: 조작을 거치지 않고 들어온 틀린 record 를 모두 막�
     assert.match(v.map((x) => x.message).join('\n'), want);
   }
   assert.deepEqual(broken('c1', () => undefined), []);
-  // 모양 하나하나는 맞아도 모두 합친 크기가 한도를 넘으면 막는다
-  const heavy = (size: number) => { const m = { ...s.records.m1, id: 'm50', content: { ...(s.records.m1.content as Any), mesh: [{ v: 'A'.repeat(size), i: 'A' }] } }; return (call('validate', [{ ...s, records: { ...s.records, m50: m } }, ['c1']]) as Array<{ code: string; message: string }>).filter((x) => x.code === 'shapes_too_big').map((x) => x.message); };
-  // 모양이 많이 바뀌면(작업을 들일 때) 앞의 1,000,000 자만 점까지 보고, 뒤의 것은 글자와 크기만 본다. 그래서 2초 안에 끝난다
-  const many = (n: number, change: (c: Any) => void) => {
-    const records = { ...s.records };
-    for (let i = 0; i < n; i += 1) records[`m${60 + i}`] = { ...s.records.m1, id: `m${60 + i}`, content: structuredClone(ground) };
-    change((records[`m${59 + n}`] as Any).content);
-    return (call('validate', [{ ...s, records }, Object.keys(records)]) as Array<{ message: string }>).map((x) => x.message).join();
-  };
-  // 시험 장면의 모양은 작아서 모양의 수(50)가 먼저 걸린다. 14만 자쯤 되는 땅을 만들어 복제한다
-  const ground = (call('plan', [s, { op: 'model.add', input: { code: 'part("g", "#667755"); grid((u, v) => [u * 20, Math.sin(u * 37) * Math.cos(v * 29), v * 20], 100, 100);' } }, { tempNames: [], stepIndex: 0 }]) as Any).changes[0].after;
-  const size = ground.mesh.reduce((n: number, m: Any) => n + m.v.length + m.i.length + (m.w?.length ?? 0), 0);
-  const late = Math.ceil(LIMIT.closeLook / size) + 2;
-  assert.match(many(late, (c) => { c.mesh[0].i = '!!'; }), /cannot be read/, '글자가 틀리면 뒤의 것도 막는다');
-  assert.match(many(late, (c) => { c.digest = 'x'; }), /digest/);
-  assert.equal(many(late, (c) => { c.parts[0].box[0] -= 0.5; }), '', '뒤의 것은 상자를 점과 맞추어 보지 않는다');
-  assert.match(many(2, (c) => { c.parts[0].box[0] -= 0.5; }), /box of part/, '앞의 것은 맞추어 본다');
+  assert.deepEqual(broken('m1', () => undefined), []);
+  // 모양 하나하나는 맞아도 모두 합친 크기(size)가 한도를 넘으면 막는다
+  const heavy = (size: number) => { const m = { ...s.records.m1, id: 'm50', content: { ...(s.records.m1.content as Any), size } }; return (call('validate', [{ ...s, records: { ...s.records, m50: m } }, ['c1']]) as Array<{ code: string; message: string }>).filter((x) => x.code === 'shapes_too_big').map((x) => x.message); };
   assert.deepEqual(heavy(4800000), []);
   assert.match(heavy(5000000).join(), /one storyboard can have 5,000,000\. Use fewer segments or remove shapes/);
+});
+
+test('검사: 이 요청에서 만든 모양 파일은 글을 풀어 부분, 점, 지문, 크기와 견주고, 옛 모양은 글자와 크기만 본다', async () => {
+  const w = await scene();
+  const s = await snap(w);
+  const good = await shapeFileText(w, 'file-1');
+  // 코어가 validate 에 건네는 셋째 값(파일 id 마다 글)
+  const check = (change: (c: Any) => void, text: string | null = good, id = 'm1') => {
+    const c = structuredClone(s.records[id].content) as Any;
+    change(c);
+    return (call('validate', [{ ...s, records: { ...s.records, [id]: { ...s.records[id], content: c } } }, [id], ...(text === null ? [] : [{ [c.file ?? 'file-1']: text }])]) as Array<{ message: string }>).map((x) => x.message).join('\n');
+  };
+  const file = (change: (f: Any) => void) => { const f = JSON.parse(good); change(f); return JSON.stringify(f); };
+  assert.equal(check(() => undefined), '');
+  for (const [text, change, want] of [
+    ['{"format":', () => undefined, /the shape file file-1 is not JSON/],
+    [file((f) => { f.format = 'other/mesh-9'; }), () => undefined, /is not \{ format: "rawdev\.threejs-storyboard\/mesh-1", digest, parts \}/],
+    [file((f) => { f.extra = 1; }), () => undefined, /is not \{ format/],
+    [file((f) => { f.digest = '0000000000000000'; }), () => undefined, /the digest in file-1 is not the digest of the shape/],
+    [file((f) => { f.parts[0].name = 'lamp'; }), () => undefined, /part 1 in file-1 is "lamp", and the shape has "pole"/],
+    [file((f) => { f.parts[0].i = '!!'; }), () => undefined, /the points of part pole in file-1 cannot be read/],
+    [file((f) => { f.parts[0].v = 7; }), () => undefined, /are not \{ name, v, i, w\? \}/],
+    [file((f) => { f.parts.pop(); }), () => undefined, /have 1 parts, and the shape has 2/],
+    [good, (c: Any) => { c.parts[0].triangles += 1; }, /the triangle count of part pole does not match/],
+    [good, (c: Any) => { c.parts[1].box[0] -= 0.5; }, /the box of part light does not match its points/],
+    [good, (c: Any) => { c.size += 1; }, /size is \d+, and the points in file-1 have \d+ characters/],
+    [good, (c: Any) => { c.digest = 'aaaaaaaaaaaaaaaa'; }, /the digest in file-1 is not the digest of the shape/],
+  ] as Array<[string, (c: Any) => void, RegExp]>) assert.match(check(change, text), want, `${text.slice(0, 60)} ${change}`);
+  // 파일 안의 지문은 맞아도 점이 지문과 다르면 막는다
+  assert.match(check((c) => { c.digest = 'aaaaaaaaaaaaaaaa'; }, file((f) => { f.digest = 'aaaaaaaaaaaaaaaa'; })), /the digest does not match the points/);
+  // 이 요청에서 만들지 않은 파일(이미 있던 것, 되돌리기)은 다시 풀지 않는다
+  assert.equal(check((c) => { c.size += 1; }, null), '');
+  // 옛 모양: 점의 글자와 크기, 무게만 본다. 상자를 점과 맞추어 보지는 않는다(만들 때 보았고, 화면은 지문을 본다)
+  await inlineModel(w, 'm1');
+  const o = await snap(w);
+  const old = (change: (c: Any) => void) => { const c = structuredClone(o.records.m1.content) as Any; change(c); return (call('validate', [{ ...o, records: { ...o.records, m1: { ...o.records.m1, content: c } } }, ['m1']]) as Array<{ message: string }>).map((x) => x.message).join(); };
+  assert.equal(old(() => undefined), '');
+  assert.match(old((c) => { c.mesh[0].i = '!!'; }), /the points of part pole cannot be read/);
+  assert.match(old((c) => { c.mesh[0].w = 'AAAA'; }), /weights of part pole/);
+  assert.match(old((c) => { c.mesh.pop(); }), /parts and mesh are lists of the same length/);
+  assert.match(old((c) => { c.digest = 'x'; }), /digest/);
+  assert.match(old((c) => { c.file = 'file-1'; }), /./, 'mesh 와 file 을 함께 둘 수 없다');
+  assert.equal(old((c) => { c.parts[0].box[0] -= 0.5; }), '');
+});
+
+test('검사: 모양이 많아도(점 4,900,000자쯤) 파일에 둔 모양은 점을 풀지 않아 빠르고, 새 파일만 푼다', async (t) => {
+  const w = await scene();
+  const s = await snap(w);
+  // 14만 자쯤 되는 땅을 만들어 복제한다. 파일의 이름은 코어가 바꾸므로 여기서는 file-50 부터 둔다
+  const made = call('plan', [s, { op: 'model.add', input: { code: 'part("g", "#667755"); grid((u, v) => [u * 20, Math.sin(u * 37) * Math.cos(v * 29), v * 20], 100, 100);' } }, { tempNames: [], stepIndex: 0 }]) as Any;
+  assert.deepEqual([made.files.length, made.changes[0].after.file, made.files[0].name], [1, '$shape0', '$shape0']);
+  const records = { ...s.records };
+  const n = Math.floor(4_900_000 / made.changes[0].after.size);
+  for (let i = 0; i < n; i += 1) records[`m${60 + i}`] = { ...s.records.m1, id: `m${60 + i}`, content: { ...made.changes[0].after, file: `file-${50 + i}` } };
+  const timed = (args: unknown[]) => { const a = performance.now(); const out = call('validate', args); return { out, ms: performance.now() - a }; };
+  // 작업을 들이거나 합칠 때처럼 모두 바뀌었어도 파일이 없으면 칸만 본다
+  const all = timed([{ ...s, records }, Object.keys(records)]);
+  // 모양 하나를 만든 요청: 그 파일 하나를 푼다
+  const one = timed([{ ...s, records }, ['m60'], { 'file-50': made.files[0].text }]);
+  assert.deepEqual([all.out, one.out], [[], []]);
+  t.diagnostic(`모양 ${n}개(점 ${n * made.changes[0].after.size}자): 파일 없이 모두 ${all.ms.toFixed(0)} ms, 새 파일 하나 ${one.ms.toFixed(0)} ms`);
+  assert.ok(all.ms < 1000 && one.ms < 1000, `${all.ms} ${one.ms}`);
+  // 한 요청에서 큰 모양을 여럿 만들면 그만큼 푼다. 몇 개까지 2초 안에 드는지 적어 둔다(한도에 걸리면 그 요청은 거절되고 아무것도 바뀌지 않는다)
+  for (const k of [5, 10, 20]) {
+    const ids = Array.from({ length: k }, (_, i) => `m${60 + i}`);
+    try {
+      const r = timed([{ ...s, records }, ids, Object.fromEntries(ids.map((_, i) => [`file-${50 + i}`, made.files[0].text]))]);
+      t.diagnostic(`새 모양 파일 ${k}개(점 ${k * made.changes[0].after.size}자): ${r.ms.toFixed(0)} ms`);
+    } catch (e) {
+      t.diagnostic(`새 모양 파일 ${k}개: ${(e as Error).message}`);
+    }
+  }
 });

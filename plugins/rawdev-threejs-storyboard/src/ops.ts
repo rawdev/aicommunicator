@@ -1,13 +1,13 @@
 // 3D 스토리보드의 조작(docs/ko/history/draft_plugin_3d.md 6절). 조작마다 입력을 엄격하게 보고, 틀리면 AI 가 고칠 수 있게 받는 값을 적어 거절한다.
 // AI 가 적게 쓰도록 바꿀 칸만 받는다. 요약에는 바뀐 손발의 위치와 이상해 보이는 것(범위, 바닥, 파고듦, 빈 그림)을 적어, 그림을 보기 전에 숫자로 확인하게 한다.
-// 모양의 코드는 model.add 와 model.set 에서만 돈다(shape.js).
-import { TD, type Attach, type Proportions, type Target, type Vec3, type When, type World } from './draw.js';
+// 모양의 코드는 model.add 와 model.set 에서만 돈다(shape.js). 그 점은 plan 의 답과 함께 모양 파일로 만든다(model.store 는 옛 모양의 점을 파일로 옮긴다).
+import { TD, type Attach, type MeshPart, type Proportions, type ShapePart, type Target, type Vec3, type When, type World } from './draw.js';
 import { clipTime, cameraKeysInput, cutCamera, detach, dropFromShots, dropJoints, Edit, hideInput, idsInput, jointInput, jointsInput, jointsOf, keepTurned, keyNotes, need, placeOf, playInput, putKey, report, rootInput, rootOf, sceneOf, setOnly, shotReport, tracksOf, usedJoints, whenInput, type Handler, type KeyNotes, type Out, type Work } from './edit.ts';
-import { buildScene, codeOf, FORMATS, nameOf, SHAPE_FIELDS, SHAPES, wordKey, type CharacterContent, type ClipContent, type ModelContent, type OutputContent, type OutputFormat, type OutputOf, type PoseContent, type PropContent, type Scene, type ShotContent, type TrackContent, type Type } from './model.ts';
+import { buildScene, codeOf, FORMATS, isInline, meshSize, nameOf, SHAPE_FIELDS, SHAPES, wordKey, type AnyModelContent, type CharacterContent, type ClipContent, type ModelContent, type OutputContent, type OutputFormat, type OutputOf, type PoseContent, type PropContent, type Scene, type ShotContent, type TrackContent, type Type } from './model.ts';
 import { boxText, label, usersOf } from './read.ts';
 import { buildShape, SHAPE_LIMITS, ShapeError, type Shape } from './shape.js';
 import { actionInput, anglesInput, boolInput, cameraInput, colorInput, easeInput, eyeText, FILE_ID, fmt, got, isObject, LIMIT, many, nameInput, numInput, onlyKeys, pointInput, pt, q, Reject, scaleInput, sec, sizeInput, some, timeInput, turnText, whenText } from './values.ts';
-import type { CallContext, StateSnapshot } from '@aic/plugin-sdk';
+import type { CallContext, PlanFile, StateSnapshot } from '@aic/plugin-sdk';
 
 const bad = (message: string) => new Reject('INVALID_INPUT', message);
 /** 바꿀 칸이 하나도 없으면 거절한다. */
@@ -122,6 +122,14 @@ function build(code: string): Shape {
     if (e instanceof ShapeError) throw bad(`${e.message}. Nothing was changed`);
     throw e;
   }
+}
+/**
+ * 파일에 둔 모양의 record. 점은 모양 파일로 plan 의 답과 함께 만들고(w.file), record 에는 그 임시 이름(코어가 파일 id 로 바꾼다)과 점의 글자 수를 둔다.
+ * fileName 은 사람이 작업의 파일 목록에서 알아보게 짓는다(docs/ko/history/draft_3d_shape_files.md 10절 10번). 코어는 경로의 마지막 조각만 쓰므로 / 와 \ 는 빈칸으로 바꾼다.
+ */
+function stored(w: Work, c: Pick<ModelContent, 'name' | 'code' | 'joints' | 'parts'>, mesh: MeshPart[], digest: string, fileName: string): ModelContent {
+  const file = w.file(TD.meshFile(mesh, c.parts, digest), fileName.replace(/[\\/]+/g, ' '));
+  return { name: c.name, code: c.code, joints: c.joints, parts: c.parts, file, size: meshSize(mesh), digest };
 }
 function codeInput(v: unknown): string {
   if (typeof v !== 'string' || !v.trim()) throw bad(`code is JavaScript text that makes the shape with part(...), box(...), ball(...) and so on. Got: ${got(v)}`);
@@ -380,8 +388,8 @@ export const OPERATIONS: Record<string, Handler> = {
     const name = w.input.name === undefined ? freeName('Shape', w.m.body.models.map((x) => x.name)) : nameInput(w.input.name, 'name', w.ctx);
     const code = codeInput(w.input.code);
     const x = build(code);
-    const c: ModelContent = { name, code, joints: x.joints, parts: x.parts, mesh: x.mesh, digest: x.digest };
-    w.e.add(w.fresh(0), 'model', c);
+    // 새 모양의 id 는 코어가 정하므로 파일 이름에는 모양의 이름만 적는다
+    w.e.add(w.fresh(0), 'model', stored(w, { name, code, joints: x.joints, parts: x.parts }, x.mesh, x.digest, `shape ${name}`));
     return `Made the shape ${q(name)}: ${shapeText(x)}. Put it in the scene with ${x.joints.length ? 'character.add { source: { model } }' : 'prop.add { shape: "model", model }'}`;
   },
   'model.set': (w) => {
@@ -390,9 +398,14 @@ export const OPERATIONS: Record<string, Handler> = {
     const { id } = need(w.s, i.id, 'model', 'id');
     needChange(i, 'model.set');
     if (i.code !== undefined && i.replace !== undefined) throw bad('Give code (all of it) or replace (a few places), not both');
-    const was = w.e.get<ModelContent>(id);
+    const was = w.e.get<AnyModelContent>(id);
     const name = i.name === undefined ? was.name : nameInput(i.name, 'name', w.ctx);
-    if (i.code === undefined && i.replace === undefined) { w.e.set(id, { ...was, name }); return `Renamed ${id} to ${q(name)}`; }
+    if (i.code === undefined && i.replace === undefined) {
+      // 점이 record 안에 있는 옛 모양은 이름만 바꿔도 파일로 옮긴다(draft_3d_shape_files.md 8절 3번). 코드는 돌리지 않는다
+      if (isInline(was)) { w.e.set(id, stored(w, { name, code: was.code, joints: was.joints, parts: was.parts }, was.mesh, was.digest, `shape ${id} ${name}`)); return `Renamed ${id} to ${q(name)}, and moved its points to a work file`; }
+      w.e.set(id, { ...was, name });
+      return `Renamed ${id} to ${q(name)}`;
+    }
     const code = i.code !== undefined ? codeInput(i.code) : replaced(codeOf(w.m, id), i.replace);
     const users = w.m.body.characters.filter((c) => c.source !== 'mannequin' && c.source.model === id);
     const used = new Map(users.map((c) => [c.id, usedJoints(w.m, c.id)]));
@@ -401,11 +414,25 @@ export const OPERATIONS: Record<string, Handler> = {
     if (users.length && !keys.size) throw bad(`The new code has no joints, but ${users.map((c) => c.id).join(', ')} uses ${id} as a character. Keep the joints, or remove the character first. Nothing was changed`);
     const lost = [...used].flatMap(([c, all]) => [...all].filter(([k]) => !keys.has(k)).map(([k, where]) => `${c} ${k} (${where.join(', ')})`));
     if (lost.length) throw bad(`The new code has no longer these joints, but they are used: ${some(lost, 12)}. Keep their names, or remove those values first. Nothing was changed`);
-    w.e.set(id, { name, code, joints: x.joints, parts: x.parts, mesh: x.mesh, digest: x.digest });
-    const old = new Map(was.parts.map((p, n) => [p.name, `${p.color} ${was.mesh[n].v} ${was.mesh[n].i}`]));
-    const diff = x.parts.filter((p, n) => old.get(p.name) !== `${p.color} ${x.mesh[n].v} ${x.mesh[n].i}`).map((p) => p.name);
+    w.e.set(id, stored(w, { name, code, joints: x.joints, parts: x.parts }, x.mesh, x.digest, `shape ${id} ${name}`));
+    // 옛 모양은 점을 견준다. 파일에 둔 모양은 plan 에 점이 오지 않으므로 색, 삼각형 수, 상자로 견준다
+    const before = isInline(was) ? was.mesh : null;
+    const sign = (p: ShapePart, mesh: MeshPart[] | null, n: number) => (mesh ? `${p.color} ${mesh[n].v} ${mesh[n].i}` : `${p.color} ${p.triangles} ${p.box.join(' ')}`);
+    const old = new Map(was.parts.map((p, n) => [p.name, sign(p, before, n)]));
+    const diff = x.parts.filter((p, n) => old.get(p.name) !== sign(p, before && x.mesh, n)).map((p) => p.name);
     const away = was.parts.filter((p) => !x.parts.some((y) => y.name === p.name)).map((p) => p.name);
     return `Changed the shape ${id} ${q(name)}. Parts that are new or different: ${some(diff, 12) || 'none'}${away.length ? `, gone: ${some(away, 12)}` : ''}. Now ${shapeText(x)}`;
+  },
+  'model.store': (w) => {
+    onlyKeys(w.input, ['id'], 'model.store');
+    const { id } = need(w.s, w.input.id, 'model', 'id');
+    const was = w.e.get<AnyModelContent>(id);
+    const left = (but: string) => w.m.body.models.filter((x) => x.file === undefined && x.id !== but).map((x) => x.id);
+    if (!isInline(was)) { const rest = left(id); throw new Reject('INVALID_STATE', `${id} already keeps its points in ${was.file}. ${rest.length ? `Shapes that still keep their points in the work data: ${some(rest, 20)}` : 'Every shape keeps its points in a file'}`); }
+    const c = stored(w, { name: was.name, code: was.code, joints: was.joints, parts: was.parts }, was.mesh, was.digest, `shape ${id} ${was.name}`);
+    w.e.set(id, c);
+    const rest = left(id);
+    return `Moved the points of ${label(w.m, id)} (${many(c.size, 'character')}) to a work file. ${rest.length ? `Still in the work data: ${some(rest, 20)}` : 'Every shape keeps its points in a file now'}`;
   },
   'model.remove': (w) => {
     const ids = idsInput(w, 'model');
@@ -673,6 +700,14 @@ export function operate(s: StateSnapshot, op: { op: string; as?: string; input?:
   if (!isObject(input)) throw bad('input is an object');
   let n = 0;
   const e = new Edit(s);
-  const summary = handler({ s, m: buildScene(s), e, input, ctx, fresh: (k) => { if (k === 0) return op.as ?? `$~${ctx.stepIndex}.0`; n += 1; return `$~${ctx.stepIndex}.${n}`; } });
-  return { changes: e.changes(), summary: /[.?!]$/.test(summary) ? summary : `${summary}.` };
+  const files: PlanFile[] = [];
+  // 파일의 임시 이름. $~ 로 시작하는 이름은 코어가 파일 이름으로 받지 않고, 요청의 as 이름과 겹치면 안 된다
+  const file = (text: string, fileName: string) => {
+    let name = `$shape${ctx.stepIndex}`;
+    for (let k = 2; ctx.tempNames.includes(name) || files.some((f) => f.name === name); k += 1) name = `$shape${ctx.stepIndex}-${k}`;
+    files.push({ name, text, fileName });
+    return name;
+  };
+  const summary = handler({ s, m: buildScene(s), e, input, ctx, file, fresh: (k) => { if (k === 0) return op.as ?? `$~${ctx.stepIndex}.0`; n += 1; return `$~${ctx.stepIndex}.${n}`; } });
+  return { changes: e.changes(), summary: /[.?!]$/.test(summary) ? summary : `${summary}.`, ...(files.length ? { files } : {}) };
 }

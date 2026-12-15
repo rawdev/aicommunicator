@@ -15,7 +15,8 @@ export interface MeshPart { v: string; i: string; w?: string }
 
 export interface Character { id: string; name: string; source: 'mannequin' | { model: string }; position: Vec3; rotation: Vec3; proportions: Proportions | null; scale: number; color: string; hidden: boolean }
 export interface ShapePart { name: string; color: string; joints: string[]; triangles: number; box: Box }
-export interface Model { id: string; name: string; joints: JointDef[]; parts: ShapePart[]; digest: string }
+/** file 은 점을 담은 모양 파일의 id 다. 0.1.4 까지 만든 모양(점이 record 에 있음)에는 없다. */
+export interface Model { id: string; name: string; joints: JointDef[]; parts: ShapePart[]; digest: string; file?: string }
 export interface Pose { id: string; name: string; character: string; joints: Record<string, Vec3>; root: Vec3 }
 export type Key = [t: number, x: number, y: number, z: number, ease?: Ease];
 export type Target = { character: string; joint: string } | { prop: string };
@@ -109,6 +110,9 @@ export interface Drawing {
   measurePart(m: unknown, joints: number): { triangles: number; box: number[] } | null;
   unpackPart(m: unknown): { pos: number[]; idx: number[]; a: number[] | null; b: number[] | null; w: number[] | null } | null;
   meshDigest(mesh: MeshPart[]): string;
+  readonly MESH_FORMAT: string;
+  meshFile(mesh: MeshPart[], parts: Array<{ name: string }>, digest: string): string;
+  fileMesh(file: unknown, model: { digest: string; parts: Array<{ name: string }> }, whole?: boolean): MeshPart[] | null;
   index(body: SceneBody, meshes?: Record<string, MeshPart[]>): Index;
   jointTree(ix: Index, characterId: string): TreeJoint[];
   jointIndex(ix: Index, characterId: string): Map<string, number>;

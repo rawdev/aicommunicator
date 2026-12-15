@@ -1,5 +1,5 @@
 // 조작들이 함께 쓰는 것: 바꾼 record 모으기, id 찾기, 키 넣기, 참조 정리, 컷과 소품의 입력 읽기(docs/ko/history/draft_plugin_3d.md 6절).
-import type { CallContext, StateSnapshot } from '@aic/plugin-sdk';
+import type { CallContext, PlanFile, StateSnapshot } from '@aic/plugin-sdk';
 import type { Change, RecordValue } from '@aic/protocol';
 import { TD, type Camera, type CameraKey, type Ease, type Key, type Mat, type Play, type Target, type Vec3, type When } from './draw.js';
 import { buildScene, jointNames, playMoves, PREFIX, TYPE_WORD, type CharacterContent, type PoseContent, type PropContent, type Scene, type SceneContent, type ShotContent, type TrackContent, type Type } from './model.ts';
@@ -7,9 +7,12 @@ import { findings, inPicture, label } from './read.ts';
 import { CAMERA_KEY_FIELDS, cameraInput, easeInput, fmt, got, isObject, keyOfCamera, LIMIT, onlyKeys, pt, Reject, some, timeInput, turnInput, pointInput, whenText } from './values.ts';
 
 type S = StateSnapshot;
-export type Out = { changes: Change[]; summary: string };
-/** 조작 하나를 하는 데 쓰는 것. fresh(0) 은 요청의 as 이름이다. */
-export interface Work { s: S; m: Scene; e: Edit; input: Record<string, unknown>; fresh: (k?: number) => string; ctx: CallContext }
+export type Out = { changes: Change[]; summary: string; files?: PlanFile[] };
+/**
+ * 조작 하나를 하는 데 쓰는 것. fresh(0) 은 요청의 as 이름이다. file(text, fileName) 은 plan 의 답과 함께 만들 작업 파일을 더하고 그 임시 이름을 돌려준다.
+ * 그 이름을 record 의 글 값으로 두면 코어가 파일 id 로 바꾼다(PlanOk.files).
+ */
+export interface Work { s: S; m: Scene; e: Edit; input: Record<string, unknown>; fresh: (k?: number) => string; file: (text: string, fileName: string) => string; ctx: CallContext }
 export type Handler = (w: Work) => string;
 
 const bad = (message: string) => new Reject('INVALID_INPUT', message);

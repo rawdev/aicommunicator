@@ -4,12 +4,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { pluginSnapshot } from '../../../packages/core/src/index.ts';
 import { runner } from '../../../tests/conformance/helpers.ts';
 import { TD, type Index, type MeshPart, type SceneBody, type Vec3, type World } from './draw.js';
 import { pluginDir, storyboard } from './load.ts';
 import { mp4Muxer, mp4Open } from './mp4.js';
-import { harbour } from './scenes.ts';
+import { drawSnap, harbour } from './scenes.ts';
 
 type Any = any; // eslint-disable-line
 /** 화면의 모듈은 타입 없는 JavaScript 라 이름으로 불러온다. */
@@ -23,13 +22,13 @@ const { buildPage } = await load('page.mjs');
 const page: string = await buildPage(pluginDir);
 const scripts = page.split('<script>').slice(1).map((s) => s.slice(0, s.indexOf('</script>')));
 
-// 항구의 장면. 화면처럼 읽기의 json 과 범위 mesh: 로 받은 점으로 만든다
+// 항구의 장면. 화면처럼 읽기의 json 과 모양 파일에서 읽은 점으로 만든다(main.js 의 readStored)
 const h = await harbour(0, 12);
 const { ids } = h;
 const call = (method: string, args: unknown[]) => runner.call(storyboard, method as 'describe', args as []) as Any;
-const snap = pluginSnapshot(await h.w.tx((t) => h.w.engine.history.view(t, h.w.ai.participant)), 'p1');
+const snap = await drawSnap(h.w);
 const body: SceneBody & Any = call('project', [snap, null, []]).json;
-const meshes: Record<string, MeshPart[]> = Object.fromEntries(call('project', [snap, { targets: [`mesh:${ids.monster}`, `mesh:${ids.crane}`] }, []]).json.meshes.map((m: Any) => [m.id, m.mesh]));
+const meshes: Record<string, MeshPart[]> = Object.fromEntries(body.models.map((m: Any) => [m.id, TD.fileMesh((snap.files![m.file] as Any).text, m, true)!]));
 const indexOf = (b: Any = body): Index & Any => Object.assign(TD.index(b, meshes), { rough: new Set() });
 const ix = indexOf();
 const cut3 = TD.worldAt(ix, { shot: ids.cut3, t: 0.8 });
@@ -80,6 +79,21 @@ test('화면 파일: 같은 소스면 같은 글이고, 작업의 글을 HTML �
   // 어두운 테마의 색은 다른 플러그인과 같은 이름이고 AI 의 강조색도 같다
   const css = read('screen/style.css');
   for (const want of ['prefers-color-scheme: dark', '--ai-show: #c2255c', '--ai-show: #f06595', '--accent: #1f6a8c', '--accent: #7cc0dd']) assert.ok(css.includes(want), want);
+});
+
+test('모양 파일 읽기(TD.fileMesh): 형식, 지문, 부분의 이름이 맞는 것만 쓰고, whole 이면 점의 지문까지 본다', () => {
+  // 받은 작업의 모양 파일은 검사를 거치지 않았다. 화면과 HTML 의 보기는 whole 로 읽고, 맞지 않으면 상자로 그린다
+  const m = body.models.find((x: Any) => x.id === ids.monster) as Any;
+  const text = (snap.files![m.file] as Any).text as string;
+  const edit = (change: (f: Any) => void) => { const f = JSON.parse(text); change(f); return f; };
+  assert.deepEqual(TD.fileMesh(text, m, true), meshes[ids.monster]);
+  assert.deepEqual(TD.fileMesh(JSON.parse(text), m, true), meshes[ids.monster], '풀어 둔 JSON(HTML 의 데이터 칸)도 읽는다');
+  assert.equal(TD.meshFile(meshes[ids.monster], m.parts, m.digest), text, '만드는 것과 읽는 것이 맞물린다');
+  for (const bad of ['{', 'null', JSON.stringify(edit((f) => { f.format = 'x'; })), JSON.stringify(edit((f) => { f.digest = '0000000000000000'; })), JSON.stringify(edit((f) => { f.parts[1].name = 'jaw'; })), JSON.stringify(edit((f) => { f.parts.pop(); })), JSON.stringify(edit((f) => { f.parts[0].v = 3; }))]) assert.equal(TD.fileMesh(bad, m, true), null, bad.slice(0, 60));
+  // 점을 바꾸고 파일 안의 지문은 그대로 두면 whole 일 때만 막는다(논리의 그림은 지문을 다시 재지 않는다)
+  const swapped = edit((f) => { f.parts[0].v = f.parts[1].v; });
+  assert.ok(TD.fileMesh(swapped, m, false));
+  assert.equal(TD.fileMesh(swapped, m, true), null);
 });
 
 test('시점: 16:9 의 틀, 점과 광선은 서로 반대, 끌기와 휠', () => {

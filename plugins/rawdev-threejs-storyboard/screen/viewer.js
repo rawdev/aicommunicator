@@ -19,8 +19,12 @@ function start(root, win) {
   const list = [...root.querySelectorAll('[data-cut]')];
   if (!canDraw()) { root.querySelector('.cuts').prepend(el('p', { class: 'note' }, 'This browser has no WebGL 2, so only the picture of the first cut is shown.')); return; }
   const { models, shots } = data.body;
-  const ix = TD.index(data.body, Object.fromEntries(models.map((m) => [m.id, data.meshes[m.id] ?? boxesOf(m)])));
-  ix.rough = new Set(models.filter((m) => !data.meshes[m.id]).map((m) => m.id));
+  // 모양마다 점: 페이지에 든 mesh, 또는 코어가 내려받을 때 넣은 모양 파일의 JSON(src/html.ts 의 JSON 자리). 파일은 받은 작업의 것일 수 있어 형식, 부분, 지문이
+  // 맞는 것만 쓴다. 넣지 못해 글 그대로 남았거나 맞지 않으면 상자로 그린다
+  const meshOf = (m) => { const x = data.meshes[m.id]; return Array.isArray(x) ? x : x && typeof x === 'object' ? TD.fileMesh(x, m, true) : null; };
+  const got = new Map(models.map((m) => [m.id, meshOf(m)]));
+  const ix = TD.index(data.body, Object.fromEntries(models.map((m) => [m.id, got.get(m.id) ?? boxesOf(m)])));
+  ix.rough = new Set(models.filter((m) => !got.get(m.id)).map((m) => m.id));
 
   let watch = { shot: shots[0].id };
   let now = 0;

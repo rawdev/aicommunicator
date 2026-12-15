@@ -25,6 +25,8 @@ const PRESETS = [['front', 'Front'], ['back', 'Back'], ['left', 'Left'], ['right
 const MESHES = 20;
 /** 한 번에 읽는 삼각형 수. 답 하나는 8MB 까지다. 모양 하나가 이보다 크면 혼자 읽는다. */
 const MESH_TRIANGLES = 60000;
+/** 모양 파일을 함께 읽는 수. 호스트가 하나씩 코어에서 받아 온다. */
+const FILES_AT_ONCE = 6;
 /** 맡긴 보기에서 고른 것까지 되살리는 시간. 커서가 오가면 화면이 다시 열리므로 그때 이어지게 하려는 것이다. */
 const KEEP_PICKS = 15 * 60 * 1000;
 const noTime = () => ({ range: null, keys: emptyKeys(), moment: false, cut: false });
@@ -36,7 +38,7 @@ const app = {
   pick: emptyPick(), point: null, time: noTime(), hover: null, shown: null,
   said: '', sent: null, dragging: false, size: { w: 1, h: 1, ratio: 1 },
 };
-let meshes = new Map();   // digest -> 모양의 점(묶인 글)
+let meshes = new Map();   // meshKey -> 모양의 점(묶인 글)
 let places = newPlaces();
 let touched = false;      // 사람이 볼 것을 한 번이라도 골랐는지
 const scene = byId('scene');
@@ -455,15 +457,45 @@ function carry(from, to) {
   for (const [key, v] of from.memo) { const [kind, id] = key.split(':'); if (['mesh', 'thin', 'areas', 'parts', 'joints', 'index'].includes(kind) && keepOf(id)) to.memo.set(key, v); }
 }
 
-/** 코드로 만든 모양의 점을 읽는다. 점이 바뀐 것(digest)만 읽는다. */
+/**
+ * 읽은 점을 기억하는 열쇠. 파일에 둔 모양은 파일 id 다(같은 id 는 늘 같은 바이트다). 지문을 함께 두는 것은 받은 작업에서 두 모양이 한 파일을 가리키며 지문이 다를 때를
+ * 가리려는 것이다. 옛 모양(점이 record 안에 있음)은 지문이다.
+ */
+const meshKey = (m) => (m.file ? `${m.file} ${m.digest}` : m.digest);
+/** data: 주소(base64)의 글. 글을 함께 주지 않는 호스트에서 쓴다. */
+function dataUrlText(url) {
+  const at = typeof url === 'string' ? url.indexOf(';base64,') : -1;
+  if (at < 0) return null;
+  const bin = atob(url.slice(at + 8));
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
+/**
+ * 파일에 둔 모양의 점을 읽는다. 논리를 부르지 않고 호스트의 readFile 로 원본의 글을 받는다(docs/ko/history/draft_3d_shape_files.md 6.1절). 받은 작업의 파일은 검사를
+ * 거치지 않으므로 형식, 부분, 지문이 record 와 맞는 것만 쓴다. 맞지 않거나 읽지 못하면 상자로 그리고 다음에 바뀔 때 다시 읽는다.
+ */
+async function readStored(m) {
+  try {
+    const got = await call('readFile', { file: m.file, original: true });
+    if (!got || got.ok === false) return;
+    const text = typeof got.text === 'string' ? got.text : dataUrlText(got.dataUrl);
+    const mesh = text === null ? null : TD.fileMesh(text, m, true);
+    if (mesh) meshes.set(meshKey(m), mesh);
+  } catch { /* 상자로 그린다 */ }
+}
+
+/** 코드로 만든 모양의 점을 읽는다. 점이 바뀐 것만 읽는다. 파일에 둔 모양은 파일을, 옛 모양은 범위 mesh: 를 읽는다. */
 async function readMeshes(models) {
-  const want = models.filter((m) => !meshes.has(m.digest));
+  const stored = models.filter((m) => m.file && !meshes.has(meshKey(m)));
+  for (let at = 0; at < stored.length; at += FILES_AT_ONCE) await Promise.all(stored.slice(at, at + FILES_AT_ONCE).map(readStored));
+  const want = models.filter((m) => !m.file && !meshes.has(m.digest));
   const triangles = (m) => m.parts.reduce((n, p) => n + p.triangles, 0);
   const ask = async (list) => {
     const got = await call('readConcept', { targets: list.map((m) => `mesh:${m.id}`) });
     if (!got || got.ok === false) throw new Error(got?.summary ?? got?.error ?? 'Could not read the shapes');
     // 들인 작업의 큰 모양은 논리가 점을 다 보지 않으므로, 지문이 다른 점은 쓰지 않고 상자로 그린다
-    for (const m of (got.withOthers ?? got.body).meshes) if (TD.meshDigest(m.mesh) === m.digest) meshes.set(m.digest, m.mesh);
+    for (const m of (got.withOthers ?? got.body).meshes) if (Array.isArray(m.mesh) && TD.meshDigest(m.mesh) === m.digest) meshes.set(m.digest, m.mesh);
   };
   while (want.length) {
     const list = [want.shift()];
@@ -471,7 +503,7 @@ async function readMeshes(models) {
     // 하나가 안 되면 묶음이 모두 거절되므로 하나씩 다시 읽는다. 끝까지 읽지 못한 것은 상자로 그리고 다음에 바뀔 때 다시 읽는다
     try { await ask(list); } catch { for (const m of list) { try { await ask([m]); } catch { /* 상자로 그린다 */ } } }
   }
-  return Object.fromEntries(models.map((m) => [m.id, meshes.get(m.digest) ?? boxesOf(m)]));
+  return Object.fromEntries(models.map((m) => [m.id, meshes.get(meshKey(m)) ?? boxesOf(m)]));
 }
 
 let inflight = null;
@@ -486,7 +518,7 @@ function refresh() {
       // 다른 참여자(AI)의 아직 합쳐지지 않은 변경까지 얹은 상태를 그린다. 코어도 선택의 record 를 이 상태로 본다
       const body = c.withOthers ?? c.body;
       const got = await readMeshes(body.models);
-      const rough = body.models.filter((m) => !meshes.has(m.digest));
+      const rough = body.models.filter((m) => !meshes.has(meshKey(m)));
       if (app.dragging) { waitingRead = true; return; }
       byId('problem').hidden = !rough.length;
       byId('problem').textContent = rough.length ? `Shown as boxes for now, because the points could not be read yet: ${rough.map((m) => m.name || m.id).join(', ')}` : '';
@@ -518,8 +550,8 @@ function setBody(body, got, rough) {
   app.ix = ix;
   app.home = null;
   places = newPlaces();
-  const digests = new Set(body.models.map((m) => m.digest));
-  for (const d of [...meshes.keys()]) if (!digests.has(d)) meshes.delete(d);
+  const keys = new Set(body.models.map(meshKey));
+  for (const d of [...meshes.keys()]) if (!keys.has(d)) meshes.delete(d);
   // 처음 열 때 볼 것: 맡긴 보기, AI 가 정한 것(scene.active), 첫 컷의 차례다. 그 뒤에는 사람이 보던 것을 그대로 둔다
   const start = () => { const a = ix.scene.active; if (a && (ix.shots.has(a.shot) || ix.clips.has(a.clip) || ix.poses.has(a.pose))) { const { t = 0, ...w } = a; return [w, t]; } const s = ix.shots.keys().next().value; return [s ? { shot: s } : null, 0]; };
   const gone = app.watch && !(ix.shots.has(app.watch.shot) || ix.clips.has(app.watch.clip) || ix.poses.has(app.watch.pose));

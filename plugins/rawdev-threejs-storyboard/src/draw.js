@@ -469,13 +469,35 @@ const TD = (() => {
     for (let i = 0; i < text.length; i += 1) { const c = text.charCodeAt(i); a = Math.imul(a ^ c, 0x01000193); b = Math.imul(b ^ (c + i), 0x5bd1e995); b ^= b >>> 15; }
     return [a, b].map((v) => (v >>> 0).toString(16).padStart(8, '0')).join('');
   };
+  /** 모양 파일의 형식(docs/ko/history/draft_3d_shape_files.md 3.2절). 논리가 plan 에서 파일을 만들고, 화면과 HTML 의 보기와 AI 의 그림이 읽는다. */
+  const MESH_FORMAT = 'rawdev.threejs-storyboard/mesh-1';
+  /** 모양 파일의 글. 부분의 차례와 이름은 record 의 parts 와 같고, v, i, w 는 mesh 의 글 그대로다. */
+  const meshFile = (mesh, parts, digest) => JSON.stringify({ format: MESH_FORMAT, digest, parts: mesh.map((m, n) => (m.w === undefined ? { name: parts[n].name, v: m.v, i: m.i } : { name: parts[n].name, v: m.v, i: m.i, w: m.w })) });
+  /**
+   * 모양 파일(글, 또는 HTML 에 넣어 이미 풀린 값)에서 그 모양의 mesh 를 꺼낸다. 형식, 파일에 적힌 지문, 부분의 수와 이름이 record(model)와 맞아야 한다.
+   * whole 이면 점의 지문도 다시 잰다(화면과 HTML 의 보기. 받은 작업의 파일은 검사를 거치지 않고 들어온다, 5.2절 4번). 맞지 않으면 null 이고 그리는 쪽이 상자로 그린다.
+   * 점의 글 자체가 틀린 부분은 modelParts 가 빈 것으로 그린다.
+   */
+  const fileMesh = (file, model, whole = false) => {
+    let f = file;
+    if (typeof f === 'string') { try { f = JSON.parse(f); } catch { return null; } }
+    if (!f || typeof f !== 'object' || f.format !== MESH_FORMAT || f.digest !== model.digest || !Array.isArray(f.parts) || f.parts.length !== model.parts.length) return null;
+    const mesh = [];
+    for (let n = 0; n < f.parts.length; n += 1) {
+      const p = f.parts[n];
+      if (!p || typeof p !== 'object' || p.name !== model.parts[n].name || typeof p.v !== 'string' || typeof p.i !== 'string' || (p.w !== undefined && typeof p.w !== 'string')) return null;
+      mesh.push(p.w === undefined ? { v: p.v, i: p.i } : { v: p.v, i: p.i, w: p.w });
+    }
+    return whole && meshDigest(mesh) !== model.digest ? null : mesh;
+  };
 
   // --- 장면 ---
   const DEFAULT_CAMERA = { target: [0, 1, 0], yaw: 30, pitch: 12, distance: 5, fov: 40, projection: 'perspective' };
   const DEFAULT_LIGHT = { yaw: 40, pitch: 55, ambient: 0.5 };
   const DEFAULT_SCENE = { background: '#e9ecee', floor: true, active: null };
   /**
-   * body 를 찾기 쉽게 만든 것. meshes 는 모양 id 마다의 mesh(부분마다 { v, i, w? })다. 화면은 mesh 를 따로 받아 여기에 넣는다.
+   * body 를 찾기 쉽게 만든 것. meshes 는 모양 id 마다의 mesh(부분마다 { v, i, w? })다. 화면은 mesh 를 따로 받아 여기에 넣는다. mesh 가 없는 모양(파일에 둔 모양을
+   * 점 없이 부른 논리)은 부분마다 상자로 그리고, 손과 소품의 가까운 점도 부분의 상자로 본다.
    * 만든 관절 나무와 푼 점을 안에(memo) 적어 두므로 같은 body 에는 한 번만 만든다.
    */
   const index = (body, meshes = {}) => {
@@ -1002,6 +1024,7 @@ const TD = (() => {
   };
   /**
    * 점에서 소품까지 가장 가까운 점과 거리 { at, distance }(실제 공간). 도형은 감싸는 상자로 보고(상자 안이면 거리 0), 코드로 만든 모양은 빈 곳이 많을 수 있어 세모마다 본다.
+   * 점(mesh)이 오지 않은 모양(파일에 둔 모양을 plan 과 읽기에서 부를 때, draft_3d_shape_files.md 6.2절)은 부분마다의 상자에서 가장 가까운 것을 본다.
    * 묶음, 납작해진 것, within 보다 먼 것은 null.
    */
   const nearestOn = (ix, world, propId, point, within = Infinity) => {
@@ -1017,6 +1040,10 @@ const TD = (() => {
     if (box.distance > within) return null;
     if (!model) return box;
     let best = null;
+    if (!ix.meshes[model.id]) {
+      for (const part of model.parts) { const d = toBox(part.box, inv); if (d.distance <= within && (!best || d.distance < best.distance)) best = d; }
+      return best;
+    }
     const parts = modelParts(ix, model.id).map((part, i) => ({ part, d: toBox(model.parts[i].box, inv).distance })).sort((x, y) => x.d - y.d);
     for (const { part, d } of parts) {
       if (d > within || (best && d >= best.distance)) continue;
@@ -1085,7 +1112,9 @@ const TD = (() => {
     const used = memo(ix, 'used', () => ({ text: 0 }));
     for (const x of list) {
       const id = x.model ? modelOf(ix, x.id).id : '';
-      if (id && !ix.memo.has(`mesh:${id}`)) {
+      // 점이 오지 않은 모양은 부분마다 상자 하나로 그린다. 파일에 둔 모양을 글 없이 그릴 때다(HTML 의 멈춘 그림, 그리는 부름의 글 한도를 넘은 파일)
+      if (id && !ix.meshes[id]) x.level = BOXES;
+      else if (id && !ix.memo.has(`mesh:${id}`)) {
         const text = (ix.meshes[id] ?? []).reduce((s, m) => s + m.v.length + m.i.length + (m.w?.length ?? 0), 0);
         if (used.text > 0 && used.text + text > max(SHAPE_TEXT * budget / MAX_TRIANGLES, LEAST_TEXT)) x.level = BOXES; else used.text += text;
       }
@@ -1400,7 +1429,7 @@ const TD = (() => {
     clamp, rnd, rnd3, add, sub, mulS, dot, cross, len, unit, mix3,
     qMul, qInv, qAxis, qRot, qFrom, qEuler, qAngle, slerp, wrap, angles, anglesOf, mMul, mFrom, mPoint, mInv, mPos, mSplit,
     standardOf, fromWords, toWords, outOfRange, proportionsOf, mannequinJoints, mannequinParts, shapeMesh, shapeBox, unionBox, pointsBox,
-    packPart, unpackPart, measurePart, meshDigest,
+    packPart, unpackPart, measurePart, meshDigest, MESH_FORMAT, meshFile, fileMesh,
     index, jointTree, jointIndex, bodyParts, modelOf, trianglesIn, trackAt, poseAt, jointsAt, propAt, characterWorld, worldAt, jointPos, placePoints, trianglesAt, jointOfTriangle, hullPoints, boundsOf,
     fovOfLens, lensOfFov, eyeOf, orbitOf, cameraAt, cameraFrame, shotCamera, lensOf, project, shows, inFrame, presetCamera,
     reach, overlaps, lowest, nearestOn, mixHex, xml, paint,

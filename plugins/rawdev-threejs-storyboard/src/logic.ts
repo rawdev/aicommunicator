@@ -1,6 +1,7 @@
 // 3D 스토리보드의 논리(docs/ko/history/draft_plugin_3d.md). QuickJS 안에서 돌아가는 순수 함수들이다. rawdev 의 개인 플러그인이고 공식 플러그인이 아니다.
 // 컷(shot)이 중심이다: 누가(character) 어디에 어떤 자세(pose, clip 과 track)로 있고 무엇(prop, model)이 놓였고 카메라가 어디서 보는지를 record 로 쌓는다.
-// 계산은 draw.js 하나이고 화면도 같은 글을 쓴다. AI 가 코드로 쓴 모양은 model.add 와 model.set 의 plan 에서만 돌고(shape.js) 결과를 record 에 담는다.
+// 계산은 draw.js 하나이고 화면도 같은 글을 쓴다. AI 가 코드로 쓴 모양은 model.add 와 model.set 의 plan 에서만 돌고(shape.js), 결과의 점은 plan 의 답과 함께
+// 작업의 파일(모양 파일, PlanOk.files)로 만들어 record 는 그 id 만 가리킨다(docs/ko/history/draft_3d_shape_files.md).
 //
 // 코어 계약(SDK 의 PluginLogic)의 선택 함수 셋도 둔다.
 // - describeSelection: 화면이 보낸 고른 것(rawdev.threejs-storyboard/selection-1)을 AI 가 읽을 글로 옮긴다.
@@ -11,7 +12,7 @@ import type { ContentRef, PendingChange, PluginContent, PluginOutput, RecordValu
 import { TD, type Play } from './draw.js';
 import { AI_PAGE, storyHtml } from './html.ts';
 import { operate } from './ops.ts';
-import { buildScene, codeOf, jointNames, meshOf, PREFIX, recordProblem, TYPES, type CharacterContent, type ModelContent, type OutputContent, type PoseContent, type PropContent, type Scene, type SceneContent, type ShotContent, type TrackContent, type Type } from './model.ts';
+import { buildScene, codeOf, jointNames, meshOf, PREFIX, recordProblem, TYPES, type CharacterContent, type InlineModelContent, type ModelContent, type NewFiles, type OutputContent, type PoseContent, type PropContent, type Scene, type SceneContent, type ShotContent, type TrackContent, type Type } from './model.ts';
 import { describeSelection } from './pick.ts';
 import { HEAD, label, linesOf, scopeOf, scopeText, usersOf, wholeText, type Star } from './read.ts';
 import { draw, lookOf, VIEWS } from './render.ts';
@@ -42,21 +43,24 @@ function refsOf(r: RecordValue): ContentRef[] {
   return out;
 }
 
-/** 모양 하나의 점이 차지하는 글자 수. 아직 검사하지 않은 record 에도 쓴다. */
-const sizeOf = (r: RecordValue) => { const l = (r.content as Partial<ModelContent> | null)?.mesh; return Array.isArray(l) ? l.reduce((n, m) => n + String(m?.v ?? '').length + String(m?.i ?? '').length + String(m?.w ?? '').length, 0) : 0; };
+/** 모양 하나의 점이 차지하는 글자 수(record 의 size, 옛 모양은 mesh 의 글). 아직 검사하지 않은 record 에도 쓴다. */
+const sizeOf = (r: RecordValue) => {
+  const c = r.content as Partial<ModelContent & InlineModelContent> | null;
+  if (typeof c?.size === 'number') return c.size;
+  const l = c?.mesh;
+  return Array.isArray(l) ? l.reduce((n, m) => n + String(m?.v ?? '').length + String(m?.i ?? '').length + String(m?.w ?? '').length, 0) : 0;
+};
 
 /**
  * 바뀐 record 의 모든 칸과, 장면 전체의 관계를 본다. 조작을 한 문맥과 다른 새 문맥에서 돌므로, 모양의 코드가 조작을 속였더라도 여기서 걸린다.
+ * newFiles 는 이 요청에서 만든 모양 파일의 글이다(코어가 준다, draft_3d_shape_files.md 5.2절). 그 파일을 가리키는 모양은 점까지 풀어 record 와 견준다.
  * 범위를 넘은 관절, 바닥, 파고듦은 막지 않고 조작의 요약과 read_concept 이 알린다.
  */
-function validate(candidate: S, changed: string[]): Violation[] {
+function validate(candidate: S, changed: string[], newFiles?: NewFiles): Violation[] {
   const out: Violation[] = [];
   const err = (record: string, code: string, message: string) => { out.push({ level: 'error', code, record, message }); };
   const { records } = candidate;
-  // 모양이 아주 많이 바뀌면(작업을 들일 때) 앞의 것만 점까지 본다. 첫 모양은 크기와 상관없이 본다
-  let looked = 0;
-  const quick = (r: RecordValue) => { if (r.type !== 'model') return false; const n = sizeOf(r); const skip = looked > 0 && looked + n > LIMIT.closeLook; if (!skip) looked += n; return skip; };
-  for (const id of changed) { const r = records[id]; const p = r ? recordProblem(r, quick(r)) : ''; if (p) err(id, 'bad_record', `${r.type} ${id} is not valid: ${p}`); }
+  for (const id of changed) { const r = records[id]; const p = r ? recordProblem(r, newFiles) : ''; if (p) err(id, 'bad_record', `${r.type} ${id} is not valid: ${p}`); }
   // 모양이 틀린 record 가 있으면 관계를 볼 수 없다
   if (out.length) return out;
   const is = (id: string, type: Type) => records[id]?.type === type;
@@ -113,12 +117,13 @@ function validate(candidate: S, changed: string[]): Violation[] {
 // --- 읽기 ---
 
 const MAX_TARGETS = 20;
-/** 화면만 쓰는 범위의 앞 글. 모양의 점은 여기로만 나간다. */
+/** 화면만 쓰는 범위의 앞 글. 옛 모양(점이 record 안에 있음)의 점은 여기로만 나간다. */
 const MESH = 'mesh:';
 
 /**
- * project().json: 화면이 그대로 TD.index 에 넣는 body 에 그 밖의 목록을 더한 것이다. 모양의 점(mesh)은 없고 digest 만 있다. 화면은 digest 가 바뀐 모양만 범위
- * `mesh:m1` 로 받아 TD.index(json, meshes) 의 meshes 에 넣는다. only 를 주면 그 record 만 남긴다.
+ * project().json: 화면이 그대로 TD.index 에 넣는 body 에 그 밖의 목록을 더한 것이다. 모양의 점(mesh)은 없고 digest 와, 파일에 둔 모양이면 그 파일(file)이 있다.
+ * 화면은 파일에 둔 모양을 호스트의 readFile 로 읽고(논리를 부르지 않는다), 옛 모양은 digest 가 바뀐 것만 범위 `mesh:m1` 로 받아 TD.index(json, meshes) 의
+ * meshes 에 넣는다. only 를 주면 그 record 만 남긴다.
  */
 export function screenJson(m: Scene, only: Set<string> | null = null) {
   const keep = <T extends { id: string }>(l: T[]) => (only ? l.filter((x) => only.has(x.id)) : l);
@@ -147,11 +152,15 @@ function project(s: S, scope: Scope | null, mine: PendingChange[]): ProjectResul
     const asked = ids.map((x) => { const id = x.startsWith(MESH) ? x.slice(MESH.length) : ''; if (!/^m\d{1,9}$/.test(id)) throw new Reject('TARGET_NOT_FOUND', `Cannot find scope ${q(x.slice(0, 80))}. ${MESH} goes with the id of a shape, and not with other scopes`); return id; });
     const models = asked.filter((id) => m.ix.models.has(id));
     const missing = asked.filter((id) => !m.ix.models.has(id));
+    // 파일에 둔 모양은 점 대신 파일 id 를 준다. 화면은 그 파일을 readFile 로 읽는다
+    const filed = models.filter((id) => m.ix.models.get(id)!.file !== undefined);
     const text = [
       ...(models.length ? [`The points of ${models.join(', ')}, for the screen. Read the scope ${models[0]} for its parts and joints, and read_content for its code.`] : []),
+      ...(filed.length ? [`The points of ${filed.map((id) => `${id} are in ${m.ix.models.get(id)!.file}`).join(', ')}.`] : []),
       ...(missing.length ? [`There is no shape ${missing.join(', ')} here.`] : []),
     ].join('\n');
-    return { text, json: { version: 1, meshes: models.map((id) => ({ id, digest: m.ix.models.get(id)!.digest, mesh: meshOf(m, id) })) }, scopeLabel: `Points of ${asked.join(', ')}`, records: models };
+    const entry = (id: string) => { const x = m.ix.models.get(id)!; return x.file !== undefined ? { id, digest: x.digest, file: x.file } : { id, digest: x.digest, mesh: meshOf(m, id) }; };
+    return { text, json: { version: 1, meshes: models.map(entry) }, scopeLabel: `Points of ${asked.join(', ')}`, records: models };
   }
   const lines = [HEAD];
   const records = new Set<string>();
@@ -166,10 +175,14 @@ function renderOutput(s: S, req: { format: string; revision: string; view?: Reco
   // 코어가 빈 상태로 svg 를 물어 낼 수 있는 형식을 알아내므로 형식부터 본다
   if (req.format === 'html') {
     if (req.view && Object.keys(req.view).length) throw new Reject('INVALID_INPUT', 'The HTML file holds every cut, and the reader picks the cut and the view in it. Leave out view. For one moment save svg or png');
-    const { html, boxes } = storyHtml(buildScene(s), req.revision, AI_PAGE);
+    const scene = buildScene(s);
+    // 파일에 둔 모양은 페이지에 점을 넣지 않는다. 코어가 내려받을 때 데이터 칸에 그 파일의 JSON 을 넣는다(as: "json", draft_3d_shape_files.md 6.3절).
+    // 코어는 이 인스턴스의 record 가 가리키는 파일만 받으므로 state.files 에 있는 것만 적는다
+    const files = Object.fromEntries(scene.body.models.flatMap((x) => (x.file !== undefined && s.files?.[x.file] ? [[x.id, x.file]] : [])));
+    const { html, boxes, assets } = storyHtml(scene, req.revision, AI_PAGE, files);
     if (JSON.stringify(html).length > RESULT_TEXT) throw new Reject('RESOURCE_LIMIT', 'The HTML page is too large to save from here. Ask the person to press Export and HTML page on the screen, which can make a file of up to 100 MB');
     // 출력의 계약에는 글을 함께 보내는 칸이 없고 저장의 답에는 파일 이름이 나온다. 그래서 상자로 바꾼 것이 있으면 이름에도 적는다
-    return { ok: true, mediaType: HTML_MEDIA, fileName: `storyboard-${req.revision}${boxes.length ? `-${many(boxes.length, 'shape')} as boxes`.replaceAll(' ', '-') : ''}.html`, content: html };
+    return { ok: true, mediaType: HTML_MEDIA, fileName: `storyboard-${req.revision}${boxes.length ? `-${many(boxes.length, 'shape')} as boxes`.replaceAll(' ', '-') : ''}.html`, content: html, ...(assets.length ? { assets } : {}) };
   }
   if (req.format !== 'svg') return { error: 'UNSUPPORTED_CAPABILITY', summary: `The storyboard makes svg pictures (png is made from them) and html. It does not make ${req.format}` };
   const look = lookOf(buildScene(s), req.view ?? {});
@@ -221,7 +234,8 @@ const DESCRIPTION: Description = {
     'Send at most about 200 steps in one request. AIC stops a request after 10 seconds, so make a large scene in several requests.',
     'Shapes by code (model.add): code is plain JavaScript run once, without network, files, time or random numbers. Lengths are meters, y 0 is the floor, and the front of a creature is +z. Functions: joint(name, parent or null, [x,y,z]); part(name, "#rrggbb", joints it follows); then add to that part: box(center, [x,y,z]), ball(center, radius or [rx,ry,rz], around, rows), tube(points, radius or (u) => radius, around, rings), lathe([[r,y],...], center, around), extrude([[x,y],...], depth, center), grid((u, v) => [x,y,z], stepsU, stepsV), tri(a, b, c). around, rows and rings can be left out, and smaller numbers make fewer triangles. For many thin things such as rain or grass use one tri each.',
     'Example: joint("body", null, [0,1,0]); joint("neck", "body", [0,1.5,0.3]); part("torso", "#8d969e", ["body","neck"]); ball([0,1,0], [0.4,0.5,0.6]); tube([[0,1.3,0.2],[0,1.5,0.3],[0,1.9,0.5]], (u) => 0.2 - 0.08 * u);  Give every part a clear name, because the person picks parts by name. A shape with joints becomes a character, one without joints a prop. To give a mannequin a shape of its own, name the joints of the shape like the mannequin joints, put them at about the same places, and send character.set with source: its poses, its motion and what it holds stay. To change it, read the code with read_content and send model.set with replace.',
-    'Files. With save_output you save html (one page that opens alone without internet, with every cut to play and turn), and svg or png of one view. An html file that you save holds 7 MB, enough for every shape a storyboard can have. In a larger scene the shapes with the most points become plain boxes in it, and the file name and the page say so. Then, or when AIC says the output is too large, ask the person to press Export and HTML page on the screen, which keeps every shape as it is and can make up to 100 MB. The person makes the other files with the Export button on the screen: MP4 (one cut or all; this is the one to give to a video AI), GLB (the 3D scene for Blender, Unity and others) and BVH (the motion of one character). You cannot make these three, so ask the person to press Export.',
+    'The points of a shape are kept in a work file made with it (file, such as file-12), and the shape keeps the id of that file and the number of characters of its points (size). Changing the code makes a new file. Shapes made by an older version of this plugin keep their points in the work data (mesh), which makes every request of a large scene slower: move each of them to a file with model.store (one shape for each step; the code does not run again). model.set moves it too. Distances between a hand and a shape made by code, in pose.reach and in what read_concept says, are measured to the boxes of its parts.',
+    'Files. With save_output you save html (one page that opens alone without internet, with every cut to play and turn), and svg or png of one view. An html file that you save keeps every shape kept in a file: AIC puts in its points when the file is read. Shapes that still keep their points in the work data can take 7 MB in it, and in a larger scene the ones with the most points become plain boxes, and the file name and the page say so; model.store avoids this. When AIC says the output is too large, ask the person to press Export and HTML page on the screen, which keeps every shape as it is and can make up to 100 MB. The person makes the other files with the Export button on the screen: MP4 (one cut or all; this is the one to give to a video AI), GLB (the 3D scene for Blender, Unity and others) and BVH (the motion of one character). You cannot make these three, so ask the person to press Export.',
   ].join('\n'),
   operations: [
     { op: 'shot.add', input: { name: 'Name of the cut', action: 'What happens, one or two sentences', length: 'Seconds. 2, or the length of its clip, when left out', play: 'A list of { pose } and { clip, from? }, or their ids', camera: `${CAMERA}, or a list of them`, hide: 'Ids of characters and props this cut does not show', after: 'Cut id to put it after, or null for the beginning. Last when left out' }, summary: 'Add a cut. Every field can be left out', example: { op: 'shot.add', input: { name: 'Harbour at dawn', action: 'The sea is calm. Workers unload boxes.', length: 3, camera: { from: [12, 3, 14], target: [0, 2, 0], lens: 28 } } } },
@@ -244,8 +258,9 @@ const DESCRIPTION: Description = {
     { op: 'prop.add', input: { shape: 'box, sphere, cylinder, cone, plane, model (a shape by code) or group (holds others)', size: 'box [x, y, z], plane [x, z]', radius: 'sphere, cylinder, cone', height: 'cylinder, cone', model: 'Shape id, for model', name: 'Name', position: '[x, y, z] of its center. On the floor when left out. Inside a parent or on a joint, from there', rotation: '[x, y, z]', scale: 'A number or [x, y, z]', color: '"#rrggbb"', parent: 'Prop id that holds it', attach: '{ character, joint } to move with a joint', hidden: 'true or false' }, summary: 'Add a thing without joints', example: { op: 'prop.add', input: { shape: 'box', name: 'Container', size: [2.4, 2.6, 6], position: [4, 1.3, -3], color: '#b5533c' } } },
     { op: 'prop.set', input: { id: 'Prop id', shape: 'Change the shape, for example from a box to a model', size: 'Size', radius: 'Radius', height: 'Height', model: 'Shape id', name: 'Name', position: '[x, y, z]', rotation: '[x, y, z]', scale: 'A number or [x, y, z]', color: '"#rrggbb"', parent: 'Prop id or null', attach: '{ character, joint } or null', hidden: 'true or false' }, summary: 'Change a prop', example: { op: 'prop.set', input: { id: 'pr2', position: [1, 0.5, 0] } } },
     { op: 'prop.remove', input: { id: 'Prop id', ids: 'Or several ids' }, summary: 'Remove props with what is inside them and their keys', example: { op: 'prop.remove', input: { ids: ['pr2', 'pr3'] } } },
-    { op: 'model.add', input: { name: 'Name', code: 'JavaScript that makes the shape (the guide lists the functions), up to 20,000 characters' }, summary: 'Make a shape from code. The code runs once and the result is kept', example: { op: 'model.add', as: '$lamp', input: { name: 'Street lamp', code: 'part("pole", "#4a5157");\ntube([[0,0,0],[0,4,0],[0.6,4.4,0]], 0.06);\npart("light", "#ffe9a8");\nball([0.7,4.35,0], [0.22,0.1,0.14]);' } } },
-    { op: 'model.set', input: { id: 'Shape id', replace: 'A list of { from, to }: each from is in the code exactly once', code: 'Or the whole new code', name: 'Name' }, summary: 'Change a shape made by code', example: { op: 'model.set', input: { id: 'm1', replace: [{ from: '0.22,0.1,0.14', to: '0.3,0.14,0.2' }] } } },
+    { op: 'model.add', input: { name: 'Name', code: 'JavaScript that makes the shape (the guide lists the functions), up to 20,000 characters' }, summary: 'Make a shape from code. The code runs once and its points are kept in a new work file', example: { op: 'model.add', as: '$lamp', input: { name: 'Street lamp', code: 'part("pole", "#4a5157");\ntube([[0,0,0],[0,4,0],[0.6,4.4,0]], 0.06);\npart("light", "#ffe9a8");\nball([0.7,4.35,0], [0.22,0.1,0.14]);' } } },
+    { op: 'model.set', input: { id: 'Shape id', replace: 'A list of { from, to }: each from is in the code exactly once', code: 'Or the whole new code', name: 'Name' }, summary: 'Change a shape made by code. New code makes a new work file for its points', example: { op: 'model.set', input: { id: 'm1', replace: [{ from: '0.22,0.1,0.14', to: '0.3,0.14,0.2' }] } } },
+    { op: 'model.store', input: { id: 'Id of a shape that still keeps its points in the work data' }, summary: 'Move the points of an old shape from the work data to a work file, so that requests stay small. One shape for each step. The code does not run', example: { op: 'model.store', input: { id: 'm1' } } },
     { op: 'model.remove', input: { id: 'Shape id', ids: 'Or several ids' }, summary: 'Remove shapes that nothing uses', example: { op: 'model.remove', input: { id: 'm1' } } },
     { op: 'camera.set', input: { target: '[x, y, z]', from: '[x, y, z] of the camera', yaw: 'Or degrees around (0 looks from +z, 90 from +x)', pitch: 'Degrees up', distance: 'Meters', lens: 'mm', fov: 'Or vertical degrees', projection: 'perspective or orthographic' }, summary: 'Set the scene camera, used when no cut is shown and by cuts without a camera', example: { op: 'camera.set', input: { from: [6, 3, 8], target: [0, 1, 0] } } },
     { op: 'light.set', input: { yaw: 'Degrees around', pitch: 'Degrees up', ambient: '0 to 1, the light everywhere' }, summary: 'Set the light', example: { op: 'light.set', input: { yaw: -60, pitch: 20, ambient: 0.35 } } },

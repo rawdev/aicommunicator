@@ -39,12 +39,20 @@ await core.apply([{ op: 'core.link.add', input: { from: ids.cut3, targets: [note
 await core.apply([{ op: 'light.set', input: { ambient: 0.5 } }], { done: true });
 await core.settle();
 
-/** 화면이 읽는 것과 같은 상태로 계산한다. */
+/** 화면이 읽는 것과 같은 상태로 계산한다. 파일에 둔 모양은 화면처럼 그 파일을 읽고, 옛 모양은 범위 mesh: 로 읽는다. */
 async function readScene(): Promise<Index> {
   const c = await core.person(`concept?instance=${core.instance}`);
   const body = c.withOthers ?? c.body;
-  const m = await core.person(`concept?instance=${core.instance}&targets=${body.models.map((x: Any) => `mesh:${x.id}`).join(',')}`);
-  return TD.index(body, Object.fromEntries((m.withOthers ?? m.body).meshes.map((x: Any) => [x.id, x.mesh])));
+  const meshes: Record<string, unknown> = {};
+  for (const x of body.models as Any[]) {
+    if (!x.file) continue;
+    const res = await fetch(`${core.url}/api/documents/${core.doc}/files/${x.file}`, { headers: { authorization: `Bearer ${core.human}` } });
+    meshes[x.id] = TD.fileMesh(await res.text(), x as never, true);
+  }
+  const old = (body.models as Any[]).filter((x) => !x.file);
+  const m = old.length ? await core.person(`concept?instance=${core.instance}&targets=${old.map((x) => `mesh:${x.id}`).join(',')}`) : null;
+  for (const x of m ? (m.withOthers ?? m.body).meshes : []) meshes[x.id] = x.mesh;
+  return TD.index(body, meshes as never);
 }
 let ix = await readScene();
 

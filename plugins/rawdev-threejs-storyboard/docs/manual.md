@@ -101,6 +101,7 @@ On the screen you look, play, pick, find angles and export. The AI makes and cha
 | Make something move | Say what moves and how long it takes | `clip.add`, `clip.set`, `clip.remove` |
 | Change one moment of a motion | Pick the moment, the range or the key | `key.set`, `key.move`, `key.remove` |
 | Replace a box or a mannequin with a real form | Say what it looks like | `model.add`, `model.set`, `model.remove` |
+| Make a work from an older version of this plugin lighter | Say "store the forms in files" | `model.store` |
 | Change the camera of a cut | Turn the view and send it, or say it | `shot.set` |
 | Change the scene camera, light, background or floor | Say it | `camera.set`, `light.set`, `scene.set` |
 | Get an MP4, GLB or BVH file | Press [Export] | The AI cannot make these |
@@ -186,7 +187,7 @@ Press [Export] to make a file. The first time, AIC asks which folder on your com
 
 **MP4 for a video AI.** Many video AIs take a video or a first picture as a guide. This plugin is not connected to any of them and sends nothing. You give them the file yourself. Export one cut at a time if the service takes only short clips. Say in your request that the video shows only the positions, the motion and the camera, and describe the look you want in words.
 
-**HTML.** The page opens in a browser without internet, so you can send it to your team. They click a cut, play it, press [Play all] and turn the view. They cannot pick or change anything. With [Export], every form stays as it is and the page can be up to 100 MB. When the AI saves the page with `save_output`, it can hold 7 MB, enough for every form a storyboard can have. In a larger scene the forms with the most points then become plain boxes, and the file name and the page say so. Press [Export] to get the page with every form. The scene in your work does not change.
+**HTML.** The page opens in a browser without internet, so you can send it to your team. They click a cut, play it, press [Play all] and turn the view. They cannot pick or change anything. With [Export], every form stays as it is and the page can be up to 100 MB. When the AI saves the page with `save_output`, AIC puts in the points of every form when you download the page or the work, so the page also keeps every form. A form made with an older version of this plugin keeps its points inside the work instead, and those take room in the page: such forms can take 7 MB, and in a larger scene the ones with the most points become plain boxes, and the file name and the page say so. Ask the AI to store those forms in files (`model.store`), or press [Export]. The scene in your work does not change. The still picture of the first cut, which shows before the page starts, draws each form made by code as plain boxes.
 
 **PNG and SVG** are drawn in a simpler way than the screen. In a scene with a lot in it, forms can look simpler, and the edges of thin things can look cut. For a picture that looks exactly like the screen, take one frame of the MP4.
 
@@ -205,12 +206,14 @@ When something in a GLB or BVH file is different from what you would expect, a s
 
 A box cannot show a monster. For this the AI writes a short piece of JavaScript that adds balls, tubes, boxes and turned forms, and names each part and each joint.
 
-- **When it runs.** Only while the AI adds the form or changes its code. The points it makes are kept in the work. Opening a work, playing it, drawing a picture, or getting a work from someone else never runs the code.
+- **When it runs.** Only while the AI adds the form or changes its code. The points it makes are kept in a file of the work named after the form, such as "shape Monster", and every change of the code makes a new file. Opening a work, playing it, drawing a picture, or getting a work from someone else never runs the code.
 - **Where it runs.** In the closed sandbox in which AIC runs the logic of plugins (QuickJS). It does not run in your browser.
 - **What it cannot reach.** There is no network, no file, no clock and no random number in there.
 - **You can read it.** Ask the AI to show the code of a form.
 
 Ask for a few clear features, not for detail. "Round, big eyes, one antenna" makes a better draft than a list of twenty things. Parts have names, so you can click one and change only that.
+
+Forms made with an older version of this plugin keep their points inside the work, which makes every change of a large scene slower. They still work. When the AI changes one, or when you ask it to store the forms in files, it moves them to files (`model.store`, one form at a time). The code does not run again.
 
 For the AI: large forms are slow to draw and make the HTML page larger. A ball or a tube takes the number of points around it, and 8 to 12 is enough for a small part. For hundreds of thin things, such as rain or grass, use one triangle (`tri`) each. Rain that falls is one tall prop with two position keys in the clip.
 
@@ -222,6 +225,7 @@ For the AI: large forms are slow to draw and make the HTML page larger. A ball o
 - **I click and get the rain, or a wall in front.** Use Alt + click to pick what is behind, or pick it in the list.
 - **A foot is in the ground, or floats.** The AI sees feet as numbers above height 0. On a hill or on stairs it must compare them with the ground there. Pick the foot and say it.
 - **A hand does not reach.** The answer to the AI says how far it misses. Bring the body or the thing closer. Do not bend the arm further.
+- **A hand stops short of a form made by code.** The AI measures the distance to a form made by code by the boxes around its parts, not by its surface. Say how much closer it should go.
 - **A hand rests on the wrong side of a box.** `pose.reach` with a prop goes to the nearest side. To hold a box with two hands, the AI gives a point on each side, and fixes the box to the chest, so that it stays still while the arms move.
 - **Feet slide in a walk.** There is no ready-made walk. Each step needs a key for the body and for both feet when a foot lands, and one in between. The foot on the ground keeps the same place in the world.
 - **Something should appear, or change color or size, in the middle of a cut.** Keys hold positions and turns only. Make two cuts and hide the thing in the first, or move it in from outside the picture or from under the floor.
@@ -248,7 +252,7 @@ For the AI: large forms are slow to draw and make the HTML page larger. A ball o
 | Exported files in the list | 100 |
 | Things you can pick at once | 200 |
 | HTML page from [Export] | 100 MB |
-| HTML page saved by the AI | 7 MB |
+| HTML page saved by the AI | 100 MB. Forms from an older version of this plugin can take 7 MB of it |
 
 These things are not here:
 

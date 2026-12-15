@@ -8,7 +8,7 @@ import { ok, runner, world, type World } from '../../../tests/conformance/helper
 import { storyboard } from './load.ts';
 import type { ModelContent } from './model.ts';
 import { buildShape, SHAPE_LIMITS } from './shape.js';
-import { MONSTER, SNAIL } from './scenes.ts';
+import { inlineModel, MONSTER, shapeFileText, SNAIL } from './scenes.ts';
 
 const blank = () => world('sqlite::memory:', [storyboard]);
 const snap = (w: World): Promise<StateSnapshot> => w.tx(async (t) => pluginSnapshot(await w.engine.history.view(t, w.ai.participant)));
@@ -30,8 +30,11 @@ test('괴수와 달팽이: 관절, 부분, 크기, 같은 코드는 같은 결�
   assert.equal(m.joints.length, 19);
   assert.deepEqual(m.parts.map((p) => p.name), ['torso', 'head', 'jaw', 'tail', 'leftArm', 'leftClaws', 'leftLeg', 'rightArm', 'rightClaws', 'rightLeg']);
   assert.equal(m.parts.reduce((s, p) => s + p.triangles, 0), 7636);
-  // 지시서의 한도: 앞선 시험의 171KB 보다 커지지 않는다
-  assert.ok(JSON.stringify(m.mesh).length < 80_000, `${JSON.stringify(m.mesh).length}`);
+  // 지시서의 한도: 앞선 시험의 171KB 보다 커지지 않는다. 점은 모양 파일에 있고 size 는 그 글자 수다
+  const file = JSON.parse(await shapeFileText(a, m.file)) as { format: string; digest: string; parts: Array<{ name: string; v: string; i: string; w?: string }> };
+  assert.deepEqual([file.format, file.digest, file.parts.map((p) => p.name)], ['rawdev.threejs-storyboard/mesh-1', m.digest, m.parts.map((p) => p.name)]);
+  assert.equal(m.size, file.parts.reduce((n, p) => n + p.v.length + p.i.length + (p.w?.length ?? 0), 0));
+  assert.ok(m.size < 80_000, `${m.size}`);
   const snail = await model(a, r.ids.$s);
   assert.deepEqual(snail.joints, []);
   assert.deepEqual(snail.parts.map((p) => p.name), ['shell', 'foot', 'neck', 'head', 'leftEye', 'rightEye']);
@@ -151,4 +154,64 @@ test('코드는 model.add 와 model.set 의 plan 밖에서 돌지 않는다', as
   }
   // node 에서 바로 부르면 아예 돌리지 않는다(QuickJS 밖에서 AI 의 코드가 도는 일을 막는다)
   assert.throws(() => buildShape('part("x","#112233"); box([0,0,0],1)'));
+});
+
+test('모양 파일: model.add 는 파일을 만들고, 이름만 바꾸면 그대로, 코드를 바꾸면 새 파일, 같은 점은 같은 파일이다', async () => {
+  const w = await blank();
+  const files = () => w.tx((t) => t.workFiles());
+  const LAMP = 'part("pole", "#4a5157"); tube([[0,0,0],[0,4,0]], 0.06); part("light", "#ffe9a8"); ball([0.7,4.35,0], [0.22,0.1,0.14]);';
+  const r = ok(await w.apply(w.ai, await w.latest(), [{ op: 'model.add', as: '$m', input: { name: 'Lamp / post', code: LAMP } }]));
+  const m = r.ids.$m;
+  const first = await model(w, m);
+  assert.deepEqual([first.file, (first as unknown as Record<string, unknown>).mesh], ['file-1', undefined]);
+  // 사람이 목록에서 알아보는 이름이다. 코어는 경로의 마지막 조각만 쓰므로 / 는 빈칸으로 바꾼다
+  assert.deepEqual((await files()).map((f) => [f.id, f.fileName, f.mediaType]), [['file-1', 'shape Lamp post.json', 'application/json; charset=utf-8']]);
+  ok(await w.apply(w.ai, await w.latest(), [{ op: 'model.set', input: { id: m, name: 'Lamp' } }]));
+  assert.deepEqual([(await model(w, m)).file, (await files()).length], ['file-1', 1], '이름만 바꾸면 파일은 그대로다');
+  const changed = ok(await w.apply(w.ai, await w.latest(), [{ op: 'model.set', input: { id: m, replace: [{ from: '0.22,0.1,0.14', to: '0.3,0.14,0.2' }] } }]));
+  assert.match(changed.summary, /Parts that are new or different: light\. Now/);
+  assert.deepEqual([(await model(w, m)).file, (await files()).at(-1)!.fileName], ['file-2', `shape ${m} Lamp.json`]);
+  // 같은 코드로 되돌리면 같은 바이트라 처음의 파일이다. 같은 코드의 모양 둘도 한 파일을 가리킨다
+  ok(await w.apply(w.ai, await w.latest(), [{ op: 'model.set', input: { id: m, code: LAMP } }]));
+  const two = ok(await w.apply(w.ai, await w.latest(), [{ op: 'model.add', as: '$a', input: { code: LAMP } }, { op: 'model.add', as: '$b', input: { code: LAMP } }]));
+  assert.deepEqual([(await model(w, m)).file, (await model(w, two.ids.$a)).file, (await model(w, two.ids.$b)).file, (await files()).length], ['file-1', 'file-1', 'file-1', 2]);
+  assert.deepEqual(await model(w, m), { ...first, name: 'Lamp' });
+});
+
+test('옛 모양(점이 record 안에 있음): 그대로 읽고, model.store 와 model.set 이 코드를 돌리지 않고 파일로 옮긴다', async () => {
+  const w = await blank();
+  const r = ok(await send(w, MONSTER, [{ op: 'model.add', as: '$s', input: { name: 'Snail', code: SNAIL } }, { op: 'prop.add', as: '$p', input: { shape: 'model', model: '$s' } }]));
+  const [m, s] = [r.ids.$m, r.ids.$s];
+  const stored = await model(w, m);
+  await inlineModel(w, m);
+  await inlineModel(w, s);
+  const old = (await snap(w)).records[m].content as Record<string, unknown>;
+  assert.deepEqual([Array.isArray(old.mesh), old.file, old.size], [true, undefined, undefined]);
+  // 옛 모양에서도 다른 조작은 된다(검사가 옛 모양을 받는다)
+  ok(await w.apply(w.ai, await w.latest(), [{ op: 'prop.set', input: { id: r.ids.$p, position: [1, 0, 0] } }]));
+  // 코드가 돌면 반드시 실패하는 코드로 바꾼 상태에서도 옮겨진다. 옮기기는 코드를 돌리지 않는다
+  const call = (name: string, args: unknown[]) => runner.call(storyboard, name as 'describe', args as []) as unknown as Record<string, any>;
+  const now = await snap(w);
+  const bad: StateSnapshot = { ...now, records: { ...now.records, [m]: { ...now.records[m], content: { ...old, code: 'while (true) {}' } } } };
+  const moved = call('plan', [bad, { op: 'model.store', input: { id: m } }, { tempNames: [], stepIndex: 3 }]);
+  assert.equal(moved.error, undefined, moved.summary);
+  assert.deepEqual([moved.files.length, moved.files[0].name, moved.files[0].fileName, moved.changes[0].after.file], [1, '$shape3', `shape ${m} Shape`, '$shape3']);
+  // 엔진을 지나면 처음 만든 파일과 같은 바이트라 같은 파일이다
+  const done = ok(await w.apply(w.ai, await w.latest(), [{ op: 'model.store', input: { id: m } }]));
+  assert.match(done.summary, new RegExp(`Moved the points of ${m} "Shape" \\([\\d,]+ characters\\) to a work file\\. Still in the work data: ${s}\\.`));
+  assert.deepEqual(await model(w, m), stored);
+  const again = await w.apply(w.ai, await w.latest(), [{ op: 'model.store', input: { id: m } }]);
+  assert.equal(again.ok, false);
+  assert.match((again as { summary: string }).summary, new RegExp(`${m} already keeps its points in file-1\\. Shapes that still keep their points in the work data: ${s}`));
+  // 이름만 바꾸는 model.set 도 옮긴다
+  const renamed = ok(await w.apply(w.ai, await w.latest(), [{ op: 'model.set', input: { id: s, name: 'Slow snail' } }]));
+  assert.match(renamed.summary, /Renamed m2 to "Slow snail", and moved its points to a work file/);
+  const snail = await model(w, s);
+  assert.deepEqual([snail.file, (snail as unknown as Record<string, unknown>).mesh, snail.name], ['file-2', undefined, 'Slow snail']);
+  // 코드를 바꾸는 model.set 은 옛 점과 견주어 바뀐 부분을 적는다
+  await inlineModel(w, s);
+  const head = ok(await w.apply(w.ai, await w.latest(), [{ op: 'model.set', input: { id: s, replace: [{ from: "ball([1.08, .52, 0], [.17, .15, .16], 20, 14)", to: "ball([1.08, .52, 0], [.2, .15, .16], 20, 14)" }] } }]));
+  assert.match(head.summary, /Parts that are new or different: head\. Now/);
+  assert.equal((await model(w, s)).file, 'file-3');
+  assert.equal(call('plan', [await snap(w), { op: 'model.store', input: { id: s } }, { tempNames: [], stepIndex: 0 }]).error, 'INVALID_STATE');
 });

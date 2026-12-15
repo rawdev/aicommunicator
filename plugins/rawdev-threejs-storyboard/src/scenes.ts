@@ -1,7 +1,38 @@
 // 시험이 쓰는 장면: 코드로 만든 괴수와 달팽이, 그리고 항구의 스토리보드. 모두 실제 조작으로 만든다.
+// 모양 파일을 다루는 도움 함수도 둔다: 그림을 그릴 때의 상태(파일의 글이 든 것)와 0.1.4 까지의 모양(점이 record 안에 있음)으로 되돌리기.
+import type { StateSnapshot } from '@aic/plugin-sdk';
 import type { OperationOk, OperationStep } from '@aic/protocol';
+import { pluginSnapshot } from '../../../packages/core/src/index.ts';
+import { pluginFileFacts } from '../../../packages/core/src/files/files.ts';
 import { ok, world, type World } from '../../../tests/conformance/helpers.ts';
+import { TD } from './draw.js';
 import { storyboard } from './load.ts';
+
+const snapWith = (draw: boolean) => (w: World, owner = 'p1'): Promise<StateSnapshot> =>
+  w.tx(async (t) => { const v = await w.engine.history.view(t, w.ai.participant); return pluginSnapshot(v, owner, await pluginFileFacts(t, v, owner, { draw })); });
+/** AI 의 그림(svg, png)을 그릴 때 코어가 주는 상태와 같다. 모양 파일의 글이 files 에 든다(코어의 pluginFileFacts, draw). */
+export const drawSnap = snapWith(true);
+/** 그 밖의 부름(project, readContent, describeSelection, html 저장)에 코어가 주는 상태와 같다. 파일의 사실만 있고 모양 파일의 글은 없다. */
+export const factSnap = snapWith(false);
+
+/** 모양 파일의 글. */
+export const shapeFileText = (w: World, file: string): Promise<string> =>
+  w.tx(async (t) => { const row = (await t.workFiles()).find((r) => r.id === file)!; return (await t.blobBytes(row.digest))!.toString('utf8'); });
+
+/**
+ * 모양 record 를 0.1.4 까지의 모양(점이 record 안에 있음, file 과 size 가 없음)으로 바꾼다. 옛 작업을 열었을 때와 같게 하려고 플러그인의 검사를 거치지 않고
+ * AI 의 revision 을 바로 적는다(AI 의 변경은 사람이 합치기 전까지 AI 의 갈래에 있다).
+ */
+export async function inlineModel(w: World, id: string): Promise<void> {
+  await w.tx(async (t) => {
+    const rec = (await w.engine.history.view(t, w.ai.participant)).get(id)!;
+    const { file, size: _size, ...rest } = rec.content as { file: string; size: number; digest: string; parts: Array<{ name: string }> };
+    const row = (await t.workFiles()).find((r) => r.id === file)!;
+    const mesh = TD.fileMesh((await t.blobBytes(row.digest))!.toString('utf8'), rest, true);
+    if (!mesh) throw new Error(`${id} 의 모양 파일을 읽지 못했다`);
+    await w.engine.history.appendParticipantRevision(t, w.ai.participant, { kind: 'op', participant: w.ai.participant, summary: `${id} 를 옛 모양으로`, changes: [{ record: id, type: 'model', owner: rec.owner, before: rec.content, after: { ...rest, mesh } }] });
+  });
+}
 
 /** 앞발 둘, 꼬리, 목이 있는 괴수. 관절 19개, 부분 10개다. +x 를 보게 그렸다. */
 export const MONSTER = `joint('body', null, [0, 1.6, 0]); joint('neck', 'body', [.7, 2.3, 0]); joint('head', 'neck', [1.15, 3.0, 0]); joint('jaw', 'head', [1.25, 2.95, 0]);

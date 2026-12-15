@@ -8,7 +8,7 @@ import { fmt, group, many, Reject, sec } from './words.ts';
 export { fmt, group, many, Reject, sec };
 
 // --- 한도 ---
-// 논리는 부를 때마다 상태 전체를 읽는다(한 번에 2초, 64MB). 이 한도에서 읽기와 그림이 그 안에 든다(logic.test.ts 의 무거운 장면).
+// 논리는 부를 때마다 상태 전체를 읽는다(한 번에 2초, 128MB). 이 한도에서 읽기와 그림이 그 안에 든다(logic.test.ts 의 무거운 장면).
 
 export const LIMIT = {
   character: 50, pose: 200, clip: 100, track: 2000, prop: 500, model: 50, shot: 200, output: 100,
@@ -18,10 +18,11 @@ export const LIMIT = {
   allKeys: 60000,
   cameraKeys: 20,
   play: 60,
-  /** 모든 모양의 mesh 글자 수. 읽고 고칠 때마다 상태에 함께 실리고, HTML 파일 하나에 모두 담긴다(논리가 돌려주는 글은 8MB 까지다). 괴수 하나가 6만 글자쯤이다. */
+  /**
+   * 모든 모양의 점의 글자 수(record 의 size, 옛 모양은 mesh). 괴수 하나가 6만 글자쯤이다. 점은 모양 파일에 있어 읽고 고칠 때는 상태에 실리지 않지만, AI 의 그림은
+   * 모두 받아 그리고(코어가 한 부름에 건네는 글이 5,000,000자까지다) 화면이 모두 읽는다. 올리는 것은 바꾼 뒤에 다시 재고 정한다(draft_3d_shape_files.md 10절 9번).
+   */
   meshes: 5000000,
-  /** 한 번의 검사에서 점까지 하나하나 보는 글자 수. 작업을 들일 때처럼 이보다 많으면 나머지는 글자와 크기만 본다(한 번에 2초 안에 들도록). */
-  closeLook: 1000000,
   name: 80,
   action: 1000,
   time: 3600,

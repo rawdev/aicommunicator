@@ -15,6 +15,7 @@ const PART = 'rawdev.threejs-storyboard';
  * 글자 수라서 따옴표와 역슬래시가 한 글자씩 늘어난다. 괴수 장면에서 1.5% 쯤 늘었으므로 7MB 로 여유를 둔다. 4MB 이던 때(0.1.2, 0.1.3)는 plugin-sdk 의
  * htmlPage 가 JSON 칸을 정규식으로 찾아 QuickJS 의 64MB 를 페이지 5MB 쯤에서 넘었다. ca3047f 에서 indexOf 로 바뀌었다(2026-12-15).
  * AIC 1.18 까지는 코어가 1MB 를 넘는 파일을 거절했다. 0.1.3 부터 manifest 의 requires.aic 가 1.19.0 이라 그런 AIC 에는 설치되지 않는다.
+ * 0.1.4 의 다음 버전부터 파일에 둔 모양은 페이지의 글에 점이 들지 않으므로(JSON 자리) 이 한도와 상자로 바꾸기는 점이 record 안에 있는 옛 모양에만 걸린다.
  */
 export const AI_PAGE = 7 * 1024 * 1024;
 /** 화면이 만드는 파일의 한도. 브라우저가 이보다 큰 HTML 을 제대로 열지 못한다(코어의 MAX_MERGED_HTML_BYTES 와 같다, rawdev 2026-11-25). */
@@ -83,17 +84,27 @@ function shownBody(body: SceneBody, ix: Index): SceneBody {
 const textOnly = (s: Shot) => !s.play.length && !s.camera.length;
 const cutRow = (s: Shot, i: number) => `<li><button type="button" data-cut="${htmlText(s.id)}" disabled><b>${i + 1}. ${htmlText(s.name)}</b> <small>${sec(s.length)}</small>${s.action ? `<span>${htmlText(s.action)}</span>` : ''}</button></li>`;
 
+/** 출력의 JSON 자리 하나(PluginOutput 의 assets). 코어가 내려받을 때 데이터 칸의 "asset:<key>" 를 그 파일의 JSON 으로 바꾼다. */
+export interface JsonAsset { key: string; file: string; as: 'json' }
+
 /**
  * 파일의 글. max 는 파일의 한도(바이트)다. 한도를 넘으면 점이 많은 모양부터 부분마다 상자로 바꾸고, 바꾼 모양을 boxes 로 돌려주고 페이지에도 적는다.
- * 첫 컷의 멈춘 그림은 AI 의 그림과 같은 방법으로 그리고, 남은 자리가 적으면 조금 성기게 그린다.
+ * files 는 점이 ix 에 없는 모양의 모양 파일 id 다(모양 id 마다). 논리가 만들 때 파일에 둔 모양은 점을 넣지 않고 데이터 칸에 "asset:<key>" 를 두고 assets 로
+ * 알린다. 코어가 내려받을 때 그 파일의 JSON 을 넣으므로 이 모양은 한도와 상자로 바꾸기에 들지 않는다(docs/ko/history/draft_3d_shape_files.md 6.3절).
+ * 점도 파일도 없는 모양은 보기가 상자로 그리고 페이지에 적는다.
+ * 첫 컷의 멈춘 그림은 AI 의 그림과 같은 방법으로 그리고, 남은 자리가 적으면 조금 성기게 그린다. 점이 없는 모양은 그 그림에서 상자다.
  */
-export function storyHtml(scene: { body: SceneBody; ix: Index }, revision: string, max: number): { html: string; boxes: Model[] } {
+export function storyHtml(scene: { body: SceneBody; ix: Index }, revision: string, max: number, files: Record<string, string> = {}): { html: string; boxes: Model[]; assets: JsonAsset[] } {
   const { ix } = scene;
   const body = shownBody(scene.body, ix);
   const limit = `${Math.ceil(max / (1024 * 1024))} MB`;
   const [first] = body.shots;
   if (!first) throw new Reject('INVALID_STATE', 'The HTML page shows cuts, and there are no cuts yet. Add them with shot.add');
-  const page = (still: string, meshes: Record<string, MeshPart[]>, boxes: Model[]) => htmlPage({
+  const filed = body.models.filter((x) => !ix.meshes[x.id] && files[x.id] !== undefined);
+  const lost = body.models.filter((x) => !ix.meshes[x.id] && files[x.id] === undefined);
+  const assets: JsonAsset[] = filed.map((x) => ({ key: `shape-${x.id}`, file: files[x.id], as: 'json' }));
+  const refs: Record<string, string> = Object.fromEntries(assets.map((a, n) => [filed[n].id, `asset:${a.key}`]));
+  const page = (still: string, meshes: Record<string, MeshPart[] | string>, boxes: Model[]) => htmlPage({
     title: 'Storyboard',
     meta: `Made with three.js storyboard, a personal plugin by rawdev for AiCommunicator (AIC), from revision ${revision}`,
     fill: true,
@@ -106,6 +117,7 @@ export function storyHtml(scene: { body: SceneBody; ix: Index }, revision: strin
           `<div class="see"><div class="still">${still}</div></div>`,
           `<div class="cuts"><h1>${many(body.shots.length, 'cut')}, ${sec(body.shots.reduce((n, s) => n + s.length, 0))}</h1>`,
           ...(boxes.length ? [`<p class="note">${htmlText(`Shown as plain boxes in 3D, because this file can hold only ${limit}: ${boxes.map((x) => x.name).join(', ')}.`)}</p>`] : []),
+          ...(lost.length ? [`<p class="note">${htmlText(`Shown as plain boxes in 3D, because their points could not be read: ${lost.map((x) => x.name).join(', ')}.`)}</p>`] : []),
           `<ol>${body.shots.map(cutRow).join('\n')}</ol></div>`,
           '</div>',
         ].join('\n'),
@@ -113,8 +125,8 @@ export function storyHtml(scene: { body: SceneBody; ix: Index }, revision: strin
     ],
   });
   // 점과 그림이 없는 페이지를 먼저 재어 남은 자리를 안다. 점은 ASCII 글이라 글자 수가 바이트 수다
-  const sizes = body.models.map((x) => ({ x, size: JSON.stringify(ix.meshes[x.id]).length + x.id.length + 4 })).sort((a, b) => a.size - b.size);
-  const room = max - bytesOf(page('', {}, body.models));
+  const sizes = body.models.filter((x) => ix.meshes[x.id]).map((x) => ({ x, size: JSON.stringify(ix.meshes[x.id]).length + x.id.length + 4 })).sort((a, b) => a.size - b.size);
+  const room = max - bytesOf(page('', refs, sizes.map((s) => s.x)));
   let points = sizes.reduce((n, s) => n + s.size, 0);
   const boxes: Model[] = [];
   while (sizes.length && points > room - LEAST_STILL) { const s = sizes.pop()!; points -= s.size; boxes.push(s.x); }
@@ -124,5 +136,5 @@ export function storyHtml(scene: { body: SceneBody; ix: Index }, revision: strin
   const svg = textOnly(first) ? '' : draw(look, { max: Math.min(left, MOST_STILL), share: left > FINE_STILL ? 0.5 : 0.3, tries: 1 }).svg;
   // 그림이 남은 자리에 들지 않을 만큼 많이 놓인 컷이면 글을 보인다
   const still = svg && svg.length <= left ? svg : `<div class="words"><b>${htmlText(first.name)}</b><p>${htmlText(first.action)}</p></div>`;
-  return { html: page(still, Object.fromEntries(sizes.map(({ x }) => [x.id, ix.meshes[x.id]])), boxes), boxes };
+  return { html: page(still, { ...refs, ...Object.fromEntries(sizes.map(({ x }) => [x.id, ix.meshes[x.id]])) }, boxes), boxes, assets };
 }
