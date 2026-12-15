@@ -167,7 +167,7 @@ function startWait(text = t('저장하는 중입니다')) {
   waitRev = null;
   const label = document.getElementById('waitText');
   if (label) label.textContent = text;
-  if (!waitShowTimer && waitEl.hidden) waitShowTimer = setTimeout(() => { waitShowTimer = null; waitEl.hidden = false; }, 500);
+  if (!waitShowTimer && waitEl.hidden) waitShowTimer = setTimeout(() => { waitShowTimer = null; waitEl.hidden = false; renderBusyNote(); }, 500);
 }
 function endWait() {
   clearTimeout(waitShowTimer);
@@ -176,6 +176,8 @@ function endWait() {
   waitEndTimer = null;
   waitRev = null;
   waitEl.hidden = true;
+  // 기다림 창이 알리던 "작업 중" 을 아래쪽 줄이 이어 받는다
+  renderBusyNote();
 }
 /** 저장은 끝났고 화면이 그 revision 을 그리기를 기다린다. 알림이 오지 않아도 8초 뒤에는 닫는다. */
 function endWaitAfterDraw(rev) {
@@ -186,6 +188,88 @@ function endWaitAfterDraw(rev) {
 function drewUpTo(base) {
   if (waitRev && base && seqOf(base) >= seqOf(waitRev)) endWait();
 }
+
+// ---- 다른 작업을 기다리는 표시(rawdev 2026-12-15) ----
+// 플러그인 호출은 코어의 주 스레드에서 돈다. 한 호출이 도는 동안 코어는 다른 요청에 답하지 못하고, 이 화면의 요청도 그 호출이 끝나기를 기다린다.
+// 코어에 보낸 요청(api)의 답이 BUSY_NOTE_MS 안에 오지 않으면 화면 아래쪽 가운데의 작은 줄(#busyNote)로 알리고, 답이 오면 내린다. 빨리 오는 답에는
+// 보이지 않는다. 늦은 까닭이 이 화면의 요청이 부른 플러그인 호출이면 코어가 알린다(작업에 매이지 않는 알림 연결의 plugin-call). 그 호출이 도는
+// 동안은 "작업 중입니다" 이고, 그 밖에는 "다른 작업이 끝나기를 기다리는 중입니다" 다. 줄은 누름을 막지 않는다. 저장 기다림 창(#wait)이 떠 있으면
+// "작업 중" 은 그 창이 이미 알리므로 줄을 보이지 않는다. 시험은 이 칸(끝 표시까지)을 vm 에 넣어 돌린다(tests/e2e/host-busy-note.test.ts)
+const BUSY_NOTE_MS = 800;
+// 코어가 호출이 끝났다고 알린 뒤에도 이만큼은 "작업 중" 으로 둔다. 끝 알림이 답보다 조금 먼저 와도 글이 잠깐 바뀌지 않게 한다
+const BUSY_OWN_GRACE_MS = 300;
+const busyNoteEl = document.getElementById('busyNote');
+const busyTextEl = document.getElementById('busyText');
+const busyPending = new Map(); // 답을 기다리는 요청. 요청 표 -> 보낸 때(ms)
+const busyOwn = new Map(); // 이 화면의 요청이 부른 플러그인 호출. 요청 표 -> 도는 중이면 null, 끝났으면 끝 알림을 받은 때(ms)
+let busyTimer = null;
+
+/** 요청을 보내기 전에 부른다. 그 요청의 표를 돌려준다. */
+function busyStart() {
+  const tag = newRequestId();
+  busyPending.set(tag, Date.now());
+  renderBusyNote();
+  return tag;
+}
+
+/** 요청의 답이 왔다. 실패해도 부른다. */
+function busyEnd(tag) {
+  busyPending.delete(tag);
+  busyOwn.delete(tag);
+  renderBusyNote();
+}
+
+/** 코어의 plugin-call 알림. 몸은 한 줄의 JSON 이다. 이 화면이 답을 기다리는 요청의 것만 받는다. */
+function onPluginCall(raw) {
+  let e;
+  try {
+    e = JSON.parse(raw);
+  } catch {
+    return;
+  }
+  if (!e || typeof e.request !== 'string' || !busyPending.has(e.request)) return;
+  if (e.phase === 'start') busyOwn.set(e.request, null);
+  else if (e.phase === 'end' && busyOwn.has(e.request)) busyOwn.set(e.request, Date.now());
+  else return;
+  renderBusyNote();
+}
+
+/**
+ * now 에 보일 것. state 는 늦은 요청이 없으면 null, 늦은 요청 가운데 이 화면의 요청이 부른 호출이 도는 것이 있으면 'own', 아니면 'other' 다.
+ * next 는 다시 볼 때까지의 ms 이고, 시간이 지나도 바뀔 것이 없으면 null 이다.
+ */
+function busyNow(now) {
+  let state = null;
+  let next = null;
+  const soon = (ms) => {
+    next = next === null ? ms : Math.min(next, ms);
+  };
+  for (const [tag, at] of busyPending) {
+    const ended = busyOwn.get(tag);
+    const own = busyOwn.has(tag) && (ended === null || now - ended < BUSY_OWN_GRACE_MS);
+    if (own && ended !== null) soon(ended + BUSY_OWN_GRACE_MS - now);
+    const left = at + BUSY_NOTE_MS - now;
+    if (left > 0) soon(left);
+    else if (own) state = 'own';
+    else state ??= 'other';
+  }
+  return { state, next };
+}
+
+function renderBusyNote() {
+  clearTimeout(busyTimer);
+  busyTimer = null;
+  const { state, next } = busyNow(Date.now());
+  if (next !== null) busyTimer = setTimeout(renderBusyNote, next);
+  const shown = state === 'other' || (state === 'own' && waitEl.hidden);
+  busyNoteEl.hidden = !shown;
+  if (!shown) return;
+  busyNoteEl.dataset.busy = state;
+  const text = state === 'own' ? t('작업 중입니다') : t('다른 작업이 끝나기를 기다리는 중입니다');
+  // 같은 글을 다시 쓰지 않는다. 읽어 주는 프로그램이 거듭 읽지 않게 한다
+  if (busyTextEl.textContent !== text) busyTextEl.textContent = text;
+}
+// ---- 다른 작업을 기다리는 표시 끝 ----
 
 function storageGet(name) {
   try {
@@ -362,16 +446,27 @@ function showMessage(text) {
   syncSideButtons();
 }
 
+/**
+ * 코어에 보내는 요청. 답이 늦으면 다른 작업을 기다리는 표시가 보인다(busyStart). 사람이나 바깥을 기다려 본래 오래 걸리는 요청과 뒤에서 되풀이하는
+ * 읽기는 init.waitNote 를 false 로 주어 표시에서 뺀다.
+ */
 async function api(path, init = {}) {
-  const res = await fetch(path, { ...init, headers: { authorization: `Bearer ${key}`, ...(init.body ? { 'content-type': 'application/json' } : {}) } });
-  if (res.status === 401) throw new Error(t('접속 구분자가 맞지 않습니다. 터미널에서 aic open 을 실행해 화면을 다시 여세요.'));
-  // 원격 참여자에게 막은 일(draft_participant_cursor.md 2.3절)은 403 의 reason 으로 온다. 고른 언어의 까닭을 보인다
-  if (res.status === 403) {
-    const refused = await res.json().catch(() => null);
-    if (refused?.reason === 'local_only') throw new Error(refusalText(refused));
+  const { waitNote = true, ...rest } = init;
+  // 요청의 표. 코어는 이 요청이 부른 플러그인 호출을 이 표로 알린다(plugin-call)
+  const tag = waitNote ? busyStart() : null;
+  try {
+    const res = await fetch(path, { ...rest, headers: { authorization: `Bearer ${key}`, ...(tag ? { 'x-aic-request': tag } : {}), ...(rest.body ? { 'content-type': 'application/json' } : {}) } });
+    if (res.status === 401) throw new Error(t('접속 구분자가 맞지 않습니다. 터미널에서 aic open 을 실행해 화면을 다시 여세요.'));
+    // 원격 참여자에게 막은 일(draft_participant_cursor.md 2.3절)은 403 의 reason 으로 온다. 고른 언어의 까닭을 보인다
+    if (res.status === 403) {
+      const refused = await res.json().catch(() => null);
+      if (refused?.reason === 'local_only') throw new Error(refusalText(refused));
+    }
+    if (!res.ok) throw new Error(t('코어가 {status} 로 답했습니다', { status: res.status }));
+    return await res.json();
+  } finally {
+    if (tag) busyEnd(tag);
   }
-  if (!res.ok) throw new Error(t('코어가 {status} 로 답했습니다', { status: res.status }));
-  return res.json();
 }
 
 function post(msg) {
@@ -936,7 +1031,8 @@ async function pickWorkFolder(doc, input, btn) {
   btn.setAttribute('aria-busy', 'true');
   let r;
   try {
-    r = await api(`/api/documents/${encodeURIComponent(doc)}/folder/pick`, { method: 'POST', body: '{}' });
+    // 사람이 폴더를 고를 때까지 답이 오지 않으므로 다른 작업을 기다리는 표시에서 뺀다
+    r = await api(`/api/documents/${encodeURIComponent(doc)}/folder/pick`, { method: 'POST', body: '{}', waitNote: false });
   } catch (e) {
     r = { ok: false, summary: e.message };
   } finally {
@@ -1191,7 +1287,8 @@ async function connectExternalFor(doc, instance, params) {
       confirmed = true;
     }
     const body = JSON.stringify({ requestId: newRequestId(), base: latestRev ?? currentBase(), instance, name, ...(confirmed ? { confirmed: true } : {}) });
-    const out = await api(`/api/documents/${encodeURIComponent(doc)}/external`, { method: 'POST', body });
+    // 연결 만들기는 바깥의 승인 서버와 주고받으므로 다른 작업을 기다리는 표시에서 뺀다
+    const out = await api(`/api/documents/${encodeURIComponent(doc)}/external`, { method: 'POST', body, waitNote: false });
     if (out.ok === false) {
       setStatus(refusalText(out), true);
       return externalRefusal(out);
@@ -1351,7 +1448,8 @@ async function postRelayCall(doc, instance, name, action, input) {
   relayCallsLive.add(ctl);
   try {
     const body = JSON.stringify({ action: 'call', instance, name, call: action, ...(input !== undefined ? { input } : {}) });
-    return await api(`/api/documents/${encodeURIComponent(doc)}/relay`, { method: 'POST', body, signal: ctl.signal });
+    // 이 컴퓨터의 다른 프로그램이 답할 때까지 기다리므로 다른 작업을 기다리는 표시에서 뺀다
+    return await api(`/api/documents/${encodeURIComponent(doc)}/relay`, { method: 'POST', body, signal: ctl.signal, waitNote: false });
   } catch (err) {
     if (ctl.signal.aborted) return null;
     throw err;
@@ -1398,14 +1496,16 @@ function askRelayApproval(doc, instance, name, changed) {
   if (relayAsking?.key === key) return relayAsking.promise;
   if (relayAsking) return Promise.resolve({ ok: false, error: 'INVALID_STATE', reason: 'relay_busy' });
   const promise = (async () => {
-    const view = await api(`/api/documents/${encodeURIComponent(doc)}/relay?${new URLSearchParams({ instance, name })}`);
+    // 코어가 중개기 프로세스를 띄워 읽으므로 다른 작업을 기다리는 표시에서 뺀다
+    const view = await api(`/api/documents/${encodeURIComponent(doc)}/relay?${new URLSearchParams({ instance, name })}`, { waitNote: false });
     if (view.ok === false) return view;
     // 그 사이 다른 부름이 허락을 받았다
     if (view.approval === 'approved') return true;
     const tools = view.server.kind === 'mcp' ? await relayToolsDialog(view, changed) : (await relayDialog(view, changed)) ? [] : null;
     if (tools === null) return false;
     const body = JSON.stringify({ action: 'approve', instance, name, digest: view.digest, ...(view.server.kind === 'mcp' ? { tools } : {}) });
-    const res = await api(`/api/documents/${encodeURIComponent(doc)}/relay`, { method: 'POST', body });
+    // 허락을 남길 때도 중개기를 다시 읽으므로(프로세스가 없으면 띄운다) 다른 작업을 기다리는 표시에서 뺀다
+    const res = await api(`/api/documents/${encodeURIComponent(doc)}/relay`, { method: 'POST', body, waitNote: false });
     if (res.ok === false) {
       setStatus(refusalText(res), true);
       return res;
@@ -4772,7 +4872,8 @@ async function refreshUpdates() {
   const mine = ++updateSeq;
   let r = null;
   try {
-    r = await api('/api/updates');
+    // 코어가 등록 사이트에 묻는 동안 기다릴 수 있고 사람이 누른 일이 아니므로 다른 작업을 기다리는 표시에서 뺀다
+    r = await api('/api/updates', { waitNote: false });
   } catch {
     // 옛 코어이거나 읽지 못했다
   }
@@ -5179,9 +5280,10 @@ switchGrip.addEventListener('keydown', (ev) => {
 let workDocs = []; // { id, title, storage, createdAt }
 let listedOnce = false;
 let homeEmptyNoted = false;
-async function refreshDocuments() {
+/** background 는 3초마다 되풀이하는 읽기다. 사람이 누른 일이 아니므로 다른 작업을 기다리는 표시에서 뺀다. */
+async function refreshDocuments(background = false) {
   const homeShown = !documentId || !homeEl.hidden || !homeDialog.hidden;
-  const docs = homeShown ? (await loadHome()).documents : await api('/api/documents');
+  const docs = homeShown ? (await loadHome()).documents : await api('/api/documents', background ? { waitNote: false } : {});
   workDocs = docs;
   const first = !listedOnce;
   listedOnce = true;
@@ -5216,7 +5318,7 @@ async function start() {
   refreshTips(false);
   for (;;) {
     try {
-      await refreshDocuments();
+      await refreshDocuments(true);
     } catch (err) {
       setStatus(err.message, true);
     }
@@ -5334,15 +5436,28 @@ function localMemos(out) {
 
 function editor(draft, onInput, onSave, onCancel, label) {
   const ta = h('textarea', { 'aria-label': label, value: draft, on: { input: () => onInput(ta.value) } });
+  // 보낸 저장의 답을 기다리는 동안 다시 누르거나 Ctrl+Enter 를 눌러도 한 번만 보낸다(rawdev 2026-12-15). 코어가 다른 작업을 하는 동안에는 답이
+  // 늦고, 기다림 창은 0.5초 뒤에야 누름을 막으며 글자판은 막지 못한다. 두 번 보내면 코어가 뒤의 것을 같은 기준이라 거절해(base_behind_own_end)
+  // 메모는 하나지만 상태 줄에 거절이 보이고, 새 메모 칸은 이미 닫혀 failedEdit 가 오류를 냈다(2026-12-15 실제 화면에서 확인)
+  let saving = false;
+  const save = async () => {
+    if (saving) return;
+    saving = true;
+    try {
+      await onSave(ta.value);
+    } finally {
+      saving = false;
+    }
+  };
   ta.addEventListener('keydown', (ev) => {
     if (ev.isComposing) return;
     if (ev.key === 'Escape') { ev.preventDefault(); onCancel(); }
-    if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); onSave(ta.value); }
+    if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); save(); }
   });
   // 검색칸에 쓰는 중에는 가져가지 않는다.
   setTimeout(() => { if (document.activeElement !== memoSearchEl) ta.focus(); }, 0);
   return h('div', {}, ta,
-    h('div', { class: 'actions' }, button(t('저장'), () => onSave(ta.value), 'btn primary'), button(t('취소'), onCancel)),
+    h('div', { class: 'actions' }, button(t('저장'), save, 'btn primary'), button(t('취소'), onCancel)),
     h('p', { class: 'hint' }, t('대상은 [철수](n1) 처럼 가리킵니다. Ctrl+Enter 로 저장, Esc 로 취소.')));
 }
 
@@ -7444,7 +7559,8 @@ async function openIntro(p) {
   if (!ask) return;
   let publisher = null;
   try {
-    const r = await api(`/api/plugins/publisher?id=${encodeURIComponent(p.package)}`);
+    // 코어가 등록 사이트에 묻는다. 다른 작업을 기다리는 표시에서 뺀다
+    const r = await api(`/api/plugins/publisher?id=${encodeURIComponent(p.package)}`, { waitNote: false });
     publisher = r?.ok === false ? null : (r?.publisher ?? null);
   } catch {
     publisher = null;
@@ -7482,7 +7598,8 @@ async function searchPlugins(q) {
   pluginState.busy = t('찾는 중입니다');
   renderPlugins();
   try {
-    const r = await api(`/api/plugins/search?q=${encodeURIComponent(q)}`);
+    // 등록 사이트에서 찾는다. 창에 "찾는 중입니다" 가 보이므로 다른 작업을 기다리는 표시에서 뺀다
+    const r = await api(`/api/plugins/search?q=${encodeURIComponent(q)}`, { waitNote: false });
     if (r.ok === false) throw new Error(refusalText(r));
     pluginState.results = r;
     pluginState.error = '';
@@ -8048,6 +8165,8 @@ async function listenGlobal() {
           if (kind === 'start') refreshStart();
           // 작업에 묶이지 않은 외부 연결 호출(돌아온 승인의 토큰 바꾸기)은 이 연결로 온다(external-links.md 11절 6번)
           else if (kind === 'link-activity') onLinkActivity(/^data: (.*)$/m.exec(block)?.[1] ?? '');
+          // 이 사람의 화면이 보낸 요청이 플러그인 호출을 시작하거나 끝냈다. 몸은 한 줄의 JSON 이다(다른 작업을 기다리는 표시)
+          else if (kind === 'plugin-call') onPluginCall(/^data: (.*)$/m.exec(block)?.[1] ?? '');
           else if (kind === 'storages') {
             refreshStorages();
             refreshDocuments().catch(() => undefined);
@@ -8398,7 +8517,10 @@ function newPgForm() {
   return { name: '', dsn: '', error: '', note: '', busy: false, waiting: '' };
 }
 
-/** 데이터베이스에 보낸 요청을 기다리는 줄(text 는 하는 일). 빨리 오는 답에 번쩍이지 않도록 CSS 가 조금 늦게 보인다. */
+/**
+ * 데이터베이스에 보낸 요청을 기다리는 줄(text 는 하는 일). 빨리 오는 답에 번쩍이지 않도록 CSS 가 조금 늦게 보인다. 이 줄을 보이는 요청은 바깥의
+ * 데이터베이스를 기다리므로 api 의 waitNote 를 false 로 주어 다른 작업을 기다리는 표시에서 뺀다.
+ */
 function dbWaitLine(text) {
   if (!text) return null;
   return h('div', { class: 'st-wait', role: 'status', 'aria-live': 'polite', 'data-db-wait': '' }, h('span', { class: 'spin', 'aria-hidden': 'true' }), text);
@@ -8413,8 +8535,8 @@ function pgFormView(form, rerender, onAdded) {
     rerender();
     try {
       const r = test
-        ? await api('/api/storages/test', { method: 'POST', body: JSON.stringify({ dsn: form.dsn }) })
-        : await api('/api/storages', { method: 'POST', body: JSON.stringify({ kind: 'postgres', name: form.name, dsn: form.dsn }) });
+        ? await api('/api/storages/test', { method: 'POST', body: JSON.stringify({ dsn: form.dsn }), waitNote: false })
+        : await api('/api/storages', { method: 'POST', body: JSON.stringify({ kind: 'postgres', name: form.name, dsn: form.dsn }), waitNote: false });
       if (r.ok === false) throw new Error(refusalText(r));
       if (test) form.note = storageTestText(r);
       else {
@@ -8504,7 +8626,7 @@ function loginFormView(form, rerender, { storage = null, onDone } = {}) {
     form.list = null;
     rerender();
     try {
-      const r = await api('/api/storages/databases', { method: 'POST', body: JSON.stringify({ ...loginBody(form), ...(storage ? { storage } : {}) }) });
+      const r = await api('/api/storages/databases', { method: 'POST', body: JSON.stringify({ ...loginBody(form), ...(storage ? { storage } : {}) }), waitNote: false });
       if (r.ok === false) throw new Error(refusalText(r));
       form.list = { databases: Array.isArray(r.databases) ? r.databases : [], listed: r.listed === true, reason: r.reason ?? null };
       if (form.list.listed && !form.list.databases.includes(form.database)) form.database = form.list.databases[0] ?? '';
@@ -8523,7 +8645,7 @@ function loginFormView(form, rerender, { storage = null, onDone } = {}) {
     rerender();
     try {
       const body = { ...loginBody(form), database: form.database, ...(storage ? {} : { name: form.name }) };
-      const r = await api(storage ? `/api/storages/${encodeURIComponent(storage)}/login` : '/api/storages', { method: 'POST', body: JSON.stringify(body) });
+      const r = await api(storage ? `/api/storages/${encodeURIComponent(storage)}/login` : '/api/storages', { method: 'POST', body: JSON.stringify(body), waitNote: false });
       if (r.ok === false) throw new Error(refusalText(r));
       // 더하거나 바꾼 뒤에는 비밀번호를 칸에서 지운다
       form.password = '';
@@ -9073,7 +9195,7 @@ async function storageAction(s, action, extra = {}) {
   renderSettings();
   try {
     const path = action === 'test' ? '/api/storages/test' : `/api/storages/${encodeURIComponent(s.name)}/${action}`;
-    const r = await api(path, { method: 'POST', body: JSON.stringify(action === 'test' ? { name: s.name } : extra) });
+    const r = await api(path, { method: 'POST', body: JSON.stringify(action === 'test' ? { name: s.name } : extra), waitNote: false });
     if (r.ok === false) {
       if (r.reason === 'has_documents') {
         row.confirmRemove = r.details.documents;
@@ -9873,7 +9995,7 @@ async function removeHomeStorage(s, confirm = false) {
   renderHome();
   let next = null;
   try {
-    const r = await api(`/api/storages/${encodeURIComponent(s.name)}/remove`, { method: 'POST', body: JSON.stringify(confirm ? { confirm: true } : {}) });
+    const r = await api(`/api/storages/${encodeURIComponent(s.name)}/remove`, { method: 'POST', body: JSON.stringify(confirm ? { confirm: true } : {}), waitNote: false });
     if (r.ok === false) {
       if (r.reason === 'has_documents') next = { name: s.name, busy: false, documents: r.details.documents, error: '' };
       else throw new Error(refusalText(r));

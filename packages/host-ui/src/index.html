@@ -162,6 +162,12 @@
   @media (prefers-reduced-motion: reduce) { #wait .spin, .st-wait .spin { animation: none; } }
   /* 데이터베이스 요청을 기다리는 줄. 빨리 오는 답에 번쩍이지 않도록 0.4초 뒤에 보인다 */
   .st-wait { display: flex; align-items: center; gap: 6px; margin: 4px 0; color: var(--muted); visibility: hidden; animation: lang-show 0s .4s forwards; }
+  /* 다른 작업을 기다리는 표시(host.js 의 renderBusyNote, rawdev 2026-12-15). 코어에 보낸 요청의 답이 늦을 때만 화면 아래쪽 가운데에 작은 줄로 보인다.
+     늦게 보이는 것은 host.js 가 정한다. 창(설정, 작업 열기)이 떠 있어도 보이게 모든 창 위에 두고, 누름은 아래로 지나가게 한다 */
+  #busyNote { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 70; display: flex; align-items: center; gap: 8px; max-width: calc(100vw - 32px); padding: 5px 12px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 999px; box-shadow: 0 2px 8px rgba(0, 0, 0, .15); font-size: 13px; pointer-events: none; }
+  #busyNote[hidden] { display: none; }
+  #busyNote .spin { flex: none; width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: wait-spin .8s linear infinite; }
+  @media (prefers-reduced-motion: reduce) { #busyNote .spin { animation: none; } }
   #message { flex: 1; padding: 40px 16px; text-align: center; color: var(--muted); }
 
   /* 처음 화면(032 35.2절). 작업을 열지 않았을 때는 주 화면에, 연 뒤에는 위쪽 줄의 작업 이름이나 + 버튼으로 여는 창(#homeDialog)에 같은 것을 그린다 */
@@ -809,6 +815,8 @@
     <div id="statsBody"></div>
   </div>
 </div>
+<!-- 다른 작업을 기다리는 표시. 글은 host.js 가 넣는다(renderBusyNote) -->
+<div id="busyNote" role="status" aria-live="polite" hidden><span class="spin" aria-hidden="true"></span><span id="busyText"></span></div>
 <script src="/lang-en.js"></script>
 <script src="/host.js"></script>
 </body>

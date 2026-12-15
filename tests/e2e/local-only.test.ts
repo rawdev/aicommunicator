@@ -517,6 +517,9 @@ test('화면: 코어가 local_only 로 거절하면 고른 언어의 까닭을 �
   ] as const) {
     const base = language === 'ko' ? koreanHost() : (({ t, tIn, fillText }) => ({ t, tIn, fillText }))(hostLang('en'));
     const env = vm.createContext({
+      // api 의 다른 작업을 기다리는 표시(host-busy-note.test.ts 에서 본다)
+      busyStart: () => null,
+      busyEnd: () => undefined,
       ...base,
       key: 'k',
       STORAGE_REFUSALS: () => ({}),

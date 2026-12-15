@@ -283,6 +283,9 @@ async function hostHarness(t: Awaited<ReturnType<typeof relayCore>>, language: '
     ['relayLogOpen', new FakeNode('button', { hidden: true })],
   ]);
   const env = vm.createContext({
+    // api 의 다른 작업을 기다리는 표시(host-busy-note.test.ts 에서 본다)
+    busyStart: () => null,
+    busyEnd: () => undefined,
     ...(language === 'en' ? { ...hostLang('en'), lang: 'en' } : koreanHost()),
     URL,
     URLSearchParams,

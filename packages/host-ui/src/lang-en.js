@@ -14,6 +14,8 @@ globalThis.AIC_LANG_EN = {
   '자동 전달이 확인되지 않았습니다. 대화창에서 AI 에게 화면의 선택을 읽어 달라고 말해 주세요. 연결을 복구한 뒤 AI 에게 AIC 연결을 다시 확인해 달라고 말합니다. 이미 전달됐을 수 있는 알림은 대기열을 확인한 뒤에만 다시 보냅니다.': 'Automatic delivery has not been verified. Ask the AI in chat to read the selection from the screen. After restoring the connection, ask the AI to check its AIC connection again. Check the queue before resending a notification that may already have been delivered.',
   // ---- host.js: 기다림, 접속, 플러그인 화면의 부름 ----
   '저장하는 중입니다': 'Saving',
+  '작업 중입니다': 'Working',
+  '다른 작업이 끝나기를 기다리는 중입니다': 'Waiting for another job to finish',
   '접속 구분자가 맞지 않습니다. 터미널에서 aic open 을 실행해 화면을 다시 여세요.': 'The connection ID does not match. Run aic open in a terminal to open the screen again.',
   '코어가 {status} 로 답했습니다': 'The core answered {status}',
   '{statusNote}. 기준 {base}': '{statusNote}. Base {base}',

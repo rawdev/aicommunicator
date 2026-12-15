@@ -451,6 +451,9 @@ test('호스트 화면: addFile 은 지금 보이는 화면(shownInstance)을 �
   ].join('\n');
   const asked: string[] = [];
   const env = vm.createContext({
+    // api 의 다른 작업을 기다리는 표시(host-busy-note.test.ts 에서 본다)
+    busyStart: () => null,
+    busyEnd: () => undefined,
     ...koreanHost(),
     URLSearchParams,
     Blob,

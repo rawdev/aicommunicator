@@ -410,6 +410,9 @@ test('호스트 화면: setPick 은 화면이 그렸다고 알린 기준만 받�
     slice('function aiHoldsCursor() {', '\n\nlet cursorBusy'),
   ].join('\n');
   const env = vm.createContext({
+    // api 의 다른 작업을 기다리는 표시(host-busy-note.test.ts 에서 본다)
+    busyStart: () => null,
+    busyEnd: () => undefined,
     ...koreanHost(),
     URLSearchParams,
     fetch: (p: string, init: RequestInit) => fetch(`${server.url}${p}`, init),

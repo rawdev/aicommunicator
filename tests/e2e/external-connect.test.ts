@@ -399,6 +399,9 @@ test('호스트 화면: connectExternal 은 확인 창의 [연결] 클릭 안에
     const opened: Array<{ url: string; target: string; features?: string; win: { opener: unknown; closed: boolean; replaced: string | null; close(): void } }> = [];
     const statuses: Array<[string, boolean]> = [];
     const env = vm.createContext({
+      // api 의 다른 작업을 기다리는 표시(host-busy-note.test.ts 에서 본다)
+      busyStart: () => null,
+      busyEnd: () => undefined,
       ...koreanHost(),
       URL,
       URLSearchParams,
@@ -552,6 +555,9 @@ async function hostHarness(t: Awaited<ReturnType<typeof externalWorld>>) {
   const waiting: Array<(v: boolean) => void> = [];
   const statuses: Array<[string, boolean]> = [];
   const env = vm.createContext({
+    // api 의 다른 작업을 기다리는 표시(host-busy-note.test.ts 에서 본다)
+    busyStart: () => null,
+    busyEnd: () => undefined,
     ...koreanHost(),
     URL,
     URLSearchParams,

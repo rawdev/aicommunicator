@@ -171,6 +171,9 @@ function screen(doc: string, shownInstance: string) {
     slice('const METHODS = {', '\nfunction validMessage(d)'),
   ].join('\n');
   const env = vm.createContext({
+    // api 의 다른 작업을 기다리는 표시(host-busy-note.test.ts 에서 본다)
+    busyStart: () => null,
+    busyEnd: () => undefined,
     ...koreanHost(),
     URLSearchParams,
     fetch: (p: string, init: RequestInit) => fetch(`${server.url}${p}`, init),

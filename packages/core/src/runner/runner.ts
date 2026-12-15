@@ -82,8 +82,18 @@ export function makePlugin(manifest: Manifest, code: string, dir?: string): Load
   };
 }
 
+/** 플러그인 호출의 시작과 끝을 듣는 쪽. 호출 하나(call)나 묶음 하나(callEach)마다 start 와 end 를 한 번씩 받는다. */
+export type PluginCallObserver = (phase: 'start' | 'end', plugin: LoadedPlugin) => void;
+
 export class PluginRunner {
   private constructor(private readonly quickjs: QuickJSWASMModule) {}
+
+  /**
+   * 호출의 시작과 끝을 알 쪽(rawdev 2026-12-15). 호출은 코어의 주 스레드에서 돌아 그동안 코어가 다른 요청에 답하지 못한다. 화면 서버가 이것으로
+   * 화면의 요청이 부른 호출을 그 화면에 알린다(host/server.ts 의 plugin-call). start 는 플러그인 코드를 올리기 바로 전에, end 는 실행 문맥을 버린
+   * 뒤에 부른다. 실행 문맥을 만들지 못해 던지면 둘 다 부르지 않는다. 듣는 쪽은 던지지 않아야 한다. has 는 알리지 않는다.
+   */
+  onCall: PluginCallObserver | null = null;
 
   static async create(): Promise<PluginRunner> {
     return new PluginRunner(await getQuickJS());
@@ -148,6 +158,7 @@ export class PluginRunner {
     rt.setInterruptHandler(shouldInterruptAfterDeadline(Date.now() + limits.timeoutMs));
     const vm = rt.newContext();
     try {
+      this.onCall?.('start', plugin);
       const run = (code: string, name: string) => {
         const res = vm.evalCode(code, name);
         if (res.error) {
@@ -178,6 +189,7 @@ export class PluginRunner {
     } finally {
       vm.dispose();
       rt.dispose();
+      this.onCall?.('end', plugin);
     }
   }
 
@@ -201,6 +213,7 @@ export class PluginRunner {
     rt.setInterruptHandler(shouldInterruptAfterDeadline(Date.now() + limits.timeoutMs));
     const vm = rt.newContext();
     try {
+      this.onCall?.('start', plugin);
       const run = (code: string, name: string) => {
         const res = vm.evalCode(code, name);
         if (res.error) {
@@ -237,6 +250,7 @@ export class PluginRunner {
     } finally {
       vm.dispose();
       rt.dispose();
+      this.onCall?.('end', plugin);
     }
   }
 }

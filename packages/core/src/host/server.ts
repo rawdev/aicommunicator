@@ -1,4 +1,5 @@
 // 코어 프로그램의 HTTP 입구. MCP 와 호스트 화면이 같은 auth 와 engine 경로를 지난다(017 5.2절).
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -114,6 +115,12 @@ function forRemote(e: unknown): unknown {
   if (!(e instanceof AicError) || e.reason !== 'folder_missing') return e;
   return new AicError(e.code, REMOTE_FOLDER_MISSING_TEXT, e.reason);
 }
+/**
+ * 화면의 요청 표(rawdev 2026-12-15). 호스트 화면은 코어에 보내는 요청마다 이 머리글에 표를 붙인다. 그 요청이 플러그인을 부르면 코어가 그 사람의
+ * 화면에 plugin-call 로 알린다(startCoreServer 의 pluginCalls). 표는 알림에 그대로 실리므로 모양을 좁게 본다. 맞지 않으면 표가 없는 요청이다.
+ */
+const SCREEN_REQUEST_HEADER = 'x-aic-request';
+const SCREEN_REQUEST = /^[A-Za-z0-9-]{8,64}$/;
 // OAuth 의 돌아오는 주소가 보이는 한 줄(032 31.6절). 아무것도 불러오거나 실행하지 않는다.
 const CALLBACK_CSP = "default-src 'none'";
 /**
@@ -530,6 +537,48 @@ export function startCoreServer(opts: {
   links.activity.onEvent = (documentId, e) => {
     const line = `event: link-activity\ndata: ${JSON.stringify(e)}\n\n`;
     for (const res of documentId === null ? screens : (personScreens.get(documentId) ?? [])) if (!res.writableEnded) res.write(line);
+  };
+  // 화면의 요청이 부른 플러그인 호출(rawdev 2026-12-15). 플러그인 호출은 코어의 주 스레드에서 돌아(runner.ts) 그동안 코어는 다른 요청에 답하지
+  // 못한다. 화면은 답이 늦으면 "다른 작업이 끝나기를 기다리는 중" 을 보이고, 늦은 까닭이 그 화면의 요청이 부른 호출이면 "작업 중" 을 보인다. 그래서
+  // 표(x-aic-request)를 단 요청이 플러그인을 부르기 바로 전에 그 사람의 작업에 매이지 않는 화면 알림 연결에 plugin-call start 를 보내고, 호출이 끝나
+  // 주 스레드가 한 번 돌면(setImmediate) end 를 보낸다. 같은 요청이 쉬지 않고 잇달아 부르는 호출은 start 와 end 한 번으로 묶는다. 몸은 한 줄의 JSON
+  // 이고 phase, request(그 표), plugin(start 에만, 처음 부른 플러그인 id)만 있다. 표가 없는 요청(AI 의 MCP 호출 같은 것)은 알리지 않는다.
+  // http 의 응답 쓰기는 다음 차례(nextTick)까지 소켓에 묶여 있어, 그대로 두면 호출이 주 스레드를 막는 동안 나가지 않는다(2026-12-15 실측). 그래서
+  // start 는 쓴 뒤 소켓을 바로 푼다(uncork)
+  const screenRequests = new AsyncLocalStorage<{ tag: string; participant: ParticipantId }>();
+  const pluginCalls = new Map<string, { end: NodeJS.Immediate | null }>();
+  const sendPluginCall = (participant: ParticipantId, body: { phase: 'start' | 'end'; request: string; plugin?: string }) => {
+    const line = `event: plugin-call\ndata: ${JSON.stringify(body)}\n\n`;
+    for (const res of streams.get(participant) ?? []) {
+      if (!screens.has(res) || res.writableEnded) continue;
+      res.write(line);
+      if (body.phase === 'start') while (res.socket?.writableCorked) res.socket.uncork();
+    }
+  };
+  engine.runner.onCall = (phase, plugin) => {
+    const scope = screenRequests.getStore();
+    if (!scope) return;
+    try {
+      const busy = pluginCalls.get(scope.tag);
+      if (phase === 'start') {
+        if (busy) {
+          // 앞 호출의 end 를 보내기 전에 같은 요청이 다시 불렀다
+          if (busy.end) clearImmediate(busy.end);
+          busy.end = null;
+          return;
+        }
+        pluginCalls.set(scope.tag, { end: null });
+        sendPluginCall(scope.participant, { phase: 'start', request: scope.tag, plugin: plugin.manifest.id });
+        return;
+      }
+      if (!busy || busy.end) return;
+      busy.end = setImmediate(() => {
+        pluginCalls.delete(scope.tag);
+        sendPluginCall(scope.participant, { phase: 'end', request: scope.tag });
+      });
+    } catch {
+      // 알리지 못해도 플러그인 호출은 그대로 한다
+    }
   };
   // AI 의 활동은 메모리에만 둔다(032 22절 2번). MCP 도구 호출과 AI 키의 알림 연결이 바꾼다.
   const activity = new Activity((documentId, participant) => engine.onNotice(documentId, 'activity', participant));
@@ -2110,10 +2159,15 @@ export function startCoreServer(opts: {
     if (!participant) return json(res, 401, { error: 'A connection ID is required' });
     if (url.pathname === '/mcp') return handleMcp(req, res, participant);
     // 원격 참여자에게 가는 거절에는 이 컴퓨터의 폴더 경로를 싣지 않는다(draft_participant_cursor.md 2.3절)
-    if (localCaller(req, participant)) return handleApi(req, res, url, participant);
-    return handleApi(req, res, url, participant).catch((e: unknown) => {
-      throw forRemote(e);
-    });
+    const answer = () =>
+      localCaller(req, participant)
+        ? handleApi(req, res, url, participant)
+        : handleApi(req, res, url, participant).catch((e: unknown) => {
+            throw forRemote(e);
+          });
+    // 화면이 표를 붙인 요청은 그 안에서 부르는 플러그인 호출을 그 사람의 화면에 알린다(pluginCalls)
+    const tag = req.headers[SCREEN_REQUEST_HEADER];
+    return typeof tag === 'string' && SCREEN_REQUEST.test(tag) ? screenRequests.run({ tag, participant }, answer) : answer();
   };
 
   const server = http.createServer((req, res) => {
