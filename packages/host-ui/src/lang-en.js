@@ -1265,6 +1265,16 @@ globalThis.AIC_LANG_EN = {
     'These plugins were published recently or are downloaded often on the plugin site. Click a name to open its page on the site in a new window.',
   'AIC 는 하루 한 번 등록 사이트의 처음 화면 목록을 읽습니다. 아무 값도 보내지 않고, AIC_NO_UPDATE_CHECK=1 로 끕니다.':
     'AIC reads the list on the plugin site home once a day. It sends nothing. Set AIC_NO_UPDATE_CHECK=1 to turn it off.',
+  // 같은 줄의 사이트 글(새소식과 공지, rawdev 2026-12-16). 같은 GET /api/home 에서 코어가 고른다
+  '등록 사이트 소식: {title}': 'Plugin site news: {title}',
+  '등록 사이트 공지: {title}': 'Plugin site notice: {title}',
+  '등록 사이트 소식 {count}개': 'Plugin site news: {count} posts',
+  '등록 사이트 소식 {count}개(공지 포함)': 'Plugin site news: {count} posts, including a notice',
+  '소식 보기': 'Show the news',
+  '등록 사이트에 올라온 새소식과 공지입니다. 제목을 누르면 사이트의 그 글이 새 창으로 열립니다.':
+    'News and notices posted on the plugin site. Click a title to open the post on the site in a new window.',
+  '공지': 'Notice',
+  '모든 소식': 'All news',
   // 플러그인 목록 아래의 작은 링크 둘
   '플러그인 더 찾기': 'Find more plugins',
   '커뮤니티': 'Community',

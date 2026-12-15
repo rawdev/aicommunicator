@@ -3,7 +3,7 @@
 // 가짜 npm(AIC_UPDATE_REGISTRY)과 가짜 등록 사이트를 이 프로세스에 켜고, 그 사이트에서 받아 설치한 플러그인(rawdev.tree)이 있는 임시 데이터
 // 폴더로 코어를 켠다(설치 패키지 0.1.0 인 것처럼 currentVersion 을 준다). 화면 위쪽에 알림 한 줄이 보이는지, 누르면 터미널 명령과 [복사] 가
 // 열리고 설치하는 버튼은 없는지, [닫기] 가 그 버전들을 localStorage 에 남겨 다시 열어도 보이지 않는지, 더 새 버전이 나오면 다시 보이는지,
-// 영어 화면과 좁은 창을 본다. 같은 줄의 사이트 소식(GET /api/home)과 플러그인 창 아래의 링크 둘도 본다. Edge 나 Chrome 이 필요하다. 다른 곳에 있으면 AIC_BROWSER 에 경로를 적는다. 포트는 AIC_PORT(기본 4491)와
+// 영어 화면과 좁은 창을 본다. 같은 줄의 사이트 소식(GET /api/home)과 사이트의 글(새소식과 공지), 플러그인 창 아래의 링크 둘도 본다. Edge 나 Chrome 이 필요하다. 다른 곳에 있으면 AIC_BROWSER 에 경로를 적는다. 포트는 AIC_PORT(기본 4491)와
 // 그다음 번호(브라우저 조종)를 쓴다. 화면 사진은 AIC_SHOTS 폴더에 남긴다.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -48,8 +48,14 @@ const npmServer = http.createServer((req, res) => {
   res.writeHead(req.url === '/aicommunicator/latest' ? 200 : 404, { 'content-type': 'application/json' });
   res.end(req.url === '/aicommunicator/latest' ? JSON.stringify({ name: 'aicommunicator', version: '0.2.0' }) : '{}');
 });
-// 사이트 소식(GET /api/home, rawdev 2026-12-15). 이 브라우저가 처음 읽은 것은 본 것으로 두므로 처음에는 보이지 않는다
-const SITE_HOME = { popular: [{ id: 'maker.chart', title: 'Chart maker', publishedAt: '2026-11-20T00:00:00.000Z', suspended: null }], official: [], recent: [{ id: 'rawdev.novel', title: 'Novel board', publishedAt: '2026-11-28T00:00:00.000Z', suspended: null }] };
+// 사이트 소식(GET /api/home, rawdev 2026-12-15). 이 브라우저가 처음 읽은 것은 본 것으로 두므로 처음에는 보이지 않는다. 사이트의 글(news, rawdev
+// 2026-12-16)도 고정된 공지가 아닌 새소식 하나라 처음에는 보이지 않는다
+const SITE_HOME = {
+  popular: [{ id: 'maker.chart', title: 'Chart maker', publishedAt: '2026-11-20T00:00:00.000Z', suspended: null }],
+  official: [],
+  recent: [{ id: 'rawdev.novel', title: 'Novel board', publishedAt: '2026-11-28T00:00:00.000Z', suspended: null }],
+  news: [{ id: 1, kind: 'news', title: 'News starts', publishedAt: '2026-12-16T00:00:00.000Z', pinnedUntil: null }],
+};
 const siteServer = http.createServer((req, res) => {
   if (req.url === '/api/home') {
     res.writeHead(200, { 'content-type': 'application/json' });
@@ -310,6 +316,38 @@ try {
     await hostClick('#updateLine [data-update="close"]');
     await waitFor(async () => !(await visible('#updateLine')), '닫힘');
     assert.deepEqual(JSON.parse(await hostEval(`localStorage.getItem('aic-site-news-seen')`)).sort(), ['maker.chart', 'maker.new', 'rawdev.novel']);
+    await open();
+    await sleep(1500);
+    assert.equal(await visible('#updateLine'), false, '다시 열어도 보이지 않는다');
+  });
+
+  await step('사이트에 새 글(새소식과 공지)이 생기면 같은 줄에 알리고, 펼치면 제목이 글로만 들어간 새 창 링크와 모든 소식 링크다. [닫기] 가 글 번호를 남긴다', async () => {
+    assert.deepEqual(JSON.parse(await hostEval(`localStorage.getItem('aic-site-posts-seen')`)), [1], '처음 읽은 새소식은 본 것으로 두었다');
+    // 코어가 하루 한 번 읽어 둔 글에 새 글 둘이 생긴 것처럼 파일을 바꾼다. 공지의 제목에는 태그처럼 보이는 글을 넣는다
+    const evil = '<img src=x onerror="window.__evilPost=1">Security notice';
+    const file = JSON.parse(fs.readFileSync(updateCheckFile(data), 'utf8'));
+    assert.deepEqual(file.posts.items.map((x: { id: number }) => x.id), [1], '켠 코어가 글을 읽어 두었다');
+    file.posts.items.unshift(
+      { id: 3, kind: 'notice', title: evil, publishedAt: '2026-12-16T01:00:00.000Z', pinnedUntil: '2099-01-01T00:00:00.000Z' },
+      { id: 2, kind: 'news', title: 'AIC 1.20 is out', publishedAt: '2026-12-16T00:30:00.000Z', pinnedUntil: null },
+    );
+    fs.writeFileSync(updateCheckFile(data), JSON.stringify(file));
+    await open();
+    await waitFor(async () => (await lineText()).includes('posts'), '글이 붙은 알림 줄', 10000);
+    assert.equal(await lineText(), 'Plugin site news: 2 posts, including a notice');
+    await hostClick('#updateLine [data-update="toggle"]');
+    await waitFor(() => visible('#updateLine [data-site-post="3"]'), '글 목록');
+    const link = await hostEval(`(() => { const a = document.querySelector('#updateLine [data-site-post-link="3"]'); return { tag: a.tagName, href: a.href, target: a.target, rel: a.rel, text: a.textContent, kids: a.children.length }; })()`);
+    assert.deepEqual(link, { tag: 'A', href: `${siteUrl}/news/3`, target: '_blank', rel: 'noopener noreferrer', text: evil, kids: 0 });
+    assert.equal(await hostEval(`document.querySelector('#updateLine [data-site-post="3"] .update-notice-mark')?.textContent ?? null`), 'Notice', '공지에는 공지 표시가 있다');
+    assert.equal(await hostEval(`document.querySelector('#updateLine [data-site-post="2"] .update-notice-mark')`), null, '새소식에는 공지 표시가 없다');
+    assert.equal(await hostEval(`document.querySelectorAll('#updateLine img').length`), 0);
+    assert.equal(await hostEval(`window.__evilPost ?? null`), null);
+    assert.deepEqual(await hostEval(`(() => { const a = document.querySelector('#updateLine [data-site-news-page]'); return [a.href, a.target, a.rel, a.textContent]; })()`), [`${siteUrl}/news`, '_blank', 'noopener noreferrer', 'All news']);
+    await shot('5b-사이트글');
+    await hostClick('#updateLine [data-update="close"]');
+    await waitFor(async () => !(await visible('#updateLine')), '닫힘');
+    assert.deepEqual(JSON.parse(await hostEval(`localStorage.getItem('aic-site-posts-seen')`)).sort(), [1, 2, 3]);
     await open();
     await sleep(1500);
     assert.equal(await visible('#updateLine'), false, '다시 열어도 보이지 않는다');

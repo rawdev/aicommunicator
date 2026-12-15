@@ -2,6 +2,8 @@
 // 아직 보지 않은 플러그인이 있을 때만 "등록 사이트의 새 플러그인 N개" 를 보이고, 펼치면 이름마다 사이트의 그 플러그인 쪽 링크(새 창)와 사이트 처음
 // 화면 링크가 나오는지, 처음 읽은 소식은 본 것으로 두는지, [닫기] 가 id 들을 localStorage 에 남기는지, 이름이 글로만 들어가는지를 host.js 의
 // 조각을 가짜 화면 함수로 돌려 본다. 플러그인 창 아래의 작은 링크 둘(플러그인 더 찾기, 커뮤니티)도 본다.
+// 같은 줄의 사이트 글(새소식과 공지, rawdev 2026-12-16)도 본다. 처음 읽을 때 새소식은 본 것으로 두고 고정된 공지는 보이는지, 하나면 제목을 여럿이면
+// 수를 보이는지, 펼치면 글마다 새 창 링크와 "모든 소식" 링크가 있는지, [닫기] 가 글 번호를 따로 남기는지, 제목이 글로만 들어가는지를 본다.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -219,6 +221,167 @@ test('화면: localStorage 를 쓰지 못해도 이 화면에서 처음 읽은 �
   assert.equal(s.line.hidden, true);
   await s.refresh();
   assert.equal(s.line.hidden, true);
+});
+
+// ---- 사이트의 글(새소식과 공지) ----
+
+const POSTS_SEEN = 'aic-site-posts-seen';
+/** 코어가 주는 글 하나. 주소는 코어가 사이트 주소와 번호로 만든 것이다. */
+const postOf = (id: number, kind: 'news' | 'notice', title: string, pinned = false) => ({ id, kind, title, url: `${SITE}/news/${id}`, pinned });
+/** 글이 있는 응답. 플러그인 소식은 items 로 준다. */
+const withPosts = (posts: unknown[], over: Record<string, unknown> = {}, items: unknown[] = []) => {
+  const a = answer(items, over) as { site: Record<string, unknown> };
+  return { ...a, site: { ...a.site, newsPage: `${SITE}/news`, posts } };
+};
+const seenPosts = (s: { storage: ReturnType<typeof fakeStorage> }) => JSON.parse(s.storage.map.get(POSTS_SEEN) ?? 'null');
+
+test('화면: 사이트의 글. 처음 읽으면 새소식은 본 것으로 두고 고정된 공지는 보인다. 하나면 제목을 보이고, 펼치면 새 창 링크와 모든 소식 링크다. [닫기] 가 번호를 따로 남긴다', async () => {
+  const s = load();
+  s.state.answer = withPosts([postOf(11, 'notice', 'Security notice', true), postOf(12, 'news', 'AIC 1.20 is out'), postOf(10, 'notice', 'Old notice')]);
+  await s.refresh();
+  assert.equal(s.line.hidden, false, '고정된 공지는 처음에도 보인다');
+  assert.deepEqual(seenPosts(s), [12, 10], '고정되지 않은 글은 본 것으로 둔다');
+  assert.deepEqual(JSON.parse(s.storage.map.get(SEEN)!), [], '플러그인 소식의 본 것과 따로 남긴다');
+  const toggle = all(s.root(), (x) => x.props['data-update'] === 'toggle')[0];
+  assert.equal(text(toggle), '등록 사이트 공지: Security notice', '글이 하나면 그 제목을 보인다');
+  assert.equal(toggle.props.title, '소식 보기', '글만 있으면 소식 보기다');
+  assert.equal(all(s.root(), (x) => x.props['data-update'] === 'close')[0].props.title, '이 알림을 다시 보이지 않습니다', '[닫기] 의 설명');
+
+  s.click('toggle');
+  const links = all(s.root(), (x) => x.tag === 'a' && 'data-site-post-link' in x.props);
+  assert.deepEqual(
+    links.map((a) => [a.props['data-site-post-link'], a.props.href, a.props.target, a.props.rel, text(a)]),
+    [['11', `${SITE}/news/11`, '_blank', 'noopener noreferrer', 'Security notice']],
+    '아직 보지 않은 글만 새 창 링크로 보인다',
+  );
+  const row = all(s.root(), (x) => x.props['data-site-post'] === '11')[0];
+  assert.equal(row.props['data-site-post-kind'], 'notice', '공지임을 적는다');
+  assert.deepEqual(all(row, (x) => x.props.class === 'update-notice-mark').map(text), ['공지'], '공지 앞에 공지 표시가 있다');
+  assert.equal(text(row), '공지 Security notice', '공지 표시와 제목');
+  const page = all(s.root(), (x) => 'data-site-news-page' in x.props)[0];
+  assert.deepEqual([page.tag, page.props.href, page.props.target, page.props.rel, text(page)], ['a', `${SITE}/news`, '_blank', 'noopener noreferrer', '모든 소식'], '모든 소식 링크');
+  assert.match(text(s.root()), /AIC_NO_UPDATE_CHECK=1 로 끕니다/, '읽는 것과 끄는 법을 적는다');
+  assert.equal(all(s.root(), (x) => 'data-update-command' in x.props).length, 0, '새 버전이 없으면 설치 명령도 없다');
+
+  s.click('close');
+  assert.equal(s.line.hidden, true, '닫으면 숨는다');
+  assert.deepEqual(new Set(seenPosts(s)), new Set([10, 11, 12]), '닫으면 보인 글의 번호를 남긴다');
+  await s.refresh();
+  assert.equal(s.line.hidden, true, '닫은 글은 다시 보이지 않는다');
+
+  // 새 글이 둘 생겼다. 제목은 사이트에서 온 글이라 태그처럼 보여도 글 노드 하나로만 들어간다
+  const evil = '<img src=x onerror="alert(1)">Evil post';
+  s.state.answer = withPosts([postOf(14, 'news', evil), postOf(13, 'news', 'Second post'), postOf(12, 'news', 'AIC 1.20 is out')]);
+  await s.refresh();
+  assert.equal(text(all(s.root(), (x) => x.props['data-update'] === 'toggle')[0]), '등록 사이트 소식 2개', '글이 여럿이면 수를 보인다');
+  s.click('toggle');
+  const evilLink = all(s.root(), (x) => x.props['data-site-post-link'] === '14')[0];
+  assert.deepEqual(evilLink.children, [evil], '제목은 글 노드 하나로만 들어간다');
+  assert.equal(all(all(s.root(), (x) => x.props['data-site-post'] === '14')[0], (x) => x.props.class === 'update-notice-mark').length, 0, '새소식에는 공지 표시가 없다');
+  s.click('close');
+
+  // 공지가 섞이면 수 뒤에 공지 포함을 적는다
+  s.state.answer = withPosts([postOf(16, 'notice', 'Planned downtime'), postOf(15, 'news', 'New video')]);
+  await s.refresh();
+  assert.equal(text(all(s.root(), (x) => x.props['data-update'] === 'toggle')[0]), '등록 사이트 소식 2개(공지 포함)', '공지가 있으면 적는다');
+  // 하나뿐인 새소식은 소식이라고 적는다
+  s.click('close');
+  s.state.answer = withPosts([postOf(17, 'news', 'Only one')]);
+  await s.refresh();
+  assert.equal(text(all(s.root(), (x) => x.props['data-update'] === 'toggle')[0]), '등록 사이트 소식: Only one', '새소식 하나');
+});
+
+test('화면: 사이트의 글이 새 버전, 새 플러그인과 함께 있으면 한 줄에 함께 적고, 펼친 목록에 셋 다 있다', async () => {
+  const s = load();
+  s.storage.map.set(SEEN, '[]');
+  s.storage.map.set(POSTS_SEEN, '[]');
+  s.state.answer = withPosts([postOf(3, 'news', 'Hello')], { package: { current: '1.0.0', latest: '1.1.0' }, plugins: [] }, [item('maker.map', 'Map')]);
+  await s.refresh();
+  const toggle = all(s.root(), (x) => x.props['data-update'] === 'toggle')[0];
+  assert.equal(text(toggle), '새 버전이 있습니다: aicommunicator 1.1.0. 등록 사이트의 새 플러그인 1개. 등록 사이트 소식: Hello', '한 줄에 함께 적는다');
+  assert.equal(toggle.props.title, '자세히 보기', '여럿이면 자세히 보기다');
+  s.click('toggle');
+  assert.ok(all(s.root(), (x) => 'data-update-command' in x.props).length > 0, '설치 명령이 있다');
+  assert.deepEqual(all(s.root(), (x) => 'data-site-news-link' in x.props).map((a) => a.props['data-site-news-link']), ['maker.map'], '새 플러그인 링크가 있다');
+  assert.deepEqual(all(s.root(), (x) => 'data-site-post-link' in x.props).map((a) => a.props['data-site-post-link']), ['3'], '글 링크가 있다');
+  // 새 버전과 새 플러그인을 닫아도 그 뒤의 새 글은 보인다
+  s.click('close');
+  const before = s.state.answer as { package: unknown };
+  s.state.answer = withPosts([postOf(4, 'notice', 'Later notice'), postOf(3, 'news', 'Hello')], { package: before.package, plugins: [] }, [item('maker.map', 'Map')]);
+  await s.refresh();
+  assert.equal(text(all(s.root(), (x) => x.props['data-update'] === 'toggle')[0]), '등록 사이트 공지: Later notice', '닫은 것은 빼고 새 글만 보인다');
+});
+
+test('화면: 사이트의 글 영어', async () => {
+  const s = load('en');
+  s.storage.map.set(POSTS_SEEN, '[]');
+  s.state.answer = withPosts([postOf(2, 'notice', 'Security notice', true)]);
+  await s.refresh();
+  const toggle = all(s.root(), (x) => x.props['data-update'] === 'toggle')[0];
+  assert.equal(text(toggle), 'Plugin site notice: Security notice', '공지 하나');
+  assert.equal(toggle.props.title, 'Show the news', '글만 있을 때의 설명');
+  s.click('toggle');
+  assert.equal(text(all(s.root(), (x) => 'data-site-news-page' in x.props)[0]), 'All news', '모든 소식 링크');
+  assert.deepEqual(all(s.root(), (x) => x.props.class === 'update-notice-mark').map(text), ['Notice'], '공지 표시');
+  assert.match(text(s.root()), /Click a title to open the post on the site in a new window/, '목록 설명');
+  s.state.answer = withPosts([postOf(4, 'news', 'A'), postOf(3, 'news', 'B')]);
+  await s.refresh();
+  assert.equal(text(all(s.root(), (x) => x.props['data-update'] === 'toggle')[0]), 'Plugin site news: 2 posts', '새소식 둘');
+  s.state.answer = withPosts([postOf(6, 'notice', 'C'), postOf(5, 'news', 'D')]);
+  await s.refresh();
+  assert.equal(text(all(s.root(), (x) => x.props['data-update'] === 'toggle')[0]), 'Plugin site news: 2 posts, including a notice', '공지가 섞인 둘');
+  s.state.answer = withPosts([postOf(7, 'news', 'Only one')]);
+  await s.refresh();
+  assert.equal(text(all(s.root(), (x) => x.props['data-update'] === 'toggle')[0]), 'Plugin site news: Only one', '새소식 하나');
+});
+
+test('화면: 틀린 글과 http(s) 가 아닌 주소는 쓰지 않는다. 글을 주지 않는 코어면 처음 읽기로 치지 않는다', async () => {
+  const s = load();
+  s.storage.map.set(POSTS_SEEN, '[]');
+  s.state.answer = withPosts([
+    { ...postOf(1, 'news', 'Script link'), url: 'javascript:alert(1)' },
+    { ...postOf(2, 'news', 'String id'), id: '2' },
+    { ...postOf(3, 'news', 'Zero id'), id: 0 },
+    { ...postOf(4, 'news', 'Bad kind'), kind: 'evil' },
+    { ...postOf(5, 'news', 'Number title'), title: 5 },
+    null,
+    postOf(6, 'news', 'OK'),
+  ]);
+  await s.refresh();
+  assert.equal(text(all(s.root(), (x) => x.props['data-update'] === 'toggle')[0]), '등록 사이트 소식: OK', '맞는 글 하나만 남는다');
+  s.click('toggle');
+  assert.deepEqual(all(s.root(), (x) => 'data-site-post-link' in x.props).map((a) => a.props.href), [`${SITE}/news/6`], '맞는 글의 링크만 있다');
+  // 글 목록 쪽 주소가 http(s) 가 아니면 모든 소식 링크를 두지 않는다
+  const bad = withPosts([postOf(7, 'news', 'Seven')]);
+  bad.site.newsPage = 'javascript:alert(1)';
+  s.state.answer = bad;
+  await s.refresh();
+  assert.equal(all(s.root(), (x) => 'data-site-news-page' in x.props).length, 0, '모든 소식 링크가 없다');
+  assert.equal(all(s.root(), (x) => x.props['data-site-post-link'] === '7').length, 1, '글은 보인다');
+
+  // 글을 주지 않는 코어(site 에 posts 가 없음)면 글의 처음 읽기로 치지 않는다. 그 뒤에 처음 받은 고정되지 않은 글은 본 것으로 둔다
+  const old = load();
+  old.state.answer = answer([item('maker.map', 'Map')]);
+  await old.refresh();
+  assert.equal(old.storage.map.has(POSTS_SEEN), false, '글의 처음 읽기로 치지 않는다');
+  old.state.answer = withPosts([postOf(8, 'news', 'Eight')], {}, [item('maker.map', 'Map')]);
+  await old.refresh();
+  assert.equal(old.line.hidden, true, '처음 받은 새소식은 보이지 않는다');
+  assert.deepEqual(seenPosts(old), [8], '처음 받은 새소식은 본 것으로 둔다');
+});
+
+test('화면: localStorage 를 쓰지 못해도 처음 읽을 때 고정된 공지만 보이고, 닫으면 이 화면에서 닫는다', async () => {
+  const s = load('ko', fakeStorage(true));
+  s.state.answer = withPosts([postOf(2, 'notice', 'Pinned', true), postOf(1, 'news', 'Plain')]);
+  await s.refresh();
+  assert.equal(text(all(s.root(), (x) => x.props['data-update'] === 'toggle')[0]), '등록 사이트 공지: Pinned', '고정된 공지만 보인다');
+  s.click('close');
+  assert.equal(s.line.hidden, true, '닫으면 숨는다');
+  await s.refresh();
+  assert.equal(s.line.hidden, true, '이 화면에서는 다시 보이지 않는다');
+  s.state.answer = withPosts([postOf(3, 'news', 'New'), postOf(2, 'notice', 'Pinned', true), postOf(1, 'news', 'Plain')]);
+  await s.refresh();
+  assert.equal(text(all(s.root(), (x) => x.props['data-update'] === 'toggle')[0]), '등록 사이트 소식: New', '그 뒤의 새 글만 보인다');
 });
 
 test('화면: 알림 줄의 코드는 innerHTML 을 쓰지 않는다(다른 사람이 쓴 이름이 들어간다)', () => {

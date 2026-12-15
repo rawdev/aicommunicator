@@ -42,6 +42,10 @@ name) and asks the registry site for the latest version of each plugin you insta
 ids). In the same check, a running core also reads the registry site's home list (`GET /api/home`) to tell you about
 new plugins on the site. That request carries no values, keys or cookies. The core keeps only each listed plugin's id,
 name and publish time, shows the names only on your screen as plain text, and never passes them to the AI. Links point
-to the registry site address and plugin id, not to addresses from the answer. Set `AIC_NO_UPDATE_CHECK=1` to turn
-off the new version check and the site news together. Usage stats are a separate report that is off until you turn it
-on, on the screen.
+to the registry site address and plugin id, not to addresses from the answer. The same answer also carries the site's
+news posts and notices; reading them adds no request. From each post the core keeps only its number, whether it is
+news or a notice, its title, its publish time and the date a notice stays pinned until, never the post body or any
+address in the answer. Titles are shown only on your screen as plain text and are never passed to the AI, notices
+included. Links go to `<registry site>/news/<number>` and `<registry site>/news`, built by the core. Set
+`AIC_NO_UPDATE_CHECK=1` to turn off the new version check, the site news and the posts together. Usage stats are a
+separate report that is off until you turn it on, on the screen.

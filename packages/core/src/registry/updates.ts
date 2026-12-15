@@ -9,6 +9,8 @@
 // 사이트에는 같은 GET /api/plugins/<id> 를 키 없이 보낸다. 다른 곳에 같은 id 가 있어도 그곳으로 옮기지 않는다.
 // 켜진 코어의 알림(UpdateNotice)은 같은 하루 한 번의 확인에서 사이트의 처음 화면 목록(GET /api/home)도 값 없이 읽는다(사이트 소식, rawdev
 // 2026-12-15, aic-registry 의 return-visits-plan 2절). 사람의 화면에만 주고 AI 에게는 주지 않는다. AIC_NO_UPDATE_CHECK 가 함께 끈다.
+// 같은 응답의 news 목록(사이트의 새소식과 공지, rawdev 2026-12-16, aic-registry 의 news-plan 4절)도 요청을 늘리지 않고 함께 고른다. 규칙은 사이트
+// 소식과 같다. 제목은 사람의 화면에만 주고, 링크는 응답의 주소가 아니라 코어가 사이트 주소와 글 번호로 만든다.
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -31,9 +33,10 @@ export const UPDATE_TIMEOUT_MS = 2000;
 const NPM_BYTES = 1024 * 1024;
 /**
  * 사이트 소식의 한도. bytes 는 GET /api/home 응답의 바이트(지금 응답은 몇십 KB 다), items 는 recent 와 popular 목록마다의 항목 수(사이트는 6개씩
- * 준다. 넘으면 사이트가 문서와 다르게 답한 것으로 보고 응답 전체를 쓰지 않는다), title 은 이름의 글자(코드 포인트) 수(manifest 의 title 한도와 같다)다.
+ * 준다. 넘으면 사이트가 문서와 다르게 답한 것으로 보고 응답 전체를 쓰지 않는다), title 은 이름과 글 제목의 글자(코드 포인트) 수(manifest 의 title
+ * 한도, 사이트의 글 제목 한도와 같다)다. posts 는 news 목록(사이트의 글)의 항목 수다. 사이트는 10개까지 준다. 넘으면 news 칸만 쓰지 않는다.
  */
-export const SITE_NEWS_LIMITS = { bytes: 256 * 1024, items: 50, title: 100 } as const;
+export const SITE_NEWS_LIMITS = { bytes: 256 * 1024, items: 50, title: 100, posts: 20 } as const;
 
 export const updateCheckFile = (data: string) => path.join(data, 'update-check.json');
 
@@ -89,12 +92,33 @@ export interface SiteNewsItem {
   publishedAt: string;
 }
 
+/** update-check.json 에 두는 사이트의 글(새소식과 공지, aic-registry 의 news-plan 4절) 하나. 사이트의 항목을 검사해 고른 모양이다. */
+export interface SitePostItem {
+  /** 사이트의 글 번호(양의 정수). 링크 주소는 코어가 이것으로 만든다. */
+  id: number;
+  /** news 는 알리고 지나가는 새소식, notice 는 놓치면 안 되는 공지다. */
+  kind: 'news' | 'notice';
+  /** 사이트의 관리자가 쓴 제목. plainTitle 로 고른 것이다. */
+  title: string;
+  /** 올린 때(ISO). */
+  publishedAt: string;
+  /** 공지를 위에 고정하는 끝(ISO). 없으면 null 이다. */
+  pinnedUntil: string | null;
+}
+
 /** 사람의 화면이 받는 사이트 소식. 링크 주소는 사이트의 응답이 아니라 이 코어가 쓰는 등록 사이트 주소와 id 로 만든 것이다. */
 export interface SiteNews {
   checkedAt: string;
   /** 사이트의 처음 화면. */
   home: string;
   items: Array<{ id: string; title: string; url: string }>;
+  /** 사이트의 글 목록 쪽(<사이트>/news). */
+  newsPage: string;
+  /**
+   * 사이트의 글. url 은 <사이트>/news/<id> 이고, pinned 는 공지이고 고정하는 끝이 화면이 읽은 때보다 뒤인 것이다. 고정된 것이 앞이고 나머지는
+   * 사이트가 준 차례다. 글을 읽은 적이 없으면 빈 목록이다.
+   */
+  posts: Array<{ id: number; kind: SitePostItem['kind']; title: string; url: string; pinned: boolean }>;
 }
 
 export interface UpdateResult {
@@ -129,6 +153,8 @@ interface UpdateFile {
   site?: { registry: string; checkedAt: string; latest: Record<string, string | null> };
   /** 사이트 소식(GET /api/home 에서 고른 것). 켜진 코어만 쓴다. */
   news?: { registry: string; checkedAt: string; items: SiteNewsItem[] };
+  /** 사이트의 글(같은 응답의 news 목록에서 고른 것). news 칸이 이미 플러그인 소식의 이름이라 posts 로 둔다. news 와 함께 쓴다. */
+  posts?: { registry: string; checkedAt: string; items: SitePostItem[] };
   /**
    * 등록 사이트 밖의 곳(plugin-source-updates 3절). 열쇠는 placeKey 이고, latest 의 null 은 그곳에 고를 버전이 없는 것이다. removed 는 그곳이 내린
    * 버전과 까닭이다.
@@ -175,6 +201,10 @@ function readUpdateFile(data: string): UpdateFile {
   const news = o.news as Record<string, unknown> | undefined;
   if (news && typeof news.registry === 'string' && typeof news.checkedAt === 'string' && Array.isArray(news.items)) {
     out.news = { registry: news.registry, checkedAt: news.checkedAt, items: newsItems(news.items.slice(0, SITE_NEWS_LIMITS.items * 2)) };
+  }
+  const posts = o.posts as Record<string, unknown> | undefined;
+  if (posts && typeof posts.registry === 'string' && typeof posts.checkedAt === 'string' && Array.isArray(posts.items)) {
+    out.posts = { registry: posts.registry, checkedAt: posts.checkedAt, items: postItems(posts.items.slice(0, SITE_NEWS_LIMITS.posts)) };
   }
   return out;
 }
@@ -398,6 +428,55 @@ export function parseSiteNews(body: unknown): SiteNewsItem[] | null {
   return newsItems((lists as unknown[][]).flat());
 }
 
+/** 때 하나를 읽는다. 64자까지의 글이고 읽을 수 있는 때여야 한다. ISO 로 고르고, 틀리면 null 이다. */
+function isoTime(v: unknown): string | null {
+  if (typeof v !== 'string' || v.length > 64) return null;
+  const at = Date.parse(v);
+  return Number.isFinite(at) ? new Date(at).toISOString() : null;
+}
+
+/**
+ * 사이트의 글 하나를 검사한다. id 는 양의 정수, kind 는 news 나 notice 여야 하고, 제목은 글이어야 하며 고른 뒤 비면 버린다. 올린 때는 읽을 수 있는
+ * 때여야 하고, 고정하는 끝은 null 이거나 읽을 수 있는 때여야 한다(칸이 없으면 null 로 본다). 틀리면 null 이다. 다른 칸(본문, 주소)은 쓰지 않는다.
+ */
+function postItem(x: unknown): SitePostItem | null {
+  if (typeof x !== 'object' || x === null || Array.isArray(x)) return null;
+  const o = x as Record<string, unknown>;
+  if (typeof o.id !== 'number' || !Number.isSafeInteger(o.id) || o.id <= 0) return null;
+  if (o.kind !== 'news' && o.kind !== 'notice') return null;
+  if (typeof o.title !== 'string') return null;
+  const title = plainTitle(o.title);
+  const publishedAt = isoTime(o.publishedAt);
+  if (!title || publishedAt === null) return null;
+  const noPin = o.pinnedUntil === null || o.pinnedUntil === undefined;
+  const pinnedUntil = noPin ? null : isoTime(o.pinnedUntil);
+  if (!noPin && pinnedUntil === null) return null;
+  return { id: o.id, kind: o.kind, title, publishedAt, pinnedUntil };
+}
+
+/** 글들을 검사해 틀린 것은 버린다. 같은 id 는 앞의 것만 둔다. */
+function postItems(list: unknown[]): SitePostItem[] {
+  const out = new Map<number, SitePostItem>();
+  for (const x of list) {
+    const item = postItem(x);
+    if (item && !out.has(item.id)) out.set(item.id, item);
+  }
+  return [...out.values()];
+}
+
+/**
+ * GET /api/home 의 응답 몸에서 사이트의 글(news 목록)을 고른다. 칸이 없으면(글을 주지 않는 옛 사이트) 빈 목록이다. 목록이 아니거나
+ * SITE_NEWS_LIMITS.posts 를 넘으면 사이트가 약속과 다르게 답한 것으로 보고 null 이다(이 칸만 쓰지 않고 플러그인 소식은 그대로 쓴다). 틀린 글은
+ * 버리고 나머지를 쓴다.
+ */
+export function parseSitePosts(body: unknown): SitePostItem[] | null {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) return null;
+  const list = (body as { news?: unknown }).news;
+  if (list === undefined) return [];
+  if (!Array.isArray(list) || list.length > SITE_NEWS_LIMITS.posts) return null;
+  return postItems(list);
+}
+
 /** 응답 몸을 한도까지만 읽는다. 넘으면 더 읽지 않고 던진다. */
 async function readCappedText(res: Response, limit: number): Promise<string> {
   const declared = Number(res.headers.get('content-length') ?? '');
@@ -424,9 +503,9 @@ async function readCappedText(res: Response, limit: number): Promise<string> {
 
 /**
  * 사이트 소식을 읽는다. GET <사이트>/api/home 하나이고 물음표 뒤의 값, 키, 쿠키를 싣지 않는다. 다른 곳으로 옮겨 가는 응답(redirect)은 따르지 않는다.
- * 읽지 못하면 던진다.
+ * 같은 응답에서 사이트의 글(posts)도 고른다. 글 목록의 모양이 틀리면 posts 만 null 이다. 플러그인 목록을 읽지 못하면 던진다.
  */
-async function siteNews(registry: string, fetchImpl: typeof fetch, timeoutMs: number): Promise<SiteNewsItem[]> {
+async function siteNews(registry: string, fetchImpl: typeof fetch, timeoutMs: number): Promise<{ items: SiteNewsItem[]; posts: SitePostItem[] | null }> {
   let res: Response;
   try {
     res = await fetchImpl(`${registry}/api/home`, { headers: { accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(timeoutMs) });
@@ -445,7 +524,7 @@ async function siteNews(registry: string, fetchImpl: typeof fetch, timeoutMs: nu
   }
   const items = parseSiteNews(body);
   if (!items) throw new Error(`${registry} gave the plugin lists in the wrong shape (not lists, or more than ${SITE_NEWS_LIMITS.items} items in a list)`);
-  return items;
+  return { items, posts: parseSitePosts(body) };
 }
 
 /** 사이트 소식을 읽지 못한 까닭의 앞머리(UpdateResult.errors). UpdateNotice 가 이것으로 소식의 실패를 다른 곳의 실패와 나눈다. */
@@ -453,6 +532,24 @@ const NEWS_ERROR = 'site news: ';
 
 /** 등록 사이트의 그 플러그인 쪽 주소. manager.ts 의 pluginPageUrl 과 같은 모양이다. */
 const sitePluginPage = (registry: string, id: string) => `${registry}/plugins/${encodeURIComponent(id)}`;
+
+/** 등록 사이트의 글 목록 쪽 주소(aic-registry 의 news-plan 3절). */
+const siteNewsPage = (registry: string) => `${registry}/news`;
+
+/** 등록 사이트의 글 하나의 주소. id 는 검사한 양의 정수라 그대로 붙인다. */
+const sitePostPage = (registry: string, id: number) => `${registry}/news/${id}`;
+
+/** 화면에 주는 사이트의 글. 공지이고 고정하는 끝이 now 보다 뒤면 pinned 이고, 고정된 것을 앞으로 옮긴다(나머지는 사이트가 준 차례). */
+function screenPosts(registry: string, items: SitePostItem[], now: number): SiteNews['posts'] {
+  const posts = items.map((x) => ({
+    id: x.id,
+    kind: x.kind,
+    title: x.title,
+    url: sitePostPage(registry, x.id),
+    pinned: x.kind === 'notice' && x.pinnedUntil !== null && Date.parse(x.pinnedUntil) > now,
+  }));
+  return [...posts.filter((x) => x.pinned), ...posts.filter((x) => !x.pinned)];
+}
 
 /** 이 컴퓨터가 쓰는 등록 사이트 주소(끝의 / 를 뗀 것). */
 const homeRegistry = (o: UpdateCheckOptions, env: NodeJS.ProcessEnv) => (o.registry ?? registryUrl(o.dataDir, undefined, env)).replace(/\/+$/, '');
@@ -463,16 +560,28 @@ const homeRegistry = (o: UpdateCheckOptions, env: NodeJS.ProcessEnv) => (o.regis
  */
 const newsSite = (registry: string) => advisoryUrlProblem(registry) === null;
 
-/** 파일의 마지막 사이트 소식(네트워크 없이). 껐거나, 읽은 적이 없거나, 다른 주소에서 읽었거나, 읽지 않는 사이트면 null 이다. 던지지 않는다. */
+/**
+ * 파일의 마지막 사이트 소식과 글(네트워크 없이). 껐거나, 읽은 적이 없거나, 다른 주소에서 읽었거나, 읽지 않는 사이트면 null 이다. 글의 pinned 는 지금
+ * 때(o.now)로 정한다. 던지지 않는다.
+ */
 export function cachedSiteNews(o: UpdateCheckOptions): SiteNews | null {
   const env = o.env ?? process.env;
   if (updateCheckOff(env) || o.news !== true) return null;
   try {
     const registry = homeRegistry(o, env);
     if (!newsSite(registry)) return null;
-    const news = readUpdateFile(o.dataDir).news;
-    if (!news || news.registry !== registry) return null;
-    return { checkedAt: news.checkedAt, home: `${registry}/`, items: news.items.map((x) => ({ id: x.id, title: x.title, url: sitePluginPage(registry, x.id) })) };
+    const file = readUpdateFile(o.dataDir);
+    const news = file.news?.registry === registry ? file.news : undefined;
+    const posts = file.posts?.registry === registry ? file.posts : undefined;
+    const checkedAt = news?.checkedAt ?? posts?.checkedAt;
+    if (checkedAt === undefined) return null;
+    return {
+      checkedAt,
+      home: `${registry}/`,
+      items: (news?.items ?? []).map((x) => ({ id: x.id, title: x.title, url: sitePluginPage(registry, x.id) })),
+      newsPage: siteNewsPage(registry),
+      posts: screenPosts(registry, posts?.items ?? [], (o.now ?? Date.now)()),
+    };
   } catch {
     return null;
   }
@@ -530,7 +639,7 @@ function oneAtATime<T>(key: string, fn: () => Promise<T>): Promise<T> {
  * 파일에 모두 있을 때만 파일의 것을 쓴다. 지금 버전을 모르면 npm 에, 견줄 플러그인이 없으면 사이트에 묻지 않는다. npm 과 사이트의 요청은 함께
  * 보내고 요청마다 timeoutMs(기본 2초)를 넘으면 그만둔다. 읽지 못한 곳은 파일의 마지막 것을 그대로 쓴다. 던지지 않는다.
  * news 를 주면 사이트 소식도 함께 읽는다. 소식은 maxAgeMs 와 상관없이 읽은 지 하루가 지나기 전에는 다시 읽지 않는다(AI 의 start_work 가 한 시간
- * 기준으로 불러도 하루에 한 번이다). 견줄 플러그인이 없어도 읽는다.
+ * 기준으로 불러도 하루에 한 번이다). 견줄 플러그인이 없어도 읽는다. 사이트의 글(posts)은 같은 응답에서 고르므로 요청이 늘지 않는다.
  */
 export function checkUpdates(o: UpdateCheckOptions): Promise<UpdateResult> {
   const env = o.env ?? process.env;
@@ -549,7 +658,9 @@ export function checkUpdates(o: UpdateCheckOptions): Promise<UpdateResult> {
       const needNpm = o.currentVersion !== null && !(file.npm && file.npm.registry === npmBase && fresh(file.npm.checkedAt, now, maxAgeMs));
       const ids = targets.map((p) => p.id);
       const needSite = ids.length > 0 && !(file.site && file.site.registry === registry && fresh(file.site.checkedAt, now, maxAgeMs) && ids.every((id) => id in file.site!.latest));
-      const needNews = o.news === true && newsSite(registry) && !(file.news && file.news.registry === registry && fresh(file.news.checkedAt, now, UPDATE_MAX_AGE_MS));
+      // 글(posts)이 없는 파일은 글을 고르기 전의 코어가 쓴 것이다. 하루를 기다리지 않고 다시 읽어 새 코어가 바로 글을 보이게 한다
+      const needNews =
+        o.news === true && newsSite(registry) && !(file.news && file.news.registry === registry && fresh(file.news.checkedAt, now, UPDATE_MAX_AGE_MS) && file.posts?.registry === registry);
       const errors: string[] = [];
       const at = new Date(now).toISOString();
       // 등록 사이트 밖의 곳은 곳과 플러그인마다 하루(maxAgeMs) 안에 읽었으면 다시 묻지 않는다
@@ -564,13 +675,18 @@ export function checkUpdates(o: UpdateCheckOptions): Promise<UpdateResult> {
         needNews ? siteNews(registry, fetchImpl, timeoutMs).catch((e: Error) => (errors.push(`${NEWS_ERROR}${e.message}`), null)) : null,
       ]);
       const gotPlaces = places.filter((x): x is NonNullable<typeof x> => x !== null);
+      // 글 목록의 모양이 틀렸으면 그 칸만 없는 것(빈 목록)으로 둔다. 플러그인 소식은 그대로 쓴다
+      if (news !== null && news.posts === null) errors.push(`${NEWS_ERROR}${registry} gave the news list in the wrong shape (not a list, or more than ${SITE_NEWS_LIMITS.posts} items)`);
       if (npm !== null || site !== null || gotPlaces.length > 0 || news !== null) {
         // 다른 프로세스가 그사이 쓴 칸을 지우지 않도록 다시 읽어 이번에 읽은 칸만 바꾼다
         const next = readUpdateFile(o.dataDir);
         if (npm !== null) next.npm = { registry: npmBase, checkedAt: at, latest: npm };
         if (site !== null) next.site = { registry, checkedAt: at, latest: site };
         if (gotPlaces.length > 0) next.places = { ...next.places, ...Object.fromEntries(gotPlaces.map(([key, r]) => [key, { checkedAt: at, ...r }])) };
-        if (news !== null) next.news = { registry, checkedAt: at, items: news };
+        if (news !== null) {
+          next.news = { registry, checkedAt: at, items: news.items };
+          next.posts = { registry, checkedAt: at, items: news.posts ?? [] };
+        }
         writeUpdateFile(o.dataDir, next);
         if (npm !== null) file.npm = next.npm;
         if (site !== null) file.site = next.site;
@@ -612,7 +728,8 @@ export function updateLines(r: UpdateResult): string[] {
  * 주어 읽은 지 그만큼 지난 곳을 다시 묻게 한다. 확인은 한 번에 하나만 돈다. 도는 확인의 기준이 같거나 짧으면 그것을 기다리고, 길면(하루) 그
  * 뒤에 이어 돌려 앞의 것이 쓴 파일을 읽게 한다(oneAtATime).
  *
- * 사람의 화면이 보이므로 사이트 소식도 읽는다(o.news 를 빼면 읽는다). 소식은 screen 만 싣고, AI 의 start_work 가 읽는 view 와 cached 에는 없다.
+ * 사람의 화면이 보이므로 사이트 소식과 사이트의 글도 읽는다(o.news 를 빼면 읽는다). 둘 다 screen 만 싣고, AI 의 start_work 가 읽는 view 와 cached
+ * 에는 없다. 글의 제목도 다른 곳에서 온 글이라 공지라도 AI 에게 주지 않는다(AI 에게 알릴 보안 문제는 플러그인 내림 알림으로 간다).
  */
 export class UpdateNotice {
   /** 도는 확인과 그 기준(maxAgeMs). 없으면 null 이다. */
@@ -690,8 +807,8 @@ export class UpdateNotice {
 
   /**
    * 사람의 화면이 읽는 것(GET /api/updates). view 와 같이 확인한 뒤, 이 컴퓨터의 등록 사이트에서 받은 플러그인(place 가 없는 것)에 사이트의 그
-   * 플러그인 쪽 주소(page)를, 결과에 사이트 소식(site)을 더한다. 등록 사이트 밖의 곳에서 받은 것과 링크를 만들 수 없는 사이트 주소에는 page 가 없다.
-   * 던지지 않는다.
+   * 플러그인 쪽 주소(page)를, 결과에 사이트 소식과 사이트의 글(site)을 더한다. 등록 사이트 밖의 곳에서 받은 것과 링크를 만들 수 없는 사이트 주소에는
+   * page 가 없다. 던지지 않는다.
    */
   async screen(): Promise<ScreenUpdates> {
     const r = await this.view();

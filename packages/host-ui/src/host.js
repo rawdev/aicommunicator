@@ -4847,15 +4847,21 @@ tipLineEl.querySelector('[data-tip="close"]').addEventListener('click', closeTip
 // 있을 때만 "등록 사이트의 새 플러그인 N개" 를 보이고, 펼치면 이름마다 사이트의 그 플러그인 쪽 링크가 새 창으로 열린다. [닫기] 가 그 id 들을 남긴다.
 // 이 브라우저가 소식을 처음 읽으면 그때의 것은 모두 본 것으로 두고 보이지 않는다(처음 쓰는 사람에게 목록 전체가 새것으로 보이지 않게).
 // 이름은 다른 사람이 쓴 글이라 글로만 넣는다(h 가 글 노드로 넣는다).
+// 사이트의 글(새소식과 공지, 같은 GET /api/home 에서 코어가 고른 것, rawdev 2026-12-16, aic-registry 의 news-plan 4절)도 같은 줄에 보인다. 아직 보지
+// 않은 글이 하나면 그 제목을, 여럿이면 수를 보이고, 펼치면 제목마다 사이트의 그 글 쪽 링크와 글 목록 링크가 새 창으로 열린다. 공지에는 "공지" 를
+// 붙인다. 처음 읽을 때 새소식은 본 것으로 두지만 고정된 공지는 보인다. [닫기] 가 글 번호를 따로(aic-site-posts-seen) 남긴다.
 const updateLineEl = document.getElementById('updateLine');
 const UPDATES_CLOSED = 'aic-updates-closed'; // 닫은 버전들(JSON 배열, "이름@버전")
 const SITE_NEWS_SEEN = 'aic-site-news-seen'; // 본 사이트 소식의 플러그인 id(JSON 배열). 없으면 이 브라우저가 소식을 처음 읽기 전이다
+const SITE_POSTS_SEEN = 'aic-site-posts-seen'; // 본 사이트 글의 번호(JSON 배열). 없으면 이 브라우저가 글을 처음 읽기 전이다
 let updateState = null; // GET /api/updates 의 { package, plugins, site }. 읽지 못했거나 확인을 껐으면 null
 let updateOpen = false; // 명령을 펼쳤는가
 let updateSeq = 0;
 const updateClosedHere = new Set(); // localStorage 에 쓰지 못해도 이 화면에서는 닫는다
 const siteNewsSeenHere = new Set(); // localStorage 에 쓰지 못해도 이 화면에서는 본 것으로 둔다
 let siteNewsReadHere = false; // 이 화면에서 소식을 읽은 적이 있는가(localStorage 를 읽지 못할 때 처음 읽기를 가린다)
+const sitePostsSeenHere = new Set(); // 사이트의 글도 같다
+let sitePostsReadHere = false;
 
 /** 알린 버전마다 하나의 열쇠. [닫기] 는 이것들을 남긴다. */
 function updateKeys(u) {
@@ -4865,12 +4871,20 @@ function updateKeys(u) {
 /** 링크로 열어도 되는 주소인가. 코어가 만든 주소지만 화면도 http(s) 만 받는다(sitePageLink 와 같다). */
 const webAddress = (v) => typeof v === 'string' && /^https?:\/\//i.test(v);
 
-/** 응답의 사이트 소식. 모양이 틀린 항목은 버린다. 없거나 틀리면 null 이다. */
+/**
+ * 응답의 사이트 소식과 글. 모양이 틀린 항목은 버린다. 없거나 틀리면 null 이다. 글(posts)을 주지 않는 코어면 posts 가 null 이고 처음 읽기로 치지
+ * 않는다. 글 목록 쪽 주소가 http(s) 가 아니면 newsPage 가 null 이다.
+ */
 function siteNewsFrom(r) {
   const s = r?.site;
   if (!s || typeof s !== 'object' || !Array.isArray(s.items) || !webAddress(s.home)) return null;
   const items = s.items.filter((x) => x && typeof x.id === 'string' && typeof x.title === 'string' && webAddress(x.url));
-  return { home: s.home, items };
+  const posts = Array.isArray(s.posts)
+    ? s.posts
+        .filter((x) => x && Number.isSafeInteger(x.id) && x.id > 0 && (x.kind === 'news' || x.kind === 'notice') && typeof x.title === 'string' && webAddress(x.url))
+        .map((x) => ({ id: x.id, kind: x.kind, title: x.title, url: x.url, pinned: x.pinned === true }))
+    : null;
+  return { home: s.home, items, posts, newsPage: webAddress(s.newsPage) ? s.newsPage : null };
 }
 
 /** 이 브라우저에서 본 사이트 소식의 id 들. 소식을 처음 읽기 전이면 null 이다. */
@@ -4906,6 +4920,39 @@ function freshSiteNews(u) {
   return seen ? u.site.items.filter((x) => !seen.has(x.id)) : [];
 }
 
+/** 이 브라우저에서 본 사이트 글의 번호들. 글을 처음 읽기 전이면 null 이다. */
+function seenSitePosts() {
+  let saved = null;
+  try {
+    const raw = localStorage.getItem(SITE_POSTS_SEEN);
+    if (raw !== null) {
+      const v = JSON.parse(raw);
+      saved = Array.isArray(v) ? v.filter((x) => Number.isSafeInteger(x)) : [];
+    }
+  } catch {
+    // 읽지 못하면 이 화면에서 본 것만 본다
+  }
+  if (saved === null && !sitePostsReadHere) return null;
+  return new Set([...(saved ?? []), ...sitePostsSeenHere]);
+}
+
+/** 사이트 글의 번호들을 본 것으로 남긴다. 오래된 것부터 버려 200 개까지 둔다. */
+function markSitePostsSeen(ids) {
+  sitePostsReadHere = true;
+  for (const id of ids) sitePostsSeenHere.add(id);
+  try {
+    localStorage.setItem(SITE_POSTS_SEEN, JSON.stringify([...seenSitePosts()].slice(-200)));
+  } catch {
+    // 저장하지 못하면 이 화면에서만 본 것으로 둔다
+  }
+}
+
+/** 사이트의 글 가운데 이 브라우저에서 아직 보지 않은 것. 코어가 고정된 공지를 앞에 둔다. */
+function freshSitePosts(u) {
+  const seen = u?.site?.posts ? seenSitePosts() : null;
+  return seen ? u.site.posts.filter((x) => !seen.has(x.id)) : [];
+}
+
 function closedUpdateKeys() {
   let saved = [];
   try {
@@ -4932,10 +4979,12 @@ async function refreshUpdates() {
   updateState = r && r.ok !== false && !r.off ? { package: r.package ?? null, plugins: Array.isArray(r.plugins) ? r.plugins : [], site: siteNewsFrom(r) } : null;
   // 이 브라우저가 소식을 처음 읽었으면 그때의 것은 모두 본 것으로 둔다. 그 뒤에 새로 생긴 것만 알린다
   if (updateState?.site && seenSiteNews() === null) markSiteNewsSeen(updateState.site.items.map((x) => x.id));
+  // 글도 같다. 다만 고정된 공지는 놓치면 안 되는 글이라 처음에도 보인다
+  if (updateState?.site?.posts && seenSitePosts() === null) markSitePostsSeen(updateState.site.posts.filter((x) => !x.pinned).map((x) => x.id));
   renderUpdates();
 }
 
-/** [닫기]. 지금 보인 버전들과 사이트 소식을 남긴다. 오래된 것부터 버려 200 개까지 둔다. */
+/** [닫기]. 지금 보인 버전들과 사이트 소식과 글을 남긴다. 오래된 것부터 버려 200 개까지 둔다. */
 function closeUpdates() {
   if (updateState) {
     const keys = updateKeys(updateState);
@@ -4946,6 +4995,7 @@ function closeUpdates() {
       // 저장하지 못하면 이 화면에서만 닫는다
     }
     if (updateState.site) markSiteNewsSeen(updateState.site.items.map((x) => x.id));
+    if (updateState.site?.posts) markSitePostsSeen(updateState.site.posts.map((x) => x.id));
   }
   updateOpen = false;
   renderUpdates();
@@ -4966,18 +5016,30 @@ function renderUpdates() {
   const u = updateState;
   const keys = u ? updateKeys(u) : [];
   const closed = closedUpdateKeys();
-  // 새 버전은 닫지 않은 것이 하나라도 있으면 모두 보인다. 사이트 소식은 아직 보지 않은 것만 보인다
+  // 새 버전은 닫지 않은 것이 하나라도 있으면 모두 보인다. 사이트 소식과 글은 아직 보지 않은 것만 보인다
   const showUpdates = keys.length > 0 && !keys.every((k) => closed.has(k));
   const news = freshSiteNews(u);
-  if (!showUpdates && news.length === 0) {
+  const posts = freshSitePosts(u);
+  if (!showUpdates && news.length === 0 && posts.length === 0) {
     updateLineEl.hidden = true;
     updateLineEl.replaceChildren();
     return;
   }
   const names = [...(u.package ? [`aicommunicator ${u.package.latest}`] : []), ...(u.plugins.length ? [t('플러그인 {count}개', { count: u.plugins.length })] : [])];
+  // 글이 하나면 그 제목을, 여럿이면 수를 적는다. 제목은 다른 곳에서 온 글이라 글 노드로만 들어간다
+  const postLine = !posts.length
+    ? null
+    : posts.length === 1
+      ? posts[0].kind === 'notice'
+        ? t('등록 사이트 공지: {title}', { title: posts[0].title })
+        : t('등록 사이트 소식: {title}', { title: posts[0].title })
+      : posts.some((x) => x.kind === 'notice')
+        ? t('등록 사이트 소식 {count}개(공지 포함)', { count: posts.length })
+        : t('등록 사이트 소식 {count}개', { count: posts.length });
   const said = [
     ...(showUpdates ? [t('새 버전이 있습니다: {names}', { names: names.join(', ') })] : []),
     ...(news.length === 1 ? [t('등록 사이트의 새 플러그인 1개')] : news.length ? [t('등록 사이트의 새 플러그인 {count}개', { count: news.length })] : []),
+    ...(postLine ? [postLine] : []),
   ];
   const toggle = () => {
     updateOpen = !updateOpen;
@@ -4985,12 +5047,14 @@ function renderUpdates() {
     // 다시 그려도 누른 버튼에 포커스를 둔다(키보드로 여닫을 때)
     updateLineEl.querySelector('[data-update="toggle"]')?.focus();
   };
-  const toggleTitle = !news.length ? t('설치 명령 보기') : showUpdates ? t('자세히 보기') : t('새 플러그인 보기');
+  // 한 가지만 있으면 그것을 보는 말을, 여럿이면 "자세히 보기" 를 둔다
+  const kinds = [showUpdates, news.length > 0, posts.length > 0].filter(Boolean).length;
+  const toggleTitle = kinds > 1 ? t('자세히 보기') : showUpdates ? t('설치 명령 보기') : news.length ? t('새 플러그인 보기') : t('소식 보기');
   const head = h(
     'div',
     { class: 'update-head' },
     h('button', { type: 'button', class: 'update-toggle', 'aria-expanded': String(updateOpen), title: toggleTitle, 'data-update': 'toggle', on: { click: toggle } }, said.join('. ')),
-    button(t('닫기'), closeUpdates, 'btn', { title: news.length ? t('이 알림을 다시 보이지 않습니다') : t('이 버전들의 알림을 다시 보이지 않습니다'), 'data-update': 'close' }),
+    button(t('닫기'), closeUpdates, 'btn', { title: news.length || posts.length ? t('이 알림을 다시 보이지 않습니다') : t('이 버전들의 알림을 다시 보이지 않습니다'), 'data-update': 'close' }),
   );
   const body = !updateOpen
     ? null
@@ -5026,6 +5090,24 @@ function renderUpdates() {
               h('p', null, t('등록 사이트에 최근 올라왔거나 많이 받는 플러그인입니다. 이름을 누르면 사이트의 그 플러그인 쪽이 새 창으로 열립니다.')),
               h('ul', { 'data-update': 'news' }, news.map((x) => h('li', { 'data-site-news': x.id }, newWindowLink(x.url, x.title, { 'data-site-news-link': x.id }), ` (${x.id})`))),
               h('p', null, newWindowLink(u.site.home, t('플러그인 더 찾기'), { 'data-site-home': '' })),
+            ]
+          : null,
+        posts.length
+          ? [
+              h('p', null, t('등록 사이트에 올라온 새소식과 공지입니다. 제목을 누르면 사이트의 그 글이 새 창으로 열립니다.')),
+              h(
+                'ul',
+                { 'data-update': 'posts' },
+                posts.map((x) =>
+                  h(
+                    'li',
+                    { 'data-site-post': String(x.id), 'data-site-post-kind': x.kind },
+                    x.kind === 'notice' ? [h('span', { class: 'update-notice-mark' }, t('공지')), ' '] : null,
+                    newWindowLink(x.url, x.title, { 'data-site-post-link': String(x.id) }),
+                  ),
+                ),
+              ),
+              u.site.newsPage ? h('p', null, newWindowLink(u.site.newsPage, t('모든 소식'), { 'data-site-news-page': '' })) : null,
             ]
           : null,
         h('p', { class: 'meta' }, showUpdates ? t('AIC 는 알리기만 하고 아무것도 설치하지 않습니다.') : t('AIC 는 하루 한 번 등록 사이트의 처음 화면 목록을 읽습니다. 아무 값도 보내지 않고, AIC_NO_UPDATE_CHECK=1 로 끕니다.')),

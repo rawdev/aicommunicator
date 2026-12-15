@@ -529,6 +529,8 @@
   #updateLine .update-body { max-width: 960px; padding: 2px 0 6px; }
   #updateLine .update-body p, #updateLine .update-body ul { margin: 4px 0; overflow-wrap: anywhere; }
   #updateLine .update-body a { color: var(--accent); }
+  /* 사이트의 글 가운데 공지 앞에 붙는 표시(rawdev 2026-12-16) */
+  #updateLine .update-notice-mark { font-weight: 600; color: var(--warn); }
   #startDialog, #settingsDialog, #statsDialog { position: fixed; inset: 0; z-index: 58; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, .35); }
   #startDialog { z-index: 62; }
   #startDialog .box, #settingsDialog .box, #statsDialog .box { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; width: min(94vw, 640px); max-height: 90vh; overflow: auto; }

@@ -30,12 +30,21 @@ const tmp = () => {
 
 // ---- 가짜 등록 사이트(aic plugin list 가 묻는 GET /api/plugins/<id>, 켜진 코어가 읽는 사이트 소식 GET /api/home) ----
 const NEWS_TITLE = 'Site news only for the screen';
+/** 사이트의 글(새소식과 공지, rawdev 2026-12-16)의 제목. 사람의 화면에만 가고 터미널에는 적지 않는다. */
+const POST_TITLE = 'Site notice only for the screen';
 const site = { hits: [] as string[] };
 const server = http.createServer((req, res) => {
   site.hits.push(req.url ?? '');
   if (req.method === 'GET' && req.url === '/api/home') {
     res.writeHead(200, { 'content-type': 'application/json' });
-    return void res.end(JSON.stringify({ popular: [], official: [], recent: [{ id: 'maker.news', title: NEWS_TITLE, publishedAt: '2026-12-01T00:00:00.000Z', suspended: null }] }));
+    return void res.end(
+      JSON.stringify({
+        popular: [],
+        official: [],
+        recent: [{ id: 'maker.news', title: NEWS_TITLE, publishedAt: '2026-12-01T00:00:00.000Z', suspended: null }],
+        news: [{ id: 3, kind: 'notice', title: POST_TITLE, publishedAt: '2026-12-01T00:00:00.000Z', pinnedUntil: '2099-01-01T00:00:00.000Z' }],
+      }),
+    );
   }
   const m = /^\/api\/plugins\/([^/?]+)$/.exec(req.url ?? '');
   if (req.method === 'GET' && m && decodeURIComponent(m[1]) === 'rawdev.tree') {
@@ -110,18 +119,21 @@ test('aic start 는 새 버전을 시작 안내 앞에 적고, 이미 켜져 있
     const keys = JSON.parse(fs.readFileSync(path.join(data, 'keys.json'), 'utf8')) as { human: string };
     const screen = (await (await fetch(`${run.url}/api/updates`, { headers: { authorization: `Bearer ${keys.human}` } })).json()) as {
       plugins: Array<{ id: string; latest: string }>;
-      site: { items: Array<{ id: string; title: string; url: string }> } | null;
+      site: { items: Array<{ id: string; title: string; url: string }>; posts: Array<{ id: number; kind: string; title: string; url: string; pinned: boolean }> } | null;
     };
     assert.deepEqual(screen.plugins.map((p) => `${p.id} ${p.latest}`), ['rawdev.tree 9.0.0']);
-    // 사이트 소식은 켜진 코어가 읽어 사람의 화면에만 준다. 터미널(aic start)은 읽지도 적지도 않는다
+    // 사이트 소식과 글은 켜진 코어가 읽어 사람의 화면에만 준다. 터미널(aic start)은 읽지도 적지도 않는다
     assert.deepEqual(screen.site?.items, [{ id: 'maker.news', title: NEWS_TITLE, url: `${siteUrl}/plugins/maker.news` }]);
+    assert.deepEqual(screen.site?.posts, [{ id: 3, kind: 'notice', title: POST_TITLE, url: `${siteUrl}/news/3`, pinned: true }]);
     assert.ok(!out.includes(NEWS_TITLE) && !out.includes('maker.news'), out);
+    assert.ok(!out.includes(POST_TITLE) && !out.includes('/news/'), out);
     assert.equal(site.hits.filter((u) => u === '/api/home').length, 1, '켜진 코어가 한 번 읽었다');
 
     const again = await aic(l, 'start', '--data', data);
     assert.equal(again.status, 0, again.stderr);
     assert.match(again.stdout, /^Already running/m);
     assert.ok(!again.stdout.includes(NEWS_TITLE), again.stdout);
+    assert.ok(!again.stdout.includes(POST_TITLE), again.stdout);
     assert.equal(site.hits.filter((u) => u === '/api/home').length, 1, 'aic start 의 확인은 소식을 읽지 않는다');
     assert.ok(again.stdout.indexOf(PLUGIN_LINES[0]) > again.stdout.indexOf('Screen: ') && again.stdout.indexOf(PLUGIN_LINES[1]) < again.stdout.indexOf(GUIDE), again.stdout);
 
