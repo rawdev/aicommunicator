@@ -51,10 +51,12 @@ rawdev's words (2026-11-09, passed on by Fable and confirmed in this session): "
 | `account` | `"none"`, `"free"`, `"paid"` | No sign-up needed, free sign-up, paid sign-up |
 | `install` | true or false | Whether the person must install it themselves |
 | `note` | One sentence, up to 200 characters | What it is used for and what must be prepared |
+| `requires.aic` | One semver version (optional), for example `"1.20.0"` | The lowest AIC version this plugin needs. No range and no upper bound (added rawdev 2026-12-15) |
 
 - Without `requires`, it is treated as `{ os: "any", external: [] }`. If the shape is wrong, like the other fields in section 2, the plugin is not loaded and the reason is reported.
 - A plugin that uses an external link instance (`aic.link`, 032 section 4) lists that link's vendor server as `kind: "mcp"`.
 - The core does not block based on comparing these values with the current computer, because the core cannot know whether something is installed or signed up for. However, if `os` leaves out the current operating system, "does not run on this computer's operating system" is attached in the list.
+- Only `requires.aic` blocks. When this AIC's version is lower, the core neither installs nor loads the plugin and says which version is needed. The core understands the field from AIC 1.20.0, and older cores treat it as an unknown field in `requires` and refuse the plugin (design/plugin-system.md section 2, rawdev 2026-12-15).
 - Example: the novel plugin is `{ "os": "any", "external": [] }`.
 
 ## 3. Where the core shows it

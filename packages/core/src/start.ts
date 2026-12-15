@@ -24,6 +24,7 @@ import { StorageCatalog, type StorageNote } from './store/storages.ts';
 import type { StoragePluginRow } from './store/store.ts';
 import { LINK_PACKAGE } from './switch/editing.ts';
 import { compareVersions, protocolAccepts, PROTOCOL_VERSION, satisfies } from '../../manifest/src/index.ts';
+import { AIC_UPDATE_HINT, aicNeeded, aicNeedText } from './aic-version.ts';
 
 export interface Keys {
   human: string;
@@ -139,7 +140,7 @@ const PLUGIN_NOTE_KINDS: readonly string[] = ['plugin_unavailable', 'plugin_else
 /**
  * 폴더 여러 곳의 플러그인을 올린다(036 7절). installedDir 와 같은 폴더의 것은 사람이 설치한 것이고 나머지는 설치 패키지(소스로
  * 켤 때는 저장소의 packages/)에 든 것이다. 한 폴더 안에 같은 id 가 둘이면 지금처럼 던져 코어를 켜지 않는다.
- * 1. protocol 이 이 코어의 계약 버전을 받지 않으면 건너뛴다.
+ * 1. protocol 이 이 코어의 계약 버전을 받지 않거나 requires.aic 가 이 AIC 의 버전보다 높으면 건너뛴다(aic-version.ts).
  * 2. 폴더 사이에 같은 id 가 있으면 1번을 지난 것 가운데 버전이 높은 쪽을 올리고, 같으면 앞 폴더의 것을 올린다. 고르지 않은 쪽은 한 줄로 알린다.
  * 3. dependencies 의 플러그인이 올라오지 않았거나 범위에 맞지 않으면 건너뛴다. 건너뛴 플러그인에 기대는 것도 건너뛰도록 더 건너뛸 것이 없을 때까지 되풀이한다.
  */
@@ -158,6 +159,11 @@ export function loadPluginDirs(runner: PluginRunner, dirs: string[], installedDi
       const protocol = plugin.manifest.protocol;
       if (protocol !== undefined && !protocolAccepts(protocol, PROTOCOL_VERSION)) {
         skipped.push(`Skipped plugin ${where}: it was made for core contract version ${protocol}, and the contract version of this core is ${PROTOCOL_VERSION}`);
+        continue;
+      }
+      const needAic = aicNeeded(plugin.manifest.requires);
+      if (needAic !== null) {
+        skipped.push(`Skipped plugin ${where}: it ${aicNeedText(needAic)}. ${AIC_UPDATE_HINT}`);
         continue;
       }
       const same = plugins.get(id);

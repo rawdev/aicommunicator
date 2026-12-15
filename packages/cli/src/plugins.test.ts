@@ -18,6 +18,7 @@ import {
   collectPluginFiles,
   currentState,
   inspectAdvisories,
+  inspectLines,
   installFile,
   installFolder,
   installFromIndex,
@@ -1302,4 +1303,21 @@ test('곳이 암호화하지 않는 http 면 설치 전 확인 안내에 그 한
     { id: 'acme.mysql', maker, inspect: 'acme.mysql@1.0.0', place: { kind: 'registry', address: lan } },
   ]);
   assert.deepEqual(away.slice(-3), [awayLine('acme.mssql', `the registry site ${lan}`), awayLine('acme.mysql', `the registry site ${lan}`), line]);
+});
+
+test('aic plugin inspect: requires.aic 를 적은 플러그인은 실행 환경 줄에 가장 낮은 AIC 버전을 보이고, os 와 external 이 빠진 requires 도 읽는다(rawdev 2026-12-15)', () => {
+  const lines = (requires: unknown) => {
+    const bundle = readBundle(
+      packBundle(
+        new Map([
+          ['manifest.json', Buffer.from(JSON.stringify({ id: 'test.inspect', version: '1.0.0', dataVersion: 1, logic: 'dist/logic.js', requires }))],
+          ['dist/logic.js', Buffer.from('globalThis.__aicPlugin = {};\n')],
+        ]),
+      ),
+    );
+    return inspectLines('inspect', { bundle, from: 'file', owner: null, siteChecked: false, deprecated: null }, { advisories: [] });
+  };
+  assert.ok(lines({ aic: '1.20.0' }).includes('Runtime (requires): operating system any, external tools none, AIC 1.20.0 or later'));
+  assert.ok(lines({ os: ['linux'], external: [], aic: '2.0.0' }).includes('Runtime (requires): operating system linux, external tools none, AIC 2.0.0 or later'));
+  assert.ok(lines({ os: 'any', external: [] }).includes('Runtime (requires): operating system any, external tools none'));
 });

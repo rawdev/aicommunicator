@@ -11,9 +11,13 @@ export const RUNNER_VERSION = 'quickjs-emscripten@0.32.0';
 // manifest 의 모양과 검사는 코어, aic 명령, 등록 사이트가 함께 쓰는 packages/manifest(npm 패키지 aicommunicator-plugin-check)에 있다(036 7절 5번). 저장소 안에서는 소스를 바로 가져온다.
 export { checkManifest, type ExternalTool, type Manifest, type OsName, type PluginExample, type PluginRequires, type PluginSample } from '../../../manifest/src/index.ts';
 
-/** 실행 환경. 없는 칸은 운영체제를 가리지 않고 바깥 도구가 없다고 본다(034 2.1절). */
+/**
+ * 실행 환경. 없는 칸은 운영체제를 가리지 않고 바깥 도구가 없다고 본다(034 2.1절). requires.aic(가장 낮은 AIC 버전)는 적었을 때만 싣는다.
+ * list_plugins 와 호스트 화면의 플러그인 창이 그대로 보인다.
+ */
 export function pluginRequires(manifest: Manifest): PluginRequires {
-  return { os: manifest.requires?.os ?? 'any', external: manifest.requires?.external ?? [] };
+  const r = manifest.requires;
+  return { os: r?.os ?? 'any', external: r?.external ?? [], ...(r?.aic !== undefined ? { aic: r.aic } : {}) };
 }
 
 /** 지금 운영체제의 이름. 세 가지 밖이면 null 이다. */

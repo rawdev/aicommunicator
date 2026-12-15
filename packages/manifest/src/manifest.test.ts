@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 import {
+  aicAccepts,
   AI_SERVER_ARG_CHARS,
   AI_SERVER_ARGS_MAX,
   AI_SERVER_COMMANDS,
@@ -151,6 +152,43 @@ test('protocol 은 0 으로 시작하는 동안 가운데 숫자가 같아야 �
   assert.equal(protocolAccepts('1.3', '1.2'), false);
   assert.equal(protocolAccepts('1.0', '2.0'), false);
   assert.equal(protocolAccepts('0.x'), false);
+});
+
+test('requires.aic: 가장 낮은 AIC 버전 하나만 받고, semver 가 아닌 글, 범위, 숫자, null 은 까닭과 함께 거절한다(rawdev 2026-12-15)', () => {
+  const withAic = (aic: unknown) => ({ ...base, requires: { os: 'any', external: [], aic } });
+  for (const ok of ['1.20.0', '1.19.0', '2.0.0-beta.1']) assert.equal(checkManifest(withAic(ok)), null, ok);
+  // os 와 external 없이 aic 만 적어도 된다
+  assert.equal(checkManifest({ ...base, requires: { aic: '1.20.0' } }), null);
+  const bad: Array<[unknown, string]> = [
+    ['1.20', 'semver 가 아님'],
+    ['v1.20.0', '앞에 v'],
+    ['>=1.20.0', '범위'],
+    ['^1.20.0', '범위'],
+    ['1.20.0 - 2.0.0', '위 한도가 있는 범위'],
+    ['', '빈 글'],
+    [1.2, '숫자'],
+    [null, 'null'],
+  ];
+  for (const [aic, why] of bad) {
+    const problem = checkManifest(withAic(aic));
+    assert.match(problem ?? '', /^requires\.aic .* must be one AIC version in semver, for example "1\.20\.0"/, why);
+    assert.match(problem ?? '', /ranges such as ">=1\.20\.0" are not accepted/, why);
+  }
+  // requires 의 다른 모르는 칸은 지금처럼 거절한다. 그래서 이 칸을 모르는 옛 AIC 는 aic 를 적은 플러그인을 거절한다
+  assert.equal(checkManifest({ ...base, requires: { aicVersion: '1.20.0' } }), 'requires has unknown fields: aicVersion');
+});
+
+test('aicAccepts: 그 AIC 버전이 requires.aic 이상이면 받고 위 한도는 없다. 미리보기 AIC 는 같은 숫자의 정식 버전을 채우지 않는다', () => {
+  assert.equal(aicAccepts('1.20.0', '1.20.0'), true);
+  assert.equal(aicAccepts('1.20.0', '1.20.1'), true);
+  assert.equal(aicAccepts('1.20.0', '9.0.0'), true, '더 새로운 AIC 를 거절하지 않는다');
+  assert.equal(aicAccepts('1.20.0', '1.19.9'), false);
+  assert.equal(aicAccepts('1.20.0', '1.20.0-beta.1'), false);
+  assert.equal(aicAccepts('1.20.0-beta.1', '1.20.0-beta.2'), true);
+  // 둘 가운데 하나라도 semver 가 아니면 받지 않는다
+  assert.equal(aicAccepts('>=1.0.0', '1.20.0'), false);
+  assert.equal(aicAccepts('1.0.0', 'unknown'), false);
+  assert.equal(aicAccepts('1.0.0', ''), false);
 });
 
 /** 플러그인 폴더에서 묶음에 넣는 파일(manifest, 논리, ui/, LICENSE, README.md, 설명서와 예제 파일, 037 5.1절). */

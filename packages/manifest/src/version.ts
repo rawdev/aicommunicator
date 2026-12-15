@@ -99,6 +99,15 @@ export function satisfies(version: string, range: string): boolean {
   return coreLess(version, upper);
 }
 
+/**
+ * manifest 의 `requires.aic`(플러그인이 쓰는 가장 낮은 AIC 버전, rawdev 2026-12-15)를 그 AIC 의 버전이 채우는가. 가장 낮은 버전만 보고 위 한도는
+ * 없다. 플러그인이 더 새로운 AIC 를 거절하는 일은 없어야 하기 때문이다. 견주는 법은 compareVersions 이므로 `1.20.0-beta.1` 은 `1.20.0` 을 채우지
+ * 않는다. 둘 가운데 하나라도 semver 가 아니면 false 다.
+ */
+export function aicAccepts(required: string, aic: string): boolean {
+  return isVersion(required) && isVersion(aic) && compareVersions(aic, required) >= 0;
+}
+
 /** manifest 의 `protocol` 칸으로 받는 모양인가. 계약이 실험 버전인 동안은 `0.<숫자>` 한 가지다(036 4절). */
 export function isProtocolRange(range: unknown): range is string {
   return typeof range === 'string' && PROTOCOL.test(range) && range.startsWith('0.');

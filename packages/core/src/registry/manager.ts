@@ -1,6 +1,7 @@
 // 켜진 코어가 플러그인 사이트와 설치를 다루는 곳(036 8절, 14.4절). MCP 의 search_registry 와 호스트 화면의 플러그인 창이 쓴다.
 // AI 는 찾기만 하고 설치하지 않는다. 설치와 맞추기는 사람 키로 들어온 호스트 화면의 요청만 한다(server.ts 가 막는다).
 import { protocolAccepts, PROTOCOL_VERSION, type PluginExample, type PluginRequires } from '../../../manifest/src/index.ts';
+import { aicNeeded } from '../aic-version.ts';
 import type { Engine, PluginMaker } from '../engine/engine.ts';
 import { pluginRequires, runsOnThisOs, type LoadedPlugin, type PluginRunner } from '../runner/runner.ts';
 import { advisoryUrlProblem } from './advisories.ts';
@@ -35,8 +36,13 @@ export interface RegistryHit {
   deprecated?: string;
   /** 이 컴퓨터의 코어에 올라와 있는 버전. 없으면 null. */
   installed: string | null;
-  /** 이 코어의 계약 버전과 맞는가. */
+  /** 이 코어의 계약 버전과 맞고, requires.aic 가 이 AIC 의 버전보다 높지 않은가. */
   compatible: boolean;
+  /**
+   * 이 AIC 가 낮아 맞지 않을 때만 있다. 그 플러그인이 쓰는 가장 낮은 AIC 버전(requires.aic)이다. 호스트 화면의 플러그인 창과 AI 는 이것으로
+   * "AIC 를 업데이트해야 한다" 를 알린다.
+   */
+  needsAic?: string;
   /** 이 컴퓨터의 운영체제에서 도는가. 코어는 이것으로 막지 않는다. */
   runsHere: boolean;
 }
@@ -86,7 +92,10 @@ export class PluginManager {
     const client = this.client();
     const res = await client.search(q);
     const plugins = res.plugins.map((p) => {
-      const requires = { os: p.requires?.os ?? 'any', external: p.requires?.external ?? [] } as PluginRequires;
+      // requires.aic 는 글일 때만 싣는다. 사이트의 답은 믿지 않는 입력이다(aicNeeded)
+      const aic = p.requires?.aic;
+      const requires = { os: p.requires?.os ?? 'any', external: p.requires?.external ?? [], ...(typeof aic === 'string' ? { aic } : {}) } as PluginRequires;
+      const needsAic = aicNeeded(p.requires);
       return {
         package: p.id,
         title: p.title,
@@ -98,7 +107,8 @@ export class PluginManager {
         ...(p.license !== undefined ? { license: p.license } : {}),
         ...(p.deprecated ? { deprecated: p.deprecated.reason } : {}),
         installed: this.o.plugins.get(p.id)?.manifest.version ?? null,
-        compatible: p.protocol === undefined || protocolAccepts(p.protocol, PROTOCOL_VERSION),
+        compatible: (p.protocol === undefined || protocolAccepts(p.protocol, PROTOCOL_VERSION)) && needsAic === null,
+        ...(needsAic !== null ? { needsAic } : {}),
         runsHere: runsOnThisOs(pluginRequires({ requires } as never)),
       };
     });

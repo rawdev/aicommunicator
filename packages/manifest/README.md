@@ -36,6 +36,7 @@ try {
 | `compareVersions(a, b)` | semver order. -1, 0, 1 |
 | `satisfies(version, range)` | Four kinds of range: `1.2.3`, `^1.2.3`, `~1.2.3`, `>=1.2.3`. The meaning is the same as in npm |
 | `protocolAccepts(range, core?)` | Whether the `protocol` of a manifest accepts the contract version of the core |
+| `aicAccepts(required, aic)` | Whether the AIC version `aic` meets `requires.aic` of a manifest (the lowest AIC version the plugin needs). Minimum only, with no upper bound. `false` if either is not semver |
 | `stateId(plugins)`, `canonicalState(plugins)`, `checkState(plugins)` | Computes the state id of a plugin setup and checks the shape of the list |
 | `isPluginId`, `idOwner`, `isVersion`, `isPrerelease`, `isRange`, `isProtocolRange`, `isStateId` | Shape checks |
 | `bundleFileName`, `bundlePathAllowed`, `sha256Hex` | The package file name, whether a path may go into a package, sha256 |

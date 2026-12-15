@@ -13,7 +13,7 @@ export interface Manifest {
   about?: string;
   /** 사람이 하려는 일과 그 일을 이 화면에서 하는 방법. 다섯 개까지, 각 글 300자까지. */
   examples?: PluginExample[];
-  /** 실행 환경(034 2.1절). 없으면 { os: "any", external: [] } 로 본다. */
+  /** 실행 환경(034 2.1절)과 가장 낮은 AIC 버전(requires.aic). 없으면 { os: "any", external: [] } 로 본다. */
   requires?: PluginRequires;
   /** 이 플러그인이 맞춘 코어 계약의 버전 범위(036 4절). 지금은 `0.<숫자>` 한 가지다. 없으면 검사하지 않는다. */
   protocol?: string;
@@ -111,9 +111,15 @@ export interface ExternalConnect {
   messages?: string;
 }
 
+/**
+ * 실행 환경(034 2.1절). aic 는 이 플러그인이 쓰는 가장 낮은 AIC 버전 하나다(rawdev 2026-12-15). 위 한도와 범위는 없다. 이 칸을 아는 AIC 는 그보다
+ * 낮으면 설치하지도 올리지도 않는다. 이 칸을 모르는 옛 AIC(1.19.0 까지)는 requires 의 모르는 칸이라 이 플러그인을 거절하므로, 설치한 뒤에 실패하지
+ * 않고 처음부터 받지 않는다. 그래서 맨 위 층이 아니라 requires 안에 둔다.
+ */
 export interface PluginRequires {
   os: 'any' | OsName[];
   external: ExternalTool[];
+  aic?: string;
 }
 
 /** 코어 안에 든 외부 연결의 패키지 이름(core 의 switch/editing.ts LINK_PACKAGE). 플러그인 id 로 받지 않는다. */
@@ -392,9 +398,13 @@ function objectProblem(where: string, value: unknown, known: readonly string[]):
 }
 
 function requiresProblem(value: unknown): string | null {
-  const problem = objectProblem('requires', value, ['os', 'external']);
+  const problem = objectProblem('requires', value, ['os', 'external', 'aic']);
   if (problem) return problem;
   const r = value as Record<string, unknown>;
+  // 가장 낮은 AIC 버전 하나만 받는다. 범위(>=, ^)를 받으면 위 한도를 적을 수 있게 되는데, 플러그인이 더 새로운 AIC 를 거절해서는 안 된다
+  if (r.aic !== undefined && !isVersion(r.aic)) {
+    return `requires.aic ${JSON.stringify(r.aic)} must be one AIC version in semver, for example "1.20.0". It is the lowest AIC version the plugin needs, so ranges such as ">=1.20.0" are not accepted`;
+  }
   if (r.os !== undefined && r.os !== 'any') {
     if (!Array.isArray(r.os) || r.os.length === 0) return 'requires.os must be "any" or a list of windows, macos, linux';
     const bad = r.os.filter((o) => typeof o !== 'string' || !OS_NAMES.includes(o));

@@ -611,6 +611,7 @@ globalThis.AIC_LANG_EN = {
   '(회원 가입)': '(sign-up)',
   '(AI 의 MCP 서버 {v1})': '(MCP server {v1} for the AI)',
   ', 대화창에 등록하는 명령: {v1}': ', command to register it in your chat app: {v1}',
+  ', AIC {v1} 이상': ', AIC {v1} or later',
   '찾는 중입니다': 'Searching',
   '등록 사이트에서 찾지 못했습니다: {message}': 'Could not search the registry site: {message}',
   '할 일을 정하는 중입니다': 'Working out what to do',
@@ -672,6 +673,7 @@ globalThis.AIC_LANG_EN = {
   ', 쓰지 말라는 표시: {deprecated}': ', marked as not to be used: {deprecated}',
   '이 컴퓨터에 {installed} 이 있습니다': 'This computer has {installed}',
   '이 코어와 계약 버전이 맞지 않습니다': 'Its contract version does not match this core',
+  'AIC {v1} 이상이 필요합니다. 터미널에서 aic stop, npm i -g aicommunicator, aic start 차례로 AIC 를 업데이트한 뒤 설치합니다.': 'Needs AIC {v1} or later. Update AIC first: in a terminal, run aic stop, then npm i -g aicommunicator, then aic start. Then install it.',
   '설치': 'Install',
 
   // ---- 등록 사이트의 알림 ----

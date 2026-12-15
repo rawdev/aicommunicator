@@ -19,6 +19,7 @@ import {
   type Bundle,
   type Manifest,
 } from '../../../manifest/src/index.ts';
+import { AIC_UPDATE_HINT, AIC_VERSION, aicNeeded, aicNeedText } from '../aic-version.ts';
 import { checkPluginDescription, pluginMaker, type PluginMaker } from '../engine/engine.ts';
 import { pluginRequires, runsOnThisOs, type PluginRunner } from '../runner/runner.ts';
 import type { RegistryClient, VersionInfo } from './client.ts';
@@ -102,18 +103,33 @@ function currentVersions(env: PluginEnv) {
   return { installed, bundled, effective };
 }
 
-/** 고를 수 있는 버전 가운데 하나(API.md 5절 순서). 내려진 것과 계약이 맞지 않는 것은 빼고, 정식 버전, 미리보기, "쓰지 말라" 표시 차례다. */
-function pick(versions: VersionInfo[], ranges: string[], allowDeprecated: boolean): (VersionInfo & { manifest: Manifest }) | null {
+/**
+ * 고를 수 있는 버전 가운데 하나(API.md 5절 순서). 내려진 것, 계약이 맞지 않는 것, requires.aic 가 이 AIC 보다 높은 것은 빼고, 정식 버전,
+ * 미리보기, "쓰지 말라" 표시 차례다. checkAic 가 false 면 AIC 버전은 보지 않는다. AIC 를 업데이트하면 고를 수 있는 버전을 알리는 데 쓴다.
+ */
+function pick(versions: VersionInfo[], ranges: string[], allowDeprecated: boolean, checkAic = true): (VersionInfo & { manifest: Manifest }) | null {
   const fits = versions.filter(
     (v): v is VersionInfo & { manifest: Manifest } =>
       v.removed === null &&
       v.manifest !== null &&
       (v.manifest.protocol === undefined || protocolAccepts(v.manifest.protocol, PROTOCOL_VERSION)) &&
+      (!checkAic || aicNeeded(v.manifest.requires) === null) &&
       ranges.every((r) => satisfies(v.version, r)),
   );
   const best = (list: typeof fits) => list.sort((a, b) => compareVersions(b.version, a.version))[0] ?? null;
   const live = fits.filter((v) => v.deprecated === null);
   return best(live.filter((v) => !isPrerelease(v.version))) ?? best(live.filter((v) => isPrerelease(v.version))) ?? (allowDeprecated ? best(fits) : null);
+}
+
+/**
+ * AIC 가 낮아 고르지 못한 버전의 한 문장. AIC 버전을 보지 않고 고른 버전(above 를 주면 그보다 높은 것만)의 requires.aic 가 이 AIC 보다 높으면 그
+ * 버전, 필요한 AIC 버전, 업데이트하는 방법이고, 아니면 null 이다. 맞는 버전이 없을 때와 이미 최신이라고 알릴 때 붙인다.
+ */
+function aicBlocked(id: string, versions: VersionInfo[], ranges: string[], above?: string): string | null {
+  const v = pick(versions, ranges, false, false);
+  if (!v || (above !== undefined && compareVersions(v.version, above) <= 0)) return null;
+  const need = aicNeeded(v.manifest.requires);
+  return need === null ? null : `${id} ${v.version} ${aicNeedText(need)}. ${AIC_UPDATE_HINT}`;
 }
 
 /**
@@ -166,6 +182,11 @@ export async function planInstall(client: RegistryClient, env: PluginEnv, wanted
         plan.problems.push(`${id} ${version} was made for core contract version ${v.manifest.protocol}, and this core is ${PROTOCOL_VERSION}`);
         continue;
       }
+      const needAic = aicNeeded(v.manifest?.requires);
+      if (needAic !== null) {
+        plan.problems.push(`${id} ${version} ${aicNeedText(needAic)}. ${AIC_UPDATE_HINT}`);
+        continue;
+      }
       const bad = ranges.filter((c) => !satisfies(version, c.range));
       if (bad.length > 0) {
         plan.problems.push(`${id} ${version} does not match ${bad.map((c) => `${c.range} required by ${c.by}`).join(', ')}`);
@@ -179,18 +200,23 @@ export async function planInstall(client: RegistryClient, env: PluginEnv, wanted
         if (isWanted) plan.notes.push(`${id} ${now} is already installed`);
         continue;
       }
-      pickV = pick(await versionsOf(id), need, false);
+      const versions = await versionsOf(id);
+      pickV = pick(versions, need, false);
       if (!pickV) {
+        // AIC 가 낮아 고르지 못했으면 필요한 AIC 버전과 업데이트하는 방법을 붙인다
+        const blocked = aicBlocked(id, versions, need);
         plan.problems.push(
-          ranges.length > 0
-            ? `No version of ${id} matches all of ${ranges.map((c) => `${c.range} required by ${c.by}`).join(', ')} and this core (contract version ${PROTOCOL_VERSION})`
-            : `No version of ${id} matches this core (contract version ${PROTOCOL_VERSION})`,
+          (ranges.length > 0
+            ? `No version of ${id} matches all of ${ranges.map((c) => `${c.range} required by ${c.by}`).join(', ')} and this core (contract version ${PROTOCOL_VERSION}, AIC ${AIC_VERSION})`
+            : `No version of ${id} matches this core (contract version ${PROTOCOL_VERSION}, AIC ${AIC_VERSION})`) + (blocked ? `. ${blocked}` : ''),
         );
         continue;
       }
       const again = opts.move?.has(id) && now !== undefined && compareVersions(pickV.version, now) === 0;
       if (now !== undefined && compareVersions(pickV.version, now) <= 0 && need.every((r) => satisfies(now, r)) && !again) {
-        if (isWanted) plan.notes.push(`${id} ${now} is already the latest`);
+        // 더 높은 버전이 있지만 이 AIC 가 낮아 고르지 못했으면 그것도 알린다. 새 버전 알림(updates.ts)은 사이트의 최신 버전을 그대로 알리기 때문이다
+        const blocked = isWanted ? aicBlocked(id, versions, need, now) : null;
+        if (isWanted) plan.notes.push(`${id} ${now} is already the latest${blocked ? ` this AIC can use. ${blocked}` : ''}`);
         chosen.delete(id);
         continue;
       }
@@ -429,6 +455,8 @@ export function installBundleFile(env: PluginEnv, buffer: Buffer, source: string
   if (m.protocol !== undefined && !protocolAccepts(m.protocol, PROTOCOL_VERSION)) {
     throw new Error(`${m.id} ${m.version} was made for core contract version ${m.protocol}, and this core is ${PROTOCOL_VERSION}`);
   }
+  const needAic = aicNeeded(m.requires);
+  if (needAic !== null) throw new Error(`${m.id} ${m.version} ${aicNeedText(needAic)}. ${AIC_UPDATE_HINT}`);
   const warnings: string[] = [];
   for (const [dep, range] of Object.entries(m.dependencies ?? {})) {
     const have = cur.effective(dep);

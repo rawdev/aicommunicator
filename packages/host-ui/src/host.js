@@ -7332,7 +7332,9 @@ const requiresText = (r, pkg) => {
       })
     : '';
   const ai = pkg && tools.some((x) => x.ai) ? t(', 대화창에 등록하는 명령: {v1}', { v1: `aic plugin mcp ${pkg}` }) : '';
-  return os + ext + ai;
+  // 가장 낮은 AIC 버전(requires.aic, rawdev 2026-12-15). 적었을 때만 붙인다
+  const aic = typeof r?.aic === 'string' ? t(', AIC {v1} 이상', { v1: r.aic }) : '';
+  return os + ext + aic + ai;
 };
 
 // ---- 플러그인 소개(만든 곳과 소개 글) ----
@@ -7693,7 +7695,12 @@ function renderPlugins() {
           h('div', { class: 'pl-meta' }, meta),
           p.about ? h('div', null, aboutLine(p.about)) : null,
           p.installed ? h('div', { class: 'pl-meta' }, t('이 컴퓨터에 {installed} 이 있습니다', { installed: p.installed })) : null,
-          p.compatible ? null : h('div', { class: 'pl-meta' }, t('이 코어와 계약 버전이 맞지 않습니다')),
+          // 이 AIC 가 낮아 맞지 않으면(needsAic, manager.ts) 필요한 버전과 업데이트하는 방법을 보이고, 그 밖의 까닭이면 계약 버전이다
+          p.needsAic
+            ? h('div', { class: 'pl-meta', 'data-plugin-needs-aic': p.package }, t('AIC {v1} 이상이 필요합니다. 터미널에서 aic stop, npm i -g aicommunicator, aic start 차례로 AIC 를 업데이트한 뒤 설치합니다.', { v1: p.needsAic }))
+            : p.compatible
+              ? null
+              : h('div', { class: 'pl-meta' }, t('이 코어와 계약 버전이 맞지 않습니다')),
           p.compatible && !p.installed && o?.canInstall !== false ? button(t('설치'), () => askPlugin('install', p.package), 'btn', { disabled: locked, 'data-plugin-install': p.package }) : null,
         ),
       );

@@ -773,8 +773,11 @@ export function inspectLines(dir: string, src: InspectSource, adv: { advisories:
     `${files.length} file(s) (${bytes(total)} in total)`,
     ...files.map(([p, data]) => `  ${p.padEnd(width)}  ${bytes(data.length)}`),
   ];
-  const req = m.requires ?? { os: 'any' as const, external: [] };
-  lines.push(`Runtime (requires): operating system ${req.os === 'any' ? 'any' : req.os.join(', ')}, external tools ${req.external.length === 0 ? 'none' : `${req.external.length}`}`);
+  // requires 는 있어도 os 와 external 이 빠질 수 있다(034 2.1절). requires.aic(가장 낮은 AIC 버전, rawdev 2026-12-15)는 적었을 때만 보인다
+  const req = { os: m.requires?.os ?? ('any' as const), external: m.requires?.external ?? [], aic: m.requires?.aic };
+  lines.push(
+    `Runtime (requires): operating system ${req.os === 'any' ? 'any' : req.os.join(', ')}, external tools ${req.external.length === 0 ? 'none' : `${req.external.length}`}${req.aic !== undefined ? `, AIC ${req.aic} or later` : ''}`,
+  );
   for (const t of req.external) {
     lines.push(`  ${plainReason(t.name)}: kind ${t.kind}, account ${t.account}, ${t.install ? 'the person installs it' : 'no install'}${t.note !== undefined ? `, note "${plainReason(t.note)}"` : ''}`);
     // AI 가 대화창에서 부르는 MCP 서버(rawdev 2026-12-08). 등록하면 대화창이 무엇을 켜는지 설치 전에 보이게 한다

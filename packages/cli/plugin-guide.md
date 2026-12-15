@@ -150,7 +150,7 @@ yourname-checklist/
 | `about` | required to publish | Non-empty text, up to 1,000 characters | What you can do on this screen. Write it in human words, **in English** (see "Write the introduction in English" below). Do not write operation names or id shapes (that is the job of `aiGuide`) |
 | `protocol` | required to publish | The shape `"0.<number>"`. Now `"0.1"` | The core protocol version this plugin follows. If it differs from the core's protocol version, the core does not load this plugin. If it is missing, it is not checked |
 | `examples` | optional | A list of `{ ask, does }`, up to five. Each text up to 300 characters | `ask` is what the person wants to do, and `does` is how to do it on this screen. The AI uses them to compare a job in the conversation with this plugin. Write them **in English** |
-| `requires` | optional | `{ os, external }`. If missing, `{ "os": "any", "external": [] }` | The runtime environment. See the table below |
+| `requires` | optional | `{ os, external, aic }`. If missing, `{ "os": "any", "external": [] }` | The runtime environment and the lowest AIC version the plugin needs. See the table below |
 | `dependencies` | optional | `{ "<id>": "<version range>" }`, up to twenty | Other plugins that must be installed too (section 6) |
 | `manual` | optional (recommended) | A relative path to a Markdown file (`.md`) inside the folder. The file can be up to 50,000 characters | The detailed manual (section 7.8). If it is missing, `aic plugin pack` and the site only give a notice |
 | `samples` | optional | A list of `{ id, title, about, file }`, up to five. `id` uses lowercase English letters, digits and `-`, up to 40 characters. `title` is up to 100 characters and `about` up to 300. `file` is a relative path to a `.json` file inside the folder, and the file can be up to 200,000 characters | Usage samples (section 7.8). Each is a real work exported with `aic export-sample` |
@@ -163,6 +163,7 @@ The fields of `requires` are as follows.
 | --- | --- | --- |
 | `os` | `"any"`, or a list of `"windows"`, `"macos"`, `"linux"` | The operating systems it runs on. Logic and screens run on any operating system, so this is usually `"any"` |
 | `external` | A list, up to ten | Outside tools. If none, an empty list |
+| `aic` | One version in semver, for example `"1.20.0"` (optional). Not a range such as `">=1.20.0"` | The lowest AIC version your plugin needs. Set it when your plugin uses something only newer AICs have, such as `bundle` (section 3.6). An older AIC does not install or load the plugin and says which version is needed. There is no upper bound: every newer AIC accepts the plugin. Leave it out otherwise |
 | `external[].name` | Text, up to 100 characters | The tool name |
 | `external[].kind` | `"program"`, `"web"`, `"mcp"`, `"relay"` | A program to install, a web service, the vendor's MCP server, or a relay that your screen calls through the core (section 4.9) |
 | `external[].account` | `"none"`, `"free"`, `"paid"` | No sign-up needed, free sign-up, or paid sign-up |
@@ -230,7 +231,8 @@ The fields of `requires` are as follows.
 
 - Text length is measured in characters (code points). If a value is over the limit or has the wrong shape, the core, `aic plugin pack` and the site all reject it for the same reason. They do not cut it silently.
 - Unknown fields inside `requires`, `examples` and `requires.external[]` are rejected. Unknown fields at the top level are not rejected.
-- The core does not block a plugin because of `requires`. If `os` leaves out the current operating system, the core only adds "does not run on the operating system of this computer" to the plugin list.
+- The core does not block a plugin because of `os` or `external`. If `os` leaves out the current operating system, the core only adds "does not run on the operating system of this computer" to the plugin list.
+- The core does block a plugin because of `aic`. If `aic` is higher than the AIC version on this computer, `aic plugin install`, the plugin window and the core at start refuse it, say which AIC version it needs, and tell the person to update AIC. `requires.aic` is understood from AIC 1.20.0. AIC 1.19.0 and older do not know the field, so they refuse the plugin as having an unknown field in `requires`. That is on purpose: an older AIC refuses the plugin up front instead of installing it and failing later.
 
 ### 2.2 Icon
 
@@ -530,7 +532,7 @@ They are optional. The core checks whether they exist before calling them.
   - It works only in an `"html"` output. An entry with `bundle` in an svg output or in `readContent` is refused.
   - The core refuses to save, with `PLUGIN_FAILURE` and the reason, in these cases. The path is not a `.js` file directly under `ui/`, or the file is not there. The file is not UTF-8, has CR line endings, or contains `</script`, `<script`, `<!--` or `asset:` with the key of a work file of the same output. Two entries have the same key. The place is missing or is there twice. The page has no Content-Security-Policy, or the sha256 of the file is not in it. The last one means that the file and the logic are from different builds.
   - The file is fixed code made at build time. Never write text of a work into it. It counts toward the package size (section 8.3).
-  - It needs AIC 1.19.0 or later. An older AIC refuses to save such an output. The manifest has no field for the AIC version, so write the version your plugin needs in the manual and in `README.md`.
+  - It needs AIC 1.19.0 or later. An older AIC refuses to save such an output. So set `"requires": { ..., "aic": "1.19.0" }` in the manifest (section 2.1). `requires.aic` itself is understood from AIC 1.20.0. Older AICs do not know the field and refuse the plugin, so no AIC that is too old installs it.
 
 **Optional function `renderPart`**
 
@@ -1647,6 +1649,7 @@ aic plugin publish yourname-checklist
 - [ ] `title`, `license` and `about` are present, and `examples` are written as what a person would actually say. `title`, `about` and `examples` are in English.
 - [ ] The manual, the sample names and descriptions, the AI guidance text, and the screen text are in English (section 3.7, "Write all guidance text in English").
 - [ ] `requires` matches the actual runtime environment.
+- [ ] If your plugin uses something only newer AICs have (for example `bundle`), `requires.aic` names the lowest AIC version it needs.
 - [ ] Each `requires.external[].ai` pins the server's version in `args`, has no key or other secret, and lists the tools the AI really gets. The README says how to give a key if the server needs one, and "Supported features" names the chat apps you tested it with.
 - [ ] `ui` is `"ui/index.html"`.
 - [ ] `icon` is `"ui/icon.svg"`, the icon shows what this screen is even when small, and it is visible on both light and dark screens.
@@ -1670,7 +1673,7 @@ aic plugin publish yourname-checklist
 - [ ] If it uses files of the work: a record holds only the file id (`"file-3"`) as a whole string value, never the bytes or a `data:` address (section 3.9).
 - [ ] If it uses files: `project` tells the AI what it needs about each file (name, kind, and for text what it says), because the AI does not read files directly.
 - [ ] Pictures, sound, models and other large data are files of the work. Their bytes or base64 are not in records or in the text it returns (section 3.2, "Where large data goes").
-- [ ] If it uses `bundle`: the file in `ui/` and the sha256 in the logic are from the same build, no text of a work is in the file, and the manual says which AIC version it needs (section 3.6).
+- [ ] If it uses `bundle`: the file in `ui/` and the sha256 in the logic are from the same build, no text of a work is in the file, and `requires.aic` is `"1.19.0"` or higher (section 3.6).
 - [ ] If `renderOutput` uses files: each place is `asset:<key>` with `{ key, file }` in `assets`, and a key is put only where nothing can run (a picture in `<img src>`, or CSS `url()`), never in `<script src>`, `<iframe src>`, `<object>`, `<embed>` or a link that could open `data:text/html`.
 - [ ] If you add `renderPart`: `part.plugin` is your plugin id, `hash` is the sha256 of `script`, the script and CSS are the same as in your `"html"` output, and ids in the markup differ per `instance`.
 - [ ] If it has `readContent`: every part has only the fields of its type, file parts name only files your records refer to, and nothing the person did not put on the screen is in the answer (section 3.6).
