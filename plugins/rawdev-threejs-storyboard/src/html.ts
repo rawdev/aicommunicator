@@ -11,11 +11,12 @@ import { many, Reject, sec } from './words.ts';
 
 const PART = 'rawdev.threejs-storyboard';
 /**
- * 논리가 만드는 파일의 한도. 먼저 걸리는 것은 plugin-sdk 의 htmlPage 가 JSON 칸을 찾는 정규식이다(HV_DATA_BLOCK). QuickJS 에서 이 정규식은 칸의 길이만큼
- * 메모리를 써서, 페이지가 5.4MB 쯤이면 64MB 를 넘는다(4.35MB 는 되었다, 2026-12-15). 그다음이 논리가 돌려주는 값의 8MB 다(logic.ts 의 RESULT_TEXT).
+ * 논리가 만드는 파일의 한도. 막는 것은 논리가 돌려주는 값의 8MB 다(logic.ts 의 RESULT_TEXT, rawdev 가 그대로 두기로 함). 그 값은 페이지를 JSON 으로 적은
+ * 글자 수라서 따옴표와 역슬래시가 한 글자씩 늘어난다. 괴수 장면에서 1.5% 쯤 늘었으므로 7MB 로 여유를 둔다. 4MB 이던 때(0.1.2, 0.1.3)는 plugin-sdk 의
+ * htmlPage 가 JSON 칸을 정규식으로 찾아 QuickJS 의 64MB 를 페이지 5MB 쯤에서 넘었다. ca3047f 에서 indexOf 로 바뀌었다(2026-12-15).
  * AIC 1.18 까지는 코어가 1MB 를 넘는 파일을 거절했다. 0.1.3 부터 manifest 의 requires.aic 가 1.19.0 이라 그런 AIC 에는 설치되지 않는다.
  */
-export const AI_PAGE = 4 * 1024 * 1024;
+export const AI_PAGE = 7 * 1024 * 1024;
 /** 화면이 만드는 파일의 한도. 브라우저가 이보다 큰 HTML 을 제대로 열지 못한다(코어의 MAX_MERGED_HTML_BYTES 와 같다, rawdev 2026-11-25). */
 export const LARGEST_PAGE = 100 * 1024 * 1024;
 /** 멈춘 그림은 자리가 남아도 이보다 길게 그리지 않는다. */

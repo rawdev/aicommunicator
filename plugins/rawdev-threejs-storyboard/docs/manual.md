@@ -186,7 +186,7 @@ Press [Export] to make a file. The first time, AIC asks which folder on your com
 
 **MP4 for a video AI.** Many video AIs take a video or a first picture as a guide. This plugin is not connected to any of them and sends nothing. You give them the file yourself. Export one cut at a time if the service takes only short clips. Say in your request that the video shows only the positions, the motion and the camera, and describe the look you want in words.
 
-**HTML.** The page opens in a browser without internet, so you can send it to your team. They click a cut, play it, press [Play all] and turn the view. They cannot pick or change anything. With [Export], every form stays as it is and the page can be up to 100 MB. When the AI saves the page with `save_output`, it can hold 4 MB, enough for dozens of detailed forms. In a larger scene the forms with the most points then become plain boxes, and the file name and the page say so. Press [Export] to get the page with every form. The scene in your work does not change.
+**HTML.** The page opens in a browser without internet, so you can send it to your team. They click a cut, play it, press [Play all] and turn the view. They cannot pick or change anything. With [Export], every form stays as it is and the page can be up to 100 MB. When the AI saves the page with `save_output`, it can hold 7 MB, enough for every form a storyboard can have. In a larger scene the forms with the most points then become plain boxes, and the file name and the page say so. Press [Export] to get the page with every form. The scene in your work does not change.
 
 **PNG and SVG** are drawn in a simpler way than the screen. In a scene with a lot in it, forms can look simpler, and the edges of thin things can look cut. For a picture that looks exactly like the screen, take one frame of the MP4.
 
@@ -248,7 +248,7 @@ For the AI: large forms are slow to draw and make the HTML page larger. A ball o
 | Exported files in the list | 100 |
 | Things you can pick at once | 200 |
 | HTML page from [Export] | 100 MB |
-| HTML page saved by the AI | 4 MB |
+| HTML page saved by the AI | 7 MB |
 
 These things are not here:
 

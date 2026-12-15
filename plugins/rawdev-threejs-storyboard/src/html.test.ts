@@ -114,7 +114,7 @@ test('HTML: 화면과 논리는 한도가 같으면 같은 글을 만들고, 화
   assert.match(less.html, /because this file can hold only 2 MB: /);
 });
 
-test('HTML: 논리가 만들면 4MB 까지 모양을 모두 담고, 넘으면 점이 많은 모양부터 상자로 바꾸어 페이지와 파일 이름에 적는다', (t) => {
+test('HTML: 논리가 만들면 7MB 까지 모양을 모두 담고, 넘으면 점이 많은 모양부터 상자로 바꾸어 페이지와 파일 이름에 적는다', (t) => {
   const a = performance.now();
   const r = html(large);
   const ms = performance.now() - a;
@@ -123,19 +123,19 @@ test('HTML: 논리가 만들면 4MB 까지 모양을 모두 담고, 넘으면 �
   assert.ok(Buffer.byteLength(r.content) > LIMIT, '1MB 를 넘어도 그대로 담는다');
   assert.equal(r.fileName, 'storyboard-h12.html');
   assert.deepEqual([Object.keys(dataOf(r.content).meshes).length, /class="note"/.test(r.content)], [14, false]);
-  // 괴수 백스물은 점만 7MB 쯤이다. 한도를 넘지 않게 상자로 바꾼다
+  // 괴수 이백은 점만 11MB 쯤이다(검사를 거친 작업은 모양 50개, 점 500만 자까지라 이런 장면은 없다). 한도를 넘지 않게 상자로 바꾼다
   const b = performance.now();
-  const most = html(beasts(120));
+  const most = html(beasts(200));
   assert.ok(performance.now() - b < 2000);
-  t.diagnostic(`모양 122개의 장면: ${most.fileName}, ${(performance.now() - b).toFixed(0)} ms, ${Buffer.byteLength(most.content)} 바이트, JSON ${JSON.stringify(most).length} 자`);
+  t.diagnostic(`모양 202개의 장면: ${most.fileName}, ${(performance.now() - b).toFixed(0)} ms, ${Buffer.byteLength(most.content)} 바이트, JSON ${JSON.stringify(most).length} 자`);
   assert.equal(most.ok, true, most.summary);
   assert.ok(Buffer.byteLength(most.content) <= AI_PAGE && JSON.stringify(most).length < 8 * 1024 * 1024);
   const n = Number(/^storyboard-h12-(\d+)-shapes-as-boxes\.html$/.exec(most.fileName)![1]);
   const { meshes, body } = dataOf(most.content);
-  assert.ok(n > 50 && n < 110 && Object.keys(meshes).length === body.models.length - n, `${n}`);
+  assert.ok(n > 50 && n < 150 && Object.keys(meshes).length === body.models.length - n, `${n}`);
   assert.ok(meshes[h.ids.crane], '점이 적은 모양은 남는다');
   const note = /<p class="note">([^<]*)<\/p>/.exec(most.content)![1];
-  assert.match(note, /^Shown as plain boxes in 3D, because this file can hold only 4 MB: .*Beast &lt;\d+&gt;/);
+  assert.match(note, /^Shown as plain boxes in 3D, because this file can hold only 7 MB: .*Beast &lt;\d+&gt;/);
   assert.equal(note.split(', ').length - 1, n);
   assert.doesNotMatch(made.content, /class="note"/, '바꾼 것이 없으면 적지 않는다');
 });
