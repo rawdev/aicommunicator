@@ -4864,11 +4864,11 @@ tipLineEl.querySelector('[data-tip="close"]').addEventListener('click', closeTip
 // 보인 버전들을 이 브라우저의 localStorage 에 남겨 같은 버전으로는 다시 보이지 않게 한다. 더 새 버전이 나오면 다시 보인다. 코어는 켠 뒤 한 번
 // 확인하고 GET /api/updates(사람 키만)로 마지막 결과를 준다. 알림 연결을 다시 이을 때(코어를 다시 켰을 때)도 다시 읽는다.
 // 같은 줄에 등록 사이트의 소식(코어가 하루 한 번 GET /api/home 에서 고른 것, rawdev 2026-12-15)도 보인다. 이 브라우저에서 아직 보지 않은 플러그인이
-// 있을 때만 "등록 사이트의 새 플러그인 N개" 를 보이고, 펼치면 이름마다 사이트의 그 플러그인 쪽 링크가 새 창으로 열린다. [닫기] 가 그 id 들을 남긴다.
+// 있을 때만 "등록 사이트의 새 플러그인: 이름, 이름" 을 보이고(수가 아니라 이름, rawdev 2026-12-16), 펼치면 이름마다 사이트의 그 플러그인 쪽 링크가 새 창으로 열린다. [닫기] 가 그 id 들을 남긴다.
 // 이 브라우저가 소식을 처음 읽으면 그때의 것은 모두 본 것으로 두고 보이지 않는다(처음 쓰는 사람에게 목록 전체가 새것으로 보이지 않게).
 // 이름은 다른 사람이 쓴 글이라 글로만 넣는다(h 가 글 노드로 넣는다).
 // 사이트의 글(새소식과 공지, 같은 GET /api/home 에서 코어가 고른 것, rawdev 2026-12-16, aic-registry 의 news-plan 4절)도 같은 줄에 보인다. 아직 보지
-// 않은 글이 하나면 그 제목을, 여럿이면 수를 보이고, 펼치면 제목마다 사이트의 그 글 쪽 링크와 글 목록 링크가 새 창으로 열린다. 공지에는 "공지" 를
+// 않은 글이 하나면 그 제목을, 여럿이면 공지를 앞에 두고 제목들을 " | " 로 이어 보이고, 펼치면 제목마다 사이트의 그 글 쪽 링크와 글 목록 링크가 새 창으로 열린다. 공지에는 "공지" 를
 // 붙인다. 처음 읽을 때 새소식은 본 것으로 두지만 고정된 공지는 보인다. [닫기] 가 글 번호를 따로(aic-site-posts-seen) 남긴다.
 const updateLineEl = document.getElementById('updateLine');
 const UPDATES_CLOSED = 'aic-updates-closed'; // 닫은 버전들(JSON 배열, "이름@버전")
@@ -5046,19 +5046,22 @@ function renderUpdates() {
     return;
   }
   const names = [...(u.package ? [`aicommunicator ${u.package.latest}`] : []), ...(u.plugins.length ? [t('플러그인 {count}개', { count: u.plugins.length })] : [])];
-  // 글이 하나면 그 제목을, 여럿이면 수를 적는다. 제목은 다른 곳에서 온 글이라 글 노드로만 들어간다
+  // 수가 아니라 내용을 적는다(rawdev 2026-12-16). 글이 하나면 그 제목을, 여럿이면 공지를 앞에 두고 제목마다 공지 표시를 붙여 " | " 로 잇는다.
+  // 제목은 다른 곳에서 온 글이라 글 노드로만 들어간다
+  const postTitles = [...posts.filter((x) => x.kind === 'notice'), ...posts.filter((x) => x.kind !== 'notice')].map((x) =>
+    x.kind === 'notice' ? t('[공지] {title}', { title: x.title }) : x.title,
+  );
   const postLine = !posts.length
     ? null
     : posts.length === 1
       ? posts[0].kind === 'notice'
         ? t('등록 사이트 공지: {title}', { title: posts[0].title })
         : t('등록 사이트 소식: {title}', { title: posts[0].title })
-      : posts.some((x) => x.kind === 'notice')
-        ? t('등록 사이트 소식 {count}개(공지 포함)', { count: posts.length })
-        : t('등록 사이트 소식 {count}개', { count: posts.length });
+      : t('등록 사이트 소식: {title}', { title: postTitles.join(' | ') });
   const said = [
     ...(showUpdates ? [t('새 버전이 있습니다: {names}', { names: names.join(', ') })] : []),
-    ...(news.length === 1 ? [t('등록 사이트의 새 플러그인 1개')] : news.length ? [t('등록 사이트의 새 플러그인 {count}개', { count: news.length })] : []),
+    // 새 플러그인도 이름을 적는다
+    ...(news.length ? [t('등록 사이트의 새 플러그인: {names}', { names: news.map((x) => x.title).join(', ') })] : []),
     ...(postLine ? [postLine] : []),
   ];
   const toggle = () => {

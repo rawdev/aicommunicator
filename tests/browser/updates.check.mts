@@ -302,7 +302,10 @@ try {
     fs.writeFileSync(updateCheckFile(data), JSON.stringify(file));
     await open();
     await waitFor(async () => (await lineText()).includes('plugin site'), '소식이 붙은 알림 줄', 10000);
-    assert.equal(await lineText(), 'New version available: aicommunicator 0.3.0, 1 plugin(s). New on the plugin site: 1 plugin');
+    assert.equal(await lineText(), `New version available: aicommunicator 0.3.0, 1 plugin(s). New on the plugin site: ${evil}`, '수가 아니라 이름을 적는다');
+    assert.equal(await hostEval(`document.querySelector('#updateLine [data-update="toggle"]').children.length`), 0, '줄의 이름은 글로만 들어간다');
+    // 공지가 없는 줄은 흐르지 않고 긴 글은 줄임표로 끝난다
+    assert.equal(await hostEval(`getComputedStyle(document.querySelector('#updateLine [data-update="toggle"]')).textOverflow`), 'ellipsis');
     // 공지가 없으면 흐르지 않는다
     assert.equal(await hostEval(`document.querySelector('#updateLine [data-update="marquee"]')`), null, '공지가 없으면 흐르는 칸이 없다');
     assert.equal(await hostEval(`getComputedStyle(document.querySelector('#updateLine [data-update="toggle"]')).animationName`), 'none');
@@ -336,13 +339,13 @@ try {
     );
     fs.writeFileSync(updateCheckFile(data), JSON.stringify(file));
     await open();
-    await waitFor(async () => (await lineText()).includes('posts'), '글이 붙은 알림 줄', 10000);
-    assert.equal(await lineText(), 'Plugin site news: 2 posts, including a notice');
+    await waitFor(async () => (await lineText()).includes('AIC 1.20'), '글이 붙은 알림 줄', 10000);
+    assert.equal(await lineText(), `Plugin site news: [Notice] ${evil} | AIC 1.20 is out`, '수가 아니라 제목들을 공지 먼저 잇는다');
     // 공지가 있으면 줄의 글이 흐른다. 줄의 너비 안에서만 흐르고 줄 높이는 그대로이고 [닫기] 는 제자리에서 눌린다.
     // 이 컴퓨터가 움직임을 줄이는 설정이면 브라우저도 따르므로, 움직임을 줄이지 않는 설정을 먼저 흉내 내고 다시 그린다
     await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
     await open();
-    await waitFor(async () => (await lineText()).includes('posts'), '글이 붙은 알림 줄(다시 열기)', 10000);
+    await waitFor(async () => (await lineText()).includes('AIC 1.20'), '글이 붙은 알림 줄(다시 열기)', 10000);
     const flow = await hostEval(`(() => {
       const b = document.querySelector('#updateLine [data-update="toggle"]');
       const t = document.querySelector('#updateLine [data-update="marquee"]');

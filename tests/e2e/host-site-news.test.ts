@@ -1,5 +1,5 @@
 // 새 버전 알림 줄의 등록 사이트 소식(rawdev 2026-12-15, aic-registry 의 return-visits-plan 2절). GET /api/updates 의 site 를 받아 이 브라우저에서
-// 아직 보지 않은 플러그인이 있을 때만 "등록 사이트의 새 플러그인 N개" 를 보이고, 펼치면 이름마다 사이트의 그 플러그인 쪽 링크(새 창)와 사이트 처음
+// 아직 보지 않은 플러그인이 있을 때만 "등록 사이트의 새 플러그인: 이름들" 을 보이고, 펼치면 이름마다 사이트의 그 플러그인 쪽 링크(새 창)와 사이트 처음
 // 화면 링크가 나오는지, 처음 읽은 소식은 본 것으로 두는지, [닫기] 가 id 들을 localStorage 에 남기는지, 이름이 글로만 들어가는지를 host.js 의
 // 조각을 가짜 화면 함수로 돌려 본다. 플러그인 창 아래의 작은 링크 둘(플러그인 더 찾기, 커뮤니티)도 본다.
 // 같은 줄의 사이트 글(새소식과 공지, rawdev 2026-12-16)도 본다. 처음 읽을 때 새소식은 본 것으로 두고 고정된 공지는 보이는지, 하나면 제목을 여럿이면
@@ -103,7 +103,9 @@ test('화면: 이 브라우저가 소식을 처음 읽으면 모두 본 것으�
   await s.refresh();
   assert.equal(s.line.hidden, false);
   const toggle = all(s.root(), (x) => x.props['data-update'] === 'toggle')[0];
-  assert.equal(text(toggle), '등록 사이트의 새 플러그인 2개');
+  assert.equal(text(toggle), `등록 사이트의 새 플러그인: ${evil}, Map`, '수가 아니라 이름을 적는다');
+  // 줄에서도 이름은 글 노드 하나로만 들어간다
+  assert.deepEqual(toggle.children, [`등록 사이트의 새 플러그인: ${evil}, Map`]);
   assert.equal(toggle.props.title, '새 플러그인 보기');
   assert.equal(all(s.root(), (x) => x.props['data-update'] === 'body').length, 0, '처음에는 접혀 있다');
 
@@ -144,7 +146,7 @@ test('화면: 새 버전과 소식이 함께 있으면 한 줄에 함께 적는�
   });
   await s.refresh();
   const toggle = all(s.root(), (x) => x.props['data-update'] === 'toggle')[0];
-  assert.equal(text(toggle), '새 버전이 있습니다: aicommunicator 1.1.0, 플러그인 3개. 등록 사이트의 새 플러그인 1개');
+  assert.equal(text(toggle), '새 버전이 있습니다: aicommunicator 1.1.0, 플러그인 3개. 등록 사이트의 새 플러그인: Map');
   assert.equal(toggle.props.title, '자세히 보기');
   s.click('toggle');
   const row = (id: string) => all(s.root(), (x) => x.props['data-update-plugin'] === id)[0];
@@ -160,7 +162,7 @@ test('화면: 새 버전과 소식이 함께 있으면 한 줄에 함께 적는�
   const before = s.state.answer as { package: unknown; plugins: unknown };
   s.state.answer = answer([item('maker.new', 'New')], { package: before.package, plugins: before.plugins });
   await s.refresh();
-  assert.equal(text(all(s.root(), (x) => x.props['data-update'] === 'toggle')[0]), '등록 사이트의 새 플러그인 1개');
+  assert.equal(text(all(s.root(), (x) => x.props['data-update'] === 'toggle')[0]), '등록 사이트의 새 플러그인: New');
 });
 
 test('화면: 영어 글. 소식만 있을 때와 함께 있을 때', async () => {
@@ -169,14 +171,14 @@ test('화면: 영어 글. 소식만 있을 때와 함께 있을 때', async () =
   s.state.answer = answer([item('maker.map', 'Map'), item('maker.chart', 'Chart')]);
   await s.refresh();
   const toggle = all(s.root(), (x) => x.props['data-update'] === 'toggle')[0];
-  assert.equal(text(toggle), 'New on the plugin site: 2 plugins');
+  assert.equal(text(toggle), 'New on the plugin site: Map, Chart');
   assert.equal(toggle.props.title, 'Show the new plugins');
   s.click('toggle');
   assert.equal(text(all(s.root(), (x) => 'data-site-home' in x.props)[0]), 'Find more plugins');
   assert.match(text(s.root()), /AIC_NO_UPDATE_CHECK=1 to turn it off/);
   s.state.answer = answer([item('maker.map', 'Map')]);
   await s.refresh();
-  assert.equal(text(all(s.root(), (x) => x.props['data-update'] === 'toggle')[0]), 'New on the plugin site: 1 plugin');
+  assert.equal(text(all(s.root(), (x) => x.props['data-update'] === 'toggle')[0]), 'New on the plugin site: Map');
 });
 
 test('화면: 틀린 모양의 소식은 쓰지 않는다. 확인을 껐으면 보이지 않고 본 것도 남기지 않는다', async () => {
@@ -216,7 +218,7 @@ test('화면: localStorage 를 쓰지 못해도 이 화면에서 처음 읽은 �
   s.state.answer = answer([item('maker.map', 'Map'), item('rawdev.novel', 'Novel')]);
   await s.refresh();
   assert.equal(s.line.hidden, false);
-  assert.equal(text(all(s.root(), (x) => x.props['data-update'] === 'toggle')[0]), '등록 사이트의 새 플러그인 1개');
+  assert.equal(text(all(s.root(), (x) => x.props['data-update'] === 'toggle')[0]), '등록 사이트의 새 플러그인: Map');
   s.click('close');
   assert.equal(s.line.hidden, true);
   await s.refresh();
@@ -273,7 +275,7 @@ test('화면: 사이트의 글. 처음 읽으면 새소식은 본 것으로 두�
   const evil = '<img src=x onerror="alert(1)">Evil post';
   s.state.answer = withPosts([postOf(14, 'news', evil), postOf(13, 'news', 'Second post'), postOf(12, 'news', 'AIC 1.20 is out')]);
   await s.refresh();
-  assert.equal(text(all(s.root(), (x) => x.props['data-update'] === 'toggle')[0]), '등록 사이트 소식 2개', '글이 여럿이면 수를 보인다');
+  assert.equal(text(all(s.root(), (x) => x.props['data-update'] === 'toggle')[0]), `등록 사이트 소식: ${evil} | Second post`, '글이 여럿이면 수가 아니라 제목들을 잇는다');
   s.click('toggle');
   const evilLink = all(s.root(), (x) => x.props['data-site-post-link'] === '14')[0];
   assert.deepEqual(evilLink.children, [evil], '제목은 글 노드 하나로만 들어간다');
@@ -281,9 +283,10 @@ test('화면: 사이트의 글. 처음 읽으면 새소식은 본 것으로 두�
   s.click('close');
 
   // 공지가 섞이면 수 뒤에 공지 포함을 적는다
-  s.state.answer = withPosts([postOf(16, 'notice', 'Planned downtime'), postOf(15, 'news', 'New video')]);
+  // 공지가 섞이면 공지를 앞에 두고 공지 표시를 붙인다(코어가 준 차례가 새소식 먼저여도)
+  s.state.answer = withPosts([postOf(18, 'news', 'New video'), postOf(16, 'notice', 'Planned downtime'), postOf(15, 'news', 'Older video')]);
   await s.refresh();
-  assert.equal(text(all(s.root(), (x) => x.props['data-update'] === 'toggle')[0]), '등록 사이트 소식 2개(공지 포함)', '공지가 있으면 적는다');
+  assert.equal(text(all(s.root(), (x) => x.props['data-update'] === 'toggle')[0]), '등록 사이트 소식: [공지] Planned downtime | New video | Older video', '공지를 앞에 두고 표시한다');
   // 하나뿐인 새소식은 소식이라고 적는다
   s.click('close');
   s.state.answer = withPosts([postOf(17, 'news', 'Only one')]);
@@ -298,7 +301,7 @@ test('화면: 사이트의 글이 새 버전, 새 플러그인과 함께 있으�
   s.state.answer = withPosts([postOf(3, 'news', 'Hello')], { package: { current: '1.0.0', latest: '1.1.0' }, plugins: [] }, [item('maker.map', 'Map')]);
   await s.refresh();
   const toggle = all(s.root(), (x) => x.props['data-update'] === 'toggle')[0];
-  assert.equal(text(toggle), '새 버전이 있습니다: aicommunicator 1.1.0. 등록 사이트의 새 플러그인 1개. 등록 사이트 소식: Hello', '한 줄에 함께 적는다');
+  assert.equal(text(toggle), '새 버전이 있습니다: aicommunicator 1.1.0. 등록 사이트의 새 플러그인: Map. 등록 사이트 소식: Hello', '한 줄에 함께 적는다');
   assert.equal(toggle.props.title, '자세히 보기', '여럿이면 자세히 보기다');
   s.click('toggle');
   assert.ok(all(s.root(), (x) => 'data-update-command' in x.props).length > 0, '설치 명령이 있다');
@@ -326,10 +329,10 @@ test('화면: 사이트의 글 영어', async () => {
   assert.match(text(s.root()), /Click a title to open the post on the site in a new window/, '목록 설명');
   s.state.answer = withPosts([postOf(4, 'news', 'A'), postOf(3, 'news', 'B')]);
   await s.refresh();
-  assert.equal(text(all(s.root(), (x) => x.props['data-update'] === 'toggle')[0]), 'Plugin site news: 2 posts', '새소식 둘');
+  assert.equal(text(all(s.root(), (x) => x.props['data-update'] === 'toggle')[0]), 'Plugin site news: A | B', '새소식 둘');
   s.state.answer = withPosts([postOf(6, 'notice', 'C'), postOf(5, 'news', 'D')]);
   await s.refresh();
-  assert.equal(text(all(s.root(), (x) => x.props['data-update'] === 'toggle')[0]), 'Plugin site news: 2 posts, including a notice', '공지가 섞인 둘');
+  assert.equal(text(all(s.root(), (x) => x.props['data-update'] === 'toggle')[0]), 'Plugin site news: [Notice] C | D', '공지가 섞인 둘');
   s.state.answer = withPosts([postOf(7, 'news', 'Only one')]);
   await s.refresh();
   assert.equal(text(all(s.root(), (x) => x.props['data-update'] === 'toggle')[0]), 'Plugin site news: Only one', '새소식 하나');
@@ -413,7 +416,7 @@ test('화면: 공지가 있으면 줄의 글이 흐르는 칸에 들어간다. �
   s.state.answer = withPosts([postOf(4, 'notice', 'Downtime'), postOf(3, 'news', 'Video')]);
   await s.refresh();
   assert.equal(toggleOf().props.class, 'update-toggle update-marquee');
-  assert.equal(text(toggleOf()), '등록 사이트 소식 2개(공지 포함)');
+  assert.equal(text(toggleOf()), '등록 사이트 소식: [공지] Downtime | Video', '흐르는 줄에 제목이 다 있다');
 
   // 새 버전 알림과 함께여도 공지가 있으면 줄 전체가 흐른다
   s.click('close');
@@ -429,7 +432,7 @@ test('화면: 공지가 있으면 줄의 글이 흐르는 칸에 들어간다. �
   toggle = toggleOf();
   assert.equal(toggle.props.class, 'update-toggle', '새소식만 있으면 흐르지 않는다');
   assert.equal(tracks().length, 0);
-  assert.deepEqual(toggle.children, ['등록 사이트 소식 2개']);
+  assert.deepEqual(toggle.children, ['등록 사이트 소식: Plain one | Plain two']);
   s.click('close');
 
   // 새 버전이나 새 플러그인만 있어도 흐르지 않는다

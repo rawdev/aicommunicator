@@ -1256,8 +1256,7 @@ globalThis.AIC_LANG_EN = {
   '플러그인 바꾸는 명령': 'Plugin update command',
   'AIC 는 알리기만 하고 아무것도 설치하지 않습니다.': 'AIC only tells you. It does not install anything.',
   // 같은 줄의 등록 사이트 소식(rawdev 2026-12-15). 코어가 하루 한 번 GET /api/home 을 읽는다
-  '등록 사이트의 새 플러그인 1개': 'New on the plugin site: 1 plugin',
-  '등록 사이트의 새 플러그인 {count}개': 'New on the plugin site: {count} plugins',
+  '등록 사이트의 새 플러그인: {names}': 'New on the plugin site: {names}',
   '자세히 보기': 'Show details',
   '새 플러그인 보기': 'Show the new plugins',
   '이 알림을 다시 보이지 않습니다': 'Do not show this notice again',
@@ -1268,8 +1267,7 @@ globalThis.AIC_LANG_EN = {
   // 같은 줄의 사이트 글(새소식과 공지, rawdev 2026-12-16). 같은 GET /api/home 에서 코어가 고른다
   '등록 사이트 소식: {title}': 'Plugin site news: {title}',
   '등록 사이트 공지: {title}': 'Plugin site notice: {title}',
-  '등록 사이트 소식 {count}개': 'Plugin site news: {count} posts',
-  '등록 사이트 소식 {count}개(공지 포함)': 'Plugin site news: {count} posts, including a notice',
+  '[공지] {title}': '[Notice] {title}',
   '소식 보기': 'Show the news',
   '등록 사이트에 올라온 새소식과 공지입니다. 제목을 누르면 사이트의 그 글이 새 창으로 열립니다.':
     'News and notices posted on the plugin site. Click a title to open the post on the site in a new window.',
