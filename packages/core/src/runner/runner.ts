@@ -49,6 +49,11 @@ export interface Limits {
   maxResultBytes: number;
 }
 
+/**
+ * 한도의 근거와 그대로 두는 까닭은 docs/ko/design/plugin-system.md 의 "이 숫자들의 근거"에 있다(rawdev 2026-12-15).
+ * 이 WASM 빌드의 QuickJS 는 할당 크기를 몰라 memoryBytes 는 실제 바이트가 아니라 덩어리 하나의 크기와 할당 수(memoryBytes / 8 개쯤)만 막는다.
+ * 모든 호출이 WASM 메모리 하나(최대 2GB, 줄지 않는다)를 함께 쓰고, 2GB 이상의 memoryBytes 는 32비트에서 넘친다.
+ */
 export const DEFAULT_LIMITS: Limits = { timeoutMs: 2000, memoryBytes: 64 * 1024 * 1024, maxResultBytes: 8 * 1024 * 1024 };
 
 export class PluginCallError extends Error {
