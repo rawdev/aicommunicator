@@ -12,12 +12,12 @@
   "icons": [
     { "src": "https://aic.aiakiv.net/static/apple-touch-icon.png", "mimeType": "image/png", "sizes": ["180x180"] }
   ],
-  "version": "1.19.0",
+  "version": "1.20.0",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "aicommunicator",
-      "version": "1.19.0",
+      "version": "1.20.0",
       "runtimeHint": "npx",
       "transport": { "type": "stdio" },
       "packageArguments": [{ "type": "positional", "value": "bridge" }]
