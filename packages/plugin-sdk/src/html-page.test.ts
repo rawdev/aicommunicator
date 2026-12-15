@@ -211,6 +211,21 @@ test('QuickJS(코어의 플러그인 실행기)에서도 돌고 V8 과 같은 �
   assert.equal(got.content, want);
 });
 
+test('QuickJS 의 기본 한도(64MB)에서 데이터 칸이 큰 쪽(약 5.6MB)을 만든다. 데이터 칸을 정규식으로 찾던 때는 메모리 한도를 넘었다', async () => {
+  const body = fs.readFileSync(path.join(here, 'html-page.js'), 'utf8').replace(/\r\n/g, '\n').replace(/^export \{[^}]*\};\n$/m, '');
+  const code = `${body}\nglobalThis.__aicPlugin = { renderOutput(state, req) {
+    const data = [];
+    for (let i = 0; i < 200000; i++) data.push([i * 1.25, i * 2.5, 'p' + i]);
+    const part = htmlPart({ plugin: 'test.big', label: 'big', content: '<svg viewBox="0 0 10 10"></svg>', data, script: req.view.script, hash: req.view.hash });
+    const page = htmlPage({ title: 'big', fill: true, body: [part] });
+    return { ok: true, content: String(page.length) };
+  } };`;
+  const runner = await PluginRunner.create();
+  const plugin = makePlugin({ id: 'test.big', version: '0.0.1', logic: 'logic.js' } as Manifest, code);
+  const got = runner.call(plugin, 'renderOutput', [{ records: {} }, { format: 'html', revision: 'r1', view: { script: A.script, hash: A.hash } }]) as unknown as { content: string };
+  assert.ok(Number(got.content) > 5 * 1024 * 1024, got.content);
+});
+
 test('html-page.js 가 내보내는 이름이 html-page.d.ts 에 적은 것과 같다', async () => {
   const names = Object.keys(await import('./html-page.js')).sort();
   const declared = [...fs.readFileSync(path.join(here, 'html-page.d.ts'), 'utf8').matchAll(/^export (?:const|function) (\w+)/gm)].map((m) => m[1]).sort();

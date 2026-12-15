@@ -388,8 +388,29 @@ const HV_HASH = /^[A-Za-z0-9+/]{43}=$/;
 const HV_ACT = /^[a-z][a-z0-9-]{0,39}$/;
 const HV_SCRIPT_BAD = /<\/script|<script|<!--/i;
 const HV_STYLE_BAD = /<\/style|<!--/i;
-// 부분 안의 JSON 데이터 칸. htmlJson 의 글에는 < 가 없다
-const HV_DATA_BLOCK = /<script type="application\/json" data-aic-data>[^<]*<\/script>/g;
+// 부분 안의 JSON 데이터 칸의 여는 태그. htmlJson 의 글에는 < 가 없다
+const HV_DATA_OPEN = '<script type="application/json" data-aic-data>';
+
+/**
+ * 마크업에서 JSON 데이터 칸을 모두 뺀다. 여는 태그 뒤의 첫 < 가 </script> 로 시작하는 칸만 뺀다.
+ * 정규식(/<script ...>[^<]*<\/script>/g)과 결과가 같다. 정규식은 QuickJS 에서 칸의 글자마다 되돌아갈 자리를 쌓아 글자당 12~15바이트를
+ * 한 덩어리로 잡으므로, 실행기의 메모리 한도 64MB 에서 페이지 약 5MB 를 넘지 못했다. indexOf 는 그 덩어리가 없다(2026-12-15 측정).
+ */
+function hvStripData(markup) {
+  let out = '';
+  let at = 0;
+  let from = 0;
+  for (;;) {
+    const i = markup.indexOf(HV_DATA_OPEN, from);
+    if (i < 0) break;
+    const lt = markup.indexOf('<', i + HV_DATA_OPEN.length);
+    if (lt >= 0 && markup.startsWith('</script>', lt)) {
+      out += markup.slice(at, i);
+      at = from = lt + '</script>'.length;
+    } else from = i + 1;
+  }
+  return out + markup.slice(at);
+}
 
 /** CSP 에 더할 지시를 검사한다. { "media-src": ["blob:"] } 꼴이고 HV_CSP_EXTRA 의 지시와 HV_CSP_SOURCES 의 값만 받는다. */
 function hvCspExtra(extra, what) {
@@ -466,7 +487,7 @@ function hvCheckPart(part) {
   if (!HV_PLUGIN.test(plugin)) hvFail(`part.plugin "${plugin}" is not a plugin id`);
   const markup = hvString(part.markup, `part ${plugin} markup`);
   if (!markup.startsWith(`<section data-aic-part="${plugin}"`) || !markup.endsWith('</section>')) hvFail(`part ${plugin} markup must be one data-aic-part section`);
-  hvClean(markup.replace(HV_DATA_BLOCK, ''), /<\/?script/i, `part ${plugin} markup outside its data block`);
+  hvClean(hvStripData(markup), /<\/?script/i, `part ${plugin} markup outside its data block`);
   hvClean(hvString(part.css, `part ${plugin} css`), HV_STYLE_BAD, `part ${plugin} css`);
   hvClean(hvString(part.script, `part ${plugin} script`), HV_SCRIPT_BAD, `part ${plugin} script`);
   if (!HV_HASH.test(hvString(part.hash, `part ${plugin} hash`))) hvFail(`part ${plugin} hash must be a base64 sha256`);
