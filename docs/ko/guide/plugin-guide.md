@@ -533,7 +533,7 @@ interface SelectionCandidates { candidates: Array<{ id: string; label: string; w
   - `"html"` 결과물에서만 됩니다. svg 결과물이나 `readContent` 에 `bundle` 항목을 넣으면 거절합니다.
   - 코어는 다음 경우에 까닭을 알리고 `PLUGIN_FAILURE` 로 저장을 거절합니다. 경로가 `ui/` 바로 아래의 `.js` 파일이 아니거나 파일이 없을 때, 파일이 UTF-8 이 아니거나 줄 끝이 CR 이거나 `</script`, `<script`, `<!--` 또는 같은 결과물의 작업 파일 키가 붙은 `asset:` 이 들어 있을 때, 같은 키가 두 번 있을 때, 넣을 곳이 없거나 두 번 있을 때, 페이지에 Content-Security-Policy 가 없거나 그 안에 파일의 sha256 이 없을 때입니다. 마지막 것은 파일과 logic 이 서로 다른 빌드라는 뜻입니다.
   - 파일은 빌드할 때 정해진 고정 코드입니다. 작업의 글을 그 안에 절대 쓰지 않습니다. 파일의 크기는 패키지 크기(8.3절)에 들어갑니다.
-  - 1.18.4 다음 버전의 AIC 가 필요합니다. 그보다 앞선 AIC 는 이런 결과물을 저장하지 않고 거절합니다. manifest 에는 AIC 버전을 적는 필드가 없으므로, 플러그인에 필요한 버전을 설명서와 `README.md` 에 적습니다.
+  - AIC 1.19.0 이상이 필요합니다. 그보다 앞선 AIC 는 이런 결과물을 저장하지 않고 거절합니다. manifest 에는 AIC 버전을 적는 필드가 없으므로, 플러그인에 필요한 버전을 설명서와 `README.md` 에 적습니다.
 
 **선택 함수 `renderPart`**
 

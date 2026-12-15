@@ -531,7 +531,7 @@ They are optional. The core checks whether they exist before calling them.
   - It works only in an `"html"` output. An entry with `bundle` in an svg output or in `readContent` is refused.
   - The core refuses to save, with `PLUGIN_FAILURE` and the reason, in these cases. The path is not a `.js` file directly under `ui/`, or the file is not there. The file is not UTF-8, has CR line endings, or contains `</script`, `<script`, `<!--` or `asset:` with the key of a work file of the same output. Two entries have the same key. The place is missing or is there twice. The page has no Content-Security-Policy, or the sha256 of the file is not in it. The last one means that the file and the logic are from different builds.
   - The file is fixed code made at build time. Never write text of a work into it. It counts toward the package size (section 8.3).
-  - It needs the AIC version after 1.18.4. An older AIC refuses to save such an output. The manifest has no field for the AIC version, so write the version your plugin needs in the manual and in `README.md`.
+  - It needs AIC 1.19.0 or later. An older AIC refuses to save such an output. The manifest has no field for the AIC version, so write the version your plugin needs in the manual and in `README.md`.
 
 **Optional function `renderPart`**
 
