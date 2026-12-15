@@ -5,7 +5,7 @@
 // Rules to keep (details are in aic plugin guide)
 // - The same input always gives the same result. The isolated runner has no Date, and calling Math.random fails. There is no network and no file access.
 // - Every call runs in a new context. A value left in a global variable does not carry over to the next call.
-// - One call must finish within 2 seconds, 64MB of memory and 8MB of returned JSON. plan, validate and extractRefs of one request share 10 seconds.
+// - One call must finish within 2 seconds, 128MB of memory and 8MB of returned JSON. plan, validate and extractRefs of one request share 10 seconds.
 // - Operation names do not start with core. (the core reserved it). Do not use memo or intent as the prefix of new record ids.
 //
 // The type names in the JSDoc below (PluginLogic, StateSnapshot, Change and so on) are in packages/plugin-sdk and packages/protocol of AIC.

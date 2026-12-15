@@ -300,7 +300,7 @@ logic 파일은 **스크립트 파일 하나**입니다. 모듈이 아니므로 
 | 무엇 | 값 | 넘으면 |
 | --- | --- | --- |
 | 한 번 부를 때의 시간 | 2초 | `RESOURCE_LIMIT` |
-| 한 번 부를 때의 메모리 | 64MB | `RESOURCE_LIMIT` |
+| 한 번 부를 때의 메모리 | 128MB | `RESOURCE_LIMIT` |
 | 스택 | 1MB | `RESOURCE_LIMIT` |
 | 돌려주는 값(JSON 글) | 8MB | `RESOURCE_LIMIT` |
 | 요청 하나의 operation 처리 전체 | 10초 | `RESOURCE_LIMIT` |
@@ -980,7 +980,7 @@ data: {
 
 **그림과 파일.** AI 가 `picture` 로 내보낸 그림은 `file` 이 이미 채워진 `file` 항목으로 옵니다. 코어가 보통의 규칙(10MB 까지는 AIC 안, 그보다 크면 작업 폴더의 내 화면 폴더)대로 내 화면의 작업 파일로 넣었고, 줄이지 않았습니다. 미리보기에서는 `file` 이 자리를 맡은 id 이고 그 사실은 `state.files` 에 있습니다. 이미 있는 작업 파일을 가리키는 항목은 그 id 그대로이고 바이트는 읽지 않습니다.
 
-**한도.** `exportData` 와 `importData` 는 `plan` 과 같은 실행기에서 돕니다(2초, 64MB, 돌려주는 값 8MB, 요청 하나에 10초). 한 부분이 넘으면 AI 가 `part_too_large` 를 받고 `select` 로 나눕니다. 내보내기의 설명은 이미 1,000 항목이나 2MB 쯤의 부분을 권합니다. `exportData` 가 돌려주는 값이 8MB 를 넘으면 AI 가 `export_too_large` 를 받고 더 좁은 `scope` 로 내보냅니다. 데이터 전체의 한도는 없고, 작업의 파일은 크기와 상관없이 id 로 갑니다. 그러니 큰 데이터는 되도록 작업의 파일로 돌려줍니다(표의 `rowsFile`, 파일 항목의 `file`). 3.2절의 "큰 데이터를 다루는 방법" 이 이것과 저장한 결과물을 견주어 보여 줍니다.
+**한도.** `exportData` 와 `importData` 는 `plan` 과 같은 실행기에서 돕니다(2초, 128MB, 돌려주는 값 8MB, 요청 하나에 10초). 한 부분이 넘으면 AI 가 `part_too_large` 를 받고 `select` 로 나눕니다. 내보내기의 설명은 이미 1,000 항목이나 2MB 쯤의 부분을 권합니다. `exportData` 가 돌려주는 값이 8MB 를 넘으면 AI 가 `export_too_large` 를 받고 더 좁은 `scope` 로 내보냅니다. 데이터 전체의 한도는 없고, 작업의 파일은 크기와 상관없이 id 로 갑니다. 그러니 큰 데이터는 되도록 작업의 파일로 돌려줍니다(표의 `rowsFile`, 파일 항목의 `file`). 3.2절의 "큰 데이터를 다루는 방법" 이 이것과 저장한 결과물을 견주어 보여 줍니다.
 
 ## 4. 화면 계약
 
@@ -1555,7 +1555,7 @@ aic status
 | --- | --- |
 | `plugin has no plan` 같은 `PLUGIN_FAILURE` | 그 함수가 `globalThis.__aicPlugin` 에 없습니다. 파일 끝에서 객체를 거기에 넣었는지, `export` 를 쓰지 않았는지 확인합니다 |
 | `random is not available`, 또는 `Date` 가 정의되지 않았다는 오류 | 시간이나 난수를 쓸 수 없습니다(3.2절) |
-| `The plugin went over a limit: ...` | 2초, 64MB, 스택 1MB 가운데 하나를 넘었습니다. 끝나지 않는 반복이나 깊은 재귀를 찾습니다 |
+| `The plugin went over a limit: ...` | 2초, 128MB, 스택 1MB 가운데 하나를 넘었습니다. 끝나지 않는 반복이나 깊은 재귀를 찾습니다 |
 | `New record $x has no id prefix` | 새 record 의 변경에 `prefix` 를 씁니다 |
 | `The plugin tried to change record ... that does not exist` | 있는 id 가 아니라면 `$` 로 시작하는 임시 이름을 씁니다 |
 | `The id ... of the new record overlaps an id already used (prefix ...)` | 그 `prefix` 가 다른 `prefix` 뒤에 숫자를 붙인 것과 겹칩니다. 숫자로 끝나지 않는 이름으로 바꿉니다 |
@@ -1731,7 +1731,7 @@ aic plugin inspect yourname.checklist-0.1.0.tgz
 
 이것들은 확인할 필요가 없습니다. 플러그인이 아니라 코어의 규칙입니다(1.1절, 3.2절부터 3.4절, 3.6절, 3.9절, 4.1절).
 
-- **Logic.** 부를 때마다 logic 파일을 새 격리 환경에서 실행하고 끝나면 그 환경을 버립니다. `fetch`, `require`, `import`, `setTimeout`, 파일 접근, 네트워크가 없습니다. `Date` 는 빠져 있고 `Math.random()` 은 오류를 냅니다. 한 번 부를 때 2초, 메모리 64MB, 스택 1MB, 돌려주는 값 8MB 입니다. 요청 하나의 operation 처리 전체는 10초입니다.
+- **Logic.** 부를 때마다 logic 파일을 새 격리 환경에서 실행하고 끝나면 그 환경을 버립니다. `fetch`, `require`, `import`, `setTimeout`, 파일 접근, 네트워크가 없습니다. `Date` 는 빠져 있고 `Math.random()` 은 오류를 냅니다. 한 번 부를 때 2초, 메모리 128MB, 스택 1MB, 돌려주는 값 8MB 입니다. 요청 하나의 operation 처리 전체는 10초입니다.
 - **Record.** logic 은 자기 인스턴스의 record 만 받습니다. 메모, 작업 의도, 다른 인스턴스를 읽을 수 없고, 자기 인스턴스 밖의 것을 바꾸면 요청 전체가 거절됩니다.
 - **화면.** 화면은 `sandbox="allow-scripts"` 이고 `allow-same-origin` 이 없는 iframe 에서, 4.1절의 CSP 아래 돌아갑니다. CSP 는 바깥 스크립트, 스타일, 이미지, 글꼴, 모든 연결(`fetch`, `XMLHttpRequest`, `WebSocket`), 폼 제출을 막습니다. 화면은 호스트에 보내는 메시지로만 데이터를 받습니다(4.4절).
 - **작업의 파일.** AI 는 파일을 직접 읽지 않습니다. `readContent` 의 부분, `renderOutput` 의 asset, `downloadFile` 에서 코어는 인스턴스의 지금 record 가 가리키지 않는 파일을 거절합니다. 사람이 `pickFile` 로 고른 파일은 호스트가 올리고, 화면은 그 바이트에 닿지 않습니다.
