@@ -19,7 +19,7 @@ import { draw, lookOf, VIEWS } from './render.ts';
 import { fmt, got, group, LIMIT, many, q, Reject, some } from './values.ts';
 
 export const PACKAGE_ID = 'rawdev.threejs-storyboard';
-export const VERSION = '0.1.4';
+export const VERSION = '0.2.0';
 /** 플러그인 이름. manifest 의 title 과 같다. */
 export const TITLE = 'three.js storyboard';
 const SVG_MEDIA = 'image/svg+xml; charset=utf-8';

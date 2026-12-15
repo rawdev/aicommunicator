@@ -1,6 +1,6 @@
 {
   "id": "rawdev.threejs-storyboard",
-  "version": "0.1.4",
+  "version": "0.2.0",
   "dataVersion": 1,
   "title": "three.js storyboard",
   "license": "MIT",
@@ -13,7 +13,7 @@
   "requires": {
     "os": "any",
     "external": [],
-    "aic": "1.19.0"
+    "aic": "1.21.0"
   },
   "examples": [
     {

@@ -2,7 +2,7 @@
 
 A 3D storyboard for AiCommunicator (AIC). It is for drafts, not finished work: who is where in which pose, and where the camera looks from, cut by cut.
 
-A personal plugin by rawdev. It is not one of the official AIC plugins and is installed separately from the plugin site. It uses the Three.js library and is not affiliated with the Three.js project. It needs AIC 1.20.0 or later, and an older AIC does not install it.
+A personal plugin by rawdev. It is not one of the official AIC plugins and is installed separately from the plugin site. It uses the Three.js library and is not affiliated with the Three.js project. It needs AIC 1.21.0 or later, and an older AIC does not install it.
 
 ## Files it makes
 

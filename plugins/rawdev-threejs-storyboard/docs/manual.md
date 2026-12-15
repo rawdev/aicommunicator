@@ -2,7 +2,7 @@
 
 You and the AI read this manual together. You open it from the plugin window of the AIC screen, and the AI reads it with `read_plugin_manual`.
 
-This is a personal plugin by rawdev. It is not one of the official AIC plugins. It needs AIC 1.20.0 or later, and an older AIC does not install it.
+This is a personal plugin by rawdev. It is not one of the official AIC plugins. It needs AIC 1.21.0 or later, and an older AIC does not install it.
 
 ## What this screen does
 
