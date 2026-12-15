@@ -503,11 +503,15 @@ export interface OutputRemake {
   png?: { scale: number } | { side: number };
 }
 
-/** 출력이 가리키는 파일 하나. digest 는 저장할 때의 원본 digest 다. */
+/**
+ * 출력이 가리키는 파일 하나. digest 는 저장할 때의 원본 digest 다. as 가 json 이면 HTML 쪽의 JSON 데이터 칸 안의 "asset:<키>" 를 그 파일의 JSON 으로
+ * 바꾸는 자리다(draft_3d_shape_files.md 6.3절, merge.ts). 빼면 지금처럼 data: 주소를 넣는 자리다.
+ */
 export interface OutputFileAsset {
   key: string;
   file: string;
   digest: string;
+  as?: 'json';
 }
 
 /** 작업 파일의 종류. image 는 PNG, JPEG, GIF, WebP, SVG 이고 text 는 글로 읽히는 파일, other 는 그 밖이다. */
@@ -551,6 +555,11 @@ export interface WorkFileRow {
   path?: string | null;
   /** 파일을 넣거나 받아들일 때 작업 폴더가 git 저장소였으면 그때의 커밋 id(work-folder.md 8절 2번). */
   vcsCommit?: string | null;
+  /**
+   * 플러그인이 plan 의 답(PlanOk.files)으로 만든 파일이면 그 플러그인의 패키지 id(마이그레이션 16, draft_3d_shape_files.md 4.2절). 사람과 AI 가
+   * 넣은 파일과 옛 줄은 null 이다. 이 파일은 늘 DB(blobs)에 있고, 플러그인에 건네는 사실(state.files)에 글을 싣지 않는다(6.4절). 넣을 때 빼면 null 이다.
+   */
+  plugin?: string | null;
 }
 
 /** 작업 파일의 원본이 있는 곳. */

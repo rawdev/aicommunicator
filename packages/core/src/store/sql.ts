@@ -338,6 +338,9 @@ export const MIGRATIONS: Migration[] = [
   // 되살리면 다시 null 로 둔다. purged_at 은 영구 삭제한 때다. 영구 삭제는 그 작업의 다른 모든 표의 줄을 지우고 이 줄은 제목을 비운 채 남긴다.
   // 남은 줄이 그 id 를 쥐어 새 작업이 같은 id 를 받지 않는다(documentCount, trash/trash.ts). 보통의 작업과 옛 작업은 둘 다 null 이다
   { version: 15, columns: [['documents', ['deleted_at TEXT', 'purged_at TEXT']]] },
+  // 플러그인이 만든 파일(draft_3d_shape_files.md 4.2절, rawdev 2026-12-16 10절의 추천을 모두 받음). plan 의 답(PlanOk.files)으로 넣은 파일의 줄에
+  // 그 플러그인의 패키지 id 를 적는다. 사람과 AI 가 넣은 파일과 옛 줄은 null 이다. 플러그인에 건네는 사실에 글을 싣지 않는 파일을 가린다(6.4절)
+  { version: 16, columns: [['files', ['plugin TEXT']]] },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
@@ -2214,8 +2217,8 @@ export class SqlDocTx implements DocTx {
   async insertWorkFile(f: WorkFileRow): Promise<void> {
     this.forget('files');
     await this.run(
-      `INSERT INTO files (document, id, digest, media_type, kind, encoding, bytes, file_name, width, height, reduced_kind, reduced, large, original_removed_at, kept_unused_at, created_by, created_at, location, path, vcs_commit)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO files (document, id, digest, media_type, kind, encoding, bytes, file_name, width, height, reduced_kind, reduced, large, original_removed_at, kept_unused_at, created_by, created_at, location, path, vcs_commit, plugin)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       this.documentId,
       f.id,
       f.digest,
@@ -2236,6 +2239,7 @@ export class SqlDocTx implements DocTx {
       f.location ?? 'db',
       f.path ?? null,
       f.vcsCommit ?? null,
+      f.plugin ?? null,
     );
   }
 
@@ -2282,6 +2286,8 @@ export class SqlDocTx implements DocTx {
       location: r.location === 'folder' ? 'folder' : 'db',
       path: (r.path as string | null) ?? null,
       vcsCommit: (r.vcs_commit as string | null) ?? null,
+      // 플러그인이 만든 파일(마이그레이션 16). 옛 줄과 사람, AI 가 넣은 파일은 null 이다
+      plugin: typeof r.plugin === 'string' && r.plugin !== '' ? r.plugin : null,
     };
   }
 

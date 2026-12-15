@@ -351,6 +351,11 @@ for (const target of targets) {
         await fillEveryTable(storage, doc);
         const want = await readEverything(reference, doc);
         assert.deepEqual(await readEverything(storage, doc), want);
+        // 플러그인이 만든 파일의 표시(마이그레이션 16)와 JSON 자리(as: "json")가 그대로 남는다. 견주기만으로는 모든 저장소가 함께 버려도 지나간다
+        const kept = await storage.transaction(doc, async (tx) => ({ plugin: (await tx.workFile('file-3'))?.plugin, others: (await tx.workFiles()).filter((f) => f.id !== 'file-3').map((f) => f.plugin), assets: (await tx.outputs()).find((o) => o.id === 'out10')?.assets }));
+        assert.deepEqual(kept.plugin, 'aic.x');
+        assert.deepEqual(kept.others, [null, null]);
+        assert.deepEqual(kept.assets?.map((a) => a.as ?? null), [null, 'json']);
         // 같은 마이그레이션 번호, 같은 표와 칸이다
         assert.equal(await storage.schemaVersion(), await reference.schemaVersion());
         assert.deepEqual(await storage.tables(), await reference.tables());
@@ -536,10 +541,10 @@ for (const db of SERVER_DBS) describe(`저장 인터페이스: 서버 DB 만의 
     const own = await db.fresh();
     try {
       const both = await Promise.all([openStorage(own.dsn), openStorage(own.dsn)]);
-      assert.deepEqual(await Promise.all(both.map((s) => s.schemaVersion())), [15, 15]);
+      assert.deepEqual(await Promise.all(both.map((s) => s.schemaVersion())), [16, 16]);
       await Promise.all(both.map((s) => s.close()));
       const versions = (await queryRows(db.kind, own, 'SELECT version FROM schema_migrations ORDER BY version')).map((r) => Number(r.version));
-      assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+      assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
     } finally {
       await own.drop();
     }
@@ -696,8 +701,8 @@ describe('저장 인터페이스: SQLite 만의 것', () => {
 
       const want = schemaOf(fresh);
       const got = schemaOf(file);
-      assert.deepEqual(got.versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
-      assert.deepEqual(want.versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+      assert.deepEqual(got.versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+      assert.deepEqual(want.versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
       if (legacy.sameOrder) assert.deepEqual(got.tables, want.tables);
       else assert.deepEqual(byName(got.tables), byName(want.tables), '칸 순서만 다르다');
     });
@@ -858,7 +863,7 @@ describe('저장 인터페이스: Sol 구현 리뷰의 경계', () => {
     assert.deepEqual(results, ['opened', 'opened']);
     const db = new Database(file, { readonly: true });
     try {
-      assert.deepEqual(db.prepare('SELECT version FROM schema_migrations').all(), [{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }, { version: 6 }, { version: 7 }, { version: 8 }, { version: 9 }, { version: 10 }, { version: 11 }, { version: 12 }, { version: 13 }, { version: 14 }, { version: 15 }]);
+      assert.deepEqual(db.prepare('SELECT version FROM schema_migrations').all(), [{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }, { version: 6 }, { version: 7 }, { version: 8 }, { version: 9 }, { version: 10 }, { version: 11 }, { version: 12 }, { version: 13 }, { version: 14 }, { version: 15 }, { version: 16 }]);
       assert.equal((db.prepare('SELECT count(*) AS n FROM documents').get() as { n: number }).n, 2);
     } finally {
       db.close();

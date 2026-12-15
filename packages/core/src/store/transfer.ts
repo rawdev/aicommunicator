@@ -26,7 +26,7 @@ import path from 'node:path';
 import { compareVersions } from '../../../manifest/src/index.ts';
 import { readStoredPlace, storedPlaceText } from '../registry/place.ts';
 import type { Readable } from 'node:stream';
-import { MAX_MERGED_HTML_BYTES, mergeCounts, mergedBytes, mergedStream, type MergeSource } from '../files/merge.ts';
+import { jsonMergeText, MAX_MERGED_HTML_BYTES, mergeCounts, mergedBytes, mergedStream, type MergeSource } from '../files/merge.ts';
 import {
   BUNDLE_FOLDER,
   BUNDLE_GUIDE,
@@ -457,11 +457,19 @@ function outputFiles(batches: TableBatch[], merge: BundleMerge): { files: Array<
   let skipped = 0;
   let tooLarge = 0;
   let reduced = 0;
-  /** 출력이 가리키는 파일 하나의 합칠 것. 없으면 null 이다. */
-  const sourceOf = (fileId: string): (MergeSource & { file: string; fileName: string }) | null => {
+  /**
+   * 출력이 가리키는 파일 하나의 합칠 것. 없으면 null 이다. json 이면 JSON 자리(as: "json")의 것이고, DB 에 원본이 있는 크지 않은 파일이 UTF-8 JSON 으로
+   * 풀릴 때만 있다(files.ts 의 jsonSource 와 같은 규칙이다).
+   */
+  const sourceOf = (fileId: string, json = false): (MergeSource & { file: string; fileName: string }) | null => {
     const f = workFiles.get(fileId);
     if (!f) return null;
     const base = { file: fileId, fileName: String(f.file_name) };
+    if (json) {
+      const raw = f.original_removed_at === null && Number(f.large) !== 1 ? blobs.get(f.digest as string) : undefined;
+      const text = raw ? jsonMergeText(raw) : null;
+      return Buffer.isBuffer(text) ? { ...base, mediaType: 'application/json', bytes: text.length, reduced: false, json: true, read: async () => text } : null;
+    }
     const present = f.original_removed_at === null && (Number(f.large) !== 1 || merge.large.has(f.digest as string));
     if (present && Number(f.large) !== 1 && blobs.has(f.digest as string)) {
       const bytes = blobs.get(f.digest as string)!;
@@ -516,7 +524,7 @@ function outputFiles(batches: TableBatch[], merge: BundleMerge): { files: Array<
       continue;
     }
     const text = bytes.toString('utf8');
-    const sources = new Map(assets.map((a) => [a.key, sourceOf(a.file)]));
+    const sources = new Map(assets.map((a) => [a.key, sourceOf(a.file, a.as === 'json')]));
     if (assets.some((a) => !sources.get(a.key))) {
       skipped += 1;
       continue;

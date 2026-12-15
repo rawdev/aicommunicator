@@ -30,6 +30,7 @@ export function fileFacts(row: WorkFileRow): WorkFileFacts {
     large: row.large,
     originalRemoved: row.originalRemovedAt !== null,
     ...(row.width !== null && row.height !== null ? { width: row.width, height: row.height } : {}),
+    ...(row.plugin ? { plugin: row.plugin } : {}),
   };
 }
 

@@ -1477,8 +1477,11 @@ export interface PluginOutput {
   /**
    * 출력이 쓰는 자료. present 가 거짓인 것이 있으면 저장을 거절한다. { key, file } 은 작업의 파일을 가리키는 자리이고, 코어가 그 인스턴스의 record 가
    * 가리키는 파일인지 보고 읽을 때 합친다(concept.ts 의 assetsOf). { key, bundle } 은 html 에만 쓰는 PluginBundleAsset 이다.
+   * { key, file, as: "json" } 은 html 에만 쓴다(draft_3d_shape_files.md 6.3절). 글에는 JSON 데이터 칸(<script type="application/json"
+   * data-aic-data>) 안의 글 값 "asset:<key>" 로만 두고, 코어가 읽을 때 따옴표까지 그 파일의 JSON 으로 바꾼다(<, >, &, ', U+2028, U+2029 는 \uXXXX).
+   * 칸 밖에 두면 저장을 거절한다. 그 파일은 JSON 으로 풀려야 하고 10MB(큰 파일의 기준)까지다.
    */
-  assets?: Array<{ key: string; present: boolean; bytes?: number } | { key: string; file: string } | PluginBundleAsset>;
+  assets?: Array<{ key: string; present: boolean; bytes?: number } | { key: string; file: string; as?: 'json' } | PluginBundleAsset>;
   /**
    * HTML 출력에 넣을 같은 작업의 다른 화면(032 30절 15번). key 는 page.body 의 { screen: key } 자리이고 instance 는 그 화면의 인스턴스 id 다.
    * 있으면 코어가 content 대신 page 로 파일을 엮는다. 화면마다 그 플러그인의 renderPart(움직이는 부분)나 svg 그림(그림 부분)을 넣는다.

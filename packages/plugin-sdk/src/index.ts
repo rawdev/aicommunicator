@@ -121,7 +121,8 @@ export interface StateSnapshot {
    * 이 인스턴스의 record 가 가리키는 작업 파일의 사실(rawdev 2026-11-25, plugin-guide.md 3.9절). record 의 글 값이 파일 id(file-3)와 똑같은
    * 파일만 든다. 가리키는 파일이 없으면 칸이 없다. project, describeSelection, renderOutput, readContent 가 받는다. plan 도 받는다(rawdev
    * 2026-11-29): 그 인스턴스의 후보 record 가 가리키는 파일과 그 조작 입력에 글 값 전체로 나오는 파일이고, text 와 textOmitted 는 없다.
-   * validate 는 받지 않는다.
+   * validate 는 받지 않는다. 플러그인이 만든 파일(plugin 칸이 있음)에는 text 가 없다. 그림을 그리는 부름(renderOutput 의 format svg)에서만 그
+   * 파일의 글 전체가 text 로 온다(draft_3d_shape_files.md 6.2절 2번, 6.4절).
    */
   files?: Record<string, WorkFileFacts>;
 }
@@ -141,9 +142,39 @@ export interface WorkFileFacts {
   /** 그림의 원본 크기(px). 그림만이다. */
   width?: number;
   height?: number;
-  /** 글 파일의 처음 20,000자(짧으면 전체). 한 번에 건네는 글이 200,000자를 넘으면 뒤의 파일은 빠지고 textOmitted 다. plan 에는 없다. */
+  /**
+   * 글 파일의 처음 20,000자(짧으면 전체). 한 번에 건네는 글이 200,000자를 넘으면 뒤의 파일은 빠지고 textOmitted 다. plan 에는 없다.
+   * 플러그인이 만든 파일(plugin)은 renderOutput 의 svg 에서만 글 전체가 오고, 그 부름 하나에 모두 합쳐 5,000,000자까지다. 넘으면 뒤의 파일은
+   * textOmitted 다. 다른 부름에는 text 도 textOmitted 도 없다.
+   */
   text?: string;
   textOmitted?: true;
+  /**
+   * 이 파일을 plan 의 답(PlanOk.files)으로 만든 플러그인의 패키지 id. 사람과 AI 가 넣은 파일에는 없다. 이 파일은 늘 application/json 이고
+   * AIC 의 DB 에 있으며, 같은 id 는 늘 같은 바이트다.
+   */
+  plugin?: string;
+}
+
+/**
+ * plan 이 함께 내는 새 작업 파일 하나(draft_3d_shape_files.md 4.2절). 모든 플러그인이 쓰는 계약이다. 코어는 같은 저장 작업 안에서 파일을 DB 에
+ * 넣고(작업 폴더와 상관없이 blobs), 같은 답의 changes[].after 안에서 name 과 똑같은 글 값을 새 파일 id(file-12)로 바꾼다. 조작의 as 와 같은
+ * 생각이다. 플러그인이 만든 같은 바이트의 파일이 이미 있으면 그 id 를 쓴다(사람이 넣은 같은 바이트의 파일과는 다른 id 다). 넣은 파일은 그
+ * 요청을 보낸 참여자가 넣은 것으로 적힌다.
+ * 코어가 거절하는 것(PLUGIN_FAILURE, 아무것도 저장하지 않는다): name 이 $ 로 시작하는 임시 이름(조작의 as 와 같은 모양)이 아니거나 같은 답에서
+ * 겹치거나 조작의 as, record 의 임시 이름과 같은 것, changes 에 한 번도 나오지 않는 name, 이 답의 files 가 밝히지 않은 임시 이름 모양의 글 값
+ * ($ 로 시작하고 빈칸이 없는 글 값. 조작의 as, record 의 임시 이름, 조작의 입력에 그대로 있던 글은 된다), 다른 답이 밝힌 name 을 쓴 것, JSON 으로
+ * 풀리지 않는 text, UTF-8 로 2MB 를 넘는 text, 짝이 없는 서로게이트가 든 text, 비밀 파일의 이름이 되는 fileName, 모르는 칸. fileName 은 보이기만
+ * 하는 이름이고 확장자는 .json 으로 맞춘다. 옛 코어는 이 칸을 모르고 버리므로, 이 칸을 쓰는 플러그인은 manifest 의 requires.aic 에 이 기능이 든
+ * AIC 버전을 적는다.
+ */
+export interface PlanFile {
+  /** 임시 이름(예: $f1). 이 답 안에서만 뜻이 있다. */
+  name: string;
+  /** 파일의 글. JSON 이어야 하고 UTF-8 로 2MB(2,097,152 바이트)까지다. */
+  text: string;
+  /** 보이기만 하는 이름. 확장자는 .json 으로 바뀐다. */
+  fileName: string;
 }
 
 export interface CallContext {
@@ -159,6 +190,8 @@ export interface CallContext {
 export interface PlanOk {
   changes: Change[];
   summary: string;
+  /** 이 답이 만드는 작업 파일(PlanFile). 빼면 지금까지와 같다. */
+  files?: PlanFile[];
 }
 export interface PlanFail {
   error: ErrorCode;
@@ -383,7 +416,12 @@ export interface PluginLogic {
   describe(): Description;
   initialize(input: unknown, ctx: CallContext): Change[];
   plan(state: StateSnapshot, op: { op: string; as?: string; input?: Record<string, unknown> }, ctx: CallContext): PlanResult;
-  validate(candidate: StateSnapshot, changed: RecordId[]): Violation[];
+  /**
+   * 요청의 마지막 후보 상태를 본다. newFiles 는 이 요청에서 이 인스턴스의 plan 답이 낸 파일(PlanOk.files)의 글이고 열쇠는 파일 id 다. 같은 바이트가
+   * 이미 있어 있던 id 를 쓴 파일도 든다. 그런 파일이 없으면 셋째 인자가 없다. 파일은 바뀌지 않으므로(같은 id 는 늘 같은 바이트) 만든 요청에서
+   * 한 번 보면 된다. 되돌리기, restore, 다른 요청의 검사에는 오지 않는다(draft_3d_shape_files.md 5.2절).
+   */
+  validate(candidate: StateSnapshot, changed: RecordId[], newFiles?: Record<string, string>): Violation[];
   project(state: StateSnapshot, scope: Scope | null, mine: PendingChange[]): ProjectResult | ProjectFail;
   extractRefs(record: RecordValue): ContentRef[];
   resolveTarget(state: StateSnapshot, target: { id: RecordId }): { found: boolean; label?: string };
@@ -403,6 +441,9 @@ export interface PluginLogic {
    * 붙이지 않으므로, 그 보기를 알아볼 fileName 을 플러그인이 주는 것이 좋다.
    * 값이 틀리면 TARGET_NOT_FOUND 나 INVALID_INPUT 으로 거절한다. 모르는 값을 무시하고 전체를 내지 않는다.
    * 큰 고정 스크립트는 패키지의 ui/ 에 두고 assets 의 { key, bundle } 로 가리키면 코어가 저장할 때 넣는다(html 만, PluginBundleAsset).
+   * format 이 svg 인 부름(read_image 의 그림, svg 와 png 저장, 다른 쪽에 넣는 그림)에는 state.files 에 플러그인이 만든 파일의 글 전체가 온다.
+   * html 에서는 assets 의 { key, file, as: "json" } 와 데이터 칸(htmlPart 의 data) 안의 글 값 "asset:<키>" 로 그 파일의 JSON 을 넣게 한다.
+   * 코어가 내려받을 때와 묶음에 넣을 때 바꾼다(draft_3d_shape_files.md 6.3절).
    */
   renderOutput?(state: StateSnapshot, req: { format: string; revision: string; view?: Record<string, unknown> }): PluginOutput | ProjectFail;
   /**

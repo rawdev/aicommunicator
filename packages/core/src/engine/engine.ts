@@ -48,7 +48,7 @@ import {
   type SwitchCause,
   type SwitchProposalView,
 } from '@aic/protocol';
-import type { StateSnapshot, Violation } from '@aic/plugin-sdk';
+import type { PluginLogic, StateSnapshot, Violation } from '@aic/plugin-sdk';
 import { Cursors, type CursorParty, type RequestConnection } from '../cursor/cursor.ts';
 import { Presence } from '../cursor/presence.ts';
 import { REMOTE_PREFIX } from '../auth/participants.ts';
@@ -61,6 +61,7 @@ import { COMMON, StoreBusyError, type ChangeRow, type DocTx, type GenerationRow,
 import { DEFAULT_STORAGE, RoutedStorage } from '../store/routing.ts';
 import { TrashMarks } from '../trash/marks.ts';
 import { collectFileIds, planFileFacts } from '../files/facts.ts';
+import { checkPlanFiles, collectNames, collectTempNames, findName, PLUGIN_FILE_MEDIA_TYPE, replaceFileNames, type CheckedPlanFile } from '../files/plugin-files.ts';
 // 작업 폴더는 엔진의 AicError 를 쓰므로 형식만 가져온다(실행할 때 두 모듈이 서로 부르는 고리가 생기지 않는다)
 import type { WorkFolders } from '../files/folder.ts';
 import type { ExchangeState } from '../exchange/exchange.ts';
@@ -445,6 +446,12 @@ interface Planned {
   created: RecordId[];
   summary: string;
   notices: Notice[];
+}
+
+/** 한 요청의 plan 답이 낸 파일(PlanOk.files). owner 는 그 조작의 인스턴스이고 texts 는 파일 id 에서 글로. validate 가 받는다(checkState). */
+interface NewPluginFiles {
+  owner: RecordId;
+  texts: ReadonlyMap<string, string>;
 }
 
 export class Engine {
@@ -992,7 +999,15 @@ export class Engine {
     // 요청의 모양(artifact 의 id 와 keys, resolves 나 take 와 함께인지 포함)은 저장 작업 밖에서 본다(033 4.1절 검사 순서 1번).
     const problem = checkOperationRequest(req);
     if (problem) return this.failure(ctx, new AicError('INVALID_INPUT', problem));
+    // 플러그인이 plan 의 답으로 새로 넣은 파일(PlanOk.files). 저장이 끝난 뒤 revision 알림보다 먼저 file 알림을 보내, 사람의 화면이 그 파일을
+    // 읽기 전에 파일 목록을 다시 읽게 한다(add_file 과 같다). 저장 작업을 다시 돌리면 비우고 다시 모은다
+    let made: string[] = [];
+    const notify = (out: OperationOk) => {
+      for (const id of made) this.onNotice(ctx.documentId, 'file', id);
+      this.onCommit(ctx.documentId, out.revision);
+    };
     return this.event(ctx, req, async (tx, plugin, merged) => {
+      made = [];
       // 조작도 resolves 도 없으면 합치기만 한다(032 26절). event 가 기준까지 합쳤으므로 남길 revision 이 없다. 편집 인스턴스와
       // 상관없이 된다. 응답의 revision 은 합친 revision 이거나, 합칠 것이 없었으면 지금 마지막 revision 이다.
       if (req.steps.length === 0 && !(req.resolves && req.resolves.length > 0)) {
@@ -1015,9 +1030,9 @@ export class Engine {
       for (const id of req.reports ?? []) if (!(await tx.report(id))) throw new AicError('TARGET_NOT_FOUND', `Report ${id} is not in this work. Use a report id given by read_reports`);
       const artifact = req.artifact ? await this.passedArtifact(tx, plugin, instance, req.artifact) : undefined;
       const cause = { ...(await this.causeOf(tx, ctx, req, artifact)), ...(relay ? { relay } : {}) };
-      if (req.resolves && req.resolves.length > 0) return this.applyCorrection(ctx, tx, plugin, req, cause, instance);
-      return this.applyOps(ctx, tx, plugin, req, cause, merged, instance, artifact);
-    });
+      if (req.resolves && req.resolves.length > 0) return this.applyCorrection(ctx, tx, plugin, req, cause, instance, made);
+      return this.applyOps(ctx, tx, plugin, req, cause, merged, instance, artifact, made);
+    }, notify);
   }
 
   /**
@@ -2002,7 +2017,7 @@ export class Engine {
    * 플러그인의 plan 이 계산한다. 앞 조작의 결과를 뒤 조작이 임시 이름으로 본다. 플러그인에는 코어 record 와 다른 인스턴스의
    * record 를 넘기지 않는다.
    */
-  private async planSteps(tx: DocTx, plugin: PluginGetter, view: StateView, steps: OperationStep[], instance: RecordId, artifact?: PassedArtifact, importer?: Importer) {
+  private async planSteps(tx: DocTx, plugin: PluginGetter, view: StateView, steps: OperationStep[], instance: RecordId, participant: ParticipantId, artifact?: PassedArtifact, importer?: Importer) {
     const tempNames = steps.flatMap((s) => (s.as ? [s.as] : []));
     if (new Set(tempNames).size !== tempNames.length) throw new AicError('INVALID_INPUT', 'The same temporary name cannot be used twice');
     // 쓰기 버전 검사와 버전 올리기는 계획 앞에 한다(033 4.3절). 플러그인 조작이 쓰는 인스턴스는 instance 하나다. 버전 올리기는 참여자마다
@@ -2010,8 +2025,10 @@ export class Engine {
     // lazyPlugin 이 기억한 것을 그대로 쓴다. 코어 조작만 있는 요청은 플러그인을 불러오지 않는다(029 4.1절).
     if (importer || steps.some((s) => !s.op.startsWith(CORE_OP_PREFIX))) await plugin(instance, 'write');
     const started = Date.now();
+    // 플러그인이 만든 파일을 넣는 DB 일(PlanOk.files)도 버전 올리기와 같은 까닭으로 상한에 넣지 않는다
+    let paused = 0;
     const budget = () => {
-      if (Date.now() - started > REQUEST_BUDGET_MS) throw new AicError('RESOURCE_LIMIT', 'The plugin run time for one request was exceeded');
+      if (Date.now() - started - paused > REQUEST_BUDGET_MS) throw new AicError('RESOURCE_LIMIT', 'The plugin run time for one request was exceeded');
     };
     const cand: CoreState = new Map([...view].map(([id, r]) => [id, { id, type: r.type, owner: r.owner, content: r.content }]));
     let snap: StateSnapshot | null = null;
@@ -2071,6 +2088,55 @@ export class Engine {
         put({ ...c, owner: instance });
       }
     };
+    // 플러그인이 plan 의 답으로 만든 파일(PlanOk.files, draft_3d_shape_files.md 4.2절). declared 는 이 요청의 답들이 밝힌 파일 이름이고, newFiles 는
+    // 그 파일의 id 와 글(validate 의 셋째 인자, 5.2절), madeFiles 는 이 요청이 새로 넣은 파일의 id 다(저장이 끝난 뒤 화면에 알린다)
+    const declared = new Set<string>();
+    const newFiles = new Map<string, string>();
+    const madeFiles: string[] = [];
+    /**
+     * 답의 files 를 검사하고 같은 저장 작업 안에서 넣은 뒤, 그 답의 changes[].after 안에서 이름과 똑같은 글 값을 파일 id 로 바꾼 changes 를 돌려준다.
+     * 거절은 모두 PLUGIN_FAILURE 이고 저장 작업과 함께 넣은 파일도 버려진다.
+     */
+    const takeFiles = async (raw: unknown, changes: Change[], i: number, step: OperationStep, pluginId: string): Promise<Change[]> => {
+      const fail = (text: string) => new AicError('PLUGIN_FAILURE', where(i, step, `The plan answer of ${pluginId} has files that the core does not take: ${text}. Nothing was saved`));
+      const checked = checkPlanFiles(raw);
+      if (typeof checked === 'string') throw fail(checked);
+      if (!checked.length) return changes;
+      if (!Array.isArray(changes)) throw fail('changes must be a list');
+      // 이름이 조작의 as 나 record 의 임시 이름과 같으면 그 글 값이 어느 것을 가리키는지 알 수 없다
+      const taken = new Set<string>([...tempNames, ...touched.keys()]);
+      for (const c of changes) {
+        if (typeof c?.id === 'string') taken.add(c.id);
+        for (const r of Object.values(c?.refs ?? {})) if (typeof r === 'string') taken.add(r);
+      }
+      const names = new Set(checked.map((f) => f.name));
+      for (const n of names) if (taken.has(n)) throw fail(`the file name ${n} is also a temporary name of a record or an operation. Give the file another name`);
+      const used = new Set<string>();
+      for (const c of changes) collectNames(c?.after, names, used);
+      const unused = checked.filter((f) => !used.has(f.name)).map((f) => f.name);
+      if (unused.length) throw fail(`no value in the changes is exactly ${unused.join(', ')}. Put the name of each file as a whole value in a record (it becomes the file id), or leave the file out`);
+      // 파일을 밝힌 답에서 임시 이름 모양의 글 값이 밝힌 파일도, record 나 조작의 임시 이름도 아니면 밝히지 않은 파일을 쓴 것으로 본다(이름을 잘못
+      // 적은 것). 그대로 두면 파일 id 가 아닌 글이 저장된다. 조작의 입력에 그대로 있던 글(사람이 쓴 "$5" 같은 것)은 플러그인이 지은 이름이 아니다
+      const given = new Set<string>();
+      collectTempNames(step.input, given);
+      const odd = new Set<string>();
+      for (const c of changes) collectTempNames(c?.after, odd);
+      const unknown = [...odd].filter((s) => !names.has(s) && !taken.has(s) && !given.has(s));
+      if (unknown.length) throw fail(`the changes have ${unknown.join(', ')}, which looks like a temporary name but is not one of the files (${[...names].join(', ')}) or of the records. Declare each file the changes use in files`);
+      const startedAt = Date.now();
+      const ids = new Map<string, string>();
+      for (const f of checked) {
+        const { row, made } = await this.insertPluginFile(tx, f, participant, pluginId);
+        ids.set(f.name, row.id);
+        newFiles.set(row.id, f.text);
+        if (made) madeFiles.push(row.id);
+        // 뒤의 조작의 plan 이 받는 파일의 사실(planFiles)에도 든다
+        fileRows?.set(row.id, row);
+      }
+      paused += Date.now() - startedAt;
+      for (const n of names) declared.add(n);
+      return changes.map((c) => ({ ...c, after: replaceFileNames(c.after, ids, new Set()) as Change['after'] }));
+    };
 
     for (const [i, step] of steps.entries()) {
       budget();
@@ -2126,8 +2192,17 @@ export class Engine {
         const unknown = res.error === 'INVALID_INPUT' && !this.runner.call(writer, 'describe', []).operations.some((o) => o.op === step.op);
         throw new AicError(res.error, where(i, step, unknown ? formPointer(res.summary, step.op, false) : res.summary));
       }
-      takeChanges(res.changes);
+      // 답이 함께 낸 파일(PlanOk.files)은 같은 저장 작업 안에서 넣고, 이름을 파일 id 로 바꾼 changes 를 얹는다. 빈 목록은 없는 것과 같다
+      const made = (res as { files?: unknown }).files;
+      takeChanges(made === undefined ? res.changes : await takeFiles(made, res.changes, i, step, writer.manifest.id));
       summaries.push(res.summary);
+    }
+    // 다른 답이 밝힌 파일 이름이 이름 그대로 남았으면 그 이름을 밝히지 않은 답이 쓴 것이다. 파일 id 로 바뀌지 않은 채 저장되지 않게 거절한다
+    if (declared.size) {
+      for (const c of touched.values()) {
+        const left = c.owner === instance && c.after !== null ? findName(c.after, declared) : null;
+        if (left) throw new AicError('PLUGIN_FAILURE', `The plan answer of ${(await plugin(instance, 'write')).manifest.id} put ${left} in ${c.id}, but that answer does not declare ${left} in its files (only another answer of this request does). Each answer declares the files it uses. Nothing was saved`);
+      }
     }
     // 데이터 들이기는 조작 대신 플러그인의 importData 가 계획이다(draft_plugin_exchange.md 5.2절). 임시 이름, owner 검사, id 정하기, 검증이 조작과 같다
     let sameAsTemp: ReturnType<Importer>['sameAsTemp'];
@@ -2141,7 +2216,47 @@ export class Engine {
     }
     budget();
     // 단계마다의 요약을 마침표로 나눈다. 빈칸만으로 이으면 어디서 끊기는지 알 수 없다(스토리 0.3.0 손 실험).
-    return { touched, summary: joinSummaries(summaries), sameAsTemp };
+    return { touched, summary: joinSummaries(summaries), sameAsTemp, newFiles, madeFiles };
+  }
+
+  /**
+   * 플러그인이 만든 파일 하나를 넣는다(PlanOk.files, draft_3d_shape_files.md 4.2절). 같은 바이트의 플러그인이 만든 파일이 DB 에 이미 있으면 그
+   * 줄이고 made 가 거짓이다. 없으면 작업 폴더를 쓰는 작업이어도 늘 blobs 에 넣는다(2.3절 1번). 넣은 사람은 그 요청을 보낸 참여자이고, 줄의 plugin 에
+   * 그 플러그인을 적는다. 줄인 글은 만들지 않는다(6.4절). 저장 작업 안에서 부르므로 요청이 거절되면 함께 버려진다.
+   */
+  private async insertPluginFile(tx: DocTx, f: CheckedPlanFile, participant: ParticipantId, plugin: string): Promise<{ row: WorkFileRow; made: boolean }> {
+    // 사람이 넣은 같은 바이트의 파일은 쓰지 않고 새 줄을 둔다(blob 은 한 벌이다). 그 줄을 쓰면 플러그인이 만든 파일이라는 표시가 없어 그리는 부름에
+    // 글 전체가 가지 않고 state.files 에 줄인 글이 실린다. 작업 폴더에 둔 줄(옛 코어가 폴더에 둔 작은 파일)은 DB 에 바이트가 없으므로 쓰지 않는다
+    const same = (await tx.workFiles()).find((r) => r.digest === f.digest && r.plugin && r.location !== 'folder' && !r.large && r.originalRemovedAt === null);
+    if (same) return { row: same, made: false };
+    const id = await tx.nextId('file-');
+    const digest = await tx.putBlobBytes(f.bytes);
+    const now = this.now();
+    const row: WorkFileRow = {
+      id,
+      digest,
+      mediaType: PLUGIN_FILE_MEDIA_TYPE,
+      kind: 'text',
+      encoding: 'utf-8',
+      bytes: f.bytes.length,
+      fileName: f.fileName,
+      width: null,
+      height: null,
+      reducedKind: null,
+      reduced: null,
+      large: false,
+      originalRemovedAt: null,
+      // 작은 파일이라 쓰이지 않게 되어도 지울지 묻지 않는다(files.ts 의 insertInDb 와 같이 둔다)
+      keptUnusedAt: now,
+      createdBy: participant,
+      createdAt: now,
+      location: 'db',
+      path: null,
+      vcsCommit: null,
+      plugin,
+    };
+    await tx.insertWorkFile(row);
+    return { row, made: true };
   }
 
   /**
@@ -2226,14 +2341,14 @@ export class Engine {
     return recs.map((_, i) => ({ refs: refs[i], plugin: plugins[i] }));
   }
 
-  /** 변경을 얹은 상태를 검사한다(아래 checkState). 되돌리기(undo/undo.ts)도 이것으로 본다. */
-  async checkCandidate(plugin: PluginGetter, view: StateView, changes: ChangeRow[]): Promise<Notice[]> {
+  /** 변경을 얹은 상태를 검사한다(아래 checkState). 되돌리기(undo/undo.ts)도 이것으로 본다. newFiles 는 checkState 와 같다. */
+  async checkCandidate(plugin: PluginGetter, view: StateView, changes: ChangeRow[], newFiles?: NewPluginFiles): Promise<Notice[]> {
     const cand: StateView = new Map(view);
     for (const c of changes) {
       if (c.after === null) cand.delete(c.record);
       else cand.set(c.record, { id: c.record, type: c.type, owner: c.owner, content: c.after, rev: '' });
     }
-    return this.checkState(plugin, cand, changes);
+    return this.checkState(plugin, cand, changes, newFiles);
   }
 
   /** 다른 화면에서 시작한 링크가 가리키는 record 는 지우지 않는다(rawdev 2026-12-13). 노드와 함께 지워지는 아래 record 도 본다. */
@@ -2256,8 +2371,10 @@ export class Engine {
   /**
    * 5번. 요청의 마지막 후보 상태에서 검증한다(029 4절 5). 코어 record 는 코어가, 플러그인 record 는 코어 record 를 뺀
    * 상태로 플러그인의 validate 가 본다. 바뀐 record 가 쓰는 참조는 무른 것도 대상이 있어야 한다(029 6절).
+   * newFiles 는 이 요청의 plan 답이 낸 파일(PlanOk.files)이다. 그 인스턴스(owner)의 validate 에만 셋째 인자로 파일 id 와 글을 건넨다(draft_3d_shape_files.md
+   * 5.2절). 없으면 지금까지처럼 둘만 건넨다.
    */
-  private async checkState(plugin: PluginGetter, cand: StateView, changes: ChangeRow[]): Promise<Notice[]> {
+  private async checkState(plugin: PluginGetter, cand: StateView, changes: ChangeRow[], newFiles?: NewPluginFiles): Promise<Notice[]> {
     this.checkLinkedRemovals(cand, changes);
     // 플러그인 record 의 참조는 먼저 플러그인마다 한 실행 문맥에서 뽑는다(extractRefsMany). 뽑다가 실패하면 아래에서 record 마다 차례로 다시
     // 불러, 앞선 record 의 거절(메모의 표시, 없는 대상)이 플러그인의 실패보다 먼저 나오는 지금까지의 차례를 지킨다
@@ -2300,7 +2417,9 @@ export class Engine {
     }
     const notices: Notice[] = [];
     for (const [owner, ids] of byOwner) {
-      notices.push(...this.reportViolations(this.runner.call(await plugin(owner, 'write'), 'validate', [pluginSnapshot(cand, owner), ids])));
+      const snap = pluginSnapshot(cand, owner);
+      const args: Parameters<PluginLogic['validate']> = newFiles && newFiles.owner === owner && newFiles.texts.size ? [snap, ids, Object.fromEntries(newFiles.texts)] : [snap, ids];
+      notices.push(...this.reportViolations(this.runner.call(await plugin(owner, 'write'), 'validate', args)));
     }
     return notices;
   }
@@ -2398,8 +2517,17 @@ export class Engine {
     return rows;
   }
 
-  private async planned(tx: DocTx, plugin: PluginGetter, view: StateView, req: OperationRequest, participant: ParticipantId, instance: RecordId, artifact?: PassedArtifact, importer?: Importer): Promise<Planned & { temp: Map<string, string> }> {
-    const { touched, summary, sameAsTemp } = await this.planSteps(tx, plugin, view, req.steps, instance, artifact, importer);
+  private async planned(
+    tx: DocTx,
+    plugin: PluginGetter,
+    view: StateView,
+    req: OperationRequest,
+    participant: ParticipantId,
+    instance: RecordId,
+    artifact?: PassedArtifact,
+    importer?: Importer,
+  ): Promise<Planned & { temp: Map<string, string>; newFiles?: NewPluginFiles; madeFiles: string[] }> {
+    const { touched, summary, sameAsTemp, newFiles: texts, madeFiles } = await this.planSteps(tx, plugin, view, req.steps, instance, participant, artifact, importer);
     const { resolved, temp, replaced } = await this.assignIds(tx, touched);
     const clash = sameAsTemp?.(replaced);
     if (clash) throw clash;
@@ -2408,14 +2536,17 @@ export class Engine {
     await this.rejectStale(tx, participant, req.base, new Set(changes.map((c) => c.record)));
     const missing = changes.flatMap((c) => Object.values(c.position?.refs ?? {})).filter((t) => t.startsWith('$'));
     if (missing.length > 0) throw new AicError('INVALID_STATE', `Position references ${missing.join(', ')} disappeared within this request`);
-    const notices = [...(await this.checkCandidate(plugin, view, changes)), ...(await this.positionNoticesAfterBase(tx, participant, req.base, changes))];
+    // 플러그인이 만든 파일의 글은 그 인스턴스의 validate 가 받는다(draft_3d_shape_files.md 5.2절)
+    const newFiles = texts.size ? { owner: instance, texts } : undefined;
+    const notices = [...(await this.checkCandidate(plugin, view, changes, newFiles)), ...(await this.positionNoticesAfterBase(tx, participant, req.base, changes))];
     const ids = Object.fromEntries([...temp].filter(([k]) => !k.startsWith('$~')));
-    return { changes, ids, created, summary: replaceInText(summary, temp), notices, temp };
+    return { changes, ids, created, summary: replaceInText(summary, temp), notices, temp, ...(newFiles ? { newFiles } : {}), madeFiles };
   }
 
-  private async applyOps(ctx: RequestContext, tx: DocTx, plugin: PluginGetter, req: OperationRequest, cause: Cause, merged: MergeResult, instance: RecordId, artifact?: PassedArtifact): Promise<OperationOk> {
+  private async applyOps(ctx: RequestContext, tx: DocTx, plugin: PluginGetter, req: OperationRequest, cause: Cause, merged: MergeResult, instance: RecordId, artifact?: PassedArtifact, made?: string[]): Promise<OperationOk> {
     const view = await this.history.view(tx, ctx.participant);
     const planned = await this.planned(tx, plugin, view, req, ctx.participant, instance, artifact);
+    made?.push(...planned.madeFiles);
     return this.commitPlanned(ctx, tx, plugin, req, cause, merged, planned);
   }
 
@@ -2456,7 +2587,7 @@ export class Engine {
     instance: RecordId,
     importer: Importer,
   ): Promise<{ changes: ChangeRow[]; summary: string; notices: Notice[]; errors: Array<{ code: string; message: string }>; candidate: StateView }> {
-    const { touched, summary, sameAsTemp } = await this.planSteps(tx, plugin, view, [], instance, undefined, importer);
+    const { touched, summary, sameAsTemp } = await this.planSteps(tx, plugin, view, [], instance, participant, undefined, importer);
     const { resolved, temp, replaced } = await this.assignIds(tx, touched);
     // 데이터의 글이 임시 이름과 같은 거절은 실제 들이기(planned)와 같은 차례에 던진다
     const clash = sameAsTemp?.(replaced);
@@ -2497,7 +2628,7 @@ export class Engine {
     return this.success(ctx, tx, req.base, rev, { ...planned, notices: [...planned.notices, ...refNotices, ...removed] }, merged);
   }
 
-  private async applyCorrection(ctx: RequestContext, tx: DocTx, plugin: PluginGetter, req: OperationRequest, cause: Cause, instance: RecordId): Promise<OperationOk> {
+  private async applyCorrection(ctx: RequestContext, tx: DocTx, plugin: PluginGetter, req: OperationRequest, cause: Cause, instance: RecordId, made?: string[]): Promise<OperationOk> {
     const baseSeq = revisionSeq(req.base);
     const conflicts: Conflict[] = [];
     for (const id of req.resolves ?? []) {
@@ -2516,6 +2647,7 @@ export class Engine {
     }
     const view = await this.history.view(tx, ctx.participant);
     const planned = await this.planned(tx, plugin, view, req, ctx.participant, instance);
+    made?.push(...planned.madeFiles);
     const afterOps: StateView = new Map(view);
     for (const c of planned.changes) {
       if (c.after === null) afterOps.delete(c.record);
@@ -2532,8 +2664,8 @@ export class Engine {
     if (others.length > 0) throw new AicError('CONFLICT', `Conflicts ${others.map((c) => c.id).join(', ')} of the same revision must be resolved together`, 'partial_resolution', others);
 
     await this.checkResolution(tx, ctx.participant, conflicts, prepared.final, cause);
-    // take 로 고른 내용도 그 record 를 바꾸는 것이므로 같은 검사를 받는다(029 4절 7).
-    const notices = await this.checkState(plugin, prepared.final, prepared.changes);
+    // take 로 고른 내용도 그 record 를 바꾸는 것이므로 같은 검사를 받는다(029 4절 7). 조작이 만든 파일의 글도 같이 건넨다
+    const notices = await this.checkState(plugin, prepared.final, prepared.changes, planned.newFiles);
     const withdrawn = prepared.withdrawn.length > 0 ? ` Withdrawn revisions: ${prepared.withdrawn.join(', ')}.` : '';
     const summary = `Resolved conflicts ${conflicts.map((c) => c.id).join(', ')}.${withdrawn} ${planned.summary}`.trim();
     const rev = await this.merge.resolve(tx, prepared, { participant: ctx.participant, tool: ctx.tool, requestId: req.requestId, cause: { ...cause, resolves: req.resolves, ...(req.take ? { take: req.take } : {}) }, summary });

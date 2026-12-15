@@ -562,6 +562,17 @@ function rememberFileRead(cacheKey, shown) {
   while (fileReads.size > 64) fileReads.delete(fileReads.keys().next().value);
 }
 
+/** 글 파일 원본의 글. encoding 은 코어가 알아낸 것(utf-8, utf-16le 같은 것)이고 브라우저가 모르는 이름이면 UTF-8 로 읽는다. */
+function originalText(buffer, encoding) {
+  let decoder;
+  try {
+    decoder = new TextDecoder(encoding || 'utf-8');
+  } catch {
+    decoder = new TextDecoder();
+  }
+  return decoder.decode(buffer);
+}
+
 function fileFetch(doc, id, query) {
   return fetch(`/api/documents/${encodeURIComponent(doc)}/files/${encodeURIComponent(id)}${query}`, { headers: { authorization: `Bearer ${key}` } });
 }
@@ -2147,13 +2158,21 @@ const METHODS = {
    * original 이면 크지 않은 파일(largeBytes 이하)의 원본 data: 주소다. 큰 파일의 원본은 화면에 싣지 않는다. 작업 폴더의 파일(location folder)은
    * 크기와 상관없이 원본을 Blob(blob)으로 준다(work-folder.md 9절 1번). 화면은 URL.createObjectURL 로 <video>, <audio> 에 건다(media-src blob:).
    * 옛 화면이 쓰던 dataUrl 도 크지 않은 파일에는 함께 준다. 폴더의 파일이 기록과 어긋났으면 거절하고 위쪽 띠가 알린다.
+   * DB 의 크지 않은 글 파일(kind text)의 원본에는 dataUrl 과 함께 원본의 글(text)도 준다. 화면이 base64 를 풀지 않고 바로 쓴다
+   * (draft_3d_shape_files.md 6.1절 3번, 10절 7번. 플러그인이 만든 JSON 파일이 이것으로 읽힌다).
    */
   async readFile(params) {
     const doc = documentId;
     const id = params?.file;
     if (typeof id !== 'string' || !/^file-[1-9][0-9]*$/.test(id)) throw new Error(t('file 은 작업의 파일 id(file-3 같은 것)여야 합니다'));
     const original = params.original === true;
-    const facts = (await workFiles(doc)).find((f) => f.id === id);
+    let facts = (await workFiles(doc)).find((f) => f.id === id);
+    // 기억한 목록에 없으면 한 번만 다시 읽는다. 플러그인이 plan 으로 만든 파일은 file 알림 바로 뒤에 화면이 읽으므로, 알림보다 먼저 시작한
+    // 목록 읽기가 옛 목록을 남겼을 수 있다
+    if (!facts) {
+      forgetFiles();
+      facts = (await workFiles(doc)).find((f) => f.id === id);
+    }
     if (!facts) return { ok: false, error: 'TARGET_NOT_FOUND', summary: t('파일 {file} 이 이 작업에 없습니다', { file: id }) };
     const base = {
       ok: true,
@@ -2189,7 +2208,8 @@ const METHODS = {
       if (facts.large) return { ok: false, error: 'RESOURCE_LIMIT', summary: t('{fileName} 은 큰 파일({size})이라 화면에서 원본을 읽지 않습니다. 줄인 모양을 씁니다', { fileName: facts.fileName, size: sizeText(facts.bytes) }) };
       const res = await fileFetch(doc, id, '');
       if (!res.ok || !facts.original) return { ok: false, error: 'TARGET_NOT_FOUND', summary: t('{fileName} 의 원본이 없습니다', { fileName: facts.fileName }) };
-      shown = { dataUrl: await dataUrlOf(await res.blob()) };
+      const blob = await res.blob();
+      shown = { dataUrl: await dataUrlOf(blob), ...(facts.kind === 'text' ? { text: originalText(await blob.arrayBuffer(), facts.encoding) } : {}) };
     } else {
       const res = facts.kind === 'other' ? null : await fileFetch(doc, id, '?reduced=1');
       const card = facts.kind === 'image' && res?.ok ? null : await fileCard(doc, id);

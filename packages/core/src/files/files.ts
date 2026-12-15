@@ -41,7 +41,7 @@ import {
   type WorkFolders,
 } from './folder.ts';
 import { copyLocalImage, realLocalFile } from './local.ts';
-import { dataMediaType, MAX_MERGED_HTML_BYTES, mergedBytes, type MergeSource } from './merge.ts';
+import { dataMediaType, jsonMergeText, MAX_MERGED_HTML_BYTES, mergedBytes, type MergeSource } from './merge.ts';
 import { fileCard, makeReduced, sizeText, type Reduced } from './reduce.ts';
 import { checkSvg } from './svg.ts';
 
@@ -68,6 +68,8 @@ export interface FileView {
   /** 원본이 있는 곳(work-folder.md 4절 2번). folder 면 path 가 작업 폴더 안의 상대 경로다. */
   location: WorkFileLocation;
   path?: string;
+  /** 플러그인이 plan 의 답으로 만든 파일이면 그 플러그인의 패키지 id(draft_3d_shape_files.md 4.2절). */
+  plugin?: string;
   /** 지금 record 가운데 이 파일 id 를 가리키는 것이 있다(목록에만 있다). */
   inUse?: boolean;
   /** 화면이 지울지 물을 파일(원본이 있는 큰 파일이고 쓰이지 않으며 남기기로 하지 않았다). 목록에만 있다. */
@@ -98,6 +100,11 @@ interface Detected {
 
 /** 플러그인을 한 번 부를 때 건네는 글(text)의 글자 수 합의 한도. 넘으면 뒤의 파일은 text 없이 textOmitted 다. */
 export const PLUGIN_FILE_TEXT_TOTAL = 200_000;
+/**
+ * 그림을 그리는 부름(renderOutput 의 svg)에 건네는 플러그인이 만든 파일의 글 전체의 글자 수 합의 한도(draft_3d_shape_files.md 6.2절 2번, 10절 9번).
+ * 넘으면 뒤의 파일은 text 없이 textOmitted 다. 지금 3D 모양을 모두 합친 한도와 같다.
+ */
+export const PLUGIN_DRAW_TEXT_TOTAL = 5_000_000;
 /** 파일이 없는 작업을 바뀐 것마다 다시 보지 않는 시간. */
 const NO_FILES_RECHECK_MS = 30_000;
 
@@ -117,6 +124,7 @@ function view(row: WorkFileRow): FileView {
     createdAt: row.createdAt,
     location: row.location ?? 'db',
     ...(row.path ? { path: row.path } : {}),
+    ...(row.plugin ? { plugin: row.plugin } : {}),
   };
 }
 
@@ -245,21 +253,51 @@ function decodeText(bytes: Buffer, encoding: string | null): string {
   return new TextDecoder(encoding ?? 'utf-8').decode(bytes);
 }
 
+/** 글의 글자(code point) 수. Array.from 은 500만 자에 배열을 만들므로 쓰지 않는다. */
+function codePoints(text: string): number {
+  let n = text.length;
+  for (let i = 0; i < text.length - 1; i += 1) {
+    const c = text.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdbff) {
+      const d = text.charCodeAt(i + 1);
+      if (d >= 0xdc00 && d <= 0xdfff) {
+        n -= 1;
+        i += 1;
+      }
+    }
+  }
+  return n;
+}
+
 /**
  * 플러그인에 건넬 파일의 사실. 그 인스턴스의 record 가 가리키는 파일만이고, 하나도 가리키지 않으면 null 이다(파일 표를 읽지 않는다). 글
  * 파일에는 줄인 글을 싣되, 한 번에 PLUGIN_FILE_TEXT_TOTAL 자까지다. 원본이 없는지는 줄의 original_removed_at 으로 안다.
+ * 플러그인이 만든 파일(줄의 plugin)에는 글을 싣지 않는다(draft_3d_shape_files.md 6.4절). draw 면(renderOutput 의 svg, 그림을 그리는 부름) 그
+ * 파일의 원본 글 전체를 싣되 한 번에 PLUGIN_DRAW_TEXT_TOTAL 자까지다(6.2절 2번). 넘으면 뒤의 파일은 textOmitted 다.
  */
-export async function pluginFileFacts(tx: DocTx, state: StateView, owner: RecordId): Promise<Record<string, PluginFileFacts> | null> {
+export async function pluginFileFacts(tx: DocTx, state: StateView, owner: RecordId, opts: { draw?: boolean } = {}): Promise<Record<string, PluginFileFacts> | null> {
   const ids = fileIdsInState(state, owner);
   if (ids.size === 0) return null;
   const rows = new Map((await tx.workFiles()).map((r) => [r.id, r]));
   const out: Record<string, PluginFileFacts> = {};
   let total = 0;
+  let drawn = 0;
   for (const id of [...ids].sort(byFileNumber)) {
     const row = rows.get(id);
     if (!row) continue;
     const facts: PluginFileFacts = fileFacts(row);
-    if (row.kind === 'text') {
+    if (row.plugin) {
+      // 플러그인이 만든 파일은 늘 DB 의 작은 UTF-8 JSON 이다. 가져온 작업의 줄은 무엇이든 적을 수 있으므로 원본이 DB 에 있을 때만 읽는다
+      const source = opts.draw && row.location !== 'folder' && !row.large && row.originalRemovedAt === null ? await tx.blobBytes(row.digest) : null;
+      if (source) {
+        const text = source.toString('utf8');
+        const chars = codePoints(text);
+        if (drawn + chars <= PLUGIN_DRAW_TEXT_TOTAL) {
+          facts.text = text;
+          drawn += chars;
+        } else facts.textOmitted = true;
+      }
+    } else if (row.kind === 'text') {
       // 작업 폴더의 글 파일은 늘 줄인 글이 있다(reduce.ts). 원본은 DB 에 없으므로 읽지 않는다
       const source =
         row.reducedKind === 'text' && row.reduced ? await tx.blobBytes(row.reduced) : row.location !== 'folder' && !row.large && row.originalRemovedAt === null ? await tx.blobBytes(row.digest) : null;
@@ -1401,17 +1439,25 @@ export class WorkFiles {
    */
   async sources(ctx: RequestContext, assets: OutputFileAsset[], mode: MergeMode): Promise<Map<string, FileSource | null>> {
     const rows = await this.tx(ctx, async (tx) => {
-      const out = new Map<string, { row: WorkFileRow | null; reduced: Buffer | null }>();
+      const out = new Map<string, { row: WorkFileRow | null; reduced: Buffer | null; json: Buffer | null; asJson: boolean }>();
       for (const a of assets) {
         const row = await tx.workFile(a.file);
-        out.set(a.key, { row, reduced: row?.reducedKind === 'image' && row.reduced ? await tx.blobBytes(row.reduced) : null });
+        // JSON 자리는 원본 전체를 미리 읽는다. 풀리는지와 바꿔 적은 뒤의 크기를 합치기 전에 알아야 하기 때문이다(jsonSource)
+        const asJson = a.as === 'json';
+        const json = asJson && mode === 'file' && row && row.location !== 'folder' && !row.large && row.originalRemovedAt === null ? await tx.blobBytes(row.digest) : null;
+        out.set(a.key, { row, reduced: row?.reducedKind === 'image' && row.reduced ? await tx.blobBytes(row.reduced) : null, json, asJson });
       }
       return out;
     });
     const result = new Map<string, FileSource | null>();
-    for (const [key, { row, reduced }] of rows) {
+    for (const [key, { row, reduced, json, asJson }] of rows) {
       if (!row) {
         result.set(key, null);
+        continue;
+      }
+      if (asJson) {
+        // JSON 자리는 HTML 의 합치기에만 쓴다. 그리는 일(SVG)에는 넣을 그림이 아니다
+        result.set(key, mode === 'file' ? await this.jsonSource(ctx, key, row, json) : null);
         continue;
       }
       const base = { file: row.id, fileName: row.fileName };
@@ -1443,6 +1489,23 @@ export class WorkFiles {
       } else result.set(key, small);
     }
     return result;
+  }
+
+  /**
+   * JSON 자리(as: "json", draft_3d_shape_files.md 6.3절)의 합칠 것. 크지 않은 파일(largeBytes 이하)만 받고, 원본이 UTF-8 JSON 으로 풀려야 한다.
+   * 넣을 글은 바꿔 적은 것(jsonMergeText)이고 bytes 는 그 글의 바이트 수라 합친 크기의 셈에 바꿔 적어 늘어난 몫이 든다. bytes 는 미리 읽은 DB 의
+   * 원본이고, 작업 폴더의 파일이면 여기서 폴더와 견주어 읽는다. 지키지 않으면 던진다(저장과 내려받기 모두 멈춘다).
+   */
+  private async jsonSource(ctx: RequestContext, key: string, row: WorkFileRow, bytes: Buffer | null): Promise<FileSource> {
+    const what = `Asset ${key} puts ${row.id} (${row.fileName}) into the page as JSON`;
+    if (row.large) {
+      throw new AicError('PLUGIN_FAILURE', `${what}, but it is a large file (${sizeText(row.bytes)}). A JSON asset takes a file up to ${sizeText(this.engine.fileLimits.largeBytes)}. The page was not made`);
+    }
+    const raw = bytes ?? (row.location === 'folder' ? await fs.promises.readFile((await this.folderOriginal(ctx, row)).file) : null);
+    if (!raw) throw new AicError('INVALID_STATE', `${what}, but the original is not in this storage. The page was not made`);
+    const text = jsonMergeText(raw);
+    if (typeof text === 'string') throw new AicError('PLUGIN_FAILURE', `${what}, but the file ${text}. The page was not made`);
+    return { file: row.id, fileName: row.fileName, mediaType: 'application/json', bytes: text.length, reduced: false, json: true, read: async () => text };
   }
 
   /**

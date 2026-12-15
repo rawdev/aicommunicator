@@ -30,7 +30,7 @@ import type { Reads } from '../reads/reads.ts';
 import { rasterDimensions } from '../files/detect.ts';
 import { checkMergedSize, copyOutput, FILE_ID, fileIdsInState, folderOnlyOutput, latestFolderOutputs, pluginFileFacts, watchedOutput, WorkFiles, type FileSource } from '../files/files.ts';
 import { commitOf, freeName, mismatchError, OUTPUTS_DIR, relativeOf, SCREENS_DIR, writeAtomic, type WorkFolders } from '../files/folder.ts';
-import { ASSET_KEY, dataMediaType, mergeCounts, mergedStream, replaceTokens } from '../files/merge.ts';
+import { ASSET_KEY, DATA_OPEN, dataMediaType, jsonAssetProblem, mergeCounts, mergedStream, replaceTokens } from '../files/merge.ts';
 import { sizeText } from '../files/reduce.ts';
 import { OUTSIDE_LIMITS, outsideText } from '../link/outside.ts';
 import { RELAY_WRAPPED, relayHeadline, relayName, relayWrapped, screenRelayMarks } from '../link/relay-marks.ts';
@@ -251,10 +251,12 @@ const MISSING_FILE = '#aic-missing-file';
  * 플러그인 답의 assets 를 읽는다(renderOutput, renderPart, readContent 가 같은 모양이다). { key, file } 은 작업의 파일을 가리키는 자리이고,
  * { key, bundle } 은 플러그인 패키지의 고정 파일이며(bundled.ts), { key, present } 는 플러그인이 그 자료를 가졌는지다. present 가 거짓이거나 파일
  * id 의 모양이 틀리면 빠진 자료로 거절한다. bundle 은 혼자 열리는 HTML 에만 넣으므로 그 밖에서 부를 때는 noBundle 에 어디인지 준다.
+ * { key, file, as: "json" } 은 쪽의 JSON 데이터 칸에 그 파일의 JSON 을 넣는 자리이고(draft_3d_shape_files.md 6.3절, merge.ts) bundle 과 같이
+ * HTML 에만 받는다.
  */
-function assetsOf(assets: unknown, noBundle: string | null): { fileAssets: Array<{ key: string; file: string }>; bundles: BundleAsset[] } {
+function assetsOf(assets: unknown, noBundle: string | null): { fileAssets: Array<{ key: string; file: string; as?: 'json' }>; bundles: BundleAsset[] } {
   const missing: string[] = [];
-  const fileAssets: Array<{ key: string; file: string }> = [];
+  const fileAssets: Array<{ key: string; file: string; as?: 'json' }> = [];
   const bundles: BundleAsset[] = [];
   const list = Array.isArray(assets) ? assets : [];
   for (const a of list) {
@@ -269,8 +271,13 @@ function assetsOf(assets: unknown, noBundle: string | null): { fileAssets: Array
         if (list.filter((x) => isObject(x) && x.key === a.key).length > 1) throw new AicError('PLUGIN_FAILURE', `The assets of the plugin output have key ${a.key} twice`);
         if (!isBundlePath(a.bundle)) throw new AicError('PLUGIN_FAILURE', `The bundle of asset ${a.key} (${JSON.stringify(a.bundle) ?? 'undefined'}) must be a .js file directly under ui/ of the plugin package (for example ui/viewer.js)`);
         bundles.push({ key: a.key, bundle: a.bundle });
-      } else if (typeof a.file === 'string' && FILE_ID.test(a.file)) fileAssets.push({ key: a.key, file: a.file });
-      else missing.push(`${a.key} (file id ${String(a.file)} has the wrong shape)`);
+      } else if (typeof a.file === 'string' && FILE_ID.test(a.file)) {
+        if ('as' in a && a.as !== undefined) {
+          if (a.as !== 'json') throw new AicError('PLUGIN_FAILURE', `Asset ${a.key} of the plugin output has as ${JSON.stringify(a.as) ?? 'undefined'}. The only kind is "json"`);
+          if (noBundle) throw new AicError('PLUGIN_FAILURE', `Asset ${a.key} of the plugin output puts a work file into the page as JSON (as: "json"). That goes only in an HTML output, not in ${noBundle}`);
+          fileAssets.push({ key: a.key, file: a.file, as: 'json' });
+        } else fileAssets.push({ key: a.key, file: a.file });
+      } else missing.push(`${a.key} (file id ${String(a.file)} has the wrong shape)`);
     } else if (a.present !== true) missing.push(String(a.key));
   }
   if (missing.length) throw new AicError('INVALID_STATE', `Material needed for the output is missing: ${missing.join(', ')}. Nothing was saved`);
@@ -520,7 +527,7 @@ export class ConceptScreens {
     revision: RevisionId,
     look: Record<string, unknown> | null = null,
     files: Record<string, unknown> | null = null,
-  ): { content: string; fileName: unknown; basis: unknown; fileAssets: Array<{ key: string; file: string }>; screens: unknown; page: unknown } {
+  ): { content: string; fileName: unknown; basis: unknown; fileAssets: Array<{ key: string; file: string; as?: 'json' }>; screens: unknown; page: unknown } {
     const mediaType = OUTPUT_MEDIA[format];
     // 보기 조건은 있을 때만 넘긴다. 없으면 플러그인이 받는 것은 지금까지와 같다
     const res = this.engine.runner.call(plugin, 'renderOutput', [pluginSnapshot(view, inst, files), { format, revision, ...(look ? { view: look } : {}) }]);
@@ -599,15 +606,16 @@ export class ConceptScreens {
       if (info.kind === 'link') throw await refuse('UNSUPPORTED_CAPABILITY', `${place}, but it is an external connection and has no picture`);
       const { plugin } = await this.engine.instanceOf(tx, s.instance, 'read');
       const id = plugin.manifest.id;
-      const files = await pluginFileFacts(tx, view, s.instance);
       if (this.engine.runner.has(plugin, 'renderPart')) {
+        const files = await pluginFileFacts(tx, view, s.instance);
         const res: unknown = this.engine.runner.call(plugin, 'renderPart', [pluginSnapshot(view, s.instance, files), { revision, instance: s.instance }]);
         parts.set(s.key, partOf(this.partWithBundle(plugin, res, s.instance), id, s.instance));
         made.push(`${s.instance} ${id} ${plugin.manifest.version}`);
       } else if (rendersSvg(this.engine, plugin)) {
         let svg: ReturnType<ConceptScreens['render']>;
         try {
-          svg = this.render(plugin, view, s.instance, 'svg', revision, null, files);
+          // 그림 부분은 svg 를 그리는 부름이라 플러그인이 만든 파일의 글 전체가 간다(draft_3d_shape_files.md 6.2절 2번)
+          svg = this.render(plugin, view, s.instance, 'svg', revision, null, await pluginFileFacts(tx, view, s.instance, { draw: true }));
         } catch (e) {
           // 그 화면의 거절(빈 그림 같은 것)은 코드를 지키고 어느 화면인지 붙인다
           if (e instanceof AicError) throw screenFailure(e.code, e.message, id, s.instance);
@@ -634,7 +642,7 @@ export class ConceptScreens {
    * 플러그인은 자기 record 가 가리키는 파일만 출력에 쓴다. 파일 id 는 짐작하기 쉬우므로 다른 인스턴스의 파일이나 아무도 가리키지 않는 파일을
    * 이름으로 불러 합치거나 그리지 못하게 한다. view 와 inst 는 렌더한 그 상태와 인스턴스다.
    */
-  private async fileAssetRows(tx: DocTx, fileAssets: Array<{ key: string; file: string }>, view: StateView, inst: RecordId): Promise<OutputFileAsset[]> {
+  private async fileAssetRows(tx: DocTx, fileAssets: Array<{ key: string; file: string; as?: 'json' }>, view: StateView, inst: RecordId): Promise<OutputFileAsset[]> {
     const out: OutputFileAsset[] = [];
     const missing: string[] = [];
     const referenced = fileAssets.length ? fileIdsInState(view, inst) : new Set<string>();
@@ -1058,14 +1066,25 @@ export class ConceptScreens {
         const look = checkView(input.view, views, screen, 'save');
         const view = await this.reads.screenState(tx, ctx.participant);
         let rendered: ReturnType<ConceptScreens['render']>;
+        // svg 와 png 는 그림을 그리는 부름이라 플러그인이 만든 파일의 글 전체가 간다(draft_3d_shape_files.md 6.2절 2번). html 에는 가지 않는다
+        const draw = png || format === 'svg';
         try {
-          rendered = this.render(plugin, view, inst, png ? 'svg' : format, latest, look, await pluginFileFacts(tx, view, inst));
+          rendered = this.render(plugin, view, inst, png ? 'svg' : format, latest, look, await pluginFileFacts(tx, view, inst, { draw }));
         } catch (e) {
           throw rejectedView(e, look, views, screen, 'save');
         }
         // 다른 화면을 넣는 쪽이면 코어가 그 화면들을 같은 기준과 보기로 그려 엮는다(032 30절 15번). 엮은 글이 저장하는 글이다
-        if (rendered.screens !== undefined) return { inst, latest, look, ...rendered, ...(await this.composeScreens(tx, view, inst, rendered, latest)) };
-        return { inst, latest, look, ...rendered, assets: await this.fileAssetRows(tx, rendered.fileAssets, view, inst), nested: [] as string[] };
+        const made = rendered.screens !== undefined ? await this.composeScreens(tx, view, inst, rendered, latest) : { content: rendered.content, assets: await this.fileAssetRows(tx, rendered.fileAssets, view, inst), nested: [] as string[] };
+        // JSON 자리(as: "json")의 asset:<키> 는 쪽의 JSON 데이터 칸 안의 글 값으로만 둔다(6.3절 3번). 스크립트 안에 파일의 데이터가 들어가지 않게 한다
+        const jsonKeys = new Set(made.assets.filter((a) => a.as === 'json').map((a) => a.key));
+        const misplaced = jsonAssetProblem(made.content, jsonKeys);
+        if (misplaced) {
+          throw new AicError(
+            'PLUGIN_FAILURE',
+            `Asset ${misplaced} of the plugin output is a JSON asset (as: "json"), so the page may have asset:${misplaced} only as a whole JSON string value "asset:${misplaced}" in a JSON data block (${DATA_OPEN}...</script>, as htmlPart puts data) whose text is JSON. The page has it elsewhere. Nothing was saved`,
+          );
+        }
+        return { inst, latest, look, ...rendered, ...made };
       };
       const store = async (tx: DocTx, made: Awaited<ReturnType<typeof prepare>>, image: Png | null) => {
         const bytes = image ? image.bytes.length : Buffer.byteLength(made.content, 'utf8');
@@ -1244,7 +1263,8 @@ export class ConceptScreens {
       }
       const views = pluginViews(this.engine, plugin);
       const look = checkView(q.view, views, `screen ${inst} (${plugin.manifest.id})`);
-      const files = await pluginFileFacts(tx, view, inst);
+      // 그림을 그리는 부름이라 플러그인이 만든 파일의 글 전체가 간다(draft_3d_shape_files.md 6.2절 2번)
+      const files = await pluginFileFacts(tx, view, inst, { draw: true });
       let rendered: ReturnType<ConceptScreens['render']>;
       try {
         rendered = this.render(plugin, view, inst, 'svg', revision, look, files);
@@ -1282,7 +1302,7 @@ export class ConceptScreens {
     const look = checkView(view, views, screen);
     let rendered: ReturnType<ConceptScreens['render']>;
     try {
-      rendered = this.render(plugin, state, inst, 'svg', revision, look, await pluginFileFacts(tx, state, inst));
+      rendered = this.render(plugin, state, inst, 'svg', revision, look, await pluginFileFacts(tx, state, inst, { draw: true }));
     } catch (e) {
       throw rejectedView(e, look, views, screen);
     }

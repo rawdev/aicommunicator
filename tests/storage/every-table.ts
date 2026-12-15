@@ -104,7 +104,8 @@ export async function fillEveryTable(storage: Storage, doc: string): Promise<voi
     await tx.clearCurrentSelection('human-x');
     const output = (id: string) => ({ id, instance: 'p1', base: 'h10', format: 'html', mediaType: 'text/html', fileName: `${id}.html`, digest: sha(tricky), bytes: 12, basis: { revision: 'h10' }, createdBy: 'ai-9', createdAt: T1 });
     await tx.insertOutput(output('out2'));
-    await tx.insertOutput({ ...output('out10'), basis: null, assets: [{ key: 'k1', file: 'file-10', digest: sha(tricky) }] });
+    // k2 는 JSON 자리(as: "json", draft_3d_shape_files.md 6.3절)다. 칸의 값이 옮겨도 남는지 본다
+    await tx.insertOutput({ ...output('out10'), basis: null, assets: [{ key: 'k1', file: 'file-10', digest: sha(tricky) }, { key: 'k2', file: 'file-3', digest: sha('{}'), as: 'json' }] });
     // 작업의 파일(마이그레이션 9). 넣은 차례가 id 의 글 차례와 다르다(file-10 이 file-2 보다 앞)
     const workFile = (id: string) => ({
       id, digest: sha(tricky), mediaType: 'image/png', kind: 'image' as const, encoding: null, bytes: 1234, fileName: `${tricky}.png`, width: 30, height: 20,
@@ -112,6 +113,11 @@ export async function fillEveryTable(storage: Storage, doc: string): Promise<voi
     });
     await tx.insertWorkFile(workFile('file-10'));
     await tx.insertWorkFile({ ...workFile('file-2'), digest: sha(''), mediaType: 'text/plain; charset=euc-kr', kind: 'text', encoding: 'euc-kr', width: null, height: null, reducedKind: null, reduced: null, large: false });
+    // 플러그인이 만든 파일(마이그레이션 16 의 plugin 칸, draft_3d_shape_files.md 4.2절)
+    await tx.insertWorkFile({
+      ...workFile('file-3'), digest: sha('{}'), mediaType: 'application/json; charset=utf-8', kind: 'text', encoding: 'utf-8', fileName: `${tricky}.json`, width: null, height: null,
+      reducedKind: null, reduced: null, large: false, plugin: 'aic.x',
+    });
     await tx.setWorkFileOriginalRemoved('file-10', T1);
     await tx.setWorkFileKeptUnused('file-10', T1);
     const proposal = (id: string) => ({

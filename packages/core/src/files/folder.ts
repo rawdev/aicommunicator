@@ -25,6 +25,7 @@ import { AicError, type Engine } from '../engine/engine.ts';
 import { COMMON, type DocTx } from '../store/store.ts';
 import { LINK_PACKAGE, type InstanceContent } from '../switch/editing.ts';
 import { localPathProblem } from './local.ts';
+import { secretName } from './secret-names.ts';
 
 /** 코어가 넣은 재료 파일의 폴더. */
 export const FILES_DIR = 'aic-files';
@@ -118,18 +119,8 @@ export function computerId(data: string, host: string = os.hostname()): string {
 
 // ---- 비밀 파일(7절) ----
 
-/** 비밀 파일의 이름(작은 글자로 견준다). 목록은 코어에 두고 버전마다 늘릴 수 있다. 사람이 줄이는 설정은 두지 않는다(7절). */
-const SECRET_NAMES = new Set(['.env', '.npmrc', '.pypirc', '.netrc', 'credentials.json', 'secrets.json', 'keys.json', 'mcp.json', 'aic-test-dsn.txt']);
-/** SSH 의 비밀 키. 공개 키(.pub)는 아니다. */
-const SSH_KEY = /^id_(rsa|dsa|ecdsa|ed25519)(_sk)?$/;
-/** 키와 인증서 묶음의 확장자. */
-const SECRET_EXTENSION = /\.(pem|key|pfx|p12)$/;
-
-/** 파일 이름 하나가 비밀 파일의 이름인가(.env 와 .env.*, *.pem, *.key, *.pfx, *.p12, SSH 키, 설정과 키 파일). */
-export function secretName(name: string): boolean {
-  const n = name.trim().toLowerCase();
-  return SECRET_NAMES.has(n) || n.startsWith('.env.') || SSH_KEY.test(n) || SECRET_EXTENSION.test(n);
-}
+// 이름의 규칙은 엔진도 쓰므로 secret-names.ts 에 있다. 전에 부르던 곳이 그대로 쓰게 여기서도 내보낸다
+export { secretName };
 
 /**
  * 작업 폴더 안의 상대 경로(/ 나 \ 로 나눔)가 비밀 파일인 까닭. 아니면 null 이다. 이름의 규칙과, 이름이 . 으로 시작하는 폴더(.git, .svn, .ssh,
