@@ -1,0 +1,31 @@
+{
+  "id": "rawdev.schematic",
+  "version": "0.1.0",
+  "dataVersion": 1,
+  "title": "Circuit Diagram",
+  "license": "MIT",
+  "protocol": "0.1",
+  "logic": "dist/logic.js",
+  "ui": "ui/index.html",
+  "icon": "ui/icon.svg",
+  "manual": "docs/manual.md",
+  "about": "A circuit diagram for talking about a circuit. It is a draft, not a simulator and not a PCB tool. The AI writes the parts and how they connect, and the drawing places the parts and draws the wires by itself. You pick a part, a pin, a wire or a notice and say what should change. The notices only look at connections, such as a pin that is not connected or two supplies joined. They do not compute voltages or check part ratings. Save the drawing as SVG, PNG or HTML, a SPICE netlist, a parts list or a KiCad 10 schematic placed like the drawing. A personal plugin by rawdev. It is not one of the official AIC plugins.",
+  "requires": {
+    "os": "any",
+    "external": []
+  },
+  "examples": [
+    {
+      "ask": "Draw an LDO that makes 3.3V from 5V, with input and output capacitors and a power LED",
+      "does": "The AI writes the parts and the nets. The drawing places them, and you look at it and pick what to change."
+    },
+    {
+      "ask": "Change this resistor to 4.7k and connect this pin to ground",
+      "does": "You pick the resistor and the pin and say it. The AI changes the value and the connection, and the drawing follows."
+    },
+    {
+      "ask": "Make a 555 LED blinker and give me the netlist and the parts list",
+      "does": "The AI draws the circuit. You save a SPICE netlist (.cir), a parts list (.csv) or a KiCad schematic (.kicad_sch) from the export menu."
+    }
+  ]
+}
