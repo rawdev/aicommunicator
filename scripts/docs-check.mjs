@@ -72,7 +72,7 @@ const LIMIT_PLACES = [
   ['docs/en/design/plugin-system.md', rows({ ...EN_TABLE, result: 'Returned value \\(JSON text\\)', request: 'All operation processing for one request' })],
   ['docs/ko/design/plugin-system.md', rows({ time: '한 번의 호출 시간', mem: '한 번의 호출 메모리', stack: '스택', result: '돌려주는 값\\(JSON 글\\)', request: '요청 하나의 조작 처리 전체' })],
   ['packages/cli/template/plugin/logic.js', [
-    [new RegExp(`within ${T} seconds, ${T}MB of memory and ${T}MB of returned JSON\\. plan, validate and extractRefs of one request share ${T} seconds`), ['time', 'mem', 'result', 'request']],
+    [new RegExp(`within ${T} seconds, ${T}MB of memory and ${T}MB of returned JSON\\. All plan calls of one request share ${T} seconds`), ['time', 'mem', 'result', 'request']],
   ]],
 ];
 

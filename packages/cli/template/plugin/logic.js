@@ -5,7 +5,7 @@
 // Rules to keep (details are in aic plugin guide)
 // - The same input always gives the same result. The isolated runner has no Date, and calling Math.random fails. There is no network and no file access.
 // - Every call runs in a new context. A value left in a global variable does not carry over to the next call.
-// - One call must finish within 10 seconds, 256MB of memory and 8MB of returned JSON. plan, validate and extractRefs of one request share 10 seconds.
+// - One call must finish within 10 seconds, 256MB of memory and 8MB of returned JSON. All plan calls of one request share 30 seconds.
 //   While a call runs, the core answers no other request, so keep calls short.
 // - Operation names do not start with core. (the core reserved it). Do not use memo or intent as the prefix of new record ids.
 //
