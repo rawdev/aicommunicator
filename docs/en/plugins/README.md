@@ -36,6 +36,7 @@ The official plugins that rawdev makes have ids starting with `aic.` and live in
 | `aic.flowchart` | `packages/plugin-flowchart` | [Flowchart](flowchart.md) |
 | `aic.html-design` | `packages/plugin-html-design` | [HTML design plugin design](html-design.md) |
 | `aic.html-slides` | `packages/plugin-html-slides` | [HTML slides plugin design](html-slides.md) |
+| `aic.markdown` | `packages/plugin-markdown` | [Draft design for a Markdown plugin](../history/draft_plugin_markdown.md) |
 | `aic.mindmap` | `packages/plugin-mindmap` | [Mind map](mindmap.md) |
 | `aic.plan` | `packages/plugin-plan` | [AI task tree](task-tree.md) |
 | `aic.png` | `packages/plugin-png` | [PNG picture](png-editing.md) |

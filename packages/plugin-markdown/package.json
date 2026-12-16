@@ -1,0 +1,9 @@
+{
+  "name": "@aic/plugin-markdown",
+  "version": "0.0.1",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "dependencies": { "@aic/plugin-sdk": "*", "@aic/protocol": "*" },
+  "devDependencies": { "@mermaid-js/tiny": "12.4.1", "katex": "0.19.1", "markdown-it": "15.1.0" }
+}
