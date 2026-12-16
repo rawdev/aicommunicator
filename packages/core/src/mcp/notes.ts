@@ -55,7 +55,7 @@ export const NOTES = {
   savedHtml: 'A file the person saves from this output opens in their browser without the isolation the AIC screen has. If the output contains script, tell the person.',
   /** search_registry 가 찾은 것이 있다. */
   registry:
-    'If one fits, tell the person what it can do, who uploaded it (owner) and which operating system and outside tools it needs (requires), and ask whether to install it. After the person installs it, the core restarts; then add it with add_instance.',
+    'If one fits, say what it does, its owner and requires. Install only if the person asks or agrees: `aic plugin install <package>@<version> --yes --restart`, first reviewing a non-aic. one with `aic plugin inspect` (aic plugin guide 10). No terminal? Give the person that command. Then add_instance.',
 } as const;
 
 /**

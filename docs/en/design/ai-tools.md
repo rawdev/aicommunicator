@@ -45,7 +45,7 @@ The tool list was taken from `packages/core/src/mcp/mcp.ts` (2026-12-12, 37 tool
 | --- | --- |
 | `list_plugins` | All plugins loaded on this computer's core in a short form (package id, name, the first sentence of the introduction, what each example asks, runtime, whether a manual exists and how many examples, section 1 item 10.7). Called even when there is no work. If `document` is given, it adds the ids of screens that already exist in that work. With `plugins: [package ids]` it gives only those, in full (whole introduction, examples with what each does, version, license, maker, sample ids and titles) |
 | `read_plugin_manual` | The plugin's detailed manual and examples (stage 2). An example reads the history of a real work as text in the order "Person:", "AI:", "Screen changes". With `form: "json"` it includes the original operations |
-| `search_registry` | Searches the registry site for plugins not on this computer. There is no tool that installs; the person installs. Do not put the work's content as is into the search terms |
+| `search_registry` | Searches the registry site for plugins not on this computer. There is no tool that installs. When the person asks or agrees, an AI that can run commands installs with `aic plugin install`, as the note in the answer says. Do not put the work's content as is into the search terms |
 
 ### 2.3 Reading
 

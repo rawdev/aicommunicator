@@ -91,8 +91,8 @@ test('안내문: GUIDE 의 권하기 규칙 뒤에는 list_plugins 로 읽으라
     assert.ok(NOTES.firstUse.includes(must), must);
   }
   for (const must of ['lastChange', 'switchPending', 'If they ask for a new work, do not introduce AIC']) assert.ok(NOTES.welcome.includes(must), must);
-  // 권하기: 다른 화면이 더 맞으면 권하고, 사람이 동의한 뒤에만 더한다. 맞는 것이 없으면 등록 사이트를 찾고 설치는 사람이 한다
-  assert.match(GUIDE, /If another plugin's screen fits the task better, suggest it and say what it needs; add it with add_instance only after the person agrees\. If no plugin here fits, search with search_registry; the person does the installing\./);
+  // 권하기: 다른 화면이 더 맞으면 권하고, 사람이 동의한 뒤에만 더한다. 맞는 것이 없거나 사람이 설치를 부탁하면 등록 사이트를 찾고 그 답의 안내를 따른다
+  assert.match(GUIDE, /If another plugin's screen fits the task better, suggest it and say what it needs; add it with add_instance only after the person agrees\. If no plugin here fits, or the person asks you to install one, search with search_registry and follow its note\./);
   assert.doesNotMatch(GUIDE, /availablePlugins|"쓸 수 있는 플러그인" 목록|"available plugins" list/);
 
   const tools = (await ai.listTools()).tools;

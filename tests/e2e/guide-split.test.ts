@@ -126,7 +126,9 @@ test('옮긴 규칙이 정한 곳에 있다: 도구 설명, 칸 설명, 코어 �
     assert.match(NOTES.selection, /The person's words come first/);
     assert.match(NOTES.importPreview, /Before you replace or remove what the person made, ask the person\./);
     assert.match(NOTES.exportCopy, /Moving is a copy/);
-    assert.match(NOTES.registry, /After the person installs it, the core restarts; then add it with add_instance\./);
+    assert.match(NOTES.registry, /Install only if the person asks or agrees/);
+    assert.match(NOTES.registry, /aic plugin install <package>@<version> --yes --restart/);
+    assert.match(NOTES.registry, /Then add_instance\./);
   } finally {
     await m.close();
     await c.storage.close();
