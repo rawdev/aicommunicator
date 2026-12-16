@@ -6,6 +6,8 @@ import { pluginSnapshot } from '../../../packages/core/src/index.ts';
 import { fail, ok, runner, world, type World } from '../../../tests/conformance/helpers.ts';
 import { schematic } from './load.ts';
 import { modelOf, type Circuit } from './model.ts';
+import type { Layout } from './layout.js';
+import type { Box } from './symbols.js';
 import { operate } from './ops.ts';
 
 export type Any = Record<string, any>;
@@ -61,3 +63,42 @@ export function sexpr(text: string): S[] {
 export const kids = (list: S, head: string): S[][] => (Array.isArray(list) ? list.filter((x): x is S[] => Array.isArray(x) && x[0] === head) : []);
 /** 머리가 head 인 첫 목록의 둘째 값(글) */
 export const value = (list: S, head: string): string | undefined => kids(list, head)[0]?.[1] as string | undefined;
+
+/**
+ * 그림을 잰다. 선의 길이의 합(격자), 다른 넷의 선이 엇갈리는 곳의 수, 서로 겹치는 것(부품의 몸통과 글, 전원 기호, 넷 이름표)의 목록.
+ * 같은 부품의 몸통과 그 부품의 글은 견주지 않는다. 겹침은 0.05 칸 넘게 들어간 것만 센다.
+ */
+export function drawingStats(L: Layout) {
+  let length = 0;
+  for (const w of L.wires) length += Math.abs(w.a[0] - w.b[0]) + Math.abs(w.a[1] - w.b[1]);
+  const flat = L.wires.filter((w) => w.a[1] === w.b[1]);
+  const tall = L.wires.filter((w) => w.a[0] === w.b[0]);
+  let crossings = 0;
+  for (const a of flat) {
+    for (const b of tall) {
+      if (a.net === b.net) continue;
+      const [x, y] = [b.a[0], a.a[1]];
+      if (x > Math.min(a.a[0], a.b[0]) && x < Math.max(a.a[0], a.b[0]) && y > Math.min(b.a[1], b.b[1]) && y < Math.max(b.a[1], b.b[1])) crossings += 1;
+    }
+  }
+  const items: { owner: string; what: string; box: Box }[] = [];
+  L.parts.forEach((p, i) => {
+    // 두 핀 부품의 몸통은 핀 끝까지이므로 양 끝의 줄 한 칸을 뺀다(핀 끝에서 옆으로 돌린 전원 기호가 그 줄에 닿는 것은 겹침이 아니다. layout.js 와 같다)
+    const b = p.body;
+    const body = p.boxed || p.pins.length !== 2 ? b : p.pins[0].d[0] !== 0 ? { ...b, x0: b.x0 + 1, x1: b.x1 - 1 } : { ...b, y0: b.y0 + 1, y1: b.y1 - 1 };
+    items.push({ owner: `part ${i}`, what: `${p.ref} body`, box: body });
+    for (const t of p.texts) if (t.box) items.push({ owner: `part ${i}`, what: `${p.ref} text ${t.s}`, box: t.box });
+    p.powers.forEach((g, j) => items.push({ owner: `power ${i} ${j}`, what: `supply symbol at ${p.ref}.${g.pin}${g.texts.length ? ` (${g.texts[0].s})` : ''}`, box: g.box }));
+  });
+  L.labels.forEach((l, j) => items.push({ owner: `label ${j}`, what: `label ${l.texts[0]?.s} at ${L.parts[l.part].ref}.${l.pin}`, box: l.box }));
+  const overlaps: string[] = [];
+  const e = 0.05;
+  for (let i = 0; i < items.length; i += 1) {
+    for (let j = i + 1; j < items.length; j += 1) {
+      const [a, b] = [items[i], items[j]];
+      if (a.owner === b.owner) continue;
+      if (a.box.x0 < b.box.x1 - e && b.box.x0 < a.box.x1 - e && a.box.y0 < b.box.y1 - e && b.box.y0 < a.box.y1 - e) overlaps.push(`${a.what} and ${b.what}`);
+    }
+  }
+  return { length, crossings, overlaps, labeled: L.labeled.length };
+}

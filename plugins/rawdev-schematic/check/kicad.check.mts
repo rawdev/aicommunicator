@@ -16,7 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { kicad } from '../src/export.ts';
 import type { Circuit } from '../src/model.ts';
-import { BLINKER, KINDS, LDO, synthetic } from '../src/samples.ts';
+import { ATTINY, BLINKER, KINDS, LDO, synthetic } from '../src/samples.ts';
 import { drawn, kids, sexpr, value } from '../src/tools.ts';
 
 /** ERC 가 내는 것 가운데 까닭을 아는 것. 내보내기의 잘못이 아니라 회로나 KiCad 설정에서 오는 것이다 */
@@ -64,10 +64,12 @@ function compare(c: Circuit, got: { name: string; pins: string[] }[]): string[] 
   return problems;
 }
 
-const circuits: [string, { op: string; input: unknown }][] = [['ldo', LDO], ['555', BLINKER], ['300-parts', synthetic(300)], ['every-kind', KINDS]];
+// attiny-fixed 는 U1, U2 를 고정하고 C1 의 5V 핀을 U1.VIN 과 2 칸 떨어져 마주 보게 둔다(돌린 전원 기호, 0.1.1)
+const facing = [{ op: 'part.move', input: { part: 'U1', at: [34, 8] } }, { op: 'part.move', input: { part: 'U2', at: [30, 34] } }, { op: 'part.move', input: { part: 'C1', at: [23, 7], turn: 180 } }];
+const circuits: [string, { op: string; input: unknown }[]][] = [['ldo', [LDO]], ['555', [BLINKER]], ['300-parts', [synthetic(300)]], ['every-kind', [KINDS]], ['attiny', [ATTINY]], ['attiny-fixed', [ATTINY, ...facing]]];
 let bad = 0;
-for (const [name, sample] of circuits) {
-  const c = drawn(sample);
+for (const [name, steps] of circuits) {
+  const c = drawn(...steps);
   const sch = path.join(out, `${name}.kicad_sch`);
   fs.writeFileSync(sch, kicad(c, name, name));
   const lines: string[] = [];

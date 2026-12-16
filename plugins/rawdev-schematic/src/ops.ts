@@ -1,8 +1,7 @@
 // 회로를 바꾸는 조작(draft_plugin_schematic.md 7절). 입력을 끝까지 읽고 맞을 때만 새 회로를 돌려준다. 틀리면 무엇을 하면 되는지 적어 거절한다.
 // 회로는 고치지 않고 바뀐 부품과 넷만 새 것으로 바꾼다(model.ts 의 changesOf 가 같은 것을 바로 넘긴다).
 import { schKindName, schOpampRole, schPinKey, schPins, schIsBox } from './symbols.js';
-import { schLayout } from './layout.js';
-import { freeNetName, netFind, netIn, netName, netOfPin, partIn, partText, pinIn, pinLabel, pinsText, toLayout } from './circuit.ts';
+import { freeNetName, netFind, netIn, netName, netOfPin, partIn, partText, pinIn, pinLabel, pinsText } from './circuit.ts';
 import { refIndex, splitPin, type Circuit, type Net, type Part, type PinDef, type Side, SIDES } from './model.ts';
 import {
   bad, boolInput, got, isObject, LIMIT, listInput, many, missing, objectInput, oneOf, onlyKeys, PIN_NUMBER, pointInput, powerInput, refInput, Reject, some, textInput, turnInput, netNameInput,
@@ -272,9 +271,13 @@ function removeParts(c: Circuit, o: Record<string, unknown>): string {
   const refs = new Set(ids.map((id) => c.parts[id].ref));
   const pins = new Set<string>();
   for (const n of Object.values(c.nets)) for (const t of n.pins) if (refs.has(splitPin(t)[0])) pins.add(t);
+  const left = Object.values(c.parts).filter((p) => p.beside && refs.has(splitPin(p.beside)[0]) && !ids.some((id) => c.parts[id] === p));
+  const was = left.map((p) => `${p.ref} was beside ${pinLabel(c, p.beside!)}`);
   for (const id of ids) delete c.parts[id];
   const said = dropPins(c, pins);
-  return `Removed ${some([...refs])}${pins.size ? ` and took ${many(pins.size, 'pin')} off the nets` : ''}${said.length ? `; ${said.join('; ')}` : ''}`;
+  // 옆에 두던 핀이 없어진 부품은 beside 를 남겨 둔다. 그림이 스스로 놓고 알림을 낸다(같은 부품을 다시 넣으면 다시 그 옆이다)
+  const after = was.length ? `. ${some(was)}, so the drawing places ${left.length === 1 ? 'it' : 'them'} by itself until you move ${left.length === 1 ? 'it' : 'them'} again or use part.move free: true` : '';
+  return `Removed ${some([...refs])}${pins.size ? ` and took ${many(pins.size, 'pin')} off the nets` : ''}${said.length ? `; ${said.join('; ')}` : ''}${after}`;
 }
 
 function renamePart(c: Circuit, o: Record<string, unknown>): string {
@@ -290,44 +293,59 @@ function renamePart(c: Circuit, o: Record<string, unknown>): string {
     if (!n.pins.some((t) => splitPin(t)[0] === from)) continue;
     c.nets[nid] = { ...n, pins: n.pins.map((t) => { const [ref, k] = splitPin(t); if (ref !== from) return t; moved += 1; return `${to}.${k}`; }) };
   }
-  return `Renamed ${from} to ${to}${moved ? `. The nets now list its ${many(moved, 'pin')} as ${to}` : ''}`;
+  const near: string[] = [];
+  for (const [pid, q] of Object.entries(c.parts)) {
+    if (!q.beside || splitPin(q.beside)[0] !== from) continue;
+    c.parts[pid] = { ...q, beside: `${to}.${splitPin(q.beside)[1]}` };
+    near.push(q.ref);
+  }
+  return `Renamed ${from} to ${to}${moved ? `. The nets now list its ${many(moved, 'pin')} as ${to}` : ''}${near.length ? `. ${some(near)} still ${near.length === 1 ? 'stays' : 'stay'} beside it` : ''}`;
 }
 
-/** part.move 의 beside 가 핀에서 떨어뜨리는 거리(격자) */
-const BESIDE = 6;
+/**
+ * at 은 그 자리에 고정하고, beside 는 핀을 적어 두어 그 핀의 부품이 어디로 가든 옆에 둔다(0.1.1. 0.1.0 은 그때의 자리를 at 으로 적어 주인이 움직이면 남았다).
+ * 둘 중 하나만 남는다
+ */
 function movePart(c: Circuit, o: Record<string, unknown>): string {
   onlyKeys(o, ['part', 'at', 'turn', 'beside', 'free'], 'part.move');
   const id = partIn(c, o.part);
   const p: Part = { ...c.parts[id] };
   const said: string[] = [];
+  let fixed = false;
   if (o.free !== undefined && boolInput(o.free, 'free')) {
     if (o.at !== undefined || o.beside !== undefined) throw bad('free puts the part back where the drawing places it. Leave at and beside out');
     delete p.at;
+    delete p.beside;
     said.push('placed by the drawing again');
   }
   if (o.at !== undefined && o.beside !== undefined) throw bad('Give at or beside, not both');
   if (o.at !== undefined) {
-    if (o.at === null) { delete p.at; said.push('placed by the drawing again'); } else { p.at = pointInput(o.at, 'at'); said.push(`fixed at ${p.at.join(', ')}`); }
+    if (o.at === null) { delete p.at; said.push('placed by the drawing again'); } else { p.at = pointInput(o.at, 'at'); delete p.beside; fixed = true; said.push(`fixed at ${p.at.join(', ')}`); }
   }
   if (o.beside !== undefined) {
-    const key = pinIn(c, o.beside);
-    const [ref, n] = splitPin(key);
-    if (ref === p.ref) throw bad(`${p.ref} cannot go beside its own pin`);
-    // 지금의 그림에서 그 핀이 놓인 곳과 향한 쪽
-    const shape = toLayout(c);
-    const L = schLayout(shape, { route: false });
-    const host = L.parts.find((x: { ref: string }) => x.ref === ref);
-    const pin = host?.pins.find((x: { n: string }) => x.n === n);
-    if (!pin) throw missing(`${pinLabel(c, key)} is not in the drawing`);
-    p.at = [pin.x + pin.d[0] * BESIDE, pin.y + pin.d[1] * BESIDE];
-    said.push(`fixed beside ${pinLabel(c, key)} at ${p.at.join(', ')}`);
+    if (o.beside === null) { delete p.beside; said.push('placed by the drawing again'); } else {
+      const key = pinIn(c, o.beside);
+      const ref = splitPin(key)[0];
+      if (ref === p.ref) throw bad(`${p.ref} cannot go beside its own pin`);
+      // 옆에 두기가 고리가 되면 어느 것도 먼저 놓을 수 없다
+      const refs = refIndex(c);
+      for (let at = ref, step = 0; step <= Object.keys(c.parts).length; step += 1) {
+        const q = c.parts[refs.get(at) ?? ''];
+        if (!q?.beside) break;
+        at = splitPin(q.beside)[0];
+        if (at === p.ref) throw bad(`${ref} is already placed beside ${p.ref}, so ${p.ref} cannot go beside ${ref}. Free one of them first with part.move free: true`);
+      }
+      p.beside = key;
+      delete p.at;
+      said.push(`placed beside ${pinLabel(c, key)} and stays beside it when ${ref} moves`);
+    }
   }
   if (o.turn !== undefined) {
     if (o.turn === null) { delete p.turn; said.push('turned by the drawing again'); } else { p.turn = turnInput(o.turn, 'turn'); said.push(`turned ${p.turn} degrees`); }
   }
   if (!said.length) throw bad('part.move needs at [x, y], beside "U1.3", turn, or free: true');
   c.parts[id] = p;
-  return `${p.ref} is ${said.join(' and ')}. Other parts are placed around it`;
+  return `${p.ref} is ${said.join(' and ')}${fixed ? '. Other parts are placed around it' : ''}`;
 }
 
 function connect(c: Circuit, o: Record<string, unknown>, mint: Mint): string {

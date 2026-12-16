@@ -28,6 +28,8 @@ export interface Part {
   pins?: PinDef[];
   /** 정한 자리(격자). 없으면 그림이 스스로 놓는다 */
   at?: [number, number];
+  /** 이 핀("U1.3")의 옆에 둔다. 그 부품이 움직이면 따라간다. at 과 함께 두지 않는다(0.1.1) */
+  beside?: string;
   turn?: Turn;
   note?: string;
   /** 일부러 잇지 않는 핀의 번호 */
@@ -80,6 +82,9 @@ export function refsOf(_r: RecordValue): ContentRef[] {
   return [];
 }
 
+/** 넷의 핀과 beside 가 가리키는 핀. "R1.2" */
+const PIN_REF = /^[A-Za-z][A-Za-z0-9_]{0,15}\.[A-Za-z0-9]{1,6}$/;
+
 /** record 하나의 모양. 문제가 없으면 빈 글이다 */
 export function recordProblem(r: RecordValue): string {
   const c = r.content;
@@ -90,19 +95,21 @@ export function recordProblem(r: RecordValue): string {
   switch (r.type) {
     case 'part': {
       const p = c as unknown as Part;
-      return only(['ref', 'kind', 'value', 'footprint', 'pins', 'at', 'turn', 'note', 'nc'])
+      return only(['ref', 'kind', 'value', 'footprint', 'pins', 'at', 'beside', 'turn', 'note', 'nc'])
         || (typeof p.ref === 'string' && REF.test(p.ref) ? '' : 'ref is not a reference such as R1')
         || (typeof p.kind === 'string' && schKindName(p.kind) === p.kind ? '' : 'kind is not a kind name')
         || maybe('value', () => text('value', LIMIT.name)) || maybe('footprint', () => text('footprint', LIMIT.footprint)) || maybe('note', () => text('note', LIMIT.note))
         || maybe('pins', () => pinsProblem(p))
         || maybe('at', () => (Array.isArray(p.at) && p.at.length === 2 && p.at.every((v) => Number.isInteger(v) && Math.abs(v) <= LIMIT.at) ? '' : 'at is not a point on the grid'))
+        // 가리키는 부품이 없어도 받는다. 그때는 그림이 스스로 놓고 알림을 낸다(check.ts)
+        || maybe('beside', () => (typeof p.beside === 'string' && PIN_REF.test(p.beside) && splitPin(p.beside)[0] !== p.ref && p.at === undefined ? '' : 'beside is not a pin of another part such as "U1.3", or it is given with at'))
         || maybe('turn', () => ((TURNS as readonly unknown[]).includes(p.turn) ? '' : 'turn is not 0, 90, 180 or 270'))
         || maybe('nc', () => { const keys = schPins(p).map((x) => x.n); return Array.isArray(p.nc) && p.nc.length && p.nc.every((n) => keys.includes(n)) && new Set(p.nc).size === p.nc.length ? '' : 'nc is not a list of its pins'; });
     }
     case 'net': {
       const n = c as unknown as Net;
       return only(['name', 'pins', 'power', 'clash']) || text('name', LIMIT.name)
-        || (Array.isArray(n.pins) && n.pins.length <= LIMIT.netPins && n.pins.every((t) => typeof t === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,15}\.[A-Za-z0-9]{1,6}$/.test(t)) && new Set(n.pins).size === n.pins.length ? '' : 'pins is not a list of pins such as "R1.2"')
+        || (Array.isArray(n.pins) && n.pins.length <= LIMIT.netPins && n.pins.every((t) => typeof t === 'string' && PIN_REF.test(t)) && new Set(n.pins).size === n.pins.length ? '' : 'pins is not a list of pins such as "R1.2"')
         || maybe('power', () => (typeof n.power === 'string' && POWER.test(n.power) ? '' : 'power is not a voltage such as 5V'))
         || maybe('clash', () => (Array.isArray(n.clash) && n.clash.length >= 2 && n.clash.length <= 8 && n.clash.every((v) => typeof v === 'string' && v.length <= 80 && !ONE_LINE.test(v)) ? '' : 'clash is not a list of names'));
     }

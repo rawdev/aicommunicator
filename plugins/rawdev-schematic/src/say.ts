@@ -12,11 +12,13 @@ export const LONG = 60;
 type Star = (id: string) => string;
 const none: Star = () => '';
 
-/** 부품 한 줄. "U1 (pt2) chip AMS1117-3.3, footprint SOT-223, at 10, 4: pins 3 VIN left, 2 VOUT right, 1 GND bottom" */
-export function partLine(id: string, p: Part, star: Star = none): string {
+/** 놓는 방법. "fixed at 10, 4", "beside U1.VIN". 정하지 않았으면 빈 글이다 */
+export const placeText = (c: Circuit, p: Part) => (p.at ? `fixed at ${p.at.join(', ')}` : p.beside ? `beside ${pinLabel(c, p.beside)}` : '');
+/** 부품 한 줄. "U1 (pt2) chip AMS1117-3.3, footprint SOT-223, fixed at 10, 4: pins 3 VIN left, 2 VOUT right, 1 GND bottom" */
+export function partLine(c: Circuit, id: string, p: Part, star: Star = none): string {
   const more = [
     p.footprint ? `footprint ${p.footprint}` : '',
-    p.at ? `fixed at ${p.at.join(', ')}` : '',
+    placeText(c, p),
     p.turn !== undefined ? `turned ${p.turn}` : '',
     p.nc?.length ? `left open on purpose: ${p.nc.join(', ')}` : '',
     p.note ? `note: ${p.note}` : '',
@@ -35,7 +37,7 @@ export function wholeLines(c: Circuit, star: Star = none): string[] {
   if (!parts.length) return ['Nothing is drawn yet. Draw the circuit with circuit.draw.'];
   const refs = refIndex(c);
   const out = [HEAD, `Parts (${parts.length}):`];
-  if (parts.length <= LONG) out.push(...parts.map(([id, p]) => `  ${partLine(id, p, star)}`));
+  if (parts.length <= LONG) out.push(...parts.map(([id, p]) => `  ${partLine(c, id, p, star)}`));
   else {
     // 큰 회로는 종류마다 한 줄로 적는다. 부품 하나를 자세히 보려면 그 부품을 scope 로 읽는다
     const kinds = new Map<string, string[]>();
@@ -52,7 +54,7 @@ export function partLines(c: Circuit, id: string, star: Star = none): string[] {
   const p = c.parts[id];
   const on = netOfPin(c);
   const refs = refIndex(c);
-  const out = [partLine(id, p, star)];
+  const out = [partLine(c, id, p, star)];
   for (const pin of schPins(p) as PinDef[]) {
     const nid = on.get(`${p.ref}.${pin.n}`);
     const n = nid ? c.nets[nid] : undefined;
@@ -111,7 +113,8 @@ export function describeSelection(c: Circuit, selection: unknown): { text: strin
     const part = c.parts[t.id];
     if (t.type === 'part') {
       const pins = (schPins(part) as PinDef[]).map((x) => { const nid = on.get(`${part.ref}.${x.n}`); return `${pinText(part, x.n)} on ${nid ? c.nets[nid].name : 'nothing'}`; });
-      out.push(`${withId(part, t.id)}${part.footprint ? `, footprint ${part.footprint}` : ''}: pins ${some(pins, 20)}`);
+      const place = placeText(c, part);
+      out.push(`${withId(part, t.id)}${part.footprint ? `, footprint ${part.footprint}` : ''}${place ? `, ${place}` : ''}: pins ${some(pins, 20)}`);
       continue;
     }
     const key = `${part.ref}.${t.pin}`;

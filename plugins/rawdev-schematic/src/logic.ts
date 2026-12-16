@@ -17,7 +17,7 @@ import { describeSelection, HEAD, netLines, noticesOn, partLines, wholeLines } f
 import { bad, got, LIMIT, missing, objectInput, oneOf, onlyKeys, Reject, some } from './values.ts';
 
 export const PACKAGE_ID = 'rawdev.schematic';
-export const VERSION = '0.1.0';
+export const VERSION = '0.1.1';
 /** 플러그인 이름. manifest 의 title 과 같다. */
 export const TITLE = 'Circuit Diagram';
 
@@ -152,7 +152,8 @@ const DESCRIPTION: Description = {
     'New circuit: one circuit.draw with all parts and nets. Give chips their pins with names and a side when it helps the drawing: inputs left, outputs right, supply top, ground bottom.',
     'Changes: send only what changes. part.add with connect adds a part and wires it. pin.connect and pin.disconnect move single pins. net.merge joins two nets. Do not draw the circuit again for a small change. Ids never change, and references work too.',
     'A change that cannot be is refused, and nothing changes. The answer says why and what to do.',
-    'After a change, the answer lists what is new to look at: a pin that is not connected, a net with one pin, two supplies joined, a source with both ends on one net, no ground. Tell the person about each one in plain words and offer a fix. Mark pins that stay open with nc.',
+    'After a change, the answer lists what is new to look at: a pin that is not connected, a net with one pin, two supplies joined, a source with both ends on one net, no ground, a part placed beside a pin that is gone. Tell the person about each one in plain words and offer a fix. Mark pins that stay open with nc.',
+    'Placing: the drawing puts each decoupling capacitor beside the supply pin it serves, so you rarely need part.move. When the person wants a part next to a pin, use part.move beside; the part then follows that pin. Use at only for a place on the sheet the person names. A fixed part on a signal path brings the parts connected to it along.',
     'These checks only look at connections. They do not compute voltages or currents and do not check part ratings. Say so when the person asks whether the circuit works. read_content { "as": "spice" } gives a netlist to simulate elsewhere.',
     'Use read_image to look at the drawing: { "marks": true } shows the parts with a notice. read_concept gives the parts and nets; a part or net id as the scope gives its details. read_content { "as": "bom" } gives the parts list as CSV.',
     'The person can save the drawing as SVG, PNG or HTML, the netlist as .cir, the parts list as .csv and a KiCad 10 schematic as .kicad_sch from the export menu. read_content { "as": "kicad" } gives the same KiCad file when it fits in one read (200,000 characters, about 80 parts).',
@@ -168,7 +169,7 @@ const DESCRIPTION: Description = {
     { op: 'part.set', input: { part: 'Reference or part id', kind: PART.kind, value: 'New value, or null', footprint: 'Footprint, or null', pins: PART.pins, note: 'Note, or null', nc: 'Pins left open on purpose, or null', turn: PART.turn }, summary: 'Change a part. Pins that are gone come off their nets', example: { op: 'part.set', input: { part: 'R3', value: '4.7k', footprint: '0603' } } },
     { op: 'part.remove', input: { part: 'Reference or part id', parts: 'Or a list of them' }, summary: 'Remove parts. Their pins come off the nets, and nets with no pins left go away', example: { op: 'part.remove', input: { parts: ['R3', 'C2'] } } },
     { op: 'part.rename', input: { part: 'Reference or part id', to: 'New reference' }, summary: 'Change a reference. The nets follow', example: { op: 'part.rename', input: { part: 'R3', to: 'R10' } } },
-    { op: 'part.move', input: { part: 'Reference or part id', at: '[x, y] grid steps to fix it, or null', beside: 'A pin such as "U1.VCC": fix the part next to it, in the direction the pin points', turn: '0, 90, 180, 270, or null', free: 'true lets the drawing place it again' }, summary: 'Fix or free the place and the turn of a part. Only when the person asks for a place', example: { op: 'part.move', input: { part: 'C3', beside: 'U1.VCC' } } },
+    { op: 'part.move', input: { part: 'Reference or part id', at: '[x, y] grid steps to fix it, or null', beside: 'A pin of another part such as "U1.VCC": keep the part next to that pin wherever the other part goes, or null', turn: '0, 90, 180, 270, or null', free: 'true lets the drawing place it again (clears at and beside)' }, summary: 'Fix or free the place and the turn of a part. Only when the person asks for a place', example: { op: 'part.move', input: { part: 'C3', beside: 'U1.VCC' } } },
     { op: 'pin.connect', input: { pins: 'Pins such as ["R1.2", "U1.OUT"]', net: 'Net name or id. A new name makes a new net. Without it the pins join the net one of them is on', power: 'Only for a new net' }, summary: 'Connect pins to a net', example: { op: 'pin.connect', input: { pins: ['R5.2', 'U1.OUT'], net: 'VOUT' } } },
     { op: 'pin.disconnect', input: { pins: 'Pins such as ["R1.2"]' }, summary: 'Take pins off their nets', example: { op: 'pin.disconnect', input: { pins: ['C2.1'] } } },
     { op: 'net.rename', input: { net: 'Net name or id', to: 'New name, no spaces' }, summary: 'Rename a net', example: { op: 'net.rename', input: { net: 'N3', to: 'FB' } } },

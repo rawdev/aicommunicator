@@ -2,7 +2,7 @@
 // 틀림(errors)은 회로가 될 수 없는 것이라 validate 가 그 변경을 막는다. 알림(notices)은 볼 것을 알려 줄 뿐이고 조작의 답, read_concept, 화면에 나온다.
 import { schPins } from './symbols.js';
 import { netOfPin, partText, pinLabel, pinText } from './circuit.ts';
-import { refIndex, splitPin, type Circuit, type PinDef } from './model.ts';
+import { refIndex, splitPin, type Circuit, type Part, type PinDef } from './model.ts';
 import { many, some } from './values.ts';
 
 /** 막는 틀림. 없는 부품이나 핀을 가리키는 넷, 두 넷에 든 핀, 같은 넷 이름, 같은 부품 번호 */
@@ -34,7 +34,7 @@ export function errors(c: Circuit): { record: string; code: string; message: str
 }
 
 export interface Notice {
-  code: 'unconnected' | 'one_pin' | 'two_supplies' | 'source_short' | 'same_net' | 'no_ground';
+  code: 'unconnected' | 'one_pin' | 'two_supplies' | 'source_short' | 'same_net' | 'no_ground' | 'beside_gone';
   text: string;
   /** 표시를 붙일 부품과 넷의 record id */
   parts: string[];
@@ -49,6 +49,13 @@ export function notices(c: Circuit): Notice[] {
   const refs = refIndex(c);
   // 핀 셋 이상인 넷이 없거나 부품이 없으면 접지를 묻지 않는다
   const parts = Object.entries(c.parts);
+  /** beside 가 가리키는 부품. 그 부품이나 핀이 없으면 null */
+  const anchorOf = (p: Part): Part | null => {
+    if (!p.beside || p.at) return null;
+    const [ref, k] = splitPin(p.beside);
+    const host = c.parts[refs.get(ref) ?? ''];
+    return host && host !== p && (schPins(host) as PinDef[]).some((x) => x.n === k) ? host : null;
+  };
   for (const [id, p] of parts) {
     const pins = schPins(p) as PinDef[];
     const open = pins.filter((x) => !on.has(`${p.ref}.${x.n}`) && !p.nc?.includes(x.n));
@@ -60,6 +67,15 @@ export function notices(c: Circuit): Notice[] {
       out.push(SOURCES.includes(p.kind)
         ? { code: 'source_short', text: `${partText(p)} has both ends on ${name}, which shorts it`, parts: [id], nets: [nets[0]] }
         : { code: 'same_net', text: `${partText(p)} has all its pins on ${name}, so it does nothing`, parts: [id], nets: [nets[0]] });
+    }
+    // 옆에 둘 핀이 없어졌거나 서로의 옆에 두는 고리이면 그림이 스스로 놓는다(layout.js 의 besideOf 와 같은 규칙)
+    if (p.beside && !p.at) {
+      const ref = splitPin(p.beside)[0];
+      const host = anchorOf(p);
+      let loop = false;
+      for (let at = host, step = 0; at && step <= parts.length; step += 1, at = anchorOf(at)) if (at === p) { loop = true; break; }
+      const why = !c.parts[refs.get(ref) ?? ''] ? `there is no part ${ref} now` : !host ? `${ref} has no pin ${splitPin(p.beside)[1]} now` : loop ? `${ref} is placed beside ${p.ref} too` : '';
+      if (why) out.push({ code: 'beside_gone', text: `${p.ref} is set to go beside ${pinLabel(c, p.beside, refs)}, but ${why}, so the drawing places ${p.ref} by itself`, parts: [id], nets: [] });
     }
   }
   for (const [id, n] of Object.entries(c.nets)) {

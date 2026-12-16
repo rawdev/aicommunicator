@@ -58,6 +58,48 @@ export const BLINKER = {
 };
 
 /**
+ * USB 5V 에서 3.3V 를 만들어 ATtiny85 에 주는 회로. rawdev 가 0.1.0 으로 그린 실제 작업이다.
+ * 전원에만 붙은 콘덴서(C1, C2, C3), 전원 핀만 있는 칩(U1), 고정한 부품 둘레의 배치(0.1.1 의 고침)를 이 회로로 본다.
+ */
+export const ATTINY = {
+  op: 'circuit.draw',
+  input: {
+  parts: [
+    { ref: 'J1', kind: 'connector', pins: [{ n: '1', name: 'VBUS', side: 'right' }, { n: '2', name: 'GND', side: 'right' }] },
+    { ref: 'F1', kind: 'fuse' },
+    { ref: 'C1', kind: 'capacitor', value: '10u' },
+    { ref: 'U1', kind: 'chip', value: 'AMS1117-3.3', pins: [{ n: '3', name: 'VIN', side: 'left' }, { n: '2', name: 'VOUT', side: 'right' }, { n: '1', name: 'GND', side: 'bottom' }] },
+    { ref: 'C2', kind: 'capacitor', value: '22u' },
+    { ref: 'C3', kind: 'capacitor', value: '100n' },
+    { ref: 'R1', kind: 'resistor', value: '1k' },
+    { ref: 'D1', kind: 'led' },
+    {
+      ref: 'U2', kind: 'chip', value: 'ATtiny85', nc: ['3', '6', '7'],
+      pins: [
+        { n: '1', name: 'PB5/RESET', side: 'left' }, { n: '2', name: 'PB3', side: 'left' }, { n: '3', name: 'PB4', side: 'left' }, { n: '4', name: 'GND', side: 'bottom' },
+        { n: '5', name: 'PB0', side: 'right' }, { n: '6', name: 'PB1', side: 'right' }, { n: '7', name: 'PB2', side: 'right' }, { n: '8', name: 'VCC', side: 'top' },
+      ],
+    },
+    { ref: 'R2', kind: 'resistor', value: '10k' },
+    { ref: 'SW1', kind: 'push-button' },
+    { ref: 'R3', kind: 'resistor', value: '330' },
+    { ref: 'D2', kind: 'led' },
+  ],
+  nets: [
+    { name: 'VBUS', pins: ['J1.VBUS', 'F1.1'] },
+    { name: '5V', power: '5V', pins: ['F1.2', 'C1.1', 'U1.VIN', 'R1.1'] },
+    { name: 'PWR_LED', pins: ['R1.2', 'D1.A'] },
+    { name: '3V3', power: '3.3V', pins: ['U1.VOUT', 'C2.1', 'C3.1', 'U2.VCC', 'R2.1'] },
+    { name: 'RESET', pins: ['R2.2', 'U2.1'] },
+    { name: 'BTN', pins: ['U2.2', 'SW1.1'] },
+    { name: 'LED', pins: ['U2.5', 'R3.1'] },
+    { name: 'LED_A', pins: ['R3.2', 'D2.A'] },
+    { name: 'GND', power: '0V', pins: ['J1.GND', 'C1.2', 'U1.GND', 'C2.2', 'C3.2', 'D1.K', 'U2.GND', 'SW1.2', 'D2.K'] },
+  ],
+  },
+};
+
+/**
  * 기호마다 하나씩. 네 가지 돌림(turn), 정한 자리(at), 돌린 칩, 모르는 종류(relay), 일부러 비운 핀(nc), 핀 하나의 넷과 핀이 많은 넷(이름표),
  * 음의 전원, 옆 핀의 다른 전원(전원 기호의 줄을 늘린다)이 다 있다. KiCad 내보내기의 시험(kicad.test.ts, check/kicad.check.mts)이 쓴다.
  */
