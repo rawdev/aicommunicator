@@ -50,6 +50,7 @@ yourname-checklist/
 | `manual` | 폴더 안의 `.md` 파일 경로 | 상세 설명서(10절) |
 | `samples` | `{ id, title, about, file }` 다섯 개까지 | 예제(10절) |
 | `icon` | `ui/` 바로 아래의 SVG 파일 경로 | 대표 아이콘(9절) |
+| `videos` | `{ youtube, title }` 세 개까지. `youtube` 는 주소가 아니라 유튜브 영상 id 11자다. `title` 은 100자까지. 다른 칸은 없다 | 등록 사이트가 플러그인 화면의 About 아래에 최신 버전의 영상으로 보인다. 이 칸은 사이트만 읽고 코어는 무시한다. 모양이 틀리면 사이트가 게시할 때 `bad_manifest` 로 거절한다 |
 
 - **모양이 틀리면 올리지 않는다.** 길이를 넘거나, 글이 아니거나, `examples`, `requires`, `external`, `samples` 항목에 모르는 칸이 있으면 코어는 그 플러그인을 올리지 않고 까닭을 한 줄로 알린다. 칸 이름을 잘못 적으면 조용히 빠지기 때문이다. 맨 위 층의 모르는 칸은 거절하지 않는다. 그래서 새 칸(예: `icon`)을 모르는 옛 코어도 새 플러그인을 그대로 올린다([034 9절](../history/034_plugin_about_and_recommend.md), [036 16절](../history/036_plugin_registry_design.md)).
 - **`requires.aic` 는 플러그인에 필요한 가장 낮은 AIC 버전이다(rawdev 2026-12-15).** `1.20.0` 처럼 semver 버전 하나만 받고 범위와 위 한도는 없다. 플러그인이 더 새로운 코어를 거절하는 일은 없어야 하기 때문이다. 이 AIC 의 버전(`packages/cli/package.json` 의 version)이 그보다 낮으면 설치할 버전 고르기는 그 버전을 건너뛰고, 버전을 골라 준 설치와 파일과 폴더의 설치는 거절하고, 켤 때는 건너뛰며(3절 2번), 찾기의 목록은 `compatible: false` 와 `needsAic` 를 준다. 거절과 알림의 글에는 필요한 버전과 AIC 를 업데이트하는 방법을 적는다. 이 칸을 맨 위가 아니라 `requires` 안에 둔 것은 일부러다. AIC 1.19.0 과 그 앞의 코어는 `requires` 의 모르는 칸을 거절하므로, 이 칸을 모르는 옛 코어도 이런 플러그인을 처음부터 거절한다. 코어는 AIC 1.20.0 부터 이 칸을 안다.
