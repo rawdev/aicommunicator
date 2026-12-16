@@ -13,7 +13,7 @@ export class Reject extends Error {
 }
 
 // --- 한도 ---
-// 논리는 부를 때마다 상태 전체를 읽고(한 번에 2초), 화면은 장면마다 composeAt 을 부른다. 이 한도에서 읽기와 그림이 그 안에 든다
+// 논리는 부를 때마다 상태 전체를 읽고(한 번에 10초, 아래 한도를 정할 때는 2초), 화면은 장면마다 composeAt 을 부른다. 이 한도에서 읽기와 그림이 그 안에 든다
 // (logic.test.ts 의 가장 무거운 작업).
 
 export const MAX_SOURCES = 200;

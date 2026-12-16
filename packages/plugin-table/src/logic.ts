@@ -986,7 +986,7 @@ function stackSvg(texts: string[]): string {
 
 /**
  * 보기 없이 그리는 차트 그림(read_image, 저장, read_content)의 한도. 그리기 전에 점의 수(행 수 곱하기 y 열 수)로 어림하고, 그린 뒤 SVG 의
- * 바이트도 더해 본다. 넘으면 거기서 멈춘다. 첫 차트는 언제나 그린다. QuickJS 의 2초와 코어의 출력 1MB 안에 들도록 쟀다(13절).
+ * 바이트도 더해 본다. 넘으면 거기서 멈춘다. 첫 차트는 언제나 그린다. QuickJS 의 2초(그때의 호출 한도, 지금은 10초)와 코어의 출력 1MB 안에 들도록 쟀다(13절).
  */
 export const PICTURE_POINTS = 50000;
 export const PICTURE_BYTES = 900000;

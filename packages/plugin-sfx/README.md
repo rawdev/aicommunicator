@@ -27,7 +27,7 @@ The AI reads the text with `read_concept` (a sound, layer or mark id as a scope 
 
 ## Time limit of the logic
 
-The logic runs in the core's isolated runner with 2 seconds per call. Pictures and peaks are computed at a lowered sample rate so one call renders at most 120,000 samples and a fixed amount of layer work, never below 8,000 samples per second. A sound that still does not fit gets a short note instead of a picture ("view it alone", or "view one layer at a time"). `project` never renders audio. The heaviest screen allowed by the limits is checked in `src/logic.test.ts` through the real runner.
+The logic runs in the core's isolated runner with 10 seconds per call. The limits below were set when it was 2 seconds, so a call stays well under that. Pictures and peaks are computed at a lowered sample rate so one call renders at most 120,000 samples and a fixed amount of layer work, never below 8,000 samples per second. A sound that still does not fit gets a short note instead of a picture ("view it alone", or "view one layer at a time"). `project` never renders audio. The heaviest screen allowed by the limits is checked in `src/logic.test.ts` through the real runner.
 
 ## Files
 

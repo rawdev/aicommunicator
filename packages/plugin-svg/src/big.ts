@@ -1,4 +1,4 @@
-// 부품이 많은 그림의 상태를 만든다. 2초 한도를 재는 시험이 쓴다. 정해진 식으로 만들어 언제나 같은 상태다.
+// 부품이 많은 그림의 상태를 만든다. 시간 한도를 재는 시험이 쓴다. 정해진 식으로 만들어 언제나 같은 상태다.
 import { orderBetween, type StateSnapshot } from '@aic/plugin-sdk';
 import type { RecordValue } from '@aic/protocol';
 import { IDENTITY, r3, type CanvasContent, type PartContent } from './geometry.ts';

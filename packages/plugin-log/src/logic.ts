@@ -226,7 +226,7 @@ function formatInput(input: Record<string, unknown>): LogFormat {
 }
 
 /**
- * 되짚기가 많은 정규식을 저장하기 전에 걸러 낸다. 1000자의 시험 줄들에 형식을 걸어 본다. 오래 걸리면 실행기의 시간 한도(2초)가 이 계획을
+ * 되짚기가 많은 정규식을 저장하기 전에 걸러 낸다. 1000자의 시험 줄들에 형식을 걸어 본다. 오래 걸리면 실행기의 시간 한도(10초)가 이 계획을
  * 멈추고 코어가 조작을 거절한다(RESOURCE_LIMIT). 화면도 모든 줄을 읽는 데 시간 한도를 둔다.
  */
 const PROBES = ['a', '1', ' ', 'a ', '- ', 'aA1 -:[]."/,=_'].map((u) => u.repeat(Math.ceil(LOG_MATCH_CHARS / u.length)).slice(0, LOG_MATCH_CHARS));

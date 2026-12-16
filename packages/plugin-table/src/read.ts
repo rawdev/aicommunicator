@@ -10,7 +10,7 @@ const noStar: Star = () => '';
 
 /**
  * 차트 줄에서 그린 것을 세는 한도. 차트마다 행 수 곱하기 y 열 수를 빼 가고, 다 쓰면 나머지 차트는 세지 않고 설정만 적는다. 큰 표에 차트가
- * 많아도 read_concept 와 read_content 가 QuickJS 의 2초 안에 끝나게 한다(13절). 부를 때마다 새로 만든다.
+ * 많아도 read_concept 와 read_content 가 QuickJS 의 2초(이 값을 정할 때의 호출 한도, 지금은 10초) 안에 끝나게 한다(13절). 부를 때마다 새로 만든다.
  */
 export const COUNT_POINTS = 200000;
 export type Budget = { points: number };

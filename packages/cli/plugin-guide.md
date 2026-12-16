@@ -301,7 +301,7 @@ The logic file is **a single script file**. It is not a module, so do not use `i
 | Memory for one call | 256MB | `RESOURCE_LIMIT` |
 | Stack | 1MB | `RESOURCE_LIMIT` |
 | Return value (JSON text) | 8MB | `RESOURCE_LIMIT` |
-| All operation handling for one request | 10 seconds | `RESOURCE_LIMIT` |
+| All operation handling for one request | 30 seconds | `RESOURCE_LIMIT` |
 
 - **Each call is a new execution context.** Every time the core calls a function, it runs the logic file fresh and throws it away when done. Values put in global variables do not survive to the next call. Do not keep caches or counters in globals. Keep all needed state in records. The one exception is `extractRefs`: the core may call it for several records one after another in one context (section 3.6), so there a value left in a global can be seen by the next call.
 - `Date` is removed and `Math.random()` throws an error. If you use them, that call fails with `PLUGIN_FAILURE`. `fetch`, `require` and `setTimeout` do not exist either.
@@ -992,7 +992,7 @@ Each field and key removed in 1, 3 and 4 is listed in `dropped` for the AI, with
 
 **Pictures and files.** A picture the AI exported with `picture` arrives as a `file` item with `file` already set: the core added it as a work file of your screen by the usual rule (up to 10MB in AIC, larger into your screen's folder in the work folder), never shrunk. In a preview, `file` is a placeholder id whose facts are in `state.files`. Items that point to an existing work file keep its id, and no bytes are read.
 
-**Limits.** `exportData` and `importData` run in the same runner as `plan` (10 seconds, 256MB, 8MB return value, and 10 seconds for one request). When a part goes over, the AI gets `part_too_large` and splits the data with `select`; the description of an export already suggests parts of about 1,000 items or 2MB. When what `exportData` returns goes over 8MB, the AI gets `export_too_large` and exports a smaller `scope`. There is no limit for the data as a whole, and a file of the work goes by its id whatever its size. So return large data as files of the work where you can (`rowsFile` of a table, `file` of a file item). "Where large data goes" in section 3.2 compares this with a saved output.
+**Limits.** `exportData` and `importData` run in the same runner as `plan` (10 seconds, 256MB, 8MB return value, and 30 seconds for one request). When a part goes over, the AI gets `part_too_large` and splits the data with `select`; the description of an export already suggests parts of about 1,000 items or 2MB. When what `exportData` returns goes over 8MB, the AI gets `export_too_large` and exports a smaller `scope`. There is no limit for the data as a whole, and a file of the work goes by its id whatever its size. So return large data as files of the work where you can (`rowsFile` of a table, `file` of a file item). "Where large data goes" in section 3.2 compares this with a saved output.
 
 ## 4. Screen contract
 
@@ -1743,7 +1743,7 @@ Read the files as text. Do not open `ui/index.html` in a browser and do not run 
 
 You do not need to check these. They are rules of the core, not of the plugin (sections 1.1, 3.2 to 3.4, 3.6, 3.9 and 4.1).
 
-- **Logic.** Each call runs the logic file in a new isolated context and throws the context away afterwards. There is no `fetch`, `require`, `import`, `setTimeout`, file access or network. `Date` is removed and `Math.random()` throws. One call has 10 seconds, 256MB of memory, a 1MB stack and an 8MB return value. All operation handling of one request has 10 seconds.
+- **Logic.** Each call runs the logic file in a new isolated context and throws the context away afterwards. There is no `fetch`, `require`, `import`, `setTimeout`, file access or network. `Date` is removed and `Math.random()` throws. One call has 10 seconds, 256MB of memory, a 1MB stack and an 8MB return value. All operation handling of one request has 30 seconds.
 - **Records.** The logic receives only the records of its own instance. It cannot read memos, work intent or other instances, and a change to anything outside its instance rejects the whole request.
 - **Screen.** The screen runs in an iframe with `sandbox="allow-scripts"` and without `allow-same-origin`, under the CSP in section 4.1. The CSP blocks outside scripts, styles, images and fonts, all connections (`fetch`, `XMLHttpRequest`, `WebSocket`) and form submission. The screen gets data only through messages to the host (section 4.4).
 - **Files of the work.** The AI never reads a file directly. In `readContent` parts, in `renderOutput` assets and in `downloadFile`, the core refuses a file that no current record of the instance refers to. The host uploads a file the person picks with `pickFile`, and the screen never touches its bytes.

@@ -34,7 +34,7 @@ The AI cannot hear sound. So the AI sees it in three ways.
 
 ### 3.1 Time taken
 
-In QuickJS (the logic, 2 seconds per call), making a 1-second sound effect with three layers, a filter and echo and producing waveform values took 370ms, and a 2-second sound effect took 475ms (including the time to load the code). In Node the same 1 second takes 48ms. So the logic lowers the sample count when drawing pictures. So that the samples made in one call do not exceed 120,000 in total, it uses `rate = min(44100, floor(120000 / 모든 효과음의 길이 합))` (sum of the lengths of all sound effects), but not below 8,000. If it still overflows, later sound effects get the text "too long to draw in one call, view it alone" instead of a picture. The shape of the waveform (the flow of level) looks the same at the lowered sample count. The text says that details of high sounds may differ in the lowered picture.
+In QuickJS (the logic, 2 seconds per call at the time, 10 seconds since 2026-12-16), making a 1-second sound effect with three layers, a filter and echo and producing waveform values took 370ms, and a 2-second sound effect took 475ms (including the time to load the code). In Node the same 1 second takes 48ms. So the logic lowers the sample count when drawing pictures. So that the samples made in one call do not exceed 120,000 in total, it uses `rate = min(44100, floor(120000 / 모든 효과음의 길이 합))` (sum of the lengths of all sound effects), but not below 8,000. If it still overflows, later sound effects get the text "too long to draw in one call, view it alone" instead of a picture. The shape of the waveform (the flow of level) looks the same at the lowered sample count. The text says that details of high sounds may differ in the lowered picture.
 
 ## 4. Synthesis values
 

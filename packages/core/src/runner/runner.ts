@@ -54,7 +54,7 @@ export interface Limits {
  * 256MB 로, 시간을 2초에서 10초로 올림). 이 WASM 빌드의 QuickJS 는 할당 크기를 몰라 memoryBytes 는 실제 바이트가 아니라 덩어리 하나의 크기와
  * 할당 수(memoryBytes / 8 개쯤)만 막는다. 모든 호출이 WASM 메모리 하나(최대 2GB, 줄지 않는다)를 함께 쓰고, 2GB 이상의 memoryBytes 는 32비트에서
  * 넘친다. 호출은 코어의 주 스레드에서 돌아 10초 동안 다른 요청을 막을 수 있다. 화면은 그동안 다른 작업을 기다리는 표시를 보인다(onCall).
- * 요청 하나의 조작 처리 전체(engine.ts 의 REQUEST_BUDGET_MS)도 10초라, 느린 호출 하나가 그 10초를 다 쓸 수 있다.
+ * 요청 하나의 조작 처리 전체(engine.ts 의 REQUEST_BUDGET_MS)는 30초라, 10초 호출 하나가 그것을 다 쓰지 않는다(2026-12-16).
  */
 export const DEFAULT_LIMITS: Limits = { timeoutMs: 10_000, memoryBytes: 256 * 1024 * 1024, maxResultBytes: 8 * 1024 * 1024 };
 

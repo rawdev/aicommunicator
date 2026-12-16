@@ -14,7 +14,7 @@ export class Reject extends Error {
 }
 export const bad = (message: string) => new Reject('INVALID_INPUT', message);
 
-// 뒤의 셋은 마디 수 곱하기 성부 수다. 격리 실행기가 부름 하나를 2초에 끊으므로 가사가 있는 곡을 한 번에 읽는 양(sung), 요약에서 살피는 양(checked), 그림 하나의 양(drawn)을 정한다
+// 뒤의 셋은 마디 수 곱하기 성부 수다. 격리 실행기가 부름 하나를 시간 한도(10초, 이 값을 정할 때는 2초)에서 끊으므로 가사가 있는 곡을 한 번에 읽는 양(sung), 요약에서 살피는 양(checked), 그림 하나의 양(drawn)을 정한다
 export const LIMIT = { bars: 600, voices: 12, cell: 2000, lyrics: 2000, total: 200_000, load: 100_000, text: 200, header: 2000, outputs: 100, sung: 800, checked: 300, drawn: 240 };
 
 export const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);

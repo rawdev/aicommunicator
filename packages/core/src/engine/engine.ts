@@ -388,8 +388,8 @@ type Touched = Change & { owner: RecordId | null };
  */
 export type Importer = (state: StateSnapshot, plugin: LoadedPlugin) => { changes: Change[]; summary: string; sameAsTemp?: (replaced: ReadonlySet<string>) => AicError | null };
 
-/** 한 요청의 plan, validate, extractRefs 를 합친 상한(017 6절). */
-const REQUEST_BUDGET_MS = 10_000;
+/** 한 요청의 조작 처리 전체의 상한(017 6절). 단계 사이에서만 확인한다. 호출 하나의 10초가 혼자 다 쓰지 않게 30초로 올렸다(rawdev 2026-12-16 "30초로 올려"). */
+const REQUEST_BUDGET_MS = 30_000;
 /** 인스턴스 이름의 최대 길이(032 24절). 화면의 탭과 띠에 보이는 이름이다. */
 export const INSTANCE_TITLE_MAX = 80;
 

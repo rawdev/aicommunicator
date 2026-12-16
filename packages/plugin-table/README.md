@@ -27,7 +27,7 @@ The AI reads the text with `read_concept` (column summaries, the first 20 rows a
 
 ## Time limit of the logic
 
-The logic runs in the core's isolated runner with 2 seconds per call, and it gets the whole state (every row of every table) on each call. That is why a screen holds at most 200,000 cells. Without a view, pictures stop at 50,000 estimated points or 900,000 bytes (the first chart is always drawn), and `read_concept` counts the points of charts up to 200,000 and says which ones it did not count. Lines and areas keep the first, lowest, highest and last point of each pixel column. The heaviest screen allowed by the limits is checked in `src/logic.test.ts` through the real runner, including `rows.sort` of a 5,000-row table by a number, a date and a text column.
+The logic runs in the core's isolated runner with 10 seconds per call (2 seconds when the limits below were set), and it gets the whole state (every row of every table) on each call. That is why a screen holds at most 200,000 cells. Without a view, pictures stop at 50,000 estimated points or 900,000 bytes (the first chart is always drawn), and `read_concept` counts the points of charts up to 200,000 and says which ones it did not count. Lines and areas keep the first, lowest, highest and last point of each pixel column. The heaviest screen allowed by the limits is checked in `src/logic.test.ts` through the real runner, including `rows.sort` of a 5,000-row table by a number, a date and a text column.
 
 ## Files
 

@@ -390,7 +390,7 @@ This answers the question left in section 8. If the screen measured and reported
 - The area is found from vertices for rectangles, polygons and lines, from points placed around the edge for circles and ellipses, and from points placed along each segment for curves. The area of a curve is an estimate, and it is enough for reading pieces.
 - Placement (move, rotate, scale) and group placement are applied to each point in order.
 - For a part with only a line, half the line width is added.
-- Whether it finishes within the limit of one call (2 seconds) for hundreds of parts is measured during implementation.
+- Whether it finishes within the limit of one call (2 seconds then, 10 seconds since 2026-12-16) for hundreds of parts is measured during implementation.
 
 ### 11.7 Pointing
 
@@ -499,7 +499,7 @@ At rawdev's instruction, the SVG plugin `aic.svg` 0.1.0 was implemented. Items 1
 ### 12.2 What was checked
 
 - `npm test` 558 passed (514 before the implementation), `npx tsc --noEmit` passed.
-- Values measured with the isolated runner on a picture with 2,000 parts (1024×1024): about 0.4 seconds for one read, about 0.1 seconds for the check, about 0.06 seconds for one operation. Within the 2 second limit. The screen draws the same picture in about 0.2 seconds, and the parts list makes only the visible rows.
+- Values measured with the isolated runner on a picture with 2,000 parts (1024×1024): about 0.4 seconds for one read, about 0.1 seconds for the check, about 0.06 seconds for one operation. Within the 2 second limit of that time (10 seconds since 2026-12-16). The screen draws the same picture in about 0.2 seconds, and the parts list makes only the visible rows.
 - In headless Edge, 15 steps with the fake host and 6 steps with the real core passed (the real core check later became 9 steps, section 12.4). With the real core, these were seen: starting from a sample, moving a part, a goal shape node left by the AI appearing on the screen, pointing at a part inside a group and sending a message that the AI reads with `read_selection`, and naming and keeping an area.
 
 ### 12.3 Decided during implementation

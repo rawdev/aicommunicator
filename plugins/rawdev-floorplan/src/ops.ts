@@ -14,7 +14,7 @@ interface Work { h: House; input: Input; mint: Mint }
 /** 조작의 답. f 는 고친 층이고, 층이 없어졌으면 null */
 interface Said { f: string | null; text: string }
 
-/** 조작 하나에서 지나갈 폭을 보는 데 쓸 일의 양(passage.ts 의 Budget). 격리 실행기에서 호출 하나가 2초라 재어서 정했다. 25m² 방 20개쯤이다 */
+/** 조작 하나에서 지나갈 폭을 보는 데 쓸 일의 양(passage.ts 의 Budget). 격리 실행기의 호출 하나가 2초이던 때 재어서 정했다(2026-12-16 부터 10초). 25m² 방 20개쯤이다 */
 const WORK = 80_000;
 
 // --- 찾기 ---

@@ -49,7 +49,7 @@ All rows are read as CSV text with `read_content` and the scope `table:<table id
 
 ### 3.2 Rows (record `rows`)
 
-Rows are kept per table in one or more part records as an array of arrays (`{ table, part, rows: [[...], ...] }`). Parts are split so that they fit in the text limit of one operation (1MB) and the time of one logic call (2 seconds). The part size and the screen-wide limits (rows, cells) are measured with QuickJS during implementation and written in section 13. The starting point is 5,000 rows per table and 200,000 cells per screen.
+Rows are kept per table in one or more part records as an array of arrays (`{ table, part, rows: [[...], ...] }`). Parts are split so that they fit in the text limit of one operation (1MB) and the time of one logic call (2 seconds when this was written, 10 seconds since 2026-12-16). The part size and the screen-wide limits (rows, cells) are measured with QuickJS during implementation and written in section 13. The starting point is 5,000 rows per table and 200,000 cells per screen.
 
 ### 3.3 Large data (the table's `source`)
 
