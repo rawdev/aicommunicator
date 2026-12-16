@@ -218,6 +218,10 @@ rawdev 2026-12-02: "aic를 시작하면 로컬만 접속가능하게 했어. 이
 6. **바꾸지 않는 것.** 접속 구분자와 참여자(같은 사람의 접속 구분자를 가진 기기는 모두 사람, AI 의 접속 구분자는 모두 AI), 커서(다른 컴퓨터의 AI 대화는 화면 띠에 IP 가 붙는다, [커서](cursor.md)), bridge 가 뒤에서 켜는 코어(늘 이 컴퓨터만).
 7. **다른 컴퓨터의 AI 를 깨우는 일은 아직 되지 않는다(rawdev 2026-12-08).** 다른 컴퓨터의 AI 는 도구를 부를 수 있지만, 쉬고 있을 때 코어가 깨우지 못한다. Codex 는 코어가 자기 컴퓨터에서 `aic watch --thread` 를 켜고, 그것은 코어 컴퓨터의 Codex 공유 서버에 접속한다. Codex 연결 파일(`~/.codex/app-server-control/app-server-control.sock`)은 같은 컴퓨터 안에서만 쓰기 때문이다. Claude Code 는 `start_work` 가 주는 `aic watch` 명령에 코어 컴퓨터의 경로가 들어 있고 코어 주소가 없다. 다른 컴퓨터의 대화창에서 사람이 말을 걸면 AI 가 `read_selection` 으로 고른 것을 읽고 이어서 일한다. 살펴본 고치는 방법은 AI 쪽 컴퓨터의 `aic bridge` 가 그곳에서 깨우는 프로세스를 켜고 코어는 연결을 받기만 하는 것이다. 아직 쓰는 사람이 없는 경우를 위해 모든 대화창이 거치는 bridge 를 바꾸게 되므로 미뤘다. Codex 는 `aic bridge` 같은 stdio MCP 서버를 Windows 샌드박스 밖에서 사람의 계정으로 켜고, `CODEX_THREAD_ID` 와 `CODEX_HOME` 은 넘기지 않는다(openai/codex c4bb39d, `codex-rs/rmcp-client/src/stdio_server_launcher.rs`, `codex-rs/rmcp-client/src/utils.rs`). 그래서 대화창이 등록한 bridge 는 대화 번호를 모르고, 코어는 대화 번호를 `start_work` 의 `codex_thread` 로 받는다. Codex 의 셸에서 사람이나 Codex 가 손으로 켠 `aic bridge` 는 셸의 `CODEX_THREAD_ID` 를 가지므로, bridge 는 그 값을 코어로 가는 요청의 머리글 `x-aic-codex-thread` 로 싣는다(2026-12-11). 코어는 같은 Codex 대화가 새 MCP 세션으로 다시 붙은 것을 이 번호로 하나로 묶는다([cursor.md](cursor.md) 12.8절). 이 머리글은 이 컴퓨터(loopback)의 연결일 때만 믿으므로, 다른 컴퓨터의 bridge 가 보낸 번호는 쓰지 않는다.
 
+## 13. 코어 프로세스의 메모리
+
+코어의 메모리는 플러그인이나 작업, 호출의 수가 아니라 가장 무거운 플러그인 호출 하나를 따라 커진다([plugin-system.md](plugin-system.md) 4절의 "이 숫자들의 근거"). 모든 플러그인 호출이 최대 2GB 인 메모리 하나를 함께 쓰고, 이 메모리는 코어가 도는 동안 줄지 않는다. 큰 표를 들이거나 큰 3D 페이지를 만드는 것 같은 무거운 호출 뒤에는 코어 프로세스가 약 0.5~1.4GB, 드물게 약 2GB 로 남을 수 있다. 다음 호출들은 그 메모리를 다시 쓰므로 계속 커지지는 않는다. 메모리를 돌려받으려면 코어를 멈췄다가 다시 켠다(백그라운드로 켠 코어는 `aic stop`, `aic start` 로 켠 코어는 그 창을 닫는다). 2GB 에 닿은 호출은 `RESOURCE_LIMIT` 로 끝나고, 다음 호출은 정상으로 돈다.
+
 ## 결정 기록
 
 - [999 4.1절](../history/999_decisions.md): 내부망 연결은 `aic start --lan` 으로 켤 때만(12절)

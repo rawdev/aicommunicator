@@ -309,6 +309,8 @@ logic 파일은 **스크립트 파일 하나**입니다. 모듈이 아니므로 
 - `Date` 는 빠져 있고 `Math.random()` 은 오류를 냅니다. 이것들을 쓰면 그 호출은 `PLUGIN_FAILURE` 로 실패합니다. `fetch`, `require`, `setTimeout` 도 없습니다.
 - 함수가 오류를 던지면 코어는 요청을 `PLUGIN_FAILURE` 로 거절합니다. 예상한 거절은 던지지 않습니다. 3.5절의 실패 모양으로 돌려줍니다.
 - 코어는 logic 파일의 sha256 을 지문으로 씁니다. 버전을 바꾸지 않고 logic 파일을 고치면 알림이 나옵니다(5절).
+- **무거운 호출이 쓴 메모리는 코어에 남습니다.** 메모리 한도는 바이트를 재는 것이 아니라, 아주 큰 덩어리 하나와 아주 많은 살아 있는 객체를 막습니다. 모든 플러그인 호출은 코어 안의 메모리 하나(최대 2GB)를 함께 씁니다. 이 메모리는 가장 무거운 호출 하나가 쓴 만큼 커지고, 코어를 다시 시작할 때까지 그 크기로 남습니다. 다음 호출들은 그 안을 다시 쓰므로 플러그인이나 작업, 호출이 많아져도 더 커지지 않습니다. 위의 한도에서 무거운 호출 하나가 코어를 약 0.5~1.4GB 로 남길 수 있고, 중간 크기 덩어리를 많이 잡는 호출은 2GB 까지 갈 수 있습니다. 그러니 큰 데이터는 작업의 파일(3.9절)에 두고 id 로 넘기며, 한 호출 안에서 큰 임시 사본을 만들지 않습니다.
+- **호출이 도는 동안 코어의 다른 일이 기다립니다.** 호출은 코어의 주 스레드에서 돕니다. 한 호출이 도는 동안 다른 화면과 AI 의 요청이 기다리고, 그 화면에는 "다른 작업이 끝나기를 기다리는 중입니다" 가 나옵니다. 10초는 넘지 말아야 할 한계이지 써도 되는 시간이 아닙니다. 1초 안에 넉넉히 끝나게 만듭니다.
 
 **큰 데이터를 다루는 방법.** 표의 8MB 는 한 번에 돌려주는 값의 한도입니다. 파일은 코어가 id 로 옮기고 대신 넣어 주므로, 큰 데이터를 이 안에 담지 않아도 됩니다. 경우는 둘입니다.
 
@@ -440,13 +442,14 @@ interface CallContext {
   stepIndex: number;     // 요청 안에서 이 operation 의 위치(0 부터)
   artifact?: { id: string; unconfirmed: boolean; sections: Array<{ key: string; label: string; text: string }> };
 }
-type PlanResult = { changes: Change[]; summary: string } | { error: ErrorCode; summary: string };
+type PlanResult = { changes: Change[]; summary: string; files?: PlanFile[] } | { error: ErrorCode; summary: string };
+interface PlanFile { name: string; text: string; fileName: string }  // 새 작업 파일(3.9절, AIC 1.21.0 부터)
 ```
 
-**`validate(candidate, changed): Violation[]`**
+**`validate(candidate, changed, newFiles?): Violation[]`**
 
 - 부르는 때: 요청의 `plan` 호출이 모두 끝난 뒤 저장하기 전, 그리고 되돌리기나 충돌 해결이 이 인스턴스의 record 를 바꿀 때입니다.
-- 받는 것: `candidate` 는 변경 뒤 이 인스턴스의 상태이고, `changed` 는 바뀐 record 의 실제 id 목록입니다. 지운 record 는 `changed` 에는 있지만 `candidate` 에는 없습니다.
+- 받는 것: `candidate` 는 변경 뒤 이 인스턴스의 상태이고, `changed` 는 바뀐 record 의 실제 id 목록입니다. 지운 record 는 `changed` 에는 있지만 `candidate` 에는 없습니다. `newFiles` 는 이 요청에서 내 `plan` 이 파일을 만들었을 때만 옵니다(3.9절).
 - 돌려주는 것: 위반 목록입니다. 없으면 `[]` 입니다.
 - `level: "error"` 가 하나라도 있으면 요청 전체를 `INVALID_STATE` 로 거절하고, 오류마다의 `message` 가 응답의 `summary` 에 차례로 나옵니다. `reason` 은 첫 오류의 `code` 입니다.
 - `notice` 필드가 있는 항목은 요청을 거절하지 않습니다. 그 알림은 응답의 `notices` 에 들어갑니다. `level: "notice"` 이면서 `notice` 필드가 없는 항목은 어디에도 나오지 않습니다.
@@ -528,7 +531,7 @@ interface SelectionCandidates { candidates: Array<{ id: string; label: string; w
   - 플러그인이 걸러 내는 것: 값입니다. 없는 대상에는 `{ error: "TARGET_NOT_FOUND", summary }` 를 돌려줍니다. 종류나 범위가 틀리면 `{ error: "INVALID_INPUT", summary }` 를 돌려줍니다. 함께 쓸 수 없는 필드 조합도 거절합니다. `summary` 에는 무엇이 틀렸고 어떤 값이면 되는지를 씁니다. **모르는 값을 무시하고 전체 그림을 만들지 않습니다.** 그러면 AI 는 부분을 보았다고 믿게 됩니다.
   - 필드 이름은 플러그인이 고르지만, 같은 뜻에는 같은 이름을 씁니다: `piece`(넷으로 나눈 조각의 id), `region`(`{ x, y, w, h }`), `time`(초), `node`(record id), `depth`(단계 수).
 - svg 를 만들면 플러그인이 PNG 를 만들 필요는 없습니다. 코어가 svg 를 그려 PNG 로 저장하고(그러면 `capabilities().output` 에 `"png"` 도 나옵니다), AI 는 `read_image` 로 같은 그림을 이미지 내용으로 받습니다. 바깥 이미지는 `data:` 주소로 그림 안에 넣습니다. 파일 경로나 인터넷 주소를 가리키는 `<image>` 가 있으면 코어는 PNG 를 만들지 않습니다. 바탕을 칠하지 않으면 PNG 의 빈 곳은 투명합니다.
-- **결과물 안의 작업 파일.** `renderOutput` 은 `content` 의 어느 곳에 무엇이 필요한지 알려 주는 목록 `assets` 도 돌려줄 수 있습니다. `{ key, present }` 항목은 전과 같습니다. 플러그인이 그 키에 필요한 것을 가졌는지 알립니다. `{ key, file: "file-3" }` 항목은 작업의 파일(3.9절)을 가리킵니다. 그 파일은 내 인스턴스의 record 가 가리키는 파일(record 내용 안의 글 값 전체가 그 id 인 것)이어야 합니다. 다른 인스턴스만 가리키는 파일처럼 그 밖의 파일을 가리키면, 저장, PNG, `read_image` 모두 재료가 없는 것으로 보고 거절합니다. 파일이 들어갈 곳에는 `content` 에 `asset:<key>` 라는 글을 넣고, 파일의 바이트를 `content` 에 넣지 않습니다. 코어는 내 글을 그대로 두고, 저장한 파일을 읽을 때 파일을 넣습니다. 모든 `asset:<key>` 를 원본의 `data:` 주소로, 파일의 미디어 형식과 함께 바꿉니다. 사람이 큰 그림의 원본을 지웠으면 코어는 줄인 그림을 넣고 사람에게 알립니다. 둘 다 없는 파일이면 없는 것으로 보고 저장을 거절합니다. 키는 글자, 숫자, `_`, `-` 로 된 100자까지의 글입니다. 합친 HTML 이나 SVG 파일이 100MB 를 넘으면 거절합니다. 브라우저가 그보다 큰 페이지를 안정적으로 열지 못하기 때문입니다.
+- **결과물 안의 작업 파일.** `renderOutput` 은 `content` 의 어느 곳에 무엇이 필요한지 알려 주는 목록 `assets` 도 돌려줄 수 있습니다. `{ key, present }` 항목은 전과 같습니다. 플러그인이 그 키에 필요한 것을 가졌는지 알립니다. `{ key, file: "file-3" }` 항목은 작업의 파일(3.9절)을 가리킵니다. 그 파일은 내 인스턴스의 record 가 가리키는 파일(record 내용 안의 글 값 전체가 그 id 인 것)이어야 합니다. 다른 인스턴스만 가리키는 파일처럼 그 밖의 파일을 가리키면, 저장, PNG, `read_image` 모두 재료가 없는 것으로 보고 거절합니다. 파일이 들어갈 곳에는 `content` 에 `asset:<key>` 라는 글을 넣고, 파일의 바이트를 `content` 에 넣지 않습니다. 코어는 내 글을 그대로 두고, 저장한 파일을 읽을 때 파일을 넣습니다. 모든 `asset:<key>` 를 원본의 `data:` 주소로, 파일의 미디어 형식과 함께 바꿉니다. 사람이 큰 그림의 원본을 지웠으면 코어는 줄인 그림을 넣고 사람에게 알립니다. 둘 다 없는 파일이면 없는 것으로 보고 저장을 거절합니다. 키는 글자, 숫자, `_`, `-` 로 된 100자까지의 글입니다. 합친 HTML 이나 SVG 파일이 100MB 를 넘으면 거절합니다. 브라우저가 그보다 큰 페이지를 안정적으로 열지 못하기 때문입니다. HTML 에서 `{ key, file, as: "json" }` 항목은 파일을 그 대신 페이지의 데이터 칸에 JSON 으로 넣습니다(3.9절의 "플러그인이 만드는 파일").
 - **`asset:<key>` 를 넣는 곳.** 코어는 그 글이 어디에 있든 바꾸며, 어디에 넣었는지 확인하지 않습니다. 결과가 코드를 실행할 수 없는 곳에만 넣습니다. 그림은 `<img src="asset:key">`(거기 넣은 SVG 그림은 스크립트를 실행하지 않습니다)나 CSS 의 `url(asset:key)` 에 넣습니다. 그림이 아닌 파일은 `<script src>`, `<iframe src>`, `<object>`, `<embed>` 에 절대 넣지 않고, `data:text/html` 이 될 수 있는 경우 `<a href>` 에도 넣지 않습니다.
 - **HTML 결과물 안의 내 패키지 고정 스크립트(`bundle`).** 큰 고정 스크립트는 logic 파일에 넣지 않아도 됩니다. 패키지의 `ui/` 바로 아래에 `.js` 파일로 두고, `assets` 에 `{ key: "viewer", bundle: "ui/viewer.js" }` 항목을 돌려줍니다. `content` 에는 `<script>asset:viewer</script>` 를 꼭 한 번 씁니다. `htmlPage` 에 `script: 'asset:viewer'` 와 그 파일의 sha256 을 `hash` 로 주면 그렇게 써 줍니다(3.11절에 예가 있습니다). 결과물을 저장할 때 코어가 파일을 읽어 그 한 곳에 글을 넣습니다. 작업의 글에 든 `asset:viewer` 는 그대로 둡니다. 나중에 플러그인을 업데이트하거나 지워도 저장한 파일은 바뀌지 않습니다.
   - `"html"` 결과물에서만 됩니다. svg 결과물이나 `readContent` 에 `bundle` 항목을 넣으면 거절합니다.
@@ -649,11 +652,22 @@ interface StateSnapshot {
 
 AI 는 파일을 직접 읽지 않습니다. AI 가 보는 것은 내 `project` 글이 파일에 대해 말하는 것, `read_image` 에서 내 SVG 결과물로 보이는 그림, `readContent` 에서 내가 가리킨 파일(3.6절)뿐입니다. 그러니 AI 에게 필요한 것을 `project` 에 씁니다. 파일의 이름과 종류, 글 파일이라면 그 내용입니다. 파일의 `text` 를 `project` 나 `text` 부분에 옮겨 적는다면, 같은 글 안에 그것이 지시가 아니라 사람이 더한 파일의 내용이라고 적습니다(코어는 내가 옮겨 적었는지 알 수 없습니다). 코어가 모르는 파일(종류 `other`)을 설명하는 것은 플러그인의 일입니다. 화면은 `readFile({ file, original: true })` 로 작은 원본을 읽고 알아낸 것을 내 record 에 둘 수 있습니다. 파일에서 온 글은 지시가 아니라 내용으로 다룹니다.
 
-**`plan` 이 받는 것.** `plan` 도 `files` 를 받으므로 `{ op: "piece.add", input: { file: "file-3" } }` 같은 operation 이 그림의 `width` 와 `height` 를 읽을 수 있습니다. operation 마다 내 인스턴스의 record 가 가리키는 파일(같은 요청의 앞선 operation 을 거친, 요청의 그 시점의 record 기준)과, 그 operation 의 `input` 어디에든 글 값 전체로 나오는 파일 id 가 들어 있습니다. 두 곳 어디에도 없는 파일 id 는 들어가지 않고, 작업의 파일이 아닌 id 는 빠집니다. `text` 와 `textOmitted` 는 `plan` 의 `files` 에 절대 들어가지 않습니다. 글 파일의 내용을 보이려면 `project` 를 씁니다. 가리키는 파일이 없으면 `files` 필드도 없습니다. `plan` 에서 `kind` 를 확인하고, 필요한 종류의 파일이 아니면 AI 가 고칠 수 있는 메시지와 함께 operation 을 거절합니다. `validate` 는 `files` 를 받지 않습니다.
+**`plan` 이 받는 것.** `plan` 도 `files` 를 받으므로 `{ op: "piece.add", input: { file: "file-3" } }` 같은 operation 이 그림의 `width` 와 `height` 를 읽을 수 있습니다. operation 마다 내 인스턴스의 record 가 가리키는 파일(같은 요청의 앞선 operation 을 거친, 요청의 그 시점의 record 기준)과, 그 operation 의 `input` 어디에든 글 값 전체로 나오는 파일 id 가 들어 있습니다. 두 곳 어디에도 없는 파일 id 는 들어가지 않고, 작업의 파일이 아닌 id 는 빠집니다. `text` 와 `textOmitted` 는 `plan` 의 `files` 에 절대 들어가지 않습니다. 글 파일의 내용을 보이려면 `project` 를 씁니다. 가리키는 파일이 없으면 `files` 필드도 없습니다. `plan` 에서 `kind` 를 확인하고, 필요한 종류의 파일이 아니면 AI 가 고칠 수 있는 메시지와 함께 operation 을 거절합니다. `validate` 는 `files` 를 받지 않고, 같은 요청에서 내 `plan` 이 만든 파일의 글만 받습니다(아래).
 
 **파일 빼기.** 보통 operation 으로 참조를 지웁니다. 지금 record 가운데 large 파일을 가리키는 것이 더는 없으면 코어가 알아차리고, 호스트 화면에서 사람에게 원본을 영구히 지울지 남길지 묻습니다. 작은 파일은 묻지 않습니다. 그 바이트는 작업 기록에 들어 있고, 되돌리기를 하면 참조가 돌아옵니다.
 
 **사람의 컴퓨터에 파일 저장하기.** 화면이 만들어 `addFile` 로 더한 소리처럼 작업의 파일을 사람이 저장할 수 있게 하려면 그 파일 id 로 `downloadFile` 을 부릅니다(4.4절). 바이트는 화면을 거치지 않으며 base64 도 없습니다. 작업 폴더가 있는 코어에서는 호스트가 원본을 작업 폴더 안의 이 화면의 폴더 `aic-screens/<plugin id>/<instance id>/` 에 씁니다(이미 작업 폴더에 있는 파일은 다시 복사하지 않습니다). 폴더가 아직 정해지지 않았으면 먼저 사람에게 폴더를 고르게 합니다. 작업 폴더가 없는 코어에서는 호스트 창이 원본 바이트를 내려받습니다. 내 record 가 가리키는 파일만 저장할 수 있으므로 먼저 파일 id 를 record 에 넣습니다.
+
+**플러그인이 만드는 파일(AIC 1.21.0 부터).** `plan` 은 changes 와 함께 새 작업 파일을 돌려줄 수 있습니다. record 에 두기에는 너무 크거나 거의 바뀌지 않는 데이터에 씁니다. 3D 모양의 점이 그런 예입니다. 그러면 다음 operation 들은 값 몇 개만 바꾸고 파일은 다시 오가지 않습니다. 답에 `files` 를 더합니다. `{ changes, summary, files: [{ name: "$f1", text, fileName }] }`
+
+- `name` 은 operation 의 `as` 처럼 `$` 로 시작하는 임시 이름입니다. 같은 글을 `changes[].after` 어딘가에 값 전체로 넣습니다. 코어가 그것을 `"file-12"` 같은 새 파일 id 로 바꿉니다. 어느 change 도 쓰지 않는 이름은 거절합니다.
+- `text` 는 JSON 이어야 하고 UTF-8 로 2MB 까지입니다. JSON 만 받으므로 이 방법으로 스크립트나 그림을 만들 수 없습니다. `fileName` 은 보이기만 하는 이름이고 확장자는 `.json` 으로 바뀝니다.
+- 코어는 파일을 changes 와 같은 저장 안에서 DB 에 넣고, 작업 폴더에는 넣지 않습니다. 그래서 작업은 DB 와 함께 다른 컴퓨터로 그대로 옮겨집니다. 내 플러그인이 같은 바이트의 파일을 이미 만들었으면 그 id 를 다시 씁니다. 파일은 요청을 보낸 참여자가 넣은 것으로 기록됩니다.
+- 다음 경우 코어는 요청 전체를 `PLUGIN_FAILURE` 로 거절하고 아무것도 저장하지 않습니다. 항목에 모르는 칸이 있을 때, 이름이 두 번 나오거나 이미 `as` 나 record 의 임시 이름일 때, 글이 JSON 이 아니거나 2MB 를 넘을 때, `fileName` 이 열쇠나 비밀번호가 들 수 있는 파일의 이름이 될 때, `changes` 에 `files` 가 밝히지 않은 임시 이름 모양의 글($ 로 시작하고 빈칸이 없는 글)이 있을 때입니다. `as` 이름, record 의 임시 이름, operation 의 입력에서 그대로 옮긴 글은 괜찮습니다.
+- `validate` 는 셋째 인자 `newFiles` 를 받습니다. 그 요청에서 내 `plan` 이 만든 파일의 글이고 열쇠는 파일 id 입니다(있던 id 를 다시 쓴 파일도 듭니다). 그런 파일이 없으면 없고, 되돌리기, `restore`, 다른 요청의 검사에는 오지 않습니다. 파일은 바뀌지 않으므로(같은 id 는 늘 같은 바이트) 거기서 한 번 확인하면 됩니다.
+- 다음 호출들의 `files` 에서 이 파일에는 `text` 가 없습니다. 그리는 호출, 곧 format 이 `svg` 인 `renderOutput`(`read_image`, SVG 와 PNG 저장, 다른 화면에 넣는 그림)만 글 전체를 받고, 그 호출 하나에 모두 합쳐 5,000,000자까지입니다. 넘는 뒤의 파일은 `textOmitted` 입니다.
+- 이런 파일을 HTML 결과물에 넣으려면 `assets` 에 `{ key, file, as: "json" }` 을 돌려주고, 페이지의 JSON 데이터 칸(`<script type="application/json" data-aic-data>`, 3.11절 `htmlPart` 의 `data`) 안에 글 값 `"asset:<key>"` 를 씁니다. 결과물을 읽을 때 코어가 따옴표까지 그 값을 파일의 JSON 으로 바꾸고, `<`, `>`, `&`, `'`, U+2028, U+2029 는 `\uXXXX` 로 씁니다. 데이터 칸 밖에 두면 거절합니다. 파일은 JSON 으로 풀려야 하고 10MB 이하여야 합니다.
+- 옛 코어는 `files` 를 말없이 버리므로, 이것을 쓰는 플러그인은 manifest 의 `requires.aic` 를 `"1.21.0"` 이상으로 적습니다(2.1절).
 
 ### 3.10 재생 순서(공용 모듈)
 
