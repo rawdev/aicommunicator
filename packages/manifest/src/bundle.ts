@@ -7,7 +7,7 @@ import { iconProblem } from './icon.ts';
 import { checkMessageTable } from './messages.ts';
 import { parseManual, parseSample } from './sample.ts';
 
-/** 묶음 파일의 크기 한도와 풀린 파일 크기 합의 한도(036 12절 3번). 처음 5MB 였고 rawdev 가 2026-12-16 20MB 로 올렸다. AIC 1.23.0 까지는 5MB 를 넘는 묶음을 받지 못한다. */
+/** 묶음 파일의 크기 한도와 풀린 파일 크기 합의 한도(036 12절 3번). 처음 5MB 였고 rawdev 가 2026-12-16 20MB 로 올렸다. AIC 1.24.0 부터 20MB 이고, 1.23.0 까지는 5MB 를 넘는 묶음을 받지 못한다. */
 export const BUNDLE_MAX_BYTES = 20 * 1024 * 1024;
 /** 묶음 안 파일 수의 한도. */
 export const BUNDLE_MAX_FILES = 200;

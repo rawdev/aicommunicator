@@ -1635,7 +1635,7 @@ aic plugin publish yourname-checklist
 | Rule | Value |
 | --- | --- |
 | Format | tar compressed with gzip (`.tgz`). The file name is `<id>-<version>.tgz` |
-| Size | Package file up to 20MB, and the total size of the unpacked files also up to 20MB. AIC 1.23.0 and older accept only up to 5MB, so a plugin over 5MB sets `requires.aic` to a version higher than 1.23.0 |
+| Size | Package file up to 20MB, and the total size of the unpacked files also up to 20MB. AIC 1.23.0 and older accept only up to 5MB, so a plugin over 5MB sets `requires.aic` to `"1.24.0"` or later |
 | Number of files | Up to 200 |
 | Files that can go in | `manifest.json`, the manifest's `logic` file, files directly under `ui/` (including the icon), `LICENSE`, `README.md`, and the files the manifest's `manual`, `samples` and `requires.external[].connect.messages` point to |
 | Message tables | The file `connect.messages` points to must exist and pass the message table rules (`aic-link-messages/1`, up to 64KB) |
@@ -1663,7 +1663,7 @@ aic plugin publish yourname-checklist
 - [ ] `title`, `license` and `about` are present, and `examples` are written as what a person would actually say. `title`, `about` and `examples` are in English.
 - [ ] The manual, the sample names and descriptions, the AI guidance text, and the screen text are in English (section 3.7, "Write all guidance text in English").
 - [ ] `requires` matches the actual runtime environment.
-- [ ] If your plugin uses something only newer AICs have (for example `bundle`), `requires.aic` names the lowest AIC version it needs.
+- [ ] If your plugin uses something only newer AICs have (for example `bundle`), `requires.aic` names the lowest AIC version it needs. If the package is over 5MB, it is `"1.24.0"` or later (section 8.3).
 - [ ] Each `requires.external[].ai` pins the server's version in `args`, has no key or other secret, and lists the tools the AI really gets. The README says how to give a key if the server needs one, and "Supported features" names the chat apps you tested it with.
 - [ ] `ui` is `"ui/index.html"`.
 - [ ] `icon` is `"ui/icon.svg"`, the icon shows what this screen is even when small, and it is visible on both light and dark screens.

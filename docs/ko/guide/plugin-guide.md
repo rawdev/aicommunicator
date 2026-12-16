@@ -1637,7 +1637,7 @@ aic plugin publish yourname-checklist
 | 규칙 | 값 |
 | --- | --- |
 | 형식 | gzip 으로 압축한 tar(`.tgz`). 파일 이름은 `<id>-<version>.tgz` 입니다 |
-| 크기 | 패키지 파일 20MB 까지, 풀어 놓은 파일들의 크기 합계도 20MB 까지. AIC 1.23.0 과 그 앞의 버전은 5MB 까지만 받으므로, 5MB 를 넘는 플러그인은 `requires.aic` 에 1.23.0 보다 높은 버전을 적습니다 |
+| 크기 | 패키지 파일 20MB 까지, 풀어 놓은 파일들의 크기 합계도 20MB 까지. AIC 1.23.0 과 그 앞의 버전은 5MB 까지만 받으므로, 5MB 를 넘는 플러그인은 `requires.aic` 에 `"1.24.0"` 이상을 적습니다 |
 | 파일 수 | 200개까지 |
 | 들어갈 수 있는 파일 | `manifest.json`, manifest 의 `logic` 파일, `ui/` 바로 아래의 파일(아이콘 포함), `LICENSE`, `README.md`, 그리고 manifest 의 `manual`, `samples`, `requires.external[].connect.messages` 가 가리키는 파일 |
 | 메시지 표 | `connect.messages` 가 가리키는 파일이 있어야 하고 메시지 표 규칙(`aic-link-messages/1`, 64KB 까지)을 통과해야 합니다 |
@@ -1665,7 +1665,7 @@ aic plugin publish yourname-checklist
 - [ ] `title`, `license`, `about` 이 있고, `examples` 는 사람이 실제로 할 말로 썼습니다. `title`, `about`, `examples` 는 영어입니다.
 - [ ] 설명서, 샘플의 이름과 설명, AI 안내 글, 화면 글이 영어입니다(3.7절, "안내 글은 모두 영어로 씁니다").
 - [ ] `requires` 가 실제 실행 환경과 맞습니다.
-- [ ] 새 AIC 에만 있는 것(예를 들어 `bundle`)을 쓴다면 `requires.aic` 에 필요한 가장 낮은 AIC 버전을 적었습니다.
+- [ ] 새 AIC 에만 있는 것(예를 들어 `bundle`)을 쓴다면 `requires.aic` 에 필요한 가장 낮은 AIC 버전을 적었습니다. 패키지가 5MB 를 넘으면 `"1.24.0"` 이상입니다(8.3절).
 - [ ] `requires.external[].ai` 마다 `args` 에 서버의 버전을 고정했고, 키나 다른 비밀 값이 없으며, AI 가 실제로 받는 도구를 적었습니다. 서버에 키가 필요하면 README 가 키를 주는 방법을 적고, "Supported features" 가 시험한 AI 앱을 적습니다.
 - [ ] `ui` 가 `"ui/index.html"` 입니다.
 - [ ] `icon` 이 `"ui/icon.svg"` 이고, 아이콘이 작게 보여도 이 화면이 무엇인지 보이며, 밝은 화면과 어두운 화면 모두에서 보입니다.
