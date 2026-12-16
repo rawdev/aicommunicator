@@ -25,7 +25,7 @@ const MB = 1024 * 1024;
 /** 파일의 글에 치환 글자와 작업 파일의 키가 아닌 asset: 이 들어도 그대로 들어간다. */
 const VIEWER = "(function () {\n  // $& $1 $` $' $$ asset:viewer 한글\n  document.documentElement.setAttribute('data-ran', 'one');\n})();\n";
 const VIEWER_TWO = "(function () {\n  document.documentElement.setAttribute('data-ran-two', 'two');\n})();\n";
-/** 묶은 플러그인의 한도(5MB) 가까운 스크립트. 3D 엔진을 담은 것 흉내다. */
+/** 옛 패키지 한도(5MB) 가까운 스크립트. 3D 엔진을 담은 것 흉내다. */
 const BIG_VIEWER = `${VIEWER}/* ${'v'.repeat(5 * MB - 4096)} */\n`;
 
 let dir: string;

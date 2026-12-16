@@ -1635,7 +1635,7 @@ aic plugin publish yourname-checklist
 | Rule | Value |
 | --- | --- |
 | Format | tar compressed with gzip (`.tgz`). The file name is `<id>-<version>.tgz` |
-| Size | Package file up to 5MB, and the total size of the unpacked files also up to 5MB |
+| Size | Package file up to 20MB, and the total size of the unpacked files also up to 20MB. AIC 1.23.0 and older accept only up to 5MB, so a plugin over 5MB sets `requires.aic` to a version higher than 1.23.0 |
 | Number of files | Up to 200 |
 | Files that can go in | `manifest.json`, the manifest's `logic` file, files directly under `ui/` (including the icon), `LICENSE`, `README.md`, and the files the manifest's `manual`, `samples` and `requires.external[].connect.messages` point to |
 | Message tables | The file `connect.messages` points to must exist and pass the message table rules (`aic-link-messages/1`, up to 64KB) |

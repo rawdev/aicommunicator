@@ -30,7 +30,7 @@ try {
 | `checkManifest(manifest)` | The manifest check the core uses. Returns the reason as text when something is wrong, and `null` when it is fine |
 | `checkForRegistry(manifest)` | On top of `checkManifest`, checks the fields needed to upload to the site (`protocol`, `license`, `title`, `about`) |
 | `checkBundleForRegistry(bundle)` | Checks `checkForRegistry` and the `LICENSE` file. Returns `{ code, message }` (code is `bad_manifest` or `bad_bundle`) when there is a problem, and `null` when there is none |
-| `readBundle(buffer)` | Unpacks a `.tgz`, checks the rules (allowed files, 5MB, 200 files, paths outside the package, links, manual and samples), and returns `{ manifest, files, sha256, size }`. Throws `BundleError` when something is wrong |
+| `readBundle(buffer)` | Unpacks a `.tgz`, checks the rules (allowed files, 20MB, 200 files, paths outside the package, links, manual and samples), and returns `{ manifest, files, sha256, size }`. Throws `BundleError` when something is wrong |
 | `BundleError` | `code` is one of `too_large`, `bad_bundle`, `bad_manifest` |
 | `packBundle(files)` | Makes a `.tgz` from a list of files. The same input gives the same bytes |
 | `compareVersions(a, b)` | semver order. -1, 0, 1 |

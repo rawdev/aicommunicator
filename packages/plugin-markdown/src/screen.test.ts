@@ -20,7 +20,7 @@ test('묶은 화면: ui/index.html 과 라이선스 글은 지금 소스로 만�
   assert.equal(fs.readFileSync(path.join(mdDir, 'ui/THIRD_PARTY_LICENSES.txt'), 'utf8'), built.licenses);
   for (const want of ['Mermaid 12.4.1', 'KaTeX 0.19.1', 'markdown-it 15.1.0', 'MIT License', 'THIRD_PARTY_LICENSES.txt']) assert.ok(page.slice(0, 600).includes(want), want);
   for (const want of ['mermaid', 'katex', 'markdown-it', 'DOMPurify', 'linkify-it', 'mdurl', 'uc.micro', 'punycode', 'entities']) assert.ok(built.licenses.includes(want), want);
-  // 5MB 의 묶음 한도 안이다
+  // AIC 1.23.0 까지의 묶음 한도 5MB 안이다. 그래야 옛 AIC 도 사이트에서 받는다
   assert.ok(Buffer.byteLength(page) < 4.5 * 1024 * 1024, `${Buffer.byteLength(page)} bytes`);
 });
 

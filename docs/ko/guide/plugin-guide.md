@@ -1637,7 +1637,7 @@ aic plugin publish yourname-checklist
 | 규칙 | 값 |
 | --- | --- |
 | 형식 | gzip 으로 압축한 tar(`.tgz`). 파일 이름은 `<id>-<version>.tgz` 입니다 |
-| 크기 | 패키지 파일 5MB 까지, 풀어 놓은 파일들의 크기 합계도 5MB 까지 |
+| 크기 | 패키지 파일 20MB 까지, 풀어 놓은 파일들의 크기 합계도 20MB 까지. AIC 1.23.0 과 그 앞의 버전은 5MB 까지만 받으므로, 5MB 를 넘는 플러그인은 `requires.aic` 에 1.23.0 보다 높은 버전을 적습니다 |
 | 파일 수 | 200개까지 |
 | 들어갈 수 있는 파일 | `manifest.json`, manifest 의 `logic` 파일, `ui/` 바로 아래의 파일(아이콘 포함), `LICENSE`, `README.md`, 그리고 manifest 의 `manual`, `samples`, `requires.external[].connect.messages` 가 가리키는 파일 |
 | 메시지 표 | `connect.messages` 가 가리키는 파일이 있어야 하고 메시지 표 규칙(`aic-link-messages/1`, 64KB 까지)을 통과해야 합니다 |

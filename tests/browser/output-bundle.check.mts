@@ -2,7 +2,7 @@
 // (rawdev 2026-12-15, memos-and-files.md 8절 11번). npm test 에는 넣지 않는다.
 //   node --import tsx tests/browser/output-bundle.check.mts
 // 코어는 이 프로세스 안에서 메모리 안의 SQLite 로 켠다(4320 서버와 data/ 는 쓰지 않는다. 포트는 AIC_PORT, 기본 4486, 브라우저 조종은 그 다음 번호).
-// 플러그인은 tests/fixtures/bundle-fixture.ts 다. 스크립트 하나는 묶은 플러그인의 한도(5MB) 가까이 크다. 사람의 키로 저장하고 내려받아 file:// 로 연다.
+// 플러그인은 tests/fixtures/bundle-fixture.ts 다. 스크립트 하나는 옛 패키지 한도(5MB) 가까이 크다. 사람의 키로 저장하고 내려받아 file:// 로 연다.
 // 끝의 둘은 견주기다. sha256 이 다른 파일과 CR 줄 끝의 파일은 브라우저가 실행하지 않는다. 코어가 저장할 때 둘을 거절하는 까닭이다(bundled.ts).
 // Edge 나 Chrome 이 필요하다. 다른 곳에 있으면 AIC_BROWSER 에 경로를 적는다.
 import assert from 'node:assert/strict';
