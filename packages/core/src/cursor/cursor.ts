@@ -690,6 +690,22 @@ export class Cursors {
     return out;
   }
 
+  /**
+   * 코어를 켠 뒤 이 작업에 요청을 보낸 그 참여자의 MCP 세션(쉬는 대화와 쥔 대화 포함). 원격 참여자를 작업의 목록에서 뺐을 때 서버가 그 세션을
+   * 닫는다(cursor.md 13절 10번). 처음 본 차례다.
+   */
+  sessionsOf(documentId: string, participant: ParticipantId): string[] {
+    const e = this.docs.get(documentId);
+    if (!e) return [];
+    const out = new Set<string>();
+    for (const key of e.seen.keys()) {
+      const k = splitKey(key);
+      if (k.participant === participant && k.session !== null) out.add(k.session);
+    }
+    if (e.holder?.kind === 'ai' && e.holder.participant === participant && e.holder.session !== null) out.add(e.holder.session);
+    return [...out];
+  }
+
   /** 커서를 쥔 쪽. 빈 상태면 null 이다. */
   holderOf(documentId: string): HolderInfo | null {
     const e = this.docs.get(documentId);
@@ -802,10 +818,12 @@ export class Cursors {
    * 참여자를 뺐다(032 47절 4번, 키를 모두 거둠). 그 참여자의 대화 기록과 요청을 지운다. 다음 요청부터 키가 거절되므로 다시 쓸 일이 없다. 그
    * 참여자가 AI 면 쥔 커서를 곧바로 빈 상태로 돌린다(세션이 닫힌 것과 같다). 사람이면 화면이 모두 닫힌 것과 같이 graceMs 뒤에 빈 상태가 된다
    * (draft_participant_cursor.md 3.5절). 거둔 키로는 화면을 다시 열지 못하므로 그대로 풀린다.
+   * only 를 주면 그 작업에서만 한다. 원격 참여자를 작업의 목록에서 뺐을 때다(cursor.md 13절 10번). 목록에 없으면 그 작업의 화면을 다시 열지 못한다.
    */
-  dropParticipant(participant: ParticipantId): void {
+  dropParticipant(participant: ParticipantId, only?: string): void {
     const head = `${participant}\n`;
     for (const [documentId, e] of this.docs) {
+      if (only !== undefined && documentId !== only) continue;
       this.screened.get(documentId)?.delete(participant);
       this.forget(documentId, e, (key) => key.startsWith(head), (h) => h.kind === 'ai' && h.participant === participant);
       if (e.holder?.kind === 'human' && e.holder.participant === participant) this.screensClosed(documentId, participant);

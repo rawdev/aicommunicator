@@ -36,6 +36,7 @@ import {
   participant,
   participants,
   keyedParticipants,
+  workAccessRows,
   revokeKey,
   revokeKeysOf,
   screenPlugins,
@@ -646,6 +647,10 @@ class MssqlStorage implements Storage {
 
   keyedParticipants(): Promise<string[]> {
     return this.read((c) => keyedParticipants(c));
+  }
+
+  workAccessRows(): Promise<Array<{ document: string; participant: string }>> {
+    return this.read((c) => workAccessRows(c));
   }
 
   storagePlugins(): Promise<StoragePluginRow[]> {

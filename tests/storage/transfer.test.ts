@@ -283,8 +283,9 @@ describe('작업 하나 내보내기(032 35절)', () => {
       let withRows = 0;
       for (const t of await storage.tables()) {
         if (!t.columns.includes('document')) continue;
-        // 작업 폴더의 경로는 그 컴퓨터의 것이라 어떤 내보내기에도 넣지 않는다(work-folder.md 4절 4번)
-        if (t.name === 'work_folders') {
+        // 작업 폴더의 경로는 그 컴퓨터의 것이라 어떤 내보내기에도 넣지 않는다(work-folder.md 4절 4번). 작업마다 들어올 수 있는 원격 참여자도
+        // 그 코어의 remote-<n> 이라 넣지 않는다(cursor.md 13절 10번)
+        if (t.name === 'work_folders' || t.name === 'work_access') {
           assert.equal(n(db, `SELECT count(*) AS n FROM ${t.name}`), 0);
           assert.equal(result.rows[t.name], undefined);
           continue;

@@ -8,6 +8,7 @@ import type { Activity } from '../activity/activity.ts';
 import { Tips } from '../activity/tips.ts';
 import { ConceptScreens, PICK_LABEL, READ_CONTENT_LIMITS, READ_IMAGE_SIDE } from '../concept/concept.ts';
 import { LOCAL_ONLY, LOCAL_ONLY_TEXT, onThisComputer, withoutFolderPath } from '../auth/participants.ts';
+import { listedParticipant } from '../auth/work-access.ts';
 import { appName, type RequestConnection } from '../cursor/cursor.ts';
 import { AicError, type Engine, type RequestContext } from '../engine/engine.ts';
 import { Exchanges } from '../exchange/exchange.ts';
@@ -742,11 +743,20 @@ export function buildMcpServer(
     return notes.length ? { notes } : {};
   };
 
+  /** 작업 목록에서 이 연결의 참여자가 들어올 수 있는 작업만 남긴다(cursor.md 13절 10번). 기본 참여자는 그대로다. */
+  const enterableDocs = async <T extends { id: string }>(docs: T[]): Promise<T[]> => {
+    if (!listedParticipant(participant)) return docs;
+    const out: T[] = [];
+    for (const d of docs) if (await engine.mayEnter(d.id, participant)) out.push(d);
+    return out;
+  };
+
   /** 모든 작업 도구가 부른다. 그래서 활동도 여기서 적는다. 활동은 보이기만 하므로 적지 못해도 도구는 그대로 돈다. */
   const ctx = async (document: string | undefined, call: { tool: string; doing?: string; done?: boolean }): Promise<RequestContext> => {
     let documentId = document;
     if (!documentId) {
-      const docs = await engine.storage.listDocuments();
+      // 원격 참여자는 들어올 수 있는 작업 가운데서 고른다(cursor.md 13절 10번)
+      const docs = await enterableDocs(await engine.storage.listDocuments());
       if (docs.length !== 1) throw new AicError('INVALID_INPUT', docs.length === 0 ? 'There are no works. Create one with create_document' : 'There are several works. Write document');
       documentId = docs[0].id;
     }
@@ -760,10 +770,10 @@ export function buildMcpServer(
     if (usageCall) usageCall.documentId = documentId;
     const conn = connection();
     const ai = await aiCaller();
-    // 휴지통의 작업이면 거절한다(trash/trash.ts). AI 는 휴지통으로 옮기기, 되살리기, 영구 삭제를 하지 못하고 사람에게 묻는다(ai-tools.md 의 없는 도구)
-    await engine.refuseTrashed(documentId);
-    // 원격 참여자가 이 작업에 처음 요청하면 공통의 끝에서 갈래를 만든다(032 47절 8번 가). 기본 참여자는 아무것도 하지 않는다
-    await engine.joinWork(documentId, participant);
+    // 작업의 문(engine.enterWork). 목록에 없는 원격 참여자는 갈래가 있어도 거절한다(cursor.md 13절 10번). 휴지통의 작업이면 거절한다(trash/trash.ts).
+    // AI 는 휴지통으로 옮기기, 되살리기, 영구 삭제를 하지 못하고 사람에게 묻는다(ai-tools.md 의 없는 도구). 원격 참여자가 이 작업에 처음 요청하면
+    // 공통의 끝에서 갈래를 만든다(032 47절 8번 가). 기본 참여자는 목록을 읽지 않는다
+    await engine.enterWork(documentId, participant);
     // 이 AI 대화가 이 작업에 요청을 보냈다. 커서를 쥔 대화면 쉬는 시간을 다시 잰다(032 33절 5번). 사람이 가져가면 다시 읽어야 쓴다(12번).
     // 적은 doing 은 붙어 있는 참여자 표시에 그 대화의 한 줄로 보인다(47절)
     if (ai) engine.cursors.touch(documentId, participant, conn, call.doing);
@@ -792,10 +802,11 @@ export function buildMcpServer(
         const documents = [];
         // 휴지통의 작업은 목록에 없다. 같은 DB 를 쓰는 다른 컴퓨터가 옮겼을 수 있으므로 메모리의 휴지통을 잊고 다음 요청에서 다시 읽는다(trash/marks.ts)
         engine.trashMarks.forget();
-        for (const d of await engine.storage.listDocuments()) {
+        // 원격 참여자에게는 들어올 수 있는 작업만 싣는다(cursor.md 13절 10번)
+        for (const d of await enterableDocs(await engine.storage.listDocuments())) {
           const at = { documentId: d.id, participant };
-          // 원격 참여자는 처음 보는 작업에 갈래가 없다(032 47절 8번 가)
-          await engine.joinWork(d.id, participant);
+          // 원격 참여자는 처음 보는 작업에 갈래가 없다(032 47절 8번 가). 읽는 사이 목록에서 빠졌으면 싣지 않는다
+          if (!(await engine.joinWork(d.id, participant).then(() => true, () => false))) continue;
           // 목록에는 화면 이름만 쓰므로 화면 사용법은 만들지 않는다.
           const description = await reads.describeDocument(at, { guides: false });
           documents.push({ ...d, storage: d.storage ?? starts.places.main.name, plugin: description.id, screen: description.title, ...(await reads.readLastChange(at)) });

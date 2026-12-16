@@ -48,6 +48,7 @@ for (const target of targets) {
     let humanKey: string;
     let aiKey: string;
     let remoteKey: string;
+    let remoteId: string;
     let client: Client;
     const logs: string[] = [];
     before(async () => {
@@ -63,6 +64,7 @@ for (const target of targets) {
       const remote = await api('/api/participants', { kind: 'human', name: 'Pia' });
       assert.equal(remote.ok, true, JSON.stringify(remote));
       remoteKey = remote.key;
+      remoteId = remote.participant.id;
       client = new Client({ name: 'trash-ai', version: '1.0' });
       await client.connect(new StreamableHTTPClientTransport(new URL(`${server.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${aiKey}` } } }));
     });
@@ -343,11 +345,14 @@ for (const target of targets) {
     test('다른 코어가 영구 삭제한 작업은 이 코어가 아직 몰라도 없는 작업으로 거절되고 빈 작업에 갈래를 넣지 않는다. 작업 목록을 읽은 뒤부터 purged 다', async () => {
       const doc = await work('다른 코어가 지울 작업');
       assert.equal((await api(`/api/documents/${doc}/memos`)).ok !== false, true);
+      // 원격 참여자를 이 작업에 켜 둔다(cursor.md 13절 10번). 갈래는 아직 없다
+      assert.equal((await api(`/api/documents/${doc}/participants`, { participant: remoteId, allowed: true })).ok, true);
       // 다른 코어의 흉내: 이 코어를 거치지 않고 저장소에서 영구 삭제한다
       await storage.transaction(doc, (tx) => tx.setDocumentDeleted('2026-12-11T00:00:00.000Z'));
       await storage.transaction(doc, (tx) => tx.purgeDocument('2026-12-11T00:00:01.000Z'));
+      // 작업의 목록도 작업과 함께 지워졌으므로 원격 참여자는 목록에 없다는 거절을 받는다. 없는 작업인지는 알리지 않는다
       const stale = await api(`/api/documents/${doc}/memos`, undefined, remoteKey);
-      assert.deepEqual([stale.ok, stale.error], [false, 'TARGET_NOT_FOUND'], JSON.stringify(stale));
+      assert.deepEqual([stale.ok, stale.error, stale.reason], [false, 'PERMISSION_DENIED', 'not_on_work_list'], JSON.stringify(stale));
       const branches = await storage.appendTables((s) => s.select('branches', ['document'], { column: 'document', values: [doc] }));
       assert.deepEqual(branches, [], '원격 참여자의 갈래를 빈 작업에 넣지 않는다');
       await homeIds();

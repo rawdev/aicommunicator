@@ -727,6 +727,8 @@ test('중개기 결과의 쓰기(relay.md 2절 12번, rawdev 2026-12-09): 그 �
     const people = new Participants(t.storage, new Auth(t.storage));
     await people.load();
     const mina = (await people.add('human', 'Mina')).participant.id;
+    // 원격 참여자는 작업마다 켠 뒤에 들어온다(cursor.md 13절 10번)
+    await t.engine.workAccess.set(t.documentId, mina, true);
     await t.engine.joinWork(t.documentId, mina);
     const minaCtx = { documentId: t.documentId, participant: mina };
     const cursor = () => t.engine.cursors.view(t.documentId);

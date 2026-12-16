@@ -95,6 +95,11 @@ const write = async (doc: string, key: string, name: string) => {
   return (await api(`/api/documents/${doc}/operations`, { requestId: `pt-${(rid += 1)}`, base: latest, steps: [{ op: 'node.add', input: { name, kind: '인물' } }] }, key)).body;
 };
 const cursorOf = async (doc: string, key = humanKey) => (await api(`/api/documents/${doc}/instances`, undefined, key)).body.cursor;
+/** 원격 참여자를 그 작업에 들인다(cursor.md 13절 10번). 이 컴퓨터의 사람이 작업 위의 [참여자] 에서 켜는 것과 같다. */
+const allow = async (doc: string, participant: string) => {
+  const r = await api(`/api/documents/${doc}/participants`, { participant, allowed: true });
+  assert.equal(r.body.ok, true, JSON.stringify(r.body));
+};
 
 /** Host 머리를 직접 정해 보낸다. fetch 는 Host 를 바꾸지 못한다. */
 function rawGet(p: string, headers: Record<string, string>): Promise<number> {
@@ -132,16 +137,17 @@ test('참여자 화면: 목록, 더하기, 새 키, 빼기. 키는 낼 때 한 �
   assert.equal((await api(`/api/participants/${HUMAN_ID}/remove`, {})).body.error, 'INVALID_INPUT');
   assert.equal((await api('/api/participants/remote-99/key', {})).body.error, 'TARGET_NOT_FOUND');
 
-  // 원격 사람의 키로 작업을 읽는다. 처음 요청한 작업에 갈래가 생긴다
+  // 원격 사람의 키로 작업을 읽는다. 작업마다 켠 뒤에 들어오고, 처음 요청한 작업에 갈래가 생긴다(cursor.md 13절 10번)
   const doc = await newWork('참여자');
-  assert.equal((await api(`/api/documents/${doc}/instances`, undefined, key)).status, 200);
+  await allow(doc, 'remote-1');
+  assert.equal((await api(`/api/documents/${doc}/instances`, undefined, key)).body.ok, true);
   // 새 키: 옛 키는 곧바로 거절되고, 옛 키로 연 화면의 연결은 끊긴다
   const screen = await listen(doc, key);
   const renewed = await api('/api/participants/remote-1/key', {});
   assert.equal(renewed.body.ok, true);
   assert.notEqual(renewed.body.key, key);
   assert.equal((await api(`/api/documents/${doc}/instances`, undefined, key)).status, 401);
-  assert.equal((await api(`/api/documents/${doc}/instances`, undefined, renewed.body.key)).status, 200);
+  assert.equal((await api(`/api/documents/${doc}/instances`, undefined, renewed.body.key)).body.ok, true);
   await until(() => screen.state.ended, '옛 키로 연 연결이 끊긴다');
   // 빼기: 키를 모두 거두고 줄은 남긴다. 번호는 다시 쓰지 않는다
   assert.equal((await api('/api/participants/remote-1/remove', {})).body.participant.active, false);
@@ -155,6 +161,7 @@ test('원격 사람: [Edit] 으로 쥐면 다른 사람의 쓰기와 [Force take
   const mina = await api('/api/participants', { kind: 'human', name: 'Mina' });
   const minaKey = mina.body.key as string;
   const minaId = mina.body.participant.id as string;
+  await allow(doc, minaId);
   const hers = await listen(doc, minaKey);
   await until(async () => (await api(`/api/documents/${doc}/instances`)).body.presence.length === 2, '두 사람이 붙어 있다');
   const presence = (await api(`/api/documents/${doc}/instances`)).body.presence;
@@ -211,6 +218,8 @@ test('원격 AI: MCP 로 붙어 빈 커서를 쥔다. 사람의 [Edit] 은 요�
   const helperId = helper.body.participant.id as string;
   const pia = await api('/api/participants', { kind: 'human', name: 'Pia' });
   const piaKey = pia.body.key as string;
+  await allow(doc, helperId);
+  await allow(doc, pia.body.participant.id);
   const transport = new StreamableHTTPClientTransport(new URL(`${server.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${helper.body.key}` } } });
   const ai = new Client({ name: 'remote-app', version: '1.0' });
   await ai.connect(transport);

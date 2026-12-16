@@ -145,6 +145,8 @@ test('aic bridge 가 알린 Codex 대화 번호(x-aic-codex-thread)로 같은 �
     // 다른 컴퓨터의 연결(원격 참여자)이 보낸 머리글은 믿지 않는다. 같은 번호를 보내도 세션마다 따로인 대화다
     const helper = await c.api('/api/participants', { kind: 'ai', name: 'Helper' });
     assert.ok(helper.key, JSON.stringify(helper));
+    // 원격 참여자는 작업마다 켠 뒤에 들어온다(cursor.md 13절 10번)
+    assert.equal((await c.api(`/api/documents/${doc}/participants`, { participant: helper.participant.id, allowed: true })).ok, true);
     const ra = await c.connect('codex-mcp-client', { [HEADER]: T }, helper.key);
     const rb = await c.connect('codex-mcp-client', { [HEADER]: T }, helper.key);
     await ra.call('read_concept', { document: doc });

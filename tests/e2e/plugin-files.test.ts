@@ -364,8 +364,8 @@ test('마이그레이션 16: 옛 SQLite 저장소(15 까지)를 열면 files.plu
   db.close();
   const reopened = await openStorage(`sqlite:${dbFile}`);
   try {
-    assert.equal(SCHEMA_VERSION, 16);
-    assert.equal(await reopened.schemaVersion(), 16);
+    assert.equal(SCHEMA_VERSION, 17);
+    assert.equal(await reopened.schemaVersion(), 17);
     assert.ok((await reopened.tables()).find((t) => t.name === 'files')!.columns.includes('plugin'));
     assert.deepEqual((await reopened.transaction(doc, (tx) => tx.workFiles())).map((f) => [f.id, f.plugin]), [['file-1', null]]);
   } finally {

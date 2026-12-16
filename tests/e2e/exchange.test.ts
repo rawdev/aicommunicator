@@ -81,6 +81,8 @@ before(async () => {
   });
   assert.equal(r.ok, true, JSON.stringify(r));
   const remote = await api('/api/participants', { kind: 'ai', name: 'Helper' });
+  // 원격 참여자는 작업마다 켠 뒤에 들어온다(cursor.md 13절 10번)
+  assert.equal((await api(`/api/documents/${doc}/participants`, { participant: remote.participant.id, allowed: true })).ok, true);
   localAi = await mcp(aiKey);
   remoteAi = await mcp(remote.key);
 });

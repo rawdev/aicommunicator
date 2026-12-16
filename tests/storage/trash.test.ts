@@ -67,8 +67,8 @@ for (const target of targets) {
     const setDeleted = (id: string, at: string | null) => storage.transaction(id, (tx) => tx.setDocumentDeleted(at));
 
     test('마이그레이션 15 가 documents.deleted_at 과 purged_at 을 더한다. 작업에 매인 표(WORK_TABLES)는 모두 document 칸이 있다', async () => {
-      assert.equal(SCHEMA_VERSION, 16);
-      assert.equal(await storage.schemaVersion(), 16);
+      assert.equal(SCHEMA_VERSION, 17);
+      assert.equal(await storage.schemaVersion(), 17);
       const tables = new Map((await storage.tables()).map((t) => [t.name, t.columns]));
       assert.ok(tables.get('documents')!.includes('deleted_at'), 'documents.deleted_at');
       assert.ok(tables.get('documents')!.includes('purged_at'), 'documents.purged_at');
@@ -260,7 +260,7 @@ test('마이그레이션 15: 옛 SQLite 저장소(마이그레이션 14 까지)�
   old.close();
   const reopened = await openStorage(`sqlite:${file}`);
   try {
-    assert.equal(await reopened.schemaVersion(), 16);
+    assert.equal(await reopened.schemaVersion(), 17);
     assert.deepEqual((await reopened.listDocuments()).map((d) => d.id), [made.documentId]);
     assert.deepEqual(await reopened.trashedDocuments(), []);
     assert.deepEqual(await reopened.removedDocuments(), []);

@@ -516,6 +516,9 @@ await step('8. 원격 참여자의 키(이 코어가 다른 컴퓨터의 AI 에�
   const made = await (await fetch(`${url}/api/participants`, { method: 'POST', headers: { authorization: `Bearer ${keys.human}`, 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'ai', name: 'Remote helper' }) })).json();
   assert.equal(made.ok, true, `참여자를 만들지 못했다: ${made.error ?? made.summary ?? ''}`);
   remoteKey = made.key;
+  // 원격 참여자는 작업마다 켠 뒤에 들어온다(cursor.md 13절 10번). 이 컴퓨터의 사람이 작업 위의 [참여자] 에서 켜는 것과 같다
+  const allowed = await (await fetch(`${url}/api/documents/${encodeURIComponent(doc)}/participants`, { method: 'POST', headers: { authorization: `Bearer ${keys.human}`, 'content-type': 'application/json' }, body: JSON.stringify({ participant: made.participant.id, allowed: true }) })).json();
+  assert.equal(allowed.ok, true, `작업에 켜지 못했다: ${allowed.error ?? allowed.summary ?? ''}`);
   remote = await mcp(remoteKey, 'exchange-remote');
   // 이 컴퓨터의 AI 가 대상 화면으로 옮기고 커서를 돌려준다
   await switchTo(inst.flowC, true);

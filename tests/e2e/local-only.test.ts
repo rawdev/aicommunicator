@@ -42,6 +42,7 @@ let aiKey: string;
 let remoteHumanKey: string;
 let remoteAiKey: string;
 let remoteHumanId: string;
+let remoteAiId: string;
 let localAi: Client;
 let remoteAi: Client;
 /** 가짜 openFolder 가 받은 경로. */
@@ -154,6 +155,7 @@ before(async () => {
   remoteHumanId = human.body.participant.id;
   const ai = await api('/api/participants', { kind: 'ai', name: 'Helper' });
   remoteAiKey = ai.body.key;
+  remoteAiId = ai.body.participant.id;
   localAi = await mcp(aiKey);
   remoteAi = await mcp(remoteAiKey);
 });
@@ -200,7 +202,10 @@ async function call(c: Client, tool: string, args: Record<string, unknown>): Pro
 async function work(title: string, key = humanKey): Promise<string> {
   const made = await api('/api/documents', { title, plugin: fileFixture.manifest.id }, key);
   assert.ok(made.body?.documentId, JSON.stringify(made.body));
-  return made.body.documentId as string;
+  const doc = made.body.documentId as string;
+  // 원격 참여자는 작업마다 켠 뒤에 들어온다(cursor.md 13절 10번). 이 시험의 원격 사람과 AI 를 모두 켠다
+  for (const id of [remoteHumanId, remoteAiId]) assert.equal((await api(`/api/documents/${doc}/participants`, { participant: id, allowed: true })).body?.ok, true);
+  return doc;
 }
 const latestOf = async (doc: string, key = humanKey) => (await api(`/api/documents/${doc}/waiting`, undefined, key)).body.latest as string;
 const isLocalOnly = (r: { status: number; body: any }) => r.status === 403 && r.body?.reason === 'local_only';
@@ -449,6 +454,10 @@ test('원격에게 두는 것: 처음 화면과 저장소 목록(폴더 없이),
   // 원격 AI 의 읽기와 쓰기
   const listed = await call(remoteAi, 'list_documents', {});
   assert.ok(Array.isArray(listed.documents));
+  // 원격 사람이 만든 작업에는 그 사람만 들어온다. 원격 AI 는 이 컴퓨터의 사람이 켠 뒤에 들어온다(cursor.md 13절 10번)
+  assert.ok(!listed.documents.some((d: { id: string }) => d.id === doc), JSON.stringify(listed.documents));
+  assert.match((await call(remoteAi, 'read_concept', { document: doc }))._text, /cannot enter work/);
+  assert.equal((await api(`/api/documents/${doc}/participants`, { participant: remoteAiId, allowed: true })).body.ok, true);
   const read = await call(remoteAi, 'read_concept', { document: doc });
   assert.ok(read._text.includes('원격의 쪽지'), read._text);
   const ai = await call(remoteAi, 'apply_operation', { document: doc, request_id: rid(), base_revision: read.base ?? (await latestOf(doc)), steps: [{ op: 'core.memo.add', input: { text: '원격 AI 의 메모' } }] });

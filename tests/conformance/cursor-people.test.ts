@@ -22,6 +22,8 @@ async function setup() {
   const people = new Participants(w.storage, new Auth(w.storage));
   await people.load();
   const mina = (await people.add('human', 'Mina')).participant.id;
+  // 원격 참여자는 작업마다 켠 뒤에 들어온다(cursor.md 13절 10번)
+  await w.engine.workAccess.set(w.documentId, mina, true);
   await w.engine.joinWork(w.documentId, mina);
   const doc = w.documentId;
   const remote = { documentId: doc, participant: mina };
@@ -327,6 +329,10 @@ test('원격 참여자는 처음 요청한 작업에 공통 history 의 끝에�
   ok(await w.apply(w.ai, await w.latest(), [{ op: 'node.add', input: { name: 'AI 의 노드', kind: '인물' } }]));
   fail(await w.engine.apply(ctx, { requestId: 'j1', base: await w.latest(), steps: [{ op: 'core.memo.add', input: { text: '메모' } }] }), 'PERMISSION_DENIED');
   const commonEnd = await w.tx((t) => w.engine.history.commonEnd(t));
+  // 작업의 목록에 없으면 갈래를 만들지 않고 거절한다(cursor.md 13절 10번)
+  await assert.rejects(w.engine.joinWork(w.documentId, id), (e: { code?: string; reason?: string }) => e.code === 'PERMISSION_DENIED' && e.reason === 'not_on_work_list');
+  assert.equal(await w.tx((t) => t.branch(id)), null);
+  await w.engine.workAccess.set(w.documentId, id, true);
   await w.engine.joinWork(w.documentId, id);
   const branch = await w.tx((t) => t.branch(id));
   assert.equal(branch?.forkedFrom, commonEnd, '공통 history 의 끝에서 갈래가 생긴다');
@@ -334,9 +340,9 @@ test('원격 참여자는 처음 요청한 작업에 공통 history 의 끝에�
   // 다시 불러도 갈래는 그대로다
   await w.engine.joinWork(w.documentId, id);
   assert.equal((await w.tx((t) => t.branch(id)))?.forkedFrom, commonEnd);
-  // 없는 작업과 모르는 참여자는 아무것도 하지 않는다
-  await w.engine.joinWork('doc-없음', id);
-  await w.engine.joinWork(w.documentId, 'remote-99');
+  // 없는 작업과 모르는 원격 참여자는 목록에 없으므로 거절하고 아무것도 만들지 않는다
+  await assert.rejects(w.engine.joinWork('doc-없음', id), /cannot enter work doc-없음/);
+  await assert.rejects(w.engine.joinWork(w.documentId, 'remote-99'), /cannot enter work/);
   assert.equal(await w.tx((t) => t.branch('remote-99')), null);
   // 참여자 화면에서 더하지 않은 참여자는 들이지 않는다(유효한 키여도 갈래가 없는 작업은 읽지 못한다. memo-image-access 시험의 경계)
   await w.storage.ensureParticipants([{ id: 'outsider', kind: 'human', name: '작업 밖의 사람' }]);

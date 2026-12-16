@@ -59,11 +59,15 @@ import { counted } from '../plural.ts';
 
 /**
  * 내보내기에 넣지 않는 표. 접속 키의 해시는 그 데이터 폴더의 keys.json 과 짝이다. 작업 폴더(work_folders)는 경로에 사람의 폴더 이름이 들어 있고
- * 그 컴퓨터의 것이라 어떤 내보내기에도 넣지 않는다(work-folder.md 4절 4번). 가져오기도 받지 않는다(NOT_IMPORTED).
+ * 그 컴퓨터의 것이라 어떤 내보내기에도 넣지 않는다(work-folder.md 4절 4번). 가져오기도 받지 않는다(NOT_IMPORTED). 작업마다 들어올 수 있는 원격
+ * 참여자(work_access)는 그 코어가 낸 remote-<n> 을 가리키므로 넣지 않는다. 받는 코어의 같은 번호는 다른 사람이다(cursor.md 13절 10번).
  */
-const NOT_EXPORTED = ['access_keys', 'work_folders'];
-/** 파일에 있어도 가져오지 않는 표. 손으로 만든 파일이 작업 폴더를 이 컴퓨터의 아무 곳(키가 있는 폴더 같은 곳)으로 정하지 못하게 한다. */
-const NOT_IMPORTED = ['work_folders'];
+const NOT_EXPORTED = ['access_keys', 'work_folders', 'work_access'];
+/**
+ * 파일에 있어도 가져오지 않는 표. 손으로 만든 파일이 작업 폴더를 이 컴퓨터의 아무 곳(키가 있는 폴더 같은 곳)으로 정하지 못하게 한다. 손으로 넣은
+ * work_access 줄이 이 코어의 원격 참여자를 가져온 작업에 들이지 못하게 한다(가져온 작업은 사람이 작업마다 다시 켠다).
+ */
+const NOT_IMPORTED = ['work_folders', 'work_access'];
 
 /** 표의 줄 하나가 비밀 파일의 파일 줄인가(work-folder.md 7절). 폴더의 파일은 경로 전체를, DB 의 파일은 이름을 본다. 어떤 내보내기에도 넣지 않는다. */
 function secretFileRow(columns: string[], row: unknown[]): boolean {

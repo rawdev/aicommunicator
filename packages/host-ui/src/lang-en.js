@@ -318,6 +318,15 @@ globalThis.AIC_LANG_EN = {
   'AI 의 이름': 'Name of the AI',
   '사람의 이름': 'Name of the person',
   '이름을 1자에서 40자까지 적으세요': 'Write a name of 1 to 40 characters',
+  // 작업마다 들어올 수 있는 원격 참여자(cursor.md 13절 10번, rawdev 2026-12-17)
+  '작업 1개': '1 work',
+  '작업 {count}개': '{count} works',
+  '이 작업의 참여자': 'Participants of this work',
+  '켠 참여자만 이 작업에 들어옵니다. 끄면 그 참여자가 이 작업에 연 화면과 AI 연결이 곧바로 닫힙니다':
+    'Only participants turned on here can enter this work. Turning one off closes the screens and AI connections they opened on this work at once',
+  '보관 작업은 원래 작업의 참여자를 따릅니다': 'An archive work follows the participants of its original work',
+  '이 작업에 들어올 수 없습니다. 코어를 켠 컴퓨터의 사람이 작업마다 참여자를 켭니다':
+    'You cannot enter this work. The person on the computer that runs the core turns participants on for each work',
   '하지 못했습니다': 'Could not do it',
   '새 접속 구분자: {name}': 'New connection ID: {name}',
   '옛 접속 구분자는 곧바로 쓰지 못하고, 옛 접속 구분자로 연 화면과 연결은 닫힙니다': 'The old connection ID stops working at once, and screens and connections opened with it are closed',

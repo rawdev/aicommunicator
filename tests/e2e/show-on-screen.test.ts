@@ -247,6 +247,8 @@ test('show_on_screen: 원격 AI 도 쓰고, 원격 사람의 화면에도 간다
     const mina = await api('/api/participants', { kind: 'human', name: 'Mina' });
     const helper = await api('/api/participants', { kind: 'ai', name: 'Helper' });
     const helperId = helper.body.participant.id as string;
+    // 원격 참여자는 작업마다 켠 뒤에 들어온다(cursor.md 13절 10번)
+    for (const id of [mina.body.participant.id, helperId]) assert.equal((await api(`/api/documents/${doc}/participants`, { participant: id, allowed: true })).body.ok, true);
     const own = await listen(doc);
     const remote = await listen(doc, mina.body.key);
     const watch = await listen(doc, aiKey);

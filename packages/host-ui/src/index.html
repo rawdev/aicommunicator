@@ -324,6 +324,11 @@
   .relay-tool .hints { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 0 22px; }
   .relay-tool .risk, .relay-tool .picked-note { font-size: 13px; margin: 4px 0 0 22px; }
   .relay-actions { margin: 0; padding-left: 18px; font-size: 13px; }
+  /* 작업의 참여자 창(cursor.md 13절 10번). 원격 참여자마다 켜고 끄는 칸 한 줄이다 */
+  .work-people { display: flex; flex-direction: column; gap: 4px; }
+  .work-person { display: flex; align-items: baseline; gap: 8px; padding: 4px 2px; cursor: pointer; overflow-wrap: anywhere; }
+  .work-person .meta { font-size: 12px; color: var(--muted); }
+  .work-people .warn-text { font-size: 13px; margin: 4px 0 0; }
   .relay-log { border-collapse: collapse; font-size: 12px; width: 100%; }
   .relay-log th, .relay-log td { text-align: left; border-bottom: 1px solid var(--line); padding: 2px 6px 2px 0; vertical-align: top; overflow-wrap: anywhere; }
   .relay-log .hash { font-family: ui-monospace, Consolas, monospace; }
@@ -536,6 +541,8 @@
   #updateLine .update-body a { color: var(--accent); }
   /* 사이트의 글 가운데 공지 앞에 붙는 표시(rawdev 2026-12-16) */
   #updateLine .update-notice-mark { font-weight: 600; color: var(--warn); }
+  /* aic watch 가 꺼졌을 때 흐르는 글 맨 앞의 경고(rawdev 2026-12-17). 위쪽 줄의 눈 표시의 title 과 같은 글이다 */
+  #updateLine .update-watch-off { font-weight: 600; color: var(--warn); }
   /* 보일 소식이 있으면 알림 줄의 글이 늘 오른쪽에서 왼쪽으로 흐른다(rawdev 2026-12-16 "main 화면 상단에 marquee로 보여야해"). 글은 한 번만 있고, 앞에
      줄 너비만큼 빈칸을 두어 왼쪽으로 다 나가면 오른쪽에서 다시 들어온다. 걸리는 시간과 처음 위치(글이 왼쪽 끝에서 시작)는 host.js 가 글 너비로 정해
      초당 40px 쯤으로 느리게 흐른다. 재지 못했을 때의 기본값도 느린 쪽이다. 마우스를 올리거나 줄 안에 포커스가 있으면 멈춘다. 움직임을 줄이는
@@ -653,6 +660,11 @@
     <!-- 작업 폴더(work-folder.md 12절 29번, rawdev 2026-12-03). 작업을 열었고 코어가 작업 폴더를 쓸 때만 보인다. 작업 목록 줄의 [작업 폴더] 와 같은 경로 입력 창을 연다. title 에 지금 경로가 든다 -->
     <button type="button" class="icon-btn" id="workFolderOpen" aria-haspopup="dialog" aria-label="작업 폴더" title="작업 폴더" hidden>
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h4l1.5 1.5H14v7H2z"/></svg>
+    </button>
+    <!-- 이 작업의 참여자(cursor.md 13절 10번, rawdev 2026-12-17). 원격 참여자마다 이 작업에 들어올지를 켜고 끈다. 이 컴퓨터의 사람 화면에서 작업을 열었고
+         원격 참여자가 하나라도 있을 때만 보인다 -->
+    <button type="button" class="icon-btn" id="workPeopleOpen" aria-haspopup="dialog" aria-label="참여자" title="이 작업의 참여자" hidden>
+      <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="6" cy="5.5" r="2.25"/><path d="M1.75 13.5c0-2.5 1.9-4.25 4.25-4.25s4.25 1.75 4.25 4.25"/><path d="M10.5 3.4a2.25 2.25 0 0 1 0 4.2"/><path d="M11.75 9.5c1.5.5 2.5 1.9 2.5 4"/></svg>
     </button>
     <!-- 붙어 있는 참여자와 커서 버튼(032 47절, rawdev 2026-12-06). 표시는 이 화면의 사람 말고 다른 사람이나 AI 가 붙어 있을 때만 보인다. 버튼은
          커서가 비었거나 다른 쪽이 쥐면 [고치기], 이 사람이 쥐면 [완료] 다. 커서를 끈 코어에서는 둘 다 숨는다 -->

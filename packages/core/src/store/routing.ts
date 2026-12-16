@@ -340,6 +340,15 @@ export class RoutedStorage implements Storage {
     return this.guard(() => this.main.storage.keyedParticipants());
   }
 
+  /** 열린 모든 저장소의 작업마다 들어올 수 있는 원격 참여자(cursor.md 13절 10번). 작업 id 는 코어 밖 id 이고 저장소 차례다. */
+  workAccessRows(): Promise<Array<{ document: string; participant: string }>> {
+    return this.guard(async () => {
+      const out: Array<{ document: string; participant: string }> = [];
+      for (const slot of this.open()) for (const r of await slot.storage.workAccessRows()) out.push({ document: this.outerId(slot, r.document), participant: r.participant });
+      return out;
+    });
+  }
+
   /**
    * 열린 모든 저장소의 참여자(032 47절). 원격 참여자의 id 를 고를 때 어느 저장소에서도 쓰지 않은 번호를 고르려고 읽는다. 다른 코어에서 가져온
    * 작업의 참여자는 그 저장소에만 있을 수 있다. 같은 id 는 기본 저장소의 줄이 먼저다.

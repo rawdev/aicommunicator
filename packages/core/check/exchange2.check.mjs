@@ -748,6 +748,9 @@ await step('10-1. 원격 참여자의 키로 이야기의 장면을 내보내고
   const made = await (await human('POST', '/api/participants', { kind: 'ai', name: 'Remote helper' })).json();
   assert.equal(made.ok, true, `참여자를 만들지 못했다: ${made.error ?? made.summary ?? ''}`);
   remoteId = made.participant?.id ?? '?';
+  // 원격 참여자는 작업마다 켠 뒤에 들어온다(cursor.md 13절 10번). 이 컴퓨터의 사람이 작업 위의 [참여자] 에서 켜는 것과 같다
+  const allowed = await (await human('POST', `/api/documents/${encodeURIComponent(doc)}/participants`, { participant: made.participant.id, allowed: true })).json();
+  assert.equal(allowed.ok, true, `작업에 켜지 못했다: ${allowed.error ?? allowed.summary ?? ''}`);
   remote = await mcp(made.key, 'exchange2-remote');
   // 이 컴퓨터의 AI 가 대상 화면으로 옮기고 커서를 돌려준다. 9번의 restore(done)로 이미 계획을 편집하고 커서가 비었으면 옮기지 않는다
   // (이미 편집하는 화면으로 옮기면 propose_switch 가 "Already editing" 으로 거절한다)

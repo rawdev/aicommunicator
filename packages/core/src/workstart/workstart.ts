@@ -3,6 +3,7 @@
 // 하고 없으면 만든다. 열린 시작할 작업은 하나씩이고 새 요청이 오면 앞의 것을 닫는다. 시작할 작업은 메모리에만 둔다. 코어를 다시 켜면 사라지고,
 // AI 는 create_document 를 다시 부른다.
 import type { ParticipantId } from '@aic/protocol';
+import { listedParticipant, NOT_ON_WORK_LIST } from '../auth/work-access.ts';
 import { AicError, type Engine } from '../engine/engine.ts';
 import { RoutedStorage } from '../store/routing.ts';
 import type { DocumentRow } from '../store/store.ts';
@@ -153,8 +154,10 @@ export class WorkStarts {
    * 사람이 선택창에서 고른 것(032 2.4절 5번). 고른 저장소에 그 이름의 작업이 하나 있으면 이어서 하고, 없으면 그 이름으로 만든다. 이어서 하는
    * 작업에는 연 쪽이 준 플러그인을 더하지 않는다. 같은 이름이 둘 이상이면(이 규칙 앞에 만든 작업) document 로 하나를 골라야 하고, 고르지
    * 않으면 reason duplicate_title 로 거절하며 details 에 그 작업들과 마지막 변경 시각을 싣는다.
+   * by 는 선택창에서 고른 참여자다. 이어서 할 작업에 연 쪽이나 고른 쪽인 원격 참여자가 들어오지 못하면(cursor.md 13절 10번) PERMISSION_DENIED 로
+   * 거절하고, 같은 이름의 작업 목록(duplicate_title)에는 둘 다 들어오는 작업만 싣는다. 새로 만든 작업에는 고른 원격 참여자도 넣는다(만든 사람이다).
    */
-  async choose(id: string, input: { storage?: string; title?: string; document?: string; plugin?: string }): Promise<StartView> {
+  async choose(id: string, input: { storage?: string; title?: string; document?: string; plugin?: string }, by?: ParticipantId): Promise<StartView> {
     const r = this.waiting(id);
     // 옛 화면이 보낸 옛 이름("기본")도 기본 저장소로 받고, 기록에는 지금 이름을 적는다
     const asked = input.storage ?? this.places.main.name;
@@ -163,7 +166,17 @@ export class WorkStarts {
     if (!title) throw new AicError('INVALID_INPUT', 'Write a work name');
     if (title.length > WORK_TITLE_MAX) throw new AicError('INVALID_INPUT', `A work name is up to ${WORK_TITLE_MAX} characters`);
     const docs = await this.documentsIn(storage);
-    const same = docs.filter((d) => d.title.trim() === title);
+    const all = docs.filter((d) => d.title.trim() === title);
+    const both = async (d: StorageDocument) => (await this.engine.mayEnter(d.id, r.openedBy)) && (by === undefined || (await this.engine.mayEnter(d.id, by)));
+    const same: StorageDocument[] = [];
+    for (const d of all) if (await both(d)) same.push(d);
+    if (all.length > 0 && same.length === 0) {
+      throw new AicError(
+        'PERMISSION_DENIED',
+        `A work named "${title}" already exists in storage ${storage}, and a remote participant of this start cannot enter it. The person on the computer that runs the core turns works on for each participant with [Participants] at the top of the work. Or use another name`,
+        NOT_ON_WORK_LIST,
+      );
+    }
     let picked: StorageDocument | undefined;
     if (input.document !== undefined) {
       picked = same.find((d) => d.id === input.document);
@@ -180,6 +193,8 @@ export class WorkStarts {
     const plugin = r.plugin ?? input.plugin;
     this.checkPlugin(plugin);
     const made = await this.engine.createDocument({ participant: r.openedBy, tool: r.tool }, { title, ...(plugin !== undefined ? { plugin } : {}), storage });
+    // 연 쪽이 원격 참여자면 엔진이 넣었다. 선택창에서 고른 원격 참여자도 만든 사람이라 넣는다(cursor.md 13절 10번)
+    if (by !== undefined && by !== r.openedBy && listedParticipant(by) && made.documentId) await this.engine.workAccess.set(made.documentId, by, true);
     this.close(r, 'created', { document: made.documentId, documentTitle: title, storage, revision: made.revision, instance: made.instance, ...(await this.requiredFolder(r, made.documentId)) });
     return this.view(r);
   }

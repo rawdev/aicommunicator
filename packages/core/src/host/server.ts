@@ -34,6 +34,7 @@ import { WorkTrash } from '../trash/trash.ts';
 import { ScreenGroups } from '../groups/groups.ts';
 import { AI_ID, Auth, checkLocalRequest, HUMAN_ID, lanPeerAllowed } from '../auth/auth.ts';
 import { LOCAL_ONLY, LOCAL_ONLY_TEXT, onThisComputer, ParticipantError, Participants, participantsRefusal, REMOTE_FOLDER_MISSING_TEXT, withoutFolderPath } from '../auth/participants.ts';
+import { listedParticipant } from '../auth/work-access.ts';
 import { ConceptScreens } from '../concept/concept.ts';
 import { appName } from '../cursor/cursor.ts';
 import { AicError, Engine, type RequestContext } from '../engine/engine.ts';
@@ -642,6 +643,13 @@ export function startCoreServer(opts: {
   const localCaller = (req: http.IncomingMessage, participant: ParticipantId) => onThisComputer(participant, req.socket.remoteAddress);
   /** 원격 참여자에게 막은 일의 거절(draft_participant_cursor.md 2.3절 4번). 화면은 reason 으로 고른 언어의 글을 보이고 그 버튼은 숨긴다. */
   const localOnly = (res: http.ServerResponse) => json(res, 403, { ok: false, error: 'PERMISSION_DENIED', reason: LOCAL_ONLY, summary: LOCAL_ONLY_TEXT });
+  /** 작업 목록에서 그 참여자가 들어올 수 있는 작업만 남긴다(cursor.md 13절 10번). 기본 참여자는 그대로다(DB 를 읽지 않는다). */
+  const enterable = async <T extends { id: string }>(participant: ParticipantId, docs: T[]): Promise<T[]> => {
+    if (!listedParticipant(participant)) return docs;
+    const out: T[] = [];
+    for (const d of docs) if (await engine.mayEnter(d.id, participant)) out.push(d);
+    return out;
+  };
   /** 원격 참여자에게 보이는 시작할 작업. 작업 폴더는 이 컴퓨터의 경로라 뺀다. */
   const startFor = (v: StartView | null, local: boolean): StartView | null => {
     if (!v || local) return v;
@@ -991,12 +999,19 @@ export function startCoreServer(opts: {
     const human = !(await isAi(participant));
     const local = localCaller(req, participant);
     if (url.pathname === '/api/storages' && req.method === 'GET') {
-      const views = await storageViews();
+      let views = await storageViews();
+      // 원격 참여자에게는 작업 수도 들어올 수 있는 작업만 센다(cursor.md 13절 10번)
+      if (listedParticipant(participant)) {
+        const counted = [];
+        for (const v of views) counted.push(v.documents === null ? v : { ...v, documents: (await enterable(participant, await starts.documentsIn(v.name).catch(() => []))).length });
+        views = counted;
+      }
       // AI 키에는 폴더의 전체 경로와 서버 DB 의 로그인을 싣지 않는다(032 2.4절 8번, 45.2절 5번). 원격 참여자에게도 싣지 않는다(draft_participant_cursor.md 2.3절)
       return json(res, 200, { ok: true, storages: human && local ? views : views.map(({ folder: _folder, login: _login, ...v }) => v), canAdd: opts.storages !== undefined && local });
     }
     const docs = /^\/api\/storages\/([^/]+)\/documents$/.exec(url.pathname);
-    if (docs && req.method === 'GET') return json(res, 200, { ok: true, documents: await starts.documentsIn(decodeURIComponent(docs[1])) });
+    // 원격 참여자에게는 들어올 수 있는 작업만 싣는다(cursor.md 13절 10번)
+    if (docs && req.method === 'GET') return json(res, 200, { ok: true, documents: await enterable(participant, await starts.documentsIn(decodeURIComponent(docs[1]))) });
     // 나머지(저장소 더하기, 바꾸기, 빼기, 시험, 폴더 열기, 저장소 사이 옮기기인 내보내기와 가져오기, 이 컴퓨터의 폴더 목록)는 이 컴퓨터의 참여자만 한다
     if (!local) return localOnly(res);
     if (!human) return json(res, 403, { error: 'The person chooses storages and folders on the screen' });
@@ -1070,7 +1085,8 @@ export function startCoreServer(opts: {
     const document = opt(b.document, 'document');
     return json(res, 200, {
       ok: true,
-      start: startFor(await starts.choose(id, { storage: opt(b.storage, 'storage'), title: opt(b.title, 'title'), ...(document !== undefined ? { document } : {}), ...(plugin ? { plugin } : {}) }), local),
+      // 고른 참여자도 건넨다. 원격 참여자가 들어오지 못하는 작업은 이어서 하지 않는다(cursor.md 13절 10번)
+      start: startFor(await starts.choose(id, { storage: opt(b.storage, 'storage'), title: opt(b.title, 'title'), ...(document !== undefined ? { document } : {}), ...(plugin ? { plugin } : {}) }, participant), local),
     });
   };
 
@@ -1122,6 +1138,8 @@ export function startCoreServer(opts: {
     for (const s of storages) {
       if (!s.open) continue;
       for (const d of await starts.places.documentsIn(s.name).catch(() => [])) {
+        // 원격 참여자에게는 들어올 수 있는 작업만 보인다(cursor.md 13절 10번). 보관 작업은 원래 작업의 목록을 따른다
+        if (!(await engine.mayEnter(d.id, participant))) continue;
         let kind = kindCache.get(d.id);
         if (!kind || kind.changedAt !== d.changedAt) {
           // 원격 참여자는 처음 보는 작업에 갈래가 없다(032 47절 8번 가). 읽지 못한 종류는 기억하지 않고 다음에 다시 읽는다
@@ -1391,7 +1409,11 @@ export function startCoreServer(opts: {
     if (!localCaller(req, participant)) return localOnly(res);
     const refused = participantsRefusal(participant, req.socket.remoteAddress, { origin: req.headers.origin, host: req.headers.host }, port);
     if (refused) return json(res, 403, { error: refused });
-    if (url.pathname === '/api/participants' && req.method === 'GET') return json(res, 200, { ok: true, participants: participants.list() });
+    if (url.pathname === '/api/participants' && req.method === 'GET') {
+      // 원격 참여자의 줄에 들어올 수 있는 작업 수(works)를 싣는다(cursor.md 13절 10번). 설정의 참여자 줄이 "작업 2개" 로 보인다
+      const counts = await engine.workAccess.counts().catch(() => new Map<ParticipantId, number>());
+      return json(res, 200, { ok: true, participants: participants.list().map((p) => (listedParticipant(p.id) ? { ...p, works: counts.get(p.id) ?? 0 } : p)) });
+    }
     if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
     const viewOf = (id: ParticipantId) => participants.list().find((p) => p.id === id) ?? null;
     try {
@@ -1422,6 +1444,50 @@ export function startCoreServer(opts: {
     }
   };
 
+  /**
+   * 원격 참여자를 작업의 목록에서 뺐다(cursor.md 13절 10번). 그 참여자가 이 작업에 연 알림 연결과 이 작업에 요청한 MCP 대화를 곧바로 닫고, 이 작업의
+   * 붙어 있는 표시와 커서의 대화를 지운다. 다른 작업의 연결은 그대로 둔다. 같은 DB 를 쓰는 다른 코어의 연결은 그 코어의 다음 요청이 거절한다.
+   */
+  const cutWork = async (documentId: string, id: ParticipantId) => {
+    const open = listeners.get(documentId);
+    for (const r of streams.get(id) ?? []) if (open?.has(r)) r.end();
+    const touched = new Set(engine.cursors.sessionsOf(documentId, id));
+    for (const [sid, s] of [...sessions.entries()]) {
+      if (s.participant === id && (touched.has(sid) || s.chat?.work === documentId)) await s.transport.close().catch(() => undefined);
+    }
+    engine.presence.dropParticipant(id, documentId);
+    engine.cursors.dropParticipant(id, documentId);
+  };
+  /** 작업의 목록(GET, POST /api/documents/<id>/participants). 위의 handleApi 의 설명을 본다. */
+  const handleWorkAccess = async (req: http.IncomingMessage, res: http.ServerResponse, documentId: string, participant: ParticipantId) => {
+    if (!localCaller(req, participant)) return localOnly(res);
+    const refused = participantsRefusal(participant, req.socket.remoteAddress, { origin: req.headers.origin, host: req.headers.host }, port);
+    if (refused) return json(res, 403, { error: refused });
+    const remote = () => participants.list().filter((p) => listedParticipant(p.id) && p.active);
+    if (req.method === 'GET') {
+      const found = await engine.workAccess.read(documentId);
+      if (!found) throw new AicError('TARGET_NOT_FOUND', `Work ${documentId} does not exist`);
+      const on = new Set(found.participants);
+      return json(res, 200, { ok: true, document: documentId, owner: found.owner, participants: remote().map((p) => ({ id: p.id, kind: p.kind, name: p.name, allowed: on.has(p.id) })) });
+    }
+    if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
+    const b = (await body(req)) as { participant?: unknown; allowed?: unknown };
+    if (typeof b.participant !== 'string' || typeof b.allowed !== 'boolean') throw new AicError('INVALID_INPUT', 'participant is a remote participant id and allowed is true or false');
+    const target = remote().find((p) => p.id === b.participant);
+    // 기본 참여자(human-1, ai-1)는 늘 들어오므로 목록에 넣지 않는다. 뺀 원격 참여자는 켜지 않는다(새로 더하면 다른 번호다)
+    if (!target) throw new AicError('INVALID_INPUT', `${b.participant} is not a remote participant of this core. human-1 and ai-1 always enter every work`);
+    const set = await engine.workAccess.set(documentId, target.id, b.allowed);
+    if (!set) throw new AicError('TARGET_NOT_FOUND', `Work ${documentId} does not exist`);
+    // 끄면 그 작업과 그 작업의 보관 작업에 연 연결을 닫는다(보관 작업은 원래 작업의 목록을 따른다)
+    if (!b.allowed) {
+      await cutWork(set.owner, target.id);
+      const archive = await archives.archiveOf(set.owner).catch(() => null);
+      if (archive) await cutWork(archive.id, target.id);
+      if (documentId !== set.owner && documentId !== archive?.id) await cutWork(documentId, target.id);
+    }
+    return json(res, 200, { ok: true, document: documentId, owner: set.owner, changed: set.changed, participant: { id: target.id, kind: target.kind, name: target.name, allowed: b.allowed } });
+  };
+
   const handleApi = async (req: http.IncomingMessage, res: http.ServerResponse, url: URL, participant: ParticipantId) => {
     if (url.pathname === '/api/participants' || url.pathname.startsWith('/api/participants/')) return handleParticipants(req, res, url, participant);
     if (url.pathname === '/api/capabilities') {
@@ -1430,8 +1496,8 @@ export function startCoreServer(opts: {
       const doc = url.searchParams.get('document');
       const language = languages.language;
       if (!doc) return json(res, 200, { ...CAPABILITIES, language });
-      // 휴지통의 작업이면 /api/documents/<id>/ 와 같이 거절한다(trash/trash.ts)
-      await engine.refuseTrashed(doc);
+      // 목록에 없는 원격 참여자와 휴지통의 작업이면 /api/documents/<id>/ 와 같이 거절한다(cursor.md 13절 10번, trash/trash.ts)
+      await engine.enterWork(doc, participant);
       const cctx: RequestContext = { documentId: doc, participant, tool: { name: 'host' } };
       return json(res, 200, { ...CAPABILITIES, ...(await concepts.capabilities(cctx, url.searchParams.get('instance'))), language });
     }
@@ -1590,7 +1656,8 @@ export function startCoreServer(opts: {
       const mine = startOwner((url.searchParams.get('thread') ?? '').toLowerCase() || null);
       return json(res, 200, { ok: true, start: startFor(starts.outcomeFor(participant, url.pathname === '/api/waiting', mine), local), waiting: startFor(starts.waitingFor(participant, mine), local) });
     }
-    if (url.pathname === '/api/documents' && req.method === 'GET') return json(res, 200, await engine.storage.listDocuments());
+    // 원격 참여자에게는 들어올 수 있는 작업만 싣는다(cursor.md 13절 10번)
+    if (url.pathname === '/api/documents' && req.method === 'GET') return json(res, 200, await enterable(participant, await engine.storage.listDocuments()));
     if (url.pathname === '/api/documents' && req.method === 'POST') {
       // 사람 키로 바로 만드는 길이다. 화면은 선택창(/api/starts)을 쓴다. AI 는 create_document 로 시작할 작업을 열고 사람이 고른다(032 2.4절 5번).
       if (await isAi(participant)) return json(res, 403, { error: 'The person starts a new work in the dialog on the screen. Use create_document' });
@@ -1603,7 +1670,8 @@ export function startCoreServer(opts: {
       const storage = (b.storage as string | undefined) ?? starts.places.main.name;
       const title = b.title.trim();
       const same = (await starts.documentsIn(storage)).filter((d) => d.title.trim() === title);
-      if (same.length > 0) throw new AicError('INVALID_INPUT', `Storage ${storage} already has a work named "${title}"`, 'duplicate_title', undefined, { documents: same });
+      // 거절은 그대로 하고, 같은 이름의 작업 목록에는 들어올 수 있는 작업만 싣는다(cursor.md 13절 10번)
+      if (same.length > 0) throw new AicError('INVALID_INPUT', `Storage ${storage} already has a work named "${title}"`, 'duplicate_title', undefined, { documents: await enterable(participant, same) });
       return json(res, 200, await engine.createDocument({ participant, tool: { name: 'host' } }, { title: b.title, ...(b.plugin !== undefined ? { plugin: b.plugin } : {}), storage }));
     }
     // 작업의 휴지통(trash/trash.ts, rawdev 2026-12-11). 이 컴퓨터의 사람만 한다. 저장소를 목록에서 빼기(/api/storages/<이름>/remove)와 같은 검사다.
@@ -1624,12 +1692,17 @@ export function startCoreServer(opts: {
       if (b.confirm !== true) return json(res, 200, { ok: true, plan: await trash.plan(id, participant) });
       return json(res, 200, { ok: true, ...(await trash.trash(id, { withArchives: b.withArchives !== false, by: participant })) });
     }
+    // 작업마다 들어올 수 있는 원격 참여자(cursor.md 13절 10번). 이 컴퓨터의 사람(human-1)이 이 컴퓨터에서 보낸 요청만 받는다(participantsRefusal,
+    // 참여자 화면과 같은 검사). 휴지통의 작업에도 받는다(되살리면 같은 목록이다). 보관 작업이면 원래 작업의 목록을 읽고 바꾼다
+    // - GET .../participants: { document, owner, participants: [{ id, kind, name, allowed }] }. 빼지 않은 원격 참여자만이다
+    // - POST .../participants { participant, allowed }: 켜거나 끈다. 끄면 그 참여자의 이 작업의 알림 연결과 MCP 대화를 곧바로 닫는다
+    const access = /^\/api\/documents\/([^/]+)\/participants$/.exec(url.pathname);
+    if (access) return handleWorkAccess(req, res, decodeURIComponent(access[1]), participant);
     const work = /^\/api\/documents\/([^/]+)\//.exec(url.pathname);
     if (work) {
-      // 휴지통의 작업이면 열기, 읽기, 쓰기를 모두 거절한다(trash/trash.ts). 메모리의 휴지통으로 보므로 요청마다 DB 에 묻지 않는다
-      await engine.refuseTrashed(decodeURIComponent(work[1]));
-      // 원격 참여자가 이 작업에 처음 요청하면 공통의 끝에서 갈래를 만든다(032 47절 8번 가). 기본 참여자와 없는 작업은 아무것도 하지 않는다
-      await engine.joinWork(decodeURIComponent(work[1]), participant);
+      // 작업의 문(engine.enterWork). 목록에 없는 원격 참여자는 갈래가 있어도 거절하고(cursor.md 13절 10번), 휴지통의 작업이면 열기, 읽기, 쓰기를
+      // 모두 거절하고(trash/trash.ts), 원격 참여자가 이 작업에 처음 요청하면 공통의 끝에서 갈래를 만든다(032 47절 8번 가). 기본 참여자는 목록을 읽지 않는다
+      await engine.enterWork(decodeURIComponent(work[1]), participant);
     }
     // 외부 연결 기본 화면과 메모의 그림(032 10.3절). 읽기는 옮기기가 아니므로 편집 인스턴스가 아니어도 된다.
     const r = /^\/api\/documents\/([^/]+)\/(link|blobs)\/([^/]+)$/.exec(url.pathname);

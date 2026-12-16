@@ -28,6 +28,7 @@ import {
   participant,
   participants,
   keyedParticipants,
+  workAccessRows,
   readMark,
   revokeKey,
   revokeKeysOf,
@@ -348,6 +349,10 @@ class SqliteStorage implements Storage {
 
   keyedParticipants(): Promise<string[]> {
     return this.run(() => keyedParticipants(this.c));
+  }
+
+  workAccessRows(): Promise<Array<{ document: string; participant: string }>> {
+    return this.run(() => workAccessRows(this.c));
   }
 
   storagePlugins(): Promise<StoragePluginRow[]> {

@@ -2517,6 +2517,9 @@ async function openDocument(doc) {
   message.hidden = true;
   homeEl.hidden = true;
   updateWorkButton();
+  // 위쪽 줄의 [참여자](cursor.md 13절 10번). 이 작업의 목록을 읽은 뒤에 보인다
+  workPeopleBtn.hidden = true;
+  refreshWorkPeople();
   renderWatchState();
   renderCursorNote();
   // 앞 작업에서 AI 가 보인 곳의 띠는 내린다. 새 작업의 것은 알림 연결이 열리면 읽는다
@@ -3374,6 +3377,8 @@ function refusalText(res) {
     instance_inactive: () => t('지운 화면입니다. 되살린 뒤에 고칠 수 있습니다'),
     // 원격 참여자에게 막은 일(draft_participant_cursor.md 2.3절). 화면은 그 버튼을 숨기지만 주소를 직접 부르면 코어가 거절한다
     local_only: () => t('코어를 켠 컴퓨터의 사람과 AI 만 할 수 있습니다. 그 컴퓨터의 경로, 폴더, 저장소, 설치한 코드에 닿는 일이기 때문입니다'),
+    // 작업마다 들어올 수 있는 원격 참여자(cursor.md 13절 10번). 코어를 켠 컴퓨터의 사람이 그 작업 위의 [참여자] 에서 켠다
+    not_on_work_list: () => t('이 작업에 들어올 수 없습니다. 코어를 켠 컴퓨터의 사람이 작업마다 참여자를 켭니다'),
     // 화면 그룹과 보관 작업(032 43절)
     moved: () => t('보관 작업으로 옮긴 화면입니다. 보관 작업에서 엽니다'),
     group_name_taken: () => t('같은 이름의 그룹이 이미 있습니다'),
@@ -4498,6 +4503,7 @@ function renderWatchState() {
   const ai = activityState && activityState.doc === documentId ? activityState.ai : null;
   if (!ai || !homeEl.hidden) {
     watchStateEl.hidden = true;
+    noteWatchOff(null);
     return;
   }
   const state = watchStateNow(ai);
@@ -4510,6 +4516,8 @@ function renderWatchState() {
   watchStateEl.title = text;
   watchStateEl.setAttribute('aria-label', text);
   watchStateEl.replaceChildren(lineIcon(state === 'on' || state === 'other' || state === 'stuck' ? 'eye' : 'eyeOff'));
+  // 꺼짐이면 위쪽 소식 줄의 맨 앞에도 같은 글을 경고 색으로 흘린다(rawdev 2026-12-17). 다른 상태가 되면 곧바로 내린다
+  noteWatchOff(state === 'off' ? text : null);
 }
 
 // 누르면 상태 줄에 줄이지 않고 다 보인다. 잠시 꺼짐은 시간이 지나면 꺼짐으로 바뀌므로 가끔 다시 그린다
@@ -4891,6 +4899,21 @@ let updateShown = { keys: [], news: [], posts: [] }; // 마지막으로 그린 �
 const updateClosedHere = new Set(); // localStorage 에 쓰지 못해도 이 화면에서는 닫는다
 const siteNewsClosedHere = new Set(); // 사이트 소식과 글도 같다
 const sitePostsClosedHere = new Set();
+// aic watch 가 꺼졌을 때 줄의 맨 앞에 흘리는 경고(rawdev 2026-12-17). 위쪽 줄의 눈 표시가 "꺼짐" 일 때 그 title 과 같은 글이고, 아니면 null 이다.
+// renderWatchState 가 noteWatchOff 로 넣는다. 보일 소식이 없어도 이 경고만으로 줄이 나온다. [닫기] 로 숨지 않고, aic watch 가 켜지면 곧바로 사라진다
+let watchOffText = null;
+
+/** 눈 표시를 그릴 때 부른다. 경고가 바뀌었을 때만 줄을 다시 그린다. */
+function noteWatchOff(text) {
+  if (watchOffText === text) return;
+  watchOffText = text;
+  renderUpdates();
+}
+
+/** 흐르는 글 맨 앞의 aic watch 꺼짐 경고. 경고 색으로 보인다. */
+function watchOffMark(text) {
+  return h('span', { class: 'update-watch-off', 'data-update': 'watch-off' }, text);
+}
 
 /** 알린 버전마다 하나의 열쇠. [닫기] 는 이것들을 남긴다. */
 function updateKeys(u) {
@@ -5035,8 +5058,10 @@ function renderUpdates() {
   updateShown = { keys: showUpdates ? keys : [], news: news.map((x) => x.id), posts: posts.map((x) => x.id) };
   const links = updateLinksView(u?.site);
   const any = showUpdates || news.length > 0 || posts.length > 0;
-  // 보일 소식이 없어도 사이트 소식을 주는 코어면 링크만 남긴다. 사이트 소식이 없는 코어(확인을 껐거나 아직 읽지 못함)면 예전처럼 숨긴다
-  if (!any && !links) {
+  const warn = watchOffText;
+  // 보일 소식이 없어도 사이트 소식을 주는 코어면 링크만 남긴다. 사이트 소식이 없는 코어(확인을 껐거나 아직 읽지 못함)면 예전처럼 숨긴다. aic watch 가
+  // 꺼졌으면 그 경고만으로도 줄이 나온다
+  if (!any && !links && !warn) {
     updateOpen = false;
     updateLineEl.hidden = true;
     updateLineEl.replaceChildren();
@@ -5044,8 +5069,17 @@ function renderUpdates() {
   }
   if (!any) {
     updateOpen = false;
-    updateLineEl.replaceChildren(h('div', { class: 'update-head' }, links));
+    // 소식이 없으면 경고만 흐른다. 누르면 눈 표시를 누를 때처럼 상태 줄에 다 보인다
+    const only = warn
+      ? h(
+          'button',
+          { type: 'button', class: 'update-toggle update-marquee', title: warn, 'data-update': 'watch', on: { click: () => setStatus(warn, false, true) } },
+          h('span', { class: 'update-marquee-track', 'data-update': 'marquee' }, watchOffMark(warn)),
+        )
+      : null;
+    updateLineEl.replaceChildren(h('div', { class: 'update-head' }, only, links));
     updateLineEl.hidden = false;
+    paceMarquee();
     return;
   }
   const names = [...(u.package ? [`aicommunicator ${u.package.latest}`] : []), ...(u.plugins.length ? [t('플러그인 {count}개', { count: u.plugins.length })] : [])];
@@ -5084,7 +5118,8 @@ function renderUpdates() {
     h(
       'button',
       { type: 'button', class: 'update-toggle update-marquee', 'aria-expanded': String(updateOpen), title: toggleTitle, 'data-update': 'toggle', on: { click: toggle } },
-      h('span', { class: 'update-marquee-track', 'data-update': 'marquee' }, said.join('. ')),
+      // aic watch 가 꺼졌으면 그 경고가 맨 앞이다(rawdev 2026-12-17)
+      h('span', { class: 'update-marquee-track', 'data-update': 'marquee' }, warn ? [watchOffMark(warn), '. '] : null, said.join('. ')),
     ),
     button(t('닫기'), closeUpdates, 'btn', { title: news.length || posts.length ? t('이 알림을 다시 보이지 않습니다') : t('이 버전들의 알림을 다시 보이지 않습니다'), 'data-update': 'close' }),
     links,
@@ -9298,6 +9333,8 @@ async function participantAction(run) {
     if (people) people.busy = false;
   }
   await refreshParticipants();
+  // 원격 참여자를 더하거나 빼면 지금 작업의 [참여자] 버튼도 다시 정한다(cursor.md 13절 10번)
+  refreshWorkPeople();
 }
 
 /** 코어가 거절한 까닭. 이름은 화면이 먼저 보므로 나머지는 코어의 글이다. */
@@ -9346,12 +9383,14 @@ function participantsView() {
   if (!people) return null;
   const kindText = (k) => (k === 'ai' ? 'AI' : t('사람'));
   const stateText = (p) => (p.local ? t('{kind}, 이 컴퓨터', { kind: kindText(p.kind) }) : p.active ? kindText(p.kind) : t('{kind}, 뺌', { kind: kindText(p.kind) }));
+  // 원격 참여자가 들어올 수 있는 작업 수(cursor.md 13절 10번). 작업마다 그 작업 위의 [참여자] 에서 켠다. 옛 코어는 works 를 싣지 않는다
+  const worksText = (p) => (!p.local && p.active && typeof p.works === 'number' ? `, ${p.works === 1 ? t('작업 1개') : t('작업 {count}개', { count: p.works })}` : '');
   const rows = people.list.map((p) =>
     h(
       'div',
       { class: 'st-head', 'data-participant': p.id },
       h('strong', null, p.name),
-      h('span', { class: 'meta' }, `${p.id}, ${stateText(p)}`),
+      h('span', { class: 'meta', 'data-participant-works': typeof p.works === 'number' ? String(p.works) : null }, `${p.id}, ${stateText(p)}${worksText(p)}`),
       p.local
         ? null
         : h(
@@ -9402,6 +9441,60 @@ function participantsView() {
         ),
     people.error ? h('div', { class: 'warn-text', role: 'alert' }, people.error) : null,
   );
+}
+
+// ---- 작업의 참여자(cursor.md 13절 10번, rawdev 2026-12-17). 원격 참여자는 작업마다 켠 작업에만 들어온다. 작업을 열면 위쪽 줄에 [참여자] 버튼이
+// 있고, 누르면 빼지 않은 원격 참여자마다 이 작업에 들어올지를 켜고 끈다. 이 컴퓨터의 사람(human-1)이 이 컴퓨터에서 연 화면에만 있고, 원격 참여자가
+// 하나도 없으면 숨는다. 코어가 이 컴퓨터의 사람에게만 답하므로 원격 사람의 화면과 옛 코어에서는 버튼이 없다.
+const workPeopleBtn = document.getElementById('workPeopleOpen');
+let workPeople = null; // { doc, owner, list: [{ id, kind, name, allowed }] }. GET .../participants 의 답이다. owner 는 목록을 가진 작업(보관 작업이면 원래 작업)
+let workPeopleSeq = 0;
+
+/** 지금 작업의 참여자 목록을 다시 읽어 버튼을 보이거나 숨긴다. 작업이 없거나 원격 화면이면 읽지 않는다. */
+async function refreshWorkPeople() {
+  const mine = ++workPeopleSeq;
+  const doc = documentId;
+  if (!doc || !localScreen()) {
+    workPeople = null;
+    workPeopleBtn.hidden = true;
+    return;
+  }
+  const r = await api(`/api/documents/${encodeURIComponent(doc)}/participants`, { waitNote: false }).catch(() => null);
+  if (mine !== workPeopleSeq || doc !== documentId) return;
+  workPeople = r?.ok ? { doc, owner: r.owner, list: r.participants } : null;
+  workPeopleBtn.hidden = !workPeople || workPeople.list.length === 0;
+}
+workPeopleBtn.addEventListener('click', () => (documentId ? openWorkPeople() : undefined));
+
+/** [참여자] 창. 원격 참여자마다 켜고 끄는 칸이고, 바꾸면 곧바로 코어에 보낸다. 거절되면 칸을 되돌리고 까닭을 보인다. */
+async function openWorkPeople() {
+  await refreshWorkPeople();
+  if (!workPeople || workPeople.list.length === 0) return;
+  const doc = workPeople.doc;
+  const note = h('p', { class: 'warn-text', role: 'alert', hidden: true });
+  const rows = workPeople.list.map((p) => {
+    const box = h('input', { type: 'checkbox', 'data-work-participant': p.id, ...(p.allowed ? { checked: true } : {}) });
+    box.addEventListener('change', async () => {
+      const want = box.checked;
+      box.disabled = true;
+      note.hidden = true;
+      try {
+        const r = await api(`/api/documents/${encodeURIComponent(doc)}/participants`, { method: 'POST', body: JSON.stringify({ participant: p.id, allowed: want }) });
+        if (r.ok === false) throw new Error(refusalText(r) ?? t('하지 못했습니다'));
+        p.allowed = want;
+      } catch (e) {
+        box.checked = !want;
+        note.textContent = e.message;
+        note.hidden = false;
+      } finally {
+        box.disabled = false;
+      }
+    });
+    return h('label', { class: 'work-person' }, box, h('strong', null, p.name), h('span', { class: 'meta' }, `${p.id}, ${p.kind === 'ai' ? 'AI' : t('사람')}`));
+  });
+  const lines = [t('켠 참여자만 이 작업에 들어옵니다. 끄면 그 참여자가 이 작업에 연 화면과 AI 연결이 곧바로 닫힙니다')];
+  if (workPeople.owner !== doc) lines.push(t('보관 작업은 원래 작업의 참여자를 따릅니다'));
+  await confirmDialog(t('이 작업의 참여자'), lines, { extra: h('div', { class: 'work-people', 'data-work-people': doc }, ...rows, note), ok: t('닫기'), noCancel: true, danger: false });
 }
 
 /** 저장소 줄의 일마다 기다리는 동안 보이는 글. */
@@ -10087,6 +10180,7 @@ function showHome() {
     homeEl.hidden = false;
     renderHome();
   }
+  workPeopleBtn.hidden = true;
   renderWatchState();
   renderCursorNote();
   renderAiShowBand();

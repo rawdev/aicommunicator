@@ -178,6 +178,11 @@ export async function fillEveryTable(storage: Storage, doc: string): Promise<voi
     await tx.notePlugin('aic.story', '0.4.0');
     await tx.notePlugin('aic.story', '0.10.0');
     await tx.notePlugin('aic.tree', '0.1.0');
+    // 작업마다 들어올 수 있는 원격 참여자(마이그레이션 17, cursor.md 13절 10번). 넣은 차례가 id 의 글 차례와 다르고, 켰다 끈 줄은 없다
+    await tx.setWorkAccess('remote-10', true, T0);
+    await tx.setWorkAccess('remote-2', true, T1);
+    await tx.setWorkAccess('remote-3', true, T0);
+    await tx.setWorkAccess('remote-3', false, T1);
   });
 }
 
@@ -192,6 +197,7 @@ export async function readEverything(storage: Storage, doc: string): Promise<Rec
     plugins: await storage.storagePlugins(),
     screenPlugins: await storage.screenPlugins(),
     changed: (await storage.lastChangedAt())[doc] ?? null,
+    workAccess: (await storage.workAccessRows()).filter((r) => r.document === doc),
   };
   const inside = await storage.transaction(doc, async (tx) => ({
     document: await tx.document(),
@@ -267,6 +273,7 @@ export async function readEverything(storage: Storage, doc: string): Promise<Rec
     report: await tx.report('rp1'),
     settlements: await tx.reportSettlements('rp2'),
     byRequestSettlements: await tx.settlementsByRequest('ai-9', 's1'),
+    workAccess: await tx.workAccess(),
   }));
   return { outside, inside };
 }

@@ -52,6 +52,7 @@ import type { PluginLogic, StateSnapshot, Violation } from '@aic/plugin-sdk';
 import { Cursors, type CursorParty, type RequestConnection } from '../cursor/cursor.ts';
 import { Presence } from '../cursor/presence.ts';
 import { REMOTE_PREFIX } from '../auth/participants.ts';
+import { NOT_ON_WORK_LIST, WorkAccess } from '../auth/work-access.ts';
 import { History, snapshotOf, toPendingChange, type StateView } from '../history/history.ts';
 import { causeOps, CORE_EXTRACTOR, CORE_OPERATION_DESCRIPTIONS, CoreReject, coreRefs, coreTargets, isCoreRecord, planCore, type CoreState, type LinkContent } from '../memo/memo.ts';
 import { CorrectionError, Merge, type MergeResult } from '../merge/merge.ts';
@@ -577,6 +578,11 @@ export class Engine {
     (storage) => (this.storage instanceof RoutedStorage ? this.storage.removedIn(storage) : this.storage.removedDocuments()),
     (documentId) => this.storageOf(documentId) ?? this.defaultStorage(),
   );
+  /**
+   * 작업마다 들어올 수 있는 원격 참여자(auth/work-access.ts, cursor.md 13절 10번). 작업에 매인 요청은 enterWork 가, 작업 목록은 mayEnter 가 이것으로
+   * 본다. 목록을 읽고 바꾸는 것은 서버의 /api/documents/<id>/participants 가 한다.
+   */
+  readonly workAccess: WorkAccess;
 
   constructor(
     readonly storage: Storage,
@@ -585,6 +591,7 @@ export class Engine {
     private readonly now: () => string = () => new Date().toISOString(),
   ) {
     this.history = new History(now);
+    this.workAccess = new WorkAccess(storage, now);
     this.refs = new RefIndex();
     this.merge = new Merge(this.history, this.refs);
     for (const p of plugins.values()) checkPluginDescription(runner, p);
@@ -966,6 +973,8 @@ export class Engine {
         return null;
       }
       await tx.insertDocument(input.title, this.now());
+      // 원격 참여자가 만든 작업에는 그 참여자가 들어온다(cursor.md 13절 10번). 다른 원격 참여자는 갈래가 생겨도 사람이 켜기 전에는 들어오지 못한다
+      if (ctx.participant.startsWith(REMOTE_PREFIX)) await tx.setWorkAccess(ctx.participant, true, this.now());
       const rev = await tx.nextRevisionId();
       await tx.insertBranch(COMMON, rev);
       for (const p of await tx.participants()) await tx.insertBranch(p.id, rev);
@@ -1309,14 +1318,55 @@ export class Engine {
   }
 
   /**
-   * 원격 참여자가 이미 있는 작업에 처음 요청한다(032 47절 8번 가). 엔진은 작업을 만들 때 그때의 참여자에게만 갈래를 만드므로, 그 뒤에 더한
-   * 참여자는 갈래가 없어 모든 요청이 PERMISSION_DENIED 로 거절된다. 갈래가 없으면 공통 history 의 끝에서 만든다. 다른 참여자의 합쳐지지 않은
-   * revision 이 아니라 공통의 끝이어야 남의 작업 중인 변경을 자기 것으로 들이지 않는다. 설정의 참여자 화면에서 더한 원격 참여자(remote-<n>)만
-   * 들인다. 기본 참여자(human-1, ai-1)는 작업을 만들 때 늘 갈래가 있고, 그 밖에 저장소에 따로 넣은 참여자는 지금처럼 작업의 참여자가 아니면
-   * 거절된다(유효한 키여도 갈래가 없는 작업은 읽지 못한다). 한 번 본 작업과 참여자는 메모리에 두어 다시 읽지 않는다. 없는 작업이나 모르는
-   * 참여자는 아무것도 하지 않고, 이어지는 요청이 제 거절을 낸다.
+   * 작업에 매인 요청의 문(cursor.md 13절 10번). 서버의 /api/documents/<id>/... 와 /api/capabilities, MCP 의 작업 도구가 요청마다 먼저 부른다. 원격
+   * 참여자가 그 작업의 목록에 없으면 PERMISSION_DENIED(not_on_work_list)로 거절하고, 휴지통의 작업이면 거절하고(refuseTrashed), 원격 참여자의
+   * 갈래가 없으면 만든다(joinWork). 목록을 휴지통보다 먼저 보아 목록에 없는 원격 참여자에게는 휴지통에 있는지도 알리지 않는다.
+   */
+  async enterWork(documentId: string, participant: ParticipantId): Promise<void> {
+    await this.requireWorkAccess(documentId, participant);
+    await this.refuseTrashed(documentId);
+    await this.makeRemoteBranch(documentId, participant);
+  }
+
+  /**
+   * 원격 참여자가 그 작업에 들어오는가(cursor.md 13절 10번). 작업 목록(/api/home, list_documents, 선택창의 작업물 목록)이 들어올 수 있는 작업만
+   * 보이려고 쓴다. 기본 참여자는 늘 true 다. 읽지 못하면 false 다.
+   */
+  async mayEnter(documentId: string, participant: ParticipantId): Promise<boolean> {
+    return this.workAccess.allows(documentId, participant).catch(() => false);
+  }
+
+  /** 원격 참여자가 그 작업의 목록에 없으면 거절한다. 갈래가 있어도 목록을 본다. 기본 참여자는 아무것도 하지 않는다. */
+  async requireWorkAccess(documentId: string, participant: ParticipantId): Promise<void> {
+    if (!participant.startsWith(REMOTE_PREFIX)) return;
+    if (await this.workAccess.allows(documentId, participant)) return;
+    throw new AicError(
+      'PERMISSION_DENIED',
+      `You cannot enter work ${documentId}. The person on the computer that runs the core turns works on for each participant with [Participants] at the top of the work. Ask that person, or use another work from list_documents`,
+      NOT_ON_WORK_LIST,
+      undefined,
+      { document: documentId },
+    );
+  }
+
+  /**
+   * 원격 참여자를 작업에 들인다(cursor.md 13절 10번). 목록에 없으면 거절하고, 있으면 갈래가 없을 때 만든다(makeRemoteBranch). 작업 목록처럼 휴지통을
+   * 따로 보는 곳이 쓴다. 기본 참여자는 아무것도 하지 않는다.
    */
   async joinWork(documentId: string, participant: ParticipantId): Promise<void> {
+    await this.requireWorkAccess(documentId, participant);
+    await this.makeRemoteBranch(documentId, participant);
+  }
+
+  /**
+   * 원격 참여자가 이미 있는 작업에 처음 들어온다(032 47절 8번 가). 엔진은 작업을 만들 때 그때의 참여자에게만 갈래를 만드므로, 그 뒤에 더한
+   * 참여자는 갈래가 없어 모든 요청이 PERMISSION_DENIED 로 거절된다. 갈래가 없으면 공통 history 의 끝에서 만든다. 다른 참여자의 합쳐지지 않은
+   * revision 이 아니라 공통의 끝이어야 남의 작업 중인 변경을 자기 것으로 들이지 않는다. 설정의 참여자 화면에서 더한 원격 참여자(remote-<n>)만
+   * 들이고, 그 작업의 목록에 있는지는 부르는 쪽(enterWork, joinWork)이 먼저 본다. 기본 참여자(human-1, ai-1)는 작업을 만들 때 늘 갈래가 있고, 그
+   * 밖에 저장소에 따로 넣은 참여자는 지금처럼 작업의 참여자가 아니면 거절된다(유효한 키여도 갈래가 없는 작업은 읽지 못한다). 갈래를 만든 작업과
+   * 참여자는 메모리에 두어 다시 읽지 않는다(목록은 요청마다 본다). 없는 작업이나 모르는 참여자는 아무것도 하지 않고, 이어지는 요청이 제 거절을 낸다.
+   */
+  private async makeRemoteBranch(documentId: string, participant: ParticipantId): Promise<void> {
     if (!participant.startsWith(REMOTE_PREFIX)) return;
     if (this.joined.get(documentId)?.has(participant)) return;
     const done = await this.storage.transaction(documentId, async (tx) => {

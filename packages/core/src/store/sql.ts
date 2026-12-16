@@ -248,6 +248,16 @@ CREATE TABLE IF NOT EXISTS work_folders (
   document TEXT NOT NULL, computer TEXT NOT NULL, path TEXT NOT NULL, set_at TEXT NOT NULL, PRIMARY KEY (document, computer));
 `;
 
+/**
+ * 작업마다 들어올 수 있는 원격 참여자(cursor.md 13절 10번, rawdev 2026-12-17). 작업마다 참여자마다 한 줄이고 줄이 있으면 그 작업에 들어온다.
+ * 기본 참여자(human-1, ai-1)는 넣지 않는다(늘 들어온다). 보관 작업은 줄을 두지 않고 원래 작업의 줄을 따른다. 다른 코어의 remote-<n> 은 다른
+ * 사람이므로 어떤 내보내기에도 넣지 않고 가져오기도 받지 않는다(transfer.ts). 저장소를 통째로 옮기면(aic copy-db) 참여자 표와 함께 옮겨진다.
+ */
+const SCHEMA_17 = `
+CREATE TABLE IF NOT EXISTS work_access (
+  document TEXT NOT NULL, participant TEXT NOT NULL, allowed_at TEXT NOT NULL, PRIMARY KEY (document, participant));
+`;
+
 export const SCHEMA_MIGRATIONS = 'CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)';
 
 export interface Migration {
@@ -341,6 +351,9 @@ export const MIGRATIONS: Migration[] = [
   // 플러그인이 만든 파일(draft_3d_shape_files.md 4.2절, rawdev 2026-12-16 10절의 추천을 모두 받음). plan 의 답(PlanOk.files)으로 넣은 파일의 줄에
   // 그 플러그인의 패키지 id 를 적는다. 사람과 AI 가 넣은 파일과 옛 줄은 null 이다. 플러그인에 건네는 사실에 글을 싣지 않는 파일을 가린다(6.4절)
   { version: 16, columns: [['files', ['plugin TEXT']]] },
+  // 작업마다 들어올 수 있는 원격 참여자(cursor.md 13절 10번, rawdev 2026-12-17). 빈 표로 시작한다. 이 마이그레이션 앞의 원격 참여자는 갈래가 있어도
+  // 어느 작업에도 들어오지 못하고, 사람이 작업마다 다시 켠다(032 47.2절 3번). 갈래와 기록은 그대로 둔다
+  { version: 17, ddl: SCHEMA_17 },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
@@ -695,6 +708,12 @@ export async function revokeKeysOf(c: SqlConn, participant: string, at: string):
 export async function keyedParticipants(c: SqlConn): Promise<string[]> {
   const ids = (await c.all('SELECT DISTINCT participant FROM access_keys WHERE revoked_at IS NULL')).map((r) => r.participant as string);
   return ids.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+/** 작업마다 들어올 수 있는 원격 참여자의 줄 전체(cursor.md 13절 10번). 설정의 참여자 줄이 들어올 수 있는 작업 수를 셀 때 쓴다. 작업, 참여자 차례다. */
+export async function workAccessRows(c: SqlConn): Promise<Array<{ document: string; participant: string }>> {
+  const rows = (await c.all('SELECT document, participant FROM work_access')).map((r) => ({ document: r.document as string, participant: r.participant as string }));
+  return rows.sort((a, b) => byteOrder(a.document, b.document) || byteOrder(a.participant, b.participant));
 }
 
 /** 저장소의 플러그인 목록. 받은 곳은 읽을 수 있는 것만 place 에 담는다(저장소를 함께 쓰는 사람이 적은 값이라 registry/place.ts 가 검사한다). */
@@ -2201,6 +2220,18 @@ export class SqlDocTx implements DocTx {
   async setWorkFolder(computer: string, path: string, at: string): Promise<void> {
     if ((await this.run('UPDATE work_folders SET path = ?, set_at = ? WHERE document = ? AND computer = ?', path, at, this.documentId, computer)) > 0) return;
     await this.run('INSERT INTO work_folders (document, computer, path, set_at) VALUES (?, ?, ?, ?)', this.documentId, computer, path, at);
+  }
+
+  async workAccess(): Promise<string[]> {
+    const ids = (await this.all('SELECT participant FROM work_access WHERE document = ?', this.documentId)).map((r) => r.participant as string);
+    return ids.sort(byteOrder);
+  }
+
+  async setWorkAccess(participant: string, allowed: boolean, at: string): Promise<boolean> {
+    if (!allowed) return (await this.run('DELETE FROM work_access WHERE document = ? AND participant = ?', this.documentId, participant)) > 0;
+    if (await this.get('SELECT participant FROM work_access WHERE document = ? AND participant = ?', this.documentId, participant)) return false;
+    await this.run('INSERT INTO work_access (document, participant, allowed_at) VALUES (?, ?, ?)', this.documentId, participant, at);
+    return true;
   }
 
   async output(id: string): Promise<OutputRow | null> {

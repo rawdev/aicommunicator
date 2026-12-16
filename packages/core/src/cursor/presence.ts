@@ -44,9 +44,13 @@ export class Presence {
     return [...(this.docs.get(documentId)?.keys() ?? [])].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   }
 
-  /** 참여자를 뺐다(032 47절 4번). 그 사람의 화면은 서버가 닫고, 여기서는 붙어 있는 표시를 곧바로 지운다. */
-  dropParticipant(participant: ParticipantId): void {
+  /**
+   * 참여자를 뺐다(032 47절 4번). 그 사람의 화면은 서버가 닫고, 여기서는 붙어 있는 표시를 곧바로 지운다. only 를 주면 그 작업에서만 한다(원격
+   * 참여자를 작업의 목록에서 뺐을 때, cursor.md 13절 10번).
+   */
+  dropParticipant(participant: ParticipantId, only?: string): void {
     for (const [documentId, people] of this.docs) {
+      if (only !== undefined && documentId !== only) continue;
       if (!people.delete(participant)) continue;
       if (people.size === 0) this.docs.delete(documentId);
       this.changed(documentId, participant, false);

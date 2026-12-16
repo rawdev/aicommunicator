@@ -3,7 +3,8 @@
 // 안)을 늘 흐르는 글로 보이는지(rawdev 2026-12-16 "main 화면 상단에 marquee로 보여야해"), 처음 읽은 것을 본 것으로 두지 않는지, [닫기] 가 그때 보인
 // 것만 새 열쇠(aic-site-news-closed, aic-site-posts-closed)에 남기고 새 글이나 새 플러그인이 생기면 다시 보이는지, 보일 것이 없어도 줄의 오른쪽 끝에
 // 링크 셋(플러그인 더 찾기, 커뮤니티, 모든 소식)이 남는지, 이름과 제목이 글로만 들어가는지, 흐르는 빠르기가 초당 40px 쯤인지, 움직임을 줄이는 설정에서도
-// 흐르는지를 본다. 플러그인 창 아래의 작은 링크 둘(플러그인 더 찾기, 커뮤니티)도 본다.
+// 흐르는지를 본다. 플러그인 창 아래의 작은 링크 둘(플러그인 더 찾기, 커뮤니티)도 본다. aic watch 가 꺼졌을 때 줄의 맨 앞에 흐르는 경고(rawdev
+// 2026-12-17)도 본다.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -66,7 +67,7 @@ function load(language: 'ko' | 'en' = 'ko', storage = fakeStorage(), remote = fa
     },
     querySelector: () => null,
   };
-  const state = { answer: null as unknown, calls: 0 };
+  const state = { answer: null as unknown, calls: 0, status: [] as unknown[][] };
   const l = hostLang(language);
   const env = vm.createContext({
     ...l,
@@ -83,9 +84,13 @@ function load(language: 'ko' | 'en' = 'ko', storage = fakeStorage(), remote = fa
     COMMUNITY_URL: COMMUNITY,
     window: { addEventListener: () => undefined },
     document: { getElementById: (id: string) => (id === 'updateLine' ? line : null) },
+    // 상태 줄. aic watch 꺼짐 경고를 누르면 그 글을 다 보인다
+    setStatus: (...a: unknown[]) => state.status.push(a),
   });
-  vm.runInContext(`${UPDATE_LINE}\nthis.refresh = refreshUpdates;`, env);
+  vm.runInContext(`${UPDATE_LINE}\nthis.refresh = refreshUpdates;\nthis.noteWatchOff = noteWatchOff;`, env);
   const refresh = (env as unknown as { refresh: () => Promise<void> }).refresh;
+  // 눈 표시가 "꺼짐" 이면 그 글을, 아니면 null 을 넣는다(renderWatchState)
+  const watchOff = (env as unknown as { noteWatchOff: (text: string | null) => void }).noteWatchOff;
   const root = () => fakeH('div', null, ...line.children);
   const find = (mark: string) => all(root(), (x) => x.props['data-update'] === mark)[0];
   const click = (mark: string) => {
@@ -95,7 +100,7 @@ function load(language: 'ko' | 'en' = 'ko', storage = fakeStorage(), remote = fa
   };
   const lineText = () => (find('toggle') ? text(find('toggle')) : null);
   const links = () => all(root(), (x) => x.tag === 'a' && 'data-update-link' in x.props).map((a) => [a.props['data-update-link'], text(a), a.props.href, a.props.target, a.props.rel]);
-  return { line, state, refresh, root, find, click, lineText, links, storage, env };
+  return { line, state, refresh, watchOff, root, find, click, lineText, links, storage, env };
 }
 
 const item = (id: string, title: string, days = 1) => ({ id, title, url: `${SITE}/plugins/${id}`, publishedAt: ago(days) });
@@ -581,4 +586,67 @@ test('화면: 플러그인 창 아래의 작은 링크 둘. 사이트의 처음 
     assert.deepEqual(all(view('file:///etc'), (x) => x.tag === 'a').map((a) => 'data-community' in a.props), [true]);
     assert.deepEqual(all(view(undefined), (x) => x.tag === 'a').map((a) => 'data-community' in a.props), [true]);
   }
+});
+
+/** 눈 표시의 "꺼짐" 글(host.js 의 WATCH_TEXT.off). renderWatchState 가 그 title 과 같은 글을 noteWatchOff 로 넣는다. */
+const WATCH_OFF = 'aic watch 꺼짐: 화면에서 보낸 것을 AI 가 바로 알지 못합니다. AI 에게 aic watch 를 켜 달라고 하세요';
+/** 흐르는 칸의 맨 앞 경고. 없으면 null 이다. */
+const warnOf = (s: ReturnType<typeof load>) => {
+  const track = s.find('marquee');
+  const first = track?.children[0];
+  return first && typeof first !== 'string' && first.props['data-update'] === 'watch-off' ? { cls: first.props.class, text: text(first) } : null;
+};
+
+test('화면: aic watch 가 꺼지면 흐르는 줄의 맨 앞에 눈 표시와 같은 글이 경고 색으로 흐른다. 소식이 함께 있으면 그 뒤에 잇고, 켜지면 곧바로 내린다(rawdev 2026-12-17)', async () => {
+  const s = load();
+  s.state.answer = answer([item('rawdev.novel', 'Novel')], {}, [postOf(12, 'news', 'Hello')]);
+  await s.refresh();
+  assert.equal(warnOf(s), null, '켜져 있으면 경고가 없다');
+  s.watchOff(WATCH_OFF);
+  assert.deepEqual(warnOf(s), { cls: 'update-watch-off', text: WATCH_OFF }, '경고가 맨 앞이고 경고 색의 칸이다');
+  assert.equal(s.lineText(), `${WATCH_OFF}. 등록 사이트의 새 플러그인: Novel. 등록 사이트 소식: Hello`);
+  assert.equal(s.find('toggle').props.class, 'update-toggle update-marquee', '흐르는 줄 그대로다');
+  // 소식을 다시 읽어도 경고는 그대로 맨 앞이다
+  await s.refresh();
+  assert.equal(warnOf(s)?.text, WATCH_OFF);
+  // [닫기] 는 소식만 닫는다. 경고는 aic watch 가 켜질 때까지 남는다
+  s.click('close');
+  assert.equal(s.line.hidden, false);
+  assert.equal(s.find('toggle'), undefined, '닫은 소식은 흐르지 않는다');
+  assert.equal(warnOf(s)?.text, WATCH_OFF);
+  assert.deepEqual(s.links().map((x) => x[0]), ['plugins', 'community', 'news'], '링크는 그대로 오른쪽 끝에 있다');
+  // 켜지면 곧바로 내린다
+  s.watchOff(null);
+  assert.equal(warnOf(s), null);
+  assert.equal(s.find('watch'), undefined);
+  assert.equal(s.line.hidden, false, '링크는 남는다');
+  // 같은 글을 다시 넣어도 한 번만 그린다
+  s.watchOff(WATCH_OFF);
+  const before = s.line.children;
+  s.watchOff(WATCH_OFF);
+  assert.equal(s.line.children, before);
+});
+
+test('화면: 보일 소식도 링크도 없어 숨은 줄도 aic watch 꺼짐 경고만으로 나온다. 누르면 상태 줄에 다 보이고, 켜지면 다시 숨는다', async () => {
+  const s = load();
+  s.state.answer = { ok: true, off: true, checkedAt: null, package: null, plugins: [], site: null };
+  await s.refresh();
+  assert.equal(s.line.hidden, true);
+  s.watchOff(WATCH_OFF);
+  assert.equal(s.line.hidden, false, '경고만으로 줄이 나온다');
+  const only = s.find('watch');
+  assert.ok(only, '경고만 흐르는 버튼');
+  assert.deepEqual([only.props.class, only.props.title], ['update-toggle update-marquee', WATCH_OFF]);
+  assert.deepEqual(warnOf(s), { cls: 'update-watch-off', text: WATCH_OFF });
+  assert.equal(s.find('close'), undefined, '닫을 소식이 없으면 [닫기] 도 없다');
+  assert.deepEqual(s.links(), []);
+  s.click('watch');
+  assert.deepEqual(s.state.status, [[WATCH_OFF, false, true]], '눈 표시를 누를 때처럼 상태 줄에 줄이지 않고 다 보인다');
+  s.watchOff(null);
+  assert.equal(s.line.hidden, true, '켜지면 다시 숨는다');
+  // 코어의 답을 아직 받지 못했을 때도 같다
+  const fresh = load('en');
+  fresh.watchOff('aic watch is off');
+  assert.equal(fresh.line.hidden, false);
+  assert.equal(warnOf(fresh)?.text, 'aic watch is off');
 });

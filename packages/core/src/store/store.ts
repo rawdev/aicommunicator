@@ -808,6 +808,13 @@ export interface DocTx {
   workFolder(computer: string): Promise<{ path: string; setAt: string } | null>;
   /** 이 작업의 그 컴퓨터의 작업 폴더를 적는다. 있으면 바꾼다. */
   setWorkFolder(computer: string, path: string, at: string): Promise<void>;
+  /**
+   * 이 작업에 들어올 수 있는 원격 참여자(work_access, 마이그레이션 17, cursor.md 13절 10번). id 차례다. 보관 작업은 줄이 없고 원래 작업의 것을
+   * 따른다(auth/work-access.ts 가 원래 작업을 찾는다).
+   */
+  workAccess(): Promise<string[]>;
+  /** 그 참여자를 이 작업의 목록에 넣거나(allowed) 뺀다. 바뀌었으면 true 다. */
+  setWorkAccess(participant: string, allowed: boolean, at: string): Promise<boolean>;
   /** 제안을 만들고 과정 표에 첫 줄을 더한다. */
   insertSwitchProposal(p: SwitchProposalRow, ev: SwitchProposalEvent): Promise<void>;
   /**
@@ -928,6 +935,11 @@ export interface Storage {
   revokeKeysOf(participant: string, at: string): Promise<number>;
   /** 거두지 않은 접속 키가 하나라도 있는 참여자 id(032 47절). id 차례다. */
   keyedParticipants(): Promise<string[]>;
+  /**
+   * 작업마다 들어올 수 있는 원격 참여자의 줄 전체(cursor.md 13절 10번). 휴지통의 작업 줄도 든다. 여러 저장소를 여는 층은 코어 밖의 id 로 준다.
+   * 설정의 참여자 줄이 들어올 수 있는 작업 수를 셀 때 쓴다.
+   */
+  workAccessRows(): Promise<Array<{ document: string; participant: string }>>;
   /** 이 저장소의 작업이 쓰는 플러그인과 버전(032 2.4절 10번). 플러그인 id 차례다. */
   storagePlugins(): Promise<StoragePluginRow[]>;
   /**
