@@ -1,0 +1,235 @@
+{
+ "format": "aic-sample/1",
+ "title": "filesync README",
+ "plugins": [
+  {
+   "package": "aic.markdown",
+   "version": "0.1.0",
+   "title": "Markdown"
+  }
+ ],
+ "instances": [
+  {
+   "id": "p1",
+   "package": "aic.markdown",
+   "title": "Markdown"
+  }
+ ],
+ "revisions": [
+  {
+   "revision": "h1",
+   "who": "AI",
+   "kind": "init",
+   "summary": "Created the work: filesync README",
+   "changes": [
+    {
+     "record": "p1",
+     "type": "instance",
+     "owner": null,
+     "before": null,
+     "after": {
+      "package": "aic.markdown",
+      "version": "0.1.0",
+      "digest": "4a8b6fba8e4018ee6aa7424f56dfc8321d812bc719ebd859956e87991b3c5d40",
+      "dataVersion": 1,
+      "active": true
+     }
+    },
+    {
+     "record": "md1",
+     "type": "doc",
+     "owner": "p1",
+     "before": null,
+     "after": {
+      "title": "",
+      "text": "",
+      "files": []
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h2",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "humanWords": [
+     {
+      "text": "Write a README for my filesync tool: install, usage, the two options and a roadmap.",
+      "source": "relayed_by_ai"
+     }
+    ]
+   },
+   "summary": "Wrote the whole document md1 with the title \"filesync README\". The document has 30 lines.",
+   "operations": [
+    {
+     "op": "doc.set",
+     "input": {
+      "text": "# filesync\n\nfilesync copies changed files from one folder to another.\n\n## Install\n\n```sh\nnpm install -g filesync\n```\n\n## Usage\n\n```sh\nfilesync ./photos ./backup\nfilesync ./photos ./backup --watch\n```\n\n## Options\n\n| Option | What it does |\n|---|---|\n| `--watch` | Keeps running and copies files as they change |\n| `--delete` | Removes files from the target that are gone from the source |\n\n## Roadmap\n\n- [x] Copy changed files\n- [x] Watch mode\n- [ ] Skip files listed in .filesyncignore\n- [ ] Show progress\n",
+      "title": "filesync README"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "md1",
+     "type": "doc",
+     "owner": "p1",
+     "before": {
+      "title": "",
+      "text": "",
+      "files": []
+     },
+     "after": {
+      "title": "filesync README",
+      "text": "# filesync\n\nfilesync copies changed files from one folder to another.\n\n## Install\n\n```sh\nnpm install -g filesync\n```\n\n## Usage\n\n```sh\nfilesync ./photos ./backup\nfilesync ./photos ./backup --watch\n```\n\n## Options\n\n| Option | What it does |\n|---|---|\n| `--watch` | Keeps running and copies files as they change |\n| `--delete` | Removes files from the target that are gone from the source |\n\n## Roadmap\n\n- [x] Copy changed files\n- [x] Watch mode\n- [ ] Skip files listed in .filesyncignore\n- [ ] Show progress\n",
+      "files": []
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h3",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "selection": {
+     "kind": "concept",
+     "instance": "p1",
+     "role": "change",
+     "said": "Add a --dry-run option below this one. It only lists what would change.",
+     "records": [
+      "md1"
+     ]
+    }
+   },
+   "summary": "Inserted 1 line before line 24 of md1 (now line 24). Lines after line 23 moved down by 1. The document has 31 lines.",
+   "operations": [
+    {
+     "op": "lines.set",
+     "input": {
+      "from": 24,
+      "to": 23,
+      "text": "| `--dry-run` | Lists what would be copied or removed, and changes nothing |"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "md1",
+     "type": "doc",
+     "owner": "p1",
+     "before": {
+      "title": "filesync README",
+      "text": "# filesync\n\nfilesync copies changed files from one folder to another.\n\n## Install\n\n```sh\nnpm install -g filesync\n```\n\n## Usage\n\n```sh\nfilesync ./photos ./backup\nfilesync ./photos ./backup --watch\n```\n\n## Options\n\n| Option | What it does |\n|---|---|\n| `--watch` | Keeps running and copies files as they change |\n| `--delete` | Removes files from the target that are gone from the source |\n\n## Roadmap\n\n- [x] Copy changed files\n- [x] Watch mode\n- [ ] Skip files listed in .filesyncignore\n- [ ] Show progress\n",
+      "files": []
+     },
+     "after": {
+      "title": "filesync README",
+      "text": "# filesync\n\nfilesync copies changed files from one folder to another.\n\n## Install\n\n```sh\nnpm install -g filesync\n```\n\n## Usage\n\n```sh\nfilesync ./photos ./backup\nfilesync ./photos ./backup --watch\n```\n\n## Options\n\n| Option | What it does |\n|---|---|\n| `--watch` | Keeps running and copies files as they change |\n| `--delete` | Removes files from the target that are gone from the source |\n| `--dry-run` | Lists what would be copied or removed, and changes nothing |\n\n## Roadmap\n\n- [x] Copy changed files\n- [x] Watch mode\n- [ ] Skip files listed in .filesyncignore\n- [ ] Show progress\n",
+      "files": []
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h4",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "selection": {
+     "kind": "concept",
+     "instance": "p1",
+     "role": "change",
+     "said": "Most people run it without installing. Show npx first, then the global install.",
+     "records": [
+      "md1"
+     ]
+    }
+   },
+   "summary": "Replaced line 8 of md1 with 3 lines (now lines 8 to 10). Lines after line 8 moved down by 2. The document has 33 lines.",
+   "operations": [
+    {
+     "op": "lines.set",
+     "input": {
+      "from": 8,
+      "to": 8,
+      "expect": "npm install -g filesync",
+      "text": "npx filesync ./photos ./backup\n# or install it once\nnpm install -g filesync"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "md1",
+     "type": "doc",
+     "owner": "p1",
+     "before": {
+      "title": "filesync README",
+      "text": "# filesync\n\nfilesync copies changed files from one folder to another.\n\n## Install\n\n```sh\nnpm install -g filesync\n```\n\n## Usage\n\n```sh\nfilesync ./photos ./backup\nfilesync ./photos ./backup --watch\n```\n\n## Options\n\n| Option | What it does |\n|---|---|\n| `--watch` | Keeps running and copies files as they change |\n| `--delete` | Removes files from the target that are gone from the source |\n| `--dry-run` | Lists what would be copied or removed, and changes nothing |\n\n## Roadmap\n\n- [x] Copy changed files\n- [x] Watch mode\n- [ ] Skip files listed in .filesyncignore\n- [ ] Show progress\n",
+      "files": []
+     },
+     "after": {
+      "title": "filesync README",
+      "text": "# filesync\n\nfilesync copies changed files from one folder to another.\n\n## Install\n\n```sh\nnpx filesync ./photos ./backup\n# or install it once\nnpm install -g filesync\n```\n\n## Usage\n\n```sh\nfilesync ./photos ./backup\nfilesync ./photos ./backup --watch\n```\n\n## Options\n\n| Option | What it does |\n|---|---|\n| `--watch` | Keeps running and copies files as they change |\n| `--delete` | Removes files from the target that are gone from the source |\n| `--dry-run` | Lists what would be copied or removed, and changes nothing |\n\n## Roadmap\n\n- [x] Copy changed files\n- [x] Watch mode\n- [ ] Skip files listed in .filesyncignore\n- [ ] Show progress\n",
+      "files": []
+     }
+    }
+   ]
+  },
+  {
+   "revision": "h5",
+   "who": "AI",
+   "kind": "op",
+   "cause": {
+    "selection": {
+     "kind": "concept",
+     "instance": "p1",
+     "role": "change",
+     "said": "Both are done now. Check them.",
+     "records": [
+      "md1"
+     ]
+    }
+   },
+   "summary": "Replaced line 33 of md1 with 1 line (now line 33). The document has 33 lines. Replaced line 32 of md1 with 1 line (now line 32). The document has 33 lines.",
+   "operations": [
+    {
+     "op": "lines.set",
+     "input": {
+      "from": 33,
+      "to": 33,
+      "expect": "- [ ] Show progress",
+      "text": "- [x] Show progress"
+     }
+    },
+    {
+     "op": "lines.set",
+     "input": {
+      "from": 32,
+      "to": 32,
+      "expect": "- [ ] Skip files listed in .filesyncignore",
+      "text": "- [x] Skip files listed in .filesyncignore"
+     }
+    }
+   ],
+   "changes": [
+    {
+     "record": "md1",
+     "type": "doc",
+     "owner": "p1",
+     "before": {
+      "title": "filesync README",
+      "text": "# filesync\n\nfilesync copies changed files from one folder to another.\n\n## Install\n\n```sh\nnpx filesync ./photos ./backup\n# or install it once\nnpm install -g filesync\n```\n\n## Usage\n\n```sh\nfilesync ./photos ./backup\nfilesync ./photos ./backup --watch\n```\n\n## Options\n\n| Option | What it does |\n|---|---|\n| `--watch` | Keeps running and copies files as they change |\n| `--delete` | Removes files from the target that are gone from the source |\n| `--dry-run` | Lists what would be copied or removed, and changes nothing |\n\n## Roadmap\n\n- [x] Copy changed files\n- [x] Watch mode\n- [ ] Skip files listed in .filesyncignore\n- [ ] Show progress\n",
+      "files": []
+     },
+     "after": {
+      "title": "filesync README",
+      "text": "# filesync\n\nfilesync copies changed files from one folder to another.\n\n## Install\n\n```sh\nnpx filesync ./photos ./backup\n# or install it once\nnpm install -g filesync\n```\n\n## Usage\n\n```sh\nfilesync ./photos ./backup\nfilesync ./photos ./backup --watch\n```\n\n## Options\n\n| Option | What it does |\n|---|---|\n| `--watch` | Keeps running and copies files as they change |\n| `--delete` | Removes files from the target that are gone from the source |\n| `--dry-run` | Lists what would be copied or removed, and changes nothing |\n\n## Roadmap\n\n- [x] Copy changed files\n- [x] Watch mode\n- [x] Skip files listed in .filesyncignore\n- [x] Show progress\n",
+      "files": []
+     }
+    }
+   ]
+  }
+ ]
+}

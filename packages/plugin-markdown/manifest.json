@@ -1,0 +1,45 @@
+{
+  "id": "aic.markdown",
+  "version": "0.1.0",
+  "dataVersion": 1,
+  "title": "Markdown",
+  "license": "MIT",
+  "protocol": "0.1",
+  "logic": "dist/logic.js",
+  "ui": "ui/index.html",
+  "icon": "ui/icon.svg",
+  "manual": "docs/manual.md",
+  "samples": [
+    {
+      "id": "design-doc",
+      "title": "A design document with a flowchart, a sequence diagram and math",
+      "about": "The AI writes a design document for an upload service with a Mermaid flowchart, a sequence diagram and a formula. The person selects a box in the flowchart and asks for a virus scan step, and the AI changes only that line. Then the person selects a few words under the formula.",
+      "file": "samples/design-doc.json"
+    },
+    {
+      "id": "readme",
+      "title": "A README with a table, code and a task list",
+      "about": "The AI writes a README with an options table, code blocks and a task list. The person selects a table row, one line of code and two task items, one at a time, and says what to change. The AI changes only those lines with lines.set.",
+      "file": "samples/readme.json"
+    }
+  ],
+  "about": "A screen that shows a Markdown document as a page: headings, lists, tables, code with colors, Mermaid diagrams and math. The AI writes and changes the document. You read it, select what to change (a paragraph, a table cell, a box in a diagram, a few words, a whole section or some lines of the source) and tell the AI. You can also open a .md file and save the document as a .md file or as an HTML page that opens on its own.",
+  "requires": {
+    "os": "any",
+    "external": []
+  },
+  "examples": [
+    {
+      "ask": "Write a design document for this feature, with a flowchart of the steps",
+      "does": "The AI writes the document with a Mermaid flowchart. You click a box in the flowchart or a paragraph, say what to change, and the AI changes only those lines."
+    },
+    {
+      "ask": "Clean up the README of my project",
+      "does": "Open the README.md file on the screen. Select the parts that are wrong, such as a table cell or a few words, and send them with your words. Save the result as a .md file when it is done."
+    },
+    {
+      "ask": "I want a report with formulas that opens in any browser",
+      "does": "The AI writes the formulas as $...$ math. Save the document as an HTML page: the diagrams and formulas are drawn in the file, which has no scripts."
+    }
+  ]
+}
