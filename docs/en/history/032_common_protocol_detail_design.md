@@ -2217,3 +2217,14 @@ On 2026-12-06, while building section 47, what the design left open was decided 
     - `save_output` blocks `to_folder` and `output` (writing an output already saved to the folder) and keeps the plain save. When a large output is written to the work folder, a remote caller gets no `full_path`, only the line that says to get it from the Outputs tab.
     - The screen hides things using `local` and `features` of `/api/home`. On a remote screen the settings have only the language section and one line of explanation, and the plugin window shows only the list, introductions, manuals and search. If the core does not send `local` or `canInstall` (an older core), the screen shows things as before.
     - The tests are `tests/e2e/local-only.test.ts` (13). Two refusals (`add_file`, the storage addresses), three removals (the question fields of a notice, the result of a start, `add_instance`) and hiding [Install] on the screen were each broken on purpose, and the tests failed every time (reverted).
+
+### 47.2 Which works a remote participant may enter (rawdev 2026-12-17)
+
+This answers the first part of 47.1 item 15 (remote participants see every work, and reading the work list makes a branch in each). It is a design, not built yet. The whole design is item 10 of section 13 of [design/cursor.md](../design/cursor.md).
+
+1. Who may enter is set per work. Each work keeps a list of allowed remote participants in its own storage. `human-1` and `ai-1` are not in it and always enter.
+2. A newly added remote participant enters no work until it is turned on per work (rawdev).
+3. When this ships, every existing remote participant is blocked from every work, even with an existing branch, and is turned on again per work. Branches and records stay (rawdev).
+4. The core checks the list, not the branch. Taking a participant off a list refuses it at once and cuts its connections on that work.
+5. The screen is a [Participants] button on the top bar of an open work, with on and off checkboxes. The settings only show how many works each participant can enter (rawdev).
+6. Only `human-1` on this computer changes a list. Roles such as read only are not in this round.
