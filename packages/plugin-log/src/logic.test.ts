@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { StateSnapshot } from '@aic/plugin-sdk';
-import { pluginSnapshot } from '../../core/src/index.ts';
+import { DEFAULT_LIMITS, Engine, pluginSnapshot, type PluginRunner } from '../../core/src/index.ts';
 import { WorkFiles } from '../../core/src/files/files.ts';
 import { Manuals } from '../../core/src/manual/manual.ts';
 import { fail, ok, runner, world, type World } from '../../../tests/conformance/helpers.ts';
@@ -146,8 +146,12 @@ test('format.set 의 거절: 모르는 preset, 틀린 정규식, text 묶음 없
 
 test('format.set: 검사를 통과해도 시험 줄에서 되짚기가 너무 많은 정규식은 실행기의 시간 한도에 걸려 거절된다(RESOURCE_LIMIT)', async () => {
   const w = await blank();
+  // 끝나지 않는 호출이 멈추는 것만 보므로 기본 한도(10초)를 기다리지 않는다. 같은 저장 위에 시간 한도를 1초로 줄인 실행기의 엔진을 둔다
+  const quick = Object.create(runner) as PluginRunner;
+  quick.call = (plugin, fn, args, limits = { ...DEFAULT_LIMITS, timeoutMs: 1000 }) => runner.call(plugin, fn, args, limits);
+  const engine = new Engine(w.storage, quick, new Map([[log.manifest.id, log]]));
   // 묶음을 되풀이하지 않고 . 도 없지만 \S* 넷이 같은 글자를 두고 다툰다. 1000자의 시험 줄에서 n^4 로 되짚는다
-  const slow = fail(await send(w, [{ op: 'format.set', input: { pattern: '^(?<text>\\S*\\S*\\S*\\S*!)' } }]), 'RESOURCE_LIMIT');
+  const slow = fail(await engine.apply(w.ai, { requestId: 'slow-regex', base: await w.latest(), steps: [{ op: 'format.set', input: { pattern: '^(?<text>\\S*\\S*\\S*\\S*!)' } }] }), 'RESOURCE_LIMIT');
   assert.match(slow.summary, /interrupted|limit/i);
   assert.equal((await records(w, 'log')).length, 0);
   // 보통의 사용자 정규식은 그대로 저장된다

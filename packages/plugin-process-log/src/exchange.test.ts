@@ -269,7 +269,7 @@ test('들이기의 변경은 log.add 와 log.update 를 하나씩 부른 것과 
   );
 });
 
-test('큰 들이기: 1000 항목의 목록도 실행기의 기본 한도(2초, 64MB, 8MB) 안에서 들이고 validate 를 통과한다. 1000 메모가 있는 기록에 1000 항목을 더 들이거나 다시 들여 모두 고쳐도 한도 안이다', async () => {
+test('큰 들이기: 1000 항목의 목록도 실행기의 기본 한도(10초, 256MB, 8MB) 안에서 들이고 validate 를 통과한다. 1000 메모가 있는 기록에 1000 항목을 더 들이거나 다시 들여 모두 고쳐도 한도 안이다', async () => {
   const w = await setup([processLog]);
   const s = await w.snap();
   const items = Array.from({ length: 1000 }, (_, i) => ({ id: `i${i}`, title: `memo ${i}`, decided: `decided ${i}`, ...(i % 3 ? {} : { why: `why ${i}` }) }));

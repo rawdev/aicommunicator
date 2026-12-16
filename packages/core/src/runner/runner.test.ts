@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { canonicalJson } from '@aic/protocol';
-import { makePlugin, PluginRunner, PluginCallError, type Manifest } from './runner.ts';
+import { DEFAULT_LIMITS, makePlugin, PluginRunner, PluginCallError, type Manifest } from './runner.ts';
 
 const manifest: Manifest = { id: 'test', version: '0', dataVersion: 1, logic: 'x' };
 const storyDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../plugin-story');
@@ -40,6 +40,17 @@ test('시간과 메모리와 반환 크기에 한도가 있다', () => {
   expectLimit('for (;;) {}');
   expectLimit('var a = []; for (;;) a.push(new Array(1000).fill(1));');
   expectLimit('return "x".repeat(5000);');
+});
+
+test('기본 한도는 호출마다 10초, 메모리 256MB, 돌려주는 값 8MB 다(rawdev 2026-12-16). 한도를 주지 않은 호출은 덩어리 하나를 200MB 까지 잡는다', () => {
+  assert.deepEqual(DEFAULT_LIMITS, { timeoutMs: 10_000, memoryBytes: 256 * 1024 * 1024, maxResultBytes: 8 * 1024 * 1024 });
+  const block = sample(`return new Uint8Array(${200 * 1024 * 1024}).length;`);
+  assert.equal(runner.call(block, 'describe', []), 200 * 1024 * 1024);
+  // 앞의 한도 128MB 에서는 같은 덩어리를 잡지 못한다
+  assert.throws(
+    () => runner.call(block, 'describe', [], { ...DEFAULT_LIMITS, memoryBytes: 128 * 1024 * 1024 }),
+    (e) => e instanceof PluginCallError && e.code === 'RESOURCE_LIMIT' && /out of memory/i.test(e.message),
+  );
 });
 
 test('객체 키의 순서와 소수 계산이 실행마다 같다', () => {

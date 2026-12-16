@@ -299,8 +299,8 @@ logic 파일은 **스크립트 파일 하나**입니다. 모듈이 아니므로 
 
 | 무엇 | 값 | 넘으면 |
 | --- | --- | --- |
-| 한 번 부를 때의 시간 | 2초 | `RESOURCE_LIMIT` |
-| 한 번 부를 때의 메모리 | 128MB | `RESOURCE_LIMIT` |
+| 한 번 부를 때의 시간 | 10초 | `RESOURCE_LIMIT` |
+| 한 번 부를 때의 메모리 | 256MB | `RESOURCE_LIMIT` |
 | 스택 | 1MB | `RESOURCE_LIMIT` |
 | 돌려주는 값(JSON 글) | 8MB | `RESOURCE_LIMIT` |
 | 요청 하나의 operation 처리 전체 | 10초 | `RESOURCE_LIMIT` |
@@ -486,7 +486,7 @@ interface PendingChange {
 
 - 부르는 때: record 가 바뀌어 저장될 때마다, 그리고 코어가 참조 색인을 다시 만들 때입니다.
 - 돌려주는 것: record 의 내용이 가리키는 다른 record 의 목록입니다. 가리키는 다른 record 가 없으면 `[]` 입니다.
-- 받은 record 하나만 보고 답합니다. 코어는 logic 파일을 한 번만 올린 실행 환경 하나에서 여러 record 의 `extractRefs` 를 부를 수 있습니다. 큰 logic 파일을 record 마다 다시 올리면 record 천 개를 들일 때 수십 초가 걸렸기 때문입니다. 그래서 여기서는 전역 변수에 값을 남기지 않고, 남은 값을 읽지도 않습니다. 2초 한도와 돌려주는 값의 한도는 record 마다 따로 봅니다.
+- 받은 record 하나만 보고 답합니다. 코어는 logic 파일을 한 번만 올린 실행 환경 하나에서 여러 record 의 `extractRefs` 를 부를 수 있습니다. 큰 logic 파일을 record 마다 다시 올리면 record 천 개를 들일 때 수십 초가 걸렸기 때문입니다. 그래서 여기서는 전역 변수에 값을 남기지 않고, 남은 값을 읽지도 않습니다. 10초 한도와 돌려주는 값의 한도는 record 마다 따로 봅니다.
 
 ```ts
 interface ContentRef { from: string; to: string; kind: string; soft?: boolean }
@@ -605,7 +605,7 @@ AI 는 플러그인의 코드를 볼 수 없습니다. AI 가 플러그인에 �
 - **결정성.** 같은 입력에는 같은 결과를 돌려줍니다. 시간, 난수, 전역 상태에 기대지 않습니다. 목록은 id 나 정해진 순서 값으로 정렬하고, 객체는 키 순서가 바뀌지 않게 만듭니다. 코어는 같은 함수를 여러 번 부르고 결과가 같다고 믿습니다.
 - **상태를 전역에 두지 않습니다.** 부를 때마다 새 실행 환경을 받습니다(3.2절).
 - **남겨 둔 이름.** operation 이름은 `core.` 로 시작하지 않습니다. `memo` 와 `intent` 를 `prefix` 로 쓰지 않습니다. `aic.link` 를 플러그인 id 로 쓰지 않습니다.
-- **한도 안에서 끝냅니다.** 한 번 부를 때 2초, 돌려주는 값 8MB 를 넘지 않습니다. 화면에 record 가 아주 많아질 수 있다면 `project` 의 `text` 를 범위(`scope`)로 좁혀서 읽을 수 있게 만듭니다.
+- **한도 안에서 끝냅니다.** 한 번 부를 때 10초, 돌려주는 값 8MB 를 넘지 않습니다. 호출이 도는 동안 코어는 다른 요청에 답하지 못하므로 호출을 짧게 둡니다. 화면에 record 가 아주 많아질 수 있다면 `project` 의 `text` 를 범위(`scope`)로 좁혀서 읽을 수 있게 만듭니다.
 - **입력을 믿지 않습니다.** AI 는 `step.input` 에 틀린 필드를 보낼 수 있습니다. 필드마다 모양을 확인하고, 고치는 방법을 알려 주는 메시지로 거절합니다.
 - **내용 안의 글이 임시 이름과 같으면 거절합니다**(3.4절).
 - **실패는 돌려주고 던지지 않습니다.** 던진 오류는 `PLUGIN_FAILURE` 가 되고, AI 는 무엇을 고쳐야 할지 알 수 없습니다.
@@ -752,7 +752,7 @@ interface SequenceDraw {
 
 **결과.** SVG 에는 스크립트가 없고 코어의 SVG 검사를 통과합니다. SMIL(`<animate>`, `<animateTransform>`, `<set>`)로 움직이므로 `<img>` 안에서 재생되고, `loop` 이면 되풀이됩니다. 모든 속성은 마지막 그림의 값을 가지므로, 움직임을 재생하지 않는 프로그램(코어의 PNG 결과물, 인쇄)은 빈 그림이 아니라 완성된 그림을 보입니다. 한 번도 보이지 않는 노드와 선은 뺍니다. 모듈은 `aicsq-` 로 시작하는 클래스 이름만 더하고, 내 id 를 `data-node` 와 `data-edge` 속성에 넣습니다. 슬라이드처럼 SVG 를 처음부터 다시 보이는 화면은 `<img>` 나 그 `src` 를 바꿉니다.
 
-**크기와 시간.** 노드 300개와 단계 100개이면 SVG 는 약 0.8MB 이고, `animatedSvg` 는 logic 실행기에서 약 0.5초가 걸립니다(한도는 2초, 3.2절). `draw` 가 돌려주는 것에 스크립트, 이벤트 속성, `<foreignObject>` 를 넣지 않습니다. 모듈이 거절합니다.
+**크기와 시간.** 노드 300개와 단계 100개이면 SVG 는 약 0.8MB 이고, `animatedSvg` 는 logic 실행기에서 약 0.5초가 걸립니다(한도는 10초, 3.2절). `draw` 가 돌려주는 것에 스크립트, 이벤트 속성, `<foreignObject>` 를 넣지 않습니다. 모듈이 거절합니다.
 
 ### 3.11 혼자 열리는 HTML 파일(공용 모듈)
 
@@ -980,7 +980,7 @@ data: {
 
 **그림과 파일.** AI 가 `picture` 로 내보낸 그림은 `file` 이 이미 채워진 `file` 항목으로 옵니다. 코어가 보통의 규칙(10MB 까지는 AIC 안, 그보다 크면 작업 폴더의 내 화면 폴더)대로 내 화면의 작업 파일로 넣었고, 줄이지 않았습니다. 미리보기에서는 `file` 이 자리를 맡은 id 이고 그 사실은 `state.files` 에 있습니다. 이미 있는 작업 파일을 가리키는 항목은 그 id 그대로이고 바이트는 읽지 않습니다.
 
-**한도.** `exportData` 와 `importData` 는 `plan` 과 같은 실행기에서 돕니다(2초, 128MB, 돌려주는 값 8MB, 요청 하나에 10초). 한 부분이 넘으면 AI 가 `part_too_large` 를 받고 `select` 로 나눕니다. 내보내기의 설명은 이미 1,000 항목이나 2MB 쯤의 부분을 권합니다. `exportData` 가 돌려주는 값이 8MB 를 넘으면 AI 가 `export_too_large` 를 받고 더 좁은 `scope` 로 내보냅니다. 데이터 전체의 한도는 없고, 작업의 파일은 크기와 상관없이 id 로 갑니다. 그러니 큰 데이터는 되도록 작업의 파일로 돌려줍니다(표의 `rowsFile`, 파일 항목의 `file`). 3.2절의 "큰 데이터를 다루는 방법" 이 이것과 저장한 결과물을 견주어 보여 줍니다.
+**한도.** `exportData` 와 `importData` 는 `plan` 과 같은 실행기에서 돕니다(10초, 256MB, 돌려주는 값 8MB, 요청 하나에 10초). 한 부분이 넘으면 AI 가 `part_too_large` 를 받고 `select` 로 나눕니다. 내보내기의 설명은 이미 1,000 항목이나 2MB 쯤의 부분을 권합니다. `exportData` 가 돌려주는 값이 8MB 를 넘으면 AI 가 `export_too_large` 를 받고 더 좁은 `scope` 로 내보냅니다. 데이터 전체의 한도는 없고, 작업의 파일은 크기와 상관없이 id 로 갑니다. 그러니 큰 데이터는 되도록 작업의 파일로 돌려줍니다(표의 `rowsFile`, 파일 항목의 `file`). 3.2절의 "큰 데이터를 다루는 방법" 이 이것과 저장한 결과물을 견주어 보여 줍니다.
 
 ## 4. 화면 계약
 
@@ -1555,7 +1555,7 @@ aic status
 | --- | --- |
 | `plugin has no plan` 같은 `PLUGIN_FAILURE` | 그 함수가 `globalThis.__aicPlugin` 에 없습니다. 파일 끝에서 객체를 거기에 넣었는지, `export` 를 쓰지 않았는지 확인합니다 |
 | `random is not available`, 또는 `Date` 가 정의되지 않았다는 오류 | 시간이나 난수를 쓸 수 없습니다(3.2절) |
-| `The plugin went over a limit: ...` | 2초, 128MB, 스택 1MB 가운데 하나를 넘었습니다. 끝나지 않는 반복이나 깊은 재귀를 찾습니다 |
+| `The plugin went over a limit: ...` | 10초, 256MB, 스택 1MB 가운데 하나를 넘었습니다. 끝나지 않는 반복이나 깊은 재귀를 찾습니다 |
 | `New record $x has no id prefix` | 새 record 의 변경에 `prefix` 를 씁니다 |
 | `The plugin tried to change record ... that does not exist` | 있는 id 가 아니라면 `$` 로 시작하는 임시 이름을 씁니다 |
 | `The id ... of the new record overlaps an id already used (prefix ...)` | 그 `prefix` 가 다른 `prefix` 뒤에 숫자를 붙인 것과 겹칩니다. 숫자로 끝나지 않는 이름으로 바꿉니다 |
@@ -1731,7 +1731,7 @@ aic plugin inspect yourname.checklist-0.1.0.tgz
 
 이것들은 확인할 필요가 없습니다. 플러그인이 아니라 코어의 규칙입니다(1.1절, 3.2절부터 3.4절, 3.6절, 3.9절, 4.1절).
 
-- **Logic.** 부를 때마다 logic 파일을 새 격리 환경에서 실행하고 끝나면 그 환경을 버립니다. `fetch`, `require`, `import`, `setTimeout`, 파일 접근, 네트워크가 없습니다. `Date` 는 빠져 있고 `Math.random()` 은 오류를 냅니다. 한 번 부를 때 2초, 메모리 128MB, 스택 1MB, 돌려주는 값 8MB 입니다. 요청 하나의 operation 처리 전체는 10초입니다.
+- **Logic.** 부를 때마다 logic 파일을 새 격리 환경에서 실행하고 끝나면 그 환경을 버립니다. `fetch`, `require`, `import`, `setTimeout`, 파일 접근, 네트워크가 없습니다. `Date` 는 빠져 있고 `Math.random()` 은 오류를 냅니다. 한 번 부를 때 10초, 메모리 256MB, 스택 1MB, 돌려주는 값 8MB 입니다. 요청 하나의 operation 처리 전체는 10초입니다.
 - **Record.** logic 은 자기 인스턴스의 record 만 받습니다. 메모, 작업 의도, 다른 인스턴스를 읽을 수 없고, 자기 인스턴스 밖의 것을 바꾸면 요청 전체가 거절됩니다.
 - **화면.** 화면은 `sandbox="allow-scripts"` 이고 `allow-same-origin` 이 없는 iframe 에서, 4.1절의 CSP 아래 돌아갑니다. CSP 는 바깥 스크립트, 스타일, 이미지, 글꼴, 모든 연결(`fetch`, `XMLHttpRequest`, `WebSocket`), 폼 제출을 막습니다. 화면은 호스트에 보내는 메시지로만 데이터를 받습니다(4.4절).
 - **작업의 파일.** AI 는 파일을 직접 읽지 않습니다. `readContent` 의 부분, `renderOutput` 의 asset, `downloadFile` 에서 코어는 인스턴스의 지금 record 가 가리키지 않는 파일을 거절합니다. 사람이 `pickFile` 로 고른 파일은 호스트가 올리고, 화면은 그 바이트에 닿지 않습니다.

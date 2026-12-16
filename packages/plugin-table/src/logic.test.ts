@@ -809,7 +809,7 @@ function heaviest(charts: number): Record<string, RecordValue> {
   return records;
 }
 
-test('가장 무거운 화면(셀 20만, 차트 40)도 실제 격리 실행기에서 한 번 부름의 한도(2초) 안에 읽고 그리며, 그림은 1MB 안이다', () => {
+test('가장 무거운 화면(셀 20만, 차트 40)도 실제 격리 실행기에서 한 번 부름에 2초 안에 읽고 그리며, 그림은 1MB 안이다', () => {
   const records = heaviest(MAX_CHARTS);
   const state = { records };
   assert.deepEqual(runner.call(tablePlugin, 'validate', [state, Object.keys(records)]), [], '한도 안의 화면이다');
@@ -820,7 +820,7 @@ test('가장 무거운 화면(셀 20만, 차트 40)도 실제 격리 실행기�
     took[name] = Math.round(performance.now() - t0);
     return r;
   };
-  // runner.call 은 2초를 넘으면 RESOURCE_LIMIT 으로 던진다
+  // runner.call 은 10초를 넘으면 RESOURCE_LIMIT 으로 던진다. 부름마다 2초 안인지는 아래에서 따로 본다
   const project = timed('project', () => runner.call(tablePlugin, 'project', [state, null, []]) as { text: string });
   timed('project scope', () => runner.call(tablePlugin, 'project', [state, { target: 'ch3' }, []]));
   const svg = timed('svg', () => callExtra('renderOutput', [state, { format: 'svg', revision: 'h1' }]));

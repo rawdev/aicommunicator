@@ -269,7 +269,7 @@ test('importData: 처리기의 거절(글의 길이, 종류, 상자 300 개)은 
   assert.deepEqual(Object.keys(g.ids), ['a', 'b', 'x']);
 });
 
-test('큰 들이기: 상자 300 개와 화살표 299 개(순서도의 한도)의 목록도 실행기의 기본 한도(2초, 64MB, 8MB) 안에서 들이고 validate 를 통과한다', async () => {
+test('큰 들이기: 상자 300 개와 화살표 299 개(순서도의 한도)의 목록도 실행기의 기본 한도(10초, 256MB, 8MB) 안에서 들이고 validate 를 통과한다', async () => {
   const w = await setup([flowchart]);
   const s = await snap(w);
   const r = callImport(s, { shape: 'list', items: Array.from({ length: 300 }, (_, i) => ({ id: `i${i}`, label: `step ${i}` })) });

@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
-import { PluginRunner, makePlugin, type Manifest } from '../../core/src/runner/runner.ts';
+import { DEFAULT_LIMITS, PluginRunner, makePlugin, type Manifest } from '../../core/src/runner/runner.ts';
 import { HTML_VIEW_CSS, htmlComment, htmlCsp, htmlJson, htmlPage, htmlPart, htmlText, type HtmlPart, type HtmlPartInput } from './html-page.js';
 import { HTML_PICTURE_PART, HTML_PICTURE_SCRIPT, HTML_PICTURE_SCRIPT_SHA256, htmlPicturePart } from './html-picture.js';
 import { htmlRegion, makeHtmlScript } from './html-script.js';
@@ -211,7 +211,7 @@ test('QuickJS(코어의 플러그인 실행기)에서도 돌고 V8 과 같은 �
   assert.equal(got.content, want);
 });
 
-test('QuickJS 의 기본 한도(64MB)에서 데이터 칸이 큰 쪽(약 5.6MB)을 만든다. 데이터 칸을 정규식으로 찾던 때는 메모리 한도를 넘었다', async () => {
+test('QuickJS 의 메모리 한도 64MB 에서 데이터 칸이 큰 쪽(약 5.6MB)을 만든다. 데이터 칸을 정규식으로 찾던 때는 메모리 한도를 넘었다', async () => {
   const body = fs.readFileSync(path.join(here, 'html-page.js'), 'utf8').replace(/\r\n/g, '\n').replace(/^export \{[^}]*\};\n$/m, '');
   const code = `${body}\nglobalThis.__aicPlugin = { renderOutput(state, req) {
     const data = [];
@@ -222,7 +222,9 @@ test('QuickJS 의 기본 한도(64MB)에서 데이터 칸이 큰 쪽(약 5.6MB)�
   } };`;
   const runner = await PluginRunner.create();
   const plugin = makePlugin({ id: 'test.big', version: '0.0.1', logic: 'logic.js' } as Manifest, code);
-  const got = runner.call(plugin, 'renderOutput', [{ records: {} }, { format: 'html', revision: 'r1', view: { script: A.script, hash: A.hash } }]) as unknown as { content: string };
+  // 기본 한도(256MB)에서는 정규식으로도 된다. 정규식이 돌아오면 실패하도록 이 시험을 쓴 때의 한도 64MB 로 부른다
+  const limits = { ...DEFAULT_LIMITS, memoryBytes: 64 * 1024 * 1024 };
+  const got = runner.call(plugin, 'renderOutput', [{ records: {} }, { format: 'html', revision: 'r1', view: { script: A.script, hash: A.hash } }], limits) as unknown as { content: string };
   assert.ok(Number(got.content) > 5 * 1024 * 1024, got.content);
 });
 

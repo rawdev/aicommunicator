@@ -314,7 +314,7 @@ test('importData: 빈 그림에 뿌리가 여럿이면, 노드가 아닌 at 이�
   assert.deepEqual(st.dropped, [{ what: 'stickers', count: 1, note: 'Not memo ids of this work (such as memo3)' }]);
 });
 
-test('큰 들이기: 가운데 아래 1000 항목의 목록(가장 무거운 꼴)도 실행기의 기본 한도(2초, 64MB, 8MB) 안에서 들이고 validate 를 통과한다. 이미 1000 노드가 있는 그림에 1000 항목을 한 번 더 들여도 한도 안이다', async () => {
+test('큰 들이기: 가운데 아래 1000 항목의 목록(가장 무거운 꼴)도 실행기의 기본 한도(10초, 256MB, 8MB) 안에서 들이고 validate 를 통과한다. 이미 1000 노드가 있는 그림에 1000 항목을 한 번 더 들여도 한도 안이다', async () => {
   const w = await setup([mindmap]);
   await w.add([{ op: 'node.add', input: { title: 'Center' } }]);
   const s = await snap(w);

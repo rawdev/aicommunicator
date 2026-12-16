@@ -361,7 +361,7 @@ test('importData 의 그림과 한도: 빈 애니메이션은 데이터의 canva
   assert.equal(r.summary, 'Imported 1 item into the animation at the top level: 1 new part.');
 });
 
-test('큰 들이기: 묶음 200개와 그 안의 도형 1800개(부품 2000개, 한도 그대로), 키프레임 400개를 실행기의 기본 한도(2초, 64MB, 8MB) 안에서 들이고 validate 를 통과한다', async () => {
+test('큰 들이기: 묶음 200개와 그 안의 도형 1800개(부품 2000개, 한도 그대로), 키프레임 400개를 실행기의 기본 한도(10초, 256MB, 8MB) 안에서 들이고 validate 를 통과한다', async () => {
   const w = await setup([animationPlugin]);
   const s = await w.snap();
   const items: Array<Record<string, unknown>> = [];

@@ -297,8 +297,8 @@ The logic file is **a single script file**. It is not a module, so do not use `i
 
 | What | Value | If exceeded |
 | --- | --- | --- |
-| Time for one call | 2 seconds | `RESOURCE_LIMIT` |
-| Memory for one call | 128MB | `RESOURCE_LIMIT` |
+| Time for one call | 10 seconds | `RESOURCE_LIMIT` |
+| Memory for one call | 256MB | `RESOURCE_LIMIT` |
 | Stack | 1MB | `RESOURCE_LIMIT` |
 | Return value (JSON text) | 8MB | `RESOURCE_LIMIT` |
 | All operation handling for one request | 10 seconds | `RESOURCE_LIMIT` |
@@ -484,7 +484,7 @@ interface PendingChange {
 
 - When it is called: every time a record changes and is saved, and when the core rebuilds its reference index.
 - What it returns: the list of other records that the record's content points to. If it points to no other record, it is `[]`.
-- Answer from the one record you are given. The core may call `extractRefs` for many records in one execution context, loading the logic file only once, because loading a large logic file for every record made a 1000-record import take tens of seconds. So do not keep values in global variables here, and do not read values left there. The 2-second limit and the return value limit apply to each record.
+- Answer from the one record you are given. The core may call `extractRefs` for many records in one execution context, loading the logic file only once, because loading a large logic file for every record made a 1000-record import take tens of seconds. So do not keep values in global variables here, and do not read values left there. The 10-second limit and the return value limit apply to each record.
 
 ```ts
 interface ContentRef { from: string; to: string; kind: string; soft?: boolean }
@@ -603,7 +603,7 @@ Put the name people see (`title`), the introduction (`about`, `examples`) and th
 - **Determinism.** Return the same result for the same input. Do not depend on the time, random numbers or global state. Sort lists by id or by a fixed order value, and build objects so that their key order does not change. The core calls the same function many times and trusts that the results are the same.
 - **Do not keep state in globals.** Each call gets a new context (section 3.2).
 - **Reserved names.** Operation names do not start with `core.`. Do not use `memo` or `intent` as a `prefix`. Do not use `aic.link` as a plugin id.
-- **Finish within the limits.** Do not go over 2 seconds per call or 8MB per return value. If a screen may get very many records, make the `text` of `project` readable in a narrowed form with a scope (`scope`).
+- **Finish within the limits.** Do not go over 10 seconds per call or 8MB per return value. While a call runs, the core answers no other request, so keep calls short. If a screen may get very many records, make the `text` of `project` readable in a narrowed form with a scope (`scope`).
 - **Do not trust input.** The AI may send wrong fields in `step.input`. Check the shape of each field, and reject with a message that says how to fix it.
 - **Reject text in content that is the same as a temporary name** (section 3.4).
 - **Return failures. Do not throw them.** A thrown error becomes `PLUGIN_FAILURE`, and the AI cannot tell what to fix.
@@ -750,7 +750,7 @@ interface SequenceDraw {
 
 **The result.** The SVG has no scripts and passes the core's SVG check. It moves with SMIL (`<animate>`, `<animateTransform>`, `<set>`), so it plays in an `<img>`; with `loop` it repeats. Every attribute holds the last picture, so a program that does not play animations (the core's PNG output, printing) shows the finished picture, not an empty one. Nodes and lines that are never shown are left out. The module adds only class names that start with `aicsq-`, and puts your ids in `data-node` and `data-edge` attributes. A screen that shows the SVG again from the start, such as a slide, replaces the `<img>` or its `src`.
 
-**Size and time.** With 300 nodes and 100 steps the SVG is about 0.8MB, and `animatedSvg` takes about half a second in the logic runner (the limit is 2 seconds, section 3.2). Do not put scripts, event attributes or `<foreignObject>` in what `draw` returns; the module refuses them.
+**Size and time.** With 300 nodes and 100 steps the SVG is about 0.8MB, and `animatedSvg` takes about half a second in the logic runner (the limit is 10 seconds, section 3.2). Do not put scripts, event attributes or `<foreignObject>` in what `draw` returns; the module refuses them.
 
 ### 3.11 One HTML file that opens by itself (shared module)
 
@@ -978,7 +978,7 @@ Each field and key removed in 1, 3 and 4 is listed in `dropped` for the AI, with
 
 **Pictures and files.** A picture the AI exported with `picture` arrives as a `file` item with `file` already set: the core added it as a work file of your screen by the usual rule (up to 10MB in AIC, larger into your screen's folder in the work folder), never shrunk. In a preview, `file` is a placeholder id whose facts are in `state.files`. Items that point to an existing work file keep its id, and no bytes are read.
 
-**Limits.** `exportData` and `importData` run in the same runner as `plan` (2 seconds, 128MB, 8MB return value, and 10 seconds for one request). When a part goes over, the AI gets `part_too_large` and splits the data with `select`; the description of an export already suggests parts of about 1,000 items or 2MB. When what `exportData` returns goes over 8MB, the AI gets `export_too_large` and exports a smaller `scope`. There is no limit for the data as a whole, and a file of the work goes by its id whatever its size. So return large data as files of the work where you can (`rowsFile` of a table, `file` of a file item). "Where large data goes" in section 3.2 compares this with a saved output.
+**Limits.** `exportData` and `importData` run in the same runner as `plan` (10 seconds, 256MB, 8MB return value, and 10 seconds for one request). When a part goes over, the AI gets `part_too_large` and splits the data with `select`; the description of an export already suggests parts of about 1,000 items or 2MB. When what `exportData` returns goes over 8MB, the AI gets `export_too_large` and exports a smaller `scope`. There is no limit for the data as a whole, and a file of the work goes by its id whatever its size. So return large data as files of the work where you can (`rowsFile` of a table, `file` of a file item). "Where large data goes" in section 3.2 compares this with a saved output.
 
 ## 4. Screen contract
 
@@ -1553,7 +1553,7 @@ After a fix, repeat `aic plugin install <folder>` and the core restart. If you r
 | --- | --- |
 | `PLUGIN_FAILURE` such as `plugin has no plan` | That function is not in `globalThis.__aicPlugin`. Check that you put the object there at the end of the file and that you did not use `export` |
 | `random is not available`, or an error that `Date` is not defined | You cannot use time or random numbers (section 3.2) |
-| `The plugin went over a limit: ...` | It went over one of 2 seconds, 128MB, or 1MB of stack. Look for an endless loop or deep recursion |
+| `The plugin went over a limit: ...` | It went over one of 10 seconds, 256MB, or 1MB of stack. Look for an endless loop or deep recursion |
 | `New record $x has no id prefix` | Write a `prefix` in the change for the new record |
 | `The plugin tried to change record ... that does not exist` | If it is not an existing id, use a temporary name that starts with `$` |
 | `The id ... of the new record overlaps an id already used (prefix ...)` | The `prefix` runs into another `prefix` followed by a number. Change it to a name that does not end in a number |
@@ -1729,7 +1729,7 @@ Read the files as text. Do not open `ui/index.html` in a browser and do not run 
 
 You do not need to check these. They are rules of the core, not of the plugin (sections 1.1, 3.2 to 3.4, 3.6, 3.9 and 4.1).
 
-- **Logic.** Each call runs the logic file in a new isolated context and throws the context away afterwards. There is no `fetch`, `require`, `import`, `setTimeout`, file access or network. `Date` is removed and `Math.random()` throws. One call has 2 seconds, 128MB of memory, a 1MB stack and an 8MB return value. All operation handling of one request has 10 seconds.
+- **Logic.** Each call runs the logic file in a new isolated context and throws the context away afterwards. There is no `fetch`, `require`, `import`, `setTimeout`, file access or network. `Date` is removed and `Math.random()` throws. One call has 10 seconds, 256MB of memory, a 1MB stack and an 8MB return value. All operation handling of one request has 10 seconds.
 - **Records.** The logic receives only the records of its own instance. It cannot read memos, work intent or other instances, and a change to anything outside its instance rejects the whole request.
 - **Screen.** The screen runs in an iframe with `sandbox="allow-scripts"` and without `allow-same-origin`, under the CSP in section 4.1. The CSP blocks outside scripts, styles, images and fonts, all connections (`fetch`, `XMLHttpRequest`, `WebSocket`) and form submission. The screen gets data only through messages to the host (section 4.4).
 - **Files of the work.** The AI never reads a file directly. In `readContent` parts, in `renderOutput` assets and in `downloadFile`, the core refuses a file that no current record of the instance refers to. The host uploads a file the person picks with `pickFile`, and the screen never touches its bytes.

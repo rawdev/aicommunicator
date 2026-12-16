@@ -8,7 +8,8 @@ import { fmt, group, many, Reject, sec } from './words.ts';
 export { fmt, group, many, Reject, sec };
 
 // --- 한도 ---
-// 논리는 부를 때마다 상태 전체를 읽는다(한 번에 2초, 128MB). 이 한도에서 읽기와 그림이 그 안에 든다(logic.test.ts 의 무거운 장면).
+// 논리는 부를 때마다 상태 전체를 읽는다(실행기의 한도는 한 번에 10초, 256MB). 아래 한도는 한 번에 2초, 128MB 이던 때 정했고, 이 한도에서
+// 읽기와 그림이 2초 안에 든다(logic.test.ts 의 무거운 장면).
 
 export const LIMIT = {
   character: 50, pose: 200, clip: 100, track: 2000, prop: 500, model: 50, shot: 200, output: 100,

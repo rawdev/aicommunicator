@@ -120,6 +120,8 @@ function forRemote(e: unknown): unknown {
  * 화면에 plugin-call 로 알린다(startCoreServer 의 pluginCalls). 표는 알림에 그대로 실리므로 모양을 좁게 본다. 맞지 않으면 표가 없는 요청이다.
  */
 const SCREEN_REQUEST_HEADER = 'x-aic-request';
+/** 쉬는 연결을 닫기까지의 시간. 플러그인 호출이 주 스레드를 막는 가장 긴 시간보다 길다(아래 http.createServer 뒤의 주석). */
+export const KEEP_ALIVE_MS = 65_000;
 const SCREEN_REQUEST = /^[A-Za-z0-9-]{8,64}$/;
 // OAuth 의 돌아오는 주소가 보이는 한 줄(032 31.6절). 아무것도 불러오거나 실행하지 않는다.
 const CALLBACK_CSP = "default-src 'none'";
@@ -2191,6 +2193,11 @@ export function startCoreServer(opts: {
       else res.end();
     });
   });
+  // 플러그인 호출은 주 스레드를 막는다(한 호출 10초, 요청 하나는 20초 가까이). Node 의 기본값대로 쉬는 연결을 5초 뒤에 닫으면, 막힘이 풀리는
+  // 순간 그 사이 쉬던 연결이 닫히면서 그 위에 이미 보낸 AI 의 요청이 ECONNRESET 으로 끊긴다(2026-12-16 실제로 재현). 막히는 시간보다 길게 둔다.
+  // 헤더 시간 한도는 이 값보다 길어야 한다.
+  server.keepAliveTimeout = KEEP_ALIVE_MS;
+  server.headersTimeout = KEEP_ALIVE_MS + 1000;
 
   // 요청을 한 번도 보내지 않은 소켓. 브라우저가 미리 붙여 두는 소켓이 그렇다. Node 는 닫을 때 이런 소켓을 쉬는 연결로 보지 않아
   // 헤더 시간 한도(60초)가 지날 때까지 닫기가 끝나지 않는다. 닫을 때 이 소켓만 끊는다.

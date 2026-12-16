@@ -336,7 +336,7 @@ test('importData: 글은 표시로 읽지 않는다. 빈 글 줄과 문단, 사�
   assert.deepEqual([redo.error, redo.changes.length, redo.ids], [undefined, 1, { a: '$~0.0' }]);
 });
 
-test('큰 들이기: 장면 300개에 문단 20개씩(문단 6000개)을 실행기의 기본 한도(2초, 64MB, 8MB) 안에서 한 번에 들이고 validate 를 통과한다. 그 장면들을 다시 들여 문단 6000개를 모두 고쳐도 한도 안이다', async () => {
+test('큰 들이기: 장면 300개에 문단 20개씩(문단 6000개)을 실행기의 기본 한도(10초, 256MB, 8MB) 안에서 한 번에 들이고 validate 를 통과한다. 그 장면들을 다시 들여 문단 6000개를 모두 고쳐도 한도 안이다', async () => {
   const w = await setup([story]);
   await w.add([{ op: 'row.add', input: { list: 'scene', title: 'Opening' } }]);
   const s = await snap(w);
@@ -369,7 +369,7 @@ test('큰 들이기: 장면 300개에 문단 20개씩(문단 6000개)을 실행�
   assert.equal(again.error, undefined, again.summary);
   assert.equal(again.changes.length, 6000);
   assert.match(again.summary, /300 rows imported before updated \(6000 body paragraphs rewritten\)/);
-  console.log(`  큰 들이기: 처음 ${ms}ms, 다시 들이기 ${ms2}ms (실행기 호출 전체, 한도는 호출마다 2000ms)`);
+  console.log(`  큰 들이기: 처음 ${ms}ms, 다시 들이기 ${ms2}ms (실행기 호출 전체, 한도는 호출마다 10000ms)`);
 });
 
 /**

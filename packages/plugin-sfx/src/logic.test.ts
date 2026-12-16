@@ -761,7 +761,7 @@ function heaviest(seconds: number): Record<string, RecordValue> {
   return records;
 }
 
-test('가장 무거운 화면도 실제 격리 실행기에서 한 번 부름의 한도(2초) 안에 그리고 읽는다', () => {
+test('가장 무거운 화면도 실제 격리 실행기에서 한 번 부름에 2초 안에 그리고 읽는다', () => {
   for (const seconds of [10, 0.3]) {
     const records = heaviest(seconds);
     const state = { records };
@@ -773,7 +773,7 @@ test('가장 무거운 화면도 실제 격리 실행기에서 한 번 부름의
       took[name] = Math.round(performance.now() - t0);
       return r;
     };
-    // runner.call 은 2초를 넘으면 RESOURCE_LIMIT 으로 던진다
+    // runner.call 은 10초를 넘으면 RESOURCE_LIMIT 으로 던진다. 부름마다 2초 안인지는 아래에서 따로 본다
     const project = timed('project', () => runner.call(sfxPlugin, 'project', [state, null, []]) as { text: string });
     const svg = timed('svg', () => callExtra('renderOutput', [state, { format: 'svg', revision: 'h1' }]));
     const one = timed('svg one', () => callExtra('renderOutput', [state, { format: 'svg', view: { sound: 'sd1' } }]));

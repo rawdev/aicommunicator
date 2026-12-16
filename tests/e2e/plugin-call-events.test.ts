@@ -136,7 +136,7 @@ test('표를 단 사람의 요청이 플러그인을 부르면 그 사람의 작
 
 test('start 는 플러그인 호출이 주 스레드를 막는 동안 다른 프로세스의 화면에 닿는다', { timeout: 60_000 }, async (ctx) => {
   const t = await callWorld();
-  // 이 컴퓨터에서 고리 하나가 얼마나 걸리는지 잰다. 호출 하나가 0.9초쯤 걸리게 한다(플러그인 호출의 시간 제한은 2초다)
+  // 이 컴퓨터에서 고리 하나가 얼마나 걸리는지 잰다. 호출 하나가 0.9초쯤 걸리게 한다(플러그인 호출의 시간 제한은 10초다)
   const probe = 2_000_000;
   const began = Date.now();
   await t.apply(t.ai, await t.latest(), [{ op: 'note.add', input: { text: '잰다', spin: probe } }]);
@@ -189,4 +189,60 @@ process.exit(0);
   assert.notEqual(r.eventAfter, null, `start 가 오지 않았다: ${out}`);
   // 호출이 0.9초쯤 막는다. start 가 호출이 끝난 뒤에 나갔다면 답과 거의 같은 때에 닿는다
   assert.ok(r.answerAfter - r.eventAfter! >= 400, `start 가 답보다 충분히 먼저 닿지 않았다: ${out}`);
+});
+
+test('플러그인 호출이 주 스레드를 5초 넘게 막아도, 그동안 쉬던 연결로 보낸 요청이 끊기지 않는다(keepAliveTimeout)', { timeout: 90_000 }, async (ctx) => {
+  const t = await callWorld();
+  // 호출 하나가 6.5초쯤 걸리게 한다. Node 의 기본값(5초)이면 막힘이 풀릴 때 쉬던 연결이 닫혀 그 위의 요청이 ECONNRESET 으로 끊긴다
+  // 두 번 재어 뒤의 값을 쓴다(첫 호출은 실행기를 데우느라 느리다)
+  const probe = 4_000_000;
+  let took = 1;
+  for (let k = 0; k < 2; k += 1) {
+    const began = Date.now();
+    await t.apply(t.ai, await t.latest(), [{ op: 'note.add', input: { text: '잰다', spin: probe } }]);
+    took = Math.max(1, Date.now() - began);
+  }
+  const spin = Math.max(probe, Math.round((probe * 7000) / took));
+
+  // 클라이언트는 다른 프로세스다. 첫 요청으로 연결을 열고, 서버가 막힌 사이(1.5초 뒤)에 같은 연결로 둘째 요청을 보낸다
+  const client = `
+const c = JSON.parse(process.env.AIC_KEEP_ALIVE_CHECK);
+const auth = { authorization: 'Bearer ' + c.key };
+const first = await fetch(c.url + '/api/documents', { headers: auth });
+await first.text();
+console.log('ready');
+await new Promise((r) => setTimeout(r, 1500));
+try {
+  const second = await fetch(c.url + '/api/documents', { headers: auth });
+  await second.text();
+  console.log(JSON.stringify({ status: second.status }));
+} catch (e) {
+  console.log(JSON.stringify({ error: String(e && e.cause && e.cause.code || e) }));
+}
+process.exit(0);
+`;
+  const env = { ...process.env, AIC_KEEP_ALIVE_CHECK: JSON.stringify({ url: t.core.url, key: t.humanKey }) };
+  const child = spawn(process.execPath, ['--input-type=module', '-e', client], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let stdout = '';
+  let stderr = '';
+  child.stderr.on('data', (d) => (stderr += d));
+  const done = new Promise<void>((resolve, reject) => {
+    child.on('error', reject);
+    child.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`클라이언트가 ${code} 로 끝났다: ${stderr}`))));
+  });
+  const ready = new Promise<void>((resolve) => {
+    child.stdout.on('data', (d) => {
+      stdout += d;
+      if (stdout.includes('ready')) resolve();
+    });
+  });
+  await ready;
+  const blockStart = Date.now();
+  await t.apply(t.ai, await t.latest(), [{ op: 'note.add', input: { text: '막는다', spin } }]);
+  const blocked = Date.now() - blockStart;
+  await done;
+  ctx.diagnostic(`막힌 ms ${blocked}: ${stdout.trim()}`);
+  assert.ok(blocked > 5500, `호출이 5초 넘게 막지 않아 이 시험이 보는 경우가 아니다: ${blocked}ms`);
+  const r = JSON.parse(stdout.trim().split('\n').pop()!) as { status?: number; error?: string };
+  assert.equal(r.status, 200, stdout);
 });
