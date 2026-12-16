@@ -37,6 +37,12 @@ not have the patterns file can skip this step: a maintainer checks each pull req
 - `docs/*/design/` describes how each feature works now. `docs/*/history/` keeps the numbered discussions and the
   decision log `999_decisions.md`; we add to them rather than rewrite them.
 - `records/` holds experiment logs and reviews as they were written. They are not edited.
+- When a draft in `history/draft_*.md` is built, update the status line at its top and move how it works now into
+  the `design/` documents. Behavior that plugin makers need also goes into the plugin guide
+  (`packages/cli/plugin-guide.md`, `docs/ko/guide/plugin-guide.md`).
+- After changing documents or the runner limits, run `npm run check:docs`. It checks that the limit numbers in the
+  guides, the design documents and the plugin template match the code, and that each Korean document has its
+  English pair.
 
 ## Writing style
 

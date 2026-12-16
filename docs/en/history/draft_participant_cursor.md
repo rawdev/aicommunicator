@@ -2,7 +2,7 @@
 
 > English translation of [the Korean original](../../ko/history/draft_participant_cursor.md). The Korean file is the source.
 
-Status: decided (2026-12-06), not built yet. The person's cursor rules (section 3) were decided again the same day, from a 1-minute automatic release to [Edit] and requests. What was decided is in section 7 and in 032 section 47. design/cursor.md will be updated after it is built. This text remains as the record of the reasons.
+Status: decided (2026-12-06), built (4dced42). How it works now is in design/cursor.md. The person's cursor rules (section 3) were decided again the same day, from a 1-minute automatic release to [Edit] and requests. What was decided is in section 7 and in 032 section 47. This text remains as the record of the reasons.
 
 ## 0. Summary
 

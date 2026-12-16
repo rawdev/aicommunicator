@@ -20,6 +20,7 @@
     "start": "node --import tsx packages/core/src/main.ts",
     "check:screen": "npm run build:plugin && node tests/browser/screen.check.mjs",
     "check:link": "node --import tsx scripts/check-link.mjs",
+    "check:docs": "node scripts/docs-check.mjs",
     "hooks": "node scripts/install-hooks.mjs"
   },
   "devDependencies": {
