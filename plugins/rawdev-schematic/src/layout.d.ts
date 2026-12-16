@@ -2,7 +2,8 @@
 import type { Box, Piece, PlacedPin, SymbolPinDef, Text } from './symbols.js';
 
 export interface LayoutInput {
-  parts: { id: string; ref: string; kind: string; value?: string; pins?: SymbolPinDef[]; at?: [number, number]; turn?: number }[];
+  /** beside 는 옆에 둘 핀("U1.3"). at 이 있으면 쓰지 않는다 */
+  parts: { id: string; ref: string; kind: string; value?: string; pins?: SymbolPinDef[]; at?: [number, number]; beside?: string; turn?: number }[];
   nets: { id: string; name: string; pins: string[]; power?: string }[];
 }
 export interface LayoutPower { net: number; pin: string; x: number; y: number; d: [number, number]; ground: boolean; shape: Piece[]; texts: Text[]; box: Box }

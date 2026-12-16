@@ -8,7 +8,7 @@ import { schPins } from './symbols.js';
 import { toLayout } from './circuit.ts';
 import { KICAD_LIB, KICAD_VERSION, kicad, kicadNetName, kicadUuid } from './export.ts';
 import type { Circuit } from './model.ts';
-import { BLINKER, KINDS, LDO, synthetic } from './samples.ts';
+import { ATTINY, BLINKER, KINDS, LDO, synthetic } from './samples.ts';
 import { drawn, kids, partId, sexpr, value, type S } from './tools.ts';
 
 const MM = 1.27;
@@ -94,11 +94,14 @@ function netsOf(sch: Sch): Map<string, string> {
   return new Map([...pinAt.keys()].map((pin) => [pin, top(`pin ${pin}`)]));
 }
 
-const CASES: [string, { op: string; input: unknown }][] = [['LDO', LDO], ['555', BLINKER], ['every kind', KINDS]];
+type Step = { op: string; input: unknown };
+// ATtiny 를 고정한 것은 C1 의 5V 핀이 U1.VIN 과 2 칸 떨어져 마주 보아 전원 기호를 돌린다(0.1.1)
+const FACING: Step[] = [{ op: 'part.move', input: { part: 'U1', at: [34, 8] } }, { op: 'part.move', input: { part: 'U2', at: [30, 34] } }, { op: 'part.move', input: { part: 'C1', at: [23, 7], turn: 180 } }];
+const CASES: [string, Step[]][] = [['LDO', [LDO]], ['555', [BLINKER]], ['every kind', [KINDS]], ['ATtiny', [ATTINY]], ['ATtiny fixed', [ATTINY, ...FACING]]];
 
 test('모든 부품, 선분, 갈라지는 점, 이름표, 전원 기호, 잇지 않음 표시가 그림과 같은 곳에 있다', () => {
-  for (const [name, sample] of CASES) {
-    const c = drawn(sample);
+  for (const [name, steps] of CASES) {
+    const c = drawn(...steps);
     const text = kicad(c);
     const sch = readSch(text);
     const L = schLayout(toLayout(c), {});
@@ -184,8 +187,8 @@ test('모든 부품, 선분, 갈라지는 점, 이름표, 전원 기호, 잇지 
 });
 
 test('파일만으로 이은 넷이 회로의 넷과 같다(KiCad 의 이음 규칙)', () => {
-  for (const [name, sample] of [...CASES, ['300 parts', synthetic(300)] as [string, { op: string; input: unknown }]]) {
-    const c: Circuit = drawn(sample);
+  for (const [name, steps] of [...CASES, ['300 parts', [synthetic(300)]] as [string, Step[]]]) {
+    const c: Circuit = drawn(...steps);
     const sch = readSch(kicad(c));
     const root = netsOf(sch);
     const seen = new Set<string>();

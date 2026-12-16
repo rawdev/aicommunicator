@@ -8,11 +8,16 @@ import { toLayout } from './circuit.ts';
 import { schLayout } from './layout.js';
 import type { Layout, LayoutInput } from './layout.js';
 import { pluginDir } from './load.ts';
-import { BLINKER, LDO, synthetic } from './samples.ts';
+import { ATTINY, BLINKER, KINDS, LDO, synthetic } from './samples.ts';
 import { SCH_KINDS, schPinKey, schPins } from './symbols.js';
-import { drawn } from './tools.ts';
+import { drawingStats, drawn } from './tools.ts';
 
-const shapes: [string, LayoutInput][] = [['LDO', toLayout(drawn(LDO))], ['blinker', toLayout(drawn(BLINKER))], ['30 parts', toLayout(drawn(synthetic(30)))], ['100 parts', toLayout(drawn(synthetic(100)))]];
+/** rawdev 가 0.1.0 에서 U1 과 U2 를 이 자리에 고정하자 선이 그림을 가로질렀다 */
+const FIX_U1_U2 = [{ op: 'part.move', input: { part: 'U1', at: [34, 8] } }, { op: 'part.move', input: { part: 'U2', at: [30, 34] } }];
+const shapes: [string, LayoutInput][] = [
+  ['LDO', toLayout(drawn(LDO))], ['blinker', toLayout(drawn(BLINKER))], ['30 parts', toLayout(drawn(synthetic(30)))], ['100 parts', toLayout(drawn(synthetic(100)))],
+  ['ATtiny', toLayout(drawn(ATTINY))], ['ATtiny with U1 and U2 fixed', toLayout(drawn(ATTINY, ...FIX_U1_U2))],
+];
 const laid = new Map(shapes.map(([name, s]) => [name, schLayout(s)]));
 const overlap = (a: { x0: number; y0: number; x1: number; y1: number }, b: typeof a) => Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) > 0 && Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0) > 0;
 const key = (x: number, y: number) => `${x},${y}`;
@@ -146,4 +151,106 @@ test('공통 파일은 시각, 난수, 삼각함수, 전역을 쓰지 않는다'
     // 맨 바깥의 값은 const 뿐이다. 바뀌는 값(let, var)은 함수 안에만 있다
     assert.doesNotMatch(text, /^(let|var)\s/m, name);
   }
+});
+
+// --- 0.1.1: 전원에만 붙은 부품, beside, 자리를 받은 부품 둘레, 겹치는 글 ---
+const partOf = (L: Layout, ref: string) => { const p = L.parts.find((x) => x.ref === ref); assert.ok(p, ref); return p; };
+const pinOf = (L: Layout, ref: string, n: string) => { const q = partOf(L, ref).pins.find((x) => x.n === n); assert.ok(q, `${ref}.${n}`); return q; };
+/** 두 핀 끝 사이의 거리(가로 + 세로, 격자) */
+const apart = (L: Layout, a: string, b: string) => {
+  const [p, q] = [a, b].map((t) => pinOf(L, t.slice(0, t.indexOf('.')), t.slice(t.indexOf('.') + 1)));
+  return Math.abs(p.x - q.x) + Math.abs(p.y - q.y);
+};
+/** 부품 기호 둘(핀 끝까지) 사이의 빈 거리. 겹치면 0 */
+const between = (a: { box: { x0: number; y0: number; x1: number; y1: number } }, b: typeof a) => Math.max(0, a.box.x0 - b.box.x1, b.box.x0 - a.box.x1) + Math.max(0, a.box.y0 - b.box.y1, b.box.y0 - a.box.y1);
+/** 콘덴서의 전원 핀 끝과 그것이 돕는 핀 끝이 이보다 가깝다(0.1.0 은 맨 아래 줄에 두어 C1 은 80 칸, C3 은 29 칸쯤 떨어졌다) */
+const NEAR = 20;
+
+test('전원에만 붙은 콘덴서는 그것이 돕는 핀 옆에 세운다. 전원이 위, 접지가 아래다', () => {
+  const L = laid.get('ATtiny')!;
+  // 1 uF 이상은 레귤레이터의 핀, 그보다 작은 것은 다른 칩의 전원 핀
+  for (const [cap, host] of [['C1.1', 'U1.3'], ['C2.1', 'U1.2'], ['C3.1', 'U2.8']]) {
+    assert.ok(apart(L, cap, host) <= NEAR, `${cap} to ${host}: ${apart(L, cap, host)}`);
+    const ref = cap.slice(0, 2);
+    const [top, bottom] = [pinOf(L, ref, '1'), pinOf(L, ref, '2')];
+    assert.ok(top.x === bottom.x && top.y < bottom.y, `${ref} stands with the supply on top`);
+  }
+  // 같은 핀의 콘덴서 여럿은 나란히 둔다
+  const more = schLayout(toLayout(drawn(ATTINY,
+    { op: 'part.add', input: { ref: 'C4', kind: 'capacitor', value: '100n', connect: { 1: '3V3', 2: 'GND' } } },
+    { op: 'part.add', input: { ref: 'C5', kind: 'capacitor', value: '10u', connect: { 1: '3V3', 2: 'GND' } } })));
+  for (const [cap, host] of [['C3.1', 'U2.8'], ['C4.1', 'U2.8'], ['C2.1', 'U1.2'], ['C5.1', 'U1.2']]) assert.ok(apart(more, cap, host) <= NEAR + 8, `${cap} to ${host}: ${apart(more, cap, host)}`);
+  assert.deepEqual(drawingStats(more).overlaps, []);
+  for (const [a, b] of [['C3', 'C4'], ['C2', 'C5']]) assert.equal(pinOf(more, a, '1').y, pinOf(more, b, '1').y, `${a} and ${b} side by side`);
+  // 555 의 전지는 회로의 왼쪽, 회로 가까이에 둔다(맨 아래 줄이 아니다)
+  const blinker = laid.get('blinker')!;
+  const bt1 = partOf(blinker, 'BT1');
+  const others = blinker.parts.filter((p) => p !== bt1);
+  assert.ok(others.every((p) => bt1.box.x1 < p.box.x0), 'BT1 is on the left');
+  assert.ok(Math.min(...others.map((p) => between(bt1, p))) <= 12, 'BT1 is near the circuit');
+  assert.ok(bt1.box.y0 < Math.max(...others.map((p) => p.box.y1)), 'BT1 is not below the circuit');
+});
+
+test('beside 로 둔 부품은 그 핀의 부품이 움직여도 옆에 있고, 그 부품이 없어지면 그림이 스스로 놓는다', () => {
+  // C2(22 uF)는 스스로는 U1.VOUT 옆으로 가지만, 사람이 U2 의 전원 핀 옆을 원했다
+  const c = drawn(ATTINY, { op: 'part.move', input: { part: 'C2', beside: 'U2.VCC' } });
+  const L1 = schLayout(toLayout(c));
+  assert.ok(apart(L1, 'C2.1', 'U2.8') <= NEAR, `before: ${apart(L1, 'C2.1', 'U2.8')}`);
+  // 부품을 더하고 U2 를 옮겨도 C2 는 따라간다(0.1.0 은 그때의 자리를 at 으로 적어 남았다)
+  const later = drawn(ATTINY, { op: 'part.move', input: { part: 'C2', beside: 'U2.VCC' } },
+    { op: 'part.add', input: { ref: 'R9', kind: 'resistor', value: '1k', connect: { 1: 'LED', 2: 'GND' } } },
+    { op: 'part.add', input: { ref: 'J2', kind: 'connector', pins: 4, connect: { 1: 'RESET', 2: 'BTN', 3: 'LED', 4: 'GND' } } });
+  const L2 = schLayout(toLayout(later));
+  assert.ok(apart(L2, 'C2.1', 'U2.8') <= NEAR, `after adding: ${apart(L2, 'C2.1', 'U2.8')}`);
+  for (const at of [[70, 60], [-20, 5], [0, 0]]) {
+    const L3 = schLayout(toLayout(drawn(ATTINY, { op: 'part.move', input: { part: 'C2', beside: 'U2.VCC' } }, { op: 'part.move', input: { part: 'U2', at } })));
+    assert.deepEqual([partOf(L3, 'U2').x, partOf(L3, 'U2').y], at);
+    assert.ok(apart(L3, 'C2.1', 'U2.8') <= NEAR, `U2 at ${at}: ${apart(L3, 'C2.1', 'U2.8')}`);
+    assert.deepEqual(drawingStats(L3).overlaps, [], `U2 at ${at}`);
+  }
+  // 신호 넷의 부품도 옆에 둘 수 있다
+  const L4 = schLayout(toLayout(drawn(ATTINY, { op: 'part.move', input: { part: 'R3', beside: 'U1.VOUT' } })));
+  assert.ok(between(partOf(L4, 'R3'), partOf(L4, 'U1')) <= 12, 'R3 beside U1');
+  // 그 부품이 없어지면 beside 가 없는 것과 같은 그림이다
+  const gone = schLayout(toLayout(drawn(ATTINY, { op: 'part.move', input: { part: 'C2', beside: 'U2.VCC' } }, { op: 'part.remove', input: { part: 'U2' } })));
+  const plain = schLayout(toLayout(drawn(ATTINY, { op: 'part.remove', input: { part: 'U2' } })));
+  assert.deepEqual(gone.parts.map((p) => [p.ref, p.x, p.y, p.turn]), plain.parts.map((p) => [p.ref, p.x, p.y, p.turn]));
+  // 서로의 옆에 두는 고리(조작은 막지만 들여온 record 에는 있을 수 있다)는 둘 다 그림이 스스로 놓는다
+  const s = toLayout(drawn(ATTINY));
+  const loop = structuredClone(s);
+  loop.parts.find((p) => p.ref === 'R1')!.beside = 'D1.1';
+  loop.parts.find((p) => p.ref === 'D1')!.beside = 'R1.2';
+  assert.deepEqual(schLayout(loop).parts.map((p) => [p.ref, p.x, p.y]), schLayout(s).parts.map((p) => [p.ref, p.x, p.y]));
+});
+
+test('자리를 받은 부품이 있어도 이어진 부품은 그 둘레에 모이고, 선이 그림을 가로지르지 않는다', () => {
+  const free = drawingStats(laid.get('ATtiny')!);
+  const L = laid.get('ATtiny with U1 and U2 fixed')!;
+  assert.deepEqual([partOf(L, 'U1').x, partOf(L, 'U1').y, partOf(L, 'U2').x, partOf(L, 'U2').y], [34, 8, 30, 34]);
+  const fixedStats = drawingStats(L);
+  // 0.1.0 은 선의 길이 262, 엇갈림 6 이었다(스스로 놓으면 55, 0)
+  assert.ok(fixedStats.length <= free.length + 20, `length ${fixedStats.length}, free ${free.length}`);
+  assert.ok(fixedStats.crossings <= free.crossings, `crossings ${fixedStats.crossings}, free ${free.crossings}`);
+  for (const ref of ['R2', 'SW1', 'R3']) assert.ok(between(partOf(L, ref), partOf(L, 'U2')) <= 12, `${ref} stays near U2`);
+  for (const [cap, host] of [['C1.1', 'U1.3'], ['C2.1', 'U1.2'], ['C3.1', 'U2.8']]) assert.ok(apart(L, cap, host) <= NEAR, `${cap} to ${host}`);
+});
+
+test('글, 전원 기호, 이름표는 서로 겹치지 않는다(같은 넷의 핀이 마주 보아도)', () => {
+  const cases: [string, Layout][] = [...laid, ['kinds', schLayout(toLayout(drawn(KINDS)))]];
+  // C1 의 5V 핀을 U1.VIN 과 마주 보게 1 칸에서 6 칸 떨어뜨려 고정한다(0.1.0 은 두 5V 기호가 겹쳤다)
+  const base = schLayout(toLayout(drawn(ATTINY, FIX_U1_U2[0], { op: 'part.move', input: { part: 'C1', at: [0, 0], turn: 180 } })));
+  const vin = pinOf(base, 'U1', '3');
+  const lead = pinOf(base, 'C1', '1');
+  assert.deepEqual(lead.d.map((v) => v + 0), [1, 0]);
+  for (let gap = 1; gap <= 6; gap += 1) {
+    const at = [vin.x - gap - lead.x, vin.y - lead.y];
+    const L = schLayout(toLayout(drawn(ATTINY, FIX_U1_U2[0], { op: 'part.move', input: { part: 'C1', at, turn: 180 } })));
+    assert.equal(pinOf(L, 'C1', '1').x, vin.x - gap);
+    // 두 핀 모두 5V 기호가 있고, 적어도 하나는 이름을 적는다
+    const fives = L.parts.flatMap((p) => p.powers.filter((g) => (p.ref === 'C1' && g.pin === '1') || (p.ref === 'U1' && g.pin === '3')));
+    assert.equal(fives.length, 2);
+    assert.ok(fives.some((g) => g.texts.length), `gap ${gap}: a 5V name`);
+    cases.push([`facing ${gap}`, L]);
+  }
+  for (const [name, L] of cases) assert.deepEqual(drawingStats(L).overlaps, [], name);
 });

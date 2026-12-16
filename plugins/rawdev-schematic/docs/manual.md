@@ -34,7 +34,7 @@ Something else fits better when:
 | Supply | A net with a voltage, such as VCC at 5V. 0V is ground | a net id |
 | Saved file | A netlist or parts list you exported | `ex1`, `ex2`, ... |
 
-The parts have no place in the work. The drawing works out where they go each time. Only a part the AI fixed with `part.move` keeps its place.
+The parts have no place in the work. The drawing works out where they go each time. Only a part the AI placed with `part.move` keeps its place: fixed at a grid point, or beside a pin of another part.
 
 A pin is on one net only. Supplies and ground are not parts. They are nets with a voltage, and the drawing puts a supply symbol at each of their pins instead of a wire.
 
@@ -119,6 +119,7 @@ After each change, the plugin looks at the connections. What it finds is shown a
 | BT1 has both ends on VCC, which shorts it | Both ends of a source are on the same net |
 | R1 has all its pins on GND, so it does nothing | Every pin of a part is on one net |
 | There is no ground net | No net is marked 0V |
+| C2 is set to go beside U5.2, but there is no part U5 now, so the drawing places C2 by itself | The part the AI placed C2 beside was removed, or lost that pin. C2 goes back to where the drawing puts it |
 
 Click a mark or a line in the list to pick what it is about, then tell the AI what to do.
 
@@ -129,12 +130,13 @@ The drawing follows rules so that the same circuit always looks the same:
 - Pin ends sit on a grid of 1.27 mm (50 mil), as in KiCad.
 - The part with the most connections, or the input connector, goes in the middle. The signal flows from left to right.
 - Capacitors and resistors that go from a net to a supply hang under or over the pin they belong to.
-- Parts that touch only supplies, or nothing at all, go in a row at the bottom.
+- A capacitor that touches only supplies stands beside the chip pin it serves, supply on top and ground below. A large one (1 uF and up) goes to a regulator pin, a small one to the supply pin of another chip. A battery or source that only feeds supplies stands at the left of the circuit it feeds.
+- Parts that touch nothing at all go in a row at the bottom.
 - Supplies and ground get a symbol at each pin instead of wires.
 - Wires run on the grid with few bends and few crossings. A dot shows where three or more wires meet.
 - A net that is very long, or that the drawing cannot route, gets a name label at each pin instead of wires. Pins with the same label are connected.
 
-If you want a part in a certain place, ask the AI. It can fix a part beside a pin (`part.move` with `beside`) or at a grid place (`at`), and turn it. It can also free it again.
+If you want a part in a certain place, ask the AI. It can place a part beside a pin of another part (`part.move` with `beside`), and the part then stays beside that pin wherever the other part goes. It can also fix a part at a grid place (`at`), turn it, or free it again. When a part on a signal path is fixed, the parts connected to it move with it, so they stay close.
 
 ## Files
 
@@ -205,7 +207,7 @@ Give the LED net a clearer name:
 { "op": "net.rename", "input": { "net": "LED", "to": "LED_A" } }
 ```
 
-Place the new capacitor right beside the regulator output, as the person asked:
+Place the new capacitor right beside the regulator output, as the person asked. It stays there when the regulator moves:
 
 ```json
 { "op": "part.move", "input": { "part": "C3", "beside": "U1.VOUT" } }
@@ -217,7 +219,7 @@ To start again with another circuit, `circuit.draw` takes `"replace": true`. Wit
 
 - **The AI's change was refused.** Nothing changed. The answer says why, such as a pin that is already on another net or a reference that is taken. The AI can fix the request and send it again.
 - **A notice stays after the fix.** The notice may be about another pin of the same part. Click the mark to see which.
-- **A wire takes a long way round, or a net shows labels instead of wires.** The drawing keeps wires from crossing parts and other wires. Ask the AI to fix a part beside a pin with `part.move`, or accept the labels: pins with the same label are connected.
+- **A wire takes a long way round, or a net shows labels instead of wires.** The drawing keeps wires from crossing parts and other wires. Ask the AI to place a part beside a pin with `part.move`, or accept the labels: pins with the same label are connected.
 - **The drawing moved after a change.** The parts are placed again after each change. Ask the AI to fix the parts that should stay.
 - **I cannot send.** While the AI or another window holds the work, you can look and pick but not send. The box says so.
 - **Export says AIC is too old.** The netlist and parts list need a newer AIC. Update AIC. The picture and HTML page still work.

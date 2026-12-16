@@ -82,7 +82,7 @@ export function freeNetName(c: Circuit): string {
 /** 그림(layout.js)에 주는 모양. 두 목록은 만든 차례다 */
 export function toLayout(c: Circuit) {
   return {
-    parts: Object.entries(c.parts).map(([id, p]) => ({ id, ref: p.ref, kind: p.kind, value: p.value, pins: p.pins, at: p.at, turn: p.turn })),
+    parts: Object.entries(c.parts).map(([id, p]) => ({ id, ref: p.ref, kind: p.kind, value: p.value, pins: p.pins, at: p.at, beside: p.beside, turn: p.turn })),
     nets: Object.entries(c.nets).map(([id, n]) => ({ id, name: n.name, pins: n.pins, power: n.power })),
   };
 }

@@ -21,14 +21,14 @@ test('the examples of the manual run one after another', async () => {
   assert.doesNotMatch((await read(w)).text, /To look at/);
   const c = await circuitOf(w);
   const c3 = Object.values(c.parts).find((p) => p.ref === 'C3')!;
-  assert.ok(Array.isArray(c3.at), 'part.move beside fixes C3');
+  assert.deepEqual([c3.beside, c3.at], ['U1.2', undefined], 'part.move beside keeps C3 beside U1.VOUT');
 });
 
 test('the manual names every operation and every notice, and nothing else', () => {
   const known = (call('describe', []).operations as { op: string }[]).map((o) => o.op);
   for (const op of known) assert.ok(manual.includes(`\`${op}\``), op);
   for (const [, op] of manual.matchAll(/`([a-z]+\.(?:draw|add|set|remove|rename|move|connect|disconnect|merge))`/g)) assert.ok(known.includes(op), op);
-  for (const notice of ['is not connected to anything', 'has only one pin', 'joins different supplies', 'which shorts it', 'so it does nothing', 'There is no ground net']) assert.ok(manual.includes(notice), notice);
+  for (const notice of ['is not connected to anything', 'has only one pin', 'joins different supplies', 'which shorts it', 'so it does nothing', 'There is no ground net', 'so the drawing places']) assert.ok(manual.includes(notice), notice);
   assert.ok(manual.length <= 50_000);
   assert.doesNotMatch(manual, /[—·ㄱ-힣]/);
 });

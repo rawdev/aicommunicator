@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ok } from '../../../tests/conformance/helpers.ts';
 import { BLINKER, LDO } from './samples.ts';
-import { circuitOf, netByName, netId, no, one, partId, send, start } from './tools.ts';
+import { SELECTION } from './say.ts';
+import { call, circuitOf, netByName, netId, no, one, partId, read, send, snap, start } from './tools.ts';
 
 test('circuit.draw 는 빈 회로에만 그리고, replace 로 다시 그린다', async () => {
   const w = await start([LDO]);
@@ -112,6 +113,35 @@ test('part.remove 와 part.rename 은 넷을 따라 고친다', async () => {
   assert.deepEqual(netByName(c, 'VOUT').pins, ['U1.2', 'C2.1', 'J2.1']);
 });
 
+test('beside 는 부품 이름을 바꾸면 따라 고치고, 주인이 없어지면 알린다', async () => {
+  const w = await start([LDO]);
+  await one(w, 'part.move', { part: 'C2', beside: 'U1.VOUT' });
+  // 읽는 글과 고른 것의 글은 핀 이름으로 적는다
+  assert.match((await read(w)).text, /C2 \(pt\d+\) capacitor-polarized 22u, footprint 1206, beside U1\.VOUT/);
+  let c = await circuitOf(w);
+  const said = call('describeSelection', [await snap(w), { selection: { kind: SELECTION, items: [{ type: 'part', id: partId(c, 'C2') }] } }]);
+  assert.match(said.text, /C2 \(capacitor-polarized 22u, pt\d+\), footprint 1206, beside U1\.VOUT: pins/);
+  const r = await one(w, 'part.rename', { part: 'U1', to: 'U5' });
+  assert.match(r.text, /Renamed U1 to U5\. The nets now list its 3 pins as U5\. C2 still stays beside it/);
+  c = await circuitOf(w);
+  assert.equal(c.parts[partId(c, 'C2')].beside, 'U5.2');
+  assert.doesNotMatch((await one(w, 'part.set', { part: 'C2', value: '47u' })).text, /beside/);
+  const r2 = await one(w, 'part.remove', { part: 'U5' });
+  assert.match(r2.text, /C2 was beside U5\.VOUT, so the drawing places it by itself until you move it again or use part\.move free: true/);
+  assert.match(r2.text, /New to look at: .*C2 is set to go beside U5\.2, but there is no part U5 now, so the drawing places C2 by itself/);
+  c = await circuitOf(w);
+  assert.equal(c.parts[partId(c, 'C2')].beside, 'U5.2');
+  // 같은 이름의 부품이 다시 오면 다시 그 옆이고 알림도 없어진다
+  await one(w, 'part.add', { ref: 'U5', kind: 'chip', pins: [{ n: '1', name: 'GND' }, { n: '2', name: 'VOUT' }] });
+  assert.doesNotMatch((await read(w)).text, /set to go beside/);
+  // 그 핀이 없어지면 알린다
+  const r3 = await one(w, 'part.set', { part: 'U5', pins: [{ n: '1', name: 'GND' }] });
+  assert.match(r3.text, /New to look at: .*C2 is set to go beside U5\.2, but U5 has no pin 2 now, so the drawing places C2 by itself/);
+  const r4 = await one(w, 'part.move', { part: 'C2', free: true });
+  assert.match(r4.text, /C2 is placed by the drawing again/);
+  assert.doesNotMatch((await read(w)).text, /set to go beside/);
+});
+
 test('part.move 는 자리와 돌림을 정하고 풀어 준다', async () => {
   const w = await start([LDO]);
   const r = await one(w, 'part.move', { part: 'C1', at: [4, 30], turn: 90 });
@@ -121,9 +151,30 @@ test('part.move 는 자리와 돌림을 정하고 풀어 준다', async () => {
   const r2 = await one(w, 'part.move', { part: 'C1', free: true, turn: null });
   assert.match(r2.text, /placed by the drawing again and turned by the drawing again/);
   const r3 = await one(w, 'part.move', { part: 'D1', beside: 'U1.VOUT' });
-  assert.match(r3.text, /D1 is fixed beside U1\.VOUT at -?\d+, -?\d+/);
+  assert.match(r3.text, /^D1 is placed beside U1\.VOUT and stays beside it when U1 moves$/);
   c = await circuitOf(w);
   assert.equal(c.parts[partId(c, 'C1')].at, undefined);
+  // 0.1.1: 자리가 아니라 핀을 적는다(핀 번호로)
+  assert.deepEqual([c.parts[partId(c, 'D1')].beside, c.parts[partId(c, 'D1')].at], ['U1.2', undefined]);
+  // at 과 beside 는 하나만 남고, free 는 둘 다 지운다
+  await one(w, 'part.move', { part: 'D1', at: [3, 4] });
+  c = await circuitOf(w);
+  assert.deepEqual([c.parts[partId(c, 'D1')].beside, c.parts[partId(c, 'D1')].at], [undefined, [3, 4]]);
+  await one(w, 'part.move', { part: 'D1', beside: 'U1.2' });
+  c = await circuitOf(w);
+  assert.deepEqual([c.parts[partId(c, 'D1')].beside, c.parts[partId(c, 'D1')].at], ['U1.2', undefined]);
+  await one(w, 'part.move', { part: 'D1', free: true });
+  c = await circuitOf(w);
+  assert.deepEqual([c.parts[partId(c, 'D1')].beside, c.parts[partId(c, 'D1')].at], [undefined, undefined]);
+  await no(w, 'part.move', { part: 'D1', beside: 'D1.1' }, /D1 cannot go beside its own pin/);
+  await no(w, 'part.move', { part: 'D1', beside: 'U9.1' }, /There is no part "U9"/, 'TARGET_NOT_FOUND');
+  await no(w, 'part.move', { part: 'D1', beside: 'U1.EN' }, /U1 has no pin "EN"/, 'TARGET_NOT_FOUND');
+  // 서로의 옆에 두는 고리는 막는다
+  await one(w, 'part.move', { part: 'C2', beside: 'R1.1' });
+  await one(w, 'part.move', { part: 'R1', beside: 'D1.1' });
+  await no(w, 'part.move', { part: 'D1', beside: 'C2.1' }, /C2 is already placed beside D1, so D1 cannot go beside C2/);
+  const r4 = await one(w, 'part.move', { part: 'R1', beside: null });
+  assert.match(r4.text, /R1 is placed by the drawing again/);
   await no(w, 'part.move', { part: 'C1' }, /needs at \[x, y\], beside "U1\.3", turn, or free: true/);
   await no(w, 'part.move', { part: 'C1', turn: 45 }, /0, 90, 180 or 270/);
   await no(w, 'part.move', { part: 'C1', at: [1, 2], beside: 'U1.1' }, /Give at or beside, not both/);
