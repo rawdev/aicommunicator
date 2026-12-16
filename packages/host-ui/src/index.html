@@ -523,25 +523,32 @@
   #storageNote { padding: 6px 16px; background: var(--panel); color: var(--warn); border-bottom: 1px solid var(--line); font-size: 13px; overflow-wrap: anywhere; }
   /* 새 버전 알림(035 14절). 위쪽의 작은 한 줄이고, 누르면 터미널에서 실행할 명령이 그 아래에 열린다. 플러그인 화면 위에 겹치지 않는다 */
   #updateLine { padding: 2px 8px 2px 16px; background: var(--panel); color: var(--text); border-bottom: 1px solid var(--line); font-size: 13px; }
-  #updateLine .update-head { display: flex; align-items: center; gap: 8px; }
+  #updateLine .update-head { display: flex; align-items: center; gap: 8px; min-height: 24px; }
   #updateLine .update-toggle { flex: 1; min-width: 0; text-align: left; background: transparent; border: 0; padding: 2px 0; color: var(--accent); font: inherit; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #updateLine .btn { flex: none; }
+  /* 줄의 오른쪽 끝에 늘 있는 작은 링크 셋(플러그인 더 찾기, 커뮤니티, 모든 소식, rawdev 2026-12-16). 흐르는 칸 밖이라 움직이지 않는다. 보일 소식이
+     없으면 이 링크만 오른쪽에 남는다. 좁은 창에서는 흐르는 글이 한 줄을 다 쓰고 [닫기] 와 링크가 아래 줄로 간다 */
+  #updateLine .update-links { flex: none; margin-left: auto; display: flex; gap: 12px; font-size: 12px; white-space: nowrap; }
+  #updateLine .update-links a { color: var(--accent); }
+  @media (max-width: 560px) { #updateLine .update-head { flex-wrap: wrap; } #updateLine .update-toggle { flex-basis: 100%; } }
   #updateLine .update-body { max-width: 960px; padding: 2px 0 6px; }
   #updateLine .update-body p, #updateLine .update-body ul { margin: 4px 0; overflow-wrap: anywhere; }
   #updateLine .update-body a { color: var(--accent); }
   /* 사이트의 글 가운데 공지 앞에 붙는 표시(rawdev 2026-12-16) */
   #updateLine .update-notice-mark { font-weight: 600; color: var(--warn); }
-  /* 공지가 있으면 알림 줄의 글이 오른쪽에서 왼쪽으로 흐른다(rawdev 2026-12-16). 글은 한 번만 있고, 앞에 줄 너비만큼 빈칸을 두어 왼쪽으로 다 나가면
-     오른쪽에서 다시 들어온다. 걸리는 시간과 처음 위치(글이 왼쪽 끝에서 시작)는 host.js 가 글 너비로 정한다. 마우스를 올리거나 줄 안에 포커스가
-     있으면 멈춘다. 움직임을 줄이는 설정이면 흐르지 않고 보통 글처럼 보인다(길면 줄임표) */
+  /* 보일 소식이 있으면 알림 줄의 글이 늘 오른쪽에서 왼쪽으로 흐른다(rawdev 2026-12-16 "main 화면 상단에 marquee로 보여야해"). 글은 한 번만 있고, 앞에
+     줄 너비만큼 빈칸을 두어 왼쪽으로 다 나가면 오른쪽에서 다시 들어온다. 걸리는 시간과 처음 위치(글이 왼쪽 끝에서 시작)는 host.js 가 글 너비로 정해
+     초당 40px 쯤으로 느리게 흐른다. 재지 못했을 때의 기본값도 느린 쪽이다. 마우스를 올리거나 줄 안에 포커스가 있으면 멈춘다. 움직임을 줄이는
+     설정이어도 흐르게 한 것은 rawdev 의 결정이다(2026-12-16) */
   @keyframes update-marquee { to { transform: translateX(-100%); } }
-  #updateLine .update-marquee-track { display: inline-block; padding-left: 100%; animation: update-marquee var(--update-marquee-duration, 20s) linear var(--update-marquee-delay, 0s) infinite; }
+  #updateLine .update-marquee-track { display: inline-block; padding-left: 100%; animation: update-marquee var(--update-marquee-duration, 60s) linear var(--update-marquee-delay, 0s) infinite; }
   #updateLine:hover .update-marquee-track, #updateLine:focus-within .update-marquee-track { animation-play-state: paused; }
-  @media (prefers-reduced-motion: reduce) { #updateLine .update-marquee-track { display: inline; padding-left: 0; animation: none; } }
   #startDialog, #settingsDialog, #statsDialog { position: fixed; inset: 0; z-index: 58; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, .35); }
   #startDialog { z-index: 62; }
   #startDialog .box, #settingsDialog .box, #statsDialog .box { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; width: min(94vw, 640px); max-height: 90vh; overflow: auto; }
   #startDialog h2, #settingsDialog h2, #statsDialog h2 { font-size: 15px; margin: 6px 0 6px; }
+  /* 전체 설정의 제목 바로 아래, 이 코어의 aicommunicator 버전 한 줄(rawdev 2026-12-16) */
+  #settingsDialog .st-version { margin: 0 0 6px; }
   #startDialog h3, #settingsDialog h3, #statsDialog h3 { font-size: 13px; margin: 12px 0 4px; color: var(--muted); font-weight: 600; }
   /* 사용 통계 보내기(registry.md 6절). 켜져 있으면 위쪽 줄의 버튼이 강조색이다. 보고는 보내는 JSON 그대로 보인다 */
   .icon-btn[data-stats="on"] { color: var(--accent); }

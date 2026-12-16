@@ -787,14 +787,15 @@ test('사이트 소식: 켜진 코어의 알림은 GET /api/home 을 값 없이 
   assert.equal(call.headers.cookie, undefined);
   assert.ok(!call.url.includes('?'), '물음표 뒤의 값을 붙이지 않는다');
   assert.deepEqual(net.home.redirects, ['error'], '다른 곳으로 옮겨 가는 응답을 따르지 않는다');
-  // recent 다음 popular 차례이고, 같은 id 는 한 번, 공식인 것도 빼지 않는다. official 목록은 읽지 않는다. news 칸이 없는 응답이라 글은 없다
+  // recent 다음 popular 차례이고, 같은 id 는 한 번, 공식인 것도 빼지 않는다. official 목록은 읽지 않는다. news 칸이 없는 응답이라 글은 없다.
+  // 올린 때(publishedAt)는 화면이 14일 안의 것만 흐르게 하려고 사람의 화면에 싣는다(rawdev 2026-12-16)
   assert.deepEqual(s.site, {
     checkedAt: new Date(T0).toISOString(),
     home: `${SITE}/`,
     items: [
-      { id: 'rawdev.novel', title: 'Novel', url: `${SITE}/plugins/rawdev.novel` },
-      { id: 'aic.plan', title: 'Plan', url: `${SITE}/plugins/aic.plan` },
-      { id: 'maker.chart', title: 'Chart', url: `${SITE}/plugins/maker.chart` },
+      { id: 'rawdev.novel', title: 'Novel', url: `${SITE}/plugins/rawdev.novel`, publishedAt: '2026-11-28T00:00:00.000Z' },
+      { id: 'aic.plan', title: 'Plan', url: `${SITE}/plugins/aic.plan`, publishedAt: '2026-11-27T00:00:00.000Z' },
+      { id: 'maker.chart', title: 'Chart', url: `${SITE}/plugins/maker.chart`, publishedAt: '2026-11-20T00:00:00.000Z' },
     ],
     newsPage: `${SITE}/news`,
     posts: [],
@@ -1063,7 +1064,7 @@ test('사이트 소식: 틀린 항목은 버리고 나머지를 쓴다. 이름�
     updateCheckFile(data),
     JSON.stringify({ news: { registry: SITE, checkedAt: new Date(T0).toISOString(), items: [{ id: 'bad id', title: 'x', publishedAt: '2026-11-28T00:00:00.000Z' }, { id: 'rawdev.ok', title: 'O\u202eK', publishedAt: '2026-11-28T00:00:00.000Z' }] } }),
   );
-  assert.deepEqual(cachedSiteNews({ dataDir: data, currentVersion: null, plugins: [], registry: SITE, env: {}, news: true })?.items, [{ id: 'rawdev.ok', title: 'OK', url: `${SITE}/plugins/rawdev.ok` }]);
+  assert.deepEqual(cachedSiteNews({ dataDir: data, currentVersion: null, plugins: [], registry: SITE, env: {}, news: true })?.items, [{ id: 'rawdev.ok', title: 'OK', url: `${SITE}/plugins/rawdev.ok`, publishedAt: '2026-11-28T00:00:00.000Z' }]);
 });
 
 test('사이트 소식: 링크를 만들 수 없는 등록 사이트 주소(https 도 이 컴퓨터 안의 http 도 아님)면 읽지 않는다. 등록 사이트 밖의 곳에서 받은 플러그인에는 page 가 없다', async () => {
@@ -1120,10 +1121,10 @@ test('사이트의 글: 같은 GET /api/home 에서 news 목록을 고른다. �
   assert.deepEqual(
     s.site?.posts,
     [
-      { id: 11, kind: 'notice', title: 'Security notice', url: `${SITE}/news/11`, pinned: true },
-      { id: 12, kind: 'news', title: 'AIC 1.20 is out', url: `${SITE}/news/12`, pinned: false },
-      { id: 10, kind: 'notice', title: 'Old notice', url: `${SITE}/news/10`, pinned: false },
-      { id: 9, kind: 'news', title: 'News with a pin date', url: `${SITE}/news/9`, pinned: false },
+      { id: 11, kind: 'notice', title: 'Security notice', url: `${SITE}/news/11`, pinned: true, publishedAt: '2026-11-30T00:00:00.000Z' },
+      { id: 12, kind: 'news', title: 'AIC 1.20 is out', url: `${SITE}/news/12`, pinned: false, publishedAt: '2026-11-30T00:00:00.000Z' },
+      { id: 10, kind: 'notice', title: 'Old notice', url: `${SITE}/news/10`, pinned: false, publishedAt: '2026-11-30T00:00:00.000Z' },
+      { id: 9, kind: 'news', title: 'News with a pin date', url: `${SITE}/news/9`, pinned: false, publishedAt: '2026-11-30T00:00:00.000Z' },
     ],
     '고정된 공지가 앞이고 나머지는 사이트가 준 차례다. 고정하는 끝이 지난 공지와 새소식은 고정하지 않는다',
   );
@@ -1165,7 +1166,7 @@ test('사이트의 글: AI 의 start_work, view, cached 에는 제목도 주소�
   assert.ok(answer, '새 버전이 있어 updates 가 있다');
   assert.deepEqual(Object.keys(answer).sort(), ['lines', 'package', 'plugins'], 'start_work 의 updates 칸은 그대로다');
   const ai = JSON.stringify([answer, await notice.view(), notice.cached(), await notice.view({ maxAgeMs: START_RECHECK_MS })]);
-  for (const bad of [evil, 'evil-post', 'Plain news', '/news', 'newsPage', '"posts"']) assert.ok(!ai.includes(bad), `AI 가 읽는 것에 ${bad} 가 없다: ${ai}`);
+  for (const bad of [evil, 'evil-post', 'Plain news', '/news', 'newsPage', '"posts"', '"site"', '"publishedAt"', '2026-11-30']) assert.ok(!ai.includes(bad), `AI 가 읽는 것에 ${bad} 가 없다: ${ai}`);
   // 사람의 화면은 받는다
   const s = await notice.screen();
   assert.deepEqual(s.site?.posts.map((x) => x.title), [evil, 'Plain news for the screen only'], '사람의 화면은 제목을 받는다');
@@ -1221,7 +1222,7 @@ test('사이트의 글: 틀린 글은 버리고 나머지를 쓴다. 제목의 �
   const write = (items: unknown[]) => fs.writeFileSync(updateCheckFile(data), JSON.stringify({ posts: { registry: SITE, checkedAt: new Date(T0).toISOString(), items } }));
   const read = () => cachedSiteNews({ dataDir: data, currentVersion: null, plugins: [], registry: SITE, env: {}, news: true, now: () => T0 });
   write([post(0, 'news', 'bad'), post(3, 'news', 'O‮K', { url: 'https://evil.example.test/x' }), post(4, 'evil', 'x')]);
-  assert.deepEqual(read()?.posts, [{ id: 3, kind: 'news', title: 'OK', url: `${SITE}/news/3`, pinned: false }], '파일의 틀린 글을 버린다');
+  assert.deepEqual(read()?.posts, [{ id: 3, kind: 'news', title: 'OK', url: `${SITE}/news/3`, pinned: false, publishedAt: '2026-11-30T00:00:00.000Z' }], '파일의 틀린 글을 버린다');
   assert.deepEqual(read()?.items, [], '플러그인 소식이 없는 파일이면 그 목록은 비었다');
   write(Array.from({ length: 30 }, (_, i) => post(i + 1, 'news', `P${i + 1}`)));
   assert.equal(read()?.posts.length, SITE_NEWS_LIMITS.posts, '파일의 글도 20개까지만 읽는다');

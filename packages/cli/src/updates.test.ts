@@ -119,12 +119,16 @@ test('aic start 는 새 버전을 시작 안내 앞에 적고, 이미 켜져 있
     const keys = JSON.parse(fs.readFileSync(path.join(data, 'keys.json'), 'utf8')) as { human: string };
     const screen = (await (await fetch(`${run.url}/api/updates`, { headers: { authorization: `Bearer ${keys.human}` } })).json()) as {
       plugins: Array<{ id: string; latest: string }>;
-      site: { items: Array<{ id: string; title: string; url: string }>; posts: Array<{ id: number; kind: string; title: string; url: string; pinned: boolean }> } | null;
+      site: { items: Array<{ id: string; title: string; url: string; publishedAt: string }>; posts: Array<{ id: number; kind: string; title: string; url: string; pinned: boolean; publishedAt: string }> } | null;
     };
     assert.deepEqual(screen.plugins.map((p) => `${p.id} ${p.latest}`), ['rawdev.tree 9.0.0']);
     // 사이트 소식과 글은 켜진 코어가 읽어 사람의 화면에만 준다. 터미널(aic start)은 읽지도 적지도 않는다
-    assert.deepEqual(screen.site?.items, [{ id: 'maker.news', title: NEWS_TITLE, url: `${siteUrl}/plugins/maker.news` }]);
-    assert.deepEqual(screen.site?.posts, [{ id: 3, kind: 'notice', title: POST_TITLE, url: `${siteUrl}/news/3`, pinned: true }]);
+    // 올린 때(publishedAt)는 화면이 14일 안의 것만 흐르게 하려고 싣는다(rawdev 2026-12-16)
+    assert.deepEqual(screen.site?.items, [{ id: 'maker.news', title: NEWS_TITLE, url: `${siteUrl}/plugins/maker.news`, publishedAt: '2026-12-01T00:00:00.000Z' }]);
+    assert.deepEqual(screen.site?.posts, [{ id: 3, kind: 'notice', title: POST_TITLE, url: `${siteUrl}/news/3`, pinned: true, publishedAt: '2026-12-01T00:00:00.000Z' }]);
+    // 처음 화면은 코어의 버전을 싣는다. 소스로 켠 코어는 설치 패키지의 버전을 모르므로 null 이다(전체 설정에 "소스에서 실행 중")
+    const home = (await (await fetch(`${run.url}/api/home`, { headers: { authorization: `Bearer ${keys.human}` } })).json()) as { version?: unknown };
+    assert.equal(home.version, null);
     assert.ok(!out.includes(NEWS_TITLE) && !out.includes('maker.news'), out);
     assert.ok(!out.includes(POST_TITLE) && !out.includes('/news/'), out);
     assert.equal(site.hits.filter((u) => u === '/api/home').length, 1, '켜진 코어가 한 번 읽었다');

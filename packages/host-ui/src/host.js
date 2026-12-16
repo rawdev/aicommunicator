@@ -4863,25 +4863,34 @@ tipLineEl.querySelector('[data-tip="close"]').addEventListener('click', closeTip
 // 위쪽에 작은 한 줄을 보인다. 누르면 터미널에서 실행할 명령과 [복사] 가 열린다. 화면은 알리기만 하고 아무것도 설치하지 않는다. [닫기] 는 그때
 // 보인 버전들을 이 브라우저의 localStorage 에 남겨 같은 버전으로는 다시 보이지 않게 한다. 더 새 버전이 나오면 다시 보인다. 코어는 켠 뒤 한 번
 // 확인하고 GET /api/updates(사람 키만)로 마지막 결과를 준다. 알림 연결을 다시 이을 때(코어를 다시 켰을 때)도 다시 읽는다.
-// 같은 줄에 등록 사이트의 소식(코어가 하루 한 번 GET /api/home 에서 고른 것, rawdev 2026-12-15)도 보인다. 이 브라우저에서 아직 보지 않은 플러그인이
-// 있을 때만 "등록 사이트의 새 플러그인: 이름, 이름" 을 보이고(수가 아니라 이름, rawdev 2026-12-16), 펼치면 이름마다 사이트의 그 플러그인 쪽 링크가 새 창으로 열린다. [닫기] 가 그 id 들을 남긴다.
-// 이 브라우저가 소식을 처음 읽으면 그때의 것은 모두 본 것으로 두고 보이지 않는다(처음 쓰는 사람에게 목록 전체가 새것으로 보이지 않게).
+// 같은 줄에 등록 사이트의 소식(코어가 하루 한 번 GET /api/home 에서 고른 것, rawdev 2026-12-15)도 보인다. 새 플러그인은 "등록 사이트의 새 플러그인:
+// 이름, 이름" 으로 적고(수가 아니라 이름, rawdev 2026-12-16), 펼치면 이름마다 사이트의 그 플러그인 쪽 링크가 새 창으로 열린다.
 // 이름은 다른 사람이 쓴 글이라 글로만 넣는다(h 가 글 노드로 넣는다).
-// 사이트의 글(새소식과 공지, 같은 GET /api/home 에서 코어가 고른 것, rawdev 2026-12-16, aic-registry 의 news-plan 4절)도 같은 줄에 보인다. 아직 보지
-// 않은 글이 하나면 그 제목을, 여럿이면 공지를 앞에 두고 제목들을 " | " 로 이어 보이고, 펼치면 제목마다 사이트의 그 글 쪽 링크와 글 목록 링크가 새 창으로 열린다. 공지에는 "공지" 를
-// 붙인다. 처음 읽을 때 새소식은 본 것으로 두지만 고정된 공지는 보인다. [닫기] 가 글 번호를 따로(aic-site-posts-seen) 남긴다.
+// 사이트의 글(새소식과 공지, 같은 GET /api/home 에서 코어가 고른 것, rawdev 2026-12-16, aic-registry 의 news-plan 4절)도 같은 줄에 보인다. 글이 하나면
+// 그 제목을, 여럿이면 공지를 앞에 두고 제목들을 " | " 로 이어 보이고, 펼치면 제목마다 사이트의 그 글 쪽 링크와 글 목록 링크가 새 창으로 열린다. 공지에는
+// "공지" 를 붙인다.
+// 소식은 이 화면의 위쪽에서 늘 흐른다(rawdev 2026-12-16 "main 화면 상단에 marquee로 보여야해"). 아직 보지 않은 것만 보이던 때는 처음 읽은 것을 모두 본
+// 것으로 두어 줄이 거의 보이지 않았다. 이제는 최근 것을 늘 보인다: 고정된 공지는 고정된 동안, 사이트의 글과 새 플러그인은 올린 지 14일 안이다. [닫기] 는
+// 그때 보인 것만 이 브라우저의 localStorage 에 남겨 숨기고, 새 글이나 새 플러그인이 생기면 다시 흐른다. 줄의 오른쪽 끝에는 흐르지 않는 작은 링크 셋
+// (플러그인 더 찾기, 커뮤니티, 모든 소식)이 있어, 보일 소식이 없어도 사이트 소식을 주는 코어면 줄이 링크만으로 남는다. 원격 화면도 소식은 같고, 새 버전과
+// 설치 명령은 코어가 원격 화면에 싣지 않는다.
 const updateLineEl = document.getElementById('updateLine');
 const UPDATES_CLOSED = 'aic-updates-closed'; // 닫은 버전들(JSON 배열, "이름@버전")
-const SITE_NEWS_SEEN = 'aic-site-news-seen'; // 본 사이트 소식의 플러그인 id(JSON 배열). 없으면 이 브라우저가 소식을 처음 읽기 전이다
-const SITE_POSTS_SEEN = 'aic-site-posts-seen'; // 본 사이트 글의 번호(JSON 배열). 없으면 이 브라우저가 글을 처음 읽기 전이다
+// 닫은 사이트 소식의 플러그인 id 와 닫은 사이트 글의 번호(JSON 배열). 예전 열쇠(aic-site-news-seen, aic-site-posts-seen)는 처음 읽은 것을 사람이 닫지
+// 않았어도 모두 넣어 두었으므로 쓰지 않는다. 쓰면 이미 소식을 읽은 브라우저에서 지금의 소식이 다시 숨는다
+const SITE_NEWS_CLOSED = 'aic-site-news-closed';
+const SITE_POSTS_CLOSED = 'aic-site-posts-closed';
+const CLOSED_KEEP = 200; // 닫은 것을 남기는 수. 넘으면 오래된 것부터 버린다
+const SITE_RECENT_MS = 14 * 24 * 60 * 60 * 1000; // 소식이 줄에 보이는 기간(올린 지 14일)
+const SITE_CLOCK_SLACK_MS = 24 * 60 * 60 * 1000; // 올린 때가 이 컴퓨터의 시계보다 이만큼 앞서도 최근 것으로 본다(시계가 어긋난 컴퓨터)
+const UPDATE_MARQUEE_SPEED = 40; // 흐르는 글의 빠르기(초당 px). 너무 빠르지 않게 한다(rawdev 2026-12-16)
 let updateState = null; // GET /api/updates 의 { package, plugins, site }. 읽지 못했거나 확인을 껐으면 null
 let updateOpen = false; // 명령을 펼쳤는가
 let updateSeq = 0;
+let updateShown = { keys: [], news: [], posts: [] }; // 마지막으로 그린 줄에 보인 버전 열쇠, 플러그인 id, 글 번호. [닫기] 가 이것만 남긴다
 const updateClosedHere = new Set(); // localStorage 에 쓰지 못해도 이 화면에서는 닫는다
-const siteNewsSeenHere = new Set(); // localStorage 에 쓰지 못해도 이 화면에서는 본 것으로 둔다
-let siteNewsReadHere = false; // 이 화면에서 소식을 읽은 적이 있는가(localStorage 를 읽지 못할 때 처음 읽기를 가린다)
-const sitePostsSeenHere = new Set(); // 사이트의 글도 같다
-let sitePostsReadHere = false;
+const siteNewsClosedHere = new Set(); // 사이트 소식과 글도 같다
+const sitePostsClosedHere = new Set();
 
 /** 알린 버전마다 하나의 열쇠. [닫기] 는 이것들을 남긴다. */
 function updateKeys(u) {
@@ -4891,102 +4900,81 @@ function updateKeys(u) {
 /** 링크로 열어도 되는 주소인가. 코어가 만든 주소지만 화면도 http(s) 만 받는다(sitePageLink 와 같다). */
 const webAddress = (v) => typeof v === 'string' && /^https?:\/\//i.test(v);
 
+/** 때의 글을 밀리초로. 읽지 못하면 NaN 이다. */
+const timeOf = (v) => (typeof v === 'string' ? Date.parse(v) : NaN);
+
 /**
- * 응답의 사이트 소식과 글. 모양이 틀린 항목은 버린다. 없거나 틀리면 null 이다. 글(posts)을 주지 않는 코어면 posts 가 null 이고 처음 읽기로 치지
- * 않는다. 글 목록 쪽 주소가 http(s) 가 아니면 newsPage 가 null 이다.
+ * 응답의 사이트 소식과 글. 모양이 틀린 항목은 버린다. 없거나 틀리면 null 이다. 글(posts)을 주지 않는 코어면 posts 가 null 이다. 글 목록 쪽 주소가
+ * http(s) 가 아니면 newsPage 가 null 이다. at 은 올린 때(밀리초)이고, 읽지 못하면 NaN 이라 최근 것으로 보지 않는다.
  */
 function siteNewsFrom(r) {
   const s = r?.site;
   if (!s || typeof s !== 'object' || !Array.isArray(s.items) || !webAddress(s.home)) return null;
-  const items = s.items.filter((x) => x && typeof x.id === 'string' && typeof x.title === 'string' && webAddress(x.url));
+  const items = s.items
+    .filter((x) => x && typeof x.id === 'string' && typeof x.title === 'string' && webAddress(x.url))
+    .map((x) => ({ id: x.id, title: x.title, url: x.url, at: timeOf(x.publishedAt) }));
   const posts = Array.isArray(s.posts)
     ? s.posts
         .filter((x) => x && Number.isSafeInteger(x.id) && x.id > 0 && (x.kind === 'news' || x.kind === 'notice') && typeof x.title === 'string' && webAddress(x.url))
-        .map((x) => ({ id: x.id, kind: x.kind, title: x.title, url: x.url, pinned: x.pinned === true }))
+        .map((x) => ({ id: x.id, kind: x.kind, title: x.title, url: x.url, pinned: x.pinned === true, at: timeOf(x.publishedAt) }))
     : null;
   return { home: s.home, items, posts, newsPage: webAddress(s.newsPage) ? s.newsPage : null };
 }
 
-/** 이 브라우저에서 본 사이트 소식의 id 들. 소식을 처음 읽기 전이면 null 이다. */
-function seenSiteNews() {
-  let saved = null;
-  try {
-    const raw = localStorage.getItem(SITE_NEWS_SEEN);
-    if (raw !== null) {
-      const v = JSON.parse(raw);
-      saved = Array.isArray(v) ? v.filter((x) => typeof x === 'string') : [];
-    }
-  } catch {
-    // 읽지 못하면 이 화면에서 본 것만 본다
-  }
-  if (saved === null && !siteNewsReadHere) return null;
-  return new Set([...(saved ?? []), ...siteNewsSeenHere]);
+/** 최근 것인가. 올린 때가 지금에서 14일 안이다. 시계가 어긋난 컴퓨터를 생각해 하루까지는 앞날의 때도 받는다. */
+function recentTime(at, now) {
+  return Number.isFinite(at) && at - now < SITE_CLOCK_SLACK_MS && now - at < SITE_RECENT_MS;
 }
 
-/** 사이트 소식의 id 들을 본 것으로 남긴다. 오래된 것부터 버려 200 개까지 둔다. */
-function markSiteNewsSeen(ids) {
-  siteNewsReadHere = true;
-  for (const id of ids) siteNewsSeenHere.add(id);
-  try {
-    localStorage.setItem(SITE_NEWS_SEEN, JSON.stringify([...seenSiteNews()].slice(-200)));
-  } catch {
-    // 저장하지 못하면 이 화면에서만 본 것으로 둔다
-  }
-}
-
-/** 사이트 소식 가운데 이 브라우저에서 아직 보지 않은 것. */
-function freshSiteNews(u) {
-  const seen = u?.site ? seenSiteNews() : null;
-  return seen ? u.site.items.filter((x) => !seen.has(x.id)) : [];
-}
-
-/** 이 브라우저에서 본 사이트 글의 번호들. 글을 처음 읽기 전이면 null 이다. */
-function seenSitePosts() {
-  let saved = null;
-  try {
-    const raw = localStorage.getItem(SITE_POSTS_SEEN);
-    if (raw !== null) {
-      const v = JSON.parse(raw);
-      saved = Array.isArray(v) ? v.filter((x) => Number.isSafeInteger(x)) : [];
-    }
-  } catch {
-    // 읽지 못하면 이 화면에서 본 것만 본다
-  }
-  if (saved === null && !sitePostsReadHere) return null;
-  return new Set([...(saved ?? []), ...sitePostsSeenHere]);
-}
-
-/** 사이트 글의 번호들을 본 것으로 남긴다. 오래된 것부터 버려 200 개까지 둔다. */
-function markSitePostsSeen(ids) {
-  sitePostsReadHere = true;
-  for (const id of ids) sitePostsSeenHere.add(id);
-  try {
-    localStorage.setItem(SITE_POSTS_SEEN, JSON.stringify([...seenSitePosts()].slice(-200)));
-  } catch {
-    // 저장하지 못하면 이 화면에서만 본 것으로 둔다
-  }
-}
-
-/** 사이트의 글 가운데 이 브라우저에서 아직 보지 않은 것. 코어가 고정된 공지를 앞에 둔다. */
-function freshSitePosts(u) {
-  const seen = u?.site?.posts ? seenSitePosts() : null;
-  return seen ? u.site.posts.filter((x) => !seen.has(x.id)) : [];
-}
-
-function closedUpdateKeys() {
+/** localStorage 에 남긴 닫은 것(JSON 배열 가운데 ok 를 지나는 것)과 이 화면에서 닫은 것. 읽지 못하면 이 화면에서 닫은 것만이다. */
+function closedSet(key, here, ok) {
   let saved = [];
   try {
-    const v = JSON.parse(localStorage.getItem(UPDATES_CLOSED) ?? '[]');
-    if (Array.isArray(v)) saved = v.filter((x) => typeof x === 'string');
+    const v = JSON.parse(localStorage.getItem(key) ?? '[]');
+    if (Array.isArray(v)) saved = v.filter((x) => ok(x));
   } catch {
     // 읽지 못하면 이 화면에서 닫은 것만 본다
   }
-  return new Set([...saved, ...updateClosedHere]);
+  return new Set([...saved, ...here]);
 }
 
-/** 마지막 확인 결과를 읽는다. 늦게 온 응답은 버린다. 읽지 못하면 알림을 보이지 않는다. */
+/** 닫은 것을 남긴다. 오래된 것부터 버려 CLOSED_KEEP 개까지 둔다. 저장하지 못하면 이 화면에서만 닫는다. */
+function rememberClosed(key, here, ok, ids) {
+  for (const id of ids) here.add(id);
+  try {
+    localStorage.setItem(key, JSON.stringify([...closedSet(key, here, ok)].slice(-CLOSED_KEEP)));
+  } catch {
+    // 저장하지 못하면 이 화면에서만 닫는다
+  }
+}
+
+const isText = (x) => typeof x === 'string';
+const isPostId = (x) => Number.isSafeInteger(x);
+
+function closedUpdateKeys() {
+  return closedSet(UPDATES_CLOSED, updateClosedHere, isText);
+}
+
+/**
+ * 지금 줄에 보일 사이트의 것: 올린 지 14일 안의 새 플러그인과 글, 그리고 고정된 공지(올린 때와 상관없이 고정된 동안) 가운데 이 브라우저에서 닫지
+ * 않은 것이다. 글은 코어가 준 차례(고정된 공지가 앞)다.
+ */
+function shownSite(u, now = Date.now()) {
+  const s = u?.site;
+  if (!s) return { news: [], posts: [] };
+  const closedNews = closedSet(SITE_NEWS_CLOSED, siteNewsClosedHere, isText);
+  const closedPosts = closedSet(SITE_POSTS_CLOSED, sitePostsClosedHere, isPostId);
+  return {
+    news: s.items.filter((x) => recentTime(x.at, now) && !closedNews.has(x.id)),
+    posts: (s.posts ?? []).filter((x) => (x.pinned || recentTime(x.at, now)) && !closedPosts.has(x.id)),
+  };
+}
+
+/**
+ * 마지막 확인 결과를 읽는다. 늦게 온 응답은 버린다. 읽지 못하면 알림을 보이지 않는다. 원격 화면도 읽는다. 코어가 원격 화면에는 사이트의 소식과 글만
+ * 싣는다(새 버전과 설치 명령은 이 컴퓨터의 사람의 일이다).
+ */
 async function refreshUpdates() {
-  if (!localScreen()) return;
   const mine = ++updateSeq;
   let r = null;
   try {
@@ -4997,26 +4985,15 @@ async function refreshUpdates() {
   }
   if (mine !== updateSeq) return;
   updateState = r && r.ok !== false && !r.off ? { package: r.package ?? null, plugins: Array.isArray(r.plugins) ? r.plugins : [], site: siteNewsFrom(r) } : null;
-  // 이 브라우저가 소식을 처음 읽었으면 그때의 것은 모두 본 것으로 둔다. 그 뒤에 새로 생긴 것만 알린다
-  if (updateState?.site && seenSiteNews() === null) markSiteNewsSeen(updateState.site.items.map((x) => x.id));
-  // 글도 같다. 다만 고정된 공지는 놓치면 안 되는 글이라 처음에도 보인다
-  if (updateState?.site?.posts && seenSitePosts() === null) markSitePostsSeen(updateState.site.posts.filter((x) => !x.pinned).map((x) => x.id));
   renderUpdates();
 }
 
-/** [닫기]. 지금 보인 버전들과 사이트 소식과 글을 남긴다. 오래된 것부터 버려 200 개까지 둔다. */
+/** [닫기]. 마지막으로 그린 줄에 보인 버전들과 사이트 소식과 글만 남긴다. 그 뒤에 생긴 새 글과 새 플러그인은 다시 보인다. */
 function closeUpdates() {
-  if (updateState) {
-    const keys = updateKeys(updateState);
-    for (const k of keys) updateClosedHere.add(k);
-    try {
-      localStorage.setItem(UPDATES_CLOSED, JSON.stringify([...closedUpdateKeys()].slice(-200)));
-    } catch {
-      // 저장하지 못하면 이 화면에서만 닫는다
-    }
-    if (updateState.site) markSiteNewsSeen(updateState.site.items.map((x) => x.id));
-    if (updateState.site?.posts) markSitePostsSeen(updateState.site.posts.map((x) => x.id));
-  }
+  const shown = updateShown;
+  if (shown.keys.length) rememberClosed(UPDATES_CLOSED, updateClosedHere, isText, shown.keys);
+  if (shown.news.length) rememberClosed(SITE_NEWS_CLOSED, siteNewsClosedHere, isText, shown.news);
+  if (shown.posts.length) rememberClosed(SITE_POSTS_CLOSED, sitePostsClosedHere, isPostId, shown.posts);
   updateOpen = false;
   renderUpdates();
 }
@@ -5032,17 +5009,43 @@ function updateCommand(text, label) {
   return [field, copyRow(text, field, label)];
 }
 
+/**
+ * 줄의 오른쪽 끝에 늘 있는 작은 링크 셋(rawdev 2026-12-16): 사이트의 처음 화면(플러그인 더 찾기), 커뮤니티, 사이트의 글 목록(모든 소식). 흐르는 칸
+ * 밖에 있어 움직이지 않고 새 창으로 연다. 사이트 소식을 주지 않는 코어면 없다. 사이트 주소는 코어가 만든 http(s) 주소이고(siteNewsFrom 이 검사한다),
+ * 어느 링크에도 사람이나 컴퓨터를 가리는 값을 붙이지 않는다. 커뮤니티 주소(COMMUNITY_URL)는 플러그인 창 아래의 링크(pluginLinksView) 곁에 있다.
+ */
+function updateLinksView(site) {
+  if (!site) return null;
+  return h(
+    'span',
+    { class: 'update-links', 'data-update': 'links' },
+    newWindowLink(site.home, t('플러그인 더 찾기'), { 'data-update-link': 'plugins' }),
+    newWindowLink(COMMUNITY_URL, t('커뮤니티'), { 'data-update-link': 'community' }),
+    site.newsPage ? newWindowLink(site.newsPage, t('모든 소식'), { 'data-update-link': 'news' }) : null,
+  );
+}
+
 function renderUpdates() {
   const u = updateState;
   const keys = u ? updateKeys(u) : [];
   const closed = closedUpdateKeys();
-  // 새 버전은 닫지 않은 것이 하나라도 있으면 모두 보인다. 사이트 소식과 글은 아직 보지 않은 것만 보인다
+  // 새 버전은 닫지 않은 것이 하나라도 있으면 모두 보인다. 사이트 소식과 글은 최근 것 가운데 닫지 않은 것을 보인다
   const showUpdates = keys.length > 0 && !keys.every((k) => closed.has(k));
-  const news = freshSiteNews(u);
-  const posts = freshSitePosts(u);
-  if (!showUpdates && news.length === 0 && posts.length === 0) {
+  const { news, posts } = shownSite(u);
+  updateShown = { keys: showUpdates ? keys : [], news: news.map((x) => x.id), posts: posts.map((x) => x.id) };
+  const links = updateLinksView(u?.site);
+  const any = showUpdates || news.length > 0 || posts.length > 0;
+  // 보일 소식이 없어도 사이트 소식을 주는 코어면 링크만 남긴다. 사이트 소식이 없는 코어(확인을 껐거나 아직 읽지 못함)면 예전처럼 숨긴다
+  if (!any && !links) {
+    updateOpen = false;
     updateLineEl.hidden = true;
     updateLineEl.replaceChildren();
+    return;
+  }
+  if (!any) {
+    updateOpen = false;
+    updateLineEl.replaceChildren(h('div', { class: 'update-head' }, links));
+    updateLineEl.hidden = false;
     return;
   }
   const names = [...(u.package ? [`aicommunicator ${u.package.latest}`] : []), ...(u.plugins.length ? [t('플러그인 {count}개', { count: u.plugins.length })] : [])];
@@ -5073,17 +5076,18 @@ function renderUpdates() {
   // 한 가지만 있으면 그것을 보는 말을, 여럿이면 "자세히 보기" 를 둔다
   const kinds = [showUpdates, news.length > 0, posts.length > 0].filter(Boolean).length;
   const toggleTitle = kinds > 1 ? t('자세히 보기') : showUpdates ? t('설치 명령 보기') : news.length ? t('새 플러그인 보기') : t('소식 보기');
-  // 아직 보지 않은 공지가 있으면 줄의 글이 흐른다(rawdev 2026-12-16). 새소식만 있으면 흐르지 않는다. 글은 한 번만 넣어 화면 낭독기가 한 번 읽는다
-  const marquee = posts.some((x) => x.kind === 'notice');
+  // 보일 것이 있으면 줄의 글이 늘 흐른다(rawdev 2026-12-16). 움직임을 줄이는 설정이어도 흐른다(rawdev 의 결정). 글은 한 번만 넣어 화면 낭독기가 한 번
+  // 읽는다. 링크 셋은 흐르는 칸 밖, 줄의 오른쪽 끝에 있다
   const head = h(
     'div',
     { class: 'update-head' },
     h(
       'button',
-      { type: 'button', class: marquee ? 'update-toggle update-marquee' : 'update-toggle', 'aria-expanded': String(updateOpen), title: toggleTitle, 'data-update': 'toggle', on: { click: toggle } },
-      marquee ? h('span', { class: 'update-marquee-track', 'data-update': 'marquee' }, said.join('. ')) : said.join('. '),
+      { type: 'button', class: 'update-toggle update-marquee', 'aria-expanded': String(updateOpen), title: toggleTitle, 'data-update': 'toggle', on: { click: toggle } },
+      h('span', { class: 'update-marquee-track', 'data-update': 'marquee' }, said.join('. ')),
     ),
     button(t('닫기'), closeUpdates, 'btn', { title: news.length || posts.length ? t('이 알림을 다시 보이지 않습니다') : t('이 버전들의 알림을 다시 보이지 않습니다'), 'data-update': 'close' }),
+    links,
   );
   const body = !updateOpen
     ? null
@@ -5116,7 +5120,7 @@ function renderUpdates() {
           : null,
         news.length
           ? [
-              h('p', null, t('등록 사이트에 최근 올라왔거나 많이 받는 플러그인입니다. 이름을 누르면 사이트의 그 플러그인 쪽이 새 창으로 열립니다.')),
+              h('p', null, t('등록 사이트에 14일 안에 올라온 플러그인입니다. 이름을 누르면 사이트의 그 플러그인 쪽이 새 창으로 열립니다.')),
               h('ul', { 'data-update': 'news' }, news.map((x) => h('li', { 'data-site-news': x.id }, newWindowLink(x.url, x.title, { 'data-site-news-link': x.id }), ` (${x.id})`))),
               h('p', null, newWindowLink(u.site.home, t('플러그인 더 찾기'), { 'data-site-home': '' })),
             ]
@@ -5146,16 +5150,19 @@ function renderUpdates() {
   paceMarquee();
 }
 
-/** 흐르는 글의 빠르기를 초당 70px 쯤으로 맞추고, 처음에는 글이 줄의 왼쪽 끝에서 시작하게 한다. 너비를 재지 못하면 CSS 의 기본값을 쓴다. */
+/**
+ * 흐르는 글의 빠르기를 초당 UPDATE_MARQUEE_SPEED(40px)쯤으로 맞추고(rawdev 2026-12-16 "속도 너무 빠르지 않게"), 처음에는 글이 줄의 왼쪽 끝에서
+ * 시작하게 한다. 너비를 재지 못하면 CSS 의 기본값(느린 쪽)을 쓴다. 창의 너비가 바뀌면 줄 너비가 바뀌므로 다시 맞춘다.
+ */
 function paceMarquee() {
   const track = updateLineEl.querySelector('[data-update="marquee"]');
   const box = track?.parentElement;
   if (!track || !box || !(track.offsetWidth > 0) || !(box.clientWidth > 0)) return;
-  const speed = 70;
   // 글 앞의 빈칸이 줄 너비만큼이라, 줄 너비만큼 지난 때에서 시작하면 글이 왼쪽 끝에 있다
-  track.style.setProperty('--update-marquee-duration', `${(track.offsetWidth / speed).toFixed(2)}s`);
-  track.style.setProperty('--update-marquee-delay', `${(-box.clientWidth / speed).toFixed(2)}s`);
+  track.style.setProperty('--update-marquee-duration', `${(track.offsetWidth / UPDATE_MARQUEE_SPEED).toFixed(2)}s`);
+  track.style.setProperty('--update-marquee-delay', `${(-box.clientWidth / UPDATE_MARQUEE_SPEED).toFixed(2)}s`);
 }
+window.addEventListener('resize', paceMarquee);
 
 // ---- 사용 통계 보내기(rawdev 2026-12-03, registry.md 6절) ----
 // 위쪽 줄의 아이콘 버튼 하나다. 처음에 꺼져 있다. 누르면 창이 열린다. 꺼져 있으면 다음에 보낼 보고의 JSON 그대로와 [보내기], [취소] 를 보이고,
@@ -7924,7 +7931,8 @@ const COMMUNITY_URL = 'https://github.com/rawdev/aicommunicator/discussions';
 
 /**
  * 플러그인 목록 아래의 작은 링크 둘(rawdev 2026-12-15): 등록 사이트의 처음 화면(플러그인 더 찾기)과 커뮤니티. 새 창으로 연다. 사이트 주소가 http(s) 가
- * 아니면 사이트 링크는 빼고 커뮤니티만 둔다. 주소에는 출처나 사람을 가리는 값을 붙이지 않는다.
+ * 아니면 사이트 링크는 빼고 커뮤니티만 둔다. 주소에는 출처나 사람을 가리는 값을 붙이지 않는다. 같은 링크가 위쪽 알림 줄의 오른쪽 끝에도 있다
+ * (updateLinksView).
  */
 function pluginLinksView(registry) {
   const link = (href, text, mark) => h('a', { href, target: '_blank', rel: 'noopener noreferrer', [mark]: '' }, text);
@@ -9786,9 +9794,9 @@ function languageView() {
 function renderSettings() {
   if (!settings) return;
   // 원격 화면(draft_participant_cursor.md 2.3절)에는 저장소와 참여자 칸이 없다. 코어를 켠 컴퓨터의 저장소를 더하고 바꾸고 빼고 옮기는 일, 참여자를 더하는
-  // 일은 그 컴퓨터에서 한다. 화면의 언어는 바꿀 수 있다
+  // 일은 그 컴퓨터에서 한다. 화면의 언어는 바꿀 수 있다. 코어의 버전은 원격 화면에도 보인다
   if (!localScreen()) {
-    settingsBody.replaceChildren(h('div', null, languageView(), h('p', { class: 'meta', 'data-remote-note': '' }, t('저장소, 참여자, 플러그인 설치는 코어를 켠 컴퓨터에서 다룹니다.'))));
+    settingsBody.replaceChildren(h('div', null, settingsVersionView(), languageView(), h('p', { class: 'meta', 'data-remote-note': '' }, t('저장소, 참여자, 플러그인 설치는 코어를 켠 컴퓨터에서 다룹니다.'))));
     return;
   }
   const rerender = () => renderSettings();
@@ -9828,6 +9836,7 @@ function renderSettings() {
   }
   else if (settings.mode === 'help') modeView = storageHelpView(settings.help, rerender);
   settingsBody.replaceChildren(h('div', null,
+    settingsVersionView(),
     languageView(),
     participantsView(),
     // 설명 글은 ? 버튼의 저장 장소 알아보기 칸으로 옮기고, 저장소 줄의 버튼은 아이콘으로 했다(rawdev 2026-11-27 "이 화면 너무 글자가 많아")
@@ -9855,6 +9864,19 @@ function renderSettings() {
     storageCanAdd ? null : h('p', { class: 'meta' }, t('이 코어는 저장소를 더하지 않습니다.')),
     settings.mode === 'help' ? null : modeView,
   ));
+}
+
+/**
+ * 전체 설정의 제목 바로 아래 한 줄(rawdev 2026-12-16 "설정에 버전 보이게 해"): 이 코어의 aicommunicator 버전(/api/home 의 version). 새 버전 알림이 더
+ * 새 버전을 알렸으면(이 컴퓨터의 화면만 받는다) 그 버전도 적는다. 소스로 켠 코어는 버전을 모르므로(null) 그렇다고 적는다. version 을 주지 않는 옛
+ * 코어면 줄이 없다.
+ */
+function settingsVersionView() {
+  const version = homeData?.version;
+  if (version !== null && typeof version !== 'string') return null;
+  const latest = updateState?.package?.latest;
+  const text = version === null ? t('소스에서 실행 중') : latest ? t('AIC {version}, 새 버전 {latest} 있음', { version, latest }) : `AIC ${version}`;
+  return h('p', { class: 'meta st-version', 'data-settings-version': '' }, text);
 }
 
 // ---- 처음 화면(032 35.2절, 35.3절). 위에서 아래로 새 작업(종류 아이콘, 종류를 누르면 이름 칸)과 작업 열기(찾기 칸, 가져오기 버튼, 작업
@@ -9900,7 +9922,8 @@ function localScreen() {
 
 /**
  * 원격 화면에서 위쪽 줄의 AI 연결(이 컴퓨터에서 AI 를 붙이는 명령)과 사용 통계 버튼, 그 안내 띠를 숨긴다. /api/home 을 읽을 때마다 부른다.
- * 두 버튼의 읽기는 코어가 local_only 로 거절하므로 원격 화면은 묻지 않는다(refreshGuide, refreshStats, refreshUpdates).
+ * 두 버튼의 읽기는 코어가 local_only 로 거절하므로 원격 화면은 묻지 않는다(refreshGuide, refreshStats). 위쪽 알림 줄(refreshUpdates)은 원격 화면도
+ * 읽는다. 코어가 원격 화면에는 사이트의 소식과 글만 싣고 새 버전과 설치 명령은 싣지 않는다(rawdev 2026-12-16).
  */
 function applyLocalScreen() {
   if (localScreen()) {
@@ -9912,8 +9935,6 @@ function applyLocalScreen() {
   statsState = null;
   renderStatsButton();
   renderStatsPrompt();
-  updateState = null;
-  renderUpdates();
 }
 let homeDataKey = null;
 let homeSeq = 0;

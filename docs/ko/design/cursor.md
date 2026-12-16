@@ -246,12 +246,13 @@
      - 저장소: `GET /api/folders`, `POST /api/storages`(더하기), `/api/storages/test`, `/api/storages/databases`, `/api/storages/<이름>/` 의 `export`, `import`, `open-folder`, `dsn`, `login`, `reopen`, `remove`.
      - 작업 폴더: `/api/documents/<id>/folder`(읽기 포함)와 그 아래 `resolve`, `export-files`, `open`, `save`, `pick`, `default`.
      - 중개기: 확인 창 읽기(`GET /api/documents/<id>/relay`)와 [연결](`POST .../relay` 의 `approve`). 이미 허락한 중개기의 호출과 [끊기] 는 둔다.
-     - 이 컴퓨터의 일: `/api/start-guide`, `/api/codex-server`, `/api/stop`, `/api/updates`, `/api/usage-stats`, `/api/process`.
+     - 이 컴퓨터의 일: `/api/start-guide`, `/api/codex-server`, `/api/stop`, `/api/usage-stats`, `/api/process`.
    - **답에서 빼는 것.** 원격에게는 거절하지 않고 이 컴퓨터의 경로만 뺀다.
      - `/api/home`: `local: false`, 저장소의 `folder` 없음, `features` 의 `stop`, `openFolder`, `workFolder`, `pickFolder` 는 false. `/api/whoami` 도 `local` 을 싣는다.
      - `GET /api/storages`: 저장소의 `folder` 와 `login` 없음, `canAdd: false`.
      - `GET /api/plugins`: `canInstall: false`. 알림 목록(플러그인 창, `GET /api/plugins/advisories`, 화면을 막은 알림)에서 묻는 칸(`question` 은 false, `pending` 과 `askSerial` 은 null).
      - 시작의 결과(`/api/starts` 와 그 아래, `/api/waiting`, `/api/watch-waiting`, 작업의 `waiting`)의 `workFolder`.
+     - `GET /api/updates`: 새 버전과 설치 명령(`package` 는 null, `plugins` 는 빈 목록, `removed` 없음). 등록 사이트의 소식과 글(`site`)은 원격 화면도 받는다(rawdev 2026-12-16, [install-and-cli.md](install-and-cli.md) 7절).
      - 작업 폴더를 바꾼 알림(MCP `read_changes`, 화면의 `/changes`), 작업 폴더가 없다는 거절(`folder_missing`)의 경로와 `details`.
      - MCP: `describe_document` 의 `work_folder` 와 화면마다의 `screen_folder`, `list_documents` 의 시작의 `work_folder`, `add_instance` 의 `work_folder`, `save_output` 의 `full_path`(큰 결과물을 작업 폴더에 써도 결과물 탭에서 받으라는 줄을 싣는다), MCP 지침과 `start_work` 의 `aic watch` 명령, `start_work` 의 코어 기록 파일과 업데이트. 원격 AI 의 `start_work` 는 화면을 열지 않고, `describe_document` 와 `add_instance` 는 기본 폴더도 정하지 않는다.
    - **원격에게 두는 것.** 새 작업(시작 열기, 고르기, 취소), 작업 목록과 읽기, 플러그인 화면과 그 일(조작, 화면의 저장, 작업 파일 받기, 외부 연결, 이미 허락한 중개기의 호출), 고르기와 선택 보내기, 메모, 커서, 작업 내보내기, 플러그인 목록과 찾기, 소개, 설명서, 언어 바꾸기.

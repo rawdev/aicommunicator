@@ -207,6 +207,11 @@ export function startCoreServer(opts: {
    */
   updates?: UpdateNotice;
   /**
+   * 설치 패키지 aicommunicator 의 버전(035 14절의 currentVersion 과 같다). GET /api/home 의 version 으로 싣고 화면이 전체 설정의 제목 아래에 보인다
+   * (rawdev 2026-12-16). 소스로 켠 코어는 모르므로 빼고, 그러면 null 이다.
+   */
+  version?: string | null;
+  /**
    * 사용 보고(registry.md 6절). 사람의 화면만 GET, POST /api/usage-stats 로 읽고 켜고 끈다. 사람의 화면이 플러그인 화면을 올릴 때와 AI 앱이
    * MCP 로 부를 때 알린다. 빼면 그 주소가 없고 아무것도 모으지 않는다.
    */
@@ -1158,6 +1163,8 @@ export function startCoreServer(opts: {
       // 이 컴퓨터의 참여자인가(draft_participant_cursor.md 2.3절). false 면 화면이 이 컴퓨터의 경로, 폴더, 저장소, 플러그인 설치에 닿는 버튼과 칸을
       // 숨긴다. 숨기는 것은 보호가 아니고, 같은 요청은 코어가 local_only 로 거절한다. 작업 폴더와 폴더 열기, 코어 끄기도 원격에게는 없다고 알린다
       local,
+      // 이 코어의 aicommunicator 버전(전체 설정의 제목 아래 한 줄). 소스로 켠 코어는 null 이다. 원격 화면에도 싣는다
+      version: opts.version ?? null,
       features: {
         workExport: true,
         stop: opts.requestStop !== undefined && local,
@@ -1518,11 +1525,12 @@ export function startCoreServer(opts: {
     // 설치하는 주소는 두지 않는다. 플러그인 이름은 화면이 보이도록 붙인다. 이 컴퓨터의 등록 사이트에서 받은 플러그인에는 사이트의 그 플러그인 쪽
     // 주소(page)를, 사이트 소식(site, rawdev 2026-12-15)도 함께 준다. 소식의 이름은 다른 사람이 쓴 글이라 AI 의 start_work 에는 싣지 않는다(view 만 쓴다)
     if (url.pathname === '/api/updates' && req.method === 'GET') {
-      // 이 컴퓨터에 설치한 코어와 플러그인의 업데이트 알림이다. 업데이트는 이 컴퓨터의 사람이 하므로 원격에게는 주지 않는다(draft_participant_cursor.md 2.3절)
-      if (!localCaller(req, participant)) return localOnly(res);
       if (await isAi(participant)) return json(res, 403, { error: 'Only the person\'s screen reads update notices' });
       if (!opts.updates) return json(res, 200, { ok: true, off: true, checkedAt: null, package: null, plugins: [], site: null });
       const { errors: _errors, ...r } = await opts.updates.screen();
+      // 새 버전과 설치 명령은 이 컴퓨터에 설치한 코어와 플러그인의 것이고 업데이트는 이 컴퓨터의 사람이 하므로 원격 화면에는 싣지 않는다
+      // (draft_participant_cursor.md 2.3절). 사이트의 소식과 글은 원격 화면도 같은 줄에 보인다(rawdev 2026-12-16)
+      if (!localCaller(req, participant)) return json(res, 200, { ok: true, off: r.off, checkedAt: r.checkedAt, package: null, plugins: [], site: r.site });
       return json(res, 200, { ok: true, ...r, plugins: r.plugins.map((p) => ({ ...p, title: plugins.get(p.id)?.manifest.title ?? p.id })) });
     }
     // 사용 보고(rawdev 2026-12-03, registry.md 6절). 읽기와 켜고 끄기 모두 사람 키로만 받는다. AI 키는 403 이고, AI 에게는 켜는 도구가 없다.

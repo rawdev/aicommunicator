@@ -3,7 +3,9 @@
 // 가짜 npm(AIC_UPDATE_REGISTRY)과 가짜 등록 사이트를 이 프로세스에 켜고, 그 사이트에서 받아 설치한 플러그인(rawdev.tree)이 있는 임시 데이터
 // 폴더로 코어를 켠다(설치 패키지 0.1.0 인 것처럼 currentVersion 을 준다). 화면 위쪽에 알림 한 줄이 보이는지, 누르면 터미널 명령과 [복사] 가
 // 열리고 설치하는 버튼은 없는지, [닫기] 가 그 버전들을 localStorage 에 남겨 다시 열어도 보이지 않는지, 더 새 버전이 나오면 다시 보이는지,
-// 영어 화면과 좁은 창을 본다. 같은 줄의 사이트 소식(GET /api/home)과 사이트의 글(새소식과 공지), 플러그인 창 아래의 링크 둘도 본다. Edge 나 Chrome 이 필요하다. 다른 곳에 있으면 AIC_BROWSER 에 경로를 적는다. 포트는 AIC_PORT(기본 4491)와
+// 영어 화면과 좁은 창을 본다. 같은 줄의 사이트 소식(GET /api/home)과 사이트의 글(새소식과 공지)이 처음 읽어도 14일 안의 것이면 늘 흐르는지
+// (rawdev 2026-12-16), 빠르기가 초당 40px 쯤인지, 움직임을 줄이는 설정에서도 흐르는지, 줄의 오른쪽 끝 링크 셋, 전체 설정의 버전 줄, 플러그인 창
+// 아래의 링크 둘도 본다. Edge 나 Chrome 이 필요하다. 다른 곳에 있으면 AIC_BROWSER 에 경로를 적는다. 포트는 AIC_PORT(기본 4491)와
 // 그다음 번호(브라우저 조종)를 쓴다. 화면 사진은 AIC_SHOTS 폴더에 남긴다.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -48,14 +50,19 @@ const npmServer = http.createServer((req, res) => {
   res.writeHead(req.url === '/aicommunicator/latest' ? 200 : 404, { 'content-type': 'application/json' });
   res.end(req.url === '/aicommunicator/latest' ? JSON.stringify({ name: 'aicommunicator', version: '0.2.0' }) : '{}');
 });
-// 사이트 소식(GET /api/home, rawdev 2026-12-15). 이 브라우저가 처음 읽은 것은 본 것으로 두므로 처음에는 보이지 않는다. 사이트의 글(news, rawdev
-// 2026-12-16)도 고정된 공지가 아닌 새소식 하나라 처음에는 보이지 않는다
+const DAY = 24 * 60 * 60 * 1000;
+/** 지금에서 days 날 전의 때(ISO). 화면은 올린 지 14일 안의 것만 흐르게 하므로 때는 지금을 기준으로 정한다. */
+const ago = (days: number) => new Date(Date.now() - days * DAY).toISOString();
+// 사이트 소식(GET /api/home, rawdev 2026-12-15)과 사이트의 글(news, rawdev 2026-12-16). 처음 읽어도 14일 안의 것은 보인다(rawdev 2026-12-16).
+// Chart maker 는 30일 전이라 보이지 않는다
 const SITE_HOME = {
-  popular: [{ id: 'maker.chart', title: 'Chart maker', publishedAt: '2026-11-20T00:00:00.000Z', suspended: null }],
+  popular: [{ id: 'maker.chart', title: 'Chart maker', publishedAt: ago(30), suspended: null }],
   official: [],
-  recent: [{ id: 'rawdev.novel', title: 'Novel board', publishedAt: '2026-11-28T00:00:00.000Z', suspended: null }],
-  news: [{ id: 1, kind: 'news', title: 'News starts', publishedAt: '2026-12-16T00:00:00.000Z', pinnedUntil: null }],
+  recent: [{ id: 'rawdev.novel', title: 'Novel board', publishedAt: ago(2), suspended: null }],
+  news: [{ id: 1, kind: 'news', title: 'News starts', publishedAt: ago(1), pinnedUntil: null }],
 };
+const COMMUNITY = 'https://github.com/rawdev/aicommunicator/discussions';
+const FIRST_LINE = '새 버전이 있습니다: aicommunicator 0.2.0, 플러그인 1개. 등록 사이트의 새 플러그인: Novel board. 등록 사이트 소식: News starts';
 const siteServer = http.createServer((req, res) => {
   if (req.url === '/api/home') {
     res.writeHead(200, { 'content-type': 'application/json' });
@@ -205,11 +212,13 @@ try {
     await waitFor(() => hostEval(`document.getElementById('status').textContent !== '연결하는 중' && document.getElementById('status').textContent !== 'Connecting'`), '화면', 15000);
   };
   const lineText = () => hostEval(`document.querySelector('#updateLine [data-update="toggle"]')?.textContent ?? ''`);
+  /** 줄의 오른쪽 끝 링크들: [표시, 글, 주소, target, rel]. */
+  const linksOf = () => hostEval(`[...document.querySelectorAll('#updateLine [data-update-link]')].map((a) => [a.dataset.updateLink, a.textContent, a.href, a.target, a.rel])`);
   await open();
 
-  await step('화면 위쪽에 알림 한 줄이 보인다(설치 패키지의 새 버전과 새 플러그인 수). 플러그인 화면과 겹치지 않는다', async () => {
+  await step('화면 위쪽에 알림 한 줄이 보인다. 처음 읽어도 14일 안의 새 플러그인과 글이 함께 흐르고, 오른쪽 끝에 링크 셋이 있다', async () => {
     await waitFor(() => visible('#updateLine'), '알림 줄', 10000);
-    assert.equal(await lineText(), '새 버전이 있습니다: aicommunicator 0.2.0, 플러그인 1개');
+    assert.equal(await lineText(), '새 버전이 있습니다: aicommunicator 0.2.0, 플러그인 1개. 등록 사이트의 새 플러그인: Novel board. 등록 사이트 소식: News starts', '14일이 지난 Chart maker 는 없다');
     assert.equal(await hostEval(`document.getElementById('updateLine').getAttribute('role')`), 'note');
     assert.equal(await hostEval(`document.getElementById('storageNote').nextElementSibling.id`), 'updateLine');
     assert.equal(await hostEval(`getComputedStyle(document.getElementById('updateLine')).position`), 'static');
@@ -218,6 +227,23 @@ try {
     const height = await hostEval(`document.getElementById('updateLine').getBoundingClientRect().height`);
     assert.ok(height < 40, `닫혀 있을 때는 한 줄이다(${height}px)`);
     assert.equal(await visible('#updateLine [data-update="body"]'), false, '처음에는 명령이 접혀 있다');
+    // 읽기만 해서는 아무것도 남기지 않는다
+    assert.deepEqual(await hostEval(`['aic-site-news-closed', 'aic-site-posts-closed', 'aic-site-news-seen', 'aic-site-posts-seen'].map((k) => localStorage.getItem(k))`), [null, null, null, null]);
+    assert.equal(await hostEval(`document.querySelector('#updateLine [data-update="toggle"]').className`), 'update-toggle update-marquee', '늘 흐른다');
+    assert.deepEqual(await linksOf(), [
+      ['plugins', '플러그인 더 찾기', `${siteUrl}/`, '_blank', 'noopener noreferrer'],
+      ['community', '커뮤니티', COMMUNITY, '_blank', 'noopener noreferrer'],
+      ['news', '모든 소식', `${siteUrl}/news`, '_blank', 'noopener noreferrer'],
+    ]);
+    // 링크는 흐르는 칸 밖, [닫기] 의 오른쪽에 있고 줄의 오른쪽 끝에 붙는다
+    const place = await hostEval(`(() => {
+      const line = document.getElementById('updateLine').getBoundingClientRect();
+      const close = document.querySelector('#updateLine [data-update="close"]').getBoundingClientRect();
+      const links = document.querySelector('#updateLine [data-update="links"]').getBoundingClientRect();
+      return { inMarquee: document.querySelectorAll('#updateLine [data-update="marquee"] a').length, afterClose: links.left >= close.right - 0.5, toEnd: line.right - links.right };
+    })()`);
+    assert.equal(place.inMarquee, 0, JSON.stringify(place));
+    assert.ok(place.afterClose && place.toEnd < 20, `링크는 줄의 오른쪽 끝에 있다: ${JSON.stringify(place)}`);
     await shot('1-알림');
   });
 
@@ -231,14 +257,14 @@ try {
     assert.equal(await hostEval(`document.querySelector('#updateLine [data-update-plugin="rawdev.tree"]').textContent`), `내 트리 (rawdev.tree): ${tree.version} 에서 9.0.0 로`);
     // 이 컴퓨터의 등록 사이트에서 받은 플러그인은 사이트의 그 플러그인 쪽으로 새 창에서 간다
     assert.deepEqual(await hostEval(`(() => { const a = document.querySelector('#updateLine [data-update-page="rawdev.tree"]'); return [a.tagName, a.href, a.target, a.rel]; })()`), ['A', `${siteUrl}/plugins/rawdev.tree`, '_blank', 'noopener noreferrer']);
-    // 처음 읽은 사이트 소식은 본 것으로 두어 보이지 않는다
-    assert.equal(await hostEval(`document.querySelectorAll('#updateLine [data-site-news]').length`), 0);
-    assert.deepEqual(JSON.parse(await hostEval(`localStorage.getItem('aic-site-news-seen')`)), ['rawdev.novel', 'maker.chart']);
+    // 펼친 목록에도 14일 안의 것만 있다
+    assert.deepEqual(await hostEval(`[...document.querySelectorAll('#updateLine [data-site-news]')].map((x) => x.dataset.siteNews)`), ['rawdev.novel']);
+    assert.deepEqual(await hostEval(`[...document.querySelectorAll('#updateLine [data-site-post]')].map((x) => x.dataset.sitePost)`), ['1']);
     const text = await hostEval(`document.querySelector('#updateLine [data-update="body"]').textContent`);
     assert.match(text, /aicommunicator 0\.2\.0 이 나왔습니다\. 지금 쓰는 버전은 0\.1\.0 입니다/);
     assert.match(text, /AIC 는 알리기만 하고 아무것도 설치하지 않습니다\./);
     const buttons = await hostEval(`[...document.querySelectorAll('#updateLine button')].map((b) => b.textContent)`);
-    assert.deepEqual(buttons.filter((b: string) => b !== '복사').sort(), ['닫기', '새 버전이 있습니다: aicommunicator 0.2.0, 플러그인 1개'].sort(), `알림에는 [복사], 여닫기, [닫기] 만 있다: ${buttons.join(', ')}`);
+    assert.deepEqual(buttons.filter((b: string) => b !== '복사').sort(), ['닫기', FIRST_LINE].sort(), `알림에는 [복사], 여닫기, [닫기] 만 있다: ${buttons.join(', ')}`);
     assert.equal(buttons.filter((b: string) => b === '복사').length, 4);
     await hostClick('#updateLine [data-guide-copy="설치 명령"]');
     await waitFor(async () => (await hostEval(`document.querySelector('#updateLine [data-guide-copy="설치 명령"]').parentElement.querySelector('.guide-done')?.textContent ?? ''`)) !== '', '복사 결과');
@@ -248,14 +274,22 @@ try {
     assert.equal(await hostEval(`document.activeElement?.dataset?.update`), 'toggle', '여닫은 뒤에도 그 버튼에 포커스가 있다');
   });
 
-  await step('[닫기] 는 그 버전들을 localStorage 에 남긴다. 화면을 다시 열어도 보이지 않는다', async () => {
+  await step('[닫기] 는 그때 보인 버전, 플러그인, 글을 localStorage 에 남긴다. 줄은 링크 셋으로 남고, 화면을 다시 열어도 흐르는 글은 없다', async () => {
     await hostClick('#updateLine [data-update="close"]');
-    await waitFor(async () => !(await visible('#updateLine')), '닫힘');
+    await waitFor(async () => !(await visible('#updateLine [data-update="toggle"]')), '닫힘');
     assert.deepEqual(JSON.parse(await hostEval(`localStorage.getItem('aic-updates-closed')`)), ['aicommunicator@0.2.0', 'rawdev.tree@9.0.0']);
+    assert.deepEqual(JSON.parse(await hostEval(`localStorage.getItem('aic-site-news-closed')`)), ['rawdev.novel'], '보인 것만 남긴다');
+    assert.deepEqual(JSON.parse(await hostEval(`localStorage.getItem('aic-site-posts-closed')`)), [1]);
+    assert.equal(await visible('#updateLine'), true, '줄은 숨지 않는다');
+    assert.deepEqual((await linksOf()).map((x: string[]) => x[0]), ['plugins', 'community', 'news']);
     await open();
     // 화면이 /api/updates 를 읽을 시간을 준다
-    await sleep(1500);
-    assert.equal(await visible('#updateLine'), false);
+    await waitFor(() => visible('#updateLine [data-update="links"]'), '링크만 있는 줄', 10000);
+    await sleep(500);
+    assert.equal(await visible('#updateLine [data-update="toggle"]'), false, '다시 열어도 흐르는 글은 없다');
+    const height = await hostEval(`document.getElementById('updateLine').getBoundingClientRect().height`);
+    assert.ok(height < 40, `링크만 있는 줄도 한 줄이다(${height}px)`);
+    await shot('2b-링크만');
   });
 
   await step('더 새 버전이 나오면(update-check.json 이 바뀜) 다시 보인다', async () => {
@@ -263,28 +297,51 @@ try {
     file.npm.latest = '0.3.0';
     fs.writeFileSync(updateCheckFile(data), JSON.stringify(file));
     await open();
-    await waitFor(() => visible('#updateLine'), '다시 보이는 알림', 10000);
+    await waitFor(() => visible('#updateLine [data-update="toggle"]'), '다시 보이는 알림', 10000);
     assert.equal(await lineText(), '새 버전이 있습니다: aicommunicator 0.3.0, 플러그인 1개');
+  });
+
+  await step('전체 설정의 제목 바로 아래에 코어의 버전과 새 버전이 한 줄로 있다', async () => {
+    await hostClick('#settingsOpen');
+    await waitFor(() => visible('#settingsDialog [data-settings-version]'), '버전 줄', 10000);
+    assert.equal(await hostEval(`document.querySelector('#settingsDialog [data-settings-version]').textContent`), 'AIC 0.1.0, 새 버전 0.3.0 있음');
+    assert.equal(await hostEval(`document.getElementById('settingsBody').firstElementChild.firstElementChild.dataset.settingsVersion`), '', '설정 칸의 첫 줄이다');
+    assert.equal(await hostEval(`document.getElementById('settingsTitle').nextElementSibling.id`), 'settingsBody');
+    await shot('2c-설정버전');
+    await hostClick('#settingsClose');
+    await waitFor(async () => !(await visible('#settingsDialog')), '설정 닫힘');
   });
 
   await step('영어 화면은 영어로 보인다', async () => {
     const res = await fetch(`${U}/api/settings/language`, { method: 'POST', headers: { authorization: `Bearer ${human}`, 'content-type': 'application/json' }, body: JSON.stringify({ language: 'en' }) });
     assert.equal(res.status, 200);
     await open();
-    await waitFor(() => visible('#updateLine'), '알림 줄(영어)', 10000);
+    await waitFor(() => visible('#updateLine [data-update="toggle"]'), '알림 줄(영어)', 10000);
     assert.equal(await lineText(), 'New version available: aicommunicator 0.3.0, 1 plugin(s)');
+    assert.deepEqual((await linksOf()).map((x: string[]) => x[1]), ['Find more plugins', 'Community', 'All news']);
     await hostClick('#updateLine [data-update="toggle"]');
     const text = await hostEval(`document.querySelector('#updateLine [data-update="body"]').textContent`);
     assert.match(text, /aicommunicator 0\.3\.0 is out\. You are using 0\.1\.0\./);
     assert.equal(await hostEval(`document.querySelector('#updateLine [data-update-plugin="rawdev.tree"]').textContent`), `내 트리 (rawdev.tree): ${tree.version} to 9.0.0`);
     assert.equal(await hostEval(`document.getElementById('updateLine').getAttribute('aria-label')`), 'New version notice');
+    await hostClick('#settingsOpen');
+    await waitFor(() => visible('#settingsDialog [data-settings-version]'), '버전 줄(영어)', 10000);
+    assert.equal(await hostEval(`document.querySelector('#settingsDialog [data-settings-version]').textContent`), 'AIC 0.1.0, new version 0.3.0 available');
+    await hostClick('#settingsClose');
     await shot('3-영어');
   });
 
-  await step('좁은 창(375px)에서도 가로로 넘치지 않는다', async () => {
+  await step('좁은 창(375px)에서도 가로로 넘치지 않는다. 흐르는 글이 한 줄을 다 쓰고 [닫기] 와 링크는 다음 줄이다', async () => {
     await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 800, deviceScaleFactor: 1, mobile: true });
     await open();
-    await waitFor(() => visible('#updateLine'), '알림 줄(좁은 창)', 10000);
+    await waitFor(() => visible('#updateLine [data-update="toggle"]'), '알림 줄(좁은 창)', 10000);
+    const rows = await hostEval(`(() => {
+      const t = document.querySelector('#updateLine [data-update="toggle"]').getBoundingClientRect();
+      const c = document.querySelector('#updateLine [data-update="close"]').getBoundingClientRect();
+      const l = document.querySelector('#updateLine [data-update="links"]').getBoundingClientRect();
+      return { closeBelow: c.top >= t.bottom - 0.5, linksBelow: l.top >= t.bottom - 0.5, linksRight: l.right, width: innerWidth };
+    })()`);
+    assert.ok(rows.closeBelow && rows.linksBelow && rows.linksRight <= rows.width + 0.5, JSON.stringify(rows));
     await hostClick('#updateLine [data-update="toggle"]');
     await waitFor(() => visible('#updateLine [data-update="body"]'), '명령(좁은 창)');
     const over = await hostEval(`(() => { const r = document.getElementById('updateLine').getBoundingClientRect(); return { right: r.right, width: innerWidth, scroll: document.documentElement.scrollWidth }; })()`);
@@ -292,23 +349,19 @@ try {
     await shot('4-좁은창');
   });
 
-  await step('사이트에 새 플러그인이 생기면 같은 줄에 알리고, 펼치면 이름이 글로만 들어간 새 창 링크다. [닫기] 가 id 를 남긴다', async () => {
+  await step('사이트에 새 플러그인이 생기면 같은 줄에 흐르고, 펼치면 이름이 글로만 들어간 새 창 링크다. [닫기] 가 id 를 남긴다', async () => {
     await send('Emulation.setDeviceMetricsOverride', { width: 1300, height: 900, deviceScaleFactor: 1, mobile: false });
     // 코어가 하루 한 번 읽어 둔 소식에 새 항목이 생긴 것처럼 파일을 바꾼다. 이름에는 태그처럼 보이는 글을 넣는다
     const evil = '<img src=x onerror="window.__evil=1">New maker';
     const file = JSON.parse(fs.readFileSync(updateCheckFile(data), 'utf8'));
     assert.deepEqual(file.news.items.map((x: { id: string }) => x.id), ['rawdev.novel', 'maker.chart'], '켠 코어가 소식을 읽어 두었다');
-    file.news.items.unshift({ id: 'maker.new', title: evil, publishedAt: '2026-12-15T00:00:00.000Z' });
+    file.news.items.unshift({ id: 'maker.new', title: evil, publishedAt: ago(0.1) });
     fs.writeFileSync(updateCheckFile(data), JSON.stringify(file));
     await open();
     await waitFor(async () => (await lineText()).includes('plugin site'), '소식이 붙은 알림 줄', 10000);
-    assert.equal(await lineText(), `New version available: aicommunicator 0.3.0, 1 plugin(s). New on the plugin site: ${evil}`, '수가 아니라 이름을 적는다');
-    assert.equal(await hostEval(`document.querySelector('#updateLine [data-update="toggle"]').children.length`), 0, '줄의 이름은 글로만 들어간다');
-    // 공지가 없는 줄은 흐르지 않고 긴 글은 줄임표로 끝난다
-    assert.equal(await hostEval(`getComputedStyle(document.querySelector('#updateLine [data-update="toggle"]')).textOverflow`), 'ellipsis');
-    // 공지가 없으면 흐르지 않는다
-    assert.equal(await hostEval(`document.querySelector('#updateLine [data-update="marquee"]')`), null, '공지가 없으면 흐르는 칸이 없다');
-    assert.equal(await hostEval(`getComputedStyle(document.querySelector('#updateLine [data-update="toggle"]')).animationName`), 'none');
+    assert.equal(await lineText(), `New version available: aicommunicator 0.3.0, 1 plugin(s). New on the plugin site: ${evil}`, '닫은 Novel board 는 빼고 새 것만 적는다');
+    assert.equal(await hostEval(`document.querySelector('#updateLine [data-update="marquee"]').children.length`), 0, '줄의 이름은 글로만 들어간다');
+    assert.equal(await hostEval(`document.querySelector('#updateLine [data-update="toggle"]').children.length`), 1, '버튼 안에는 흐르는 칸 하나뿐이다');
     const height = await hostEval(`document.getElementById('updateLine').getBoundingClientRect().height`);
     assert.ok(height < 40, `닫혀 있을 때는 한 줄이다(${height}px)`);
     await hostClick('#updateLine [data-update="toggle"]');
@@ -320,59 +373,76 @@ try {
     assert.deepEqual(await hostEval(`(() => { const a = document.querySelector('#updateLine [data-site-home]'); return [a.href, a.target, a.textContent]; })()`), [`${siteUrl}/`, '_blank', 'Find more plugins']);
     await shot('5-사이트소식');
     await hostClick('#updateLine [data-update="close"]');
-    await waitFor(async () => !(await visible('#updateLine')), '닫힘');
-    assert.deepEqual(JSON.parse(await hostEval(`localStorage.getItem('aic-site-news-seen')`)).sort(), ['maker.chart', 'maker.new', 'rawdev.novel']);
+    await waitFor(async () => !(await visible('#updateLine [data-update="toggle"]')), '닫힘');
+    assert.deepEqual(JSON.parse(await hostEval(`localStorage.getItem('aic-site-news-closed')`)), ['rawdev.novel', 'maker.new']);
     await open();
-    await sleep(1500);
-    assert.equal(await visible('#updateLine'), false, '다시 열어도 보이지 않는다');
+    await waitFor(() => visible('#updateLine [data-update="links"]'), '링크만 있는 줄', 10000);
+    await sleep(500);
+    assert.equal(await visible('#updateLine [data-update="toggle"]'), false, '다시 열어도 흐르는 글은 없다');
   });
 
-  await step('사이트에 새 글(새소식과 공지)이 생기면 같은 줄에 알리고, 펼치면 제목이 글로만 들어간 새 창 링크와 모든 소식 링크다. [닫기] 가 글 번호를 남긴다', async () => {
-    assert.deepEqual(JSON.parse(await hostEval(`localStorage.getItem('aic-site-posts-seen')`)), [1], '처음 읽은 새소식은 본 것으로 두었다');
-    // 코어가 하루 한 번 읽어 둔 글에 새 글 둘이 생긴 것처럼 파일을 바꾼다. 공지의 제목에는 태그처럼 보이는 글을 넣는다
-    const evil = '<img src=x onerror="window.__evilPost=1">Security notice';
+  await step('14일이 지난 새 플러그인과 글, 고정이 끝난 공지는 흐르지 않는다', async () => {
     const file = JSON.parse(fs.readFileSync(updateCheckFile(data), 'utf8'));
-    assert.deepEqual(file.posts.items.map((x: { id: number }) => x.id), [1], '켠 코어가 글을 읽어 두었다');
+    file.news.items.unshift({ id: 'maker.stale', title: 'Stale plugin', publishedAt: ago(15) });
     file.posts.items.unshift(
-      { id: 3, kind: 'notice', title: evil, publishedAt: '2026-12-16T01:00:00.000Z', pinnedUntil: '2099-01-01T00:00:00.000Z' },
-      { id: 2, kind: 'news', title: 'AIC 1.20 is out', publishedAt: '2026-12-16T00:30:00.000Z', pinnedUntil: null },
+      { id: 5, kind: 'news', title: 'Stale news', publishedAt: ago(15), pinnedUntil: null },
+      { id: 4, kind: 'notice', title: 'Old pinned notice', publishedAt: ago(40), pinnedUntil: ago(1) },
     );
     fs.writeFileSync(updateCheckFile(data), JSON.stringify(file));
     await open();
-    await waitFor(async () => (await lineText()).includes('AIC 1.20'), '글이 붙은 알림 줄', 10000);
-    assert.equal(await lineText(), `Plugin site news: [Notice] ${evil} | AIC 1.20 is out`, '수가 아니라 제목들을 공지 먼저 잇는다');
-    // 공지가 있으면 줄의 글이 흐른다. 줄의 너비 안에서만 흐르고 줄 높이는 그대로이고 [닫기] 는 제자리에서 눌린다.
-    // 이 컴퓨터가 움직임을 줄이는 설정이면 브라우저도 따르므로, 움직임을 줄이지 않는 설정을 먼저 흉내 내고 다시 그린다
+    await waitFor(() => visible('#updateLine [data-update="links"]'), '링크만 있는 줄', 10000);
+    await sleep(800);
+    assert.equal(await visible('#updateLine [data-update="toggle"]'), false, `흐르는 글이 없다: ${await lineText()}`);
+  });
+
+  await step('사이트에 새 글(새소식과 공지)이 생기면 같은 줄에 흐른다. 초당 40px 쯤이고, 움직임을 줄이는 설정에서도 흐른다. 펼치면 새 창 링크와 모든 소식 링크다', async () => {
+    // 코어가 하루 한 번 읽어 둔 글에 새 글 둘이 생긴 것처럼 파일을 바꾼다. 공지의 제목에는 태그처럼 보이는 글을 넣는다
+    const evil = '<img src=x onerror="window.__evilPost=1">Security notice';
+    const file = JSON.parse(fs.readFileSync(updateCheckFile(data), 'utf8'));
+    file.posts.items.unshift(
+      { id: 3, kind: 'notice', title: evil, publishedAt: ago(30), pinnedUntil: '2099-01-01T00:00:00.000Z' },
+      { id: 2, kind: 'news', title: 'AIC 1.20 is out', publishedAt: ago(0.1), pinnedUntil: null },
+    );
+    fs.writeFileSync(updateCheckFile(data), JSON.stringify(file));
+    // 움직임을 줄이지 않는 설정에서 먼저 본다
     await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
     await open();
-    await waitFor(async () => (await lineText()).includes('AIC 1.20'), '글이 붙은 알림 줄(다시 열기)', 10000);
-    const flow = await hostEval(`(() => {
-      const b = document.querySelector('#updateLine [data-update="toggle"]');
-      const t = document.querySelector('#updateLine [data-update="marquee"]');
-      const c = document.querySelector('#updateLine [data-update="close"]').getBoundingClientRect();
-      const top = document.elementFromPoint(c.left + c.width / 2, c.top + c.height / 2);
-      return {
-        cls: b.className, name: getComputedStyle(t).animationName, state: getComputedStyle(t).animationPlayState, overflow: getComputedStyle(b).overflow,
-        duration: t.style.getPropertyValue('--update-marquee-duration'), delay: t.style.getPropertyValue('--update-marquee-delay'),
-        within: b.getBoundingClientRect().right <= c.left + 0.5, closeOnTop: top?.dataset?.update === 'close',
-        height: document.getElementById('updateLine').getBoundingClientRect().height, hidden: document.querySelectorAll('#updateLine [aria-hidden]').length,
-        speed: t.offsetWidth / parseFloat(t.style.getPropertyValue('--update-marquee-duration')),
-      };
-    })()`);
+    await waitFor(async () => (await lineText()).includes('AIC 1.20'), '글이 붙은 알림 줄', 10000);
+    assert.equal(await lineText(), `Plugin site news: [Notice] ${evil} | AIC 1.20 is out`, '고정된 공지는 오래되어도 보이고, 공지를 앞에 둔다');
+    const flowOf = () =>
+      hostEval(`(() => {
+        const b = document.querySelector('#updateLine [data-update="toggle"]');
+        const t = document.querySelector('#updateLine [data-update="marquee"]');
+        const c = document.querySelector('#updateLine [data-update="close"]').getBoundingClientRect();
+        const top = document.elementFromPoint(c.left + c.width / 2, c.top + c.height / 2);
+        return {
+          cls: b.className, name: getComputedStyle(t).animationName, state: getComputedStyle(t).animationPlayState, overflow: getComputedStyle(b).overflow,
+          duration: t.style.getPropertyValue('--update-marquee-duration'), delay: t.style.getPropertyValue('--update-marquee-delay'),
+          within: b.getBoundingClientRect().right <= c.left + 0.5, closeOnTop: top?.dataset?.update === 'close',
+          height: document.getElementById('updateLine').getBoundingClientRect().height, hidden: document.querySelectorAll('#updateLine [aria-hidden]').length,
+          speed: t.offsetWidth / parseFloat(t.style.getPropertyValue('--update-marquee-duration')),
+        };
+      })()`);
+    const moves = async (what: string) => {
+      const x1 = await hostEval(`document.querySelector('#updateLine [data-update="marquee"]').getBoundingClientRect().left`);
+      await sleep(500);
+      const x2 = await hostEval(`document.querySelector('#updateLine [data-update="marquee"]').getBoundingClientRect().left`);
+      assert.ok(x2 < x1 - 5, `${what}: 왼쪽으로 흐른다(${x1} 에서 ${x2})`);
+      return x1 - x2;
+    };
+    const flow = await flowOf();
     assert.equal(flow.cls, 'update-toggle update-marquee', JSON.stringify(flow));
     assert.equal(flow.name, 'update-marquee', JSON.stringify(flow));
     assert.equal(flow.overflow, 'hidden', JSON.stringify(flow));
     assert.match(flow.duration, /^\d+(\.\d+)?s$/, JSON.stringify(flow));
     assert.match(flow.delay, /^-\d+(\.\d+)?s$/, '처음에는 글이 왼쪽 끝에서 시작한다');
-    assert.ok(flow.speed > 60 && flow.speed < 80, `초당 70px 쯤이다(${flow.speed})`);
+    assert.ok(flow.speed >= 35 && flow.speed <= 45, `초당 40px 쯤이다(${flow.speed})`);
     assert.ok(flow.within && flow.closeOnTop, `흐르는 글이 [닫기] 를 덮지 않는다: ${JSON.stringify(flow)}`);
     assert.ok(flow.height < 40, `흘러도 한 줄이다(${flow.height}px)`);
     assert.equal(flow.hidden, 0, '글을 겹쳐 넣지 않는다');
-    // 실제로 움직인다
-    const x1 = await hostEval(`document.querySelector('#updateLine [data-update="marquee"]').getBoundingClientRect().left`);
-    await sleep(400);
-    const x2 = await hostEval(`document.querySelector('#updateLine [data-update="marquee"]').getBoundingClientRect().left`);
-    assert.ok(x2 < x1 - 5, `왼쪽으로 흐른다(${x1} 에서 ${x2})`);
+    // 실제로 움직이고, 0.5초에 40px 쯤(초당 40px) 지난다
+    const moved = await moves('움직임을 줄이지 않는 설정');
+    assert.ok(moved > 10 && moved < 35, `0.5초에 ${moved}px 지났다`);
     await shot('5b-공지흐름');
     // 마우스를 올리면 멈춘다
     const mid = await hostEval(`(() => { const r = document.querySelector('#updateLine [data-update="toggle"]').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
@@ -384,10 +454,17 @@ try {
     await hostEval(`document.querySelector('#updateLine [data-update="close"]').focus()`);
     assert.equal(await hostEval(`getComputedStyle(document.querySelector('#updateLine [data-update="marquee"]')).animationPlayState`), 'paused', '포커스가 있으면 멈춘다');
     await hostEval(`document.activeElement.blur()`);
-    // 움직임을 줄이는 설정이면 흐르지 않고 보통 글처럼 보인다(길면 줄임표)
+    // 움직임을 줄이는 설정이어도 흐른다(rawdev 2026-12-16 의 결정). 처음부터 그 설정으로 연 화면도 본다
     await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
-    const still = await hostEval(`(() => { const t = document.querySelector('#updateLine [data-update="marquee"]'); const b = t.parentElement; return { name: getComputedStyle(t).animationName, display: getComputedStyle(t).display, left: t.getBoundingClientRect().left - b.getBoundingClientRect().left, ellipsis: getComputedStyle(b).textOverflow }; })()`);
-    assert.deepEqual(still, { name: 'none', display: 'inline', left: 0, ellipsis: 'ellipsis' }, JSON.stringify(still));
+    assert.equal(await hostEval(`matchMedia('(prefers-reduced-motion: reduce)').matches`), true, '움직임을 줄이는 설정을 흉내 냈다');
+    assert.equal((await flowOf()).name, 'update-marquee');
+    await moves('움직임을 줄이는 설정');
+    await open();
+    await waitFor(async () => (await lineText()).includes('AIC 1.20'), '글이 붙은 알림 줄(움직임 줄임)', 10000);
+    const reduced = await flowOf();
+    assert.equal(reduced.name, 'update-marquee', JSON.stringify(reduced));
+    assert.ok(reduced.speed >= 35 && reduced.speed <= 45, `초당 40px 쯤이다(${reduced.speed})`);
+    await moves('움직임을 줄이는 설정으로 연 화면');
     await shot('5c-움직임줄임');
     await send('Emulation.setEmulatedMedia', { features: [] });
     await hostClick('#updateLine [data-update="toggle"]');
@@ -396,16 +473,18 @@ try {
     assert.deepEqual(link, { tag: 'A', href: `${siteUrl}/news/3`, target: '_blank', rel: 'noopener noreferrer', text: evil, kids: 0 });
     assert.equal(await hostEval(`document.querySelector('#updateLine [data-site-post="3"] .update-notice-mark')?.textContent ?? null`), 'Notice', '공지에는 공지 표시가 있다');
     assert.equal(await hostEval(`document.querySelector('#updateLine [data-site-post="2"] .update-notice-mark')`), null, '새소식에는 공지 표시가 없다');
+    assert.equal(await hostEval(`document.querySelectorAll('#updateLine [data-site-post]').length`), 2, '14일이 지난 글과 고정이 끝난 공지는 목록에도 없다');
     assert.equal(await hostEval(`document.querySelectorAll('#updateLine img').length`), 0);
     assert.equal(await hostEval(`window.__evilPost ?? null`), null);
     assert.deepEqual(await hostEval(`(() => { const a = document.querySelector('#updateLine [data-site-news-page]'); return [a.href, a.target, a.rel, a.textContent]; })()`), [`${siteUrl}/news`, '_blank', 'noopener noreferrer', 'All news']);
-    await shot('5b-사이트글');
+    await shot('5d-사이트글');
     await hostClick('#updateLine [data-update="close"]');
-    await waitFor(async () => !(await visible('#updateLine')), '닫힘');
-    assert.deepEqual(JSON.parse(await hostEval(`localStorage.getItem('aic-site-posts-seen')`)).sort(), [1, 2, 3]);
+    await waitFor(async () => !(await visible('#updateLine [data-update="toggle"]')), '닫힘');
+    assert.deepEqual(JSON.parse(await hostEval(`localStorage.getItem('aic-site-posts-closed')`)), [1, 3, 2]);
     await open();
-    await sleep(1500);
-    assert.equal(await visible('#updateLine'), false, '다시 열어도 보이지 않는다');
+    await waitFor(() => visible('#updateLine [data-update="links"]'), '링크만 있는 줄', 10000);
+    await sleep(500);
+    assert.equal(await visible('#updateLine [data-update="toggle"]'), false, '다시 열어도 흐르는 글은 없다');
   });
 
   await step('플러그인 창의 목록 아래에 플러그인 더 찾기와 커뮤니티 링크가 있다', async () => {

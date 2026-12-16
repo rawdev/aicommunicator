@@ -18,6 +18,7 @@ import { WorkFolders } from '../../packages/core/src/files/folder.ts';
 import { startCoreServer, type CoreServer } from '../../packages/core/src/host/server.ts';
 import type { PluginAdvisories } from '../../packages/core/src/registry/advisories.ts';
 import type { PluginManager } from '../../packages/core/src/registry/manager.ts';
+import type { UpdateNotice } from '../../packages/core/src/registry/updates.ts';
 import { stopPngRenderer } from '../../packages/core/src/render/png.ts';
 import { runner } from '../conformance/helpers.ts';
 import { fileFixture } from '../fixtures/file-fixture.ts';
@@ -79,6 +80,31 @@ const ADVISORY = {
   blocked: false,
   kept: null,
 };
+/** 사람의 화면이 GET /api/updates 로 받는 사이트 소식(updates.ts 의 SiteNews 모양). */
+const SITE_NEWS = {
+  checkedAt: '2026-12-16T00:00:00.000Z',
+  home: 'https://registry.test/',
+  items: [{ id: 'maker.map', title: 'Map', url: 'https://registry.test/plugins/maker.map', publishedAt: '2026-12-15T00:00:00.000Z' }],
+  newsPage: 'https://registry.test/news',
+  posts: [{ id: 3, kind: 'notice', title: 'Planned downtime', url: 'https://registry.test/news/3', pinned: true, publishedAt: '2026-12-15T00:00:00.000Z' }],
+};
+/**
+ * 새 버전 알림의 가짜. 화면(screen)에는 새 버전, 등록 사이트 밖에서 받은 플러그인의 내림, 사이트 소식을 모두 주고, AI 의 start_work(view)에는 확인을
+ * 끈 결과를 준다(start_work 의 다른 칸을 보는 시험에 닿지 않게).
+ */
+const updates = {
+  view: async () => ({ off: true, checkedAt: null, package: null, plugins: [], errors: [] }),
+  screen: async () => ({
+    off: false,
+    checkedAt: '2026-12-16T00:00:00.000Z',
+    package: { current: '1.0.0', latest: '1.1.0' },
+    plugins: [{ id: 'rawdev.tree', current: '1.0.0', latest: '1.2.0', page: 'https://registry.test/plugins/rawdev.tree' }],
+    removed: [{ id: 'acme.tool', version: '1.0.0', reason: '시험의 내림', place: 'C:/aic-local-only/index.json', kind: 'index' }],
+    errors: ['시험의 실패 까닭'],
+    site: SITE_NEWS,
+  }),
+} as unknown as UpdateNotice;
+
 /** 등록 사이트의 알림의 가짜. 늘 위의 알림 하나를 주고, [계속 쓰기] 는 받은 것을 그대로 돌려준다. */
 const advisories = {
   registry: 'https://registry.test',
@@ -117,6 +143,8 @@ before(async () => {
     watchCommand: WATCH,
     pluginManager: manager,
     advisories,
+    updates,
+    version: '1.24.0',
     openFolder: (folder) => (opened.push(folder), true),
     pickFolder: async () => outside,
   });
@@ -214,7 +242,6 @@ test('HTTP: 이 컴퓨터의 경로, 폴더, 저장소, 설치한 코드에 닿�
     ['GET', '/api/start-guide'],
     ['POST', '/api/codex-server', {}],
     ['POST', '/api/stop', {}],
-    ['GET', '/api/updates'],
     ['GET', '/api/usage-stats'],
     ['GET', '/api/process'],
     ['GET', `/api/documents/${doc}/folder`],
@@ -242,6 +269,30 @@ test('HTTP: 이 컴퓨터의 경로, 폴더, 저장소, 설치한 코드에 닿�
   assert.ok(isLocalOnly(await api(`/api/documents/${doc}/folder`, undefined, remoteAiKey)));
   // 실제로 막았다: 원격의 요청으로 열린 폴더와 정한 폴더가 없다
   assert.equal((await api(`/api/documents/${doc}/folder`)).body.folder, project, '정한 폴더는 이 컴퓨터의 사람이 정한 그것이다');
+});
+
+test('HTTP: GET /api/updates 는 원격 사람의 화면에 사이트의 소식과 글만 주고 새 버전과 내림은 주지 않는다. AI 키는 어디서든 403 이다(rawdev 2026-12-16)', async () => {
+  const local = await api('/api/updates');
+  assert.equal(local.status, 200);
+  assert.deepEqual(local.body.package, { current: '1.0.0', latest: '1.1.0' }, '이 컴퓨터의 사람은 새 버전을 받는다');
+  assert.deepEqual(local.body.plugins.map((p: { id: string }) => p.id), ['rawdev.tree']);
+  assert.equal(local.body.removed.length, 1);
+  assert.deepEqual(local.body.site, SITE_NEWS);
+  assert.equal('errors' in local.body, false, '실패 까닭은 화면에 주지 않는다');
+
+  const remote = await api('/api/updates', undefined, remoteHumanKey);
+  assert.equal(remote.status, 200, JSON.stringify(remote.body));
+  assert.deepEqual(remote.body, { ok: true, off: false, checkedAt: '2026-12-16T00:00:00.000Z', package: null, plugins: [], site: SITE_NEWS }, '원격 화면에는 사이트 소식만 싣는다');
+  for (const bad of ['rawdev.tree', 'acme.tool', 'aic-local-only', '시험의 실패 까닭']) assert.ok(!JSON.stringify(remote.body).includes(bad), `원격 화면에 ${bad} 가 없다`);
+  for (const key of [aiKey, remoteAiKey]) {
+    const ai = await api('/api/updates', undefined, key);
+    assert.equal(ai.status, 403, `AI 키는 읽지 못한다: ${JSON.stringify(ai.body)}`);
+  }
+  if (own192) {
+    // 내부망 주소로 붙은 human-1 도 원격이다
+    const lan = await api('/api/updates', undefined, humanKey, `http://${own192}:${server.port}`);
+    assert.deepEqual([lan.status, lan.body.package, lan.body.plugins], [200, null, []]);
+  }
 });
 
 test('MCP: 원격 AI 의 add_file, set_work_folder, save_output 의 폴더 쓰기(to_folder, output)는 local_only 다. 그냥 save_output 은 되고 full_path 가 없다. 이 컴퓨터의 AI 는 모두 된다', async () => {
@@ -351,6 +402,7 @@ test('원격에게 두는 것: 처음 화면과 저장소 목록(폴더 없이),
   assert.deepEqual([home.body.features.workFolder, home.body.features.openFolder, home.body.features.pickFolder, home.body.features.stop], [false, false, false, false]);
   assert.equal(home.body.storages.some((s: Record<string, unknown>) => 'folder' in s), false);
   assert.equal(mentions(JSON.stringify(home.body), dataDir), false);
+  assert.equal(home.body.version, '1.24.0', '코어의 버전은 원격 화면에도 싣는다(전체 설정의 버전 줄, rawdev 2026-12-16)');
   const mine = await api('/api/home');
   assert.equal(mine.body.local, true);
   assert.deepEqual([mine.body.features.workFolder, mine.body.features.openFolder, mine.body.features.pickFolder], [true, true, true]);
@@ -531,7 +583,7 @@ test('화면: 코어가 local_only 로 거절하면 고른 언어의 까닭을 �
   }
 });
 
-test('화면: 원격 화면이면 위쪽 줄의 AI 연결과 사용 통계 버튼, 업데이트 알림을 숨기고 묻지 않는다. 이 컴퓨터의 화면이나 아직 모르면 그대로다', () => {
+test('화면: 원격 화면이면 위쪽 줄의 AI 연결과 사용 통계 버튼을 숨기고 묻지 않는다. 위쪽 알림 줄은 원격 화면도 읽는다. 이 컴퓨터의 화면이나 아직 모르면 그대로다', () => {
   const drawn: string[] = [];
   const env = vm.createContext({
     homeData: null as unknown,
@@ -541,10 +593,10 @@ test('화면: 원격 화면이면 위쪽 줄의 AI 연결과 사용 통계 버�
       (env as unknown as { guidePanel: { hidden: boolean } }).guidePanel.hidden = true;
     },
     statsState: { on: false },
-    updateState: { package: null, plugins: [] },
+    updateState: { package: null, plugins: [], site: { home: 'https://registry.test/' } },
     renderStatsButton: () => drawn.push(`stats:${(env as unknown as { statsState: unknown }).statsState === null ? 'none' : 'shown'}`),
     renderStatsPrompt: () => {},
-    renderUpdates: () => drawn.push(`updates:${(env as unknown as { updateState: unknown }).updateState === null ? 'none' : 'shown'}`),
+    renderUpdates: () => drawn.push('updates'),
   });
   vm.runInContext(LOCAL_SCREEN, env);
   const e = env as unknown as { homeData: unknown; guideOpenEl: { hidden: boolean }; guidePanel: { hidden: boolean }; statsState: unknown; updateState: unknown };
@@ -556,13 +608,15 @@ test('화면: 원격 화면이면 위쪽 줄의 AI 연결과 사용 통계 버�
   e.homeData = { local: false };
   assert.equal(vm.runInContext('localScreen()', env), false);
   vm.runInContext('applyLocalScreen()', env);
-  assert.deepEqual([e.guideOpenEl.hidden, e.guidePanel.hidden, e.statsState, e.updateState], [true, true, null, null]);
-  assert.deepEqual(drawn, ['stats:none', 'updates:none']);
-  // 읽기 함수는 원격 화면이면 코어에 묻지 않는다
-  for (const name of ['refreshGuide', 'refreshStats', 'refreshUpdates']) {
+  assert.deepEqual([e.guideOpenEl.hidden, e.guidePanel.hidden, e.statsState], [true, true, null]);
+  assert.notEqual(e.updateState, null, '알림 줄의 소식은 지우지 않는다(코어가 원격 화면에는 사이트 소식만 준다)');
+  assert.deepEqual(drawn, ['stats:none']);
+  // AI 연결과 사용 통계의 읽기 함수는 원격 화면이면 코어에 묻지 않는다. 알림 줄은 묻는다
+  for (const name of ['refreshGuide', 'refreshStats']) {
     const body = slice(`async function ${name}() {`, '\n}\n');
     assert.match(body, /^async function \w+\(\) \{\n  if \(!localScreen\(\)\) return;/, name);
   }
+  assert.doesNotMatch(slice('async function refreshUpdates() {', '\n}\n'), /localScreen\(\)/, 'refreshUpdates');
 });
 
 test('화면: 원격 화면의 전체 설정에는 저장소와 참여자 칸이 없고 언어와 안내만 있다. 처음 화면의 저장 위치와 사본 저장, 가져오기도 없다', () => {
@@ -574,6 +628,7 @@ test('화면: 원격 화면의 전체 설정에는 저장소와 참여자 칸이
     iconButton: (_icon: string, label: string, _on: () => void, extra: Record<string, unknown> = {}) => fakeH('button', extra, label),
     lineIcon: () => null,
     homeData: null as unknown,
+    updateState: null,
     settings: { mode: null, row: {} },
     settingsBody,
     languageView: () => fakeH('section', { 'data-language': '' }, '언어'),
@@ -612,6 +667,49 @@ test('화면: 원격 화면의 전체 설정에는 저장소와 참여자 칸이
   // 처음 화면의 가져오기 버튼과 끌어다 놓기
   assert.match(slice('function workListView() {', '\n/** 원래 작업의 보관 작업을'), /localScreen\(\)\n\s+\? iconButton\('import'/);
   assert.match(slice('function dropImport(file) {', '\n}\n'), /!localScreen\(\)\) return;/);
+});
+
+test('화면: 전체 설정의 제목 바로 아래에 코어의 버전 한 줄이 있다. 새 버전이 있으면 함께 적고, 소스로 켠 코어면 그렇다고 적는다. 원격 화면에도 있다(rawdev 2026-12-16)', () => {
+  for (const language of ['ko', 'en'] as const) {
+    const settingsBody = { children: [] as unknown[], replaceChildren(...c: unknown[]) { this.children = c; } };
+    const base = language === 'ko' ? koreanHost() : { ...hostLang('en'), lang: 'en' };
+    const env = vm.createContext({
+      ...base,
+      h: fakeH,
+      button: fakeButton,
+      iconButton: (_icon: string, label: string, _on: () => void, extra: Record<string, unknown> = {}) => fakeH('button', extra, label),
+      lineIcon: () => null,
+      homeData: null as unknown,
+      updateState: null as unknown,
+      settings: { mode: null, row: {} },
+      settingsBody,
+      languageView: () => fakeH('section', { 'data-language': '' }, '언어'),
+      participantsView: () => null,
+      storageList: [],
+      storageRowView: () => null,
+      storageCanAdd: false,
+    });
+    vm.runInContext([LOCAL_SCREEN, slice('function renderSettings() {', '\n// ---- 처음 화면(032 35.2절')].join('\n'), env);
+    const e = env as unknown as { homeData: unknown; updateState: unknown };
+    /** 그린 전체 설정의 첫 줄(버전 줄이면 그 글). */
+    const first = () => {
+      vm.runInContext('renderSettings()', env);
+      const top = (settingsBody.children[0] as FakeNode).children[0] as FakeNode;
+      return top.props['data-settings-version'] !== undefined ? textOf(top) : null;
+    };
+    const ko = language === 'ko';
+    e.homeData = { local: true, version: '1.24.0' };
+    assert.equal(first(), 'AIC 1.24.0', '설치 패키지의 버전');
+    e.updateState = { package: { current: '1.24.0', latest: '1.25.0' }, plugins: [], site: null };
+    assert.equal(first(), ko ? 'AIC 1.24.0, 새 버전 1.25.0 있음' : 'AIC 1.24.0, new version 1.25.0 available', '새 버전이 있으면 함께 적는다');
+    e.updateState = { package: null, plugins: [], site: null };
+    e.homeData = { local: true, version: null };
+    assert.equal(first(), ko ? '소스에서 실행 중' : 'Running from source', '소스로 켠 코어');
+    e.homeData = { local: false, version: '1.24.0' };
+    assert.equal(first(), 'AIC 1.24.0', '원격 화면에도 있다');
+    e.homeData = { local: true, legacy: true };
+    assert.equal(first(), null, 'version 을 주지 않는 옛 코어면 줄이 없다');
+  }
 });
 
 test('화면: 원격 화면의 플러그인 창은 목록과 찾기만 보이고 [설치] 와 상태 id 안내가 없다', () => {

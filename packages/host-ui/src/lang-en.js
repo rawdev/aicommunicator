@@ -1260,8 +1260,8 @@ globalThis.AIC_LANG_EN = {
   '자세히 보기': 'Show details',
   '새 플러그인 보기': 'Show the new plugins',
   '이 알림을 다시 보이지 않습니다': 'Do not show this notice again',
-  '등록 사이트에 최근 올라왔거나 많이 받는 플러그인입니다. 이름을 누르면 사이트의 그 플러그인 쪽이 새 창으로 열립니다.':
-    'These plugins were published recently or are downloaded often on the plugin site. Click a name to open its page on the site in a new window.',
+  '등록 사이트에 14일 안에 올라온 플러그인입니다. 이름을 누르면 사이트의 그 플러그인 쪽이 새 창으로 열립니다.':
+    'These plugins were published on the plugin site in the last 14 days. Click a name to open its page on the site in a new window.',
   'AIC 는 하루 한 번 등록 사이트의 처음 화면 목록을 읽습니다. 아무 값도 보내지 않고, AIC_NO_UPDATE_CHECK=1 로 끕니다.':
     'AIC reads the list on the plugin site home once a day. It sends nothing. Set AIC_NO_UPDATE_CHECK=1 to turn it off.',
   // 같은 줄의 사이트 글(새소식과 공지, rawdev 2026-12-16). 같은 GET /api/home 에서 코어가 고른다
@@ -1273,9 +1273,12 @@ globalThis.AIC_LANG_EN = {
     'News and notices posted on the plugin site. Click a title to open the post on the site in a new window.',
   '공지': 'Notice',
   '모든 소식': 'All news',
-  // 플러그인 목록 아래의 작은 링크 둘
+  // 플러그인 목록 아래의 작은 링크 둘. 위쪽 알림 줄의 오른쪽 끝에도 같은 링크와 모든 소식이 있다
   '플러그인 더 찾기': 'Find more plugins',
   '커뮤니티': 'Community',
+  // 전체 설정의 제목 아래 한 줄. 이 코어의 aicommunicator 버전(rawdev 2026-12-16)
+  'AIC {version}, 새 버전 {latest} 있음': 'AIC {version}, new version {latest} available',
+  '소스에서 실행 중': 'Running from source',
   // 사용 통계 보내기(registry.md 6절). 처음에 꺼져 있고 사람이 다음 보고의 JSON 을 본 뒤 켠다
   '사용 통계 보내기': 'Send usage stats',
   '사용 통계 보내기: 켜짐': 'Send usage stats: on',

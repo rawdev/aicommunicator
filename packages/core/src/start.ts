@@ -607,6 +607,7 @@ export async function startCore(opts: StartOptions): Promise<RunningCore> {
       pluginManager,
       advisories,
       updates,
+      version: opts.currentVersion ?? null,
       usage,
       ...(toolUsage ? { toolUsage } : {}),
       storages: catalog,

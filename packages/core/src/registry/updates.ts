@@ -106,19 +106,23 @@ export interface SitePostItem {
   pinnedUntil: string | null;
 }
 
-/** 사람의 화면이 받는 사이트 소식. 링크 주소는 사이트의 응답이 아니라 이 코어가 쓰는 등록 사이트 주소와 id 로 만든 것이다. */
+/**
+ * 사람의 화면이 받는 사이트 소식. 링크 주소는 사이트의 응답이 아니라 이 코어가 쓰는 등록 사이트 주소와 id 로 만든 것이다. publishedAt(ISO)은
+ * 화면이 최근 14일 안의 것만 위쪽 줄에 흘리는 데 쓴다(rawdev 2026-12-16).
+ */
 export interface SiteNews {
   checkedAt: string;
   /** 사이트의 처음 화면. */
   home: string;
-  items: Array<{ id: string; title: string; url: string }>;
+  /** publishedAt 은 그 플러그인의 최신 버전을 올린 때다. */
+  items: Array<{ id: string; title: string; url: string; publishedAt: string }>;
   /** 사이트의 글 목록 쪽(<사이트>/news). */
   newsPage: string;
   /**
    * 사이트의 글. url 은 <사이트>/news/<id> 이고, pinned 는 공지이고 고정하는 끝이 화면이 읽은 때보다 뒤인 것이다. 고정된 것이 앞이고 나머지는
-   * 사이트가 준 차례다. 글을 읽은 적이 없으면 빈 목록이다.
+   * 사이트가 준 차례다. publishedAt 은 글을 올린 때다. 글을 읽은 적이 없으면 빈 목록이다.
    */
-  posts: Array<{ id: number; kind: SitePostItem['kind']; title: string; url: string; pinned: boolean }>;
+  posts: Array<{ id: number; kind: SitePostItem['kind']; title: string; url: string; pinned: boolean; publishedAt: string }>;
 }
 
 export interface UpdateResult {
@@ -547,6 +551,7 @@ function screenPosts(registry: string, items: SitePostItem[], now: number): Site
     title: x.title,
     url: sitePostPage(registry, x.id),
     pinned: x.kind === 'notice' && x.pinnedUntil !== null && Date.parse(x.pinnedUntil) > now,
+    publishedAt: x.publishedAt,
   }));
   return [...posts.filter((x) => x.pinned), ...posts.filter((x) => !x.pinned)];
 }
@@ -578,7 +583,7 @@ export function cachedSiteNews(o: UpdateCheckOptions): SiteNews | null {
     return {
       checkedAt,
       home: `${registry}/`,
-      items: (news?.items ?? []).map((x) => ({ id: x.id, title: x.title, url: sitePluginPage(registry, x.id) })),
+      items: (news?.items ?? []).map((x) => ({ id: x.id, title: x.title, url: sitePluginPage(registry, x.id), publishedAt: x.publishedAt })),
       newsPage: siteNewsPage(registry),
       posts: screenPosts(registry, posts?.items ?? [], (o.now ?? Date.now)()),
     };

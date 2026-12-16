@@ -89,7 +89,7 @@ test('대화창을 깨우는 방법: Claude Code 는 백그라운드 명령, Cod
   for (const client of ['claude-desktop', 'gemini-cli', 'other'] as const) assert.deepEqual([wakeFor({ client, watchCommand: WATCH }).how, wakeFor({ client, watchCommand: WATCH }).ready], ['none', false]);
 });
 
-async function core(opts: { watchCommand?: string; session?: SessionHooks; requestStop?: () => void; openFolder?: (folder: string) => boolean; plugins?: Map<string, LoadedPlugin> } = {}) {
+async function core(opts: { watchCommand?: string; session?: SessionHooks; requestStop?: () => void; openFolder?: (folder: string) => boolean; plugins?: Map<string, LoadedPlugin>; version?: string | null } = {}) {
   const dir = tmp();
   const storage = await openStorage(`sqlite:${path.join(dir, 'aic.sqlite')}`);
   const auth = new Auth(storage);
@@ -370,6 +370,8 @@ test('GET /api/home: 작업마다 종류와 마지막으로 고친 때가 있고
     assert.equal(empty.ai.connectedAt, null);
     assert.deepEqual(empty.features, { workExport: true, stop: false, openFolder: false, workFolder: false, pickFolder: false });
     assert.ok(!JSON.stringify(empty).includes(c.humanKey) && !JSON.stringify(empty).includes(c.aiKey));
+    // 코어의 버전(rawdev 2026-12-16 "설정에 버전 보이게 해"). 버전을 주지 않은 코어(소스로 켠 코어)는 null 이다
+    assert.equal(empty.version, null);
 
     const a = await c.post('/api/documents', { title: '트리 하나', plugin: tree.manifest.id });
     await c.post('/api/documents', { title: '이야기', plugin: story.manifest.id });
@@ -402,6 +404,16 @@ test('GET /api/home: 작업마다 종류와 마지막으로 고친 때가 있고
     }
     assert.match(at, /^\d{4}-\d\d-\d\dT/);
     await ai.close();
+  } finally {
+    await c.close();
+  }
+});
+
+test('GET /api/home: 코어의 버전을 싣는다. AI 키에도 같다(설정의 버전 줄, rawdev 2026-12-16)', async () => {
+  const c = await core({ version: '1.24.0' });
+  try {
+    assert.equal((await c.json('/api/home')).version, '1.24.0');
+    assert.equal((await c.json('/api/home', c.aiKey)).version, '1.24.0');
   } finally {
     await c.close();
   }
