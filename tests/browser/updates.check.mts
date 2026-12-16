@@ -4,8 +4,9 @@
 // 폴더로 코어를 켠다(설치 패키지 0.1.0 인 것처럼 currentVersion 을 준다). 화면 위쪽에 알림 한 줄이 보이는지, 누르면 터미널 명령과 [복사] 가
 // 열리고 설치하는 버튼은 없는지, [닫기] 가 그 버전들을 localStorage 에 남겨 다시 열어도 보이지 않는지, 더 새 버전이 나오면 다시 보이는지,
 // 영어 화면과 좁은 창을 본다. 같은 줄의 사이트 소식(GET /api/home)과 사이트의 글(새소식과 공지)이 처음 읽어도 14일 안의 것이면 늘 흐르는지
-// (rawdev 2026-12-16), 빠르기가 초당 40px 쯤인지, 움직임을 줄이는 설정에서도 흐르는지, 줄의 오른쪽 끝 링크 셋, 전체 설정의 버전 줄, 플러그인 창
-// 아래의 링크 둘도 본다. Edge 나 Chrome 이 필요하다. 다른 곳에 있으면 AIC_BROWSER 에 경로를 적는다. 포트는 AIC_PORT(기본 4491)와
+// (rawdev 2026-12-16), 새 버전만 올린 플러그인은 처음 올린 때(firstPublishedAt)로 보아 새 플러그인으로 흐르지 않는지(rawdev 2026-12-16),
+// 빠르기가 초당 40px 쯤인지, 움직임을 줄이는 설정에서도 흐르는지, 줄의 오른쪽 끝 링크 셋, 전체 설정의 버전 줄, 플러그인 창 아래의 링크 둘도
+// 본다. Edge 나 Chrome 이 필요하다. 다른 곳에 있으면 AIC_BROWSER 에 경로를 적는다. 포트는 AIC_PORT(기본 4491)와
 // 그다음 번호(브라우저 조종)를 쓴다. 화면 사진은 AIC_SHOTS 폴더에 남긴다.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -54,11 +55,15 @@ const DAY = 24 * 60 * 60 * 1000;
 /** 지금에서 days 날 전의 때(ISO). 화면은 올린 지 14일 안의 것만 흐르게 하므로 때는 지금을 기준으로 정한다. */
 const ago = (days: number) => new Date(Date.now() - days * DAY).toISOString();
 // 사이트 소식(GET /api/home, rawdev 2026-12-15)과 사이트의 글(news, rawdev 2026-12-16). 처음 읽어도 14일 안의 것은 보인다(rawdev 2026-12-16).
-// Chart maker 는 30일 전이라 보이지 않는다
+// Chart maker 는 30일 전이라 보이지 않는다(처음 올린 때를 주지 않는 옛 사이트의 항목이라 최신 버전을 올린 때로 본다). Updated maker 는 어제 새 버전을
+// 올렸지만 처음 올린 지 60일이라 새 플러그인이 아니다(rawdev 2026-12-16)
 const SITE_HOME = {
-  popular: [{ id: 'maker.chart', title: 'Chart maker', publishedAt: ago(30), suspended: null }],
+  popular: [
+    { id: 'maker.updated', title: 'Updated maker', publishedAt: ago(1), firstPublishedAt: ago(60), suspended: null },
+    { id: 'maker.chart', title: 'Chart maker', publishedAt: ago(30), suspended: null },
+  ],
   official: [],
-  recent: [{ id: 'rawdev.novel', title: 'Novel board', publishedAt: ago(2), suspended: null }],
+  recent: [{ id: 'rawdev.novel', title: 'Novel board', publishedAt: ago(1), firstPublishedAt: ago(2), suspended: null }],
   news: [{ id: 1, kind: 'news', title: 'News starts', publishedAt: ago(1), pinnedUntil: null }],
 };
 const COMMUNITY = 'https://github.com/rawdev/aicommunicator/discussions';
@@ -218,7 +223,11 @@ try {
 
   await step('화면 위쪽에 알림 한 줄이 보인다. 처음 읽어도 14일 안의 새 플러그인과 글이 함께 흐르고, 오른쪽 끝에 링크 셋이 있다', async () => {
     await waitFor(() => visible('#updateLine'), '알림 줄', 10000);
-    assert.equal(await lineText(), '새 버전이 있습니다: aicommunicator 0.2.0, 플러그인 1개. 등록 사이트의 새 플러그인: Novel board. 등록 사이트 소식: News starts', '14일이 지난 Chart maker 는 없다');
+    assert.equal(
+      await lineText(),
+      '새 버전이 있습니다: aicommunicator 0.2.0, 플러그인 1개. 등록 사이트의 새 플러그인: Novel board. 등록 사이트 소식: News starts',
+      '14일이 지난 Chart maker 와 새 버전만 올린 Updated maker 는 없다',
+    );
     assert.equal(await hostEval(`document.getElementById('updateLine').getAttribute('role')`), 'note');
     assert.equal(await hostEval(`document.getElementById('storageNote').nextElementSibling.id`), 'updateLine');
     assert.equal(await hostEval(`getComputedStyle(document.getElementById('updateLine')).position`), 'static');
@@ -354,7 +363,12 @@ try {
     // 코어가 하루 한 번 읽어 둔 소식에 새 항목이 생긴 것처럼 파일을 바꾼다. 이름에는 태그처럼 보이는 글을 넣는다
     const evil = '<img src=x onerror="window.__evil=1">New maker';
     const file = JSON.parse(fs.readFileSync(updateCheckFile(data), 'utf8'));
-    assert.deepEqual(file.news.items.map((x: { id: string }) => x.id), ['rawdev.novel', 'maker.chart'], '켠 코어가 소식을 읽어 두었다');
+    assert.deepEqual(file.news.items.map((x: { id: string }) => x.id), ['rawdev.novel', 'maker.updated', 'maker.chart'], '켠 코어가 소식을 읽어 두었다');
+    // 파일에는 처음 올린 때를 둔다. 그 칸이 없는 항목은 최신 버전을 올린 때다
+    assert.deepEqual(
+      file.news.items.map((x: { publishedAt: string }) => x.publishedAt),
+      [SITE_HOME.recent[0].firstPublishedAt, SITE_HOME.popular[0].firstPublishedAt, SITE_HOME.popular[1].publishedAt],
+    );
     file.news.items.unshift({ id: 'maker.new', title: evil, publishedAt: ago(0.1) });
     fs.writeFileSync(updateCheckFile(data), JSON.stringify(file));
     await open();

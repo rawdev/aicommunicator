@@ -11,6 +11,8 @@
 // 2026-12-15, aic-registry 의 return-visits-plan 2절). 사람의 화면에만 주고 AI 에게는 주지 않는다. AIC_NO_UPDATE_CHECK 가 함께 끈다.
 // 같은 응답의 news 목록(사이트의 새소식과 공지, rawdev 2026-12-16, aic-registry 의 news-plan 4절)도 요청을 늘리지 않고 함께 고른다. 규칙은 사이트
 // 소식과 같다. 제목은 사람의 화면에만 주고, 링크는 응답의 주소가 아니라 코어가 사이트 주소와 글 번호로 만든다.
+// 새 플러그인은 처음 올린 때(항목의 firstPublishedAt)로 고른다. 새 버전을 올린 플러그인은 새 플러그인이 아니다(rawdev 2026-12-16). 그 칸이 없는 옛
+// 사이트면 최신 버전을 올린 때(publishedAt)를 쓴다.
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -88,7 +90,10 @@ export interface SiteNewsItem {
   id: string;
   /** 플러그인을 올린 사람이 쓴 이름. plainTitle 로 고른 것이다. */
   title: string;
-  /** 최신 버전을 올린 때(ISO). */
+  /**
+   * 새 플러그인인지 정하는 때(ISO). 사이트가 처음 올린 때(firstPublishedAt)를 주면 그것이고, 주지 않거나 틀리면(옛 사이트) 최신 버전을 올린 때
+   * (publishedAt)다(rawdev 2026-12-16). 칸 이름은 이 파일을 먼저 쓴 코어와 같게 둔다.
+   */
   publishedAt: string;
 }
 
@@ -114,7 +119,10 @@ export interface SiteNews {
   checkedAt: string;
   /** 사이트의 처음 화면. */
   home: string;
-  /** publishedAt 은 그 플러그인의 최신 버전을 올린 때다. */
+  /**
+   * publishedAt 은 그 플러그인을 처음 올린 때다. 새 버전을 올려도 바뀌지 않으므로 화면은 새로 올라온 플러그인만 새 것으로 본다(rawdev 2026-12-16).
+   * 처음 올린 때를 주지 않는 옛 사이트면 최신 버전을 올린 때다(SiteNewsItem.publishedAt).
+   */
   items: Array<{ id: string; title: string; url: string; publishedAt: string }>;
   /** 사이트의 글 목록 쪽(<사이트>/news). */
   newsPage: string;
@@ -396,8 +404,10 @@ export function plainTitle(text: string): string {
 }
 
 /**
- * 항목 하나를 검사한다. id 는 플러그인 id 모양이어야 하고, 이름은 글이어야 하며(고른 뒤 비면 id 를 쓴다), 최신 버전을 올린 때는 읽을 수 있는 때여야
- * 한다. 사이트가 일시 중지한 것(관리자가 확인하는 중이라 받을 수 없다)은 알리지 않는다. 틀리면 null 이다. 다른 칸(소개, 아이콘 주소)은 쓰지 않는다.
+ * 항목 하나를 검사한다. id 는 플러그인 id 모양이어야 하고, 이름은 글이어야 하며(고른 뒤 비면 id 를 쓴다), 최신 버전을 올린 때(publishedAt)는 읽을 수
+ * 있는 때여야 한다. 사이트가 일시 중지한 것(관리자가 확인하는 중이라 받을 수 없다)은 알리지 않는다. 틀리면 null 이다. 처음 올린 때(firstPublishedAt)는
+ * publishedAt 과 같은 규칙(64자까지의 글, 읽을 수 있는 때)에 맞으면 그것을 두고, 없거나 틀리면(옛 사이트) publishedAt 을 둔다(rawdev 2026-12-16).
+ * 다른 칸(소개, 아이콘 주소)은 쓰지 않는다.
  */
 function newsItem(x: unknown): SiteNewsItem | null {
   if (typeof x !== 'object' || x === null || Array.isArray(x)) return null;
@@ -407,7 +417,9 @@ function newsItem(x: unknown): SiteNewsItem | null {
   const at = Date.parse(o.publishedAt);
   if (!Number.isFinite(at)) return null;
   if (o.suspended !== undefined && o.suspended !== null) return null;
-  return { id: o.id, title: plainTitle(o.title) || o.id, publishedAt: new Date(at).toISOString() };
+  // 새 버전을 올린 플러그인을 새 플러그인으로 알리지 않게 처음 올린 때를 먼저 쓴다
+  const first = isoTime(o.firstPublishedAt);
+  return { id: o.id, title: plainTitle(o.title) || o.id, publishedAt: first ?? new Date(at).toISOString() };
 }
 
 /** 항목들을 검사해 틀린 것은 버린다. 같은 id 는 앞의 것만 둔다. */
@@ -421,7 +433,7 @@ function newsItems(list: unknown[]): SiteNewsItem[] {
 }
 
 /**
- * GET /api/home 의 응답 몸을 소식 항목으로. recent(최신 버전을 올린 때가 늦은 것부터)와 popular(많이 받는 것부터)를 이 차례로 합친다. 공식인 것(aic.)도
+ * GET /api/home 의 응답 몸을 소식 항목으로. recent(처음 올린 때가 늦은 것부터)와 popular(많이 받는 것부터)를 이 차례로 합친다. 공식인 것(aic.)도
  * 빼지 않는다. 둘 다 없거나, 목록이 아니거나, 목록 하나가 항목 한도를 넘으면 null 이다. 틀린 항목은 버리고 나머지를 쓴다.
  */
 export function parseSiteNews(body: unknown): SiteNewsItem[] | null {

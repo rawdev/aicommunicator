@@ -1067,6 +1067,75 @@ test('사이트 소식: 틀린 항목은 버리고 나머지를 쓴다. 이름�
   assert.deepEqual(cachedSiteNews({ dataDir: data, currentVersion: null, plugins: [], registry: SITE, env: {}, news: true })?.items, [{ id: 'rawdev.ok', title: 'OK', url: `${SITE}/plugins/rawdev.ok`, publishedAt: '2026-11-28T00:00:00.000Z' }]);
 });
 
+test('사이트 소식: 새 플러그인인지는 처음 올린 때(firstPublishedAt)로 정한다. 없거나 틀리면(옛 사이트) 최신 버전을 올린 때를 쓴다(rawdev 2026-12-16)', () => {
+  const latest = '2026-11-30T00:00:00.000Z';
+  const items = parseSiteNews({
+    recent: [
+      // 새 버전만 올린 플러그인: 처음 올린 때가 오래되었으면 그때를 둔다(화면은 14일이 지나 새 것으로 보지 않는다)
+      card('rawdev.updated', 'Updated', latest, { firstPublishedAt: '2026-09-01T00:00:00.000Z' }),
+      card('rawdev.fresh', 'Fresh', latest, { firstPublishedAt: '2026-11-29T00:00:00.000Z' }),
+      card('rawdev.rfc', 'Other form', latest, { firstPublishedAt: 'Tue, 01 Sep 2026 01:02:03 GMT' }),
+      // 칸이 없는 옛 사이트와 틀린 값은 최신 버전을 올린 때를 쓴다
+      card('rawdev.oldsite', 'Old site', latest),
+      card('rawdev.null', 'Null', latest, { firstPublishedAt: null }),
+      card('rawdev.number', 'Number', latest, { firstPublishedAt: Date.parse('2026-09-01T00:00:00.000Z') }),
+      card('rawdev.word', 'Word', latest, { firstPublishedAt: 'long ago' }),
+      // 읽을 수 있는 때여도 64자를 넘으면 쓰지 않는다
+      card('rawdev.longfirst', 'Long', latest, { firstPublishedAt: `Tue, 01 Sep 2026 01:02:03 GMT${' '.repeat(40)}` }),
+      card('rawdev.object', 'Object', latest, { firstPublishedAt: { at: '2026-09-01T00:00:00.000Z' } }),
+      // 처음 올린 때가 맞아도 최신 버전을 올린 때를 읽을 수 없으면 지금처럼 버린다
+      card('rawdev.nolatest', 'No latest', 'yesterday', { firstPublishedAt: '2026-09-01T00:00:00.000Z' }),
+      card('rawdev.paused', 'Paused', latest, { firstPublishedAt: '2026-11-29T00:00:00.000Z', suspended: { reason: 'review', at: latest } }),
+    ],
+    popular: [card('maker.chart', 'Chart', latest, { firstPublishedAt: '2026-08-01T00:00:00.000Z', downloads: { last30Days: 9 } })],
+  });
+  assert.ok(items, '목록 모양은 맞다');
+  assert.deepEqual(
+    items.map((x) => [x.id, x.publishedAt]),
+    [
+      ['rawdev.updated', '2026-09-01T00:00:00.000Z'],
+      ['rawdev.fresh', '2026-11-29T00:00:00.000Z'],
+      ['rawdev.rfc', '2026-09-01T01:02:03.000Z'],
+      ['rawdev.oldsite', latest],
+      ['rawdev.null', latest],
+      ['rawdev.number', latest],
+      ['rawdev.word', latest],
+      ['rawdev.longfirst', latest],
+      ['rawdev.object', latest],
+      ['maker.chart', '2026-08-01T00:00:00.000Z'],
+    ],
+  );
+  for (const x of items) assert.deepEqual(Object.keys(x).sort(), ['id', 'publishedAt', 'title'], '항목의 칸은 그대로 셋이다');
+});
+
+test('사이트 소식: 파일과 사람의 화면의 publishedAt 은 처음 올린 때다. AI 가 읽는 것에는 여전히 없다(rawdev 2026-12-16)', async () => {
+  const data = dataWith([record('rawdev.tree')]);
+  const net = homeNet();
+  net.home.home = {
+    recent: [card('rawdev.fresh', 'Fresh', '2026-11-30T00:00:00.000Z', { firstPublishedAt: '2026-11-29T00:00:00.000Z' })],
+    popular: [card('rawdev.updated', 'Updated', '2026-11-30T00:00:00.000Z', { firstPublishedAt: '2026-09-01T00:00:00.000Z' }), card('maker.oldsite', 'Old site', '2026-11-28T00:00:00.000Z')],
+  };
+  const notice = new UpdateNotice(opts(data, net, { news: true }));
+  const answer = await startUpdates(notice);
+  const s = await notice.screen();
+  assert.deepEqual(s.site?.items, [
+    { id: 'rawdev.fresh', title: 'Fresh', url: `${SITE}/plugins/rawdev.fresh`, publishedAt: '2026-11-29T00:00:00.000Z' },
+    { id: 'rawdev.updated', title: 'Updated', url: `${SITE}/plugins/rawdev.updated`, publishedAt: '2026-09-01T00:00:00.000Z' },
+    { id: 'maker.oldsite', title: 'Old site', url: `${SITE}/plugins/maker.oldsite`, publishedAt: '2026-11-28T00:00:00.000Z' },
+  ]);
+  const saved = JSON.parse(fs.readFileSync(updateCheckFile(data), 'utf8'));
+  assert.deepEqual(saved.news.items, [
+    { id: 'rawdev.fresh', title: 'Fresh', publishedAt: '2026-11-29T00:00:00.000Z' },
+    { id: 'rawdev.updated', title: 'Updated', publishedAt: '2026-09-01T00:00:00.000Z' },
+    { id: 'maker.oldsite', title: 'Old site', publishedAt: '2026-11-28T00:00:00.000Z' },
+  ]);
+  assert.ok(!JSON.stringify(saved).includes('firstPublishedAt'), '파일에는 고른 때 하나만 둔다');
+  // 파일에서 다시 읽어도 같다(파일의 항목을 다시 검사해도 고른 때가 바뀌지 않는다)
+  assert.deepEqual(cachedSiteNews(opts(data, net, { news: true }))?.items.map((x) => x.publishedAt), ['2026-11-29T00:00:00.000Z', '2026-09-01T00:00:00.000Z', '2026-11-28T00:00:00.000Z']);
+  const ai = JSON.stringify([answer, await notice.view(), notice.cached(), await notice.view({ maxAgeMs: START_RECHECK_MS })]);
+  for (const bad of ['rawdev.fresh', 'Fresh', 'firstPublishedAt', '"publishedAt"', '2026-09-01', '2026-11-29']) assert.ok(!ai.includes(bad), `AI 가 읽는 것에 ${bad} 가 없다: ${ai}`);
+});
+
 test('사이트 소식: 링크를 만들 수 없는 등록 사이트 주소(https 도 이 컴퓨터 안의 http 도 아님)면 읽지 않는다. 등록 사이트 밖의 곳에서 받은 플러그인에는 page 가 없다', async () => {
   const COMPANY = 'http://192.168.0.20:8089';
   const data = dataWith([record('acme.mssql', { registry: COMPANY, source: `${COMPANY}/files/acme.mssql-1.0.0.tgz` })]);
