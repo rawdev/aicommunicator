@@ -151,6 +151,16 @@ As a work grows, so does the number of screens. The person can put screens into 
 4. **Folding.** Clicking a group header folds and unfolds it. The header has the name, the number of screens, [Rename], [Delete], [Move] and [Ungroup]. The folded state is kept only in this browser (`aic.instancePanel.folded.<work id>`). In a group that holds the screen being edited now, that row stays visible even when the group is folded. If there are groups, screens outside groups appear under "Not in a group" at the end.
 5. **Selecting.** Clicking [Select] in the list header puts a checkbox on each row, and [Delete], [Move] and [To group] appear in a band at the bottom.
 
+6. **Folders that nest (design, rawdev 2026-12-17, being built).** rawdev uses many screens in one work, and one level of groups is not enough. So groups become folders that can hold other folders, like a folder tree.
+   - **Record.** The group record `{ name, order, suggested }` gains `parent` (a group id, or null for the top level). A group without `parent` is a top-level folder, so existing works open as they are with no migration.
+   - **Depth.** Folders nest up to 5 levels (rawdev 2026-12-17). A change that would make a folder deeper than level 5 is refused.
+   - **The person.** The person makes a folder inside a folder, moves a folder into another folder by drag and drop or the menu, renames it, and folds and unfolds it. A move that would put a folder inside itself or inside one of its own descendants is refused. The folded state stays in this browser only, as in item 4.
+   - **Deleting a folder.** It works like ungrouping in item 2: only the folder goes away, and its screens and child folders move up one level. No screen is deleted.
+   - **Names.** A folder name must be unique among the folders in the same parent folder, not across the whole work. This changes the `group_name_taken` rule of item 2.
+   - **The AI still only suggests.** `group` in `add_instance` also accepts a path like `3D/Episode 1/cuts`. Folders on the path that exist are used, and missing ones are created as folders suggested by the AI (`suggested: true`). `describe_document` lists screens by folder path.
+   - **Screen.** The list on the left becomes an indented tree. In a folder that holds the screen being edited now, that row stays visible even when the folder is folded.
+   - **Memory.** More screens or more installed plugins do not make resident memory grow much. Plugin logic runs in a fresh QuickJS runtime for each call and is disposed after it. The browser loads only the screen being edited and one view frame. The core's work cache is capped at 64MB in total and drops the works used least recently.
+
 ## 9. Deleting screens
 
 1. **Deleting is hiding.** Deleting only changes `active` of the instance record to `false` and leaves that screen's records as they are. A screen can be restored at any time, and restoring brings back the same screen as before it was deleted. If the records were really deleted, reading history from when that screen was being edited, `restore`, plugin checks after a merge, and rebuilding the reference list would fail while looking for that instance.

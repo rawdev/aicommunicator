@@ -1938,6 +1938,17 @@ The first scope of section 43.9 was implemented. The code is in groups/groups.ts
 17. **Not included.** Clearing old history (section 43.4 item 3) and its tests (prune, rejecting deletion of shared bytes, DB size) were not included (section 43.9 item 3). Plugins do not see group records or other screens, so plugin-guide.md was not changed.
 18. **Tests.** tests/e2e/instance-groups.test.ts, tests/e2e/archive-move.test.ts (SQLite and PostgreSQL), and the group, selection, and move steps of tests/browser/instance-list.check.mjs.
 
+### 43.11 Folders that nest (rawdev 2026-12-17)
+
+rawdev uses many screens per work, and one level of groups is not enough. Groups become folders that can nest, like a folder tree. The design is in [instances-and-switching.md](../design/instances-and-switching.md) section 8 item 6.
+
+1. The group record gains `parent` (a group id, or null for the top level). Groups without `parent` are top-level folders, so there is no migration.
+2. Folders nest up to 5 levels. A deeper change, and a move of a folder into itself or its own descendant, is refused.
+3. Deleting a folder moves its screens and child folders up one level. No screen is deleted.
+4. Names must be unique only among siblings in the same parent folder.
+5. The AI still only suggests. `add_instance` `group` accepts a path like `3D/Episode 1/cuts`, and missing folders on it are created as suggested folders. `describe_document` lists screens by folder path.
+6. The left list becomes an indented tree. Folded state stays in the browser.
+
 ## 44. Starting an external connection from a plugin screen (rawdev 2026-12-01)
 
 rawdev 2026-12-01: "For the process log plugin, login and project selection should come right after adding it", "Shouldn't it be done in the plugin screen?", "Let's handle everything in the plugin screen first and check whether there is anything the core needs to support", and for making an https connection with a screen button, "allow, with a host confirmation window".
