@@ -176,3 +176,13 @@ The biggest worry is whether the grid path search finishes within 2 seconds with
 - What does not carry over to KiCad: the names of nets drawn with wires (KiCad names them like `Net-(J1-VIN)`). The kicad view of `read_content` goes up to about 80 parts because of the 200,000 character limit. The file format version is 20260306, so KiCad 9 and older are expected not to open it, but this was not checked.
 - Not checked: opening in the KiCad desktop program and passing on to PCB, putting it into the desktop app or an installed AIC, dark mode and touch input.
 - Next candidates: labels on nets drawn with wires so the names carry over, a PWR_FLAG option, electrical types for pins, a way for the AI to get the KiCad file of a large circuit, and the placement of parts that touch only supplies (BT1 of the 555).
+
+### 0.1.1 (2026-12-16)
+
+Four weak points of the placement were fixed. rawdev saw them in a real work drawn with 0.1.0: a circuit that turns USB 5V into 3.3V for an ATtiny85 (`ATTINY` in `samples.ts`). The changes are in `src/layout.js` and in the operations, checks and read text. `dataVersion` stays 1.
+
+- A capacitor that touches only supplies is placed upright beside the chip pin it serves (supply on top, ground below), not in the bottom row. One of 1 uF or more goes to a pin of the regulator, and a smaller one goes to a supply pin of another chip. Capacitors for the same pin are placed side by side. A battery or supply that touches only supplies is placed left of the group of parts that uses it.
+- `beside` of `part.move` no longer stores the position of that moment as `at`. It stores the pin (`"U1.3"`). When the part of that pin moves, the part follows it, and the read text says "beside U1.VIN". The `at` of 0.1.0 is still read. If that part or pin is gone, the drawing places the part by itself and gives a notice (`beside_gone`). When a part is renamed, `beside` changes with it.
+- When a fixed part is the trunk of a signal net, its whole group moves with it and the other groups are placed out of its way. In ATTINY, with U1 fixed at [34, 8] and U2 at [30, 34], wire length and crossings went from 262 and 6 to 55 and 0 (the same as when everything is placed by itself).
+- When two pins of the same net face each other and their supply symbols overlap, one is turned to the side or the name is written only once. A test checks that nothing overlaps when the pin ends are 1 to 6 steps apart. Pin ends that touch (0 steps) were not fixed, because the parts are then right against each other.
+- 55 tests, the type check, the build and `aic plugin pack` (105,464 bytes) passed. The KiCad 10.0.8 check added ATTINY and the fixed ATTINY, and the nets were the same in all six circuits.
