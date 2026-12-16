@@ -11030,10 +11030,15 @@ async function homeImported(r) {
 /** 위쪽 줄의 지금 작업 버튼. 이름을 보이고 id 와 저장소는 title 에 둔다. 작업을 열지 않았으면 숨긴다(처음 화면이 주 화면에 있다). */
 function updateWorkButton() {
   workOpenEl.hidden = !documentId;
-  if (!documentId) return;
+  // 브라우저 탭 제목도 지금 작업의 이름을 따른다(rawdev 2026-12-16). 작업을 열지 않았으면 index.html 의 고정 제목이다
+  if (!documentId) {
+    document.title = t('AIC 개념 화면');
+    return;
+  }
   const d = workDocs.find((x) => x.id === documentId);
   const title = d?.title ?? documentId;
   workTitleEl.textContent = title;
+  document.title = `${title} - AIC`;
   workOpenEl.title = t('작업 id {documentId}{v2}. 누르면 작업 목록을 엽니다', { documentId, v2: d?.storage ? t(', 저장소 {storage}', { storage: storageLabelOf(d.storage) }) : '' });
   workOpenEl.setAttribute('aria-label', t('지금 작업: {title}. 작업 목록 열기', { title }));
   updateWorkStorage(d ? (d.storage ?? defaultStorageName()) : null);

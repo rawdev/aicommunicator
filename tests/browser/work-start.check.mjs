@@ -261,6 +261,8 @@ try {
     assert.deepEqual(docs.map((d) => d.title), [name1]);
     assert.equal((await api('/api/home')).documents[0].plugin, tree.package);
     await waitFor(async () => (await text('#workTitle')) === name1, '위쪽 줄의 작업 이름');
+    // 브라우저 탭 제목도 작업 이름을 따른다(rawdev 2026-12-16)
+    assert.equal(await hostEval('document.title'), `${name1} - AIC`);
     assert.match(await hostEval(`document.getElementById('workOpen').title`), new RegExp(`작업 id ${doc1}, 저장소 로컬`));
     // 화면이 개념을 읽으면 기준이 뒤에 붙는다. 다음 변경이 오면 알림은 지운다
     await waitFor(async () => noted(await text('#status'), `새로 만들었습니다: ${name1}`), '상태 줄');
@@ -319,6 +321,7 @@ try {
     await hostClick(`#homeDialog [data-work="${doc2}"]`);
     await waitFor(() => hostEval(`documentId === ${JSON.stringify(doc2)} && document.getElementById('homeDialog').hidden`), '둘째 작업으로 옮김');
     await waitFor(async () => (await text('#workTitle')) === '둘째 작업', '위쪽 줄의 이름');
+    assert.equal(await hostEval('document.title'), '둘째 작업 - AIC');
     // Esc 로 닫는다
     await hostClick('#workOpen');
     await waitFor(() => hostEval(`!document.getElementById('homeDialog').hidden`), '다시 열림');
