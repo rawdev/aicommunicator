@@ -21,6 +21,7 @@
     --note-fill: #fff6c9; --note-line: #b9932a;
     --unk-fill: #f3f4f6; --unk-line: #6b7280;
     --ai-show: #c2255c; --ai-show-bg: rgba(194, 37, 92, 0.14);
+    --memo: #1f2328; --memo-bg: #e3f4e9; --memo-line: #e6d27a;
   }
   @media (prefers-color-scheme: dark) {
     :root {
@@ -38,6 +39,7 @@
       --note-fill: #3a3317; --note-line: #d9bf5e;
       --unk-fill: #2b2f35; --unk-line: #9aa3ae;
       --ai-show: #f06595; --ai-show-bg: rgba(240, 101, 149, 0.22);
+      --memo: #e6e8eb; --memo-bg: #17392a; --memo-line: #6f6125;
     }
   }
   * { box-sizing: border-box; }
@@ -51,6 +53,7 @@
   #stage { position: relative; min-height: 260px; }
   #canvas { position: absolute; inset: 0; background: var(--map-bg); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; touch-action: none; cursor: grab; }
   #canvas.panning { cursor: grabbing; }
+  #canvas.moving { cursor: crosshair; }
   #map { display: block; width: 100%; height: 100%; user-select: none; }
   #empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: var(--muted); padding: 20px; text-align: center; pointer-events: none; }
   /* 고른 것의 이름과 AI 에게 말할 칸은 그림 왼쪽 위에 작게 뜬다 */
@@ -125,6 +128,18 @@
   .toggle { cursor: pointer; }
   .toggle circle { fill: var(--map-bg); stroke: var(--muted); stroke-width: 1.2; }
   .toggle text { fill: var(--muted); font-size: 11px; pointer-events: none; }
+  /* 스티커(마인드맵과 같은 모양). 그림에는 상자 오른쪽 위에 메모 수만 적고, 글은 옆 칸에서 읽는다. 저장하는 그림에는 넣지 않는다 */
+  .memo-badge rect { fill: var(--memo-bg); stroke: var(--memo-line); stroke-width: 1; }
+  .memo-badge text { fill: var(--memo); font-size: 10.5px; font-weight: 600; }
+  .memo-badge { pointer-events: none; }
+  .sticker { background: var(--memo-bg); border: 1px solid var(--memo-line); color: var(--memo); border-radius: 6px; padding: 6px 8px; margin-bottom: 6px; }
+  .sticker .text { white-space: pre-wrap; overflow-wrap: anywhere; cursor: pointer; }
+  .sticker.folded .text { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .sticker .meta { font-size: 12px; opacity: .8; margin-top: 2px; }
+  .sticker .gone { text-decoration: line-through; }
+  #stickerText { min-height: 90px; }
+  #memoPick select { font: inherit; max-width: 100%; margin-top: 4px; }
+  #panelNote { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); font-weight: 600; }
 
   /* 녹화와 재생 순서(마인드맵과 같다) */
   #recNote { color: var(--del); font-weight: 600; }
@@ -139,7 +154,7 @@
   .btn.rec.on svg { animation: recBlink 1.6s ease-in-out infinite; }
   @keyframes recBlink { 50% { opacity: .4; } }
   @media (prefers-reduced-motion: reduce) { .btn.rec.on svg { animation: none; } }
-  /* 옆 칸(녹화와 재생 순서 목록)은 그림 위에 겹쳐 열린다. 숨긴 채 시작하므로 그림이 화면 전체를 쓴다 */
+  /* 옆 칸(스티커, 녹화와 재생 순서 목록)은 그림 위에 겹쳐 열린다. 숨긴 채 시작하므로 그림이 화면 전체를 쓴다 */
   #panel { position: absolute; top: 6px; right: 6px; bottom: 6px; width: min(280px, calc(100% - 12px)); overflow: auto; display: flex; flex-direction: column; gap: 6px; z-index: 3; }
   #panel section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px 10px; box-shadow: 0 2px 10px rgba(0, 0, 0, .14); }
   /* 옆 칸이 열려 있으면 그 왼쪽에 놓여 가려지지 않는다 */
@@ -178,13 +193,15 @@
     <span class="spacer"></span>
     <button type="button" class="btn icon" id="talkBtn" title="Tell the AI" aria-label="Tell the AI" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H10l-5 4v-4H4z"/></svg></button>
     <button type="button" class="btn icon" id="saveMenuBtn" title="Save as a file" aria-label="Save as a file" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11 M7 10l5 5 5-5 M5 20h14"/></svg></button>
-    <button type="button" class="btn icon" id="panelBtn" title="Recordings and playback" aria-label="Recordings and playback" aria-expanded="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4z M15 5v14"/></svg></button>
+    <button type="button" class="btn" id="panelNote" title="Open the side panel to see" hidden></button>
+    <button type="button" class="btn icon" id="panelBtn" title="Side panel (stickers and playback)" aria-label="Side panel (stickers and playback)" aria-expanded="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4z M15 5v14"/></svg></button>
     <div class="pop" id="helpBox" hidden>
       <p>The AI draws the flowchart. You look, select and tell the AI what to change.</p>
       <p>Click a box or an arrow to select it. Hold Ctrl or Shift and click to select more than one. Click empty space or press Esc to clear.</p>
       <p>When something is selected, a box to tell the AI appears at the top left. The speech bubble at the top right sends words about the selection or about the whole chart.</p>
       <p>Drag empty space to move the picture, and use the wheel to zoom. The arrow button switches between top to bottom and left to right.</p>
       <p>The small circle where the flow leaves a box folds the flow after it. Click it again to unfold. Fold all and Unfold all are at the top.</p>
+      <p>A sticker attaches a memo to a box. Select one box and click the sticker button to write a new memo or attach one from the memo box. A box with stickers shows the number of memos at its top right. Stickers are not saved in the picture files.</p>
       <p>The round button records what you fold, unfold and zoom. Click it again to stop, then tell the AI to make it play smoothly. Recordings and playback sequences are in the side panel.</p>
     </div>
     <div class="pop" id="talkBox" hidden>
@@ -213,6 +230,23 @@
       <div id="picked"></div>
     </div>
     <aside id="panel" hidden>
+      <section id="stickerBox">
+        <h2>Stickers</h2>
+        <div id="stickers"></div>
+        <div id="stickerForm" hidden>
+          <p class="muted" id="stickerFormNote"></p>
+          <textarea id="stickerText" aria-label="Text for the sticker" placeholder="A thought to add to this box"></textarea>
+          <div class="actions">
+            <button type="button" class="btn primary" id="stickerSave">Save</button>
+            <button type="button" class="btn" id="stickerCancel">Cancel</button>
+          </div>
+          <div id="memoPick"></div>
+        </div>
+      </section>
+      <section id="orphanBox" hidden>
+        <h2>Stickers on deleted boxes</h2>
+        <div id="orphans"></div>
+      </section>
       <section id="playBox">
         <h2>Playback</h2>
         <div id="playList"></div>
@@ -236,6 +270,7 @@
 // 순서도 화면(docs/ko/plugins/flowchart.md 8절). 호스트와는 postMessage 로만 이야기한다(plugin-guide 4절).
 // 상자의 위치는 저장된 값이 아니라 아래 배치 계산이 노드와 화살표의 차례와 방향으로 정한다. 접기, 확대와 이동, 고른 것은 화면 상태라 저장하지 않는다.
 // 사람은 보고, 고르고, 가리켜 AI 에게 말하고, 방향을 바꾸고, 접고 펴고, 녹화하고, 파일로 저장한다. 상자를 더하거나 잇거나 글을 고치는 것은 AI 가 한다(설계 1절).
+// 상자에 메모함의 메모를 스티커로 붙이고, 고치고, 옮기고, 떼는 것은 사람도 한다(마인드맵과 같다, rawdev 2026-12-17). 스티커는 저장하는 그림에 넣지 않는다.
 // 접어도 상자는 움직이지 않는다. 보이는 것만 바뀐다(설계 12절).
 
 // layout:begin
@@ -2319,12 +2354,14 @@ const quickSaidEl = $('quickSaid');
 const saveBtn = $('saveBtn');
 const savePngBtn = $('savePngBtn');
 const dirBtn = $('dirBtn');
+const stickerFormEl = $('stickerForm');
+const stickerTextEl = $('stickerText');
 
 let nextId = 1;
 const waiting = new Map();
 let concept = null;
 let caps = { edit: true };      // capabilities(). conceptSelection 이 있으면 선택을 보내고, output 에 svg 가 있으면 저장한다
-let data = { title: '', direction: 'TB', nodes: [], edges: [], sequences: [], recordings: [] };
+let data = { title: '', direction: 'TB', nodes: [], edges: [], stickers: [], sequences: [], recordings: [] };
 let nodeById = new Map();
 let edgeById = new Map();
 let lay = { width: 0, height: 0, direction: 'TB', nodes: [], edges: [] };
@@ -2344,6 +2381,13 @@ let rec = null;                 // 녹화 중이면 { recorder, t0, viewAt, view
 let selPlay = null;             // 고른 녹화나 재생 순서. { kind: 'recording' | 'sequence', id }
 let playing = null;             // 미리보기 중인 것. { kind, id, title, svg, seconds, skipped, clear }
 let playRuns = 0;               // 같은 그림을 처음부터 다시 돌릴 때마다 주소를 바꾼다
+let memoById = new Map();       // 스티커의 본체인 메모. 메모함에 물어 가져온다(999 2.1절)
+let stickersByNode = new Map(); // 상자 id 에서 그 상자에 붙은 스티커 목록으로. 지워진 메모의 스티커는 뺀다
+let orphanStickers = [];        // 지워진 상자에 붙어 남은 스티커
+let stickerForm = null;         // 스티커 글 칸의 쓰임. { kind: 'new', node } 나 { kind: 'edit', sticker, memo }
+let memoChoices = null;         // 새 스티커 칸을 열 때 읽는 메모함 전체
+let stickerMove = null;         // 옮겨 붙이는 중인 스티커 id
+let stickerOpen = null;         // 펼친 스티커 하나
 // AI 가 보인 곳(호스트의 show 메시지). { id, targets, zoom, placed }. placed 는 그곳으로 펴고 옮겼는지다. 사람이 다른 곳을 누르거나 띠를
 // 닫거나(show-clear) 다음 것이 오면 바뀐다. 시간이 지나도 지우지 않는다(rawdev 2026-12-07)
 let aiShow = null;
@@ -2427,10 +2471,21 @@ function refresh(rev = null) {
   }
   inflight = (async () => {
     try {
-      const c = await call('readConcept');
-      if (!c || c.ok === false) throw new Error(c?.summary ?? c?.error ?? 'Could not read the concept');
+      let c;
+      let memos;
+      // 스티커의 메모를 메모함에 묻고, 같은 기준 revision 의 응답만 쓴다(029 5.2절, 마인드맵과 같다)
+      for (let tries = 0; ; tries += 1) {
+        c = await call('readConcept');
+        if (!c || c.ok === false) throw new Error(c?.summary ?? c?.error ?? 'Could not read the concept');
+        const ids = [...new Set((((c.withOthers ?? c.body) ?? {}).stickers ?? []).map((x) => x.memo))];
+        memos = ids.length ? await call('readMemos', { ids }) : { base: c.base, memos: [] };
+        if (memos.base === c.base || tries >= 2) break;
+      }
       errorEl.hidden = true;
       concept = c;
+      memoById = new Map(memos.base === c.base ? (memos.memos ?? []).map((m) => [m.id, m]) : []);
+      // 메모가 같은 기준으로 오지 않았으면 스티커를 다 그리지 못하므로 그렸다고 알리지 않는다
+      memosReady = memos.base === c.base;
       render();
     } catch (err) {
       errorEl.textContent = err.message;
@@ -2507,6 +2562,7 @@ const ICON = {
   save: 'M12 4v11 M7 10l5 5 5-5 M5 20h14',
   steps: 'M5 6h14 M5 12h14 M5 18h14',
   remove: 'M5 7h14 M9 7V4h6v3 M7 7l1 13h8l1-13',
+  sticker: 'M5 4h14v10l-6 6H5z M19 14h-6v6',
   up: 'M6 15l6-6 6 6',
   down: 'M6 9l6 6 6-6',
 };
@@ -2515,7 +2571,8 @@ const ibtn = (icon, label, onClick, extra = {}) => el('button', { type: 'button'
 
 // ---- 접힌 칸과 옆 칸 ----
 
-// 옆 칸(녹화와 재생 순서)은 숨긴 채 시작한다. 녹화나 재생 순서가 생기면 위쪽 줄에 여는 버튼이 보인다
+// 옆 칸(스티커, 녹화와 재생 순서)은 숨긴 채 시작한다. 스티커나 녹화나 재생 순서가 생기면 위쪽 줄에 여는 버튼이 보인다.
+// 상자 하나를 고르면 그 도구의 스티커 버튼으로도 연다
 let panelOpen = false;
 function setPanel(open) {
   panelOpen = open;
@@ -2524,6 +2581,14 @@ function setPanel(open) {
   const b = $('panelBtn');
   b.className = open ? 'btn icon on' : 'btn icon';
   b.setAttribute('aria-expanded', open ? 'true' : 'false');
+  drawPanelNote();
+}
+// 옆 칸이 닫혀 있을 때 그 안에 사람이 손대야 하는 것(지워진 상자에 남은 스티커)이 있으면 위쪽 줄에 수를 적는다(마인드맵과 같다)
+function drawPanelNote() {
+  const n = orphanStickers.length;
+  const note = $('panelNote');
+  note.hidden = panelOpen || n === 0;
+  note.textContent = n ? `${n} sticker${n === 1 ? '' : 's'} on deleted boxes` : '';
 }
 
 function setPop(id, open) {
@@ -2566,6 +2631,18 @@ function readModel() {
   // 지워졌거나 접힌 곳 뒤로 들어간 것은 고른 것에서 뺀다
   selNodes = selNodes.filter((id) => nodeById.has(id) && shownNow.boxes.has(id));
   selEdges = selEdges.filter((id) => edgeById.has(id) && shownNow.edges.has(id));
+  // 지워진 메모의 스티커는 그리지 않는다(999 2.1절)
+  const live = (data.stickers ?? []).filter((x) => !memoById.get(x.memo)?.deleted);
+  stickersByNode = new Map();
+  orphanStickers = [];
+  for (const x of live) {
+    if (!nodeById.has(x.node)) { orphanStickers.push(x); continue; }
+    if (!stickersByNode.has(x.node)) stickersByNode.set(x.node, []);
+    stickersByNode.get(x.node).push(x);
+  }
+  if (stickerMove && !live.some((x) => x.id === stickerMove)) stickerMove = null;
+  if (stickerForm?.kind === 'new' && !nodeById.has(stickerForm.node)) closeStickerForm(false);
+  if (stickerForm?.kind === 'edit' && !live.some((x) => x.id === stickerForm.sticker)) closeStickerForm(false);
   if (selPlay && !playItem(selPlay)) selPlay = null;
   if (playing && !playItem(playing)) playing = null;
 }
@@ -2597,6 +2674,16 @@ const zoomCenter = (factor) => zoomAt(factor, (canvasEl.clientWidth || 800) / 2,
 
 function selectNode(id, additive = false) {
   if (!nodeById.has(id) || !shownNow.boxes.has(id)) return;
+  // 스티커를 옮기는 중이면 누른 상자에 옮겨 붙인다
+  if (stickerMove) {
+    const st = stickerMove;
+    stickerMove = null;
+    selNodes = [id];
+    selEdges = [];
+    selPlay = null;
+    send([{ op: 'sticker.attach', input: { sticker: st, node: id } }]);
+    return;
+  }
   if (additive) selNodes = selNodes.includes(id) ? selNodes.filter((x) => x !== id) : [...selNodes, id];
   else {
     selNodes = [id];
@@ -2619,6 +2706,7 @@ function clearSelection() {
   selNodes = [];
   selEdges = [];
   selPlay = null;
+  stickerMove = null;
   render();
 }
 
@@ -2684,7 +2772,10 @@ function showMarked() {
   for (const id of aiShow?.targets ?? []) {
     if (nodeById.has(id)) { nodes.add(id); near.add(id); continue; }
     const e = edgeById.get(id);
-    if (e) { edges.add(id); near.add(e.from); near.add(e.to); }
+    if (e) { edges.add(id); near.add(e.from); near.add(e.to); continue; }
+    // 스티커를 보이면 그 상자를 칠한다(마인드맵과 같다)
+    const s = (data.stickers ?? []).find((x) => x.id === id);
+    if (s && nodeById.has(s.node)) { nodes.add(s.node); near.add(s.node); }
   }
   for (const id of near) if (!nodeById.has(id)) near.delete(id);
   return { nodes, edges, near };
@@ -2877,8 +2968,164 @@ $('foldBtn').addEventListener('click', foldAll);
 $('unfoldBtn').addEventListener('click', unfoldAll);
 $('recBtn').addEventListener('click', () => (rec ? stopRecording() : startRecording()));
 $('panelBtn').addEventListener('click', () => setPanel(!panelOpen));
+$('panelNote').addEventListener('click', () => setPanel(true));
 $('playerAgain').addEventListener('click', () => { playRuns += 1; drawPlayer(); });
 $('playerClose').addEventListener('click', () => closePlayer());
+
+// ---- 스티커(마인드맵과 같다) ----
+// 스티커는 상자에만 붙는다. 본체는 메모함의 메모이고, 새 글은 core.memo.add 와 sticker.add 를 한 요청으로 보낸다.
+
+/** 메모의 글. 코어의 글 조각은 글이거나 { ref, text } 다 */
+function memoText(memo) {
+  if (!memo) return 'Reading the memo';
+  if (memo.external) return memo.display ?? `[External result: ${memo.external.tool}]`;
+  const gone = new Map((memo.targets ?? []).map((x) => [x.id, x]));
+  return (memo.text ?? []).map((x) => {
+    if (typeof x === 'string') return x;
+    const target = gone.get(x.ref);
+    return target?.deleted ? el('span', { class: 'gone', title: 'Deleted target' }, `${x.text} (deleted ${target.type ?? 'target'})`) : x.text;
+  });
+}
+/**
+ * 메모의 글을 고칠 수 있는 글로 바꾼다. 호스트 메모함과 마인드맵 화면의 toEditableMemo 와 같은 모양이다. 대괄호와 역빗금은 앞에
+ * 역빗금을 붙이고, 표시는 [글](id) 로, 지워진 대상의 표시는 [글](id, 지워진 종류) 로 적는다. core.memo.update 가 이 글을 다시 읽는다.
+ */
+function toEditableMemo(memo) {
+  const deleted = new Map((memo.targets ?? []).filter((x) => x.deleted).map((x) => [x.id, x.type ?? 'target']));
+  const esc = (x) => x.replace(/[\\[\]]/g, (c) => `\\${c}`);
+  return (memo.text ?? []).map((x) => {
+    if (typeof x === 'string') return esc(x);
+    const gone = deleted.get(x.ref);
+    return `[${esc(x.text)}](${x.ref}${gone ? `, deleted ${gone}` : ''})`;
+  }).join('');
+}
+/** 새 스티커 칸을 열고, 메모함에서 고를 수 있게 메모함 전체를 읽는다. */
+async function openStickerForm(nodeId) {
+  if (!canEdit()) return;
+  stickerForm = { kind: 'new', node: nodeId };
+  memoChoices = null;
+  stickerTextEl.value = '';
+  render();
+  stickerTextEl.focus();
+  try {
+    const res = await call('readMemos', {});
+    if (stickerForm?.kind === 'new' && stickerForm.node === nodeId) { memoChoices = (res.memos ?? []).filter((m) => !m.deleted); render(); }
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+/** 스티커 안에서 메모의 글을 고친다. 다른 조작과 같은 그린 기준으로 core.memo.update 를 보낸다. */
+function openMemoEdit(st) {
+  const memo = memoById.get(st.memo);
+  if (!canEdit() || !memo) return;
+  stickerForm = { kind: 'edit', sticker: st.id, memo: st.memo };
+  memoChoices = null;
+  stickerTextEl.value = toEditableMemo(memo);
+  render();
+  stickerTextEl.focus();
+}
+function closeStickerForm(redraw = true) {
+  stickerForm = null;
+  memoChoices = null;
+  stickerTextEl.value = '';
+  if (redraw) render();
+}
+/** 스티커 글 칸의 글로 조작을 만든다. 보낼 것이 없으면 빈 목록, 보낼 수 없으면 null 이다. */
+function stickerSteps(f, value) {
+  const text = value.trim();
+  if (f.kind === 'new') {
+    if (!text) { toast('Write the text for the sticker', true); return null; }
+    // 본체가 될 새 메모를 같은 요청에서 만든다(999 2.1절)
+    return [{ op: 'core.memo.add', as: '$memo', input: { text } }, { op: 'sticker.add', input: { memo: '$memo', node: f.node } }];
+  }
+  const memo = memoById.get(f.memo);
+  if (!text && !memo?.external) { toast('The memo text is empty. To delete the memo, delete it in the memo box', true); return null; }
+  return memo && text === toEditableMemo(memo).trim() ? [] : [{ op: 'core.memo.update', input: { memo: f.memo, text } }];
+}
+async function saveStickerForm() {
+  const f = stickerForm;
+  if (!f) return null;
+  const steps = stickerSteps(f, stickerTextEl.value);
+  if (steps === null) return null;
+  if (steps.length === 0) { closeStickerForm(); return null; }
+  const res = await send(steps);
+  // 거절되면 쓰던 글을 그대로 둔다
+  if (res && stickerForm === f) closeStickerForm();
+  return res;
+}
+function pickMemo(memoId) {
+  const f = stickerForm;
+  if (!f || f.kind !== 'new' || !memoId) return null;
+  closeStickerForm(false);
+  return send([{ op: 'sticker.add', input: { memo: memoId, node: f.node } }]);
+}
+function startStickerMove(id) {
+  if (!canEdit()) return;
+  stickerMove = id;
+  render();
+}
+const removeSticker = (id) => send([{ op: 'sticker.remove', input: { sticker: id } }]);
+$('stickerSave').addEventListener('click', saveStickerForm);
+$('stickerCancel').addEventListener('click', () => closeStickerForm());
+stickerTextEl.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey) && !ev.isComposing) { ev.preventDefault(); saveStickerForm(); }
+  else if (ev.key === 'Escape') { ev.preventDefault(); closeStickerForm(); }
+  ev.stopPropagation?.();
+});
+
+const memoLine = (m) => {
+  const text = m.external ? (m.display ?? `[External result: ${m.external.tool}]`) : (m.text ?? []).map((x) => (typeof x === 'string' ? x : x.text)).join('');
+  const one = text.replace(/\s+/g, ' ').trim();
+  return `${m.id}: ${[...one].length > 60 ? `${[...one].slice(0, 60).join('')}...` : one}`;
+};
+function stickerCard(st, orphan = false) {
+  const memo = memoById.get(st.memo);
+  const open = stickerOpen === st.id;
+  const editing = stickerForm?.kind === 'edit' && stickerForm.sticker === st.id;
+  return el('div', { class: `sticker${open || editing ? '' : ' folded'}`, 'data-sticker': st.id },
+    el('div', { class: 'text', role: 'button', tabindex: '0', 'aria-expanded': String(open), title: open ? 'Collapse' : 'Expand',
+      on: { click: () => { stickerOpen = open ? null : st.id; render(); } } }, memoText(memo)),
+    el('div', { class: 'meta' }, orphan ? `(${st.id}) memo ${st.memo}, deleted box ${st.node}` : `(${st.id}) memo ${st.memo}`),
+    canEdit() ? el('div', { class: 'actions' },
+      memo ? btn('Edit', () => openMemoEdit(st)) : null,
+      btn(stickerMove === st.id ? 'Stop moving' : 'Move', () => (stickerMove === st.id ? (stickerMove = null, render()) : startStickerMove(st.id))),
+      btn('Remove', () => removeSticker(st.id))) : null);
+}
+const stickerCount = (n) => `${n} sticker${n === 1 ? '' : 's'}`;
+function drawStickers() {
+  const out = [];
+  const total = [...stickersByNode.values()].reduce((a, b) => a + b.length, 0);
+  if (selNodes.length === 1 && selEdges.length === 0) {
+    const id = selNodes[0];
+    const list = stickersByNode.get(id) ?? [];
+    out.push(el('p', { class: 'muted' }, list.length ? `${stickerCount(list.length)} on ${nodeLabel(id)}` : `No stickers on ${nodeLabel(id)}`));
+    for (const st of list) out.push(stickerCard(st));
+    if (canEdit() && !stickerForm) out.push(el('div', { class: 'actions' }, btn('+ Sticker', () => openStickerForm(id))));
+  } else {
+    out.push(el('p', { class: 'muted' }, total ? `${stickerCount(total)} attached. Select one box to see its stickers.` : canEdit() ? 'Select one box to attach a sticker to it.' : 'No stickers. Select one box to see its stickers.'));
+  }
+  $('stickers').replaceChildren(...out);
+  stickerFormEl.hidden = !stickerForm;
+  if (stickerForm) {
+    $('stickerFormNote').textContent = stickerForm.kind === 'new'
+      ? `Write the text to attach to ${nodeLabel(stickerForm.node)}. The text becomes a new memo in the memo box. Press Ctrl+Enter to save.`
+      : `Edit memo ${stickerForm.memo} of sticker (${stickerForm.sticker}). Press Ctrl+Enter to save.`;
+    const pick = [];
+    if (stickerForm.kind === 'new') {
+      const here = new Set((stickersByNode.get(stickerForm.node) ?? []).map((x) => x.memo));
+      const choices = (memoChoices ?? []).filter((m) => !here.has(m.id));
+      if (memoChoices === null) pick.push(el('p', { class: 'muted' }, 'Reading the memo box'));
+      else if (!choices.length) pick.push(el('p', { class: 'muted' }, 'There are no other memos in the memo box to attach'));
+      else pick.push(el('p', { class: 'muted' }, 'Or attach a memo from the memo box'),
+        el('select', { 'aria-label': 'Attach a memo from the memo box', on: { change: (ev) => pickMemo(ev.target.value) } },
+          el('option', { value: '' }, `Choose from ${choices.length} memo${choices.length === 1 ? '' : 's'}`), choices.map((m) => el('option', { value: m.id }, memoLine(m)))));
+    }
+    $('memoPick').replaceChildren(...pick);
+  }
+  $('orphanBox').hidden = orphanStickers.length === 0;
+  $('orphans').replaceChildren(...orphanStickers.map((st) => stickerCard(st, true)));
+  drawPanelNote();
+}
 
 // ---- 녹화와 재생 순서(032 39절, 설계 12절) ----
 // 사람이 녹화를 켜고 접고 펴고 확대하면 화면이 시각과 함께 적어 record 로 둔다. AI 가 그것을 읽어 다듬은 재생 순서를 쓴다(마인드맵과 같다).
@@ -3096,9 +3343,12 @@ function drawPlayback() {
   }
   const any = out.length > 0;
   $('playList').replaceChildren(...out);
-  // 녹화나 재생 순서가 없으면 옆 칸과 그 버튼을 숨긴다(간단한 화면)
-  $('panelBtn').hidden = !any;
-  if (!any && panelOpen) setPanel(false);
+  $('playBox').hidden = !any;
+  // 스티커도 녹화도 재생 순서도 없으면 옆 칸과 그 버튼을 숨긴다(간단한 화면). 상자 하나를 골라 스티커 버튼으로 연 옆 칸은 그대로 둔다
+  const stuck = (data.stickers ?? []).length > 0;
+  const one = selNodes.length === 1 && selEdges.length === 0;
+  $('panelBtn').hidden = !any && !stuck && !panelOpen;
+  if (!any && !stuck && !one && !stickerForm && panelOpen) setPanel(false);
   const b = $('recBtn');
   b.disabled = !canEdit() || data.nodes.length === 0;
   b.className = rec ? 'btn icon rec on' : 'btn icon rec';
@@ -3146,6 +3396,7 @@ function drawMap() {
     const cls = ['node', `k-${b.shape}`, b.tag ? 'unknown' : '', selNodes.includes(b.id) ? 'sel' : '', shown?.nodes.has(b.id) ? 'ai' : '', others.has(b.id) ? 'others' : ''].filter(Boolean).join(' ');
     const tag = fcTagRow(b);
     const rows = fcTextRows(b);
+    const notes = (stickersByNode.get(b.id) ?? []).length;
     boxes.push(svg('g', { class: cls, 'data-node': b.id },
       shown?.nodes.has(b.id) ? svg('rect', { class: 'ai-ring', x: b.x - 6, y: b.y - 6, width: b.w + 12, height: b.h + 12, rx: 10 }) : null,
       svg('path', { class: 'box', d: p.d }),
@@ -3153,7 +3404,15 @@ function drawMap() {
       tag ? svg('text', { class: 'tag', x: tag.x, y: tag.y }, tag.text) : null,
       rows.length ? svg('text', { class: 'label', 'text-anchor': 'middle', 'font-size': 14 }, rows.map((r) => svg('tspan', { x: r.x, y: r.y }, r.text))) : null,
       othersNew.has(b.id) ? svg('circle', { class: 'new-dot', ...newMark(b), r: 5 }) : null,
-      svg('title', {}, `${nodeLabel(b.id)}, ${n ? n.kind : b.kind}${othersNew.has(b.id) ? ' (new, by another participant, not merged yet)' : others.has(b.id) ? ' (unmerged change by another participant)' : ''}`)));
+      svg('title', {}, `${nodeLabel(b.id)}, ${n ? n.kind : b.kind}${notes ? `, ${notes} memo${notes === 1 ? '' : 's'}` : ''}${othersNew.has(b.id) ? ' (new, by another participant, not merged yet)' : others.has(b.id) ? ' (unmerged change by another participant)' : ''}`)));
+    // 스티커가 있는 상자는 둘레 네모의 오른쪽 위에 메모 수를 적는다(마인드맵과 같은 모양). 접기 표시처럼 상자 위에 그린다
+    if (notes > 0) {
+      const w = 16 + String(notes).length * 6;
+      toggles.push(svg('g', { class: 'memo-badge', 'data-notes': b.id },
+        svg('rect', { x: b.x + b.w - w + 6, y: b.y - 9, width: w, height: 15, rx: 7.5 }),
+        svg('text', { x: b.x + b.w - w / 2 + 6, y: b.y + 2, 'text-anchor': 'middle' }, String(notes)),
+        svg('title', {}, `${notes} memo${notes === 1 ? '' : 's'}`)));
+    }
     if (fold.foldable.has(b.id)) {
       // 흐름이 나가는 쪽에 작은 동그라미. 접으면 커져 그 상자 하나만 접었을 때 숨는 상자의 수를 적는다(없으면 +). 움직이는 SVG 와 같은 자리다
       const shut = folded.has(b.id);
@@ -3172,7 +3431,9 @@ function drawMap() {
 function drawPicked() {
   const out = [];
   const edges = data.edges;
-  if (selNodes.length === 1 && selEdges.length === 0) {
+  if (stickerMove) {
+    out.push(el('p', { class: 'picked-title' }, `Click the box to attach sticker (${stickerMove}) to`), el('div', { class: 'actions' }, ibtn('stop', 'Stop moving', () => { stickerMove = null; render(); })));
+  } else if (selNodes.length === 1 && selEdges.length === 0) {
     const id = selNodes[0];
     const n = nodeById.get(id);
     out.push(el('p', { class: 'picked-title' }, `(${nodeName(id)}) ${n.label ? n.label.replace(/\n/g, ' ') : ''}`));
@@ -3181,6 +3442,9 @@ function drawPicked() {
     const outs = edges.filter((e) => e.from === id);
     if (ins.length) out.push(el('p', { class: 'muted' }, `From: ${ins.map((e) => `${nodeLabel(e.from)}${e.label ? ` (${e.label})` : ''}`).join(', ')}`));
     if (outs.length) out.push(el('p', { class: 'muted' }, `To: ${outs.map((e) => `${nodeLabel(e.to)}${e.label ? ` (${e.label})` : ''}`).join(', ')}`));
+    // 스티커는 옆 칸에서 읽고 붙인다. 읽기만 하는 보기에서는 붙은 것이 있을 때만 버튼을 둔다
+    const notes = (stickersByNode.get(id) ?? []).length;
+    if (canEdit() || notes) out.push(el('div', { class: 'actions' }, ibtn('sticker', notes ? `Stickers (${notes})` : 'Stickers', () => setPanel(true), panelOpen ? { class: 'btn icon on' } : {})));
   } else if (selEdges.length === 1 && selNodes.length === 0) {
     const e = edgeById.get(selEdges[0]);
     out.push(el('p', { class: 'picked-title' }, `Arrow (${e.id})${e.label ? ` ${e.label}` : ''}`));
@@ -3197,7 +3461,7 @@ function drawPicked() {
     if (isRec && canShare()) out.push(el('p', { class: 'muted' }, 'Tell the AI in the box above how it should play, for example "make this play smoothly".'));
     out.push(el('div', { class: 'actions' }, playTools(selPlay.kind, it)));
   }
-  if (selNodes.length === 1 && selEdges.length === 0 && folded.has(selNodes[0])) out.push(el('p', { class: 'muted' }, 'Folded: the flow after it is hidden.'));
+  if (!stickerMove && selNodes.length === 1 && selEdges.length === 0 && folded.has(selNodes[0])) out.push(el('p', { class: 'muted' }, 'Folded: the flow after it is hidden.'));
   // 고른 것이 없으면 아무것도 그리지 않는다. 쓰는 법은 위쪽 물음표 버튼에 있다
   pickedEl.replaceChildren(...out);
 }
@@ -3207,6 +3471,7 @@ function describeContent(content) {
   if (typeof content === 'object') {
     if (typeof content.direction === 'string') return `${DIRECTION_WORD[content.direction] ?? content.direction}${content.title ? `, "${content.title}"` : ''}`;
     if (typeof content.kind === 'string') return `[${content.kind}] ${content.label ?? ''}`;
+    if (typeof content.memo === 'string') return `sticker: memo ${content.memo} on ${nodeLabel(content.node)}`;
     if (typeof content.from === 'string') return `${nodeLabel(content.from)} -> ${nodeLabel(content.to)}${content.label ? `: ${content.label}` : ''}`;
   }
   return JSON.stringify(content);
@@ -3252,7 +3517,7 @@ function drawChrome() {
   $('talkBtn').hidden = !share;
   shareBtn.disabled = !share;
   saidEl.disabled = !share;
-  quickEl.hidden = !(share && count > 0);
+  quickEl.hidden = !(share && count > 0) || Boolean(stickerMove);
   $('talkNote').textContent = count
     ? `Sends what you selected (${count}) and the words below to the AI.`
     : 'With nothing selected, your words are sent as being about the whole chart.';
@@ -3276,6 +3541,7 @@ function drawEmpty() {
 }
 
 let lastToken = null;
+let memosReady = true;
 function render() {
   if (!concept) return;
   readModel();
@@ -3288,16 +3554,19 @@ function render() {
   }
   if (!viewTouched) fitView();
   if (showing?.near.size) placeShow(showing.near);
+  canvasEl.classList.toggle('moving', Boolean(stickerMove));
   drawMap();
   drawEmpty();
   drawPicked();
   drawConflicts();
   drawChrome();
   drawPlayback();
+  drawStickers();
   // 지워진 녹화나 재생 순서를 미리보던 중이면 닫는다
   if ($('player').hidden !== !playing) drawPlayer();
   applyView();
-  if (typeof concept.renderToken === 'string' && concept.renderToken !== lastToken) {
+  // 스티커의 메모까지 같은 기준으로 읽었을 때만 그렸다고 알린다
+  if (memosReady && typeof concept.renderToken === 'string' && concept.renderToken !== lastToken) {
     lastToken = concept.renderToken;
     parent.postMessage({ aic: 1, event: 'rendered', token: concept.renderToken }, '*');
   }

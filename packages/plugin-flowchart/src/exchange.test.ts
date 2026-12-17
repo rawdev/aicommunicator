@@ -88,7 +88,7 @@ test('describe().data: 내보내기는 graph, 들이기는 graph, list, tree 이
   assert.equal((d.guides as Array<Record<string, any>>).find((g) => g.package === 'aic.flowchart')!.data, undefined);
   const guide = ((await w.reads.describeForms(w.ai, { guides: ['aic.flowchart'] })).guides as Array<Record<string, any>>).find((g) => g.package === 'aic.flowchart')!;
   assert.equal(guide.dataNotice, undefined);
-  assert.deepEqual(Object.keys(guide.data.exports.fields), ['label', 'kind', 'line', 'direction']);
+  assert.deepEqual(Object.keys(guide.data.exports.fields), ['label', 'kind', 'line', 'stickers', 'direction']);
   const [graphIn, listIn, treeIn] = guide.data.imports;
   // 그래프의 label 은 꼭 있지 않아도 된다(글 없는 상자). 목록과 나무는 꼭 있어야 한다
   assert.deepEqual([graphIn.fields.label.required, listIn.fields.label.required, treeIn.fields.label.required], [undefined, true, true]);
@@ -237,6 +237,62 @@ test('목록과 나무 들이기: 목록은 차례로 잇고 다시 들이면 �
   const named = (id: string) => now.find((x) => x.id === id)!.label;
   assert.deepEqual(now.map((x) => x.label), ['Goal', 'Way A', 'Step A1', 'Way B']);
   assert.deepEqual((await w.records('p1', 'edge')).map((x) => `${named(x.from)}>${named(x.to)}`), ['Goal>Way A', 'Goal>Way B', 'Way A>Step A1']);
+});
+
+test('스티커: 내보내기의 노드는 stickers(메모 id)를 싣고, 들이기는 keepStickers 일 때만 붙이며 아니면 dropped 에 적는다. 다시 들여도 같은 메모를 두 번 붙이지 않는다', async () => {
+  const w = await setup();
+  await sample(w);
+  const made = await w.add([
+    { op: 'core.memo.add', as: '$a', input: { text: 'Who answers the email?' } },
+    { op: 'core.memo.add', as: '$b', input: { text: 'Check the limit' } },
+    { op: 'sticker.add', input: { memo: '$a', node: 'n3' } },
+    { op: 'sticker.add', input: { memo: '$b', node: 'n3' } },
+    { op: 'sticker.add', input: { memo: '$b', node: 'n4' } },
+    { op: 'sticker.add', input: { memo: '$a', node: 'n5' } },
+  ]);
+  const [a, b] = [made.ids.$a, made.ids.$b];
+  // 지워진 상자의 스티커는 넘기지 않고 notIncluded 에 적는다
+  await w.add([{ op: 'node.remove', input: { node: 'n5' } }]);
+  const whole = await w.data((await w.ex.exportData(w.ai, { instance: 'p1' })).data);
+  assert.deepEqual((whole.nodes as Array<{ id: string; stickers?: string[] }>).map((x) => [x.id, x.stickers ?? null]), [['n1', null], ['n2', null], ['n3', [a, b]], ['n4', [b]], ['n6', null]]);
+  assert.deepEqual(whole.notIncluded, [{ what: 'chart title' }, { what: 'stickers left on deleted boxes', count: 1 }]);
+  const out = await w.ex.exportData(w.ai, { instance: 'p1' });
+  const p = okOf(await w.preview(out.data, 'p2'));
+  assert.deepEqual(p.dropped, [
+    { what: 'direction', note: 'LR is applied only with place replace; the chart keeps TB' },
+    { what: 'stickers', count: 3, note: 'Not attached. Give options.keepStickers to attach the memos again as stickers; ask the person first' },
+  ]);
+  assert.equal(p.create.sticker, undefined);
+  await w.switchTo('p2');
+  const done = await w.importReal(out.data, { options: { keepStickers: true } });
+  assert.deepEqual(done.dropped, [{ what: 'direction', note: 'LR is applied only with place replace; the chart keeps TB' }]);
+  assert.match(done.summary, /, 3 stickers attached/);
+  assert.deepEqual((await w.records('p2', 'sticker')).map((x) => [x.memo, x.node]), [[a, done.ids.n3], [b, done.ids.n3], [b, done.ids.n4]]);
+  // 같은 원본에서 다시 들이면 앞서 붙인 메모를 다시 붙이지 않는다
+  const again = await w.preview((await w.ex.exportData(w.ai, { instance: 'p1' })).data, 'p2', { options: { keepStickers: true } });
+  assert.deepEqual([again.create, again.change, again.remove], [{}, {}, {}]);
+});
+
+test('스티커: 마인드맵의 나무가 싣고 온 스티커도 keepStickers 로 상자에 붙는다. replace 로 스티커가 있는 상자를 지우면 요약이 남은 수를 알린다', async () => {
+  const w = await setup([flowchart, mindmap]);
+  await w.add([
+    { op: 'node.add', as: '$s', input: { label: 'Old step' } },
+    { op: 'core.memo.add', as: '$o', input: { text: 'Old note' } },
+    { op: 'sticker.add', input: { memo: '$o', node: '$s' } },
+  ]);
+  await w.switchTo('p2');
+  const m = await w.add([
+    { op: 'node.add', as: '$c', input: { title: 'Goal' } },
+    { op: 'node.add', as: '$a', input: { parent: '$c', title: 'Way A' } },
+    { op: 'core.memo.add', as: '$n', input: { text: 'Is Way A cheaper?' } },
+    { op: 'sticker.add', input: { memo: '$n', node: '$a' } },
+  ]);
+  const mapOut = await w.ex.exportData(w.ai, { instance: 'p2' });
+  await w.switchTo('p1');
+  const t = await w.importReal(mapOut.data, { map: { title: 'label' }, place: { mode: 'replace' }, options: { keepStickers: true } });
+  assert.match(t.summary, /1 sticker attached, 1 sticker remains on deleted boxes; move it with sticker\.attach or ask the person/);
+  const stickers = await w.records('p1', 'sticker');
+  assert.deepEqual(stickers.map((x) => [x.memo, x.node]), [['memo1', 'n1'], [m.ids.$n, t.ids[m.ids.$a]]]);
 });
 
 // --- 실행기에 바로 부르는 시험 ---

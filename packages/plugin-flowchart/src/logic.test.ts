@@ -552,6 +552,101 @@ test('사람과 AI 가 같은 순서도를 본다: 사람이 방향을 바꾸고
   assert.deepEqual(await w.rebuild(), { ok: true, differences: [] });
 });
 
+test('스티커: 새 메모와 함께 붙이거나 있는 메모를 붙이고, 같은 상자에 두 번은 붙이지 않으며, 화살표에는 붙이지 않는다(마인드맵과 같다)', async () => {
+  const w = await world('sqlite::memory:', [flowchart]);
+  const s = await sample(w);
+  const r = ok(await w.apply(w.ai, s.revision, [
+    { op: 'core.memo.add', as: '$m', input: { text: 'How long does a reset link stay valid?' } },
+    { op: 'sticker.add', as: '$st', input: { memo: '$m', node: 'found' } },
+  ]));
+  const memo = r.ids.$m;
+  assert.match(memo, /^memo\d+$/);
+  assert.equal(r.ids.$st, 'st1');
+  assert.deepEqual(await content(w, 'st1'), { memo, node: 'n3' }, 'key 로 준 상자는 그 id 로 저장한다');
+  assert.match(r.summary, /Attached sticker \(st1\): memo memo\d+ to node n3 found\./);
+  assert.equal((await w.reads.readMemos(w.ai)).memos.find((x) => x.id === memo)!.stickers, 1, '코어가 스티커로 알아본다');
+  // 있는 메모를 다른 상자에도 붙인다. 메모는 복제되지 않는다
+  const more = ok(await w.apply(w.ai, r.revision, [
+    { op: 'sticker.add', as: '$a', input: { memo, node: 'n4' } },
+    { op: 'sticker.add', as: '$b', input: { memo, node: 'n1' } },
+  ]));
+  assert.equal((await w.reads.readMemos(w.ai)).memos.filter((x) => !x.deleted).length, 1);
+  assert.match(fail(await w.apply(w.ai, more.revision, [{ op: 'sticker.add', input: { memo, node: 'send' } }]), 'INVALID_INPUT').summary, /Memo memo\d+ is already attached to node n4 send as sticker st2/);
+  assert.match(fail(await w.apply(w.ai, more.revision, [{ op: 'sticker.attach', input: { sticker: 'st1', node: 'n4' } }]), 'INVALID_INPUT').summary, /is already attached to node n4 send as sticker st2/);
+  // 화살표에는 붙이지 않는다
+  assert.match(fail(await w.apply(w.ai, more.revision, [{ op: 'sticker.add', input: { memo, node: 'e3' } }]), 'INVALID_INPUT').summary, /e3 is an edge\. Stickers attach to boxes \(nodes\) only/);
+  assert.match(fail(await w.apply(w.ai, more.revision, [{ op: 'sticker.attach', input: { sticker: 'st1', node: 'e3' } }]), 'INVALID_INPUT').summary, /e3 is an edge/);
+  // 없는 메모는 코어가 거절하고, 메모 꼴이 아닌 id, 같은 요청에 없는 임시 이름, 없는 상자는 플러그인이 거절한다
+  fail(await w.apply(w.ai, more.revision, [{ op: 'sticker.add', input: { memo: 'memo99', node: 'n2' } }]), 'TARGET_NOT_FOUND');
+  assert.match(fail(await w.apply(w.ai, more.revision, [{ op: 'sticker.add', input: { memo: 'n2', node: 'n2' } }]), 'INVALID_INPUT').summary, /n2 is not a memo/);
+  fail(await w.apply(w.ai, more.revision, [{ op: 'sticker.add', input: { memo: '$none', node: 'n2' } }]), 'INVALID_INPUT');
+  assert.match(fail(await w.apply(w.ai, more.revision, [{ op: 'sticker.add', input: { node: 'n2' } }]), 'INVALID_INPUT').summary, /A sticker needs a memo/);
+  fail(await w.apply(w.ai, more.revision, [{ op: 'core.memo.add', as: '$x', input: { text: 'nowhere' } }, { op: 'sticker.add', input: { memo: '$x', node: 'n99' } }]), 'TARGET_NOT_FOUND');
+  assert.equal((await w.reads.readMemos(w.ai)).memos.length, 1, '붙일 상자가 없으면 메모도 생기지 않는다');
+  fail(await w.apply(w.ai, more.revision, [{ op: 'sticker.remove', input: { sticker: 'n2' } }]), 'INVALID_INPUT');
+  fail(await w.apply(w.ai, more.revision, [{ op: 'sticker.attach', input: { sticker: 'st9', node: 'n2' } }]), 'TARGET_NOT_FOUND');
+  // 읽는 글: 상자 밑에 스티커, 머리에 수. 화면 데이터에도 있다
+  const text = await flowText(w);
+  assert.match(text, /^Flowchart \(top to bottom\), 6 nodes, 6 edges, 3 stickers\n/);
+  assert.match(text, /- \(n1\) start \[start\] Start\n {2}Sticker \(st3\): memo memo\d+\n {2}-> \(e1\)/);
+  assert.match(text, /- \(n3\) found \[decision\] Account exists\?\n {2}Sticker \(st1\): memo memo\d+\n {2}<- \(e2\)/);
+  assert.deepEqual((await body(w)).stickers.map((x) => [x.id, x.node]), [['st1', 'n3'], ['st2', 'n4'], ['st3', 'n1']]);
+  // 옮겨 붙이기와 떼기. 떼도 메모는 남는다
+  const moved = ok(await w.apply(w.ai, more.revision, [{ op: 'sticker.attach', input: { sticker: 'st1', node: 'fail' } }]));
+  assert.match(moved.summary, /Moved sticker \(st1\): to node n5 fail\./);
+  assert.equal((await content(w, 'st1'))!.node, 'n5');
+  const off = ok(await w.apply(w.ai, moved.revision, [{ op: 'sticker.remove', input: { sticker: 'st3' } }]));
+  assert.match(off.summary, /Removed sticker \(st3\)\. Memo memo\d+ stays in the memo box\./);
+  assert.equal((await w.reads.readMemos(w.ai)).memos.find((x) => x.id === memo)!.stickers, 2);
+  // 선택 설명과 이름
+  const st = await snap(w);
+  const d = callExtra('describeSelection', [st, { selection: selection({ nodes: ['n5'] }), redrawn: null }]);
+  assert.match(d.text, /Stickers on it: \(st1\) memo memo\d+\. Read the memo text in the memo box\./);
+  assert.deepEqual(runner.call(flowchart, 'resolveTarget', [st, { id: 'st1' }] as never), { found: true, label: `Sticker st1: memo ${memo} on node n5 fail` });
+  // 스티커 id 로 좁혀 읽지 않는다. 그 상자를 읽으라고 한다
+  assert.match(callExtra('project', [st, { target: 'st1' }, []]).summary, /st1 is a sticker\. .*A sticker is read with its node \(n5\)/);
+  assert.deepEqual(await w.rebuild(), { ok: true, differences: [] });
+});
+
+test('스티커: 상자를 지워도 남아 지워진 상자를 가리키고 요약이 그 수를 알린다. key 가 같은 상자는 flow.mermaid 뒤에도 스티커가 그대로다', async () => {
+  const w = await world('sqlite::memory:', [flowchart]);
+  const s = await sample(w);
+  const r = ok(await w.apply(w.ai, s.revision, [
+    { op: 'core.memo.add', as: '$m', input: { text: 'Error text is not decided' } },
+    { op: 'sticker.add', input: { memo: '$m', node: 'fail' } },
+    { op: 'core.memo.add', as: '$k', input: { text: 'Keep this one' } },
+    { op: 'sticker.add', input: { memo: '$k', node: 'send' } },
+  ]));
+  // 좁혀 읽으면 보인 상자의 스티커가 범위의 record 에 든다
+  const narrow = runner.call(flowchart, 'project', [await snap(w), { target: 'n4' }, []] as never) as any;
+  assert.deepEqual(narrow.records, ['n3', 'n4', 'n6', 'e3', 'e6', 'st2']);
+  assert.match(narrow.text, /- \(n4\) send \[process\] Send reset link\n {2}Sticker \(st2\): memo memo\d+/);
+  // Mermaid 로 읽으면 수만 적는다
+  const mer = await w.reads.readConcept(w.ai, { target: 'mermaid' });
+  assert.match(mer.text, /```\n2 stickers \(memos attached to boxes\) are not in Mermaid text\. Boxes that keep their key keep their stickers; a full read lists them\./);
+  // node.remove: 스티커는 남고 요약이 알린다
+  const gone = ok(await w.apply(w.ai, r.revision, [{ op: 'node.remove', input: { node: 'fail' } }]));
+  assert.match(gone.summary, /Deleted node \(n5 fail\) \[process\] Show an error, with 2 edges that touched it\. 1 sticker attached to it remains; move it with sticker\.attach or ask the person\./);
+  assert.deepEqual(await content(w, 'st1'), { memo: r.ids.$m, node: 'n5' });
+  assert.match(await flowText(w), /\n\nStickers left on deleted boxes \(move them with sticker\.attach, or ask the person and remove them\)\n- Sticker \(st1\): memo memo\d+, deleted node n5/);
+  assert.match((await w.reads.readConcept(w.ai, { target: 'mermaid' })).text, /2 stickers \(memos attached to boxes\) are not in Mermaid text, 1 of them on deleted boxes\./);
+  assert.match(runner.call(flowchart, 'resolveTarget', [await snap(w), { id: 'st1' }] as never).label ?? '', /on node n5 \(deleted\)$/);
+  // flow.mermaid replace: send 의 key 를 지키면 id 와 스티커가 그대로고, done 을 빼면 그 스티커 수를 알린다
+  ok(await w.apply(w.ai, await w.latest(), [{ op: 'sticker.attach', input: { sticker: 'st1', node: 'done' } }]));
+  const re = ok(await w.apply(w.ai, await w.latest(), [{ op: 'flow.mermaid', input: { text: 'flowchart TB\n  start([Start]) --> ask[/Enter email/]\n  ask --> send[Send the link]' } }]));
+  assert.match(re.summary, /Nodes: 1 changed, 2 unchanged, 2 deleted\..*1 sticker remains on deleted boxes; move it with sticker\.attach or ask the person\./);
+  assert.deepEqual([(await content(w, 'st2'))!.node, (await content(w, 'n4'))!.label], ['n4', 'Send the link']);
+  assert.deepEqual(await content(w, 'st1'), { memo: r.ids.$m, node: 'n6' });
+  // 다시 붙이면 지워진 상자의 칸이 사라진다
+  ok(await w.apply(w.ai, await w.latest(), [{ op: 'sticker.attach', input: { sticker: 'st1', node: 'n1' } }]));
+  assert.doesNotMatch(await flowText(w), /Stickers left on deleted boxes/);
+  // 스티커는 저장하는 SVG 에 그리지 않는다
+  const svgOut = callExtra('renderOutput', [await snap(w), { format: 'svg' }]);
+  assert.equal(svgOut.ok, true);
+  assert.doesNotMatch(svgOut.content, /st1|st2|memo\d/);
+  assert.deepEqual(await w.rebuild(), { ok: true, differences: [] });
+});
+
 test('함수는 결정적이고, 결과물 생성은 하지 않으며, 안내의 예는 그대로 보내면 성공한다', async () => {
   const w = await world('sqlite::memory:', [flowchart]);
   await sample(w);
@@ -563,7 +658,7 @@ test('함수는 결정적이고, 결과물 생성은 하지 않으며, 안내의
   assert.deepEqual(runner.call(flowchart, 'interpretSelection', [st, { text: 'Enter email', targets: [] }] as never), { candidates: [{ id: 'n2', label: 'Node n2 ask: Enter email', why: 'The selected text overlaps the node text' }] });
   const d = runner.call(flowchart, 'describe', []) as any;
   assert.deepEqual([d.id, d.version, d.title], ['aic.flowchart', '0.4.1', 'Flowchart']);
-  assert.deepEqual(d.operations.map((o: any) => o.op), ['flow.mermaid', 'chart.update', 'node.add', 'node.update', 'node.remove', 'edge.add', 'edge.update', 'edge.remove', 'sequence.add', 'sequence.update', 'sequence.remove', 'recording.add', 'recording.remove']);
+  assert.deepEqual(d.operations.map((o: any) => o.op), ['flow.mermaid', 'chart.update', 'node.add', 'node.update', 'node.remove', 'edge.add', 'edge.update', 'edge.remove', 'sticker.add', 'sticker.attach', 'sticker.remove', 'sequence.add', 'sequence.update', 'sequence.remove', 'recording.add', 'recording.remove']);
   const guide = String(d.aiGuide);
   assert.match(guide, /Write node text and edge names in the language the person uses\./);
   assert.match(guide, /How to read this screen: read it as text with read_concept\./);

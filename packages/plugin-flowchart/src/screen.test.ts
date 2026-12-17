@@ -92,6 +92,7 @@ async function setup(opts: Opts = {}) {
     applyOperation: async (req) => w.engine.apply(w.human, { requestId: `ui-${(reqSeq += 1)}`, ...req }),
     shareSelection: async () => ({ ok: true, selection: `sel${(selSeq += 1)}` }),
     setPick: async () => ({ ok: true }),
+    readMemos: async (p) => w.reads.readMemos(w.human, Array.isArray(p?.ids) ? p.ids : null),
     undo: async () => ({ ok: true }),
     redo: async () => ({ ok: true }),
     saveOutput: async (p) => {
@@ -832,4 +833,158 @@ test('투명 배경: 체크를 켜면 저장 요청의 view 에 transparent: tru
   const blocked = await setup({ caps: { outputView: true }, storage: 'throw' });
   assert.equal(blocked.drawnNodes().length, 6);
   assert.equal(blocked.get('clearBg'), false);
+});
+
+// ---- 스티커(마인드맵과 같다) ----
+
+test('스티커: 상자 하나를 고르면 스티커 버튼으로 옆 칸이 열리고, 글을 적어 붙이면 메모와 스티커가 한 요청으로 생기며, 상자에 메모 수가 보인다', async () => {
+  const t = await setup();
+  assert.deepEqual([t.el('panelBtn').hidden, t.get('panelOpen')], [true, false], '스티커도 재생도 없으면 옆 칸 버튼이 없다');
+  // 화살표를 고르면 스티커 버튼이 없다(스티커는 상자에만 붙는다)
+  await t.tap(t.edgeEl('e3'));
+  assert.ok(!t.buttons(t.el('picked')).includes('Stickers'));
+  await t.select('n3');
+  await t.press(t.el('picked'), 'Stickers');
+  assert.equal(t.el('panel').hidden, false);
+  assert.equal(t.el('playBox').hidden, true, '재생 순서가 없으면 재생 칸은 숨는다');
+  assert.match(text(t.el('stickers')), /No stickers on \(n3 found\) Account exists\?/);
+  await t.press(t.el('stickers'), '+ Sticker');
+  assert.equal(t.el('stickerForm').hidden, false);
+  // 빈 글은 보내지 않는다
+  const before = t.ops().length;
+  await t.click('stickerSave');
+  assert.equal(t.ops().length, before);
+  assert.match(t.el('toast').textContent, /Write the text for the sticker/);
+  t.el('stickerText').value = '  How long does a link stay valid?  ';
+  await t.click('stickerSave');
+  assert.deepEqual(t.ops().at(-1), [
+    { op: 'core.memo.add', as: '$memo', input: { text: 'How long does a link stay valid?' } },
+    { op: 'sticker.add', input: { memo: '$memo', node: 'n3' } },
+  ]);
+  assert.equal(t.el('stickerForm').hidden, true);
+  assert.deepEqual((await t.w.reads.readMemos(t.w.human)).memos.map((m) => m.stickers), [1]);
+  assert.match(text(t.el('stickers')), /1 sticker on \(n3 found\) Account exists\?How long does a link stay valid\?\(st1\) memo memo\d+/);
+  const badge = findAll(t.el('world'), (e) => e.attrs.get('data-notes') === 'n3');
+  assert.equal(badge.length, 1);
+  assert.match(text(badge[0]), /^1/);
+  assert.equal(findAll(t.el('world'), (e) => e.attrs.has('data-notes')).length, 1);
+  assert.match(text(findAll(t.nodeEl('n3'), (e) => e.tag === 'title')[0]), /, 1 memo$/);
+  assert.equal(t.el('panelBtn').hidden, false, '스티커가 있으면 옆 칸 버튼이 보인다');
+  // 고른 것을 풀어도 스티커가 있으므로 옆 칸은 열린 채다
+  await t.tap(null);
+  assert.equal(t.el('panel').hidden, false);
+  assert.match(text(t.el('stickers')), /1 sticker attached\. Select one box to see its stickers\./);
+  // 스티커의 메모까지 같은 기준으로 그린 뒤에 그렸다고 알린다
+  const rendered = t.posted.filter((x) => x.event === 'rendered');
+  assert.equal(t.tokens.get(rendered.at(-1)!.token), await t.w.latest());
+});
+
+test('스티커: 메모함의 메모를 골라 붙이고, 글을 고치고, 다른 상자로 옮기고, 뗀다', async () => {
+  const t = await setup();
+  const made = ok(await t.w.apply(t.w.human, await t.w.latest(), [{ op: 'core.memo.add', as: '$m', input: { text: 'The link expires in 30 minutes' } }]));
+  const memo = made.ids.$m;
+  await t.emit({ event: 'change', rev: made.revision });
+  await t.select('n4');
+  await t.press(t.el('picked'), 'Stickers');
+  await t.press(t.el('stickers'), '+ Sticker');
+  const pick = findAll(t.el('memoPick'), (e) => e.tag === 'select')[0];
+  assert.ok(pick, '메모함의 메모를 고르는 칸');
+  assert.match(text(pick), new RegExp(`${memo}: The link expires in 30 minutes`));
+  void pick.handlers.get('change')!({ target: { value: memo } });
+  await t.settle();
+  assert.deepEqual(t.ops().at(-1), [{ op: 'sticker.add', input: { memo, node: 'n4' } }]);
+  assert.equal((await t.w.reads.readMemos(t.w.human)).memos.filter((m) => !m.deleted).length, 1, '메모를 복제하지 않는다');
+  // 이미 붙은 메모는 고르는 목록에 나오지 않는다
+  await t.press(t.el('stickers'), '+ Sticker');
+  assert.match(text(t.el('memoPick')), /There are no other memos in the memo box to attach/);
+  await t.click('stickerCancel');
+  // 고치기: 바꾼 것이 없으면 보내지 않는다
+  const before = t.ops().length;
+  await t.press(t.el('stickers'), 'Edit');
+  assert.equal(t.el('stickerText').value, 'The link expires in 30 minutes');
+  await t.click('stickerSave');
+  assert.equal(t.ops().length, before);
+  await t.press(t.el('stickers'), 'Edit');
+  t.el('stickerText').value = 'The link expires in 15 minutes';
+  await t.click('stickerSave');
+  assert.deepEqual(t.ops().at(-1), [{ op: 'core.memo.update', input: { memo, text: 'The link expires in 15 minutes' } }]);
+  assert.match(text(t.el('stickers')), /The link expires in 15 minutes/);
+  // 옮기기: 누른 상자에 옮겨 붙는다. 옮기는 동안 위쪽에는 안내만 있고 말할 칸은 숨는다
+  await t.press(t.el('stickers'), 'Move');
+  assert.equal(t.get('stickerMove'), 'st1');
+  assert.match(text(t.el('picked')), /Click the box to attach sticker \(st1\) to/);
+  assert.equal(t.el('quickTalk').hidden, true);
+  assert.ok(t.el('canvas').classes.has('moving'));
+  await t.tap(t.nodeEl('n6'));
+  assert.deepEqual(t.ops().at(-1), [{ op: 'sticker.attach', input: { sticker: 'st1', node: 'n6' } }]);
+  assert.deepEqual([t.get('stickerMove'), t.get('selNodes')], [null, ['n6']]);
+  assert.equal(findAll(t.el('world'), (e) => e.attrs.get('data-notes') === 'n6').length, 1);
+  assert.equal(findAll(t.el('world'), (e) => e.attrs.get('data-notes') === 'n4').length, 0);
+  // 옮기기를 시작했다가 빈 곳을 누르면 그만둔다
+  await t.press(t.el('stickers'), 'Move');
+  await t.tap(null);
+  assert.equal(t.get('stickerMove'), null);
+  // 떼기: 메모는 메모함에 남는다
+  await t.select('n6');
+  await t.press(t.el('stickers'), 'Remove');
+  assert.deepEqual(t.ops().at(-1), [{ op: 'sticker.remove', input: { sticker: 'st1' } }]);
+  assert.equal(findAll(t.el('world'), (e) => e.attrs.has('data-notes')).length, 0);
+  assert.equal((await t.w.reads.readMemos(t.w.human)).memos.find((m) => m.id === memo)!.deleted, false);
+});
+
+test('스티커: 상자를 지워도 남아 옆 칸에 보이고 위쪽 줄에 수가 보이며 다른 상자로 옮길 수 있다. 지워진 메모의 스티커는 그리지 않는다', async () => {
+  const t = await setup();
+  const made = ok(await t.w.apply(t.w.human, await t.w.latest(), [
+    { op: 'core.memo.add', as: '$m', input: { text: 'Say why the account was not found' } },
+    { op: 'sticker.add', input: { memo: '$m', node: 'n5' } },
+    { op: 'core.memo.add', as: '$k', input: { text: 'A memo to delete' } },
+    { op: 'sticker.add', input: { memo: '$k', node: 'n2' } },
+  ]));
+  await t.emit({ event: 'change', rev: made.revision });
+  assert.equal(t.el('orphanBox').hidden, true);
+  // AI 가 상자를 지운다(사람은 이 화면에서 상자를 지우지 않는다)
+  const gone = ok(await t.w.apply(t.w.human, made.revision, [{ op: 'node.remove', input: { node: 'n5' } }]));
+  await t.emit({ event: 'change', rev: gone.revision });
+  assert.equal(t.el('orphanBox').hidden, false);
+  assert.match(text(t.el('orphans')), /Say why the account was not found\(st1\) memo memo\d+, deleted box n5/);
+  // 옆 칸이 닫혀 있어도 위쪽 줄에 수가 보이고, 그것을 누르면 옆 칸이 열리며 표시는 사라진다
+  assert.deepEqual([t.el('panelNote').hidden, t.el('panelNote').textContent], [false, '1 sticker on deleted boxes']);
+  await t.click('panelNote');
+  assert.deepEqual([t.el('panel').hidden, t.el('panelNote').hidden], [false, true]);
+  await t.click('panelBtn');
+  assert.equal(t.el('panelNote').hidden, false);
+  await t.click('panelBtn');
+  await t.press(t.el('orphans'), 'Move');
+  await t.select('n4');
+  assert.deepEqual(t.ops().at(-1), [{ op: 'sticker.attach', input: { sticker: 'st1', node: 'n4' } }]);
+  assert.equal(t.el('orphanBox').hidden, true);
+  assert.equal(t.el('panelNote').hidden, true);
+  // 스티커가 있는 메모를 지우면(경고를 넘겨) 그 스티커는 그리지 않는다
+  const rev = await t.w.latest();
+  assert.equal(findAll(t.el('world'), (e) => e.attrs.get('data-notes') === 'n2').length, 1);
+  ok(await t.w.apply(t.w.human, rev, [{ op: 'core.memo.remove', input: { memo: made.ids.$k, confirm: ['st2'] } }]));
+  await t.emit({ event: 'change', rev: await t.w.latest() });
+  assert.equal(findAll(t.el('world'), (e) => e.attrs.get('data-notes') === 'n2').length, 0);
+  await t.select('n2');
+  assert.match(text(t.el('stickers')), /No stickers on \(n2 ask\) Enter email/);
+});
+
+test('스티커: 읽기만 하는 보기에서는 메모 수와 글이 보이지만 붙이기, 고치기, 옮기기, 떼기가 없다', async () => {
+  const t = await setup({ caps: { edit: false } });
+  const made = ok(await t.w.apply(t.w.human, await t.w.latest(), [
+    { op: 'core.memo.add', as: '$m', input: { text: 'Read only memo' } },
+    { op: 'sticker.add', input: { memo: '$m', node: 'n3' } },
+  ]));
+  await t.emit({ event: 'change', rev: made.revision });
+  assert.equal(findAll(t.el('world'), (e) => e.attrs.get('data-notes') === 'n3').length, 1);
+  // 스티커가 없는 상자에는 스티커 버튼이 없다
+  await t.select('n2');
+  assert.deepEqual(t.buttons(t.el('picked')), []);
+  await t.select('n3');
+  await t.press(t.el('picked'), 'Stickers (1)');
+  assert.match(text(t.el('stickers')), /1 sticker on \(n3 found\) Account exists\?Read only memo/);
+  assert.deepEqual(t.buttons(t.el('stickers')), []);
+  t.run('openStickerForm("n3")');
+  await t.settle();
+  assert.equal(t.el('stickerForm').hidden, true);
 });

@@ -2,6 +2,7 @@
 // 노드(종류와 글)를 화살표로 잇는 흐름을 AI 가 쓰고, 화면은 그것을 층으로 나눠 자동으로 배치해 그린다. 노드의 위치는 저장하지 않는다.
 // 종류는 정해진 목록으로 막지 않는다(코드 보기의 언어와 같은 생각). 흔한 다른 이름은 저장할 때 바꾸고, 모르는 이름은 그대로 둔다.
 // AI 는 Mermaid flowchart 글 한 덩어리로 넣을 수 있고(flow.mermaid), 범위 "mermaid" 로 읽어 고쳐 다시 넣는다. key 가 같은 노드는 id 가 이어진다.
+// 상자에는 메모함의 메모를 스티커로 붙인다(sticker, 마인드맵과 같다). 화살표에는 붙이지 않고, 저장하는 그림에는 그리지 않는다(rawdev 2026-12-17).
 // 사람이 화면에서 접고 펴고 확대한 것을 녹화하면(recording), AI 가 다듬은 재생 순서(sequence)를 써서 저절로 움직이는 SVG 로 저장한다(설계 12절).
 // SDK 의 PluginLogic 밖에서 코어가 있으면 부르는 함수 둘(032 30절):
 // - describeSelection(state, { selection, redrawn, current }): 화면이 만든 선택 내용(aic.flowchart/selection-1)을 AI 가 읽을 글로 옮긴다.
@@ -101,6 +102,11 @@ export interface EdgeContent {
   label: string;
   line: Line;
 }
+/** 스티커에는 글이 없다. 메모 id 로 코어에 물어 가져온다. node 는 붙은 상자다(마인드맵과 같다). 화살표에는 붙이지 않는다(rawdev 2026-12-17). */
+export interface StickerContent {
+  memo: string;
+  node: string;
+}
 /**
  * 재생 순서(@aic/plugin-sdk/sequence). 접기, 펴기, 보는 곳 옮기기를 정해 둔 차례대로 저절로 움직이는 그림 하나다(마인드맵과 같다).
  * play 는 검사를 거쳐 빠진 칸을 채운 모양이고, 노드 자리는 모두 노드 id 다(key 는 저장할 때 id 로 바꾼다). width 와 height 는 그림의 크기(픽셀)다.
@@ -124,6 +130,7 @@ export interface ScreenData {
   direction: Direction;
   nodes: Array<{ id: string } & NodeContent>;
   edges: Array<{ id: string } & EdgeContent>;
+  stickers: Array<{ id: string } & StickerContent>;
   sequences: Array<{ id: string } & SequenceContent>;
   recordings: Array<{ id: string } & RecordingContent>;
 }
@@ -193,6 +200,46 @@ function nodeRef(s: S, v: unknown, what: string): RecordValue {
   if (hit) return hit;
   if (r) throw new Reject('INVALID_INPUT', `${v} is a ${r.type}, not a node (${what})`);
   throw new Reject('TARGET_NOT_FOUND', `Cannot find node ${v} (${what}). Give a node id or a key from read_concept`);
+}
+
+// --- 스티커(마인드맵과 같다). 메모함의 메모를 상자에 붙인다. 화살표에는 붙이지 않는다 ---
+
+const MEMO_ID = /^memo\d+$/;
+const stickerOf = (r: RecordValue) => r.content as StickerContent;
+const stickersOn = (s: S, nodeId: string) => all(s, 'sticker').filter((r) => stickerOf(r).node === nodeId).sort(byId);
+/** 지워진 상자에 붙어 남은 스티커. */
+const orphanStickers = (s: S) => all(s, 'sticker').sort(byId).filter((x) => s.records[stickerOf(x).node]?.type !== 'node');
+/** 붙은 상자가 지워진 스티커의 수. 지우는 요약에 적어 AI 가 sticker.attach 로 옮기게 한다. */
+const orphanNote = (n: number) => (n ? `${count(n, 'sticker')} ${n === 1 ? 'remains' : 'remain'} on deleted boxes; move ${n === 1 ? 'it' : 'them'} with sticker.attach or ask the person` : '');
+
+/**
+ * 스티커의 메모. 메모함에 있는 메모의 id(memo3)나, 같은 요청에서 core.memo.add 로 만드는 메모의 임시 이름($이름)을 받는다(마인드맵과 같다).
+ * 플러그인은 코어 record 를 받지 않는다. 메모가 이 작업에 있고 지워지지 않았는지는 코어의 참조 검사가 보고,
+ * 임시 이름이 메모를 가리켰는지는 validate 가 진짜 id 의 꼴로 본다.
+ */
+function memoInput(s: S, input: Record<string, unknown>, ctx: CallContext): string {
+  const m = input.memo;
+  if (typeof m !== 'string' || m === '') {
+    throw new Reject('INVALID_INPUT', 'A sticker needs a memo. Give a memo id from the memo box (memo3) or the temporary name ($name) given with "as" to core.memo.add in the same request');
+  }
+  if (MEMO_ID.test(m)) return m;
+  if (!m.startsWith('$') || !ctx.tempNames.includes(m)) {
+    throw new Reject('INVALID_INPUT', `${m} is not a memo. Give a memo id from the memo box (memo3) or the temporary name given with "as" to core.memo.add in the same request`);
+  }
+  if (s.records[m]) throw new Reject('INVALID_INPUT', `${m} is a ${s.records[m].type} of this flowchart. Give the temporary name of a memo`);
+  return m;
+}
+
+/** 스티커를 붙일 상자. id 나 key 로 찾는다. 화살표는 따로 거절한다. */
+function stickerNode(s: S, v: unknown): RecordValue {
+  if (typeof v === 'string' && s.records[v]?.type === 'edge') throw new Reject('INVALID_INPUT', `${v} is an edge. Stickers attach to boxes (nodes) only. Attach it to a box at one end, or point to the edge with core.link.add`);
+  return nodeRef(s, v, 'the box to attach to');
+}
+
+/** 같은 메모를 같은 상자에 두 번 붙이지 않는다. 다른 상자에는 붙여도 된다. */
+function noTwin(s: S, memo: string, target: string, self?: string): void {
+  const twin = all(s, 'sticker').find((x) => x.id !== self && stickerOf(x).memo === memo && stickerOf(x).node === target);
+  if (twin) throw new Reject('INVALID_INPUT', `Memo ${memo} is already attached to node ${nameOf(s, target)} as sticker ${twin.id}`);
 }
 
 // 코어는 내용에서 임시 이름과 똑같은 글을 진짜 id 로 바꾼다. 그런 보통 글은 잘못 바뀌므로 받지 않는다.
@@ -427,13 +474,15 @@ const OPERATIONS: Record<string, Handler> = {
     if (key !== c.key) parts.push(`key ${c.key} to ${key}`);
     return { changes: [{ id: r.id, type: 'node', after: next }], summary: parts.length ? `Node ${r.id}: ${parts.join(', ')}` : `Node ${r.id}: nothing changed` };
   },
-  // 화살표는 굳은 참조다. 노드를 지우면 거기 닿은 화살표도 같은 요청에서 지운다
+  // 화살표는 굳은 참조다. 노드를 지우면 거기 닿은 화살표도 같은 요청에서 지운다.
+  // 스티커는 자동으로 떨어지지 않는다(999 2.1절, 마인드맵과 같다). 지운 노드에 붙은 스티커는 남아 지워진 노드를 가리킨다
   'node.remove': (s, input) => {
     const r = nodeRef(s, input.node, 'the node to delete');
     const cut = edgesOf(s).filter((x) => edgeOf(x).from === r.id || edgeOf(x).to === r.id);
+    const stuck = stickersOn(s, r.id).length;
     return {
       changes: [{ id: r.id, type: 'node', after: null }, ...cut.map((x) => ({ id: x.id, type: 'edge', after: null }))],
-      summary: `Deleted node (${nameOf(s, r.id)}) ${nodeText(nodeOf(r))}${cut.length ? `, with ${count(cut.length, 'edge')} that touched it` : ''}`,
+      summary: `Deleted node (${nameOf(s, r.id)}) ${nodeText(nodeOf(r))}${cut.length ? `, with ${count(cut.length, 'edge')} that touched it` : ''}${stuck ? `. ${count(stuck, 'sticker')} attached to it ${stuck === 1 ? 'remains' : 'remain'}; move ${stuck === 1 ? 'it' : 'them'} with sticker.attach or ask the person` : ''}`,
     };
   },
   'edge.add': (s, input, id, ctx) => {
@@ -463,6 +512,25 @@ const OPERATIONS: Record<string, Handler> = {
     return { changes: [{ id: r.id, type: 'edge', after: null }], summary: `Deleted edge (${r.id}) ${edgeText(s, edgeOf(r))}` };
   },
   'flow.mermaid': (s, input, id, ctx) => flowMermaid(s, input, id, ctx),
+  'sticker.add': (s, input, id, ctx) => {
+    const memo = memoInput(s, input, ctx);
+    const target = stickerNode(s, input.node).id;
+    noTwin(s, memo, target);
+    return {
+      changes: [{ id: id(0), type: 'sticker', prefix: 'st', after: { memo, node: target } satisfies StickerContent }],
+      summary: `Attached sticker (${id(0)}): memo ${memo} to node ${nameOf(s, target)}`,
+    };
+  },
+  'sticker.attach': (s, input) => {
+    const r = need(s, input.sticker, 'sticker', 'a sticker');
+    const target = stickerNode(s, input.node).id;
+    noTwin(s, stickerOf(r).memo, target, r.id);
+    return { changes: [{ id: r.id, type: 'sticker', after: { ...stickerOf(r), node: target } satisfies StickerContent }], summary: `Moved sticker (${r.id}): to node ${nameOf(s, target)}` };
+  },
+  'sticker.remove': (s, input) => {
+    const r = need(s, input.sticker, 'sticker', 'a sticker');
+    return { changes: [{ id: r.id, type: 'sticker', after: null }], summary: `Removed sticker (${r.id}). Memo ${stickerOf(r).memo} stays in the memo box` };
+  },
   // 재생 순서의 모양은 공통 모듈이 검사한다. 없는 노드를 가리키는 단계는 거절하지 않고 건너뛴다고 알린다(작업이 바뀌면 노드가 없어질 수 있다)
   'sequence.add': (s, input, id, ctx) => {
     if (sequencesOf(s).length >= MAX_SEQUENCES) throw new Reject('INVALID_INPUT', `A flowchart can hold up to ${MAX_SEQUENCES} playback sequences. Remove one with sequence.remove first`);
@@ -564,11 +632,14 @@ function flowMermaid(s: S, input: Record<string, unknown>, id: (k: number) => st
       finalNodes.push({ id: nid, ...after });
     }
   }
+  // 지우는 노드에 붙은 스티커는 남는다(node.remove 와 같다). key 가 같은 노드는 id 가 이어지므로 그 스티커도 그대로다
+  let stuck = 0;
   if (mode === 'replace') {
     for (const r of nodes) {
       if (f.nodes.has(nodeOf(r).key)) continue;
       changes.push({ id: r.id, type: 'node', after: null });
       tally.nRemove += 1;
+      stuck += stickersOn(s, r.id).length;
     }
   } else for (const r of nodes) if (!f.nodes.has(nodeOf(r).key)) finalNodes.push({ id: r.id, ...nodeOf(r) });
 
@@ -621,6 +692,7 @@ function flowMermaid(s: S, input: Record<string, unknown>, id: (k: number) => st
   tell('Nodes', [[tally.nAdd, 'added'], [tally.nChange, 'changed'], [tally.nKeep, 'unchanged'], [tally.nRemove, 'deleted']]);
   tell('Edges', [[tally.eAdd, 'added'], [tally.eChange, 'changed'], [tally.eKeep, 'unchanged'], [tally.eRemove, 'deleted']]);
   if (made.length) parts.push(`New nodes (key id): ${made.slice(0, 30).join(', ')}${made.length > 30 ? ` and ${made.length - 30} more` : ''}`);
+  if (stuck) parts.push(orphanNote(stuck));
   if (chart.title !== c.title || chart.direction !== c.direction) {
     const r = chartOf(s);
     changes.push(r ? { id: r.id, type: 'chart', after: chart } : { id: fresh(), type: 'chart', prefix: 'chart', after: chart });
@@ -686,8 +758,15 @@ export function checkFlow(nodes: Array<{ id: string; key: string; kind: string }
 }
 
 function refsOf(r: RecordValue): ContentRef[] {
-  if (r.type !== 'edge') return [];
   const out: ContentRef[] = [];
+  if (r.type === 'sticker') {
+    // 스티커는 대상이 지워져도 자동으로 떨어지지 않는다. 무른 참조다(029 6절, 마인드맵과 같다)
+    const c = stickerOf(r);
+    if (typeof c?.memo === 'string' && c.memo) out.push({ from: r.id, to: c.memo, kind: 'sticker_memo', soft: true });
+    if (typeof c?.node === 'string' && c.node) out.push({ from: r.id, to: c.node, kind: 'sticker_node', soft: true });
+    return out;
+  }
+  if (r.type !== 'edge') return [];
   const c = edgeOf(r);
   if (typeof c?.from === 'string') out.push({ from: r.id, to: c.from, kind: 'edge_from' });
   if (typeof c?.to === 'string') out.push({ from: r.id, to: c.to, kind: 'edge_to' });
@@ -721,6 +800,13 @@ function validate(candidate: S, changed: string[]): Violation[] {
       if (typeof c?.from !== 'string' || typeof c?.to !== 'string') err(id, 'no_ends', `Edge ${id} must have from and to`);
       if (!LINES.includes(c?.line as Line)) err(id, 'bad_line', `The line of edge ${id} must be one of ${LINES.join(', ')}`);
       if (typeof c?.label !== 'string' || [...c.label].length > MAX_EDGE_LABEL || /\n/.test(c.label)) err(id, 'bad_label', `The name of edge ${id} must be one line of up to ${MAX_EDGE_LABEL} characters`);
+    } else if (r.type === 'sticker') {
+      const c = stickerOf(r);
+      // 스티커의 메모는 코어 record 라 여기서는 보이지 않는다. 코어가 본다
+      if (typeof c?.memo !== 'string' || !MEMO_ID.test(c.memo)) err(id, 'sticker_not_memo', `Sticker ${id} must point to a memo in the memo box`);
+      const to = typeof c?.node === 'string' ? candidate.records[c.node] : undefined;
+      if (!to) err(id, 'dangling_ref', `${String(c?.node)}, which sticker ${id} is attached to, does not exist`);
+      else if (to.type !== 'node') err(id, 'wrong_ref_type', `Sticker ${id} must be attached to a box (node), but ${c.node} is a ${to.type}`);
     } else if (r.type === 'chart') {
       charted = true;
       const c = r.content as ChartContent;
@@ -753,13 +839,13 @@ function validate(candidate: S, changed: string[]): Violation[] {
     const charts = all(candidate, 'chart').sort(byId);
     if (charts.length > 1) err(charts.map((x) => x.id).find((x) => changedSet.has(x)) ?? charts[1].id, 'second_chart', `There is only one chart record: ${charts.map((x) => x.id).join(', ')}`);
   }
-  // 지운 노드를 남은 화살표가 가리키면 막는다
+  // 지운 노드를 남은 화살표가 가리키면 막는다. 스티커의 무른 참조만 예외다
   const gone = changed.filter((id) => !candidate.records[id]);
   if (gone.length > 0) {
     const goneSet = new Set(gone);
     for (const r of Object.values(candidate.records)) {
       if (changedSet.has(r.id)) continue;
-      for (const ref of refsOf(r)) if (goneSet.has(ref.to)) err(r.id, 'dangling_ref', `${r.id} points to ${ref.to}, which was deleted`);
+      for (const ref of refsOf(r)) if (!ref.soft && goneSet.has(ref.to)) err(r.id, 'dangling_ref', `${r.id} points to ${ref.to}, which was deleted`);
     }
   }
   return out;
@@ -775,6 +861,7 @@ function screenData(s: S): ScreenData {
     direction: c.direction,
     nodes: nodesOf(s).map((r) => ({ id: r.id, ...nodeOf(r) })),
     edges: edgesOf(s).map((r) => ({ id: r.id, ...edgeOf(r) })),
+    stickers: all(s, 'sticker').sort(byId).map((r) => ({ id: r.id, ...stickerOf(r) })),
     sequences: sequencesOf(s).map((r) => ({ id: r.id, ...seqOf(r) })),
     recordings: recordingsOf(s).map((r) => ({ id: r.id, ...recOf(r) })),
   };
@@ -845,7 +932,7 @@ function readScope(s: S, scope: Scope | null): string[] | 'mermaid' | null {
     if (!r) throw new Reject('TARGET_NOT_FOUND', `Cannot find ${id}. Give a node id, an edge id, or "mermaid"`);
     if (r.type === 'node') out.push(id);
     else if (r.type === 'edge') out.push(edgeOf(r).from, edgeOf(r).to);
-    else throw new Reject('INVALID_INPUT', `${id} is a ${r.type}. Give a node id, an edge id, or "mermaid"`);
+    else throw new Reject('INVALID_INPUT', `${id} is a ${r.type}. Give a node id, an edge id, or "mermaid"${r.type === 'sticker' ? `. A sticker is read with its node (${stickerOf(r).node})` : ''}`);
   }
   return [...new Set(out)];
 }
@@ -856,9 +943,15 @@ function conceptText(s: S, focus: string[] | null, mine: PendingChange[]): { tex
   const c = chartContent(s);
   const nodes = nodesOf(s);
   const edges = edgesOf(s);
-  const head = `Flowchart${c.title ? ` "${c.title}"` : ''} (${DIRECTION_WORD[c.direction]}), ${count(nodes.length, 'node')}, ${count(edges.length, 'edge')}`;
+  const stickers = all(s, 'sticker').length;
+  const head = `Flowchart${c.title ? ` "${c.title}"` : ''} (${DIRECTION_WORD[c.direction]}), ${count(nodes.length, 'node')}, ${count(edges.length, 'edge')}${stickers ? `, ${count(stickers, 'sticker')}` : ''}`;
+  // 스티커에는 메모의 글이 없다. 메모의 글은 코어가 메모함 칸에 적는다(029 5.1절). 지워진 상자에 남은 스티커는 따로 적는다
+  const orphans = orphanStickers(s);
+  const orphanLines = orphans.length
+    ? ['', 'Stickers left on deleted boxes (move them with sticker.attach, or ask the person and remove them)', ...orphans.map((x) => `- Sticker (${x.id})${star(x.id)}: memo ${stickerOf(x).memo}, deleted node ${stickerOf(x).node}`)]
+    : [];
   if (nodes.length === 0) {
-    return { text: `${head}\nThe flowchart is empty. Draw the flow the person describes with one flow.mermaid (Mermaid flowchart text), or add nodes with node.add and join them with edge.add.`, records: [] };
+    return { text: [`${head}\nThe flowchart is empty. Draw the flow the person describes with one flow.mermaid (Mermaid flowchart text), or add nodes with node.add and join them with edge.add.`, ...orphanLines].join('\n'), records: [] };
   }
   const focusSet = focus ? new Set(focus) : null;
   const touches = (e: RecordValue) => !focusSet || focusSet.has(edgeOf(e).from) || focusSet.has(edgeOf(e).to);
@@ -869,6 +962,7 @@ function conceptText(s: S, focus: string[] | null, mine: PendingChange[]): { tex
   for (const r of shownNodes) {
     const n = nodeOf(r);
     lines.push(`- (${r.id})${star(r.id)} ${n.key !== r.id ? `${n.key} ` : ''}${nodeText(n)}`);
+    for (const x of stickersOn(s, r.id)) lines.push(`  Sticker (${x.id})${star(x.id)}: memo ${stickerOf(x).memo}`);
     for (const e of shownEdges) if (edgeOf(e).to === r.id && edgeOf(e).from !== r.id) lines.push(`  <- (${e.id}) ${nameOf(s, edgeOf(e).from)}${tail(edgeOf(e))}`);
     for (const e of shownEdges) if (edgeOf(e).from === r.id) lines.push(`  -> (${e.id}) ${nameOf(s, edgeOf(e).to)}${tail(edgeOf(e))}`);
   }
@@ -876,6 +970,7 @@ function conceptText(s: S, focus: string[] | null, mine: PendingChange[]): { tex
     lines.push('', 'Edges');
     for (const e of shownEdges) lines.push(`- (${e.id})${star(e.id)} ${edgeText(s, edgeOf(e))}`);
   }
+  lines.push(...orphanLines);
   // 재생 순서와 녹화도 전체를 읽을 때만 적는다. 검사가 읽는 글의 끝에 오도록 그 앞에 둔다
   const sequences = focus ? [] : sequencesOf(s);
   const recordings = focus ? [] : recordingsOf(s);
@@ -895,7 +990,9 @@ function conceptText(s: S, focus: string[] | null, mine: PendingChange[]): { tex
     const notes = checkFlow(nodes.map((r) => ({ id: r.id, ...nodeOf(r) })), edges.map(edgeOf));
     if (notes.length) lines.push('', 'Check (notices only; nothing is blocked)', ...notes.map((t) => `- ${t}`));
   }
-  return { text: lines.join('\n'), records: [...shownNodes.map((r) => r.id), ...shownEdges.map((e) => e.id)] };
+  // 좁혀 읽으면 보인 상자의 스티커도 그 범위의 record 다
+  const shownStickers = shownNodes.flatMap((r) => stickersOn(s, r.id).map((x) => x.id));
+  return { text: lines.join('\n'), records: [...shownNodes.map((r) => r.id), ...shownEdges.map((e) => e.id), ...shownStickers] };
 }
 
 function project(s: S, scope: Scope | null, mine: PendingChange[]): ProjectResult {
@@ -904,8 +1001,13 @@ function project(s: S, scope: Scope | null, mine: PendingChange[]): ProjectResul
   const json = screenData(s);
   if (focus === 'mermaid') {
     const text = formatMermaid(json, json.nodes, json.edges);
+    // Mermaid 글에는 스티커를 적을 곳이 없다. 수만 적는다. key 를 지키면 스티커도 그 상자에 남는다
+    const left = orphanStickers(s).length;
+    const stickers = json.stickers.length
+      ? `\n${count(json.stickers.length, 'sticker')} (memos attached to boxes) ${json.stickers.length === 1 ? 'is' : 'are'} not in Mermaid text${left ? `, ${left} of them on deleted boxes` : ''}. Boxes that keep their key keep their stickers; a full read lists them.`
+      : '';
     return {
-      text: `The flowchart as Mermaid text. Node names are keys. Change it and send it back with flow.mermaid; nodes that keep their key keep their id.\n\`\`\`mermaid\n${text}\`\`\``,
+      text: `The flowchart as Mermaid text. Node names are keys. Change it and send it back with flow.mermaid; nodes that keep their key keep their id.\n\`\`\`mermaid\n${text}\`\`\`${stickers}`,
       scopeLabel: 'Read the flowchart as Mermaid text',
       json,
       records: [...json.nodes.map((n) => n.id), ...json.edges.map((e) => e.id)],
@@ -925,6 +1027,7 @@ function resolveLabel(s: S, id: string): string {
   if (!r) return id;
   if (r.type === 'node') return `Node ${nameOf(s, id)}: ${shown(nodeOf(r).label) || `[${nodeOf(r).kind}]`}`;
   if (r.type === 'edge') return `Edge ${id}: ${edgeText(s, edgeOf(r))}`;
+  if (r.type === 'sticker') return `Sticker ${id}: memo ${stickerOf(r).memo} on node ${nameOf(s, stickerOf(r).node)}${s.records[stickerOf(r).node]?.type === 'node' ? '' : ' (deleted)'}`;
   if (r.type === 'chart') return `Chart ${id}: ${chartContent(s).title || 'no title'}`;
   if (r.type === 'sequence') return `Playback sequence ${id}: ${seqOf(r).name}`;
   if (r.type === 'recording') return `Recording ${id}: ${recOf(r).name}`;
@@ -1002,6 +1105,8 @@ function describeSelection(s: S, input: { selection: unknown; redrawn?: unknown;
     parts.push(ins.length ? `Comes from ${ins.map((e) => one(e, 'from')).join('; ')}.` : 'Nothing comes into it.');
     parts.push(outs.length ? `Goes to ${outs.map((e) => one(e, 'to')).join('; ')}.` : 'Nothing goes out of it.');
     if (folded.has(id)) parts.push('It was folded on the person\'s screen, so the flow after it was not visible.');
+    const sts = stickersOn(s, id);
+    if (sts.length) parts.push(`Stickers on it: ${sts.map((x) => `(${x.id}) memo ${stickerOf(x).memo}`).join(', ')}. Read the memo text in the memo box.`);
     lines.push(parts.join(' '));
   }
   if (sel.nodes.length > MAX_SELECTION_LINES) lines.push(`- and ${sel.nodes.length - MAX_SELECTION_LINES} more. Read them with node ids in scope`);
@@ -1148,6 +1253,7 @@ const EXPORT_FIELDS: Record<string, string> = {
   label: 'Nodes: the text in the box, with its line breaks. Edges: the name of the arrow. Left out when empty',
   kind: `Node kind: ${FC_KINDS.join(', ')}, or another short name (drawn as a process box)`,
   line: `Edge line: ${LINES.join(', ')}`,
+  stickers: 'Nodes: memo ids of the stickers on the box (memos in the memo box of this work). Left out when there are none',
   direction: 'Beside the nodes and edges: the direction of the chart, TB (top to bottom), BT, LR (left to right) or RL',
 };
 
@@ -1156,6 +1262,7 @@ interface FlowItem {
   id: string;
   label?: string;
   kind?: string;
+  stickers?: string[];
   children?: FlowItem[];
 }
 /** 그래프의 선. 목록과 나무를 잇는 화살표는 데이터에 없으므로 id 가 빈 글이다. */
@@ -1199,7 +1306,10 @@ function exportData(s: S, req: ExportRequest): ExchangeData {
   const inside = exportNodes(s, req?.scope ?? null);
   const nodes = nodesOf(s)
     .filter((r) => inside.has(r.id))
-    .map((r) => ({ id: r.id, ...(nodeOf(r).label ? { label: nodeOf(r).label } : {}), kind: nodeOf(r).kind }));
+    .map((r) => {
+      const memos = stickersOn(s, r.id).map((x) => stickerOf(x).memo);
+      return { id: r.id, ...(nodeOf(r).label ? { label: nodeOf(r).label } : {}), kind: nodeOf(r).kind, ...(memos.length ? { stickers: memos } : {}) };
+    });
   const edges = edgesOf(s)
     .filter((r) => inside.has(edgeOf(r).from) && inside.has(edgeOf(r).to))
     .map((r) => ({ id: r.id, from: edgeOf(r).from, to: edgeOf(r).to, ...(edgeOf(r).label ? { label: edgeOf(r).label } : {}), line: edgeOf(r).line }));
@@ -1208,6 +1318,7 @@ function exportData(s: S, req: ExportRequest): ExchangeData {
   const missing: Array<[number, string]> = [
     [sequencesOf(s).length, 'playback sequences'],
     [recordingsOf(s).length, 'recordings'],
+    [orphanStickers(s).length, 'stickers left on deleted boxes'],
     [halfway, 'edges with one end outside the exported nodes'],
   ];
   const notIncluded: ExchangeNote[] = [...(c.title ? [{ what: 'chart title' }] : []), ...missing.filter(([n]) => n > 0).map(([n, what]) => ({ what, count: n }))];
@@ -1262,11 +1373,13 @@ function flatItems(roots: FlowItem[]): FlowItem[] {
  *   그래프 옆의 direction 은 replace 일 때만 쓴다.
  * - 같은 원본 화면에서 앞서 들인 항목(ctx.imported)은 새로 만들지 않고 그 상자나 화살표를 고친다. 데이터에 종류나 선이 없으면 그것은 그대로 둔다.
  * - 화살표의 두 끝은 이번에 들인 노드나 앞서 들인 노드다. list 와 tree 를 잇는 화살표는 두 상자 사이에 같은 쪽으로 이미 있으면 다시 긋지 않는다.
+ * - graph 와 tree 항목의 stickers(메모 id)는 options.keepStickers 일 때만 그 상자에 붙이고, 아니면 dropped 에 적는다(마인드맵과 같다).
  */
 function importData(s: S, input: { data: ExchangeData; instructions?: { place?: { mode: string; at?: string }; options?: Record<string, unknown> } }, ctx: ImportContext): ImportOk {
   const d = input.data;
   if (d.shape !== 'graph' && d.shape !== 'list' && d.shape !== 'tree') throw new Reject('INVALID_INPUT', `The flowchart takes graph, list or tree data, not ${d.shape}`);
   const mode = input.instructions?.place?.mode ?? 'append';
+  const keepStickers = input.instructions?.options?.keepStickers === true;
   const imported = ctx?.imported ?? {};
   const st = stepper(s);
   let items: FlowItem[];
@@ -1380,6 +1493,25 @@ function importData(s: S, input: { data: ExchangeData; instructions?: { place?: 
     else if (want !== now && mode === 'replace') st.run('chart.update', { direction: want });
     else if (want !== now) dropped.push({ what: 'direction', note: `${want} is applied only with place replace; the chart keeps ${now}` });
   }
+  // 스티커. options.keepStickers 일 때만 메모 id 를 붙이고, 그 상자에 이미 붙은 메모는 다시 붙이지 않는다(마인드맵과 같다)
+  let attached = 0;
+  const memos = items.reduce((n, x) => n + (x.stickers?.length ?? 0), 0);
+  if (memos && !keepStickers) dropped.push({ what: 'stickers', count: memos, note: STICKERS_LEFT });
+  else if (memos) {
+    let notMemo = 0;
+    for (const x of items) {
+      for (const memo of x.stickers ?? []) {
+        if (!MEMO_ID.test(memo)) {
+          notMemo += 1;
+          continue;
+        }
+        if (all(st.state, 'sticker').some((r) => stickerOf(r).memo === memo && stickerOf(r).node === ids[x.id])) continue;
+        st.run('sticker.add', { memo, node: ids[x.id] }, x.id);
+        attached += 1;
+      }
+    }
+    if (notMemo) dropped.push({ what: 'stickers', count: notMemo, note: 'Not memo ids of this work (such as memo3)' });
+  }
 
   const removedNodes = [...nodesBefore].filter((id) => !st.state.records[id]).length;
   const removedEdges = [...edgesBefore].filter((id) => !st.state.records[id]).length;
@@ -1387,6 +1519,9 @@ function importData(s: S, input: { data: ExchangeData; instructions?: { place?: 
   const parts = [`Imported ${what} into the flowchart (${mode}): ${count(added, 'new node')}, ${count(drawn, 'new edge')}`];
   if (keptNodes || keptEdges) parts.push(`${count(keptNodes, 'node')} and ${count(keptEdges, 'edge')} imported before kept and updated`);
   if (joined) parts.push(`${count(joined, 'joining edge')} already there`);
+  if (attached) parts.push(`${count(attached, 'sticker')} attached`);
+  const left = orphanStickers(st.state).length - orphanStickers(s).length;
+  if (left > 0) parts.push(orphanNote(left));
   if (removedNodes || removedEdges) parts.push(`${count(removedNodes, 'node')} and ${count(removedEdges, 'edge')} deleted`);
   if (d.shape === 'graph' && mode === 'replace' && chartContent(st.state).direction !== chartContent(s).direction) parts.push(`direction ${DIRECTION_WORD[chartContent(s).direction]} to ${DIRECTION_WORD[chartContent(st.state).direction]}`);
   const notes = checkFlow(
@@ -1400,6 +1535,10 @@ const LIST_FIELDS: Record<string, ImportFieldSpec> = {
   label: { type: 'text', required: true, about: `Text in the box, up to ${MAX_LABEL} characters; line breaks are kept` },
   kind: { type: 'text', about: `Box kind: ${FC_KINDS.join(', ')}; another short name is kept and drawn as a process box. Left out: process` },
 };
+// 스티커는 메모 id 만 받고 options.keepStickers 일 때만 붙인다(마인드맵과 같다). 메모는 작업에 하나인 메모함의 것이라 같은 작업의 화면 사이에서만 뜻이 있다
+const STICKERS_LEFT = 'Not attached. Give options.keepStickers to attach the memos again as stickers; ask the person first';
+const STICKERS_FIELD: ImportFieldSpec = { type: 'ids', about: 'Memo ids of this work (memo3). Attached to the box as stickers only with options.keepStickers' };
+const STICKER_OPTIONS = { keepStickers: { type: 'boolean' as const, about: 'Attach the memos in stickers to the boxes as stickers. Ask the person first' } };
 const PLACE = {
   append: { about: 'Adds the boxes and arrows to the chart' },
   replace: { about: 'The data becomes the whole chart: boxes and arrows that are not in it are deleted. The title, playback sequences and recordings stay' },
@@ -1414,6 +1553,7 @@ const DATA: DataDeclaration = {
       fields: {
         label: { type: 'text', about: `Text in the box, up to ${MAX_LABEL} characters; line breaks are kept. Left out: a box without text` },
         kind: LIST_FIELDS.kind,
+        stickers: STICKERS_FIELD,
       },
       edgeFields: {
         label: { type: 'text', about: `Name of the arrow, one line of up to ${MAX_EDGE_LABEL} characters` },
@@ -1421,6 +1561,7 @@ const DATA: DataDeclaration = {
       },
       extras: { direction: 'Direction of the chart: TB, BT, LR or RL. Applied only with place replace' },
       place: PLACE,
+      options: STICKER_OPTIONS,
       example: { place: { mode: 'append' } },
     },
     {
@@ -1433,8 +1574,9 @@ const DATA: DataDeclaration = {
     {
       shape: 'tree',
       summary: 'Each item becomes a box, and each box is joined to the boxes of its children by arrows (a flow that splits)',
-      fields: LIST_FIELDS,
+      fields: { ...LIST_FIELDS, stickers: STICKERS_FIELD },
       place: PLACE,
+      options: STICKER_OPTIONS,
       example: { place: { mode: 'append' } },
     },
   ],
@@ -1454,14 +1596,17 @@ const AI_GUIDE = [
   'Every edge has its arrow head at the to end. line is solid (the default), dotted or thick. Give the edges that leave a decision short names such as yes and no. Two nodes can have several edges between them, and an edge can go back to an earlier step to make a loop. Deleting a node also deletes the edges that touch it.',
   'The direction is TB (top to bottom, the default), BT, LR or RL. The person can switch between top to bottom and left to right on the screen; keep the direction the person chose.',
   'A full read ends with Check: notices about a missing start or end node, nodes a start cannot reach, steps that never reach an end, and decisions with no exit or with unnamed exits. They block nothing. Fix them when they are mistakes, and leave them when the flow is meant that way.',
-  'The person cannot add boxes, join them or change text on this screen; that is your job. The person selects boxes or edges and sends them with words. Read them with read_selection; the description is the chart the person sees now. If a selected box was folded on the person\'s screen, the person spoke without seeing the flow after it.',
-  'How to read this screen: read it as text with read_concept. The text has every node with its kind, text and the edges in and out, and every edge, so it holds all the content. Give a node id or an edge id in scope to read that place with the nodes right before and after it, and scope "mermaid" to get the whole chart as Mermaid text to edit. A picture costs as much input as its size and adds no content, so use read_image only to check how it looks: once after you first draw the chart or change it a lot, when the person asks how it looks, and to see the last picture of a playback sequence you wrote. Do not read the picture after a small change. There is no read_content for this screen.',
+  'A sticker attaches a memo from the core memo box to a box (node). Stickers attach to boxes only, not to edges; to point at an edge, use core.link.add. The sticker itself has no text. To attach a memo that is already in the memo box, give its memo id (memo3) in memo of sticker.add. Do not copy it by creating a new memo with the same text. To write a new thought and attach it, create the memo with core.memo.add in the same request (give a $name with "as") and give that $name in memo of sticker.add. The same memo can be attached to other boxes too, but not twice to the same box.',
+  'Ask the person before you attach or remove a sticker. Stickers are never attached or removed automatically. When a sticker is removed, the memo stays in the memo box. To change part of a memo, use core.memo.edit with the exact text. Use core.memo.update only to rewrite the whole memo. The picture shows only the number of memos on a box that has stickers, and the person selects the box and reads the text in the side panel. Stickers are not drawn in saved SVG or PNG files or in moving SVG files.',
+  'Deleting a box (node.remove, or flow.mermaid replace without its key) does not delete its stickers: they remain and point to the deleted box, a full read lists them under Stickers left on deleted boxes, and the summary says how many remain. If a sticker is still useful, move it to another box with sticker.attach. If not, ask the person and remove it. A box whose key stays in the Mermaid text keeps its id and its stickers, so keep the keys when you rewrite the text. Mermaid text has no place for stickers; the "mermaid" read gives only their number.',
+  'The person cannot add boxes, join them or change text on this screen; that is your job. The person can attach, edit, move and remove stickers on the screen. The person selects boxes or edges and sends them with words. Read them with read_selection; the description is the chart the person sees now. If a selected box was folded on the person\'s screen, the person spoke without seeing the flow after it.',
+  'How to read this screen: read it as text with read_concept. The text has every node with its kind, text, stickers and the edges in and out, and every edge, so it holds all the content. Give a node id or an edge id in scope to read that place with the nodes right before and after it, and scope "mermaid" to get the whole chart as Mermaid text to edit. A picture costs as much input as its size and adds no content, so use read_image only to check how it looks: once after you first draw the chart or change it a lot, when the person asks how it looks, and to see the last picture of a playback sequence you wrote. Do not read the picture after a small change. There is no read_content for this screen.',
   'The flowchart can also play by itself. A playback sequence is a list of steps (unfold, fold, move the view, wait), and it is saved as a moving SVG file to put in a slide. The person records on the screen what to fold, unfold and zoom, and sends you the recording; you read it with read_selection and write a playback sequence with sequence.add so that it plays smoothly. You can also write one from the words of the person alone. Change a sequence with sequence.update, giving only the fields that change. Keep the recording unless the person asks you to remove it. A full read lists the playback sequences and the recordings.',
   'Folding follows the flow. A box with an arrow going forward (not one that goes back to an earlier step) has a fold mark. Folding it hides the arrows that leave it and the boxes that can be reached only through it; a box that another open path still reaches stays, and an arrow between two boxes that are still shown stays unless it leaves a folded box. Unfolding shows them again along the arrows. Folding a box without forward arrows does nothing. Boxes never move: every box keeps its place in the whole chart, and a box that appears comes out of the box above it in the flow. To show a flow step by step, fold every box at the start (list them all in "folded") and unfold them in order; if only the first box is folded, unfolding it shows everything at once. The target "branch" of a node is that box and the boxes that can be reached only through it.',
   'In a sequence, the ids in "folded", the node of unfold and fold, and the node of a view target are node ids; a key is changed to its node id when saved. Edges cannot be folded or targeted. Edge names are drawn in the moving picture and appear and hide with their arrows. The moving picture uses the direction of the chart when it is saved or read, so after the direction changes every sequence plays in the new direction. Box targets and recordings are in layout units of the direction they were made in, so after a direction change replace box targets with node targets.',
   'A saved picture has a white background. When it goes on a colored slide or page and the person wants no background, give "transparent": true in view, as { "sequence": "sq1", "transparent": true } for a moving SVG or { "transparent": true } alone for the still picture. The person makes the same choice with the Transparent background check box next to the save button of a playback sequence.',
   'When the person wants a moving picture, tell them how to record it: the red dot record button on the screen records what they fold, unfold and zoom (the round fold marks on the boxes, Fold all and Unfold all, dragging, the wheel and the zoom buttons), and clicking it again stops and sends the recording to you. They can also tell you the order in words. When the person wants the file, save it yourself with save_output and the view { "sequence": id } (add "transparent": true for no background). Then tell the person that it is in the Saved files list of the Outputs tab, where they can download it or put it in a slide. The person can also save it with the save button of the playback sequence in the side panel.',
-  'Moving data to and from other screens: export_data gives a graph of nodes (label, kind) and edges (label, line), with direction beside it; keys are not exported and imported boxes get new keys. import_data takes a graph, a list (each box joined to the next) or a tree (each box joined to its children) whose items have this chart\'s fields: label (required in a list or tree) and kind, and label and line on graph edges. Give map for a field with another name (such as title or name to label) and values or else for kinds or lines this chart does not have. Place: append adds to the chart, replace makes the data the whole chart (the title, sequences and recordings stay); direction is applied only with replace. Importing again from the same screen updates the boxes and arrows made before instead of adding new ones.',
+  'Moving data to and from other screens: export_data gives a graph of nodes (label, kind, and stickers as memo ids) and edges (label, line), with direction beside it; keys are not exported and imported boxes get new keys. import_data takes a graph, a list (each box joined to the next) or a tree (each box joined to its children) whose items have this chart\'s fields: label (required in a list or tree) and kind, stickers on graph nodes and tree items, and label and line on graph edges. Stickers are attached only with options.keepStickers, after asking the person. Give map for a field with another name (such as title or name to label) and values or else for kinds or lines this chart does not have. Place: append adds to the chart, replace makes the data the whole chart (the title, sequences and recordings stay); direction is applied only with replace. Importing again from the same screen updates the boxes and arrows made before instead of adding new ones.',
 ].join(' ');
 const FULL_GUIDE = `${AI_GUIDE}\n\n${SEQUENCE_GUIDE}`;
 
@@ -1525,7 +1670,7 @@ const DESCRIPTION: Description = {
       ],
     },
     { op: 'node.update', input: { node: 'Node id or key', kind: 'New kind. Unchanged if left out', label: 'New text. Unchanged if left out', key: 'New key. Unchanged if left out' }, summary: 'Changes the kind, the text or the key. The id stays the same' },
-    { op: 'node.remove', input: { node: 'Node id or key' }, summary: 'Deletes a node and the edges that touch it' },
+    { op: 'node.remove', input: { node: 'Node id or key' }, summary: 'Deletes a node and the edges that touch it. Stickers that were attached remain' },
     {
       op: 'edge.add',
       input: { from: 'Node id, key or $name where the edge starts', to: 'Node id, key or $name the arrow points to', label: `Short name, up to ${MAX_EDGE_LABEL} characters. No name if left out`, line: 'solid (the default), dotted or thick' },
@@ -1534,6 +1679,17 @@ const DESCRIPTION: Description = {
     },
     { op: 'edge.update', input: { edge: 'Edge id', label: 'New name. Empty text removes it', line: 'solid, dotted or thick', from: 'New start node', to: 'New end node' }, summary: 'Changes an edge. Fields left out stay as they are. The id stays the same' },
     { op: 'edge.remove', input: { edge: 'Edge id' }, summary: 'Deletes an edge. The two nodes stay' },
+    {
+      op: 'sticker.add',
+      input: { memo: 'Memo id from the memo box (memo3), or the $name of a memo created with core.memo.add in the same request', node: 'Node id, key or $name of the box to attach to. Not an edge' },
+      summary: 'Attaches a sticker to a box. Attach an existing memo, or create a new memo in the same request and attach it. Ask the person first',
+      example: [
+        { op: 'core.memo.add', as: '$m', input: { text: 'Ask the support team how long a reset link stays valid' } },
+        { op: 'sticker.add', input: { memo: '$m', node: 'found' } },
+      ],
+    },
+    { op: 'sticker.attach', input: { sticker: 'Sticker id', node: 'Node id or key of the box to move it to' }, summary: 'Moves a sticker to another box' },
+    { op: 'sticker.remove', input: { sticker: 'Sticker id' }, summary: 'Removes a sticker. The memo stays in the memo box' },
     {
       op: 'sequence.add',
       input: {

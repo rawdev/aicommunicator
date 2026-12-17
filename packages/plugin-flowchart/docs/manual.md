@@ -29,6 +29,7 @@ For ideas that spread out from one topic, the Mind Map plugin (aic.mindmap) fits
   Kinds are not limited to this list. Any short name (lowercase letters, digits and `-`, up to 30 characters) is kept, and the screen draws it as a process box with the name in small letters at the top left. Mermaid shape names such as `diamond`, `cyl`, `lean-r`, `stadium` and `hex` are changed too (`hex` becomes `prepare`, which the screen draws as a process box).
 - **Key**: a short unique name of the node (English letters, digits, `_` and `-`), the same as the node name in Mermaid text. Without a key, the node id is the key. A key shaped like `n12` is always that node's own id.
 - **Edge**: an arrow from one node to another. Its id looks like `e1`. The arrow head is always at the `to` end. It can have a short name (yes, no, try again) and a line: solid, dotted or thick. Two nodes can have several edges, and an edge can go back to an earlier step to make a loop, or to its own node.
+- **Sticker**: a thought attached to a box. The text is in a memo in the memo box, and the sticker shows that memo on the box. Its id looks like `st1`. The picture shows only the number of memos at the top right of the box, and the text appears in the side panel when you select the box. Stickers attach to boxes only, not to arrows. They are not drawn in saved SVG or PNG files or in the moving SVG.
 - **Direction**: top to bottom (`TB`, the default), bottom to top (`BT`), left to right (`LR`) or right to left (`RL`).
 - **Title**: an optional name of the chart. It becomes the name of the saved file.
 
@@ -36,7 +37,7 @@ The position of a box is not saved. The screen places the boxes in layers by the
 
 ## What the screen can do
 
-The picture takes almost the whole screen. There is one row of icons at the top: Fit to screen, Zoom in, Zoom out, the direction switch, Fold all, Unfold all, How to use, the Record button (a red dot in a white circle), and at the right end Tell the AI and Save as a file. When there are recordings or playback sequences, a side panel icon appears at the right end too. Hover over an icon to see its name. The words in [ ] below are those names.
+The picture takes almost the whole screen. There is one row of icons at the top: Fit to screen, Zoom in, Zoom out, the direction switch, Fold all, Unfold all, How to use, the Record button (a red dot in a white circle), and at the right end Tell the AI and Save as a file. When there are stickers, recordings or playback sequences, a side panel icon appears at the right end too. The side panel holds "Stickers", "Stickers on deleted boxes" and "Playback". It starts hidden and opens over the picture. With one box selected, the [Stickers] icon in its tools at the top left opens it too. While the side panel is closed, if stickers are left on deleted boxes, a button with their number shows in the top row; click it to open the side panel. Hover over an icon to see its name. The words in [ ] below are those names.
 
 | Feature | What you do | What the AI does |
 | --- | --- | --- |
@@ -47,6 +48,10 @@ The picture takes almost the whole screen. There is one row of icons at the top:
 | Change the direction | Click the arrow icon. It switches between top to bottom and left to right | `chart.update` with `direction` |
 | Change the view | Drag empty space or a box to move the picture, and use the wheel to zoom. [Fit to screen], [Zoom in] and [Zoom out] are at the top | Nothing |
 | Fold and unfold | Click the small circle where the flow leaves a box (below it from top to bottom, to its right from left to right). The arrows that leave the box and the boxes that can be reached only through it are hidden, and the circle shows how many boxes are hidden. Click it again to unfold. With one box selected, Space does the same. [Fold all] and [Unfold all] are at the top. Boxes never move when you fold | Nothing. Folding is how your screen looks, and it is not saved |
+| Attach a sticker | Select one box and click [Stickers] in its tools. In "Stickers" in the side panel, click [+ Sticker], write the text and click [Save] (or press Ctrl+Enter). Or choose a memo from the memo box in the list below it | Asks the person first. For new text, sends `core.memo.add` and `sticker.add` in one request. For an existing memo, gives the memo id to `sticker.add` |
+| Read a sticker | Select the box. Click the text of a sticker to show all of it | Reads the memo id in `read_concept` and the text in the memo box |
+| Edit sticker text | Click [Edit] on the sticker in the side panel | `core.memo.update` or `core.memo.edit` |
+| Move or remove a sticker | Click [Move] on the sticker, then click the box to attach it to (click empty space to stop). [Remove] removes only the sticker and leaves the memo in the memo box | Asks the person first, then `sticker.attach`, `sticker.remove` |
 | Save as a file | Click [Save as a file] at the top, then [Save as SVG] or [Save as PNG] (longest side 2048 pixels, transparent background) | Nothing. You save on the screen |
 | Record | Click the [Record what you fold, unfold and zoom] button at the top (a red dot in a white circle; while it records the dot is a red square). Fold, unfold, drag and zoom as usual, then click the button again. The recording is saved and becomes the selection, so the box to tell the AI appears at the top left. The direction switch is off while you record | Reads the recording with `read_selection` or `read_concept` |
 | Make it play smoothly | With the recording selected, write words such as "make this play smoothly" in the box at the top left and press Enter | Writes a playback sequence with `sequence.add` |
@@ -57,6 +62,8 @@ The picture takes almost the whole screen. There is one row of icons at the top:
 | Delete a recording or a playback sequence | Select it and click [Delete] | Asks the person first, then `recording.remove` or `sequence.remove` |
 | Undo | Ctrl+Z (Cmd+Z), Ctrl+Shift+Z or Ctrl+Y while the picture has the focus. They undo or redo your own changes, such as the direction | Nothing |
 | Change text, add or remove boxes and arrows | Tell the AI | `node.update`, `node.add`, `node.remove`, `edge.add`, `edge.update`, `edge.remove`, or `flow.mermaid` |
+
+When a box with stickers is deleted, its stickers stay and appear in "Stickers on deleted boxes" in the side panel. Move them to another box with [Move], or remove them.
 
 A box that another participant added and that is not merged into your view yet has a small dot at its top right; hover over a box or an arrow to see whether it is an unmerged change. When you and the AI changed the same thing in two ways, a box with [Use mine] and [Use theirs] appears at the top right.
 
@@ -74,6 +81,7 @@ Nodes
   <- (e5) n5 fail: try again [dotted]
   -> (e2) n3 found
 - (n3) found [decision] Account exists?
+  Sticker (st1): memo memo1
   <- (e2) n2 ask
   -> (e3) n4 send: yes
   -> (e4) n5 fail: no
@@ -86,8 +94,10 @@ Edges
 ```
 
 - The id is in parentheses, then the key when it differs from the id, the kind in square brackets, and the text. A line break in the text shows as `<br>`.
-- Give a node id or an edge id in `scope` to read that place with the nodes right before and after it and the edges that touch it.
-- Give `"mermaid"` in `scope` to get the whole chart as Mermaid text.
+- A sticker line under a box has only the memo id. The memo text is in the memo box part of the same response. When there are stickers, the first line also gives their number.
+- Stickers left on deleted boxes appear in their own part, "Stickers left on deleted boxes", with the id of the deleted box. Deleting a box (with `node.remove`, or with `flow.mermaid` in `replace` mode when its key is missing from the text) does not delete its stickers, and the summary says how many remain. The AI moves them with `sticker.attach` or asks you before it removes them.
+- Give a node id or an edge id in `scope` to read that place with the nodes right before and after it and the edges that touch it. The stickers on those boxes come with them. A sticker id in `scope` is rejected; read its box instead.
+- Give `"mermaid"` in `scope` to get the whole chart as Mermaid text. Mermaid text has no place for stickers, so only their number is given after the text. A box that keeps its key when the text is sent back keeps its id and its stickers.
 - A full read lists the playback sequences and the recordings, if there are any, before the check. A narrowed read leaves them out.
 - A full read ends with **Check** when something looks wrong: no start node, no end node, nodes a start node cannot reach, nodes that never reach an end node, a decision with no edge going out, and a decision with two or more unnamed edges going out. Notes are left out of these checks. They block nothing; the AI fixes them when they are mistakes.
 
@@ -142,6 +152,25 @@ Add a decision and join it, pointing to something made in the same request by th
 ]
 ```
 
+Write a new memo and attach it to a box as a sticker, then attach an existing memo to another box. Stickers attach to boxes (node id, key or `$name`), never to edges.
+
+```json
+[
+  { "op": "core.memo.add", "as": "$m", "input": { "text": "Ask the support team how long a reset link stays valid" } },
+  { "op": "sticker.add", "input": { "memo": "$m", "node": "found" } },
+  { "op": "sticker.add", "input": { "memo": "memo3", "node": "send" } }
+]
+```
+
+Move a sticker to another box, or remove it. Removing leaves the memo in the memo box.
+
+```json
+[
+  { "op": "sticker.attach", "input": { "sticker": "st1", "node": "fail" } },
+  { "op": "sticker.remove", "input": { "sticker": "st2" } }
+]
+```
+
 Rename an edge and make it dotted, then switch the direction.
 
 ```json
@@ -162,6 +191,7 @@ Rename an edge and make it dotted, then switch the direction.
 
 - It asks before it deletes steps the person did not ask to delete, especially with `mode: "replace"`, which deletes what is missing from the text.
 - It keeps the direction the person chose.
+- It asks before it attaches or removes a sticker. Stickers are never attached or removed by themselves. To attach a memo that is already in the memo box, it gives the memo id and does not copy the text into a new memo.
 - When the person sends several selected boxes and it is not clear which one the words are about, it asks.
 
 ## Where people get stuck
@@ -172,7 +202,9 @@ Rename an edge and make it dotted, then switch the direction.
 - **A key shaped like `n12` is the node's own id.** A new node written as `n12` in Mermaid text gets its own id as its key, which may be another number.
 - **A wrong line rejects the whole text.** Fix the line named in the message and send the text again.
 - **Subgraphs are not drawn as groups.** The nodes and edges inside are drawn; the grouping is skipped.
-- **The screen does not edit.** You cannot add or join boxes or change text on the screen. Select the place and tell the AI.
+- **The screen does not edit.** You cannot add or join boxes or change text on the screen. Select the place and tell the AI. Stickers are the exception: you attach, edit, move and remove them on the screen.
+- **Stickers do not go on arrows.** Arrows are thin to click and are removed and drawn again when the AI rewrites the chart. To point at an arrow, select it and tell the AI, or ask the AI for a link to it.
+- **The same memo goes on a box only once.** It can be on several boxes.
 - **Text can be up to 500 characters in a box and 100 in an edge name.** A box shows at most 10 lines.
 - **A chart can hold up to 300 nodes and 600 edges.**
 - **Folding the first box and unfolding it shows everything at once.** To follow the flow step by step, click [Fold all] first, then unfold the boxes one by one.
@@ -298,4 +330,4 @@ In `sequence.add` and `sequence.update`, give `start`, `steps`, `loop` and `hold
 
 ## View only
 
-If you open the flowchart in the view tab in the right panel while you edit another screen, it is view only. You can select, fold, zoom and play. The direction switch, the box to tell the AI and saving do not appear, and the Record button is off.
+If you open the flowchart in the view tab in the right panel while you edit another screen, it is view only. You can select, fold, zoom and play, and read stickers. The direction switch, the box to tell the AI, saving, and attaching, editing, moving and removing stickers do not appear, and the Record button is off.

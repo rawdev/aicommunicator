@@ -128,7 +128,7 @@ ws.onmessage = (e) => {
   if (m.method === 'Target.detachedFromTarget') sessions.delete(m.params.sessionId);
   if (m.method === 'Runtime.exceptionThrown') problems.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
   if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') problems.push(m.params.args.map((a) => a.value ?? a.description).join(' '));
-  if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error' && !/favicon/.test(m.params.entry.url ?? '')) problems.push(m.params.entry.text);
+  if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error' && !/favicon/.test(m.params.entry.url ?? '')) problems.push(`${m.params.entry.text} ${m.params.entry.url ?? ''}`);
 };
 await send('Runtime.enable');
 await send('Page.enable');
@@ -465,7 +465,7 @@ await step('AI 가 녹화를 그대로 재생 순서로 만들면, 옆 칸에서
   assert.match(r.summary, /Wrote playback sequence \(sq1\) "As recorded", from recording rec1 as it is: /);
   await waitDrawn(await latest());
   await waitFor(() => fcFrame(`document.getElementById('toast').hidden`), '알림이 사라짐', 15000);
-  if (await fcFrame(`document.getElementById('panel').hidden`)) await clickButton('Recordings and playback');
+  if (await fcFrame(`document.getElementById('panel').hidden`)) await clickButton('Side panel (stickers and playback)');
   await clickAt(await pluginPoint(`[...document.querySelectorAll('#playList .play-name')].find((b) => b.textContent.includes('(sq1)'))`, '목록의 재생 순서'));
   await waitFor(async () => /Playback sequence \(sq1\) As recorded/.test(await fcFrame(`document.getElementById('picked').textContent`)), '재생 순서를 고름');
   const steps = await fcFrame(`[...document.querySelectorAll('#playList [data-step] .step-text')].map((e) => e.textContent)`);
@@ -504,7 +504,7 @@ await step('움직이는 SVG 를 저장하면 saveOutput 의 view 로 코어가 
   const saved = fs.readFileSync(path.join(downloads, name), 'utf8');
   assert.equal(name, 'Password reset-As recorded.svg');
   assert.equal(saved.replace(/\n<!--[^\n]*-->/, ''), movingSvg, '저장한 파일은 미리보기와 같은 글이다(버전을 적은 주석 한 줄만 더 있다)');
-  assert.match(saved, /<!-- aic\.flowchart 0\.2\.0; revision h\d+; sequence sq1 -->/);
+  assert.match(saved, /<!-- aic\.flowchart \d+\.\d+\.\d+; revision h\d+; sequence sq1 -->/);
   assert.match(saved, /<animateTransform /);
   assert.match(saved, /<marker id="fc-arrow" /);
   assert.match(saved, /<rect class="aicsq-background" /);
@@ -576,6 +576,52 @@ await step('AI 가 다듬은 재생 순서(처음에 1.5초 쉼)는 재생하면
   }
   await key('Escape');
   await waitFor(() => fcFrame(`document.getElementById('player').hidden`), '미리보기가 닫힘');
+});
+
+// ---- 스티커(마인드맵과 같다) ----
+
+await step('상자 하나를 골라 스티커 버튼으로 옆 칸을 열고 글을 적어 저장하면 메모와 스티커가 코어에 생기고, 상자 오른쪽 위에 메모 수가 보인다', async () => {
+  await key('Escape');
+  await clickAt(await nodePoint(ids.send));
+  await clickButton('Stickers');
+  await clickButton('+ Sticker');
+  await clickAt(await pluginPoint(`document.getElementById('stickerText')`, '스티커 글 칸'));
+  await send('Input.insertText', { text: 'Ask how long a reset link stays valid' });
+  await clickAt(await pluginPoint(`document.getElementById('stickerSave')`, '스티커 저장 버튼'));
+  const st = await waitFor(async () => (await screen()).stickers?.find((x) => x.node === ids.send) ?? null, '코어에 생긴 스티커');
+  const memos = await reads.readMemos(ai, [st.memo]);
+  assert.match(JSON.stringify(memos.memos[0].text), /Ask how long a reset link stays valid/);
+  await waitFor(async () => (await fcFrame(`document.querySelector('[data-notes="${ids.send}"]')?.textContent ?? ''`)).startsWith('1'), '상자의 메모 수');
+  assert.match(await fcFrame(`document.getElementById('stickers').textContent`), /Ask how long a reset link stays valid/);
+  await photo('flowchart-sticker.png');
+});
+
+await step('AI 가 스티커가 붙은 상자를 지우면 스티커는 남아 옆 칸의 "Stickers on deleted boxes" 에 보이고, 옆 칸을 닫으면 위쪽 줄에 수가 보인다', async () => {
+  await aiApply([
+    { op: 'core.memo.add', as: '$m', input: { text: 'Say why the account was not found' } },
+    { op: 'sticker.add', input: { memo: '$m', node: ids.lock } },
+  ]);
+  const gone = await aiApply([{ op: 'node.remove', input: { node: ids.lock } }]);
+  assert.match(gone.summary ?? JSON.stringify(gone), /1 sticker attached to it remains/);
+  await waitFor(() => fcFrame(`!document.getElementById('orphanBox').hidden`), '지워진 상자의 스티커 칸');
+  assert.match(await fcFrame(`document.getElementById('orphans').textContent`), /Say why the account was not found/);
+  await photo('flowchart-sticker-orphan.png');
+  await clickButton('Side panel (stickers and playback)');
+  await waitFor(async () => (await fcFrame(`document.getElementById('panelNote').hidden ? '' : document.getElementById('panelNote').textContent`)) === '1 sticker on deleted boxes', '위쪽 줄의 수');
+  await photo('flowchart-sticker-note.png');
+});
+
+await step('스티커가 있어도 저장한 SVG 에는 스티커와 메모 글이 없다', async () => {
+  // 앞에서 저장한 파일과 이름이 같으면 브라우저가 덮어쓰거나 이름을 바꾸므로, 시각으로 새 파일을 찾는다
+  const since = Date.now() - 1000;
+  const outputs = (await storage.transaction(doc, (tx) => tx.outputs())).length;
+  await clickButton('Save as a file');
+  await clickButton('Save as SVG');
+  await waitFor(async () => (await storage.transaction(doc, (tx) => tx.outputs())).length > outputs, '코어가 보관한 새 SVG');
+  const name = await waitFor(() => fs.readdirSync(downloads).find((f) => f.endsWith('.svg') && fs.statSync(path.join(downloads, f)).mtimeMs >= since && fs.statSync(path.join(downloads, f)).size > 0) ?? null, '새로 내려받은 SVG 파일');
+  await sleep(300);
+  const saved = fs.readFileSync(path.join(downloads, name), 'utf8');
+  assert.doesNotMatch(saved, /data-notes|memo-badge|reset link stays valid|account was not found/);
 });
 
 if (shots) {
