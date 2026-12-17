@@ -72,12 +72,11 @@
   .pop textarea { width: 100%; min-height: 70px; padding: 6px 8px; resize: vertical; }
   .pop .buttons { margin-top: 6px; }
   .stage { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
-  /* The box to tell the AI floats at the top left of the code, right of the line numbers so they stay clickable. */
-  #topLeft { position: absolute; top: 6px; left: calc(4.4em + 8px); width: min(430px, calc(100% - 4.4em - 14px)); z-index: 2; pointer-events: none;
-    font-size: 13px; }
-  #topLeft > * { pointer-events: auto; }
-  #quickTalk { display: flex; flex-direction: column; gap: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px;
-    padding: 5px 6px; box-shadow: 0 2px 10px rgba(0, 0, 0, .14); }
+  /* The box to tell the AI is a row above the code, under the find bar, so it never covers lines (rawdev 2026-12-17). */
+  #topLeft { flex: none; font-size: 13px; }
+  #quickTalk { display: flex; flex-direction: column; gap: 4px; background: var(--surface); border-bottom: 1px solid var(--line);
+    padding: 6px 11px; }
+  #quickTalk .talkline { max-width: 640px; }
   .talkline { display: flex; align-items: center; gap: 4px; }
   /* One chip for each selected range: the name and lines (click to show them), and x to remove it */
   #chips { display: flex; flex-wrap: wrap; gap: 4px; }
@@ -133,10 +132,6 @@
         <label><input id="wrap" type="checkbox"><span data-label="wrap"></span></label>
       </div>
       <div class="stage">
-        <div class="body" id="body" tabindex="0">
-          <pre id="code" hidden></pre>
-          <p id="empty" data-label="empty"></p>
-        </div>
         <div id="topLeft">
           <div id="quickTalk" hidden>
             <div id="chips"></div>
@@ -145,6 +140,10 @@
               <button id="quickSend" class="primary" type="button" data-label="send"></button>
             </div>
           </div>
+        </div>
+        <div class="body" id="body" tabindex="0">
+          <pre id="code" hidden></pre>
+          <p id="empty" data-label="empty"></p>
         </div>
       </div>
     </section>

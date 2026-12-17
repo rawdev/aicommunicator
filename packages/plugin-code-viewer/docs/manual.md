@@ -34,7 +34,7 @@ Select code to show the AI what you mean:
 - Ranges stay selected when you switch to another snippet, so one selection can hold ranges from several snippets.
 - The button next to the snippet list, **Select this whole snippet**, adds the open snippet as a whole. It replaces line ranges of that snippet. Click it again to remove it.
 
-Selected lines are highlighted. While something is selected, a box appears at the top left of the code. It shows one chip for each range, such as `login.sql 12-30` or `login.sql (whole)`. Click a chip to open that snippet at those lines, or click its x to remove the range. Write what you want in the box and press Enter or **Send**. Press Esc or click outside the code to clear the selection.
+Selected lines are highlighted. While something is selected, a row appears above the code, under the find bar, so it never covers lines. It shows one chip for each range, such as `login.sql 12-30` or `login.sql (whole)`. Click a chip to open that snippet at those lines, or click its x to remove the range. Write what you want in the box and press Enter or **Send**. Press Esc or click outside the code to clear the selection.
 
 The speech bubble at the top right opens the same text box. With nothing selected, your words are sent with the name of the snippet you have open.
 
