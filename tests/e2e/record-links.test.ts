@@ -84,6 +84,8 @@ async function work(title: string) {
 
 test('AI: describe_document 에 core.link.* 가 있고 안내문은 링크가 커서 없이 된다고 적는다. 늘어난 글은 짧다', async () => {
   assert.match(GUIDE, /Memos, links, work intent, reads and generation do not need it/);
+  assert.match(GUIDE, /suggest joining them with core\.link\.add/);
+  assert.match(GUIDE, /read the link's targets with read_concept link/);
   const ops = CORE_OPERATION_DESCRIPTIONS.filter((o) => o.op.startsWith('core.link.'));
   assert.deepEqual(ops.map((o) => o.op), ['core.link.add', 'core.link.update', 'core.link.remove']);
   const { doc } = await work('설명');
