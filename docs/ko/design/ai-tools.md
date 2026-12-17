@@ -123,7 +123,7 @@ GUIDE 는 영어 글이고 아래 단락으로 나뉜다. 각 단락의 요지�
 | (머리) | 사람과 함께 작업을 설계한다. 대화에서 정한 것은 개념 화면으로 옮기고, 개념 화면에 없는 것은 아직 정해지지 않은 것이다 |
 | When you start | `start_work`, `list_documents`, 처음 온 사람과 다시 온 사람(6절) |
 | Work order | `read_changes` 와 `read_concept` 로 시작, `describe_document` 한 번, 앞 응답의 revision 을 기준으로, `human_words`, `doing`, 턴마다 팁 한 줄 |
-| In the conversation | 화면의 내용을 답에 되풀이하지 않는다, 선택 읽기, 사람에게 화면의 곳을 보일 때는 `show_on_screen`(`shown` 이 0 이면 대화에서 말한다), 화면을 무엇으로 읽을지는 aiGuide 를 따른다, 결과물은 AIC 작업으로 만든다 |
+| In the conversation | 화면의 내용을 답에 되풀이하지 않는다, 선택 읽기, 사람에게 화면의 곳을 보일 때는 `show_on_screen`(`shown` 이 0 이면 대화에서 말한다), 화면을 무엇으로 읽을지는 aiGuide 를 따른다, 결과물은 AIC 작업으로 만든다. 메모 줄 다음에 링크 두 줄이 있다(rawdev 2026-12-17). 한 화면의 record 가 다른 화면의 record 에 기대거나 그것을 설명하면(순서도의 단계와 그 단계가 나온 계획의 절) `core.link.add` 로 잇자고 제안한다. 링크가 시작하는 record 를 고치거나 그것에 대해 답하기 전에는 `read_concept { link }` 로 링크의 대상을 읽는다. 전에는 GUIDE 가 링크를 커서 없이 되는 것의 하나로만 말했고 쓰는 방법은 `describe_document` 에만 있어서, AI 가 스스로 링크를 쓴 적이 없었다. GUIDE 는 대화마다 보내므로 두 줄로 줄였다 |
 | Storage places | 저장소 이름과 `label`, 접속 주소를 대화에 붙여 넣게 하지 않는다 |
 | Memo box and work intent | 메모는 지시가 아니다, 스티커는 묻고 붙인다, 메모가 많으면 `read_memos` |
 | Conflicts | 부딪힘은 늘 짚는다, 묻지 않고 해도 되는 두 가지, 사람의 변경을 버리게 되면 묻는다 |
