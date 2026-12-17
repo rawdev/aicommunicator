@@ -140,6 +140,14 @@
   #stickerText { min-height: 90px; }
   #memoPick select { font: inherit; max-width: 100%; margin-top: 4px; }
   #panelNote { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); font-weight: 600; }
+  /* 링크 표시와 링크 칸(마인드맵과 같은 모양). 표시는 상자의 왼쪽 위 모서리에 놓는다(메모 수는 오른쪽 위). 칸 안의 모양은 SDK 의 linksBlock 이 넣는다 */
+  .link-mark { cursor: pointer; }
+  .link-mark circle { fill: var(--map-bg); stroke: var(--accent); stroke-width: 1.2; }
+  .link-mark path { fill: none; stroke: var(--accent); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+  .link-mark:hover circle { fill: var(--focus-bg); }
+  .link-mark.open circle { fill: var(--accent); }
+  .link-mark.open path { stroke: var(--accent-text); }
+  #linkPop { position: absolute; z-index: 4; width: min(380px, calc(100% - 12px)); max-height: min(440px, calc(100% - 12px)); overflow: auto; overscroll-behavior: contain; display: grid; gap: 4px; padding: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 2px 10px rgba(0, 0, 0, .18); }
 
   /* 녹화와 재생 순서(마인드맵과 같다) */
   #recNote { color: var(--del); font-weight: 600; }
@@ -202,6 +210,7 @@
       <p>Drag empty space to move the picture, and use the wheel to zoom. The arrow button switches between top to bottom and left to right.</p>
       <p>The small circle where the flow leaves a box folds the flow after it. Click it again to unfold. Fold all and Unfold all are at the top.</p>
       <p>A sticker attaches a memo to a box. Select one box and click the sticker button to write a new memo or attach one from the memo box. A box with stickers shows the number of memos at its top right. Stickers are not saved in the picture files.</p>
+      <p>A small chain icon at the top left of a box means the AI linked that box to records in other screens. Click it to read them next to the box. Links are not saved in the picture files.</p>
       <p>The round button records what you fold, unfold and zoom. Click it again to stop, then tell the AI to make it play smoothly. Recordings and playback sequences are in the side panel.</p>
     </div>
     <div class="pop" id="talkBox" hidden>
@@ -253,6 +262,7 @@
       </section>
     </aside>
     <section id="conflicts" hidden></section>
+    <div id="linkPop" role="dialog" hidden></div>
     <div id="player" hidden>
       <div id="playerBar">
         <span id="playerTitle"></span>
@@ -2336,6 +2346,129 @@ function showView(view, box, size, opts) {
 }
 // show:end
 
+// 링크 칸의 공통 모듈(@aic/plugin-sdk/links). build.mjs 가 아래 표시 사이에 넣는다
+// links:begin
+/** 칸의 영어 글. 화면은 같은 열쇠의 번역을 opts.words 로 준다. {n} 같은 자리는 linksFill 이 채운다. */
+const LINKS_WORDS = {
+  link: 'Link {id}',
+  record: '{n} record',
+  records: '{n} records',
+  deleted: 'Deleted: {list}',
+  large: 'Too long to show here ({chars} characters). Ask the AI to read this link',
+  failed: 'This screen could not read them: {error}',
+  removed: '(removed screen)',
+  reading: 'Reading...',
+  show: 'Show the linked records',
+  hide: 'Hide the linked records',
+};
+/** 칸의 모양. 화면의 색 변수(--line, --muted, --soft, --accent)가 있으면 그것을 쓴다. linksStyle 이 한 번 넣는다. */
+const LINKS_CSS = [
+  '.aic-links { margin: 2px 0; border: 1px solid var(--line, #dcdfe3); border-radius: 4px; background: var(--panel, transparent); font-size: 13px; }',
+  '.aic-links-head { display: flex; gap: 8px; align-items: baseline; width: 100%; padding: 3px 8px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }',
+  '.aic-links-head:hover { color: var(--accent, #1f6a8c); }',
+  '.aic-links-name { font-weight: 600; }',
+  '.aic-links-count { color: var(--muted, #5f6771); }',
+  '.aic-links-body { padding: 2px 8px 6px; border-top: 1px solid var(--line, #dcdfe3); }',
+  '.aic-links-screen { margin-top: 4px; color: var(--muted, #5f6771); font-size: 12px; }',
+  '.aic-links-text { margin: 2px 0 0; padding: 4px 6px; max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--soft, rgba(127, 127, 127, .08)); border-radius: 3px; font: 12px/1.5 ui-monospace, Consolas, monospace; }',
+  '.aic-links-note { margin: 4px 0 0; color: var(--muted, #5f6771); font-size: 12px; }',
+].join('\n');
+
+/** {name} 자리를 채운다. 없는 이름은 그대로 둔다. */
+function linksFill(text, vars) {
+  return String(text).replace(/\{(\w+)\}/g, (all, k) => (vars && k in vars ? String(vars[k]) : all));
+}
+
+/** 화면이 준 말(opts.words)과 영어 글을 합친다. 글자가 아닌 것은 영어로 둔다. */
+function linksWords(words) {
+  const out = { ...LINKS_WORDS };
+  for (const k of Object.keys(LINKS_WORDS)) if (words && typeof words[k] === 'string' && words[k] !== '') out[k] = words[k];
+  return out;
+}
+
+/** readLinks({}) 의 답에서 출발 record id 마다의 링크 목록. 모양이 틀린 링크는 뺀다. */
+function linksByRecord(read) {
+  const out = new Map();
+  const list = read && Array.isArray(read.links) ? read.links : [];
+  for (const l of list) {
+    if (!l || typeof l.id !== 'string' || typeof l.from !== 'string' || !Array.isArray(l.screens)) continue;
+    if (!out.has(l.from)) out.set(l.from, []);
+    out.get(l.from).push(l);
+  }
+  return out;
+}
+
+/** 링크의 대상 수(지워진 것 빼고). */
+function linksTargetCount(link) {
+  return (link && Array.isArray(link.screens) ? link.screens : []).reduce((n, x) => n + (Array.isArray(x.targets) ? x.targets.length : 0), 0);
+}
+
+/** "Story: 2 records, Plan: 1 record" 처럼 화면마다 대상 수를 잇는 한 줄. */
+function linksCountLine(link, words) {
+  const w = linksWords(words);
+  return (link && Array.isArray(link.screens) ? link.screens : [])
+    .map((x) => {
+      const n = Array.isArray(x.targets) ? x.targets.length : 0;
+      return `${x.title}: ${linksFill(n === 1 ? w.record : w.records, { n })}`;
+    })
+    .join(', ');
+}
+
+/** 칸의 모양을 문서에 한 번 넣는다. head 가 없는 문서(시험)에서는 하지 않는다. */
+function linksStyle(doc) {
+  if (!doc || !doc.head || (doc.querySelector && doc.querySelector('style[data-aic-links]'))) return;
+  const s = doc.createElement('style');
+  s.setAttribute('data-aic-links', '');
+  s.textContent = LINKS_CSS;
+  doc.head.append(s);
+}
+
+/**
+ * 링크 하나의 칸. 머리는 이름(없으면 "Link lnk1")과 화면마다의 대상 수이고 누르면 opts.onToggle() 을 부른다. opts.open 이면 아래에 화면마다
+ * "화면 이름 (플러그인)" 과 글을 보인다. 글이 아직 없으면(readLinks({ record }) 를 기다리는 중) "Reading..." 이다. opts.detail 은 그 record 로 읽은
+ * 같은 링크(글이 있는 것)이고, 없으면 link 의 것을 쓴다. 글은 글 노드로만 넣는다.
+ */
+function linksBlock(doc, link, opts) {
+  const o = opts || {};
+  const w = linksWords(o.words);
+  const make = (tag, cls, text) => {
+    const n = doc.createElement(tag);
+    if (cls) n.className = cls;
+    // 글은 글 노드로 넣는다(textContent 와 같이 HTML 로 읽히지 않는다)
+    if (text !== undefined) n.append(String(text));
+    return n;
+  };
+  linksStyle(doc);
+  const box = make('div', 'aic-links');
+  box.setAttribute('data-link', link.id);
+  const head = make('button', 'aic-links-head');
+  head.setAttribute('type', 'button');
+  head.setAttribute('aria-expanded', o.open ? 'true' : 'false');
+  head.setAttribute('title', o.open ? w.hide : w.show);
+  head.append(make('span', 'aic-links-name', `${o.open ? '▾' : '▸'} ${link.label || linksFill(w.link, { id: link.id })}`), make('span', 'aic-links-count', linksCountLine(link, w)));
+  if (typeof o.onToggle === 'function') head.addEventListener('click', (e) => { if (e && e.stopPropagation) e.stopPropagation(); o.onToggle(); });
+  box.append(head);
+  if (!o.open) return box;
+  const d = o.detail && o.detail.id === link.id ? o.detail : link;
+  const body = make('div', 'aic-links-body');
+  for (const x of Array.isArray(d.screens) ? d.screens : []) {
+    const n = Array.isArray(x.targets) ? x.targets.length : 0;
+    const title = `${x.title}${x.plugin ? ` (${x.plugin})` : ''}${x.removed ? ` ${w.removed}` : ''}: ${linksFill(n === 1 ? w.record : w.records, { n })}`;
+    body.append(make('div', 'aic-links-screen', title));
+    if (typeof x.error === 'string') body.append(make('p', 'aic-links-note', linksFill(w.failed, { error: x.error })));
+    else if (typeof x.text === 'string') body.append(make('pre', 'aic-links-text', x.text));
+    else if (!d.large) body.append(make('p', 'aic-links-note', w.reading));
+  }
+  if (d.large) {
+    const chars = (Array.isArray(d.screens) ? d.screens : []).reduce((s, x) => s + (Number.isFinite(x.chars) ? x.chars : 0), 0);
+    body.append(make('p', 'aic-links-note', linksFill(w.large, { chars: chars.toLocaleString('en-US') })));
+  }
+  if (Array.isArray(d.deleted) && d.deleted.length) body.append(make('p', 'aic-links-note', linksFill(w.deleted, { list: d.deleted.map((x) => (typeof x === 'string' ? x : x.id)).join(', ') })));
+  box.append(body);
+  return box;
+}
+// links:end
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const SELECTION_FORMAT = 'aic.flowchart/selection-1';
 const DIRECTION_WORD = { TB: 'top to bottom', BT: 'bottom to top', LR: 'left to right', RL: 'right to left' };
@@ -2356,6 +2489,7 @@ const savePngBtn = $('savePngBtn');
 const dirBtn = $('dirBtn');
 const stickerFormEl = $('stickerForm');
 const stickerTextEl = $('stickerText');
+const linkPopEl = $('linkPop');
 
 let nextId = 1;
 const waiting = new Map();
@@ -2392,6 +2526,13 @@ let stickerOpen = null;         // 펼친 스티커 하나
 // 닫거나(show-clear) 다음 것이 오면 바뀐다. 시간이 지나도 지우지 않는다(rawdev 2026-12-07)
 let aiShow = null;
 const showSeen = [];            // 받은 show 의 id. 같은 것이 다시 오면 무시한다
+// 링크. AI 가 core.link.add 로 상자에서 다른 화면의 record 로 건 것이고, 이 플러그인의 화살표(data.edges)와는 다른 것이다. 링크가 있는 상자의 왼쪽 위
+// 모서리에 작은 표시를 두고, 누르면 상자 옆에 뜨는 칸(linkPop)에 링크마다 SDK 의 linksBlock 으로 대상의 글을 보인다(마인드맵과 같다, rawdev 2026-12-17).
+// 표시와 칸은 화면에만 그리고 배치(layout.js)와 저장하는 그림에는 넣지 않는다. 호스트가 capabilities().links 를 밝힐 때만 읽는다. 화면 상태라 저장하지 않는다
+let linkMap = new Map();        // 출발 상자 id 에서 그 상자의 링크 목록으로(readLinks({}) 의 답을 linksByRecord 로)
+let linkPop = null;             // 링크 칸을 연 상자. { node, detail }. detail 은 readLinks({ record }) 의 답(대상의 글이 있다)이고 오기 전에는 null 이다
+let linkPopKey = '';            // 링크 칸에 그린 내용. 같으면 다시 만들지 않아 읽던 곳(스크롤)이 남는다
+const linkClosed = new Set();   // 링크 칸에서 사람이 접은 링크 id. 처음에는 펴서 보인다
 // 움직이는 SVG 를 투명 배경으로 저장할지. 그 브라우저에만 기억한다(작업 데이터에는 넣지 않는다). 기억을 읽지 못하면 꺼짐이다
 const CLEAR_BG_KEY = 'aic.flowchart.transparent';
 let clearBg = (() => { try { return localStorage.getItem(CLEAR_BG_KEY) === '1'; } catch { return false; } })();
@@ -2481,6 +2622,8 @@ function refresh(rev = null) {
         memos = ids.length ? await call('readMemos', { ids }) : { base: c.base, memos: [] };
         if (memos.base === c.base || tries >= 2) break;
       }
+      // 링크와 그 대상도 revision 으로 바뀌므로 개념을 다시 읽을 때 함께 다시 읽는다
+      if (caps.links === true) await readLinksNow();
       errorEl.hidden = true;
       concept = c;
       memoById = new Map(memos.base === c.base ? (memos.memos ?? []).map((m) => [m.id, m]) : []);
@@ -2505,6 +2648,130 @@ function toast(text, bad = false) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { toastEl.hidden = true; }, bad ? 7000 : 3500);
 }
+
+// ---- 링크(core.link.add) ----
+
+/**
+ * 이 화면의 링크를 읽는다. 표시를 달 상자(readLinks({}))와 칸을 연 상자의 글(readLinks({ record }))이다. 호스트가 links 를 밝혔을 때만 부른다(옛 호스트는
+ * 모르는 부름에 답하지 않는다). 읽지 못하면 링크가 없는 것으로 그린다. 링크는 보기 편하게 하려는 것이라 화면을 막지 않는다.
+ */
+async function readLinksNow() {
+  try {
+    linkMap = linksByRecord(await call('readLinks', {}));
+  } catch {
+    linkMap = new Map();
+  }
+  if (linkPop && linkMap.has(linkPop.node)) await readLinkDetail();
+}
+
+/** 칸을 연 상자의 링크와 대상의 글. 읽는 사이 닫았거나 다른 상자의 칸을 열었으면 버린다. */
+async function readLinkDetail() {
+  const pop = linkPop;
+  try {
+    const got = await call('readLinks', { record: pop.node });
+    if (linkPop === pop) pop.detail = got;
+  } catch (err) {
+    pop.detail = null;
+    toast(err.message, true);
+  }
+}
+
+/** 링크 표시를 놓을 곳. 상자의 왼쪽 위다(오른쪽 위는 메모 수). 마름모와 둥근 모양은 둘레 네모의 모서리가 비어 있어 그 테두리 위에 둔다(newMark 의 반대쪽). */
+function linkSpot(b) {
+  if (b.shape === 'decision') return { cx: b.x + b.w * 0.25, cy: b.y + b.h * 0.25 };
+  if (b.shape === 'start' || b.shape === 'end') return { cx: b.x + b.h / 2, cy: b.y };
+  if (b.shape === 'connector') return { cx: b.x + b.w * 0.15, cy: b.y + b.h * 0.15 };
+  return { cx: b.x + 1, cy: b.y - 2 };
+}
+
+/** 상자의 왼쪽 위에 놓는 링크 표시. 누름이 그림에 닿지 않게 해 고르기와 끌기에 섞이지 않는다. */
+function linkMark(b, links) {
+  const open = linkPop?.node === b.id;
+  const line = links.map((l) => `${l.label || l.id}: ${linksCountLine(l)}`).join('; ');
+  const label = `${open ? 'Hide' : 'Show'} the linked records: ${line}`;
+  const { cx, cy } = linkSpot(b);
+  return svg('g', { class: `link-mark${open ? ' open' : ''}`, 'data-link-mark': b.id, role: 'button', 'aria-expanded': String(open), 'aria-label': label,
+    on: { pointerdown: (ev) => ev.stopPropagation(), click: (ev) => { ev.stopPropagation(); if (open) closeLinkPop(); else openLinkPop(b.id); } } },
+    svg('circle', { cx, cy, r: 8 }),
+    svg('path', { d: ICON.link, transform: `translate(${cx - 5.5} ${cy - 5.5}) scale(0.4583)` }),
+    svg('title', {}, label));
+}
+function openLinkPop(id) {
+  linkPop = { node: id, detail: null };
+  render();
+  readLinkDetail().then(() => drawLinkPop());
+}
+function closeLinkPop() {
+  if (!linkPop) return;
+  linkPop = null;
+  render();
+}
+
+/** 링크 칸의 내용. 상자나 링크가 없어졌거나 상자가 접힌 곳 뒤로 들어간 것은 readModel 이 닫는다. */
+function drawLinkPop() {
+  const links = linkPop ? linkMap.get(linkPop.node) : null;
+  if (!links) {
+    linkPopEl.hidden = true;
+    linkPopKey = '';
+    return;
+  }
+  const { node, detail } = linkPop;
+  const key = JSON.stringify([node, nodeLabel(node), links, detail?.links ?? null, links.filter((l) => linkClosed.has(l.id)).map((l) => l.id)]);
+  if (key !== linkPopKey) {
+    linkPopKey = key;
+    const byId = new Map((detail?.links ?? []).map((l) => [l.id, l]));
+    const top = linkPopEl.scrollTop;
+    linkPopEl.setAttribute('aria-label', nodeLabel(node));
+    linkPopEl.replaceChildren(...links.map((l) => linksBlock(document, l, {
+      open: !linkClosed.has(l.id),
+      detail: byId.get(l.id) ?? null,
+      onToggle: () => { if (linkClosed.has(l.id)) linkClosed.delete(l.id); else linkClosed.add(l.id); drawLinkPop(); },
+    })));
+    linkPopEl.hidden = false;
+    linkPopEl.scrollTop = top;
+  }
+  placeLinkPop();
+}
+
+/**
+ * 링크 칸을 상자 옆에 놓는다. 오른쪽 옆이 먼저이고, 좁으면 왼쪽 옆, 그래도 좁으면 아래나 위다. 늘 그림 칸 안에 둔다.
+ * 그림을 옮기거나 확대하면 상자를 따라가고, 상자가 보이는 곳을 벗어나 있는 동안은 감춘다.
+ */
+function placeLinkPop() {
+  const b = linkPop ? lay.nodes.find((x) => x.id === linkPop.node) : null;
+  if (!b) return;
+  const edge = 6;
+  const cw = canvasEl.clientWidth || 800;
+  const ch = canvasEl.clientHeight || 600;
+  const n = { l: b.x * view.k + view.tx, t: b.y * view.k + view.ty, r: (b.x + b.w) * view.k + view.tx, b: (b.y + b.h) * view.k + view.ty };
+  linkPopEl.hidden = n.r < 0 || n.b < 0 || n.l > cw || n.t > ch;
+  if (linkPopEl.hidden) return;
+  const w = linkPopEl.offsetWidth || Math.min(380, cw - edge * 2);
+  const h = linkPopEl.offsetHeight || 0;
+  // 접기 동그라미(상자 옆으로 흐름이 나가는 쪽)를 가리지 않게 띄운다
+  const gap = 24 * view.k;
+  const right = n.r + gap;
+  const left = n.l - gap - w;
+  const fits = (x) => x >= edge && x + w <= cw - edge;
+  const side = [right, left].find(fits);
+  let x = side ?? n.l;
+  let y = n.t;
+  if (side === undefined) y = n.b + gap + h <= ch - edge ? n.b + gap : n.t - gap - h;
+  x = Math.max(edge, Math.min(cw - w - edge, x));
+  y = Math.max(edge, Math.min(ch - h - edge, y));
+  linkPopEl.style.left = `${x}px`;
+  linkPopEl.style.top = `${y}px`;
+}
+window.addEventListener('resize', placeLinkPop);
+// 칸 밖을 누르면 닫는다. 그림의 빈 곳과 상자는 끌기와 가려야 해서 endPress 가 보고, 확대와 전체 보기 버튼은 칸이 상자를 따라가게 닫지 않는다
+linkPopEl.addEventListener('click', (ev) => ev.stopPropagation());
+// 칸의 글을 읽으며 누른 키(스크롤, 복사)가 고른 상자의 단축키로 가지 않게 한다. Esc 는 그대로 닫는다
+linkPopEl.addEventListener('keydown', (ev) => { if (ev.key !== 'Escape') ev.stopPropagation(); });
+document.addEventListener('click', (ev) => {
+  if (!linkPop || ev.target === canvasEl || ev.target === $('map')) return;
+  if (ev.target?.closest?.('#zoomInBtn, #zoomOutBtn, #fitBtn')) return;
+  closeLinkPop();
+});
 
 let lastOwn = null;
 async function send(steps, opts = {}) {
@@ -2565,6 +2832,7 @@ const ICON = {
   sticker: 'M5 4h14v10l-6 6H5z M19 14h-6v6',
   up: 'M6 15l6-6 6 6',
   down: 'M6 9l6 6 6-6',
+  link: 'M9 15l6-6 M10.5 6.5L12 5a4.2 4.2 0 0 1 6 6l-1.5 1.5 M13.5 17.5L12 19a4.2 4.2 0 0 1-6-6l1.5-1.5',
 };
 const ibtn = (icon, label, onClick, extra = {}) => el('button', { type: 'button', class: 'btn icon', title: label, 'aria-label': label, on: { click: onClick }, ...extra },
   svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, svg('path', { d: ICON[icon] })));
@@ -2645,6 +2913,8 @@ function readModel() {
   if (stickerForm?.kind === 'edit' && !live.some((x) => x.id === stickerForm.sticker)) closeStickerForm(false);
   if (selPlay && !playItem(selPlay)) selPlay = null;
   if (playing && !playItem(playing)) playing = null;
+  // 링크 칸은 상자가 지워졌거나 접힌 곳 뒤로 들어갔거나 링크가 없어지면 닫는다
+  if (linkPop && !(shownNow.boxes.has(linkPop.node) && linkMap.has(linkPop.node))) linkPop = null;
 }
 
 // ---- 보는 곳 ----
@@ -2660,6 +2930,7 @@ function fitView() {
 }
 function applyView() {
   worldEl.setAttribute('transform', `translate(${view.tx} ${view.ty}) scale(${view.k})`);
+  placeLinkPop();
 }
 function zoomAt(factor, px, py) {
   const k = Math.min(3, Math.max(0.15, view.k * factor));
@@ -2844,6 +3115,8 @@ function endPress(cancelled) {
   press = null;
   canvasEl.classList.remove('panning');
   if (!p || p.moved || cancelled) return;
+  // 상자나 화살표나 빈 곳을 누르면 링크 칸을 닫는다. 끌어 옮기기만 했으면 칸이 상자를 따라간다
+  linkPop = null;
   // 누른 것이 AI 가 보인 상자나 화살표가 아니면 그 강조를 지운다. 빈 곳을 누르면 고른 것과 함께 지운다. 끌어 옮기기만 했으면 그대로다
   showLeave(p.target?.node ?? p.target?.edge ?? null);
   if (p.target?.node) selectNode(p.target.node, p.additive);
@@ -2861,6 +3134,8 @@ canvasEl.addEventListener('wheel', (ev) => {
 document.addEventListener('keydown', (ev) => {
   // 미리보기는 그 안의 버튼에 초점이 있어도 Esc 로 닫는다
   if (ev.key === 'Escape' && playing) { closePlayer(); return; }
+  // 링크 칸은 Esc 로 먼저 닫고 고른 것은 남긴다
+  if (ev.key === 'Escape' && linkPop) { closeLinkPop(); return; }
   const t = ev.target;
   const typing = t?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])') || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t?.tagName);
   // 화면 안에서 누른 되돌리기 키는 호스트에 넘긴다(plugin-guide 4.8절). 글 칸 안에서는 브라우저가 한다
@@ -3413,6 +3688,8 @@ function drawMap() {
         svg('text', { x: b.x + b.w - w / 2 + 6, y: b.y + 2, 'text-anchor': 'middle' }, String(notes)),
         svg('title', {}, `${notes} memo${notes === 1 ? '' : 's'}`)));
     }
+    // 링크가 나가는 상자는 왼쪽 위에 링크 표시를 둔다(마인드맵과 같은 모양). 화살표에서 나가는 링크는 표시하지 않는다
+    if (linkMap.has(b.id)) toggles.push(linkMark(b, linkMap.get(b.id)));
     if (fold.foldable.has(b.id)) {
       // 흐름이 나가는 쪽에 작은 동그라미. 접으면 커져 그 상자 하나만 접었을 때 숨는 상자의 수를 적는다(없으면 +). 움직이는 SVG 와 같은 자리다
       const shut = folded.has(b.id);
@@ -3562,6 +3839,7 @@ function render() {
   drawChrome();
   drawPlayback();
   drawStickers();
+  drawLinkPop();
   // 지워진 녹화나 재생 순서를 미리보던 중이면 닫는다
   if ($('player').hidden !== !playing) drawPlayer();
   applyView();
@@ -3579,6 +3857,8 @@ parent.postMessage({ aic: 1, event: 'ready', rendered: true, supports: ['show'] 
 call('capabilities', {}).then((c) => {
   if (c && typeof c === 'object') caps = c;
   if (concept) render();
+  // 링크를 읽는 호스트면 처음 읽기가 capabilities 보다 먼저 끝났어도 링크 표시를 달게 다시 읽는다
+  if (caps.links === true && concept) refresh();
 }).catch(() => {});
 </script>
 </body>

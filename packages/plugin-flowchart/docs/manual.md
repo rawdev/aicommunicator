@@ -30,6 +30,7 @@ For ideas that spread out from one topic, the Mind Map plugin (aic.mindmap) fits
 - **Key**: a short unique name of the node (English letters, digits, `_` and `-`), the same as the node name in Mermaid text. Without a key, the node id is the key. A key shaped like `n12` is always that node's own id.
 - **Edge**: an arrow from one node to another. Its id looks like `e1`. The arrow head is always at the `to` end. It can have a short name (yes, no, try again) and a line: solid, dotted or thick. Two nodes can have several edges, and an edge can go back to an earlier step to make a loop, or to its own node.
 - **Sticker**: a thought attached to a box. The text is in a memo in the memo box, and the sticker shows that memo on the box. Its id looks like `st1`. The picture shows only the number of memos at the top right of the box, and the text appears in the side panel when you select the box. Stickers attach to boxes only, not to arrows. They are not drawn in saved SVG or PNG files or in the moving SVG.
+- **Link**: the AI can link a box to records in other screens of the same work, such as a page of a plan or a node of a mind map (`core.link.add`). A box that a link starts from shows a small chain icon at the top left. Only the AI makes and removes links. They are not drawn in saved SVG or PNG files or in the moving SVG.
 - **Direction**: top to bottom (`TB`, the default), bottom to top (`BT`), left to right (`LR`) or right to left (`RL`).
 - **Title**: an optional name of the chart. It becomes the name of the saved file.
 
@@ -52,6 +53,7 @@ The picture takes almost the whole screen. There is one row of icons at the top:
 | Read a sticker | Select the box. Click the text of a sticker to show all of it | Reads the memo id in `read_concept` and the text in the memo box |
 | Edit sticker text | Click [Edit] on the sticker in the side panel | `core.memo.update` or `core.memo.edit` |
 | Move or remove a sticker | Click [Move] on the sticker, then click the box to attach it to (click empty space to stop). [Remove] removes only the sticker and leaves the memo in the memo box | Asks the person first, then `sticker.attach`, `sticker.remove` |
+| Read links to other screens | Click the small chain icon at the top left of a box. A panel opens next to the box with one row per link: its name and how many records it points to in each screen. Under each row is the current text of those records; click a row to fold or unfold it. Click the icon again, click elsewhere or press Esc to close it. The panel follows the box when you move or zoom the picture | Makes a link with `core.link.add`, giving a box id as `from` and records in other screens as `targets`, and removes it with `core.link.remove`. A link that starts from an arrow has no icon on the screen |
 | Save as a file | Click [Save as a file] at the top, then [Save as SVG] or [Save as PNG] (longest side 2048 pixels, transparent background) | Nothing. You save on the screen |
 | Record | Click the [Record what you fold, unfold and zoom] button at the top (a red dot in a white circle; while it records the dot is a red square). Fold, unfold, drag and zoom as usual, then click the button again. The recording is saved and becomes the selection, so the box to tell the AI appears at the top left. The direction switch is off while you record | Reads the recording with `read_selection` or `read_concept` |
 | Make it play smoothly | With the recording selected, write words such as "make this play smoothly" in the box at the top left and press Enter | Writes a playback sequence with `sequence.add` |
@@ -330,4 +332,4 @@ In `sequence.add` and `sequence.update`, give `start`, `steps`, `loop` and `hold
 
 ## View only
 
-If you open the flowchart in the view tab in the right panel while you edit another screen, it is view only. You can select, fold, zoom and play, and read stickers. The direction switch, the box to tell the AI, saving, and attaching, editing, moving and removing stickers do not appear, and the Record button is off.
+If you open the flowchart in the view tab in the right panel while you edit another screen, it is view only. You can select, fold, zoom and play, read stickers, and read links with the chain icon. The direction switch, the box to tell the AI, saving, and attaching, editing, moving and removing stickers do not appear, and the Record button is off.

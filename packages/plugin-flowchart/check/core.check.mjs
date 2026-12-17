@@ -76,7 +76,9 @@ if (!browserPath) { console.error('Edge 나 Chrome 을 찾지 못했다. AIC_BRO
 // ---- 코어 ----
 const runner = await PluginRunner.create();
 const plugin = runner.load(pluginDir);
-const plugins = new Map([[plugin.manifest.id, plugin]]);
+// 링크의 대상을 둘 다른 화면으로 마인드맵도 싣는다. 대상이 다른 순서도면 화면의 frame 을 순서도 주소로 찾을 때 둘이 섞일 수 있다
+const mindmap = runner.load(path.join(pluginDir, '../plugin-mindmap'));
+const plugins = new Map([[plugin.manifest.id, plugin], [mindmap.manifest.id, mindmap]]);
 const storage = await openStorage('sqlite::memory:');
 const auth = new Auth(storage);
 await auth.ensureDefaults();
@@ -89,8 +91,8 @@ const doc = made.documentId;
 const ai = { documentId: doc, participant: AI_ID, tool: { name: 'check' } };
 let reqNo = 0;
 const latest = () => storage.transaction(doc, async (tx) => (await tx.latestRevision()));
-async function aiApply(steps) {
-  const r = await engine.apply(ai, { requestId: `ai-${(reqNo += 1)}`, base: await latest(), steps });
+async function aiApply(steps, instance) {
+  const r = await engine.apply(ai, { requestId: `ai-${(reqNo += 1)}`, base: await latest(), steps, ...(instance ? { instance } : {}) });
   assert.equal(r.ok, true, JSON.stringify(r));
   return r;
 }
@@ -622,6 +624,60 @@ await step('스티커가 있어도 저장한 SVG 에는 스티커와 메모 글�
   await sleep(300);
   const saved = fs.readFileSync(path.join(downloads, name), 'utf8');
   assert.doesNotMatch(saved, /data-notes|memo-badge|reset link stays valid|account was not found/);
+});
+
+// ---- 링크(core.link.add, 마인드맵과 같다) ----
+
+await step('AI 가 상자에서 같은 작업의 다른 화면(마인드맵)의 노드로 링크를 걸면 상자 왼쪽 위에 표시가 보이고, 누르면 상자 옆 칸에 대상의 글이 보이며, 접고 펴고 Esc 로 닫힌다', async () => {
+  await key('Escape');
+  const added = await engine.addInstance(ai, { requestId: `ai-${(reqNo += 1)}`, base: await latest(), package: 'aic.mindmap', title: 'Account rules' });
+  assert.equal(added.ok, true, JSON.stringify(added));
+  const made = await aiApply([
+    { op: 'node.add', as: '$root', input: { title: 'Reset rules' } },
+    { op: 'node.add', as: '$rule', input: { parent: '$root', title: 'A reset link expires after 30 minutes' } },
+  ], added.instance);
+  await aiApply([{ op: 'core.link.add', input: { from: ids.found, targets: [made.ids.$rule], label: 'Rules' } }], 'p1');
+  await waitDrawn(await latest());
+  await waitFor(async () => (await drawn('data-link-mark')).join() === ids.found, '판단 상자의 링크 표시', 15000);
+  // 표시는 판단(마름모)의 왼쪽 위 테두리 위에 있다
+  const where = await fcFrame(`(() => { const m = document.querySelector('[data-link-mark="${ids.found}"] circle').getBoundingClientRect(); const b = document.querySelector('[data-node="${ids.found}"] .box').getBoundingClientRect(); return { dx: m.left + m.width / 2 - (b.left + b.width / 4), dy: m.top + m.height / 2 - (b.top + b.height / 4), label: document.querySelector('[data-link-mark="${ids.found}"]').getAttribute('aria-label') }; })()`);
+  assert.ok(Math.abs(where.dx) < 6 && Math.abs(where.dy) < 6, JSON.stringify(where));
+  assert.equal(where.label, 'Show the linked records: Rules: Account rules: 1 record');
+  await clickAt(await pluginPoint(`document.querySelector('[data-link-mark="${ids.found}"] circle')`, '링크 표시'));
+  const popText = () => fcFrame(`document.getElementById('linkPop').hidden ? '' : document.getElementById('linkPop').textContent`);
+  await waitFor(async () => /Rules/.test(await popText()) && /A reset link expires after 30 minutes/.test(await popText()), '링크 칸의 대상 글');
+  // 칸은 상자와 겹치지 않고 그림 칸 안에 있다
+  const box = await fcFrame(`(() => { const p = document.getElementById('linkPop').getBoundingClientRect(); const b = document.querySelector('[data-node="${ids.found}"] .box').getBoundingClientRect(); const c = document.getElementById('canvas').getBoundingClientRect(); return { beside: p.left >= b.right || p.right <= b.left || p.top >= b.bottom || p.bottom <= b.top, inside: p.left >= c.left && p.right <= c.right && p.top >= c.top && p.bottom <= c.bottom }; })()`);
+  assert.deepEqual(box, { beside: true, inside: true });
+  assert.equal(await fcFrame(`document.querySelector('[data-link-mark="${ids.found}"]').getAttribute('aria-expanded')`), 'true');
+  await photo('flowchart-link.png');
+  // 링크의 머리를 누르면 접히고 다시 누르면 펴진다
+  await clickAt(await pluginPoint(`document.querySelector('#linkPop .aic-links-head')`, '링크 칸의 머리'));
+  await waitFor(async () => /Rules/.test(await popText()) && !/expires after 30 minutes/.test(await popText()), '접힌 링크');
+  await clickAt(await pluginPoint(`document.querySelector('#linkPop .aic-links-head')`, '링크 칸의 머리'));
+  await waitFor(async () => /expires after 30 minutes/.test(await popText()), '다시 편 링크');
+  await key('Escape');
+  await waitFor(() => fcFrame(`document.getElementById('linkPop').hidden`), 'Esc 로 닫힌 칸');
+  // 다시 열고 빈 곳을 누르면 닫힌다
+  await clickAt(await pluginPoint(`document.querySelector('[data-link-mark="${ids.found}"] circle')`, '링크 표시'));
+  await waitFor(() => fcFrame(`!document.getElementById('linkPop').hidden`), '다시 연 칸');
+  const corner = await fcFrame(`(() => { const c = document.getElementById('canvas').getBoundingClientRect(); return { x: c.left + 8, y: c.bottom - 8 }; })()`);
+  const f = await framePos();
+  await clickAt({ x: f.x + corner.x, y: f.y + corner.y });
+  await waitFor(() => fcFrame(`document.getElementById('linkPop').hidden`), '빈 곳을 눌러 닫힌 칸');
+});
+
+await step('링크가 있어도 저장한 SVG 에는 링크 표시와 대상의 글이 없다', async () => {
+  const since = Date.now() - 1000;
+  const outputs = (await storage.transaction(doc, (tx) => tx.outputs())).length;
+  await clickButton('Save as a file');
+  await clickButton('Save as SVG');
+  await waitFor(async () => (await storage.transaction(doc, (tx) => tx.outputs())).length > outputs, '코어가 보관한 새 SVG');
+  const name = await waitFor(() => fs.readdirSync(downloads).find((f) => f.endsWith('.svg') && fs.statSync(path.join(downloads, f)).mtimeMs >= since && fs.statSync(path.join(downloads, f)).size > 0) ?? null, '새로 내려받은 SVG 파일');
+  await sleep(300);
+  const saved = fs.readFileSync(path.join(downloads, name), 'utf8');
+  assert.match(saved, />Does an account</);
+  assert.doesNotMatch(saved, /link-mark|linkPop|Rules|expires after 30 minutes/);
 });
 
 if (shots) {
