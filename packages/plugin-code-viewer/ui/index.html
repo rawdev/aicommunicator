@@ -48,7 +48,7 @@
   .findbar .lang { margin-inline-start: auto; font-size: 13px; }
   .muted { color: var(--muted); }
   .body { flex: 1; min-height: 0; overflow: auto; background: var(--code); }
-  #code { display: block; padding: 6px 0; width: max-content; min-width: 100%; margin: 0;
+  #code { display: block; padding: 6px 0 120px; width: max-content; min-width: 100%; margin: 0;
     font: 13px/1.65 "Cascadia Mono", Consolas, "Liberation Mono", monospace; tab-size: 4; counter-reset: line; }
   .row { display: grid; grid-template-columns: 4.4em minmax(0, 1fr); min-height: 1.65em; counter-increment: line; }
   .row::before { content: counter(line); grid-column: 1; text-align: right; padding: 0 .8em 0 .25em;
@@ -72,11 +72,14 @@
   .pop textarea { width: 100%; min-height: 70px; padding: 6px 8px; resize: vertical; }
   .pop .buttons { margin-top: 6px; }
   .stage { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
-  /* The box to tell the AI is a row above the code, under the find bar, so it never covers lines (rawdev 2026-12-17). */
-  #topLeft { flex: none; font-size: 13px; }
-  #quickTalk { display: flex; flex-direction: column; gap: 4px; background: var(--surface); border-bottom: 1px solid var(--line);
-    padding: 6px 11px; }
-  #quickTalk .talkline { max-width: 640px; }
+  /* The box to tell the AI floats over the code at the bottom right and never moves the code (rawdev 2026-12-17).
+     Drag its handle to move it; the code keeps room at the end so the last lines can scroll above it. */
+  #topLeft { position: absolute; right: 14px; bottom: 14px; z-index: 3; width: min(440px, calc(100% - 28px)); font-size: 13px; }
+  #quickTalk { display: flex; flex-direction: column; gap: 4px; background: var(--surface); border: 1px solid var(--line);
+    border-radius: 8px; padding: 2px 10px 8px; box-shadow: 0 4px 16px rgba(0, 0, 0, .22); }
+  #grip { height: 12px; margin: 0 -10px; cursor: move; touch-action: none; display: flex; justify-content: center; align-items: center; }
+  #grip::before { content: ""; width: 36px; height: 4px; border-radius: 2px; background: var(--line); }
+  #quickTalk .talkline input { flex: 1; min-width: 0; }
   .talkline { display: flex; align-items: center; gap: 4px; }
   /* One chip for each selected range: the name and lines (click to show them), and x to remove it */
   #chips { display: flex; flex-wrap: wrap; gap: 4px; }
@@ -134,6 +137,7 @@
       <div class="stage">
         <div id="topLeft">
           <div id="quickTalk" hidden>
+            <div id="grip"></div>
             <div id="chips"></div>
             <div class="talkline">
               <input id="quickSaid" type="text" autocomplete="off">
@@ -168,7 +172,7 @@
 'use strict';
 const byId = id => document.getElementById(id);
 const ui = Object.fromEntries(['snippets','copy','edit','add','viewer','findbar','search','previous','next','matches','lang','wrap','body','code','empty','editor','title','language','languages','source','save','cancel','status',
-  'talk','talkBox','talkNote','said','shareBtn','sharedNote','topLeft','quickTalk','chips','quickSaid','quickSend','whole'].map(id => [id, byId(id)]));
+  'talk','talkBox','talkNote','said','shareBtn','sharedNote','topLeft','quickTalk','chips','quickSaid','quickSend','whole','grip'].map(id => [id, byId(id)]));
 const labels = {
   en: { snippet:'Code', copy:'Copy', edit:'Edit', add:'Add code', wrap:'Wrap lines', empty:'No code snippets yet.',
     title:'Name', language:'Language', plain:'Plain text', languageHint:'Type or pick, such as sql, cpp, python', source:'Source code', save:'Save', cancel:'Cancel',
@@ -177,7 +181,7 @@ const labels = {
     sourceChanged:'This snippet changed while the editor was open. Reopen it before saving your changes.',
     noBase:'Wait for the code list to load.', titleRequired:'Enter a name for the code.', sourceRequired:'Paste source code.',
     talk:'Tell the AI', said:'What to tell the AI', sendWords:'Send selection and words', send:'Send',
-    whole:'Select this whole snippet', wholeChip:'{title} (whole)', quickHint:'Tell the AI about the selection',
+    whole:'Select this whole snippet', wholeChip:'{title} (whole)', quickHint:'Tell the AI about the selection', grip:'Drag to move this box',
     showPick:'Show {name}', removePick:'Remove {name} from the selection', tooMany:'Select at most {max} ranges at once.',
     talkNoteLines:'Sends the selection ({what}) and the words below to the AI.',
     talkNoteWhole:'With nothing selected, your words are sent with the name of the code shown.',
@@ -191,7 +195,7 @@ const labels = {
     sourceChanged:'편집 중 코드가 바뀌었습니다. 최신 내용을 다시 열고 편집해 주세요.',
     noBase:'코드 목록이 열릴 때까지 기다려 주세요.', titleRequired:'코드 이름을 입력하세요.', sourceRequired:'코드를 붙여넣으세요.',
     talk:'AI 에게 말하기', said:'AI 에게 할 말', sendWords:'고른 줄과 글 보내기', send:'보내기',
-    whole:'이 코드 전체 고르기', wholeChip:'{title} (전체)', quickHint:'고른 것에 대해 AI 에게 말하기',
+    whole:'이 코드 전체 고르기', wholeChip:'{title} (전체)', quickHint:'고른 것에 대해 AI 에게 말하기', grip:'끌어서 이 칸 옮기기',
     showPick:'{name} 보기', removePick:'{name} 고르기 풀기', tooMany:'한 번에 {max}개 범위까지 고를 수 있습니다.',
     talkNoteLines:'고른 것({what})과 아래 글을 AI 에게 보냅니다.',
     talkNoteWhole:'고른 것이 없으면 보이는 코드의 이름과 함께 글을 보냅니다.',
@@ -245,7 +249,7 @@ function localize(language) {
   t = labels[language === 'ko' ? 'ko' : 'en'];
   document.documentElement.lang = language === 'ko' ? 'ko' : 'en';
   for (const element of document.querySelectorAll('[data-label]')) element.textContent = t[element.dataset.label];
-  for (const key of ['search', 'previous', 'next', 'body', 'talk', 'whole']) {
+  for (const key of ['search', 'previous', 'next', 'body', 'talk', 'whole', 'grip']) {
     ui[key].setAttribute('aria-label', t[key]);
     ui[key].title = t[key];
   }
@@ -866,6 +870,24 @@ document.addEventListener('mousedown', event => {
   if (picks.length && !target?.closest?.('#body, #topLeft, #talkBox, #talk, #whole, #snippets')) clearPick();
 });
 ui.whole.addEventListener('click', toggleWhole);
+// Drag the handle to move the box to tell the AI inside the code area. It stays where it was put until the screen reloads.
+ui.grip.addEventListener('pointerdown', event => {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  const box = ui.topLeft, stage = box.parentElement;
+  const start = box.getBoundingClientRect(), area = stage.getBoundingClientRect();
+  const dx = event.clientX - start.left, dy = event.clientY - start.top;
+  ui.grip.setPointerCapture?.(event.pointerId);
+  const move = e => {
+    const left = Math.min(Math.max(0, e.clientX - dx - area.left), Math.max(0, area.width - start.width));
+    const top = Math.min(Math.max(0, e.clientY - dy - area.top), Math.max(0, area.height - start.height));
+    Object.assign(box.style, { left: `${left}px`, top: `${top}px`, right: 'auto', bottom: 'auto' });
+  };
+  const end = () => { ui.grip.removeEventListener('pointermove', move); ui.grip.removeEventListener('pointerup', end); ui.grip.removeEventListener('pointercancel', end); };
+  ui.grip.addEventListener('pointermove', move);
+  ui.grip.addEventListener('pointerup', end);
+  ui.grip.addEventListener('pointercancel', end);
+});
 ui.talk.addEventListener('click', () => setTalk(!talkOpen));
 ui.shareBtn.addEventListener('click', shareSelection);
 ui.quickSend.addEventListener('click', shareSelection);
