@@ -46,7 +46,7 @@ Languages that get colors: sql (T-SQL, MS SQL, MySQL and PostgreSQL in one gramm
 - Colors are a list of [kind, regular expression] rules per language, and at one position an earlier rule wins. A word rule becomes `kw` if the word is a reserved word. There are five kinds: `com` (comment), `str` (string), `kw`, `num`, `pre` (marks such as preprocessor lines, variables and annotations).
 - The language field of the edit window can be picked from a list (datalist) or typed. When writing a new snippet, typing an extension in the name fills the language field. Once the person edits the language field directly, it is not changed any more. If the language field is left empty, the logic guesses.
 - English is the original screen text, and when `capabilities().language` is `ko` the Korean dictionary is used.
-- There is no feature yet to send lines a person picked to the AI (`shareSelection`).
+- The person selects lines and tells the AI about them (section 9).
 
 ## 6. What was checked (2026-12-01)
 
@@ -56,14 +56,29 @@ Languages that get colors: sql (T-SQL, MS SQL, MySQL and PostgreSQL in one gramm
 
 ## 7. What is left
 
-- Sending picked lines to the AI (`shareSelection`, `setPick`).
 - Taking a large file as a work file and holding it as snippets.
 
 ## 8. Moving data (2026-12-07, core exchange batch 2)
 
 The code viewer gives a list and takes a list. The import calls `snippet.add` and `snippet.update` one after another, as a plan does, so language name aliases, guessing the language from the extension, and the limits (section 3) are the same as for operations. One sentence about this was added to aiGuide.
 
-- **What it gives.** In list order, each snippet's `id`, `title`, `language` and `source`. `source` is exactly as stored (line endings, tabs, trailing spaces, leading and trailing blank lines). Scopes are the whole list and `records` (snippet ids). This screen has no way for a person to pick lines, so a `selection` is refused with a request to give snippet ids. Nothing is left out, so `notIncluded` is empty. With no snippets, the export is refused because there is nothing to export.
+- **What it gives.** In list order, each snippet's `id`, `title`, `language` and `source`. `source` is exactly as stored (line endings, tabs, trailing spaces, leading and trailing blank lines). Scopes are the whole list and `records` (snippet ids). A `selection` was refused at first; since 2026-12-17 it is accepted (section 9). Nothing is left out, so `notIncluded` is empty. With no snippets, the export is refused because there is nothing to export.
 - **What it takes.** A list with `title` (required), `language` and `source` (required). The only place is `append` (at the end of the list). Without `language`, the language is guessed from the extension in `title`. An item over a limit refuses the whole import with `snippet.add`'s message after "Item <item id>:".
 - **Importing again** from the same screen changes only the changed fields of the snippets made before, with `snippet.update`. `title` is compared without surrounding spaces, `language` after the aliases, and `source` byte for byte. A field the data does not carry (such as `language` removed by the AI with `drop`) stays as it is.
 - **Checks.** `src/exchange.test.ts` (4 tests): the declaration and aiGuide; export and its scopes (refusals for an empty screen and for a selection); moving to another code viewer keeps text with CRLF, tabs, trailing spaces and leading and trailing blank lines byte for byte, and importing again (it fails if the logic removes CR); a list from another screen with `map`; the core's refusal when `source` is missing; refusal of an item with 10,001 lines; guessed languages.
+
+## 9. Selecting lines and telling the AI (rawdev 2026-12-17)
+
+The person selects lines or whole snippets and sends them to the AI with words (commits 7e2c877 and c0dd83b).
+
+- **Selecting.** A drag selects every whole line it touches; a drag that ends at the start of the next line does not include that line. Clicking a line number selects that line, and Shift extends the selection. Ctrl or Cmd adds a range, and Ctrl-clicking inside a range removes it. Ranges that touch or overlap are merged. The selection stays when the person moves to another snippet. Up to 20 ranges.
+- **Whole snippets.** A "Select this whole snippet" button next to the snippet chooser adds the whole snippet and replaces that snippet's line ranges.
+- **Chips.** What is selected is listed as chips. Clicking a chip opens that snippet at those lines, and its x removes it. Esc or a click outside clears the selection. When the AI changes a snippet's text, that snippet's line ranges are cleared; a whole-snippet selection stays.
+- **The box that tells the AI.** It is a row above the code, under the find bar, not a box floating over the code, so it never covers lines (rawdev 2026-12-17). A speech bubble icon at the top right sends words with or without a selection.
+- **What is sent.** Format `aic.code-viewer/selection-1`: `{ rev, open, items: [{ snippet, title, language, lines?, text?, cut? }] }`. An item without `lines` is a whole snippet and carries no text. The text of all items together is up to 40,000 bytes (the core's limit is 64KB); above that it is cut and `cut` is set. `records` are the distinct snippet ids. A selection that is not sent goes to `setPick`. Read-only views only highlight and do not send.
+- **describeSelection.** One part per range, with line numbers. In total up to 200 lines, 20,000 characters and 2,000 characters per line, and for the rest it points to a narrowed read like `code1:a-b`. It says when the source changed after selecting, and where the selected text is now, and it marks deleted snippets.
+- **Moving data.** `export_data` now takes a selection. Each range becomes one item (id `code3:12-30`, title "name (lines 12 to 30)"), and whole snippets go as they are. Deleted snippets and lines out of range go to `notIncluded`. An empty selection is refused. This replaces the refusal of a selection in section 8.
+
+## 10. Named ranges as the record unit (decided, deferred, rawdev 2026-12-17)
+
+Decided but not built yet. The record unit of the code viewer will be a named range record `{ snippet, name, first line text, last line text, line count, last line hint }`. It is found by its text, not by line numbers, and shows "position not found" when it is lost. Links and memos may point to it, and stickers come later. Lines as records were rejected, because inserting one line would shift every line number after it.

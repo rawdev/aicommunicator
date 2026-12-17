@@ -246,3 +246,25 @@ When the AI shows records of the flowchart with `show_on_screen`, the screen pai
 - **Records the screen does not know yet.** A box the screen has not read yet is opened and moved to after the screen reads the next change.
 - **Recording.** While recording, the moved view is recorded as if the person moved it. Opened places are not recorded, as with `focus`.
 - **Checks.** One test in `src/screen.test.ts`: opening a folded place; painting boxes and arrows, and not painting an arrow's other end; `zoom` stopping at 3x; ignoring the same id; clicking a shown box, dragging the view, and clicking another box or an empty spot; `show-clear`.
+
+## 15. Memo stickers on boxes (rawdev 2026-12-17)
+
+As in the mind map, the person and the AI can attach core memos to boxes as stickers (commit a50a313).
+
+- **Record.** `sticker` (id `st1`, `st2` ...), content `{ memo, node }`, no text of its own. Stickers go only on boxes, not on arrows. Arrows are thin to click and are drawn again by `flow.mermaid`, and core links can already point to arrows. Stickers are not drawn in the saved SVG, the PNG or the moving SVG.
+- **Operations.** `sticker.add { memo, node }` (`memo` is a memo id, or a `$name` from `core.memo.add` in the same request; `node` is a box id or key), `sticker.attach { sticker, node }`, `sticker.remove { sticker }` (the memo stays). Refusals: no memo; an id that is not a memo; a flowchart record id given as the memo; attaching to an arrow (the message points to `core.link.add`); the same memo twice on one box; an id that is not a sticker; a narrowed read with a sticker id (read its box instead).
+- **Weak references.** The references `sticker_memo` and `sticker_node` are soft. A sticker on a deleted box stays, and `validate` does not report it. The summaries of `node.remove` and of a `flow.mermaid` replace say how many stickers are left on deleted boxes. A box that keeps the same Mermaid key keeps its id and its stickers.
+- **What the AI reads.** `read_concept` puts "N stickers" in the first line, a line "Sticker (stN): memo memoX" under each box, and a section "Stickers left on deleted boxes". A narrowed read includes the stickers of the boxes it shows. The Mermaid read adds only one line with the count.
+- **Moving data.** `export_data` gives each node its `stickers` (memo ids). A graph or tree import takes stickers only with `options.keepStickers`; otherwise they are dropped with a note.
+- **Screen.** A box with stickers shows a memo count badge at its top right. The side panel has "Stickers" ([+ Sticker], Edit, Move, Remove) and "Stickers on deleted boxes". While the panel is closed, a count button shows in the top row. The box tools have a [Stickers] icon, and the side panel button is now called "Side panel (stickers and playback)". Stickers are drawn after `readMemos` answers at the same base revision. Stickers of deleted memos are not drawn. Read-only views hide editing.
+- **Exception to "the screen does not edit".** The person attaching, editing, moving and removing stickers is an exception, the same as in the mind map.
+
+## 16. Link mark on boxes (rawdev 2026-12-17)
+
+As in the mind map, a box that starts a core link (`lnkN`) shows a small mark (commit babe203).
+
+- **Where it is drawn.** At the top left of the box (the memo count is at the top right). On a diamond, on rounded start and end boxes and on a small circle, it sits on the outline. Links that start from an arrow get no mark, the same as the connecting lines of the mind map.
+- **Popup.** Clicking the mark opens a popup beside the box. It lists each link with its name and the number of targets on each screen, with the target text unfolded; clicking a link's header folds it. It closes when the mark is clicked again, on a click outside, on Esc, when the box is hidden or when the link is removed. It follows panning and zooming. It opens to the right first, then to the left, then below or above, and it is drawn above the side panel.
+- **Reading.** Only when the host capabilities say `links: true`. `readLinks({})` tells which boxes start links, and `readLinks({ record })` gives the target text. Links are read again with the concept. If reading fails, the box is drawn as having no links. The AI makes links; people only read them, also in read-only views.
+- **Not included.** The mark is not part of the layout, the saved SVG, the PNG or the moving SVG. Tab does not reach the mark, the same as in the mind map.
+- **Shared code.** `packages/plugin-sdk/src/links.js`, put into the screen by `build.mjs`. The plugin-sdk test `links.test.ts` checks that the copy is the same.
