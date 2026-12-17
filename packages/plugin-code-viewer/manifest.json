@@ -22,6 +22,10 @@
     {
       "ask": "Put the Python script and its YAML config side by side as snippets",
       "does": "The AI adds two snippets, guesses each language from the file name, and you switch between them in the list."
+    },
+    {
+      "ask": "Select lines 12 to 30 and ask the AI what they do",
+      "does": "Drag over the lines or click their line numbers, type your question in the box that appears and press Enter. The AI reads those lines with their numbers. Hold Ctrl to add ranges from other snippets too."
     }
   ],
   "requires": {

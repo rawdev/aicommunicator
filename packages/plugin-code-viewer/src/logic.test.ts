@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fail, ok, runner, world, type World } from '../../../tests/conformance/helpers.ts';
+import { pluginSnapshot } from '../../core/src/index.ts';
 import { codeViewer } from './load.ts';
 
 const content = async (w: World, id: string) =>
@@ -250,3 +251,89 @@ test('describe 는 manifest 와 같은 id 와 버전이다', async () => {
   assert.equal(d.id, manifest.id);
   assert.equal(d.version, manifest.version);
 });
+
+// --- 고른 줄의 설명(describeSelection) ---
+
+const snapshot = async (w: World) => w.tx(async (t) => pluginSnapshot(await w.engine.history.view(t, w.ai.participant)));
+const describeSel = (state: unknown, selection: unknown, current?: string) =>
+  runner.call(codeViewer, 'describeSelection' as 'describe', [state, { selection, redrawn: null, ...(current ? { current } : {}) }] as never) as unknown as Record<string, any>;
+const sel = (rev: string, items: unknown[], open: string | null = 'code1') => ({ format: 'aic.code-viewer/selection-1', rev, open, items });
+const range = (snippet: string, lines: [number, number], text: string, title = 'login', language = 'sql') => ({ snippet, title, language, lines, text });
+const whole = (snippet: string, title = 'login', language = 'sql') => ({ snippet, title, language });
+const NOTE = 'Line numbers before the bar are not part of the source. To change the code, copy only the text after "| " into snippet.edit.';
+
+test('고른 것의 설명: 범위마다 조각과 줄 번호를 붙인 글이고, 여러 조각의 범위와 조각 전체가 한 선택에 든다. 고른 것이 없으면 보던 조각이나 목록에 대한 말이다', async () => {
+  const w = await world('sqlite::memory:', [codeViewer]);
+  ok(await w.apply(w.ai, w.first, [
+    { op: 'snippet.add', input: { title: 'login', language: 'sql', source: PROC } },
+    { op: 'snippet.add', input: { title: 'main.rs', source: 'fn main() {}\n// end' } },
+  ]));
+  const rev = await w.latest();
+  const st = await snapshot(w);
+  const one = describeSel(st, sel(rev, [range('code1', [2, 4], 'AS\r\nBEGIN\r\n  SELECT 1;')]), rev);
+  assert.deepEqual([one.targets, one.gone], [['code1'], []]);
+  assert.equal(one.text, `Revision when selected: ${rev}.\n${NOTE}\nSelected lines 2 to 4 of (code1) login [sql], 5 lines:\n2 | AS\n3 | BEGIN\n4 |   SELECT 1;`);
+  const two = describeSel(st, sel(rev, [whole('code2', 'main.rs', 'rust'), range('code1', [5, 5], 'END')]));
+  assert.equal(
+    two.text,
+    `Revision when selected: ${rev}.\n${NOTE}\nSelected the whole snippet (code2) main.rs [rust], 2 lines:\n1 | fn main() {}\n2 | // end\nSelected line 5 of (code1) login [sql], 5 lines:\n5 | END\n` +
+      '2 ranges are selected. If it is not clear which one the person means, ask the person.',
+  );
+  assert.deepEqual(two.targets, ['code2', 'code1']);
+  const open = describeSel(st, sel(rev, []));
+  assert.match(open.text, /No lines are selected\. The person had \(code1\) login \[sql\] open, 5 lines; the words may be about that snippet or about the code in general\. Read it with read_concept scope code1\./);
+  assert.deepEqual(open.targets, ['code1']);
+  const list = describeSel(st, sel(rev, [], null));
+  assert.match(list.text, /No lines are selected\. The words are about the code list \(2 snippets\)\./);
+  assert.deepEqual(list.targets, []);
+  const many = Array.from({ length: 21 }, () => range('code1', [1, 1], 'x'));
+  for (const bad of [null, {}, { ...sel(rev, []), format: 'x' }, { ...sel(rev, []), rev: 3 }, { ...sel(rev, []), open: 1 }, sel(rev, many), sel(rev, [range('code1', [0, 1], '')]), sel(rev, [range('code1', [3, 2], '')]), sel(rev, [{ snippet: 'code1', title: 'x', language: 'sql', lines: [1, 1] }]), sel(rev, [{ snippet: 'code1' }]), sel(rev, 'x' as never)]) {
+    assert.equal(describeSel(st, bad).error, 'INVALID_INPUT', JSON.stringify(bad));
+  }
+});
+
+test('고른 것의 설명: 고른 뒤 글이 바뀌면 그렇다고 적고 고른 글이 옮겨 간 줄을 알리며, 지워진 조각은 화면이 담아 보낸 글로 적는다', async () => {
+  const w = await world('sqlite::memory:', [codeViewer]);
+  ok(await w.apply(w.ai, w.first, [{ op: 'snippet.add', input: { title: 'login', language: 'sql', source: PROC } }]));
+  const rev = await w.latest();
+  ok(await w.apply(w.ai, rev, [{ op: 'snippet.edit', input: { snippet: 'code1', edits: [{ find: 'AS\r\n', replace: '-- header\r\nAS\r\n' }] } }]));
+  const now = await w.latest();
+  const moved = describeSel(await snapshot(w), sel(rev, [range('code1', [2, 3], 'AS\r\nBEGIN')]), now);
+  assert.match(moved.text, new RegExp(`^Revision when selected: ${rev}\\. Something changed after that \\(now ${now}\\)\\. What follows is the current state\\.`));
+  assert.match(moved.text, /Selected lines 2 to 3 of \(code1\) login \[sql\], 6 lines, but the source changed after the selection\. The selected text is now at lines 3 to 4\. Now lines 2 to 3 read:\n2 \| -- header\n3 \| AS/);
+  // 지워진 조각(조각을 지우는 조작은 없어 상태에서 뺀다)
+  const st = await snapshot(w);
+  const gone = describeSel({ ...st, records: {} }, sel(rev, [range('code1', [2, 2], 'AS'), whole('code9', 'old.sql')]), now);
+  assert.deepEqual([gone.targets, gone.gone], [[], ['code1', 'code9']]);
+  assert.match(gone.text, /Line 2 of \(code1\) login \[sql\] \(deleted since\), which read:\n2 \| AS\nThe whole snippet \(code9\) old\.sql \[sql\] \(deleted since\)\./);
+});
+
+test('고른 것의 설명은 모든 범위를 합해 줄과 글자 수에 한도가 있고, 잘린 것과 넘친 범위는 줄 범위 읽기로 읽게 한다', async () => {
+  const w = await world('sqlite::memory:', [codeViewer]);
+  ok(await w.apply(w.ai, w.first, [{ op: 'snippet.add', input: { title: 'big.txt', source: numbered(500) } }]));
+  const rev = await w.latest();
+  const st = await snapshot(w);
+  const d = describeSel(st, sel(rev, [range('code1', [10, 450], linesText(numbered(500), 10, 450), 'big.txt', 'text'), whole('code1', 'big.txt', 'text'), range('code1', [480, 481], 'line 480\nline 481', 'big.txt', 'text')]));
+  assert.match(d.text, /Selected lines 480 to 481 of \(code1\) big\.txt \[text\], 500 lines: not shown, because the selection is long\. Read them with read_concept scope code1:480-481\./);
+  const shown = d.text.split('\n').filter((l: string) => /^\s*\d+ \| /.test(l));
+  assert.equal(shown.length, 200);
+  assert.equal(shown[0], ' 10 | line 10');
+  assert.equal(shown.at(-1), '209 | line 209');
+  assert.match(d.text, /\.\.\. 241 lines more not shown\. Read them with read_concept scope code1:210-450\.\n/);
+  assert.match(d.text, /Selected the whole snippet \(code1\) big\.txt \[text\], 500 lines: not shown, because the selection is long\. Read it with read_concept scope code1, or a line range such as code1:1-100\./);
+  // 조각 전체도 같은 한도 안에서 보이고 나머지는 줄 범위로 읽게 한다
+  const all = describeSel(st, sel(rev, [whole('code1', 'big.txt', 'text')]));
+  assert.match(all.text, /\n200 \| line 200\n\.\.\. 300 lines more not shown\. Read them with read_concept scope code1:201-500\.$/);
+  // 아주 긴 줄은 그 줄의 앞만 보인다
+  const minified = `a\n${'x'.repeat(50000)}\nb`;
+  ok(await w.apply(w.ai, rev, [{ op: 'snippet.add', input: { title: 'min.js', source: minified } }]));
+  const long = describeSel(await snapshot(w), sel(rev, [range('code2', [1, 3], minified, 'min.js', 'javascript')]));
+  assert.ok(long.text.length < 25000, String(long.text.length));
+  assert.match(long.text, /Selected lines 1 to 3 of \(code2\) min\.js \[javascript\], 3 lines:\n1 \| a\n/);
+  assert.match(long.text, /2 \| x{2000} \.\.\. \(this line has 50000 characters; the rest is not shown\)/);
+});
+
+/** 화면의 linesOf 와 같은 일(시험용): from..to 줄을 \n 으로 이은 글. */
+function linesText(source: string, from: number, to: number) {
+  return source.split('\n').slice(from - 1, to).join('\n');
+}

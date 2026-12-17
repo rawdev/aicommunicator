@@ -1,11 +1,14 @@
 // Code Viewer 의 논리(docs/ko/plugins/code-viewer.md). QuickJS 안에서 돌아가는 순수 함수들이다.
 // 다른 PC 에서 만든 logic.js(aic.code-viewer 0.1.0)를 그대로 옮겨 타입만 붙였다. 동작은 같다.
 // 조각(snippet) 하나가 record 하나이고, 내용은 { title, language, source } 이다. 글은 실행하지 않는 글로만 다룬다.
+// SDK 의 PluginLogic 에서 코어가 있으면 부르는 함수 describeSelection(state, { selection, redrawn, current }) 은 화면이 만든 선택 내용
+// (aic.code-viewer/selection-1, 고른 줄)을 AI 가 읽을 글로 옮긴다.
 import type {
   CallContext,
   DataDeclaration,
   Description,
   ExchangeData,
+  ExchangeNote,
   ExportRequest,
   ImportContext,
   ImportOk,
@@ -238,9 +241,172 @@ function readTarget(state: StateSnapshot, target: string): ReadTarget | ProjectF
   return { record, lines: [from, Math.min(to, total)] };
 }
 
+// --- 고른 줄(rawdev 2026-12-17) ---
+// 사람은 조각의 줄을 고르고(글을 끌거나 줄 번호를 누른다) AI 에게 말을 보낸다. Ctrl 로 범위를 더 고르고, 다른 조각으로 옮겨도 고른 것이 남아 여러 조각의
+// 범위가 한 선택에 든다. 화면이 만든 선택 내용은 순서도와 같은 길(shareSelection, 고르기만 한 것은 setPick)로 코어에 가고, describeSelection 이
+// AI 가 읽을 글로 옮긴다. 고른 것이 없으면 그때 보던 조각(open)이나 목록 전체에 대한 말이다.
+
+export const SELECTION_FORMAT = 'aic.code-viewer/selection-1';
+
+/**
+ * 고른 것 하나. lines 는 고른 줄 범위 [처음, 끝](1 부터 센다)이고, text 는 그 줄의 글을 저장한 그대로(줄바꿈 포함, 끝 줄의 줄바꿈은 빼고) 담는다.
+ * 선택 내용의 크기 한도(64KB)를 넘지 않게 화면이 앞부분만 담으면 cut 이 true 다. title 과 language 는 그때의 이름과 언어다(그 뒤 지워졌을 때 적는다).
+ * lines 가 없으면 조각 전체다(조각 고르기 옆의 버튼, rawdev 2026-12-17). 그때는 text 를 담지 않는다(조각이 아주 길 수 있다).
+ */
+export interface CodeSelectionItem {
+  snippet: string;
+  title: string;
+  language: string;
+  lines?: [number, number];
+  text?: string;
+  cut?: boolean;
+}
+
+/** 화면이 만드는 선택 내용. 호스트와 코어는 뜻을 읽지 않고 보관한다. rev 는 그때 그린 revision, open 은 그때 열려 있던 조각(없으면 null)이다. */
+export interface CodeSelection {
+  format: typeof SELECTION_FORMAT;
+  rev: string;
+  open: string | null;
+  items: CodeSelectionItem[];
+}
+
+const MAX_ITEMS = 20;
+
+export function selectionProblem(v: unknown): string | null {
+  const x = v as CodeSelection;
+  if (typeof x !== 'object' || x === null || x.format !== SELECTION_FORMAT) return `The format of the selection is not ${SELECTION_FORMAT}`;
+  if (typeof x.rev !== 'string') return 'The selection has no revision it was drawn from (rev)';
+  if (x.open !== null && typeof x.open !== 'string') return 'open of the selection must be a snippet id or null';
+  if (!Array.isArray(x.items) || x.items.length > MAX_ITEMS) return `items of the selection must be a list of at most ${MAX_ITEMS} items`;
+  for (const it of x.items) {
+    if (typeof it !== 'object' || it === null || typeof it.snippet !== 'string' || typeof it.title !== 'string' || typeof it.language !== 'string') {
+      return 'Each item of the selection must have snippet, title and language';
+    }
+    if (it.lines === undefined) continue;
+    const [from, to] = Array.isArray(it.lines) ? it.lines : [0, 0];
+    if (it.lines.length !== 2 || !Number.isInteger(from) || !Number.isInteger(to) || from < 1 || to < from) return 'lines of a selection item must be [first, last] with 1 <= first <= last';
+    if (typeof it.text !== 'string') return 'A selection item with lines must carry their text';
+  }
+  return null;
+}
+
+/** AI 에게 보이는 고른 줄의 한도(모든 범위를 합해). 넘으면 앞부분만 보이고 나머지는 줄 범위 읽기로 읽게 한다. */
+const MAX_DESCRIBED_LINES = 200;
+const MAX_DESCRIBED_CHARS = 20000;
+const MAX_LINE_CHARS = 2000;
+
+const splitLines = (text: string) => text.split(/\r\n|\r|\n/);
+const which = (from: number, to: number) => (from === to ? `line ${from}` : `lines ${from} to ${to}`);
+
+/** "  12 | 글" 처럼 줄 번호를 붙인 줄들. 한도를 넘으면 앞부분과 몇 줄이 남았는지. */
+function numbered(text: string, from: number, budget: { chars: number; lines: number }): { lines: string[]; shown: number; total: number } {
+  const all = splitLines(text);
+  const width = String(from + all.length - 1).length;
+  const out: string[] = [];
+  for (const [i, line] of all.entries()) {
+    if (budget.lines <= 0 || budget.chars <= 0) break;
+    // 한 줄이 아주 긴 글(줄이지 않은 스크립트 같은 것)은 그 줄의 앞만 보인다
+    const part = line.length > MAX_LINE_CHARS ? `${line.slice(0, MAX_LINE_CHARS)} ... (this line has ${line.length} characters; the rest is not shown)` : line;
+    out.push(`${String(from + i).padStart(width)} | ${part}`);
+    budget.lines -= 1;
+    budget.chars -= Math.min(line.length, MAX_LINE_CHARS);
+  }
+  return { lines: out, shown: out.length, total: all.length };
+}
+
+/** 글이 조각 안에서 한 곳에만 있으면 그 첫 줄 번호, 아니면 null. 고른 뒤 줄이 밀렸을 때 지금 어디인지 알리는 데 쓴다. */
+function onlyPlace(source: string, text: string): number | null {
+  if (!text.trim()) return null;
+  const at = source.indexOf(text);
+  if (at < 0 || source.indexOf(text, at + 1) >= 0) return null;
+  return lineCount(source.slice(0, at));
+}
+
+/** 고른 것 하나의 글. 한도(budget)는 모든 범위가 나눠 쓴다. */
+function describeItem(state: StateSnapshot, it: CodeSelectionItem, budget: { chars: number; lines: number }, targets: string[], gone: string[]): string[] {
+  const lines: string[] = [];
+  const record = find(state, it.snippet);
+  if (!record) {
+    // 지워진 조각은 화면이 담아 보낸 글로 적는다
+    if (!gone.includes(it.snippet)) gone.push(it.snippet);
+    if (!it.lines) return [`The whole snippet (${it.snippet}) ${it.title} [${it.language}] (deleted since).`];
+    lines.push(`${which(...it.lines).replace(/^l/, 'L')} of (${it.snippet}) ${it.title} [${it.language}] (deleted since), which read:`);
+    const shown = numbered(it.text ?? '', it.lines[0], budget);
+    lines.push(...shown.lines);
+    if (shown.shown < shown.total || it.cut) lines.push('... the rest of the selected text is not shown.');
+    return lines;
+  }
+  if (!targets.includes(record.id)) targets.push(record.id);
+  const c = record.content as SnippetContent;
+  const total = lineCount(c.source);
+  const head = `(${record.id}) ${c.title} [${c.language}], ${lineWord(total)}`;
+  if (!it.lines) {
+    // 조각 전체도 같은 한도 안에서 보인다
+    if (budget.lines <= 0 || budget.chars <= 0) return [`Selected the whole snippet ${head}: not shown, because the selection is long. Read it with read_concept scope ${record.id}, or a line range such as ${record.id}:1-${Math.min(total, 100)}.`];
+    lines.push(`Selected the whole snippet ${head}:`);
+    const shown = numbered(c.source, 1, budget);
+    lines.push(...shown.lines);
+    if (shown.shown < shown.total) lines.push(`... ${lineWord(shown.total - shown.shown)} more not shown. Read them with read_concept scope ${record.id}:${shown.shown + 1}-${total}.`);
+    return lines;
+  }
+  const [from, last] = it.lines;
+  const text = it.text ?? '';
+  if (from > total) {
+    lines.push(`Selected ${which(from, last)} of ${head}: the snippet now has only ${lineWord(total)}.`);
+    const at = it.cut ? null : onlyPlace(c.source, text);
+    if (at !== null) lines.push(`The selected text is now at ${which(at, at + splitLines(text).length - 1)}.`);
+    return lines;
+  }
+  const to = Math.min(last, total);
+  const nowText = linesOf(c.source, [from, to]);
+  const same = it.cut ? nowText.startsWith(text) : nowText === text && to === last;
+  if (budget.lines <= 0 || budget.chars <= 0) {
+    return [`Selected ${which(from, last)} of ${head}${same ? '' : ' (the source changed after the selection)'}: not shown, because the selection is long. Read them with read_concept scope ${record.id}:${from}-${to}.`];
+  }
+  if (same) lines.push(`Selected ${which(from, last)} of ${head}:`);
+  else {
+    // 고른 뒤 글이 바뀌었다. 지금의 그 줄을 보이고, 고른 글이 다른 곳으로 밀렸으면 그곳을 알린다
+    const at = it.cut ? null : onlyPlace(c.source, text);
+    const where = at !== null ? ` The selected text is now at ${which(at, at + splitLines(text).length - 1)}.` : ' The selected text is no longer found as it was.';
+    lines.push(`Selected ${which(from, last)} of ${head}, but the source changed after the selection.${where} Now ${which(from, to)} ${from === to ? 'reads' : 'read'}:`);
+  }
+  const shown = numbered(nowText, from, budget);
+  lines.push(...shown.lines);
+  if (shown.shown < shown.total) lines.push(`... ${lineWord(shown.total - shown.shown)} more not shown. Read them with read_concept scope ${record.id}:${from + shown.shown}-${to}.`);
+  return lines;
+}
+
+function describeSelection(state: StateSnapshot, input: { selection: unknown; redrawn?: unknown; current?: unknown }): { text: string; targets: string[]; gone: string[] } | ProjectFail {
+  const issue = selectionProblem(input?.selection);
+  if (issue) return fail('INVALID_INPUT', issue);
+  const sel = input.selection as CodeSelection;
+  const now = typeof input.current === 'string' && input.current !== sel.rev ? ` Something changed after that (now ${input.current}). What follows is the current state.` : '';
+  const lines = [`Revision when selected: ${sel.rev}.${now}`];
+  const targets: string[] = [];
+  const gone: string[] = [];
+  if (!sel.items.length) {
+    const open = sel.open === null ? null : find(state, sel.open);
+    if (open) {
+      const c = open.content as SnippetContent;
+      lines.push(`No lines are selected. The person had (${open.id}) ${c.title} [${c.language}] open, ${lineWord(lineCount(c.source))}; the words may be about that snippet or about the code in general. Read it with read_concept scope ${open.id}.`);
+      targets.push(open.id);
+    } else {
+      const n = snippetsOf(state).length;
+      lines.push(n ? `No lines are selected. The words are about the code list (${n} ${n === 1 ? 'snippet' : 'snippets'}).` : 'No lines are selected. The code list is empty.');
+    }
+    return { text: lines.join('\n'), targets, gone };
+  }
+  lines.push('Line numbers before the bar are not part of the source. To change the code, copy only the text after "| " into snippet.edit.');
+  const budget = { chars: MAX_DESCRIBED_CHARS, lines: MAX_DESCRIBED_LINES };
+  for (const it of sel.items) lines.push(...describeItem(state, it, budget, targets, gone));
+  if (sel.items.length > 1) lines.push(`${sel.items.length} ranges are selected. If it is not clear which one the person means, ask the person.`);
+  return { text: lines.join('\n'), targets, gone };
+}
+
 // --- 화면 사이에 넘기는 데이터(plugin-guide 3.12절, draft_plugin_exchange.md) ---
 // 조각 하나가 목록의 항목 하나이고, 글은 저장한 그대로 내보낸다. 들이기는 planSnippet(snippet.add, snippet.update)을 plan 처럼 차례로 불러 변경을
-// 만든다. 그래서 이름, 언어, 글의 검사와 한도(200,000자, 10,000줄)가 조작으로 만든 것과 같다. 이 화면에는 고르기(선택)가 없다.
+// 만든다. 그래서 이름, 언어, 글의 검사와 한도(200,000자, 10,000줄)가 조작으로 만든 것과 같다.
+// 사람이 보낸 선택으로 내보내면 고른 범위마다 그 줄만 조각 하나로 낸다(항목 id 는 code3:12-30). 여러 조각의 범위가 한 선택에 들 수 있다.
 
 /** 내보내는 칸과 그 뜻. describe().data.exports 와 exportData 가 같이 쓴다. */
 const EXPORT_FIELDS: Record<keyof SnippetContent, string> = {
@@ -252,11 +418,67 @@ const EXPORT_FIELDS: Record<keyof SnippetContent, string> = {
 /** 목록의 차례(id 번호)로 둔 조각. */
 const snippetsOf = (state: StateSnapshot) => Object.values(state.records).filter((r) => r.type === 'snippet').sort(byNumber);
 
+/** 이름 뒤에 줄 범위를 붙인 조각 이름. 이름의 한도(120자)를 넘지 않게 앞 이름을 줄인다. */
+function rangeTitle(title: string, from: number, to: number): string {
+  const tail = ` (lines ${from} to ${to})`;
+  return title.length + tail.length <= 120 ? `${title}${tail}` : `${title.slice(0, 120 - tail.length - 3).trimEnd()}...${tail}`;
+}
+
+/**
+ * 사람이 보낸 선택의 내보내기. 고른 것의 차례대로, 줄 범위는 범위마다 조각 하나(id 는 code3:12-30, 글은 지금 그 줄을 저장한 그대로)이고 줄이 없는 것은
+ * 그 조각 전체다. 그 뒤 지워진 조각은 건너뛰고 notIncluded 에 적는다. 화면이 만든 선택 내용이 아니면 선택의 records(조각 id)를 전체로 낸다(순서도와 같다).
+ */
+function exportSelection(state: StateSnapshot, sel: { records: string[]; payload: unknown }): ExchangeData | ProjectFail {
+  const payload = selectionProblem(sel.payload) === null ? (sel.payload as CodeSelection) : null;
+  if (!payload) {
+    const picked = snippetsOf(state).filter((r) => sel.records.includes(r.id));
+    if (!picked.length) return fail('INVALID_INPUT', 'The selection has no snippet of this screen. Give snippet ids in records, or leave scope out for all snippets');
+    return { shape: 'list', fields: EXPORT_FIELDS, items: picked.map((r) => ({ id: r.id, ...(r.content as SnippetContent) })), notIncluded: [] };
+  }
+  if (!payload.items.length) return fail('INVALID_INPUT', 'No lines were selected; the words were about the code in general. Give snippet ids in records, or leave scope out for all snippets');
+  const items: Array<{ id: string } & SnippetContent> = [];
+  const gone = new Set<string>();
+  const past: string[] = [];
+  const covered = new Map<string, Set<number>>();
+  for (const it of payload.items) {
+    const record = find(state, it.snippet);
+    if (!record) { gone.add(it.snippet); continue; }
+    const c = record.content as SnippetContent;
+    const total = lineCount(c.source);
+    let item: { id: string } & SnippetContent;
+    if (!it.lines) {
+      item = { id: record.id, ...c };
+      covered.set(record.id, new Set(Array.from({ length: total }, (_, i) => i + 1)));
+    } else {
+      const [from, last] = it.lines;
+      if (from > total) { past.push(`${record.id}:${from}-${last}`); continue; }
+      const to = Math.min(last, total);
+      item = { id: `${record.id}:${from}-${to}`, title: rangeTitle(c.title, from, to), language: c.language, source: linesOf(c.source, [from, to]) };
+      const set = covered.get(record.id) ?? new Set<number>();
+      for (let n = from; n <= to; n += 1) set.add(n);
+      covered.set(record.id, set);
+    }
+    if (!items.some((x) => x.id === item.id)) items.push(item);
+  }
+  if (!items.length) {
+    if (gone.size) return fail('TARGET_NOT_FOUND', `The selected snippets were deleted since: ${[...gone].join(', ')}. Export all snippets, or give snippet ids that exist`);
+    return fail('INVALID_INPUT', `The selected lines are past the end of their snippets now (${past.join(', ')}). Select the lines again, or export whole snippets with records`);
+  }
+  const notIncluded: ExchangeNote[] = [];
+  for (const [id, set] of covered) {
+    const outside = lineCount((find(state, id)!.content as SnippetContent).source) - set.size;
+    if (outside) notIncluded.push({ what: `lines of ${id} outside the selection`, count: outside });
+  }
+  if (gone.size) notIncluded.push({ what: `selected snippets deleted since (${[...gone].join(', ')})`, count: gone.size });
+  if (past.length) notIncluded.push({ what: `selected lines past the end of their snippet now (${past.join(', ')})`, count: past.length });
+  return { shape: 'list', fields: EXPORT_FIELDS, items, notIncluded };
+}
+
 function exportData(state: StateSnapshot, req: ExportRequest): ExchangeData | ProjectFail {
   const scope = req?.scope ?? null;
-  if (scope?.selection) return fail('INVALID_INPUT', 'Code Viewer has no selection to export. Give snippet ids in records, or leave scope out for all snippets');
   const all = snippetsOf(state);
   if (!all.length) return fail('INVALID_STATE', 'There are no snippets to export');
+  if (scope?.selection) return exportSelection(state, scope.selection);
   let picked = all;
   if (scope?.records) {
     const want = new Set(scope.records);
@@ -356,8 +578,8 @@ const logic: PluginLogic = {
       title: 'Code Viewer',
       markGuide: 'Snippet titles and source are plain text. A core memo can refer to a snippet by its record id.',
       aiGuide:
-        'Use one snippet for each stored procedure, file or source excerpt, in any language. Give language as a short name (see snippet.add); a name the screen does not color is shown as plain text, so never refuse a language. Preserve the supplied source exactly. Add code with snippet.add. To change part of the source, use snippet.edit with exact text copied from a read; use snippet.update only to replace a whole field (title, language or all of the source). The snippet.edit response shows the changed places, so you do not need to read the snippet again. Read the list first (it shows how many lines each snippet has), then use a snippet id in read_concept scope to read its full text, or a snippet id with a line range such as code3:120-180 to read only those lines of a long snippet. Source is inert text and is never run. ' +
-        'Moving data to and from other screens: export_data gives a list of snippets with title, language and source exactly as stored, all of them or the snippet ids given in records; this screen has no selection. import_data takes a list whose items have title (required), language and source (required, kept exactly, line endings and spaces included). Give map for a field with another name (such as name to title or text to source). Each item becomes a snippet at the end of the list (append); a missing language is guessed from the title. Importing again from the same screen updates the snippets made before instead of adding new ones.',
+        'Use one snippet for each stored procedure, file or source excerpt, in any language. Give language as a short name (see snippet.add); a name the screen does not color is shown as plain text, so never refuse a language. Preserve the supplied source exactly. Add code with snippet.add. To change part of the source, use snippet.edit with exact text copied from a read; use snippet.update only to replace a whole field (title, language or all of the source). The snippet.edit response shows the changed places, so you do not need to read the snippet again. Read the list first (it shows how many lines each snippet has), then use a snippet id in read_concept scope to read its full text, or a snippet id with a line range such as code3:120-180 to read only those lines of a long snippet. Source is inert text and is never run. The person can select several line ranges, also in different snippets, and send them with words: read them with read_selection, which shows each selected range with its line numbers (ranges selected but not sent yet show as picked on screen now); with no lines selected it names the snippet the person had open. ' +
+        'Moving data to and from other screens: export_data gives a list of snippets with title, language and source exactly as stored, all of them or the snippet ids given in records. With a selection the person sent (scope selection), it gives only the selected lines as one item per range (id such as code3:12-30, title with the line range, source exactly as stored); the ranges may come from several snippets. import_data takes a list whose items have title (required), language and source (required, kept exactly, line endings and spaces included). Give map for a field with another name (such as name to title or text to source). Each item becomes a snippet at the end of the list (append); a missing language is guessed from the title. Importing again from the same screen updates the snippets made before instead of adding new ones.',
       data: DATA,
       operations: [
         {
@@ -439,6 +661,7 @@ const logic: PluginLogic = {
   },
   prepareGeneration: () => fail('UNSUPPORTED_CAPABILITY', 'Code Viewer does not generate output.'),
   interpretSelection: () => ({ candidates: [] }),
+  describeSelection,
   exportData,
   importData,
 };

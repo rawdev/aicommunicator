@@ -10,14 +10,14 @@
     --page: #f1f4f9; --surface: #fff; --ink: #172337; --muted: #4c5c74; --line: #d4dce8;
     --accent: #284fbb; --accent-ink: #fff; --code: #fbfcff; --gutter: #edf1f8;
     --kw: #4832a3; --str: #9c2e46; --com: #526d59; --num: #8b4c08; --pre: #096777;
-    --hit: #fff1b9; --active-hit: #ffdd87; --error: #a72437;
+    --hit: #fff1b9; --active-hit: #ffdd87; --error: #a72437; --pick: #dce6ff; --pick-gutter: #c3d3fb;
   }
   @media (prefers-color-scheme: dark) {
     :root {
       --page: #101623; --surface: #181f2e; --ink: #e6edf7; --muted: #a5b1c6; --line: #344057;
       --accent: #a7baff; --accent-ink: #121b32; --code: #151d2a; --gutter: #1d2739;
       --kw: #baabff; --str: #ff9eb3; --com: #a2c6a6; --num: #ffc083; --pre: #88dce6;
-      --hit: #4a4120; --active-hit: #645021; --error: #ff9cae;
+      --hit: #4a4120; --active-hit: #645021; --error: #ff9cae; --pick: #25365c; --pick-gutter: #31477a;
     }
   }
   *, *::before, *::after { box-sizing: border-box; }
@@ -58,6 +58,36 @@
   .wrap .row > span { white-space: pre-wrap; overflow-wrap: anywhere; }
   .row.match > span { background: var(--hit); }
   .row.current > span { background: var(--active-hit); }
+  /* Selected lines. Clicking a line number selects that line; the number column is the row's ::before. */
+  .row::before { cursor: pointer; }
+  .row.picked > span { background: var(--pick); }
+  .row.picked::before { background: var(--pick-gutter); color: var(--ink); }
+  .buttons { position: relative; }
+  button.icon { display: inline-flex; align-items: center; justify-content: center; padding: 5px 8px; }
+  button.icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
+  .pop { position: absolute; top: 100%; right: 0; margin-top: 4px; z-index: 4; width: min(340px, calc(100vw - 16px));
+    background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; box-shadow: 0 2px 10px rgba(0, 0, 0, .18); }
+  .pop h2 { font-size: 13px; margin: 0 0 6px; color: var(--muted); font-weight: 600; }
+  .pop p { margin: 4px 0; font-size: 12.5px; }
+  .pop textarea { width: 100%; min-height: 70px; padding: 6px 8px; resize: vertical; }
+  .pop .buttons { margin-top: 6px; }
+  .stage { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  /* The box to tell the AI floats at the top left of the code, right of the line numbers so they stay clickable. */
+  #topLeft { position: absolute; top: 6px; left: calc(4.4em + 8px); width: min(430px, calc(100% - 4.4em - 14px)); z-index: 2; pointer-events: none;
+    font-size: 13px; }
+  #topLeft > * { pointer-events: auto; }
+  #quickTalk { display: flex; flex-direction: column; gap: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px;
+    padding: 5px 6px; box-shadow: 0 2px 10px rgba(0, 0, 0, .14); }
+  .talkline { display: flex; align-items: center; gap: 4px; }
+  /* One chip for each selected range: the name and lines (click to show them), and x to remove it */
+  #chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .chip { display: inline-flex; align-items: center; max-width: 100%; border: 1px solid var(--line); border-radius: 999px; background: var(--pick); font-size: 12px; }
+  .chip button { min-height: 0; border: 0; background: none; padding: 1px 4px 1px 9px; font-weight: 500; }
+  .chip .chip-go { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 260px; }
+  .chip .chip-x { padding: 1px 8px 1px 2px; color: var(--muted); }
+  #whole[aria-pressed="true"] { background: var(--pick); border-color: var(--accent); }
+  #quickSaid { flex: 1; min-width: 0; min-height: 28px; padding: 3px 8px; }
+  #quickSend { min-height: 28px; padding: 3px 10px; }
   .kw { color: var(--kw); font-weight: 650; } .str { color: var(--str); } .com { color: var(--com); }
   .num { color: var(--num); } .pre { color: var(--pre); }
   #empty { padding: 30px 18px; color: var(--muted); margin: 0; }
@@ -75,11 +105,20 @@
 <body>
 <main class="app">
   <header class="toolbar">
-    <label class="chooser"><span data-label="snippet"></span><select id="snippets"></select></label>
+    <label class="chooser"><span data-label="snippet"></span><select id="snippets"></select>
+      <button id="whole" class="icon" type="button" aria-pressed="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5z M8 8h8 M8 12h8 M8 16h5"/></svg></button></label>
     <div class="buttons">
+      <button id="talk" class="icon" type="button" aria-expanded="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H10l-5 4v-4H4z"/></svg></button>
       <button id="copy" data-label="copy" type="button"></button>
       <button id="edit" data-label="edit" type="button" hidden></button>
       <button id="add" class="primary" data-label="add" type="button" hidden></button>
+      <div class="pop" id="talkBox" hidden>
+        <h2 data-label="talk"></h2>
+        <p class="muted" id="talkNote"></p>
+        <textarea id="said"></textarea>
+        <div class="buttons"><button id="shareBtn" class="primary" type="button" data-label="sendWords"></button></div>
+        <p class="muted" id="sharedNote"></p>
+      </div>
     </div>
   </header>
 
@@ -93,9 +132,20 @@
         <span class="muted lang" id="lang"></span>
         <label><input id="wrap" type="checkbox"><span data-label="wrap"></span></label>
       </div>
-      <div class="body" id="body" tabindex="0">
-        <pre id="code" hidden></pre>
-        <p id="empty" data-label="empty"></p>
+      <div class="stage">
+        <div class="body" id="body" tabindex="0">
+          <pre id="code" hidden></pre>
+          <p id="empty" data-label="empty"></p>
+        </div>
+        <div id="topLeft">
+          <div id="quickTalk" hidden>
+            <div id="chips"></div>
+            <div class="talkline">
+              <input id="quickSaid" type="text" autocomplete="off">
+              <button id="quickSend" class="primary" type="button" data-label="send"></button>
+            </div>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -118,20 +168,37 @@
 <script>
 'use strict';
 const byId = id => document.getElementById(id);
-const ui = Object.fromEntries(['snippets','copy','edit','add','viewer','findbar','search','previous','next','matches','lang','wrap','body','code','empty','editor','title','language','languages','source','save','cancel','status'].map(id => [id, byId(id)]));
+const ui = Object.fromEntries(['snippets','copy','edit','add','viewer','findbar','search','previous','next','matches','lang','wrap','body','code','empty','editor','title','language','languages','source','save','cancel','status',
+  'talk','talkBox','talkNote','said','shareBtn','sharedNote','topLeft','quickTalk','chips','quickSaid','quickSend','whole'].map(id => [id, byId(id)]));
 const labels = {
   en: { snippet:'Code', copy:'Copy', edit:'Edit', add:'Add code', wrap:'Wrap lines', empty:'No code snippets yet.',
     title:'Name', language:'Language', plain:'Plain text', languageHint:'Type or pick, such as sql, cpp, python', source:'Source code', save:'Save', cancel:'Cancel',
     search:'Find in code', previous:'Previous match', next:'Next match', body:'Code body', noMatches:'No matches',
     copied:'Code copied.', copyFallback:'Code selected. Press Ctrl+C or Command+C to copy.',
     sourceChanged:'This snippet changed while the editor was open. Reopen it before saving your changes.',
-    noBase:'Wait for the code list to load.', titleRequired:'Enter a name for the code.', sourceRequired:'Paste source code.' },
+    noBase:'Wait for the code list to load.', titleRequired:'Enter a name for the code.', sourceRequired:'Paste source code.',
+    talk:'Tell the AI', said:'What to tell the AI', sendWords:'Send selection and words', send:'Send',
+    whole:'Select this whole snippet', wholeChip:'{title} (whole)', quickHint:'Tell the AI about the selection',
+    showPick:'Show {name}', removePick:'Remove {name} from the selection', tooMany:'Select at most {max} ranges at once.',
+    talkNoteLines:'Sends the selection ({what}) and the words below to the AI.',
+    talkNoteWhole:'With nothing selected, your words are sent with the name of the code shown.',
+    talkNoteNone:'With no code open, your words are sent as being about the whole code list.',
+    openSnippet:'{title} open', wholeList:'whole code list', needWords:'Select lines, or write what you want to say.',
+    sent:'Last selection sent: {id} ({what})', sentStatus:'Sent selection {id}.', shareFailed:'Could not send the selection.' },
   ko: { snippet:'코드', copy:'복사', edit:'편집', add:'코드 추가', wrap:'줄 바꿈', empty:'등록된 코드가 없습니다.',
     title:'이름', language:'언어', plain:'일반 텍스트', languageHint:'sql, cpp, python 처럼 적거나 고르기', source:'코드 본문', save:'저장', cancel:'취소',
     search:'코드에서 찾기', previous:'이전 결과', next:'다음 결과', body:'코드 본문', noMatches:'검색 결과 없음',
     copied:'코드를 복사했습니다.', copyFallback:'코드를 선택했습니다. Ctrl+C 또는 Command+C로 복사하세요.',
     sourceChanged:'편집 중 코드가 바뀌었습니다. 최신 내용을 다시 열고 편집해 주세요.',
-    noBase:'코드 목록이 열릴 때까지 기다려 주세요.', titleRequired:'코드 이름을 입력하세요.', sourceRequired:'코드를 붙여넣으세요.' }
+    noBase:'코드 목록이 열릴 때까지 기다려 주세요.', titleRequired:'코드 이름을 입력하세요.', sourceRequired:'코드를 붙여넣으세요.',
+    talk:'AI 에게 말하기', said:'AI 에게 할 말', sendWords:'고른 줄과 글 보내기', send:'보내기',
+    whole:'이 코드 전체 고르기', wholeChip:'{title} (전체)', quickHint:'고른 것에 대해 AI 에게 말하기',
+    showPick:'{name} 보기', removePick:'{name} 고르기 풀기', tooMany:'한 번에 {max}개 범위까지 고를 수 있습니다.',
+    talkNoteLines:'고른 것({what})과 아래 글을 AI 에게 보냅니다.',
+    talkNoteWhole:'고른 것이 없으면 보이는 코드의 이름과 함께 글을 보냅니다.',
+    talkNoteNone:'열린 코드가 없으면 코드 목록 전체에 대한 말로 보냅니다.',
+    openSnippet:'{title} 열림', wholeList:'코드 목록 전체', needWords:'줄을 고르거나 할 말을 적어 주세요.',
+    sent:'마지막으로 보낸 선택: {id} ({what})', sentStatus:'보냈습니다: {id}', shareFailed:'선택을 보내지 못했습니다.' }
 };
 let t = labels.en;
 let concept = null;
@@ -147,6 +214,15 @@ let requestId = 0;
 let reading = false;
 let queued = false;
 const waiting = new Map();
+// What the person selected: line ranges { snippet, from, to } (counted from 1) or whole snippets { snippet, whole: true }, in
+// several snippets at once. source is the snippet's source when it was picked. anchor { snippet, line } is where a
+// Shift+click extends from, active the range made last.
+const SELECTION_FORMAT = 'aic.code-viewer/selection-1';
+let picks = [];
+let anchor = null;
+let active = null;
+let shared = null;
+let talkOpen = false;
 
 function call(method, params) {
   return new Promise((resolve, reject) => {
@@ -170,11 +246,14 @@ function localize(language) {
   t = labels[language === 'ko' ? 'ko' : 'en'];
   document.documentElement.lang = language === 'ko' ? 'ko' : 'en';
   for (const element of document.querySelectorAll('[data-label]')) element.textContent = t[element.dataset.label];
-  for (const key of ['search', 'previous', 'next', 'body']) {
+  for (const key of ['search', 'previous', 'next', 'body', 'talk', 'whole']) {
     ui[key].setAttribute('aria-label', t[key]);
     ui[key].title = t[key];
   }
+  ui.said.setAttribute('aria-label', t.said);
+  ui.quickSaid.setAttribute('aria-label', t.said);
   ui.search.placeholder = t.search;
+  ui.said.placeholder = t.said;
   ui.language.placeholder = t.languageHint;
   ui.languages.replaceChildren(...[...Object.keys(grammars), 'text'].map(id => new Option(languageLabel(id), id)));
 }
@@ -202,6 +281,8 @@ async function refresh() {
       if (typeof reply.renderToken === 'string') {
         parent.postMessage({ aic: 1, event: 'rendered', token: reply.renderToken }, '*');
       }
+      // The host takes a pick only for a base it was told is drawn, so tell it after 'rendered'.
+      syncPick();
     } catch (error) { status(error.message, true); }
   } while (queued);
   reading = false;
@@ -446,12 +527,18 @@ function render() {
   ui.empty.hidden = !!item;
   ui.code.hidden = ui.findbar.hidden = !item;
   ui.lang.textContent = item ? languageLabel(item.language) : '';
+  // Selected lines stay while their snippet's source stays the same; after a change they may mean other text. A whole
+  // snippet stays while the snippet is there.
+  const kept = picks.filter(p => { const s = snippets.find(x => x.id === p.snippet); return s && (p.whole || s.source === p.source); });
+  if (kept.length !== picks.length) { picks = kept; anchor = null; active = null; }
   if (item && (item.source !== currentSource?.source || item.id !== currentSource?.id || item.language !== currentSource?.language)) {
     currentSource = item;
     drawCode(item.source, item.language);
     ui.body.scrollTop = ui.body.scrollLeft = 0;
     updateMatches();
   }
+  drawPick();
+  drawTalk();
 }
 function openEditor(item) {
   if (!editable()) return;
@@ -514,12 +601,288 @@ function copyCode() {
   }
   status(t.copyFallback);
 }
+
+// ---- Selecting lines and telling the AI (the same way as the flowchart screen) ----
+// Dragging over the code selects every line it touches; clicking a line number selects that line and Shift+click extends
+// the range. With Ctrl (Command on a Mac) a drag or a click adds another range, and Ctrl+click inside a range removes it.
+// Ranges in other snippets stay when the person switches snippets. The button next to the chooser selects the whole snippet.
+// The selection goes to the host with shareSelection (with the words) or, while it is only picked, with setPick.
+
+const fill = (text, values) => text.replace(/\{(\w+)\}/g, (m, key) => (Object.hasOwn(values, key) ? String(values[key]) : m));
+function canShare() { return Boolean(capability.conceptSelection) && editable(); }
+// The logic takes at most this many items in one selection
+const MAX_PICKS = 20;
+const snippetOf = id => list().find(item => item.id === id);
+const pickName = p => {
+  const title = snippetOf(p.snippet)?.title ?? p.snippet;
+  return p.whole ? fill(t.wholeChip, { title }) : `${title} ${p.from === p.to ? p.from : `${p.from}-${p.to}`}`;
+};
+const wholePicked = id => picks.some(p => p.whole && p.snippet === id);
+
+/** Lines from..to (counted from 1) of the source exactly as stored, line ends included, without the last line's end. Same as linesOf in src/logic.ts. */
+function linesOf(source, from, to) {
+  const re = /\r\n|\r|\n/g;
+  let line = 1;
+  let start = from === 1 ? 0 : -1;
+  for (let m = re.exec(source); m; m = re.exec(source)) {
+    if (line === to) return source.slice(start, m.index);
+    line += 1;
+    if (line === from) start = m.index + m[0].length;
+  }
+  return source.slice(start);
+}
+// The core keeps a selection's content up to 64 KB. The selected texts share this many bytes; a text that does not fit goes
+// with only its first part (cut: true). The AI reads the lines from the stored code anyway. A whole snippet carries no text.
+const PICK_TEXT_BYTES = 40000;
+const jsonBytes = value => new TextEncoder().encode(JSON.stringify(value)).length;
+function cutText(text, limit) {
+  if (jsonBytes(text) <= limit) return { text };
+  let low = 0;
+  let high = text.length;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (jsonBytes(text.slice(0, mid)) <= limit) low = mid; else high = mid - 1;
+  }
+  return { text: text.slice(0, low), cut: true };
+}
+function selectionPayload() {
+  let room = PICK_TEXT_BYTES;
+  const items = picks.map(p => {
+    const item = snippetOf(p.snippet);
+    const head = { snippet: p.snippet, title: item.title, language: item.language };
+    if (p.whole) return head;
+    const part = cutText(linesOf(item.source, p.from, p.to), Math.max(room, 2));
+    room -= jsonBytes(part.text);
+    return { ...head, lines: [p.from, p.to], ...part };
+  });
+  return { format: SELECTION_FORMAT, rev: concept.base, open: selected()?.id ?? null, items };
+}
+const payloadRecords = p => [...new Set(p.items.map(item => item.snippet))];
+
+/** Sorts the picks by list order and line, joins ranges of one snippet that overlap or touch, and drops ranges of a snippet selected whole. */
+function tidyPicks() {
+  const order = new Map(list().map((item, i) => [item.id, i]));
+  const sorted = [...picks].sort((a, b) => (order.get(a.snippet) - order.get(b.snippet)) || ((a.whole ? 0 : a.from) - (b.whole ? 0 : b.from)));
+  const out = [];
+  for (const p of sorted) {
+    if (!p.whole && wholePicked(p.snippet)) continue;
+    const last = out.at(-1);
+    if (last && !p.whole && !last.whole && last.snippet === p.snippet && p.from <= last.to + 1) last.to = Math.max(last.to, p.to);
+    else out.push({ ...p });
+  }
+  picks = out;
+}
+function changed() {
+  tidyPicks();
+  drawPick();
+  drawTalk();
+  syncPick();
+}
+/** Adds lines from..to of the open snippet. Without add, they replace everything selected. */
+function pickLines(from, to, add = false) {
+  const item = selected();
+  if (!item || !rows.length) return;
+  const clamp = n => Math.min(Math.max(1, n), rows.length);
+  const range = { snippet: item.id, from: clamp(Math.min(from, to)), to: clamp(Math.max(from, to)), source: item.source };
+  // A range in a snippet selected whole takes the place of the whole snippet
+  const rest = add ? picks.filter(p => !(p.whole && p.snippet === item.id)) : [];
+  if (rest.length >= MAX_PICKS) { status(fill(t.tooMany, { max: MAX_PICKS }), true); return; }
+  picks = [...rest, range];
+  changed();
+  // The range made last, after joining with ranges it touches
+  active = picks.find(p => !p.whole && p.snippet === range.snippet && p.from <= range.from && p.to >= range.to) ?? null;
+}
+function removePick(index) {
+  picks = picks.filter((_, i) => i !== index);
+  anchor = null;
+  active = null;
+  changed();
+}
+function clearPick() {
+  if (!picks.length && anchor === null) return;
+  picks = [];
+  anchor = null;
+  active = null;
+  changed();
+}
+/** The button next to the chooser: selects the open snippet as a whole (replacing its line ranges), or removes it again. */
+function toggleWhole() {
+  const item = selected();
+  if (!item || !canShare()) return;
+  if (wholePicked(item.id)) picks = picks.filter(p => !(p.whole && p.snippet === item.id));
+  else {
+    const rest = picks.filter(p => p.snippet !== item.id);
+    if (rest.length >= MAX_PICKS) { status(fill(t.tooMany, { max: MAX_PICKS }), true); return; }
+    picks = [...rest, { snippet: item.id, whole: true, source: item.source }];
+  }
+  anchor = null;
+  active = null;
+  changed();
+}
+function drawPick() {
+  const item = selected();
+  const mine = item ? picks.filter(p => p.snippet === item.id) : [];
+  const whole = mine.some(p => p.whole);
+  rows.forEach((row, i) => row.classList.toggle('picked', whole || mine.some(p => !p.whole && i + 1 >= p.from && i + 1 <= p.to)));
+}
+/** Shows a picked range: opens its snippet and scrolls its first line into view. */
+function showPick(p) {
+  if (selectedId !== p.snippet) { selectedId = p.snippet; status(''); render(); syncPick(); }
+  if (!p.whole) rows[p.from - 1]?.scrollIntoView({ block: 'center' });
+}
+function drawChips() {
+  ui.chips.replaceChildren(...picks.map((p, i) => {
+    const name = pickName(p);
+    const chip = document.createElement('span');
+    chip.className = 'chip';
+    const go = document.createElement('button');
+    go.type = 'button';
+    go.className = 'chip-go';
+    go.textContent = name;
+    go.title = fill(t.showPick, { name });
+    go.addEventListener('click', () => showPick(p));
+    const x = document.createElement('button');
+    x.type = 'button';
+    x.className = 'chip-x';
+    x.textContent = '×';
+    x.setAttribute('aria-label', fill(t.removePick, { name }));
+    x.title = fill(t.removePick, { name });
+    x.addEventListener('click', () => removePick(i));
+    chip.append(go, x);
+    return chip;
+  }));
+}
+function setTalk(open) {
+  talkOpen = open && canShare();
+  ui.talkBox.hidden = !talkOpen;
+  ui.talk.setAttribute('aria-expanded', talkOpen ? 'true' : 'false');
+  if (talkOpen) ui.said.focus();
+}
+function drawTalk() {
+  const share = canShare();
+  const item = selected();
+  ui.talk.hidden = ui.whole.hidden = !share;
+  ui.whole.disabled = !item || !!draft;
+  ui.whole.setAttribute('aria-pressed', item && wholePicked(item.id) ? 'true' : 'false');
+  if (!share && talkOpen) setTalk(false);
+  ui.shareBtn.disabled = ui.said.disabled = !share;
+  ui.quickTalk.hidden = !(share && picks.length) || !!draft;
+  drawChips();
+  ui.quickSaid.placeholder = t.quickHint;
+  ui.talkNote.textContent = picks.length ? fill(t.talkNoteLines, { what: picks.map(pickName).join(', ') }) : item ? t.talkNoteWhole : t.talkNoteNone;
+  ui.sharedNote.textContent = shared ? fill(t.sent, { id: shared.id, what: shared.what }) + (shared.said ? ` "${shared.said}"` : '') : '';
+}
+
+async function shareSelection() {
+  if (!canShare()) return;
+  const p = selectionPayload();
+  // No role menu, as in the flowchart: the words say whether it is to change or to look at. Hosts before 0.3.0 need a role.
+  const said = ui.said.value.trim();
+  if (!p.items.length && said === '') { status(t.needWords, true); return; }
+  const what = picks.length ? picks.map(pickName).join(', ') : p.open ? fill(t.openSnippet, { title: selected().title }) : t.wholeList;
+  try {
+    const result = await call('shareSelection', { base: p.rev, role: 'change', said, payload: p, records: payloadRecords(p) });
+    if (!result?.ok) { status(result?.summary ?? result?.error ?? t.shareFailed, true); return; }
+    shared = { id: result.selection, what, said };
+    if (ui.said.value.trim() === said) { ui.said.value = ''; ui.quickSaid.value = ''; }
+    status(fill(t.sentStatus, { id: result.selection }));
+    drawTalk();
+  } catch (error) { status(error.message, true); }
+}
+
+// What is picked but not sent is told to the host too, so the AI's read_selection sees it. Only when it or the base changes,
+// and without waiting for the answer. A sent selection (shareSelection) clears it in the core. Picking alone does not wake the AI.
+let pickKey = '';
+function syncPick() {
+  if (!capability.conceptPick || !editable() || !concept) return;
+  const p = picks.length ? selectionPayload() : null;
+  const key = p ? JSON.stringify(p) : '';
+  if (key === pickKey) return;
+  pickKey = key;
+  call('setPick', p ? { base: p.rev, payload: p, records: payloadRecords(p) } : null).catch(() => {});
+}
+
+/**
+ * The lines (from 1) a text selection touches in the code, or null. A selection may start or end outside the code (dragged
+ * past it), so the rows it crosses are found with intersectsNode. A range that ends at the very start of its last row (a
+ * whole-line selection ends at the next line's start) does not take that row. A drag that starts right of a line's text
+ * still takes that line: the person pressed on it.
+ */
+function linesOfSelection() {
+  const selection = window.getSelection?.();
+  if (!selection || selection.isCollapsed || !selection.rangeCount || !rows.length) return null;
+  const range = selection.getRangeAt(0);
+  let from = rows.findIndex(row => range.intersectsNode(row)) + 1;
+  if (!from) return null;
+  let to = from;
+  while (to < rows.length && range.intersectsNode(rows[to])) to += 1;
+  if (to > from && rows[to - 1].contains(range.endContainer)) {
+    const part = document.createRange();
+    part.setStart(rows[to - 1], 0);
+    part.setEnd(range.endContainer, range.endOffset);
+    if (part.toString() === '') to -= 1;
+  }
+  return { from, to };
+}
+const onNumber = event => event.target?.classList?.contains('row') && rows.includes(event.target);
+/** Ctrl+click on a line number: removes the range of the open snippet the line is in, or adds the line as a new range. */
+function toggleLine(line) {
+  const id = selected()?.id;
+  const at = picks.findIndex(p => p.snippet === id && !p.whole && line >= p.from && line <= p.to);
+  if (at >= 0) { removePick(at); return; }
+  anchor = { snippet: id, line };
+  pickLines(line, line, true);
+}
+function clickNumber(line, shift, add) {
+  const id = selected()?.id;
+  if (shift && anchor?.snippet === id) {
+    // Shift moves the end of the range made last; with Ctrl the other ranges stay
+    if (add && active) picks = picks.filter(p => p.whole || p.snippet !== active.snippet || p.from !== active.from || p.to !== active.to);
+    pickLines(anchor.line, line, add);
+  } else if (add) toggleLine(line);
+  else { anchor = { snippet: id, line }; pickLines(line, line); }
+}
+ui.code.addEventListener('mousedown', event => {
+  // A press on a line number must not start or extend a text selection
+  if (onNumber(event)) event.preventDefault();
+});
+// Released anywhere: a drag that started in the code may end outside it. Only a press that started in the code counts, so
+// an old text selection is not picked again by a click elsewhere.
+let pressInCode = false;
+document.addEventListener('mouseup', event => {
+  if (event.button !== 0 || draft || !pressInCode) return;
+  pressInCode = false;
+  const add = event.ctrlKey || event.metaKey;
+  if (onNumber(event)) { clickNumber(rows.indexOf(event.target) + 1, event.shiftKey, add); return; }
+  const lines = linesOfSelection();
+  if (lines) { anchor = { snippet: selected()?.id, line: lines.from }; pickLines(lines.from, lines.to, add); }
+  else if (!add && event.target?.closest?.('#code')) clearPick();
+});
+// A press outside the code, the box to tell the AI, the talk button and the whole-snippet button clears what is selected
+// and closes the talk box. Switching snippets keeps it.
+document.addEventListener('mousedown', event => {
+  const target = event.target;
+  pressInCode = event.button === 0 && !!target?.closest?.('#code');
+  if (talkOpen && !target?.closest?.('#talkBox, #talk')) setTalk(false);
+  if (picks.length && !target?.closest?.('#body, #topLeft, #talkBox, #talk, #whole, #snippets')) clearPick();
+});
+ui.whole.addEventListener('click', toggleWhole);
+ui.talk.addEventListener('click', () => setTalk(!talkOpen));
+ui.shareBtn.addEventListener('click', shareSelection);
+ui.quickSend.addEventListener('click', shareSelection);
+// The top box and the talk box hold one text: what is typed in either goes
+ui.quickSaid.addEventListener('input', () => { ui.said.value = ui.quickSaid.value; });
+ui.said.addEventListener('input', () => { ui.quickSaid.value = ui.said.value; });
+ui.quickSaid.addEventListener('keydown', event => {
+  if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); shareSelection(); }
+  else if (event.key === 'Escape') ui.quickSaid.blur?.();
+});
 ui.title.addEventListener('input', () => {
   if (!draft || draft.languageTouched) return;
   ui.language.value = guessFromTitle(ui.title.value.trim());
 });
 ui.language.addEventListener('input', () => { if (draft) draft.languageTouched = ui.language.value !== ''; });
-ui.snippets.addEventListener('change', () => { selectedId = ui.snippets.value; status(''); render(); });
+ui.snippets.addEventListener('change', () => { selectedId = ui.snippets.value; status(''); render(); syncPick(); });
 ui.copy.addEventListener('click', copyCode);
 ui.add.addEventListener('click', () => openEditor(null));
 ui.edit.addEventListener('click', () => openEditor(selected()));
@@ -533,6 +896,8 @@ ui.search.addEventListener('keydown', event => {
 });
 ui.wrap.addEventListener('change', () => ui.body.classList.toggle('wrap', ui.wrap.checked));
 document.addEventListener('keydown', event => {
+  // Esc clears the selected lines and closes the talk box, but not while typing (the top box loses focus instead)
+  if (event.key === 'Escape' && !event.target?.closest?.('input, textarea, select, [contenteditable]')) { setTalk(false); clearPick(); return; }
   if (!editable() || !(event.ctrlKey || event.metaKey) || event.altKey || event.isComposing ||
       event.target.closest?.('input, textarea, select, [contenteditable]')) return;
   const key = event.key.toLowerCase();

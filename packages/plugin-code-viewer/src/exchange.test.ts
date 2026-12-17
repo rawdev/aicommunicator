@@ -90,7 +90,7 @@ test('describe().data: 내보내기도 들이기도 list 이고 코어가 선언
   assert.match((runner.call(codeViewer, 'describe', []) as { aiGuide: string }).aiGuide, /Moving data to and from other screens: export_data gives a list of snippets/);
 });
 
-test('내보내기: 목록의 차례로 조각마다 id, title, language, source(저장한 그대로). records 는 그 조각만, 선택은 이 화면에 없어 거절한다', async () => {
+test('내보내기: 목록의 차례로 조각마다 id, title, language, source(저장한 그대로). records 는 그 조각만', async () => {
   const w = await setup([codeViewer]);
   await thrown(w.ex.exportData(w.ai, { instance: 'p1' }), 'INVALID_STATE');
   const s = await sample(w);
@@ -103,9 +103,31 @@ test('내보내기: 목록의 차례로 조각마다 id, title, language, source
   assert.deepEqual(whole.notIncluded, []);
   const some = await w.data((await w.ex.exportData(w.ai, { instance: 'p1', scope: { records: [s.$c, s.$a] } })).data);
   assert.deepEqual((some.items as Array<{ id: string }>).map((x) => x.id), [s.$a, s.$c]);
-  const sel = (await w.concepts.shareSelection(w.human, null, { base: await w.latest(), payload: { lines: [1, 2] }, records: [s.$a], said: 'these lines' } as never)) as { selection: string };
-  const bad = await thrown(w.ex.exportData(w.ai, { instance: 'p1', scope: { selection: sel.selection } }), 'INVALID_INPUT');
-  assert.match(bad.message, /Code Viewer has no selection to export/);
+});
+
+test('선택으로 내보내기: 고른 차례대로 줄 범위는 범위마다 조각 하나(id 는 code1:2-3, 글은 지금 그 줄 그대로), 조각 전체는 그 조각이고 여러 조각이 함께 나온다. 다른 모양의 선택은 records 의 조각 전체다', async () => {
+  const w = await setup([codeViewer]);
+  const s = await sample(w);
+  const base = await w.latest();
+  const share = async (payload: unknown, records: string[]) =>
+    ((await w.concepts.shareSelection(w.human, null, { base: await w.latest(), role: 'change', payload, records, said: 'these lines' } as never)) as { selection: string }).selection;
+  const exported = async (selection: string) => w.data((await w.ex.exportData(w.ai, { instance: 'p1', scope: { selection } })).data);
+  const payload = (items: unknown[]) => ({ format: 'aic.code-viewer/selection-1', rev: base, open: s.$a, items });
+  const range = (snippet: string, lines: [number, number], text: string) => ({ snippet, title: 't', language: 'sql', lines, text });
+  const lines = await exported(await share(payload([range(s.$a, [2, 3], 'AS\r\nSELECT 1;'), range(s.$b, [4, 99], ''), { snippet: s.$c, title: 'report.py', language: 'python' }]), [s.$a, s.$b, s.$c]));
+  assert.deepEqual(lines.items, [
+    { id: `${s.$a}:2-3`, title: 'dbo.usp_a (lines 2 to 3)', language: 'sql', source: 'AS\r\nSELECT 1;' },
+    // 끝을 넘은 범위는 마지막 줄까지다
+    { id: `${s.$b}:4-7`, title: 'raw.sql (lines 4 to 7)', language: 'sql', source: '  -- note\t \r\nGO\n\n' },
+    { id: s.$c, title: 'report.py', language: 'python', source: 'print(1)\n' },
+  ]);
+  assert.deepEqual(lines.notIncluded, [{ what: `lines of ${s.$a} outside the selection`, count: 1 }, { what: `lines of ${s.$b} outside the selection`, count: 3 }]);
+  const other = await exported(await share({ lines: [1, 2] }, [s.$a]));
+  assert.deepEqual((other.items as Array<{ id: string }>).map((x) => x.id), [s.$a]);
+  const none = await thrown(w.ex.exportData(w.ai, { instance: 'p1', scope: { selection: await share(payload([]), []) } }), 'INVALID_INPUT');
+  assert.match(none.message, /No lines were selected/);
+  const beyond = await thrown(w.ex.exportData(w.ai, { instance: 'p1', scope: { selection: await share(payload([range(s.$c, [9, 12], 'x')]), [s.$c]) } }), 'INVALID_INPUT');
+  assert.match(beyond.message, /past the end of their snippets now \(code3:9-12\)/);
 });
 
 test('들이기와 다시 들이기: 다른 Code Viewer 로 넘기면 글이 바이트 그대로 온다(CRLF, 탭, 줄 끝 빈칸, 앞뒤 빈 줄). 다시 들이면 같은 조각의 바뀐 칸만 고친다', async () => {
