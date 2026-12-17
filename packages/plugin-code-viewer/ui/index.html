@@ -72,9 +72,10 @@
   .pop textarea { width: 100%; min-height: 70px; padding: 6px 8px; resize: vertical; }
   .pop .buttons { margin-top: 6px; }
   .stage { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
-  /* The box to tell the AI floats over the code at the bottom right and never moves the code (rawdev 2026-12-17).
-     Drag its handle to move it; the code keeps room at the end so the last lines can scroll above it. */
-  #topLeft { position: absolute; right: 14px; bottom: 14px; z-index: 3; width: min(440px, calc(100% - 28px)); font-size: 13px; }
+  /* The box to tell the AI floats over the code at the top right and never moves the code (rawdev 2026-12-17). Not the
+     bottom right, where other apps show their notifications, and not the top left, where the code starts.
+     Drag its handle to move it; the code keeps room at the end so the last lines can scroll out from under it. */
+  #topLeft { position: absolute; right: 22px; top: 10px; z-index: 3; width: min(440px, calc(100% - 28px)); font-size: 13px; }
   #quickTalk { display: flex; flex-direction: column; gap: 4px; background: var(--surface); border: 1px solid var(--line);
     border-radius: 8px; padding: 2px 10px 8px; box-shadow: 0 4px 16px rgba(0, 0, 0, .22); }
   #grip { height: 12px; margin: 0 -10px; cursor: move; touch-action: none; display: flex; justify-content: center; align-items: center; }
