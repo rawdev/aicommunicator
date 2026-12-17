@@ -2832,15 +2832,26 @@ function renderInstances() {
     const rowOf = ({ i, n }) => screenRow(s, i, plugins[n], removable, groups, edited.has(i.id));
     if (!groups.length) switchMenu.replaceChildren(...active.map(rowOf));
     else {
-      // 화면 그룹(032 43.2절). 그룹마다 머리와 줄이고, 그룹 밖의 화면은 끝의 "그룹 밖" 아래에 둔다. 접은 그룹도 지금 고치는 화면의 줄은 보인다
+      // 화면 그룹(032 43.2절). 그룹마다 머리와 줄이고, 그룹 밖의 화면은 끝의 "그룹 밖" 아래에 둔다. 접은 그룹도 지금 고치는 화면의 줄은 보인다.
+      // 그룹은 폴더처럼 5단계까지 겹친다(instances-and-switching.md 8절 6번, rawdev 2026-12-17). 머리 다음에 안쪽 그룹, 그다음에 그 그룹의 화면이다.
+      // 단계마다 조금씩 들여 쓴다. 접은 그룹 아래에서는 지금 고치는 화면으로 가는 그룹과 그 줄만 보인다
       const folded = foldedGroups();
+      const tree = groupTree(groups);
+      const chain = tree.chain(active.find(({ i }) => i.id === s.editing.id)?.i.group ?? null);
       const parts = [];
-      for (const g of groups) {
-        const members = active.filter(({ i }) => i.group === g.id);
-        const shown = folded.has(g.id) ? members.filter(({ i }) => i.id === s.editing.id) : members;
-        parts.push(groupHead(s, g, members.map(({ i }) => i), folded.has(g.id), removable));
-        parts.push(h('div', { class: 'group-body', role: 'none', 'data-group-body': g.id, ...dropTarget(g.id) }, ...shown.map(rowOf)));
-      }
+      const walk = (parent, depth, closed) => {
+        for (const g of tree.children(parent)) {
+          if (closed && !chain.has(g.id)) continue;
+          const shut = closed || folded.has(g.id);
+          const inside = new Set([g.id, ...tree.descendants(g.id)]);
+          parts.push(groupHead(s, g, active.filter(({ i }) => inside.has(i.group)).map(({ i }) => i), folded.has(g.id), removable, depth, inside));
+          walk(g.id, depth + 1, shut);
+          const members = active.filter(({ i }) => i.group === g.id);
+          const shown = shut ? members.filter(({ i }) => i.id === s.editing.id) : members;
+          parts.push(h('div', { class: 'group-body', role: 'none', 'data-group-body': g.id, 'data-depth': String(depth), ...dropTarget(g.id) }, ...shown.map(rowOf)));
+        }
+      };
+      walk(null, 1, false);
       const outside = active.filter(({ i }) => !i.group || !groups.some((g) => g.id === i.group));
       parts.push(h('div', { class: 'group-head outside', role: 'none', 'data-group-outside': '', ...dropTarget(null) }, t('그룹 밖')));
       parts.push(...outside.map(rowOf));
@@ -2961,33 +2972,101 @@ function toggleFold(id) {
 
 /**
  * 그룹 머리(032 43.2절 4번). 누르면 접고 편다. 이름, 화면 수, [이름], [지우기], [옮기기], [풀기] 가 있다. AI 가 제안한 그룹은 점선으로 그리고 그렇다고
- * 적고 [확정] 을 둔다. 머리를 끌어 다른 그룹 머리에 놓으면 그 앞으로 차례를 바꾼다. 줄을 머리에 놓으면 그 그룹에 넣는다.
+ * 적고 [확정] 을 둔다. 줄을 머리에 놓으면 그 그룹에 넣는다. 그룹은 폴더처럼 겹치므로(instances-and-switching.md 8절 6번) [+] 로 안에 그룹을 만들고,
+ * 폴더 아이콘의 메뉴로 다른 그룹 안이나 맨 위로 옮긴다. 머리를 끌어 다른 그룹 머리의 위쪽에 놓으면 그 앞으로, 나머지에 놓으면 그 안으로 간다.
+ * 화면 수와 [지우기], [옮기기] 는 안쪽 그룹의 화면까지다. members 는 안쪽까지의 활성 화면이고 inside 는 그 그룹과 안쪽 그룹의 id 다.
  */
-function groupHead(s, g, members, folded, removable) {
-  const all = s.instances.filter((i) => i.group === g.id && !i.movedTo);
+function groupHead(s, g, members, folded, removable, depth = 1, inside = new Set([g.id])) {
+  const all = s.instances.filter((i) => inside.has(i.group) && !i.movedTo);
   const removing = members.filter((i) => i.id !== s.editing.id);
-  const head = h('div', { class: `group-head${g.suggested ? ' suggested' : ''}`, role: 'none', draggable: 'true', 'data-group': g.id, on: { dragstart: (e) => dragGroup(e, g.id), ...dropTarget(g.id).on } },
+  const head = h('div', { class: `group-head${g.suggested ? ' suggested' : ''}`, role: 'none', draggable: 'true', 'data-group': g.id, 'data-depth': String(depth), on: { dragstart: (e) => dragGroup(e, g.id), ...dropTarget(g.id, true).on } },
     h('button', { type: 'button', class: 'group-toggle', 'data-group-toggle': g.id, 'aria-expanded': String(!folded), on: { click: () => toggleFold(g.id) } },
       h('span', { 'aria-hidden': 'true' }, folded ? '▸' : '▾'),
       h('span', { class: 'group-name' }, g.name),
       h('span', { class: 'group-count' }, `(${members.length})`)),
     g.suggested ? button(t('확정'), () => sendGroups({ action: 'confirm', group: g.id }, t('그룹 \'{name}\' 을 확정했습니다', { name: g.name })), 'view-btn', { 'data-group-confirm': g.id }) : null,
     button(t('이름'), () => startGroupRename(head, g), 'view-btn', { 'data-group-rename': g.id, 'aria-label': t('그룹 {name} 이름 바꾸기', { name: g.name }) }),
+    // 5단계 그룹 안에는 더 만들지 않는다(rawdev 2026-12-17)
+    depth < GROUP_DEPTH_MAX ? iconButton('plus', t('그룹 {name} 안에 새 그룹', { name: g.name }), () => newGroup([], g.id), { 'data-group-sub': g.id }) : null,
+    iconButton('folder', t('그룹 {name} 을 다른 그룹으로 옮기기', { name: g.name }), () => toggleGroupMenu(`group:${g.id}`), { 'data-group-place-open': g.id, 'aria-expanded': String(groupMenuFor === `group:${g.id}`) }),
     removable && removing.length ? iconButton('trash', t('그룹 {name} 의 화면 지우기', { name: g.name }), () => removeScreens(members, s), { class: 'icon-btn danger', 'data-group-remove': g.id }) : null,
     all.length ? iconButton('archive', t('그룹 {name} 의 화면을 보관 작업으로 옮기기', { name: g.name }), () => moveScreens(all, s), { 'data-group-move': g.id }) : null,
-    button(t('풀기'), () => sendGroups({ action: 'remove', group: g.id }, t('그룹 \'{name}\' 을 풀었습니다. 그 화면은 그룹 밖으로 갔습니다', { name: g.name })), 'view-btn', { 'data-group-ungroup': g.id }),
+    button(t('풀기'), () => sendGroups({ action: 'remove', group: g.id }, g.parent ? t('그룹 \'{name}\' 을 풀었습니다. 그 화면과 안쪽 그룹은 한 단계 위로 갔습니다', { name: g.name }) : t('그룹 \'{name}\' 을 풀었습니다. 그 화면은 그룹 밖으로 갔습니다', { name: g.name })), 'view-btn', { 'data-group-ungroup': g.id }),
     g.suggested ? h('span', { class: 'group-note' }, t('AI 가 제안한 그룹')) : null,
+    groupMenuFor === `group:${g.id}` ? groupPlaceMenu(g) : null,
   );
   return head;
 }
 
-/** 화면을 넣을 그룹을 고르는 메뉴. 그룹마다, 그룹 밖으로, 새 그룹이다. ids 는 넣을 화면이고 current 는 그 화면이 지금 든 그룹이다. */
+/** 그룹이 들 수 있는 가장 깊은 단계(rawdev 2026-12-17 "5단계까지로"). 코어의 GROUP_DEPTH_MAX 와 같다. 코어가 다시 본다(group_too_deep). */
+const GROUP_DEPTH_MAX = 5;
+
+/**
+ * 화면 그룹의 나무(instances-and-switching.md 8절 6번). 코어가 준 그룹 목록(나무 차례, parent, path)으로 만든다. 옛 코어의 그룹(parent 없음)은 모두 맨
+ * 위다. 부모가 목록에 없으면 맨 위로 본다.
+ */
+function groupTree(groups) {
+  const byId = new Map(groups.map((g) => [g.id, g]));
+  const parent = (id) => {
+    const p = byId.get(id)?.parent ?? null;
+    return p && p !== id && byId.has(p) ? p : null;
+  };
+  const kids = new Map();
+  for (const g of groups) kids.set(parent(g.id), [...(kids.get(parent(g.id)) ?? []), g]);
+  const children = (id) => kids.get(id) ?? [];
+  const descendants = (id, seen = new Set([id])) =>
+    children(id).flatMap((c) => {
+      if (seen.has(c.id)) return [];
+      seen.add(c.id);
+      return [c.id, ...descendants(c.id, seen)];
+    });
+  /** 그 그룹과 그 위의 그룹들. 지금 고치는 화면으로 가는 길이다 */
+  const chain = (id) => {
+    const out = new Set();
+    for (let p = id; p && byId.has(p) && !out.has(p); p = parent(p)) out.add(p);
+    return out;
+  };
+  const depth = (id) => chain(id).size;
+  const height = (id) => 1 + Math.max(0, ...children(id).map((c) => height(c.id)));
+  const path = (id) => byId.get(id)?.path ?? byId.get(id)?.name ?? id;
+  return { get: (id) => byId.get(id), parent, children, descendants, chain, depth, height, path };
+}
+
+/** 화면을 넣을 그룹을 고르는 메뉴. 그룹마다(경로로), 그룹 밖으로, 새 그룹이다. ids 는 넣을 화면이고 current 는 그 화면이 지금 든 그룹이다. */
 function groupMenu(ids, current, groups) {
+  const tree = groupTree(groups);
   return h('div', { class: 'group-menu', role: 'menu', 'data-group-menu': ids.join(',') },
-    ...groups.map((g) => button(g.name, () => moveToGroup(ids, g.id), 'view-btn', { role: 'menuitem', 'data-group-choice': g.id, disabled: current === g.id })),
+    ...groups.map((g) => button(tree.path(g.id), () => moveToGroup(ids, g.id), 'view-btn', { role: 'menuitem', 'data-group-choice': g.id, disabled: current === g.id })),
     current ? button(t('그룹 밖으로'), () => moveToGroup(ids, null), 'view-btn', { role: 'menuitem', 'data-group-choice': '' }) : null,
     button(t('새 그룹'), () => newGroup(ids), 'view-btn', { role: 'menuitem', 'data-group-new': '' }),
   );
+}
+
+/**
+ * 그룹 g 를 옮길 곳을 고르는 메뉴(rawdev 2026-12-17). 맨 위와 다른 그룹(경로로)이다. 자기와 안쪽 그룹, 지금 든 그룹, 옮기면 5단계를 넘는 그룹은
+ * 메뉴에 두지 않는다. 같은 이름은 코어가 본다(group_name_taken).
+ */
+function groupPlaceMenu(g) {
+  const groups = instancesState?.groups ?? [];
+  const tree = groupTree(groups);
+  const blocked = new Set([g.id, ...tree.descendants(g.id)]);
+  const here = tree.parent(g.id);
+  const fits = (to) => tree.depth(to) + tree.height(g.id) <= GROUP_DEPTH_MAX;
+  const places = groups.filter((x) => !blocked.has(x.id) && x.id !== here && fits(x.id));
+  return h('div', { class: 'group-menu', role: 'menu', 'data-group-place': g.id },
+    here ? button(t('맨 위로'), () => moveGroup(g.id, null), 'view-btn', { role: 'menuitem', 'data-group-place-choice': '' }) : null,
+    ...places.map((x) => button(tree.path(x.id), () => moveGroup(g.id, x.id), 'view-btn', { role: 'menuitem', 'data-group-place-choice': x.id })),
+    !here && !places.length ? h('span', { class: 'group-note' }, t('옮길 수 있는 그룹이 없습니다')) : null,
+  );
+}
+
+/** 그룹 id 를 parent 안으로 옮긴다(null 이면 맨 위로). before 를 주면 그 그룹의 앞이다. */
+function moveGroup(id, parent, before = null) {
+  const tree = groupTree(instancesState?.groups ?? []);
+  const name = tree.get(id)?.name ?? id;
+  groupMenuFor = null;
+  const done = before && tree.parent(id) === parent ? t('그룹의 차례를 바꿨습니다') : parent ? t('그룹 \'{name}\' 을 \'{path}\' 안으로 옮겼습니다', { name, path: tree.path(parent) }) : t('그룹 \'{name}\' 을 맨 위로 옮겼습니다', { name });
+  return sendGroups({ action: 'move', group: id, parent, ...(before ? { before } : {}) }, done);
 }
 
 function toggleGroupMenu(id) {
@@ -3009,48 +3088,66 @@ function dragGroup(e, id) {
   e.stopPropagation();
 }
 
-/** 놓을 곳. group 이 null 이면 그룹 밖이다. 줄을 놓으면 그 그룹에 넣고, 그룹 머리를 다른 그룹 머리에 놓으면 그 앞으로 차례를 바꾼다. */
-function dropTarget(group) {
-  const accepts = (e) => e.dataTransfer.types.includes(DRAG_SCREEN) || (group !== null && e.dataTransfer.types.includes(DRAG_GROUP));
+/**
+ * 놓을 곳. group 이 null 이면 그룹 밖(맨 위)이다. 줄을 놓으면 그 그룹에 넣는다. 그룹 머리를 끌어 놓으면 그룹을 옮긴다(폴더 나무, rawdev 2026-12-17).
+ * 다른 그룹 머리(head)의 위쪽 3분의 1 에 놓으면 그 그룹의 앞(같은 부모 안)으로, 나머지에 놓거나 그룹의 줄 칸에 놓으면 그 그룹 안으로, "그룹 밖" 에
+ * 놓으면 맨 위로 간다. 자기 안쪽으로 놓은 것은 코어가 group_cycle 로 거절하고 그 글이 상태 줄에 보인다.
+ */
+function dropTarget(group, head = false) {
+  const accepts = (e) => e.dataTransfer.types.includes(DRAG_SCREEN) || e.dataTransfer.types.includes(DRAG_GROUP);
+  const before = (e) => {
+    if (!head || !e.dataTransfer.types.includes(DRAG_GROUP)) return false;
+    const r = e.currentTarget.getBoundingClientRect();
+    return e.clientY < r.top + r.height / 3;
+  };
+  const clear = (el) => el.classList.remove('drop', 'drop-before');
   return {
     on: {
       dragover: (e) => {
         if (!accepts(e)) return;
         e.preventDefault();
-        e.currentTarget.classList.add('drop');
+        e.stopPropagation();
+        const above = before(e);
+        e.currentTarget.classList.toggle('drop-before', above);
+        e.currentTarget.classList.toggle('drop', !above);
       },
-      dragleave: (e) => e.currentTarget.classList.remove('drop'),
+      dragleave: (e) => clear(e.currentTarget),
       drop: (e) => {
-        e.currentTarget.classList.remove('drop');
+        clear(e.currentTarget);
         const screen = e.dataTransfer.getData(DRAG_SCREEN);
         const moving = e.dataTransfer.getData(DRAG_GROUP);
         if (!screen && !moving) return;
         e.preventDefault();
+        e.stopPropagation();
         if (screen) {
           const inst = instancesState?.instances.find((i) => i.id === screen);
           if (inst && (inst.group ?? null) !== group) moveToGroup([screen], group);
-        } else if (group && moving !== group) reorderGroups(moving, group);
+          return;
+        }
+        if (moving === group) return;
+        const tree = groupTree(instancesState?.groups ?? []);
+        if (group && before(e)) {
+          // 이미 바로 앞에 있으면 바꿀 것이 없다
+          const siblings = tree.children(tree.parent(group)).map((g) => g.id);
+          if (siblings[siblings.indexOf(group) - 1] !== moving) moveGroup(moving, tree.parent(group), group);
+        } else if (tree.parent(moving) !== group) moveGroup(moving, group);
       },
     },
   };
 }
 
-/** 그룹 moving 을 그룹 before 의 앞으로 옮긴다. 코어에는 그룹 전체의 새 차례를 보낸다. */
-function reorderGroups(moving, before) {
-  const order = (instancesState?.groups ?? []).map((g) => g.id).filter((id) => id !== moving);
-  order.splice(order.indexOf(before), 0, moving);
-  sendGroups({ action: 'order', groups: order }, t('그룹의 차례를 바꿨습니다'));
-}
-
 /** 화면 ids 를 그룹에 넣는다(group 이 null 이면 그룹 밖으로). */
 function moveToGroup(ids, group) {
-  const name = (instancesState?.groups ?? []).find((g) => g.id === group)?.name;
+  const name = group ? groupTree(instancesState?.groups ?? []).path(group) : null;
   groupMenuFor = null;
   return sendGroups({ action: 'move', instances: ids, group }, group ? t('그룹 \'{name}\' 에 넣었습니다', { name }) : t('그룹 밖으로 뺐습니다'));
 }
 
-/** 이름을 묻는 창. 이름을 적고 [확인] 을 누르면 그 이름이고, [취소] 면 null 이다. */
-async function askName(text, value, ok) {
+/**
+ * 이름을 묻는 창. 이름을 적고 [확인] 을 누르면 { name, parent } 이고, [취소] 면 null 이다. places 를 주면 이름 아래에 넣을 곳(맨 위와 그룹의 경로)을
+ * 고르는 칸을 두고 parent 가 처음 고른 곳이다(폴더 나무, rawdev 2026-12-17). 그룹이 없으면 그 칸이 없다.
+ */
+async function askName(text, value, ok, places = [], parent = null) {
   const input = h('input', { type: 'text', value, maxlength: String(INSTANCE_TITLE_MAX), 'data-dialog-name': '', 'aria-label': t('그룹 이름') });
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
@@ -3058,17 +3155,32 @@ async function askName(text, value, ok) {
       document.getElementById('dialogOk').click();
     }
   });
-  const yes = await confirmDialog(text, [], { ok, danger: false, extra: input, focus: input });
-  return yes ? input.value.trim() : null;
+  const select = places.length
+    ? h('select', { 'data-dialog-parent': '', 'aria-label': t('넣을 곳') },
+        h('option', { value: '', ...(parent ? {} : { selected: true }) }, t('맨 위')),
+        ...places.map((p) => h('option', { value: p.id, ...(p.id === parent ? { selected: true } : {}) }, p.path)))
+    : null;
+  const extra = select ? h('div', { class: 'dialog-fields' }, input, h('label', null, t('넣을 곳'), select)) : input;
+  const yes = await confirmDialog(text, [], { ok, danger: false, extra, focus: input });
+  return yes ? { name: input.value.trim(), parent: select?.value || null } : null;
 }
 
-/** 새 그룹을 만든다. ids 를 주면 그 화면을 함께 넣는다(같은 revision 이다). */
-async function newGroup(ids = []) {
+/**
+ * 새 그룹을 만든다. ids 를 주면 그 화면을 함께 넣는다(같은 revision 이다). parent 를 주면 그 그룹 안이 처음 고른 곳이다. 창에서 넣을 곳을 바꿀 수
+ * 있고, 5단계 그룹은 넣을 곳에 없다(rawdev 2026-12-17). 이름의 / 는 경로의 나눔표라 받지 않는다.
+ */
+async function newGroup(ids = [], parent = null) {
   groupMenuFor = null;
-  const name = await askName(t('새 그룹의 이름을 적으세요'), '', t('만들기'));
-  if (name === null) return renderInstances();
+  const groups = instancesState?.groups ?? [];
+  const tree = groupTree(groups);
+  const places = groups.filter((g) => tree.depth(g.id) < GROUP_DEPTH_MAX).map((g) => ({ id: g.id, path: tree.path(g.id) }));
+  const got = await askName(parent ? t('\'{path}\' 안에 만들 새 그룹의 이름을 적으세요', { path: tree.path(parent) }) : t('새 그룹의 이름을 적으세요'), '', t('만들기'), places, parent);
+  if (got === null) return renderInstances();
+  const { name } = got;
   if (!name) return setStatus(t('이름을 적으세요'), true);
-  await sendGroups({ action: 'add', name, ...(ids.length ? { instances: ids } : {}) }, t('그룹 \'{name}\' 을 만들었습니다', { name }));
+  if (name.includes('/')) return setStatus(t('그룹 이름에는 / 를 쓰지 않습니다. / 는 그룹의 경로를 나눕니다'), true);
+  const inside = got.parent ? { parent: got.parent } : {};
+  await sendGroups({ action: 'add', name, ...inside, ...(ids.length ? { instances: ids } : {}) }, t('그룹 \'{name}\' 을 만들었습니다', { name: got.parent ? `${tree.path(got.parent)}/${name}` : name }));
   if (ids.length) clearPicks();
 }
 
@@ -3083,6 +3195,7 @@ function startGroupRename(head, g) {
     const name = input.value.trim();
     if (!name) return setStatus(t('이름을 적으세요'), true);
     if (name === g.name) return cancel();
+    if (name.includes('/')) return setStatus(t('그룹 이름에는 / 를 쓰지 않습니다. / 는 그룹의 경로를 나눕니다'), true);
     sendGroups({ action: 'rename', group: g.id, name }, t('그룹 이름을 바꿨습니다: \'{from}\' 에서 \'{name}\' 로', { from: g.name, name }));
   };
   input.addEventListener('keydown', (e) => {
@@ -3383,6 +3496,9 @@ function refusalText(res) {
     moved: () => t('보관 작업으로 옮긴 화면입니다. 보관 작업에서 엽니다'),
     group_name_taken: () => t('같은 이름의 그룹이 이미 있습니다'),
     group_unknown: () => t('그 그룹이 이 작업에 없습니다. 화면을 다시 읽습니다'),
+    // 폴더 나무(instances-and-switching.md 8절 6번, rawdev 2026-12-17)
+    group_too_deep: () => t('그룹은 {max}단계까지만 겹칠 수 있습니다. 안쪽 그룹까지 더하면 그보다 깊어지므로 하지 않았습니다', { max: d.max ?? GROUP_DEPTH_MAX }),
+    group_cycle: () => t('그룹을 자기 안이나 자기 안쪽 그룹 안으로 옮길 수 없습니다'),
     duplicate_title: () => t('이 저장소에 같은 이름의 작업이 이미 있습니다'),
     // 작업의 휴지통(trash/trash.ts, rawdev 2026-12-11)
     in_trash: () => t('휴지통에 있는 작업입니다. 작업 목록 아래의 휴지통에서 되살린 뒤에 엽니다'),
@@ -4166,7 +4282,8 @@ function revisionText(c) {
         : t('화면 더함: {instance} {title}({package})', { instance: a.instance, title: a.title ?? a.package, package: a.package });
       // 그룹에 넣었으면 그 그룹을, AI 가 새 그룹을 제안했으면 그것을 붙인다(032 43.2절 3번)
       if (!a.group) return added;
-      const name = a.groupName ?? a.group;
+      // 안쪽 그룹이면 그때의 경로다(폴더 나무, instances-and-switching.md 8절 6번)
+      const name = a.groupPath ?? a.groupName ?? a.group;
       return added + (a.suggestedGroup ? t('. AI 가 새 그룹 \'{name}\' 을 제안함', { name }) : t(', 그룹 \'{name}\'', { name }));
     }
     case 'removeInstances': {
@@ -4175,13 +4292,19 @@ function revisionText(c) {
       return t('화면 {count}개 지움: {list}', { count: (a.instances ?? []).length, list }) + closed;
     }
     case 'addGroup':
-      return (a.instances ?? []).length ? t('그룹 만듦: {group} \'{name}\'. 넣은 화면: {list}', { group: a.group, name: a.name, list: a.instances.join(', ') }) : t('그룹 만듦: {group} \'{name}\'', { group: a.group, name: a.name });
+      return (a.instances ?? []).length
+        ? t('그룹 만듦: {group} \'{name}\'. 넣은 화면: {list}', { group: a.group, name: a.path ?? a.name, list: a.instances.join(', ') })
+        : t('그룹 만듦: {group} \'{name}\'', { group: a.group, name: a.path ?? a.name });
+    case 'moveGroup':
+      // path 는 옮긴 뒤 그 그룹의 경로다. within 이면 같은 곳에서 차례만 바꾼 것이다
+      if (a.within) return t('그룹 차례 바꿈: {group} \'{name}\'', { group: a.group, name: a.path ?? a.name });
+      return a.parent ? t('그룹 옮김: {group} \'{name}\', 새 경로 \'{path}\'', { group: a.group, name: a.name, path: a.path ?? `${a.parent}/${a.name}` }) : t('그룹 옮김: {group} \'{name}\' 을 맨 위로', { group: a.group, name: a.name });
     case 'renameGroup':
       return t('그룹 이름 바꿈: {group} \'{from}\' 에서 \'{name}\' 로', { group: a.group, from: a.from, name: a.name });
     case 'removeGroup':
       return t('그룹 풂: {group} \'{name}\'', { group: a.group, name: a.name });
     case 'moveToGroup':
-      return a.group ? t('그룹 \'{name}\' 에 넣음: {list}', { name: a.name ?? a.group, list: (a.instances ?? []).join(', ') }) : t('그룹 밖으로 뺌: {list}', { list: (a.instances ?? []).join(', ') });
+      return a.group ? t('그룹 \'{name}\' 에 넣음: {list}', { name: a.path ?? a.name ?? a.group, list: (a.instances ?? []).join(', ') }) : t('그룹 밖으로 뺌: {list}', { list: (a.instances ?? []).join(', ') });
     case 'confirmGroup':
       return t('그룹 확정: {group} \'{name}\'', { group: a.group, name: a.name });
     case 'orderGroups':

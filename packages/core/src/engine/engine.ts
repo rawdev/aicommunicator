@@ -70,9 +70,11 @@ import {
   compareVersions,
   creatingInstance,
   editingInstance,
+  GROUP_DEPTH_MAX,
   GROUP_PREFIX,
   GROUP_TYPE,
   groupRecords,
+  GroupTree,
   instanceKind,
   instanceRecords,
   isGroupRecord,
@@ -404,9 +406,32 @@ export function groupNameProblem(value: unknown, field: string): string | null {
   return null;
 }
 
-/** add_instance 의 요약 끝에 붙이는 그룹(032 43.2절 3번). */
-function groupText(g: { group: RecordId; name: string; created: ChangeRow | null }): string {
-  return g.created ? `. Suggested a new group ${g.group} "${g.name}" for it. The person confirms it` : ` in group ${g.group} "${g.name}"`;
+/**
+ * add_instance 의 group 의 모양이 틀린 거절(032 43.2절 3번, 폴더 나무는 instances-and-switching.md 8절 6번). 맞으면 null 이다. 그룹 id 이거나 / 로
+ * 나눈 그룹 이름의 경로다. 경로의 칸은 앞뒤 빈칸을 떼고 보며, 빈 칸과 GROUP_DEPTH_MAX 를 넘는 칸 수는 받지 않는다.
+ */
+export function groupPathProblem(value: unknown): AicError | null {
+  if (typeof value !== 'string' || value.trim() === '') return new AicError('INVALID_INPUT', 'group must be non-empty text');
+  const parts = value.split('/').map((p) => p.trim());
+  if (parts.some((p) => p === '')) return new AicError('INVALID_INPUT', 'group has an empty name in its path. Write a path like 3D/Episode 1/cuts');
+  if (parts.length > GROUP_DEPTH_MAX) {
+    return new AicError('INVALID_INPUT', `group has ${parts.length} levels. Groups nest up to ${GROUP_DEPTH_MAX} levels`, 'group_too_deep', undefined, { max: GROUP_DEPTH_MAX });
+  }
+  const long = parts.find((p) => p.length > GROUP_NAME_MAX);
+  return long ? new AicError('INVALID_INPUT', `A group name in group is up to ${GROUP_NAME_MAX} characters`) : null;
+}
+
+/** add_instance 의 요약 끝에 붙이는 그룹(032 43.2절 3번). 그룹은 경로로 적는다. 맨 위 그룹은 경로가 이름이다. */
+function groupText(g: { group: RecordId; path: string; created: ChangeRow[] }): string {
+  if (!g.created.length) return ` in group ${g.group} "${g.path}"`;
+  if (g.created.length === 1) return `. Suggested a new group ${g.group} "${g.path}" for it. The person confirms it`;
+  return `. Suggested new groups ${g.created.map((c) => c.record).join(', ')} for "${g.path}". The person confirms each of them`;
+}
+
+/** add_instance 의 원인에 넣는 그룹. 제안한 그룹이 있으면 suggestedGroup, 안쪽 그룹이면 그때의 경로다. */
+function groupCause(g: { group: RecordId; path: string; created: ChangeRow[] } | null): Record<string, unknown> {
+  if (!g) return {};
+  return { group: g.group, ...(g.created.length ? { suggestedGroup: true } : {}), ...(g.created.length > 1 ? { suggestedGroups: g.created.map((c) => c.record) } : {}), ...(g.path.includes('/') ? { path: g.path } : {}) };
 }
 
 /**
@@ -825,10 +850,12 @@ export class Engine {
     const groups = await this.groupState(tx);
     if (groups.length === 0) return [];
     const instances = infos ?? (await this.instanceInfos(tx));
-    return groups.map((g) => {
+    // 그룹은 폴더처럼 겹친다(instances-and-switching.md 8절 6번). 나무 차례로 싣고 부모와 경로를 붙인다
+    const tree = new GroupTree(groups);
+    return tree.ordered().map((g) => {
       const c = g.content as GroupContent;
       const members = instances.filter((i) => i.group === g.id && !i.movedTo).map((i) => i.id);
-      return { id: g.id, name: c.name, order: c.order, suggested: c.suggested === true, instances: members };
+      return { id: g.id, name: c.name, order: c.order, suggested: c.suggested === true, instances: members, parent: tree.parent(g.id), path: tree.path(g.id) };
     });
   }
 
@@ -1467,8 +1494,8 @@ export class Engine {
       return this.failure(ctx, new AicError('INVALID_INPUT', 'requestId and base are required'));
     }
     if (req.title !== undefined && (typeof req.title !== 'string' || req.title.trim() === '')) return this.failure(ctx, new AicError('INVALID_INPUT', 'title must be non-empty text'));
-    const badGroup = groupNameProblem(req.group, 'group');
-    if (req.group !== undefined && badGroup) return this.failure(ctx, new AicError('INVALID_INPUT', badGroup));
+    const badGroup = req.group !== undefined ? groupPathProblem(req.group) : null;
+    if (badGroup) return this.failure(ctx, badGroup);
     if (req.connection !== undefined) return this.addLinkInstance(ctx, req);
     if (req.package === LINK_PACKAGE) return this.failure(ctx, new AicError('INVALID_INPUT', 'An external connection instance is added with the connection name in connection'));
     if (typeof req.package !== 'string' || req.package === '') return this.failure(ctx, new AicError('INVALID_INPUT', 'package is required'));
@@ -1494,12 +1521,12 @@ export class Engine {
         ...(group ? { group: group.group } : {}),
       };
       const changes: ChangeRow[] = [
-        ...(group?.created ? [group.created] : []),
+        ...(group?.created ?? []),
         { record: instance, type: 'instance', owner: null, before: null, after: content },
         ...[...resolved.values()].map((c) => ({ record: c.id, type: c.type, owner: instance, before: null, after: c.after, position: null })),
       ];
       const summary = `Instance added: ${instance} ${this.instanceTitle(content)} (${content.package} ${content.version})${group ? groupText(group) : ''}`;
-      const cause = { addInstance: { instance, package: content.package, title: req.title ?? null, ...(group ? { group: group.group, ...(group.created ? { suggestedGroup: true } : {}) } : {}) } };
+      const cause = { addInstance: { instance, package: content.package, title: req.title ?? null, ...groupCause(group) } };
       const rev = await this.history.appendCommonRevision(tx, { kind: 'instance', participant: ctx.participant, tool: ctx.tool, requestId: req.requestId, cause, summary, changes }, []);
       await this.indexRefs(tx, async () => plugin, rev, changes);
       const out = await this.success(ctx, tx, req.base, rev, { changes, ids: {}, created: changes.map((c) => c.record), summary, notices: [] }, merged);
@@ -1793,9 +1820,9 @@ export class Engine {
         title: req.title?.trim() || def.title || connection,
         ...(group ? { group: group.group } : {}),
       };
-      const changes: ChangeRow[] = [...(group?.created ? [group.created] : []), { record: instance, type: 'instance', owner: null, before: null, after: content }];
+      const changes: ChangeRow[] = [...(group?.created ?? []), { record: instance, type: 'instance', owner: null, before: null, after: content }];
       const summary = `Instance added: ${instance} ${content.title} (${LINK_PACKAGE} ${content.version}, connection ${connection})${group ? groupText(group) : ''}`;
-      const cause = { addInstance: { instance, package: LINK_PACKAGE, connection, title: req.title ?? null, ...(group ? { group: group.group, ...(group.created ? { suggestedGroup: true } : {}) } : {}) } };
+      const cause = { addInstance: { instance, package: LINK_PACKAGE, connection, title: req.title ?? null, ...groupCause(group) } };
       const rev = await this.history.appendCommonRevision(tx, { kind: 'instance', participant: ctx.participant, tool: ctx.tool, requestId: req.requestId, cause, summary, changes }, []);
       const out = await this.success(ctx, tx, req.base, rev, { changes, ids: {}, created: changes.map((c) => c.record), summary, notices: [] }, merged);
       return { ...out, instance };
@@ -1803,19 +1830,39 @@ export class Engine {
   }
 
   /**
-   * add_instance 의 group(032 43.2절 3번). 있는 그룹의 id 나 같은 이름의 그룹이면 그 그룹이다. 아니면 AI 가 제안한 그룹(suggested)을 새로 만들고
-   * 그 record 의 변경을 함께 돌려준다. 그룹 id 모양(g3)인데 그런 그룹이 없으면 잘못 적은 id 로 보고 거절한다. 제안한 이름이 그룹 id 처럼 보이면
-   * 사람이 헷갈리기 때문이기도 하다.
+   * add_instance 의 group(032 43.2절 3번). 있는 그룹의 id 면 어느 단계든 그 그룹이다. 아니면 / 로 나눈 경로이고(폴더 나무, instances-and-switching.md
+   * 8절 6번, rawdev 2026-12-17) 맨 위에서부터 칸마다 같은 부모 안의 같은 이름의 그룹을 쓴다. 없는 그룹은 AI 가 제안한 그룹(suggested)으로 만들고
+   * 그 record 의 변경을 함께 돌려준다. / 가 없는 이름은 칸 하나의 경로라 맨 위 그룹만 찾는다. 안쪽 그룹을 이름 하나로 찾지 않는 것은, 같은 이름이
+   * 여러 곳에 있을 수 있고 AI 가 describe_document 에서 경로와 id 를 읽기 때문이다. 경로의 칸 수가 단계이므로 모양 검사(groupPathProblem)를
+   * 지나면 5단계를 넘지 않는다. 그룹 id 모양(g3)인데 그런 그룹이 없으면 잘못 적은 id 로 보고 거절한다. 새로 만들 칸이 그룹 id 처럼 보여도 같다.
+   * 제안한 이름이 그룹 id 처럼 보이면 사람이 헷갈리기 때문이기도 하다.
    */
-  private async groupForNew(tx: DocTx, given: string): Promise<{ group: RecordId; name: string; created: ChangeRow | null }> {
-    const name = given.trim();
+  private async groupForNew(tx: DocTx, given: string): Promise<{ group: RecordId; path: string; created: ChangeRow[] }> {
+    const text = given.trim();
     const groups = await this.groupState(tx);
-    const found = groups.find((g) => g.id === name) ?? groups.find((g) => (g.content as GroupContent).name.trim() === name);
-    if (found) return { group: found.id, name: (found.content as GroupContent).name, created: null };
-    if (/^g\d+$/.test(name)) throw new AicError('TARGET_NOT_FOUND', `Group ${name} is not in this work. Give a group id from describe_document, or a short new name`, 'group_unknown');
-    const id = await tx.nextId(GROUP_PREFIX);
-    const content: GroupContent = { name, order: nextGroupOrder(groups), suggested: true };
-    return { group: id, name, created: { record: id, type: GROUP_TYPE, owner: null, before: null, after: content } };
+    const tree = new GroupTree(groups);
+    if (tree.has(text)) return { group: text, path: tree.path(text), created: [] };
+    const unknown = (id: string) => new AicError('TARGET_NOT_FOUND', `Group ${id} is not in this work. Give a group id from describe_document, or a short new name or path`, 'group_unknown');
+    if (/^g\d+$/.test(text)) throw unknown(text);
+    const created: ChangeRow[] = [];
+    let parent: RecordId | null = null;
+    let order = nextGroupOrder(groups);
+    const parts = text.split('/').map((p) => p.trim());
+    for (const part of parts) {
+      // 새로 만든 그룹 안에는 아직 그룹이 없다
+      const found: StoredRecord | undefined = created.length ? undefined : tree.children(parent).find((g) => (g.content as GroupContent).name.trim() === part);
+      if (found) {
+        parent = found.id;
+        continue;
+      }
+      if (/^g\d+$/.test(part)) throw unknown(part);
+      const id = await tx.nextId(GROUP_PREFIX);
+      const content: GroupContent = { name: part, order: order++, suggested: true, ...(parent ? { parent } : {}) };
+      created.push({ record: id, type: GROUP_TYPE, owner: null, before: null, after: content });
+      parent = id;
+    }
+    // 쓴 그룹은 칸과 같은 이름(앞뒤 빈칸을 뗀 것)이므로 경로는 칸을 이은 것이다
+    return { group: parent!, path: parts.join('/'), created };
   }
 
   async restore(ctx: RequestContext, req: RestoreRequest): Promise<OperationResponse> {

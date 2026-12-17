@@ -401,7 +401,20 @@
   .group-head .icon-btn { width: 24px; height: 24px; }
   .group-head input[data-group-name-input] { flex: 1; min-width: 0; font: inherit; padding: 2px 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--panel); color: inherit; }
   .group-body { display: flex; flex-direction: column; gap: 2px; padding-left: 10px; min-height: 4px; border-radius: 5px; }
+  /* 폴더 나무(instances-and-switching.md 8절 6번, rawdev 2026-12-17). 단계마다 8px 씩 들여 쓴다. 5단계의 줄도 좁은 목록에 들어가게 작게 둔다.
+     그룹 머리를 다른 머리의 위쪽에 끌어 놓으면 그 앞으로 가므로 위에 줄을 긋는다 */
+  .group-head[data-depth="2"] { margin-left: 8px; }
+  .group-head[data-depth="3"] { margin-left: 16px; }
+  .group-head[data-depth="4"] { margin-left: 24px; }
+  .group-head[data-depth="5"] { margin-left: 32px; }
+  .group-body[data-depth="2"] { padding-left: 18px; }
+  .group-body[data-depth="3"] { padding-left: 26px; }
+  .group-body[data-depth="4"] { padding-left: 34px; }
+  .group-body[data-depth="5"] { padding-left: 42px; }
+  .group-head.drop-before { box-shadow: 0 -2px 0 var(--accent); }
   .group-menu { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 4px 4px 28px; }
+  .dialog-fields { display: flex; flex-direction: column; gap: 4px; }
+  .dialog-fields label { display: flex; flex-direction: column; gap: 2px; color: var(--muted); font-size: 12px; }
   .menu-row input[data-pick] { flex: none; margin: 0 2px 0 4px; }
   /* 고르기 띠. 고른 화면을 지우거나 보관 작업으로 옮기거나 그룹에 넣는다 */
   #pickBar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; border-top: 1px solid var(--line); padding-top: 6px; }

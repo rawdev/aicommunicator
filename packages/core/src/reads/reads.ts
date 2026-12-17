@@ -163,14 +163,17 @@ export function proposalLine(p: SwitchProposalView): string {
  */
 export type RevisionAbout =
   | { kind: 'renameInstance'; instance: RecordId; from: string | null; title: string }
-  | { kind: 'addInstance'; instance: RecordId; package: string; title: string | null; connection?: string; group?: RecordId; groupName?: string | null; suggestedGroup?: true }
+  | { kind: 'addInstance'; instance: RecordId; package: string; title: string | null; connection?: string; group?: RecordId; groupName?: string | null; groupPath?: string; suggestedGroup?: true }
   | { kind: 'removeInstance'; instance: RecordId; title: string | null; closedGenerations: number }
   // 화면 그룹과 보관 작업(032 43절). 여러 화면 지우기, 그룹 바꾸기, 보관 작업으로 옮기기(원래 작업의 archiveOut, 보관 작업의 archiveIn)
   | { kind: 'removeInstances'; instances: Array<{ instance: RecordId; title: string | null }>; closedGenerations: number }
-  | { kind: 'addGroup'; group: RecordId; name: string; instances: RecordId[] }
+  // 그룹은 폴더처럼 겹친다(instances-and-switching.md 8절 6번). path 는 안쪽 그룹일 때 그때의 경로이고, moveGroup 은 그룹 옮기기다(path 는 옮긴 뒤
+  // 그 그룹의 경로, within 은 같은 부모 안에서 차례만 바꾼 것)
+  | { kind: 'addGroup'; group: RecordId; name: string; instances: RecordId[]; path?: string }
   | { kind: 'renameGroup'; group: RecordId; from: string; name: string }
-  | { kind: 'removeGroup'; group: RecordId; name: string; instances: RecordId[] }
-  | { kind: 'moveToGroup'; group: RecordId | null; name: string | null; instances: RecordId[] }
+  | { kind: 'removeGroup'; group: RecordId; name: string; instances: RecordId[]; groups?: RecordId[] }
+  | { kind: 'moveToGroup'; group: RecordId | null; name: string | null; instances: RecordId[]; path?: string }
+  | { kind: 'moveGroup'; group: RecordId; name: string; parent: RecordId | null; path?: string; within?: true }
   | { kind: 'confirmGroup'; group: RecordId; name: string }
   | { kind: 'orderGroups'; groups: RecordId[] }
   | { kind: 'archiveOut'; to: string; instances: Array<{ instance: RecordId; title: string | null; to: RecordId | null }> }
@@ -1720,15 +1723,18 @@ export function screensView(all: InstanceInfo[], groups: GroupInfo[], archived: 
   const removed = all.filter((i) => !i.active && !i.movedTo);
   const moved = all.filter((i) => i.movedTo);
   const what = (i: InstanceInfo) => `${i.id} ${i.title} (${i.kind === 'link' ? `external connection ${i.connection ?? ''}`.trim() : i.package})`;
+  // 그룹은 경로로 적는다(폴더 나무, instances-and-switching.md 8절 6번). 맨 위 그룹은 경로가 이름이다
   const groupName = (id: string | null) => {
     const g = id ? groups.find((x) => x.id === id) : undefined;
-    return g ? `group ${g.id} "${g.name}"` : 'not in a group';
+    return g ? `group ${g.id} "${g.path}"` : 'not in a group';
   };
   const lines = ['Screens of this work'];
   for (const g of groups) {
     const members = active.filter((i) => i.group === g.id);
+    // 화면 없이 안쪽 그룹만 든 그룹은 줄을 두지 않는다. 안쪽 그룹의 경로에 이름이 보이고 groups 에 id 가 있다. 목록을 짧게 두려는 것이다
+    if (!members.length && groups.some((x) => x.parent === g.id)) continue;
     const suggested = g.suggested ? ' (suggested by the AI, the person has not confirmed it)' : '';
-    lines.push(`- Group ${g.id} "${g.name}"${suggested}: ${members.length ? members.map(what).join(', ') : 'no active screens'}`);
+    lines.push(`- Group ${g.id} "${g.path}"${suggested}: ${members.length ? members.map(what).join(', ') : 'no active screens'}`);
   }
   const outside = active.filter((i) => !i.group || !groups.some((g) => g.id === i.group));
   if (outside.length) lines.push(`- ${groups.length ? 'Not in a group' : 'Screens'}: ${outside.map(what).join(', ')}`);
@@ -2189,7 +2195,12 @@ export function revisionAbout(r: Pick<RevisionRow, 'kind' | 'cause' | 'summary'>
       const title = str(a.title) ? a.title : titleOf(changes.find((x) => x.record === a.instance)?.after);
       // 그룹에 넣었으면 그 그룹과 이름. AI 가 새로 제안한 그룹이면 그 record 가 같은 revision 에 있다(032 43.2절 3번)
       const group = str(a.group)
-        ? { group: a.group as string, groupName: groupNameOf(changes.find((x) => x.record === a.group)?.after), ...(a.suggestedGroup === true ? { suggestedGroup: true as const } : {}) }
+        ? {
+            group: a.group as string,
+            groupName: groupNameOf(changes.find((x) => x.record === a.group)?.after),
+            ...(str(a.path) ? { groupPath: a.path as string } : {}),
+            ...(a.suggestedGroup === true ? { suggestedGroup: true as const } : {}),
+          }
         : {};
       return { kind: 'addInstance', instance: a.instance, package: a.package, title, ...(str(a.connection) ? { connection: a.connection } : {}), ...group };
     }
@@ -2200,17 +2211,26 @@ export function revisionAbout(r: Pick<RevisionRow, 'kind' | 'cause' | 'summary'>
       return { kind: 'removeInstances', instances, closedGenerations: closed };
     }
     if (c.addGroup && str(c.addGroup.group) && str(c.addGroup.name)) {
-      return { kind: 'addGroup', group: c.addGroup.group, name: c.addGroup.name, instances: Array.isArray(c.addGroup.instances) ? c.addGroup.instances.filter(str) : [] };
+      const a = c.addGroup;
+      return { kind: 'addGroup', group: a.group, name: a.name, instances: Array.isArray(a.instances) ? a.instances.filter(str) : [], ...(str(a.path) ? { path: a.path } : {}) };
     }
     if (c.renameGroup && str(c.renameGroup.group) && str(c.renameGroup.name)) {
       return { kind: 'renameGroup', group: c.renameGroup.group, from: str(c.renameGroup.from) ? c.renameGroup.from : '', name: c.renameGroup.name };
     }
     if (c.removeGroup && str(c.removeGroup.group)) {
-      return { kind: 'removeGroup', group: c.removeGroup.group, name: str(c.removeGroup.name) ? c.removeGroup.name : c.removeGroup.group, instances: Array.isArray(c.removeGroup.instances) ? c.removeGroup.instances.filter(str) : [] };
+      const g = c.removeGroup;
+      const lifted = Array.isArray(g.groups) ? g.groups.filter(str) : [];
+      return { kind: 'removeGroup', group: g.group, name: str(g.name) ? g.name : g.group, instances: Array.isArray(g.instances) ? g.instances.filter(str) : [], ...(lifted.length ? { groups: lifted } : {}) };
     }
     if (c.moveToGroup && Array.isArray(c.moveToGroup.instances)) {
       const m = c.moveToGroup;
-      return { kind: 'moveToGroup', group: str(m.group) ? m.group : null, name: str(m.name) ? m.name : null, instances: m.instances.filter(str) };
+      return { kind: 'moveToGroup', group: str(m.group) ? m.group : null, name: str(m.name) ? m.name : null, instances: m.instances.filter(str), ...(str(m.path) ? { path: m.path } : {}) };
+    }
+    if (c.moveGroup && str(c.moveGroup.group)) {
+      const m = c.moveGroup;
+      const parent = str(m.parent) ? m.parent : null;
+      const within = 'from' in m && (str(m.from) ? m.from : null) === parent;
+      return { kind: 'moveGroup', group: m.group, name: str(m.name) ? m.name : m.group, parent, ...(str(m.path) ? { path: m.path } : {}), ...(within ? { within: true as const } : {}) };
     }
     if (c.confirmGroup && str(c.confirmGroup.group)) {
       return { kind: 'confirmGroup', group: c.confirmGroup.group, name: str(c.confirmGroup.name) ? c.confirmGroup.name : c.confirmGroup.group };

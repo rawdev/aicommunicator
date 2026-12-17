@@ -127,8 +127,10 @@ export interface MovedTo {
 }
 
 /**
- * 화면 그룹 하나(032 43.2절). 공통 record(type group, owner 없음)의 내용에 id 를 더한 것이다. order 가 작은 것이 앞이다. suggested 는 AI 가
- * add_instance 의 group 으로 제안했고 사람이 아직 확정하지 않은 그룹이다. instances 는 그 그룹에 든 화면의 id 이고 옮긴 화면은 들지 않는다.
+ * 화면 그룹 하나(032 43.2절). 공통 record(type group, owner 없음)의 내용에 id 를 더한 것이다. order 가 작은 것이 같은 부모 안에서 앞이다.
+ * suggested 는 AI 가 add_instance 의 group 으로 제안했고 사람이 아직 확정하지 않은 그룹이다. instances 는 그 그룹에 바로 든 화면의 id 이고 옮긴
+ * 화면은 들지 않는다. 그룹은 폴더처럼 5단계까지 겹친다(instances-and-switching.md 8절 6번, rawdev 2026-12-17). parent 는 이 그룹이 든 그룹(맨 위면
+ * null), path 는 맨 위부터 이름을 / 로 이은 경로다. 목록은 나무 차례(위 그룹 다음에 그 안의 그룹)다.
  */
 export interface GroupInfo {
   id: RecordId;
@@ -136,16 +138,19 @@ export interface GroupInfo {
   order: number;
   suggested: boolean;
   instances: RecordId[];
+  parent: RecordId | null;
+  path: string;
 }
 
 /**
- * 화면 그룹 바꾸기(032 43.2절). 사람만 한다. action 마다 쓰는 칸이 다르다.
- * - add: name(새 그룹의 이름), instances(함께 넣을 화면, 없어도 된다)
- * - rename: group, name
- * - remove: group. 그룹만 지우고 그 화면은 그룹 밖으로 간다
- * - move: instances, group(넣을 그룹, null 이면 그룹 밖으로)
- * - confirm: group. AI 가 제안한 그룹을 확정한다
- * - order: groups(그룹 id 전체를 보일 차례로)
+ * 화면 그룹 바꾸기(032 43.2절, 폴더 나무는 instances-and-switching.md 8절 6번). 사람만 한다. action 마다 쓰는 칸이 다르다.
+ * - add: name(새 그룹의 이름), parent(넣을 그룹, 없거나 null 이면 맨 위), instances(함께 넣을 화면, 없어도 된다)
+ * - rename: group, name. 이름은 같은 부모 안에서만 겹치지 않으면 된다
+ * - remove: group. 그룹만 지우고 그 화면과 그 안의 그룹은 한 단계 위(지운 그룹의 부모)로 간다
+ * - move: 화면을 옮기면 instances, group(넣을 그룹, null 이면 그룹 밖으로). 그룹을 옮기면 instances 없이 group(옮길 그룹), parent(넣을
+ *   그룹, null 이면 맨 위), before(새 부모 안에서 이 그룹의 앞에 둔다. 없으면 맨 뒤)
+ * - confirm: group. AI 가 제안한 그룹을 확정한다. 그룹마다 따로다
+ * - order: groups(그룹 id 전체를 보일 차례로). 같은 부모 안의 차례만 뜻이 있다
  */
 export interface GroupsRequest {
   requestId: string;
@@ -155,6 +160,8 @@ export interface GroupsRequest {
   name?: string;
   instances?: string[];
   groups?: string[];
+  parent?: string | null;
+  before?: string | null;
 }
 
 /** 다른 화면에서 시작해 지우려는 record 를 가리키는 링크 하나(거절 linked_from). screen 은 출발 record 의 화면이다. */

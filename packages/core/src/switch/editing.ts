@@ -25,11 +25,124 @@ export interface InstanceContent {
   movedTo?: { document: string; instance: RecordId };
 }
 
-/** 화면 그룹 record(type group, owner 없음)의 내용(032 43.2절 1번). order 가 작은 것이 앞이다. */
+/**
+ * 화면 그룹 record(type group, owner 없음)의 내용(032 43.2절 1번). order 가 작은 것이 같은 부모 안에서 앞이다. parent 는 이 그룹이 든 그룹의
+ * id 다(폴더 나무, instances-and-switching.md 8절 6번, rawdev 2026-12-17). 맨 위 그룹은 칸이 없다. 옛 작업의 그룹은 모두 칸이 없으므로 그대로
+ * 맨 위 그룹이다. null 도 맨 위로 읽는다.
+ */
 export interface GroupContent {
   name: string;
   order: number;
   suggested: boolean;
+  parent?: string | null;
+}
+
+/** 그룹이 들 수 있는 가장 깊은 단계(rawdev 2026-12-17 "5단계까지로"). 맨 위 그룹이 1단계다. */
+export const GROUP_DEPTH_MAX = 5;
+
+/** 그룹의 내용을 부모 p 로 바꾼 것. 맨 위(null)면 parent 칸을 두지 않는다. 인스턴스 record 의 group 칸과 같은 방법이다. */
+export function withParent(c: GroupContent, p: RecordId | null): GroupContent {
+  const { parent: _parent, ...rest } = c;
+  return p ? { ...rest, parent: p } : rest;
+}
+
+/**
+ * 화면 그룹의 나무(instances-and-switching.md 8절 6번). groupRecords 의 차례(order, 그다음 id)로 받은 그룹에서 만든다. 부모가 이 작업에 없거나,
+ * 부모를 따라가다 자기에게 돌아오는 그룹은 맨 위 그룹으로 읽는다. 코어가 쓰는 그룹은 그렇게 되지 않지만(바꾸기마다 group_cycle 을 본다) 옛
+ * 코어나 손으로 고친 작업 파일이 들어와도 목록이 깨지지 않게 하려는 것이다.
+ */
+export class GroupTree {
+  private readonly byId = new Map<RecordId, StoredRecord>();
+  private readonly parents = new Map<RecordId, RecordId | null>();
+  private readonly kids = new Map<RecordId | null, StoredRecord[]>();
+
+  constructor(readonly groups: readonly StoredRecord[]) {
+    for (const g of groups) this.byId.set(g.id, g);
+    for (const g of groups) {
+      const raw = (g.content as GroupContent).parent;
+      this.parents.set(g.id, typeof raw === 'string' && raw !== g.id && this.byId.has(raw) ? raw : null);
+    }
+    // 돌아오는 고리는 끊는다. 따라가다 자기에게 돌아오면 그 그룹을 맨 위로 둔다
+    for (const g of groups) {
+      const seen = new Set<RecordId>([g.id]);
+      for (let p = this.parents.get(g.id) ?? null; p !== null; p = this.parents.get(p) ?? null) {
+        if (seen.has(p)) {
+          this.parents.set(g.id, null);
+          break;
+        }
+        seen.add(p);
+      }
+    }
+    for (const g of groups) {
+      const p = this.parents.get(g.id) ?? null;
+      const list = this.kids.get(p) ?? [];
+      list.push(g);
+      this.kids.set(p, list);
+    }
+  }
+
+  has(id: RecordId): boolean {
+    return this.byId.has(id);
+  }
+
+  get(id: RecordId): StoredRecord | undefined {
+    return this.byId.get(id);
+  }
+
+  /** 그 그룹이 든 그룹. 맨 위면 null 이다. */
+  parent(id: RecordId): RecordId | null {
+    return this.parents.get(id) ?? null;
+  }
+
+  /** 그 그룹(null 이면 맨 위)에 바로 든 그룹. order 차례다. */
+  children(id: RecordId | null): StoredRecord[] {
+    return this.kids.get(id) ?? [];
+  }
+
+  /** 그 그룹의 단계. 맨 위 그룹이 1 이다. */
+  depth(id: RecordId): number {
+    let d = 1;
+    for (let p = this.parent(id); p !== null; p = this.parent(p)) d += 1;
+    return d;
+  }
+
+  /** 그 그룹 아래의 모든 그룹(자기는 빼고). 위에서 아래로의 차례다. */
+  descendants(id: RecordId): RecordId[] {
+    const out: RecordId[] = [];
+    const walk = (p: RecordId) => {
+      for (const c of this.children(p)) {
+        out.push(c.id);
+        walk(c.id);
+      }
+    };
+    walk(id);
+    return out;
+  }
+
+  /** 그 그룹과 그 아래 그룹이 차지하는 단계의 수. 아래 그룹이 없으면 1 이다. 그룹을 옮길 때 가장 깊은 자손으로 깊이를 본다. */
+  height(id: RecordId): number {
+    return 1 + Math.max(0, ...this.children(id).map((c) => this.height(c.id)));
+  }
+
+  /** 그 그룹의 경로. 맨 위 그룹부터 이름을 / 로 잇는다(예: 3D/Episode 1/cuts). */
+  path(id: RecordId): string {
+    const names: string[] = [];
+    for (let p: RecordId | null = id; p !== null; p = this.parent(p)) names.unshift(String((this.byId.get(p)?.content as GroupContent | undefined)?.name ?? p).trim());
+    return names.join('/');
+  }
+
+  /** 나무 차례(위 그룹 다음에 그 안의 그룹). 같은 부모 안에서는 order 차례다. */
+  ordered(): StoredRecord[] {
+    const out: StoredRecord[] = [];
+    const walk = (p: RecordId | null) => {
+      for (const c of this.children(p)) {
+        out.push(c);
+        walk(c.id);
+      }
+    };
+    walk(null);
+    return out;
+  }
 }
 
 /** 화면 그룹 record 의 종류와 id 앞 글자. aic.story 도 자기 record 에 group 과 g 를 쓰지만 owner 가 그 인스턴스라 owner 로 가린다. */

@@ -246,6 +246,13 @@ export function describedForAi<T extends Record<string, unknown>>(read: T): Reco
     }
     out[k] = v;
   }
+  // 그룹(폴더 나무, instances-and-switching.md 8절 6번)은 맨 위 그룹이면 parent(null)와 path(이름과 같다)를 뺀다. 옛 모양과 같아진다
+  if (Array.isArray(out.groups)) {
+    out.groups = (out.groups as Array<Record<string, unknown>>).map((g) => {
+      const { parent, path, ...keep } = g;
+      return parent === null || parent === undefined ? keep : { ...keep, parent, path };
+    });
+  }
   if (Array.isArray(rest.instances)) {
     out.instances = (rest.instances as Array<Record<string, unknown>>).map((i) => {
       const { kind, dataVersion: _d, active, group, ...keep } = i;
@@ -997,7 +1004,7 @@ export function buildMcpServer(
     'describe_document',
     {
       description:
-        'Describes a work: storage, active screens (instances; screen_folder is where you write files you make for that screen, exports, imports and picture: true are for moving data between screens, and a notice means its plugin could not be obtained on this computer: tell the person that screen cannot be used), groups, screensText (screens by group, with the number of archived and moved screens), the editing instance, open switch proposals, cursor (who edits the concept now), presence (who is attached; self is you), external connections (connections, links) and the operations of the editing instance in short form. Call it once when you first open a work. Before you use an operation for the first time in this conversation, call it with operations: [the operation names] to get their full form; one call can ask for several. An operation marked usesArtifact uses the output passed in the artifact field of apply_operation. guides has the screen usage of each plugin in this work: aiGuide in full for the editing screen, which comes first, and in short for the others. A screen\'s data declarations (data: what export_data gives and what import_data takes, field by field) are only in its full guide. Before you move data into or out of a screen, and before you work on another screen, call it with guides: [its package] to get its full guide, and with operations and instance (that screen\'s id) to get its operations. A guide whose plugin needs its own MCP server in your chat app has ai_servers (server, tools, note, and setup: the command the person runs); if you do not have those tools, tell the person once and do not run the command yourself. With archived: true it also lists archived and moved screens. With operations or guides, it returns only what you asked for (unknownOperations or unknownGuides name what it does not know).',
+        'Describes a work: storage, active screens (instances; screen_folder is where you write files you make for that screen, exports, imports and picture: true are for moving data between screens, and a notice means its plugin could not be obtained on this computer: tell the person that screen cannot be used), groups (they nest like folders; a nested group has parent and path), screensText (screens by group path, with the number of archived and moved screens), the editing instance, open switch proposals, cursor (who edits the concept now), presence (who is attached; self is you), external connections (connections, links) and the operations of the editing instance in short form. Call it once when you first open a work. Before you use an operation for the first time in this conversation, call it with operations: [the operation names] to get their full form; one call can ask for several. An operation marked usesArtifact uses the output passed in the artifact field of apply_operation. guides has the screen usage of each plugin in this work: aiGuide in full for the editing screen, which comes first, and in short for the others. A screen\'s data declarations (data: what export_data gives and what import_data takes, field by field) are only in its full guide. Before you move data into or out of a screen, and before you work on another screen, call it with guides: [its package] to get its full guide, and with operations and instance (that screen\'s id) to get its operations. A guide whose plugin needs its own MCP server in your chat app has ai_servers (server, tools, note, and setup: the command the person runs); if you do not have those tools, tell the person once and do not run the command yourself. With archived: true it also lists archived and moved screens. With operations or guides, it returns only what you asked for (unknownOperations or unknownGuides name what it does not know).',
       inputSchema: {
         document: documentParam,
         archived: z.boolean().optional().describe('true to also list the archived (removed) screens and the screens moved to the archive work. Leave it out for active screens only'),
@@ -1638,7 +1645,9 @@ export function buildMcpServer(
         group: z
           .string()
           .optional()
-          .describe('Screen group to put it in: an existing group id or name from groups of describe_document, or a short new name. A new name makes a group suggested by you, which the person confirms. Leave it out to put it outside groups'),
+          .describe(
+            'Screen group to put it in. Groups nest like folders, up to 5 levels. Give an existing group id from groups of describe_document, or a path of group names such as 3D/Episode 1/cuts (a name without / is a top-level group). Groups on the path that exist are used; a new name makes a group suggested by you, which the person confirms. Leave it out to put it outside groups',
+          ),
         doing: doingParam,
         done: doneParam,
       },

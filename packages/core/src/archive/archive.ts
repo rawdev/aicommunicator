@@ -16,7 +16,7 @@ import type { StateView } from '../history/history.ts';
 import { isCoreRecord, memoTargets, type LinkContent, type MemoContent } from '../memo/memo.ts';
 import { collectFileIds } from '../files/facts.ts';
 import { COMMON, type ChangeRow, type DocTx, type StoredRecord, type WorkFileRow } from '../store/store.ts';
-import { GROUP_PREFIX, GROUP_TYPE, LINK_PACKAGE, nextGroupOrder, type GroupContent, type InstanceContent } from '../switch/editing.ts';
+import { GROUP_PREFIX, GROUP_TYPE, groupRecords, GroupTree, LINK_PACKAGE, nextGroupOrder, withParent, type GroupContent, type InstanceContent } from '../switch/editing.ts';
 
 /** moveId 의 모양. 화면이 옮기기마다 정한다. */
 const MOVE_ID = /^[A-Za-z0-9_.:-]{1,100}$/;
@@ -47,7 +47,10 @@ interface Snapshot {
   title: string;
   instances: StoredRecord[];
   owned: StoredRecord[];
+  /** 옮길 화면의 그룹과 그 위의 그룹들. 위 그룹이 먼저다. */
   groups: StoredRecord[];
+  /** 그 그룹들이 원래 작업의 나무에서 든 그룹(맨 위면 null). */
+  groupParents: Map<RecordId, RecordId | null>;
   memos: StoredRecord[];
   /** 함께 옮길 링크(linkMoves). 원래 작업에서는 지우지 않는다. */
   links: StoredRecord[];
@@ -178,7 +181,7 @@ export class Archives {
         const now = await this.snapshot(tx, req.instances);
         // 1번 뒤에 그 화면이 바뀌었으면 보관 작업의 사본이 지금과 다르므로 지우지 않는다
         if (now.digest !== snap.digest) throw changedDuringMove();
-        const changes = this.archiveOutChanges(now, archived, await tx.commonRecordsOfType('instance'));
+        const changes = this.archiveOutChanges(now, archived, await tx.commonRecordsOfType('instance'), await this.engine.groupState(tx));
         const moved = req.instances.map((id) => ({ instance: id, to: archived.instances.get(id)! }));
         const names = moved.map((m) => `${m.instance} "${title(now.instances.find((r) => r.id === m.instance)!)}" as ${m.to}`).join(', ');
         const summary = `Moved ${moved.length} screens to archive work ${archived.document}: ${names}`;
@@ -226,9 +229,16 @@ export class Archives {
     }
     if (refused.length) throw instancesRefused('Screens were not moved to the archive work', refused);
 
-    // 그 화면의 그룹, 옮길 record 를 가리키는 메모와 옮길 record 가 가리키는 메모, 옮길 record 가 쓰는 작업 파일
-    const groupIds = new Set(moving.map((r) => (r.content as InstanceContent).group).filter((g): g is string => typeof g === 'string'));
-    const groups = [...state.values()].filter((r) => r.type === GROUP_TYPE && r.owner === null && groupIds.has(r.id)).sort(byId);
+    // 그 화면의 그룹과 그 위의 그룹들(폴더 나무, instances-and-switching.md 8절 6번), 옮길 record 를 가리키는 메모와 옮길 record 가 가리키는 메모,
+    // 옮길 record 가 쓰는 작업 파일. 그룹은 위 그룹이 먼저 오게 단계 차례다. 보관 작업에서 같은 경로로 다시 짓기 때문이다
+    const tree = new GroupTree(groupRecords(state.values()));
+    const groupIds = new Set<RecordId>();
+    for (const r of moving) {
+      const g = (r.content as InstanceContent).group;
+      for (let p: RecordId | null = typeof g === 'string' && tree.has(g) ? g : null; p !== null; p = tree.parent(p)) groupIds.add(p);
+    }
+    const groups = [...groupIds].map((id) => tree.get(id)!).sort((a, b) => tree.depth(a.id) - tree.depth(b.id) || byId(a, b));
+    const groupParents = new Map(groups.map((g) => [g.id, tree.parent(g.id)]));
     const memoIds = new Set<RecordId>();
     for (const r of state.values()) if (r.type === 'memo' && isCoreRecord(r) && memoTargets(r.content).some((t) => ownedIds.has(t))) memoIds.add(r.id);
     for (const refs of (await this.engine.refs.refsFromMany(tx, state, [...ownedIds])).values()) {
@@ -242,7 +252,7 @@ export class Archives {
     const digest = createHash('sha256')
       .update(canonicalJson({ instances: moving.map((r) => [r.id, r.content]), owned: owned.map((r) => [r.id, r.type, r.owner, r.content]) }))
       .digest('hex');
-    return { title: doc?.title ?? tx.documentId, instances: moving, owned, groups, memos, links, files, digest };
+    return { title: doc?.title ?? tx.documentId, instances: moving, owned, groups, groupParents, memos, links, files, digest };
   }
 
   /**
@@ -375,18 +385,24 @@ export class Archives {
 
     const ids = new Map<string, string>();
     const changes: ChangeRow[] = [];
-    // 그룹. 보관 작업에 같은 이름의 그룹이 있으면 그 그룹에 넣는다(같은 그룹을 나눠 옮긴 때)
+    // 그룹. 보관 작업에 같은 부모 안의 같은 이름의 그룹이 있으면 그 그룹에 넣는다(같은 그룹을 나눠 옮긴 때). 위 그룹이 먼저 오므로 부모는 이미
+    // 보관 작업의 id 로 바뀌어 있다(폴더 나무, instances-and-switching.md 8절 6번)
     const archiveGroups = await this.engine.groupState(tx);
+    const archiveTree = new GroupTree(archiveGroups);
+    // 이 옮기기에서 새로 만든 그룹은 나무에 없으므로 내용의 parent 로 본다
+    const parentIn = (x: StoredRecord) => (archiveTree.has(x.id) ? archiveTree.parent(x.id) : ((x.content as GroupContent).parent ?? null));
     for (const g of snap.groups) {
       const c = g.content as GroupContent;
-      const same = archiveGroups.find((x) => (x.content as GroupContent).name === c.name);
+      const from = snap.groupParents.get(g.id) ?? null;
+      const parent = from ? (ids.get(from) ?? null) : null;
+      const same = archiveGroups.find((x) => (x.content as GroupContent).name === c.name && parentIn(x) === parent);
       if (same) {
         ids.set(g.id, same.id);
         continue;
       }
       const id = await tx.nextId(GROUP_PREFIX);
       ids.set(g.id, id);
-      const after: GroupContent = { name: c.name, order: nextGroupOrder(archiveGroups), suggested: c.suggested === true };
+      const after: GroupContent = withParent({ name: c.name, order: nextGroupOrder(archiveGroups), suggested: c.suggested === true }, parent);
       archiveGroups.push({ id, type: GROUP_TYPE, owner: null, content: after, rev: '' });
       changes.push({ record: id, type: GROUP_TYPE, owner: null, before: null, after });
     }
@@ -439,9 +455,10 @@ export class Archives {
 
   /**
    * 2번(032 43.4절 2번)의 변경. 옮긴 화면이 소유한 record 를 지우고, 인스턴스 record 는 지우지 않고 옮긴 표시(active false, movedTo)로 바꾼다. 옮긴
-   * 화면만 들어 있던 그룹은 보관 작업으로 갔으므로 지운다. 메모는 그대로 둔다.
+   * 화면만 들어 있던 그룹은 보관 작업으로 갔으므로 지운다. 그룹이 겹치면(폴더 나무) 아래 그룹부터 보고, 남는 화면이나 남는 안쪽 그룹이 있는 그룹은
+   * 두어 안쪽 그룹의 부모가 없어지지 않게 한다. 메모는 그대로 둔다.
    */
-  private archiveOutChanges(snap: Snapshot, archived: ArchiveIn, instanceRows: StoredRecord[]): ChangeRow[] {
+  private archiveOutChanges(snap: Snapshot, archived: ArchiveIn, instanceRows: StoredRecord[], groupRows: StoredRecord[]): ChangeRow[] {
     const changes: ChangeRow[] = [];
     for (const r of snap.instances) {
       const { group: _group, ...c } = r.content as InstanceContent;
@@ -449,11 +466,18 @@ export class Archives {
     }
     for (const r of snap.owned) changes.push({ record: r.id, type: r.type, owner: r.owner, before: r.content, after: null });
     const leaving = new Set(snap.instances.map((r) => r.id));
-    for (const g of snap.groups) {
+    const tree = new GroupTree(groupRows);
+    const gone = new Set<RecordId>();
+    const removed: ChangeRow[] = [];
+    // snap.groups 는 위 그룹이 먼저이므로 거꾸로 보면 아래 그룹부터다
+    for (const g of [...snap.groups].reverse()) {
       const stays = instanceRows.some((r) => r.owner === null && !leaving.has(r.id) && (r.content as InstanceContent).group === g.id && !(r.content as InstanceContent).movedTo);
-      if (!stays) changes.push({ record: g.id, type: GROUP_TYPE, owner: null, before: g.content, after: null });
+      const inner = tree.children(g.id).some((k) => !gone.has(k.id));
+      if (stays || inner) continue;
+      gone.add(g.id);
+      removed.unshift({ record: g.id, type: GROUP_TYPE, owner: null, before: g.content, after: null });
     }
-    return changes;
+    return [...changes, ...removed];
   }
 }
 

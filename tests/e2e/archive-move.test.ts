@@ -357,6 +357,43 @@ for (const target of targets) {
       assert.deepEqual([nested.ok, nested.reason], [false, 'archive_work']);
     });
 
+    test('겹친 그룹(폴더 나무, rawdev 2026-12-17): 보관 작업에 같은 경로로 다시 짓고, 원래 작업에서는 남는 화면이나 남는 안쪽 그룹이 없는 그룹만 지운다', async () => {
+      const doc = await work('폴더 보관');
+      const p2 = await addInstance(doc, { package: 'aic.story', title: '컷 하나' });
+      const p3 = await addInstance(doc, { package: 'aic.story', title: '컷 둘' });
+      const p4 = await addInstance(doc, { package: 'aic.story', title: '남는 화면' });
+      // 3D > Episode 1 > cuts(p2, p3), 3D > Episode 2(p4)
+      const top = (await groups(doc, { action: 'add', name: '3D' })).group as string;
+      const ep1 = (await groups(doc, { action: 'add', name: 'Episode 1', parent: top })).group as string;
+      const cuts = (await groups(doc, { action: 'add', name: 'cuts', parent: ep1, instances: [p2, p3] })).group as string;
+      const ep2 = (await groups(doc, { action: 'add', name: 'Episode 2', parent: top, instances: [p4] })).group as string;
+
+      const out = await move(doc, [p2, p3], 'mv-tree');
+      assert.equal(out.ok, true, JSON.stringify(out));
+      // 원래 작업: cuts 와 Episode 1 은 옮긴 화면만 들었으므로 지운다. 3D 는 Episode 2 가 남으므로 둔다
+      const now = await common(doc);
+      assert.deepEqual([now.has(cuts), now.has(ep1), now.has(top), now.has(ep2)], [false, false, true, true]);
+      const removed = await storage.transaction(doc, async (tx) => (await tx.changesOf(out.revision)).filter((c) => c.type === 'group').map((c) => [c.record, c.after]));
+      assert.deepEqual(removed, [[ep1, null], [cuts, null]]);
+      // 보관 작업: 3D/Episode 1/cuts 를 같은 경로로 짓는다
+      const archive = out.archive.document as string;
+      const there = await api(`/api/documents/${archive}/instances`);
+      assert.deepEqual(
+        there.groups.map((g: { path: string; instances: string[] }) => [g.path, g.instances]),
+        [['3D', []], ['3D/Episode 1', []], ['3D/Episode 1/cuts', ['p1', 'p2']]],
+      );
+
+      // 둘째 옮기기는 보관 작업의 같은 경로의 그룹을 쓰고 새로 짓지 않는다. 남는 것이 없으면 3D 도 지운다
+      const back = await move(doc, [p4], 'mv-tree-2');
+      assert.equal(back.ok, true, JSON.stringify(back));
+      assert.deepEqual([(await common(doc)).has(ep2), (await common(doc)).has(top)], [false, false]);
+      const again = await api(`/api/documents/${archive}/instances`);
+      assert.deepEqual(
+        again.groups.map((g: { path: string; instances: string[] }) => [g.path, g.instances]),
+        [['3D', []], ['3D/Episode 1', []], ['3D/Episode 1/cuts', ['p1', 'p2']], ['3D/Episode 2', ['p3']]],
+      );
+    });
+
     test('2번이 실패하면 원래 작업은 그대로이고 보관 작업에 사본이 있다. 같은 moveId 로 다시 부르면 1번을 건너뛰고 2번만 한다. 끝낸 요청을 다시 보내면 같은 답이다', async () => {
       const doc = await work('다시 옮기기');
       const p2 = await addInstance(doc, { package: 'aic.story', title: '옮길 것' });

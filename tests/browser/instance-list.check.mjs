@@ -2,7 +2,8 @@
 // 화면 지우기와 되살리기(032 41.5절, [지우기] 확인 창, 지운 화면 칸, [되살리기], 지금 고치는 화면과 마지막 화면에 [지우기] 가 없는 것),
 // AI 가 끝내지 않은 생성이 있는 화면의 두 번째 확인 창(41.9절 5번), 목록의 너비를 끌어 바꾸는 손잡이(rawdev 2026-11-30), 화면 그룹과 보관
 // 작업(032 43절: [새 그룹], [그룹] 메뉴와 끌어 놓기, 그룹 접기, AI 가 제안한 그룹의 [확정], 그룹 차례, [고르기] 띠의 여러 화면 지우기, 보관 작업으로
-// 옮기기의 확인 창, 작업 목록의 보관 작업)를 실제 브라우저로 본다. npm test 에는 넣지 않는다.
+// 옮기기의 확인 창, 작업 목록의 보관 작업), 폴더 나무(instances-and-switching.md 8절 6번: 그룹 안의 새 그룹, 5단계, 들여쓰기, 경로로 보이는 메뉴,
+// 접은 그룹 아래의 길, 그룹을 끌어 다른 그룹 안으로, 자기 안쪽으로 놓은 거절, 맨 위로, [풀기])를 실제 브라우저로 본다. npm test 에는 넣지 않는다.
 //   node tests/browser/instance-list.check.mjs
 // 빈 데이터 폴더로 코어(소스)를 켜고 aic.story 작업에 aic.mindmap 인스턴스를 더한 뒤, 작업을 바로 연 화면(처음 화면의 플러그인 목록을
 // 아직 읽지 않은 화면)에서 줄마다 아이콘과 플러그인 이름이 나오는지, 지금 고치는 줄에 그 표시가 남는지, 플러그인 목록에 없는 package 는
@@ -547,6 +548,103 @@ try {
     await dragDrop(`[data-group="${g2}"]`, `[data-group="${g1}"]`);
     await waitFor(async () => JSON.stringify((await groupsOf()).map((g) => g.id)) === JSON.stringify([g2, g1]), '차례');
     await waitFor(async () => JSON.stringify(await headNames()) === '["컷 묶음","1화"]', '머리의 차례');
+  });
+
+  // 폴더 나무(instances-and-switching.md 8절 6번, rawdev 2026-12-17). 그룹 안의 그룹, 5단계, 들여쓰기, 경로로 보이는 메뉴, 접은 그룹 아래의 길, 그룹 옮기기
+  /** 그룹 머리의 가운데(위쪽 3분의 1 아래)에 끌어 놓는다. 그 그룹 안으로 넣는 것이다. */
+  const dragInto = (fromSel, toSel) =>
+    hostEval(`(() => { const dt = new DataTransfer(); const from = document.querySelector(${JSON.stringify(fromSel)}); const to = document.querySelector(${JSON.stringify(toSel)}); const r = to.getBoundingClientRect(); const at = { bubbles: true, cancelable: true, dataTransfer: dt, clientX: r.left + 10, clientY: r.top + r.height * 0.7 }; from.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: dt })); to.dispatchEvent(new DragEvent('dragover', at)); to.dispatchEvent(new DragEvent('drop', at)); return true; })()`);
+  const pathOf = async (id) => (await groupsOf()).find((g) => g.id === id)?.path;
+  const statusSeen = () => hostEval('window.__treeStatus');
+  let g3 = null;
+  let g6 = null;
+
+  await step('그룹 머리의 [+] 는 그 그룹 안에 새 그룹을 만든다. 안쪽 그룹은 조금씩 들여 쓰고, 5단계 그룹에는 [+] 가 없으며, 줄의 [그룹] 메뉴는 경로로 보인다', async () => {
+    await hostEval(`document.querySelector('[data-group-sub="${g1}"]').click(), true`);
+    await waitFor(async () => (await dialogShown()) && (await hostEval(`Boolean(document.querySelector('#dialogExtra select[data-dialog-parent]'))`)), '이름과 넣을 곳 창');
+    assert.equal(await dialogText(), "'1화' 안에 만들 새 그룹의 이름을 적으세요");
+    assert.equal(await hostEval(`document.querySelector('#dialogExtra select[data-dialog-parent]').value`), g1, '처음 고른 곳은 그 그룹이다');
+    assert.deepEqual(await hostEval(`[...document.querySelectorAll('#dialogExtra select[data-dialog-parent] option')].map((o) => o.textContent)`), ['맨 위', '컷 묶음', '1화']);
+    await shot('13-안에-새-그룹-창');
+    await hostEval(`(() => { document.querySelector('#dialogExtra input[data-dialog-name]').value = '컷'; document.getElementById('dialogOk').click(); return true; })()`);
+    g3 = await waitFor(async () => (await groupsOf()).find((g) => g.path === '1화/컷')?.id, '1화/컷');
+    // 5단계까지 API 로 더 만든다: 1화/컷/장면/A/B
+    let parent = g3;
+    for (const name of ['장면', 'A', 'B']) {
+      const made = await api(`/api/documents/${encodeURIComponent(doc)}/groups`, { requestId: `check-sub-${name}-${Date.now()}`, base: await latest(), action: 'add', name, parent });
+      assert.equal(made.ok, true, JSON.stringify(made));
+      parent = made.group;
+    }
+    g6 = parent;
+    await waitFor(() => hostEval(`Boolean(document.querySelector('[data-group="${g6}"]'))`), '5단계 머리');
+    assert.deepEqual(await hostEval(`[...document.querySelectorAll('#switchMenu .group-head[data-group]')].map((h) => [h.querySelector('.group-name').textContent, h.dataset.depth, getComputedStyle(h).marginLeft])`), [
+      ['컷 묶음', '1', '0px'],
+      ['1화', '1', '0px'],
+      ['컷', '2', '8px'],
+      ['장면', '3', '16px'],
+      ['A', '4', '24px'],
+      ['B', '5', '32px'],
+    ]);
+    assert.equal(await hostEval(`Boolean(document.querySelector('[data-group-sub="${g6}"]'))`), false, '5단계 그룹에는 [+] 가 없다');
+    assert.equal(await hostEval(`Boolean(document.querySelector('[data-group-sub="${g3}"]'))`), true);
+    // 줄의 [그룹] 메뉴: 그룹을 경로로 보이고, 고르면 그 그룹에 넣는다
+    await hostEval(`document.querySelector('[data-group-menu-open="p2"]').click(), true`);
+    await waitFor(() => hostEval(`Boolean(document.querySelector('[data-group-menu="p2"] [data-group-choice="${g6}"]'))`), '[그룹] 메뉴');
+    assert.equal(await hostEval(`document.querySelector('[data-group-menu="p2"] [data-group-choice="${g6}"]').textContent`), '1화/컷/장면/A/B');
+    await hostEval(`document.querySelector('[data-group-menu="p2"] [data-group-choice="${g6}"]').click(), true`);
+    await waitFor(async () => (await groupOfScreen('p2')) === g6, 'p2 가 5단계 그룹에 듦');
+    await waitFor(() => hostEval(`Boolean(document.querySelector('[data-group-body="${g6}"][data-depth="5"] [data-row="p2"]'))`), '5단계 그룹의 줄');
+    // 5단계의 줄도 목록 너비(240px) 안에 들어간다
+    assert.equal(await hostEval(`(() => { const m = document.getElementById('switchMenu').getBoundingClientRect(); const r = document.querySelector('[data-row="p2"]').getBoundingClientRect(); return r.right <= m.right + 0.5 && r.left >= m.left; })()`), true, '5단계 줄의 너비');
+    assert.equal(await hostEval(`document.getElementById('switchMenu').scrollWidth > document.getElementById('switchMenu').clientWidth`), false, '목록이 옆으로 넘치지 않는다');
+    assert.equal(await hostEval(`document.querySelector('[data-group="${g1}"] .group-count').textContent`), '(2)', '머리의 수는 안쪽 그룹의 화면까지다');
+    await shot('14-폴더-나무');
+  });
+
+  await step('접은 그룹 아래에서도 지금 고치는 화면으로 가는 그룹과 그 줄은 보인다(위로 이어지는 길 전체)', async () => {
+    await hostEval(`document.querySelector('[data-group-toggle="${g1}"]').click(), true`);
+    await waitFor(() => hostEval(`document.querySelector('[data-group-toggle="${g1}"]').getAttribute('aria-expanded') === 'false'`), '1화 접힘');
+    // 지금 고치는 화면은 1화 에 바로 든 p1 이다. 안쪽 그룹은 그 길이 아니므로 숨는다
+    assert.deepEqual(await hostEval(`[document.querySelector('[data-group="${g3}"]') === null, [...document.querySelectorAll('[data-group-body="${g1}"] .menu-row')].map((r) => r.dataset.row)]`), [true, ['p1']]);
+    // 5단계 안의 p2 로 옮기면 접은 1화 아래에 p2 로 가는 그룹들과 p2 의 줄만 보인다
+    const sw = await api(`/api/documents/${encodeURIComponent(doc)}/switch`, { requestId: `check-switch-p2-${Date.now()}`, base: await latest(), to: 'p2' });
+    assert.equal(sw.switched, true, JSON.stringify(sw));
+    await waitFor(() => hostEval(`Boolean(document.querySelector('[data-group-body="${g6}"] [data-row="p2"]'))`), '길의 줄');
+    assert.deepEqual(await hostEval(`[...document.querySelectorAll('#switchMenu .group-head[data-group] .group-name')].map((n) => n.textContent)`), ['컷 묶음', '1화', '컷', '장면', 'A', 'B']);
+    assert.deepEqual(await hostEval(`[...document.querySelectorAll('#switchMenu .menu-row')].map((r) => r.dataset.row)`), ['p3', 'p2'], '접은 1화 의 p1 은 숨는다');
+    await shot('15-접은-그룹의-길');
+    // 되돌린다: p1 로 옮기고 1화 를 편다
+    const back = await api(`/api/documents/${encodeURIComponent(doc)}/switch`, { requestId: `check-switch-p1b-${Date.now()}`, base: await latest(), to: 'p1' });
+    assert.equal(back.switched, true, JSON.stringify(back));
+    await hostEval(`document.querySelector('[data-group-toggle="${g1}"]').click(), true`);
+    await waitFor(() => hostEval(`document.querySelectorAll('#switchMenu .menu-row').length === 3`), '펼침');
+  });
+
+  await step('그룹 머리를 끌어 다른 그룹 안으로 옮기고, 자기 안쪽으로 놓으면 거절 글이 보인다. 폴더 아이콘의 메뉴로 맨 위로 옮기고, [풀기] 는 안쪽 그룹을 한 단계 위로 올린다', async () => {
+    await hostEval(`(() => { window.__treeStatus = []; const el = document.getElementById('status'); new MutationObserver(() => window.__treeStatus.push(el.textContent)).observe(el, { childList: true, characterData: true, subtree: true }); return true; })()`);
+    // 1화/컷(아래로 4단계)을 컷 묶음 안으로: 1 + 4 = 5 단계
+    const g2 = (await groupsOf()).find((g) => g.name === '컷 묶음').id;
+    await dragInto(`[data-group="${g3}"]`, `[data-group="${g2}"]`);
+    await waitFor(async () => (await pathOf(g6)) === '컷 묶음/컷/장면/A/B', '컷 묶음 안으로');
+    // 컷 묶음을 자기 안쪽 B 에 놓는다: 코어가 group_cycle 로 거절하고 화면의 언어로 보인다
+    await dragInto(`[data-group="${g2}"]`, `[data-group="${g6}"]`);
+    await waitFor(async () => (await statusSeen()).includes('그룹을 자기 안이나 자기 안쪽 그룹 안으로 옮길 수 없습니다'), '거절 글').catch(async (e) => {
+      throw new Error(`${e.message}: ${JSON.stringify(await statusSeen())}`);
+    });
+    // 1화 를 B(5단계) 안으로: 메뉴에는 5단계를 넘는 곳이 없다
+    await hostEval(`document.querySelector('[data-group-place-open="${g3}"]').click(), true`);
+    await waitFor(() => hostEval(`Boolean(document.querySelector('[data-group-place="${g3}"]'))`), '옮길 곳 메뉴');
+    assert.deepEqual(await hostEval(`[...document.querySelectorAll('[data-group-place="${g3}"] button')].map((b) => b.textContent)`), ['맨 위로', '1화']);
+    await shot('16-그룹-옮기기-메뉴');
+    await hostEval(`document.querySelector('[data-group-place="${g3}"] [data-group-place-choice=""]').click(), true`);
+    await waitFor(async () => (await groupsOf()).find((g) => g.id === g3)?.parent === null, '맨 위로');
+    // [풀기]: 컷/장면 을 풀면 A 가 컷 안으로 올라온다. 화면은 지워지지 않는다
+    const g4 = (await groupsOf()).find((g) => g.path === '컷/장면').id;
+    await hostEval(`document.querySelector('[data-group-ungroup="${g4}"]').click(), true`);
+    await waitFor(async () => (await pathOf(g6)) === '컷/A/B', '한 단계 위로');
+    assert.equal(await coreActive('p2'), true);
+    await waitFor(() => hostEval(`document.querySelectorAll('#switchMenu .menu-row').length === 3`), '세 줄');
+    await shot('17-풀기-뒤');
   });
 
   await step('[고르기] 는 줄마다 고르는 상자와 아래 띠를 낸다. 띠의 [지우기] 는 여러 화면을 한 번에 지우고, 지금 고치는 화면이 들어 있으면 빼고 지울지 묻는다', async () => {
