@@ -499,6 +499,10 @@ test('AI 의 안내: 작업 폴더의 안내는 describe_document 의 work_folde
     'then add it with add_file; if refused, read describe_document again',
     'AIC cannot restore a file kept only there, so ask the person to put it back',
     'Do not change the folder unless asked',
+    // 새 작업이면 AI 의 프로젝트 폴더를 쓸지 한 번 묻고, 사람이 동의할 때만 정한다(rawdev 2026-12-18)
+    'right after you create a work with create_document, if you are working in a project folder',
+    'ask the person once whether this work should use it, and set it with set_work_folder only if they agree',
+    'suggest a subfolder such as <project folder>/aic/<work name>',
   ]) {
     assert.ok(block.includes(s), s);
   }
