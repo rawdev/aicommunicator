@@ -30,6 +30,7 @@ svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColo
 #card .why { font-size: 13px; color: var(--muted); }
 #tag { position: absolute; left: 0; top: 0; max-width: 220px; padding: 2px 8px; border-radius: 4px; background: var(--accent); color: var(--accent-text); font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
 #problem { position: absolute; left: 10px; bottom: 10px; max-width: 70%; margin: 0; padding: 6px 10px; border-radius: 6px; background: var(--panel); border: 1px solid var(--del); color: var(--del); font-size: 13px; overflow-wrap: anywhere; }
+#credit { position: absolute; right: 10px; bottom: 6px; margin: 0; color: var(--muted); font-size: 11px; pointer-events: none; user-select: none; }
 
 /* 말하기 띠 */
 #talk { position: absolute; left: 52px; right: 52px; top: 10px; max-width: 700px; margin: 0 auto; padding: 8px 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); }
