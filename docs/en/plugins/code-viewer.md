@@ -42,7 +42,7 @@ Languages that get colors: sql (T-SQL, MS SQL, MySQL and PostgreSQL in one gramm
 ## 5. Screen
 
 - At the top: snippet picker, [Copy], [Edit], [Add code]. The edit button shows only when this screen is the one being edited now and `capabilities().edit` is not false. When the AI holds the cursor, the host opens the screen as read only, so the button is hidden.
-- A search box, moving to the previous and next result, the language name, and a line wrap box. Search works per line and ignores case.
+- A search box, moving to the previous and next result, the language name, and a line wrap box. Search ignores case; since 0.6.0 it searches all snippets (section 11).
 - Colors are a list of [kind, regular expression] rules per language, and at one position an earlier rule wins. A word rule becomes `kw` if the word is a reserved word. There are five kinds: `com` (comment), `str` (string), `kw`, `num`, `pre` (marks such as preprocessor lines, variables and annotations).
 - The language field of the edit window can be picked from a list (datalist) or typed. When writing a new snippet, typing an extension in the name fills the language field. Once the person edits the language field directly, it is not changed any more. If the language field is left empty, the logic guesses.
 - English is the original screen text, and when `capabilities().language` is `ko` the Korean dictionary is used.
@@ -82,3 +82,12 @@ The person selects lines or whole snippets and sends them to the AI with words (
 ## 10. Named ranges as the record unit (decided, deferred, rawdev 2026-12-17)
 
 Decided but not built yet. The record unit of the code viewer will be a named range record `{ snippet, name, first line text, last line text, line count, last line hint }`. It is found by its text, not by line numbers, and shows "position not found" when it is lost. Links and memos may point to it, and stickers come later. Lines as records were rejected, because inserting one line would shift every line number after it.
+
+## 11. Picked text stays painted, and find searches all snippets (0.6.0, rawdev 2026-12-18)
+
+Commits 37f38d9 and 6329e91, published to the plugin site.
+
+- **Picked text stays painted.** rawdev reported that picked text lost its color at random. The cause: a page has only one text selection, so clicking into the box that tells the AI (`#quickSaid`) moved the selection into the input, and a double-clicked word lost its color. The picked lines and the chips never went away. Clicking the handle or a chip kept the color, and clicking the input or the empty margin lost it, which is why it looked random. Now the picked range is painted with the CSS Custom Highlight API (`CSS.highlights`, name `code-viewer-mark`, in the system Highlight colors), whatever has focus. The paint is cleared when the picks are cleared, when a chip is removed, when the whole-snippet button is used, or when the code is drawn again.
+- **A double-clicked word fills the find box.** A double-click (`event.detail === 2`) on one word (on one line, with no space inside, up to 100 characters) puts it in the find box. It does not move the view, the snippet or the focus, and the current match is the clicked line. A drag selection does not fill the box.
+- **Find searches all snippets.** rawdev chose this over painting every match in the open snippet. Previous and Next (Enter, Shift+Enter) go through the snippets in list order and wrap around, opening the other snippet. The count reads like "3 / 12 in 2 snippets", or "12 in other snippets" when the open snippet has none. The placeholder is "Find in all code". This replaces the per-line search of the open snippet in section 5.
+- **Clicking the find bar keeps the picks.** `#findbar` was added to the places where a mouse press does not clear the picks.
