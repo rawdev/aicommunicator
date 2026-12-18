@@ -23,7 +23,7 @@ import { applyTextEdits, readTextEdits, textEditFailText, TEXT_EDITS_MAX, type T
 import type { Change, RecordValue, Scope } from '@aic/protocol';
 
 const PACKAGE_ID = 'aic.code-viewer';
-const VERSION = '0.5.2';
+const VERSION = '0.6.0';
 
 export interface SnippetContent {
   title: string;
