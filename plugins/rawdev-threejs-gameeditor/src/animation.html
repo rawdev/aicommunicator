@@ -1,0 +1,19 @@
+<div id="timeline" hidden>
+ <div class="transport">
+  <select id="clips" aria-label="Animation clip"></select>
+  <button id="prevFrame" aria-label="Previous frame">◀︎|</button>
+  <button id="playMotion">▶ 재생</button>
+  <button id="nextFrame" aria-label="Next frame">|▶︎</button>
+  <select id="motionSpeed" aria-label="Playback speed"><option value=".25">¼×</option><option value=".5">½×</option><option selected value="1">1×</option><option value="2">2×</option></select>
+  <label><input type="checkbox" checked id="loopMotion"><span data-en="Loop">반복</span></label>
+  <b id="frameRead"></b><span id="motionTime"></span>
+ </div>
+ <div id="ticks"><i id="frameBand"></i><input type="range" id="scrub" aria-label="Frame"></div>
+ <div class="transport">
+  <button id="rangeIn" data-en="Set in">시작 지정</button>
+  <button id="rangeOut" data-en="Set out">끝 지정</button>
+  <strong id="rangeRead"></strong>
+  <button id="rangeAll" data-en="Full clip">전체 구간</button>
+  <small id="rate"></small>
+ </div>
+</div>

@@ -1,0 +1,64 @@
+<section id="modelRoom" hidden aria-label="Model Editor">
+ <div id="modelBar">
+  <button id="backScene" data-en="← Scene">← 장면</button>
+  <strong id="studioTitle">Model Editor</strong>
+  <select id="modelSource" aria-label="Model"></select>
+  <button id="animateMode" hidden data-en="Animation" aria-pressed="false">애니메이션</button>
+  <button id="reviewImport" data-en="Import GLB">GLB 가져오기</button>
+ </div>
+ <div id="studio">
+  <canvas id="modelCanvas" aria-label="3D model"></canvas>
+  <div id="pins"></div>
+  <div id="renderCredit" aria-label="Rendering credits">
+   <span>Rendered with <b>three.js</b> · © three.js authors</span>
+   <span id="modelCredit" hidden></span>
+  </div>
+  <div id="modelTools">
+   <button id="modelFit" data-en="Fit F">맞춤 F</button>
+   <button id="frontView" data-en="Front">정면</button>
+   <button id="sideView" data-en="Side">측면</button>
+   <button id="overView" data-en="Top">위</button>
+   <button id="bones" hidden aria-pressed="false" data-en="Skeleton">골격</button>
+   <select id="modelLod" aria-label="Model LOD"></select>
+  </div>
+  <div id="modelEmpty" role="status"></div>
+  <div id="studioHint" data-en="Click to pin · Drag to rotate · Scroll to zoom">클릭으로 지점 표시　·　드래그로 회전　·　휠로 확대</div>
+ </div>
+<div id="timeline" hidden>
+ <div class="transport">
+  <select id="clips" aria-label="Animation clip"></select>
+  <button id="prevFrame" aria-label="Previous frame">◀︎|</button>
+  <button id="playMotion">▶ 재생</button>
+  <button id="nextFrame" aria-label="Next frame">|▶︎</button>
+  <select id="motionSpeed" aria-label="Playback speed"><option value=".25">¼×</option><option value=".5">½×</option><option selected value="1">1×</option><option value="2">2×</option></select>
+  <label><input type="checkbox" checked id="loopMotion"><span data-en="Loop">반복</span></label>
+  <b id="frameRead"></b><span id="motionTime"></span>
+ </div>
+ <div id="ticks"><i id="frameBand"></i><input type="range" id="scrub" aria-label="Frame"></div>
+ <div class="transport">
+  <button id="rangeIn" data-en="Set in">시작 지정</button>
+  <button id="rangeOut" data-en="Set out">끝 지정</button>
+  <strong id="rangeRead"></strong>
+  <button id="rangeAll" data-en="Full clip">전체 구간</button>
+  <small id="rate"></small>
+ </div>
+</div>
+
+ <section id="notesPanel">
+  <div class="group">
+   <small id="reviewScope"></small><h3 id="reviewName"></h3>
+   <span id="reviewMeta"></span>
+   <div id="scopeHelp"></div>
+  </div>
+  <div class="group">
+   <b data-en="Isolate part">부위별 보기</b>
+   <div id="parts"></div>
+   <small id="modelInfo"></small>
+  </div>
+  <div class="group">
+   <div class="groupLine"><b id="pinCount"></b><button id="resetPins" data-en="Clear">모두 지우기</button></div>
+   <div id="pinList"></div>
+   <small id="pinHelp" data-en="Click a surface, then describe the change above. Use pin numbers to refer to several points.">표면을 클릭하고 위 대화창에서 수정을 요청하세요. 여러 곳은 번호로 구분할 수 있어요.</small>
+  </div>
+ </section>
+</section>

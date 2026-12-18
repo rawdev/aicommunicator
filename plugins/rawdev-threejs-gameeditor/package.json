@@ -1,0 +1,16 @@
+{
+  "name": "rawdev-threejs-gameeditor",
+  "version": "0.9.1",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node build.mjs && node test/test-engine.mjs && node test/test-logic.mjs && node test/test-package.mjs && node test/test-library.mjs && node test/test-map-data.mjs",
+    "test:browser": "node test/test.cjs"
+  },
+  "dependencies": {
+    "esbuild": "^0.25.12",
+    "three": "^0.187.0"
+  }
+}

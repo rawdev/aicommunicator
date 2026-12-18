@@ -1,0 +1,31 @@
+{
+  "id": "rawdev.threejs-gameeditor",
+  "version": "0.9.1",
+  "dataVersion": 1,
+  "title": "three.js game editor",
+  "license": "MIT",
+  "protocol": "0.1",
+  "logic": "dist/logic.js",
+  "ui": "ui/index.html",
+  "icon": "ui/icon.svg",
+  "manual": "docs/manual.md",
+  "about": "Lay out game scenes from Blender models and animations. Import GLB models and skeletal clips into the asset library, place them in the scene and on 2D and 3D maps, and compare versions and LODs. Mark surfaces in Model Editor and frame ranges in Animation Editor, and request Blender revisions in the top bar. Export a scene package ZIP with scene.json and the original files for your game code. Game logic is not built in: the AI writes it with AIC Flowchart and Code Viewer.",
+  "examples": [
+    {
+      "ask": "Move this tree two metres to the right",
+      "does": "The person clicks the tree and sends a request in the top bar. The AI reads its record and updates its position."
+    },
+    {
+      "ask": "Put a tree here",
+      "does": "The screen sends the selected point and camera direction so the AI can place a new tree."
+    },
+    {
+      "ask": "Export this scene for my game",
+      "does": "The person chooses Files, then Scene package ZIP. The ZIP holds scene.json and the GLB and texture originals that the scene uses."
+    }
+  ],
+  "requires": {
+    "os": "any",
+    "external": []
+  }
+}
