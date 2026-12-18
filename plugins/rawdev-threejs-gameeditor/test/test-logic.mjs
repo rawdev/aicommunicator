@@ -49,3 +49,62 @@ assert.deepEqual(Object.keys(json).sort(),['assets','maps','objects','outputs'])
 assert.ok(!L.project(s).text.includes('Logic records'))
 assert.match(L.describeSelection(s,{selection:{objects:['obj2']}}).text,/player spawn/)
 console.log('Operation list without game logic, object ops, locks and records with an old role field OK')
+
+// Physics is optional data for the game. Valid shapes, the mesh and mass rules, and null removal.
+assert.match(desc.aiGuide,/Rapier/)
+assert.match(desc.aiGuide,/mesh is only allowed with body static/)
+apply('object.add',{name:'Ground',kind:'box',scale:[20,1,20],physics:{body:'static',shape:'box'}},'obj3')
+assert.deepEqual(s.records.obj3.content.physics,{body:'static',shape:'box'})
+apply('object.add',{name:'Plain',physics:null},'obj4')
+assert.ok(!('physics' in s.records.obj4.content))
+for(const physics of [
+ {body:'dynamic',shape:'box',size:[1,2,.5],offset:[0,1,0],mass:12,friction:.8,restitution:.2},
+ {body:'dynamic',shape:'sphere',size:{radius:.4}},
+ {body:'kinematic',shape:'capsule',size:{radius:.3,height:1.8},friction:0},
+ {body:'dynamic',shape:'capsule',size:{radius:.5,height:1}},
+ {body:'dynamic',shape:'convex',restitution:1},
+ {body:'static',shape:'mesh',friction:.4}
+]){
+ apply('object.edit',{id:'obj2',physics})
+ assert.deepEqual(s.records.obj2.content.physics,physics)
+}
+const reject=(physics,pattern)=>{
+ const r=plan('object.edit',{id:'obj2',physics})
+ assert.ok(r.error,JSON.stringify(physics))
+ if(pattern)assert.match(r.summary,pattern)
+}
+reject({body:'dynamic',shape:'mesh'},/mesh is only allowed with body static/)
+reject({body:'kinematic',shape:'mesh'},/mesh is only allowed with body static/)
+reject({body:'static',shape:'box',mass:5},/only for dynamic/)
+reject({body:'kinematic',shape:'box',mass:5},/only for dynamic/)
+reject({body:'dynamic',shape:'box',mass:0},/above 0/)
+reject({shape:'box'},/body/)
+reject({body:'static'},/shape/)
+reject({body:'static',shape:'cone'},/shape/)
+reject({body:'static',shape:'box',size:[1,0,1]},/box/)
+reject({body:'static',shape:'box',size:[1,1]},/box/)
+reject({body:'static',shape:'sphere',size:[1,1,1]},/sphere/)
+reject({body:'static',shape:'sphere',size:{radius:-1}},/sphere/)
+reject({body:'static',shape:'capsule',size:{radius:.5,height:.8}},/capsule/)
+reject({body:'static',shape:'capsule',size:{radius:.5}},/capsule/)
+reject({body:'static',shape:'convex',size:[1,1,1]},/no size/)
+reject({body:'static',shape:'mesh',offset:[0,1,0]},/no offset/)
+reject({body:'static',shape:'box',offset:[0,'1',0]},/offset/)
+reject({body:'static',shape:'box',friction:-.1},/friction/)
+reject({body:'static',shape:'box',restitution:1.5},/restitution/)
+reject({body:'static',shape:'box',density:3},/Unknown physics fields: density/)
+reject([],/object/)
+reject('box',/object/)
+assert.ok(plan('object.add',{name:'Bad',physics:{body:'dynamic',shape:'mesh'}}).error)
+// The selection shares the stored physics with the AI.
+assert.match(L.describeSelection(s,{selection:{objects:['obj2']}}).text,/"physics":\{"body":"static","shape":"mesh","friction":0.4\}/)
+// Other edits keep physics, and null removes it.
+apply('object.edit',{id:'obj2',note:'hero'})
+assert.equal(s.records.obj2.content.physics.shape,'mesh')
+apply('object.edit',{id:'obj2',physics:null})
+assert.ok(!('physics' in s.records.obj2.content))
+// A stored record with broken physics fails validation.
+s.records.bad1={id:'bad1',type:'object',content:{...s.records.obj4.content,physics:{body:'dynamic',shape:'mesh'}}}
+assert.equal(L.validate(s,['bad1']).length,1)
+delete s.records.bad1
+console.log('Physics fields, mesh and mass rules, defaults left out, null removal and selection text OK')

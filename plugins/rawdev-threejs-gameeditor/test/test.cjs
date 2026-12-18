@@ -227,6 +227,15 @@ try{
  assert.equal(s.records.obj11.content.position[0],-3)
  await aiReply([{op:'object.edit',input:{id:'obj11',position:[2.25,0,-3],assetKey:'pine_A'}},{op:'object.lock',input:{id:'obj11',locked:true}}])
  assert.equal(s.records.obj11.content.locked,true)
+ // Physics data: the Collision shapes button draws it, and the package gets sizes measured on screen.
+ assert.ok(await f.locator('#collision').isEnabled())
+ await click('clear')
+ assert.ok(await f.locator('#collision').isDisabled())
+ await aiReply([{op:'object.edit',input:{id:'obj1',physics:{body:'static',shape:'box'}}},{op:'object.edit',input:{id:'obj12',physics:{body:'dynamic',shape:'capsule',mass:40}}}])
+ await click('collision')
+ assert.equal(await f.locator('#collision').getAttribute('aria-pressed'),'true')
+ await p.waitForTimeout(200);await p.screenshot({path:'dist/physics.png'})
+ await click('collision')
  await p.screenshot({path:'dist/preview.png'})
  await file('glb');await p.waitForFunction(()=>saved.length===1)
  await file('json');await p.waitForFunction(()=>saved.length===2)
@@ -242,6 +251,10 @@ try{
  assert.deepEqual(Object.keys(pack).sort(),['assets/model-1.glb','scene.json'])
  const packed=JSON.parse(Buffer.from(pack['scene.json'])).objects
  assert.equal(packed.length,36);assert.equal(packed.find(o=>o.id==='obj31').assetKey,'pine_A')
+ assert.deepEqual(packed.find(o=>o.id==='obj1').physics,{body:'static',shape:'box',size:[13,.6,12],offset:[0,0,0]})
+ const capsule=packed.find(o=>o.id==='obj12').physics
+ assert.equal(capsule.mass,40);assert.ok(capsule.size.radius>0&&capsule.size.height>=2*capsule.size.radius&&capsule.offset[1]>0,JSON.stringify(capsule))
+ assert.ok(!('physics' in packed.find(o=>o.id==='obj2')))
  await p.setViewportSize({width:480,height:760})
  await p.locator('iframe').evaluate(i=>i.style.width='448px')
  await p.waitForTimeout(200)

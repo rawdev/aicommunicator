@@ -1,4 +1,4 @@
-# three.js game editor 0.9.1
+# three.js game editor 0.10.0
 
 This editor lays out game scenes from models and animations made in Blender. The person imports GLB models and skeletal animations, places them in scenes and maps, and reviews them. The AI arranges the scene with AIC operations.
 
@@ -58,7 +58,8 @@ The ZIP contains `scene.json` and an `assets/` folder. The folder holds the full
       "file": "assets/model-1.glb",
       "index": 0,
       "parts": [{ "file": "assets/model-1.glb", "index": 0 }],
-      "paint": [{ "slot": "skin", "maps": { "baseColor": { "id": "ast2", "file": "assets/texture-2.png" } } }]
+      "paint": [{ "slot": "skin", "maps": { "baseColor": { "id": "ast2", "file": "assets/texture-2.png" } } }],
+      "physics": { "body": "kinematic", "shape": "capsule", "size": { "radius": 0.3, "height": 1.8 }, "offset": [0, 0.9, 0] }
     }
   ],
   "maps": [
@@ -71,7 +72,35 @@ The ZIP contains `scene.json` and an `assets/` folder. The folder holds the full
 - `tree` objects are generated pines. `pine` at the top is the default generator setting, and a tree can carry its own `pine` setting.
 - `shapes` and `paint` hold part edits, materials and UV layers when the scene has them. Texture entries point into `assets/`. Procedural textures keep their pattern data instead of a file.
 - `maps` holds terrain and paths. Zones are review marks and are left out.
+- `physics` appears only on objects that take part in physics. See the next section.
 - Game code finds objects by `id`, `name`, `assetKey` or `note`. Keep the ones your code depends on stable.
+
+## Physics
+
+The editor does not simulate physics. It stores physics data on objects, shows it, and writes it into `scene.json`. The game code builds colliders and rigid bodies from that data with a physics library such as Rapier. An object without `physics` is not part of physics.
+
+Ask the AI in the top bar, for example "Make this crate a dynamic box of 5 kg" or "Make the ground static". The AI sets the data with object.edit and removes it with `physics: null`. Choose **충돌 모양** (Collision shapes) to draw the shapes as wireframes over the scene: blue for static, orange for dynamic and purple for kinematic bodies. Convex and mesh shapes are drawn as the model bounding box. When one pine is selected the same button also shows the fixed pine collision reference. The selection sent to the AI includes the physics data of the selected objects.
+
+| Field | Values | When missing |
+| --- | --- | --- |
+| `body` | `static` never moves, `dynamic` is moved by the simulation, `kinematic` is moved by game code | required |
+| `shape` | `box`, `sphere`, `capsule` (upright along local Y), `convex` (hull of the model), `mesh` (exact triangles) | required |
+| `size` | box `[x, y, z]` full extents in metres, sphere `{ "radius": r }`, capsule `{ "radius": r, "height": h }` | computed at export |
+| `offset` | `[x, y, z]` metres from the object origin along its rotated axes | `[0, 0, 0]`, or the bounds centre when size is computed |
+| `mass` | kilograms, above 0, dynamic bodies only | derived from the collider volume by the physics library |
+| `friction` | 0 or more | 0.5 |
+| `restitution` | 0 to 1 | 0 |
+
+- `mesh` is only allowed with a static body. Use `convex` for dynamic and kinematic bodies.
+- `mass` is rejected on static and kinematic bodies.
+- Capsule `height` is the full length from end to end, including both caps, and is at least twice the radius. In Rapier the half height of the middle part is `height / 2 - radius`.
+- `convex` and `mesh` take no size or offset. The game builds them from the object's model.
+- Sizes and offsets are in metres and already include the object's scale. Use the object `position` and `rotation` for the body and do not apply `scale` to the collider again.
+- Defaults are not written into the record. The game uses the values in the table.
+
+When `size` is missing for a box, sphere or capsule, the scene package computes it from the model bounding box in the object's local space, multiplied by the object's scale. A box gets the full extents. A sphere gets half of the largest extent as its radius. A capsule gets half of the larger of the X and Z extents as its radius and the Y extent as its height, raised to twice the radius if the model is flatter. The bounding box centre is written as `offset` unless an offset was given. The computed values are written into the exported `physics`, so game code never has to guess.
+
+The 사용법 (?) panel of the scene view lists what a person can ask for, including the physics requests above. Physics data covers rigid bodies only. It cannot describe fluids, smoke or fire, cloth, hair, soft bodies, breaking, joints such as ropes, hinges and doors, or vehicle wheels and suspension. When asked for one of these, the AI says it cannot and suggests a Blender animation or an effect in game code. When game code needs physics engine features, the AI reads the physics engine documentation, such as the Rapier JavaScript guide, before writing the code.
 
 ## Asset library
 
@@ -92,7 +121,7 @@ A static GLB can have one top-level group whose direct children are named LOD0, 
 
 ## Component and UV requests
 
-- Select one object and press F to focus. For a shape request the AI uses object.part with the part from the selection or a listed component. Pine parts are bark and leaves. Other primitives use body. Named mesh components in imported models must be unique across the available LODs. The pivot is the centre of the bottom of the part. Scale changes the part along local axes, offset moves it in metres and taper changes the width towards the top. Reset restores the original. The collider view shows the fixed pine collision reference and does not change the scene.
+- Select one object and press F to focus. For a shape request the AI uses object.part with the part from the selection or a listed component. Pine parts are bark and leaves. Other primitives use body. Named mesh components in imported models must be unique across the available LODs. The pivot is the centre of the bottom of the part. Scale changes the part along local axes, offset moves it in metres and taper changes the width towards the top. Reset restores the original. Collision shapes shows the fixed pine collision reference for a selected pine and does not change the scene.
 - UV area opens a channel preview. Drag a rectangle and describe the change in the top bar. The top left is [0,0]. The AI uses object.region with the rect, channel and slot from the selection, a layer name, opacity, and a texture version or a hex color. Reset removes only that layer. Faces that share the same UV area change together. Editable maps are drawn at up to 2048 pixels per side and the source files stay unchanged.
 - Before and After show the previous and current scene from the same camera within this session. Before is read-only. Esc returns to the current scene. Exports always use the current scene.
 

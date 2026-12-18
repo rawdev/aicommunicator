@@ -10,7 +10,7 @@ const tips={
  openLibrary:'모델과 이미지를 등록하거나 새 버전을 가져옵니다.',
  uv:'객체 하나를 선택한 뒤 재질과 텍스처에서 수정할 부분을 지정합니다.',
  compare:'직전 장면과 현재 장면을 같은 시점에서 번갈아 봅니다. 변경 전 화면은 보기 전용입니다.',
- collision:'선택한 소나무의 충돌 기준을 겹쳐 봅니다. 장면은 바뀌지 않습니다.',
+ collision:'물리 데이터가 있는 객체의 충돌 모양을 선으로 겹쳐 봅니다. 파랑은 고정, 주황은 동적, 보라는 키네마틱 물체입니다. 선택한 소나무에는 충돌 기준도 표시합니다. 장면은 바뀌지 않습니다.',
  fit:'선택한 객체를 화면에 맞춥니다. 선택이 없으면 장면 전체를 보여 줍니다. 단축키 F',
  top:'선택 대상이나 전체 장면을 위에서 내려다봅니다.',
  grid:'바닥의 1m 간격 격자를 표시하거나 숨깁니다.',
@@ -59,6 +59,19 @@ const guides={
  model:['모델 에디터','대상을 고르고 드래그로 돌려 보세요. 고칠 표면을 누르면 번호가 붙습니다.','번호와 수정 범위를 위 대화창에 함께 적으세요.','예시  “1번 꼬리 끝의 흰 털을 더 풍성하게 해줘.”'],
  animation:['애니메이션 에디터','시간 막대로 프레임을 고르고 시작과 끝을 지정하세요.','움직이는 모델을 누르면 재생이 멈추고 해당 자세에 번호가 붙습니다.','예시  “이 구간에서 1번 앞발이 지면에 닿도록 해줘.”']
 }
+// What a person can ask for on each screen. Only what works is listed; limits live in the aiGuide.
+const can={
+ scene:[
+  '배치: 모델을 놓고, 옮기고, 돌리고, 크기를 바꾸고, 복제하거나 지웁니다.',
+  '모양: 기본 도형의 색, 모델의 재질과 텍스처를 바꾸고, 새로 가져온 모델 버전으로 바꿉니다.',
+  '이름: 게임 코드가 찾을 이름, 키, 설계 메모를 붙입니다.',
+  '물리 고정: 땅, 벽, 나무처럼 움직이지 않고 다른 물체를 막게 합니다.',
+  '물리 움직임: 떨어지고, 부딪히고, 밀리고, 구르게 합니다. 무게를 정할 수 있습니다.',
+  '물리 표면: 공처럼 튕기게, 더 미끄럽게 또는 덜 미끄럽게 합니다.',
+  '물리 조종: 캐릭터나 움직이는 발판처럼 게임 코드가 움직이고 다른 물체를 밀게 합니다.',
+  '충돌 모양: 상자, 공, 캡슐, 모델 모양 중에서 정하고 크기를 맞춥니다. [충돌 모양] 버튼으로 확인합니다.'
+ ]
+}
 export function installTips(screen){
  const $=id=>document.getElementById(id)
  const tip=$('editorTip'),help=$('editorHelp'),guide=$('editorGuide')
@@ -100,6 +113,9 @@ export function installTips(screen){
   const [title,first,next,sample]=guides[screen()]
   $('guideTitle').textContent=title+' 사용법'
   $('guideFirst').textContent=first;$('guideNext').textContent=next;$('guideSample').textContent=sample
+  const list=can[screen()]||[]
+  $('guideCan').hidden=!list.length
+  $('guideCanList').replaceChildren(...list.map(text=>{const li=document.createElement('li');li.textContent=text;return li}))
   help.setAttribute('aria-expanded','true');guide.hidden=false
   guide.style.top=Math.min(help.getBoundingClientRect().bottom+10,innerHeight*.35)+'px'
  }

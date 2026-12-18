@@ -49,6 +49,7 @@ button[aria-pressed="true"]{background:#285448;color:var(--mint);border-color:va
 #editorGuide ol{padding-left:20px;margin:10px 0}
 #editorGuide li+li{margin-top:5px}
 #guideSample{background:#193c40;color:#c1ffea;border-radius:7px;padding:9px 11px;margin:10px 0}
+#editorGuide>#guideCan{display:block}#guideCan ul{padding-left:18px;margin:6px 0 12px}#guideCan li+li{margin-top:4px}#guideCan strong{color:var(--mint)}
 #editorGuide small{color:#b1c8d6;font-size:12px}
 button,#mapRail label,summary{-webkit-touch-callout:none;user-select:none}
 @media(max-width:660px){#editorHelp{order:2;padding:6px 8px}#editorHelp span{display:none}}
@@ -79,13 +80,13 @@ button,#mapRail label,summary{-webkit-touch-callout:none;user-select:none}
 <canvas id="uvMap" width="384" height="384" aria-label="UV 영역 선택"></canvas>
 <small id="uvCoords"></small><small>범위를 드래그한 뒤 상단에서 요청하세요. UV가 겹친 면은 함께 바뀝니다.</small></aside>
 <div id="beforeLabel" role="status" hidden>변경 전 · 보기 전용</div>
-<nav><button id="openMap">맵 에디터</button><button id="openModel">모델 에디터</button><button id="openAnimation">애니메이션</button><button id="browse">객체 목록</button><button id="openLibrary">에셋</button><button id="uv" disabled>UV 영역</button><button id="compare" disabled aria-pressed="false">변경 전</button><button id="collision" disabled aria-pressed="false">충돌체</button><button id="fit">맞춤 F</button><button id="top">위에서</button><button id="grid">격자</button><select id="lod" aria-label="LOD"><option value="-1">LOD 자동</option><option value="0">LOD 0</option><option value="1">LOD 1</option><option value="2">LOD 2</option></select>
+<nav><button id="openMap">맵 에디터</button><button id="openModel">모델 에디터</button><button id="openAnimation">애니메이션</button><button id="browse">객체 목록</button><button id="openLibrary">에셋</button><button id="uv" disabled>UV 영역</button><button id="compare" disabled aria-pressed="false">변경 전</button><button id="collision" disabled aria-pressed="false">충돌 모양</button><button id="fit">맞춤 F</button><button id="top">위에서</button><button id="grid">격자</button><select id="lod" aria-label="LOD"><option value="-1">LOD 자동</option><option value="0">LOD 0</option><option value="1">LOD 1</option><option value="2">LOD 2</option></select>
 <details id="files"><summary>파일</summary><div id="menu"><button id="load">GLB 가져오기</button><button id="glb">미리보기 GLB</button><button id="json">배치 JSON</button><button id="zip">장면 패키지 ZIP</button><small>장면 패키지 ZIP에는 scene.json과 참조한 GLB와 텍스처 원본이 들어갑니다.</small><div id="saved"></div></div></details></nav><!--MAP_ROOM--><!--MODEL_ROOM--></main>
 <div id="conflict"></div><footer><span id="msg" role="status">AIC 연결 중…</span><span id="level"></span><span id="count"></span></footer>
 <div id="editorTip" role="tooltip" hidden></div>
 <section id="editorGuide" hidden aria-labelledby="guideTitle">
  <div><strong id="guideTitle"></strong><button id="guideClose" aria-label="사용법 닫기">×</button></div>
  <ol><li id="guideFirst"></li><li id="guideNext"></li></ol>
- <p id="guideSample"></p><small>버튼 위에 마우스를 올리거나 Tab으로 이동하세요. 터치 화면에서는 버튼을 길게 눌러 설명을 볼 수 있어요.</small>
+ <p id="guideSample"></p><div id="guideCan" hidden><strong>AI에게 시킬 수 있는 것</strong><ul id="guideCanList"></ul></div><small>버튼 위에 마우스를 올리거나 Tab으로 이동하세요. 터치 화면에서는 버튼을 길게 눌러 설명을 볼 수 있어요.</small>
 </section>
 <script>/*APP*/</script></html>

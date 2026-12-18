@@ -66,3 +66,41 @@ rows[3].position=[9,9,9]
 assert.deepEqual(read(before).scene.objects[3].position,[-2,.4,-24])
 assert.deepEqual(read(bundleScene(rows,new Map())).scene.objects[3].position,[9,9,9])
 console.log('Referenced GLB and texture originals, shared files, maps without zones, missing file and rebuild OK')
+
+// Physics: written as stored, with size and offset computed from bounds when size is missing.
+{
+ const base={rotation:[0,0,0],color:'#5ccbb3',assetKey:'',note:'',sourceId:''}
+ const physRows=[
+  {...base,id:'p1',name:'Floor',kind:'box',position:[0,0,0],scale:[10,.5,8],physics:{body:'static',shape:'box'}},
+  {...base,id:'p2',name:'Ball',kind:'sphere',position:[0,3,0],scale:[2,2,2],physics:{body:'dynamic',shape:'sphere',mass:3}},
+  {...base,id:'p3',name:'Hero',kind:'glb',file:'f-model',index:0,position:[1,0,1],scale:[1,1,1],physics:{body:'kinematic',shape:'capsule',friction:.9}},
+  {...base,id:'p4',name:'Rock',kind:'glb',file:'f-model',index:0,position:[4,0,0],scale:[-2,1,1],physics:{body:'static',shape:'box',offset:[0,.2,0]}},
+  {...base,id:'p5',name:'Crate',kind:'box',position:[2,1,0],scale:[1,1,1],physics:{body:'dynamic',shape:'box',size:[.9,.9,.9],restitution:.1}},
+  {...base,id:'p6',name:'Cliff',kind:'glb',file:'f-model',index:0,position:[0,0,9],scale:[1,1,1],physics:{body:'static',shape:'mesh'}},
+  {...base,id:'p7',name:'Barrel',kind:'glb',file:'f-model',index:0,position:[0,0,6],scale:[1,1,1],physics:{body:'dynamic',shape:'convex'}},
+  {...base,id:'p8',name:'Decor',kind:'cylinder',position:[0,0,0],scale:[1,1,1]}
+ ]
+ const heroBounds=[-.3,0,-.2,.3,1.8,.2]
+ const bounds=new Map([['p3',heroBounds],['p4',[-1,0,-.5,1,.6,.5]]])
+ const out=read(bundleScene(physRows,new Map([['f-model',new Uint8Array([1])]]),[],bounds)).scene.objects
+ const byId=Object.fromEntries(out.map(o=>[o.id,o]))
+ assert.deepEqual(byId.p1.physics,{body:'static',shape:'box',size:[10,.5,8],offset:[0,0,0]})
+ assert.deepEqual(byId.p2.physics,{body:'dynamic',shape:'sphere',size:{radius:1},offset:[0,0,0],mass:3})
+ assert.deepEqual(byId.p3.physics,{body:'kinematic',shape:'capsule',size:{radius:.3,height:1.8},offset:[0,.9,0],friction:.9})
+ // A negative scale keeps a positive size and mirrors the centre. A given offset is kept.
+ assert.deepEqual(byId.p4.physics,{body:'static',shape:'box',size:[4,.6,1],offset:[0,.2,0]})
+ assert.deepEqual(byId.p5.physics,{body:'dynamic',shape:'box',size:[.9,.9,.9],restitution:.1})
+ assert.deepEqual(byId.p6.physics,{body:'static',shape:'mesh'})
+ assert.deepEqual(byId.p7.physics,{body:'dynamic',shape:'convex'})
+ assert.ok(!('physics' in byId.p8))
+ // A short model gets a capsule no shorter than its diameter.
+ const flat=read(bundleScene([{...physRows[2]}],new Map([['f-model',new Uint8Array([1])]]),[],new Map([['p3',[-1,0,-1,1,.5,1]]]))).scene.objects[0]
+ assert.deepEqual(flat.physics.size,{radius:1,height:2})
+ // A model without measured bounds cannot get a computed size.
+ assert.throws(()=>bundleScene([physRows[2]],new Map([['f-model',new Uint8Array([1])]])),/Missing model bounds for physics · p3/)
+ const centred=read(bundleScene([{...physRows[3],scale:[2,1,1]}],new Map([['f-model',new Uint8Array([1])]]),[],new Map([['p4',[0,0,0,1,1,1]]]))).scene.objects[0]
+ assert.deepEqual(centred.physics.size,[2,1,1])
+ const noOffset=read(bundleScene([{...physRows[3],scale:[-2,1,1],physics:{body:'static',shape:'box'}}],new Map([['f-model',new Uint8Array([1])]]),[],new Map([['p4',[0,0,0,1,1,1]]]))).scene.objects[0]
+ assert.deepEqual(noOffset.physics.offset,[-1,.5,.5])
+ console.log('Physics in scene.json, sizes and offsets from bounds and scale, convex and mesh without size OK')
+}

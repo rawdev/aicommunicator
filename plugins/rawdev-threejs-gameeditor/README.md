@@ -1,4 +1,4 @@
-# three.js game editor 0.9.1
+# three.js game editor 0.10.0
 
 An AIC plugin for laying out game scenes from models and animations made in Blender. Import GLB models and skeletal animations, place them in scenes and maps, review them, and ask the AI to arrange the scene.
 
@@ -11,6 +11,7 @@ The plugin does not contain game logic. The AI writes the game code in your proj
 - **Map Editor.** View the scene as a 2D plan or in 3D. Mark points, paths and areas, and ask the AI for terrain, paths or review zones.
 - **Model Editor.** Inspect a GLB, isolate parts and place numbered pins on surfaces to describe changes.
 - **Animation Editor.** Play skeletal clips, step frames, mark a frame range and pin a pose. Ask for Blender revisions from the top bar.
+- **Physics data.** Ask the AI to give objects a body type and collider shape. Collision shapes shows them as wireframes. The data goes into the scene package for the game's physics library.
 - **Behavior.** Select a model and ask about its behavior. The AI follows its AIC links to Flowchart and Code Viewer and works in the game code.
 
 ## Exports
@@ -21,7 +22,7 @@ The Files menu offers:
 - **Placement JSON**: placements, maps and library records, without mesh files.
 - **Scene package ZIP**: `scene.json` plus the original GLB and texture files the placements use, under `assets/`. Game code loads this.
 
-`scene.json` lists each object with `id`, `name`, `kind`, `position`, `rotation`, `scale`, `color`, `assetKey`, `note`, `sourceId`, and its files, parts and paint when it has them. It also lists terrain and paths under `maps`. Units are metres, Y is up and rotations are XYZ degrees. Game code finds objects by id, name, assetKey or note. See [the manual](docs/manual.md) for the full shape.
+`scene.json` lists each object with `id`, `name`, `kind`, `position`, `rotation`, `scale`, `color`, `assetKey`, `note`, `sourceId`, and its files, parts and paint when it has them. Objects that take part in physics also carry `physics`: `body` (static, dynamic or kinematic), `shape` (box, sphere, capsule, convex or mesh), and `size`, `offset`, `mass`, `friction` and `restitution` when set. A missing box, sphere or capsule size is computed from the model bounds at export. The editor only stores and shows physics. The game computes it with a library such as Rapier. It also lists terrain and paths under `maps`. Units are metres, Y is up and rotations are XYZ degrees. Game code finds objects by id, name, assetKey or note. See [the manual](docs/manual.md) for the full shape.
 
 Only files that a placement uses go into the package, and each is the full original. Check that you may redistribute them before sharing.
 

@@ -9,13 +9,13 @@ const selectionIds=()=>{
  const p=payload()
  return [...p.objects,...(p.mapReview?.id?[p.mapReview.id]:[]),...(p.asset?[p.asset]:[])]
 }
-import {bundleScene} from './package.js'
+import {bundleScene,colliderFor,scaledBox} from './package.js'
 import {updateLOD,disposeCache} from './lod.js'
 import * as T from 'three'
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js'
 import {parse,objectFor,transform,exportGlb,release} from './model.js'
 const en={"장면 패키지 ZIP":"Scene package ZIP","LOD 자동":"Auto LOD","GLB 열기":"Open GLB","상자":"Box","나무":"Tree","원기둥":"Cylinder","구":"Sphere","＋ 추가":"＋ Add","미리보기 GLB":"Preview GLB","배치 JSON":"Placement JSON","이동 W":"Move W","회전 E":"Rotate E","크기 R":"Scale R","맞춤 F":"Fit F","위에서":"Top","격자":"Grid","GLB 가져오기":"Import GLB","드래그 · 시점 회전　 우클릭 · 이동　 휠 · 확대　 Shift + 클릭 · 다중 선택":"Drag to orbit · Right drag to pan · Wheel to zoom · Shift-click to select multiple","객체":"Objects","이름":"Name","색상":"Color","고정밀 에셋 키":"High-detail asset key","설계 메모":"Design note","잠금":"Lock","복제":"Duplicate","삭제":"Delete","선택을 AI에 전달":"Send selection to AI","AIC 연결 중…":"Connecting to AIC…","Y ↑　1칸 = 1m":"Y ↑　1 grid step = 1 m","취소":"Cancel","원본 파일을 확인하세요.":"Check the original file.","선택 전달 완료":"Selection sent","잠금 해제":"Unlock","저장 완료 · ":"Saved · ","저장됨 · ":"Saved · ","장면 객체 ":"Objects ","　·　선택 ":" · Selected ","개 선택":" selected","위치 · m":"Position · m","회전 · °":"Rotation · °","크기 · 배율":"Scale","보기 전용 · 편집 화면으로 전환하세요":"View only","편집 준비 완료":"Ready"," 복사":" copy"," 다시 저장":" save again","GLB 읽는 중…":"Loading GLB…","개 객체를 삭제할까요?":" objects to delete?","내 변경 유지":"Keep mine","상대 변경 유지":"Keep theirs","동시 수정 충돌 · ":"Conflict · ","에셋 키 지정됨 · 외부 도구에서 연결 필요":"Key assigned · link in destination","가져온 메시 · 원본 연결 미확인":"Imported mesh · source not verified","대리 도형 · 원본 미지정":"Proxy · no asset assigned","작업을 완료하지 못했습니다.":"Operation failed","AIC 파일 저장 지원을 확인하세요.":"AIC file saving unavailable","장면 전체":"Whole scene","객체 목록":"Objects","파일":"Files","AI에게 보내기 ↑":"Send to AI ↑","어떤 장면을 만들까요?":"What would you like to create?","위 대화창에 원하는 장면을 설명하거나, 에셋에서 GLB를 가져오세요.":"Describe a scene in the top bar, or import a GLB in Assets.","장면 패키지 ZIP에는 scene.json과 참조한 GLB와 텍스처 원본이 들어갑니다.":"The scene package ZIP holds scene.json and the referenced GLB and texture originals.","클릭으로 선택　·　Shift + 클릭으로 추가 선택　·　드래그로 시점 회전　·　휠로 확대":"Click to select · Shift-click to add · Drag to orbit · Scroll to zoom"}
-Object.assign(en,{'맵 에디터':'Map Editor','애니메이션':'Animation','모델 에디터':'Model Editor','모델 에디터에서 보기':'Open in Model Editor','UV 영역':'UV region','표면 선택':'Pick surface','충돌체':'Collider','변경 전':'Before','에셋':'Assets','에셋 라이브러리':'Asset library','파일 가져오기':'Import file','새 버전 가져오기':'Reimport','등록':'Register','라이브러리 전체 ZIP 저장':'Save full library ZIP','객체와 에셋을 선택하고 상단에서 AI에게 요청하세요.':'Select an object and asset, then tell the AI what to change.'})
+Object.assign(en,{'맵 에디터':'Map Editor','애니메이션':'Animation','모델 에디터':'Model Editor','모델 에디터에서 보기':'Open in Model Editor','UV 영역':'UV region','표면 선택':'Pick surface','충돌 모양':'Collision shapes','변경 전':'Before','에셋':'Assets','에셋 라이브러리':'Asset library','파일 가져오기':'Import file','새 버전 가져오기':'Reimport','등록':'Register','라이브러리 전체 ZIP 저장':'Save full library ZIP','객체와 에셋을 선택하고 상단에서 AI에게 요청하세요.':'Select an object and asset, then tell the AI what to change.'})
 let korean=true
 const t=s=>korean?s:en[s]||s
 function language(c){
@@ -59,6 +59,49 @@ let beforeFiles=new Set(),visibleFiles=new Set(),showBefore=false,showCollision=
 scene.add(beforeStage);beforeStage.visible=false
 const envelope=new T.Mesh(new T.CylinderGeometry(.18,.18,2.6,16).translate(0,1.3,0),new T.MeshBasicMaterial({color:0xffbd67,wireframe:true,depthTest:false}))
 envelope.renderOrder=99;envelope.visible=false;scene.add(envelope)
+// Collision shapes: wireframes of the stored physics data. The editor never simulates.
+const physicsLayer=new T.Group(),bodyColors={static:0x7fb2ff,dynamic:0xffb35c,kinematic:0xd98cff}
+const bodyLines=Object.fromEntries(Object.entries(bodyColors).map(([k,color])=>[k,new T.LineBasicMaterial({color,depthTest:false,transparent:true,opacity:.9})]))
+const bodyWires=Object.fromEntries(Object.entries(bodyColors).map(([k,color])=>[k,new T.MeshBasicMaterial({color,wireframe:true,depthTest:false,transparent:true,opacity:.6})]))
+let physicsDirty=true
+physicsLayer.visible=false;scene.add(physicsLayer)
+// Bounds of a placed object in its own unscaled local space, the same space as asset bounds.
+function localBounds(obj){
+ obj.updateMatrixWorld(true)
+ const inverse=obj.matrixWorld.clone().invert(),box=new T.Box3(),part=new T.Box3(),m=new T.Matrix4()
+ obj.traverse(o=>{
+  if(!o.isMesh)return
+  if(!o.geometry.boundingBox)o.geometry.computeBoundingBox()
+  box.union(part.copy(o.geometry.boundingBox).applyMatrix4(m.multiplyMatrices(inverse,o.matrixWorld)))
+ })
+ return box.isEmpty()?null:[...box.min.toArray(),...box.max.toArray()]
+}
+function drawPhysics(){
+ for(const c of physicsLayer.children)c.traverse(o=>o.geometry?.dispose())
+ physicsLayer.clear();physicsDirty=false
+ for(const o of objects){
+  const m=models.get(o.id)
+  if(!o.physics||!m)continue
+  const bounds=localBounds(m)
+  if(!bounds)continue
+  const p=colliderFor(o,bounds),holder=new T.Group()
+  let shape
+  if(p.shape==='box')shape=new T.LineSegments(new T.EdgesGeometry(new T.BoxGeometry(...p.size)),bodyLines[p.body])
+  else if(p.shape==='sphere')shape=new T.Mesh(new T.SphereGeometry(p.size.radius,16,10),bodyWires[p.body])
+  else if(p.shape==='capsule')shape=new T.Mesh(new T.CapsuleGeometry(p.size.radius,Math.max(0,p.size.height-2*p.size.radius),4,12),bodyWires[p.body])
+  else{
+   // convex and mesh come from the model in the game. The screen shows the model bounding box.
+   const {extent,center}=scaledBox(bounds,o.scale)
+   shape=new T.LineSegments(new T.EdgesGeometry(new T.BoxGeometry(...extent.map(v=>Math.max(v,.001)))),bodyLines[p.body])
+   shape.position.fromArray(center)
+  }
+  if(p.offset)shape.position.fromArray(p.offset)
+  shape.renderOrder=98
+  holder.position.copy(m.position);holder.quaternion.copy(m.quaternion)
+  holder.add(shape);holder.userData.aicRecord=o.id
+  physicsLayer.add(holder)
+ }
+}
 function discard(group,memory){
  for(const obj of group.children){
   obj.releasePaint?.();obj.releaseShape?.();if(obj.rigInfo)obj.traverse(m=>m.skeleton?.dispose())
@@ -147,7 +190,9 @@ function draw(){
  const chosen=picked.length===1&&(showBefore?beforeStage.children.find(m=>m.userData.aicRecord===picked[0]):models.get(picked[0]))
  envelope.visible=!!(chosen?.isPine&&showCollision)
  if(envelope.visible){envelope.position.copy(chosen.position);envelope.quaternion.copy(chosen.quaternion);envelope.scale.copy(chosen.scale)}
- $('collision').disabled=!chosen?.isPine
+ if(showCollision&&!showBefore&&physicsDirty)drawPhysics()
+ physicsLayer.visible=showCollision&&!showBefore
+ $('collision').disabled=!chosen?.isPine&&!objects.some(o=>o.physics)
  for(const b of frames)b.visible=!showBefore
  $('level').textContent=chosen?.detail?'LOD '+(chosen.detail.actual?.[chosen.detail.level]??chosen.detail.level):chosen?.isImportedAsset?'GLB · 1 LOD':''
  renderer.render(scene,camera)
@@ -297,7 +342,7 @@ function panel(){
  if(asset)$('target').textContent=(selected.length||point?$('target').textContent+' + ':'')+asset.name+' v'+asset.version
  $('clear').hidden=!selected.length&&!point&&!asset
  libraryPanel(ro||importing)
- $('said').placeholder=!canEdit?(korean?'보기 전용':'Read only'):!cap.conceptSelection?(korean?'현재 호스트에서 AI 전달을 지원하지 않습니다.':'AI sharing unavailable'):selected.length?(korean?'선택한 대상을 어떻게 바꿀까요?':'What should change here?'):point?(korean?'이 위치에 무엇을 추가할까요?':'What belongs here?'):(korean?'장면에서 대상을 클릭하거나 전체 장면에 대해 요청하세요':'Pick an object or describe a change to the scene')
+ $('said').placeholder=!canEdit?(korean?'보기 전용':'Read only'):!cap.conceptSelection?(korean?'현재 호스트에서 AI 전달을 지원하지 않습니다.':'AI sharing unavailable'):selected.length?(korean?'선택한 대상을 어떻게 바꿀까요? 예) 옮기기, 고정, 떨어지게, 튕기게':'What should change here? e.g. move it, fix it in place, make it fall or bounce'):point?(korean?'이 위치에 무엇을 추가할까요?':'What belongs here?'):(korean?'장면에서 대상을 클릭하거나 전체 장면에 대해 요청하세요':'Pick an object or describe a change to the scene')
  marker.visible=!showBefore&&!!point&&!selected.length
  if(marker.visible){marker.position.fromArray(point);marker.scale.setScalar(Math.max(1,camera.position.distanceTo(marker.position)*.018))}
  if(missing?.length)msg((korean?'누락된 LOD ':'Missing LOD ')+missing.join(', '),true)
@@ -473,7 +518,7 @@ async function refreshScene(){
    if(stage.children.length)beforeStage.add(...stage.children.slice())
   }else discard(stage,cache)
   visibleFiles=new Set(needed.keys())
-  models.clear()
+  models.clear();physicsDirty=true
   for(const [file,model] of assets)if(!needed.has(file)&&!beforeFiles.has(file)){if(model.bitmap)model.bitmap.close();else release(model);assets.delete(file)}
   for(const [file,a] of needed)if(!assets.has(file))try{
    const bytes=await assetBytes(file)
@@ -571,13 +616,15 @@ async function download(file,format){
 }
 async function buildPackage(){
  if(concept.conflicts?.length)throw Error('편집 충돌을 먼저 해결하세요.')
- const rows=resolveRows(objects,library),files=new Map(),mapSnapshot=mapEditor.rows()
+ const rows=resolveRows(objects,library),files=new Map(),mapSnapshot=mapEditor.rows(),bounds=new Map()
  for(const [file,a] of filesFor(rows)){
   const bytes=await assetBytes(file)
   if(a.hash&&await digest(bytes)!==a.hash)throw Error(a.id+' · 원본 파일 변경')
   files.set(file,bytes)
  }
- return bundleScene(rows,files,mapSnapshot)
+ // Physics without a size gets it from the model on screen, so measure those objects here.
+ for(const o of rows)if(o.physics&&!o.physics.size&&models.has(o.id))bounds.set(o.id,localBounds(models.get(o.id)))
+ return bundleScene(rows,files,mapSnapshot,bounds)
 }
 for(const format of ['glb','json','zip'])$(format).onclick=async()=>{
  const base=concept.base

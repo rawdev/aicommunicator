@@ -36,7 +36,7 @@ async function call(name,params={}){
 const work='Scene verification'
 async function main(){
  phase='install'
- aic('plugin','install',process.env.TEST_PACKAGE||'./rawdev.threejs-gameeditor-0.9.1.tgz','--yes')
+ aic('plugin','install',process.env.TEST_PACKAGE||'./rawdev.threejs-gameeditor-0.10.0.tgz','--yes')
  aic('start','--background');started=true
  const status=JSON.parse(aic('status','--json'))
  assert.equal(String(status.port),port);assert.equal(status.lan,false)
