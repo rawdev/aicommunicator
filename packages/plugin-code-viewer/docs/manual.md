@@ -1,6 +1,6 @@
 # Code Viewer
 
-Add each SQL stored procedure, script, source file or excerpt as one named snippet. Select a name in the list to switch code. Long lines can be wrapped, the search field finds matching lines, and Copy returns the source text without line numbers.
+Add each SQL stored procedure, script, source file or excerpt as one named snippet. Select a name in the list to switch code. Long lines can be wrapped, the find box finds matching lines in all snippets, and Copy returns the source text without line numbers.
 
 ## Languages
 
@@ -24,17 +24,23 @@ Any other short name is kept as you wrote it and shown as plain text with line n
 
 Use **Add code** to paste a snippet. Use **Edit** to change its name, language or source. While you add a snippet, a name that ends in a file extension such as `.py` or `.sql` fills in the language for you. The viewer keeps the source text exactly and shows it as text; it never runs it.
 
+## Finding text
+
+The find box looks in all snippets, not only the one you have open, and ignores upper and lower case. Lines that match are highlighted. Next and Previous (or Enter and Shift+Enter in the box) go through the matches in order: first in the open snippet, then on into the next snippets, and back to the first. A match in another snippet opens that snippet, and what you selected stays selected. The count shows where you are, such as `3 / 12`, and how many snippets have matches when there are more than one, such as `3 / 12 in 2 snippets`. When the open snippet has no match, the count says how many are in other snippets, and Next takes you to them.
+
+Double-click a word in the code to put it in the find box. The search runs at once, and the line you double-clicked is the current match. The view, the open snippet and the place you are typing do not change. Selecting text by dragging does not fill the box.
+
 ## Selecting lines and telling the AI
 
 Select code to show the AI what you mean:
 
-- Drag over the code to select every line the drag touches, even partly.
+- Drag over the code, or double-click a word, to select every line the selection touches, even partly.
 - Click a line number to select that line. Hold Shift and click another line number to select the lines between.
 - Hold Ctrl (Command on a Mac) while you drag or click a line number to add another range. Ctrl+click a line inside a selected range removes that range.
 - Ranges stay selected when you switch to another snippet, so one selection can hold ranges from several snippets.
 - The button next to the snippet list, **Select this whole snippet**, adds the open snippet as a whole. It replaces line ranges of that snippet. Click it again to remove it.
 
-Selected lines are highlighted. While something is selected, a small box floats at the top right of the code. The code does not move, and you can drag the bar at the top of the box to move it. It shows one chip for each range, such as `login.sql 12-30` or `login.sql (whole)`. Click a chip to open that snippet at those lines, or click its x to remove the range. Write what you want in the box and press Enter or **Send**. Press Esc or click outside the code to clear the selection.
+Selected lines are highlighted, and the exact text you dragged over or double-clicked keeps its own color while you click into the box and type. While something is selected, a small box floats at the top right of the code. The code does not move, and you can drag the bar at the top of the box to move it. It shows one chip for each range, such as `login.sql 12-30` or `login.sql (whole)`. Click a chip to open that snippet at those lines, or click its x to remove the range. Write what you want in the box and press Enter or **Send**. Press Esc or click outside the code and the find bar to clear the selection.
 
 The speech bubble at the top right opens the same text box. With nothing selected, your words are sent with the name of the snippet you have open.
 

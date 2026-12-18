@@ -62,6 +62,9 @@
   .row::before { cursor: pointer; }
   .row.picked > span { background: var(--pick); }
   .row.picked::before { background: var(--pick-gutter); color: var(--ink); }
+  /* The text selected by a drag or a double-click keeps this color while the box to tell the AI has focus. System colors
+     follow light and dark. */
+  ::highlight(code-viewer-mark) { background-color: Highlight; color: HighlightText; }
   .buttons { position: relative; }
   button.icon { display: inline-flex; align-items: center; justify-content: center; padding: 5px 8px; }
   button.icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
@@ -177,7 +180,8 @@ const ui = Object.fromEntries(['snippets','copy','edit','add','viewer','findbar'
 const labels = {
   en: { snippet:'Code', copy:'Copy', edit:'Edit', add:'Add code', wrap:'Wrap lines', empty:'No code snippets yet.',
     title:'Name', language:'Language', plain:'Plain text', languageHint:'Type or pick, such as sql, cpp, python', source:'Source code', save:'Save', cancel:'Cancel',
-    search:'Find in code', previous:'Previous match', next:'Next match', body:'Code body', noMatches:'No matches',
+    search:'Find in all code', previous:'Previous match', next:'Next match', body:'Code body', noMatches:'No matches',
+    matchCount:'{at} / {count}', matchCountIn:'{at} / {count} in {snippets} snippets', matchesElsewhere:'{count} in other snippets',
     copied:'Code copied.', copyFallback:'Code selected. Press Ctrl+C or Command+C to copy.',
     sourceChanged:'This snippet changed while the editor was open. Reopen it before saving your changes.',
     noBase:'Wait for the code list to load.', titleRequired:'Enter a name for the code.', sourceRequired:'Paste source code.',
@@ -191,7 +195,8 @@ const labels = {
     sent:'Last selection sent: {id} ({what})', sentStatus:'Sent selection {id}.', shareFailed:'Could not send the selection.' },
   ko: { snippet:'코드', copy:'복사', edit:'편집', add:'코드 추가', wrap:'줄 바꿈', empty:'등록된 코드가 없습니다.',
     title:'이름', language:'언어', plain:'일반 텍스트', languageHint:'sql, cpp, python 처럼 적거나 고르기', source:'코드 본문', save:'저장', cancel:'취소',
-    search:'코드에서 찾기', previous:'이전 결과', next:'다음 결과', body:'코드 본문', noMatches:'검색 결과 없음',
+    search:'모든 코드에서 찾기', previous:'이전 결과', next:'다음 결과', body:'코드 본문', noMatches:'검색 결과 없음',
+    matchCount:'{at} / {count}', matchCountIn:'{at} / {count}, 조각 {snippets}개', matchesElsewhere:'다른 조각에 {count}개',
     copied:'코드를 복사했습니다.', copyFallback:'코드를 선택했습니다. Ctrl+C 또는 Command+C로 복사하세요.',
     sourceChanged:'편집 중 코드가 바뀌었습니다. 최신 내용을 다시 열고 편집해 주세요.',
     noBase:'코드 목록이 열릴 때까지 기다려 주세요.', titleRequired:'코드 이름을 입력하세요.', sourceRequired:'코드를 붙여넣으세요.',
@@ -211,8 +216,11 @@ let selectedId = null;
 let draft = null;
 let busy = false;
 let rows = [];
+// The find box looks in every snippet. hits are { snippet, line } in list order, one for each line that has the term;
+// hitIndex is the current one, or -1 while the open snippet has none. matchRows are the open snippet's rows painted for it.
+let hits = [];
+let hitIndex = -1;
 let matchRows = [];
-let matchIndex = -1;
 let currentSource = null;
 let requestId = 0;
 let reading = false;
@@ -484,31 +492,66 @@ function drawCode(source, language) {
   append(display.slice(end));
   ui.code.replaceChildren(fragment);
   rows = nextRows;
+  unmark();
 }
 
-function updateMatches(scroll = false) {
-  for (const row of matchRows) row.classList.remove('match', 'current');
+/** Every line of every snippet that has the find box's term, case-insensitive, in list order. */
+function findHits() {
   const term = ui.search.value.trim().toLowerCase();
-  matchRows = term ? rows.filter(row => row.textContent.toLowerCase().includes(term)) : [];
-  for (const row of matchRows) row.classList.add('match');
-  matchIndex = matchRows.length ? 0 : -1;
-  selectMatch(scroll);
-}
-function selectMatch(scroll) {
-  const active = matchRows[matchIndex];
-  if (active) {
-    active.classList.add('current');
-    if (scroll) active.scrollIntoView({ block:'nearest', inline:'nearest' });
+  if (!term) return [];
+  const found = [];
+  for (const item of list()) {
+    item.source.split(/\r\n|\r|\n/).forEach((text, i) => { if (text.toLowerCase().includes(term)) found.push({ snippet: item.id, line: i + 1 }); });
   }
-  ui.matches.textContent = !ui.search.value.trim() ? '' :
-    active ? (matchIndex + 1) + ' / ' + matchRows.length : t.noMatches;
-  ui.previous.disabled = ui.next.disabled = !active;
+  return found;
 }
+/**
+ * Finds again. at { snippet, line } makes that line current (the double-clicked word); keep keeps the current line while it
+ * is in the open snippet and still found. Otherwise the first line found in the open snippet is current, or none.
+ */
+function updateMatches({ scroll = false, at = null, keep = false } = {}) {
+  const old = hits[hitIndex];
+  hits = findHits();
+  const want = at ?? (keep && old?.snippet === selectedId ? old : null);
+  hitIndex = want ? hits.findIndex(h => h.snippet === want.snippet && h.line === want.line) : -1;
+  if (hitIndex < 0) hitIndex = hits.findIndex(h => h.snippet === selectedId);
+  paintMatches(scroll);
+}
+function paintMatches(scroll) {
+  for (const row of matchRows) row.classList.remove('match', 'current');
+  matchRows = hits.filter(h => h.snippet === selectedId).map(h => rows[h.line - 1]).filter(Boolean);
+  for (const row of matchRows) row.classList.add('match');
+  const hit = hits[hitIndex];
+  const row = hit?.snippet === selectedId ? rows[hit.line - 1] : null;
+  if (row) {
+    row.classList.add('current');
+    if (scroll) row.scrollIntoView({ block:'nearest', inline:'nearest' });
+  }
+  const snippets = new Set(hits.map(h => h.snippet)).size;
+  ui.matches.textContent = !ui.search.value.trim() ? '' : !hits.length ? t.noMatches :
+    hitIndex < 0 ? fill(t.matchesElsewhere, { count: hits.length }) :
+    fill(snippets > 1 ? t.matchCountIn : t.matchCount, { at: hitIndex + 1, count: hits.length, snippets });
+  ui.previous.disabled = ui.next.disabled = !hits.length;
+}
+/** Previous and Next go through the lines found in list order and wrap around. A line in another snippet opens that snippet as the chooser does. */
 function stepMatch(delta) {
-  if (!matchRows.length) return;
-  matchRows[matchIndex].classList.remove('current');
-  matchIndex = (matchIndex + delta + matchRows.length) % matchRows.length;
-  selectMatch(true);
+  if (!hits.length) return;
+  if (hitIndex >= 0) hitIndex = (hitIndex + delta + hits.length) % hits.length;
+  else {
+    // The open snippet has none: Next takes the first line found after it in the list, Previous the last one before it
+    const order = new Map(list().map((item, i) => [item.id, i]));
+    const here = order.get(selectedId) ?? -1;
+    hitIndex = delta > 0 ? hits.findIndex(h => order.get(h.snippet) > here) : hits.findLastIndex(h => order.get(h.snippet) < here);
+    if (hitIndex < 0) hitIndex = delta > 0 ? 0 : hits.length - 1;
+  }
+  const hit = hits[hitIndex];
+  if (hit.snippet !== selectedId) { selectedId = hit.snippet; status(''); render(); syncPick(); }
+  paintMatches(true);
+}
+/** A double-clicked word goes into the find box. The view, the open snippet and the focus stay; the current line is the one clicked. */
+function findWord(word, line) {
+  ui.search.value = word;
+  updateMatches({ at: { snippet: selectedId, line } });
 }
 
 function render() {
@@ -539,8 +582,9 @@ function render() {
     currentSource = item;
     drawCode(item.source, item.language);
     ui.body.scrollTop = ui.body.scrollLeft = 0;
-    updateMatches();
   }
+  // Any snippet may have changed, so the find box looks again
+  updateMatches({ keep: true });
   drawPick();
   drawTalk();
 }
@@ -691,6 +735,7 @@ function pickLines(from, to, add = false) {
   // A range in a snippet selected whole takes the place of the whole snippet
   const rest = add ? picks.filter(p => !(p.whole && p.snippet === item.id)) : [];
   if (rest.length >= MAX_PICKS) { status(fill(t.tooMany, { max: MAX_PICKS }), true); return; }
+  if (!add) unmark();
   picks = [...rest, range];
   changed();
   // The range made last, after joining with ranges it touches
@@ -700,9 +745,11 @@ function removePick(index) {
   picks = picks.filter((_, i) => i !== index);
   anchor = null;
   active = null;
+  unmark();
   changed();
 }
 function clearPick() {
+  unmark();
   if (!picks.length && anchor === null) return;
   picks = [];
   anchor = null;
@@ -721,6 +768,7 @@ function toggleWhole() {
   }
   anchor = null;
   active = null;
+  unmark();
   changed();
 }
 function drawPick() {
@@ -828,6 +876,38 @@ function linesOfSelection() {
   }
   return { from, to };
 }
+// The text the person dragged over or double-clicked keeps its color while they click into the box to tell the AI and type.
+// The page has one text selection, and a text box that takes focus moves it into itself (a press on a button or on the
+// handle does not), so the selection seemed to go away only sometimes. The selected ranges are painted with a CSS highlight
+// instead, which does not depend on focus (rawdev 2026-12-18). They go when the selection is cleared or the code is drawn again.
+const MARK = 'code-viewer-mark';
+let marks = [];
+function drawMarks() {
+  if (typeof CSS === 'undefined' || !CSS.highlights || typeof Highlight !== 'function') return;
+  if (marks.length) CSS.highlights.set(MARK, new Highlight(...marks));
+  else CSS.highlights.delete(MARK);
+}
+/** Paints the text selection, cut to the code. With add it joins the ranges painted before. */
+function markSelection(add) {
+  const selection = window.getSelection?.();
+  if (!selection || selection.isCollapsed || !selection.rangeCount) return;
+  const range = selection.getRangeAt(0).cloneRange();
+  if (!ui.code.contains(range.startContainer)) range.setStart(ui.code, 0);
+  if (!ui.code.contains(range.endContainer)) range.setEnd(ui.code, ui.code.childNodes.length);
+  marks = add ? [...marks, range] : [range];
+  drawMarks();
+}
+function unmark() {
+  if (!marks.length) return;
+  marks = [];
+  drawMarks();
+}
+/** The word a double-click selected: inside one line, without spaces, at most 100 characters. Otherwise null. */
+function doubleClickedWord(lines) {
+  if (lines.from !== lines.to) return null;
+  const word = String(window.getSelection?.() ?? '').trim();
+  return word && word.length <= 100 && !/\s/.test(word) ? word : null;
+}
 const onNumber = event => event.target?.classList?.contains('row') && rows.includes(event.target);
 /** Ctrl+click on a line number: removes the range of the open snippet the line is in, or adds the line as a new range. */
 function toggleLine(line) {
@@ -859,16 +939,23 @@ document.addEventListener('mouseup', event => {
   const add = event.ctrlKey || event.metaKey;
   if (onNumber(event)) { clickNumber(rows.indexOf(event.target) + 1, event.shiftKey, add); return; }
   const lines = linesOfSelection();
-  if (lines) { anchor = { snippet: selected()?.id, line: lines.from }; pickLines(lines.from, lines.to, add); }
+  if (lines) {
+    anchor = { snippet: selected()?.id, line: lines.from };
+    pickLines(lines.from, lines.to, add);
+    markSelection(add);
+    // A double-clicked word (not a drag) goes into the find box, which then finds it in every snippet
+    const word = event.detail === 2 ? doubleClickedWord(lines) : null;
+    if (word) findWord(word, lines.from);
+  }
   else if (!add && event.target?.closest?.('#code')) clearPick();
 });
-// A press outside the code, the box to tell the AI, the talk button and the whole-snippet button clears what is selected
-// and closes the talk box. Switching snippets keeps it.
+// A press outside the code, the box to tell the AI, the talk button, the whole-snippet button and the find bar clears what
+// is selected and closes the talk box. Switching snippets keeps it, also when Previous or Next opens another snippet.
 document.addEventListener('mousedown', event => {
   const target = event.target;
   pressInCode = event.button === 0 && !!target?.closest?.('#code');
   if (talkOpen && !target?.closest?.('#talkBox, #talk')) setTalk(false);
-  if (picks.length && !target?.closest?.('#body, #topLeft, #talkBox, #talk, #whole, #snippets')) clearPick();
+  if (picks.length && !target?.closest?.('#body, #topLeft, #talkBox, #talk, #whole, #snippets, #findbar')) clearPick();
 });
 ui.whole.addEventListener('click', toggleWhole);
 // Drag the handle to move the box to tell the AI inside the code area. It stays where it was put until the screen reloads.
@@ -910,7 +997,7 @@ ui.add.addEventListener('click', () => openEditor(null));
 ui.edit.addEventListener('click', () => openEditor(selected()));
 ui.save.addEventListener('click', saveEditor);
 ui.cancel.addEventListener('click', () => { draft = null; status(''); render(); });
-ui.search.addEventListener('input', () => updateMatches(true));
+ui.search.addEventListener('input', () => updateMatches({ scroll: true }));
 ui.previous.addEventListener('click', () => stepMatch(-1));
 ui.next.addEventListener('click', () => stepMatch(1));
 ui.search.addEventListener('keydown', event => {

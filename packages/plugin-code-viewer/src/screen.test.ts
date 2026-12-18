@@ -51,10 +51,13 @@ class FakeEl {
   setAttribute(k: string, v: string) { this.attrs.set(k, String(v)); }
   getAttribute(k: string) { return this.attrs.get(k) ?? null; }
   addEventListener(type: string, fn: (e: unknown) => unknown) { this.handlers.set(type, fn); }
-  focus() {}
+  focus() { FakeEl.focused.push(this.id || this.tag); }
   blur() {}
   select() {}
-  scrollIntoView() {}
+  scrollIntoView() { FakeEl.scrolled += 1; }
+  /** focus() 와 scrollIntoView() 를 부른 기록. 시험이 비운다 */
+  static focused: string[] = [];
+  static scrolled = 0;
   contains(n: unknown): boolean { for (let x = n as FakeEl | null; x; x = x.parentNode) if (x === this) return true; return false; }
   /** '#a, #b' 와 'input, textarea, select, [contenteditable]' 만 안다. */
   closest(selector: string): FakeEl | null {
@@ -124,11 +127,16 @@ async function setup(caps: Record<string, unknown> = {}) {
   const { byId, labelled } = parseBody(html);
   const docHandlers = new Map<string, (e: unknown) => unknown>();
   // 글을 끌어 고른 범위. 시험이 정한다. intersectsNode 는 줄 번호로 본다
-  let selection: null | { from: number; to: number; endOffset: number } = null;
+  // text 는 고른 글(두 번 누른 낱말)이다
+  let selection: null | { from: number; to: number; endOffset: number; text?: string } = null;
+  // CSS 의 이름 붙은 강조(CSS.highlights). 칠한 범위를 그대로 둔다
+  const highlights = new Map<string, { ranges: unknown[] }>();
   const env = vm.createContext({
     parent,
     console,
     TextEncoder,
+    CSS: { highlights },
+    Highlight: class { ranges: unknown[]; constructor(...r: unknown[]) { this.ranges = r; } },
     Option: class { constructor(public text: string, public value: string) {} },
     document: {
       documentElement: { lang: 'en' },
@@ -151,17 +159,15 @@ async function setup(caps: Record<string, unknown> = {}) {
         if (!selection) return { isCollapsed: true, rangeCount: 0 };
         const s = selection;
         const rows = vm.runInContext('rows', env) as FakeEl[];
-        return {
-          isCollapsed: false,
-          rangeCount: 1,
-          getRangeAt: () => ({
-            intersectsNode: (row: FakeEl) => { const i = rows.indexOf(row) + 1; return i >= s.from && i <= s.to; },
-            startContainer: rows[s.from - 1].children[0],
-            startOffset: 1,
-            endContainer: rows[s.to - 1].children[0],
-            endOffset: s.endOffset,
-          }),
-        };
+        const range = () => ({
+          intersectsNode: (row: FakeEl) => { const i = rows.indexOf(row) + 1; return i >= s.from && i <= s.to; },
+          startContainer: rows[s.from - 1].children[0],
+          startOffset: 1,
+          endContainer: rows[s.to - 1].children[0],
+          endOffset: s.endOffset,
+          cloneRange: () => ({ ...range(), lines: [s.from, s.to] }),
+        });
+        return { isCollapsed: false, rangeCount: 1, getRangeAt: range, toString: () => s.text ?? 'x' };
       },
     },
   });
@@ -186,9 +192,23 @@ async function setup(caps: Record<string, unknown> = {}) {
     const start = rows()[from - 1].children[0] as FakeEl;
     docHandlers.get('mousedown')!({ button: 0, target: start, ctrlKey: ctrl });
     selection = { from, to, endOffset };
-    docHandlers.get('mouseup')!({ button: 0, target: rows()[to - 1].children[0], ctrlKey: ctrl });
+    docHandlers.get('mouseup')!({ button: 0, target: rows()[to - 1].children[0], ctrlKey: ctrl, detail: 1 });
     await settle();
   };
+  /** line 줄의 낱말을 두 번 누른다. 첫 누름은 글을 고르지 않고, 둘째 누름이 text 를 고른다(브라우저처럼). */
+  const doubleClick = async (line: number, text: string) => {
+    const target = rows()[line - 1].children[0] as FakeEl;
+    selection = null;
+    docHandlers.get('mousedown')!({ button: 0, target, detail: 1 });
+    docHandlers.get('mouseup')!({ button: 0, target, detail: 1 });
+    await settle();
+    docHandlers.get('mousedown')!({ button: 0, target, detail: 2 });
+    selection = { from: line, to: line, endOffset: 3, text };
+    docHandlers.get('mouseup')!({ button: 0, target, detail: 2 });
+    await settle();
+  };
+  /** 칠한 범위들의 [첫 줄, 끝 줄]. */
+  const marks = () => ((highlights.get('code-viewer-mark')?.ranges ?? []) as Array<{ lines: number[] }>).map((r) => r.lines);
   const press = async (target: FakeEl) => { docHandlers.get('mousedown')!({ button: 0, target }); docHandlers.get('mouseup')!({ button: 0, target }); await settle(); };
   const key = async (k: string, target: unknown = el('body')) => { docHandlers.get('keydown')!({ key: k, target, preventDefault() {} }); await settle(); };
   const readSelection = async () => (await generations.readAnySelection(w.ai, null)).text;
@@ -200,7 +220,7 @@ async function setup(caps: Record<string, unknown> = {}) {
   listener!({ source: parent, data: { aic: 1, event: 'change' } });
   await settle();
   const change = async () => { listener!({ source: parent, data: { aic: 1, event: 'change' } }); await settle(); };
-  return { w, calls, posted, el, get, rows, picks, shares, clickNumber, drag, press, key, settle, change, open, chips, chipNames, readSelection, setSelection: (s: typeof selection) => { selection = s; } };
+  return { w, calls, posted, el, get, rows, picks, shares, clickNumber, drag, doubleClick, marks, press, key, settle, change, open, chips, chipNames, readSelection, setSelection: (s: typeof selection) => { selection = s; } };
 }
 
 const item = (snippet: string, title: string, language: string, lines?: [number, number], text?: string) => ({ snippet, title, language, ...(lines ? { lines, text } : {}) });
@@ -440,4 +460,117 @@ test('고른 글이 아주 길면 선택 내용의 크기 한도 안에 들게 �
   assert.match(read, /Selected lines 1 to 3000 of \(code1\) login \[sql\], 3000 lines:/);
   assert.match(read, /\.\.\. 2800 lines more not shown\. Read them with read_concept scope code1:201-3000\./);
   assert.match(read, /Selected line 1 of \(code2\) main\.rs \[rust\], 1 line: not shown, because the selection is long\. Read them with read_concept scope code2:1-1\./);
+});
+
+test('끌거나 두 번 눌러 고른 글은 CSS 강조로 칠해 말할 칸을 누르고 쳐도 남고, 고른 것을 풀거나 다른 조각을 열거나 코드를 다시 그리면 지운다', async () => {
+  const t = await setup();
+  await t.drag(2, 3);
+  assert.deepEqual(t.marks(), [[2, 3]]);
+  // Ctrl 로 끌면 더해 칠한다
+  await t.drag(5, 5, 3, true);
+  assert.deepEqual(t.marks(), [[2, 3], [5, 5]]);
+  // 말할 칸을 누르고 쳐도 고른 줄과 칠한 글이 남는다(브라우저의 글 선택은 그 칸으로 옮겨 간다)
+  t.setSelection(null);
+  await t.press(t.el('quickSaid'));
+  t.el('quickSaid').value = 'why';
+  t.el('quickSaid').handlers.get('input')!({});
+  await t.settle();
+  assert.deepEqual(picksOf(t), [['code1', 2, 3], ['code1', 5, 5]]);
+  assert.deepEqual(t.marks(), [[2, 3], [5, 5]]);
+  // Ctrl 없이 줄 번호를 누르면 고른 것이 바뀌어 칠한 글은 지운다
+  await t.clickNumber(1);
+  assert.deepEqual(t.marks(), []);
+  // 두 번 누른 낱말도 칠하고, Esc 로 풀면 지운다
+  await t.doubleClick(4, 'SELECT');
+  assert.deepEqual([picksOf(t), t.marks()], [[['code1', 4, 4]], [[4, 4]]]);
+  await t.key('Escape');
+  assert.deepEqual(t.marks(), []);
+  // 다른 조각을 열면 지운다(고른 줄은 남는다)
+  await t.drag(2, 2);
+  await t.open('code2');
+  assert.deepEqual([picksOf(t), t.marks()], [[['code1', 2, 2]], []]);
+  // 코드를 다시 그리면 지운다
+  await t.open('code1');
+  await t.drag(3, 3, 3, true);
+  assert.deepEqual(t.marks(), [[3, 3]]);
+  ok(await t.w.apply(t.w.ai, await t.w.latest(), [{ op: 'snippet.edit', input: { snippet: 'code1', edits: [{ find: 'END', replace: 'END;' }] } }]));
+  await t.change();
+  assert.deepEqual(t.marks(), []);
+  // 칩의 x 로 범위를 빼도 지운다
+  await t.drag(2, 2);
+  t.chips()[0][1].handlers.get('click')!({});
+  await t.settle();
+  assert.deepEqual(t.marks(), []);
+});
+
+test('두 번 누른 낱말은 찾기 칸에 들어가 모든 조각에서 찾고, 그 자리가 지금 결과다. 보는 곳, 열린 조각, 포커스는 그대로이고 끌어 고른 글은 넣지 않는다', async () => {
+  const t = await setup();
+  ok(await t.w.apply(t.w.ai, await t.w.latest(), [{ op: 'snippet.add', input: { title: 'more.sql', source: 'SELECT 2;\nselect 3;' } }]));
+  await t.change();
+  await t.open('code3');
+  FakeEl.focused = [];
+  FakeEl.scrolled = 0;
+  // 브라우저는 뒤의 빈칸까지 고르기도 한다. 앞뒤 빈칸은 뺀다
+  await t.doubleClick(2, 'select ');
+  assert.equal(t.el('search').value, 'select');
+  assert.equal(t.el('matches').textContent, '3 / 3 in 2 snippets');
+  assert.equal(t.get('selectedId'), 'code3');
+  assert.deepEqual([FakeEl.focused, FakeEl.scrolled], [[], 0], '포커스를 옮기지 않고 보는 곳을 움직이지 않는다');
+  assert.deepEqual([...t.rows()].map((r) => r.className), ['row match', 'row picked match current']);
+  assert.deepEqual(picksOf(t), [['code3', 2, 2]], '두 번 누른 줄도 고른다');
+  // 끌어 고른 글, 빈칸이 든 글, 여러 줄은 넣지 않는다
+  await t.drag(1, 1);
+  assert.equal(t.el('search').value, 'select');
+  await t.doubleClick(1, 'SELECT 2');
+  assert.equal(t.el('search').value, 'select');
+  await t.doubleClick(1, 'x'.repeat(101));
+  assert.equal(t.el('search').value, 'select');
+});
+
+test('찾기 칸은 모든 조각에서 찾고, 다음과 이전이 열린 조각 다음 조각으로 넘어가 그 조각을 열며 끝에서 처음으로 돈다. 고른 것은 남는다', async () => {
+  const t = await setup();
+  ok(await t.w.apply(t.w.ai, await t.w.latest(), [{ op: 'snippet.add', input: { title: 'more.sql', source: 'SELECT 2;\r\nselect 3;' } }]));
+  await t.change();
+  await t.clickNumber(2);
+  const search = t.el('search');
+  const type = async (v: string) => { search.value = v; search.handlers.get('input')!({}); await t.settle(); };
+  const enter = async (shift = false) => { search.handlers.get('keydown')!({ key: 'Enter', shiftKey: shift, isComposing: false, preventDefault() {} }); await t.settle(); };
+  const current = () => [t.get('selectedId'), t.rows().findIndex((r) => r.classList.contains('current')) + 1];
+  // 찾기 줄(찾기 칸, 이전, 다음)을 눌러도 고른 것은 남는다
+  await t.press(search);
+  await t.press(t.el('next'));
+  assert.deepEqual(picksOf(t), [['code1', 2, 2]]);
+  FakeEl.focused = [];
+  await type('Select');
+  assert.equal(t.el('matches').textContent, '1 / 3 in 2 snippets');
+  assert.deepEqual(current(), ['code1', 4]);
+  t.el('next').handlers.get('click')!({});
+  await t.settle();
+  assert.deepEqual(current(), ['code3', 1], '다음 조각을 연다');
+  assert.equal(t.el('snippets').value, 'code3');
+  assert.equal(t.el('matches').textContent, '2 / 3 in 2 snippets');
+  await enter();
+  assert.deepEqual([current(), t.el('matches').textContent], [['code3', 2], '3 / 3 in 2 snippets']);
+  await enter();
+  assert.deepEqual([current(), t.el('matches').textContent], [['code1', 4], '1 / 3 in 2 snippets'], '끝에서 처음으로 돈다');
+  await enter(true);
+  assert.deepEqual(current(), ['code3', 2], 'Shift+Enter 는 거꾸로 돈다');
+  assert.deepEqual(FakeEl.focused, [], '찾기 칸에서 포커스가 나가지 않는다');
+  assert.deepEqual(picksOf(t), [['code1', 2, 2]], '조각을 옮겨도 고른 것은 남는다');
+  // 열린 조각에 없으면 다른 조각의 수를 보이고, 다음은 그 뒤 조각의 처음, 이전은 그 앞 조각의 끝으로 간다
+  await t.open('code2');
+  assert.equal(t.el('matches').textContent, '3 in other snippets');
+  t.el('next').handlers.get('click')!({});
+  await t.settle();
+  assert.deepEqual(current(), ['code3', 1]);
+  await t.open('code2');
+  t.el('previous').handlers.get('click')!({});
+  await t.settle();
+  assert.deepEqual(current(), ['code1', 4]);
+  // 한 조각에만 있으면 조각 수를 붙이지 않는다
+  await type('procedure');
+  assert.equal(t.el('matches').textContent, '1 / 1');
+  await type('nothing here');
+  assert.equal(t.el('matches').textContent, 'No matches');
+  assert.equal(t.el('next').disabled, true);
 });

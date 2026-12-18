@@ -267,9 +267,84 @@ await step('조각 전체 버튼으로 login.sql 전체를, main.py 에서 한 �
   assert.match(text, /40 \|   SELECT 40 AS step; -- line 40\nSelected line 4 of \(code2\) main\.py \[python\], 8 lines:\n4 \|     db\.call\("dbo\.usp_login", "rawuser"\)/);
 });
 
+/** line 줄에서 word 글자의 가운데(브라우저 창 좌표). */
+async function wordAt(line, word) {
+  const b = await waitFor(() => cvFrame(`(() => { const row = document.querySelectorAll('#code .row')[${line - 1}]; if (!row) return null; row.scrollIntoView({ block: 'nearest' }); const w = document.createTreeWalker(row, NodeFilter.SHOW_TEXT); for (let n = w.nextNode(); n; n = w.nextNode()) { const i = n.data.indexOf(${JSON.stringify(word)}); if (i < 0) continue; const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + ${word.length}); const q = r.getBoundingClientRect(); return { x: q.left + q.width / 2, y: q.top + q.height / 2 }; } return null; })()`), `${line}번 줄의 ${word}`);
+  const f = await framePos();
+  return { x: f.x + b.x, y: f.y + b.y };
+}
+/** 사람처럼 두 번 누른다: 첫 누름(clickCount 1)과 둘째 누름(clickCount 2). */
+async function doubleClickAt(q) {
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: q.x, y: q.y, buttons: 0 });
+  for (const clickCount of [1, 2]) {
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: q.x, y: q.y, button: 'left', buttons: 1, clickCount });
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: q.x, y: q.y, button: 'left', buttons: 0, clickCount });
+    await sleep(60);
+  }
+  await sleep(250);
+}
+/** 칠한 글(CSS 강조), 브라우저의 글 선택, 포커스, 찾기 칸. */
+const screenState = () => cvFrame(`({ marks: [...(CSS.highlights.get('code-viewer-mark') ?? [])].map((r) => r.toString()), selection: String(getSelection()), focus: document.activeElement?.id ?? '', search: document.getElementById('search').value, matches: document.getElementById('matches').textContent, open: document.getElementById('snippets').value, scrollTop: document.getElementById('body').scrollTop, current: [...document.querySelectorAll('#code .row')].findIndex((r) => r.classList.contains('current')) + 1 })`);
+
+await step('낱말을 두 번 누르고 말할 칸을 눌러 쳐도 고른 줄, 칩, 칠한 낱말이 남는다(두 번 해 본다). 브라우저의 글 선택은 그 칸으로 옮겨 간다', async () => {
+  await openSnippet('code1');
+  await waitFor(async () => (await cvFrame(`document.querySelectorAll('#code .row').length`)) === 40, 'login.sql 을 그림');
+  for (const round of [1, 2]) {
+    await doubleClickAt(await wordAt(1, 'usp_login'));
+    await waitFor(async () => (await chips()).join() === 'login.sql 1', `${round}회: 1번 줄을 고름`);
+    const before = await screenState();
+    assert.equal(before.selection.trim(), 'usp_login', `${round}회: 브라우저가 낱말을 고름`);
+    assert.deepEqual(before.marks, [before.selection], `${round}회: 고른 글을 칠함`);
+    await clickAt(await point(`document.getElementById('quickSaid')`, '위쪽 말할 칸'));
+    await send('Input.insertText', { text: `round ${round}` });
+    await sleep(200);
+    const after = await screenState();
+    assert.equal(after.focus, 'quickSaid');
+    assert.equal(after.selection, '', `${round}회: 브라우저의 글 선택은 말할 칸으로 옮겨 갔다(고치기 전에 사라지던 까닭)`);
+    assert.deepEqual(after.marks, before.marks, `${round}회: 칠한 낱말은 남는다`);
+    assert.deepEqual(await pickedRows(), [1]);
+    assert.deepEqual(await chips(), ['login.sql 1']);
+    if (round === 1) await photo('code-dblclick-typing.png');
+  }
+});
+
+await step('두 번 누른 낱말이 찾기 칸에 들어가 모든 조각에서 찾고, 보는 곳과 열린 조각은 그대로이며, 다음은 다른 조각을 연다. 찾기 칸에 쳐도 포커스가 남는다', async () => {
+  await doubleClickAt(await wordAt(5, 'step'));
+  await waitFor(async () => (await screenState()).search === 'step', '찾기 칸에 들어감');
+  let s = await screenState();
+  assert.deepEqual([s.matches, s.open, s.current], ['3 / 38', 'code1', 5], '두 번 누른 줄이 지금 결과다');
+  await doubleClickAt(await wordAt(1, 'usp_login'));
+  await waitFor(async () => (await screenState()).search === 'usp_login', '찾기 칸이 바뀜');
+  s = await screenState();
+  assert.deepEqual([s.matches, s.open, s.current, s.focus], ['1 / 2 in 2 snippets', 'code1', 1, 'body'], '포커스는 코드에 남는다');
+  await clickAt(await point(`document.getElementById('next')`, '다음 결과'));
+  await waitFor(async () => (await screenState()).open === 'code2', 'main.py 를 엶');
+  s = await screenState();
+  assert.deepEqual([s.matches, s.current], ['2 / 2 in 2 snippets', 4]);
+  assert.deepEqual(await chips(), ['login.sql 1'], '조각을 옮겨도 고른 것이 남는다');
+  await photo('code-find-all.png');
+  // 찾기 칸에 치면 포커스가 칸에 남고, Enter 가 다른 조각의 결과로 간다
+  await clickAt(await point(`document.getElementById('search')`, '찾기 칸'));
+  await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: 2 });
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: 2 });
+  await send('Input.insertText', { text: 'SELECT' });
+  await waitFor(async () => (await screenState()).matches === '38 in other snippets', '다른 조각의 수');
+  await key('Enter');
+  await waitFor(async () => (await screenState()).open === 'code1', 'login.sql 을 엶');
+  s = await screenState();
+  assert.deepEqual([s.matches, s.current, s.focus], ['1 / 38', 3, 'search']);
+});
+
 if (shots) {
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
   await photo('code-whole-dark.png');
+  await step('어두운 화면에서도 칠한 낱말이 보인다(사진으로 본다)', async () => {
+    await openSnippet('code1');
+    await doubleClickAt(await wordAt(7, 'step'));
+    await clickAt(await point(`document.getElementById('quickSaid')`, '위쪽 말할 칸'));
+    assert.deepEqual((await screenState()).marks.map((m) => m.trim()), ['step']);
+    await photo('code-dblclick-dark.png');
+  });
 }
 
 for (const r of results) console.log(r);
