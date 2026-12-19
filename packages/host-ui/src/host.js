@@ -144,7 +144,7 @@ const movedList = document.getElementById('movedList');
 const pickBar = document.getElementById('pickBar');
 const pickToggle = document.getElementById('pickToggle');
 const groupAddBtn = document.getElementById('groupAdd');
-// 화면 목록 아래의 [+ 화면 추가] 와 그 아래에 열리는 플러그인 목록(rawdev 2026-12-19)
+// 화면 목록 머리의 [화면 추가] 아이콘과 그 아래에 열리는 플러그인 목록(rawdev 2026-12-19)
 const screenAddWrap = document.getElementById('screenAddWrap');
 const screenAddBtn = document.getElementById('screenAdd');
 const screenAddMenu = document.getElementById('screenAddMenu');
@@ -3362,7 +3362,7 @@ screenAddMenu.addEventListener('keydown', (e) => {
 });
 // 목록 밖을 누르면 닫는다
 document.addEventListener('pointerdown', (e) => {
-  if (screenAddOpen && !screenAddWrap.contains(e.target)) closeScreenAdd(false);
+  if (screenAddOpen && !screenAddWrap.contains(e.target) && !screenAddBtn.contains(e.target)) closeScreenAdd(false);
 });
 
 function togglePick(id, on) {

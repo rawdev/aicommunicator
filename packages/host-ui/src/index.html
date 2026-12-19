@@ -346,8 +346,8 @@
 
   /* 왼쪽의 이 작업의 화면 목록(032 27절). 줄마다 이름(누르면 옮기기 제안), [보기](032 21절), [이름](24절). 숨길 수 있다 */
   #switchMenuWrap { width: var(--switch-w, 240px); max-width: min(480px, 50vw); flex: none; overflow: auto; background: var(--panel); border-right: 1px solid var(--line); padding: 8px 8px 10px; display: flex; flex-direction: column; gap: 6px; }
-  #switchMenuWrap .ip-head { display: flex; align-items: center; gap: 6px; }
-  #switchMenuWrap h2 { flex: 1; margin: 0; font-size: 13px; color: var(--muted); font-weight: 600; }
+  #switchMenuWrap .ip-head { display: flex; align-items: center; gap: 2px; }
+  #switchMenuWrap h2 { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 0; font-size: 13px; color: var(--muted); font-weight: 600; }
   #switchMenuWrap .ip-note { margin: 4px 2px 0; font-size: 12px; color: var(--muted); }
   /* 숨기면 칸을 모두 비운다. 위쪽 줄의 버튼으로 다시 보인다(rawdev 2026-11-24) */
   #switchMenuWrap.collapsed, #side.closed { display: none; }
@@ -425,10 +425,7 @@
   #pickBar .group-menu { margin-left: 0; }
   /* [화면 추가](rawdev 2026-12-19). 설치한 플러그인의 목록이 버튼 아래에 열리고, 고르면 빈 화면을 더해 그 화면으로 옮긴다 */
   #screenAddWrap { position: relative; }
-  #screenAdd { width: 100%; background: transparent; color: inherit; border: 1px dashed var(--line); border-radius: 5px; padding: 3px 6px; font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
-  #screenAdd:hover:not(:disabled) { background: var(--bg); }
-  #screenAdd:disabled { opacity: .45; cursor: default; }
-  #screenAddMenu { position: absolute; left: 0; right: 0; top: calc(100% + 2px); z-index: 5; max-height: 320px; overflow: auto; display: flex; flex-direction: column; gap: 2px; padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 4px 14px rgba(0, 0, 0, .16); }
+  #screenAddMenu { position: absolute; left: 0; right: 0; top: 0; z-index: 5; max-height: 320px; overflow: auto; display: flex; flex-direction: column; gap: 2px; padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 4px 14px rgba(0, 0, 0, .16); }
   #screenAddMenu[hidden] { display: none; }
   #screenAddMenu button { display: flex; align-items: flex-start; gap: 6px; width: 100%; background: transparent; border: 0; border-radius: 4px; padding: 4px 6px; color: inherit; font: inherit; text-align: left; cursor: pointer; }
   #screenAddMenu button:hover, #screenAddMenu button:focus-visible { background: var(--bg); }
@@ -752,6 +749,9 @@
   <aside id="switchMenuWrap" aria-label="이 작업의 화면" hidden>
     <div class="ip-head">
       <h2 id="instanceHeading">이 작업의 화면</h2>
+      <button type="button" class="icon-btn" id="screenAdd" aria-haspopup="menu" aria-expanded="false" aria-label="화면 추가" title="설치한 플러그인의 빈 화면을 이 작업에 더합니다">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3h12v9H2z"/><path d="M8 5.5v4M6 7.5h4"/></svg>
+      </button>
       <button type="button" class="icon-btn" id="groupAdd" aria-label="새 그룹" title="새 그룹">
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h4l1.5 1.5H14v7H2z"/><path d="M8 7.5v3.5M6.25 9.25h3.5"/></svg>
       </button>
@@ -762,11 +762,8 @@
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg>
       </button>
     </div>
+    <div id="screenAddWrap"><div id="screenAddMenu" role="menu" aria-label="더할 화면의 플러그인" hidden></div></div>
     <div id="switchMenu" class="instance-list" role="menu" aria-labelledby="instanceHeading"></div>
-    <div id="screenAddWrap">
-      <button type="button" class="view-btn" id="screenAdd" aria-haspopup="menu" aria-expanded="false" title="설치한 플러그인의 빈 화면을 이 작업에 더합니다"><span aria-hidden="true">+ </span>화면 추가</button>
-      <div id="screenAddMenu" role="menu" aria-label="더할 화면의 플러그인" hidden></div>
-    </div>
     <div id="pickBar" role="toolbar" aria-label="고른 화면" hidden></div>
     <details id="removedScreens" hidden><summary id="removedHead"></summary><div id="removedList" class="instance-list"></div></details>
     <details id="movedScreens" hidden><summary id="movedHead"></summary><div id="movedList" class="instance-list"></div></details>
