@@ -877,7 +877,7 @@ await step('한국어 화면: capabilities 의 language 가 ko 면 다시 연 �
   const v = await plugin(`(() => ({ title: document.title, stage: document.getElementById('stage').getAttribute('aria-label'), icons: [...document.querySelectorAll('#bar button.icon')].map((x) => x.getAttribute('aria-label')) }))()`);
   assert.equal(v.title, 'PNG 그림');
   assert.equal(v.stage, '그림');
-  assert.deepEqual(v.icons, ['조각 고르기', '사각형', '타원', '둘러 그리기', '비슷한 색', '화면 이동', '축소', '확대', '화면에 맞춤', '고른 조각 지우기(Delete)', '고르기', '그림 올리기', '처음부터 다시', '저장', '도구 설명', '조각과 정보']);
+  assert.deepEqual(v.icons, ['조각 고르기', '사각형', '타원', '둘러 그리기', '비슷한 색', '화면 이동', '표시 펜', '축소', '확대', '화면에 맞춤', '고른 조각 지우기(Delete)', '고르기', '그림 올리기', '처음부터 다시', '저장', '도구 설명', '조각과 정보']);
   await tool('사각형');
   await dragDrawing([2, 2], [12, 12]);
   const talk = await waitFor(async () => { const s = await talkText(); return /AI 에게 보내기/.test(s) ? s : null; }, '한국어 뜨는 칸');
@@ -971,6 +971,76 @@ await step('작업의 파일이 있는 호스트: [파일 고르기] 는 pickFil
   nearPixel(await drawnPixel(3, 8), [0, 170, 80, 255], 2, '줄인 그림의 초록');
   await shot('png-work-files.png');
   workFiles.get('file-1').large = false;
+});
+
+await step('mark pen: real drags and clicks draw marks on their own layer, the marks go with setPick and shareSelection, stay on the picture place when zooming, and send no operation', async () => {
+  const ops0 = callsOf('applyOperation').length;
+  const picks0 = callsOf('setPick').length;
+  const layerMarks = () => plugin(`document.querySelectorAll('[data-mark-pen="layer"] [data-mark]').length`);
+  await clickButton('Mark pen');
+  await waitFor(() => plugin(`document.querySelector('[data-mark-pen="layer"]').getAttribute('data-on') === 'true' && !document.querySelector('[data-mark-pen="panel"]').hidden`), 'the pen is on and its window is open');
+  assert.equal(await plugin(`document.querySelectorAll('.mp-swatch').length`), 30);
+  await clickButton('blue');
+  await shot('png-mark-pen-window.png');
+  // a pen stroke with one corner. The presses go to the pen's layer, not to the picture's tools
+  const a = await toPage(2, 2);
+  const b = await toPage(20, 2);
+  const c = await toPage(20, 14);
+  const lerp = (p, q, k) => ({ x: p.x + (q.x - p.x) * k, y: p.y + (q.y - p.y) * k });
+  await mouse('mouseMoved', a, { buttons: 0 });
+  await mouse('mousePressed', a);
+  for (let i = 1; i <= 10; i += 1) await mouse('mouseMoved', lerp(a, b, i / 10));
+  for (let i = 1; i <= 10; i += 1) await mouse('mouseMoved', lerp(b, c, i / 10));
+  await mouse('mouseReleased', c);
+  await sleep(150);
+  const pick = await nextPick(picks0, 'setPick with the mark');
+  await shot('png-mark-pen-stroke.png');
+  const m = pick.payload.marks[0];
+  assert.deepEqual([pick.payload.kind, m.kind, m.color, m.colorName, m.closed], ['marks', 'pen', '#1971c2', 'blue', false]);
+  assert.ok(m.points.length >= 3 && m.points.length <= 6, `the corner is kept and the straight runs are reduced: ${JSON.stringify(m.points)}`);
+  close(m.points[0][0], 2, 0.6, 'start x');
+  close(m.points.at(-1)[1], 14, 0.6, 'end y');
+  assert.ok(m.over?.pieces?.length > 0, 'the pieces under the mark go with it');
+  // drawing folded the small window away; the pen button opens it again while the pen stays on
+  assert.equal(await plugin(`document.querySelector('[data-mark-pen="panel"]').hidden`), true, 'the window folded away when drawing started');
+  await clickButton('Mark pen');
+  await waitFor(() => plugin(`!document.querySelector('[data-mark-pen="panel"]').hidden && document.querySelector('[data-mark-pen="layer"]').getAttribute('data-on') === 'true'`), 'the window again, the pen still on');
+  // lines: two clicks and Esc drop the line being drawn; three clicks and Enter make the second mark
+  await clickButton('Lines');
+  await clickDrawing(2, 8);
+  await clickDrawing(10, 8);
+  await keyPress('Escape', 'Escape', 27);
+  assert.equal(await layerMarks(), 1, 'Esc dropped only the line being drawn');
+  assert.equal(await plugin(`document.querySelector('[data-mark-pen="layer"]').getAttribute('data-on')`), 'true', 'the pen is still on');
+  await clickDrawing(2, 8);
+  await clickDrawing(10, 8);
+  await clickDrawing(10, 12);
+  await keyPress('Enter', 'Enter', 13);
+  await waitFor(async () => (await layerMarks()) === 2, 'the second mark');
+  // the mark sits on the same picture place before and after zooming
+  const drawnBox = () => plugin(`(() => { const r = document.querySelector('[data-mark="2"] [data-mark-line]').getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`);
+  const wanted = async () => { const p = await paperNow(); return { x: p.left + 2 * p.zoom, y: p.top + 8 * p.zoom, w: 8 * p.zoom, h: 4 * p.zoom }; };
+  const same = async (what) => { const [g, w] = [await drawnBox(), await wanted()]; for (const k of ['x', 'y', 'w', 'h']) close(g[k], w[k], 2, `${what} ${k}`); };
+  await same('before zooming');
+  const z0 = (await paperNow()).zoom;
+  await clickButton('Zoom in');
+  await clickButton('Zoom in');
+  await sleep(200);
+  assert.ok((await paperNow()).zoom > z0);
+  await same('after zooming');
+  await shot('png-mark-pen.png');
+  // Esc turns the pen off; the message box shows the marks and sends them
+  await keyPress('Escape', 'Escape', 27);
+  const talk = await waitFor(async () => { const s = await talkText(); return /2 marks/.test(s) ? s : null; }, 'the message box with the marks');
+  assert.match(talk, /2 marks: 1 blue, 2 blue/);
+  const s0 = callsOf('shareSelection').length;
+  await clickButton('Send to AI', `document.getElementById('talkBar')`);
+  const share = (await waitFor(() => callsOf('shareSelection').length > s0 && lastCall('shareSelection'), 'shareSelection')).params;
+  assert.deepEqual([share.payload.kind, share.payload.marks.length], ['marks', 2]);
+  await shot('png-mark-pen-sent.png');
+  assert.equal(callsOf('applyOperation').length, ops0, 'drawing and sending marks sent no operation');
+  await clickButton('Clear marks', `document.getElementById('talkBar')`);
+  await waitFor(async () => (await layerMarks()) === 0, 'marks cleared');
 });
 
 await step('조각 지우기와 처음부터 다시: 조각을 누르고 Delete 를 누르면 piece.remove 를 보내고, [처음부터 다시] 는 두 번 눌러야 canvas.clear 를 보낸다', async () => {

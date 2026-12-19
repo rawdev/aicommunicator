@@ -50,6 +50,7 @@ The screen follows the language you chose for the AIC screen. It shows Korean wh
 From the left, in order:
 
 - **Four tools**: the arrow is [Select], the target is [Point], the four-way arrow is [Move parts], and the hand is [Pan]. The chosen tool is filled with color.
+- **Mark pen**: the pen icon right after the tools. It draws marks over the picture to show the AI what you mean (see "Drawing marks for the AI" below). It is only there on a screen that can send to the AI.
 - **Fill and stroke**: choose the fill color and the stroke color of the selected shape. They are turned off for a group, because a group has no color.
 - **Zoom**: [−] (Zoom out) and [+] (Zoom in) make the view smaller and larger, and the four-corner icon next to them ([Fit to screen]) fits the whole picture in the panel. The mouse wheel also zooms in and out.
 - **Picture size**: the current picture size is always shown, as in "64×64". Hold the mouse over it to see the number of parts and nodes.
@@ -94,7 +95,7 @@ It starts hidden. Click the panel icon ([Parts and info]) at the right end of th
 
 **Keyboard**
 
-In the picture panel, Esc clears the selection, `+` and `-` zoom in and out, and `0` fits the picture to the screen. Hold Space and drag to move the view with any tool.
+In the picture panel, Esc clears the selection, `+` and `-` zoom in and out, and `0` fits the picture to the screen. Hold Space and drag to move the view with any tool. While the mark pen is on, Esc first drops the line being drawn and then turns the pen off, and Enter ends a line of clicks.
 
 ## What the screen does
 
@@ -106,6 +107,7 @@ In the picture panel, Esc clears the selection, `+` and `-` zoom in and out, and
 | Point at several parts | Click one with [Select], then hold Shift and click other parts. This also works in the parts list | Reads all the parts you pointed at together with `read_selection`. All of them are the target |
 | Point at an area | Drag a rectangle from an empty place with [Select] | Reads the area and the shapes that touch it with `read_selection` |
 | Point at a point | Click a place with [Point] | Reads the point and the parts drawn over each other there, from the top, with `read_selection` |
+| Draw marks for the AI | Draw with the mark pen, then send with or without a selection | Reads the marks (number, color, points, the parts under them) with `read_selection` and acts with its usual operations. Marks are never part of the picture |
 | Add a part | You do not draw on the screen. Point at where to draw and tell the AI | Adds a shape with `part.add` |
 | Change color | Select a part and change it in the color box. If you selected several, the selected shapes change together | `fill`, `stroke`, `strokeWidth`, `opacity` of `part.set` |
 | Change shape | Tell the AI | Gives only the shape values to change with `part.set`. It cannot change the kind of shape |
@@ -200,6 +202,20 @@ Two rules apply when you select together.
 
 - Shift-clicking in the picture adds the outermost group. But if you have already selected a part inside the same group, the clicked part is added instead of the group. To add an inner part directly, click it in the parts list.
 - A group and a part inside it are not selected together. Adding a group removes the selected parts inside it, and adding an inner part removes the selected group.
+
+## Drawing marks for the AI
+
+Sometimes it is faster to draw than to explain, for example "make this curve follow my line" or "remove what is inside this circle". The **mark pen** is for that. A mark is your explanation to the AI. **It is not part of the picture**: it is never an operation, it is not in the work or its history, and it is not in the saved SVG or PNG or in what the AI gets with `read_image`.
+
+1. Click the mark pen in the top row. The icon shows pressed, and a small window opens with 30 colors, a width slider with a preview line, [Pen], [Lines] and [Clear marks]. While the pen is on, selecting and moving parts stop, and the send box waits.
+2. **[Pen]**: hold the button and drag. **[Lines]**: click point by point. Double-click or Enter ends the line, Esc drops the line you are drawing, a click on the first point closes the shape, and Shift keeps the next point at 45 degree steps. Backspace takes back the last point.
+3. Each mark gets a number, so you can say "mark 1" or "the red line". The small window folds away when you start drawing, so it does not cover the picture; click the mark pen to open it again.
+4. Press Esc (or click the mark pen while its window is open) to stop drawing. The marks stay on the picture.
+5. The send box now names the marks, for example "2 marks: 1 red, 2 blue". Write what you want and click [Send to AI]. If you also selected something, the marks go with that selection. If you selected nothing, the marks go alone.
+
+The marks stay until you click [Clear marks] in the small window or [×] in the send box (when nothing is selected). They stay in place when you zoom or move the view, because they are kept in picture units. They are cleared when another picture starts or the picture size changes. The color, width and mode you chose come back the next time you open this screen in the same browser.
+
+What the AI gets for each mark: its number, color (as `#rrggbb` and a plain name such as "red"), whether it is a freehand line or straight lines and whether it is closed, its width, its points and bounding rectangle in picture units, and the shapes drawn on top under it and the nodes it touches. The AI acts with the operations it already has, for example `part.set` on the parts under a mark, or a new shape that follows the points of a mark. Up to 20 marks, 200 points in one mark and 1,500 points in all marks; past that the screen tells you and does not add the mark.
 
 ## Naming
 

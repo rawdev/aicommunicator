@@ -139,11 +139,13 @@ AI 는 MCP 의 `read_image` 로 지금 그림을 PNG 로 받는다. 코어가 `r
 | `parts` | Shift(Ctrl, Command 도 같다)를 누른 채 부품을 더 누름 | 함께 고른 부품의 id 를 고른 차례로. 묶음과 그 안의 부품은 함께 담지 않는다. 한 번에 200개까지 |
 | `area` | 빈 곳이나 여러 부품에 걸쳐 끎 | 영역, 걸친 부품 id, 그 영역을 덮는 가장 작은 조각 |
 | `point` | 점 도구로 한 곳을 누름 | 점, 그곳 맨 위의 부품, 그 점이 든 가장 깊은 조각 |
+| `marks` | 표시 펜으로 그리고 아무것도 고르지 않은 채 보냄 | 표시만(2026-12-19) |
 
 - AI 가 `read_selection` 으로 읽으면 논리의 `describeSelection` 이 가리킨 부품의 지금 값, 영역에 걸친 부품, 덮는 조각, 겹친 node 를 글로 돌려준다. 영역 선택은 걸친 부품 가운데 어느 것인지 사람에게 물으라고 적고, 함께 고른 부품은 사람이 하나씩 짚은 것이라 모두가 대상이라고 적는다. 지워진 부품은 지워졌다고 적는다.
 - 코어는 사람 화면과 같은 상태(AI 의 상태 위에 다른 참여자의 아직 공통에 들지 않은 변경을 얹은 것)를 넘기므로, 사람이 방금 옮기거나 만든 것도 설명에 들어 있다.
 - **고르기만 한 것.** 코어가 `capabilities().conceptPick` 을 밝히면 화면은 고른 것이 바뀔 때마다 `setPick({ base, payload, records })` 를 부르고 풀면 `setPick(null)` 을 부른다. AI 는 `read_selection` 에서 "보내지 않음" 으로 읽는다. 고르기만으로 AI 를 깨우지 않는다. 사람은 살펴보거나 직접 옮기려고 아주 자주 누르고, 깨울 때마다 AI 가 대화 전체를 다시 읽기 때문이다(rawdev 2026-11-18). AI 를 깨우는 것은 [Send to AI] 뿐이다.
 - 보내는 칸에서는 `role` 을 늘 `change` 로 보낸다. 바꿀 곳인지 참고할 곳인지 고르는 메뉴는 뺐고 사람이 말로 가린다(0.1.6). 코어 0.3.0 앞의 호스트가 `role` 없는 선택을 거절하므로 칸은 남겼다.
+- **표시**(2026-12-19). 어느 kind 에나 사람이 표시 펜(`packages/mark-pen`)으로 그린 `marks` 가 붙을 수 있다. 표시 하나는 그림 단위의 `{ n, color, colorName, width, kind: 'pen' | 'polyline', closed, points, bbox, over?: { parts, nodes } }` 다. 표시는 사람의 설명이지 그림의 일부가 아니다. 어떤 조작도 표시를 만들지 않고 어떤 출력도 그리지 않는다. `describeSelection` 은 고른 것 뒤에 표시를 적고(`src/marks.ts`), AI 에게 표시 아래의 부품에 기존 조작으로 일하라고 적는다. `over` 의 id 는 `records` 와 `targets` 에 들어가고, 표시만 보낸 선택의 `export_data` 는 그 records 를 쓴다.
 - 영역을 논리가 계산하므로 다시 재어 보내기(`reportMeasurement`)는 쓰지 않는다. `prepareGeneration` 은 쓰지 않고(`UNSUPPORTED_CAPABILITY`), `interpretSelection` 은 빈 후보를 돌려준다.
 
 ## 7. AI 지침
@@ -240,7 +242,9 @@ SVG 그림은 데이터를 내보내기만 한다. 바깥 SVG 를 들이지 않�
 | `src/svg.ts` | SVG 글 만들기 |
 | `src/samples.ts` | 내장 샘플 둘 |
 | `packages/image-quad` | 조각 id, 영역, 부모와 자식, 글자 지도와 글자 배정. PNG 그림과 애니메이션도 쓴다 |
-| `build.mjs` | `src/logic.ts` 와 `image-quad` 를 `dist/logic.js` 하나로 묶는다 |
+| `src/marks.ts` | 선택의 표시를 검사하고 AI 가 읽을 글로 적는다 |
+| `packages/mark-pen` | 표시 펜. 화면 쪽 공용 모듈이고 PNG 그림도 쓴다 |
+| `build.mjs` | `src/logic.ts` 와 `image-quad` 를 `dist/logic.js` 하나로 묶고, `packages/mark-pen/src/mark-pen.js` 를 `ui/index.html` 에 복사한다 |
 | `ui/index.html` | 화면 |
 | `docs/manual.md`, `samples/` | 상세 설명서와 예제 |
 

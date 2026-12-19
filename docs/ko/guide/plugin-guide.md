@@ -1471,6 +1471,36 @@ record 를 되살리는 되돌리기는 객체가 없는 record 를 만듭니다
 | 7. 통로 | `tool/editor.mjs` 와 `relay/relay.mjs` |
 | 8. 표시 | `plugin/ui/index.html`(`write`) |
 
+### 4.11 AI 에게 보이는 표시(공용 모듈)
+
+사람은 "여기를 이렇게" 를 말보다 그려서 더 빨리 보일 때가 있습니다. 공용 모듈 `mark-pen.js` 는 어느 플러그인 화면에나 그 펜을 줍니다. 사람은 30가지 색과 굵기를 고르고, 화면 위에 자유롭게 또는 연속 직선으로 그리며, 그 표시는 고른 것과 함께 AI 에게 갑니다. **표시는 작업 내용이 아닙니다.** 조작이 아니므로(조작은 사람이 작업에 한 일에만 씁니다, 4.6절) 작업에도, 그 기록에도, 어떤 출력에도 들어가지 않습니다. 모듈은 화면 위의 자기 층에 표시를 그리고, 사람이 지울 때까지 화면의 메모리에만 둡니다.
+
+**파일이 있는 곳.** AIC 소스에서는 `packages/mark-pen/src/mark-pen.js` 이고, 타입은 `mark-pen.d.ts`, 자세한 쓰는 법은 그 `README.md` 에 있습니다(<https://github.com/rawdev/aicommunicator/tree/main/packages/mark-pen>). 소스 밖의 플러그인은 파일을 자기 폴더에 복사합니다. 브라우저 쪽 코드뿐이고 `import` 가 없습니다. 화면의 `<script>` 안에 `// mark-pen:begin` 줄과 `// mark-pen:end` 줄을 넣고, `sequence.js` 처럼(3.10절) 빌드 스크립트가 그 사이에 글을 복사하게 합니다. 화면에서는 `mp`, `MP_`, `createMarkPen` 으로 시작하는 최상위 이름이 생깁니다.
+
+**쓰는 법.** 시작할 때 펜 하나를 만듭니다.
+
+```js
+const pen = createMarkPen({
+  host: stage,                                        // 내용을 담은 요소
+  toContent: (clientX, clientY) => [x, y],            // 포인터 아래의 내용 위치. 없으면 null
+  toScreen: ([x, y]) => [px, py],                     // 그 위치의 host 안 픽셀
+  describeAt: (points, mark) => ({ items: ['it3'] }), // 넣지 않아도 됩니다: 표시 아래에 있는 것
+  lang: caps.language === 'ko' ? 'ko' : 'en',
+  notify: (text) => showNotice(text),
+});
+pen.onChange(() => { redrawMessageBox(); reportPick(); });
+toolbar.append(pen.button());
+```
+
+표시는 내용의 위치로 지니므로, 화면을 확대하거나 옮긴 뒤에는 `pen.redraw()` 를 부릅니다. 그리고 다음을 합니다.
+
+- 이미 `setPick` 과 `shareSelection` 에 주는 내용에 `pen.marks()` 를 넣고(예: `payload.marks`), 표시 아래에 있는 id 를 `records` 에 넣습니다. 고른 것이 없으면 표시만 보냅니다. 보낸 뒤에도 표시는 화면에 둡니다.
+- 말 칸에 `pen.summary()`(예: `2 marks: 1 red, 2 blue`)를 보이고, `pen.isOn()` 인 동안은 그 칸을 숨기며, 펜 버튼은 보낼 수 있는 화면(`capabilities().conceptSelection`)에서만 보입니다.
+- `describeSelection` 에서 표시마다 AI 가 읽을 글(번호, 색, 내용 위치의 점, 아래에 있는 것)을 쓰고, `aiGuide` 에 표시는 사람의 설명이지 내용이 아니며 AI 는 기존 조작으로 일한다고 적습니다.
+- 펜의 색, 굵기, 방식은 보기 상태(4.4절)에 둡니다. `capabilities().viewState` 가 참이면 `pen.setStorage(mpViewStateStorage(call, 'markPen'))` 입니다.
+
+표시 하나는 `{ n, color, colorName, width, kind, closed, points, bbox, over? }` 로 오고, `kind` 는 `"pen"` 이나 `"polyline"` 입니다. 펜으로 그린 선은 Ramer-Douglas-Peucker 로 점을 줄이고, 표시는 20개, 표시 하나의 점은 200개, 모두 합쳐 1,500개까지라 선택 내용이 코어의 64 KB 한도를 넉넉히 밑돕니다. PNG 그림(`aic.png`)과 SVG 그림(`aic.svg`) 화면이 이 모듈을 쓰는 온전한 예입니다.
+
 ## 5. 버전
 
 | 무엇 | 바꾸는 때 | 바꾸면 일어나는 일 |

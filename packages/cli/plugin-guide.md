@@ -1469,6 +1469,36 @@ The reason: AIC keeps relays on standard input and output so that no other progr
 | 7. The channel | `tool/editor.mjs` and `relay/relay.mjs` |
 | 8. The mark | `plugin/ui/index.html` (`write`) |
 
+### 4.11 Marks for the AI (shared module)
+
+Sometimes the person shows "here, like this" faster by drawing than with words. The shared module `mark-pen.js` gives any plugin screen a pen for that: the person picks one of 30 colors and a width, draws freely or with straight lines over your screen, and the marks go to the AI with the selection. **A mark is not work content.** It is never an operation (an operation is only for a change the person made to the work, section 4.6), so it is not in the work, its history or any output. The module draws marks on its own layer over your screen and keeps them in the screen's memory until the person clears them.
+
+**Where the file is.** In the AIC source it is `packages/mark-pen/src/mark-pen.js`, with types in `mark-pen.d.ts` and the details in its `README.md` (<https://github.com/rawdev/aicommunicator/tree/main/packages/mark-pen>). A plugin outside the source copies the file into its own folder. It is browser code only and has no imports. Put the lines `// mark-pen:begin` and `// mark-pen:end` inside a `<script>` of your screen and let your build script copy the text between them, as for `sequence.js` (section 3.10). On the screen this gives top-level names that start with `mp`, `MP_` or `createMarkPen`.
+
+**Using it.** Make one pen at the start:
+
+```js
+const pen = createMarkPen({
+  host: stage,                                        // the element that holds your content
+  toContent: (clientX, clientY) => [x, y],            // your content position under the pointer, or null
+  toScreen: ([x, y]) => [px, py],                     // that position in host pixels
+  describeAt: (points, mark) => ({ items: ['it3'] }), // optional: what is under a mark
+  lang: caps.language === 'ko' ? 'ko' : 'en',
+  notify: (text) => showNotice(text),
+});
+pen.onChange(() => { redrawMessageBox(); reportPick(); });
+toolbar.append(pen.button());
+```
+
+Marks are kept in your content positions, so call `pen.redraw()` after the view zooms or moves. Then:
+
+- Put `pen.marks()` into the payload you already give `setPick` and `shareSelection`, for example as `payload.marks`, and the ids under the marks into `records`. With nothing selected, send the marks alone. Keep them on the screen after sending.
+- Show `pen.summary()` (such as `2 marks: 1 red, 2 blue`) in your message box, hide that box while `pen.isOn()`, and show the pen button only where the screen can send (`capabilities().conceptSelection`).
+- In `describeSelection`, write each mark out for the AI (number, color, points in your positions, what is under it), and say in `aiGuide` that a mark is the person's explanation, not content, and that the AI acts with your existing operations.
+- Keep the pen's color, width and mode with the view state (section 4.4): `pen.setStorage(mpViewStateStorage(call, 'markPen'))` when `capabilities().viewState` is true.
+
+Each mark reaches you as `{ n, color, colorName, width, kind, closed, points, bbox, over? }`, where `kind` is `"pen"` or `"polyline"`. A pen stroke is reduced with Ramer-Douglas-Peucker, and there are at most 20 marks, 200 points in one mark and 1,500 in all, which keeps the selection well under the core's 64 KB. The PNG Image (`aic.png`) and SVG Image (`aic.svg`) screens use it and are full examples.
+
 ## 5. Versions
 
 | What | When to change it | What happens when you change it |

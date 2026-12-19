@@ -78,6 +78,7 @@ import {
   type RegionContent,
 } from './model.ts';
 import { adjustText, boxText, DATA_SCOPE, many, pieceLabel, pieceLine, readScope, regionLabel, shapeText, visibleOver } from './read.ts';
+import { markLines, marksProblem, type Mark } from './marks.ts';
 import { SAMPLES, sampleById } from './samples.ts';
 
 export const PACKAGE_ID = 'aic.png';
@@ -995,8 +996,10 @@ function project(s: S, scope: Scope | null, mine: PendingChange[]): ProjectResul
  *   box, pixels, colors, under 는 화면이 픽셀에서 잰 값이다.
  * - point: 한 번 누른 점과 그곳의 색, 그곳에 보이는 맨 위 조각.
  * rev 는 화면이 그린 기준 revision 이다(없어도 된다).
+ * Any kind can carry marks, the marks the person drew with the mark pen (marks.ts). kind 'marks' is marks alone, with
+ * nothing else selected.
  */
-export type PngSelection =
+export type PngSelection = (
   | { format: typeof SELECTION_FORMAT; rev?: string; kind: 'pieces'; pieces: string[]; labels?: string[] }
   | {
       format: typeof SELECTION_FORMAT;
@@ -1012,7 +1015,9 @@ export type PngSelection =
       colors?: Array<{ color: string; share: number }>;
       under?: string[];
     }
-  | { format: typeof SELECTION_FORMAT; rev?: string; kind: 'point'; x: number; y: number; color?: string | null; piece?: string | null };
+  | { format: typeof SELECTION_FORMAT; rev?: string; kind: 'point'; x: number; y: number; color?: string | null; piece?: string | null }
+  | { format: typeof SELECTION_FORMAT; rev?: string; kind: 'marks' }
+) & { marks?: Mark[] };
 
 const HOW_WORD: Record<string, string> = { rect: 'with a rectangle', ellipse: 'with an ellipse', lasso: 'with a freehand outline', wand: 'by similar colors', mixed: 'by adding and subtracting with several tools' };
 const finiteNum = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
@@ -1022,6 +1027,11 @@ export function selectionProblem(v: unknown): string | null {
   const x = v as Record<string, unknown>;
   if (typeof x !== 'object' || x === null || x.format !== SELECTION_FORMAT) return `The selection format is not ${SELECTION_FORMAT}`;
   if (x.rev !== undefined && typeof x.rev !== 'string') return 'rev of a selection must be text';
+  if (x.marks !== undefined) {
+    const bad = marksProblem(x.marks);
+    if (bad) return bad;
+  }
+  if (x.kind === 'marks') return x.marks === undefined ? 'A marks selection needs marks' : null;
   if (x.kind === 'pieces') {
     if (!Array.isArray(x.pieces) || x.pieces.length === 0 || !idList(x.pieces) || x.pieces.some((id) => id === '')) return 'A pieces selection needs pieces (a list of piece ids)';
     return idList(x.labels) ? null : 'labels of a pieces selection must be a list of text';
@@ -1041,16 +1051,36 @@ export function selectionProblem(v: unknown): string | null {
     if (x.piece !== undefined && x.piece !== null && typeof x.piece !== 'string') return 'piece of a point selection is a piece id or null';
     return null;
   }
-  return 'kind of a selection is one of pieces, area, point';
+  return 'kind of a selection is one of pieces, area, point, marks';
 }
 
 const MAX_SELECTION_LINES = 60;
 const percent = (v: number) => `${fmt(r3(v * 100))}%`;
 
-function describeSelection(s: S, input: { selection: unknown; redrawn?: unknown; current?: unknown }): { text: string; targets: string[]; gone: string[] } | { error: 'INVALID_INPUT' | 'INVALID_STATE'; summary: string } {
+type Described = { text: string; targets: string[]; gone: string[] } | { error: 'INVALID_INPUT' | 'INVALID_STATE'; summary: string };
+
+/** The selection as text, with the marks the person drew (if any) written after what was selected. */
+function describeSelection(s: S, input: { selection: unknown; redrawn?: unknown; current?: unknown }): Described {
   const problem = selectionProblem(input?.selection);
   if (problem) return { error: 'INVALID_INPUT', summary: problem };
   const sel = input.selection as PngSelection;
+  if (sel.kind !== 'marks') {
+    const r = describePicked(s, input);
+    if ('error' in r || !sel.marks) return r;
+    const k = markLines(buildModel(s), sel.marks);
+    return { text: [r.text, ...k.lines].join('\n'), targets: [...new Set([...r.targets, ...k.targets])], gone: [...new Set([...r.gone, ...k.gone])] };
+  }
+  const m = buildModel(s);
+  if (!m.canvas) return { error: 'INVALID_STATE', summary: 'There is no canvas, so the selection cannot be described' };
+  const cv = m.canvas.c;
+  const now = sel.rev && typeof input.current === 'string' && input.current !== sel.rev ? ` Things have changed since then (now ${input.current}).` : '';
+  const k = markLines(m, sel.marks!);
+  const head = `${sel.rev ? `Selected at ${sel.rev}.${now} ` : ''}The person selected nothing in the picture and only drew marks (canvas ${cv.width}×${cv.height}).`;
+  return { text: [head, ...k.lines].join('\n'), targets: k.targets, gone: k.gone };
+}
+
+function describePicked(s: S, input: { selection: unknown; redrawn?: unknown; current?: unknown }): Described {
+  const sel = input.selection as Exclude<PngSelection, { kind: 'marks' }>;
   const m = buildModel(s);
   if (!m.canvas) return { error: 'INVALID_STATE', summary: 'There is no canvas, so the selection cannot be described' };
   const cv = m.canvas.c;
@@ -1224,6 +1254,7 @@ const AI_GUIDE = [
   'Picture files are PNG, JPEG, GIF or WebP. The person adds them on the screen by choosing, dropping or pasting. If you made or have a picture file on this computer, add it with the add_file tool (an absolute path), then call piece.add with image { "file": its id }, or canvas.start when there is no canvas. The screen sends image as { file, width, height, mime } in the same way. Never put a picture in as base64 text: it is rejected. The core cannot draw WebP, so for a WebP file ask the person to drop it onto the screen, which turns it into PNG. If there is no add_file tool, save the file and ask the person to drop it onto the screen. If there is no picture, ask the person to add one, or start the built-in sample or an empty canvas with canvas.start.',
   'Use canvas.clear only when the person asks to start over. It removes the whole picture.',
   'Read what the person selected on the screen with read_selection. When the person says "this" or "the selected area", call read_selection first. When the person sends an area selected by pixels, it arrives saved as an automatic region, so give that region id as where to lift or erase exactly that shape. A selected area that was not sent can be estimated with its bounding rectangle, but if it must be exact, ask the person to send it to you from the screen.',
+  'Marks: the person can draw marks over the screen with the mark pen (a color, a freehand line or straight lines, open or closed) and send them with a selection or alone. read_selection shows them as Mark 1, Mark 2 and so on, with their color, points, bounding rectangle and the pieces and regions under them. A mark is the person\'s explanation, not part of the picture. It is not in the work, not in read_image and not in the saved PNG, and no operation makes or removes it. Mark positions are canvas pixels, like every other position here. When the person says "mark 1" or "the red line", find that mark and do what they ask with the existing operations: for example where { "rect": [x, y, w, h] } from its bounding rectangle, { "polygon": points } from a closed mark, or the pieces under it.',
   'To move, rotate or recolor one object on its own, first lift it into a piece with piece.lift. For areas that must be selected precisely by color (fur, hair, objects with complex edges), ask the person to select them by similar colors on the screen and send them to you. The areas you give are estimates made with rectangles, ellipses and polygons, so check with read_image after lifting.',
   'To change the color of only one area, lift a copy of that area with cut: false and send piece.adjust to the new piece. If you cut it out (cut: true), a gap may show at the edges. The empty area left by lifting stays transparent and cannot be painted in.',
   'Give areas (where) in canvas positions: a region id ("rg3"), { "rect": [x, y, w, h] }, { "ellipse": [cx, cy, rx, ry] }, { "polygon": [[x, y], ...] }. Even if a piece is moved or rotated, give the position where it is seen on the canvas now. { "mask": ... } is only for the screen, to send a shape selected by pixels. x grows to the right and y grows downward, and rotation is in degrees clockwise.',
