@@ -19,7 +19,7 @@ AIC 의 작업 하나에는 화면이 여럿 있을 수 있다. 화면 하나는
 
 ## 2. 편집 인스턴스와 상관있는 요청
 
-1. **개념 record 를 쓰는 조작은 활성 개념 화면 어디로나 간다(rawdev 2026-12-11).** `apply_operation` 의 플러그인 조작은 `instance` 를 빼면 편집 인스턴스로 간다. `instance` 에 다른 활성 개념 화면의 id 를 주면 옮기지 않고 그 화면을 바로 고친다. `import_data` 의 실제 들이기도 `instance` 로 같게 고치고, `restore` 는 `instance` 칸 없이 모든 활성 화면의 record 를 되돌린다. 편집 인스턴스는 그대로이고 사람의 화면도 옮겨 가지 않는다. 편집 인스턴스가 아닌 화면을 고친 AI 의 응답에는 `edited`(화면마다 `{ id, title, package }`)와 한 줄의 `editedNote` 가 붙고, 화면 목록은 그 화면에 "AI 가 고침" 표시를 단다(7절 6번). 사람이 바뀐 곳을 보게 하려면 AI 는 그 화면의 record 로 `show_on_screen` 을 부른다(6절 6번). 그 화면의 조작 모양은 `describe_document` 에 `operations` 와 `instance` 를 함께 주어 받는다([ai-tools.md](ai-tools.md) 2.1절).
+1. **개념 record 를 쓰는 조작은 활성 개념 화면 어디로나 간다(rawdev 2026-12-11).** `apply_operation` 의 플러그인 조작은 `instance` 를 빼면 편집 인스턴스로 간다. `instance` 에 다른 활성 개념 화면의 id 를 주면 옮기지 않고 그 화면을 바로 고친다. `import_data` 의 실제 들이기도 `instance` 로 같게 고치고, `restore` 는 `instance` 칸 없이 모든 활성 화면의 record 를 되돌린다. 편집 인스턴스는 그대로이고 사람의 화면도 옮겨 가지 않는다. 편집 인스턴스가 아닌 화면을 고친 AI 의 응답에는 `edited`(화면마다 `{ id, title, package }`)와 한 줄의 `editedNote` 가 붙고, 화면 목록은 그 화면에 "AI 가 고침" 표시를 단다(7절 7번). 사람이 바뀐 곳을 보게 하려면 AI 는 그 화면의 record 로 `show_on_screen` 을 부른다(6절 6번). 그 화면의 조작 모양은 `describe_document` 에 `operations` 와 `instance` 를 함께 주어 받는다([ai-tools.md](ai-tools.md) 2.1절).
    - **거절하는 것.** 지운 화면은 `instance_inactive`, 보관 작업으로 옮긴 화면은 `moved` 로 거절한다. 외부 연결 화면을 `instance` 로 주면 고칠 개념이 없으므로 `INVALID_INPUT` 이다. 편집 인스턴스가 외부 연결인데 `instance` 를 빼면 `INVALID_STATE`, 이유 `not_editing_instance` 이고, 응답에 지금 편집 인스턴스(`editing`)를 담으며, 거절 글은 고칠 개념 화면의 id 를 `instance` 로 주라고 적는다.
    - **커서.** 다른 화면을 고쳐도 개념을 고치는 쓰기이므로 작업의 커서를 쥔다([cursor.md](cursor.md) 4절).
    - **사람.** 코어의 검사는 사람의 요청에도 같다. 다만 화면에서 사람이 고치는 곳은 주 화면(편집 인스턴스)뿐이고 보기 탭은 그대로 읽기만 된다(6절). `edited` 와 "AI 가 고침" 표시는 AI 의 쓰기에만 붙는다.
@@ -31,11 +31,15 @@ AIC 의 작업 하나에는 화면이 여럿 있을 수 있다. 화면 하나는
 ## 3. 화면 더하기
 
 1. **AI 가 더한다.** MCP 도구 `add_instance` 의 입력은 `document`, `request_id`, `base_revision`, 그리고 `package`(개념 플러그인) 또는 `connection`(외부 연결), 선택 칸 `title`, `group` 이다. `title` 을 빼면 플러그인 이름이나 연결 이름이 된다. 성공 응답의 `aiGuide` 가 더한 화면의 사용법이다.
-2. **사람은 화면에서 더하지 않는다.** 화면에는 더하기 버튼이 없고 사람은 AI 에게 말한다("마인드맵을 더해 줘"). 그래서 화면의 팁 줄이 이것을 알린다([host-screen.md](host-screen.md) 6절).
+2. **사람도 화면에서 더한다(rawdev 2026-12-19).** 왼쪽 화면 목록 아래의 [+ 화면 추가] 가 이 컴퓨터에 설치한 개념 플러그인 목록을 연다. 알림으로 막은 플러그인, 이 운영체제에서 돌지 않는 플러그인, 외부 연결은 목록에서 빠진다. 고르면 플러그인 이름으로 빈 화면을 더한다. 지금 고치는 화면이 그룹에 있으면 새 화면을 같은 그룹에 넣고, 새 화면으로 옮긴다. AI 에게 말해서 더할 수도 있다("마인드맵을 더해 줘").
+   - **요청.** `POST /api/documents/<id>/instance-add` 이고 입력은 `{ requestId, base, package, title?, group? }` 이다. 같은 주소의 `GET` 은 고를 수 있는 목록을 준다. 사람 키만 받고 AI 키는 403 이다. `group` 은 있는 그룹의 id 만 받는다.
+   - **커서.** AI 나 다른 사람이 커서를 쥐었으면 다른 사람의 쓰기처럼 거절하고 요청을 접수한다. 커서가 비어 있어도 쥐지 않는다. 쥐면 사람이 [완료] 를 누를 때까지 AI 가 새 화면을 채우지 못하기 때문이다.
+   - **운영체제.** 코어는 운영체제를 이유로 막지 않고, 목록에서만 뺀다.
 3. **처리.** 다른 요청과 같이 요청자가 본 기준까지 합친 뒤, 인스턴스 record 와 그 플러그인의 처음 record(`initialize`)를 kind `instance` 인 revision 하나로 공통 history 에 바로 넣는다. 더한다고 옮겨지지 않는다.
 4. **외부 연결.** `connection` 은 이 컴퓨터의 연결 정의 파일에 있는 이름이어야 하고, 없으면 `TARGET_NOT_FOUND` 다. AI 는 연결을 만들지 못하고 있는 것을 고를 뿐이다.
 5. **새 플러그인.** 코어는 켤 때 한 번 플러그인 폴더를 읽는다. 새로 설치한 플러그인은 코어를 다시 켠 뒤에야 `list_plugins` 에 나오고 더할 수 있다.
 6. **AI 의 할 일.** GUIDE 는 다른 플러그인이 더 맞아 보이면 사람에게 무엇을 할 수 있는지 말하고, 동의를 받은 뒤 더하라고 적는다. 묻지 않고 더하지 않는다.
+7. **AI 가 아는 방법(rawdev 2026-12-19).** 다른 참여자가 더한 개념 화면은 `read_changes` 의 그 줄 끝에 `Read how to use the new screen <id> with describe_document guides: ["<패키지>"]` 가 붙는다. AI 가 스스로 더한 화면과 외부 연결 화면에는 붙지 않는다.
 
 ## 4. 이름 바꾸기
 
@@ -133,9 +137,10 @@ AIC 의 작업 하나에는 화면이 여럿 있을 수 있다. 화면 하나는
 1. **위치.** 주 화면 왼쪽의 칸 "이 작업의 화면" 이다. 기본 너비는 240px 이고, 오른쪽 끝의 손잡이를 끌거나 손잡이에 초점을 두고 왼쪽과 오른쪽 화살표로 160px 에서 480px 사이(창 너비의 절반까지)로 바꾼다. 두 번 누르면 처음 너비로 돌아간다. 고른 너비는 이 브라우저에만 기억한다(`localStorage` 의 `aic.instancePanel.width`). 창이 800px 이하로 좁으면 주 화면 위에 놓이고 손잡이는 숨는다.
 2. **보이기와 숨기기.** 보인 채 시작한다. 칸 머리의 숨김 버튼(`instanceHide`)이나 위쪽 줄 맨 왼쪽의 버튼(`instanceToggle`)으로 숨기면 칸이 모두 사라진다. 숨긴 것은 `aic.instancePanel.collapsed`(숨기면 `1`)에 기억한다. 어느 화면을 쓰고 무엇으로 옮길 수 있는지는 한눈에 보여야 하는 정보라서 숨긴 채 시작하지 않는다(rawdev 2026-11-24).
 3. **줄.** 화면마다 한 줄이고, 플러그인 아이콘(없으면 이름의 첫 글자), 이름(id), 플러그인 종류를 보인다. 지금 고치는 화면은 바탕색과 "지금 고치는 중" 으로 구별한다. 화면이 하나여도 목록은 보인다. 줄의 버튼은 [보기], [이름], [그룹], 휴지통 모양의 [지우기] 다. [지우기] 는 지금 고치는 화면과 남은 활성 화면이 하나일 때는 없다.
-4. **목록 아래의 접힌 칸.** "지운 화면 (n)" 과 "보관 작업으로 옮긴 화면 (n)" 이 있다. 해당 화면이 없으면 칸도 없다. "보관 작업으로 옮긴 화면" 의 줄에는 보관 작업을 여는 [열기] 가 있고, 그 보관 작업을 영구 삭제했으면 [열기] 대신 "영구 삭제됨" 을 보인다(10절 9번).
-5. 예전의 위쪽 줄 [옮기기 ▾] 메뉴는 열어야만 무엇이 있는지 보여 왼쪽 목록으로 바꿨다(rawdev 2026-11-14). 줄의 아이콘과 플러그인 이름은 화면이 많아져 헷갈리지 않게 더했다(rawdev 2026-11-29).
-6. **"AI 가 고침" 표시(rawdev 2026-12-11).** AI 가 편집 인스턴스가 아닌 화면을 고치면(2절 1번) 사람의 화면은 옮겨 가지 않고, 목록에서 그 화면의 이름 옆에 작은 표시 "AI 가 고침"(영어 화면은 "Changed by AI")을 단다. 풍선 도움말은 "AI 가 이 화면을 고쳤습니다. [보기] 로 열면 표시가 사라집니다" 다. 위쪽 줄의 화면 목록 버튼(`instanceToggle`)에도 점을 찍어, 목록을 숨겼을 때도 알 수 있게 한다.
+4. **[+ 화면 추가](rawdev 2026-12-19).** 목록 아래에 [+ 화면 추가] 가 있다(3절 2번). AI 나 다른 사람이 커서를 쥔 동안, 앞의 요청을 보내는 중, 작업이 없을 때는 누르지 못하고, 툴팁이 그 까닭을 알린다.
+5. **목록 아래의 접힌 칸.** "지운 화면 (n)" 과 "보관 작업으로 옮긴 화면 (n)" 이 있다. 해당 화면이 없으면 칸도 없다. "보관 작업으로 옮긴 화면" 의 줄에는 보관 작업을 여는 [열기] 가 있고, 그 보관 작업을 영구 삭제했으면 [열기] 대신 "영구 삭제됨" 을 보인다(10절 9번).
+6. 예전의 위쪽 줄 [옮기기 ▾] 메뉴는 열어야만 무엇이 있는지 보여 왼쪽 목록으로 바꿨다(rawdev 2026-11-14). 줄의 아이콘과 플러그인 이름은 화면이 많아져 헷갈리지 않게 더했다(rawdev 2026-11-29).
+7. **"AI 가 고침" 표시(rawdev 2026-12-11).** AI 가 편집 인스턴스가 아닌 화면을 고치면(2절 1번) 사람의 화면은 옮겨 가지 않고, 목록에서 그 화면의 이름 옆에 작은 표시 "AI 가 고침"(영어 화면은 "Changed by AI")을 단다. 풍선 도움말은 "AI 가 이 화면을 고쳤습니다. [보기] 로 열면 표시가 사라집니다" 다. 위쪽 줄의 화면 목록 버튼(`instanceToggle`)에도 점을 찍어, 목록을 숨겼을 때도 알 수 있게 한다.
    - **화면이 아는 방법.** 코어는 작업마다, 화면마다 AI 가 편집 인스턴스가 아닌 채로 고친 마지막 revision 을 메모리에만 두고(`aiEditedScreens`), `/instances` 읽기의 `aiEdited` 칸(화면 id 와 revision)으로 준다. 저장하지 않으므로 코어를 다시 켜면 비고 표시도 사라진다. 사람의 변경, 인스턴스와 그룹 record, 코어 record(메모, 링크)만 바꾼 쓰기는 넣지 않는다.
    - **표시가 사라지는 때.** 사람이 그 화면을 주 화면이나 보기 탭으로 보면 그 revision 을 본 것으로 적고 표시를 내린다. 본 것은 그 브라우저 탭의 `sessionStorage` 에 작업마다 둔다(`aic-ai-edit-seen:<작업 id>`). AI 가 그 화면을 다시 고치면 revision 이 바뀌므로 표시가 다시 생긴다. 지금 고치는 화면과 지운 화면에는 달지 않는다.
 
@@ -208,15 +213,15 @@ AIC 의 작업 하나에는 화면이 여럿 있을 수 있다. 화면 하나는
 
 ## 11. 코드 위치
 
-- `packages/core/src/engine/engine.ts`: 인스턴스 더하기(`addInstance`), 이름 바꾸기(`renameInstance`), 지우기와 되살리기(`setInstanceActive`, 여러 화면과 AI 의 지우기는 `deactivateInstances`), 쓰기가 가는 화면의 검사(`target`, `writeTarget`), 편집 인스턴스가 아닌 화면을 고친 응답(`editedScreens`, `editedNote`)과 그 메모리 기록(`aiEditedScreens`), `switchText`.
+- `packages/core/src/engine/engine.ts`: 인스턴스 더하기(`addInstance`, 사람의 더하기는 `byPerson`, 고를 수 있는 목록은 `addablePlugins`), 이름 바꾸기(`renameInstance`), 지우기와 되살리기(`setInstanceActive`, 여러 화면과 AI 의 지우기는 `deactivateInstances`), 쓰기가 가는 화면의 검사(`target`, `writeTarget`), 편집 인스턴스가 아닌 화면을 고친 응답(`editedScreens`, `editedNote`)과 그 메모리 기록(`aiEditedScreens`), `switchText`.
 - `packages/core/src/switch/switch.ts`: 옮기기 제안, 답, commit(`Switches.propose`, `answer`, `act`).
 - `packages/core/src/switch/editing.ts`: 편집 인스턴스, 화면 그룹 record 가리기(`isGroupRecord`).
 - `packages/core/src/groups/groups.ts`: 그룹 바꾸기.
 - `packages/core/src/archive/archive.ts`: 보관 작업으로 옮기기.
-- `packages/core/src/reads/reads.ts`: AI 의 화면 목록, `/instances` 읽기.
+- `packages/core/src/reads/reads.ts`: AI 의 화면 목록, `/instances` 읽기, 다른 참여자가 더한 화면의 안내(`addedScreenGuide`).
 - `packages/core/src/mcp/mcp.ts`: `add_instance`, `rename_instance`, `remove_instance`, `restore_instance`, `propose_switch`, `answer_switch`.
-- `packages/host-ui/src/host.js`: 왼쪽 화면 목록, 띠, 보기 탭, 그룹, 지우기 확인 창, "AI 가 고침" 표시(`aiEditedMarks`, `markAiSeen`).
-- 시험: `tests/conformance/switch.test.ts`, `tests/e2e/switch.test.ts`, `tests/e2e/host-ai-edited.test.ts`, `tests/e2e/instance-remove.test.ts`, `tests/e2e/instance-groups.test.ts`, `tests/e2e/archive-move.test.ts`, `tests/browser/instance-list.check.mjs`.
+- `packages/host-ui/src/host.js`: 왼쪽 화면 목록, 띠, 보기 탭, 그룹, 지우기 확인 창, "AI 가 고침" 표시(`aiEditedMarks`, `markAiSeen`), [+ 화면 추가](`toggleScreenAdd`, `addScreen`, `screenAddBlock`).
+- 시험: `tests/conformance/switch.test.ts`, `tests/e2e/switch.test.ts`, `tests/e2e/host-ai-edited.test.ts`, `tests/e2e/instance-remove.test.ts`, `tests/e2e/instance-groups.test.ts`, `tests/e2e/archive-move.test.ts`, `tests/e2e/instance-add.test.ts`, `tests/browser/instance-list.check.mjs`.
 
 ## 결정 기록
 
