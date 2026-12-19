@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { zipSync } from 'fflate';
-import { entries, fixtureBytes, load, paraWith, textOf, withPageBreaks } from './fixture.ts';
+import { entries, fixtureBytes, load, LOOKS, paraWith, textOf, withCellLooks, withPageBreaks } from './fixture.ts';
 import { type CellItem, type Model, pageStarts, type ParaItem, type TableItem } from './model.ts';
 import { HwpxError, openPackage, readModel } from './read.ts';
 import { newProblems, validateHwpx } from './validate.ts';
@@ -61,6 +61,31 @@ test('reading: sections, paragraphs with their formats, a table with merged cell
   const note = Object.values(model.items).find((x) => x.type === 'box');
   assert.equal(note?.type === 'box' && note.kind, 'footNote');
   assert.deepEqual(doc.kept, { autoNum: 1 });
+});
+
+test('reading how tables look: the border fills they use, widths, heights, margins, alignment and vertical text', () => {
+  const { model } = load();
+  const doc = model.items[model.doc!];
+  assert.equal(doc.type, 'doc');
+  if (doc.type !== 'doc') return;
+  const solid = ['SOLID', 0.12, '#000000'];
+  assert.deepEqual(doc.borderFills, { 3: { l: solid, r: solid, t: solid, b: solid } });
+  const look = (id: string) => { const { type: _t, in: _i, src: _s, paras: _p, cells: _c, boxes: _b, ...rest } = model.items[id] as unknown as Record<string, unknown>; return rest; };
+  assert.deepEqual(look('t0'), { rows: 3, cols: 3, bf: '3', w: 42520, pad: [510, 510, 141, 141] });
+  assert.deepEqual(look('c0'), { row: 0, col: 0, rowSpan: 1, colSpan: 2, bf: '3', w: 28347, h: 282, va: 'center' });
+  // a fill color, the kinds of lines, a gradation as one color, a line kind the screen does not know, and NONE left out
+  const { bytes, model: m } = load(withCellLooks(LOOKS));
+  const d = m.items[m.doc!];
+  assert.deepEqual(d.type === 'doc' && d.borderFills, {
+    3: { l: solid, r: solid, t: solid, b: solid },
+    4: { fill: '#1F3864', r: ['DOT', 0.12, '#FF0000'], t: ['LONG_DASH', 0.4, '#2D629C'], b: ['DOUBLE_SLIM', 0.7, '#000000'] },
+    5: { fill: '#808080', l: ['ZIGZAG', 0.5, '#000000'] },
+  });
+  assert.equal((m.items.c0 as CellItem).bf, '4');
+  const { type: _t, in: _i, src: _s, paras: _p, ...vert } = m.items.c4 as CellItem;
+  assert.deepEqual(vert, { row: 1, col: 2, rowSpan: 2, colSpan: 1, bf: '5', w: 14173, pad: [100, 200, 300, 400], h: 564, va: 'bottom', vert: true });
+  // what the screen reads is not written: no change still gives the same file
+  assert.deepEqual(writeHwpx(openPackage(bytes), m).bytes, bytes);
 });
 
 test('reading refuses HWP, other ZIP files and broken files with a reason', () => {

@@ -1,6 +1,6 @@
 // Reading an HWPX package: the ZIP, the package list (content.hpf), the formats (header.xml) and the body
 // (section*.xml), into the model the logic keeps. Pure code without browser APIs: the screen and the Node tests run it.
-import type { BinInfo, BoxItem, CellItem, CharFmt, DocItem, Item, Model, ParaFmt, ParaItem, PicItem, Piece, StyleInfo, TableItem } from './model.ts';
+import type { BinInfo, BorderFill, BoxItem, CellItem, CharFmt, DocItem, Item, Model, ParaFmt, ParaItem, PicItem, Piece, StyleInfo, TableItem } from './model.ts';
 import { descendants, indexTree, kid, kids, kidsNamed, parseXml, type XDoc, type XElem, XmlError } from './xml.ts';
 import { entryData, readZip, type Zip, type ZipEntry, ZipError } from './zip.ts';
 
@@ -186,6 +186,47 @@ export function readHeader(root: XElem): { charPrs: Record<string, CharFmt>; par
   return { charPrs, paraPrs, styles };
 }
 
+const hexColor = (v: string | undefined) => (/^#[0-9a-fA-F]{6}$/.test(v ?? '') ? v!.toUpperCase() : undefined);
+const BORDER_TAGS = { l: 'leftBorder', r: 'rightBorder', t: 'topBorder', b: 'bottomBorder' } as const;
+
+/** The middle of some colors, for a gradation the screen draws as one color. */
+function mixColors(list: string[]): string | undefined {
+  if (!list.length) return undefined;
+  const part = (k: number) => Math.round(list.reduce((s, c) => s + parseInt(c.slice(1 + 2 * k, 3 + 2 * k), 16), 0) / list.length);
+  return `#${[0, 1, 2].map((k) => part(k).toString(16).padStart(2, '0')).join('')}`.toUpperCase();
+}
+
+/**
+ * The border fills of header.xml, as the screen draws them. A plain fill (winBrush) gives its color, a gradation the
+ * middle of its colors, and a picture fill nothing. Lines of the kind NONE are left out.
+ */
+export function readBorderFills(root: XElem): Record<string, BorderFill> {
+  const out: Record<string, BorderFill> = {};
+  for (const bf of descendants(root, 'borderFill')) {
+    const look: BorderFill = {};
+    const brush = descendants(bf, 'fillBrush')[0];
+    const win = brush ? descendants(brush, 'winBrush')[0] : undefined;
+    const grad = brush ? descendants(brush, 'gradation')[0] : undefined;
+    const fill = hexColor(win?.attrs.faceColor) ?? (grad ? mixColors(kidsNamed(grad, 'color').map((c) => hexColor(c.attrs.value)).filter((c): c is string => Boolean(c))) : undefined);
+    if (fill) look.fill = fill;
+    for (const [side, tag] of Object.entries(BORDER_TAGS) as Array<[keyof typeof BORDER_TAGS, string]>) {
+      const line = kid(bf, tag);
+      const kind = line?.attrs.type ?? 'NONE';
+      if (kind === 'NONE') continue;
+      const width = Number.parseFloat(line?.attrs.width ?? '');
+      look[side] = [kind.slice(0, 40), Number.isFinite(width) && width >= 0 ? Math.min(width, 20) : 0.12, hexColor(line?.attrs.color) ?? '#000000'];
+    }
+    out[bf.attrs.id ?? ''] = look;
+  }
+  return out;
+}
+
+/** Inner margins (left, right, top, bottom) in HWP units, or undefined. */
+function margins(el: XElem | undefined): number[] | undefined {
+  if (!el) return undefined;
+  return ['left', 'right', 'top', 'bottom'].map((k) => Math.max(0, Math.round(num(el.attrs[k]))));
+}
+
 // --- the model ---
 
 /** Things the plugin keeps as they are and does not count as content worth naming to the AI. */
@@ -197,6 +238,7 @@ export function readModel(pkg: Pkg, opts: { file: string; name: string }): Model
   const count: Record<string, number> = {};
   const next = (k: string) => { const n = count[k] ?? 0; count[k] = n + 1; return `${k}${n}`; };
   const kept: Record<string, number> = {};
+  const usedFills = new Set<string>();
 
   const readBox = (sub: XElem, part: string, inId: string, kind: string): string => {
     const bid = next('b');
@@ -218,6 +260,14 @@ export function readModel(pkg: Pkg, opts: { file: string; name: string }): Model
     const trs = kidsNamed(tbl, 'tr');
     const table: TableItem = { type: 'table', in: inId, src: { part, path: pathOf(part, tbl) }, rows: num(tbl.attrs.rowCnt, trs.length), cols: num(tbl.attrs.colCnt, 0), cells: [], boxes: [] };
     items[tid] = table;
+    // how it looks, for the screen
+    const look = (it: TableItem | CellItem, bf: string | undefined, width: string | undefined, pad: number[] | undefined) => {
+      if (bf) { it.bf = bf; usedFills.add(bf); }
+      const w = Math.round(num(width));
+      if (w > 0) it.w = w;
+      if (pad) it.pad = pad;
+    };
+    look(table, tbl.attrs.borderFillIDRef, kid(tbl, 'sz')?.attrs.width, margins(kid(tbl, 'inMargin')));
     for (const c of kids(tbl)) {
       if (c.local === 'caption') for (const sub of subLists(c)) table.boxes.push(readBox(sub, part, tid, 'caption'));
       if (c.local !== 'tr') continue;
@@ -229,6 +279,13 @@ export function readModel(pkg: Pkg, opts: { file: string; name: string }): Model
         items[cid] = cell;
         table.cells.push(cid);
         const sub = kid(tc, 'subList');
+        const size = kid(tc, 'cellSz')?.attrs ?? {};
+        look(cell, tc.attrs.borderFillIDRef, size.width, tc.attrs.hasMargin === '1' ? margins(kid(tc, 'cellMargin')) : undefined);
+        const h = Math.round(num(size.height));
+        if (h > 0) cell.h = h;
+        const va = sub?.attrs.vertAlign;
+        if (va === 'CENTER' || va === 'BOTTOM') cell.va = va === 'CENTER' ? 'center' : 'bottom';
+        if (/^VERTICAL/.test(sub?.attrs.textDirection ?? '')) cell.vert = true;
         for (const p of sub ? kidsNamed(sub, 'p') : []) cell.paras.push(readPara(p, part, cid));
       }
     }
@@ -278,5 +335,8 @@ export function readModel(pkg: Pkg, opts: { file: string; name: string }): Model
       if (p.attrs.pageBreak === '1') (items[pid] as ParaItem).pageBreak = true;
     }
   }
+  // only the border fills that tables and cells use, to keep the record small
+  const fills = readBorderFills(pkg.xml(pkg.header).root);
+  doc.borderFills = Object.fromEntries([...usedFills].filter((id) => fills[id]).map((id) => [id, fills[id]]));
   return { doc: docId, items };
 }

@@ -57,15 +57,23 @@ button svg { display: block; width: 18px; height: 18px; fill: none; stroke: curr
 .tblwrap { margin: 4px 0; white-space: normal; }
 .tblhead { display: block; margin: 0 0 2px; padding: 0 6px; height: 18px; border: 0; border-radius: 4px; background: #eef1f3; color: #4d5965; font: 11px system-ui, sans-serif; }
 .tblhead:hover { background: #cfe3ec; }
+/* A table of a work loaded before the screen drew colors and lines keeps the gray lines. The renderer sets the
+   lines, the width and the padding of the file inline, and the fill in --fill, so the marks below lay over it */
 .tbl { border-collapse: collapse; width: 100%; table-layout: auto; }
-.tbl td { border: 1px solid #9aa3ad; padding: 3px 5px; vertical-align: top; cursor: pointer; }
+.tbl td { border: 1px solid #9aa3ad; padding: 3px 5px; vertical-align: top; cursor: pointer; background-color: var(--fill, transparent); overflow-wrap: anywhere; }
 .tbl td .para { margin: 0; padding: 0; }
-.tbl td:hover { background: rgba(31, 106, 140, .05); }
+.tbl td:hover { background-image: linear-gradient(rgba(31, 106, 140, .07), rgba(31, 106, 140, .07)); }
+/* A cell whose text runs from top to bottom, as Hangul writes a narrow label */
+.tbl td .vtext { writing-mode: vertical-rl; text-orientation: upright; margin: 0 auto; }
+.tbl td .vtext .para { min-height: 0; }
 
 /* Picked, shown by the AI, just changed */
 .sel { background: rgba(31, 106, 140, .16) !important; box-shadow: 0 0 0 2px #1f6a8c; }
 img.sel, .tblhead.sel { outline: 2px solid #1f6a8c; }
 .ai { box-shadow: 0 0 0 2px #c2255c !important; background: rgba(194, 37, 92, .08) !important; }
+/* A picked cell keeps its fill under the mark, and its line is drawn inside, so a colored cell shows both */
+.tbl td.sel { background: linear-gradient(rgba(31, 106, 140, .22), rgba(31, 106, 140, .22)) var(--fill, transparent) !important; box-shadow: inset 0 0 0 2px #1f6a8c; }
+.tbl td.ai { background: linear-gradient(rgba(194, 37, 92, .14), rgba(194, 37, 92, .14)) var(--fill, transparent) !important; box-shadow: inset 0 0 0 2px #c2255c !important; }
 .new { animation: fade 4s forwards; }
 @keyframes fade { 0%, 60% { background: rgba(242, 183, 5, .35); } to { background: transparent; } }
 

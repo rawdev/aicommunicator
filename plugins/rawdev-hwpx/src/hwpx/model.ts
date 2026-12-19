@@ -48,6 +48,14 @@ export interface Src {
 export interface StyleInfo { name: string; eng: string; kind: string; paraPr: string; charPr: string }
 export interface ParaFmt { align: string; heading: string }
 export interface BinInfo { href: string; type: string }
+/** One border line: its kind as Hangul names it (SOLID, DASH, DOUBLE_SLIM and others), its width in mm and its color. */
+export type BorderLine = [string, number, string];
+/**
+ * How a border fill (borderFill in header.xml) looks, for the screen: the fill color and the left, right, top and
+ * bottom lines. A line Hangul does not draw (NONE) is left out, and so is a fill without one color.
+ */
+export interface BorderFill { fill?: string; l?: BorderLine; r?: BorderLine; t?: BorderLine; b?: BorderLine }
+export const BORDER_SIDES = ['l', 'r', 't', 'b'] as const;
 
 export interface DocItem {
   type: 'doc';
@@ -62,6 +70,8 @@ export interface DocItem {
   app: string;
   /** Kinds of content the plugin keeps but does not show as text, with their count, such as { equation: 2 }. */
   kept: Record<string, number>;
+  /** The border fills that tables and cells use, by id. Works loaded before the screen drew them have none. */
+  borderFills?: Record<string, BorderFill>;
 }
 export interface SecItem { type: 'sec'; src: Src; paras: string[] }
 /**
@@ -69,8 +79,17 @@ export interface SecItem { type: 'sec'; src: Src; paras: string[] }
  * only when it is set; page.break sets it to false to take a break away.
  */
 export interface ParaItem { type: 'para'; in: string; src: Src | null; paraPr: string; style: string; runs: Piece[]; pageBreak?: boolean }
-export interface TableItem { type: 'table'; in: string; src: Src; rows: number; cols: number; cells: string[]; boxes: string[] }
-export interface CellItem { type: 'cell'; in: string; src: Src; row: number; col: number; rowSpan: number; colSpan: number; paras: string[] }
+/**
+ * What the screen needs to draw a table or a cell like Hangul, read when the file is opened and never written: bf is
+ * the borderFillIDRef, w and h the size in HWP units, pad the inner margins (left, right, top, bottom) in HWP units,
+ * va the vertical alignment when it is not the top, and vert when the text runs from top to bottom. A table's pad
+ * is the margin of its cells; a cell has its own pad only when it does not use the table's. Works loaded before
+ * have none of them.
+ */
+export interface TableLook { bf?: string; w?: number; pad?: number[] }
+export interface CellLook extends TableLook { h?: number; va?: 'center' | 'bottom'; vert?: boolean }
+export interface TableItem extends TableLook { type: 'table'; in: string; src: Src; rows: number; cols: number; cells: string[]; boxes: string[] }
+export interface CellItem extends CellLook { type: 'cell'; in: string; src: Src; row: number; col: number; rowSpan: number; colSpan: number; paras: string[] }
 /** Text that lives inside an object: a header, a footer, a footnote, an endnote, a text box or a caption. */
 export interface BoxItem { type: 'box'; in: string; kind: string; src: Src; paras: string[] }
 /** width and height are in HWP units (7200 in an inch). */

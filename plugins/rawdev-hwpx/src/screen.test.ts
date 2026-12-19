@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { load, withPageBreaks } from './hwpx/fixture.ts';
+import { load, LOOKS, withCellLooks, withPageBreaks } from './hwpx/fixture.ts';
 import type { ParaItem } from './hwpx/model.ts';
 import { pluginDir } from './load.ts';
 
@@ -70,7 +70,8 @@ class FakeNode {
   className = '';
   readonly attrs: Record<string, string> = {};
   readonly kids: Array<FakeNode | string> = [];
-  readonly style = { setProperty: () => undefined };
+  readonly styles: Record<string, string> = {};
+  readonly style = { setProperty: (k: string, v: string) => { this.styles[k] = v; } };
   constructor(readonly tag: string) {}
   setAttribute(k: string, v: string) { this.attrs[k] = v; }
   addEventListener() { /* no events in the test */ }
@@ -108,4 +109,50 @@ test('pages: a thin line with the page number at each section and each page brea
     g.document = saved.document;
     g.Node = saved.Node;
   }
+});
+
+test('tables: the fill, the lines and the widths of the file, vertical text, and old works as before', async () => {
+  const g = globalThis as Any;
+  const saved = { document: g.document, Node: g.Node };
+  g.Node = FakeNode;
+  g.document = { createElement: (tag: string) => new FakeNode(tag) };
+  try {
+    const { renderDoc } = await screen('render.js');
+    const all = (n: FakeNode, out: FakeNode[] = []): FakeNode[] => { out.push(n); for (const k of n.kids) if (typeof k !== 'string') all(k, out); return out; };
+    const nodes = all(renderDoc(load(withCellLooks(LOOKS)).model, () => null));
+    const td = (id: string) => nodes.find((n) => n.tag === 'td' && n.attrs['data-id'] === id)!;
+    // the dark cell: its fill, no left line, a dotted, a dashed and a double line, at least 1 pixel
+    assert.deepEqual(td('c0').styles, { 'border-left': 'none', 'border-right': '1px dotted #FF0000', 'border-top': '2px dashed #2D629C', 'border-bottom': '3px double #000000', '--fill': '#1F3864', padding: '2px 7px 2px 7px', height: '4px', 'vertical-align': 'middle' });
+    // the vertical cell: a gradation as one color, an unknown line kind drawn solid, its own margins, text from top to bottom
+    const v = td('c4');
+    assert.deepEqual(v.styles, { 'border-left': '2px solid #000000', 'border-right': 'none', 'border-top': 'none', 'border-bottom': 'none', '--fill': '#808080', padding: '4px 3px 5px 1px', 'vertical-align': 'bottom' });
+    assert.equal(v.className, 'vert');
+    assert.equal((v.kids[0] as FakeNode).className, 'vtext');
+    assert.equal(v.textContent, '칸 1-2칸 2-2');
+    // the table keeps the width of the file (567 pixels, no wider than the page) and each column its share
+    const tbl = nodes.find((n) => n.tag === 'table')!;
+    assert.deepEqual(tbl.styles, { width: 'min(567px, 100%)', 'table-layout': 'fixed' });
+    assert.deepEqual(nodes.filter((n) => n.tag === 'col').map((n) => n.styles.width), ['33.335%', '33.333%', '33.333%']);
+    // cells and the table stay pickable
+    assert.equal(nodes.filter((n) => n.attrs['data-kind'] === 'cell').length, 7);
+    assert.equal(nodes.filter((n) => n.attrs['data-kind'] === 'table').length, 1);
+    // a work loaded before: no border fills and no sizes, so the gray lines of style.css and widths by the browser
+    const old = JSON.parse(JSON.stringify(model));
+    delete old.items.d0.borderFills;
+    for (const it of Object.values(old.items) as Any[]) for (const k of ['bf', 'w', 'h', 'pad', 'va', 'vert']) delete it[k];
+    const before = all(renderDoc(old, () => null));
+    assert.ok(before.filter((n) => n.tag === 'td').every((n) => !Object.keys(n.styles).length && !n.className));
+    assert.deepEqual(before.find((n) => n.tag === 'table')!.styles, {});
+    assert.equal(before.filter((n) => n.tag === 'col').length, 0);
+  } finally {
+    g.document = saved.document;
+    g.Node = saved.Node;
+  }
+});
+
+test('column widths: from cells that span columns, and the rest of the table for columns no cell gives', async () => {
+  const { columnWidths } = await screen('render.js');
+  const items: Any = { a: { col: 0, colSpan: 2, w: 3000 }, b: { col: 0, colSpan: 1, w: 1000 }, c: { col: 2, colSpan: 1 } };
+  assert.deepEqual(columnWidths({ cols: 3, w: 9000, cells: ['a', 'b', 'c'] }, items), [1000, 2000, 6000]);
+  assert.deepEqual(columnWidths({ cols: 3, cells: ['c'] }, items), null);
 });

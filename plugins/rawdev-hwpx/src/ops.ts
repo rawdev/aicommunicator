@@ -2,7 +2,7 @@
 // records it must. The screen sends doc.load when the person picks a file and output.add when the person saves;
 // the AI sends the others.
 import type { CallContext, PlanOk, StateSnapshot } from '@aic/plugin-sdk';
-import { type CharFmt, FMT_KEYS, type Fmt, type Holder, type Item, type Model, type ParaItem, type Piece, piecesText } from './hwpx/model.ts';
+import { BORDER_SIDES, type CharFmt, FMT_KEYS, type Fmt, type Holder, type Item, type Model, type ParaItem, type Piece, piecesText } from './hwpx/model.ts';
 import { charPrsOf, modelOf, Tx, TYPES } from './records.ts';
 import { findAll, formatRange, replaceRange, setText } from './text.ts';
 import { bad, cut, got, idsInput, isObject, LIMIT, many, onlyKeys, q, Reject, some, textInput } from './values.ts';
@@ -282,6 +282,15 @@ function pieceOk(p: unknown): boolean {
   return Object.keys(p).every((k) => ['r', 'at', 'cp', 't', 'o', 'ids'].includes(k));
 }
 
+// what a table or a cell looks like (TableLook, CellLook, BorderFill in hwpx/model.ts); all of it is optional
+const HEX = /^#[0-9A-F]{6}$/;
+const pad = (v: unknown) => v === undefined || (Array.isArray(v) && v.length === 4 && v.every((x) => int(x)));
+const look = (it: Record<string, unknown>) => (it.bf === undefined || str(it.bf, 20)) && (it.w === undefined || int(it.w, 1)) && pad(it.pad);
+const cellLook = (it: Record<string, unknown>) => look(it) && (it.h === undefined || int(it.h, 1)) && (it.va === undefined || it.va === 'center' || it.va === 'bottom') && (it.vert === undefined || it.vert === true);
+const lineOk = (v: unknown) => Array.isArray(v) && v.length === 3 && str(v[0], 40) && /^[A-Z0-9_]+$/.test(v[0]) && typeof v[1] === 'number' && v[1] >= 0 && v[1] <= 20 && typeof v[2] === 'string' && HEX.test(v[2]);
+const fillOk = (v: unknown) => isObject(v) && Object.entries(v).every(([k, x]) => (k === 'fill' ? typeof x === 'string' && HEX.test(x) : BORDER_SIDES.includes(k as never) && lineOk(x)));
+const fills = (v: unknown) => v === undefined || (isObject(v) && Object.keys(v).length <= LIMIT.borderFills && Object.entries(v).every(([k, x]) => str(k, 20) && fillOk(x)));
+
 /** Checks the model the screen read from the file, item by item, and that every item hangs from the document once. */
 function checkModel(v: unknown): Model {
   const no = (why: string) => bad(`The document from the screen cannot be loaded: ${why}. Pick the file again on the screen`);
@@ -294,11 +303,11 @@ function checkModel(v: unknown): Model {
   for (const id of keys) {
     const it = items[id];
     if (!ID.test(id) || !isObject(it) || !TYPES.includes(it.type as Item['type']) || it.type === 'output') throw no(`the item ${id.slice(0, 40)} is not valid`);
-    const ok = it.type === 'doc' ? str(it.file, 40) && str(it.name, 500) && ids(it.sections) && isObject(it.charPrs) && isObject(it.paraPrs) && isObject(it.styles) && isObject(it.bins) && str(it.app, 300) && isObject(it.kept)
+    const ok = it.type === 'doc' ? str(it.file, 40) && str(it.name, 500) && ids(it.sections) && isObject(it.charPrs) && isObject(it.paraPrs) && isObject(it.styles) && isObject(it.bins) && str(it.app, 300) && isObject(it.kept) && fills(it.borderFills)
       : it.type === 'sec' ? src(it.src) && ids(it.paras)
         : it.type === 'para' ? str(it.in, 40) && src(it.src) && str(it.paraPr, 20) && str(it.style, 20) && Array.isArray(it.runs) && it.runs.every(pieceOk) && (it.pageBreak === undefined || typeof it.pageBreak === 'boolean')
-          : it.type === 'table' ? str(it.in, 40) && src(it.src) && int(it.rows, 1) && int(it.cols, 1) && ids(it.cells) && ids(it.boxes)
-            : it.type === 'cell' ? str(it.in, 40) && src(it.src) && int(it.row) && int(it.col) && int(it.rowSpan, 1) && int(it.colSpan, 1) && ids(it.paras)
+          : it.type === 'table' ? str(it.in, 40) && src(it.src) && int(it.rows, 1) && int(it.cols, 1) && ids(it.cells) && ids(it.boxes) && look(it)
+            : it.type === 'cell' ? str(it.in, 40) && src(it.src) && int(it.row) && int(it.col) && int(it.rowSpan, 1) && int(it.colSpan, 1) && ids(it.paras) && cellLook(it)
               : it.type === 'box' ? str(it.in, 40) && str(it.kind, 40) && src(it.src) && ids(it.paras)
                 : str(it.in, 40) && src(it.src) && str(it.bin, 200) && int(it.width) && int(it.height) && ids(it.boxes);
     if (!ok) throw no(`the ${it.type} ${id} is not valid`);

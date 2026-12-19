@@ -94,8 +94,36 @@ test('loading refuses a model that does not hang together, and a file that is no
   const pageBroken = JSON.parse(JSON.stringify(good));
   pageBroken.items.p2.pageBreak = 'yes';
   await no(w, 'doc.load', { model: pageBroken }, /the para p2 is not valid/);
+  // how tables look: optional, but of the right shape when it is there
+  const looks: Array<[string, (m: Any) => void, RegExp]> = [
+    ['a fill that is not a color', (m) => { m.items.d0.borderFills['3'].fill = 'navy'; }, /the doc d0 is not valid/],
+    ['a line with a width that is text', (m) => { m.items.d0.borderFills['3'].l = ['SOLID', '1 mm', '#000000']; }, /the doc d0 is not valid/],
+    ['an unknown side', (m) => { m.items.d0.borderFills['3'].diagonal = ['SOLID', 0.1, '#000000']; }, /the doc d0 is not valid/],
+    ['border fills that are a list', (m) => { m.items.d0.borderFills = []; }, /the doc d0 is not valid/],
+    ['a table width below one', (m) => { m.items.t0.w = 0; }, /the table t0 is not valid/],
+    ['margins of three numbers', (m) => { m.items.t0.pad = [1, 2, 3]; }, /the table t0 is not valid/],
+    ['a cell alignment that is not known', (m) => { m.items.c0.va = 'middle'; }, /the cell c0 is not valid/],
+    ['vertical text that is false', (m) => { m.items.c0.vert = false; }, /the cell c0 is not valid/],
+    ['a border fill id that is a number', (m) => { m.items.c0.bf = 3; }, /the cell c0 is not valid/],
+  ];
+  for (const [what, spoil, want] of looks) {
+    const bad = JSON.parse(JSON.stringify(readModel(pkg0, { file: f.id, name: 'x.hwpx' })));
+    spoil(bad);
+    const f2 = fail(await send(w, [{ op: 'doc.load', input: { model: bad } }]), 'INVALID_INPUT');
+    assert.match(f2.summary, want, what);
+  }
   await no(w, 'para.set', { para: 'pa1', text: 'x' }, /No HWPX file is loaded yet/, 'INVALID_STATE');
-  ok(await send(w, [{ op: 'doc.load', input: { model: good } }]));
+  // a model read before the screen drew tables (no border fills, no sizes) still loads
+  const old = JSON.parse(JSON.stringify(readModel(pkg0, { file: f.id, name: 'x.hwpx' })));
+  delete old.items.d0.borderFills;
+  for (const it of Object.values(old.items) as Any[]) for (const k of ['bf', 'w', 'h', 'pad', 'va', 'vert']) if (it.type === 'table' || it.type === 'cell') delete it[k];
+  ok(await send(w, [{ op: 'doc.load', input: { model: old } }]));
+  ok(await send(w, [{ op: 'doc.load', input: { model: good, replace: true } }]));
+  // and the new fields reach the screen as they were read
+  const loaded = (await read(w)).json as Any;
+  const cell = (Object.values(loaded.items) as Any[]).find((x) => x.type === 'cell' && x.row === 0 && x.col === 0)!;
+  assert.deepEqual([cell.bf, cell.w, cell.h, cell.va], ['3', 28347, 282, 'center']);
+  assert.deepEqual(Object.keys(loaded.items[loaded.doc].borderFills), ['3']);
   // another file replaces the first one
   ok(await send(w, [{ op: 'doc.load', input: { model: good, replace: true } }]));
   const { json } = await read(w);

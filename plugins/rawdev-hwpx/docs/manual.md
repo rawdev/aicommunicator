@@ -32,8 +32,10 @@ with or approved by Hancom Inc.
 
 You do not type into the document on this screen. Tell the AI what to change, and it changes it.
 
-The screen shows the document plainly so that you can read and pick. It does not lay out pages like Hangul: line
-breaks, spacing, fonts and table sizes can look different. Always open the saved file in Hangul to check it.
+The screen shows the document plainly so that you can read and pick. Tables keep the colors, lines and widths of
+the file, and a cell written from top to bottom is shown that way. It does not lay out pages like Hangul: line
+breaks, spacing, fonts and row heights can look different. Always open the saved file in Hangul to check it. A work
+opened before the screen drew table colors shows gray lines until you open the file again.
 
 ## Pages
 

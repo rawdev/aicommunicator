@@ -28,6 +28,7 @@ export const LIMIT = {
   readChars: 60_000,
   scopeChars: 200_000,
   outputs: 100,
+  borderFills: 10_000,
   name: 200,
 };
 
