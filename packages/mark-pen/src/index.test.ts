@@ -290,7 +290,7 @@ test('color names: 30 colors in 6 columns, each with its own name and Korean nam
   assert.deepEqual(swatches.filter((s) => s.attrs.get('aria-pressed') === 'true').map((s) => s.attrs.get('data-color')), ['#fff3bf'], 'the chosen color is marked');
 });
 
-test('button and small window: the button opens the window and turns the pen on, and shows that it is pressed', () => {
+test('button and small window: the button turns the pen on and opens the window, drawing folds the window, and the button shows that it is pressed', () => {
   const t = setup();
   const button = all(t.box, (e) => e.tag === 'button' && e.attrs.get('data-mark-pen') === 'button')[0];
   const panel = all(t.box, (e) => e.attrs.get('data-mark-pen') === 'panel')[0];
@@ -305,8 +305,14 @@ test('button and small window: the button opens the window and turns the pen on,
   range.fire('input', { target: { value: '99' } });
   assert.equal(t.pen.prefs().width, 24, 'kept inside 1 to 24');
   assert.ok(byAria(t.box, 'Clear marks') === undefined && all(t.box, (e) => e.textContent === 'Clear marks' && e.attrs.has('disabled')).length === 1, '[Clear marks] is off without marks');
+  // drawing folds the window away so it does not cover the picture; the button opens it again, and then turns the pen off
+  t.click(5, 5);
+  assert.deepEqual([t.pen.isOn(), panel.hidden, button.attrs.get('aria-expanded')], [true, true, 'false']);
   button.fire('click', {});
-  assert.equal(t.pen.isOn(), false);
+  assert.deepEqual([t.pen.isOn(), panel.hidden, button.attrs.get('aria-pressed')], [true, false, 'true']);
+  button.fire('click', {});
+  assert.deepEqual([t.pen.isOn(), panel.hidden, button.attrs.get('aria-pressed')], [false, true, 'false']);
+  assert.equal(t.pen.count(), 1, 'turning the pen off keeps the marks');
   assert.equal(t.pen.button(), t.pen.button(), 'the same element every time');
   t.pen.destroy();
   assert.equal(t.layer.removed, true);

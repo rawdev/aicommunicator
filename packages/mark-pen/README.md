@@ -17,7 +17,9 @@ Used by: `aic.png` (`packages/plugin-png`) and `aic.svg` (`packages/plugin-svg`)
 ## What the person does
 
 - A pen button on the plugin's top bar. Pressing it turns the pen on, opens a small window and shows the button pressed.
-  While the pen is on, the plugin's own selecting and moving stop. Esc or the button turns it off; the marks stay.
+  The window folds away when drawing starts, so it never covers the place being marked; the button opens it again, and
+  a press while the window is open turns the pen off. Esc turns it off too. While the pen is on, the plugin's own
+  selecting and moving stop. The marks stay when the pen is off.
 - The small window: 30 colors (6 columns, 5 rows: black, white and grays, red, orange, yellow, green, teal, blue,
   purple, pink, brown and light pastels), a width slider with a preview line, the drawing mode, and [Clear marks].
 - **Pen**: hold the button and drag. **Lines**: click point by point. Double-click or Enter ends the line, Esc drops
