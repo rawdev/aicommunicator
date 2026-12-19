@@ -15,18 +15,31 @@ an unchanged round trip must stay byte-identical.
      instead. The AI gets the same as an operation.
    - Check a pushed file in Hancom Office Web.
 
-## Next, in an order the person picks
+## Next: the AI edits the HWPX source freely (decided, built later)
 
-2. **Tables for the AI.**
-   - Add and remove rows, copying the look of a row the AI names (widths, lines, fills, char shapes).
-   - Insert a new table whose look follows an existing table (`like`), or thin black lines when there is none.
-   - Later, only if needed: merging and splitting cells.
-3. **Picture layout for the AI.**
-   - Read each picture's placement: treat as a character, text wrap, horizontal and vertical position, offsets
-     and size. Draw it on the screen.
-   - `pic.set` changes only those attributes for a picked picture.
-4. **Inserting a new picture.** A PNG or JPG from the work goes into a paragraph. This adds the image to BinData
-   and registers it in content.hpf and the manifest.
+The goal is that the AI can make any edit Hangul supports, not only the ones the plugin has an operation for.
+Adding one operation per feature (rows, tables, pictures, merges, shapes) never ends and keeps the AI inside that
+list. So the plugin gets one general way to edit:
+
+1. **Read the source.** For a picked paragraph, table or picture, the AI reads its HWPX XML, with the char shapes,
+   paragraph shapes and border fills it refers to.
+2. **Replace the source.** The AI sends new XML for that item as a whole. This covers adding and removing rows,
+   merging cells, new tables, picture placement and anything else Hangul writes.
+3. **Add shapes to the header.** When the AI needs a char shape, paragraph shape or border fill the document does
+   not have, it adds one to header.xml.
+4. **The plugin checks and shows.** It checks that the XML is well-formed, that every referenced id exists, and
+   that a table's cell addresses and spans add up. A wrong edit is refused with the reason, so the AI can fix it and
+   send it again. A good edit is redrawn on the screen. This is where broken files are stopped.
+
+The short operations stay for the common, simple edits (text, formats, page breaks): they are quicker and less
+error-prone. Everything else goes through the source edit. Suggested strength: Opus implementer high, since the
+checks matter most.
+
+After that, only these need their own work:
+
+- **Inserting a new picture**: a PNG or JPG from the work is stored in BinData and registered in content.hpf and the
+  manifest; the AI then places it with a source edit.
+- **Drawing what the AI can now write** (see the next section), so the person sees the result.
 
 ## Not shown yet (later)
 
