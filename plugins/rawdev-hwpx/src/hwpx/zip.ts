@@ -108,16 +108,17 @@ export function entryData(zip: Zip, e: ZipEntry): Uint8Array {
 export const entryText = (zip: Zip, e: ZipEntry): string => new TextDecoder('utf-8', { fatal: true }).decode(entryData(zip, e));
 
 /**
- * Writes a new ZIP file. Entries not in changed are copied as they are, in the order of the original file. An
- * entry in changed gets new data: stored when the original was stored, compressed otherwise. Its time, name,
- * attributes and comment stay.
+ * Writes a new ZIP file. Entries not in changed are copied as they are, in the order of the original file, except
+ * that mimetype always comes first. An entry in changed gets new data: stored when the original was stored or it
+ * is mimetype, compressed otherwise. Its time, name, attributes and comment stay.
  */
 export function writeZip(zip: Zip, changed: Map<string, Uint8Array>): Uint8Array {
   const parts: Uint8Array[] = [];
   let pos = 0;
   const offsets = new Map<ZipEntry, number>();
   const centrals = new Map<ZipEntry, Uint8Array>();
-  for (const e of [...zip.entries].sort((a, b) => a.localStart - b.localStart)) {
+  const order = [...zip.entries].sort((a, b) => (a.name === 'mimetype' ? -1 : b.name === 'mimetype' ? 1 : a.localStart - b.localStart));
+  for (const e of order) {
     offsets.set(e, pos);
     const data = changed.get(e.name);
     if (!data) {
@@ -129,7 +130,7 @@ export function writeZip(zip: Zip, changed: Map<string, Uint8Array>): Uint8Array
       centrals.set(e, c);
       continue;
     }
-    const method = e.method === 0 ? 0 : 8;
+    const method = e.method === 0 || e.name === 'mimetype' ? 0 : 8;
     const body = method === 0 ? data : deflateSync(data, { level: 6 });
     const crc = crc32(data);
     const nameBytes = encoder.encode(e.name);

@@ -222,6 +222,20 @@ test('a format change adds a new charPr to header.xml, copied from the one it st
   assert.match(added, /height="1400" textColor="#0000FF"/);
 });
 
+test('a misplaced or compressed mimetype is written again first and stored; nothing else changes', () => {
+  const all = entries(fixtureBytes());
+  const files = Object.fromEntries([...all].filter(([k]) => k !== 'mimetype'));
+  for (const bad of [zipSync({ ...files, mimetype: [all.get('mimetype')!, { level: 0 }] }), zipSync({ mimetype: [all.get('mimetype')!, { level: 9 }], ...files })]) {
+    const pkg = openPackage(bad);
+    const out = writeHwpx(pkg, readModel(pkg, { file: 'f', name: 'n' }));
+    assert.deepEqual(out.report.changed, ['mimetype']);
+    assert.deepEqual(validateHwpx(out.bytes).problems, []);
+    const a = entries(bad);
+    const b = entries(out.bytes);
+    for (const [k, v] of a) assert.deepEqual(b.get(k), v, k);
+  }
+});
+
 test('a document that the checker finds fault with keeps those faults, and newProblems tells new faults from old ones', () => {
   const { bytes } = load();
   const zip = readZip(bytes);

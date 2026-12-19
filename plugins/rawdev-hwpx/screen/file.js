@@ -6,6 +6,9 @@ import { writeHwpx } from '../src/hwpx/write.ts';
 import { busy, toast } from './dom.js';
 import { call } from './host.js';
 
+/** The most the screen sends when it opens a file, in UTF-8 bytes. The core takes a request of at most 8 MB; the logic checks the same number (LIMIT.modelBytes). */
+export const MODEL_BYTES = 7_000_000;
+
 export const HWP_HELP = 'This is an HWP file, the older format of Hangul. This screen reads HWPX only. Open the file in Hangul and save it as HWPX, then pick the HWPX file here. Or ask the AI to convert it to HWPX with a tool on your computer, and pick the converted file.';
 
 export function fromDataUrl(url) {
@@ -44,6 +47,8 @@ export async function openFile(app) {
     if (sniff(bytes) === 'hwp') { app.help(HWP_HELP); return; }
     const pkg = openPackage(bytes);
     const model = readModel(pkg, { file: picked.file.id, name: picked.file.fileName || 'document.hwpx' });
+    const size = new TextEncoder().encode(JSON.stringify(model)).length;
+    if (size > MODEL_BYTES) { toast(`This document is too large for one screen: what the screen read from it is ${(size / 1e6).toFixed(1)} MB, and a screen takes ${MODEL_BYTES / 1e6} MB. Split it in Hangul and open a part.`, true); return; }
     const res = await call('applyOperation', { base: app.base, steps: [{ op: 'doc.load', input: { model, replace: Boolean(app.model?.doc) } }] });
     if (!res?.ok) { toast(res?.summary ?? res?.error ?? 'Could not load the document', true); return; }
     app.keepOriginal(picked.file.id, pkg, bytes);

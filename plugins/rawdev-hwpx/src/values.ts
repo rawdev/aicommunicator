@@ -12,13 +12,16 @@ export class Reject extends Error {
 export const bad = (message: string) => new Reject('INVALID_INPUT', message);
 
 /**
- * Limits. The logic runs in a runner that stops a call after 10 seconds, and every call gets all records, so a
- * work cannot hold a document of any size. readChars is how much text one read_concept gives without a scope.
+ * Limits. The logic runs in a runner that stops a call after 10 seconds and gives back at most 8 MB, every call
+ * gets all records, and the core takes a request of at most 8 MB, so a work cannot hold a document of any size.
+ * modelBytes is the size of what the screen sends when it opens a file (doc.load), in UTF-8. readChars is how
+ * much text one read_concept gives without a scope.
  */
 export const LIMIT = {
-  paragraphs: 30_000,
+  paragraphs: 20_000,
   records: 60_000,
-  text: 3_000_000,
+  text: 2_000_000,
+  modelBytes: 7_000_000,
   paraText: 20_000,
   lines: 200,
   replaced: 5_000,

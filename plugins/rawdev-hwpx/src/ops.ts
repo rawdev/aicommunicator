@@ -268,6 +268,8 @@ function checkModel(v: unknown): Model {
   if (!isObject(v) || !isObject(v.items) || typeof v.doc !== 'string') throw no('it has no items');
   const items = v.items as Record<string, unknown>;
   const keys = Object.keys(items);
+  const size = JSON.stringify(v).length;
+  if (size > LIMIT.modelBytes) throw new Reject('RESOURCE_LIMIT', `This document is too large for one screen: what the screen read from it has ${many(size, 'character')}, and a screen takes ${many(LIMIT.modelBytes, 'character')}. Split the document in Hangul and load a part`);
   if (keys.length > LIMIT.records) throw new Reject('RESOURCE_LIMIT', `This document has ${many(keys.length, 'part')} (paragraphs, tables, cells and more); a work takes at most ${LIMIT.records}. Split the document in Hangul and load a part`);
   for (const id of keys) {
     const it = items[id];

@@ -135,9 +135,10 @@ when you save the file in Hangul.
 
 | What | Limit |
 | --- | --- |
-| Paragraphs in a document, including tables and notes | 30,000 |
+| Paragraphs in a document, including tables and notes | 20,000 |
 | Parts of a document (paragraphs, tables, cells and others) | 60,000 |
-| Characters of text in a document | 3,000,000 |
+| Characters of text in a document | 2,000,000 |
+| What the screen reads from a file and sends when you open it | 7,000,000 bytes |
 | Characters in one paragraph | 20,000 |
 | Paragraphs added at once | 200 |
 | Places one text.replace changes | 5,000 |

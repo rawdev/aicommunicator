@@ -235,7 +235,10 @@ export function writeHwpx(pkg: Pkg, model: Model, options: WriteOptions = {}): {
     changed.set(preview, encoder.encode(previewText(model)));
     changedParts.push(preview);
   }
-  if (changed.has('mimetype')) changed.set('mimetype', encoder.encode(MIMETYPE));
+  // a mimetype that is not first, compressed or has an extra field is written again, first and stored
+  const mime = pkg.entries.get('mimetype');
+  const first = [...pkg.zip.entries].sort((a, b) => a.localStart - b.localStart)[0];
+  if (mime && (mime !== first || mime.method !== 0 || mime.dataStart !== mime.localStart + 38)) { changed.set('mimetype', encoder.encode(MIMETYPE)); changedParts.push('mimetype'); }
   return { bytes: writeZip(pkg.zip, changed), report: { changed: changedParts, paragraphs, charPrs: newChars.size } };
 }
 

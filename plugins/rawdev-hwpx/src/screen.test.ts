@@ -31,6 +31,12 @@ test('page: nothing from outside, the credits are there, one script that parses,
 /** The model as the screen gets it from read_concept, with the reader's ids. */
 const { model } = load();
 
+test('the screen and the logic have the same size limit for opening a file', async () => {
+  const file = fs.readFileSync(path.join(pluginDir, 'screen/file.js'), 'utf8');
+  const { LIMIT } = await import('./values.ts');
+  assert.equal(Number(/export const MODEL_BYTES = ([\d_]+);/.exec(file)?.[1].replaceAll('_', '')), LIMIT.modelBytes);
+});
+
 test('picks: one, Ctrl to add and take away, Shift for a run of paragraphs or a block of cells', () => {
   let p = choose(model, emptyPick(), { kind: 'para', id: 'p1' }, 'one');
   p = choose(model, p, { kind: 'para', id: 'p3' }, 'span');
