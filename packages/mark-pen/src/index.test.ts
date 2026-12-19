@@ -178,6 +178,34 @@ test('lines: clicks add points, Enter or a double-click ends, a click on the fir
   t.key('Backspace');
   t.key('Enter');
   assert.deepEqual(t.pen.marks()[4].points, [[0, 300], [10, 300]]);
+  // Space ends the line too
+  t.click(0, 400);
+  t.click(40, 400);
+  assert.equal(t.key(' '), true);
+  assert.deepEqual(t.pen.marks()[5].points, [[0, 400], [40, 400]]);
+  // a second click on the last point ends it, without a dblclick event
+  t.click(0, 500);
+  t.click(40, 500);
+  t.click(40, 500);
+  assert.deepEqual(t.pen.marks()[6].points, [[0, 500], [40, 500]]);
+  // Space with no line being drawn is not the pen's
+  assert.equal(t.key(' '), false);
+});
+
+test('hint: a line at the bottom says how the chosen way of drawing works while the pen is on', () => {
+  const t = setup();
+  const hint = all(t.host, (e) => e.attrs.get('data-mark-pen') === 'hint')[0];
+  assert.ok(hint, 'the hint element exists');
+  assert.equal(hint.hidden, true);
+  t.pen.setOn(true);
+  assert.equal(hint.hidden, false);
+  assert.match(hint.textContent, /^Pen:/);
+  t.press('Lines');
+  assert.match(hint.textContent, /^Lines:/);
+  t.click(0, 0);
+  assert.match(hint.textContent, /Space or Enter ends the line/);
+  t.pen.setOn(false);
+  assert.equal(hint.hidden, true);
 });
 
 test('Esc: drops only the line being drawn and keeps the marks; Esc with nothing being drawn turns the pen off', () => {
