@@ -289,7 +289,7 @@ await step('간단한 화면: 위쪽 줄은 아이콘 한 줄이고, 오른쪽 �
   await clickButton('Tool help');
   w = await look();
   assert.equal(w.note.hidden, false);
-  assert.match(w.noteText, /^Select: Click a part to select its outermost group first[\s\S]*Selecting alone does not tell AI\. Send it from that box\.$/);
+  assert.match(w.noteText, /^Select: Click a part to select its outermost group first[\s\S]*Selecting alone does not tell AI\. Send it from that box\.[\s\S]*mark pen[\s\S]*not part of the picture\.$/);
   await tool('Point');
   assert.match((await look()).noteText, /^Point: Click a spot/);
   await tool('Select');
