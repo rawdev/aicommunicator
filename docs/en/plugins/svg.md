@@ -141,11 +141,13 @@ It uses concept screen selection ([032 section 30](../history/032_common_protoco
 | `parts` | Clicks more parts while holding Shift (Ctrl and Command work the same) | The ids of the parts picked together, in the order picked. A group and the parts inside it are not held together. Up to 200 at a time |
 | `area` | Drags over an empty spot or across several parts | The area, the ids of the parts it overlaps, and the smallest piece that covers that area |
 | `point` | Clicks one spot with the point tool | The point, the topmost part there, and the deepest piece that holds that point |
+| `marks` | Draws marks with the mark pen and sends them with nothing selected | The marks only (2026-12-19) |
 
 - When the AI reads with `read_selection`, the logic's `describeSelection` returns as text the current values of the parts pointed to, the parts that an area overlaps, the covering piece and the overlapping nodes. For an area selection it says to ask the person which of the overlapped parts is meant, and for parts picked together it says they are all targets because the person pointed at them one by one. Removed parts are reported as removed.
 - The core passes the same state as the person's screen (other participants' changes not yet in the common state, laid over the AI's state), so what the person just moved or made is in the description too.
 - **Picked only.** When the core declares `capabilities().conceptPick`, the screen calls `setPick({ base, payload, records })` every time the pick changes, and `setPick(null)` when it is cleared. The AI reads it in `read_selection` as "not sent". Picking alone does not wake the AI. People click very often to look around or to move things themselves, and each wake makes the AI read the whole conversation again (rawdev 2026-11-18). Only [Send to AI] wakes the AI.
 - The send field always sends `role` as `change`. The menu for choosing whether it is a place to change or a place to refer to was removed, and people make that clear in words (0.1.6). The field was kept because hosts before core 0.3.0 reject selections without `role`.
+- **Marks** (2026-12-19). Every kind can carry `marks`, the marks the person drew with the mark pen (`packages/mark-pen`): `{ n, color, colorName, width, kind: 'pen' | 'polyline', closed, points, bbox, over?: { parts, nodes } }` in picture units. A mark is the person's explanation, not part of the picture: no operation makes it and no output draws it. `describeSelection` writes the marks after the selection (`src/marks.ts`) and tells the AI to act with the existing operations on the parts under them. The ids in `over` go into `records` and `targets`, and `export_data` takes those records for a marks selection.
 - The logic computes areas, so sending measurements again (`reportMeasurement`) is not used. `prepareGeneration` is not used (`UNSUPPORTED_CAPABILITY`), and `interpretSelection` returns empty candidates.
 
 ## 7. AI guidance
@@ -242,7 +244,9 @@ The registry site cannot change the bundle of a version once uploaded, so the ve
 | `src/svg.ts` | making SVG text |
 | `src/samples.ts` | the two built-in samples |
 | `packages/image-quad` | piece ids, areas, parents and children, the letter map and letter assignment. Also used by PNG picture and Animation |
-| `build.mjs` | bundles `src/logic.ts` and `image-quad` into one `dist/logic.js` |
+| `src/marks.ts` | checks the marks of a selection and writes them for the AI |
+| `packages/mark-pen` | the mark pen, a shared screen module. Also used by PNG picture |
+| `build.mjs` | bundles `src/logic.ts` and `image-quad` into one `dist/logic.js`, and copies `packages/mark-pen/src/mark-pen.js` into `ui/index.html` |
 | `ui/index.html` | screen |
 | `docs/manual.md`, `samples/` | detailed manual and examples |
 

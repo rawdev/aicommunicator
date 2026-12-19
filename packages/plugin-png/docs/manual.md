@@ -66,6 +66,7 @@ From left to right, it has these.
 
 - **Six tools**: [Select piece], [Rectangle], [Ellipse], [Freehand], [Similar colors], [Move view]. The chosen tool is filled with color.
 - **Zoom**: The zoom level shows between [Zoom out] and [Zoom in], and [Fit to screen] next to them fits the whole canvas into the picture area.
+- **[Mark pen]**: Right after the tools. Draws marks over the picture to show the AI what you mean (see "Marks: drawing to show the AI" below). It is only there on a screen that can send to the AI.
 - **Canvas size**: Always visible, like "64×64". Hover over it to see the numbers of pieces, regions and image files.
 
 On the right are these.
@@ -104,7 +105,7 @@ It starts hidden, and you open it with [Pieces and info]. From top to bottom, it
 
 **Keyboard**
 
-In the picture area, Esc deselects, `+` and `-` zoom in and out, and `0` fits the canvas to the screen. Drag while holding Space to move the view.
+In the picture area, Esc deselects, `+` and `-` zoom in and out, and `0` fits the canvas to the screen. Drag while holding Space to move the view. While the mark pen is on, Esc first drops the line being drawn and then turns the pen off, and Enter ends a line of clicks.
 
 ## Selecting
 
@@ -177,6 +178,20 @@ If the host cannot receive selections that you have not sent, the panel shows "N
 
 **An area selected by pixels, such as with similar colors, must be sent so the AI can edit that exact shape.** An area selected with a single rectangle, ellipse or freehand shape goes to the AI as numbers, so the AI can copy it into an operation. An area selected with similar colors, or by adding and subtracting several times, is a pixel shape and cannot be turned into numbers. If you only select it, the AI knows only the bounding box, the number of pixels, the main colors and the visible pieces, and it can only edit roughly by the bounding box. When you press [Send to AI], the screen first saves that shape as an **automatic region** and sends its region id. The AI uses that region id to lift or erase that exact shape. Automatic regions appear in the right panel as "Sent area", and only five are kept. When you send a sixth, the oldest one is deleted. For an area you will use for a long time, ask the AI to give it a name. Once it has a name, it is no longer an automatic region.
 
+### Marks: drawing to show the AI
+
+Sometimes it is faster to draw than to explain, for example "remove this part" with a circle around it, or "make the edge follow this line". The **mark pen** is for that. A mark is your explanation to the AI. **It is not part of the picture**: it is never an operation, it is not in the work or its history, and it is not in the saved PNG or in what the AI gets with `read_image`.
+
+1. Press [Mark pen] on the top bar. The button shows pressed, and a small window opens with 30 colors, a width slider with a preview line, [Pen], [Lines] and [Clear marks]. While the pen is on, selecting and moving pieces stop, and the message panel waits.
+2. **[Pen]**: hold the button and drag. **[Lines]**: click point by point. Double-click or Enter ends the line, Esc drops the line you are drawing, a click on the first point closes the shape, and Shift keeps the next point at 45 degree steps. Backspace takes back the last point.
+3. Each mark gets a number, so you can say "mark 1" or "the red line". The small window folds away when you start drawing, so it does not cover the picture; press [Mark pen] to open it again.
+4. Press Esc (or [Mark pen] while its window is open) to stop drawing. The marks stay on the picture.
+5. The message panel now names the marks, for example "2 marks: 1 red, 2 blue". Write what you want and press [Send to AI]. If you also selected something, the marks go with that selection. If you selected nothing, the marks go alone.
+
+The marks stay until you press [Clear marks] in the small window or [×] in the message panel (when nothing is selected). They stay in place when you zoom or move the view, because they are kept in canvas pixels. They are cleared when the canvas changes size (crop) or a new picture starts. The color, width and mode you chose come back the next time you open this screen in the same browser.
+
+What the AI gets for each mark: its number, color (as `#rrggbb` and a plain name such as "red"), whether it is a freehand line or straight lines and whether it is closed, its width, its points and bounding rectangle in canvas pixels, and the pieces seen under it and the regions it touches. The AI acts with the operations it already has, for example a `where` made from the bounding rectangle or from the points of a closed mark. Up to 20 marks, 200 points in one mark and 1,500 points in all marks; past that the screen tells you and does not add the mark.
+
 ### The order in which the AI works
 
 1. **It looks at the picture with `read_image`.** The AI cannot read pixels as text, so this is its main way to know the picture. It gets the picture at 16 to 1024 pixels on the longest side, or 512 if it leaves the size out. A picture costs the AI input in proportion to its size, so when it first opens the work it gets the whole picture once at 512. For details, it gets only one section or one piece up close instead of the whole picture larger (see the "Sections" chapter below).
@@ -198,6 +213,7 @@ The AI asks you first in these cases.
 - "Lift the selected area and move it 20 pixels to the right."
 - "Make just this piece a little brighter."
 - "Change only the colors of the sent area toward blue." (after you select with [Similar colors] and send)
+- "Erase what is inside mark 1." (after you circle it with the mark pen and send)
 - "Erase the background to transparency. I will select the background with similar colors and send it."
 - "Keep only the apple in the middle and crop away the edges."
 - "Name this place 'left eye'."
@@ -350,7 +366,7 @@ The input structure and examples of operations are also in `describe_document`. 
 
 ## Not in the first version
 
-- Brush drawing, adding text, effects such as blur, and filling in the empty area left by lifting.
+- Brush drawing into the picture, adding text, effects such as blur, and filling in the empty area left by lifting. (The mark pen draws marks for the AI only, never into the picture.)
 - Selecting by color by the AI. You select by color on the screen.
 - Merging pieces and swapping an image file.
 - Dragging handles to scale and rotate a piece. For now, you use the number boxes in the right panel.
