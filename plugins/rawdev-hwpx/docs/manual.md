@@ -1,0 +1,189 @@
+# HWPX document
+
+Edit an HWPX document together with the AI. HWPX is the file format of the Hangul word processor. You pick the
+file on the screen, the AI reads its text and changes it, and Save gives you a new HWPX file. Everything the AI
+did not change stays as it was in the original file.
+
+This is a personal plugin by rawdev. It is not one of the official AIC plugins, and it is not made by, connected
+with or approved by Hancom Inc.
+
+## Before you start
+
+- **HWPX only.** The plugin reads `.hwpx` files. An `.hwp` file (the older binary format) does not open. Open it
+  in Hangul, choose Save As and the HWPX format, and pick the new file. You can also ask the AI to convert it with
+  a tool on your computer and then pick the converted file.
+- **Files with a password** do not open. Remove the password in Hangul first.
+- The original file is added to the work when you pick it. The new files you save are added too.
+
+## On the screen
+
+| You do | What happens |
+| --- | --- |
+| Press **Open** and pick an HWPX file | The screen reads the file and shows its paragraphs, tables, pictures and notes. Opening another file takes the place of the first one; Undo brings the first one back |
+| Click a paragraph | It is picked. Ctrl (Cmd on a Mac) and click adds or takes away, Shift and click picks every paragraph between |
+| Click a table cell | The cell is picked. Shift and click picks a block of cells. Alt and click picks the paragraph inside the cell |
+| Click the small **Table** label above a table | The whole table is picked |
+| Click a picture | The picture is picked |
+| Select some text with the mouse | That piece of text is picked, so you can say "make this bold" |
+| Type in the box at the top and press Enter or **Send** | The AI gets what you picked and your words |
+| Press **Save** | A new file named "... (edited).hwpx" is checked, added to the work and saved in the work folder |
+| Esc | Clears the pick |
+| Ctrl+Z, Ctrl+Shift+Z | Undo and redo |
+
+You do not type into the document on this screen. Tell the AI what to change, and it changes it.
+
+The screen shows the document plainly so that you can read and pick. It does not lay out pages like Hangul: page
+breaks, line breaks, spacing, fonts and table sizes can look different. Always open the saved file in Hangul to
+check it.
+
+## What the AI can change
+
+| The AI does | Operation |
+| --- | --- |
+| Give a paragraph new text | `para.set` |
+| Add paragraphs after or before one | `para.insert` |
+| Remove paragraphs | `para.remove` |
+| Set the text of a table cell | `cell.set` |
+| Make text bold, italic or underlined, or change its size or color | `text.format` |
+| Replace a text everywhere, or in a part | `text.replace` |
+
+The screen uses `doc.load` when you open a file, and `output.add` and `output.remove` for the list of saved
+files.
+
+How a change is written:
+
+- **Only the part that differs is new.** When the AI gives a paragraph new text, the plugin finds the part that
+  differs from the old text and replaces only that. The rest keeps its character formats, and fields, notes,
+  pictures and other objects in the paragraph stay where they are.
+- **A format change adds a format.** Bold, italic, underline, size and color become a new character format in the
+  file, copied from the one the text had, so the font and the spacing stay.
+- **A new paragraph copies the paragraph next to it**: its paragraph format, its style and the format of its text.
+  The AI can name another paragraph to copy with `like`.
+- **Changed paragraphs lose their line layout.** Hangul keeps where each line of a paragraph starts. A paragraph
+  the plugin wrote again does not have this, so Hangul lays it out again when it opens the file. Paragraphs that
+  did not change keep theirs.
+
+### Examples
+
+Change the text of a paragraph. `⟦br⟧` or `\n` is a line break inside the paragraph.
+
+```json
+[{ "op": "para.set", "input": { "para": "pa3", "text": "The meeting moves to Friday, 3 p.m." } }]
+```
+
+Make one word bold and red, and a whole table smaller.
+
+```json
+[{ "op": "text.format", "input": { "para": "pa3", "match": "Friday", "bold": true, "color": "#C00000" } },
+ { "op": "text.format", "input": { "table": "tb1", "size": 9 } }]
+```
+
+Set the text of a cell, with two paragraphs.
+
+```json
+[{ "op": "cell.set", "input": { "cell": "ce5", "text": ["1,250", "(estimate)"] } }]
+```
+
+Replace a year everywhere.
+
+```json
+[{ "op": "text.replace", "input": { "find": "2025", "with": "2026" } }]
+```
+
+Add two paragraphs after one, and remove another.
+
+```json
+[{ "op": "para.insert", "input": { "after": "pa3", "text": ["First added paragraph", "Second added paragraph"] } },
+ { "op": "para.remove", "input": { "para": "pa4" } }]
+```
+
+## How the AI reads the document
+
+`read_concept` lists the paragraphs section by section, each with its id such as `(pa12)`, and tables cell by
+cell (`ce5 row 2, column 3`). Marks in ⟦ ⟧ are not part of the text:
+
+- `⟦c8⟧` switches the following text to character format 8 of the file. The Formats line says what each format
+  is. The most common format is not marked.
+- `⟦br⟧` is a line break and `⟦tab⟧` a tab.
+- `⟦table tb1, 3 by 3⟧`, `⟦picture im1, ...⟧`, `⟦footnote bx1⟧`, `⟦field start⟧` and the like are objects.
+
+A long document stops after about 60,000 characters. The AI reads the rest with a scope: a section (`sec2`), a
+table (`tb3`), a cell, a note, a paragraph, or a range of paragraphs such as `pa40..pa90`. There is no picture of
+the pages for the AI (`read_image` is not available).
+
+## What stays as it is
+
+The plugin shows and changes the text of paragraphs in the body, in table cells, in headers and footers, in
+footnotes and endnotes, in text boxes and in captions. It does not change, and keeps exactly as they were:
+
+- table structure: rows, columns, merged cells, borders, cell sizes;
+- pictures, shapes, text art, equations, charts, embedded objects and video;
+- page settings, columns, headers and footers as settings, page numbers;
+- paragraph formats (alignment, indents, spacing, numbering, bullets) and styles;
+- fields and form controls (click-here fields, check boxes and others): the text inside a field can change,
+  the field itself stays;
+- memos, track changes, bookmarks and hyperlinks.
+
+When the AI changes a paragraph that has highlighting (markpen) or track change marks inside its text, those
+marks are not kept in that paragraph. Other paragraphs keep them.
+
+`Preview/PrvText.txt`, the text that file browsers show, is written again when the text changed, so removed text
+does not stay there. `Preview/PrvImage.png`, the small picture of the first page, is not; Hangul makes a new one
+when you save the file in Hangul.
+
+## Limits
+
+| What | Limit |
+| --- | --- |
+| Paragraphs in a document, including tables and notes | 30,000 |
+| Parts of a document (paragraphs, tables, cells and others) | 60,000 |
+| Characters of text in a document | 3,000,000 |
+| Characters in one paragraph | 20,000 |
+| Paragraphs added at once | 200 |
+| Places one text.replace changes | 5,000 |
+| Characters one read_concept gives without a scope | 60,000 |
+
+Files over 10MB are kept in the work folder by AIC. ZIP64 files and files protected with a password are not read.
+
+## Where people get stuck
+
+- **The screen says it is an HWP file.** Save it as HWPX in Hangul, as described above.
+- **The layout looks different.** The screen is not a page view. Check the saved file in Hangul.
+- **Save is grey.** The screen is still reading the original file, or it cannot read it (the name line at the top
+  says why), or this AIC is too old to take files from a screen.
+- **The new file did not pass the check.** The screen checks every file before it saves it: the ZIP and its first
+  entry, the XML, the references to formats and pictures, and the tables. It does not save a file that has a
+  problem the original did not have. Tell the AI what the message says.
+
+## License and trademarks
+
+The plugin is under the MIT License. "Hangul", "Hancom", "HWP" and "HWPX" are trademarks of Hancom Inc. This plugin
+is an independent work. It is not made by, connected with, sponsored by or approved by Hancom Inc. It reads and
+writes the HWPX format following the public OWPML standard (KS X 6101).
+
+The screen contains fflate 0.8.4 (https://github.com/101arrowz/fflate), which reads and writes the ZIP
+compression. Its license:
+
+```text
+MIT License
+
+Copyright (c) 2026 Arjun Barrett
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

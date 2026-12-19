@@ -116,7 +116,8 @@ export function parseXml(text: string): XDoc {
     const lt = text.indexOf('<', i);
     if (lt < 0) { addText(i, n); break; }
     addText(i, lt);
-    if (text.startsWith('<!--', lt)) {
+    // a comment. Written letter by letter: the screen puts this code inside a script, where the four letters together would start an HTML comment
+    if (text[lt + 1] === '!' && text[lt + 2] === '-' && text[lt + 3] === '-') {
       const e = text.indexOf('-->', lt + 4);
       if (e < 0) fail('A comment is not closed', lt);
       i = e + 3;
