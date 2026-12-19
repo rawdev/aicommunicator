@@ -4,6 +4,7 @@
 // (tests/fixtures/file-fixture.ts)다. 큰 파일의 기준은 낮춰(64KB) 보고, 큰 결과물은 그 시험 동안만 기준을 더 낮춘다(withLarge).
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { TOOL_GUIDE } from '../../packages/core/src/mcp/tool-guide.ts';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -570,8 +571,10 @@ test('폴더에 저장(AI, 15절 4번): save_output 의 to_folder 는 DB 에 저
   // 도구 설명과 안내문
   const tools = (await ai.listTools()).tools;
   const desc = tools.find((t) => t.name === 'save_output')!;
-  assert.match(desc.description ?? '', /Give to_folder: true only when the person wants the file in the work folder/);
-  assert.match(JSON.stringify(desc.inputSchema), /true only when the person wants the file in the work folder/);
+  // 도구 설명은 짧고 온전한 규칙은 read_tool_guide 의 도구 절에 있다(rawdev 2026-12-19)
+  assert.match(desc.description ?? '', /to_folder only when they want it in the work folder/);
+  assert.match(JSON.stringify(desc.inputSchema), /Only when the person wants it in the work folder/);
+  assert.match(TOOL_GUIDE.save_output, /Give to_folder: true only when the person wants the file in the work folder/);
   // 설명이 같은 말을 하므로 안내문에서 뺐다(draft_guide_split.md 2.3절 Work folder 5번)
   assert.ok(!GUIDE.includes('to_folder'), GUIDE);
 });

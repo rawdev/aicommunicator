@@ -3,6 +3,7 @@
 // instance 인 공통 revision 하나다. AI 의 화면 목록(describe_document)은 활성 화면만 그룹별로 싣고 지운 화면은 수만 싣는다(43.5절).
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { TOOL_GUIDE } from '../../packages/core/src/mcp/tool-guide.ts';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -167,7 +168,9 @@ test('사람이 그룹을 만들고, 이름을 바꾸고, 화면을 넣고 빼�
     const tools = listed.map((t) => t.name);
     assert.ok(!tools.some((t) => /group/.test(t)), tools.join(', '));
     // 그룹을 넣는 법은 add_instance 의 group 칸에, 사람만 확정한다는 것은 안내문에 있다(draft_guide_split.md 부록 A)
-    const group = ((listed.find((t) => t.name === 'add_instance')!.inputSchema.properties ?? {}) as Record<string, { description?: string }>).group.description ?? '';
+    assert.ok(listed.some((t) => t.name === 'add_instance'));
+    // 도구 설명은 짧고 온전한 규칙은 read_tool_guide 의 도구 절에 있다(rawdev 2026-12-19)
+    const group = TOOL_GUIDE.add_instance.split('\n').find((l) => l.startsWith('- group: ')) ?? '';
     assert.match(group, /Groups nest like folders, up to 5 levels\. Give an existing group id from groups of describe_document, or a path of group names such as 3D\/Episode 1\/cuts/);
     assert.match(group, /a new name makes a group suggested by you, which the person confirms/);
     assert.ok(GUIDE.includes('Only the person confirms new groups and moves screens to the archive work.'), GUIDE);

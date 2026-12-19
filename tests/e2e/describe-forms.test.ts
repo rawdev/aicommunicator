@@ -8,6 +8,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { AI_ID, Auth, CORE_OPERATION_DESCRIPTIONS, Engine, HUMAN_ID, OPERATIONS_NOTE, openStorage, type Storage } from '../../packages/core/src/index.ts';
 import { startCoreServer, type CoreServer } from '../../packages/core/src/host/server.ts';
 import { GUIDE } from '../../packages/core/src/mcp/mcp.ts';
+import { TOOL_GUIDE } from '../../packages/core/src/mcp/tool-guide.ts';
 import { fixture } from '../fixtures/fixture-plugin.ts';
 import { runner, story } from '../conformance/helpers.ts';
 import { choose } from './start-helper.ts';
@@ -171,15 +172,16 @@ test('안내문과 도구 설명: 조작을 처음 쓰기 전에 operations 로,
   const tools = (await ai.listTools()).tools;
   const tool = (name: string) => tools.find((t) => t.name === name)!;
   const describe = tool('describe_document');
-  assert.match(describe.description!, /Before you use an operation for the first time in this conversation, call it with operations: \[the operation names\]/);
-  assert.match(describe.description!, /A screen's data declarations \(data: what export_data gives and what import_data takes, field by field\) are only in its full guide\. Before you move data into or out of a screen, and before you work on another screen, call it with guides: \[its package\] to get its full guide, and with operations and instance \(that screen's id\) to get its operations\./);
-  assert.match(tool('import_data').description!, /data\.imports in the full guide of the target \(describe_document guides: \[the target's package\]\)/);
+  // 도구 설명은 짧고 온전한 규칙은 read_tool_guide 의 절에 있다(rawdev 2026-12-19)
+  assert.match(describe.description!, /with operations or guides it gives their full form, read before first use/);
+  assert.match(TOOL_GUIDE.describe_document, /Before you use an operation for the first time in this conversation, call it with operations: \[the operation names\]/);
+  assert.match(TOOL_GUIDE.describe_document, /A screen's data declarations \(data: what export_data gives and what import_data takes, field by field\) are only in its full guide\. Before you move data into or out of a screen, and before you work on another screen, call it with guides: \[its package\] to get its full guide, and with operations and instance \(that screen's id\) to get its operations\./);
+  assert.match(TOOL_GUIDE.import_data, /data\.imports in the full guide of the target \(describe_document guides: \[the target's package\]\)/);
   assert.deepEqual(['operations', 'guides'].map((k) => k in (describe.inputSchema.properties ?? {})), [true, true]);
   // apply_operation 의 설명은 안내문과 같은 말을 되풀이하지 않는다(2026-12-10)
   assert.match(tool('apply_operation').description!, /The list of operations is in describe_document\./);
   assert.doesNotMatch(tool('apply_operation').description!, /full form|\\uXXXX/);
-  assert.match(tool('read_memos').description!, /Without ids and query, each memo shows its id, its length, the start of its text and its attached stickers, not the full text/);
-  const memos = (tool('read_concept').inputSchema.properties as Record<string, { description?: string }>).memos.description!;
-  assert.match(memos, /If left out, each memo shows only its id, its length and the start of its text/);
+  assert.match(TOOL_GUIDE.read_memos, /Without ids and query, each memo shows its id, its length, the start of its text and its attached stickers, not the full text/);
+  assert.match(TOOL_GUIDE.read_concept, /- memos: .*If left out, each memo shows only its id, its length and the start of its text/);
   await ai.close();
 });

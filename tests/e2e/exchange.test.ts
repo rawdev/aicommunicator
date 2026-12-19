@@ -14,6 +14,7 @@ import { REMOTE_FOLDER_MISSING_TEXT } from '../../packages/core/src/auth/partici
 import { WorkFolders } from '../../packages/core/src/files/folder.ts';
 import { startCoreServer, type CoreServer } from '../../packages/core/src/host/server.ts';
 import { stopPngRenderer } from '../../packages/core/src/render/png.ts';
+import { TOOL_GUIDE } from '../../packages/core/src/mcp/tool-guide.ts';
 import { runner } from '../conformance/helpers.ts';
 import { exchangePlugin } from '../fixtures/exchange-fixture.ts';
 
@@ -225,7 +226,8 @@ test('원격 AI 가 쓴 데이터: data_json(객체와 그 글)과 사람이 올
   const tools = (await remoteAi.listTools()).tools;
   const tool = tools.find((t) => t.name === 'import_data')!;
   assert.deepEqual(['data', 'data_json', 'data_file'].map((k) => k in (tool.inputSchema.properties ?? {})), [true, true, true]);
-  assert.match(tool.description!, /a result from outside AIC \(such as a CLI you ran or a file the person gave\) that should go into a screen with the screen's import rules/);
+  // 도구 설명은 짧고 온전한 규칙은 read_tool_guide 의 import_data 절에 있다(rawdev 2026-12-19)
+  assert.match(TOOL_GUIDE.import_data, /a result from outside AIC \(such as a CLI you ran or a file the person gave\) that should go into a screen with the screen's import rules/);
   const from = answers.length;
   // 앞 시험이 작업 폴더를 지웠다. 사람이 올리는 작은 JSON 파일은 DB 의 작업 파일로 넣는다
   engine.fileLimits = { ...engine.fileLimits, largeBytes: 10 * 1024 * 1024 };

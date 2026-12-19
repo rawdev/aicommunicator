@@ -5,6 +5,7 @@
 // 끝나지 않은 생성을 닫고 지우기(41.9절)는 SQLite 와 PostgreSQL(AIC_TEST_DSN 이 있을 때만, 새 aic_test_ schema 를 만들고 끝나면 지운다)에서 돈다.
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { TOOL_GUIDE } from '../../packages/core/src/mcp/tool-guide.ts';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -319,8 +320,11 @@ test('AI 가 MCP 로 화면 하나와 여럿을 지우고 되살린다. 내용�
     const restore = async (instance: string, more: Record<string, unknown> = {}) => call(client, 'restore_instance', { document: doc, request_id: rid(), base_revision: await latestOf(doc), instance, ...more });
     const tools = (await client.listTools()).tools;
     const said = (name: string) => tools.find((t) => t.name === name)!.description!;
-    assert.match(said('remove_instance'), /Use it only when the person asked to remove them or agreed to it\. .*restore_instance/);
-    assert.match(said('restore_instance'), /Use it only when the person asked for it or agreed to it, not to get past a refusal\. .*This is not the restore tool/);
+    // 사람이 시킬 때만이라는 규칙은 설명에 짧게 남고, 온전한 글은 read_tool_guide 의 절에 있다(rawdev 2026-12-19)
+    assert.match(said('remove_instance'), /Only when the person asked or agreed\./);
+    assert.match(said('restore_instance'), /Only when the person asked or agreed, not to get past a refusal\./);
+    assert.match(TOOL_GUIDE.remove_instance, /Use it only when the person asked to remove them or agreed to it\. .*restore_instance/);
+    assert.match(TOOL_GUIDE.restore_instance, /Use it only when the person asked for it or agreed to it, not to get past a refusal\. .*This is not the restore tool/);
 
     const note = await call(client, 'apply_operation', { document: doc, request_id: rid(), base_revision: await latestOf(doc), instance: p2, steps: [{ op: 'note.add', as: '$n', input: { text: 'AI 의 쪽지' } }], done: true });
     assert.equal(note.ok, true, JSON.stringify(note));

@@ -1,6 +1,7 @@
 // 8.4절의 끝에서 끝까지. 시험용 AI 클라이언트가 MCP 로 0단계의 한 바퀴를 돈다.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { TOOL_GUIDE } from '../../packages/core/src/mcp/tool-guide.ts';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -82,6 +83,7 @@ test('MCP 로 한 바퀴를 돈다. 새 연결이 앞 연결의 변경을 이어
     'read_plugin_manual',
     'read_reports',
     'read_selection',
+    'read_tool_guide',
     'remove_instance',
     'rename_instance',
     'restore',
@@ -341,14 +343,14 @@ test('M26 다른 참여자의 MCP 세션 id 는 쓰지 못한다', async () => {
 
 test('AI 의 도구 설명에는 코어의 지침이 나가고 플러그인의 지침은 작업의 describe_document 에서 읽는다(037 4절). 화면 주소는 작업에서 얻는다', async () => {
   const ai = await connect();
-  // 안내 전체는 서버 안내와, 시작할 때 먼저 부르는 read_changes 의 설명에 한 번만 나간다. 다른 도구 설명에는 되풀이하지 않는다.
+  // 안내 전체는 서버 안내에만 나가고 어느 도구 설명에도 되풀이하지 않는다. 서버 안내를 넘기지 않는 대화창은 read_tool_guide 의 instructions 절로 읽는다(rawdev 2026-12-19)
   const tools = (await ai.listTools()).tools;
   const tool = tools.find((t) => t.name === 'read_changes')!;
   // 안내문은 늘 필요한 것만 남았고(draft_guide_split.md 4.4절), 충돌을 푸는 법은 충돌이 있는 응답의 안내와 apply_operation 의 칸 설명에 있다
-  assert.deepEqual(tools.filter((t) => t.description!.includes('Only one side edits the concept at a time.')).map((t) => t.name), ['read_changes']);
-  assert.ok(tool.description!.endsWith(`\n\n${GUIDE}\n\n${PLUGINS_LINE}`), tool.description!.slice(-300));
+  assert.deepEqual(tools.filter((t) => t.description!.includes('Only one side edits the concept at a time.')).map((t) => t.name), []);
+  assert.ok(GUIDE.includes('Only one side edits the concept at a time.') && !tool.description!.includes(PLUGINS_LINE), tool.description!);
   assert.doesNotMatch(tool.description!, /take: "theirs"/);
-  const chosen = ((tools.find((t) => t.name === 'apply_operation')!.inputSchema.properties ?? {}) as Record<string, { description?: string }>).chosen_by_human.description!;
+  const chosen = TOOL_GUIDE.apply_operation.split('\n').find((l) => l.startsWith('- chosen_by_human: '))!;
   assert.match(chosen, /Write it only when the person answered about this matter, not words they said about something else/);
   assert.doesNotMatch(tool.description!, /A fact row applies to the whole story/, '스토리의 쓰는 법은 안내에 없다');
   const made = await choose(server.url, humanKey, await call(ai, 'create_document', { title: '화면 주소' }));

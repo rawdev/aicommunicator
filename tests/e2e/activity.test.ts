@@ -292,11 +292,12 @@ test('MCP: 작업을 받는 도구마다 doing 칸이 있고, 작업을 받지 �
     const withDocument = tools.filter((t) => props(t).includes('document'));
     assert.ok(withDocument.length >= 19, String(withDocument.length));
     assert.deepEqual(withDocument.filter((t) => !props(t).includes('doing')).map((t) => t.name), []);
-    assert.deepEqual(tools.filter((t) => !props(t).includes('document')).map((t) => t.name).sort(), ['create_document', 'list_documents', 'read_plugin_manual', 'search_registry', 'start_work']);
+    assert.deepEqual(tools.filter((t) => !props(t).includes('document')).map((t) => t.name).sort(), ['create_document', 'list_documents', 'read_plugin_manual', 'read_tool_guide', 'search_registry', 'start_work']);
     assert.ok(tools.every((t) => !props(t).includes('doing') || props(t).includes('document')));
     const doing = (withDocument[0].inputSchema.properties as Record<string, { description?: string }>).doing;
-    // 모든 도구에 붙는 칸이라 짧게 줄였다(2026-12-10)
-    assert.equal(doing.description, "One line on what you are doing now, shown in the person's waiting box");
+    // 모든 도구에 붙는 칸이라 짧게 줄였다(2026-12-10). 온전한 말은 안내문의 Common arguments 에 한 번 있다(rawdev 2026-12-19)
+    assert.equal(doing.description, 'What you are doing now, one line');
+    assert.ok((ai.getInstructions() ?? '').includes("doing is one line on what you are doing now, shown in the person's waiting box"));
     // 칸의 설명과 같은 말이라 안내문에서 뺐다(draft_guide_split.md 2.3절 Work order 9번)
     assert.ok(!(ai.getInstructions() ?? '').includes("write in the request's doing field"));
   } finally {

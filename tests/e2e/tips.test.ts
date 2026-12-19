@@ -182,7 +182,7 @@ test('MCP: 모든 도구에 tip 칸이 있다(새 도구가 생겨도 빠지지 
     for (const t of tools) {
       assert.equal(props(t).tip.type, 'string', t.name);
       // 모든 도구에 붙는 칸이라 짧게 줄이고 규칙은 안내문(Work order)에 둔다(2026-12-10)
-      assert.equal(props(t).tip.description, 'Tip for the person, shown on their AIC screen (rules in the guide)', t.name);
+      assert.equal(props(t).tip.description, 'Tip line (see guide)', t.name);
       assert.ok(!(t.inputSchema.required ?? []).includes('tip'), `${t.name} 의 tip 은 선택 칸이다`);
     }
     // 실제로 써 보니 "가끔" 이라는 안내로는 AI 가 팁을 넣지 않았다(2026-11-26). 언제 넣는지 정해 둔다
