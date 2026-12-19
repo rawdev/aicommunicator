@@ -89,6 +89,8 @@
      가려지면 아래에 뜬다(data-at, rawdev 2026-11-25 "가능하면 상단에 둬") */
   #talkBar { position: absolute; z-index: 3; left: 10px; right: 10px; top: 10px; max-width: 780px; margin: 0 auto; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; box-shadow: 0 4px 16px rgba(0, 0, 0, .2); display: grid; gap: 6px; }
   #talkBar[data-at="bottom"] { top: auto; bottom: 10px; }
+  /* the mark pen's hint line sits at the bottom of the picture; it moves up when the box is at the bottom */
+  :has(> #talkBar[data-at="bottom"]:not([hidden])) > #stage .mp-hint { bottom: auto; top: 8px; }
   #talkBar.unsent { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 4px 16px rgba(0, 0, 0, .2); }
   #talkBar .state { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
   #talkBar .state b { font-weight: 600; }
@@ -2919,8 +2921,8 @@ function renderTalk() {
   const fresh = marksUnsent(marks);
   const s = selection && !(selection.shared && fresh && share) ? selection : null;
   const edits = s?.kind === 'area' && !ro;
-  // while the mark pen is on, the person is drawing, so the box waits until the pen is off (Esc or the pen button)
-  const show = (Boolean(s) || (marks.length > 0 && share)) && data?.canvas && (share || edits) && !pen?.isOn();
+  // the box stays while the mark pen is on, so marks can be sent without turning the pen off first
+  const show = (Boolean(s) || (marks.length > 0 && share)) && data?.canvas && (share || edits);
   talkEl.hidden = !show;
   if (!show) { talkEl.replaceChildren(); talkEl.classList.toggle('unsent', false); return; }
   const place = s ? s.gen : `marks:${marks.length}`;

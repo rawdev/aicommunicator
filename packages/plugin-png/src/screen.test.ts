@@ -1797,9 +1797,9 @@ test('mark pen: marks go to the AI alone or with the selection, with the pieces 
   const pick = t.picks().at(-1)!;
   assert.deepEqual(pick.payload, { format: 'aic.png/selection-1', kind: 'marks', marks: [{ n: 1, color: '#e03131', colorName: 'red', width: Math.round((4 / zoom) * 100) / 100, kind: 'pen', closed: false, points: [[2, 2], [10, 2], [10, 10]], bbox: [2, 2, 8, 8], over: { pieces: ['pc1'], regions: [] } }] });
   assert.deepEqual(pick.records, ['pc1']);
-  // the message box waits while the pen is on, and comes back with the marks when it is off
+  // the message box shows the marks while the pen is still on, and stays when the pen is off
   const talk = t.el('talkBar');
-  assert.equal(talk.hidden, true);
+  assert.equal(talk.hidden, false);
   await k.key('Escape');
   assert.equal(talk.hidden, false);
   assert.match(text(talk), /^1 mark: 1 red The marks go to the AI with your message\. They are not part of the picture\./);

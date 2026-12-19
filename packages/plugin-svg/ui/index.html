@@ -91,6 +91,8 @@
      부품을 끌어 옮기거나 영역을 끌어 고르는 동안은 숨긴다(away). 고르고 아직 보내지 않았으면 테두리로 알린다 */
   #talkBar { position: absolute; z-index: 3; left: 10px; right: 10px; top: 10px; max-width: 760px; margin: 0 auto; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; box-shadow: 0 4px 16px rgba(0, 0, 0, .2); }
   #talkBar[data-at="bottom"] { top: auto; bottom: 10px; }
+  /* the mark pen's hint line sits at the bottom of the picture; it moves up when the box is at the bottom */
+  :has(> #talkBar[data-at="bottom"]:not([hidden])) > #stage .mp-hint { bottom: auto; top: 8px; }
   #talkBar.away { visibility: hidden; }
   #talkBar.unsent { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 4px 16px rgba(0, 0, 0, .2); }
   #talkBar .state { margin: 0 0 6px; font-size: 13px; overflow-wrap: anywhere; }
@@ -1931,8 +1933,8 @@ function renderTalk() {
   const s = selection && !(selection.shared && fresh) ? selection : null;
   // 고른 것이 없으면 칸을 숨긴다. 보낼 수 없는 화면(보기만 하는 화면, 선택을 받지 못하는 옛 호스트)에서도 띄우지 않는다.
   // 고르는 법, 보내는 법, 보내지 못하는 이유는 [도구 설명] 에 있고, 무엇을 골랐는지는 그림 위의 이름표가 말한다.
-  // While the mark pen is on, the person is drawing, so the box waits until the pen is off (Esc or the pen button)
-  const show = (Boolean(s) || marks.length > 0) && can && !pen?.isOn();
+  // The box stays while the mark pen is on, so marks can be sent without turning the pen off first
+  const show = (Boolean(s) || marks.length > 0) && can;
   talkEl.hidden = !show;
   if (!show) { talkEl.replaceChildren(); talkEl.classList.toggle('unsent', false); return; }
   const place = s ? s.gen : `marks:${marks.length}`;

@@ -985,9 +985,9 @@ test('mark pen: marks go to AI alone or with the selection, with the parts under
   assert.deepEqual([m.n, m.color, m.colorName, m.kind, m.closed, m.bbox], [1, '#e03131', 'red', 'pen', true, [26, 18, 12, 12]]);
   assert.ok(m.over.parts.includes('pt8'), 'the window is under the mark');
   assert.ok(pick.records.includes('pt8'));
-  // the send box waits while the pen is on, and comes back with the marks when it is off
+  // the send box shows the marks while the pen is still on, and stays when the pen is off
   const talk = t.el('talkBar');
-  assert.equal(talk.hidden, true);
+  assert.equal(talk.hidden, false);
   await k.key('Escape');
   assert.equal(talk.hidden, false);
   assert.match(text(talk), /^1 mark: 1 red The marks go to AI with your message\. They are not part of the picture\./);
