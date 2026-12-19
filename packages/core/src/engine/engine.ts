@@ -18,6 +18,7 @@ import {
   type RenameInstanceRequest,
   type SetInstanceActiveRequest,
   type DeactivateInstancesRequest,
+  type UnlistInstancesRequest,
   type GroupInfo,
   type InstanceRefusal,
   type InboundLink,
@@ -353,8 +354,15 @@ const RUNNING_TRANSMISSIONS: ReadonlySet<string> = new Set(['requested', 'accept
  * 지운 화면에 쓰려 한 거절(032 41.3절). 조작, 생성, 외부 연결의 요청, 옮기기가 같은 글이다. 지운 화면은 읽기만 된다.
  * AI 가 거절을 지나려고 스스로 되살리지 않도록 사람이 원할 때라고 적는다(rawdev 2026-12-12).
  */
-export function inactiveInstance(instance: RecordId): AicError {
+export function inactiveInstance(instance: RecordId, unlisted = false): AicError {
+  // 목록에서 뺀 화면은 되살릴 수 없으므로 restore_instance 를 권하지 않는다
+  if (unlisted) return new AicError('INVALID_STATE', `Screen ${instance} is a removed screen that the person took out of the list, so it cannot be edited or brought back. Use another screen`, 'instance_inactive');
   return new AicError('INVALID_STATE', `Screen ${instance} is a removed screen, so it cannot be edited. Bring it back with restore_instance only if the person wants it back`, 'instance_inactive');
+}
+
+/** 사람이 목록에서 뺀 지운 화면을 되살리려 한 거절(instances-and-switching.md 9절, rawdev 2026-12-19). 그때의 이력은 그대로 읽는다. */
+export function unlistedInstance(instance: RecordId): AicError {
+  return new AicError('INVALID_STATE', `Screen ${instance} is a removed screen the person took out of the list, so it cannot be restored. Its history can still be read with read_history`, 'unlisted');
 }
 
 /**
@@ -745,7 +753,7 @@ export class Engine {
     if (plugin.manifest.dataVersion !== c.dataVersion) {
       throw new AicError('INCOMPATIBLE_VERSION', `Instance ${instance} has ${c.package} data version ${c.dataVersion} and the core has data version ${plugin.manifest.dataVersion}`);
     }
-    if (!c.active && use === 'write') throw inactiveInstance(instance);
+    if (!c.active && use === 'write') throw inactiveInstance(instance, Boolean(c.unlisted));
     // 읽기, 검사, 쓰기 모두 여기를 지난다. 알림으로 막은 플러그인의 코드는 부르지 않는다(036 18절)
     this.checkNotBlocked(plugin);
     return { record: rec, content: c, plugin, cmp: compareVersions(plugin.manifest.version, c.version) };
@@ -843,6 +851,8 @@ export class Engine {
         active: c.active,
         // 지운 화면은 removed 를 함께 싣는다(032 41.4절 2번). 보관 작업으로 옮긴 화면은 removed 대신 간 곳을 싣는다(43.4절 2번)
         ...(c.movedTo ? { movedTo: c.movedTo } : c.active ? {} : { removed: true as const }),
+        // 목록에서 뺀 지운 화면은 표시를 싣는다. id 로 찾는 곳은 그대로 찾고, 목록을 보이는 곳(화면, describe_document)이 뺀다(instances-and-switching.md 9절)
+        ...(c.unlisted && !c.active && !c.movedTo ? { unlisted: true as const } : {}),
         group: c.group ?? null,
         ...(c.connection ? { connection: c.connection } : {}),
         // 옮긴 화면은 이 작업에서 열지 않으므로 열리는지 알리지 않는다
@@ -1163,7 +1173,7 @@ export class Engine {
     // 지운 화면의 개념은 고치지 않는다(032 41.3절). 지운 화면으로는 옮길 수도 없으므로 옮기라는 안내보다 먼저 알린다. 보관 작업으로 옮긴 화면은
     // 그 작업에서 고친다(43.5절 3번)
     if (writesConcept && content?.movedTo) throw movedInstance(target, content.movedTo);
-    if (writesConcept && content && !content.active) throw inactiveInstance(target);
+    if (writesConcept && content && !content.active) throw inactiveInstance(target, Boolean(content.unlisted));
     // 외부 연결 인스턴스는 개념 record 가 없다(032 13.2절). 편집 인스턴스가 외부 연결이면 instance 로 개념 인스턴스를 준다.
     // 편집 인스턴스가 아닌 활성 개념 인스턴스는 옮기지 않고 instance 로 바로 고친다(rawdev 2026-12-11). 사람의 화면은 옮겨 가지 않는다
     if (writesConcept && content?.package === LINK_PACKAGE) {
@@ -1617,6 +1627,8 @@ export class Engine {
       const title = this.instanceTitle(before);
       // 보관 작업으로 옮긴 화면은 표시만 남았으므로 지우거나 되살리지 않는다(032 43.4절 2번)
       if (before.movedTo) throw movedInstance(req.instance, before.movedTo);
+      // 사람이 목록에서 뺀 지운 화면은 되살리지 않는다(instances-and-switching.md 9절, rawdev 2026-12-19)
+      if (req.active && before.unlisted && !before.active) throw unlistedInstance(req.instance);
       if (before.active === req.active) {
         throw new AicError('INVALID_INPUT', req.active ? `Screen ${req.instance} is not a removed screen` : `Screen ${req.instance} is already a removed screen`);
       }
@@ -1769,6 +1781,44 @@ export class Engine {
       const names = req.instances.map((id) => `${id} "${this.instanceTitle(instances.get(id)!.content as InstanceContent)}"`).join(', ');
       const summary = `Screens removed: ${names}${closing.length ? `. Closed ${closing.length} unfinished generations` : ''}`;
       const cause = { deactivateInstances: { instances: req.instances, ...(closing.length ? { closedGenerations: closing } : {}) } };
+      const rev = await this.history.appendCommonRevision(tx, { kind: 'instance', participant: ctx.participant, tool: ctx.tool, requestId: req.requestId, cause, summary, changes }, []);
+      const out = await this.success(ctx, tx, req.base, rev, { changes, ids: {}, created: [], summary, notices: [] }, merged);
+      return { ...out, instances: req.instances };
+    });
+  }
+
+  /**
+   * 지운 화면을 목록에서 빼기(instances-and-switching.md 9절, rawdev 2026-12-19). 인스턴스 record 에 unlisted 를 다는 revision 하나를 공통 history 에
+   * 바로 넣는다(kind instance). 화면의 record 와 history 는 지우지 않으므로 그때의 이력 읽기, 합치기 뒤의 검사, 참조 목록은 그대로다. 사람만 한다.
+   * 화면마다 지운 화면인지(instance_active), 보관 작업으로 옮겼는지(moved), 이미 뺐는지(unlisted)를 보고, 하나라도 걸리면 아무것도 바꾸지 않고
+   * 걸린 화면과 까닭을 모두 details.refused 로 돌려준다. 뺀 화면은 되살리지 않는다(setInstanceActive).
+   */
+  async unlistInstances(ctx: RequestContext, req: UnlistInstancesRequest): Promise<OperationResponse> {
+    if (typeof req?.requestId !== 'string' || req.requestId === '' || !isRevisionId(req.base)) {
+      return this.failure(ctx, new AicError('INVALID_INPUT', 'requestId and base are required'));
+    }
+    const problem = instanceListProblem(req.instances);
+    if (problem) return this.failure(ctx, new AicError('INVALID_INPUT', problem));
+    return this.event(ctx, req, async (tx, _plugin, merged) => {
+      await this.requirePerson(tx, ctx, 'The person takes removed screens out of the list on the screen. The AI cannot do it');
+      const instances = await this.instanceState(tx);
+      const refused: LeaveRefusal[] = [];
+      for (const id of req.instances) {
+        const r = instances.get(id);
+        if (!r || r.owner !== null) throw new AicError('TARGET_NOT_FOUND', `Instance ${id} is not in this work`);
+        const c = r.content as InstanceContent;
+        if (c.movedTo) refused.push({ instance: id, reason: 'moved' });
+        else if (c.active) refused.push({ instance: id, reason: 'instance_active' });
+        else if (c.unlisted) refused.push({ instance: id, reason: 'unlisted' });
+      }
+      if (refused.length) throw instancesRefused('Screens were not taken out of the list. Only removed screens that are still listed can be taken out', refused);
+      const changes: ChangeRow[] = req.instances.map((id) => {
+        const before = instances.get(id)!.content as InstanceContent;
+        return { record: id, type: 'instance', owner: null, before, after: { ...before, unlisted: true } };
+      });
+      const names = req.instances.map((id) => `${id} "${this.instanceTitle(instances.get(id)!.content as InstanceContent)}"`).join(', ');
+      const summary = `Removed screens taken out of the list: ${names}`;
+      const cause = { unlistInstances: { instances: req.instances } };
       const rev = await this.history.appendCommonRevision(tx, { kind: 'instance', participant: ctx.participant, tool: ctx.tool, requestId: req.requestId, cause, summary, changes }, []);
       const out = await this.success(ctx, tx, req.base, rev, { changes, ids: {}, created: [], summary, notices: [] }, merged);
       return { ...out, instances: req.instances };

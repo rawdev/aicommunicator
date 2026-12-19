@@ -2897,10 +2897,14 @@ function screenRow(s, i, plugin, removable, groups, aiEdited = false) {
   );
 }
 
-/** 지운 화면 칸(032 41.5절). 지운 화면이 없으면 칸이 없다. [되살리기] 는 묻지 않는다. 되돌릴 수 있는 일이기 때문이다. 옮긴 화면은 따로 둔다. */
+/**
+ * 지운 화면 칸(032 41.5절). 지운 화면이 없으면 칸이 없다. [되살리기] 는 묻지 않는다. 되돌릴 수 있는 일이기 때문이다. 옮긴 화면은 따로 둔다.
+ * 줄마다 [목록에서 빼기] 가, 칸 머리에 [모두 빼기] 가 있다. 뺀 화면(unlisted)은 어디에도 보이지 않는다(instances-and-switching.md 9절, rawdev 2026-12-19).
+ */
 function renderRemovedScreens(instances, plugins) {
+  const listed = instances.filter((i) => !i.active && !i.movedTo && !i.unlisted);
   const rows = instances.flatMap((i, n) =>
-    i.active || i.movedTo
+    i.active || i.movedTo || i.unlisted
       ? []
       : [h('div', { class: 'menu-row removed-row', 'data-removed': i.id },
           kindIcon(plugins[n]),
@@ -2909,11 +2913,46 @@ function renderRemovedScreens(instances, plugins) {
             h('span', { class: 'kind', 'data-plugin': i.package }, instanceKindText(i, plugins[n], false))),
           // 지운 화면도 오른쪽 칸에서 읽기만 하며 본다(032 41.3절 4번)
           h('button', { type: 'button', class: 'view-btn', 'data-removed-view': i.id, 'aria-label': t('{title}({id}) 읽기만 하며 보기', { title: i.title, id: i.id }), on: { click: () => openView(i.id) } }, t('보기')),
-          h('button', { type: 'button', class: 'view-btn', 'data-restore-screen': i.id, 'aria-label': t('{title}({id}) 되살리기', { title: i.title, id: i.id }), on: { click: () => sendInstanceActive(i, true) } }, t('되살리기')))],
+          h('button', { type: 'button', class: 'view-btn', 'data-restore-screen': i.id, 'aria-label': t('{title}({id}) 되살리기', { title: i.title, id: i.id }), on: { click: () => sendInstanceActive(i, true) } }, t('되살리기')),
+          iconButton('eyeOff', t('{title}({id}) 목록에서 빼기. 내용과 작업 기록은 남지만 되살리기는 할 수 없게 됩니다', { title: i.title, id: i.id }), () => unlistScreens([i]), { class: 'icon-btn', 'data-unlist-screen': i.id }))],
   );
   removedScreens.hidden = rows.length === 0;
-  removedHead.textContent = t('지운 화면 ({count})', { count: rows.length });
+  // 머리의 [모두 빼기] 를 눌러도 칸이 접히거나 펴지지 않게 한다(summary 안의 버튼)
+  const all = h('button', { type: 'button', class: 'view-btn', 'data-unlist-all': '', title: t('지운 화면을 모두 목록에서 뺍니다. 내용과 작업 기록은 남지만 되살리기는 할 수 없게 됩니다'), on: { click: (e) => { e.preventDefault(); e.stopPropagation(); unlistScreens(listed); } } }, t('모두 빼기'));
+  removedHead.replaceChildren(h('span', { class: 'removed-count' }, t('지운 화면 ({count})', { count: rows.length })), all);
   removedList.replaceChildren(...rows);
+}
+
+/**
+ * 지운 화면을 목록에서 빼기(instances-and-switching.md 9절, rawdev 2026-12-19). 묻고 보낸다. 빼면 되살릴 수 없으므로 하나여도 묻는다. 하나라도 걸리면
+ * 코어는 아무것도 빼지 않고 걸린 화면과 까닭을 모두 돌려주며, 그 까닭은 상태 줄에 보인다.
+ */
+async function unlistScreens(list) {
+  if (screenActiveBusy || !documentId || !list.length) return;
+  const doc = documentId;
+  const yes = await confirmDialog(t('목록에서만 빠집니다. 화면의 내용과 작업 기록은 남지만, 되살리기는 할 수 없게 됩니다'), list.map((i) => `${i.title}(${i.id})`), { ok: t('목록에서 빼기') });
+  if (!yes || doc !== documentId) return;
+  const base = latestRev ?? currentBase();
+  if (!base) return setStatus(t('화면을 다 그린 뒤 다시 누르세요'), true);
+  screenActiveBusy = true;
+  let res = null;
+  try {
+    res = await api(`/api/documents/${encodeURIComponent(doc)}/instance-unlist`, { method: 'POST', body: JSON.stringify({ requestId: newRequestId(), base, instances: list.map((i) => i.id) }) });
+  } catch (err) {
+    setStatus(err.message, true);
+  } finally {
+    screenActiveBusy = false;
+  }
+  if (doc !== documentId) return;
+  if (res?.ok) setStatus(t('지운 화면 {count}개를 목록에서 뺐습니다', { count: list.length }));
+  else if (res) {
+    const refused = res.reason === 'instances_refused' ? (res.details?.refused ?? []) : [];
+    const title = (id) => instancesState?.instances?.find((i) => i.id === id)?.title ?? id;
+    const why = (reason) => (reason === 'unlisted' ? t('이미 목록에서 뺀 화면입니다') : reason === 'moved' ? t('보관 작업으로 옮긴 화면입니다') : refusalText({ reason }));
+    setStatus(refused.length ? t('목록에서 빼지 않았습니다. {list}', { list: refused.map((r) => `${title(r.instance)}(${r.instance}): ${why(r.reason)}`).join('. ') }) : refusalText(res), true, true);
+  }
+  menuKey = null;
+  await refreshInstances();
 }
 
 /**
@@ -3597,6 +3636,9 @@ function refusalText(res) {
     cursor_request_unknown: () => t('그 요청이 이미 없습니다. 화면을 다시 읽습니다'),
     linked_from: () => linkedFromText(d.links),
     instance_inactive: () => t('지운 화면입니다. 되살린 뒤에 고칠 수 있습니다'),
+    // 지운 화면을 목록에서 빼기(instances-and-switching.md 9절, rawdev 2026-12-19)
+    unlisted: () => t('목록에서 뺀 화면이라 되살릴 수 없습니다. 작업 기록은 읽을 수 있습니다'),
+    instance_active: () => t('지우지 않은 화면은 목록에서 빼지 않습니다. 먼저 지웁니다'),
     // 원격 참여자에게 막은 일(draft_participant_cursor.md 2.3절). 화면은 그 버튼을 숨기지만 주소를 직접 부르면 코어가 거절한다
     local_only: () => t('코어를 켠 컴퓨터의 사람과 AI 만 할 수 있습니다. 그 컴퓨터의 경로, 폴더, 저장소, 설치한 코드에 닿는 일이기 때문입니다'),
     // 작업마다 들어올 수 있는 원격 참여자(cursor.md 13절 10번). 코어를 켠 컴퓨터의 사람이 그 작업 위의 [참여자] 에서 켠다
@@ -4402,6 +4444,8 @@ function revisionText(c) {
       const closed = a.closedGenerations > 0 ? t('. 끝나지 않은 결과물 만들기 {count}개를 닫음', { count: a.closedGenerations }) : '';
       return t('화면 {count}개 지움: {list}', { count: (a.instances ?? []).length, list }) + closed;
     }
+    case 'unlistInstances':
+      return t('지운 화면 {count}개를 목록에서 뺌: {list}', { count: (a.instances ?? []).length, list: (a.instances ?? []).map((x) => `${x.instance} '${x.title ?? x.instance}'`).join(', ') });
     case 'addGroup':
       return (a.instances ?? []).length
         ? t('그룹 만듦: {group} \'{name}\'. 넣은 화면: {list}', { group: a.group, name: a.path ?? a.name, list: a.instances.join(', ') })

@@ -553,9 +553,11 @@ function instancePlugins(batches: TableBatch[]): { plugins: Array<{ plugin: stri
   for (const r of rowsOf(batches, 'records')) {
     if (r.type !== 'instance') continue;
     try {
-      const c = JSON.parse(String(r.content)) as { package?: unknown; version?: unknown; active?: unknown; movedTo?: unknown };
+      const c = JSON.parse(String(r.content)) as { package?: unknown; version?: unknown; active?: unknown; movedTo?: unknown; unlisted?: unknown };
       // 보관 작업으로 옮긴 화면(032 43.4절 2번)은 이 작업에 표시만 남았으므로 플러그인 목록에도 지운 화면에도 넣지 않는다
       if (c.movedTo) continue;
+      // 목록에서 뺀 화면은 되살릴 수 없으므로 "되살릴 수 있는 지운 화면" 의 수에 넣지 않는다
+      if (c.unlisted === true) continue;
       if (c.active === false) {
         removed += 1;
         continue;

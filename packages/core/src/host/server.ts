@@ -1905,7 +1905,7 @@ export function startCoreServer(opts: {
       if (g[2] === 'selections' && req.method === 'DELETE' && g[3] === 'current') return json(res, 200, await generations.clearSelection(gctx));
       return json(res, 404, { error: 'not found' });
     }
-    const m = /^\/api\/documents\/([^/]+)\/(screen|concept|memos|record-links|screen-links|changes|operations|restore|undo|redo|undo-state|history|events|instances|instance-add|instance-title|instance-active|groups|archive|link-option|external|relay|relays|relay-log|link-lights|switch|cursor|waiting|watch-waiting|activity|show)$/.exec(url.pathname);
+    const m = /^\/api\/documents\/([^/]+)\/(screen|concept|memos|record-links|screen-links|changes|operations|restore|undo|redo|undo-state|history|events|instances|instance-add|instance-title|instance-active|instance-unlist|groups|archive|link-option|external|relay|relays|relay-log|link-lights|switch|cursor|waiting|watch-waiting|activity|show)$/.exec(url.pathname);
     if (!m) return json(res, 404, { error: 'not found' });
     // 원격 참여자의 요청이면 local 을 false 로 둔다. 읽기의 답에 이 컴퓨터의 경로를 싣지 않는다(read_changes 의 작업 폴더 알림, draft_participant_cursor.md 2.3절)
     const ctx: RequestContext = { documentId: decodeURIComponent(m[1]), participant, tool: { name: 'host' }, ...(localCaller(req, participant) ? {} : { local: false }) };
@@ -1971,6 +1971,15 @@ export function startCoreServer(opts: {
           return json(res, 200, await engine.deactivateInstances(ctx, { requestId, base: b.base as string, instances: b.instances as string[], ...close }));
         }
         return json(res, 200, await engine.setInstanceActive(ctx, { requestId, base: b.base as string, instance: b.instance as string, active: b.active as boolean, ...close }));
+      }
+      case 'instance-unlist': {
+        // 지운 화면을 목록에서 빼기(instances-and-switching.md 9절, rawdev 2026-12-19). { requestId, base, instances } 이고 revision 하나다. 하나라도 걸리면
+        // 아무것도 빼지 않는다. 사람 키만 받고 AI 키는 403 이다. AI 의 도구는 없다. 엔진도 참여자가 사람인지 다시 본다
+        if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
+        if (await isAi(participant)) return json(res, 403, { error: 'The person takes removed screens out of the list on the screen. The AI cannot do it' });
+        const b = (await body(req)) as { requestId?: string; base?: string; instances?: unknown };
+        const requestId = typeof b.requestId === 'string' && b.requestId !== '' ? b.requestId : randomUUID();
+        return json(res, 200, await engine.unlistInstances(ctx, { requestId, base: b.base as string, instances: b.instances as string[] }));
       }
       case 'groups': {
         // 화면 그룹 바꾸기(032 43.2절 2번). { requestId, base, action, ... } 이고 사람 키만 받는다. AI 는 add_instance 의 group 으로 제안만 한다.

@@ -261,11 +261,14 @@ try {
     // 지운 화면의 자리에 글(null 같은 것)이 남지 않는다
     assert.deepEqual(await hostEval(`[...document.getElementById('switchMenu').childNodes].map((c) => c.nodeType === 1 ? c.className : JSON.stringify(c.textContent))`), ['menu-row current']);
     assert.deepEqual(await trash(), [], '남은 화면은 지금 고치는 화면 하나뿐이다');
-    assert.equal(await hostEval(`document.getElementById('removedHead').textContent`), '지운 화면 (1)');
+    assert.equal(await hostEval(`document.querySelector('#removedHead .removed-count').textContent`), '지운 화면 (1)');
+    assert.equal(await hostEval(`document.querySelector('#removedHead [data-unlist-all]').textContent`), '모두 빼기');
     assert.equal(await hostEval(`document.getElementById('removedScreens').open`), false, '처음에는 접혀 있다');
     await hostEval(`document.getElementById('removedHead').click(), true`);
     await waitFor(async () => (await removedRows()).length === 1 && (await hostEval(`(() => { const i = document.querySelector('#removedList .kind-icon'); return i?.tagName !== 'IMG' || (i.complete && i.naturalWidth > 0); })()`)), '지운 화면의 줄');
-    assert.deepEqual(await removedRows(), [['/plugin/aic.mindmap/ui/icon.svg', '생각 정리(p2)', titleOf('aic.mindmap'), ['보기', '되살리기']]]);
+    assert.deepEqual(await removedRows(), [['/plugin/aic.mindmap/ui/icon.svg', '생각 정리(p2)', titleOf('aic.mindmap'), ['보기', '되살리기', '']]]);
+    // 줄의 [목록에서 빼기] 는 아이콘 버튼이다(instances-and-switching.md 9절)
+    assert.equal(await hostEval(`Boolean(document.querySelector('#removedList [data-unlist-screen="p2"]'))`), true);
     await shot('05-지운-화면-칸');
   });
 

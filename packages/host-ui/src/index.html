@@ -384,6 +384,8 @@
   /* 지운 화면(032 41.5절). 목록 아래의 접힌 칸이고, 지운 화면이 없으면 칸이 없다. 줄마다 아이콘, 이름, 플러그인 종류, [보기], [되살리기] */
   #removedScreens { border-top: 1px solid var(--line); padding-top: 6px; }
   #removedScreens summary { cursor: pointer; color: var(--muted); font-size: 13px; font-weight: 600; padding: 2px 4px; }
+  /* 머리의 [모두 빼기] 와 줄의 [목록에서 빼기](instances-and-switching.md 9절). 목록에서만 빼고 되살리지 않는다 */
+  #removedHead .view-btn { background: transparent; color: inherit; border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; font-size: 12px; font-weight: 400; cursor: pointer; margin-left: 6px; }
   #removedList { margin-top: 4px; }
   .removed-row { padding: 4px 6px; }
   .removed-row .text { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }

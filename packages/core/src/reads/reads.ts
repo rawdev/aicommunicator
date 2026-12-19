@@ -167,6 +167,8 @@ export type RevisionAbout =
   | { kind: 'removeInstance'; instance: RecordId; title: string | null; closedGenerations: number }
   // 화면 그룹과 보관 작업(032 43절). 여러 화면 지우기, 그룹 바꾸기, 보관 작업으로 옮기기(원래 작업의 archiveOut, 보관 작업의 archiveIn)
   | { kind: 'removeInstances'; instances: Array<{ instance: RecordId; title: string | null }>; closedGenerations: number }
+  // 지운 화면을 목록에서 빼기(instances-and-switching.md 9절, rawdev 2026-12-19)
+  | { kind: 'unlistInstances'; instances: Array<{ instance: RecordId; title: string | null }> }
   // 그룹은 폴더처럼 겹친다(instances-and-switching.md 8절 6번). path 는 안쪽 그룹일 때 그때의 경로이고, moveGroup 은 그룹 옮기기다(path 는 옮긴 뒤
   // 그 그룹의 경로, within 은 같은 부모 안에서 차례만 바꾼 것)
   | { kind: 'addGroup'; group: RecordId; name: string; instances: RecordId[]; path?: string }
@@ -1720,7 +1722,8 @@ export class Reads {
  */
 export function screensView(all: InstanceInfo[], groups: GroupInfo[], archived: boolean) {
   const active = all.filter((i) => i.active);
-  const removed = all.filter((i) => !i.active && !i.movedTo);
+  // 사람이 목록에서 뺀 지운 화면은 목록과 수에 넣지 않는다(instances-and-switching.md 9절, rawdev 2026-12-19). id 로 읽는 것은 그대로다
+  const removed = all.filter((i) => !i.active && !i.movedTo && !i.unlisted);
   const moved = all.filter((i) => i.movedTo);
   const what = (i: InstanceInfo) => `${i.id} ${i.title} (${i.kind === 'link' ? `external connection ${i.connection ?? ''}`.trim() : i.package})`;
   // 그룹은 경로로 적는다(폴더 나무, instances-and-switching.md 8절 6번). 맨 위 그룹은 경로가 이름이다
@@ -2209,6 +2212,10 @@ export function revisionAbout(r: Pick<RevisionRow, 'kind' | 'cause' | 'summary'>
       const closed = Array.isArray(d.closedGenerations) ? d.closedGenerations.length : 0;
       const instances = (d.instances as unknown[]).filter(str).map((id) => ({ instance: id as string, title: titleOf(changes.find((x) => x.record === id)?.after) }));
       return { kind: 'removeInstances', instances, closedGenerations: closed };
+    }
+    if (c.unlistInstances && Array.isArray(c.unlistInstances.instances)) {
+      const instances = (c.unlistInstances.instances as unknown[]).filter(str).map((id) => ({ instance: id as string, title: titleOf(changes.find((x) => x.record === id)?.after) }));
+      return { kind: 'unlistInstances', instances };
     }
     if (c.addGroup && str(c.addGroup.group) && str(c.addGroup.name)) {
       const a = c.addGroup;

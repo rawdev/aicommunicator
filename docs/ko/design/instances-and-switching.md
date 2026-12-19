@@ -171,7 +171,7 @@ AIC 의 작업 하나에는 화면이 여럿 있을 수 있다. 화면 하나는
    - **사람.** `POST /api/documents/:id/instance-active`, 본문 `{ requestId, base, instance, active }`(여러 화면은 `instances`, 지우기에만)이다. 사람의 접속 구분자만 받고 AI 의 접속 구분자는 403 이다.
    - **AI 의 지우기.** MCP 도구 `remove_instance`(document, request_id, base_revision, instances, close_generations)다. 화면 하나도 여럿도 `instances` 목록으로 주고 revision 하나로 지운다. 거절은 사람의 여러 화면 지우기와 같다(4번). 지금 고치는 화면은 먼저 `propose_switch` 로 옮긴 뒤 지운다.
    - **AI 의 되살리기.** MCP 도구 `restore_instance`(document, request_id, base_revision, instance)다. 한 번에 화면 하나이고, id 는 `describe_document { archived: true }` 의 `archived` 에 있다. 앞 revision 의 내용으로 돌아가는 `restore` 와 다른 도구다. 거절 글이 AI 에게 이 도구를 알리되 사람이 되살리기를 원할 때만 쓰라고 적는다. AI 가 거절을 지나려고 스스로 되살리지 않게 하려는 것이다.
-   - **되살리지 않는 경우.** 지운 화면이 아니면 `INVALID_INPUT`, 보관 작업으로 옮긴 화면이면 `moved`, 그 화면의 플러그인이 코어에 없거나 데이터 버전이 다르면 `INCOMPATIBLE_VERSION` 이다. 사람과 AI 가 같다.
+   - **되살리지 않는 경우.** 지운 화면이 아니면 `INVALID_INPUT`, 보관 작업으로 옮긴 화면이면 `moved`, 사람이 목록에서 뺀 화면이면 `unlisted`(8번), 그 화면의 플러그인이 코어에 없거나 데이터 버전이 다르면 `INCOMPATIBLE_VERSION` 이다. 사람과 AI 가 같다.
    - **커서와 기준.** 커서는 보지 않는다([cursor.md](cursor.md) 4절). AI 의 요청은 다른 요청처럼 기준까지 사람의 변경을 먼저 합친다. 그래서 기준 앞에 사람이 그 화면에서 고친 것은 지운 화면에 함께 남고, 기준 뒤에 고친 것이 있으면 `pending_changes` 로 거절한다.
    - **AI 가 방금 고친 화면.** AI 의 변경은 보통 사람의 다음 요청에서 공통에 든다. 지울 화면에 그 AI 의 아직 합치지 않은 변경이 있으면 지우기가 AI 의 변경을 먼저 공통에 합치고 지운다(`mergeOwnOf`). 사람이 화면에서 지울 때 그 요청이 AI 의 변경을 합치는 것과 같다. 합치기는 순서대로 하므로 그 AI 가 다른 화면에서 고친 것도 함께 공통에 든다. 부딪히면 `open_conflicts` 로 거절하고 합치기도 남기지 않는다.
 3. **revision.** 지우기와 되살리기는 kind `instance` revision 하나다. cause 는 `deactivateInstance`(여러 화면이면 `deactivateInstances`)와 `activateInstance` 다. AI 는 다른 변경처럼 `read_changes` 와 알림으로 안다. 화면의 변경 요약은 누가 했든 같은 글이고 참여자로 구별한다. `aic watch` 는 이것으로 깨우지 않는다.
@@ -192,6 +192,12 @@ AIC 의 작업 하나에는 화면이 여럿 있을 수 있다. 화면 하나는
 5. **끝나지 않은 생성.** `generation_open` 이면 거절 답에 `openGenerations: [{ id, participant, startedAt }]` 를 싣는다. 화면은 확인 창에서 함께 닫힌다고 알리고, 사람이 확인하면 `closeGenerations: true` 로 다시 보낸다. AI 는 `close_generations: true` 로 보내고, AI 가 받는 거절에서 `openGenerations` 는 `details.refused` 의 그 화면에 있다. 같은 저장 작업에서 생성을 `closed` 로 바꾸고 지운다. 닫힌 생성에 `finish_generation` 을 보내면 `generation_closed` 로 거절하고, 화면을 되살려도 닫힌 생성은 다시 열지 않는다. 생성을 닫는 다른 방법이 없어 그런 화면을 영영 지울 수 없었기 때문이다.
 6. **지운 화면을 읽고 쓰는 규칙.** 쓰기(`apply_operation`, `begin_generation`, 외부 연결 보내기, 옮기기)는 `instance_inactive` 로 거절한다. 읽기(`read_concept`, `read_image`, `read_content` 에 `instance` 로 줌, `read_history`)는 되고, 읽기의 머리 줄에 `removed screen` 이라고 적는다. `restore` 는 지운 화면의 record 를 지금 그대로 두고 요약에 그렇다고 적는다.
 7. **화면.** 줄의 휴지통 버튼은 확인 창 "화면 '이름' 을 지웁니다. 화면의 내용은 지워지지 않고 아래 '지운 화면' 에 남아 언제든 되살릴 수 있습니다" 를 띄운다. 접힌 칸 "지운 화면" 의 줄에 [보기] 와 [되살리기] 가 있고, 되살리기는 묻지 않는다. history 까지 완전히 지우는 기능은 없다.
+8. **목록에서 빼기(rawdev 2026-12-19).** 다시 볼 일이 없는 지운 화면이 "지운 화면" 칸에 쌓이지 않게 사람이 목록에서 뺀다. 인스턴스 record 에 `unlisted: true` 만 달고 그 화면의 record 와 history 는 그대로 둔다. 1번의 까닭대로 그때의 이력 읽기, `restore`, 합치기 뒤의 검사, 참조 목록 다시 만들기가 그 인스턴스를 찾아야 하기 때문이다. 그래서 7번의 "완전히 지우는 기능은 없다" 는 그대로다.
+   - **사람만 한다.** `POST /api/documents/:id/instance-unlist`, 본문 `{ requestId, base, instances }` 이고 화면 하나도 여럿도 revision 하나로 뺀다. 사람의 접속 구분자만 받고 AI 의 접속 구분자는 403 이며 엔진도 사람인지 다시 본다(`person_only`). AI 의 도구는 없다. AI 가 지운 화면을 스스로 감추지 않게 하려는 것이다.
+   - **revision.** kind `instance` 이고 cause 는 `unlistInstances: { instances }` 다. 화면의 변경 요약은 "지운 화면 n개를 목록에서 뺌" 이다.
+   - **빼지 않는 경우.** 화면마다 지우지 않은 화면이면 `instance_active`, 보관 작업으로 옮긴 화면이면 `moved`, 이미 뺀 화면이면 `unlisted` 다. 하나라도 걸리면 아무것도 바꾸지 않고 `INVALID_STATE`, `instances_refused`, `details.refused: [{ instance, reason }]` 를 돌려준다. 없는 id 는 `TARGET_NOT_FOUND` 다.
+   - **뺀 화면.** 되살리지 않는다(사람과 AI 모두 `unlisted` 로 거절, 2번). `describe_document` 의 `archivedCount` 와 `archived` 에 들지 않는다. 읽기(`read_history`, `instance` 로 준 `read_concept`, `read_content`)는 지운 화면처럼 된다. 호스트의 `/instances` 는 그 화면을 `unlisted: true` 와 함께 싣고 화면이 목록에서 뺀다. `restore` 와 되돌리기는 인스턴스 record 를 되돌리지 않으므로 뺀 화면을 되돌리지 않는다.
+   - **화면.** "지운 화면" 칸의 줄마다 [목록에서 빼기] 아이콘이, 칸 머리에 [모두 빼기] 가 있다. 둘 다 확인 창 "목록에서만 빠집니다. 화면의 내용과 작업 기록은 남지만, 되살리기는 할 수 없게 됩니다" 를 띄우고 뺄 화면을 적는다. 남은 지운 화면이 없으면 칸이 없어진다.
 
 ## 10. 보관 작업으로 옮기기
 
@@ -202,7 +208,7 @@ AIC 의 작업 하나에는 화면이 여럿 있을 수 있다. 화면 하나는
 3. **두 단계.** 먼저 보관 작업에 옮길 화면의 인스턴스 record, 그 화면 record 의 지금 내용, 그룹을 새 id 로 넣는다(cause `archiveIn`, 옛 id 와 새 id 의 짝 `idMap`). 옛 편집 과정은 옮기지 않는다. 다음으로 원래 작업에서 그 화면의 record 를 지우고 인스턴스 record 를 `{ active: false, movedTo }` 표시로 남긴다(cause `archiveOut`). 둘째 단계가 실패하면 같은 `moveId` 로 다시 부르면 이어서 한다. 그 사이 화면이 바뀌었으면 `changed_during_move` 로 거절한다.
    - **링크의 사본(rawdev 2026-12-11).** 링크([메모, 결과물, 작업의 파일](memos-and-files.md) 1절 9번)는 출발 record 와 대상 하나 이상이 함께 옮겨질 때만 첫 단계에서 보관 작업에 사본을 넣는다. 사본은 새 `lnk` id 를 받고 출발과 대상을 새 id 로 바꾸며, 함께 옮기지 않은 대상은 뺀다. 메모의 표시는 보관 작업에 없는 대상을 글로 바꿀 수 있지만 링크의 대상은 글로 바꿀 수 없기 때문이다. 원래 작업의 링크는 지우지 않고 그대로 두므로, 원래 작업에서는 옮긴 record 가 지워진 대상으로 읽힌다. 링크는 무른 참조라 남는 화면의 링크가 옮길 record 를 가리켜도 `referenced_by` 로 거절하지 않는다.
 4. **옮긴 화면.** 원래 작업에서는 쓰기, 읽기, 옮기기, 이름 바꾸기, 지우기, 그룹이 모두 `moved` 로 거절된다. `read_history` 는 거절하지 않고 옮겨 간 곳을 앞에 적는다.
-5. **AI 가 보는 것.** `describe_document` 의 화면 목록은 활성 화면만 그룹별로 싣고, 끝에 지운 화면 수(`archivedCount`)와 옮긴 화면 수(`moved`)를 적는다. 2026-12-10 부터 AI 가 받는 모양은 그런 화면이 없으면 두 칸을 싣지 않는다. `describe_document { archived: true }` 는 지운 화면과 옮긴 화면을 싣는다. `list_documents` 의 보관 작업에는 `archiveOf` 가 있다.
+5. **AI 가 보는 것.** `describe_document` 의 화면 목록은 활성 화면만 그룹별로 싣고, 끝에 지운 화면 수(`archivedCount`)와 옮긴 화면 수(`moved`)를 적는다. 2026-12-10 부터 AI 가 받는 모양은 그런 화면이 없으면 두 칸을 싣지 않는다. `describe_document { archived: true }` 는 지운 화면과 옮긴 화면을 싣는다. 사람이 목록에서 뺀 지운 화면은 수와 목록에 들지 않는다(9절 8번). `list_documents` 의 보관 작업에는 `archiveOf` 가 있다.
 6. **내보내기.** 원래 작업을 내보낼 때 화면이 보관 작업도 함께 담을지 묻는다(`?bundle=1&archive=1`). 다른 저장소의 보관 작업은 담지 않는다. 작업 폴더의 파일도 넣기로 고르면(`&folder=1`) 보관 작업이 기록한 폴더의 파일도 같은 `folder/` 에 들고, 보관 작업의 결과 파일도 `outputs/` 에 든다([작업 폴더](work-folder.md) 10절 1번, 12절).
 7. **아직 없는 것.** 옮긴 화면의 옛 이력 비우기, 보관 작업에서 원래 작업으로 되가져오기, 보관 작업 여럿.
 8. **작업 폴더(rawdev 2026-12-03 2단계 지시).** 보관 작업은 제 작업 폴더가 없고 원래 작업의 폴더를 그 작업의 일부로 쓴다([작업 폴더](work-folder.md) 12절). 그래서 한 폴더에 한 작업만 둔다는 거절은 작업과 그 보관 작업 사이에는 없다. 옮긴 화면이 쓰는 폴더 파일의 줄은 경로 그대로 보관 작업으로 옮겨 가 원래 작업의 폴더에서 읽히고, 보관 작업에 새로 넣는 파일과 결과 파일도 원래 작업의 폴더에 쓴다. 어긋남은 작업마다 그 작업의 record 가 가리키는 파일을 지켜본다. 보관 작업에 폴더를 정하면 원래 작업의 폴더가 정해진다. 보관 작업이 작업 폴더를 쓰지 않는 저장소(서버 DB)에 있으면 폴더 파일을 쓰는 화면은 옮기지 않는다(`folder_files`). 그 저장소의 작업은 폴더의 파일을 읽지 못하기 때문이다.
@@ -213,7 +219,7 @@ AIC 의 작업 하나에는 화면이 여럿 있을 수 있다. 화면 하나는
 
 ## 11. 코드 위치
 
-- `packages/core/src/engine/engine.ts`: 인스턴스 더하기(`addInstance`, 사람의 더하기는 `byPerson`, 고를 수 있는 목록은 `addablePlugins`), 이름 바꾸기(`renameInstance`), 지우기와 되살리기(`setInstanceActive`, 여러 화면과 AI 의 지우기는 `deactivateInstances`), 쓰기가 가는 화면의 검사(`target`, `writeTarget`), 편집 인스턴스가 아닌 화면을 고친 응답(`editedScreens`, `editedNote`)과 그 메모리 기록(`aiEditedScreens`), `switchText`.
+- `packages/core/src/engine/engine.ts`: 인스턴스 더하기(`addInstance`, 사람의 더하기는 `byPerson`, 고를 수 있는 목록은 `addablePlugins`), 이름 바꾸기(`renameInstance`), 지우기와 되살리기(`setInstanceActive`, 여러 화면과 AI 의 지우기는 `deactivateInstances`), 목록에서 빼기(`unlistInstances`), 쓰기가 가는 화면의 검사(`target`, `writeTarget`), 편집 인스턴스가 아닌 화면을 고친 응답(`editedScreens`, `editedNote`)과 그 메모리 기록(`aiEditedScreens`), `switchText`.
 - `packages/core/src/switch/switch.ts`: 옮기기 제안, 답, commit(`Switches.propose`, `answer`, `act`).
 - `packages/core/src/switch/editing.ts`: 편집 인스턴스, 화면 그룹 record 가리기(`isGroupRecord`).
 - `packages/core/src/groups/groups.ts`: 그룹 바꾸기.
@@ -221,7 +227,7 @@ AIC 의 작업 하나에는 화면이 여럿 있을 수 있다. 화면 하나는
 - `packages/core/src/reads/reads.ts`: AI 의 화면 목록, `/instances` 읽기, 다른 참여자가 더한 화면의 안내(`addedScreenGuide`).
 - `packages/core/src/mcp/mcp.ts`: `add_instance`, `rename_instance`, `remove_instance`, `restore_instance`, `propose_switch`, `answer_switch`.
 - `packages/host-ui/src/host.js`: 왼쪽 화면 목록, 띠, 보기 탭, 그룹, 지우기 확인 창, "AI 가 고침" 표시(`aiEditedMarks`, `markAiSeen`), [화면 추가] 아이콘(`toggleScreenAdd`, `addScreen`, `screenAddBlock`).
-- 시험: `tests/conformance/switch.test.ts`, `tests/e2e/switch.test.ts`, `tests/e2e/host-ai-edited.test.ts`, `tests/e2e/instance-remove.test.ts`, `tests/e2e/instance-groups.test.ts`, `tests/e2e/archive-move.test.ts`, `tests/e2e/instance-add.test.ts`, `tests/browser/instance-list.check.mjs`.
+- 시험: `tests/conformance/switch.test.ts`, `tests/e2e/switch.test.ts`, `tests/e2e/host-ai-edited.test.ts`, `tests/e2e/instance-remove.test.ts`, `tests/e2e/instance-unlist.test.ts`, `tests/e2e/instance-groups.test.ts`, `tests/e2e/archive-move.test.ts`, `tests/e2e/instance-add.test.ts`, `tests/browser/instance-list.check.mjs`.
 
 ## 결정 기록
 
