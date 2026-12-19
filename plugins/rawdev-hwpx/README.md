@@ -49,6 +49,10 @@ pack plugins/rawdev-hwpx`).
 
 Checks for development, not part of `npm test`:
 
+- `npm run check:screen` clicks through the screen with the real core and Edge or Chrome (or the browser in
+  `AIC_BROWSER`; `AIC_BROWSER_FLAGS` adds flags such as `--no-sandbox`): opening a file through the file picker,
+  an HWP file, picks, selected text, Send, a change by the AI and Save. Run `npm run build` first.
+
 - `npm run check:review` writes HWPX files to open in Hangul into `check/out/` (one for each kind of change).
 - `npm run check:python` opens those files with python-hwpx, another implementation, and compares the text. It is
   skipped when Python or python-hwpx is missing.

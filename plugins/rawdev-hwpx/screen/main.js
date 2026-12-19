@@ -140,10 +140,21 @@ function itemAt(target, alt) {
   return para ? { kind: 'para', id: para.dataset.id } : null;
 }
 
+// A drag selects text; a click picks a paragraph, a cell, a table or a picture. Shift and click would stretch the
+// browser's selection, so the screen stops that and picks a run instead.
 let fromSelection = false;
+let down = null;
+paper.addEventListener('mousedown', (e) => {
+  if (e.button !== 0) return;
+  down = { x: e.clientX, y: e.clientY };
+  if (e.shiftKey || e.detail > 1) e.preventDefault();
+});
 paper.addEventListener('mouseup', (e) => {
   if (e.button !== 0 || !app.model?.doc) return;
+  const moved = down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4;
+  down = null;
   const sel = window.getSelection();
+  if (!moved) { if (sel && !sel.isCollapsed) sel.removeAllRanges(); return; }
   if (!sel || sel.isCollapsed || !sel.rangeCount || !paper.contains(sel.anchorNode)) return;
   const r = sel.getRangeAt(0);
   const a = offsetOf(r.startContainer, r.startOffset);
@@ -227,6 +238,7 @@ function refresh() {
       draw();
       byId('problem').hidden = true;
       if (typeof c.renderToken === 'string') tell('rendered', { token: c.renderToken });
+      scene.dataset.base = c.base;
       notePick();
       void ensureOriginal();
     } catch (err) {

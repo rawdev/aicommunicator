@@ -340,7 +340,7 @@ const load: Handler = (tx, input, state) => {
     if (it.type === 'table') { it.cells = it.cells.map(n); it.boxes = it.boxes.map(n); }
     if (it.type === 'pic') it.boxes = it.boxes.map(n);
     if (it.type === 'para') it.runs = it.runs.map((x) => (x.ids ? { ...x, ids: x.ids.map(n) } : x));
-    if ('in' in it && it.type !== 'output') it.in = n(it.in);
+    if ('in' in it) it.in = n(it.in);
     if (tx.create(it) !== n(id)) throw new Error('load: unexpected temporary name');
   }
   const count = (t: string) => order.filter((id) => m.items[id].type === t).length;
