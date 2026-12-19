@@ -77,6 +77,17 @@ In the conversation
  * 안내문의 끝에 두는 플러그인 안내 한 줄(037 3절). 설치된 플러그인의 요약본과 화면 사용법은 안내문에 싣지 않는다. 플러그인이 늘어도
  * 안내문의 길이가 같게 하려는 것이다. 요약본은 list_plugins, 화면 사용법은 describe_document 의 guides 에 있다.
  */
+/**
+ * 안내문의 Security 절(제목 줄부터 다음 빈 줄 앞까지). 서버 안내를 AI 에게 넘기지 않는 대화창이 있어서, 연결마다 처음 read_changes 의 답 끝에
+ * 이 절만 싣는다(rawdev 2026-12-19 "첫 답에 보안 규칙"). 안내문 전체는 read_tool_guide 의 instructions 절이다.
+ */
+export const SECURITY_SECTION = (() => {
+  const at = GUIDE.indexOf('\nSecurity\n');
+  if (at < 0) return '';
+  const end = GUIDE.indexOf('\n\n', at + 1);
+  return GUIDE.slice(at + 1, end < 0 ? undefined : end).trim();
+})();
+
 export const PLUGINS_LINE = 'Read the available plugins with list_plugins when you create a new work and when another screen seems needed.';
 
 /** read_tool_guide 에서 서버 안내를 주는 절의 이름과 목록의 한 줄. 서버 안내를 넘기지 않는 대화창이 읽는다(rawdev 2026-12-19). */
@@ -634,6 +645,8 @@ export function buildMcpServer(
   // (draft_work_reading_note.md 4.1절, 4.3절 2번). 연결(MCP 세션) 하나가 AI 대화 하나라서 작업마다 한 번이다
   const briefShown = new Set<string>();
   const noBriefNoted = new Set<string>();
+  // 이 연결에서 Security 절을 read_changes 의 답에 실었는지. 연결마다 한 번이다
+  let securityShown = false;
   // 이 연결에서 작업마다 이미 목록으로 보이거나 수로 적은 내 변경(아직 공통에 들지 않은 것)의 revision(2026-12-10). read_changes 의 새 변경 줄과 "My
   // changes left from before", read_concept 의 내 변경 칸이 보인 것과, 작업 개요로 수만 적은 것(countedPending, rawdev 2026-12-10)이다. 다음 읽기는
   // 그것을 수만 적는다. 같은 대화에서 같은 목록을 부를 때마다 다시 싣지 않으려는 것이다
@@ -1176,6 +1189,11 @@ export function buildMcpServer(
         if (read.briefMissing && !noBriefNoted.has(c.documentId)) {
           noBriefNoted.add(c.documentId);
           noteForCall(BRIEF_NOTES.noBrief);
+        }
+        if (!securityShown && SECURITY_SECTION) {
+          securityShown = true;
+          // 작업 개요가 맨 위에 오는 약속을 지키려고 끝에 붙인다
+          return `${read.text}\n\n${SECURITY_SECTION}\n(These rules are also in the server instructions. Full instructions: read_tool_guide { tools: ["instructions"] }.)`;
         }
         return read.text;
       }),
