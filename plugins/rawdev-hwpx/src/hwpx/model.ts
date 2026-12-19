@@ -102,13 +102,29 @@ export interface DocItem {
   bullets?: Record<string, string>;
   fonts?: string[];
 }
-/** outline: the numbering of the outline levels of the section (outlineShapeIDRef), when a paragraph uses it. */
-export interface SecItem { type: 'sec'; src: Src; paras: string[]; outline?: string }
+/**
+ * outline: the numbering of the outline levels of the section (outlineShapeIDRef), when a paragraph uses it. body:
+ * the height of the text area of its pages in HWP units (the paper less the top and bottom margins, the header and
+ * the footer), read when the file is opened; left out when the section has more than one column or no page
+ * settings, and in works loaded before.
+ */
+export interface SecItem { type: 'sec'; src: Src; paras: string[]; outline?: string; body?: number }
+/**
+ * Where Hangul laid a paragraph of a section out when it saved the file (src/hwpx/read.ts, readLayout), in HWP
+ * units: the top of its first line on its page, or -1 when that is not known any more (the file was changed after
+ * Hangul laid it out, or an operation changed the paragraph or what is before it); the height of its first line
+ * and the space after that line; the page ends Hangul put just before it (0 or 1); and the page ends inside it,
+ * where Hangul cut it. The last two are left out when they are 0.
+ */
+export type Lay = [number, number, number] | [number, number, number, number] | [number, number, number, number, number];
 /**
  * pageBreak: the paragraph starts a new page (pageBreak="1" in the file). Only paragraphs of a section have it, and
- * only when it is set; page.break sets it to false to take a break away.
+ * only when it is set; page.break sets it to false to take a break away. lay: where Hangul laid it out (Lay); only
+ * paragraphs of a section have it, and works loaded before have none. cp: the character format of a paragraph with
+ * no text and no objects (Hangul writes an empty run with only its charPrIDRef), so that a paragraph made like it
+ * takes the same format and so the same line height; left out otherwise.
  */
-export interface ParaItem { type: 'para'; in: string; src: Src | null; paraPr: string; style: string; runs: Piece[]; pageBreak?: boolean }
+export interface ParaItem { type: 'para'; in: string; src: Src | null; paraPr: string; style: string; runs: Piece[]; pageBreak?: boolean; lay?: Lay; cp?: string }
 /**
  * What the screen needs to draw a table or a cell like Hangul, read when the file is opened and never written: bf is
  * the borderFillIDRef, w and h the size in HWP units, pad the inner margins (left, right, top, bottom) in HWP units,

@@ -21,6 +21,7 @@ const SVG = 'http://www.w3.org/2000/svg';
 const ICONS = {
   open: ['M3 6.5V15.5h14V8H9.5L8 6.5z', 'M10 9.5v4.5M8 12l2 2 2-2'],
   save: ['M10 3v9M6.5 8.5L10 12l3.5-3.5M3.5 14v3h13v-3'],
+  push: ['M4 3h12M4 17h12', 'M10 6v8M7 11l3 3 3-3'],
 };
 export function icon(name) {
   const svg = document.createElementNS(SVG, 'svg');
@@ -29,7 +30,7 @@ export function icon(name) {
   return svg;
 }
 /** A button with an icon and a word. */
-export const toolButton = (name, label, title, onClick) => el('button', { type: 'button', class: 'tool', title, on: { click: onClick } }, icon(name), label);
+export const toolButton = (name, label, title, onClick) => el('button', { type: 'button', class: 'tool', 'data-tool': name, title, on: { click: onClick } }, icon(name), label);
 
 /** Keeps the focus and the caret of the field being typed in while the screen draws again (plugin guide 4.7). */
 export function keepFocus(root, fn) {

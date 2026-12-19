@@ -398,6 +398,9 @@ export function readModel(pkg: Pkg, opts: { file: string; name: string }): Model
       if (!ids.length && !QUIET.has(piece.o)) kept[piece.o] = (kept[piece.o] ?? 0) + 1;
       return ids.length ? { ...piece, ids } : piece;
     });
+    // an empty paragraph keeps the format of its empty run, for a paragraph made like it
+    const run = kidsNamed(p, 'run')[0];
+    if (!para.runs.length && run?.attrs.charPrIDRef) { para.cp = clean(run.attrs.charPrIDRef, 20); usedCharPrs.add(para.cp); }
     return pid;
   };
 
@@ -411,12 +414,14 @@ export function readModel(pkg: Pkg, opts: { file: string; name: string }): Model
     app: [version.application, version.appVersion].filter(Boolean).join(' '), kept,
   };
   items[docId] = doc;
+  const laid: Array<[SecItem, XElem[], XElem]> = [];
   for (const part of pkg.sections) {
     const sid = next('s');
     const sec: SecItem = { type: 'sec', src: { part, path: '' }, paras: [] };
     items[sid] = sec;
     doc.sections.push(sid);
     const body = kidsNamed(pkg.xml(part).root, 'p');
+    laid.push([sec, body, pkg.xml(part).root]);
     // the numbering of the outline levels, in the section settings of the first paragraph
     const outline = body[0] ? kidsNamed(body[0], 'run').flatMap((r) => kidsNamed(r, 'secPr'))[0]?.attrs.outlineShapeIDRef : undefined;
     if (outline) sec.outline = clean(outline, 20);
@@ -431,6 +436,7 @@ export function readModel(pkg: Pkg, opts: { file: string; name: string }): Model
   const fills = readBorderFills(pkg.xml(pkg.header).root);
   doc.borderFills = Object.fromEntries([...usedFills].filter((id) => fills[id]).map((id) => [id, fills[id]]));
   Object.assign(doc, readLooks(pkg.xml(pkg.header).root, items, usedParaPrs, usedCharPrs));
+  for (const [sec, body, root] of laid) readLayout(sec, body, root, items, doc.paraLooks ?? {});
   return { doc: docId, items };
 }
 
@@ -456,4 +462,163 @@ function readLooks(root: XElem, items: Record<string, Item>, paraPrs: Set<string
   const charLooks: Record<string, CharLook> = {};
   for (const c of descendants(root, 'charPr')) if (charPrs.has(c.attrs.id ?? '')) charLooks[c.attrs.id!] = readCharLook(c, faces, font);
   return { paraLooks, charLooks, numberings, bullets, fonts };
+}
+
+// --- where Hangul ended the pages ---
+//
+// Hangul saves the lines it laid out in each paragraph (hp:linesegarray, one hp:lineseg for each line), in HWP units.
+// What the files say, read from four government documents and a long guideline saved by Hangul 2020 to 2024
+// (2026-12-19); none of this is computed here, it is only read:
+// - vertpos is the top of the line from the top of the text area of its page, and starts again near 0 on a new
+//   page. vertsize is the height of the line and spacing the space after it (it can be negative). Between two
+//   paragraphs on one page, the top of the next one is exactly the top of the last line before it, plus its height and
+//   its spacing, plus the space after that paragraph and the space before the next one (paraPr margin next and prev):
+//   1,415 of 1,423 cases, and the 8 others came after a floating table (below).
+// - The text area of a page is the paper height less the margins top and bottom, the header and the footer
+//   (pagePr, margin). With landscape NARROWLY the paper is turned, and the width is the height (the line widths,
+//   horzsize, show it). A line fits when its top plus its height is no lower than that; the space after it may run
+//   over. At every page end in the files the next line would not have fitted, and no line ran over.
+// - A new page starts at a paragraph with pageBreak="1" (its first line at 0, or at its space before) and where the
+//   next line does not fit (its first line at 0). A paragraph that does not fit is cut: its lines start again at 0
+//   in the middle of its line list.
+// - A table or picture treated as a letter (pos treatAsChar="1") is one line of the paragraph that holds it: vertsize
+//   is its height with its outer margins (outMargin top and bottom). No such line ran over a page end in the files,
+//   so how Hangul writes a table it cuts in that way was not seen; a line lower than the text area is read as a
+//   table cut at the page end.
+// - A floating table with textWrap TOP_AND_BOTTOM and vertRelTo PARA does not change the line of its paragraph:
+//   it sits at the top of the paragraph plus vertOffset (a negative one written as an unsigned 32-bit number) and
+//   its outer margin top, and the next paragraph starts below it, at its height (hp:sz) plus both outer margins.
+// - Hangul cuts a floating table that does not fit (pageBreak CELL or TABLE). Then hp:sz holds only the height of
+//   the part on the first page, which ends near the bottom of the text area, while the cells (cellSz) keep their
+//   full heights: two tables in the guideline, of 78,364 and 113,422 by their rows, had 46,811 and 54,547 in hp:sz,
+//   and the next paragraph sat on the next page at exactly the rest of the rows plus both outer margins. So a table
+//   whose rows (the tallest cell of each row that spans one row) do not fit below its top is read as cut, and the
+//   rest is the rows less hp:sz, plus the rows marked as header (tc header="1") when it repeats them; the next
+//   paragraph is checked against that. A rest taller than a page is counted as one page end for each text area it
+//   runs over, an estimate, and the paragraph after it is not checked. No cut table with header rows was in the
+//   files, so the header rows are an assumption that the check of the next paragraph will catch when it is wrong.
+// - Floating objects with other wraps or other anchors change the lines in ways not read here, so the paragraph
+//   after them is not checked.
+// - Files that Hangul did not lay out, such as ones a converter made from HWP, have no linesegarray at all.
+// A line list that does not agree with these rules, as when a program changed the file after Hangul laid it out
+// and kept the old lines, gives a top of -1: the place of that paragraph is not known.
+
+interface Line { v: number; h: number; s: number }
+/** The lines of a paragraph, or null when it has none or they are not numbers. */
+function linesOf(p: XElem): Line[] | null {
+  const a = kid(p, 'linesegarray');
+  const out = (a ? kidsNamed(a, 'lineseg') : []).map((l) => ({ v: Number(l.attrs.vertpos), h: Number(l.attrs.vertsize), s: Number(l.attrs.spacing) }));
+  const ok = (n: number, min: number) => Number.isInteger(n) && n >= min && n <= 1e7;
+  return out.length && out.every((l) => ok(l.v, 0) && ok(l.h, 0) && ok(l.s, -1e7)) ? out : null;
+}
+
+/** The height of the text area of the pages of a section, from its page settings, or undefined. */
+export function bodyHeight(first: XElem | undefined): number | undefined {
+  const secPr = first ? kidsNamed(first, 'run').flatMap((r) => kidsNamed(r, 'secPr'))[0] : undefined;
+  const page = secPr ? kid(secPr, 'pagePr') : undefined;
+  const margin = page ? kid(page, 'margin') : undefined;
+  if (!page || !margin) return undefined;
+  const n = (v: string | undefined) => { const x = Number(v); return Number.isInteger(x) && x >= 0 && x <= 1e7 ? x : NaN; };
+  const tall = page.attrs.landscape === 'NARROWLY' ? n(page.attrs.width) : n(page.attrs.height);
+  const body = tall - n(margin.attrs.top) - n(margin.attrs.bottom) - n(margin.attrs.header) - n(margin.attrs.footer);
+  return Number.isInteger(body) && body > 0 ? body : undefined;
+}
+
+/** The height of the rows of a table by its cells: the tallest cell of each row among the cells that span one row. */
+function rowHeights(tbl: XElem): { all: number; header: number } {
+  const rows = new Map<number, number>();
+  const heads = new Set<number>();
+  for (const tr of kidsNamed(tbl, 'tr')) {
+    for (const tc of kidsNamed(tr, 'tc')) {
+      if (num(kid(tc, 'cellSpan')?.attrs.rowSpan, 1) !== 1) continue;
+      const row = num(kid(tc, 'cellAddr')?.attrs.rowAddr);
+      rows.set(row, Math.max(rows.get(row) ?? 0, num(kid(tc, 'cellSz')?.attrs.height)));
+      if (tc.attrs.header === '1') heads.add(row);
+    }
+  }
+  let all = 0;
+  let header = 0;
+  for (const [row, h] of rows) { all += h; if (heads.has(row)) header += h; }
+  return { all, header };
+}
+
+/**
+ * How the floating objects of a paragraph whose first line is at top push what comes after it: below, the top of
+ * what comes next on the same page; over, the page ends inside a cut table; rest, the top of what comes next on the
+ * page after a cut table; open, when what comes next cannot be checked.
+ */
+function floats(p: XElem, top: number, body: number): { below: number; over: number; rest: number | null; open: boolean } {
+  const out = { below: -Infinity, over: 0, rest: null as number | null, open: false };
+  for (const run of kidsNamed(p, 'run')) {
+    for (const c of kids(run)) {
+      const pos = kid(c, 'pos');
+      if (!pos || pos.attrs.treatAsChar === '1') continue;
+      const wrap = c.attrs.textWrap ?? '';
+      if (wrap === 'BEHIND_TEXT' || wrap === 'IN_FRONT_OF_TEXT') continue;
+      if (wrap !== 'TOP_AND_BOTTOM' || pos.attrs.vertRelTo !== 'PARA') { out.open = true; continue; }
+      const m = kid(c, 'outMargin')?.attrs ?? {};
+      // Hangul writes a negative offset as an unsigned 32-bit number (4294966969 for -327). The one table in the
+      // files that a negative offset would lift above the text area stayed at its top (the next paragraph showed it)
+      const off = num(pos.attrs.vertOffset);
+      const from = Math.max(0, top + (off >= 2 ** 31 ? off - 2 ** 32 : off)) + num(m.top);
+      const height = num(kid(c, 'sz')?.attrs.height);
+      const rows = c.local === 'tbl' ? rowHeights(c) : { all: 0, header: 0 };
+      if (from + height <= body && from + rows.all > body && rows.all > height) {
+        // cut at a row: the rest goes on the next page, with the header rows again
+        const rest = rows.all - height + (c.attrs.repeatHeader === '1' ? rows.header : 0);
+        if (rest <= body) { out.over += 1; out.rest = Math.max(out.rest ?? -Infinity, rest + num(m.top) + num(m.bottom)); } else { out.over += 1 + Math.ceil((rest - body) / body); out.open = true; }
+        continue;
+      }
+      const end = from + height;
+      if (end > body) { out.over += Math.ceil((end - body) / body); out.open = true; } else out.below = Math.max(out.below, end + num(m.bottom));
+    }
+  }
+  return out;
+}
+
+/**
+ * Reads where Hangul laid out the paragraphs of the body of a section into their lay, and the height of the text
+ * area into the section's body. A section with more than one column is left out: its lines start again at each column.
+ * So is a section none of whose paragraphs has lines, as in a file a converter made: it has no layout to read.
+ */
+function readLayout(sec: SecItem, body: XElem[], root: XElem, items: Record<string, Item>, looks: Record<string, ParaLook>) {
+  const height = bodyHeight(body[0]);
+  if (height === undefined || descendants(root, 'colPr').some((c) => num(c.attrs.colCount, 1) > 1)) return;
+  if (!body.some((p) => linesOf(p))) return;
+  sec.body = height;
+  let prev: { last: Line; next: number; below: number; rest: number | null; open: boolean } | null = null;
+  body.forEach((p, k) => {
+    const para = items[sec.paras[k]] as ParaItem;
+    const lines = linesOf(p);
+    if (!lines) { prev = null; return; }
+    const [before, after] = looks[para.paraPr]?.sp ?? [0, 0];
+    const first = lines[0];
+    const startsPage = k === 0 || p.attrs.pageBreak === '1' || p.attrs.columnBreak === '1';
+    let known: boolean;
+    let soft = 0;
+    if (startsPage) known = first.v <= Math.max(0, before);
+    else if (!prev) known = false;
+    else if (prev.open) known = true;
+    else if (prev.rest !== null) known = first.v === prev.rest || first.v === prev.rest + before;
+    else {
+      const text = prev.last.v + prev.last.h + prev.last.s + prev.next + before;
+      const next = Math.max(text, prev.below);
+      if (first.v < prev.last.v) {
+        soft = 1;
+        known = first.v <= Math.max(0, before) && next + first.h > height;
+      } else known = first.v === next || first.v === Math.max(text, prev.below + before);
+    }
+    // page ends inside: lines that start again at the top, a line lower than the text area, a floating table cut
+    let cuts = 0;
+    for (let i = 1; i < lines.length; i += 1) if (lines[i].v < lines[i - 1].v) cuts += 1;
+    const low = Math.max(...lines.map((l) => l.v + l.h));
+    const f = floats(p, first.v, height);
+    if (low > height) cuts += Math.ceil((low - height) / height);
+    cuts += f.over;
+    const lay: number[] = [known ? first.v : -1, first.h, first.s];
+    if (soft || cuts) lay.push(soft);
+    if (cuts) lay.push(cuts);
+    para.lay = lay as ParaItem['lay'];
+    prev = { last: lines[lines.length - 1], next: after, below: f.below, rest: f.rest, open: f.open || low > height };
+  });
 }

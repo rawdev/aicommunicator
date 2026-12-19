@@ -45,6 +45,15 @@ button svg { display: block; width: 18px; height: 18px; fill: none; stroke: curr
 .page::before { flex: 0 0 16px; }
 .page.first { margin-top: 0; }
 .page.first::before, .page.first::after { border-top-color: transparent; }
+/* Where Hangul ended a page because the text ran over: fainter than a person's page, dashed and lighter when not sure */
+.page.soft { margin: 10px 0 8px; color: #8f98a3; }
+.page.soft::before, .page.soft::after { border-top: 1px dotted #b3bac2; }
+.page.soft.unsure { color: #b3bac2; }
+.page.soft.unsure::before, .page.soft.unsure::after { border-top: 1px dashed #d3d7dc; }
+/* What Hangul cut at a page end */
+.cutmark { font: 11px system-ui, sans-serif; color: #a8321f; margin: 4px 0 1px; user-select: none; }
+.cutmark.unsure { color: #c99a90; }
+.para.cut { box-shadow: inset 2px 0 0 #e3a092; }
 .secname { font: 11px system-ui, sans-serif; color: #7a828c; margin-bottom: 6px; }
 .para { white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; min-height: 1.3em; margin: 0 0 4px; padding: 1px 4px; border-radius: 4px; cursor: pointer; line-height: 1.6; }
 .para:hover { background: rgba(31, 106, 140, .06); }

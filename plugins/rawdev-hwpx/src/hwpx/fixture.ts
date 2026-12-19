@@ -187,3 +187,64 @@ export function withParaLooks(edits: ParaLookEdit[] = PARA_LOOKS, bytes = fixtur
   if (left.size) throw new Error(`no paragraph starts with ${[...left].map((x) => x.start).join(', ')}`);
   return writeZip(zip, changed);
 }
+
+/** The text height of the body of a page of the test file: A4 less its margins, header and footer (read.ts bodyHeight). */
+export const FIXTURE_BODY = 65762;
+/** An empty paragraph as Hangul writes it: a run with only its character format, and one line. */
+const emptyPara = (pos: number) => '<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"/>'
+  + `<hp:linesegarray><hp:lineseg textpos="0" vertpos="${pos}" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="42520" flags="393216"/></hp:linesegarray></hp:p>`;
+
+/**
+ * The test file laid out as Hangul does it, with `empties` empty paragraphs put in the first section before the
+ * paragraph whose text starts with `before`. The lines of the paragraphs of the section get the places Hangul gives
+ * them: each line below the one before (its height and its spacing), and at the top of the next page (0) when it does
+ * not fit on the page. A paragraph whose lines go over a page end is cut. The footnote paragraph, which has no line
+ * layout in the test file, gets one line. With floatRow the table floats below the line of its paragraph (treatAsChar
+ * 0) with rows of that height, and when its rows do not fit below that line Hangul cuts it after the last row that
+ * fits: hp:sz then holds the part on the page, and the next paragraph starts below the rest on the next page.
+ */
+export function withLayout(empties: number, before: string, bytes = fixtureBytes(), floatRow = 0): Uint8Array {
+  const zip = readZip(bytes);
+  const e = zip.entries.find((x) => x.name === 'Contents/section0.xml')!;
+  const text = new TextDecoder().decode(entryData(zip, e));
+  // the paragraphs of the section, not those inside tables and notes
+  const top: Array<[number, number]> = [];
+  const tag = /<hp:p [^>]*>|<\/hp:p>/g;
+  let depth = 0;
+  let from = 0;
+  for (let m = tag.exec(text); m; m = tag.exec(text)) {
+    if (m[0] !== '</hp:p>') { if (depth === 0) from = m.index; depth += 1; } else { depth -= 1; if (depth === 0) top.push([from, m.index + m[0].length]); }
+  }
+  const head = text.slice(0, top[0][0]);
+  const tail = text.slice(top[top.length - 1][1]);
+  const paras = top.map(([a, b]) => text.slice(a, b));
+  const at = paras.findIndex((p) => p.includes(`<hp:t>${before}`));
+  if (at < 0) throw new Error(`no paragraph starts with ${before}`);
+  paras.splice(at, 0, ...Array.from({ length: empties }, () => emptyPara(0)));
+  let pos = 0;
+  const out = paras.map((q, k) => {
+    const floats = floatRow > 0 && q.includes('<hp:tbl ');
+    const p = !floats ? q : q.replace('treatAsChar="1"', 'treatAsChar="0"').replace(/<hp:cellSz width="(\d+)" height="\d+"\/>/g, `<hp:cellSz width="$1" height="${floatRow}"/>`)
+      .replace(/(<hp:lineseg [^>]*)vertsize="5764" textheight="5764" baseline="4899"/, '$1vertsize="1000" textheight="1000" baseline="850"');
+    const own = /<hp:linesegarray>((?:(?!<hp:linesegarray>)[\s\S])*?)<\/hp:linesegarray><\/hp:p>$/.exec(p);
+    const body = own ? own[1] : '<hp:lineseg textpos="0" vertpos="0" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="42520" flags="393216"/>';
+    const lines = body.replace(/<hp:lineseg [^>]*\/>/g, (line) => {
+      const size = Number(/vertsize="(\d+)"/.exec(line)![1]);
+      const spacing = Number(/spacing="(\d+)"/.exec(line)![1]);
+      if (k > 0 && pos + size > FIXTURE_BODY) pos = 0;
+      const placed = line.replace(/vertpos="\d+"/, `vertpos="${pos}"`);
+      pos += size + spacing;
+      return placed;
+    });
+    let done = own ? p.slice(0, own.index) + `<hp:linesegarray>${lines}</hp:linesegarray></hp:p>` : `${p.slice(0, -'</hp:p>'.length)}<hp:linesegarray>${lines}</hp:linesegarray></hp:p>`;
+    if (floats) {
+      const from = Number(/vertpos="(\d+)"/.exec(lines)![1]);
+      const rows = 3 * floatRow;
+      const part = rows <= FIXTURE_BODY - from ? rows : Math.floor((FIXTURE_BODY - from) / floatRow) * floatRow;
+      done = done.replace(/(<hp:sz width="42520" widthRelTo="ABSOLUTE" height=")\d+"/, `$1${part}"`);
+      pos = part < rows ? rows - part : Math.max(pos, from + rows);
+    }
+    return done;
+  });
+  return writeZip(zip, new Map([[e.name, new TextEncoder().encode(head + out.join('') + tail)]]));
+}

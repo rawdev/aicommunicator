@@ -1,7 +1,9 @@
 // The start of the screen. It draws the records as a document, keeps what the person picked, and opens and saves
-// files (file.js). The records are the truth; the screen sends an operation only when the person opens or saves a file.
+// files (file.js). The records are the truth; the screen sends an operation only when the person opens or saves a
+// file, or presses Next page (page.push).
 import { showClears, showRead } from '@aic/plugin-sdk/show';
 import { piecesText } from '../src/hwpx/model.ts';
+import { bodyParaOf, pushPlan } from '../src/hwpx/pages.ts';
 import { openPackage } from '../src/hwpx/read.ts';
 import { busy, byId, el, toast, toolButton } from './dom.js';
 import { bytesOf, openFile, saveFile, toDataUrl } from './file.js';
@@ -98,6 +100,7 @@ function paint() {
   for (const x of app.pick.items) for (const n of nodesOf(x.kind, x.id)) n.classList.add('sel');
   for (const id of app.shown?.targets ?? []) for (const n of paper.querySelectorAll(`[data-id="${CSS.escape(id)}"]`)) n.classList.add('ai');
   app.talk?.update();
+  updateTools();
 }
 
 // --- buttons ---
@@ -106,7 +109,8 @@ const tools = {};
 function buildTools() {
   tools.open = toolButton('open', 'Open', 'Pick an HWPX file. It takes the place of the document on this screen', () => void openFile(app));
   tools.save = toolButton('save', 'Save', 'Save a new HWPX file with the changes in the work folder', () => void saveFile(app));
-  byId('tools').replaceChildren(tools.open, tools.save);
+  tools.push = toolButton('push', 'Next page', 'Move what you picked to the top of the next page, with empty lines before it as people do in Hangul', () => void pushPage());
+  byId('tools').replaceChildren(tools.push, tools.open, tools.save);
 }
 function updateTools() {
   if (!tools.open) return;
@@ -115,6 +119,30 @@ function updateTools() {
   tools.save.hidden = ro || !docOf();
   tools.save.disabled = !app.original?.pkg || app.caps.files?.addFile !== true;
   tools.save.title = app.caps.files?.addFile !== true ? 'This version of AIC cannot take files made by a screen. Update AIC' : !app.original?.pkg ? app.original?.error ?? 'Reading the original file' : 'Save a new HWPX file with the changes in the work folder';
+  tools.push.hidden = ro || !docOf() || !pushTarget();
+}
+
+// --- moving to the next page ---
+
+/** What Next page moves: one picked paragraph, table, cell (its table) or picture in the body of a section. */
+function pushTarget() {
+  const [x, more] = app.pick.items;
+  if (!x || more || !['para', 'table', 'cell', 'pic'].includes(x.kind) || !app.model?.items[x.id]) return null;
+  const pid = bodyParaOf(app.model, x.id);
+  return pid ? { id: x.id, pid } : null;
+}
+/** One person's edit: page.push, which Undo takes back in one step. Its summary says what it did. */
+async function pushPage() {
+  const t = pushTarget();
+  if (!t || app.readOnly()) return;
+  const plan = pushPlan(app.model, t.pid);
+  if (plan.kind === 'none') { toast(`It already starts a page: ${plan.why}.`); return; }
+  try {
+    const res = await call('applyOperation', { base: app.base, steps: [{ op: 'page.push', input: { at: t.id } }] });
+    if (!res?.ok) { toast(res?.summary ?? res?.error ?? 'Could not move it to the next page', true); return; }
+    toast(plan.kind === 'break' ? `It now starts a new page with a page break, because ${plan.why}.` : `Moved it to the next page with ${plan.count} empty line${plan.count === 1 ? '' : 's'} before it. Undo takes them away.`, false);
+    await app.refresh();
+  } catch (e) { toast(e.message, true); }
 }
 
 // --- picking ---

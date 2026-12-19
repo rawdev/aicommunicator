@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { load, LOOKS, withCellLooks, withPageBreaks, withParaLooks } from './hwpx/fixture.ts';
+import { load, LOOKS, withCellLooks, withLayout, withPageBreaks, withParaLooks } from './hwpx/fixture.ts';
 import type { ParaItem } from './hwpx/model.ts';
 import { pluginDir } from './load.ts';
 
@@ -79,6 +79,13 @@ class FakeNode {
   get textContent(): string { return this.kids.map((k) => (typeof k === 'string' ? k : k.textContent)).join(''); }
 }
 
+/** A work loaded before the plugin read where Hangul ended the pages: no lay on its paragraphs, no body on its sections. */
+const unlaid = (m: Any) => {
+  const out = JSON.parse(JSON.stringify(m));
+  for (const it of Object.values(out.items) as Any[]) { delete it.lay; delete it.body; delete it.cp; }
+  return out;
+};
+
 test('pages: a thin line with the page number at each section and each page break, and nowhere else', async () => {
   const g = globalThis as Any;
   const saved = { document: g.document, Node: g.Node };
@@ -95,16 +102,54 @@ test('pages: a thin line with the page number at each section and each page brea
       return out;
     };
     const page = (m: Any) => flat(renderDoc(m, () => null)).filter((x) => !/^p\d+$/.test(x) || ['p0', 'p3', 'p17', 'p18', 'p19'].includes(x));
-    // two sections, no page break: page 2 starts at the second section
-    assert.deepEqual(page(model), ['page first: Page 1', 'Section 1', 'p0', 'p3', 'p17', 'page: Page 2', 'Section 2', 'p18', 'p19']);
+    // a work loaded before: two sections, no page break: page 2 starts at the second section
+    assert.deepEqual(page(unlaid(model)), ['page first: Page 1', 'Section 1', 'p0', 'p3', 'p17', 'page: Page 2', 'Section 2', 'p18', 'p19']);
     // a page break in the body is a page; one in a cell is not
     const broken = load(withPageBreaks(['마지막', '칸 1-1'])).model;
     assert.equal((broken.items.p17 as ParaItem).pageBreak, true);
-    assert.deepEqual(page(broken), ['page first: Page 1', 'Section 1', 'p0', 'p3', 'page: Page 2', 'p17', 'page: Page 3', 'Section 2', 'p18', 'p19']);
+    assert.deepEqual(page(unlaid(broken)), ['page first: Page 1', 'Section 1', 'p0', 'p3', 'page: Page 2', 'p17', 'page: Page 3', 'Section 2', 'p18', 'p19']);
     // one page: no line and no number
     const one = JSON.parse(JSON.stringify(model));
     one.items.d0.sections = ['s0'];
     assert.deepEqual(flat(renderDoc(one, () => null)).filter((x) => !/^p\d+$/.test(x)), []);
+    assert.deepEqual(flat(renderDoc(unlaid(one), () => null)).filter((x) => !/^p\d+$/.test(x)), []);
+  } finally {
+    g.document = saved.document;
+    g.Node = saved.Node;
+  }
+});
+
+test('pages Hangul ended: a faint line, a label on what it cut, and not sure after a change', async () => {
+  const g = globalThis as Any;
+  const saved = { document: g.document, Node: g.Node };
+  g.Node = FakeNode;
+  g.document = { createElement: (tag: string) => new FakeNode(tag) };
+  try {
+    const { renderDoc } = await screen('render.js');
+    /** Page lines, cut labels and the paragraphs with the cut class, in order, with their title when not sure. */
+    const flat = (n: FakeNode, out: string[] = []): string[] => {
+      if (/\b(page|cutmark)\b/.test(n.className)) out.push(`${n.className}: ${n.textContent}${n.attrs.title?.startsWith('Not sure') ? ' (title not sure)' : ''}`);
+      else if (n.attrs['data-kind'] === 'para' && /\bcut\b/.test(n.className)) out.push(`cut ${n.attrs['data-id']}`);
+      for (const k of n.kids) if (typeof k !== 'string') flat(k, out);
+      return out;
+    };
+    // 34 empty lines before the paragraph with a tab: Hangul moved the table to page 2
+    const two = load(withLayout(34, '탭')).model;
+    assert.deepEqual(flat(renderDoc(two, () => null)), ['page first: Page 1', 'page soft: Hangul page 1 ends', 'page: Page 3']);
+    // 36: the paragraph with a tab runs over the page end, and is cut
+    const cut = load(withLayout(36, '탭')).model;
+    assert.deepEqual(flat(renderDoc(cut, () => null)), ['page first: Page 1', 'cutmark: Cut by the page end', 'cut p39', 'page: Page 3']);
+    // a floating table cut at a row
+    const tbl = load(withLayout(20, '칸 0-0', undefined, 20000)).model;
+    assert.deepEqual(flat(renderDoc(tbl, () => null)), ['page first: Page 1', 'cutmark: Cut by the page end', 'cut p24', 'page: Page 3']);
+    // after a change before it, the place of the page end is not sure, and the numbers after it carry "?"
+    const changed = JSON.parse(JSON.stringify(two));
+    changed.items.p3.lay[0] = -1;
+    assert.deepEqual(flat(renderDoc(changed, () => null)), ['page first: Page 1', 'page soft unsure: Hangul page 1? ends (title not sure)', 'page: Page 3?']);
+    // a page a person started is sure again
+    const later = JSON.parse(JSON.stringify(cut));
+    later.items.p20.lay[0] = -1;
+    assert.deepEqual(flat(renderDoc(later, () => null)), ['page first: Page 1', 'cutmark unsure: Cut by the page end (title not sure)', 'cut p39', 'page: Page 3?']);
   } finally {
     g.document = saved.document;
     g.Node = saved.Node;

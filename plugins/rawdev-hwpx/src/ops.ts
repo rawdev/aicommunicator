@@ -1,8 +1,9 @@
 // The operations. Each one reads the input, refuses with a sentence that says how to fix it, and changes only the
-// records it must. The screen sends doc.load when the person picks a file and output.add when the person saves;
-// the AI sends the others.
+// records it must. The screen sends doc.load when the person picks a file, output.add when the person saves and
+// page.push when the person presses Next page; the AI sends the others, and page.push too.
 import type { CallContext, PlanOk, StateSnapshot } from '@aic/plugin-sdk';
 import { BORDER_SIDES, type CharFmt, FMT_KEYS, type Fmt, type Holder, type Item, type Model, type ParaItem, type Piece, piecesText } from './hwpx/model.ts';
+import { bodyParaOf, layOk, pageMarks, pushPlan } from './hwpx/pages.ts';
 import { charPrsOf, modelOf, Tx, TYPES } from './records.ts';
 import { findAll, formatRange, replaceRange, setText } from './text.ts';
 import { bad, cut, got, idsInput, isObject, LIMIT, many, onlyKeys, q, Reject, some, textInput } from './values.ts';
@@ -57,11 +58,14 @@ function placeOf(tx: Tx, id: string): string {
   return h?.type === 'cell' ? `${id} in cell ${p.in}` : h?.type === 'box' ? `${id} in the ${h.kind} ${p.in}` : id;
 }
 
-/** The format a new paragraph takes from another: its paragraph format and the format of its first or last text. */
+/**
+ * The format a new paragraph takes from another: its paragraph format and the format of its first or last text, or
+ * of its empty run when it has no text.
+ */
 function newPara(tx: Tx, like: ParaItem, holder: string, text: string, last: boolean): string {
   const texts = like.runs.filter((x) => x.t !== undefined);
   const from = (last ? texts[texts.length - 1] : texts[0]) ?? like.runs[last ? like.runs.length - 1 : 0];
-  const piece: Piece = { r: -1, at: -1, cp: from?.cp ?? '0', t: text };
+  const piece: Piece = { r: -1, at: -1, cp: from?.cp ?? like.cp ?? '0', t: text };
   if (from?.f) piece.f = { ...from.f };
   return tx.create({ type: 'para', in: holder, src: null, paraPr: like.paraPr, style: like.style, runs: [piece] });
 }
@@ -235,12 +239,102 @@ const pageBreak: Handler = (tx, input) => {
     if (h.type !== 'sec') throw new Reject('INVALID_STATE', `${placeOf(tx, id)} is not in the body of a section. A page break goes only on a paragraph of the body, not in a table cell, a note or a text box`);
     if (h.paras[0] === id) throw new Reject('INVALID_STATE', `${id} is the first paragraph of its section, and a section already starts a new page. Give a paragraph after it`);
     if (Boolean(p.pageBreak) === on) continue;
-    tx.put(id, { ...p, pageBreak: on });
+    setBreak(tx, id, on);
     changed.push(id);
   }
   const same = ids.filter((id) => !changed.includes(id));
   if (!changed.length) return `${some(ids)} already ${on ? 'started a new page' : 'had no page break'}`;
   return `${changed.length === 1 ? `${changed[0]} now ${on ? 'starts a new page' : 'has no page break'}` : `${many(changed.length, 'paragraph')} now ${on ? 'start a new page' : 'have no page break'}: ${some(changed)}`}${same.length ? `. ${some(same)} already ${on ? 'started a new page' : 'had no page break'}` : ''}`;
+};
+
+/**
+ * Sets or takes away the page break of a paragraph of a section. One that now starts a page sits at its top (unless
+ * Hangul cut it, which may change); one that does not any more sits where Hangul puts it, which is not known. Either
+ * way what follows it moved.
+ */
+function setBreak(tx: Tx, id: string, on: boolean) {
+  const p = tx.para(id);
+  const s = tx.holder(p.in);
+  const lay = !p.lay ? undefined : on && !p.lay[4] ? [0, p.lay[1], p.lay[2]] : [-1, p.lay[1], p.lay[2]];
+  tx.put(id, { ...p, pageBreak: on, ...(lay ? { lay: lay as ParaItem['lay'] } : {}) });
+  unplace(tx, s.paras[s.paras.indexOf(id) + 1]);
+}
+
+/** A paragraph of a section whose place on its page is not known any more: its lay keeps the line, not the top. */
+function unplace(tx: Tx, id: string | undefined) {
+  const p = id === undefined ? undefined : tx.get(id);
+  if (p?.type !== 'para' || !p.lay || p.lay[0] < 0) return;
+  tx.put(id!, { ...p, lay: [-1, ...p.lay.slice(1)] as ParaItem['lay'] });
+}
+
+/**
+ * After an operation: a paragraph of a section that changed, or whose table, picture or note changed, is not where
+ * Hangul laid it out any more, nor is the paragraph after one that was removed. The screen then shows the page ends
+ * after it as not sure, up to the next page a person started.
+ */
+function unplaceChanged(tx: Tx) {
+  const was = tx.m.items;
+  const now = (id: string) => tx.get(id) ?? was[id];
+  for (const id of tx.touched()) {
+    const it = now(id);
+    if (!it || it.type === 'sec' || it.type === 'doc' || it.type === 'output') continue;
+    if (!tx.get(id)) {
+      // removed from a section: the paragraph that now follows the place it had
+      const old = it.type === 'para' ? was[it.in] : undefined;
+      if (old?.type === 'sec') unplace(tx, old.paras.slice(old.paras.indexOf(id) + 1).find((x) => tx.get(x)));
+      continue;
+    }
+    let at = id;
+    for (let k = 0; k < 64; k += 1) {
+      const x = now(at);
+      if (!x || x.type === 'sec' || x.type === 'doc' || x.type === 'output') break;
+      if (x.type === 'para' && now(x.in)?.type === 'sec') { unplace(tx, at); break; }
+      at = x.in;
+    }
+  }
+}
+
+/** The name of what page.push moves, for its summary: the table when it was given by its cell or table. */
+function pushName(tx: Tx, id: string, pid: string): string {
+  const it = tx.get(id);
+  if (it?.type === 'table') return `table ${id}`;
+  for (let at = id, k = 0; k < 64 && at !== pid; k += 1) {
+    const x = tx.get(at);
+    if (!x || x.type === 'doc' || x.type === 'sec' || x.type === 'output') break;
+    if (x.type === 'table') return `table ${at}`;
+    at = x.in;
+  }
+  return `paragraph ${pid}`;
+}
+
+const push: Handler = (tx, input) => {
+  onlyKeys(input, ['at'], 'page.push');
+  const id = input.at;
+  const it = typeof id === 'string' ? tx.get(id) : undefined;
+  if (!it || it.type === 'doc' || it.type === 'sec' || it.type === 'output') throw new Reject(it ? 'INVALID_INPUT' : 'TARGET_NOT_FOUND', it ? `at is the id of a paragraph, table, cell or picture; ${id} is a ${it.type === 'sec' ? 'section' : it.type === 'doc' ? 'document' : 'saved file'}` : `There is no ${JSON.stringify(id)}. Read the document with read_concept to see the ids`);
+  const pid = bodyParaOf(tx.m, id as string);
+  if (!pid) throw new Reject('INVALID_STATE', `${id} is in a header, footer, note or text box, not in the body of a section, so it has no page of its own to move from`);
+  const name = pushName(tx, id as string, pid);
+  const plan = pushPlan(tx.m, pid, pageMarks(tx.m), LIMIT.lines);
+  const p = tx.para(pid);
+  const s = tx.holder(p.in);
+  const at = s.paras.indexOf(pid);
+  if (plan.kind === 'none') return `${name} already starts a page: ${plan.why}`;
+  if (plan.kind === 'break') {
+    // a paragraph already at the top of a page stays where it is, so its place and what follows stay known
+    if (plan.top) tx.put(pid, { ...p, pageBreak: true });
+    else setBreak(tx, pid, true);
+    return `${name} now starts a new page with a page break (${pid}), because ${plan.why}`;
+  }
+  const like = tx.para(plan.like);
+  const made = plan.lays.map((lay) => { const nid = newPara(tx, like, p.in, '', false); tx.put(nid, { ...tx.para(nid), lay }); return nid; });
+  const paras = s.paras.slice();
+  paras.splice(at, 0, ...made);
+  tx.put(p.in, { ...s, paras });
+  tx.put(pid, { ...p, lay: plan.at });
+  // what came after it moved, by an amount Hangul works out when it lays the pages out again
+  unplace(tx, s.paras[at + 1]);
+  return `Put ${made.length === 1 ? `an empty line (${made[0]})` : `${many(made.length, 'empty line')} (${made[0]} to ${made[made.length - 1]})`} before ${name}, like ${plan.like}, so it starts the next page${plan.down ? ', one line below the top: the last empty line went to that page too' : ''}`;
 };
 
 const addOutput: Handler = (tx, input, state) => {
@@ -331,8 +425,9 @@ function checkModel(v: unknown): Model {
     const it = items[id];
     if (!ID.test(id) || !isObject(it) || !TYPES.includes(it.type as Item['type']) || it.type === 'output') throw no(`the item ${id.slice(0, 40)} is not valid`);
     const ok = it.type === 'doc' ? str(it.file, 40) && str(it.name, 500) && ids(it.sections) && isObject(it.charPrs) && isObject(it.paraPrs) && isObject(it.styles) && isObject(it.bins) && str(it.app, 300) && isObject(it.kept) && fills(it.borderFills) && looksOk(it)
-      : it.type === 'sec' ? src(it.src) && ids(it.paras) && (it.outline === undefined || str(it.outline, 20))
+      : it.type === 'sec' ? src(it.src) && ids(it.paras) && (it.outline === undefined || str(it.outline, 20)) && (it.body === undefined || int(it.body, 1))
         : it.type === 'para' ? str(it.in, 40) && src(it.src) && str(it.paraPr, 20) && str(it.style, 20) && Array.isArray(it.runs) && it.runs.every(pieceOk) && (it.pageBreak === undefined || typeof it.pageBreak === 'boolean')
+          && (it.lay === undefined || layOk(it.lay)) && (it.cp === undefined || str(it.cp, 20))
           : it.type === 'table' ? str(it.in, 40) && src(it.src) && int(it.rows, 1) && int(it.cols, 1) && ids(it.cells) && ids(it.boxes) && look(it)
             : it.type === 'cell' ? str(it.in, 40) && src(it.src) && int(it.row) && int(it.col) && int(it.rowSpan, 1) && int(it.colSpan, 1) && ids(it.paras) && cellLook(it)
               : it.type === 'box' ? str(it.in, 40) && str(it.kind, 40) && src(it.src) && ids(it.paras)
@@ -348,6 +443,8 @@ function checkModel(v: unknown): Model {
     if (!it || !type.includes(it.type as string)) throw no(`${id} is missing or of the wrong kind`);
     if (seen.has(id)) throw no(`${id} is used twice`);
     if (it.type !== 'sec' && it.in !== parent) throw no(`${id} does not point back to ${parent}`);
+    // only a paragraph of a section has a place on a page
+    if (it.type === 'para' && it.lay !== undefined && (items[parent] as Record<string, unknown>).type !== 'sec') throw no(`${id} is not in a section but has a place on a page`);
     seen.add(id);
     const list = (k: string) => it[k] as string[];
     if (it.type === 'sec' || it.type === 'cell' || it.type === 'box') {
@@ -415,12 +512,15 @@ export const OPERATIONS: Record<string, Handler> = {
   'text.format': format,
   'text.replace': replace,
   'page.break': pageBreak,
+  'page.push': push,
   'output.add': addOutput,
   'output.remove': removeOutput,
   'doc.load': load,
 };
 
-const NEEDS_DOC = new Set(['para.set', 'para.insert', 'para.remove', 'cell.set', 'text.format', 'text.replace', 'page.break']);
+const NEEDS_DOC = new Set(['para.set', 'para.insert', 'para.remove', 'cell.set', 'text.format', 'text.replace', 'page.break', 'page.push']);
+/** Operations that do not move the body (loading a file, the list of saved files), and page.break and page.push, which place what they move. */
+const KEEPS_PLACES = new Set(['doc.load', 'output.add', 'output.remove', 'page.break', 'page.push']);
 
 export function operate(state: StateSnapshot, op: { op: string; as?: string; input?: Record<string, unknown> }, ctx: CallContext): PlanOk {
   const handler = OPERATIONS[op.op];
@@ -431,6 +531,7 @@ export function operate(state: StateSnapshot, op: { op: string; as?: string; inp
   const tx = new Tx(modelOf(state), ctx, op.op === 'doc.load' ? undefined : op.as);
   if (NEEDS_DOC.has(op.op)) tx.doc();
   const summary = handler(tx, input, state);
+  if (!KEEPS_PLACES.has(op.op)) unplaceChanged(tx);
   return { changes: tx.changes(), summary: /[.?!]$/.test(summary) ? summary : `${summary}.` };
 }
 

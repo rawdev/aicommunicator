@@ -69,8 +69,9 @@ test('loading: records in document order, read_concept with ids, formats and obj
   assert.match(text, /ce5 row 2-3, column 3:\n/);
   assert.match(text, /\(pa15\) ⟦picture im1, 2\.0 cm by 1\.5 cm⟧/);
   assert.match(text, /\(pa16\) 각주가 달린 문단입니다\.⟦footnote bx1⟧\n {4}⟦footnote bx1⟧:\n {6}\(pa17 style "각주"\) ⟦number⟧⟦c3⟧각주의 글입니다\./);
-  assert.match(text, /Section 2 \(sec2\):\n {2}⟦page 2⟧\n {2}\(pa19\) \n {2}\(pa20\) 둘째 구역/);
-  assert.match(text, /\n2 pages where a person started them \(each section and each page break\); ⟦page N⟧ marks where page N starts\./);
+  // the footnote paragraph of the test file has no line layout, so whether Hangul ended a page after it is not known
+  assert.match(text, /Section 2 \(sec2\):\n {2}⟦page 2\?⟧\n {2}\(pa19\) \n {2}\(pa20\) 둘째 구역/);
+  assert.match(text, /\n2 pages where a person started them \(each section and each page break\), and the pages Hangul ended where the text ran over, from the line layout in the file: ⟦page N⟧ marks where page N starts, ⟦Hangul page N ends⟧ where Hangul ended page N, and ⟦cut by the page end⟧ a paragraph or table Hangul cut at a page end\./);
   assert.doesNotMatch(text, /⟦page 1⟧/);
   assert.doesNotMatch(text, /section settings|\$~/);
   // the screen writes from json: nothing changed gives the original file
@@ -265,12 +266,13 @@ test('page.break: on and off, read_concept marks the pages, and the file changes
   const { text } = await read(w);
   assert.match(text, /\n4 pages where a person started them/);
   assert.match(text, /\n {2}⟦page 2⟧\n {2}\(pa15\) ⟦picture im1/);
-  assert.match(text, /\n {2}⟦page 3⟧\n {2}\(pa18\) 마지막/);
-  assert.match(text, /Section 2 \(sec2\):\n {2}⟦page 4⟧\n {2}\(pa19\)/);
+  // after the footnote paragraph, which has no line layout, the numbers only count the lines shown
+  assert.match(text, /\n {2}⟦page 3\?⟧\n {2}\(pa18\) 마지막/);
+  assert.match(text, /Section 2 \(sec2\):\n {2}⟦page 4\?⟧\n {2}\(pa19\)/);
   // a scope keeps the numbers of the whole document
-  assert.match((await read(w, { target: 'pa18' })).text, /\n⟦page 3⟧\n\(pa18\) 마지막/);
+  assert.match((await read(w, { target: 'pa18' })).text, /\n⟦page 3\?⟧\n\(pa18\) 마지막/);
   assert.equal((await one(w, 'page.break', { para: 'pa18', on: false })).summary, 'pa18 now has no page break.');
-  assert.doesNotMatch((await read(w)).text, /⟦page 4⟧/);
+  assert.doesNotMatch((await read(w)).text, /⟦page 4/);
   await no(w, 'page.break', { para: 'pa1' }, /pa1 is the first paragraph of its section, and a section already starts a new page/, 'INVALID_STATE');
   await no(w, 'page.break', { para: 'pa19' }, /first paragraph of its section/, 'INVALID_STATE');
   await no(w, 'page.break', { para: ['pa2', 'pa9'] }, /pa9 in cell ce3 is not in the body of a section.*not in a table cell/, 'INVALID_STATE');
@@ -307,7 +309,7 @@ test('text.replace changes every place and keeps the formats around them', async
 test('scopes: a section, a table, a cell, a range of paragraphs, a picture; unknown ones are refused', async () => {
   const w = await start();
   const sec = await read(w, { target: 'sec2' });
-  assert.match(sec.text, /Section 2 \(sec2\):\n {2}⟦page 2⟧\n {2}\(pa19\) \n {2}\(pa20\) 둘째/);
+  assert.match(sec.text, /Section 2 \(sec2\):\n {2}⟦page 2\?⟧\n {2}\(pa19\) \n {2}\(pa20\) 둘째/);
   assert.equal(sec.scopeLabel, 'Section sec2');
   assert.deepEqual(sec.records, ['sec2', 'pa19', 'pa20', 'pa21']);
   assert.match((await read(w, { target: 'tb1' })).text, /In paragraph pa5:\n {2}⟦table tb1⟧ 3 rows by 3 columns:/);
@@ -376,7 +378,7 @@ test('describe: the examples of the operations go through one after another, and
   assert.ok(d.aiGuide.length < 6000);
   assert.doesNotMatch(JSON.stringify(d), /[가-힣—·]/);
   const w = await start();
-  const order = ['para.set', 'text.format', 'text.replace', 'cell.set', 'para.insert', 'page.break', 'para.remove'];
+  const order = ['para.set', 'text.format', 'text.replace', 'cell.set', 'para.insert', 'page.break', 'page.push', 'para.remove'];
   assert.deepEqual(d.operations.map((o: Any) => o.op).filter((op: string) => !op.startsWith('output.')).sort(), [...order].sort());
   for (const op of order) for (const step of d.operations.find((o: Any) => o.op === op).example) ok(await send(w, [step]));
   for (const o of d.operations) assert.ok(!o.op.startsWith('core.'));

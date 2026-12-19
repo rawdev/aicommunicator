@@ -3,7 +3,7 @@
 Work still to do, in the order the person chose. Each item is display or AI operations only unless it says so;
 an unchanged round trip must stay byte-identical.
 
-## In progress
+## Done, to check
 
 1. **Hangul's page ends and a "Next page" button.**
    - Read where Hangul ended each page from the saved line positions (hp:linesegarray) and the page size and
@@ -14,6 +14,8 @@ an unchanged round trip must stay byte-identical.
      the next page, as one edit that one Undo reverts. When the height left is not known, it sets a page break
      instead. The AI gets the same as an operation.
    - Check a pushed file in Hancom Office Web.
+   - Files converted from HWP by other tools may have no line positions at all. Then Next page sets a page
+     break; opening and saving the file once in Hangul or Hancom Office Web brings the positions back.
 
 ## Next: the AI edits the HWPX source freely (decided, built later)
 

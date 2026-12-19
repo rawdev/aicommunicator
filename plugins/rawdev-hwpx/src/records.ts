@@ -58,6 +58,8 @@ export class Tx {
     this.put(id, it);
     return id;
   }
+  /** The ids this operation changed, created or removed so far. */
+  touched(): string[] { return [...this.now.keys()]; }
   changes(): Change[] {
     return [...this.now].map(([id, it]) => ({
       id,

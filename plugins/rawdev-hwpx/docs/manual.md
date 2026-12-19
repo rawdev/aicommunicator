@@ -31,6 +31,7 @@ with or approved by Hancom Inc.
 | Click a picture | The picture is picked |
 | Select some text with the mouse | That piece of text is picked, so you can say "make this bold" |
 | Type in the box at the top and press Enter or **Send** | The AI gets what you picked and your words |
+| Pick one paragraph, table, cell or picture and press **Next page** | It moves to the top of the next page, with empty lines before it (see Pages) |
 | Press **Save** | A new file named "... (edited).hwpx" is checked, added to the work and saved in the work folder |
 | Esc | Clears the pick |
 | Ctrl+Z, Ctrl+Shift+Z | Undo and redo |
@@ -48,14 +49,32 @@ these shows them plainly (gray table lines, paragraphs without numbers) until yo
 
 ## Pages
 
-Pages are where a person decided them. The screen draws a thin line with the page number ("Page 2", "Page 3") at
-the start of each section and before each paragraph with a page break, and nowhere else. The plugin does not
-work out where Hangul starts a new page because the text runs over, so Hangul can show more pages than the screen.
+The screen draws a thin line with the page number ("Page 2", "Page 3") at the start of each section and before each
+paragraph with a page break: the pages a person started.
 
-To arrange the pages, tell the AI where a page should start, or ask it to suggest places, for example before a
-table or a heading that would otherwise sit at the bottom of a page. You decide, and the AI sets the page break
-with `page.break`. It can take a page break away in the same way. A page break goes on a paragraph of the body,
-not on one in a table cell or a note, and not on the first paragraph of a section, which already starts a page.
+The plugin does not lay out pages itself. But Hangul saves in the file where it put each line, so the screen also
+shows where Hangul ended a page because the text ran over: a fainter line "Hangul page 2 ends". A paragraph or table
+that Hangul cut at a page end gets the label "Cut by the page end". The page numbers then count Hangul's pages.
+
+These places are true for the file as Hangul saved it. After a change (by you or the AI) to a paragraph, the places
+after it are not sure, because the plugin does not lay the text out again: the lines after it are dashed and lighter,
+and a number with "?" only counts the lines shown. They are sure again from the next page a person started. A file
+that Hangul did not lay out, such as one a converter made from HWP, has no line layout, so the screen shows only the
+pages a person started. Open the saved file in Hangul to see the pages as they are.
+
+**Next page.** Official documents are often laid out by hand: when a table or a heading would be cut at the bottom
+of a page, people put empty lines before it so that it starts on the next page. Pick one paragraph, a table (or a
+cell of it) or a picture, and press **Next page**. The screen puts as many empty lines before it as the space left on
+its page takes, copying an empty line near it (its paragraph format, its letter format and its height), and it
+starts the next page. If that last empty line does not fit either, it goes to the next page too, and the moved part
+starts one line below the top. When the space left is not known (the file has no line layout, or something before
+it on its page changed), or it is already at the top of a page, Next page sets a page break on it instead, and a
+short line on the screen says so. Undo takes it back in one step. You can also ask the AI, which uses `page.push`.
+
+To arrange the pages, you can also tell the AI where a page should start, or ask it to suggest places, for example
+before a table that is cut. You decide, and the AI sets the page break with `page.break`. It can take a page break
+away in the same way. A page break goes on a paragraph of the body, not on one in a table cell or a note, and not on
+the first paragraph of a section, which already starts a page.
 
 ## What the AI can change
 
@@ -68,9 +87,10 @@ not on one in a table cell or a note, and not on the first paragraph of a sectio
 | Make text bold, italic or underlined, or change its size or color | `text.format` |
 | Replace a text everywhere, or in a part | `text.replace` |
 | Start a new page at a paragraph, or take the page break away | `page.break` |
+| Move a paragraph or table to the top of the next page with empty lines (Next page) | `page.push` |
 
-The screen uses `doc.load` when you open a file, and `output.add` and `output.remove` for the list of saved
-files.
+The screen uses `doc.load` when you open a file, `page.push` for Next page, and `output.add` and `output.remove`
+for the list of saved files.
 
 How a change is written:
 
@@ -86,6 +106,9 @@ How a change is written:
   did not change keep theirs.
 - **A page break changes only the page break.** A paragraph that only got or lost a page break keeps its text,
   its formats and its line layout.
+- **Next page adds plain empty paragraphs.** The empty lines are new paragraphs like the empty line they copy, and,
+  like any new paragraph, they have no line layout in the file, so Hangul lays them out when it opens it. Nothing
+  else in the file changes.
 
 ### Examples
 
@@ -128,6 +151,13 @@ Start a new page at two paragraphs, then take the page break away from one of th
  { "op": "page.break", "input": { "para": "pa18", "on": false } }]
 ```
 
+Move a table to the top of the next page, as Next page does. `at` can also be a paragraph, a cell of the table or a
+picture.
+
+```json
+[{ "op": "page.push", "input": { "at": "tb1" } }]
+```
+
 ## How the AI reads the document
 
 `read_concept` lists the paragraphs section by section, each with its id such as `(pa12)`, and tables cell by
@@ -138,6 +168,9 @@ cell (`ce5 row 2, column 3`). Marks in ⟦ ⟧ are not part of the text:
 - `⟦br⟧` is a line break and `⟦tab⟧` a tab.
 - `⟦table tb1, 3 by 3⟧`, `⟦picture im1, ...⟧`, `⟦footnote bx1⟧`, `⟦field start⟧` and the like are objects.
 - A line `⟦page 3⟧` comes before the paragraph where page 3 starts: a section start or a page break.
+- When the file has Hangul's line layout, a line `⟦Hangul page 2 ends⟧` comes before the paragraph where Hangul
+  started a new page because the text ran over, and `⟦cut by the page end⟧` follows a paragraph or table Hangul cut
+  at a page end. After a change they say "not sure", and a number with "?" only counts the lines shown.
 
 A long document stops after about 60,000 characters. The AI reads the rest with a scope: a section (`sec2`), a
 table (`tb3`), a cell, a note, a paragraph, or a range of paragraphs such as `pa40..pa90`. There is no picture of
@@ -183,6 +216,9 @@ Files over 10MB are kept in the work folder by AIC. ZIP64 files and encrypted fi
 - **The screen says it is an HWP file.** Convert it to HWPX with a Chrome extension, the standard converter or
   Hangul, as described above.
 - **The layout looks different.** The screen is not a page view. Check the saved file in Hangul.
+- **Next page set a page break instead of empty lines.** The space left on the page was not known: the file has no
+  line layout from Hangul (a converted file), or a paragraph before it on its page changed. Save the file, open and
+  save it in Hangul, and open it here again to get the line layout back.
 - **Save is grey.** The screen is still reading the original file, or it cannot read it (the name line at the top
   says why), or this AIC is too old to take files from a screen.
 - **The new file did not pass the check.** The screen checks every file before it saves it: the ZIP and its first

@@ -14,7 +14,7 @@ const manual = readFileSync(new URL('../docs/manual.md', import.meta.url), 'utf8
 
 test('the examples of the manual run one after another', async () => {
   const lists = [...manual.matchAll(/```json\n([\s\S]*?)```/g)].map((m) => JSON.parse(m[1]));
-  assert.equal(lists.length, 6);
+  assert.equal(lists.length, 7);
   const w = await world('sqlite::memory:', [hwpx]);
   const f = (await new WorkFiles(w.engine, w.reads).add(w.ai, FIXTURE, 'sample.hwpx')).file;
   ok(await w.apply(w.ai, await w.latest(), [{ op: 'doc.load', input: { model: readModel(openPackage(fixtureBytes()), { file: f.id, name: 'sample.hwpx' }) } }]));

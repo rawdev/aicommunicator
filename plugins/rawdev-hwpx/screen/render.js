@@ -1,9 +1,11 @@
 // Draws the document as plain HTML: paragraphs with their alignment, margins, line spacing, numbers and bullets,
 // characters with their formats, fonts, spacing and highlight, tables with merged cells and their colors, lines and
 // widths, pictures and notes. It is for reading and picking, not a copy of the pages Hangul lays
-// out: a page is shown only where a person started it (each section and each page break), with a thin line and its
-// number.
-import { fontKind, objectName, pageStarts, paraNumbers } from '../src/hwpx/model.ts';
+// out: it draws a thin line with its number where a person started a page (each section and each page break), and,
+// when the file has Hangul's line layout, a faint line where Hangul ended a page and a label on what Hangul cut at a
+// page end (src/hwpx/pages.ts). It computes no pages of its own.
+import { fontKind, objectName, paraNumbers } from '../src/hwpx/model.ts';
+import { pageMarks } from '../src/hwpx/pages.ts';
 import { el } from './dom.js';
 
 /** HWP units in a CSS pixel: 7200 in an inch, 96 pixels in an inch. */
@@ -26,6 +28,7 @@ const LINE_STYLES = {
   DOUBLE_SLIM: 'double', SLIM_THICK: 'double', THICK_SLIM: 'double', SLIM_THICK_SLIM: 'double',
 };
 const SIDES = { l: 'left', r: 'right', t: 'top', b: 'bottom' };
+const NOT_SURE = 'Not sure: something before it on its page changed after Hangul laid the pages out. Hangul lays them out again when it opens the saved file';
 
 /** A list of font names as CSS: the names of the file in their order, then a generic family of the kind of the first. */
 export function fontCss(names) {
@@ -138,10 +141,13 @@ export function renderDoc(model, pictureUrl) {
   }
 
   const numbers = paraNumbers(model);
+  const marks = pageMarks(model);
   function para(id) {
     const p = items[id];
     if (p?.type !== 'para') return null;
-    const node = el('div', { class: 'para', 'data-id': id, 'data-kind': 'para', style: paraCss(p) });
+    // a paragraph or table Hangul cut at a page end gets a label above it, which is not part of the paragraph
+    const cut = marks.cuts.get(id);
+    const node = el('div', { class: cut ? 'para cut' : 'para', 'data-id': id, 'data-kind': 'para', style: paraCss(p) });
     // the number or bullet Hangul puts in front: not text of the paragraph, so not picked or sent to the AI as text
     if (numbers.has(id)) {
       const first = p.runs.find((x) => x.t !== undefined);
@@ -169,7 +175,8 @@ export function renderDoc(model, pictureUrl) {
       }
       node.append(el('span', { class: 'obj', title: `${objectName(x.o)}, kept as it is` }, objectName(x.o)));
     }
-    return after.length ? [node, ...after] : [node];
+    const label = cut ? el('div', { class: cut.sure ? 'cutmark' : 'cutmark unsure', title: cut.sure ? 'Hangul cut this at the end of a page when it saved the file' : NOT_SURE }, 'Cut by the page end') : null;
+    return [...(label ? [label] : []), node, ...after];
   }
   function paras(list) { return list.flatMap((id) => para(id) ?? []); }
   function box(id) {
@@ -232,16 +239,25 @@ export function renderDoc(model, pictureUrl) {
       el('table', { class: 'tbl', style: s }, cols, body));
   }
 
-  const pages = pageStarts(model);
-  /** The line where a page starts. The first page has only its number, and only when there are more pages. */
-  const pageLine = (n) => (n > 1 || pages.size > 1 ? el('div', { class: n > 1 ? 'page' : 'page first', 'data-page': String(n) }, el('span', {}, `Page ${n}`)) : null);
+  const pages = [...marks.lines.values()].flat().length + [...marks.cuts.values()].reduce((n, c) => n + c.n, 0);
+  /**
+   * A page line: where a person started a page ("Page 3"; the first page has only its number, and only when there
+   * are more pages), or where Hangul ended one because the text ran over ("Hangul page 2 ends"), dashed and lighter
+   * when it is not sure. A number with "?" only counts the lines shown, as the pages before it are not all known.
+   */
+  const pageLine = (x) => {
+    const n = `${x.n}${x.exact ? '' : '?'}`;
+    if (x.kind === 'person') return x.n > 1 || pages > 1 ? el('div', { class: x.n > 1 ? 'page' : 'page first', 'data-page': String(x.n) }, el('span', {}, `Page ${n}`)) : null;
+    return el('div', { class: x.sure ? 'page soft' : 'page soft unsure', 'data-ends': String(x.n), title: x.sure ? 'Hangul ended this page here when it saved the file' : NOT_SURE }, el('span', {}, `Hangul page ${n} ends`));
+  };
+  const linesOf = (pid, first) => (marks.lines.get(pid) ?? []).filter((x) => (first ? x.kind === 'person' : true)).map(pageLine);
 
   const root = el('div', { class: 'doc' });
   doc.sections.forEach((sid, k) => {
     const s = items[sid];
     if (s?.type !== 'sec') return;
-    const body = s.paras.flatMap((pid, i) => [...(i > 0 && pages.has(pid) ? [pageLine(pages.get(pid))] : []), ...(para(pid) ?? [])]);
-    const first = pages.has(s.paras[0]) ? pageLine(pages.get(s.paras[0])) : null;
+    const body = s.paras.flatMap((pid, i) => [...(i > 0 ? linesOf(pid, false) : []), ...(para(pid) ?? [])]);
+    const first = linesOf(s.paras[0], true);
     root.append(el('section', { class: 'sec', 'data-id': sid, 'data-kind': 'sec' }, first, doc.sections.length > 1 ? el('div', { class: 'secname' }, `Section ${k + 1}`) : null, body));
   });
   return root;

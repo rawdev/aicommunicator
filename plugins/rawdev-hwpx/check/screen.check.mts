@@ -1,7 +1,8 @@
 // Clicks through the screen with the real core and a real browser. Not part of npm test; run node build.mjs first.
 //   AIC_CHECK_OUT=<an empty folder> node --import tsx plugins/rawdev-hwpx/check/screen.check.mts
 // It opens the test file through the file picker, picks paragraphs, cells, a table, a picture and selected text,
-// sends words, lets the AI change the document, and saves a new file, which it checks and reads again.
+// moves the table to the next page with Next page and takes it back with Undo, sends words, lets the AI change the
+// document, and saves a new file, which it checks and reads again.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -76,6 +77,29 @@ await check('a click picks a paragraph, Ctrl adds a cell, Shift picks a run, a t
   assert.equal(await last('setPick'), null);
 });
 
+await check('Next page puts empty lines before the picked table, draws where Hangul ends the page, and Ctrl+Z takes them away', async () => {
+  const shown = () => b.frame(`!document.querySelector('#tools button[data-tool="push"]').hidden`);
+  await b.press('.para[data-id="pa2"]');
+  await b.press('td[data-id="ce3"]', W.CTRL);
+  assert.equal(await shown(), false, 'two picks');
+  await b.press('.tblhead');
+  assert.equal(await shown(), true, 'one table');
+  const paras = await count('.para');
+  await b.press('#tools button[data-tool="push"]');
+  await b.waitFor(async () => (await count('.para')) === paras + 32, 'the empty lines', 10000);
+  assert.match(await text('#toast'), /Moved it to the next page with 32 empty lines before it/);
+  assert.equal(await count('.page.soft'), 1);
+  assert.equal(await text('.page.soft'), 'Hangul page 1 ends');
+  const ops = await b.calls('applyOperation');
+  assert.deepEqual(ops.at(-1)?.params.steps, [{ op: 'page.push', input: { at: 'tb1' } }]);
+  await b.frame(`document.querySelector('.page.soft').scrollIntoView({ block: 'center' })`);
+  await b.photo('3-next-page.png');
+  await b.key('Escape', 'Escape');
+  await b.key('z', 'KeyZ', W.CTRL);
+  await b.waitFor(async () => (await count('.para')) === paras, 'the undo', 10000);
+  assert.equal(await count('.page.soft'), 0);
+});
+
 await check('selecting text with the mouse picks that text', async () => {
   const box = await b.frame(`(() => { const s = document.querySelectorAll('.para[data-id="pa2"] span.t')[1]; s.scrollIntoView({ block: 'center' }); const r = s.getBoundingClientRect(); return { x0: r.left + 1, x1: r.right - 1, y: r.top + r.height / 2 }; })()`);
   await b.drag({ x: box.x0, y: box.y }, { x: box.x1, y: box.y });
@@ -115,7 +139,7 @@ await check('an AI change is drawn and marked', async () => {
 });
 
 await check('Save writes a checked HWPX file into the work folder', async () => {
-  await b.press('#tools button.tool:nth-child(2)');
+  await b.press('#tools button[data-tool="save"]');
   await b.waitFor(async () => /Saved .*\(edited\)\.hwpx to the work folder/.test(await text('#toast')), 'the saved message', 20000);
   const files: string[] = [];
   const walk = (d: string) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else files.push(p); } };
