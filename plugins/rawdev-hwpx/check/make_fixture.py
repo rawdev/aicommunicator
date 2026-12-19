@@ -57,7 +57,7 @@ def main():
     doc.add_paragraph("마지막 문단입니다.")
     second = doc.add_section()
     doc.add_paragraph("둘째 구역의 첫 문단입니다.", section=second)
-    doc.add_paragraph("Second section, English text.", section=second)
+    doc.add_paragraph("Second section, English text, 2025.", section=second)
     report = write_line_caches(doc)
     doc.parts.clear_document_metadata(timestamp="2026-01-01T00:00:00Z")
     os.makedirs(os.path.dirname(OUT), exist_ok=True)

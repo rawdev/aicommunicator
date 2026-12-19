@@ -63,7 +63,7 @@ export function describeSelection(state: StateSnapshot, input: { selection: unkn
     const want = p.kind === 'text' ? 'para' : p.kind;
     if (!it || it.type !== want) {
       gone.push(p.id);
-      out.push(`- ${p.kind === 'text' ? 'Text in paragraph' : p.kind === 'pic' ? 'Picture' : p.kind[0].toUpperCase() + p.kind.slice(1)} ${p.id}, which is not in the document any more${p.text ? ` (it said ${cut(p.text, 200)})` : ''}.`);
+      out.push(`- ${({ text: 'Text in paragraph', para: 'Paragraph', cell: 'Cell', table: 'Table', pic: 'Picture' } as const)[p.kind]} ${p.id}, which is not in the document any more${p.text ? ` (it said ${cut(p.text, 200)})` : ''}.`);
       continue;
     }
     targets.push(p.id);

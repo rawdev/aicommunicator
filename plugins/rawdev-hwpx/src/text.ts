@@ -45,14 +45,15 @@ const safe = (s: string, i: number) => (i > 0 && i < s.length && /[\udc00-\udfff
 
 /**
  * Replaces the text from a to b (offsets in the paragraph text, objects have no width) with ins. The new text
- * takes the format of the character before a, or of the first character after it when a is at the start.
+ * takes the format of the first character it replaces; text only added takes the format of the character
+ * before it, or of the character after it at the start.
  */
 export function replaceRange(runs: Piece[], a: number, b: number, ins: string): Piece[] {
   const spans: Array<{ i: number; s: number; e: number }> = [];
   let pos = 0;
   runs.forEach((p, i) => { if (p.t !== undefined) { spans.push({ i, s: pos, e: pos + p.t.length }); pos += p.t.length; } });
   if (a < 0 || b < a || b > pos) throw new Error(`replaceRange: ${a}..${b} is outside 0..${pos}`);
-  let host = spans.find((x) => x.s < a && a <= x.e) ?? spans.find((x) => x.s <= a && a <= x.e);
+  const host = b > a ? spans.find((x) => x.s <= a && a < x.e) : spans.find((x) => x.s < a && a <= x.e) ?? spans.find((x) => x.s <= a && a <= x.e);
   const out: Piece[] = [];
   if (!host) {
     // no text at all: the new text goes after the objects, in the run of the last one
