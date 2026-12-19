@@ -86,7 +86,7 @@ export function openPackage(bytes: Uint8Array): Pkg {
     if (m !== MIMETYPE) throw new HwpxError(`This ZIP package is not an HWPX file (its mimetype is ${JSON.stringify(m.slice(0, 60))}).`, 'not_hwpx');
   }
   if (entries.has('META-INF/manifest.xml') && /encryption-data/.test(text('META-INF/manifest.xml'))) {
-    throw new HwpxError('This HWPX file is protected with a password. Open it in Hangul, remove the password, save it and pick it again.', 'encrypted');
+    throw new HwpxError('This HWPX file is encrypted, so it cannot be read. It is a distribution document (read only), or it has a password. A distribution document cannot be changed without the password of the person who made it, so ask them for an editable copy. If you know the password, open the file in Hangul, remove the password, save it and pick it again.', 'encrypted');
   }
   let hpf = 'Contents/content.hpf';
   if (entries.has('META-INF/container.xml')) {

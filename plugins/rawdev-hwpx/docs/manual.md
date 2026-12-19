@@ -12,7 +12,7 @@ with or approved by Hancom Inc.
 - **HWPX only.** The plugin reads `.hwpx` files. An `.hwp` file (the older binary format) does not open. Open it
   in Hangul, choose Save As and the HWPX format, and pick the new file. You can also ask the AI to convert it with
   a tool on your computer and then pick the converted file.
-- **Files with a password** do not open. Remove the password in Hangul first.
+- **Encrypted files** do not open: distribution documents (read only) and files with a password. A distribution document cannot be changed without its maker's password, so ask for an editable copy. For a file with a password you know, remove the password in Hangul first.
 - The original file is added to the work when you pick it. The new files you save are added too.
 
 ## On the screen
@@ -144,7 +144,7 @@ when you save the file in Hangul.
 | Places one text.replace changes | 5,000 |
 | Characters one read_concept gives without a scope | 60,000 |
 
-Files over 10MB are kept in the work folder by AIC. ZIP64 files and files protected with a password are not read.
+Files over 10MB are kept in the work folder by AIC. ZIP64 files and encrypted files (distribution documents and files with a password) are not read.
 
 ## Where people get stuck
 
