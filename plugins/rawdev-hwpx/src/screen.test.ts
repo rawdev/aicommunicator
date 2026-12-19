@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { load } from './hwpx/fixture.ts';
+import { load, withPageBreaks } from './hwpx/fixture.ts';
+import type { ParaItem } from './hwpx/model.ts';
 import { pluginDir } from './load.ts';
 
 type Any = any; // eslint-disable-line
@@ -62,4 +63,49 @@ test('picks: what goes to the AI, and what is left after a change', () => {
   changed.items.p1.runs[1].t = '굵게';
   delete changed.items.t0;
   assert.deepEqual(keepPick(changed, p).items, [{ kind: 'cell', id: 'c0' }]);
+});
+
+/** Enough of a page for renderDoc in Node: elements with a class, attributes, a style and children. */
+class FakeNode {
+  className = '';
+  readonly attrs: Record<string, string> = {};
+  readonly kids: Array<FakeNode | string> = [];
+  readonly style = { setProperty: () => undefined };
+  constructor(readonly tag: string) {}
+  setAttribute(k: string, v: string) { this.attrs[k] = v; }
+  addEventListener() { /* no events in the test */ }
+  append(...c: Array<FakeNode | string>) { this.kids.push(...c); }
+  get textContent(): string { return this.kids.map((k) => (typeof k === 'string' ? k : k.textContent)).join(''); }
+}
+
+test('pages: a thin line with the page number at each section and each page break, and nowhere else', async () => {
+  const g = globalThis as Any;
+  const saved = { document: g.document, Node: g.Node };
+  g.Node = FakeNode;
+  g.document = { createElement: (tag: string) => new FakeNode(tag) };
+  try {
+    const { renderDoc } = await screen('render.js');
+    /** The document in order: page lines, section names and paragraph ids. */
+    const flat = (n: FakeNode, out: string[] = []): string[] => {
+      if (/\bpage\b/.test(n.className)) out.push(`${n.className}: ${n.textContent}`);
+      else if (n.className === 'secname') out.push(n.textContent);
+      else if (n.attrs['data-kind'] === 'para') out.push(n.attrs['data-id']);
+      for (const k of n.kids) if (typeof k !== 'string') flat(k, out);
+      return out;
+    };
+    const page = (m: Any) => flat(renderDoc(m, () => null)).filter((x) => !/^p\d+$/.test(x) || ['p0', 'p3', 'p17', 'p18', 'p19'].includes(x));
+    // two sections, no page break: page 2 starts at the second section
+    assert.deepEqual(page(model), ['page first: Page 1', 'Section 1', 'p0', 'p3', 'p17', 'page: Page 2', 'Section 2', 'p18', 'p19']);
+    // a page break in the body is a page; one in a cell is not
+    const broken = load(withPageBreaks(['마지막', '칸 1-1'])).model;
+    assert.equal((broken.items.p17 as ParaItem).pageBreak, true);
+    assert.deepEqual(page(broken), ['page first: Page 1', 'Section 1', 'p0', 'p3', 'page: Page 2', 'p17', 'page: Page 3', 'Section 2', 'p18', 'p19']);
+    // one page: no line and no number
+    const one = JSON.parse(JSON.stringify(model));
+    one.items.d0.sections = ['s0'];
+    assert.deepEqual(flat(renderDoc(one, () => null)).filter((x) => !/^p\d+$/.test(x)), []);
+  } finally {
+    g.document = saved.document;
+    g.Node = saved.Node;
+  }
 });

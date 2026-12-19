@@ -13,6 +13,7 @@ import type { CellItem, Model, ParaItem } from './hwpx/model.ts';
 import { openPackage, type Pkg, readModel } from './hwpx/read.ts';
 import { validateHwpx } from './hwpx/validate.ts';
 import { writeHwpx } from './hwpx/write.ts';
+import { entryData, readZip } from './hwpx/zip.ts';
 import { hwpx } from './load.ts';
 
 type Any = Record<string, any>;
@@ -68,7 +69,9 @@ test('loading: records in document order, read_concept with ids, formats and obj
   assert.match(text, /ce5 row 2-3, column 3:\n/);
   assert.match(text, /\(pa15\) ⟦picture im1, 2\.0 cm by 1\.5 cm⟧/);
   assert.match(text, /\(pa16\) 각주가 달린 문단입니다\.⟦footnote bx1⟧\n {4}⟦footnote bx1⟧:\n {6}\(pa17 style "각주"\) ⟦number⟧⟦c3⟧각주의 글입니다\./);
-  assert.match(text, /Section 2 \(sec2\):\n {2}\(pa19\) \n {2}\(pa20\) 둘째 구역/);
+  assert.match(text, /Section 2 \(sec2\):\n {2}⟦page 2⟧\n {2}\(pa19\) \n {2}\(pa20\) 둘째 구역/);
+  assert.match(text, /\n2 pages where a person started them \(each section and each page break\); ⟦page N⟧ marks where page N starts\./);
+  assert.doesNotMatch(text, /⟦page 1⟧/);
   assert.doesNotMatch(text, /section settings|\$~/);
   // the screen writes from json: nothing changed gives the original file
   assert.deepEqual(writeHwpx(pkg0, json).bytes, pkg0.zip.bytes);
@@ -88,6 +91,9 @@ test('loading refuses a model that does not hang together, and a file that is no
   const loose = JSON.parse(JSON.stringify(good));
   loose.items.zz = { ...loose.items.p1 };
   await no(w, 'doc.load', { model: loose }, /zz is not part of the document/);
+  const pageBroken = JSON.parse(JSON.stringify(good));
+  pageBroken.items.p2.pageBreak = 'yes';
+  await no(w, 'doc.load', { model: pageBroken }, /the para p2 is not valid/);
   await no(w, 'para.set', { para: 'pa1', text: 'x' }, /No HWPX file is loaded yet/, 'INVALID_STATE');
   ok(await send(w, [{ op: 'doc.load', input: { model: good } }]));
   // another file replaces the first one
@@ -187,6 +193,40 @@ test('text.format: a match, an occurrence, offsets, a cell and a whole table, wr
   assert.ok(validateHwpx(bytes).ok);
 });
 
+test('page.break: on and off, read_concept marks the pages, and the file changes only the attribute', async () => {
+  const w = await start();
+  const r = await one(w, 'page.break', { para: ['pa15', 'pa18'] });
+  assert.equal(r.summary, '2 paragraphs now start a new page: pa15, pa18.');
+  assert.equal((await one(w, 'page.break', { para: 'pa15', on: true })).summary, 'pa15 already started a new page.');
+  const { text } = await read(w);
+  assert.match(text, /\n4 pages where a person started them/);
+  assert.match(text, /\n {2}⟦page 2⟧\n {2}\(pa15\) ⟦picture im1/);
+  assert.match(text, /\n {2}⟦page 3⟧\n {2}\(pa18\) 마지막/);
+  assert.match(text, /Section 2 \(sec2\):\n {2}⟦page 4⟧\n {2}\(pa19\)/);
+  // a scope keeps the numbers of the whole document
+  assert.match((await read(w, { target: 'pa18' })).text, /\n⟦page 3⟧\n\(pa18\) 마지막/);
+  assert.equal((await one(w, 'page.break', { para: 'pa18', on: false })).summary, 'pa18 now has no page break.');
+  assert.doesNotMatch((await read(w)).text, /⟦page 4⟧/);
+  await no(w, 'page.break', { para: 'pa1' }, /pa1 is the first paragraph of its section, and a section already starts a new page/, 'INVALID_STATE');
+  await no(w, 'page.break', { para: 'pa19' }, /first paragraph of its section/, 'INVALID_STATE');
+  await no(w, 'page.break', { para: ['pa2', 'pa9'] }, /pa9 in cell ce3 is not in the body of a section.*not in a table cell/, 'INVALID_STATE');
+  await no(w, 'page.break', { para: 'pa17' }, /pa17 in the footNote bx1 is not in the body of a section/, 'INVALID_STATE');
+  await no(w, 'page.break', { para: 'ce1' }, /must be a paragraph id/);
+  await no(w, 'page.break', { para: 'pa99' }, /There is no paragraph "pa99"/, 'TARGET_NOT_FOUND');
+  await no(w, 'page.break', { para: 'pa2', on: 'yes' }, /on is true to start a new page/);
+  await no(w, 'page.break', { para: 'pa2', at: 1 }, /does not take at/);
+  const { model, bytes, screen } = await saved(w);
+  assert.equal((screen.items.pa15 as ParaItem).pageBreak, true);
+  assert.equal(paraWith(model, '각주가 달린')[1].pageBreak, undefined);
+  assert.equal(Object.values(model.items).filter((x) => x.type === 'para' && x.pageBreak).length, 1);
+  // only the start tag of pa15 differs from the original, and its line layout stays
+  const sec = (b: Uint8Array) => { const z = readZip(b); return new TextDecoder().decode(entryData(z, z.entries.find((e) => e.name === 'Contents/section0.xml')!)); };
+  const old = sec(pkg0.zip.bytes);
+  const now = sec(bytes);
+  assert.equal(now.replace(/pageBreak="1"/, 'pageBreak="0"'), old);
+  assert.equal(now.split('pageBreak="1"').length, 2);
+});
+
 test('text.replace changes every place and keeps the formats around them', async () => {
   const w = await start();
   const r = await one(w, 'text.replace', { find: '칸', with: 'Cell' });
@@ -203,7 +243,7 @@ test('text.replace changes every place and keeps the formats around them', async
 test('scopes: a section, a table, a cell, a range of paragraphs, a picture; unknown ones are refused', async () => {
   const w = await start();
   const sec = await read(w, { target: 'sec2' });
-  assert.match(sec.text, /Section 2 \(sec2\):\n {2}\(pa19\) \n {2}\(pa20\) 둘째/);
+  assert.match(sec.text, /Section 2 \(sec2\):\n {2}⟦page 2⟧\n {2}\(pa19\) \n {2}\(pa20\) 둘째/);
   assert.equal(sec.scopeLabel, 'Section sec2');
   assert.deepEqual(sec.records, ['sec2', 'pa19', 'pa20', 'pa21']);
   assert.match((await read(w, { target: 'tb1' })).text, /In paragraph pa5:\n {2}⟦table tb1⟧ 3 rows by 3 columns:/);
@@ -272,7 +312,7 @@ test('describe: the examples of the operations go through one after another, and
   assert.ok(d.aiGuide.length < 6000);
   assert.doesNotMatch(JSON.stringify(d), /[가-힣—·]/);
   const w = await start();
-  const order = ['para.set', 'text.format', 'text.replace', 'cell.set', 'para.insert', 'para.remove'];
+  const order = ['para.set', 'text.format', 'text.replace', 'cell.set', 'para.insert', 'page.break', 'para.remove'];
   assert.deepEqual(d.operations.map((o: Any) => o.op).filter((op: string) => !op.startsWith('output.')).sort(), [...order].sort());
   for (const op of order) for (const step of d.operations.find((o: Any) => o.op === op).example) ok(await send(w, [step]));
   for (const o of d.operations) assert.ok(!o.op.startsWith('core.'));

@@ -3,6 +3,7 @@
 // - in a changed part, every element that did not change is cut from the original text, not written again;
 // - a changed paragraph is written from its pieces, and its tables, pictures and other objects are still cut
 //   from the original (with their own changed paragraphs put in);
+// - a paragraph whose page break is the only change gets only its pageBreak attribute changed, and keeps its line layout;
 // - a changed character format becomes a new charPr in header.xml, copied from the one it starts from.
 import { FMT_KEYS, type Fmt, type Holder, isHolder, type Item, type Model, type ParaItem, type Piece, piecesText } from './model.ts';
 import { HwpxError, MIMETYPE, paraPieces, type Pkg, tText } from './read.ts';
@@ -102,6 +103,14 @@ export function writeHwpx(pkg: Pkg, model: Model, options: WriteOptions = {}): {
     });
   };
 
+  /** The new value of pageBreak when the record changed it, or null. A record without pageBreak leaves it as it is. */
+  const breakOf = (rec: ParaItem, node: XElem): string | null => (rec.pageBreak === undefined || (node.attrs.pageBreak === '1') === rec.pageBreak ? null : rec.pageBreak ? '1' : '0');
+  /** Only the start tag of a paragraph whose page break changed, so its line layout and everything else stay. */
+  const breakPatch = (rec: ParaItem, node: XElem, part: string): Patch[] => {
+    const b = breakOf(rec, node);
+    return b === null ? [] : [{ start: node.start, end: node.openEnd, text: withAttr(startTag(pkg.text(part), node), 'pageBreak', b) }];
+  };
+
   const holderNode = (h: Holder): XElem => {
     const el = nodeAt(h.src.part, h.src.path);
     if (h.type !== 'cell') return el;
@@ -165,7 +174,7 @@ export function writeHwpx(pkg: Pkg, model: Model, options: WriteOptions = {}): {
   const paraXml = (rec: ParaItem, part: string, prefix: string): string => {
     const node = rec.src ? nodeAt(rec.src.part, rec.src.path) : null;
     const text = pkg.text(part);
-    if (node && ownSame(rec, node)) return splice(text, node.start, node.end, rec.runs.flatMap((p) => (p.ids ?? []).flatMap(recordPatches)));
+    if (node && ownSame(rec, node)) return splice(text, node.start, node.end, [...breakPatch(rec, node, part), ...rec.runs.flatMap((p) => (p.ids ?? []).flatMap(recordPatches))]);
     paragraphs += 1;
     let tag: string;
     if (node) {
@@ -173,7 +182,9 @@ export function writeHwpx(pkg: Pkg, model: Model, options: WriteOptions = {}): {
       if (node.selfClosing) tag = tag.replace(/\s*\/>$/, '>');
       if ((node.attrs.paraPrIDRef ?? '0') !== rec.paraPr) tag = withAttr(tag, 'paraPrIDRef', rec.paraPr);
       if ((node.attrs.styleIDRef ?? '0') !== rec.style) tag = withAttr(tag, 'styleIDRef', rec.style);
-    } else tag = `<${prefix}:p id="${newParaId()}" paraPrIDRef="${rec.paraPr}" styleIDRef="${rec.style}" pageBreak="0" columnBreak="0" merged="0">`;
+      const b = breakOf(rec, node);
+      if (b !== null) tag = withAttr(tag, 'pageBreak', b);
+    } else tag = `<${prefix}:p id="${newParaId()}" paraPrIDRef="${rec.paraPr}" styleIDRef="${rec.style}" pageBreak="${rec.pageBreak ? 1 : 0}" columnBreak="0" merged="0">`;
     const runs = runsXml(rec, part, node, node?.prefix || prefix);
     let body = '';
     let placed = false;
@@ -196,7 +207,7 @@ export function writeHwpx(pkg: Pkg, model: Model, options: WriteOptions = {}): {
     if (same) {
       return recs.flatMap((r, i) => {
         const p = orig[i];
-        if (ownSame(r, p)) return r.runs.flatMap((x) => (x.ids ?? []).flatMap(recordPatches));
+        if (ownSame(r, p)) return [...breakPatch(r, p, part), ...r.runs.flatMap((x) => (x.ids ?? []).flatMap(recordPatches))];
         return [{ start: p.start, end: p.end, text: paraXml(r, part, p.prefix) }];
       });
     }

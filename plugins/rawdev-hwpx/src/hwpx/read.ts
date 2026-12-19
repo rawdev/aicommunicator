@@ -271,7 +271,12 @@ export function readModel(pkg: Pkg, opts: { file: string; name: string }): Model
     const sec = { type: 'sec' as const, src: { part, path: '' }, paras: [] as string[] };
     items[sid] = sec;
     doc.sections.push(sid);
-    for (const p of kidsNamed(pkg.xml(part).root, 'p')) sec.paras.push(readPara(p, part, sid));
+    for (const p of kidsNamed(pkg.xml(part).root, 'p')) {
+      const pid = readPara(p, part, sid);
+      sec.paras.push(pid);
+      // a page break only counts in the body of a section, not in a cell or a note
+      if (p.attrs.pageBreak === '1') (items[pid] as ParaItem).pageBreak = true;
+    }
   }
   return { doc: docId, items };
 }

@@ -223,6 +223,26 @@ const replace: Handler = (tx, input) => {
   return `Replaced ${many(count, 'place')} of ${q(find)} with ${q(by)} in ${touched.length === 1 ? placeOf(tx, touched[0]) : `${many(touched.length, 'paragraph')}: ${some(touched, 12)}`}`;
 };
 
+const pageBreak: Handler = (tx, input) => {
+  onlyKeys(input, ['para', 'on'], 'page.break');
+  const ids = idsInput(input.para, 'para');
+  if (input.on !== undefined && typeof input.on !== 'boolean') throw bad(`on is true to start a new page at the paragraph, or false to take its page break away. Got: ${got(input.on)}`);
+  const on = input.on !== false;
+  const changed: string[] = [];
+  for (const id of ids) {
+    const p = tx.para(id);
+    const h = tx.holder(p.in);
+    if (h.type !== 'sec') throw new Reject('INVALID_STATE', `${placeOf(tx, id)} is not in the body of a section. A page break goes only on a paragraph of the body, not in a table cell, a note or a text box`);
+    if (h.paras[0] === id) throw new Reject('INVALID_STATE', `${id} is the first paragraph of its section, and a section already starts a new page. Give a paragraph after it`);
+    if (Boolean(p.pageBreak) === on) continue;
+    tx.put(id, { ...p, pageBreak: on });
+    changed.push(id);
+  }
+  const same = ids.filter((id) => !changed.includes(id));
+  if (!changed.length) return `${some(ids)} already ${on ? 'started a new page' : 'had no page break'}`;
+  return `${changed.length === 1 ? `${changed[0]} now ${on ? 'starts a new page' : 'has no page break'}` : `${many(changed.length, 'paragraph')} now ${on ? 'start a new page' : 'have no page break'}: ${some(changed)}`}${same.length ? `. ${some(same)} already ${on ? 'started a new page' : 'had no page break'}` : ''}`;
+};
+
 const addOutput: Handler = (tx, input, state) => {
   onlyKeys(input, ['file', 'name'], 'output.add');
   tx.doc();
@@ -276,7 +296,7 @@ function checkModel(v: unknown): Model {
     if (!ID.test(id) || !isObject(it) || !TYPES.includes(it.type as Item['type']) || it.type === 'output') throw no(`the item ${id.slice(0, 40)} is not valid`);
     const ok = it.type === 'doc' ? str(it.file, 40) && str(it.name, 500) && ids(it.sections) && isObject(it.charPrs) && isObject(it.paraPrs) && isObject(it.styles) && isObject(it.bins) && str(it.app, 300) && isObject(it.kept)
       : it.type === 'sec' ? src(it.src) && ids(it.paras)
-        : it.type === 'para' ? str(it.in, 40) && src(it.src) && str(it.paraPr, 20) && str(it.style, 20) && Array.isArray(it.runs) && it.runs.every(pieceOk)
+        : it.type === 'para' ? str(it.in, 40) && src(it.src) && str(it.paraPr, 20) && str(it.style, 20) && Array.isArray(it.runs) && it.runs.every(pieceOk) && (it.pageBreak === undefined || typeof it.pageBreak === 'boolean')
           : it.type === 'table' ? str(it.in, 40) && src(it.src) && int(it.rows, 1) && int(it.cols, 1) && ids(it.cells) && ids(it.boxes)
             : it.type === 'cell' ? str(it.in, 40) && src(it.src) && int(it.row) && int(it.col) && int(it.rowSpan, 1) && int(it.colSpan, 1) && ids(it.paras)
               : it.type === 'box' ? str(it.in, 40) && str(it.kind, 40) && src(it.src) && ids(it.paras)
@@ -358,12 +378,13 @@ export const OPERATIONS: Record<string, Handler> = {
   'cell.set': setCell,
   'text.format': format,
   'text.replace': replace,
+  'page.break': pageBreak,
   'output.add': addOutput,
   'output.remove': removeOutput,
   'doc.load': load,
 };
 
-const NEEDS_DOC = new Set(['para.set', 'para.insert', 'para.remove', 'cell.set', 'text.format', 'text.replace']);
+const NEEDS_DOC = new Set(['para.set', 'para.insert', 'para.remove', 'cell.set', 'text.format', 'text.replace', 'page.break']);
 
 export function operate(state: StateSnapshot, op: { op: string; as?: string; input?: Record<string, unknown> }, ctx: CallContext): PlanOk {
   const handler = OPERATIONS[op.op];

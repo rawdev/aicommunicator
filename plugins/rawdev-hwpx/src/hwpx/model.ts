@@ -64,7 +64,11 @@ export interface DocItem {
   kept: Record<string, number>;
 }
 export interface SecItem { type: 'sec'; src: Src; paras: string[] }
-export interface ParaItem { type: 'para'; in: string; src: Src | null; paraPr: string; style: string; runs: Piece[] }
+/**
+ * pageBreak: the paragraph starts a new page (pageBreak="1" in the file). Only paragraphs of a section have it, and
+ * only when it is set; page.break sets it to false to take a break away.
+ */
+export interface ParaItem { type: 'para'; in: string; src: Src | null; paraPr: string; style: string; runs: Piece[]; pageBreak?: boolean }
 export interface TableItem { type: 'table'; in: string; src: Src; rows: number; cols: number; cells: string[]; boxes: string[] }
 export interface CellItem { type: 'cell'; in: string; src: Src; row: number; col: number; rowSpan: number; colSpan: number; paras: string[] }
 /** Text that lives inside an object: a header, a footer, a footnote, an endnote, a text box or a caption. */
@@ -88,6 +92,26 @@ export const isHolder = (x: Item | undefined): x is Holder => x?.type === 'sec' 
 
 /** The text of a paragraph: its text pieces joined. Objects have no width. */
 export const piecesText = (runs: Piece[]) => runs.map((p) => p.t ?? '').join('');
+
+/**
+ * Where the pages start: the paragraph that starts each page, and the number of that page from the top. A page
+ * starts at the first paragraph of every section and at a paragraph of a section with a page break. Nothing is
+ * laid out: a page that Hangul starts because the text runs over is not here.
+ */
+export function pageStarts(m: Model): Map<string, number> {
+  const out = new Map<string, number>();
+  const doc = m.doc ? m.items[m.doc] : undefined;
+  if (doc?.type !== 'doc') return out;
+  for (const sid of doc.sections) {
+    const s = m.items[sid];
+    if (s?.type !== 'sec') continue;
+    s.paras.forEach((pid, k) => {
+      const p = m.items[pid];
+      if (k === 0 || (p?.type === 'para' && p.pageBreak)) out.set(pid, out.size + 1);
+    });
+  }
+  return out;
+}
 
 /** Names people use for the kinds of objects. */
 export const OBJECT_NAMES: Record<string, string> = {

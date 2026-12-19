@@ -1,6 +1,7 @@
 // Draws the document as plain HTML: paragraphs with their character formats, tables with merged cells, pictures
-// and notes. It is for reading and picking, not a copy of the pages Hangul lays out.
-import { objectName } from '../src/hwpx/model.ts';
+// and notes. It is for reading and picking, not a copy of the pages Hangul lays out: a page is shown only where a
+// person started it (each section and each page break), with a thin line and its number.
+import { objectName, pageStarts } from '../src/hwpx/model.ts';
 import { el } from './dom.js';
 
 /** HWP units in a CSS pixel: 7200 in an inch, 96 pixels in an inch. */
@@ -83,11 +84,17 @@ export function renderDoc(model, pictureUrl) {
       el('table', { class: 'tbl' }, body));
   }
 
+  const pages = pageStarts(model);
+  /** The line where a page starts. The first page has only its number, and only when there are more pages. */
+  const pageLine = (n) => (n > 1 || pages.size > 1 ? el('div', { class: n > 1 ? 'page' : 'page first', 'data-page': String(n) }, el('span', {}, `Page ${n}`)) : null);
+
   const root = el('div', { class: 'doc' });
   doc.sections.forEach((sid, k) => {
     const s = items[sid];
     if (s?.type !== 'sec') return;
-    root.append(el('section', { class: 'sec', 'data-id': sid, 'data-kind': 'sec' }, doc.sections.length > 1 ? el('div', { class: 'secname' }, `Section ${k + 1}`) : null, paras(s.paras)));
+    const body = s.paras.flatMap((pid, i) => [...(i > 0 && pages.has(pid) ? [pageLine(pages.get(pid))] : []), ...(para(pid) ?? [])]);
+    const first = pages.has(s.paras[0]) ? pageLine(pages.get(s.paras[0])) : null;
+    root.append(el('section', { class: 'sec', 'data-id': sid, 'data-kind': 'sec' }, first, doc.sections.length > 1 ? el('div', { class: 'secname' }, `Section ${k + 1}`) : null, body));
   });
   return root;
 }

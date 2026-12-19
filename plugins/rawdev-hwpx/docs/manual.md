@@ -32,9 +32,19 @@ with or approved by Hancom Inc.
 
 You do not type into the document on this screen. Tell the AI what to change, and it changes it.
 
-The screen shows the document plainly so that you can read and pick. It does not lay out pages like Hangul: page
-breaks, line breaks, spacing, fonts and table sizes can look different. Always open the saved file in Hangul to
-check it.
+The screen shows the document plainly so that you can read and pick. It does not lay out pages like Hangul: line
+breaks, spacing, fonts and table sizes can look different. Always open the saved file in Hangul to check it.
+
+## Pages
+
+Pages are where a person decided them. The screen draws a thin line with the page number ("Page 2", "Page 3") at
+the start of each section and before each paragraph with a page break, and nowhere else. The plugin does not
+work out where Hangul starts a new page because the text runs over, so Hangul can show more pages than the screen.
+
+To arrange the pages, tell the AI where a page should start, or ask it to suggest places, for example before a
+table or a heading that would otherwise sit at the bottom of a page. You decide, and the AI sets the page break
+with `page.break`. It can take a page break away in the same way. A page break goes on a paragraph of the body,
+not on one in a table cell or a note, and not on the first paragraph of a section, which already starts a page.
 
 ## What the AI can change
 
@@ -46,6 +56,7 @@ check it.
 | Set the text of a table cell | `cell.set` |
 | Make text bold, italic or underlined, or change its size or color | `text.format` |
 | Replace a text everywhere, or in a part | `text.replace` |
+| Start a new page at a paragraph, or take the page break away | `page.break` |
 
 The screen uses `doc.load` when you open a file, and `output.add` and `output.remove` for the list of saved
 files.
@@ -62,6 +73,8 @@ How a change is written:
 - **Changed paragraphs lose their line layout.** Hangul keeps where each line of a paragraph starts. A paragraph
   the plugin wrote again does not have this, so Hangul lays it out again when it opens the file. Paragraphs that
   did not change keep theirs.
+- **A page break changes only the page break.** A paragraph that only got or lost a page break keeps its text,
+  its formats and its line layout.
 
 ### Examples
 
@@ -97,6 +110,13 @@ Add two paragraphs after one, and remove another.
  { "op": "para.remove", "input": { "para": "pa4" } }]
 ```
 
+Start a new page at two paragraphs, then take the page break away from one of them. `on` is true when left out.
+
+```json
+[{ "op": "page.break", "input": { "para": ["pa15", "pa18"] } },
+ { "op": "page.break", "input": { "para": "pa18", "on": false } }]
+```
+
 ## How the AI reads the document
 
 `read_concept` lists the paragraphs section by section, each with its id such as `(pa12)`, and tables cell by
@@ -106,6 +126,7 @@ cell (`ce5 row 2, column 3`). Marks in ⟦ ⟧ are not part of the text:
   is. The most common format is not marked.
 - `⟦br⟧` is a line break and `⟦tab⟧` a tab.
 - `⟦table tb1, 3 by 3⟧`, `⟦picture im1, ...⟧`, `⟦footnote bx1⟧`, `⟦field start⟧` and the like are objects.
+- A line `⟦page 3⟧` comes before the paragraph where page 3 starts: a section start or a page break.
 
 A long document stops after about 60,000 characters. The AI reads the rest with a scope: a section (`sec2`), a
 table (`tb3`), a cell, a note, a paragraph, or a range of paragraphs such as `pa40..pa90`. There is no picture of
@@ -118,7 +139,7 @@ footnotes and endnotes, in text boxes and in captions. It does not change, and k
 
 - table structure: rows, columns, merged cells, borders, cell sizes;
 - pictures, shapes, text art, equations, charts, embedded objects and video;
-- page settings, columns, headers and footers as settings, page numbers;
+- page settings (paper size, margins), columns, headers and footers as settings, page numbers;
 - paragraph formats (alignment, indents, spacing, numbering, bullets) and styles;
 - fields and form controls (click-here fields, check boxes and others): the text inside a field can change,
   the field itself stays;

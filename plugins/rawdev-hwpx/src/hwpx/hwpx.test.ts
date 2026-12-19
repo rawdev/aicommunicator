@@ -2,8 +2,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { zipSync } from 'fflate';
-import { entries, fixtureBytes, load, paraWith, textOf } from './fixture.ts';
-import type { CellItem, Model, ParaItem, TableItem } from './model.ts';
+import { entries, fixtureBytes, load, paraWith, textOf, withPageBreaks } from './fixture.ts';
+import { type CellItem, type Model, pageStarts, type ParaItem, type TableItem } from './model.ts';
 import { HwpxError, openPackage, readModel } from './read.ts';
 import { newProblems, validateHwpx } from './validate.ts';
 import { DROP_LINESEGS, textXml, writeHwpx } from './write.ts';
@@ -259,4 +259,61 @@ test('a raw "<" in an attribute value, as Hangul writes in style names, is read'
   assert.equal(style.attrs.name, '<표> 제목');
   assert.equal(style.attrs.engName, 'a>b');
   assert.throws(() => parseXml('<a b="x"<c/>'), XmlError);
+});
+
+test('page breaks: read on the paragraphs of a section only; pages start there and at each section', () => {
+  const bytes = withPageBreaks(['HWPX 시험 문서', '특수 문자', '칸 1-1', '각주의 글', 'Second section']);
+  const { model } = load(bytes);
+  const on = Object.entries(model.items).filter(([, x]) => x.type === 'para' && x.pageBreak).map(([, x]) => textOf(x as ParaItem).slice(0, 5));
+  // a cell and a footnote can have the attribute too, but there it is not a page of the document
+  assert.deepEqual(on, ['HWPX ', '특수 문자', 'Secon']);
+  assert.equal(paraWith(model, '칸 1-1')[1].pageBreak, undefined);
+  assert.equal(paraWith(model, '첫 문단')[1].pageBreak, undefined);
+  const starts = [...pageStarts(model)].map(([id, n]) => [textOf(model.items[id] as ParaItem).slice(0, 5), n]);
+  // the first paragraph of a section starts a page once, with or without the attribute
+  assert.deepEqual(starts, [['HWPX ', 1], ['특수 문자', 2], ['', 3], ['Secon', 4]]);
+  // nothing changed: the same file, byte for byte
+  assert.deepEqual(writeHwpx(openPackage(bytes), model).bytes, bytes);
+});
+
+test('a page break alone changes only the pageBreak attribute of that paragraph and keeps its line layout', () => {
+  const on = edit((m) => { const [id, p] = paraWith(m, '마지막'); m.items[id] = { ...p, pageBreak: true }; });
+  assert.deepEqual(on.out.report, { changed: ['Contents/section0.xml', 'Preview/PrvText.txt'], paragraphs: 0, charPrs: 0 });
+  for (const [k, v] of on.before) if (!on.out.report.changed.includes(k)) assert.deepEqual(on.now.get(k), v, k);
+  const old = new TextDecoder().decode(on.before.get('Contents/section0.xml'));
+  const sec = new TextDecoder().decode(on.now.get('Contents/section0.xml'));
+  const at = old.lastIndexOf('<hp:p ', old.indexOf('>마지막'));
+  const tag = old.slice(at, old.indexOf('>', at) + 1);
+  assert.match(tag, /pageBreak="0"/);
+  assert.equal(sec, old.slice(0, at) + tag.replace('pageBreak="0"', 'pageBreak="1"') + old.slice(at + tag.length));
+  assert.equal(sec.split('linesegarray').length, old.split('linesegarray').length);
+  assert.equal(paraWith(on.after, '마지막')[1].pageBreak, true);
+  // and taken away again from a file that has it
+  const bytes = withPageBreaks(['마지막']);
+  const { pkg, model } = load(bytes);
+  const m = clone(model);
+  const [id, p] = paraWith(m, '마지막');
+  m.items[id] = { ...p, pageBreak: false };
+  const out = writeHwpx(pkg, m);
+  assert.deepEqual(validateHwpx(out.bytes, { original: bytes }).problems, []);
+  const back = new TextDecoder().decode(entries(out.bytes).get('Contents/section0.xml'));
+  assert.equal(back, old);
+  assert.equal(paraWith(reread(out.bytes), '마지막')[1].pageBreak, undefined);
+});
+
+test('a page break with a text change, and on a new paragraph, is written in the start tag', () => {
+  const r = edit((m) => {
+    const [id, p] = paraWith(m, '마지막');
+    m.items[id] = { ...p, runs: setText(p.runs, '마지막 문단을 바꿨습니다.'), pageBreak: true };
+    const [after, q] = paraWith(m, '특수 문자');
+    const sec = m.items[q.in] as { paras: string[] };
+    m.items.n1 = { type: 'para', in: q.in, src: null, paraPr: q.paraPr, style: q.style, runs: [{ r: -1, at: -1, cp: '0', t: '새 쪽' }], pageBreak: true };
+    sec.paras.splice(sec.paras.indexOf(after) + 1, 0, 'n1');
+  });
+  const sec = new TextDecoder().decode(r.now.get('Contents/section0.xml'));
+  const at = sec.lastIndexOf('<hp:p ', sec.indexOf('>마지막 문단을'));
+  assert.match(sec.slice(at, sec.indexOf('>', at)), /pageBreak="1"/);
+  assert.match(sec, /<hp:p id="1000000" paraPrIDRef="0" styleIDRef="0" pageBreak="1" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>새 쪽<\/hp:t>/);
+  assert.equal(paraWith(r.after, '마지막')[1].pageBreak, true);
+  assert.equal(paraWith(r.after, '새 쪽')[1].pageBreak, true);
 });

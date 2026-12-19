@@ -37,7 +37,14 @@ button svg { display: block; width: 18px; height: 18px; fill: none; stroke: curr
 #none { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 24px; text-align: center; font-size: 15px; color: #5f6771; }
 #none p { margin: 0; max-width: 480px; }
 .doc { font-family: "Hamchorom Batang", "HCR Batang", "Batang", serif; }
-.sec + .sec { margin-top: 28px; padding-top: 12px; border-top: 1px dashed #c8ccd1; }
+/* A section after the first starts a page, so its page line is the line between them */
+.sec + .sec { margin-top: 16px; }
+/* Where a page starts: only where a person put it (a section or a page break), not where Hangul runs over */
+.page { display: flex; align-items: center; gap: 8px; margin: 18px 0 10px; font: 11px system-ui, sans-serif; color: #7a828c; user-select: none; }
+.page::before, .page::after { content: ""; flex: 1; border-top: 1px solid #c8ccd1; }
+.page::before { flex: 0 0 16px; }
+.page.first { margin-top: 0; }
+.page.first::before, .page.first::after { border-top-color: transparent; }
 .secname { font: 11px system-ui, sans-serif; color: #7a828c; margin-bottom: 6px; }
 .para { white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; min-height: 1.3em; margin: 0 0 4px; padding: 1px 4px; border-radius: 4px; cursor: pointer; line-height: 1.6; }
 .para:hover { background: rgba(31, 106, 140, .06); }
