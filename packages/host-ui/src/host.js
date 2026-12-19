@@ -144,6 +144,10 @@ const movedList = document.getElementById('movedList');
 const pickBar = document.getElementById('pickBar');
 const pickToggle = document.getElementById('pickToggle');
 const groupAddBtn = document.getElementById('groupAdd');
+// 화면 목록 아래의 [+ 화면 추가] 와 그 아래에 열리는 플러그인 목록(rawdev 2026-12-19)
+const screenAddWrap = document.getElementById('screenAddWrap');
+const screenAddBtn = document.getElementById('screenAdd');
+const screenAddMenu = document.getElementById('screenAddMenu');
 const band = document.getElementById('band');
 const waitBox = document.getElementById('waitBox');
 // 이 사람이 커서를 쥐고 있다는 한 줄. 팁 줄 바로 아래다(rawdev 2026-12-07)
@@ -3256,6 +3260,111 @@ function setPickMode(on) {
 pickToggle.addEventListener('click', () => setPickMode(!pickMode));
 groupAddBtn.addEventListener('click', () => newGroup());
 
+// ---- 화면 추가(rawdev 2026-12-19). 목록 아래의 [+ 화면 추가] 가 이 컴퓨터에 설치한 플러그인의 목록을 열고, 고르면 그 플러그인의 빈 화면을
+// 더한다(POST instance-add). 이름은 플러그인 이름이고, 지금 고치는 화면이 그룹에 있으면 같은 그룹에 넣은 뒤 새 화면으로 옮긴다. 외부 연결 화면은
+// 목록에 없다. AI 나 다른 사람이 커서를 쥔 동안, 앞의 요청을 보내는 중, 작업이 열리지 않았을 때는 누르지 못한다 ----
+let screenAddBusy = false;
+let screenAddOpen = false;
+
+/** [화면 추가] 를 누르지 못하는 까닭. 누를 수 있으면 null 이다. 코어도 커서를 쥔 쪽이 있으면 거절한다. */
+function screenAddBlock() {
+  if (!documentId || !instancesState) return t('작업이 열려 있지 않습니다');
+  if (aiHoldsCursor()) return t('AI 가 작업하는 동안에는 화면을 더하지 않습니다');
+  if (othersHoldCursor()) return t('{name} 님이 고치는 동안에는 화면을 더하지 않습니다', { name: cursorPersonName(instancesState.cursor) });
+  if (screenAddBusy || switchBusy || groupsBusy || renameBusy) return t('앞의 요청이 끝나기를 기다립니다');
+  return null;
+}
+
+/** 버튼의 상태를 맞춘다. 누르지 못하게 되면 열린 목록을 닫는다. 목록과 띠를 그릴 때마다 부른다. */
+function renderScreenAdd() {
+  const block = screenAddBlock();
+  screenAddBtn.disabled = block !== null;
+  screenAddBtn.title = block ?? t('설치한 플러그인의 빈 화면을 이 작업에 더합니다');
+  if (block && screenAddOpen) closeScreenAdd(false);
+}
+
+function closeScreenAdd(focus = true) {
+  if (!screenAddOpen) return;
+  screenAddOpen = false;
+  screenAddMenu.hidden = true;
+  screenAddMenu.replaceChildren();
+  screenAddBtn.setAttribute('aria-expanded', 'false');
+  if (focus) screenAddBtn.focus();
+}
+
+/** 목록의 줄 하나. 아이콘, 플러그인 이름, 소개의 첫 문장이다. */
+function screenAddRow(p) {
+  return h('button', { type: 'button', role: 'menuitem', 'data-screen-add': p.package, on: { click: () => addScreen(p) } },
+    kindIcon(p),
+    h('span', { class: 'text' }, h('span', { class: 'name' }, p.title), p.about ? h('span', { class: 'about' }, aboutLine(p.about)) : null));
+}
+
+/** [화면 추가] 를 누르면 고를 수 있는 플러그인을 코어에서 읽어 목록을 연다. 열려 있으면 닫는다. */
+async function toggleScreenAdd() {
+  if (screenAddOpen) return closeScreenAdd();
+  if (screenAddBlock()) return;
+  const doc = documentId;
+  let res;
+  try {
+    res = await api(`/api/documents/${encodeURIComponent(doc)}/instance-add`);
+  } catch (err) {
+    setStatus(err.message, true);
+    return;
+  }
+  if (doc !== documentId || screenAddBlock()) return;
+  if (!res?.ok) return setStatus(refusalText(res), true);
+  const list = Array.isArray(res.plugins) ? res.plugins : [];
+  screenAddMenu.replaceChildren(...(list.length ? list.map(screenAddRow) : [h('p', { class: 'note' }, t('더할 수 있는 플러그인이 없습니다'))]));
+  screenAddOpen = true;
+  screenAddMenu.hidden = false;
+  screenAddBtn.setAttribute('aria-expanded', 'true');
+  screenAddMenu.querySelector('button')?.focus();
+}
+
+/** 고른 플러그인의 빈 화면을 더한다. 지금 고치는 화면의 그룹에 넣고, 되면 새 화면으로 옮긴다. 거절은 그 까닭을 보인다. */
+async function addScreen(p) {
+  closeScreenAdd(false);
+  if (screenAddBlock() || !documentId) return;
+  const doc = documentId;
+  const base = latestRev ?? currentBase();
+  if (!base) return setStatus(t('화면을 다 그린 뒤 다시 누르세요'), true);
+  const s = instancesState;
+  const group = s.instances.find((i) => i.id === s.editing.id)?.group ?? null;
+  const inGroup = group && (s.groups ?? []).some((g) => g.id === group) ? { group } : {};
+  const title = [...String(p.title ?? p.package).trim()].slice(0, INSTANCE_TITLE_MAX).join('') || p.package;
+  screenAddBusy = true;
+  renderScreenAdd();
+  let res = null;
+  try {
+    res = await api(`/api/documents/${encodeURIComponent(doc)}/instance-add`, { method: 'POST', body: JSON.stringify({ requestId: newRequestId(), base, package: p.package, title, ...inGroup }) });
+  } catch (err) {
+    setStatus(err.message, true);
+  } finally {
+    screenAddBusy = false;
+  }
+  if (doc !== documentId) return;
+  if (res && !res.ok) setStatus(refusalText(res), true);
+  await refreshInstances();
+  renderScreenAdd();
+  if (!res?.ok) return;
+  setStatus(t('화면을 더했습니다: {id} \'{title}\'', { id: res.instance, title }));
+  // 새 화면으로 옮긴다. 옮기기가 거절되면 sendSwitch 가 그 까닭을 보이고 새 화면은 목록에 남는다
+  await sendSwitch({ to: res.instance });
+}
+
+screenAddBtn.addEventListener('click', () => toggleScreenAdd());
+screenAddMenu.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    e.stopPropagation();
+    closeScreenAdd();
+  }
+});
+// 목록 밖을 누르면 닫는다
+document.addEventListener('pointerdown', (e) => {
+  if (screenAddOpen && !screenAddWrap.contains(e.target)) closeScreenAdd(false);
+});
+
 function togglePick(id, on) {
   if (on) picked.add(id);
   else picked.delete(id);
@@ -3774,6 +3883,8 @@ async function sendRename(inst, value) {
 
 function renderBand() {
   renderCursorTop();
+  // [화면 추가] 는 커서를 쥔 쪽에 따라 누르지 못한다. 띠를 다시 그릴 때마다 맞춘다
+  renderScreenAdd();
   const p = instancesState?.proposal;
   const aiCursor = aiHoldsCursor();
   const cursor = instancesState?.cursor ?? null;

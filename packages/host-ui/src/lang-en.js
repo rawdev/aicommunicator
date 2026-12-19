@@ -1132,6 +1132,15 @@ globalThis.AIC_LANG_EN = {
 
   // ---- index.html, host.js: 화면 그룹, 고르기, 여러 화면 지우기, 보관 작업으로 옮기기(032 43절) ----
   '새 그룹': 'New group',
+  // 화면 추가(rawdev 2026-12-19)
+  '화면 추가': 'Add screen',
+  '더할 화면의 플러그인': 'Plugin for the new screen',
+  '설치한 플러그인의 빈 화면을 이 작업에 더합니다': 'Adds an empty screen of an installed plugin to this work',
+  'AI 가 작업하는 동안에는 화면을 더하지 않습니다': 'Screens cannot be added while the AI is working',
+  '{name} 님이 고치는 동안에는 화면을 더하지 않습니다': 'Screens cannot be added while {name} is editing',
+  '앞의 요청이 끝나기를 기다립니다': 'Waiting for the previous request to finish',
+  '더할 수 있는 플러그인이 없습니다': 'No plugin can be added',
+  '화면을 더했습니다: {id} \'{title}\'': 'Screen added: {id} \'{title}\'',
   '고르기': 'Select',
   '고르기: 화면 여럿을 골라 지우거나 옮기거나 그룹에 넣습니다': 'Select: pick several screens to remove, move or put in a group',
   '고른 화면': 'Selected screens',

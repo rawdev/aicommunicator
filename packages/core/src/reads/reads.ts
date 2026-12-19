@@ -1194,7 +1194,7 @@ export class Reads {
           const handed = passed.get(c.revision);
           const relay = relays.get(c.revision);
           const summary = relay ? relayLine(lineSummary(c.summary, c.revision), relay) : lineSummary(c.summary, c.revision);
-          lines.push(`- ${c.revision} ${c.mine ? 'me' : changeAuthor(await this.name(tx, c.participant))}${c.inCommon ? '' : ' *'}: ${sentences(summary, handed, createdText(c.changes))}`);
+          lines.push(`- ${c.revision} ${c.mine ? 'me' : changeAuthor(await this.name(tx, c.participant))}${c.inCommon ? '' : ' *'}: ${sentences(summary, handed, createdText(c.changes), addedScreenGuide(c))}`);
         }
       } else lines.push(`${head}: none${rest}`);
       if (myEarlierPending.length) lines.push(earlierPendingListed > 0 ? 'My other changes left from before' : 'My changes left from before', ...(await this.pendingText(tx, myEarlierPending, false)));
@@ -2295,6 +2295,16 @@ export function createdText(changes: PendingChange['changes']): string {
   if (!added.length) return '';
   const shown = added.slice(0, CREATED_IDS_MAX).map((c) => `${c.record}(${c.type})`);
   return `New records: ${shown.join(', ')}${added.length > shown.length ? ` and ${added.length - shown.length} more` : ''}`;
+}
+
+/**
+ * 다른 참여자(사람의 [화면 추가] 나 다른 AI 대화)가 더한 개념 화면이면 그 화면의 사용법을 읽는 방법 한 문장(rawdev 2026-12-19). 내가 더한 것은
+ * add_instance 의 답에 aiGuide 가 이미 있었고, 외부 연결 화면은 describe_document 가 늘 싣는다. 아니면 null 이다.
+ */
+export function addedScreenGuide(c: { mine: boolean; about?: RevisionAbout }): string | null {
+  const a = c.about;
+  if (c.mine || a?.kind !== 'addInstance' || a.connection !== undefined || a.package === LINK_PACKAGE) return null;
+  return `Read how to use the new screen ${a.instance} with describe_document guides: ["${a.package}"]`;
 }
 
 /** 글 조각을 ". " 로 잇는다. 플러그인 요약처럼 앞 조각이 이미 마침표로 끝나면 마침표를 겹치지 않는다. */

@@ -37,7 +37,7 @@ import { LOCAL_ONLY, LOCAL_ONLY_TEXT, onThisComputer, ParticipantError, Particip
 import { listedParticipant } from '../auth/work-access.ts';
 import { ConceptScreens } from '../concept/concept.ts';
 import { appName } from '../cursor/cursor.ts';
-import { AicError, Engine, type RequestContext } from '../engine/engine.ts';
+import { AicError, Engine, PERSON_ADDS_SCREEN, type RequestContext } from '../engine/engine.ts';
 import { Generations } from '../generation/generation.ts';
 import { ExternalConnections, type ExternalConnectRequest, type ExternalDisconnectRequest } from '../link/external.ts';
 import { Links } from '../link/links.ts';
@@ -1905,7 +1905,7 @@ export function startCoreServer(opts: {
       if (g[2] === 'selections' && req.method === 'DELETE' && g[3] === 'current') return json(res, 200, await generations.clearSelection(gctx));
       return json(res, 404, { error: 'not found' });
     }
-    const m = /^\/api\/documents\/([^/]+)\/(screen|concept|memos|record-links|screen-links|changes|operations|restore|undo|redo|undo-state|history|events|instances|instance-title|instance-active|groups|archive|link-option|external|relay|relays|relay-log|link-lights|switch|cursor|waiting|watch-waiting|activity|show)$/.exec(url.pathname);
+    const m = /^\/api\/documents\/([^/]+)\/(screen|concept|memos|record-links|screen-links|changes|operations|restore|undo|redo|undo-state|history|events|instances|instance-add|instance-title|instance-active|groups|archive|link-option|external|relay|relays|relay-log|link-lights|switch|cursor|waiting|watch-waiting|activity|show)$/.exec(url.pathname);
     if (!m) return json(res, 404, { error: 'not found' });
     // 원격 참여자의 요청이면 local 을 false 로 둔다. 읽기의 답에 이 컴퓨터의 경로를 싣지 않는다(read_changes 의 작업 폴더 알림, draft_participant_cursor.md 2.3절)
     const ctx: RequestContext = { documentId: decodeURIComponent(m[1]), participant, tool: { name: 'host' }, ...(localCaller(req, participant) ? {} : { local: false }) };
@@ -1936,6 +1936,19 @@ export function startCoreServer(opts: {
       }
       case 'instances':
         return json(res, 200, { ok: true, ...(await reads.readInstances(ctx)) });
+      case 'instance-add': {
+        // 사람의 화면 더하기(rawdev 2026-12-19). GET 은 화면 목록의 [화면 추가] 가 보일 플러그인, POST { requestId, base, package, title?, group? } 는
+        // 그 플러그인의 빈 화면을 더한다. 화면은 title 에 플러그인 이름을 싣는다. AI 의 add_instance 와 같은 엔진 길이고 사람의 변경으로 적힌다. 사람 키만 받고 AI 키는 403 이다
+        if (await isAi(participant)) return json(res, 403, { error: PERSON_ADDS_SCREEN });
+        if (req.method === 'GET') return json(res, 200, { ok: true, plugins: engine.addablePlugins() });
+        if (req.method !== 'POST') return json(res, 405, { error: 'GET or POST' });
+        const b = (await body(req)) as { requestId?: string; base?: string; package?: unknown; title?: unknown; group?: unknown };
+        const requestId = typeof b.requestId === 'string' && b.requestId !== '' ? b.requestId : randomUUID();
+        // 모양 검사(package, title, group, 기준)는 엔진이 한다. group 은 있는 그룹의 id 이고 빼거나 null 이면 그룹 밖이다
+        const title = b.title === undefined || b.title === null ? {} : { title: b.title as string };
+        const group = b.group === undefined || b.group === null ? {} : { group: b.group as string };
+        return json(res, 200, await engine.addInstance(ctx, { requestId, base: b.base as string, package: b.package as string, ...title, ...group }, { byPerson: true }));
+      }
       case 'instance-title': {
         // 인스턴스 이름 바꾸기(032 24절). { instance, title, base } 이고 base 는 화면이 마지막으로 다시 읽고 그린 revision 이다.
         if (req.method !== 'POST') return json(res, 405, { error: 'POST' });

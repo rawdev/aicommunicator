@@ -242,6 +242,9 @@ export function pluginMaker(plugin: Pick<LoadedPlugin, 'manifest' | 'origin'>, r
 /** 실행 환경의 운영체제가 지금 컴퓨터를 빼면 목록에 붙는 글(034 2.1절). */
 export const OS_NOTE = 'does not run on the operating system of this computer';
 
+/** 사람의 화면 더하기(호스트의 POST instance-add)에 AI 키가 엔진까지 왔을 때의 거절 글. 서버는 AI 키를 403 으로 막는다. */
+export const PERSON_ADDS_SCREEN = 'The person adds screens here. The AI uses the add_instance tool';
+
 /**
  * 화면을 지우지 않는 까닭과 사람에게 보이는 글(032 41.2절). 화면은 이 글을 상태 줄에 보이고, 영어 화면은 reason 으로 같은 뜻의 글을
  * 고른다(packages/host-ui/src/lang-en.js). generation_open 의 {count} 에는 그 화면의 끝나지 않은 생성의 수가 들어간다(removeRefusal).
@@ -704,6 +707,17 @@ export class Engine {
         };
       })
       .sort((a, b) => compareCodeUnits(a.package, b.package));
+  }
+
+  /**
+   * 사람이 화면 목록의 [화면 추가] 에서 고를 수 있는 플러그인(rawdev 2026-12-19). 코어에 올린 개념 플러그인 가운데 알림으로 막지 않았고 이
+   * 컴퓨터의 운영체제에서 도는 것이다. 외부 연결은 넣지 않는다. 운영체제는 코어가 막지 않으므로(034 2.1절) 목록에서만 뺀다. 이름 차례다.
+   */
+  addablePlugins(): Array<{ package: string; title: string; about?: string; icon?: string }> {
+    return this.availablePlugins()
+      .filter((p) => p.package !== LINK_PACKAGE && !p.osNote && !this.blockedLine(p.package))
+      .map((p) => ({ package: p.package, title: p.title, ...(p.about !== undefined ? { about: p.about } : {}), ...(p.icon ? { icon: p.icon } : {}) }))
+      .sort((a, b) => a.title.localeCompare(b.title, 'ko') || compareCodeUnits(a.package, b.package));
   }
 
   /** 지금 편집 인스턴스. 작업이 없으면 오류다. */
@@ -1489,20 +1503,33 @@ export class Engine {
    * 공통 history 에 바로 넣는다(kind instance). 옮기지 않는다. 개념 인스턴스는 코어에 올린 패키지로, 외부 연결 인스턴스는
    * 이 컴퓨터의 연결 정의에 있는 이름(connection)으로 더한다.
    */
-  async addInstance(ctx: RequestContext, req: AddInstanceRequest): Promise<OperationResponse> {
+  async addInstance(ctx: RequestContext, req: AddInstanceRequest, opts: { byPerson?: boolean } = {}): Promise<OperationResponse> {
     if (typeof req?.requestId !== 'string' || req.requestId === '' || !isRevisionId(req.base)) {
       return this.failure(ctx, new AicError('INVALID_INPUT', 'requestId and base are required'));
     }
     if (req.title !== undefined && (typeof req.title !== 'string' || req.title.trim() === '')) return this.failure(ctx, new AicError('INVALID_INPUT', 'title must be non-empty text'));
     const badGroup = req.group !== undefined ? groupPathProblem(req.group) : null;
     if (badGroup) return this.failure(ctx, badGroup);
+    if (opts.byPerson) {
+      // 사람의 화면 더하기(rawdev 2026-12-19)는 설치한 플러그인의 개념 화면만 더하고, 넣을 그룹은 있는 그룹의 id 만 받는다. 그룹을 새로 만드는 것은 [새 그룹] 이다
+      if (req.connection !== undefined || req.package === LINK_PACKAGE) return this.failure(ctx, new AicError('INVALID_INPUT', 'The person adds external connection screens from the connection on the screen'));
+      if (req.group !== undefined && !/^g\d+$/.test(req.group.trim())) return this.failure(ctx, new AicError('INVALID_INPUT', 'group must be an existing group id'));
+      if (req.title !== undefined && req.title.trim().length > INSTANCE_TITLE_MAX) return this.failure(ctx, new AicError('INVALID_INPUT', `title is up to ${INSTANCE_TITLE_MAX} characters`));
+    }
     if (req.connection !== undefined) return this.addLinkInstance(ctx, req);
     if (req.package === LINK_PACKAGE) return this.failure(ctx, new AicError('INVALID_INPUT', 'An external connection instance is added with the connection name in connection'));
     if (typeof req.package !== 'string' || req.package === '') return this.failure(ctx, new AicError('INVALID_INPUT', 'package is required'));
     return this.event(ctx, req, async (tx, _plugin, merged) => {
+      if (opts.byPerson) await this.requirePerson(tx, ctx, PERSON_ADDS_SCREEN);
       const plugin = this.plugins.get(req.package!);
       if (!plugin) throw new AicError('TARGET_NOT_FOUND', `Plugin ${req.package} is not in the core`);
       this.checkNotBlocked(plugin);
+      // 사람의 화면 더하기는 다른 쪽(AI 대화나 다른 사람)이 커서를 쥐었으면 다른 사람의 쓰기처럼 거절하고 쥔 쪽에게 요청을 접수한다. 빈 커서는 쥐지
+      // 않는다. AI 의 add_instance 처럼 화면을 더하는 것은 개념을 고치는 일이 아니고, 쥐면 사람이 [Done] 을 누를 때까지 AI 가 새 화면을 채우지 못한다
+      if (opts.byPerson && this.cursorOn) {
+        const party = await this.cursorParty(tx, ctx);
+        await this.cursorGate(ctx, party, async (more = {}) => ({ editing: await this.editingInfo(tx), cursor: this.cursors.view(ctx.documentId, ctx), ...more }));
+      }
       // 그룹을 먼저 정한다. 없는 그룹 id 는 아무것도 쓰기 전에 거절한다(032 43.2절 3번)
       const group = req.group !== undefined ? await this.groupForNew(tx, req.group) : null;
       const instance = await tx.nextId('p');
