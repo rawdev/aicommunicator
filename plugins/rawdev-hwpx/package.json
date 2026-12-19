@@ -1,0 +1,19 @@
+{
+  "name": "rawdev-hwpx",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "cd ../.. && node --import tsx --import ./tests/test-env.mjs --test \"plugins/rawdev-hwpx/src/*.test.ts\" \"plugins/rawdev-hwpx/src/hwpx/*.test.ts\"",
+    "check:review": "cd ../.. && node --import tsx plugins/rawdev-hwpx/check/review.mts",
+    "check:python": "cd ../.. && node --import tsx plugins/rawdev-hwpx/check/crosscheck.mts",
+    "check:corpus": "cd ../.. && node --import tsx plugins/rawdev-hwpx/check/corpus.mts",
+    "fixture": "python3 check/make_fixture.py",
+    "types": "cd ../.. && npx tsc --noEmit -p plugins/rawdev-hwpx"
+  },
+  "devDependencies": {
+    "fflate": "0.8.4"
+  }
+}
