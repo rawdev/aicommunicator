@@ -31,7 +31,7 @@ await check('an empty screen offers to open a file', async () => {
   await b.photo('1-empty.png');
 });
 
-await check('an HWP file gets the advice to save it as HWPX', async () => {
+await check('an HWP file gets the advice to convert it to HWPX', async () => {
   await b.send('Page.setInterceptFileChooserDialog', { enabled: true });
   const hwp = path.join(core.work, 'old.hwp');
   fs.writeFileSync(hwp, Buffer.concat([Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]), Buffer.alloc(504)]));
@@ -39,7 +39,7 @@ await check('an HWP file gets the advice to save it as HWPX', async () => {
   await b.press('#none button.tool');
   const node = await b.waitFor(() => b.choosers.length > seen && b.choosers.at(-1), 'the file picker');
   await b.send('DOM.setFileInputFiles', { files: [hwp], backendNodeId: node });
-  await b.waitFor(async () => /This is an HWP file.*save it as HWPX.*ask the AI to convert it/.test(await text('#none')), 'the advice');
+  await b.waitFor(async () => /This is an HWP file.*convert the file to HWPX first.*Chrome extension.*standard HWP to HWPX converter/.test(await text('#none')), 'the advice');
   await b.photo('1-hwp.png');
 });
 

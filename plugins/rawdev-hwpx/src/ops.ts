@@ -290,6 +290,33 @@ const cellLook = (it: Record<string, unknown>) => look(it) && (it.h === undefine
 const lineOk = (v: unknown) => Array.isArray(v) && v.length === 3 && str(v[0], 40) && /^[A-Z0-9_]+$/.test(v[0]) && typeof v[1] === 'number' && v[1] >= 0 && v[1] <= 20 && typeof v[2] === 'string' && HEX.test(v[2]);
 const fillOk = (v: unknown) => isObject(v) && Object.entries(v).every(([k, x]) => (k === 'fill' ? typeof x === 'string' && HEX.test(x) : BORDER_SIDES.includes(k as never) && lineOk(x)));
 const fills = (v: unknown) => v === undefined || (isObject(v) && Object.keys(v).length <= LIMIT.borderFills && Object.entries(v).every(([k, x]) => str(k, 20) && fillOk(x)));
+// how paragraphs and characters look (ParaLook, CharLook, NumberLevel in hwpx/model.ts); all of it is optional
+const CODE = /^[A-Z_]{1,40}$/;
+const hwp = (v: unknown) => typeof v === 'number' && Number.isInteger(v) && Math.abs(v) <= 1e7;
+const tuple = (v: unknown, n: number): v is unknown[] => Array.isArray(v) && v.length === n;
+const paraLookOk = (v: unknown) => isObject(v) && Object.entries(v).every(([k, x]) => (
+  k === 'm' ? tuple(x, 3) && x.every(hwp)
+    : k === 'sp' ? tuple(x, 2) && x.every(hwp)
+      : k === 'ls' ? tuple(x, 2) && typeof x[0] === 'string' && CODE.test(x[0]) && int(x[1]) && x[1] <= 1e7
+        : k === 'hd' ? tuple(x, 3) && (x[0] === 'n' || x[0] === 'o' || x[0] === 'b') && str(x[1], 20) && int(x[2]) && x[2] <= 9
+          : false));
+const charLookOk = (v: unknown, fonts: number) => isObject(v) && Object.entries(v).every(([k, x]) => (
+  k === 'fn' ? Array.isArray(x) && x.length <= 4 && x.every((n) => int(n) && n < fonts)
+    : k === 'sp' ? typeof x === 'number' && Number.isInteger(x) && x >= -50 && x <= 50
+      : k === 'ra' ? int(x, 50) && x <= 200
+        : k === 'sh' ? typeof x === 'string' && HEX.test(x)
+          : k === 'va' ? x === 'sup' || x === 'sub'
+            : false));
+const levelOk = (v: unknown) => tuple(v, 3) && typeof v[0] === 'string' && CODE.test(v[0]) && str(v[1], 200) && int(v[2]) && v[2] <= 1e6;
+const byId = (v: unknown, ok: (x: unknown) => boolean) => v === undefined || (isObject(v) && Object.keys(v).length <= LIMIT.looks && Object.entries(v).every(([k, x]) => str(k, 20) && ok(x)));
+function looksOk(it: Record<string, unknown>): boolean {
+  const fonts = it.fonts;
+  if (fonts !== undefined && !(Array.isArray(fonts) && fonts.length <= LIMIT.fonts && fonts.every((f) => str(f, 200) && f !== ''))) return false;
+  const nf = Array.isArray(fonts) ? fonts.length : 0;
+  return byId(it.paraLooks, paraLookOk) && byId(it.charLooks, (x) => charLookOk(x, nf))
+    && byId(it.numberings, (x) => Array.isArray(x) && x.length <= 10 && x.every(levelOk))
+    && byId(it.bullets, (x) => typeof x === 'string' && x.length >= 1 && x.length <= 8);
+}
 
 /** Checks the model the screen read from the file, item by item, and that every item hangs from the document once. */
 function checkModel(v: unknown): Model {
@@ -303,8 +330,8 @@ function checkModel(v: unknown): Model {
   for (const id of keys) {
     const it = items[id];
     if (!ID.test(id) || !isObject(it) || !TYPES.includes(it.type as Item['type']) || it.type === 'output') throw no(`the item ${id.slice(0, 40)} is not valid`);
-    const ok = it.type === 'doc' ? str(it.file, 40) && str(it.name, 500) && ids(it.sections) && isObject(it.charPrs) && isObject(it.paraPrs) && isObject(it.styles) && isObject(it.bins) && str(it.app, 300) && isObject(it.kept) && fills(it.borderFills)
-      : it.type === 'sec' ? src(it.src) && ids(it.paras)
+    const ok = it.type === 'doc' ? str(it.file, 40) && str(it.name, 500) && ids(it.sections) && isObject(it.charPrs) && isObject(it.paraPrs) && isObject(it.styles) && isObject(it.bins) && str(it.app, 300) && isObject(it.kept) && fills(it.borderFills) && looksOk(it)
+      : it.type === 'sec' ? src(it.src) && ids(it.paras) && (it.outline === undefined || str(it.outline, 20))
         : it.type === 'para' ? str(it.in, 40) && src(it.src) && str(it.paraPr, 20) && str(it.style, 20) && Array.isArray(it.runs) && it.runs.every(pieceOk) && (it.pageBreak === undefined || typeof it.pageBreak === 'boolean')
           : it.type === 'table' ? str(it.in, 40) && src(it.src) && int(it.rows, 1) && int(it.cols, 1) && ids(it.cells) && ids(it.boxes) && look(it)
             : it.type === 'cell' ? str(it.in, 40) && src(it.src) && int(it.row) && int(it.col) && int(it.rowSpan, 1) && int(it.colSpan, 1) && ids(it.paras) && cellLook(it)

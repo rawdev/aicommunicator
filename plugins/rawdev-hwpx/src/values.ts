@@ -29,6 +29,9 @@ export const LIMIT = {
   scopeChars: 200_000,
   outputs: 100,
   borderFills: 10_000,
+  /** Paragraph formats, character formats, numberings and bullets that the screen draws, each. */
+  looks: 10_000,
+  fonts: 1_000,
   name: 200,
 };
 

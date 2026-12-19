@@ -9,9 +9,14 @@ with or approved by Hancom Inc.
 
 ## Before you start
 
-- **HWPX only.** The plugin reads `.hwpx` files. An `.hwp` file (the older binary format) does not open. Open it
-  in Hangul, choose Save As and the HWPX format, and pick the new file. You can also ask the AI to convert it with
-  a tool on your computer and then pick the converted file.
+- **Convert HWP files to HWPX first.** The plugin reads `.hwpx` files only. An `.hwp` file (the older binary
+  format) does not open, so convert it to HWPX before you edit it, then pick the HWPX file. Any of these works:
+  - **A Chrome extension** that opens HWP files in the browser and saves them as HWPX.
+  - **The standard HWP to HWPX converter** that Hancom provides for the move of public documents to HWPX.
+  - **Hangul itself:** open the file, choose Save As and the HWPX format.
+
+  Check the converted file once in Hangul or Hancom Office Web before you edit it, since a converter may change
+  the layout.
 - **Encrypted files** do not open: distribution documents (read only) and files with a password. A distribution document cannot be changed without its maker's password, so ask for an editable copy. For a file with a password you know, remove the password in Hangul first.
 - The original file is added to the work when you pick it. The new files you save are added too.
 
@@ -32,10 +37,14 @@ with or approved by Hancom Inc.
 
 You do not type into the document on this screen. Tell the AI what to change, and it changes it.
 
-The screen shows the document plainly so that you can read and pick. Tables keep the colors, lines and widths of
-the file, and a cell written from top to bottom is shown that way. It does not lay out pages like Hangul: line
-breaks, spacing, fonts and row heights can look different. Always open the saved file in Hangul to check it. A work
-opened before the screen drew table colors shows gray lines until you open the file again.
+The screen shows the document plainly so that you can read and pick. Paragraphs keep the alignment, margins,
+indents, space before and after and line spacing of the file, with the numbers and bullets Hangul puts in front of
+them. Letters keep their font names, spacing, highlight, superscript and subscript; a font that is not on your
+computer is drawn with a similar one, and narrower or wider letters are shown only as tighter or looser spacing.
+Tables keep the colors, lines and widths of the file, and a cell written from top to bottom is shown that way. It
+does not lay out pages like Hangul, and it does not show shapes, equations or columns: line breaks, fonts and row
+heights can look different. Always open the saved file in Hangul to check it. A work opened before the screen drew
+these shows them plainly (gray table lines, paragraphs without numbers) until you open the file again.
 
 ## Pages
 
@@ -171,7 +180,8 @@ Files over 10MB are kept in the work folder by AIC. ZIP64 files and encrypted fi
 
 ## Where people get stuck
 
-- **The screen says it is an HWP file.** Save it as HWPX in Hangul, as described above.
+- **The screen says it is an HWP file.** Convert it to HWPX with a Chrome extension, the standard converter or
+  Hangul, as described above.
 - **The layout looks different.** The screen is not a page view. Check the saved file in Hangul.
 - **Save is grey.** The screen is still reading the original file, or it cannot read it (the name line at the top
   says why), or this AIC is too old to take files from a screen.

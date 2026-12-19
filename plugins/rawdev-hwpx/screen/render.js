@@ -1,13 +1,21 @@
-// Draws the document as plain HTML: paragraphs with their character formats, tables with merged cells and their
-// colors, lines and widths, pictures and notes. It is for reading and picking, not a copy of the pages Hangul lays
+// Draws the document as plain HTML: paragraphs with their alignment, margins, line spacing, numbers and bullets,
+// characters with their formats, fonts, spacing and highlight, tables with merged cells and their colors, lines and
+// widths, pictures and notes. It is for reading and picking, not a copy of the pages Hangul lays
 // out: a page is shown only where a person started it (each section and each page break), with a thin line and its
 // number.
-import { objectName, pageStarts } from '../src/hwpx/model.ts';
+import { fontKind, objectName, pageStarts, paraNumbers } from '../src/hwpx/model.ts';
 import { el } from './dom.js';
 
 /** HWP units in a CSS pixel: 7200 in an inch, 96 pixels in an inch. */
 const PER_PX = 75;
 const ALIGN = { LEFT: 'left', CENTER: 'center', RIGHT: 'right', JUSTIFY: 'justify', DISTRIBUTE: 'justify', DISTRIBUTE_SPACE: 'justify' };
+/** Alignments that spread the line over the whole width, the last line too: between letters, or between words. */
+const SPREAD = { DISTRIBUTE: 'inter-character', DISTRIBUTE_SPACE: 'inter-word' };
+/** Points in a CSS pixel, and the size of a superscript or subscript against its letters. */
+const PT_PX = 96 / 72;
+const SCRIPT_SIZE = 0.7;
+const px = (hwp) => `${Math.round(hwp / PER_PX)}px`;
+const em = (n) => `${Number(n.toFixed(3))}em`;
 const HIDDEN = new Set(['secPr', 'colPr']);
 const BOX_NAMES = { header: 'Header', footer: 'Footer', footNote: 'Footnote', endNote: 'Endnote', textbox: 'Text box', caption: 'Caption' };
 /** CSS pixels in a millimeter. */
@@ -18,6 +26,22 @@ const LINE_STYLES = {
   DOUBLE_SLIM: 'double', SLIM_THICK: 'double', THICK_SLIM: 'double', SLIM_THICK_SLIM: 'double',
 };
 const SIDES = { l: 'left', r: 'right', t: 'top', b: 'bottom' };
+
+/** A list of font names as CSS: the names of the file in their order, then a generic family of the kind of the first. */
+export function fontCss(names) {
+  return [...names.map((n) => `"${n.replace(/["\\]/g, '\\$&')}"`), fontKind(names[0])].join(', ');
+}
+
+/**
+ * The letter spacing for the spacing and the width of letters of the file, in em. Spacing is a percent of the letter
+ * size. The width is drawn as spacing too, at half its change, because a browser cannot make letters narrower
+ * without a transform, which would stop the lines from wrapping: half is between a Hangul letter (one em wide) and
+ * Latin letters and digits (about half). It is no less than -0.2em, so that letters do not run into each other.
+ */
+export function letterSpacing(look) {
+  const n = (look.sp ?? 0) + (look.ra === undefined ? 0 : (look.ra - 100) / 2);
+  return n ? em(Math.max(-0.2, n / 100)) : null;
+}
 
 /** A border line of the file ([kind, mm, color]) as a CSS border: at least 1 pixel, and 3 for a double line. */
 export function borderCss(line) {
@@ -59,6 +83,7 @@ export function renderDoc(model, pictureUrl) {
   const items = model.items;
   const doc = items[model.doc];
   const base = { size: 10, bold: false, italic: false, underline: false, strike: false, color: '#000000' };
+  const sizeOf = (p) => ({ ...base, ...(doc.charPrs[p.cp] ?? {}), ...(p.f ?? {}) }).size;
   const styleOf = (p) => {
     const c = { ...base, ...(doc.charPrs[p.cp] ?? {}), ...(p.f ?? {}) };
     const s = { 'font-size': `${c.size}pt` };
@@ -66,14 +91,65 @@ export function renderDoc(model, pictureUrl) {
     if (c.italic) s['font-style'] = 'italic';
     if (c.underline || c.strike) s['text-decoration'] = [c.underline && 'underline', c.strike && 'line-through'].filter(Boolean).join(' ');
     if (c.color && c.color !== '#000000') s.color = c.color;
+    // the rest of how the letters look; works loaded before the screen drew it have no character looks
+    const look = doc.charLooks?.[p.cp];
+    if (!look) return s;
+    const names = (look.fn ?? []).map((k) => doc.fonts?.[k]).filter(Boolean);
+    if (names.length) s['font-family'] = fontCss(names);
+    const spacing = letterSpacing(look);
+    if (spacing) s['letter-spacing'] = spacing;
+    if (look.sh) s['background-color'] = look.sh;
+    if (look.va) {
+      s['vertical-align'] = look.va === 'sup' ? 'super' : 'sub';
+      s['font-size'] = `${Number((c.size * SCRIPT_SIZE).toFixed(1))}pt`;
+    }
     return s;
   };
 
+  /** How a paragraph sits: its alignment, and with the looks of the file its margins, indent, spacing and line spacing. */
+  function paraCss(p) {
+    const align = doc.paraPrs[p.paraPr]?.align;
+    const s = { 'text-align': ALIGN[align] ?? 'justify' };
+    if (SPREAD[align]) { s['text-align-last'] = 'justify'; s['text-justify'] = SPREAD[align]; }
+    const look = doc.paraLooks?.[p.paraPr];
+    if (!look) return s;
+    const [left, right, indent] = look.m ?? [0, 0, 0];
+    // a negative indent hangs the lines after the first: they start further in, and the first line where the margin is
+    if (left || right || indent) {
+      s['margin-left'] = px(left + Math.max(0, -indent));
+      s['margin-right'] = px(right);
+      if (indent) s['text-indent'] = px(indent);
+    }
+    const [prev, next] = look.sp ?? [0, 0];
+    s['margin-top'] = px(prev);
+    s['margin-bottom'] = px(next);
+    if (look.ls) {
+      const [kind, v] = look.ls;
+      // Hangul measures a line from the size of its largest letters: 100 percent is that size
+      const sizes = p.runs.filter((x) => x.t).map(sizeOf);
+      const big = (sizes.length ? Math.max(...sizes) : base.size) * PT_PX;
+      const line = v / PER_PX;
+      if (kind === 'PERCENT') s['line-height'] = String(Math.max(0.5, v / 100));
+      else if (kind === 'FIXED') s['line-height'] = `${Math.max(1, Math.round(line))}px`;
+      else if (kind === 'AT_LEAST') s['line-height'] = `${Math.round(Math.max(line, big))}px`;
+      else if (kind === 'BETWEEN_LINES') s['line-height'] = `${Math.round(big + line)}px`;
+    }
+    return s;
+  }
+
+  const numbers = paraNumbers(model);
   function para(id) {
     const p = items[id];
     if (p?.type !== 'para') return null;
-    const align = ALIGN[doc.paraPrs[p.paraPr]?.align] ?? 'justify';
-    const node = el('div', { class: 'para', 'data-id': id, 'data-kind': 'para', style: { 'text-align': align } });
+    const node = el('div', { class: 'para', 'data-id': id, 'data-kind': 'para', style: paraCss(p) });
+    // the number or bullet Hangul puts in front: not text of the paragraph, so not picked or sent to the AI as text
+    if (numbers.has(id)) {
+      const first = p.runs.find((x) => x.t !== undefined);
+      const s = first ? styleOf(first) : {};
+      delete s['text-decoration'];
+      delete s['background-color'];
+      node.append(el('span', { class: 'num', style: s }, numbers.get(id)));
+    }
     const after = [];
     let off = 0;
     for (const x of p.runs) {

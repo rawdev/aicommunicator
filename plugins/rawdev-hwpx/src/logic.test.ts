@@ -8,7 +8,7 @@ import type { OperationStep } from '@aic/protocol';
 import { pluginSnapshot } from '../../../packages/core/src/index.ts';
 import { WorkFiles } from '../../../packages/core/src/files/files.ts';
 import { fail, ok, runner, world, type World } from '../../../tests/conformance/helpers.ts';
-import { FIXTURE, fixtureBytes, paraWith, textOf } from './hwpx/fixture.ts';
+import { FIXTURE, fixtureBytes, paraWith, textOf, withParaLooks } from './hwpx/fixture.ts';
 import type { CellItem, Model, ParaItem } from './hwpx/model.ts';
 import { openPackage, type Pkg, readModel } from './hwpx/read.ts';
 import { validateHwpx } from './hwpx/validate.ts';
@@ -105,6 +105,22 @@ test('loading refuses a model that does not hang together, and a file that is no
     ['a cell alignment that is not known', (m) => { m.items.c0.va = 'middle'; }, /the cell c0 is not valid/],
     ['vertical text that is false', (m) => { m.items.c0.vert = false; }, /the cell c0 is not valid/],
     ['a border fill id that is a number', (m) => { m.items.c0.bf = 3; }, /the cell c0 is not valid/],
+    // how paragraphs and characters look: optional too, and of the right shape
+    ['margins of two numbers', (m) => { m.items.d0.paraLooks['0'].m = [1, 2]; }, /the doc d0 is not valid/],
+    ['a margin that is not whole', (m) => { m.items.d0.paraLooks['0'].m = [1, 2, 0.5]; }, /the doc d0 is not valid/],
+    ['a line spacing kind in small letters', (m) => { m.items.d0.paraLooks['0'].ls = ['percent', 160]; }, /the doc d0 is not valid/],
+    ['a heading of an unknown kind', (m) => { m.items.d0.paraLooks['0'].hd = ['x', '1', 0]; }, /the doc d0 is not valid/],
+    ['a heading level past 9', (m) => { m.items.d0.paraLooks['0'].hd = ['n', '1', 10]; }, /the doc d0 is not valid/],
+    ['an unknown key of a paragraph look', (m) => { m.items.d0.paraLooks['0'].align = 'CENTER'; }, /the doc d0 is not valid/],
+    ['a font index past the list', (m) => { m.items.d0.charLooks['0'].fn = [5]; }, /the doc d0 is not valid/],
+    ['a width past 200 percent', (m) => { m.items.d0.charLooks['0'].ra = 500; }, /the doc d0 is not valid/],
+    ['a highlight that is not a color', (m) => { m.items.d0.charLooks['0'].sh = 'yellow'; }, /the doc d0 is not valid/],
+    ['an unknown script', (m) => { m.items.d0.charLooks['0'].va = 'super'; }, /the doc d0 is not valid/],
+    ['fonts that are not a list', (m) => { m.items.d0.fonts = { 0: 'Batang' }; }, /the doc d0 is not valid/],
+    ['a number level of two values', (m) => { m.items.d0.numberings = { 1: [['DIGIT', '^1.']] }; }, /the doc d0 is not valid/],
+    ['eleven number levels', (m) => { m.items.d0.numberings = { 1: Array.from({ length: 11 }, () => ['DIGIT', '^1.', 1]) }; }, /the doc d0 is not valid/],
+    ['an empty bullet', (m) => { m.items.d0.bullets = { 1: '' }; }, /the doc d0 is not valid/],
+    ['an outline numbering that is a number', (m) => { m.items.s0.outline = 1; }, /the sec s0 is not valid/],
   ];
   for (const [what, spoil, want] of looks) {
     const bad = JSON.parse(JSON.stringify(readModel(pkg0, { file: f.id, name: 'x.hwpx' })));
@@ -117,6 +133,8 @@ test('loading refuses a model that does not hang together, and a file that is no
   const old = JSON.parse(JSON.stringify(readModel(pkg0, { file: f.id, name: 'x.hwpx' })));
   delete old.items.d0.borderFills;
   for (const it of Object.values(old.items) as Any[]) for (const k of ['bf', 'w', 'h', 'pad', 'va', 'vert']) if (it.type === 'table' || it.type === 'cell') delete it[k];
+  // nor how paragraphs and characters look
+  for (const k of ['paraLooks', 'charLooks', 'numberings', 'bullets', 'fonts']) delete old.items.d0[k];
   ok(await send(w, [{ op: 'doc.load', input: { model: old } }]));
   ok(await send(w, [{ op: 'doc.load', input: { model: good, replace: true } }]));
   // and the new fields reach the screen as they were read
@@ -124,10 +142,28 @@ test('loading refuses a model that does not hang together, and a file that is no
   const cell = (Object.values(loaded.items) as Any[]).find((x) => x.type === 'cell' && x.row === 0 && x.col === 0)!;
   assert.deepEqual([cell.bf, cell.w, cell.h, cell.va], ['3', 28347, 282, 'center']);
   assert.deepEqual(Object.keys(loaded.items[loaded.doc].borderFills), ['3']);
+  assert.deepEqual(loaded.items[loaded.doc].paraLooks['10'], { m: [0, 0, -1310], ls: ['PERCENT', 130] });
   // another file replaces the first one
   ok(await send(w, [{ op: 'doc.load', input: { model: good, replace: true } }]));
   const { json } = await read(w);
   assert.equal(Object.values(json.items).filter((x: any) => x.type === 'doc').length, 1);
+});
+
+test('read_concept names the number or bullet in front of a paragraph apart from its text, and a new paragraph takes the next number', async () => {
+  const w = await world('sqlite::memory:', [hwpx]);
+  const f = (await new WorkFiles(w.engine, w.reads).add(w.ai, FIXTURE, 'sample.hwpx')).file;
+  const looks = withParaLooks();
+  ok(await send(w, [{ op: 'doc.load', input: { model: readModel(openPackage(looks), { file: f.id, name: 'sample.hwpx' }) } }]));
+  const { text } = await read(w);
+  assert.match(text, /\n {2}\(pa2 numbered "1\."\) 첫 문단입니다\. /);
+  assert.match(text, /\n {2}\(pa3 numbered "1-다\)"\) 특수 문자/);
+  assert.match(text, /\n {8}\(pa7 bullet "●"\) 칸 0-1\n/);
+  assert.match(text, /\(pa\d+ numbered "가\."\) 둘째 구역의 첫 문단입니다\./);
+  // the text the AI edits has no number: para.set keeps it out, and the screen draws it in front
+  await one(w, 'para.insert', { after: 'pa2', text: '새 문단' });
+  const after = (await read(w)).text;
+  assert.match(after, /\(pa2 numbered "1\."\) 첫 문단입니다\..*\n {2}\(pa\d+ numbered "2\."\) ⟦c11⟧새 문단\n {2}\(pa3 numbered "2-다\)"\)/);
+  assert.match(after, /\(pa\d+ numbered "3\."\) 각주가 달린/);
 });
 
 test('para.set: only the changed part is new, formats stay, and the file says so', async () => {

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { load, LOOKS, withCellLooks, withPageBreaks } from './hwpx/fixture.ts';
+import { load, LOOKS, withCellLooks, withPageBreaks, withParaLooks } from './hwpx/fixture.ts';
 import type { ParaItem } from './hwpx/model.ts';
 import { pluginDir } from './load.ts';
 
@@ -155,4 +155,58 @@ test('column widths: from cells that span columns, and the rest of the table for
   const items: Any = { a: { col: 0, colSpan: 2, w: 3000 }, b: { col: 0, colSpan: 1, w: 1000 }, c: { col: 2, colSpan: 1 } };
   assert.deepEqual(columnWidths({ cols: 3, w: 9000, cells: ['a', 'b', 'c'] }, items), [1000, 2000, 6000]);
   assert.deepEqual(columnWidths({ cols: 3, cells: ['c'] }, items), null);
+});
+
+test('paragraphs: alignment, margins, indents, spacing, line spacing, numbers and bullets; letters: fonts, spacing, highlight and scripts', async () => {
+  const g = globalThis as Any;
+  const saved = { document: g.document, Node: g.Node };
+  g.Node = FakeNode;
+  g.document = { createElement: (tag: string) => new FakeNode(tag) };
+  try {
+    const { renderDoc } = await screen('render.js');
+    const all = (n: FakeNode, out: FakeNode[] = []): FakeNode[] => { out.push(n); for (const k of n.kids) if (typeof k !== 'string') all(k, out); return out; };
+    const m = load(withParaLooks()).model;
+    const nodes = all(renderDoc(m, () => null));
+    const para = (id: string) => nodes.find((n) => n.attrs['data-kind'] === 'para' && n.attrs['data-id'] === id)!;
+    const spans = (id: string) => para(id).kids.filter((k): k is FakeNode => typeof k !== 'string' && k.tag === 'span');
+    const num = (id: string) => spans(id).filter((s) => s.className === 'num').map((s) => s.textContent);
+    // distributed: spread between letters, the last line too; a fixed line of 2,000 HWP units; no space before and after
+    assert.deepEqual(para('p1').styles, { 'text-align': 'justify', 'text-align-last': 'justify', 'text-justify': 'inter-character', 'margin-top': '0px', 'margin-bottom': '0px', 'line-height': '27px' });
+    // spread between words; a first-line indent; a line of at least 1,500 HWP units, larger than the letters
+    assert.deepEqual(para('p2').styles, { 'text-align': 'justify', 'text-align-last': 'justify', 'text-justify': 'inter-word', 'margin-left': '0px', 'margin-right': '0px', 'text-indent': '4px', 'margin-top': '0px', 'margin-bottom': '0px', 'line-height': '20px' });
+    // centered, margins and a hanging indent: the lines after the first start 700 units further in; 200 percent
+    assert.deepEqual(para('p20').styles, { 'text-align': 'center', 'margin-left': '23px', 'margin-right': '7px', 'text-indent': '-9px', 'margin-top': '5px', 'margin-bottom': '3px', 'line-height': '2' });
+    // the outline: space between the lines added to the size of the letters (10 pt)
+    assert.equal(para('p19').styles['line-height'], '21px');
+    assert.equal(para('p6').styles['text-align'], 'right');
+    // numbers counted in document order, level 2 from 다 and again after each level 1; a bullet; the outline of the section
+    assert.deepEqual(['p1', 'p2', 'p3', 'p6', 'p15', 'p17', 'p19', 'p0', 'p5'].map((id) => num(id).join('')), ['1.', '1-다)', '1-라)', '●', '2.', '2-다)', '가.', '', '']);
+    // the number is not text of the paragraph: the text spans still start at offset 0, and only they are span.t
+    assert.equal(spans('p1')[0].className, 'num');
+    assert.deepEqual(spans('p1').filter((s) => s.className === 't').map((s) => s.attrs['data-off']), ['0', '9', '14', '22']);
+    assert.equal(spans('p1')[0].styles['font-size'], '10pt');
+    // letters: the fonts of the file with a generic family, spacing and width as letter spacing, highlight, superscript
+    assert.deepEqual(spans('p20')[0].styles, { 'font-size': '7pt', 'font-family': '"휴먼명조", "Times New Roman", "한컴바탕", serif', 'letter-spacing': '-0.1em', 'background-color': '#FFFF00', 'vertical-align': 'super' });
+    assert.deepEqual(spans('p8')[0].styles, { 'font-size': '7pt', 'font-family': '"함초롬돋움", sans-serif', 'vertical-align': 'sub' });
+    assert.deepEqual(spans('p0').find((s) => s.className === 't')!.styles, { 'font-size': '16pt', 'font-weight': '700', 'font-family': '"함초롬바탕", serif' });
+    // a work loaded before: the alignment of the file and nothing else, as before
+    const old = JSON.parse(JSON.stringify(m));
+    for (const k of ['paraLooks', 'charLooks', 'numberings', 'bullets', 'fonts']) delete old.items.d0[k];
+    const before = all(renderDoc(old, () => null));
+    assert.equal(before.filter((n) => n.className === 'num').length, 0);
+    assert.ok(before.filter((n) => n.attrs['data-kind'] === 'para').every((n) => Object.keys(n.styles).every((k) => k.startsWith('text-'))));
+    assert.ok(before.filter((n) => n.className === 't').every((n) => !n.styles['font-family'] && !n.styles['letter-spacing']));
+  } finally {
+    g.document = saved.document;
+    g.Node = saved.Node;
+  }
+});
+
+test('letter spacing: spacing in percent, the width at half, and no tighter than -0.2em', async () => {
+  const { fontCss, letterSpacing } = await screen('render.js');
+  assert.equal(letterSpacing({}), null);
+  assert.equal(letterSpacing({ sp: 10 }), '0.1em');
+  assert.equal(letterSpacing({ ra: 80 }), '-0.1em');
+  assert.equal(letterSpacing({ sp: -50, ra: 50 }), '-0.2em');
+  assert.equal(fontCss(['a "b"', 'c\\d']), '"a \\"b\\"", "c\\\\d", sans-serif');
 });

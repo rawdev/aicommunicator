@@ -57,6 +57,25 @@ export type BorderLine = [string, number, string];
 export interface BorderFill { fill?: string; l?: BorderLine; r?: BorderLine; t?: BorderLine; b?: BorderLine }
 export const BORDER_SIDES = ['l', 'r', 't', 'b'] as const;
 
+/**
+ * How a paragraph format (paraPr in header.xml) looks, for the screen, beyond its alignment (ParaFmt): m is the left
+ * margin, the right margin and the first-line indent in HWP units (a negative indent hangs the lines after the
+ * first), ls the line spacing as Hangul names it with its value (PERCENT in percent; FIXED, AT_LEAST and
+ * BETWEEN_LINES in HWP units), sp the space before and after in HWP units, and hd the number or bullet in front
+ * of the paragraph: its kind (n a numbering, o the outline of the section, b a bullet), the id of the numbering or
+ * bullet, and the level from 0. A value Hangul has by default (no margins, no space) is left out.
+ */
+export interface ParaLook { m?: [number, number, number]; ls?: [string, number]; sp?: [number, number]; hd?: ['n' | 'o' | 'b', string, number] }
+/** One level of a numbering: the number format (DIGIT, HANGUL_SYLLABLE, CIRCLED_DIGIT and others), the text with ^1 to ^10 for the numbers of the levels, and the first number. */
+export type NumberLevel = [string, string, number];
+/**
+ * How the characters of a character format (charPr) look beyond CharFmt, for the screen: fn the fonts, as indexes
+ * into the doc's fonts in the order the screen tries them (Hangul, then Latin, then their substitutes), sp the
+ * spacing and ra the width of the letters in percent (the Hangul values; left out at 0 and 100), sh the highlight
+ * color, and va a superscript or subscript.
+ */
+export interface CharLook { fn?: number[]; sp?: number; ra?: number; sh?: string; va?: 'sup' | 'sub' }
+
 export interface DocItem {
   type: 'doc';
   file: string;
@@ -72,8 +91,19 @@ export interface DocItem {
   kept: Record<string, number>;
   /** The border fills that tables and cells use, by id. Works loaded before the screen drew them have none. */
   borderFills?: Record<string, BorderFill>;
+  /**
+   * How paragraphs and characters look, read when the file is opened and never written: only the paragraph and
+   * character formats the paragraphs use, the numberings and bullets they use, and the fonts of those character
+   * formats. Works loaded before the screen drew them have none.
+   */
+  paraLooks?: Record<string, ParaLook>;
+  charLooks?: Record<string, CharLook>;
+  numberings?: Record<string, NumberLevel[]>;
+  bullets?: Record<string, string>;
+  fonts?: string[];
 }
-export interface SecItem { type: 'sec'; src: Src; paras: string[] }
+/** outline: the numbering of the outline levels of the section (outlineShapeIDRef), when a paragraph uses it. */
+export interface SecItem { type: 'sec'; src: Src; paras: string[]; outline?: string }
 /**
  * pageBreak: the paragraph starts a new page (pageBreak="1" in the file). Only paragraphs of a section have it, and
  * only when it is set; page.break sets it to false to take a break away.
@@ -130,6 +160,99 @@ export function pageStarts(m: Model): Map<string, number> {
     });
   }
   return out;
+}
+
+/** All paragraphs in document order, with the section each is in: the body, and in each paragraph its tables (captions, then cells), pictures and boxes. */
+export function parasInOrder(m: Model): Array<[string, string]> {
+  const out: Array<[string, string]> = [];
+  const visit = (id: string, sec: string) => {
+    const it = m.items[id];
+    if (!it) return;
+    if (it.type === 'sec' || it.type === 'cell' || it.type === 'box') for (const p of it.paras) visit(p, sec);
+    else if (it.type === 'para') { out.push([id, sec]); for (const x of it.runs) for (const k of x.ids ?? []) visit(k, sec); }
+    else if (it.type === 'table') for (const c of [...it.boxes, ...it.cells]) visit(c, sec);
+    else if (it.type === 'pic') for (const b of it.boxes) visit(b, sec);
+  };
+  const doc = m.doc ? m.items[m.doc] : undefined;
+  if (doc?.type === 'doc') for (const s of doc.sections) visit(s, s);
+  return out;
+}
+
+const HANGUL_SYLLABLES = '가나다라마바사아자차카타파하';
+const HANGUL_JAMO = 'ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ';
+const HANGUL_PHONETIC = ['일', '이', '삼', '사', '오', '육', '칠', '팔', '구', '십'];
+const IDEOGRAPHS = '一二三四五六七八九十';
+const fromCode = (first: number, count: number) => (n: number) => (n >= 1 && n <= count ? String.fromCodePoint(first + n - 1) : String(n));
+const fromList = (list: string | string[]) => (n: number) => (n >= 1 && n <= list.length ? [...list][n - 1] : String(n));
+const roman = (n: number) => {
+  if (n < 1 || n > 3999) return String(n);
+  let s = '';
+  for (const [v, r] of [[1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'], [100, 'C'], [90, 'XC'], [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']] as const) for (; n >= v; n -= v) s += r;
+  return s;
+};
+const latin = (n: number) => { let s = ''; for (; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s; return s || String(n); };
+const circledDigit = (n: number) => (n >= 1 && n <= 20 ? String.fromCodePoint(0x2460 + n - 1) : n <= 35 ? String.fromCodePoint(0x3251 + n - 21) : n <= 50 ? String.fromCodePoint(0x32b1 + n - 36) : String(n));
+/** A number in a number format of Hangul. A format it does not know, or a number past the end of a list (such as 가 to 하), is written in digits. */
+const NUMBER_FORMATS: Record<string, (n: number) => string> = {
+  DIGIT: String,
+  CIRCLED_DIGIT: circledDigit,
+  ROMAN_CAPITAL: roman,
+  ROMAN_SMALL: (n) => roman(n).toLowerCase(),
+  LATIN_CAPITAL: latin,
+  LATIN_SMALL: (n) => latin(n).toLowerCase(),
+  CIRCLED_LATIN_CAPITAL: fromCode(0x24b6, 26),
+  CIRCLED_LATIN_SMALL: fromCode(0x24d0, 26),
+  HANGUL_SYLLABLE: fromList(HANGUL_SYLLABLES),
+  CIRCLED_HANGUL_SYLLABLE: fromCode(0x326e, 14),
+  HANGUL_JAMO: fromList(HANGUL_JAMO),
+  CIRCLED_HANGUL_JAMO: fromCode(0x3260, 14),
+  HANGUL_PHONETIC: fromList(HANGUL_PHONETIC),
+  IDEOGRAPH: fromList(IDEOGRAPHS),
+  CIRCLED_IDEOGRAPH: fromCode(0x3280, 10),
+};
+export const numberText = (format: string, n: number) => (NUMBER_FORMATS[format] ?? String)(n);
+
+/**
+ * The number or bullet in front of each numbered paragraph, such as "1." or "가)", as Hangul shows it. The numbers
+ * are counted in document order for each numbering: a paragraph at a level takes the next number of that level and
+ * starts the deeper levels again from their first number. A paragraph of the outline uses the numbering of its
+ * section. Works loaded before the screen drew numbers have no paragraph looks, so nothing is numbered.
+ */
+export function paraNumbers(m: Model): Map<string, string> {
+  const out = new Map<string, string>();
+  const doc = m.doc ? m.items[m.doc] : undefined;
+  if (doc?.type !== 'doc' || !doc.paraLooks) return out;
+  const counters = new Map<string, Array<number | undefined>>();
+  for (const [pid, sid] of parasInOrder(m)) {
+    const p = m.items[pid];
+    const hd = p?.type === 'para' ? doc.paraLooks[p.paraPr]?.hd : undefined;
+    if (!hd) continue;
+    const [kind, ref, level] = hd;
+    if (kind === 'b') {
+      const c = doc.bullets?.[ref];
+      if (c) out.set(pid, c);
+      continue;
+    }
+    const sec = m.items[sid];
+    const id = kind === 'o' ? (sec?.type === 'sec' ? sec.outline : undefined) : ref;
+    const levels = id === undefined ? undefined : doc.numberings?.[id];
+    if (!levels?.[level]) continue;
+    const key = `${kind}:${id}`;
+    const now = counters.get(key) ?? [];
+    const first = (k: number) => levels[k]?.[2] ?? 1;
+    now[level] = now[level] === undefined ? first(level) : now[level]! + 1;
+    now.length = level + 1;
+    counters.set(key, now);
+    const text = levels[level][1].replace(/\^(10|[1-9])/g, (_, k: string) => { const i = Number(k) - 1; return numberText(levels[i]?.[0] ?? 'DIGIT', now[i] ?? first(i)); });
+    if (text) out.set(pid, text);
+  }
+  return out;
+}
+
+/** The generic family the screen falls back to for a font: serif for Myeongjo and Batang kinds, sans-serif for the rest. */
+export function fontKind(name: string): 'serif' | 'sans-serif' {
+  if (/sans|고딕|돋움|굴림|gothic|dotum|gulim|malgun|맑은|arial|helvetica|헤드라인|견고딕/i.test(name)) return 'sans-serif';
+  return /명조|바탕|궁서|serif|batang|myeongjo|myungjo|gungsuh|times|roman|mincho|georgia|garamond|song|ming/i.test(name) ? 'serif' : 'sans-serif';
 }
 
 /** Names people use for the kinds of objects. */

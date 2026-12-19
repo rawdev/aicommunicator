@@ -2,8 +2,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { zipSync } from 'fflate';
-import { entries, fixtureBytes, load, LOOKS, paraWith, textOf, withCellLooks, withPageBreaks } from './fixture.ts';
-import { type CellItem, type Model, pageStarts, type ParaItem, type TableItem } from './model.ts';
+import { entries, fixtureBytes, load, LOOKS, paraWith, textOf, withCellLooks, withPageBreaks, withParaLooks } from './fixture.ts';
+import { type CellItem, fontKind, type Model, numberText, pageStarts, paraNumbers, type ParaItem, type TableItem } from './model.ts';
 import { HwpxError, openPackage, readModel } from './read.ts';
 import { newProblems, validateHwpx } from './validate.ts';
 import { DROP_LINESEGS, textXml, writeHwpx } from './write.ts';
@@ -88,9 +88,64 @@ test('reading how tables look: the border fills they use, widths, heights, margi
   assert.deepEqual(writeHwpx(openPackage(bytes), m).bytes, bytes);
 });
 
+test('reading how paragraphs and characters look: only what the paragraphs use, numbers, bullets and fonts', () => {
+  // the test file as it is: the two paragraph formats and the character formats its paragraphs use, nothing numbered
+  const { model } = load();
+  const plain = model.items[model.doc!];
+  assert.equal(plain.type, 'doc');
+  if (plain.type !== 'doc') return;
+  assert.deepEqual(plain.paraLooks, { 0: { ls: ['PERCENT', 160] }, 10: { m: [0, 0, -1310], ls: ['PERCENT', 130] } });
+  assert.deepEqual(Object.keys(plain.charLooks!), ['0', '3', '8', '9', '10', '11']);
+  assert.deepEqual([plain.numberings, plain.bullets, plain.fonts], [{}, {}, ['함초롬바탕']]);
+  // no paragraph is in the outline, so the sections do not carry its numbering
+  assert.ok(Object.values(model.items).every((x) => x.type !== 'sec' || x.outline === undefined));
+  const { bytes, model: m } = load(withParaLooks());
+  const d = m.items[m.doc!];
+  if (d.type !== 'doc') throw new Error('no doc');
+  // the HwpUnitChar case as it is; a margin outside a switch halved; a percent of line spacing as it is
+  assert.deepEqual(d.paraLooks, {
+    0: { ls: ['PERCENT', 160] },
+    10: { m: [0, 0, -1310], ls: ['PERCENT', 130] },
+    20: { m: [1000, 500, -700], sp: [400, 200], ls: ['PERCENT', 200] },
+    21: { ls: ['FIXED', 2000], hd: ['n', '2', 0] },
+    22: { m: [0, 0, 300], ls: ['AT_LEAST', 1500], hd: ['n', '2', 1] },
+    23: { m: [1000, 0, 0], ls: ['PERCENT', 130], hd: ['b', '1', 0] },
+    24: { ls: ['BETWEEN_LINES', 600], hd: ['o', '0', 1] },
+  });
+  assert.equal(d.paraPrs['21'].align, 'DISTRIBUTE');
+  // numbering 2 for the numbered paragraphs, and 1 for the outline of the sections; levels from 1, empty ones too
+  assert.deepEqual(Object.keys(d.numberings!), ['1', '2']);
+  assert.deepEqual(d.numberings!['2'], [['DIGIT', '^1.', 1], ['HANGUL_SYLLABLE', '^1-^2)', 3]]);
+  assert.deepEqual(d.numberings!['1'].slice(7), [['CIRCLED_HANGUL_SYLLABLE', '^8', 1], ['HANGUL_JAMO', '', 1], ['ROMAN_SMALL', '', 1]]);
+  assert.deepEqual(d.bullets, { 1: '●' });
+  assert.deepEqual(Object.values(m.items).filter((x) => x.type === 'sec').map((x) => x.type === 'sec' && x.outline), ['1', '1']);
+  // fonts once each, Hangul then Latin then substitutes; spacing, width, highlight, superscript and subscript
+  assert.deepEqual(d.fonts, ['함초롬바탕', '휴먼명조', 'Times New Roman', '한컴바탕', '함초롬돋움']);
+  assert.deepEqual(d.charLooks!['0'], { fn: [0] });
+  assert.deepEqual(d.charLooks!['12'], { fn: [1, 2, 3], sp: -5, ra: 90, sh: '#FFFF00', va: 'sup' });
+  assert.deepEqual(d.charLooks!['13'], { fn: [4], va: 'sub' });
+  // the numbers in front, counted in document order: level 2 starts at 다 and starts again after each level 1
+  assert.deepEqual(Object.fromEntries([...paraNumbers(m)].map(([id, n]) => [textOf(m.items[id] as ParaItem).slice(0, 6), n])), {
+    '첫 문단입니': '1.', '특수 문자 ': '1-다)', '탭\t다음과 ': '1-라)', '칸 0-1': '●', '각주가 달린': '2.', '마지막 문단': '2-다)', '둘째 구역의': '가.',
+  });
+  // what the screen reads is not written: no change still gives the same file
+  assert.deepEqual(writeHwpx(openPackage(bytes), m).bytes, bytes);
+  assert.deepEqual(validateHwpx(bytes).problems, []);
+});
+
+test('number formats of Hangul, and digits for what is past a list', () => {
+  const cases: Array<[string, number, string]> = [
+    ['DIGIT', 12, '12'], ['CIRCLED_DIGIT', 3, '③'], ['CIRCLED_DIGIT', 21, '㉑'], ['ROMAN_CAPITAL', 14, 'XIV'], ['ROMAN_SMALL', 4, 'iv'],
+    ['LATIN_CAPITAL', 28, 'AB'], ['LATIN_SMALL', 2, 'b'], ['HANGUL_SYLLABLE', 14, '하'], ['HANGUL_SYLLABLE', 15, '15'], ['CIRCLED_HANGUL_SYLLABLE', 1, '㉮'],
+    ['HANGUL_JAMO', 3, 'ㄷ'], ['CIRCLED_HANGUL_JAMO', 2, '㉡'], ['HANGUL_PHONETIC', 10, '십'], ['IDEOGRAPH', 3, '三'], ['CIRCLED_IDEOGRAPH', 1, '㊀'], ['SOMETHING_NEW', 5, '5'],
+  ];
+  for (const [format, n, want] of cases) assert.equal(numberText(format, n), want, `${format} ${n}`);
+  assert.deepEqual(['휴먼명조', '함초롬바탕', 'Batang', 'Times New Roman', '맑은 고딕', 'HY헤드라인M', 'Noto Sans KR', 'Arial'].map(fontKind), ['serif', 'serif', 'serif', 'serif', 'sans-serif', 'sans-serif', 'sans-serif', 'sans-serif']);
+});
+
 test('reading refuses HWP, other ZIP files and broken files with a reason', () => {
   const hwp = new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0, 0, 0]);
-  assert.throws(() => openPackage(hwp), (e: unknown) => e instanceof HwpxError && e.reason === 'hwp' && /save it as HWPX/.test(e.message));
+  assert.throws(() => openPackage(hwp), (e: unknown) => e instanceof HwpxError && e.reason === 'hwp' && /Convert it to HWPX first/.test(e.message));
   assert.throws(() => openPackage(new TextEncoder().encode('hello')), (e: unknown) => e instanceof HwpxError && e.reason === 'not_hwpx');
   const docx = zipSync({ mimetype: [new TextEncoder().encode('application/vnd.oasis.opendocument.text'), { level: 0 }] });
   assert.throws(() => openPackage(docx), (e: unknown) => e instanceof HwpxError && e.reason === 'not_hwpx');

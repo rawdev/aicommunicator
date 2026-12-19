@@ -1,6 +1,6 @@
 // Reading an HWPX package: the ZIP, the package list (content.hpf), the formats (header.xml) and the body
 // (section*.xml), into the model the logic keeps. Pure code without browser APIs: the screen and the Node tests run it.
-import type { BinInfo, BorderFill, BoxItem, CellItem, CharFmt, DocItem, Item, Model, ParaFmt, ParaItem, PicItem, Piece, StyleInfo, TableItem } from './model.ts';
+import type { BinInfo, BorderFill, BoxItem, CellItem, CharFmt, CharLook, DocItem, Item, Model, NumberLevel, ParaFmt, ParaItem, ParaLook, PicItem, Piece, SecItem, StyleInfo, TableItem } from './model.ts';
 import { descendants, indexTree, kid, kids, kidsNamed, parseXml, type XDoc, type XElem, XmlError } from './xml.ts';
 import { entryData, readZip, type Zip, type ZipEntry, ZipError } from './zip.ts';
 
@@ -42,7 +42,7 @@ export interface Pkg {
 /** Opens the package and finds its parts. Throws HwpxError with a reason a person can act on. */
 export function openPackage(bytes: Uint8Array): Pkg {
   const kind = sniff(bytes);
-  if (kind === 'hwp') throw new HwpxError('This is an HWP file (the older binary format), not HWPX. Open it in Hangul and save it as HWPX, then pick that file.', 'hwp');
+  if (kind === 'hwp') throw new HwpxError('This is an HWP file (the older binary format), not HWPX. Convert it to HWPX first (a Chrome extension that saves HWP as HWPX, the standard HWP to HWPX converter, or Save As HWPX in Hangul), then pick that file.', 'hwp');
   if (kind !== 'zip') throw new HwpxError('This is not an HWPX file. An HWPX file is a ZIP package saved by Hangul.', 'not_hwpx');
   let zip: Zip;
   try { zip = readZip(bytes); } catch (e) { throw new HwpxError(`The ZIP package cannot be read: ${(e as Error).message}`, 'bad_zip'); }
@@ -221,6 +221,91 @@ export function readBorderFills(root: XElem): Record<string, BorderFill> {
   return out;
 }
 
+// --- how paragraphs and characters look, for the screen ---
+
+const HEADINGS: Record<string, 'n' | 'o' | 'b'> = { NUMBER: 'n', OUTLINE: 'o', BULLET: 'b' };
+const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
+/** A name or a text from the file, without control characters, and not longer than max. */
+const clean = (s: string | undefined, max: number) => [...(s ?? '').replace(/[\u0000-\u001f\u007f]/g, '')].slice(0, max).join('');
+
+/**
+ * How a paragraph format looks. Hangul writes the margins and the line spacing twice in a switch: the case of the
+ * HwpUnitChar namespace holds HWP units, and the default holds the same values doubled, for programs older than it.
+ * The case is used when it is there; otherwise the default, or a margin outside a switch, is halved, as those were
+ * written in the doubled units. A percent of line spacing is the same in both.
+ */
+export function readParaLook(p: XElem): ParaLook {
+  const look: ParaLook = {};
+  const sw = kid(p, 'switch');
+  const unitChar = sw ? kidsNamed(sw, 'case').find((c) => Object.entries(c.attrs).some(([k, v]) => k.endsWith('required-namespace') && /HwpUnitChar/.test(v))) : undefined;
+  const from = unitChar ?? (sw ? kid(sw, 'default') : undefined) ?? p;
+  const half = unitChar ? 1 : 2;
+  const hwp = (v: string | undefined) => clamp(Math.round(num(v) / half), -1e7, 1e7);
+  const margin = kid(from, 'margin');
+  const side = (name: string) => { const e = margin ? kid(margin, name) : undefined; return hwp(e ? e.attrs.value : margin?.attrs[name]); };
+  const [left, right, indent, prev, next] = [side('left'), side('right'), side('intent'), side('prev'), side('next')];
+  if (left || right || indent) look.m = [left, right, indent];
+  if (prev || next) look.sp = [prev, next];
+  const ls = kid(from, 'lineSpacing');
+  if (ls) {
+    const type = /^[A-Z_]{1,20}$/.test(ls.attrs.type ?? '') ? ls.attrs.type! : 'PERCENT';
+    look.ls = [type, type === 'PERCENT' ? clamp(Math.round(num(ls.attrs.value, 160)), 0, 1000) : Math.max(0, hwp(ls.attrs.value))];
+  }
+  const h = kid(p, 'heading');
+  const kind = HEADINGS[h?.attrs.type ?? ''];
+  if (kind) look.hd = [kind, clean(h!.attrs.idRef ?? '0', 20), clamp(Math.round(num(h!.attrs.level)), 0, 9)];
+  return look;
+}
+
+/** The levels of a numbering, from level 1: the number format, the text with ^n, and the first number. */
+export function readNumbering(n: XElem): NumberLevel[] {
+  const levels: NumberLevel[] = [];
+  for (const h of kidsNamed(n, 'paraHead')) {
+    const level = Math.round(num(h.attrs.level));
+    if (level < 1 || level > 10) continue;
+    const format = /^[A-Z_]{1,40}$/.test(h.attrs.numFormat ?? '') ? h.attrs.numFormat! : 'DIGIT';
+    levels[level - 1] = [format, clean(tText(h), 100), clamp(Math.round(num(h.attrs.start, 1)), 0, 1e6)];
+  }
+  return Array.from({ length: levels.length }, (_, k) => levels[k] ?? ['DIGIT', '', 1]);
+}
+
+/**
+ * The character of a bullet. A picture bullet, and a character of a symbol font (in the private use area, which
+ * a browser draws only with that font), are shown as a plain bullet.
+ */
+export function readBullet(b: XElem): string {
+  const c = clean(b.attrs.char, 4);
+  return !c || b.attrs.useImage === '1' || /[\ue000-\uf8ff]/.test(c) ? '\u2022' : c;
+}
+
+/** The fonts of each language (fontface lang), by id: the name and the name of its substitute. */
+export function readFonts(root: XElem): Record<string, Record<string, [string, string]>> {
+  const out: Record<string, Record<string, [string, string]>> = {};
+  for (const face of descendants(root, 'fontface')) {
+    const list: Record<string, [string, string]> = (out[face.attrs.lang ?? ''] ??= {});
+    for (const f of kidsNamed(face, 'font')) list[f.attrs.id ?? ''] = [clean(f.attrs.face, 100), clean(kid(f, 'substFont')?.attrs.face, 100)];
+  }
+  return out;
+}
+
+/** How a character format looks beyond CharFmt. font gives the index of a font name in the doc's list. */
+export function readCharLook(c: XElem, fonts: ReturnType<typeof readFonts>, font: (name: string) => number): CharLook {
+  const look: CharLook = {};
+  const ref = kid(c, 'fontRef')?.attrs ?? {};
+  const faces = [fonts.HANGUL?.[ref.hangul ?? ''], fonts.LATIN?.[ref.latin ?? '']];
+  const names = [...new Set([...faces.map((f) => f?.[0]), ...faces.map((f) => f?.[1])].filter((x): x is string => Boolean(x)))];
+  if (names.length) look.fn = names.map(font);
+  const sp = clamp(Math.round(num(kid(c, 'spacing')?.attrs.hangul)), -50, 50);
+  if (sp) look.sp = sp;
+  const ra = clamp(Math.round(num(kid(c, 'ratio')?.attrs.hangul, 100)), 50, 200);
+  if (ra !== 100) look.ra = ra;
+  const sh = hexColor(c.attrs.shadeColor);
+  if (sh) look.sh = sh;
+  if (kid(c, 'supscript')) look.va = 'sup';
+  else if (kid(c, 'subscript')) look.va = 'sub';
+  return look;
+}
+
 /** Inner margins (left, right, top, bottom) in HWP units, or undefined. */
 function margins(el: XElem | undefined): number[] | undefined {
   if (!el) return undefined;
@@ -239,6 +324,8 @@ export function readModel(pkg: Pkg, opts: { file: string; name: string }): Model
   const next = (k: string) => { const n = count[k] ?? 0; count[k] = n + 1; return `${k}${n}`; };
   const kept: Record<string, number> = {};
   const usedFills = new Set<string>();
+  const usedParaPrs = new Set<string>();
+  const usedCharPrs = new Set<string>();
 
   const readBox = (sub: XElem, part: string, inId: string, kind: string): string => {
     const bid = next('b');
@@ -304,8 +391,9 @@ export function readModel(pkg: Pkg, opts: { file: string; name: string }): Model
     const pid = next('p');
     const para: ParaItem = { type: 'para', in: inId, src: { part, path: pathOf(part, p) }, paraPr: p.attrs.paraPrIDRef ?? '0', style: p.attrs.styleIDRef ?? '0', runs: [] };
     items[pid] = para;
+    usedParaPrs.add(para.paraPr);
     para.runs = paraPieces(p).map(({ node, ...piece }) => {
-      if (piece.o === undefined) return piece;
+      if (piece.o === undefined) { usedCharPrs.add(piece.cp); return piece; }
       const ids = piece.o === 'table' ? [readTable(node, part, pid)] : piece.o === 'picture' ? [readPic(node, part, pid)] : subLists(node).map((sub) => readBox(sub, part, pid, boxKind(sub, piece.o!)));
       if (!ids.length && !QUIET.has(piece.o)) kept[piece.o] = (kept[piece.o] ?? 0) + 1;
       return ids.length ? { ...piece, ids } : piece;
@@ -325,10 +413,14 @@ export function readModel(pkg: Pkg, opts: { file: string; name: string }): Model
   items[docId] = doc;
   for (const part of pkg.sections) {
     const sid = next('s');
-    const sec = { type: 'sec' as const, src: { part, path: '' }, paras: [] as string[] };
+    const sec: SecItem = { type: 'sec', src: { part, path: '' }, paras: [] };
     items[sid] = sec;
     doc.sections.push(sid);
-    for (const p of kidsNamed(pkg.xml(part).root, 'p')) {
+    const body = kidsNamed(pkg.xml(part).root, 'p');
+    // the numbering of the outline levels, in the section settings of the first paragraph
+    const outline = body[0] ? kidsNamed(body[0], 'run').flatMap((r) => kidsNamed(r, 'secPr'))[0]?.attrs.outlineShapeIDRef : undefined;
+    if (outline) sec.outline = clean(outline, 20);
+    for (const p of body) {
       const pid = readPara(p, part, sid);
       sec.paras.push(pid);
       // a page break only counts in the body of a section, not in a cell or a note
@@ -338,5 +430,30 @@ export function readModel(pkg: Pkg, opts: { file: string; name: string }): Model
   // only the border fills that tables and cells use, to keep the record small
   const fills = readBorderFills(pkg.xml(pkg.header).root);
   doc.borderFills = Object.fromEntries([...usedFills].filter((id) => fills[id]).map((id) => [id, fills[id]]));
+  Object.assign(doc, readLooks(pkg.xml(pkg.header).root, items, usedParaPrs, usedCharPrs));
   return { doc: docId, items };
+}
+
+/**
+ * How the paragraphs and characters look, for the screen: only the paragraph formats and character formats the
+ * paragraphs use, the numberings and bullets of those paragraph formats (and the outline numbering of a section
+ * only when a paragraph is in the outline), and the fonts of those character formats. This keeps the record small.
+ */
+function readLooks(root: XElem, items: Record<string, Item>, paraPrs: Set<string>, charPrs: Set<string>): Pick<DocItem, 'paraLooks' | 'charLooks' | 'numberings' | 'bullets' | 'fonts'> {
+  const paraLooks: Record<string, ParaLook> = {};
+  for (const p of descendants(root, 'paraPr')) if (paraPrs.has(p.attrs.id ?? '')) paraLooks[p.attrs.id!] = readParaLook(p);
+  const used = { n: new Set<string>(), b: new Set<string>(), o: false };
+  for (const look of Object.values(paraLooks)) if (look.hd) { if (look.hd[0] === 'o') used.o = true; else used[look.hd[0]].add(look.hd[1]); }
+  if (used.o) for (const it of Object.values(items)) if (it.type === 'sec' && it.outline) used.n.add(it.outline);
+  if (!used.o) for (const it of Object.values(items)) if (it.type === 'sec') delete it.outline;
+  const numberings: Record<string, NumberLevel[]> = {};
+  for (const n of descendants(root, 'numbering')) if (used.n.has(n.attrs.id ?? '')) numberings[n.attrs.id!] = readNumbering(n);
+  const bullets: Record<string, string> = {};
+  for (const b of descendants(root, 'bullet')) if (used.b.has(b.attrs.id ?? '')) bullets[b.attrs.id!] = readBullet(b);
+  const faces = readFonts(root);
+  const fonts: string[] = [];
+  const font = (name: string) => { let k = fonts.indexOf(name); if (k < 0) k = fonts.push(name) - 1; return k; };
+  const charLooks: Record<string, CharLook> = {};
+  for (const c of descendants(root, 'charPr')) if (charPrs.has(c.attrs.id ?? '')) charLooks[c.attrs.id!] = readCharLook(c, faces, font);
+  return { paraLooks, charLooks, numberings, bullets, fonts };
 }

@@ -48,7 +48,10 @@ button svg { display: block; width: 18px; height: 18px; fill: none; stroke: curr
 .secname { font: 11px system-ui, sans-serif; color: #7a828c; margin-bottom: 6px; }
 .para { white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; min-height: 1.3em; margin: 0 0 4px; padding: 1px 4px; border-radius: 4px; cursor: pointer; line-height: 1.6; }
 .para:hover { background: rgba(31, 106, 140, .06); }
-.obj, .mark { font: 11px system-ui, sans-serif; color: #5f6771; background: #eef1f3; border-radius: 3px; padding: 0 3px; margin: 0 2px; white-space: nowrap; }
+/* The number or bullet of a paragraph: drawn by the screen, not part of the text. It and the object labels are
+   blocks in the line, so that a distributed paragraph spreads the text and not their letters */
+.num { display: inline-block; margin-right: .4em; text-indent: 0; user-select: none; }
+.obj, .mark { display: inline-block; text-indent: 0; font: 11px system-ui, sans-serif; color: #5f6771; background: #eef1f3; border-radius: 3px; padding: 0 3px; margin: 0 2px; white-space: nowrap; }
 .box { margin: 2px 0 8px 18px; padding: 4px 8px; border-left: 3px solid #d9dde2; font-size: 90%; }
 .boxname { font: 11px system-ui, sans-serif; color: #7a828c; }
 .pic { display: inline-block; vertical-align: bottom; object-fit: contain; cursor: pointer; border-radius: 2px; }

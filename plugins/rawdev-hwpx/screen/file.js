@@ -9,7 +9,7 @@ import { call } from './host.js';
 /** The most the screen sends when it opens a file, in UTF-8 bytes. The core takes a request of at most 8 MB; the logic checks the same number (LIMIT.modelBytes). */
 export const MODEL_BYTES = 7_000_000;
 
-export const HWP_HELP = 'This is an HWP file, the older format of Hangul. This screen reads HWPX only. Open the file in Hangul and save it as HWPX, then pick the HWPX file here. Or ask the AI to convert it to HWPX with a tool on your computer, and pick the converted file.';
+export const HWP_HELP = 'This is an HWP file, the older format of Hangul. This screen reads HWPX only, so convert the file to HWPX first: with a Chrome extension that saves HWP as HWPX, the standard HWP to HWPX converter, or Save As HWPX in Hangul. Then pick the HWPX file here.';
 
 export function fromDataUrl(url) {
   const comma = url.indexOf(',');

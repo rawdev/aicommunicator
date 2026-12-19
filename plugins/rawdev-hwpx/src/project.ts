@@ -2,7 +2,7 @@
 // marks formats and objects in ⟦ ⟧, and stops at a size limit; a scope reads one part in full.
 import type { ProjectResult, StateSnapshot } from '@aic/plugin-sdk';
 import type { PendingChange, Scope } from '@aic/protocol';
-import { type CharFmt, type DocItem, type Fmt, FMT_KEYS, type Item, type Model, objectName, pageStarts, type ParaItem, type Piece, piecesText } from './hwpx/model.ts';
+import { type CharFmt, type DocItem, type Fmt, FMT_KEYS, type Item, type Model, objectName, pageStarts, paraNumbers, type ParaItem, type Piece, piecesText } from './hwpx/model.ts';
 import { modelOf } from './records.ts';
 import { effective } from './text.ts';
 import { LIMIT, many, num, q, Reject } from './values.ts';
@@ -34,8 +34,11 @@ class Reader {
   firstHidden: string | null = null;
   /** The paragraphs that start a page, with the number of the page. */
   readonly pages: Map<string, number>;
+  /** The numbers and bullets Hangul shows in front of paragraphs. */
+  readonly numbers: Map<string, string>;
   constructor(readonly m: Model, readonly doc: DocItem, readonly star: (id: string) => string, readonly base: string, readonly budget: number) {
     this.pages = pageStarts(m);
+    this.numbers = paraNumbers(m);
   }
 
   push(line: string): boolean {
@@ -64,10 +67,13 @@ class Reader {
     if (x.o === 'picture' && ids[0]) { const p = this.get(ids[0]); return p?.type === 'pic' ? `picture ${ids[0]}, ${cm(p.width)} by ${cm(p.height)}` : `picture ${ids[0]}`; }
     return [objectName(x.o!), ...ids].join(' ');
   }
-  styleOf(p: ParaItem): string {
-    if (p.style === '0') return '';
+  /** The style of a paragraph, and the number or bullet Hangul shows in front of it, kept apart from its text. */
+  styleOf(p: ParaItem, id: string): string {
+    const n = this.numbers.get(id);
+    const shown = n === undefined ? '' : this.doc.paraLooks?.[p.paraPr]?.hd?.[0] === 'b' ? ` bullet ${q(n)}` : ` numbered ${q(n)}`;
+    if (p.style === '0') return shown;
     const s = this.doc.styles[p.style];
-    return s ? ` style ${q(s.name || s.eng)}` : ` style ${p.style}`;
+    return `${s ? ` style ${q(s.name || s.eng)}` : ` style ${p.style}`}${shown}`;
   }
   /** One paragraph and what it holds. Returns false when the budget ran out. */
   para(id: string, ind: string): boolean {
@@ -75,7 +81,7 @@ class Reader {
     if (p?.type !== 'para') return true;
     // a page after the first starts with a line of its own, in the same line of the budget as its paragraph
     const page = this.pages.get(id) ?? 0;
-    if (!this.push(`${page > 1 ? `${ind}⟦page ${page}⟧\n` : ''}${ind}(${id}${this.star(id)}${this.styleOf(p)}) ${this.paraText(p)}`)) { this.firstHidden ??= id; return false; }
+    if (!this.push(`${page > 1 ? `${ind}⟦page ${page}⟧\n` : ''}${ind}(${id}${this.star(id)}${this.styleOf(p, id)}) ${this.paraText(p)}`)) { this.firstHidden ??= id; return false; }
     this.shown.push(id);
     this.paras += 1;
     for (const x of p.runs) for (const k of x.ids ?? []) if (!this.object(k, `${ind}  `)) return false;
@@ -109,7 +115,7 @@ class Reader {
     const head = `${ind}${id}${this.star(id)} row ${span(c.row, c.rowSpan)}, column ${span(c.col, c.colSpan)}:`;
     const only = c.paras.length === 1 ? this.get(c.paras[0]) : undefined;
     if (only?.type === 'para' && !only.runs.some((x) => x.ids?.length)) {
-      if (!this.push(`${head} (${c.paras[0]}${this.star(c.paras[0])}${this.styleOf(only)}) ${this.paraText(only)}`)) { this.firstHidden ??= c.paras[0]; return false; }
+      if (!this.push(`${head} (${c.paras[0]}${this.star(c.paras[0])}${this.styleOf(only, c.paras[0])}) ${this.paraText(only)}`)) { this.firstHidden ??= c.paras[0]; return false; }
       this.shown.push(id, c.paras[0]);
       this.paras += 1;
       return true;
@@ -208,7 +214,7 @@ export function project(state: StateSnapshot, scope: Scope | null, mine: Pending
   const targets = scope?.targets?.length ? scope.targets : scope?.target !== undefined ? [scope.target] : [];
   if (!doc || doc.type !== 'doc') {
     if (targets.length) throw new Reject('TARGET_NOT_FOUND', 'No HWPX file is loaded yet, so there is nothing to read in part');
-    return { text: ['No HWPX file is loaded yet. Ask the person to pick an HWPX file with Open on the screen. An HWP file must be saved as HWPX in Hangul first.', ...saved].join('\n'), json: { v: 1, doc: null, items: Object.fromEntries(outputs) }, scopeLabel: 'Everything' };
+    return { text: ['No HWPX file is loaded yet. Ask the person to pick an HWPX file with Open on the screen. An HWP file must be converted to HWPX first: with a Chrome extension that saves HWP as HWPX, the standard HWP to HWPX converter, or Save As HWPX in Hangul.', ...saved].join('\n'), json: { v: 1, doc: null, items: Object.fromEntries(outputs) }, scopeLabel: 'Everything' };
   }
   const docId = m.doc!;
   const paras = allParas(m, docId);
