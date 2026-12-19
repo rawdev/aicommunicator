@@ -190,7 +190,8 @@ export function parseXml(text: string): XDoc {
       const close = text.indexOf(quote, j + 1);
       if (close < 0) fail(`The value of ${a![0]} in <${name}> is not closed`, j);
       const raw = text.slice(j + 1, close);
-      if (raw.includes('<')) fail(`The value of ${a![0]} in <${name}> holds "<"`, j);
+      // XML forbids a raw "<" in an attribute value, but Hangul writes one as is (for example in a style name
+      // such as "<표>"), so it is accepted here. The value still ends at its quote; text written back is escaped.
       if (Object.prototype.hasOwnProperty.call(el.attrs, a![0])) fail(`<${name}> has the attribute ${a![0]} twice`, j);
       el.attrs[a![0]] = decodeEntities(raw, j + 1, text);
       j = close + 1;

@@ -24,7 +24,7 @@ test('XML: places of elements, entities, paths, and errors with a place', () => 
   const p1 = atPath(x.root, 'p[0]')!;
   assert.equal((p1.nodes[0] as { text: string }).text, 'x < y');
   assert.equal(x.text.slice(p1.openEnd, p1.closeStart), 'x &lt; y<a:b/>');
-  for (const bad of ['<a><b></a></b>', '<a x=1/>', '<a x="1" x="2"/>', '<a>&nope;</a>', '<a/><b/>', 'text<a/>', '<!DOCTYPE a><a/>', '<a x="<"/>', '<a>']) {
+  for (const bad of ['<a><b></a></b>', '<a x=1/>', '<a x="1" x="2"/>', '<a>&nope;</a>', '<a/><b/>', 'text<a/>', '<!DOCTYPE a><a/>', '<a>']) {
     assert.throws(() => parseXml(bad), XmlError, bad);
   }
   assert.equal(withAttr('<hp:run charPrIDRef="0">', 'charPrIDRef', '12'), '<hp:run charPrIDRef="12">');
@@ -250,4 +250,13 @@ test('a document that the checker finds fault with keeps those faults, and newPr
   const after = validateHwpx(out);
   assert.equal(before.ok, false);
   assert.deepEqual(newProblems(before, after), []);
+});
+
+test('a raw "<" in an attribute value, as Hangul writes in style names, is read', () => {
+  const text = '<hh:styles xmlns:hh="h"><hh:style id="3" name="<표> 제목" engName="a>b"/></hh:styles>';
+  const doc = parseXml(text);
+  const style = doc.root.nodes[0] as { attrs: Record<string, string> };
+  assert.equal(style.attrs.name, '<표> 제목');
+  assert.equal(style.attrs.engName, 'a>b');
+  assert.throws(() => parseXml('<a b="x"<c/>'), XmlError);
 });
