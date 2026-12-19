@@ -58,7 +58,7 @@ if (caps.viewState === true) pen.setStorage(mpViewStateStorage(call, 'markPen'))
 | Call | What it does |
 |---|---|
 | `pen.button()` | The toolbar element (the pen button and its small window). The same element every time, so a rebuilt toolbar can put it in again. Hide it where the screen cannot send |
-| `pen.marks()` | The marks as they go to the AI (below) |
+| `pen.marks()` | The marks as they go to the AI (below). `pen.marks({ over: false })` leaves out `over` and does not call `describeAt`, for showing them |
 | `pen.count()`, `pen.summary()` | How many marks, and a short line such as `2 marks: 1 red, 2 blue` for the message box |
 | `pen.clear()` | Removes all marks |
 | `pen.onChange(cb)` | `cb()` runs when a mark is added, the marks are cleared, or the pen turns on or off. Returns a function that removes `cb` |

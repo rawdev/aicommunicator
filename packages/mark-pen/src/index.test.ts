@@ -320,6 +320,7 @@ test('over: describeAt tells what is under each mark, and a mark without anythin
   t.click(90, 10);
   assert.deepEqual(t.pen.marks().map((m) => m.over ?? null), [{ parts: ['pt1'] }, null]);
   assert.equal('over' in t.pen.marks()[1], false);
+  assert.equal('over' in t.pen.marks({ over: false })[0], false, 'describeAt is skipped when only showing the marks');
 });
 
 test('language: Korean screen text when the plugin says ko, and the AI still reads English color names', () => {

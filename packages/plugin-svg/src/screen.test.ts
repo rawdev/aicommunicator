@@ -280,7 +280,7 @@ test('보내는 칸: 고르기 전에는 숨기고, 고르면 그림 칸 위에 
   assert.equal(t.el('stageNote').hidden, true, '도구 설명은 숨긴 채 시작한다');
   t.byAria(t.el('bar'), 'Tool help').handlers.get('click')!({});
   assert.equal(t.el('stageNote').hidden, false);
-  assert.match(text(t.el('stageNote')), /^Select: Click a part to select its outermost group first\. .* Press Esc to clear the selection\. When you select something, a send box appears over the picture\. Selecting alone does not tell AI\. Send it from that box\.$/);
+  assert.match(text(t.el('stageNote')), /^Select: Click a part to select its outermost group first\. .* Press Esc to clear the selection\. When you select something, a send box appears over the picture\. Selecting alone does not tell AI\. Send it from that box\. With the mark pen you can draw marks over the picture to show AI what you mean\. Marks go with your selection and are not part of the picture\.$/);
   t.run(`setTool('point')`);
   assert.match(text(t.el('stageNote')), /^Point: Click a spot to select that point and the parts that overlap there\./, '도구를 바꾸면 그 도구의 설명으로 바뀐다');
   t.run(`setTool('select')`);
@@ -444,7 +444,7 @@ test('고르기만 한 것: 코어가 받으면(conceptPick) 고른 것이 바�
   // 고르기 전에는 보내는 칸을 숨기고, 고르기만 해도 AI 가 읽는다는 것은 [도구 설명] 에 적는다
   assert.equal(t.el('talkBar').hidden, true);
   t.byAria(t.el('bar'), 'Tool help').handlers.get('click')!({});
-  assert.match(text(t.el('stageNote')), /Even if you only select, AI reads it when you talk in the chat\. To tell a waiting AI right away, send it from that box\.$/);
+  assert.match(text(t.el('stageNote')), /Even if you only select, AI reads it when you talk in the chat\. To tell a waiting AI right away, send it from that box\. With the mark pen you can draw marks over the picture to show AI what you mean\. Marks go with your selection and are not part of the picture\.$/);
   assert.equal(picks().length, 0, '고른 것이 없을 때는 알릴 것이 없다');
   // 고르면 shareSelection 에 넣는 것에서 role 과 said 를 뺀 모양으로 알린다
   t.run(`selectPart('pt5', 'pt5')`);
@@ -895,6 +895,168 @@ test('그리기 전에 거르기: 그리는 태그 밖의 요소와 on 속성, h
   assert.equal(ok1.removed, false);
   assert.deepEqual([...ok1.attrs.keys()], ['id']);
   assert.deepEqual([...root.attrs.keys()], []);
+});
+
+// ---- mark pen (packages/mark-pen) ----
+
+/** The mark pen's layer in the picture panel, and helpers that press on it at picture positions. */
+function penKit(t: Awaited<ReturnType<typeof setup>>) {
+  const layer = findAll(t.el('stage'), (e) => e.attrs.get('data-mark-pen') === 'layer')[0];
+  assert.ok(layer, 'the pen has its own layer in the picture panel');
+  // the fake panel sits at the top left of the page, so a picture point is at zoom times its position
+  const ev = (x: number, y: number, more: Record<string, unknown> = {}) => {
+    const z = t.get('view.zoom') as number;
+    return { clientX: x * z, clientY: y * z, button: 0, pointerId: 1, preventDefault() {}, stopPropagation() {}, ...more };
+  };
+  const fire = (type: string, e: unknown) => layer.handlers.get(type)!(e);
+  const drag = async (pts: Array<[number, number]>) => {
+    fire('pointerdown', ev(...pts[0]));
+    for (const p of pts.slice(1)) fire('pointermove', ev(...p));
+    fire('pointerup', ev(...pts[pts.length - 1]));
+    await t.settle();
+  };
+  const click = async (x: number, y: number) => {
+    fire('pointerdown', ev(x, y));
+    fire('pointerup', ev(x, y));
+    await t.settle();
+  };
+  const key = async (k: string) => { t.run(`pen.handleKey({ key: ${JSON.stringify(k)}, target: null })`); await t.settle(); };
+  const button = () => t.byAria(t.el('bar'), 'Mark pen');
+  const marks = () => t.get('pen.marks()') as any[];
+  const line = (n: number) => {
+    const g = findAll(layer, (e) => e.attrs.get('data-mark') === String(n))[0];
+    return findAll(g, (e) => e.attrs.has('data-mark-line'))[0].attrs.get('points')!.split(' ').map((s) => s.split(',').map(Number));
+  };
+  return { layer, ev, drag, click, key, button, marks, line };
+}
+
+test('mark pen: the text between mark-pen:begin and mark-pen:end is packages/mark-pen/src/mark-pen.js word for word', () => {
+  const part = (s: string) => s.slice(s.indexOf('// mark-pen:begin'), s.indexOf('// mark-pen:end'));
+  const src = fs.readFileSync(new URL('../../mark-pen/src/mark-pen.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(part(src).includes('function createMarkPen'));
+  assert.equal(part(html.replace(/\r\n/g, '\n')), part(src));
+});
+
+test('mark pen: one pen drag and one line of three points make one mark each, Esc drops only the line being drawn, and no operation is sent', async () => {
+  const t = await setup();
+  const k = penKit(t);
+  const ops = t.ops().length;
+  k.button().handlers.get('click')!({});
+  assert.deepEqual([t.get('pen.isOn()'), k.button().attrs.get('aria-pressed')], [true, 'true']);
+  await k.drag([[10, 10], [14, 12], [18, 16], [24, 24]]);
+  assert.equal(t.get('pen.count()'), 1);
+  await t.press(t.el('bar'), 'Lines');
+  await k.click(8, 40);
+  await k.click(30, 40);
+  await k.click(30, 52);
+  assert.equal(t.get('pen.drawing()'), true);
+  await k.key('Escape');
+  assert.deepEqual([t.get('pen.drawing()'), t.get('pen.count()'), t.get('pen.isOn()')], [false, 1, true], 'Esc dropped the line being drawn only');
+  await k.click(8, 40);
+  await k.click(30, 40);
+  await k.click(30, 52);
+  await k.key('Enter');
+  const marks = k.marks();
+  assert.deepEqual(marks.map((m) => [m.n, m.kind, m.closed]), [[1, 'pen', false], [2, 'polyline', false]]);
+  assert.deepEqual(marks[1].points, [[8, 40], [30, 40], [30, 52]]);
+  // while the pen is on, the plugin's selecting and moving stop
+  t.run(`selectPart('pt8', 'pt8')`);
+  t.el('stage').handlers.get('keydown')!({ key: 'Escape', preventDefault() {} });
+  t.el('stage').handlers.get('pointerdown')!({ clientX: 1, clientY: 1, button: 0, pointerId: 1, preventDefault() {} });
+  assert.equal(t.get('drag'), null);
+  assert.equal(t.get('selection.part'), 'pt8');
+  // Esc with nothing being drawn turns the pen off. The marks stay
+  await k.key('Escape');
+  assert.deepEqual([t.get('pen.isOn()'), t.get('pen.count()')], [false, 2]);
+  assert.equal(t.ops().length, ops, 'drawing marks sent no operation, so the work history did not change');
+});
+
+test('mark pen: marks go to AI alone or with the selection, with the parts under them, and stay on the screen after sending', async () => {
+  const t = await setup({ caps: { conceptPick: true } });
+  const k = penKit(t);
+  const picks = () => t.calls.filter((c) => c.method === 'setPick').map((c) => c.params);
+  k.button().handlers.get('click')!({});
+  // a ring around the window (pt8, a circle at 27.5, 19.5, 9 by 9)
+  await k.drag([[26, 18], [38, 18], [38, 30], [26, 30], [26.5, 19]]);
+  const pick = picks().at(-1)!;
+  assert.equal(pick.payload.kind, 'marks');
+  assert.equal(pick.payload.rev, await t.w.latest());
+  const [m] = pick.payload.marks;
+  assert.deepEqual([m.n, m.color, m.colorName, m.kind, m.closed, m.bbox], [1, '#e03131', 'red', 'pen', true, [26, 18, 12, 12]]);
+  assert.ok(m.over.parts.includes('pt8'), 'the window is under the mark');
+  assert.ok(pick.records.includes('pt8'));
+  // the send box waits while the pen is on, and comes back with the marks when it is off
+  const talk = t.el('talkBar');
+  assert.equal(talk.hidden, true);
+  await k.key('Escape');
+  assert.equal(talk.hidden, false);
+  assert.match(text(talk), /^1 mark: 1 red The marks go to AI with your message\. They are not part of the picture\./);
+  t.type(talk, 'Message about this selection', '이 창을 키워 줘');
+  await t.press(talk, 'Send to AI');
+  const shared = t.lastShare();
+  assert.deepEqual([shared.role, shared.said, shared.payload.kind, shared.payload.marks.length, shared.records.includes('pt8')], ['change', '이 창을 키워 줘', 'marks', 1, true]);
+  assert.match(text(talk), /^Sent to AI \(selection sel1\) 1 mark: 1 red, message "이 창을 키워 줘"\./);
+  // with a selection: the marks go with it
+  t.run(`selectPart('pt8', 'pt8')`);
+  await t.settle();
+  assert.deepEqual([picks().at(-1)!.payload.kind, picks().at(-1)!.payload.marks.length], ['part', 1]);
+  assert.match(text(talk), /^Selection: .*\(pt8\), 1 mark: 1 red /);
+  await t.press(talk, 'Send to AI');
+  assert.deepEqual([t.lastShare().payload.kind, t.lastShare().payload.marks[0].bbox], ['part', [26, 18, 12, 12]]);
+  // marks stay until the person clears them; [×] in the box clears marks when nothing is selected
+  assert.equal(t.get('pen.count()'), 1);
+  const reported = picks().length;
+  t.run('setSelection(null)');
+  await t.settle();
+  t.byAria(talk, 'Clear marks').handlers.get('click')!({});
+  await t.settle();
+  assert.deepEqual([t.get('pen.count()'), talk.hidden], [0, true]);
+  assert.equal(picks().length, reported, 'the sent marks are not reported again as picked (sending cleared the pick in the core)');
+});
+
+test('mark pen: after zooming and moving the view the mark is on the same picture place, and it is not in the saved SVG', async () => {
+  const t = await setup({ caps: { output: ['html', 'svg'] } });
+  const k = penKit(t);
+  k.button().handlers.get('click')!({});
+  await k.drag([[4, 4], [20, 4], [20, 16]]);
+  const pts = k.marks()[0].points as Array<[number, number]>;
+  const r1 = (v: number) => Math.round(v * 10) / 10;
+  const expected = () => {
+    const v = t.get('({ x: view.x, y: view.y, z: view.zoom })');
+    return pts.map(([x, y]) => [r1(v.x + x * v.z), r1(v.y + y * v.z)]);
+  };
+  assert.deepEqual(k.line(1), expected());
+  t.run('zoomAt(2.5, 100, 80)');
+  t.run('view.x += 37; applyView()');
+  assert.deepEqual(k.marks()[0].points, pts, 'the picture positions did not change');
+  assert.deepEqual(k.line(1), expected(), 'drawn again at the new view');
+  // the picture and the plugin's own overlay hold no marks, and the saved SVG is the same as without marks
+  for (const id of ['paper', 'overlay']) assert.equal(findAll(t.el(id), (e) => e.attrs.has('data-mark') || e.attrs.has('data-mark-line')).length, 0, id);
+  await k.key('Escape');
+  await t.press(t.el('bar'), 'Save as SVG file');
+  assert.deepEqual(t.calls.filter((c) => c.method === 'saveOutput').at(-1)!.params, { base: await t.w.latest(), format: 'svg' });
+  const snap = await t.w.tx(async (tx) => pluginSnapshot(await t.w.engine.history.view(tx, t.w.human.participant)));
+  const out = runner.call(svgPlugin, 'renderOutput' as 'describe', [snap, { format: 'svg' }] as never) as any;
+  assert.doesNotMatch(out.content, /#e03131|data-mark/);
+  assert.equal(t.ops().length, 0);
+});
+
+test('mark pen: only where the screen can send, and its color, width and mode are kept in the host view state', async () => {
+  for (const caps of [{ edit: false, conceptSelection: false }, { conceptSelection: false }]) {
+    const t = await setup({ caps });
+    assert.equal(findAll(t.el('bar'), (e) => e.attrs.get('data-mark-pen') === 'button').length, 1);
+    const box = findAll(t.el('bar'), (e) => e.className === 'mp-box')[0];
+    assert.equal(box.hidden, true, JSON.stringify(caps));
+  }
+  const saved: any[] = [];
+  const t = await setup({ caps: { viewState: true } });
+  t.answers.readViewState = async () => ({ ok: true, value: null });
+  t.answers.saveViewState = async (p) => { saved.push(clone(p)); return { ok: true, saved: true }; };
+  t.run(`pen.setStorage(mpViewStateStorage(call, 'markPen'))`);
+  await t.settle();
+  t.byAria(t.el('bar'), 'Mark pen').handlers.get('click')!({});
+  await t.press(t.el('bar'), 'Lines');
+  assert.deepEqual(saved.at(-1), { value: { markPen: { color: '#e03131', width: 4, mode: 'polyline' } } });
 });
 
 test('화면 파일: 바깥 파일과 innerHTML 을 쓰지 않고, 화면 문구에 줄표와 가운뎃점이 없다', () => {

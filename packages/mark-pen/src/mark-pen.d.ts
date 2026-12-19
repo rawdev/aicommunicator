@@ -51,7 +51,8 @@ export interface MarkPenPrefs {
 
 export interface MarkPen {
   button(): HTMLElement;
-  marks(): Mark[];
+  /** { over: false } leaves out what is under each mark (describeAt is not called). */
+  marks(how?: { over?: boolean }): Mark[];
   count(): number;
   summary(): string;
   clear(): void;

@@ -594,11 +594,15 @@ function createMarkPen(opts) {
     emit();
   }
 
-  /** The marks as they go to the AI. Positions are content positions. over is what describeAt says is under the mark now. */
-  function marks() {
+  /**
+   * The marks as they go to the AI. Positions are content positions. over is what describeAt says is under the mark
+   * now; { over: false } leaves it out, for a screen that only shows the marks and does not send them.
+   */
+  function marks(how) {
+    const withOver = !(how && how.over === false);
     return list.map((m, i) => {
       const out = { n: i + 1, color: m.color, colorName: mpColorName(m.color), width: mpRound(m.width, 2), kind: m.kind, closed: m.closed, points: m.points.map((p) => [p[0], p[1]]), bbox: mpBox(m.points, digits) };
-      if (typeof opts.describeAt === 'function') {
+      if (withOver && typeof opts.describeAt === 'function') {
         try {
           const over = opts.describeAt(out.points, out);
           if (over !== null && over !== undefined) out.over = over;
