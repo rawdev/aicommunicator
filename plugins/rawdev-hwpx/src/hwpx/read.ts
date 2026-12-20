@@ -166,7 +166,9 @@ export function charFmtOf(c: XElem, fonts: Record<string, string>): CharFmt {
     bold: Boolean(kid(c, 'bold')),
     italic: Boolean(kid(c, 'italic')),
     underline: Boolean(under && under.attrs.type && under.attrs.type !== 'NONE'),
-    strike: Boolean(strike && strike.attrs.shape && strike.attrs.shape !== 'NONE'),
+    // Hangul writes shape="3D" on text that shows no strikeout (checked against the file's own preview), so only
+    // the line shapes count.
+    strike: Boolean(strike && strike.attrs.shape && !['NONE', '3D'].includes(strike.attrs.shape)),
     color: /^#[0-9a-fA-F]{6}$/.test(c.attrs.textColor ?? '') ? c.attrs.textColor!.toUpperCase() : '#000000',
     font: fonts[kid(c, 'fontRef')?.attrs.hangul ?? ''] ?? '',
   };

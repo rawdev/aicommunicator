@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { zipSync } from 'fflate';
 import { entries, fixtureBytes, load, LOOKS, paraWith, textOf, withCellLooks, withPageBreaks, withParaLooks } from './fixture.ts';
 import { type CellItem, fontKind, type Model, numberText, pageStarts, paraNumbers, type ParaItem, type TableItem } from './model.ts';
-import { HwpxError, openPackage, readModel } from './read.ts';
+import { charFmtOf, HwpxError, openPackage, readModel } from './read.ts';
 import { newProblems, validateHwpx } from './validate.ts';
 import { DROP_LINESEGS, textXml, writeHwpx } from './write.ts';
 import { atPath, parseXml, splice, withAttr, XmlError } from './xml.ts';
@@ -396,4 +396,11 @@ test('a page break with a text change, and on a new paragraph, is written in the
   assert.match(sec, /<hp:p id="1000000" paraPrIDRef="0" styleIDRef="0" pageBreak="1" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>새 쪽<\/hp:t>/);
   assert.equal(paraWith(r.after, '마지막')[1].pageBreak, true);
   assert.equal(paraWith(r.after, '새 쪽')[1].pageBreak, true);
+});
+
+test('strikeout: shape 3D and NONE show no line, a line shape does', () => {
+  const fmt = (shape: string) => charFmtOf(parseXml(`<hh:charPr height="1000"><hh:strikeout shape="${shape}" color="#000000"/></hh:charPr>`).root, {}).strike;
+  assert.equal(fmt('3D'), false);
+  assert.equal(fmt('NONE'), false);
+  assert.equal(fmt('SOLID'), true);
 });
