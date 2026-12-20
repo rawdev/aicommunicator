@@ -6,9 +6,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { setTimeout as delay } from 'node:timers/promises';
 import Database from 'better-sqlite3';
+import type { WaitingCursor } from '@aic/protocol';
 import { codexShellNextSteps } from '../../core/src/data-folder.ts';
-import { observeWatch, type WatchOptions, type WatchWake } from './watch.ts';
+import { cursorWakeKey, observeWatch, type WatchOptions, type WatchWake } from './watch.ts';
 
 const exec = promisify(execFile);
 
@@ -32,11 +34,31 @@ interface CodexWatchOptions extends WatchOptions {
   data: string;
   thread: string;
   retryPending?: boolean;
-  send: (wake: WatchWake) => Promise<string | void>;
+  send: (wake: WatchWake, delivery: CodexWakeDelivery) => Promise<string | void>;
   log: (message: string) => void;
   /** 연결을 확인한 뒤에만 감시를 시작한다. 알림이나 사용자 대기열을 변경하지 않는다. */
   prepare?: () => Promise<string | void>;
   status?: (state: 'ready' | 'waiting' | 'uncertain', note: string) => void;
+}
+
+interface CodexWakeDelivery {
+  signal: AbortSignal;
+  markPending: () => void;
+  cursor?: { isCurrent: () => Promise<boolean>; waiting: () => void };
+}
+
+async function cursorIsCurrent(o: CodexWatchOptions, document: string, key: string, signal: AbortSignal): Promise<boolean> {
+  const url = `${o.url.replace(/\/+$/, '')}/api/documents/${encodeURIComponent(document)}/watch-waiting?thread=${encodeURIComponent(o.thread)}`;
+  try {
+    const response = await fetch(url, { headers: { authorization: `Bearer ${o.key}` }, signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]) });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const body = await response.json() as { ok?: boolean; cursor?: WaitingCursor | null };
+    if (!body.ok || !('cursor' in body)) throw new Error('Missing cursor approval information.');
+    return Boolean(body.cursor && cursorWakeKey(document, body.cursor) === key);
+  } catch (error) {
+    if (signal.aborted) return false;
+    throw new CodexNotSentError(`Could not confirm the cursor approval in AIC. No notification was sent. ${(error as Error).message}`);
+  }
 }
 
 export async function runCodexWatch(o: CodexWatchOptions) {
@@ -72,6 +94,7 @@ export async function runCodexWatch(o: CodexWatchOptions) {
     const stopAll = new AbortController();
     const onStop = () => stopAll.abort();
     o.signal?.addEventListener('abort', onStop, { once: true });
+    if (o.signal?.aborted) onStop();
     let round = new AbortController();
     /** 코어가 대화의 작업을 알려 주는가. 처음 읽기 전에는 모르고(null), 옛 코어면 false 다. */
     let following: boolean | null = o.document ? false : null;
@@ -107,7 +130,8 @@ export async function runCodexWatch(o: CodexWatchOptions) {
     try {
       for (;;) {
         round = new AbortController();
-        const result = await observeWatch({ ...o, signal: AbortSignal.any([stopAll.signal, round.signal]), document: binding.document }, binding.pending?.key, o.thread);
+        const signal = AbortSignal.any([stopAll.signal, round.signal]);
+        const result = await observeWatch({ ...o, signal, document: binding.document }, binding.pending?.key, o.thread);
         if (o.signal?.aborted) return result;
         if (round.signal.aborted) continue;
         // 지켜보던 작업을 읽지 못한다(저장소를 목록에서 뺐거나 열지 못한다). 그 작업을 놓고, 코어가 마지막으로 알려 준 다른 작업이 있으면 그것을,
@@ -141,35 +165,63 @@ export async function runCodexWatch(o: CodexWatchOptions) {
         }
         if (result.code !== 0) return result;
         binding.document = result.document;
-      if (binding.pending) {
-        if (binding.pending.kind === 'start' && binding.pending.document) binding.document = binding.pending.document;
-        delete binding.pending;
-        save.run(JSON.stringify(binding), o.thread);
-        o.status?.('ready', 'The previous notification was handled in AIC. Waiting for the next notification.');
-        continue;
-      }
-
-      const wake = result.wake!;
-      // 먼저 저장한다. 전송과 저장 사이에 종료돼도 같은 알림을 자동으로 중복 전송하지 않는다.
-      binding.pending = wake;
-      save.run(JSON.stringify(binding), o.thread);
-      let warning: string | void;
-      try {
-        warning = await o.send(wake);
-      } catch (error) {
-        // 아무것도 보내지 못했으면 기다리지 않는다. 남겨 두면 다시 켰을 때 보내지 않은 알림의 처리를 기다리며 그 알림이 끝내 가지 않는다.
-        // 보냈는지 모르는 실패(시간 초과, Codex 의 오류 종료)는 중복 전송을 막으려고 남긴다.
-        if ((error as { notSent?: unknown }).notSent === true) {
+        if (binding.pending) {
+          const previous = binding.pending;
+          if (previous.kind === 'start' && previous.document) binding.document = previous.document;
           delete binding.pending;
           save.run(JSON.stringify(binding), o.thread);
+          o.status?.('ready', previous.kind === 'cursor'
+            ? 'The previous cursor approval is no longer pending in AIC. Waiting for the next notification.'
+            : 'The previous notification was handled in AIC. Waiting for the next notification.');
+          continue;
         }
-        throw error;
-      }
-      if (warning) {
-        o.log(warning);
-        o.status?.('uncertain', warning);
-      }
-      o.log(`Queued the ${wake.kind} ${wake.id} notification in Codex. Waiting for it to be handled in AIC.`);
+
+        const wake = result.wake!;
+        let marked = false;
+        let waitingForTurn = false;
+        const delivery: CodexWakeDelivery = {
+          signal,
+          // Put the wake on disk just before queueing. Waiting for a turn is not a send attempt.
+          markPending: () => {
+            binding.pending = wake;
+            save.run(JSON.stringify(binding), o.thread);
+            marked = true;
+          },
+        };
+        if (wake.kind === 'cursor') {
+          const { document, key } = wake;
+          delivery.cursor = {
+            isCurrent: () => cursorIsCurrent(o, document, key, signal),
+            waiting: () => {
+              if (waitingForTurn) return;
+              waitingForTurn = true;
+              const note = `Waiting for the current Codex turn before sending cursor approval ${wake.id}.`;
+              o.log(note);
+              o.status?.('waiting', note);
+            },
+          };
+        }
+        let warning: string | void;
+        try {
+          warning = await o.send(wake, delivery);
+        } catch (error) {
+          if (!marked && signal.aborted) continue;
+          // Preserve ambiguous send attempts across restart and clear ones that never reached Codex.
+          if (binding.pending === wake && (error as { notSent?: unknown }).notSent === true) {
+            delete binding.pending;
+            save.run(JSON.stringify(binding), o.thread);
+          }
+          throw error;
+        }
+        if (!marked) {
+          if (waitingForTurn && !signal.aborted) o.status?.('ready', 'The cursor approval is no longer pending in AIC. No notification was sent.');
+          continue;
+        }
+        if (warning) {
+          o.log(warning);
+          o.status?.('uncertain', warning);
+        }
+        o.log(`Queued the ${wake.kind} ${wake.id} notification in Codex. Waiting for it to be handled in AIC.`);
       }
     } finally {
       stopAll.abort();
@@ -465,6 +517,7 @@ export interface CodexConnectionStatus {
   serverAgent: string | null;
   thread: string | null;
   loaded: boolean | null;
+  threadStatus?: string | null;
 }
 
 const CONNECT_HELP = 'Open this conversation on a reachable Codex app server, then run start_work again. For a server you selected, use aic watch --thread <UUID> --remote <address>. Starting a separate daemon does not prove that it controls the desktop conversation. Until connected, tell the AI in chat to read_selection.';
@@ -473,11 +526,12 @@ const CONNECT_HELP = 'Open this conversation on a reachable Codex app server, th
  * 기존 서버에 읽기로만 연결해 대상 대화의 존재와 로딩 상태를 확인한다.
  * 서버 시작, 대화 resume, queue 변경은 하지 않는다. 미로딩 대화의 데스크톱 수신도 차단하지 않는다.
  */
-export async function inspectCodexConnection(o: Omit<CodexConnection, 'thread'> & { thread?: string }): Promise<CodexConnectionStatus> {
+export async function inspectCodexConnection(o: Omit<CodexConnection, 'thread'> & { thread?: string }, readStatus = false): Promise<CodexConnectionStatus> {
   return new Promise<CodexConnectionStatus>((resolve, reject) => {
     let closed = false;
     let serverAgent: string | null = null;
     let loaded: boolean | null = null;
+    let threadStatus: string | null = null;
     let send: (value: unknown) => void;
     let dispose = () => undefined as void;
     let stderr = '';
@@ -487,7 +541,7 @@ export async function inspectCodexConnection(o: Omit<CodexConnection, 'thread'> 
       clearTimeout(timer);
       o.signal.removeEventListener('abort', aborted);
       dispose();
-      if (error) reject(error); else resolve({ connected: true, serverAgent, thread: o.thread ?? null, loaded });
+      if (error) reject(error); else resolve({ connected: true, serverAgent, thread: o.thread ?? null, loaded, ...(readStatus ? { threadStatus } : {}) });
     };
     const failed = (detail: string) => {
       const token = o.tokenEnv ? process.env[o.tokenEnv] : undefined;
@@ -509,13 +563,14 @@ export async function inspectCodexConnection(o: Omit<CodexConnection, 'thread'> 
       if (m.id === 0) {
         serverAgent = typeof m.result.userAgent === 'string' ? m.result.userAgent.slice(0, 300) : null;
         send({ method: 'initialized', params: {} });
-        send(o.remote && o.thread ? { id: 1, method: 'thread/read', params: { threadId: o.thread, includeTurns: false } }
+        send(o.thread && (o.remote || readStatus) ? { id: 1, method: 'thread/read', params: { threadId: o.thread, includeTurns: false } }
           : { id: 1, method: 'thread/loaded/list', params: {} });
-      } else if ((o.remote && o.thread) || m.id === 2) {
+      } else if ((o.thread && (o.remote || readStatus)) || m.id === 2) {
         if (m.result.thread?.id !== o.thread) failed('The selected server did not return this conversation.');
         else {
           const status = m.result.thread?.status?.type;
-          loaded = typeof status === 'string' ? status !== 'notLoaded' : null;
+          threadStatus = typeof status === 'string' ? status : null;
+          loaded = threadStatus === null ? null : threadStatus !== 'notLoaded';
           finish();
         }
       } else if (!Array.isArray(m.result.data)) failed('Invalid loaded-conversation list.');
@@ -571,13 +626,31 @@ export async function checkCodexConnection(o: CodexConnection): Promise<void> {
 /** 재개하지 못했다고 했지만 넣은 뒤 다시 읽은 대화가 열려 있을 때 log 에 적는 줄. 상태가 아니라 기록이다. */
 export const QUEUED_OPEN_LINE = 'Queued in Codex. Codex said it could not resume the conversation, but the conversation is open in Codex, so Codex takes the notification from the queue.';
 
-export async function queueCodexWake(o: CodexConnection, wake: WatchWake, log?: (message: string) => void) {
+export async function queueCodexWake(o: CodexConnection, wake: WatchWake, log?: (message: string) => void, delivery?: CodexWakeDelivery) {
   // 확인 중 실패하면 queue를 부르기 전이라 확실히 미전송이다. queue 호출 후의 불확실한 실패와 구분한다.
-  await checkCodexConnection(o);
+  const cursor = delivery?.cursor;
+  const signal = delivery?.signal ?? o.signal;
+  const probe = { ...o, signal };
+  if (cursor) {
+    // A busy thread can handle this approval in its current turn. Do not put it on the Codex queue yet.
+    for (;;) {
+      if (!await cursor.isCurrent()) return;
+      const { threadStatus } = await inspectCodexConnection(probe, true);
+      if (threadStatus === 'idle' || threadStatus === 'notLoaded') {
+        if (!await cursor.isCurrent()) return;
+        break;
+      }
+      if (threadStatus !== 'active') throw new CodexNotSentError('Could not confirm that the Codex conversation is idle. No cursor approval notification was sent.');
+      cursor.waiting();
+      await delay(1000, undefined, { signal });
+    }
+  } else await checkCodexConnection(probe);
+  if (signal.aborted) return;
   const args = [...o.codex.args, 'queue', '--thread', o.thread, '--message', codexWakeMessage(wake), '--resume'];
   if (o.remote) args.push('--remote', o.remote);
   if (o.tokenEnv) args.push('--remote-auth-token-env', o.tokenEnv);
   let stderr: string;
+  delivery?.markPending();
   try {
     ({ stderr } = await exec(o.codex.command, args, { signal: o.signal, timeout: 30_000, windowsHide: true }));
   } catch (error) {

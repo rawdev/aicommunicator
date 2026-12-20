@@ -12,6 +12,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import Database from 'better-sqlite3';
 import { createRequire } from 'node:module';
+import { WebSocketServer } from 'ws';
 import type { SwitchProposalView } from '@aic/protocol';
 import { Generations, Links, Switches } from '../../core/src/index.ts';
 import { buildMcpServer, PLUGINS_LINE } from '../../core/src/mcp/mcp.ts';
@@ -19,7 +20,7 @@ import { world } from '../../../tests/conformance/helpers.ts';
 import { startHere } from './app.ts';
 import { layout } from './paths.ts';
 import { needsAiAnswer, runWatch, wakeLine, watchCommand } from './watch.ts';
-import { CodexNotSentError, codexWakeMessage, QUEUED_OPEN_LINE, runCodexWatch } from './watch-codex.ts';
+import { CodexNotSentError, codexWakeMessage, queueCodexWake, QUEUED_OPEN_LINE, runCodexWatch } from './watch-codex.ts';
 import type { WatchWake } from './watch.ts';
 import { choose } from '../../../tests/e2e/start-helper.ts';
 
@@ -622,12 +623,13 @@ test('watch-codex 는 다시 켜도 같은 알림을 한 번만 보내고 AIC �
   const logs: string[] = [];
   const resumeWarning = 'Codex 재개 경고';
   const states: string[] = [];
-  const options = {
+  const options: Parameters<typeof runCodexWatch>[0] = {
     url: started.core.url, key: started.core.keys.ai, data, thread: '00000000-0000-4000-8000-000000000001',
     log: (line: string) => { logs.push(line); },
     prepare: async () => 'Desktop delivery is awaiting confirmation.',
     status: (state: string) => { states.push(state); },
-    send: async (wake: WatchWake) => {
+    send: async (wake, delivery) => {
+      delivery.markPending();
       sent.push(wake);
       return wake.kind === 'switch' ? resumeWarning : undefined;
     },
@@ -723,7 +725,8 @@ test('watch-codex: Codex 를 실행하지 못해 보내지 못한 알림은 기�
     try {
       const first = runCodexWatch({
         ...base,
-        send: async (wake: WatchWake) => {
+        send: async (wake, delivery) => {
+          delivery.markPending();
           tried.push(wake);
           throw notSent ? new CodexNotSentError('Codex 를 실행하지 못했다 (ENOENT)') : new Error('Codex 전송을 확인하지 못했다 (시간 초과)');
         },
@@ -737,7 +740,7 @@ test('watch-codex: Codex 를 실행하지 못해 보내지 못한 알림은 기�
       assert.equal(pendingOf(data)?.id, notSent ? undefined : opened.start, notSent ? '보내지 않은 알림을 기다리는 것으로 남겼다' : '보냈는지 모르는 알림을 지웠다');
 
       // 다시 켠다. 보내지 않은 알림은 다시 보내고, 보냈는지 모르는 알림은 AIC 처리를 기다린다
-      again = runCodexWatch({ ...base, signal: stop.signal, send: async (wake: WatchWake) => { sent.push(wake); } });
+      again = runCodexWatch({ ...base, signal: stop.signal, send: async (wake, delivery) => { delivery.markPending(); sent.push(wake); } });
       if (notSent) {
         for (let i = 0; i < 120 && sent.length === 0; i++) await sleep(50);
         assert.deepEqual(sent.map((w) => [w.kind, w.id]), [['start', opened.start]]);
@@ -791,7 +794,7 @@ test('Codex 의 aic watch 는 그 대화의 AI 가 일하는 작업을 따라가
     w.done = runCodexWatch({
       url: started.core.url, key: started.core.keys.ai, data, thread, signal: w.stop.signal,
       log: (line: string) => { w.logs.push(line); },
-      send: async (wake: WatchWake) => { w.sent.push(wake); },
+      send: async (wake, delivery) => { delivery.markPending(); w.sent.push(wake); },
     });
     watchers.push(w);
     return w;
@@ -1006,7 +1009,7 @@ test('Codex 의 aic watch 는 그 대화의 AI 가 아직 작업 도구를 부�
     done = runCodexWatch({
       url: started.core.url, key: started.core.keys.ai, data, thread: T, signal: w.stop.signal,
       log: (line: string) => { w.logs.push(line); },
-      send: async (wake: WatchWake) => { w.sent.push(wake); },
+      send: async (wake, delivery) => { delivery.markPending(); w.sent.push(wake); },
     });
     // 아직 따라갈 작업이 없다. 끝나지 않고 기다린다
     assert.equal(await Promise.race([done.then(() => 'ended'), sleep(800).then(() => 'running')]), 'running');
@@ -1063,7 +1066,7 @@ function codexWatcher(started: Started, data: string, thread: string) {
   w.done = runCodexWatch({
     url: started.core.url, key: started.core.keys.ai, data, thread, signal: w.stop.signal,
     log: (line: string) => { w.logs.push(line); },
-    send: async (wake: WatchWake) => { w.sent.push(wake); },
+    send: async (wake, delivery) => { delivery.markPending(); w.sent.push(wake); },
   });
   return w;
 }
@@ -1224,7 +1227,7 @@ test('Codex 의 watcher 가 지켜보던 작업을 읽지 못하게 되면(저�
   const stop = new AbortController();
   const logs: string[] = [];
   const url = `http://127.0.0.1:${(srv.address() as { port: number }).port}`;
-  const done = runCodexWatch({ url, key: 'k', data, thread: '77777777-7777-4777-8777-777777777777', signal: stop.signal, log: (l) => { logs.push(l); }, send: async () => undefined });
+  const done = runCodexWatch({ url, key: 'k', data, thread: '77777777-7777-4777-8777-777777777777', signal: stop.signal, log: (l) => { logs.push(l); }, send: async (_wake, delivery) => { delivery.markPending(); } });
   const push = (set: Set<http.ServerResponse> | undefined, kind: string, d: string) => {
     for (const res of set ?? []) res.write(`event: ${kind}\ndata: ${d}\n\n`);
   };
@@ -1367,6 +1370,89 @@ async function cursorAsked(started: Started, ai: Client, doc: string, requestId:
 }
 const peekWaiting = async (started: Started, doc: string, thread?: string, take = false) =>
   (await (await fetch(`${started.core.url}/api/documents/${doc}/${take ? 'waiting' : 'watch-waiting'}${thread ? `?thread=${thread}` : ''}`, { headers: { authorization: `Bearer ${started.core.keys.ai}` } })).json()) as { ok: boolean; cursor?: { request: string; name: string; at: string } | null };
+
+test('Codex does not queue a cursor approval handled by an active turn, and queues an idle approval once', { timeout: 60_000 }, async () => {
+  const data = tmp();
+  const started = await startWithoutCodexWatch(data);
+  const ai = await connectAi(started, 'codex-mcp-client');
+  const thread = '66666666-6666-4666-8666-666666666663';
+  const server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+  let threadStatus = 'active';
+  let threadReads = 0;
+  server.on('connection', (socket) => socket.on('message', (bytes) => {
+    const message = JSON.parse(bytes.toString());
+    if (message.id === undefined) return;
+    if (message.method === 'thread/read') {
+      threadReads += 1;
+      assert.equal(message.params.threadId, thread);
+      socket.send(JSON.stringify({ id: message.id, result: { thread: { id: thread, status: { type: threadStatus } } } }));
+    } else socket.send(JSON.stringify({ id: message.id, result: {} }));
+  }));
+  const queued = path.join(data, 'queued.jsonl');
+  const script = `require('node:fs').appendFileSync(${JSON.stringify(queued)}, JSON.stringify(process.argv.slice(1)) + '\\n');`;
+  const queue = (): string[][] => fs.existsSync(queued) ? fs.readFileSync(queued, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : [];
+  const statuses: string[] = [];
+  let stop = new AbortController();
+  let watching: ReturnType<typeof runCodexWatch> | undefined;
+  try {
+    await new Promise<void>((resolve) => server.once('listening', resolve));
+    assert.equal((await call(ai, 'start_work', { client: 'codex', codex_thread: thread })).ok, true);
+    const made = await choose(started.core.url, started.core.keys.human, await call(ai, 'create_document', { title: 'Codex cursor approval', plugin: 'aic.story' }));
+    const doc = made.documentId;
+    assert.equal((await call(ai, 'list_documents', {})).start.document, doc);
+    const remote = `ws://127.0.0.1:${(server.address() as { port: number }).port}`;
+    const watch = () => runCodexWatch({
+      url: started.core.url, key: started.core.keys.ai, data, thread, document: doc, signal: stop.signal,
+      log: () => undefined, status: (_state, note) => { statuses.push(note); },
+      send: (wake, delivery) => queueCodexWake({ codex: { command: process.execPath, args: ['-e', script, '--'], from: 'test Codex CLI' }, thread, remote, signal: stop.signal }, wake, undefined, delivery),
+    });
+    const allow = (request: string) => human(started, `/api/documents/${doc}/cursor`, { action: 'allow', request });
+    const finish = async (request: string) => {
+      const base = (await human(started, `/api/documents/${doc}/instances`)).latest;
+      const written = await call(ai, 'apply_operation', { document: doc, request_id: `write-${request}`, base_revision: base,
+        steps: [{ op: 'node.add', input: { name: request, kind: '인물' } }], done: true });
+      assert.equal(written.ok, true, JSON.stringify(written));
+      assert.equal((await human(started, `/api/documents/${doc}/instances`)).cursor.holder, null);
+    };
+
+    watching = watch();
+    const activeRequest = await cursorAsked(started, ai, doc, 'active-turn');
+    assert.equal((await allow(activeRequest)).ok, true);
+    await waitFor(() => statuses.some((note) => note.includes(`current Codex turn before sending cursor approval ${activeRequest}`)), 'wait for active Codex turn');
+    assert.ok(threadReads > 0);
+    assert.deepEqual(queue(), []);
+    await call(ai, 'describe_document', { document: doc });
+    await finish(activeRequest);
+    threadStatus = 'idle';
+    await waitFor(() => statuses.some((note) => note.includes('cursor approval is no longer pending')), 'handled approval discarded');
+    assert.deepEqual(queue(), [], 'the completed turn must not trigger another Codex turn');
+
+    const idleRequest = await cursorAsked(started, ai, doc, 'finished-turn');
+    assert.equal((await allow(idleRequest)).ok, true);
+    await waitFor(() => queue().length === 1, 'one notification for idle Codex');
+    const [args] = queue();
+    assert.deepEqual(args.slice(0, 4), ['queue', '--thread', thread, '--message']);
+    assert.ok(args[4].includes(`work ${JSON.stringify(doc)} (request ${JSON.stringify(idleRequest)})`));
+    assert.ok(args.includes('--resume'));
+    assert.equal((await peekWaiting(started, doc, thread)).cursor?.request, idleRequest);
+
+    stop.abort();
+    await watching;
+    stop = new AbortController();
+    watching = watch();
+    await waitFor(() => statuses.some((note) => note.includes(`may already be queued (cursor ${idleRequest})`)), 'watcher resumes with the same pending delivery');
+    await finish(idleRequest);
+    await waitFor(() => statuses.some((note) => note.includes('previous cursor approval is no longer pending')), 'idle turn receipt acknowledged by AIC');
+    assert.equal(queue().length, 1);
+  } finally {
+    stop.abort();
+    await watching;
+    for (const socket of server.clients) socket.terminate();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await ai.close();
+    await started.stop();
+  }
+});
 
 test('[Allow] 로 커서를 받은 Codex 대화만 그 watcher 가 깨운다. 같은 AI 키의 다른 Codex 대화는 깨지 않고, 받은 대화가 작업 도구를 부르면 깨우기가 사라진다(rawdev 2026-12-09)', { timeout: 90_000 }, async () => {
   const data = tmp();
