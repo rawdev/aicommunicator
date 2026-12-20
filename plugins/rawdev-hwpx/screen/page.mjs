@@ -8,7 +8,7 @@ import path from 'node:path';
 /** Only the logic needs these. The screen must not hold them. */
 const only = {
   name: 'only',
-  setup(b) { b.onResolve({ filter: /(^|\/)(logic|ops|records|project|pick|values|text)\.ts$/ }, (a) => ({ errors: [{ text: `The screen must not include ${a.path}` }] })); },
+  setup(b) { b.onResolve({ filter: /(^|\/)(logic|ops|records|project|pick|values|text|source)\.ts$/ }, (a) => ({ errors: [{ text: `The screen must not include ${a.path}` }] })); },
 };
 
 /** root is the plugin folder. */

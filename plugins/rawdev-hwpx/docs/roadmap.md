@@ -17,7 +17,18 @@ an unchanged round trip must stay byte-identical.
    - Files converted from HWP by other tools may have no line positions at all. Then Next page sets a page
      break; opening and saving the file once in Hangul or Hancom Office Web brings the positions back.
 
-## Next: the AI edits the HWPX source freely (decided, built later)
+2. **The AI edits the HWPX source freely (built, to check).** read_concept with "src:pa5" gives the XML of a
+   paragraph as it is now with the header definitions it uses; src.set and src.patch replace it after the checks
+   below, with new header definitions named "new:...". The records keep the XML of each body paragraph (x) and
+   the definitions of header.xml (a defs record), so a document sends about three times more when opened (the
+   largest test document: 1.2 MB without, 4.0 MB with). A document over the screen's 7 MB opens without the XML,
+   and then only the short operations work.
+   - Open the files the corpus check saves (HWPX_SRCEDIT_DIR) in Hangul and in Hancom Office Web: an added row,
+     merged cells, a picture switched between in the line and floating.
+   - Table heights (hp:sz height, cellSz height) are not worked out again after a row is added; Hangul does that
+     when it lays out the table. Check that it does.
+
+## How the source edit was planned
 
 The goal is that the AI can make any edit Hangul supports, not only the ones the plugin has an operation for.
 Adding one operation per feature (rows, tables, pictures, merges, shapes) never ends and keeps the AI inside that

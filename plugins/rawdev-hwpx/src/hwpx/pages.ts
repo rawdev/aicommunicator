@@ -78,7 +78,7 @@ export function bodyParaOf(m: Model, id: string): string | null {
   let at = id;
   for (let k = 0; k < 64; k += 1) {
     const it = m.items[at];
-    if (!it || it.type === 'doc' || it.type === 'sec' || it.type === 'output' || (it.type === 'box' && it.kind !== 'caption')) return null;
+    if (!it || it.type === 'doc' || it.type === 'sec' || it.type === 'output' || it.type === 'defs' || (it.type === 'box' && it.kind !== 'caption')) return null;
     if (it.type === 'para' && m.items[it.in]?.type === 'sec') return at;
     at = it.in;
   }

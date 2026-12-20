@@ -1,7 +1,7 @@
 // Reading an HWPX package: the ZIP, the package list (content.hpf), the formats (header.xml) and the body
 // (section*.xml), into the model the logic keeps. Pure code without browser APIs: the screen and the Node tests run it.
-import type { BinInfo, BorderFill, BoxItem, CellItem, CharFmt, CharLook, DocItem, Item, Model, NumberLevel, ParaFmt, ParaItem, ParaLook, PicItem, Piece, SecItem, StyleInfo, TableItem } from './model.ts';
-import { descendants, indexTree, kid, kids, kidsNamed, parseXml, type XDoc, type XElem, XmlError } from './xml.ts';
+import { type BinInfo, type BorderFill, type BoxItem, type CellItem, type CharFmt, type CharLook, DEF_KINDS, type DefKind, type DocItem, type Item, type Model, type NumberLevel, type ParaFmt, type ParaItem, type ParaLook, type PicItem, type Piece, type SecItem, type Src, type StyleInfo, type TableItem } from './model.ts';
+import { descendants, indexTree, kid, kids, kidsNamed, parseXml, splice, type XDoc, type XElem, XmlError } from './xml.ts';
 import { entryData, readZip, type Zip, type ZipEntry, ZipError } from './zip.ts';
 
 export class HwpxError extends Error {
@@ -157,30 +157,36 @@ export function subLists(el: XElem, out: XElem[] = []): XElem[] {
 
 const num = (v: string | undefined, d = 0) => { const n = Number(v); return Number.isFinite(n) ? n : d; };
 
+/** A character format (charPr). fonts gives the name of each Hangul font by id. */
+export function charFmtOf(c: XElem, fonts: Record<string, string>): CharFmt {
+  const under = kid(c, 'underline');
+  const strike = kid(c, 'strikeout');
+  return {
+    size: num(c.attrs.height, 1000) / 100,
+    bold: Boolean(kid(c, 'bold')),
+    italic: Boolean(kid(c, 'italic')),
+    underline: Boolean(under && under.attrs.type && under.attrs.type !== 'NONE'),
+    strike: Boolean(strike && strike.attrs.shape && strike.attrs.shape !== 'NONE'),
+    color: /^#[0-9a-fA-F]{6}$/.test(c.attrs.textColor ?? '') ? c.attrs.textColor!.toUpperCase() : '#000000',
+    font: fonts[kid(c, 'fontRef')?.attrs.hangul ?? ''] ?? '',
+  };
+}
+
+/** The alignment and heading of a paragraph format (paraPr). */
+export function paraFmtOf(p: XElem): ParaFmt {
+  const align = descendants(p, 'align')[0]?.attrs.horizontal ?? 'JUSTIFY';
+  const h = descendants(p, 'heading')[0];
+  return { align, heading: h && h.attrs.type && h.attrs.type !== 'NONE' ? `${h.attrs.type.toLowerCase()} ${num(h.attrs.level) + 1}` : '' };
+}
+
 export function readHeader(root: XElem): { charPrs: Record<string, CharFmt>; paraPrs: Record<string, ParaFmt>; styles: Record<string, StyleInfo> } {
   const fonts: Record<string, string> = {};
   const hangul = descendants(root, 'fontface').find((f) => f.attrs.lang === 'HANGUL');
   for (const f of hangul ? kidsNamed(hangul, 'font') : []) fonts[f.attrs.id ?? ''] = f.attrs.face ?? '';
   const charPrs: Record<string, CharFmt> = {};
-  for (const c of descendants(root, 'charPr')) {
-    const under = kid(c, 'underline');
-    const strike = kid(c, 'strikeout');
-    charPrs[c.attrs.id ?? ''] = {
-      size: num(c.attrs.height, 1000) / 100,
-      bold: Boolean(kid(c, 'bold')),
-      italic: Boolean(kid(c, 'italic')),
-      underline: Boolean(under && under.attrs.type && under.attrs.type !== 'NONE'),
-      strike: Boolean(strike && strike.attrs.shape && strike.attrs.shape !== 'NONE'),
-      color: /^#[0-9a-fA-F]{6}$/.test(c.attrs.textColor ?? '') ? c.attrs.textColor!.toUpperCase() : '#000000',
-      font: fonts[kid(c, 'fontRef')?.attrs.hangul ?? ''] ?? '',
-    };
-  }
+  for (const c of descendants(root, 'charPr')) charPrs[c.attrs.id ?? ''] = charFmtOf(c, fonts);
   const paraPrs: Record<string, ParaFmt> = {};
-  for (const p of descendants(root, 'paraPr')) {
-    const align = descendants(p, 'align')[0]?.attrs.horizontal ?? 'JUSTIFY';
-    const h = descendants(p, 'heading')[0];
-    paraPrs[p.attrs.id ?? ''] = { align, heading: h && h.attrs.type && h.attrs.type !== 'NONE' ? `${h.attrs.type.toLowerCase()} ${num(h.attrs.level) + 1}` : '' };
-  }
+  for (const p of descendants(root, 'paraPr')) paraPrs[p.attrs.id ?? ''] = paraFmtOf(p);
   const styles: Record<string, StyleInfo> = {};
   for (const s of descendants(root, 'style')) styles[s.attrs.id ?? ''] = { name: s.attrs.name ?? '', eng: s.attrs.engName ?? '', kind: s.attrs.type ?? 'PARA', paraPr: s.attrs.paraPrIDRef ?? '', charPr: s.attrs.charPrIDRef ?? '' };
   return { charPrs, paraPrs, styles };
@@ -202,23 +208,26 @@ function mixColors(list: string[]): string | undefined {
  */
 export function readBorderFills(root: XElem): Record<string, BorderFill> {
   const out: Record<string, BorderFill> = {};
-  for (const bf of descendants(root, 'borderFill')) {
-    const look: BorderFill = {};
-    const brush = descendants(bf, 'fillBrush')[0];
-    const win = brush ? descendants(brush, 'winBrush')[0] : undefined;
-    const grad = brush ? descendants(brush, 'gradation')[0] : undefined;
-    const fill = hexColor(win?.attrs.faceColor) ?? (grad ? mixColors(kidsNamed(grad, 'color').map((c) => hexColor(c.attrs.value)).filter((c): c is string => Boolean(c))) : undefined);
-    if (fill) look.fill = fill;
-    for (const [side, tag] of Object.entries(BORDER_TAGS) as Array<[keyof typeof BORDER_TAGS, string]>) {
-      const line = kid(bf, tag);
-      const kind = line?.attrs.type ?? 'NONE';
-      if (kind === 'NONE') continue;
-      const width = Number.parseFloat(line?.attrs.width ?? '');
-      look[side] = [kind.slice(0, 40), Number.isFinite(width) && width >= 0 ? Math.min(width, 20) : 0.12, hexColor(line?.attrs.color) ?? '#000000'];
-    }
-    out[bf.attrs.id ?? ''] = look;
-  }
+  for (const bf of descendants(root, 'borderFill')) out[bf.attrs.id ?? ''] = borderFillOf(bf);
   return out;
+}
+
+/** How one border fill looks (readBorderFills). */
+export function borderFillOf(bf: XElem): BorderFill {
+  const look: BorderFill = {};
+  const brush = descendants(bf, 'fillBrush')[0];
+  const win = brush ? descendants(brush, 'winBrush')[0] : undefined;
+  const grad = brush ? descendants(brush, 'gradation')[0] : undefined;
+  const fill = hexColor(win?.attrs.faceColor) ?? (grad ? mixColors(kidsNamed(grad, 'color').map((c) => hexColor(c.attrs.value)).filter((c): c is string => Boolean(c))) : undefined);
+  if (fill) look.fill = fill;
+  for (const [side, tag] of Object.entries(BORDER_TAGS) as Array<[keyof typeof BORDER_TAGS, string]>) {
+    const line = kid(bf, tag);
+    const kind = line?.attrs.type ?? 'NONE';
+    if (kind === 'NONE') continue;
+    const width = Number.parseFloat(line?.attrs.width ?? '');
+    look[side] = [kind.slice(0, 40), Number.isFinite(width) && width >= 0 ? Math.min(width, 20) : 0.12, hexColor(line?.attrs.color) ?? '#000000'];
+  }
+  return look;
 }
 
 // --- how paragraphs and characters look, for the screen ---
@@ -317,106 +326,154 @@ function margins(el: XElem | undefined): number[] | undefined {
 /** Things the plugin keeps as they are and does not count as content worth naming to the AI. */
 const QUIET = new Set(['table', 'picture', 'secPr', 'colPr']);
 
-export function readModel(pkg: Pkg, opts: { file: string; name: string }): Model {
-  const items: Record<string, Item> = {};
-  const pathOf = (part: string, el: XElem) => pkg.paths(part).pathOf.get(el)!;
+/**
+ * Where the item readers put what they read: the items, a new id for each (by kind: p, t, c, b, i), the source of
+ * each element, the kinds of content kept as they are, and the border fills, paragraph formats and character
+ * formats used. readModel reads a whole file into one; readFragment reads the XML of one paragraph.
+ */
+export interface ReadSink {
+  items: Record<string, Item>;
+  next: (kind: string) => string;
+  src: (el: XElem) => Src;
+  kept: Record<string, number>;
+  fills: Set<string>;
+  paraPrs: Set<string>;
+  charPrs: Set<string>;
+}
+
+function readBox(sub: XElem, s: ReadSink, inId: string, kind: string): string {
+  const bid = s.next('b');
+  const box: BoxItem = { type: 'box', in: inId, kind, src: s.src(sub), paras: [] };
+  s.items[bid] = box;
+  for (const p of kidsNamed(sub, 'p')) box.paras.push(readPara(p, s, bid));
+  return bid;
+}
+
+function boxKind(sub: XElem, fallback: string): string {
+  for (let x = sub.parent; x; x = x.parent) {
+    if (x.local === 'caption') return 'caption';
+    if (x.local === 'drawText') return 'textbox';
+    if (['header', 'footer', 'footNote', 'endNote'].includes(x.local)) return x.local;
+  }
+  return fallback;
+}
+
+function readTable(tbl: XElem, s: ReadSink, inId: string): string {
+  const tid = s.next('t');
+  const trs = kidsNamed(tbl, 'tr');
+  const table: TableItem = { type: 'table', in: inId, src: s.src(tbl), rows: num(tbl.attrs.rowCnt, trs.length), cols: num(tbl.attrs.colCnt, 0), cells: [], boxes: [] };
+  s.items[tid] = table;
+  // how it looks, for the screen
+  const look = (it: TableItem | CellItem, bf: string | undefined, width: string | undefined, pad: number[] | undefined) => {
+    if (bf) { it.bf = bf; s.fills.add(bf); }
+    const w = Math.round(num(width));
+    if (w > 0) it.w = w;
+    if (pad) it.pad = pad;
+  };
+  look(table, tbl.attrs.borderFillIDRef, kid(tbl, 'sz')?.attrs.width, margins(kid(tbl, 'inMargin')));
+  for (const c of kids(tbl)) {
+    if (c.local === 'caption') for (const sub of subLists(c)) table.boxes.push(readBox(sub, s, tid, 'caption'));
+    if (c.local !== 'tr') continue;
+    for (const tc of kidsNamed(c, 'tc')) {
+      const cid = s.next('c');
+      const addr = kid(tc, 'cellAddr')?.attrs ?? {};
+      const span = kid(tc, 'cellSpan')?.attrs ?? {};
+      const cell: CellItem = { type: 'cell', in: tid, src: s.src(tc), row: num(addr.rowAddr), col: num(addr.colAddr), rowSpan: Math.max(1, num(span.rowSpan, 1)), colSpan: Math.max(1, num(span.colSpan, 1)), paras: [] };
+      s.items[cid] = cell;
+      table.cells.push(cid);
+      const sub = kid(tc, 'subList');
+      const size = kid(tc, 'cellSz')?.attrs ?? {};
+      look(cell, tc.attrs.borderFillIDRef, size.width, tc.attrs.hasMargin === '1' ? margins(kid(tc, 'cellMargin')) : undefined);
+      const h = Math.round(num(size.height));
+      if (h > 0) cell.h = h;
+      const va = sub?.attrs.vertAlign;
+      if (va === 'CENTER' || va === 'BOTTOM') cell.va = va === 'CENTER' ? 'center' : 'bottom';
+      if (/^VERTICAL/.test(sub?.attrs.textDirection ?? '')) cell.vert = true;
+      for (const p of sub ? kidsNamed(sub, 'p') : []) cell.paras.push(readPara(p, s, cid));
+    }
+  }
+  if (!table.cols) table.cols = Math.max(0, ...table.cells.map((id) => { const c = s.items[id] as CellItem; return c.col + c.colSpan; }));
+  return tid;
+}
+
+function readPic(pic: XElem, s: ReadSink, inId: string): string {
+  const iid = s.next('i');
+  const size = kid(pic, 'curSz') ?? kid(pic, 'sz');
+  const item: PicItem = { type: 'pic', in: inId, src: s.src(pic), bin: descendants(pic, 'img')[0]?.attrs.binaryItemIDRef ?? '', width: num(size?.attrs.width), height: num(size?.attrs.height), boxes: [] };
+  s.items[iid] = item;
+  for (const sub of subLists(pic)) item.boxes.push(readBox(sub, s, iid, 'caption'));
+  return iid;
+}
+
+/** Reads a paragraph and what it holds into the sink, and gives its id. */
+export function readPara(p: XElem, s: ReadSink, inId: string): string {
+  const pid = s.next('p');
+  const para: ParaItem = { type: 'para', in: inId, src: s.src(p), paraPr: p.attrs.paraPrIDRef ?? '0', style: p.attrs.styleIDRef ?? '0', runs: [] };
+  s.items[pid] = para;
+  s.paraPrs.add(para.paraPr);
+  para.runs = paraPieces(p).map(({ node, ...piece }) => {
+    if (piece.o === undefined) { s.charPrs.add(piece.cp); return piece; }
+    const ids = piece.o === 'table' ? [readTable(node, s, pid)] : piece.o === 'picture' ? [readPic(node, s, pid)] : subLists(node).map((sub) => readBox(sub, s, pid, boxKind(sub, piece.o!)));
+    if (!ids.length && !QUIET.has(piece.o)) s.kept[piece.o] = (s.kept[piece.o] ?? 0) + 1;
+    return ids.length ? { ...piece, ids } : piece;
+  });
+  // an empty paragraph keeps the format of its empty run, for a paragraph made like it
+  const run = kidsNamed(p, 'run')[0];
+  if (!para.runs.length && run?.attrs.charPrIDRef) { para.cp = clean(run.attrs.charPrIDRef, 20); s.charPrs.add(para.cp); }
+  return pid;
+}
+
+/** A new sink with ids p0, t0 and so on. */
+export function newSink(src: (el: XElem) => Src): ReadSink {
   const count: Record<string, number> = {};
   const next = (k: string) => { const n = count[k] ?? 0; count[k] = n + 1; return `${k}${n}`; };
-  const kept: Record<string, number> = {};
-  const usedFills = new Set<string>();
-  const usedParaPrs = new Set<string>();
-  const usedCharPrs = new Set<string>();
+  return { items: {}, next, src, kept: {}, fills: new Set(), paraPrs: new Set(), charPrs: new Set() };
+}
 
-  const readBox = (sub: XElem, part: string, inId: string, kind: string): string => {
-    const bid = next('b');
-    const box: BoxItem = { type: 'box', in: inId, kind, src: { part, path: pathOf(part, sub) }, paras: [] };
-    items[bid] = box;
-    for (const p of kidsNamed(sub, 'p')) box.paras.push(readPara(p, part, bid));
-    return bid;
-  };
-  const boxKind = (sub: XElem, fallback: string) => {
-    for (let x = sub.parent; x; x = x.parent) {
-      if (x.local === 'caption') return 'caption';
-      if (x.local === 'drawText') return 'textbox';
-      if (['header', 'footer', 'footNote', 'endNote'].includes(x.local)) return x.local;
-    }
-    return fallback;
-  };
-  const readTable = (tbl: XElem, part: string, inId: string): string => {
-    const tid = next('t');
-    const trs = kidsNamed(tbl, 'tr');
-    const table: TableItem = { type: 'table', in: inId, src: { part, path: pathOf(part, tbl) }, rows: num(tbl.attrs.rowCnt, trs.length), cols: num(tbl.attrs.colCnt, 0), cells: [], boxes: [] };
-    items[tid] = table;
-    // how it looks, for the screen
-    const look = (it: TableItem | CellItem, bf: string | undefined, width: string | undefined, pad: number[] | undefined) => {
-      if (bf) { it.bf = bf; usedFills.add(bf); }
-      const w = Math.round(num(width));
-      if (w > 0) it.w = w;
-      if (pad) it.pad = pad;
-    };
-    look(table, tbl.attrs.borderFillIDRef, kid(tbl, 'sz')?.attrs.width, margins(kid(tbl, 'inMargin')));
-    for (const c of kids(tbl)) {
-      if (c.local === 'caption') for (const sub of subLists(c)) table.boxes.push(readBox(sub, part, tid, 'caption'));
-      if (c.local !== 'tr') continue;
-      for (const tc of kidsNamed(c, 'tc')) {
-        const cid = next('c');
-        const addr = kid(tc, 'cellAddr')?.attrs ?? {};
-        const span = kid(tc, 'cellSpan')?.attrs ?? {};
-        const cell: CellItem = { type: 'cell', in: tid, src: { part, path: pathOf(part, tc) }, row: num(addr.rowAddr), col: num(addr.colAddr), rowSpan: Math.max(1, num(span.rowSpan, 1)), colSpan: Math.max(1, num(span.colSpan, 1)), paras: [] };
-        items[cid] = cell;
-        table.cells.push(cid);
-        const sub = kid(tc, 'subList');
-        const size = kid(tc, 'cellSz')?.attrs ?? {};
-        look(cell, tc.attrs.borderFillIDRef, size.width, tc.attrs.hasMargin === '1' ? margins(kid(tc, 'cellMargin')) : undefined);
-        const h = Math.round(num(size.height));
-        if (h > 0) cell.h = h;
-        const va = sub?.attrs.vertAlign;
-        if (va === 'CENTER' || va === 'BOTTOM') cell.va = va === 'CENTER' ? 'center' : 'bottom';
-        if (/^VERTICAL/.test(sub?.attrs.textDirection ?? '')) cell.vert = true;
-        for (const p of sub ? kidsNamed(sub, 'p') : []) cell.paras.push(readPara(p, part, cid));
-      }
-    }
-    if (!table.cols) table.cols = Math.max(0, ...table.cells.map((id) => { const c = items[id] as CellItem; return c.col + c.colSpan; }));
-    return tid;
-  };
-  const readPic = (pic: XElem, part: string, inId: string): string => {
-    const iid = next('i');
-    const size = kid(pic, 'curSz') ?? kid(pic, 'sz');
-    const item: PicItem = { type: 'pic', in: inId, src: { part, path: pathOf(part, pic) }, bin: descendants(pic, 'img')[0]?.attrs.binaryItemIDRef ?? '', width: num(size?.attrs.width), height: num(size?.attrs.height), boxes: [] };
-    items[iid] = item;
-    for (const sub of subLists(pic)) item.boxes.push(readBox(sub, part, iid, 'caption'));
-    return iid;
-  };
-  const readPara = (p: XElem, part: string, inId: string): string => {
-    const pid = next('p');
-    const para: ParaItem = { type: 'para', in: inId, src: { part, path: pathOf(part, p) }, paraPr: p.attrs.paraPrIDRef ?? '0', style: p.attrs.styleIDRef ?? '0', runs: [] };
-    items[pid] = para;
-    usedParaPrs.add(para.paraPr);
-    para.runs = paraPieces(p).map(({ node, ...piece }) => {
-      if (piece.o === undefined) { usedCharPrs.add(piece.cp); return piece; }
-      const ids = piece.o === 'table' ? [readTable(node, part, pid)] : piece.o === 'picture' ? [readPic(node, part, pid)] : subLists(node).map((sub) => readBox(sub, part, pid, boxKind(sub, piece.o!)));
-      if (!ids.length && !QUIET.has(piece.o)) kept[piece.o] = (kept[piece.o] ?? 0) + 1;
-      return ids.length ? { ...piece, ids } : piece;
-    });
-    // an empty paragraph keeps the format of its empty run, for a paragraph made like it
-    const run = kidsNamed(p, 'run')[0];
-    if (!para.runs.length && run?.attrs.charPrIDRef) { para.cp = clean(run.attrs.charPrIDRef, 20); usedCharPrs.add(para.cp); }
-    return pid;
-  };
+/** The text of an element without the line layout (hp:linesegarray) of its paragraphs. */
+export function withoutLines(text: string, el: XElem): string {
+  return splice(text, el.start, el.end, descendants(el, 'linesegarray').map((l) => ({ start: l.start, end: l.end, text: '' })));
+}
 
-  const docId = next('d');
-  const head = readHeader(pkg.xml(pkg.header).root);
+/** The namespace declarations of an element, by prefix ('' for the default one). */
+export function namespacesOf(el: XElem): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(el.attrs)) if (k === 'xmlns' || k.startsWith('xmlns:')) out[k === 'xmlns' ? '' : k.slice(6)] = v;
+  return out;
+}
+
+/** The definitions of header.xml as written, by kind and id, for the defs record. */
+export function readDefs(text: string, root: XElem): Record<DefKind, Record<string, string>> {
+  const out = Object.fromEntries(DEF_KINDS.map((k) => [k, {}])) as Record<DefKind, Record<string, string>>;
+  for (const kind of DEF_KINDS) for (const el of descendants(root, kind)) if (el.attrs.id !== undefined) out[kind][el.attrs.id] = text.slice(el.start, el.end);
+  return out;
+}
+
+/**
+ * Reads the file into the model. With source (the default), every paragraph of a section keeps its XML without line
+ * layout (x), and a defs record keeps the definitions of header.xml, so the AI can read and replace the source; the
+ * screen opens a document too large for that without them.
+ */
+export function readModel(pkg: Pkg, opts: { file: string; name: string; source?: boolean }): Model {
+  let part = '';
+  const s = newSink((el) => ({ part, path: pkg.paths(part).pathOf.get(el)! }));
+  const items = s.items;
+  const source = opts.source !== false;
+
+  const docId = s.next('d');
+  const headRoot = pkg.xml(pkg.header).root;
+  const head = readHeader(headRoot);
   const bins: Record<string, BinInfo> = {};
   for (const [id, m] of pkg.manifest) if (m.type.startsWith('image/') || m.href.startsWith('BinData/')) bins[id] = { href: m.href, type: m.type };
   const version = pkg.entries.has('version.xml') ? pkg.xml('version.xml').root.attrs : {};
   const doc: DocItem = {
     type: 'doc', file: opts.file, name: opts.name, sections: [], ...head, bins,
-    app: [version.application, version.appVersion].filter(Boolean).join(' '), kept,
+    app: [version.application, version.appVersion].filter(Boolean).join(' '), kept: s.kept,
   };
   items[docId] = doc;
   const laid: Array<[SecItem, XElem[], XElem]> = [];
-  for (const part of pkg.sections) {
-    const sid = next('s');
+  for (part of pkg.sections) {
+    const sid = s.next('s');
     const sec: SecItem = { type: 'sec', src: { part, path: '' }, paras: [] };
     items[sid] = sec;
     doc.sections.push(sid);
@@ -426,18 +483,39 @@ export function readModel(pkg: Pkg, opts: { file: string; name: string }): Model
     const outline = body[0] ? kidsNamed(body[0], 'run').flatMap((r) => kidsNamed(r, 'secPr'))[0]?.attrs.outlineShapeIDRef : undefined;
     if (outline) sec.outline = clean(outline, 20);
     for (const p of body) {
-      const pid = readPara(p, part, sid);
+      const pid = readPara(p, s, sid);
       sec.paras.push(pid);
+      const para = items[pid] as ParaItem;
       // a page break only counts in the body of a section, not in a cell or a note
-      if (p.attrs.pageBreak === '1') (items[pid] as ParaItem).pageBreak = true;
+      if (p.attrs.pageBreak === '1') para.pageBreak = true;
+      if (source) para.x = withoutLines(pkg.text(part), p);
     }
   }
   // only the border fills that tables and cells use, to keep the record small
-  const fills = readBorderFills(pkg.xml(pkg.header).root);
-  doc.borderFills = Object.fromEntries([...usedFills].filter((id) => fills[id]).map((id) => [id, fills[id]]));
-  Object.assign(doc, readLooks(pkg.xml(pkg.header).root, items, usedParaPrs, usedCharPrs));
+  const fills = readBorderFills(headRoot);
+  doc.borderFills = Object.fromEntries([...s.fills].filter((id) => fills[id]).map((id) => [id, fills[id]]));
+  Object.assign(doc, readLooks(headRoot, items, s.paraPrs, s.charPrs));
   for (const [sec, body, root] of laid) readLayout(sec, body, root, items, doc.paraLooks ?? {});
+  if (source) {
+    const ns: Record<string, Record<string, string>> = { [pkg.header]: namespacesOf(headRoot) };
+    for (const p of pkg.sections) ns[p] = namespacesOf(pkg.xml(p).root);
+    const did = s.next('h');
+    items[did] = { type: 'defs', header: pkg.header, ...readDefs(pkg.text(pkg.header), headRoot), faces: readFonts(headRoot), ns };
+    doc.defs = did;
+  }
   return { doc: docId, items };
+}
+
+/**
+ * Reads the XML of one paragraph that an operation gave (src.set, src.patch) into items with ids p0, t0 and so on;
+ * p0 is the paragraph. Every item gets src { part, path below the paragraph, at }. The caller gives the records
+ * their ids.
+ */
+export function readFragment(xml: string, part: string, at: string, inId: string): ReadSink & { root: string } {
+  const root = parseXml(xml).root;
+  const index = indexTree(root);
+  const s = newSink((el) => ({ part, path: index.pathOf.get(el)!, at }));
+  return { ...s, root: readPara(root, s, inId) };
 }
 
 /**

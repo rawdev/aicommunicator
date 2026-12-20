@@ -2,7 +2,7 @@
 //   AIC_CHECK_OUT=<an empty folder> node --import tsx plugins/rawdev-hwpx/check/screen.check.mts
 // It opens the test file through the file picker, picks paragraphs, cells, a table, a picture and selected text,
 // moves the table to the next page with Next page and takes it back with Undo, sends words, lets the AI change the
-// document, and saves a new file, which it checks and reads again.
+// document, lets it add a table row through the XML (src.patch), and saves a new file, which it checks and reads again.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -138,6 +138,24 @@ await check('an AI change is drawn and marked', async () => {
   await b.photo('4-ai-change.png');
 });
 
+await check('the AI reads the XML of the table, adds a row with src.patch, and the screen draws it', async () => {
+  const r = await core.tool('read_concept', { document: core.doc, scope: 'src:tb1' });
+  const said: string = r.text ?? JSON.stringify(r);
+  const xml = said.split('\n').find((l) => l.startsWith('<hp:p ') && l.includes('<hp:tbl '));
+  assert.ok(xml, said.slice(0, 600));
+  assert.match(said, /Source of pa5, the paragraph that holds table tb1/);
+  // a fourth row, copied from the third
+  const at = xml!.lastIndexOf('<hp:tr>');
+  const row = xml!.slice(at, xml!.indexOf('</hp:tr>', at) + 8);
+  const copy = row.replaceAll('rowAddr="2"', 'rowAddr="3"').replace('칸 2-0', '새 칸 3-0').replace('칸 2-1', '새 칸 3-1');
+  await core.apply([{ op: 'src.patch', input: { para: 'pa5', edits: [{ old: 'rowCnt="3"', new: 'rowCnt="4"' }, { old: '<hp:cellSpan colSpan="1" rowSpan="2"/>', new: '<hp:cellSpan colSpan="1" rowSpan="3"/>' }, { old: row, new: row + copy }] } }], { instance: core.instance, done: true });
+  await core.settle();
+  await b.waitFor(async () => (await count('table.tbl td')) === 9, 'the new row');
+  const rows = await b.frame(`[...document.querySelectorAll('table.tbl tr')].map((tr) => [...tr.querySelectorAll('td')].map((td) => td.textContent + (td.rowSpan > 1 ? ' rowspan ' + td.rowSpan : '')))`);
+  assert.deepEqual(rows.filter((x: string[]) => x.length), [['칸 0-0칸 0-1', '칸 0-2'], ['바뀐 칸', '칸 1-1', '칸 1-2칸 2-2 rowspan 3'], ['칸 2-0', '칸 2-1'], ['새 칸 3-0', '새 칸 3-1']]);
+  await b.photo('5-src-row.png');
+});
+
 await check('Save writes a checked HWPX file into the work folder', async () => {
   await b.press('#tools button[data-tool="save"]');
   await b.waitFor(async () => /Saved .*\(edited\)\.hwpx to the work folder/.test(await text('#toast')), 'the saved message', 20000);
@@ -151,7 +169,8 @@ await check('Save writes a checked HWPX file into the work folder', async () => 
   assert.equal(v.ok, true, JSON.stringify(v.problems));
   const m = readModel(openPackage(bytes), { file: 'f', name: 'n' });
   const texts = Object.values(m.items).filter((x) => x.type === 'para').map((x) => (x as Any).runs.map((r: Any) => r.t ?? '').join(''));
-  assert.ok(texts.includes('This is the closing sentence.') && texts.includes('바뀐 칸'));
+  assert.ok(texts.includes('This is the closing sentence.') && texts.includes('바뀐 칸') && texts.includes('새 칸 3-1'));
+  assert.equal((Object.values(m.items).find((x) => x.type === 'table') as Any).rows, 4);
   fs.copyFileSync(saved!, path.join(out, 'saved-from-screen.hwpx'));
   return path.relative(folder, saved!);
 });

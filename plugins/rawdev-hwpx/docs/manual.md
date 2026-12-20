@@ -88,6 +88,8 @@ the first paragraph of a section, which already starts a page.
 | Replace a text everywhere, or in a part | `text.replace` |
 | Start a new page at a paragraph, or take the page break away | `page.break` |
 | Move a paragraph or table to the top of the next page with empty lines (Next page) | `page.push` |
+| Replace a paragraph with new OWPML XML: table rows and columns, merged cells, new tables, pictures, paragraph formats | `src.set` |
+| Change exact pieces of the OWPML XML of a paragraph | `src.patch` |
 
 The screen uses `doc.load` when you open a file, `page.push` for Next page, and `output.add` and `output.remove`
 for the list of saved files.
@@ -109,6 +111,37 @@ How a change is written:
 - **Next page adds plain empty paragraphs.** The empty lines are new paragraphs like the empty line they copy, and,
   like any new paragraph, they have no line layout in the file, so Hangul lays them out when it opens it. Nothing
   else in the file changes.
+
+### Changing the XML of a paragraph
+
+What the operations above do not do, the AI does in the XML of the file (OWPML, the XML inside an HWPX file):
+add or remove table rows and columns, merge or split cells, make a new table, place or size a picture, change the
+alignment or spacing of a paragraph. It reads the XML with `read_concept` and the scope `src:pa5`: the paragraph as
+it is now, with the tables, pictures and notes it holds, and the definitions of formats and borders it uses.
+`src:tb1`, `src:ce4` or `src:im1` gives the paragraph that holds that table, cell or picture. A paragraph inside a
+cell has its own XML too, so a large table can be changed one cell at a time. Then `src.set` gives the whole new
+paragraph, or several in its place, and `src.patch` changes exact pieces of it.
+
+The plugin checks the XML before it takes it, and refuses it with a reason that says what to fix. Nothing changes
+when it refuses. It checks that:
+
+- the XML is well formed, uses the prefixes of the document (`hp:` and the others) and declares none of its own,
+  and has only paragraphs (`hp:p`) at the top;
+- every format, style, border fill and picture the XML names is in the file, or is defined as new (below);
+- a table has as many rows as `rowCnt`, every place of its grid has one cell, the `rowAddr` of a cell is its row,
+  and its rows are equally wide (within 100 HWP units, as in the files Hangul writes; a merged cell is as wide as
+  the cells it covers together);
+- copied tables, pictures and shapes have their own `id` and `instid`: when the XML leaves them out, the plugin
+  gives the next free ones;
+- the first paragraph of a section keeps its page settings (`hp:secPr`) and its column settings.
+
+Line layouts (`hp:linesegarray`) are taken out of a changed paragraph, so Hangul lays it out again. A new format
+goes in `header`, with a name that starts with `new:`, and the XML names it: `charPrIDRef="new:red"`. It is
+written into `header.xml` with the next free id. Paragraph formats (`hh:paraPr`) and border fills
+(`hh:borderFill`) work the same way. Each `src.set` or `src.patch` is one step for Undo.
+
+New pictures, styles, numberings and bullets cannot be added this way; only what the file already has can be used.
+A document too large to send with its XML (see Limits) opens without it, and then only the other operations work.
 
 ### Examples
 
@@ -158,6 +191,13 @@ picture.
 [{ "op": "page.push", "input": { "at": "tb1" } }]
 ```
 
+Let a picture float instead of sitting in the line like a letter. The AI reads `src:im1` first and copies the
+piece it changes.
+
+```json
+[{ "op": "src.patch", "input": { "para": "pa15", "edits": [{ "old": "treatAsChar=\"1\"", "new": "treatAsChar=\"0\"" }] } }]
+```
+
 ## How the AI reads the document
 
 `read_concept` lists the paragraphs section by section, each with its id such as `(pa12)`, and tables cell by
@@ -173,13 +213,14 @@ cell (`ce5 row 2, column 3`). Marks in ⟦ ⟧ are not part of the text:
   at a page end. After a change they say "not sure", and a number with "?" only counts the lines shown.
 
 A long document stops after about 60,000 characters. The AI reads the rest with a scope: a section (`sec2`), a
-table (`tb3`), a cell, a note, a paragraph, or a range of paragraphs such as `pa40..pa90`. There is no picture of
-the pages for the AI (`read_image` is not available).
+table (`tb3`), a cell, a note, a paragraph, or a range of paragraphs such as `pa40..pa90`, and the XML of a paragraph
+with `src:pa12`. There is no picture of the pages for the AI (`read_image` is not available).
 
 ## What stays as it is
 
 The plugin shows and changes the text of paragraphs in the body, in table cells, in headers and footers, in
-footnotes and endnotes, in text boxes and in captions. It does not change, and keeps exactly as they were:
+footnotes and endnotes, in text boxes and in captions. Unless the AI changes the XML of a paragraph with `src.set`
+or `src.patch`, it does not change, and keeps exactly as they were:
 
 - table structure: rows, columns, merged cells, borders, cell sizes;
 - pictures, shapes, text art, equations, charts, embedded objects and video;
@@ -208,6 +249,8 @@ when you save the file in Hangul.
 | Paragraphs added at once | 200 |
 | Places one text.replace changes | 5,000 |
 | Characters one read_concept gives without a scope | 60,000 |
+| Characters of XML in one src.set or src.patch | 1,000,000 |
+| Characters of XML one read_concept gives with src: scopes | 400,000 |
 
 Files over 10MB are kept in the work folder by AIC. ZIP64 files and encrypted files (distribution documents and files with a password) are not read.
 
@@ -219,6 +262,9 @@ Files over 10MB are kept in the work folder by AIC. ZIP64 files and encrypted fi
 - **Next page set a page break instead of empty lines.** The space left on the page was not known: the file has no
   line layout from Hangul (a converted file), or a paragraph before it on its page changed. Save the file, open and
   save it in Hangul, and open it here again to get the line layout back.
+- **The AI says the document was opened without its XML.** With the XML of its paragraphs the document was larger
+  than a screen sends (see Limits), so the screen opened it without, and the AI can change text and formats but not
+  table rows, merged cells or pictures. Split the document in Hangul and open a part.
 - **Save is grey.** The screen is still reading the original file, or it cannot read it (the name line at the top
   says why), or this AIC is too old to take files from a screen.
 - **The new file did not pass the check.** The screen checks every file before it saves it: the ZIP and its first

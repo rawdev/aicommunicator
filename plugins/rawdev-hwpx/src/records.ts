@@ -5,7 +5,7 @@ import type { Change } from '@aic/protocol';
 import type { CharFmt, Holder, Item, ItemType, Model, ParaItem } from './hwpx/model.ts';
 import { Reject } from './values.ts';
 
-export const PREFIX: Record<ItemType, string> = { doc: 'doc', sec: 'sec', para: 'pa', table: 'tb', cell: 'ce', box: 'bx', pic: 'im', output: 'ex' };
+export const PREFIX: Record<ItemType, string> = { doc: 'doc', sec: 'sec', para: 'pa', table: 'tb', cell: 'ce', box: 'bx', pic: 'im', output: 'ex', defs: 'df' };
 export const TYPES = Object.keys(PREFIX) as ItemType[];
 
 /** The model of the state. doc is the first doc record. */

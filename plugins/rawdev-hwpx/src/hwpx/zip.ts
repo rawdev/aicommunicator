@@ -49,8 +49,10 @@ export function crc32(data: Uint8Array): number {
   return (c ^ 0xffffffff) >>> 0;
 }
 
-const decoder = new TextDecoder();
-const encoder = new TextEncoder();
+// Marked pure so that a bundle that does not use them leaves them out: the logic uses the XML reader and writer
+// (read.ts, write.ts) but not the ZIP, and its runner has no TextDecoder
+const decoder = /* @__PURE__ */ new TextDecoder();
+const encoder = /* @__PURE__ */ new TextEncoder();
 
 /** Reads the central directory and finds where each entry lies. Throws ZipError for what it cannot read, such as ZIP64. */
 export function readZip(bytes: Uint8Array): Zip {

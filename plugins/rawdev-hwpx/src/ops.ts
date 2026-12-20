@@ -2,9 +2,10 @@
 // records it must. The screen sends doc.load when the person picks a file, output.add when the person saves and
 // page.push when the person presses Next page; the AI sends the others, and page.push too.
 import type { CallContext, PlanOk, StateSnapshot } from '@aic/plugin-sdk';
-import { BORDER_SIDES, type CharFmt, FMT_KEYS, type Fmt, type Holder, type Item, type Model, type ParaItem, type Piece, piecesText } from './hwpx/model.ts';
+import { BORDER_SIDES, type CharFmt, DEF_KINDS, FMT_KEYS, type Fmt, type Holder, type Item, type Model, type ParaItem, type Piece, piecesText } from './hwpx/model.ts';
 import { bodyParaOf, layOk, pageMarks, pushPlan } from './hwpx/pages.ts';
 import { charPrsOf, modelOf, Tx, TYPES } from './records.ts';
+import { patchSource, setSource } from './source.ts';
 import { findAll, formatRange, replaceRange, setText } from './text.ts';
 import { bad, cut, got, idsInput, isObject, LIMIT, many, onlyKeys, q, Reject, some, textInput } from './values.ts';
 
@@ -277,7 +278,7 @@ function unplaceChanged(tx: Tx) {
   const now = (id: string) => tx.get(id) ?? was[id];
   for (const id of tx.touched()) {
     const it = now(id);
-    if (!it || it.type === 'sec' || it.type === 'doc' || it.type === 'output') continue;
+    if (!it || it.type === 'sec' || it.type === 'doc' || it.type === 'output' || it.type === 'defs') continue;
     if (!tx.get(id)) {
       // removed from a section: the paragraph that now follows the place it had
       const old = it.type === 'para' ? was[it.in] : undefined;
@@ -287,7 +288,7 @@ function unplaceChanged(tx: Tx) {
     let at = id;
     for (let k = 0; k < 64; k += 1) {
       const x = now(at);
-      if (!x || x.type === 'sec' || x.type === 'doc' || x.type === 'output') break;
+      if (!x || x.type === 'sec' || x.type === 'doc' || x.type === 'output' || x.type === 'defs') break;
       if (x.type === 'para' && now(x.in)?.type === 'sec') { unplace(tx, at); break; }
       at = x.in;
     }
@@ -300,7 +301,7 @@ function pushName(tx: Tx, id: string, pid: string): string {
   if (it?.type === 'table') return `table ${id}`;
   for (let at = id, k = 0; k < 64 && at !== pid; k += 1) {
     const x = tx.get(at);
-    if (!x || x.type === 'doc' || x.type === 'sec' || x.type === 'output') break;
+    if (!x || x.type === 'doc' || x.type === 'sec' || x.type === 'output' || x.type === 'defs') break;
     if (x.type === 'table') return `table ${at}`;
     at = x.in;
   }
@@ -364,7 +365,8 @@ const ID = /^[A-Za-z0-9$~._-]{1,40}$/;
 const str = (v: unknown, max = 200): v is string => typeof v === 'string' && v.length <= max;
 const int = (v: unknown, min = 0): v is number => typeof v === 'number' && Number.isInteger(v) && v >= min && v <= 1e9;
 const ids = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string' && ID.test(x));
-const src = (v: unknown) => isObject(v) && str(v.part, 300) && str(v.path, 2000);
+// a file the screen read has no items made from XML (src.at)
+const src = (v: unknown) => isObject(v) && str(v.part, 300) && str(v.path, 2000) && v.at === undefined;
 
 function pieceOk(p: unknown): boolean {
   if (!isObject(p) || !int(p.r, -1) || !int(p.at, -1) || !str(p.cp, 20)) return false;
@@ -403,6 +405,11 @@ const charLookOk = (v: unknown, fonts: number) => isObject(v) && Object.entries(
             : false));
 const levelOk = (v: unknown) => tuple(v, 3) && typeof v[0] === 'string' && CODE.test(v[0]) && str(v[1], 200) && int(v[2]) && v[2] <= 1e6;
 const byId = (v: unknown, ok: (x: unknown) => boolean) => v === undefined || (isObject(v) && Object.keys(v).length <= LIMIT.looks && Object.entries(v).every(([k, x]) => str(k, 20) && ok(x)));
+// the definitions of header.xml as written (DefsItem in hwpx/model.ts)
+const strings = (v: unknown, max: number, len = LIMIT.srcChars) => isObject(v) && Object.keys(v).length <= max && Object.entries(v).every(([k, x]) => str(k, 40) && str(x, len));
+const defsOk = (it: Record<string, unknown>) => str(it.header, 300) && DEF_KINDS.every((k) => strings(it[k], LIMIT.looks))
+  && isObject(it.faces) && Object.entries(it.faces).every(([lang, list]) => str(lang, 40) && isObject(list) && Object.entries(list).every(([id, f]) => str(id, 20) && tuple(f, 2) && str(f[0]) && str(f[1])))
+  && isObject(it.ns) && Object.values(it.ns).every((x) => strings(x, 100, 300)) && Object.keys(it).every((k) => ['type', 'header', 'faces', 'ns', ...DEF_KINDS].includes(k));
 function looksOk(it: Record<string, unknown>): boolean {
   const fonts = it.fonts;
   if (fonts !== undefined && !(Array.isArray(fonts) && fonts.length <= LIMIT.fonts && fonts.every((f) => str(f, 200) && f !== ''))) return false;
@@ -425,9 +432,11 @@ function checkModel(v: unknown): Model {
     const it = items[id];
     if (!ID.test(id) || !isObject(it) || !TYPES.includes(it.type as Item['type']) || it.type === 'output') throw no(`the item ${id.slice(0, 40)} is not valid`);
     const ok = it.type === 'doc' ? str(it.file, 40) && str(it.name, 500) && ids(it.sections) && isObject(it.charPrs) && isObject(it.paraPrs) && isObject(it.styles) && isObject(it.bins) && str(it.app, 300) && isObject(it.kept) && fills(it.borderFills) && looksOk(it)
+      && (it.defs === undefined || (str(it.defs, 40) && ID.test(it.defs))) && it.added === undefined
+      : it.type === 'defs' ? defsOk(it)
       : it.type === 'sec' ? src(it.src) && ids(it.paras) && (it.outline === undefined || str(it.outline, 20)) && (it.body === undefined || int(it.body, 1))
         : it.type === 'para' ? str(it.in, 40) && src(it.src) && str(it.paraPr, 20) && str(it.style, 20) && Array.isArray(it.runs) && it.runs.every(pieceOk) && (it.pageBreak === undefined || typeof it.pageBreak === 'boolean')
-          && (it.lay === undefined || layOk(it.lay)) && (it.cp === undefined || str(it.cp, 20))
+          && (it.lay === undefined || layOk(it.lay)) && (it.cp === undefined || str(it.cp, 20)) && (it.x === undefined || str(it.x, LIMIT.srcChars))
           : it.type === 'table' ? str(it.in, 40) && src(it.src) && int(it.rows, 1) && int(it.cols, 1) && ids(it.cells) && ids(it.boxes) && look(it)
             : it.type === 'cell' ? str(it.in, 40) && src(it.src) && int(it.row) && int(it.col) && int(it.rowSpan, 1) && int(it.colSpan, 1) && ids(it.paras) && cellLook(it)
               : it.type === 'box' ? str(it.in, 40) && str(it.kind, 40) && src(it.src) && ids(it.paras)
@@ -442,7 +451,7 @@ function checkModel(v: unknown): Model {
     const it = items[id] as Record<string, unknown> | undefined;
     if (!it || !type.includes(it.type as string)) throw no(`${id} is missing or of the wrong kind`);
     if (seen.has(id)) throw no(`${id} is used twice`);
-    if (it.type !== 'sec' && it.in !== parent) throw no(`${id} does not point back to ${parent}`);
+    if (it.type !== 'sec' && it.type !== 'defs' && it.in !== parent) throw no(`${id} does not point back to ${parent}`);
     // only a paragraph of a section has a place on a page
     if (it.type === 'para' && it.lay !== undefined && (items[parent] as Record<string, unknown>).type !== 'sec') throw no(`${id} is not in a section but has a place on a page`);
     seen.add(id);
@@ -455,6 +464,7 @@ function checkModel(v: unknown): Model {
     else if (it.type === 'pic') for (const b of list('boxes')) visit(b, ['box'], id);
   };
   for (const s of doc.sections as string[]) visit(s, ['sec'], v.doc);
+  if (doc.defs !== undefined) visit(doc.defs as string, ['defs'], v.doc);
   if (!(doc.sections as string[]).length) throw no('it has no section');
   const loose = keys.find((k) => !seen.has(k));
   if (loose) throw no(`${loose} is not part of the document`);
@@ -479,8 +489,7 @@ const load: Handler = (tx, input, state) => {
   const walk = (id: string) => {
     order.push(id);
     const it = m.items[id];
-    if (it.type === 'doc') it.sections.forEach(walk);
-    else if (it.type === 'sec' || it.type === 'cell' || it.type === 'box') it.paras.forEach(walk);
+    if (it.type === 'doc') { it.sections.forEach(walk); if (it.defs) walk(it.defs); } else if (it.type === 'sec' || it.type === 'cell' || it.type === 'box') it.paras.forEach(walk);
     else if (it.type === 'para') it.runs.forEach((x) => (x.ids ?? []).forEach(walk));
     else if (it.type === 'table') { it.cells.forEach(walk); it.boxes.forEach(walk); } else if (it.type === 'pic') it.boxes.forEach(walk);
   };
@@ -490,7 +499,7 @@ const load: Handler = (tx, input, state) => {
   const n = (id: string) => names.get(id)!;
   for (const id of order) {
     const it = structuredCopy(m.items[id]);
-    if (it.type === 'doc') it.sections = it.sections.map(n);
+    if (it.type === 'doc') { it.sections = it.sections.map(n); if (it.defs) it.defs = n(it.defs); }
     if (it.type === 'sec' || it.type === 'cell' || it.type === 'box') it.paras = it.paras.map(n);
     if (it.type === 'table') { it.cells = it.cells.map(n); it.boxes = it.boxes.map(n); }
     if (it.type === 'pic') it.boxes = it.boxes.map(n);
@@ -515,10 +524,12 @@ export const OPERATIONS: Record<string, Handler> = {
   'page.push': push,
   'output.add': addOutput,
   'output.remove': removeOutput,
+  'src.set': setSource,
+  'src.patch': patchSource,
   'doc.load': load,
 };
 
-const NEEDS_DOC = new Set(['para.set', 'para.insert', 'para.remove', 'cell.set', 'text.format', 'text.replace', 'page.break', 'page.push']);
+const NEEDS_DOC = new Set(['para.set', 'para.insert', 'para.remove', 'cell.set', 'text.format', 'text.replace', 'page.break', 'page.push', 'src.set', 'src.patch']);
 /** Operations that do not move the body (loading a file, the list of saved files), and page.break and page.push, which place what they move. */
 const KEEPS_PLACES = new Set(['doc.load', 'output.add', 'output.remove', 'page.break', 'page.push']);
 
@@ -526,6 +537,7 @@ export function operate(state: StateSnapshot, op: { op: string; as?: string; inp
   const handler = OPERATIONS[op.op];
   if (!handler) throw bad(`Unknown operation ${op.op}. The operations are ${Object.keys(OPERATIONS).filter((k) => k !== 'doc.load').join(', ')}`);
   if (op.op === 'doc.load' && op.as) throw bad('doc.load does not take as');
+  if (op.op.startsWith('src.') && op.as) throw bad(`${op.op} does not take as. Its summary gives the ids of the new paragraphs`);
   const input = op.input ?? {};
   if (!isObject(input)) throw bad(`The input of ${op.op} is an object. Got: ${got(input)}`);
   const tx = new Tx(modelOf(state), ctx, op.op === 'doc.load' ? undefined : op.as);

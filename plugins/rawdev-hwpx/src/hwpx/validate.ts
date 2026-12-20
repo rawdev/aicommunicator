@@ -196,11 +196,12 @@ export function validateHwpx(bytes: Uint8Array, opts: { original?: Uint8Array } 
     let empty = 0;
     for (const p of descendants(root, 'p')) {
       if (!kidsNamed(p, 'run').length) empty += 1;
-      if (!before) continue;
+      // only paragraphs with a line layout are matched: a copy without one (src.set) must not take the place of the original
+      if (!before || !kidsNamed(p, 'linesegarray').length) continue;
       const s = `${part}\u0000${signature(p)}`;
       const n = before.get(s) ?? 0;
       if (n > 0) { before.set(s, n - 1); continue; }
-      if (kidsNamed(p, 'linesegarray').length) kept += 1;
+      kept += 1;
     }
     if (empty) out.push({ level: 'warning', code: 'paragraph_no_run', part, message: `${part} has ${empty} paragraph${empty === 1 ? '' : 's'} without a run` });
     if (kept) out.push({ level: 'warning', code: 'lineseg_kept', part, message: `${part} has ${kept} changed paragraph${kept === 1 ? '' : 's'} that still ${kept === 1 ? 'has its' : 'have their'} old line layout (linesegarray)` });

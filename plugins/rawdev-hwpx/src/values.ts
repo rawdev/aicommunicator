@@ -33,6 +33,12 @@ export const LIMIT = {
   looks: 10_000,
   fonts: 1_000,
   name: 200,
+  /** Characters of the XML of one src.set or src.patch, with the header definitions it adds, and of one paragraph's source. */
+  srcChars: 1_000_000,
+  /** Characters one read_concept of sources (src: scopes) gives. */
+  srcRead: 400_000,
+  /** Header definitions one src.set adds, and edits one src.patch makes. */
+  srcItems: 200,
 };
 
 export const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);

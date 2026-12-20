@@ -5,6 +5,7 @@ import type { PendingChange, Scope } from '@aic/protocol';
 import { type CharFmt, type DocItem, type Fmt, FMT_KEYS, type Item, type Model, objectName, pageStarts, paraNumbers, type ParaItem, type Piece, piecesText } from './hwpx/model.ts';
 import { type PageLine, pageMarks, type PageMarks } from './hwpx/pages.ts';
 import { modelOf } from './records.ts';
+import { readSources, sourceTargets } from './source.ts';
 import { effective } from './text.ts';
 import { LIMIT, many, num, q, Reject } from './values.ts';
 
@@ -234,10 +235,12 @@ export function project(state: StateSnapshot, scope: Scope | null, mine: Pending
       const holder = m.items[(m.items[from] as ParaItem).in] as { paras: string[] };
       r.lines.push(`... and ${many(left, 'more paragraph')} not shown, from ${from}. Read them with read_concept and a scope: a section id, a table id, or a range of paragraphs such as "${from}..${holder.paras[holder.paras.length - 1]}".`);
     }
-    return { text: [...top, legend(r), ...saved, ...r.lines].filter(Boolean).join('\n'), json: { v: 1, doc: docId, items: m.items }, scopeLabel: 'The whole document' };
+    return { text: [...top, legend(r), ...saved, ...r.lines].filter(Boolean).join('\n'), json: { v: 1, doc: docId, items: screenItems(m) }, scopeLabel: 'The whole document' };
   }
   const labels: string[] = [];
+  const sources = sourceTargets(targets);
   for (const t of targets) {
+    if (t.startsWith('src:')) continue;
     const range = rangeOf(m, t);
     if (range) {
       labels.push(`paragraphs ${t}`);
@@ -270,7 +273,30 @@ export function project(state: StateSnapshot, scope: Scope | null, mine: Pending
     r.shown.push(t);
   }
   if (r.full) r.lines.push(`... this scope is larger than one read. Read smaller parts, such as a range of paragraphs "${r.firstHidden ?? ''}..".`);
-  return { text: [top[0], legend(r), ...r.lines].filter(Boolean).join('\n'), json: { v: 1, scope: targets }, scopeLabel: labels.length === 1 ? labels[0][0].toUpperCase() + labels[0].slice(1) : `${labels.length} parts of the document`, records: [...new Set(r.shown)] };
+  const src = sources.length ? readSources(m, sources) : null;
+  if (src) labels.push(...src.labels);
+  return {
+    text: [top[0], legend(r), ...r.lines, ...(src?.lines ?? [])].filter(Boolean).join('\n'),
+    json: { v: 1, scope: targets, ...(src ? { src: src.json } : {}) },
+    scopeLabel: labels.length === 1 ? labels[0][0].toUpperCase() + labels[0].slice(1) : `${labels.length} parts of the document`,
+    records: [...new Set([...r.shown, ...(src?.records ?? [])])],
+  };
+}
+
+/**
+ * The records for the screen and for json: without the source the file gives the paragraphs (x of a paragraph
+ * without src.at) and the definitions of header.xml, which the screen reads from the file itself. The source of a
+ * paragraph made from XML stays: the screen writes it.
+ */
+function screenItems(m: Model): Record<string, Item> {
+  const out: Record<string, Item> = {};
+  for (const [id, it] of Object.entries(m.items)) {
+    if (it.type === 'defs') continue;
+    if (it.type === 'doc' && it.defs !== undefined) { const { defs: _defs, ...rest } = it; out[id] = rest; continue; }
+    if (it.type === 'para' && it.x !== undefined && !it.src?.at) { const { x: _x, ...rest } = it; out[id] = rest; continue; }
+    out[id] = it;
+  }
+  return out;
 }
 
 export { allParas, piecesText };

@@ -378,7 +378,7 @@ test('describe: the examples of the operations go through one after another, and
   assert.ok(d.aiGuide.length < 6000);
   assert.doesNotMatch(JSON.stringify(d), /[가-힣—·]/);
   const w = await start();
-  const order = ['para.set', 'text.format', 'text.replace', 'cell.set', 'para.insert', 'page.break', 'page.push', 'para.remove'];
+  const order = ['para.set', 'text.format', 'text.replace', 'cell.set', 'para.insert', 'page.break', 'page.push', 'src.set', 'src.patch', 'para.remove'];
   assert.deepEqual(d.operations.map((o: Any) => o.op).filter((op: string) => !op.startsWith('output.')).sort(), [...order].sort());
   for (const op of order) for (const step of d.operations.find((o: Any) => o.op === op).example) ok(await send(w, [step]));
   for (const o of d.operations) assert.ok(!o.op.startsWith('core.'));

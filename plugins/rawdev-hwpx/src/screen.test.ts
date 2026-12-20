@@ -255,3 +255,53 @@ test('letter spacing: spacing in percent, the width at half, and no tighter than
   assert.equal(letterSpacing({ sp: -50, ra: 50 }), '-0.2em');
   assert.equal(fontCss(['a "b"', 'c\\d']), '"a \\"b\\"", "c\\\\d", sans-serif');
 });
+
+test('a table the AI changed in the XML: a new row, a merged cell and a new table are drawn from their records', async () => {
+  const { world, ok, runner } = await import('../../../tests/conformance/helpers.ts');
+  const { WorkFiles } = await import('../../../packages/core/src/files/files.ts');
+  const { pluginSnapshot } = await import('../../../packages/core/src/index.ts');
+  const { FIXTURE } = await import('./hwpx/fixture.ts');
+  const { hwpx } = await import('./load.ts');
+  // the core and the logic, as the AI uses them, make the records the screen draws
+  const w = await world('sqlite::memory:', [hwpx]);
+  const f = (await new WorkFiles(w.engine, w.reads).add(w.ai, FIXTURE, 'sample.hwpx')).file;
+  const send = async (op: string, input: Any) => ok(await w.apply(w.ai, await w.latest(), [{ op, input }]));
+  const read = async (scope: Any | null = null): Promise<Any> => runner.call(hwpx, 'project' as 'describe', [pluginSnapshot(await w.tx((t) => w.engine.history.view(t, w.ai.participant)), 'p1'), scope, []] as unknown[] as []);
+  const { readModel } = await import('./hwpx/read.ts');
+  await send('doc.load', { model: readModel(load().pkg, { file: f.id, name: 'sample.hwpx' }) });
+  const xml: string = (await read({ target: 'src:pa5' })).json.src[0].xml;
+  // a fourth row copied from the third, and the two first cells of the third row merged
+  const at = xml.lastIndexOf('<hp:tr>');
+  const row = xml.slice(at, xml.indexOf('</hp:tr>', at) + 8);
+  const copy = row.replaceAll('rowAddr="2"', 'rowAddr="3"').replace('칸 2-0', '새 칸 3-0').replace('칸 2-1', '새 칸 3-1');
+  const [a, b] = [...row.matchAll(/<hp:tc [\s\S]*?<\/hp:tc>/g)].map((m) => m[0]);
+  const merged = a.replace('<hp:cellSpan colSpan="1" rowSpan="1"/>', '<hp:cellSpan colSpan="2" rowSpan="1"/>').replace('<hp:cellSz width="14174"', '<hp:cellSz width="28347"');
+  await send('src.patch', { para: 'pa5', edits: [{ old: 'rowCnt="3"', new: 'rowCnt="4"' }, { old: '<hp:cellSpan colSpan="1" rowSpan="2"/>', new: '<hp:cellSpan colSpan="1" rowSpan="3"/>' }, { old: row, new: row.replace(a + b, merged) + copy }] });
+  // and a copy of the table, without its id, after the first paragraph
+  await send('src.set', { para: 'pa2', xml: [(await read({ target: 'src:pa2' })).json.src[0].xml, xml.replace(' id="103694312"', '')] });
+  const json = (await read()).json;
+  const g = globalThis as Any;
+  const saved = { document: g.document, Node: g.Node };
+  g.Node = FakeNode;
+  g.document = { createElement: (tag: string) => new FakeNode(tag) };
+  try {
+    const { renderDoc } = await screen('render.js');
+    const all = (n: FakeNode, out: FakeNode[] = []): FakeNode[] => { out.push(n); for (const k of n.kids) if (typeof k !== 'string') all(k, out); return out; };
+    const nodes = all(renderDoc(json, () => null));
+    const tables = nodes.filter((n) => n.tag === 'table');
+    assert.equal(tables.length, 2);
+    /** The rows of a table as the text of their cells, with the spans. */
+    const rows = (t: FakeNode) => all(t).filter((n) => n.tag === 'tr').map((tr) => tr.kids.filter((k): k is FakeNode => typeof k !== 'string' && k.tag === 'td').map((td) => `${td.textContent}${td.attrs.colspan ? ` colspan ${td.attrs.colspan}` : ''}${td.attrs.rowspan ? ` rowspan ${td.attrs.rowspan}` : ''}`));
+    // the copy keeps the table as it was, and the changed one has four rows, a merged cell and a longer span
+    assert.deepEqual(rows(tables[0]), [['칸 0-0칸 0-1 colspan 2', '칸 0-2'], ['칸 1-0', '칸 1-1', '칸 1-2칸 2-2 rowspan 2'], ['칸 2-0', '칸 2-1']]);
+    assert.deepEqual(rows(tables[1]), [['칸 0-0칸 0-1 colspan 2', '칸 0-2'], ['칸 1-0', '칸 1-1', '칸 1-2칸 2-2 rowspan 3'], ['칸 2-0 colspan 2'], ['새 칸 3-0', '새 칸 3-1']]);
+    // both keep the widths and lines of the file, and their cells can be picked
+    for (const t of tables) assert.deepEqual(t.styles, { width: 'min(567px, 100%)', 'table-layout': 'fixed' });
+    assert.equal(nodes.filter((n) => n.attrs['data-kind'] === 'cell').length, 7 + 8);
+    assert.ok(nodes.filter((n) => n.tag === 'td').every((n) => n.styles['border-left']));
+  } finally {
+    g.document = saved.document;
+    g.Node = saved.Node;
+    await w.storage.close();
+  }
+});

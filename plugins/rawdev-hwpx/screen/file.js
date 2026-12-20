@@ -46,18 +46,31 @@ export async function openFile(app) {
     const bytes = await bytesOf(picked.file.id);
     if (sniff(bytes) === 'hwp') { app.help(HWP_HELP); return; }
     const pkg = openPackage(bytes);
-    const model = readModel(pkg, { file: picked.file.id, name: picked.file.fileName || 'document.hwpx' });
-    const size = new TextEncoder().encode(JSON.stringify(model)).length;
+    const { model, size, source } = modelOf(pkg, { file: picked.file.id, name: picked.file.fileName || 'document.hwpx' });
     if (size > MODEL_BYTES) { toast(`This document is too large for one screen: what the screen read from it is ${(size / 1e6).toFixed(1)} MB, and a screen takes ${MODEL_BYTES / 1e6} MB. Split it in Hangul and open a part.`, true); return; }
     const res = await call('applyOperation', { base: app.base, steps: [{ op: 'doc.load', input: { model, replace: Boolean(app.model?.doc) } }] });
     if (!res?.ok) { toast(res?.summary ?? res?.error ?? 'Could not load the document', true); return; }
     app.keepOriginal(picked.file.id, pkg, bytes);
     app.help('');
-    toast(app.model?.doc ? `Opened ${picked.file.fileName}. Undo brings back the document before it` : `Opened ${picked.file.fileName}`);
+    const without = source ? '' : '. It is too large to send with its XML, so the AI can change its text and formats but not its XML (table rows, pictures)';
+    toast(app.model?.doc ? `Opened ${picked.file.fileName}${without}. Undo brings back the document before it` : `Opened ${picked.file.fileName}${without}`);
     await app.refresh();
   } catch (e) {
     toast(e instanceof HwpxError ? e.message : `Could not read the file: ${e.message}`, true);
   } finally { busy(''); }
+}
+
+/**
+ * What the screen sends for a file: with the XML of the paragraphs and the definitions of header.xml, so the AI can
+ * read and change the XML; without them when that is larger than a screen takes.
+ */
+export function modelOf(pkg, opts) {
+  const sizeOf = (m) => new TextEncoder().encode(JSON.stringify(m)).length;
+  const model = readModel(pkg, opts);
+  const size = sizeOf(model);
+  if (size <= MODEL_BYTES) return { model, size, source: true };
+  const plain = readModel(pkg, { ...opts, source: false });
+  return { model: plain, size: sizeOf(plain), source: false };
 }
 
 const cleanName = (s) => s.replace(/\.hwpx$/i, '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'document';

@@ -39,10 +39,15 @@ export interface Piece {
   f?: Fmt;
 }
 
-/** Where an item comes from in the original file: the part (file in the ZIP) and the element path in it. */
+/**
+ * Where an item comes from: the part (file in the ZIP) and the element path in it. An item made from XML that an
+ * operation gave (src.set, src.patch) has at, the id of the paragraph whose source (ParaItem x) holds it; path is
+ * then the path below that paragraph, '' for the paragraph itself. part is still the section it is in.
+ */
 export interface Src {
   part: string;
   path: string;
+  at?: string;
 }
 
 export interface StyleInfo { name: string; eng: string; kind: string; paraPr: string; charPr: string }
@@ -101,7 +106,24 @@ export interface DocItem {
   numberings?: Record<string, NumberLevel[]>;
   bullets?: Record<string, string>;
   fonts?: string[];
+  /** The id of the defs record, which holds the definitions of header.xml as written. Works loaded without the source of the file have none. */
+  defs?: string;
+  /** Definitions that operations added to header.xml (src.set with header), by kind and id, as XML. The writer appends them. */
+  added?: Partial<Record<AddedKind, Record<string, string>>>;
 }
+/** The kinds of header definitions src.set can add. */
+export const ADDED_KINDS = ['charPr', 'paraPr', 'borderFill'] as const;
+export type AddedKind = typeof ADDED_KINDS[number];
+/** The kinds of header definitions the defs record keeps. */
+export const DEF_KINDS = ['charPr', 'paraPr', 'borderFill', 'style', 'numbering', 'bullet'] as const;
+export type DefKind = typeof DEF_KINDS[number];
+/**
+ * The definitions of header.xml as they are written in the file, by kind and id, so that the AI can read the ones a
+ * paragraph uses and the logic can check references. Read when the file is opened and never changed. faces is the
+ * fonts of each language (readFonts in read.ts), ns the namespace declarations of the root of header.xml and of
+ * each section, by part, and header the part of header.xml.
+ */
+export type DefsItem = { type: 'defs'; header: string; faces: Record<string, Record<string, [string, string]>>; ns: Record<string, Record<string, string>> } & Record<DefKind, Record<string, string>>;
 /**
  * outline: the numbering of the outline levels of the section (outlineShapeIDRef), when a paragraph uses it. body:
  * the height of the text area of its pages in HWP units (the paper less the top and bottom margins, the header and
@@ -122,9 +144,12 @@ export type Lay = [number, number, number] | [number, number, number, number] | 
  * only when it is set; page.break sets it to false to take a break away. lay: where Hangul laid it out (Lay); only
  * paragraphs of a section have it, and works loaded before have none. cp: the character format of a paragraph with
  * no text and no objects (Hangul writes an empty run with only its charPrIDRef), so that a paragraph made like it
- * takes the same format and so the same line height; left out otherwise.
+ * takes the same format and so the same line height; left out otherwise. x: the source of the paragraph, its OWPML
+ * XML (hp:p) without line layout: as the file has it, for a paragraph of a section, so that the AI can read it; or
+ * as src.set or src.patch gave it, for a paragraph of any list, whose src.at is then its own id. Works loaded without
+ * the source of the file have none.
  */
-export interface ParaItem { type: 'para'; in: string; src: Src | null; paraPr: string; style: string; runs: Piece[]; pageBreak?: boolean; lay?: Lay; cp?: string }
+export interface ParaItem { type: 'para'; in: string; src: Src | null; paraPr: string; style: string; runs: Piece[]; pageBreak?: boolean; lay?: Lay; cp?: string; x?: string }
 /**
  * What the screen needs to draw a table or a cell like Hangul, read when the file is opened and never written: bf is
  * the borderFillIDRef, w and h the size in HWP units, pad the inner margins (left, right, top, bottom) in HWP units,
@@ -142,7 +167,7 @@ export interface BoxItem { type: 'box'; in: string; kind: string; src: Src; para
 export interface PicItem { type: 'pic'; in: string; src: Src; bin: string; width: number; height: number; boxes: string[] }
 export interface OutputItem { type: 'output'; file: string; name: string }
 
-export type Item = DocItem | SecItem | ParaItem | TableItem | CellItem | BoxItem | PicItem | OutputItem;
+export type Item = DocItem | SecItem | ParaItem | TableItem | CellItem | BoxItem | PicItem | OutputItem | DefsItem;
 export type ItemType = Item['type'];
 /** Items that hold paragraphs. */
 export type Holder = SecItem | CellItem | BoxItem;

@@ -5,9 +5,9 @@
 //   from the original (with their own changed paragraphs put in);
 // - a paragraph whose page break is the only change gets only its pageBreak attribute changed, and keeps its line layout;
 // - a changed character format becomes a new charPr in header.xml, copied from the one it starts from.
-import { FMT_KEYS, type Fmt, type Holder, isHolder, type Item, type Model, type ParaItem, type Piece, piecesText } from './model.ts';
+import { ADDED_KINDS, type AddedKind, FMT_KEYS, type Fmt, type Holder, isHolder, type Item, type Model, type ParaItem, type Piece, piecesText, type Src } from './model.ts';
 import { HwpxError, MIMETYPE, paraPieces, type Pkg, tText } from './read.ts';
-import { descendants, escapeText, kid, kids, kidsNamed, splice, startTag, withAttr, type XElem } from './xml.ts';
+import { descendants, escapeText, indexTree, kid, kids, kidsNamed, parseXml, splice, startTag, withAttr, type XElem } from './xml.ts';
 import { writeZip } from './zip.ts';
 
 /**
@@ -55,43 +55,68 @@ export function textXml(text: string, prefix: string): string {
 /** A key for a format change, the same for the same changes. */
 export const fmtKey = (f: Fmt | undefined) => (f ? FMT_KEYS.filter((k) => f[k] !== undefined).map((k) => `${k}=${f[k]}`).join(',') : '');
 
-const encoder = new TextEncoder();
+/**
+ * Where the writer finds the element an item comes from (its src) and the text that element is cut from: the part of
+ * the file, or the source (x) of the paragraph src.at names. The screen has the file (pkgSource); the logic has only
+ * the sources the records keep (src/hwpx/fragment.ts).
+ */
+export interface SourceText {
+  text(src: Src): string;
+  node(src: Src): XElem | undefined;
+}
 
-export function writeHwpx(pkg: Pkg, model: Model, options: WriteOptions = {}): { bytes: Uint8Array; report: WriteReport } {
-  const drop = options.dropLineSegs ?? DROP_LINESEGS;
-  const items = model.items;
-  const doc = model.doc ? items[model.doc] : undefined;
-  if (!doc || doc.type !== 'doc') throw new HwpxError('There is no document to write.', 'no_document');
+/** The sources of items made from XML that an operation gave: the x of the paragraph at, read once. */
+export function atSources(items: Record<string, Item>): (at: string) => { text: string; atPath: Map<string, XElem> } {
+  const cache = new Map<string, { text: string; atPath: Map<string, XElem> }>();
+  return (at) => {
+    let c = cache.get(at);
+    if (!c) {
+      const p = items[at];
+      if (p?.type !== 'para' || typeof p.x !== 'string') throw new HwpxError(`The work has no source for ${at}.`, 'bad_model');
+      c = { text: p.x, atPath: indexTree(parseXml(p.x).root).atPath };
+      cache.set(at, c);
+    }
+    return c;
+  };
+}
+
+/** The sources on the screen: the parts of the original file, and the x of paragraphs made from XML. */
+export function pkgSource(pkg: Pkg, items: Record<string, Item>): SourceText {
+  const at = atSources(items);
+  return {
+    text: (src) => (src.at ? at(src.at).text : pkg.text(src.part)),
+    node: (src) => (src.at ? at(src.at).atPath.get(src.path) : pkg.paths(src.part).atPath.get(src.path)),
+  };
+}
+
+export interface ParaWriterOptions {
+  /** Whether a paragraph written again loses its line layout (DROP_LINESEGS). */
+  drop: boolean;
+  /** The charPrIDRef of text in format cp with the changes f. */
+  charOf: (cp: string, f: Fmt | undefined) => string;
+  /** The id of a paragraph an operation added (one without src). */
+  newParaId: () => string;
+}
+
+/**
+ * Writes paragraphs from their records: a paragraph that did not change is cut from its source, with its own changed
+ * objects put in; one that changed is written from its pieces. holderPatches gives the patches of a list of
+ * paragraphs (section, cell, note) to its source text.
+ */
+export function paraWriter(source: SourceText, items: Record<string, Item>, o: ParaWriterOptions) {
+  const { drop, charOf, newParaId } = o;
   const get = <T extends Item['type']>(id: string, type: T): Extract<Item, { type: T }> => {
     const it = items[id];
     if (!it || it.type !== type) throw new HwpxError(`The work has no ${type} ${id}.`, 'bad_model');
     return it as Extract<Item, { type: T }>;
   };
-  const nodeAt = (part: string, path: string): XElem => {
-    const el = pkg.paths(part).atPath.get(path);
-    if (!el) throw new HwpxError(`The original file has nothing at ${part} ${path}. Was another file picked?`, 'bad_model');
+  const nodeAt = (src: Src): XElem => {
+    const el = source.node(src);
+    if (!el) throw new HwpxError(src.at ? `The source of ${src.at} has nothing at ${src.path || 'its root'}.` : `The original file has nothing at ${src.part} ${src.path}. Was another file picked?`, 'bad_model');
     return el;
   };
+  const sameSource = (a: Src, b: Src) => a.part === b.part && (a.at ?? '') === (b.at ?? '');
   let paragraphs = 0;
-
-  // New character formats, numbered after the largest charPr id, in document order.
-  const headRoot = pkg.xml(pkg.header).root;
-  const charList = descendants(headRoot, 'charProperties')[0];
-  const baseChars = charList ? kidsNamed(charList, 'charPr') : [];
-  let nextChar = Math.max(-1, ...baseChars.map((c) => Number(c.attrs.id)).filter(Number.isFinite)) + 1;
-  const newChars = new Map<string, { id: string; cp: string; f: Fmt }>();
-  const charOf = (cp: string, f: Fmt | undefined): string => {
-    if (!f || !fmtKey(f)) return cp;
-    const key = `${cp}|${fmtKey(f)}`;
-    if (!newChars.has(key)) { newChars.set(key, { id: String(nextChar), cp, f }); nextChar += 1; }
-    return newChars.get(key)!.id;
-  };
-
-  // Paragraph ids for new paragraphs: numbers no paragraph of the file uses.
-  const usedIds = new Set<string>();
-  for (const part of pkg.sections) for (const p of descendants(pkg.xml(part).root, 'p')) usedIds.add(p.attrs.id ?? '');
-  let nextPara = 1000000;
-  const newParaId = () => { while (usedIds.has(String(nextPara))) nextPara += 1; usedIds.add(String(nextPara)); return String(nextPara); };
 
   const ownSame = (rec: ParaItem, node: XElem): boolean => {
     if ((node.attrs.paraPrIDRef ?? '0') !== rec.paraPr || (node.attrs.styleIDRef ?? '0') !== rec.style) return false;
@@ -106,13 +131,13 @@ export function writeHwpx(pkg: Pkg, model: Model, options: WriteOptions = {}): {
   /** The new value of pageBreak when the record changed it, or null. A record without pageBreak leaves it as it is. */
   const breakOf = (rec: ParaItem, node: XElem): string | null => (rec.pageBreak === undefined || (node.attrs.pageBreak === '1') === rec.pageBreak ? null : rec.pageBreak ? '1' : '0');
   /** Only the start tag of a paragraph whose page break changed, so its line layout and everything else stay. */
-  const breakPatch = (rec: ParaItem, node: XElem, part: string): Patch[] => {
+  const breakPatch = (rec: ParaItem, node: XElem, text: string): Patch[] => {
     const b = breakOf(rec, node);
-    return b === null ? [] : [{ start: node.start, end: node.openEnd, text: withAttr(startTag(pkg.text(part), node), 'pageBreak', b) }];
+    return b === null ? [] : [{ start: node.start, end: node.openEnd, text: withAttr(startTag(text, node), 'pageBreak', b) }];
   };
 
   const holderNode = (h: Holder): XElem => {
-    const el = nodeAt(h.src.part, h.src.path);
+    const el = nodeAt(h.src);
     if (h.type !== 'cell') return el;
     const sub = kid(el, 'subList');
     if (!sub) throw new HwpxError(`A table cell at ${h.src.path} has no text list.`, 'bad_model');
@@ -128,10 +153,9 @@ export function writeHwpx(pkg: Pkg, model: Model, options: WriteOptions = {}): {
     throw new HwpxError(`Record ${id} is a ${it.type}, not an object of a paragraph.`, 'bad_model');
   };
 
-  const objectText = (part: string, el: XElem, ids: string[] | undefined): string => splice(pkg.text(part), el.start, el.end, (ids ?? []).flatMap(recordPatches));
+  const objectText = (text: string, el: XElem, ids: string[] | undefined): string => splice(text, el.start, el.end, (ids ?? []).flatMap(recordPatches));
 
-  const runsXml = (rec: ParaItem, part: string, node: XElem | null, prefix: string): string => {
-    const text = node ? pkg.text(part) : '';
+  const runsXml = (rec: ParaItem, text: string, node: XElem | null, prefix: string): string => {
     const origRuns = node ? kidsNamed(node, 'run') : [];
     const pieces = rec.runs.length ? rec.runs : [{ r: origRuns.length ? 0 : -1, at: -1, cp: origRuns[0]?.attrs.charPrIDRef ?? '0', t: '' } as Piece];
     const count = new Map<string, number>();
@@ -156,7 +180,7 @@ export function writeHwpx(pkg: Pkg, model: Model, options: WriteOptions = {}): {
         const el = run ? kids(run)[p.at] : undefined;
         if (p.o !== undefined) {
           if (!el || el.local === 't') throw new HwpxError(`Paragraph ${rec.src?.path ?? 'new'} lost its ${p.o}.`, 'bad_model');
-          inner += objectText(part, el, p.ids);
+          inner += objectText(text, el, p.ids);
         } else if (el && el.local === 't' && count.get(`${p.r}:${p.at}`) === 1 && tText(el) === p.t) {
           inner += text.slice(el.start, el.end);
         } else {
@@ -170,11 +194,11 @@ export function writeHwpx(pkg: Pkg, model: Model, options: WriteOptions = {}): {
     return out;
   };
 
-  /** A paragraph written out in full. */
-  const paraXml = (rec: ParaItem, part: string, prefix: string): string => {
-    const node = rec.src ? nodeAt(rec.src.part, rec.src.path) : null;
-    const text = pkg.text(part);
-    if (node && ownSame(rec, node)) return splice(text, node.start, node.end, [...breakPatch(rec, node, part), ...rec.runs.flatMap((p) => (p.ids ?? []).flatMap(recordPatches))]);
+  /** A paragraph written out in full. prefix is for a paragraph an operation added. */
+  const paraXml = (rec: ParaItem, prefix: string): string => {
+    const node = rec.src ? nodeAt(rec.src) : null;
+    const text = rec.src ? source.text(rec.src) : '';
+    if (node && ownSame(rec, node)) return splice(text, node.start, node.end, [...breakPatch(rec, node, text), ...rec.runs.flatMap((p) => (p.ids ?? []).flatMap(recordPatches))]);
     paragraphs += 1;
     let tag: string;
     if (node) {
@@ -185,7 +209,7 @@ export function writeHwpx(pkg: Pkg, model: Model, options: WriteOptions = {}): {
       const b = breakOf(rec, node);
       if (b !== null) tag = withAttr(tag, 'pageBreak', b);
     } else tag = `<${prefix}:p id="${newParaId()}" paraPrIDRef="${rec.paraPr}" styleIDRef="${rec.style}" pageBreak="${rec.pageBreak ? 1 : 0}" columnBreak="0" merged="0">`;
-    const runs = runsXml(rec, part, node, node?.prefix || prefix);
+    const runs = runsXml(rec, text, node, node?.prefix || prefix);
     let body = '';
     let placed = false;
     for (const c of node?.nodes ?? []) {
@@ -199,45 +223,102 @@ export function writeHwpx(pkg: Pkg, model: Model, options: WriteOptions = {}): {
   };
 
   function holderPatches(h: Holder): Patch[] {
-    const part = h.src.part;
     const node = holderNode(h);
     const orig = kidsNamed(node, 'p');
     const recs = h.paras.map((id) => get(id, 'para'));
-    const same = recs.length === orig.length && recs.every((r, i) => r.src?.part === part && pkg.paths(part).atPath.get(r.src.path) === orig[i]);
+    const same = recs.length === orig.length && recs.every((r, i) => r.src !== null && sameSource(r.src, h.src) && source.node(r.src) === orig[i]);
     if (same) {
+      const text = source.text(h.src);
       return recs.flatMap((r, i) => {
         const p = orig[i];
-        if (ownSame(r, p)) return [...breakPatch(r, p, part), ...r.runs.flatMap((x) => (x.ids ?? []).flatMap(recordPatches))];
-        return [{ start: p.start, end: p.end, text: paraXml(r, part, p.prefix) }];
+        if (ownSame(r, p)) return [...breakPatch(r, p, text), ...r.runs.flatMap((x) => (x.ids ?? []).flatMap(recordPatches))];
+        return [{ start: p.start, end: p.end, text: paraXml(r, p.prefix) }];
       });
     }
     const prefix = orig[0]?.prefix || node.prefix || 'hp';
-    const xml = recs.map((r) => paraXml(r, part, prefix)).join('');
+    const xml = recs.map((r) => paraXml(r, prefix)).join('');
     if (orig.length) return [{ start: orig[0].start, end: orig[orig.length - 1].end, text: xml }];
     if (node.selfClosing) throw new HwpxError(`The text list at ${h.src.path} is empty and cannot take paragraphs.`, 'bad_model');
     return [{ start: node.openEnd, end: node.closeStart, text: xml }];
   }
 
+  return { paraXml, holderPatches, written: () => paragraphs };
+}
+
+/** Where src.set can add definitions in header.xml: the list of each kind. */
+const LISTS: Record<AddedKind, string> = { charPr: 'charProperties', paraPr: 'paraProperties', borderFill: 'borderFills' };
+
+export function writeHwpx(pkg: Pkg, model: Model, options: WriteOptions = {}): { bytes: Uint8Array; report: WriteReport } {
+  const encoder = new TextEncoder();
+  const items = model.items;
+  const doc = model.doc ? items[model.doc] : undefined;
+  if (!doc || doc.type !== 'doc') throw new HwpxError('There is no document to write.', 'no_document');
+  const sec = (id: string) => {
+    const it = items[id];
+    if (it?.type !== 'sec') throw new HwpxError(`The work has no sec ${id}.`, 'bad_model');
+    return it;
+  };
+  const added = doc.added ?? {};
+
+  // New character formats, numbered after the largest charPr id (and those src.set added), in document order.
+  const headRoot = pkg.xml(pkg.header).root;
+  const headText = pkg.text(pkg.header);
+  const charList = descendants(headRoot, 'charProperties')[0];
+  const baseChars = charList ? kidsNamed(charList, 'charPr') : [];
+  let nextChar = Math.max(-1, ...[...baseChars.map((c) => c.attrs.id), ...Object.keys(added.charPr ?? {})].map(Number).filter(Number.isFinite)) + 1;
+  const newChars = new Map<string, { id: string; cp: string; f: Fmt }>();
+  const charOf = (cp: string, f: Fmt | undefined): string => {
+    if (!f || !fmtKey(f)) return cp;
+    const key = `${cp}|${fmtKey(f)}`;
+    if (!newChars.has(key)) { newChars.set(key, { id: String(nextChar), cp, f }); nextChar += 1; }
+    return newChars.get(key)!.id;
+  };
+
+  // Paragraph ids for new paragraphs: numbers no paragraph of the file uses.
+  const usedIds = new Set<string>();
+  for (const part of pkg.sections) for (const p of descendants(pkg.xml(part).root, 'p')) usedIds.add(p.attrs.id ?? '');
+  let nextPara = 1000000;
+  const newParaId = () => { while (usedIds.has(String(nextPara))) nextPara += 1; usedIds.add(String(nextPara)); return String(nextPara); };
+
+  const w = paraWriter(pkgSource(pkg, items), items, { drop: options.dropLineSegs ?? DROP_LINESEGS, charOf, newParaId });
   const changed = new Map<string, Uint8Array>();
   const changedParts: string[] = [];
   let anyText = false;
   for (const sid of doc.sections) {
-    const sec = get(sid, 'sec');
-    const text = pkg.text(sec.src.part);
-    const out = splice(text, 0, text.length, holderPatches(sec));
+    const s = sec(sid);
+    const text = pkg.text(s.src.part);
+    const out = splice(text, 0, text.length, w.holderPatches(s));
     if (out === text) continue;
     anyText = true;
-    changed.set(sec.src.part, encoder.encode(out));
-    changedParts.push(sec.src.part);
+    changed.set(s.src.part, encoder.encode(out));
+    changedParts.push(s.src.part);
   }
 
+  // Definitions src.set added, then the character formats of format changes, at the end of their lists.
+  const adds = new Map<AddedKind, string[]>();
+  for (const kind of ADDED_KINDS) {
+    const list = Object.entries(added[kind] ?? {}).sort((a, b) => Number(a[0]) - Number(b[0])).map(([, xml]) => xml);
+    if (list.length) adds.set(kind, list);
+  }
   if (newChars.size) {
-    if (!charList) throw new HwpxError('header.xml has no character formats (charProperties) to add to.', 'bad_header');
-    const text = pkg.text(pkg.header);
-    const xml = [...newChars.values()].map(({ id, cp, f }) => charPrXml(text, baseChars.find((c) => c.attrs.id === cp) ?? baseChars[0], id, f)).join('');
-    const listTag = withAttr(startTag(text, charList), 'itemCnt', String(baseChars.length + newChars.size));
-    const out = splice(text, 0, text.length, [{ start: charList.start, end: charList.openEnd, text: listTag }, { start: charList.closeStart, end: charList.closeStart, text: xml }]);
-    changed.set(pkg.header, encoder.encode(out));
+    const baseOf = (cp: string): [string, XElem] => {
+      const el = baseChars.find((c) => c.attrs.id === cp);
+      if (el) return [headText, el];
+      const own = added.charPr?.[cp];
+      return own ? [own, parseXml(own).root] : [headText, baseChars[0]];
+    };
+    adds.set('charPr', [...(adds.get('charPr') ?? []), ...[...newChars.values()].map(({ id, cp, f }) => charPrXml(...baseOf(cp), id, f))]);
+  }
+  if (adds.size) {
+    const patches: Patch[] = [];
+    for (const [kind, xmls] of adds) {
+      const list = descendants(headRoot, LISTS[kind])[0];
+      if (!list) throw new HwpxError(`header.xml has no list of ${kind} (${LISTS[kind]}) to add to.`, 'bad_header');
+      const tag = withAttr(startTag(headText, list), 'itemCnt', String(kidsNamed(list, kind).length + xmls.length));
+      if (list.selfClosing) patches.push({ start: list.start, end: list.end, text: `${tag.replace(/\s*\/>$/, '>')}${xmls.join('')}</${list.name}>` });
+      else patches.push({ start: list.start, end: list.openEnd, text: tag }, { start: list.closeStart, end: list.closeStart, text: xmls.join('') });
+    }
+    changed.set(pkg.header, encoder.encode(splice(headText, 0, headText.length, patches)));
     changedParts.push(pkg.header);
   }
 
@@ -250,7 +331,7 @@ export function writeHwpx(pkg: Pkg, model: Model, options: WriteOptions = {}): {
   const mime = pkg.entries.get('mimetype');
   const first = [...pkg.zip.entries].sort((a, b) => a.localStart - b.localStart)[0];
   if (mime && (mime !== first || mime.method !== 0 || mime.dataStart !== mime.localStart + 38)) { changed.set('mimetype', encoder.encode(MIMETYPE)); changedParts.push('mimetype'); }
-  return { bytes: writeZip(pkg.zip, changed), report: { changed: changedParts, paragraphs, charPrs: newChars.size } };
+  return { bytes: writeZip(pkg.zip, changed), report: { changed: changedParts, paragraphs: w.written(), charPrs: newChars.size } };
 }
 
 /** A copy of a charPr with a new id and the changes of f. */
