@@ -195,6 +195,10 @@ function clipLine(m: Scene, c: Clip, star: Star): string {
 const keyText = (joint: string, position: boolean, k: Key) => `${fmt(k[0], 3)}: ${position ? pt(k.slice(1, 4) as number[]) : turnText(joint, k.slice(1, 4) as number[]) || '[0 0 0]'}${k[4] ? ` (${k[4]})` : ''}`;
 function clipLines(m: Scene, c: Clip, star: Star): string[] {
   const tracks = c.tracks.slice(0, MAX_LINES).map((t) => {
+    if (t.channel === 'scale' || t.channel === 'opacity') {
+      const keys = t.keys.map((k) => `${fmt(k[0], 3)}: ${t.channel === 'opacity' ? fmt(k[1]) : pt([k[1], k[2], k[3]])}${k[4] ? ` (${k[4]})` : ''}`);
+      return `  - ${t.target.prop} ${t.channel} | ${some(keys, 40)}`;
+    }
     const position = t.channel === 'position';
     const what = !position ? 'turn' : t.target.prop ? 'position' : 'moved from its rest place by';
     return `  - ${t.target.prop ?? `${t.target.character} ${t.target.joint}`} ${what} | ${some(t.keys.map((k) => keyText(t.target.character ? wordKey(m, t.target.character, t.target.joint!) : '', position, k)), 40)}`;
@@ -209,8 +213,8 @@ function poseLine(m: Scene, id: string, star: Star, max: number): string {
 
 // --- 모양과 결과물 ---
 
-export const usersOf = (m: Scene, id: string) => [...m.body.characters.filter((c) => c.source !== 'mannequin' && c.source.model === id).map((c) => c.id), ...m.body.props.filter((p) => p.model === id).map((p) => p.id)];
-export const linesOf = (m: Scene, id: string) => codeOf(m, id).split('\n').length;
+export const usersOf = (m: Scene, id: string) => [...m.body.characters.filter((c) => c.source !== 'mannequin' && c.source.model === id).map((c) => c.id), ...m.body.props.filter((p) => p.model === id).map((p) => p.id), ...m.body.models.filter((model) => model.lods?.includes(id)).map((model) => model.id)];
+export const linesOf = (m: Scene, id: string) => codeOf(m, id) ? codeOf(m, id).split('\n').length : 0;
 function modelLine(m: Scene, id: string, star: Star): string {
   const x = m.ix.models.get(id)!;
   const used = usersOf(m, id);

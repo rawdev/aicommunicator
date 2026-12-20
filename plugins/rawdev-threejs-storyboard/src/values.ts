@@ -12,7 +12,7 @@ export { fmt, group, many, Reject, sec };
 // 읽기와 그림이 2초 안에 든다(logic.test.ts 의 무거운 장면).
 
 export const LIMIT = {
-  character: 50, pose: 200, clip: 100, track: 2000, prop: 500, model: 50, shot: 200, output: 100,
+  character: 50, pose: 200, clip: 100, track: 2000, prop: 500, model: 100, shot: 200, output: 100,
   /** 트랙 하나의 키. */
   keys: 2000,
   /** 모든 트랙의 키. */
@@ -28,6 +28,7 @@ export const LIMIT = {
   action: 1000,
   time: 3600,
   far: 10000,
+  cameraFar: 100000000,
 } as const;
 
 export const FILE_ID = /^file-[1-9][0-9]*$/;
@@ -123,17 +124,18 @@ export const CAMERA_KEY_FIELDS = ['t', ...CAMERA_FIELDS, 'ease'] as const;
 export function cameraInput(v: Record<string, unknown>, what: string, base: Camera): Camera {
   if (v.from !== undefined && (v.yaw !== undefined || v.pitch !== undefined || v.distance !== undefined)) throw bad(`${what}: give the place of the camera as from ([x, y, z]) or as yaw, pitch and distance, not both`);
   if (v.fov !== undefined && v.lens !== undefined) throw bad(`${what}: give fov (degrees, vertical) or lens (mm), not both`);
-  const target = v.target === undefined ? base.target : pointInput(v.target, `target of ${what}`);
+  const cameraPoint = (point: unknown, label: string) => TD.rnd3(three(point, label, 'a point [x, y, z] in meters').map((n) => numInput(n, label, -LIMIT.cameraFar, LIMIT.cameraFar)), 4);
+  const target = v.target === undefined ? base.target : cameraPoint(v.target, `target of ${what}`);
   let { yaw, pitch, distance } = base;
   if (v.from !== undefined) {
-    const eye = pointInput(v.from, `from of ${what}`);
+    const eye = cameraPoint(v.from, `from of ${what}`);
     const o = TD.orbitOf(eye, target);
     if (o.distance < 0.01) throw bad(`${what}: from and target are the same point`);
     ({ yaw, pitch, distance } = o);
   }
   if (v.yaw !== undefined) yaw = numInput(v.yaw, `yaw of ${what}`, -3600, 3600);
   if (v.pitch !== undefined) pitch = numInput(v.pitch, `pitch of ${what}`, -90, 90);
-  if (v.distance !== undefined) distance = numInput(v.distance, `distance of ${what} (meters)`, 0.01, LIMIT.far);
+  if (v.distance !== undefined) distance = numInput(v.distance, `distance of ${what} (meters)`, 0.01, LIMIT.cameraFar);
   const fov = v.lens !== undefined ? TD.fovOfLens(numInput(v.lens, `lens of ${what} (mm)`, 5, 1200)) : v.fov !== undefined ? numInput(v.fov, `fov of ${what} (degrees, vertical)`, 1, 150) : base.fov;
   const roll = v.roll === undefined ? base.roll : numInput(v.roll, `roll of ${what}`, -180, 180);
   return { target, yaw: TD.rnd(TD.wrap(yaw), 2), pitch: TD.rnd(pitch, 2), distance: TD.rnd(distance, 4), fov: TD.rnd(fov, 2), roll: TD.rnd(roll, 2), projection: base.projection };

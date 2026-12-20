@@ -10,9 +10,10 @@ import { fitFrame } from './look.js';
 import { canDraw, Stage } from './stage.js';
 import { isTextOnly } from './thumb.js';
 import { advance, lengthOf, whenOf } from './time.js';
+import { decodeLinkedGlb, fromGlbBase64, linkedFiles } from './linked-glb.js';
 
 /** 페이지의 스토리보드 하나(root)를 켠다. 켜지 못하면 멈춘 그림과 목록이 그대로 남는다. */
-function start(root, win) {
+async function start(root, win) {
   const data = htmlViewData(root);
   const page = root.querySelector('.page');
   const see = root.querySelector('.see');
@@ -25,6 +26,15 @@ function start(root, win) {
   const got = new Map(models.map((m) => [m.id, meshOf(m)]));
   const ix = TD.index(data.body, Object.fromEntries(models.map((m) => [m.id, got.get(m.id) ?? boxesOf(m)])));
   ix.rough = new Set(models.filter((m) => !got.get(m.id)).map((m) => m.id));
+  ix.linkedGlb = new Map();
+  for (const file of linkedFiles(ix.props.values())) {
+    try {
+      const bytes = fromGlbBase64(data.glb?.[file] ?? '');
+      ix.linkedGlb.set(file, { scene: await decodeLinkedGlb(bytes.buffer) });
+    } catch {
+      root.querySelector('.cuts').prepend(el('p', { class: 'note' }, `The embedded GLB ${file} could not be read. Showing the original prop.`));
+    }
+  }
 
   let watch = { shot: shots[0].id };
   let now = 0;
@@ -130,4 +140,6 @@ function start(root, win) {
   }).observe(see);
 }
 
-htmlViewParts(document, window, 'rawdev.threejs-storyboard', start);
+htmlViewParts(document, window, 'rawdev.threejs-storyboard', (root, win) => {
+  void start(root, win).catch((error) => win.console.error(error));
+});

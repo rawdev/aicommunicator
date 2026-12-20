@@ -117,6 +117,7 @@ svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColo
 #time .clock { width: 92px; flex: none; font-size: 13px; line-height: 1.45; font-variant-numeric: tabular-nums; white-space: nowrap; }
 #time .clock span { color: var(--muted); }
 #time .ic { flex: none; }
+#time #play-all { width: auto; padding: 0 8px; font-size: 12px; white-space: nowrap; }
 #time .small { width: 26px; height: 26px; }
 #time .small svg { width: 15px; height: 15px; }
 #time .names { flex: none; width: 118px; display: flex; flex-direction: column; gap: 8px; font-size: 12px; text-align: right; color: var(--muted); }

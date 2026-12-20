@@ -11,26 +11,28 @@ export type Preset = 'front' | 'back' | 'right' | 'left' | 'top' | 'iso';
 export type JointDef = [key: string, parent: string | null, at: Vec3];
 export interface Proportions { height: number; shoulders: number; armLength: number; legLength: number; build: number }
 export interface Words { bend: number; side: number; twist: number }
-export interface MeshPart { v: string; i: string; w?: string }
+export interface MeshPart { v: string; i: string; w?: string; n?: string }
+export interface Surface { metallic: number; roughness: number; emissive: Vec3; clearcoat: number; clearcoatRoughness: number }
 
 export interface Character { id: string; name: string; source: 'mannequin' | { model: string }; position: Vec3; rotation: Vec3; proportions: Proportions | null; scale: number; color: string; hidden: boolean }
-export interface ShapePart { name: string; color: string; joints: string[]; triangles: number; box: Box }
+export interface ShapePart { name: string; color: string; joints: string[]; triangles: number; box: Box; surface?: Surface }
 /** file 은 점을 담은 모양 파일의 id 다. 0.1.4 까지 만든 모양(점이 record 에 있음)에는 없다. */
-export interface Model { id: string; name: string; joints: JointDef[]; parts: ShapePart[]; digest: string; file?: string }
+export interface Model { id: string; name: string; joints: JointDef[]; parts: ShapePart[]; digest: string; file?: string; lods?: Array<string | null> }
 export interface Pose { id: string; name: string; character: string; joints: Record<string, Vec3>; root: Vec3 }
 export type Key = [t: number, x: number, y: number, z: number, ease?: Ease];
 export type Target = { character: string; joint: string } | { prop: string };
-export interface Track { id: string; target: { character?: string; joint?: string; prop?: string }; channel: 'rotation' | 'position'; keys: Key[] }
+export interface Track { id: string; target: { character?: string; joint?: string; prop?: string }; channel: 'rotation' | 'position' | 'scale' | 'opacity'; keys: Key[] }
 export interface Clip { id: string; name: string; length: number; fps: number; tracks: Track[] }
 export type PropShape = 'box' | 'sphere' | 'cylinder' | 'cone' | 'plane' | 'model' | 'group';
 export interface Attach { character: string; joint: string }
-export interface Prop { id: string; name: string; parent: string | null; attach: Attach | null; shape: PropShape; size?: number[]; radius?: number; height?: number; model?: string; position: Vec3; rotation: Vec3; scale: Vec3; color: string; hidden: boolean }
+export interface GlbLink { file: string; offset?: Vec3; scale?: number }
+export interface Prop { id: string; name: string; parent: string | null; attach: Attach | null; shape: PropShape; size?: number[]; radius?: number; height?: number; model?: string; position: Vec3; rotation: Vec3; scale: Vec3; color: string; hidden: boolean; glb?: GlbLink[] }
 export interface Play { clip?: string; from?: number; pose?: string }
 export interface CameraKey { t: number; target: Vec3; yaw: number; pitch: number; distance: number; fov: number; roll: number; ease: Ease }
-export interface Shot { id: string; name: string; action: string; length: number; play: Play[]; camera: CameraKey[]; hide: string[] }
+export interface Shot { id: string; name: string; action: string; length: number; play: Play[]; camera: CameraKey[]; hide: string[]; transition?: number; zoom?: 'linear' | 'log' }
 export interface SceneCamera { target: Vec3; yaw: number; pitch: number; distance: number; fov: number; projection: 'perspective' | 'orthographic' }
 export interface Camera extends SceneCamera { roll: number }
-export interface Light { yaw: number; pitch: number; ambient: number }
+export interface Light { yaw: number; pitch: number; ambient: number; bloom?: number }
 /** 어느 순간: 컷의 처음부터 t 초, 클립의 t 초, 자세 하나. null 은 쉬는 자세다. */
 export type When = { shot: string; t: number } | { clip: string; t: number } | { pose: string } | null;
 export interface SceneBody {
@@ -39,10 +41,10 @@ export interface SceneBody {
 }
 
 export interface TreeJoint { key: string; parent: number; at: Vec3; offset: Vec3 }
-export interface BodyPart { name: string | null; color: string | null; joints: number[]; pos: number[]; idx: number[]; a: number[] | null; b: number[] | null; w: number[] | null }
+export interface BodyPart { name: string | null; color: string | null; joints: number[]; pos: number[]; idx: number[]; a: number[] | null; b: number[] | null; w: number[] | null; normals?: number[]; surface?: Surface }
 export interface PoseState { characters: Map<string, { joints: Map<string, Quat>; root: Vec3 }>; props: Map<string, { position: Vec3 | null; q: Quat | null }> }
 export interface CharacterFrames { base: Mat; W: Mat[]; S: Mat[] }
-export interface World { when: When; pose: PoseState; characters: Map<string, CharacterFrames>; props: Map<string, Mat>; hidden: Set<string>; camera: Camera }
+export interface World { when: When; pose: PoseState; characters: Map<string, CharacterFrames>; props: Map<string, Mat>; opacity?: Map<string, number>; hidden: Set<string>; camera: Camera }
 export interface Index {
   meshes: Record<string, MeshPart[]>;
   characters: Map<string, Character>; poses: Map<string, Pose>; clips: Map<string, Clip>; props: Map<string, Prop>; models: Map<string, Model>; shots: Map<string, Shot>;
@@ -106,9 +108,9 @@ export interface Drawing {
   shapeBox(p: { shape: PropShape; size?: number[]; radius?: number; height?: number }, model?: Model | null): Box | null;
   unionBox(list: Box[]): Box | null;
   pointsBox(pos: number[]): Box;
-  packPart(pos: number[], idx: number[], weights: Array<[number, number, number]> | null): MeshPart;
+  packPart(pos: number[], idx: number[], weights: Array<[number, number, number]> | null, normals?: number[]): MeshPart;
   measurePart(m: unknown, joints: number): { triangles: number; box: number[] } | null;
-  unpackPart(m: unknown): { pos: number[]; idx: number[]; a: number[] | null; b: number[] | null; w: number[] | null } | null;
+  unpackPart(m: unknown): { pos: number[]; idx: number[]; a: number[] | null; b: number[] | null; w: number[] | null; normals?: number[] } | null;
   meshDigest(mesh: MeshPart[]): string;
   readonly MESH_FORMAT: string;
   meshFile(mesh: MeshPart[], parts: Array<{ name: string }>, digest: string): string;
@@ -140,7 +142,7 @@ export interface Drawing {
   shotCamera(ix: Index, shotId: string, t: number): { eye: Vec3; target: Vec3; q: Quat; fov: number; roll: number };
   lensOf(c: Camera, w: number, h: number): Lens;
   project(lens: Lens, p: readonly number[]): Vec3 | null;
-  shows(ix: Index, world: World, lens: Lens, id: string): boolean;
+  shows(ix: Index, world: World, lens: Lens, id: string, localBoxes?: Box[]): boolean;
   inFrame(ix: Index, world: World, camera: Camera, id: string): InFrame | null;
   presetCamera(ix: Index, world: World, name: Preset): Camera;
   reach(ix: Index, pose: PoseState, characterId: string, endKey: string, target: readonly number[], pole?: readonly number[] | null): Reach | null;

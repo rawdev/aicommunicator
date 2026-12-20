@@ -3,9 +3,9 @@
 // 모양의 코드는 model.add 와 model.set 에서만 돈다(shape.js). 그 점은 plan 의 답과 함께 모양 파일로 만든다(model.store 는 옛 모양의 점을 파일로 옮긴다).
 import { TD, type Attach, type MeshPart, type Proportions, type ShapePart, type Target, type Vec3, type When, type World } from './draw.js';
 import { clipTime, cameraKeysInput, cutCamera, detach, dropFromShots, dropJoints, Edit, hideInput, idsInput, jointInput, jointsInput, jointsOf, keepTurned, keyNotes, need, placeOf, playInput, putKey, report, rootInput, rootOf, sceneOf, setOnly, shotReport, tracksOf, usedJoints, whenInput, type Handler, type KeyNotes, type Out, type Work } from './edit.ts';
-import { buildScene, codeOf, FORMATS, isInline, meshSize, nameOf, SHAPE_FIELDS, SHAPES, wordKey, type AnyModelContent, type CharacterContent, type ClipContent, type ModelContent, type OutputContent, type OutputFormat, type OutputOf, type PoseContent, type PropContent, type Scene, type ShotContent, type TrackContent, type Type } from './model.ts';
+import { buildScene, codeOf, FORMATS, glbLinks, isInline, meshSize, nameOf, SHAPE_FIELDS, SHAPES, validSurface, wordKey, type AnyModelContent, type CharacterContent, type ClipContent, type ModelContent, type OutputContent, type OutputFormat, type OutputOf, type PoseContent, type PropContent, type Scene, type ShotContent, type TrackContent, type Type } from './model.ts';
 import { boxText, label, usersOf } from './read.ts';
-import { buildShape, SHAPE_LIMITS, ShapeError, type Shape } from './shape.js';
+import { buildShape, partName, SHAPE_LIMITS, ShapeError, type Shape } from './shape.js';
 import { actionInput, anglesInput, boolInput, cameraInput, colorInput, easeInput, eyeText, FILE_ID, fmt, got, isObject, LIMIT, many, nameInput, numInput, onlyKeys, pointInput, pt, q, Reject, scaleInput, sec, sizeInput, some, timeInput, turnText, whenText } from './values.ts';
 import type { CallContext, PlanFile, StateSnapshot } from '@aic/plugin-sdk';
 
@@ -143,7 +143,15 @@ function shapeText(x: Shape): string {
 
 // --- 컷 ---
 
-const SHOT = ['name', 'action', 'length', 'play', 'camera', 'hide'];
+const SHOT = ['name', 'action', 'length', 'play', 'camera', 'hide', 'transition', 'zoom'];
+function shotMotion(c: ShotContent, input: Record<string, unknown>) {
+  if (input.transition !== undefined) c.transition = numInput(input.transition, 'transition (seconds)', 0, c.length);
+  else if (c.transition !== undefined) c.transition = Math.min(c.length, c.transition);
+  if (input.zoom !== undefined) {
+    if (input.zoom !== 'linear' && input.zoom !== 'log') throw bad('zoom is linear or log');
+    c.zoom = input.zoom;
+  }
+}
 /** play 의 클립 가운데 가장 늦게 끝나는 것의 길이. 클립이 없으면 2초. */
 const lengthOf = (w: Work, play: ShotContent['play']) => { const l = play.flatMap((p) => (p.clip !== undefined ? [w.e.get<ClipContent>(p.clip).length - (p.from ?? 0)] : [])); return l.length ? TD.rnd(Math.max(0.1, ...l), 4) : 2; };
 const lengthInput = (v: unknown, what: string) => { const t = timeInput(v, what); if (t < 0.01) throw bad(`${what} is at least 0.01 seconds. Got: ${t}`); return t; };
@@ -358,9 +366,20 @@ export const OPERATIONS: Record<string, Handler> = {
       for (const [k, v] of Object.entries(i.props)) {
         const { id: prop } = need(w.s, k, 'prop', 'props');
         if (!isObject(v)) throw bad(`props.${k} is { position?, rotation? }. Got: ${got(v)}`);
-        onlyKeys(v, ['position', 'rotation'], `props.${k}`);
+        onlyKeys(v, ['position', 'rotation', 'scale', 'opacity'], `props.${k}`);
         if (v.position !== undefined) { const p = pointInput(v.position, `position of ${k}`); putKey(w, clip, { prop }, 'position', t, p, ease, notes); said.push(`${k} position ${pt(p)}`); }
         if (v.rotation !== undefined) { const a = anglesInput(v.rotation, `rotation of ${k}`); putKey(w, clip, { prop }, 'rotation', t, a, ease, notes, v.rotation); said.push(`${k} rotation [${a.map((x) => fmt(x)).join(' ')}]`); }
+        if (v.scale !== undefined) {
+          const scale = scaleInput(v.scale, `scale of ${k}`);
+          if (scale.some((axis) => axis <= 0)) throw bad('An animated scale needs positive axes');
+          putKey(w, clip, { prop }, 'scale', t, scale, ease, notes);
+          said.push(`${k} scale ${pt(scale)}`);
+        }
+        if (v.opacity !== undefined) {
+          const opacity = numInput(v.opacity, `opacity of ${k}`, 0, 1);
+          putKey(w, clip, { prop }, 'opacity', t, [opacity, 0, 0], ease, notes);
+          said.push(`${k} opacity ${opacity}`);
+        }
       }
     }
     if (!said.length) throw bad('key.set needs something to key: character with joints or root, or props');
@@ -383,6 +402,60 @@ export const OPERATIONS: Record<string, Handler> = {
     return `Removed ${many(hits.length, 'key')} at ${sec(t)} from ${label(w.m, clip)}: ${some(hits.map((h) => h.name), 12)}${empty.length ? `. ${some(empty.map((h) => h.name), 12)} no longer move in this clip` : ''}`;
   },
 
+  'scene.import': (w) => {
+    onlyKeys(w.input, ['objects'], 'scene.import');
+    const { objects } = w.input;
+    if (!Array.isArray(objects) || !objects.length) throw bad('The GLB must have at least one object with a mesh');
+    if (w.m.body.models.length + objects.length > LIMIT.model) throw bad(`A storyboard can have up to ${LIMIT.model} models. Import fewer objects`);
+    if (w.m.body.props.length + objects.length > LIMIT.prop) throw bad(`A storyboard can have up to ${LIMIT.prop} props. Import fewer objects`);
+    let totalSize = 0;
+    let count = w.m.body.models.length;
+    const addModel = (name: string, input: unknown, lods?: Array<string | null>) => {
+      if (++count > LIMIT.model) throw bad(`A storyboard can have up to ${LIMIT.model} models including detail levels`);
+      const where = `GLB object ${q(name)}`;
+      if (!Array.isArray(input) || !input.length || input.length > SHAPE_LIMITS.parts) throw bad(`${where} needs 1 to ${SHAPE_LIMITS.parts} mesh parts`);
+      const mesh: MeshPart[] = [];
+      const parts: ShapePart[] = [];
+      let size = 0;
+      let triangles = 0;
+      for (const part of input) {
+        if (!isObject(part)) throw bad(`${where} has an invalid mesh part`);
+        onlyKeys(part, ['name', 'color', 'v', 'i', 'n', 'surface'], 'GLB mesh part');
+        if (typeof part.name !== 'string' || !partName(part.name) || parts.some((p) => p.name === part.name)
+          || typeof part.v !== 'string' || typeof part.i !== 'string' || (part.n !== undefined && typeof part.n !== 'string')) throw bad(`${where} has an invalid mesh part`);
+        if (part.surface !== undefined && !validSurface(part.surface)) throw bad(`${where} has an invalid material`);
+        const packed = { v: part.v, i: part.i, ...(part.n === undefined ? {} : { n: part.n }) };
+        size += meshSize([packed]);
+        if (size > SHAPE_LIMITS.bytes || totalSize + size > LIMIT.meshes) throw bad(`${where} exceeds the storyboard mesh storage limit`);
+        const measured = TD.measurePart(packed, 0);
+        if (!measured || !measured.triangles || measured.box.some((x) => Math.abs(x) > SHAPE_LIMITS.size)) throw bad(`${where} has invalid mesh geometry`);
+        triangles += measured.triangles;
+        if (triangles > 100000) throw bad(`${where} has more than 100,000 triangles`);
+        mesh.push(packed);
+        parts.push({ name: part.name, color: colorInput(part.color, 'Base color'), joints: [], ...measured, ...(part.surface ? { surface: part.surface } : {}) });
+      }
+      totalSize += size;
+      const model = w.fresh();
+      w.e.add(model, 'model', { ...stored(w, { name, code: '', joints: [], parts }, mesh, TD.meshDigest(mesh), `shape ${name}`), ...(lods ? { lods } : {}) });
+      return { model, color: parts[0].color };
+    };
+    for (const [index, obj] of objects.entries()) {
+      if (!isObject(obj)) throw bad(`Object ${index + 1} has no mesh`);
+      onlyKeys(obj, ['name', 'position', 'rotation', 'scale', 'parts', 'lods'], 'GLB object');
+      const name = nameInput(obj.name, 'Object name', w.ctx);
+      const where = `GLB object ${q(name)}`;
+      const variants = obj.lods;
+      if (variants !== undefined && (!Array.isArray(variants) || variants.length !== 2 || !variants.some(Boolean))) throw bad(`${where} has invalid GLB detail levels`);
+      const lods = variants?.map((level, i) => level === null ? null : addModel(`${name.slice(0, 74)} LOD${i + 1}`, level).model);
+      const { model, color } = addModel(name, obj.parts, lods);
+      const prop: PropContent = {
+        name, shape: 'model', model, parent: null, attach: null, hidden: false, color,
+        position: pointInput(obj.position, `${where} position`), rotation: anglesInput(obj.rotation, `${where} rotation`), scale: scaleInput(obj.scale, `${where} scale`),
+      };
+      w.e.add(index === 0 ? w.fresh(0) : w.fresh(), 'prop', prop);
+    }
+    return `Imported ${many(objects.length, 'prop')} from Preview GLB`;
+  },
   'model.add': (w) => {
     onlyKeys(w.input, ['name', 'code'], 'model.add');
     const name = w.input.name === undefined ? freeName('Shape', w.m.body.models.map((x) => x.name)) : nameInput(w.input.name, 'name', w.ctx);
@@ -485,6 +558,23 @@ export const OPERATIONS: Record<string, Handler> = {
     w.e.set(id, c);
     return `Changed ${id} ${q(c.name)}: ${Object.keys(i).filter((k) => k !== 'id').join(', ')}${placeText(w.e.after(), id)}`;
   },
+  'prop.glb': (w) => {
+    const { id, files } = w.input;
+    onlyKeys(w.input, ['id', 'files'], 'prop.glb');
+    const record = need(w.s, id, 'prop', 'prop').id;
+    const { glb: _previous, ...prop } = w.e.get<PropContent>(record);
+    if (files === null) {
+      w.e.set(record, prop);
+      return `Unlinked the GLB files from ${record}`;
+    }
+    if (prop.shape === 'group' || !glbLinks(files)) throw bad('Select a drawable prop and give unique GLB file links with optional local offset and scale, or null to unlink');
+    for (const { file } of files) {
+      const facts = w.s.files?.[file];
+      if (!facts || !/\.glb$/i.test(facts.fileName) || facts.kind !== 'other') throw bad(`${file} must be a GLB file in this work`);
+    }
+    w.e.set(record, { ...prop, glb: files });
+    return `Linked ${many(files.length, 'GLB file')} to ${record}`;
+  },
   'prop.remove': (w) => {
     const ids = new Set(idsInput(w, 'prop'));
     const asked = ids.size;
@@ -507,6 +597,7 @@ export const OPERATIONS: Record<string, Handler> = {
       action: i.action === undefined ? '' : actionInput(i.action, w.ctx), length, play,
       camera: i.camera === undefined ? [] : cameraKeysInput(w, i.camera, [], length), hide: i.hide === undefined ? [] : hideInput(w, i.hide),
     };
+    shotMotion(c, i);
     const id = w.fresh(0);
     w.e.add(id, 'shot', c);
     setOnly(w, 'scene', { ...sceneOf(w), shots: placeAfter(w, w.m.order, [id], i.after) });
@@ -529,6 +620,7 @@ export const OPERATIONS: Record<string, Handler> = {
     if (i.camera !== undefined) c.camera = cameraKeysInput(w, i.camera, cutCamera(c.camera, c.length), c.length);
     const cut = cutCamera(c.camera, c.length) !== c.camera;
     c.camera = cutCamera(c.camera, c.length);
+    shotMotion(c, i);
     w.e.set(id, c);
     const look = i.play !== undefined || i.hide !== undefined || i.camera !== undefined;
     const keys = i.camera === undefined ? '' : ` Camera: ${c.camera.length ? c.camera.map((k) => `t ${fmt(k.t, 3)} ${eyeText(k)}`).slice(0, 6).join('; ') : 'the scene camera'}.`;
@@ -566,12 +658,13 @@ export const OPERATIONS: Record<string, Handler> = {
   },
   'light.set': (w) => {
     const { input: i } = w;
-    onlyKeys(i, ['yaw', 'pitch', 'ambient'], 'light.set');
+    onlyKeys(i, ['yaw', 'pitch', 'ambient', 'bloom'], 'light.set');
     if (!Object.keys(i).length) throw bad('light.set needs at least one of yaw, pitch and ambient');
     const l = { ...w.m.body.light };
     if (i.yaw !== undefined) l.yaw = TD.rnd(TD.wrap(numInput(i.yaw, 'yaw', -3600, 3600)), 2);
     if (i.pitch !== undefined) l.pitch = TD.rnd(numInput(i.pitch, 'pitch', -90, 90), 2);
     if (i.ambient !== undefined) l.ambient = TD.rnd(numInput(i.ambient, 'ambient', 0, 1), 2);
+    if (i.bloom !== undefined) l.bloom = TD.rnd(numInput(i.bloom, 'bloom', 0, 2), 2);
     setOnly(w, 'light', l);
     return `The light comes from yaw ${fmt(l.yaw)} pitch ${fmt(l.pitch)}, ambient ${fmt(l.ambient)}`;
   },

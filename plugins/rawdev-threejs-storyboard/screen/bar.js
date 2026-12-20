@@ -4,6 +4,11 @@ import { fpsOf, frameOf, lengthOf, pickKey, rowsOf, secText, snap } from './time
 
 export function makeBar(app, root) {
   const play = iconButton('play', 'Play (Space)', () => app.togglePlay());
+  const playAll = el('button', {
+    id: 'play-all', type: 'button', class: 'ic', disabled: true,
+    title: app.caps.language === 'ko' ? '선택한 컷부터 마지막 컷까지 재생' : 'Play from the selected cut to the end',
+    on: { click: () => app.playAll() },
+  }, app.caps.language === 'ko' ? '전체 재생' : 'Play all');
   const through = iconButton('through', 'Play on through the next cuts', () => { app.through = !app.through; press(through, app.through); app.keep(); }, { class: 'ic small' });
   const at = el('b');
   const all = document.createTextNode('');
@@ -13,7 +18,7 @@ export function makeBar(app, root) {
   const range = el('i', { id: 'range' });
   const now = el('i', { id: 'now' });
   const over = el('div', { class: 'inner' }, range, now);
-  root.replaceChildren(play, el('div', { class: 'clock' }, at, all, el('br'), frame), through, names, lanes);
+  root.replaceChildren(play, playAll, el('div', { class: 'clock' }, at, all, el('br'), frame), through, names, lanes);
   let drawn = '';
   let rows = [];
   const percent = (t) => { const l = lengthOf(app.ix, app.watch); return `${l > 0 ? (t / l) * 100 : 0}%`; };
@@ -39,6 +44,7 @@ export function makeBar(app, root) {
       lanes.replaceChildren(...rows.map((r) => el('div', { class: 'lane', 'data-row': r.id }, el('div', { class: 'inner' }, r.keys.map((t) => keyButton(r, t))))), ...(rows.length ? [over] : []));
     }
     for (const b of lanes.querySelectorAll('.k')) press(b, app.time.keys.list.some((k) => k.row === b.dataset.row && String(k.t) === b.dataset.t));
+    playAll.disabled = !app.ix?.shots.size;
     through.hidden = !app.watch?.shot;
     press(through, app.through);
     tick();

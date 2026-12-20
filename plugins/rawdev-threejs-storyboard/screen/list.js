@@ -68,7 +68,7 @@ export function makeList(app, root) {
       part('Props', things(ix, picked)),
       part('Poses', [...ix.poses.values()].flatMap((p) => watchRow(p.id, p.name, ix.characters.get(p.character)?.name, { pose: p.id }))),
       part('Clips', [...ix.clips.values()].flatMap((k) => watchRow(k.id, k.name, `${k.length.toFixed(1)} s`, { clip: k.id }))),
-      part('Shapes made by code', app.body.models.flatMap((m) => line(m.id, 0, m.name || m.id, { small: `${many(m.lines, 'line')}, ${many(m.parts.length, 'part')}` }))),
+      part('Shapes', app.body.models.flatMap((m) => line(m.id, 0, m.name || m.id, { small: `${m.lines ? many(m.lines, 'line') : 'Imported GLB'}, ${many(m.parts.length, 'part')}` }))),
     ].flat(2).filter(Boolean)));
     if (!root.children.length) root.append(el('h2', {}, 'Nothing is here yet'));
     root.scrollTop = top;

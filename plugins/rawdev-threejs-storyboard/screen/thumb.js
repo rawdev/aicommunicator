@@ -1,5 +1,6 @@
 // 컷의 작은 그림에 무엇이 들어가는지. 그림을 바꾸는 값만 모아 열쇠를 만들므로, 열쇠가 같으면 다시 그리지 않는다.
 import { TD } from '../src/draw.js';
+import { readyGlbLinks } from './linked-glb.js';
 
 /** 글만 있는 컷: 아직 자세, 움직임, 카메라가 없다(5.6절 1번). 그림 대신 action 글을 보인다. */
 export const isTextOnly = (shot) => !shot.play.length && !shot.camera.length;
@@ -27,7 +28,17 @@ export function firstMoment(ix, shotId) {
   const world = TD.worldAt(ix, { shot: shotId, t: 0 });
   const { camera } = world;
   const lens = TD.lensOf(camera, 160, 90);
-  const seen = [...ix.characters.keys(), ...ix.props.keys()].filter((id) => !world.hidden.has(id) && TD.shows(ix, world, lens, id));
-  const things = seen.map((id) => { const c = world.characters.get(id); return [id, lookOf(ix, id), c ? [matrix(c.base), ...c.S.map(matrix)] : matrix(world.props.get(id))]; });
+  const things = [];
+  for (const id of [...ix.characters.keys(), ...ix.props.keys()]) {
+    const alpha = world.opacity?.get(id) ?? 1;
+    if (world.hidden.has(id) || alpha === 0) continue;
+    const prop = ix.props.get(id);
+    const glb = prop && readyGlbLinks(prop, ix.linkedGlb);
+    const links = glb?.map(({ file, scale = 1, offset = [0, 0, 0] }) => ({ file, scale, offset }));
+    const boxes = links?.map(({ file, scale, offset }) => ix.linkedGlb.get(file).bounds.map((v, i) => v * scale + offset[i % 3]));
+    if (!TD.shows(ix, world, lens, id, boxes)) continue;
+    const c = world.characters.get(id);
+    things.push([id, links ? ['glb', links] : lookOf(ix, id), c ? [matrix(c.base), ...c.S.map(matrix)] : matrix(world.props.get(id)), alpha]);
+  }
   return { key: shortHash(JSON.stringify([camera, ix.light, ix.scene.background, ix.scene.floor, things])), world, camera };
 }

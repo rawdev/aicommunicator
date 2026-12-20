@@ -59,7 +59,7 @@ A mannequin has these joints: `hips`, `spine`, `chest`, `neck`, `head`, and on e
   5. [Open the list].
   6. [Export]. It is not shown while the AI is working.
 - **Cuts**: a row of small pictures under the scene, with the number, name and length. Click one to see it.
-- **Time bar**: at the bottom. It has a play button, the time, a button to play on through the next cuts, a Camera row and a Motion row. The small diamonds are keys. When something is picked, the second row shows its name and only its keys.
+- **Time bar**: at the bottom. Press **Play all** to play from the beginning of the selected cut through the last cut. Select the first cut to play the entire storyboard. Use the play button to pause and resume. The continuous playback toggle lets you continue from the current time. The Camera and Motion rows show keys as small diamonds. When something is picked, the second row shows its name and only its keys.
 - **Sentence box**: at the top of the scene when something is picked. It names what you picked and the moment. You write what should change and press [Send]. It goes away while a cut plays, so that you see the whole picture. Press Space at the moment you want to talk about, and it comes back with that cut and moment.
 - **List**: Characters, Props, Poses, Clips, and Shapes made by code. Open a character to see its joints. Click a pose or a clip to look at it by itself.
 - **Link mark**: a small chain on a cut or on a row of the list. It means the AI connected this thing to something on another screen of the same work, such as a paragraph of the script. Click it to read the text there.
@@ -104,6 +104,8 @@ On the screen you look, play, pick, find angles and export. The AI makes and cha
 | Make a work from an older version of this plugin lighter | Say "store the forms in files" | `model.store` |
 | Change the camera of a cut | Turn the view and send it, or say it | `shot.set` |
 | Change the scene camera, light, background or floor | Say it | `camera.set`, `light.set`, `scene.set` |
+| Bring in a game editor scene | Press [Import Preview GLB] | The screen uses `scene.import` to add one prop per object |
+| Use original GLB files on an existing prop | Pick a prop and press [Link GLB files to the selected prop] | `prop.glb` |
 | Get an MP4, GLB or BVH file | Press [Export] | The AI cannot make these |
 | Get an HTML page or a picture | Press [Export], or ask | `save_output` |
 | Keep a list of exported files with the work | Nothing. The screen does it | `output.add`, `output.remove` |
@@ -246,7 +248,7 @@ For the AI: large forms are slow to draw and make the HTML page larger. A ball o
 | Keys | 2,000 on one joint or prop in one clip, 60,000 in the whole work |
 | Length of a cut or clip | 3,600 seconds |
 | Distance from the middle | 10,000 m |
-| Forms made by code | 50 |
+| Models | 100 |
 | One form | 20,000 characters of code, 50,000 triangles, 1,000,000 characters of stored points, 100 parts, 100 joints |
 | All forms together | 5,000,000 characters of stored points. A detailed monster takes about 60,000 |
 | Exported files in the list | 100 |
@@ -260,7 +262,17 @@ These things are not here:
 - physics. Nothing falls or bumps by itself.
 - shadows, see-through materials and pictures on surfaces. There is one light, and a lamp is only a thing with a bright color.
 - sound and titles
-- bringing in files made elsewhere, such as glTF, VRM or BVH
+- bringing in VRM or BVH files
+
+### Importing a game editor scene
+
+In three.js game editor, save **GLB with all LODs** from the Files menu. Open the storyboard for editing, press **Import Preview GLB** and select the file. Each object becomes a separate prop with its position, rotation and scale. Groups with children named LOD0, LOD1 and LOD2 switch by projected size in playback and MP4. Preview GLB still imports the one level it contains. Each level can have up to 100,000 triangles and 1,000,000 characters of stored mesh data.
+
+Pick an existing prop and choose **Link GLB files to the selected prop** to render static GLBs with their embedded image textures, UVs, alpha and LODs. The work stores the original GLB files and the links. The prop keeps its placement and animation keys. To position several files together, give each link a local `offset` and `scale`. Pass `files: null` to unlink them. The editor's HTML export embeds the files for offline playback.
+
+Imported surfaces retain vertex normals, base color, metallic, roughness, emission and clearcoat. The storyboard lights them with its sun and a procedural environment. Set bloom in the light settings to add glow around emissive surfaces. Textures, source animation and game map or physics data stay in the original game asset.
+
+Set a cut's `zoom` to `log` to interpolate long camera moves by ratio. Set `transition` to the number of seconds over which the camera joins the preceding cut. Existing cuts keep their current camera behavior. Prop keys take `scale` and `opacity`. Playback and MP4 include opacity. GLB export includes scale animation and uses LOD0 geometry.
 
 ## Credits
 

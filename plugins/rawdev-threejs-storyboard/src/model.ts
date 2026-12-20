@@ -17,14 +17,14 @@ export interface ClipContent { name: string; length: number; fps: number }
 export type TrackContent = Omit<Track, 'id'> & { clip: string };
 export type PropContent = Omit<Prop, 'id'>;
 /** 모양. 점은 모양 파일(file)에 있고 size 는 그 점의 글자 수다(모든 모양을 합친 한도를 파일 없이 본다). */
-export interface ModelContent { name: string; code: string; joints: JointDef[]; parts: ShapePart[]; file: string; size: number; digest: string }
+export interface ModelContent { name: string; code: string; joints: JointDef[]; parts: ShapePart[]; file: string; size: number; digest: string; lods?: Array<string | null> }
 /** 0.1.4 까지 만든 모양. 점(mesh)이 record 안에 있다. 읽기만 하고, model.set 과 model.store 가 파일로 옮긴다. */
 export interface InlineModelContent { name: string; code: string; joints: JointDef[]; parts: ShapePart[]; mesh: MeshPart[]; digest: string }
 export type AnyModelContent = ModelContent | InlineModelContent;
 /** 점이 record 안에 있는 옛 모양인가. */
 export const isInline = (c: AnyModelContent): c is InlineModelContent => Array.isArray((c as Partial<InlineModelContent>).mesh);
 /** 점의 글자 수. 모든 모양을 합친 한도(LIMIT.meshes)와 record 의 size 가 이것이다. */
-export const meshSize = (mesh: MeshPart[]) => mesh.reduce((n, m) => n + m.v.length + m.i.length + (m.w?.length ?? 0), 0);
+export const meshSize = (mesh: MeshPart[]) => mesh.reduce((n, m) => n + m.v.length + m.i.length + (m.w?.length ?? 0) + (m.n?.length ?? 0), 0);
 export type ShotContent = Omit<Shot, 'id'>;
 export interface SceneContent { background: string; floor: boolean; active: When; shots: string[] }
 export type OutputFormat = 'mp4' | 'glb' | 'bvh' | 'html';
@@ -73,7 +73,7 @@ export function buildScene(s: S): Scene {
   const models = listOf<AnyModelContent>(s, 'model');
   const body: SceneBody = {
     characters: listOf<CharacterContent>(s, 'character'),
-    models: models.map((m) => ({ id: m.id, name: m.name, joints: m.joints, parts: m.parts, digest: m.digest, ...(isInline(m) ? {} : { file: m.file }) })),
+    models: models.map((m) => ({ id: m.id, name: m.name, joints: m.joints, parts: m.parts, digest: m.digest, ...(isInline(m) ? {} : { file: m.file, ...(m.lods ? { lods: m.lods } : {}) }) })),
     poses: listOf<PoseContent>(s, 'pose'),
     clips: listOf<ClipContent>(s, 'clip').map((c): Clip => ({ ...c, tracks: tracks.get(c.id) ?? [] })),
     props: listOf<PropContent>(s, 'prop'),
@@ -129,8 +129,12 @@ const color = (v: unknown) => typeof v === 'string' && COLOR.test(v);
 const far = LIMIT.far;
 const place = (v: unknown) => vec(v, 3, -far, far);
 const turn = (v: unknown) => vec(v, 3, -180, 180);
+export const glbLinks = (v: unknown): v is NonNullable<Prop['glb']> => Array.isArray(v) && v.length > 0 && v.length <= 16
+  && v.every((x) => keys(x, ['file'], ['offset', 'scale']) && typeof x.file === 'string' && FILE_ID.test(x.file)
+    && (x.offset === undefined || place(x.offset)) && (x.scale === undefined || num(x.scale, 0.0001, 1000)))
+  && new Set(v.map((x) => x.file)).size === v.length;
 const when = (v: unknown) => v === null || (keys(v, ['pose']) && ref(v.pose)) || (keys(v, ['clip', 't']) && ref(v.clip) && num(v.t, 0, LIMIT.time)) || (keys(v, ['shot', 't']) && ref(v.shot) && num(v.t, 0, LIMIT.time));
-const lens = (v: Record<string, unknown>) => place(v.target) && num(v.yaw, -180, 180) && num(v.pitch, -90, 90) && num(v.distance, 0.005, far * 4) && num(v.fov, 0.5, 151);
+const lens = (v: Record<string, unknown>) => vec(v.target, 3, -LIMIT.cameraFar, LIMIT.cameraFar) && num(v.yaw, -180, 180) && num(v.pitch, -90, 90) && num(v.distance, 0.005, LIMIT.cameraFar * 4) && num(v.fov, 0.5, 151);
 const refs = (v: unknown, max: number) => Array.isArray(v) && v.length <= max && v.every(ref) && new Set(v).size === v.length;
 
 /** 시간 차례이고 값이 숫자인 키 목록인가. */
@@ -178,14 +182,22 @@ function shapeProblem(c: Record<string, unknown>): string {
   const seen = new Set<string>();
   for (let i = 0; i < parts.length; i += 1) {
     const p = parts[i] as ShapePart;
-    if (!keys(p, ['name', 'color', 'joints', 'triangles', 'box']) || typeof p.name !== 'string' || !partName(p.name) || seen.has(p.name) || !color(p.color) || !refs(p.joints, L.joints) || !p.joints.every((k) => names.has(k)) || (names.size > 0) !== (p.joints.length > 0)) return `part ${i + 1} is not { name, color, joints, triangles, box } with its own name and known joints`;
+    if (!keys(p, ['name', 'color', 'joints', 'triangles', 'box'], ['surface']) || typeof p.name !== 'string' || !partName(p.name) || seen.has(p.name) || !color(p.color) || !refs(p.joints, L.joints) || !p.joints.every((k) => names.has(k)) || (names.size > 0) !== (p.joints.length > 0)) return `part ${i + 1} is not { name, color, joints, triangles, box } with its own name and known joints`;
+    if (p.surface !== undefined && !validSurface(p.surface)) return `the surface of part ${p.name} is invalid`;
     seen.add(p.name);
     if (!vec(p.box, 6, -L.size, L.size)) return `the box of part ${p.name} does not match its points`;
     if (!Number.isInteger(p.triangles) || p.triangles < 1) return `the triangle count of part ${p.name} does not match`;
     triangles += p.triangles;
-    if (triangles > L.triangles) return `one shape can have ${L.triangles} triangles`;
+    const max = c.code === '' ? 100000 : L.triangles;
+    if (triangles > max) return `one shape can have ${max} triangles`;
   }
   return typeof c.digest === 'string' && DIGEST.test(c.digest) ? '' : 'the digest does not match the points';
+}
+
+export function validSurface(value: unknown): value is NonNullable<ShapePart['surface']> {
+  return keys(value, ['metallic', 'roughness', 'emissive', 'clearcoat', 'clearcoatRoughness'])
+    && [value.metallic, value.roughness, value.clearcoat, value.clearcoatRoughness].every((n) => num(n, 0, 1))
+    && vec(value.emissive, 3, 0, 1000);
 }
 
 /**
@@ -199,7 +211,7 @@ function pointsProblem(c: Record<string, unknown>, mesh: unknown[], where: strin
   for (let i = 0; i < parts.length; i += 1) {
     const p = parts[i];
     const raw = mesh[i] as MeshPart;
-    bytes += String(raw.v).length + String(raw.i).length + String(raw.w ?? '').length;
+    bytes += meshSize([raw]);
     if (bytes > SHAPE_LIMITS.bytes) return `the points take more than ${SHAPE_LIMITS.bytes} bytes`;
     if ((p.joints.length > 1) !== (raw.w !== undefined)) return `the weights of part ${p.name} do not match its joints`;
     const u = TD.measurePart(raw, p.joints.length);
@@ -217,6 +229,7 @@ function pointsProblem(c: Record<string, unknown>, mesh: unknown[], where: strin
 function storedProblem(c: Record<string, unknown>, newFiles: NewFiles | undefined): string {
   const shape = shapeProblem(c);
   if (shape) return shape;
+  if (c.lods !== undefined && (c.code !== '' || !Array.isArray(c.lods) || c.lods.length !== 2 || !c.lods.some(Boolean) || !c.lods.every((id) => id === null || ref(id)))) return 'lods is [LOD1 model or null, LOD2 model or null]';
   if (typeof c.file !== 'string' || !FILE_ID.test(c.file)) return 'file is an id such as file-3';
   if (!Number.isInteger(c.size) || (c.size as number) < 1 || (c.size as number) > SHAPE_LIMITS.bytes) return `size is the number of characters of the points, 1 to ${SHAPE_LIMITS.bytes}`;
   const text = newFiles?.[c.file];
@@ -229,10 +242,10 @@ function storedProblem(c: Record<string, unknown>, newFiles: NewFiles | undefine
   const parts = c.parts as ShapePart[];
   for (let i = 0; i < f.parts.length; i += 1) {
     const raw = f.parts[i] as Record<string, unknown>;
-    if (!keys(raw, ['name', 'v', 'i'], ['w']) || ![raw.v, raw.i, raw.w ?? ''].every((x) => typeof x === 'string')) return `the points of part ${i + 1} ${where} are not { name, v, i, w? }`;
+    if (!keys(raw, ['name', 'v', 'i'], ['w', 'n']) || ![raw.v, raw.i, raw.w ?? '', raw.n ?? ''].every((x) => typeof x === 'string')) return `the points of part ${i + 1} ${where} are not { name, v, i, w?, n? }`;
     if (raw.name !== parts[i]?.name) return `part ${i + 1} ${where} is ${q(String(raw.name).slice(0, 40))}, and the shape has ${parts[i] ? q(parts[i].name) : 'no such part'}`;
   }
-  const got = pointsProblem(c, f.parts.map(({ v, i, w }: Record<string, unknown>) => (w === undefined ? { v, i } : { v, i, w })), where);
+  const got = pointsProblem(c, f.parts.map(({ name: _name, ...mesh }: Record<string, unknown>) => mesh), where);
   if (typeof got === 'string') return got;
   return got === c.size ? '' : `size is ${c.size}, and the points ${where} have ${got} characters`;
 }
@@ -283,11 +296,17 @@ const CHECKS: Record<Type, (c: Record<string, unknown>, newFiles: NewFiles | und
     if (!keys(c, ['clip', 'target', 'channel', 'keys'])) return 'fields';
     const t = c.target;
     if (!(keys(t, ['character', 'joint']) && ref(t.character) && typeof t.joint === 'string' && JOINT_NAME.test(t.joint)) && !(keys(t, ['prop']) && ref(t.prop))) return 'target is { character, joint } or { prop }';
-    return !ref(c.clip) ? 'clip' : c.channel !== 'rotation' && c.channel !== 'position' ? 'channel is rotation or position' : keysProblem(c.keys, c.channel === 'rotation');
+    if (!ref(c.clip)) return 'clip';
+    if (c.channel === 'rotation' || c.channel === 'position') return keysProblem(c.keys, c.channel === 'rotation');
+    if (!(keys(t, ['prop']) && (c.channel === 'scale' || c.channel === 'opacity'))) return 'only a prop can animate scale or opacity';
+    const problem = keysProblem(c.keys, false);
+    if (problem) return problem;
+    return (c.keys as Key[]).every((k) => c.channel === 'scale' ? vec(k.slice(1, 4), 3, 0.0001, 1000) : num(k[1], 0, 1) && k[2] === 0 && k[3] === 0) ? '' : 'invalid scale or opacity key';
   },
   prop: (c) => {
     const shape = c.shape as (typeof SHAPES)[number];
-    if (!SHAPES.includes(shape) || !keys(c, ['name', 'parent', 'attach', 'shape', 'position', 'rotation', 'scale', 'color', 'hidden', ...SHAPE_FIELDS[shape]])) return 'fields';
+    if (!SHAPES.includes(shape) || !keys(c, ['name', 'parent', 'attach', 'shape', 'position', 'rotation', 'scale', 'color', 'hidden', ...SHAPE_FIELDS[shape]], ['glb'])) return 'fields';
+    if (c.glb !== undefined && (shape === 'group' || !glbLinks(c.glb))) return 'invalid linked GLB files';
     const size = (v: unknown) => num(v, 0.00005, far);
     if (shape === 'box' || shape === 'plane' ? !(Array.isArray(c.size) && c.size.length === (shape === 'box' ? 3 : 2) && c.size.every(size)) : SHAPE_FIELDS[shape].some((k) => (k === 'model' ? !ref(c.model) : !size(c[k])))) return SHAPE_FIELDS[shape].join(' or ');
     if (c.parent !== null && !ref(c.parent)) return 'parent';
@@ -295,10 +314,12 @@ const CHECKS: Record<Type, (c: Record<string, unknown>, newFiles: NewFiles | und
     if (c.parent !== null && c.attach !== null) return 'a prop has a parent or is attached to a joint, not both';
     return !line(c.name) ? 'name' : !place(c.position) ? 'position' : !turn(c.rotation) ? 'rotation' : !vec(c.scale, 3, -1000, 1000) || (c.scale as number[]).includes(0) ? 'scale' : !color(c.color) ? 'color' : typeof c.hidden !== 'boolean' ? 'hidden' : '';
   },
-  model: (c, newFiles) => (keys(c, STORED) ? storedProblem(c, newFiles) : keys(c, INLINE) ? inlineProblem(c) : 'fields'),
+  model: (c, newFiles) => (keys(c, STORED, ['lods']) ? storedProblem(c, newFiles) : keys(c, INLINE) ? inlineProblem(c) : 'fields'),
   shot: (c) => {
-    if (!keys(c, ['name', 'action', 'length', 'play', 'camera', 'hide'])) return 'fields';
+    if (!keys(c, ['name', 'action', 'length', 'play', 'camera', 'hide'], ['transition', 'zoom'])) return 'fields';
     if (!num(c.length, 0.01, LIMIT.time)) return 'length';
+    if (c.transition !== undefined && !num(c.transition, 0, c.length as number)) return 'transition must fit in the cut';
+    if (c.zoom !== undefined && c.zoom !== 'linear' && c.zoom !== 'log') return 'zoom must be linear or log';
     if (!Array.isArray(c.play) || c.play.length > LIMIT.play || !c.play.every((p) => (keys(p, ['clip', 'from']) && ref(p.clip) && num(p.from, 0, LIMIT.time)) || (keys(p, ['pose']) && ref(p.pose)))) return 'play is a list of { clip, from } and { pose }';
     if (!Array.isArray(c.camera) || c.camera.length > LIMIT.cameraKeys) return `camera is a list of up to ${LIMIT.cameraKeys} keys`;
     let last = -1;
@@ -311,7 +332,7 @@ const CHECKS: Record<Type, (c: Record<string, unknown>, newFiles: NewFiles | und
     return !line(c.name) ? 'name' : !text(c.action, LIMIT.action, true) ? 'action' : !refs(c.hide, LIMIT.prop + LIMIT.character) ? 'hide' : '';
   },
   camera: (c) => (!keys(c, ['target', 'yaw', 'pitch', 'distance', 'fov', 'projection']) || !lens(c) || (c.projection !== 'perspective' && c.projection !== 'orthographic') ? 'the camera is { target, yaw, pitch, distance, fov, projection }' : ''),
-  light: (c) => (!keys(c, ['yaw', 'pitch', 'ambient']) || !num(c.yaw, -180, 180) || !num(c.pitch, -90, 90) || !num(c.ambient, 0, 1) ? 'the light is { yaw, pitch, ambient }' : ''),
+  light: (c) => (!keys(c, ['yaw', 'pitch', 'ambient'], ['bloom']) || !num(c.yaw, -180, 180) || !num(c.pitch, -90, 90) || !num(c.ambient, 0, 1) || (c.bloom !== undefined && !num(c.bloom, 0, 2)) ? 'the light is { yaw, pitch, ambient, bloom? }' : ''),
   scene: (c) => (!keys(c, ['background', 'floor', 'active', 'shots']) || !color(c.background) || typeof c.floor !== 'boolean' || !when(c.active) || !refs(c.shots, LIMIT.shot) ? 'the scene is { background, floor, active, shots }' : ''),
   output: (c) => {
     if (!keys(c, ['name', 'file', 'format', 'of'])) return 'fields';
