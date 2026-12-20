@@ -23,10 +23,11 @@ an unchanged round trip must stay byte-identical.
    the definitions of header.xml (a defs record), so a document sends about three times more when opened (the
    largest test document: 1.2 MB without, 4.0 MB with). A document over the screen's 7 MB opens without the XML,
    and then only the short operations work.
-   - Open the files the corpus check saves (HWPX_SRCEDIT_DIR) in Hangul and in Hancom Office Web: an added row,
-     merged cells, a picture switched between in the line and floating.
-   - Table heights (hp:sz height, cellSz height) are not worked out again after a row is added; Hangul does that
-     when it lays out the table. Check that it does.
+   - Checked in Hancom Office Web on 2026-12-21 with the files the corpus check saves (HWPX_SRCEDIT_DIR): the
+     added rows, merged cells and the picture switched from in the line to floating opened with nothing wrong, and
+     the picture's setting changed as sent. Desktop Hangul is not checked yet.
+   - Table heights (hp:sz height, cellSz height) are not worked out again after a row is added; Hancom Office Web
+     laid the tables out without a visible problem.
 
 ## How the source edit was planned
 
